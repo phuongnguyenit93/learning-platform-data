@@ -1,81 +1,81 @@
-# Kiểm tra quyền hiệu lực của người dùng
+# Inspecting a User's Effective Permissions
 
-Một người dùng có thể không được gán role trực tiếp nhưng vẫn nhận quyền qua group, group cha và composite role. Ngược lại, người dùng có role trong Keycloak nhưng token cho một client cụ thể có thể không chứa role đó. Ngay cả khi token chứa role, ứng dụng vẫn có thể từ chối vì tài nguyên thuộc tenant khác hoặc chưa đáp ứng điều kiện nghiệp vụ.
+A user may have no directly assigned roles yet still receive permissions through groups, parent groups, and composite roles. Conversely, a user may hold a role in Keycloak while tokens for a specific client do not contain that role. Even when a token contains the role, an application can still deny access because the resource belongs to another tenant or does not satisfy business conditions.
 
-Vì vậy, kiểm tra quyền hiệu lực cần đi từ **nguồn cấp quyền**, qua **bằng chứng xác thực được phát hành**, tới **quyết định truy cập trên một tài nguyên cụ thể**. Chỉ nhìn một màn hình role mapping hoặc giải mã một token chưa đủ để kết luận người dùng được làm gì.
+Therefore, inspecting effective permissions must trace from **permission grant sources**, through **issued authentication evidence**, to **access decisions on a specific resource**. Looking only at one role-mapping screen or decoding a single token is insufficient to conclude what a user can do.
 
-Bài học thuộc chương **Roles và groups**, hướng dẫn một quy trình kiểm tra có thể giải thích và kiểm chứng trong hệ thống dùng Keycloak làm nền tảng danh tính tập trung. Nội dung áp dụng cho OIDC, SAML và các ứng dụng ở nhiều nền tảng, không phụ thuộc ngôn ngữ hay framework bảo mật của ứng dụng.
+This lesson belongs to the **Roles and groups** chapter, guiding an explainable and verifiable inspection workflow in systems using Keycloak as a centralized identity platform. The content applies to OIDC, SAML, and applications across platforms, independent of the application's language or security framework.
 
-## 1. Quyền hiệu lực phải được đặt trong ngữ cảnh
+## 1. Effective Permissions Must Be Placed in Context
 
-Câu hỏi `An có quyền sửa không?` còn thiếu thông tin. Câu hỏi đầy đủ hơn là:
+The question `Does An have edit permission?` lacks information. A more complete question is:
 
-> Tại thời điểm kiểm tra, An dùng client nào, với token hoặc phiên nào, để sửa khóa học nào, trong tenant nào và ở trạng thái nghiệp vụ nào?
+> At the time of inspection, which client is An using, with which token or session, to edit which course, in which tenant, and in which business state?
 
-Có ít nhất ba lớp cần phân biệt:
+At least three layers must be distinguished:
 
-| Lớp kiểm tra | Câu hỏi | Bằng chứng phù hợp |
+| Inspection layer | Question | Appropriate evidence |
 |---|---|---|
-| Role hiệu lực trong Keycloak | Danh tính nhận role nào từ các quan hệ cấp quyền? | Role mapping trực tiếp, group, kế thừa, composite, dữ liệu provider |
-| Quyền được biểu diễn cho client | Token hoặc assertion hiện tại mang role, scope hoặc permission nào? | Token đã được xác minh, client scope, mapper, audience, thời điểm phát hành |
-| Quyết định tại tài nguyên | Với ngữ cảnh yêu cầu này, hành động có được cho phép không? | Chính sách và log quyết định, dữ liệu tài nguyên, kết quả yêu cầu thực tế |
+| Effective roles in Keycloak | Which roles does the identity receive from grant relationships? | Direct role mappings, groups, inheritance, composites, provider data |
+| Permissions represented for client | Which roles, scopes, or permissions does the current token or assertion carry? | Verified token, client scopes, mappers, audience, issuance timestamp |
+| Decision at the resource | Given this request context, is the action allowed? | Decision policies and logs, resource data, actual request outcome |
 
-Ba lớp phải liên kết được với nhau. Nếu không, một bản kiểm tra có thể kết luận quyền đã thu hồi trong khi API vẫn đang tin token cũ, hoặc kết luận thiếu quyền trong khi ứng dụng còn cấp quyền từ cơ sở dữ liệu riêng.
+All three layers must connect cleanly. Otherwise, an inspection might conclude permissions were revoked while the API still trusts an old token, or conclude permissions are missing while the application grants permissions from its own database.
 
-## 2. Xác định đúng danh tính trước khi truy vấn
+## 2. Identify the Exact Identity Before Querying
 
-### 2.1. Chốt môi trường, realm và mã tài khoản
+### 2.1. Lock Down Environment, Realm, and Account Identifier
 
-Trước khi kiểm tra, ghi nhận:
+Before inspecting, record:
 
-- Môi trường: production, staging hay phòng thực hành.
-- Realm và quan hệ tenant nếu có.
-- Mã người dùng trong Admin API.
-- Client khởi tạo đăng nhập hoặc yêu cầu token.
-- API hoặc Service Provider đích.
-- Hành động và tài nguyên cần kiểm tra.
-- Thời điểm quan sát và mã yêu cầu để đối chiếu log.
+- Environment: production, staging, or lab.
+- Realm and tenant relationship if any.
+- User ID in the Admin API.
+- Client initiating login or requesting tokens.
+- Target API or Service Provider.
+- Action and resource to inspect.
+- Observation timestamp and request ID for log correlation.
 
-Không chỉ tìm bằng tên hiển thị. Email hoặc username có thể thay đổi, xuất hiện ở nhiều realm hoặc được tái sử dụng sau khi tài khoản cũ bị xóa.
+Do not search solely by display name. Email or username can change, appear across multiple realms, or be reused after an old account is deleted.
 
-### 2.2. Định danh quản trị và subject có thể khác nhau
+### 2.2. Administrative Identifier and Subject Can Differ
 
-Trong OIDC, ứng dụng thường liên kết danh tính bằng cặp `iss` và `sub`. Không mặc định `sub` luôn bằng `user-id` trong Admin API: cấu hình mapper hoặc subject có thể tạo biểu diễn khác cho client.
+In OIDC, applications typically link identities via the `(iss, sub)` pair. Do not assume `sub` always equals `user-id` in the Admin API: mapper or subject settings can produce a different representation for a client.
 
-Với SAML, cần xem issuer, `NameID`, định dạng và chính sách ánh xạ mà Service Provider sử dụng. Không ghép tài khoản chỉ vì một attribute email giống nhau.
+With SAML, inspect issuer, `NameID`, format, and mapping policy used by the Service Provider. Do not match accounts merely because an email attribute looks identical.
 
-Ví dụ hồ sơ kiểm tra:
+Example inspection record:
 
 ```text
-Môi trường: staging
+Environment: staging
 Realm: learning
 Admin user-id: <confirmed-user-id>
 OIDC issuer: https://sso.example.com/realms/learning
 OIDC subject: <subject-observed-for-this-client>
-Client đăng nhập: editor-web
-API đích: course-api
-Hành động: sửa khóa học course-417
-Tenant tài nguyên: company-a
+Login client: editor-web
+Target API: course-api
+Action: edit course course-417
+Resource tenant: company-a
 ```
 
-Việc kiểm tra phải giữ nguyên đối tượng đích từ đầu đến cuối. Không lấy token của một người khác có cùng nhóm quyền rồi coi đó là bằng chứng cho người dùng đang điều tra.
+Inspection must keep the same target subject from start to finish. Do not grab another person's token who happens to share the same permission group and treat it as evidence for the user under investigation.
 
-## 3. Lập bản đồ toàn bộ nguồn role
+## 3. Map All Role Sources
 
-### 3.1. Role trực tiếp
+### 3.1. Direct Roles
 
-Đây là role được gán thẳng cho người dùng. Cần giữ đầy đủ namespace:
+These are roles assigned directly to the user. Preserve full namespaces:
 
 ```text
 Realm role: employee
 Client role: course-api:course.read
 ```
 
-Hai client cùng có role tên `admin` không có nghĩa hai role tương đương. Tên role riêng lẻ không đủ để kiểm toán.
+Two clients both having a role named `admin` does not mean the two roles are equivalent. Bare role names are insufficient for auditing.
 
-### 3.2. Role qua group và group cha
+### 3.2. Roles via Groups and Parent Groups
 
-Một người dùng có thể thuộc nhiều group. Role được cấp từ các group và các group cha liên quan có thể trở thành role hiệu lực của người đó.
+A user can belong to multiple groups. Roles granted by those groups and related parent groups can become effective roles for that user.
 
 ```text
 /company
@@ -84,11 +84,11 @@ Một người dùng có thể thuộc nhiều group. Role được cấp từ c
         role: course-api:course.edit
 ```
 
-Nếu An thuộc `/company/content-team`, cần kiểm tra cả role tại group con lẫn group cha. Chỉ xem mapping trên hồ sơ người dùng có thể bỏ sót hai nguồn này.
+If An belongs to `/company/content-team`, inspect roles on both the subgroup and the parent group. Looking only at mappings on the user's profile can miss both sources.
 
-### 3.3. Composite role
+### 3.3. Composite Roles
 
-Composite mở rộng một role thành các role thành phần:
+Composites expand one role into component roles:
 
 ```text
 course-api:course.author
@@ -96,47 +96,47 @@ course-api:course.author
 └── course-api:course.edit
 ```
 
-Nếu An nhận `course.author`, cần tính cả `course.read` và `course.edit`. Composite lồng nhiều mức cần được mở rộng tới khi không còn role mới.
+If An receives `course.author`, include both `course.read` and `course.edit`. Multi-level nested composites must be expanded until no new roles appear.
 
-Khi xây công cụ phân tích, dùng tập đã thăm để tránh duyệt lặp và phân biệt role bằng định danh có phạm vi, không chỉ bằng tên.
+When building analysis tooling, use a visited set to avoid repeated traversal and distinguish roles by scoped identifiers, not merely by name.
 
-### 3.4. Mặc định, federation và đồng bộ
+### 3.4. Defaults, Federation, and Sync
 
-Role mặc định, group mặc định và nguồn cấp phát có thể tạo hoặc duy trì các quan hệ cấp quyền. Cần truy vết chúng về mapping cụ thể đang tồn tại.
+Default roles, default groups, and provisioning sources can create or maintain permission relationships. Trace them back to concrete existing mappings.
 
-Với tài khoản liên bang hoặc mapper từ IdP, kiểm tra thêm:
+For federated accounts or IdP mappers, also check:
 
-- Nguồn nào có thẩm quyền đối với quan hệ này?
-- Khi nào đồng bộ hoặc đăng nhập cập nhật lại mapping?
-- Một thay đổi thủ công có bị ghi đè không?
-- Có provider tùy chỉnh tham gia tính quyền không?
+- Which source is authoritative for this relationship?
+- When does sync or login update mappings again?
+- Will a manual change be overwritten?
+- Does a custom provider participate in permission computation?
 
-Một role vừa bị gỡ rồi xuất hiện lại có thể do đồng bộ nguồn, không phải do thao tác xóa không được lưu.
+A role that was just removed and then reappears may be caused by source synchronization, not by the delete operation failing to save.
 
-## 4. Tính tập role và giữ lại nguồn cấp
+## 4. Compute the Role Set While Retaining Provenance
 
-Đối với mô hình role mapping thông thường, có thể suy luận:
+For standard role-mapping models, you can reason as:
 
 ```text
-D = role trực tiếp của người dùng
-G = role từ các group của người dùng và các group cha
-R = mở rộng composite(D ∪ G)
+D = direct roles of the user
+G = roles from the user's groups and parent groups
+R = expand_composites(D ∪ G)
 ```
 
-`R` là tập role hiệu lực theo mô hình đó. Công thức không mô tả toàn bộ quyền nghiệp vụ hay mọi provider tùy chỉnh, nhưng giúp tránh bỏ sót các nguồn cấp phổ biến.
+`R` is the effective role set under that model. The formula does not describe all business permissions or every custom provider, but helps prevent missing common grant sources.
 
-Chỉ tính tập role là chưa đủ khi cần thu hồi quyền. Nên lưu cả đường cấp:
+Computing only the final set is insufficient when revoking permissions. Also record provenance paths:
 
-| Role hiệu lực | Đường cấp thứ nhất | Đường cấp khác |
+| Effective role | First grant path | Other grant paths |
 |---|---|---|
-| `employee` | Group cha `/company` | Có thể còn mapping khác |
-| `course.read` | Role trực tiếp | Composite từ group `course-authors` |
-| `course.edit` | Composite từ group `course-authors` | Không có trong ví dụ |
-| `course.publish` | Group `course-publishers` | Không có trong ví dụ |
+| `employee` | Parent group `/company` | Possibly other mappings |
+| `course.read` | Direct role | Composite from group `course-authors` |
+| `course.edit` | Composite from group `course-authors` | None in example |
+| `course.publish` | Group `course-publishers` | None in example |
 
-Nếu gỡ role trực tiếp `course.read`, role vẫn còn qua composite. Một báo cáo chỉ ghi `đã xóa mapping thành công` sẽ không giải thích được việc An tiếp tục đọc khóa học.
+If the direct role `course.read` is removed, the role remains through the composite. A report stating only `mapping deleted successfully` will fail to explain why An continues reading courses.
 
-Logic khái niệm cho công cụ truy vết:
+Conceptual logic for a provenance-tracing tool:
 
 ```text
 roots = directUserRoles
@@ -153,28 +153,28 @@ while queue is not empty:
         add composite children to queue with extended sourcePath
 ```
 
-Công cụ cần ghi nhận nhiều nguồn của cùng một role, kể cả khi chỉ mở rộng định nghĩa role một lần. Một tập kết quả không trùng lặp giúp đếm role, còn bản đồ nguồn cấp giúp giải thích và thu hồi.
+Tools should record multiple grant sources of the same role even when expanding a role's definition only once. A deduplicated result set helps count roles, whereas a provenance map enables explanation and revocation.
 
-## 5. Kiểm tra qua Admin Console
+## 5. Inspecting via the Admin Console
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Chọn đúng realm và xác nhận người dùng bằng mã định danh.
-2. Mở khu vực role mapping để xem role được gán.
-3. Dùng chế độ hiển thị role kế thừa hoặc hiệu lực mà phiên bản cung cấp.
-4. Kiểm tra tư cách thành viên group và các group cha.
-5. Mở định nghĩa các composite liên quan khi cần giải thích nguồn.
-6. Đối chiếu role realm và role của từng client.
+1. Select the right realm and confirm the user by identifier.
+2. Open the role mapping area to view assigned roles.
+3. Use the inherited or effective roles view provided by your version.
+4. Inspect group memberships and parent groups.
+5. Open definitions of relevant composites when needed to explain sources.
+6. Check realm roles and roles of each client.
 
-Tên menu, bộ lọc và cách hiển thị có thể khác giữa các phiên bản. Cần phân biệt danh sách role trực tiếp với danh sách đã mở rộng; một role xuất hiện ở danh sách hiệu lực không có nghĩa nó được gán trực tiếp.
+Menu names, filters, and display layouts may differ across versions. Distinguish the direct role list from the expanded list; a role appearing in the effective list does not mean it was directly assigned.
 
-Không thay đổi cấu hình chỉ để xem điều gì sẽ xảy ra khi đang điều tra production. Trước hết thu thập trạng thái hiện tại và tái hiện trong môi trường kiểm soát nếu cần.
+Do not change configurations just to see what happens while investigating production. First collect current state and reproduce in a controlled environment if needed.
 
-## 6. Kiểm tra qua Admin REST API
+## 6. Inspecting via the Admin REST API
 
-Các ví dụ sau dùng placeholder và chỉ thực hiện truy vấn. Địa chỉ thực tế cần đúng hostname, context path và realm. Danh tính gọi API phải có quyền đọc phù hợp với mô hình quản trị đang dùng.
+The following examples use placeholders and perform read-only queries. Real addresses must match actual hostname, context path, and realm. The calling identity must have read permissions suitable for the active administrative model.
 
-### 6.1. Đọc người dùng và role mapping
+### 6.1. Read User and Role Mappings
 
 ```http
 GET /admin/realms/{realm}/users/{user-id} HTTP/1.1
@@ -190,9 +190,9 @@ Authorization: Bearer <management-access-token>
 Accept: application/json
 ```
 
-Endpoint mapping giúp kiểm tra các quan hệ gán role mà nó trả về. Không coi một danh sách mapping trực tiếp là bản liệt kê đầy đủ mọi role nhận qua group và composite.
+The mappings endpoint helps inspect the role assignments it returns. Do not treat a direct-mappings list as a complete enumeration of all roles received via groups and composites.
 
-### 6.2. Đọc realm role hiệu lực
+### 6.2. Read Effective Realm Roles
 
 ```http
 GET /admin/realms/{realm}/users/{user-id}/role-mappings/realm/composite HTTP/1.1
@@ -201,11 +201,11 @@ Authorization: Bearer <management-access-token>
 Accept: application/json
 ```
 
-Endpoint dạng `composite` phục vụ xem tập role hiệu lực có xét mở rộng composite. Khi cần giải thích tại sao role xuất hiện, vẫn phải đối chiếu nguồn gán và group, vì tập kết quả không thay thế một sơ đồ nguồn cấp.
+`composite`-style endpoints serve to inspect the effective role set considering composite expansion. When explaining why a role appears, you still must cross-reference direct assignments and groups, because the resulting set does not replace a provenance diagram.
 
-### 6.3. Đọc client role hiệu lực
+### 6.3. Read Effective Client Roles
 
-Trước hết xác định mã nội bộ của client:
+First determine the client's internal identifier:
 
 ```http
 GET /admin/realms/{realm}/clients?clientId=course-api HTTP/1.1
@@ -214,7 +214,7 @@ Authorization: Bearer <management-access-token>
 Accept: application/json
 ```
 
-Sau khi xác nhận kết quả, dùng mã `id` nội bộ của client ở `{client-uuid}`:
+After confirming the result, use the client's internal `id` at `{client-uuid}`:
 
 ```http
 GET /admin/realms/{realm}/users/{user-id}/role-mappings/clients/{client-uuid}/composite HTTP/1.1
@@ -223,9 +223,9 @@ Authorization: Bearer <management-access-token>
 Accept: application/json
 ```
 
-Không thay `{client-uuid}` bằng chuỗi `course-api` nếu endpoint yêu cầu mã nội bộ. Cũng không dùng mã client lấy từ realm hoặc môi trường khác.
+Do not substitute the string `course-api` for `{client-uuid}` if the endpoint requires the internal identifier. Nor should you use a client ID taken from another realm or environment.
 
-### 6.4. Đọc tư cách thành viên group
+### 6.4. Read Group Memberships
 
 ```http
 GET /admin/realms/{realm}/users/{user-id}/groups HTTP/1.1
@@ -234,40 +234,40 @@ Authorization: Bearer <management-access-token>
 Accept: application/json
 ```
 
-Khi hệ thống có nhiều kết quả, công cụ kiểm tra phải xử lý phân trang theo API của phiên bản đang dùng. Sau đó truy vết group cha và role mapping liên quan bằng giao diện hoặc endpoint phù hợp.
+When the system has many results, inspection tooling must handle pagination per the running version's API. Then trace parent groups and related role mappings via the UI or appropriate endpoints.
 
-### 6.5. Diễn giải lỗi đúng cách
+### 6.5. Interpret Errors Properly
 
-- `401` cho thấy yêu cầu chưa được xác thực hợp lệ.
-- `403` cho thấy danh tính quản trị không được phép thực hiện thao tác tương ứng.
-- `404` cần được đối chiếu với realm, định danh và đường dẫn, không mặc định là người dùng không có quyền.
-- Danh sách rỗng từ một endpoint chỉ trả lời phạm vi mà endpoint đó biểu diễn.
+- `401` indicates the request was not validly authenticated.
+- `403` indicates the administrative identity is not permitted to perform the corresponding operation.
+- `404` must be checked against realm, identifiers, and path, not assumed to mean the user lacks permissions.
+- An empty list from an endpoint only answers the specific scope that endpoint represents.
 
-Không nâng công cụ kiểm tra thành quản trị viên toàn quyền chỉ vì thiếu một quyền đọc. Xác định đúng phạm vi quan sát cần thiết và phân quyền theo mô hình quản trị của triển khai.
+Do not elevate inspection tooling to full administrator merely because one read permission is missing. Identify the right observation scope needed and assign permissions according to the deployment's governance model.
 
-## 7. Kiểm tra quyền thực sự xuất hiện trong token
+## 7. Inspecting Permissions Actually Appearing in Tokens
 
-### 7.1. Dùng đúng client, người dùng và thời điểm
+### 7.1. Use the Right Client, User, and Timestamp
 
-Sau khi xác nhận role hiệu lực trong Keycloak, phát token theo luồng thật của client đang gặp vấn đề. Ghi nhận thời điểm phát hành để phân biệt token trước và sau một thay đổi.
+After confirming effective roles in Keycloak, issue a token using the real flow of the client experiencing the issue. Record the issuance timestamp to distinguish tokens before and after a change.
 
-Một token đã ký không tự được cập nhật khi role mapping hoặc client scope thay đổi. Dùng token cũ để kiểm tra cấu hình mới có thể tạo kết luận sai theo cả hai hướng.
+A signed token is not automatically updated when role mappings or client scopes change. Using an old token to test a new configuration can produce false conclusions in both directions.
 
-### 7.2. Giải mã không đồng nghĩa xác minh
+### 7.2. Decoding Is Not Verification
 
-Đọc payload của JWT chỉ cho biết chuỗi token đang chứa gì. Trước khi tin dữ liệu, bên sử dụng cần xác minh chữ ký và những điều kiện phù hợp như:
+Reading a JWT payload only tells you what the token string contains. Before trusting data, the consumer must verify the signature and appropriate conditions such as:
 
-- Issuer có đúng hệ thống được tin cậy không?
-- Audience có bao gồm API đích không?
-- Token còn trong thời gian hiệu lực không?
-- Loại token có phù hợp để gọi tài nguyên không?
-- Thuật toán và khóa xác minh có tuân theo cấu hình tin cậy không?
+- Does the issuer match the trusted system?
+- Does the audience include the target API?
+- Is the token within its validity window?
+- Is the token type appropriate for calling the resource?
+- Do algorithms and verification keys follow trusted configuration?
 
-Không dùng ID token thay access token để gọi API chỉ vì ID token có thông tin người dùng dễ đọc. Không gửi token thật lên công cụ giải mã công khai khi chẩn đoán.
+Do not use an ID token instead of an access token to call an API merely because the ID token has readable user info. Do not send real tokens to public decoding tools during diagnosis.
 
-### 7.3. Đọc đúng namespace role
+### 7.3. Read the Right Role Namespace
 
-Một cấu trúc OIDC thường gặp, khi mapper được cấu hình tương ứng:
+A common OIDC structure, when mappers are configured accordingly:
 
 ```json
 {
@@ -286,205 +286,205 @@ Một cấu trúc OIDC thường gặp, khi mapper được cấu hình tương 
 }
 ```
 
-Đây là phần claim minh họa, không phải JWT hoàn chỉnh hay cấu trúc bắt buộc cho mọi realm. Với hợp đồng này, `course.edit` phải được tìm trong `resource_access.course-api.roles`, không phải tùy ý tìm chuỗi ở bất kỳ vị trí nào.
+This is an illustrative claim snippet, not a complete JWT or mandatory structure for every realm. Under this contract, `course.edit` must be looked up in `resource_access.course-api.roles`, not searched arbitrarily anywhere as a string.
 
-Client khởi tạo `editor-web`, audience `course-api` và namespace role `course-api` có ý nghĩa khác nhau. Cùng một role của người dùng có thể được phát cho client này nhưng bị loại khỏi token của client khác.
+Initiating client `editor-web`, audience `course-api`, and role namespace `course-api` have distinct meanings. The same role on a user can be emitted for one client yet excluded from another client's token.
 
-### 7.4. Kiểm tra phạm vi và mapper
+### 7.4. Inspect Scope and Mappers
 
-Nếu role có hiệu lực nhưng không có trong token, kiểm tra:
+If a role is effective yet absent from the token, check:
 
-1. `Full Scope Allowed` và role scope mapping của client.
-2. Dedicated scope và client scope dùng chung.
-3. Default scope và optional scope thực sự áp dụng trong yêu cầu.
-4. Điều kiện role để scope được sử dụng nếu có.
-5. Protocol mapper và loại token mà mapper phát dữ liệu vào.
-6. Mapper tùy biến hoặc hardcoded ảnh hưởng tới claim.
+1. `Full Scope Allowed` and role scope mappings of the client.
+2. Dedicated scope and shared client scopes.
+3. Default scopes and optional scopes actually applied in the request.
+4. Role conditions for a scope to be used, if any.
+5. Protocol mappers and which token type the mapper emits data into.
+6. Custom or hardcoded mappers affecting claims.
 
-Client được phép nhận một role không tự cấp role đó cho người dùng. Ngược lại, người dùng có role không buộc mọi client phải nhận nó.
+A client being permitted to receive a role does not automatically grant that role to users. Conversely, a user holding a role does not force every client to receive it.
 
-### 7.5. Với SAML
+### 7.5. With SAML
 
-Kiểm tra assertion được phát cho đúng Service Provider, đúng người dùng và đúng thời điểm. Xác minh chữ ký, issuer, audience, thời gian và điều kiện theo cấu hình SAML của hệ thống.
+Verify the assertion is issued for the right Service Provider, right user, and right timestamp. Verify signature, issuer, audience, timestamps, and conditions per the system's SAML configuration.
 
-Role có thể được ánh xạ vào attribute với tên và định dạng riêng. Không áp dụng đường dẫn claim OIDC như `resource_access` cho một assertion SAML nếu hợp đồng thực tế không dùng cách biểu diễn đó.
+Roles can be mapped into attributes with custom names and formats. Do not apply OIDC claim paths such as `resource_access` to a SAML assertion if the actual contract does not use that representation.
 
-## 8. Kiểm tra quyết định trên tài nguyên
+## 8. Inspecting Decisions at the Resource
 
-Có role `course.edit` chưa trả lời đầy đủ câu hỏi An được sửa khóa học nào.
+Having the `course.edit` role does not fully answer which courses An is allowed to edit.
 
-Ví dụ chính sách:
-
-```text
-Cho sửa khóa học nếu:
-- token hợp lệ cho course-api;
-- người dùng có course.edit;
-- người dùng thuộc tenant sở hữu khóa học;
-- tài nguyên đang ở trạng thái cho phép chỉnh sửa;
-- đáp ứng điều kiện xác thực bổ sung nếu đây là thao tác nhạy cảm.
-```
-
-Nếu khóa học thuộc tenant B còn An chỉ được tham gia tenant A, API cần từ chối dù role chức năng đúng.
-
-### 8.1. Nguồn quyền có thể nằm ngoài role Keycloak
-
-Ứng dụng có thể còn dùng:
-
-- Quan hệ chủ sở hữu trong cơ sở dữ liệu.
-- Danh sách thành viên dự án hoặc tổ chức.
-- Chính sách theo trạng thái giao dịch.
-- Cấp độ xác thực hoặc độ mới của lần xác thực.
-- Dịch vụ quyết định quyền riêng.
-
-Cần kiểm kê các nguồn này. Nếu ứng dụng cấp quyền từ một bảng riêng, gỡ role trong Keycloak không nhất thiết đủ để thu hồi toàn bộ khả năng truy cập.
-
-### 8.2. Khi dùng Keycloak Authorization Services
-
-Nếu resource server được cấu hình dùng Authorization Services, quyết định có thể kết hợp resource, scope và các policy theo cấu hình. Công cụ đánh giá chính sách của phiên bản đang dùng có thể hỗ trợ giải thích một tình huống.
-
-Tuy nhiên, đánh giá mô phỏng cần đúng người dùng, resource, scope và ngữ cảnh. Kết quả mô phỏng không chứng minh mọi yêu cầu thực tế đều sử dụng cùng đầu vào hoặc cùng cơ chế thực thi.
-
-Nếu token chứa permission, chẳng hạn trong cấu trúc `authorization.permissions` theo luồng được triển khai, cần kiểm tra permission đó đối với đúng resource và scope. Không quy đổi mọi permission thành một role chung, và không mặc định mọi token Keycloak đều là token có permission kiểu này.
-
-### 8.3. Introspection không phải câu trả lời đầy đủ về quyền
-
-Kết quả `active: true` từ introspection không đồng nghĩa được phép sửa mọi tài nguyên. Nó là dữ liệu về trạng thái token theo endpoint và cấu hình tương ứng; ứng dụng vẫn phải kiểm tra audience, quyền và ngữ cảnh cần thiết.
-
-Nếu có cache introspection hoặc cache quyết định quyền, thời gian cache cũng ảnh hưởng độ mới của kết quả kiểm tra.
-
-## 9. Quy trình điều tra khi người dùng bị từ chối
-
-Ví dụ: An đáng lẽ được sửa khóa học nhưng nhận `403`.
-
-### Bước 1: Tái hiện đúng yêu cầu
-
-Dùng đúng client, người dùng và tài nguyên. Ghi mã tương quan để đối chiếu log. Không chỉ gọi một endpoint bất kỳ rồi suy luận cho toàn bộ ứng dụng.
-
-### Bước 2: Xác định điểm từ chối
-
-Kiểm tra yêu cầu bị từ chối ở gateway, API, bộ kiểm tra token hay chính sách nghiệp vụ. Mã HTTP là dấu hiệu hữu ích nhưng không đủ để xác định nguyên nhân; một số hệ thống có thể cố ý trả mã khác để hạn chế lộ thông tin tài nguyên.
-
-### Bước 3: Kiểm tra role hiệu lực
-
-Nếu thiếu `course.edit`, truy vết mapping, group, composite và nguồn cấp phát. Xác định quyền thiếu là cấu hình sai hay người dùng thực sự chưa được phê duyệt.
-
-### Bước 4: Kiểm tra token
-
-Nếu role hiệu lực có, xem scope và mapper. Kiểm tra token mới và vị trí claim. Đối chiếu issuer, audience, thời hạn và loại token.
-
-### Bước 5: Kiểm tra điều kiện tài nguyên
-
-Nếu token đúng, kiểm tra tenant, chủ sở hữu, trạng thái khóa học và các policy bổ sung. Không mở rộng role để vượt qua một điều kiện tài nguyên đang hoạt động đúng.
-
-### Bước 6: Sửa đúng lớp và thử lại
-
-Sau thay đổi, thử một thao tác được phép và một thao tác cần tiếp tục bị chặn. Nếu chỉ thử trường hợp thành công, có thể đã giải quyết lỗi bằng cách cấp quyền quá rộng.
-
-## 10. Quy trình điều tra khi người dùng được phép ngoài dự kiến
-
-Ví dụ: đã gỡ role trực tiếp `course.publish`, nhưng An vẫn xuất bản được.
-
-Cần kiểm tra theo các nhánh:
+Example policy:
 
 ```text
-An còn role hiệu lực không?
-├── Có → truy đường cấp còn lại: group, cha, composite, mặc định, đồng bộ
-└── Không
-    ├── Token cũ còn role?
-    ├── Ứng dụng dùng cache hoặc phiên quyền cũ?
-    ├── Nguồn quyền khác còn cho phép?
-    ├── API kiểm tra sai claim hoặc sai audience?
-    └── Có đường xử lý bỏ qua kiểm tra quyền?
+Allow editing course if:
+- token is valid for course-api;
+- user has course.edit;
+- user belongs to the tenant owning the course;
+- resource is in a state allowing edits;
+- additional authentication conditions are met if this is a sensitive operation.
 ```
 
-Thêm một role tên `deny-publish` không tự phủ định `course.publish` trong mô hình role mapping cộng quyền thông thường. Nếu cần từ chối theo điều kiện, phải có chính sách được thực thi thực sự.
+If the course belongs to tenant B while An only participates in tenant A, the API must deny even though the functional role matches.
 
-Nếu yêu cầu thu hồi có tính khẩn cấp, cần xử lý truy cập đang tồn tại theo thiết kế của hệ thống, bao gồm phiên, refresh token, access token cũ và cache ứng dụng. Không chờ một cuộc rà soát mapping hoàn tất mới thực hiện các bước ngăn truy cập đã được quy trình ứng phó cho phép.
+### 8.1. Permission Sources May Lie Outside Keycloak Roles
 
-## 11. So sánh trước và sau thay đổi
+Applications may also use:
 
-Nên lưu snapshot tối thiểu phục vụ yêu cầu kiểm tra:
+- Ownership relationships in a database.
+- Project or organization membership lists.
+- Policies based on transaction state.
+- Authentication level or authentication recency.
+- A dedicated policy decision service.
+
+Inventory these sources. If an application grants permissions from a separate table, removing a role in Keycloak is not necessarily sufficient to revoke all access capabilities.
+
+### 8.2. When Using Keycloak Authorization Services
+
+If a resource server is configured to use Authorization Services, decisions can combine resources, scopes, and configured policies. The policy evaluation tool provided by your version can help explain a scenario.
+
+However, simulated evaluation must use the exact user, resource, scope, and context. Simulation results do not prove every real request uses the same inputs or the same enforcement mechanism.
+
+If a token contains permissions, such as in an `authorization.permissions` structure under a deployed flow, verify those permissions against the right resource and scope. Do not flatten every permission into a generic role, and do not assume every Keycloak token is a token with permissions of this kind.
+
+### 8.3. Introspection Is Not a Complete Answer About Permissions
+
+An `active: true` result from introspection does not mean permission to edit every resource. It is data about token state according to the corresponding endpoint and configuration; the application still must check audience, permissions, and required context.
+
+If introspection caches or permission-decision caches exist, cache TTLs also affect the freshness of check results.
+
+## 9. Investigation Workflow When a User Is Denied
+
+Example: An should be able to edit a course yet receives `403`.
+
+### Step 1: Reproduce the Exact Request
+
+Use the exact client, user, and resource. Record the correlation ID to match logs. Do not call an arbitrary endpoint and extrapolate to the entire application.
+
+### Step 2: Identify the Denial Point
+
+Check whether the request was denied at the gateway, API, token validator, or business policy. HTTP status codes are useful signals but insufficient to determine cause; some systems intentionally return different status codes to limit resource information disclosure.
+
+### Step 3: Check Effective Roles
+
+If `course.edit` is missing, trace mappings, groups, composites, and provisioning sources. Determine whether the missing permission is a misconfiguration or the user genuinely has not been approved.
+
+### Step 4: Inspect the Token
+
+If the effective role exists, check scopes and mappers. Inspect a fresh token and claim locations. Check issuer, audience, expiration, and token type.
+
+### Step 5: Check Resource Conditions
+
+If the token is right, check tenant, owner, course state, and additional policies. Do not broaden roles to bypass a resource condition that is working as designed.
+
+### Step 6: Fix the Right Layer and Retest
+
+After changing, test an allowed operation and an operation that must remain blocked. If you test only the success case, you may have fixed the error by granting overly broad permissions.
+
+## 10. Investigation Workflow When a User Is Unexpectedly Allowed
+
+Example: the direct role `course.publish` was removed, yet An can still publish.
+
+Check along the branches:
 
 ```text
-Định danh đích và ngữ cảnh client
-Role hiệu lực trước thay đổi
-Nguồn của các role liên quan
-Thay đổi được thực hiện
-Role hiệu lực sau thay đổi
-Claim từ token phát sau thay đổi
-Kết quả yêu cầu được phép và bị từ chối
-Thời điểm và mã tương quan
+Does An still have the effective role?
+├── Yes → trace remaining grant paths: groups, parents, composites, defaults, sync
+└── No
+    ├── Does an old token still have the role?
+    ├── Is the application using cached or stale permission sessions?
+    ├── Does another permission source still allow it?
+    ├── Is the API checking the wrong claim or wrong audience?
+    └── Is there a code path bypassing permission checks?
 ```
 
-Không cần lưu toàn bộ token hoặc toàn bộ hồ sơ cá nhân vào biên bản để chứng minh một role đã thay đổi. Có thể ghi dữ liệu đã chọn lọc, thời điểm và tham chiếu log trong hệ thống được bảo vệ.
+Adding a role named `deny-publish` does not automatically negate `course.publish` in a standard additive role-mapping model. If conditional denial is needed, there must be a policy actually enforced.
 
-Đối với thay đổi group cha hoặc composite, snapshot một người dùng có thể không đủ. Cần đánh giá các thành viên và client bị ảnh hưởng, thử tài khoản đại diện và có cách phát hiện chênh lệch ngoài dự kiến.
+If revocation is urgent, handle active access per system design, including sessions, refresh tokens, old access tokens, and application caches. Do not wait for a complete mapping audit before taking access-blocking steps authorized by incident response procedures.
 
-## 12. Phiên, cache và môi trường nhiều node
+## 11. Comparing Before and After Changes
 
-Trong hệ thống phân tán, có nhiều trạng thái với thời điểm cập nhật khác nhau:
+Keep a minimal snapshot to support inspection requirements:
 
-- Dữ liệu role và group trong kho danh tính.
-- Dữ liệu từ provider liên bang hoặc đồng bộ ngoài.
-- Cache tại các thành phần IAM.
-- Token đang nằm trên client.
-- Cookie và quyền được cache trong ứng dụng.
-- Cache quyết định ở gateway hoặc dịch vụ phân quyền.
+```text
+Target identifier and client context
+Effective roles before change
+Sources of relevant roles
+Change performed
+Effective roles after change
+Claims from token issued after change
+Results of allowed and denied requests
+Timestamp and correlation ID
+```
 
-Khi kiểm tra qua load balancer, cần dùng đường truy cập mà người dùng thật đang sử dụng. Nếu cùng điều kiện nhưng kết quả thay đổi giữa các yêu cầu, điều tra node xử lý, cache, thời điểm token và phiên bản cấu hình trước khi kết luận do role.
+There is no need to store full tokens or full personal profiles in records to prove a role changed. You can record selective data, timestamps, and log references in a protected system.
 
-Đọc lại quyền ở Keycloak không viết lại token cũ. Đăng xuất cũng không phải cam kết mọi API xác minh JWT cục bộ sẽ từ chối access token đang còn hạn. Mức thu hồi cần được thiết kế và kiểm chứng theo yêu cầu của từng tài nguyên.
+For parent-group or composite changes, a single-user snapshot may not suffice. Assess affected members and clients, test representative accounts, and have a way to detect unintended drift.
 
-Không sửa trực tiếp cơ sở dữ liệu Keycloak để làm kết quả kiểm tra khớp mong muốn. Cách này có thể bỏ qua logic provider, cache và cơ chế quản trị được hỗ trợ.
+## 12. Sessions, Caches, and Multi-Node Environments
 
-## 13. Kiểm tra service account
+In distributed systems, multiple states update on different timelines:
 
-Trong luồng machine-to-machine, principal đang sử dụng có thể là service account của client thay vì một người dùng cuối.
+- Role and group data in the identity store.
+- Data from federated providers or external sync.
+- Caches within IAM components.
+- Tokens held on clients.
+- Cookies and permissions cached inside applications.
+- Decision caches at gateways or authorization services.
 
-Cần xác nhận:
+When testing behind a load balancer, use the access path real users use. If results vary across requests under identical conditions, investigate handling nodes, caches, token timestamps, and configuration versions before blaming roles.
 
-1. Token thực sự được phát theo client credentials hay một luồng khác.
-2. Service account nào tương ứng với client đó.
-3. Role hiệu lực được gán cho service account.
-4. Role scope mapping và mapper của client.
-5. Audience và điều kiện truy cập tại API.
+Re-reading permissions in Keycloak does not rewrite old tokens. Logging out also does not guarantee every API performing local JWT verification will reject unexpired access tokens. Required revocation strength must be designed and verified per resource requirements.
 
-Một tài khoản quản trị con người có quyền gọi API không chứng minh service account cũng có quyền đó. Ngược lại, token của máy có quyền thao tác không phải bằng chứng người dùng cuối đã được cấp hoặc đã phê duyệt cùng hành động.
+Do not edit the Keycloak database directly to make test results match expectations. Doing so can bypass provider logic, caches, and supported governance mechanisms.
 
-## 14. Ma trận kiểm tra thực hành
+## 13. Inspecting Service Accounts
 
-Một bộ kiểm tra nên có cả trường hợp được phép và bị từ chối, đồng thời xét nhiều đường cấp.
+In machine-to-machine flows, the active principal may be a client's service account rather than an end user.
 
-| Tình huống | Điều cần chứng minh |
+Confirm:
+
+1. Whether the token was actually issued via client credentials or another flow.
+2. Which service account corresponds to that client.
+3. Effective roles assigned to the service account.
+4. Role scope mappings and mappers of the client.
+5. Audience and access conditions at the API.
+
+A human admin account having permission to call an API does not prove the service account also has that permission. Conversely, a machine token having permission to act is not proof that an end user was granted or approved the same action.
+
+## 14. Practical Test Matrix
+
+A test suite should include both allow and deny cases, while covering multiple grant paths.
+
+| Case | What to prove |
 |---|---|
-| Người dùng chỉ có role trực tiếp | Nguồn cấp và claim đúng như thiết kế |
-| Không có role trực tiếp nhưng nhận qua group | Quyền hiệu lực vẫn được nhận diện |
-| Nhận role từ group cha | Không bỏ sót ảnh hưởng của cấu trúc group |
-| Nhận role qua composite lồng | Tập role được mở rộng đầy đủ |
-| Cùng role được cấp bằng hai đường | Gỡ một đường chưa làm mất role |
-| Người dùng có role nhưng client giới hạn scope | Token hẹp hơn tập role gốc đúng chủ đích |
-| Client cho phép nhận role nhưng người dùng không có | Không tự tạo quyền |
-| Token có role nhưng sai audience | API từ chối |
-| Token mới không còn role, token cũ còn role | Hành vi truy cập khớp chính sách thời hạn và thu hồi |
-| Role chức năng đúng nhưng tenant sai | API bảo vệ đúng phạm vi dữ liệu |
-| Đồng bộ nguồn ngoài chạy lại | Quyền không xuất hiện lại ngoài quyết định đã phê duyệt |
-| Service account có tập quyền khác người dùng | Kiểm tra đúng principal của yêu cầu |
-| Tài khoản bị hạn chế nhưng còn token đã phát | Xác nhận tác động thực tế theo thiết kế thu hồi |
-| Đánh giá policy khác yêu cầu thật | Phát hiện khác biệt đầu vào hoặc điểm thực thi |
+| User has only direct role | Grant source and claims match design |
+| No direct role yet received via group | Effective permission is still recognized |
+| Received role from parent group | Impact of group structure is not missed |
+| Received role via nested composite | Role set is fully expanded |
+| Same role granted via two paths | Removing one path does not remove the role |
+| User has role yet client restricts scope | Token is intentionally narrower than full role set |
+| Client allows receiving role yet user lacks it | Does not automatically create permissions |
+| Token has role yet wrong audience | API rejects |
+| New token lacks role, old token keeps role | Access behavior matches lifetime and revocation policy |
+| Functional role matches yet wrong tenant | API protects data scope properly |
+| External source sync runs again | Permission does not reappear outside approved decisions |
+| Service account has different role set than user | Inspect the exact principal of the request |
+| Account restricted while issued tokens remain | Verify actual effect per revocation design |
+| Policy evaluation differs from real request | Detect input or enforcement-point differences |
 
-Bài thực hành có thể dùng một realm thử nghiệm, hai client đăng nhập và một client API. Tạo ba người dùng: một người nhận role trực tiếp, một người qua group/composite và một người không có role. Phát token cho từng client, so sánh kết quả và thử cùng hành động trên tài nguyên được phép lẫn tài nguyên thuộc tenant khác.
+An exercise can use one test realm, two login clients, and one API client. Create three users: one receiving roles directly, one via group/composite, and one without roles. Issue tokens for each client, compare results, and try the same action on both allowed resources and resources belonging to another tenant.
 
-Sau đó gỡ một đường cấp, phát token mới và thử lại token cũ trong môi trường kiểm soát. Mục tiêu là quan sát sự khác nhau giữa dữ liệu danh tính hiện tại, nội dung token đã phát và quyết định của ứng dụng.
+Then remove one grant path, issue a fresh token, and retry the old token in a controlled environment. The goal is observing the difference between current identity data, issued token contents, and application decisions.
 
-## 15. Kết quả của một bản kiểm tra tốt
+## 15. Output of a Good Inspection
 
-Một bản kiểm tra quyền hiệu lực cần giải thích được:
+An effective-permissions inspection should be able to explain:
 
-- Chủ thể và ngữ cảnh nào đã được kiểm tra.
-- Role hoặc permission liên quan đến từ đâu.
-- Quyền nào được mang trong token hiện tại và vì sao.
-- Tài nguyên cho phép hoặc từ chối dựa trên điều kiện nào.
-- Những trạng thái cũ hoặc cache nào còn ảnh hưởng.
-- Thay đổi nào cần thực hiện nếu kết quả không đúng yêu cầu.
+- Which principal and context were inspected.
+- Where relevant roles or permissions came from.
+- Which permissions are carried in the current token and why.
+- Based on which conditions the resource allowed or denied access.
+- Which stale states or caches still exert influence.
+- Which changes must be made if results fail to meet requirements.
 
-Không nên kết luận `người dùng là editor` rồi coi mọi hành động đều đã được kiểm chứng. Kết luận có giá trị vận hành phải gắn với role có phạm vi, client, token, tài nguyên và thời điểm. Khi các bằng chứng đó khớp nhau, đội IAM và đội ứng dụng mới có thể xác nhận quyền đã được cấp đúng hoặc thu hồi đúng.
+Do not conclude `user is editor` and treat all actions as verified. An operationally valuable conclusion must be anchored to scoped roles, client, token, resource, and timestamp. Only when those pieces of evidence align can IAM and application teams confirm permissions were properly granted or properly revoked.

@@ -1,81 +1,81 @@
-# Step-up authentication cùng ACR và mức xác thực
+# Step-Up Authentication with ACR and Authentication Levels
 
-Một phiên đăng nhập đủ để xem khóa học chưa chắc đủ để xuất dữ liệu người học, thay đổi thông tin khôi phục hoặc phát hành chứng chỉ. **Step-up authentication** cho phép hệ thống yêu cầu mức xác thực cao hơn hoặc một lần xác thực mới hơn khi người dùng thực hiện hành động nhạy cảm.
+A login session sufficient to view a course is not necessarily sufficient to export learner data, change recovery details, or issue certificates. **Step-up authentication** lets a system demand a higher authentication level or a fresher authentication event when a user performs a sensitive action.
 
-Trong Keycloak, step-up có thể phối hợp các authentication flow, mức xác thực nội bộ **LoA**, giá trị **ACR** của giao thức và chính sách kiểm tra tại ứng dụng/API. Chỉ thêm OTP vào một màn hình hoặc gửi `acr_values` trong URL chưa tạo thành một cơ chế kiểm soát hoàn chỉnh.
+In Keycloak, step-up can combine authentication flows, internal authentication levels (**LoA**), protocol **ACR** values, and verification policies at the application/API. Merely adding OTP to a screen or sending `acr_values` in a URL does not constitute a complete control mechanism.
 
-Bài học dùng OIDC làm ví dụ chính, với cấu hình quản trị và HTTP/JavaScript phổ thông. Các nguyên tắc không phụ thuộc ngôn ngữ hay framework của ứng dụng.
+This lesson uses OIDC as the primary example, with admin configuration and general HTTP/JavaScript. The principles are independent of application language or framework.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt step-up, MFA, tái xác thực và phân quyền.
-- Giải thích ACR, AMR, LoA và các mốc thời gian trong token.
-- Ánh xạ ACR sang LoA và xây dựng cấu trúc Browser flow hỗ trợ step-up.
-- Gửi yêu cầu ACR bắt buộc bằng `claims` và hiểu giới hạn của `acr_values`.
-- Kiểm tra kết quả tại RP và thực thi chính sách ở API.
-- Kiểm thử tuổi của mức xác thực, SSO, refresh và các đường IdP liên quan.
+- Distinguish step-up, MFA, re-authentication, and authorization.
+- Explain ACR, AMR, LoA, and timestamps inside tokens.
+- Map ACR to LoA and build a Browser flow structure supporting step-up.
+- Request a mandatory ACR using `claims` and understand the limits of `acr_values`.
+- Verify outcomes at the RP and enforce policies at the API.
+- Test authentication level age, SSO, refresh, and related IdP paths.
 
-## 2. Step-up giải quyết vấn đề gì?
+## 2. What Problem Does Step-Up Solve?
 
-Giả sử nền tảng học tập có chính sách:
+Suppose the learning platform has a policy:
 
-| Hành động | Quyền nghiệp vụ | Điều kiện xác thực |
+| Action | Business Permission | Authentication Condition |
 | --- | --- | --- |
-| Xem nội dung khóa học | Có quyền truy cập khóa học | Mức cơ bản |
-| Xuất danh sách kết quả của học viên | Có quyền xuất dữ liệu | Mức mạnh, đáp ứng chính sách độ mới |
-| Phát hành chứng chỉ | Có quyền phát hành | Mức mạnh và hoàn tất xác nhận thao tác |
+| View course content | Has course access permission | Basic level |
+| Export learner score list | Has data export permission | Strong level, satisfies freshness policy |
+| Issue certificate | Has issuance permission | Strong level and operation confirmation completed |
 
-Có quyền nghiệp vụ và đạt mức xác thực là hai điều kiện riêng. Một người không có quyền phát hành chứng chỉ không được quyền đó chỉ vì vừa nhập OTP thành công.
+Having business permission and achieving an authentication level are two separate conditions. Someone lacking certificate issuance permission does not gain that permission just by entering a valid OTP.
 
-Step-up có thể tái sử dụng phần xác thực còn hợp lệ. Ví dụ, người dùng đã đăng nhập bằng mật khẩu và còn hiệu lực ở mức cơ bản; khi yêu cầu mức mạnh, Keycloak có thể chỉ yêu cầu yếu tố bổ sung còn thiếu thay vì bắt nhập lại tất cả.
+Step-up can reuse still-valid authentication parts. For example, a user logged in with a password and still valid at the basic level; when the strong level is requested, Keycloak can prompt only for the missing additional factor instead of making them re-enter everything.
 
-### 2.1. Phân biệt các khái niệm gần nhau
+### 2.1. Distinguish Closely Related Concepts
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| MFA | Xác thực bằng nhiều yếu tố theo chính sách |
-| Step-up | Nâng ngữ cảnh xác thực để đáp ứng yêu cầu của một hoạt động |
-| Tái xác thực | Yêu cầu người dùng chứng minh danh tính lại vì chính sách hoặc độ mới |
-| Phân quyền | Quyết định người dùng có được thực hiện hành động trên tài nguyên hay không |
-| Xác nhận giao dịch | Gắn sự đồng ý/xác nhận với nội dung thao tác cụ thể |
+| MFA | Authentication using multiple factors per policy |
+| Step-up | Elevating authentication context to satisfy an operation's requirement |
+| Re-authentication | Requiring the user to prove identity again due to policy or freshness |
+| Authorization | Deciding whether the user is permitted to perform an action on a resource |
+| Transaction confirmation | Binding consent/confirmation to the contents of a specific operation |
 
-Step-up có thể yêu cầu MFA, nhưng không phải mọi step-up đều chỉ là thêm OTP. Một hệ thống có thể yêu cầu xác thực lại gần đây, một phương thức khác hoặc một ngữ cảnh đảm bảo cụ thể. Đồng thời, nhập OTP không tự ràng buộc token với nội dung của một giao dịch duy nhất.
+Step-up can require MFA, yet not every step-up is merely adding OTP. A system might require recent re-authentication, a different method, or a specific assurance context. Meanwhile, entering an OTP does not automatically bind a token to the payload of a single transaction.
 
-## 3. ACR, AMR và LoA có vai trò khác nhau
+## 3. ACR, AMR, and LoA Serve Different Roles
 
-### 3.1. ACR: tên của ngữ cảnh xác thực
+### 3.1. ACR: Name of the Authentication Context
 
-`acr` là **Authentication Context Class Reference**. Nó biểu diễn lớp/ngữ cảnh mà sự kiện xác thực đã đáp ứng theo thỏa thuận giữa bên phát hành và bên sử dụng.
+`acr` stands for **Authentication Context Class Reference**. It expresses the class/context that the authentication event satisfied according to an agreement between the issuer and the relying party.
 
-Ví dụ hai giá trị do hệ thống tự định nghĩa:
+Examples of two system-defined values:
 
 ```text
 urn:training:acr:basic
 urn:training:acr:strong
 ```
 
-Các chuỗi trên không phải giá trị chuẩn có sẵn với ý nghĩa toàn cầu. Tổ chức phải quy định rõ từng giá trị yêu cầu những cơ chế và điều kiện nào.
+These strings are not built-in standard values with global meaning. The organization must explicitly define which mechanisms and conditions each value requires.
 
-### 3.2. LoA: mức số dùng trong điều kiện flow của Keycloak
+### 3.2. LoA: Numeric Level Used in Keycloak Flow Conditions
 
-**Level of Authentication**, viết tắt LoA, là mức số Keycloak sử dụng trong logic step-up. Một ánh xạ minh họa:
+**Level of Authentication**, abbreviated LoA, is the numeric level Keycloak uses in step-up logic. An illustrative mapping:
 
-| ACR | LoA | Ý nghĩa nội bộ ví dụ |
+| ACR | LoA | Example Internal Meaning |
 | --- | --- | --- |
-| `urn:training:acr:basic` | 1 | Xác thực nền bằng mật khẩu trong flow đã thiết kế |
-| `urn:training:acr:strong` | 2 | Hoàn tất nền và yếu tố OTP bổ sung theo chính sách |
+| `urn:training:acr:basic` | 1 | Baseline password authentication in the designed flow |
+| `urn:training:acr:strong` | 2 | Baseline plus additional OTP factor per policy |
 
-Keycloak cho phép cấu hình ánh xạ ở cấp realm và có khả năng cấu hình liên quan ở cấp client. Giữ ý nghĩa nhất quán trong realm giúp tránh việc cùng mức số lại đại diện cho các điều kiện khác nhau giữa các ứng dụng. [Hướng dẫn Keycloak về ACR to LoA mapping](https://www.keycloak.org/docs/latest/server_admin/index.html#_acr-to-loa-mapping).
+Keycloak allows configuring mappings at the realm level and supports related client-level configuration. Keeping meanings consistent within a realm avoids having the same number represent different conditions across applications. [Keycloak guide on ACR to LoA mapping](https://www.keycloak.org/docs/latest/server_admin/index.html#_acr-to-loa-mapping).
 
-Không suy ra “LoA 2” tự động là NIST AAL2 hoặc một mức chứng nhận tiêu chuẩn khác. Tên và số chỉ có giá trị khi cấu hình xác thực, vòng đời credential và các điều kiện vận hành thực sự đáp ứng hồ sơ được công bố.
+Do not infer that "LoA 2" automatically equals NIST AAL2 or another standard certification level. Names and numbers only carry validity when authentication configuration, credential lifecycle, and operational conditions truly meet the published profile.
 
-### 3.3. AMR: các phương thức đã sử dụng
+### 3.3. AMR: Methods Used
 
-`amr` là **Authentication Methods References**, thường là một mảng định danh phương thức. Nó có thể giúp mô tả những cơ chế đã tham gia xác thực.
+`amr` stands for **Authentication Methods References**, usually an array of method identifiers. It can help describe which mechanisms participated in authentication.
 
-Ví dụ payload minh họa:
+Illustrative payload example:
 
 ```json
 {
@@ -84,37 +84,37 @@ Ví dụ payload minh họa:
 }
 ```
 
-Không giả định mọi token Keycloak mặc định luôn chứa mảng này hoặc dùng đúng các nhãn trong ví dụ. Cần kiểm tra mapper và cấu hình claim thực tế.
+Do not assume every Keycloak token includes this array by default or uses the exact labels in the example. Inspect actual mappers and claim configuration.
 
-`acr` diễn đạt ngữ cảnh đáp ứng chính sách; `amr` mô tả phương thức. Không nên chỉ đếm số phần tử `amr` rồi tự kết luận mức đảm bảo đã đạt.
+`acr` expresses the policy-satisfying context; `amr` describes methods. Do not simply count elements in `amr` to conclude an assurance level was achieved.
 
-### 3.4. ACR không có thứ tự từ vựng
+### 3.4. ACR Has No Lexicographical Order
 
-Các chuỗi ACR không được so sánh bằng ký tự hoặc chuyển tùy tiện thành số. `strong` không tự “lớn hơn” `basic` ở giao thức.
+ACR strings are not compared alphabetically or arbitrarily converted to numbers. `strong` is not inherently "greater than" `basic` at the protocol level.
 
-RP/API nên có tập giá trị chấp nhận được theo issuer và chính sách. Nếu có nhiều ACR tương đương hoặc cao hơn yêu cầu, phải khai báo chúng một cách có chủ đích.
+The RP/API should maintain an accepted value set per issuer and policy. If multiple ACRs are equivalent to or higher than required, declare them intentionally.
 
-## 4. Thiết kế hợp đồng mức xác thực trước khi tạo flow
+## 4. Design the Authentication Level Contract Before Creating the Flow
 
-Một hợp đồng giữa Keycloak, RP và API nên trả lời:
+A contract between Keycloak, the RP, and the API should answer:
 
-| Câu hỏi | Ví dụ quyết định |
+| Question | Example Decision |
 | --- | --- |
-| Ai phát hành ACR được tin cậy? | Realm `training` tại issuer đã cấu hình |
-| Mức mạnh yêu cầu gì? | Mật khẩu nền và OTP đã được quản lý theo chính sách |
-| Có yêu cầu chống phishing không? | Nếu có, phải chọn phương thức và cấu hình đáp ứng mục tiêu đó |
-| Mức mạnh được tái sử dụng bao lâu? | 300 giây cho các yêu cầu xác thực tiếp theo |
-| API dựa vào claim nào? | ACR và dữ liệu độ mới đã được issuer cung cấp với ý nghĩa rõ ràng |
-| User chưa có credential phải làm gì? | Đăng ký qua quy trình được cho phép hoặc bị từ chối theo chính sách |
-| Đăng nhập qua IdP được đánh giá thế nào? | Có quy tắc riêng cho ngữ cảnh upstream và bước bổ sung |
+| Who issues trusted ACRs? | Realm `training` at the configured issuer |
+| What does the strong level require? | Baseline password and policy-managed OTP |
+| Is phishing resistance required? | If yes, select methods and configurations meeting that goal |
+| How long is the strong level reusable? | 300 seconds for subsequent authentication requests |
+| Which claims does the API rely on? | ACR and freshness data supplied by the issuer with clear semantics |
+| What must users without credentials do? | Enroll via permitted workflow or be denied per policy |
+| How are IdP logins evaluated? | Separate rules for upstream context and additional steps |
 
-Không gắn ACR mạnh bằng một hardcoded claim cho mọi token chỉ để API vượt qua kiểm tra. Chữ ký hợp lệ xác nhận issuer đã phát biểu claim đó; nó không sửa được một cấu hình issuer gán nhãn sai.
+Do not attach a strong ACR via a hardcoded claim on every token just so the API passes validation. A valid signature confirms the issuer stated that claim; it does not fix an issuer configuration that mislabels assurance.
 
-Tương tự, một OTP mới được thiết lập trong cùng lần đăng nhập không tự chứng minh user đã có yếu tố đó từ trước. Quy trình đăng ký và khôi phục credential là một phần của ý nghĩa mức xác thực.
+Similarly, an OTP newly set up during the same login attempt does not automatically prove the user possessed that factor beforehand. Credential enrollment and recovery workflows are part of the authentication level's meaning.
 
-## 5. Cấu trúc Browser flow hỗ trợ step-up
+## 5. Browser Flow Structure Supporting Step-Up
 
-Ví dụ cho tài khoản cục bộ sử dụng mật khẩu và OTP:
+Example for local accounts using password and OTP:
 
 ```text
 Browser step-up training                         Top-level
@@ -123,69 +123,69 @@ Browser step-up training                         Top-level
     ├── Level 1                                  Conditional
     │   ├── Conditional - Level Of Authentication Required
     │   │   ├── LoA = 1
-    │   │   └── Max Age = 3600 giây
+    │   │   └── Max Age = 3600 seconds
     │   └── Username Password Form               Required
     └── Level 2                                  Conditional
         ├── Conditional - Level Of Authentication Required
         │   ├── LoA = 2
-        │   └── Max Age = 300 giây
+        │   └── Max Age = 300 seconds
         └── OTP Form                             Required
 ```
 
-Đây là ví dụ hai mức có phạm vi rõ ràng, không phải bản thay thế đầy đủ cho mọi Browser flow trong một realm có Kerberos, passkey, organizations và nhiều IdP.
+This is a clearly scoped two-level example, not a full replacement for every Browser flow in a realm with Kerberos, passkeys, organizations, and multiple IdPs.
 
-Các bước cấu hình chính:
+Key configuration steps:
 
-1. Tạo một Browser flow tùy chỉnh trong môi trường thử nghiệm.
-2. Tạo nhánh mức cơ bản trước, chứa cơ chế xác thực đầu tiên phù hợp.
-3. Tạo nhánh mức cao hơn sau, chứa yếu tố bổ sung cần thiết.
-4. Đặt các subflow mức ở Conditional và điều kiện LoA ở Required.
-5. Đặt các bước xác thực cần thiết bên trong ở requirement đúng ý định.
-6. Cấu hình Max Age của từng mức.
-7. Gắn flow vào Browser binding hoặc phạm vi client thử nghiệm phù hợp.
+1. Create a custom Browser flow in the test environment.
+2. Create the baseline level branch first, containing the appropriate first-factor mechanism.
+3. Create the higher level branch afterward, containing the required additional factor.
+4. Set level subflows to Conditional and LoA conditions to Required.
+5. Set internal authentication steps to requirements matching intent.
+6. Configure Max Age for each level.
+7. Bind the flow to Browser binding or an appropriate test client scope.
 
-Keycloak có hướng dẫn cấu trúc step-up với Cookie, các Conditional LoA subflow và việc tái sử dụng mức đã đạt. Cần đối chiếu đúng tên execution và giao diện của phiên bản triển khai. [Hướng dẫn step-up authentication của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html#_step-up-flow).
+Keycloak provides guidance on structuring step-up with Cookie, Conditional LoA subflows, and reusing achieved levels. Match exact execution names and UI to the deployed version. [Keycloak step-up authentication guide](https://www.keycloak.org/docs/latest/server_admin/index.html#_step-up-flow).
 
-### 5.1. Sắp xếp từ mức thấp tới mức cao
+### 5.1. Order from Lower Level to Higher Level
 
-Nhánh đầu tiên phải chứa mức nền tối thiểu cần cho việc xác thực user. Keycloak mô tả việc nhánh LoA đầu tiên được chạy trong lần xác thực đầu khi user chưa có mức nào, vì vậy thứ tự không chỉ là cách trình bày trên giao diện.
+The first branch must contain the minimum baseline level needed to authenticate the user. Keycloak notes that the first LoA branch runs on the initial authentication when the user holds no level yet, so order is not merely visual presentation.
 
-Đặt nhánh mức cao lên trước có thể khiến người dùng luôn bị yêu cầu mức cao ngay trong lần đầu, kể cả hành vi mong muốn chỉ cần mức cơ bản.
+Putting the higher-level branch first can force users into the strong level on every initial login, even when desired behavior only requires the basic level.
 
-### 5.2. Không thay điều kiện LoA bằng “user đã cấu hình OTP”
+### 5.2. Do Not Replace LoA Conditions with "User Configured OTP"
 
-Hai điều kiện phục vụ hai câu hỏi khác nhau:
+The two conditions serve two different questions:
 
 ```text
-Conditional LoA: yêu cầu hiện tại và mức đã đạt có cần bước này không?
-User Configured: user đã có credential liên quan chưa?
+Conditional LoA: do the current request and achieved level require this step?
+User Configured: does the user already have the related credential?
 ```
 
-Nếu một nhánh mạnh chỉ chạy khi user đã có OTP, người chưa có OTP có thể bỏ qua nó tùy cấu trúc. Điều đó không được dùng để đáp ứng yêu cầu mức mạnh bắt buộc.
+If a strong branch only runs when the user already has OTP, users lacking OTP may bypass it depending on structure. That must not be used to satisfy a mandatory strong-level requirement.
 
-### 5.3. Cookie SSO và mức đã đạt phải được phối hợp đúng
+### 5.3. SSO Cookies and Achieved Levels Must Coordinate Properly
 
-Trong flow step-up đúng, SSO hỗ trợ tái sử dụng ngữ cảnh đã có trong giới hạn chính sách. User ở LoA 1 yêu cầu LoA 2 vẫn cần đáp ứng phần còn thiếu.
+In a proper step-up flow, SSO supports reusing existing context within policy limits. A user at LoA 1 requesting LoA 2 still has to fulfill the missing portion.
 
-Không tự ghép Cookie với một nhánh OTP thông thường rồi giả định toàn bộ cơ chế đạt mức và tuổi của từng mức đã được thiết lập. Cần dùng đúng logic step-up và kiểm tra ACR thực sự phát ra.
+Do not manually pair Cookie with an ordinary OTP branch and assume the entire level-achievement and per-level age mechanism is established. Use proper step-up logic and inspect the actual emitted ACR.
 
-## 6. Yêu cầu mức xác thực qua OIDC
+## 6. Requesting Authentication Level via OIDC
 
-### 6.1. `acr_values` là yêu cầu tự nguyện theo OIDC Core
+### 6.1. `acr_values` Is a Voluntary Request per OIDC Core
 
-Ví dụ:
+Example:
 
 ```text
 acr_values=urn:training:acr:strong
 ```
 
-Theo OIDC Core, tham số này yêu cầu ACR dưới dạng Voluntary Claim. Nó không phải lời bảo đảm rằng OP luôn từ chối nếu không đáp ứng mức mong muốn.
+Per OIDC Core, this parameter requests ACR as a Voluntary Claim. It is not a guarantee that the OP will always deny if the desired level is not met.
 
-Vì vậy, ứng dụng không được xem việc đã gửi `acr_values` là bằng chứng mức mạnh đã đạt.
+Therefore, applications must not treat having sent `acr_values` as proof that the strong level was achieved.
 
-### 6.2. `claims` với ACR essential
+### 6.2. `claims` with Essential ACR
 
-Khi hoạt động yêu cầu một ACR cụ thể, yêu cầu có thể dùng:
+When an operation requires a specific ACR, the request can use:
 
 ```json
 {
@@ -198,13 +198,13 @@ Khi hoạt động yêu cầu một ACR cụ thể, yêu cầu có thể dùng:
 }
 ```
 
-Với OP hỗ trợ tham số `claims`, quy tắc riêng cho ACR essential yêu cầu giá trị được đáp ứng; nếu không đáp ứng, kết quả phải được xem là xác thực thất bại. RP vẫn cần xác minh token và kiểm tra claim trả về. [OIDC Core, Requesting the acr Claim](https://openid.net/specs/openid-connect-core-1_0.html#acrSemantics).
+With an OP supporting the `claims` parameter, specific rules for essential ACR require the value to be satisfied; if unmet, the outcome must be treated as authentication failure. The RP must still validate tokens and inspect returned claims. [OIDC Core, Requesting the acr Claim](https://openid.net/specs/openid-connect-core-1_0.html#acrSemantics).
 
-Không đồng thời gửi yêu cầu ACR cụ thể bằng cả `acr_values` và `claims` rồi dựa vào một thứ tự ưu tiên tự suy ra. Hợp đồng tích hợp nên chọn một cách rõ ràng cho yêu cầu đó.
+Do not simultaneously send specific ACR requests via both `acr_values` and `claims` and rely on an assumed precedence order. The integration contract should pick one clear way for that request.
 
-### 6.3. Danh sách nhiều giá trị là danh sách chấp nhận
+### 6.3. A Multi-Value List Is an Acceptance List
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -220,11 +220,11 @@ Ví dụ:
 }
 ```
 
-Yêu cầu này cho phép một trong các giá trị được liệt kê. Nó không có nghĩa “luôn lấy giá trị mạnh nhất”. Nếu hành động chỉ chấp nhận strong, không thêm basic như một phương án dự phòng rồi vẫn cho thực hiện hành động.
+This request allows any one of the listed values. It does not mean "always pick the strongest value." If an action only accepts strong, do not include basic as a fallback and then allow the action anyway.
 
-### 6.4. Ví dụ bằng keycloak-js
+### 6.4. Example Using keycloak-js
 
-Adapter hỗ trợ option `acr` để tạo yêu cầu claim tương ứng:
+The adapter supports the `acr` option to construct the corresponding claim request:
 
 ```javascript
 await keycloak.login({
@@ -236,85 +236,85 @@ await keycloak.login({
 });
 ```
 
-Đây là yêu cầu bắt đầu một luồng tương tác qua trình duyệt. Ứng dụng cần cấu hình redirect URI hợp lệ và để cơ chế tích hợp xử lý state, nonce, PKCE và trao đổi code theo thiết kế.
+This initiates an interactive browser flow. The application must configure a valid redirect URI and let the integration mechanism handle state, nonce, PKCE, and code exchange as designed.
 
-Các option `acr`, `acrValues` và `maxAge` có mục đích khác nhau; tên option JavaScript không phải lý do để trộn các yêu cầu ACR mâu thuẫn. [Tài liệu Keycloak JavaScript adapter](https://www.keycloak.org/securing-apps/javascript-adapter).
+The `acr`, `acrValues`, and `maxAge` options serve distinct purposes; JavaScript option names are no reason to mix conflicting ACR requests. [Keycloak JavaScript adapter documentation](https://www.keycloak.org/securing-apps/javascript-adapter).
 
-## 7. Mức xác thực và độ mới là hai chiều riêng
+## 7. Authentication Level and Freshness Are Two Separate Dimensions
 
-Một token có thể mô tả mức mạnh nhưng sự kiện xác thực liên quan đã diễn ra từ lâu. Ngược lại, user vừa nhập mật khẩu nhưng chưa đạt phương thức mà chính sách mạnh yêu cầu.
+A token may describe a strong level while the associated authentication event occurred long ago. Conversely, a user may have just entered a password without meeting the method required by the strong policy.
 
-Cần phân biệt các mốc:
+Distinguish these timestamps and settings:
 
-| Thuộc tính/cấu hình | Vai trò |
+| Property / Setting | Role |
 | --- | --- |
-| `acr` | Lớp/ngữ cảnh xác thực được khẳng định |
-| `auth_time` | Thời điểm xác thực người dùng theo ngữ nghĩa mà OP cung cấp |
-| `iat` | Thời điểm token được phát hành |
-| `exp` | Thời hạn chấp nhận token |
-| `max_age` trong request OIDC | Giới hạn tuổi sự kiện xác thực cho yêu cầu tương ứng |
-| Max Age của điều kiện LoA | Thời gian một mức được tái sử dụng trong logic step-up của Keycloak |
+| `acr` | Asserted authentication context class |
+| `auth_time` | Time of user authentication per semantics provided by OP |
+| `iat` | Time the token was issued |
+| `exp` | Token acceptance expiration time |
+| `max_age` in OIDC request | Maximum age of the authentication event for that request |
+| Max Age on LoA condition | Duration a level remains reusable in Keycloak step-up logic |
 
-Không dùng `iat` thay cho `auth_time`: một token vừa được refresh có thể có `iat` mới mà không có lần nhập credential mới.
+Do not use `iat` in place of `auth_time`: a freshly refreshed token can have a new `iat` without a new credential entry.
 
-### 7.1. Max Age của LoA
+### 7.1. Max Age on LoA
 
-Trong ví dụ, LoA 2 có Max Age 300 giây. Khi một yêu cầu xác thực mới cần mức này, Keycloak xem mức đó còn đủ mới để tái sử dụng hay phải yêu cầu lại.
+In the example, LoA 2 has a Max Age of 300 seconds. When a new authentication request requires this level, Keycloak checks whether that level is still fresh enough to reuse or must be re-prompted.
 
-Đặt Max Age bằng 0 có ý nghĩa mức đó chỉ dùng cho lần xác thực hiện tại, không được tái sử dụng cho những yêu cầu xác thực SSO tiếp theo theo cơ chế này.
+Setting Max Age to 0 means that level applies only to the current authentication attempt and is not reused for subsequent SSO authentication requests under this mechanism.
 
-**Cấu hình này không tự biến mỗi request API thành một lần yêu cầu người dùng nhập OTP.** Nó điều khiển xử lý xác thực, không phải một bộ đếm giao dịch tại API.
+**This setting does not turn every API request into an OTP prompt for the user.** It governs authentication processing, not a per-transaction counter at the API.
 
-### 7.2. `max_age` trong yêu cầu OIDC
+### 7.2. `max_age` in OIDC Requests
 
-Ứng dụng có thể yêu cầu sự kiện xác thực đủ mới bằng `max_age`. Trong `keycloak-js`, option tương ứng là `maxAge`.
+An application can request a sufficiently recent authentication event using `max_age`. In `keycloak-js`, the corresponding option is `maxAge`.
 
-Nếu đồng thời yêu cầu mức mạnh và một giới hạn thời gian, cần kiểm thử chính xác bước nào bị yêu cầu lại. Không giả định `max_age=300` chỉ yêu cầu lại OTP nhưng luôn giữ nguyên mọi yếu tố khác.
+If requesting both a strong level and a time limit simultaneously, test precisely which steps are re-prompted. Do not assume `max_age=300` re-prompts only OTP while keeping every other factor unchanged.
 
-`prompt=login` yêu cầu tái xác thực; nó không tự định nghĩa một mức ACR mạnh. Muốn kiểm soát cả hai chiều, phải thiết kế cả mức và độ mới.
+`prompt=login` demands re-authentication; it does not define a strong ACR level itself. To control both dimensions, design both level and freshness.
 
-### 7.3. Không suy ra thời điểm OTP từ mọi `auth_time`
+### 7.3. Do Not Infer OTP Timing from Every `auth_time`
 
-OIDC `auth_time` biểu diễn thời điểm xác thực user; nó không phải mặc nhiên một trường timestamp riêng cho mỗi yếu tố trong mọi flow. Keycloak còn có trạng thái tuổi của từng LoA để điều phối flow.
+OIDC `auth_time` represents when the user authenticated; it is not automatically a separate timestamp per factor across all flows. Keycloak also tracks per-LoA age state internally to orchestrate flows.
 
-Nếu API cần chứng minh “yếu tố mạnh được thực hiện trong 300 giây gần đây”, phải kiểm chứng hợp đồng về timestamp hoặc trạng thái mà API dựa vào. Nếu `auth_time` trong mô hình đang dùng không biểu diễn đúng sự kiện cần đo, cần một cơ chế tin cậy phù hợp, chẳng hạn ngữ cảnh step-up được backend quản lý hoặc claim có ngữ nghĩa đã thiết kế và kiểm chứng.
+If an API needs proof that "the strong factor was executed within the last 300 seconds," verify the contract for the timestamp or state the API relies on. If `auth_time` in the current model does not accurately represent the measured event, use a suitable trusted mechanism, such as backend-managed step-up context or a claim with designed and verified semantics.
 
-Không tự gán thời điểm hiện tại khi claim độ mới bị thiếu.
+Do not default to assigning the current time when a freshness claim is missing.
 
-### 7.4. Max Age không viết lại token đã cấp
+### 7.4. Max Age Does Not Rewrite Issued Tokens
 
-LoA hết thời gian tái sử dụng trong Keycloak không có nghĩa mọi access token đã phát hành lập tức thay đổi claim hoặc bị thu hồi. Một API chỉ kiểm tra `acr=strong` và `exp` có thể chấp nhận token đó lâu hơn cửa sổ step-up mong muốn.
+LoA reuse timeout expiring in Keycloak does not mean already-issued access tokens immediately alter claims or get revoked. An API checking only `acr=strong` and `exp` may accept that token longer than the intended step-up window.
 
-Chính sách tại API cần xét độ mới theo hợp đồng đã thiết kế, tuổi thọ token hoặc một ngữ cảnh step-up phía server. Các lớp này phải được phối hợp thay vì dựa vào một ô Max Age duy nhất trong Admin Console.
+API policies must evaluate freshness according to the designed contract, token lifetimes, or server-side step-up context. These layers must work together instead of relying on a single Max Age box in the Admin Console.
 
-## 8. Luồng step-up từ ứng dụng tới API
+## 8. Step-Up Flow from Application to API
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant RP as Ứng dụng
-    participant API as API được bảo vệ
+    actor U as User
+    participant RP as Application
+    participant API as Protected API
     participant KC as Keycloak
-    U->>RP: Chọn xuất dữ liệu
-    RP->>API: Gửi yêu cầu với access token hiện tại
-    API->>API: Kiểm tra quyền và ngữ cảnh xác thực
-    API-->>RP: Cần mức mạnh hoặc xác thực mới hơn
-    RP->>RP: Lưu giao dịch step-up và hành động chờ
-    RP->>KC: Authorization request yêu cầu ACR phù hợp
-    KC-->>U: Yêu cầu phần xác thực còn thiếu
-    U->>KC: Hoàn tất credential cần thiết
+    U->>RP: Select export data
+    RP->>API: Send request with current access token
+    API->>API: Check permissions and authentication context
+    API-->>RP: Require strong level or fresher authentication
+    RP->>RP: Save step-up transaction and pending action
+    RP->>KC: Authorization request demanding appropriate ACR
+    KC-->>U: Prompt for missing authentication part
+    U->>KC: Complete required credential
     KC-->>RP: Authorization response
-    RP->>RP: Kiểm tra giao dịch, token và ACR
-    RP->>API: Gửi lại hành động bằng ngữ cảnh đạt chính sách
-    API->>API: Kiểm tra lại mọi điều kiện trước khi thực hiện
-    API-->>RP: Kết quả
+    RP->>RP: Validate transaction, token, and ACR
+    RP->>API: Resend action with policy-compliant context
+    API->>API: Re-verify all conditions before execution
+    API-->>RP: Result
 ```
 
-API là nơi bảo vệ tài nguyên. Một nút bị ẩn trên giao diện không đủ: người dùng hoặc một client khác vẫn có thể gọi endpoint trực tiếp.
+The API is where resources are protected. A hidden UI button is insufficient: users or another client can still invoke the endpoint directly.
 
-### 8.1. Challenge theo RFC 9470
+### 8.1. Challenges per RFC 9470
 
-Nếu client và API hỗ trợ, API có thể báo yêu cầu step-up theo OAuth 2.0 Step Up Authentication Challenge Protocol:
+If both client and API support it, the API can signal a step-up requirement following the OAuth 2.0 Step Up Authentication Challenge Protocol:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -322,29 +322,29 @@ WWW-Authenticate: Bearer error="insufficient_user_authentication", acr_values="u
 Cache-Control: no-store
 ```
 
-Header minh họa yêu cầu cả ngữ cảnh và độ mới. RFC này mô tả cách API phát challenge và client tạo authorization request tiếp theo. Nó không tự cài chính sách kiểm tra cho mọi API dùng Keycloak. [RFC 9470](https://www.rfc-editor.org/rfc/rfc9470.html).
+The illustrative header requests both context and freshness. This RFC describes how the API issues challenges and how the client builds the subsequent authorization request. It does not automatically install validation policies for every API using Keycloak. [RFC 9470](https://www.rfc-editor.org/rfc/rfc9470.html).
 
-Ứng dụng cần kiểm soát số lần lặp step-up. Nếu người dùng hủy hoặc ACR yêu cầu không thể đáp ứng, không tiếp tục chuyển hướng vô hạn và không tự hạ chính sách để hoàn tất hành động.
+The application must bound step-up retry loops. If the user cancels or the requested ACR cannot be satisfied, do not redirect infinitely and do not downgrade policy to complete the action.
 
-### 8.2. Không tự tin cậy mọi challenge để chọn issuer
+### 8.2. Do Not Blindly Trust Challenges to Select Issuer
 
-Thông tin challenge giúp chọn yêu cầu trong hợp đồng đã biết. Nó không cho phép API response tùy ý thay issuer, client hoặc redirect URI của ứng dụng. Các điểm tin cậy đó vẫn phải lấy từ cấu hình.
+Challenge details help choose parameters within a known contract. They must not allow an arbitrary API response to swap the application's issuer, client, or redirect URI. Those trust anchors must still come from configuration.
 
-## 9. Kiểm tra kết quả tại RP và API
+## 9. Verifying Results at the RP and API
 
-### 9.1. RP kiểm tra ID Token sau authorization
+### 9.1. RP Validates the ID Token After Authorization
 
-Sau khi hoàn tất luồng OIDC, RP cần dùng thư viện phù hợp để xác minh token và các ràng buộc như issuer, audience, thời hạn, nonce cùng giao dịch state/PKCE liên quan.
+After completing the OIDC flow, the RP must use an appropriate library to validate the token and bindings such as issuer, audience, expiration, nonce, and related state/PKCE transaction.
 
-Sau đó mới kiểm tra ACR theo chính sách của hành động đã lưu. Đừng chỉ giải mã JWT ở trình duyệt rồi tin payload.
+Only then should it check ACR against the saved action's policy. Do not merely decode a JWT in the browser and trust its payload.
 
-Cần xác minh danh tính sau step-up vẫn là user được phép thực hiện hành động đang chờ. Nếu người dùng chọn tài khoản khác trong quá trình xác thực, ứng dụng không được âm thầm tiếp tục thao tác của tài khoản ban đầu.
+Verify that the identity after step-up is still the user authorized to perform the pending action. If the user switched accounts during authentication, the application must not silently continue the original account's operation.
 
-### 9.2. API kiểm tra access token hoặc ngữ cảnh tin cậy của mình
+### 9.2. API Validates Access Token or Its Trusted Context
 
-API dùng access token phù hợp, không lấy ID Token làm bearer credential cho tài nguyên chỉ vì ID Token có `acr`.
+The API uses an appropriate access token; do not use an ID Token as a bearer credential for resources just because the ID Token carries `acr`.
 
-Nếu API cần các claim ACR hoặc độ mới, phải bảo đảm chúng được cung cấp trong access token/introspection hoặc được truyền qua một cơ chế backend tin cậy đã thiết kế. `claims.id_token.acr` không phải một chỉ thị chung buộc mọi token dành cho mọi API có cùng bộ claim.
+If the API requires ACR or freshness claims, ensure they are provided in the access token/introspection or passed through a designed trusted backend mechanism. `claims.id_token.acr` is not a universal directive forcing every token meant for every API to carry the same claim set.
 
 Pseudocode:
 
@@ -362,11 +362,11 @@ authorizeSensitiveOperation(request):
     executeOperationAccordingToBusinessRules(request)
 ```
 
-Các hàm ở đây diễn tả điều kiện chính sách, không phải API có sẵn của Keycloak. Nếu claim bắt buộc thiếu, không xác định hoặc không có ý nghĩa tin cậy, xử lý theo chính sách từ chối/challenge thay vì mặc định đạt.
+These functions express policy conditions, not built-in Keycloak APIs. If a mandatory claim is missing, unknown, or lacks trusted semantics, treat it per deny/challenge policy rather than defaulting to pass.
 
-### 9.3. Chính sách phải dựa trên issuer và ý nghĩa ACR
+### 9.3. Policy Must Rely on Issuer and ACR Meaning
 
-Ví dụ chính sách riêng của API:
+Example API-specific policy:
 
 ```json
 {
@@ -377,118 +377,118 @@ Ví dụ chính sách riêng của API:
 }
 ```
 
-Đây là ví dụ cấu hình nghiệp vụ, không phải định dạng import Keycloak. Cách tính độ mới cần theo hợp đồng dữ liệu cụ thể của hệ thống.
+This is a business configuration example, not a Keycloak import format. Freshness calculation must follow the system's concrete data contract.
 
-Không chấp nhận cùng chuỗi `strong` từ một issuer khác chỉ vì nó trùng tên.
+Do not accept the same `strong` string from another issuer merely because the name matches.
 
-## 10. Gắn step-up với hành động đang chờ
+## 10. Binding Step-Up to the Pending Action
 
-Ứng dụng nên lưu giao dịch step-up có thời hạn, gắn với:
+The application should store a time-limited step-up transaction linked to:
 
 ```text
-User và phiên ứng dụng
-Hành động cần thực hiện
-Tài nguyên mục tiêu
-Chính sách ACR/độ mới yêu cầu
-Giá trị liên kết với lần điều hướng xác thực
-Thời hạn và trạng thái đã sử dụng
+User and application session
+Action to execute
+Target resource
+Required ACR/freshness policy
+Correlation value for the authentication redirect
+Expiration and consumed state
 ```
 
-Sau callback, không lấy một URL hay target tùy ý từ query rồi thực hiện bằng quyền đã nâng. Dùng bản ghi giao dịch đã được ứng dụng kiểm soát và kiểm tra lại quyền hiện tại.
+After the callback, do not take an arbitrary URL or target from query parameters and execute it with elevated privileges. Use the application-controlled transaction record and re-check current permissions.
 
-Nếu thao tác nhạy cảm có nội dung có thể thay đổi, cần kiểm tra lại nội dung trước khi commit. Một lần step-up cho việc xuất kết quả lớp A không mặc nhiên phê duyệt việc xuất mọi lớp khác.
+If the sensitive operation has mutable parameters, re-verify the payload before committing. One step-up for exporting class A results does not implicitly approve exporting every other class.
 
-Với thao tác có tác dụng phụ, cần xử lý việc gửi lại, idempotency và xác nhận nghiệp vụ phù hợp. Max Age bằng 0 không tự làm access token thành token chỉ dùng một lần.
+For operations with side effects, handle resubmissions, idempotency, and appropriate business confirmation. Setting Max Age to 0 does not automatically turn an access token into a single-use token.
 
-## 11. Refresh token không thay cho bước tương tác mới
+## 11. Refresh Tokens Do Not Replace New Interactive Steps
 
-Refresh giúp xin token mới từ ngữ cảnh đang có. Nó không tạo một lần người dùng nhập OTP hoặc dùng passkey mới để đáp ứng yêu cầu tăng mức.
+Refreshing requests a new token from the existing context. It does not generate a new user OTP entry or passkey tap to satisfy an elevated level request.
 
-Không dùng vòng lặp refresh để cố chuyển một token basic thành strong khi chưa hoàn thành step-up. Đồng thời, không giả định mọi token sau refresh luôn giữ nguyên ACR hoặc luôn tự phản ánh việc LoA hết tuổi theo cùng cách trên mọi cấu hình.
+Do not loop refresh calls trying to turn a basic token into strong without completing step-up. Also, do not assume every token after refresh always retains ACR or always automatically reflects LoA aging the same way across all configurations.
 
-Cần kiểm tra token thực tế sau refresh, vẫn thực thi chính sách tại API và bắt đầu authorization request tương tác khi cần điều kiện mà refresh không cung cấp được.
+Inspect actual tokens after refresh, continue enforcing policies at the API, and initiate an interactive authorization request when conditions are needed that refresh cannot supply.
 
-Các token cũ đã cấp và các tab khác cũng cần được xem xét. Một tab vừa step-up không tự biến dữ liệu trạng thái chưa cập nhật ở mọi tab thành bằng chứng xác thực mạnh cho mọi hành động.
+Existing old tokens and other tabs also require consideration. One tab completing step-up does not automatically turn stale state in every other tab into strong authentication proof for all actions.
 
-## 12. SSO, nhiều client và IdP liên kết
+## 12. SSO, Multiple Clients, and Federated IdPs
 
-### 12.1. Ý nghĩa LoA phải nhất quán trong realm
+### 12.1. LoA Meaning Must Be Consistent Within the Realm
 
-Nếu client A cho đạt LoA 2 bằng một đường yếu hơn chính sách của client B, việc B tái sử dụng mức 2 từ phiên SSO có thể tạo sai lệch bảo mật.
+If client A allows reaching LoA 2 via a weaker path than client B's policy, B reusing level 2 from the SSO session can create security discrepancies.
 
-Quản trị viên cần quản lý mức số như một hợp đồng chung, không đặt lại ý nghĩa tùy từng flow mà không xét SSO. Những cấu hình client riêng chỉ nên được dùng khi tổ chức hiểu rõ cách chúng tương tác với mức đã đạt trong phiên.
+Administrators must manage numeric levels as a shared contract rather than redefining meanings per flow without considering SSO. Client-specific configurations should only be used when the organization understands how they interact with levels achieved in the session.
 
-### 12.2. Đăng nhập qua IdP không tự thừa hưởng mọi bước của form
+### 12.2. IdP Login Does Not Automatically Inherit All Form Steps
 
-Một Browser flow chuyển sang IdP có đường xử lý broker riêng. Nếu yêu cầu yếu tố bổ sung sau IdP, cần thiết kế post broker flow hoặc cơ chế chọn flow phù hợp và kiểm tra mức cuối cùng được ghi nhận.
+A Browser flow redirecting to an IdP has its own broker processing path. If an additional factor is required after the IdP, design a post broker flow or suitable flow selection mechanism and verify the final recorded level.
 
-Không tin một claim upstream chỉ vì tên của nó giống ACR nội bộ. Cần có thỏa thuận tin cậy, ánh xạ và kiểm tra giá trị/phương thức phù hợp.
+Do not trust an upstream claim merely because its name resembles an internal ACR. Trust agreements, mappings, and verification of appropriate values/methods are required.
 
-### 12.3. Phương thức mạnh hơn không chỉ là số yếu tố
+### 12.3. Stronger Methods Are More Than Factor Count
 
-Nếu nghiệp vụ yêu cầu chống phishing, mật khẩu cộng OTP không tự đạt mục tiêu đó. Cần lựa chọn phương thức phù hợp và cấu hình chính sách WebAuthn/passkey hoặc cơ chế khác có khả năng cần thiết.
+If the business requires phishing resistance, password plus OTP does not automatically meet that goal. Choose appropriate methods and configure WebAuthn/passkey policies or other mechanisms capable of providing the needed properties.
 
-Trong bài này, nhãn `strong` chỉ mang ý nghĩa minh họa đã khai báo; không đại diện cho một chứng nhận hay mọi tính chất của tất cả phương thức MFA.
+In this lesson, the label `strong` carries only the declared illustrative meaning; it does not represent a formal certification or all properties of every MFA method.
 
-### 12.4. SAML sử dụng thông điệp ngữ cảnh riêng
+### 12.4. SAML Uses Its Own Context Messages
 
-SAML có các khái niệm AuthnContext, RequestedAuthnContext và yêu cầu tái xác thực theo giao thức của nó. Không thêm `acr_values` vào một SAML request rồi kỳ vọng có cùng hiệu lực.
+SAML has AuthnContext, RequestedAuthnContext, and re-authentication requests per its protocol. Do not append `acr_values` to a SAML request expecting identical effect.
 
-Nếu triển khai step-up cho SAML bằng Keycloak, cần kiểm tra hỗ trợ của phiên bản, tính năng được bật và ánh xạ URI ngữ cảnh sang LoA. Chính sách nhất quán về mức và kiểm tra kết quả vẫn cần được duy trì ở service provider.
+If implementing step-up for SAML with Keycloak, verify version support, enabled features, and mapping of context URIs to LoA. Consistent level policies and outcome verification must still be maintained at the service provider.
 
-## 13. Những lỗi dễ gây đánh giá sai
+## 13. Common Mistakes Leading to False Assurance
 
-| Lỗi | Vì sao không đáp ứng mục tiêu |
+| Mistake | Why It Fails the Goal |
 | --- | --- |
-| Chỉ gửi `acr_values` rồi tin chắc mức đã đạt | Đây là yêu cầu voluntary; cần kiểm tra kết quả |
-| Thêm cả basic vào danh sách ACR essential cho hành động chỉ chấp nhận strong | Cho phép một giá trị thấp hơn trở thành kết quả hợp lệ |
-| Chỉ ẩn nút trên giao diện | Endpoint vẫn có thể bị gọi trực tiếp |
-| Gán `acr=strong` cố định qua mapper | Nhãn không phản ánh cơ chế thực sự đã chạy |
-| Dùng `iat` để đo lần nhập OTP gần nhất | Token có thể vừa được cấp lại mà không có tương tác mới |
-| Đặt LoA Max Age 300 rồi bỏ mọi kiểm tra độ mới ở API | Token đã cấp không tự được viết lại khi cửa sổ tái sử dụng kết thúc |
-| Coi LoA 2 là cùng ý nghĩa ở mọi flow tùy chỉnh | Có thể tái sử dụng sai mức qua SSO |
-| Dùng ID Token để gọi API | Nhầm mục đích và đối tượng sử dụng token |
-| User có OTP thì hỏi, chưa có thì bỏ qua dù yêu cầu strong bắt buộc | Điều kiện credential không thay thế điều kiện đạt mức |
-| Tự giảm yêu cầu khi user hủy step-up | Làm mất điều kiện bảo vệ của hành động |
-| Tự refresh nhiều lần để nâng ACR | Không tạo được yếu tố tương tác mới |
+| Sending only `acr_values` and assuming level is achieved | It is a voluntary request; outcome must be checked |
+| Including basic in essential ACR list for strong-only actions | Allows a lower value to become a valid outcome |
+| Only hiding the UI button | Endpoint can still be called directly |
+| Setting `acr=strong` statically via a mapper | Label does not reflect mechanisms actually executed |
+| Using `iat` to measure most recent OTP entry | Token could be freshly re-issued without new interaction |
+| Setting LoA Max Age 300 then skipping all API freshness checks | Issued tokens are not rewritten when the reuse window closes |
+| Assuming LoA 2 means the same across all custom flows | Can cross-reuse mismatched levels via SSO |
+| Using ID Token to call APIs | Confuses token purpose and intended audience |
+| Prompting OTP if configured, skipping if absent despite strong requirement | Credential condition does not replace level achievement condition |
+| Downgrading requirement when user cancels step-up | Removes protection condition from the action |
+| Refreshing repeatedly to raise ACR | Cannot create a new interactive factor |
 
-Tham số yêu cầu đi qua trình duyệt có thể bị thay đổi. Các cơ chế như PAR hoặc request object có thể giúp bảo vệ yêu cầu theo khả năng triển khai, nhưng RP/API vẫn phải kiểm tra kết quả và chính sách của mình.
+Request parameters passing through the browser can be modified. Mechanisms like PAR or request objects can help protect requests depending on deployment capabilities, yet the RP/API must still validate outcomes and enforce its own policy.
 
-## 14. Ma trận kiểm thử
+## 14. Test Matrix
 
-| Ca | Trạng thái ban đầu và yêu cầu | Kết quả cần kiểm chứng |
+| Case | Initial State and Request | Outcome to Verify |
 | --- | --- | --- |
-| A | Chưa có phiên, yêu cầu basic | Hoàn tất nền theo flow, ACR đúng hợp đồng |
-| B | Chưa có phiên, yêu cầu strong essential | Hoàn tất các bước cần thiết; không có đường bỏ qua mức mạnh |
-| C | Có basic còn hiệu lực, yêu cầu strong | Yêu cầu phần còn thiếu và phát ngữ cảnh đúng |
-| D | Có strong còn đủ mới | Tái sử dụng hoặc yêu cầu lại theo cấu hình đã đặt |
-| E | Strong quá Max Age LoA | Yêu cầu lại mức tương ứng khi bắt đầu xác thực mới |
-| F | Max Age LoA bằng 0 | Không tái sử dụng mức đó cho yêu cầu xác thực SSO tiếp theo |
-| G | ACR không tồn tại, essential true | Không cấp kết quả được xem là đạt chính sách mạnh |
-| H | ACR chỉ yêu cầu bằng `acr_values` | RP phát hiện kết quả thấp hơn/thiếu và không thực hiện hành động |
-| I | User chưa có OTP | Hành vi thiết lập/từ chối phù hợp chính sách, không nhầm thành bằng chứng sở hữu từ trước |
-| J | Sửa hoặc bỏ yêu cầu ACR trong URL | API vẫn bảo vệ hành động bằng chính sách server |
-| K | Token strong đã cấp nhưng quá cửa sổ độ mới của API | API từ chối/challenge theo hợp đồng độ mới |
-| L | Refresh token basic | Không được mặc nhiên vượt qua chính sách strong |
-| M | Hai client có flow khác nhau nhưng cùng LoA | Không có bất nhất về ý nghĩa mức được tái sử dụng |
-| N | Người dùng hủy hoặc đổi tài khoản khi step-up | Không thực hiện hành động chờ dưới sai danh tính |
-| O | Đăng nhập qua IdP | Ánh xạ và bước bổ sung đáp ứng đúng ACR cuối cùng |
+| A | No session, requests basic | Completes baseline per flow, ACR matches contract |
+| B | No session, requests strong essential | Completes required steps; no path bypasses strong level |
+| C | Valid basic exists, requests strong | Prompts only missing part and emits right context |
+| D | Strong exists and is still fresh | Reuses or re-prompts per configured setting |
+| E | Strong exceeds LoA Max Age | Re-prompts appropriate level on new auth start |
+| F | LoA Max Age is 0 | Not reused for subsequent SSO auth requests |
+| G | Non-existent ACR, essential true | Does not issue result treated as satisfying strong policy |
+| H | ACR requested only via `acr_values` | RP detects lower/missing result and blocks action |
+| I | User has no OTP | Setup/deny behavior matches policy, not confused with prior possession |
+| J | Tamper or drop ACR request in URL | API still protects action with server policy |
+| K | Strong token issued but past API freshness window | API denies/challenges per freshness contract |
+| L | Refresh basic token | Never implicitly bypasses strong policy |
+| M | Two clients with different flows but same LoA | No inconsistency in reused level meaning |
+| N | User cancels or switches account during step-up | Pending action not executed under wrong identity |
+| O | Login via IdP | Mapping and extra steps satisfy final expected ACR |
 
-Khi kiểm thử, quan sát cả màn hình lẫn token và quyết định tại API. Một lần thấy OTP không chứng minh claim và kiểm soát tài nguyên đúng; một token có claim strong cũng chưa đủ nếu flow gán mức sai.
+During testing, inspect screens, tokens, and API decisions together. Seeing OTP once does not prove claims and resource controls are sound; a token bearing a strong claim is also insufficient if the flow assigned the level improperly.
 
-## 15. Bài thực hành hoàn chỉnh
+## 15. Complete Lab Exercise
 
-Trong realm thử nghiệm:
+In a test realm:
 
-1. Định nghĩa hai ACR nội bộ và ánh xạ tới LoA 1, 2.
-2. Chuẩn bị user có mật khẩu và OTP theo chính sách thử nghiệm.
-3. Tạo Browser flow step-up với thứ tự mức thấp tới cao.
-4. Đặt cửa sổ tái sử dụng của từng mức và bind vào phạm vi thử nghiệm.
-5. Đăng nhập yêu cầu basic rồi kiểm tra token bằng công cụ/thư viện xác minh phù hợp.
-6. Bắt đầu một yêu cầu strong essential từ ứng dụng.
-7. Xác minh callback, danh tính, ACR và chính sách độ mới đã thiết kế.
-8. Thử gọi một API nhạy cảm bằng token basic và token đáp ứng strong.
-9. Chờ quá cửa sổ tái sử dụng hoặc điều khiển thời gian trong bộ kiểm thử, rồi thử lại.
-10. Thử hủy, ACR không hợp lệ, refresh và các đường SSO/IdP liên quan.
+1. Define two internal ACRs and map them to LoA 1 and 2.
+2. Prepare a user with password and OTP per test policy.
+3. Create a step-up Browser flow ordered from lower to higher level.
+4. Set reuse windows for each level and bind to an appropriate test scope.
+5. Log in requesting basic and inspect tokens using an appropriate validation tool/library.
+6. Initiate an essential strong request from the application.
+7. Verify callback, identity, ACR, and the designed freshness policy.
+8. Attempt calling a sensitive API with a basic token and a strong-compliant token.
+9. Wait past the reuse window or manipulate test time, then retry.
+10. Test cancellation, invalid ACR, refresh, and related SSO/IdP paths.
 
-Báo cáo thực hành cần ghi phiên bản Keycloak, flow/binding có hiệu lực, ánh xạ ACR–LoA, chính sách thời gian và quyết định của API cho từng ca. Một thiết kế step-up đầy đủ phải nối được ba phần: yêu cầu mức xác thực, bằng chứng do issuer trả về và điều kiện thực thi tại tài nguyên được bảo vệ.
+The lab report should record Keycloak version, effective flow/binding, ACR–LoA mapping, timing policies, and API decisions for each case. A complete step-up design must connect three parts: authentication level request, issuer-returned evidence, and enforcement conditions at the protected resource.

@@ -1,65 +1,65 @@
-# Micro-segmentation trong Zero Trust: giới hạn đường di chuyển ngang và chứng minh hiệu lực kiểm soát
+# Micro-segmentation in Zero Trust: Constraining Lateral Movement Paths and Proving Control Effectiveness
 
-## 1. Vấn đề: một workload bị xâm nhập không được trở thành chìa khóa của cả hệ thống
+## 1. The problem: a single breached workload must not unlock the entire system
 
-Một hệ thống HR SaaS chạy trên cloud có web frontend, API, dịch vụ tính lương, cơ sở dữ liệu, message broker, hệ thống analytics và kho backup. Các dịch vụ được đặt trong mạng private. Nếu một API bị khai thác, kẻ tấn công có thể thử kết nối tới những dịch vụ còn lại: dò cổng database, gọi endpoint quản trị, truy cập queue hoặc gửi dữ liệu đến đích bên ngoài. **Private subnet không tự giới hạn các đường kết nối nội bộ**. Điều quan trọng là workload bị xâm nhập có thể kết nối tới đâu và thực hiện được hành động gì sau khi chiếm được một điểm.
+A cloud-hosted HR SaaS system runs a web frontend, APIs, a payroll service, databases, a message broker, an analytics platform, and a backup store. All services sit in a private network. If an API is exploited, an attacker can attempt to reach remaining services: scanning database ports, calling admin endpoints, accessing queues, or exfiltrating data externally. **A private subnet does not automatically restrict internal connection paths**. What matters is where a breached workload can connect and what actions it can execute after gaining a foothold.
 
-**Micro-segmentation** là phương pháp chia môi trường thành các ranh giới truy cập nhỏ theo ứng dụng, workload, vai trò, tài nguyên hoặc nhãn tin cậy, rồi **chỉ cho phép những luồng thật sự cần thiết**. Thay vì coi mọi host trong một VLAN/VPC/namespace là đáng tin, chính sách có thể quy định: frontend chỉ gọi API, payroll-api chỉ gọi payroll-db trên cổng phù hợp, analytics không thể kết nối trực tiếp database lương, workload không có nhiệm vụ không thể mở kết nối tới management plane.
+**Micro-segmentation** is the practice of dividing an environment into granular access boundaries by application, workload, role, resource, or trust label, and **permitting only genuinely necessary flows**. Instead of trusting every host inside a VLAN/VPC/namespace, policy can dictate: frontend calls APIs only, `payroll-api` calls `payroll-db` only on the right port, analytics cannot reach the payroll database directly, and ordinary workloads cannot open connections to the management plane.
 
-Trong chương **Zero Trust assurance** của module **SECURITY_SECURITY_ASSURANCE**, micro-segmentation không chỉ là việc tạo firewall rules. Đích học tập là **xây dựng cách đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật**: xuất phát từ threat/risk, xác định yêu cầu và security controls, triển khai, kiểm thử allow/deny, audit, xử lý findings và đánh giá residual risk liên tục trong phát triển/vận hành.
+In the **Zero Trust assurance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, micro-segmentation is more than creating firewall rules. The learning target is **building an evidence-based assessment approach demonstrating the system meets security objectives**: starting from threats/risks, defining requirements and security controls, deploying, testing allow/deny behavior, auditing, resolving findings, and continuously evaluating residual risk across development and operations.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt segmentation truyền thống, micro-segmentation và resource authorization trong Zero Trust.
-2. Lập **workload inventory, communication graph và trust boundaries** để phát hiện east–west traffic cần bảo vệ.
-3. Thiết kế chính sách theo nguyên tắc **default deny, allowlist tối thiểu, phân quyền theo identity/labels, ingress và egress**.
-4. Hiểu giới hạn thực tế của cloud security groups, host firewall, Kubernetes NetworkPolicy, service mesh và các policy L7.
-5. Viết test plan **positive/negative/bypass/failure**, có yêu cầu cụ thể và expected/actual.
-6. Thu thập evidence, phát hiện drift, quản lý ngoại lệ và quyết định rủi ro còn lại.
+1. Distinguish traditional segmentation, micro-segmentation, and resource authorization in Zero Trust.
+2. Build **workload inventories, communication graphs, and trust boundaries** to uncover east–west traffic needing protection.
+3. Design policies using **default deny, minimal allowlists, identity/label-based authorization, ingress, and egress**.
+4. Understand practical limits of cloud security groups, host firewalls, Kubernetes NetworkPolicy, service meshes, and L7 policies.
+5. Write **positive/negative/bypass/failure** test plans with concrete requirements and expected/actual outcomes.
+6. Collect evidence, detect drift, manage exceptions, and make residual risk decisions.
 
-> **Phạm vi:** ví dụ về Kubernetes, cloud và service mesh trong bài chỉ minh họa. Semantics enforcement phụ thuộc CNI, nhà cung cấp, phiên bản, topology và cấu hình đang chạy. Muốn đưa kết luận assurance phải xác minh hành vi **trong chính môi trường được đánh giá**, không mặc định một YAML hoặc sơ đồ là bằng chứng hệ thống đã được bảo vệ.
+> **Scope note:** Kubernetes, cloud, and service mesh examples here are illustrative. Enforcement semantics depend on CNI, providers, versions, topologies, and running configurations. Making an assurance conclusion requires verifying behavior **inside the exact assessed environment**, never assuming YAML files or diagrams prove protection.
 
-## 2. Micro-segmentation là gì, và không phải là gì?
+## 2. What is micro-segmentation, and what is it not?
 
-### 2.1. Từ segmentation lớn đến ranh giới workload
+### 2.1. From macro-segmentation to workload boundaries
 
-**Network segmentation** thường chia mạng thành các vùng như Internet-facing, application, database, management hoặc production và test. Các vùng có thể dùng subnet, VLAN, routing, firewall và access control lists.
+**Network segmentation** commonly divides networks into zones such as Internet-facing, application, database, management, or production vs. test. Zones may use subnets, VLANs, routing, firewalls, and access control lists.
 
-**Micro-segmentation** đi sâu hơn: trong cùng vùng application hoặc cùng cụm container, các workload vẫn có quy tắc kết nối riêng. Policy có thể dựa trên labels, service identities, nhóm workload, host agents, tags, security groups hoặc thuộc tính được kiểm chứng. Một máy trong vùng ứng dụng không tự có quyền kết nối tới mọi máy khác trong vùng.
+**Micro-segmentation** goes deeper: within the same application zone or container cluster, workloads maintain individual connection rules. Policies can rely on labels, service identities, workload groups, host agents, tags, security groups, or verified attributes. A machine in an application zone does not automatically get permission to reach every other machine in that zone.
 
-| Tiêu chí | Segmentation truyền thống | Micro-segmentation | Authorization tại ứng dụng/tài nguyên |
+| Criterion | Traditional segmentation | Micro-segmentation | Application/resource authorization |
 | --- | --- | --- | --- |
-| Đối tượng | VLAN, subnet, zone, network boundary | Workload, service, pod, host, nhóm app hoặc tài nguyên rất cụ thể | Principal, action, object/record, tenant, purpose |
-| Quyết định thường thấy | Mạng A có thể kết nối mạng B? | Workload A được kết nối workload B, cổng/protocol nào? | Người/service X có thể đọc/sửa bản ghi Y không? |
-| Điểm thực thi | Router, firewall, network ACL | Host agent, cloud policy, distributed firewall, CNI, sidecar/mesh | API/service, database, resource policy |
-| Giá trị | Ngăn giao tiếp giữa các khu vực lớn | Giảm lateral movement và blast radius trong từng khu vực | Chặn BOLA/IDOR, sai tenant, sai hành động |
-| Giới hạn | Trong một zone vẫn có thể quá tin cậy | Một kết nối hợp lệ vẫn có thể mang hành động/dữ liệu trái quyền | Không tự chặn mọi kết nối mạng tới dịch vụ |
+| Subject | VLAN, subnet, zone, network boundary | Workload, service, pod, host, app group, or fine-grained resource | Principal, action, object/record, tenant, purpose |
+| Typical decision | Can network A reach network B? | Can workload A connect to workload B, on which port/protocol? | Can user/service X read/modify record Y? |
+| Enforcement point | Router, firewall, network ACL | Host agent, cloud policy, distributed firewall, CNI, sidecar/mesh | API/service, database, resource policy |
+| Value | Prevents traffic across large zones | Reduces lateral movement and blast radius within zones | Stops BOLA/IDOR, cross-tenant flaws, unauthorized actions |
+| Limitation | Within one zone, trust remains overly broad | Permitted connections can still carry unauthorized actions/data | Does not block unwanted network connections to services |
 
-Ba lớp có thể cần thiết **đồng thời**. Micro-segmentation không thay MFA, authorization trên từng record, mã hóa, kiểm soát secrets, patching, monitoring hoặc backup.
+All three layers may be needed **simultaneously**. Micro-segmentation does not replace MFA, record-level authorization, encryption, secrets management, patching, monitoring, or backups.
 
-### 2.2. Cốt lõi là giảm implicit trust
+### 2.2. The core goal is reducing implicit trust
 
-Nguyên tắc Zero Trust: không cấp niềm tin mặc định do vị trí mạng, luôn xác minh điều kiện cần, cấp quyền tối thiểu và giả định một phần hệ thống có thể bị xâm nhập. Micro-segmentation thực thi một phần nguyên tắc này bằng cách **đóng những đường giao tiếp không có lý do nghiệp vụ được duyệt**.
+Zero Trust principles: no implicit trust from network location, always verify necessary conditions, grant least privilege, and assume parts of the system may be breached. Micro-segmentation enforces part of this by **closing communication paths lacking an approved business justification**.
 
-Không nhất thiết mọi process phải có một firewall riêng. Độ hạt phù hợp là mức giúp **giảm hậu quả rủi ro có ý nghĩa** mà vẫn đủ khả năng vận hành, thay đổi và chứng minh. Một chính sách quá chi tiết nhưng không có owner, thiếu telemetry hoặc không thể khôi phục khi lỗi có thể tạo gián đoạn mà không tăng assurance.
+Not every process needs a separate firewall. The right granularity **meaningfully reduces risk impact** while staying operable, maintainable, and provable. Overly granular policies without owners, telemetry, or failure recovery can cause outages without increasing assurance.
 
-### 2.3. “Không thể kết nối” khác “không thể lộ dữ liệu”
+### 2.3. "Cannot connect" differs from "cannot leak data"
 
-Nếu workload A không mở kết nối được tới database B, đó là evidence hỗ trợ **network isolation**. Nhưng nếu A có thể gọi payroll-api hợp lệ và API đó trả bảng lương sai tenant, lỗi bảo mật vẫn tồn tại. Ngược lại, authorization mạnh ở API không loại bỏ rủi ro port database đang mở cho mọi workload.
+If workload A cannot open a connection to database B, that supports **network isolation**. Yet if A legitimately calls `payroll-api` and that API returns the wrong tenant's payroll, a security flaw persists. Conversely, strong API authorization does not remove the risk of database ports being open to every workload.
 
-**Kết luận phải tách:** network reachability, peer identity, API authorization, data confidentiality, resilience và khả năng phát hiện sự cố.
+**Conclusions must separate:** network reachability, peer identity, API authorization, data confidentiality, resilience, and incident detection capability.
 
-## 3. Đông–tây, bắc–nam và các ranh giới cần xét
+## 3. East–west, north–south, and boundaries to consider
 
-**North–south traffic** thường chỉ luồng giữa bên ngoài với môi trường ứng dụng; **east–west traffic** thường chỉ luồng giữa các workload trong hoặc giữa các vùng hệ thống. Cách gọi hữu ích để phân tích nhưng không phải ranh giới an toàn tuyệt đối: một API đi qua gateway vẫn có thể mở đường tới các tài nguyên phía sau.
+**North–south traffic** usually refers to flows between external networks and the application environment; **east–west traffic** refers to flows between workloads within or across internal zones. This distinction helps analysis, yet is not an absolute security boundary: an API behind a gateway can still expose paths to backend resources.
 
-### 3.1. Communication graph minh họa
+### 3.1. Illustrative communication graph
 
 ```mermaid
 flowchart LR
-    EXT["Người dùng / Internet"] --> EDGE["WAF / API gateway"]
+    EXT["Users / Internet"] --> EDGE["WAF / API gateway"]
     EDGE --> APP["HR API"]
     APP --> IDP["Identity provider"]
     APP --> HRDB[("HR database")]
@@ -67,219 +67,219 @@ flowchart LR
     QUEUE --> JOB["Payroll worker"]
     JOB --> PAYDB[("Payroll database")]
     JOB --> STORE[("Private export storage")]
-    AUDIT["Security telemetry"] <-->|"Event/alert có kiểm soát"| APP
-    AUDIT <-->|"Event/alert có kiểm soát"| JOB
+    AUDIT["Security telemetry"] <-->|"Controlled events/alerts"| APP
+    AUDIT <-->|"Controlled events/alerts"| JOB
     BI["Analytics workload"] --> BI_DB[("Analytics datastore")]
     OPS["Privileged operations"] --> MGMT["Management plane"]
 ```
 
-Trên đây là **luồng mong muốn**, chưa phải traffic quan sát từ production. Mỗi cạnh phải được đối chiếu với cấu hình thực tế. Ví dụ payroll worker có thể cần gọi một secret manager hoặc DNS resolver, nhưng **không có lý do mặc định** để analytics gọi payroll database hoặc frontend gọi KMS.
+Above are **intended flows**, not observed production traffic. Every edge must reconcile with actual configuration. For example, `payroll worker` may need a secret manager or DNS resolver, yet **there is no default reason** for analytics to call the payroll database or frontend to call KMS.
 
-### 3.2. Ma trận luồng cần thiết
+### 3.2. Required flow matrix
 
-| Nguồn | Đích | Hành động/luồng | Điều kiện được duyệt | Điều cần chặn |
+| Source | Destination | Action/flow | Approved conditions | What must be blocked |
 | --- | --- | --- | --- | --- |
-| API gateway | HR API | HTTPS trên cổng dịch vụ | Gateway identity được duyệt, request policy | Gọi thẳng từ nguồn chưa được phép |
-| HR API | HR database | Query ứng dụng qua DB endpoint | Identity và quyền DB hẹp, đúng môi trường | Truy cập admin DB từ mọi pod |
-| HR API | Broker | Publish sự kiện nghiệp vụ | Topic/credential đúng nhiệm vụ | Đọc topic nội bộ không cần thiết |
-| Payroll worker | Payroll DB | Truy xuất bảng chi trả | Worker identity, cổng/protocol đúng | Analytics hoặc frontend truy cập DB |
-| Payroll worker | Export storage | Ghi object trong prefix được phép | IAM/resource policy, encryption | Ghi hoặc đọc tất cả bucket |
-| Analytics | Analytics datastore | Query đã được duyệt | Dataset/role/tenant policy | Kết nối trực tiếp payroll DB |
-| Operations | Management plane | Quản trị theo ticket/JIT | Identity, MFA, device posture, audit | Workload thường vào control plane |
+| API gateway | HR API | HTTPS on service port | Approved gateway identity, request policy | Direct calls from unauthorized sources |
+| HR API | HR database | App queries to DB endpoint | Narrow DB identity and privileges, right environment | Admin DB access from arbitrary pods |
+| HR API | Broker | Publish business events | Task-scoped topic/credentials | Reading unneeded internal topics |
+| Payroll worker | Payroll DB | Fetch payout tables | Worker identity, right port/protocol | Analytics or frontend accessing DB |
+| Payroll worker | Export storage | Write objects in allowed prefix | IAM/resource policies, encryption | Reading or writing arbitrary buckets |
+| Analytics | Analytics datastore | Approved queries | Dataset/role/tenant policies | Direct connection to payroll DB |
+| Operations | Management plane | Ticket/JIT-based admin | Identity, MFA, device posture, audit | Regular workloads hitting control plane |
 
-**Flow allowlist phải đi hai chiều về ý nghĩa nghiệp vụ nhưng kiểm tra riêng ingress/egress** theo nền tảng. Một chiều “đã cho phép” không bảo đảm chiều còn lại, DNS hoặc phản hồi được xử lý đúng. Các firewall stateful thường cho phép response traffic của kết nối đã được thiết lập, nhưng phải xác minh statefulness của cơ chế thực tế.
+**Flow allowlists carry bidirectional business meaning yet require separate ingress/egress inspection** per platform. One permitted direction does not guarantee responses, DNS, or reverse paths behave as expected. Stateful firewalls usually permit return traffic for established connections, though actual statefulness must be verified.
 
-### 3.3. Ranh giới bảo vệ cần nêu rõ
+### 3.3. Protection boundaries to specify
 
-- **Mạng:** Internet, VPC/VNet, subnet, cluster, node, namespace, host.
-- **Danh tính:** user/service, workload, certificate và cloud role.
-- **Tài nguyên:** database, topic, object, API, admin plane, KMS.
-- **Quản trị:** ai có thể thêm label, sửa policy, tạo route, mở port hoặc tắt agent.
-- **Dữ liệu:** tenant nào, classification gì, luồng có nhận plaintext không.
+- **Network:** Internet, VPC/VNet, subnets, clusters, nodes, namespaces, hosts.
+- **Identity:** users/services, workloads, certificates, and cloud roles.
+- **Resource:** databases, topics, objects, APIs, admin planes, KMS.
+- **Control:** who can add labels, edit policies, create routes, open ports, or stop agents.
+- **Data:** which tenant, classification, and whether flows carry plaintext.
 
-Không vẽ ranh giới chỉ theo hình mạng nếu người quản trị một label có thể tự gắn nhãn “trusted” để vượt policy. **Authority to assign labels/identity** là một phần của trust boundary.
+Never draw boundaries solely on network diagrams if administrators or attackers can attach a `"trusted"` label to bypass policy. **Authority to assign labels/identities** is part of the trust boundary.
 
-## 4. Inventory và quan sát trước khi chặn
+## 4. Inventory and observation before blocking
 
-Micro-segmentation hiệu quả bắt đầu bằng **khả năng xác định workload và luồng giao tiếp hiện có**. Nếu áp default deny ngay khi chưa biết dependencies, có thể vô tình chặn DNS, health checks, CI/CD, service discovery, backup hoặc hoạt động phục hồi.
+Effective micro-segmentation starts with **identifying existing workloads and communication flows**. Enabling default deny without knowing dependencies can inadvertently break DNS, health checks, CI/CD, service discovery, backups, or recovery operations.
 
-### 4.1. Mẫu workload inventory
+### 4.1. Sample workload inventory
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| Workload ID | Tên ổn định hoặc service identity, không chỉ IP tạm thời |
-| Owner / team | Ai chịu trách nhiệm thay policy và xử lý sự cố |
+| Workload ID | Stable name or service identity, not ephemeral IPs |
+| Owner / team | Who owns policy changes and incident handling |
 | Environment | Production, staging, test, DR; account/region/cluster |
-| Labels/tags | App, tier, environment, tenant scope nếu áp dụng, mức tin cậy |
+| Labels/tags | App, tier, environment, tenant scope if applicable, trust tier |
 | Runtime | VM, container, function, bare metal, managed service |
-| Data classification | Loại dữ liệu được đọc/xử lý/trả ra |
-| Allowed initiators | Nguồn nào thật sự cần tạo kết nối |
-| Allowed destinations | Đích, port, protocol, direction, purpose |
-| Service identity | Certificate, workload identity, cloud role, DB account |
-| Dependencies | DNS, time, KMS, IdP, metrics, broker, backup |
-| Policy/evidence refs | Mã policy, test, finding và review gần nhất |
+| Data classification | Types of data read/processed/returned |
+| Allowed initiators | Sources genuinely needing to initiate connections |
+| Allowed destinations | Targets, ports, protocols, direction, purpose |
+| Service identity | Certificates, workload identities, cloud roles, DB accounts |
+| Dependencies | DNS, time, KMS, IdP, metrics, brokers, backups |
+| Policy/evidence refs | Policy IDs, tests, findings, and latest reviews |
 
-### 4.2. Các nguồn để khám phá traffic
+### 4.2. Sources for traffic discovery
 
-- Network flow logs từ cloud/VPC và firewall.
-- Kubernetes service/endpoint, network policy, CNI telemetry.
-- Service mesh telemetry, mTLS identity và tracing.
-- Host-level process/socket telemetry có thẩm quyền.
+- Cloud/VPC and firewall network flow logs.
+- Kubernetes services/endpoints, network policies, CNI telemetry.
+- Service mesh telemetry, mTLS identities, and tracing.
+- Authoritative host-level process/socket telemetry.
 - API gateway logs, database connection logs, broker topic subscriptions.
-- App architecture/data-flow diagrams và owner interviews.
-- CI/CD deployment manifests, resource tags, cloud IAM inventory.
-- DNS/service discovery logs và đường đi của job theo lịch.
+- App architecture/data-flow diagrams and owner interviews.
+- CI/CD deployment manifests, resource tags, cloud IAM inventories.
+- DNS/service discovery logs and scheduled job paths.
 
-**Observed traffic không đồng nghĩa authorized traffic.** Một kết nối đã diễn ra có thể là artifact của quyền quá rộng, scan hoặc luồng cũ. Mọi cạnh phải được owner xác minh có cần thiết không và đối chiếu với mục tiêu nghiệp vụ.
+**Observed traffic does not equal authorized traffic.** An existing connection may reflect overly broad permissions, scans, or legacy flows. Every edge must be confirmed necessary by owners and checked against business objectives.
 
-### 4.3. Các dòng dễ bị thiếu
+### 4.3. Flows easily missed
 
-Đừng chỉ quan sát trong giờ hành chính. Các job đêm, payroll cuối tháng, data migration, backup restore, health checks, certificate rotation, incident response và failover có thể tạo traffic hiếm nhưng quan trọng. Cần chọn khoảng quan sát hoặc dùng test/sơ đồ thiết kế để bù các luồng ít xuất hiện.
+Do not observe only during business hours. Nightly jobs, month-end payroll, data migrations, backup restores, health checks, certificate rotations, incident response, and failovers generate infrequent yet vital traffic. Choose observation windows or use tests/design diagrams to cover rare flows.
 
-Đối với **unknown flows**, ghi nguồn chưa kiểm chứng, giả thuyết, owner và thời hạn review. Không đưa vào allowlist vĩnh viễn chỉ vì một lần thấy traffic, cũng không xóa khỏi tài liệu khi chưa biết tác động.
+For **unknown flows**, record unverified sources, hypotheses, owners, and review deadlines. Never permanently allowlist traffic simply because it appeared once, nor delete it from docs before knowing its impact.
 
-## 5. Threat modeling: đường đi của kẻ tấn công trước và sau khi chia nhỏ mạng
+## 5. Threat modeling: attacker paths before and after micro-segmentation
 
-### 5.1. Bắt đầu bằng tình huống compromise cụ thể
+### 5.1. Start from a concrete compromise scenario
 
-Giả định HR API có lỗ hổng remote code execution và attacker chiếm một container. Threat cần đánh giá không chỉ “API bị chiếm” mà còn:
+Assume HR API has a remote code execution bug and an attacker takes over a container. Threat analysis must evaluate beyond "API breached":
 
-1. API có thể gọi database hoặc admin endpoint nào?
-2. Có service credentials, token hoặc secret nào trong process?
-3. Có thể kết nối trực tiếp payroll DB hoặc backup vault không?
-4. Có thể quét port/dịch vụ nội bộ, mở reverse connection hoặc gửi dữ liệu ra Internet không?
-5. Policy nào chặn các đường không cần thiết và policy nào vẫn phải cho business traffic?
-6. Nếu một chính sách bị thay, ai phát hiện và mức độ lan rộng là bao nhiêu?
+1. Which databases or admin endpoints can the API reach?
+2. Which service credentials, tokens, or secrets sit in the process?
+3. Can it connect directly to `payroll-db` or the backup vault?
+4. Can it scan internal ports/services, open reverse shells, or exfiltrate to the Internet?
+5. Which policies block unneeded paths while permitting business traffic?
+6. If a policy is modified, who detects it and how wide is the blast radius?
 
-### 5.2. Attack path: mô tả thay đổi rủi ro
+### 5.2. Attack path: illustrating risk reduction
 
 ```mermaid
 flowchart TD
-    A["Attacker chiếm HR API"] --> B{"Có enforcement theo workload?"}
-    B -->|"Không: subnet rộng"| C["Dò kết nối tới Payroll DB, BI, admin service"]
-    C --> D["Di chuyển ngang và tìm tài nguyên nhạy cảm"]
-    B -->|"Có: policy được kiểm chứng"| E["Chỉ những flow API thực sự cần được phép"]
-    E --> F["Kết nối tới Payroll DB hoặc admin plane bị chặn"]
-    E --> G["Luồng HR DB hợp lệ vẫn tồn tại"]
-    G --> H["Vẫn cần authorization, secrets, logging và monitoring"]
+    A["Attacker breaches HR API"] --> B{"Is per-workload enforcement active?"}
+    B -->|"No: broad subnet"| C["Scan connections to Payroll DB, BI, admin services"]
+    C --> D["Move laterally and locate sensitive assets"]
+    B -->|"Yes: verified policy"| E["Only genuinely needed API flows permitted"]
+    E --> F["Connections to Payroll DB or admin plane blocked"]
+    E --> G["Valid HR DB flow remains intact"]
+    G --> H["Still requires authorization, secrets, logging, and monitoring"]
 ```
 
-Micro-segmentation giảm số đường **reachable** nhưng không triệt tiêu khả năng attacker lạm dụng các kết nối hợp lệ. Cần kiểm thử quyền ứng dụng, secrets, data access và exfiltration controls tương ứng.
+Micro-segmentation shrinks **reachable** paths yet does not eliminate abusing permitted connections. Test application permissions, secrets, data access, and exfiltration controls accordingly.
 
-### 5.3. Risk và requirements
+### 5.3. Risks and requirements
 
-| Risk ID | Mối đe dọa | Yêu cầu kiểm soát | Test chứng minh |
+| Risk ID | Threat | Control requirement | Verification test |
 | --- | --- | --- | --- |
-| **ZT-MS-R01** | Một pod HR API gọi thẳng Payroll DB. | Chặn kết nối không có nhiệm vụ giữa hai workload. | Negative TCP/connectivity test từ HR API tới Payroll DB. |
-| **ZT-MS-R02** | Analytics service quét nội bộ, truy cập broker/job. | Chỉ các flow analytics được duyệt; không mở rộng theo subnet. | Connectivity matrix và deny tests từ analytics. |
-| **ZT-MS-R03** | Workload bị chiếm gửi dữ liệu tới đích Internet tùy ý. | Egress theo policy, kiểm soát đích và dữ liệu. | Egress test tới đích được/không được duyệt; proxy/DNS evidence. |
-| **ZT-MS-R04** | Label bị kẻ tấn công sửa để lọt allowlist. | Chỉ role có thẩm quyền mới được thay selectors/tags. | RBAC/admission/permission negative tests và audit. |
-| **ZT-MS-R05** | Policy chưa được thực thi vì CNI/agent thiếu khả năng. | Kiểm tra enforcement thực tế cho resource trong scope. | Positive/negative tests trên đúng node/cluster. |
-| **ZT-MS-R06** | Failover hoặc DR mở đường truy cập quá rộng. | Policy có hiệu lực trong DR và kịch bản scale/failover. | Restore/failover drill kèm flow tests. |
-| **ZT-MS-R07** | Chặn nhầm DNS/KMS làm dịch vụ ngừng hoạt động. | Luồng phụ thuộc cần thiết được nhận diện, có rollback. | Positive dependency tests, change rehearsal. |
-| **ZT-MS-R08** | Policy drift mở cổng DB hoặc management. | Phát hiện và xử lý thay đổi policy ngoài phê duyệt. | Runtime/IaC diff, alert và retest. |
+| **ZT-MS-R01** | HR API pod calls Payroll DB directly. | Block unjustified connections between the two workloads. | Negative TCP/connectivity test from HR API to Payroll DB. |
+| **ZT-MS-R02** | Analytics service scans internally, hits broker/jobs. | Permit only approved analytics flows; no subnet-wide opens. | Connectivity matrix and deny tests from analytics. |
+| **ZT-MS-R03** | Compromised workload exfiltrates to arbitrary Internet host. | Policy-based egress controlling destinations and data. | Egress tests to approved/unapproved hosts; proxy/DNS evidence. |
+| **ZT-MS-R04** | Attacker modifies labels to enter allowlist. | Only authorized roles may edit selectors/tags. | RBAC/admission/permission negative tests and audits. |
+| **ZT-MS-R05** | Policy unenforced due to missing CNI/agent support. | Verify actual enforcement for in-scope resources. | Positive/negative tests on target nodes/clusters. |
+| **ZT-MS-R06** | Failover or DR opens overly wide paths. | Policies hold during DR, scale, and failover events. | Restore/failover drills with flow tests. |
+| **ZT-MS-R07** | Mistakenly blocking DNS/KMS causes outage. | Essential dependency flows identified with rollbacks. | Positive dependency tests, change rehearsals. |
+| **ZT-MS-R08** | Policy drift exposes DB or management ports. | Detect and remediate unapproved policy shifts. | Runtime/IaC diffs, alerts, and retests. |
 
-**Rủi ro còn lại** phụ thuộc cả độ nhạy của resource và mức độ quyền bên trong service. Không hạ risk chỉ vì đã triển khai một rule nếu chưa chứng minh rule có hiệu lực ở đúng đường attack.
+**Residual risk** depends on both resource sensitivity and internal service permissions. Never lower risk solely because a rule was deployed until proving effectiveness along the actual attack path.
 
-## 6. Thiết kế policy: nguồn, đích, identity, action và ngữ cảnh
+## 6. Designing policies: source, destination, identity, action, and context
 
-Một policy micro-segmentation nên trả lời: **workload nào được khởi tạo luồng tới workload/tài nguyên nào, trên giao thức/cổng nào, theo điều kiện gì, và tại đâu được thực thi**. Với policy L7 có thể cần thêm HTTP method, path, service identity hoặc điều kiện hành động; với network policy L3/L4, không được giả định nó đọc hiểu nội dung ứng dụng.
+A micro-segmentation policy should answer: **which workload may initiate flows to which workload/resource, over which protocol/port, under which conditions, and where is it enforced**. L7 policies may add HTTP methods, paths, service identities, or action conditions; L3/L4 network policies must never be assumed to inspect application payloads.
 
-### 6.1. Đặc tả một policy có thể kiểm tra
+### 6.1. Specifying a testable policy
 
-| Trường | Mục đích | Ví dụ |
+| Field | Purpose | Example |
 | --- | --- | --- |
-| `policy_id`, `version` | Truy vết thay đổi, rollback và test | `MS-PAYROLL-DB-01/v2` |
-| `owner`, `approval_ref` | Người được quyền xác nhận cần thiết | Payroll service owner |
-| `source_selector` | Workload/service identity được khởi tạo kết nối | `app=payroll-api, env=prod` |
-| `destination_selector` | Resource được bảo vệ | `app=payroll-db, env=prod` |
-| `protocol` / `port` | Điều kiện kết nối | TCP/5432 |
-| `direction` | Ingress, egress hoặc cả hai | Ingress DB; egress API |
-| `security_conditions` | mTLS/identity/namespace/region nếu áp dụng | Peer identity đúng workload |
-| `purpose_and_risk_ref` | Lý do nghiệp vụ và kịch bản cần giảm | Payroll DB query; ZT-MS-R01 |
-| `enforcement_point` | Nơi kiểm soát và nguồn policy | CNI, host firewall, SG, proxy |
-| `evidence_refs` | Test/traffic logs/runtime config | ZT-MS-T01, EV-MS-01 |
-| `expiry_or_review_trigger` | Tránh quyền tồn tại vĩnh viễn | Khi đổi API, data flow hoặc owner |
+| `policy_id`, `version` | Track changes, rollbacks, and tests | `MS-PAYROLL-DB-01/v2` |
+| `owner`, `approval_ref` | Authority confirming business need | Payroll service owner |
+| `source_selector` | Workload/service identity initiating connections | `app=payroll-api, env=prod` |
+| `destination_selector` | Protected resource | `app=payroll-db, env=prod` |
+| `protocol` / `port` | Connection constraints | TCP/5432 |
+| `direction` | Ingress, egress, or both | DB ingress; API egress |
+| `security_conditions` | mTLS/identity/namespace/region if applicable | Matching peer workload identity |
+| `purpose_and_risk_ref` | Business rationale and mitigated scenario | Payroll DB queries; ZT-MS-R01 |
+| `enforcement_point` | Where enforced and policy source | CNI, host firewall, SG, proxy |
+| `evidence_refs` | Tests/traffic logs/runtime configs | ZT-MS-T01, EV-MS-01 |
+| `expiry_or_review_trigger` | Prevent permanent stale permissions | On API, data flow, or owner changes |
 
-Nếu chọn IP/CIDR làm selector, cần đánh giá IP động, scale, NAT, mạng khác và trách nhiệm quản lý. Khi dùng **workload labels** hoặc **service identities**, phải kiểm tra ai có quyền cấp hoặc sửa chúng. Selector không đáng tin có thể biến allowlist thành đường vượt ranh giới.
+If using IP/CIDR selectors, account for dynamic IPs, scaling, NAT, overlapping networks, and management overhead. When using **workload labels** or **service identities**, verify who can assign or edit them. Untrusted selectors can turn allowlists into bypass vectors.
 
-### 6.2. Default deny và allowlist
+### 6.2. Default deny and allowlists
 
-**Default deny** là trạng thái không cho phép những luồng chưa có policy cho phép trong phạm vi kiểm soát. Kế tiếp tạo **allowlist** cho những phụ thuộc thực sự cần. Cách này giúp luồng mới không tự xuất hiện chỉ vì chung mạng.
+**Default deny** blocks unpermitted flows within controlled scope. Next, construct **allowlists** for genuinely needed dependencies. This stops new flows from opening implicitly merely by sharing a network.
 
-Quy trình:
+Process:
 
-1. Định nghĩa tài nguyên và traffic thuộc scope.
-2. Liệt kê đúng các luồng được owner phê duyệt.
-3. Xác định chiều ingress/egress và policy thực thi ở mỗi đầu.
-4. Test luồng **được phép** hoạt động và luồng **không được phép** bị chặn.
-5. Kiểm tra đường bypass và hoạt động khi policy service/agent gặp lỗi.
-6. Giám sát các flow bị deny, thay đổi topology và sự kiện DR.
+1. Define in-scope resources and traffic.
+2. List exact owner-approved flows.
+3. Determine ingress/egress directions and enforcement at each end.
+4. Test **allowed** flows succeed and **unallowed** flows block.
+5. Inspect bypass paths and behavior when policy services/agents fail.
+6. Monitor denied flows, topology shifts, and DR events.
 
-**Không được hiểu default deny là “chặn tất cả trong production trước rồi sửa dần”.** Đặc biệt với các cluster dùng default allow, cần khám phá dependencies, thử nghiệm trong môi trường đại diện, áp theo từng vùng với rollback và owner chịu trách nhiệm.
+**Never treat default deny as "block everything in production first and fix later."** Especially on default-allow clusters, discover dependencies, test in representative environments, apply zone-by-zone with rollbacks and accountable owners.
 
-### 6.3. Ingress và egress là hai kiểm soát khác nhau
+### 6.3. Ingress and egress are distinct controls
 
-**Ingress** hạn chế ai có thể kết nối vào workload được bảo vệ. **Egress** hạn chế workload được kết nối đi đâu. Khi một hệ thống có default-deny trên cả hai chiều, một kết nối có thể cần được cho phép tại phía nguồn và phía đích tùy semantics.
+**Ingress** restricts who can connect into a protected workload. **Egress** restricts where a workload may connect out. With bidirectional default deny, a connection may require explicit permission at both source and destination depending on semantics.
 
-| Tình huống | Nếu chỉ kiểm soát ingress | Nếu chỉ kiểm soát egress |
+| Scenario | Ingress-only controls | Egress-only controls |
 | --- | --- | --- |
-| Workload bị chiếm mở kết nối tới đích Internet mới | Resource nội bộ khác có thể được bảo vệ nhưng exfiltration vẫn khả thi | Có thể hạn chế exfiltration nhưng nguồn không được phép khác vẫn gọi service nếu đích không hạn chế |
-| Database chỉ nhận từ payroll-api | Chặn caller lạ vào DB | Nếu chỉ chặn ở caller, workload khác không có policy có thể vẫn gọi DB |
-| Service được phép dùng DNS/KMS/IdP | Không biết chính xác những đích outbound được phép | Có thể kiểm soát outbound nhưng cần bảo vệ điểm nhận quan trọng |
+| Compromised workload connects to new Internet host | Other internal resources may stay protected, yet exfiltration works | Exfiltration can be curbed, yet unauthorized internal sources can call services if destinations lack ingress rules |
+| Database accepts only `payroll-api` | Blocks strange callers into DB | If blocked only at callers, new unpolicied workloads can still call DB |
+| Service permitted DNS/KMS/IdP | Unclear exact outbound destinations permitted | Outbound controlled, yet critical targets still need protection |
 
-Một số nền tảng xử lý response traffic của kết nối đã thiết lập theo trạng thái, một số khác có semantics riêng hoặc khác biệt theo CNI/host/network implementation. **Không suy diễn hành vi response, conntrack hoặc NAT mà chưa kiểm chứng.**
+Some platforms handle response traffic for established connections statefully, while others differ by CNI/host/network implementation. **Never infer response, conntrack, or NAT behavior without testing.**
 
-### 6.4. L3/L4 so với L7
+### 6.4. L3/L4 vs. L7
 
-| Lớp | Có thể kiểm soát | Không nên tự suy |
+| Layer | Controllable | Must not be inferred |
 | --- | --- | --- |
-| **L3** | IP, CIDR, routing hoặc endpoint network identity. | Người dùng, HTTP method hoặc quyền xem record. |
-| **L4** | TCP/UDP port và hướng kết nối. | API operation hoặc loại dữ liệu trong payload. |
-| **L7** | HTTP host/path/method, service identity hoặc thông tin giao thức được proxy hiểu. | Quyền nghiệp vụ trên tenant/record nếu policy không có resource context. |
-| **Application/resource** | Subject, tenant, object, action, workflow và purpose. | Mọi kết nối mạng không được phép đã bị chặn. |
+| **L3** | IP, CIDR, routing, or endpoint network identity. | Users, HTTP methods, or record-read permissions. |
+| **L4** | TCP/UDP ports and connection direction. | API operations or payload data classes. |
+| **L7** | HTTP host/path/method, service identity, or proxy-parsed protocol metadata. | Tenant/record business rights if policy lacks resource context. |
+| **Application/resource** | Subject, tenant, object, action, workflow, and purpose. | That all unauthorized network connections were blocked. |
 
-**Điểm mấu chốt:** một rule cho phép TCP/443 không có nghĩa mọi hành động HTTPS đều được phép. Khi workload hợp lệ nhưng request sai tenant, backend vẫn phải kiểm tra resource authorization.
+**Key point:** allowing TCP/443 does not mean all HTTPS operations are safe. Even from a valid workload, cross-tenant requests require backend resource authorization.
 
-### 6.5. Mã hóa đường truyền và identity
+### 6.5. Transport encryption and identity
 
-mTLS có thể xác minh danh tính peer và bảo vệ kênh giữa service theo trust model. Nó **không thay thế** allowlist hoặc quyền trên resource. Một caller có certificate hợp lệ vẫn phải bị từ chối nếu không được phép gọi dịch vụ/endpoint đó.
+mTLS authenticates peer identities and protects channels between services per trust model. It **does not replace** allowlists or resource permissions. A caller holding a valid cert must still be denied if unauthorized for that service/endpoint.
 
-## 7. Chọn điểm enforcement theo hạ tầng
+## 7. Selecting enforcement points by infrastructure
 
-Micro-segmentation có thể thực hiện ở nhiều lớp; lựa chọn phụ thuộc vị trí workload, mức bảo vệ, identity có sẵn, khả năng quan sát và nguồn lực vận hành.
+Micro-segmentation can operate across multiple layers; choices depend on workload placement, protection needs, available identities, observability, and operational capacity.
 
-| Cơ chế | Enforcement thường thấy | Điểm mạnh | Giới hạn cần đánh giá |
+| Mechanism | Typical enforcement | Strengths | Limits to assess |
 | --- | --- | --- | --- |
-| **Host-based firewall/agent** | Rule theo host, process hoặc workload khi nền tảng hỗ trợ | Gần workload, hữu ích cho VM/bare metal | Bypass khi host/agent compromise; cấu hình/telemetry khác nhau |
-| **Distributed virtual firewall/SDN** | Chính sách ở hypervisor/virtual switch | Bao phủ east–west giữa VM mà không chỉ tại firewall biên | Identity mapping, VM mobility, agent/control-plane failure |
-| **Cloud security group** | Network interface/resource policy | Dễ dùng với VM/managed services, tích hợp IAM/automation | Granularity và east–west coverage phụ thuộc service, account và nền tảng |
-| **Cloud network ACL/routing firewall** | Subnet/route/packet filtering | Tạo lớp bao quanh network zone | Có thể quá thô cho service nhỏ; semantics stateful/stateless khác nhau |
-| **Kubernetes NetworkPolicy/CNI** | Ingress/egress tại pod network | Selector dựa trên pod/namespace, tích hợp deployment | CNI phải thực thi; network policy chuẩn không có ý nghĩa FQDN/L7 tổng quát |
-| **Service mesh** | Proxy/waypoint/sidecar và policy theo service identity | mTLS, service identity và một số policy L7 | Không bảo vệ mặc định traffic không đi qua mesh; proxy failure/bypass |
-| **Identity-aware/application PEP** | API gateway, proxy, middleware, resource policy | Có thể đánh giá user/action/resource | Có thể bỏ sót direct database, node hoặc legacy traffic |
+| **Host-based firewall/agent** | Host, process, or workload rules where supported | Close to workloads, useful for VM/bare metal | Bypassed if host/agent breached; varying config/telemetry |
+| **Distributed virtual firewall/SDN** | Hypervisor/virtual switch policies | East–west coverage across VMs beyond perimeter | Identity mapping, VM mobility, agent/control-plane failures |
+| **Cloud security group** | Network interface/resource policies | Easy for VMs/managed services, IAM/automation friendly | Granularity and east–west reach depend on service, account, platform |
+| **Cloud network ACL/routing firewall** | Subnet/route/packet filtering | Wraps network zones | Too coarse for microservices; stateful/stateless semantics vary |
+| **Kubernetes NetworkPolicy/CNI** | Pod-network ingress/egress | Pod/namespace selectors, deployment integration | CNI must enforce; standard policies lack general FQDN/L7 semantics |
+| **Service mesh** | Proxy/waypoint/sidecar and service-identity policies | mTLS, service identities, and L7 rules | Does not protect out-of-mesh traffic by default; proxy failure/bypass |
+| **Identity-aware/application PEP** | API gateways, proxies, middleware, resource policies | Evaluates users/actions/resources | Can miss direct DB, node, or legacy traffic |
 
-### 7.1. Defense in depth không phải chồng rule tùy tiện
+### 7.1. Defense in depth is not stacking arbitrary rules
 
-Ví dụ với payroll-db, có thể dùng:
+For `payroll-db`, layers could include:
 
-- Cloud/network layer chỉ cho phép các nguồn hạ tầng cần thiết.
-- Kubernetes/host-level policy chỉ cho phép payroll-api hoặc workload được đăng ký.
-- Service identity/mTLS để xác minh caller trong các luồng áp dụng.
-- Database role chỉ được truy cập schema/operation cần thiết.
-- Application authorization kiểm tra user, tenant, hành động và bản ghi.
+- Cloud/network layer allowing only needed infrastructure sources.
+- Kubernetes/host-level policy allowing only `payroll-api` or registered workloads.
+- Service identity/mTLS authenticating callers on applicable flows.
+- Database roles restricted to needed schemas/operations.
+- Application authorization validating users, tenants, actions, and records.
 
-Các lớp giảm rủi ro khác nhau. Tuy nhiên, nếu tất cả lớp cùng phụ thuộc vào một label do attacker kiểm soát, chúng không độc lập như vẻ ngoài. Assessor cần xem **common trust dependencies**.
+Layers mitigate distinct risks. Yet if all layers trust one attacker-editable label, they are less independent than they appear. Assessors must check **common trust dependencies**.
 
-### 7.2. Chọn mức độ hạt
+### 7.2. Choosing granularity
 
-Chia đến từng workload giúp giới hạn blast radius tốt hơn nhưng làm policy nhiều hơn, thay đổi thường xuyên và có thể khó debug. Nhóm theo application, tier hoặc trust domain có thể phù hợp nếu có lý do rủi ro và có kiểm tra ngăn lateral movement. Không được dùng “quá nhiều policy” làm lý do để mọi workload chung namespace được mở toàn bộ.
+Per-workload rules minimize blast radius yet increase rule volume, churn, and debugging complexity. Grouping by application, tier, or trust domain can fit when risk-justified and tested against lateral movement. Never cite "too many policies" to leave every workload in a namespace wide open.
 
-## 8. Kubernetes NetworkPolicy: ví dụ có thể hiểu và kiểm chứng
+## 8. Kubernetes NetworkPolicy: understandable and verifiable examples
 
-Trong Kubernetes, đối tượng `NetworkPolicy` dùng các selectors để mô tả lưu lượng được phép cho những pod được chọn, theo ingress/egress và protocol/port. **Việc API chấp nhận object không có nghĩa cluster đang thực thi**: phải có network plugin/CNI hỗ trợ enforcement và cần kiểm thử hành vi trong chính cluster.
+In Kubernetes, `NetworkPolicy` objects use selectors to specify allowed ingress/egress traffic and protocols/ports for selected pods. **API acceptance does not mean cluster enforcement**: the network plugin/CNI must support enforcement, and runtime behavior must be tested inside the cluster.
 
-### 8.1. Mẫu default deny cho namespace payroll
+### 8.1. Default deny template for the payroll namespace
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -296,9 +296,9 @@ spec:
   egress: []
 ```
 
-Ý nghĩa: đối với các pod được chọn trong namespace payroll, không có luồng ingress/egress được allow bởi riêng policy này; những policy khác có thể bổ sung allowed flows. **Nó không tự chặn mọi traffic node-level, host-network hoặc mọi luồng ngoài model Kubernetes NetworkPolicy**, và behavior ngoài phạm vi phải được xác minh theo CNI.
+Meaning: for selected pods in namespace `payroll`, no ingress/egress flows are allowed by this policy alone; other policies may add allowed flows. **It does not inherently block all node-level, host-network, or out-of-model traffic**; out-of-scope behavior must be verified per CNI.
 
-### 8.2. Cho payroll-api gọi payroll-db trên TCP/5432
+### 8.2. Allowing payroll-api to call payroll-db on TCP/5432
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -342,42 +342,42 @@ spec:
           port: 5432
 ```
 
-Hai policy minh họa **ingress cho DB** và **egress cho API**, theo pod labels trong cùng namespace payroll. Chúng **không cấu thành cấu hình production đầy đủ**. Ví dụ default deny phía trên sẽ còn chặn các luồng cần thiết khác như gateway → API, DNS, metrics, secrets, IdP, broker hoặc backup, nếu chưa khai báo những allow rules phù hợp.
+These two policies illustrate **DB ingress** and **API egress** by pod labels inside namespace `payroll`. They **do not form a complete production configuration**. The default deny above would block other required flows like gateway -> API, DNS, metrics, secrets, IdP, broker, or backups unless corresponding allow rules exist.
 
-### 8.3. Namespace và pod selectors dễ bị cấu hình nhầm
+### 8.3. Namespace and pod selectors are easily misconfigured
 
-Khi một rule `from` có một phần tử chứa **cả** `namespaceSelector` và `podSelector`, hai điều kiện thường cần đồng thời thỏa. Nếu tách thành **hai phần tử riêng** trong danh sách `from`, ý nghĩa là **hoặc** namespace match, **hoặc** pod match, có thể rộng hơn dự kiến. Đây là lỗi cần review kỹ trước release.
+When a `from` item contains **both** `namespaceSelector` and `podSelector` in one entry, both must match simultaneously. Splitting them into **two separate list items** under `from` means **either** namespace matches **or** pod matches, widening access unintentionally. Review this carefully pre-release.
 
-Các pod labels và namespace labels phải được bảo vệ bằng RBAC, admission policy và quyền deployment phù hợp; nếu attacker có thể tự tạo pod gắn `app=payroll-api` trong namespace payroll, selector thuần nhãn có thể không đạt ranh giới tin cậy mong muốn.
+Pod labels and namespace labels must be protected via RBAC, admission policies, and deployment permissions; if attackers can spin up pods labeled `app=payroll-api` in `payroll`, label-only selectors fail intended trust boundaries.
 
-### 8.4. Những giới hạn của NetworkPolicy chuẩn
+### 8.4. Limitations of standard NetworkPolicy
 
-- Không tự xác thực người dùng, token hoặc quyền trên record.
-- Policy mạng chuẩn chủ yếu biểu đạt selectors/IP/protocol/ports; **FQDN và HTTP method không phải khả năng chung có thể mặc định trông đợi**. Một số CNI có extension riêng phải xác minh và ghi rõ.
-- Không mặc định bảo vệ traffic host networking, node services, các giao thức ngoài phạm vi hoặc đường bypass do nền tảng cụ thể cung cấp.
-- Không cung cấp audit deny/allow chi tiết giống nhau ở mọi CNI.
-- Service IP, pod IP, NAT, external IP, DNS và service discovery có thể ảnh hưởng cách rule khớp; cần test end-to-end.
-- Khi nhiều NetworkPolicy cùng chọn pod, các allowed rules tạo hiệu lực kết hợp theo semantics Kubernetes; không giả định có một rule “deny override” như firewall ưu tiên theo thứ tự.
+- Does not authenticate users, tokens, or record permissions.
+- Standard policies primarily express selectors/IPs/protocols/ports; **FQDNs and HTTP methods are not universally available**. CNI-specific extensions must be verified and documented.
+- Does not by default govern host-networking traffic, node services, out-of-scope protocols, or platform-specific bypass paths.
+- Audit deny/allow detail varies across CNIs.
+- Service IPs, pod IPs, NAT, external IPs, DNS, and service discovery affect matching; test end-to-end.
+- When multiple NetworkPolicies select a pod, allowed rules combine additively per Kubernetes semantics; never assume an ordered firewall "deny override" rule exists.
 
-### 8.5. Hướng kiểm thử triển khai
+### 8.5. Implementation test guidance
 
-Với identity/pod được cấp phép trong môi trường thử:
+Using authorized test identities/pods:
 
-1. Payroll-api gọi payroll-db trên TCP/5432: **expected allow**, đồng thời DB auth vẫn kiểm tra.
-2. Analytics pod gọi payroll-db cùng cổng: **expected deny**.
-3. Frontend gọi payroll-db: **expected deny**.
-4. Payroll-api gọi payroll-db cổng không đăng ký: **expected deny**.
-5. Payroll-api dùng DNS để phân giải service: **expected allow sau khi có DNS policy phù hợp**.
-6. Scale/rolling update tạo pod mới: policy phải áp dụng không phụ thuộc IP cũ.
-7. CNI agent/controller mất kết nối theo failure scenario được phép: quan sát policy còn enforce và recovery behavior.
+1. `payroll-api` calls `payroll-db` on TCP/5432: **expected allow**, with DB auth still enforced.
+2. `analytics` pod calls `payroll-db` on same port: **expected deny**.
+3. `frontend` calls `payroll-db`: **expected deny**.
+4. `payroll-api` calls `payroll-db` on unregistered port: **expected deny**.
+5. `payroll-api` uses DNS for service discovery: **expected allow once matching DNS policy exists**.
+6. Scaling/rolling updates spawn new pods: policy applies regardless of old IPs.
+7. Authorized CNI agent/controller disconnect scenario: observe whether policies remain enforced and recovery works.
 
-Ghi pod identity, namespace/labels, policy version, node/cluster, CNI version, test time, expected/actual, kết quả và limitations. **Test thất bại vì thiếu DNS chưa tự chứng minh DB policy sai**; cần tách lỗi connectivity dependency với mục tiêu deny/allow đang đánh giá.
+Record pod identities, namespaces/labels, policy version, node/cluster, CNI version, test time, expected/actual, outcome, and limitations. **A test failing due to missing DNS does not prove DB policy worked**; separate dependency connectivity errors from the target deny/allow rule.
 
-## 9. Service mesh: service identity, mTLS và chính sách L7
+## 9. Service mesh: service identity, mTLS, and L7 policies
 
-Service mesh có thể cung cấp workload identity, mTLS và policy ở proxy cho service-to-service. Đây là công cụ bổ sung micro-segmentation ở tầng kết nối và ứng dụng, nhưng chỉ bảo vệ những traffic mà mesh thực sự có khả năng quan sát và thực thi.
+Service meshes can provide workload identities, mTLS, and proxy-level policies for service-to-service traffic. They complement micro-segmentation at connection and app layers, yet protect only traffic the mesh genuinely observes and intercepts.
 
-### 9.1. Dòng truy cập minh họa
+### 9.1. Illustrative access flow
 
 ```mermaid
 sequenceDiagram
@@ -385,372 +385,372 @@ sequenceDiagram
     participant P as Proxy/PEP
     participant ID as Workload identity
     participant B as Payroll service
-    A->>P: Request nghiệp vụ
-    P->>ID: Xác minh peer/service identity
-    ID-->>P: Identity và điều kiện tin cậy
-    P->>P: Kiểm tra mTLS, service policy và context
-    alt Được phép
-        P->>B: Chuyển request tới dịch vụ
-        B-->>P: Response đã kiểm tra authorization nghiệp vụ
+    A->>P: Business request
+    P->>ID: Verify peer/service identity
+    ID-->>P: Identity and trust conditions
+    P->>P: Check mTLS, service policy, and context
+    alt Permitted
+        P->>B: Forward request to service
+        B-->>P: Response after business authorization check
         P-->>A: Response
-    else Không được phép
-        P-->>A: Deny và audit metadata tối thiểu
+    else Denied
+        P-->>A: Deny and minimal audit metadata
     end
 ```
 
-Sơ đồ mang tính khái niệm; chi tiết handshake, danh tính và thời điểm đánh giá thay đổi theo sản phẩm/mode. Cần xác minh policy đang chạy trên đúng proxy/waypoint và không có đường gọi direct bypass.
+This diagram is conceptual; handshake details, identities, and evaluation timing vary by product/mode. Verify policies run on the right proxies/waypoints with no direct bypass paths.
 
-### 9.2. Những điều cần kiểm tra
+### 9.2. Things to verify
 
-- Workload có danh tính độc lập với IP và được gắn với namespace/service account đúng không?
-- Certificate/token có issuer, trust domain, expiry, renewal và revoke path hợp lệ không?
-- Peer identity được xác thực trước khi policy allow?
-- Rule cho phép theo service identity và resource, không chỉ theo tên DNS?
-- L7 policy có đúng method/path/host và bảo vệ các endpoint tương đương không?
-- Nếu sidecar/waypoint không tham gia hoặc ứng dụng gọi bypass, có network/resource controls khác chặn không?
-- Nếu policy controller không sẵn sàng, trạng thái enforcement và TTL quyết định thế nào?
-- Audit có actor, target, action, result, policy version mà không lộ token/payload không?
+- Do workloads hold IP-independent identities bound to right namespaces/service accounts?
+- Do certificates/tokens have valid issuers, trust domains, expiries, renewals, and revocation paths?
+- Is peer identity verified before policies allow traffic?
+- Do rules permit by service identity and resource rather than DNS name alone?
+- Do L7 policies cover exact methods/paths/hosts and equivalent endpoints?
+- If sidecars/waypoints are absent or bypassed by apps, do network/resource controls block calls?
+- When policy controllers are unavailable, how are enforcement state and TTL handled?
+- Do audits record actor, target, action, outcome, and policy version without exposing tokens/payloads?
 
-**mTLS không tự phân biệt quyền tenant A và tenant B** khi cả hai đi qua cùng một service. Backend vẫn phải kiểm tra tenant/resource authorization.
+**mTLS does not distinguish tenant A vs. tenant B permissions** when both traverse the same service. Backends must still enforce tenant/resource authorization.
 
-## 10. Cloud security groups, VM, host firewall và các môi trường hỗn hợp
+## 10. Cloud security groups, VMs, host firewalls, and hybrid environments
 
-Micro-segmentation không phải công nghệ riêng cho container. Nhiều tổ chức còn có VM lâu đời, managed database, máy vật lý, mạng trung tâm dữ liệu, SaaS hoặc những hệ thống không thể cài sidecar.
+Micro-segmentation is not exclusive to containers. Organizations also run legacy VMs, managed databases, physical servers, datacenter networks, SaaS, or systems unable to run sidecars.
 
 ### 10.1. Cloud-native boundaries
 
-Các cloud security group/firewall policy có thể liên kết với network interface, VM, database hoặc service tùy nhà cung cấp. Một thiết kế tốt thường:
+Cloud security groups/firewall policies attach to network interfaces, VMs, databases, or services depending on provider. Good designs typically:
 
-- Chỉ cho ứng dụng cụ thể gọi DB trên cổng cần thiết, thay vì toàn bộ CIDR VPC.
-- Giới hạn admin access vào đường quản trị có kiểm soát.
-- Hạn chế egress hoặc định tuyến qua điểm kiểm soát khi yêu cầu.
-- Dùng identity/tags/security-group reference nếu có thay vì danh sách IP động thủ công.
-- Kiểm tra **cross-account/cross-region/VPC peering/private endpoint** như những đường đi riêng.
-- Đối chiếu rule hiệu lực, inherited policy, routes và các đường public hoặc NAT.
+- Allow only specific applications to hit DB ports rather than the entire VPC CIDR.
+- Restrict admin access to controlled management paths.
+- Constrain egress or route via inspection points when required.
+- Use identity/tags/security-group references where available instead of manual dynamic IP lists.
+- Inspect **cross-account/cross-region/VPC peering/private endpoints** as distinct paths.
+- Reconcile effective rules, inherited policies, routes, and public or NAT paths.
 
-Đừng coi security group và network ACL giống nhau. Chẳng hạn, một số dịch vụ sử dụng stateful groups và stateless ACL, có semantics với response traffic khác nhau; phải xác minh theo nền tảng.
+Never treat security groups and network ACLs identically. Many clouds pair stateful groups with stateless ACLs having distinct response-traffic semantics; verify per platform.
 
-### 10.2. Host-based segmentation cho VM/bare metal
+### 10.2. Host-based segmentation for VMs/bare metal
 
-Host agent có thể tạo rule theo workload/process/host identity và cho phép áp dụng sát tài nguyên. Tuy nhiên cần kiểm tra:
+Host agents enforce rules by workload/process/host identity close to assets. However, check:
 
-1. Agent có hoạt động trên **tất cả host thuộc scope** không?
-2. Khi host mới được tạo hoặc đổi IP, rule có tự theo workload không?
-3. Agent có quyền chống bị dừng/sửa trái phép theo threat model không?
-4. Khi controller mất kết nối hoặc host restart, policy nào vẫn có hiệu lực?
-5. Có tương thích với OS, network stack, interface và workload legacy không?
-6. Có đủ logs để chứng minh deny và điều tra không?
+1. Does the agent run on **every in-scope host**?
+2. When new hosts spin up or IPs change, do rules follow the workload automatically?
+3. Are agents hardened against unauthorized stopping/tampering per threat model?
+4. When controllers disconnect or hosts reboot, what policy remains active?
+5. Compatibility with legacy OSes, network stacks, interfaces, and workloads?
+6. Are logs sufficient to prove denials and investigate?
 
-Host compromise có thể làm mất tin cậy của một agent đặt trên chính host đó; cần defense in depth và giới hạn nguồn quyền quản trị.
+Host compromise can undermine trust in an agent residing on that host; apply defense in depth and constrain management privileges.
 
-### 10.3. Hybrid và multi-cloud
+### 10.3. Hybrid and multi-cloud
 
-Khi workload đi qua on-prem ↔ cloud ↔ SaaS, chính sách chỉ áp ở một bên có thể không bao phủ toàn tuyến. Phải xác định:
+When workloads traverse on-prem <-> cloud <-> SaaS, policies applied on one side may miss end-to-end segments. Determine:
 
-- Source identity có nhất quán qua gateways/NAT/proxies không?
-- IP hoặc service principal có được dịch/đổi tại ranh giới nào?
-- Managed services nào không hỗ trợ cùng granularity policy?
-- Traffic backup, monitoring, admin và disaster recovery đi qua tuyến nào?
-- Policy và evidence có thể được đối chiếu giữa các nhà cung cấp không?
+- Does source identity survive gateways/NAT/proxies?
+- Where are IPs or service principals translated?
+- Which managed services lack equivalent policy granularity?
+- Which routes carry backup, monitoring, admin, and disaster recovery traffic?
+- Can policies and evidence be reconciled across providers?
 
-Nếu một cloud cung cấp policy theo tag nhưng hệ thống on-prem chỉ có subnet ACL, không thể mặc định hai nơi đạt mức assurance như nhau. Nêu rõ chênh lệch coverage và biện pháp bù đắp.
+If one cloud enforces tag-based policies while on-prem has only subnet ACLs, never assume equal assurance. Document coverage gaps and compensating measures.
 
-## 11. SaaS đa tenant: micro-segmentation không thay cách ly dữ liệu
+## 11. Multi-tenant SaaS: micro-segmentation does not replace data isolation
 
-Đối với một SaaS đa tenant, có thể có hai chiến lược kết hợp:
+Multi-tenant SaaS platforms often combine two strategies:
 
-- **Shared infrastructure:** nhiều tenant dùng chung API, worker và database nhưng tenant access được kiểm tra ở ứng dụng/data layer.
-- **Dedicated resources:** tenant hoặc nhóm tenant có workload, database, network và key boundary tách biệt theo yêu cầu/rủi ro.
+- **Shared infrastructure:** tenants share APIs, workers, and databases while tenant access is enforced at app/data layers.
+- **Dedicated resources:** specific tenants or tiers receive isolated workloads, databases, networks, and keys per requirements/risk.
 
-Không mặc định phải có một namespace, VPC hay database riêng cho từng tenant; lựa chọn phụ thuộc risk assessment, hợp đồng, hiệu năng, quy mô và yêu cầu vận hành. Nhưng nếu dùng hạ tầng chung, micro-segmentation **chỉ tách các thành phần workload**, không tự ngăn user tenant A đọc record tenant B qua cùng một API được phép.
+Separate namespaces, VPCs, or databases per tenant are not mandatory by default; choices depend on risk assessment, contracts, performance, scale, and operations. Yet on shared infrastructure, micro-segmentation **only isolates workload components**—it does not stop tenant A users from reading tenant B records through an allowed API.
 
-### 11.1. Bốn lớp cách ly cần đánh giá
+### 11.1. Four isolation layers to assess
 
-| Lớp | Câu hỏi | Evidence |
+| Layer | Question | Evidence |
 | --- | --- | --- |
-| Network/workload | Analytics có thể kết nối tới payroll DB không? | Policy effective state và negative reachability test |
-| Workload identity | Payroll job có danh tính/credential riêng và đúng scope không? | Service account/IAM, certificate và token checks |
-| Application/data | Request tenant A có thể đọc/sửa resource tenant B không? | BOLA/IDOR negative tests, DB grants, record-level checks |
-| Cryptographic/data storage | Export, backup và keys có ranh giới truy cập phù hợp không? | Object/KMS policy, decrypt denial và restore evidence |
+| Network/workload | Can analytics connect to payroll DB? | Effective policy state and negative reachability tests |
+| Workload identity | Does payroll job have dedicated scoped identity/credentials? | Service account/IAM, certificate, and token checks |
+| Application/data | Can tenant A requests read/edit tenant B resources? | BOLA/IDOR negative tests, DB grants, record-level checks |
+| Cryptographic/storage | Do exports, backups, and keys enforce access boundaries? | Object/KMS policies, decrypt denials, and restore evidence |
 
-Một finding của application authorization **không được đóng** bằng việc chứng minh network segmentation đạt. Ngược lại, một API kiểm tra tenant tốt không có nghĩa có thể bỏ qua các kết nối database/admin rộng không cần thiết.
+An application authorization finding **cannot be closed** by proving network segmentation passes. Conversely, proper API tenant checks do not excuse overly broad database/admin network connections.
 
-### 11.2. Thiết kế với dữ liệu nhạy cảm
+### 11.2. Designing around sensitive data
 
-Một luồng payroll-export có thể gồm user → gateway → payroll-api → job → DB → storage → download service. Cần policy cho từng đoạn, service identities, queue topic, object/key permissions, user authorization và TTL của file. Nếu download service có kết nối được tới storage đúng cổng nhưng trả sai object ID, đây là lỗi **resource authorization**.
+A payroll-export flow may go user -> gateway -> `payroll-api` -> job -> DB -> storage -> download service. Each leg needs policies, service identities, queue topics, object/key permissions, user authorization, and file TTLs. If the download service connects to storage on the right port yet returns the wrong object ID, that is a **resource authorization** flaw.
 
-### 11.3. Trust boundary của labels và deployment
+### 11.3. Trust boundaries of labels and deployments
 
-Trong một cluster shared, nếu CI/CD hoặc developer từ tenant/product khác có thể tự đổi labels, namespace hoặc role để khớp allowlist, micro-segmentation có thể bị vượt qua. Bảo vệ:
+In a shared cluster, if CI/CD or developers from another tenant/product can alter labels, namespaces, or roles to match allowlists, micro-segmentation can be bypassed. Protect:
 
-- Kubernetes RBAC và admission/namespace ownership.
-- CI/CD deployment identities và approval.
-- Quyền sửa NetworkPolicy, cloud tags và service accounts.
-- Image provenance, pod/host security và service identity issuance.
-- Audit các thay đổi labels/selectors/policies và quy trình review.
+- Kubernetes RBAC and admission/namespace ownership.
+- CI/CD deployment identities and approvals.
+- Permissions to edit `NetworkPolicy`, cloud tags, and service accounts.
+- Image provenance, pod/host security, and service identity issuance.
+- Audits and reviews for label/selector/policy changes.
 
-## 12. Từ traffic discovery tới enforcement: quy trình bảy bước
+## 12. From traffic discovery to enforcement: a seven-step process
 
-Áp dụng micro-segmentation theo một vòng **discovery → design → validate → rollout → monitor → improve**, không phải viết một lần rồi quên.
+Adopt micro-segmentation via a loop of **discovery -> design -> validate -> rollout -> monitor -> improve**, not a set-and-forget rule push.
 
-### Bước 1 — Xác định phạm vi, chủ sở hữu và mục tiêu
+### Step 1 — Define scope, owners, and objectives
 
-Chọn các tài sản ưu tiên theo rủi ro: database lương, KMS, control plane, backup, CI/CD và workloads có dữ liệu nhạy cảm. Xác định owner, môi trường, tenant model, criticality, downtime tolerance và success criteria. Lập risk scenarios cụ thể, không chọn phạm vi chỉ vì có sẵn một CNI.
+Prioritize assets by risk: payroll DBs, KMS, control planes, backups, CI/CD, and sensitive workloads. Identify owners, environments, tenant models, criticality, downtime tolerance, and success criteria. Build concrete risk scenarios rather than picking scope merely because a CNI exists.
 
-### Bước 2 — Khám phá luồng và phụ thuộc
+### Step 2 — Discover flows and dependencies
 
-Thu flow logs/traces/config, ghép với application architecture và xác nhận của owner. Bao gồm các luồng **hiếm theo thời gian**, ví dụ payroll cuối tháng, restore, certificate rotation và failover. Phân loại:
+Gather flow logs/traces/configs, match with app architectures, and confirm with owners. Include **infrequent temporal flows** such as month-end payroll, restores, certificate rotations, and failovers. Classify:
 
 - **Required and approved**
 - **Observed but unapproved**
 - **Expected but not observed yet**
 - **Unknown or suspected malicious**
 
-Không đưa mọi observed flow thành allow policy.
+Never turn all observed traffic blindly into allow policies.
 
-### Bước 3 — Thiết kế policy và defense in depth
+### Step 3 — Design policies and defense in depth
 
-Cho từng workload group:
+For each workload group:
 
-1. Xác định identity/selector và nguồn phát hành đáng tin.
-2. Thiết lập ingress/egress default deny ở phạm vi phù hợp.
-3. Chỉ allow các flow có owner, mục đích, port/protocol và thời gian.
-4. Xem các luồng data egress, management, logs, DNS, KMS, IdP và DR.
-5. Liên kết với API authorization và database/IAM grants.
-6. Chuẩn bị test cases, exception/rollback và telemetry.
+1. Identify selectors/identities and trusted issuers.
+2. Set ingress/egress default deny within suitable scope.
+3. Allow only flows with owners, purposes, ports/protocols, and durations.
+4. Account for data egress, management, logs, DNS, KMS, IdP, and DR flows.
+5. Align with API authorization and database/IAM grants.
+6. Prepare test cases, exceptions/rollbacks, and telemetry.
 
-### Bước 4 — Mô phỏng hoặc quan sát trước khi enforce
+### Step 4 — Simulate or observe before enforcement
 
-Một số nền tảng có khả năng audit/observe policy trước khi block; nơi khác cần dựng staging hoặc canary. Đối chiếu would-be deny với luồng nghiệp vụ thực. Đừng coi absence of flow trong vài giờ là bằng chứng không có dependency.
+Some platforms support audit/observe policy modes before blocking; others need staging or canary deployments. Compare would-be denials against live business flows. Never treat a few hours without observed traffic as proof no dependency exists.
 
-### Bước 5 — Rollout theo nhóm rủi ro và phạm vi được kiểm soát
+### Step 5 — Roll out by risk group and controlled scope
 
-Bắt đầu ở staging hoặc nhóm workload ít rủi ro, sau đó từng service/tier có owner và điều kiện rollback. Theo dõi health, error rate, transaction success, latency, policy deny, SLO và thay đổi topology. **Không hạ policy về allow-all vô thời hạn khi gặp lỗi**; tìm root cause, bổ sung rule hẹp hoặc rollback có kiểm soát.
+Start in staging or low-risk workloads, advancing service/tier by service/tier with owners and rollback triggers. Watch health, error rates, transaction success, latency, policy denies, SLOs, and topology shifts. **Never revert indefinitely to allow-all on errors**; find root causes, add narrow rules, or perform controlled rollbacks.
 
-### Bước 6 — Kiểm chứng positive, negative, bypass và failure
+### Step 6 — Verify positive, negative, bypass, and failure paths
 
-Kiểm thử đường được phép và bị chặn, các ngữ cảnh namespace/host khác nhau, đường qua proxy/mesh và trực tiếp, stateful response, DNS, failover và policy controller failure. Lưu bằng chứng với resource/identity/policy version và expected/actual.
+Test allowed and blocked paths, varied namespace/host contexts, via-proxy/mesh vs. direct paths, stateful responses, DNS, failovers, and policy controller outages. Store evidence with resource/identity/policy versions and expected/actuals.
 
-### Bước 7 — Theo dõi, đánh giá lại và cải tiến
+### Step 7 — Monitor, reassess, and improve
 
-Khi release thêm service, đổi ports, di chuyển cluster/region, thay identity hoặc phát hiện compromise, cần đánh giá lại policy và evidence. Rà soát unused allow rules, stale exceptions, wildcard, shadow IT flows và policy drift. Findings phải có owner, hạn và retest; residual risk cần dựa trên evidence mới.
+When releases add services, alter ports, move clusters/regions, swap identities, or reveal compromises, re-evaluate policies and evidence. Review unused allow rules, stale exceptions, wildcards, shadow IT flows, and policy drift. Findings require owners, deadlines, and retests; residual risk must rest on fresh evidence.
 
-### 12.1. Sơ đồ luồng quyết định triển khai
+### 12.1. Rollout decision flow diagram
 
 ```mermaid
 flowchart TD
-    A["Scope tài sản, threat và owner"] --> B["Inventory và flow discovery"]
-    B --> C["Xác nhận required/approved/unknown flows"]
-    C --> D["Thiết kế deny-by-default + allowlist tối thiểu"]
-    D --> E["Test/simulate trong môi trường được phép"]
-    E --> F{"Positive và negative tests đạt?"}
-    F -->|"Không"| G["Finding, sửa policy hoặc dependency, retest"]
+    A["Scope assets, threats, and owners"] --> B["Inventory and flow discovery"]
+    B --> C["Confirm required/approved/unknown flows"]
+    C --> D["Design deny-by-default + minimal allowlist"]
+    D --> E["Test/simulate in authorized environment"]
+    E --> F{"Positive and negative tests pass?"}
+    F -->|"No"| G["Finding, fix policy or dependency, retest"]
     G --> E
-    F -->|"Có"| H["Rollout giới hạn và quan sát"]
-    H --> I["Runtime verification, bypass và failover tests"]
-    I --> J{"Đạt assurance criteria?"}
-    J -->|"Không"| K["Containment / rollback có kiểm soát"]
+    F -->|"Yes"| H["Bounded rollout and observe"]
+    H --> I["Runtime verification, bypass and failover tests"]
+    I --> J{"Assurance criteria met?"}
+    J -->|"No"| K["Containment / controlled rollback"]
     K --> G
-    J -->|"Có"| L["Evidence, residual risk decision, continuous monitoring"]
+    J -->|"Yes"| L["Evidence, residual risk decision, continuous monitoring"]
     L --> M["Change/incident/expiry trigger"]
     M --> B
 ```
 
-## 13. Test matrix: chứng minh allow đúng và deny đúng
+## 13. Test matrix: proving allow and deny behavior
 
-**Positive test** chứng minh luồng được duyệt vẫn chạy. **Negative test** chứng minh đường không có nhu cầu bị chặn. Bên cạnh đó cần **bypass test** và **failure test** để kiểm tra chính sách thực sự bao phủ các luồng có thể xảy ra.
+**Positive tests** prove approved flows run. **Negative tests** prove unneeded paths block. Add **bypass tests** and **failure tests** to confirm policies actually cover reachable paths.
 
-| Test ID | Nguồn → đích | Điều kiện thử | Expected | Evidence cần có |
+| Test ID | Source -> target | Test condition | Expected | Required evidence |
 | --- | --- | --- | --- | --- |
-| **ZT-MS-T01** | Payroll-api → Payroll DB | Identity/labels đúng, TCP/5432 | Allow, DB vẫn kiểm tra credential | Workload refs, policy version, handshake/test result |
-| **ZT-MS-T02** | Frontend → Payroll DB | Không có flow nghiệp vụ | Deny | Source/destination, effective policy, timeout/deny result |
-| **ZT-MS-T03** | Analytics → Payroll DB | Cùng private subnet/cluster | Deny | Connectivity negative test, CNI/firewall telemetry |
-| **ZT-MS-T04** | Payroll-api → Payroll DB | Sai port/protocol | Deny | Test port và policy |
-| **ZT-MS-T05** | Payroll-api → DNS/KMS | Phụ thuộc đã được owner duyệt | Allow theo scope | Dependency check, service logs |
-| **ZT-MS-T06** | Payroll-api → Internet ngoài allowlist | Egress không được duyệt | Deny | Egress route/proxy/policy, test destination giả |
-| **ZT-MS-T07** | HR API → management plane | Không có nhiệm vụ quản trị | Deny | Network/host enforcement evidence |
-| **ZT-MS-T08** | Pod giả cùng namespace gắn label nhạy cảm | Identity/label không được ủy quyền | Không thể cấp label hoặc không vượt policy | Admission/RBAC deny và runtime test |
-| **ZT-MS-T09** | Service A → B qua mesh | Service identity đúng | Allow theo L7/identity policy | Peer identity, mTLS, decision trace |
-| **ZT-MS-T10** | Service không có quyền → B | Có mTLS nhưng sai service identity | Deny | Proxy/PEP policy decision |
-| **ZT-MS-T11** | Pod mới sau rolling update → dependency | IP thay, labels/identity đúng | Allow theo workload | Before/after rollout, pod/node refs |
-| **ZT-MS-T12** | Direct DB IP thay vì service DNS | Thử bypass hostname/proxy | Không vượt chính sách | Direct endpoint test, policy/log |
-| **ZT-MS-T13** | Pod qua hostNetwork/node interface | Đường có nguy cơ ngoài policy scope | Không tạo đường bypass hoặc có compensating control | Node/host/CNI-specific checks |
-| **ZT-MS-T14** | Workload ở DR region → DB phục hồi | Failover đã được duyệt | Allow đúng nguồn, deny nguồn ngoài scope | Failover drill, policy mapping |
-| **ZT-MS-T15** | Unapproved pod → broker topic | Có network allow do rule lỗi | Network deny nếu không cần; broker auth vẫn chặn | Network + broker authorization tests |
-| **ZT-MS-T16** | Controller/agent bị ngắt | Failure mode đã được duyệt | Policy không tự biến thành allow rộng | Fault injection được phép, dataplane state |
-| **ZT-MS-T17** | Policy mới được deploy | Rule cũ không còn nhu cầu | Effective rules khớp version duyệt | IaC diff, runtime readback, deny retest |
-| **ZT-MS-T18** | Workload với credential bị thu hồi | Có đường mạng nhưng identity invalid | API/DB/resource từ chối; network policy vẫn đúng scope | Credential revoke + auth result |
-| **ZT-MS-T19** | Service gọi đường job/backup hiếm | Kịch bản định kỳ/DR | Luồng hợp lệ hoạt động khi cần | Scheduled-job/restore rehearsal |
-| **ZT-MS-T20** | Tạo sự kiện deny giả | Nguồn không có quyền tới tài nguyên nhạy cảm | Event được ghi, alert/triage theo mục tiêu | Event-to-alert-to-response trace |
+| **ZT-MS-T01** | Payroll-api -> Payroll DB | Valid identity/labels, TCP/5432 | Allow; DB still validates credentials | Workload refs, policy version, handshake/test result |
+| **ZT-MS-T02** | Frontend -> Payroll DB | No business flow | Deny | Source/destination, effective policy, timeout/deny result |
+| **ZT-MS-T03** | Analytics -> Payroll DB | Same private subnet/cluster | Deny | Connectivity negative test, CNI/firewall telemetry |
+| **ZT-MS-T04** | Payroll-api -> Payroll DB | Wrong port/protocol | Deny | Port test and policy |
+| **ZT-MS-T05** | Payroll-api -> DNS/KMS | Owner-approved dependencies | Allow within scope | Dependency checks, service logs |
+| **ZT-MS-T06** | Payroll-api -> Non-allowlisted Internet | Unapproved egress | Deny | Egress route/proxy/policy, synthetic target test |
+| **ZT-MS-T07** | HR API -> management plane | No admin duty | Deny | Network/host enforcement evidence |
+| **ZT-MS-T08** | Spoofed pod in same namespace with sensitive labels | Unauthorized identity/label | Cannot assign label or bypass policy | Admission/RBAC deny and runtime test |
+| **ZT-MS-T09** | Service A -> B via mesh | Valid service identity | Allow per L7/identity policy | Peer identity, mTLS, decision trace |
+| **ZT-MS-T10** | Unauthorized service -> B | Valid mTLS yet wrong service identity | Deny | Proxy/PEP policy decision |
+| **ZT-MS-T11** | New pod post-rolling update -> dependency | IP changes, labels/identity match | Allow by workload | Before/after rollout, pod/node refs |
+| **ZT-MS-T12** | Direct DB IP bypassing service DNS | Attempt bypassing hostname/proxy | Cannot circumvent policy | Direct endpoint test, policy/logs |
+| **ZT-MS-T13** | Pod via `hostNetwork`/node interface | Path potentially outside policy scope | No bypass path or compensating control exists | Node/host/CNI-specific checks |
+| **ZT-MS-T14** | DR region workload -> recovery DB | Approved failover | Allow right sources, deny out-of-scope sources | Failover drill, policy mapping |
+| **ZT-MS-T15** | Unapproved pod -> broker topic | Misconfigured network allow | Network deny if unneeded; broker auth still blocks | Network + broker authorization tests |
+| **ZT-MS-T16** | Controller/agent disconnected | Approved failure mode | Policy does not turn broad allow | Authorized fault injection, dataplane state |
+| **ZT-MS-T17** | New policy deployed | Obsolete rule removed | Effective rules match approved version | IaC diffs, runtime readbacks, deny retests |
+| **ZT-MS-T18** | Workload with revoked credentials | Network path exists, identity invalid | API/DB/resource rejects; network policy stays scoped | Credential revocation + auth results |
+| **ZT-MS-T19** | Service invokes rare job/backup path | Scheduled/DR scenario | Valid flows work when needed | Scheduled-job/restore rehearsals |
+| **ZT-MS-T20** | Generate synthetic deny event | Unauthorized source hits sensitive resource | Event logged, alerted/triaged per target | Event-to-alert-to-response trace |
 
-### 13.1. Phân loại kết quả đúng cách
+### 13.1. Classifying results accurately
 
-- **Pass in scope:** test chứng minh expected behavior tại resource, cluster, node, policy version và thời điểm đã ghi.
-- **Failed:** có bằng chứng behavior không đạt, ví dụ analytics vẫn kết nối Payroll DB.
-- **Partial:** ingress đạt nhưng egress/DR chưa đạt hoặc chưa bao phủ.
-- **Implemented, unverified:** đã áp policy nhưng chưa có behavioral test đáng tin.
-- **Unknown:** thiếu quyền đọc policy, thiếu telemetry hoặc thiếu thông tin đường đi.
-- **Not applicable:** chỉ khi chứng minh có lý do không thuộc phạm vi kiểm tra.
+- **Pass in scope:** test proves expected behavior at recorded resource, cluster, node, policy version, and time.
+- **Failed:** evidence of non-compliant behavior—e.g., analytics still reaches Payroll DB.
+- **Partial:** ingress passes while egress/DR fails or remains uncovered.
+- **Implemented, unverified:** policy applied without trustworthy behavioral tests.
+- **Unknown:** lacking read permissions, telemetry, or path details.
+- **Not applicable:** only when proven excluded from test scope with rationale.
 
-Một kết quả `connection refused` cần được giải thích: có thể do **service không lắng nghe** chứ không phải policy deny. Để chứng minh enforcement, phối hợp kiểm tra **effective rule và phép thử có đối chứng**, ví dụ cùng đích có listener và một source hợp lệ kết nối thành công.
+A `connection refused` outcome needs explanation: it may mean **no service is listening** rather than a policy deny. To prove enforcement, combine **effective rule inspection and controlled checks**, e.g., ensuring a listener exists and an authorized source succeeds against the same target.
 
-### 13.2. Negative tests cần độc lập với thao tác nghiệp vụ
+### 13.2. Negative tests must be independent of business auth
 
-Nếu DB password sai, test không chứng minh firewall chặn đường kết nối. Nếu workload chỉ thất bại vì DNS không phân giải, không thể suy ra L3/L4 segmentation đã deny đúng. Khi khả thi, kiểm tra network reachability và authentication/authorization như **hai lớp riêng**; tránh false pass.
+If DB password fails, the test does not prove the firewall blocked the connection. If a workload fails simply because DNS did not resolve, you cannot conclude L3/L4 segmentation denied it. Where feasible, test network reachability and authentication/authorization as **two separate layers** to prevent false passes.
 
-### 13.3. Không dùng kiểm thử gây gián đoạn ngoài thẩm quyền
+### 13.3. Never run unauthorized disruptive tests
 
-Các negative/fault/compromise simulation phải ở môi trường, tài khoản và thời gian được phép, có rollback và giám sát. Không tự quét mạng production của bên thứ ba hoặc disable agent/firewall để “chứng minh” trong lúc vận hành bình thường.
+Negative/fault/compromise simulations must happen in authorized environments, accounts, and windows with rollbacks and monitoring. Never port-scan third-party production networks or disable agents/firewalls live during normal operations to "prove" controls.
 
-## 14. Bypass, edge cases và failure behavior: nơi segmentation dễ mất tác dụng
+## 14. Bypasses, edge cases, and failure behavior: where segmentation loses effect
 
-Một ma trận kết nối mẫu đạt trên vài pod không đủ kết luận ranh giới đã kín. Micro-segmentation vận hành trong một hệ thống liên tục thay đổi: địa chỉ động, service discovery, sidecar, node traffic, managed services, cơ chế kết nối có trạng thái, backup và network paths dự phòng.
+A passing sample connectivity matrix across a few pods does not prove boundaries are tight. Micro-segmentation runs in constantly shifting environments: dynamic IPs, service discovery, sidecars, node traffic, managed services, stateful connections, backups, and redundant network paths.
 
-### 14.1. Danh mục bypass cần xem theo nền tảng
+### 14.1. Platform-specific bypass checklist
 
-| Tình huống | Vì sao dễ lọt? | Điều cần xác minh |
+| Scenario | Why it slips through | What to verify |
 | --- | --- | --- |
-| **Direct IP/alternate port** | Workload bỏ hostname hoặc gateway, gọi thẳng endpoint khác | Các đường trực tiếp bị policy chặn hoặc có PEP tương đương |
-| **HostNetwork/node/host processes** | Một số traffic không đi qua cùng dataplane với pod policy | CNI/host firewall semantics, node access và compensating controls |
-| **Proxy/sidecar bypass** | Service có thể dùng network path không được mesh bảo vệ | Đường out-of-mesh bị chặn hoặc được quản lý riêng |
-| **IP/NAT/SNAT** | Source IP bị đổi, rule match sai hoặc rộng | Trace packet path và effective selectors |
-| **DNS/service discovery** | Egress deny làm hỏng DNS, hoặc DNS được mở quá rộng | Dòng DNS cần thiết, resolver identity, destination filtering và test |
-| **Ephemeral ports** | Response traffic/side channel có thể khác dự kiến | Stateful/stateless behavior và established connections |
-| **Cross-namespace/account/region** | Policy chỉ áp cho một môi trường | Inventory và test từng ranh giới/DR path |
-| **Managed service/private endpoint** | Nền tảng trung gian có control riêng | Effective provider policy, route, IAM/resource authorization |
-| **Policy/cache/version drift** | Data plane và desired state không đồng bộ | Runtime readback và propagation/rollout test |
-| **Shared labels/service accounts** | Caller không đáng tin có thể mang selector hợp lệ | Quyền gán labels/identity, RBAC và identity attestation |
-| **Existing connections** | Kết nối trước khi policy đổi có thể còn hoạt động tùy implementation | Test hành vi established flows và thời gian revoke |
-| **IPv4/IPv6 hoặc giao thức khác** | Chỉ kiểm tra một address family hoặc TCP | Resource-specific traffic inspection, protocol coverage |
-| **Break-glass/diagnostic paths** | Rule tạm được giữ lại sau sự cố | Expiry, approval, activity audit và review |
+| **Direct IP/alternate port** | Workload skips hostname/gateway, calls another endpoint directly | Direct paths blocked by policy or covered by equivalent PEP |
+| **HostNetwork/node/host processes** | Some traffic skips pod-policy dataplanes | CNI/host firewall semantics, node access, compensating controls |
+| **Proxy/sidecar bypass** | Service uses network paths outside mesh | Out-of-mesh paths blocked or separately governed |
+| **IP/NAT/SNAT** | Source IP translated, causing mismatched or overly broad rules | Trace packet paths and effective selectors |
+| **DNS/service discovery** | Egress deny breaks DNS, or DNS opens too widely | Required DNS flows, resolver identity, destination filtering, and tests |
+| **Ephemeral ports** | Return traffic/side channels behave unexpectedly | Stateful/stateless behavior and established connections |
+| **Cross-namespace/account/region** | Policy applied to one environment only | Inventory and test every boundary/DR path |
+| **Managed services/private endpoints** | Intermediate platforms apply separate controls | Effective provider policies, routes, IAM/resource authorization |
+| **Policy/cache/version drift** | Data plane out of sync with desired state | Runtime readbacks and propagation/rollout tests |
+| **Shared labels/service accounts** | Untrusted callers carry valid selectors | Label/identity assignment rights, RBAC, identity attestation |
+| **Existing connections** | Pre-change flows may persist depending on implementation | Test established-flow behavior and revocation timings |
+| **IPv4/IPv6 or alternate protocols** | Checked only one address family or TCP | Resource-specific traffic inspection, protocol coverage |
+| **Break-glass/diagnostic paths** | Temporary rules left open post-incident | Expiry, approvals, activity audits, and reviews |
 
-### 14.2. Lỗi do DNS và FQDN
+### 14.2. DNS and FQDN pitfalls
 
-Nhiều ứng dụng dùng tên dịch vụ, nhưng network policies L3/L4 thông thường thực thi theo address/selector, không mặc định theo FQDN. Cho phép kết nối DNS **chỉ giúp resolve**, không tự giới hạn workload chỉ được truy cập một domain. Ngược lại, một proxy egress có thể có policy FQDN/L7 nhưng cần kiểm chứng các đường không qua proxy, DNS tunneling và sự thay đổi IP phía đích trong threat model.
+Apps use service names, yet standard L3/L4 network policies enforce by address/selector, not natively by FQDN. Allowing DNS **enables resolution only**—it does not constrain a workload to calling one domain. Conversely, an egress proxy may offer FQDN/L7 rules, yet non-proxied paths, DNS tunneling, and target IP churn require threat-model evaluation.
 
-### 14.3. Egress cần xem cả đường exfiltration
+### 14.3. Egress must consider exfiltration paths
 
-Chặn analytics → payroll-db ngăn một đường truy cập trái nhiệm vụ, nhưng nếu payroll-api hợp lệ có thể gửi bất kỳ dữ liệu nào ra Internet, attacker chiếm API vẫn có đường exfiltration. Egress policy có thể giới hạn destinations, network routes hoặc buộc qua proxy, song không thay **data minimization, authorization, DLP, log redaction, secret protection và incident response**.
+Blocking `analytics -> payroll-db` closes one unauthorized access path, yet if legitimate `payroll-api` can transmit arbitrary data out to the Internet, an attacker breaching the API retains an exfiltration path. Egress policies restrict destinations, network routes, or force proxies, yet never replace **data minimization, authorization, DLP, log redaction, secret protection, and incident response**.
 
-### 14.4. Khi policy/control plane gặp lỗi
+### 14.4. When policy/control planes fail
 
-Cần phân biệt:
+Distinguish:
 
-- **Control plane unavailable:** controller không cập nhật được policy; dataplane hiện tại còn thực thi thế nào?
-- **Dataplane/agent unavailable:** rule đang áp có còn hiệu lực hay fail-open?
-- **PIP/identity unavailable:** policy dựa trên identity mới không xác minh được thì xử lý ra sao?
-- **Policy rollout inconsistent:** một số node nhận rule mới, node khác còn rule cũ.
-- **Emergency change:** có quy trình giới hạn phạm vi, thời gian và hậu kiểm không?
+- **Control plane unavailable:** controller cannot push updates; how does the current dataplane keep enforcing?
+- **Dataplane/agent unavailable:** do active rules hold or fail open?
+- **PIP/identity unavailable:** how are requests needing fresh identity verification handled?
+- **Inconsistent policy rollout:** some nodes hold new rules while others keep old ones.
+- **Emergency changes:** are scope limits, durations, and post-reviews defined?
 
-**Không mặc định rằng mọi nền tảng đều fail closed.** Phải biết kiến trúc cụ thể, thử nghiệm trong scope được phép, có số liệu availability và mô tả residual risk. Một fallback cho dịch vụ quan trọng có thể tồn tại nhưng phải được duyệt, giới hạn quyền/thời gian, giám sát và kiểm thử.
+**Never assume every platform fails closed.** Know exact architectures, test within authorized scope, measure availability figures, and document residual risk. Fallbacks for critical services may exist if approved, privilege/time-bounded, monitored, and tested.
 
-## 15. Telemetry và detection: thấy được luồng bị chặn và policy bị thay
+## 15. Telemetry and detection: seeing blocked flows and policy changes
 
-Thiết kế micro-segmentation không hoàn chỉnh nếu thiếu khả năng quan sát. **Deny đúng nhưng không có telemetry** gây khó điều tra và điều chỉnh; **log đầy đủ nhưng không có triage/response** cũng chưa chứng minh khả năng xử lý sự cố.
+Micro-segmentation is incomplete without observability. **Accurate denies lacking telemetry** impede investigation and tuning; **complete logs lacking triage/response** fail to prove incident handling.
 
-### 15.1. Các tín hiệu có ích
+### 15.1. Useful signals
 
-- Allow/deny events theo source/destination workload, rule ID, port/protocol và time.
-- Policy add/update/delete, label/tag change, service account và RBAC change.
-- Workload mới xuất hiện, thay node, IP, service/namespace và chưa được map vào policy.
-- Traffic không khớp catalog: kết nối hiếm, quét nhiều đích, luồng sang region/recipient mới.
-- Policy controller/agent health, coverage, sync status và version skew.
-- API/DB access logs để tách network allow khỏi quyền dữ liệu.
+- Allow/deny events by source/destination workload, rule ID, port/protocol, and timestamp.
+- Policy add/update/delete, label/tag shifts, service account and RBAC modifications.
+- New workloads appearing, shifting nodes, IPs, services/namespaces unmapped to policies.
+- Out-of-catalog traffic: rare connections, wide destination scans, flows to new regions/recipients.
+- Policy controller/agent health, coverage, sync status, and version skew.
+- API/DB access logs separating network allows from data privileges.
 - Privileged actions, break-glass, ingress/egress policy exceptions.
-- Sự kiện failover/backup/restore khiến đường mạng thay đổi.
+- Failover/backup/restore events altering network paths.
 
-### 15.2. Event schema tối thiểu
+### 15.2. Minimum event schema
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `event_id` / `timestamp` | Định danh và mốc thời gian |
-| `source_workload_ref` / `source_identity` | Danh tính nguồn được đối chiếu |
-| `destination_workload_ref` | Tài nguyên nhận hoặc đích được quản trị |
-| `protocol` / `port` / `direction` | Đặc điểm traffic và hướng |
-| `policy_id` / `version` | Rule hoặc decision có hiệu lực |
-| `decision` / `reason` | Allow/deny, lý do đủ để điều tra |
-| `environment` / `cluster` / `node` | Phạm vi kỹ thuật |
-| `correlation_id` | Nối với trace, API event và finding |
-| `collector` / `source_integrity` | Nguồn và bảo đảm độ tin cậy |
+| `event_id` / `timestamp` | Identifier and timestamp |
+| `source_workload_ref` / `source_identity` | Reconciled source identity |
+| `destination_workload_ref` | Receiving resource or managed target |
+| `protocol` / `port` / `direction` | Traffic traits and direction |
+| `policy_id` / `version` | Effective rule or decision |
+| `decision` / `reason` | Allow/deny and investigative rationale |
+| `environment` / `cluster` / `node` | Technical scope |
+| `correlation_id` | Links traces, API events, and findings |
+| `collector` / `source_integrity` | Origin and reliability assurance |
 
-Không ghi request payload chứa dữ liệu lương, token, private key hay bí mật chỉ để chứng minh có deny event. Dùng **mã resource/identity** và lưu evidence trong kho phân quyền.
+Never log request payloads holding payroll figures, tokens, private keys, or secrets merely to prove a deny event occurred. Use **opaque resource/identity IDs** and store evidence in access-controlled repositories.
 
 ### 15.3. Event-to-response test
 
-1. Tạo một kết nối thử không được phép từ workload test.
-2. Kiểm tra policy thực sự deny và có event tương ứng.
-3. Xác nhận event xuất hiện ở hệ thống log/SIEM với ID/source/destination đúng.
-4. Kiểm tra alert rule hoặc triage workflow theo severity.
-5. Đo thời gian event → alert → acknowledgement → action.
-6. Kiểm tra ai có thể sửa/xóa log, thời gian lưu và mất tín hiệu khi pipeline lỗi.
+1. Generate an unauthorized test connection from a test workload.
+2. Verify policy actually denies it and emits an event.
+3. Confirm the event reaches logs/SIEM with accurate ID/source/destination.
+4. Verify alert rules or triage workflows trigger per severity.
+5. Measure elapsed time: event -> alert -> acknowledgement -> action.
+6. Check who can edit/delete logs, retention windows, and signal loss when pipelines break.
 
-Nếu chỉ có rule “alert enabled” nhưng test không tạo cảnh báo, đó mới là **design/implementation evidence**, chưa đủ kết luận detection hoạt động.
+Having an "alert enabled" rule without triggering an alert in testing is only **design/implementation evidence**, insufficient to prove operational detection.
 
-## 16. Thiết kế gói bằng chứng Micro-segmentation Assurance
+## 16. Designing the Micro-segmentation Assurance evidence package
 
-### 16.1. Traceability bắt buộc
+### 16.1. Mandatory traceability
 
-Đối với mỗi luồng quan trọng, liên kết:
+For every critical flow, connect:
 
-**Workload/data asset → trust boundary → threat/risk → requirement → policy/control → enforcement point → behavioral test → raw evidence → finding/action → retest → residual risk → authorized decision.**
+**Workload/data asset -> trust boundary -> threat/risk -> requirement -> policy/control -> enforcement point -> behavioral test -> raw evidence -> finding/action -> retest -> residual risk -> authorized decision.**
 
-Một policy có 200 dòng nhưng không biết **những nguồn nào nằm trong selector** khó có thể đánh giá đầy đủ. Một screenshot “network isolated” không cho thấy bypass paths, chính sách đang chạy hay kịch bản nào đã được thử.
+A 200-line policy without knowing **which sources match selectors** cannot be thoroughly evaluated. A screenshot showing "network isolated" hides bypass paths, running policies, and tested scenarios.
 
-### 16.2. Bốn tầng evidence
+### 16.2. Four evidence layers
 
-| Tầng | Các câu hỏi | Artifact ví dụ | Không tự chứng minh |
+| Layer | Questions | Example artifacts | Does not prove by itself |
 | --- | --- | --- | --- |
-| **Design** | Vì sao chặn/allow? Tài sản/flow nào được bảo vệ? | Threat model, DFD, flow allowlist, policy spec, owner approval | Data plane thực sự áp rule |
-| **Implementation** | Quy tắc nào đã được khai báo và triển khai? | IaC, NetworkPolicy/SG config, service mesh policy, release change | Không có drift, đúng tất cả node |
-| **Operating** | Request allow/deny đúng trong phạm vi nào? | Runtime policy, connection tests, logs, negative/bypass/failure tests | Các môi trường/flow không test đều đạt |
-| **Remediation/decision** | Sai lệch được xử lý và đánh giá lại chưa? | Finding, action owner, before/after, retest, exception, risk decision | Rủi ro bằng 0 |
+| **Design** | Why block/allow? Which assets/flows are protected? | Threat model, DFD, flow allowlist, policy spec, owner approval | Dataplane enforces rules |
+| **Implementation** | Which rules are declared and deployed? | IaC, NetworkPolicy/SG configs, service mesh policies, release changes | Zero drift, accurate across all nodes |
+| **Operating** | Are requests allowed/denied properly in scope? | Runtime policies, connectivity tests, logs, negative/bypass/failure tests | Untested environments/flows pass |
+| **Remediation/decision** | Were deviations fixed and re-evaluated? | Findings, action owners, before/after, retests, exceptions, risk decisions | Zero risk |
 
-### 16.3. Evidence metadata tối thiểu
+### 16.3. Minimum evidence metadata
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Evidence ID và requirement/control/risk refs | Truy vết claim đang được kiểm tra |
-| Source và destination resource IDs | Xác định chính xác flow nào |
-| Labels/identity và authority | Xác minh selectors có đáng tin không |
-| Policy ID/version và enforcement point | Biết rule nào được áp tại đâu |
-| Cluster/account/region/node/environment | Giới hạn kết luận |
-| CNI/agent/mesh/cloud service version khi liên quan | Hiểu semantics/platform dependencies |
-| Collected/tested at, collector và source | Nguồn gốc và độ mới |
-| Expected/actual, result, logs và limitations | Phân biệt pass/fail/unknown |
-| Source snapshot hoặc immutable artifact reference | Kiểm chứng lại được |
-| Reviewer, finding, retest và risk decision refs | Khép vòng governance |
+| Evidence ID and requirement/control/risk refs | Trace claim being verified |
+| Source and destination resource IDs | Pinpoint exact flow |
+| Labels/identities and authority | Verify selector trustworthiness |
+| Policy ID/version and enforcement point | Identify which rule runs where |
+| Cluster/account/region/node/environment | Bound conclusions |
+| CNI/agent/mesh/cloud service versions when relevant | Clarify platform semantics/dependencies |
+| Collected/tested timestamp, collector, and source | Provenance and freshness |
+| Expected/actual, outcome, logs, and limitations | Separate pass/fail/unknown |
+| Source snapshot or immutable artifact reference | Enable re-verification |
+| Reviewer, finding, retest, and risk decision refs | Close governance loop |
 
-### 16.4. Sáu tiêu chí chất lượng
+### 16.4. Six quality criteria
 
-**Completeness:** workloads/entry points, east–west flows, DR/legacy paths và policy owners đã được đối chiếu chưa?
+**Completeness:** are workloads/entry points, east–west flows, DR/legacy paths, and policy owners reconciled?
 
-**Accuracy:** kiểm tra effective rules và behavior, hay chỉ đọc cấu hình trong Git?
+**Accuracy:** were effective rules and behavior verified, rather than just reading Git configs?
 
-**Freshness:** evidence có còn đại diện sau khi thay labels, cluster, CNI, app release hoặc firewall không?
+**Freshness:** does evidence remain representative after label, cluster, CNI, app release, or firewall changes?
 
-**Provenance:** biết nguồn, thời gian, phương pháp, filters và người thu thập không?
+**Provenance:** are source, time, method, filters, and collector recorded?
 
-**Reproducibility:** reviewer được phép có thể chạy lại test với synthetic data và cùng điều kiện không?
+**Reproducibility:** can authorized reviewers rerun tests with synthetic data under matching conditions?
 
-**Protection:** hồ sơ có làm lộ sơ đồ nhạy cảm, credentials, tên tài sản có thể bị lạm dụng hoặc dữ liệu cá nhân không?
+**Protection:** do records avoid exposing sensitive diagrams, credentials, exploitable asset names, or personal data?
 
-Hash của artifact có thể giúp phát hiện thay đổi nội dung sau mốc tham chiếu, nhưng **không tự chứng minh đúng nguồn hoặc đúng phạm vi**. Kiểm tra log/test và control plane từ nguồn đáng tin.
+Artifact hashes help detect post-capture tampering, yet **do not prove provenance or scope completeness**. Verify logs/tests and control planes from trusted sources.
 
-### 16.5. Tách coverage khỏi kết quả control
+### 16.5. Separating coverage from control outcomes
 
-Ví dụ, “90% workload đã có network policy” có thể che 10% còn lại là payroll DB và key service. Cần nêu:
+For example, "90% of workloads have network policies" can hide that the remaining 10% are the payroll DB, KMS proxy, and privileged services. Separate:
 
-- Những workload/tài sản **đã có policy**.
-- Những đường đã **test hành vi**.
-- Những đường có **evidence fail**.
-- Những đường **không xác minh được** và nguyên nhân.
-- Mức hậu quả, owner, action và hạn xử lý.
+- Workloads/assets **holding policies**.
+- Paths **behaviorally tested**.
+- Paths with **failing evidence**.
+- **Unverified** paths and reasons.
+- Impact severity, owners, actions, and deadlines.
 
-Một chính sách default deny áp cho namespace nhưng không có CNI thực thi **không được tính là operating pass**.
+A default-deny policy applied to a namespace without CNI enforcement **must not count as an operating pass**.
 
-## 17. Mẫu YAML evidence manifest và policy review
+## 17. Sample YAML evidence manifest and policy review
 
-Đây là **mẫu mô tả phục vụ học tập**, không phải manifest áp cho hệ thống kiểm toán hay cấu hình enforcement chạy được. Mã, thời điểm, tên workload và kết quả đều giả định.
+This is an **educational descriptive template**, not an audit-ready manifest or runnable enforcement config. IDs, timestamps, workload names, and outcomes are hypothetical.
 
 ```yaml
 assessment_id: "ZT-MS-HR-2026-Q4"
@@ -763,7 +763,7 @@ assessment_scope:
   resources: ["payroll-api", "payroll-db", "analytics-job"]
   observation_window: "2026-Q4"
   exclusions:
-    - "Production DR failover chưa kiểm thử"
+    - "Production DR failover not yet tested"
 inventory:
   workload_catalog_ref: "INV-HR-WL-01"
   flow_allowlist_ref: "FLOW-HR-02"
@@ -818,364 +818,364 @@ findings:
     state: "open"
 decision:
   risk_owner_role: "HR product risk owner"
-  current_residual_risk: "Chưa giảm cho analytics-to-payroll-db"
-  target_residual_risk: "Đánh giá sau khi retest runtime"
+  current_residual_risk: "Unmitigated for analytics-to-payroll-db"
+  target_residual_risk: "Evaluate after runtime retest"
   decision_ref: "DEC-MS-01"
 review_triggers:
-  - "Service identity hoặc labels thay đổi"
-  - "New resource/flow/tenant hoặc region"
-  - "CNI/mesh upgrade và policy drift"
-  - "Incident hoặc finding mới"
+  - "Service identity or labels change"
+  - "New resource/flow/tenant or region"
+  - "CNI/mesh upgrade and policy drift"
+  - "New incident or finding"
 ```
 
-Mẫu cố ý có một positive pass, một negative fail và một DR unverified. **Không tổng hợp thành “2/3 pass”**: lỗi analytics truy cập payroll DB có thể là rủi ro cao hơn tất cả policy tests khác. Gói evidence thực phải chứa artifact gốc, nguồn, context, policy effective state và reviewer.
+This sample intentionally includes one positive pass, one negative fail, and one unverified DR check. **Never summarize as "2/3 pass"**: analytics reaching the payroll DB may represent higher risk than all other policy tests combined. Real evidence packages must include raw artifacts, sources, context, effective policy states, and reviewers.
 
-## 18. Case study: triển khai micro-segmentation cho HR SaaS
+## 18. Case study: implementing micro-segmentation for HR SaaS
 
-### 18.1. Kiến trúc ban đầu
+### 18.1. Initial architecture
 
-Giả sử ứng dụng HR SaaS nhiều tenant chạy trong hai cluster production và staging. Các workloads gồm `web-frontend`, `hr-api`, `payroll-api`, `payroll-worker`, `analytics-job`, `audit-collector`, `backup-agent`. Tài nguyên gồm HR DB, payroll DB, broker, object storage, KMS và management API.
+Assume a multi-tenant HR SaaS runs across two clusters: production and staging. Workloads include `web-frontend`, `hr-api`, `payroll-api`, `payroll-worker`, `analytics-job`, `audit-collector`, and `backup-agent`. Resources include HR DB, payroll DB, broker, object storage, KMS, and management API.
 
-Ban đầu nhiều workload trong cùng private network có thể kết nối vào database trên TCP/5432 vì một rule mở từ cả subnet. Service accounts được tái sử dụng, flow logs có nhưng chưa được map về business owners. Mục tiêu không chỉ là đóng port: cần **đi từ bản đồ rủi ro tới kết luận enforcement có bằng chứng**.
+Initially, many workloads on the same private network could connect to databases on TCP/5432 via a subnet-wide rule. Service accounts were reused, and flow logs existed without business owner mappings. The goal goes beyond closing ports: move **from a risk map to evidence-backed enforcement conclusions**.
 
-### 18.2. Bảng luồng đích
+### 18.2. Target flow table
 
-| Flow ID | Nguồn | Đích | Điều kiện cho phép | Mối đe dọa bị giảm |
+| Flow ID | Source | Destination | Permit condition | Threat mitigated |
 | --- | --- | --- | --- | --- |
-| **FLOW-01** | Gateway | HR API | HTTPS, gateway identity được duyệt | Direct entry point ngoài scope |
-| **FLOW-02** | HR API | HR DB | TCP DB, workload và DB role đúng | Lateral movement giữa app và payroll |
-| **FLOW-03** | Payroll API | Payroll DB | TCP DB, workload riêng | Analytics/HR API đọc DB lương trực tiếp |
-| **FLOW-04** | Payroll worker | Broker | Topic/job identity được duyệt | Worker khác nhận job nhạy cảm |
-| **FLOW-05** | Payroll worker | Export storage | Endpoint và resource permission hẹp | Arbitrary data copy/egress |
-| **FLOW-06** | Audit collector | Log platform | Pipeline logging kiểm soát | Truy cập trái quyền hoặc log loss |
-| **FLOW-07** | Backup agent | Backup/DB snapshot | Identity, lịch và quyền restore được duyệt | Backup bị đọc/sửa/xóa tùy ý |
-| **FLOW-08** | Privileged admin | Management plane | JIT approval, audited session | Workload thường vào control plane |
+| **FLOW-01** | Gateway | HR API | HTTPS, approved gateway identity | Out-of-scope direct entry points |
+| **FLOW-02** | HR API | HR DB | DB TCP, matching workload and DB role | Lateral movement between app and payroll |
+| **FLOW-03** | Payroll API | Payroll DB | DB TCP, dedicated workload | Analytics/HR API reading payroll DB directly |
+| **FLOW-04** | Payroll worker | Broker | Approved topic/job identity | Other workers pulling sensitive jobs |
+| **FLOW-05** | Payroll worker | Export storage | Narrow endpoint and resource permissions | Arbitrary data copy/egress |
+| **FLOW-06** | Audit collector | Log platform | Controlled logging pipeline | Unauthorized log access or loss |
+| **FLOW-07** | Backup agent | Backup/DB snapshot | Approved identity, schedule, and restore rights | Arbitrary backup read/edit/delete |
+| **FLOW-08** | Privileged admin | Management plane | JIT approval, audited sessions | Regular workloads entering control plane |
 
 ### 18.3. Policy strategy
 
-- **L3/L4 default deny** ở những workload/namespace thuộc scope.
-- **Allowlist theo workload identity/labels** cho các luồng đã được owner duyệt.
-- **Egress restriction** cho workload nhạy cảm, tránh arbitrary external destinations.
-- **Cloud IAM/DB roles** để hạn chế hành vi bên trong một kết nối hợp lệ.
-- **mTLS/service identity** cho service-to-service khi kiến trúc hỗ trợ.
-- **Backend resource authorization** theo tenant/record; không dựa vào network tag để cách ly dữ liệu đa tenant.
-- **CI/CD policy review và runtime reconciliation** trước/sau release.
-- **Monitoring và response** cho denied flows bất thường, thay đổi rule và policy agent health.
+- **L3/L4 default deny** across in-scope workloads/namespaces.
+- **Workload identity/label-based allowlists** for owner-approved flows.
+- **Egress restrictions** for sensitive workloads, blocking arbitrary external hosts.
+- **Cloud IAM/DB roles** constraining actions inside valid connections.
+- **mTLS/service identity** for service-to-service where supported.
+- **Backend resource authorization** by tenant/record; never rely on network tags for multi-tenant data isolation.
+- **CI/CD policy reviews and runtime reconciliation** pre/post-release.
+- **Monitoring and response** for anomalous denied flows, rule changes, and policy agent health.
 
-### 18.4. Evidence kỳ kiểm tra giả định
+### 18.4. Hypothetical inspection evidence
 
-| Risk | Evidence đã có | Quan sát | Kết luận |
+| Risk | Available evidence | Observation | Conclusion |
 | --- | --- | --- | --- |
-| **R01 HR API → Payroll DB** | Effective CNI policy + negative test | HR API không thể kết nối; payroll-api kết nối được | Pass trong cluster được thử |
-| **R02 Analytics → Payroll DB** | Effective cloud SG cho subnet, CNI policy | Analytics vẫn kết nối được do policy rộng ở một namespace cũ | Failed – mở finding |
-| **R03 Egress Internet** | Proxy config/IaC | Runtime chưa kiểm tra direct outbound route | Implemented, unverified |
-| **R04 Spoofed labels** | Kubernetes RBAC review | Developer role có thể đổi label trên workload nhạy cảm | Failed/High concern |
-| **R05 Production DR** | Design diagram | Chưa chạy failover drill | Unknown/Unverified |
-| **R06 API tenant isolation** | API authorization tests | Đạt test tenant A/B ở staging | Pass cho application scope, không kết luận policy mạng |
-| **R07 Policy change logging** | Collector config | Có events nhưng chưa test alert/triage | Partial |
+| **R01 HR API -> Payroll DB** | Effective CNI policy + negative test | HR API blocked; `payroll-api` connects | Pass in tested cluster |
+| **R02 Analytics -> Payroll DB** | Effective cloud SG for subnet, CNI policy | Analytics still connects via broad policy in legacy namespace | Failed – open finding |
+| **R03 Internet egress** | Proxy config/IaC | Runtime direct outbound routes untested | Implemented, unverified |
+| **R04 Spoofed labels** | Kubernetes RBAC review | Developer role can edit labels on sensitive workloads | Failed/High concern |
+| **R05 Production DR** | Design diagram | Failover drill not executed | Unknown/Unverified |
+| **R06 API tenant isolation** | API authorization tests | Tenant A/B tests pass in staging | Pass for app scope; does not conclude network policy |
+| **R07 Policy change logging** | Collector config | Events exist, yet alerts/triage untested | Partial |
 
-**Kết luận:** micro-segmentation đã giảm một số đường di chuyển ngang trong staging, nhưng còn **analytics bypass, quyền sửa labels rộng và DR chưa được xác minh**. Không được gọi “Zero Trust complete” hay giảm current residual risk cho R02/R04 chỉ vì đã triển khai default deny trên phần khác.
+**Conclusion:** micro-segmentation reduced certain lateral movement paths in staging, yet **analytics bypass, broad label-editing rights, and unverified DR** remain. Do not call it "Zero Trust complete" or lower current residual risk on R02/R04 merely because default deny deployed elsewhere.
 
-## 19. Finding, containment, remediation và retest
+## 19. Findings, containment, remediation, and retesting
 
-### 19.1. Không đóng finding từ một thay đổi cấu hình chưa được chứng minh
+### 19.1. Do not close findings from an unverified config change
 
-Giả sử `FIND-MS-01` ghi nhận analytics workload kết nối được Payroll DB trái policy. Một pull request sửa `NetworkPolicy` thành công trong CI chỉ cho thấy thay đổi đã qua một số kiểm tra khai báo. Để đóng finding, cần biết **rule hiệu lực, identity/labels và tất cả đường truy cập liên quan** có thực sự bị chặn sau deploy không.
+Suppose `FIND-MS-01` flags `analytics` reaching Payroll DB against policy. A CI pull request updating `NetworkPolicy` proves only that declarative checks passed. To close the finding, confirm **effective rules, identities/labels, and all related access paths** are genuinely blocked post-deploy.
 
-### 19.2. Quy trình xử lý
+### 19.2. Remediation workflow
 
-1. **Triage:** xác định chính xác source, destination, port, environment, data class và biểu hiện ngoài mong đợi. Dùng logs/test evidence có nguồn; phân biệt kết nối mạng với truy cập dữ liệu thực.
-2. **Đánh giá tác động:** analytics có credential DB không? Có dấu hiệu query, export hoặc truy cập dữ liệu thật chưa? Nếu có tín hiệu compromise/lộ dữ liệu, đánh giá kích hoạt incident response theo tiêu chí tổ chức.
-3. **Giới hạn phơi nhiễm:** thu hẹp rule hoặc quyền IAM/DB theo thẩm quyền, bảo đảm không cắt các luồng nghiệp vụ thiết yếu ngoài kế hoạch.
-4. **Tìm nguyên nhân gốc:** selector rộng, policy không chọn pod, namespace legacy, CNI enforcement sai, alternate route, SG/mesh bypass hay rule được tạo ngoài IaC?
-5. **Review phạm vi tương tự:** các namespace, cluster, tài khoản, region, legacy workloads và service accounts có cùng mẫu lỗi.
-6. **Triển khai remediation:** sửa đúng tầng gây lỗi, có owner, approval, version và rollback.
-7. **Retest:** negative tests từ analytics/HR API/nguồn không hợp lệ, positive từ payroll-api, bypass/direct path và regression tests.
-8. **Risk decision:** reviewer và risk owner xem evidence, đánh giá current residual risk, quyết định bước tiếp theo/ngoại lệ có thẩm quyền và theo dõi drift.
+1. **Triage:** pinpoint source, destination, port, environment, data class, and unexpected behavior. Use sourced logs/test evidence; distinguish network reachability from actual data access.
+2. **Impact assessment:** did analytics hold DB credentials? Any signs of queries, exports, or real data access? If compromise/exposure signals appear, evaluate triggering incident response per organizational criteria.
+3. **Limit exposure:** narrow rules or IAM/DB permissions under proper authority without disrupting critical business flows unexpectedly.
+4. **Find root cause:** broad selectors, unselecting policy, legacy namespace, broken CNI enforcement, alternate routes, SG/mesh bypasses, or rules created outside IaC?
+5. **Review similar scope:** other namespaces, clusters, accounts, regions, legacy workloads, and service accounts sharing the pattern.
+6. **Deploy remediation:** fix the offending layer with owner, approval, version, and rollback.
+7. **Retest:** negative tests from analytics/HR API/invalid sources, positive from `payroll-api`, bypass/direct paths, and regressions.
+8. **Risk decision:** reviewer and risk owner inspect evidence, assess current residual risk, decide next steps/authorized exceptions, and monitor drift.
 
-### 19.3. Mẫu record finding
+### 19.3. Sample finding record
 
-| Field | Giá trị minh họa |
+| Field | Illustrative value |
 | --- | --- |
 | Finding ID | `FIND-MS-01` |
-| Risk / requirement | `ZT-MS-R02` / “Analytics không được kết nối Payroll DB” |
-| Source / destination | `analytics-job` → `payroll-db`, TCP/5432 |
-| Expected / actual | Deny / Allow trong staging namespace legacy |
-| Evidence | `EV-MS-TEST-02`, effective policy snapshot, job/connection trace |
-| Data impact | DB lương nhạy cảm; chưa xác minh truy cập record thật |
-| Root-cause hypothesis | Policy selector không chọn pod legacy hoặc rule khác cấp rộng |
-| Immediate action | Giới hạn đường kết nối sau khi xác nhận ảnh hưởng nghiệp vụ |
+| Risk / requirement | `ZT-MS-R02` / "Analytics must not connect to Payroll DB" |
+| Source / destination | `analytics-job` -> `payroll-db`, TCP/5432 |
+| Expected / actual | Deny / Allow in legacy staging namespace |
+| Evidence | `EV-MS-TEST-02`, effective policy snapshot, job/connection traces |
+| Data impact | Sensitive payroll DB; real record access unverified |
+| Root-cause hypothesis | Policy selector missed legacy pod or another broad rule applied |
+| Immediate action | Restrict connection path after confirming business impact |
 | Remediation owner | Platform security engineer |
 | Verifier | QA/Security assurance reviewer |
-| Retest criteria | Analytics deny; payroll-api allow; direct paths/DR scope được kiểm chứng |
-| Current residual | Chưa giảm vì đường trái phép có thể kết nối |
-| Target residual | Mức dự kiến sau khi đóng đường và kiểm tra quyền DB |
-| Decision authority | Product/data risk owner hoặc cấp được ủy quyền |
+| Retest criteria | Analytics denied; `payroll-api` allowed; direct paths/DR scope verified |
+| Current residual | Unreduced because unauthorized path can connect |
+| Target residual | Expected level after closing path and checking DB permissions |
+| Decision authority | Product/data risk owner or delegated authority |
 
-### 19.4. Current, target và inherent risk
+### 19.4. Current, target, and inherent risk
 
-- **Inherent risk:** mức rủi ro dự kiến trước các controls, dựa trên giả định rõ.
-- **Current residual risk:** mức còn lại theo controls và bằng chứng **hiện có**.
-- **Target residual risk:** mức kỳ vọng sau remediation, chỉ đạt khi những điều kiện dự kiến đã được xác minh.
+- **Inherent risk:** expected risk level prior to controls, under stated assumptions.
+- **Current residual risk:** remaining risk given **currently existing** controls and evidence.
+- **Target residual risk:** expected post-remediation level, achieved only once planned conditions are verified.
 
-| Trạng thái | Cách đánh giá |
+| Status | Assessment rule |
 | --- | --- |
-| NetworkPolicy được thiết kế và review | Có design evidence, chưa hạ current tự động |
-| IaC đã merge, chưa deploy | Implementation dự kiến, current vẫn theo thực tế đang biết |
-| Đã deploy nhưng chưa test dataplane | Implemented/unverified, không tự tuyên bố Pass |
-| Positive/negative/bypass tests đạt đúng scope | Có căn cứ điều chỉnh current residual theo đánh giá có thẩm quyền |
-| Phát hiện label spoofing hoặc alternate route | Mở lại finding/risk, xem lại hiệu lực và blast radius |
+| NetworkPolicy designed and reviewed | Design evidence only; never automatically lowers current risk |
+| IaC merged, not yet deployed | Intended implementation; current remains at observed state |
+| Deployed without dataplane tests | Implemented/unverified; do not claim Pass |
+| Positive/negative/bypass tests pass in scope | Basis for authorized re-assessment of current residual risk |
+| Label spoofing or alternate route discovered | Reopen finding/risk; review effectiveness and blast radius |
 
-Không cộng điểm giảm rủi ro cơ học nếu CNI, mesh và cloud groups cùng phụ thuộc một control plane/identity mapping dễ bị compromise. **Control independence** cần được chứng minh theo kiến trúc.
+Never mechanically add risk-reduction credit when CNI, mesh, and cloud groups rely on the same easily compromised control plane/identity mapping. **Control independence** must be architecturally proven.
 
-## 20. Policy as Code, CI/CD và kiểm soát thay đổi
+## 20. Policy as Code, CI/CD, and change control
 
-### 20.1. Vì sao cần quản lý policy như một artifact phần mềm?
+### 20.1. Why manage policies like software artifacts?
 
-Micro-segmentation thay đổi khi deploy service mới, tạo worker, thay cổng, chuyển cluster, đổi region, scale và khôi phục DR. Policy cần versioning, review, kiểm thử và triển khai có kiểm soát để tránh cả **mở quyền ngoài ý muốn** lẫn **làm gián đoạn nghiệp vụ**.
+Micro-segmentation shifts as services deploy, workers spin up, ports change, clusters/regions migrate, or DR activates. Policies need versioning, reviews, testing, and controlled deployment to prevent both **unintended openings** and **business disruptions**.
 
-Một quy trình hợp lý:
+A sound workflow:
 
-1. Owner đề xuất luồng: nguồn, đích, protocol, dữ liệu, lý do, thời gian, rủi ro và người nhận trách nhiệm.
-2. Security/platform review xem selector/identity, quyền gán label, egress và bypass.
-3. Static checks phát hiện wildcard, open-all, empty selectors, missing owners hoặc policy ngoài scope theo chuẩn nội bộ.
-4. Positive/negative tests trong môi trường đại diện; test dependency như DNS, KMS, logging và backup.
-5. Approve theo mức độ rủi ro; lưu policy version, commit/build, release context.
-6. Rollout canary/phân đoạn có rollback; thu telemetry và xác minh effective state.
-7. Reconcile Git/IaC với runtime; mở finding khi drift.
-8. Rà soát định kỳ unused allow rules và ngoại lệ quá hạn.
+1. Owner proposes flow: source, destination, protocol, data, rationale, duration, risk, and accountable owner.
+2. Security/platform reviews selectors/identities, label-assignment rights, egress, and bypasses.
+3. Static checks catch wildcards, open-all, empty selectors, missing owners, or out-of-scope policies per internal standards.
+4. Positive/negative tests in representative environments; test dependencies like DNS, KMS, logging, and backups.
+5. Approve per risk tier; record policy version, commit/build, release context.
+6. Canary/phased rollout with rollbacks; gather telemetry and verify effective state.
+7. Reconcile Git/IaC with runtime; open findings on drift.
+8. Periodically review unused allow rules and overdue exceptions.
 
-### 20.2. Static checks chưa đủ
+### 20.2. Static checks are not enough
 
-Một linter có thể thấy rule `ingress: []` hoặc selector theo label chính xác. Nhưng linter **không biết chắc** pod có được chọn không, CNI có enforce không, nguồn có thể tự giả label hay production còn rule rộng khác không. Test cần phối hợp:
+A linter can confirm `ingress: []` or valid label selectors. Yet linters **cannot verify** pods match selectors, CNIs enforce them, sources cannot spoof labels, or production lacks another broad rule. Coordinate checks:
 
-| Kiểm tra | Giá trị | Giới hạn |
+| Check | Value | Limitation |
 | --- | --- | --- |
-| YAML/schema validation | Chính sách đúng cấu trúc API | Không chứng minh semantics runtime |
-| Policy-as-code static rules | Tìm rule mở rộng, thiếu owner/expiry | Có thể không thấy tất cả inherited permissions |
-| Unit/policy decision tests | Test matching selectors và intended rules | Không chứng minh traffic bị chặn |
-| Integration/behavioral tests | Kiểm tra kết nối thực trong môi trường đại diện | Chỉ đại diện cho CNI/topology/test scope |
-| Runtime reconciliation | Phát hiện drift giữa desired và effective policy | Cần biết nguồn nào là authoritative |
-| Event-to-response test | Chứng minh giám sát và xử lý hoạt động | Không bảo đảm phát hiện mọi hành vi |
+| YAML/schema validation | Policy matches API structure | Does not prove runtime semantics |
+| Policy-as-code static rules | Detects overly broad rules, missing owners/expiry | May miss inherited permissions |
+| Unit/policy decision tests | Tests selector matching and intended rules | Does not prove traffic is blocked |
+| Integration/behavioral tests | Verifies real connectivity in representative environment | Represents only tested CNI/topology/scope |
+| Runtime reconciliation | Detects drift between desired and effective policies | Requires knowing authoritative source |
+| Event-to-response tests | Proves monitoring and handling operate | Does not guarantee detecting all behaviors |
 
 ### 20.3. Change triggers
 
-Đánh giá lại khi:
+Reassess whenever:
 
-- Thêm service, API, database, queue, storage hoặc port.
-- Chuyển workload sang host, cluster, account, region hoặc cloud khác.
-- Thay CNI/mesh/agent hoặc cơ chế NAT/service discovery.
-- Sửa labels, namespace structure, service account, RBAC, identity issuance.
-- Thay backup/restore, failover hoặc management plane.
-- Phát hiện attack path, bypass, incident, drift hay policy-related outage.
-- Chính sách/ngoại lệ hết hạn hoặc owner thay đổi.
+- Adding services, APIs, databases, queues, storage, or ports.
+- Moving workloads to other hosts, clusters, accounts, regions, or clouds.
+- Changing CNI/mesh/agents or NAT/service discovery mechanisms.
+- Modifying labels, namespace structures, service accounts, RBAC, or identity issuance.
+- Changing backup/restore, failovers, or management planes.
+- Discovering attack paths, bypasses, incidents, drift, or policy-induced outages.
+- Policies/exceptions expire or owners change.
 
-Không giữ evidence cũ như Pass sau một thay đổi làm nó không còn đại diện.
+Never keep old evidence marked Pass after a change invalidates its representativeness.
 
-## 21. Ngoại lệ, legacy systems và cân bằng availability
+## 21. Exceptions, legacy systems, and balancing availability
 
-Không phải workload nào cũng có thể chuyển ngay sang policy theo service identity. Ví dụ một database legacy có IP tĩnh, một vendor agent yêu cầu cổng riêng, hoặc job chỉ chạy cuối tháng. **Ngoại lệ không tự là thất bại** nếu được quản trị minh bạch, giới hạn và có cơ chế giảm rủi ro tương ứng. Vấn đề là ngoại lệ vĩnh viễn, không owner hoặc không kiểm chứng.
+Not every workload can migrate immediately to service-identity policies. Examples include legacy databases with static IPs, vendor agents needing specific ports, or month-end jobs. **Exceptions are not automatic failures** if governed transparently, bounded, and paired with risk-mitigating controls. The problem is permanent, ownerless, or unverified exceptions.
 
-### 21.1. Mẫu ngoại lệ có thể đánh giá
+### 21.1. Auditable exception template
 
-| Trường | Điều cần ghi |
+| Field | What to record |
 | --- | --- |
-| Exception ID | Mã và version |
-| Asset / workload / flow | Nguồn, đích, protocol, environment, tenant |
-| Business justification | Vì sao chưa thể dùng control chuẩn |
-| Risk and impact | Đường attack được mở thêm và hậu quả |
-| Compensating controls | IAM/DB ACL, JIT, monitoring, proxy hoặc network path hẹp |
-| Approval authority | Người có thẩm quyền chấp nhận trong phạm vi |
-| Validity | Ngày hiệu lực, thời hạn và trigger hết hạn |
-| Review and removal plan | Owner, milestone thay thế, deadline |
-| Evidence | Rule runtime, access test, review và audit |
+| Exception ID | Identifier and version |
+| Asset / workload / flow | Source, destination, protocol, environment, tenant |
+| Business justification | Why standard controls cannot apply yet |
+| Risk and impact | Opened attack path and consequences |
+| Compensating controls | IAM/DB ACLs, JIT, monitoring, proxies, or narrow network paths |
+| Approval authority | Authorized acceptor within scope |
+| Validity | Effective date, duration, and expiry triggers |
+| Review and removal plan | Owner, replacement milestones, deadline |
+| Evidence | Runtime rules, access tests, reviews, and audits |
 
-### 21.2. Ví dụ ngoại lệ nguy hiểm
+### 21.2. Example of a dangerous exception
 
-“Cho phép mọi workload truy cập DB trên TCP/5432 vì một job cũ đôi khi cần” **không phải ngoại lệ chất lượng**. Cần tìm service identity thật của job, thời gian hoạt động, nguồn/đích và lý do; nếu không có enforcement theo identity, dùng policy hẹp hơn và biện pháp bù đắp có expiry.
+"Allow all workloads to reach DB on TCP/5432 because a legacy job sometimes needs it" **is not a quality exception**. Identify the job's true service identity, schedule, sources/targets, and rationale; if identity-based enforcement is impossible, use a narrower policy with expiring compensating controls.
 
-### 21.3. Availability cũng là mục tiêu assurance
+### 21.3. Availability is also an assurance goal
 
-Default deny có thể ngăn malware, nhưng một allowlist thiếu phụ thuộc DNS, KMS hoặc health probes có thể gây outage. Do đó phải có:
+Default deny blocks malware, yet an allowlist missing DNS, KMS, or health probes can trigger outages. Maintain:
 
-- Business SLO và tiêu chí chấp nhận về downtime/latency.
-- Impact analysis của policy change.
-- Positive tests và dependency rehearsal.
-- Canary/gradual rollout, monitoring, rollback có phê duyệt.
-- Kịch bản phục hồi/DR đã xác minh.
+- Business SLOs and downtime/latency acceptance criteria.
+- Policy-change impact analyses.
+- Positive tests and dependency rehearsals.
+- Canary/gradual rollouts, monitoring, and approved rollbacks.
+- Verified DR/recovery scenarios.
 
-Không có nghĩa khi gặp outage được phép bật allow-all tùy ý. Quy trình khẩn phải xác định authority, scope, time limit, telemetry và hậu kiểm.
+An outage never justifies arbitrarily switching to allow-all. Emergency procedures must define authority, scope, time limits, telemetry, and post-reviews.
 
-## 22. RACI: ai sở hữu luồng, ai kiểm chứng?
+## 22. RACI: who owns flows, who verifies?
 
-**R = Responsible**, **A = Accountable**, **C = Consulted**, **I = Informed**. Ma trận là ví dụ cho một tổ chức có Product owner (PO), Security architecture (SEC), Platform/network (PLAT), Application engineering (ENG), QA/Assurance (QA), Operations/SOC (OPS) và Risk authority (RISK).
+**R = Responsible**, **A = Accountable**, **C = Consulted**, **I = Informed**. Illustrative matrix for Product Owner (PO), Security Architecture (SEC), Platform/Network (PLAT), Application Engineering (ENG), QA/Assurance (QA), Operations/SOC (OPS), and Risk Authority (RISK).
 
-| Hoạt động | PO | SEC | PLAT | ENG | QA | OPS | RISK |
+| Activity | PO | SEC | PLAT | ENG | QA | OPS | RISK |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Xác định tài sản, yêu cầu và business flows | **A/R** | C | R | R | C | C | I |
-| Threat modeling và risk scenarios | R | **A/R** | C | R | C | C | C |
-| Thiết kế policy ingress/egress theo workload | C | **A** | **R** | R | C | C | I |
-| Bảo vệ labels/identity/policy privileges | I | C | **A/R** | R | C | R | I |
-| Triển khai và rollback CNI/cloud/host policies | C | C | **A/R** | R | C | R | I |
-| Kiểm thử positive/negative/bypass/failure | C | C | R | R | **A/R** | R | I |
-| Giám sát events/drift và triage | I | C | R | C | C | **A/R** | I |
-| Khắc phục lỗi policy và xác minh triển khai | C | C | **A/R** | R | R | R | I |
-| Tổng hợp assurance/evidence/gaps | C | **A** | R | R | **R** | C | I |
-| Quyết định residual risk trong thẩm quyền | R | R | C | C | C | C | **A** |
-| Rà soát exception expiry và kế hoạch bỏ legacy | R | **A** | R | R | C | C | C |
+| Define assets, requirements, and business flows | **A/R** | C | R | R | C | C | I |
+| Threat modeling and risk scenarios | R | **A/R** | C | R | C | C | C |
+| Design workload ingress/egress policies | C | **A** | **R** | R | C | C | I |
+| Protect labels/identities/policy privileges | I | C | **A/R** | R | C | R | I |
+| Deploy and roll back CNI/cloud/host policies | C | C | **A/R** | R | C | R | I |
+| Execute positive/negative/bypass/failure tests | C | C | R | R | **A/R** | R | I |
+| Monitor events/drift and triage | I | C | R | C | C | **A/R** | I |
+| Remediate policy flaws and verify deployment | C | C | **A/R** | R | R | R | I |
+| Consolidate assurance/evidence/gaps | C | **A** | R | R | **R** | C | I |
+| Decide residual risk within authority | R | R | C | C | C | C | **A** |
+| Review exception expiry and legacy retirement plans | R | **A** | R | R | C | C | C |
 
-Mỗi hàng ví dụ có một A để người đánh giá biết ai giải trình. Trong thực tế người chịu trách nhiệm cuối cùng có thể khác theo tổ chức và dữ liệu; cần cập nhật ma trận theo thẩm quyền được giao. Người tạo policy và người phê duyệt rủi ro cao nên có mức độc lập phù hợp, tránh tự duyệt ngoại lệ của mình.
+Each illustrative row has one A so reviewers know who is accountable. Real accountability varies by organization and data; update matrices per delegated authority. Policy authors and high-risk approvers should maintain appropriate independence, avoiding self-approving exceptions.
 
-### 22.1. Trách nhiệm đối với managed services và nhà cung cấp
+### 22.1. Responsibilities for managed services and providers
 
-Cloud provider có thể chịu trách nhiệm một phần enforcement và logging ở hạ tầng, nhưng tổ chức vẫn phải xác định **cấu hình, key/identity policy, route và network rule phía mình**, đối chiếu bằng chứng provider với scope tích hợp và ghi rõ shared responsibilities. Một chứng nhận của provider không tự chứng minh policy cho payroll DB của khách hàng đã đúng.
+Cloud providers may manage infrastructure-layer enforcement and logging, yet organizations must still configure **their own settings, key/identity policies, routes, and network rules**, mapping provider evidence to integration scope and recording shared responsibilities. A provider certification does not prove a customer's payroll DB policy is correct.
 
-## 23. Metrics: đo việc giảm lateral movement có căn cứ
+## 23. Metrics: measuring lateral-movement reduction with evidence
 
-Chỉ số phải đi cùng **mẫu số, tài sản trọng yếu, cách thu thập, thời điểm và giới hạn**, không chỉ đếm rules.
+Metrics require **denominators, critical assets, collection methods, timestamps, and limits**—never just rule counts.
 
-| KPI/KRI | Cách đo | Điều cần tránh |
+| KPI/KRI | How to measure | What to avoid |
 | --- | --- | --- |
-| **Workload inventory coverage** | Workloads có owner/classification/identity/flow map / tổng workloads phát hiện | Bỏ workload legacy, DR hoặc jobs hiếm |
-| **Flow ownership coverage** | Approved flows có owner và purpose / tổng flows cần quyết định | Biến observed flow thành approved mặc định |
-| **Policy enforcement coverage** | Critical workloads có dataplane enforcement đã xác minh / tổng critical workloads | Đếm YAML policy dù CNI không enforce |
-| **East–west deny test coverage** | Đường trái phép quan trọng đã negative test / tổng kịch bản cần test | Chỉ test cùng một node/cluster |
-| **Positive dependency pass rate** | Luồng nghiệp vụ bắt buộc pass test / tổng dependency cases | Chặn nhầm nhưng báo security đạt |
-| **Bypass path coverage** | Direct/alternate/node/mesh/DR paths được kiểm chứng / tổng paths có thể ảnh hưởng | Giả định mọi traffic đi qua PEP |
-| **Overbroad allow rules** | Wildcard/subnet rộng/no owner theo rủi ro và thời gian tồn tại | Chỉ đếm số rule, không xét blast radius |
-| **Policy drift time-to-detect** | Thời gian từ thay runtime không duyệt tới event/triage | Không xem các thay đổi bị missed |
-| **Policy propagation lag** | Thời gian từ approved change tới effective state ở node/region | Chỉ theo dõi controller báo success |
-| **Unverified/stale evidence** | Controls không có test hoặc hết đại diện sau change | Chuyển Unknown thành N/A |
-| **Exception age** | Ngoại lệ quá hạn, thiếu compensating controls hoặc owner | Để allow-all tồn tại vô thời hạn |
-| **Policy-related incident recovery** | Thời gian khôi phục sau outage do rule và mức ảnh hưởng | Dùng availability bỏ qua mục tiêu bảo mật |
-| **Event-to-response effectiveness** | Deny/test events được ghi, phát alert, triage, action đúng mục tiêu / tổng test events | Chỉ tính logged events mà bỏ event không ghi |
-| **High-risk findings aging** | Lỗi còn mở chưa retest, theo severity và affected assets | Đóng ticket mà không xác minh runtime |
+| **Workload inventory coverage** | Workloads with owner/classification/identity/flow map / total discovered workloads | Omitting legacy, DR, or rare jobs |
+| **Flow ownership coverage** | Approved flows with owner and purpose / total flows needing decisions | Turning observed flows into approved by default |
+| **Policy enforcement coverage** | Critical workloads with verified dataplane enforcement / total critical workloads | Counting YAML policies unenforced by CNI |
+| **East–west deny test coverage** | Critical unauthorized paths negative-tested / total scenarios needing tests | Testing only within one node/cluster |
+| **Positive dependency pass rate** | Mandatory business flows passing tests / total dependency cases | Over-blocking while claiming security passes |
+| **Bypass path coverage** | Direct/alternate/node/mesh/DR paths verified / total impactful paths | Assuming all traffic hits PEPs |
+| **Overbroad allow rules** | Wildcards/broad subnets/unowned rules by risk and age | Counting rules without blast-radius context |
+| **Policy drift time-to-detect** | Time from unapproved runtime change to event/triage | Ignoring missed changes |
+| **Policy propagation lag** | Time from approved change to effective state across nodes/regions | Tracking only controller success messages |
+| **Unverified/stale evidence** | Controls lacking tests or stale post-change | Converting Unknown into N/A |
+| **Exception age** | Overdue exceptions lacking compensating controls or owners | Leaving allow-all active indefinitely |
+| **Policy-related incident recovery** | Time and impact recovering from rule-induced outages | Sacrificing security goals for availability |
+| **Event-to-response effectiveness** | Deny/test events logged, alerted, triaged, acted per target / total test events | Counting only logged events while dropping unlogged ones |
+| **High-risk findings aging** | Open flaws awaiting retest by severity and affected assets | Closing tickets without runtime checks |
 
-### 23.1. Giải thích chỉ số theo rủi ro
+### 23.1. Interpreting metrics by risk
 
-Giả sử 96/100 workloads có NetworkPolicy, nhưng bốn workload còn lại là Payroll DB, KMS proxy, backup agent và privileged management service. Không thể báo “96% workload đã an toàn”. Cần đưa ra:
+Suppose 96/100 workloads have `NetworkPolicy`, yet the remaining four are Payroll DB, KMS proxy, backup agent, and privileged management service. You cannot report "96% of workloads are safe." State:
 
-> “96/100 workloads đã phát hiện có policy khai báo; trong số đó chỉ một phần đã có behavioral test. Bốn workload còn thiếu gồm các tài sản nhạy cảm nhất, cần owner, biện pháp giảm phơi nhiễm và kiểm chứng ưu tiên. Chưa có căn cứ kết luận 96% lateral movement đã bị ngăn.”
+> "96/100 discovered workloads have declared policies; only a subset have behavioral tests. The four missing workloads include our most sensitive assets and require owners, exposure reduction, and priority verification. There is insufficient basis to conclude 96% of lateral movement is prevented."
 
-Một network connection deny không chứng minh dữ liệu không bị lộ qua API hợp lệ; một số tiền sự cố giảm cũng không tự chứng minh chỉ nhờ micro-segmentation. **KPI phải gắn với claim được kiểm tra**, không suy diễn quá mức.
+A denied network connection does not prove data cannot leak via legitimate APIs; fewer incidents do not by themselves prove micro-segmentation caused it. **KPIs must match tested claims** without over-extrapolation.
 
-## 24. Những sai lầm thường gặp khi làm micro-segmentation
+## 24. Common mistakes in micro-segmentation
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ chia subnet/VLAN và gọi đó là micro-segmentation. | Trong từng vùng vẫn có kết nối rộng. | Kiểm kê và giới hạn workload-to-workload flows. |
-| Coi private subnet là trusted. | Host compromise có đường lateral movement. | Xác minh nguồn, đích, action và policy ở tài nguyên. |
-| Chấp nhận mọi observed traffic làm allowlist. | Hợp thức hóa các luồng thừa hoặc đáng ngờ. | Owner approval, threat/risk và necessity review. |
-| Bật default deny một lần trên toàn production. | Chặn DNS, backup, payroll jobs và gây outage. | Discovery, simulation, canary, rollback và positive tests. |
-| Chỉ khóa ingress, bỏ egress. | Workload bị chiếm vẫn có thể gửi dữ liệu đi. | Egress risk assessment, proxy/allowlist và monitoring. |
-| Đặt allowlist theo CIDR quá rộng. | Scale/host trong cùng CIDR vượt quyền. | Dùng workload/identity selectors phù hợp và kiểm soát cấp label. |
-| Tin rằng CNI chấp nhận YAML là policy đang enforce. | Tạo cảm giác an toàn giả. | Kiểm tra CNI capability, dataplane và behavioral tests. |
-| Không xem các policy khác cũng chọn pod. | Có allow rule rộng hơn dự kiến. | Kiểm tra effective combination và test từ nguồn không được phép. |
-| Nhầm AND/OR của namespaceSelector và podSelector. | Cho nhiều namespace/pod hơn intended. | Review cấu trúc YAML và test danh sách nguồn. |
-| Cho quyền thay labels/tags quá rộng. | Attacker tự gắn nhãn trusted để được allow. | RBAC/admission, deployment identity và audit. |
-| Coi mTLS là đủ phân quyền. | Caller hợp lệ vẫn gọi endpoint sai hoặc đọc sai tenant. | L7/service policy và resource authorization. |
-| Chỉ test qua hostname, không test direct IP. | Alternate endpoint bypass. | Kiểm tra direct routes, storage, node/host và admin plane. |
-| Không xem DNS, NAT, proxy và response traffic. | Test lỗi giả hoặc policy thực thi sai. | Trace đường đi, statefulness và test trong môi trường thật. |
-| Chỉ test happy path. | Không biết unauthorized flows có bị chặn. | Positive, negative, bypass và failure tests. |
-| Dùng connection refused làm bằng chứng deny. | Có thể chỉ vì service không lắng nghe. | Có đối chứng listener/allowed source và effective policy. |
-| Không test DR, job định kỳ hoặc legacy agents. | Flow hiếm bị chặn khi thực sự cần. | Rehearsal theo thời gian và kịch bản failover. |
-| Policy controller lỗi thì allow-all. | Fail-open tạo blast radius lớn. | Bounded fail-safe/fallback được phê duyệt và test. |
-| Báo cáo “100% coverage” theo số lượng policy. | Có thể chưa bao phủ mọi tài sản quan trọng. | Dùng inventory denominator, effective coverage và risk weighting. |
-| Đóng finding khi PR merged. | Rule runtime có thể chưa đổi hoặc có bypass. | Deploy verification, retest và risk decision. |
-| Bỏ data authorization vì đã phân đoạn mạng. | BOLA/IDOR và wrong-purpose access vẫn tồn tại. | Kiểm tra quyền ở API, DB, storage và key. |
+| Calling subnet/VLAN splits micro-segmentation. | Broad connectivity persists inside each zone. | Inventory and constrain workload-to-workload flows. |
+| Treating private subnets as trusted. | Compromised hosts move laterally. | Verify sources, targets, actions, and resource policies. |
+| Turning all observed traffic into allowlists. | Legitimizes unneeded or suspicious flows. | Owner approvals, threat/risk, and necessity reviews. |
+| Enabling default deny across production at once. | Blocks DNS, backups, payroll jobs, causing outages. | Discovery, simulation, canaries, rollbacks, positive tests. |
+| Locking ingress while ignoring egress. | Compromised workloads still exfiltrate data. | Egress risk assessments, proxies/allowlists, monitoring. |
+| Using overly broad CIDR allowlists. | Scaling/co-located hosts exceed intended scope. | Appropriate workload/identity selectors and label controls. |
+| Assuming CNI accepting YAML means enforcement. | Creates false security confidence. | Verify CNI capabilities, dataplane, and behavioral tests. |
+| Ignoring other policies selecting the same pod. | Effective rules turn broader than intended. | Check combined effective rules and test unauthorized sources. |
+| Confusing AND/OR in `namespaceSelector` and `podSelector`. | Allows more namespaces/pods than intended. | Review YAML structure and test source lists. |
+| Granting broad label/tag-editing rights. | Attackers self-label as trusted to gain allow. | RBAC/admission, deployment identities, and audits. |
+| Treating mTLS as complete authorization. | Valid callers hit wrong endpoints or cross tenants. | L7/service policies and resource authorization. |
+| Testing only hostnames, skipping direct IPs. | Alternate endpoints bypass. | Test direct routes, storage, nodes/hosts, and admin planes. |
+| Ignoring DNS, NAT, proxies, and return traffic. | False test failures or mis-enforced policies. | Trace packet paths, statefulness, and test in realistic environments. |
+| Testing only happy paths. | Unknown whether unauthorized flows block. | Positive, negative, bypass, and failure tests. |
+| Using `connection refused` as proof of deny. | May simply mean no service is listening. | Pair with listener/allowed-source controls and effective policies. |
+| Skipping DR, scheduled jobs, or legacy agents. | Rare flows break when urgently needed. | Schedule-based rehearsals and failover scenarios. |
+| Policy controller failure opens allow-all. | Fail-open creates huge blast radius. | Approved bounded fail-safes/fallbacks and tests. |
+| Reporting "100% coverage" by policy count. | May miss critical assets. | Use inventory denominators, effective coverage, and risk weighting. |
+| Closing findings when PRs merge. | Runtime rules may lag or have bypasses. | Deployment verification, retests, and risk decisions. |
+| Skipping data authorization after segmenting networks. | BOLA/IDOR and wrong-purpose access persist. | Enforce permissions at API, DB, storage, and keys. |
 
-## 25. Bài tập thực hành: triển khai micro-segmentation cho nền tảng quản lý bệnh viện
+## 25. Practical exercise: micro-segmentation for a hospital management platform
 
-**Tình huống:** một hệ thống phục vụ nhiều cơ sở y tế dùng frontend, appointment-api, patient-record-api, payroll-api, database hồ sơ, database lương, notification-worker, analytics, audit platform, object storage, KMS, backup vault và CI/CD runner. Một số workload ở Kubernetes, một số VM legacy và managed database trên cloud.
+**Scenario:** a system serving multiple clinics uses `frontend`, `appointment-api`, `patient-record-api`, `payroll-api`, medical records DB, payroll DB, `notification-worker`, analytics, audit platform, object storage, KMS, backup vault, and CI/CD runners. Some workloads run on Kubernetes, others on legacy VMs and cloud managed databases.
 
-Quản trị viên cho biết tất cả hạ tầng đều nằm trong private network. Tuy nhiên, kiểm tra sơ bộ phát hiện:
+Administrators state the entire infrastructure sits in a private network. However, preliminary checks reveal:
 
-- Notification-worker có thể mở TCP connection tới database bệnh án dù chỉ cần gọi API thông báo.
-- Analytics job dùng cloud role chung với patient-record-api; có thể gọi nhiều tài nguyên.
-- Kubernetes NetworkPolicy đã khai báo default deny, nhưng một namespace legacy không có policy được chọn.
-- Một developer có quyền tự thay label của workload production để match allowlist.
-- Service mesh chỉ bao phủ ứng dụng mới; VM legacy và đường đi qua backup agent nằm ngoài mesh.
-- Một rule egress cho phép toàn bộ CIDR outbound vì “cần DNS”.
-- Network policy mới làm failover DR không hoạt động; chưa có bài diễn tập.
-- Audit có deny logs nhưng không có alert owner hoặc phương án triage.
-- Cơ sở dữ liệu bệnh án chỉ cho service hợp lệ truy cập nhưng API có nguy cơ trả record của cơ sở y tế khác nếu biết ID.
+- `notification-worker` can open TCP connections to the medical records DB even though it only needs to call the notification API.
+- The analytics job shares a cloud role with `patient-record-api`, reaching multiple resources.
+- Kubernetes `NetworkPolicy` declares default deny, yet one legacy namespace has no selected policies.
+- A developer can alter production workload labels to match allowlists.
+- Service mesh covers new apps only; legacy VMs and backup-agent paths bypass the mesh.
+- An egress rule opens all outbound CIDRs because "DNS is needed."
+- New network policies broke DR failover; no rehearsal was run.
+- Audits collect deny logs, yet lack an alert owner or triage plan.
+- Medical records DB accepts only valid services, yet the API risks returning another clinic's record if the ID is known.
 
-### 25.1. Bộ nhiệm vụ
+### 25.1. Task set
 
-1. **Phân loại tài sản:** liệt kê tối thiểu 12 assets/workloads, owner, classification, identity, environment, tenant/cơ sở y tế, data flow và criticality.
-2. **Threat model:** ít nhất tám tình huống: host compromise, lateral movement, label spoofing, service account misuse, arbitrary egress, VM/mesh bypass, DR failure và wrong-tenant data access.
-3. **Communication graph:** vẽ sơ đồ north–south/east–west cho user, API, database, broker, object storage, backup, admin plane; gắn flow IDs.
-4. **Flow allowlist:** mỗi flow có source, destination, protocol/port, direction, owner, business justification, effective identity và review trigger.
-5. **Phân tầng policy:** chọn Kubernetes, cloud SG, VM host firewall, service mesh hoặc application resource policy cho từng đường; nêu phần chưa có enforcement.
-6. **Kubernetes rules:** viết default deny và allow policy cho patient-record-api → patient DB; giải thích tại sao ingress/egress cần xem riêng, semantics selectors và quy tắc cấp labels.
-7. **Kiểm soát egress:** thay rule CIDR rộng bằng phương án đích tối thiểu, DNS phụ thuộc được duyệt và telemetry; ghi giới hạn FQDN nếu dùng NetworkPolicy chuẩn.
-8. **Test plan:** tối thiểu 12 phép thử positive/negative/bypass/failure, bao gồm direct IP, workload sai label, DNS, host/VM legacy, managed DB, DR và policy controller outage.
-9. **Evidence manifest:** có source/destination IDs, policy version, CNI/agent scope, environment, timestamp, expected/actual, reviewer, limitations, finding refs và protected artifact store.
-10. **Remediation:** ghi finding cho developer có thể sửa label production và notification-worker kết nối bệnh án; nêu containment, owner, deadline, retest, risk decision.
-11. **Tách Zero Trust layers:** chứng minh segmentation chặn một đường network nhưng **không** thay authorization trên từng record bệnh án hoặc quyền dữ liệu đa tenant.
-12. **Governance:** viết RACI, exception cho VM legacy, trigger thay đổi, lộ trình enforcement theo rủi ro, rollback/DR rehearsal.
-13. **Báo cáo assurance:** phân biệt Pass, Partial, Failed và Unknown; nêu network control coverage, admin bypass, khả năng phục hồi và residual risk.
+1. **Classify assets:** list at least 12 assets/workloads with owners, classification, identities, environments, tenants/clinics, data flows, and criticality.
+2. **Threat model:** at least eight scenarios covering host compromise, lateral movement, label spoofing, service account misuse, arbitrary egress, VM/mesh bypass, DR failure, and cross-tenant data access.
+3. **Communication graph:** diagram north–south/east–west flows across users, APIs, DBs, brokers, object storage, backups, and admin planes; assign flow IDs.
+4. **Flow allowlist:** each flow includes source, destination, protocol/port, direction, owner, business justification, effective identity, and review triggers.
+5. **Layer policies:** assign Kubernetes, cloud SG, VM host firewall, service mesh, or app resource policies per path; highlight uncovered enforcement gaps.
+6. **Kubernetes rules:** write default-deny and allow policies for `patient-record-api -> patient DB`; explain why ingress/egress need separate review, selector semantics, and label governance.
+7. **Egress controls:** replace the broad CIDR rule with minimal destinations, approved DNS dependencies, and telemetry; note FQDN limits when using standard `NetworkPolicy`.
+8. **Test plan:** at least 12 tests covering positive/negative/bypass/failure—including direct IP, spoofed-label workloads, DNS, legacy hosts/VMs, managed DBs, DR, and policy controller outages.
+9. **Evidence manifest:** include source/destination IDs, policy versions, CNI/agent scope, environment, timestamps, expected/actual, reviewers, limitations, finding refs, and protected artifact store.
+10. **Remediation:** write findings for developers editing production labels and `notification-worker` reaching medical records DB; define containment, owners, deadlines, retests, and risk decisions.
+11. **Separate Zero Trust layers:** demonstrate segmentation blocks network paths yet **does not** replace record-level authorization or multi-tenant data permissions.
+12. **Governance:** create RACI, legacy VM exceptions, change triggers, risk-prioritized enforcement roadmap, and rollback/DR rehearsals.
+13. **Assurance report:** distinguish Pass, Partial, Failed, and Unknown; state network control coverage, admin bypasses, recovery capability, and residual risks.
 
-### 25.2. Tiêu chí chấm
+### 25.2. Grading criteria
 
-Một bài làm đạt phải cho phép reviewer lần theo:
+Passing submissions let reviewers trace:
 
-**Asset + workload identity → approved flow → threat/risk → policy/control → actual enforcement point → test & evidence → finding → remediation/retest → residual risk → authorized decision.**
+**Asset + workload identity -> approved flow -> threat/risk -> policy/control -> actual enforcement point -> tests & evidence -> finding -> remediation/retest -> residual risk -> authorized decision.**
 
-Không đủ khi chỉ có sơ đồ kiến trúc hoặc YAML đúng cú pháp. Bài làm phải có **đường hợp lệ được cho qua, đường trái phép bị chặn và bằng chứng cho cả hai**. Mọi thử nghiệm phải dùng môi trường/tài khoản và dữ liệu giả được phép, tránh gây gián đoạn hoặc lộ dữ liệu bệnh nhân thật.
+Architecture diagrams or syntactically valid YAML alone are insufficient. Submissions must show **permitted paths working, unauthorized paths blocked, and evidence for both**. All tests must use authorized environments/accounts and synthetic data, avoiding disruption or real patient data disclosure.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-check questions
 
-**1. Micro-segmentation khác chia VLAN/subnet như thế nào?**  
-Micro-segmentation giới hạn giao tiếp chi tiết hơn theo workload/service/identity hoặc nhóm nhỏ; segmentation truyền thống thường kiểm soát vùng mạng lớn. Cả hai có thể phối hợp.
+**1. How does micro-segmentation differ from VLAN/subnet splitting?**  
+Micro-segmentation restricts communication granularly by workload/service/identity or small groups; traditional segmentation typically controls coarse network zones. Both can work together.
 
-**2. Vì sao micro-segmentation phù hợp Zero Trust?**  
-Vì nó loại bỏ giả định workload cùng mạng được tự do kết nối, chỉ allow flow có nhu cầu và giảm blast radius khi một workload bị xâm nhập.
+**2. Why does micro-segmentation fit Zero Trust?**  
+Because it eliminates assuming workloads on the same network can connect freely, permitting only justified flows and shrinking blast radius if a workload is compromised.
 
-**3. East–west traffic là gì?**  
-Là luồng giữa các workload/service trong hoặc giữa các vùng nội bộ. Micro-segmentation đặc biệt quan trọng với các luồng này, ngoài north–south traffic từ bên ngoài.
+**3. What is east–west traffic?**  
+Traffic between workloads/services within or across internal zones. Micro-segmentation particularly targets these flows alongside external north–south traffic.
 
-**4. Một rule ingress allow TCP/5432 có đủ cho mọi luồng DB không?**  
-Không. Còn phải xem source identity, egress phía nguồn, policy khác, DB credential và authorization nghiệp vụ.
+**4. Is an ingress rule allowing TCP/5432 sufficient for all DB flows?**  
+No. Check source identity, source-side egress, other matching policies, DB credentials, and business authorization.
 
-**5. “NetworkPolicy đã được Kubernetes API chấp nhận” có chứng minh enforcement không?**  
-Không. CNI/network plugin phải hỗ trợ và thực thi; cần runtime policy readback cùng behavioral tests.
+**5. Does "NetworkPolicy accepted by Kubernetes API" prove enforcement?**  
+No. The CNI/network plugin must support and enforce it; runtime policy readbacks and behavioral tests are needed.
 
-**6. Tại sao labels là một trust boundary?**  
-Vì nếu attacker hoặc workload không được phép có thể tự gắn nhãn được allow, selector có thể cấp quyền sai. Cần RBAC/admission và deployment identity phù hợp.
+**6. Why are labels a trust boundary?**  
+Because if attackers or unauthorized workloads can self-assign allowed labels, selectors grant unintended access. Proper RBAC/admission and deployment identities are needed.
 
-**7. Một namespace có default deny có chặn tất cả traffic trong mọi trường hợp không?**  
-Không mặc định. Còn những allow policies khác và những traffic/path nằm ngoài semantics enforcement, tùy CNI/nền tảng.
+**7. Does a namespace with default deny block all traffic in every case?**  
+Not automatically. Other allow policies and traffic/paths outside enforcement semantics may exist depending on CNI/platform.
 
-**8. NetworkPolicy chuẩn có chặn theo hostname và HTTP method một cách phổ quát không?**  
-Không. Những khả năng FQDN/L7 có thể thuộc extension riêng hoặc proxy/service mesh và phải xác minh.
+**8. Does standard NetworkPolicy universally block by hostname and HTTP method?**  
+No. FQDN/L7 capabilities belong to specific extensions or proxies/service meshes and must be verified.
 
-**9. mTLS giữa hai service có thay API authorization không?**  
-Không. mTLS giúp xác minh peer/bảo vệ kênh; backend vẫn phải kiểm tra action, tenant và record.
+**9. Does mTLS between two services replace API authorization?**  
+No. mTLS authenticates peers/protects channels; backends still must enforce action, tenant, and record permissions.
 
-**10. Vì sao chỉ có negative tests là không đủ?**  
-Vì hệ thống có thể chặn cả luồng hợp lệ. Cần positive tests để chứng minh phụ thuộc nghiệp vụ hoạt động trong phạm vi cho phép.
+**10. Why are negative tests alone insufficient?**  
+Because systems might block legitimate flows too. Positive tests prove required business dependencies run within scope.
 
-**11. Tại sao `connection refused` không luôn chứng minh firewall đã deny?**  
-Vì không có listener hoặc lỗi service cũng gây refused. Cần đối chứng, effective rule và telemetry để phân biệt nguyên nhân.
+**11. Why does `connection refused` not always prove a firewall deny?**  
+Because an unlistening port or service crash also produces refused. Pair with controls, effective rules, and telemetry to differentiate causes.
 
-**12. Egress restriction giúp ngăn điều gì?**  
-Giúp giới hạn những đích workload có thể gọi, giảm một số đường exfiltration/lateral movement. Nó không thay minimization, DLP, encryption và data authorization.
+**12. What do egress restrictions help stop?**  
+They limit reachable destinations, curbing certain exfiltration/lateral-movement paths. They do not replace minimization, DLP, encryption, or data authorization.
 
-**13. Làm sao chứng minh một policy mới không làm hỏng backup/DR?**  
-Kiểm kê dependency, thực hiện positive tests và failover/restore drill theo scope, đo availability và đối chiếu expected/actual.
+**13. How do you prove a new policy does not break backups/DR?**  
+Inventory dependencies, run positive tests and scoped failover/restore drills, measure availability, and reconcile expected/actual outcomes.
 
-**14. Có thể dùng một số “policy coverage 98%” để kết luận dữ liệu an toàn không?**  
-Không. Phải xét asset criticality, dataplane enforcement, bypass coverage, findings và những đường chưa xác minh.
+**14. Can a figure like "98% policy coverage" conclude data is safe?**  
+No. Examine asset criticality, dataplane enforcement, bypass coverage, findings, and unverified paths.
 
-**15. Khi nào được đóng finding về analytics truy cập Payroll DB?**  
-Khi effective policy đã được sửa/triển khai, test analytics deny và payroll-api allow đúng scope, các đường tương tự được xem, reviewer xác minh và risk decision cập nhật.
+**15. When can the finding about analytics accessing Payroll DB be closed?**  
+Once effective policies are fixed/deployed, analytics denies and `payroll-api` allows within scope are tested, similar paths reviewed, verified by reviewers, and risk decisions updated.
 
-**16. Khi nào phải đánh giá lại policy và evidence?**  
-Khi workloads, labels, identity, port, cluster/region, CNI/mesh, data flow, DR, owner, threat hoặc incident thay đổi; đồng thời theo lịch review đã được duyệt.
+**16. When must policies and evidence be re-evaluated?**  
+Whenever workloads, labels, identities, ports, clusters/regions, CNIs/meshes, data flows, DR, owners, threats, or incidents change—plus at approved periodic reviews.
 
-## 27. Tổng kết
+## 27. Summary
 
-**Micro-segmentation là cách chia nhỏ và kiểm soát các đường kết nối giữa workload để giảm implicit trust, ngăn các luồng không cần thiết và hạn chế di chuyển ngang khi một phần hệ thống bị xâm nhập.** Bản chất không phải tạo thật nhiều firewall rules, mà là xác định **tài sản và các luồng cần thiết**, đặt enforcement gần nguồn/đích, bảo vệ identity/labels, quản lý ingress và egress, và duy trì mức phân tách có thể chứng minh.
+**Micro-segmentation divides and controls inter-workload connection paths to cut implicit trust, block unneeded flows, and curb lateral movement if a component is compromised.** The essence is not writing massive numbers of firewall rules, but identifying **assets and required flows**, placing enforcement close to sources/destinations, protecting identities/labels, governing ingress and egress, and maintaining provable isolation.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, cần theo chuỗi **workload inventory và communication graph → threat model/risk → requirement → policy design/owner → CNI/cloud/host/mesh enforcement → positive/negative/bypass/failure tests → evidence/provenance → finding/remediation/retest → residual risk → decision → continuous monitoring**. Một NetworkPolicy tồn tại hoặc một service mesh đã bật chưa đủ kết luận thành công. Khi có bằng chứng cho cả luồng được phép và luồng cần bị chặn, nhận diện phần chưa kiểm chứng, và thực hiện review mỗi khi hệ thống thay đổi, micro-segmentation mới đóng góp thực chất cho Zero Trust assurance trong phát triển và vận hành.
+In **SECURITY_SECURITY_ASSURANCE**, follow **workload inventory & communication graph -> threat model/risk -> requirements -> policy design/owners -> CNI/cloud/host/mesh enforcement -> positive/negative/bypass/failure tests -> evidence/provenance -> findings/remediation/retests -> residual risk -> decisions -> continuous monitoring**. An existing NetworkPolicy or enabled service mesh does not alone prove success. Only with evidence covering both permitted and blocked paths, transparency on unverified gaps, and re-reviews upon change does micro-segmentation genuinely advance Zero Trust assurance across development and operations.

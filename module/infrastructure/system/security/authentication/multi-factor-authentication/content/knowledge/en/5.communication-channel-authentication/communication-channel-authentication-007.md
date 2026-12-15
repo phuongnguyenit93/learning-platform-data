@@ -1,213 +1,213 @@
-# Phân biệt kênh chính, kênh ngoài băng và cách ràng buộc yêu cầu xác thực
+# Distinguishing Primary Channel, Out-of-Band Channel, and Binding Authentication Requests
 
-## 1. Vì sao hai kênh liên lạc chưa chắc tạo ra một lần xác thực an toàn?
+## 1. Why do two communication channels not automatically create a secure authentication?
 
-Người dùng đăng nhập trên máy tính, sau đó nhận mã trên điện thoại. Trông như đã có hai kênh độc lập, nhưng điều gì xảy ra nếu kẻ gian mở **một phiên đăng nhập khác** và lừa người dùng nhập mã vào phiên đó? Hoặc người dùng đang không đăng nhập mà điện thoại liên tục hiện thông báo **“Chấp nhận?”**, rồi vô tình bấm đồng ý?
+A user signs in on a computer, then receives a code on a phone. It looks like two independent channels, yet what happens if an attacker opens **another sign-in session** and tricks the user into entering the code into that session? Or the user is not signing in at all while their phone repeatedly pops up **"Approve?"**, until they accidentally tap agree?
 
-Hai trường hợp trên cho thấy ba vấn đề phải được giải quyết cùng lúc:
+Both cases highlight three problems that must be solved together:
 
-1. **Phân biệt kênh chính và kênh ngoài băng:** bên nào trao đổi dữ liệu gì, với ai và qua ranh giới tin cậy nào?
-2. **Ràng buộc yêu cầu xác thực:** mã hoặc phê duyệt trên kênh phụ phải tương ứng với **đúng yêu cầu đang chờ** ở kênh chính, không phải một yêu cầu bất kỳ.
-3. **Kiểm soát danh tính, sự hiện diện và ngữ cảnh:** người dùng phải chủ động tham gia; authenticator phải được đăng ký và xác minh; verifier phải kiểm tra thời hạn, một lần sử dụng và hạn mức thử.
+1. **Distinguishing primary and out-of-band channels:** which party exchanges what data, with whom, and across which trust boundaries?
+2. **Binding the authentication request:** the code or approval on the secondary channel must correspond to the **exact pending request** on the primary channel, not an arbitrary request.
+3. **Controlling identity, presence, and context:** the user must actively participate; the authenticator must be enrolled and verified; the verifier must enforce expiration, single-use, and attempt limits.
 
-Bài thuộc chương **Xác thực qua kênh liên lạc** của module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, hướng tới việc **hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan**. Đây là kiến thức **bảo mật chung**, không lệ thuộc ngôn ngữ lập trình, nền tảng di động hoặc nhà cung cấp danh tính cụ thể.
+This lesson belongs to the **Communication Channel Authentication** chapter of module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, aimed at **understanding the essence of multi-factor authentication and related factors**. It covers **general security** knowledge, independent of programming language, mobile platform, or specific identity provider.
 
-> **Kết luận mở đầu:** Kênh ngoài băng (*out-of-band – OOB*) không đơn giản là “một tin nhắn đi tới điện thoại”. Nó là **luồng xác thực phụ** có quan hệ tin cậy với verifier, được gắn với đúng yêu cầu ở kênh chính. Việc sử dụng OOB không tự động tạo tính chống phishing.
+> **Opening conclusion:** An out-of-band (**OOB**) channel is not simply "a message going to a phone." It is a **secondary authentication flow** holding a trust relationship with the verifier, bound to the exact request on the primary channel. Using OOB does not automatically confer phishing resistance.
 
-## 2. Mục tiêu học tập
+## 2. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định **kênh chính** (*primary channel*), **kênh thứ cấp/ngoài băng** (*secondary/OOB channel*), **claimant**, **verifier** và **authenticator**.
-- Phân biệt **kênh giao tiếp** với **thiết bị**, **yếu tố xác thực**, **phiên đăng nhập** và **ứng dụng**.
-- Vẽ và phân tích hai kiểu OOB: **mã đi từ phụ về chính** và **mã đi từ chính sang phụ**.
-- Giải thích tại sao **chỉ bấm Approve** hoặc so sánh số rồi bấm Yes không đáp ứng mô hình OOB hiện hành của NIST.
-- Thiết kế cơ chế ràng buộc **tài khoản – yêu cầu – authenticator – mục đích – thời hạn – lần sử dụng**.
-- Nhận diện nguy cơ phishing relay, MFA fatigue, session mix-up, SIM swap, replay và đường khôi phục yếu.
-- Phân biệt OOB SMS, push, TOTP sinh tại chỗ, email code và FIDO2/WebAuthn.
-- Đề xuất kiểm soát và bài kiểm thử thực tế cho một hệ thống MFA dùng nhiều kênh.
+- Identify **primary channel**, **secondary/OOB channel**, **claimant**, **verifier**, and **authenticator**.
+- Distinguish **communication channels** from **devices**, **authentication factors**, **login sessions**, and **applications**.
+- Diagram and analyze both OOB directions: **code moving secondary → primary** and **code moving primary → secondary**.
+- Explain why **merely tapping Approve** or comparing numbers and tapping Yes does not meet NIST's current OOB model.
+- Design bindings across **account – request – authenticator – purpose – expiration – single-use**.
+- Identify threats including phishing relay, MFA fatigue, session mix-up, SIM swap, replay, and weak recovery paths.
+- Distinguish SMS OOB, push, locally generated TOTP, email codes, and FIDO2/WebAuthn.
+- Propose practical controls and test cases for an MFA system using multiple channels.
 
-## 3. Thuật ngữ: kênh chính, kênh ngoài băng và các bên tham gia
+## 3. Terminology: primary channel, out-of-band channel, and participants
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| **Claimant** – bên yêu cầu xác thực | Người hoặc thực thể tuyên bố mình có quyền đăng nhập | Người mở cổng nhân viên |
-| **Verifier** – bên xác minh | Hệ thống kiểm chứng bằng chứng xác thực và quyết định kết quả | Hệ thống đăng nhập của dịch vụ hoặc IdP |
-| **Primary channel** – kênh chính | Kênh mà phiên đăng nhập/yêu cầu xác thực đang được thực hiện | Trình duyệt giao tiếp với verifier qua HTTPS |
-| **Secondary/OOB channel** – kênh ngoài băng | Kênh riêng giữa verifier và authenticator đã đăng ký để lấy hoặc trả lời một thử thách | Ứng dụng xác thực liên lạc với verifier bằng kênh được bảo vệ |
-| **OOB authenticator** | Thiết bị/phương thức xác thực có thể được verifier nhận diện riêng và liên lạc qua kênh thứ cấp | Ứng dụng push được ràng buộc bằng khóa mật mã, hoặc cơ chế SMS/thoại PSTN có hạn chế |
-| **Challenge/OOB secret** | Giá trị ngắn hạn dùng để gắn hoạt động trên hai kênh | Mã ngẫu nhiên hiện ở trình duyệt, được nhập trên thiết bị xác thực |
-| **Authentication request** | Một yêu cầu cụ thể cần chứng minh quyền kiểm soát authenticator | Đăng nhập tài khoản A ở phiên trình duyệt X |
-| **Session** – phiên | Trạng thái được thiết lập sau khi xác thực thành công | Cookie phiên tại ứng dụng, phiên IdP |
+| **Claimant** | Person or entity claiming the right to authenticate | Person opening the employee portal |
+| **Verifier** | System verifying authentication evidence and deciding outcomes | Service's login system or IdP |
+| **Primary channel** | Channel where the login session/authentication request takes place | Browser communicating with verifier over HTTPS |
+| **Secondary/OOB channel** | Separate channel between verifier and registered authenticator to deliver or return a challenge | Authenticator app talking to verifier over a protected channel |
+| **OOB authenticator** | Device/authentication method individually identifiable by verifier and reachable over secondary channel | Cryptographically key-bound push app, or restricted PSTN SMS/voice mechanism |
+| **Challenge/OOB secret** | Short-lived value tying activity across the two channels | Random number shown in browser, entered on authenticator device |
+| **Authentication request** | A specific request requiring proof of authenticator control | Sign-in to Account A in browser session X |
+| **Session** | State established after successful authentication | App session cookie, IdP session |
 
-Đừng hiểu “kênh chính” là **mật khẩu**, “kênh phụ” là **điện thoại**, hoặc “hai kênh” là **hai yếu tố**. Kênh là **đường giao tiếp**. Yếu tố xác thực là loại bằng chứng như điều người dùng biết, sở hữu hoặc đặc điểm sinh trắc; còn thiết bị là nơi có thể chứa authenticator.
+Do not confuse "primary channel" with **password**, "secondary channel" with **phone**, or "two channels" with **two factors**. Channels are **communication paths**. Authentication factors are evidence categories such as something you know, something you have, or biometrics; devices are where authenticators can reside.
 
-### Sơ đồ tổng thể
+### Overall diagram
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] -->|"Thao tác đăng nhập"| B["Trình duyệt / phiên A"]
-    B <-->|"KÊNH CHÍNH"| V["Verifier"]
-    U -->|"Chủ động chuyển thử thách"| D["Authenticator đã đăng ký"]
-    D <-->|"KÊNH NGOÀI BĂNG"| V
-    V --> R{"Đúng tài khoản, yêu cầu,<br/>authenticator, thời hạn?"}
-    R -- Không --> N["Từ chối"]
-    R -- Có --> C["Tiêu thụ thử thách<br/>và hoàn tất phiên A"]
+    U["User"] -->|"Sign-in action"| B["Browser / Session A"]
+    B <-->|"PRIMARY CHANNEL"| V["Verifier"]
+    U -->|"Actively transfers challenge"| D["Registered Authenticator"]
+    D <-->|"OUT-OF-BAND CHANNEL"| V
+    V --> R{"Right account, request,<br/>authenticator, expiration?"}
+    R -- No --> N["Reject"]
+    R -- Yes --> C["Consume challenge<br/>and complete Session A"]
 ~~~
 
-**Điểm xác minh nằm ở verifier:** không đủ để điện thoại hiển thị mã hay người dùng nhấn nút. Verifier phải biết câu trả lời đến từ **authenticator nào** và thuộc **yêu cầu đăng nhập nào**.
+**Verification happens at the verifier:** having a phone display a code or a user tap a button is not enough. The verifier must know which **authenticator** sent the reply and which **login request** it belongs to.
 
-## 4. Hai kênh có bắt buộc nằm trên hai thiết bị khác nhau?
+## 4. Must the two channels reside on two different devices?
 
-**Không.** Theo NIST SP 800-63B-4, kênh OOB phải **tách biệt với kênh chính**, nhưng hai kênh có thể kết thúc trên **cùng một thiết bị vật lý** nếu thiết bị không tự làm rò rỉ thông tin giữa chúng mà **không có sự tham gia của người dùng**.
+**No.** Under NIST SP 800-63B-4, the OOB channel must be **separate from the primary channel**, yet both channels may terminate on the **same physical device** provided the device does not automatically leak information between them **without user participation**.
 
-Ví dụ:
+Examples:
 
-- **Hai thiết bị:** người dùng đăng nhập trên laptop, ứng dụng xác thực trên điện thoại nhận thử thách qua kênh riêng.
-- **Một thiết bị:** người dùng đăng nhập qua trình duyệt di động, mở ứng dụng xác thực riêng đã được liên kết với verifier để xử lý thử thách. Điều kiện tách kênh, xác thực authenticator và sự tham gia thực của người dùng vẫn phải được kiểm tra.
-- **Không đủ:** mở hai tab trên cùng một trình duyệt, cùng dựa trên một cookie, rồi gọi tab thứ hai là “ngoài băng”; không chứng minh có authenticator độc lập hoặc kênh thứ cấp được bảo vệ.
+- **Two devices:** user signs in on a laptop; an authenticator app on a phone receives the challenge over a separate channel.
+- **One device:** user signs in via a mobile browser and opens a separate authenticator app linked to the verifier to handle the challenge. Channel separation, authenticator authentication, and genuine user participation must still be verified.
+- **Insufficient:** opening two tabs in the same browser sharing one cookie, then calling the second tab "out-of-band"; fails to show an independent authenticator or protected secondary channel.
 
-**Tách kênh không có nghĩa tách hoàn toàn mọi rủi ro.** Thiết bị đã bị xâm nhập ở mức hệ điều hành có thể ảnh hưởng cả trình duyệt lẫn ứng dụng xác thực. Đối với tài nguyên có rủi ro cao, cần cân nhắc bảo vệ thiết bị, kiểm chứng ứng dụng, yếu tố kích hoạt authenticator và phương thức chống phishing phù hợp.
+**Channel separation does not mean separating all risks.** A device compromised at the OS level can affect both the browser and the authenticator app. For high-risk resources, consider device protection, app attestation, authenticator activation factors, and appropriate phishing-resistant methods.
 
-## 5. Hai mô hình chuyển thử thách giữa các kênh
+## 5. Two models for transferring challenges between channels
 
-### 5.1. Mô hình A — Từ kênh phụ sang kênh chính
+### 5.1. Model A — From secondary channel to primary channel
 
-Verifier tạo một bí mật ngắn hạn, gửi đến authenticator qua kênh phụ; người dùng đọc mã tại đó và nhập lại vào phiên đăng nhập đang mở trên kênh chính.
+The verifier generates a short-lived secret and sends it to the authenticator over the secondary channel; the user reads the code there and enters it into the open sign-in session on the primary channel.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant P as Trình duyệt (chính)
+    participant U as User
+    participant P as Browser (primary)
     participant V as Verifier
-    participant O as Authenticator (ngoài băng)
-    U->>P: Yêu cầu đăng nhập
-    P->>V: Bắt đầu yêu cầu R1
-    V->>V: Tạo mã ngắn hạn cho R1
-    V->>O: Gửi mã qua kênh thứ cấp
-    O-->>U: Hiển thị mã
-    U->>P: Nhập mã vào yêu cầu R1
-    P->>V: Gửi mã kèm ngữ cảnh R1
-    V->>V: Kiểm tra đúng, còn hạn, chưa dùng và đúng R1
-    V-->>P: Thành công hoặc từ chối
+    participant O as Authenticator (out-of-band)
+    U->>P: Sign-in request
+    P->>V: Start request R1
+    V->>V: Generate short-lived code for R1
+    V->>O: Send code over secondary channel
+    O-->>U: Display code
+    U->>P: Enter code into request R1
+    P->>V: Submit code with R1 context
+    V->>V: Check exact match, unexpired, unused, and exact R1
+    V-->>P: Success or rejection
 ~~~
 
-Ví dụ dễ thấy: **mã SMS được gửi tới số đã đăng ký và nhập vào trang đăng nhập**. Nhưng SMS/thoại qua mạng điện thoại (PSTN) là **authenticator có hạn chế** vì rủi ro chuyển SIM, chuyển số và chiếm đoạt kênh. Nó cũng **không chống phishing thời gian thực**: người dùng có thể bị lừa nhập mã trên trang giả để kẻ gian chuyển tiếp sang trang thật.
+Obvious example: **SMS code sent to a registered number and typed into a login page**. However, SMS/voice over telephone networks (PSTN) is a **restricted authenticator** due to SIM swap, number porting, and channel hijacking risks. It is also **not resistant to real-time phishing**: users can be tricked into entering the code on a fake site so attackers relay it to the real site.
 
-### 5.2. Mô hình B — Từ kênh chính sang kênh phụ
+### 5.2. Model B — From primary channel to secondary channel
 
-Verifier tạo thử thách, hiển thị trên phiên đang đăng nhập; người dùng **chủ động chuyển giá trị đó** sang authenticator, và authenticator trả lại qua kênh phụ đã được xác thực.
+The verifier creates a challenge and displays it on the active sign-in screen; the user **actively transfers that value** to the authenticator, and the authenticator returns it over the authenticated secondary channel.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant P as Trình duyệt (chính)
+    participant U as User
+    participant P as Browser (primary)
     participant V as Verifier
-    participant O as Ứng dụng xác thực (ngoài băng)
-    U->>P: Yêu cầu đăng nhập
-    P->>V: Bắt đầu yêu cầu R2
-    V-->>P: Hiển thị thử thách ngắn hạn cho R2
-    P-->>U: Hiển thị số hoặc mã QR
-    U->>O: Nhập số hoặc quét thử thách R2
-    O->>V: Trả thử thách qua kênh riêng đã xác thực
-    V->>V: Kiểm tra authenticator và ràng buộc R2
-    V-->>P: Thành công hoặc từ chối
+    participant O as Authenticator App (out-of-band)
+    U->>P: Sign-in request
+    P->>V: Start request R2
+    V-->>P: Display short-lived challenge for R2
+    P-->>U: Display number or QR code
+    U->>O: Enter number or scan R2 challenge
+    O->>V: Return challenge over separate authenticated channel
+    V->>V: Verify authenticator and R2 binding
+    V-->>P: Success or rejection
 ~~~
 
-Ví dụ: trình duyệt hiện **một số ngẫu nhiên**, người dùng nhập **số đó vào ứng dụng xác thực trên điện thoại**. Một thiết kế khác dùng QR chỉ chứa thử thách ngắn hạn và thông tin điều hướng đã được xác minh; ứng dụng đọc mã rồi trả lời verifier qua kênh bảo vệ.
+Example: browser shows **a random number**, and the user enters **that number into the phone authenticator app**. Another design uses a QR code containing only a short-lived challenge and verified routing info; the app reads it and replies to the verifier over a protected channel.
 
-**QR không tự tạo bảo mật.** Phải kiểm tra nguồn phát hành, thông tin thử thách, nơi QR dẫn tới, tính một lần và quan hệ với yêu cầu đăng nhập. Một QR độc hại có thể dẫn người dùng đến trang giả; việc quét QR không mặc nhiên là bằng chứng chống phishing.
+**QR codes do not create security by themselves.** Check the issuing source, challenge data, destination, single-use property, and linkage to the sign-in request. A malicious QR can direct users to a fake site; scanning a QR is not automatically proof of phishing resistance.
 
-## 6. Vì sao “chỉ bấm Chấp nhận” chưa đủ?
+## 6. Why is "just tapping Approve" not enough?
 
-Một thiết kế push đơn giản hoạt động như sau:
+A simple push design works like this:
 
-1. Có người biết mật khẩu của tài khoản.
-2. Người này yêu cầu đăng nhập, khiến điện thoại chủ tài khoản nhận push.
-3. Điện thoại hiện nút **Chấp nhận/Từ chối** mà không yêu cầu người dùng chuyển thử thách từ phiên đang đăng nhập.
-4. Chủ tài khoản có thể bấm nhầm, hoặc bấm vì bị nhiều thông báo quấy rầy (*MFA fatigue*).
+1. Someone knows the account's password.
+2. They request sign-in, triggering a push on the account owner's phone.
+3. The phone shows **Approve/Deny** buttons without requiring the user to transfer a challenge from the active sign-in session.
+4. The owner might mis-tap, or tap after being bombarded with annoying alerts (*MFA fatigue*).
 
-**NIST SP 800-63B-4 đã không còn chấp nhận** phương thức OOB chỉ **so sánh bí mật hiện ở hai kênh rồi bấm Approve/Yes**, vì người dùng có thể phê duyệt mà không thực sự so sánh. Trong mô hình hiện hành, khi việc hoàn tất là **phê duyệt trên kênh phụ**, authenticator phải nhận **giá trị được người dùng chuyển từ kênh chính** và gửi lại qua kênh phụ để ràng buộc đúng yêu cầu.
+**NIST SP 800-63B-4 no longer accepts** OOB methods that merely **compare a secret shown on both channels and tap Approve/Yes**, because users can approve without actually comparing. In the current model, when completion is an **approval on the secondary channel**, the authenticator must receive a **value transferred by the user from the primary channel** and return it over the secondary channel to bind to the exact request.
 
-Điều này cần phân biệt rõ:
+This requires clear distinction:
 
-| Giao diện | Người dùng có chủ động chuyển thử thách không? | Nhận định |
+| Interface | Does user actively transfer challenge? | Assessment |
 |---|---|---|
-| Push chỉ có `Approve` / `Deny` | Không | Dễ chịu tác động từ push fatigue; không đáp ứng yêu cầu OOB nêu trên |
-| Hai màn hình hiện cùng số, chỉ bấm `Yes` | Không thực sự chuyển mã | Không còn là cách OOB được NIST chấp nhận |
-| Điện thoại đưa danh sách ba số, người dùng chọn số giống trên web | Chỉ chọn từ danh sách giới hạn | Không thay thế việc chuyển bí mật theo yêu cầu hiện hành |
-| Web hiện số ngẫu nhiên, người dùng **nhập số** vào authenticator | Có | Có thể ràng buộc yêu cầu nếu verifier thực thi đầy đủ các điều kiện khác |
-| Web hiện QR, người dùng chủ động quét bằng authenticator đã đăng ký | Có, tùy giao thức/thiết kế | Phải xác minh đúng phiên, đúng ứng dụng và kênh trả lời |
+| Push with only `Approve` / `Deny` | No | Vulnerable to push fatigue; does not meet OOB requirement above |
+| Both screens show same number, just tap `Yes` | Does not actually transfer code | No longer an accepted OOB approach under NIST |
+| Phone shows list of three numbers, user picks matching one | Only picks from small list | Does not replace secret transfer under current requirement |
+| Web shows random number, user **types number** into authenticator | Yes | Can bind request if verifier enforces all other conditions |
+| Web shows QR, user actively scans with registered authenticator | Yes, depending on protocol/design | Must verify exact session, app, and response channel |
 
-**Number matching** theo khuyến nghị thực hành của CISA giúp giảm push fatigue khi người dùng nhập số từ màn hình đăng nhập vào ứng dụng. Tuy nhiên, đó **không phải bằng chứng xác thực chống phishing** giống cơ chế mật mã ràng buộc với nguồn gốc dịch vụ. Không gọi mọi kiểu “số khớp nhau” là đạt cùng một mức bảo đảm.
+**Number matching** per CISA best practices helps cut push fatigue when users type a number from the login screen into the app. However, it is **not phishing-resistant authentication proof** like cryptographic mechanisms bound to service origin. Never claim every "number match" style achieves the same assurance level.
 
-## 7. Ba loại ràng buộc thường bị nhầm với nhau
+## 7. Three types of binding commonly confused
 
-Từ “ràng buộc” (*binding*) có nhiều nghĩa. Cần gọi đúng đối tượng:
+The word "binding" has multiple meanings. Name the right target:
 
-| Loại ràng buộc | Câu hỏi | Ví dụ |
+| Binding type | Question | Example |
 |---|---|---|
-| **Authenticator binding** – gắn phương thức xác thực với tài khoản | Điện thoại/ứng dụng/khóa nào được đăng ký cho tài khoản A? | Đăng ký thiết bị có khóa định danh riêng, xác minh người đăng ký |
-| **Request/channel binding** – gắn hai kênh của một yêu cầu | Phê duyệt từ thiết bị có dành cho **phiên R1**, không phải R2? | Chuyển thử thách ngắn hạn giữa kênh chính và kênh OOB |
-| **Transaction binding** – gắn xác thực với hành động cụ thể | Người dùng xác nhận **giao dịch nào**, với giá trị/người nhận nào? | Thử thách gắn với việc đổi người thụ hưởng đã được hiển thị rõ |
-| **Verifier-name/origin binding** – gắn bằng chứng mật mã với dịch vụ hợp lệ | Authenticator có phản hồi cho **đúng nguồn gốc (origin)/định danh verifier** không? | FIDO2/WebAuthn, không chỉ nhập lại OTP |
+| **Authenticator binding** | Which phone/app/key is enrolled for Account A? | Enrolling a device with a distinct identifying key, verifying the enrollee |
+| **Request/channel binding** | Is the device approval for **session R1**, not R2? | Transferring a short-lived challenge between primary and OOB channels |
+| **Transaction binding** | **Which transaction**, amount, or recipient is the user confirming? | Challenge tied to changing a clearly displayed beneficiary |
+| **Verifier-name/origin binding** | Does the authenticator respond to the **exact origin/verifier identity**? | FIDO2/WebAuthn, not merely re-typing an OTP |
 
-**Không đánh đồng request binding với verifier-name binding.** Một mã OOB có thể gắn đúng phiên R1 trên máy chủ thật nhưng vẫn bị kẻ giả mạo chuyển tiếp trong một vụ phishing thời gian thực. Chính vì vậy NIST phân loại **OOB authentication không phải phishing-resistant**.
+**Do not equate request binding with verifier-name binding.** An OOB code can bind cleanly to session R1 on the real server yet still be relayed by an impersonator in real-time phishing. That is why NIST classifies **OOB authentication as not phishing-resistant**.
 
-### Một ví dụ cần phân biệt
+### Example to distinguish
 
-Một trang giả mở phiên R2 trên dịch vụ thật, rồi hiển thị cho nạn nhân một yêu cầu trông giống đăng nhập hợp pháp. Nếu nạn nhân chuyển đúng mã R2 theo hướng dẫn của trang giả, verifier thật có thể xác thực **R2 do kẻ gian kiểm soát**. Challenge binding hạn chế nhầm lẫn và duyệt mù, nhưng **không tự chứng minh người dùng đang tương tác với đúng trang hợp pháp**.
+A fake site opens session R2 on the real service, then shows the victim a prompt resembling legitimate login. If the victim transfers R2's exact code as instructed by the fake site, the real verifier may authenticate **attacker-controlled R2**. Challenge binding limits confusion and blind taps, yet **does not prove the user is interacting with the legitimate site**.
 
-Phương thức mật mã chống phishing cần thêm cơ chế như **verifier-name binding** hoặc cơ chế liên kết với kênh phù hợp, không chỉ quy định rằng mã OOB là một lần sử dụng.
+Phishing-resistant cryptographic methods need mechanisms like **verifier-name binding** or appropriate channel binding, not just making an OOB code single-use.
 
-## 8. Hợp đồng dữ liệu tối thiểu của một yêu cầu OOB
+## 8. Minimum data contract for an OOB request
 
-Verifier nên quản lý một bản ghi yêu cầu nhất quán. Đây là **mô hình khái niệm**, không phải định dạng bắt buộc của giao thức:
+The verifier should maintain a consistent request record. This is a **conceptual model**, not a mandatory protocol format:
 
-| Trường | Vai trò | Ví dụ minh họa |
+| Field | Role | Illustrative example |
 |---|---|---|
-| **request_id** | Phân biệt các yêu cầu đang chờ | `R-2026-001` (ID minh họa) |
-| **account_id** | Ràng buộc đúng tài khoản | `employee-A` |
-| **primary_session_id** | Gắn với phiên trình duyệt đã khởi tạo | Nội bộ, không hiển thị như OTP |
-| **authenticator_id** | Chỉ thiết bị/phương thức đã đăng ký được trả lời | `phone-auth-02` |
-| **challenge/secret** | Thử thách ngẫu nhiên ngắn hạn | Số hoặc giá trị QR ngắn hạn |
-| **purpose** | Phân biệt đăng nhập/khôi phục/phê duyệt hành động | `login`, `change-payee` |
-| **context_digest** | Gắn dữ liệu hành động quan trọng khi cần | Tóm tắt được bảo vệ của giao dịch |
-| **created_at / expires_at** | Ngăn xác nhận sau thời hạn | Khoảng hiệu lực ngắn đã định |
-| **attempt_count** | Giới hạn thử sai | Bộ đếm dùng chung phía verifier |
-| **status** | Chỉ một kết quả hợp lệ được chấp nhận | `pending`, `approved`, `denied`, `expired` |
-| **consumed_at** | Chống replay, phục vụ audit | Thời điểm tiêu thụ hoặc rỗng |
+| **request_id** | Distinguishes pending requests | `R-2026-001` (illustrative ID) |
+| **account_id** | Binds to exact account | `employee-A` |
+| **primary_session_id** | Ties to initiating browser session | Internal, never shown like an OTP |
+| **authenticator_id** | Only registered device/method may reply | `phone-auth-02` |
+| **challenge/secret** | Short-lived random challenge | Short-lived number or QR value |
+| **purpose** | Separates login/recovery/action approval | `login`, `change-payee` |
+| **context_digest** | Ties critical action data when needed | Protected summary of transaction |
+| **created_at / expires_at** | Prevents confirmation after timeout | Defined short validity window |
+| **attempt_count** | Caps failed attempts | Shared counter verifier-side |
+| **status** | Only one valid outcome accepted | `pending`, `approved`, `denied`, `expired` |
+| **consumed_at** | Anti-replay and auditing | Consumption timestamp or null |
 
-Không đưa `primary_session_id`, secret xác thực, access token hoặc thông tin nhạy cảm vào URL/log chỉ để dễ chẩn đoán. Các ID mẫu ở trên **không phải bảo đảm bí mật hoặc tính không thể đoán**.
+Do not put `primary_session_id`, auth secrets, access tokens, or sensitive info into URLs/logs just for convenience. The sample IDs above **do not guarantee secrecy or unpredictability**.
 
-### Quyết định chấp nhận phải đồng thời đúng
+### Acceptance decision must hold simultaneously
 
 ~~~text
-Một xác thực OOB chỉ được hoàn tất khi:
-  - Tài khoản và authenticator còn hợp lệ;
-  - Kênh phụ đã xác thực đúng authenticator;
-  - Thử thách đúng yêu cầu/phiên đang chờ;
-  - Mục đích, hành động và ngữ cảnh khớp;
-  - Thử thách còn hạn, chưa bị hủy/thu hồi, chưa dùng;
-  - Số lần thử chưa vượt hạn mức;
-  - Hệ thống đánh dấu hoàn tất một cách nguyên tử.
-Nếu một điều kiện không đạt: từ chối và ghi audit an toàn.
+An OOB authentication completes only when:
+  - Account and authenticator remain valid;
+  - Secondary channel authenticated the right authenticator;
+  - Challenge matches the exact pending request/session;
+  - Purpose, action, and context match;
+  - Challenge is unexpired, not canceled/revoked, and unused;
+  - Attempt count has not exceeded limit;
+  - System atomically marks completion.
+If any condition fails: reject and write a safe audit log.
 ~~~
 
-Khi có hai yêu cầu cùng nhập hoặc trả lời một challenge đúng tại hai máy chủ, **chỉ một** được phép chuyển trạng thái thành công. Không cấp hai phiên từ một bí mật OOB đã được sử dụng thành công.
+If two requests submit or return a valid challenge at two servers concurrently, **only one** may transition to success. Never issue two sessions from one already-used OOB secret.
 
-## 9. Vòng đời của một yêu cầu xác thực OOB
+## 9. Lifecycle of an OOB authentication request
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Pending: Khởi tạo R1
-    Pending --> Dispatched: Gửi challenge qua kênh phù hợp
-    Dispatched --> Approved: Authenticator đúng và thử thách khớp
-    Dispatched --> Denied: Người dùng từ chối
-    Dispatched --> Expired: Hết thời hạn
-    Dispatched --> Cancelled: Người dùng hủy / thay phiên
-    Dispatched --> Blocked: Vượt ngưỡng thử sai
-    Approved --> Consumed: Hoàn tất nguyên tử với R1
+    [*] --> Pending: Create R1
+    Pending --> Dispatched: Send challenge over right channel
+    Dispatched --> Approved: Valid authenticator and challenge match
+    Dispatched --> Denied: User denied
+    Dispatched --> Expired: Timed out
+    Dispatched --> Cancelled: User cancelled / switched session
+    Dispatched --> Blocked: Failed attempt limit exceeded
+    Approved --> Consumed: Atomic completion with R1
     Consumed --> [*]
     Denied --> [*]
     Expired --> [*]
@@ -215,296 +215,296 @@ stateDiagram-v2
     Blocked --> [*]
 ~~~
 
-Sơ đồ minh họa trạng thái logic; **Approved → Consumed** nên được thực hiện như một quyết định nguyên tử trong triển khai, không phải hai thao tác rời rạc khiến nhiều yêu cầu cùng được cấp quyền.
+The diagram illustrates logical states; **Approved → Consumed** should execute as an atomic decision in implementation, not two separate steps allowing multiple requests to be granted access.
 
-### Các nguyên tắc kiểm soát
+### Control principles
 
-- **Một lần sử dụng:** challenge đã hoàn tất không được dùng lại.
-- **Thời hạn:** NIST yêu cầu xác thực OOB được hoàn tất trong **không quá 10 phút**; hệ thống có thể chọn thời hạn ngắn hơn theo nhu cầu và mức rủi ro.
-- **Độ mạnh của mã:** NIST yêu cầu bí mật ngẫu nhiên ít nhất **6 chữ số thập phân hoặc tương đương**, dùng bộ sinh ngẫu nhiên được chấp thuận.
-- **Rate limiting:** với bí mật dưới 64 bit, phải giới hạn số lần xác thực thất bại; **phát mã mới không được đặt lại số lần thất bại**.
-- **Giới hạn push:** tránh gửi thông báo vô hạn khi nhiều yêu cầu thất bại hoặc bị từ chối.
-- **Vô hiệu hóa yêu cầu cũ:** khi thay thế một challenge hoặc hủy một phiên, xác định rõ challenge nào còn hiệu lực và thu hồi yêu cầu không còn phù hợp.
-- **Đường phục hồi:** người dùng mất thiết bị phải có cơ chế được bảo vệ, không được “chữa nhanh” bằng một đường xác thực yếu hơn.
+- **Single-use:** a completed challenge must never be reused.
+- **Expiration:** NIST requires OOB authentication to complete within **no more than 10 minutes**; systems may pick shorter limits suited to needs and risk.
+- **Code strength:** NIST requires a random secret of at least **6 decimal digits or equivalent**, using an approved random generator.
+- **Rate limiting:** for secrets under 64 bits, consecutive failed attempts must be capped; **issuing a new code must not reset failed attempt counts**.
+- **Push limits:** avoid endless alerts when multiple requests fail or are denied.
+- **Invalidate old requests:** when replacing a challenge or canceling a session, clarify which challenge stays valid and revoke stale ones.
+- **Recovery path:** users losing a device need a protected mechanism, never a "quick fix" via a weaker auth path.
 
-*Ghi chú:* Các yêu cầu trên được tóm lược từ [NIST SP 800-63B-4, mục Out-of-Band Devices/Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/). Không xem 10 phút là thời hạn tối ưu cho mọi hệ thống.
+*Note:* The requirements above are summarized from [NIST SP 800-63B-4, Out-of-Band Devices/Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/). Do not treat 10 minutes as optimal for every system.
 
-## 10. Phân biệt OOB với SMS, TOTP, email và passkey
+## 10. Distinguishing OOB from SMS, TOTP, email, and passkeys
 
-**Tên phương thức hoặc số thiết bị không đủ để xác định nó là OOB.** Cần xem verifier và authenticator trao đổi ra sao.
+**A method's name or device count is not enough to call it OOB.** Look at how verifier and authenticator communicate.
 
-| Cơ chế | Có kênh phụ với verifier theo kiểu OOB? | Ý nghĩa và giới hạn |
+| Mechanism | Secondary OOB channel with verifier? | Meaning and limitations |
 |---|---|---|
-| **SMS OTP** gửi đến số đã đăng ký | Có thể là OOB qua mạng điện thoại | PSTN là phương thức **restricted**; rủi ro SIM swap, chuyển số, lừa nhập mã |
-| **OTP qua cuộc gọi thoại** | Có thể là OOB qua PSTN | Rủi ro định tuyến/chuyển tiếp cuộc gọi và social engineering |
-| **Push ứng dụng đã gắn thiết bị, kênh bảo vệ, có chuyển thử thách** | Có thể đáp ứng OOB khi đủ điều kiện | Cần xác thực thiết bị, request binding, hạn dùng và chống fatigue |
-| **Push chỉ hỏi Approve/Deny** | Có kênh liên lạc phụ nhưng chưa đủ yêu cầu OOB của NIST hiện hành | Dễ phê duyệt nhầm; thiếu chuyển thử thách giữa hai kênh |
-| **TOTP sinh trong ứng dụng offline** | **Không phải OOB** theo định nghĩa này | Mã sinh tại authenticator và verifier riêng rẽ; không có kênh phụ chuyển challenge trong lần xác thực |
-| **Email OTP** | **Không được NIST cho phép làm OOB authentication** | Email có thể dùng xác minh địa chỉ hoặc một số cơ chế recovery riêng, không đồng nghĩa MFA OOB đạt chuẩn |
-| **Passkey/FIDO2/WebAuthn** | Không mặc định là OOB; thuộc xác thực mật mã | Có thể hỗ trợ chống phishing bằng ràng buộc với nguồn gốc dịch vụ; quy tắc thiết bị/UV tùy cấu hình |
-| **QR đăng nhập trên thiết bị khác** | **Phụ thuộc giao thức** | QR chỉ là phương thức chuyển dữ liệu; có thể là OOB hoặc phần của giao thức mật mã khác |
+| **SMS OTP** to registered number | Can be OOB over telephone network | PSTN is a **restricted** method; SIM swap, porting, code phishing risks |
+| **Voice call OTP** | Can be OOB over PSTN | Call routing/forwarding and social engineering risks |
+| **Device-bound app push, protected channel, challenge transfer** | Can satisfy OOB if conditions met | Needs device auth, request binding, expiration, and fatigue limits |
+| **Push asking only Approve/Deny** | Has secondary channel, lacks current NIST OOB requirement | Easy mis-approval; missing challenge transfer between channels |
+| **Offline-generated TOTP in app** | **Not OOB** under this definition | Codes computed separately at authenticator and verifier; no secondary challenge channel during auth |
+| **Email OTP** | **Not permitted by NIST as OOB authentication** | Email may verify addresses or assist certain recovery mechanisms; not compliant OOB MFA |
+| **Passkey/FIDO2/WebAuthn** | Not OOB by default; cryptographic authentication | Can support phishing resistance via service-origin binding; device/UV rules depend on config |
+| **Cross-device QR login** | **Protocol-dependent** | QR is merely a data transport; may be OOB or part of another cryptographic protocol |
 
-Hai nhận định thường sai:
+Two common false claims:
 
-- “Ứng dụng TOTP nằm trên điện thoại nên chắc chắn là **kênh ngoài băng**.” Sai: TOTP có thể tạo mã offline; không phải luồng challenge OOB mà verifier gửi qua kênh thứ cấp.
-- “Email và website là hai ứng dụng khác nhau nên email OTP chắc chắn được tính là OOB.” Sai theo **NIST SP 800-63B-4**: email **không được dùng cho OOB authentication**. Xác minh địa chỉ email và mã phục hồi là các mục đích khác, có chính sách riêng.
+- "The TOTP app lives on a phone so it's definitely an **out-of-band channel**." False: TOTP generates codes offline; it is not an OOB challenge flow sent by the verifier over a secondary channel.
+- "Email and the website are two different apps so email OTP definitely counts as OOB." False under **NIST SP 800-63B-4**: email **must not be used for OOB authentication**. Email address verification and recovery codes serve different purposes with their own policies.
 
-## 11. Hạn chế của kênh PSTN: SMS và cuộc gọi thoại
+## 11. PSTN channel limitations: SMS and voice calls
 
-Dịch vụ có thể dùng SMS/thoại cho OOB, nhưng quyền nhận thông điệp qua số điện thoại có thể bị thay đổi mà chủ tài khoản không biết.
+Services can use SMS/voice for OOB, yet control over receiving messages at a phone number can change without the account owner knowing.
 
-Rủi ro:
+Risks:
 
-- **SIM swap hoặc cấp lại eSIM trái phép:** mã đến thiết bị khác.
-- **Port-out/chuyển số gian lận:** quyền nhận số chuyển sang nhà cung cấp khác.
-- **Chuyển tiếp cuộc gọi:** mã qua thoại có thể đến một đích khác.
-- **Số được tái cấp:** người mới nhận số cũ có thể nhận thông điệp dịch vụ vẫn liên kết với người trước.
-- **Phishing relay:** người dùng nhập OTP nhận qua SMS vào trang giả; kẻ xấu sử dụng nó trên trang thật.
+- **Unauthorized SIM swap or eSIM reissue:** codes go to another device.
+- **Fraudulent port-out/number transfer:** number control moves to another provider.
+- **Call forwarding:** voice codes can route elsewhere.
+- **Recycled numbers:** a new subscriber gets an old number still linked to a service for the previous owner.
+- **Phishing relay:** user types SMS OTP into fake site; attacker uses it on real site.
 
-Vì vậy:
+Therefore:
 
-1. Không chỉ kiểm tra **mã đúng**, mà còn đánh giá tình trạng số thuê bao/thiết bị theo khả năng và mức rủi ro.
-2. **Đổi số đã đăng ký** phải được xem là **gắn authenticator mới**, có xác minh danh tính và quyền thay đổi tương xứng.
-3. Cung cấp phương thức khác không phụ thuộc PSTN, đặc biệt cho người dùng không thể nhận SMS.
-4. Không để **SMS recovery** trở thành đường yếu nhất cho một tài khoản đang dùng khóa bảo mật chống phishing.
-5. Cân nhắc bảo vệ tài khoản nhà mạng, thông báo thay SIM/số và quy trình khôi phục an toàn.
+1. Do not only check **matching codes**; also evaluate subscriber/device status where feasible and risk warrants.
+2. **Changing a registered number** must be treated as **binding a new authenticator**, with proportional identity verification and change authority.
+3. Offer alternative methods independent of PSTN, especially for users unable to receive SMS.
+4. Do not let **SMS recovery** become the weakest link for an account using a phishing-resistant security key.
+5. Consider carrier account protection, SIM/number-change notifications, and secure recovery workflows.
 
-**Đây không phải lệnh cấm SMS MFA ở mọi bối cảnh.** NIST phân loại PSTN OOB là **restricted authenticator**, nghĩa là có hạn chế và yêu cầu đánh giá tương ứng; độ phù hợp còn phụ thuộc tổ chức và chuẩn đang áp dụng.
+**This is not a blanket ban on SMS MFA in all contexts.** NIST classifies PSTN OOB as a **restricted authenticator**, meaning it has restrictions and assessment requirements; suitability also depends on organization and applicable standards.
 
-## 12. Mã OOB không tự bảo vệ trước phishing và chiếm phiên
+## 12. OOB codes do not automatically protect against phishing and session hijacking
 
-Một điểm nền tảng: **OOB authentication không được NIST xem là phishing-resistant**. Người dùng vẫn có thể bị lừa tương tác với một trang đăng nhập giả và chuyển thử thách sang phiên do kẻ gian khởi tạo tại dịch vụ thật.
+A foundational point: **OOB authentication is not considered phishing-resistant by NIST**. Users can still be tricked into interacting with a fake login page and transferring challenges into an attacker-initiated session on the real service.
 
-Ba kiểu rủi ro khác nhau:
+Three distinct risk classes:
 
-| Rủi ro | Điều gì bị lợi dụng? | Cần biện pháp gì? |
+| Risk | What is exploited? | What controls are needed? |
 |---|---|---|
-| **Phishing relay** | Mã/thử thách được chuyển qua người dùng nhưng vào sai phiên/môi trường | Ưu tiên xác thực mật mã chống phishing cho tài nguyên nhạy cảm; giáo dục nhận diện trang, bảo vệ origin |
-| **MFA fatigue** | Hàng loạt push làm người dùng bấm chấp nhận vô thức | Chuyển bí mật từ primary sang OOB, hạn chế push, báo cáo yêu cầu lạ |
-| **Session hijack** | Cookie/token bị đánh cắp sau khi MFA thành công | Bảo vệ phiên, thu hồi token, thời hạn, step-up ở hành động rủi ro cao |
+| **Phishing relay** | Code/challenge transferred by user into wrong session/environment | Prioritize phishing-resistant cryptographic auth for sensitive resources; educate on site recognition, protect origin |
+| **MFA fatigue** | Flood of pushes causes mindless approval taps | Transfer secret from primary to OOB, rate-limit pushes, report strange requests |
+| **Session hijack** | Cookie/token stolen after MFA succeeds | Session protection, token revocation, timeouts, step-up on high-risk actions |
 
-**Request binding** giúp ngăn “duyệt nhầm” hoặc “mã không thuộc phiên này”, nhưng **không phải** bằng chứng kẻ gian không thể dàn dựng một phiên đăng nhập hợp lệ ở trang thật rồi dẫn người dùng vào vòng phishing. Phương thức FIDO2/WebAuthn với chính sách phù hợp có thể giảm nguy cơ này nhờ **ràng buộc mật mã với verifier/origin**.
+**Request binding** helps prevent "accidental approval" or "code from wrong session," yet **does not prove** an attacker cannot stage a valid login session on the real site and lure the user through a phishing relay. Properly configured FIDO2/WebAuthn methods reduce this risk via **cryptographic binding to verifier/origin**.
 
-Với hành động có hậu quả lớn như **đổi tài khoản nhận tiền**, cần xét **transaction binding**, xác minh nội dung giao dịch, quyền người dùng và độ mới/mức mạnh của xác thực; một mã OOB dùng đúng phiên đăng nhập vẫn không đủ để chứng minh đã chấp thuận **mọi** giao dịch về sau.
+For high-impact actions like **changing a payout bank account**, consider **transaction binding**, verifying transaction contents, user permissions, and auth freshness/strength; an OOB code used properly at login still does not prove approval for **every** subsequent transaction.
 
-## 13. Tình huống thực tế A — Đăng nhập trên laptop, nhận mã trên điện thoại
+## 13. Practical scenario A — Laptop login, code received on phone
 
-**Bối cảnh:** Nhân viên A đăng nhập cổng thông tin bằng laptop. Dịch vụ gửi OTP đến số điện thoại đã đăng ký. A nhận mã và nhập lại trên trang.
+**Context:** Employee A logs into a portal on a laptop. The service sends an OTP to their registered phone number. A receives the code and enters it on the page.
 
-### Phân tích đúng
+### Correct analysis
 
-- **Primary channel:** phiên trình duyệt đang đăng nhập của A.
-- **Secondary channel:** đường gửi mã qua mạng điện thoại.
-- **Authenticator:** cơ chế chứng minh quyền kiểm soát số/thiết bị liên quan.
-- **Ràng buộc:** mã phải thuộc đúng tài khoản và yêu cầu đang chờ, còn hạn và chưa dùng.
-- **Rủi ro còn lại:** SIM swap, OTP relay, mất số, mã đến chậm và đường reset yếu.
+- **Primary channel:** A's active browser sign-in session.
+- **Secondary channel:** code delivery path over telephone network.
+- **Authenticator:** mechanism proving control of the linked number/device.
+- **Binding:** code must belong to the exact account and pending request, be unexpired, and unused.
+- **Residual risks:** SIM swap, OTP relay, lost number, delayed texts, and weak reset paths.
 
-### Kiểm tra
+### Verification
 
-Nếu người khác nhập đúng OTP của A vào **một yêu cầu đăng nhập khác** trong hệ thống, kết quả không được tự động thành công. Nếu A đã dùng mã thành công rồi nhập lại, verifier phải từ chối.
+If someone else enters A's valid OTP into **another login request** in the system, it must not automatically succeed. If A already used the code successfully and submits it again, the verifier must reject it.
 
-**Giới hạn:** mã SMS có thể vẫn bị lừa chuyển tiếp để xác thực phiên do kẻ gian kiểm soát nếu người dùng bị phishing. Khi tài khoản nhạy cảm, nên chuyển sang phương thức chống phishing và loại bỏ đường fallback yếu.
+**Limitation:** SMS codes can still be tricked into relaying for an attacker-controlled session if the user is phished. For sensitive accounts, migrate to phishing-resistant methods and eliminate weak fallbacks.
 
-## 14. Tình huống thực tế B — Hai yêu cầu push xuất hiện cùng lúc
+## 14. Practical scenario B — Two push requests appear simultaneously
 
-**Bối cảnh:** A đang đăng nhập hợp pháp ở laptop, thấy thử thách **R1**. Cùng lúc một người khác khởi tạo yêu cầu **R2** cho tài khoản A. Ứng dụng xác thực trên điện thoại hiện hai thông báo.
+**Context:** A is legitimately signing in on a laptop and sees challenge **R1**. Simultaneously, someone else initiates request **R2** for Account A. The phone authenticator app shows two notifications.
 
-### Thiết kế tốt
+### Good design
 
-- Hiển thị rõ **yêu cầu nào đang chờ**, chỉ nhận phản hồi từ authenticator đã gắn với tài khoản.
-- Yêu cầu A **chuyển mã của R1** từ màn hình đăng nhập sang ứng dụng, không chỉ bấm phê duyệt trên thông báo nổi.
-- Khi điện thoại trả mã của R1 qua kênh phụ, verifier chỉ hoàn tất **R1**, không cho R2 hưởng kết quả.
-- R2 có thử thách và trạng thái riêng; không tự được duyệt bởi việc A vừa hoàn tất R1.
-- Có giới hạn số push và cách báo cáo các yêu cầu không do A khởi tạo.
+- Clearly display **which request is pending**, accepting responses only from an account-bound authenticator.
+- Require A to **transfer R1's code** from the login screen into the app, not just tap approve on a pop-up banner.
+- When the phone returns R1's code over the secondary channel, the verifier completes only **R1**, never granting R2.
+- R2 has its own challenge and state; it is not auto-approved by A completing R1.
+- Enforce push rate limits and provide a way to report requests A did not initiate.
 
-**Câu hỏi quan trọng:** Nếu A chuyển nhầm mã của R2, **không được lấy điều đó làm bằng chứng phê duyệt R1**. Hệ thống cần gắn kết quả đúng phiên và xử lý yêu cầu bất thường theo chính sách.
+**Key question:** If A accidentally transfers R2's code, **do not treat that as approval of R1**. The system must bind outcomes to the exact session and handle anomalous requests per policy.
 
-## 15. Tình huống thực tế C — Quét QR để phê duyệt
+## 15. Practical scenario C — Scanning a QR code to approve
 
-**Bối cảnh:** Ứng dụng web hiện QR code để yêu cầu xác thực trong ứng dụng điện thoại đã đăng ký.
+**Context:** A web app displays a QR code requesting authentication in a registered phone app.
 
-**Thiết kế đáng tin cậy** cần trả lời:
+A **trustworthy design** must answer:
 
-1. QR do **verifier hợp lệ** tạo cho một yêu cầu đã xác thực ngữ cảnh chưa?
-2. QR mang **thử thách ngắn hạn** hay chứa URL/tác vụ ngoài phạm vi dự kiến?
-3. Có gắn **tài khoản, phiên, mục đích và thời hạn** với challenge không?
-4. Ứng dụng điện thoại có chứng minh identity/authenticator key với verifier qua **kênh phụ được bảo vệ** không?
-5. Người dùng có biết đang xác thực **đăng nhập** hay **giao dịch nhạy cảm** không?
-6. QR/mã có được **tiêu thụ một lần** và vô hiệu sau khi hoàn tất hoặc hủy không?
+1. Was the QR generated by a **legitimate verifier** for a context-verified request?
+2. Does the QR carry a **short-lived challenge** or unexpected out-of-scope URLs/actions?
+3. Are **account, session, purpose, and expiration** bound to the challenge?
+4. Does the phone app prove its identity/authenticator key to the verifier over a **protected secondary channel**?
+5. Does the user know whether they are authenticating **login** or a **sensitive transaction**?
+6. Is the QR/code **consumed once** and invalidated after completion or cancellation?
 
-Một QR do kẻ gian dán đè lên hoặc đưa trong trang giả có thể điều hướng tới nguồn không đáng tin. **Quét thành công** không đồng nghĩa yêu cầu hợp lệ, và QR không tự bảo đảm chống phishing.
+A QR pasted over by an attacker or served on a fake site can redirect to untrusted sources. **Successful scanning** does not equal a valid request, and QR codes do not inherently guarantee phishing resistance.
 
-## 16. Tình huống thực tế D — Cùng một điện thoại cho trình duyệt và ứng dụng xác thực
+## 16. Practical scenario D — Same phone for browser and authenticator app
 
-**Bối cảnh:** Người dùng B mở web đăng nhập trên smartphone, sau đó chuyển sang ứng dụng xác thực trên **chính smartphone**.
+**Context:** User B opens the web login on a smartphone, then switches to an authenticator app on **that same smartphone**.
 
-Đây **không mặc nhiên sai**. Cần xem các luồng có thật sự tách biệt và không tự làm rò thông tin:
+This is **not automatically wrong**. Verify whether the flows are truly separated and do not auto-leak information:
 
-| Câu hỏi | Mục tiêu |
+| Question | Goal |
 |---|---|
-| App đã được gắn với tài khoản từ trước? | Chỉ authenticator hợp lệ được trả lời |
-| App giao tiếp với verifier trên kênh riêng được bảo vệ? | Không coi một tab/cookie là OOB |
-| Người dùng có chủ động chuyển thử thách? | Giảm duyệt mù, gắn đúng yêu cầu |
-| App có yêu cầu mở khóa/xác minh người dùng phù hợp? | Bảo vệ thao tác trên thiết bị |
-| Thiết bị có dấu hiệu bị chiếm quyền hoặc chia sẻ không an toàn? | Đánh giá rủi ro cùng thiết bị |
-| Có phương thức thay thế khi app/thiết bị bị mất? | Đảm bảo phục hồi mà không mở đường yếu |
+| Was the app previously bound to the account? | Only a valid authenticator can reply |
+| Does the app talk to the verifier over a separate protected channel? | Never treat a tab/cookie as OOB |
+| Does the user actively transfer the challenge? | Reduces blind taps, binds right request |
+| Does the app require appropriate unlock/user verification? | Protects actions on the device |
+| Does the device show compromise or unsafe sharing? | Assess same-device risk |
+| Is there an alternative method if the app/device is lost? | Ensures recovery without opening a weak path |
 
-**Kết luận:** yếu tố quyết định là tính **độc lập về kênh và cơ chế kiểm soát**, không phải chỉ nhìn thấy “một điện thoại hay hai điện thoại”.
+**Conclusion:** the decisive factor is **channel independence and control mechanisms**, not merely seeing "one phone or two phones."
 
-## 17. Ràng buộc với giao dịch: khi đăng nhập thành công vẫn chưa đủ
+## 17. Transaction binding: when successful login is still not enough
 
-Giả sử người dùng vừa MFA để truy cập ngân hàng. Một phút sau, có yêu cầu đổi **số tài khoản người thụ hưởng**. Việc đã đăng nhập bằng OOB không nên được xem như đồng ý với **bất kỳ** người thụ hưởng nào.
+Suppose a user just passed MFA to access banking. A minute later, there is a request to change the **beneficiary account number**. Having logged in via OOB should not imply consent to **any** arbitrary beneficiary.
 
-Đối với tác vụ nhạy cảm, nên làm rõ:
+For sensitive operations, clarify:
 
-- **Hành động:** đổi người thụ hưởng, chuyển tiền, cấp quyền quản trị, thay MFA...
-- **Đối tượng:** tài khoản/ứng dụng nào đang bị thay đổi?
-- **Giá trị quan trọng:** người thụ hưởng, số tiền, phạm vi quyền... nếu phù hợp.
-- **Người yêu cầu:** tài khoản, quyền và phiên hiện tại.
-- **Căn cứ xác thực:** phương thức và độ mới của lần xác thực; có cần step-up không?
-- **Tính toàn vẹn:** nội dung người dùng xác nhận phải tương ứng với hành động thật được thực thi.
+- **Action:** change beneficiary, transfer funds, grant admin role, change MFA...
+- **Target:** which account/application is being modified?
+- **Critical values:** beneficiary, amount, permission scope... where appropriate.
+- **Requester:** account, privileges, and current session.
+- **Authentication basis:** method and freshness of authentication; is step-up needed?
+- **Integrity:** what the user confirms must match the actual action executed.
 
-Ví dụ thiết kế khái niệm:
+Conceptual design example:
 
 ~~~text
-Yêu cầu: Xác nhận đổi người thụ hưởng
-Hiển thị tại nơi xác nhận:
-  - Dịch vụ: Ngân hàng mẫu
-  - Hành động: Đổi người thụ hưởng
-  - Người thụ hưởng mới: [đã được người dùng kiểm tra]
-  - Yêu cầu tham chiếu: R3
+Request: Confirm beneficiary change
+Displayed at confirmation point:
+  - Service: Sample Bank
+  - Action: Change beneficiary
+  - New beneficiary: [verified by user]
+  - Reference request: R3
 Verifier:
-  - Gắn thử thách R3 với nội dung đã chốt;
-  - Yêu cầu xác thực đủ mạnh/đủ mới;
-  - Từ chối nếu nội dung giao dịch thay đổi;
-  - Tiêu thụ kết quả đúng một lần.
+  - Bind challenge R3 to locked contents;
+  - Require sufficiently strong/fresh authentication;
+  - Reject if transaction contents change;
+  - Consume outcome exactly once.
 ~~~
 
-Đây là **minh họa chính sách**. Chỉ hiển thị thông tin giao dịch trên thiết bị phụ không tự biến cơ chế thành **chữ ký giao dịch có bảo đảm mật mã**. Muốn chống sửa giao dịch ở mức cao, cần đánh giá cơ chế xác thực/chữ ký có gắn nội dung giao dịch theo chuẩn, thiết bị và mô hình đe dọa tương ứng.
+This is a **policy illustration**. Simply displaying transaction info on a secondary device does not automatically turn the mechanism into a **cryptographically assured transaction signature**. High protection against transaction tampering requires evaluating standard-compliant transaction-bound auth/signatures, devices, and threat models.
 
-## 18. Đổi thiết bị hoặc số điện thoại: đó là thay authenticator
+## 18. Changing devices or phone numbers: that is changing an authenticator
 
-Khi người dùng mất điện thoại, đổi SIM, chuyển số hoặc cài ứng dụng xác thực trên máy mới, họ có thể mất kênh thứ cấp cũ. Đường phục hồi thường là điểm bị tấn công vì nó có thể **thay đổi nơi nhận thử thách**.
+When users lose a phone, swap a SIM, port a number, or install an authenticator app on a new phone, they can lose their old secondary channel. Recovery paths are frequent attack targets because they can **redirect where challenges go**.
 
-Quy trình nên:
+Workflows should:
 
-1. Xác minh người yêu cầu **đủ tin cậy theo mức rủi ro**, không chỉ dựa vào email/số đang nghi bị chiếm.
-2. Nếu còn authenticator đã đăng ký trước đó, yêu cầu reauthentication/step-up phù hợp.
-3. Khi mất toàn bộ authenticator, dùng cơ chế recovery đã được phê duyệt, có kiểm toán và giới hạn quyền hỗ trợ.
-4. Chỉ gắn authenticator mới sau khi đáp ứng điều kiện; không coi việc **nhận được mã ở số mới** là bằng chứng người đang thay là chủ cũ.
-5. Thông báo qua kênh đã được xác minh từ trước, để người dùng phát hiện thay đổi lạ.
-6. Thu hồi authenticator cũ nếu mất/không còn tin cậy và đánh giá các phiên/token hiện có.
-7. Ghi sự kiện với thông tin đủ điều tra nhưng **không log challenge secret, mã dự phòng hoặc khóa riêng**.
+1. Verify the requester **trustworthily per risk level**, not solely via a suspected compromised email/number.
+2. If another previously enrolled authenticator exists, require appropriate re-authentication/step-up.
+3. When all authenticators are lost, use an approved recovery mechanism with auditing and restricted support permissions.
+4. Bind the new authenticator only after conditions are met; never treat **receiving a code at the new number** as proof the changer is the old owner.
+5. Notify over a pre-verified channel so users detect unexpected changes.
+6. Revoke old authenticators if lost/untrusted and evaluate existing sessions/tokens.
+7. Log events with enough detail for investigation while **never logging challenge secrets, backup codes, or private keys**.
 
-NIST coi thay số điện thoại đã đăng ký nhận OOB qua PSTN là **binding của một authenticator mới**. Vì vậy không được dùng “cập nhật số liên hệ” như một thao tác hành chính có thể bỏ qua bảo mật xác thực.
+NIST treats changing a registered phone number for PSTN OOB as **binding a new authenticator**. Therefore, never treat "updating contact number" as an administrative edit that bypasses authentication security.
 
-## 19. Checklist thiết kế an toàn cho hệ thống OOB
+## 19. Secure design checklist for OOB systems
 
-| Câu hỏi | Điều kiện nghiệm thu |
+| Question | Acceptance condition |
 |---|---|
-| Kênh chính và phụ đã được xác định rõ? | Có sơ đồ và ranh giới tin cậy |
-| Authenticator có gắn với đúng tài khoản? | Có thông tin đăng ký, xác thực thiết bị/kênh hợp lệ |
-| Kênh phụ được bảo vệ? | Có cơ chế bảo vệ phù hợp, không chỉ một tab khác |
-| Có chủ động chuyển thử thách giữa hai kênh? | Không chỉ bấm Approve hoặc so số rồi bấm Yes |
-| Kết quả trả về gắn đúng yêu cầu ở kênh chính? | R1 không thể dùng phản hồi của R2 |
-| Challenge có thời hạn ngắn và khó đoán? | Dùng bộ sinh ngẫu nhiên phù hợp, kiểm tra expiry |
-| Có chống sử dụng lại mã và phê duyệt? | Mỗi challenge thành công tối đa một lần |
-| Có hạn mức thử sai và số lần push? | Giới hạn xuyên phiên/máy chủ, không reset khi gửi mã mới |
-| Kết quả còn có thể dùng sau khi hủy phiên? | Không; challenge hủy/hết hạn bị từ chối |
-| SMS/thoại được đánh giá như restricted authenticator? | Có lựa chọn thay thế và xét SIM change/porting |
-| Email code có bị gán nhầm là OOB đạt NIST? | Không; phân biệt xác minh email/recovery với OOB authentication |
-| Có kiểm tra phishing relay và MFA fatigue? | Negative tests, hỗ trợ báo cáo yêu cầu bất thường |
-| Có cơ chế bảo vệ phiên sau xác thực? | Thu hồi token/session, timeout và step-up phù hợp |
-| Có quy trình thay thiết bị/số an toàn? | Authenticator binding/recovery có xác minh và audit |
-| Có xử lý trường hợp cùng một thiết bị? | Đảm bảo hai kênh được tách biệt, không tự chuyển dữ liệu |
-| Có ràng buộc với giao dịch nhạy cảm? | Context đúng, không xác nhận giao dịch khác |
-| Log có vô tình chứa OTP, push secret, token? | Chỉ giữ metadata tối thiểu cần kiểm toán |
+| Are primary and secondary channels clearly defined? | Diagram and trust boundaries exist |
+| Is the authenticator bound to the exact account? | Enrollment records and valid device/channel auth exist |
+| Is the secondary channel protected? | Appropriate protection mechanism, not just another tab |
+| Is a challenge actively transferred between channels? | Not just tapping Approve or comparing numbers and tapping Yes |
+| Does the returned result bind to the exact primary request? | R1 cannot consume R2's response |
+| Is the challenge short-lived and unpredictable? | Uses suitable random generator and enforces expiry |
+| Are codes and approvals prevented from reuse? | Each challenge succeeds at most once |
+| Are failed attempts and push counts limited? | Limits span sessions/servers; not reset when sending new codes |
+| Can results still be used after session cancellation? | No; canceled/expired challenges are rejected |
+| Are SMS/voice assessed as restricted authenticators? | Alternatives exist and SIM change/porting considered |
+| Are email codes mislabeled as NIST-compliant OOB? | No; separate email verification/recovery from OOB auth |
+| Are phishing relay and MFA fatigue tested? | Negative tests exist; support reporting anomalous prompts |
+| Are post-authentication sessions protected? | Token/session revocation, timeouts, and appropriate step-up |
+| Are device/number-change workflows secure? | Authenticator binding/recovery verified and audited |
+| Is the single-device case handled? | Both channels separated without automatic data transfer |
+| Are sensitive transactions bound? | Accurate context; cannot confirm a different transaction |
+| Do logs accidentally contain OTPs, push secrets, or tokens? | Retain only minimal metadata needed for audit |
 
-## 20. Bài tập tình huống
+## 20. Scenario exercises
 
-### Bài 1 — Nhận diện các kênh
+### Exercise 1 — Identifying channels
 
-Người dùng mở đăng nhập web trên laptop, nhận SMS OTP trên điện thoại rồi nhập mã vào website.
+A user opens web login on a laptop, receives an SMS OTP on a phone, and types the code into the website.
 
-**Yêu cầu:** Chỉ ra primary channel, secondary channel, verifier, authenticator và điều kiện cần để đảm bảo mã không được dùng cho yêu cầu khác.
+**Task:** Identify the primary channel, secondary channel, verifier, authenticator, and conditions needed to ensure the code cannot be used for another request.
 
-### Bài 2 — Hai thiết bị có mặc nhiên an toàn?
+### Exercise 2 — Are two devices inherently secure?
 
-Một trang web và một điện thoại đều hiện mã “1234”, người dùng chỉ bấm `Yes` trên điện thoại.
+A webpage and a phone both display "1234," and the user simply taps `Yes` on the phone.
 
-**Yêu cầu:** Giải thích vì sao **so sánh + phê duyệt** không đáp ứng mô hình OOB hiện hành của NIST; đề xuất thay thế theo hướng **chủ động chuyển thử thách**.
+**Task:** Explain why **compare + approve** fails NIST's current OOB model; propose an alternative using **active challenge transfer**.
 
-### Bài 3 — Hai phiên đồng thời
+### Exercise 3 — Two concurrent sessions
 
-Kẻ xấu và người dùng hợp lệ cùng tạo hai yêu cầu đăng nhập cho một tài khoản. Người dùng định phê duyệt yêu cầu của mình.
+An attacker and a legitimate user simultaneously create two login requests for one account. The user intends to approve their own request.
 
-**Yêu cầu:** Đề xuất cách verifier bảo đảm phản hồi của R1 không hoàn tất R2. Các trường trạng thái nào cần quản lý?
+**Task:** Propose how the verifier ensures R1's response cannot complete R2. Which state fields must be managed?
 
-### Bài 4 — Cùng thiết bị
+### Exercise 4 — Same device
 
-Người dùng đăng nhập trong trình duyệt điện thoại và dùng ứng dụng xác thực cài trên cùng máy.
+A user logs in inside a phone browser and uses an authenticator app installed on the same device.
 
-**Yêu cầu:** Điều kiện nào cho phép gọi đây là hai kênh hợp lệ? Vì sao “cùng thiết bị” chưa đủ kết luận an toàn hoặc không an toàn?
+**Task:** What conditions allow calling these two valid channels? Why is "same device" insufficient to conclude secure or insecure?
 
-### Bài 5 — SMS dùng để recovery
+### Exercise 5 — SMS used for recovery
 
-Tài khoản quản trị đăng nhập bằng khóa FIDO2 nhưng có thể reset khóa chỉ bằng mã SMS gửi đến số đã lưu.
+An admin account signs in with a FIDO2 key yet can reset the key using only an SMS code sent to a saved number.
 
-**Yêu cầu:** Xác định đường yếu nhất, nguy cơ SIM swap và quy trình recovery nên thay đổi ra sao.
+**Task:** Identify the weakest link, SIM swap risk, and how the recovery workflow should change.
 
-### Bài 6 — Phê duyệt giao dịch
+### Exercise 6 — Transaction approval
 
-Sau một lần SSO/MFA, hệ thống cho phép thay tài khoản nhận tiền. Người dùng nhận push “Xác nhận giao dịch” không nêu nội dung và không gắn với yêu cầu.
+After an SSO/MFA sign-in, the system allows changing the payout account. The user gets a "Confirm transaction" push lacking details and request binding.
 
-**Yêu cầu:** Thiết kế ràng buộc giao dịch và xác thực lại để ngăn nhầm hành động. Phân biệt challenge binding với chữ ký mật mã trên giao dịch.
+**Task:** Design transaction binding and re-authentication to prevent wrong actions. Distinguish challenge binding from cryptographic transaction signatures.
 
-### Bài 7 — Phishing relay
+### Exercise 7 — Phishing relay
 
-Một trang giả yêu cầu người dùng chuyển mã từ màn hình đăng nhập sang ứng dụng xác thực. Việc chuyển mã hoàn tất và dịch vụ thật cấp phiên cho người khởi tạo yêu cầu.
+A fake page asks the user to transfer a code from the login screen to the authenticator app. Transfer completes and the real service issues a session to the requester.
 
-**Yêu cầu:** Vì sao OOB có request binding vẫn không phải phishing-resistant? Cơ chế nào nên ưu tiên cho quyền cao?
+**Task:** Why is OOB with request binding still not phishing-resistant? Which mechanisms should be prioritized for high privileges?
 
-### Bài 8 — Thiết kế kiểm thử
+### Exercise 8 — Designing tests
 
-Bạn cần kiểm thử một dịch vụ có web + push MFA trên môi trường lab được cấp phép.
+You need to test a service with web + push MFA in an authorized lab environment.
 
-**Yêu cầu:** Lập bộ test gồm: đúng yêu cầu, sai yêu cầu, mã hết hạn, mã dùng lại, hai phản hồi đồng thời, nhiều push, hủy yêu cầu, mất thiết bị và đổi số điện thoại.
+**Task:** Build a test suite covering: valid request, wrong request, expired code, reused code, two concurrent responses, repeated pushes, canceled request, lost device, and phone number change.
 
-## 21. Câu hỏi ôn tập
+## 21. Review questions
 
-1. Kênh chính là gì? Kênh ngoài băng là gì?
-2. Hai kênh có bắt buộc ở hai thiết bị vật lý khác nhau không?
-3. Vì sao hai tab trình duyệt không tự tạo một OOB authenticator?
-4. Mục đích của bí mật/thử thách ngắn hạn chuyển giữa hai kênh?
-5. Có những hướng chuyển thử thách OOB chính nào?
-6. Chỉ bấm Approve trong một push có đáp ứng yêu cầu OOB hiện hành của NIST không?
-7. Chọn số từ một danh sách để phê duyệt có tương đương chuyển thử thách không?
-8. Request/channel binding khác authenticator binding ở đâu?
-9. Transaction binding khác request binding ở đâu?
-10. Vì sao OOB không mặc nhiên chống phishing?
-11. TOTP sinh mã offline có được xem là OOB không?
-12. Email code được dùng như OOB authentication theo NIST SP 800-63B-4 không?
-13. SMS/thoại qua PSTN có bị cấm hoàn toàn không?
-14. Tại sao đổi số điện thoại là một sự kiện bảo mật quan trọng?
-15. Khi hai yêu cầu đồng thời dùng một challenge, bao nhiêu yêu cầu được thành công?
-16. Verifier có thể dùng một mã OOB thành công hai lần trong 10 phút không?
-17. SSO login thành công có bảo vệ mọi giao dịch nhạy cảm sau đó không?
-18. Passkey/WebAuthn khác OOB thủ công ở tính chống phishing như thế nào?
+1. What is the primary channel? What is the out-of-band channel?
+2. Must the two channels reside on two different physical devices?
+3. Why do two browser tabs not automatically form an OOB authenticator?
+4. What is the purpose of a short-lived secret/challenge transferred between channels?
+5. What are the main directions of OOB challenge transfer?
+6. Does merely tapping Approve in a push meet NIST's current OOB requirement?
+7. Is picking a number from a list to approve equivalent to transferring a challenge?
+8. How does request/channel binding differ from authenticator binding?
+9. How does transaction binding differ from request binding?
+10. Why is OOB not inherently phishing-resistant?
+11. Is offline-generated TOTP considered OOB?
+12. May email codes be used as OOB authentication under NIST SP 800-63B-4?
+13. Are SMS/voice over PSTN completely banned?
+14. Why is changing a phone number a major security event?
+15. When two concurrent requests use one challenge, how many may succeed?
+16. May a verifier accept a single OOB code twice within 10 minutes?
+17. Does a successful SSO login protect every subsequent sensitive transaction?
+18. How do passkeys/WebAuthn differ from manual OOB in phishing resistance?
 
-**Đáp án gợi ý:** (1) đường xác thực đang mở và đường liên lạc riêng với authenticator; (2) không; (3) thiếu cơ chế tách kênh, nhận diện authenticator; (4) gắn câu trả lời với đúng yêu cầu; (5) phụ → chính, chính → phụ; (6) không; (7) không; (8) gắn yêu cầu so với gắn thiết bị với tài khoản; (9) gắn hành động/nội dung; (10) mã vẫn có thể bị chuyển tiếp; (11) không theo mô hình này; (12) không, trừ các trường hợp xác minh email/recovery với mục đích khác; (13) không, nhưng restricted; (14) tương đương gắn authenticator mới; (15) tối đa một; (16) không; (17) không; (18) có thể gắn bằng chứng mật mã với verifier/origin nên giảm phishing relay.
+**Suggested answers:** (1) active auth flow vs. separate communication path to authenticator; (2) no; (3) lacks channel separation and authenticator identification; (4) binds reply to exact request; (5) secondary → primary, primary → secondary; (6) no; (7) no; (8) binding a request vs. binding a device to an account; (9) binding action/contents; (10) codes can still be relayed; (11) no under this model; (12) no, aside from email verification/recovery for different purposes; (13) no, but restricted; (14) equivalent to binding a new authenticator; (15) at most one; (16) no; (17) no; (18) can cryptographically bind proof to verifier/origin, reducing phishing relay.
 
-## 22. Tổng kết
+## 22. Summary
 
-**Kênh chính** mang yêu cầu đăng nhập đang chờ; **kênh ngoài băng** kết nối verifier với một authenticator được xác minh trên đường độc lập. Hai kênh **không nhất thiết ở hai máy**, nhưng phải có sự tách biệt và tham gia chủ động của người dùng.
+The **primary channel** carries the pending login request; the **out-of-band channel** connects the verifier to a verified authenticator over an independent path. The two channels **do not have to be on two machines**, but require separation and active user participation.
 
-Điểm quyết định là **ràng buộc đúng yêu cầu**: bí mật hoặc thử thách phải được chuyển giữa hai kênh, đúng tài khoản, đúng authenticator, đúng phiên, đúng mục đích, còn hạn và chỉ được tiêu thụ một lần. Một push không có chuyển thử thách hoặc một phiên khác dùng nhầm phản hồi phải bị từ chối.
+The decisive point is **binding to the exact request**: the secret or challenge must be transferred between channels, match the exact account, authenticator, session, and purpose, remain unexpired, and be consumed once. A push without challenge transfer or another session misusing a reply must be rejected.
 
-Cuối cùng, **OOB không đồng nghĩa chống phishing**. Với tài khoản đặc quyền, định danh trung tâm và giao dịch nhạy cảm, cần phối hợp phương thức xác thực mật mã chống phishing khi phù hợp, bảo vệ phiên/token, step-up, quản trị thay authenticator và quy trình phục hồi không yếu hơn cơ chế đăng nhập.
+Finally, **OOB does not equal phishing resistance**. For privileged accounts, central identities, and sensitive transactions, combine phishing-resistant cryptographic methods where appropriate, session/token protection, step-up, authenticator-change governance, and recovery workflows no weaker than login mechanisms.
 
-## Tài liệu tham khảo
+## References
 
-- [NIST SP 800-63B-4 – Authenticator and Verifier Requirements, mục 3.1.3](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): khái niệm primary/OOB, cùng thiết bị, yêu cầu chuyển challenge, thời hạn, rate limiting và giới hạn SMS/email.
-- [NIST SP 800-63B-4 – Phishing Resistance](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#phishing-resistance): phân biệt OOB/OTP thủ công với phương thức ràng buộc mật mã theo verifier.
-- [CISA – Implementing Number Matching in MFA Applications](https://www.cisa.gov/sites/default/files/publications/fact-sheet-implement-number-matching-in-mfa-applications-508c.pdf): giảm push fatigue bằng việc người dùng nhập số từ màn hình đăng nhập.
-- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): yếu tố xác thực, MFA fatigue, thay yếu tố và quy trình khôi phục.
-- [FIDO Alliance – Passkeys](https://fidoalliance.org/passkeys/): tổng quan xác thực khóa mật mã và khả năng chống phishing.
+- [NIST SP 800-63B-4 – Authenticator and Verifier Requirements, Section 3.1.3](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): primary/OOB concepts, same device, challenge transfer requirements, timeouts, rate limiting, and SMS/email limits.
+- [NIST SP 800-63B-4 – Phishing Resistance](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#phishing-resistance): distinguishing OOB/manual OTP from cryptographic methods bound to the verifier.
+- [CISA – Implementing Number Matching in MFA Applications](https://www.cisa.gov/sites/default/files/publications/fact-sheet-implement-number-matching-in-mfa-applications-508c.pdf): reducing push fatigue by having users enter numbers from the login screen.
+- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): authentication factors, MFA fatigue, changing factors, and recovery workflows.
+- [FIDO Alliance – Passkeys](https://fidoalliance.org/passkeys/): overview of cryptographic key authentication and phishing resistance.

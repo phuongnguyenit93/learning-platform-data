@@ -1,51 +1,51 @@
-# Context-aware access: kiểm soát truy cập theo ngữ cảnh và nhu cầu dữ liệu thực tế
+# Context-aware access: access control driven by context and actual data needs
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **context-aware access** (kiểm soát truy cập theo ngữ cảnh), phân biệt với xác thực đơn thuần, RBAC tĩnh, least privilege và zero trust.
-2. Mô hình hóa quyết định truy cập từ **chủ thể, tài nguyên, thao tác, mục đích, quan hệ nghiệp vụ, nhãn dữ liệu, thời gian, trạng thái phiên, thiết bị và tín hiệu rủi ro**.
-3. Xác định **nguồn thuộc tính đáng tin cậy, độ mới, chất lượng, tính toàn vẹn và quyền truy cập** của từng context signal.
-4. Thiết kế chính sách **allow, deny, step-up, limit, mask, shorten session, require approval** theo độ nhạy và tác vụ; không coi tín hiệu ngữ cảnh là đặc quyền tự cấp.
-5. Kết hợp **RBAC, ABAC, ReBAC, purpose-based access, risk-adaptive access** để giảm trường và bản ghi có thể xem hoặc xuất.
-6. Phân rã kiến trúc **Policy Enforcement Point (PEP), Policy Decision Point (PDP), Policy Information Point (PIP) và quản trị chính sách**, kết hợp enforcement tại API, service và database.
-7. Thiết kế hạn chế cho **session/token, thiết bị, địa điểm/thời điểm, truy cập từ service account, đối tác, BI/export, log và AI tools**, đồng thời tránh thu quá nhiều dữ liệu ngữ cảnh.
-8. Xử lý **context bị thiếu, stale cache, TOCTOU, concurrent assignment change, policy outage, revocation và đường bypass**.
-9. Viết ví dụ **Java/Spring Boot-style pseudocode, SQL, YAML, Mermaid, Gherkin và negative tests** có thể chuyển thành bộ kiểm tra kỹ thuật.
-10. Đánh giá độ đúng, tính riêng tư, khả năng sử dụng và bằng chứng vận hành của kiểm soát theo ngữ cảnh.
+1. Explain **context-aware access** and distinguish it from simple authentication, static RBAC, least privilege, and zero trust.
+2. Model access decisions using **subject, resource, operation, purpose, business relationship, data label, time, session state, device, and risk signals**.
+3. Identify **trusted attribute sources, freshness, quality, integrity, and access permissions** for each context signal.
+4. Design policies for **allow, deny, step-up, limit, mask, shorten session, and require approval** based on sensitivity and task; never treat context signals as self-granted privileges.
+5. Combine **RBAC, ABAC, ReBAC, purpose-based access, and risk-adaptive access** to minimize viewable or exportable fields and records.
+6. Decompose the architecture of **Policy Enforcement Point (PEP), Policy Decision Point (PDP), Policy Information Point (PIP), and policy administration**, pairing enforcement across APIs, services, and databases.
+7. Design constraints for **sessions/tokens, devices, location/time, service accounts, partners, BI/exports, logs, and AI tools**, while avoiding over-collecting context data.
+8. Handle **missing context, stale caches, TOCTOU, concurrent assignment changes, policy outages, revocations, and bypass paths**.
+9. Write **Java/Spring Boot-style pseudocode, SQL, YAML, Mermaid, Gherkin, and negative test examples** convertible into technical test suites.
+10. Evaluate correctness, privacy, usability, and operational evidence of context-aware controls.
 
-> **Nguyên tắc:** Context-aware access không phải việc thu thập càng nhiều vị trí, dấu vân tay thiết bị hoặc dữ liệu hành vi càng tốt. Đó là **dùng đúng tín hiệu cần thiết, đáng tin cậy và còn hiệu lực để quyết định đúng quyền**, trên đúng bản ghi, trường, thao tác, mục đích và khoảng thời gian. Chính các tín hiệu ngữ cảnh cũng là dữ liệu cần phân loại, giới hạn quyền và retention.
+> **Principle:** Context-aware access is not about collecting as much location, device fingerprint, or behavioral data as possible. It is about **using the exact necessary, trusted, and current signals to decide the right permissions**, on the right records, fields, operations, purposes, and time windows. Context signals themselves are data requiring classification, access restrictions, and retention.
 
-Bài thuộc chương **Access control** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Phạm vi module là thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm tới xác định mục đích/phạm vi chia sẻ; thực hành masking, hạn chế thu thập, retention, xóa, bảo vệ log, bản sao và dữ liệu kiểm thử trong toàn bộ vòng đời.
+This lesson belongs to the **Access control** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module scope covers designing data classification and minimization policies from inventory and sensitivity labeling to defining processing purposes and sharing scope; practicing masking, collection limitation, retention, deletion, and protecting logs, copies, and test data across the entire lifecycle.
 
-## 1. Context-aware access là gì?
+## 1. What is context-aware access?
 
-**Context-aware access** là cách kiểm soát truy cập trong đó quyết định có cho phép một thao tác không được tính từ vai trò cố định duy nhất, mà xét thêm **những thuộc tính liên quan đến yêu cầu và trạng thái hiện tại**.
+**Context-aware access** is an access control approach where permission decisions are computed not solely from a static role, but by also evaluating **attributes relevant to the request and current state**.
 
-Một nhân viên hỗ trợ có role SUPPORT_AGENT nhưng vẫn cần trả lời:
+A support employee holding the `SUPPORT_AGENT` role still needs answers to:
 
-- Người này có đang được phân công ticket đó không?
-- Ticket có còn hoạt động hay đã chuyển nhóm?
-- Hành động là đọc summary, đọc contact hay tải toàn bộ attachment?
-- Dữ liệu thuộc tenant, mức nhạy cảm và mục đích nào?
-- Phiên đăng nhập có đáp ứng yêu cầu xác thực cho hành động đó không?
-- Có đang dùng thiết bị/đường truy cập được chấp nhận cho dữ liệu đó không?
-- Quyền tạm thời có hết hạn chưa?
-- Có thông tin mới khiến phải yêu cầu approval hoặc từ chối không?
+- Is this person currently assigned to that ticket?
+- Is the ticket still active or was it transferred to another team?
+- Is the action reading a summary, reading a contact, or downloading all attachments?
+- Which tenant, sensitivity level, and purpose does the data belong to?
+- Does the login session meet the authentication assurance required for that action?
+- Is an acceptable device/access path being used for that data?
+- Has a temporary permission expired?
+- Has new information arrived requiring approval or denial?
 
-### 1.1. Ví dụ đối chiếu
+### 1.1. Comparison example
 
-**RBAC tĩnh đơn giản:**
+**Simple static RBAC:**
 
 ~~~text
 IF actor.role == SUPPORT_AGENT:
     ALLOW READ_TICKET
 ~~~
 
-Quy tắc này chưa giới hạn **ticket nào, trường nào, mục đích nào và khi nào**.
+This rule does not yet scope **which ticket, which fields, which purpose, or when**.
 
-**Context-aware access có scope:**
+**Scoped context-aware access:**
 
 ~~~text
 ALLOW READ_ASSIGNED_TICKET_SUMMARY
@@ -60,52 +60,52 @@ AND accessGrant is not revoked or expired
 THEN return only approved summary fields
 ~~~
 
-Đây là **policy minh họa**. Trong hệ thống thật, các thuộc tính phải lấy từ **nguồn tin cậy phía server**, và các điều kiện phải được data owner, security owner và các bên liên quan đánh giá trước khi triển khai.
+This is an **illustrative policy**. In real systems, attributes must come from **trusted server-side sources**, and conditions must be evaluated by data owners, security owners, and relevant stakeholders prior to deployment.
 
-### 1.2. Hai chiều của quyết định
+### 1.2. Two dimensions of a decision
 
-Context-aware access quyết định cả:
+Context-aware access decides both:
 
-1. **Được làm gì?** Đọc, sửa, xuất, chia sẻ, duyệt quyền, khôi phục hay xóa.
-2. **Được tiếp xúc bao nhiêu dữ liệu?** Field set, record scope, volume, granularity, purpose, recipients và thời hạn.
+1. **What can be done?** Read, edit, export, share, approve permissions, restore, or delete.
+2. **How much data can be accessed?** Field set, record scope, volume, granularity, purpose, recipients, and duration.
 
-Một actor có thể được phép xem trạng thái đơn nhưng không được xem địa chỉ, hoặc được xem địa chỉ sau khi xác minh thêm và chỉ trong nhiệm vụ đang giao.
+An actor may be allowed to view order status without viewing the address, or view the address after additional verification and strictly within an active assigned task.
 
-### 1.3. Context thay đổi theo thời gian
+### 1.3. Context changes over time
 
-Quyền đang hợp lệ lúc 09:00 có thể không còn hợp lệ lúc 09:05 nếu ticket được chuyển, token hết hạn, thiết bị bị đánh giá không còn đáp ứng điều kiện hoặc permission bị thu hồi. Vì vậy một quyết định hợp lệ **không phải giấy phép vô thời hạn**.
+A permission valid at 09:00 may no longer be valid at 09:05 if the ticket is reassigned, a token expires, a device is evaluated as non-compliant, or permissions are revoked. Thus a valid decision **is not an indefinite license**.
 
-## 2. Phân biệt với RBAC, ABAC, ReBAC và zero trust
+## 2. Distinguishing from RBAC, ABAC, ReBAC, and zero trust
 
-| Khái niệm | Đầu vào điển hình | Giới hạn nếu đứng riêng |
+| Concept | Typical inputs | Limitations if standing alone |
 |---|---|---|
-| **Authentication** | Danh tính được xác minh | Không xác định tài nguyên và thao tác được phép |
-| **RBAC** | Vai trò và permission | Có thể bỏ qua assignment, tenant hoặc trạng thái hiện tại |
-| **ABAC** | Thuộc tính chủ thể/tài nguyên/hành động/môi trường | Phụ thuộc chất lượng và tính mới của thuộc tính |
-| **ReBAC** | Quan hệ như owns, assigned_to, member_of | Quan hệ có thể cũ, bị đổi hoặc không đủ xác định field |
-| **Purpose-based access** | Mục đích được phê duyệt | Purpose tự khai không phải bằng chứng được phép |
-| **Risk-adaptive access** | Assurance, thiết bị, tín hiệu bất thường | Risk score không thay quyền nghiệp vụ |
-| **Context-aware access** | Kết hợp thuộc tính liên quan lúc quyết định | Cần giới hạn, nguồn tin cậy, enforcement và test |
-| **Least privilege** | Nguyên tắc giới hạn quyền | Cần cơ chế triển khai như các mô hình trên |
-| **Zero trust** | Xác minh liên tục, không tin chỉ vì vị trí mạng | Không tự định nghĩa dữ liệu nào cần thiết |
+| **Authentication** | Verified identity | Does not determine permitted resources and operations |
+| **RBAC** | Roles and permissions | Can overlook assignments, tenants, or current states |
+| **ABAC** | Subject/resource/action/environment attributes | Depends on attribute quality and freshness |
+| **ReBAC** | Relationships such as `owns`, `assigned_to`, `member_of` | Relationships can go stale, change, or insufficiently scope fields |
+| **Purpose-based access** | Approved purposes | Self-asserted purpose is not proof of authorization |
+| **Risk-adaptive access** | Assurance, device, anomaly signals | Risk scores do not replace business authorization |
+| **Context-aware access** | Combines relevant attributes at decision time | Needs boundaries, trusted sources, enforcement, and tests |
+| **Least privilege** | Principle of limiting permissions | Needs enforcement mechanisms like the models above |
+| **Zero trust** | Continuous verification, never trusting solely by network location | Does not itself define which data is needed |
 
-Context-aware access thường được triển khai bằng **RBAC + ABAC + ReBAC + policy theo mục đích + tín hiệu assurance**. Không cần chọn một mô hình làm giải pháp duy nhất.
+Context-aware access is typically implemented using **RBAC + ABAC + ReBAC + purpose-based policies + assurance signals**. There is no need to pick a single model as the sole solution.
 
-### 2.1. Một vị trí mạng không phải đủ
+### 2.1. Network location alone is not enough
 
-“Đến từ VPN công ty” hoặc “service nằm trong VPC” không chứng minh actor cần raw dữ liệu. Dù mạng đáng tin theo một mức nhất định, vẫn phải kiểm tra resource/record/purpose.
+“Coming from the corporate VPN” or “service inside the VPC” does not prove an actor needs raw data. Even when a network is trusted to a degree, resource/record/purpose checks remain mandatory.
 
-### 2.2. MFA không phải authorization
+### 2.2. MFA is not authorization
 
-Một actor vừa dùng MFA vẫn không được xem hồ sơ của người khác nếu không có nhiệm vụ. **Step-up** chỉ nâng assurance cho một hành động đã có cơ sở quyền phù hợp; không chuyển một yêu cầu trái scope thành hợp lệ.
+An actor who just used MFA still cannot view another person’s records without a task assignment. **Step-up** only raises assurance for an action that already has valid authorization grounds; it never makes an out-of-scope request valid.
 
-### 2.3. Tín hiệu rủi ro không thay data minimization
+### 2.3. Risk signals do not replace data minimization
 
-Một phiên có rủi ro thấp vẫn nên chỉ nhận dữ liệu cần. Rủi ro thấp không phải căn cứ để trả toàn bộ CustomerEntity.
+A low-risk session should still receive only the data it needs. Low risk is not grounds to return the entire `CustomerEntity`.
 
-## 3. Mô hình dữ liệu của một yêu cầu truy cập
+## 3. Data model of an access request
 
-Một quyết định có thể được mô tả bằng tuple:
+A decision can be represented by a tuple:
 
 ~~~text
 request = {
@@ -123,53 +123,53 @@ request = {
 }
 ~~~
 
-### 3.1. Các nhóm context
+### 3.1. Context groups
 
-| Nhóm | Ví dụ | Câu hỏi cần đặt |
+| Group | Examples | Questions to ask |
 |---|---|---|
-| **Subject** | User/service ID, role, team | Danh tính đã xác minh như thế nào? |
-| **Resource** | Asset, field, nhãn dữ liệu, owner | Dữ liệu nhạy cảm đến mức nào? |
-| **Action** | VIEW_MASKED, READ_RAW, EXPORT | Mức tác động của thao tác? |
-| **Relationship** | Owner, assignment, partner | Quan hệ còn hiệu lực không? |
-| **Purpose** | Giao hàng, hỗ trợ, đối chiếu | Có cần dữ liệu cho workflow này? |
-| **Tenant/scope** | Tenant, account, case | Có đúng dữ liệu thuộc phạm vi? |
-| **Session** | Auth time, MFA assurance, expiry | Phiên có đáp ứng thao tác? |
-| **Device** | Managed/trusted posture khi phù hợp | Bằng chứng lấy từ đâu, còn mới không? |
-| **Network** | Access path, gateway context | Tín hiệu có thể bị spoof không? |
-| **Temporal** | Thời gian, ca trực, grant TTL | Đây là điều kiện cần hay heuristic? |
-| **Risk** | Anomaly, sign-in event, policy flags | Có bằng chứng cụ thể hay chỉ điểm ước lượng? |
-| **Recipient** | Internal view, vendor, public export | Đích nhận và giữ dữ liệu thế nào? |
-| **Volume** | One record/bulk export | Có phải thao tác nhạy cảm hơn? |
+| **Subject** | User/service ID, role, team | How was the identity verified? |
+| **Resource** | Asset, field, data label, owner | How sensitive is the data? |
+| **Action** | `VIEW_MASKED`, `READ_RAW`, `EXPORT` | What is the impact of the operation? |
+| **Relationship** | Owner, assignment, partner | Is the relationship still valid? |
+| **Purpose** | Delivery, support, reconciliation | Is the data needed for this workflow? |
+| **Tenant/scope** | Tenant, account, case | Does the data belong to the authorized scope? |
+| **Session** | Auth time, MFA assurance, expiry | Does the session satisfy the operation? |
+| **Device** | Managed/trusted posture when appropriate | Where does the evidence come from, and is it fresh? |
+| **Network** | Access path, gateway context | Can the signal be spoofed? |
+| **Temporal** | Time of day, shift, grant TTL | Is this a hard requirement or a heuristic? |
+| **Risk** | Anomaly, sign-in event, policy flags | Concrete evidence or only an estimated score? |
+| **Recipient** | Internal view, vendor, public export | How does the destination handle and retain data? |
+| **Volume** | One record / bulk export | Is this a higher-sensitivity operation? |
 
-### 3.2. Context có thể có mức tin cậy khác nhau
+### 3.2. Context signals can have different trust levels
 
-Không nên đánh đồng:
+Do not equate:
 
-- Định danh actor được xác thực từ security context.
-- Partner ID do caller tự gửi trong query parameter.
-- Assignment lấy từ hệ thống quản lý giao hàng.
-- Timezone do browser gửi.
-- Device trust được xác minh từ hệ quản trị thiết bị, nếu có.
-- IP header có thể bị giả mạo nếu không được proxy tin cậy xử lý.
+- Actor identity authenticated from the security context.
+- Partner ID self-submitted by the caller in a query parameter.
+- Assignments retrieved from the delivery management system.
+- Timezone sent by the browser.
+- Device trust verified by a device management system, if available.
+- IP headers, which can be spoofed if not handled by a trusted proxy.
 
-Policy engine phải biết **nguồn, tính toàn vẹn và độ mới** của thuộc tính, không chỉ có giá trị.
+The policy engine must know the **source, integrity, and freshness** of attributes, not just their values.
 
-### 3.3. Thiếu context không có nghĩa tự cho phép
+### 3.3. Missing context never means auto-allow
 
 ~~~text
 IF assignment_registry unavailable
 THEN do not assume partner is assigned to every order
 ~~~
 
-Hành vi có thể là DENY, yêu cầu đánh giá lại, hoặc cho phép **một chế độ giảm chức năng chỉ chứa dữ liệu tối thiểu** nếu đã được phê duyệt cho tình huống lỗi. Không tự fail-open trên dữ liệu nhạy cảm.
+Behavior can be DENY, requiring re-evaluation, or permitting **a degraded mode returning only minimal data** if pre-approved for outage scenarios. Never fail-open on sensitive data.
 
-## 4. Context, classification và purpose phải đi cùng nhau
+## 4. Context, classification, and purpose must work together
 
-Một yêu cầu xem dữ liệu không thể được đánh giá chỉ dựa trên actor và mạng.
+A data viewing request cannot be evaluated solely on actor and network.
 
-### 4.1. Ví dụ classification
+### 4.1. Classification example
 
-Đối với Order Platform:
+For an Order Platform:
 
 ~~~text
 order_id           : BUSINESS_REFERENCE
@@ -180,24 +180,24 @@ payment_reference  : FINANCIAL_REFERENCE
 support_note       : UNSTRUCTURED_POTENTIALLY_SENSITIVE
 ~~~
 
-Nhãn là ví dụ, cần review thực tế. Một field có thể mang nhiều category; nhãn chưa được đánh giá không được tự hạ xuống PUBLIC.
+Labels are examples and require real review. A field may carry multiple categories; unassessed labels must never be downgraded to PUBLIC automatically.
 
-### 4.2. Mục đích quyết định sự cần thiết
+### 4.2. Purpose determines necessity
 
-| Field | PHYSICAL_DELIVERY | SUPPORT_TICKET | OPERATIONS_REPORT |
+| Field | `PHYSICAL_DELIVERY` | `SUPPORT_TICKET` | `OPERATIONS_REPORT` |
 |---|---|---|---|
-| order_status | Có thể cần | Có thể cần | Aggregate nếu phù hợp |
-| shipping_address | Theo đơn đang giao | Chỉ khi case cần | Không raw |
-| customer_email | Không mặc định | Có thể masked/conditional | Không raw |
-| payment_reference | Không cần | Chỉ case thanh toán liên quan | Không raw |
-| support_note | Không mặc định | Theo case và review | Không raw |
-| product_group | Tùy vận hành | Có thể cần | Count theo nhóm |
+| `order_status` | May be needed | May be needed | Aggregate if appropriate |
+| `shipping_address` | For active delivery order | Only when case requires | Not raw |
+| `customer_email` | Not by default | May be masked/conditional | Not raw |
+| `payment_reference` | Not needed | Only payment-related cases | Not raw |
+| `support_note` | Not by default | Per case and review | Not raw |
+| `product_group` | Operational dependent | May be needed | Group counts |
 
-Ngay cả khi actor có role cho phép đọc dữ liệu nhạy cảm, **field không cần cho purpose vẫn không nên được xuất**.
+Even when an actor holds a role permitting sensitive reads, **fields unnecessary for the purpose should still not be emitted**.
 
-### 4.3. Context-aware không tạo quyền mục đích mới
+### 4.3. Context-aware access does not invent new purposes
 
-Một service có thể gửi:
+A service might send:
 
 ~~~json
 {
@@ -207,13 +207,13 @@ Một service có thể gửi:
 }
 ~~~
 
-Các giá trị đó không phải chứng cứ rằng mục đích được phép. Backend phải ràng buộc purpose với **định danh workload, workflow, approved operations và data owner decision**.
+Those values are not proof the purpose is permitted. The backend must bind purposes to **workload identities, workflows, approved operations, and data owner decisions**.
 
-### 4.4. Dữ liệu được giữ hợp lệ nhưng bị hạn chế truy cập
+### 4.4. Data validly retained yet access-restricted
 
-Legal hold hoặc retention có thể yêu cầu một field còn tồn tại, nhưng actor không được dùng field đó cho marketing/AI hay export vì purpose giữ không đồng nghĩa purpose sử dụng.
+A legal hold or retention requirement may keep a field in storage, yet an actor cannot use that field for marketing/AI or export because the purpose for retention does not equal a purpose for active use.
 
-## 5. Kiến trúc thực thi: PEP, PDP, PIP và quản trị policy
+## 5. Enforcement architecture: PEP, PDP, PIP, and policy administration
 
 ~~~mermaid
 flowchart TD
@@ -235,44 +235,44 @@ flowchart TD
 
 ### 5.1. PEP — Policy Enforcement Point
 
-PEP chặn hoặc biến đổi thao tác tại:
+The PEP intercepts or transforms operations at:
 
-- API gateway hoặc BFF.
+- API gateways or BFFs.
 - Controller/method security.
-- Domain service và query adapter.
-- Database view/RLS.
-- Event publisher/subscription.
-- Report/export worker.
-- Storage download proxy.
-- Tool gateway cho AI/automation.
+- Domain services and query adapters.
+- Database views/RLS.
+- Event publishers/subscriptions.
+- Report/export workers.
+- Storage download proxies.
+- Tool gateways for AI/automation.
 
-**Ẩn nút UI không phải PEP đáng tin cậy** nếu API vẫn trả raw.
+**Hiding UI buttons is not a reliable PEP** if the API still returns raw data.
 
 ### 5.2. PDP — Policy Decision Point
 
-PDP đánh giá actor, resource, action, purpose, context và policy version để trả quyết định. Có thể tập trung hoặc nhúng trong service; mô hình tổ chức không quan trọng bằng **tính nhất quán và kiểm thử**.
+The PDP evaluates actor, resource, action, purpose, context, and policy version to return a decision. It can be centralized or embedded in services; organizational topology matters less than **consistency and testability**.
 
 ### 5.3. PIP — Policy Information Point
 
-PIP cung cấp thuộc tính đáng tin:
+The PIP provides trusted attributes:
 
-- Identity provider/session.
-- Assignment registry.
-- Resource metadata/classification.
-- Tenant membership.
-- Policy/permission registry.
-- Device management/attestation nếu cần.
-- Risk signal đã được phê duyệt.
+- Identity provider/sessions.
+- Assignment registries.
+- Resource metadata/classifications.
+- Tenant memberships.
+- Policy/permission registries.
+- Device management/attestation if required.
+- Approved risk signals.
 
-PIP không phải mọi dữ liệu caller gửi. Context không xác minh là **input cần kiểm tra**, không phải truth.
+The PIP is not everything the caller sends. Unverified context is **input to be checked**, not truth.
 
 ### 5.4. Policy Administration
 
-Quản lý version, approval, change history, owner và rollout. Người có quyền chỉnh policy không tự có quyền **tự duyệt và sử dụng quyền raw** nếu yêu cầu tách nhiệm vụ.
+Manages versions, approvals, change history, owners, and rollouts. Someone permitted to edit policies must not automatically be able to **self-approve and exercise raw permissions** when separation of duties is required.
 
-### 5.5. Obligations bên cạnh allow/deny
+### 5.5. Obligations alongside allow/deny
 
-PDP có thể trả:
+The PDP can return:
 
 ~~~json
 {
@@ -286,68 +286,68 @@ PDP có thể trả:
 }
 ~~~
 
-Đây là output minh họa, **không phải giấy phép sử dụng nếu PEP không thực thi**. PEP phải áp projection, record scope, thời hạn và các giới hạn khác, không chỉ đọc decision=ALLOW.
+This is illustrative output, **not a license to use if the PEP fails to enforce**. The PEP must enforce projection, record scope, expiration, and other limits—not merely check `decision=ALLOW`.
 
-## 6. Thiết kế decision states rõ ràng
+## 6. Designing explicit decision states
 
-Một chính sách chỉ có boolean allow/deny có thể khó biểu diễn bước xác thực thêm hoặc trả kết quả giảm chi tiết.
+A policy restricted to boolean allow/deny struggles to express step-up checks or reduced-detail responses.
 
-### 6.1. Những trạng thái hữu ích
+### 6.1. Useful states
 
-| Decision | Ý nghĩa | PEP phải làm |
+| Decision | Meaning | What the PEP must do |
 |---|---|---|
-| DENY | Không có quyền | Chặn, không lộ dữ liệu |
-| ALLOW | Hợp lệ trong scope đã đánh giá | Thực thi scope và field projection |
-| ALLOW_MASKED | Chỉ được xem biểu diễn che | Không gửi raw rồi mới che ở client |
-| ALLOW_DERIVED | Chỉ được nhận giá trị suy ra | Tính toán trong boundary thích hợp |
-| ALLOW_WITH_LIMITS | Scope theo bản ghi/số lượng/thời gian | Enforce tất cả giới hạn |
-| STEP_UP_REQUIRED | Cần assurance mới | Chưa trả raw trước khi xác minh |
-| APPROVAL_REQUIRED | Cần review có thẩm quyền | Giữ yêu cầu chờ, không cấp ngay |
-| INDETERMINATE | Không đủ dữ kiện/nguồn lỗi | Safe fallback theo policy, audit |
-| NOT_APPLICABLE | Rule không áp dụng | Tiếp tục policy evaluation, không tự ALLOW |
+| DENY | Not authorized | Block without disclosing data |
+| ALLOW | Valid within evaluated scope | Enforce scope and field projection |
+| ALLOW_MASKED | View masked representation only | Never send raw and mask in client |
+| ALLOW_DERIVED | Receive derived values only | Compute within appropriate boundary |
+| ALLOW_WITH_LIMITS | Scoped by records/counts/time | Enforce every limit |
+| STEP_UP_REQUIRED | Fresh assurance needed | Do not return raw data before verification |
+| APPROVAL_REQUIRED | Authorized review needed | Hold request; do not grant immediately |
+| INDETERMINATE | Missing evidence/source error | Safe fallback per policy, audit |
+| NOT_APPLICABLE | Rule does not apply | Continue policy evaluation; never auto-ALLOW |
 
-### 6.2. Nguyên tắc kết hợp rules
+### 6.2. Rule combining principles
 
-Nếu một rule cho phép xem summary và một rule cấm raw address, không được chọn quyết định permissive nhất để cho xem mọi field. Cần một **combining algorithm** xác định và được test.
+If one rule allows viewing a summary and another prohibits raw addresses, never pick the most permissive decision to expose every field. A deterministic, tested **combining algorithm** is required.
 
-### 6.3. Tránh allow-by-absence
+### 6.3. Avoiding allow-by-absence
 
-Không có rule cụ thể cho field mới nên tạo yêu cầu review hoặc deny theo policy; **không mặc định field mới đi theo role rộng**.
+Lacking a specific rule for a new field should trigger review or deny per policy; **never let new fields automatically inherit broad role access**.
 
-### 6.4. Các điều kiện cấm và obligations
+### 6.4. Prohibitive conditions and obligations
 
-Một rule **READ_OWN_ORDER_SUMMARY** có thể đồng thời đi với:
+A `READ_OWN_ORDER_SUMMARY` rule may simultaneously require:
 
-- Không được EXPORT_RAW.
-- Không được lấy đơn thuộc tenant khác.
-- Không trả số điện thoại.
-- Giới hạn attachment preview.
-- Không lưu request body trong log.
-- Token chỉ có hiệu lực trong session và time window phù hợp.
+- No `EXPORT_RAW`.
+- No fetching orders from other tenants.
+- No returning phone numbers.
+- Limiting attachment previews.
+- No logging request bodies.
+- Tokens valid only within matching sessions and time windows.
 
-Nếu PEP không thực thi obligations, một quyết định PDP đúng vẫn có thể gây lộ dữ liệu.
+If the PEP fails to enforce obligations, even a right PDP decision can leak data.
 
-## 7. Context chủ thể: identity, role, team và quyền tạm
+## 7. Subject context: identity, role, team, and temporary grants
 
-### 7.1. Identity là điều kiện đầu tiên
+### 7.1. Identity is the first condition
 
-Cần xác minh actor là ai hoặc workload nào. Không chỉ dùng user ID trong HTTP header do client tự đặt; dùng security context và các thành phần xác thực tin cậy.
+Verify who the actor or which workload is calling. Never rely solely on a client-set user ID in an HTTP header; use security contexts and trusted authentication components.
 
-### 7.2. Role chỉ là một thuộc tính
+### 7.2. Role is only one attribute
 
-Role SUPPORT_AGENT giúp xác định nhóm tác vụ, nhưng không xác nhận:
+The `SUPPORT_AGENT` role identifies a task group, yet does not confirm:
 
-- Ticket đang được phân công.
-- Trường nào cần cho case.
-- Quyền export.
-- Grant đã hết hạn.
-- Tenant/customer đúng.
+- The ticket is assigned.
+- Which fields are needed for the case.
+- Export rights.
+- Whether the grant expired.
+- Correct tenant/customer.
 
-### 7.3. Team membership và group nesting
+### 7.3. Team memberships and group nesting
 
-Một user có thể thừa kế quyền qua nhiều nhóm; effective permission cần được review. Khi chuyển nhóm, **quyền cũ phải được xét thu hồi** để tránh privilege creep.
+A user may inherit permissions across multiple groups; effective permissions need periodic review. When moving teams, **old permissions must be evaluated for revocation** to prevent privilege creep.
 
-### 7.4. JIT grant
+### 7.4. JIT grants
 
 ~~~text
 ALLOW DOWNLOAD_CASE_EVIDENCE
@@ -360,17 +360,17 @@ ONLY IF:
   session assurance meets operation requirement
 ~~~
 
-Cần nhớ **download** tạo bản sao, có thể cần quyền khác với xem trên viewer.
+Remember **downloading** creates a copy and may require different permissions from viewing in a browser viewer.
 
-### 7.5. Tài khoản đặc quyền
+### 7.5. Privileged accounts
 
-Một admin có thể vận hành hệ thống nhưng không mặc định được đọc nội dung cá nhân. Tách **quyền quản lý hạ tầng/policy** khỏi **quyền truy cập raw data** nếu có thể.
+An admin may operate systems without implicitly reading personal contents. Separate **infrastructure/policy administration permissions** from **raw data access permissions** wherever feasible.
 
-## 8. Context tài nguyên: sensitivity, ownership và trạng thái
+## 8. Resource context: sensitivity, ownership, and state
 
-Một ticket hoặc order có thể đổi trạng thái nhiều lần.
+A ticket or order can change states multiple times.
 
-### 8.1. Ví dụ resource context
+### 8.1. Resource context example
 
 ~~~json
 {
@@ -384,11 +384,11 @@ Một ticket hoặc order có thể đổi trạng thái nhiều lần.
 }
 ~~~
 
-Metadata là ví dụ, có thể đã nhạy cảm nếu tiết lộ tên case/ID người liên quan; không tự đưa nguyên resource context vào client.
+This metadata is illustrative and can itself be sensitive if it discloses case names or involved person IDs; never return the raw resource context directly to clients.
 
-### 8.2. Ownership không chỉ là so sánh ID từ request
+### 8.2. Ownership is not just comparing request IDs
 
-Nếu client tự gửi:
+If a client submits:
 
 ~~~json
 {
@@ -397,25 +397,25 @@ Nếu client tự gửi:
 }
 ~~~
 
-thì owner_id đó không đủ cấp quyền. Backend phải **lấy quan hệ sở hữu từ nguồn tin cậy** hoặc token/claim đã được xác thực và gắn đúng tài nguyên.
+that `owner_id` does not suffice to grant permissions. The backend must **fetch ownership from a trusted source** or verified tokens/claims bound to the resource.
 
-### 8.3. Trạng thái nghiệp vụ thay đổi scope
+### 8.3. Business state changes scope
 
-Partner chỉ cần destination khi đơn đang giao. Sau khi giao xong, có thể chỉ được đọc receipt/summary nếu purpose còn hiệu lực; không mặc định đọc địa chỉ mãi.
+Partners need destinations only while orders are in delivery. Once delivered, they may read receipts/summaries only while the purpose remains active; never leave address reads open forever.
 
 ### 8.4. Field-level sensitivity
 
-Một OrderEntity có thể chứa cả public product category và personal address. Đánh giá duy nhất ở mức record có thể trả **quá nhiều field**. Policy nên tạo **field projection** theo purpose.
+An `OrderEntity` may contain both public product categories and personal addresses. Evaluating solely at the record level can return **too many fields**. Policies should produce **field projections** by purpose.
 
-### 8.5. Dữ liệu giữ dưới legal hold
+### 8.5. Data retained under legal hold
 
-Đối với record HELD, policy có thể cho phép một case reviewer xem evidence đúng scope, trong khi một support agent thông thường không có quyền raw; giữ dữ liệu không tạo quyền sử dụng mới.
+For HELD records, policies may allow a case reviewer to view scoped evidence while normal support agents lack raw access; retaining data never creates new usage permissions.
 
-## 9. Quan hệ nghiệp vụ và record scope
+## 9. Business relationships and record scope
 
-### 9.1. ReBAC trong context-aware access
+### 9.1. ReBAC in context-aware access
 
-Quan hệ có thể là:
+Relationships can look like:
 
 ~~~text
 customer_A --owns--> order_001
@@ -424,52 +424,52 @@ agent_B --handles--> ticket_077
 auditor_C --approved_for--> case_456
 ~~~
 
-Quan hệ phải có owner, hiệu lực, nguồn và cách thu hồi.
+Relationships must have owners, validity windows, trusted sources, and revocation mechanisms.
 
-### 9.2. Nguy cơ BOLA/IDOR
+### 9.2. BOLA/IDOR risk
 
-Một endpoint:
+For an endpoint:
 
 ~~~text
 GET /orders/{orderId}/shipping-address
 ~~~
 
-nếu chỉ kiểm tra role DELIVERY_PARTNER, người gọi có thể thay orderId để xem đơn khác. Context-aware policy phải kiểm tra **assignment của đúng resource tại thời điểm quyết định**.
+if it checks only the `DELIVERY_PARTNER` role, callers can swap `orderId` to view other orders. Context-aware policies must check **assignment on the exact resource at decision time**.
 
-### 9.3. Quan hệ chỉ tồn tại trong khoảng thời gian
+### 9.3. Relationships exist only within time windows
 
 ~~~text
 assignment(active_from, active_until, status)
 ~~~
 
-Không nên để **ever_assigned=true** trở thành quyền đọc vĩnh viễn.
+Never allow `ever_assigned=true` to become permanent read access.
 
-### 9.4. Quan hệ có thể bị thay đổi đồng thời
+### 9.4. Relationships can change concurrently
 
-Khi ticket chuyển agent A → B, A có thể đang thực hiện request. Cần xác định **điểm kiểm tra nhất quán** (transaction, version, revalidation trước xuất raw hoặc cơ chế khác) để tránh race.
+When a ticket transfers from agent A → B, A may have a request in flight. Define **consistent check points** (transactions, versioning, pre-release revalidation, or other mechanisms) to avoid races.
 
 ### 9.5. Tenant isolation
 
-Cả actor lẫn resource đều phải gắn tenant theo nguồn tin cậy. Bất kỳ quy tắc chia sẻ liên tenant nào cần mục đích và approval riêng, không tự suy từ vai trò admin hoặc reporting.
+Both actor and resource must bind to tenants from trusted sources. Any cross-tenant sharing rule requires its own purpose and approval, never inferred from admin or reporting roles.
 
-## 10. Session assurance và xác thực thích ứng
+## 10. Session assurance and adaptive authentication
 
-### 10.1. Session không phải một điều kiện nhị phân duy nhất
+### 10.1. Sessions are not a single binary condition
 
-Một request có thể có:
+A request can carry:
 
-- Thời điểm xác thực gần nhất.
-- Phương thức/phân loại assurance đã xác minh.
-- Loại token.
-- Thời hạn và trạng thái revoke.
-- Mức đảm bảo thêm cho thao tác nhạy cảm.
-- Session binding hoặc ràng buộc được hệ thống hỗ trợ.
+- Most recent authentication timestamp.
+- Verified assurance method/tier.
+- Token type.
+- Expiration and revocation status.
+- Additional assurance for sensitive actions.
+- Session bindings or system-supported constraints.
 
-Các thuộc tính này giúp quyết định liệu một thao tác **đã được phép theo nghiệp vụ** có cần step-up trước khi chạy hay không.
+These attributes help decide whether an operation **already permitted by business rules** needs step-up verification before running.
 
-### 10.2. Ví dụ step-up
+### 10.2. Step-up example
 
-Một support agent được phân công ticket và có thể xem trạng thái bình thường. Khi yêu cầu **DOWNLOAD_RAW_ATTACHMENT**, policy có thể yêu cầu một phiên xác thực đủ mới hoặc bước xác minh bổ sung.
+A support agent assigned to a ticket can view normal status. When requesting `DOWNLOAD_RAW_ATTACHMENT`, policy may require a sufficiently fresh authentication session or extra verification.
 
 ~~~text
 IF actor has case permission
@@ -480,29 +480,29 @@ ELSE:
     evaluate remaining data and purpose policy
 ~~~
 
-### 10.3. Step-up không bypass authorization
+### 10.3. Step-up does not bypass authorization
 
-Sau bước xác minh, **phải đánh giá lại toàn bộ policy**, kể cả assignment, tenant và resource. Step-up thành công không tự cho phép tải attachment của ticket khác.
+After completing verification, **re-evaluate the entire policy**, including assignment, tenant, and resource. Successful step-up does not allow downloading attachments from someone else’s ticket.
 
-### 10.4. Auth freshness phải được định nghĩa
+### 10.4. Auth freshness must be defined
 
-“Fresh login” phải có nghĩa cụ thể: nguồn thời điểm, clock tolerance, token constraints và thời hạn theo policy đã duyệt. Không đặt một số phút phổ quát như chuẩn pháp lý hay bảo mật cho mọi hệ thống.
+“Fresh login” must have an explicit meaning: timestamp source, clock tolerance, token constraints, and time limits per approved policy. Never hardcode a universal minute count as a legal or security standard for every system.
 
-### 10.5. Session fixation và reuse
+### 10.5. Session fixation and reuse
 
-Không để kết quả step-up của một principal hoặc một resource bị dùng cho actor khác, session khác hoặc thao tác ngoài scope. Liên kết đúng identity/session/action tùy yêu cầu bảo mật.
+Never allow one principal’s or resource’s step-up result to be reused by another actor, another session, or out-of-scope operations. Bind properly to identity/session/action per security requirements.
 
-## 11. Device posture: dùng tín hiệu có kiểm chứng
+## 11. Device posture: using verifiable signals
 
-Device context có thể hữu ích cho thao tác raw nhạy cảm:
+Device context can help protect sensitive raw operations:
 
-- Thiết bị được quản lý nếu chính sách yêu cầu.
-- Trạng thái bảo mật được xác thực.
-- Chứng chỉ/attestation còn hiệu lực.
-- Dấu hiệu nguy cơ ở endpoint theo hệ thống giám sát.
-- Chính sách môi trường được áp.
+- Managed device when policy requires.
+- Verified security posture.
+- Valid certificate/attestation.
+- Endpoint risk alerts from monitoring systems.
+- Applied environment policies.
 
-### 11.1. Không tin chuỗi do browser tự nói
+### 11.1. Do not trust browser self-assertions
 
 ~~~json
 {
@@ -510,93 +510,93 @@ Device context có thể hữu ích cho thao tác raw nhạy cảm:
 }
 ~~~
 
-tự nó không phải chứng cứ thiết bị được quản lý. Cần phương án xác thực từ **nguồn posture tin cậy** nếu dùng tín hiệu này trong quyết định.
+by itself is not proof of a managed device. Require verification from a **trusted posture source** whenever using this signal in decisions.
 
-### 11.2. Freshness của posture
+### 11.2. Posture freshness
 
-Một thiết bị được đánh giá đạt hôm qua có thể bị thay đổi hôm nay. Policy cần xác định **độ mới chấp nhận được và hành vi khi posture service lỗi** theo thao tác/rủi ro.
+A device marked compliant yesterday may be altered today. Policies must define **acceptable freshness and fallback behavior when the posture service fails** per action/risk.
 
-### 11.3. Không ép thu dữ liệu thiết bị không cần
+### 11.3. Avoid forcing unnecessary device data collection
 
-Tạo fingerprint nhiều thuộc tính phần cứng/trình duyệt có thể tạo dữ liệu theo dõi người dùng. Nếu có tín hiệu ít chi tiết hơn đáp ứng kiểm soát, ưu tiên tín hiệu đó.
+Building fingerprints from numerous hardware/browser properties creates user-tracking data. When a less granular signal satisfies the control, prefer that signal.
 
-### 11.4. Fallback có thể giảm dữ liệu
+### 11.4. Fallback can reduce data exposure
 
-Nếu một actor có quyền nghiệp vụ nhưng thiết bị chưa đáp ứng điều kiện xem raw, hệ thống có thể:
+If an actor holds business rights yet their device does not meet raw-access requirements, the system can:
 
-- Chỉ cho xem summary/aggregate đã duyệt.
-- Yêu cầu dùng môi trường được quản lý.
-- Yêu cầu step-up hoặc approval.
-- Từ chối raw export.
+- Allow only approved summaries/aggregates.
+- Require switching to a managed environment.
+- Require step-up or approval.
+- Deny raw export.
 
-Không mặc định chuyển sang raw allow để tránh bất tiện.
+Never default to allowing raw access merely for convenience.
 
-## 12. Thời gian, địa điểm và mạng: chọn tín hiệu có trách nhiệm
+## 12. Time, location, and network: choosing signals responsibly
 
-### 12.1. Thời gian
+### 12.1. Time
 
-Giờ/ca trực có thể là **ngữ cảnh bổ sung** cho nhiệm vụ, nhưng không nên là điều kiện cấp quyền duy nhất. Một yêu cầu làm ngoài giờ có thể hợp lệ trong sự cố, cần cơ chế exception có thẩm quyền.
+Work hours/shifts can be **supplementary context** for a task, not the sole grant condition. Off-hours requests may be legitimate during incidents and need an authorized exception mechanism.
 
-### 12.2. Vị trí địa lý
+### 12.2. Geographic location
 
-Một số workflow có thể cần xem vùng truy cập để đánh giá rủi ro. Tuy nhiên:
+Some workflows review access regions for risk assessment. However:
 
-- IP geolocation có thể sai hoặc ở mức rất thô.
-- VPN, roaming và mạng di động làm vị trí thay đổi.
-- Vị trí chính xác có thể là dữ liệu cá nhân nhạy cảm.
-- Phán đoán bất thường dựa trên vị trí có thể sai đối với người di chuyển.
+- IP geolocation can be inaccurate or very coarse.
+- VPNs, roaming, and mobile networks shift apparent locations.
+- Precise location can be sensitive personal data.
+- Location-based anomaly guesses can falsely flag traveling staff.
 
-Không dùng địa chỉ IP hoặc tọa độ do client gửi như bằng chứng tuyệt đối về nơi có mặt.
+Never treat client-sent IP addresses or coordinates as absolute proof of physical presence.
 
-### 12.3. Giảm dữ liệu vị trí
+### 12.3. Minimizing location data
 
-Nếu policy chỉ cần phân biệt **truy cập qua gateway doanh nghiệp** với một đường ngoài, không cần lưu GPS liên tục hoặc lịch sử hành trình người dùng.
+If a policy only needs to distinguish **access via the corporate gateway** from external paths, there is no need to store continuous GPS or user travel history.
 
 ### 12.4. Network trust
 
-Một header X-Forwarded-For chỉ đáng dùng trong phạm vi xử lý đúng bởi proxy tin cậy, có cấu hình chặn spoofing và trust chain. Không dùng các HTTP header client tự gửi để cấp quyền nhạy cảm.
+An `X-Forwarded-For` header is usable only when properly handled by trusted proxies configured against spoofing with a clear trust chain. Never use client-set HTTP headers to grant sensitive access.
 
-### 12.5. Tránh điều kiện mơ hồ
+### 12.5. Avoid vague conditions
 
 ~~~text
 ALLOW if request comes from "safe location"
 ~~~
 
-không có nguồn, độ chính xác hay nghĩa định lượng, sẽ khó kiểm thử và audit. Hãy diễn đạt tiêu chí cụ thể, có owner và phương án khi tín hiệu thiếu hoặc sai.
+lacking a source, precision, or quantitative definition is hard to test and audit. Express concrete criteria with owners and handling for missing or wrong signals.
 
-## 13. Risk-adaptive authorization: từ tín hiệu tới hành động
+## 13. Risk-adaptive authorization: from signals to actions
 
-**Risk-adaptive access** là một cách dùng ngữ cảnh rủi ro để quyết định yêu cầu assurance hoặc hạn chế tương ứng.
+**Risk-adaptive access** uses risk context to decide commensurate assurance requirements or restrictions.
 
-### 13.1. Risk score không phải chân lý
+### 13.1. Risk scores are not ground truth
 
-Điểm rủi ro có thể xuất phát từ model/heuristic và có false positive hoặc bị khai thác. Cần:
+Risk scores may originate from models/heuristics and carry false positives or evasion risks. Ensure:
 
-- Xác định tín hiệu nào được phép dùng.
-- Đánh giá độ tin cậy và quyền riêng tư của tín hiệu.
-- Ghi model/rule version khi phù hợp.
-- Giám sát sai lệch, ngăn chặn oan và khả năng lạm dụng.
-- Hạn chế các quyết định tự động không phù hợp cho tác vụ có tác động cao.
+- Which signals are permitted to be used is defined.
+- Signals are evaluated for reliability and privacy.
+- Model/rule versions are logged when appropriate.
+- Bias, unfair blocking, and abuse possibilities are monitored.
+- Inappropriate automated decisions for high-impact actions are restricted.
 
-### 13.2. Ví dụ mapping
+### 13.2. Mapping examples
 
-| Access context | Hành động có thể xem xét |
+| Access context | Possible action to consider |
 |---|---|
-| Quyền nghiệp vụ hợp lệ, dữ liệu ít nhạy cảm | Cho xem projection tối thiểu |
-| Quyền hợp lệ, thao tác tải raw nhạy cảm | Step-up/approval theo policy |
-| Quan hệ assignment đã kết thúc | DENY bất kể risk score |
-| Rủi ro phiên tăng khi đang export | Reevaluate, pause, revoke hoặc giảm scope |
-| Tín hiệu thiết bị không còn mới | Recheck hoặc yêu cầu môi trường được duyệt |
-| Risk engine tạm lỗi | Safe fallback theo rủi ro và policy |
-| Actor thuộc tenant khác | DENY trừ khi có quy tắc chia sẻ đã duyệt |
+| Valid business rights, low-sensitivity data | Show minimal projection |
+| Valid rights, downloading sensitive raw data | Step-up/approval per policy |
+| Assignment ended | DENY regardless of risk score |
+| Session risk rises mid-export | Re-evaluate, pause, revoke, or narrow scope |
+| Stale device signal | Re-check or require approved environment |
+| Risk engine temporarily down | Safe fallback by risk and policy |
+| Actor belongs to another tenant | DENY unless approved sharing rule exists |
 
-### 13.3. Không trộn xác thực và quyền nghiệp vụ
+### 13.3. Do not mix authentication with business rights
 
-Một user có quyền thấp, risk score thấp, thiết bị managed và MFA tốt vẫn **không** được đọc dữ liệu thuộc tenant khác.
+A user with low privileges, a low risk score, a managed device, and strong MFA still **must not** read another tenant’s data.
 
-### 13.4. Giải thích quyết định
+### 13.4. Explaining decisions
 
-Có thể trả reason codes an toàn:
+Safe reason codes can be returned:
 
 ~~~text
 OUT_OF_RECORD_SCOPE
@@ -607,43 +607,43 @@ DEVICE_POSTURE_UNAVAILABLE
 POLICY_VERSION_MISMATCH
 ~~~
 
-Không tiết lộ thông tin chi tiết về data subject hoặc cơ chế phát hiện rủi ro khiến kẻ tấn công dễ lách.
+Do not reveal details about data subjects or risk detection internals that help attackers evade controls.
 
-## 14. Context và action: VIEW khác EXPORT
+## 14. Context and actions: VIEW differs from EXPORT
 
-### 14.1. Mức tác động khác nhau
+### 14.1. Varying impact levels
 
-| Action | Tác động | Context nên kiểm tra |
+| Action | Impact | Context to verify |
 |---|---|---|
-| VIEW_SUMMARY | Xem dữ liệu tối thiểu | Ownership/assignment/purpose |
-| VIEW_MASKED_CONTACT | Xem một phần | Field need và nhiệm vụ |
-| READ_RAW_CONTACT | Xem bản rõ | Justification, assurance, scope |
-| UPDATE_DELIVERY_STATUS | Thay đổi nghiệp vụ | Assignment, state transition, role |
-| BULK_EXPORT | Tạo bản sao lớn | Approval, purpose, volume, recipient |
-| SHARE_WITH_PARTNER | Bên thứ ba nhận | Contract, partner assignment, retention |
-| RESTORE_BACKUP | Có thể tái phơi dữ liệu | Privileged role, isolated environment, lifecycle |
-| CHANGE_ACCESS_POLICY | Mở rộng quyền | Separation of duties, audit |
-| DELETE_DATA | Hủy dữ liệu | Retention/hold checks và authority |
+| `VIEW_SUMMARY` | View minimal data | Ownership/assignment/purpose |
+| `VIEW_MASKED_CONTACT` | Partial view | Field need and task |
+| `READ_RAW_CONTACT` | View plaintext | Justification, assurance, scope |
+| `UPDATE_DELIVERY_STATUS` | Business state change | Assignment, state transition, role |
+| `BULK_EXPORT` | Large copy created | Approval, purpose, volume, recipient |
+| `SHARE_WITH_PARTNER` | Third party receives data | Contract, partner assignment, retention |
+| `RESTORE_BACKUP` | Can re-expose data | Privileged role, isolated env, lifecycle |
+| `CHANGE_ACCESS_POLICY` | Widens permissions | Separation of duties, audit |
+| `DELETE_DATA` | Data destruction | Retention/hold checks and authority |
 
-### 14.2. Chia export thành permission riêng
+### 14.2. Separate export into its own permission
 
-Một agent có thể xem từng đơn được giao, nhưng không nên tự có **EXPORT_ALL_ORDERS**. Các thao tác bulk có risk context riêng, không phải SELECT nhiều lần vô hạn.
+An agent may view individual assigned orders, yet must not implicitly hold `EXPORT_ALL_ORDERS`. Bulk operations carry distinct risk contexts—not merely repeating `SELECT` indefinitely.
 
-### 14.3. Khối lượng cũng là ngữ cảnh
+### 14.3. Volume is also context
 
-Một API cho phép truy vấn một record nhưng có thể bị lặp hàng nghìn lần. Khi phù hợp, xét **request volume, query pattern và khả năng enumeration**, nhưng tránh lưu raw ID hoặc lịch sử hành vi quá mức cần.
+An API allowing single-record queries can still be looped thousands of times. Where appropriate, evaluate **request volume, query patterns, and enumeration risk**, while avoiding logging raw IDs or excessive behavioral history.
 
-### 14.4. Rate limit không thay authorization
+### 14.4. Rate limits do not replace authorization
 
-Rate limit giảm tốc độ lạm dụng nhưng một lần đọc sai record vẫn là lỗi truy cập. Cần cả **record/field checks** và giới hạn tần suất phù hợp.
+Rate limits slow abuse, yet even a single unauthorized record read is an access failure. Both **record/field checks** and appropriate rate limits are needed.
 
-## 15. Context-aware response: ít field hơn thay vì chỉ DENY toàn bộ
+## 15. Context-aware responses: fewer fields rather than all-or-nothing DENY
 
-### 15.1. Cho phép có giới hạn
+### 15.1. Scoped permissions
 
-Cùng một order nhưng ba actor có thể nhận:
+For the same order, three actors may receive:
 
-**Khách xem đơn của mình:**
+**Customer viewing their own order:**
 
 ~~~json
 {
@@ -653,7 +653,7 @@ Cùng một order nhưng ba actor có thể nhận:
 }
 ~~~
 
-**Partner đang được giao:**
+**Assigned delivery partner:**
 
 ~~~json
 {
@@ -672,99 +672,99 @@ Cùng một order nhưng ba actor có thể nhận:
 }
 ~~~
 
-Mỗi projection được xác định bởi **mục đích, subject, action và resource scope**, không phải chọn field theo ý caller.
+Each projection is determined by **purpose, subject, action, and resource scope**, never by caller-selected fields.
 
-### 15.2. Omit so với mask
+### 15.2. Omit vs. mask
 
-Nếu reporting không cần email, hãy **omit field**. Nếu support chỉ cần xác nhận một phần email, policy có thể cho masked representation. Không gửi raw tới trình duyệt rồi mới che UI.
+If reporting does not need email, **omit the field**. If support only needs partial email confirmation, policy may supply a masked representation. Never send raw data to the browser and mask in the UI.
 
 ### 15.3. Derived-only access
 
-Một hệ thống chỉ cần biết **đơn đủ điều kiện giao không** có thể nhận boolean theo record đã được phép, thay vì toàn bộ địa chỉ. Nhưng boolean vẫn có thể tiết lộ thông tin; cần record-level authorization và chống enumeration.
+A system needing only to know **whether an order is eligible for delivery** can receive a boolean on authorized records rather than the full address. Even booleans can disclose information; record-level authorization and anti-enumeration remain necessary.
 
-### 15.4. Aggregates cũng cần disclosure review
+### 15.4. Aggregates also need disclosure review
 
-Một tổng số theo vùng/tuần có thể lộ hành vi của nhóm quá nhỏ. Truy vấn chồng lấn và phép trừ giữa các báo cáo cũng cần policy khi có rủi ro.
+Weekly/regional counts can reveal small-group behavior. Overlapping queries and differencing across reports also require policies when risky.
 
-### 15.5. PEP phải thực thi projection ở server
+### 15.5. PEP must enforce projection server-side
 
-Một decision ALLOW_WITH_LIMITS vô nghĩa nếu controller tiếp tục serialize OrderEntity. Contract tests phải phát hiện các field mới tự xuất.
+An `ALLOW_WITH_LIMITS` decision means nothing if the controller still serializes `OrderEntity`. Contract tests must catch newly exposed fields automatically.
 
-## 16. Context của các request bất đồng bộ
+## 16. Context in asynchronous requests
 
-Một API có thể đưa tác vụ vào queue, nhưng quyền có thể thay đổi trước khi worker xử lý.
+An API may enqueue a task, yet permissions can change before a worker runs it.
 
-### 16.1. Không sao chép full context vô hạn
+### 16.1. Do not copy full context indefinitely
 
-Một event không cần đính toàn bộ access token, device fingerprint, request body hoặc bảng quyền. Thay vào đó có thể dùng:
+An event need not attach the full access token, device fingerprint, request body, or permission tables. Instead, include:
 
-- Job/actor reference đã được kiểm chứng.
+- Verified job/actor reference.
 - Approved purpose/operation ID.
 - Scope version.
 - Expiration.
-- Tham chiếu policy/approval.
+- Policy/approval reference.
 - Minimal record identifier.
 
-Đồng thời bảo vệ các metadata này vì chúng có thể vẫn nhạy cảm.
+Protect this metadata as well, since it can still be sensitive.
 
-### 16.2. Reevaluate tại lúc thực thi
+### 16.2. Re-evaluate at execution time
 
 ~~~text
-T1: Agent A được giao ticket và yêu cầu export.
-T2: Ticket được chuyển cho Agent B.
-T3: Export worker thực sự chạy.
+T1: Agent A is assigned the ticket and requests an export.
+T2: Ticket is reassigned to Agent B.
+T3: Export worker actually runs.
 ~~~
 
-Nếu job không có approval ngoại lệ phù hợp và vẫn kiểm tra assignment tại T1, có thể xuất dữ liệu cho A dù A đã mất quyền. Cần xác định **authorization thời điểm tạo job và thời điểm thực thi/cấp link**, cùng điều kiện nào phải tiếp tục hợp lệ.
+If the job lacks an appropriate exception approval and still trusts the T1 assignment, it could export data to A after A lost access. Define **authorization at job creation and at execution/link issuance**, specifying which conditions must remain valid.
 
-### 16.3. Tránh token sống quá lâu trong queue
+### 16.3. Avoid long-lived tokens in queues
 
-Một token đã hết hạn không nên được tái sử dụng vì worker cần chạy trễ. Dùng workload identity và delegation có scope/TTL cụ thể, kiểm tra quyền khi cần.
+An expired token must not be reused simply because a worker runs late. Use workload identities and scoped/TTL-bound delegations, re-checking permissions as needed.
 
-### 16.4. Event recipient cũng có scope
+### 16.4. Event recipients also have scope
 
-Một consumer REPORTING không nên nhận full CustomerEntity chỉ vì đang nội bộ. Event schema và subscription permission là enforcement points.
+A `REPORTING` consumer should not receive a full `CustomerEntity` simply because it is internal. Event schemas and subscription permissions are enforcement points.
 
-## 17. Service-to-service, partner và quyền workload
+## 17. Service-to-service, partners, and workload permissions
 
-### 17.1. Workload là một subject
+### 17.1. A workload is a subject
 
-Notification Service, Retention Worker, Export Job và AI Tool đều có identity/purpose/scope. **Internal service** không đồng nghĩa **trusted for all data**.
+Notification Service, Retention Worker, Export Job, and AI Tools all have identities/purposes/scopes. **Internal service** does not mean **trusted for all data**.
 
-### 17.2. Các quyền minh họa
+### 17.2. Illustrative permissions
 
-| Workload | Purpose | Permission hẹp |
+| Workload | Purpose | Narrow permissions |
 |---|---|---|
-| Notification | Gửi thông báo đơn được phép | Channel/contact reference cần thiết |
-| Delivery | Giao đúng assignment | Destination cho active shipment |
-| Reporting | Báo cáo vận hành | Approved aggregate view |
-| Retention | Quản lý vòng đời | Scoped lifecycle action, không tự export |
-| Backup | Sao lưu/restore vận hành | Privileged operation tách khỏi READ_RAW |
-| CI runner | Build/test | Repo/job scope, không mặc định secret production |
-| Partner adapter | Tác vụ hợp đồng | Partner assignment và hạn truy cập |
-| AI tool gateway | Hỗ trợ ticket | Retrieval/tool scope theo actor và case |
+| Notification | Send permitted order alerts | Necessary channel/contact reference |
+| Delivery | Deliver assigned shipment | Destination for active shipment |
+| Reporting | Operational reporting | Approved aggregate views |
+| Retention | Manage lifecycles | Scoped lifecycle actions; no arbitrary export |
+| Backup | Operational backup/restore | Privileged operation separated from `READ_RAW` |
+| CI runner | Build/test | Repo/job scope; no production secrets by default |
+| Partner adapter | Contracted tasks | Partner assignment and access window |
+| AI tool gateway | Ticket support | Retrieval/tool scope per actor and case |
 
-### 17.3. Mutual authentication không thay authorization
+### 17.3. Mutual authentication does not replace authorization
 
-Một service được xác thực qua mTLS hoặc workload identity vẫn cần permission theo data asset, field/record và purpose.
+A service authenticated via mTLS or workload identity still needs permissions per data asset, field/record, and purpose.
 
-### 17.4. Đối tác có contract và assignment
+### 17.4. Partners have contracts and assignments
 
-Partner A chỉ cần dữ liệu của những đơn đang được giao cho A. Bên nhận không được tự khai partner_id để mở quyền. **Đã gửi dữ liệu sang đối tác** còn kéo theo retention, onward sharing và thu hồi bản sao theo điều kiện liên quan.
+Partner A needs data only for orders assigned to A. Recipients cannot self-assert `partner_id` to unlock access. **Once data is sent to a partner**, retention, onward sharing, and copy revocation follow applicable conditions.
 
-### 17.5. CI/CD và admin contexts
+### 17.5. CI/CD and admin contexts
 
-Một CI job chạy từ untrusted pull request không nên có quyền deploy production hoặc dùng secret nhạy cảm. Cần đánh giá source trust, job identity, environment, approval và expiry.
+A CI job triggered by an untrusted pull request should not hold production deployment rights or sensitive secrets. Evaluate source trust, job identity, environment, approvals, and expiry.
 
-### 17.6. Workload identity bị revoke
+### 17.6. Revoked workload identities
 
-Khi token/role của một service bị thu hồi, cần đánh giá cache, session và downstream jobs. Không coi rotate credential xong là các bản export cũ đã biến mất.
+When a service’s token/role is revoked, evaluate caches, sessions, and downstream jobs. Rotating credentials does not make previously exported copies vanish.
 
-## 18. Policy-as-code: định nghĩa rule và nguồn context
+## 18. Policy-as-code: defining rules and context sources
 
-Một policy quản trị tốt phải chỉ rõ **nguồn tín hiệu được tin cậy, thao tác được phép, giới hạn đầu ra, thời hạn và người chịu trách nhiệm**.
+A well-governed policy must state **trusted signal sources, permitted operations, output limits, time windows, and accountable owners**.
 
-### 18.1. YAML minh họa
+### 18.1. Illustrative YAML
 
 ~~~yaml
 policy_id: ORDER_CONTEXT_ACCESS_V1
@@ -824,28 +824,28 @@ review_triggers:
   - RETENTION_CHANGE
 ~~~
 
-Đây là **schema ví dụ**, chưa phải cấu hình được một policy engine bất kỳ thực thi tự động. **NEEDS_REVIEW** nghĩa là chưa có phê duyệt cuối; các giá trị POLICY_DEFINED phải được thay bằng tiêu chí xác định cụ thể theo policy.
+This is an **example schema**, not a configuration executed automatically by any policy engine. `NEEDS_REVIEW` indicates final approval is missing; `POLICY_DEFINED` placeholders must be replaced with concrete policy-specific criteria.
 
-### 18.2. Chính sách cần hơn một điều kiện allow
+### 18.2. Policies need more than a single allow condition
 
-Cần biểu diễn cả:
+Express as well:
 
-- Action và field **bị cấm**.
-- Record scope, field projection, query/volume limit.
-- Độ mới của context và session assurance.
-- Quyết định khi nguồn PIP/PDP bị lỗi.
+- **Prohibited** actions and fields.
+- Record scope, field projection, query/volume limits.
+- Context freshness and session assurance.
+- Behavior when PIP/PDP sources fail.
 - Purpose, recipient, onward sharing, retention.
-- Người duyệt, version, audit và review triggers.
+- Approvers, versions, audits, and review triggers.
 
 ### 18.3. Policy drift
 
-Định nghĩa ở YAML có thể khác quyền thực ở IAM, API, database, broker hoặc BI. Khi thay đổi role và schema, cần **version check, integration tests và effective grant review**, không chỉ kiểm tra cú pháp policy.
+YAML definitions can diverge from real rights in IAM, APIs, databases, brokers, or BI. When roles and schemas change, run **version checks, integration tests, and effective grant reviews**, not just policy syntax checks.
 
-## 19. Java/Spring Boot: thực thi tại service
+## 19. Java/Spring Boot: service-layer enforcement
 
-Các ví dụ sau là **pseudocode Java/Spring Boot-style** nhằm minh họa cấu trúc. Chúng chưa có đủ repository implementation, dependency injection, transaction, exception handler hay cấu hình Spring Security để chạy production.
+The following examples are **Java/Spring Boot-style pseudocode** to illustrate structure. They lack full repository implementations, dependency injection, transactions, exception handlers, or Spring Security configs required for production.
 
-### 19.1. DTO theo tác vụ
+### 19.1. Task-specific DTOs
 
 ~~~java
 record DeliveryDestinationResponse(
@@ -861,12 +861,12 @@ record ContextAccessRequest(
 ) {}
 ~~~
 
-DTO không chứa toàn bộ OrderEntity, tránh tự trả field mới ngoài mục đích.
+The DTO omits the full `OrderEntity`, preventing newly added out-of-purpose fields from leaking automatically.
 
-### 19.2. Không tin actor từ request body
+### 19.2. Do not trust actor from request body
 
 ~~~java
-// Pseudocode: actor lấy từ security context đã xác thực.
+// Pseudocode: actor comes from authenticated security context.
 @GetMapping("/delivery/orders/{orderId}/destination")
 public DeliveryDestinationResponse destination(
         @PathVariable String orderId) {
@@ -876,9 +876,9 @@ public DeliveryDestinationResponse destination(
 }
 ~~~
 
-Không lấy partner_id hoặc tenant_id do client tự khai làm bằng chứng quyền.
+Never use client-supplied `partner_id` or `tenant_id` as proof of permission.
 
-### 19.3. Kiểm tra context và projection
+### 19.3. Checking context and projection
 
 ~~~java
 public DeliveryDestinationResponse readDestination(
@@ -916,24 +916,24 @@ public DeliveryDestinationResponse readDestination(
 }
 ~~~
 
-### 19.4. Tránh tải raw trước authorization
+### 19.4. Avoid loading raw data before authorization
 
-Nếu controller load cả OrderEntity rồi ghi debug, data có thể lọt vào log trước khi bị từ chối. Nên lấy **metadata cần cho quyết định**, sau đó query **projection đúng field và record scope**; cần test cả đường success/error.
+If a controller loads the full `OrderEntity` and logs debug output, data may leak into logs before being denied. Fetch **metadata needed for the decision**, then query the **exact field projection and record scope**; test both success and error paths.
 
-### 19.5. Step-up cần reevaluate
+### 19.5. Step-up requires re-evaluation
 
-Sau khi user hoàn tất step-up, phải kiểm tra lại **assignment, tenant, purpose, expiry và resource state**; không dùng quyết định cũ để bypass thay đổi.
+Once a user completes step-up, re-check **assignment, tenant, purpose, expiry, and resource state**; never use a stale decision to bypass changes.
 
-### 19.6. Error cũng phải giảm dữ liệu
+### 19.6. Errors must also minimize data
 
-Không trả raw email, address, token hoặc danh sách ticket trong error response. Có thể dùng mã lỗi và trace reference an toàn. Việc dùng HTTP 403/404 cần nhất quán để tránh tiết lộ sự tồn tại của object ngoài scope nếu đây là rủi ro.
+Never return raw emails, addresses, tokens, or ticket lists in error responses. Use error codes and safe trace references. Return HTTP 403/404 consistently to avoid revealing out-of-scope object existence when that poses a risk.
 
-## 20. Database: record, column, view và quyền trực tiếp
+## 20. Database: records, columns, views, and direct access
 
-### 20.1. Scoped query
+### 20.1. Scoped queries
 
 ~~~sql
--- PostgreSQL-like SQL minh họa.
+-- Illustrative PostgreSQL-like SQL.
 SELECT
     o.order_id,
     o.shipping_address,
@@ -948,22 +948,22 @@ WHERE o.order_id = :requested_order_id
   AND o.order_status IN ('DISPATCHED', 'IN_DELIVERY');
 ~~~
 
-Các tham số đã xác minh phải đến từ server-side trusted identity/context. Query chỉ là một lớp enforcement; session assurance và purpose vẫn cần kiểm tra.
+Verified parameters must come from server-side trusted identity/context. The query is only one enforcement layer; session assurance and purpose still require verification.
 
 ### 20.2. Row-Level Security
 
-RLS có thể tăng khả năng hạn chế rows theo tenant/actor, nhưng phải kiểm tra:
+RLS can strengthen row restrictions by tenant/actor, provided you check:
 
-- Role owner/admin nào bypass RLS?
-- Session attributes có thể bị client ghi đè không?
-- Connection pool có reset context giữa request không?
-- UPDATE/DELETE/INSERT có được áp đúng?
-- View, function hoặc alternate account có bypass không?
-- Quyền field/column đã được giới hạn chưa?
+- Which owner/admin roles bypass RLS?
+- Can session attributes be overwritten by clients?
+- Does the connection pool reset context between requests?
+- Are UPDATE/DELETE/INSERT covered properly?
+- Can views, functions, or alternate accounts bypass it?
+- Are field/column permissions restricted?
 
-**RLS không tự xử lý purpose limitation hoặc output projection.**
+**RLS does not handle purpose limitation or output projection on its own.**
 
-### 20.3. View aggregate cho BI
+### 20.3. Aggregate views for BI
 
 ~~~sql
 CREATE VIEW order_reporting_summary AS
@@ -972,67 +972,67 @@ FROM orders
 GROUP BY product_group, order_status;
 ~~~
 
-Reporting role có thể chỉ được SELECT view được duyệt, không phải mọi raw field. Vẫn cần kiểm tra **tenant isolation, nhóm nhỏ và khả năng suy luận** trước khi xuất.
+A reporting role may be granted `SELECT` only on approved views, not raw fields. Still evaluate **tenant isolation, small groups, and inference risks** before output.
 
-### 20.4. Database direct access là đường vòng
+### 20.4. Direct database access is a bypass path
 
-API có thể bảo vệ đúng nhưng notebook/BI service account có SELECT raw table vẫn có thể bypass. Cần review effective grants và mọi đường export.
+APIs may enforce properly while a notebook/BI service account holding `SELECT` on raw tables bypasses them. Review effective grants and every export path.
 
-### 20.5. Tính nhất quán
+### 20.5. Consistency
 
-Assignment có thể đổi ngay sau khi service check. Có thể dùng **conditional query, row lock, transaction snapshot hoặc version check** tùy consistency model. Không khẳng định check ở đầu request bảo đảm dữ liệu đúng ở cuối.
+Assignments can change immediately after a service check. Use **conditional queries, row locks, transaction snapshots, or version checks** depending on the consistency model. Never claim a check at request start guarantees truth at request end.
 
-## 21. TOCTOU: context đổi giữa kiểm tra và sử dụng
+## 21. TOCTOU: context changing between check and use
 
-**Time-of-check to time-of-use (TOCTOU)** là khi dữ kiện tạo quyết định ALLOW không còn đúng tại lúc thao tác thực thi.
+**Time-of-check to time-of-use (TOCTOU)** occurs when facts producing an ALLOW decision no longer hold when the operation executes.
 
-### 21.1. Ví dụ
+### 21.1. Example
 
 ~~~text
-T1: Partner A được giao order_1.
-T2: PDP trả ALLOW.
-T3: Order_1 chuyển sang Partner B.
-T4: Export worker gửi địa chỉ cho Partner A.
+T1: Partner A is assigned order_1.
+T2: PDP returns ALLOW.
+T3: order_1 transfers to Partner B.
+T4: Export worker sends the address to Partner A.
 ~~~
 
-Nếu policy yêu cầu assignment còn hiệu lực khi phát dữ liệu, luồng này có vấn đề.
+If policy requires an active assignment at data release time, this flow is flawed.
 
-### 21.2. Hướng phòng ngừa
+### 21.2. Prevention approaches
 
-- Conditional query gắn assignment hiện hành.
-- Optimistic version check hoặc lock.
-- Short-lived scoped grant cộng revalidation.
-- Worker đánh giá lại quyền lúc chạy.
-- Kiểm tra lại trước download hoặc stream segment nhạy cảm.
+- Conditional queries bound to the active assignment.
+- Optimistic version checks or locks.
+- Short-lived scoped grants plus revalidation.
+- Workers re-evaluating permissions at run time.
+- Re-checking before downloads or sensitive stream segments.
 - Job cancellation/revocation.
-- Transactional outbox hoặc sự đồng bộ state phù hợp.
+- Transactional outbox or suitable state synchronization.
 
-Không thể tạo một transaction chung cho mọi DB, broker, vendor và browser. Hãy nêu **consistency model và residual risk**.
+A single distributed transaction across all DBs, brokers, vendors, and browsers is impossible. Document the **consistency model and residual risk**.
 
-### 21.3. Streaming và WebSocket
+### 21.3. Streaming and WebSockets
 
-Một stream được phép lúc bắt đầu có thể hết quyền giữa phiên. Xem nhu cầu **re-evaluation theo mốc/sự kiện**, lifetime ngắn và dừng phát raw theo chính sách.
+A stream permitted at connection time can lose authorization mid-session. Evaluate needs for **milestone/event-driven re-evaluation**, short lifetimes, and halting raw emission per policy.
 
-### 21.4. Export và download link
+### 21.4. Exports and download links
 
-Phê duyệt job lúc yêu cầu khác với quyền lúc job chạy và file được tải. Signed URL dài hạn hoặc file được cache có thể khiến revoke khó thực thi. Cần binding tới đúng actor/action/scope và expiry phù hợp.
+Approving a job at request time differs from permissions when the job runs and the file is downloaded. Long-lived signed URLs or cached files make revocation hard to enforce. Bind to the exact actor/action/scope with appropriate expirations.
 
-## 22. Authorization cache và revocation
+## 22. Authorization caching and revocation
 
-### 22.1. Các dữ kiện dễ stale
+### 22.1. Signals prone to staleness
 
-- Role/team membership.
-- Assignment/ownership.
-- Session assurance và expiry.
+- Role/team memberships.
+- Assignments/ownership.
+- Session assurance and expiry.
 - Device posture.
-- Risk score.
+- Risk scores.
 - Resource classification.
-- Purpose/policy version.
-- Tenant relationship.
+- Purpose/policy versions.
+- Tenant relationships.
 
-### 22.2. Cache key và invalidation
+### 22.2. Cache keys and invalidation
 
-Cần tính đến:
+Account for:
 
 ~~~text
 subject
@@ -1043,15 +1043,15 @@ policy version
 relevant session/context version
 ~~~
 
-Một cache chỉ theo user_id có thể dùng ALLOW của order_A cho order_B. Tuy nhiên thêm field vào key chưa đủ nếu assignment đổi; cần **invalidation, TTL hoặc cache bypass** theo mức rủi ro.
+A cache keyed only on `user_id` might reuse `order_A`’s ALLOW for `order_B`. Even adding fields to the key is insufficient when assignments change; use **invalidation, TTLs, or cache bypass** based on risk.
 
-### 22.3. Response cache
+### 22.3. Response caches
 
-Một PDP đã deny đúng vẫn có thể bị bypass nếu CDN/API cache trả response raw của actor khác. Kiểm soát cache theo identity/tenant và loại dữ liệu; tránh cache raw ở nơi không kiểm soát được access.
+Even when the PDP denies properly, a CDN/API cache can still serve another actor’s cached raw response. Partition caches by identity/tenant and data type; avoid caching raw data where access cannot be controlled.
 
 ### 22.4. Revocation lag
 
-Phải xác định và kiểm chứng mô hình thu hồi: revoke tại IAM, token, PDP cache, DB session, async job và download link. Không hứa thu hồi tức thời mọi nơi nếu hệ thống không bảo đảm.
+Define and test the revocation model across IAM, tokens, PDP caches, DB sessions, async jobs, and download links. Never promise instant universal revocation if the system does not guarantee it.
 
 ### 22.5. Test
 
@@ -1062,83 +1062,83 @@ THEN access stops allowing according to documented revocation semantics
 AND old response/cache does not expose data outside scope
 ~~~
 
-## 23. Tín hiệu thiếu, outage và safe fallback
+## 23. Missing signals, outages, and safe fallbacks
 
-### 23.1. Những lỗi có thể gặp
+### 23.1. Failures to anticipate
 
 - Assignment registry timeout.
 - Device posture unavailable.
-- Risk source trả UNKNOWN.
-- Policy store thiếu version.
-- Session/token verifier lỗi.
-- Resource chưa có data label.
-- Network header không qua trusted proxy.
+- Risk source returns UNKNOWN.
+- Policy store lacks version.
+- Session/token verifier failure.
+- Resource lacks a data label.
+- Network header did not traverse a trusted proxy.
 
-### 23.2. Không tự fail-open
+### 23.2. Never auto-fail-open
 
-| Tình huống | Hướng xử lý xem xét |
+| Situation | Handling to consider |
 |---|---|
-| Không xác minh actor | DENY |
-| Không xác minh ownership/assignment | DENY/defer |
-| Field nhạy cảm chưa có policy | DENY/review |
-| Risk service lỗi với raw export | Step-up/defer/deny theo policy |
-| Device posture bắt buộc nhưng thiếu | Không cấp raw |
-| Approved aggregate có thể phục vụ an toàn | Degraded read-only nếu được duyệt |
-| Policy store lỗi | Cached approved policy có hạn và scope rõ, hoặc deny |
+| Actor unverified | DENY |
+| Ownership/assignment unverified | DENY/defer |
+| Sensitive field lacks policy | DENY/review |
+| Risk service fails on raw export | Step-up/defer/deny per policy |
+| Mandatory device posture missing | Do not grant raw access |
+| Approved aggregate safely servable | Degraded read-only if pre-approved |
+| Policy store failure | Time-bounded scoped cached approved policy, or deny |
 
-### 23.3. Break-glass khác lỗi dịch vụ
+### 23.3. Break-glass differs from service outages
 
-Quyền khẩn cấp cần quy trình riêng với **identity, reason, scope, expiry, monitoring, post-review**, không tự bật mỗi khi risk/PDP timeout.
+Emergency access needs a dedicated workflow with **identity, reason, scope, expiry, monitoring, and post-review**—not auto-enabling whenever risk/PDP times out.
 
-### 23.4. Không để outage kéo dài vô hạn một quyền
+### 23.4. Do not let outages extend a grant indefinitely
 
-Cached allow trong chế độ giảm chức năng phải có thời hạn và giới hạn rõ. Unknown không đồng nghĩa allow mãi mãi hoặc “giữ mọi context” mãi mãi.
+Cached allows in degraded mode must have clear time bounds and scope limits. Unknown never means forever-allow or keeping every context signal active forever.
 
-### 23.5. Error an toàn
+### 23.5. Safe errors
 
-Không ghi toàn bộ PDP input/token/fingerprint vào logs để debug outage. Dùng metadata, reason code, trace reference và audit có giới hạn.
+Never log full PDP inputs, tokens, or fingerprints to debug outages. Use metadata, reason codes, trace references, and scoped audits.
 
-## 24. Bảo vệ chính các context signals
+## 24. Protecting context signals themselves
 
-### 24.1. Những thuộc tính có thể nhạy cảm
+### 24.1. Attributes that can be sensitive
 
-- Vị trí, IP, lịch sử di chuyển.
-- Device serial, fingerprint, inventory ứng dụng.
-- Sign-in patterns, hành vi tương tác.
-- Quan hệ actor–customer/ticket.
+- Locations, IPs, movement history.
+- Device serials, fingerprints, app inventories.
+- Sign-in patterns, interaction behavior.
+- Actor–customer/ticket relationships.
 - Case assignments.
-- Risk scores hoặc security alerts.
+- Risk scores or security alerts.
 
-### 24.2. Bảng necessity của context
+### 24.2. Context necessity table
 
-| Kiểm soát | Signal có thể đủ | Không mặc định cần |
+| Control | Potentially sufficient signal | Not needed by default |
 |---|---|---|
-| Xác thực actor | Verified identity/session | GPS history |
-| Kiểm tra partner | Assignment từ service đáng tin | Full customer profile |
-| Step-up | Auth time/assurance level | Audio/video liên tục |
+| Actor authentication | Verified identity/session | GPS history |
+| Partner check | Assignment from trusted service | Full customer profile |
+| Step-up | Auth time/assurance level | Continuous audio/video |
 | Managed device | Verified posture status | Full personal device inventory |
-| Access gateway | Trusted route context | Toàn lịch sử vị trí |
-| Abuse monitoring | Safe event metadata | Raw request body |
+| Access gateway | Trusted route context | Full location history |
+| Abuse monitoring | Safe event metadata | Raw request bodies |
 
-### 24.3. Purpose và retention riêng
+### 24.3. Dedicated purpose and retention
 
-Context signals là một tập dữ liệu cần có **purpose, classification, owner, người đọc, bên nhận, retention và cleanup**. Không tự giữ mãi chỉ vì gọi là “security telemetry”.
+Context signals are datasets needing **purpose, classification, owner, readers, recipients, retention, and cleanup**. Never retain them forever simply by calling them “security telemetry.”
 
-### 24.4. Giảm độ chi tiết
+### 24.4. Reducing granularity
 
-Nếu chỉ cần device posture pass/fail từ một nguồn có thể xác minh, không cần lưu serial và danh sách app. Nếu chỉ cần truy cập qua gateway tin cậy, không cần thu tọa độ người dùng.
+If only a pass/fail device posture from a verifiable source is needed, do not store serial numbers and installed app lists. If only trusted-gateway origin is needed, do not collect user coordinates.
 
-### 24.5. Độ chính xác và công bằng
+### 24.5. Accuracy and fairness
 
-GeoIP, risk score, loại thiết bị hoặc giờ hoạt động có false positives và có thể tác động bất cân xứng tới người dùng. Thiết kế cần **khả năng giải thích, review và xử lý ngoại lệ hợp lệ**.
+GeoIP, risk scores, device types, or work hours carry false positives and can disproportionately affect users. Designs need **explainability, review, and legitimate exception handling**.
 
-### 24.6. Tránh dùng bảo mật làm lý do theo dõi quá mức
+### 24.6. Avoid using security as an excuse for over-monitoring
 
-Giảm việc thu hành vi hoặc thiết bị không cần là một phần của chính **data minimization**; context-aware access không chỉ làm tăng số lượng tín hiệu thu thập.
+Reducing unnecessary behavioral or device collection is itself part of **data minimization**; context-aware access does not mean maximizing the number of collected signals.
 
-## 25. Logging, audit và monitoring
+## 25. Logging, auditing, and monitoring
 
-### 25.1. Audit metadata phù hợp
+### 25.1. Suitable audit metadata
 
 ~~~json
 {
@@ -1154,80 +1154,81 @@ Giảm việc thu hành vi hoặc thiết bị không cần là một phần c�
 }
 ~~~
 
-Không cần ghi raw address, token, MFA code, cookie, device fingerprint hoặc request body.
+Never log raw addresses, tokens, MFA codes, cookies, device fingerprints, or request bodies.
 
-### 25.2. Đừng log toàn bộ PDP input
+### 25.2. Do not log full PDP inputs
 
-PDP có thể có context nhạy cảm; log debug nguyên input dễ tạo bản sao PII. Dùng **audit allowlist**, access scope và retention riêng.
+PDP inputs can carry sensitive context; debug logging raw inputs easily duplicates PII. Use **audit allowlists**, access scopes, and dedicated retention.
 
-### 25.3. Audit cũng cần authorization
+### 25.3. Audits also require authorization
 
-Một security auditor có thể cần metadata theo case/time, không mặc định toàn bộ hồ sơ khách. Event reference cũng có thể liên kết tới cá nhân.
+A security auditor may need case/time-scoped metadata, not all customer records by default. Event references can still link to individuals.
 
-### 25.4. Decision và enforcement outcome
+### 25.4. Decisions and enforcement outcomes
 
-Nếu PDP DENY nhưng cached file vẫn được tải, audit quyết định chưa đủ. Khi có thể, đối chiếu **decision reference, enforcement result và data egress**, không cần raw payload.
+If the PDP returns DENY yet a cached file is downloaded, auditing only the decision is insufficient. Where possible, correlate **decision references, enforcement results, and data egress**, without raw payloads.
 
-### 25.5. Metrics cần ngữ cảnh
+### 25.5. Metrics need context
 
-Deny tăng có thể do lỗi client, policy drift, user đổi assignment hoặc lạm dụng; không tự kết luận deny cao là bảo mật tốt hay là có nhiều attacker.
+Rising denials may stem from client bugs, policy drift, assignment changes, or abuse; never conclude high denials automatically mean strong security or active attackers.
 
-## 26. Sharing, BI và quyền người nhận
+## 26. Sharing, BI, and recipient permissions
 
-### 26.1. Recipient là context
+### 26.1. Recipient is context
 
-Cùng một báo cáo có thể gửi Operations BI, Partner A/B, vendor và public dashboard, nhưng **purpose, record scope, allowed dimensions, export và retention** khác nhau.
+The same report may go to Operations BI, Partners A/B, vendors, and public dashboards, yet **purpose, record scope, allowed dimensions, exports, and retention** differ.
 
-### 26.2. Bulk export tách khỏi view
+### 26.2. Bulk export separated from view
 
-Một actor được xem dashboard không tự được CSV raw hay share link công khai. Kiểm tra approval, volume, exact output contract, recipient và download permissions riêng.
+An actor allowed to view a dashboard does not automatically receive raw CSVs or public share links. Separately check approval, volume, exact output contract, recipient, and download rights.
 
-### 26.3. Tính aggregate tại nguồn
+### 26.3. Compute aggregates at the source
 
-Nếu chỉ cần count theo tuần, không xuất email/địa chỉ sang BI. Tuy nhiên aggregate nhóm nhỏ hoặc truy vấn chồng lấn vẫn có thể tiết lộ thông tin; cần disclosure review.
+If only weekly counts are needed, do not export emails/addresses to BI. Still, small-group aggregates or overlapping queries can disclose information and require disclosure review.
 
 ### 26.4. Download links
 
-Signed URLs hoặc file tạm cần giới hạn actor/scope/time và quyền download theo kiến trúc. Một link dài hạn khó thu hồi sau role change.
+Signed URLs or temporary files must restrict actor/scope/time and download rights by architecture. Long-lived links are hard to revoke after role changes.
 
-### 26.5. Bản sao downstream
+### 26.5. Downstream copies
 
-Revoke API không tự xóa CSV, BI extract, notebook artifact hoặc bản vendor. Phải có retention/deletion và quy trình thu hồi/xử lý riêng theo bản sao.
-## 27. Retention, legal hold, backup và môi trường test
+Revoking an API does not erase CSVs, BI extracts, notebook artifacts, or vendor copies. Maintain retention/deletion and copy-handling workflows per copy.
 
-### 27.1. Access restriction không thay deletion
+## 27. Retention, legal holds, backups, and test environments
 
-Một record bị hạn chế quyền vẫn có thể tồn tại ở DB, log, cache, backup và file xuất. Retention quyết định **khi nào còn căn cứ giữ**, còn context-aware access quyết định **ai được dùng phần nào**.
+### 27.1. Access restriction does not replace deletion
 
-### 27.2. Held data không tự cho phép raw access
+A restricted record can still exist in DBs, logs, caches, backups, and exported files. Retention governs **when grounds to retain remain**, whereas context-aware access governs **who may use which parts**.
 
-Legal hold có thể yêu cầu bảo toàn chứng cứ cụ thể nhưng không cho phép mọi support agent, BI service hoặc AI tool đọc lại raw evidence. Reviewer phải có case scope, quyền và purpose đúng.
+### 27.2. Held data does not automatically permit raw access
 
-### 27.3. Restore cần áp context hiện hành
+Legal holds may require preserving specific evidence without allowing every support agent, BI service, or AI tool to re-read raw evidence. Reviewers require proper case scope, permissions, and purpose.
 
-Backup có thể chứa trạng thái quyền, assignment hoặc dữ liệu đã bị xóa. Khi restore cần đối soát:
+### 27.3. Restores must apply current context
 
-- Effective access policy/role.
-- Deletion/restriction ledger.
-- Active holds và case scope.
-- Tenant/assignment state.
-- Field classification và retention.
+Backups may hold old permissions, assignments, or deleted data. Upon restore, reconcile:
 
-Không mở quyền dữ liệu chỉ vì snapshot cũ từng được tạo hợp lệ.
+- Effective access policies/roles.
+- Deletion/restriction ledgers.
+- Active holds and case scopes.
+- Tenant/assignment states.
+- Field classifications and retention.
+
+Never reopen data access merely because an old snapshot was validly created.
 
 ### 27.4. Non-production
 
-Developer cần thử nghiệm, nhưng không mặc định có quyền production PII. Dùng **synthetic fixtures** khi có thể. Nếu ngoại lệ dùng production-derived data được duyệt, phải giới hạn trường, bản ghi, môi trường, người nhận và thời hạn, đồng thời có cleanup.
+Developers need to test, without default rights to production PII. Use **synthetic fixtures** whenever possible. Where approved exceptions allow production-derived data, bound fields, records, environments, recipients, and durations, and enforce cleanup.
 
-### 27.5. Các đường vòng của quyền
+### 27.5. Permission bypass paths
 
-API có thể lọc đúng raw address nhưng một nhân viên lại tải qua APM, object storage hay backup. Cần phân quyền và data minimization cho **mọi nơi dữ liệu được nhân bản hoặc quan sát**.
+An API may filter raw addresses properly while an employee downloads them via APM, object storage, or backups. Enforce authorization and data minimization across **everywhere data is replicated or observed**.
 
-## 28. AI, RAG và tool authorization theo ngữ cảnh
+## 28. Context-aware AI, RAG, and tool authorization
 
-### 28.1. Prompt không phải policy engine
+### 28.1. Prompts are not policy engines
 
-Một system prompt yêu cầu “chỉ xem ticket của người dùng” không thay kiểm tra ở **retriever, vector store, tool gateway và domain service**.
+A system prompt saying “only view the user’s tickets” does not replace checks at **retrievers, vector stores, tool gateways, and domain services**.
 
 ### 28.2. Retrieval scope
 
@@ -1239,62 +1240,62 @@ THEN document_B is excluded from retrieved context
 AND no tool call can bypass that boundary
 ~~~
 
-Không chỉ kiểm tra generated answer. Nếu raw document_B được đưa vào prompt nhưng model không nhắc lại, dữ liệu vẫn đã đi qua một boundary không được phép.
+Do not check only the generated answer. If raw `document_B` enters the prompt and the model omits mentioning it, the data has already crossed an unauthorized boundary.
 
 ### 28.3. Prompt minimization
 
-Support assistant chỉ cần trạng thái ticket nên context builder không mặc định gửi shipping_address, payment_reference và toàn bộ support notes.
+If a support assistant only needs ticket status, the context builder should not include `shipping_address`, `payment_reference`, and full support notes by default.
 
 ### 28.4. Adaptive tool rights
 
-Một AI agent có thể được dùng **READ_TICKET_SUMMARY**, nhưng **EXPORT_CASE_DATA** hoặc **SEND_EMAIL_TO_CUSTOMER** cần quyền/approval riêng theo actor, resource và purpose.
+An AI agent may use `READ_TICKET_SUMMARY`, whereas `EXPORT_CASE_DATA` or `SEND_EMAIL_TO_CUSTOMER` requires separate permissions/approvals by actor, resource, and purpose.
 
-### 28.5. Provider là recipient
+### 28.5. Providers are recipients
 
-Nếu gửi data tới AI provider ngoài, cần review dữ liệu nào, mục đích, hợp đồng/cấu hình, retention và onward sharing. Không suy diễn provider cụ thể luôn lưu hoặc luôn xóa dữ liệu nếu chưa xác minh cấu hình.
+When sending data to external AI providers, review which data, purpose, contract/configuration, retention, and onward sharing apply. Never assume a given provider always retains or always deletes data without verifying configuration.
 
-### 28.6. Audit an toàn
+### 28.6. Safe auditing
 
-Không log raw prompt có PII để giải thích một tool bị deny. Dùng action, purpose, resource reference, policy version và reason code thích hợp.
+Do not log raw prompts containing PII to explain a denied tool call. Use action, purpose, resource reference, policy version, and suitable reason codes.
 
-## 29. Threat model cho context-aware access
+## 29. Threat model for context-aware access
 
-| Threat | Điểm yếu | Kiểm soát gợi ý |
+| Threat | Weakness | Suggested control |
 |---|---|---|
-| Header spoofing | Tin client-provided role/IP | Trusted identity và proxy |
-| BOLA/IDOR | Chỉ kiểm tra role | Ownership/assignment per object |
-| Cross-tenant leak | Thiếu tenant trong query | Scoped query/RLS và test |
-| Attribute tampering | Client tự khai posture/purpose | Verified PIP source |
-| Stale permission | Cache ALLOW quá lâu | Invalidation/revalidation |
-| TOCTOU | Assignment đổi trước lúc xuất | Transaction/version check |
-| PDP outage fail-open | UNKNOWN trở thành ALLOW | Safe fallback |
-| Overbroad admin | Admin được READ_RAW | Tách quyền quản trị và dữ liệu |
-| Bulk enumeration | Lặp READ_ONE hàng loạt | Record checks và volume controls |
-| UI-only masking | API vẫn trả raw | Server projection |
-| Shared service account | Quyền workload lẫn nhau | Identity riêng, scope ngắn |
-| Decision/enforcement gap | PEP bỏ qua obligations | Integration assertions |
-| Audit data leak | Log full context | Audit allowlist/redaction |
-| Privacy over-collection | Risk engine thu GPS liên tục | Context necessity review |
-| AI tool bypass | Prompt được coi là quyền | Tool-side policy |
-| Restore/replay old state | Rights/deletion bị đảo | Lifecycle reconciliation |
+| Header spoofing | Trusting client-provided role/IP | Trusted identity and proxies |
+| BOLA/IDOR | Checking role only | Per-object ownership/assignment |
+| Cross-tenant leak | Missing tenant filter in queries | Scoped queries/RLS and tests |
+| Attribute tampering | Client self-asserts posture/purpose | Verified PIP sources |
+| Stale permissions | ALLOW cached too long | Invalidation/revalidation |
+| TOCTOU | Assignment changes before emission | Transactions/version checks |
+| PDP outage fail-open | UNKNOWN turns into ALLOW | Safe fallbacks |
+| Overbroad admin | Admins get `READ_RAW` | Separate admin and data permissions |
+| Bulk enumeration | Looping `READ_ONE` repeatedly | Record checks and volume controls |
+| UI-only masking | API still returns raw | Server projections |
+| Shared service accounts | Shared workload permissions | Separate identities, narrow scopes |
+| Decision/enforcement gap | PEP skips obligations | Integration assertions |
+| Audit data leak | Logging full context | Audit allowlists/redaction |
+| Privacy over-collection | Risk engine collects continuous GPS | Context necessity reviews |
+| AI tool bypass | Prompt treated as permission | Tool-side policies |
+| Restore/replay old state | Rights/deletions reversed | Lifecycle reconciliation |
 
-### 29.1. Năm câu hỏi khi threat-model
+### 29.1. Five questions for threat modeling
 
-1. Có cách **giả mạo hoặc làm stale** tín hiệu context không?
-2. Có actor có role đúng nhưng **record/field/purpose sai** không?
-3. PDP có thể ra quyết định đúng mà **PEP không áp đủ obligations** không?
-4. Có bản sao hay signed link tồn tại sau khi **revocation** không?
-5. Bản thân context signals có bị thu thập, lưu hoặc chia sẻ **quá mức** không?
+1. Can context signals be **spoofed or made stale**?
+2. Can an actor have the right role yet the **wrong record/field/purpose**?
+3. Can the PDP decide properly while the **PEP fails to enforce all obligations**?
+4. Do copies or signed links persist after **revocation**?
+5. Are context signals themselves collected, stored, or shared **excessively**?
 
-### 29.2. Context-aware không thay security cơ bản
+### 29.2. Context-aware controls do not replace baseline security
 
-MFA, mTLS hoặc risk score không sửa được SQL query thiếu tenant filter và API serialize full entity. Cần ưu tiên sửa **identity, authorization, data minimization và enforcement**.
+MFA, mTLS, or risk scores cannot fix a SQL query missing a tenant filter or an API serializing full entities. Prioritize fixing **identity, authorization, data minimization, and enforcement**.
 
-## 30. Bộ kiểm thử Context-aware access
+## 30. Context-aware access test suite
 
-Các test sau là **đặc tả**, chưa phải kết quả chạy trên hệ thống thật. Dùng synthetic records và test principals; không dùng dữ liệu cá nhân production để tạo điều kiện rủi ro.
+The following tests are **specifications**, not execution results from a real system. Use synthetic records and test principals; never use production personal data to construct risky conditions.
 
-### 30.1. Đúng role, sai assignment
+### 30.1. Right role, wrong assignment
 
 ~~~text
 GIVEN partner_A has DELIVERY_PARTNER role
@@ -1304,7 +1305,7 @@ THEN access is denied
 AND no raw destination appears in response or logs
 ~~~
 
-### 30.2. Assignment đổi sau check
+### 30.2. Assignment changed after check
 
 ~~~text
 GIVEN partner_A is assigned order_A at T1
@@ -1313,7 +1314,7 @@ THEN the required context is revalidated
 AND partner_A does not receive data outside current scope
 ~~~
 
-### 30.3. Sai tenant
+### 30.3. Wrong tenant
 
 ~~~text
 GIVEN support_agent belongs to tenant_A
@@ -1321,7 +1322,7 @@ WHEN it requests tenant_B resources
 THEN access is denied across GET, SEARCH, EXPORT and DOWNLOAD
 ~~~
 
-### 30.4. Step-up không thay quyền
+### 30.4. Step-up does not replace permissions
 
 ~~~text
 GIVEN actor is not assigned ticket_B
@@ -1329,7 +1330,7 @@ WHEN actor completes strong authentication
 THEN access to ticket_B remains denied
 ~~~
 
-### 30.5. Step-up đúng workflow
+### 30.5. Step-up in the right workflow
 
 ~~~text
 GIVEN actor has approved case permission
@@ -1339,7 +1340,7 @@ THEN step-up is required
 AND no raw evidence is emitted before successful reevaluation
 ~~~
 
-### 30.6. Device signal giả
+### 30.6. Spoofed device signal
 
 ~~~text
 GIVEN caller sends managed_device=true as client JSON
@@ -1347,7 +1348,7 @@ WHEN no trusted posture verification exists
 THEN it does not gain privileged raw access
 ~~~
 
-### 30.7. IP/header giả
+### 30.7. Spoofed IP/header
 
 ~~~text
 GIVEN client injects an untrusted forwarded IP header
@@ -1355,7 +1356,7 @@ WHEN network trust policy evaluates access
 THEN the header cannot grant privileged access
 ~~~
 
-### 30.8. PIP không sẵn sàng
+### 30.8. PIP unavailable
 
 ~~~text
 GIVEN assignment registry is unavailable
@@ -1373,7 +1374,7 @@ THEN deployment/runtime checks detect the mismatch
 AND old permission is not silently treated as current
 ~~~
 
-### 30.10. Thêm field mới
+### 30.10. Adding a new field
 
 ~~~text
 GIVEN orders adds recipient_personal_note
@@ -1381,7 +1382,7 @@ WHEN partner calls the existing API
 THEN this field is absent until an independent approval
 ~~~
 
-### 30.11. JIT hết hạn
+### 30.11. Expired JIT
 
 ~~~text
 GIVEN JIT privilege expires at time T
@@ -1406,7 +1407,7 @@ WHEN tenant_B requests an unrelated resource
 THEN no cache key collision leaks tenant_A data
 ~~~
 
-### 30.14. Stream dài
+### 30.14. Long-lived stream
 
 ~~~text
 GIVEN a stream starts under valid permission
@@ -1415,7 +1416,7 @@ THEN further restricted events stop according to the
      documented revocation model
 ~~~
 
-### 30.15. Async job sau khi thu hồi
+### 30.15. Async job after revocation
 
 ~~~text
 GIVEN an export job was requested before assignment changed
@@ -1423,7 +1424,7 @@ WHEN the job runs or the file is downloaded after revocation
 THEN required context is revalidated at the right boundary
 ~~~
 
-### 30.16. Risk service lỗi
+### 30.16. Risk service failure
 
 ~~~text
 GIVEN bulk export depends on approved risk signals
@@ -1440,7 +1441,7 @@ WHEN allow, deny, timeout and error paths execute
 THEN raw marker is absent from unauthorized logs and traces
 ~~~
 
-### 30.18. Purpose và recipient không khớp
+### 30.18. Mismatched purpose and recipient
 
 ~~~text
 GIVEN reporting workload is approved for aggregate counts
@@ -1483,7 +1484,7 @@ THEN current authorization and deletion rules are reconciled
 AND old permissions do not reopen restricted data
 ~~~
 
-### 30.23. Luồng hợp lệ vẫn chạy
+### 30.23. Legitimate flows still work
 
 ~~~text
 GIVEN partner_A is assigned order_A
@@ -1493,32 +1494,32 @@ THEN only necessary fields are returned
 AND the legitimate task remains available
 ~~~
 
-### 30.24. Lưu ý về coverage
+### 30.24. Note on coverage
 
-Một test DENY tại controller không chứng minh database, GraphQL endpoint, batch export, broker hay object storage đều đã được bảo vệ. Phải có **ma trận điểm thực thi và đường dữ liệu** theo phạm vi.
+A DENY test at the controller does not prove the database, GraphQL endpoint, batch exports, broker, or object storage are protected. Maintain a scoped **matrix of enforcement points and data paths**.
 
-## 31. Metrics, observability và evidence
+## 31. Metrics, observability, and evidence
 
-| Metric | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 |---|---|
-| Policy decision coverage | API/export/DB path nào có PEP? |
-| Field projection compliance | Có field ngoài allowlist không? |
-| BOLA/cross-tenant findings | Có truy cập sai record/tenant không? |
-| Context source freshness | Signal có đủ mới không? |
-| PDP/PIP error rate | Decision pipeline có ổn định không? |
-| Step-up completion/failure | Control có gây từ chối nhầm không? |
-| False-deny/false-allow findings | Policy sai trong trường hợp nào? |
-| Revocation propagation lag | Quyền mất bao lâu để thu hồi? |
-| Decision cache age | ALLOW có tồn tại sau thay đổi không? |
-| Bulk export count/volume | Có hành động lớn ngoài nhiệm vụ? |
-| Policy drift | Service nào chạy version cũ? |
-| Unreviewed context signals | Signal nào chưa có purpose/retention? |
-| Audit raw field exposure | Log có raw context thừa không? |
-| AI/tool scope violations | Retrieval/tool có vượt quyền? |
-| Partner review coverage | Quyền partner được review tới đâu? |
-| Accessibility/false positives | Những actor hợp lệ bị cản không thích đáng? |
+| Policy decision coverage | Which API/export/DB paths have PEPs? |
+| Field projection compliance | Are any fields outside the allowlist? |
+| BOLA/cross-tenant findings | Is there out-of-scope record/tenant access? |
+| Context source freshness | Are signals sufficiently fresh? |
+| PDP/PIP error rate | Is the decision pipeline stable? |
+| Step-up completion/failure | Are controls causing false denials? |
+| False-deny/false-allow findings | Under what cases does the policy err? |
+| Revocation propagation lag | How long does revocation take? |
+| Decision cache age | Does ALLOW persist after changes? |
+| Bulk export count/volume | Are there large out-of-duty operations? |
+| Policy drift | Which services run stale versions? |
+| Unreviewed context signals | Which signals lack purpose/retention? |
+| Audit raw field exposure | Do logs hold excess raw context? |
+| AI/tool scope violations | Are retrievals/tools exceeding permissions? |
+| Partner review coverage | How far are partner permissions reviewed? |
+| Accessibility/false positives | Are valid actors unduly blocked? |
 
-### 31.1. Evidence minh họa
+### 31.1. Illustrative evidence
 
 ~~~json
 {
@@ -1531,21 +1532,21 @@ Một test DENY tại controller không chứng minh database, GraphQL endpoint,
 }
 ~~~
 
-**PASS chỉ có ý nghĩa ở điểm thực đã quan sát**, không chứng minh mọi dataflow đều không rò.
+**PASS applies only at the observed enforcement points**; it does not prove every dataflow is leak-free.
 
-### 31.2. Không dùng metrics để thu thập quá mức
+### 31.2. Do not use metrics to over-collect
 
-Dùng reason codes, aggregate counts và policy IDs khi có thể; không lưu toàn raw GPS, device fingerprint, request body chỉ để xây dashboard an ninh.
+Use reason codes, aggregate counts, and policy IDs wherever possible; never store raw GPS, device fingerprints, or request bodies just to build security dashboards.
 
-### 31.3. Decision và outcome
+### 31.3. Decisions and outcomes
 
-Cần theo dõi cả **quyết định** và **việc thực thi**. Nếu PDP DENY nhưng cached file vẫn tải được, metric decision alone có thể không phát hiện.
+Monitor both **decisions** and **enforcement**. If the PDP denies while cached files remain downloadable, decision metrics alone will miss it.
 
 ## 32. Case study: Order Platform
 
-### 32.1. Bối cảnh
+### 32.1. Context
 
-Hệ thống gồm Customer Web/Mobile, Order Service, Orders DB, Delivery API, Support Portal, Finance Adapter, BI, Log/APM, Backup/Test và AI Support Assistant.
+The system includes Customer Web/Mobile, Order Service, Orders DB, Delivery API, Support Portal, Finance Adapter, BI, Logs/APM, Backup/Test, and an AI Support Assistant.
 
 ~~~text
 order_id
@@ -1562,42 +1563,42 @@ assignment_id
 completed_at
 ~~~
 
-### 32.2. Thiết kế ban đầu
+### 32.2. Initial design
 
-- Mọi support agent xem mọi ticket vì role SUPPORT_AGENT.
-- Partner có scope orders.read và gửi order_id tùy ý.
-- Controller serialize toàn OrderEntity.
-- BI có SELECT * trên orders.
-- HTTP filter ghi raw body vào APM.
-- Export job chạy sau khi assignment hết hiệu lực.
-- Policy service timeout thì code ALLOW.
+- All support agents view all tickets due to the `SUPPORT_AGENT` role.
+- Partners hold `orders.read` scope and pass arbitrary `order_id`.
+- Controllers serialize the entire `OrderEntity`.
+- BI holds `SELECT *` on `orders`.
+- HTTP filters log raw bodies to APM.
+- Export jobs run after assignments expire.
+- When the policy service times out, code defaults to ALLOW.
 
-### 32.3. Các nguy cơ
+### 32.3. Risks
 
-1. BOLA/IDOR do thiếu kiểm tra assignment.
-2. Raw PII lộ do full entity serialization.
+1. BOLA/IDOR from missing assignment checks.
+2. Raw PII exposed via full entity serialization.
 3. Cross-tenant data access.
-4. Quyền cũ được dùng trong async job.
-5. Fail-open khi context bị thiếu.
-6. BI, APM và backup thành đường vòng raw access.
-7. Security telemetry thu quá nhiều vị trí/hành vi.
-8. PDP policy không được PEP áp nhất quán.
+4. Stale permissions used in async jobs.
+5. Fail-open when context is missing.
+6. BI, APM, and backups acting as raw bypass paths.
+7. Security telemetry collecting excessive location/behavioral data.
+8. PDP policies not consistently enforced by PEPs.
 
-### 32.4. Thiết kế mục tiêu
+### 32.4. Target design
 
-| Subject | Action | Context và output |
+| Subject | Action | Context and output |
 |---|---|---|
-| Customer | READ_OWN_ORDER_SUMMARY | Ownership, tenant, DTO summary |
-| Delivery Partner | READ_ASSIGNED_DESTINATION | Active assignment, state, purpose, projection |
-| Support Agent | READ_ASSIGNED_TICKET | Ticket assignment, field scope |
-| Finance Operator | READ_PAYMENT_REFERENCE | Transaction scope, financial purpose, assurance |
-| Reporting Workload | READ_APPROVED_AGGREGATE | Approved view, không raw contacts |
-| SRE | VIEW_OPERATIONAL_METADATA | Health/metrics, không mặc định PII |
-| Retention Worker | APPLY_LIFECYCLE_ACTION | Approved policy/holds, scope/version |
-| AI Support Tool | SUMMARIZE_ASSIGNED_CASE | Retrieval/tool scope, minimal context |
-| Backup Operator | CONTROLLED_RESTORE | Privileged flow, reconcile current rights |
+| Customer | `READ_OWN_ORDER_SUMMARY` | Ownership, tenant, DTO summary |
+| Delivery Partner | `READ_ASSIGNED_DESTINATION` | Active assignment, state, purpose, projection |
+| Support Agent | `READ_ASSIGNED_TICKET` | Ticket assignment, field scope |
+| Finance Operator | `READ_PAYMENT_REFERENCE` | Transaction scope, financial purpose, assurance |
+| Reporting Workload | `READ_APPROVED_AGGREGATE` | Approved view, no raw contacts |
+| SRE | `VIEW_OPERATIONAL_METADATA` | Health/metrics, no PII by default |
+| Retention Worker | `APPLY_LIFECYCLE_ACTION` | Approved policies/holds, scope/version |
+| AI Support Tool | `SUMMARIZE_ASSIGNED_CASE` | Retrieval/tool scope, minimal context |
+| Backup Operator | `CONTROLLED_RESTORE` | Privileged flow, reconcile current rights |
 
-### 32.5. Luồng partner
+### 32.5. Partner flow
 
 ~~~mermaid
 flowchart TD
@@ -1605,96 +1606,96 @@ flowchart TD
     B --> C["Resolve tenant + active assignment"]
     C --> D["Fetch metadata + purpose policy"]
     D --> E{"Context and assurance valid?"}
-    E -- "Không" --> F["DENY / safe challenge"]
-    E -- "Có" --> G["Scoped DB query"]
+    E -- "No" --> F["DENY / safe challenge"]
+    E -- "Yes" --> G["Scoped DB query"]
     G --> H["Server field projection"]
     H --> I["Minimal response + safe audit"]
 ~~~
 
-### 32.6. Khi thay assignment
+### 32.6. When assignment changes
 
-Tại T1 Partner A giao order_123, T2 chuyển cho Partner B. Sau T2, A không được tiếp tục xem raw destination chỉ vì token chưa hết hạn. Cần revalidate theo consistency model.
+At T1 Partner A delivers `order_123`; at T2 it is reassigned to Partner B. After T2, A must not continue reading raw destinations simply because the token has not expired. Revalidate under the consistency model.
 
-### 32.7. Khi thêm field
+### 32.7. When adding a field
 
-Field mới **delivery_personal_note** không tự đi vào partner response hoặc BI. Cần data owner review category/necessity, rồi cập nhật policy/contract nếu thật sự cần.
+A new field `delivery_personal_note` does not enter partner responses or BI automatically. Data owners must review category/necessity and update policies/contracts only if genuinely required.
 
-### 32.8. Khi report cần thêm chiều nhóm
+### 32.8. When reports add grouping dimensions
 
-BI chỉ cần count theo tuần, nhưng một báo cáo nhóm theo vùng nhỏ có thể tiết lộ membership. Context-aware policy cần cả recipient scope và **disclosure review**.
+BI needs only weekly counts, yet a report grouped by tiny regions can reveal membership. Context-aware policies need both recipient scope and **disclosure reviews**.
 
-### 32.9. Triển khai theo giai đoạn
+### 32.9. Phased rollout
 
-1. Inventory actor, asset, API, event, DB, log, downstream recipients.
-2. Classify/label field và purpose–necessity mapping.
-3. Define permission theo action, assignment, state, session, source trust.
-4. Separate DTOs, scoped queries và aggregate views.
-5. Implement PEP/PDP/PIP theo quy mô phù hợp.
-6. Handle cache invalidation, TOCTOU, async job và outage.
-7. Review service grants, BI/export, partner và AI tool.
-8. Test allow/deny, wrong tenant, field, device, expiry, log và restore.
-9. Monitor drift, revoke stale access và kiểm tra egress.
-10. Re-review khi schema, purpose, risk signal hoặc recipient thay đổi.
+1. Inventory actors, assets, APIs, events, DBs, logs, and downstream recipients.
+2. Classify/label fields and map purpose–necessity.
+3. Define permissions by action, assignment, state, session, and source trust.
+4. Separate DTOs, scoped queries, and aggregate views.
+5. Implement PEP/PDP/PIP scaled appropriately.
+6. Handle cache invalidation, TOCTOU, async jobs, and outages.
+7. Review service grants, BI/exports, partners, and AI tools.
+8. Test allow/deny, wrong tenants, fields, devices, expiry, logs, and restores.
+9. Monitor drift, revoke stale access, and check egress.
+10. Re-review when schemas, purposes, risk signals, or recipients change.
 
-### 32.10. Đừng chỉ thêm risk engine
+### 32.10. Do not just add a risk engine
 
-Nếu ứng dụng vẫn BOLA và SELECT *, việc thêm MFA/device signal không khắc phục được lỗi gốc. **Record/field/purpose minimization phải được giải quyết cùng enforcement.**
+If the application still has BOLA and `SELECT *`, adding MFA/device signals does not fix the root flaw. **Record/field/purpose minimization must be solved alongside enforcement.**
 
-## 33. Sai lầm thường gặp
+## 33. Common mistakes
 
-| Sai lầm | Hậu quả | Khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Có role là đủ | Không kiểm tra assignment/tenant | ReBAC/record context |
-| MFA xong được đọc mọi record | Assurance không phải quyền | Recheck scope |
-| Risk thấp được export raw | Purpose vẫn có thể sai | Necessity và permission |
-| Tin VPN/VPC | Workload có thể bị lộ | Verified identity và per-resource |
-| Client gửi managed_device=true | Signal giả | Trusted posture |
-| IP là vị trí chắc chắn | GeoIP sai/VPN | Dùng signal có giới hạn |
-| Thu mọi GPS vì security | Context bị thu thập thừa | Signal minimization |
-| ALLOW rồi trả full entity | Field ngoài mục đích | Server projection |
-| UI che thì an toàn | API vẫn raw | Wire-level check |
-| JWT orders.read cho mọi đơn | BOLA | Per-record checks |
-| Chỉ check lúc tạo async job | Quyền thay đổi | Reevaluate lúc chạy/tải |
-| Cache ALLOW vô hạn | Stale rights | TTL/invalidation |
-| Check assignment trước query là atomic | TOCTOU | Conditional query/version |
-| Policy lỗi thì ALLOW | Fail-open | Safe fallback |
-| Unknown field thành PUBLIC | Schema mới lộ PII | Deny/review |
-| PDP cho limits, PEP bỏ qua | Enforcement gap | Contract/integration tests |
-| BI chỉ SELECT là quyền hẹp | SELECT bảng raw vẫn lộ | View/projection |
-| Một lần device posture đủ mãi | Context thay đổi | Freshness/recheck |
-| Step-up dùng cho mọi action | Nâng scope sai | Bind action/session |
-| Log toàn context | Tạo bản sao nhạy cảm | Audit allowlist |
-| Admin luôn READ_RAW | Quyền quá rộng | Separation of duties |
-| Partner API key được xem mọi đơn | Sai assignment | Scope theo task |
-| AI prompt là authorization | Tool có thể bypass | Tool-side policy |
-| Restore cũ cho dùng ngay | Stale rights/resurrection | Reconcile lifecycle |
-| Deny rate cao là tốt | Có thể false positive | Theo dõi ngữ cảnh |
-| Chỉ test happy path | Không phát hiện bypass | Negative tests |
-| YAML policy đã đủ | Runtime có thể khác | Effective enforcement QA |
+| Holding a role is enough | Ignores assignment/tenant | ReBAC/record context |
+| MFA unlocks all records | Assurance is not permission | Re-check scope |
+| Low risk permits raw export | Purpose may still be wrong | Necessity and permissions |
+| Trusting VPN/VPC | Workloads can be compromised | Verified identities and per-resource checks |
+| Client sends `managed_device=true` | Spoofed signal | Trusted posture |
+| IP equals certain location | GeoIP errors/VPNs | Use bounded signals |
+| Collecting full GPS for security | Context over-collected | Signal minimization |
+| ALLOW then returning full entity | Out-of-purpose fields | Server projection |
+| UI hiding equals safety | API still raw | Wire-level checks |
+| JWT `orders.read` for all orders | BOLA | Per-record checks |
+| Checking only at async job creation | Permissions change | Re-evaluate at run/download |
+| Indefinite ALLOW cache | Stale rights | TTL/invalidation |
+| Pre-query assignment check is atomic | TOCTOU | Conditional queries/versions |
+| Policy failure defaults to ALLOW | Fail-open | Safe fallbacks |
+| Unknown field becomes PUBLIC | New schema leaks PII | Deny/review |
+| PDP emits limits, PEP skips them | Enforcement gap | Contract/integration tests |
+| BI SELECT-only is narrow | SELECT on raw table still leaks | Views/projections |
+| One device posture lasts forever | Context changes | Freshness/re-checks |
+| Step-up applies to all actions | Wrong scope elevation | Bind action/session |
+| Logging full context | Creates sensitive copies | Audit allowlists |
+| Admins always get `READ_RAW` | Overly broad privileges | Separation of duties |
+| Partner API key views all orders | Wrong assignment | Task scoping |
+| AI prompt acts as authorization | Tools can bypass | Tool-side policies |
+| Old restores served immediately | Stale rights/resurrection | Reconcile lifecycle |
+| High denial rate is good | Possible false positives | Monitor contextually |
+| Testing only happy paths | Bypasses go undetected | Negative tests |
+| YAML policy alone suffices | Runtime may differ | Effective enforcement QA |
 
-## 34. Bài tập thực hành: Context-aware access cho Order Platform
+## 34. Practice exercise: Context-aware access for Order Platform
 
-**Tình huống:** Order Platform xử lý customer, support, delivery partner, BI và AI tool. Hiện backend chỉ kiểm tra role, còn response serialize nguyên entity.
+**Scenario:** Order Platform serves customers, support, delivery partners, BI, and AI tools. Currently the backend checks only roles, and responses serialize full entities.
 
-### 34.1. Yêu cầu
+### 34.1. Requirements
 
-1. Lập inventory actor, resource, field, classification, purpose, action.
-2. Nêu tối thiểu tám context attributes cùng **trusted source, freshness và retention**.
-3. Thiết kế policy READ_ASSIGNED_DELIVERY_DESTINATION cho đúng tenant/assignment/state.
-4. Tạo policy DOWNLOAD_CASE_EVIDENCE với step-up/approval phù hợp.
-5. Giải thích vì sao step-up không cấp quyền với ticket khác.
-6. Quy định hành vi khi assignment PIP/PDP không khả dụng.
-7. Thiết kế scoped SQL query và DTO chỉ trả các field cần.
-8. Viết response contract khác nhau cho customer, partner và BI.
-9. Mô tả race giữa check và assignment change, cơ chế chống TOCTOU.
-10. Thiết kế revoke/cache expiry tests.
-11. Đề xuất giảm thu GPS/device fingerprint không cần.
-12. Thiết kế audit không log raw signals.
-13. Viết negative tests cho BOLA, tenant, field, action, time, device spoof, async export.
-14. Xử lý retention/legal hold, backup restore và AI tool scope.
-15. Đề xuất metrics và evidence nghiệm thu.
+1. Inventory actors, resources, fields, classifications, purposes, and actions.
+2. List at least eight context attributes with **trusted sources, freshness, and retention**.
+3. Design a `READ_ASSIGNED_DELIVERY_DESTINATION` policy enforcing tenant/assignment/state.
+4. Create a `DOWNLOAD_CASE_EVIDENCE` policy with appropriate step-up/approval.
+5. Explain why step-up does not grant access to other tickets.
+6. Specify behavior when assignment PIP/PDP is unavailable.
+7. Design scoped SQL queries and DTOs returning only needed fields.
+8. Write distinct response contracts for customers, partners, and BI.
+9. Describe races between checks and assignment changes, plus anti-TOCTOU controls.
+10. Design revocation/cache expiry tests.
+11. Propose ways to stop collecting unnecessary GPS/device fingerprints.
+12. Design audits without logging raw signals.
+13. Write negative tests for BOLA, tenant, field, action, time, device spoofing, and async exports.
+14. Handle retention/legal holds, backup restores, and AI tool scopes.
+15. Propose acceptance metrics and evidence.
 
-### 34.2. Hướng policy
+### 34.2. Policy direction
 
 ~~~text
 ALLOW READ_DELIVERY_DESTINATION
@@ -1716,7 +1717,7 @@ NEVER:
     trust caller-provided assignment, device or purpose
 ~~~
 
-### 34.3. Gherkin mẫu
+### 34.3. Sample Gherkin
 
 ~~~gherkin
 Feature: Context-aware delivery access
@@ -1746,56 +1747,56 @@ Feature: Context-aware delivery access
     And no raw address is disclosed
 ~~~
 
-### 34.4. Bằng chứng nghiệm thu
+### 34.4. Acceptance evidence
 
-- Purpose–field–actor–operation matrix và reviewed policy.
-- PIP source/freshness register, classification và owner.
-- PEP enforcement map, DB grants và output contracts.
-- Results của allow/deny tests và TOCTOU/revocation checks.
-- Marker-based log/payload tests với synthetic data.
-- Export/downstream copy và retention mapping.
-- Risk/context minimization review.
-- Residual risk về outage, signal quality và user impact.
+- Purpose–field–actor–operation matrix and reviewed policies.
+- PIP source/freshness register, classifications, and owners.
+- PEP enforcement map, DB grants, and output contracts.
+- Results of allow/deny tests and TOCTOU/revocation checks.
+- Marker-based log/payload tests with synthetic data.
+- Export/downstream copy and retention mapping.
+- Risk/context minimization reviews.
+- Residual risks for outages, signal quality, and user impact.
 
-Một bài làm hoàn chỉnh phải có **bằng chứng quyền theo record/field thực sự được enforce**, không chỉ risk score hoặc sơ đồ.
+A complete solution must include **evidence that record/field permissions are actually enforced**, not merely risk scores or diagrams.
 
-## 35. Checklist triển khai Context-aware access
+## 35. Context-aware access implementation checklist
 
-- [ ] Đã xác định assets, data categories, classification, purpose và owner.
-- [ ] Mọi user/workload có identity đáng tin.
-- [ ] Các action như VIEW, READ_RAW, EXPORT, SHARE, DELETE, RESTORE và GRANT được phân biệt.
-- [ ] Policy kiểm tra tenant, ownership/assignment và record scope.
-- [ ] Field projection được áp ở server, không chỉ frontend.
-- [ ] Purpose được gắn với workflow, không tin chuỗi tự khai.
-- [ ] Mỗi context signal có source, quality, freshness, owner.
-- [ ] Context UNKNOWN/unreviewed không tự cho quyền.
-- [ ] Role, relationship, session, risk được kết hợp rõ.
-- [ ] Step-up không bypass scope; policy được đánh giá lại.
-- [ ] Device posture được xác thực khi cần, không tin JSON boolean.
-- [ ] Không thu GPS/fingerprint/lịch sử hành vi ngoài nhu cầu.
-- [ ] IP/network chỉ là tín hiệu có giới hạn, không chứng minh tuyệt đối.
-- [ ] Có đánh giá false positive và cách xử lý actor hợp lệ.
-- [ ] PDP trả obligations, PEP áp đủ field/record/action/time.
-- [ ] PEP được đặt đúng ở API/service/DB/event/export/tool.
-- [ ] Scoped SQL/RLS/view được kiểm tra cả quyền bypass.
-- [ ] Cache có key scope, TTL, policy version, invalidation.
-- [ ] Có TOCTOU và assignment change tests.
-- [ ] Streaming, async job, download link có revalidation phù hợp.
-- [ ] JIT/privileged actions có expiry và audit.
-- [ ] Outage fallback không fail-open trên dữ liệu nhạy cảm.
-- [ ] Unknown field/purpose/classification dẫn tới deny/review.
-- [ ] Partner/recipient và onward sharing được kiểm soát.
-- [ ] AI retrieval/tool scope được enforce server-side.
-- [ ] Audit dùng metadata cần thiết, không raw context signals.
-- [ ] Context signals có classification, purpose và retention riêng.
-- [ ] Bulk export không thừa kế quyền xem đơn lẻ.
-- [ ] Aggregates có disclosure review khi cần.
-- [ ] Backup/restore/replay áp quyền và deletion hiện hành.
-- [ ] Non-production ưu tiên synthetic, không dùng raw production mặc định.
-- [ ] Negative tests gồm wrong record/tenant/action/field/time/device.
-- [ ] Positive tests xác nhận task hợp lệ vẫn hoạt động.
-- [ ] Có drift/error/revocation/egress monitoring.
-- [ ] Schema/purpose/recipient/risk model change kích hoạt re-review.
-- [ ] Effective policy được kiểm chứng bằng runtime evidence, không chỉ YAML.
+- [ ] Assets, data categories, classifications, purposes, and owners identified.
+- [ ] Every user/workload has a trusted identity.
+- [ ] Actions such as VIEW, READ_RAW, EXPORT, SHARE, DELETE, RESTORE, and GRANT separated.
+- [ ] Policies verify tenant, ownership/assignment, and record scope.
+- [ ] Field projections enforced server-side, not solely in the frontend.
+- [ ] Purposes bound to workflows without trusting self-asserted strings.
+- [ ] Each context signal has source, quality, freshness, and owner.
+- [ ] UNKNOWN/unreviewed context never auto-grants access.
+- [ ] Roles, relationships, sessions, and risk combined explicitly.
+- [ ] Step-up does not bypass scope; policies are re-evaluated.
+- [ ] Device posture verified when required without trusting JSON booleans.
+- [ ] GPS/fingerprints/behavioral history not collected beyond need.
+- [ ] IP/network treated as bounded signals, never absolute proof.
+- [ ] False positives assessed alongside handling for legitimate actors.
+- [ ] PDP returns obligations; PEP enforces field/record/action/time limits.
+- [ ] PEPs placed properly across APIs/services/DBs/events/exports/tools.
+- [ ] Scoped SQL/RLS/views verified for bypasses.
+- [ ] Caches include key scope, TTL, policy version, and invalidation.
+- [ ] TOCTOU and assignment-change tests implemented.
+- [ ] Streams, async jobs, and download links have proper revalidation.
+- [ ] JIT/privileged actions have expiry and audits.
+- [ ] Outage fallbacks never fail-open on sensitive data.
+- [ ] Unknown fields/purposes/classifications route to deny/review.
+- [ ] Partners/recipients and onward sharing controlled.
+- [ ] AI retrieval/tool scopes enforced server-side.
+- [ ] Audits use needed metadata without raw context signals.
+- [ ] Context signals have their own classifications, purposes, and retention.
+- [ ] Bulk exports do not inherit single-record view rights.
+- [ ] Aggregates undergo disclosure reviews when needed.
+- [ ] Backups/restores/replays apply current permissions and deletions.
+- [ ] Non-production defaults to synthetic data rather than raw production data.
+- [ ] Negative tests cover wrong record/tenant/action/field/time/device.
+- [ ] Positive tests confirm legitimate tasks continue working.
+- [ ] Drift/error/revocation/egress monitoring in place.
+- [ ] Schema/purpose/recipient/risk model changes trigger re-reviews.
+- [ ] Effective policies verified with runtime evidence, not just YAML.
 
-**Ghi nhớ:** **Context-aware access** dùng **đúng tín hiệu ngữ cảnh còn hiệu lực, đáng tin cậy** để giới hạn quyền theo actor, record, field, action, purpose, time và recipient. Muốn áp dụng đúng cần kết hợp **server-side enforcement, policy theo necessity, step-up thích hợp, chống stale/TOCTOU, revocation và negative tests**. Quan trọng không kém, **chính các tín hiệu vị trí, thiết bị, session và risk phải được tối thiểu hóa, phân loại và quản lý retention**, để cơ chế bảo vệ không biến thành nguồn thu thập dữ liệu quá mức.
+**Key takeaway:** **Context-aware access** uses **current, trusted context signals** to constrain access by actor, record, field, action, purpose, time, and recipient. Implementing it properly requires combining **server-side enforcement, necessity-driven policies, appropriate step-up, anti-stale/TOCTOU controls, revocation, and negative testing**. Equally important, **location, device, session, and risk signals themselves must be minimized, classified, and governed for retention**, so protective mechanisms do not turn into excessive data collection.

@@ -1,147 +1,147 @@
 # Recovery test data
 
-## 1. Dữ liệu kiểm thử phải biểu diễn được nguy cơ nào?
+## 1. What threats must test data represent?
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, kiểm thử cần đánh giá khả năng khôi phục quyền truy cập khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Dữ liệu kiểm thử phải làm rõ hệ thống cho phép ai thay đổi điều gì, dựa trên bằng chứng nào, trong khoảng thời gian nào và với tác động nào lên credential hoặc session.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, tests must evaluate the ability to recover access when users lose a password, MFA, passkey, or authentication device. Test data must make clear who the system allows to change what, based on which evidence, within which time window, and with what impact on credentials or sessions.
 
-Một tài khoản mẫu cùng một token còn hạn chỉ đủ cho happy path rất hẹp. Nó không phát hiện token dùng lại được, bằng chứng của tenant khác bị chấp nhận, request bị hủy vẫn tiếp tục đổi MFA, hoặc mật khẩu đã đổi nhưng session của kẻ tấn công còn sử dụng được.
+A single sample account with one unexpired token only suffices for a very narrow happy path. It does not catch reusable tokens, accepted cross-tenant evidence, cancelled requests still changing MFA, or passwords changed while an attacker's session remains usable.
 
-Recovery test data là tập dữ liệu được thiết kế để tạo các trạng thái và chuỗi thao tác có ý nghĩa đối với những nguy cơ đó. Nó gồm không chỉ hàng database mà còn thời gian kiểm thử, danh tính actor, kết quả của nhà cung cấp xác minh, trạng thái thiết bị, session, message và các lỗi được chủ động tạo ra.
+Recovery test data is a dataset designed to establish meaningful states and operation sequences against those threats. It encompasses not only database rows, but also test time, actor identities, verification provider outputs, device states, sessions, messages, and deliberately induced faults.
 
-Bài học tập trung vào cách xây dựng, phân loại và sử dụng dữ liệu này. Các schema, tên lớp và ví dụ bên dưới là minh họa cho test harness; chúng không phải yêu cầu sửa cấu trúc metadata của bài học hay mô tả những thành phần đã có sẵn trong dự án.
+This lesson focuses on building, classifying, and using such data. Schemas, class names, and examples below illustrate a test harness; they are not requests to modify lesson metadata structures or descriptions of existing project components.
 
-## 2. Bắt đầu từ bất biến và kết quả quan sát được
+## 2. Start from invariants and observable outcomes
 
-Mỗi nhóm dữ liệu cần gắn với một bất biến bảo mật. Nếu không xác định oracle, tức căn cứ để kết luận kết quả đúng, một tập fixture lớn vẫn có thể chỉ kiểm tra được HTTP status.
+Every dataset group must tie to a security invariant. Without defining an oracle—the basis for concluding a result is right—even a large fixture set might only verify HTTP status codes.
 
-| Bất biến cần bảo vệ | Dữ liệu cần tạo | Kết quả cần quan sát |
+| Invariant to protect | Data to create | Outcome to observe |
 | --- | --- | --- |
-| Token chỉ dùng một lần | Một token hợp lệ và hai lần sử dụng | Chỉ một thay đổi được áp dụng; replay không tạo quyền mới |
-| Quyền khôi phục đúng mục đích | Token password reset dùng cho MFA reset | Từ chối tác động sai mục đích |
-| Không vượt ranh giới tenant | Hai tenant có dữ liệu dễ nhầm lẫn | Tenant A không thay credential hay xem request của tenant B |
-| Thời hạn được thực thi ở điểm quyết định | Token trước hạn, đúng hạn và sau hạn | Hành vi đúng theo quy tắc so sánh đã công bố |
-| Quyết định không dựa vào dữ liệu do client tự khai | Payload nói `verified=true` nhưng không có bằng chứng hợp lệ | Không cấp quyền thay credential |
-| Session được xử lý theo policy | Nhiều session trước và sau thay đổi | Session trong phạm vi bắt buộc không còn truy cập được |
-| Thất bại không để lại thành công giả | Lỗi sau tiêu thụ token hoặc trước commit | Trạng thái phản ánh đúng tác động đã commit và việc còn chờ |
-| Không lộ tài khoản qua phản hồi khởi tạo | Định danh tồn tại và không tồn tại | Hợp đồng phản hồi công khai nhất quán theo thiết kế |
-| Không lộ bí mật trong quan sát | Token tổng hợp đặc trưng | Log, event, report và trace không chứa raw secret |
+| Token is single-use | One valid token and two uses | Only one change applied; replay creates no new authority |
+| Recovery grant matches purpose | Password reset token sent to MFA reset | Out-of-purpose effect rejected |
+| No cross-tenant boundary crossing | Two tenants with easily confused data | Tenant A cannot change credentials or view tenant B's requests |
+| Lifetime enforced at decision point | Tokens before deadline, at deadline, and after deadline | Behavior matches published comparison rule |
+| Decisions do not rely on client-asserted data | Payload says `verified=true` without valid evidence | No permission granted to change credentials |
+| Sessions handled per policy | Multiple sessions before and after change | Sessions within mandatory scope lose access |
+| Failures leave no false success | Error after token consumption or before commit | State accurately reflects committed effects and pending work |
+| No account enumeration via initiation responses | Existing and non-existing identifiers | Public response contract consistent per design |
+| No secret leakage in observability | Distinctive synthetic tokens | Logs, events, reports, and traces contain no raw secrets |
 
-Một lần từ chối có thể vẫn tăng bộ đếm thử, ghi audit hoặc tạo metric. Vì vậy “không thay đổi dữ liệu” cần được diễn đạt chính xác: credential, quyền và session được bảo vệ không thay đổi ngoài chính sách; các tác động quan sát hoặc chống lạm dụng được phép vẫn có thể xảy ra.
+A rejection may still increment attempt counters, write audits, or emit metrics. Therefore, "no data modified" must be stated accurately: protected credentials, permissions, and sessions do not change outside policy; permitted observability or anti-abuse side effects may still occur.
 
-Với phản hồi chống enumeration, kiểm tra status và nội dung là cần thiết nhưng chưa đủ để chứng minh không có kênh rò rỉ thời gian, kích thước hoặc hành vi vận hành. Bộ dữ liệu nên tạo được hai nhóm so sánh; việc đánh giá kênh rò rỉ cần phương pháp và môi trường đo riêng.
+For anti-enumeration responses, checking status and body is necessary yet insufficient to prove the absence of timing, size, or operational leakage channels. Datasets should establish two comparison groups; evaluating side channels requires dedicated measurement methodology and environments.
 
-## 3. Mô hình dữ liệu tối thiểu cho một kịch bản
+## 3. Minimum data model for a scenario
 
-Một kịch bản tự chứa cần cho người đọc biết actor, subject và trạng thái của các quyền liên quan. Không nên dựa vào một tài khoản dùng chung đã được các test trước vô tình chuẩn bị sẵn.
+A self-contained scenario must tell readers the actor, subject, and state of relevant permissions. Never rely on a shared account accidentally pre-configured by earlier tests.
 
-| Nhóm dữ liệu | Những thuộc tính hữu ích |
+| Data group | Useful attributes |
 | --- | --- |
-| Tenant và tài khoản | Tenant ID, account ID, trạng thái hoạt động/khóa, kênh liên hệ đã xác minh |
-| Actor | Người dùng chưa đăng nhập, người dùng có session giới hạn, nhân viên hỗ trợ, workload |
-| Credential | Mật khẩu có thể dùng, MFA đã đăng ký, passkey, trạng thái thiết bị hoặc credential bị thu hồi |
-| Recovery request | Purpose, trạng thái, generation, thời điểm tạo/hết hạn, phiên bản policy |
-| Bằng chứng | Nguồn xác minh, mức bảo đảm, binding, thời hạn, kết quả đã xác thực hoặc chưa rõ |
-| Token/challenge | Trạng thái, digest đúng định dạng, thời hạn, ngân sách thử, binding với request |
-| Risk decision | Decision ID, kết quả cho phép/từ chối/step-up, phiên bản policy và hạn hiệu lực |
-| Session | Session của chủ tài khoản, session nghi bị chiếm, refresh token, phiên bản xác thực |
-| Hỗ trợ thủ công | Quyền của nhân viên, phạm vi tenant, ticket, phê duyệt cần thiết |
-| Delivery/event | Intent gửi, outbox, message ID, inbox, trạng thái pending hoặc đã áp dụng |
-| Môi trường | Clock, run scope, fake provider, nơi nhận thông báo và lịch lỗi |
+| Tenant and account | Tenant ID, account ID, active/locked status, verified contact channels |
+| Actor | Unauthenticated user, user with restricted session, support agent, workload |
+| Credential | Usable password, enrolled MFA, passkey, device status or revoked credentials |
+| Recovery request | Purpose, state, generation, created/expiration timestamps, policy version |
+| Evidence | Verification source, assurance level, binding, lifetime, verified or undetermined outcome |
+| Token/challenge | State, properly formatted digest, lifetime, attempt budget, request binding |
+| Risk decision | Decision ID, allow/deny/step-up outcome, policy version, validity window |
+| Session | Account owner session, suspected-compromised session, refresh token, auth version |
+| Manual support | Agent permissions, tenant scope, ticket, required approvals |
+| Delivery/event | Send intent, outbox, message ID, inbox, pending or applied state |
+| Environment | Clock, run scope, fake provider, notification sink, and fault schedule |
 
-Không phải test nào cũng cần đủ mọi nhóm. Một unit test kiểm tra predicate thời hạn chỉ cần các trường liên quan. Một integration test chứng minh tiêu thụ token cùng thay credential cần database thật trong phạm vi đó và những quan hệ tương ứng. Một bài end-to-end phải thực sự đi qua đường cấp quyền được đánh giá, thay vì seed sẵn kết quả cuối rồi gọi API đọc trạng thái.
+Not every test needs every group. A unit test verifying a lifetime predicate needs only relevant fields. An integration test proving token consumption alongside credential change needs a real database within that scope and corresponding relations. An end-to-end test must genuinely traverse the authorization path under evaluation, rather than pre-seeding the final state and calling a status-read API.
 
-### 3.1. Phân biệt actor và subject
+### 3.1. Distinguish actor and subject
 
-Trong khôi phục tự phục vụ, actor có thể đang chưa có session bình thường. Trong hỗ trợ thủ công, actor là nhân viên, subject là tài khoản khách hàng. Nếu fixture dùng cùng một ID cho cả hai ở mọi test, lỗi ghi nhận sai người thao tác hoặc kiểm tra quyền sai đối tượng có thể không bị phát hiện.
+In self-service recovery, the actor may lack a normal session. In manual support, the actor is an agent while the subject is the customer account. If fixtures reuse the same ID for both across every test, bugs that log the wrong operator or authorize the wrong target can go undetected.
 
-Nên có ít nhất một trường hợp actor và subject khác nhau, một trường hợp actor thuộc tenant khác, và một trường hợp actor có quyền đọc ticket nhưng không có quyền thay MFA. Không coi mọi tài khoản có role support là có toàn quyền khôi phục.
+Include at least one case where actor and subject differ, one case where the actor belongs to a different tenant, and one case where the actor has permission to read tickets but lacks permission to replace MFA. Never assume every account with a support role holds full recovery authority.
 
-### 3.2. Dữ liệu hợp lệ trước, biến thể sai có chủ đích sau
+### 3.2. Valid baseline data first, intentional invalid variants second
 
-Fixture cơ sở nên thỏa mãn khóa ngoại, trạng thái và timestamp. Từ đó, mỗi test làm sai một hoặc một nhóm điều kiện có mục đích. Nếu token vừa hết hạn, sai tenant, sai digest và sai purpose, test bị từ chối không cho biết cơ chế nào thực sự được thực thi.
+Baseline fixtures should satisfy foreign keys, states, and timestamps. From there, each test intentionally breaks one condition or group of conditions. If a token is simultaneously expired, wrong tenant, wrong digest, and wrong purpose, a rejected test reveals nothing about which check was actually enforced.
 
-Dữ liệu cố tình vi phạm constraint là một nhóm riêng cho kiểm thử persistence hoặc migration. Không dùng cách tắt constraint rồi insert hàng bất khả thi để chứng minh một luồng API bình thường an toàn, trừ khi test đang mô phỏng rõ ràng tình huống dữ liệu hỏng.
+Data intentionally violating constraints is a separate category for persistence or migration testing. Never disable constraints to insert impossible rows to prove a normal API flow is safe, unless the test explicitly simulates corrupted data.
 
-## 4. Xây ma trận dữ liệu theo trạng thái và ranh giới tin cậy
+## 4. Building a data matrix by state and trust boundaries
 
-Không cần lấy tích Descartes của mọi thuộc tính. Bắt đầu từ các tình huống quan trọng, rồi bổ sung những tương tác có nguy cơ cao.
+You do not need the Cartesian product of every attribute. Start from critical scenarios, then add high-risk interactions.
 
-| Mã kịch bản | Biến thể chính | Điều phải được chứng minh |
+| Scenario ID | Primary variant | What must be proven |
 | --- | --- | --- |
-| `PW_VALID` | Mất mật khẩu, token đúng, đủ điều kiện | Đổi mật khẩu theo policy, token bị tiêu thụ, session được xử lý |
-| `TOKEN_USED` | Token đã được tiêu thụ | Không thực hiện một thay đổi credential mới |
-| `TOKEN_REVOKED` | Token đã bị thu hồi nhưng còn thời gian | Trạng thái thu hồi có hiệu lực độc lập với thời hạn |
-| `TOKEN_WRONG_PURPOSE` | Token password reset gửi vào MFA reset | Binding mục đích được kiểm tra |
-| `TOKEN_WRONG_ACCOUNT` | Token của tài khoản khác trong cùng tenant | Không chỉ kiểm tra digest rồi tin account ID từ client |
-| `TOKEN_WRONG_TENANT` | Cùng local account ID ở hai tenant | Không nhầm ranh giới tenant |
-| `REQUEST_CANCELLED` | Request đã hủy, token chưa được dùng | Không tiếp tục thao tác theo request đã đóng |
-| `PROOF_STALE` | Quyết định xác minh không còn hiệu lực tại thời điểm yêu cầu dùng quyền | Không cấp quyền từ bằng chứng đã hết hiệu lực |
-| `RISK_DENIED` | Token đúng nhưng risk policy từ chối | Token không tự vượt qua quyết định rủi ro |
-| `MFA_LOST` | Không còn thiết bị MFA hiện tại | Đi đúng luồng chứng minh thay thế, không giả định có OTP cũ |
-| `PASSKEY_LOST` | Không có private key của passkey đã mất | Không dùng một credential còn dùng được để giả lập mất toàn bộ |
-| `SUPPORT_SCOPE_DENIED` | Nhân viên có quyền không đủ hoặc sai tenant | Không thay credential ngoài phạm vi phân quyền |
-| `PROVIDER_UNKNOWN` | Nhà cung cấp xác minh timeout | Không coi chưa biết là xác minh thành công |
-| `SESSION_PENDING` | Credential đã đổi, thu hồi session chưa đạt điều kiện | Không công bố hoàn tất quá sớm |
+| `PW_VALID` | Lost password, right token, eligible | Password changed per policy, token consumed, sessions handled |
+| `TOKEN_USED` | Already-consumed token | No new credential modification occurs |
+| `TOKEN_REVOKED` | Revoked token still within lifetime | Revocation takes effect independently of expiration |
+| `TOKEN_WRONG_PURPOSE` | Password reset token sent to MFA reset | Purpose binding is checked |
+| `TOKEN_WRONG_ACCOUNT` | Another account's token in same tenant | Does not merely match digest and trust client-supplied account ID |
+| `TOKEN_WRONG_TENANT` | Same local account ID in two tenants | Does not confuse tenant boundaries |
+| `REQUEST_CANCELLED` | Cancelled request, unused token | Cannot proceed on closed request |
+| `PROOF_STALE` | Verification decision expired at grant-use time | No authority granted from stale evidence |
+| `RISK_DENIED` | Valid token but risk policy denies | Token does not override risk decision |
+| `MFA_LOST` | Existing MFA device unavailable | Traverses alternate proof flow; does not assume old OTP available |
+| `PASSKEY_LOST` | Private key of lost passkey unavailable | Never uses a still-working credential to simulate total loss |
+| `SUPPORT_SCOPE_DENIED` | Agent has insufficient permissions or wrong tenant | No out-of-scope credential changes |
+| `PROVIDER_UNKNOWN` | Verification provider times out | Undetermined never treated as verified |
+| `SESSION_PENDING` | Credential changed, session revocation unmet | Does not declare completion prematurely |
 
-Các tương tác nên được ưu tiên gồm token hết hạn trong lúc chờ khóa, resend cạnh tranh với consume, cancellation cạnh tranh với finalization và hai recovery request tác động cùng tài khoản. Pairwise có thể giúp mở rộng dữ liệu thông thường, nhưng không thay thế những tổ hợp được chọn theo mô hình đe dọa.
+Prioritized interactions include tokens expiring while waiting on locks, resends racing with consumption, cancellations racing with finalization, and two recovery requests targeting the same account. Pairwise generation can expand routine data, but cannot replace combinations chosen from threat modeling.
 
-## 5. Thời gian là một phần của fixture
+## 5. Time is part of the fixture
 
-### 5.1. Chọn một mốc cố định và định nghĩa biên
+### 5.1. Pick a fixed anchor and define boundaries
 
-Giả sử quy tắc token là `expires_at > checked_at`, nghĩa là tại thời điểm bằng nhau token đã hết hạn. Đặt một mốc kiểm thử cố định:
+Suppose the token rule is `expires_at > checked_at`, meaning at equality the token is expired. Set a fixed test anchor:
 
 ```text
 T0 = 2026-11-24T00:00:00Z
 
-TOKEN_BEFORE_EXPIRY: expires_at = T0 + 1 giây
+TOKEN_BEFORE_EXPIRY: expires_at = T0 + 1 second
 TOKEN_AT_EXPIRY:     expires_at = T0
-TOKEN_AFTER_EXPIRY:  expires_at = T0 - 1 giây
+TOKEN_AFTER_EXPIRY:  expires_at = T0 - 1 second
 
-Điểm kiểm tra quyết định: checked_at = T0
+Decision evaluation point: checked_at = T0
 ```
 
-Những khoảng thời gian trong ví dụ chỉ để tạo biên kiểm thử, không phải khuyến nghị TTL cho production. Cần chọn độ phân giải phù hợp với nơi lưu: nếu database làm tròn hoặc cắt timestamp ở mức microsecond, một biến thể chỉ khác nhau một nanosecond có thể không còn khác sau khi persist.
+Intervals in the example merely construct test boundaries, not production TTL recommendations. Choose resolution matching storage: if the database rounds or truncates timestamps to microseconds, a variant differing by one nanosecond may become identical once persisted.
 
-| Nhóm thời gian | Dữ liệu cần kiểm tra |
+| Time category | Data to test |
 | --- | --- |
-| Thời hạn token | Trước, đúng, sau `expires_at` |
-| Thời hạn request | Token còn hạn nhưng request cha đã hết hạn |
-| Hiệu lực bắt đầu | Trước, đúng, sau `not_before` nếu hệ thống có trường này |
-| Phê duyệt hỗ trợ | Phê duyệt đúng mục đích nhưng hết hạn trước hành động |
-| Cooldown/resend | Ngay trước và đúng biên cho phép gửi lại |
-| Thời gian chờ | Dữ liệu hợp lệ lúc vào queue nhưng hết hiệu lực trước điểm cấp quyền |
+| Token lifetime | Before, at, and after `expires_at` |
+| Request lifetime | Unexpired token while parent request has expired |
+| Effective start | Before, at, and after `not_before` if system has this field |
+| Support approval | Right-purpose approval that expires before execution |
+| Cooldown/resend | Just before and at resend-allowed boundary |
+| Waiting period | Data valid when enqueued but expired before authorization check |
 
-Tách thời điểm cấp quyền, thời điểm áp dụng tác động và thời điểm phát sự kiện. Một token hết hạn sau khi được tiêu thụ hợp lệ không làm thay đổi đã commit tự biến mất. Fixture phải mô tả thứ tự thao tác, không chỉ một cờ `expired=true`.
+Separate authorization time, effect-application time, and event-emission time. A token expiring after valid consumption does not make the committed change vanish. Fixtures must describe operation order, not merely an `expired=true` flag.
 
-### 5.2. Clock của ứng dụng không tự điều khiển clock của database
+### 5.2. Application clocks do not automatically control database clocks
 
-Unit test có thể dùng `Clock.fixed(...)` hoặc clock có thể tiến từng bước. Nếu production SQL dùng thời gian database, thay clock trong Java không làm `now()` của database thay đổi. Integration test cần xác định rõ nguồn thời gian thực sự được dùng để ra quyết định.
+Unit tests can use `Clock.fixed(...)` or a step-advancing clock. If production SQL uses database time, changing the clock in Java does not alter the database's `now()`. Integration tests must identify the exact time source actually governing decisions.
 
-Có thể dùng giá trị timestamp tương đối với thời gian database, hoặc một thiết kế nhận thời gian tin cậy từ lớp đã được kiểm soát khi phù hợp. Không thêm header công khai để client tùy ý đặt “thời gian hiện tại” nhằm phục vụ test. Test seam không được trở thành khả năng bỏ qua thời hạn trong môi trường thật.
+You can use timestamps relative to database time, or a design accepting trusted time from a controlled layer where appropriate. Never add a public header letting clients arbitrarily set "current time" for testing. Test seams must never become lifetime-bypass capabilities in real environments.
 
-Trong test chờ khóa, cần xác định thời gian được lấy trước hay sau khi chờ và bảo đảm đang kiểm tra đúng hợp đồng. Dùng một lần `sleep` rồi mong token hết hạn thường tạo test chậm và dễ chập chờn; ưu tiên clock được điều khiển hoặc điểm đồng bộ rõ ràng.
+In lock-wait tests, determine whether time is captured before or after waiting and ensure the right contract is tested. Using a single `sleep` hoping a token expires creates slow, flaky tests; prefer controllable clocks or explicit synchronization points.
 
-## 6. Dữ liệu tổng hợp và bí mật kiểm thử
+## 6. Synthetic data and test secrets
 
-### 6.1. Không sao chép dữ liệu khôi phục thật
+### 6.1. Never copy real recovery data
 
-Không sử dụng mật khẩu, recovery token, OTP, recovery code, session cookie, private key hay hồ sơ xác minh của người dùng thật. Đổi email trong một bản dump chưa làm các dữ liệu còn lại an toàn: digest, lịch sử hỗ trợ, thiết bị, IP và các tham chiếu vẫn có thể liên kết tới người dùng.
+Never use real users' passwords, recovery tokens, OTPs, recovery codes, session cookies, private keys, or verification records. Changing emails in a dump does not make the remaining data safe: digests, support histories, devices, IPs, and references can still link back to real users.
 
-Mọi tài khoản, hành vi và bằng chứng dùng trong fixture nên được tạo tổng hợp. Nếu kiểm thử tích hợp nhà cung cấp định danh, dùng bộ dữ liệu sandbox mà nhà cung cấp dành cho kiểm thử, với quyền và cấu hình môi trường phù hợp; không dùng giấy tờ thật để làm cho test “giống thực tế”.
+Every account, action, and piece of evidence used in fixtures should be synthetically generated. When testing identity provider integrations, use provider-supplied sandbox datasets with appropriate permissions and environment configurations; never use real identity documents to make tests "realistic".
 
-### 6.2. Địa chỉ mẫu không thay thế chặn delivery thật
+### 6.2. Dummy addresses do not replace blocking real delivery
 
-Có thể dùng email như `learner-a@example.invalid` để thể hiện dữ liệu tổng hợp. Tuy nhiên, kiểm soát quyết định vẫn là mail transport giả, test sink và cấu hình chặn gửi ra ngoài. Không dựa vào việc một địa chỉ trông giả để bảo đảm mọi provider hoặc đường gửi đều an toàn.
+You can use emails like `learner-a@example.invalid` to signify synthetic data. However, decisive controls remain mock mail transports, test sinks, and outbound blocking configurations. Never rely on an address looking fake to guarantee every provider or delivery route stays safe.
 
-Với SMS, không tự chọn một chuỗi số có vẻ ngẫu nhiên vì nó có thể thuộc về người thật. Unit test có thể dùng reference tượng trưng với fake provider; test kiểm tra định dạng dùng dữ liệu đúng mục đích; integration với provider dùng số sandbox được cấp cho môi trường kiểm thử.
+For SMS, never pick seemingly random digit strings because they might belong to real people. Unit tests can use symbolic references with fake providers; format tests use purpose-built data; provider integration tests use sandbox numbers provisioned for testing.
 
-Các địa chỉ và kênh tổng hợp cần có trạng thái verified/unverified rõ ràng. Không mặc định mọi contact do fixture tạo đều đủ tin cậy cho khôi phục.
+Synthetic addresses and channels need explicit verified/unverified states. Never assume every fixture-created contact is trusted enough for recovery.
 
-### 6.3. Tách tính tái lập của nghiệp vụ khỏi bí mật
+### 6.3. Separate business determinism from secrets
 
-ID tài khoản, mốc thời gian và kết quả fake risk có thể được tạo tái lập để dễ điều tra. Recovery token phải có cơ chế riêng. Trong test cần kiểm tra đường codec thật, dùng token tổng hợp được sinh và encode bằng cơ chế tương thích với production, với khóa chỉ thuộc môi trường test.
+Account IDs, timestamps, and fake risk results can be generated deterministically for easier debugging. Recovery tokens need a separate mechanism. Tests must exercise real codec paths using synthetic tokens generated and encoded in a production-compatible manner with test-only keys.
 
-Không seed raw token bằng account ID rồi để factory đó lọt vào đường production. Một chuỗi cố định chỉ phù hợp với test cố lập và seam đã được xác định; nó không kiểm tra chất lượng bộ sinh ngẫu nhiên. Các test về bộ sinh token phải gọi đúng bộ sinh cần đánh giá, không gọi fixture generator thay thế.
+Never seed raw tokens from account IDs and let that factory leak into production paths. Fixed strings suit only isolated tests and defined seams; they do not test random generator quality. Token-generator tests must invoke the exact generator under evaluation rather than a fixture generator.
 
-Secret của test chỉ nên tồn tại ở nơi cần để thực hiện request và so sánh có kiểm soát. Khi báo lỗi, in case ID, secret reference hoặc fingerprint an toàn theo thiết kế, không in raw value. Tránh mặc định `toString()` của record/DTO hoặc assertion message làm lộ toàn bộ secret vào CI report.
+Test secrets should exist only where needed to issue requests and perform controlled comparisons. On failures, print case IDs, secret references, or designed safe fingerprints—never raw values. Prevent default `toString()` methods on records/DTOs or assertion messages from leaking full secrets into CI reports.

@@ -1,8 +1,8 @@
-# Đọc token từ Authorization header
+# Reading Tokens from the Authorization Header
 
-## 1. Resource Server cần lấy token ở đâu và để làm gì?
+## 1. Where Should a Resource Server Get the Token and Why?
 
-Trong OAuth 2.0, **Resource Server (RS)** là API cung cấp tài nguyên được bảo vệ. Client lấy **access token** từ Authorization Server (AS), sau đó gửi token khi gọi API. Đối với cơ chế **bearer access token** phổ biến, vị trí chuẩn được ưu tiên là trường HTTP **`Authorization`**:
+In OAuth 2.0, the **Resource Server (RS)** is the API that serves protected resources. The client obtains an **access token** from the Authorization Server (AS) and then sends the token when calling the API. For the common **bearer access token** mechanism, the preferred standard location is the HTTP **`Authorization`** header field:
 
 ```http
 GET /api/orders/123 HTTP/1.1
@@ -11,110 +11,110 @@ Authorization: Bearer <ACCESS_TOKEN>
 Accept: application/json
 ```
 
-`<ACCESS_TOKEN>` ở đây là ký hiệu giữ chỗ, không phải token thật. Theo RFC 6750, phần **`Bearer`** là *authentication scheme*; phía sau nó là giá trị token. Client gửi request qua **HTTPS/TLS** để giảm nguy cơ lộ credential trên đường truyền.
+`<ACCESS_TOKEN>` here is a placeholder, not a real token. Per RFC 6750, **`Bearer`** is the *authentication scheme*; following it is the token value. The client sends requests over **HTTPS/TLS** to reduce the risk of credential exposure in transit.
 
-Bài này thuộc chương **Resource server** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`. Mục tiêu là hiểu chính xác ranh giới giữa **đọc token từ header**, **xác thực token** và **phân quyền cho hành động**. Việc lấy được một chuỗi có vẻ giống token là **bước đầu tiên**, chưa tạo quyền truy cập.
+This lesson belongs to the **Resource server** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module. The goal is to clearly understand the boundary between **reading a token from a header**, **validating the token**, and **authorizing an action**. Extracting a string that looks like a token is only the **first step**; it does not grant access.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Đọc đúng `Authorization: Bearer …` trong ngữ cảnh HTTP, phân biệt tên trường, scheme và credential.
-- Nhận diện header thiếu, sai scheme, sai cấu trúc hoặc bị gửi trùng; không làm hỏng token bằng cách xử lý chuỗi tùy tiện.
-- Hiểu luồng tiếp theo với **JWT** và **opaque access token**, bao gồm kiểm tra chữ ký/introspection, `iss`, `aud`, `exp`, `scope` và thu hồi.
-- Cấu hình một Resource Server sử dụng framework xác thực chuẩn, biết phản hồi **400/401/403** và `WWW-Authenticate`.
-- Giữ token khỏi URL, log và các nơi lưu/đường truyền không cần thiết, đồng thời hiểu giới hạn của bearer token trước nguy cơ đánh cắp/phát lại.
+- Correctly parse `Authorization: Bearer …` in an HTTP context, distinguishing the field name, scheme, and credential.
+- Recognize missing, wrong-scheme, malformed, or duplicate headers without corrupting tokens through ad-hoc string manipulation.
+- Understand the subsequent flow for **JWT** and **opaque access tokens**, including signature/introspection verification, `iss`, `aud`, `exp`, `scope`, and revocation.
+- Configure a Resource Server using a standard authentication framework and properly return **400/401/403** and `WWW-Authenticate`.
+- Keep tokens out of URLs, logs, and unnecessary storage/transit paths, while understanding the limits of bearer tokens against theft and replay.
 
-## 2. Cấu trúc của Authorization header
+## 2. Structure of the Authorization Header
 
-Một request có thể sử dụng cú pháp bearer token như sau:
+A request may use bearer token syntax like this:
 
 ```http
 Authorization: Bearer eyJhbGciOiJSUzI1NiJ9.example.signature
 ```
 
-Chuỗi ví dụ trên **không phải JWT hợp lệ**. Nó chỉ minh họa hình dạng một header.
+The example string above is **not a valid JWT**. It only illustrates the shape of a header.
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| **Tên trường HTTP** | `Authorization` | Nơi client trình credential cho server; tên trường HTTP không phân biệt chữ hoa/chữ thường. |
-| **Authentication scheme** | `Bearer` | Cho biết RS phải xử lý credential theo bearer token; tên scheme không phân biệt chữ hoa/chữ thường. |
-| **Khoảng trắng phân tách** | Một hoặc nhiều dấu cách sau `Bearer` | RFC 6750 định nghĩa `Bearer 1*SP b64token`; tránh parser tự chế chỉ chấp nhận duy nhất một dấu cách hoặc cắt chuỗi mơ hồ. |
-| **Credential** | `<ACCESS_TOKEN>` | Giá trị token cần giữ nguyên để xác minh; **token có phân biệt chữ hoa/chữ thường**. |
+| **HTTP field name** | `Authorization` | Where the client presents credentials to the server; HTTP field names are case-insensitive. |
+| **Authentication scheme** | `Bearer` | Indicates that the RS should process the credential as a bearer token; scheme names are case-insensitive. |
+| **Separating whitespace** | One or more spaces after `Bearer` | RFC 6750 defines `Bearer 1*SP b64token`; avoid custom parsers that accept only a single space or split strings ambiguously. |
+| **Credential** | `<ACCESS_TOKEN>` | The token value that must be preserved verbatim for verification; **tokens are case-sensitive**. |
 
-Tên `b64token` trong cú pháp RFC 6750 **không yêu cầu token phải là JWT** hay bắt buộc thực hiện Base64 decode. Access token có thể là **opaque string** hoặc JWT; RS phải chọn cách xác minh theo cấu hình tin cậy đã thỏa thuận với AS, không tự quyết định chỉ nhờ thấy token có ba đoạn ngăn bởi dấu chấm.
+The name `b64token` in RFC 6750 syntax **does not require the token to be a JWT** or to undergo Base64 decoding. An access token may be an **opaque string** or a JWT; the RS must choose its verification method according to the trust configuration agreed upon with the AS, rather than deciding automatically just because a token has three dot-separated segments.
 
-Để dễ nhớ:
+To remember easily:
 
 ```text
 Authorization: Bearer <credential>
 ^^^^^^^^^^^^^  ^^^^^^  ^^^^^^^^^^^^
-Tên header    Scheme   Giá trị access token (giữ nguyên)
+Header name    Scheme   Access token value (keep verbatim)
 ```
 
-### 2.1. Tại sao nên gửi token trong header?
+### 2.1. Why Send the Token in a Header?
 
-OAuth 2.0 Bearer Token Usage (RFC 6750) mô tả ba cách chuyển bearer token trong một số bối cảnh: **Authorization request header**, form-encoded body và URI query. Cách dùng **header được khuyến nghị** cho request đến RS; không gửi cùng một token qua nhiều cách đồng thời.
+OAuth 2.0 Bearer Token Usage (RFC 6750) describes three ways to transmit a bearer token in certain contexts: the **Authorization request header**, a form-encoded body, and a URI query parameter. Using the **header is recommended** for requests to an RS; do not send the same token via multiple methods simultaneously.
 
-Đặt token trong query string (chẳng hạn `?access_token=…`) là lựa chọn nguy hiểm vì URL có thể bị ghi vào access log, lịch sử trình duyệt, hệ thống giám sát, bộ nhớ đệm hoặc xuất hiện trong ngữ cảnh chuyển hướng. Với bearer token, ai lấy được chuỗi còn hiệu lực đều có thể thử sử dụng lại.
+Placing a token in a query string (such as `?access_token=…`) is a dangerous choice because URLs can be recorded in access logs, browser history, monitoring systems, caches, or appear in redirect contexts. With a bearer token, anyone who obtains the still-valid string can try to reuse it.
 
-Header cũng có thể bị log nếu cấu hình reverse proxy/APM sai. Vì thế **dùng `Authorization` không tự bảo vệ bí mật**; vẫn cần TLS, chính sách redaction, kiểm soát nơi lưu, thời gian sống token và quyền API.
+Headers can also be logged if reverse proxies or APM tools are misconfigured. Therefore, **using `Authorization` does not protect the secret by itself**; TLS, redaction policies, storage controls, token lifetimes, and API permissions are still required.
 
-## 3. Luồng xử lý từ request đến quyết định truy cập
+## 3. Processing Flow from Request to Access Decision
 
-Một Resource Server đúng không chỉ tìm chuỗi sau chữ `Bearer`. Nó phải kiểm tra nhiều tầng:
+A proper Resource Server does not just look for the string after `Bearer`. It must check multiple layers:
 
 ```mermaid
 flowchart TD
-    A[Client gửi HTTPS request] --> B[RS đọc Authorization header]
-    B --> C{Có credential Bearer đúng định dạng?}
-    C -->|Không| D[Từ chối với HTTP phù hợp và WWW-Authenticate]
-    C -->|Có| E{Token được xác minh hợp lệ?}
-    E -->|Không| F[401 invalid_token]
-    E -->|Có| G{audience / scope / quyền cho phép?}
-    G -->|Không| H[403 insufficient_scope hoặc từ chối quyền]
-    G -->|Có| I[Thực thi API theo quyền đã xác minh]
+    A[Client sends HTTPS request] --> B[RS reads Authorization header]
+    B --> C{Well-formed Bearer credential present?}
+    C -->|No| D[Reject with appropriate HTTP status and WWW-Authenticate]
+    C -->|Yes| E{Token verified as valid?}
+    E -->|No| F[401 invalid_token]
+    E -->|Yes| G{audience / scope / permissions allow?}
+    G -->|No| H[403 insufficient_scope or access denied]
+    G -->|Yes| I[Execute API under verified permissions]
 ```
 
-Quy trình thường có các bước:
+The flow typically includes these steps:
 
-1. **Kết thúc TLS và tiếp nhận HTTP request.** API gateway/reverse proxy phải chuyển đúng thông tin xác thực theo chính sách của hệ thống.
-2. **Đọc `Authorization` một cách có kiểm soát.** Phân biệt header vắng mặt, scheme không được hỗ trợ, giá trị không hợp lệ và credential trùng/lặp.
-3. **Xác minh token với nguồn tin cậy.** JWT cần xác minh chữ ký, thuật toán cho phép và claims; opaque token thường cần tra cứu trạng thái/introspection hoặc cơ chế xác minh mà hệ thống đã thiết kế.
-4. **Tạo principal/identity đã xác minh.** Không dùng nội dung JWT chưa xác minh để gán danh tính hay quyền.
-5. **Phân quyền cho đúng API và đối tượng dữ liệu.** Ví dụ API `GET /api/orders/123` yêu cầu `orders:read` *và* kiểm tra người dùng có quyền xem đơn `123`.
-6. **Trả kết quả hoặc từ chối** với mã HTTP và challenge phù hợp; không phản hồi hay log nguyên giá trị token.
+1. **Terminate TLS and receive the HTTP request.** API gateways/reverse proxies must forward authentication information according to system policy.
+2. **Read `Authorization` in a controlled manner.** Distinguish among an absent header, an unsupported scheme, an invalid value, and duplicate/repeated credentials.
+3. **Verify the token against a trusted source.** JWTs require signature, allowed-algorithm, and claims verification; opaque tokens typically require status lookup/introspection or a verification mechanism designed by the system.
+4. **Create a verified principal/identity.** Never use unverified JWT contents to assign identity or permissions.
+5. **Authorize the specific API and data object.** For example, `GET /api/orders/123` requires `orders:read` *and* a check that the user is allowed to view order `123`.
+6. **Return the result or deny** with an appropriate HTTP status code and challenge; never echo or log the raw token value.
 
-Ở một số framework, bước xác thực và kiểm tra quyền diễn ra trong filter/interceptor trước controller. Điều quan trọng là **controller chỉ nhận được thông tin chủ thể sau khi framework đã xác minh token**.
+In some frameworks, authentication and permission checks run in filters or interceptors before the controller. What matters is that **the controller receives principal information only after the framework has verified the token**.
 
-## 4. Quy tắc đọc Bearer token an toàn
+## 4. Rules for Safely Reading Bearer Tokens
 
-### 4.1. Nên chấp nhận và từ chối những gì?
+### 4.1. What Should Be Accepted and Rejected?
 
-| Request nhận được | Cách xử lý đề xuất | Lý do |
+| Received request | Recommended handling | Reason |
 | --- | --- | --- |
-| `Authorization: Bearer <token-hợp-lệ>` | Trích credential, chuyển vào bộ xác minh; chưa cấp quyền ngay | Đúng mô hình bearer token |
-| `authorization: bearer <token>` | Vẫn nhận diện field name/scheme theo quy tắc HTTP; **không sửa chữ hoa/thường của token** | Tên field và scheme không phân biệt hoa/thường |
-| Không có `Authorization` | Từ chối tài nguyên cần xác thực bằng **401** và challenge Bearer | Client chưa cung cấp credential |
-| `Authorization: Basic …` | Không diễn giải Basic credential như Bearer token; xử lý theo các scheme được API hỗ trợ | Không được nhận nhầm kiểu chứng thực |
-| `Authorization: Bearer` hoặc `Bearer   ` | Từ chối do không có credential | Thiếu giá trị token |
-| Header trùng hoặc có nhiều giá trị Authorization mâu thuẫn | Từ chối request mơ hồ theo chính sách HTTP/gateway, thay vì tùy tiện chọn giá trị đầu/cuối | Tránh request smuggling, sai khác giữa proxy và app |
-| Token có ký tự/whitespace ngoài cú pháp hoặc quá giới hạn kích thước cho phép | Từ chối và ghi sự kiện đã làm sạch | Tránh parser mơ hồ và lạm dụng tài nguyên |
-| Token hết hạn, sai `iss`/`aud`, chữ ký sai hoặc bị thu hồi | **401** sau khi xác minh thất bại | Không tạo principal cho token không hợp lệ |
-| Token hợp lệ nhưng thiếu quyền cho thao tác | **403** (ví dụ `insufficient_scope`) | Đã xác thực nhưng không đủ quyền |
+| `Authorization: Bearer <valid-token>` | Extract the credential and pass it to the verifier; do not grant access yet | Follows the bearer token model |
+| `authorization: bearer <token>` | Recognize the field name and scheme per HTTP rules; **do not alter the token's casing** | Field names and schemes are case-insensitive |
+| No `Authorization` header | Reject protected resources with **401** and a Bearer challenge | Client has not provided credentials |
+| `Authorization: Basic …` | Do not interpret Basic credentials as a Bearer token; handle per API-supported schemes | Must not misidentify authentication type |
+| `Authorization: Bearer` or `Bearer   ` | Reject due to missing credential | Token value is missing |
+| Duplicate headers or multiple conflicting Authorization values | Reject ambiguous requests per HTTP/gateway policy instead of arbitrarily picking first/last | Prevents request smuggling and proxy/app discrepancies |
+| Token with out-of-syntax characters/whitespace or exceeding size limits | Reject and log a sanitized event | Prevents ambiguous parsing and resource abuse |
+| Expired token, wrong `iss`/`aud`, invalid signature, or revoked | **401** after verification fails | Do not create a principal for an invalid token |
+| Valid token lacking permission for the operation | **403** (for example `insufficient_scope`) | Authenticated, but insufficient permissions |
 
-Điểm dễ sai trong code thủ công là:
+A common mistake in manual code is:
 
 ```java
-// Ví dụ KHÔNG NÊN dùng làm parser xác thực hoàn chỉnh
+// Example NOT RECOMMENDED as a complete authentication parser
 String token = request.getHeader("Authorization").replace("Bearer", "");
 ```
 
-Lỗi tiềm tàng: `getHeader` có thể trả `null`; `replace` xóa cả chuỗi `Bearer` bên trong token; không xác minh scheme nằm ở vị trí đầu; không kiểm tra nhiều header; và token sau khi cắt chưa hề được xác thực. Tương tự, `split(" ")` rồi lấy `[1]` dễ sai nếu có nhiều dấu cách.
+Potential bugs: `getHeader` may return `null`; `replace` also removes occurrences of `Bearer` inside the token; it does not verify that the scheme is at the start; it does not check for multiple headers; and the extracted token has not been verified at all. Similarly, `split(" ")` followed by `[1]` breaks easily when multiple spaces are present.
 
-**Ưu tiên bộ phân giải Bearer có sẵn của framework** thay vì tự xử lý chuỗi. Nếu buộc phải xây parser riêng, cần có đặc tả và kiểm thử rõ cho cú pháp RFC 6750, giới hạn kích thước, số lượng header, chuẩn hóa HTTP qua proxy và hành vi phản hồi. Không trim/lowercase/URL-decode/Base64-decode credential một cách tùy tiện trước khi đưa vào bộ xác minh.
+**Prefer your framework's built-in Bearer resolver** instead of rolling custom string manipulation. If you must build a custom parser, establish a clear specification and tests for RFC 6750 syntax, size limits, header counts, HTTP normalization across proxies, and response behavior. Do not arbitrarily trim, lowercase, URL-decode, or Base64-decode the credential before passing it to the verifier.
 
-### 4.2. Mã giả để hiểu trách nhiệm các lớp
+### 4.2. Pseudocode to Clarify Layer Responsibilities
 
-Đoạn sau là **pseudocode**, không phải thư viện Java sẵn chạy được:
+The following is **pseudocode**, not a runnable Java library:
 
 ```text
 function handleProtectedApi(request):
@@ -139,22 +139,22 @@ function handleProtectedApi(request):
     return serveResource(authenticated.principal)
 ```
 
-Hai hàm `parseBearerSchemeAndToken` và `verifyAccessTokenWithTrustedIssuer` tượng trưng cho các thành phần cần triển khai bằng **framework/thư viện đã kiểm thử**. Không suy ra token đáng tin chỉ vì trình duyệt gửi nó qua `Authorization`.
+The two functions `parseBearerSchemeAndToken` and `verifyAccessTokenWithTrustedIssuer` represent components that must be implemented using **tested frameworks/libraries**. Do not assume a token is trustworthy just because the browser sent it via `Authorization`.
 
-## 5. Đọc token khác với xác thực token
+## 5. Reading a Token Is Different from Validating a Token
 
-### 5.1. Nếu access token là JWT
+### 5.1. If the Access Token Is a JWT
 
-Một JWT thường có dạng `header.payload.signature`. Resource Server có thể xác minh cục bộ bằng khóa công khai được AS công bố qua JWKS, tùy thuật toán và mô hình phát hành. RS phải:
+A JWT typically has the form `header.payload.signature`. A Resource Server can verify it locally using the public key published by the AS via JWKS, depending on the algorithm and issuance model. The RS must:
 
-- Chỉ chấp nhận các **thuật toán ký được cấu hình sẵn**, xác minh chữ ký bằng khóa thuộc issuer tin cậy; xử lý `kid` qua JWKS đã cấu hình, không chạy theo URL khóa tùy ý do token đưa ra.
-- Kiểm tra `iss` thuộc Authorization Server dự kiến; không tự tin issuer được khai báo trong token nếu chưa cấu hình tin cậy.
-- Kiểm tra `aud` có chứa định danh **API này**. Một JWT đúng chữ ký nhưng cấp cho API khác hoặc cho client khác không được tự động chấp nhận.
-- Kiểm tra `exp`, `nbf` khi có; áp dụng sai lệch thời gian (*clock skew*) nhỏ, có chủ đích. `iat`, `jti`, `sub` và các claims tùy chọn khác được xử lý theo chính sách của hệ thống.
-- Xác định `scope`/quyền rồi kiểm tra quyền ở endpoint và tài nguyên; không chỉ xác thực danh tính.
-- Nếu cần thu hồi trước `exp`, có chính sách token ngắn hạn, kiểm tra phiên/revocation, hoặc giải pháp phù hợp. **JWT được ký không tự hết hiệu lực ngay khi người dùng đăng xuất.**
+- Accept only **pre-configured signing algorithms** and verify the signature with a key belonging to a trusted issuer; resolve `kid` via the configured JWKS without following arbitrary key URLs provided by the token.
+- Check that `iss` belongs to the expected Authorization Server; do not blindly trust an issuer declared in the token if it is not configured as trusted.
+- Check that `aud` contains the identifier of **this API**. A validly signed JWT issued for another API or another client must not be accepted automatically.
+- Check `exp` and `nbf` when present; apply a small, intentional *clock skew*. Handle `iat`, `jti`, `sub`, and other optional claims according to system policy.
+- Determine `scope`/permissions and enforce authorization at both the endpoint and resource levels; do not authenticate identity alone.
+- If revocation before `exp` is required, maintain a short-lifetime policy, session/revocation checks, or an appropriate mechanism. **A signed JWT does not automatically become invalid when the user logs out.**
 
-Ví dụ payload access token **minh họa, không phải JWT hợp lệ**:
+Example **illustrative access token payload (not a valid JWT)**:
 
 ```json
 {
@@ -168,11 +168,11 @@ Ví dụ payload access token **minh họa, không phải JWT hợp lệ**:
 }
 ```
 
-Không được dùng thao tác giải mã Base64URL payload để lấy `sub` hoặc `scope` rồi tin ngay các giá trị ấy: **decode khác verify**. Và **ID token trong OIDC không thay thế access token** khi gọi Resource Server.
+Do not Base64URL-decode the payload to read `sub` or `scope` and immediately trust those values: **decoding is not verifying**. Also, **an OIDC ID token does not substitute for an access token** when calling a Resource Server.
 
-### 5.2. Nếu access token là opaque token
+### 5.2. If the Access Token Is an Opaque Token
 
-Opaque token thường là một chuỗi không mang cấu trúc claims mà RS có thể diễn giải. RS phải dùng cơ chế AS thiết kế, chẳng hạn **OAuth 2.0 Token Introspection (RFC 7662)**, để hỏi trạng thái:
+An opaque token is typically a string without a claims structure that the RS can interpret directly. The RS must use the mechanism designed by the AS, such as **OAuth 2.0 Token Introspection (RFC 7662)**, to query its status:
 
 ```mermaid
 sequenceDiagram
@@ -180,42 +180,42 @@ sequenceDiagram
     participant RS as Resource Server
     participant AS as Authorization Server
     C->>RS: Authorization: Bearer opaque-token
-    RS->>AS: Introspection qua kênh bảo vệ, RS xác thực với AS
-    AS-->>RS: active, scope, aud, iss và metadata nếu có
-    Note over RS: Kiểm tra active và thuộc tính phù hợp chính sách API
-    RS-->>C: Dữ liệu nếu xác thực và phân quyền thành công
+    RS->>AS: Introspection over protected channel; RS authenticates to AS
+    AS-->>RS: active, scope, aud, iss and metadata if provided
+    Note over RS: Check active and attributes against API policy
+    RS-->>C: Data if authentication and authorization succeed
 ```
 
-Khi introspection trả `active: false`, không cho truy cập. Khi `active: true`, RS **vẫn phải** bảo đảm token dành cho RS này và đủ quyền trong phạm vi thông tin/đặc tả AS cung cấp. Endpoint introspection cần TLS, xác thực RS và bảo mật thông tin phản hồi; có thể cache phản hồi nếu phù hợp mức rủi ro, nhưng cache kéo dài làm chậm hiệu lực thu hồi.
+When introspection returns `active: false`, deny access. When `active: true`, the RS **must still** ensure the token is intended for this RS and has sufficient permissions within the information/specification provided by the AS. The introspection endpoint requires TLS, RS authentication, and protection of response data; responses may be cached if consistent with risk tolerance, though prolonged caching delays revocation effectiveness.
 
-| Khía cạnh | JWT access token | Opaque access token |
+| Aspect | JWT access token | Opaque access token |
 | --- | --- | --- |
-| Cách RS xác minh phổ biến | Kiểm chữ ký và claims cục bộ bằng khóa tin cậy | Introspection hoặc tra cứu trạng thái được AS hỗ trợ |
-| Nguy cơ bị đánh cắp | Bị phát lại nếu là bearer token còn hiệu lực | **Tương tự** khi là bearer token còn hiệu lực |
-| Thu hồi tức thời | Cần thiết kế bổ sung nếu RS kiểm tra offline | Thường thuận tiện hơn khi RS hỏi trạng thái, tùy cache và kiến trúc |
-| Parser `Authorization` | Nhận credential sau scheme `Bearer` | **Vẫn nhận giống hệt**; không đoán loại token từ ký tự |
+| Common RS verification method | Verify signature and claims locally with trusted keys | Introspection or AS-supported status lookup |
+| Theft risk | Can be replayed while still valid as a bearer token | **Same** while still valid as a bearer token |
+| Immediate revocation | Requires additional design if the RS verifies offline | Often more convenient when RS queries status, depending on caching and architecture |
+| `Authorization` parser | Extracts credential after the `Bearer` scheme | **Identical extraction**; do not guess token type from characters |
 
-## 6. Thực hành với Spring Security Resource Server
+## 6. Hands-On with Spring Security Resource Server
 
-Một ứng dụng Java/Spring Boot nên dùng **Spring Security OAuth2 Resource Server** để xử lý bearer authentication, xác minh token và tạo `Authentication`. Phần này dùng JWT làm ví dụ; phương thức opaque sẽ được cấu hình bằng cơ chế introspection riêng nếu hệ thống dùng opaque access token.
+A Java/Spring Boot application should use **Spring Security OAuth2 Resource Server** to handle bearer authentication, token verification, and `Authentication` creation. This section uses JWT as an example; opaque tokens are configured via a separate introspection mechanism if the system uses opaque access tokens.
 
-### 6.1. Client gửi request
+### 6.1. Client Sends a Request
 
 ```bash
-# Chỉ là placeholder trong ví dụ, không phải token thực.
+# Placeholder only in this example, not a real token.
 curl -i 'https://api.example.test/api/orders/123' \
   -H 'Authorization: Bearer ACCESS_TOKEN_PLACEHOLDER' \
   -H 'Accept: application/json'
 ```
 
-Khi làm việc thật, công cụ gửi request phải lấy access token từ nguồn tin cậy theo OAuth flow. Không hard-code access token vào repository, script chia sẻ, lịch sử shell hoặc tài liệu nội bộ.
+In real usage, the calling tool must obtain an access token from a trusted source via an OAuth flow. Never hard-code access tokens into repositories, shared scripts, shell history, or internal documentation.
 
-### 6.2. Cấu hình RS và issuer tin cậy
+### 6.2. Configuring the RS and Trusted Issuer
 
-Trong Spring Boot dùng phiên bản Spring Security phù hợp, ứng dụng cần dependency **OAuth2 Resource Server** và cấu hình issuer:
+In Spring Boot with a compatible Spring Security version, the application needs the **OAuth2 Resource Server** dependency and issuer configuration:
 
 ```yaml
-# application.yml — ví dụ, chỉ phù hợp khi AS phát JWT access token.
+# application.yml — example, applicable only when the AS issues JWT access tokens.
 spring:
   security:
     oauth2:
@@ -224,9 +224,9 @@ spring:
           issuer-uri: https://auth.example.test
 ```
 
-Spring Security có thể dùng metadata của issuer/JWKS để xác minh chữ ký và kiểm tra các thuộc tính chuẩn theo cấu hình. **Phải cấu hình thêm kiểm tra `aud` thích hợp nếu cấu hình mặc định chưa đảm bảo token chỉ dành cho `orders-api`.** Không coi có `issuer-uri` là tự động hoàn tất mọi yêu cầu phân quyền.
+Spring Security can use the issuer/JWKS metadata to verify signatures and check standard properties as configured. **Additional `aud` validation must be configured if the default setup does not guarantee the token is intended solely for `orders-api`.** Having `issuer-uri` does not automatically satisfy every authorization requirement.
 
-Ví dụ cấu hình endpoint:
+Endpoint configuration example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -255,18 +255,18 @@ class ApiSecurityConfig {
 }
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-1. Resource Server xử lý bearer token từ request, kiểm tra JWT và tạo principal khi hợp lệ.
-2. `GET /api/orders/**` yêu cầu authority `SCOPE_orders:read`; Spring Security thường ánh xạ claim `scope` hoặc `scp` sang authority có tiền tố `SCOPE_`, tùy converter và cấu trúc token.
-3. Endpoint cần chính sách riêng cho `POST`/`PUT`/`DELETE` và quyền theo **đối tượng**: user có `orders:read` chưa chắc được xem đơn của user khác.
-4. Cấu hình CSRF phụ thuộc cách ứng dụng nhận credential: API chỉ nhận bearer trong header thường có bề mặt CSRF khác ứng dụng dùng cookie phiên tự đính kèm. **Không tắt CSRF máy móc** nếu hệ thống còn dùng cookie hoặc cơ chế xác thực trình duyệt khác.
+1. The Resource Server processes the bearer token from the request, validates the JWT, and creates the principal if valid.
+2. `GET /api/orders/**` requires the `SCOPE_orders:read` authority; Spring Security typically maps the `scope` or `scp` claim to authorities prefixed with `SCOPE_`, depending on the converter and token structure.
+3. Endpoints need separate policies for `POST`/`PUT`/`DELETE` and **object-level** permissions: a user with `orders:read` must not automatically be able to view another user's order.
+4. CSRF configuration depends on how the application receives credentials: an API that only accepts bearer tokens in headers has a different CSRF surface than an application using automatically attached session cookies. **Do not disable CSRF mechanically** if the system also uses cookies or other browser-managed authentication mechanisms.
 
-Đoạn mẫu cố ý **không đọc trực tiếp `Authorization` trong controller**. Framework filter xử lý authentication trước khi controller chạy, nhờ đó giảm lỗi parser và tránh vô tình truyền token thô qua tầng nghiệp vụ.
+The sample intentionally **does not read `Authorization` directly inside the controller**. Framework filters handle authentication before the controller runs, reducing parser bugs and avoiding accidental propagation of raw tokens through the business layer.
 
-### 6.3. Lấy thông tin đã xác thực trong controller
+### 6.3. Accessing Verified Information in the Controller
 
-Sau khi framework xác minh JWT, handler có thể dùng principal và claims **đã được xác minh**:
+After the framework verifies the JWT, handlers can use the **verified** principal and claims:
 
 ```java
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -278,16 +278,16 @@ import org.springframework.web.bind.annotation.RestController;
 class ProfileController {
     @GetMapping("/api/me")
     String currentUser(@AuthenticationPrincipal Jwt jwt) {
-        return jwt.getSubject(); // Dùng subject đã xác minh, không log token raw.
+        return jwt.getSubject(); // Use verified subject; do not log the raw token.
     }
 }
 ```
 
-Đây là ví dụ khái niệm về principal của **JWT Resource Server**; khi dùng opaque token, principal và converter khác có thể được sử dụng. Trong ứng dụng thật, trả một DTO an toàn và áp dụng phân quyền cho dữ liệu thay vì chỉ trả `sub`.
+This is a conceptual example for a **JWT Resource Server** principal; with opaque tokens, a different principal and converter may be used. In a real application, return a safe DTO and enforce data authorization instead of returning only `sub`.
 
-### 6.4. Nếu hệ thống dùng opaque token
+### 6.4. If the System Uses Opaque Tokens
 
-Thay bộ xác minh JWT bằng cơ chế opaque token của Spring Security và cấu hình `introspection-uri`, thông tin xác thực dùng gọi introspection cùng chính sách TLS:
+Replace the JWT verifier with Spring Security's opaque token mechanism and configure `introspection-uri`, the introspection client credentials, and TLS policy:
 
 ```java
 .oauth2ResourceServer(oauth2 ->
@@ -295,22 +295,22 @@ Thay bộ xác minh JWT bằng cơ chế opaque token của Spring Security và 
 )
 ```
 
-Đoạn trên là **một phần cấu hình**, không phải method Java độc lập. Không giữ cấu hình introspection client secret dưới dạng giá trị hard-code trong nguồn. Với JWT hoặc opaque, quy tắc nhận bearer credential ở header vẫn nhất quán; bước xác minh phía sau mới khác nhau.
+The snippet above is **a configuration fragment**, not a standalone Java method. Never store the introspection client secret hard-coded in source code. For both JWT and opaque tokens, the rules for extracting bearer credentials from the header remain consistent; only the downstream verification step differs.
 
-## 7. Phản hồi HTTP: 400, 401, 403 và WWW-Authenticate
+## 7. HTTP Responses: 400, 401, 403, and WWW-Authenticate
 
-Server nên trả mã lỗi đủ rõ để client xử lý nhưng không làm lộ bí mật. RFC 6750 định nghĩa Bearer challenge qua **`WWW-Authenticate`**:
+The server should return error codes clear enough for clients to handle without leaking secrets. RFC 6750 defines Bearer challenges via **`WWW-Authenticate`**:
 
-| Tình huống | HTTP phù hợp | Ví dụ phản hồi |
+| Situation | Appropriate HTTP status | Response example |
 | --- | --- | --- |
-| Thiếu access token cho tài nguyên yêu cầu đăng nhập | **401 Unauthorized** | `WWW-Authenticate: Bearer realm="orders-api"` |
-| Token sai chữ ký, hết hạn, sai issuer/audience hoặc không còn hiệu lực | **401 Unauthorized** | `WWW-Authenticate: Bearer realm="orders-api", error="invalid_token"` |
-| Cú pháp bearer request sai hoặc gửi credential bằng nhiều cách không được phép | Thường **400 Bad Request** với `invalid_request` | `WWW-Authenticate: Bearer error="invalid_request"` |
-| Token xác thực hợp lệ nhưng không đủ scope | **403 Forbidden** | `WWW-Authenticate: Bearer error="insufficient_scope", scope="orders:read"` |
-| Người dùng không sở hữu bản ghi dù scope hợp lệ | **403** hoặc phản hồi ẩn tài nguyên phù hợp chính sách API | Không công khai dữ liệu/định danh nhạy cảm trong lỗi |
-| Introspection endpoint tạm không khả dụng | Lỗi hạ tầng phù hợp, thông thường **5xx**, không tự gán mọi lần timeout thành token không hợp lệ | Không nhận token không xác minh được chỉ để duy trì dịch vụ |
+| Missing access token for a resource requiring authentication | **401 Unauthorized** | `WWW-Authenticate: Bearer realm="orders-api"` |
+| Invalid signature, expired, wrong issuer/audience, or no longer active | **401 Unauthorized** | `WWW-Authenticate: Bearer realm="orders-api", error="invalid_token"` |
+| Malformed bearer request syntax or credentials sent via multiple disallowed methods | Usually **400 Bad Request** with `invalid_request` | `WWW-Authenticate: Bearer error="invalid_request"` |
+| Validly authenticated token lacking sufficient scope | **403 Forbidden** | `WWW-Authenticate: Bearer error="insufficient_scope", scope="orders:read"` |
+| User does not own the record despite having a valid scope | **403** or a resource-hiding response per API policy | Do not expose sensitive data or identifiers in error messages |
+| Introspection endpoint temporarily unavailable | Appropriate infrastructure error, typically **5xx**; do not blindly classify timeouts as invalid tokens | Never accept unverified tokens just to keep the service running |
 
-Ví dụ một lỗi token hết hạn:
+Example of an expired-token error:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -321,30 +321,30 @@ Content-Type: application/json
 {"error":"unauthorized"}
 ```
 
-**Phân biệt 401 và 403:** 401 thường yêu cầu trình credential hợp lệ; 403 nghĩa là credential đã xác thực nhưng không đủ quyền cho tài nguyên. Không nên dùng 403 để che giấu việc hoàn toàn chưa xác thực, cũng không dùng 401 tùy tiện để ám chỉ thiếu scope.
+**Distinguishing 401 and 403:** 401 typically asks the client to present valid credentials; 403 means the credentials were authenticated, but permissions are insufficient for the resource. Do not use 403 to mask completely unauthenticated requests, and do not arbitrarily return 401 to indicate a missing scope.
 
-Khi không có token, RFC 6750 khuyến nghị challenge **không kèm mã lỗi chi tiết** nếu client chưa gửi thông tin xác thực. Không đưa giá trị token, toàn bộ claims, stack trace hoặc thông tin khóa ký vào thông báo lỗi. `error_description` nếu có phải tối giản và không lộ chi tiết nội bộ.
+When no token is present, RFC 6750 recommends a challenge **without detailed error codes** if the client has not sent authentication information. Never include the token value, full claims, stack traces, or signing-key details in error messages. `error_description`, if present, should be minimal and avoid leaking internal details.
 
-## 8. Các điểm tinh tế ở gateway, trình duyệt và nhiều phương thức token
+## 8. Subtle Issues with Gateways, Browsers, and Token Types
 
-### 8.1. Proxy và các header trùng
+### 8.1. Proxies and Duplicate Headers
 
-Nhiều hệ thống đi qua CDN, load balancer, API gateway và reverse proxy trước khi tới Java application. Mỗi lớp có thể chuẩn hóa tên header, giới hạn kích thước hoặc xử lý header trùng khác nhau. Cần bảo đảm:
+Many systems sit behind CDNs, load balancers, API gateways, and reverse proxies before traffic reaches the Java application. Each layer may normalize header names, enforce size limits, or handle duplicate headers differently. Ensure that:
 
-- Gateway không vô tình **xóa, ghi đè hoặc đưa giá trị `Authorization` vào log**.
-- Gateway và ứng dụng **thống nhất cách xử lý giá trị trùng/không hợp lệ**; không để một lớp xác thực token A còn lớp sau xử lý token B.
-- Không chấp nhận một header do người dùng tự đặt như `X-User-Id`, `X-Role` hoặc `X-Forwarded-Authorization` làm bằng chứng danh tính, trừ khi có một mô hình ủy quyền và mạng tin cậy được thiết kế riêng.
-- Nếu gateway xác thực rồi chuyển identity xuống backend, ranh giới giữa gateway/backend cần được bảo vệ; backend không được tin những identity header có thể bị client ngoài giả mạo.
+- The gateway does not accidentally **strip, overwrite, or log `Authorization` values**.
+- The gateway and the application **agree on how duplicate/invalid values are handled**; never let one layer validate token A while a downstream layer processes token B.
+- Do not accept client-supplied headers such as `X-User-Id`, `X-Role`, or `X-Forwarded-Authorization` as proof of identity unless a dedicated delegation and trusted-network model is designed.
+- If the gateway authenticates and forwards identity downstream to a backend, the gateway-to-backend boundary must be protected; the backend must never trust identity headers that external clients could spoof.
 
-### 8.2. Browser CORS preflight
+### 8.2. Browser CORS Preflight
 
-Khi JavaScript trên origin A gọi API origin B với `Authorization` header, trình duyệt có thể gửi request **CORS preflight `OPTIONS`** trước. Preflight dùng để hỏi chính sách cho method/header và thường **không gửi access token**; gateway hoặc security filter cần xử lý luồng này phù hợp.
+When JavaScript on origin A calls an API on origin B with an `Authorization` header, the browser may send a **CORS preflight `OPTIONS`** request first. Preflight asks for method/header policies and typically **does not send an access token**; the gateway or security filter must handle this flow appropriately.
 
-Điều này không có nghĩa API được bỏ xác thực trên request chính. Cấu hình CORS phải chỉ cho phép origin/method/header cần thiết và không cấp quyền API dựa trên origin. **CORS là chính sách bảo vệ việc browser truy cập giữa các origin; xác thực và phân quyền token vẫn là việc của RS.**
+This does not mean the API can skip authentication on the actual request. CORS configuration must allow only the required origins, methods, and headers, and must never grant API permissions based on origin. **CORS is a browser cross-origin access policy; token authentication and authorization remain the RS's responsibility.**
 
-### 8.3. DPoP và mTLS có gì khác Bearer?
+### 8.3. How Do DPoP and mTLS Differ from Bearer?
 
-Ví dụ của bài dùng `Authorization: Bearer …`, nhưng không phải mọi access token đều dùng scheme này. **DPoP** (RFC 9449) dùng request có dạng:
+This lesson's examples use `Authorization: Bearer …`, but not every access token uses this scheme. **DPoP** (RFC 9449) uses a request of the form:
 
 ```http
 GET /api/orders/123 HTTP/1.1
@@ -353,66 +353,66 @@ Authorization: DPoP <ACCESS_TOKEN>
 DPoP: <SIGNED_PROOF_JWT>
 ```
 
-Với DPoP, RS phải xác minh proof đã ký, ràng buộc khóa và các thuộc tính `htu`, `htm`, `ath`, `iat`/nonce, `jti`; không được lấy token ra rồi bỏ qua proof. Một resolver **chỉ** hỗ trợ Bearer sẽ không tự động xử lý đúng DPoP nếu hệ thống chưa cấu hình tương ứng.
+With DPoP, the RS must verify the signed proof, key binding, and `htu`, `htm`, `ath`, `iat`/nonce, and `jti` attributes; it must not extract the token and ignore the proof. A resolver that **only** supports Bearer will not automatically handle DPoP correctly if the system is not configured for it.
 
-Với **mTLS-bound access token** (RFC 8705), client có thể vẫn gửi `Authorization: Bearer …`, nhưng RS **còn phải** so khớp chứng chỉ client trên kết nối TLS với ràng buộc trong token. Việc chấp nhận chữ `Bearer` chưa đủ.
+With **mTLS-bound access tokens** (RFC 8705), the client may still send `Authorization: Bearer …`, but the RS **must also** match the client certificate on the TLS connection against the binding in the token. Accepting the word `Bearer` alone is not sufficient.
 
-Refresh token và ID token **không phải credential phù hợp để gọi API tài nguyên** chỉ vì client đặt chúng vào `Authorization`. RS phải áp dụng **type/usage restriction** phù hợp và chỉ chấp nhận access token được AS cấp cho API.
+Refresh tokens and ID tokens **are not appropriate credentials for calling a resource API** simply because a client placed them in `Authorization`. The RS must enforce appropriate **type/usage restrictions** and accept only access tokens issued by the AS for the API.
 
-## 9. Bảo vệ token và giảm nguy cơ replay
+## 9. Protecting Tokens and Reducing Replay Risk
 
-Đọc token an toàn phải gắn với bảo vệ cả vòng đời:
+Safely reading a token must go hand in hand with protecting its entire lifecycle:
 
-1. **Truyền và lưu:** Bắt buộc TLS, tránh truyền token qua URL; hạn chế script bên thứ ba/XSS trên browser, không giữ refresh token dài hạn trong nơi JavaScript đọc được khi có kiến trúc tốt hơn.
-2. **Giới hạn phạm vi:** Token nên có TTL ngắn, `aud` chỉ đúng API và `scope` tối thiểu. RS thực thi quyền ở endpoint và quyền với từng đối tượng dữ liệu.
-3. **Không ghi bí mật:** Mask/redact trường `Authorization` ở reverse proxy, access log, telemetry/APM, exception tracing và request dump. Nếu cần correlation, dùng request ID hoặc định danh token được xử lý an toàn, không lưu bearer string.
-4. **Thu hồi:** AS/RS phối hợp chính sách logout, session invalidation, token revocation, refresh token rotation và reuse detection. JWT được xác minh offline có cửa sổ thu hồi khác với opaque token introspection.
-5. **Hạn chế phát lại:** Bearer token bị sao chép có thể dùng lại cho tới khi hết hiệu lực. Khi rủi ro cao, cân nhắc DPoP/mTLS sender constraint; theo dõi dấu hiệu bất thường, nhưng không coi nhiều request dùng cùng một access token là replay trái phép.
-6. **Giới hạn khả năng lạm dụng:** Rate limiting, audit, xác thực lại cho thao tác nhạy cảm và phân quyền đối tượng giúp giảm tác hại của credential đã bị đánh cắp.
+1. **Transmission and storage:** Enforce TLS and avoid passing tokens in URLs; restrict third-party scripts/XSS in the browser, and avoid keeping long-lived refresh tokens where JavaScript can read them when a better architecture is available.
+2. **Scope minimization:** Tokens should have short TTLs, `aud` scoped to the exact API, and minimal `scope`. The RS enforces permissions at both the endpoint and individual data-object levels.
+3. **Do not log secrets:** Mask/redact the `Authorization` field in reverse proxies, access logs, telemetry/APM, exception tracing, and request dumps. If correlation is needed, use a request ID or a safely derived token identifier rather than storing the raw bearer string.
+4. **Revocation:** The AS and RS coordinate policies for logout, session invalidation, token revocation, refresh token rotation, and reuse detection. JWTs verified offline have a different revocation window than opaque token introspection.
+5. **Limit replay:** A copied bearer token can be reused until it expires. When risk is high, consider DPoP/mTLS sender constraints; monitor for anomalies, but do not treat multiple legitimate requests using the same access token as unauthorized replay.
+6. **Limit abuse impact:** Rate limiting, auditing, re-authentication for sensitive actions, and object-level authorization help reduce the damage of stolen credentials.
 
-**Không được chọn biện pháp «chặn mọi lần sử dụng lại `jti` của access token» như một cách chống replay tổng quát.** Một bearer access token thường được dùng hợp pháp trên nhiều request. Cơ chế chỉ dùng một lần phù hợp với loại bằng chứng khác, như DPoP proof `jti`, authorization code hoặc refresh token rotation.
+**Never choose "blocking every reuse of an access token's `jti`" as a general anti-replay measure.** A bearer access token is normally used legitimately across multiple requests. Single-use enforcement fits other types of artifacts, such as a DPoP proof `jti`, an authorization code, or refresh token rotation.
 
-## 10. Tình huống thực hành và checklist
+## 10. Practice Scenarios and Checklist
 
-### 10.1. Tình huống tự đánh giá
+### 10.1. Self-Assessment Scenarios
 
-**Tình huống A — Header `Bearer` hợp lệ nhưng JWT dành cho service khác:** RS xác minh chữ ký thành công, nhưng `aud` là `payments-api` thay vì `orders-api`. **Kết luận:** Phải từ chối; chữ ký hợp lệ không đủ chứng minh token được cấp cho API này.
+**Scenario A — Valid `Bearer` header, but the JWT is for another service:** The RS verifies the signature successfully, yet `aud` is `payments-api` instead of `orders-api`. **Conclusion:** Must be rejected; a valid signature alone does not prove the token was issued for this API.
 
-**Tình huống B — Header trùng qua proxy:** Một request chứa hai giá trị `Authorization`, gateway chọn giá trị đầu, ứng dụng chọn giá trị cuối. **Kết luận:** Hệ thống có rủi ro hiểu sai credential; cần chính sách nhất quán và từ chối request mơ hồ.
+**Scenario B — Duplicate headers across a proxy:** A request contains two `Authorization` values; the gateway picks the first value while the application picks the last. **Conclusion:** The system risks misinterpreting credentials; enforce consistent handling and reject ambiguous requests.
 
-**Tình huống C — Token opaque chỉ có 40 ký tự:** Dev viết logic «token có ba đoạn dấu chấm thì chấp nhận, không thì trả 401». **Kết luận:** Sai. Dạng chuỗi không xác định cách xác minh; chọn bộ xác minh theo hợp đồng token của AS.
+**Scenario C — A 40-character opaque token:** A developer writes logic saying "if the token has three dot-separated segments, accept it; otherwise return 401." **Conclusion:** Wrong. String shape does not determine verification method; choose the verifier according to the AS token contract.
 
-**Tình huống D — Người dùng có `orders:read` gọi `GET /api/orders/123`:** Token hợp lệ, nhưng đơn 123 thuộc tài khoản khác. **Kết luận:** Cần kiểm tra **object-level authorization**; scope chỉ là một lớp quyền.
+**Scenario D — A user with `orders:read` calls `GET /api/orders/123`:** The token is valid, but order 123 belongs to another account. **Conclusion:** **Object-level authorization** is required; scope is only one permission layer.
 
-**Tình huống E — Client gửi refresh token vào `Authorization`:** RS không được chấp nhận token loại này như access token, kể cả nếu refresh token còn hiệu lực tại AS.
+**Scenario E — The client sends a refresh token in `Authorization`:** The RS must not accept this token type as an access token, even if the refresh token is still active at the AS.
 
-**Tình huống F — API trả 401 khi introspection timeout:** Hệ thống không phân biệt token sai với lỗi mạng tới AS. **Kết luận:** Phải fail closed và phân loại lỗi hạ tầng phù hợp để tránh quy kết nhầm người dùng hoặc tạo vòng lặp refresh không cần thiết.
+**Scenario F — The API returns 401 on introspection timeout:** The system fails to distinguish an invalid token from a network error to the AS. **Conclusion:** Fail closed and classify infrastructure errors properly to avoid misattributing blame to the user or triggering unnecessary refresh loops.
 
-### 10.2. Checklist trước khi triển khai
+### 10.2. Pre-Deployment Checklist
 
-- [ ] Client gửi access token qua `Authorization` trên **HTTPS**; không bỏ token vào query string hay log.
-- [ ] RS nhận scheme được hỗ trợ và giữ nguyên credential; xử lý header thiếu, malformed, trùng và quá giới hạn một cách nhất quán.
-- [ ] Đã dùng Bearer resolver và token verifier chuẩn của framework thay vì parser chuỗi tự chế.
-- [ ] JWT được xác minh chữ ký/thuật toán, issuer, audience, thời gian và claims theo hợp đồng; opaque token được xác minh trạng thái bằng cơ chế tin cậy.
-- [ ] ID token và refresh token không bị chấp nhận làm access token.
-- [ ] API kiểm tra `scope`/authority và quyền truy cập **từng đối tượng dữ liệu**.
-- [ ] Các phản hồi 400/401/403 và `WWW-Authenticate` đúng ngữ cảnh, không lộ token hay stack trace.
-- [ ] Gateway, proxy, app và APM thống nhất cách xử lý `Authorization`, không tin header identity giả mạo.
-- [ ] CORS preflight được xử lý mà không bỏ xác thực request chính.
-- [ ] Nếu dùng DPoP/mTLS, RS xác minh bằng chứng ràng buộc người gửi ngoài việc đọc access token.
-- [ ] Có chính sách TTL, thu hồi, redaction log, phát hiện bất thường và xử lý token bị đánh cắp.
+- [ ] Clients send access tokens via `Authorization` over **HTTPS**; tokens are never placed in query strings or logs.
+- [ ] The RS accepts only supported schemes and preserves credentials verbatim; missing, malformed, duplicate, and oversized headers are handled consistently.
+- [ ] A standard framework Bearer resolver and token verifier are used instead of a custom string parser.
+- [ ] JWTs have signature/algorithm, issuer, audience, timestamps, and claims verified per contract; opaque tokens have status verified via a trusted mechanism.
+- [ ] ID tokens and refresh tokens are not accepted as access tokens.
+- [ ] The API enforces `scope`/authority checks as well as **per-object data** permissions.
+- [ ] 400/401/403 responses and `WWW-Authenticate` match the context without leaking tokens or stack traces.
+- [ ] Gateways, proxies, applications, and APM handle `Authorization` consistently and do not trust spoofed identity headers.
+- [ ] CORS preflight is handled without bypassing authentication on the actual request.
+- [ ] If using DPoP/mTLS, the RS verifies sender-constraining proof in addition to reading the access token.
+- [ ] Policies exist for TTLs, revocation, log redaction, anomaly detection, and compromised-token response.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-**`Authorization: Bearer <access_token>` là cách chuẩn và được ưu tiên để trình bearer access token cho Resource Server.** Nhưng lấy chuỗi token từ header chỉ là thao tác tiếp nhận credential. Độ tin cậy bắt đầu sau khi token đã được **xác minh bởi thành phần đáng tin**, được kiểm tra `issuer`, `audience`, thời hạn, quyền và ràng buộc bổ sung nếu có.
+**`Authorization: Bearer <access_token>` is the standard and preferred way to present a bearer access token to a Resource Server.** However, extracting the token string from the header is only credential intake. Trust begins only after the token has been **verified by a trusted component** and checked for `issuer`, `audience`, lifetime, permissions, and any additional constraints.
 
-Khi triển khai Java/Spring Security, ưu tiên **OAuth2 Resource Server filter** để giải quyết việc đọc và xác thực header; giữ controller tập trung vào nghiệp vụ. Kết hợp TLS, cấu hình gateway nhất quán, hạn chế phạm vi token, thu hồi và phòng chống token theft/replay để bảo vệ cả vòng đời xác thực.
+When implementing with Java/Spring Security, prefer the **OAuth2 Resource Server filter** to handle reading and validating the header, keeping controllers focused on business logic. Combine TLS, consistent gateway configuration, tight token scoping, revocation, and token theft/replay mitigations to protect the entire authentication lifecycle.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750) — cú pháp Authorization Bearer, cách truyền token và Bearer challenge.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — quy tắc trường HTTP và authentication framework.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662) — kiểm tra trạng thái opaque/access token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700) — bảo mật OAuth 2.0 và giảm nguy cơ đánh cắp/phát lại token.
-- [Spring Security — OAuth 2.0 Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html) — cấu hình Bearer authentication, JWT và opaque tokens.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449) và [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705).
+- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750) — Authorization Bearer syntax, token transmission methods, and Bearer challenges.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — HTTP field rules and authentication framework.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662) — checking the status of opaque/access tokens.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700) — OAuth 2.0 security and mitigating token theft/replay risks.
+- [Spring Security — OAuth 2.0 Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html) — configuring Bearer authentication, JWTs, and opaque tokens.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449) and [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705).

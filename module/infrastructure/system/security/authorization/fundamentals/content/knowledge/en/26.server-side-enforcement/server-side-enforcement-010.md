@@ -1,48 +1,48 @@
-# Kiểm tra mọi entry point: thực thi phân quyền ở tất cả đường vào của hệ thống
+# Check Every Entry Point: Enforcing Authorization Across All System Paths
 
-Một hệ thống quản lý tài liệu có thể chặn người dùng thường gọi `DELETE /api/documents/D42` bằng middleware RBAC. Nhưng cùng thao tác xóa lại được triển khai qua GraphQL mutation, gRPC nội bộ, worker xử lý queue, một endpoint bulk import hoặc công cụ support. Nếu **một trong các đường đó** không kiểm authorization trên đúng tài nguyên, người dùng hoặc một service bị lợi dụng vẫn có thể xóa D42 bằng cách đi vòng qua endpoint đã được bảo vệ.
+A document management system may block regular users from calling `DELETE /api/documents/D42` using RBAC middleware. Yet the exact same deletion operation is exposed through a GraphQL mutation, an internal gRPC method, a queue worker, a bulk import endpoint, or a support tool. If **even one of those paths** fails to check authorization on the actual resource, a user or compromised service can still delete D42 by routing around the protected endpoint.
 
-**Kiểm tra mọi entry point** là nguyên tắc thiết kế và kiểm thử **server-side authorization trên mọi con đường có thể đọc dữ liệu được bảo vệ, thay đổi trạng thái, tạo side effect hoặc kích hoạt tác vụ có đặc quyền**. Một frontend ẩn nút, một API gateway kiểm token hay một middleware gắn trên REST router không tự bảo vệ các consumer queue, GraphQL resolver, WebSocket message, scheduled job hoặc đường quản trị nội bộ.
+**Checking every entry point** is the principle of designing and testing **server-side authorization across every path that can read protected data, mutate state, cause side effects, or trigger privileged tasks**. Hiding buttons on the frontend, verifying tokens at an API gateway, or attaching middleware to a REST router does not automatically protect queue consumers, GraphQL resolvers, WebSocket messages, scheduled jobs, or internal admin paths.
 
-Bài thuộc chương **Server-side enforcement** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Người học áp dụng mô hình **subject – action – resource – context**, phân biệt authentication với quyết định cấp quyền, thực hành RBAC/ABAC, quyền theo object/tenant, thực thi ở server, quản lý policy, audit và kiểm thử lỗ hổng vượt quyền trên các đường vào.
+This lesson belongs to the **Server-side enforcement** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. Learners apply the **subject – action – resource – context** model, distinguish authentication from authorization decisions, practice RBAC/ABAC, object/tenant permissions, server-side enforcement, policy governance, auditing, and testing privilege-escalation vulnerabilities across entry points.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Định nghĩa **entry point**, **trust boundary**, **protected operation**, **PEP/PDP/PIP/PAP** và **complete mediation**.
-- Liệt kê các entry point **đồng bộ, bất đồng bộ, nội bộ, quản trị và dữ liệu** có thể tiếp cận tài nguyên nhạy cảm.
-- Phân biệt authentication ở gateway với **authorization ở đúng action/resource**, kể cả với service principal.
-- Thiết kế action catalog và mapping từ route, operation, RPC, event/job sang permission chuẩn, tránh các alias hoặc đường vòng không kiểm.
-- Xây context đã xác minh gồm **actor, tenant principal, action, canonical resource và điều kiện request**.
-- Tổ chức enforcement ở boundary và tầng domain/repository sao cho các entry point sử dụng cùng invariant, không phụ thuộc một middleware đơn lẻ.
-- Bảo vệ REST, GraphQL, gRPC, WebSocket/SSE, webhook, queue, cron, CLI, upload/download, search, export và admin tooling.
-- Giải quyết **BOLA/IDOR**, **BFLA**, cross-tenant, mass assignment, confused deputy, stale cache, policy gap, TOCTOU và bypass qua background job.
-- Thiết kế negative tests, permission matrix, fault injection, audit và giám sát để chứng minh **không có side effect sau Deny**.
+- Define **entry point**, **trust boundary**, **protected operation**, **PEP/PDP/PIP/PAP**, and **complete mediation**.
+- Inventory **synchronous, asynchronous, internal, administrative, and data** entry points capable of reaching sensitive resources.
+- Distinguish gateway authentication from **authorization on the right action and resource**, including for service principals.
+- Design an action catalog and map routes, operations, RPCs, and events/jobs to canonical permissions, eliminating unguarded aliases or bypass paths.
+- Construct verified context containing **actor, tenant principal, action, canonical resource, and request conditions**.
+- Structure boundary and domain/repository enforcement so all entry points share identical invariants rather than depending on a single middleware.
+- Protect REST, GraphQL, gRPC, WebSocket/SSE, webhooks, queues, cron jobs, CLIs, uploads/downloads, search, exports, and admin tooling.
+- Address **BOLA/IDOR**, **BFLA**, cross-tenant access, mass assignment, confused deputy, stale caches, policy gaps, TOCTOU, and background-job bypasses.
+- Design negative tests, permission matrices, fault injection, auditing, and monitoring proving **zero side effects after Deny**.
 
-## 2. Entry point là gì?
+## 2. What Is an Entry Point?
 
-**Entry point** là ranh giới cho phép một actor, service, sự kiện hoặc tiến trình kích hoạt mã có thể tạo ra kết quả bảo mật quan trọng. Nó không nhất thiết là endpoint HTTP được public.
+An **entry point** is a boundary where an actor, service, event, or process can trigger code producing security-relevant outcomes. It does not have to be a public HTTP endpoint.
 
-| Loại entry point | Ví dụ | Tác động cần bảo vệ |
+| Entry Point Type | Examples | Effects Requiring Protection |
 | --- | --- | --- |
-| REST/HTTP | `GET /documents/D42`, `PATCH /documents/D42` | Đọc/ghi object |
-| GraphQL | `document(id)`, `updateDocument`, nested resolver | Đọc field, sửa dữ liệu, introspection nếu cần |
-| gRPC/internal RPC | `DocumentService.Delete` | Gọi chức năng qua service |
-| WebSocket | `subscribe:project`, `document:update` | Đăng ký luồng, nhận/sửa dữ liệu realtime |
-| SSE/event stream | `GET /events` | Nhận dữ liệu liên tục theo phạm vi |
-| Webhook inbound | `POST /hooks/provider` | Đổi trạng thái theo event ngoài hệ thống |
-| Queue consumer | `ApprovePaymentRequested` | Worker thực thi hành động sau khi request kết thúc |
-| Cron/scheduler | `nightly-export` | Tạo report, dọn/xóa dữ liệu |
-| Admin/support UI/API | `/admin/users/:id/roles` | Đổi role, impersonation, sửa policy |
-| CLI/maintenance script | `batch-reassign-owner` | Thao tác dữ liệu đặc quyền ngoài API |
-| File/storage endpoint | `download/attachment`, signed URL | Phát file hoặc quyền truy cập blob |
-| Search/reporting | `GET /search`, `COUNT`, `export` | Tiết lộ danh sách, count, facet, row/field |
-| Database function / direct job | Stored procedure, trigger, ETL | Side effect có thể bỏ qua lớp API |
+| REST/HTTP | `GET /documents/D42`, `PATCH /documents/D42` | Reading/writing objects |
+| GraphQL | `document(id)`, `updateDocument`, nested resolvers | Reading fields, mutating data, introspection if needed |
+| gRPC/internal RPC | `DocumentService.Delete` | Invoking functions across services |
+| WebSocket | `subscribe:project`, `document:update` | Subscribing to streams, receiving/editing realtime data |
+| SSE/event stream | `GET /events` | Continuously receiving scoped data |
+| Inbound webhook | `POST /hooks/provider` | Mutating state from external events |
+| Queue consumer | `ApprovePaymentRequested` | Worker executing actions after the request ended |
+| Cron/scheduler | `nightly-export` | Generating reports, cleaning/deleting data |
+| Admin/support UI/API | `/admin/users/:id/roles` | Changing roles, impersonation, editing policies |
+| CLI/maintenance script | `batch-reassign-owner` | Privileged data operations outside APIs |
+| File/storage endpoint | `download/attachment`, signed URLs | Serving files or blob access permissions |
+| Search/reporting | `GET /search`, `COUNT`, `export` | Disclosing lists, counts, facets, rows/fields |
+| Database function / direct job | Stored procedures, triggers, ETL | Side effects bypassing the API tier |
 
-**Điểm cốt lõi:** Một protected operation có thể có **nhiều entry point**. Kiểm ở một đường không đảm bảo tất cả đường khác cùng thực thi chính sách.
+**Core point:** A single protected operation may have **many entry points**. Checking one path never guarantees all other paths enforce the same policy.
 
-### Ví dụ: xóa tài liệu D42
+### Example: Deleting Document D42
 
 ```text
 DELETE /api/documents/D42
@@ -53,11 +53,11 @@ Admin CLI delete-document D42
 Retention worker cleanup
 ```
 
-Các đường trên không nhất thiết có cùng **actor và quyền**: cron retention có thể là system principal được ủy quyền, trong khi request của user dựa trên role/ACL. Nhưng mỗi đường phải có **policy có chủ đích**, evidence và enforcement, không đường nào được “cho phép vì chỉ chạy nội bộ”.
+These paths do not necessarily share the same **actor and permissions**: retention cron may run as an authorized system principal, while user requests rely on roles/ACLs. Yet every path must have an **intentional policy**, evidence, and enforcement—none may be "allowed merely because it runs internally."
 
-## 3. Complete mediation: luôn kiểm trước khi sử dụng
+## 3. Complete Mediation: Always Check Before Use
 
-Nguyên tắc **complete mediation** yêu cầu mọi lần thực hiện thao tác có bảo vệ đều phải đi qua một quyết định quyền hợp lệ, với độ mới phù hợp. Đừng hiểu thành “một lần login thì các request sau khỏi kiểm”.
+The **complete mediation** principle requires every execution of a protected operation to pass through a valid authorization decision of appropriate freshness. Never interpret this as "log in once and skip checks on later requests."
 
 ```text
 Request / Job / Event
@@ -71,38 +71,38 @@ Request / Job / Event
   -> Audit outcome
 ```
 
-Việc check có thể được triển khai ở nhiều nơi: gateway, controller, domain service, PDP và repository. **Nhiều lớp là defense in depth**, nhưng phải định nghĩa nơi nào chịu trách nhiệm cuối cùng và bảo đảm mọi đường gọi tới protected operation đều đi qua đó.
+Checks can span multiple tiers: gateway, controller, domain service, PDP, and repository. **Multiple layers are defense in depth**, yet you must define where final authority sits and guarantee every path to the protected operation passes through it.
 
-### Authentication không thay authorization
+### Authentication Does Not Replace Authorization
 
-JWT có chữ ký hợp lệ chứng minh một credential được phát bởi issuer được tin và đáp ứng contract xác minh; nó **không tự chứng minh** holder có `document:delete` trên D42. Tương tự, service có mTLS certificate hợp lệ vẫn cần quyền gọi `role:assign` đúng tenant/scope.
+A validly signed JWT proves a credential was issued by a trusted issuer and meets verification contracts; it **does not prove** the holder has `document:delete` on D42. Likewise, a service holding a valid mTLS certificate still needs permission to call `role:assign` for the right tenant/scope.
 
-### Authorization không phải thứ chỉ dùng khi hiển thị UI
+### Authorization Is Not Only for UI Display
 
-Ẩn nút “Delete” giúp UX nhưng không chặn request do người dùng tự tạo. Frontend có thể dự đoán quyền để điều khiển giao diện; **server phải là nơi quyết định và thực thi**.
+Hiding a "Delete" button improves UX but does not stop manually crafted requests. The frontend may estimate permissions to render UI; **the server must decide and enforce**.
 
-## 4. Threat model: kẻ tấn công đi vòng qua cửa nào?
+## 4. Threat Model: Which Doors Do Attackers Slip Around?
 
-Một attacker có thể:
+An attacker can:
 
-1. Thay HTTP method, route, query parameter hoặc object ID.
-2. Gọi GraphQL mutation bị ẩn trên UI nhưng vẫn bật trên schema.
-3. Tạo WebSocket frame thủ công thay vì thao tác bằng nút.
-4. Đưa payload vào webhook/event nếu xác thực nguồn yếu.
-5. Gửi message vào queue qua một API ít quyền hơn, để worker có quyền rộng thực thi.
-6. Sử dụng gRPC/internal endpoint lộ ra ngoài hoặc qua SSRF/confused deputy.
-7. Dùng chức năng batch để thao tác object ngoài tenant hoặc khác ACL.
-8. Tải file bằng signed URL cấp trước khi quyền bị thu hồi.
-9. Gọi endpoint admin/debug được deploy nhầm vào production.
-10. Lợi dụng cache/token/authorization snapshot cũ.
+1. Change HTTP method, route, query parameter, or object ID.
+2. Call a GraphQL mutation hidden in the UI yet still enabled in the schema.
+3. Craft WebSocket frames manually instead of clicking buttons.
+4. Inject payloads into webhooks/events when source authentication is weak.
+5. Enqueue messages via a lower-privileged API so a broad-privilege worker executes them.
+6. Exploit exposed gRPC/internal endpoints or reach them via SSRF/confused deputy.
+7. Abuse batch operations to touch objects outside the tenant or ACL.
+8. Download files using signed URLs issued before permissions were revoked.
+9. Call admin/debug endpoints accidentally deployed to production.
+10. Exploit stale caches, tokens, or authorization snapshots.
 
-**Không cần giả định attacker truy cập được network nội bộ** để tồn tại confused deputy: chỉ cần một API public nhận job/payload thiếu validation rồi chuyển sang một worker có quyền cao.
+**An attacker does not even need internal network access** for confused deputy bugs to exist: an insufficiently validated public API that queues jobs for an over-privileged worker is enough.
 
-### Attack graph minh họa
+### Illustrative Attack Graph
 
 ```mermaid
 flowchart TD
-    U["User thiếu quyền delete"] --> REST["REST DELETE /D42"]
+    U["User lacking delete permission"] --> REST["REST DELETE /D42"]
     U --> GQL["GraphQL deleteDocument"]
     U --> WS["WebSocket deleteDocument"]
     U --> API["POST /jobs"]
@@ -110,77 +110,77 @@ flowchart TD
     GQL --> DOMAIN["Shared delete use case"]
     WS --> DOMAIN
     API --> QUEUE["Queue"]
-    QUEUE --> W["Worker với service identity"]
+    QUEUE --> W["Worker with service identity"]
     W --> DOMAIN
     PEP --> DOMAIN
     DOMAIN --> DB["Documents DB"]
 ```
 
-Nếu `DOMAIN` không có ranh giới authorization đáng tin và từng caller tự quyết định có check hay không, GraphQL/WS/Worker có thể bỏ qua `PEP` của REST. Thiết kế tốt phải đưa security invariant vào **entry point adapter và protected use case** hoặc một cơ chế thống nhất có thể chứng minh không bypass.
+If `DOMAIN` lacks a trusted authorization boundary and leaves each caller to decide whether to check permissions, GraphQL/WS/Worker can bypass REST's `PEP`. Good design puts security invariants at **entry-point adapters and protected use cases** or a unified mechanism provably free of bypasses.
 
-## 5. Lập bản đồ mọi entry point
+## 5. Mapping Every Entry Point
 
-Trước khi thêm một middleware, hãy tạo **inventory** của các điểm vào và operations. Danh sách tối thiểu cần:
+Before adding middleware, build an **inventory** of entry points and operations. Minimum columns needed:
 
-| Cột inventory | Ý nghĩa |
+| Inventory Column | Meaning |
 | --- | --- |
-| Entry point ID | Tên route/RPC/resolver/event handler/CLI/job |
+| Entry point ID | Route/RPC/resolver/event handler/CLI/job name |
 | Exposed to | Public user, tenant admin, partner, internal service, scheduler |
 | Authentication mode | User session, service token, webhook signature, workload identity |
 | Principal context | Actor, tenant principal, delegated initiator, executor |
-| Business action | `document:read`, `document:delete`, `role:assign` ... |
-| Canonical resource | Loại, ID, tenant, owner, project, state, classification |
-| PEP owner | Component chịu trách nhiệm từ chối/kiểm obligation |
+| Business action | `document:read`, `document:delete`, `role:assign`, ... |
+| Canonical resource | Type, ID, tenant, owner, project, state, classification |
+| PEP owner | Component responsible for denying/checking obligations |
 | Policy source | PDP/policy version, object ACL, ABAC/tenant conditions |
 | Side effects | DB, queue, storage, email, third-party API, audit |
 | Freshness/SLA | Token, revocation, policy/ACL consistency |
 | Tests/evidence | Permission tests, negative cases, logs, traces |
 
-Không chỉ liệt kê route được frontend dùng. Cần xem **API schema, handler registration, internal RPC methods, async consumers, infrastructure triggers, admin endpoints và runbook scripts** trong quá trình kiểm kê do đội kỹ thuật được phép thực hiện.
+Do not list only frontend-used routes. Inspect **API schemas, handler registrations, internal RPC methods, async consumers, infrastructure triggers, admin endpoints, and runbook scripts** during engineering inventories you are authorized to perform.
 
-### Khi nào inventory cần cập nhật?
+### When Must the Inventory Be Updated?
 
-- Thêm/sửa route, GraphQL field, resolver hoặc gRPC method.
-- Thêm event type, queue, cron/worker hoặc webhook.
-- Thay action mapping, role-permission matrix hoặc resource schema.
-- Tách monolith thành service, chuyển DB/storage, triển khai search index.
-- Thêm support/admin tooling, break-glass, impersonation.
-- Thay đổi quyền upload/export/download hoặc signed URL behavior.
+- Adding/modifying routes, GraphQL fields, resolvers, or gRPC methods.
+- Adding event types, queues, cron jobs/workers, or webhooks.
+- Changing action mappings, role-permission matrices, or resource schemas.
+- Splitting monoliths into services, migrating DBs/storage, deploying search indexes.
+- Adding support/admin tooling, break-glass, or impersonation.
+- Changing upload/export/download permissions or signed URL behavior.
 
-**Không có kiểm kê = rất khó khẳng định “mọi entry point đã được bảo vệ”.**
+**Without an inventory, claiming "every entry point is protected" is guesswork.**
 
-## 6. Một action catalog nhất quán
+## 6. A Consistent Action Catalog
 
-Một endpoint tên `/export` không nhất thiết chỉ cần `document:read`. Hãy định nghĩa action nghiệp vụ rõ:
+An endpoint named `/export` does not merely require `document:read`. Define business actions explicitly:
 
-| Entry point | Action chuẩn | Tài nguyên mục tiêu |
+| Entry Point | Canonical Action | Target Resource |
 | --- | --- | --- |
-| `GET /documents/:id` | `document:read` | Document cụ thể |
-| `PATCH /documents/:id` | `document:update` | Document cụ thể |
-| `DELETE /documents/:id` | `document:delete` | Document cụ thể |
-| GraphQL `document(id)` | `document:read` | Document cụ thể |
-| GraphQL `deleteDocument` | `document:delete` | Document cụ thể |
-| gRPC `Document.Delete` | `document:delete` | Document cụ thể |
-| WS `document.update` | `document:update` | Document cụ thể |
+| `GET /documents/:id` | `document:read` | Specific document |
+| `PATCH /documents/:id` | `document:update` | Specific document |
+| `DELETE /documents/:id` | `document:delete` | Specific document |
+| GraphQL `document(id)` | `document:read` | Specific document |
+| GraphQL `deleteDocument` | `document:delete` | Specific document |
+| gRPC `Document.Delete` | `document:delete` | Specific document |
+| WS `document.update` | `document:update` | Specific document |
 | `GET /documents` | `document:list` + object visibility | Container/collection + items |
-| `POST /exports` | `document:export` | Tập document/field và destination |
+| `POST /exports` | `document:export` | Document/field set and destination |
 | `POST /roles/assign` | `role:assign` | Role assignment, target principal |
-| `POST /delegations/revoke` | `delegation:revoke` | Grant cụ thể |
+| `POST /delegations/revoke` | `delegation:revoke` | Specific grant |
 | `POST /impersonations` | `impersonation:begin` | Target + tenant + scope |
 
-Tất cả entry point thực hiện **cùng business operation** nên dùng một action contract nhất quán. Nhưng chính sách có thể thay đổi theo ngữ cảnh **actor loại người dùng vs service**, operation mode, scope và side effect. Không dùng route name như nguồn quyền nếu route đó có thể thay đổi hoặc bị alias.
+All entry points executing **the same business operation** should share a consistent action contract. Policies may still vary by **human vs. service actor**, operation mode, scope, and side effects. Never use route names as permission sources if routes can change or be aliased.
 
-### Tránh action quá rộng
+### Avoid Overly Broad Actions
 
-Một permission `document:manage` bao gồm read, export, share, delete, approve thường dễ dẫn đến cấp quá quyền. Nếu action cần những ràng buộc khác nhau, tách `document:read`, `document:export`, `document:share`, `document:delete` và kiểm riêng ở từng entry point.
+A `document:manage` permission covering read, export, share, delete, and approve easily leads to over-privileging. When actions carry distinct constraints, split `document:read`, `document:export`, `document:share`, and `document:delete` and enforce each per entry point.
 
-### BFLA khác BOLA
+### BFLA vs. BOLA
 
-**Broken Function Level Authorization (BFLA)**: actor không được phép gọi chức năng `document:delete` nhưng handler vẫn thực thi. **Broken Object Level Authorization (BOLA/IDOR)**: actor được gọi `document:read` nói chung nhưng truy cập document D99 mà họ không có quyền. Một entry point có thể mắc **cả hai** nếu chỉ check login.
+**Broken Function Level Authorization (BFLA)**: an actor is not permitted to invoke `document:delete`, yet the handler runs anyway. **Broken Object Level Authorization (BOLA/IDOR)**: an actor may call `document:read` generally, yet accesses document D99 on which they lack permission. One entry point can suffer from **both** if it checks only login.
 
-## 7. Actor, tenant principal, executor và initiator
+## 7. Actor, Tenant Principal, Executor, and Initiator
 
-Trong request đồng bộ:
+In a synchronous request:
 
 ```text
 actor = account-17
@@ -190,7 +190,7 @@ action = document:delete
 resource = doc-A-42
 ```
 
-Trong worker:
+In a worker:
 
 ```text
 executor = document-worker-service
@@ -201,9 +201,9 @@ requestedAction = document:export
 jobId = job-812
 ```
 
-Worker không được nói “tôi có DB admin credential, vậy user được phép”. **Executor identity** chứng minh service được chạy loại công việc; **initiator identity/authorization** chứng minh yêu cầu của user có thẩm quyền. Một scheduled system task có thể không có human initiator, nhưng phải có **system principal/action** được cấp riêng và audit.
+A worker must never say "I hold DB admin credentials, therefore the user is allowed." **Executor identity** proves the service may run that class of job; **initiator identity/authorization** proves the user's request has authority. A scheduled system task may lack a human initiator, yet needs a dedicated **system principal/action** with explicit grants and auditing.
 
-### Đừng tin context tự khai
+### Never Trust Self-Declared Context
 
 ```http
 X-User-Id: admin
@@ -212,11 +212,11 @@ X-Role: super_admin
 X-On-Behalf-Of: owner
 ```
 
-Header trên là **untrusted input** nếu client hoặc caller chưa được xác thực có thể gửi. Gateway phải xóa header spoof khi sử dụng mô hình trusted proxy; downstream phải xác thực nguồn caller và scope của context được truyền. **Internal network không phải proof of authorization.**
+These headers are **untrusted input** if clients or unauthenticated callers can send them. Gateways must strip spoofed headers under trusted-proxy models; downstream services must authenticate callers and verify the scope of propagated context. **An internal network is not proof of authorization.**
 
-## 8. Resolve resource theo ID chuẩn, không tin owner/tenant từ body
+## 8. Resolve Resources by Canonical ID, Never Trust Owner/Tenant from Body
 
-Một user gửi:
+A user sends:
 
 ```http
 PATCH /api/tenants/tenant-A/documents/doc-A-42
@@ -224,26 +224,26 @@ Authorization: Bearer <valid-token>
 Content-Type: application/json
 
 {
-  "title": "Nội dung mới",
+  "title": "New content",
   "tenantId": "tenant-A",
   "ownerPrincipalId": "tp-A-attacker",
   "classification": "PUBLIC"
 }
 ```
 
-Server phải **load document hiện hành từ DB/PIP tin cậy** bằng `tenant + document ID`, rồi kiểm action, owner/ACL/ABAC/state. Không tin `ownerPrincipalId` và `classification` trong body để làm bằng chứng quyền hoặc cho thay đổi nếu action không cho phép.
+The server must **load the current document from a trusted DB/PIP** using `tenant + document ID`, then check action, owner/ACL/ABAC/state. Never trust `ownerPrincipalId` or `classification` in the body as permission proof or allow mutating them when the action forbids it.
 
-### Resource lookup và không lộ metadata
+### Resource Lookup Without Leaking Metadata
 
-Nếu object thuộc tenant khác hoặc user không được xem, có thể trả `404` thay vì `403` để giảm enumeration theo contract. Nhưng **không được phát title, owner, count, classification hoặc existence hint** trong response/log công khai trước khi check. Audit nội bộ có thể ghi reason code có kiểm soát.
+If the object belongs to another tenant or the user may not see it, return `404` instead of `403` to limit enumeration per contract. Yet **never emit title, owner, count, classification, or existence hints** in public responses/logs before checking. Internal audits may record reason codes under access controls.
 
-### ID trùng giữa tenant
+### Colliding IDs Across Tenants
 
-Nếu ID cục bộ `42` tồn tại ở tenant A và B, `SELECT WHERE id=42` có thể nạp nhầm object. Dùng composite key hoặc canonical locator có tenant binding, và kiểm resource tenant từ source of truth, không chỉ dựa vào requested tenant.
+If local ID `42` exists in both tenant A and tenant B, `SELECT WHERE id=42` can load the wrong object. Use composite keys or tenant-bound canonical locators, and check the resource's tenant from the source of truth rather than trusting only the requested tenant.
 
-## 9. Kiểm cả hành động và quyền trên object
+## 9. Check Both the Action and Object-Level Permissions
 
-Một final decision minh họa:
+An illustrative final decision:
 
 ```text
 CanDelete(principal, document, request) =
@@ -257,33 +257,33 @@ CanDelete(principal, document, request) =
   AND NoApplicableBlockingPolicy
 ```
 
-**Tenant đúng + permission action đúng vẫn chưa đủ.** Object D42 có thể thuộc người khác, bị legal hold hoặc đã publish; policy có thể cấm xóa. RBAC xác định điều kiện theo role, ABAC kiểm thuộc tính, ACL/ReBAC kiểm quan hệ cụ thể và context xác định tenant, MFA, risk, thời gian hoặc trạng thái quy trình.
+**Right tenant + right action permission is still insufficient.** Document D42 may belong to someone else, be under legal hold, or already be published; policy may forbid deletion. RBAC evaluates role rules, ABAC evaluates attributes, ACL/ReBAC evaluates object relationships, and context verifies tenant, MFA, risk, time, or workflow state.
 
-### Kiểm người gọi nhiều tenant
+### Checking Multi-Tenant Callers
 
-Lan có role `editor` ở tenant A và `viewer` ở B. Request tài liệu B **không được** dùng role `editor` của A. Mọi entry point cần resolve **tenant principal tương ứng**; không gộp role toàn account rồi sử dụng ở mọi tenant.
+Lan holds `editor` in tenant A and `viewer` in B. Requests for tenant B documents **must never** use A's `editor` role. Every entry point must resolve the **matching tenant principal**; never merge roles across the entire account and apply them to every tenant.
 
-## 10. Phân biệt PEP, PDP, PIP và PAP
+## 10. Distinguishing PEP, PDP, PIP, and PAP
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| **PEP – Policy Enforcement Point** | Chặn/cho thực thi action, xử lý nghĩa vụ, không phát dữ liệu trước khi hợp lệ |
-| **PDP – Policy Decision Point** | Đánh giá request và policy để đưa ra Permit/Deny/NotApplicable/Indeterminate theo contract |
-| **PIP – Policy Information Point** | Cung cấp thuộc tính đáng tin: owner, tenant, membership, classification, state |
-| **PAP – Policy Administration Point** | Quản lý phiên bản, review, phê duyệt và triển khai policy |
+| **PEP – Policy Enforcement Point** | Blocks/allows action execution, handles obligations, releases no data prematurely |
+| **PDP – Policy Decision Point** | Evaluates requests and policies to return Permit/Deny/NotApplicable/Indeterminate per contract |
+| **PIP – Policy Information Point** | Provides trusted attributes: owner, tenant, membership, classification, state |
+| **PAP – Policy Administration Point** | Manages policy versions, reviews, approvals, and deployment |
 
-**Đặt PEP ở đâu?** Không có đáp án “chỉ một middleware” cho mọi hệ thống. Một cách thực tế:
+**Where should PEPs live?** No "single middleware" fits all systems. A practical architecture:
 
-1. **Entry point adapter:** xác thực transport/caller, parse input và ánh xạ business action.
-2. **Application/domain use case:** thực hiện authorization invariant trên subject, action và canonical resource.
-3. **Repository/DB/storage guard:** query/update theo tenant, version, scope và điều kiện tại commit.
-4. **External side-effect adapter:** queue/export/download/third-party call chỉ chạy sau Permit và obligations hợp lệ.
+1. **Entry point adapter:** authenticates transport/caller, parses input, and maps the business action.
+2. **Application/domain use case:** enforces authorization invariants over subject, action, and canonical resource.
+3. **Repository/DB/storage guard:** queries/updates by tenant, version, scope, and commit-time conditions.
+4. **External side-effect adapter:** runs queues/exports/downloads/third-party calls only after Permit and valid obligations.
 
-Tầng khác nhau không nên gọi nhiều PDP với chính sách mâu thuẫn mà không có quy tắc kết hợp. Tách rõ ai là **owner của final decision**, ai thực thi và cách audit.
+Different tiers must not call multiple PDPs with conflicting policies lacking combining rules. Clearly designate **who owns the final decision**, who enforces it, and how it is audited.
 
-## 11. “Kiểm mọi entry point” không nghĩa kiểm bừa cùng một role
+## 11. "Check Every Entry Point" Does Not Mean Blindly Checking the Same Role
 
-Một API đọc tài liệu và một job retention xóa tài liệu có thể dùng **hai principal/action policy**:
+A document-reading API and a retention-deletion job can use **two distinct principal/action policies**:
 
 ```text
 GET /documents/D42:
@@ -294,15 +294,15 @@ RetentionWorker.delete(D42):
   + document retention state + tenant + approval/legal hold
 ```
 
-Không ép cron phải “đăng nhập giả làm admin user” để reuse một route, cũng không cho worker bypass mọi kiểm tra chỉ vì nó là service nội bộ. **System privilege phải explicit, least privilege và audit**.
+Do not force cron jobs to "log in pretending to be an admin user" to reuse a route, and do not let workers skip all checks simply because they are internal services. **System privileges must be explicit, least-privilege, and audited.**
 
-### Cảnh báo về service-to-service delegation
+### Warning on Service-to-Service Delegation
 
-Nếu service B thực thi “thay user” do service A gọi, B cần xác minh **identity của service A** lẫn **initiator/scope được ủy quyền**. Một token/cookie chỉ dành cho service A không tự chứng minh user được làm action trên object tại B.
+When service B executes "on behalf of a user" called by service A, B must verify both **service A's identity** and the **authorized initiator/scope**. A token/cookie valid only for service A does not prove the user may perform the action on objects in B.
 
-## 12. REST API: kiểm theo HTTP method và resource
+## 12. REST API: Check by HTTP Method and Resource
 
-Ví dụ controller:
+Example controller:
 
 ```ts
 async function deleteDocument(req: Request, res: Response) {
@@ -338,19 +338,19 @@ async function deleteDocument(req: Request, res: Response) {
 }
 ```
 
-**Pseudocode TypeScript:** `authorization.evaluateVerified`, `deleteIfStillAuthorized` và các repository là interface minh họa; chúng phải validate PDP response và xử lý transaction/recheck thực sự. Chỉ truyền `policyEvidence` không tự bảo đảm rằng DB đã kiểm permission/tenant/state tại commit.
+**TypeScript pseudocode:** `authorization.evaluateVerified`, `deleteIfStillAuthorized`, and repositories are illustrative interfaces; they must validate PDP responses and implement real transactions/re-checks. Passing `policyEvidence` alone does not automatically guarantee the DB verified permission/tenant/state at commit.
 
-### Đừng check chỉ ở GET
+### Never Check Only GET
 
-Một developer có thể bảo vệ `GET /documents/:id`, nhưng quên `PATCH`, `POST /documents/:id/share`, `DELETE` hoặc `POST /documents/:id/restore`. Mỗi method có action riêng; một `GET` có thể gây side effect (download/token issuance) nên mapping phải dựa trên **ngữ nghĩa nghiệp vụ**, không chỉ tên method.
+A developer might guard `GET /documents/:id` yet forget `PATCH`, `POST /documents/:id/share`, `DELETE`, or `POST /documents/:id/restore`. Every method has its own action; a `GET` can also cause side effects (downloads/token issuance), so mappings must reflect **business semantics**, not just method names.
 
-### HTTP method override và route alias
+### HTTP Method Overrides and Route Aliases
 
-Nếu framework hỗ trợ `X-HTTP-Method-Override`, route aliases, versioned APIs hoặc compatibility endpoints, kiểm bảo mật phải dựa trên **operation được router thực thi thật**. Một request có thể tới delete handler qua một alias tưởng như chỉ là POST.
+If the framework supports `X-HTTP-Method-Override`, route aliases, versioned APIs, or compatibility endpoints, security checks must govern the **actual operation executed by the router**. A request may reach the delete handler via an alias looking like an ordinary POST.
 
-## 13. GraphQL: query, mutation và nested resolver đều là entry point
+## 13. GraphQL: Queries, Mutations, and Nested Resolvers Are All Entry Points
 
-GraphQL thường expose nhiều operation qua **một** HTTP endpoint `POST /graphql`. Nếu middleware chỉ kiểm `POST /graphql` được phép, nó không biết query là đọc profile, xóa tài liệu hay phân quyền admin.
+GraphQL typically exposes many operations through **one** HTTP endpoint, `POST /graphql`. Middleware checking only whether `POST /graphql` is allowed has no idea whether the query reads a profile, deletes a document, or assigns admin roles.
 
 ```graphql
 query ViewDocument {
@@ -366,9 +366,9 @@ query ViewDocument {
 }
 ```
 
-GraphQL có **field-level** authorization: user có thể được xem `title` nhưng không được xem `restrictedNotes` hoặc `owner.email`. Bảo vệ mỗi top-level `document` chưa chắc bảo vệ nested resolver dùng data loader khác.
+GraphQL involves **field-level** authorization: a user may view `title` without being permitted to view `restrictedNotes` or `owner.email`. Protecting only top-level `document` does not protect nested resolvers using separate data loaders.
 
-### Mutation alias và batch
+### Mutation Aliases and Batching
 
 ```graphql
 mutation BatchDelete {
@@ -377,20 +377,20 @@ mutation BatchDelete {
 }
 ```
 
-Nếu chỉ check action ở request HTTP một lần, mutation `b` có thể vượt tenant/object scope. Mỗi mutation invocation phải resolve resource và kiểm đúng tenant/action. Nếu cho nhiều operation trong một request, mỗi operation/field có chính sách và nghĩa vụ phù hợp.
+Checking the action once per HTTP request allows mutation `b` to cross tenant/object boundaries. Every mutation invocation must resolve its resource and check the matching tenant/action. When multiple operations share a request, each operation/field carries its own policy and obligations.
 
-### Bảo vệ GraphQL theo nhiều tầng
+### Multi-Layer GraphQL Defense
 
-1. Xác thực actor/caller trên transport.
-2. Bind trusted context vào execution context; không tin `userId` từ GraphQL variables.
-3. Đánh giá quyền trên top-level operation **và các field nhạy cảm**.
-4. DataLoader/cache phải có tenant/principal/permission projection thích hợp, không dùng cache toàn process theo object ID.
-5. Danh sách/filter/pagination/count phải giới hạn theo authorized set.
-6. Mutations phải dùng protected use case, không gọi ORM write trực tiếp bỏ PEP.
-7. Subscriptions kiểm cả lúc subscribe và khi phát event nếu quyền có thể thay đổi.
-8. Kiểm introspection/schema exposure, depth/complexity/rate limit theo threat model; **ẩn schema không thay thế authorization**.
+1. Authenticate actor/caller on the transport.
+2. Bind trusted context into execution context; never trust `userId` from GraphQL variables.
+3. Evaluate permissions on top-level operations **and sensitive fields**.
+4. DataLoaders/caches must isolate by tenant/principal/permission projection, never using process-wide caches keyed only by object ID.
+5. Lists/filters/pagination/counts must be restricted to the authorized set.
+6. Mutations must invoke protected use cases, never calling ORM writes directly bypassing PEPs.
+7. Subscriptions check both at subscribe time and during event emission if permissions can change.
+8. Control introspection/schema exposure and depth/complexity/rate limits per threat model; **hiding schema never replaces authorization**.
 
-### Pseudocode resolver
+### Resolver Pseudocode
 
 ```ts
 const resolvers = {
@@ -423,11 +423,11 @@ const resolvers = {
 };
 ```
 
-**Minh họa, không phải GraphQL schema/framework hoàn chỉnh.** `readRestrictedNotes` phải tự check field/resource scope và classification; `parent.id` từ resolver cấp trên không phải chứng cứ user có quyền với field. Đặc biệt, server không nên chọn data loader dựa trên role string do client đưa.
+**Illustrative, not a complete GraphQL schema/framework.** `readRestrictedNotes` must independently verify field/resource scope and classification; `parent.id` from the parent resolver is not proof the user may view that field. In particular, the server must never pick data loaders based on a client-supplied role string.
 
-## 14. gRPC và internal RPC: service identity không đồng nghĩa quyền dữ liệu
+## 14. gRPC and Internal RPC: Service Identity Is Not Data Permission
 
-Một service gọi:
+A service calls:
 
 ```text
 DocumentService.Delete(
@@ -437,36 +437,36 @@ DocumentService.Delete(
 )
 ```
 
-`requested_by` là field do caller gửi. Nếu receiver chỉ tin field đó, một service khác có thể khai `requested_by=admin`. Receiver cần:
+`requested_by` is caller-supplied. If the receiver trusts it blindly, another service can pass `requested_by=admin`. The receiver must:
 
-- Xác thực **service caller** qua mTLS hoặc token audience-bound.
-- Kiểm service có quyền gọi phương thức `DocumentService.Delete` theo mục đích.
-- Nếu action làm **thay user**, xác minh delegation/initiator context có nguồn và scope đáng tin.
-- Resolve canonical tenant/resource và đánh giá action/object-level policy.
-- Không để một internal RPC method “maintenance” bypass mọi quy tắc.
-- Áp deadline/fail closed và log quyết định kèm executor/initiator.
+- Authenticate the **calling service** via mTLS or audience-bound tokens.
+- Verify the service is permitted to call `DocumentService.Delete` for its purpose.
+- If acting **on behalf of a user**, verify delegation/initiator context from a trusted source and scope.
+- Resolve canonical tenant/resource and evaluate action/object-level policy.
+- Never leave an internal "maintenance" RPC method bypassing all rules.
+- Enforce deadlines/fail closed and log decisions with both executor and initiator.
 
-### Interceptor có ích nhưng không đủ
+### Interceptors Are Useful but Insufficient
 
-gRPC interceptor có thể check service authentication và **method-level allowlist**. Nhưng interceptor thường chưa tải document từ DB để biết owner, legal hold hoặc tenant; vì vậy protected use case/PDP vẫn cần object-level decision.
+A gRPC interceptor can enforce service authentication and **method-level allowlists**. However, interceptors usually have not loaded the document from the DB to know its owner, legal hold, or tenant; therefore, protected use cases/PDPs still require object-level decisions.
 
-### Protobuf fields không phải authentication
+### Protobuf Fields Are Not Authentication
 
-Một `PrincipalContext` trong protobuf chỉ là **dữ liệu**, không phải credential. Muốn tin, cần xác minh ai tạo, audience, integrity, expiry, scope, token exchange hoặc tra job canonical. Internal network và protobuf schema không ngăn caller tự điền `role="admin"`.
+A `PrincipalContext` inside a protobuf message is merely **data**, not a credential. To trust it, verify who created it, audience, integrity, expiry, scope, token exchange, or canonical job lookups. Internal networks and protobuf schemas do not stop callers from populating `role="admin"`.
 
-## 15. WebSocket: handshake chỉ mở kết nối, không cấp mọi action
+## 15. WebSockets: Handshakes Only Open Connections, Never Grant All Actions
 
-Một WebSocket connection có thể sống hàng giờ:
+A WebSocket connection can stay open for hours:
 
 ```text
-t1: User đăng nhập, socket CONNECT thành công.
-t2: User mất quyền update D42.
-t3: Socket gửi {"type":"document.update","id":"D42",...}.
+t1: User logs in, socket CONNECT succeeds.
+t2: User loses update permission on D42.
+t3: Socket sends {"type":"document.update","id":"D42",...}.
 ```
 
-Nếu server chỉ check credential ở `CONNECT`, nó có thể tiếp tục dùng role/grant cũ ở t3. Cần authorization trên **mỗi protected message/command**, hoặc một cơ chế session revision/recheck đáp ứng revocation contract.
+Checking credentials only at `CONNECT` lets stale roles/grants persist at t3. Enforce authorization on **every protected message/command**, or use a session-revision/recheck mechanism satisfying the revocation contract.
 
-### Subscription authorization
+### Subscription Authorization
 
 ```json
 {
@@ -476,15 +476,15 @@ Nếu server chỉ check credential ở `CONNECT`, nó có thể tiếp tục d�
 }
 ```
 
-Để cho subscribe:
+To allow subscribing:
 
-1. Actor/session và tenant principal được xác thực.
-2. Server resolve project A1, quyền `project:subscribe` hoặc `document:discover` theo policy.
-3. Filter từng event/object và field theo quyền **của subscriber**.
-4. Khi membership/ACL/tenant state đổi, subscription phải được re-evaluate, ngừng phát hoặc invalidate phù hợp.
-5. Không broadcast toàn tenant rồi để client tự lọc.
+1. Authenticate actor/session and tenant principal.
+2. Server resolves project A1 and permissions `project:subscribe` or `document:discover` per policy.
+3. Filter every emitted event/object and field by **the subscriber's permissions**.
+4. When membership/ACL/tenant state changes, re-evaluate, halt delivery, or invalidate subscriptions.
+5. Never broadcast tenant-wide and rely on the client to filter.
 
-### WebSocket handler minh họa
+### Illustrative WebSocket Handler
 
 ```ts
 async function onDocumentUpdate(
@@ -501,11 +501,11 @@ async function onDocumentUpdate(
 }
 ```
 
-`VerifiedSocketConnection` phải là identity/session đã được kiểm, không chỉ ID do client tự đặt. `documentUseCases.update` phải enforce action/object/state cùng với REST/GraphQL, và có version/commit guards.
+`VerifiedSocketConnection` must hold verified identity/session, never a client-declared ID. `documentUseCases.update` must enforce action/object/state identically to REST/GraphQL, including version/commit guards.
 
-## 16. SSE và các luồng dữ liệu liên tục
+## 16. SSE and Continuous Data Streams
 
-Server-Sent Events (SSE) thường chỉ mở một HTTP `GET /events`, sau đó **server gửi nhiều event**. Nếu quyền thay đổi giữa các sự kiện, kiểm lúc mở stream có thể không còn đủ.
+Server-Sent Events (SSE) typically open one HTTP `GET /events`, after which **the server pushes many events**. If permissions change mid-stream, checking only when opening the stream is insufficient.
 
 ```text
 GET /tenants/A/projects/A1/events
@@ -515,11 +515,11 @@ GET /tenants/A/projects/A1/events
   -> event-2 should not leak protected data
 ```
 
-Cần thiết kế **revalidation/invalidation** theo TTL/revision và filter ở nguồn emit. Một “event ID” không tự cấp quyền replay các sự kiện cũ. Khi reconnect với `Last-Event-ID`, phải kiểm lại scope của từng event; không dùng cursor cũ từ tenant A để xem tenant B.
+Design **revalidation/invalidation** by TTL/revision and filter at the emission source. An "event ID" does not automatically authorize replaying historical events. When reconnecting with `Last-Event-ID`, re-check scope on every event; never let an old cursor from tenant A read tenant B.
 
-## 17. Webhook inbound: chữ ký nguồn chỉ là bước đầu
+## 17. Inbound Webhooks: Source Signatures Are Only Step One
 
-Webhook đến từ payment provider hoặc hệ thống đối tác có thể làm thay đổi trạng thái invoice/order:
+Webhooks from payment providers or partner systems can alter invoice/order state:
 
 ```http
 POST /integrations/provider-A/events
@@ -533,23 +533,23 @@ Content-Type: application/json
 }
 ```
 
-Chữ ký hợp lệ (cùng kiểm timestamp/replay theo contract provider) giúp xác thực **nguồn event** và tính toàn vẹn payload. Nhưng **không chứng minh** provider được thay đổi **bất kỳ** payment/tenant nào. Backend còn phải:
+A valid signature (alongside timestamp/replay checks per provider contract) authenticates the **event source** and payload integrity. Yet it **does not prove** the provider may modify **any** payment or tenant. The backend still must:
 
-- Map integration identity tới **tenant/merchant/account** đã cấu hình ở server.
-- Validate event type được phép kích hoạt action nào và state transition nào.
-- Load canonical payment/tenant; không tin `tenantId` do payload tự khai.
-- Kiểm event có thực thuộc merchant/account đã liên kết; đối chiếu object IDs và amounts khi cần.
-- Chống replay/duplicate bằng event ID + producer scope.
-- Không để webhook thực thi action có giá trị khác như `role:assign` do một field `eventType` giả.
-- Audit integration principal, event ID, target object và enforcement outcome.
+- Map the integration identity to the server-configured **tenant/merchant/account**.
+- Validate which actions and state transitions each event type may trigger.
+- Load the canonical payment/tenant; never trust a payload-declared `tenantId`.
+- Verify the event actually belongs to the linked merchant/account; cross-check object IDs and amounts where needed.
+- Prevent replay/duplicates using event ID + producer scope.
+- Never let a spoofed `eventType` trigger unrelated privileged actions like `role:assign`.
+- Audit integration principal, event ID, target object, and enforcement outcome.
 
-### Webhook không phải request user thông thường
+### Webhooks Are Not Ordinary User Requests
 
-Một webhook có thể hợp lệ mà không có human user. Hãy dùng **integration/service principal** và policy cho phép đúng transition, thay vì giả `actor=system_admin` rồi bỏ authorization. Chức năng quản lý kết nối integration/secret cũng cần action và tenant scope riêng.
+A valid webhook needs no human user. Use an **integration/service principal** with policies allowing only valid transitions, rather than faking `actor=system_admin` and skipping authorization. Managing integration connections/secrets also needs separate actions and tenant scope.
 
-## 18. Queue và worker: entry point được thực thi ở thời điểm khác
+## 18. Queues and Workers: Entry Points Executed at a Different Time
 
-Một API public chỉ cần trả `202 Accepted` sau khi enqueue; nhưng side effect quan trọng xảy ra **lúc worker chạy**:
+A public API may return `202 Accepted` right after enqueueing; critical side effects occur **when the worker runs**:
 
 ```mermaid
 sequenceDiagram
@@ -569,15 +569,15 @@ sequenceDiagram
     W->>W: Filter fields + write private artifact
 ```
 
-Một worker có database credential rộng có thể xử lý nhiều tenant; **đó là một capability kỹ thuật**, không phải bằng chứng người khởi xướng được export mọi tài liệu.
+A worker holding broad database credentials can process multiple tenants; **that is a technical capability**, not proof the initiator may export every document.
 
-### Phân biệt hai lần authorization
+### Separating Two Authorization Checks
 
-**Khi tạo job:** kiểm actor có `document:export` trên scope, validate requested filters/destination, lưu initiator và policy evidence trong job canonical, không enqueue trước khi quyết định hợp lệ.
+**At job creation:** verify actor has `document:export` on the scope, validate requested filters/destination, store initiator and policy evidence in the canonical job, and never enqueue before a valid decision.
 
-**Khi worker chạy:** xác thực workload và nguồn job, load initiator/scope từ store tin cậy, kiểm lại quyền/tài nguyên theo freshness và revocation SLA, thực thi query/field filter đúng tenant, bảo vệ artifact và download PEP.
+**At worker execution:** authenticate workload and job source, load initiator/scope from trusted stores, re-check permissions/resources per freshness and revocation SLA, run tenant-scoped queries/field filters, and protect artifacts and download PEPs.
 
-### Không cho queue payload tự quyết định
+### Never Let Queue Payloads Self-Authorize
 
 ```json
 {
@@ -588,15 +588,15 @@ Một worker có database credential rộng có thể xử lý nhiều tenant; *
 }
 ```
 
-Đây là **input không đáng tin** nếu API cho client gửi thẳng vào queue hoặc worker chấp nhận từ producer không xác thực. Cần job ID tham chiếu record đã authorize, producer identity, integrity và scope binding, cùng idempotency.
+This is **untrusted input** if an API lets clients push raw payloads onto queues or workers accept unverified producers. Use job IDs referencing authorized records, producer identity, integrity and scope binding, plus idempotency.
 
-### Retry và dead-letter
+### Retries and Dead-Letter Queues
 
-Một job được cho phép ở t1, ACL bị revoke ở t2, worker retry ở t3. **Không dùng cached Permit t1 vô thời hạn.** Dead-letter replayer/ops tool phải dùng permission quản trị có phạm vi; không được tự đổi `tenantId`/`initiator` trong payload để chạy lại bằng quyền cao hơn.
+A job permitted at t1 may have its ACL revoked at t2 before a worker retry at t3. **Never rely on an unexpiring cached Permit from t1.** Dead-letter replay/ops tools require scoped admin permissions; operators must never edit `tenantId`/`initiator` in payloads to replay under elevated privileges.
 
-## 19. Scheduled job và cron: không có user vẫn phải có principal
+## 19. Scheduled Jobs and Cron: No User Still Requires a Principal
 
-Cron dọn dữ liệu có thể chạy theo lịch mà không có user request:
+Cleanup cron jobs run on schedule without user requests:
 
 ```text
 Job: expire_old_documents
@@ -606,20 +606,20 @@ Tenant scope: eligible tenants via trusted registry
 Resource filter: expired + eligible + no legal_hold
 ```
 
-Authorization của scheduled job dựa trên **workload identity, job definition và policy**, chứ không cố lấy JWT của một admin lâu dài. Nếu một cron chạy across tenants, phải có explicit system-level scope, review và audit; không dùng `tenantId=null` để bypass mọi query trong application code.
+Scheduled job authorization relies on **workload identity, job definitions, and policies**, rather than borrowing a long-lived admin JWT. If a cron runs across tenants, enforce explicit system-level scope, review, and auditing; never use `tenantId=null` to bypass all queries in application code.
 
-### Cron owner và policy cần quản trị
+### Cron Ownership and Policies Need Governance
 
-- Ai có quyền tạo/sửa job schedule?
-- Ai có quyền chọn tenant/target scope cho job?
-- Job có thể thay state, xóa file hay phát dữ liệu ra ngoài không?
-- Lệnh nào được rerun/replay hoặc chạy on-demand?
-- Ai có quyền disable, approve và rollback?
-- Khi policy/retention rules đổi, job dùng version nào?
+- Who may create or edit job schedules?
+- Who may pick tenant/target scopes for jobs?
+- Can the job alter state, delete files, or emit data externally?
+- Which commands may be rerun, replayed, or triggered on-demand?
+- Who may disable, approve, or roll back jobs?
+- When policy/retention rules change, which version does the job use?
 
-**Lệnh chạy theo lịch là entry point có privileged actions**, cần được inventory và kiểm thử như HTTP API.
+**Scheduled jobs are privileged entry points** requiring inventory and testing just like HTTP APIs.
 
-## 20. Batch, import, bulk update: phải kiểm từng item
+## 20. Batches, Imports, and Bulk Updates: Check Every Item
 
 ```http
 POST /api/tenants/tenant-A/documents/bulk-delete
@@ -628,26 +628,26 @@ Content-Type: application/json
 {"documentIds":["doc-A-1","doc-A-2","doc-B-9"]}
 ```
 
-Không được dùng `document:delete` trên **một** document rồi xóa tất cả IDs khác, hay chỉ kiểm tenant của request đầu tiên. Mỗi item cần:
+Never evaluate `document:delete` on **one** document and delete all IDs, nor check only the first request item's tenant. Every item must:
 
-1. Resolve resource canonical theo đúng tenant.
-2. Kiểm action, owner/ACL/ABAC/state.
-3. Áp requirement cho delete (retention/legal hold, approval).
-4. Ghi decision và outcome theo từng object hoặc transaction batch theo contract.
-5. Không tạo side effect cho item bị Deny.
+1. Resolve its canonical resource in the right tenant.
+2. Check action, owner/ACL/ABAC/state.
+3. Enforce delete prerequisites (retention/legal hold, approvals).
+4. Record per-object decisions and outcomes or run inside a batch transaction per contract.
+5. Cause zero side effects on Denied items.
 
-### Atomic hay partial success?
+### Atomic or Partial Success?
 
-Hệ thống có thể chọn:
+Systems may choose:
 
-- **All-or-nothing:** nếu bất kỳ item không hợp lệ/không được phép, rollback toàn bộ.
-- **Per-item result:** chỉ xử lý item hợp lệ và báo lỗi từng item, không tiết lộ metadata ngoài quyền.
+- **All-or-nothing:** if any item is invalid/unauthorized, roll back the whole batch.
+- **Per-item result:** process only valid items and report per-item errors without disclosing out-of-scope metadata.
 
-**Phải công bố semantics**, không để một nửa danh sách bị xóa rồi API trả `403` như thể không thao tác gì. Với partial success, audit/reporting phải phản ánh object nào đã commit; với atomic, transaction/locking phải thực sự bảo vệ tất cả item.
+**Publish explicit semantics**—never delete half a list and return `403` as if nothing happened. Under partial success, audits/reports must show which objects committed; under atomic semantics, transactions/locks must truly protect every item.
 
-## 21. Admin, support, debug và maintenance tooling
+## 21. Admin, Support, Debug, and Maintenance Tooling
 
-Những route hay bị quên:
+Commonly forgotten routes:
 
 ```text
 /admin/tenants/:id/users/:id/role-assignments
@@ -658,49 +658,49 @@ Những route hay bị quên:
 CLI: reassign-document-owner --tenant=...
 ```
 
-Không gọi chúng “trusted” chỉ vì URL chứa `/internal` hoặc deploy sau VPN. VPN/SSO bảo vệ một lớp authentication nhưng không quyết định **operator nào có quyền với tenant/resource nào**.
+Never call them "trusted" simply because URLs contain `/internal` or sit behind a VPN. VPN/SSO provides an authentication layer, yet does not decide **which operator has permissions on which tenant/resource**.
 
-### Privileged operation phải explicit
+### Privileged Operations Must Be Explicit
 
-- `role:assign` phải kiểm grantable roles, target tenant principal, SoD và approval.
-- `impersonation:begin` phải kiểm actor thật, target, scope, TTL, ticket và audit.
-- `policy:publish` phải có review/change-control và kiểm outcome.
-- `debug:read_sensitive` không được triển khai như đường tắt của `document:read`.
-- `maintenance:delete` cần request scope, dry run, approval và audit theo mức rủi ro.
+- `role:assign` checks grantable roles, target tenant principal, SoD, and approval.
+- `impersonation:begin` checks real actor, target, scope, TTL, ticket, and auditing.
+- `policy:publish` enforces review/change-control and outcome verification.
+- `debug:read_sensitive` must never act as a shortcut around `document:read`.
+- `maintenance:delete` requires request scope, dry runs, approval, and risk-appropriate auditing.
 
-Nếu có break-glass, hãy thiết kế **action, thời hạn, approval, scope và audit riêng**, không dùng cờ `isEmergency=true` từ client hoặc `if (isSuperAdmin) allowAll` để bỏ mọi ranh giới.
+For break-glass access, design **dedicated actions, lifetimes, approvals, scopes, and audits**—never accept an `isEmergency=true` flag from clients or use `if (isSuperAdmin) allowAll` to drop all boundaries.
 
-## 22. Upload, download và object storage là entry point
+## 22. Uploads, Downloads, and Object Storage Are Entry Points
 
 ### Upload
 
-`POST /documents/D42/attachments` không chỉ là “ghi file”. Cần kiểm actor có quyền `attachment:create` hoặc `document:edit` trên đúng D42, tenant, loại file, quota, classification và đích lưu. Không để client tùy ý chọn storage key khác tenant, owner hoặc ACL của file.
+`POST /documents/D42/attachments` is not merely "writing a file." Check whether the actor holds `attachment:create` or `document:edit` on exact D42, tenant, file type, quota, classification, and destination. Never let clients pick arbitrary storage keys targeting another tenant, owner, or file ACL.
 
 ### Download
 
-`GET /attachments/A99/download` cần:
+`GET /attachments/A99/download` must:
 
-1. Xác thực actor/session.
-2. Resolve attachment theo `tenant + attachmentId` từ metadata DB.
-3. Kiểm `attachment:download`, object relation, classification, status và context.
-4. Server lấy **storage key đáng tin**, không lấy raw key do client gửi.
-5. Phát response hoặc signed URL scope/TTL phù hợp, audit nếu bắt buộc.
+1. Authenticate actor/session.
+2. Resolve attachment by `tenant + attachmentId` from the metadata DB.
+3. Check `attachment:download`, object relations, classification, status, and context.
+4. Retrieve the **trusted storage key** on the server, never taking raw keys from the client.
+5. Stream response or issue a properly scoped/short-TTL signed URL, auditing when required.
 
-Không an toàn:
+Unsafe:
 
 ```ts
-// SAI: client chọn trực tiếp key của bất kỳ tenant.
+// WRONG: client picks any tenant's object key directly.
 const signedUrl = await storage.signGetUrl(req.query.objectKey);
 return res.json({ signedUrl });
 ```
 
-### Signed URL và revocation
+### Signed URLs and Revocation
 
-Một signed URL đã cấp có thể tiếp tục hoạt động tới expiry theo cơ chế storage, dù role hoặc ACL thay đổi. Nếu cần revoke nghiêm ngặt, dùng download proxy kiểm mỗi request, TTL ngắn hoặc cơ chế invalidation/key rotation được hỗ trợ. **Phát URL là một side effect bảo mật**, không được thực hiện trước check quyền.
+An issued signed URL can stay usable until expiry under storage mechanics, even after roles or ACLs change. When strict revocation is needed, use an authorizing download proxy on every request, short TTLs, or supported invalidation/key rotation. **Issuing a URL is a security side effect** and must never occur before authorization checks.
 
-## 23. Collection, search, COUNT, facet và export
+## 23. Collections, Searches, COUNTs, Facets, and Exports
 
-Một user có quyền `document:list` có thể chỉ được xem tập con tài liệu. Query phải lọc theo:
+A user holding `document:list` may see only a subset of documents. Queries must filter by:
 
 ```text
 tenant scope
@@ -712,10 +712,10 @@ tenant scope
   -> sort/pagination/count/facets
 ```
 
-Không an toàn:
+Unsafe:
 
 ```ts
-// SAI: phân trang trên toàn tenant trước, rồi mới lọc quyền.
+// WRONG: paginates tenant-wide first, then filters permissions.
 const page = await repo.findMany({ tenantId, limit: 20 });
 const visible = page.filter(x => x.ownerPrincipalId === currentPrincipalId);
 return {
@@ -724,34 +724,34 @@ return {
 };
 ```
 
-Cách này làm lộ `totalCount`, tạo trang giả rỗng và không tuân authorized set. Với search index, quyền/tenant filters phải được áp **trước khi** trả title/snippet/highlight, ranking hoặc facets chứa dữ liệu ngoài quyền.
+This leaks `totalCount`, produces misleading empty pages, and violates the authorized set. In search indexes, apply permission/tenant filters **before** returning titles, snippets, highlights, rankings, or facets containing out-of-scope data.
 
-### RAG cũng là một đường phát dữ liệu
+### RAG Is Also a Data-Exposure Path
 
-Khi AI search/RAG lấy document chunks đưa vào prompt mô hình, nếu chunk ngoài quyền đã được nạp vào prompt rồi mới lọc response, đã có **data exposure tại retrieval boundary**. Cần tenant/object/field authorization trước khi context được đưa vào model, cùng xử lý ACL/index stale theo consistency SLA.
+When AI search/RAG retrieves document chunks to inject into model prompts, loading unauthorized chunks into the prompt and filtering only the output already causes **data exposure at the retrieval boundary**. Enforce tenant/object/field authorization before context enters the model, and manage ACL/index staleness per consistency SLA.
 
-### Export lớn là action riêng
+### Bulk Exports Are a Separate Action
 
-`document:read` cho một item không tự cấp `document:export` toàn project. Worker phải lọc từng row/field, đích xuất, retention và download rights theo policy. Không để một endpoint báo cáo có `select all columns` làm lộ PII vì đã xác thực user.
+`document:read` on one item does not grant project-wide `document:export`. Workers must filter every row/field, destination, retention, and download permission per policy. Never let a reporting endpoint running `select all columns` expose PII merely because the user authenticated.
 
-## 24. Công cụ CLI, migration, ETL và DB direct access
+## 24. CLI Tools, Migrations, ETL, and Direct DB Access
 
-Một script bảo trì có thể gọi DB trực tiếp, bỏ toàn bộ API. Cần phân biệt:
+Maintenance scripts may talk directly to the DB, bypassing the entire API. Distinguish:
 
-- **Trusted migration thuộc deployment:** có quyền/schema cụ thể, pipeline được kiểm soát, không nhận tham số user trực tiếp.
-- **Operator CLI:** người chạy có identity, tenant scope, approval, audited invocation.
-- **ETL/reporting connector:** có service identity, truy vấn giới hạn dữ liệu và residency/scope.
-- **DB admin/console:** quyền đặc biệt được quản trị/giám sát ngoài application, không được coi là lối đi dữ liệu người dùng thường.
+- **Trusted deployment migrations:** narrow schema/migration privileges, controlled CI/CD pipelines, zero direct user parameters.
+- **Operator CLIs:** authenticated operator identity, tenant scope, approvals, audited invocations.
+- **ETL/reporting connectors:** service identity, scoped queries, data residency/boundaries.
+- **DB admin/console:** privileged out-of-band operations governed separately from normal user data paths.
 
-Không thể buộc mọi DB admin action đi qua đúng HTTP PEP, nhưng phải có **đường kiểm soát tương đương phù hợp threat model**: least privilege, policy runbook, approval, change management, audit, và DB/RLS/row/column controls khi cần.
+You cannot route every DB admin action through an HTTP PEP, yet you need **equivalent threat-model controls**: least privilege, policy runbooks, approvals, change management, auditing, and DB/RLS/row/column protections where needed.
 
-### “Bypass có chủ đích” cũng phải được kiểm
+### "Intentional Bypasses" Must Still Be Controlled
 
-Một migration được phép bỏ một số constraints trong maintenance window **không đồng nghĩa** mọi maintenance script có quyền xem/xóa dữ liệu bất kỳ. Đưa chúng vào inventory và xác định principal, scope, thời gian, kiểm thử, rollback, và người chịu trách nhiệm.
+A migration allowed to disable certain constraints during a maintenance window **does not grant** every maintenance script unrestricted read/delete rights over arbitrary data. Include them in the inventory with principal, scope, timing, testing, rollback, and accountable owner.
 
-## 25. Kiến trúc thực thi: adapter, protected use case và repository
+## 25. Enforcement Architecture: Adapters, Protected Use Cases, and Repositories
 
-Một cách giảm tình trạng mỗi endpoint tự viết authorization khác nhau là **định nghĩa protected use case có contract rõ**, các entry point adapter chỉ cung cấp context đã được xác minh:
+One way to keep endpoints from writing divergent authorization checks is **defining protected use cases with explicit contracts**, where entry-point adapters supply only verified context:
 
 ```mermaid
 flowchart TD
@@ -767,21 +767,21 @@ flowchart TD
     TX --> DB["Resource DB"]
 ```
 
-**Điều kiện quan trọng:** không phải chỉ cần mọi đường “gọi cùng class” là an toàn. Class đó phải yêu cầu **security context không thể giả bằng input untrusted**, enforce đúng action/object, xử lý nghĩa vụ và side effect. Ngoài ra, không đường caller nào được tùy tiện gọi repository write trực tiếp và bỏ lớp bảo vệ.
+**Critical requirement:** routing every path "through the same class" is not automatically safe. That class must demand a **security context unforgeable from untrusted input**, enforce exact action/object rules, and handle obligations and side effects. Moreover, no caller may call raw repository writes directly bypassing that layer.
 
-### Hai loại authorization cần phân biệt
+### Two Types of Authorization to Distinguish
 
-1. **Transport/caller authorization:** ví dụ service A được phép gọi gRPC Document.Delete, browser user được phép gọi API loại này.
-2. **Business/resource authorization:** principal có được xóa **D42 thuộc tenant A** trong state hiện tại không?
+1. **Transport/caller authorization:** e.g., service A may invoke `Document.Delete` over gRPC, or browser users may call this API category.
+2. **Business/resource authorization:** may the principal delete **D42 in tenant A** in its current state?
 
-Một lời gọi cần cả hai khi relevant. Chỉ kiểm service-to-service caller không đủ để quyết định quyền dữ liệu của human initiator.
+Calls require both when relevant. Checking only the service-to-service caller cannot decide the human initiator's data permissions.
 
-### Không truyền Boolean `isAuthorized=true`
+### Do Not Pass `isAuthorized=true` Booleans
 
-Một interface nguy hiểm:
+A dangerous interface:
 
 ```ts
-// SAI: caller tự quyết định rằng đã kiểm quyền.
+// WRONG: caller self-declares that permissions were checked.
 await documentRepository.delete({
   tenantId,
   documentId,
@@ -789,11 +789,11 @@ await documentRepository.delete({
 });
 ```
 
-Nếu caller là GraphQL, worker hoặc test tool có thể tự đặt `true`, “security boundary” đã biến thành convention không enforce. Cần một **protected entry/use case**, proof/evidence server-generated và constraints ở repository/DB; ngay cả proof cũng phải có scope/version và được verify ở nơi nhận.
+If GraphQL, workers, or test tools can pass `true`, the "security boundary" degrades into an unenforceable convention. Require a **protected entry/use case**, server-generated proof/evidence, and repository/DB constraints; even proof tokens need scope, versioning, and verification at the receiver.
 
-## 26. TypeScript: TrustedExecutionContext và protected operation
+## 26. TypeScript: `TrustedExecutionContext` and Protected Operations
 
-Một ví dụ kiểu dữ liệu:
+Example data types:
 
 ```ts
 type VerifiedUserPrincipal = Readonly<{
@@ -834,9 +834,9 @@ type ProtectedOperation = Readonly<{
 }>;
 ```
 
-**TypeScript types chỉ hỗ trợ developer tránh lỗi**, không phải cơ chế xác minh runtime. `TrustedExecutionContext` phải được tạo bởi adapter được tin sau authentication, tenant/delegation verification và không xuất hiện như giá trị có thể deserialize từ client JSON. Các trường `entryPoint` và `requestId` phục vụ audit, **không tự là permission**.
+**TypeScript types only help developers avoid mistakes**—they are not runtime verification. `TrustedExecutionContext` must be built by trusted adapters after authentication and tenant/delegation verification, never deserialized from client JSON. `entryPoint` and `requestId` support auditing; **they grant zero permissions**.
 
-### Protected use case
+### Protected Use Case
 
 ```ts
 class DocumentUseCases {
@@ -908,15 +908,15 @@ class DocumentUseCases {
 }
 ```
 
-Đây là **pseudocode kiến trúc**: các service/repository chưa được định nghĩa đầy đủ và **không thể dùng trực tiếp như code production**. `deleteWithPolicyFence` phải revalidate condition tại commit hoặc theo consistency protocol có thể chứng minh; `expectedPolicyEvidence` không tự làm kết quả PDP mới hơn. Nếu audit thành công là obligation bắt buộc, việc ghi mutation và event phải được atomic hoặc được bảo đảm phù hợp; nếu PDP lỗi/timeout, không chạy repository write.
+This is **architectural pseudocode**: services/repositories are incomplete and **cannot be copied straight into production**. `deleteWithPolicyFence` must revalidate conditions at commit or follow a provable consistency protocol; `expectedPolicyEvidence` does not automatically keep PDP results fresh. If successful auditing is a mandatory obligation, mutation and event recording must be atomic or durably guaranteed; if the PDP errors/times out, never run repository writes.
 
-### Cẩn thận với việc giả trusted context trong code
+### Beware of Spoofing `TrustedExecutionContext` in Code
 
-Một developer bất kỳ cùng codebase có thể cast `as TrustedExecutionContext`; type system không phải biên chống insider hoặc code lỗi. Cần security review, module encapsulation, permissioned service APIs, tests ở boundary, repository guard/DB RLS và kiểm soát đường raw SQL. Nếu một process có DB admin credential có thể bỏ mọi guard, phải xem đó là **privileged execution path** trong threat model.
+Any developer in the same codebase could cast `as TrustedExecutionContext`; type systems are no defense against insiders or buggy code. Use security reviews, module encapsulation, permissioned service APIs, boundary tests, repository guards/DB RLS, and controls over raw SQL paths. Any process holding DB admin credentials capable of skipping guards must be modeled as a **privileged execution path** in your threat model.
 
-## 27. Adapter cho REST, GraphQL, RPC và worker
+## 27. Adapters for REST, GraphQL, RPC, and Workers
 
-Cùng một use case có thể được gọi với **trusted context khác nhau** nhưng action giống nhau:
+The same use case can be invoked with **different trusted contexts** for the same action:
 
 ```ts
 // REST adapter
@@ -966,23 +966,23 @@ async function deleteFromJob(message: VerifiedJobMessage) {
 }
 ```
 
-**Điểm bắt buộc:** các hàm `contexts.from...` phải thực sự kiểm caller và gắn initiator/executor, tenant, resource scope. `VerifiedJobMessage` không thể chỉ là type alias của JSON queue. Một worker có thể cần action `retention:delete_expired` **khác** `document:delete`; trong trường hợp đó adapter/use case nên dùng operation riêng có policy rõ, không giả người dùng admin để reuse endpoint.
+**Mandatory requirement:** `contexts.from...` functions must genuinely verify the caller and bind initiator/executor, tenant, and resource scope. `VerifiedJobMessage` cannot be merely a type alias for raw queue JSON. A worker may need `retention:delete_expired` **distinct from** user `document:delete`; in that case, adapters/use cases should expose a separate operation with explicit policy rather than impersonating an admin user to reuse an endpoint.
 
-### Cấm bypass bằng đường “shortcut”
+### Forbid "Shortcut" Bypass Paths
 
-Không an toàn:
+Unsafe:
 
 ```ts
 if (isInternalCaller(req)) {
-  await repo.deleteRaw(documentId); // bypass policy
+  await repo.deleteRaw(documentId); // bypasses policy
 }
 ```
 
-Nếu có đường privileged thực sự, nó phải là **use case được đặt tên, được phân quyền, được audit** như `RetentionDeleteExpired`, kiểm scope/retention/legal hold và service identity. `isInternalCaller` không phải thẻ phép bỏ authorization object-level.
+If a genuine privileged path is needed, model it as a **named, authorized, audited use case** such as `RetentionDeleteExpired` checking scope/retention/legal hold and service identity. `isInternalCaller` is not a license to skip object-level authorization.
 
-## 28. SQL: tenant-bound query và defense in depth
+## 28. SQL: Tenant-Bound Queries and Defense in Depth
 
-Với document private, truy vấn cần ràng buộc tenant/object từ context tin cậy:
+For private documents, queries must constrain tenant/object from trusted context:
 
 ```sql
 SELECT d.id, d.owner_principal_id, d.state,
@@ -992,9 +992,9 @@ WHERE d.tenant_id = :verified_tenant_id
   AND d.id = :document_id;
 ```
 
-Điều kiện này **chỉ chọn đúng object**, chưa là Permit. Một chủ thể có thể được phép gọi `document:read` nhưng không được đọc object private trong cùng tenant; PDP cần kiểm owner/ACL/group grants, state và classification.
+This condition **only selects the right object**; it is not yet a Permit. A principal may hold `document:read` yet lack permission to read a private object inside that same tenant; the PDP must check owner/ACL/group grants, state, and classification.
 
-### Composite foreign key
+### Composite Foreign Keys
 
 ```sql
 CREATE TABLE documents (
@@ -1012,11 +1012,11 @@ CREATE TABLE documents (
 );
 ```
 
-Các bảng `projects` và `tenant_principals` phải có unique/composite keys tương ứng; đoạn này là **phần schema minh họa**, không phải DDL hoàn chỉnh tự chạy. Composite FK giảm khả năng document A trỏ owner/project B, nhưng không cho biết user có quyền update/delete.
+`projects` and `tenant_principals` must define matching unique/composite keys; this snippet is an **illustrative partial schema**, not standalone runnable DDL. Composite FKs stop document A from pointing to owner/project B, yet cannot tell whether a user may update or delete.
 
-## 29. Row-Level Security và ranh giới của RLS
+## 29. Row-Level Security and the Boundaries of RLS
 
-PostgreSQL RLS có thể là lớp bảo vệ phụ để một raw query quên tenant filter không trả dòng ngoài scope:
+PostgreSQL RLS adds a secondary layer so a raw query forgetting a tenant filter returns no out-of-scope rows:
 
 ```sql
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
@@ -1034,9 +1034,9 @@ WITH CHECK (
 );
 ```
 
-**Cảnh báo:** `app.tenant_id` là application-provided setting, không tự xác minh actor/membership. Nếu SQL injection hoặc một caller có thể tùy tiện đặt GUC tenant, policy này không phải biên an toàn độc lập. RLS theo tenant **chưa** phân biệt owner/ACL và permission action trong tenant. Database superuser, role `BYPASSRLS`, một số execution contexts và `SECURITY DEFINER` cần review riêng.
+**Warning:** `app.tenant_id` is an application-provided setting; it does not verify actor/membership by itself. If SQL injection or a caller can arbitrarily modify the tenant GUC, this policy is not a standalone security boundary. Tenant-level RLS **does not yet** distinguish owner/ACL and action permissions within a tenant. Database superusers, `BYPASSRLS` roles, certain execution contexts, and `SECURITY DEFINER` require separate review.
 
-### Connection pooling
+### Connection Pooling
 
 ```sql
 BEGIN;
@@ -1046,26 +1046,26 @@ WHERE id = :document_id;
 COMMIT;
 ```
 
-Tham số `true` đặt setting **theo transaction**; cần bảo đảm mọi query liên quan sử dụng cùng connection/transaction, tránh session variable của tenant A bị giữ khi connection được dùng cho B. Nếu ORM chạy lazy load/raw query ngoài transaction, tenant context có thể bị mất hoặc không bảo vệ được.
+The `true` parameter scopes the setting **to the transaction**; ensure all related queries share the exact same connection/transaction so tenant A's session variable never leaks when the connection serves B. If an ORM executes lazy loads or raw queries outside the transaction, tenant context may be lost or fail to protect.
 
-### RLS và quyền service
+### RLS and Service Privileges
 
-Một worker được phép bảo trì nhiều tenant có thể cần DB role hoặc security function riêng; phải có policy, scope, audit và không cho user-facing API dùng credential `BYPASSRLS` chỉ để tiện phát triển. Dù RLS bật, PEP vẫn cần action/field/object/obligation.
+A worker performing maintenance across tenants may need a separate DB role or security function; enforce policies, scope, and auditing, and never give user-facing APIs `BYPASSRLS` credentials out of convenience. Even with RLS enabled, the PEP still needs action/field/object/obligation checks.
 
-## 30. TOCTOU: kiểm đúng nhưng commit sai
+## 30. TOCTOU: Checked Right, Committed Wrong
 
-Một lỗi xuất hiện khi dữ liệu thay đổi sau check:
+A bug arises when data changes after the check:
 
 ```text
-t1: Lan là editor D42 (version 8).
-t2: PEP/PDP Permit document:update.
-t3: Admin revoke editor / chuyển D42 sang PUBLISHED.
+t1: Lan is editor of D42 (version 8).
+t2: PEP/PDP Permits document:update.
+t3: Admin revokes editor / moves D42 to PUBLISHED.
 t4: UPDATE documents SET ... WHERE id='D42'.
 ```
 
-Nếu `t4` bỏ tenant/version/state hoặc không recheck role/ACL, side effect có thể xảy ra sau khi quyền đã mất.
+If `t4` drops tenant/version/state or skips re-checking roles/ACLs, side effects can happen after access was lost.
 
-### Guard trong database
+### Guards in the Database
 
 ```sql
 UPDATE documents
@@ -1078,19 +1078,19 @@ WHERE tenant_id = :verified_tenant_id
 RETURNING id, version;
 ```
 
-Đây là **guard theo resource version/state/tenant**, chưa tự bảo vệ nếu role/ACL nằm ở bảng/service khác đã đổi mà document version không đổi. Với action nhạy cảm, cần transaction/recheck theo cùng miền dữ liệu, entitlement version, consistency token, lock/fencing hoặc protocol phù hợp giữa PDP và DB.
+This is a **guard over resource version/state/tenant**, which does not by itself protect against changes to roles/ACLs stored in another table/service that leave the document version unchanged. For sensitive actions, use same-store transactions/rechecks, entitlement versions, consistency tokens, locks/fencing, or a matching protocol between PDP and DB.
 
-### Không retry bằng cách bỏ điều kiện
+### Never Retry by Dropping Predicates
 
-Khi `UPDATE ... RETURNING` không trả dòng, code phải đánh giá lại/return conflict. Không retry bằng `UPDATE WHERE id=:id` để “đỡ lỗi concurrent”. Một transaction đã được kiểm tại t1 không được tự động coi Permit có hiệu lực mãi.
+When `UPDATE ... RETURNING` returns zero rows, code must re-evaluate or return conflict. Never retry using `UPDATE WHERE id=:id` to "avoid concurrency errors." A transaction checked at t1 must never treat its Permit as perpetually valid.
 
-### External side effects và transaction
+### External Side Effects and Transactions
 
-Gửi email, enqueue job hoặc gọi API thanh toán **trước khi** biết DB transaction commit có thể gây tác dụng ngoài ý muốn dù response trả lỗi. Dùng transactional outbox/idempotent consumer khi cần, và bảo đảm chỉ phát event sau khi final authorization thỏa. Với external action không rollback được, kiểm permission gần điểm thực thi và thiết kế compensating process nếu nghiệp vụ yêu cầu.
+Sending emails, enqueueing jobs, or calling payment APIs **before** knowing the DB transaction committed can leave unwanted side effects even when errors return. Use transactional outboxes / idempotent consumers where needed, emitting events only after final authorization holds. For non-rollbackable external actions, verify permissions close to execution and build compensating workflows if business rules require them.
 
-## 31. Obligations và field-level enforcement
+## 31. Obligations and Field-Level Enforcement
 
-Một PDP có thể trả `PERMIT` kèm nghĩa vụ:
+A PDP can return `PERMIT` with obligations:
 
 ```json
 {
@@ -1103,70 +1103,70 @@ Một PDP có thể trả `PERMIT` kèm nghĩa vụ:
 }
 ```
 
-Đây là **format nội bộ minh họa**, không phải schema chuẩn của mọi PDP. PEP phải:
+This is an **illustrative internal format**, not a universal PDP schema. The PEP must:
 
-1. Xác minh response đúng schema, nguồn và version theo contract.
-2. Không tiếp tục nếu nghĩa vụ bắt buộc không được hỗ trợ hoặc thực thi.
-3. Thực hiện step-up/approval trước khi phát dữ liệu hoặc ghi action theo policy.
-4. Redact trường nhạy cảm **ở server**, không gửi raw JSON rồi nhờ frontend ẩn.
-5. Bảo đảm audit theo mức bắt buộc: transaction/outbox cho ghi, cơ chế bền vững trước phát dữ liệu nếu policy yêu cầu.
-6. Không hiểu `PERMIT` là quyền rộng hơn action/resource đã yêu cầu.
+1. Validate response schema, source, and version per contract.
+2. Halt if any mandatory obligation is unsupported or cannot be executed.
+3. Enforce step-up/approval prior to releasing data or committing actions per policy.
+4. Redact sensitive fields **on the server**, never sending raw JSON for the frontend to hide.
+5. Guarantee auditing at the required level: transaction/outbox for writes, durable sink before data release when policy mandates.
+6. Never interpret `PERMIT` as broader than the requested action/resource.
 
-**Một entry point có thể check action đúng nhưng vẫn rò field** nếu GraphQL nested field, serializer, export projection hoặc search snippet không thực thi nghĩa vụ redaction.
+**An entry point may check the action properly yet still leak fields** if GraphQL nested fields, serializers, export projections, or search snippets skip redaction obligations.
 
-## 32. Cache, token và thay đổi quyền
+## 32. Caches, Tokens, and Permission Changes
 
-Một cached `PERMIT` không được áp vô điều kiện cho action/object khác:
+A cached `PERMIT` must never be applied unconditionally to another action or object:
 
 ```text
-Sai:
+Wrong:
   cache["user-17:canRead"] = true
 
-Cần cân nhắc:
+Consider:
   actor/tenantPrincipal/tenant
   + action + resourceId/resourceVersion
   + membership/ACL/role/policy revisions
   + relevant context (session, risk, MFA, time)
 ```
 
-Không phải mọi chiều đều phải nằm trực tiếp trong key nếu có invalidation đáng tin, nhưng **mọi yếu tố thay đổi decision phải được phản ánh** bằng key, version hoặc validation. Positive cache từ tenant A không được dùng ở B; cached `document:read` không được dùng cho `document:export`.
+Every dimension does not need to sit literally in the key if reliable invalidation exists, yet **every factor affecting the decision must be reflected** via keys, versions, or revalidation. Positive caches from tenant A must never serve B; cached `document:read` must never serve `document:export`.
 
-### Auth token có role claim
+### Auth Tokens Carrying Role Claims
 
-Một JWT còn hạn có thể mang roles được snapshot khi phát, nhưng membership/role đã bị revoke. Nếu action nhạy cảm yêu cầu revocation nhanh, phải có session/entitlement version, introspection, token exchange hoặc cơ chế mới hơn theo SLA. Không để một GraphQL resolver dùng role hiện hành còn worker dùng role trong JWT stale và cho kết quả mâu thuẫn.
+An unexpired JWT may carry roles snapshotted at issuance, while membership/roles were later revoked. When sensitive actions need fast revocation, use session/entitlement versions, introspection, token exchange, or fresher lookups per SLA. Never let a GraphQL resolver read live roles while a worker reads stale JWT roles and reaches conflicting outcomes.
 
-### Nhiều điểm cache
+### Multiple Cache Layers
 
-API cache, GraphQL DataLoader, PDP decision cache, search index, CDN, client state và signed URLs có semantics khác nhau. **Dọn một cache không đủ** nếu entry point khác còn sử dụng Allow cũ. Cần inventory nguồn quyền và invalidation, test synthetic revoke→access cho mọi đường quan trọng.
+API caches, GraphQL DataLoaders, PDP decision caches, search indexes, CDNs, client state, and signed URLs all have different semantics. **Clearing one cache is insufficient** if another entry point still honors an old Allow. Inventory permission sources and invalidation paths, and test synthetic revoke→access across every critical path.
 
-## 33. Deny by default và lỗi hạ tầng
+## 33. Deny by Default and Infrastructure Failures
 
-Một entry point phải phân biệt:
+An entry point must distinguish:
 
-| Tình huống | Hành vi an toàn |
+| Scenario | Safe Behavior |
 | --- | --- |
-| Không authenticated trên chức năng private | `401` hoặc lỗi authentication tương đương |
-| Authenticated nhưng không có action | `403/404` phù hợp, không side effect |
-| Có action nhưng không có object permission | Deny trên đúng resource |
-| Tenant principal inactive/sai tenant | Không dùng role tenant khác |
-| PDP `NOT_APPLICABLE` | Không coi là `PERMIT` |
-| PDP `INDETERMINATE`/timeout | Fail closed; lỗi hạ tầng phù hợp |
-| PIP thiếu owner/classification bắt buộc | Không suy thuộc tính mặc định có lợi |
-| Cached Permit hết freshness | Re-evaluate hoặc từ chối, không mở rộng TTL |
-| Obligation không hỗ trợ | Không phát dữ liệu/ghi side effect |
-| Queue message thiếu initiator/scope | Reject/quarantine, không chạy dưới admin service |
-| Resource version/state đổi trước commit | Abort/recheck theo consistency contract |
-| Action chưa có mapping/policy | Deny; không tự chọn permission `read` cho action mới |
+| Unauthenticated on private feature | `401` or equivalent authentication error |
+| Authenticated yet lacks action | Appropriate `403/404`, zero side effects |
+| Has action yet lacks object permission | Deny on exact resource |
+| Inactive tenant principal / wrong tenant | Never apply roles from another tenant |
+| PDP `NOT_APPLICABLE` | Never treat as `PERMIT` |
+| PDP `INDETERMINATE`/timeout | Fail closed; appropriate infrastructure error |
+| PIP missing mandatory owner/classification | Never assume favorable defaults |
+| Cached Permit past freshness | Re-evaluate or reject, never extend TTL |
+| Unsupported obligation | Never release data or write side effects |
+| Queue message missing initiator/scope | Reject/quarantine, never run as admin service |
+| Resource version/state changed before commit | Abort/recheck per consistency contract |
+| Unmapped/unpolicied action | Deny; never fall back to `read` for new actions |
 
-**Không đồng nhất mọi lỗi với `403`:** lỗi PDP timeout có thể trả `503` và audit dependency failure, trong khi policy deny trả `403`. Sự khác biệt phục vụ vận hành; điểm bất biến là **không có Permit hợp lệ thì không thực thi**.
+**Never collapse all errors into `403`:** PDP timeouts can return `503` and audit dependency failure, whereas policy denials return `403`. Distinguishing them aids operations; the invariant is **zero execution without a valid Permit**.
 
-### Feature flag và bypass
+### Feature Flags and Bypasses
 
-Một cờ `disableAuthorizationForTesting` tuyệt đối không được vô tình được bật trong production. Nếu có đường test/mock, isolate bằng môi trường, build controls, policy/CI và giới hạn quyền; không để request header `X-Test-Mode=true` tắt PEP.
+A `disableAuthorizationForTesting` flag must never accidentally ship enabled in production. If test/mock paths exist, isolate by environment, build controls, policy/CI checks, and privilege bounds; never allow an `X-Test-Mode=true` request header to disable the PEP.
 
-## 34. Audit mọi entry point, không chỉ request HTTP
+## 34. Audit Every Entry Point, Not Just HTTP Requests
 
-Một audit event nên ghi đúng nguồn khởi phát, action và **enforcement outcome**:
+An audit event should record exact origin, action, and **enforcement outcome**:
 
 ```json
 {
@@ -1189,70 +1189,70 @@ Một audit event nên ghi đúng nguồn khởi phát, action và **enforcement
 }
 ```
 
-Đây là **định dạng minh họa**, không phải một schema chuẩn. Với queue/job, thay `entryPoint` bằng worker handler và ghi thêm job ID, executor workload identity, initiator/delegation source và policy/ACL revision. Với webhook, ghi verified provider integration principal, event ID và merchant/tenant mapping. Với cron, ghi scheduled job definition, system principal và scope được cấp.
+This is an **illustrative format**, not a rigid standard schema. For queues/jobs, set `entryPoint` to the worker handler and include job ID, executor workload identity, initiator/delegation source, and policy/ACL revisions. For webhooks, log verified provider integration principal, event ID, and merchant/tenant mapping. For cron, log scheduled job definition, system principal, and granted scope.
 
-### Ba loại bằng chứng
+### Three Categories of Evidence
 
-1. **Authentication/entry event:** actor hoặc workload có được nhận vào hệ thống không?
-2. **Authorization decision:** PDP/PEP cho Permit/Deny/Indeterminate trên action/resource nào?
-3. **Enforcement event:** DB/queue/file/notification/third-party side effect có thật sự xảy ra không?
+1. **Authentication/entry event:** was the actor or workload admitted to the system?
+2. **Authorization decision:** did PDP/PEP yield Permit/Deny/Indeterminate for which action/resource?
+3. **Enforcement event:** did DB/queue/file/notification/third-party side effects actually occur?
 
-Đừng nói “đã chặn thành công” chỉ vì response là `403`: một worker có thể đã nhận job hoặc một DB write có thể đã commit trước khi HTTP trả lỗi. Audit cần khả năng đối chiếu **quyết định và kết quả thực tế**.
+Never claim "blocked successfully" merely because the response was `403`: a worker might have accepted a job or a DB write might have committed before HTTP returned an error. Audits must correlate **decisions with actual outcomes**.
 
-### Quyền riêng tư và bảo mật log
+### Log Privacy and Security
 
-Không log token, cookie, API key, toàn bộ document content, secrets hoặc PII vượt nhu cầu. Actor/resource identifiers và reason codes cũng cần quyền xem có giới hạn, retention và data minimization. Bảo vệ audit khỏi bị sửa/xóa bởi chính operator thực hiện hành động, có cơ chế kiểm integrity nếu mức rủi ro yêu cầu.
+Never log tokens, cookies, API keys, full document contents, secrets, or excess PII. Actor/resource identifiers and reason codes also require restricted read access, retention limits, and data minimization. Protect audit trails from tampering/deletion by the very operators performing actions, adding integrity controls where risk requires.
 
-## 35. Quan sát vận hành và discovery theo entry point
+## 35. Operational Observability and Entry-Point Discovery
 
-Một số chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question Answered |
 | --- | --- |
-| Authorization coverage | Bao nhiêu protected operations có PEP rõ ràng? |
-| Unmapped action alerts | Có route/RPC/event nào chưa gắn action catalog? |
-| Permit/Deny/Indeterminate rate | Mô hình policy có lỗi, bất thường hoặc brute-force không? |
-| PDP/PIP latency/availability | Authorization dependency có đáp ứng SLO không? |
-| Cross-tenant mismatch | Có request nào dùng principal A với resource B? |
-| Object authorization failures | Có BOLA/IDOR scanning hay bug frontend? |
-| Missing trust context | Worker/RPC nào thiếu initiator/tenant? |
-| Cache version lag | Quyền đã revoke còn được Permit ở nơi nào? |
-| Queue/job auth failures | Có event producer spoof hoặc job retry stale? |
-| Unauthorized side effects | Có mutation/export xảy ra sau Deny/error? |
-| Audit provenance gaps | Có side effect thiếu actor/executor/action? |
-| Policy version drift | Những service nào dùng policy cũ khác vùng? |
+| Authorization coverage | How many protected operations have explicit PEPs? |
+| Unmapped action alerts | Are any routes/RPCs/events missing from the action catalog? |
+| Permit/Deny/Indeterminate rates | Are policies broken, anomalous, or seeing brute-force probes? |
+| PDP/PIP latency/availability | Are authorization dependencies meeting SLOs? |
+| Cross-tenant mismatches | Are requests pairing tenant A principals with tenant B resources? |
+| Object authorization failures | Is BOLA/IDOR scanning or a frontend bug happening? |
+| Missing trust context | Are workers/RPCs missing initiator/tenant? |
+| Cache version lag | Where are revoked permissions still yielding Permits? |
+| Queue/job auth failures | Are event producers spoofed or retries stale? |
+| Unauthorized side effects | Did any mutation/export follow a Deny or error? |
+| Audit provenance gaps | Do any side effects lack actor/executor/action? |
+| Policy version drift | Which services run older policies across regions? |
 
-**Đừng khẳng định con số “100% coverage” chỉ vì mọi REST controller có annotation.** Cần inventory của GraphQL fields, gRPC methods, queue consumers, storage/download endpoints và admin/maintenance tools. Do metric cardinality, không nên gắn object ID/user ID vào mọi metric label; dùng trace/log có quyền cho điều tra chi tiết.
+**Never claim "100% coverage" merely because every REST controller carries an annotation.** Inventory GraphQL fields, gRPC methods, queue consumers, storage/download endpoints, and admin/maintenance tools. Due to metric cardinality, avoid putting object IDs or user IDs on metric labels; use access-controlled traces/logs for deep investigation.
 
-### Cách kiểm kê an toàn trong nhóm phát triển
+### Safe Discovery Practices Within Engineering Teams
 
-Trong phạm vi repository/infra mà nhóm được phép rà soát:
+Within repositories/infrastructure your team is authorized to audit:
 
-- So sánh route tables, OpenAPI, GraphQL schema, gRPC service definitions với action catalog.
-- Tìm mọi chỗ gọi domain mutation, queue enqueue, storage sign URL, raw SQL và admin command.
-- Xem consumer registrations, event handlers, cron schedules và deployment flags.
-- So với PDP policies, test coverage và audit logs thực tế.
-- Đánh dấu đường không có mapping/PEP owner là **gap cần xử lý**, không coi được phép theo mặc định.
-- Tạo automated test “new protected handler without authorization contract fails CI”.
+- Reconcile route tables, OpenAPI specs, GraphQL schemas, and gRPC definitions against the action catalog.
+- Search all call sites for domain mutations, queue enqueues, storage URL signing, raw SQL, and admin commands.
+- Inspect consumer registrations, event handlers, cron schedules, and deployment flags.
+- Cross-check against PDP policies, test coverage, and live audit logs.
+- Mark unmapped paths or missing PEP owners as **gaps to remediate**, never allowed by default.
+- Add an automated test: "new protected handler lacking an authorization contract fails CI."
 
-Một static analyzer chỉ tìm được những pattern mà nó biết; reflection, dynamic routes và external integrations cần bổ sung runtime discovery/architecture review. **Thực thi test và review** mới xác nhận đường đã được bảo vệ, không chỉ hiện diện decorator trong code.
+Static analyzers catch only patterns they recognize; reflection, dynamic routes, and external integrations require runtime discovery and architecture reviews. **Executing tests and reviews** confirms paths are protected—not merely decorator presence in code.
 
-## 36. Chiến lược kiểm thử xuyên entry point
+## 36. Cross-Entry-Point Testing Strategy
 
-Một bộ test tốt nên có ít nhất:
+A strong test suite includes at least:
 
-1. **Permission-matrix tests:** role/action/object/tenant/state; happy path và denial.
-2. **Cross-entry-point parity tests:** cùng principal, action, resource cho kết quả phù hợp trên REST/GraphQL/gRPC/WS/job.
-3. **Negative property tests:** đổi ID, tenant, role, owner, action, method, cursor, scope hoặc field.
-4. **Direct domain-call tests:** gọi protected use case qua adapter khác để phát hiện bypass middleware.
-5. **Fault injection:** PDP timeout, PIP không có owner, queue duplicate, cache stale, DB conflict.
-6. **Concurrency tests:** revoke role/ACL trong khi check, hai request write đồng thời, worker retry.
-7. **Side-effect assertions:** DB version, queue/outbox, email, file, signed URL, audit.
-8. **Schema/coverage tests:** mọi operation mới có action mapping, PEP owner và test deny.
+1. **Permission-matrix tests:** role/action/object/tenant/state; happy paths and denials.
+2. **Cross-entry-point parity tests:** identical principal, action, and resource produce matching security outcomes across REST/GraphQL/gRPC/WS/jobs.
+3. **Negative property tests:** tamper with ID, tenant, role, owner, action, method, cursor, scope, or field.
+4. **Direct domain-call tests:** invoke protected use cases through alternate adapters to catch middleware bypasses.
+5. **Fault injection:** PDP timeout, PIP missing owner, duplicate queue delivery, stale cache, DB conflict.
+6. **Concurrency tests:** revoke role/ACL mid-check, concurrent writes, worker retries.
+7. **Side-effect assertions:** DB version, queue/outbox, email, files, signed URLs, auditing.
+8. **Schema/coverage tests:** every new operation has action mapping, PEP owner, and deny tests.
 
-### Property thay vì test theo mỗi endpoint riêng lẻ
+### Property Tests Over Per-Endpoint One-Offs
 
-Nếu cùng protected action được exposed qua năm entry point, có thể tạo test dùng chung:
+When one protected action is exposed via five entry points, share a common test harness:
 
 ```text
 for entryPoint in [
@@ -1270,193 +1270,193 @@ for entryPoint in [
   assert denial/attempt recorded appropriately
 ```
 
-**Không nhất thiết mọi entry point phải trả cùng HTTP status**, vì gRPC/queue/WS có protocol khác. Điều cần nhất quán là authorization policy và **kết quả bảo mật thực tế**.
+**Different entry points need not return identical HTTP status codes**, since gRPC/queues/WS use different protocols. What must align is authorization policy and **actual security outcomes**.
 
-## 37. Ma trận kiểm thử “Kiểm tra mọi entry point”
+## 37. "Check Every Entry Point" Test Matrix
 
-### Dữ liệu chuẩn bị
+### Seed Data
 
-- Tenant A: Lan `tp-A-17` có `document:read/update` trong project A1; Minh `tp-A-24` chỉ có `document:read` trên `doc-A-public`; Hoa `tp-A-31` là owner của `doc-A-private`.
-- Tenant B: `doc-B-9` chứa dữ liệu riêng; IDs có thể trùng phần cục bộ với tenant A.
-- `doc-A-DRAFT` thuộc A1, Lan được update; `doc-A-PUBLISHED` không được update theo state policy; `doc-A-LEGAL` có legal hold, không được delete.
-- Có GraphQL query/mutation/nested fields, gRPC DocumentService, WS subscriptions/commands, webhook provider-A, export queue worker, cron retention, support/admin endpoints, search index và object storage.
-- Test có thể giả lập PDP/PIP lỗi, role revoke, cache stale, message spoof, request concurrent và DB transaction conflict.
+- Tenant A: Lan `tp-A-17` holds `document:read/update` in project A1; Minh `tp-A-24` holds only `document:read` on `doc-A-public`; Hoa `tp-A-31` owns `doc-A-private`.
+- Tenant B: `doc-B-9` holds private data; local IDs may collide with tenant A.
+- `doc-A-DRAFT` belongs to A1, editable by Lan; `doc-A-PUBLISHED` cannot be edited per state policy; `doc-A-LEGAL` is under legal hold and cannot be deleted.
+- Surfaces include GraphQL queries/mutations/nested fields, gRPC `DocumentService`, WS subscriptions/commands, `provider-A` webhooks, export queue workers, retention cron, support/admin endpoints, search index, and object storage.
+- Tests simulate PDP/PIP failures, role revocation, stale caches, spoofed messages, concurrent requests, and DB transaction conflicts.
 
-| Ca | Entry point/tình huống | Kỳ vọng |
+| Case | Entry Point / Scenario | Expected |
 | --- | --- | --- |
-| 1 | REST GET tài liệu Lan có quyền xem | Permit nếu tenant/object/field policy thỏa |
-| 2 | REST GET private object của Hoa bằng Minh | Deny object-level |
-| 3 | REST PATCH DRAFT do Lan được edit | Permit và guarded update khi state/version thỏa |
-| 4 | REST PATCH PUBLISHED dù actor editor | Deny theo state |
-| 5 | REST DELETE LEGAL hold bằng owner | Deny theo retention/legal hold |
-| 6 | REST action delete thiếu `document:delete` | Deny BFLA |
-| 7 | REST user đổi document ID sang private object | Deny BOLA |
-| 8 | REST user đổi tenant A→B | Không dùng role A trên B |
-| 9 | REST body gắn `ownerId=self` | Không thay resource owner bằng input |
-| 10 | REST body gắn `classification=PUBLIC` để bypass | Dùng metadata từ DB/PIP |
-| 11 | REST method override biến POST thành DELETE | Delete handler có check đúng action |
-| 12 | REST route alias `/v1/delete` còn hoạt động | Cùng authorization invariant |
-| 13 | API version cũ có permission mapping khác mới | Không tạo bypass qua compatibility endpoint |
-| 14 | CORS preflight/OPTIONS | Xử lý protocol đúng, không coi CORS là authz |
-| 15 | GraphQL `document(id)` đọc object ngoài quyền | Deny hoặc null/error không rò data theo contract |
-| 16 | GraphQL nested `owner.email` không thuộc field permission | Không phát email |
-| 17 | GraphQL `restrictedNotes` bị ẩn trên UI nhưng query trực tiếp | Field PEP chặn |
-| 18 | GraphQL `deleteDocument` không qua REST controller | Use case vẫn check delete |
-| 19 | GraphQL aliases xóa hai object, một ngoài tenant | Object ngoài quyền không bị xóa |
-| 20 | GraphQL batched queries dùng context của request trước | Không lẫn actor/tenant DataLoader cache |
-| 21 | GraphQL subscription được tạo rồi role bị revoke | Ngừng phát data ngoài quyền theo SLA |
-| 22 | GraphQL introspection bị hạn chế | Không xem schema hiding là thay thế field authz |
-| 23 | gRPC caller service chưa authenticated | Reject RPC |
-| 24 | gRPC caller có mTLS nhưng không có quyền method | Reject method-level |
-| 25 | gRPC method được phép nhưng user initiator thiếu delete | Không lấy quyền service bypass |
-| 26 | gRPC body `requested_by=admin` tự khai | Không tin field |
-| 27 | gRPC resource tenant mismatch | Không thực thi |
-| 28 | gRPC deadline/PDP timeout | Fail closed, không mutation |
-| 29 | WS handshake hợp lệ, frame update không có permission | Deny frame/action |
-| 30 | WS subscribe project khác tenant | Không nhận event |
-| 31 | WS subscription bị revoke role giữa stream | Không phát event cấm sau SLA |
-| 32 | WS frame giả `isAdmin=true` | Không nâng quyền |
-| 33 | WS command dùng document đã chuyển owner | Re-evaluate object permissions |
-| 34 | SSE stream còn mở sau membership revoke | Ngừng phát dữ liệu theo policy |
-| 35 | SSE reconnect dùng cursor của tenant A trong B | Không replay event trái tenant |
-| 36 | Webhook thiếu/sai signature | Không đổi dữ liệu |
-| 37 | Webhook signature hợp lệ nhưng merchant/tenant mapping sai | Reject, không chuyển data tenant khác |
-| 38 | Webhook replay event ID đã xử lý | Idempotent theo scope, không duplicate side effect |
-| 39 | Webhook event type bất ngờ `role.assign` | Không dùng mapping ngoài allowlist |
-| 40 | Webhook payment amount mismatch | Reject/quarantine theo policy |
-| 41 | API enqueue export của Minh khi thiếu permission | Không có job trái quyền |
-| 42 | Queue payload `requestedBy=admin` tự khai | Worker không tin initiator giả |
-| 43 | Queue consumer nhận job đúng nhưng object ngoài scope | Không phát artifact |
-| 44 | Job đã queue, user mất export permission | Worker recheck theo execution contract |
-| 45 | Queue retry cùng message | Không duplicate protected side effect |
-| 46 | Dead-letter replay tool thay tenant | Replayer bị kiểm permission/scope |
-| 47 | Worker có DB admin credential nhưng human initiator thiếu quyền | Không sử dụng service privilege để bypass |
-| 48 | Cron retention xóa object chưa hết hạn | Không xóa |
-| 49 | Cron retention gặp legal hold | Không xóa |
-| 50 | Cron sửa tenant scope từ parameter client | Không tin tenant ngoài trusted registry |
-| 51 | Cron/CLI dùng system principal không có action | Deny |
-| 52 | Bulk delete chứa hai object A và một B | Chỉ xử lý đúng atomic/partial contract, không xóa B |
-| 53 | Bulk update chỉ check item đầu | Test phát hiện unauthorized item sau |
-| 54 | Batch trả 403 sau khi vài dòng đã update trái policy | Test fail vì side effect |
-| 55 | Admin role assign vượt grantable role | Deny, không tạo role assignment |
-| 56 | Support impersonation không có approval/ticket | Không tạo privileged session |
-| 57 | Admin chỉ có quyền tenant A thao tác tenant B | Deny |
-| 58 | Debug bypass flag được gửi qua header | Không tắt authorization |
-| 59 | Privileged CLI invocation không có actor/approval | Chặn theo runbook/control |
-| 60 | Storage signed URL từ client raw object key | Không ký file ngoài scope |
-| 61 | Upload attachment cho document không được edit | Không lưu file/metadata trái quyền |
-| 62 | Download metadata A nhưng object key B | Không phát URL/data B |
-| 63 | Signed URL tiếp tục sống sau revoke | Hệ thống đáp ứng TTL/revocation contract |
-| 64 | List paginated trước ACL check | Test phát hiện empty-page/count leak |
-| 65 | Search trả title/snippet từ object private | Không lộ metadata |
-| 66 | COUNT/facet lấy từ toàn tenant | Chỉ dựa trên authorized set |
-| 67 | Export field PII dù user chỉ có read | Field/action export policy chặn |
-| 68 | RAG chunk B được đưa vào prompt A | Retrieval authorization chặn trước exposure |
-| 69 | RLS query thiếu `tenant_id` trên role app_runtime | Không truy cập ngoài tenant theo policy |
-| 70 | RLS connection pool giữ tenant cũ | Không lộ dữ liệu cross-request |
-| 71 | DB credential có `BYPASSRLS` dùng cho user-facing API | Test/review phát hiện kiến trúc sai |
-| 72 | ORM raw SQL bỏ PEP/object policy | Defense in depth/test phát hiện bypass |
-| 73 | Cached Permit `document:read` dùng cho export | Không tái sử dụng |
-| 74 | Cached Permit user A trên object B | Không tái sử dụng |
-| 75 | Role/ACL bị revoke giữa Check và commit | Recheck/fence hoặc abort theo SLA |
-| 76 | Resource state đổi DRAFT→PUBLISHED trước update | Conditional write thất bại |
-| 77 | PDP `NOT_APPLICABLE` cho action mới | Deny, không fallback Permit |
-| 78 | PDP timeout/response malformed | Fail closed, không side effect |
-| 79 | PIP không trả owner/classification bắt buộc | Không tự suy phép Allow |
-| 80 | PDP Permit kèm `REDACT_FIELDS` | PEP thực thi redaction trước response |
-| 81 | PDP Permit kèm `AUDIT_REQUIRED` nhưng audit không có | Không phát/ghi trái obligation |
-| 82 | Queue enqueue đã xảy ra trước khi PEP trả Deny | Test phát hiện side effect |
-| 83 | DB update commit dù REST trả `403` | Test phát hiện mutation trái quyền |
-| 84 | Email được gửi trước transaction rollback | Test phát hiện external side effect sai |
-| 85 | Audit event thiếu actor/tenant/action trên worker | Test phát hiện provenance gap |
-| 86 | Route/GraphQL field mới chưa có action mapping | Build/CI fail hoặc default Deny |
-| 87 | gRPC method mới thiếu policy owner | Build/review phát hiện và không mở quyền |
-| 88 | Đổi policy mở `delete` rộng hơn dự kiến | Regression tests phát hiện tăng đặc quyền |
-| 89 | Support break-glass dùng ngoài TTL/approval | Deny, audit attempted bypass |
-| 90 | User bình thường gọi storage/ETL API nội bộ qua đường public | Service/caller authentication + authorization chặn |
+| 1 | REST GET document Lan is allowed to view | Permit if tenant/object/field policy holds |
+| 2 | REST GET Hoa's private object by Minh | Object-level Deny |
+| 3 | REST PATCH DRAFT editable by Lan | Permit and guarded update when state/version hold |
+| 4 | REST PATCH PUBLISHED even by editor | Denied by state |
+| 5 | REST DELETE LEGAL hold by owner | Denied by retention/legal hold |
+| 6 | REST delete missing `document:delete` | Denied BFLA |
+| 7 | REST user swaps document ID to private object | Denied BOLA |
+| 8 | REST user switches tenant A→B | Role in A cannot act in B |
+| 9 | REST body sets `ownerId=self` | Cannot replace resource owner via input |
+| 10 | REST body sets `classification=PUBLIC` to bypass | Uses DB/PIP metadata |
+| 11 | REST method override turns POST into DELETE | Delete handler checks exact action |
+| 12 | Legacy route alias `/v1/delete` still active | Identical authorization invariant |
+| 13 | Older API version has weaker permission mapping | No bypass via compatibility endpoint |
+| 14 | CORS preflight/OPTIONS | Handled per protocol, never treated as authz |
+| 15 | GraphQL `document(id)` reads out-of-scope object | Denied or null/error leaking zero data per contract |
+| 16 | GraphQL nested `owner.email` lacks field permission | Email withheld |
+| 17 | GraphQL `restrictedNotes` hidden in UI yet queried directly | Field PEP blocks |
+| 18 | GraphQL `deleteDocument` bypasses REST controller | Use case still checks delete |
+| 19 | GraphQL aliases delete two objects, one out-of-tenant | Out-of-scope object untouched |
+| 20 | GraphQL batched queries reuse prior request context | DataLoader cache isolates actor/tenant |
+| 21 | GraphQL subscription opened then role revoked | Data stream stops within SLA |
+| 22 | GraphQL introspection restricted | Schema hiding not treated as field authz |
+| 23 | Unauthenticated gRPC calling service | RPC rejected |
+| 24 | gRPC caller has mTLS yet lacks method permission | Rejected method-level |
+| 25 | gRPC method allowed yet human initiator lacks delete | Service privilege cannot bypass |
+| 26 | gRPC body self-declares `requested_by=admin` | Field ignored |
+| 27 | gRPC resource tenant mismatch | Not executed |
+| 28 | gRPC deadline / PDP timeout | Fail closed, zero mutations |
+| 29 | WS valid handshake, unauthorized update frame | Frame/action Denied |
+| 30 | WS subscribes to another tenant's project | Receives zero events |
+| 31 | WS subscription role revoked mid-stream | Stops unauthorized events per SLA |
+| 32 | WS frame spoofs `isAdmin=true` | No privilege escalation |
+| 33 | WS command targets document whose owner changed | Re-evaluates object permissions |
+| 34 | SSE stream still open after membership revoked | Stops emitting data per policy |
+| 35 | SSE reconnect uses tenant A cursor in B | Replays zero cross-tenant events |
+| 36 | Webhook missing/invalid signature | Zero data changes |
+| 37 | Valid webhook signature with wrong merchant/tenant mapping | Rejected, no cross-tenant updates |
+| 38 | Webhook replays already-processed event ID | Idempotent within scope, no duplicate side effects |
+| 39 | Unexpected webhook event type `role.assign` | Blocked outside allowlist |
+| 40 | Webhook payment amount mismatch | Rejected/quarantined per policy |
+| 41 | Minh calls export API lacking permission | Zero unauthorized jobs created |
+| 42 | Queue payload self-declares `requestedBy=admin` | Worker rejects spoofed initiator |
+| 43 | Queue consumer receives valid job with out-of-scope object | Zero artifacts emitted |
+| 44 | Job queued then user loses export permission | Worker rechecks per execution contract |
+| 45 | Queue retries identical message | No duplicate protected side effects |
+| 46 | Dead-letter replay tool alters tenant | Replayer bound by permission/scope |
+| 47 | Worker holds DB admin rights while human initiator lacks access | Cannot use service privilege to bypass |
+| 48 | Retention cron encounters unexpired object | Not deleted |
+| 49 | Retention cron encounters legal hold | Not deleted |
+| 50 | Cron takes tenant scope from client parameter | Never trusts tenant outside trusted registry |
+| 51 | Cron/CLI uses system principal lacking action | Denied |
+| 52 | Bulk delete contains two A objects and one B object | Follows atomic/partial contract, never deletes B |
+| 53 | Bulk update checks only first item | Test catches later unauthorized item |
+| 54 | Batch returns 403 after updating several rows unlawfully | Test fails due to side effect |
+| 55 | Admin `role:assign` exceeds grantable roles | Denied, no role assignment created |
+| 56 | Support impersonation lacks approval/ticket | No privileged session created |
+| 57 | Admin scoped to tenant A acts in tenant B | Denied |
+| 58 | Debug bypass flag sent via header | Does not disable authorization |
+| 59 | Privileged CLI invoked without actor/approval | Blocked per runbook/control |
+| 60 | Storage signed URL requested from client raw object key | Never signs out-of-scope files |
+| 61 | Upload attachment to uneditable document | No unauthorized file/metadata stored |
+| 62 | Download uses metadata A with object key B | Never serves URL/data for B |
+| 63 | Signed URL outlives revocation | Meets committed TTL/revocation contract |
+| 64 | List paginated prior to ACL checks | Test catches empty-page/count leak |
+| 65 | Search returns titles/snippets of private objects | No metadata leaked |
+| 66 | COUNT/facets computed over whole tenant | Restricted to authorized set |
+| 67 | Export outputs PII fields when user has only read | Blocked by field/export action policy |
+| 68 | RAG injects chunk B into prompt A | Retrieval authz blocks prior to exposure |
+| 69 | RLS query omits `tenant_id` under `app_runtime` role | No out-of-tenant access per policy |
+| 70 | RLS connection pool retains old tenant | Zero cross-request data leaks |
+| 71 | User-facing API runs with `BYPASSRLS` DB credentials | Test/review flags architectural flaw |
+| 72 | Raw ORM SQL skips PEP/object policy | Defense in depth / test catches bypass |
+| 73 | Cached `document:read` Permit reused for export | Not reused |
+| 74 | User A's cached Permit applied to object B | Not reused |
+| 75 | Role/ACL revoked between check and commit | Rechecked/fenced or aborted per SLA |
+| 76 | Resource state shifts DRAFT→PUBLISHED before update | Conditional write fails |
+| 77 | PDP `NOT_APPLICABLE` for new action | Denied, never falls back to Permit |
+| 78 | PDP timeout / malformed response | Fail closed, zero side effects |
+| 79 | PIP fails to return mandatory owner/classification | Never assumes Allow |
+| 80 | PDP Permits with `REDACT_FIELDS` | PEP enforces redaction before response |
+| 81 | PDP Permits with `AUDIT_REQUIRED` yet audit unavailable | Does not emit/write violating obligation |
+| 82 | Queue enqueue occurred before PEP returned Deny | Test catches side effect |
+| 83 | DB update committed even though REST returned `403` | Test catches unauthorized mutation |
+| 84 | Email sent before transaction rolled back | Test catches bad external side effect |
+| 85 | Worker audit event missing actor/tenant/action | Test catches provenance gap |
+| 86 | New route/GraphQL field lacks action mapping | Build/CI fails or defaults to Deny |
+| 87 | New gRPC method lacks policy owner | Build/review catches and grants no access |
+| 88 | Policy change widens `delete` more than intended | Regression tests catch privilege increase |
+| 89 | Support break-glass used outside TTL/approval | Denied, attempted bypass audited |
+| 90 | Normal user calls internal storage/ETL API publicly | Service/caller authn + authz block |
 
-### Đọc kết quả test đúng cách
+### Reading Test Results Correctly
 
-Một số entry point có thể dùng `403`, GraphQL error/null, gRPC `PERMISSION_DENIED`, WebSocket error event hoặc job status `REJECTED`. **Hình thức response khác nhau không đồng nghĩa security khác nhau**. Mỗi ca phải assert:
+Entry points may return `403`, GraphQL errors/nulls, gRPC `PERMISSION_DENIED`, WebSocket error events, or job status `REJECTED`. **Different response formats do not mean different security invariants.** Every case must assert:
 
-- Quyết định trên đúng actor/tenant/action/resource.
-- Không phát dữ liệu protected qua response, stream, storage, notification hoặc search snippet.
-- Không ghi DB/ACL/role/queue/outbox trái quyền.
-- Không để cache Permit khác scope tồn tại vượt SLA.
-- Audit/trace cho phép truy decision, attempted action và enforcement outcome.
+- Decision evaluated the exact actor/tenant/action/resource.
+- Zero protected data leaked via responses, streams, storage, notifications, or search snippets.
+- Zero unauthorized writes to DB/ACL/roles/queues/outboxes.
+- No out-of-scope cached Permits surviving past SLA.
+- Audits/traces link decision, attempted action, and enforcement outcome.
 
-## 38. Các bất biến nên tự động kiểm tra
+## 38. Invariants to Test Automatically
 
 ```text
 Invariant 1 — Complete mediation:
-  Mọi protected action, qua bất kỳ entry point nào,
-  phải có server-side authorization hợp lệ trước enforcement.
+  Every protected action, via any entry point,
+  must have valid server-side authorization before enforcement.
 
-Invariant 2 — Không tin client:
+Invariant 2 — Never trust client:
   Client-provided actor/role/tenant/owner/isAuthorized
-  không thể tự trở thành trusted authority.
+  can never become trusted authority.
 
 Invariant 3 — Tenant isolation:
   effectiveTenant != resourceTenant
-  => không Permit theo policy cách ly thông thường,
-     trừ explicit cross-tenant grant có kiểm chứng.
+  => no Permit under standard isolation policy,
+     absent verified explicit cross-tenant grants.
 
 Invariant 4 — Action mapping:
-  Entry point thực thi business action X
-  => phải kiểm đúng permission cho X,
-     không dùng permission yếu hơn do tên route.
+  Entry point executing business action X
+  => must check permission for X,
+     never a weaker permission based on route names.
 
 Invariant 5 — Object-level:
-  HasActionPermission nhưng ObjectPermission=false
-  => không Permit trên object đó.
+  HasActionPermission while ObjectPermission=false
+  => no Permit on that object.
 
 Invariant 6 — Side effects:
   DENY / NOT_APPLICABLE / INDETERMINATE / policy error
   => protected side effects == 0.
 
 Invariant 7 — Session/workload:
-  ServiceAuthenticated nhưng thiếu initiator scope
-  => không thực thi action thay user.
+  ServiceAuthenticated while missing initiator scope
+  => never executes action on user's behalf.
 
 Invariant 8 — Collection:
   List/Search/Export results
   ⊆ AuthorizedObjectsAndFields(principal, action, context).
 
 Invariant 9 — Revocation:
-  Role/grant/policy thay đổi
-  => không tái sử dụng cached Permit vượt freshness SLA.
+  Role/grant/policy changes
+  => cached Permits never reused past freshness SLA.
 
 Invariant 10 — TOCTOU:
-  Nếu resource/entitlements thay đổi khiến Permit hết cơ sở
-  trước commit theo contract,
-  => abort/recheck, không ghi dựa trên decision stale.
+  If resource/entitlements change invalidating Permit
+  before commit per contract,
+  => abort/recheck, never write on stale decisions.
 
 Invariant 11 — Obligations:
-  Permit cần obligation bắt buộc
-  => thực hiện obligation hoặc không release protected result.
+  Permit requiring mandatory obligation
+  => enforce obligation or withhold protected result.
 
 Invariant 12 — Entry point parity:
-  Hai entry point gọi cùng protected use case với
-  cùng verified subject/action/resource/context
-  => không đường nào bỏ qua policy hoặc làm side effect trái quyền.
+  Two entry points calling the same protected use case with
+  identical verified subject/action/resource/context
+  => neither path bypasses policy or causes unauthorized side effects.
 
 Invariant 13 — Audit:
-  Mỗi protected side effect có identity, action,
-  tenant, resource, policy provenance và outcome đủ truy vết.
+  Every protected side effect carries traceable identity, action,
+  tenant, resource, policy provenance, and outcome.
 
 Invariant 14 — Default deny:
-  Entry point/action mới chưa được khai báo policy
-  => không tự động trở thành public/unrestricted.
+  New entry points/actions lacking declared policy
+  => never silently become public/unrestricted.
 ```
 
-Các bất biến có thể được kiểm bằng property-based testing, contract tests, concurrency tests và fault injection. **Không nên kiểm bằng một flag giả `wasAuthorized=true` do test/handler tự gửi**; hãy quan sát side effect và nguồn decision thực tế.
+Invariants can be verified via property-based testing, contract tests, concurrency tests, and fault injection. **Never validate using a fake `wasAuthorized=true` flag passed by tests/handlers**; observe real side effects and decision sources.
 
-## 39. Bài tập tình huống: REST an toàn nhưng GraphQL và worker không an toàn
+## 39. Case Study: REST Is Secure While GraphQL and Worker Are Not
 
-Một sản phẩm có các đoạn code (pseudocode):
+A product has this code (pseudocode):
 
 ```ts
-// REST controller có kiểm quyền.
+// REST controller checks permissions.
 app.delete("/documents/:id", requireAuth, async (req, res) => {
   const document = await db.documents.findById(req.params.id);
   if (!await canDelete(req.user, document)) throw new ForbiddenError();
@@ -1464,7 +1464,7 @@ app.delete("/documents/:id", requireAuth, async (req, res) => {
   res.sendStatus(204);
 });
 
-// GraphQL mutation chỉ kiểm có đăng nhập.
+// GraphQL mutation checks only login.
 const resolvers = {
   Mutation: {
     deleteDocument: async (_, args, ctx) => {
@@ -1475,31 +1475,31 @@ const resolvers = {
   }
 };
 
-// Worker tin producer đã kiểm đủ.
+// Worker trusts producer checked enough.
 async function processDeleteJob(job) {
   await db.documents.delete(job.documentId);
 }
 ```
 
-**Hãy chỉ ra ít nhất mười lỗi và đề xuất cách sửa.**
+**Identify at least ten flaws and propose fixes.**
 
-1. GraphQL chỉ kiểm login, không kiểm action `document:delete` → **BFLA**.
-2. GraphQL không kiểm object owner/ACL → **BOLA**.
-3. GraphQL không kiểm tenant của document.
-4. GraphQL truyền raw ID tới DB delete, không check state/legal hold/version.
-5. Worker không có verified initiator/executor, source job hoặc tenant context.
-6. Queue payload có thể được đưa vào từ API khác thiếu authorization.
-7. Worker có thể dùng DB privilege rộng → **confused deputy**.
-8. REST tra `findById` không tenant binding.
-9. REST kiểm quyền trước nhưng delete không có version/state fencing → TOCTOU.
-10. Cả ba đường dùng trực tiếp ORM delete, không có protected domain use case bất biến.
-11. Không thấy xử lý PDP/PIP timeout và nghĩa vụ audit/approval.
-12. Không có audit actor/action/resource/outcome thống nhất.
-13. Không có idempotency/retry policy của job.
-14. Không có negative tests so kết quả giữa ba entry point.
-15. Nếu DB delete thành công rồi response lỗi, API/job có thể retry và gây side effect khác không được kiểm.
+1. GraphQL checks only login, omitting `document:delete` action → **BFLA**.
+2. GraphQL omits object owner/ACL checks → **BOLA**.
+3. GraphQL omits document tenant verification.
+4. GraphQL passes raw ID to DB delete, skipping state/legal hold/version checks.
+5. Worker lacks verified initiator/executor, job source, or tenant context.
+6. Queue payloads could be submitted by another under-protected API.
+7. Worker may hold broad DB privileges → **confused deputy**.
+8. REST runs `findById` without tenant binding.
+9. REST checks permissions beforehand, yet delete lacks version/state fencing → TOCTOU.
+10. All three paths invoke raw ORM delete directly without an invariant protected domain use case.
+11. Missing handling for PDP/PIP timeouts and audit/approval obligations.
+12. Missing unified audit of actor/action/resource/outcome.
+13. Missing job idempotency/retry policy.
+14. Missing negative tests comparing outcomes across all three entry points.
+15. If DB delete succeeds and response fails, API/job retries could trigger unchecked side effects.
 
-### Thiết kế thay thế
+### Alternative Design
 
 ```text
 REST / GraphQL / Worker
@@ -1513,11 +1513,11 @@ REST / GraphQL / Worker
        -> commit + audit/outbox
 ```
 
-**Không nhất thiết một worker retention dùng action `document:delete` của user**; có thể có use case riêng `retention:delete_expired` với system principal và retention policy. Điều cần thống nhất là **không có đường privileged action thiếu authorization được thiết kế có chủ đích**.
+**A retention worker does not have to use a human's `document:delete` action**; it can have its own `retention:delete_expired` use case with a system principal and retention policy. What must be unified is that **no privileged action path lacks intentional authorization**.
 
-## 40. Ví dụ test xuyên entry point
+## 40. Cross-Entry-Point Test Example
 
-Các helper dưới đây là **pseudocode kiểm thử**, không phải thư viện sẵn có:
+The helpers below are **testing pseudocode**, not an off-the-shelf library:
 
 ```ts
 describe.each([
@@ -1577,9 +1577,9 @@ it("prevents permission check / commit race", async () => {
 });
 ```
 
-**Yêu cầu đối với test harness:** phải mô phỏng được các adapter và backend security context thực, không chỉ mock `authorize()=false` rồi bỏ qua worker. Với queue, test cần chờ terminal job state hoặc cách ly worker, kiểm persisted side effects chứ không chỉ API `202`. Trong race test, `adminActions.publishDocument` phải thực sự commit trước khi pending update được giải phóng; nếu transaction lock không cho thứ tự này xảy ra, hãy thiết kế interleaving khác có thứ tự được chứng minh.
+**Requirements for the test harness:** must exercise real adapters and backend security contexts rather than mocking `authorize()=false` and skipping the worker. For queues, wait for terminal job state or worker isolation and inspect persisted side effects rather than only API `202`. In the race test, `adminActions.publishDocument` must actually commit before the pending update is released; if transaction locks prevent that ordering, design another verifiable interleaving.
 
-### Test “new entry point” tự động
+### Automated "New Entry Point" Test
 
 ```text
 When a new handler is added:
@@ -1595,36 +1595,36 @@ If any protected handler lacks declaration:
   fail build or deploy gate.
 ```
 
-Khung trên là một **quy ước CI** nhóm có thể triển khai, không phải khả năng tự động có sẵn trong mọi framework. Nếu handler dynamic/reflection-based không được scanner phát hiện, cần bổ sung architecture review và runtime test để khép khoảng trống.
+This framework is a **CI convention** teams can implement, not a built-in feature of every framework. Where dynamic/reflection-based handlers evade static scanners, add architecture reviews and runtime tests to close the gap.
 
-## 41. Checklist rà soát mọi entry point
+## 41. Every-Entry-Point Review Checklist
 
-- Đã kiểm kê REST methods, route aliases, old API versions, GraphQL fields/mutations/subscriptions, gRPC methods, WS/SSE commands, webhooks, queue consumers, cron, CLI, support/admin và direct DB/storage paths chưa?
-- Mỗi protected entry point có **owner chịu trách nhiệm**, authentication contract, business action, resource type, tenant scope và PEP rõ chưa?
-- Route/transport authn có phân biệt **user actor, tenant principal, initiator, service executor và delegation** chưa?
-- Có từ chối `userId`, `role`, `tenantId`, `ownerId`, `isAuthorized` và `X-On-Behalf-Of` tự khai khi chưa verify không?
-- Các action `read/list/update/delete/share/approve/export/impersonate/assign_role` có permission riêng phù hợp, không dùng action quá rộng không?
-- Trước protected action, object/owner/classification/state/tenant có được lấy từ source of truth không?
-- RBAC action + ACL/ReBAC object + ABAC/context + tenant + deny/obligation có được kết hợp đúng trên mọi đường không?
-- Controller, GraphQL resolver, RPC handler, WS message và worker có gọi **protected use case** hoặc cơ chế PEP tương đương, không truy cập ORM write trực tiếp vô kiểm soát không?
-- gRPC/service-to-service có xác thực caller, audience, method permission và initiator scope, không dựa vào “internal network” không?
-- Webhook có verify signature/replay, integration–tenant mapping, event semantics và object state trước mutation không?
-- Queue/worker có reauthorize initiator hoặc system principal đúng contract, kiểm job provenance, retry/idempotency và grant freshness không?
-- Cron/maintenance/ETL/CLI có principal, scope, approval, retention/legal hold và audit thay vì `admin bypass` không?
-- Batch/import có check từng item, công bố atomic/partial semantics, không gây side effect ngoài quyền không?
-- Upload/download/signed URL có check action và object từ metadata đáng tin, không ký raw storage key của client không?
-- List/search/COUNT/facet/export/RAG có lọc authorized set/fields **trước** pagination, aggregate, prompt hoặc phát artifact không?
-- RLS/tenant predicates, composite keys và ORM raw queries có được review; DB app role không dùng `BYPASSRLS` tùy tiện không?
-- Cache/tokens/subscription state có version/freshness và revocation SLA, không tái sử dụng Permit giữa tenant/action/object không?
-- Conditional write/transaction có bảo vệ state/version/ACL freshness và TOCTOU, không retry bỏ WHERE guard không?
-- PDP/PIP errors, `NOT_APPLICABLE`, `INDETERMINATE` và missing inputs có fail closed, không mặc định Allow không?
-- Obligations như MFA, approval, audit, redaction có được thực thi và bảo đảm trước dữ liệu/side effect không?
-- Audit có phân biệt decision và enforcement outcome, ghi actor/initiator/executor, tenant, entry point, action, resource, policy version không?
-- Công cụ kiểm kê/CI có phát hiện entry point mới chưa gắn action/PEP/negative tests không?
-- Test có so REST/GraphQL/gRPC/WS/queue trên cùng policy, kiểm BOLA/BFLA, tenant spoof, cache stale, worker confusion và side effect sau Deny không?
+- Have REST methods, route aliases, old API versions, GraphQL fields/mutations/subscriptions, gRPC methods, WS/SSE commands, webhooks, queue consumers, cron, CLI, support/admin, and direct DB/storage paths all been inventoried?
+- Does every protected entry point have an **accountable owner**, authentication contract, business action, resource type, tenant scope, and explicit PEP?
+- Does route/transport authn distinguish **user actor, tenant principal, initiator, service executor, and delegation**?
+- Are unverified self-declared `userId`, `role`, `tenantId`, `ownerId`, `isAuthorized`, and `X-On-Behalf-Of` rejected?
+- Do `read/list/update/delete/share/approve/export/impersonate/assign_role` have distinct appropriate permissions instead of one overly broad action?
+- Prior to protected actions, are object/owner/classification/state/tenant fetched from authoritative sources?
+- Are RBAC actions + ACL/ReBAC objects + ABAC/context + tenant + deny/obligations combined consistently across every path?
+- Do controllers, GraphQL resolvers, RPC handlers, WS messages, and workers invoke **protected use cases** or equivalent PEPs rather than calling raw ORM writes unguarded?
+- Do gRPC/service-to-service paths verify caller, audience, method permission, and initiator scope rather than relying on "internal network"?
+- Do webhooks verify signatures/replay, integration–tenant mapping, event semantics, and object state before mutating?
+- Do queues/workers reauthorize initiators or system principals per contract, checking job provenance, retry/idempotency, and grant freshness?
+- Do cron/maintenance/ETL/CLI paths have principals, scopes, approvals, retention/legal holds, and audits instead of `admin bypass`?
+- Do batches/imports check every item, enforce explicit atomic/partial semantics, and prevent out-of-scope side effects?
+- Do uploads/downloads/signed URLs check action and object from trusted metadata rather than signing client-supplied raw storage keys?
+- Do list/search/COUNT/facets/exports/RAG filter authorized sets/fields **before** pagination, aggregation, prompt injection, or artifact emission?
+- Are RLS/tenant predicates, composite keys, and raw ORM queries reviewed, ensuring DB app roles do not hold `BYPASSRLS` casually?
+- Do caches/tokens/subscription states enforce versioning/freshness and revocation SLAs without reusing Permits across tenants/actions/objects?
+- Do conditional writes/transactions protect state/version/ACL freshness and TOCTOU without retrying while dropping `WHERE` guards?
+- Do PDP/PIP errors, `NOT_APPLICABLE`, `INDETERMINATE`, and missing inputs fail closed rather than defaulting to Allow?
+- Are obligations like MFA, approval, auditing, and redaction enforced before releasing data or side effects?
+- Do audits separate decisions from enforcement outcomes, recording actor/initiator/executor, tenant, entry point, action, resource, and policy version?
+- Do inventory/CI tools catch new entry points lacking action mappings, PEPs, or negative tests?
+- Do tests compare REST/GraphQL/gRPC/WS/queues on identical policies, checking BOLA/BFLA, tenant spoofing, stale caches, worker confusion, and side effects after Deny?
 
-## Tổng kết
+## Summary
 
-**Kiểm tra mọi entry point** là biểu hiện thực tế của **complete mediation**: mọi con đường đọc dữ liệu, thay đổi resource hoặc khởi phát tác vụ đặc quyền đều cần **authentication, trusted context, action/object authorization và enforcement tại server**. REST middleware, API gateway, JWT hợp lệ, giao diện ẩn nút hay một service có mTLS **không tự bảo vệ** GraphQL nested resolvers, WebSocket frames, gRPC methods, webhooks, queue/worker, cron, admin tools, signed URLs hoặc search/export.
+**Checking every entry point** is the practical realization of **complete mediation**: every path reading data, mutating resources, or triggering privileged tasks requires **authentication, trusted context, action/object authorization, and server-side enforcement**. REST middleware, API gateways, valid JWTs, hidden UI buttons, or mTLS-authenticated services **do not automatically protect** GraphQL nested resolvers, WebSocket frames, gRPC methods, webhooks, queues/workers, cron jobs, admin tools, signed URLs, or search/exports.
 
-Một thiết kế vững chắc bắt đầu từ **inventory entry point → action catalog → canonical resource resolver → PEP/PDP/PIP → protected use case → DB/storage/queue guards → audit**, kết hợp **RBAC, ABAC, quyền object/tenant, deny by default, obligations và consistency/TOCTOU controls**. Độ an toàn phải được chứng minh bằng **negative tests trên từng đường, cross-entry-point parity tests, fault injection và xác nhận không có side effect sau Deny**, chứ không bằng việc route có tên “private” hay code chứa một lời gọi `authorize()` ở đâu đó.
+A resilient design begins with **entry-point inventory → action catalog → canonical resource resolver → PEP/PDP/PIP → protected use cases → DB/storage/queue guards → auditing**, combining **RBAC, ABAC, object/tenant permissions, deny by default, obligations, and consistency/TOCTOU controls**. Security must be proven via **negative tests on every path, cross-entry-point parity tests, fault injection, and verification of zero side effects after Deny**—not because a route is named "private" or an `authorize()` call exists somewhere in the codebase.

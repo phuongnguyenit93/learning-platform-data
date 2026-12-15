@@ -1,94 +1,94 @@
-# Secret lease
+# Secret Leases
 
-**Secret lease** là cơ chế cấp một secret hoặc credential trong một khoảng thời gian có giới hạn. Khi cấp phát, hệ thống quản lý lease trả về secret cần sử dụng cùng metadata mô tả thời hạn, khả năng gia hạn và định danh lease. Khi lease hết hạn hoặc bị thu hồi, hệ thống quản lý sẽ vô hiệu hóa credential hoặc thực hiện hành động thu hồi tương ứng.
+A **secret lease** is a mechanism for issuing a secret or credential for a bounded duration. Upon issuance, the lease management system returns the secret to be used along with metadata describing its duration, renewability, and a lease identifier. When the lease expires or is revoked, the management system invalidates the credential or executes the corresponding revocation action.
 
-Lease giúp giảm thời gian một credential có thể bị lạm dụng nếu bị lộ. Thay vì tạo một tài khoản cơ sở dữ liệu dùng chung rồi giữ mật khẩu trong cấu hình vô thời hạn, ứng dụng có thể yêu cầu credential động với TTL ngắn, sử dụng trong phạm vi công việc và để hệ thống quản lý thu hồi khi hết hạn.
+Leases reduce the window during which a credential can be abused if exposed. Instead of creating a shared database account and keeping its password in configuration indefinitely, an application can request dynamic credentials with a short TTL, use them within the scope of its work, and let the management system revoke them upon expiration.
 
-Lease không phải là bản thân secret, cũng không phải khóa mật mã. Nó là hợp đồng quản lý vòng đời gắn với một secret được cấp phát. Trong hệ thống quản lý khóa, tư duy lease còn giúp giới hạn thời gian sử dụng credential hoặc quyền truy cập thao tác bằng khóa, nhưng không thay thế vòng đời riêng của vật liệu khóa.
+A lease is neither the secret itself nor a cryptographic key. It is a lifecycle management contract attached to an issued secret. In key management systems, lease thinking also helps limit the duration for which credentials or access to key operations are granted, without replacing the separate lifecycle of key material.
 
-## 1. Lease là gì?
+## 1. What Is a Lease?
 
-Một lease mô tả quyền sử dụng một tài nguyên hoặc secret trong một khoảng thời gian. Khi cấp lease, secret manager hoặc secret engine có thể trả về:
+A lease describes permission to use a resource or secret for a period of time. When issuing a lease, a secret manager or secrets engine may return:
 
-- **Secret data:** giá trị cần dùng, ví dụ username/password cơ sở dữ liệu hoặc credential dịch vụ.
-- **Lease ID:** định danh duy nhất để quản lý lease, thường được dùng khi gia hạn hoặc thu hồi.
-- **Lease duration (TTL):** khoảng thời gian lease còn hiệu lực kể từ lúc được cấp hoặc gia hạn.
-- **Renewable:** cho biết lease có được phép gia hạn hay không.
-- **Metadata:** thông tin về role, secret engine, phiên bản hoặc thời điểm cấp phát tùy hệ thống.
+- **Secret data:** the value to use, such as a database username/password or service credential.
+- **Lease ID:** a unique identifier to manage the lease, typically used for renewal or revocation.
+- **Lease duration (TTL):** the time span the lease remains valid from issuance or renewal.
+- **Renewable:** indicates whether the lease is permitted to be renewed.
+- **Metadata:** details about role, secrets engine, version, or issuance timestamp depending on the system.
 
-Ví dụ, một ứng dụng cần kết nối database. Thay vì đọc một mật khẩu dùng chung được lưu nhiều năm, ứng dụng xác thực với secret manager bằng workload identity rồi yêu cầu một bộ thông tin đăng nhập động. Secret manager tạo tài khoản database theo role đã cấu hình, trả credential cùng lease có thời hạn. Khi ứng dụng không còn cần credential, nó có thể thu hồi lease; nếu không, hệ thống sẽ thu hồi khi lease hết hạn theo cơ chế của backend.
+For example, an application needs to connect to a database. Rather than reading a shared password stored for years, the application authenticates to the secret manager using workload identity and requests a set of dynamic login credentials. The secret manager creates a database account per the configured role and returns the credentials alongside a time-bounded lease. When the application no longer needs the credentials, it can revoke the lease; otherwise, the system revokes it when the lease expires according to backend mechanics.
 
-Lease thường được dùng với dynamic secrets, nhưng không phải mọi secret manager đều triển khai cùng một mô hình lease. Một số hệ thống quản lý secret tĩnh bằng version và rotation schedule; một số hệ thống cấp credential ngắn hạn nhưng không hiển thị lease ID riêng. Cần hiểu đúng khả năng của nền tảng đang sử dụng.
+Leases are commonly used with dynamic secrets, though not every secret manager implements the same lease model. Some systems manage static secrets using versions and rotation schedules; some issue short-lived credentials without exposing a separate lease ID. Understand the exact capabilities of the platform in use.
 
-## 2. Lease khác secret, token và key thế nào?
+## 2. How Leases Differ from Secrets, Tokens, and Keys
 
-Các đối tượng này có quan hệ nhưng không đồng nghĩa:
+These objects are related but not synonymous:
 
-| Đối tượng | Vai trò | Ví dụ |
+| Object | Role | Examples |
 |---|---|---|
-| **Secret** | Giá trị bí mật được sử dụng để xác thực hoặc thực hiện thao tác | Database password, API credential |
-| **Lease** | Quy định thời hạn và vòng đời của secret được cấp | Lease TTL 30 phút |
-| **Lease ID** | Định danh lease để gia hạn hoặc thu hồi | ID do secret manager trả về |
-| **Access token** | Credential chứng minh quyền gọi một API hoặc dịch vụ | OAuth bearer token |
-| **Cryptographic key** | Vật liệu mật mã dùng cho mã hóa, ký, MAC hoặc thỏa thuận khóa | AES key, HMAC key, private key |
+| **Secret** | Confidential value used to authenticate or perform an operation | Database password, API credential |
+| **Lease** | Governs duration and lifecycle of an issued secret | 30-minute lease TTL |
+| **Lease ID** | Lease identifier used to renew or revoke | ID returned by the secret manager |
+| **Access token** | Credential proving permission to call an API or service | OAuth bearer token |
+| **Cryptographic key** | Cryptographic material used for encryption, signing, MAC, or key agreement | AES key, HMAC key, private key |
 
-Access token có thể có thời hạn riêng, và một lease có thể gắn với token đã cấp phát nó. Tuy nhiên, TTL của token và TTL của lease không mặc nhiên giống nhau. Thu hồi token xác thực có thể ngăn ứng dụng yêu cầu secret mới, nhưng không phải lúc nào cũng tự động thu hồi mọi secret đã được cấp trước đó. Ngược lại, thu hồi lease của một credential không nhất thiết thu hồi token dùng để gọi API khác.
+An access token can have its own lifetime, and a lease may be tied to the token that issued it. However, a token's TTL and a lease's TTL are not inherently identical. Revoking an authentication token may stop an application from requesting new secrets, yet it does not always automatically revoke every secret already issued earlier. Conversely, revoking a credential's lease does not necessarily revoke tokens used to call other APIs.
 
-Lease ID cũng không phải mật khẩu hay access token. Nó là định danh thao tác quản lý lease. Dù vậy, cần bảo vệ lease ID khỏi log và người không có nhiệm vụ quản trị vì người có quyền phù hợp có thể dùng nó để gia hạn hoặc thu hồi credential.
+A lease ID is also neither a password nor an access token. It is a lease management identifier. Even so, protect lease IDs from logs and unauthorized personnel because someone with suitable permissions could use it to renew or revoke credentials.
 
-Một cryptographic key có thể được cấp qua một lease hoặc policy truy cập có thời hạn, nhưng lease không tự thay đổi thuật toán, độ dài hay vật liệu khóa. Hết lease có thể chặn quyền sử dụng hoặc thu hồi credential liên quan; việc hủy khóa, xử lý bản sao và bảo toàn khả năng giải mã dữ liệu cũ vẫn cần quy trình key management riêng.
+A cryptographic key can be granted via a lease or time-bounded access policy, yet a lease does not change the algorithm, key length, or key material. Lease expiration can block usage permissions or revoke associated credentials; destroying keys, handling copies, and preserving decryption of historical data still require separate key management processes.
 
-## 3. TTL và thời điểm hết hạn
+## 3. TTL and Expiration Time
 
-**TTL (time to live)** là khoảng thời gian lease còn hiệu lực. Nếu hệ thống cấp lease với TTL 30 phút, thời điểm hết hạn dự kiến là thời điểm cấp cộng thêm 30 phút. Khi gia hạn thành công, hệ thống trả về thời lượng hiệu lực mới hoặc thông tin lease mới theo giao thức của nó.
+**TTL (time to live)** is the duration for which a lease remains valid. If the system issues a lease with a 30-minute TTL, the expected expiration time is issuance time plus 30 minutes. Upon successful renewal, the system returns a new validity duration or updated lease info per its protocol.
 
-Cần phân biệt:
+Distinguish between:
 
-- **TTL:** thời lượng hiệu lực được cấp trong một lần cấp hoặc gia hạn.
-- **Expiration time:** thời điểm hết hạn được ứng dụng tính hoặc hệ thống trả về.
-- **Maximum TTL:** giới hạn tối đa mà policy hoặc secret engine cho phép lease tồn tại.
-- **Credential expiry:** thời hạn riêng do hệ thống đích áp dụng cho credential.
+- **TTL:** validity duration granted in a single issuance or renewal.
+- **Expiration time:** expiration timestamp computed by the application or returned by the system.
+- **Maximum TTL:** upper bound permitted by policy or the secrets engine for how long a lease can exist.
+- **Credential expiry:** separate expiration enforced by the target system for the credential itself.
 
-TTL của lease và hạn dùng của credential ở backend cần được đồng bộ. Nếu secret manager cho rằng lease còn hiệu lực nhưng database đã vô hiệu hóa credential, ứng dụng vẫn có thể nhận lỗi kết nối. Nếu backend credential còn hiệu lực sau khi lease đã hết hạn, thời gian lạm dụng thực tế có thể dài hơn dự kiến. Thiết kế phải kiểm tra hành vi thu hồi thực tế của backend.
+Lease TTL and backend credential expiration must stay synchronized. If the secret manager considers a lease valid while the database has already disabled the credential, the application can still encounter connection errors. If the backend credential stays valid after the lease expires, the actual abuse window can exceed expectations. Designs must verify actual backend revocation behavior.
 
-Không nên chỉ lưu một con số TTL rồi giả định ứng dụng có thể dùng secret chính xác đến giây cuối. Đồng hồ máy chủ có thể lệch, request có thể trễ và hệ thống đích có thể bắt đầu từ chối trước thời điểm mà ứng dụng tính được. Nên đặt thời điểm làm mới sớm hơn thời điểm hết hạn một khoảng an toàn.
+Do not simply store a single TTL number and assume the application can use the secret right up to the final second. Server clocks may drift, requests may lag, and target systems may begin rejecting before the timestamp calculated by the application. Schedule refreshes earlier than expiration by a safety margin.
 
-## 4. Dynamic secret và static secret
+## 4. Dynamic Secrets vs. Static Secrets
 
-Lease đặc biệt hữu ích khi secret được tạo động cho từng workload hoặc phiên làm việc.
+Leases are especially valuable when secrets are generated dynamically per workload or session.
 
-| Đặc điểm | Dynamic secret | Static secret |
+| Characteristic | Dynamic Secret | Static Secret |
 |---|---|---|
-| Cách cấp | Hệ thống tạo credential mới theo role hoặc yêu cầu | Giá trị đã tồn tại được lưu và phân phối |
-| Phạm vi | Có thể riêng cho từng ứng dụng hoặc phiên | Có thể được nhiều consumer dùng chung nếu thiết kế kém |
-| Thu hồi | Có thể thu hồi theo lease | Thường cần rotation hoặc revoke tại hệ thống nguồn |
-| Thời hạn | Thường có TTL và lease metadata | Có thể không có lease; thời hạn do chính sách riêng |
-| Ví dụ | Database user tạm thời, credential cloud ngắn hạn | API key tĩnh, mật khẩu dịch vụ lâu dài |
+| Issuance | System generates a new credential per role or request | Pre-existing value is stored and distributed |
+| Scope | Can be dedicated per application or session | May be shared by multiple consumers if poorly designed |
+| Revocation | Can be revoked via the lease | Typically requires rotation or revocation at the source system |
+| Lifetime | Usually carries TTL and lease metadata | May have no lease; lifetime governed by separate policy |
+| Examples | Temporary database user, short-lived cloud credential | Static API key, long-lived service password |
 
-Với dynamic database credentials, secret engine có thể tạo user riêng theo role, đặt quyền SQL và TTL, sau đó thu hồi user khi lease kết thúc. Cách này giúp giảm việc chia sẻ mật khẩu và tạo khả năng truy vết theo workload.
+With dynamic database credentials, the secrets engine can create a dedicated user per role, set SQL privileges and TTL, and revoke the user when the lease ends. This reduces password sharing and enables workload-level traceability.
 
-Với static secret như API key do nhà cung cấp phát hành, việc đặt secret vào vault không tự làm nó hết hạn. Secret manager có thể lưu version và nhắc rotation, nhưng hệ thống nguồn vẫn phải phát hành key mới và vô hiệu hóa key cũ. Nếu nền tảng có tính năng lease cho static secret, cần kiểm tra nó chỉ giới hạn việc phân phối hay thực sự thu hồi credential ở hệ thống đích.
+With static secrets such as vendor-issued API keys, placing the secret into a vault does not make it expire automatically. The secret manager can store versions and trigger rotation reminders, yet the source system must still issue a new key and invalidate the old one. If a platform offers a lease feature for static secrets, verify whether it only limits distribution or actually revokes the credential at the target system.
 
-## 5. Vòng đời của một lease
+## 5. Lifecycle of a Lease
 
-Một lease thường trải qua các trạng thái:
+A lease typically passes through the following states:
 
-1. **Issue:** workload xác thực với secret manager và yêu cầu secret theo role hoặc policy.
-2. **Active:** secret được trả về, lease có ID và TTL. Ứng dụng dùng credential trong phạm vi quyền được cấp.
-3. **Renew:** nếu lease được phép gia hạn, workload yêu cầu kéo dài thời gian sử dụng trước khi hết hạn.
-4. **Revoke:** ứng dụng hoặc quản trị viên chủ động yêu cầu thu hồi lease khi không còn cần secret hoặc khi có dấu hiệu bị lộ.
-5. **Expire:** nếu không gia hạn, lease hết hạn và secret engine thực hiện hành động thu hồi theo cấu hình.
-6. **Cleanup:** ứng dụng xóa secret khỏi bộ nhớ và đóng kết nối hoặc tài nguyên liên quan; backend xác nhận credential đã được vô hiệu hóa theo khả năng của nó.
+1. **Issue:** the workload authenticates to the secret manager and requests a secret per a role or policy.
+2. **Active:** the secret is returned, and the lease has an ID and TTL. The application uses the credential within granted permissions.
+3. **Renew:** if the lease is renewable, the workload requests extending usage time prior to expiration.
+4. **Revoke:** the application or an administrator proactively requests revoking the lease when the secret is no longer needed or upon suspected exposure.
+5. **Expire:** if not renewed, the lease expires and the secrets engine executes the configured expiration action.
+6. **Cleanup:** the application clears the secret from memory and closes related connections or resources; the backend confirms the credential has been invalidated within its capabilities.
 
-Không phải lease nào cũng có thể gia hạn. Trường renewable hoặc metadata tương đương cho biết khả năng này. Lease không thể gia hạn cần được dùng trong giới hạn thời gian và yêu cầu lease mới nếu công việc vẫn cần tiếp tục.
+Not every lease is renewable. A `renewable` field or equivalent metadata indicates this capability. Non-renewable leases must be used within their time limit, requesting a new lease if work must continue.
 
-Một số hệ thống cho phép gia hạn nhiều lần nhưng vẫn có **maximum TTL**. Khi chạm giới hạn, lease không thể kéo dài thêm; ứng dụng phải xin credential mới và chuyển sang credential mới trước khi lease cũ hết hạn.
+Some systems allow multiple renewals yet still enforce a **maximum TTL**. Upon hitting that limit, the lease cannot be extended further; the application must request a new credential and switch to it before the old lease expires.
 
-## 6. Issue: cấp secret kèm lease
+## 6. Issue: Provisioning Secrets with Leases
 
-Khi yêu cầu secret, workload cần được xác thực bằng identity có quyền truy cập đúng role. Không nên để ứng dụng có quyền đọc toàn bộ secret store chỉ vì nó cần một database credential.
+When requesting a secret, a workload must authenticate using an identity authorized for the right role. Never give an application read access to the entire secret store just because it needs one database credential.
 
-Một response lease có thể có cấu trúc khái niệm như sau:
+A lease response might conceptually look like:
 
 ~~~json
 {
@@ -102,55 +102,55 @@ Một response lease có thể có cấu trúc khái niệm như sau:
 }
 ~~~
 
-Ví dụ trên minh họa metadata thường gặp trong API cấp dynamic secret; tên field và định dạng thực tế phụ thuộc nền tảng. Giá trị password là bí mật. Lease ID là metadata nhạy cảm về vận hành và không nên ghi vào log công khai.
+The example illustrates metadata commonly found in dynamic secret issuance APIs; actual field names and formats depend on the platform. The password value is secret. The lease ID is operationally sensitive metadata and should not appear in public logs.
 
-Khi nhận response, ứng dụng cần:
+Upon receiving the response, the application should:
 
-- Xác minh request được gửi tới đúng secret manager qua TLS và danh tính workload được xác thực.
-- Kiểm tra role, phạm vi quyền và thời hạn có phù hợp với công việc không.
-- Lưu lease ID, TTL/expiration và renewable trong thành phần quản lý vòng đời.
-- Đưa secret vào đúng consumer, tránh ghi ra log, metric label, trace hoặc exception.
-- Chỉ giữ secret trong bộ nhớ trong thời gian cần thiết.
+- Verify the request went to the right secret manager over TLS and workload identity was authenticated.
+- Verify whether the role, scope, and duration match the job.
+- Store the lease ID, TTL/expiration, and `renewable` flag in the lifecycle management component.
+- Pass the secret only to the intended consumer, avoiding logs, metric labels, traces, or exceptions.
+- Hold the secret in memory only as long as needed.
 
-Với database credential, nên tạo role chỉ có quyền truy cập schema, bảng hoặc thao tác mà ứng dụng cần. TTL ngắn không thể bù cho quyền quá rộng.
+For database credentials, create roles restricted to the schemas, tables, or operations the application requires. A short TTL cannot compensate for overly broad privileges.
 
-## 7. Renew: gia hạn lease
+## 7. Renew: Extending a Lease
 
-Renew là yêu cầu kéo dài thời gian hiệu lực của một lease còn hoạt động. Ứng dụng chỉ nên gia hạn khi:
+Renewing requests extending the validity window of an active lease. Applications should renew only when:
 
-- Lease được đánh dấu renewable.
-- Workload vẫn cần secret cho công việc đang chạy.
-- Danh tính và policy vẫn cho phép gia hạn.
-- Lease chưa hết hạn và chưa bị thu hồi.
-- Thời gian gia hạn không vượt giới hạn của secret engine hoặc maximum TTL.
+- The lease is marked renewable.
+- The workload still needs the secret for ongoing work.
+- Identity and policy still permit renewal.
+- The lease has neither expired nor been revoked.
+- The extension stays within secrets engine limits and maximum TTL.
 
-Một chu trình renew thường gồm việc gửi lease ID và thông tin gia hạn theo API, nhận thời hạn mới rồi cập nhật expiration trong bộ quản lý lease. Không được giả định yêu cầu renew thành công chỉ vì request đã được gửi; ứng dụng phải kiểm tra response và trạng thái mới.
+A renewal cycle typically sends the lease ID and extension details per the API, receives the new lifetime, and updates expiration in the lease manager. Never assume a renewal succeeded merely because the request was sent; the application must inspect the response and updated status.
 
-Nên gia hạn trước khi hết hạn, có khoảng đệm cho độ trễ mạng, thời gian xử lý và clock skew. Với nhiều instance, thêm jitter để tránh tất cả workload đồng thời gửi yêu cầu renew. Khi lỗi tạm thời, retry có backoff và giới hạn; không retry vô hạn hoặc tiếp tục dùng credential sau khi đã hết hạn.
+Renew ahead of expiration with a buffer for network latency, processing time, and clock skew. Across multiple instances, add jitter so all workloads do not send renewal requests simultaneously. On transient errors, retry with bounded backoff; never retry indefinitely or keep using a credential after expiration.
 
-Không nên renew liên tục chỉ để giữ credential vô thời hạn. Việc gia hạn cần gắn với nhu cầu công việc, thời hạn tối đa và policy. Nếu một tác vụ kết thúc, hãy revoke lease thay vì đợi TTL.
+Do not renew continuously just to hold a credential forever. Renewal must reflect business need, maximum TTL, and policy. When a task finishes, revoke the lease instead of waiting for TTL.
 
-## 8. Revoke và expire
+## 8. Revoke and Expire
 
-**Revoke** là hành động chủ động thu hồi lease trước khi hết TTL. Có thể thực hiện khi:
+**Revoke** is the proactive action of revoking a lease before its TTL elapses. It may occur when:
 
-- Ứng dụng kết thúc công việc sớm.
-- Một workload bị xâm phạm hoặc mất quyền.
-- Secret bị lộ hoặc nghi ngờ bị lộ.
-- Credential cần được thay thế khẩn cấp.
-- Quản trị viên cần chấm dứt quyền truy cập của một consumer.
+- The application finishes work early.
+- A workload is compromised or loses authorization.
+- A secret is exposed or suspected of exposure.
+- A credential requires urgent replacement.
+- An administrator needs to terminate a consumer's access.
 
-**Expire** xảy ra khi TTL kết thúc mà lease không được gia hạn. Secret engine hoặc hệ thống quản lý sẽ thực hiện hành động hết hạn theo cấu hình, ví dụ xóa database user được tạo động hoặc thu hồi credential đã phát hành.
+**Expire** occurs when the TTL elapses without lease renewal. The secrets engine or management system executes the configured expiration action, such as deleting a dynamically created database user or revoking an issued credential.
 
-Thu hồi lease không phải lúc nào cũng đồng nghĩa mọi kết nối đang mở bị ngắt ngay lập tức. Ví dụ, xóa database user có thể ngăn đăng nhập mới nhưng hành vi với session hiện hữu phụ thuộc database và cơ chế revoke của backend. Ứng dụng cần đóng connection pool và xử lý session theo chính sách của hệ thống đích.
+Revoking a lease does not always immediately disconnect all open connections. For example, dropping a database user can prevent new logins while behavior for existing sessions depends on the database and backend revocation mechanism. Applications must close connection pools and handle sessions according to target system policies.
 
-Đối với lease của dynamic credentials, backend cần hỗ trợ thao tác thu hồi. Nếu secret engine không thể liên hệ hệ thống đích, credential có thể chưa bị vô hiệu hóa đúng thời điểm. Hãy giám sát lỗi revoke, có quy trình xử lý thủ công và đánh giá thời gian credential thực sự còn dùng được.
+For dynamic credential leases, the backend must support revocation operations. If the secrets engine cannot reach the target system, the credential might not be invalidated on time. Monitor revocation errors, maintain manual remediation procedures, and assess how long the credential actually remains usable.
 
-## 9. Quản lý lease trong ứng dụng Java
+## 9. Managing Leases in Java Applications
 
-Ứng dụng nên đóng gói secret cùng lease metadata trong một abstraction. Consumer cần biết secret, lease ID, expiration và khả năng renew mà không phải tự triển khai giao thức secret manager ở nhiều nơi.
+Applications should encapsulate secrets alongside lease metadata in an abstraction. Consumers need the secret, lease ID, expiration, and renewability without duplicating secret manager protocol logic across many places.
 
-Ví dụ sau mô tả một interface tổng quát. Phần triển khai SecretLeaseClient sẽ gọi API của secret manager cụ thể:
+The following example illustrates a generic interface. A `SecretLeaseClient` implementation calls the specific secret manager API:
 
 ~~~java
 import java.time.Instant;
@@ -223,7 +223,7 @@ public final class LeaseContracts {
 }
 ~~~
 
-Ví dụ sử dụng lease trong một tác vụ ngắn:
+Example using a lease in a short task:
 
 ~~~java
 public final class DatabaseJob {
@@ -248,119 +248,119 @@ public final class DatabaseJob {
     }
 
     private static void connectAndRunQuery(String username, char[] password) {
-        // Tích hợp với JDBC hoặc connection pool của ứng dụng.
+        // Integrate with JDBC or the application's connection pool.
     }
 }
 ~~~
 
-Các interface trên là hợp đồng thiết kế, không phải implementation cho một nhà cung cấp cụ thể. Implementation close() cần có hành vi revoke được tài liệu hóa, xử lý lỗi rõ ràng và không làm mất thông tin lease nếu revoke thất bại. Trong hệ thống chạy dài, không nên giữ một try-with-resources mở vô hạn; hãy có một lease manager riêng để theo dõi expiration, renew và revoke khi workload dừng.
+These interfaces are design contracts, not an implementation for a specific provider. A `close()` implementation needs documented revocation behavior, clear error handling, and must not lose lease tracking if revocation fails. In long-running systems, do not hold a `try-with-resources` block open indefinitely; run a dedicated lease manager to monitor expiration, renew, and revoke when the workload stops.
 
-Khi renew, ứng dụng cần thay trạng thái lease bằng response mới và chuyển consumer sang credential mới nếu backend cấp lại giá trị. Không tiếp tục dùng bản credential cũ chỉ vì lease ID vẫn giống nhau. Hành vi sau renew phụ thuộc secret engine và cần được kiểm tra trong adapter.
+On renewal, the application must replace lease state from the new response and transition consumers to new credentials if the backend re-issues values. Never keep using stale credentials merely because the lease ID remained the same. Post-renewal behavior depends on the secrets engine and must be verified in the adapter.
 
-Một lease manager có thể áp dụng logic sau:
+A lease manager might apply the following logic:
 
 ~~~java
 if (!activeLease.renewable()) {
-    throw new IllegalStateException("Lease không cho phép gia hạn");
+    throw new IllegalStateException("Lease is not renewable");
 }
 
 LeaseContracts.LeaseMetadata metadata =
     leaseClient.renew(activeLease.leaseId());
 
 if (!metadata.expiresAt().isAfter(clock.instant())) {
-    throw new IllegalStateException("Lease đã hết hạn sau khi renew");
+    throw new IllegalStateException("Lease already expired after renewal");
 }
 
 activeLeaseMetadata = metadata;
 ~~~
 
-Đoạn mã chỉ minh họa cập nhật metadata sau khi renew; trong thực tế cần kiểm tra renewable, xử lý lỗi mạng, giới hạn gia hạn, thay credential nếu backend trả giá trị mới và đồng bộ trạng thái giữa các instance.
+This snippet only illustrates updating metadata after renewal; in production, verify renewability, handle network errors, enforce renewal limits, replace credentials if the backend returns new values, and synchronize state across instances.
 
-## 10. Lease manager và phối hợp với connection pool
+## 10. Lease Managers and Connection Pool Coordination
 
-Ứng dụng có thể có nhiều request đồng thời nhưng dùng chung một bộ credential có lease. Khi đó, thành phần quản lý lease cần phối hợp vòng đời credential với connection pool.
+An application may serve many concurrent requests while sharing one leased credential set. In that case, the lease management component must coordinate credential lifecycles with the connection pool.
 
-Một số nguyên tắc:
+Key principles:
 
-- Lưu expiration và bắt đầu renew trước thời điểm hết hạn theo một khoảng đệm cấu hình.
-- Chỉ một luồng hoặc một instance chịu trách nhiệm renew cho cùng lease, tránh renew đồng thời không cần thiết.
-- Sau khi nhận credential mới, cập nhật pool theo cách an toàn; không đóng connection đang phục vụ request nếu chính sách cho phép drain.
-- Ngừng tạo kết nối mới bằng credential cũ khi credential gần hết hạn hoặc đã bị thu hồi.
-- Khi lease bị revoke, đóng hoặc loại bỏ kết nối và cache phụ thuộc vào credential đó.
-- Khi ứng dụng shutdown, cố gắng revoke lease và xóa secret trong bộ nhớ; nếu revoke không thành công, ghi nhận sự kiện an toàn để hệ thống quản trị xử lý.
+- Store expiration and initiate renewal ahead of expiry by a configured safety margin.
+- Assign only one thread or instance to renew a given lease, avoiding unnecessary concurrent renewals.
+- After receiving new credentials, update the pool safely; avoid dropping connections currently serving requests if policy allows draining.
+- Stop opening new connections with old credentials when nearing expiration or upon revocation.
+- When a lease is revoked, close or evict connections and caches depending on that credential.
+- Upon application shutdown, attempt to revoke the lease and clear secrets in memory; if revocation fails, emit a security event for administrative handling.
 
-Trong môi trường nhiều replica, mỗi replica có thể nhận lease riêng hoặc một nhóm replica chia sẻ lease. Lease riêng giúp cô lập quyền và truy vết tốt hơn, nhưng tăng số lượng credential và tải secret manager. Lease dùng chung giảm số lượng nhưng làm tăng blast radius và phức tạp khi một replica bị xâm phạm. Chọn theo yêu cầu cô lập và khả năng backend.
+In multi-replica environments, each replica can hold its own lease, or a replica group can share a lease. Dedicated leases provide stronger permission isolation and traceability, at the cost of more credentials and higher secret manager load. Shared leases reduce volume, yet expand the blast radius and complicate recovery if one replica is compromised. Choose based on isolation requirements and backend capacity.
 
-## 11. Xử lý lỗi và tình huống biên
+## 11. Error Handling and Edge Cases
 
-| Tình huống | Rủi ro | Cách xử lý |
+| Scenario | Risk | Mitigation |
 |---|---|---|
-| Secret manager không phản hồi khi issue | Ứng dụng không có credential mới | Không fallback sang credential nhúng trong image; trả lỗi hoặc dùng cơ chế dự phòng đã được phê duyệt |
-| Renew thất bại tạm thời | Lease có thể hết hạn trước khi phục hồi | Retry có backoff trong cửa sổ an toàn, cảnh báo khi gần hết hạn |
-| Lease không renewable | Ứng dụng mất quyền khi TTL kết thúc | Yêu cầu lease mới và chuyển consumer trước khi lease cũ hết hạn |
-| Lease đã hết hạn | Credential có thể bị backend từ chối | Xin lease mới; không tiếp tục dùng credential cũ |
-| Revoke thất bại | Credential có thể còn hiệu lực ở backend | Ghi nhận lease, retry có kiểm soát và cảnh báo để xử lý |
-| Workload crash trước khi revoke | Lease tồn tại đến khi TTL hết hạn | Dùng TTL hợp lý, theo dõi lease mồ côi và dựa vào cleanup của backend |
-| Credential được renew nhưng pool vẫn giữ credential cũ | Kết nối mới có thể thất bại | Cập nhật pool và drain connection theo chính sách |
-| Đồng hồ workload lệch | Renew quá muộn hoặc quá sớm | Dùng thời gian từ response, đồng bộ clock và đặt safety margin |
+| Secret manager unresponsive on issue | Application lacks new credentials | Never fall back to image-embedded credentials; return errors or use an approved fallback mechanism |
+| Transient renewal failure | Lease may expire before recovery | Retry with backoff within a safety window; alert as expiration nears |
+| Lease not renewable | Application loses access when TTL ends | Request a new lease and transition consumers before old lease expires |
+| Lease already expired | Credentials may be rejected by backend | Request a new lease; stop using old credentials |
+| Revocation fails | Credentials may remain valid at backend | Log lease, retry under control, and alert for handling |
+| Workload crashes before revoking | Lease persists until TTL expires | Use reasonable TTLs, monitor orphaned leases, and rely on backend cleanup |
+| Credential renewed yet pool keeps old credential | New connections may fail | Update pool and drain connections per policy |
+| Workload clock skew | Renewal happens too late or too early | Use server-returned timestamps, synchronize clocks, and set safety margins |
 
-Không nên dùng một credential tĩnh dự phòng khi secret manager gặp sự cố nếu credential đó có quyền rộng và không được quản lý. Cơ chế fallback phải được thiết kế trước, có quyền tối thiểu, thời hạn và audit riêng. Với các hệ thống nhạy cảm, fail closed có thể phù hợp hơn việc tiếp tục bằng một bí mật không còn được kiểm soát.
+Never fall back to a broad-privilege unmanaged static credential during secret manager outages. Any fallback mechanism must be pre-designed with least privilege, expiration bounds, and separate auditing. For sensitive systems, failing closed can be safer than continuing with an unmanaged secret.
 
-## 12. Lease trong hệ thống quản lý khóa
+## 12. Leases in Key Management Systems
 
-Lease thường được nhắc đến khi cấp dynamic secrets, nhưng ý tưởng giới hạn thời gian cũng hữu ích trong key management:
+Leases are most commonly discussed when issuing dynamic secrets, yet time-bounding access is also valuable in key management:
 
-- Cấp quyền sử dụng một khóa trong một khoảng thời gian hoặc phiên làm việc.
-- Cấp credential ngắn hạn để workload gọi KMS.
-- Cấp certificate hoặc credential tạm thời cho một workload.
-- Giới hạn thời gian một ứng dụng có thể truy cập private key hoặc thực hiện thao tác ký.
+- Granting permission to use a key for a bounded duration or session.
+- Issuing short-lived credentials for workloads calling a KMS.
+- Issuing temporary certificates or credentials for a workload.
+- Limiting how long an application can access a private key or execute signing operations.
 
-Tuy nhiên, cần phân biệt **lease của quyền truy cập** với **vòng đời của khóa**. Khi lease truy cập hết hạn, ứng dụng có thể mất quyền gọi KMS nhưng khóa gốc vẫn tồn tại để workload được cấp quyền khác sử dụng. Khi lease của dynamic database credential hết hạn, credential có thể bị thu hồi, nhưng không liên quan tới việc hủy một AES key đang bảo vệ dữ liệu.
+However, distinguish an **access permission lease** from a **key's lifecycle**. When an access lease expires, an application may lose permission to call the KMS while the underlying key continues to exist for other authorized workloads. When a dynamic database credential lease expires, the credential may be revoked, which has nothing to do with destroying an AES key protecting data.
 
-Đối với khóa mã hóa, việc thu hồi hoặc hủy cần xét dữ liệu phụ thuộc. Xóa khóa quá sớm có thể khiến bản sao lưu hoặc dữ liệu lưu trữ không thể giải mã. Đối với private signing key, ngừng quyền ký không đồng nghĩa phải xóa public key đã công bố; public key cũ có thể cần được giữ để xác minh chữ ký trước đó.
+For encryption keys, revocation or destruction must consider dependent data. Deleting keys too early can render backups or stored data undecryptable. For private signing keys, terminating signing rights does not mean deleting published public keys; old public keys may still be needed to verify earlier signatures.
 
-## 13. Theo dõi và kiểm toán lease
+## 13. Monitoring and Auditing Leases
 
-Một hệ thống lease cần quan sát được vòng đời từ issue đến revoke/expire. Nên ghi nhận metadata đủ để điều tra:
+A lease system must provide observability across its lifecycle from issuance to revocation/expiration. Record enough metadata for investigation:
 
-- Lease ID hoặc định danh đã được che/mã hóa theo chính sách.
-- Workload identity và role yêu cầu.
-- Secret engine hoặc hệ thống nguồn.
-- Thời điểm cấp, TTL, thời điểm renew và thời điểm hết hạn.
-- Kết quả renew, revoke và cleanup.
-- Lý do thu hồi hoặc lỗi backend.
-- Consumer hoặc connection pool đã chuyển sang credential mới hay chưa.
+- Lease ID or an identifier masked/encrypted per policy.
+- Requesting workload identity and role.
+- Secrets engine or source system.
+- Issuance time, TTL, renewal times, and expiration time.
+- Outcomes of renewal, revocation, and cleanup.
+- Revocation reasons or backend errors.
+- Whether consumers or connection pools switched to new credentials.
 
-Không ghi secret value, password, access token hoặc private key vào audit log. Lease ID cũng không nên xuất hiện trong log công khai hoặc metric label có thể truy cập rộng. Có thể dùng một định danh đã che hoặc correlation ID riêng để nối sự kiện.
+Never record secret values, passwords, access tokens, or private keys in audit logs. Lease IDs should also not appear in public logs or widely accessible metric labels. Use a masked identifier or dedicated correlation ID to link events.
 
-Các chỉ số hữu ích gồm số lease đang hoạt động, số lease sắp hết hạn, renew thất bại, revoke thất bại, lease tồn tại quá TTL dự kiến và số credential động chưa được cleanup. Cảnh báo cần hướng tới người vận hành có trách nhiệm xử lý.
+Useful metrics include active lease counts, leases nearing expiration, failed renewals, failed revocations, leases surviving past expected TTL, and uncleaned dynamic credentials. Alerts should route to responsible operators.
 
-## 14. Lỗi thường gặp và cách phòng tránh
+## 14. Common Mistakes and How to Prevent Them
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Coi lease ID là secret value hoặc access token | Dùng sai API và ranh giới quyền | Phân biệt lease ID, secret data và token xác thực |
-| Bỏ qua TTL | Workload dùng credential đã hết hạn | Theo dõi expiration và làm mới trước thời hạn |
-| Renew mọi lease vô hạn | Credential tồn tại lâu hơn nhu cầu | Gắn renew với nhu cầu công việc và maximum TTL |
-| Không kiểm tra renewable | Gửi renew cho lease không thể gia hạn | Kiểm tra metadata trước khi renew |
-| Chỉ xóa secret khỏi bộ nhớ mà không revoke | Credential vẫn có thể còn hiệu lực ở backend | Revoke lease và xác minh cleanup |
-| Revoke nhưng giữ connection pool cũ | Kết nối hoặc request có thể tiếp tục dùng credential cũ | Drain/close pool theo chính sách backend |
-| Chia sẻ một lease cho quá nhiều workload | Khó truy vết và tăng blast radius | Cấp lease theo workload hoặc nhóm có ranh giới rõ |
-| Không xử lý lỗi revoke | Lease mồ côi tồn tại đến hết TTL hoặc lâu hơn nếu backend lỗi | Retry có kiểm soát, cảnh báo và quy trình cleanup |
-| Coi mọi secret manager đều có lease | Thiết kế phụ thuộc tính năng không tồn tại | Xác minh semantics của nhà cung cấp và secret engine |
-| Nhầm lease truy cập với hủy khóa | Có thể xóa khóa quá sớm hoặc tưởng khóa đã bị hủy | Quản lý quyền truy cập và vòng đời key riêng biệt |
+| Treating lease ID as secret value or access token | Wrong APIs and privilege boundaries used | Distinguish lease IDs, secret data, and authentication tokens |
+| Ignoring TTL | Workload uses expired credentials | Track expiration and refresh ahead of deadline |
+| Renewing every lease indefinitely | Credentials live longer than needed | Tie renewals to business need and maximum TTL |
+| Skipping `renewable` checks | Sending renewal calls for non-renewable leases | Check metadata before renewing |
+| Deleting secret from memory without revoking | Credentials can remain valid at backend | Revoke lease and verify cleanup |
+| Revoking while keeping old connection pools | Connections or requests continue using old credentials | Drain/close pools per backend policy |
+| Sharing one lease across too many workloads | Hard to attribute and expands blast radius | Issue leases per workload or cleanly bounded group |
+| Ignoring revocation errors | Orphaned leases persist until TTL or longer if backend fails | Controlled retries, alerts, and cleanup procedures |
+| Assuming every secret manager implements leases | Design relies on nonexistent features | Verify provider and secrets engine semantics |
+| Confusing access leases with key destruction | Premature key deletion or false belief a key was destroyed | Manage access rights and key lifecycles separately |
 
-## 15. Nguyên tắc triển khai an toàn
+## 15. Secure Implementation Principles
 
-- Ưu tiên dynamic credentials có TTL ngắn và quyền tối thiểu cho workload khi backend hỗ trợ.
-- Xác thực workload trước khi issue; chỉ cho phép yêu cầu role và secret đúng phạm vi.
-- Lưu lease ID, TTL, expiration và renewable trong lease manager; bảo vệ metadata quản lý.
-- Renew trước expiration với safety margin, backoff và jitter; tuân thủ maximum TTL.
-- Revoke ngay khi công việc kết thúc hoặc secret có dấu hiệu bị lộ; không chỉ xóa giá trị khỏi bộ nhớ.
-- Phối hợp lease với connection pool, cache, session và các consumer đang sử dụng credential.
-- Giám sát renew, revoke, expire và cleanup; có quy trình xử lý khi backend không thu hồi được credential.
-- Không dùng credential fallback tĩnh có quyền rộng nếu chưa có policy và kiểm soát riêng.
-- Tách lease của credential hoặc quyền truy cập khỏi vòng đời của cryptographic key.
-- Kiểm thử tình huống workload crash, secret manager mất kết nối, lease hết hạn và rotation trong môi trường nhiều replica.
+- Prefer dynamic credentials with short TTLs and least privilege for workloads when supported by backends.
+- Authenticate workloads before issuance; allow requesting only appropriately scoped roles and secrets.
+- Track lease ID, TTL, expiration, and `renewable` in a lease manager; protect management metadata.
+- Renew ahead of expiration with a safety margin, backoff, and jitter; respect maximum TTL.
+- Revoke promptly when work completes or secret exposure is suspected; do not merely clear values from memory.
+- Coordinate leases with connection pools, caches, sessions, and credential consumers.
+- Monitor renewals, revocations, expirations, and cleanup; maintain procedures for when backends fail to revoke credentials.
+- Never use broad-privilege static fallback credentials without dedicated policy and controls.
+- Separate credential or access leases from cryptographic key lifecycles.
+- Test workload crashes, secret manager disconnects, lease expirations, and rotations in multi-replica environments.
 
-Secret lease giúp giới hạn thời gian một credential được phép tồn tại và tạo cơ chế quản lý có thể gia hạn hoặc thu hồi. Giá trị của lease phụ thuộc vào việc secret engine thực sự thu hồi credential ở hệ thống đích, ứng dụng theo dõi đúng TTL và consumer chuyển đổi an toàn. Khi kết hợp lease với workload identity, least privilege, audit và quy trình key management, hệ thống giảm thời gian phơi lộ secret và giới hạn ảnh hưởng khi credential bị xâm phạm.
+Secret leases bound how long a credential is permitted to exist and establish a lifecycle mechanism supporting renewal or revocation. A lease's value depends on the secrets engine actually revoking the credential at the target system, applications tracking TTL accurately, and consumers transitioning safely. When combined with workload identity, least privilege, auditing, and key management practices, systems shrink secret exposure windows and limit impact when credentials are compromised.

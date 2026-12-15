@@ -1,67 +1,67 @@
 # Credential flow
 
-Credential flow là toàn bộ đường đi của thông tin xác thực và bằng chứng danh tính qua các thành phần của hệ thống: từ lúc credential được tạo hoặc cấp phát, lưu giữ, truyền đi, xác minh, đổi lấy token, sử dụng để truy cập resource, gia hạn, thu hồi cho đến khi hết vòng đời. Credential có thể là password, API key, access token, refresh token, client secret, certificate, private key, SSH key, session cookie hoặc credential ngắn hạn do cloud identity provider cấp.
+A credential flow is the complete path of authentication credentials and identity proofs across system components: from credential creation or issuance, storage, transmission, verification, token exchange, resource access, renewal, and revocation through the end of their lifecycle. Credentials can include passwords, API keys, access tokens, refresh tokens, client secrets, certificates, private keys, SSH keys, session cookies, or short-lived credentials issued by a cloud identity provider.
 
-Trong data flow và trust, credential flow là một luồng dữ liệu đặc biệt nhạy cảm. Nó đi qua nhiều ranh giới tin cậy: người dùng, browser, mobile app, identity provider (IdP), authorization server, secret manager, API gateway, workload, service mesh và resource đích. Nếu credential bị lộ, bị dùng sai audience, được cấp quyền quá rộng hoặc không thể thu hồi kịp thời, attacker có thể mạo danh principal và di chuyển qua các hệ thống liên quan.
+In data flows and trust, a credential flow is an especially sensitive data flow. It traverses many trust boundaries: users, browsers, mobile apps, identity providers (IdPs), authorization servers, secret managers, API gateways, workloads, service meshes, and target resources. If a credential is exposed, used against the wrong audience, granted overly broad permissions, or cannot be revoked promptly, an attacker can impersonate the principal and move across connected systems.
 
-Mục tiêu là lập bản đồ credential theo nguồn phát hành, chủ thể sử dụng, điểm truyền, nơi lưu, nơi xác minh, phạm vi quyền, thời hạn và đường thu hồi. Mỗi luồng phải có owner, trust boundary, mục đích, điều kiện xác thực, policy authorization, telemetry và quy trình ứng phó. Không chỉ bảo vệ nơi lưu credential; cần bảo vệ cả các bước tạo, cấp, trao đổi, sử dụng, cache và revoke.
+The goal is to map credentials by issuer, subject, holder, transmission path, storage location, verifier, permission scope, lifetime, and revocation path. Every flow must have an owner, trust boundaries, purpose, authentication conditions, authorization policies, telemetry, and incident response procedures. Do not protect only credential storage; protect creation, issuance, exchange, usage, caching, and revocation as well.
 
-## 1. Credential flow là gì?
+## 1. What Is a Credential Flow?
 
-Credential flow mô tả credential hoặc token di chuyển giữa các actor và hệ thống trong một hoạt động xác thực hoặc truy cập. Nó bao gồm cả giá trị bí mật lẫn metadata và bằng chứng được dùng để xác minh danh tính.
+A credential flow describes how credentials or tokens move between actors and systems during an authentication or access operation. It covers both the secret values and the metadata and proofs used to verify identity.
 
-Một flow thường trả lời:
+A flow typically answers:
 
-- **Issuer:** ai hoặc hệ thống nào tạo/cấp credential?
-- **Subject:** credential đại diện cho user, workload, service hay client nào?
-- **Holder:** thành phần nào đang lưu hoặc sử dụng credential?
-- **Verifier:** thành phần nào xác minh chữ ký, secret, certificate hoặc token?
-- **Audience/resource:** credential được phép trình cho dịch vụ nào?
-- **Purpose/scope:** nó cho phép hành động gì?
-- **Path:** credential đi qua những network, process, queue, proxy hoặc storage nào?
-- **Lifetime:** thời hạn, refresh và expiry ra sao?
-- **Revocation:** ai có thể thu hồi và các consumer nhận biết thay đổi khi nào?
+- **Issuer:** who or which system creates/issues the credential?
+- **Subject:** which user, workload, service, or client does the credential represent?
+- **Holder:** which component stores or uses the credential?
+- **Verifier:** which component verifies the signature, secret, certificate, or token?
+- **Audience/resource:** which services is the credential permitted to be presented to?
+- **Purpose/scope:** which actions does it authorize?
+- **Path:** which networks, processes, queues, proxies, or stores does the credential traverse?
+- **Lifetime:** what are its expiration, refresh, and renewal rules?
+- **Revocation:** who can revoke it, and when do consumers learn of the change?
 
-Ví dụ, người dùng đăng nhập bằng authorization code flow: browser chuyển hướng đến IdP, người dùng xác thực, IdP trả authorization code về redirect URI, client đổi code lấy token, rồi gửi access token tới API. Mỗi bước có trust boundary và yêu cầu bảo vệ khác nhau.
+For example, when a user signs in via the authorization code flow: the browser redirects to the IdP, the user authenticates, the IdP returns an authorization code to the redirect URI, the client exchanges the code for tokens, and then sends the access token to the API. Each step has distinct trust boundaries and protection requirements.
 
-## 2. Credential, token, assertion và session khác nhau
+## 2. Credentials, Tokens, Assertions, and Sessions Differ
 
-Các thuật ngữ có liên quan nhưng không đồng nghĩa:
+These terms are related but not synonymous:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Credential | Bằng chứng dùng để xác thực hoặc chứng minh quyền sở hữu | Password, API key, private key |
-| Access token | Token cho phép truy cập resource theo scope/audience | OAuth access token |
-| Refresh token | Credential dùng để lấy access token mới | OAuth refresh token |
-| ID token | Assertion về authentication event và user identity cho client | OpenID Connect ID token |
-| Assertion | Tuyên bố được issuer ký hoặc bảo vệ | SAML assertion |
-| Session | Trạng thái đăng nhập/ủy quyền duy trì giữa các request | Server session và cookie |
-| Proof of possession | Bằng chứng client sở hữu key gắn với token/request | mTLS hoặc DPoP proof |
-| Workload identity | Danh tính được cấp cho process/service | Managed identity, service account |
+| Credential | Proof used to authenticate or prove possession | Password, API key, private key |
+| Access token | Token permitting resource access by scope/audience | OAuth access token |
+| Refresh token | Credential used to obtain a new access token | OAuth refresh token |
+| ID token | Assertion about an authentication event and user identity for the client | OpenID Connect ID token |
+| Assertion | Statement signed or protected by an issuer | SAML assertion |
+| Session | Login/authorization state maintained across requests | Server session and cookie |
+| Proof of possession | Proof the client possesses a key bound to a token/request | mTLS or DPoP proof |
+| Workload identity | Identity issued to a process or service | Managed identity, service account |
 
-Một ID token không mặc nhiên là access token cho API. Refresh token không nên được gửi tới resource server. Session cookie có thể là bearer credential dù không được gọi là token. Phải xác định semantics của từng loại theo protocol và implementation.
+An ID token is not inherently an API access token. Refresh tokens should not be sent to resource servers. Session cookies can act as bearer credentials even when not called tokens. Always determine the exact semantics of each type per protocol and implementation.
 
-## 3. Thành phần trong credential flow
+## 3. Actors in a Credential Flow
 
-Một hệ thống có thể có các actor sau:
+A system may involve the following actors:
 
-| Actor | Trách nhiệm | Câu hỏi bảo mật |
+| Actor | Responsibility | Security Questions |
 |---|---|---|
-| User/client | Khởi tạo đăng nhập hoặc request | Credential được thu thập và lưu thế nào? |
-| Browser/mobile app | Giữ session hoặc token | Có bị lộ qua storage, log hay redirect không? |
-| IdP | Xác thực user và phát assertion | MFA, recovery và account lifecycle ra sao? |
-| Authorization server | Cấp và đổi token | Client, redirect, scope và audience được kiểm soát thế nào? |
-| Secret manager | Lưu và cung cấp secret | Identity nào được đọc secret nào? |
-| API gateway | Nhận và chuyển request | Token được validate và truyền tiếp ra sao? |
-| Resource server | Xác minh token và thực thi quyền | Issuer, audience, scope và policy có đúng không? |
-| Workload/service | Dùng identity để gọi dịch vụ khác | Credential có riêng, ngắn hạn và có thể revoke không? |
-| Audit/monitoring | Ghi nhận hoạt động | Có thể liên kết issuer, subject, client và resource không? |
+| User/client | Initiates sign-in or requests | How are credentials collected and stored? |
+| Browser/mobile app | Holds sessions or tokens | Can they leak via storage, logs, or redirects? |
+| IdP | Authenticates users and issues assertions | How are MFA, recovery, and account lifecycle handled? |
+| Authorization server | Issues and exchanges tokens | How are clients, redirects, scopes, and audiences controlled? |
+| Secret manager | Stores and serves secrets | Which identities can read which secrets? |
+| API gateway | Receives and forwards requests | How are tokens validated and forwarded? |
+| Resource server | Verifies tokens and enforces permissions | Are issuer, audience, scope, and policies correct? |
+| Workload/service | Uses identity to call other services | Are credentials dedicated, short-lived, and revocable? |
+| Audit/monitoring | Records activity | Can issuer, subject, client, and resource be correlated? |
 
-Trong thực tế một thành phần có thể đảm nhiệm nhiều vai trò, nhưng sơ đồ vẫn cần thể hiện ranh giới trách nhiệm. Không giả định API gateway đã xác minh mọi thứ nếu backend còn có thể được gọi trực tiếp.
+In practice one component may perform multiple roles, yet diagrams must still delineate responsibility boundaries. Never assume an API gateway has verified everything if the backend can also be reached directly.
 
-## 4. Mô hình dữ liệu và luồng tổng quát
+## 4. Data Model and General Flow
 
-Credential flow có thể được biểu diễn theo chuỗi: enrollment hoặc workload bootstrap, issuance, storage, presentation, verification, authorization, renewal và revocation.
+A credential flow can be modeled across stages: enrollment or workload bootstrap, issuance, storage, presentation, verification, authorization, renewal, and revocation.
 
 ```mermaid
 flowchart TD
@@ -80,500 +80,500 @@ flowchart TD
     V --> L[Audit and monitoring]
 ```
 
-Luồng không phải lúc nào cũng tuyến tính. Token có thể được exchange sang token khác; service có thể delegated call; credential có thể được lấy động từ vault; session có thể được revoke qua back-channel. Ghi nhận các nhánh, cache và đường fallback vì chúng thường tạo ra đường tấn công bị bỏ sót.
+Flows are not always linear. Tokens can be exchanged for other tokens; services may make delegated calls; credentials may be fetched dynamically from a vault; sessions may be revoked via back-channels. Document branches, caches, and fallback paths because they often harbor overlooked attack paths.
 
-## 5. Trust boundary và data flow mapping
+## 5. Trust Boundaries and Data Flow Mapping
 
-Mỗi khi credential đi qua một boundary, cần xác định ai kiểm soát thành phần gửi/nhận, kênh truyền có được bảo vệ không và credential có thay đổi semantics không.
+Whenever a credential crosses a boundary, determine who controls the sending and receiving components, whether the channel is protected, and whether the credential changes semantics.
 
-Các boundary thường gặp:
+Common boundaries:
 
-- User device tới browser/mobile app.
-- Client tới IdP hoặc authorization server.
-- Authorization server tới token endpoint.
-- Application tới secret manager.
-- API gateway tới resource server.
-- Service trong cùng cluster hoặc khác trust domain.
-- Cloud workload tới metadata/identity endpoint.
-- CI runner tới package registry hoặc cloud API.
-- On-premises identity tới cloud federation.
-- Production tới observability, backup và support tooling.
+- User device to browser/mobile app.
+- Client to IdP or authorization server.
+- Authorization server to token endpoint.
+- Application to secret manager.
+- API gateway to resource server.
+- Services within the same cluster or across trust domains.
+- Cloud workload to metadata/identity endpoint.
+- CI runner to package registry or cloud API.
+- On-premises identity to cloud federation.
+- Production to observability, backup, and support tooling.
 
-Vẽ cả data flow và control flow. Ví dụ, approval system có thể không nhận token nhưng quyết định ai được cấp role; đó là control flow ảnh hưởng credential flow. Ghi điểm credential được tạo, biến đổi, lưu, log, cache và xóa.
+Map both data flows and control flows. For example, an approval system might not handle tokens directly yet determines who gets granted a role; that is a control flow impacting the credential flow. Mark where credentials are created, transformed, stored, logged, cached, and deleted.
 
-## 6. Phân loại credential theo đặc tính
+## 6. Classifying Credentials by Properties
 
-Credential cần được phân loại theo khả năng sử dụng lại, phạm vi quyền và cách xác minh:
+Credentials should be classified by reusability, permission scope, and verification mechanism:
 
-- **Shared secret:** password, client secret, API key; người giữ secret có thể trình nó để chứng minh danh tính.
-- **Asymmetric key pair:** private key giữ bí mật, public key được dùng để xác minh chữ ký hoặc mã hóa.
-- **Bearer token:** bất kỳ ai nắm token có thể dùng trong giới hạn của token.
-- **Bound token:** token được ràng buộc với client key, certificate hoặc proof of possession.
-- **Federated credential:** token/assertion ngắn hạn được phát hành dựa trên trust giữa các hệ thống.
-- **Derived/session credential:** cookie hoặc session identifier được cấp sau authentication.
-- **Dynamic credential:** credential được tạo theo yêu cầu và có lease/TTL.
+- **Shared secret:** passwords, client secrets, API keys; anyone holding the secret can present it to prove identity.
+- **Asymmetric key pair:** private key kept secret, public key used to verify signatures or encrypt.
+- **Bearer token:** anyone possessing the token can use it within the token's bounds.
+- **Bound token:** token bound to a client key, certificate, or proof of possession.
+- **Federated credential:** short-lived token/assertion issued based on cross-system trust.
+- **Derived/session credential:** cookie or session identifier issued after authentication.
+- **Dynamic credential:** credential generated on demand with a lease/TTL.
 
-Đặc tính quyết định cách bảo vệ. Bearer token cần ngăn sao chép và replay; private key cần bảo vệ thao tác ký và quyền export; shared secret cần phân phối an toàn, rotation và tránh reuse; session cookie cần cookie flags, CSRF defense và session invalidation.
+Properties dictate protection. Bearer tokens require preventing copying and replay; private keys require protecting signing operations and export rights; shared secrets require secure distribution, rotation, and avoiding reuse; session cookies require cookie flags, CSRF defenses, and session invalidation.
 
-## 7. Credential enrollment và identity proofing
+## 7. Credential Enrollment and Identity Proofing
 
-Trước khi cấp credential, hệ thống cần xác định ai hoặc workload nào đang đăng ký và liệu requester có quyền nhận danh tính đó hay không.
+Before issuing a credential, the system must verify who or which workload is enrolling and whether the requester is authorized to receive that identity.
 
-Rà soát:
+Review:
 
-- User identity được xác minh qua quy trình nào?
-- Ai phê duyệt service account hoặc workload identity?
-- Domain/repository/cluster ownership được chứng minh ra sao?
-- Có chống đăng ký trùng, account takeover và email/phone recycling không?
-- Recovery factor có yếu hơn quy trình đăng nhập chính không?
-- Credential ban đầu được chuyển tới subject qua kênh nào?
-- Có log người tạo, người phê duyệt và thời điểm enrollment không?
+- Through what process is user identity verified?
+- Who approves service accounts or workload identities?
+- How is domain, repository, or cluster ownership proven?
+- Are duplicate registration, account takeover, and email/phone recycling prevented?
+- Is the recovery factor weaker than primary login?
+- Over what channel are initial credentials delivered to the subject?
+- Are creator, approver, and enrollment timestamp logged?
 
-Không gửi credential bootstrap qua kênh không xác minh người nhận. Đối với workload, ưu tiên identity federation hoặc managed identity thay cho cấp một API key dài hạn ngay từ đầu.
+Never send bootstrap credentials over channels that do not verify the recipient. For workloads, prefer identity federation or managed identities over issuing long-lived API keys upfront.
 
-## 8. Credential issuance và issuer trust
+## 8. Credential Issuance and Issuer Trust
 
-Issuer tạo credential hoặc token dựa trên authentication, client registration, policy và yêu cầu. Issuer là một trust anchor quan trọng: nếu issuer bị compromise hoặc policy cấp phát quá rộng, nhiều resource server có thể chấp nhận credential không mong muốn.
+An issuer creates credentials or tokens based on authentication, client registration, policy, and request parameters. The issuer is a critical trust anchor: if an issuer is compromised or its issuance policy is too broad, many resource servers may accept unintended credentials.
 
-Kiểm soát:
+Controls:
 
-- Xác định issuer URL/identity và cấu hình trust được phê duyệt.
-- Bảo vệ signing key và client registration.
-- Giới hạn client, grant type, redirect URI và subject.
-- Kiểm soát scope, audience, lifetime và claims.
-- Tách issuer hoặc signing key theo trust domain khi cần.
-- Audit token issuance, key rotation và policy change.
-- Có quy trình thu hồi hoặc ngừng tin issuer.
+- Define approved issuer URLs/identities and trust configurations.
+- Protect signing keys and client registration.
+- Restrict clients, grant types, redirect URIs, and subjects.
+- Control scopes, audiences, lifetimes, and claims.
+- Separate issuers or signing keys by trust domain when needed.
+- Audit token issuance, key rotation, and policy changes.
+- Maintain procedures to revoke or stop trusting an issuer.
 
-Resource server phải validate issuer chính xác. Không chấp nhận token chỉ vì chữ ký hợp lệ nếu token đến từ issuer không được tin cậy.
+Resource servers must validate the issuer strictly. Never accept a token merely because its signature is valid if it comes from an untrusted issuer.
 
-## 9. Password và password-based authentication
+## 9. Passwords and Password-Based Authentication
 
-Password là shared secret do user biết và trình cho verifier. Server không nên lưu password plaintext hoặc mã hóa có thể giải ngược. Password cần được lưu bằng password hashing chuyên dụng với salt riêng và tham số chi phí phù hợp, ví dụ Argon2id, scrypt hoặc bcrypt theo yêu cầu nền tảng.
+Passwords are shared secrets known by users and presented to a verifier. Servers must never store plaintext passwords or reversible encrypted passwords. Passwords must be stored using dedicated password hashing with unique salts and appropriate cost parameters, such as Argon2id, scrypt, or bcrypt per platform requirements.
 
-Kiểm soát:
+Controls:
 
-- Chặn password phổ biến/bị lộ bằng cơ chế kiểm tra phù hợp.
-- Hỗ trợ password manager và passphrase dài.
-- Rate limit và phát hiện credential stuffing.
-- MFA hoặc phishing-resistant authentication cho tài khoản nhạy cảm.
-- Không log password hoặc gửi qua email/chat.
-- Có quy trình reset/recovery chống account takeover.
-- Không ép đổi password định kỳ nếu không có dấu hiệu compromise hoặc yêu cầu policy có căn cứ.
-- Revoke session sau reset hoặc nghi ngờ compromise theo policy.
+- Block common or breached passwords using appropriate checks.
+- Support password managers and long passphrases.
+- Enforce rate limiting and credential-stuffing detection.
+- Require MFA or phishing-resistant authentication for sensitive accounts.
+- Never log passwords or send them over email/chat.
+- Maintain reset/recovery processes resistant to account takeover.
+- Do not force periodic password rotation without signs of compromise or a substantiated policy requirement.
+- Revoke sessions after resets or suspected compromise per policy.
 
-Password hashing bảo vệ database dump nhưng không ngăn phishing, keylogging hoặc session theft. Credential flow cần bao gồm cả cách password được nhập, gửi qua TLS và xác minh tại server.
+Password hashing protects against database dumps but does not stop phishing, keylogging, or session theft. The credential flow must cover how passwords are entered, transmitted over TLS, and verified server-side.
 
-## 10. API key và client secret
+## 10. API Keys and Client Secrets
 
-API key và client secret thường là bearer/shared secret. Chúng có thể xác định client hoặc ứng dụng, nhưng không phải lúc nào cũng đại diện cho user cuối hay chứng minh mức độ tin cậy của request.
+API keys and client secrets are usually bearer/shared secrets. They can identify a client or application, but do not always represent an end user or prove request trustworthiness.
 
-Thiết kế:
+Design:
 
-- Tạo key riêng theo client, environment và purpose.
-- Cấp scope/resource tối thiểu.
-- Đặt expiry, rotation và owner.
-- Lưu trong secret manager hoặc secure keystore.
-- Không đặt key trong source code, mobile bundle, URL query hoặc public config.
-- Không gửi key qua log, analytics hoặc support ticket.
-- Có thể revoke từng key mà không ảnh hưởng client khác.
-- Theo dõi last-used, source, audience và hành vi bất thường.
+- Create separate keys per client, environment, and purpose.
+- Grant minimal scopes and resources.
+- Set expiration, rotation, and ownership.
+- Store in a secret manager or secure keystore.
+- Never place keys in source code, mobile bundles, URL queries, or public configs.
+- Never send keys to logs, analytics, or support tickets.
+- Support revoking individual keys without impacting other clients.
+- Monitor last-used timestamps, sources, audiences, and anomalous behavior.
 
-API key dài hạn không tự có cơ chế expiry hoặc audience. Nếu nền tảng hỗ trợ, ưu tiên token ngắn hạn hoặc workload identity thay cho key tĩnh.
+Long-lived API keys lack built-in expiration or audience scoping. Where supported by the platform, prefer short-lived tokens or workload identities over static keys.
 
-## 11. OAuth 2.0: vai trò và token flow
+## 11. OAuth 2.0: Roles and Token Flows
 
-OAuth 2.0 là framework ủy quyền cho client truy cập resource thay mặt resource owner hoặc chính client, tùy grant. Các vai trò chính:
+OAuth 2.0 is an authorization framework allowing a client to access resources on behalf of a resource owner or the client itself, depending on the grant. Core roles:
 
-- Resource owner: thường là user hoặc chủ thể có dữ liệu.
-- Client: ứng dụng yêu cầu access.
-- Authorization server: xác thực/ủy quyền và phát token.
-- Resource server: API kiểm tra token và cung cấp resource.
+- Resource owner: usually the user or entity owning the data.
+- Client: the application requesting access.
+- Authorization server: authenticates/authorizes and issues tokens.
+- Resource server: the API validating tokens and serving resources.
 
-OAuth access token mang quyền theo scope, audience và policy của issuer. Client không nên tự suy đoán quyền từ tên token hoặc coi mọi token là JWT có thể đọc. Token có thể opaque và cần introspection.
+An OAuth access token carries authority defined by issuer scope, audience, and policy. Clients should not infer permissions from token names or assume every token is a readable JWT. Tokens may be opaque and require introspection.
 
-Chọn grant theo loại client và use case. Authorization Code với PKCE thường phù hợp public client như browser SPA và mobile app; Client Credentials dùng cho machine-to-machine khi client đại diện chính nó. Không dùng Resource Owner Password Credentials grant trong thiết kế mới.
+Choose grants according to client type and use case. Authorization Code with PKCE generally fits public clients such as browser SPAs and mobile apps; Client Credentials fits machine-to-machine calls when the client acts on its own behalf. Do not use the Resource Owner Password Credentials grant in new designs.
 
-## 12. Authorization Code và PKCE
+## 12. Authorization Code and PKCE
 
-Authorization Code flow tách việc xác thực user tại authorization server khỏi việc client nhận token. PKCE ràng buộc authorization code với một verifier do client tạo, giúp giảm nguy cơ code interception.
+The Authorization Code flow separates user authentication at the authorization server from token delivery to the client. PKCE binds the authorization code to a client-generated verifier, reducing code interception risk.
 
-Các bước khái quát:
+High-level steps:
 
-1. Client tạo `code_verifier` ngẫu nhiên và tính `code_challenge`.
-2. Client chuyển browser tới authorization endpoint với client ID, redirect URI, scope, state, nonce khi dùng OIDC và code challenge.
-3. Authorization server xác thực user và thực hiện consent/policy.
-4. Server chuyển browser về redirect URI với authorization code.
-5. Client gửi code, redirect URI và code verifier tới token endpoint.
-6. Authorization server kiểm tra code, client context và PKCE rồi phát token.
-7. Client lưu token theo loại ứng dụng và gọi resource server.
+1. The client generates a random `code_verifier` and computes `code_challenge`.
+2. The client redirects the browser to the authorization endpoint with client ID, redirect URI, scope, `state`, `nonce` (when using OIDC), and `code_challenge`.
+3. The authorization server authenticates the user and enforces consent/policy.
+4. The server redirects the browser back to the redirect URI with the authorization code.
+5. The client sends the code, redirect URI, and `code_verifier` to the token endpoint.
+6. The authorization server verifies the code, client context, and PKCE before issuing tokens.
+7. The client stores tokens appropriately for its app type and calls the resource server.
 
-Kiểm soát:
+Controls:
 
-- So khớp redirect URI chính xác; tránh wildcard rộng.
-- Dùng PKCE với `S256`, không dùng `plain` nếu không có lý do tương thích.
-- Kiểm tra `state` để chống CSRF và liên kết response với request.
-- Với OIDC, kiểm tra `nonce` trong ID token.
-- Code phải ngắn hạn, dùng một lần và gắn với client/redirect.
-- Không để code hoặc token trong log, referrer hoặc analytics.
+- Exact-match redirect URIs; avoid broad wildcards.
+- Use PKCE with `S256`; never use `plain` without compatibility necessity.
+- Validate `state` to prevent CSRF and bind responses to requests.
+- For OIDC, validate `nonce` inside the ID token.
+- Codes must be short-lived, single-use, and bound to client/redirect.
+- Never leak codes or tokens in logs, referrers, or analytics.
 
-`state`, `nonce` và PKCE giải quyết các vấn đề khác nhau; không thay thế lẫn nhau.
+`state`, `nonce`, and PKCE solve different problems; they do not replace one another.
 
-## 13. Client Credentials và machine-to-machine
+## 13. Client Credentials and Machine-to-Machine
 
-Client Credentials grant cho phép confidential client lấy access token để gọi resource thay mặt chính client, không có user tham gia trực tiếp.
+The Client Credentials grant lets a confidential client obtain an access token to call resources on its own behalf without direct user involvement.
 
-Rà soát:
+Review:
 
-- Client authentication dùng secret, private key, mTLS hay federation?
-- Secret/private key được lưu và rotate ở đâu?
-- Token có audience và scope đúng API đích không?
-- Client có thể yêu cầu scope ngoài nhiệm vụ không?
-- Token TTL có phù hợp với workload không?
-- Có tách client identity theo service và environment không?
+- Does client authentication use secrets, private keys, mTLS, or federation?
+- Where are secrets/private keys stored and rotated?
+- Do tokens carry audience and scopes matching the target API?
+- Can the client request scopes beyond its role?
+- Does the token TTL fit the workload?
+- Are client identities separated by service and environment?
 
-Ưu tiên private key JWT, mTLS hoặc workload federation khi hệ sinh thái hỗ trợ và có quản lý key tốt. Client secret vẫn có thể cần trong hệ thống cũ nhưng phải có owner, expiry, storage và rotation.
+Prefer private-key JWT, mTLS, or workload federation where supported and keys are well managed. Client secrets may still be necessary in legacy systems, but require owners, expiration, secure storage, and rotation.
 
-## 14. OpenID Connect và ID token
+## 14. OpenID Connect and ID Tokens
 
-OpenID Connect (OIDC) thêm lớp authentication trên OAuth 2.0. ID token là JWT assertion mô tả authentication event và subject cho client. Nó không mặc nhiên là token để gọi API.
+OpenID Connect (OIDC) adds an authentication layer atop OAuth 2.0. An ID token is a JWT assertion describing an authentication event and subject for the client. It is not inherently a token for calling APIs.
 
-Client cần kiểm tra:
+Clients must verify:
 
-- Issuer (`iss`) chính xác.
-- Audience (`aud`) chứa client ID phù hợp.
-- Authorized party (`azp`) khi áp dụng.
-- Expiry (`exp`), issued-at (`iat`) và thời gian hợp lệ.
-- Signature theo thuật toán và key được tin cậy.
-- Nonce khớp request khi đã gửi.
-- Authentication context (`acr`, `amr`) nếu policy yêu cầu.
+- Exact issuer (`iss`).
+- Audience (`aud`) containing the expected client ID.
+- Authorized party (`azp`) where applicable.
+- Expiration (`exp`), issued-at (`iat`), and validity window.
+- Signature using trusted algorithms and keys.
+- Matching `nonce` when sent in the request.
+- Authentication context (`acr`, `amr`) if required by policy.
 
-Không dùng ID token làm bearer token cho resource server nếu API không được thiết kế để chấp nhận loại token đó. Resource server cần access token với audience và scope của chính API.
+Never use an ID token as a bearer token for a resource server unless the API is explicitly designed for that token profile. Resource servers need access tokens carrying the API's own audience and scopes.
 
-## 15. SAML assertion và federation
+## 15. SAML Assertions and Federation
 
-SAML thường dùng để truyền authentication/attribute assertion giữa Identity Provider và Service Provider, đặc biệt trong enterprise SSO.
+SAML is commonly used to pass authentication/attribute assertions between an Identity Provider and a Service Provider, particularly in enterprise SSO.
 
-Rà soát:
+Review:
 
-- Issuer, recipient, audience và destination có đúng không?
-- Assertion có chữ ký hợp lệ và certificate được tin cậy không?
-- `NotBefore` và `NotOnOrAfter` được kiểm tra không?
-- `InResponseTo` liên kết với AuthnRequest không?
-- Assertion ID có được chống replay không?
-- NameID/attribute mapping có đúng tenant và user không?
-- RelayState có được kiểm soát và chống open redirect không?
-- Clock skew có giới hạn và được giám sát không?
+- Are issuer, recipient, audience, and destination accurate?
+- Does the assertion carry a valid signature from a trusted certificate?
+- Are `NotBefore` and `NotOnOrAfter` checked?
+- Does `InResponseTo` match the `AuthnRequest`?
+- Are assertion IDs protected against replay?
+- Do `NameID`/attribute mappings match the right tenant and user?
+- Is `RelayState` validated and protected against open redirects?
+- Is clock skew bounded and monitored?
 
-Không chỉ kiểm tra chữ ký XML. Parser phải chống XML Signature Wrapping và xử lý an toàn XML; dùng thư viện SAML được duy trì thay vì tự viết parser.
+Do not verify only XML signatures. Parsers must resist XML Signature Wrapping and process XML safely; use maintained SAML libraries rather than writing custom parsers.
 
-## 16. Token validation tại resource server
+## 16. Token Validation at Resource Servers
 
-Resource server phải xác minh token trước khi thực hiện action. Việc decode JWT chỉ đọc được claim, không chứng minh token hợp lệ.
+Resource servers must verify tokens before executing actions. Decoding a JWT only reads its claims; it does not prove the token is valid.
 
-Các bước cần có tùy loại token:
+Required steps depending on token type:
 
-- Xác minh signature hoặc introspection response.
-- Xác minh issuer được phép.
-- Xác minh audience đúng resource server.
-- Kiểm tra expiry và not-before.
-- Kiểm tra scope/role/authorization detail.
-- Kiểm tra client/subject/tenant mapping.
-- Kiểm tra token type và proof-of-possession nếu áp dụng.
-- Áp dụng authorization trên resource và action cụ thể.
+- Verify signature or introspection response.
+- Verify allowed issuer.
+- Verify audience matches the resource server.
+- Check expiration and `not-before`.
+- Check scopes/roles/authorization details.
+- Verify client/subject/tenant mappings.
+- Check token type and proof-of-possession where applicable.
+- Enforce authorization on the specific resource and action.
 
-Không dùng một khóa xác minh chung cho mọi issuer hoặc mọi trust domain nếu không có policy. Khi dùng JWKS, kiểm soát issuer, key ID, thuật toán và cache; không tải key từ URL tùy ý do token cung cấp.
+Do not share a single verification key across all issuers or trust domains without explicit policy. When using JWKS, control issuer, key ID, algorithm, and caching; never fetch keys from arbitrary URLs supplied inside a token.
 
-## 17. Audience, scope, issuer và subject
+## 17. Audience, Scope, Issuer, and Subject
 
-Các claim và thuộc tính này xác định token được phát hành bởi ai, cho ai và đại diện cho chủ thể nào.
+These claims and properties identify who issued a token, whom it targets, and whom it represents.
 
-| Thuộc tính | Câu hỏi | Sai cấu hình thường gặp |
+| Property | Question | Common Misconfiguration |
 |---|---|---|
-| Issuer | Ai phát hành token? | Chấp nhận issuer ngoài trust |
-| Subject | Token đại diện cho ai/workload nào? | Subject mapping nhầm tenant |
-| Audience | Token dành cho resource nào? | Một API chấp nhận token dành cho API khác |
-| Scope | Client được phép làm action nào? | Scope quá rộng hoặc không kiểm tra |
-| Client ID | Ứng dụng nào yêu cầu token? | Client khác dùng token không đúng |
-| Tenant | Token thuộc boundary nào? | Cross-tenant access |
-| Expiry | Token còn hiệu lực đến khi nào? | Token tồn tại quá lâu |
+| Issuer | Who issued the token? | Accepting untrusted issuers |
+| Subject | Which user or workload does it represent? | Subject mapping hitting the wrong tenant |
+| Audience | Which resource is it intended for? | One API accepting tokens meant for another API |
+| Scope | Which actions is the client allowed? | Overly broad scopes or missing checks |
+| Client ID | Which application requested the token? | Another client misusing the token |
+| Tenant | Which boundary does the token belong to? | Cross-tenant access |
+| Expiry | Until when is the token valid? | Excessively long-lived tokens |
 
-Audience restriction giúp ngăn token bị dùng lại ở dịch vụ khác. Scope là một phần của authorization; API vẫn phải kiểm tra quyền trên object/tenant và điều kiện nghiệp vụ. Không tin `sub` hoặc tenant claim nếu issuer và mapping không được xác minh.
+Audience restriction prevents tokens from being replayed at other services. Scope is only one layer of authorization; APIs still must check object/tenant permissions and business conditions. Never trust `sub` or tenant claims unless the issuer and mapping are verified.
 
-## 18. Refresh token, rotation và reuse detection
+## 18. Refresh Tokens, Rotation, and Reuse Detection
 
-Refresh token có thể sống lâu hơn access token và thường cho phép lấy access token mới. Vì vậy, refresh token cần được bảo vệ như credential có giá trị cao.
+Refresh tokens typically outlive access tokens and allow minting new access tokens. Consequently, refresh tokens must be protected as high-value credentials.
 
-Biện pháp:
+Controls:
 
-- Lưu refresh token trong secure storage phù hợp với loại client.
-- Dùng refresh token rotation nếu authorization server hỗ trợ.
-- Phát hiện reuse token cũ sau rotation và revoke token family/session.
-- Gắn refresh token với client, subject và grant.
-- Áp dụng idle timeout và absolute lifetime.
-- Revoke khi logout, password reset, account compromise hoặc consent bị thu hồi theo policy.
-- Không gửi refresh token tới resource server.
-- Không log token hoặc lưu trong browser local storage nếu có phương án an toàn hơn.
+- Store refresh tokens in secure storage suited to the client type.
+- Enable refresh token rotation when supported by the authorization server.
+- Detect reuse of rotated tokens and revoke the token family/session per policy.
+- Bind refresh tokens to client, subject, and grant.
+- Enforce idle timeouts and absolute lifetimes.
+- Revoke on logout, password reset, account compromise, or consent revocation per policy.
+- Never send refresh tokens to resource servers.
+- Never log tokens or store them in browser `localStorage` when safer options exist.
 
-Rotation không có ý nghĩa nếu server chấp nhận vô hạn token cũ. Cần hiểu semantics của token family, concurrent refresh và xử lý race giữa nhiều tab/device.
+Rotation is ineffective if the server accepts old tokens indefinitely. Understand token family semantics, concurrent refreshes, and race handling across multiple tabs/devices.
 
-## 19. Token exchange và delegation
+## 19. Token Exchange and Delegation
 
-Một service có thể đổi token nhận được thành token khác phù hợp với downstream service. Token exchange giúp giới hạn audience và scope, nhưng cũng tạo thêm issuer, trust và delegation path.
+A service may exchange a received token for another token tailored to a downstream service. Token exchange restricts audience and scope, though it also introduces additional issuers, trust links, and delegation paths.
 
-Rà soát:
+Review:
 
-- Service nào được phép exchange token?
-- Token đầu vào và token đầu ra có issuer/audience khác nhau thế nào?
-- Subject và actor có được giữ rõ ràng không?
-- Scope có bị mở rộng trong quá trình exchange không?
-- Có giới hạn delegation chain và depth không?
-- Downstream có kiểm tra actor/subject và audience không?
-- Exchange event có audit được không?
+- Which services are permitted to exchange tokens?
+- How do input and output tokens differ in issuer/audience?
+- Are subject and actor kept distinct?
+- Can scopes expand during exchange?
+- Are delegation chains and depth bounded?
+- Do downstream services check actor/subject and audience?
+- Are exchange events audited?
 
-Phân biệt **on-behalf-of** (service gọi thay user) với **client credentials** (service gọi thay chính nó). Không truyền token của user tới mọi downstream service nếu service chỉ cần identity của workload.
+Distinguish **on-behalf-of** (a service calling on behalf of a user) from **client credentials** (a service calling on its own behalf). Avoid passing user tokens to every downstream service when only workload identity is needed.
 
-## 20. Workload identity và secretless authentication
+## 20. Workload Identity and Secretless Authentication
 
-Workload identity cho phép service chứng minh danh tính dựa trên môi trường chạy, ví dụ managed identity, Kubernetes service account federation, cloud instance identity hoặc OIDC federation từ CI. Secretless authentication giảm nhu cầu lưu API key/client secret dài hạn.
+Workload identity lets services prove identity based on their runtime environment—such as managed identities, Kubernetes service account federation, cloud instance identities, or OIDC federation from CI. Secretless authentication reduces reliance on static long-lived API keys or client secrets.
 
-Kiểm soát:
+Controls:
 
-- Trust policy giới hạn issuer, subject, audience và workload attributes.
-- Tách identity theo application, environment và trust boundary.
-- Token có TTL ngắn và quyền tối thiểu.
-- Metadata endpoint hoặc identity socket chỉ truy cập được từ workload phù hợp.
-- Không để container không tin cậy dùng chung node identity quá rộng.
-- Audit token issuance, exchange và role assumption.
-- Có quy trình disable workload và thu hồi trust.
+- Trust policies restrict issuer, subject, audience, and workload attributes.
+- Separate identities per application, environment, and trust boundary.
+- Tokens have short TTLs and minimal permissions.
+- Metadata endpoints or identity sockets are accessible only to authorized workloads.
+- Do not let untrusted containers share a broad node identity.
+- Audit token issuance, exchanges, and role assumptions.
+- Maintain procedures to disable workloads and revoke trust.
 
-Secretless không có nghĩa không có credential; private key, token ngắn hạn hoặc metadata assertion vẫn cần được bảo vệ. Rủi ro chuyển từ quản lý secret tĩnh sang bảo vệ identity bootstrap và federation policy.
+Secretless does not mean credential-free; private keys, short-lived tokens, or metadata assertions still require protection. Risk shifts from managing static secrets to protecting identity bootstrapping and federation policies.
 
-## 21. Credential storage trên client, server và workload
+## 21. Credential Storage on Clients, Servers, and Workloads
 
-Nơi lưu quyết định ai có thể đọc, sao chép hoặc dùng lại credential.
+Storage location determines who can read, copy, or reuse a credential.
 
-| Nơi lưu | Rủi ro | Kiểm soát |
+| Storage Location | Risks | Controls |
 |---|---|---|
-| Browser cookie | XSS, CSRF, theft | HttpOnly, Secure, SameSite, CSRF control |
-| Browser storage | Script cùng origin đọc được | Tránh lưu bearer token dài hạn; giảm XSS |
-| Mobile secure storage | Backup/debug/rooted device | Keychain/Keystore, device binding khi phù hợp |
-| Server memory | Dump hoặc debug access | Giảm thời gian sống, hạn chế dump |
-| Environment variable | Process inspection, child process, crash dump | Scope process, redact, không dump |
-| File/config | Commit, backup, permission sai | Secret manager, file permission, encryption |
-| CI variable | Workflow log/fork exposure | Protected secret, approval, isolated runner |
-| Container image | Credential tồn tại trong layer | Không bake secret vào image |
-| Cache/queue | Retention và consumer access | TTL, access control, encryption |
+| Browser cookie | XSS, CSRF, theft | `HttpOnly`, `Secure`, `SameSite`, CSRF controls |
+| Browser storage | Readable by same-origin scripts | Avoid storing long-lived bearer tokens; mitigate XSS |
+| Mobile secure storage | Backups, debugging, rooted devices | Keychain/Keystore, device binding where appropriate |
+| Server memory | Memory dumps or debug access | Minimize lifetime, restrict dumps |
+| Environment variable | Process inspection, child processes, crash dumps | Scope to process, redact, avoid dumping |
+| File/config | Commits, backups, bad permissions | Secret manager, file permissions, encryption |
+| CI variable | Workflow logs, fork exposure | Protected secrets, approvals, isolated runners |
+| Container image | Credentials baked into image layers | Never bake secrets into images |
+| Cache/queue | Retention and consumer access | TTLs, access controls, encryption |
 
-Không dùng cùng một storage pattern cho mọi credential. Browser, mobile, server và workload có threat model khác nhau.
+Do not apply the same storage pattern to every credential. Browsers, mobile apps, servers, and workloads have distinct threat models.
 
-## 22. Credential transmission và channel protection
+## 22. Credential Transmission and Channel Protection
 
-Credential chỉ nên được truyền qua kênh xác thực và được bảo vệ bằng TLS với certificate/hostname validation đúng. Tuy nhiên, TLS không bảo vệ credential sau khi endpoint giải mã hoặc khỏi log ở application.
+Credentials should travel only over authenticated channels protected by TLS with proper certificate/hostname validation. However, TLS does not protect credentials after endpoint termination or from application logging.
 
-Nguyên tắc:
+Principles:
 
-- Không truyền password, API key hoặc token trong URL query string.
-- Không gửi credential qua HTTP plaintext.
-- Không đặt secret trong redirect URI hoặc referrer.
-- Không đưa credential vào message body của analytics/telemetry.
-- Dùng header chuẩn như `Authorization` theo protocol.
-- Hạn chế forwarding token qua proxy hoặc service không cần nó.
-- Xác minh TLS peer ở cả client và backend hop.
-- Redact header/body nhạy cảm tại gateway, APM và error reporting.
+- Never transmit passwords, API keys, or tokens in URL query strings.
+- Never send credentials over plaintext HTTP.
+- Never place secrets in redirect URIs or referrers.
+- Never include credentials in analytics/telemetry bodies.
+- Use standard headers such as `Authorization` per protocol.
+- Restrict forwarding tokens through proxies or services that do not need them.
+- Verify TLS peers on both client and backend hops.
+- Redact sensitive headers/bodies at gateways, APMs, and error reporting.
 
-Khi có nhiều hop, xác định token có được forward nguyên vẹn hay exchange sang credential mới. Mỗi hop phải có audience phù hợp.
+Across multi-hop paths, decide whether tokens are forwarded intact or exchanged for new credentials. Every hop must enforce an appropriate audience.
 
-## 23. Browser session và cookie
+## 23. Browser Sessions and Cookies
 
-Sau authentication, web application thường duy trì session bằng cookie hoặc token. Session cookie là credential nếu người nắm giữ có thể dùng nó để đại diện user.
+After authentication, web applications typically maintain sessions via cookies or tokens. A session cookie is a credential if anyone holding it can impersonate the user.
 
-Kiểm soát cookie:
+Cookie controls:
 
-- `Secure` để chỉ gửi qua HTTPS.
-- `HttpOnly` để JavaScript không đọc trực tiếp cookie.
-- `SameSite` phù hợp với luồng cross-site và CSRF defense.
-- Path/Domain hạn chế trong phạm vi cần.
-- Session ID ngẫu nhiên, đủ entropy và rotate sau login/privilege change.
-- Idle timeout và absolute timeout.
-- Revoke session khi logout, account recovery hoặc compromise.
-- Không ghi cookie/session ID vào log hoặc URL.
+- `Secure` so it is sent only over HTTPS.
+- `HttpOnly` so JavaScript cannot read the cookie directly.
+- `SameSite` aligned with cross-site flows and CSRF defenses.
+- Narrow `Path`/`Domain` scoping.
+- Random session IDs with sufficient entropy, rotated on login and privilege changes.
+- Idle timeouts and absolute timeouts.
+- Server-side session revocation on logout, account recovery, or compromise.
+- Never log or place cookie/session IDs in URLs.
 
-Cookie flags không thay thế CSRF token/origin validation trong mọi flow. Nếu ứng dụng dùng bearer token trong JavaScript storage, đánh giá XSS và token theft kỹ lưỡng.
+Cookie flags do not replace CSRF tokens or origin validation in all flows. If an application stores bearer tokens in JavaScript storage, evaluate XSS and token-theft risks thoroughly.
 
-## 24. Mobile, desktop và public client
+## 24. Mobile, Desktop, and Public Clients
 
-Public client không thể giữ client secret một cách đáng tin cậy chỉ bằng cách nhúng secret vào binary. APK, IPA, desktop package hoặc JavaScript bundle có thể bị phân tích và trích xuất.
+Public clients cannot reliably keep client secrets confidential by embedding them in binaries. APKs, IPAs, desktop packages, and JavaScript bundles can be reverse-engineered and extracted.
 
-Thiết kế:
+Design:
 
-- Dùng Authorization Code + PKCE cho native/public client khi phù hợp.
-- Dùng system browser và redirect URI/app link được xác minh.
-- Lưu token trong platform secure storage.
-- Không hardcode client secret hoặc private key dùng chung trong app.
-- Giới hạn token audience/scope và lifetime.
-- Dùng app attestation/device signal như một tín hiệu bổ sung, không phải bằng chứng duy nhất.
-- Có remote logout/revoke và xử lý thiết bị mất.
-- Bảo vệ deep link và custom URL scheme khỏi interception.
+- Use Authorization Code + PKCE for native/public clients where appropriate.
+- Use system browsers and verified redirect URIs/app links.
+- Store tokens in platform secure storage.
+- Never hardcode shared client secrets or private keys in apps.
+- Limit token audience/scope and lifetime.
+- Use app attestation/device signals as supplemental signals, not sole proof.
+- Support remote logout/revocation and lost-device handling.
+- Protect deep links and custom URL schemes from interception.
 
-Không coi obfuscation hoặc certificate pinning là cách giữ bí mật client secret. Nếu một secret được phân phối cho mọi bản cài đặt, cần giả định attacker có thể lấy nó.
+Do not treat obfuscation or certificate pinning as ways to keep a client secret confidential. If a secret is distributed to every installation, assume attackers can extract it.
 
-## 25. Credential forwarding và service-to-service calls
+## 25. Credential Forwarding and Service-to-Service Calls
 
-Trong kiến trúc nhiều service, credential có thể được forward qua API gateway, BFF, message consumer hoặc backend service. Forwarding token rộng có thể làm downstream service nhận nhiều quyền hơn cần thiết.
+In multi-service architectures, credentials may be forwarded via API gateways, BFFs, message consumers, or backend services. Broadly forwarding tokens can grant downstream services more authority than needed.
 
-Nguyên tắc:
+Principles:
 
-- Mỗi service chỉ nhận credential có audience phù hợp.
-- Dùng token exchange khi cần giảm scope hoặc đổi audience.
-- Phân biệt user delegation với workload identity.
-- Không chuyển refresh token tới downstream.
-- Không forward cookie browser tới internal service nếu không cần.
-- Ràng buộc service identity bằng mTLS/workload identity.
-- Hạn chế quyền gọi ngược hoặc lateral movement.
-- Audit chain gồm initiating subject, actor service và downstream target.
+- Each service receives only credentials with the appropriate audience.
+- Use token exchange to downscope or swap audiences.
+- Distinguish user delegation from workload identity.
+- Never forward refresh tokens downstream.
+- Avoid forwarding browser cookies to internal services unnecessarily.
+- Bind service identities using mTLS or workload identity.
+- Restrict reverse calls or lateral movement.
+- Audit chains containing initiating subject, actor service, and downstream target.
 
-Nếu gateway đã xác thực user, backend vẫn cần xác minh bằng chứng mà nó tin cậy. Không tin header identity do client gửi trực tiếp; chỉ chấp nhận header được gateway đáng tin xóa và ghi đè.
+Even if a gateway authenticates the user, backends must verify evidence they trust. Never trust client-supplied identity headers; accept only headers stripped and overwritten by a trusted gateway.
 
-## 26. Credential trong message queue và asynchronous flow
+## 26. Credentials in Message Queues and Asynchronous Flows
 
-Message queue làm credential flow phức tạp vì message có thể tồn tại lâu, được retry, replay hoặc xử lý bởi consumer khác.
+Message queues complicate credential flows because messages may persist, retry, replay, or be processed by different consumers.
 
-Rà soát:
+Review:
 
-- Message có chứa credential/token trực tiếp không?
-- Consumer identity được xác thực với broker thế nào?
-- Producer và consumer có role riêng không?
-- Message có tenant/subject/audience context được ký hoặc xác minh không?
-- Retry/dead-letter queue giữ dữ liệu bao lâu?
-- Có log payload hoặc copy message sang analytics không?
-- Token có thể hết hạn trước khi message được xử lý không?
+- Do messages embed credentials/tokens directly?
+- How is consumer identity authenticated to the broker?
+- Do producers and consumers have separate roles?
+- Is tenant/subject/audience context inside messages signed or verified?
+- How long do retry/dead-letter queues retain data?
+- Are payloads logged or copied to analytics?
+- Could a token expire before the message is processed?
 
-Ưu tiên không nhúng bearer credential dài hạn vào message. Truyền reference hoặc business context cần thiết, rồi consumer dùng workload identity để lấy quyền. Nếu cần delegation, dùng token có audience và expiry phù hợp với xử lý bất đồng bộ.
+Prefer avoiding embedding long-lived bearer credentials in messages. Pass references or necessary business context, and let consumers use workload identities for authorization. Where delegation is required, use tokens with audience and expiration aligned to asynchronous execution.
 
-## 27. Credential trong CI/CD và software supply chain
+## 27. Credentials in CI/CD and the Software Supply Chain
 
-Pipeline có thể giữ registry token, cloud credential, signing key và deploy token. Một pull request hoặc dependency script không tin cậy có thể thực thi trong runner có secret nếu workflow không tách trust boundary.
+Pipelines may hold registry tokens, cloud credentials, signing keys, and deployment tokens. An untrusted pull request or dependency script can execute on a secret-bearing runner if workflows do not separate trust boundaries.
 
-Kiểm soát:
+Controls:
 
-- Tách build/test untrusted khỏi publish/sign/deploy trusted.
-- Dùng workload federation/OIDC thay cho long-lived cloud keys.
-- Chỉ expose secret cho protected branch/environment và job đã phê duyệt.
-- Tách quyền registry read, package publish, artifact sign và deploy.
-- Giới hạn token theo repository, branch, workflow, audience và TTL.
-- Không đưa secret vào artifact, cache hoặc build log.
-- Rotate/revoke credential khi runner hoặc repository bị compromise.
-- Audit token issuance và role assumption theo workflow identity.
+- Separate untrusted build/test jobs from trusted publish/sign/deploy jobs.
+- Use workload federation/OIDC instead of long-lived cloud keys.
+- Expose secrets only to protected branches/environments and approved jobs.
+- Separate registry read, package publish, artifact signing, and deploy permissions.
+- Scope tokens by repository, branch, workflow, audience, and TTL.
+- Keep secrets out of artifacts, caches, and build logs.
+- Rotate/revoke credentials if a runner or repository is compromised.
+- Audit token issuance and role assumption by workflow identity.
 
-Không cho fork pull request nhận production secret. Đánh giá mọi action/plugin có thể chạy trước bước sử dụng credential.
+Never grant fork pull requests access to production secrets. Evaluate every action or plugin that can execute prior to credential use.
 
-## 28. Credential rotation, expiry và revocation
+## 28. Credential Rotation, Expiry, and Revocation
 
-Rotation thay credential bằng credential mới; expiry làm credential hết hiệu lực theo thời gian; revocation vô hiệu hóa trước hạn. Ba cơ chế giải quyết các tình huống khác nhau.
+Rotation replaces a credential with a new one; expiry invalidates it after a set time; revocation invalidates it early. These three mechanisms address different scenarios.
 
-Một kế hoạch tốt xác định:
+A sound plan defines:
 
-- Credential owner và consumer.
-- Loại credential, issuer và nơi lưu.
-- Thời hạn, rotation interval hoặc event trigger.
-- Overlap window giữa credential cũ và mới.
-- Cách phân phối credential mới tới consumer.
-- Cách xác minh mọi consumer đã chuyển.
-- Cách revoke credential cũ và cache/session liên quan.
-- Rollback khi rollout lỗi mà không khôi phục credential đã compromise.
+- Credential owners and consumers.
+- Credential type, issuer, and storage location.
+- Lifetime, rotation interval, or event triggers.
+- Overlap windows between old and new credentials.
+- How new credentials are distributed to consumers.
+- How to verify all consumers have switched.
+- How old credentials and related caches/sessions are revoked.
+- Rollback procedures on failed rollouts without restoring compromised credentials.
 
-Với token tự chứa, revoke có thể cần denylist, introspection, key rotation hoặc short lifetime. Với API key, revoke thường dựa trên trạng thái phía issuer. Với certificate, cần CA revocation/deny policy và trust store cập nhật. Không giả định một nút “revoke” sẽ lập tức vô hiệu hóa mọi bản sao đã được cache.
+For self-contained tokens, revocation may require denylists, introspection, key rotation, or short lifetimes. For API keys, revocation relies on issuer-side state. For certificates, CA revocation/deny policies and updated trust stores are required. Never assume clicking "revoke" instantly invalidates all cached copies.
 
-## 29. Clock skew, TTL và refresh race
+## 29. Clock Skew, TTL, and Refresh Races
 
-Credential ngắn hạn phụ thuộc đồng hồ và cơ chế refresh. Clock skew có thể khiến token bị từ chối sớm hoặc được chấp nhận lâu hơn dự kiến nếu validator xử lý sai.
+Short-lived credentials depend on clocks and refresh logic. Clock skew can cause tokens to be rejected prematurely or accepted longer than intended if validators misbehave.
 
-Rà soát:
+Review:
 
-- Các node có đồng bộ thời gian không?
-- Validator có leeway hợp lý cho `nbf`, `iat`, `exp` không?
-- Client refresh trước expiry đủ thời gian không?
-- Nhiều replica có refresh đồng thời gây token storm không?
-- Refresh token rotation có xử lý concurrency/race giữa nhiều tab/device không?
-- Cache có lưu expiry thực tế hay chỉ TTL mặc định?
-- Clock rollback hoặc time drift có được phát hiện không?
+- Are nodes time-synchronized?
+- Do validators apply bounded leeway for `nbf`, `iat`, and `exp`?
+- Do clients refresh sufficiently ahead of expiration?
+- Can multiple replicas refresh simultaneously and trigger a token storm?
+- Does refresh token rotation handle concurrency/races across tabs/devices?
+- Do caches store actual expiration rather than a hardcoded default TTL?
+- Are clock rollbacks or time drift detected?
 
-Không đặt leeway quá rộng để “sửa” lỗi đồng hồ. Sửa đồng bộ thời gian và giữ tolerance nhỏ theo protocol/operational need.
+Do not widen leeway excessively to "fix" clock bugs. Fix clock synchronization and keep tolerances small per protocol and operational needs.
 
-## 30. Credential leakage qua log, trace và error handling
+## 30. Credential Leakage via Logs, Traces, and Error Handling
 
-Credential có thể bị ghi ngoài ý muốn bởi application log, reverse proxy, APM, tracing, crash dump, debug output, support bundle hoặc command history.
+Credentials can be accidentally recorded by application logs, reverse proxies, APMs, tracing, crash dumps, debug output, support bundles, or command history.
 
-Kiểm soát:
+Controls:
 
-- Redact `Authorization`, cookie, password, client secret và token fields.
-- Không log request/response body mặc định khi có dữ liệu xác thực.
-- Không đưa token vào trace baggage hoặc metric label.
-- Mask hoặc hash identifier nếu cần correlation.
-- Bảo vệ log access, retention và export.
-- Test redaction bằng canary credential.
-- Không trả raw token validation error hoặc internal key details cho client.
-- Xử lý crash dump và diagnostic artifact như dữ liệu nhạy cảm.
+- Redact `Authorization`, cookies, passwords, client secrets, and token fields.
+- Never log raw request/response bodies by default when authentication data is present.
+- Never put tokens into trace baggage or metric labels.
+- Mask or hash identifiers if correlation is required.
+- Protect log access, retention, and exports.
+- Test redaction using canary credentials.
+- Never return raw token validation errors or internal key details to clients.
+- Treat crash dumps and diagnostic artifacts as sensitive data.
 
-Log cần giữ đủ metadata để điều tra: issuer, client, subject đã pseudonymize, audience, scope, request ID, decision và timestamp; không cần lưu credential value.
+Logs need enough metadata to investigate—issuer, client, pseudonymized subject, audience, scope, request ID, decision, and timestamp—without storing raw credential values.
 
-## 31. Credential theft, replay và credential stuffing
+## 31. Credential Theft, Replay, and Credential Stuffing
 
-Credential có thể bị đánh cắp qua phishing, malware, browser extension độc hại, source leak, log leak, misconfigured storage, supply chain hoặc compromised endpoint.
+Credentials can be stolen via phishing, malware, malicious browser extensions, source leaks, log leaks, misconfigured storage, supply chain attacks, or compromised endpoints.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Password reuse dẫn đến credential stuffing.
-- Bearer token bị lấy từ browser storage hoặc log.
-- Refresh token bị sao chép và tái sử dụng.
-- API key bị commit vào repository.
-- Private key bị export từ build runner.
-- Session cookie bị đánh cắp qua XSS hoặc thiết bị bị compromise.
-- Workload token bị lấy qua metadata endpoint hoặc container boundary sai.
-- Attacker replay credential từ network/client khác.
+- Password reuse leading to credential stuffing.
+- Bearer tokens extracted from browser storage or logs.
+- Refresh tokens copied and reused.
+- API keys committed to repositories.
+- Private keys exported from build runners.
+- Session cookies stolen via XSS or compromised devices.
+- Workload tokens retrieved via metadata endpoints or misconfigured container boundaries.
+- Attackers replaying credentials from other networks or clients.
 
-Giảm rủi ro bằng phishing-resistant MFA, token ngắn hạn, audience restriction, proof-of-possession khi phù hợp, device/workload identity, rate limit, secret scanning, secure storage và rapid revocation. MFA không bảo vệ token/session đã bị đánh cắp sau authentication.
+Mitigate risk using phishing-resistant MFA, short-lived tokens, audience restrictions, proof-of-possession where appropriate, device/workload identities, rate limits, secret scanning, secure storage, and rapid revocation. MFA does not protect tokens or sessions stolen after authentication.
 
-## 32. Credential flow và privilege escalation
+## 32. Credential Flows and Privilege Escalation
 
-Credential flow có thể mở ra privilege escalation khi credential mới được phát hành dựa trên credential cũ, hoặc service có thể exchange/delegate token sang scope rộng hơn.
+Credential flows can create privilege escalation paths when new credentials are minted from existing ones, or when services exchange/delegate tokens into broader scopes.
 
-Các đường cần xem xét:
+Paths to examine:
 
-- User token được exchange sang service token có audience quá rộng.
-- Workload có quyền đọc secret chứa credential của workload khác.
-- CI identity có thể assume deployment/admin role.
-- Token endpoint cho phép client yêu cầu scope không được phê duyệt.
-- API gateway xác thực nhưng backend chấp nhận header giả.
-- Refresh token không bị revoke sau account disable.
-- Service account có thể mint credential cho principal khác.
-- Certificate trust cho phép client identity ánh xạ vào role admin.
+- User tokens exchanged for service tokens with overly broad audiences.
+- Workloads able to read secrets containing another workload's credentials.
+- CI identities able to assume deployment/admin roles.
+- Token endpoints allowing clients to request unapproved scopes.
+- API gateways authenticating callers while backends accept spoofed headers.
+- Refresh tokens remaining unrevoked after account disablement.
+- Service accounts able to mint credentials for other principals.
+- Certificate trust mapping client identities into admin roles.
 
-Vẽ attack path từ initial credential compromise đến resource quan trọng. Đánh giá từng bước có yêu cầu identity, policy và approval nào; tìm chỗ token đổi subject, actor, audience hoặc privilege.
+Trace attack paths from initial credential compromise to critical resources. Inspect the identity, policy, and approval requirements at each step; look for places where tokens switch subject, actor, audience, or privilege.
 
-## 33. Credential inventory và flow register
+## 33. Credential Inventory and Flow Register
 
-Inventory phải theo dõi cả credential object lẫn flow sử dụng nó. Một credential có thể được dùng bởi nhiều consumer; một consumer có thể nhận credential từ nhiều issuer.
+The inventory must track both credential objects and the flows using them. One credential may serve many consumers; one consumer may receive credentials from many issuers.
 
-| Nhóm trường | Trường gợi ý | Mục đích |
+| Field Group | Suggested Fields | Purpose |
 |---|---|---|
-| Định danh | Credential ID, type, fingerprint/reference | Nhận diện mà không lưu value |
-| Issuer | IdP, authorization server, CA, vault | Xác định nguồn tin cậy |
-| Subject/client | User, workload, app, service account | Xác định danh tính |
-| Holder | Browser, process, pod, runner, device | Xác định nơi lưu/dùng |
-| Verifier | API, gateway, broker, resource server | Xác định nơi kiểm tra |
-| Audience/scope | API/resource/action | Giới hạn quyền |
-| Path | Source, hop, destination, trust boundary | Vẽ luồng |
-| Storage | Vault, secure storage, cookie, memory | Đánh giá exposure |
-| Lifetime | Issued, expires, refresh, idle timeout | Quản lý vòng đời |
-| Delegation | Exchange, actor, downstream | Truy vết chuỗi quyền |
-| Revocation | Method, owner, propagation time | Đánh giá khả năng thu hồi |
-| Monitoring | Issuance, use, failure, anomaly | Phát hiện |
-| Governance | Owner, purpose, approval, review date | Giao trách nhiệm |
-| Evidence | Last verified, test, audit reference | Xác minh |
+| Identification | Credential ID, type, fingerprint/reference | Identify without storing secret values |
+| Issuer | IdP, authorization server, CA, vault | Establish trust origin |
+| Subject/client | User, workload, app, service account | Identify principal |
+| Holder | Browser, process, pod, runner, device | Identify where stored/used |
+| Verifier | API, gateway, broker, resource server | Identify enforcement point |
+| Audience/scope | API/resource/action | Bound permissions |
+| Path | Source, hops, destination, trust boundary | Map the flow |
+| Storage | Vault, secure storage, cookie, memory | Assess exposure |
+| Lifetime | Issued, expires, refresh, idle timeout | Manage lifecycle |
+| Delegation | Exchange, actor, downstream | Trace privilege chains |
+| Revocation | Method, owner, propagation time | Assess revocation readiness |
+| Monitoring | Issuance, usage, failures, anomalies | Enable detection |
+| Governance | Owner, purpose, approval, review date | Assign accountability |
+| Evidence | Last verified, tests, audit reference | Verify controls |
 
-Ví dụ bản ghi:
+Example record:
 
 ```yaml
 credential_flow_id: orders-api-to-inventory
@@ -609,168 +609,168 @@ monitoring:
   resource_access_audit: enabled
 ```
 
-Các giá trị chỉ minh họa. Không lưu token, password, private key hoặc secret value trong inventory. Dùng secret reference, fingerprint và metadata cần thiết để liên kết hệ thống.
+Values are illustrative only. Never store tokens, passwords, private keys, or secret values in the inventory. Use secret references, fingerprints, and metadata needed to link systems.
 
-## 34. Kiểm thử credential flow có phạm vi
+## 34. Scoped Testing of Credential Flows
 
-Kiểm thử phải xác định credential type, issuer, client, subject, audience, resource server và thao tác được phép. Dùng account/tenant thử nghiệm, token canary và key không có quyền production.
+Testing must define the credential type, issuer, client, subject, audience, resource server, and permitted operations. Use test accounts/tenants, canary tokens, and non-production keys.
 
-Kế hoạch nên ghi:
+The test plan should record:
 
-- Issuer, client, subject và resource nằm trong scope.
-- Credential type và grant/flow được kiểm tra.
-- Expected audience, scope, lifetime và trust boundary.
-- Storage/transport/logging location được phép kiểm tra.
-- Read-only test hay issuance/revocation trong sandbox.
-- Không thu thập hoặc replay credential production.
-- Giới hạn request, thời gian và số lần token exchange.
-- Điều kiện dừng, owner, rollback và contact.
-- Evidence lưu metadata, không lưu credential value.
+- Issuers, clients, subjects, and resources in scope.
+- Credential types and grants/flows under test.
+- Expected audience, scope, lifetime, and trust boundaries.
+- Storage/transport/logging locations permitted for inspection.
+- Whether tests are read-only or exercise sandbox issuance/revocation.
+- Prohibition on harvesting or replaying production credentials.
+- Request rate, duration, and token exchange limits.
+- Stop conditions, owner, rollback, and contact.
+- Evidence logging metadata only, never raw credential values.
 
-Các bước xác minh:
+Verification steps:
 
-1. Vẽ source, issuer, holder, verifier, resource và mọi hop.
-2. Kiểm tra credential được cấp cho đúng subject/client và trust domain.
-3. Xác minh issuer, signature/introspection, audience, scope và expiry.
-4. Kiểm tra redirect URI, PKCE/state/nonce hoặc federation claims theo flow.
-5. Kiểm tra credential không xuất hiện trong URL, log, trace, artifact hoặc cache không bảo vệ.
-6. Xác minh downstream chỉ nhận token có audience và scope cần thiết.
-7. Kiểm tra refresh rotation, reuse detection và revocation trong sandbox.
-8. Thử token sai issuer/audience, hết hạn hoặc scope không đủ để xác nhận bị từ chối.
-9. Kiểm tra service/workload identity và delegation chain.
-10. Xác minh logout/account disable/revoke có tác động tới session/token theo policy.
-11. Kiểm tra alert và audit liên kết issuance với resource access.
-12. Sau khắc phục, lặp lại test và cập nhật flow register.
+1. Map source, issuer, holder, verifier, resource, and every hop.
+2. Verify credentials are issued to the right subject/client and trust domain.
+3. Verify issuer, signature/introspection, audience, scope, and expiration.
+4. Check redirect URIs, PKCE/state/nonce, or federation claims per flow.
+5. Verify credentials do not appear in URLs, logs, traces, artifacts, or unprotected caches.
+6. Confirm downstream services receive only tokens with needed audiences and scopes.
+7. Test refresh rotation, reuse detection, and revocation in a sandbox.
+8. Test tokens with wrong issuer/audience, expired tokens, or insufficient scopes to confirm rejection.
+9. Verify service/workload identities and delegation chains.
+10. Verify logout, account disablement, and revocation affect sessions/tokens per policy.
+11. Verify alerts and audits correlate issuance with resource access.
+12. After remediation, re-test and update the flow register.
 
-Không thử dùng credential thật để truy cập resource ngoài scope hoặc phát lại token của người dùng. Không ghi token canary đầy đủ vào evidence; chỉ lưu fingerprint hoặc identifier đã mask.
+Never test real credentials against out-of-scope resources or replay real user tokens. Never record full canary tokens in evidence; store masked identifiers or fingerprints only.
 
-## 35. Ứng phó khi credential flow bị compromise
+## 35. Responding to a Compromised Credential Flow
 
-Khi phát hiện token, key, password hoặc session bị lộ, cần xác định credential nào, issuer nào, consumer nào và resource nào đã chấp nhận nó.
+When a token, key, password, or session is exposed, determine which credential, issuer, consumers, and resources accepted it.
 
-Quy trình:
+Procedure:
 
-1. Xác định credential type, issuer, subject/client, audience, scope và thời gian.
-2. Bảo toàn issuance log, token exchange event, resource access log và config history.
-3. Xác định nơi credential có thể đã bị sao chép: browser, process, runner, log, cache, queue hoặc artifact.
-4. Revoke token/session/key hoặc disable client/workload theo runbook.
-5. Rotate shared secret/private key/certificate nếu có khả năng bị lộ.
-6. Thu hồi refresh token family, session cookie và downstream credential liên quan.
-7. Xác định token exchange/delegation chain và resource đã bị truy cập.
-8. Kiểm tra persistence như API key mới, service account, OAuth client hoặc trust policy.
-9. Khôi phục issuer/authorization policy và triển khai credential mới.
-10. Xác minh consumer đã nhận credential mới và credential cũ bị từ chối.
-11. Cập nhật inventory, detection, rotation policy và access review.
+1. Identify credential type, issuer, subject/client, audience, scope, and timeframe.
+2. Preserve issuance logs, token exchange events, resource access logs, and config history.
+3. Identify where the credential may have been copied: browser, process, runner, logs, caches, queues, or artifacts.
+4. Revoke tokens/sessions/keys or disable clients/workloads per runbook.
+5. Rotate potentially exposed shared secrets, private keys, or certificates.
+6. Revoke related refresh token families, session cookies, and downstream credentials.
+7. Trace token exchange/delegation chains and accessed resources.
+8. Check for persistence mechanisms such as new API keys, service accounts, OAuth clients, or trust policy changes.
+9. Restore issuer/authorization policies and deploy fresh credentials.
+10. Confirm consumers have adopted new credentials and reject old ones.
+11. Update inventories, detections, rotation policies, and access reviews.
 
-Không chỉ đổi password nếu attacker vẫn giữ session cookie hoặc refresh token. Cần revoke mọi credential dẫn xuất và session liên quan, đồng thời kiểm tra đường mint/exchange để ngăn cấp lại quyền.
+Never merely reset a password if the attacker still holds session cookies or refresh tokens. Revoke all derived credentials and related sessions, and inspect mint/exchange paths to prevent re-issuance.
 
-## 36. Ưu tiên rủi ro và chỉ số quản lý
+## 36. Risk Prioritization and Governance Metrics
 
-Ưu tiên dựa trên giá trị credential, khả năng replay, privilege, phạm vi audience, thời gian sống, số consumer và khả năng revoke.
+Prioritize based on credential power, replayability, privilege, audience breadth, lifetime, consumer count, and revocability.
 
-| Yếu tố | Câu hỏi đánh giá |
+| Factor | Assessment Question |
 |---|---|
-| Credential power | Credential cho phép đọc dữ liệu thường hay quản trị identity/platform? |
-| Exposure | Có nằm trong browser, log, artifact, cache hoặc runner không? |
-| Issuer trust | Issuer và signing key có được bảo vệ không? |
-| Audience | Token có thể dùng ở nhiều resource không cần thiết không? |
-| Scope | Quyền có vượt nhu cầu của client/subject không? |
-| Lifetime | Credential sống bao lâu và có refresh không? |
-| Binding | Bearer hay gắn với key/device/workload? |
-| Delegation | Có thể exchange hoặc forward sang downstream nào? |
-| Revocation | Có thể revoke và propagate trong thời gian mục tiêu không? |
-| Monitoring | Có thể liên kết issuance, holder và resource use không? |
+| Credential power | Does it grant routine data reads or identity/platform administration? |
+| Exposure | Does it appear in browsers, logs, artifacts, caches, or runners? |
+| Issuer trust | Are the issuer and signing keys protected? |
+| Audience | Can the token be used across more resources than necessary? |
+| Scope | Do permissions exceed client/subject needs? |
+| Lifetime | How long does the credential live, and does it refresh? |
+| Binding | Is it bearer or bound to a key/device/workload? |
+| Delegation | Where downstream can it be exchanged or forwarded? |
+| Revocation | Can it be revoked and propagated within target SLAs? |
+| Monitoring | Can issuance, holder, and resource use be correlated? |
 
-Các trường hợp thường cần ưu tiên cao:
+Typically high-priority cases:
 
-- Refresh token hoặc API key dài hạn không có rotation.
-- Token audience rộng hoặc được nhiều API chấp nhận.
-- Credential production được lưu trong client bundle, log hoặc build artifact.
-- Workload identity có thể đọc secret hoặc assume role ngoài scope.
-- Issuer signing key hoặc client registration có quyền quá rộng.
-- Backend forward bearer token không giới hạn.
-- Logout/account disable không revoke session/token quan trọng.
-- Không có log để xác định token đã được dùng ở resource nào.
+- Long-lived refresh tokens or API keys without rotation.
+- Tokens with broad audiences accepted by multiple APIs.
+- Production credentials stored in client bundles, logs, or build artifacts.
+- Workload identities able to read secrets or assume roles outside scope.
+- Overly broad issuer signing key or client registration permissions.
+- Backends forwarding bearer tokens without restriction.
+- Logout or account disablement failing to revoke critical sessions/tokens.
+- Missing logs preventing identification of where a token was used.
 
-Chỉ số có thể theo dõi:
+Trackable metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ credential có owner và purpose | Đo inventory coverage |
-| Tỷ lệ workload dùng short-lived/federated credential | Đo giảm secret dài hạn |
-| Tỷ lệ token có audience restriction | Đo giới hạn phạm vi |
-| Tỷ lệ client dùng PKCE/strong client authentication khi phù hợp | Đo flow hardening |
-| Số credential lộ qua source/log/artifact | Theo dõi exposure |
-| Tỷ lệ refresh token có rotation/reuse detection | Đo refresh control |
-| Thời gian revoke và propagation tới verifier | Đo containment |
-| Số token exchange/delegation ngoài policy | Phát hiện trust path bất thường |
-| Tỷ lệ flow có issuer/holder/verifier/resource mapping | Đo flow visibility |
-| Tỷ lệ consumer được xác định khi rotation | Đo lifecycle readiness |
+| Percentage of credentials with owner and purpose | Measures inventory coverage |
+| Percentage of workloads using short-lived/federated credentials | Measures reduction in static secrets |
+| Percentage of tokens with audience restrictions | Measures scope containment |
+| Percentage of clients using PKCE/strong client auth where appropriate | Measures flow hardening |
+| Count of credentials leaked via source/logs/artifacts | Tracks exposure |
+| Percentage of refresh tokens with rotation/reuse detection | Measures refresh controls |
+| Revocation and verifier propagation time | Measures containment speed |
+| Count of out-of-policy token exchanges/delegations | Detects anomalous trust paths |
+| Percentage of flows with issuer/holder/verifier/resource mapping | Measures flow visibility |
+| Percentage of consumers identified during rotation | Measures lifecycle readiness |
 
-Mỗi chỉ số cần định nghĩa phạm vi, mẫu số, nguồn dữ liệu và chu kỳ. Không dùng số lượng secret trong vault làm chỉ số duy nhất; cần đánh giá nơi credential được trình, validate, forward và revoke.
+Each metric needs defined scope, denominator, data source, and cadence. Never treat the count of secrets in a vault as the sole metric; evaluate where credentials are presented, validated, forwarded, and revoked.
 
-## 37. Ví dụ thực hành: credential flow từ browser tới hai API
+## 37. Practical Example: Credential Flow from Browser to Two APIs
 
-Một ứng dụng web cho phép nhân viên xem đơn hàng và tra cứu tồn kho. Browser chuyển user tới IdP bằng OIDC Authorization Code + PKCE. Sau login, BFF nhận session cookie và giữ access/refresh token phía server. BFF gọi Orders API; Orders API cần dữ liệu từ Inventory API.
+A web application lets employees view orders and check inventory. The browser redirects users to the IdP via OIDC Authorization Code + PKCE. After login, a BFF holds the session cookie and keeps access/refresh tokens server-side. The BFF calls the Orders API; the Orders API needs data from the Inventory API.
 
-Ban đầu, BFF forward nguyên access token tới cả hai API dù token chỉ có audience Orders API. Inventory API chỉ kiểm tra chữ ký mà không kiểm tra audience. Refresh token được ghi vào debug log trong một số lỗi timeout.
+Initially, the BFF forwarded the same access token to both APIs even though the token carried only the Orders API audience. The Inventory API verified the signature but skipped audience checking. Refresh tokens were also written to debug logs during certain timeout errors.
 
-| Quan sát | Rủi ro | Hướng xử lý |
+| Observation | Risk | Remediation |
 |---|---|---|
-| Token audience Orders được gửi tới Inventory | Token confusion/cross-resource use | Token exchange để lấy token audience Inventory |
-| Inventory không kiểm tra audience | Chấp nhận token dành cho API khác | Enforce issuer, audience, scope và expiry |
-| Refresh token xuất hiện trong debug log | Credential dài hạn có thể bị replay | Redact log, revoke/rotate token family |
-| BFF và API dùng chung client identity | Khó phân biệt actor và scope | Tách workload identity theo service |
-| Không có inventory consumer | Khó xác định impact khi revoke | Ghi flow register và owner |
+| Orders-audience token sent to Inventory | Token confusion / cross-resource use | Use token exchange to mint an Inventory-audience token |
+| Inventory skips audience validation | Accepts tokens meant for other APIs | Enforce issuer, audience, scope, and expiry |
+| Refresh token appears in debug logs | Long-lived credential can be replayed | Redact logs, revoke/rotate token family |
+| BFF and API share client identity | Hard to distinguish actor and scope | Separate workload identities per service |
+| Missing consumer inventory | Hard to assess impact during revocation | Maintain flow register and ownership |
 
-Nhóm giữ refresh token ở server-side storage được bảo vệ, dùng session cookie HttpOnly/Secure/SameSite, tắt log token, cấu hình Orders API chỉ nhận audience của nó và dùng token exchange cho Inventory API. Inventory API kiểm tra issuer, audience, scope và tenant. Kiểm thử sandbox xác nhận token Orders bị từ chối ở Inventory, token sai scope bị từ chối và refresh token cũ không thể dùng lại sau rotation.
+The team kept refresh tokens in protected server-side storage, used `HttpOnly`/`Secure`/`SameSite` session cookies, disabled token logging, configured the Orders API to accept only its own audience, and used token exchange for the Inventory API. The Inventory API enforced issuer, audience, scope, and tenant checks. Sandbox tests confirmed Orders tokens were rejected by Inventory, wrong-scope tokens were denied, and rotated refresh tokens could not be reused.
 
-Ví dụ cho thấy token có chữ ký hợp lệ vẫn có thể bị dùng sai dịch vụ nếu audience không được kiểm tra. Cần kiểm soát toàn bộ chuỗi issuance, holder, exchange, validation và downstream authorization.
+This example demonstrates that a token with a valid signature can still be misused at the wrong service if audience is unchecked. Control the entire chain of issuance, holder, exchange, validation, and downstream authorization.
 
-## 38. Sai lầm thường gặp
+## 38. Common Mistakes
 
-- **Gọi mọi credential là token:** bỏ qua khác biệt giữa password, key, assertion và session.
-- **Chỉ bảo vệ secret manager:** bỏ sót browser, runner, log, cache và downstream copy.
-- **Coi JWT decode là validation:** không kiểm tra signature, issuer, audience và expiry.
-- **Dùng ID token để gọi API:** nhầm authentication assertion với access token.
-- **Dùng token cho nhiều API:** audience rộng làm tăng khả năng replay/cross-resource use.
-- **Forward bearer token qua mọi service:** tạo delegation chain không kiểm soát.
-- **Dùng client secret trong public client:** secret có thể trích xuất từ app bundle.
-- **Không dùng PKCE/state/nonce đúng vai trò:** mở rủi ro code interception, CSRF hoặc token substitution.
-- **Không rotate refresh token:** token bị sao chép có thể sống lâu.
-- **Chỉ logout ở UI:** session hoặc refresh token phía server vẫn còn hiệu lực.
-- **Không tách workload identity:** compromise một service ảnh hưởng nhiều service khác.
-- **Ghi Authorization header vào log:** biến telemetry thành nơi lưu credential.
-- **Không kiểm tra message queue:** token tồn tại lâu trong retry/dead-letter queue.
-- **Cho CI fork access production secret:** code không tin cậy có thể lấy credential.
-- **Chỉ revoke credential gốc:** bỏ quên token dẫn xuất, session và downstream credential.
-- **Không tính clock skew và refresh race:** token hợp lệ bị từ chối hoặc refresh storm.
+- **Calling every credential a token:** ignores differences among passwords, keys, assertions, and sessions.
+- **Protecting only the secret manager:** overlooks browsers, runners, logs, caches, and downstream copies.
+- **Treating JWT decoding as validation:** skips signature, issuer, audience, and expiry checks.
+- **Using ID tokens to call APIs:** confuses authentication assertions with access tokens.
+- **Sharing one token across multiple APIs:** broad audiences enable replay and cross-resource abuse.
+- **Forwarding bearer tokens across every service:** creates uncontrolled delegation chains.
+- **Embedding client secrets in public clients:** secrets can be extracted from app bundles.
+- **Misusing PKCE/state/nonce roles:** leaves gaps for code interception, CSRF, or token substitution.
+- **Not rotating refresh tokens:** stolen tokens remain valid too long.
+- **Logging out only in the UI:** server-side sessions or refresh tokens remain active.
+- **Sharing workload identities:** compromising one service impacts many others.
+- **Logging Authorization headers:** turns telemetry into a credential store.
+- **Ignoring message queues:** tokens linger inside retry and dead-letter queues.
+- **Granting CI forks access to production secrets:** untrusted code can exfiltrate credentials.
+- **Revoking only the root credential:** forgets derived tokens, sessions, and downstream credentials.
+- **Ignoring clock skew and refresh races:** rejects valid tokens or causes refresh storms.
 
-## 39. Checklist quản lý credential flow
+## 39. Credential Flow Management Checklist
 
-- [ ] Đã lập bản đồ issuer, subject, holder, verifier, audience và resource.
-- [ ] Mỗi credential có type, owner, purpose, scope, lifetime và revocation method.
-- [ ] Trust boundary và mọi hop truyền/lưu/cache credential được ghi nhận.
-- [ ] Password được hash bằng thuật toán chuyên dụng; không lưu plaintext.
-- [ ] API key/client secret có scope hẹp, expiry, owner và rotation.
-- [ ] OAuth grant phù hợp loại client; không dùng password grant trong thiết kế mới.
-- [ ] Authorization Code public client dùng PKCE và redirect URI được kiểm soát.
-- [ ] OIDC ID token được phân biệt với access token và validate đầy đủ.
-- [ ] Resource server kiểm tra signature/introspection, issuer, audience, expiry và scope.
-- [ ] Refresh token được bảo vệ, rotate và có reuse detection khi hỗ trợ.
-- [ ] Token exchange/delegation giữ subject, actor, audience và scope rõ ràng.
-- [ ] Workload dùng identity federation/managed identity khi phù hợp.
-- [ ] Credential storage phù hợp browser, mobile, server, CI và workload.
-- [ ] TLS peer được xác minh; credential không đi qua URL hoặc plaintext channel.
-- [ ] Session cookie có Secure, HttpOnly, SameSite và timeout phù hợp.
-- [ ] Service-to-service chỉ forward credential cần thiết và đúng audience.
-- [ ] Queue, cache, artifact, trace và log không lưu credential ngoài policy.
-- [ ] CI/CD tách untrusted workflow khỏi publish/sign/deploy credential.
-- [ ] Rotation, expiry, revocation và propagation được kiểm thử.
-- [ ] Clock sync, TTL, refresh race và cache invalidation được quản lý.
-- [ ] Có detection cho credential stuffing, replay, token reuse và bất thường.
-- [ ] Incident response revoke cả credential gốc, session và credential dẫn xuất.
-- [ ] Kiểm thử dùng account/token/key canary trong scope và không replay credential production.
-- [ ] Inventory có owner, consumer, trust boundary, evidence và review date.
+- [ ] Issuer, subject, holder, verifier, audience, and resource are mapped.
+- [ ] Every credential has a type, owner, purpose, scope, lifetime, and revocation method.
+- [ ] Trust boundaries and all credential transmission/storage/cache hops are documented.
+- [ ] Passwords are hashed with a dedicated algorithm; plaintext is never stored.
+- [ ] API keys and client secrets have narrow scope, expiration, owner, and rotation.
+- [ ] OAuth grants match client types; password grant is not used in new designs.
+- [ ] Public clients using Authorization Code enforce PKCE and strict redirect URIs.
+- [ ] OIDC ID tokens are distinguished from access tokens and fully validated.
+- [ ] Resource servers verify signatures/introspection, issuer, audience, expiry, and scope.
+- [ ] Refresh tokens are protected, rotated, and monitored for reuse where supported.
+- [ ] Token exchange/delegation keeps subject, actor, audience, and scope explicit.
+- [ ] Workloads use identity federation/managed identities where appropriate.
+- [ ] Credential storage fits browsers, mobile apps, servers, CI, and workloads.
+- [ ] TLS peers are verified; credentials never travel in URLs or plaintext channels.
+- [ ] Session cookies use `Secure`, `HttpOnly`, `SameSite`, and appropriate timeouts.
+- [ ] Service-to-service calls forward only needed credentials with matching audiences.
+- [ ] Queues, caches, artifacts, traces, and logs do not store credentials outside policy.
+- [ ] CI/CD isolates untrusted workflows from publish/sign/deploy credentials.
+- [ ] Rotation, expiration, revocation, and propagation are tested.
+- [ ] Clock sync, TTLs, refresh races, and cache invalidation are managed.
+- [ ] Detections exist for credential stuffing, replay, token reuse, and anomalies.
+- [ ] Incident response revokes root credentials, sessions, and derived credentials.
+- [ ] Testing uses canary accounts/tokens/keys in scope without replaying production credentials.
+- [ ] Inventory tracks owners, consumers, trust boundaries, evidence, and review dates.
 
-Credential flow là đường đi của bằng chứng danh tính và quyền truy cập qua hệ thống. Khi tổ chức kiểm soát issuer, subject, holder, verifier, audience, scope, storage, delegation, expiry và revocation trên từng trust boundary, credential chỉ được sử dụng cho đúng principal, đúng resource và đúng thời gian; sự cố cũng có thể được khoanh vùng và thu hồi mà không bỏ sót các token hoặc session dẫn xuất.
+A credential flow is the path of identity proofs and access authority through a system. When an organization controls issuer, subject, holder, verifier, audience, scope, storage, delegation, expiration, and revocation across every trust boundary, credentials are usable only by the intended principal, on the intended resource, for the intended window—and incidents can be contained and revoked without overlooking derived tokens or sessions.

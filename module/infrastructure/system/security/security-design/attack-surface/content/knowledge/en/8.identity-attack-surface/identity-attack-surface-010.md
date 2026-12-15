@@ -1,381 +1,381 @@
-# Tài khoản dịch vụ (Service account)
+# Service accounts
 
-Tài khoản dịch vụ (service account) là danh tính phi con người được ứng dụng, tiến trình, máy ảo, container, pipeline hoặc tác vụ tự động sử dụng để truy cập API và tài nguyên. Tài khoản này có thể đọc dữ liệu, ghi thông tin, gọi dịch vụ khác, triển khai phần mềm hoặc quản lý hạ tầng. Nếu bị cấp quyền quá rộng, dùng chung hoặc không có chủ sở hữu, service account có thể trở thành đường tấn công giúp mở rộng quyền từ một workload bị xâm nhập sang nhiều hệ thống khác.
+A service account is a non-human identity used by an application, process, virtual machine, container, pipeline, or automated task to access APIs and resources. It may read data, write information, call other services, deploy software, or manage infrastructure. If granted overly broad permissions, shared across workloads, or left ownerless, a service account can become an attack path expanding access from one compromised workload into many other systems.
 
-Service account thường tồn tại lâu hơn một phiên người dùng và có thể hoạt động liên tục mà không có người trực tiếp theo dõi. Credential của nó có thể được lưu trong secret manager, biến môi trường, cấu hình triển khai, pipeline, image hoặc hệ thống của nhà cung cấp. Vì vậy, việc quản lý không dừng ở tạo tài khoản và đặt mật khẩu; cần xác định danh tính đại diện cho workload nào, ai chịu trách nhiệm, được phép làm gì, được sử dụng từ đâu, credential được cấp và thu hồi ra sao, cùng cách phát hiện hoạt động bất thường.
+Service accounts typically outlive a user session and run continuously without direct human supervision. Their credentials may reside in secret managers, environment variables, deployment configs, pipelines, images, or provider platforms. Thus, governance goes beyond creating an account and setting a password; it requires identifying which workload the identity represents, who is accountable, what it may do, where it can be used from, how credentials are issued and revoked, and how anomalies are detected.
 
-Trong thiết kế bề mặt tấn công danh tính, service account là một tài sản cần được kiểm kê và quản trị như một principal độc lập. Bài học này trình bày cách nhận diện, phân loại, gắn chủ sở hữu, thiết kế quyền tối thiểu, lựa chọn workload identity, quản lý credential, bảo vệ trust relationship, giám sát và kiểm thử các đường truy cập của service account.
+In identity attack surface design, a service account is an asset requiring inventory and governance as an independent principal. This lesson covers identifying, classifying, assigning ownership, designing least privilege, choosing workload identity, managing credentials, protecting trust relationships, monitoring, and testing service account access paths.
 
-## 1. Service account là gì?
+## 1. What is a service account?
 
-**Service account** là danh tính được tạo để một ứng dụng hoặc thành phần tự động xác thực với hệ thống khác. Tên gọi và cách triển khai khác nhau theo nền tảng: service principal, managed identity, workload identity, machine user, robot account, application identity hoặc tài khoản dịch vụ trong hệ điều hành.
+A **service account** is an identity created for an application or automated component to authenticate to other systems. Naming and implementation vary by platform: service principal, managed identity, workload identity, machine user, robot account, application identity, or operating system service account.
 
-Một service account có thể đại diện cho:
+A service account may represent:
 
-- Một API hoặc microservice gọi database hay dịch vụ khác.
-- Một worker xử lý message trong queue.
-- Một container hoặc workload trong Kubernetes.
-- Một máy ảo hoặc function trên nền tảng cloud.
-- Một pipeline CI/CD đọc repository và triển khai artifact.
-- Một job định kỳ tạo báo cáo hoặc đồng bộ dữ liệu.
-- Một hệ thống backup, monitoring hoặc logging.
-- Một tích hợp với nhà cung cấp SaaS hoặc API đối tác.
+- An API or microservice calling a database or downstream service.
+- A worker consuming messages from a queue.
+- A container or workload in Kubernetes.
+- A virtual machine or function on a cloud platform.
+- A CI/CD pipeline reading repositories and deploying artifacts.
+- A scheduled job generating reports or syncing data.
+- A backup, monitoring, or logging system.
+- An integration with a SaaS vendor or partner API.
 
-Cần phân biệt các khái niệm:
+Distinguish these concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| User account | Danh tính gắn với một con người | Nhân viên đăng nhập cổng quản trị |
-| Service account | Danh tính phi con người cho ứng dụng hoặc tác vụ | order-worker đọc message queue |
-| Workload identity | Danh tính được cấp cho workload đang chạy | Pod hoặc cloud function |
-| Service principal / application identity | Đối tượng danh tính ứng dụng trong một nền tảng | Ứng dụng được IdP cấp token |
-| Credential | Bằng chứng dùng để xác thực danh tính | Certificate, token, secret hoặc key |
-| Role / permission | Quyền mà danh tính được phép thực hiện | Đọc bucket hoặc ghi queue |
+| User account | Identity tied to a human person | Employee logging into admin portal |
+| Service account | Non-human identity for an app or automated task | `order-worker` reading a message queue |
+| Workload identity | Identity issued to a running workload | Pod or cloud function |
+| Service principal / application identity | Application identity object within a platform | App issued tokens by an IdP |
+| Credential | Evidence used to authenticate an identity | Certificate, token, secret, or key |
+| Role / permission | Actions the identity is permitted to execute | Read bucket or write queue |
 
-Service account là principal; credential là phương tiện chứng minh principal đó. Một principal có thể dùng nhiều credential theo môi trường hoặc cơ chế xác thực. Ngược lại, một credential dùng chung cho nhiều workload làm mờ danh tính và khiến việc quy trách nhiệm, thu hồi và giới hạn tác động trở nên khó khăn.
+A service account is a principal; a credential is the means of proving that principal. One principal may use multiple credentials across environments or auth mechanisms. Conversely, sharing a single credential across multiple workloads blurs identity and complicates attribution, revocation, and blast-radius containment.
 
-## 2. Vì sao service account thuộc bề mặt tấn công danh tính?
+## 2. Why do service accounts belong to the identity attack surface?
 
-Service account thường có quyền truy cập máy-máy và được sử dụng tự động. Một số tài khoản có thể hoạt động liên tục, không có MFA tương tác và không có người quan sát từng lần sử dụng. Nếu credential bị lộ hoặc trust policy bị cấu hình sai, tác nhân có thể dùng danh tính đó để truy cập dữ liệu hoặc điều khiển hệ thống.
+Service accounts usually hold machine-to-machine access and operate automatically. Many run continuously without interactive MFA or human oversight per call. If credentials leak or trust policies are misconfigured, actors can use that identity to access data or control systems.
 
-Các rủi ro thường gặp:
+Common risks:
 
-- Tài khoản có quyền rộng hơn nhu cầu của workload.
-- Một credential được dùng chung giữa nhiều ứng dụng hoặc môi trường.
-- Secret được nhúng trong source code, image, pipeline hoặc log.
-- Tài khoản không có owner và vẫn hoạt động sau khi ứng dụng bị ngừng.
-- Trust policy cho phép workload hoặc repository ngoài dự kiến nhận token.
-- Token có audience, scope hoặc thời hạn không phù hợp.
-- Service account có thể tạo credential mới hoặc tự cấp thêm quyền.
-- Workload bị xâm nhập có thể dùng danh tính của nó để truy cập hệ thống downstream.
-- Log không đủ để phân biệt workload hợp lệ và hành vi bị chiếm quyền.
+- Account has broader permissions than the workload requires.
+- A single credential is shared across multiple apps or environments.
+- Secrets are embedded in source code, images, pipelines, or logs.
+- Ownerless accounts stay active after the application is retired.
+- Trust policies permit unintended workloads or repositories to obtain tokens.
+- Tokens carry unsuitable audiences, scopes, or lifetimes.
+- Service account can create new credentials or grant itself extra permissions.
+- A compromised workload uses its identity to reach downstream systems.
+- Logs lack sufficient detail to separate legitimate workloads from hijacked behavior.
 
-Một service account ít quyền vẫn có thể tạo rủi ro nếu được dùng trên nhiều workload hoặc là mắt xích trong chuỗi truy cập. Đánh giá cần xem quyền trực tiếp, quyền gián tiếp, quan hệ tin cậy và tài nguyên mà workload có thể tác động.
+Even a low-privilege service account creates risk if shared across many workloads or positioned as a link in an access chain. Assessment must examine direct permissions, inherited permissions, trust relationships, and resources impacted by the workload.
 
-## 3. Phân loại service account
+## 3. Classifying service accounts
 
-Phân loại giúp xác định mức kiểm soát phù hợp và tránh dùng cùng một mô hình quản lý cho mọi tài khoản.
+Classification helps match controls appropriately and avoids applying a one-size-fits-all model to every account.
 
-| Nhóm | Mục đích | Ví dụ |
+| Category | Purpose | Example |
 |---|---|---|
-| Application identity | Ứng dụng gọi API hoặc dịch vụ khác | billing-api đọc dữ liệu khách hàng |
-| Workload identity | Danh tính gắn với workload đang chạy | Pod identity hoặc cloud instance identity |
-| Database account | Ứng dụng kết nối database | orders_readonly |
-| Batch / scheduled job | Tác vụ định kỳ | Job tổng hợp báo cáo mỗi đêm |
-| CI/CD identity | Pipeline truy cập repository, registry hoặc môi trường triển khai | release-deployer |
-| Infrastructure account | Agent hoặc công cụ quản lý hạ tầng | Backup agent, monitoring collector |
-| Integration account | Kết nối tới nhà cung cấp hoặc hệ thống đối tác | API client gửi trạng thái thanh toán |
-| Legacy machine user | Tài khoản máy cũ dùng mật khẩu hoặc key tĩnh | Tài khoản đồng bộ trên máy chủ cũ |
-| Emergency automation identity | Tác vụ phục hồi được kiểm soát | Workflow khôi phục dịch vụ |
+| Application identity | App calling APIs or other services | `billing-api` reading customer data |
+| Workload identity | Identity bound to a running workload | Pod identity or cloud instance identity |
+| Database account | App connecting to a database | `orders_readonly` |
+| Batch / scheduled job | Periodic task | Nightly report aggregation job |
+| CI/CD identity | Pipeline accessing repos, registries, or deployment targets | `release-deployer` |
+| Infrastructure account | Agent or infrastructure management tool | Backup agent, monitoring collector |
+| Integration account | Connecting to vendors or partner systems | API client posting payment status |
+| Legacy machine user | Old machine account using passwords or static keys | Sync account on a legacy server |
+| Emergency automation identity | Controlled recovery automation | Service restoration workflow |
 
-Cần ghi rõ tài khoản nào là danh tính cloud native, tài khoản nào là user được tạo thủ công, tài khoản nào có credential dài hạn và tài khoản nào chỉ tồn tại trong một môi trường. Không dùng nhãn service hoặc system để che giấu chủ sở hữu thực tế.
+Document which accounts are cloud-native identities, manually created users, accounts holding long-lived credentials, and environment-scoped accounts. Never use generic `service` or `system` labels to obscure actual ownership.
 
-## 4. Kiểm kê service account
+## 4. Inventorying service accounts
 
-Bắt đầu từ các workload và luồng dữ liệu, sau đó lần theo danh tính mà chúng sử dụng. Kiểm kê chỉ ở IAM có thể bỏ sót tài khoản nằm trong database, hệ điều hành, SaaS hoặc công cụ triển khai.
+Start from workloads and data flows, then trace the identities they use. Inventorying only IAM can miss accounts living in databases, OSes, SaaS apps, or deployment tooling.
 
-### 4.1. Nguồn phát hiện
+### 4.1. Discovery sources
 
-Kết hợp các nguồn có thẩm quyền:
+Combine authoritative sources:
 
-| Nguồn | Nội dung cần thu thập |
+| Source | Details to collect |
 |---|---|
-| Cloud IAM | User, service principal, role, access key, trust policy và lần sử dụng |
-| Kubernetes | ServiceAccount, RoleBinding, ClusterRoleBinding, projected token và workload |
-| IdP | Application registration, client, federation và credential |
-| Secret manager | Secret gắn với service account, owner, version và policy |
-| CI/CD | Pipeline identity, deploy key, runner credential và environment secret |
-| Database | User, role, grant, connection account và trạng thái |
-| Máy chủ | Local account, scheduled task, SSH key và service chạy nền |
-| SaaS | API client, integration user, OAuth grant và quyền tenant |
-| CMDB / service catalog | Ứng dụng, owner, môi trường và dependency |
-| Runtime inventory | Process, pod, function, VM và danh tính thực tế |
-| Audit log | Tạo tài khoản, cấp quyền, phát hành token và sử dụng credential |
+| Cloud IAM | Users, service principals, roles, access keys, trust policies, and last used |
+| Kubernetes | ServiceAccounts, RoleBindings, ClusterRoleBindings, projected tokens, and workloads |
+| IdP | Application registrations, clients, federations, and credentials |
+| Secret manager | Secrets tied to service accounts, owners, versions, and policies |
+| CI/CD | Pipeline identities, deploy keys, runner credentials, and environment secrets |
+| Database | Users, roles, grants, connection accounts, and status |
+| Hosts | Local accounts, scheduled tasks, SSH keys, and background services |
+| SaaS | API clients, integration users, OAuth grants, and tenant permissions |
+| CMDB / service catalog | Applications, owners, environments, and dependencies |
+| Runtime inventory | Processes, pods, functions, VMs, and active runtime identities |
+| Audit logs | Account creation, permission grants, token issuance, and credential usage |
 
-Đối chiếu danh sách được cấu hình với danh tính quan sát được tại runtime. Một tài khoản có trong IAM nhưng không có workload tương ứng có thể là tài khoản mồ côi. Một workload có quyền truy cập nhưng không xuất hiện trong danh mục có thể đang dùng danh tính mặc định hoặc cơ chế xác thực không được quản lý.
+Reconcile configured inventories against runtime-observed identities. An IAM account lacking a matching workload may be orphaned. A workload accessing resources without appearing in the catalog may be using a default identity or unmanaged auth mechanism.
 
-### 4.2. Trường thông tin trong inventory
+### 4.2. Inventory fields
 
-Mỗi service account nên có bản ghi metadata tối thiểu:
+Each service account needs a minimum metadata record:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Account ID | Định danh duy nhất của principal |
-| Tên và loại | Tên dễ hiểu và nền tảng quản lý |
-| Workload | Ứng dụng, job hoặc thành phần sử dụng |
-| Business owner | Nhóm chịu trách nhiệm về mục đích nghiệp vụ |
-| Technical owner | Nhóm chịu trách nhiệm kỹ thuật |
-| Custodian | Nhóm quản lý credential và quyền |
+| Account ID | Unique identifier of the principal |
+| Name and type | Human-readable name and managing platform |
+| Workload | Consuming application, job, or component |
+| Business owner | Team accountable for business purpose |
+| Technical owner | Team accountable technically |
+| Custodian | Team managing credentials and permissions |
 | Environment | Development, staging, production |
-| Principal / issuer | Định danh và hệ thống phát hành |
-| Permissions | Role, scope, resource và action |
-| Trust source | Workload, namespace, repository, account hoặc provider được phép nhận danh tính |
-| Credential method | Managed identity, federation, certificate, secret hoặc key |
-| Secret reference | Tham chiếu tới nơi lưu credential, không lưu giá trị |
-| Created / expiry | Ngày tạo và thời điểm hết hạn nếu có |
-| Last used | Lần sử dụng gần nhất nếu nguồn hỗ trợ |
-| Rotation / revocation | Chính sách thay thế và phương thức thu hồi |
-| Dependencies | Dịch vụ, dữ liệu và tài nguyên có thể truy cập |
-| Status | Requested, active, suspended, revoked hoặc retired |
-| Evidence | Nguồn xác minh và thời điểm rà soát |
+| Principal / issuer | Identifier and issuing system |
+| Permissions | Roles, scopes, resources, and actions |
+| Trust source | Workloads, namespaces, repos, accounts, or providers allowed to assume the identity |
+| Credential method | Managed identity, federation, certificate, secret, or key |
+| Secret reference | Pointer to credential store; never store actual secret value |
+| Created / expiry | Creation date and expiration if applicable |
+| Last used | Most recent usage if supported by source |
+| Rotation / revocation | Replacement policy and revocation method |
+| Dependencies | Accessible services, data, and resources |
+| Status | Requested, active, suspended, revoked, or retired |
+| Evidence | Verification source and review timestamp |
 
-Không điền giá trị secret, private key hoặc token vào inventory. Nếu không có dữ liệu lần sử dụng, ghi unknown hoặc not available; không suy luận tài khoản không được dùng.
+Never enter actual secrets, private keys, or tokens into the inventory. If usage data is unavailable, mark `unknown` or `not available`; do not assume an account is unused.
 
-### 4.3. Phát hiện tài khoản không có chủ sở hữu
+### 4.3. Detecting ownerless accounts
 
-Một tài khoản cần được đưa vào danh sách cần xử lý nếu:
+Flag an account for remediation if:
 
-- Không xác định được workload sử dụng.
-- Owner đã rời tổ chức hoặc nhóm sở hữu không còn tồn tại.
-- Không có mục đích nghiệp vụ hoặc ticket tạo tài khoản.
-- Credential không có thời hạn hoặc lịch rà soát.
-- Không có log sử dụng hoặc nguồn log không rõ.
-- Tài khoản có quyền cao nhưng không có phê duyệt.
-- Tài khoản vẫn hoạt động sau khi workload đã bị xóa.
+- No consuming workload can be identified.
+- The owner left the organization or owning team no longer exists.
+- No business justification or creation ticket exists.
+- Credentials lack expiration or review schedules.
+- Usage logs are missing or log sources are unclear.
+- The account holds high privileges without approval.
+- The account remains active after its workload was deleted.
 
-Không xóa ngay một tài khoản chỉ vì không thấy hoạt động trong thời gian ngắn. Tác vụ phục hồi hoặc quy trình định kỳ có thể chạy hiếm khi. Trước khi thu hồi, xác minh dependency, owner và phương án rollback.
+Do not immediately delete an account solely because no activity appeared over a short span. Recovery tasks or periodic jobs may run infrequently. Before revoking, verify dependencies, owners, and rollback options.
 
-## 5. Gắn chủ sở hữu và phân định trách nhiệm
+## 5. Assigning ownership and accountability
 
-Mỗi service account phải có một nhóm chịu trách nhiệm về mục đích và rủi ro. Danh tính máy không thể tự chịu trách nhiệm cho quyết định cấp quyền hoặc việc tiếp tục duy trì nó.
+Every service account must have an accountable team for its purpose and risk. A machine identity cannot answer for permission grants or continued maintenance.
 
-Các vai trò cần xác định:
+Roles to define:
 
-- **Business owner:** xác nhận nhu cầu nghiệp vụ, dữ liệu và tác động nếu tài khoản bị dừng.
-- **Technical owner:** quản lý workload và mã nguồn sử dụng danh tính.
-- **IAM owner:** quản lý principal, role, trust policy và quy trình cấp quyền.
-- **Credential custodian:** quản lý secret, certificate, key, rotation và revocation.
-- **Security owner:** xác định kiểm soát, giám sát và phối hợp ứng phó.
-- **Approver:** phê duyệt quyền nhạy cảm hoặc ngoại lệ.
+- **Business owner:** confirms business need, data sensitivity, and impact if the account stops.
+- **Technical owner:** manages the workload and source code using the identity.
+- **IAM owner:** manages principals, roles, trust policies, and provisioning workflows.
+- **Credential custodian:** manages secrets, certificates, keys, rotation, and revocation.
+- **Security owner:** defines controls, monitoring, and coordinates response.
+- **Approver:** approves sensitive privileges or exceptions.
 
-Một nhóm có thể đảm nhiệm nhiều vai trò trong hệ thống nhỏ, nhưng cần phân định người yêu cầu, người phê duyệt và người vận hành cho quyền có tác động lớn. Owner phải được gắn với service catalog hoặc inventory để các thay đổi nhân sự không làm mất dấu trách nhiệm.
+In smaller systems, one team may wear multiple hats, yet requester, approver, and operator roles should be separated for high-impact privileges. Link owners to a service catalog or inventory so personnel changes do not break accountability.
 
-## 6. Thiết kế quyền tối thiểu
+## 6. Designing least privilege
 
-Service account chỉ nên có quyền cần thiết cho nhiệm vụ cụ thể. Quyền cần giới hạn theo tài nguyên, hành động, môi trường, thời gian và nguồn gọi.
+A service account should hold only the permissions needed for its specific task. Constrain privileges by resource, action, environment, time, and caller source.
 
-### 6.1. Phạm vi quyền
+### 6.1. Permission scoping
 
-Với mỗi tài khoản, xác định:
+For each account, specify:
 
-- Resource: bucket, database, queue, API, project, namespace hoặc tenant.
+- Resource: bucket, database, queue, API, project, namespace, or tenant.
 - Action: read, write, publish, consume, deploy, sign, administer.
-- Scope: tập dữ liệu hoặc API được phép truy cập.
-- Context: môi trường, workload, namespace, repository hoặc thời điểm.
-- Delegation: tài khoản có thể cấp quyền hoặc phát hành credential khác không?
-- Network path: nguồn kết nối nào được phép nếu kiểm soát mạng có liên quan?
+- Scope: permitted dataset or API subset.
+- Context: environment, workload, namespace, repository, or time window.
+- Delegation: can the account grant privileges or issue other credentials?
+- Network path: which connection sources are allowed if network controls apply?
 
-Ví dụ ma trận:
+Example matrix:
 
-| Service account | Tài nguyên | Quyền được cấp | Quyền không cần |
+| Service account | Resource | Granted permissions | Unneeded permissions |
 |---|---|---|---|
-| report-reader | Data warehouse | Đọc view báo cáo được chỉ định | Sửa schema, tạo user, xóa bảng |
-| order-worker | Queue đơn hàng | Consume message và ack | Quản trị queue, đọc queue khác |
-| invoice-uploader | Bucket hóa đơn | Ghi object theo prefix được chỉ định | List toàn bucket, xóa object khác |
-| release-deployer | Project production | Triển khai workload được quản lý | Quản trị organization, sửa IAM toàn cục |
-| monitor-agent | Metrics endpoint | Đọc metrics cần thiết | Đọc business database hoặc secret |
+| `report-reader` | Data warehouse | Read designated reporting views | Alter schema, create users, drop tables |
+| `order-worker` | Order queue | Consume and ack messages | Administer queues, read other queues |
+| `invoice-uploader` | Invoice bucket | Write objects under designated prefix | List entire bucket, delete other objects |
+| `release-deployer` | Production project | Deploy managed workloads | Administer organization, edit global IAM |
+| `monitor-agent` | Metrics endpoint | Read required metrics | Read business databases or secrets |
 
-Tên role không phản ánh đầy đủ quyền. Cần xem policy thực tế, wildcard, inherited permission, resource scope và quyền có thể đạt được qua delegation.
+Role names rarely reveal full permissions. Inspect actual policies, wildcards, inherited permissions, resource scopes, and privileges reachable via delegation.
 
-### 6.2. Tách danh tính theo workload và môi trường
+### 6.2. Separating identities by workload and environment
 
-Không dùng một service account cho nhiều ứng dụng không liên quan. Mỗi workload nên có danh tính riêng để giới hạn phạm vi ảnh hưởng và hỗ trợ thu hồi độc lập.
+Never share one service account across unrelated applications. Each workload needs its own identity to bound blast radius and support independent revocation.
 
-Tách biệt tối thiểu:
+Minimum separations:
 
-- Development, staging và production.
-- Workload đọc và workload ghi.
-- Pipeline build và pipeline deploy.
-- Tác vụ vận hành và tác vụ nghiệp vụ.
-- Tenant hoặc nhóm tài nguyên có yêu cầu phân tách.
-- Tài khoản ứng dụng và tài khoản quản trị nền tảng.
+- Development, staging, and production.
+- Read workloads and write workloads.
+- Build pipelines and deploy pipelines.
+- Operational tasks and business tasks.
+- Tenants or resource groups requiring isolation.
+- Application accounts and platform admin accounts.
 
-Nếu dùng chung một principal, sự cố ở một consumer có thể ảnh hưởng tất cả consumer khác. Khi buộc phải dùng chung do giới hạn nền tảng cũ, ghi rõ ngoại lệ, owner, phạm vi, biện pháp giám sát và kế hoạch tách.
+Sharing one principal means an incident in one consumer impacts all other consumers. When legacy platform limits force sharing, document the exception, owner, scope, monitoring controls, and split plan.
 
-## 7. Ưu tiên workload identity và federation
+## 7. Prioritizing workload identity and federation
 
-Workload identity cho phép nền tảng xác định workload dựa trên môi trường chạy hoặc danh tính đã được liên kết. Federation cho phép workload trao đổi bằng chứng danh tính với IdP để nhận token ngắn hạn mà không cần giữ secret dài hạn.
+Workload identity lets platforms identify workloads from their runtime environment or linked identity. Federation lets workloads exchange identity proof with an IdP for short-lived tokens without storing long-term secrets.
 
-Các phương thức thường gặp:
+Common methods:
 
-| Phương thức | Cách hoạt động | Điểm cần bảo vệ |
+| Method | How it works | Points to protect |
 |---|---|---|
-| Managed identity | Cloud provider cấp danh tính gắn với resource | Quyền gán identity và metadata endpoint |
-| Workload identity federation | Workload chứng minh danh tính với IdP để nhận token | Trust condition, issuer, subject và audience |
-| Kubernetes projected token | Pod nhận token có audience và thời hạn | ServiceAccount binding, namespace và token projection |
-| mTLS client certificate | Workload chứng minh danh tính bằng certificate | Private key, CA trust và rotation |
-| Static client secret | Ứng dụng dùng secret dài hạn để xác thực | Vault, phân phối, rotation và revocation |
-| Access key / API key | Credential tĩnh do nền tảng hoặc nhà cung cấp phát hành | Scope, expiry, secret storage và lần sử dụng |
+| Managed identity | Cloud provider assigns identity bound to resource | Identity assignment permissions and metadata endpoints |
+| Workload identity federation | Workload proves identity to IdP to get tokens | Trust conditions, issuer, subject, and audience |
+| Kubernetes projected token | Pod receives token with audience and TTL | ServiceAccount binding, namespace, and token projection |
+| mTLS client certificate | Workload proves identity via certificate | Private key, CA trust, and rotation |
+| Static client secret | App uses long-lived secret to authenticate | Vault, distribution, rotation, and revocation |
+| Access key / API key | Static credential issued by platform or vendor | Scope, expiry, secret storage, and usage tracking |
 
-Ưu tiên managed identity hoặc federation khi nền tảng hỗ trợ vì chúng giảm nhu cầu lưu credential dài hạn. Tuy nhiên, federation không tự động an toàn: trust policy quá rộng có thể cho phép repository, namespace hoặc workload ngoài dự kiến nhận token.
+Prefer managed identity or federation where supported by the platform because they reduce static credential storage. However, federation is not automatically safe: overly broad trust policies let unintended repositories, namespaces, or workloads mint tokens.
 
-### 7.1. Kiểm tra trust policy
+### 7.1. Checking trust policies
 
-Trust policy nên giới hạn:
+Trust policies should constrain:
 
-- Issuer được tin cậy.
-- Audience mà token phải hướng tới.
-- Subject hoặc workload identity cụ thể.
-- Repository, branch, workflow hoặc deployment environment nếu là CI/CD.
-- Cloud account, namespace, service account hoặc cluster.
-- Thời hạn và điều kiện phát hành token.
-- Quyền mà principal được nhận sau khi federation thành công.
+- Trusted issuer.
+- Intended token audience.
+- Specific subject or workload identity.
+- Repository, branch, workflow, or deployment environment for CI/CD.
+- Cloud account, namespace, service account, or cluster.
+- Token lifetime and issuance conditions.
+- Privileges the principal receives after successful federation.
 
-Không dùng wildcard rộng nếu có thể xác định subject cụ thể. Khi đổi repository, namespace, cluster hoặc provider, rà soát lại trust relationship.
+Avoid broad wildcards whenever specific subjects can be named. Re-evaluate trust relationships whenever switching repositories, namespaces, clusters, or providers.
 
-## 8. Quản lý credential và secret
+## 8. Managing credentials and secrets
 
-Khi không thể dùng workload identity hoặc federation, credential phải được quản lý như tài sản nhạy cảm.
+When workload identity or federation is unavailable, manage credentials as sensitive assets.
 
-Nguyên tắc:
+Principles:
 
-- Lưu secret trong secret manager hoặc vault được phê duyệt.
-- Không commit secret vào repository hoặc file cấu hình.
-- Không nhúng credential vào container image, package hoặc artifact.
-- Không ghi token, password hoặc private key vào log.
-- Giới hạn quyền đọc secret cho đúng workload và môi trường.
-- Dùng credential riêng cho từng consumer.
-- Đặt thời hạn và chính sách xoay vòng.
-- Theo dõi việc đọc, cập nhật, xuất và thu hồi secret.
-- Tránh truyền secret thủ công qua chat, email hoặc ticket.
-- Có quy trình thu hồi session và token đã phát hành khi cần.
+- Store secrets in an approved secret manager or vault.
+- Never commit secrets to repositories or config files.
+- Never bake credentials into container images, packages, or artifacts.
+- Never log tokens, passwords, or private keys.
+- Restrict secret read permissions to the exact workload and environment.
+- Use dedicated credentials per consumer.
+- Enforce expirations and rotation policies.
+- Audit secret reads, updates, exports, and revocations.
+- Avoid passing secrets manually via chat, email, or tickets.
+- Maintain procedures to revoke active sessions and issued tokens when needed.
 
-Biến môi trường và mounted file có thể thuận tiện nhưng cần kiểm soát quyền truy cập tiến trình, debug dump, crash report và công cụ quan sát. Không cho phép người dùng hoặc workload không liên quan đọc cấu hình runtime chứa secret.
+Environment variables and mounted files are convenient, yet require protecting process access, debug dumps, crash reports, and observability tools. Prevent unrelated users or workloads from reading runtime configurations holding secrets.
 
-### 8.1. Xoay vòng credential
+### 8.1. Credential rotation
 
-Quy trình rotation cần biết tất cả consumer trước khi thay credential:
+Rotation workflows must identify every consumer before swapping credentials:
 
-1. Xác định owner, consumer, target và dependency.
-2. Tạo credential mới với quyền tương đương hoặc hẹp hơn.
-3. Lưu credential mới trong vault hoặc cơ chế phân phối an toàn.
-4. Cập nhật workload và xác minh kết nối.
-5. Theo dõi lỗi xác thực và việc sử dụng credential cũ.
-6. Thu hồi credential cũ sau khi chuyển đổi.
-7. Kiểm tra session, token hoặc cache liên quan.
-8. Cập nhật inventory và bằng chứng hoàn tất.
+1. Identify owner, consumers, targets, and dependencies.
+2. Create a new credential with equivalent or narrower privileges.
+3. Store the new credential in the vault or secure distribution mechanism.
+4. Update workloads and verify connectivity.
+5. Monitor authentication errors and residual usage of the old credential.
+6. Revoke the old credential after cutover.
+7. Check associated sessions, tokens, or caches.
+8. Update inventory and completion evidence.
 
-Không để hai credential cùng hoạt động vô thời hạn trong thời gian chuyển đổi. Với certificate hoặc khóa ký, cần tính tới trust chain, thời gian overlap, khả năng rollback và tác động tới consumer.
+Do not leave both credentials active indefinitely during cutover. For certificates or signing keys, account for trust chains, overlap windows, rollback readiness, and consumer impact.
 
-### 8.2. Credential bị lộ
+### 8.2. Compromised credentials
 
-Khi nghi ngờ credential service account bị lộ:
+When a service account credential is suspected exposed:
 
-- Xác định principal, issuer, scope, consumer và tài nguyên có thể truy cập.
-- Thu hồi hoặc vô hiệu hóa credential và trust relationship liên quan.
-- Hủy session hoặc token có thể tiếp tục hoạt động.
-- Kiểm tra audit log và dấu hiệu sử dụng bất thường.
-- Xác định workload, image, pipeline hoặc repository có thể chứa bản sao.
-- Phát hành credential thay thế với scope tối thiểu.
-- Cập nhật mọi consumer và xác minh credential cũ không còn được chấp nhận.
-- Kiểm tra hành động tạo quyền hoặc credential mới trong khoảng thời gian bị ảnh hưởng.
-- Cập nhật inventory và khắc phục nguyên nhân lộ lọt.
+- Identify principal, issuer, scope, consumers, and accessible resources.
+- Revoke or disable the credential and related trust relationships.
+- Terminate any sessions or tokens that could stay active.
+- Inspect audit logs for anomalous usage.
+- Locate workloads, images, pipelines, or repositories that might hold copies.
+- Issue a replacement credential with minimal scope.
+- Update all consumers and verify the old credential is no longer accepted.
+- Audit any privilege or credential creation actions during the exposure window.
+- Update inventory and fix the root cause of leakage.
 
-Không chỉ xóa secret khỏi cấu hình rồi coi sự cố đã được xử lý. Credential đã lộ cần được thu hồi tại issuer hoặc hệ thống đích.
+Never simply remove a secret from config and consider the incident closed. Exposed credentials must be revoked at the issuer or target system.
 
-## 9. Service account trên Kubernetes
+## 9. Service accounts in Kubernetes
 
-Trong Kubernetes, ServiceAccount cung cấp danh tính cho Pod. Pod có thể dùng token của ServiceAccount để gọi Kubernetes API hoặc dịch vụ bên ngoài nếu token được cấu hình cho mục đích đó.
+In Kubernetes, a ServiceAccount provides identity to a Pod. Pods can use ServiceAccount tokens to call the Kubernetes API or external services if configured for that purpose.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- ServiceAccount nào được gán cho từng Pod?
-- Pod có đang dùng default ServiceAccount không?
-- Có cần tự động mount token hay không?
-- Role và ClusterRole cấp những verb, resource và namespace nào?
-- RoleBinding hoặc ClusterRoleBinding nào gắn principal với quyền?
-- Workload có thể tạo Pod dùng ServiceAccount khác không?
-- Có quyền đọc Secret hoặc tạo privileged workload không?
-- Token có audience và thời hạn phù hợp không?
-- Namespace có được phân tách theo mức tin cậy không?
+- Which ServiceAccount is assigned to each Pod?
+- Are Pods running under the `default` ServiceAccount?
+- Is automatic token mounting necessary?
+- Which verbs, resources, and namespaces do Roles and ClusterRoles grant?
+- Which RoleBindings or ClusterRoleBindings attach principals to privileges?
+- Can a workload create Pods running under a different ServiceAccount?
+- Does it hold permission to read Secrets or launch privileged workloads?
+- Do tokens enforce suitable audiences and lifetimes?
+- Are namespaces isolated by trust level?
 
-Nguyên tắc:
+Principles:
 
-- Tạo ServiceAccount riêng cho workload cần quyền.
-- Tắt tự động mount token nếu workload không cần gọi API Kubernetes.
-- Dùng RoleBinding theo namespace khi đủ; tránh ClusterRoleBinding rộng.
-- Cấp đúng verb và resource cần thiết.
-- Dùng projected service account token có thời hạn và audience phù hợp khi nền tảng hỗ trợ.
-- Không lưu token lâu dài trong image hoặc repository.
-- Kiểm soát quyền tạo Pod, sửa ServiceAccount và gắn role.
-- Giám sát thay đổi RoleBinding, ClusterRoleBinding và service account token.
+- Create dedicated ServiceAccounts for workloads needing privileges.
+- Disable automatic token mounting when a workload does not call the Kubernetes API.
+- Use namespace-scoped RoleBindings whenever sufficient; avoid broad ClusterRoleBindings.
+- Grant only required verbs and resources.
+- Use projected service account tokens with bounded lifetimes and audiences where supported.
+- Never store long-lived tokens in images or repositories.
+- Govern permissions to create Pods, modify ServiceAccounts, and bind roles.
+- Monitor changes to RoleBindings, ClusterRoleBindings, and service account tokens.
 
-Quyền tạo workload có thể tạo đường nâng quyền gián tiếp. Một principal không có quyền đọc Secret vẫn có thể có khả năng tạo Pod chạy bằng ServiceAccount có quyền cao; vì vậy cần đánh giá cả quyền điều khiển workload và quyền gán danh tính.
+Workload creation rights can create indirect privilege escalation paths. A principal lacking direct Secret read permissions might still launch a Pod bound to a high-privilege ServiceAccount; assess both workload control and identity assignment privileges.
 
-## 10. Service account trên cloud
+## 10. Service accounts in the cloud
 
-Cloud IAM thường cung cấp service account hoặc service principal để workload gọi control plane và dịch vụ dữ liệu. Cần hiểu quan hệ giữa danh tính, role, resource policy và trust policy.
+Cloud IAM provides service accounts or service principals for workloads calling control planes and data services. Understand the interplay of identities, roles, resource policies, and trust policies.
 
-Các câu hỏi rà soát:
+Review questions:
 
-- Workload nào được gắn với identity?
-- Ai có thể attach hoặc impersonate identity đó?
-- Role có wildcard hoặc quyền quản trị không?
-- Có quyền tạo key hoặc phát hành token không?
-- Có cross-account trust hoặc delegation không?
-- Metadata service có thể truy cập từ workload không mong muốn không?
-- Quyền được kế thừa từ organization, project hoặc folder nào?
-- Log có thể xác định workload và principal thực hiện hành động không?
+- Which workloads attach to the identity?
+- Who can attach or impersonate that identity?
+- Do roles contain wildcards or admin permissions?
+- Does it hold permissions to create keys or mint tokens?
+- Is cross-account trust or delegation enabled?
+- Is the metadata service reachable from unintended workloads?
+- Which privileges inherit from organizations, projects, or folders?
+- Can logs trace actions back to the specific workload and principal?
 
-Không cấp quyền owner, administrator hoặc quyền tương đương chỉ để tránh lỗi triển khai. Tách quyền deploy, runtime, monitoring và data access. Khi có thể, dùng role theo tài nguyên cụ thể và token ngắn hạn.
+Never grant owner, administrator, or equivalent roles merely to clear deployment errors. Separate deploy, runtime, monitoring, and data-access permissions. Whenever possible, use resource-scoped roles and short-lived tokens.
 
-Nếu nền tảng có cơ chế impersonation, cần kiểm soát ai được impersonate principal nào, trong điều kiện nào và hành động đó được ghi log ra sao. Quyền impersonate service account có thể tương đương với việc nhận toàn bộ quyền của principal đó.
+Where platforms support impersonation, govern who can impersonate which principal, under what conditions, and how actions are logged. Permission to impersonate a service account can be equivalent to holding all privileges of that principal.
 
-## 11. Service account trong CI/CD và chuỗi cung ứng
+## 11. Service accounts in CI/CD and supply chains
 
-Pipeline thường cần truy cập repository, package registry, artifact store và môi trường triển khai. Danh tính pipeline có thể có quyền rất lớn nếu dùng token dài hạn hoặc role dùng chung.
+Pipelines often require access to repositories, package registries, artifact stores, and deployment environments. Pipeline identities can wield immense power if backed by long-lived tokens or shared roles.
 
-Thiết kế an toàn:
+Secure design:
 
-- Tách identity cho build, publish và deploy.
-- Ưu tiên OIDC federation thay cho cloud key tĩnh.
-- Giới hạn trust theo repository, branch, workflow và environment.
-- Dùng runner cô lập, hạn chế quyền filesystem và network.
-- Tách quyền sửa pipeline khỏi quyền phê duyệt release.
-- Chỉ cấp quyền production cho workflow được bảo vệ.
-- Giới hạn scope của package registry và artifact store.
-- Không để pull request từ nguồn không tin cậy truy cập secret production.
-- Ghi nhận principal, workflow, artifact và deployment event.
-- Thu hồi identity khi repository, runner hoặc dự án bị ngừng.
+- Separate identities for build, publish, and deploy.
+- Prefer OIDC federation over static cloud keys.
+- Constrain trust by repository, branch, workflow, and environment.
+- Use isolated runners with restricted filesystem and network privileges.
+- Separate pipeline-editing rights from release-approval rights.
+- Grant production access only to protected workflows.
+- Limit package registry and artifact store scopes.
+- Never expose production secrets to pull requests from untrusted sources.
+- Record principal, workflow, artifact, and deployment events.
+- Revoke identities when repositories, runners, or projects are retired.
 
-Một pipeline có thể không trực tiếp đọc dữ liệu khách hàng nhưng vẫn có quyền triển khai workload có thể đọc dữ liệu đó. Phải đánh giá đường tấn công qua artifact, image, deployment role và runtime identity.
+A pipeline might not read customer data directly yet still possess privileges to deploy workloads that can read that data. Evaluate attack paths across artifacts, images, deployment roles, and runtime identities.
 
-## 12. Service account cho database, queue và tích hợp
+## 12. Service accounts for databases, queues, and integrations
 
-### 12.1. Database account
+### 12.1. Database accounts
 
-Tách account đọc và ghi khi nghiệp vụ cho phép. Không dùng tài khoản DBA cho kết nối runtime thông thường. Giới hạn schema, bảng, view, stored procedure và thao tác cần thiết. Dùng credential riêng theo ứng dụng và môi trường; theo dõi kết nối, quyền mới và truy vấn bất thường.
+Separate read and write accounts where business logic permits. Never use DBA accounts for standard runtime connections. Restrict schemas, tables, views, stored procedures, and operations as needed. Use separate credentials per app and environment; monitor connections, new grants, and anomalous queries.
 
-### 12.2. Message queue và event bus
+### 12.2. Message queues and event buses
 
-Producer chỉ cần quyền publish vào topic hoặc queue được chỉ định; consumer chỉ cần quyền consume và ack. Không cấp quyền quản trị toàn bộ broker cho workload chỉ xử lý một luồng sự kiện.
+Producers need only publish permissions on designated topics or queues; consumers need only consume and ack permissions. Never grant broker-wide admin privileges to a workload processing a single event stream.
 
-Kiểm tra cả dead-letter queue, replay, subscription và quyền tạo consumer. Message có thể chứa dữ liệu tenant hoặc lệnh nghiệp vụ; consumer cần xác minh nguồn, schema và quyền tác động tới tài nguyên.
+Inspect dead-letter queues, replay, subscriptions, and consumer-creation rights. Messages may carry tenant data or business commands; consumers must validate source, schema, and resource impact authorization.
 
-### 12.3. Tích hợp bên thứ ba
+### 12.3. Third-party integrations
 
-Với API client hoặc integration account, ghi nhận nhà cung cấp, tenant, dữ liệu trao đổi, OAuth scope, credential reference, owner và cách thu hồi ở cả hai phía. Khi chấm dứt tích hợp, thu hồi API key, OAuth grant, webhook secret và tài khoản dịch vụ liên quan.
+For API clients or integration accounts, record vendor, tenant, exchanged data, OAuth scopes, credential reference, owner, and mutual revocation procedures. Upon ending an integration, revoke API keys, OAuth grants, webhook secrets, and related service accounts.
 
-## 13. Trust boundary và đường tấn công
+## 13. Trust boundaries and attack paths
 
-Service account thường tạo cầu nối giữa các vùng tin cậy. Một workload bị xâm nhập có thể dùng identity của nó để truy cập tài nguyên downstream. Nếu identity có quyền rộng hoặc có thể impersonate identity khác, phạm vi ảnh hưởng tăng lên.
+Service accounts routinely bridge trust zones. A compromised workload can leverage its identity to reach downstream resources. If the identity holds broad rights or can impersonate other identities, blast radius expands.
 
-Mô hình hóa đường đi:
+Path modeling:
 
-- **Nguồn:** workload, container, VM, pipeline hoặc repository.
-- **Principal:** service account hoặc workload identity.
-- **Credential / trust:** token, certificate, key hoặc federation.
-- **Permission:** role, scope, resource và action.
-- **Target:** API, database, cloud resource hoặc tenant.
-- **Mục tiêu cuối:** dữ liệu nhạy cảm, quyền quản trị, khả năng triển khai hoặc tạo credential mới.
+- **Source:** workload, container, VM, pipeline, or repository.
+- **Principal:** service account or workload identity.
+- **Credential / trust:** token, certificate, key, or federation.
+- **Permission:** role, scope, resource, and action.
+- **Target:** API, database, cloud resource, or tenant.
+- **End goal:** sensitive data, admin privileges, deployment capability, or minting new credentials.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
-    SRC[Repository hoặc runner bị xâm nhập] --> CI[CI workload]
+    SRC[Compromised repository or runner] --> CI[CI workload]
     CI -->|Federation trust| IDP[Identity provider]
-    IDP -->|Token ngắn hạn| SA[Deploy service account]
+    IDP -->|Short-lived token| SA[Deploy service account]
     SA -->|Deploy permission| CLOUD[Cloud control plane]
     CLOUD --> APP[Production workload]
     APP -->|Runtime identity| DB[(Customer database)]
@@ -383,72 +383,72 @@ flowchart LR
     APP -->|Access event| LOG
 ~~~
 
-Đường này minh họa vì sao quyền pipeline và runtime cần được phân tách. Nếu deploy identity có thể sửa IAM hoặc đọc database trực tiếp, một sự cố ở CI/CD có thể lan rộng hơn mục tiêu triển khai.
+This path illustrates why pipeline and runtime privileges must stay separated. If a deploy identity can edit IAM or read databases directly, a CI/CD compromise spreads beyond deployment goals.
 
-### 13.1. Các kiểu đường tấn công
+### 13.1. Attack path patterns
 
-- Lộ secret trong repository dẫn tới API hoặc cloud access.
-- Quyền tạo Pod cho phép gắn ServiceAccount có đặc quyền.
-- Quyền impersonate cho phép nhận token của principal khác.
-- Trust policy federation quá rộng cho phép workload ngoài dự kiến nhận token.
-- Service account dùng chung làm một workload bị xâm nhập ảnh hưởng các consumer khác.
-- Quyền đọc secret dẫn tới credential thứ cấp và truy cập downstream.
-- Pipeline bị sửa để phát hành workload chạy bằng runtime identity có quyền cao.
-- Quyền sửa audit policy hoặc log sink làm suy giảm khả năng điều tra.
+- Secret leaks in repositories leading to API or cloud access.
+- Pod-creation permissions enabling attachment of a privileged ServiceAccount.
+- Impersonation rights allowing token retrieval for another principal.
+- Overly broad federation trust policies issuing tokens to unintended workloads.
+- Shared service accounts causing a compromise in one consumer to impact others.
+- Secret-read permissions exposing secondary credentials and downstream access.
+- Tampered pipelines releasing workloads running under high-privilege runtime identities.
+- Permissions to alter audit policies or log sinks degrading forensic visibility.
 
-Xác minh từng cạnh bằng policy, cấu hình, log hoặc kiểm thử được phê duyệt. Không kết luận đường tấn công khả thi chỉ dựa vào tên role hoặc sơ đồ.
+Verify every edge using policies, configurations, logs, or approved tests. Never conclude an attack path is viable solely from role names or diagrams.
 
-## 14. Phát hiện và giám sát hoạt động service account
+## 14. Detecting and monitoring service account activity
 
-Log cần giúp xác định principal nào đã thực hiện hành động, từ workload nào, tới tài nguyên nào và theo quyền nào.
+Logs must identify which principal acted, from which workload, on which resource, and under which permissions.
 
-Các sự kiện cần ghi nhận:
+Events to record:
 
-- Tạo, sửa, vô hiệu hóa hoặc xóa service account.
-- Tạo, xoay vòng hoặc thu hồi key và certificate.
-- Gán hoặc thay đổi role, policy và trust relationship.
-- Phát hành token, impersonation và federation.
-- Đọc secret hoặc sử dụng credential.
-- Gọi API và thao tác trên dữ liệu nhạy cảm.
-- Thay đổi ServiceAccount, RoleBinding và ClusterRoleBinding.
-- Thay đổi pipeline, runner hoặc deployment identity.
-- Sử dụng identity từ nguồn, môi trường hoặc thời điểm bất thường.
+- Creation, modification, disablement, or deletion of service accounts.
+- Creation, rotation, or revocation of keys and certificates.
+- Assignment or modification of roles, policies, and trust relationships.
+- Token issuance, impersonation, and federation.
+- Secret reads or credential usage.
+- API calls and sensitive data operations.
+- Changes to ServiceAccounts, RoleBindings, and ClusterRoleBindings.
+- Changes to pipelines, runners, or deployment identities.
+- Identity usage from unusual sources, environments, or times.
 
-Trường log phù hợp:
+Recommended log fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Principal ID | Danh tính service account |
-| Workload identity | Workload, namespace, repository hoặc VM liên quan |
-| Issuer / audience | Nguồn phát hành và đối tượng nhận token |
-| Source context | IP, cluster, account hoặc runner đã xác minh |
-| Action | API hoặc hành động nghiệp vụ |
-| Resource | Tài nguyên bị tác động |
-| Permission context | Role, scope hoặc policy reference |
-| Timestamp | Thời điểm |
-| Result | Thành công, thất bại hoặc bị từ chối |
-| Correlation ID | Liên kết request và sự kiện |
+| Principal ID | Service account identity |
+| Workload identity | Associated workload, namespace, repository, or VM |
+| Issuer / audience | Token issuer and intended target |
+| Source context | Verified IP, cluster, account, or runner |
+| Action | API or business operation |
+| Resource | Impacted resource |
+| Permission context | Role, scope, or policy reference |
+| Timestamp | Event time |
+| Result | Success, failure, or denied |
+| Correlation ID | Correlates requests and events |
 
-Không ghi token, private key hoặc secret vào log. Bảo vệ audit log ở nơi principal được giám sát không thể tự ý sửa hoặc xóa. Phân tách quyền quản trị identity và quyền quản trị hệ thống log.
+Never write tokens, private keys, or secrets to logs. Store audit logs where monitored principals cannot alter or delete them. Separate identity admin permissions from logging system admin permissions.
 
-### 14.1. Tín hiệu cảnh báo
+### 14.1. Alert signals
 
-- Service account đăng nhập từ môi trường chưa từng được phê duyệt.
-- Token được phát hành cho audience hoặc subject bất thường.
-- Tài khoản bắt đầu truy cập tài nguyên mới.
-- Số lượng request, dữ liệu đọc hoặc thao tác ghi tăng đột biến.
-- Có hành động tạo key, role hoặc principal mới.
-- Workload sử dụng quyền quản trị không phù hợp chức năng.
-- Credential cũ vẫn được dùng sau rotation.
-- Identity hoạt động sau khi workload đã bị xóa.
-- Có nỗ lực impersonate service account khác.
-- Trust policy hoặc role binding thay đổi ngoài quy trình.
+- Service account authenticating from a previously unapproved environment.
+- Tokens issued for unusual audiences or subjects.
+- Account accessing new resources for the first time.
+- Spikes in request volume, data reads, or write operations.
+- Actions creating new keys, roles, or principals.
+- Workloads exercising admin privileges outside their function.
+- Old credentials still used post-rotation.
+- Identity activity after its workload was deleted.
+- Attempts to impersonate another service account.
+- Out-of-process changes to trust policies or role bindings.
 
-Cảnh báo cần gắn với owner và quy trình xử lý. Một tài khoản có hoạt động bất thường cần được xác minh trước khi khóa nếu việc khóa có thể làm gián đoạn dịch vụ trọng yếu; khi có dấu hiệu xâm nhập rõ ràng, kích hoạt quy trình containment đã được phê duyệt.
+Alerts must map to owners and response playbooks. Verify anomalous activity before locking an account if locking could disrupt critical services; when clear compromise indicators exist, trigger approved containment workflows.
 
-## 15. Vòng đời service account
+## 15. Service account lifecycle
 
-Service account cần được quản lý từ yêu cầu đến khi loại bỏ. Tài khoản không nên tồn tại chỉ vì chưa ai nhớ xóa nó.
+Service accounts must be governed from request to retirement. Accounts should not linger merely because nobody remembered to delete them.
 
 ~~~mermaid
 stateDiagram-v2
@@ -466,139 +466,139 @@ stateDiagram-v2
     Retired --> [*]
 ~~~
 
-### 15.1. Yêu cầu và phê duyệt
+### 15.1. Request and approval
 
-Yêu cầu tạo service account cần nêu:
+A service account creation request must specify:
 
-- Workload và mục đích sử dụng.
-- Owner nghiệp vụ và owner kỹ thuật.
-- Môi trường và tài nguyên đích.
-- Action, scope và quyền cần thiết.
-- Phương thức xác thực dự kiến.
-- Nguồn workload được phép nhận identity.
-- Thời hạn hoặc điều kiện rà soát.
-- Cách thu hồi và tác động khi tài khoản bị dừng.
+- Workload and business purpose.
+- Business owner and technical owner.
+- Target environment and resources.
+- Required actions, scopes, and permissions.
+- Intended authentication method.
+- Workload sources permitted to assume the identity.
+- Expiration or review conditions.
+- Revocation steps and impact if the account is stopped.
 
-Người phê duyệt cần kiểm tra nhu cầu, quyền và khả năng sử dụng danh tính hiện có. Không tạo account mới chỉ để tránh quy trình cấp quyền nếu một identity được quản lý phù hợp đã đáp ứng yêu cầu.
+Approvers must validate necessity, permissions, and whether an existing managed identity applies. Do not create new accounts merely to bypass privilege-granting workflows when a properly governed identity already fits.
 
-### 15.2. Provisioning và kích hoạt
+### 15.2. Provisioning and activation
 
-Tạo principal bằng hệ thống quản lý danh tính có thẩm quyền. Gán role tối thiểu, trust condition cụ thể và owner. Cấu hình workload sử dụng identity, kiểm tra đúng environment và ghi nhận metadata. Credential phải được phân phối qua cơ chế an toàn.
+Create the principal via an authoritative identity management system. Assign least-privilege roles, specific trust conditions, and owners. Configure the workload to use the identity, verify the environment, and record metadata. Distribute credentials exclusively through secure mechanisms.
 
-### 15.3. Rà soát định kỳ
+### 15.3. Periodic reviews
 
-Rà soát owner, consumer, permission, last used, trust source, credential và dependency. Tài khoản không có hoạt động cần được điều tra theo chu kỳ phù hợp với loại workload. Tài khoản có quyền cao cần rà soát thường xuyên hơn và có bằng chứng phê duyệt.
+Review owners, consumers, permissions, last-used dates, trust sources, credentials, and dependencies. Inactive accounts should be investigated on a cadence suited to workload type. High-privilege accounts require more frequent reviews and explicit approval evidence.
 
-### 15.4. Thu hồi và retirement
+### 15.4. Revocation and retirement
 
-Khi workload bị ngừng hoặc owner xác nhận không còn nhu cầu:
+When a workload is decommissioned or the owner confirms it is no longer needed:
 
-1. Xác định dependency và lịch dừng.
-2. Dừng cấp token hoặc credential mới.
-3. Thu hồi key, certificate, session và trust relationship.
-4. Xóa role binding hoặc permission không còn cần.
-5. Xác minh request sử dụng identity cũ bị từ chối.
-6. Kiểm tra log cho hoạt động sau thời điểm thu hồi.
-7. Cập nhật inventory và trạng thái retired.
+1. Identify dependencies and shutdown schedule.
+2. Halt issuance of new tokens or credentials.
+3. Revoke keys, certificates, sessions, and trust relationships.
+4. Remove obsolete role bindings or permissions.
+5. Verify requests using the old identity are rejected.
+6. Monitor logs for activity after the revocation timestamp.
+7. Update inventory and transition status to retired.
 
-Không xóa principal trước khi hiểu quan hệ phụ thuộc nếu việc xóa có thể làm mất khả năng điều tra hoặc gây gián đoạn ngoài dự kiến.
+Do not delete principals before understanding dependencies if deletion destroys forensic traceability or causes unexpected outages.
 
-## 16. Kiểm thử service account có phạm vi
+## 16. Scoped service account testing
 
-Kiểm thử cần xác minh quyền đúng và đường trust đúng mà không truy cập dữ liệu hoặc hệ thống ngoài phạm vi.
+Testing must verify proper permissions and trust paths without accessing out-of-scope data or systems.
 
-### 16.1. Ma trận kiểm thử
+### 16.1. Test matrix
 
-| Trường hợp | Kiểm tra | Kết quả mong đợi |
+| Case | Check | Expected result |
 |---|---|---|
-| Workload hợp lệ | Nhận identity và gọi tài nguyên được cấp | Được phép trong đúng scope |
-| Workload khác | Thử dùng trust relationship không dành cho nó | Bị từ chối |
-| Sai audience | Dùng token không dành cho service đích | Bị từ chối |
-| Sai namespace hoặc repository | Workload không khớp trust condition | Không nhận được token |
-| Quyền vượt scope | Gọi action hoặc resource không được cấp | Bị từ chối |
-| Credential hết hạn | Dùng token hoặc certificate hết hạn | Không được chấp nhận |
-| Credential bị thu hồi | Dùng key hoặc principal đã vô hiệu hóa | Bị từ chối |
-| Workload bị xóa | Kiểm tra identity và binding còn sót | Không còn đường truy cập |
-| Service account không owner | Rà soát nguồn và trách nhiệm | Được đưa vào backlog xử lý |
+| Legitimate workload | Obtains identity and calls granted resources | Allowed strictly within scope |
+| Different workload | Attempts to use a trust relationship not meant for it | Denied |
+| Wrong audience | Uses token not meant for target service | Denied |
+| Wrong namespace or repository | Workload fails trust conditions | Token not issued |
+| Out-of-scope permission | Calls ungranted action or resource | Denied |
+| Expired credential | Presents expired token or certificate | Rejected |
+| Revoked credential | Presents disabled key or principal | Denied |
+| Deleted workload | Checks residual identity and bindings | No remaining access paths |
+| Ownerless service account | Reviews origin and accountability | Placed in remediation backlog |
 
-### 16.2. Phương pháp kiểm tra
+### 16.2. Testing methods
 
-- Rà soát policy và role binding ở chế độ chỉ đọc.
-- Đối chiếu workload identity với workload đang chạy.
-- Kiểm tra secret reference và quyền đọc vault.
-- Xác minh audience, issuer, subject và expiry của token thử nghiệm.
-- Kiểm tra log cấp token và sử dụng API.
-- Dùng principal thử nghiệm trong tenant hoặc môi trường do tổ chức kiểm soát.
-- Kiểm tra quyền thu hồi và trạng thái sau rotation.
-- Xác minh một workload không thể impersonate principal ngoài phạm vi.
+- Review policies and role bindings in read-only mode.
+- Cross-check workload identities against running workloads.
+- Inspect secret references and vault read permissions.
+- Verify audience, issuer, subject, and expiry on test tokens.
+- Inspect token issuance and API usage logs.
+- Use test principals in organization-controlled tenants or environments.
+- Test revocation rights and post-rotation state.
+- Verify a workload cannot impersonate out-of-scope principals.
 
-### 16.3. Giới hạn an toàn
+### 16.3. Safety boundaries
 
-- Không dùng credential production thật trong test nếu không được phê duyệt.
-- Không sao chép secret hoặc token vào báo cáo.
-- Không thử truy cập dữ liệu khách hàng ngoài phạm vi.
-- Không thay đổi role hoặc xóa service account production trong kiểm thử thông thường.
-- Không tạo workload đặc quyền để chứng minh khả năng nâng quyền trên cluster thật.
-- Giới hạn request rate và thời gian.
-- Dừng khi phát hiện quyền truy cập vượt phạm vi và báo owner.
-- Lưu bằng chứng đã che dữ liệu nhạy cảm.
+- Never use real production credentials in testing without approval.
+- Never copy secrets or tokens into reports.
+- Never attempt to read out-of-scope customer data.
+- Never modify roles or delete production service accounts during routine testing.
+- Never deploy privileged workloads to prove escalation on live clusters.
+- Bound request rates and duration.
+- Halt upon discovering out-of-scope access and alert the owner.
+- Store redacted evidence removing sensitive data.
 
-Nếu cần kiểm thử hành vi có thể gây tác động lớn, dùng staging hoặc test environment có cấu hình tương đương và dữ liệu giả lập.
+For high-impact behavior testing, use staging or test environments with equivalent configs and synthetic data.
 
-## 17. Quản lý thay đổi và ngoại lệ
+## 17. Managing changes and exceptions
 
-Service account thay đổi khi workload được triển khai, chuyển môi trường, đổi owner, thêm dependency hoặc ngừng hoạt động. Mỗi thay đổi cần cập nhật inventory và policy.
+Service accounts evolve as workloads deploy, change environments, switch owners, add dependencies, or retire. Update inventory and policies with every change.
 
-Các sự kiện kích hoạt rà soát:
+Events triggering review:
 
-- Thêm hoặc xóa workload.
-- Đổi repository, branch, runner, cluster hoặc namespace.
-- Thay đổi cloud account, project hoặc subscription.
-- Thêm resource hoặc action vào role.
-- Thay đổi issuer, audience hoặc federation condition.
-- Thay đổi credential method, certificate hoặc secret.
-- Thêm nhà cung cấp hoặc tích hợp.
-- Thay đổi dữ liệu mà workload có thể truy cập.
-- Nhân sự hoặc nhóm owner thay đổi.
-- Ngừng ứng dụng hoặc migration sang identity mới.
+- Adding or deleting workloads.
+- Changing repositories, branches, runners, clusters, or namespaces.
+- Changing cloud accounts, projects, or subscriptions.
+- Adding resources or actions to roles.
+- Modifying issuers, audiences, or federation conditions.
+- Changing credential methods, certificates, or secrets.
+- Adding vendors or integrations.
+- Changing data accessible to the workload.
+- Changes in personnel or owning teams.
+- Retiring apps or migrating to new identities.
 
-Nếu chưa thể loại bỏ credential tĩnh hoặc tách service account dùng chung, ghi nhận ngoại lệ gồm lý do, phạm vi, owner, kiểm soát bù, hạn xử lý và điều kiện đóng ngoại lệ. Không để ngoại lệ không có ngày rà soát.
+If static credentials cannot yet be eliminated or shared service accounts cannot yet be split, record an exception detailing rationale, scope, owner, compensating controls, expiration date, and closure criteria. Never leave exceptions without a review date.
 
-Các chỉ số quản lý có thể gồm:
+Management metrics may include:
 
-- Tỷ lệ service account có owner và workload rõ ràng.
-- Tỷ lệ identity dùng managed identity hoặc federation.
-- Số tài khoản có quyền wildcard hoặc admin.
-- Số credential tĩnh quá hạn hoặc không có rotation policy.
-- Số account không có consumer hoặc last-used evidence.
-- Thời gian thu hồi identity sau khi workload ngừng.
-- Số trust relationship có wildcard hoặc subject quá rộng.
-- Số sự kiện impersonation hoặc token issuance bất thường.
-- Tỷ lệ service account có audit log đầy đủ.
-- Số ngoại lệ quá hạn.
+- Percentage of service accounts with clear owners and workloads.
+- Percentage of identities using managed identity or federation.
+- Count of accounts holding wildcard or admin privileges.
+- Count of overdue static credentials or those lacking rotation policies.
+- Count of accounts lacking consumers or last-used evidence.
+- Time to revoke identity after workload retirement.
+- Count of trust relationships with wildcards or overly broad subjects.
+- Count of anomalous impersonation or token issuance events.
+- Percentage of service accounts with full audit logging.
+- Count of overdue exceptions.
 
-Chỉ số cần được diễn giải cùng bối cảnh. Một tỷ lệ federation cao không chứng minh trust policy đúng; một tài khoản có owner vẫn có thể có quyền quá rộng.
+Interpret metrics in context. High federation adoption does not prove trust policies are accurate; an owned account may still hold excessive permissions.
 
-## 18. Ví dụ: service account cho order worker
+## 18. Example: service account for an order worker
 
-Một nền tảng thương mại có worker đọc message từ queue đơn hàng, truy vấn một số trường trong database và gọi API vận chuyển. Worker chạy trên Kubernetes production.
+An e-commerce platform runs a worker consuming messages from an order queue, querying specific database fields, and calling a shipping API. The worker runs on production Kubernetes.
 
-Thiết kế ban đầu dùng một service account chung cho nhiều worker, có quyền đọc nhiều secret và truy cập toàn bộ database. Nếu một worker bị xâm nhập, tác nhân có thể dùng credential chung để gọi API khác và đọc dữ liệu không liên quan.
+The initial design used a single shared service account across multiple workers, holding permission to read many secrets and access the entire database. If one worker were compromised, an attacker could use the shared credential to call unrelated APIs and read unrelated data.
 
-Thiết kế được cải thiện:
+Improved design:
 
-1. Tạo workload identity riêng cho order-worker.
-2. Ràng buộc identity với namespace và ServiceAccount cụ thể.
-3. Dùng projected token có audience và thời hạn phù hợp.
-4. Chỉ cho phép consume queue đơn hàng.
-5. Cấp database role chỉ đọc các view cần thiết.
-6. Cấp API scope cập nhật shipment cho đối tác được chỉ định.
-7. Không cho worker đọc secret của workload khác.
-8. Ghi log principal, queue, resource và action.
-9. Gắn owner kỹ thuật là nhóm Commerce Platform và owner nghiệp vụ là nhóm Order Operations.
-10. Có quy trình thu hồi identity khi worker bị thay thế hoặc namespace bị ngừng.
+1. Create a dedicated workload identity for `order-worker`.
+2. Bind the identity to a specific namespace and ServiceAccount.
+3. Use projected tokens with appropriate audience and lifetime.
+4. Permit consuming solely the order queue.
+5. Grant a database role reading only needed views.
+6. Grant API scopes updating shipments for the designated partner.
+7. Deny the worker from reading secrets belonging to other workloads.
+8. Log principal, queue, resource, and action.
+9. Assign Commerce Platform as technical owner and Order Operations as business owner.
+10. Maintain revocation steps when the worker is replaced or the namespace is retired.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart LR
@@ -613,74 +613,73 @@ flowchart LR
     API -->|Shipment status| POD
 ~~~
 
-Nếu Pod bị xâm nhập, danh tính chỉ mở quyền tới queue, view dữ liệu và API đã chỉ định. Nhóm có thể thu hồi identity mà không cần thay credential của các worker khác. Audit log giúp xác định các request được thực hiện bởi principal này và hỗ trợ điều tra.
+If the Pod is compromised, the identity exposes access solely to the designated queue, data views, and API. The team can revoke the identity without rotating credentials for other workers. Audit logs pinpoint requests made by this principal to aid investigations.
 
-## 19. Sai lầm thường gặp
+## 19. Common mistakes
 
-**Dùng service account mặc định cho mọi workload.** Các workload kế thừa cùng quyền và cùng phạm vi ảnh hưởng. Tạo identity riêng theo ứng dụng và nhiệm vụ.
+**Using the default service account for every workload.** Workloads inherit identical privileges and blast radius. Create distinct identities per app and task.
 
-**Không có owner.** Khi credential bị lộ hoặc cần thu hồi, không ai chịu trách nhiệm. Gắn business owner và technical owner ngay từ lúc tạo.
+**No owner.** When credentials leak or need revocation, nobody is accountable. Assign business and technical owners upon creation.
 
-**Cấp quyền admin để tránh lỗi.** Quyền rộng khiến một workload bị xâm nhập có thể tác động toàn hệ thống. Xác định resource và action cần thiết.
+**Granting admin rights to clear errors.** Broad permissions let one compromised workload affect the entire system. Define exact resources and actions needed.
 
-**Dùng key tĩnh khi đã có workload identity.** Key dài hạn tăng nguy cơ lộ lọt và chi phí rotation. Ưu tiên managed identity hoặc federation khi phù hợp.
+**Using static keys when workload identity exists.** Long-lived keys elevate leakage risk and rotation overhead. Prefer managed identity or federation where appropriate.
 
-**Trust policy dùng wildcard rộng.** Workload ngoài dự kiến có thể nhận token. Ràng buộc issuer, subject, audience và nguồn cụ thể.
+**Overly broad wildcard trust policies.** Unintended workloads can obtain tokens. Bind exact issuers, subjects, audiences, and sources.
 
-**Chỉ kiểm tra quyền trực tiếp.** Quyền tạo Pod, sửa pipeline hoặc impersonate principal có thể dẫn tới quyền gián tiếp. Đánh giá toàn bộ đường tấn công.
+**Inspecting only direct permissions.** Rights to create Pods, edit pipelines, or impersonate principals create indirect privileges. Evaluate full attack paths.
 
-**Nhúng secret trong image hoặc repository.** Giá trị có thể tồn tại trong layer, history, cache và bản clone. Thu hồi credential và xử lý mọi bản sao.
+**Baking secrets into images or repositories.** Values persist in layers, history, caches, and clones. Revoke credentials and purge all copies.
 
-**Không tách môi trường.** Credential staging có thể truy cập production hoặc ngược lại. Tách principal và trust condition theo môi trường.
+**Not isolating environments.** Staging credentials can reach production or vice versa. Isolate principals and trust conditions per environment.
 
-**Không rà soát tài khoản cũ.** Workload đã xóa có thể để lại principal và credential còn hoạt động. Đối chiếu inventory với runtime và quy trình offboarding.
+**Failing to audit stale accounts.** Deleted workloads leave active principals and credentials behind. Reconcile inventory with runtime and offboarding processes.
 
-**Tin rằng token ngắn hạn không thể bị lạm dụng.** Token vẫn có thể được sử dụng trong thời gian hiệu lực. Giới hạn audience, scope, subject và theo dõi hành vi.
+**Assuming short-lived tokens cannot be abused.** Tokens remain usable throughout their validity window. Restrict audience, scope, subject, and monitor behavior.
 
-**Chỉ giám sát đăng nhập của con người.** Service account có thể thực hiện hành động đặc quyền mà không có tương tác người dùng. Thu thập audit event cho cả machine identity.
+**Monitoring only human logins.** Service accounts execute privileged actions without human interaction. Collect audit events for machine identities too.
 
-**Xóa tài khoản mà không kiểm tra dependency.** Có thể gây gián đoạn và mất dấu vết điều tra. Xác minh consumer, thu hồi có kế hoạch và lưu metadata retirement.
+**Deleting accounts without checking dependencies.** Causes outages and erases forensic trails. Verify consumers, revoke methodically, and retain retirement metadata.
 
-## 20. Checklist rà soát service account
+## 20. Service account review checklist
 
-- [ ] Đã kiểm kê service account trong IAM, cloud, Kubernetes, database, CI/CD và SaaS.
-- [ ] Mỗi principal có định danh, workload, môi trường và owner.
-- [ ] Business owner, technical owner và custodian được phân định.
-- [ ] Mỗi account chỉ phục vụ một workload hoặc nhiệm vụ có liên quan rõ ràng.
-- [ ] Quyền được giới hạn theo resource, action, scope và environment.
-- [ ] Không có quyền admin hoặc wildcard không có lý do được phê duyệt.
-- [ ] Managed identity hoặc federation được ưu tiên khi nền tảng hỗ trợ.
-- [ ] Trust policy giới hạn issuer, subject, audience và workload.
-- [ ] Credential tĩnh được lưu trong vault và có rotation/revocation policy.
-- [ ] Secret không nằm trong repository, image, artifact hoặc log.
-- [ ] Service account và credential được tách theo môi trường.
-- [ ] Kubernetes ServiceAccount, RoleBinding và token projection được rà soát.
-- [ ] Pipeline identity được tách khỏi runtime identity.
-- [ ] Database, queue và vendor integration có scope tối thiểu.
-- [ ] Có log cho token issuance, impersonation, permission change và API usage.
-- [ ] Có cảnh báo cho hành vi bất thường và credential cũ.
-- [ ] Có quy trình ứng phó khi workload hoặc credential bị xâm nhập.
-- [ ] Tài khoản mồ côi được xác minh trước khi thu hồi.
-- [ ] Thay đổi workload, owner và dependency kích hoạt rà soát.
-- [ ] Ngoại lệ có owner, kiểm soát bù và ngày xem xét.
+- [ ] Service accounts across IAM, cloud, Kubernetes, databases, CI/CD, and SaaS are inventoried.
+- [ ] Every principal has an identifier, workload, environment, and owner.
+- [ ] Business owner, technical owner, and custodian are defined.
+- [ ] Each account serves a single workload or clearly related task.
+- [ ] Permissions are scoped by resource, action, scope, and environment.
+- [ ] No admin or wildcard permissions exist without approved justification.
+- [ ] Managed identities or federation are preferred where supported.
+- [ ] Trust policies constrain issuer, subject, audience, and workload.
+- [ ] Static credentials live in vaults with rotation/revocation policies.
+- [ ] Secrets are absent from repositories, images, artifacts, and logs.
+- [ ] Service accounts and credentials are separated by environment.
+- [ ] Kubernetes ServiceAccounts, RoleBindings, and token projections are reviewed.
+- [ ] Pipeline identities are separated from runtime identities.
+- [ ] Database, queue, and vendor integrations hold minimal scopes.
+- [ ] Logs capture token issuance, impersonation, permission edits, and API usage.
+- [ ] Alerts detect anomalous behavior and stale credential usage.
+- [ ] Response procedures exist for workload or credential compromise.
+- [ ] Orphaned accounts are verified before revocation.
+- [ ] Workload, owner, and dependency changes trigger reviews.
+- [ ] Exceptions have owners, compensating controls, and review dates.
 
-## 21. Đầu ra cần có
+## 21. Expected outputs
 
-Một hoạt động quản lý service account nên tạo ra:
+A service account management effort should produce:
 
-1. **Service account inventory:** principal, loại, workload, môi trường, trạng thái và nguồn xác minh.
-2. **Ma trận sở hữu:** business owner, technical owner, IAM owner, custodian và approver.
-3. **Ma trận quyền:** resource, action, scope, context và quyền bị loại trừ.
-4. **Bản đồ trust relationship:** issuer, subject, audience, federation condition và workload binding.
-5. **Danh mục credential:** phương thức xác thực, secret reference, expiry, rotation và revocation.
-6. **Bản đồ dependency:** service account truy cập dịch vụ, dữ liệu và tài nguyên nào.
-7. **Đánh giá đường tấn công:** điểm bắt đầu, quyền trung gian, khả năng lan rộng và kiểm soát.
-8. **Kế hoạch kiểm thử:** principal thử nghiệm, positive/negative case và giới hạn.
-9. **Kế hoạch giám sát:** audit event, cảnh báo, chỉ số và owner xử lý.
-10. **Quy trình vòng đời:** yêu cầu, phê duyệt, provisioning, rà soát, thu hồi và retirement.
-11. **Danh sách ngoại lệ:** tài khoản dùng chung, key tĩnh, quyền rộng hoặc account chưa rõ owner.
+1. **Service account inventory:** principal, type, workload, environment, status, and verification source.
+2. **Ownership matrix:** business owner, technical owner, IAM owner, custodian, and approver.
+3. **Permission matrix:** resources, actions, scopes, contexts, and excluded privileges.
+4. **Trust relationship map:** issuers, subjects, audiences, federation conditions, and workload bindings.
+5. **Credential catalog:** authentication method, secret reference, expiry, rotation, and revocation.
+6. **Dependency map:** services, data, and resources accessed by each service account.
+7. **Attack path assessment:** starting points, intermediate privileges, lateral movement potential, and controls.
+8. **Test plan:** test principals, positive/negative cases, and boundaries.
+9. **Monitoring plan:** audit events, alerts, metrics, and alert owners.
+10. **Lifecycle workflow:** request, approval, provisioning, review, revocation, and retirement.
+11. **Exception register:** shared accounts, static keys, broad privileges, or accounts awaiting owner clarification.
 
-Các đầu ra cần liên kết được service account với workload thực tế, credential hoặc trust relationship mà nó sử dụng, quyền được cấp và tài nguyên có thể truy cập. Khi workload được triển khai hoặc ngừng hoạt động, nhóm có thể xác định identity nào cần tạo, thay đổi hoặc thu hồi.
+Outputs must connect each service account to real workloads, its credentials or trust relationships, granted permissions, and reachable resources. When workloads deploy or retire, teams can identify exactly which identities must be created, updated, or revoked.
 
-Service account là một phần quan trọng của bề mặt tấn công danh tính vì nó nối ứng dụng với dữ liệu và hạ tầng. Khi mỗi danh tính máy có owner rõ ràng, quyền tối thiểu, trust condition cụ thể, credential được quản lý và hoạt động được giám sát, tổ chức có thể giới hạn phạm vi ảnh hưởng của workload bị xâm nhập và giảm các đường leo thang quyền giữa các hệ thống.
-
+Service accounts are a vital part of the identity attack surface because they connect applications to data and infrastructure. When every machine identity has clear ownership, least privilege, explicit trust conditions, managed credentials, and monitored activity, organizations contain the blast radius of compromised workloads and curb privilege escalation paths across systems.

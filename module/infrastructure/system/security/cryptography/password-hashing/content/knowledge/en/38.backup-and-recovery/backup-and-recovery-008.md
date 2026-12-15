@@ -1,150 +1,150 @@
-# Kiểm tra hash sau restore: xác minh tính toàn vẹn và khả năng đăng nhập sau khôi phục
+# Post-restore hash verification: verifying integrity and login capability after recovery
 
-## 1. Vì sao database đã restore nhưng xác thực vẫn có thể hỏng?
+## 1. Why can authentication still fail after a database is restored?
 
-Một nền tảng học tập gặp sự cố lưu trữ và phải phục hồi database từ backup lúc 02:00. Bảng tài khoản, password hash và salt đều xuất hiện đầy đủ sau restore. Tuy nhiên người dùng vẫn không đăng nhập được: một số bản ghi Argon2id bị cắt do schema cũ, dịch vụ không truy cập được pepper trong KMS, hoặc phiên bản ứng dụng DR không còn hỗ trợ format bcrypt lịch sử.
+A learning platform suffers a storage outage and restores its database from a 02:00 backup. Account tables, password hashes, and salts all appear intact after the restore. Yet users still cannot sign in: several Argon2id records were truncated by an older schema, the service cannot reach the pepper inside KMS, or the DR application build no longer supports a legacy bcrypt format.
 
-Một tình huống khác còn nguy hiểm hơn: backup được tạo trước khi người dùng đổi mật khẩu. Khi khôi phục, verifier cũ quay lại database và mật khẩu cũ có thể được chấp nhận trở lại. Reset token đã dùng hoặc session đã thu hồi cũng có thể sống lại nếu các bảng liên quan được phục hồi từ snapshot cũ.
+Another scenario is even more dangerous: the backup predates users changing their passwords. Upon recovery, old verifiers return to the database and old passwords start working again. Redeemed reset tokens or revoked sessions can also resurrect if related tables are restored from the stale snapshot.
 
-Vì vậy, **kiểm tra hash sau restore** không chỉ là đếm số hàng trong bảng credential. Cần xác nhận:
+Therefore, **post-restore hash verification** means more than counting rows in the credential table. You must confirm:
 
-1. Backup đúng nguồn, toàn vẹn, xác thực được và giải mã được bằng khóa phù hợp.
-2. Schema và dữ liệu verifier được phục hồi đầy đủ, không bị cắt, biến đổi encoding hoặc lệch metadata.
-3. Ứng dụng có thể đọc và verify những format lịch sử được phép: Argon2id, bcrypt, scrypt và PBKDF2.
-4. Pepper/KMS, phiên bản secret và dependency mật mã tương thích với dữ liệu đã phục hồi.
-5. Luồng đăng nhập, MFA, reset và session giữ đúng trạng thái sau thời điểm restore.
-6. Các tác dụng phụ như email, SMS, webhook và thông báo không bị kích hoạt ngoài ý muốn trong môi trường thử nghiệm.
+1. The backup came from the right source, is intact, authenticated, and decrypts cleanly with the right key.
+2. Schemas and verifier data restored completely without truncation, encoding shifts, or metadata skew.
+3. The application can parse and verify permitted historical formats: Argon2id, bcrypt, scrypt, and PBKDF2.
+4. Peppers/KMS, secret versions, and cryptographic dependencies match the restored data.
+5. Login, MFA, reset, and session flows preserve proper post-restore state.
+6. Side effects like emails, SMS, webhooks, and notifications are never fired unintentionally inside test environments.
 
-Bài **“Kiểm tra hash sau restore”** thuộc chương **Backup và khôi phục** của mô-đun **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Mô-đun tập trung vào lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id/bcrypt/scrypt/PBKDF2, sử dụng salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập.
+The **"Post-Restore Hash Verification"** lesson belongs to the **Backup and Recovery** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The module covers storing and verifying passwords securely against offline guessing threats, distinguishing password hashing from general encryption, comparing Argon2id/bcrypt/scrypt/PBKDF2, applying salts, tuning computational cost, upgrading hashes, and protecting login flows.
 
-**Điểm cốt lõi:** một hash có cấu trúc hợp lệ chỉ chứng minh nó có thể được parse theo format; nó **không chứng minh** mật khẩu người dùng vẫn khớp. Muốn kiểm tra khả năng xác minh thực tế, cần credential canary hoặc fixture tổng hợp có password thử nghiệm được quản lý riêng.
+**Core point:** a structurally valid hash proves only that it parses cleanly under its format; it **does not prove** user passwords still match. To test actual verification behavior, use canary credentials or synthetic fixtures with separately managed test passwords.
 
-## 2. Ba câu hỏi khác nhau khi kiểm tra password hash sau restore
+## 2. Three distinct questions when checking password hashes post-restore
 
-Không gộp mọi phép kiểm tra vào một khái niệm “hash OK”.
+Never collapse every check into a single "hashes OK" label.
 
-| Loại kiểm tra | Câu hỏi cần trả lời | Bằng chứng phù hợp |
+| Check type | Question to answer | Appropriate evidence |
 | --- | --- | --- |
-| **Backup integrity/authenticity** | Backup có đúng artifact đã được tạo và không bị thay thế/sửa? | Chữ ký hoặc MAC của manifest, checksum, AEAD authentication, provenance |
-| **Verifier structure/metadata** | Bản ghi hash có đủ trường, đúng format, cost nằm trong giới hạn và không bị cắt? | Parser chính thức, schema constraints, thống kê metadata, kiểm tra định dạng |
-| **Password verification behavior** | Ứng dụng có xác minh đúng password ứng viên theo format lịch sử? | Canary credential hoặc fixture tổng hợp có password biết trước, verify bằng đúng library |
+| **Backup integrity/authenticity** | Is this backup the exact artifact created and free of substitution/tampering? | Manifest signature or MAC, checksums, AEAD authentication, provenance |
+| **Verifier structure/metadata** | Do hash records have complete fields, valid formats, bounded costs, and zero truncation? | Official parsers, schema constraints, metadata statistics, format audits |
+| **Password verification behavior** | Does the application accurately verify candidate passwords across historical formats? | Canary credentials or synthetic fixtures with known test passwords verified via the real library |
 
-Checksum của file backup không chứng minh backup được tạo từ database đáng tin nếu attacker có thể thay cả file lẫn checksum. Tương tự, parse thành công một chuỗi PHC không chứng minh digest chưa bị sửa. **Tính toàn vẹn của backup và tính đúng của verifier là hai lớp riêng.**
+A backup file checksum does not prove the backup came from a trusted database if attackers could replace both file and checksum. Similarly, successfully parsing a PHC string does not prove the digest wasn't altered. **Backup integrity and verifier correctness are two separate layers.**
 
-### 2.1. Những điều không thể suy ra chỉ từ database dump
+### 2.1. What cannot be inferred from a database dump alone
 
-- Không thể lấy password gốc từ Argon2id/bcrypt/scrypt/PBKDF2 hash.
-- Không thể xác nhận mọi mật khẩu người dùng bằng cách verify lại nếu không có password ứng viên hợp lệ.
-- Không thể kết luận hash đã an toàn chỉ vì có salt hoặc chuỗi trông giống PHC/MCF.
-- Không thể biết pepper đang dùng có khôi phục được chỉ bằng `pepper_key_id`; phải kiểm tra quyền truy cập KMS và key version.
-- Không thể kết luận session/token đã bị thu hồi vẫn hợp lệ sau restore nếu không xem xét trạng thái phiên và sự kiện bảo mật phát sinh sau backup.
+- You cannot recover original passwords from Argon2id/bcrypt/scrypt/PBKDF2 hashes.
+- You cannot verify every user's password without valid candidate passwords.
+- You cannot conclude a hash is safe simply because it has a salt or looks like PHC/MCF.
+- You cannot know whether an active pepper is recoverable merely from `pepper_key_id`; verify KMS access and key versions.
+- You cannot assume revoked sessions/tokens stayed revoked post-restore without checking session state and post-backup security events.
 
-Không brute-force hash để kiểm tra backup. Không dùng danh sách mật khẩu phổ biến để thử trên dữ liệu người dùng thật. Các phép kiểm tra phải dựa trên **metadata, fixture tổng hợp và canary được phê duyệt**.
+Never brute-force hashes to test backups. Never run common password lists against real user records. Checks must rely on **metadata, synthetic fixtures, and approved canaries**.
 
-## 3. Threat model: backup password hash vẫn là dữ liệu nhạy cảm
+## 3. Threat model: password hash backups remain sensitive data
 
-Password hash là verifier một chiều, nhưng kẻ có bản dump có thể thử mật khẩu ngoại tuyến bằng phần cứng riêng. Rate limiting của endpoint đăng nhập không bảo vệ được bản backup đã bị sao chép.
+Password hashes are one-way verifiers, yet attackers holding a dump can guess passwords offline on private hardware. Login endpoint rate limits never protect a stolen backup copy.
 
-| Rủi ro | Ví dụ | Kiểm soát cần có |
+| Risk | Example | Required control |
 | --- | --- | --- |
-| Backup bị đọc trộm | Snapshot database được tải xuống máy cá nhân | Mã hóa backup, phân quyền, audit download, retention |
-| Backup bị thay thế | Attacker thay file backup và checksum cùng lúc | Manifest ký/MAC bằng khóa được bảo vệ riêng, provenance |
-| Backup bị hỏng | File bị cắt, block mất, object storage lỗi | Checksum, kiểm tra kích thước, restore drill |
-| Restore sai phiên bản | Code mới đọc dữ liệu cũ không đúng format | Versioned schema, fixture legacy, compatibility matrix |
-| Thiếu pepper | Database được restore nhưng KMS key version không sẵn | Backup/khôi phục secret riêng, kiểm tra key availability |
-| KDF metadata độc hại | `m`, `t`, `N` hoặc iterations bị đặt quá lớn | Allowlist profile, bounds trước khi chạy KDF |
-| Rollback credential | Password cũ hoặc reset token đã dùng sống lại | Credential version/epoch, event log và session invalidation |
-| Rò rỉ trong restore test | Hash/password canary bị ghi vào log hoặc gửi ra SaaS | Môi trường cô lập, dữ liệu synthetic, log allowlist |
-| Tác dụng phụ ngoài ý muốn | Restore test gửi email reset thật | Chặn egress, tắt worker/webhook, fake provider |
+| Stolen backup read | Database snapshot downloaded to a personal laptop | Backup encryption, access control, download audits, retention |
+| Substituted backup | Attacker swaps backup file and checksum together | Manifest signed/MACed under independently protected keys, provenance |
+| Corrupt backup | Truncated file, lost blocks, storage corruption | Checksums, size checks, restore drills |
+| Version mismatch on restore | Newer code misreads legacy record formats | Versioned schemas, legacy fixtures, compatibility matrix |
+| Missing pepper | Database restores while KMS key version is unavailable | Independent secret backup/recovery, key availability checks |
+| Malicious KDF metadata | `m`, `t`, `N`, or iterations set excessively high | Profile allowlists, bounds checks before running KDFs |
+| Credential rollback | Old passwords or consumed reset tokens resurrect | Credential versions/epochs, event logs, and session invalidation |
+| Leaks during restore testing | Canary hashes/passwords logged or shipped to SaaS | Isolated environments, synthetic data, log allowlists |
+| Unintended side effects | Restore test sends real reset emails | Block egress, disable workers/webhooks, fake providers |
 
-**Mã hóa backup không thay password hashing.** Nếu attacker có cả backup đã giải mã và pepper/key liên quan, rủi ro dò đoán ngoại tuyến tăng đáng kể. Ngược lại, một database được mã hóa at-rest vẫn cần KDF phù hợp vì ứng dụng phải giải mã dữ liệu khi vận hành và bản dump có thể bị lộ ở một lớp khác.
+**Backup encryption does not replace password hashing.** If an attacker steals both decrypted backups and related peppers/keys, offline guessing exposure rises sharply. Conversely, an encrypted-at-rest database still needs proper KDFs because the app decrypts data during normal operations and dumps can leak at other layers.
 
-## 4. Chuẩn bị artifact backup: xác thực trước khi restore
+## 4. Preparing backup artifacts: authenticate before restoring
 
-Trước khi chạy restore, xác định chính xác artifact, thời điểm, nguồn, phiên bản schema và dependency liên quan.
+Before running a restore, confirm the exact artifact, timestamp, provenance, schema version, and dependencies.
 
-### 4.1. Manifest backup nên mô tả gì?
+### 4.1. What should a backup manifest describe?
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `backup_id` | Định danh duy nhất của bản backup |
-| `source_environment` | Production/staging/region/cluster nguồn |
-| `created_at_utc` | Thời điểm snapshot bắt đầu/kết thúc |
-| `database_name` và scope | Database/schema/table được backup |
-| `schema_version` | Phiên bản migration/schema |
-| `application_release` | Phiên bản ứng dụng tạo hoặc quản lý dữ liệu |
-| `crypto_profile_registry_version` | Danh sách profile verifier được hỗ trợ tại thời điểm tạo |
-| `object_size` và checksum | Phát hiện file bị cắt hoặc thay đổi |
-| `encryption_key_id` | Định danh khóa mã hóa backup, không phải key material |
-| `manifest_signature` hoặc MAC | Xác thực manifest từ nguồn tin cậy |
-| `restore_point` / WAL range | Xác định điểm phục hồi và tính nhất quán giao dịch |
+| `backup_id` | Unique backup identifier |
+| `source_environment` | Source production/staging/region/cluster |
+| `created_at_utc` | Snapshot start/end timestamps |
+| `database_name` and scope | Backed-up databases/schemas/tables |
+| `schema_version` | Migration/schema version |
+| `application_release` | Application version creating or managing the data |
+| `crypto_profile_registry_version` | Supported verifier profiles at backup creation |
+| `object_size` and checksum | Detect file truncation or modification |
+| `encryption_key_id` | Backup encryption key identifier, never key material |
+| `manifest_signature` or MAC | Authenticate manifest from trusted origin |
+| `restore_point` / WAL range | Define recovery point and transactional consistency |
 
-Manifest là metadata, không nên chứa password hash, password, pepper hoặc token. Chữ ký/MAC cần được bảo vệ tách khỏi quyền ghi artifact; nếu cùng một principal có thể sửa backup và tạo chữ ký mới, lớp xác thực mất ý nghĩa.
+Manifests are metadata and must never hold password hashes, passwords, peppers, or tokens. Signing/MAC keys must be protected separately from artifact write permissions; if one principal can both alter backups and re-sign manifests, authentication is defeated.
 
-### 4.2. Checksum khác chữ ký
+### 4.2. Checksums differ from signatures
 
-- **Checksum/hash file** như SHA-256 phát hiện thay đổi ngẫu nhiên khi giá trị tham chiếu được bảo vệ.
-- **MAC/chữ ký số** cung cấp bằng chứng xác thực nguồn tạo khi khóa ký được quản lý độc lập.
-- **AEAD authentication tag** xác minh tính xác thực/toàn vẹn ciphertext theo khóa và associated data; vẫn cần quản lý key và provenance.
+- **File checksums/hashes** like SHA-256 catch accidental corruption when the reference digest is protected.
+- **MACs/digital signatures** prove origin authenticity when signing keys are managed independently.
+- **AEAD authentication tags** verify ciphertext authenticity/integrity under the key and associated data; key management and provenance still apply.
 
-Không ghi checksum vào cùng một thư mục có quyền sửa giống backup rồi coi đó là bằng chứng chống attacker. Lưu manifest/chữ ký ở hệ thống có quyền ghi riêng, audit và retention phù hợp.
+Never drop checksums into the same writable directory as backups and treat that as attacker-resistant proof. Store manifests/signatures in systems with separate write rights, auditing, and retention.
 
-### 4.3. Kiểm tra mã hóa và khóa backup
+### 4.3. Checking backup encryption and keys
 
-Trước restore:
+Prior to restore:
 
-1. Xác nhận `encryption_key_id` tồn tại và principal khôi phục được cấp quyền đúng phạm vi.
-2. Thử giải mã/kiểm tra authentication tag bằng quy trình được phê duyệt.
-3. Không xuất khóa mã hóa backup ra log hoặc file tạm không bảo vệ.
-4. Kiểm tra rotation/retention: khóa cũ có còn được giữ theo chính sách để giải mã backup cũ không?
-5. Ghi lại ai đã truy cập artifact và thời điểm nào.
+1. Confirm `encryption_key_id` exists and the restore principal holds properly scoped permissions.
+2. Test decryption / verify authentication tags using approved workflows.
+3. Never write backup encryption keys to logs or unprotected temp files.
+4. Check rotation/retention: are old key versions still retained per policy to decrypt older backups?
+5. Audit who accessed the artifact and when.
 
-Khóa mã hóa backup và **pepper dùng trong password hashing là hai loại secret khác nhau**. Đừng mặc định khôi phục được một khóa thì có thể verify mọi password hash.
+Backup encryption keys and **password hashing peppers are distinct secret types**. Never assume recovering one key enables verifying every password hash.
 
-## 5. Restore trong môi trường cô lập trước khi đưa dịch vụ trở lại
+## 5. Restore in an isolated environment before returning to service
 
-Không nên thử nghiệm restore production backup trên một môi trường có thể gửi email, SMS, webhook, push notification hoặc kết nối tới dịch vụ thật.
+Never test production backup restores in an environment capable of dispatching emails, SMS, webhooks, push notifications, or reaching live services.
 
 ### 5.1. Isolation checklist
 
-- Dùng cluster/database đích riêng, network segment riêng và danh tính dịch vụ giới hạn.
-- Chặn outbound network theo mặc định; chỉ mở endpoint cần thiết cho artifact, KMS và telemetry nội bộ đã duyệt.
-- Tắt scheduler, email/SMS worker, webhook, event consumer và background jobs có tác dụng phụ.
-- Dùng provider giả lập cho reset email, MFA delivery và notification.
-- Không cho người dùng thật hoặc nhân viên sử dụng tài khoản production đăng nhập vào môi trường restore test.
-- Bảo vệ snapshot, log, terminal output và báo cáo; không đưa verifier đầy đủ vào ticket.
-- Đặt thời hạn cho môi trường thử nghiệm và xóa artifact theo quy trình sau khi kiểm tra.
+- Dedicated target cluster/database, isolated network segment, and constrained service identity.
+- Default-deny outbound network; open only approved endpoints for artifacts, KMS, and internal telemetry.
+- Disable schedulers, email/SMS workers, webhooks, event consumers, and side-effect background jobs.
+- Wire fake providers for password resets, MFA delivery, and notifications.
+- Block real users or employees from logging into the restore-test environment using production accounts.
+- Protect snapshots, logs, terminal output, and reports; never paste full verifiers into tickets.
+- Set a clear TTL for test environments and purge artifacts cleanly post-verification.
 
-### 5.2. Vì sao không nên kết nối restore test với production?
+### 5.2. Why never connect restore tests to production?
 
-Một bản backup có thể chứa reset token chưa hết hạn, queued jobs chưa được xử lý, webhook event hoặc session còn hiệu lực ở thời điểm snapshot. Nếu môi trường test kết nối tới provider thật, việc khởi động worker có thể gửi lại thông báo, tiêu thụ token, tạo giao dịch hoặc phát hành session không mong muốn.
+Backups may hold unexpired reset tokens, queued background jobs, webhook events, or active sessions from snapshot time. Connecting a test environment to live providers lets workers resend notifications, redeem tokens, trigger transactions, or issue unintended sessions.
 
-**Tách biệt network và danh tính** là lớp bảo vệ quan trọng. Chỉ đặt `APP_ENV=test` không đủ nếu credentials production vẫn có sẵn trong biến môi trường.
+**Network and identity isolation** provide the real boundary. Setting `APP_ENV=test` alone fails if production credentials sit in environment variables.
 
-## 6. Kiểm tra schema và dữ liệu credential sau restore
+## 6. Post-restore schema and credential data validation
 
-Trước khi chạy bất kỳ KDF đắt tiền nào, xác minh schema và dữ liệu cơ bản:
+Before executing expensive KDFs, verify schema and foundational data integrity:
 
-1. Các bảng credential, account và metadata tồn tại đúng phiên bản.
-2. Primary key/foreign key và quan hệ account–credential không bị mất.
-3. Verifier không bị cắt, null ngoài dự kiến hoặc chuyển encoding.
-4. Scheme/profile ID khớp prefix/format và registry server.
-5. Cost parameters thuộc allowlist đã phê duyệt.
-6. Input policy version, pepper key ID và timestamp còn nguyên.
-7. Không có bản ghi credential mồ côi, trùng hoặc nhiều verifier hoạt động trái chính sách.
+1. Credential, account, and metadata tables exist at expected versions.
+2. Primary/foreign keys and account–credential links remain intact.
+3. Verifiers are untruncated, free of unexpected nulls, and free of encoding conversions.
+4. Scheme/profile IDs match prefixes/formats and the server registry.
+5. Cost parameters sit within approved allowlists.
+6. Input policy versions, pepper key IDs, and timestamps remain intact.
+7. Zero orphaned, duplicate, or policy-violating active verifiers exist.
 
-### 6.1. Truy vấn tổng hợp, không xuất verifier
+### 6.1. Aggregate queries, never dump verifiers
 
-Ví dụ SQL PostgreSQL (tên bảng/cột cần điều chỉnh theo schema thực tế):
+PostgreSQL example (adapt table/column names to your schema):
 
 ```sql
--- Đếm bản ghi theo profile; không trả password hash.
+-- Count records by profile; never return password hashes.
 SELECT scheme_id, input_policy_version, COUNT(*) AS total
 FROM password_credentials
 GROUP BY scheme_id, input_policy_version
 ORDER BY total DESC;
 
--- Phát hiện các trường bắt buộc bị thiếu.
+-- Detect missing required fields.
 SELECT
     COUNT(*) FILTER (WHERE verifier IS NULL) AS missing_verifier,
     COUNT(*) FILTER (WHERE scheme_id IS NULL OR scheme_id = '') AS missing_scheme,
@@ -155,25 +155,25 @@ SELECT
     COUNT(*) FILTER (WHERE hash_revision < 1) AS bad_hash_revision
 FROM password_credentials;
 
--- Kiểm tra verifier vượt trần kỹ thuật; chỉ trả số lượng.
+-- Check verifiers exceeding technical bounds; return counts only.
 SELECT COUNT(*) AS oversized_records
 FROM password_credentials
 WHERE octet_length(verifier) > 1024;
 ```
 
-Các ngưỡng `1024`, tên bảng và cột chỉ là ví dụ. **Không áp một trần cố định nếu format hợp lệ của hệ thống dài hơn**. Trước khi dùng truy vấn, đối chiếu schema thực tế và kiểm thử trên môi trường cô lập.
+The `1024` threshold, table names, and columns are examples. **Never enforce a fixed ceiling if valid system formats run longer.** Align queries to your exact schema and test in isolation beforehand.
 
-### 6.2. Kiểm tra quan hệ account–credential
+### 6.2. Checking account–credential relationships
 
 ```sql
--- Credential không có account tương ứng.
+-- Credentials lacking a matching account.
 SELECT COUNT(*) AS orphan_credentials
 FROM password_credentials pc
 LEFT JOIN accounts a ON a.account_id = pc.account_id
 WHERE a.account_id IS NULL;
 
--- Account có trạng thái yêu cầu password nhưng không có credential.
--- Điều kiện này phụ thuộc mô hình account thực tế.
+-- Accounts requiring password auth yet lacking a credential.
+-- Condition depends on actual account model.
 SELECT COUNT(*) AS missing_required_credentials
 FROM accounts a
 LEFT JOIN password_credentials pc ON pc.account_id = a.account_id
@@ -181,71 +181,71 @@ WHERE a.password_auth_enabled = TRUE
   AND pc.account_id IS NULL;
 ```
 
-Nếu ứng dụng hỗ trợ SSO/passkey-only, không được coi mọi account không có password credential là lỗi. Query phải phản ánh **mô hình xác thực thật**, không ép tạo mật khẩu mặc định.
+If the app supports SSO/passkey-only users, do not flag every account without a password credential as broken. Queries must match your **real authentication model** without forcing default passwords.
 
-### 6.3. Kiểm tra không làm biến đổi verifier
+### 6.3. Verify verifiers were never mangled
 
-Các chuỗi PHC/MCF có thể phân biệt hoa/thường và encoding. Không chạy `LOWER()`, `TRIM()`, Unicode normalization hoặc chuyển collation lên verifier. Nếu dữ liệu được xuất/nhập qua CSV hoặc spreadsheet, cần kiểm tra nguy cơ tự chuyển kiểu, cắt chuỗi, loại ký tự `$`, `+`, `/` hoặc biến đổi dấu cách.
+PHC/MCF strings can be case-sensitive and encoding-sensitive. Never apply `LOWER()`, `TRIM()`, Unicode normalization, or collation conversions to verifiers. If data passed through CSV or spreadsheets, check for type coercion, truncation, stripped `$`, `+`, `/` characters, or altered whitespace.
 
-## 7. Xác minh format và giới hạn cost trước khi chạy KDF
+## 7. Format validation and cost bounds before invoking KDFs
 
-Một restore có thể chứa hash cũ hoặc dữ liệu bị sửa. Đừng gọi KDF trực tiếp trên mọi chuỗi chỉ vì chúng nằm trong cột `verifier`.
+Restores may hold legacy hashes or tampered data. Never pass arbitrary strings from the `verifier` column straight into a KDF.
 
-### 7.1. Allowlist profile
+### 7.1. Profile allowlist
 
-| Profile | Metadata cần đọc | Điều cần kiểm tra |
+| Profile | Metadata to parse | What to verify |
 | --- | --- | --- |
-| Argon2id PHC | Variant, version, `m/t/p`, salt, digest | Phiên bản hỗ trợ, kích thước, memory/time/parallelism trong bounds |
-| bcrypt | Prefix/variant, cost, payload | Variant được thư viện hỗ trợ, cost nằm trong tập profile legacy cho phép |
-| scrypt | `N/r/p`, salt, output length | Tham số hợp lệ, memory cap và giới hạn concurrency |
-| PBKDF2 | PRF, iterations, salt, digest length | PRF được phép, iterations có bounds, output length đúng |
-| Unknown/ambiguous | Không đủ provenance | Không tự đoán thuật toán hoặc chạy thử nhiều verifier |
+| Argon2id PHC | Variant, version, `m/t/p`, salt, digest | Supported version, lengths, memory/time/parallelism within bounds |
+| bcrypt | Prefix/variant, cost, payload | Supported library variant, cost inside approved legacy profile set |
+| scrypt | `N/r/p`, salt, output length | Valid parameters, memory cap, and concurrency limits |
+| PBKDF2 | PRF, iterations, salt, digest length | Permitted PRF, bounded iterations, exact output length |
+| Unknown/ambiguous | Insufficient provenance | Never guess algorithms or trial-run multiple verifiers |
 
-**Giới hạn cost là yêu cầu availability và security.** Một chuỗi Argon2id có `m` cực lớn có thể khiến tiến trình hết RAM; PBKDF2 iterations cực cao có thể giữ CPU lâu; scrypt `N/r/p` không hợp lệ hoặc quá lớn có thể gây cạn tài nguyên. Chỉ profile do server phê duyệt mới được phép verify.
+**Cost bounds protect both availability and security.** An Argon2id string with massive `m` can OOM the process; astronomical PBKDF2 iterations can stall CPUs; malformed/oversized scrypt `N/r/p` values can exhaust resources. Only server-approved profiles may execute.
 
-### 7.2. Parser chính thức và validation ứng dụng
+### 7.2. Official parsers and application validation
 
-- Dùng parser/verify API được thư viện cung cấp, không tự triển khai Argon2/bcrypt/scrypt.
-- Đọc metadata theo format/version đã xác định và so với allowlist.
-- Đặt giới hạn tổng số phép KDF chạy đồng thời khi quét/canary.
-- Không để dữ liệu trong backup tự quyết định số RAM/CPU không giới hạn.
-- Nếu record malformed, ghi mã lỗi nội bộ và xử lý theo recovery; không fallback bằng cách thử MD5/SHA-1 hoặc nhiều cách encoding.
+- Use library-provided parsers/verify APIs; never hand-roll Argon2/bcrypt/scrypt.
+- Parse metadata per defined format/version and match against the allowlist.
+- Cap total concurrent KDF operations during scans/canary checks.
+- Never let backup-supplied data demand unbounded RAM/CPU.
+- For malformed records, record internal error codes and handle via recovery; never fall back to guessing MD5/SHA-1 or trying alternate encodings.
 
-### 7.3. Kiểm tra hash không đồng nghĩa kiểm tra password
+### 7.3. Checking hashes is not checking passwords
 
-Parser có thể xác nhận chuỗi Argon2id có cấu trúc đúng, salt và digest decode được. Nhưng nếu digest bị sửa một byte mà vẫn đúng độ dài, parser vẫn có thể chấp nhận format. **Chỉ phép verify với password ứng viên đã biết mới xác nhận cặp password–verifier hoạt động.** Với người dùng thật, ta không biết password và không nên cố đoán.
+A parser can confirm an Argon2id string is structurally sound with valid salt and digest lengths. Yet if a single byte of the digest flipped while keeping valid length, the parser still succeeds. **Only verification against a known candidate password proves the password–verifier pair works.** For real users, we don't know their passwords and must never try to guess them.
 
-## 8. Canary credential và fixture tổng hợp: kiểm tra verify thực tế
+## 8. Canary credentials and synthetic fixtures: verifying real verification behavior
 
-Để kiểm tra ứng dụng sau restore có thể verify password đúng, cần dữ liệu thử nghiệm được thiết kế từ trước.
+To confirm the restored app can verify passwords accurately, maintain pre-built test data.
 
-### 8.1. Canary account nên có đặc điểm gì?
+### 8.1. Characteristics of a canary account
 
-- Là tài khoản kỹ thuật/synthetic, không thuộc người dùng thật và không có quyền học tập/quản trị.
-- Được đánh dấu riêng và bị chặn đăng nhập công khai hoặc chỉ cho phép kiểm tra qua harness nội bộ.
-- Có password thử nghiệm ngẫu nhiên, không dùng ở bất kỳ dịch vụ thật nào.
-- Password canary được giữ trong secret store dành cho test/DR, **không nằm trong backup database cùng verifier**.
-- Hash canary được tạo bằng các profile hiện hành; nếu cần kiểm tra legacy, fixture lịch sử riêng được tạo từ phiên bản thư viện cũ.
-- Sau restore, chỉ harness có quyền mới được verify; không in password hoặc hash ra output.
-- Có quy trình rotate/revoke canary và bảo vệ nó khỏi bị dùng như tài khoản backdoor.
+- A technical/synthetic account belonging to no real human and holding zero learning/admin privileges.
+- Distinctly tagged and blocked from public login or restricted to internal verification harnesses.
+- Assigned a random test password unused on any real service.
+- Canary password stored in a test/DR secret store, **never inside the database backup alongside its verifier**.
+- Canary hashes generated using active profiles; legacy checks use separate historical fixtures built by older library releases.
+- Post-restore, only authorized harnesses invoke verification; never print passwords or hashes to outputs.
+- Subject to rotation/revocation and protected from acting as a backdoor.
 
-Không tạo một tài khoản admin có mật khẩu biết trước làm canary. Không đặt password canary giống nhau ở production, staging và DR.
+Never turn an admin account with a known password into a canary. Never share identical canary passwords across production, staging, and DR.
 
-### 8.2. Canary kiểm tra được điều gì?
+### 8.2. What canaries prove
 
-| Kết quả | Bằng chứng |
+| Outcome | Evidence |
 | --- | --- |
-| Password canary đúng verify thành công | Library, parser, schema, encoding và verifier canary tương thích |
-| Password canary sai verify thất bại | Negative verification hoạt động |
-| Canary legacy verify được | Adapter hỗ trợ fixture/format lịch sử tương ứng |
-| KMS/pepper canary hoạt động | Quyền truy cập key version và đường tích hợp đã kiểm tra |
-| Canary sau khi restore thất bại | Có regression về artifact, schema, dependency, input policy hoặc secret |
+| Correct canary password verifies | Library, parser, schema, encoding, and canary verifier align |
+| Wrong canary password fails | Negative verification behaves accurately |
+| Legacy canary verifies | Adapters still handle corresponding historical fixtures/formats |
+| KMS/pepper canary works | Key-version permissions and integration path verified |
+| Post-restore canary fails | Indicates regression in artifact, schema, dependencies, input policy, or secrets |
 
-Canary **không chứng minh tất cả password người dùng đúng**; nó chỉ là smoke test có kiểm soát. Kết hợp nó với inventory metadata, fixture lịch sử và restore drill.
+Canaries **do not prove every user password is intact**; they are controlled smoke tests. Pair them with metadata inventories, historical fixtures, and restore drills.
 
-### 8.3. Ví dụ Python: verify canary bằng Argon2id
+### 8.3. Python example: verifying an Argon2id canary
 
-Đoạn mã minh họa sử dụng `argon2-cffi`. `CANARY_PASSWORD` phải được đọc từ secret store trong môi trường cô lập; không hardcode vào repository hoặc log.
+Illustrative snippet using `argon2-cffi`. Read `CANARY_PASSWORD` from a secret store inside an isolated environment; never hardcode into repos or logs.
 
 ```python
 import os
@@ -260,14 +260,14 @@ hasher = PasswordHasher()
 
 
 def verify_restored_canary(stored_verifier: str, canary_password: str) -> bool:
-    # Caller phải xác thực format/profile và cost bounds từ registry
-    # trước khi gọi verify; không chạy KDF trên metadata tùy ý trong backup.
+    # Caller must validate format/profile and cost bounds from registry
+    # before calling verify; never run KDFs on arbitrary backup metadata.
     try:
         return hasher.verify(stored_verifier, canary_password)
     except VerifyMismatchError:
         return False
     except (InvalidHashError, VerificationError):
-        # Ghi reason code ở caller; không log verifier hoặc password.
+        # Record reason code in caller; never log verifier or password.
         return False
 
 
@@ -281,225 +281,225 @@ def run_canary_check(restored_record: dict[str, str]) -> None:
         raise RuntimeError("RESTORE_CANARY_VERIFY_FAILED")
 ```
 
-Ví dụ không hoàn chỉnh cho production: secret store có thể cung cấp password qua API thay vì environment variable; cần giới hạn quyền, thời gian sống và tránh dump process environment. Caller chỉ nên ghi `RESTORE_CANARY_VERIFY_FAILED` và mã lần chạy, không in biến `restored_record`.
+Not production-complete: secret stores should deliver passwords via API rather than environment variables; restrict permissions, lifetimes, and process-environment inspection. Callers should log only `RESTORE_CANARY_VERIFY_FAILED` and a run ID, never `restored_record`.
 
-### 8.4. Fixture lịch sử cho bcrypt, scrypt và PBKDF2
+### 8.4. Historical fixtures for bcrypt, scrypt, and PBKDF2
 
-Canary hiện hành chỉ kiểm tra profile hiện hành. Nếu production có verifier legacy, hãy tạo **fixture synthetic** bằng đúng phiên bản thư viện từng tạo hash:
+Active canaries test only the current profile. If production holds legacy verifiers, generate **synthetic fixtures** using the exact historical library versions that originally created them:
 
-| Fixture | Thành phần | Kiểm tra |
+| Fixture | Contents | What it tests |
 | --- | --- | --- |
-| `legacy_bcrypt_v1` | Hash bcrypt tạo bằng library/version cũ | Verify đúng/sai, prefix/cost và input byte policy |
-| `legacy_scrypt_v1` | Salt, `N/r/p`, digest và format cũ | Verify với memory cap |
-| `legacy_pbkdf2_v1` | PRF, iterations, salt, digest length | Verify đúng tham số lịch sử |
-| `legacy_unicode_raw_v0` | Password Unicode dùng raw UTF-8 | Không tự chuyển sang NFC khi verify |
-| `legacy_bcrypt_long_input` | Input từng vượt 72 byte theo hành vi cũ | Kiểm tra compatibility có giới hạn, không cắt ngầm hash mới |
+| `legacy_bcrypt_v1` | bcrypt hash created by legacy library/version | Positive/negative verification, prefix/cost, and input byte policy |
+| `legacy_scrypt_v1` | Legacy salt, `N/r/p`, digest, and format | Verification within memory cap |
+| `legacy_pbkdf2_v1` | Historical PRF, iterations, salt, digest length | Verification under exact historical parameters |
+| `legacy_unicode_raw_v0` | Unicode password using raw UTF-8 | No unintended NFC normalization during verify |
+| `legacy_bcrypt_long_input` | Inputs >72 bytes under legacy behavior | Bounded compatibility without silently truncating new hashes |
 
-Không lấy hash của người dùng thật làm fixture. Một password hash vẫn có thể bị dò ngoại tuyến nếu được đưa vào repository công khai hoặc CI artifact.
+Never use real user hashes as fixtures. Password hashes remain subject to offline cracking if checked into public repositories or CI artifacts.
 
-## 9. Pepper, KMS và các secret phải phục hồi đồng bộ
+## 9. Peppers, KMS, and secrets must recover in sync
 
-Nếu password hashing dùng pepper, database chỉ chứa hash/verifier và **key ID/version**. Pepper thật được quản lý ngoài database, thường qua KMS/HSM/secret manager.
+When password hashing uses a pepper, the database holds only hashes/verifiers and **key IDs/versions**. Actual peppers live outside the database in KMS/HSM/secret managers.
 
-### 9.1. Điều gì xảy ra nếu backup database mới hơn secret backup?
+### 9.1. What happens if the DB backup is newer than the secret backup?
 
 ```text
 Database snapshot:
   account A -> pepper_key_id = password-pepper-v3
 
 KMS recovery:
-  chỉ khôi phục được key v1 và v2
+  only recovered keys v1 and v2
 
-Kết quả:
-  không thể thực hiện đúng công thức verify cho account A.
+Result:
+  cannot execute the proper verification formula for account A.
 ```
 
-Không giải quyết bằng cách bỏ pepper rồi thử password trực tiếp với hash. Điều đó thay đổi giao thức và có thể tạo bypass. Cần có kế hoạch **backup/retention/restore key version** phù hợp, hoặc quy trình recovery/reset đã xác minh cho những account không thể verify.
+Never work around this by dropping the pepper and testing passwords directly against the hash. That alters the protocol and risks authentication bypasses. Maintain synchronized **key-version backup/retention/restore plans**, or verified recovery/reset flows for unverifiable accounts.
 
-### 9.2. Ma trận phục hồi secret
+### 9.2. Secret recovery matrix
 
-| Thành phần | Nơi quản lý | Cần kiểm tra sau restore |
+| Component | Where managed | Post-restore check |
 | --- | --- | --- |
-| Backup encryption key | KMS/HSM/key vault | Giải mã artifact và xác thực tag |
-| Password pepper | KMS/HSM/secret manager | Key ID/version lịch sử còn dùng được và service có quyền |
-| Token signing key | Secret manager/KMS | Có thể verify token/rotation; cân nhắc vô hiệu token cũ |
-| Session signing/encryption key | KMS/secret store | Không làm sống lại session đã thu hồi |
-| TOTP encryption key | KMS/HSM | Có thể giải mã seed theo policy; không log seed |
-| TLS/private keys | PKI/secret manager | Chứng thư/khóa phù hợp môi trường khôi phục |
+| Backup encryption key | KMS/HSM/key vault | Decrypts artifacts and verifies tags |
+| Password pepper | KMS/HSM/secret manager | Historical key IDs/versions usable and service authorized |
+| Token signing key | Secret manager/KMS | Can verify/rotate tokens; consider invalidating old tokens |
+| Session signing/encryption key | KMS/secret store | Does not resurrect revoked sessions |
+| TOTP encryption key | KMS/HSM | Decrypts seeds per policy; never logs seeds |
+| TLS/private keys | PKI/secret manager | Certificates/keys match recovery environment |
 
-Không nhất thiết tất cả key phải dùng cùng một backup domain. Tách quyền và tách quy trình khôi phục có thể giảm blast radius, nhưng phải đảm bảo **tính nhất quán giữa DB snapshot và các key version mà dữ liệu phụ thuộc**.
+Keys do not all need to live in one backup domain. Separating permissions and recovery workflows shrinks blast radius, provided you preserve **consistency between DB snapshots and dependent key versions**.
 
-### 9.3. KMS outage phải fail closed
+### 9.3. KMS outages must fail closed
 
-Nếu KMS chưa sẵn sàng, password verifier phụ thuộc pepper không thể xác minh theo đúng thiết kế. Có thể trả trạng thái dịch vụ tạm thời không khả dụng và tiếp tục khôi phục KMS; **không bỏ pepper, không dùng key mới thay cho key cũ nếu công thức không tương thích, không cấp login**.
+When KMS is unavailable, pepper-dependent verifiers cannot be verified as designed. Return temporary service unavailability and continue recovering KMS; **never drop peppers, substitute incompatible new keys, or permit logins**.
 
-## 10. Rủi ro rollback credential sau khi restore snapshot cũ
+## 10. Credential rollback risk after restoring an old snapshot
 
-Đây là phần dễ bị bỏ sót khi kiểm tra “hash có verify được không”.
+This risk is easily overlooked when checking only "can hashes verify?"
 
-Giả sử backup lúc 02:00 chứa hash của password cũ. Đến 09:00, người dùng phát hiện password bị lộ, đổi mật khẩu và thu hồi mọi session. Đến 10:00, hệ thống restore backup 02:00. Nếu chỉ phục hồi bảng password credential, hash cũ quay lại; **mật khẩu đã bị thu hồi có thể được chấp nhận lại**.
+Suppose a 02:00 backup holds an old password hash. At 09:00, a user discovers exposure, changes their password, and revokes all sessions. At 10:00, the system restores the 02:00 backup. Restoring only the password table brings back the old hash; **the revoked password becomes valid again**.
 
-Tương tự, snapshot cũ có thể làm sống lại:
+Similarly, old snapshots can resurrect:
 
-- Reset token đã dùng hoặc đã bị thu hồi.
-- Session/refresh token bị revoke sau thời điểm backup.
-- MFA recovery code đã sử dụng.
-- Trạng thái `must_reset_password`, cờ compromise hoặc credential version cũ.
-- Quyền truy cập vừa bị thu hồi.
+- Redeemed or revoked reset tokens.
+- Sessions/refresh tokens revoked after backup time.
+- Consumed MFA recovery codes.
+- `must_reset_password` flags, compromise flags, or stale credential versions.
+- Recently revoked privileges.
 
-### 10.1. Restore có thể làm lùi trạng thái bảo mật
+### 10.1. Restores can roll back security state
 
-Backup phục hồi dữ liệu tại một thời điểm; nó không tự biết các sự kiện bảo mật đã xảy ra sau đó. Nếu restore cả bảng credential và session từ snapshot cũ, cần xử lý **credential rollback** như một phần của DR.
+Backups restore point-in-time data; they have no knowledge of subsequent security events. When restoring credential and session tables from older snapshots, treat **credential rollback** as a core DR risk.
 
-### 10.2. Biện pháp giảm rủi ro
+### 10.2. Mitigations
 
-1. Duy trì **security event log/credential change ledger** ở miền lưu trữ được bảo vệ riêng hoặc có thể replay sau restore.
-2. Dùng một **credential epoch/version đơn điệu** nằm ngoài phạm vi rollback của database chính, nếu kiến trúc cho phép; sau restore, từ chối credential/session có epoch cũ.
-3. Nếu không thể chứng minh trạng thái thu hồi sau backup đã được phục hồi, **vô hiệu hóa session và refresh token** có thể bị ảnh hưởng.
-4. Thu hồi/reset token và recovery code dựa trên trạng thái đáng tin cậy; không để token đã dùng sống lại.
-5. Xác định tài khoản có password change/reset/compromise trong khoảng từ backup tới sự cố; áp dụng reset/step-up phù hợp.
-6. Với trường hợp không có event ledger đủ tin cậy, cân nhắc **buộc xác thực lại hoặc reset credential theo phạm vi rủi ro** trước khi mở dịch vụ.
+1. Maintain a **security event log / credential change ledger** in a separate protected store or replayable post-restore.
+2. Maintain a **monotonic credential epoch/version** outside the primary DB rollback boundary where architecture allows; post-restore, reject credentials/sessions carrying stale epochs.
+3. If post-backup revocations cannot be proven restored, **invalidate potentially affected sessions and refresh tokens**.
+4. Revoke/reset tokens and recovery codes based on authoritative state; never let consumed tokens resurrect.
+5. Identify accounts with password changes/resets/compromises between backup and outage; apply appropriate resets/step-up auth.
+6. Lacking a trustworthy event ledger, consider **forcing re-authentication or credential resets across risk-scoped cohorts** prior to opening service.
 
-Không phải mọi restore đều cần reset toàn bộ mật khẩu. Phạm vi phụ thuộc RPO, nguồn audit độc lập, khả năng replay sự kiện và bằng chứng tính toàn vẹn. Nhưng nếu không thể chứng minh credential revocation đã được giữ, **không được tuyên bố trạng thái bảo mật đã phục hồi đầy đủ**.
+Not every restore demands resetting all passwords. Scope depends on RPO, independent audit sources, event replay capability, and integrity evidence. Yet without proof that credential revocations held, **never claim security state fully recovered**.
 
-### 10.3. Không chỉ kiểm tra `password_hash`
+### 10.3. Look beyond `password_hash`
 
-| Dữ liệu | Nguy cơ khi rollback | Kiểm tra/khôi phục |
+| Data | Rollback risk | Check/recovery |
 | --- | --- | --- |
-| Password verifier | Password cũ được chấp nhận lại | Credential epoch/change ledger, reset theo rủi ro |
-| `password_secret_version` | Session cũ tưởng vẫn hợp lệ | Đối chiếu version đơn điệu ngoài DB hoặc invalidate session |
-| Session/refresh token | Session đã revoke sống lại | Revoke toàn bộ hoặc theo epoch/time window |
-| Reset token | Token đã dùng sống lại | Invalidate token cũ, tạo token mới qua flow hợp lệ |
-| Recovery codes | Code đã sử dụng được chấp nhận lại | Rotate/revoke và yêu cầu người dùng tạo bộ mới khi cần |
-| MFA state | Thiết bị đã gỡ/thêm bị rollback | Reconcile enrollment/recovery events |
-| Account status/roles | Account bị khóa hoặc quyền bị thu hồi sống lại | Replay audit/security events và rà soát quyền |
-| Pepper key ID | Record trỏ tới key không còn sẵn | Restore đúng key version hoặc recovery đã xác minh |
+| Password verifier | Old passwords accepted again | Credential epoch/change ledger, risk-based resets |
+| `password_secret_version` | Stale sessions appear valid | Check external monotonic version or invalidate sessions |
+| Session/refresh tokens | Revoked sessions return | Revoke all or by epoch/time window |
+| Reset tokens | Consumed tokens work again | Invalidate old tokens; issue fresh ones via valid flows |
+| Recovery codes | Used codes accepted again | Rotate/revoke and ask users to generate new sets as needed |
+| MFA state | Removed/added devices roll back | Reconcile enrollment/recovery events |
+| Account status/roles | Locked accounts or revoked rights return | Replay audit/security events and review privileges |
+| Pepper key ID | Records point to unavailable keys | Restore matching key version or verified recovery |
 
-## 11. Quy trình kiểm tra sau restore theo từng giai đoạn
+## 11. Phased post-restore verification workflow
 
 ```mermaid
 flowchart TD
-    A["Chọn backup + manifest đã xác thực"] --> B["Kiểm tra checksum/chữ ký và giải mã"]
-    B --> C["Restore vào môi trường cô lập"]
-    C --> D["Kiểm tra schema, row counts và quan hệ"]
-    D --> E["Kiểm tra verifier format/metadata/cost bounds"]
-    E --> F["Khôi phục và kiểm tra pepper/KMS/key versions"]
-    F --> G["Verify canary và fixture synthetic"]
-    G --> H["Đối chiếu credential events sau backup"]
-    H --> I["Reconcile session, reset token, MFA và revocation"]
-    I --> J["Smoke test login/MFA/reset không có side effect"]
-    J --> K{"Tất cả guardrail đạt?"}
-    K -->|Không| L["Giữ hệ thống cô lập; xử lý blocker"]
-    K -->|Có| M["Phê duyệt mở dịch vụ theo runbook"]
+    A["Select verified backup + manifest"] --> B["Verify checksum/signature and decrypt"]
+    B --> C["Restore into isolated environment"]
+    C --> D["Check schema, row counts, and relationships"]
+    D --> E["Validate verifier formats/metadata/cost bounds"]
+    E --> F["Restore and verify pepper/KMS/key versions"]
+    F --> G["Verify canary and synthetic fixtures"]
+    G --> H["Reconcile post-backup credential events"]
+    H --> I["Reconcile sessions, reset tokens, MFA, and revocations"]
+    I --> J["Smoke test login/MFA/reset without side effects"]
+    J --> K{"All guardrails pass?"}
+    K -->|No| L["Hold system isolated; resolve blockers"]
+    K -->|Yes| M["Approve opening service per runbook"]
 ```
 
-### 11.1. Stage A — Artifact và nguồn gốc
+### 11.1. Stage A — Artifact and provenance
 
-- Chọn đúng backup ID, source, thời điểm và restore point.
-- Kiểm tra chữ ký/MAC của manifest, checksum và kích thước.
-- Xác nhận backup giải mã được bằng key version đã phê duyệt.
-- Ghi audit người thực hiện, thời gian và artifact ID.
+- Confirm exact backup ID, source, timestamp, and restore point.
+- Verify manifest signature/MAC, checksum, and size.
+- Confirm backup decrypts under an approved key version.
+- Audit actor, timestamp, and artifact ID.
 
-### 11.2. Stage B — Restore và schema
+### 11.2. Stage B — Restore and schema
 
-- Restore vào database/cluster riêng.
-- Áp dụng schema migration đúng thứ tự; tránh tự chạy migration production mới trên dữ liệu cũ mà chưa kiểm thử.
-- Kiểm tra row count, quan hệ account–credential, null/truncated records và profile distribution.
-- Kiểm tra collation/encoding; không biến đổi verifier.
+- Restore into an isolated DB/cluster.
+- Apply schema migrations in order; avoid blindly running new production migrations against old data without testing.
+- Verify row counts, account–credential links, null/truncated records, and profile distributions.
+- Check collations/encodings; never alter verifiers.
 
-### 11.3. Stage C — Crypto compatibility
+### 11.3. Stage C — Cryptographic compatibility
 
-- Xác nhận registry profile tương thích với mọi format cần verify.
-- Kiểm tra parser và cost bounds trước KDF.
-- Kiểm tra quyền KMS và pepper key version.
-- Verify canary hiện hành và fixture lịch sử tổng hợp.
-- Đo CPU/RAM/latency và concurrency khi chạy smoke test.
+- Confirm profile registry supports every format needing verification.
+- Check parsers and cost bounds before KDF execution.
+- Verify KMS permissions and pepper key versions.
+- Verify active canary and synthetic historical fixtures.
+- Measure CPU/RAM/latency and concurrency during smoke tests.
 
-### 11.4. Stage D — Credential freshness và auth state
+### 11.4. Stage D — Credential freshness and auth state
 
-- Replay/đối chiếu sự kiện password change/reset/compromise sau backup.
-- Đối chiếu credential epoch/version.
-- Vô hiệu hóa session/refresh token không thể chứng minh còn hợp lệ.
-- Kiểm tra reset token/recovery code one-time state.
-- Kiểm tra MFA enrollment/revocation và quyền account.
+- Replay/reconcile post-backup password change/reset/compromise events.
+- Verify credential epochs/versions.
+- Invalidate sessions/refresh tokens not proven valid.
+- Verify one-time state on reset tokens/recovery codes.
+- Verify MFA enrollments/revocations and account privileges.
 
-### 11.5. Stage E — End-to-end và phê duyệt
+### 11.5. Stage E — End-to-end and approval
 
-- Smoke test đăng nhập canary, sai password, MFA, reset và đổi password.
-- Đảm bảo email/SMS/webhook vẫn dùng fake provider trong DR test.
-- Kiểm tra response không lộ account existence hoặc exception.
-- Xác nhận metrics/log không chứa password/verifier/token/pepper.
-- Ghi kết quả, blocker, RPO/RTO đạt được và người phê duyệt mở dịch vụ.
+- Smoke test canary login, wrong password, MFA, reset, and password change.
+- Ensure email/SMS/webhooks still route to fake providers during DR tests.
+- Confirm responses leak neither account existence nor exceptions.
+- Verify metrics/logs contain no passwords/verifiers/tokens/peppers.
+- Record results, blockers, achieved RPO/RTO, and go-live approver.
 
-## 12. RPO, RTO và ưu tiên phục hồi cho credential
+## 12. RPO, RTO, and recovery priorities for credentials
 
-**RPO** (*Recovery Point Objective*) là mức mất dữ liệu theo thời gian chấp nhận được; **RTO** (*Recovery Time Objective*) là thời gian mục tiêu để phục hồi dịch vụ. Hai mục tiêu này cần gắn với dữ liệu xác thực:
+**RPO** (*Recovery Point Objective*) is acceptable data loss measured in time; **RTO** (*Recovery Time Objective*) is target service recovery duration. Both tie directly to authentication data:
 
-| Dữ liệu | Câu hỏi RPO/RTO |
+| Data | RPO/RTO question |
 | --- | --- |
-| Password credential | Nếu mất password change sau snapshot, password cũ có thể sống lại không? |
-| Credential change ledger | Có thể replay mọi sự kiện sau backup trong thời gian mục tiêu không? |
-| Pepper/KMS | Key version cũ có sẵn trong RTO không? |
-| Session/revocation | Có thể vô hiệu session cũ nhanh chóng không? |
-| Reset/MFA state | Có thể ngăn token/code đã dùng bị dùng lại không? |
-| Application/crypto registry | Có bản build tương thích để verify mọi hash trong backup không? |
+| Password credentials | If post-snapshot password changes are lost, could old passwords resurrect? |
+| Credential change ledger | Can all post-backup events replay within target time? |
+| Peppers/KMS | Are historical key versions available within RTO? |
+| Sessions/revocations | Can stale sessions be invalidated rapidly? |
+| Reset/MFA state | Can reused tokens/codes be prevented reliably? |
+| Application/crypto registry | Is a compatible build ready to verify every backed-up hash? |
 
-Một RTO nhanh nhưng phục hồi bằng cách **bỏ pepper hoặc chấp nhận mọi hash** là không đạt yêu cầu bảo mật. Ngược lại, quy trình kiểm tra quá lâu có thể kéo dài outage; cần chuẩn bị canary, fixture, backup manifest và runbook trước sự cố.
+A fast RTO achieved by **dropping peppers or accepting arbitrary hashes** fails security requirements. Conversely, overly slow checks extend outages; prepare canaries, fixtures, backup manifests, and runbooks ahead of incidents.
 
-### 12.1. Ma trận dependency cần phục hồi
+### 12.1. Dependency recovery matrix
 
-| Thành phần | Phụ thuộc | Bằng chứng sẵn sàng |
+| Component | Dependencies | Readiness evidence |
 | --- | --- | --- |
-| Database backup | Encryption key, storage, schema version | Manifest xác thực và restore thành công |
-| Password verifier | Crypto library/provider, profile registry, input policy | Fixture/canary verify đúng |
-| Pepper | KMS key version, IAM, network | Test key access trong môi trường cô lập |
-| MFA secrets | KMS encryption key, provider config | Test challenge bằng account synthetic |
-| Session/revocation | Signing keys, epoch/event ledger | Session cũ bị vô hiệu đúng chính sách |
-| Reset delivery | Email/SMS provider, template, rate limit | Fake provider và one-time token test |
-| Application | Image, config, dependencies | Build có provenance và compatibility test |
+| Database backup | Encryption key, storage, schema version | Manifest authenticated and restore succeeded |
+| Password verifiers | Crypto library/provider, profile registry, input policy | Fixtures/canaries verify accurately |
+| Peppers | KMS key version, IAM, networking | Key access tested in isolation |
+| MFA secrets | KMS encryption key, provider config | Challenge tested via synthetic account |
+| Sessions/revocations | Signing keys, epoch/event ledger | Stale sessions invalidated per policy |
+| Reset delivery | Email/SMS provider, templates, rate limits | Fake provider and one-time token tested |
+| Application | Image, config, dependencies | Build provenance and compatibility tested |
 
-## 13. Tương thích từng thuật toán sau restore
+## 13. Per-algorithm compatibility after restore
 
 ### 13.1. Argon2id
 
-- Định dạng PHC có thể chứa variant, version, `m`, `t`, `p`, salt và digest.
-- Cần đúng thư viện/parser hỗ trợ version đã dùng; không tự viết parser sơ sài.
-- Validate memory/time/parallelism bounds **trước khi chạy** để hash bị sửa không gây DoS.
-- Test canary đúng/sai và fixture được tạo từ version lịch sử.
-- Kiểm tra profile mới có thể verify hash cũ; không tự rehash mọi account trong quá trình restore.
+- PHC strings hold variant, version, `m`, `t`, `p`, salt, and digest.
+- Requires libraries/parsers supporting used versions; never write naive custom parsers.
+- Validate memory/time/parallelism bounds **before execution** so tampered hashes cannot cause DoS.
+- Test positive/negative canaries and fixtures built by historical versions.
+- Confirm newer profiles can still verify old hashes; never batch-rehash accounts during restore.
 
 ### 13.2. bcrypt
 
-- Kiểm tra prefix/variant và cost lịch sử.
-- Nhiều triển khai bcrypt có giới hạn **72 byte**, không phải 72 ký tự; behavior giữa các phiên bản có thể khác (cắt ngầm hoặc từ chối).
-- Fixture cần có Unicode, input dài và đúng input policy từng phát hành.
-- Không cắt password mới âm thầm để “làm canary pass”.
+- Check historical prefixes/variants and costs.
+- Many bcrypt implementations enforce a **72-byte** limit, not 72 characters; version behavior differs (silent truncation vs. rejection).
+- Fixtures must include Unicode, long inputs, and exact historical input policies.
+- Never silently truncate new passwords to "make the canary pass."
 
 ### 13.3. scrypt
 
-- Lưu/đọc đúng `N`, `r`, `p`, salt, output length và serialization version.
-- Kiểm tra memory cap; scrypt có thể chiếm RAM lớn tùy tham số.
-- Giới hạn số phép verify đồng thời trong smoke test và sau khi mở dịch vụ.
+- Preserve/parse exact `N`, `r`, `p`, salt, output length, and serialization version.
+- Enforce memory caps; scrypt can consume substantial RAM depending on parameters.
+- Limit concurrent verifications during smoke tests and post-cutover.
 
 ### 13.4. PBKDF2
 
-- Xác định đúng PRF (ví dụ HMAC-SHA256), iterations, salt và digest length.
-- Verify theo tham số lịch sử, không thay bằng iterations mặc định mới.
-- Với format tự mô tả theo framework, dùng adapter đúng framework/version.
+- Identify exact PRF (e.g., HMAC-SHA256), iterations, salt, and digest length.
+- Verify under historical parameters rather than substituting new default iteration counts.
+- For framework-specific self-describing formats, use exact matching adapters/versions.
 
-### 13.5. Legacy hash nhanh hoặc không rõ nguồn gốc
+### 13.5. Legacy fast or unknown hashes
 
-Nếu backup chứa MD5/SHA-1 hoặc công thức tự chế:
+If backups hold MD5/SHA-1 or homegrown formulas:
 
-- Không coi đây là cấu hình được chấp nhận cho hash mới.
-- Không thử nhiều công thức tùy ý để tìm một cái khớp.
-- Nếu có provenance đủ tin cậy và policy cho phép, chỉ giữ verifier legacy có kiểm soát trong lộ trình chuyển đổi.
-- Nếu format không rõ hoặc có bằng chứng compromise, dùng recovery/reset đã xác minh thay vì đoán thuật toán.
-- Chỉ rehash sang KDF mới khi có **password ứng viên đã verify**, không rehash digest cũ.
+- Never approve them for creating new hashes.
+- Never trial-run arbitrary formulas hoping one matches.
+- With reliable provenance and policy approval, retain legacy verifiers solely under controlled migration paths.
+- If format is unknown or compromise is evidenced, use verified recovery/resets instead of guessing algorithms.
+- Rehash to modern KDFs only upon **verified candidate passwords**, never by hashing old digests.
 
-## 14. Ví dụ inventory và canary harness
+## 14. Inventory and canary harness examples
 
-### 14.1. SQL chỉ trả profile counts
+### 14.1. SQL returning profile counts only
 
 ```sql
 SELECT
@@ -513,9 +513,9 @@ GROUP BY scheme_id, input_policy_version
 ORDER BY credential_count DESC;
 ```
 
-Không thêm `verifier`, `salt`, `digest`, email hoặc password vào báo cáo. Timestamp có thể làm lộ thông tin vận hành; giới hạn người xem và retention.
+Never include `verifier`, `salt`, `digest`, email, or password in reports. Timestamps can disclose operational patterns; restrict viewers and retention.
 
-### 14.2. Python: smoke test không in secret
+### 14.2. Python: secret-free smoke test
 
 ```python
 from dataclasses import dataclass
@@ -551,15 +551,15 @@ def check_argon2id_canary(
 
 def assert_restore_canary(result: CanaryResult) -> None:
     if not result.passed:
-        # Không đưa password/verifier vào exception.
+        # Never embed passwords/verifiers in exceptions.
         raise RuntimeError(f"RESTORE_CANARY_FAILED:{result.reason_code}")
 ```
 
-Caller phải lấy `stored_verifier` từ database đã restore và `canary_password` từ secret store test. Không serialize object record hoặc dataclass có secret; `CanaryResult` chỉ chứa tên profile, boolean và reason code.
+Callers retrieve `stored_verifier` from the restored database and `canary_password` from the test secret store. Never serialize record objects or dataclasses holding secrets; `CanaryResult` contains only profile name, boolean, and reason code.
 
-### 14.3. Test âm tính
+### 14.3. Negative tests
 
-Canary không chỉ kiểm tra password đúng:
+Canaries test more than matching passwords:
 
 ```python
 def test_canary_wrong_password_is_rejected(
@@ -573,91 +573,91 @@ def test_canary_wrong_password_is_rejected(
     raise AssertionError("Negative password verification did not reject")
 ```
 
-Đây là test harness minh họa; password sai phải là dữ liệu tổng hợp. Không dùng account người dùng thật để thử password sai.
+This is an illustrative harness; the wrong password must be synthetic. Never test wrong passwords against real user accounts.
 
-### 14.4. Vì sao không chạy verify với mọi user?
+### 14.4. Why not run verification across all users?
 
-Không có password của từng người, không thể verify digest. Chạy KDF trên hash không có candidate cũng không xác minh được password. Một batch parser có thể kiểm tra **cấu trúc/metadata** của tất cả record, nhưng cần giới hạn CPU/RAM và không biến nó thành brute-force.
+Without each user's password, digests cannot be verified. Running a KDF over hashes without candidate passwords proves nothing. Batch parsers can validate **structure/metadata** across all records, provided CPU/RAM are bounded and it never turns into brute-forcing.
 
-## 15. Lỗi thường gặp khi kiểm tra sau restore
+## 15. Common mistakes in post-restore checks
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why it is wrong | Remediation |
 | --- | --- | --- |
-| Chỉ đếm số hàng và kết luận login hoạt động | Không kiểm tra verifier, KMS, schema hoặc auth flow | Kết hợp structural audit, canary và end-to-end test |
-| So sánh hash với chuỗi trước backup | Salt có thể khác; hash có thể hợp lệ nhưng nội dung đã đổi | Dùng checksum/signature backup và canary verify |
-| Parse PHC thành công rồi coi password đúng | Parse không xác nhận password | Verify bằng candidate canary có kiểm soát |
-| Dùng password người dùng thật để test | Tăng bề mặt lộ và có thể gây lockout | Synthetic fixture/canary |
-| Dump toàn bộ hash ra CSV | Cho phép dò đoán ngoại tuyến và tạo bản sao khó quản lý | Báo cáo tổng hợp metadata |
-| Restore backup DB nhưng quên pepper/KMS | Không thể xác minh credential phụ thuộc pepper | Khôi phục key version và quyền KMS |
-| Bỏ pepper khi KMS lỗi | Thay đổi giao thức, có thể bypass | Fail closed và khôi phục secret |
-| Không kiểm tra KDF cost | Hash độc hại/metadata sai có thể gây OOM | Allowlist và bounds trước KDF |
-| Dùng library mới nhưng bỏ test hash cũ | Có thể mất tương thích bcrypt/PBKDF2/scrypt | Fixture lịch sử và compatibility matrix |
-| Bật worker trong restore test | Có thể gửi email/SMS/webhook thật | Isolate network, fake provider |
-| Restore cả session từ snapshot cũ | Session đã revoke có thể sống lại | Invalidate hoặc reconcile theo epoch/event ledger |
-| Không replay password change sau backup | Password cũ có thể hợp lệ trở lại | Credential change ledger và recovery policy |
-| Ghi log canary password/hash | Biến bài test thành nguồn lộ secret | Output reason code, không in input/verifier |
-| Chạy batch KDF không giới hạn | Cạn CPU/RAM và kéo dài outage | Semaphore, quota và bounded queue |
-| Tự rehash toàn bộ sau restore | Không có password ứng viên; có thể phá format | Rehash-on-login hoặc reset hợp lệ |
-| Sửa cost trong metadata để “nâng cấp” | Digest không được tính lại | Verify password rồi tạo hash mới |
+| Counting rows and concluding logins work | Fails to check verifiers, KMS, schema, or auth flows | Combine structural audits, canaries, and end-to-end tests |
+| Comparing hashes against pre-backup strings | Salts may differ; strings can look valid yet hold altered contents | Use backup checksums/signatures and canary verification |
+| Treating successful PHC parse as password validity | Parsing does not prove password matching | Verify using controlled canary candidates |
+| Using real user passwords to test | Expands exposure and risks lockouts | Synthetic fixtures/canaries |
+| Dumping all hashes to CSV | Enables offline guessing and uncontrolled copies | Aggregate metadata reports |
+| Restoring DB backup while forgetting peppers/KMS | Cannot verify pepper-dependent credentials | Restore key versions and KMS permissions |
+| Dropping peppers during KMS errors | Alters protocol and risks bypasses | Fail closed and recover secrets |
+| Skipping KDF cost checks | Malicious hashes / bad metadata can cause OOM | Allowlists and bounds prior to KDF |
+| Upgrading libraries without testing legacy hashes | Breaks bcrypt/PBKDF2/scrypt compatibility | Historical fixtures and compatibility matrix |
+| Enabling workers during restore tests | Fires real emails/SMS/webhooks | Isolate networks, fake providers |
+| Restoring sessions from old snapshots | Revoked sessions can resurrect | Invalidate or reconcile via epoch/event ledger |
+| Failing to replay post-backup password changes | Old passwords return to validity | Credential change ledgers and recovery policies |
+| Logging canary passwords/hashes | Turns tests into secret leaks | Emit reason codes only; never log inputs/verifiers |
+| Running unbounded batch KDF scans | Exhausts CPU/RAM and extends outages | Semaphores, quotas, bounded queues |
+| Auto-rehashing everything post-restore | Lacks candidate passwords; risks corrupting formats | Rehash-on-login or verified resets |
+| Editing cost metadata to "upgrade" | Digests aren't recomputed | Verify passwords before generating new hashes |
 
-## 16. Kiểm thử backup và restore cho password credential
+## 16. Backup and restore tests for password credentials
 
-| ID | Kịch bản | Kết quả kỳ vọng |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| BR-01 | Manifest có chữ ký hợp lệ | Artifact được xác thực nguồn và integrity |
-| BR-02 | Checksum không khớp | Dừng restore, không dùng artifact hỏng |
-| BR-03 | Manifest bị thay nhưng chữ ký không hợp lệ | Từ chối artifact |
-| BR-04 | Backup ciphertext bị cắt | Giải mã/authentication thất bại |
-| BR-05 | Backup key version cũ | Có thể giải mã theo quyền được duyệt |
-| BR-06 | Restore vào môi trường cô lập | Không kết nối provider production ngoài phạm vi |
-| BR-07 | Schema version cũ | Migration theo thứ tự được kiểm thử |
-| BR-08 | Credential row count và quan hệ | Đạt đối chiếu theo manifest/source |
-| BR-09 | Verifier bị cắt/oversized | Phát hiện qua audit, không chạy KDF |
-| BR-10 | Scheme ID không khớp prefix | Từ chối record và phát hiện corruption |
-| BR-11 | Argon2id PHC legacy | Parser và fixture verify thành công |
-| BR-12 | Argon2id cost vượt bounds | Bị chặn trước khi cấp phát RAM |
-| BR-13 | bcrypt prefix/cost lịch sử | Verify đúng theo library/variant được hỗ trợ |
-| BR-14 | bcrypt input legacy trên 72 byte | Hành vi đúng input policy đã phát hành |
-| BR-15 | scrypt N/r/p legacy | Verify trong memory cap |
-| BR-16 | PBKDF2 PRF/iterations legacy | Verify đúng salt/cost lịch sử |
-| BR-17 | Hash MD5/SHA-1 cũ | Không dùng làm profile tạo mới; xử lý theo migration policy |
-| BR-18 | Format unknown/ambiguous | Không đoán thuật toán, có recovery path |
-| BR-19 | Canary Argon2id đúng password | Verify thành công, không log secret |
-| BR-20 | Canary Argon2id sai password | Verify thất bại |
-| BR-21 | Canary legacy bcrypt/PBKDF2/scrypt | Adapter tương ứng hoạt động |
-| BR-22 | Canary secret store không sẵn | Restore check fail rõ ràng, không hardcode fallback |
-| BR-23 | Pepper key version được khôi phục | Verify canary pepper thành công |
-| BR-24 | Pepper KMS unavailable | Không bỏ pepper hoặc cấp login |
-| BR-25 | Password đổi sau thời điểm backup | Password cũ không sống lại sau reconcile |
-| BR-26 | Reset token đã dùng sau backup | Token không được tái sử dụng |
-| BR-27 | Session đã revoke sau backup | Session bị invalidate/reconcile |
-| BR-28 | MFA enrollment/recovery thay đổi sau backup | Trạng thái được replay hoặc recovery theo policy |
-| BR-29 | Credential epoch ngoài DB cao hơn snapshot | Record/session epoch cũ bị từ chối |
-| BR-30 | Restore test bật worker | Fake provider được dùng; không gửi thông báo thật |
-| BR-31 | KDF smoke test nhiều profile | CPU/RAM/concurrency trong guardrail |
-| BR-32 | Log/trace của restore harness | Không có password, verifier, pepper, token hoặc OTP |
-| BR-33 | Inventory query | Chỉ trả counts/profile buckets |
-| BR-34 | Rollback app version | Bản ứng dụng đọc được mọi format đã ghi |
-| BR-35 | Backup cũ được restore lại lần nữa | Credential revocation/replay policy vẫn được áp dụng |
-| BR-36 | Mở dịch vụ sau DR | MFA, rate limit, session policy và error handling đạt smoke test |
+| BR-01 | Manifest with valid signature | Artifact origin and integrity authenticated |
+| BR-02 | Checksum mismatch | Restore halts; corrupt artifact rejected |
+| BR-03 | Manifest tampered, invalid signature | Artifact rejected |
+| BR-04 | Truncated backup ciphertext | Decryption/authentication fails |
+| BR-05 | Legacy backup key version | Decrypts cleanly under approved permissions |
+| BR-06 | Restore into isolated environment | Zero out-of-scope production provider connections |
+| BR-07 | Old schema version | Tested migrations execute in sequence |
+| BR-08 | Credential row counts and relations | Reconciled against manifest/source |
+| BR-09 | Truncated/oversized verifier | Caught by audit without invoking KDF |
+| BR-10 | Scheme ID mismatches prefix | Record rejected and corruption flagged |
+| BR-11 | Legacy Argon2id PHC | Parser and fixture verification succeed |
+| BR-12 | Argon2id cost out of bounds | Blocked prior to RAM allocation |
+| BR-13 | Historical bcrypt prefix/cost | Verifies under supported library/variant |
+| BR-14 | Legacy bcrypt input >72 bytes | Matches released input policy |
+| BR-15 | Legacy scrypt N/r/p | Verifies within memory cap |
+| BR-16 | Legacy PBKDF2 PRF/iterations | Verifies under exact historical salt/cost |
+| BR-17 | Legacy MD5/SHA-1 hash | Blocked from new hash creation; handled per migration policy |
+| BR-18 | Unknown/ambiguous format | Algorithm not guessed; recovery path invoked |
+| BR-19 | Argon2id canary, right password | Verifies cleanly without logging secrets |
+| BR-20 | Argon2id canary, wrong password | Verification fails |
+| BR-21 | Legacy bcrypt/PBKDF2/scrypt canaries | Matching adapters succeed |
+| BR-22 | Canary secret store unavailable | Restore check fails clearly without hardcoded fallbacks |
+| BR-23 | Pepper key version restored | Peppered canary verifies cleanly |
+| BR-24 | Pepper KMS unavailable | Pepper never dropped; login denied |
+| BR-25 | Password changed post-backup | Old password fails to resurrect post-reconciliation |
+| BR-26 | Reset token consumed post-backup | Token cannot be reused |
+| BR-27 | Session revoked post-backup | Session invalidated/reconciled |
+| BR-28 | MFA enrollment/recovery changed post-backup | State replayed or entered into policy recovery |
+| BR-29 | External credential epoch exceeds snapshot | Stale epoch records/sessions rejected |
+| BR-30 | Restore test starts workers | Fake providers used; zero real notifications sent |
+| BR-31 | Multi-profile KDF smoke test | CPU/RAM/concurrency stay within guardrails |
+| BR-32 | Restore harness logs/traces | Zero passwords, verifiers, peppers, tokens, or OTPs |
+| BR-33 | Inventory query | Returns counts/profile buckets only |
+| BR-34 | App version rollback | App build reads every written format |
+| BR-35 | Old backup restored a second time | Credential revocation/replay policy still enforced |
+| BR-36 | Post-DR service launch | MFA, rate limits, session policy, and error handling pass smoke tests |
 
-### 16.1. Ma trận bằng chứng sign-off
+### 16.1. Sign-off evidence matrix
 
-| Gate | Evidence bắt buộc | Người/nhóm xác nhận |
+| Gate | Mandatory evidence | Confirming owner/team |
 | --- | --- | --- |
 | Artifact | Manifest, signature/checksum, backup ID | Backup/platform owner |
-| Restore | Log restore đã redacted, schema version, row counts | DBA/DB reliability |
-| Crypto | Profile inventory, parser audit, canary/fixture results | Auth/security owner |
-| Secrets | KMS key IDs, quyền truy cập, pepper canary | Secrets/KMS owner |
-| Credential freshness | Event replay, epoch, reset/session invalidation | Identity/security owner |
-| Isolation | Egress rules, fake providers, worker state | Platform/SRE |
-| Go-live | Smoke tests, RPO/RTO, blockers, rollback plan | Incident commander/service owner |
+| Restore | Redacted restore logs, schema version, row counts | DBA / DB reliability |
+| Crypto | Profile inventory, parser audits, canary/fixture results | Auth/security owner |
+| Secrets | KMS key IDs, access checks, pepper canary | Secrets/KMS owner |
+| Credential freshness | Event replay, epochs, reset/session invalidations | Identity/security owner |
+| Isolation | Egress rules, fake providers, worker states | Platform/SRE |
+| Go-live | Smoke tests, RPO/RTO, blockers, rollback plan | Incident commander / service owner |
 
-Không đánh dấu “password hashes healthy” chỉ vì database đã online. Sign-off cần bằng chứng **verify behavior, secret availability và credential freshness**.
+Never mark "password hashes healthy" simply because the database came online. Sign-off demands proof of **verification behavior, secret availability, and credential freshness**.
 
-## 17. Case study: backup hợp lệ nhưng người dùng không đăng nhập được
+## 17. Case study: valid backup, yet users cannot log in
 
-Một nền tảng học tập phục hồi database sau lỗi lưu trữ. Backup manifest hợp lệ, checksum đúng, restore hoàn tất. Dashboard chỉ báo:
+A learning platform restores its database after a storage failure. Backup manifest is valid, checksums match, and restore finishes. The dashboard reports:
 
 ```text
 accounts restored: 1,200,000
@@ -665,92 +665,92 @@ password_credentials restored: 1,198,400
 database status: healthy
 ```
 
-Sau khi mở dịch vụ, nhiều người dùng báo password đúng nhưng không đăng nhập được. Nhóm vận hành xem xét ba khả năng:
+Once service opens, many users report their valid passwords fail to sign in. Operations examines three possibilities:
 
-1. Một đợt migration trước sự cố đã chuyển hash sang Argon2id profile mới nhưng ứng dụng DR chỉ hỗ trợ bcrypt/PBKDF2.
-2. Database snapshot chứa `pepper_key_id=v4`, trong khi KMS recovery chỉ có key v1–v3.
-3. Backup được tạo trước đợt reset mật khẩu sau một incident; trạng thái credential/session chưa được replay.
+1. A pre-incident migration moved hashes to a new Argon2id profile, yet the DR app build only supports bcrypt/PBKDF2.
+2. The database snapshot contains `pepper_key_id=v4`, while KMS recovery only restored keys v1–v3.
+3. The backup predates an incident-driven password reset batch; credential/session states were never replayed.
 
-### 17.1. Điều tra theo bằng chứng
+### 17.1. Evidence-driven investigation
 
-- **Không yêu cầu người dùng gửi mật khẩu hoặc hash** qua support ticket.
-- Kiểm tra profile distribution và lỗi verifier theo mã tổng hợp, không export password hash.
-- Kiểm tra KMS key version/quyền bằng canary synthetic.
-- So sánh restore point với credential change ledger và security events sau thời điểm backup.
-- Chạy fixture lịch sử bằng chính library/build DR.
-- Xác nhận session/reset token đã revoke không bị hồi sinh.
+- **Never ask users to submit passwords or hashes** in support tickets.
+- Inspect profile distributions and verifier errors via aggregate codes—never export password hashes.
+- Verify KMS key versions/permissions using synthetic canaries.
+- Compare the restore point against credential change ledgers and post-backup security events.
+- Run historical fixtures under the exact DR library/build.
+- Confirm revoked sessions/reset tokens did not resurrect.
 
-### 17.2. Hướng khắc phục
+### 17.2. Remediation
 
-Nếu thiếu library compatibility, triển khai image đã kiểm thử có reader cho các format cần thiết. Nếu thiếu pepper key, khôi phục đúng key version theo quy trình KMS; nếu không thể, thực hiện reset/recovery đã xác minh cho nhóm bị ảnh hưởng, không bỏ pepper.
+If library compatibility is missing, deploy a tested image supporting all required reader formats. If a pepper key is missing, recover the exact key version per KMS procedures; if unrecoverable, execute verified resets/recovery for affected users—never drop peppers.
 
-Nếu snapshot làm lùi password state, replay event ledger/credential epoch và invalidate session/token cũ. Nếu không có bằng chứng đủ tin cậy, áp biện pháp bảo vệ theo phạm vi rủi ro trước khi mở dịch vụ.
+If the snapshot rolled back password state, replay event ledgers/credential epochs and invalidate stale sessions/tokens. When reliable evidence is missing, apply risk-scoped protections before reopening service.
 
-Sau cùng, chạy lại canary, MFA, reset, session và log-leak tests; cập nhật RPO/RTO và tài liệu backup secret để lần sau không lặp lại sự cố.
+Finally, rerun canary, MFA, reset, session, and log-leak tests; update RPO/RTO records and backup secret documentation so the gap doesn't recur.
 
-### 17.3. Câu hỏi thảo luận
+### 17.3. Discussion questions
 
-1. Checksum đúng có chứng minh backup không bị attacker thay thế không? Cần thêm bằng chứng nào?
-2. Vì sao parser Argon2id thành công chưa chứng minh password đúng?
-3. Có thể verify mọi hash người dùng mà không biết password của họ không?
-4. Nếu DB được restore nhưng pepper key version bị thiếu, ứng dụng nên xử lý ra sao?
-5. Vì sao restore snapshot cũ có thể làm password cũ hoặc reset token đã dùng sống lại?
-6. Credential epoch nên nằm ở đâu để không bị rollback cùng database?
-7. Vì sao không nên chạy KDF trên toàn bộ bảng credential chỉ để “kiểm tra hash”?
-8. Canary account cần được cô lập và giữ password ở đâu?
-9. Tại sao restore test cần chặn email/SMS/webhook outbound?
-10. Những điều kiện nào phải đạt trước khi phê duyệt mở lại dịch vụ?
+1. Does a valid checksum prove an attacker didn't swap the backup? What additional evidence is needed?
+2. Why doesn't successful Argon2id parsing prove passwords still verify?
+3. Can you verify every user's hash without knowing their passwords?
+4. If the DB restores while a pepper key version is missing, how should the application respond?
+5. Why can restoring old snapshots resurrect old passwords or redeemed reset tokens?
+6. Where should credential epochs live so they don't roll back alongside the database?
+7. Why shouldn't you run KDFs across the entire credential table just to "check hashes"?
+8. How should canary accounts be isolated and where should their passwords reside?
+9. Why must restore tests block outbound emails/SMS/webhooks?
+10. Which conditions must pass before approving service reopening?
 
-## 18. Runbook và checklist sau restore
+## 18. Post-restore runbook and checklist
 
-### 18.1. Runbook ngắn
+### 18.1. Short runbook
 
-1. Chọn artifact theo backup ID/restore point; xác thực manifest, checksum/chữ ký và mã hóa.
-2. Restore vào môi trường cô lập; tắt worker và outbound side effects.
-3. Kiểm tra schema, row counts, quan hệ, verifier length/format và metadata.
-4. Validate profile allowlist/cost bounds; không gọi KDF trên dữ liệu bất thường.
-5. Khôi phục KMS/pepper và kiểm tra key version bằng canary.
-6. Chạy fixture lịch sử và canary đúng/sai cho Argon2id/bcrypt/scrypt/PBKDF2.
-7. Replay credential change/security events sau backup; kiểm tra epoch, password reset, MFA, session và revocation.
-8. Smoke test login/MFA/reset/rehash bằng dữ liệu synthetic; xác minh log không có secret.
-9. Đánh giá CPU/RAM/latency, RPO/RTO, blockers và rollback compatibility.
-10. Chỉ mở dịch vụ khi các owner có bằng chứng sign-off; theo dõi tăng cường sau go-live.
+1. Select artifact by backup ID/restore point; verify manifest, checksum/signature, and encryption.
+2. Restore into an isolated environment; disable workers and outbound side effects.
+3. Verify schema, row counts, relationships, verifier lengths/formats, and metadata.
+4. Validate profile allowlists/cost bounds; never invoke KDFs on anomalous records.
+5. Restore KMS/peppers and verify key versions using canaries.
+6. Run historical fixtures and positive/negative canaries for Argon2id/bcrypt/scrypt/PBKDF2.
+7. Replay post-backup credential change/security events; inspect epochs, password resets, MFA, sessions, and revocations.
+8. Smoke test login/MFA/reset/rehash with synthetic data; confirm zero secrets in logs.
+9. Review CPU/RAM/latency, RPO/RTO, blockers, and rollback compatibility.
+10. Open service only upon owner sign-off; increase post-go-live monitoring.
 
 ### 18.2. Checklist
 
-- [ ] Artifact đúng backup ID, nguồn, thời điểm, schema version và restore point.
-- [ ] Manifest được xác thực bằng chữ ký/MAC hoặc cơ chế tin cậy tương đương; checksum hợp lệ.
-- [ ] Backup được giải mã bằng key version được phê duyệt; không log key material.
-- [ ] Restore test chạy trong môi trường cô lập, outbound side effects bị chặn.
-- [ ] Schema, row counts, foreign keys và quan hệ account–credential được kiểm tra.
-- [ ] Verifier không bị cắt, đổi encoding/collation hoặc bị biến đổi bởi export/import.
-- [ ] Scheme/profile ID khớp format; parser chính thức và cost bounds được kiểm tra.
-- [ ] Không thử brute-force, không dùng mật khẩu người dùng thật làm test và không xuất verifier hàng loạt.
-- [ ] Canary synthetic đúng/sai verify được bằng library/build dự kiến.
-- [ ] Fixture lịch sử kiểm tra được bcrypt, scrypt, PBKDF2 và Argon2id theo version cần hỗ trợ.
-- [ ] Pepper/KMS key versions và quyền truy cập đã được phục hồi/kiểm tra.
-- [ ] Credential change ledger/epoch sau backup đã được replay hoặc có biện pháp thay thế.
-- [ ] Session, refresh token, reset token, recovery code và MFA state không bị hồi sinh trái phép.
-- [ ] Rehash/restore test có giới hạn CPU/RAM/concurrency; không chạy batch KDF không kiểm soát.
-- [ ] Log, trace, metrics không chứa password, full verifier, pepper, OTP, reset/session token.
-- [ ] Login, MFA, password reset/change và session revocation smoke test đạt.
-- [ ] RPO/RTO và các blocker được ghi lại; có người chịu trách nhiệm sign-off.
-- [ ] Backup/restore drill định kỳ, có retention và quy trình xóa môi trường test.
+- [ ] Artifact matches backup ID, source, timestamp, schema version, and restore point.
+- [ ] Manifest authenticated by signature/MAC or equivalent trusted mechanism; checksum valid.
+- [ ] Backup decrypted under approved key version; zero key material logged.
+- [ ] Restore test runs in an isolated environment with outbound side effects blocked.
+- [ ] Schemas, row counts, foreign keys, and account–credential links verified.
+- [ ] Verifiers untruncated, free of encoding/collation shifts, and untouched by export/import conversions.
+- [ ] Scheme/profile IDs match formats; official parsers and cost bounds verified.
+- [ ] Zero brute-forcing, zero real user passwords in tests, and zero bulk verifier exports.
+- [ ] Positive/negative synthetic canaries verify under target library/build.
+- [ ] Historical fixtures validate bcrypt, scrypt, PBKDF2, and Argon2id across supported versions.
+- [ ] Pepper/KMS key versions and access rights recovered and tested.
+- [ ] Post-backup credential change ledgers/epochs replayed or mitigated cleanly.
+- [ ] Sessions, refresh tokens, reset tokens, recovery codes, and MFA state not resurrected illegally.
+- [ ] Rehash/restore tests enforce CPU/RAM/concurrency limits; zero unbounded batch KDF runs.
+- [ ] Logs, traces, and metrics hold zero passwords, full verifiers, peppers, OTPs, or reset/session tokens.
+- [ ] Login, MFA, password reset/change, and session revocation smoke tests pass.
+- [ ] RPO/RTO and blockers documented; named owner sign-off recorded.
+- [ ] Periodic backup/restore drills scheduled with retention and test-environment cleanup workflows.
 
-**Điểm cần nhớ:** kiểm tra hash sau restore phải chứng minh được **artifact đáng tin, dữ liệu verifier còn nguyên, ứng dụng verify được các profile cần hỗ trợ, pepper/key version sẵn sàng và trạng thái credential chưa bị rollback**. Dùng inventory metadata và parser để kiểm tra cấu trúc; dùng canary/fixture synthetic để kiểm tra password verification thật; không brute-force hay xuất hash người dùng. Một bản backup có thể khôi phục database hoàn hảo nhưng vẫn làm sống lại password cũ, reset token hoặc session đã thu hồi. Vì vậy, **credential freshness, KMS/pepper, MFA, session revocation và security event replay là một phần của quy trình DR**, bên cạnh Argon2id/bcrypt/scrypt/PBKDF2, salt và work factor.
+**Key takeaway:** post-restore hash verification must prove **trusted artifacts, intact verifier data, application verification compatibility across supported profiles, ready pepper/key versions, and unrolled-back credential state**. Use metadata inventories and parsers for structural audits, and synthetic canaries/fixtures for real password verification—never brute-force or export user hashes. A backup can restore a database flawlessly yet still resurrect old passwords, reset tokens, or revoked sessions. Consequently, **credential freshness, KMS/peppers, MFA, session revocation, and security event replay are integral parts of DR**, alongside Argon2id/bcrypt/scrypt/PBKDF2, salts, and work factors.
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — KDF, salt, work factor, pepper và nâng cấp password hash.
-- OWASP, [Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — quản lý key/secret, quyền truy cập, rotation và vòng đời.
-- OWASP, [Database Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Database_Security_Cheat_Sheet.html) — phân quyền, bảo vệ database và dữ liệu nhạy cảm.
-- OWASP, [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — không ghi password, token và dữ liệu xác thực vào log.
-- NIST, [SP 800-34 Rev. 1 — Contingency Planning Guide for Federal Information Systems](https://csrc.nist.gov/pubs/sp/800/34/r1/final) — kế hoạch contingency, backup, restore, RTO/RPO và kiểm thử.
-- NIST, [SP 800-57 Part 1 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final) — quản lý vòng đời và bảo vệ khóa mật mã.
-- PostgreSQL, [Backup and Restore](https://www.postgresql.org/docs/current/backup.html) — chiến lược backup/restore và consistency.
-- PostgreSQL, [Continuous Archiving and Point-in-Time Recovery](https://www.postgresql.org/docs/current/continuous-archiving.html) — WAL, restore point và PITR.
-- Python, [argon2-cffi PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html) — tạo và verify Argon2id verifier.
-- RFC 9106, [Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106.html) — Argon2id và tham số.
-- RFC 7914, [The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914.html) — scrypt và tham số chi phí.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — KDFs, salts, work factors, peppers, and password hash upgrades.
+- OWASP, [Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — key/secret management, access control, rotation, and lifecycles.
+- OWASP, [Database Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Database_Security_Cheat_Sheet.html) — access control, database hardening, and sensitive data.
+- OWASP, [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — keeping passwords, tokens, and authentication data out of logs.
+- NIST, [SP 800-34 Rev. 1 — Contingency Planning Guide for Federal Information Systems](https://csrc.nist.gov/pubs/sp/800/34/r1/final) — contingency planning, backups, restores, RTO/RPO, and testing.
+- NIST, [SP 800-57 Part 1 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final) — managing lifecycles and protecting cryptographic keys.
+- PostgreSQL, [Backup and Restore](https://www.postgresql.org/docs/current/backup.html) — backup/restore strategies and consistency.
+- PostgreSQL, [Continuous Archiving and Point-in-Time Recovery](https://www.postgresql.org/docs/current/continuous-archiving.html) — WAL, restore points, and PITR.
+- Python, [argon2-cffi PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html) — generating and verifying Argon2id verifiers.
+- RFC 9106, [Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106.html) — Argon2id and parameters.
+- RFC 7914, [The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914.html) — scrypt and cost parameters.
 - RFC 8018, [PKCS #5: Password-Based Cryptography Specification](https://www.rfc-editor.org/rfc/rfc8018.html) — PBKDF2.
-- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — memorized secrets, xác thực và quản lý authenticator.
+- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — memorized secrets, authentication, and authenticator management.

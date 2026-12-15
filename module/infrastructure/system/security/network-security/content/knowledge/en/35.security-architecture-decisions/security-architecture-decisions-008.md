@@ -1,121 +1,121 @@
-# Network control dùng chung và ownership
+# Shared Network Controls and Ownership
 
-## 1. Vì sao phải xác định ownership cho network control dùng chung?
+## 1. Why Must Ownership Be Defined for Shared Network Controls?
 
-Trong chương **Quyết định kiến trúc bảo mật mạng** của học phần **SECURITY_NETWORK_SECURITY**, chủ đề này xem xét cách thiết kế, phân quyền và vận hành những **kiểm soát an ninh mạng dùng chung** (shared network security controls). Đây là vấn đề cốt lõi khi một tổ chức có nhiều nhóm ứng dụng, nhiều môi trường cloud, trung tâm dữ liệu, văn phòng và người dùng truy cập từ xa.
+In the **Network Security Architecture Decisions** chapter of the **SECURITY_NETWORK_SECURITY** module, this topic examines how to design, authorize, and operate **shared network security controls**. This is a core problem whenever an organization runs multiple application teams, cloud environments, data centers, branch offices, and remote users.
 
-Network security không chỉ là lựa chọn firewall, VPN, IDS/IPS, DNS security hay phân đoạn mạng. Cần biết **ai quyết định chính sách, ai triển khai, ai giám sát, ai khắc phục sự cố và ai chấp nhận rủi ro**. Cùng một firewall có thể phục vụ hàng trăm ứng dụng; một thay đổi rule sai có thể chặn nhiều dịch vụ hoặc mở ra đường truy cập không mong muốn. Khi trách nhiệm bị chia mơ hồ, sự cố thường xảy ra ở điểm nối giữa các nhóm.
+Network security is not merely picking firewalls, VPNs, IDS/IPS, DNS security, or network segmentation. You must know **who decides policy, who implements, who monitors, who remediates incidents, and who accepts risk**. A single firewall can serve hundreds of applications; one flawed rule change can block multiple services or open unintended access paths. When responsibilities are divided ambiguously, incidents repeatedly happen at the seams between teams.
 
-**Ví dụ thực tế:** Doanh nghiệp vận hành DNS resolver tập trung cho toàn bộ mạng nội bộ. Nhóm nền tảng sở hữu resolver, nhóm an ninh sở hữu danh mục tên miền bị chặn, nhóm ứng dụng yêu cầu ngoại lệ, SOC theo dõi truy vấn bất thường. Nếu resolver ngừng hoạt động, không thể chỉ nói “đây là dịch vụ bảo mật” mà bỏ ngỏ ai khôi phục. Nếu một ứng dụng cần giải phóng tên miền khỏi blocklist, cũng không thể để người có quyền vận hành máy chủ tự ý quyết định rủi ro kinh doanh.
+**Practical example:** an enterprise operates a centralized DNS resolver for the entire internal network. The platform team owns the resolver, the security team owns the blocked-domain list, application teams request exceptions, and the SOC monitors anomalous queries. If the resolver goes down, you cannot simply say “this is a security service” and leave recovery unassigned. If an app needs a domain unblocked, server operators cannot unilaterally decide business risk either.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt control dùng chung, control riêng của workload và control được kế thừa; xác định ranh giới thực tế của từng control.
-2. Thiết lập ownership theo các khía cạnh: chính sách, nền tảng, thay đổi, vận hành, bằng chứng và rủi ro.
-3. Thiết kế mô hình tập trung, phân tán hoặc liên kết (federated) phù hợp với firewall, DNS, VPN/ZTNA, IDS/IPS, cloud networking và Kubernetes.
-4. Xây dựng ma trận RACI, inventory, hợp đồng dịch vụ, quy trình ngoại lệ và quy trình xử lý sự cố.
-5. Đánh giá hiệu lực, độ sẵn sàng và khả năng kiểm toán của các control dùng chung qua bằng chứng và các chỉ số cụ thể.
+1. Distinguish shared controls, workload-specific controls, and inherited controls; identify each control's true boundary.
+2. Establish ownership across dimensions: policy, platform, change, operations, evidence, and risk.
+3. Design centralized, decentralized, or federated models suited to firewalls, DNS, VPN/ZTNA, IDS/IPS, cloud networking, and Kubernetes.
+4. Build RACI matrices, inventories, control contracts, exception workflows, and incident handling processes.
+5. Evaluate effectiveness, availability, and auditability of shared controls via concrete evidence and metrics.
 
-## 2. Khái niệm nền tảng
+## 2. Foundational Concepts
 
-### 2.1. Network control là gì?
+### 2.1. What Is a Network Control?
 
-**Network control** là cơ chế kỹ thuật hoặc quy trình giúp quyết định, giới hạn, phát hiện hoặc ghi nhận các tương tác qua mạng. Nó có thể thực hiện một hay nhiều chức năng:
+A **network control** is a technical mechanism or process that decides, restricts, detects, or records network interactions. It may serve one or more functions:
 
-- **Prevent:** chặn truy cập, giới hạn lưu lượng, xác thực kết nối; ví dụ ACL, firewall, security group, NAC, ZTNA.
-- **Detect:** nhận diện tín hiệu nghi vấn; ví dụ IDS, NDR, cảnh báo bất thường từ DNS hoặc flow logs.
-- **Observe:** tạo log, flow records, packet metadata, telemetry và bằng chứng phục vụ kiểm tra.
-- **Recover/contain:** cô lập segment, thu hồi route hoặc phiên truy cập, đưa cấu hình về trạng thái an toàn khi xử lý sự cố.
+- **Prevent:** block access, rate-limit traffic, authenticate connections; e.g., ACLs, firewalls, security groups, NAC, ZTNA.
+- **Detect:** identify suspicious signals; e.g., IDS, NDR, anomalous alerts from DNS or flow logs.
+- **Observe:** generate logs, flow records, packet metadata, telemetry, and verification evidence.
+- **Recover/contain:** isolate segments, withdraw routes or active sessions, return configs to safe states during incidents.
 
-**Control dùng chung** là control được nhiều ứng dụng, mạng, tài khoản cloud, cụm hạ tầng hoặc nhóm sử dụng dưới cùng một mô hình cung cấp dịch vụ và quản trị. Tính “dùng chung” là quan hệ giữa người cung cấp control và nhiều bên tiêu thụ, không nhất thiết đồng nghĩa với một thiết bị vật lý tập trung.
+A **shared control** is a control consumed by multiple applications, networks, cloud accounts, infrastructure clusters, or teams under a common service-delivery and governance model. Being “shared” describes the relationship between provider and multiple consumers, not necessarily one physical centralized appliance.
 
-**Control riêng** là cơ chế chuyên biệt cho một workload hoặc nhóm tài sản, chẳng hạn network policy trong một namespace Kubernetes hoặc firewall policy bổ sung cho một ứng dụng nhạy cảm.
+A **dedicated control** is a mechanism tailored to a single workload or asset group—such as a NetworkPolicy in one Kubernetes namespace or an extra firewall policy for one sensitive app.
 
-**Control được kế thừa** (inherited control) là control được một workload sử dụng nhờ nằm trong phạm vi bảo vệ của nền tảng. Việc “kế thừa” chỉ có ý nghĩa nếu có bằng chứng về phạm vi áp dụng, cấu hình thực thi, trạng thái vận hành và các phần trách nhiệm còn lại của workload.
+An **inherited control** is a control a workload benefits from by residing within a platform's protective scope. “Inheritance” is meaningful only when backed by evidence of applicability scope, active enforcement config, operational health, and the workload's remaining responsibilities.
 
-### 2.2. Ownership không đồng nghĩa với toàn bộ quyền thực hiện
+### 2.2. Ownership Does Not Mean Total Execution Power
 
-Từ “owner” thường bị dùng cho nhiều vai trò khác nhau:
+The word “owner” is often overloaded across distinct roles:
 
-| Vai trò | Câu hỏi phải trả lời | Ví dụ |
+| Role | Question to answer | Example |
 | --- | --- | --- |
-| **Control owner** | Ai chịu trách nhiệm cuối cùng về mục tiêu và hiệu lực của control? | Trưởng nhóm Network Security |
-| **Platform/service owner** | Ai chịu trách nhiệm về nền tảng cung cấp control, vòng đời, năng lực và tính sẵn sàng? | Nhóm Network Platform |
-| **Policy owner** | Ai xác định chính sách allow/deny, ngoại lệ, tiêu chuẩn bảo mật? | Nhóm Security Architecture |
-| **Operational owner** | Ai giám sát sức khỏe dịch vụ, thực hiện thao tác, trực sự cố? | Network Operations/SRE |
-| **Application/resource owner** | Ai biết nhu cầu kết nối và kiểm soát phụ thuộc của ứng dụng? | Nhóm ứng dụng hoặc product team |
-| **Risk owner** | Ai có thẩm quyền chấp nhận rủi ro còn lại trong phạm vi tài sản hoặc nghiệp vụ? | Chủ sở hữu dịch vụ kinh doanh theo phân cấp |
-| **Detection/response owner** | Ai đánh giá alert, điều tra và điều phối phản ứng? | SOC/Incident Response |
+| **Control owner** | Who is ultimately accountable for the control's objective and efficacy? | Network Security Lead |
+| **Platform/service owner** | Who owns the platform delivering the control, its lifecycle, capacity, and availability? | Network Platform Team |
+| **Policy owner** | Who defines allow/deny policies, exceptions, and security standards? | Security Architecture Team |
+| **Operational owner** | Who monitors service health, executes changes, and handles on-call incidents? | Network Operations/SRE |
+| **Application/resource owner** | Who knows connection needs and controls app dependencies? | Application or product team |
+| **Risk owner** | Who holds authority to accept residual risk for the asset or business line? | Business service owner per delegation hierarchy |
+| **Detection/response owner** | Who triages alerts, investigates, and coordinates response? | SOC/Incident Response |
 
-Một cá nhân hoặc nhóm có thể đảm nhận nhiều vai trò. Tuy nhiên, **quyền quyết định thay đổi policy, quyền triển khai thay đổi và quyền chấp nhận rủi ro cần được phân định rõ**. Chủ sở hữu ứng dụng không mặc nhiên có quyền bỏ qua tiêu chuẩn bảo mật chung; nhóm vận hành không mặc nhiên được chấp nhận rủi ro thay cho lãnh đạo nghiệp vụ.
+One individual or team may hold multiple roles. However, **authority to decide policy changes, execute changes, and accept risk must be clearly separated**. App owners do not inherently hold authority to waive shared security baselines; ops teams do not inherently accept risk on behalf of business executives.
 
-### 2.3. Đơn vị ownership cần được mô tả chính xác
+### 2.3. Units of Ownership Must Be Specified Precisely
 
-Không nên ghi chung một trường owner cho “network security của công ty” rồi giả định mọi vấn đề đã có người phụ trách. Cần xác định phạm vi theo từng lớp:
+Never assign one generic owner field for “company network security” and assume everything is covered. Define scope per layer:
 
-- **Service:** dịch vụ dùng chung, ví dụ dịch vụ DNS resolver hoặc cổng VPN.
-- **Control:** mục tiêu cụ thể, ví dụ chặn egress theo tên miền hoặc bắt buộc xác thực thiết bị.
-- **Policy:** bộ rule và tiêu chuẩn định nghĩa hành vi nào được phép.
-- **Instance/segment/tenant:** nơi control có hiệu lực, ví dụ một VPC, một site, một cluster.
-- **Exception:** ngoại lệ được phê duyệt cho một tài sản hoặc kết nối cụ thể.
-- **Incident:** đầu mối điều phối sự cố theo loại tác động và độ ưu tiên.
+- **Service:** the shared service, e.g., DNS resolver service or VPN gateway.
+- **Control:** the specific objective, e.g., domain-based egress filtering or mandatory device authentication.
+- **Policy:** the rule set and standards defining permitted behavior.
+- **Instance/segment/tenant:** where the control applies, e.g., a VPC, site, or cluster.
+- **Exception:** an approved waiver for a specific asset or connection.
+- **Incident:** incident coordinator by impact type and severity.
 
-Khi mỗi đơn vị có phạm vi, người chịu trách nhiệm và nguồn bằng chứng rõ ràng, hệ thống kiểm soát có thể được vận hành và kiểm toán.
+When each unit has clear scope, accountable owners, and evidence sources, the control system becomes operable and auditable.
 
-## 3. Những network control thường được chia sẻ
+## 3. Commonly Shared Network Controls
 
-| Control | Dạng cung cấp dùng chung | Phụ thuộc và ranh giới cần chú ý |
+| Control | Shared delivery form | Dependencies and boundaries to watch |
 | --- | --- | --- |
-| Firewall/segmentation | Firewall hub, policy mặc định giữa zone, security group baseline | Không nhìn thấy toàn bộ east–west nếu lưu lượng không đi qua; route có thể vòng tránh |
-| Internet egress | Secure web gateway, proxy, NAT gateway và egress firewall | DNS, proxy bypass, direct Internet access, độ sẵn sàng và băng thông |
-| DNS security | Resolver tập trung, logging, RPZ, phân giải private zone | Split-horizon DNS, cache, DoH/DoT, quyền riêng tư và tính liên tục |
-| VPN/ZTNA | Cổng truy cập từ xa, kiểm tra identity và device posture | IdP, MFA, phân quyền theo tài nguyên, vòng đời phiên và thiết bị |
-| NAC/Wi-Fi | 802.1X, posture, gán VLAN, guest isolation | Thiết bị không hỗ trợ 802.1X, roaming, chứng chỉ, tài sản IoT |
-| IDS/IPS/NDR | Sensor hoặc nền tảng phát hiện tập trung | Vị trí đặt sensor, lưu lượng mã hóa, thời gian cập nhật rule |
-| TLS/PKI | CA, cấp phát và gia hạn chứng chỉ, mTLS trust anchors | Phân quyền cấp chứng chỉ, khóa riêng, rotation, thu hồi và thời gian hết hạn |
-| DDoS/WAF/API gateway | Lớp bảo vệ biên cung cấp cho nhiều dịch vụ | Cấu hình riêng từng ứng dụng, API schema, false positive, routing |
-| Cloud network guardrails | SCP/organization policy, network policy baseline, routing hub | Trách nhiệm cloud provider, tài khoản/vùng chưa được onboard |
-| Kubernetes/service mesh | NetworkPolicy mặc định, egress gateway, mTLS | Chính sách theo namespace/service, CNI/mesh coverage, traffic ngoài mesh |
-| Telemetry pipeline | Flow logs, syslog, collector, SIEM, NDR | Độ đầy đủ trường, quyền truy cập log, mất dữ liệu và retention |
+| Firewall/segmentation | Firewall hub, default inter-zone policies, security group baselines | Blind to east–west traffic bypassing it; routes can detour around |
+| Internet egress | Secure web gateway, proxies, NAT gateways, egress firewalls | DNS, proxy bypass, direct Internet access, availability and bandwidth |
+| DNS security | Central resolvers, logging, RPZ, private zone resolution | Split-horizon DNS, caching, DoH/DoT, privacy and continuity |
+| VPN/ZTNA | Remote access gateways, identity and device posture checks | IdP, MFA, resource-level authz, session and device lifecycles |
+| NAC/Wi-Fi | 802.1X, posture, VLAN assignment, guest isolation | Devices lacking 802.1X, roaming, certificates, IoT assets |
+| IDS/IPS/NDR | Sensors or centralized detection platform | Sensor placement, encrypted traffic, rule update cadence |
+| TLS/PKI | CA, cert issuance/renewal, mTLS trust anchors | Issuance rights, private keys, rotation, revocation, expiration |
+| DDoS/WAF/API gateway | Edge defense layer serving multiple services | Per-app configs, API schemas, false positives, routing |
+| Cloud network guardrails | SCPs/org policies, network policy baselines, routing hubs | Cloud provider responsibility, un-onboarded accounts/regions |
+| Kubernetes/service mesh | Default NetworkPolicies, egress gateways, mTLS | Namespace/service policies, CNI/mesh coverage, non-mesh traffic |
+| Telemetry pipeline | Flow logs, syslog, collectors, SIEM, NDR | Field completeness, log access rights, data loss, and retention |
 
-Bảng trên mô tả các **ứng viên** dùng chung, không quy định phải gom mọi chức năng vào một hệ thống. Có những kiểm soát nên triển khai theo từng khu vực để giảm độ trễ và rủi ro lan rộng; quản trị và chuẩn hóa chính sách vẫn có thể dùng chung.
+This table lists **candidates** for sharing, not a mandate to cram every function into one appliance. Some controls should deploy regionally to cut latency and blast radius while keeping governance and policy baselines shared.
 
-## 4. Chọn mô hình sở hữu: central, local hay federated?
+## 4. Choosing an Ownership Model: Central, Local, or Federated?
 
-Ba mô hình kiến trúc thường gặp:
+Three common architectural models:
 
-| Mô hình | Cách vận hành | Ưu điểm | Hạn chế |
+| Model | How it operates | Pros | Cons |
 | --- | --- | --- | --- |
-| **Tập trung (centralized)** | Một nhóm thiết kế, vận hành và thay đổi control cho nhiều đơn vị | Nhất quán, dễ thu bằng chứng, giảm trùng lặp năng lực | Nghẽn yêu cầu, ảnh hưởng nhiều hệ thống khi lỗi chung |
-| **Phân tán (decentralized)** | Mỗi nhóm/ứng dụng tự triển khai phần lớn control | Linh hoạt, bám sát workload, quyết định nhanh | Dễ cấu hình lệch chuẩn, khó kiểm tra độ phủ và ownership |
-| **Liên kết (federated)** | Nền tảng đưa ra baseline, guardrail, API; nhóm workload sở hữu rule chi tiết trong giới hạn | Cân bằng tự phục vụ và chuẩn chung; dễ mở rộng | Cần hợp đồng rõ, phân quyền chặt, kiểm tra drift và giải quyết xung đột |
+| **Centralized** | One team designs, operates, and edits controls for many units | Consistent, easy evidence collection, avoids duplicated effort | Request bottlenecks, broad impact from shared faults |
+| **Decentralized** | Each team/app implements most controls independently | Flexible, close to workloads, fast decisions | Easy baseline drift, hard to verify coverage and ownership |
+| **Federated** | Platform provides baselines, guardrails, APIs; workload teams own detailed rules within bounds | Balances self-service with shared standards; scales well | Needs clear contracts, tight RBAC, drift checks, conflict resolution |
 
-Không có mô hình nào tối ưu cho tất cả các lớp. Thường chọn:
+No single model wins for every layer. Typical choices:
 
-- **Tập trung** với hạ tầng tin cậy dùng chung: resolver gốc, PKI nền tảng, transit gateway, chuẩn log, đường kết nối site-to-site.
-- **Federated** với policy có nhiều biến thể theo ứng dụng: firewall allow rules, WAF tuning, Kubernetes network policies, egress exception.
-- **Local** với những control chỉ hiểu được ngữ cảnh nghiệp vụ và rủi ro cụ thể: rule giữa các microservice, truy cập tới cơ sở dữ liệu ứng dụng, response logic riêng của một workload.
+- **Centralized** for shared trust infrastructure: core resolvers, foundational PKI, transit gateways, logging standards, site-to-site circuits.
+- **Federated** for app-varying policies: firewall allow rules, WAF tuning, Kubernetes network policies, egress exceptions.
+- **Local** for controls tied tightly to business context and specific risk: inter-microservice rules, app database access, workload-specific response logic.
 
-### 4.1. Các câu hỏi quyết định
+### 4.1. Decision Questions
 
-Trước khi chọn mô hình, đánh giá:
+Before choosing a model, evaluate:
 
-1. **Blast radius:** một lỗi control có thể ảnh hưởng bao nhiêu người dùng, site hoặc workload?
-2. **Tính đồng nhất:** chính sách có thể biểu diễn dưới dạng chuẩn chung hay rất phụ thuộc từng ứng dụng?
-3. **Độ trễ và tuyến lưu lượng:** datapath tập trung có làm phát sinh hairpin, chi phí hoặc điểm nghẽn không?
-4. **Mức rủi ro:** kiểm soát nào cần duyệt tập trung, tách nhiệm vụ hoặc bằng chứng kiểm toán?
-5. **Khả năng tự phục vụ:** ứng dụng có thể tự tạo rule trong guardrail mà không mở lỗ hổng xuyên zone không?
-6. **Sẵn sàng và khôi phục:** có cơ chế dự phòng, failover, break-glass, rollback rõ ràng không?
-7. **Giới hạn nhà cung cấp:** cloud provider hoặc dịch vụ SaaS chịu trách nhiệm phần nào; khách hàng còn phải cấu hình phần nào?
-8. **Quan sát và đo lường:** mọi đơn vị có lấy được log, owner và trạng thái policy khi điều tra không?
+1. **Blast radius:** how many users, sites, or workloads can one control error impact?
+2. **Uniformity:** can policies be standardized, or do they vary heavily per application?
+3. **Latency and traffic paths:** does a centralized datapath create hairpins, fees, or bottlenecks?
+4. **Risk level:** which controls demand central approval, separation of duties, or audit evidence?
+5. **Self-service:** can app teams author rules inside guardrails without opening cross-zone holes?
+6. **Availability and recovery:** are redundancy, failover, break-glass, and rollback clear?
+7. **Provider limits:** what do cloud or SaaS vendors handle, and what must customers still configure?
+8. **Visibility and metrics:** can every unit pull logs, owners, and policy states during investigations?
 
-**Nguyên tắc:** tập trung **tiêu chuẩn và bằng chứng** không bắt buộc tập trung **mọi gói tin**. Chẳng hạn, policy baseline có thể được phân phối đến nhiều VPC/cluster và thực thi tại chỗ để giảm phụ thuộc vào một gateway chung.
+**Principle:** centralizing **standards and evidence** does not require centralizing **every packet**. For instance, policy baselines can distribute across VPCs/clusters and enforce locally to avoid relying on one shared gateway.
 
-## 5. Kiến trúc tham chiếu: phân biệt policy plane và enforcement plane
+## 5. Reference Architecture: Separating the Policy Plane and Enforcement Plane
 
-Một hệ thống dùng chung an toàn phải phân biệt nơi thiết kế/quản trị chính sách với nơi chính sách được thực thi trên kết nối.
+A secure shared system separates where policies are designed/governed from where connections are enforced.
 
 ~~~mermaid
 flowchart TB
@@ -137,84 +137,84 @@ flowchart TB
     R --> P
 ~~~
 
-- **Policy/control plane:** nơi xác định mong muốn về truy cập, baseline, nhận diện các thay đổi và phân phối cấu hình.
-- **Enforcement/data plane:** nơi một kết nối cụ thể thực sự bị cho phép, từ chối, giới hạn hoặc giám sát.
-- **Telemetry/assurance plane:** nơi đối chiếu trạng thái đã cấu hình với thực tế, theo dõi tính sẵn sàng và hiệu lực control.
+- **Policy/control plane:** defines access intent, baselines, detects changes, and distributes configurations.
+- **Enforcement/data plane:** actually permits, denies, throttles, or monitors concrete connections.
+- **Telemetry/assurance plane:** reconciles configured state against reality, tracking control availability and efficacy.
 
-Nếu policy đã được phê duyệt nhưng chưa triển khai tại một VPC, chưa thể tuyên bố VPC đó được bảo vệ. Nếu datapath thực thi rule nhưng log không đến SOC, hệ thống vẫn có lỗ hổng giám sát. Cần đo cả **desired state**, **deployed state** và **observed state**.
+If a policy is approved yet undeployed to a VPC, you cannot claim that VPC is protected. If the datapath enforces rules yet logs never reach the SOC, a monitoring gap persists. Measure **desired state**, **deployed state**, and **observed state** together.
 
-### 5.1. Ranh giới tin cậy của mô hình dùng chung
+### 5.1. Trust Boundaries in a Shared Model
 
-Cần chỉ ra và kiểm chứng các ranh giới quan trọng:
+Identify and verify key boundaries:
 
-- **Giữa tenant:** nhóm ứng dụng A không được đọc/sửa policy hay log nhạy cảm của nhóm B nếu không có quyền tương ứng.
-- **Giữa control plane và data plane:** kho cấu hình bị xâm nhập không được tự động thay đổi mọi môi trường mà không qua kiểm soát.
-- **Giữa vùng mạng:** sự hiện diện của một gateway chung không được tạo đường đi mặc định giữa vùng nhạy cảm và vùng kém tin cậy.
-- **Giữa các lớp nhận diện:** DNS, NAT, IP động, identity và workload ID phải được ánh xạ đúng khi áp policy và điều tra.
-- **Giữa môi trường:** dev/test không được kéo theo quyền truy cập production chỉ vì dùng chung công cụ triển khai.
+- **Between tenants:** app team A must not read/edit team B's policies or sensitive logs without authorization.
+- **Between control plane and data plane:** a compromised config repo must not push unverified changes across all environments automatically.
+- **Between network zones:** sharing a common gateway must never create default paths between sensitive and low-trust zones.
+- **Between identification layers:** DNS, NAT, dynamic IPs, identities, and workload IDs must map cleanly during enforcement and investigation.
+- **Between environments:** dev/test must never inherit production access merely by sharing deployment tooling.
 
-Một chính sách an toàn thường dựa trên **default deny tại các ranh giới nhạy cảm**, cấp phép tối thiểu, danh tính có thể kiểm chứng và các ngoại lệ có thời hạn. “Đã ở trong mạng nội bộ” không đủ để mặc nhiên cấp quyền cho workload khác.
+Secure policies generally rest on **default deny at sensitive boundaries**, least-privilege grants, verifiable identities, and time-limited exceptions. “Already inside the internal network” never suffices to implicitly trust another workload.
 
-## 6. Ma trận ownership và RACI
+## 6. Ownership Matrix and RACI
 
-RACI là cách phân công người thực hiện, người chịu trách nhiệm cuối cùng, người cần tham vấn và người cần được thông báo:
+RACI clarifies who executes, who is ultimately accountable, who is consulted, and who is informed:
 
-- **R — Responsible:** trực tiếp thực hiện công việc.
-- **A — Accountable:** chịu trách nhiệm cuối cùng đối với quyết định hoặc kết quả.
-- **C — Consulted:** được lấy ý kiến trước khi thực hiện.
-- **I — Informed:** được thông báo tình trạng hoặc kết quả.
+- **R — Responsible:** executes the work directly.
+- **A — Accountable:** holds ultimate accountability for the decision or outcome.
+- **C — Consulted:** provides input prior to execution.
+- **I — Informed:** notified of status or outcome.
 
-Đối với **mỗi hoạt động/đầu ra**, nên có **một A rõ ràng** trong sơ đồ phân công của tổ chức; có thể có nhiều R và C. RACI không thay thế quy định phê duyệt rủi ro hay thẩm quyền kiểm soát thay đổi.
+For **each activity/deliverable**, assign **one clear A** in the organizational chart; multiple R and C roles may exist. RACI does not replace formal risk-approval rules or change-control authority.
 
-### 6.1. Ví dụ RACI cho egress firewall dùng chung
+### 6.1. Sample RACI for a Shared Egress Firewall
 
-Giả sử có các vai trò: **SecArch** (kiến trúc an ninh), **NetPlat** (nền tảng mạng), **App** (ứng dụng), **SOC** (giám sát), **BizRisk** (chủ sở hữu rủi ro nghiệp vụ).
+Assume roles: **SecArch** (Security Architecture), **NetPlat** (Network Platform), **App** (Application), **SOC** (Monitoring), **BizRisk** (Business Risk Owner).
 
-| Hoạt động | SecArch | NetPlat | App | SOC | BizRisk |
+| Activity | SecArch | NetPlat | App | SOC | BizRisk |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| Định nghĩa baseline deny/allow và guardrail | **A/R** | C | C | C | I |
-| Thiết kế HA, capacity và triển khai nền tảng gateway | C | **A/R** | I | C | I |
-| Khai báo nhu cầu kết nối của ứng dụng | C | C | **A/R** | I | I |
-| Triển khai rule đã được phê duyệt | C | **A/R** | C | I | I |
-| Phân tích alert bất thường từ egress | C | C | C | **A/R** | I |
-| Phê duyệt chấp nhận rủi ro ngoại lệ vượt baseline | C | C | R | I | **A** |
-| Khôi phục nền tảng sau outage gateway | C | **A/R** | C | C | I |
-| Đánh giá hiệu lực baseline định kỳ | **A** | R | C | R | I |
+| Define deny/allow baselines and guardrails | **A/R** | C | C | C | I |
+| Design HA, capacity, and deploy gateway platform | C | **A/R** | I | C | I |
+| Declare application connectivity needs | C | C | **A/R** | I | I |
+| Deploy approved rules | C | **A/R** | C | I | I |
+| Analyze anomalous egress alerts | C | C | C | **A/R** | I |
+| Approve risk acceptance for baseline exceptions | C | C | R | I | **A** |
+| Recover platform after gateway outage | C | **A/R** | C | C | I |
+| Periodically assess baseline effectiveness | **A** | R | C | R | I |
 
-**Lưu ý:** Đây là ví dụ minh họa, không phải cơ cấu bắt buộc. Có tổ chức giao baseline cho CISO, vận hành cho SRE, phê duyệt ngoại lệ cho hội đồng rủi ro. Bản RACI chính thức phải được các nhóm chấp thuận và có người thay thế khi owner vắng mặt.
+**Note:** this is illustrative, not mandatory structure. Organizations may assign baselines to CISO, ops to SRE, or exception approvals to risk boards. Formal RACIs must be ratified by participating teams with designated backups when owners are away.
 
-### 6.2. Tách những câu hỏi dễ bị nhầm
+### 6.2. Separate Easily Confused Questions
 
-**Ai có quyền tạo request?** Nhóm ứng dụng và người vận hành có thể đề xuất; không đồng nghĩa được phê duyệt.
+**Who can submit requests?** App teams and operators may propose; proposing does not equal approval.
 
-**Ai được quyết định cho phép lưu lượng?** Theo loại kết nối và mức độ rủi ro. Policy owner định nghĩa guardrail; resource owner giải trình nhu cầu; người có thẩm quyền phê duyệt phần vượt chuẩn.
+**Who decides to allow traffic?** Depends on connection type and risk. Policy owners set guardrails; resource owners justify business needs; authorized approvers sign off on exceptions beyond baseline.
 
-**Ai có quyền bấm nút triển khai?** Platform service account hoặc nhóm vận hành được ủy quyền, với nhật ký thay đổi và kiểm soát quyền.
+**Who presses the deploy button?** Authorized platform service accounts or ops teams, with change logs and access controls.
 
-**Ai quyết định đóng ngoại lệ?** Người sở hữu policy phối hợp bên chịu rủi ro, có quy tắc hết hạn từ trước; phải biết ứng dụng nào sẽ bị ảnh hưởng.
+**Who decides to close an exception?** Policy owners coordinating with risk bearers under pre-defined expiration rules; impacted apps must be identified beforehand.
 
-**Ai xử lý sự cố?** Incident commander do quy trình ứng cứu xác định, còn kỹ sư nền tảng có thể là người thực thi biện pháp kỹ thuật. Người quyết định và người thao tác là hai trách nhiệm khác nhau.
+**Who handles incidents?** Incident commanders designated by IR procedures, while platform engineers execute technical actions. Decision-making and keyboard execution are distinct duties.
 
-## 7. Inventory: xác định control nào đang bảo vệ tài sản nào
+## 7. Inventory: Mapping Which Controls Protect Which Assets
 
-Ownership phải đi kèm inventory có thể truy vết. Mỗi shared control nên có ít nhất các trường:
+Ownership requires a traceable inventory. Every shared control needs at least these fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| control_id / service_id | Định danh bất biến cho control và dịch vụ |
-| purpose / threat_scenario | Mục tiêu phòng vệ, hành vi nguy cơ được giải quyết |
-| policy_owner / platform_owner | Người quyết định policy, người vận hành nền tảng |
-| risk_owner / incident_contact | Người chấp nhận rủi ro và đầu mối khẩn cấp |
-| coverage_scope | Site, zone, VPC, cluster, subnet hoặc nhóm workload được bảo vệ |
-| enforcement_point | Thiết bị / dịch vụ thực thi chính sách thực tế |
-| dependencies | IdP, DNS, PKI, routing, cloud API, logging và các phụ thuộc khác |
-| policy_source / version | Nguồn cấu hình chuẩn và phiên bản đang triển khai |
-| exceptions / expiry | Ngoại lệ hiện hành, người phê duyệt và thời hạn |
-| telemetry / evidence | Nơi lưu log, chỉ số health, chứng cứ hiệu lực |
-| SLO / recovery | Mục tiêu sẵn sàng, thời gian phục hồi và chiến lược failover |
-| last_review / next_review | Ngày rà soát và trách nhiệm tái kiểm tra |
+| `control_id` / `service_id` | Immutable identifier for the control and service |
+| `purpose` / `threat_scenario` | Defensive goal and addressed threat behaviors |
+| `policy_owner` / `platform_owner` | Policy decision owner and platform operator |
+| `risk_owner` / `incident_contact` | Risk acceptor and emergency contact |
+| `coverage_scope` | Sites, zones, VPCs, clusters, subnets, or workload groups covered |
+| `enforcement_point` | Actual device/service enforcing policy |
+| `dependencies` | IdP, DNS, PKI, routing, cloud APIs, logging, and other dependencies |
+| `policy_source` / `version` | Canonical config source and deployed version |
+| `exceptions` / `expiry` | Active waivers, approvers, and expiration dates |
+| `telemetry` / `evidence` | Log store, health metrics, efficacy proof |
+| `SLO` / `recovery` | Availability targets, recovery time, and failover strategy |
+| `last_review` / `next_review` | Review dates and re-verification owner |
 
-Ví dụ metadata **minh họa**, không phải cấu hình thực thi cho sản phẩm cụ thể:
+**Illustrative** metadata example, not executable config for a specific product:
 
 ~~~yaml
 control_id: NET-CTRL-014
@@ -257,32 +257,32 @@ review:
   next_review_due: 2027-02-01
 ~~~
 
-Không đưa bí mật, token, khóa riêng hoặc địa chỉ quản trị nhạy cảm vào inventory mở. Có thể lưu link tới kho cấu hình và bằng chứng có kiểm soát truy cập thay vì sao chép dữ liệu nhạy cảm vào nhiều nơi.
+Never put secrets, tokens, private keys, or sensitive admin addresses into open inventories. Link to access-controlled config and evidence repositories rather than copying sensitive details everywhere.
 
-### 7.1. Quan hệ giữa asset owner và control owner
+### 7.1. Relationship Between Asset Owners and Control Owners
 
-Một workload thường được bảo vệ bởi nhiều control. Nên biểu diễn quan hệ dưới dạng **asset → zone → enforcement point → policy version → control owner**. Nếu workload di chuyển từ VPC A sang VPC B hoặc chuyển sang một cluster khác, cơ chế onboarding phải kiểm tra lại toàn bộ quan hệ này.
+A single workload is often protected by multiple controls. Model the chain as **asset → zone → enforcement point → policy version → control owner**. If a workload migrates from VPC A to VPC B or to another cluster, onboarding must re-verify the entire chain.
 
-**Ví dụ:** Ứng dụng đặt sau WAF chung vẫn cần nhóm ứng dụng phụ trách cấu hình xác thực và phân quyền ở lớp ứng dụng. Dịch vụ WAF không “sở hữu thay” logic nghiệp vụ, cũng không cam kết ngăn mọi lỗ hổng API. Việc chia sẻ control phải đi cùng bản mô tả giới hạn bảo vệ.
+**Example:** an app behind a shared WAF still needs its app team to manage app-layer authentication and authorization. The WAF service does not “own” business logic nor guarantee preventing every API flaw. Sharing controls must come with explicit protection-boundary statements.
 
-## 8. Control contract: thỏa thuận giữa nền tảng và nhóm sử dụng
+## 8. Control Contracts: Agreements Between Platform and Consumers
 
-Một shared control chỉ vận hành bền vững khi có **hợp đồng dịch vụ rõ ràng**. Đây có thể là tài liệu kiến trúc, API contract hoặc policy-as-code, không nhất thiết là hợp đồng pháp lý.
+A shared control runs sustainably only with an explicit **service contract**—expressed as architecture docs, API contracts, or policy-as-code, not necessarily legal contracts.
 
-Hợp đồng nên quy định:
+The contract should specify:
 
-1. **Phạm vi bảo vệ:** những môi trường, giao thức, nguồn/đích nào được kiểm soát; điều gì ngoài phạm vi.
-2. **Default và guardrail:** cơ chế deny mặc định, rule ưu tiên, cổng và tài nguyên được phép sử dụng, tiêu chuẩn định danh.
-3. **Giao diện yêu cầu:** mẫu dữ liệu cần có khi onboarding hoặc xin kết nối: workload, nguồn, đích, giao thức, port, mục đích, owner.
-4. **Phê duyệt và hạn mức:** loại yêu cầu nào được tự động duyệt, loại nào cần review; thời hạn tối đa của exception.
-5. **SLO/SLA:** tình trạng vận hành, thời gian áp thay đổi, độ trễ telemetry, phản hồi sự cố.
-6. **Observability:** nơi người dùng xem được kết quả apply, lỗi cấu hình, log allow/deny và đường dẫn hỗ trợ.
-7. **Failure behavior:** control bị lỗi sẽ chặn, cho phép theo chính sách dự phòng hay chuyển sang đường dự phòng; do ai quyết định.
-8. **Vòng đời:** onboarding, thay đổi, thu hồi, dọn rule không dùng và chuẩn bị di chuyển kiến trúc.
+1. **Protection scope:** which environments, protocols, and sources/destinations are controlled, and what lies out of scope.
+2. **Defaults and guardrails:** default-deny mechanics, rule precedence, allowed ports/resources, identity standards.
+3. **Request interface:** required onboarding or access-request schema: workload, source, destination, protocol, port, purpose, owner.
+4. **Approvals and caps:** which requests auto-approve versus require review; maximum exception duration.
+5. **SLOs/SLAs:** operational availability, change turnaround, telemetry lag, incident response times.
+6. **Observability:** where consumers view apply outcomes, config errors, allow/deny logs, and support paths.
+7. **Failure behavior:** whether failed controls block, permit per fallback policy, or shift to backup paths—and who decides.
+8. **Lifecycle:** onboarding, changes, revocation, stale-rule cleanup, and migration planning.
 
-Không thể giả định một dịch vụ luôn **fail-open** hoặc luôn **fail-closed**. Ví dụ kết nối tới hệ thống thanh toán có thể ưu tiên chặn nếu mất xác thực; dịch vụ khẩn cấp có yêu cầu tính sẵn sàng khác. Kiến trúc phải phân tích tác động kinh doanh, thiết kế redundancy, giới hạn chế độ suy giảm và kiểm thử thực tế.
+Never assume a service is always **fail-open** or always **fail-closed**. Payment connections may prioritize blocking if auth fails; emergency services carry different availability needs. Architectures must analyze business impact, build redundancy, bound degraded modes, and test realistically.
 
-### 8.1. Luồng thay đổi một policy dùng chung
+### 8.1. Change Flow for a Shared Policy
 
 ~~~mermaid
 sequenceDiagram
@@ -291,43 +291,43 @@ sequenceDiagram
     participant Repo as Policy repo & checks
     participant Ops as Network platform
     participant SOC as SOC
-    App->>Repo: Tạo change request (asset, flow, lý do, expiry)
-    Repo->>Repo: Kiểm tra schema, scope, trùng lặp, guardrail
-    alt Tuân thủ baseline
-        Repo->>Ops: Request đã đạt kiểm tra tự động
-    else Vượt guardrail
-        Repo->>Policy: Yêu cầu review và phê duyệt ngoại lệ
-        Policy-->>Repo: Quyết định có ghi nhận rủi ro
-        Repo->>Ops: Request được phê duyệt hợp lệ
+    App->>Repo: Submit change request (asset, flow, reason, expiry)
+    Repo->>Repo: Validate schema, scope, duplicates, guardrails
+    alt Complies with baseline
+        Repo->>Ops: Request passes automated checks
+    else Exceeds guardrails
+        Repo->>Policy: Request exception review & approval
+        Policy-->>Repo: Decision with documented risk
+        Repo->>Ops: Valid approved request
     end
-    Ops->>Ops: Kiểm tra impact, triển khai có kiểm soát
-    Ops->>SOC: Thông báo thay đổi ảnh hưởng giám sát
-    Ops-->>App: Kết quả apply + đường dẫn bằng chứng
-    App->>App: Kiểm tra kết nối và hoạt động ứng dụng
-    SOC->>SOC: Theo dõi log, alert và dấu hiệu bất thường
+    Ops->>Ops: Assess impact, deploy under change control
+    Ops->>SOC: Notify changes affecting monitoring
+    Ops-->>App: Apply outcome + evidence link
+    App->>App: Test connectivity and app behavior
+    SOC->>SOC: Monitor logs, alerts, and anomaly indicators
 ~~~
 
-Một request bị từ chối phải có lý do và đường dẫn xử lý; không nên dẫn tới việc nhóm ứng dụng tự tạo một đường Internet khác để “đi vòng” kiểm soát.
+Denied requests must return clear reasons and escalation paths—never pushing app teams to spin up shadow Internet paths to “route around” controls.
 
-## 9. Chính sách chung, quyền tự phục vụ và guardrail
+## 9. Shared Policies, Self-Service, and Guardrails
 
-Mô hình federated cần tạo không gian tự phục vụ có giới hạn để tránh quá tải nhóm nền tảng.
+Federated models need bounded self-service space to prevent bottlenecking platform teams.
 
-**Ví dụ phân tầng policy:**
+**Example policy tiering:**
 
-| Tầng | Owner | Phạm vi | Ví dụ |
+| Tier | Owner | Scope | Example |
 | --- | --- | --- | --- |
-| Organization baseline | Security Architecture | Áp dụng toàn tổ chức | Không cho truy cập quản trị từ Internet công cộng |
-| Platform baseline | Network/Cloud Platform | Site, VPC, cluster | Bật flow log, chặn mặc định giữa các zone |
-| Workload policy | Application team | Ứng dụng, namespace, service | Chỉ cho backend kết nối DB đúng port |
-| Exception | Risk owner + policy owner theo quy trình | Một asset, flow, thời hạn | Cho kết nối tạm đến đối tác được duyệt |
-| Emergency override | Incident authority được ủy quyền | Phạm vi cô lập/khôi phục có hạn | Tạm thời hạn chế egress khi ứng cứu |
+| Organization baseline | Security Architecture | Org-wide | Forbid administrative access from public Internet |
+| Platform baseline | Network/Cloud Platform | Site, VPC, cluster | Enable flow logs, default deny between zones |
+| Workload policy | Application team | App, namespace, service | Allow backend to reach DB only on exact port |
+| Exception | Risk owner + policy owner per process | Single asset, flow, duration | Temporary connection to approved partner |
+| Emergency override | Delegated incident authority | Bounded isolation/recovery scope | Temporarily restrict egress during response |
 
-**Quy tắc precedence** phải rõ và được kiểm thử. Nhiều hệ thống firewall/ACL có logic ưu tiên, deny hoặc evaluation order khác nhau. Không được suy diễn rằng “deny ở lớp trên luôn thắng” nếu sản phẩm thực thi không như vậy. Thiết kế nên định nghĩa *effective policy* và kiểm tra nó trên môi trường đích.
+**Precedence rules** must be explicit and tested. Firewalls/ACLs differ in evaluation order and deny semantics. Never assume “higher-layer deny always wins” unless confirmed on the actual engine. Designs should define *effective policy* and test it on target environments.
 
-### 9.1. Ví dụ yêu cầu kết nối tự phục vụ
+### 9.1. Self-Service Connectivity Request Example
 
-Nhóm ứng dụng cần cho frontend gọi API nội bộ qua HTTPS. Một yêu cầu có cấu trúc có thể dùng định dạng:
+An app team needs its frontend to call an internal API over HTTPS. A structured request might look like:
 
 ~~~yaml
 request_id: NET-REQ-204
@@ -349,9 +349,9 @@ requested_valid_until: 2027-01-31
 application_owner: customer-portal-lead
 ~~~
 
-Công cụ kiểm tra không chỉ xác nhận cổng 443. Nó cần biết **destination thật là gì**, policy cho phép đường đi giữa hai zone không, có yêu cầu mTLS hay identity hay không, log có đủ không và kết nối có làm mất ý nghĩa của phân đoạn mạng không. Nếu port hợp lệ nhưng đích là tài sản cấm, request phải bị chặn theo guardrail.
+Validation tooling must verify more than port 443. It needs to know **what the real destination is**, whether policy allows paths between those two zones, whether mTLS or identity is required, whether logging suffices, and whether the connection breaks network segmentation intent. Even if port 443 is valid, targeting a forbidden asset must be blocked by guardrails.
 
-Ví dụ pseudo-policy:
+Pseudo-policy example:
 
 ~~~text
 allow_request(request) IF
@@ -366,62 +366,62 @@ otherwise:
     route request to policy review or reject with reason
 ~~~
 
-Đây là **giả mã kiểm tra quy trình**, không phải syntax của firewall hay một cloud provider. Chính sách triển khai thực tế cần được kiểm thử trên đúng công cụ và version đang sử dụng.
+This is **process-validation pseudocode**, not firewall or cloud provider syntax. Actual deployed policies must be tested on the exact tool and version in use.
 
-### 9.2. Bảo vệ quyền quản trị
+### 9.2. Protecting Administrative Privileges
 
-- Phân quyền theo vai trò, môi trường và loại control; tách quyền xem, yêu cầu, phê duyệt, triển khai và emergency override.
-- Ưu tiên identity cá nhân, MFA, tài khoản tự động ngắn hạn, nhật ký thao tác và review quyền định kỳ.
-- Không cho một tài khoản dịch vụ có quyền thay đổi toàn bộ tổ chức nếu phạm vi nhiệm vụ chỉ thuộc một tenant.
-- Với thay đổi rủi ro cao, áp dụng người kiểm tra độc lập và yêu cầu đánh giá tác động.
-- Chế độ break-glass phải có điều kiện kích hoạt, thời hạn, giám sát riêng và review sau sự kiện.
+- Enforce RBAC by role, environment, and control type; separate read, request, approve, deploy, and emergency override rights.
+- Favor individual identities, MFA, short-lived automation credentials, action logs, and periodic entitlement reviews.
+- Never grant a service account org-wide write permissions if its scope belongs to one tenant.
+- Require independent peer review and impact assessment for high-risk changes.
+- Break-glass modes require activation criteria, time bounds, dedicated alerting, and post-event review.
 
-## 10. Quản lý ngoại lệ và debt của network control
+## 10. Managing Exceptions and Network Control Debt
 
-Ngoại lệ là điều có thể cần trong kiến trúc thực tế nhưng không được biến thành chính sách vĩnh viễn, không có owner.
+Exceptions are sometimes necessary in real architectures, yet must never become permanent, ownerless policy.
 
-Ví dụ: Một hệ thống cũ chưa dùng được mTLS hoặc đối tác chỉ hỗ trợ một dải IP cố định. Trước khi chấp thuận, cần mô tả tác động, các biện pháp bù trừ, thời gian hiệu lực và kế hoạch khắc phục lâu dài.
+Example: a legacy system lacks mTLS support or a partner supports only a fixed IP range. Before approval, document impact, compensating controls, expiration date, and long-term remediation plan.
 
-| Trường của exception | Ví dụ |
+| Exception field | Example |
 | --- | --- |
-| ID, control bị ảnh hưởng | EX-NET-019 / egress allowlist |
-| Business reason | Tích hợp với hệ thống đối tác trong đợt chuyển đổi |
-| Asset/flow | Workload X đến endpoint Y qua TCP 443 |
+| ID, affected control | EX-NET-019 / egress allowlist |
+| Business reason | Partner integration during migration phase |
+| Asset/flow | Workload X to endpoint Y on TCP 443 |
 | Requested by | Application owner |
-| Approved by | Risk owner có thẩm quyền, có review từ policy owner |
-| Compensating controls | Logging nâng cao, giới hạn nguồn, xác thực phía ứng dụng |
-| Validity | Từ ngày phê duyệt đến hạn hết hiệu lực đã định |
-| Closure criteria | Chuyển sang kết nối chuẩn, xác minh kết nối cũ không còn |
-| Evidence | Change ID, log, kết quả thử nghiệm, ticket |
+| Approved by | Authorized risk owner, reviewed by policy owner |
+| Compensating controls | Enhanced logging, source restriction, app-layer auth |
+| Validity | Approved start date through fixed expiration date |
+| Closure criteria | Cut over to standard connection, verify old path removed |
+| Evidence | Change ID, logs, test outputs, ticket |
 
-**Vòng đời chuẩn:** tạo ngoại lệ → đánh giá rủi ro → phê duyệt có thời hạn → áp dụng đúng phạm vi → giám sát → cảnh báo sắp hết hạn → thu hồi hoặc gia hạn có đánh giá mới → kiểm chứng rule đã bị xóa.
+**Standard lifecycle:** create exception → risk review → time-bounded approval → scoped deployment → monitor → pre-expiry alert → revoke or re-evaluate renewal → verify rule deletion.
 
-Thời hạn trong CMDB mà không liên kết đến logic thu hồi thực tế chưa đủ. Nếu quá hạn mà rule vẫn còn active, đó là **control drift** cần có người xử lý.
+An expiration date in a CMDB unlinked to actual revocation logic is insufficient. If an exception expires while the rule stays active, that is **control drift** requiring remediation.
 
-### 10.1. Hạn chế rủi ro từ quy tắc tồn đọng
+### 10.1. Curbing Risk from Stale Rules
 
-Các dấu hiệu policy debt:
+Signs of policy debt:
 
-- Rule any-to-any hoặc phạm vi CIDR quá rộng không có giải trình.
-- Rule không còn tài sản đích nhưng chưa bị dọn.
-- Ngoại lệ không có ngày hết hạn hoặc không tìm thấy người phê duyệt.
-- Một đường truy cập được cấp lặp ở nhiều firewall mà không biết đường nào là đường có hiệu lực.
-- Dấu vết IP không ánh xạ được sang workload/owner; NAT làm che khuất chủ thể.
-- Rule emergency còn tồn tại nhiều tháng sau khi sự cố khép lại.
+- Unjustified `any-to-any` rules or overly broad CIDRs.
+- Rules pointing to decommissioned assets still lingering.
+- Exceptions missing expiration dates or identifiable approvers.
+- Duplicate paths permitted across multiple firewalls without knowing which is authoritative.
+- IP trails unmappable to workloads/owners; NAT masking actual subjects.
+- Emergency incident rules still active months after closure.
 
-Dùng log hit count, inventory, bản đồ luồng mạng và lịch review để đề xuất dọn. **Không xóa rule chỉ vì không thấy traffic ngắn hạn**: có workload theo tháng, luồng phục hồi thảm họa hoặc kết nối hiếm. Phải xác nhận với asset owner, xét cửa sổ quan sát phù hợp và có rollback.
+Use hit counts, inventories, flow maps, and review schedules to propose cleanups. **Never delete a rule solely because short-term traffic looks zero**: monthly batch jobs, DR paths, or rare connections may depend on it. Confirm with asset owners, inspect sufficient observation windows, and keep rollback ready.
 
-## 11. Shared responsibility trong hybrid cloud và Kubernetes
+## 11. Shared Responsibility in Hybrid Cloud and Kubernetes
 
-### 11.1. Trách nhiệm nhà cung cấp và khách hàng
+### 11.1. Provider vs. Customer Responsibilities
 
-Với cloud hoặc dịch vụ managed, nhà cung cấp có thể chịu trách nhiệm về hạ tầng vật lý, nền tảng dịch vụ và một phần vận hành. Khách hàng thường vẫn phải xác định các chính sách kết nối, identity, địa chỉ mạng, dữ liệu log và yêu cầu giám sát. Phân định cụ thể tùy loại dịch vụ và hợp đồng.
+With cloud or managed services, providers generally handle physical infrastructure, underlying platforms, and portions of operations. Customers usually remain responsible for connectivity policies, identities, network addressing, log retention, and monitoring requirements—exact splits vary by service tier and contract.
 
-**Ví dụ:** Một managed firewall có thể được cloud provider bảo trì phần mềm lõi, nhưng tổ chức phải quyết định ai tạo rule, ai phát hiện cấu hình quá rộng, ai bật logging, ai xác nhận vùng VPC mới đã được bảo vệ và ai chịu trách nhiệm nếu route đi vòng qua firewall.
+**Example:** a cloud provider may patch the core software of a managed firewall, yet the organization must decide who writes rules, who catches overly broad configs, who enables logging, who verifies new VPCs are protected, and who owns bypass risks if routes skip the firewall.
 
-### 11.2. Mẫu kiến trúc hub-and-spoke
+### 11.2. Hub-and-Spoke Architecture Pattern
 
-Một tổ chức có mạng hub cho dịch vụ chung (DNS, egress inspection, VPN) và nhiều spoke VPC cho workload.
+An organization runs a shared-services hub (DNS, egress inspection, VPN) connected to multiple workload spoke VPCs.
 
 ~~~mermaid
 flowchart TB
@@ -437,28 +437,28 @@ flowchart TB
     H -. "Gateway logs" .-> L
 ~~~
 
-Sơ đồ là mô hình khái niệm, không xác nhận rằng **mọi** đường spoke-to-spoke đều được inspection. Cần xác minh từng route table, attachment, peering, private endpoint, direct connect, firewall policy và security group; một số đường có thể bypass hub. Tập trung hub tăng chuẩn hóa nhưng cũng có nguy cơ nghẽn, tăng chi phí truyền dữ liệu và tác động rộng khi lỗi.
+This diagram is conceptual and does not guarantee **every** spoke-to-spoke path is inspected. Inspect every route table, attachment, peering link, private endpoint, direct connect, firewall policy, and security group; some links can bypass the hub. Centralizing at a hub boosts standardization yet introduces bottleneck risks, transfer fees, and broad fault impact.
 
-Phân trách nhiệm gợi ý:
+Suggested responsibility split:
 
-- **Cloud/network platform:** topology, routing, service attachment, gateway availability, logging pipeline.
-- **Security Architecture:** tiêu chuẩn segmentation, yêu cầu inspection và rule baseline.
-- **Application/asset owners:** danh sách luồng hợp lệ, danh tính workload, thử nghiệm sau thay đổi.
-- **SOC:** giám sát và điều tra các tín hiệu đi qua hub, đối chiếu telemetry từ spoke.
-- **Risk owner:** chấp thuận rủi ro ngoại lệ khi luồng không thể tuân thủ yêu cầu chung.
+- **Cloud/network platform:** topology, routing, service attachments, gateway availability, logging pipelines.
+- **Security Architecture:** segmentation standards, inspection requirements, and baseline rules.
+- **Application/asset owners:** valid flow lists, workload identities, post-change testing.
+- **SOC:** monitor and investigate hub signals, correlate against spoke telemetry.
+- **Risk owner:** approve exception risk when flows cannot meet baseline requirements.
 
-### 11.3. Control dùng chung trong Kubernetes
+### 11.3. Shared Controls in Kubernetes
 
-Nhiều nhóm dùng chung một cluster không có nghĩa các namespace tự động cô lập an toàn. Kết quả phụ thuộc CNI, NetworkPolicy, RBAC, chính sách ingress/egress và các kết nối ngoài cluster.
+Multiple teams sharing one cluster does not automatically isolate namespaces securely. Outcomes depend on CNI, NetworkPolicies, RBAC, ingress/egress policies, and external connectivity.
 
-Có thể dùng mô hình:
+Practical split:
 
-- **Platform:** cài đặt CNI hỗ trợ policy, chính sách cô lập mặc định, phân quyền cluster, log và cơ chế giám sát thay đổi.
-- **Workload team:** khai báo nguồn/đích giao tiếp hợp lệ của service; thử nghiệm ứng dụng khi policy thay đổi.
-- **Security:** định nghĩa guardrail như không cho đường quản trị không xác thực, chuẩn mTLS nếu áp dụng, yêu cầu egress logging.
-- **SOC:** giám sát network flow hoặc audit phù hợp; điều tra kết nối bất thường.
+- **Platform:** deploy policy-capable CNI, default isolation policies, cluster RBAC, logging, and change monitoring.
+- **Workload team:** declare valid service sources/destinations; test apps when policies change.
+- **Security:** set guardrails (no unauthenticated admin paths, mTLS standards where used, egress logging).
+- **SOC:** monitor network flows or relevant audits; investigate anomalous connections.
 
-Ví dụ NetworkPolicy minh họa mô hình deny ingress mặc định cho pod trong một namespace (khả năng áp dụng phải được xác minh với CNI đang dùng):
+Illustrative NetworkPolicy showing default-deny ingress for pods in a namespace (applicability must be verified against your CNI):
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -472,247 +472,247 @@ spec:
     - Ingress
 ~~~
 
-Policy trên chỉ chọn **Ingress**. Nó **không** tự đặt default-deny egress. Trước khi dùng, workload team và platform owner phải xác định rule bổ sung cho lưu lượng hợp lệ, DNS, health checks và service dependencies. Kiểm thử connectivity từ các namespace/tài khoản khác nhau sau khi áp dụng; không suy đoán cô lập mạng chỉ từ sự tồn tại của manifest.
+This policy selects **Ingress** only. It does **not** set default-deny egress. Before applying, workload teams and platform owners must define additional allow rules for legitimate traffic, DNS, health checks, and service dependencies. Test connectivity from distinct namespaces/accounts after applying; never infer isolation merely because a YAML manifest exists.
 
-## 12. Độ tin cậy, sự cố và cơ chế tiếp quản
+## 12. Reliability, Incidents, and Takeover Mechanisms
 
-Một shared network control có thể trở thành **shared failure domain**: cùng một lỗi khiến nhiều hệ thống bị gián đoạn. Ownership vì vậy phải đi cùng kế hoạch chịu lỗi.
+A shared network control can become a **shared failure domain**: one fault disrupts many systems simultaneously. Ownership must therefore pair with fault tolerance.
 
-### 12.1. Những hỏng hóc cần mô hình hóa
+### 12.1. Failure Modes to Model
 
-| Failure mode | Tác động có thể có | Biện pháp và owner |
+| Failure mode | Potential impact | Mitigations and owner |
 | --- | --- | --- |
-| DNS resolver chung ngừng hoạt động | Nhiều ứng dụng không phân giải được tên | Dự phòng đa vùng, health checks, runbook failover – Platform |
-| Egress firewall quá tải | Latency cao, kết nối timeout | Capacity planning, autoscale nếu hỗ trợ, giới hạn lưu lượng – Network Platform |
-| Đẩy rule sai trên nhiều zone | Chặn dịch vụ hoặc mở rộng truy cập ngoài ý muốn | Canary rollout, policy tests, approval và rollback – Platform + Policy owner |
-| Policy repo/automation bị chiếm quyền | Thay đổi diện rộng trái phép | Tách quyền, ký/duyệt thay đổi, audit immutable – Platform/Security |
-| Log collector ngừng nhận sự kiện | Mất tầm nhìn và bằng chứng điều tra | Monitoring pipeline, backlog và replay nếu hỗ trợ – Operations/SOC |
-| IdP/ZTNA bị lỗi | Người dùng không thể truy cập tài nguyên | Thiết kế khả dụng và thủ tục khẩn cấp giới hạn – IAM + Platform |
-| Ngoại lệ không được thu hồi | Đường truy cập mở lâu hơn cần thiết | Expiry enforcement và drift detection – Policy/Platform |
-| Asset owner rời nhóm | Quy tắc “mồ côi” không ai chịu trách nhiệm | Tự động mapping owner và quy trình bàn giao – Asset inventory owner |
+| Shared DNS resolver down | Multiple apps fail name resolution | Multi-zone redundancy, health checks, failover runbooks – Platform |
+| Egress firewall overloaded | High latency, connection timeouts | Capacity planning, autoscaling if supported, traffic caps – Network Platform |
+| Bad rule pushed across zones | Blocks valid services or opens unintended access | Canary rollouts, policy tests, approvals, rollback – Platform + Policy owner |
+| Policy repo/automation hijacked | Unauthorized widespread changes | Separation of duties, signed/approved changes, immutable audits – Platform/Security |
+| Log collector stops ingesting | Loss of visibility and forensic evidence | Pipeline monitoring, buffering, replay if supported – Operations/SOC |
+| IdP/ZTNA failure | Users cannot reach resources | Resilient design and bounded emergency procedures – IAM + Platform |
+| Unrevoked exceptions | Access stays open longer than needed | Expiry enforcement and drift detection – Policy/Platform |
+| Asset owner leaves team | “Orphan” rules with nobody accountable | Automated owner mapping and handover workflows – Asset inventory owner |
 
-Một quy trình sự cố cần xác định:
+An incident workflow must specify:
 
-1. **Phát hiện:** health checks, SLO breach, telemetry drop, alert sai lệch hay báo cáo của ứng dụng.
-2. **Phân loại:** lỗi nền tảng, lỗi policy, kết nối ngoài phạm vi, hoặc sự cố an ninh.
-3. **Điều phối:** chỉ định incident commander và người thực hiện thao tác cho từng hệ thống.
-4. **Giới hạn tác động:** chặn luồng nguy hiểm hoặc chuyển lưu lượng sang phương án dự phòng đã kiểm thử.
-5. **Khôi phục:** rollback, khôi phục cấu hình/route, xác minh log và chức năng nghiệp vụ.
-6. **Hậu kiểm:** nguyên nhân gốc, timeline, ảnh hưởng, thiếu sót phân quyền và hành động sửa có owner.
+1. **Detection:** health checks, SLO breaches, telemetry drops, anomaly alerts, or app reports.
+2. **Triage:** platform fault, policy error, out-of-scope connection, or security incident.
+3. **Coordination:** assign incident commander and technical executors per system.
+4. **Containment:** block dangerous flows or steer traffic to tested backup paths.
+5. **Recovery:** rollback, restore configs/routes, verify logs and business functions.
+6. **Postmortem:** root cause, timeline, impact, ownership gaps, and owned action items.
 
-### 12.2. Fail-open, fail-closed và degraded mode
+### 12.2. Fail-Open, Fail-Closed, and Degraded Modes
 
-- **Fail-closed:** từ chối kết nối khi không thể kiểm chứng quyền. Hạn chế rủi ro truy cập nhưng có thể gián đoạn dịch vụ.
-- **Fail-open:** cho phép tiếp tục kết nối khi kiểm soát lỗi. Hỗ trợ sẵn sàng nhưng có thể tạo lỗ hổng; không được mặc nhiên chọn vì “đỡ downtime”.
-- **Degraded mode có kiểm soát:** sử dụng policy đã cache, đường dự phòng, vùng cô lập hoặc truy cập giới hạn thời gian và khả năng kiểm toán.
+- **Fail-closed:** deny connections when permissions cannot be verified. Cuts unauthorized access risk yet can disrupt service.
+- **Fail-open:** permit connections when controls fail. Aids availability yet opens exposures; never pick by default just to “avoid downtime.”
+- **Controlled degraded mode:** rely on cached policies, backup paths, isolated zones, or time-bounded auditable emergency access.
 
-Quyết định phải xuất phát từ threat model, mục tiêu tính sẵn sàng, phân loại dữ liệu và nghĩa vụ vận hành. Đội vận hành cần chạy game day hoặc diễn tập định kỳ; sơ đồ HA chưa chứng minh failover hoạt động.
+Decisions must stem from threat models, availability targets, data classification, and operational duties. Operations must run periodic game days or drills; an HA diagram never proves failover works.
 
-## 13. Đo hiệu quả và thu bằng chứng ownership
+## 13. Measuring Effectiveness and Collecting Ownership Evidence
 
-Một control “đã triển khai” chưa đồng nghĩa “đang bảo vệ hiệu quả”. Nên đánh giá bốn chiều: **coverage**, **configuration**, **runtime health** và **operational accountability**.
+A “deployed” control does not mean “effectively protecting.” Assess four dimensions: **coverage**, **configuration**, **runtime health**, and **operational accountability**.
 
-| Chỉ số | Cách hiểu | Bằng chứng |
+| Metric | Interpretation | Evidence |
 | --- | --- | --- |
-| Coverage theo asset | Tỷ lệ asset mục tiêu thực sự đi qua enforcement hoặc được áp policy | Inventory asset và kết quả mapping tới control |
-| Policy compliance | Tỷ lệ policy/instance tuân thủ baseline đã định | Compliance scan, policy-as-code test, audit record |
-| Exception hygiene | Ngoại lệ còn hiệu lực, có owner, có ngày hết hạn | Exception register, approval và auto-expiry |
-| Owner completeness | Tỷ lệ control/policy có owner hợp lệ và người dự phòng | CMDB/service catalog, nhóm on-call |
-| Telemetry completeness | Tỷ lệ control phát đủ log/trường bắt buộc | Log ingest, parser health, đối chiếu sự kiện |
-| Detection effectiveness | Tỷ lệ kịch bản tấn công mô phỏng được phát hiện đúng | Purple-team/red-team test và ground truth |
-| Availability/SLO | Uptime, latency, packet drop hoặc SLA phục vụ | Metrics, synthetic checks, incident report |
-| Change quality | Tỷ lệ thay đổi thành công, rollback, sự cố do thay đổi | Change record, CI/CD logs, postmortem |
-| Recovery readiness | RTO/RPO khả thi, mức hoàn thành diễn tập | DR report, game day evidence, backup restore |
+| Asset coverage | % of target assets actually traversing enforcement or governed by policy | Asset inventory and control-mapping results |
+| Policy compliance | % of policies/instances conforming to baseline | Compliance scans, policy-as-code tests, audit records |
+| Exception hygiene | Active waivers having valid owners and expiry dates | Exception register, approvals, auto-expiry |
+| Owner completeness | % of controls/policies with valid owners and backups | CMDB/service catalog, on-call schedules |
+| Telemetry completeness | % of controls emitting required logs/fields | Log ingest, parser health, event reconciliation |
+| Detection effectiveness | % of simulated attack scenarios accurately detected | Purple-team/red-team tests and ground truth |
+| Availability/SLO | Uptime, latency, packet drops, or service SLAs | Metrics, synthetic checks, incident reports |
+| Change quality | Change success rate, rollbacks, change-induced incidents | Change records, CI/CD logs, postmortems |
+| Recovery readiness | Feasible RTO/RPO, drill completion rate | DR reports, game-day evidence, backup restores |
 
-**Ví dụ:** Tổ chức có 120 VPC trong phạm vi bắt buộc inspection, nhưng chỉ 108 VPC có route phù hợp và log đầy đủ. Coverage end-to-end = 108/120 = **90%**. Nếu 12 VPC còn lại chưa onboard, không được âm thầm loại khỏi mẫu số để công bố 100%.
+**Example:** an organization has 120 VPCs in mandatory inspection scope, yet only 108 VPCs have proper routing and full logs. End-to-end coverage = 108/120 = **90%**. Never quietly exclude the 12 un-onboarded VPCs from the denominator to report 100%.
 
-**Owner completeness** có thể đo: số shared control có đầy đủ policy owner, platform owner và incident contact / tổng số shared control thuộc diện phải kiểm kê. Cần báo cả số lượng, mẫu số và ngày chụp snapshot; một tên nhóm không còn trực hoặc mailbox không có người xử lý không phải ownership hiệu quả.
+**Owner completeness** can be measured as: shared controls having complete policy owner, platform owner, and incident contact / total in-scope shared controls. Report numerator, denominator, and snapshot date; an unstaffed team alias or unmonitored mailbox is not real ownership.
 
-### 13.1. Cách xác minh control được kế thừa
+### 13.1. How to Verify Inherited Controls
 
-Một application owner muốn tuyên bố ứng dụng được bảo vệ bởi firewall chung cần ít nhất:
+An app owner claiming protection from a shared firewall needs at least:
 
-1. **Scope:** xác nhận subnet, zone, route hoặc workload thực sự thuộc phạm vi enforcement.
-2. **Policy:** xác nhận phiên bản baseline được triển khai và rule không có ngoại lệ rộng không kiểm soát.
-3. **Runtime:** kiểm tra thử nghiệm allow/deny trong phạm vi cho phép, bao gồm các đường đi thay thế.
-4. **Telemetry:** chứng minh sự kiện kiểm thử xuất hiện ở log/kho giám sát với trường cần thiết.
-5. **Ownership:** xác nhận người tiếp nhận thay đổi và sự cố, ngày kiểm tra và phương thức escalations.
+1. **Scope:** confirm subnets, zones, routes, or workloads genuinely lie within enforcement scope.
+2. **Policy:** confirm baseline version is deployed without uncontrolled broad waivers.
+3. **Runtime:** run authorized allow/deny tests, including alternate paths.
+4. **Telemetry:** prove test events appear in log/monitoring stores with required fields.
+5. **Ownership:** confirm contacts for changes and incidents, verification date, and escalation paths.
 
-Nếu thiếu một bước, phải nêu lỗ hổng bằng chứng thay vì kết luận control không tồn tại hoặc chắc chắn hoạt động.
+If any step is missing, document an evidence gap rather than claiming the control does not exist or definitely works.
 
-## 14. Tình huống thiết kế hoàn chỉnh: nhiều ứng dụng cùng dùng egress security
+## 14. Complete Design Scenario: Multiple Apps Sharing Egress Security
 
-### 14.1. Bài toán
+### 14.1. Problem Statement
 
-Một tổ chức có ba nhóm:
+An organization has three teams:
 
-- **Payments:** kết nối với API đối tác thanh toán qua TLS.
-- **Analytics:** tải metadata từ dịch vụ cloud được phê duyệt.
-- **Internal tools:** truy cập repository cập nhật phần mềm.
+- **Payments:** connects to payment partner APIs over TLS.
+- **Analytics:** pulls metadata from approved cloud services.
+- **Internal tools:** accesses software update repositories.
 
-Tất cả dùng dịch vụ egress security chung. Yêu cầu: giới hạn đích truy cập, ghi nhận log, giảm đường kết nối Internet trực tiếp, phân định rõ owner khi cần thay đổi hoặc có sự cố.
+All share a common egress security service. Requirements: restrict outbound destinations, log activity, cut direct Internet paths, and clearly assign owners for changes and incidents.
 
-### 14.2. Hai phương án kiến trúc
+### 14.2. Two Architectural Options
 
-**Phương án A — Gateway egress duy nhất cho toàn bộ workload.**
+**Option A — Single Org-Wide Egress Gateway.**
 
-Ưu điểm: một điểm enforcement, dễ chuẩn hóa rule và giám sát. Nhược điểm: tạo miền lỗi lớn, có thể tăng latency, chi phí truyền dữ liệu, khó đáp ứng đa vùng; yêu cầu routing và dự phòng chặt chẽ.
+Pros: single enforcement point, easy rule and monitoring standardization. Cons: huge fault domain, added latency and data-transfer cost, hard to scale multi-region; demands strict routing and redundancy.
 
-**Phương án B — Egress gateway theo vùng, policy và telemetry quản lý tập trung.**
+**Option B — Regional Egress Gateways, Centralized Policy and Telemetry.**
 
-Ưu điểm: giảm phụ thuộc datapath xuyên vùng; quy mô và failover linh hoạt hơn; policy dùng chung vẫn được version hóa. Nhược điểm: nhiều instance cần kiểm tra drift, mapping coverage và chuẩn hóa log.
+Pros: cuts cross-region datapath dependency; flexible scaling and failover; shared policies stay versioned. Cons: more instances needing drift checks, coverage mapping, and log normalization.
 
-Giả sử hệ thống có nhiều vùng và yêu cầu sẵn sàng cao, chọn **B** với điều kiện nền tảng có khả năng đồng bộ và kiểm chứng chính sách. Đây là quyết định theo giả định của ví dụ, không phải mẫu bắt buộc.
+Assuming multi-region workloads and high availability targets, choose **B** provided the platform supports policy sync and verification. This decision matches the example's assumptions, not a universal template.
 
-### 14.3. Ownership quyết định
+### 14.3. Ownership Breakdown
 
-| Phần việc | Owner | Điều kiện hoàn thành |
+| Work item | Owner | Definition of done |
 | --- | --- | --- |
-| Chuẩn outbound mặc định | Security Architecture | Baseline đã phê duyệt, có kiểm thử |
-| Gateway HA và routing tại mỗi vùng | Network Platform | Có synthetic checks, failover test và on-call |
-| Danh mục domain/API theo nghiệp vụ | Mỗi Application owner | Đích có business reason và nguồn/tài sản cụ thể |
-| Duyệt ngoại lệ vượt baseline | Risk owner được ủy quyền theo chính sách | Có lý do, bằng chứng, biện pháp bù trừ và expiry |
-| Log/alert và quy trình xử lý | SOC phối hợp Network Platform | Sự kiện truy vết được source workload, rule, action |
-| Báo cáo coverage và drift | Control owner phối hợp Platform | Tất cả VPC mục tiêu có trạng thái và người phụ trách |
+| Default outbound baseline | Security Architecture | Approved, tested baseline |
+| Regional gateway HA and routing | Network Platform | Synthetic checks, failover tests, on-call |
+| Business domain/API list | Each Application owner | Destinations have business rationale and named assets |
+| Approve exceptions beyond baseline | Authorized Risk owner per policy | Rationale, evidence, compensating controls, expiry |
+| Logs/alerts and handling procedures | SOC with Network Platform | Events trace source workload, rule, action |
+| Coverage and drift reporting | Control owner with Platform | Every target VPC shows status and owner |
 
-### 14.4. Một thay đổi cụ thể
+### 14.4. A Concrete Change
 
-Nhóm Payments yêu cầu cho workload **payments-worker** kết nối tới endpoint đối tác trên TCP 443.
+The Payments team requests `payments-worker` to reach a partner endpoint on TCP 443.
 
-1. Application owner khai báo source workload, destination định danh, lý do nghiệp vụ, thời hạn và phụ thuộc.
-2. Policy pipeline kiểm tra vùng nguồn, phân loại dữ liệu, allowlist đích, tiêu chuẩn TLS, phạm vi thay đổi và quyền của người yêu cầu.
-3. Nếu thuộc baseline cho phép, NetPlat áp dụng rule qua pipeline đã được duyệt. Nếu nằm ngoài baseline, request được chuyển sang policy/risk review.
-4. Gateway của vùng được cập nhật theo cơ chế triển khai có kiểm soát; ghi lại change ID, policy version và kết quả apply.
-5. Application owner kiểm thử kết nối thành công; nhóm kiểm thử kiểm tra một đích không được phép vẫn bị chặn.
-6. SOC xác nhận log allow/deny đủ định danh và không tạo cảnh báo sai lệch ngoài kỳ vọng.
-7. Quy trình thu hồi rule khi hết nhu cầu được lên lịch, có người chịu trách nhiệm.
+1. App owner declares source workload, named destination, business reason, duration, and dependencies.
+2. Policy pipeline checks source zone, data classification, destination allowlist, TLS standards, change scope, and requester role.
+3. If within baseline, NetPlat applies the rule via approved pipeline. If outside baseline, the request routes to policy/risk review.
+4. Regional gateway updates via controlled rollout; records change ID, policy version, and apply result.
+5. App owner verifies valid connection; testers confirm an unapproved destination remains blocked.
+6. SOC confirms allow/deny logs hold proper identities without unexpected false alerts.
+7. Decommission schedule for expired rules is logged with an owner.
 
-### 14.5. Một sự cố
+### 14.5. An Incident
 
-Sau khi cập nhật policy, Payments báo timeout trong khi Analytics vẫn hoạt động.
+Following a policy update, Payments reports timeouts while Analytics keeps working.
 
-- **NetPlat** kiểm tra health, routing vùng, log deny, policy version và rollback candidate.
-- **Payments** cung cấp thời điểm lỗi, source identity, destination và tác động nghiệp vụ.
-- **Security Architecture** đánh giá xem thay đổi policy có làm vô hiệu mục tiêu bảo vệ hay không.
-- **SOC** đối chiếu alert và thông tin đe dọa nếu có dấu hiệu bất thường.
-- **Incident commander** quyết định cách phối hợp theo mức độ sự cố. Quyền khôi phục thuộc nhóm được ủy quyền trong runbook.
+- **NetPlat** inspects health, regional routing, deny logs, policy versions, and rollback candidates.
+- **Payments** provides failure timestamps, source identity, destination, and business impact.
+- **Security Architecture** checks whether policy tweaks weaken protection goals.
+- **SOC** correlates alerts and threat intel for anomalous indicators.
+- **Incident commander** coordinates per severity level; execution belongs to runbook-authorized engineers.
 
-Sau khôi phục, nhóm ghi lại nguyên nhân, cập nhật kiểm thử canary và bổ sung negative tests để lần sau phát hiện việc chặn nhầm trước khi rollout toàn vùng.
+Post-recovery, teams log root cause, update canary checks, and add negative/positive regression tests to catch unintended blocks before region-wide rollout.
 
-## 15. Tài liệu ADR cho quyết định ownership
+## 15. ADR Document for Ownership Decisions
 
-**Architecture Decision Record (ADR)** giúp ghi lại vì sao một mô hình được chọn, giả định nào có thể thay đổi và trách nhiệm cụ thể. Một ADR cho shared network control có thể theo cấu trúc:
+An **Architecture Decision Record (ADR)** captures why a model was chosen, which assumptions can shift, and concrete responsibilities. An ADR for a shared network control might follow:
 
 ~~~text
-ADR-008: Ownership của dịch vụ egress security dùng chung
+ADR-008: Ownership of Shared Egress Security Service
 
 Status: Accepted
 Date: YYYY-MM-DD
 Decision owners: Security Architecture + Network Platform
 Context:
-  - Nhiều workload ở nhiều vùng cần egress protection đồng nhất
-  - Yêu cầu HA và telemetry liên vùng
-  - Các application team cần tự phục vụ yêu cầu kết nối
+  - Multiple workloads across regions need uniform egress protection
+  - Requires HA and cross-region telemetry
+  - App teams need self-service connectivity requests
 Options:
-  A. Gateway tập trung toàn tổ chức
-  B. Gateway theo vùng, policy tập trung
+  A. Single org-wide central gateway
+  B. Regional gateways, centralized policy
 Decision:
-  - Chọn B; policy-as-code áp dụng baseline và guardrails
-  - App team sở hữu flow request; Platform triển khai; Security duyệt baseline
-  - Ngoại lệ vượt baseline cần phê duyệt risk owner theo quy trình
+  - Select B; policy-as-code enforces baselines and guardrails
+  - App teams own flow requests; Platform deploys; Security approves baselines
+  - Exceptions beyond baseline require risk-owner sign-off per process
 Consequences:
-  - Thêm nhu cầu kiểm tra drift giữa gateway
-  - Giảm phụ thuộc vào một datapath chung
+  - Adds cross-gateway drift monitoring requirements
+  - Reduces reliance on one shared datapath
 Validation:
   - Route coverage, allow/deny tests, log quality, failover drills
 Rollback:
-  - Trở về policy version được xác nhận tốt và tuyến dự phòng đã thử
+  - Revert to last verified policy version and tested backup paths
 Review triggers:
-  - Thêm vùng mới, thay đổi nhà cung cấp, SLO breach, incident lớn
+  - New regions added, vendor changes, SLO breaches, major incidents
 ~~~
 
-ADR nên liên kết đến service catalog, RACI, threat model, yêu cầu vận hành và bằng chứng kiểm thử. Khi một trong các giả định trọng yếu thay đổi, ví dụ nhu cầu Internet egress tăng gấp nhiều lần hoặc tổ chức chuyển sang kiến trúc multi-cloud, owner phải đánh giá lại quyết định thay vì duy trì mô hình cũ theo quán tính.
+ADRs should link to service catalogs, RACI tables, threat models, operational requirements, and test evidence. When core assumptions shift—such as outbound volume jumping tenfold or moving multi-cloud—owners must re-evaluate rather than running old models by inertia.
 
-## 16. Anti-pattern và cách sửa
+## 16. Anti-Patterns and Fixes
 
-### 16.1. “Control là của Security, nên Security làm tất cả”
+### 16.1. “Controls Belong to Security, So Security Does Everything”
 
-Hệ quả: Security trở thành điểm nghẽn yêu cầu và không có năng lực vận hành 24/7 cho mọi nền tảng. Cách sửa là chia rõ **policy ownership** và **platform operations**, xác định quyền triển khai, SLO và quy trình escalation.
+Consequence: Security bottlenecks requests and lacks 24/7 operational capacity across every platform. Fix: separate **policy ownership** from **platform operations**, defining deployment rights, SLOs, and escalations.
 
-### 16.2. “Đã có firewall chung nên ứng dụng mặc nhiên an toàn”
+### 16.2. “We Have a Shared Firewall, So Apps Are Automatically Safe”
 
-Hệ quả: nhóm ứng dụng bỏ qua policy cụ thể, data flow, identity, kiểm soát service-to-service và kiểm thử bypass. Cách sửa là xác định **điều kiện kế thừa control** và trách nhiệm còn lại của workload.
+Consequence: app teams skip granular policies, data flows, identities, service-to-service controls, and bypass tests. Fix: define **control-inheritance conditions** and remaining workload duties.
 
-### 16.3. “Mỗi đội mở rule riêng cho nhanh”
+### 16.3. “Every Team Opens Their Own Rules for Speed”
 
-Hệ quả: xuất hiện đường kết nối vòng qua inspection, cấu hình không đồng bộ và khó điều tra. Cách sửa là cung cấp API self-service nằm trong guardrail, kiểm soát drift và onboarding tự động.
+Consequence: inspection-bypassing paths, config drift, and forensic chaos. Fix: offer self-service APIs constrained by guardrails, drift detection, and automated onboarding.
 
-### 16.4. “Owner là một cá nhân ghi trong bảng tính cũ”
+### 16.4. “Owner Is One Individual Listed in an Old Spreadsheet”
 
-Hệ quả: khi nhân sự nghỉ hoặc đổi nhóm, không ai nhận alert, change request hay review ngoại lệ. Cách sửa là ánh xạ owner tới nhóm duy trì, on-call schedule và người dự phòng; đối chiếu định kỳ với inventory.
+Consequence: when staff leave or switch teams, alerts, change requests, and exception reviews vanish. Fix: map ownership to maintained groups, on-call rotations, and backups; reconcile periodically with inventories.
 
-### 16.5. “Sẵn sàng cao thì cứ fail-open”
+### 16.5. “For High Availability, Just Fail Open”
 
-Hệ quả: khi control lỗi, traffic nguy hiểm có thể đi qua mà không được kiểm soát. Cách sửa là phân tích rủi ro, thiết kế HA, degraded mode và kiểm thử outage, có cơ chế chấp thuận rủi ro rõ ràng.
+Consequence: control outages let dangerous traffic pass unchecked. Fix: run risk analyses, design HA, degraded modes, and outage drills with formal risk sign-off.
 
-### 16.6. “Báo cáo compliance từ cấu hình là đủ”
+### 16.6. “Config Compliance Reports Are Enough”
 
-Hệ quả: rule tồn tại nhưng route đi vòng; log thiếu; parser lỗi; một phần VPC chưa onboard. Cách sửa là kiểm tra cả cấu hình, datapath, telemetry và khả năng xử lý sự cố với bằng chứng thực nghiệm.
+Consequence: rules exist while routes bypass them, logs drop, parsers break, or VPCs remain un-onboarded. Fix: verify configs, datapaths, telemetry, and incident readiness with empirical evidence.
 
-## 17. Bài thực hành kiến trúc
+## 17. Architecture Practice Exercise
 
-**Đề bài:** Một công ty vận hành hai khu vực cloud, một trung tâm dữ liệu và 12 nhóm ứng dụng. Các nhóm sử dụng chung DNS security, VPN/ZTNA, egress firewall, IDS/NDR và logging. Đội vận hành thường gặp yêu cầu mở kết nối gấp, một số rule đã quá hạn và không rõ ai xử lý khi collector mất log.
+**Prompt:** A company operates two cloud regions, one data center, and 12 app teams sharing DNS security, VPN/ZTNA, egress firewalls, IDS/NDR, and logging. Ops frequently receives urgent access requests, several rules are overdue, and nobody knows who handles dropped log collectors.
 
-**Yêu cầu đầu ra:**
+**Required outputs:**
 
-1. Lập danh sách control dùng chung, đối tượng sử dụng, điểm thực thi và giới hạn coverage.
-2. Chọn centralized, decentralized hay federated cho mỗi control; giải thích theo rủi ro, độ trễ và khả dụng.
-3. Lập RACI tối thiểu cho baseline policy, request kết nối, triển khai, giám sát, xử lý sự cố, chấp nhận ngoại lệ và retest.
-4. Viết metadata inventory cho một control, gồm control_id, scope, policy_owner, platform_owner, risk_owner, telemetry và SLO.
-5. Thiết kế quy trình request → validation → approval → deployment → evidence → expiry, với một trường hợp vượt guardrail.
-6. Đề xuất ba phép thử thực tế: một allow, một deny và một tình huống lỗi telemetry hoặc failover.
-7. Mô tả hậu quả nếu một VPC mới chưa được định tuyến qua inspection và cách phát hiện qua coverage scan.
-8. Viết một ADR ngắn cho quyết định có ảnh hưởng lớn nhất đến blast radius.
+1. List shared controls, consumers, enforcement points, and coverage limits.
+2. Pick centralized, decentralized, or federated per control; justify via risk, latency, and availability.
+3. Build a minimal RACI for baseline policies, access requests, deployment, monitoring, incidents, exception sign-off, and retests.
+4. Write inventory metadata for one control covering `control_id`, scope, `policy_owner`, `platform_owner`, `risk_owner`, telemetry, and SLO.
+5. Design a request → validation → approval → deployment → evidence → expiry flow, including an out-of-guardrail case.
+6. Propose three practical tests: one allow, one deny, and one telemetry/failover fault scenario.
+7. Describe consequences if a new VPC is not routed through inspection and how a coverage scan catches it.
+8. Write a short ADR for the decision with the largest blast-radius impact.
 
-**Tiêu chí chấm:** Rõ vai trò quyết định và thực thi; xác định được ranh giới truy cập; có cơ chế tránh bypass; quyền ngoại lệ có thời hạn; đề cập tính liên tục vận hành và bằng chứng đo được. Một sơ đồ đẹp nhưng không xác định ai chịu trách nhiệm với sự cố không đạt yêu cầu.
+**Grading criteria:** clear decision vs. execution roles; defined access boundaries; anti-bypass controls; time-bounded exceptions; operational continuity; measurable evidence. A neat diagram without clear incident accountability fails.
 
-## 18. Câu hỏi ôn tập
+## 18. Review Questions
 
-**1. Một VPC có security group chuẩn nhưng luồng ra Internet đi trực tiếp, không qua egress gateway dùng chung. Có thể tính VPC đó được bảo vệ đầy đủ bởi gateway không?**
+**1. A VPC has standard security groups, yet outbound Internet traffic flows directly without crossing the shared egress gateway. Can that VPC count as fully protected by the gateway?**
 
-Không. Phải kiểm tra đường thực thi thực tế. Security group có thể là control riêng, nhưng không thay thế bằng chứng traffic đi qua egress inspection.
+No. Verify actual enforcement paths. Security groups are dedicated controls, not proof that traffic traverses egress inspection.
 
-**2. Một team ứng dụng muốn cấp quyền truy cập vĩnh viễn tới subnet quản trị vì đang gặp lỗi triển khai. Ai nên phê duyệt?**
+**2. An app team asks for permanent access to the management subnet to speed up debugging a deployment bug. Who should approve?**
 
-Không thể chấp thuận chỉ dựa trên nhu cầu “triển khai nhanh”. Cần review theo baseline, least privilege, phạm vi tài sản và thời hạn; nếu vượt chính sách thì đưa đến policy owner/risk owner có thẩm quyền để phê duyệt, hoặc chọn biện pháp kỹ thuật an toàn hơn.
+Never approve solely for “fast deployment.” Review against baselines, least privilege, asset scope, and time limits; deviations require authorized policy/risk-owner sign-off or safer technical alternatives.
 
-**3. SOC phát hiện DNS query nghi vấn nhưng không biết owner của source IP. Đây chỉ là lỗi SOC không?**
+**3. SOC spots suspicious DNS queries yet cannot identify the source IP's owner. Is this solely SOC's fault?**
 
-Không. Việc mapping IP, identity, asset và owner thuộc nhiều thành phần của nền tảng và quản lý tài sản. Cần xác định RACI cho enrichment và cập nhật inventory, sau đó cải thiện khả năng truy vết của SOC.
+No. IP, identity, asset, and owner mapping spans platform and asset-management teams. Set RACI for enrichment and inventory hygiene to improve SOC traceability.
 
-**4. Tại sao mô hình federated vẫn cần guardrail tập trung?**
+**4. Why does a federated model still need central guardrails?**
 
-Vì khả năng tự phục vụ không được làm mất tiêu chuẩn tối thiểu hoặc tạo đường bypass giữa các vùng/tenant. Guardrail xác định giới hạn, còn nhóm ứng dụng triển khai policy chi tiết trong giới hạn được phép.
+Because self-service must never erode minimum baselines or open bypass paths across zones/tenants. Guardrails set bounds while app teams tune policies safely inside them.
 
-**5. Shared control có SLO 99,9% uptime thì đã đủ chứng minh hiệu lực an ninh mạng chưa?**
+**5. Does a shared control hitting 99.9% uptime prove network security efficacy?**
 
-Chưa. Uptime không chứng minh policy đúng, đủ coverage, không bypass, alert có chất lượng hay exception được xử lý đúng hạn. Cần kết hợp chỉ số vận hành và kiểm thử hiệu lực bảo mật.
+No. Uptime does not prove accurate policies, full coverage, zero bypasses, alert quality, or timely exception cleanup. Pair operational metrics with security efficacy testing.
 
 ---
 
-## 19. Checklist trước khi đưa shared network control vào vận hành
+## 19. Pre-Operations Checklist for Shared Network Controls
 
-- [ ] Mục tiêu control và kịch bản rủi ro được mô tả.
-- [ ] Phạm vi áp dụng, điểm enforcement, các đường có thể bypass được xác minh.
-- [ ] Có control/policy owner, platform owner, risk owner và đầu mối incident cùng người dự phòng.
-- [ ] RACI cho thay đổi, ngoại lệ, phản ứng sự cố và recovery đã được xác nhận.
-- [ ] Baseline, policy precedence, giới hạn tự phục vụ và quyền quản trị được định nghĩa.
-- [ ] Có quy trình request, review, áp dụng, rollback và thu hồi rule.
-- [ ] Ngoại lệ có thời hạn, bằng chứng phê duyệt và phương án kiểm tra sau khi hết hạn.
-- [ ] Log và telemetry đầy đủ, có các cảnh báo về mất nguồn log.
-- [ ] Failover, degraded mode và tác động blast radius đã được kiểm thử.
-- [ ] Asset inventory kết nối với control inventory và trạng thái triển khai.
-- [ ] Có KPI coverage, drift, compliance, detection và trách nhiệm vận hành.
-- [ ] Tài liệu ADR, service catalog, runbook và ngày review tiếp theo đã sẵn sàng.
+- [ ] Control objectives and threat scenarios are documented.
+- [ ] Applicability scope, enforcement points, and potential bypass paths are verified.
+- [ ] Assigned control/policy owner, platform owner, risk owner, and incident contacts with backups.
+- [ ] RACI for changes, exceptions, incident response, and recovery is ratified.
+- [ ] Baselines, policy precedence, self-service bounds, and admin rights are defined.
+- [ ] Request, review, apply, rollback, and rule-revocation workflows exist.
+- [ ] Exceptions have expiration dates, approval evidence, and post-expiry verification.
+- [ ] Logs and telemetry are complete with alerts for dropped log sources.
+- [ ] Failover, degraded modes, and blast-radius impacts are tested.
+- [ ] Asset inventory links to control inventory and deployment state.
+- [ ] KPIs cover coverage, drift, compliance, detection, and operational accountability.
+- [ ] ADRs, service catalogs, runbooks, and next review dates are ready.
 
-**Ghi nhớ:** Network control dùng chung hiệu quả khi một tổ chức có thể chỉ ra **kiểm soát nào bảo vệ kết nối nào, chính sách nào đang có hiệu lực, ai có quyền quyết định thay đổi, ai vận hành khi có lỗi và bằng chứng nào chứng minh control hoạt động**. Ownership rõ ràng biến kiến trúc phòng vệ thành hệ thống có thể vận hành, kiểm toán và cải tiến liên tục.
+**Takeaway:** shared network controls succeed when an organization can pinpoint **which control protects which connection, which policy is active, who holds change authority, who operates during faults, and what evidence proves efficacy**. Clear ownership turns defensive architecture into an operable, auditable, and continuously improving system.

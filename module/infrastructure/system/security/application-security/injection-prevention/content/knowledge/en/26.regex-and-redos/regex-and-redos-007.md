@@ -1,40 +1,40 @@
-# Possessive quantifier: kiểm soát backtracking và giảm nguy cơ ReDoS
+# Possessive quantifier: controlling backtracking and reducing ReDoS risk
 
-> **Chương:** Regex và ReDoS  
-> **Bài học:** Possessive quantifier  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi. Module bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; kỹ thuật phòng vệ gồm tham số hóa, output encoding, kiểm thử và giữ đúng ranh giới theo ngữ cảnh.
+> **Chapter:** Regex and ReDoS  
+> **Lesson:** Possessive quantifier  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — examines when untrusted data is interpreted as commands, queries, or executable syntax. The module covers SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection; defensive techniques include parameterization, output encoding, testing, and preserving context-specific boundaries.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Hoàn thành bài học, người đọc có thể:
+Upon completing this lesson, readers can:
 
-1. Mô tả ba chế độ định lượng regex **greedy**, **lazy** và **possessive**, phân biệt thứ tự tìm kiếm với hành vi cho phép/không cho phép backtracking.
-2. Đọc và viết cú pháp `*+`, `++`, `?+` và `{m,n}+` trên các regex engine **có hỗ trợ**, hiểu liên hệ với **atomic group** `(?>...)`.
-3. Giải thích nguyên nhân một regex backtracking có thể thử rất nhiều phương án khớp, tạo **Regular Expression Denial of Service (ReDoS)**.
-4. Chứng minh được khi nào possessive quantifier **bảo toàn tập chuỗi được chấp nhận** và khi nào nó **thay đổi kết quả khớp**.
-5. Nhận diện những engine không hỗ trợ possessive quantifier, nhất là JavaScript RegExp, .NET Regex theo cú pháp thông thường và các engine RE2-style.
-6. Áp dụng các chiến lược bổ sung: sửa cấu trúc regex, dùng ký tự phân tách không chồng lấn, chọn engine thời gian tuyến tính, giới hạn input và đo hiệu năng trong môi trường cô lập.
-7. Xây unit, property-based và performance regression tests có **giới hạn nhỏ, không tạo payload phá hoại**.
+1. Describe the three regex quantification modes **greedy**, **lazy**, and **possessive**, distinguishing search order from allowing/disallowing backtracking.
+2. Read and write `*+`, `++`, `?+`, and `{m,n}+` syntax on **supporting** regex engines, understanding their relationship with **atomic groups** `(?>...)`.
+3. Explain why a backtracking regex can test vast numbers of matching paths, creating **Regular Expression Denial of Service (ReDoS)**.
+4. Prove when a possessive quantifier **preserves the accepted string set** and when it **changes match results**.
+5. Identify engines that do not support possessive quantifiers, notably JavaScript RegExp, .NET Regex under standard syntax, and RE2-style engines.
+6. Apply complementary strategies: simplifying regex structure, using non-overlapping delimiters, selecting linear-time engines, bounding inputs, and measuring performance in isolated environments.
+7. Build unit, property-based, and performance regression tests with **small bounds, without creating destructive payloads**.
 
-## 1. Vì sao phải học possessive quantifier?
+## 1. Why study possessive quantifiers?
 
-Regular expression (regex) là ngôn ngữ mô tả mẫu text. Ứng dụng dùng regex để:
+A regular expression (regex) is a language for describing text patterns. Applications use regex to:
 
-- Kiểm tra email, username, mã định danh hoặc format dữ liệu.
-- Trích xuất thông tin từ logs, HTTP headers, file, câu lệnh hay văn bản.
-- Tách trường theo delimiter hoặc tìm kiếm chuỗi.
-- Xử lý rewrite rules, URL routing và user-generated search.
-- Kiểm tra dữ liệu import, webhook, queue và file upload.
+- Validate emails, usernames, identifiers, or data formats.
+- Extract information from logs, HTTP headers, files, commands, or text.
+- Split fields by delimiters or search strings.
+- Handle rewrite rules, URL routing, and user-generated search.
+- Validate imports, webhooks, queues, and file uploads.
 
-Nhiều regex engine sử dụng **backtracking**: khi một lựa chọn khớp ban đầu khiến phần tiếp theo thất bại, engine có thể quay lui và thử lựa chọn khác.
+Many regex engines use **backtracking**: when an initial matching choice causes a subsequent part to fail, the engine can backtrack and try a different choice.
 
-Backtracking là tính năng hữu ích nhưng cũng có thể tạo **chi phí xử lý tăng rất mạnh** khi mẫu mơ hồ được áp lên input do người khác kiểm soát. Lỗi hiệu năng có thể thành **ReDoS** nếu một request chiếm CPU/thread đủ lâu để làm giảm khả năng phục vụ.
+Backtracking is a useful capability yet can also incur **sharply escalating processing cost** when an ambiguous pattern runs on input controlled by someone else. A performance bug can become **ReDoS** if a request holds a CPU/thread long enough to degrade availability.
 
-**Possessive quantifier** là công cụ khóa một quyết định tiêu thụ ký tự: nó lấy phần text theo quy tắc của quantifier, sau đó **không trả lại những ký tự đã lấy** cho phần regex phía sau. Đây là một cách hạn chế backtracking tại vị trí cụ thể.
+A **possessive quantifier** is a tool for locking in a character-consumption decision: it consumes text according to the quantifier's rules, then **never gives back those consumed characters** to later parts of the regex. This is one way to curb backtracking at a specific spot.
 
-Tuy nhiên, **possessive không phải một nút "chống ReDoS toàn bộ"** và không phải engine nào cũng có nó. Muốn dùng đúng phải hiểu cả **ngữ nghĩa khớp** lẫn **cấu trúc nguyên nhân gây backtracking**.
+However, **possessive is not a "global anti-ReDoS switch"** and not every engine supports it. Using it properly requires understanding both **matching semantics** and **the structural causes of backtracking**.
 
-## 2. Nguồn và sink trong tình huống ReDoS
+## 2. Sources and sinks in a ReDoS scenario
 
 ```text
 User-controlled text
@@ -63,33 +63,33 @@ User-controlled text
           Service availability
 ```
 
-**Source** có thể là input string hoặc chính regex pattern nếu hệ thống cho người dùng tự đặt biểu thức. **Sink** là thao tác thực thi regex, ví dụ `Pattern.matcher(...).matches()` trong Java, `re.fullmatch(...)` trong Python hoặc `RegExp.prototype.test(...)` trong JavaScript.
+The **source** can be the input string or the regex pattern itself if the system lets users define expressions. The **sink** is the regex execution call, such as `Pattern.matcher(...).matches()` in Java, `re.fullmatch(...)` in Python, or `RegExp.prototype.test(...)` in JavaScript.
 
-Đừng nhầm hai tình huống:
+Do not confuse two scenarios:
 
-- **Untrusted text + trusted regex có cấu trúc xấu:** ReDoS có thể xảy ra dù caller không được sửa pattern.
-- **Untrusted regex pattern:** caller có thể đưa mẫu quá tốn tài nguyên hoặc có semantics ngoài dự kiến; cần allowlist/DSL/engine policy và quota riêng.
+- **Untrusted text + poorly structured trusted regex:** ReDoS can still happen even if the caller cannot edit the pattern.
+- **Untrusted regex pattern:** the caller can supply an overly expensive pattern or one with unintended semantics; requires separate allowlist/DSL/engine policies and quotas.
 
-Possessive quantifier giúp xử lý **một số nguồn backtracking trong pattern**, nhưng nó không tự xác thực input, phân quyền hay giới hạn tài nguyên.
+Possessive quantifiers help address **certain sources of backtracking inside a pattern**, yet they do not validate inputs, enforce permissions, or cap resources on their own.
 
-## 3. Quantifier trong regex nói chung
+## 3. Regex quantifiers in general
 
-Một quantifier mô tả số lần một biểu thức con được lặp:
+A quantifier specifies how many times a subexpression repeats:
 
-| Cú pháp | Ý nghĩa cơ bản |
+| Syntax | Basic meaning |
 |---|---|
-| `A*` | 0 hoặc nhiều lần `A` |
-| `A+` | 1 hoặc nhiều lần `A` |
-| `A?` | 0 hoặc 1 lần `A` |
-| `A{m}` | Đúng `m` lần |
-| `A{m,n}` | Từ `m` đến `n` lần |
-| `A{m,}` | Ít nhất `m` lần |
+| `A*` | 0 or more times `A` |
+| `A+` | 1 or more times `A` |
+| `A?` | 0 or 1 time `A` |
+| `A{m}` | Exactly `m` times |
+| `A{m,n}` | From `m` to `n` times |
+| `A{m,}` | At least `m` times |
 
-Trong nhiều backtracking regex engines, quantifier thông thường có tính **greedy**: nó ưu tiên tiêu thụ nhiều ký tự nhất có thể, **nhưng có thể trả bớt** nếu phần regex phía sau cần.
+In many backtracking regex engines, standard quantifiers are **greedy**: they prefer consuming as many characters as possible, **yet can give some back** if later parts of the regex require them.
 
-Nói chính xác, greediness là **thứ tự ưu tiên tìm kiếm**, không phải lời cam kết sẽ luôn giữ toàn bộ ký tự đến cuối match.
+Strictly speaking, greediness is **search priority order**, not a guarantee to hold every character until the end of the match.
 
-Quantifier có thể áp cho một literal, character class, group hoặc biểu thức con:
+Quantifiers can apply to literals, character classes, groups, or subexpressions:
 
 ```regex
 a+
@@ -98,41 +98,41 @@ a+
 (?:cat|dog){1,3}
 ```
 
-Khi biểu thức lặp bên trong có nhiều cách khớp cùng một đoạn text, số lựa chọn backtracking có thể tăng rất nhanh.
+When an inner repeated expression has multiple ways to match the same text span, backtracking choices can multiply rapidly.
 
-## 4. Greedy, lazy và possessive khác nhau ra sao?
+## 4. How do greedy, lazy, and possessive differ?
 
-Xét một **backtracking engine hỗ trợ cả ba**:
+Consider a **backtracking engine supporting all three**:
 
-| Chế độ | Ví dụ | Chiến lược |
+| Mode | Example | Strategy |
 |---|---|---|
-| Greedy | `a+` | Ưu tiên lấy nhiều; nếu cần, **trả lại** |
-| Lazy (reluctant) | `a+?` | Ưu tiên lấy ít; nếu cần, **mở rộng** |
-| Possessive | `a++` | Lấy theo kiểu greedy và **không trả lại** |
+| Greedy | `a+` | Prefers taking more; if needed, **gives back** |
+| Lazy (reluctant) | `a+?` | Prefers taking less; if needed, **expands** |
+| Possessive | `a++` | Takes greedily and **never gives back** |
 
-Minh họa với input `aaaaX` và pattern có một phần cần ký tự `a`:
+Illustrated with input `aaaaX` and a pattern needing an `a` later:
 
 ```text
 Input:      a a a a X
 
 Greedy a+:
-  thử lấy aaaa
-  nếu phần sau cần a -> có thể trả bớt một a
+  tries taking aaaa
+  if later part needs a -> can give back one a
 
 Lazy a+?:
-  thử lấy a
-  nếu phần sau chưa khớp -> có thể lấy thêm a
+  tries taking a
+  if later part fails -> can take another a
 
 Possessive a++:
-  lấy aaaa
-  quyết định được chốt; phần sau không lấy lại a
+  takes aaaa
+  decision is locked; later part cannot reclaim an a
 ```
 
-Quan trọng: **lazy không đồng nghĩa nhanh hơn greedy**. Lazy vẫn có thể backtrack và một mẫu lazy mơ hồ cũng có thể có độ phức tạp xấu. Possessive thay đổi **khả năng quay lại**, không chỉ thứ tự.
+Importantly: **lazy does not mean faster than greedy**. Lazy quantifiers can still backtrack, and an ambiguous lazy pattern can still have poor complexity. Possessive changes **backtracking capability**, not merely order.
 
-## 5. Cú pháp possessive quantifier
+## 5. Possessive quantifier syntax
 
-Trong engine có hỗ trợ:
+In supporting engines:
 
 ```regex
 a*+
@@ -143,22 +143,22 @@ a{2,5}+
 (?:ab|cd)++
 ```
 
-Đọc lần lượt:
+Reading each in turn:
 
-- `a*+`: không hoặc nhiều `a`; không nhả bớt các `a` đã tiêu thụ.
-- `a++`: một hoặc nhiều `a`, giữ nguyên số lần tiêu thụ khi phần sau thất bại.
-- `a?+`: có hoặc không có `a`, quyết định theo hướng ưu tiên có `a` và không hoàn tác.
-- `a{2,5}+`: tiêu thụ trong giới hạn 2–5 lần rồi giữ quyết định.
-- `[a-z]++`: một hoặc nhiều chữ thường ASCII, không nhả lại.
-- `(?:ab|cd)++`: lặp các nhánh trong group, chốt lượng text đã match.
+- `a*+`: zero or more `a`s; never gives back consumed `a`s.
+- `a++`: one or more `a`s, retaining the consumed count if later parts fail.
+- `a?+`: zero or one `a`, preferring `a` and never undoing that choice.
+- `a{2,5}+`: consumes between 2 and 5 times and locks the decision.
+- `[a-z]++`: one or more ASCII lowercase letters, never giving back.
+- `(?:ab|cd)++`: repeats group branches, locking in the matched text.
 
-**Cú pháp `++` không có nghĩa "lặp hai lần".** `+` đầu là quantifier "một hoặc nhiều"; `+` sau là modifier **possessive** của quantifier đó.
+**`++` syntax does not mean "repeat twice".** The first `+` is the "one or more" quantifier; the second `+` is the **possessive** modifier on that quantifier.
 
-Ở các engine không hỗ trợ, cú pháp có thể báo lỗi biên dịch. Không được sao chép pattern từ Java sang JavaScript rồi mặc định hoạt động giống nhau.
+In engines lacking support, this syntax may throw a compilation error. Never copy patterns from Java to JavaScript assuming identical behavior.
 
-## 6. Ví dụ ngắn: possessive có thể làm match thất bại
+## 6. Short example: possessive can make a match fail
 
-Xét pattern:
+Consider the pattern:
 
 ```regex
 a+a
@@ -170,34 +170,34 @@ Input:
 aa
 ```
 
-Engine backtracking có thể:
+A backtracking engine can:
 
-1. `a+` greedily lấy hai ký tự `aa`.
-2. Literal `a` cuối không còn ký tự để match.
-3. `a+` **nhả lại** một ký tự.
-4. Literal `a` match ký tự cuối → toàn pattern thành công.
+1. `a+` greedily consumes both `aa` characters.
+2. The trailing literal `a` has no characters left to match.
+3. `a+` **gives back** one character.
+4. The trailing literal `a` matches the last character → whole pattern succeeds.
 
-Giờ đổi sang:
+Now change it to:
 
 ```regex
 a++a
 ```
 
-`a++` lấy cả hai ký tự `aa` rồi **không nhả lại**. Literal `a` cuối thất bại. Trong phép match toàn chuỗi, pattern không match.
+`a++` consumes both `aa` characters and **refuses to give any back**. The trailing literal `a` fails. In whole-string matching, the pattern does not match.
 
 | Input | `a+a` | `a++a` |
 |---|---|---|
-| `aa` | Match | Không match |
-| `aaa` | Match | Không match |
-| `a` | Không match | Không match |
+| `aa` | Match | No match |
+| `aaa` | Match | No match |
+| `a` | No match | No match |
 
-Đây là lý do **không được tự động biến mọi quantifier thành possessive**. Chúng có thể **đổi tập ngôn ngữ được chấp nhận**, không chỉ cải thiện hiệu năng.
+This is why **you must never mechanically convert every quantifier to possessive**. It can **change the accepted language**, not merely boost speed.
 
-## 7. Dùng full-match để tránh nhầm với tìm kiếm substring
+## 7. Use full-match to avoid confusion with substring search
 
-Phần lớn ví dụ về bảo toàn semantics cần giả định **khớp toàn input**, không phải tìm một substring.
+Most semantics-preservation examples assume **matching the whole input**, not searching for a substring.
 
-Trong Python:
+In Python:
 
 ```python
 import re
@@ -206,7 +206,7 @@ assert re.fullmatch(r"a+a", "aa") is not None
 assert re.fullmatch(r"a++a", "aa") is None  # Python 3.11+
 ```
 
-Trong Java:
+In Java:
 
 ```java
 Pattern greedy = Pattern.compile("a+a");
@@ -216,49 +216,49 @@ boolean g = greedy.matcher("aa").matches();      // true
 boolean p = possessive.matcher("aa").matches();  // false
 ```
 
-Sự khác biệt giữa:
+The differences among:
 
-- **Full match:** toàn bộ input phải thuộc regex.
-- **Search/find:** engine có thể bắt đầu ở nhiều vị trí trong input.
-- **Prefix match:** chỉ cần khớp phần đầu.
+- **Full match:** the entire input must belong to the regex.
+- **Search/find:** the engine can start at multiple positions in the input.
+- **Prefix match:** only needs to match the beginning.
 
-Có ảnh hưởng lớn đến độ phức tạp và kết quả. Một regex tìm kiếm không neo có thể bị thử lại ở **nhiều vị trí bắt đầu** dù mỗi lần thử riêng lẻ không quá tốn.
+strongly impact complexity and results. An unanchored search regex can be retried at **many starting offsets** even if each individual attempt is inexpensive.
 
-Đối với validation, ưu tiên `fullmatch`/`matches` khi API hỗ trợ; không dựa vào `^...$` nếu chưa xét multiline và **quy tắc `$` có thể match trước newline cuối** ở một số engine.
+For validation, prefer `fullmatch`/`matches` when supported by the API; do not rely on `^...$` without checking multiline rules and **the rule where `$` can match before a trailing newline** in some engines.
 
-## 8. Greedy khác possessive ở dấu hỏi và định lượng có biên
+## 8. Greedy vs. possessive for `?` and bounded quantifiers
 
-Không chỉ `+` mới có chế độ possessive.
+`+` is not the only quantifier with a possessive mode.
 
-Ví dụ:
+Example:
 
 ```regex
 a?a
 a?+a
 ```
 
-Với input `a`:
+With input `a`:
 
-- `a?a` có thể cho optional `a?` nhả lại ký tự để `a` cuối match.
-- `a?+a` giữ ký tự `a` ở optional part và không nhả, nên thất bại.
+- `a?a` lets the optional `a?` give back the character so the trailing `a` matches.
+- `a?+a` keeps `a` in the optional part without giving it back, and fails.
 
-Với quantifier có biên:
+With bounded quantifiers:
 
 ```regex
 a{2,4}a
 a{2,4}+a
 ```
 
-Với `aaa`:
+With `aaa`:
 
-- Greedy `a{2,4}` có thể nhả từ 3 xuống 2 lần, để literal `a` cuối match.
-- Possessive `a{2,4}+` lấy cả 3 rồi giữ, literal cuối thất bại.
+- Greedy `a{2,4}` can step down from 3 to 2 repetitions so the trailing literal `a` matches.
+- Possessive `a{2,4}+` takes all 3 and holds them, causing the trailing literal to fail.
 
-**Biên trên `{m,n}` không mặc nhiên chứng minh regex an toàn** khi quantifier đó bị lặp bên ngoài hoặc các nhánh vẫn chồng lấn. Cần xem toàn bộ cấu trúc.
+**Upper bounds `{m,n}` do not inherently prove a regex is safe** when that quantifier is repeated externally or branches still overlap. Inspect the whole structure.
 
-## 9. Một ví dụ an toàn về mặt semantics: ký tự phân tách không chồng lấn
+## 9. A semantically safe example: non-overlapping delimiters
 
-Giả sử cần đọc tên field cho tới dấu phẩy, và dấu phẩy **không được nằm trong tên**.
+Suppose you need to read a field name up to a comma, and commas **cannot appear inside the name**.
 
 Pattern:
 
@@ -266,61 +266,61 @@ Pattern:
 [^,]*,
 ```
 
-Có thể viết theo possessive ở engine hỗ trợ:
+Can be written possessively in supporting engines:
 
 ```regex
 [^,]*+,
 ```
 
-Vì `[^,]` **không thể tiêu thụ dấu phẩy**, không có cách nào mà việc nhả một ký tự của `[^,]*` làm xuất hiện dấu phẩy mới cần cho literal `,`.
+Because `[^,]` **cannot consume a comma**, there is no scenario where `[^,]*` giving back a character reveals a comma needed for the literal `,`.
 
-Trên những input đơn giản, hai pattern thường có cùng kết quả match:
+On simple inputs, both patterns generally yield the same match results:
 
 | Input | Greedy | Possessive |
 |---|---|---|
-| `name,value` | Match `name,` | Match `name,` |
-| `,value` | Match `,` | Match `,` |
-| `name` | Không có dấu phẩy → fail | Không có dấu phẩy → fail |
-| `a,b,c` | Match `a,` | Match `a,` |
+| `name,value` | Matches `name,` | Matches `name,` |
+| `,value` | Matches `,` | Matches `,` |
+| `name` | No comma → fail | No comma → fail |
+| `a,b,c` | Matches `a,` | Matches `a,` |
 
-Đây là một **điều kiện thiết kế tốt**: tập ký tự quantifier được phép lấy và literal/token tiếp theo **rõ ràng tách biệt**.
+This is a **sound design condition**: the character set the quantifier can consume and the following literal/token are **clearly disjoint**.
 
-**Lưu ý phạm vi:** ví dụ không phải CSV parser. CSV có quoted fields, escaped quotes và dòng nhiều cột; đừng dùng `[^,]*+,` để parse CSV đầy đủ.
+**Scope note:** this example is not a CSV parser. CSV involves quoted fields, escaped quotes, and multi-column lines; never use `[^,]*+,` to parse full CSV.
 
-## 10. First-set disjointness và tại sao nó hữu ích
+## 10. First-set disjointness and why it helps
 
-Một heuristic khi review:
+A review heuristic:
 
-> Nếu phần có thể bị tiêu thụ bởi quantifier **không thể** là phần tử đầu mà token kế tiếp yêu cầu, việc chuyển thành possessive có thể bảo toàn kết quả khớp.
+> If the elements consumable by a quantifier **cannot** be the first element required by the immediately following token, converting to possessive may preserve match outcomes.
 
-Ví dụ:
+Example:
 
 ```regex
 [0-9]++X
 ```
 
-Vì `[0-9]` không thể match `X`, không cần nhả chữ số để `X` có cơ hội khớp.
+Because `[0-9]` cannot match `X`, there is never a need to give back digits for `X` to match.
 
-Tuy nhiên, đây chỉ là **heuristic theo ngữ pháp** chứ không phải chứng minh tổng quát:
+However, this is merely a **grammar heuristic**, not a universal proof:
 
-- Group lồng nhau có thể có nhiều cách tiêu thụ.
-- Lookarounds có thể yêu cầu xem xét ngữ cảnh.
-- Backreferences có thể phụ thuộc capture trước đó.
-- Alternative branches có thể chồng lấn.
-- Unicode, case-insensitive mode, normalization và flags có thể làm tập ký tự thực khác cách đọc trực giác.
-- Regex engine có khác biệt về syntax/semantics.
+- Nested groups can have multiple consumption paths.
+- Lookarounds can inspect surrounding context.
+- Backreferences can depend on prior captures.
+- Alternative branches can overlap.
+- Unicode, case-insensitive modes, normalization, and flags can make actual character sets differ from intuition.
+- Regex engines differ in syntax/semantics.
 
-Muốn đổi một regex production, cần **review ngữ nghĩa và test** trên tập trường hợp hợp lệ, không chỉ kiểm tra nó chạy nhanh hơn với một input xấu.
+Before changing a production regex, **review semantics and test** across valid cases rather than only checking that it runs faster on one bad input.
 
-## 11. Tại sao backtracking có thể nổ số lựa chọn?
+## 11. Why can backtracking explode the number of choices?
 
-Xét regex với quantifier lồng nhau:
+Consider a regex with nested quantifiers:
 
 ```regex
 (a+)+
 ```
 
-Trong một engine backtracking điển hình, chuỗi gồm `n` ký tự `a` có thể được phân chia thành nhiều nhóm lặp:
+In a typical backtracking engine, a string of `n` `a` characters can be partitioned into repeated groups in many ways:
 
 ```text
 aaaa
@@ -335,92 +335,92 @@ a | aa | a
 a | a | a | a
 ```
 
-Mỗi ranh giới giữa hai ký tự có thể "cắt" hoặc "không cắt". Số cách phân chia `n` ký tự thành các đoạn không rỗng là:
+Each boundary between two characters can be "cut" or "uncut". The number of ways to partition `n` characters into non-empty segments is:
 
 \[
 2^{n-1}
 \]
 
-Một regex engine không nhất thiết sẽ liệt kê **toàn bộ** cách phân chia trong mọi ca; nó có thể có các tối ưu hóa. Nhưng khi yêu cầu match **thất bại muộn**, nó có thể phải xét rất nhiều khả năng.
+A regex engine will not necessarily enumerate **every** partition in all cases; it may apply optimizations. Yet when matching **fails late**, it may inspect vast numbers of possibilities.
 
-Ví dụ mẫu kinh điển kết hợp kiểm tra toàn chuỗi:
+Classic example combined with whole-string checking:
 
 ```regex
 (a+)+
 ```
 
-với text dạng:
+with text shaped like:
 
 ```text
 aaaa...aaaa!
 ```
 
-Nếu dùng API full-match, phần `a` có thể khớp nhiều cách nhưng ký tự `!` cuối khiến kết quả **không khớp**. Một số backtracking engines có thể mất thời gian rất lớn.
+With a full-match API, the `a` section can match in many ways while the trailing `!` forces **no match**. Certain backtracking engines can take an enormous amount of time.
 
-Đây là ví dụ giáo dục về **catastrophic backtracking**, không phải yêu cầu tạo chuỗi cực dài để tấn công hệ thống. Chỉ dùng input nhỏ trong sandbox có quota khi kiểm thử.
+This is an educational illustration of **catastrophic backtracking**, not a prompt to craft giant strings to attack systems. Use only small inputs in a quota-limited sandbox when testing.
 
-## 12. Possessive quantifier loại bỏ một nguồn backtracking lồng nhau
+## 12. Possessive quantifiers eliminate one source of nested backtracking
 
-Với mẫu vừa nêu:
+For that pattern:
 
 ```regex
 (a+)+
 ```
 
-trên engine có hỗ trợ, có thể đổi phần bên trong thành possessive:
+on supporting engines, the inner part can be made possessive:
 
 ```regex
 (a++)+
 ```
 
-Ý tưởng:
+Idea:
 
-1. `a++` ở lần lặp đầu tiêu thụ tất cả ký tự `a` liên tiếp.
-2. Phần `a++` đã tiêu thụ **không bị chia lại thành các nhóm ngắn hơn**.
-3. Group ngoài `+` không có cơ hội tạo nhiều phân hoạch `a` giống trường hợp cũ.
-4. Khi ký tự khác làm full-match thất bại, phần lồng nhau không phát sinh cùng cây lựa chọn cũ.
+1. `a++` on the first iteration consumes all consecutive `a` characters.
+2. The `a++` portion **cannot be split back into shorter groups**.
+3. The outer `+` group gets no chance to generate the same tree of `a` partitions.
+4. When a different character causes full-match to fail, the nested structure does not spawn the old choice tree.
 
-Với regex cụ thể này, giải pháp tốt hơn nữa thường là **đơn giản hóa cấu trúc**:
+For this specific regex, an even better fix is **structural simplification**:
 
 ```regex
 a+
 ```
 
-Trong chế độ full-match, ba pattern trên đều chấp nhận những chuỗi gồm **một hoặc nhiều `a`**; pattern đơn giản `a+` thể hiện đúng yêu cầu hơn và ít tạo đường tối ưu hóa phức tạp.
+In full-match mode, all three patterns accept strings consisting of **one or more `a`s**; the simple pattern `a+` expresses the requirement directly and avoids complex optimization paths.
 
-**Kết luận thiết kế:** possessive có thể giảm backtracking, nhưng **xóa quantifier lồng nhau dư thừa** thường là chiến lược tốt hơn nếu bảo toàn ngôn ngữ được chấp nhận.
+**Design conclusion:** possessive can reduce backtracking, yet **removing redundant nested quantifiers** is usually a superior strategy when preserving the accepted language.
 
-## 13. So sánh ba hướng xử lý cùng một lỗi
+## 13. Comparing three ways to handle the same bug
 
-| Mẫu | Ý định | Đặc điểm |
+| Pattern | Intent | Characteristics |
 |---|---|---|
-| `(a+)+` | Một hoặc nhiều `a` | Lồng quantifier gây nhiều phân hoạch ở backtracking engine |
-| `(a++)+` | Vẫn một hoặc nhiều `a` | Khóa lựa chọn của inner repetition |
-| `a+` | Một hoặc nhiều `a` | Tối giản, dễ review và thường phù hợp nhất |
+| `(a+)+` | One or more `a`s | Nested quantifier causes many partitions in backtracking engines |
+| `(a++)+` | Still one or more `a`s | Locks choices of the inner repetition |
+| `a+` | One or more `a`s | Minimal, easy to review, and usually best |
 
-Khi sửa code thật:
+When fixing real code:
 
-- Nếu mục đích thực sự chỉ là một dãy ký tự đồng nhất, **đơn giản hóa**.
-- Nếu grammar cần nhiều nhóm lặp nhưng chúng có separator phân biệt, dùng **separator rõ ràng**.
-- Nếu không thể đơn giản hóa mà vẫn dùng backtracking engine, cân nhắc possessive/atomic group **đúng vị trí**.
-- Nếu pattern có quá nhiều nhánh mơ hồ hoặc user-controlled, cân nhắc một engine **không backtracking**.
-- Bất kể cách nào, có **input limits, timeout/isolated execution khi cần, performance test**.
+- If the true intent is simply a uniform character sequence, **simplify**.
+- If grammar needs repeated groups with distinct separators, use an **explicit separator**.
+- If simplification is impossible and a backtracking engine remains in use, consider possessive/atomic groups **in the exact right spot**.
+- If patterns have too many ambiguous branches or are user-controlled, consider a **non-backtracking** engine.
+- Regardless of approach, enforce **input limits, timeouts/isolated execution where needed, and performance tests**.
 
-Không đánh giá một fix chỉ bằng việc pattern biên dịch thành công.
+Never judge a fix solely by whether the pattern compiles cleanly.
 
-## 14. Possessive không tự thay thế kiểm tra toàn chuỗi
+## 14. Possessive does not replace whole-string checks
 
-Giả sử username phải có 1–32 ký tự ASCII trong tập `[A-Za-z0-9_]`.
+Suppose a username must contain 1–32 ASCII characters in `[A-Za-z0-9_]`.
 
-Không nên chỉ viết:
+Do not write:
 
 ```regex
 [A-Za-z0-9_]++
 ```
 
-rồi dùng API `search()` mà mong cả input được validate; engine có thể tìm một substring hợp lệ trong input sai.
+and call `search()` expecting the whole input to be validated; the engine can match a valid substring inside an invalid input.
 
-Ở Python 3.11+:
+In Python 3.11+:
 
 ```python
 import re
@@ -434,178 +434,178 @@ def valid_username(value: str) -> bool:
     )
 ```
 
-Dùng `fullmatch` đảm bảo không có suffix ngoài pattern. Nhưng với character class và bound này, possessive **không nhất thiết mang lợi ích đáng kể** vì bản thân pattern rất đơn giản và có giới hạn độ dài.
+Using `fullmatch` guarantees no out-of-pattern suffix. Yet with this character class and bound, possessive **does not necessarily bring significant benefit** because the pattern itself is simple and length-bounded.
 
-Nếu engine không hỗ trợ possessive, có thể dùng `[A-Za-z0-9_]{1,32}` với full-match API. Việc dùng possessive nên có **lý do được chứng minh**, không phải thêm dấu `+` vào mọi pattern theo thói quen.
+If an engine lacks possessive support, `[A-Za-z0-9_]{1,32}` with a full-match API works well. Using possessive should have a **demonstrated reason**, not be added out of habit to every pattern.
 
-## 15. Atomic group `(?>...)` là gì?
+## 15. What is an atomic group `(?>...)`?
 
-**Atomic group** làm một nhóm regex trở thành vùng mà engine **không quay lại thử những lựa chọn bên trong** sau khi đã rời nhóm.
+An **atomic group** turns a regex group into a region where the engine **never backtracks to try inner alternatives** once it has exited the group.
 
-Ví dụ:
+Example:
 
 ```regex
 (?>a+)
 ```
 
-Trong nhiều backtracking engines có hỗ trợ, nó tạo hành vi tương tự `a++` đối với tình huống này.
+In many supporting backtracking engines, it behaves similarly to `a++` in this context.
 
-So sánh khái niệm:
+Conceptual comparison:
 
 ```regex
 a++
 (?>a+)
 ```
 
-Hai mẫu trên thường cùng chốt lựa chọn match của `a+`, nhưng cần kiểm tra cú pháp và engine cụ thể.
+Both generally lock the match choice of `a+`, though exact syntax and engine details must be verified.
 
-Atomic group cũng có thể bao gồm **alternation**:
+Atomic groups can also wrap **alternation**:
 
 ```regex
 (?>ab|a)b
 ```
 
-Với input `ab`, atomic group có thể chọn `ab` trước, khiến `b` cuối thất bại. Nhóm không được backtrack để thử nhánh `a`. Ngược lại, nếu bỏ atomicity:
+On input `ab`, the atomic group may pick `ab` first, causing the trailing `b` to fail. The group cannot backtrack to try branch `a`. Conversely, removing atomicity:
 
 ```regex
 (?:ab|a)b
 ```
 
-engine backtracking có thể quay lại chọn `a` rồi match `b` cuối, dẫn tới thành công.
+allows a backtracking engine to backtrack to `a` and match the trailing `b`, succeeding.
 
-Đây là một ví dụ khác cho thấy **atomicity có thể thay đổi ngôn ngữ khớp**, không chỉ thời gian.
+This is another example showing **atomicity can alter the matched language**, not just runtime.
 
-## 16. Possessive quantifier và atomic group không phải "chống backtracking mọi nơi"
+## 16. Possessive quantifiers and atomic groups do not "prevent backtracking everywhere"
 
-Một possessive quantifier chỉ khóa phần nó kiểm soát. Một regex gồm nhiều vùng khác vẫn có thể sinh nhiều nhánh.
+A possessive quantifier only locks the portion it governs. Other regions of a multi-part regex can still branch heavily.
 
-Ví dụ cấu trúc khái niệm:
+Conceptual structural example:
 
 ```regex
 (a++)+(b|bb)+
 ```
 
-Ở đây, `a++` giúp phần `a`, nhưng `(b|bb)+` vẫn có alternation chồng lấn trên ký tự `b`. Nếu phần sau thất bại muộn, vùng `b` có thể vẫn tạo backtracking lớn trong một số engine.
+Here `a++` helps the `a` region, yet `(b|bb)+` still has overlapping alternation over `b`. If a later part fails late, the `b` region can still trigger heavy backtracking in some engines.
 
-Tương tự, một atomic group ở đầu pattern không bảo vệ:
+Similarly, an atomic group at the start of a pattern does not guard against:
 
-- Nested quantifiers khác.
-- Ambiguous alternation ở nhánh sau.
-- Lookarounds có cấu trúc phức tạp.
+- Other nested quantifiers.
+- Ambiguous alternations in later branches.
+- Complex lookarounds.
 - Backreferences.
-- Nhiều điểm bắt đầu search.
-- Regex được build động từ một đoạn user-supplied pattern.
+- Multiple search starting offsets.
+- Regexes dynamically built from user-supplied pattern fragments.
 
-**Phân tích toàn pattern, không chỉ một quantifier.**
+**Analyze the whole pattern, not just a single quantifier.**
 
-## 17. Một ví dụ alternation mơ hồ: `(a|aa)+`
+## 17. An ambiguous alternation example: `(a|aa)+`
 
-Xét mẫu:
+Consider the pattern:
 
 ```regex
 (a|aa)+
 ```
 
-Hai lựa chọn `a` và `aa` cùng bắt đầu bằng ký tự `a`. Một chuỗi dài toàn `a` có nhiều cách phân hoạch thành các đơn vị 1 hoặc 2 ký tự.
+The two choices `a` and `aa` both start with `a`. A long string of `a`s has many ways to partition into 1- or 2-character units.
 
-Trong full-match với ký tự cuối không phù hợp, một backtracking engine có thể thử nhiều phân hoạch trước khi kết luận thất bại.
+In full-match mode with an invalid trailing character, a backtracking engine may try numerous partitions before concluding failure.
 
-Có thể cân nhắc:
+Options to consider:
 
-- Viết lại nếu mục tiêu chỉ là chuỗi `a`: `a+`.
-- Tạo grammar/character class/segment có **ranh giới rõ**.
-- Dùng possessive/atomic syntax nếu cần khóa lựa chọn và semantics hợp lệ.
-- Dùng engine tuyến tính khi workload phù hợp.
-- Thêm quota và test.
+- Rewrite if the goal is simply strings of `a`s: `a+`.
+- Build grammars/character classes/segments with **clear boundaries**.
+- Use possessive/atomic syntax if choices must be locked and semantics remain valid.
+- Use a linear-time engine when the workload fits.
+- Add quotas and tests.
 
-**Không mặc định rằng thêm possessive vào outer `+` sẽ giải quyết mọi mơ hồ bên trong `(a|aa)`.** Cần kiểm tra chính xác vị trí mà engine vẫn có thể backtrack và những lựa chọn bị khóa.
+**Do not assume adding possessive to the outer `+` solves all ambiguity inside `(a|aa)`.** Inspect exactly where the engine can still backtrack and which choices get locked.
 
-## 18. Ví dụ dùng separator có cấu trúc
+## 18. Example using a structured separator
 
-Giả sử một danh sách gồm các token chữ thường, ngăn bằng dấu phẩy:
+Suppose a list consists of lowercase tokens separated by commas:
 
 ```text
 alpha,beta,gamma
 ```
 
-Một pattern ở engine có possessive:
+A pattern in an engine with possessive support:
 
 ```regex
 [a-z]++(?:,[a-z]++)*
 ```
 
-Khi dùng **full-match**, các phần token chữ thường được giữ, và dấu phẩy không nằm trong `[a-z]`. Vì vậy một token không cần nhả ký tự để dấu `,` tiếp theo khớp.
+Under **full-match**, lowercase token segments are retained, and commas are excluded from `[a-z]`. Thus a token never needs to give back characters for the next `,` to match.
 
-Mẫu không cần possessive cũng rất rõ:
+The version without possessive is also very clear:
 
 ```regex
 [a-z]+(?:,[a-z]+)*
 ```
 
-Khi input lớn hơn dự kiến, parser có thể dễ bảo trì hơn regex. Nếu token cho phép quoted commas, escaped delimiter hoặc Unicode, **đừng mở rộng regex một cách mù quáng**; viết parser theo grammar thực.
+When inputs grow larger than expected, a parser can be easier to maintain than regex. If tokens allow quoted commas, escaped delimiters, or Unicode, **never expand the regex blindly**; write a parser matching the real grammar.
 
-Một bài kiểm tra tốt gồm:
+A good test suite includes:
 
-- `alpha`: hợp lệ.
-- `alpha,beta`: hợp lệ.
-- `alpha,,beta`: sai.
-- `,alpha`: sai.
-- `alpha,`: sai.
-- `alpha,beta!`: sai.
+- `alpha`: valid.
+- `alpha,beta`: valid.
+- `alpha,,beta`: invalid.
+- `,alpha`: invalid.
+- `alpha,`: invalid.
+- `alpha,beta!`: invalid.
 
-Possessive ở đây là **công cụ optimization/commit point**, không thay business validation.
+Possessive here is an **optimization/commit-point tool**, not a replacement for business validation.
 
-## 19. Possessive quantifier có giảm ReDoS tới độ phức tạp O(n) không?
+## 19. Do possessive quantifiers reduce ReDoS to O(n) complexity?
 
-**Không thể khẳng định chung.**
+**No universal claim can be made.**
 
-Một regex như `(a++)+` loại bỏ sự chia lại dãy `a` ở pattern cụ thể, nên giúp tránh một nguồn tăng trưởng rất lớn. Nhưng độ phức tạp toàn pattern còn phụ thuộc:
+A regex like `(a++)+` eliminates re-partitioning the `a` run in that specific pattern, avoiding one huge growth source. Yet whole-pattern complexity still depends on:
 
 - Engine implementation.
-- Kích thước và cấu trúc regex.
-- Alternation/lookaround/backreference còn lại.
-- Chế độ search hay full-match.
-- Unicode handling và case folding.
-- Input length/cấu trúc.
+- Pattern size and structure.
+- Remaining alternations/lookarounds/backreferences.
+- Search vs. full-match mode.
+- Unicode handling and case folding.
+- Input length/structure.
 - Preprocessing/capture-group extraction.
-- Những tối ưu hóa như auto-possessification hoặc DFA fallback.
+- Optimizations such as auto-possessification or DFA fallback.
 
-Ngay cả một regex tuyến tính về thời gian cũng cần **giới hạn input**, vì input cực lớn có thể gây CPU/memory usage đáng kể theo hệ số tuyến tính.
+Even a linear-time regex requires **input limits**, since huge inputs still drive CPU/memory usage linearly.
 
-Thay vì viết "cứ `++` là O(n)", hãy chứng minh một trong các điều sau:
+Instead of saying "`++` guarantees O(n)", prove one of the following:
 
-1. Regex được đơn giản hóa thành grammar dễ kiểm soát.
-2. Engine có **đảm bảo thuật toán** đối với tập syntax được hỗ trợ.
-3. Một phân tích cụ thể cho thấy ambiguity bị loại bỏ.
-4. Test hiệu năng với giới hạn và theo dõi regression xác nhận behavior đại diện, nhưng **benchmark không thay chứng minh**.
+1. The regex was simplified into an easily controllable grammar.
+2. The engine provides **algorithmic guarantees** for its supported syntax set.
+3. A concrete analysis shows ambiguity was eliminated.
+4. Bounded performance tests and regression tracking confirm representative behavior, noting **benchmarks do not replace proofs**.
 
-## 20. Ngữ nghĩa của failure path quan trọng hơn success path
+## 20. Failure-path semantics matter more than success paths
 
-Nhiều regex dễ khớp nhanh trên input hợp lệ nhưng thất bại rất chậm trên input **gần hợp lệ**:
+Many regexes match quickly on valid inputs yet fail very slowly on **nearly valid** inputs:
 
 ```text
 aaaaaa
 aaaaaa!
 ```
 
-Trong mẫu mơ hồ, ký tự `!` cuối khiến engine phải thử lại nhiều phân hoạch của đoạn `a` phía trước trước khi biết không khớp.
+In an ambiguous pattern, the trailing `!` forces the engine to retry numerous partitions of the preceding `a`s before determining no match.
 
-Vì vậy performance tests nên có:
+Therefore, performance tests should include:
 
-- Input hợp lệ ngắn.
-- Input hợp lệ dài trong quota.
-- Input không hợp lệ sai **ngay đầu**.
-- Input không hợp lệ sai **ngay cuối**.
-- Input lặp cùng một loại ký tự.
-- Input xen kẽ các nhánh mơ hồ.
-- Input Unicode/combining marks nếu pattern hỗ trợ.
-- Input với newline cuối, để kiểm tra full-match semantics.
+- Short valid inputs.
+- Long valid inputs within quota.
+- Invalid inputs failing **at the very start**.
+- Invalid inputs failing **at the very end**.
+- Inputs repeating one character type.
+- Inputs alternating ambiguous branches.
+- Unicode/combining-mark inputs if supported by the pattern.
+- Inputs with trailing newlines to test full-match semantics.
 
-Không cần input hàng triệu ký tự hoặc "payload nổ" để phát hiện regex thiết kế sai. Một chuỗi test nhỏ có giới hạn và điểm quan sát rõ có thể đủ chỉ ra tăng trưởng bất thường.
+You do not need million-character inputs or "bomb payloads" to spot badly designed regexes. Small, bounded test strings with clear observation points can suffice to reveal abnormal growth.
 
-## 21. Java Pattern: hỗ trợ possessive quantifiers
+## 21. Java Pattern: possessive quantifier support
 
-Java `java.util.regex.Pattern` hỗ trợ cú pháp possessive:
+Java `java.util.regex.Pattern` supports possessive syntax:
 
 ```regex
 X*+
@@ -615,7 +615,7 @@ X{n}+
 X{n,m}+
 ```
 
-Ví dụ kiểm tra nhanh:
+Quick verification example:
 
 ```java
 import java.util.regex.Pattern;
@@ -631,18 +631,18 @@ public final class PossessiveDemo {
 }
 ```
 
-Java `Matcher.matches()` yêu cầu **toàn bộ input** khớp, thích hợp với validation. `Matcher.find()` tìm substring và có thể thử nhiều vị trí.
+Java `Matcher.matches()` requires **the entire input** to match, making it suited to validation. `Matcher.find()` searches for a substring and may try multiple offsets.
 
-Những lưu ý quan trọng:
+Important notes:
 
-- `Pattern` được compile một lần nếu pattern cố định, tránh compile trong vòng lặp.
-- `Pattern.quote(userLiteral)` giúp coi text từ người dùng là literal khi bắt buộc xây pattern động; **đây là kiểm soát regex injection**, không tự chữa ambiguity của phần pattern tin cậy.
-- Java `Pattern` có tính năng lookaround/backreference; possessive ở một chỗ không biến toàn bộ thành engine tuyến tính.
-- `Matcher` không có timeout trực tiếp phổ quát cho mọi pattern; cần thiết kế execution isolation khi threat model yêu cầu.
+- Compile `Pattern` once if the pattern is fixed, avoiding compilation inside loops.
+- `Pattern.quote(userLiteral)` treats user text as a literal when dynamic pattern construction is unavoidable; **this controls regex injection**, and does not cure ambiguity in the trusted pattern portion.
+- Java `Pattern` supports lookarounds/backreferences; possessive in one spot does not turn the whole engine linear.
+- `Matcher` lacks a direct universal timeout across all patterns; design execution isolation when required by the threat model.
 
-## 22. Java: ví dụ sửa nested quantifier
+## 22. Java: example fixing a nested quantifier
 
-Ví dụ Java dùng một input **nhỏ** minh họa hành vi:
+Java example using a **small** input to illustrate behavior:
 
 ```java
 import java.util.regex.Pattern;
@@ -675,27 +675,27 @@ public final class ReDoSSmallDemo {
 }
 ```
 
-Chương trình không đo benchmark hay chạy một input gây quá tải. Nó giúp kiểm tra **ngữ nghĩa cơ bản**.
+This program neither benchmarks nor runs overloading inputs. It checks **basic semantics**.
 
-Để thay regex trong production, mở rộng tests cho:
+Before replacing a regex in production, expand tests for:
 
-- Chuỗi rỗng.
-- Đầu/cuối ký tự khác `a`.
-- Ký tự Unicode.
-- Chuỗi có newline cuối.
-- Các giá trị sát giới hạn độ dài thực tế.
+- Empty string.
+- Leading/trailing non-`a` characters.
+- Unicode characters.
+- Strings with trailing newlines.
+- Values near real length limits.
 
-Đối với pattern này, lựa chọn `a+` thường đơn giản hơn cả `(a++)+`.
+For this pattern, choosing `a+` is even simpler than `(a++)+`.
 
-## 23. Java: atomic group bên cạnh possessive
+## 23. Java: atomic groups alongside possessive
 
-Java hỗ trợ atomic group:
+Java supports atomic groups:
 
 ```regex
 (?>...)
 ```
 
-Với trường hợp đơn giản:
+In a simple case:
 
 ```java
 Pattern possessive = Pattern.compile("a++X");
@@ -705,17 +705,17 @@ boolean one = possessive.matcher("aaaX").matches();
 boolean two = atomic.matcher("aaaX").matches();
 ```
 
-Cả hai biến thể đều khớp ví dụ này. Tuy nhiên không nên kết luận mọi biến đổi từ một regex phức tạp `A++` sang `(?>A+)` có semantics giống nhau **trong mọi cách nhóm/precedence/engine** mà không review.
+Both variants match this example. Still, do not conclude that transforming a complex regex `A++` into `(?>A+)` preserves identical semantics **across all groupings/precedence/engines** without review.
 
-Đặc biệt nếu `A` gồm captures, lookaround, nested alternation hoặc ranh giới zero-width, việc đổi cấu trúc có thể ảnh hưởng nhóm capture và vị trí matching.
+Especially if `A` contains captures, lookarounds, nested alternations, or zero-width boundaries, structural changes can affect capture groups and match positions.
 
-Khi chỉ cần một vùng commitment rõ trong pattern Java, lựa chọn giữa possessive và atomic group nên theo **khả năng đọc hiểu và ngữ nghĩa đã kiểm chứng**.
+When a clear commitment region is needed in a Java pattern, choose between possessive and atomic groups based on **readability and verified semantics**.
 
-## 24. Python 3.11+: `re` hỗ trợ possessive quantifiers
+## 24. Python 3.11+: `re` supports possessive quantifiers
 
-Bắt đầu từ **Python 3.11**, module `re` tiêu chuẩn hỗ trợ possessive quantifiers `*+`, `++`, `?+`, `{m,n}+` và atomic groups `(?>...)`.
+Starting in **Python 3.11**, the standard `re` module supports possessive quantifiers `*+`, `++`, `?+`, `{m,n}+` and atomic groups `(?>...)`.
 
-Ví dụ:
+Example:
 
 ```python
 import re
@@ -735,18 +735,18 @@ assert safe_token.fullmatch("hello") is not None
 assert safe_token.fullmatch("hello!") is None
 ```
 
-Với Python cũ hơn, không được dùng cú pháp này nếu engine `re` chưa hỗ trợ. Có thể:
+On older Python versions, never use this syntax if the `re` engine lacks support. Instead:
 
-- Đơn giản hóa regex mà không cần possessive.
-- Dùng một engine/thư viện khác **có hỗ trợ rõ** nếu kiến trúc cho phép.
-- Dùng parser/validation thủ công.
-- Nâng runtime có kế hoạch, kèm regression tests.
+- Simplify the regex without needing possessive.
+- Use another engine/library **with explicit support** if architecture allows.
+- Use a manual parser/validator.
+- Upgrade the runtime systematically with regression tests.
 
-**Đừng dựa vào cú pháp của package `regex` (third-party) để suy rằng `re` built-in ở mọi Python version giống nhau.**
+**Do not infer from the third-party `regex` package syntax that built-in `re` behaves identically across all Python versions.**
 
-## 25. Python: validate user input và giới hạn kích thước
+## 25. Python: validating user input and bounding size
 
-Một ví dụ Python 3.11+:
+A Python 3.11+ example:
 
 ```python
 import re
@@ -764,51 +764,51 @@ def valid_username(value: object) -> bool:
     return USERNAME_RE.fullmatch(value) is not None
 ```
 
-Điểm phòng vệ:
+Defensive steps:
 
-1. Kiểm tra type.
-2. Giới hạn length **trước regex**.
-3. `fullmatch` đảm bảo toàn chuỗi hợp lệ.
-4. Character class rõ ràng.
-5. Possessive đảm bảo quantifier không nhả ký tự trong ví dụ.
+1. Type check.
+2. Length limit **before regex**.
+3. `fullmatch` enforces whole-string validity.
+4. Explicit character class.
+5. Possessive ensures the quantifier never gives back characters in the example.
 
-**Nhưng regex `[A-Za-z0-9_]+` thông thường cũng đơn giản và hợp lý ở đây.** Thêm possessive không mang đến một chứng cứ bảo mật riêng vì pattern đã không chứa nested ambiguity.
+**Yet plain `[A-Za-z0-9_]+` is equally simple and sound here.** Adding possessive provides no independent security proof because the pattern already lacks nested ambiguity.
 
-Nếu validation liên quan Unicode username, không tự thay `[A-Za-z0-9_]` bằng `\w` mà không xem Unicode semantics và chính sách confusables/normalization của hệ thống.
+If validation involves Unicode usernames, do not replace `[A-Za-z0-9_]` with `\w` without reviewing Unicode semantics and the system's confusables/normalization policy.
 
-## 26. PCRE2/Perl: possessive là tính năng của backtracking engine
+## 26. PCRE2/Perl: possessive as a backtracking engine feature
 
-Các regex engines như **PCRE2** và **Perl** hỗ trợ possessive quantifiers và atomic groups, với một số khác biệt khác về grammar, flags và tối ưu hóa.
+Regex engines like **PCRE2** and **Perl** support possessive quantifiers and atomic groups, alongside differences in grammar, flags, and optimizations.
 
-Ví dụ PCRE-style:
+PCRE-style example:
 
 ```regex
 \A[a-z]++\z
 ```
 
-Ý định: khớp toàn subject với một hoặc nhiều chữ thường ASCII trong những modes phù hợp.
+Intent: match the entire subject with one or more ASCII lowercase letters in appropriate modes.
 
-Trong PCRE2, có thể:
+In PCRE2, you can:
 
-- Dùng `*+`, `++`, `?+`, `{m,n}+`.
-- Dùng `(?>...)` cho atomic regions.
-- Thiết lập **match/depth/heap limits** theo API cung cấp.
-- Giới hạn input bytes và số lần chạy.
-- Kiểm tra parser mode và Unicode/UTF flags.
+- Use `*+`, `++`, `?+`, `{m,n}+`.
+- Use `(?>...)` for atomic regions.
+- Configure **match/depth/heap limits** via the provided API.
+- Cap input bytes and execution counts.
+- Check parser mode and Unicode/UTF flags.
 
-Một số engine/phiên bản có **auto-possessification optimizations**; vì vậy benchmark có thể cho thấy ít khác biệt giữa greedy và possessive ở một mẫu đơn giản. **Đừng dựa vào tối ưu hóa ngầm làm thay đổi behavior như một guarantee bất biến khi thay runtime**.
+Some engines/versions perform **auto-possessification optimizations**; thus benchmarks may show minimal difference between greedy and possessive on simple patterns. **Never rely on implicit optimizations that alter behavior as an immutable guarantee across runtime upgrades.**
 
-Với PHP dùng PCRE2, `preg_match` có thể dùng possessive, nhưng hệ thống còn chịu các giới hạn xử lý regex và behavior error reporting riêng. Khi kiểm tra thực tế, test cả **kết quả boolean và lỗi engine/limits**, không coi một lần `false` là "input không khớp" nếu bản chất là resource limit error.
+In PHP using PCRE2, `preg_match` supports possessive quantifiers, yet the system also enforces regex processing limits and its own error reporting behavior. In practice, test both **boolean results and engine/limit errors**—never mistake `false` for "input did not match" when it actually reflects a resource-limit error.
 
-## 27. .NET Regex: dùng atomic group hoặc NonBacktracking theo điều kiện
+## 27. .NET Regex: conditional use of atomic groups or NonBacktracking
 
-Trong **.NET Regex** theo cú pháp thông thường, không dùng `*+`/`++` như shorthand possessive tương tự Java/Python 3.11. Một lựa chọn liên quan là **atomic group**:
+In **.NET Regex** under standard syntax, shorthand possessive `*+`/`++` like Java/Python 3.11 is not used. A related option is **atomic groups**:
 
 ```regex
 (?>a+)
 ```
 
-Ví dụ C#:
+C# example:
 
 ```csharp
 using System;
@@ -823,53 +823,53 @@ var pattern = new Regex(
 Console.WriteLine(pattern.IsMatch("aaaa")); // true
 ```
 
-Đây là minh họa API và timeout, **không có nghĩa atomic group luôn cần thiết** cho `a+`. Với validation, nên dùng API/anchoring thích hợp và đừng nhầm `IsMatch` là full-match.
+This illustrates the API and timeout, **not that atomic groups are always needed** for `a+`. For validation, use proper APIs/anchoring and do not mistake `IsMatch` for full-match.
 
-Trên những phiên bản .NET hiện đại hỗ trợ, `RegexOptions.NonBacktracking` là một hướng khác để đạt bảo đảm thời gian tuyến tính theo khả năng của engine. Nhưng nó **không hỗ trợ mọi construct** của backtracking engine (ví dụ một số lookarounds/backreferences), nên không thể bật như một flag rồi mong mọi regex cũ tự hoạt động.
+On supporting modern .NET versions, `RegexOptions.NonBacktracking` offers another path toward linear-time guarantees within engine capabilities. Yet it **does not support all constructs** of the backtracking engine (such as certain lookarounds/backreferences), so it cannot simply be flipped on as a flag expecting every legacy regex to work unchanged.
 
-Cũng cần lưu ý: **regex timeout** hạn chế một số tình huống trong engine có hỗ trợ, nhưng không là bằng chứng correctness/authorization, và không thay input-size quotas.
+Note also: **regex timeouts** bound certain scenarios in supporting engines, yet are not proof of correctness/authorization and do not replace input-size quotas.
 
-## 28. JavaScript RegExp: không hỗ trợ possessive quantifiers
+## 28. JavaScript RegExp: does not support possessive quantifiers
 
-Trong **ECMAScript RegExp thông thường**, đừng dùng:
+In **standard ECMAScript RegExp**, do not use:
 
 ```javascript
-// Không hợp lệ theo cú pháp RegExp thông thường:
+// Invalid in standard RegExp syntax:
 new RegExp("a++");
 ```
 
-`a++` không phải cú pháp possessive được hỗ trợ trong JavaScript RegExp; cần chọn giải pháp khác. Tương tự, atomic group `(?>...)` không phải tính năng tiêu chuẩn của JavaScript RegExp thông thường ở phạm vi ví dụ này.
+`a++` is not supported possessive syntax in JavaScript RegExp; choose another approach. Likewise, atomic groups `(?>...)` are not a standard feature of ordinary JavaScript RegExp in the scope of these examples.
 
-Những lựa chọn an toàn:
+Safer options:
 
-1. **Đơn giản hóa mẫu**, tránh nested ambiguity.
-2. Dùng character class + full validation contract.
-3. Giới hạn input length trước khi match.
-4. Đưa logic phức tạp sang parser hữu hạn hoặc các API string.
-5. Nếu cần regex có đảm bảo tuyến tính, chọn giải pháp/engine được hỗ trợ và kiểm tra sandbox/interface.
-6. Với nguồn input đối kháng, tránh synchronous catastrophic regex trên main event loop.
-7. Thiết lập latency/CPU budgets ở lớp xử lý hoặc process isolation phù hợp.
+1. **Simplify the pattern**, avoiding nested ambiguity.
+2. Use character classes + full validation contracts.
+3. Limit input length before matching.
+4. Move complex logic to finite parsers or string APIs.
+5. If linear-time regex guarantees are required, select a supported library/engine and verify sandbox/interfaces.
+6. With adversarial inputs, avoid synchronous catastrophic regexes on the main event loop.
+7. Enforce latency/CPU budgets in the processing layer or appropriate process isolation.
 
-Đừng sao chép snippet `a++` từ Java vào code Node.js rồi tìm cách "sửa syntax" bằng cách thêm dấu `?`; lazy quantifier không tương đương possessive.
+Never copy an `a++` snippet from Java into Node.js code and try to "fix the syntax" by changing it to `?`; a lazy quantifier is not equivalent to possessive.
 
-## 29. JavaScript: validator đơn giản không cần possessive
+## 29. JavaScript: simple validator without needing possessive
 
-Một username chỉ gồm ASCII letters, digits và underscore:
+A username consisting strictly of ASCII letters, digits, and underscores:
 
 ```javascript
 function validUsername(value) {
   if (typeof value !== "string") return false;
   if (value.length < 1 || value.length > 64) return false;
 
-  // Kiểm tra ký tự BỊ CẤM, tránh phụ thuộc
-  // dấu $ có thể khớp trước newline ở cuối.
+  // Check for FORBIDDEN characters, avoiding reliance
+  // on $ matching before a trailing newline.
   return !/[^A-Za-z0-9_]/u.test(value);
 }
 ```
 
-Mẫu này không có nested quantifiers hay alternation phức tạp; thao tác kiểm tra ký tự đơn giản và có **độ dài input tối đa**.
+This pattern has no nested quantifiers or complex alternations; it performs a simple character check with a **maximum input length**.
 
-Các trường hợp:
+Cases:
 
 ```javascript
 console.assert(validUsername("user_42") === true);
@@ -879,93 +879,93 @@ console.assert(validUsername("") === false);
 console.assert(validUsername("a".repeat(65)) === false);
 ```
 
-Nếu dùng Regex cho pattern phức tạp trong JavaScript, hãy đánh giá **worst-case behavior của engine thực tế**, vì JavaScript execution thường đồng bộ trên event loop. Một ReDoS có thể làm chậm nhiều request trong cùng process.
+When using regex for complex patterns in JavaScript, assess **worst-case behavior of the actual engine**, as JavaScript execution is usually synchronous on the event loop. One ReDoS can stall many requests in the same process.
 
-## 30. RE2, Go regexp và Rust regex: không có backtracking kiểu truyền thống
+## 30. RE2, Go regexp, and Rust regex: no traditional backtracking
 
-Một số regex engines thiết kế để **tránh catastrophic backtracking** bằng thuật toán khác, với những giới hạn về syntax:
+Several regex engines are designed to **avoid catastrophic backtracking** via different algorithms, with syntax trade-offs:
 
-- **RE2**: tập syntax được giới hạn để hỗ trợ matching với bảo đảm tuyến tính theo input cho pattern đã biên dịch, trong mô hình công bố của engine.
-- **Go `regexp`**: dùng cú pháp/động cơ RE2-style, không hỗ trợ possessive quantifier như Java.
-- **Rust `regex` crate**: ưu tiên mô hình matching có độ phức tạp được kiểm soát, không cho nhiều tính năng backtracking như backreferences/lookaround theo cú pháp đó.
+- **RE2**: restricted syntax set supporting linear-time matching guarantees in input size for compiled patterns within the engine's documented model.
+- **Go `regexp`**: RE2-style syntax/engine; does not support possessive quantifiers like Java.
+- **Rust `regex` crate**: prioritizes controlled-complexity matching, disallowing backtracking features such as backreferences/lookarounds in that syntax.
 
-Các engine này **không cần `++` để khóa backtracking** theo cách của Java/Python/PCRE2, và cú pháp possessive thường **không được chấp nhận**.
+These engines **do not need `++` to lock backtracking** the way Java/Python/PCRE2 do, and possessive syntax is typically **rejected**.
 
-Tuy vậy:
+Even so:
 
-- Thời gian/bộ nhớ vẫn phụ thuộc **kích thước pattern, input và engine configuration**.
-- Một regex gồm hàng nghìn alternatives hoặc input cực lớn vẫn có thể gây chi phí đáng kể.
-- Không phải mọi tính năng PCRE có thể chuyển nguyên sang RE2.
-- Kiểm tra compatibility và semantics, đặc biệt capture groups, Unicode và flags.
+- Time/memory still depend on **pattern size, input, and engine configuration**.
+- A regex with thousands of alternatives or massive inputs can still incur substantial cost.
+- Not every PCRE feature translates directly to RE2.
+- Check compatibility and semantics, especially capture groups, Unicode, and flags.
 
-Chọn engine là một **quyết định kiến trúc**. Một possessive quantifier chỉ là một **quyết định cục bộ trong một regex**.
+Choosing an engine is an **architectural decision**. A possessive quantifier is merely a **local decision inside one regex**.
 
-## 31. Bảng hỗ trợ cú pháp theo nhóm engine
+## 31. Syntax support matrix by engine family
 
-| Engine | Possessive `a++` | Atomic `(?>...)` | Điểm cần nhớ |
+| Engine | Possessive `a++` | Atomic `(?>...)` | Key notes |
 |---|---|---|---|
-| Java `Pattern` | Có | Có | Backtracking engine; không tự giải quyết tất cả ReDoS |
-| Python `re` 3.11+ | Có | Có | Cần kiểm tra runtime tối thiểu |
-| Python `re` cũ hơn 3.11 | Không | Không | Đổi cách viết/nâng runtime |
-| PCRE2 | Có | Có | Có match/depth/resource limits theo API |
-| Perl regex | Có | Có | Cần kiểm tra flags/phiên bản |
-| .NET `Regex` thông thường | Không theo cú pháp `++` | Có | Xem timeout, `NonBacktracking` khi phù hợp |
-| JavaScript `RegExp` thông thường | Không | Không | Cần rewrite, quotas hoặc engine khác |
-| RE2/Go `regexp` | Không | Không theo cú pháp này | Thiết kế không cần backtracking possessive |
-| Rust `regex` crate | Không | Không | Hỗ trợ cú pháp có giới hạn để kiểm soát độ phức tạp |
+| Java `Pattern` | Yes | Yes | Backtracking engine; does not automatically solve all ReDoS |
+| Python `re` 3.11+ | Yes | Yes | Must verify minimum runtime version |
+| Python `re` older than 3.11 | No | No | Rewrite or upgrade runtime |
+| PCRE2 | Yes | Yes | Offers API-configured match/depth/resource limits |
+| Perl regex | Yes | Yes | Check flags/version |
+| Standard .NET `Regex` | Not with `++` syntax | Yes | Consider timeouts, `NonBacktracking` where appropriate |
+| Standard JavaScript `RegExp` | No | No | Needs rewrites, quotas, or another engine |
+| RE2/Go `regexp` | No | Not with this syntax | Designed without needing possessive backtracking |
+| Rust `regex` crate | No | No | Supports restricted syntax to control complexity |
 
-Bảng là **định hướng chọn công cụ**, không phải một bản sao exhaustive specification cho mọi library/fork/runtime. Khi port giữa các engine, viết **compatibility tests** trong đúng deployment target.
+This table is a **tool-selection guide**, not an exhaustive specification copy for every library/fork/runtime. When porting between engines, write **compatibility tests** in the actual deployment target.
 
-Đừng bỏ qua sự khác biệt giữa `PCRE`, `PCRE2`, `Python re` và package `regex`: chúng không phải cùng một implementation.
+Do not overlook differences among `PCRE`, `PCRE2`, `Python re`, and the `regex` package: they are not the same implementation.
 
-## 32. ReDoS từ regex pattern do người dùng cung cấp
+## 32. ReDoS from user-supplied regex patterns
 
-Một tính năng "custom search regex" có thể cho user nhập pattern:
+A "custom search regex" feature can let users enter patterns:
 
 ```text
 Search term: regex supplied by external caller
 ```
 
-Ở đây nguồn không tin cậy là **pattern source**, không chỉ input text.
+Here the untrusted source is the **pattern source**, not merely the input text.
 
-Rủi ro:
+Risks:
 
-- Pattern chứa nested quantifiers/ambiguous alternatives.
-- Pattern dùng backreferences/lookarounds đắt.
-- Pattern được lặp trên rất nhiều bản ghi.
-- Pattern compile quá lớn hoặc dùng nhiều resources.
-- Pattern được đưa vào backtracking engine trên input không giới hạn.
+- Pattern contains nested quantifiers/ambiguous alternatives.
+- Pattern uses expensive backreferences/lookarounds.
+- Pattern is iterated over huge numbers of records.
+- Pattern compiles too large or consumes excessive resources.
+- Pattern is fed into a backtracking engine on unbounded inputs.
 
-Phòng vệ phù hợp:
+Appropriate defenses:
 
-1. Không cho raw regex nếu một **DSL/search filter** hữu hạn đủ dùng.
-2. Nếu chỉ cần tìm literal, **escape literal** theo regex syntax hoặc dùng string search API.
-3. Dùng engine có guarantees phù hợp với tập feature cần.
-4. Áp limits cho pattern length, number of runs, input length, output size.
-5. Có auth, rate limits, quotas theo user/tenant.
-6. Giám sát compile/match latency, error rates và cancellation.
-7. Không kỳ vọng app tự thêm possessive vào pattern của user mà không làm thay đổi ý nghĩa truy vấn.
+1. Disallow raw regex if a finite **DSL/search filter** suffices.
+2. When only literal search is needed, **escape literals** per regex syntax or use string search APIs.
+3. Use an engine with guarantees suited to the required feature set.
+4. Enforce limits on pattern length, run count, input length, and output size.
+5. Enforce auth, rate limits, and per-user/tenant quotas.
+6. Monitor compile/match latency, error rates, and cancellation.
+7. Never expect the app to auto-inject possessive modifiers into user patterns without changing query meaning.
 
-**Đây là nơi possessive quantifier không phải phòng vệ chính**: nếu attacker kiểm soát toàn bộ regex, họ có thể dùng cấu trúc khác với vùng bạn tự khóa.
+**Here possessive quantifiers are not the primary defense**: if an attacker controls the whole regex, they can use constructs outside whatever region you attempt to lock.
 
-## 33. Regex injection và ReDoS là hai vấn đề có thể giao nhau
+## 33. Regex injection and ReDoS can intersect
 
-**Regex injection** xảy ra khi dữ liệu không tin cậy được ghép vào **regex source**, làm nó có quyền quyết định operators hoặc nhóm/capture thay vì chỉ là literal.
+**Regex injection** occurs when untrusted data is concatenated into **regex source**, allowing it to dictate operators or groups/captures instead of remaining literal.
 
-Ví dụ cần review:
+Example to review:
 
 ```javascript
-// Không an toàn nếu searchTerm được coi là regex source:
+// Unsafe if searchTerm is treated as regex source:
 const pattern = new RegExp("^" + searchTerm + "$");
 ```
 
-Nếu mục tiêu là tìm đúng text literal, cần dùng API string hoặc hàm escaping literal theo regex grammar, nhưng:
+If the goal is matching exact literal text, use string APIs or regex-grammar literal escaping, noting that:
 
-- Regex literal escaping **không thay** validation business rules.
-- Nếu phần prefix/suffix cố định vẫn có nested ambiguity, escaping user literal không chữa ReDoS của phần đó.
-- Một user-supplied pattern có thể gây ReDoS không cần "thay cấu trúc" của pattern tin cậy vì họ đã được phép tạo pattern.
+- Regex literal escaping **does not replace** business-rule validation.
+- If the fixed prefix/suffix still has nested ambiguity, escaping user literals does not fix ReDoS in that fixed portion.
+- A user-supplied pattern can trigger ReDoS without "breaking out" of a trusted pattern because the user was already allowed to author a pattern.
 
-Một cách tránh toàn bộ regex nếu chỉ cần equality:
+A way to avoid regex altogether when only equality is needed:
 
 ```javascript
 function exactMatch(value, expectedLiteral) {
@@ -975,11 +975,11 @@ function exactMatch(value, expectedLiteral) {
 }
 ```
 
-Khi có thể dùng so sánh string, **không cần đẩy dữ liệu qua regex parser**.
+Whenever string comparison suffices, **there is no need to push data through a regex parser**.
 
-## 34. Một anti-pattern khác: "match bất cứ thứ gì" trong nhóm lặp
+## 34. Another anti-pattern: "match anything" inside a repeated group
 
-Các cấu trúc dạng:
+Constructs like:
 
 ```regex
 (.*)+
@@ -987,63 +987,63 @@ Các cấu trúc dạng:
 (.*?)+
 ```
 
-cần được xem xét đặc biệt trong backtracking engines, nhất là khi còn các literal/alternation phía sau gây late failure.
+deserve special scrutiny in backtracking engines, especially when followed by literals/alternations causing late failure.
 
-Vấn đề có thể là:
+Issues can include:
 
 - Nested repetitions.
-- Một nhóm có thể match **chuỗi rỗng**, làm engine phải ngăn vòng lặp rỗng và có các đường backtracking phức tạp.
-- Nhiều cách phân phối cùng một đoạn text giữa các lần lặp.
-- Dữ liệu không có delimiter rõ.
-- Regex search được thử ở nhiều offset.
+- A group capable of matching the **empty string**, forcing the engine to prevent empty loops and creating intricate backtracking paths.
+- Multiple ways to distribute the same text span across iterations.
+- Data lacking clear delimiters.
+- Regex searches retried at many offsets.
 
-Giải pháp thường tốt hơn:
+Usually better solutions:
 
-- Xác định rõ grammar và delimiter.
-- Loại bỏ quantifier lồng dư.
-- Chuyển từ `.*` sang character class không thể vượt delimiter khi phù hợp.
-- Dùng parse state machine/string operations.
-- Chỉ thêm possessive sau khi kiểm tra semantics.
+- Define explicit grammar and delimiters.
+- Remove redundant nested quantifiers.
+- Switch from `.*` to a character class unable to cross the delimiter where appropriate.
+- Use state-machine parsers/string operations.
+- Add possessive only after verifying semantics.
 
-**Lazy `.*?` không phải "phiên bản an toàn" của `.*`**. Nếu cấu trúc vẫn cho nhiều nhánh, chi phí có thể vẫn lớn.
+**Lazy `.*?` is not a "safe version" of `.*`**. If the structure still creates multiple branches, costs can remain high.
 
-## 35. Việc chuyển thành possessive có thể phá một parser hợp lệ
+## 35. Converting to possessive can break a valid parser
 
-Xét pattern dựa trên ngữ nghĩa phân tách suffix:
+Consider a pattern relying on suffix-splitting semantics:
 
 ```regex
 .*X
 ```
 
-Trong full-match hoặc search, `.*` có thể tiêu thụ rồi nhả ký tự để chữ `X` cuối khớp.
+In full-match or search, `.*` can consume and then give back characters so the trailing `X` matches.
 
-Nếu đổi thành:
+If changed to:
 
 ```regex
 .*+X
 ```
 
-thì phần `.*+` có thể tiêu thụ cả `X` và không nhả, làm pattern thất bại trên input mà bản cũ khớp.
+`.*+` can consume `X` itself and refuse to give it back, failing on inputs the old version matched.
 
-Cách diễn đạt tốt hơn khi muốn kết thúc bằng `X`:
+Better ways to express ending with `X`:
 
-- Nếu grammar cho phép bất kỳ ký tự trước `X`, cần một thiết kế engine-specific không tạo path mơ hồ không cần thiết.
-- Nếu `X` không được nằm trong prefix, `[^X]*+X` có thể là lựa chọn đúng.
-- Nếu prefix có thể chứa `X` và cần chọn **X cuối**, đừng dùng `[^X]*+` vì nó đổi ngôn ngữ được chấp nhận.
-- Có thể dùng string API như `endsWith("X")` khi chỉ cần kiểm tra suffix.
+- If the grammar allows any character before `X`, use an engine-specific design avoiding unnecessary ambiguous paths.
+- If `X` cannot appear in the prefix, `[^X]*+X` may be right.
+- If the prefix can contain `X` and you need the **last X**, do not use `[^X]*+` because it changes the accepted language.
+- String APIs like `endsWith("X")` work when only checking a suffix.
 
-**Semantics trước hiệu năng.** Không được hy sinh input hợp lệ một cách vô thức để làm benchmark nhanh hơn.
+**Semantics before performance.** Never sacrifice valid inputs unknowingly just to make a benchmark faster.
 
-## 36. Một ví dụ parser delimiter tốt hơn regex
+## 36. A delimiter parser example better than regex
 
-Giả sử input có dạng `name:value`, với quy tắc:
+Suppose input has the form `name:value`, with rules:
 
-- `name` gồm 1–32 ký tự chữ thường ASCII.
-- Delimiter là dấu hai chấm đầu tiên.
-- `value` có thể chứa ký tự bất kỳ trong giới hạn.
-- Không có `:` trong `name`.
+- `name` is 1–32 ASCII lowercase letters.
+- The delimiter is the first colon.
+- `value` may contain any characters within limits.
+- No `:` in `name`.
 
-Có thể viết bằng string operations:
+This can be written with string operations:
 
 ```javascript
 function parsePair(input) {
@@ -1067,128 +1067,128 @@ function parsePair(input) {
 }
 ```
 
-Không cần possessive để giải quyết một grammar vốn có dấu phân tách rõ. Khi logic cần rất nhiều nested groups/captures hoặc escaping phức tạp, parser với trạng thái cụ thể có thể dễ **giải thích và kiểm thử** hơn regex.
+No possessive modifier is needed to resolve a grammar with a clear delimiter. When logic requires many nested groups/captures or complex escaping, an explicit-state parser is often easier to **explain and test** than regex.
 
-**Regex là công cụ tốt**, nhưng không phải mọi parser đều nên là một regex duy nhất.
+**Regex is a good tool**, yet not every parser should be a single regex.
 
-## 37. Atomicity có thể ảnh hưởng capture groups
+## 37. Atomicity can affect capture groups
 
-Một quantifier/group có captures:
+A quantifier/group with captures:
 
 ```regex
 ((a)+)+
 ```
 
-Nếu chuyển cấu trúc thành atomic/possessive, ngoài tập input được match, cần chú ý:
+When converting structures to atomic/possessive, beyond the set of matched inputs, watch out for:
 
-- Capture cuối cùng của một group lặp có thể khác theo backtracking path.
-- Các nhóm có/không tham gia match có thể khác.
-- Vị trí index của capture groups có thể thay khi thêm group capturing.
-- Replacement string/backreferences có thể phụ thuộc groups.
-- Một regex search có thể tìm substring ở offset khác khi sớm commit.
-- Named groups có thể được giữ nhưng giá trị capture khác.
+- The final capture of a repeated group can differ depending on backtracking path.
+- Which groups participate vs. do not participate in the match can differ.
+- Capture group index positions can shift when adding capturing groups.
+- Replacement strings/backreferences can depend on groups.
+- A regex search can match a substring at a different offset when committing early.
+- Named groups may remain while their captured values differ.
 
-Khi đang sửa regex dùng để **trích xuất dữ liệu**, test cần so sánh:
+When fixing a regex used for **data extraction**, tests must compare:
 
-1. Có match hay không.
+1. Whether it matches or not.
 2. Match span/index.
-3. Tất cả capture groups/named groups.
-4. Replacement output nếu dùng `replace`.
-5. Kết quả trên Unicode/multiline.
+3. All capture groups/named groups.
+4. Replacement output if using `replace`.
+5. Results on Unicode/multiline inputs.
 
-Một fix chỉ kiểm tra boolean có thể bỏ qua **behavior regression** ở extraction.
+A fix checked only with boolean assertions can miss **extraction behavior regressions**.
 
-## 38. Lookarounds, backreferences và những giới hạn của possessive
+## 38. Lookarounds, backreferences, and limits of possessive
 
-Một số constructs tăng sức biểu đạt nhưng cũng làm analysis khó hơn:
+Certain constructs increase expressive power while complicating analysis:
 
-- **Lookahead/lookbehind**: assertion ở vị trí hiện tại.
-- **Backreference**: phụ thuộc text đã capture.
-- **Conditional subpatterns** ở những engines hỗ trợ.
-- **Recursive/subroutine calls** trong một số regex flavors.
-- **Backtracking verbs** và engine-specific features.
+- **Lookahead/lookbehind**: assertions at the current position.
+- **Backreference**: depends on previously captured text.
+- **Conditional subpatterns** in supporting engines.
+- **Recursive/subroutine calls** in certain regex flavors.
+- **Backtracking verbs** and engine-specific features.
 
-Possessive chỉ khóa điểm lặp **nơi nó xuất hiện**. Nó không tự ngăn mọi nhánh do constructs khác tạo.
+Possessive only locks the repetition **where it sits**. It does not prevent branching induced by other constructs.
 
-Một rule thực dụng:
+A pragmatic rule:
 
-- Với validation đơn giản, dùng grammar gọn có **character classes và bounded lengths**.
-- Với parsing phức tạp, cân nhắc parser.
-- Với untrusted patterns, tránh engine cho phép rất nhiều constructs khó phân tích.
-- Nếu dùng backtracking engine cho pattern phức tạp, áp **resource limits** và ownership review.
+- For simple validation, use compact grammars with **character classes and bounded lengths**.
+- For complex parsing, consider a parser.
+- For untrusted patterns, avoid engines permitting many hard-to-analyze constructs.
+- When running complex patterns on a backtracking engine, enforce **resource limits** and ownership reviews.
 
-Không dùng một quy tắc lint "regex có `++` nên đạt chuẩn ReDoS" vì đó là kiểm tra ký tự, không phải kiểm tra độ phức tạp.
+Do not rely on a lint rule saying "regex has `++` so it passes ReDoS" because that checks characters, not complexity.
 
-## 39. Input size limit là defense-in-depth
+## 39. Input size limits as defense-in-depth
 
-Giả sử endpoint xác minh mã có tối đa 128 ký tự. Kiểm tra:
+Suppose an endpoint validates codes up to 128 characters. Checking:
 
 ```python
 if len(code) > 128:
     raise ValueError("Input too long")
 ```
 
-giúp hạn chế **không gian input đối kháng**, nhưng không nên kết luận mọi regex dưới 128 ký tự là an toàn.
+helps narrow the **adversarial input space**, yet does not imply every regex under 128 characters is safe.
 
-Một pattern có exponential backtracking vẫn có thể tốn thời gian lớn với một số độ dài vừa phải. Ngược lại, một pattern tuyến tính trên 10 triệu ký tự vẫn có thể tiêu tốn CPU/memory vượt ngân sách nghiệp vụ.
+An exponential-backtracking pattern can still take vast time at moderate lengths. Conversely, a linear pattern on 10 million characters can still consume CPU/memory beyond business budgets.
 
-Cần dùng nhiều lớp:
+Apply multiple layers:
 
-1. Limit HTTP/request body bytes trước decode.
-2. Limit size của field thực trước regex.
+1. Limit HTTP/request body bytes before decoding.
+2. Limit actual field size prior to regex.
 3. Schema/type validation.
-4. Regex/engine phù hợp.
-5. Deadline/CPU quota hoặc isolated worker cho tác vụ đối kháng.
-6. Per-user/per-tenant rate limits và concurrency limits.
-7. Metrics cho latency bất thường.
+4. Appropriate regex/engine.
+5. Deadline/CPU quotas or isolated workers for adversarial workloads.
+6. Per-user/per-tenant rate limits and concurrency limits.
+7. Metrics for abnormal latency.
 
-Độ dài tính theo **bytes, code points hay grapheme clusters** cần nhất quán với parser và sản phẩm. JavaScript `string.length` đếm UTF-16 code units, khác Python `len()` trên Unicode code points.
+Length measured in **bytes, code points, or grapheme clusters** must align with the parser and product. JavaScript `string.length` counts UTF-16 code units, unlike Python `len()` on Unicode code points.
 
-## 40. Timeout: cần hiểu phạm vi của từng engine
+## 40. Timeouts: understand each engine's scope
 
-Một số regex APIs hỗ trợ timeout hoặc match limits; một số không.
+Some regex APIs support timeouts or match limits; others do not.
 
-| Môi trường | Cân nhắc |
+| Environment | Considerations |
 |---|---|
-| .NET `Regex` | Có overload/options cho match timeout; khi timeout cần xử lý exception |
-| PCRE2 | Có match/depth/heap limits theo API/config |
-| Java `Pattern` | Không có một timeout match API phổ quát; không dựa vào thread interrupt đơn giản |
-| Python `re` | Standard `re` không có per-match timeout parameter phổ quát |
-| Node.js `RegExp` | Đồng bộ; timeout Promise không buộc nó dừng khi event loop đang bị block |
-| RE2-style | Mô hình tránh exponential backtracking nhưng vẫn cần input/resource quotas |
+| .NET `Regex` | Has overloads/options for match timeout; handle timeout exceptions properly |
+| PCRE2 | Has match/depth/heap limits via API/config |
+| Java `Pattern` | Lacks a universal direct match-timeout API; do not rely on simple thread interrupts |
+| Python `re` | Standard `re` lacks a universal per-match timeout parameter |
+| Node.js `RegExp` | Synchronous; Promise timeouts cannot force-stop when the event loop is blocked |
+| RE2-style | Model avoids exponential backtracking, yet input/resource quotas remain necessary |
 
-**Quan trọng:** trong Java, `Future.cancel(true)` hoặc `Thread.interrupt()` không đảm bảo một match regex CPU-bound dừng đúng lúc. Trong Node.js, chạy regex đồng bộ trên main event loop khiến timer cũng có thể bị trễ.
+**Important:** in Java, `Future.cancel(true)` or `Thread.interrupt()` does not guarantee a CPU-bound regex match stops promptly. In Node.js, running synchronous regexes on the main event loop delays timers too.
 
-Với workload đối kháng có yêu cầu chặn cứng, cân nhắc:
+For adversarial workloads requiring hard bounds, consider:
 
-- Engine tuyến tính.
-- Worker/process có thể **kết thúc an toàn** khi quá deadline.
-- Tách API phục vụ request khỏi regex-heavy tasks.
-- Queue/concurrency limits và per-job resource quotas.
+- Linear-time engines.
+- Workers/processes that can be **safely terminated** on deadline expiry.
+- Separating request-serving APIs from regex-heavy tasks.
+- Queue/concurrency limits and per-job resource quotas.
 
-Không ghi "đã dùng timeout" làm kết luận bảo mật khi cơ chế không thực sự cắt được execution.
+Never claim "timeout applied" as a security conclusion when the mechanism cannot actually abort execution.
 
-## 41. Benchmark regex một cách có trách nhiệm
+## 41. Benchmarking regexes responsibly
 
-Để so sánh pattern, không dùng payload cực dài hoặc chạy một mẫu đã biết có thể treo process.
+To compare patterns, do not use giant payloads or run a known hanging pattern recklessly.
 
-Một kế hoạch đo an toàn:
+A safe measurement plan:
 
-1. Chạy trong **local sandbox** được phép và có CPU/memory/time quota.
-2. Chọn **tập input nhỏ, tăng chậm**, gồm positive và late-failure cases.
-3. Đặt **trần input length cứng** (ví dụ 4, 8, 12, 16 ký tự cho một demo nhạy cảm) rồi chỉ mở rộng có kiểm soát nếu đã kiểm tra.
-4. Có max number of repetitions và tổng benchmark runtime.
-5. So sánh **thời gian khớp**, không gồm compile cost nếu đang đo match.
-6. Chạy warm-up hợp lý nếu benchmark JIT engine, nhưng không tạo tải bất thường.
-7. Ghi runtime, OS, engine flags và phiên bản.
-8. Kiểm tra kết quả match/captures **trước khi** so thời gian.
-9. Nếu một ca chạm trần, **dừng**; không tăng đầu vào để đạt "kỷ lục".
+1. Run inside an **authorized local sandbox** with CPU/memory/time quotas.
+2. Pick a **small, slowly growing input set**, including positive and late-failure cases.
+3. Set a **hard input length ceiling** (e.g., 4, 8, 12, 16 characters for a sensitive demo) and expand cautiously only after verifying.
+4. Cap repetition count and total benchmark runtime.
+5. Compare **match time**, excluding compile cost when measuring matching.
+6. Warm up appropriately when benchmarking JIT engines without generating abnormal load.
+7. Record runtime, OS, engine flags, and versions.
+8. Verify match/capture correctness **before** comparing times.
+9. If a case hits the ceiling, **stop**; never scale inputs to chase a "record".
 
-Đồ thị tăng nhanh qua vài điểm là **tín hiệu** cần điều tra, không tự là chứng minh công thức độ phức tạp. Ngược lại, benchmark đẹp trên một engine không bảo đảm kết quả khi đổi engine.
+A steeply rising curve across a few points is a **signal** to investigate, not proof of an exact complexity formula. Conversely, a clean benchmark on one engine does not guarantee results across engine changes.
 
-## 42. Java benchmark minh họa với giới hạn nhỏ
+## 42. Illustrative Java benchmark with small bounds
 
-Đây là ví dụ mô tả cách đo **có kiểm soát**; không dùng làm stress test production:
+This example illustrates **controlled measurement**; never use as a production stress test:
 
 ```java
 import java.util.regex.Pattern;
@@ -1225,13 +1225,13 @@ public final class BoundedRegexProbe {
 }
 ```
 
-**Cảnh báo:** thời gian có thể bị nhiễu bởi JIT, GC, scheduling và optimizations; số đo một lần không dùng làm bằng chứng production. Input tối đa trong ví dụ chỉ có 17 ký tự. Nếu muốn benchmark nghiêm túc, dùng harness chuẩn (ví dụ JMH cho Java), vẫn giới hạn dataset và isolation.
+**Warning:** timings can be noisy due to JIT, GC, scheduling, and optimizations; single measurements are not production proof. Maximum input in the example is only 17 characters. For serious benchmarking, use a standard harness (such as JMH for Java) while still bounding datasets and isolation.
 
-Trên một engine đã optimize tốt, chênh lệch có thể rất nhỏ; đó không làm mất giá trị của việc **loại bỏ cấu trúc mơ hồ**.
+On a well-optimizing engine, the gap may be tiny; that does not diminish the value of **eliminating ambiguous structures**.
 
-## 43. Unit test: đảm bảo ngữ nghĩa không đổi
+## 43. Unit tests: ensuring semantics remain unchanged
 
-Trước khi tối ưu regex, xác định contract input hợp lệ. Ví dụ một field chỉ cho phép `a`:
+Before optimizing a regex, define the valid input contract. Example for a field allowing only `a`:
 
 ```python
 import re
@@ -1257,21 +1257,21 @@ for value, expected in CASES:
     assert new_result == expected
 ```
 
-Đây là bài test **behavior**, không benchmark. Với regex phức tạp, phải bổ sung:
+This is a **behavior** test, not a benchmark. For complex regexes, also add:
 
-- Input ở ranh giới length.
+- Length-boundary inputs.
 - Unicode/case-folding.
-- Newline cuối và multiline.
-- Các nhánh alternation.
+- Trailing newlines and multiline.
+- Alternation branches.
 - Captures/named groups.
-- Substring search vs full-match.
-- Replacement output.
+- Substring search vs. full-match.
+- Replacement outputs.
 
-Nếu chuyển sang possessive làm thay đổi kết quả mong muốn, đó là **regression**, dù hiệu năng tốt hơn.
+If switching to possessive changes expected results, that is a **regression**, even if performance improved.
 
-## 44. Unit test: bắt đúng thay đổi semantics của possessive
+## 44. Unit tests: catching possessive semantic shifts
 
-Với Python 3.11+:
+With Python 3.11+:
 
 ```python
 import re
@@ -1294,16 +1294,16 @@ assert match(r"[^,]*,", "a,")
 assert match(r"[^,]*+,", "a,")
 ```
 
-Test này minh họa **hai loại behavior**:
+This test illustrates **two kinds of behavior**:
 
-1. Khi quantifier và token sau chồng lấn (`a+a`), possessive có thể đổi kết quả.
-2. Khi chúng tách biệt (`[^,]*+,`), có thể giữ nguyên kết quả ở grammar tương ứng.
+1. When quantifier and following token overlap (`a+a`), possessive can alter results.
+2. When they are disjoint (`[^,]*+,`), results may stay identical under that grammar.
 
-Không dùng `findall` hay search rồi so với full-match tests mà không giải thích semantics.
+Do not swap `findall` or search against full-match tests without explaining semantics.
 
-## 45. Property-based test: so sánh old/new trên miền nhỏ
+## 45. Property-based tests: comparing old/new on a small domain
 
-Nếu đang thay một regex production, có thể tạo tất cả chuỗi ngắn trên alphabet hữu hạn:
+When replacing a production regex, you can enumerate all short strings over a finite alphabet:
 
 ```python
 import itertools
@@ -1325,169 +1325,169 @@ for size in range(0, 7):
         )
 ```
 
-Giới hạn size nhỏ tránh tạo test đối kháng không cần thiết. Alphabet ở đây chỉ là bài học về tính tương đương; nó **không chứng minh tương đương trên mọi Unicode string**.
+Keeping size small avoids generating unnecessary adversarial tests. The alphabet here is solely a pedagogical equivalence check; it **does not prove equivalence across all Unicode strings**.
 
-Có thể mở rộng:
+Can be extended with:
 
-- Randomized cases có seed.
+- Seeded randomized cases.
 - Grammar-specific valid/invalid generators.
-- Differential tests giữa engines khi port.
+- Cross-engine differential tests when porting.
 - Capture group/span equality.
-- Time budget và test-suite timeout.
+- Time budgets and test-suite timeouts.
 
-Property-based testing hữu ích để tìm **counterexample** khi thay đổi semantics, nhưng không chứng minh hiệu năng worst-case một cách tự động.
+Property-based testing helps uncover **counterexamples** when semantics shift, yet does not automatically prove worst-case performance.
 
-## 46. Kiểm tra false positive và false negative khi đánh giá ReDoS
+## 46. Checking false positives and false negatives in ReDoS reviews
 
-### False positive
+### False positives
 
-Một static analyzer cảnh báo regex có nested quantifier, nhưng:
+A static analyzer flags a regex for nested quantifiers, yet:
 
-- Input không thể vượt một quota rất nhỏ và đã được kiểm tra trước.
-- Engine dùng mô hình không backtracking.
-- Character classes/disjoint branches làm số nhánh thực không bùng nổ.
-- Pattern có atomic/possessive structure đúng và được test.
-- Đo thời gian chậm do network/DB/IO, không phải regex match.
+- Input cannot exceed a tiny quota already checked upstream.
+- The engine uses a non-backtracking model.
+- Character classes/disjoint branches prevent branch explosion.
+- The pattern has proper atomic/possessive structure and is tested.
+- Slow timings stem from network/DB/IO rather than regex matching.
 
-Tuy nhiên, **đừng bỏ cảnh báo chỉ vì một benchmark ngắn chạy nhanh**; cần xét cấu trúc và deployment.
+Still, **never dismiss warnings solely from one short fast benchmark**; inspect structure and deployment.
 
-### False negative
+### False negatives
 
-Một analyzer không cảnh báo vì pattern chứa `++`, nhưng:
+An analyzer stays silent because the pattern contains `++`, yet:
 
-- Một nhánh khác còn mơ hồ.
-- Pattern dùng backreferences/complex lookarounds.
-- Search thử rất nhiều vị trí.
-- Input size không bị giới hạn.
-- Regex do user tạo động.
-- Wrapper/library chạy trên engine khác dự kiến.
-- Pattern được gọi hàng nghìn lần trong một request.
-- Timeout không thể dừng regex đồng bộ.
+- Another branch remains ambiguous.
+- The pattern uses backreferences/complex lookarounds.
+- Search tries numerous starting offsets.
+- Input size is unbounded.
+- The regex is dynamically user-generated.
+- A wrapper/library runs on a different engine than expected.
+- The pattern is invoked thousands of times per request.
+- Timeouts cannot interrupt synchronous regexes.
 
-Kết luận phải dựa trên **pattern + engine + input contract + call frequency + resource limits**, không chỉ một ký tự hoặc điểm đo.
+Conclusions must consider **pattern + engine + input contract + call frequency + resource limits**, not a single token or measurement.
 
-## 47. Regex extraction vs validation: mục tiêu khác nhau
+## 47. Regex extraction vs. validation: distinct goals
 
-Có hai use cases:
+Two use cases:
 
 **Validation:**
 
 ```text
-Input phải hoàn toàn đúng định dạng.
+Input must conform completely to the format.
 ```
 
-Chọn full-match, schema và length checks.
+Choose full-match, schemas, and length checks.
 
 **Extraction:**
 
 ```text
-Tìm một mẫu nằm giữa nhiều text khác.
+Locate a pattern embedded inside surrounding text.
 ```
 
-Cần xác định:
+Determine:
 
-- Engine có thử nhiều starting positions không.
-- Có bao nhiêu matches/captures trong một input.
-- Dùng `findAll`/`global` có nguy cơ tạo output cực lớn không.
-- Một match zero-length có làm vòng lặp application không tiến không.
-- Có chạy pattern trên logs/files nhiều MB mà không quota không.
-- Có backreference/alternation khiến extraction phức tạp không.
+- Whether the engine tries many starting positions.
+- How many matches/captures can occur in one input.
+- Whether `findAll`/`global` risks generating massive output.
+- Whether a zero-length match can stall an application loop.
+- Whether patterns run across multi-MB logs/files without quotas.
+- Whether backreferences/alternations complicate extraction.
 
-Một possessive quantifier có thể giảm backtracking **bên trong mỗi lần thử** nhưng không giới hạn số lần pattern được gọi ở tầng ứng dụng.
+A possessive quantifier can reduce backtracking **within each attempt**, yet does not cap how many times the pattern runs at the application layer.
 
-Đối với untrusted logs hoặc documents, áp cả **input-size quota**, **max matches** và **cancellation**.
+For untrusted logs or documents, enforce **input-size quotas**, **max matches**, and **cancellation**.
 
-## 48. Flags và Unicode có thể làm assumptions sai
+## 48. Flags and Unicode can invalidate assumptions
 
-Regex flags và Unicode semantics thay đổi tập chuỗi được match:
+Regex flags and Unicode semantics change matched string sets:
 
-- Case insensitive có thể làm literal/character class khớp thêm ký tự.
-- Unicode modes ảnh hưởng `\w`, `\d`, character classes và code-point handling.
-- Dot-all quyết định `.` có khớp newline không.
-- Multiline thay ngữ nghĩa `^`/`$` ở các engine.
-- Normalization có thể thay số code points.
-- Locale/culture options khác nhau theo engine.
+- Case-insensitive matching can expand literals/character classes to extra characters.
+- Unicode modes affect `\w`, `\d`, character classes, and code-point handling.
+- Dot-all determines whether `.` matches newlines.
+- Multiline changes `^`/`$` semantics across engines.
+- Normalization can change code-point counts.
+- Locale/culture options vary by engine.
 
-Ví dụ, `[A-Z]++` tưởng chỉ ASCII uppercase, nhưng trong một số case-insensitive/Unicode modes tập khớp rộng hơn ý định. Nếu token phía sau có khả năng khớp cùng ký tự dưới flags, điều kiện tách biệt có thể không còn.
+For example, `[A-Z]++` looks ASCII-uppercase-only, yet under certain case-insensitive/Unicode modes the matched set widens beyond intent. If the following token can match those same characters under active flags, disjointness breaks down.
 
-Do đó khi nói "possessive bảo toàn semantics", phải nêu rõ:
+Therefore, when claiming "possessive preserves semantics", specify:
 
 1. Regex flavor/engine.
 2. Flags.
-3. Chế độ full-match/search.
+3. Full-match/search mode.
 4. Input normalization/charset.
 5. Grammar contract.
 
-Những giả định này thuộc **bằng chứng correctness**, không phải chi tiết trang trí.
+These assumptions form **correctness evidence**, not decorative footnotes.
 
-## 49. Checklist chọn phương án fix ReDoS
+## 49. Checklist for selecting a ReDoS fix
 
-Khi nhận được cảnh báo ReDoS, làm theo thứ tự:
+When receiving a ReDoS alert, proceed in order:
 
-1. **Xác định pattern thực** sau interpolation/building, không chỉ string literal trong source.
-2. **Xác định engine/version**: Java, Python `re`, PCRE2, .NET, JavaScript, RE2...
-3. **Xác định data source**: input text, untrusted pattern, log/import, hay query tự dựng.
-4. **Xác định sink/call mode**: full-match, search, replace, findAll, router rewrite.
-5. **Chỉ ra ambiguity**: nested quantifiers, overlapping alternatives, optional empty groups, backrefs.
-6. **Định nghĩa ngôn ngữ input hợp lệ** và captures cần giữ.
-7. **Thử đơn giản hóa** pattern, dùng delimiter/character class rõ hoặc string API.
-8. Nếu cần **possessive/atomic group**, kiểm tra engine support và chứng minh các quyết định bị khóa không cần hoàn tác cho input hợp lệ.
-9. Xem xét **linear-time engine** nếu mô hình product cho phép và pattern chưa cần features phức tạp.
-10. Đặt type/size limits và quotas **trước** regex.
-11. Có timeout/resource isolation đủ mạnh với workload đối kháng.
-12. Thêm unit/semantic tests cho valid/invalid/captures/Unicode/newline.
-13. Thêm bounded performance regression tests cho late-failure inputs.
-14. Test đúng runtime/proxy/worker deployment, không chỉ môi trường developer.
-15. Theo dõi latency/error/concurrency metrics sau triển khai.
+1. **Identify the actual pattern** after interpolation/building, not just a string literal in source.
+2. **Identify engine/version**: Java, Python `re`, PCRE2, .NET, JavaScript, RE2...
+3. **Identify data source**: input text, untrusted pattern, log/import, or dynamically built query.
+4. **Identify sink/call mode**: full-match, search, replace, findAll, router rewrite.
+5. **Pinpoint ambiguity**: nested quantifiers, overlapping alternatives, optional empty groups, backrefs.
+6. **Define the valid input language** and captures to preserve.
+7. **Try simplifying** the pattern using explicit delimiters/character classes or string APIs.
+8. If **possessive/atomic groups** are needed, verify engine support and prove locked decisions never require undoing for valid inputs.
+9. Consider a **linear-time engine** if product models allow and complex features are unneeded.
+10. Enforce type/size limits and quotas **before** regex.
+11. Implement robust timeouts/resource isolation for adversarial workloads.
+12. Add unit/semantic tests for valid/invalid/captures/Unicode/newlines.
+13. Add bounded performance regression tests for late-failure inputs.
+14. Test on the actual runtime/proxy/worker deployment, not solely on developer laptops.
+15. Monitor latency/error/concurrency metrics post-deployment.
 
-**Mục tiêu là loại bỏ hoặc giới hạn đường tiêu thụ tài nguyên ngoài contract, không chỉ làm một chuỗi test chạy nhanh hơn.**
+**The goal is eliminating or bounding out-of-contract resource consumption paths, not merely speeding up one test string.**
 
-## 50. Case study: kiểm tra mã sản phẩm trong endpoint tìm kiếm
+## 50. Case study: validating product codes in a search endpoint
 
-### Bối cảnh
+### Context
 
-Một API có endpoint:
+An API exposes:
 
 ```text
 GET /products?code=<value>
 ```
 
-Nghiệp vụ chỉ chấp nhận chuỗi từ 1–40 ký tự chữ hoa ASCII và chữ số.
+Business logic accepts strings of 1–40 uppercase ASCII letters and digits.
 
-Một implementation cũ dùng:
+An old implementation used:
 
 ```regex
 ([A-Z0-9]+)+
 ```
 
-và gọi full-match trên chuỗi từ query parameter.
+calling full-match on the query parameter string.
 
-### Vấn đề
+### Problems
 
-- Quantifier lồng nhau dư thừa; có nhiều cách phân hoạch cùng đoạn text.
-- Input "gần đúng" nhưng sai cuối có thể là ca tốn tài nguyên ở backtracking engine.
-- Không có length limit trước regex.
-- Regex được gọi nhiều lần ở tầng lọc/tìm kiếm.
-- Tác vụ chạy cùng process xử lý HTTP requests.
-- Metrics chỉ theo dõi trung bình latency, không theo dõi tail latency.
+- Redundant nested quantifier; multiple ways to partition the same text.
+- "Almost valid" inputs failing at the end can be expensive in backtracking engines.
+- No length limit before regex.
+- Regex invoked repeatedly in filtering/search layers.
+- Task runs inside the same process serving HTTP requests.
+- Metrics track average latency only, missing tail latency.
 
-### Hướng sửa
+### Remediation
 
-Đầu tiên **sửa grammar**:
+First **fix the grammar**:
 
 ```regex
 [A-Z0-9]{1,40}
 ```
 
-Và kiểm tra bằng full-match. Trên engine hỗ trợ, có thể dùng:
+and validate via full-match. On supporting engines, one could write:
 
 ```regex
 [A-Z0-9]{1,40}+
 ```
 
-nhưng possessive không bắt buộc vì pattern đã đơn giản và bounded.
+yet possessive is unnecessary because the pattern is already simple and bounded.
 
-Ví dụ Python:
+Python example:
 
 ```python
 import re
@@ -1504,160 +1504,160 @@ def valid_code(value):
     return CODE.fullmatch(value) is not None
 ```
 
-### Test hồi quy
+### Regression tests
 
-| Test case | Kỳ vọng |
+| Test case | Expectation |
 |---|---|
-| `A` | Hợp lệ |
-| `ABC123` | Hợp lệ |
-| 40 ký tự đúng alphabet | Hợp lệ |
-| 41 ký tự | Reject trước regex |
+| `A` | Valid |
+| `ABC123` | Valid |
+| 40 valid-alphabet chars | Valid |
+| 41 chars | Reject before regex |
 | `ABC-123` | Reject |
 | `ABC!` | Reject |
-| `ABC\n` | Reject bằng full-match |
-| `a1` | Reject nếu nghiệp vụ case-sensitive |
+| `ABC\n` | Reject via full-match |
+| `a1` | Reject if case-sensitive |
 | Empty/null/object | Reject |
-| Chuỗi lặp dài nhưng vượt quota | Reject sớm |
-| Engine/version update | Behavior/latency test vẫn đạt |
-| Nhiều requests đồng thời | Không gây starvation ngoài ngân sách |
+| Long repeated string over quota | Reject early |
+| Engine/version update | Behavior/latency tests still pass |
+| High concurrent requests | No starvation beyond budget |
 
-### Bài học
+### Lesson
 
-**Đơn giản hóa pattern + full-match + input limit** thường là fix dễ kiểm chứng hơn thêm possessive vào pattern vốn sai cấu trúc. Possessive hữu ích khi vẫn phải giữ grammar phức tạp và muốn khóa một điểm backtracking đã được chứng minh là không cần thiết.
+**Pattern simplification + full-match + input limits** is usually a more verifiable fix than adding possessive to a structurally flawed pattern. Possessive is helpful when complex grammars must remain and you want to lock a proven-unnecessary backtracking point.
 
-## 51. Những hiểu nhầm thường gặp
+## 51. Common misconceptions
 
-### "Greedy đã lấy tối đa nên không backtrack"
+### "Greedy already took the max, so it doesn't backtrack"
 
-Sai. Greedy ưu tiên lấy nhiều nhưng **có thể nhả** khi phần sau thất bại.
+False. Greedy prefers taking more yet **can give back** when later parts fail.
 
-### "Lazy có nghĩa là an toàn hơn"
+### "Lazy means safer"
 
-Sai. Lazy vẫn backtrack, chỉ thay thứ tự ưu tiên thử nghiệm.
+False. Lazy still backtracks; it only flips the order in which choices are tried.
 
-### "Possessive luôn cải thiện tốc độ và không đổi kết quả"
+### "Possessive always improves speed and never alters results"
 
-Sai. `a+a` và `a++a` là phản ví dụ về semantics; ở những mẫu đơn giản engine có thể đã tối ưu nên không thấy cải thiện tốc độ.
+False. `a+a` vs. `a++a` is a semantic counterexample; on simple patterns, engines may already optimize them so no speedup appears.
 
-### "Thêm dấu + thứ hai nghĩa là nhân đôi số lần lặp"
+### "Adding a second + doubles the repetition count"
 
-Sai. Trong engine hỗ trợ, `a++` là possessive modifier của `a+`.
+False. In supporting engines, `a++` is the possessive modifier on `a+`.
 
-### "Possessive có trong mọi regex flavor"
+### "Possessive exists in every regex flavor"
 
-Sai. JavaScript RegExp và các RE2-style engines không chấp nhận cú pháp này theo cách Java/Python 3.11+/PCRE2 làm.
+False. JavaScript RegExp and RE2-style engines do not accept this syntax the way Java/Python 3.11+/PCRE2 do.
 
-### "Bất kỳ regex có possessive đều không thể ReDoS"
+### "Any regex with possessive is immune to ReDoS"
 
-Sai. Các nhánh/constructs khác hoặc số lần gọi có thể vẫn tiêu tốn tài nguyên.
+False. Other branches/constructs or high invocation counts can still exhaust resources.
 
-### "Nested quantifier luôn là exponential ở mọi engine"
+### "Nested quantifiers are always exponential in every engine"
 
-Không. Complexity phụ thuộc engine và optimizations; với RE2-style matching không có cùng backtracking tree. Nhưng trên một số backtracking engines, nested ambiguity có thể là vấn đề nghiêm trọng.
+No. Complexity depends on engine and optimizations; RE2-style matching has no equivalent backtracking tree. Yet in some backtracking engines, nested ambiguity is a serious concern.
 
-### "Đo benchmark nhanh là đã chứng minh an toàn"
+### "A fast benchmark proves safety"
 
-Không. Benchmark chỉ lấy mẫu; phải xem cấu trúc, runtime, input quota, modes và counterexamples.
+No. Benchmarks only sample; structure, runtime, input quotas, modes, and counterexamples must be checked.
 
-### "Độ dài input nhỏ luôn loại bỏ ReDoS"
+### "Small input length always eliminates ReDoS"
 
-Không chắc. Một regex tốn exponential work có thể gây hại với input ngắn hơn dự kiến; cần xét mức ngân sách thực và pattern.
+Not guaranteed. An exponential regex can cause harm on shorter inputs than expected; evaluate real budgets and patterns.
 
-### "Timeout Promise trong Node.js ngăn regex đồng bộ chạy quá lâu"
+### "Promise timeouts in Node.js stop long synchronous regexes"
 
-Sai. Nếu regex đang block event loop, timer/Promise không bắt buộc dừng matching.
+False. If regex blocks the event loop, timers/Promises cannot force matching to stop.
 
-### "Giới hạn input là đủ, không cần sửa regex"
+### "Limiting input is enough—no need to fix the regex"
 
-Không hẳn. Input limit là defense-in-depth; mẫu mơ hồ vẫn nên được đơn giản hóa hoặc chạy trên engine được kiểm soát.
+Not really. Input limits are defense-in-depth; ambiguous patterns should still be simplified or run on controlled engines.
 
-### "Dùng `^...$` giống hệt full-match mọi trường hợp"
+### "Using `^...$` is always identical to full-match"
 
-Không luôn đúng. Multiline và quy tắc end-anchor có thể khiến `$` match trước newline cuối ở một số engine. Dùng full-match API hoặc anchor nghiêm ngặt tương ứng.
+Not always. Multiline and end-anchor rules can let `$` match before a trailing newline in some engines. Use full-match APIs or strict equivalent anchors.
 
-### "Khi đưa text vào regex phải HTML escape"
+### "HTML-escape text before putting it into a regex"
 
-Sai. HTML escaping thuộc HTML sink; muốn tìm literal trong regex thì dùng regex literal quoting/escaping hoặc string APIs, không lấy HTML encoding làm regex escaping.
+False. HTML escaping belongs to HTML sinks; to match literals in regex, use regex literal quoting/escaping or string APIs, never HTML encoding.
 
-## 52. Ma trận test theo engine và tính năng
+## 52. Test matrix by engine and feature
 
-| Tình huống | Java | Python 3.11+ | JS RegExp | RE2/Go |
+| Scenario | Java | Python 3.11+ | JS RegExp | RE2/Go |
 |---|---|---|---|---|
-| `a++` compile | Có | Có | Không | Không |
-| `(?>a+)` compile | Có | Có | Không theo cú pháp thường | Không |
-| Regex đơn giản `[a-z]+` | Có | Có | Có | Có |
-| Full-match API | `matches()` | `fullmatch()` | Xây logic/anchor phù hợp | API/anchor theo thư viện |
-| User regex rất phức tạp | Review backtracking | Review backtracking | Review backtracking/event loop | Bị giới hạn syntax |
-| Regex match timeout | Không có universal direct option | Không có universal direct option | Không có universal direct option | Không phải chính sách cần thiết duy nhất |
-| Input length limit | Cần | Cần | Cần | Cần |
-| Semantic regression tests | Cần | Cần | Cần | Cần |
+| `a++` compiles | Yes | Yes | No | No |
+| `(?>a+)` compiles | Yes | Yes | Not in standard syntax | No |
+| Simple `[a-z]+` regex | Yes | Yes | Yes | Yes |
+| Full-match API | `matches()` | `fullmatch()` | Build appropriate logic/anchors | Library-specific API/anchors |
+| Very complex user regex | Review backtracking | Review backtracking | Review backtracking/event loop | Syntax-restricted |
+| Regex match timeout | No universal direct option | No universal direct option | No universal direct option | Not the sole policy required |
+| Input length limit | Required | Required | Required | Required |
+| Semantic regression tests | Required | Required | Required | Required |
 
-Không dùng bảng này để suy ra một thư viện wrapper mang tên tương tự luôn dùng cùng engine. Ví dụ một package "regex" có thể chọn backend khác hoặc thay behavior qua version.
+Do not use this matrix to assume similarly named wrapper libraries share the same engine. A package named "regex", for instance, may pick a different backend or alter behavior across versions.
 
-## 53. Liên hệ với các dạng injection khác
+## 53. Connection to other injection types
 
-Trong module **Injection Prevention**, điểm chung là dữ liệu ngoài vượt ranh giới của một parser/interpreter hoặc gây quyền/tài nguyên vượt dự kiến:
+In the **Injection Prevention** module, the common thread is external data crossing a parser/interpreter boundary or exceeding expected privileges/resources:
 
-| Nhóm | Interpreter/điểm rủi ro | Biện pháp phòng vệ điển hình |
+| Category | Interpreter/risk point | Typical defense |
 |---|---|---|
-| **Regex injection** | Text thành regex source | Literal quoting, DSL/allowlist, engine policy |
-| **ReDoS** | Regex execution tiêu tốn CPU | Rewrite ambiguity, possessive/atomic đúng vị trí, engine tuyến tính, quotas |
-| **SQL injection** | Text thành SQL syntax | Parameterized queries, allowlist identifiers |
-| **NoSQL injection** | Object/text thành query operator | Schema, DSL builder, operator allowlist |
-| **OS command injection** | Text thành shell command | Không ghép shell string, dùng argv |
-| **Argument injection** | Dữ liệu thành flags/subcommands | Validate operand và option grammar |
-| **LDAP injection** | Text thành LDAP filter/DN | Filter parameterization/escape đúng grammar |
-| **XPath/XQuery injection** | Text thành XML query expression | Variable binding, expression templates |
-| **SSTI** | Text thành server-side template source | Source cố định, bind context |
-| **XSS/HTML injection** | Text thành browser markup/script | Contextual output encoding và safe DOM APIs |
-| **XML entity expansion** | DTD/entity parser | Reject DTD, quotas, disable external resolution |
-| **Header/CRLF injection** | Metadata field syntax | Header library, field-specific serialization |
-| **CSV formula injection** | Spreadsheet formula parser | Formula-safe export policy, không chỉ CSV quoting |
-| **Prompt injection** | Untrusted content thành chỉ thị cho agent/tool | Source separation, authorization, schema tools |
+| **Regex injection** | Text becomes regex source | Literal quoting, DSL/allowlist, engine policy |
+| **ReDoS** | Regex execution consumes CPU | Rewrite ambiguity, targeted possessive/atomic, linear engines, quotas |
+| **SQL injection** | Text becomes SQL syntax | Parameterized queries, identifier allowlists |
+| **NoSQL injection** | Object/text becomes query operator | Schemas, DSL builders, operator allowlists |
+| **OS command injection** | Text becomes shell command | Avoid shell strings, use argv |
+| **Argument injection** | Data becomes flags/subcommands | Validate operands and option grammars |
+| **LDAP injection** | Text becomes LDAP filter/DN | Filter parameterization/grammar-specific escaping |
+| **XPath/XQuery injection** | Text becomes XML query expression | Variable binding, expression templates |
+| **SSTI** | Text becomes server-side template source | Fixed source, bind context |
+| **XSS/HTML injection** | Text becomes browser markup/script | Contextual output encoding and safe DOM APIs |
+| **XML entity expansion** | DTD/entity parser | Reject DTDs, quotas, disable external resolution |
+| **Header/CRLF injection** | Metadata field syntax | Header libraries, field-specific serialization |
+| **CSV formula injection** | Spreadsheet formula parser | Formula-safe export policy, not CSV quoting alone |
+| **Prompt injection** | Untrusted content becomes agent/tool instructions | Source separation, authorization, schema tools |
 
-**ReDoS không đòi hỏi thực thi lệnh**: nguy cơ chính là **khả dụng của dịch vụ**, khi regex engine tiêu tốn tài nguyên từ input hợp lệ về mặt transport nhưng không được giới hạn hiệu quả.
+**ReDoS requires no command execution**: the core risk is **service availability**, when the regex engine exhausts resources on transport-valid yet poorly bounded inputs.
 
-Một ứng dụng có thể bind SQL đúng, encode HTML đúng, nhưng vẫn bị ReDoS khi validation regex mơ hồ chạy đồng bộ trước mọi bước đó.
+An application can bind SQL properly and encode HTML properly yet still fall to ReDoS when an ambiguous validation regex runs synchronously ahead of all those steps.
 
-## 54. Checklist review và triển khai Possessive quantifier
+## 54. Possessive quantifier review and implementation checklist
 
-- [ ] Biết regex engine, version, flags và chế độ full-match/search/replace.
-- [ ] Phân biệt `*`, `*?`, `*+`; `+`, `+?`, `++`.
-- [ ] Biết possessive không cho quantifier nhả lại lượng text đã lấy.
-- [ ] Không coi possessive là phép tối ưu hóa luôn bảo toàn semantics.
-- [ ] Có test phản ví dụ `a+a` vs `a++a`.
-- [ ] Đã review nested quantifiers và overlapping alternations.
-- [ ] Đã thử đơn giản hóa pattern trước khi thêm atomicity.
-- [ ] Khi dùng `[^,]*+,`, đã kiểm tra grammar delimiter thực tế.
-- [ ] Không dùng possessive syntax trong engine không hỗ trợ.
-- [ ] Có compatibility tests khi port Java/Python/PCRE2/.NET/JavaScript/RE2.
-- [ ] Với Python `re`, xác minh version tối thiểu 3.11 khi dùng possessive.
-- [ ] Với .NET, xem atomic groups/NonBacktracking/timeout theo khả năng runtime.
-- [ ] Với JavaScript, tránh pattern nested mơ hồ trên main event loop.
-- [ ] Với untrusted regex source, không chỉ thêm `++` rồi coi an toàn.
-- [ ] Đã xác định toàn bộ source/sink, kể cả pattern tạo từ DB/queue/config.
-- [ ] Có type/schema và input-size limits **trước** regex execution.
-- [ ] Có bound cho số lần match và số bản ghi được quét.
-- [ ] Có resource isolation/deadline thực sự có hiệu lực nếu input đối kháng.
-- [ ] Performance tests dùng bounded inputs và local sandbox, không tạo bomb.
-- [ ] Test positive/negative, nhất là late-failure suffix.
-- [ ] Test Unicode, case-insensitive flags, multiline/newline cuối.
-- [ ] Test capture group/span/replacement output nếu regex dùng để trích xuất.
-- [ ] Test trên runtime/engine mà production dùng.
-- [ ] Có unit/property-based/regression tests cho semantics trước và sau sửa.
-- [ ] Không coi benchmark nhanh hay static analyzer PASS là bằng chứng tuyệt đối.
-- [ ] Có metrics tail latency/CPU/concurrency để phát hiện regression.
-- [ ] Code review ghi rõ vì sao commit point của possessive là hợp lệ.
-- [ ] Với grammar quá phức tạp, cân nhắc parser hoặc linear-time engine.
+- [ ] Know the regex engine, version, flags, and full-match/search/replace mode.
+- [ ] Distinguish `*`, `*?`, `*+`; `+`, `+?`, `++`.
+- [ ] Understand that possessive prevents quantifiers from giving back consumed text.
+- [ ] Never treat possessive as an optimization that always preserves semantics.
+- [ ] Include counterexample tests for `a+a` vs. `a++a`.
+- [ ] Review nested quantifiers and overlapping alternations.
+- [ ] Try simplifying patterns before adding atomicity.
+- [ ] When using `[^,]*+,`, verify actual delimiter grammar.
+- [ ] Never use possessive syntax in unsupported engines.
+- [ ] Include compatibility tests when porting across Java/Python/PCRE2/.NET/JavaScript/RE2.
+- [ ] With Python `re`, verify minimum version 3.11 when using possessive.
+- [ ] With .NET, evaluate atomic groups/NonBacktracking/timeouts per runtime capabilities.
+- [ ] With JavaScript, avoid nested ambiguous patterns on the main event loop.
+- [ ] With untrusted regex source, never merely append `++` and assume safety.
+- [ ] Identify all sources/sinks, including patterns built from DB/queues/configs.
+- [ ] Enforce type/schema and input-size limits **before** regex execution.
+- [ ] Bound match counts and scanned record counts.
+- [ ] Have effective resource isolation/deadlines for adversarial inputs.
+- [ ] Run performance tests with bounded inputs in a local sandbox, without crafting bombs.
+- [ ] Test positive/negative cases, especially late-failure suffixes.
+- [ ] Test Unicode, case-insensitive flags, multiline/trailing newlines.
+- [ ] Test capture group/span/replacement output when regex is used for extraction.
+- [ ] Test on the exact runtime/engine deployed in production.
+- [ ] Include unit/property-based/regression tests for pre- and post-fix semantics.
+- [ ] Never treat a fast benchmark or passing static analyzer as absolute proof.
+- [ ] Track tail latency/CPU/concurrency metrics to catch regressions.
+- [ ] Code reviews document why a possessive commit point is valid.
+- [ ] For overly complex grammars, consider parsers or linear-time engines.
 
-## 55. Tổng kết
+## 55. Summary
 
-**Possessive quantifier** là biến thể của định lượng regex, ví dụ `a++`, trong đó engine **tiêu thụ theo hướng greedy rồi không trả lại** những ký tự thuộc lần match đó để thử những cách phân phối khác. Khi được áp đúng, nó có thể loại bỏ một điểm backtracking không cần thiết và giúp giảm nguy cơ **ReDoS**.
+A **possessive quantifier** is a regex quantifier variant—such as `a++`—where the engine **consumes greedily and refuses to give back** characters from that match to try alternative distributions. Applied correctly, it can eliminate an unnecessary backtracking point and help lower **ReDoS** risk.
 
-Nhưng có ba giới hạn bắt buộc nhớ:
+Yet three limits must be remembered:
 
-1. **Ngữ nghĩa có thể thay đổi.** `a+a` có thể khớp `aa`, còn `a++a` không khớp, nên không được thêm `+` theo thói quen.
-2. **Engine khác nhau.** Java, Python `re` 3.11+ và PCRE2 hỗ trợ possessive; JavaScript RegExp, .NET Regex theo cú pháp thông thường và RE2-style engines cần giải pháp/engine-specific syntax khác.
-3. **Không có "miễn nhiễm ReDoS" toàn pattern.** Những nhánh mơ hồ khác, input dài, quá nhiều lần match hoặc regex source do người dùng điều khiển vẫn có thể tạo rủi ro.
+1. **Semantics can change.** `a+a` can match `aa` while `a++a` does not, so never append `+` out of habit.
+2. **Engines differ.** Java, Python `re` 3.11+, and PCRE2 support possessive; JavaScript RegExp, standard .NET Regex syntax, and RE2-style engines require other solutions/engine-specific syntax.
+3. **No whole-pattern "ReDoS immunity".** Other ambiguous branches, long inputs, excessive match invocations, or user-controlled regex sources can still create risk.
 
-Chiến lược bền vững là: **hiểu grammar → đơn giản hóa mẫu nếu có thể → xác nhận engine support → dùng possessive/atomic group đúng nơi cần khóa backtracking → kiểm thử ngữ nghĩa và hiệu năng trong sandbox → giữ input/resource budgets**. Một regex an toàn phải vừa **chấp nhận đúng dữ liệu nghiệp vụ**, vừa **không để dữ liệu không tin cậy buộc ứng dụng tiêu tốn tài nguyên vượt quyền**.
+A sustainable strategy is: **understand grammar → simplify patterns where possible → verify engine support → use possessive/atomic groups precisely where backtracking must be locked → test semantics and performance in a sandbox → maintain input/resource budgets**. A safe regex must both **accept valid business data accurately** and **prevent untrusted data from forcing the application to consume unauthorized resources**.

@@ -1,63 +1,63 @@
-# Không nhúng secret vào key ID trong HMAC request authentication
+# Never Embed Secrets in Key IDs in HMAC Request Authentication
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Key identifier**, bài **Không nhúng secret vào key ID** giải thích một nguyên tắc thiết kế credential có vẻ nhỏ nhưng quyết định ranh giới an toàn của HTTP API: **`keyId` chỉ là định danh dùng tìm khóa; không được chứa, mã hóa lại hoặc làm lộ một phần shared secret**.
+In the **Key identifier** chapter, the lesson **Never embed secrets in key IDs** explains a seemingly small credential design principle that defines the security boundary of HTTP APIs: **`keyId` is solely an identifier for locating a key; it must never contain, re-encode, or leak any part of the shared secret**.
 
-Bài thuộc module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Hệ thống xác thực HTTP request bằng **HMAC với shared secret** trên một **canonical request** bao gồm phương thức HTTP, URI, header và/hoặc body theo hợp đồng ký. Sau khi kiểm tra MAC, hệ thống còn phải kiểm soát **timestamp/nonce chống replay**, **key rotation**, **proxy/gateway** và **authorization** riêng biệt.
+This lesson belongs to the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The system authenticates HTTP requests using **HMAC with a shared secret** over a **canonical request** covering HTTP method, URI, headers, and/or body per signing contract. After verifying the MAC, the system must also enforce **timestamp/nonce replay protection**, **key rotation**, **proxy/gateway** rules, and separate **authorization**.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt `keyId` (*key identifier*), `clientId`, raw shared secret, **secret reference**, signature, nonce và Idempotency-Key.
-- Giải thích vì sao `Base64(secret)`, `hex(secret)`, `secret-prefix`, một mã băm của secret hoặc một token có thể giải mã để lấy secret không nên trở thành `keyId`.
-- Nhận diện các đường lộ ID qua HTTP header, gateway, access log, APM, metrics, support ticket và database index; hiểu hậu quả đặc biệt nghiêm trọng khi ID chứa secret.
-- Sinh **opaque key ID độc lập** với raw secret bằng `SecureRandom` và lưu mapping `(audience, clientId, keyId) → secretReference` trong credential registry được bảo vệ.
-- Đưa **giá trị `keyId` đã parse** vào canonical HMAC, tra đúng key record, chặn alias/key-substitution, key đã revoked và algorithm downgrade.
-- Thực hành Java 17: tạo key ID và secret bằng **hai lần sinh ngẫu nhiên độc lập**, ký HMAC-SHA256, verify với key registry, thử thay ID, revoke/rotate, timestamp, nonce và phân quyền.
-- Thiết kế test và checklist vận hành để **không có đường truyền dữ liệu từ secret sang ID công khai**.
+- Distinguish `keyId` (*key identifier*), `clientId`, raw shared secret, **secret reference**, signature, nonce, and Idempotency-Key.
+- Explain why `Base64(secret)`, `hex(secret)`, a `secret-prefix`, a hash of the secret, or a decryptable token encoding the secret must never become `keyId`.
+- Identify ID exposure paths across HTTP headers, gateways, access logs, APM, metrics, support tickets, and database indexes, and understand the severe consequences when IDs contain secrets.
+- Generate **opaque key IDs independent** of raw secrets using `SecureRandom` and store the `(audience, clientId, keyId) → secretReference` mapping in a protected credential registry.
+- Include the **parsed `keyId` value** in the canonical HMAC, look up the exact key record, and block aliasing/key-substitution, revoked keys, and algorithm downgrades.
+- Practice Java 17: generate key ID and secret via **two independent random generations**, sign HMAC-SHA256, verify against a key registry, and test ID tampering, revocation/rotation, timestamps, nonces, and authorization.
+- Design tests and operational checklists ensuring **zero data flow from secrets into public IDs**.
 
-## 1. Quy tắc bất biến: ID công khai, secret chỉ ở vùng bảo vệ
+## 1. The Invariant: Public ID, Secret Strictly Inside Protected Boundary
 
-### 1.1. Bốn đối tượng khác nhau
+### 1.1. Four Distinct Entities
 
-Giả sử ứng dụng thanh toán có client `payout-worker-prod`. Registry lưu một bản ghi:
+Suppose a payment application has client `payout-worker-prod`. The registry stores a record:
 
 ```text
 Audience          : payments-api-prod
 Client ID         : payout-worker-prod
 Key ID            : kid_q0Wj7T1vJmVopTZ-8P5RXA
 Secret reference  : secret-manager://payments/prod/client-42/v7
-Raw shared secret : [32 byte ngẫu nhiên - KHÔNG HIỂN THỊ]
+Raw shared secret : [32 random bytes - DO NOT DISPLAY]
 Status            : ACTIVE
-Scopes            : payouts:create trong tenant được cấp
+Scopes            : payouts:create within granted tenant
 ```
 
-Ở đây `kid_q0Wj7T1vJmVopTZ-8P5RXA` chỉ là **chuỗi ID minh họa**; không chứa bất kỳ secret thật nào và không bắt buộc khớp ký tự trong bản ghi production.
+Here `kid_q0Wj7T1vJmVopTZ-8P5RXA` is merely an **illustrative ID string**; it contains no real secret and need not match production characters.
 
-| Thành phần | Ai sử dụng? | Có cần giữ bí mật không? | Vai trò |
+| Component | Who uses it? | Must it stay secret? | Role |
 | --- | --- | --- | --- |
-| **`clientId`** | Client gửi; server tra identity. | Thường là định danh có thể xuất hiện trong request; bảo vệ metadata theo chính sách. | Xác định client nào tuyên bố đang ký. |
-| **`keyId`** | Client gửi; verifier dùng để tìm record. | **Không được thiết kế như một secret.** | Chỉ định khóa/phiên bản credential cần xác minh. |
-| **`secretReference`** | Registry/secret manager/backend. | Metadata nội bộ, phải hạn chế truy cập. | Chỉ đến vị trí lưu secret, không phải raw secret. |
-| **Raw shared secret** | Signer được cấp quyền và verifier/crypto service. | **Bắt buộc giữ bí mật.** | Dùng làm khóa HMAC; ai biết có thể tạo MAC hợp lệ trong phạm vi credential. |
-| **HMAC signature** | Client gửi, server kiểm tra. | Không phải shared secret; vẫn có thể là dữ liệu replay nhạy cảm trong window. | Chứng minh request bytes khớp credential. |
+| **`clientId`** | Sent by client; server looks up identity. | Usually an identifier that may appear in requests; protect metadata per policy. | Identifies which client claims to be signing. |
+| **`keyId`** | Sent by client; verifier uses it to locate record. | **Must not be designed as a secret.** | Specifies which key/credential version to verify against. |
+| **`secretReference`** | Registry/secret manager/backend. | Internal metadata; restrict access. | Points to where the secret is stored, not the raw secret itself. |
+| **Raw shared secret** | Authorized signer and verifier/crypto service. | **Strictly must stay secret.** | Acts as HMAC key; anyone holding it can forge valid MACs within credential scope. |
+| **HMAC signature** | Sent by client, verified by server. | Not the shared secret; still replay-sensitive within window. | Proves request bytes match the credential. |
 
-**`keyId` không phải password, API key, bearer token hay HMAC secret.** Chỉ nhìn thấy ID không được giúp bên ngoài tính HMAC của một request mới.
+**`keyId` is not a password, API key, bearer token, or HMAC secret.** Merely observing the ID must never enable an outsider to compute the HMAC of a new request.
 
-### 1.2. Định nghĩa thiết kế có thể kiểm thử
+### 1.2. A Testable Design Definition
 
-Một cách diễn đạt rõ:
+Stated clearly:
 
-> Thông tin được công bố bởi `keyId` **không được chứa bản sao raw secret, các byte của secret, hoặc một biểu diễn có thể dùng để khôi phục secret**. Key ID nên được sinh từ nguồn độc lập và ánh xạ tới secret thông qua registry.
+> Information published in `keyId` **must never contain a copy of the raw secret, bytes of the secret, or any representation from which the secret can be recovered**. Key IDs should be generated from an independent source and mapped to secrets through a registry.
 
-Trong mô hình minh họa:
+In this illustrative model:
 
 ```text
 Generate key ID:
     keyId = "kid_" + Base64URL_NoPadding(CSPRNG(16 bytes))
 
 Generate raw HMAC secret:
-    secretBytes = CSPRNG(32 bytes)       # 256 bits, RIÊNG BIỆT
+    secretBytes = CSPRNG(32 bytes)       # 256 bits, SEPARATE
 
 Store securely:
     (audience, clientId, keyId) -> secretReference -> secretBytes
@@ -68,26 +68,26 @@ Sign:
     )
 ```
 
-Ở đây ID có **128 bit ngẫu nhiên độc lập** và secret có **256 bit ngẫu nhiên độc lập**. Chuỗi `kid_` chỉ là nhãn định dạng **công khai**, không cung cấp sức mạnh mật mã. Không lấy 16 byte đầu của secret để làm ID, dù 16 byte đó có vẻ ngẫu nhiên.
+Here the ID has **128 independent random bits** and the secret has **256 independent random bits**. The `kid_` prefix is solely a **public** format label providing no cryptographic strength. Never take the first 16 bytes of the secret to serve as the ID, even though those 16 bytes look random.
 
-### 1.3. Không cần giữ bí mật key ID để HMAC an toàn
+### 1.3. Key ID Need Not Be Secret for HMAC Security
 
-Nhiều thiết kế muốn key ID khó đoán để giảm enumeration, nhưng **không được dựa vào tính bí mật của ID để xác thực**. Một người có được ID hợp lệ vẫn cần raw shared secret để ký MAC đúng; verifier phải kiểm tra key status, audience, client, timestamp, nonce và policy.
+Many designs want unpredictable key IDs to curb enumeration, yet **must never rely on ID secrecy for authentication**. Someone obtaining a valid ID still needs the raw shared secret to compute a valid MAC; the verifier must also validate key status, audience, client, timestamp, nonce, and policy.
 
-ID ngẫu nhiên/opaque hữu ích vì:
+Random/opaque IDs help because they:
 
-- Không mang thông tin về secret, tenant nội bộ hoặc business account không cần thiết.
-- Giảm nguy cơ đoán cấu trúc key ID tuần tự và quét registry.
-- Dễ tách lifecycle ID khỏi secret rotation và cách lưu key.
-- Dùng được trong audit/log đã giới hạn quyền mà không vô tình ghi secret.
+- Carry no unnecessary data about secrets, internal tenants, or business accounts.
+- Reduce risks of guessing sequential key ID patterns and scanning the registry.
+- Cleanly decouple ID lifecycles from secret rotation and storage layouts.
+- Can appear in access-controlled audits/logs without accidentally recording secrets.
 
-Tuy vậy, **entropy của key ID không thay thế entropy của shared secret**. Hệ thống có ID 128 bit đẹp nhưng secret là `"password123"` vẫn cực kỳ yếu.
+However, **key ID entropy does not substitute for shared secret entropy**. A system with a pretty 128-bit ID and `"password123"` as its secret remains critically weak.
 
-## 2. Các hình thức “nhúng secret” phải tránh
+## 2. Forms of "Secret Embedding" to Avoid
 
-### 2.1. Lộ nguyên secret dưới dạng một ID
+### 2.1. Exposing the Full Secret as an ID
 
-Những biểu diễn sau **không phải cách bảo vệ secret**:
+The following representations **do not protect secrets**:
 
 ```text
 keyId = secretBytes interpreted as text
@@ -98,19 +98,19 @@ keyId = JSON {"kid": "...", "secret": "..."}
 keyId = "kid_" + Base64URL(secretBytes)
 ```
 
-Base64, hex, URL-encoding và JSON chỉ là **biến đổi có thể đảo ngược**; ai đọc ID có thể khôi phục chính xác dữ liệu đầu vào. Khi request mang keyId qua mạng, giá trị ID có thể xuất hiện tại nhiều tầng observability và được sao chép vào log/support ticket.
+Base64, hex, URL-encoding, and JSON are merely **reversible encodings**; anyone reading the ID recovers the exact input bytes. Once a request carries `keyId` over the network, its value spreads across observability tiers and gets copied into logs and support tickets.
 
-Ví dụ sai trong Java:
+Broken Java example:
 
 ```java
-// KHÔNG DÙNG: tên khóa chính là raw secret được mã hóa Base64URL.
+// DO NOT USE: the key name IS the Base64URL-encoded raw secret.
 String keyId = "kid_" + java.util.Base64.getUrlEncoder()
         .withoutPadding().encodeToString(rawSecretBytes);
 ```
 
-Nếu attacker nhìn thấy `keyId`, chỉ cần bỏ prefix `kid_` và decode Base64URL sẽ có raw key dùng tạo HMAC. Không cần bẻ SHA-256 hay khai thác side channel.
+If an attacker observes `keyId`, stripping `kid_` and decoding Base64URL immediately yields the raw key to forge HMACs—no need to break SHA-256 or exploit side channels.
 
-### 2.2. ID chứa prefix hoặc suffix của secret
+### 2.2. IDs Containing a Prefix or Suffix of the Secret
 
 ```text
 keyId = "kid_" + HEX(secretBytes[0..7])
@@ -118,36 +118,36 @@ keyId = "rotated-" + HEX(lastFourBytesOfSecret)
 keyId = clientId + "-" + Base64URL(secretBytes[0..15])
 ```
 
-Dù chỉ lộ **một phần**, đây vẫn là lộ key material không cần thiết:
+Even revealing **part** of the secret leaks key material needlessly:
 
-- Với một secret vốn yếu hoặc sinh sai, lộ thêm byte làm giảm không gian tìm kiếm.
-- Prefix/suffix có thể liên kết các bản ghi có chung key material hoặc các secret được tái sử dụng.
-- Đối thủ có thể dùng phần đã biết để kiểm tra giả thuyết trong các lỗi cấp phát/trích xuất secret khác.
-- Các hệ thống vận hành có thể ghi giá trị này lâu dài vào những nơi không có mức bảo mật của secret.
+- For weak or poorly generated secrets, leaking bytes shrinks the search space.
+- Prefixes/suffixes correlate records sharing key material or reused secrets.
+- Adversaries can use known bytes to validate guesses against other provisioning/extraction flaws.
+- Operational systems may store the value long-term outside secret-grade controls.
 
-Với secret thực sự 256 bit và chỉ lộ vài bit, không nhất thiết kẻ tấn công có thể khôi phục khóa trong thực tế. **Không cần phóng đại**; nhưng vì việc lộ một phần mang lại **không lợi ích xác thực** và tạo coupling nguy hiểm, chính sách đúng là **không lấy byte nào của secret làm ID**.
+With a true 256-bit secret and only a few exposed bits, an attacker cannot necessarily recover the full key in practice. **Do not exaggerate**; yet because partial exposure yields **zero authentication benefit** while creating dangerous coupling, the right policy is **never using any byte of the secret in the ID**.
 
-### 2.3. Băm secret rồi dùng digest làm ID
+### 2.3. Hashing the Secret and Using the Digest as the ID
 
-Một anti-pattern tinh vi hơn:
+A subtler anti-pattern:
 
 ```java
 byte[] digest = MessageDigest.getInstance("SHA-256")
         .digest(rawSecretBytes);
-String keyId = HexFormat.of().formatHex(digest); // Không khuyến nghị.
+String keyId = HexFormat.of().formatHex(digest); // Not recommended.
 ```
 
-SHA-256 không đảo ngược dễ dàng với một secret CSPRNG thực sự đủ mạnh (ví dụ 256 bit), nên **không được khẳng định** rằng public SHA-256 digest của secret 256 bit đồng nghĩa lộ ngay secret. Tuy nhiên cách này vẫn là thiết kế không phù hợp cho key ID của **shared-secret HMAC credential**:
+SHA-256 is not easily inverted for a genuinely strong CSPRNG secret (e.g., 256 bits), so **do not claim** publishing a SHA-256 digest of a 256-bit secret immediately leaks the secret. Nevertheless, this remains an unsuitable Key ID design for **shared-secret HMAC credentials**:
 
-- ID phụ thuộc **trực tiếp** vào secret, thay vì là một nhãn opaque độc lập.
-- Nếu secret yếu, digest trở thành **offline verifier**: thử secret ứng viên, băm rồi so với key ID đã lộ.
-- Hai service dùng cùng secret sẽ có cùng digest, làm lộ **khả năng liên kết/tái sử dụng khóa** giữa môi trường.
-- Muốn rotate secret sẽ tự đổi ID dù registry hoặc client lifecycle có thể có quy tắc riêng.
-- Nó khuyến khích coi fingerprint của key material là tên credential công khai, dễ bị mở rộng sai thành prefix/key sample.
+- The ID depends **directly** on the secret rather than being an independent opaque label.
+- If the secret is weak, the digest becomes an **offline verifier**: guess candidate secrets, hash, and compare against the public key ID.
+- Two services sharing a secret get identical digests, exposing **key linkage/reuse** across environments.
+- Rotating a secret forces an ID change even when registry or client lifecycles dictate separate rules.
+- It encourages treating key-material fingerprints as public credential names, often degrading into prefix/key samples.
 
-**Phân biệt:** Trong mật mã bất đối xứng, fingerprint của **public key** có thể là key identifier hợp lệ (chẳng hạn thumbprint từ public JWK). Public key vốn được thiết kế công bố. Bài này nói về **shared secret HMAC**: không lấy digest của **symmetric secret** làm định danh công khai.
+**Distinction:** In asymmetric cryptography, a **public key** fingerprint can be a valid key identifier (such as a public JWK thumbprint), because public keys are meant to be public. This lesson covers **shared-secret HMAC**: never turn a digest of a **symmetric secret** into a public identifier.
 
-### 2.4. Dùng mã hóa thay vì ID độc lập
+### 2.4. Using Encryption Instead of an Independent ID
 
 ```text
 keyId = Encrypt(masterKey, rawSecretBytes)
@@ -155,18 +155,18 @@ keyId = JWT/JWE carrying symmetric HMAC key bytes
 keyId = encryptedSecret + "." + serialNumber
 ```
 
-Dù được mã hóa, các giá trị này **vẫn mang secret** qua bề mặt có phạm vi truy cập khác. Một mã ciphertext được bảo vệ mạnh không đồng nghĩa thiết kế đáng chọn:
+Even when encrypted, these values **still transport the secret** across surfaces with broader access scopes. Strong ciphertext does not make this a sound design:
 
-- Key quản lý việc mã hóa có thể bị lộ và dẫn tới hàng loạt key ID bị giải mã.
-- Lỗi triển khai/chính sách/decryption service có thể trở thành đường trích xuất secret.
-- Mọi công cụ lưu ID giờ giữ **bản sao mã hóa của secret**, làm phức tạp data retention/rotation.
-- Không cần đưa secret qua request để tra record khi đã có registry.
+- Compromise of the wrapping key decrypts every captured key ID at once.
+- Bugs in decryption services or policies turn into secret-extraction paths.
+- Every tool storing IDs now retains **encrypted copies of secrets**, complicating retention and rotation.
+- There is no need to ship secrets inside requests to look up records when a registry exists.
 
-Nếu giao thức **thực sự** sử dụng key-wrapping, encrypted key blob hoặc token chứa key material, đó là một protocol khác, phải có threat model/cryptographic review và key management riêng. **Không gọi ciphertext chứa secret là “key ID vô hại”.**
+If a protocol **genuinely** uses key-wrapping, encrypted key blobs, or key-carrying tokens, that is a completely different protocol requiring its own threat model, cryptographic review, and key management. **Never call secret-bearing ciphertext a "harmless key ID."**
 
-### 2.5. Secret trong identifier có cấu trúc
+### 2.5. Secrets Inside Structured Identifiers
 
-Các chuỗi kiểu sau cũng có thể làm lộ thông tin:
+Strings like these also leak sensitive data:
 
 ```text
 kid_{tenantName}_{apiPassword}
@@ -175,68 +175,68 @@ kid_{secretManagerPrivatePayload}
 kid_{customerAccount}_{lastNBytesOfSharedSecret}
 ```
 
-Tên tenant hoặc client không phải lúc nào cũng là secret, nhưng có thể là **metadata nhạy cảm**. Không đưa PII, credential, password, full token hay key material vào key ID chỉ vì muốn debug thuận tiện. Nếu cần quan sát, dùng opaque ID và mapping nội bộ với chính sách truy cập phù hợp.
+Tenant or client names are not always secrets, yet can be **sensitive metadata**. Never embed PII, credentials, passwords, full tokens, or key material inside key IDs just for debugging convenience. If observability is needed, use opaque IDs paired with access-controlled internal mappings.
 
-## 3. Vì sao key ID thường bị nhìn thấy ở nhiều hệ thống?
+## 3. Why Are Key IDs Often Visible Across Many Systems?
 
-Trong HTTP request authentication, client phải nói cho verifier **key record nào** cần dùng. Vì vậy ID thường được truyền trong:
+In HTTP request authentication, the client must tell the verifier **which key record** to use. Thus the ID is routinely carried in:
 
 ```http
 Authorization: HMAC-SHA256 clientId="payout-worker-prod", keyId="kid_q0Wj7T1vJmVopTZ-8P5RXA", timestamp="<epoch-seconds>", nonce="<nonce>", signature="<mac>"
 ```
 
-Scheme trên là **hợp đồng custom minh họa**, không phải một chuẩn HMAC chung. Một API khác có thể gửi `X-Key-Id` hoặc trường `kid`. Dù ở đâu, **ID là metadata của request**, dễ được sao chép vào:
+This scheme is an **illustrative custom contract**, not a universal HMAC standard. Another API might send `X-Key-Id` or a `kid` field. Either way, **IDs are request metadata** commonly copied into:
 
-| Bề mặt | Vì sao rủi ro khi ID chứa secret? | Kiểm soát |
+| Surface | Why risky if ID contains a secret? | Control |
 | --- | --- | --- |
-| Gateway/reverse proxy | Auth middleware có thể parse, thêm trace hoặc ghi header. | Redact `Authorization`; không bao giờ nhúng secret vào ID. |
-| Access logs | Có thể log header, URL hay auth attributes, retention rất dài. | Không ghi raw header/key material, dùng correlation ID. |
-| APM/tracing | Key ID có thể thành tag/span attribute hoặc lỗi exception. | Allowlist attributes, redaction và giới hạn quyền. |
-| Metrics labels | Dữ liệu high-cardinality phát tán trên nhiều dashboard. | Không dùng full keyId làm label công khai; aggregate/mask. |
-| Support ticket/chat | Nhân viên có thể paste raw request để debug. | Mẫu debug đã redacted, chỉ gửi reference không có secret. |
-| Database audit/index | Identifier được backup và replicate rộng. | Phân quyền, retention và opaque ID. |
-| Client SDK/mobile/CI | ID có thể nằm trong config/repo hoặc output build. | ID không phải secret; shared secret vẫn phải ở kho riêng. |
-| Redirect/cross-origin routing | Proxy có thể chuyển header ra đích không tin cậy nếu cấu hình sai. | Kiểm tra audience, không forward credential sang host lạ. |
+| Gateway/reverse proxy | Auth middleware may parse, trace, or log headers. | Redact `Authorization`; never embed secrets in IDs. |
+| Access logs | Often record headers, URLs, or auth attributes with long retention. | Never log raw headers/key material; use correlation IDs. |
+| APM/tracing | Key ID can become tag/span attributes or exception messages. | Allowlist attributes, redact, and restrict access. |
+| Metric labels | High-cardinality data spreads across dashboards. | Never use full keyIds as public labels; aggregate/mask. |
+| Support tickets/chat | Staff frequently paste raw requests when debugging. | Use redacted debug templates showing non-secret references only. |
+| Database audits/indexes | Identifiers are backed up and replicated widely. | Access control, retention, and opaque IDs. |
+| Client SDK/mobile/CI | IDs may live in config, repos, or build outputs. | ID is non-secret; shared secret must remain in a separate store. |
+| Redirects/cross-origin routing | Misconfigured proxies may forward headers to untrusted hosts. | Validate audience; never forward credentials to foreign hosts. |
 
-**Hệ quả:** nếu raw secret được biến thành ID, mọi hệ thống được phép “chỉ đọc ID” bỗng có thể trở thành nguồn lộ **khóa ký HMAC**. Vụ lộ có thể khiến attacker tự tạo request mới với timestamp/nonce hợp lệ, không chỉ replay request cũ.
+**Consequence:** if a raw secret is turned into an ID, every system authorized to "just read IDs" suddenly becomes a leak path for **HMAC signing keys**. Such a leak enables attackers to sign brand-new requests with valid timestamps and nonces, not merely replay old ones.
 
-### 3.1. Kịch bản tấn công cụ thể
+### 3.1. Concrete Attack Scenario
 
 ```mermaid
 sequenceDiagram
-    participant C as Client có secret S
+    participant C as Client holding secret S
     participant G as Gateway / Logging
-    participant A as Kẻ có quyền đọc log
+    participant A as Actor with log read access
     participant V as HMAC Verifier
     C->>G: Authorization keyId=Base64URL(S), signature=M1
-    G->>G: Ghi keyId như metadata "không nhạy cảm"
-    A->>G: Đọc log/keyId
-    A->>A: Decode -> khôi phục secret S
-    A->>A: Tạo request mới, timestamp T2, nonce N2, HMAC(S)
-    A->>V: Request giả mạo có MAC hợp lệ
-    V->>V: HMAC khớp nếu key chưa revoke
+    G->>G: Logs keyId as "non-sensitive" metadata
+    A->>G: Reads log/keyId
+    A->>A: Decodes -> recovers secret S
+    A->>A: Crafts new request, timestamp T2, nonce N2, HMAC(S)
+    A->>V: Forged request with valid MAC
+    V->>V: HMAC matches while key remains unrevoked
 ```
 
-Đây **không phải replay attack đơn thuần**. Khi attacker có secret, họ có thể ký **nhiều thông điệp mới**, tự chọn method/URI/body trong phạm vi thuật toán và credential. Timestamp/nonce không chống được người đã sở hữu secret, vì họ có thể tạo timestamp/nonce hợp lệ.
+This is **not a simple replay attack**. Once an attacker recovers the secret, they can sign **arbitrarily many new messages**, picking methods, URIs, and bodies within the algorithm and credential's scope. Timestamps and nonces cannot stop someone possessing the secret, because they can generate fresh valid timestamps and nonces.
 
-Tuy nhiên credential hợp lệ **vẫn không tự cấp mọi quyền**: authorization phải giới hạn principal, scope, tenant và resource. Nếu thấy secret có khả năng đã lộ, cần **revoke/rotate khóa** và điều tra side effect, không chỉ xóa log hoặc thay tên key ID.
+Even then, a valid credential **still does not grant unlimited permissions**: authorization must restrict principal, scope, tenant, and resource. If secret compromise is suspected, **revoke/rotate the key** and investigate side effects—never merely scrub logs or rename the key ID.
 
-### 3.2. ID công khai không đồng nghĩa được phép phát tán tùy tiện
+### 3.2. Public IDs Do Not Mean Unrestricted Broadcast
 
-Khi ID không chứa secret, leak ID **không trực tiếp cho khả năng tính MAC**. Nhưng nó vẫn có thể hỗ trợ:
+When IDs contain no secrets, leaking an ID **does not directly allow MAC computation**. Still, it can facilitate:
 
-- Enumeration/tìm kiếm credential tồn tại nếu phản hồi lỗi phân biệt quá chi tiết.
-- Liên kết client, môi trường hoặc vòng rotation.
-- Suy đoán cấu trúc hạ tầng nếu ID chứa prefix nội bộ.
-- DoS qua lookup nhiều key IDs không tồn tại.
+- Enumerating/probing existing credentials if error responses reveal too much detail.
+- Correlating clients, environments, or rotation cycles.
+- Guessing internal architecture if IDs include internal prefixes.
+- DoS via lookups for floods of non-existent key IDs.
 
-Vì vậy vẫn cần logging có chủ đích, giới hạn độ dài ID, rate limit, response lỗi phù hợp và bảo vệ metadata. **Không thiết kế ID là bí mật**, nhưng cũng không coi mọi metadata ID là vô hại về privacy/operations.
+Therefore still enforce intentional logging, ID length caps, rate limits, appropriate error responses, and metadata protections. **Do not design IDs to be secrets**, yet never treat ID metadata as wholly harmless to privacy or operations.
 
-## 4. Thiết kế đúng: opaque key ID và secret registry độc lập
+## 4. Proper Design: Opaque Key ID and Independent Secret Registry
 
-### 4.1. Hai nguồn ngẫu nhiên độc lập
+### 4.1. Two Independent Random Draws
 
-Với một credential mới:
+For a new credential:
 
 ```java
 SecureRandom rng = new SecureRandom();
@@ -247,86 +247,86 @@ String keyId = "kid_" + Base64.getUrlEncoder()
         .withoutPadding().encodeToString(idBytes);
 
 byte[] secretBytes = new byte[32];
-rng.nextBytes(secretBytes); // KHÔNG lấy từ idBytes.
+rng.nextBytes(secretBytes); // NEVER derived from idBytes.
 ```
 
-Nếu dùng **một đối tượng `SecureRandom`** sinh hai output liên tiếp, hai buffer không phải cùng dữ liệu; đây là cách sinh độc lập phù hợp từ CSPRNG. Không cần hai loại PRNG hoặc hai máy chỉ để phân biệt ID với secret. Phải bảo đảm nguồn entropy và CSPRNG được cấu hình an toàn theo nền tảng.
+Calling **one `SecureRandom` instance** twice sequentially yields independent outputs with distinct data—proper independent CSPRNG generation. You do not need two PRNG types or two machines just to separate IDs from secrets. Ensure the entropy source and CSPRNG are securely configured for your platform.
 
-Một cách khác là tạo **UUID v4 ngẫu nhiên** cho ID và raw secret 256 bit riêng; nếu dùng ULID/KSUID thì cần biết chúng **có thể làm lộ phần thời gian tạo**. Không lấy `keyId = trunc(secret)` để tiết kiệm một lần sinh ngẫu nhiên.
+Another option is generating a **random UUID v4** for the ID and a separate 256-bit raw secret; if you use ULID/KSUID, note they **can leak creation timestamps**. Never set `keyId = trunc(secret)` to save one random call.
 
-### 4.2. Registry là nơi giữ mapping và policy
+### 4.2. The Registry Holds Mappings and Policies
 
 ```text
-Credential registry (nội bộ, truy cập có kiểm soát)
+Credential registry (internal, access-controlled)
 └── (audience, clientId, keyId)
     ├── principalId
     ├── secretReference -> raw HMAC secret bytes
     ├── algorithm = HmacSHA256
     ├── canonicalVersion = keyid-separated-v1
     ├── status = ACTIVE / RETIRING / REVOKED
-    ├── notBefore, notAfter (nếu có)
+    ├── notBefore, notAfter (if applicable)
     ├── scopes, allowedTenants
     └── createdAt, rotatedAt, revokedAt
 ```
 
-Định danh phù hợp để lookup thường là:
+A suitable lookup identifier is typically:
 
 ```text
 lookupKey = (expectedAudience, claimedClientId, claimedKeyId)
 ```
 
-- `expectedAudience` lấy từ cấu hình **verifier đáng tin**, không chọn tự do từ client.
-- `claimedClientId`/`claimedKeyId` chỉ là **hint chưa xác thực** trước khi tính MAC.
-- Registry trả key record **duy nhất**; verifier kiểm tra algorithm/version, trạng thái và raw secret.
-- Chỉ sau khi MAC đúng mới gắn authenticated principal/scopes từ **record đã xác minh**.
-- Không lấy scopes tự khai trong Authorization làm quyền, dù được ký; phải kiểm tra theo policy thực.
+- `expectedAudience` comes from **trusted verifier configuration**, never chosen freely by the client.
+- `claimedClientId`/`claimedKeyId` remain **unverified hints** until MAC verification.
+- The registry returns **one unique** key record; the verifier checks algorithm/version, status, and raw secret.
+- Only after a valid MAC do we bind the authenticated principal/scopes from the **verified record**.
+- Never treat self-asserted scopes in `Authorization` as permissions, even when signed; enforce real policies.
 
-`keyId` có thể trùng giữa hai client hoặc hai audience nếu namespace cho phép, miễn composite key phân biệt rõ. Tránh lookup chỉ bằng `keyId` rồi vô tình dùng secret của tenant khác.
+`keyId` may collide across two clients or two audiences if the namespace permits, as long as the composite key separates them cleanly. Avoid looking up by `keyId` alone and accidentally picking another tenant's secret.
 
-### 4.3. Collision, format, cấp phát và lưu bền vững
+### 4.3. Collisions, Formatting, Provisioning, and Durable Storage
 
-Token 16 byte CSPRNG có **128 bit**, nên xác suất trùng ngẫu nhiên cực thấp ở quy mô thông thường, nhưng **không bằng 0**. Registry phải dùng **unique constraint hoặc atomic create-if-absent** trên namespace:
+A 16-byte CSPRNG token has **128 bits**, making random collisions negligible at typical scale, though **not strictly zero**. The registry must enforce a **unique constraint or atomic create-if-absent** on namespace:
 
 ```text
 (audience, clientId, keyId)
 ```
 
-Nếu trùng, **sinh một ID mới** và thử lưu lại. Không thay secret đang gắn với ID đã tồn tại để “giải quyết collision”, cũng không cho ghi đè credential cũ bằng lệnh upsert thiếu điều kiện.
+On collision, **generate a new ID** and retry insertion. Never overwrite an existing ID's secret to "resolve a collision," and never allow unconditional upserts to clobber existing credentials.
 
-Một grammar công khai có thể chọn:
+A clean public grammar:
 
 ```text
 ^kid_[A-Za-z0-9_-]{22}$
 ```
 
-Sau khi nhận 22 ký tự Base64URL, có thể strict-decode thành **16 byte**, rồi encode lại đúng text để từ chối noncanonical pad bits. Format này không cần dấu cách, dấu hai chấm, Unicode hoặc dữ liệu do người dùng điều khiển. Prefix `kid_` là **nhãn công khai**, tuyệt đối không được dùng làm encoding của secret.
+After matching 22 Base64URL characters, strictly decode to **16 bytes** and re-encode verbatim to reject noncanonical pad bits. This format needs no spaces, colons, Unicode, or user-controlled text. The `kid_` prefix is a **public label**, never an encoding of the secret.
 
-### 4.4. Secret reference không phải key ID từ secret
+### 4.4. Secret Reference Is Not a Secret-Derived Key ID
 
-Một secret manager có thể dùng đường dẫn/vault key hoặc version:
+A secret manager may use a vault path, key name, or version:
 
 ```text
 secret-manager://payments/prod/worker-42/v7
 ```
 
-Đây là **locator nội bộ**, không phải byte HMAC key. Nên để registry mapping từ opaque `keyId` tới locator; verifier/crypto service dùng quyền riêng để đọc raw secret. Nếu đưa nguyên locator vào ID công khai, nó **không nhất thiết lộ raw secret**, nhưng có thể lộ cấu trúc hạ tầng, tenant và tên môi trường. Ưu tiên opaque public ID.
+This is an **internal locator**, not HMAC key bytes. Keep the mapping from opaque `keyId` to locator inside the registry; the verifier/crypto service uses dedicated permissions to read the raw secret. Putting the raw locator into the public ID **does not necessarily leak the raw secret**, yet reveals infrastructure structure, tenant names, and environment names. Prefer opaque public IDs.
 
-Không dựa vào việc secret được encrypt-at-rest để hợp thức hóa việc gửi key material (dạng plaintext hoặc có thể decode) trong `keyId`.
+Never rely on secret-at-rest encryption to justify shipping key material (plaintext or decodable) inside `keyId`.
 
-## 5. Ràng buộc key ID được chọn vào canonical HMAC
+## 5. Binding the Selected Key ID in the Canonical HMAC
 
-### 5.1. ID không phải secret nhưng vẫn phải nằm trong dữ liệu được ký
+### 5.1. Non-Secret ID Must Still Be Signed
 
-Một lỗi phổ biến là coi `keyId` chỉ là metadata không cần integrity protection, rồi để gateway hoặc client tùy ý sửa sau khi ký:
+A common mistake is treating `keyId` as metadata needing no integrity protection, letting gateways or clients alter it post-signing:
 
 ```text
 canonical = method + "\n" + rawTarget + "\n" + bodyHash
 Authorization: HMAC-SHA256 keyId=K1, signature=MAC(secretK1, canonical)
 ```
 
-Nếu `keyId` không nằm trong canonical input, trường hợp nhiều key records dùng cùng secret (do alias/migration hoặc lỗi provision) có thể làm **key substitution** khó phân biệt. Ngoài ra audit và credential selection không được mật mã ràng buộc với request.
+If `keyId` is missing from the canonical input, multiple key records sharing a secret (from aliases, migrations, or provisioning bugs) make **key substitution** indistinguishable. Furthermore, audits and credential selection lose cryptographic binding to the request.
 
-Hợp đồng nên **ký cả `clientId` và `keyId`**:
+The contract should **sign both `clientId` and `keyId`**:
 
 ```text
 canonical = join(LF, [
@@ -337,13 +337,13 @@ canonical = join(LF, [
 rawMac = HMAC-SHA256(rawSecretBytes, UTF8(canonical))
 ```
 
-Nếu attacker thay `keyId` từ K1 thành K2 mà giữ raw MAC cũ, server tính expected MAC trên canonical **có K2** và sẽ từ chối, ngay cả khi hai ID vô tình trỏ **cùng secret**.
+If an attacker changes `keyId` from K1 to K2 while keeping the old raw MAC, the server computes the expected MAC over a canonical string **containing K2** and rejects—even if both IDs mistakenly point to **the same secret**.
 
-**Không đưa chính `signature` vào dữ liệu được ký**, vì chữ ký là kết quả của HMAC. Nếu dùng `Authorization` custom, phải parse thành các trường có tên rồi đưa **giá trị** `keyId`/`clientId` vào canonical theo contract, không ký nguyên chuỗi header gồm signature.
+**Never include `signature` itself in the signed data**, as the signature is the output of HMAC. When using custom `Authorization`, parse into named fields and insert the `keyId`/`clientId` **values** into the canonical string per contract—never signing the raw header containing the signature.
 
-### 5.2. Ví dụ request và canonical contract `keyid-separated-v1`
+### 5.2. Example Request and Canonical Contract `keyid-separated-v1`
 
-Request minh họa:
+Illustrative request:
 
 ```http
 POST /v1/payouts?tenant=merchant-42 HTTP/1.1
@@ -356,9 +356,9 @@ X-Content-SHA256: <body-hash>
 {"amount":120000,"currency":"VND"}
 ```
 
-Các chuỗi `<...>` là placeholder, timestamp `1700000000` là fixture cũ **không còn fresh khi gửi thực**. `Authorization: HMAC-SHA256 ...` là scheme giáo dục **tùy chỉnh**, không phải mọi HTTP server tự nhận diện; client và server phải triển khai cùng grammar.
+`<...>` strings are placeholders, and timestamp `1700000000` is an old fixture **no longer fresh for live traffic**. `Authorization: HMAC-SHA256 ...` is a **custom teaching scheme** not automatically recognized by every HTTP server; client and server must implement the same grammar.
 
-Canonical `keyid-separated-v1` gồm **12 dòng UTF-8**, nối bằng LF, **không LF cuối**:
+Canonical `keyid-separated-v1` consists of **12 UTF-8 lines**, joined by LF, **no trailing LF**:
 
 ```text
 HMAC-SHA256
@@ -375,27 +375,27 @@ application/json
 <nonce-base64url>
 ```
 
-| Dòng | Dữ liệu | Nguyên tắc |
+| Line | Data | Principle |
 | --- | --- | --- |
-| 1–2 | Algorithm + version | Pin thuật toán HMAC-SHA256 và contract. |
-| 3 | Audience | `payments-api-prod`, do verifier cấu hình đáng tin. |
-| 4 | Client ID | Giá trị được parse, phải khớp registry credential. |
-| **5** | **Key ID** | **Opaque ID độc lập**, được ký nguyên giá trị, không chứa secret. |
-| 6–7 | HTTP method/raw request-target | Gắn chữ ký với thao tác và tenant. |
-| 8–9 | Content-Type/body SHA-256 | Bảo vệ semantics và exact body bytes. |
-| 10 | Idempotency-Key | Giữ qua retry cùng operation, tránh xử lý trùng nghiệp vụ. |
-| 11–12 | Timestamp/nonce | Mới theo signed attempt, dùng chống replay. |
+| 1–2 | Algorithm + version | Pins HMAC-SHA256 algorithm and contract. |
+| 3 | Audience | `payments-api-prod`, set by trusted verifier config. |
+| 4 | Client ID | Parsed value; must match credential registry. |
+| **5** | **Key ID** | **Independent opaque ID**, signed verbatim, contains no secret. |
+| 6–7 | HTTP method/raw request-target | Binds signature to operation and tenant. |
+| 8–9 | Content-Type/body SHA-256 | Protects semantics and exact body bytes. |
+| 10 | Idempotency-Key | Kept across retries of same operation to avoid duplicate business work. |
+| 11–12 | Timestamp/nonce | Fresh per signed attempt; prevents replay. |
 
-Contract minh họa quy định:
+The illustrative contract specifies:
 
-- Method `POST`; raw URI đúng `/v1/payouts?tenant=[A-Za-z0-9_-]{1,64}`; Content-Type chính xác `application/json`; Content-Encoding vắng mặt hoặc `identity`.
-- `clientId` là `[A-Za-z0-9_-]{1,64}`; `keyId` là `kid_` + 22 ký tự Base64URL canonical; `nonce` và Idempotency-Key là 22 ký tự Base64URL (16 byte).
-- Timestamp là **Unix epoch seconds decimal canonical**, không whitespace, không milliseconds, ví dụ cửa sổ quá khứ 300 giây và tương lai 60 giây.
-- Body hash và HMAC-SHA256 là **raw 32 byte** được truyền thành 43 ký tự Base64URL không padding, strict-decode trước so sánh MAC.
-- Server phải phát hiện header bị lặp, framing/Content-Encoding không khớp, parser ambiguity, body vượt limit trước khi xử lý nghiệp vụ.
-- Nếu `Idempotency-Key` có ảnh hưởng side effect thì phải được ký (như dòng 10) và lưu trong **business idempotency store riêng**.
+- Method `POST`; raw URI matching `/v1/payouts?tenant=[A-Za-z0-9_-]{1,64}`; exact Content-Type `application/json`; `Content-Encoding` absent or `identity`.
+- `clientId` matches `[A-Za-z0-9_-]{1,64}`; `keyId` is `kid_` + 22 canonical Base64URL chars; `nonce` and `Idempotency-Key` are 22 Base64URL chars (16 bytes).
+- Timestamp is **canonical decimal Unix epoch seconds**, no whitespace, no milliseconds, e.g., 300-second past and 60-second future window.
+- Body hash and HMAC-SHA256 are **raw 32 bytes** encoded as 43 unpadded Base64URL chars, strictly decoded before MAC comparison.
+- Server must catch duplicate headers, framing/`Content-Encoding` mismatches, parser ambiguities, and oversized bodies before business handling.
+- If `Idempotency-Key` affects side effects, sign it (as in line 10) and store it in a **dedicated business idempotency store**.
 
-### 5.3. Nhận diện đúng ranh giới tin cậy của request
+### 5.3. Recognizing the Proper Request Trust Boundary
 
 ```mermaid
 sequenceDiagram
@@ -406,112 +406,112 @@ sequenceDiagram
     participant R as Credential registry / secret manager
     participant N as Shared nonce store
     participant B as Business service
-    C->>C: Sinh ID opaque và secret riêng khi provisioning
-    C->>C: Chọn keyId; ký canonical có keyId
+    C->>C: Generate opaque ID and separate secret at provisioning
+    C->>C: Pick keyId; sign canonical including keyId
     C->>G: Authorization keyId + signature, method/URI/body
-    G->>V: Dữ liệu signed request tại trust boundary
-    V->>V: Parse keyId; coi là untrusted lookup hint
+    G->>V: Signed request data at trust boundary
+    V->>V: Parse keyId; treat as untrusted lookup hint
     V->>R: Lookup (audience, clientId, keyId)
-    R-->>V: Secret/key status/policy của đúng record
-    V->>V: Tự dựng canonical; HMAC verify
-    alt MAC sai hoặc key revoked
-        V-->>C: Authentication reject
-    else MAC đúng và timestamp fresh
+    R-->>V: Secret/key status/policy of exact record
+    V->>V: Rebuild canonical; HMAC verify
+    alt Invalid MAC or revoked key
+        V-->>C: Reject authentication
+    else Valid MAC and fresh timestamp
         V->>N: Atomic claim nonce
-        N-->>V: CLAIMED hoặc REPLAYED
-        V->>B: Authenticated principal và validated operation
+        N-->>V: CLAIMED or REPLAYED
+        V->>B: Authenticated principal and validated operation
         B->>B: Authorization + business idempotency
     end
 ```
 
-Nếu gateway **rewrite URI, normalize query, biến đổi body hoặc xóa Authorization** trước khi verifier dựng canonical, MAC có thể sai dù key ID hoàn toàn hợp lệ. Giải pháp là chọn đúng nơi xác minh và bảo toàn signed bytes/trusted metadata, **không bỏ keyId/URI/body khỏi chữ ký để che mismatch**.
+If a gateway **rewrites URIs, normalizes queries, mutates bodies, or strips `Authorization`** before the verifier builds the canonical string, MAC fails even with a valid key ID. The fix is verifying at the proper boundary and preserving signed bytes/trusted metadata—**never dropping `keyId`/URI/body from signing to hide mismatches**.
 
-## 6. Vòng đời credential: provisioning, rotation và thu hồi
+## 6. Credential Lifecycle: Provisioning, Rotation, and Revocation
 
-### 6.1. Khi cấp khóa mới
+### 6.1. Issuing a New Key
 
-Một quy trình cấp credential có thể gồm:
+A credential provisioning workflow can include:
 
-1. Xác định `audience` và `clientId`/principal đã được tổ chức cấp quyền.
-2. Sinh **`keyId` opaque** độc lập, kiểm tra uniqueness bằng atomic insert.
-3. Sinh **raw secret** mạnh độc lập, ví dụ 32 byte CSPRNG cho HMAC-SHA256.
-4. Lưu secret vào secret manager/KMS hoặc vùng bảo vệ thích hợp; registry giữ `secretReference` và metadata policy.
-5. Giao secret cho client qua kênh cấp phát an toàn, tránh log hoặc hiển thị lại quá mức; có thể chỉ xuất hiện một lần.
-6. Đánh dấu key `ACTIVE` sau khi tất cả thành phần cần thiết đã sẵn sàng; client lưu đúng cặp `keyId + secret`, không phải một ID chứa secret.
-7. Kiểm thử chữ ký với key mới và audience đúng trước khi dùng cho traffic production.
+1. Identify the organization-authorized `audience` and `clientId`/principal.
+2. Generate an independent **opaque `keyId`**, enforcing uniqueness via atomic insert.
+3. Generate an independent strong **raw secret**, e.g., 32 CSPRNG bytes for HMAC-SHA256.
+4. Store the secret in a secret manager/KMS or protected vault; registry holds `secretReference` and policy metadata.
+5. Deliver the secret to the client over a secure provisioning channel, avoiding logs or repeated exposure; consider one-time reveal.
+6. Mark the key `ACTIVE` once all infrastructure is ready; client stores the `(keyId, secret)` pair, never an ID embedding the secret.
+7. Test signing with the new key and target audience before production traffic cutover.
 
-Key ID dễ quan sát được không phải kênh truyền secret. Không dùng email, error response hoặc HTTP request header thường xuyên để “nhắc lại” raw key bytes.
+An observable Key ID is not a secret transport channel. Never use emails, error responses, or routine HTTP request headers to "remind" someone of raw key bytes.
 
-### 6.2. Khi rotation
+### 6.2. Rotating Keys
 
 ```text
-Trước:
+Before:
   clientId=C, keyId=K_old, secret=S_old, ACTIVE
 
-Chuyển tiếp:
-  K_old / S_old -> RETIRING (đến deadline cho phép)
-  K_new / S_new -> ACTIVE   (ID mới, secret mới độc lập)
+Transition:
+  K_old / S_old -> RETIRING (until permitted deadline)
+  K_new / S_new -> ACTIVE   (new ID, new independent secret)
 
-Sau:
+After:
   K_old / S_old -> REVOKED
   K_new / S_new -> ACTIVE
 ```
 
-Không đổi tên `K_old` thành `K_new` nhưng giữ nguyên `S_old` rồi gọi là rotation. Nếu raw secret đã lộ, phải **revoke vật liệu cũ**, không chỉ thay ID. Nếu người có secret cũ vẫn được cấp hợp lệ bởi server, họ vẫn có thể tạo MAC.
+Never rename `K_old` to `K_new` while keeping `S_old` and call it rotation. If the raw secret leaked, **revoke the compromised key material**, not just the ID. Anyone holding the old secret can keep forging MACs if the server still honors it.
 
-Một API có thể cho key `RETIRING` trong overlap hữu hạn; `REVOKED` phải bị từ chối **dù MAC đúng toán học**. Không fallback thử mọi key/thuật toán khi signature không khớp key ID được khai.
+An API can allow `RETIRING` keys during a bounded overlap; `REVOKED` must be rejected **even when the MAC is mathematically valid**. Never fall back to trying every key/algorithm when a signature fails to match the declared key ID.
 
-### 6.3. Chọn key khi retry và tránh nhầm idempotency
+### 6.3. Selecting Keys on Retries and Avoiding Idempotency Confusion
 
-Với một business operation có `Idempotency-Key=OP`, attempt 1 và attempt 2 có thể dùng credential khác nhau do rotation:
+For a business operation with `Idempotency-Key=OP`, attempt 1 and attempt 2 may use different credentials due to rotation:
 
 ```text
 Attempt 1: (keyId=K_old, secret=S_old), timestamp=T1, nonce=N1
 Attempt 2: (keyId=K_new, secret=S_new), timestamp=T2, nonce=N2
 
-Cùng authenticated client principal, cùng OP, cùng method/URI/body.
+Same authenticated client principal, same OP, same method/URI/body.
 ```
 
-Hệ thống cần:
+The system must:
 
-- Ký lại **cả keyId, timestamp, nonce** của attempt mới bằng secret tương ứng.
-- Nonce scope theo `(audience, authenticatedPrincipal, nonce)` để không cho replay cũ được tính như key namespace mới chỉ vì đổi key ID.
-- Business idempotency scope theo **principal/audience/OP và fingerprint ổn định**, không đơn thuần theo key ID, để tránh tạo payout hai lần.
-- Xác thực/authorization **lại ở mỗi attempt**, kể cả khi kết quả của OP đã được lưu.
-- Không tự retry POST tạo tiền khi API không có cơ chế idempotency/reconciliation đáng tin.
+- Re-sign **keyId, timestamp, and nonce** for the new attempt with its matching secret.
+- Scope nonces by `(audience, authenticatedPrincipal, nonce)` so rotating key IDs never grants a fresh replay namespace for old nonces.
+- Scope business idempotency by **principal/audience/OP and a stable request fingerprint**, not merely by key ID, preventing duplicate payouts.
+- Re-authenticate and re-authorize **each attempt**, even when OP's result is already stored.
+- Never auto-retry payout-creating POSTs without reliable idempotency/reconciliation.
 
-### 6.4. Khi nghi ngờ secret đã bị nhúng vào ID hoặc rò qua log
+### 6.4. When a Secret Was Embedded in an ID or Leaked via Logs
 
-Đây là một **credential exposure incident**, không chỉ là lỗi đặt tên. Các bước phản ứng phù hợp theo quy trình tổ chức:
+This is a **credential exposure incident**, not just a naming bug. Appropriate response steps per organizational policy:
 
-- **Ngừng tạo ID từ secret**, chặn code/config phát sinh thêm secret-in-ID.
-- **Revoke và thay raw secret thực tế** có nguy cơ bị lộ; cấp `keyId` opaque mới độc lập.
-- Giới hạn quyền truy cập vào các log, trace, support ticket, export/backup có chứa ID cũ; áp dụng chính sách xử lý dữ liệu nhạy cảm và retention.
-- Điều tra request giả mạo, key lookup bất thường, tenant/action bị truy cập và dấu hiệu replay hay side effect.
-- Cập nhật SDK/gateway/registry, có rollout hỗ trợ migration với deadline rõ.
-- Không tuyên bố đã khắc phục chỉ vì **xóa prefix**, **hash lại key ID cũ** hoặc **rotate tên** nhưng vẫn dùng secret bị lộ.
+- **Stop generating IDs from secrets**, blocking code/config that emits secret-in-ID.
+- **Revoke and rotate the actual raw secrets** at risk of exposure; issue new independent opaque `keyId`s.
+- Restrict access to logs, traces, support tickets, and exports/backups containing old IDs; apply sensitive-data and retention policies.
+- Investigate forged requests, anomalous key lookups, accessed tenants/actions, and signs of replay or side effects.
+- Update SDKs/gateways/registries with an explicit migration rollout deadline.
+- Never declare the incident resolved merely by **stripping a prefix**, **hashing the old key ID**, or **rotating the name** while keeping the exposed secret.
 
-**Không in secret nghi ngờ bị lộ vào báo cáo để chứng minh lỗi.** Dùng mã sự cố, key record ID đã redacted và audit trong kênh được cấp quyền.
+**Never paste suspected-compromised secrets into incident reports to prove the bug.** Reference incident IDs, redacted key record IDs, and privileged audit channels.
 
-## 7. Java 17: cấp key ID và HMAC secret độc lập, xác minh qua registry
+## 7. Java 17: Issuing Independent Key ID and HMAC Secret, Verifying via Registry
 
-Chương trình `KeyIdNoSecretDemo.java` bên dưới chỉ dùng **JDK 17+**. Nó tạo **mỗi key ID và raw secret từ hai lần gọi CSPRNG độc lập**, lưu bản ghi registry, ký request theo `keyid-separated-v1` rồi xác minh bằng **secret được tra qua ID**, không lấy secret từ nội dung ID.
+The `KeyIdNoSecretDemo.java` program below uses **JDK 17+ only**. It generates **each key ID and raw secret via two independent CSPRNG calls**, stores registry records, signs requests per `keyid-separated-v1`, and verifies using **the secret looked up by ID**—never extracting secrets from ID contents.
 
-Kịch bản:
+Scenarios:
 
-1. Cấp credential `ACTIVE`: `kid_<22 Base64URL chars>` từ 16 byte ngẫu nhiên, **secret 32 byte riêng**.
-2. Tạo operation `POST /v1/payouts?tenant=merchant-42`, có một Idempotency-Key và body snapshot.
-3. Client ký bằng secret; server tra `(audience, clientId, keyId)`, tự tính SHA-256 body và HMAC, so sánh raw MAC bytes.
-4. Replay nguyên signed attempt bị chặn bởi nonce giả lập.
-5. **Sửa key ID sau khi ký** nhưng giữ MAC cũ: signature không khớp.
-6. Cấp key mới với ID mới/secret mới, ký lại thành một attempt mới; verifier có thể xác thực.
-7. Thu hồi key cũ; một request được ký đúng bằng secret cũ vẫn bị từ chối theo **key status**.
-8. Hai client có thể có **cùng văn bản key ID** nhưng dùng hai secret/namespace khác nhau; sửa `clientId` trong request không làm chữ ký cũ được chấp nhận.
-9. MAC hợp lệ cho tenant ngoài quyền vẫn bị **authorization từ chối**.
+1. Issue `ACTIVE` credential: `kid_<22 Base64URL chars>` from 16 random bytes, **separate 32-byte secret**.
+2. Create operation `POST /v1/payouts?tenant=merchant-42` with an Idempotency-Key and body snapshot.
+3. Client signs with secret; server looks up `(audience, clientId, keyId)`, computes body SHA-256 and HMAC, and compares raw MAC bytes.
+4. Replaying the exact signed attempt is blocked by the simulated nonce store.
+5. **Altering key ID post-sign** while keeping the old MAC: signature mismatches.
+6. Issue new key with new ID/new secret and re-sign a new attempt; verifier authenticates it.
+7. Revoke old key; requests validly signed with the old secret are rejected per **key status**.
+8. Two clients can hold **the same key ID text** with different secrets/namespaces; changing `clientId` in the request does not make the old signature pass.
+9. Valid MAC targeting an unauthorized tenant is rejected by **authorization**.
 
-**Giới hạn:** Đây là mô phỏng trong một JVM, không phải HTTP server hoặc payment system. Registry và nonce store chỉ ở RAM; chưa có TTL, atomicity xuyên node, persistence, key manager thực, duplicate HTTP header parser, business transaction hay Idempotency-Key result store. **Không được đưa trực tiếp code demo vào production.**
+**Limitations:** This is a single-JVM simulation, not an HTTP server or payment system. Registry and nonce store live in RAM without TTLs, cross-node atomicity, persistence, a real key manager, a duplicate HTTP header parser, business transactions, or an Idempotency-Key result store. **Never deploy demo code directly into production.**
 
-### 7.1. Mã nguồn hoàn chỉnh
+### 7.1. Complete Source Code
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -591,7 +591,7 @@ public final class KeyIdNoSecretDemo {
         OUTSIDE_WINDOW, BAD_MAC, REPLAYED, FORBIDDEN
     }
 
-    // Mô phỏng registry chỉ trong JVM, không phải secret manager thật.
+    // In-JVM simulated registry only; not a real secret manager.
     static final class Registry {
         private final ConcurrentMap<KeyRef, Credential> credentials =
                 new ConcurrentHashMap<>();
@@ -605,7 +605,7 @@ public final class KeyIdNoSecretDemo {
                 byte[] idBytes = new byte[16];
                 byte[] secretBytes = new byte[32];
 
-                // HAI buffer ngẫu nhiên độc lập.
+                // TWO independent random buffers.
                 rng.nextBytes(idBytes);
                 rng.nextBytes(secretBytes);
 
@@ -615,7 +615,7 @@ public final class KeyIdNoSecretDemo {
                         Status.ACTIVE);
                 KeyRef ref = new KeyRef(audience, clientId, keyId);
 
-                // Cấm ghi đè credential nếu ID bất ngờ trùng.
+                // Forbid overwriting credential if ID unexpectedly collides.
                 Credential previous =
                         credentials.putIfAbsent(ref, credential);
 
@@ -623,8 +623,8 @@ public final class KeyIdNoSecretDemo {
                 Arrays.fill(secretBytes, (byte) 0);
 
                 if (previous == null) {
-                    // Trong ứng dụng thật chỉ provision secret qua
-                    // kênh bảo vệ và lưu ref ở credential registry.
+                    // In real apps, provision secret over a protected
+                    // channel and store only a ref in the registry.
                     return credential;
                 }
             }
@@ -652,7 +652,7 @@ public final class KeyIdNoSecretDemo {
         }
     }
 
-    // Chỉ mô phỏng claim trong một JVM: không TTL, failover hay multi-node.
+    // Simulates single-JVM claim only: no TTL, failover, or multi-node.
     static final class DemoNonceStore {
         private final Set<String> used =
                 ConcurrentHashMap.newKeySet();
@@ -731,7 +731,7 @@ public final class KeyIdNoSecretDemo {
                 "keyid-separated-v1",
                 AUDIENCE,
                 op.clientId(),
-                op.keyId(), // Đúng ID; không chứa rawSecret.
+                op.keyId(), // Exact ID; contains no rawSecret.
                 op.method(),
                 op.rawTarget(),
                 op.contentType(),
@@ -739,7 +739,7 @@ public final class KeyIdNoSecretDemo {
                 op.idempotencyKey(),
                 a.timestamp(),
                 a.nonce());
-        // 12 dòng UTF-8, LF, không LF cuối.
+        // 12 UTF-8 lines, LF-delimited, no trailing LF.
     }
 
     static byte[] hmac(byte[] rawSecret, String canonicalText)
@@ -781,7 +781,7 @@ public final class KeyIdNoSecretDemo {
             validateAttempt(received);
             Operation op = received.operation();
 
-            // clientId/keyId là UNTRUSTED LOOKUP HINTS cho tới khi MAC đúng.
+            // clientId/keyId are UNTRUSTED LOOKUP HINTS until MAC passes.
             KeyRef ref = new KeyRef(AUDIENCE, op.clientId(), op.keyId());
             Credential registered = registry.lookup(ref);
             if (registered == null
@@ -812,13 +812,13 @@ public final class KeyIdNoSecretDemo {
                 return Verdict.BAD_MAC;
             }
 
-            // Nonce scope theo authenticated principal, KHÔNG chỉ keyId.
+            // Nonce scoped by authenticated principal, NOT solely keyId.
             if (!nonceStore.claim(
                     registered.clientId(), received.nonce())) {
                 return Verdict.REPLAYED;
             }
 
-            // Giả lập authorization: chỉ được tenant merchant-42.
+            // Simulated authorization: allowed only for tenant merchant-42.
             if (!"/v1/payouts?tenant=merchant-42"
                     .equals(op.rawTarget())) {
                 return Verdict.FORBIDDEN;
@@ -853,7 +853,7 @@ public final class KeyIdNoSecretDemo {
         Credential first = registry.issue(AUDIENCE, CLIENT, random);
         Credential rotated = registry.issue(AUDIENCE, CLIENT, random);
 
-        // Chỉ in PUBLIC ID; không in/encode secret cho log.
+        // Print ONLY PUBLIC ID; never print/encode secret in logs.
         System.out.println("Opaque ID syntax valid: "
                 + KEY_ID.matcher(first.keyId()).matches());
 
@@ -871,7 +871,7 @@ public final class KeyIdNoSecretDemo {
         System.out.println("Same signed attempt replay: "
                 + verify(attempt1, registry, clock, nonceStore));
 
-        // Sửa ID nhưng giữ body/nonce/timestamp/MAC cũ.
+        // Alter ID while keeping old body/nonce/timestamp/MAC.
         Operation replacedKey =
                 withCredential(op, CLIENT, rotated.keyId());
         SignedAttempt tampered = new SignedAttempt(
@@ -880,7 +880,7 @@ public final class KeyIdNoSecretDemo {
         System.out.println("Changed keyId, old MAC: "
                 + verify(tampered, registry, clock, nonceStore));
 
-        // Ký lại bằng secret MỚI và keyId MỚI.
+        // Re-sign using NEW secret and NEW keyId.
         Operation rotatedOp =
                 withCredential(op, CLIENT, rotated.keyId());
         SignedAttempt attempt2 =
@@ -891,15 +891,15 @@ public final class KeyIdNoSecretDemo {
                 + op.idempotencyKey()
                     .equals(rotatedOp.idempotencyKey()));
 
-        // Client vẫn ký được bằng secret cũ về mặt toán học,
-        // nhưng credential REVOKED phải bị từ chối.
+        // Client can still compute valid math MAC with old secret,
+        // yet REVOKED credential must be rejected.
         registry.revoke(new KeyRef(AUDIENCE, CLIENT, first.keyId()));
         SignedAttempt afterRevocation =
                 sign(op, first, clock, random);
         System.out.println("Revoked key rejected: "
                 + verify(afterRevocation, registry, clock, nonceStore));
 
-        // Mô phỏng hai client dùng cùng TEXT keyId nhưng secret khác.
+        // Simulate two clients sharing the same keyId TEXT yet distinct secrets.
         byte[] otherSecret = new byte[32];
         random.nextBytes(otherSecret);
         registry.registerForTest(new Credential(
@@ -915,8 +915,8 @@ public final class KeyIdNoSecretDemo {
         System.out.println("Changed clientId, old MAC: "
                 + verify(alteredClient, registry, clock, nonceStore));
 
-        // MAC có thể đúng nhưng authenticated principal không có quyền
-        // thực thi trên tenant khác.
+        // MAC may be valid yet authenticated principal lacks permission
+        // to act on a different tenant.
         Operation forbidden = withTarget(
                 rotatedOp, "/v1/payouts?tenant=merchant-99");
         SignedAttempt signedForbidden =
@@ -927,7 +927,7 @@ public final class KeyIdNoSecretDemo {
 }
 ```
 
-Kết quả kỳ vọng (key ID và signature cụ thể luôn khác khi sinh lại):
+Expected output (specific key IDs and signatures differ on each run):
 
 ```text
 Opaque ID syntax valid: true
@@ -941,9 +941,9 @@ Changed clientId, old MAC: BAD_MAC
 Valid MAC, unauthorized tenant: FORBIDDEN
 ```
 
-### 7.2. Vì sao ví dụ này **không thể** vô tình tạo key ID từ secret?
+### 7.2. Why Can This Example **Never** Accidentally Derive Key ID from Secret?
 
-Trong `Registry.issue`, hai output được sinh riêng:
+In `Registry.issue`, the two outputs are generated separately:
 
 ```java
 byte[] idBytes = new byte[16];
@@ -957,128 +957,128 @@ Credential credential = new Credential(
         audience, clientId, keyId, secretBytes, Status.ACTIVE);
 ```
 
-**Không có biểu thức nào lấy `secretBytes` để tạo `keyId`.** `keyId` chỉ phụ thuộc `idBytes`, còn `rawSecret` chỉ dùng khi tính HMAC. Registry là cầu nối duy nhất giữa hai dữ liệu, không phải phép biến đổi mật mã công khai của secret.
+**No expression reads `secretBytes` to compute `keyId`.** `keyId` depends solely on `idBytes`, while `rawSecret` is used solely for HMAC computation. The registry is the sole bridge between the two values—never a public cryptographic transform of the secret.
 
-`putIfAbsent` ngăn hai credential trùng composite key ghi đè nhau trong mô phỏng một JVM. Nếu ID trùng, ví dụ sinh ID/secret mới và thử lại. Production phải có uniqueness ở storage có consistency thích hợp.
+`putIfAbsent` prevents two credentials sharing a composite key from overwriting each other in a single-JVM simulation. On collision, the example generates a new ID/secret and retries. Production must enforce uniqueness in storage with appropriate consistency.
 
-### 7.3. Đổi key ID phải làm MAC fail, kể cả khi key đã tồn tại
+### 7.3. Swapping Key ID Must Fail MAC, Even If the Key Exists
 
-`tampered` sửa **keyId sang một credential ACTIVE khác** nhưng giữ nguyên signature của attempt trước. Verifier:
+`tampered` swaps **`keyId` to another ACTIVE credential** while retaining the previous attempt's signature. The verifier:
 
-1. Tra **secret khác** qua ID mới.
-2. Dựng lại canonical có **ID mới**.
-3. Tính HMAC, đối chiếu raw MAC bằng `MessageDigest.isEqual`.
-4. Trả `BAD_MAC`, không claim nonce và không thực hiện business effect.
+1. Looks up **a different secret** via the new ID.
+2. Rebuilds the canonical string containing the **new ID**.
+3. Computes HMAC and compares raw MACs via `MessageDigest.isEqual`.
+4. Returns `BAD_MAC`, claims no nonce, and executes no business effect.
 
-Trong thực hành, có thể thêm một test fixture **không dùng production** cho hai ID cố tình trỏ đến **cùng raw secret** để kiểm tra tính ràng buộc: sau khi đổi ID và giữ MAC cũ, signature **vẫn phải fail** vì chuỗi canonical thay đổi. Test này giúp phát hiện lỗi “forgot to sign keyId” nhưng không phải lý do cấp cùng secret cho nhiều key.
+In practice, you can add a **non-production test fixture** where two IDs intentionally point to the **same raw secret** to verify binding: after swapping IDs while keeping the old MAC, the signature **must still fail** because the canonical string changed. That test catches "forgot to sign keyId" bugs without justifying shared secrets across real keys.
 
-### 7.4. Secret được clone không có nghĩa zeroization tuyệt đối
+### 7.4. Cloning Secrets Does Not Mean Complete Zeroization
 
-`Credential` clone `rawSecret[]` khi khởi tạo và trả bản sao ở getter để tránh caller sửa mảng gốc. `Registry.issue` xóa **buffer tạm** sau khi copy vào record. Điều đó giảm một số đường lưu bản sao nhưng **không bảo đảm** không còn byte secret trong JVM heap, GC, crash dump hoặc JCA provider internals.
+`Credential` clones `rawSecret[]` at construction and returns a copy in its getter to stop callers from mutating the underlying array. `Registry.issue` zeroes **temporary buffers** after copying into the record. That reduces stray copies, yet **does not guarantee** secret bytes vanish from the JVM heap, GC, crash dumps, or JCA provider internals.
 
-Ứng dụng thực phải giảm thời gian sống của secret, giới hạn quyền đọc, quản lý key qua secret manager/KMS phù hợp, tránh log/serialize debug object chứa key bytes và có kế hoạch revoke. Không in `credential.toString()` nếu record chứa field secret.
+Real applications must minimize secret lifetime, restrict read permissions, manage keys through an appropriate secret manager/KMS, avoid logging/serializing debug objects containing key bytes, and maintain a revocation plan. Never print `credential.toString()` if a record holds a secret field.
 
-### 7.5. Các giới hạn có chủ đích
+### 7.5. Intentional Limitations
 
-`DemoNonceStore` chỉ là `ConcurrentHashMap.newKeySet()`, **không có TTL hoặc tính nhất quán phân tán**. Production cần atomic claim (ví dụ kho dùng chung với TTL đủ che phủ cửa sổ timestamp), xử lý lỗi store theo fail-closed và phân tích failover/multi-region.
+`DemoNonceStore` is merely `ConcurrentHashMap.newKeySet()`, **lacking TTLs and distributed consistency**. Production needs atomic claims (e.g., a shared store with TTLs covering the full timestamp window), fail-closed store error handling, and failover/multi-region analysis.
 
-`validateOperation` kiểm tra các trường đã tách trong Java, **không phải HTTP parser**. API thật phải chặn duplicate `Authorization` hoặc `X-Key-Id`, header smuggling, invalid framing, Content-Encoding không hỗ trợ và proxy rewrite; chỉ nhận những byte method/URI/body đã thống nhất ở trust boundary.
+`validateOperation` checks already-extracted Java fields and is **not an HTTP parser**. Real APIs must block duplicate `Authorization` or `X-Key-Id` headers, header smuggling, invalid framing, unsupported `Content-Encoding`, and proxy rewrites, accepting only method/URI/body bytes agreed upon at the trust boundary.
 
-Ví dụ có Idempotency-Key trong MAC, nhưng **không có idempotency store hay transaction**. `ACCEPTED` chỉ là kết quả của authentication/replay/authorization minh họa; nó **không** chứng minh một payout đã được tạo đúng một lần. Không tự retry POST tạo tiền nếu thiếu contract idempotency/reconciliation.
+The example includes `Idempotency-Key` in the MAC, yet implements **no idempotency store or transaction**. `ACCEPTED` is merely the result of the illustrative authentication/replay/authorization checks; it **does not** prove a payout was created exactly once. Never auto-retry payout-creating POSTs without an idempotency/reconciliation contract.
 
-## 8. Khi một SDK hoặc gateway tự sinh key ID sai cách
+## 8. When an SDK or Gateway Self-Generates Key IDs Improperly
 
-### 8.1. Review luồng provisioning, không chỉ output
+### 8.1. Review Provisioning Data Flows, Not Only Outputs
 
-Một bài kiểm tra tĩnh kiểu `keyId.length() == 26` **không thể** chứng minh ID độc lập với secret. Nếu SDK sinh key ID bằng cách lấy 16 byte đầu secret rồi Base64URL, kết quả **vẫn đúng 22 ký tự** và nhìn rất ngẫu nhiên.
+A static check like `keyId.length() == 26` **cannot** prove the ID is independent of the secret. If an SDK creates a key ID by taking the first 16 bytes of the secret and Base64URL-encoding them, the output **still has 22 characters** and looks completely random.
 
-Vì vậy, cần review **nguồn dữ liệu**:
+Therefore, inspect the **data origin**:
 
 ```text
-Đúng:
+Right:
   CSPRNG --(16 bytes)--> idBytes --------> public keyId
      |
      +----(32 bytes)--> secretBytes ------> protected secret store
 
-Sai:
+Wrong:
   CSPRNG --(32 bytes)--> secretBytes --+--> HMAC key
                                       +--> first16/hex/base64/hash --> keyId
 ```
 
-Cần kiểm tra code ở các lớp:
+Inspect code across all layers:
 
-- Credential-issuing service, provisioning scripts và import/migration job.
-- SDK sinh key ID lúc bootstrap (có thể chạy cả trên mobile/agent/CI).
-- Key manager tự đặt `kid` từ object khác, chẳng hạn access token hoặc secret manager payload.
-- Gateway/plugin tự tạo identifier từ secret để “tránh lưu mapping”.
-- Các template cấu hình, IaC, môi trường demo/test được copy sang production.
+- Credential-issuing services, provisioning scripts, and import/migration jobs.
+- SDKs generating key IDs at bootstrap (including mobile, agents, and CI).
+- Key managers deriving `kid` from another object, such as an access token or secret manager payload.
+- Gateways/plugins deriving an identifier from the secret to "avoid storing a mapping."
+- Configuration templates, IaC, and demo/test environments copied into production.
 
-Một yêu cầu kiểm thử kiến trúc: **không có data flow từ raw secret sang trường public `keyId`**, kể cả qua `Base64`, substring, hash, UUID from secret, encryption hay một helper “fingerprint”. Chỉ được có **lookup mapping nội bộ** từ ID tới secret reference.
+An architectural verification requirement: **zero data flow from raw secret into the public `keyId` field**, whether via `Base64`, substrings, hashes, secret-derived UUIDs, encryption, or a "fingerprint" helper. Only an **internal lookup mapping** from ID to secret reference is allowed.
 
-### 8.2. Khi key ID là chuỗi có cấu trúc
+### 8.2. When Key IDs Are Structured Strings
 
-Có tổ chức muốn key ID mang prefix như `kid_live_`, `kid_test_` hay mã region. Điều đó **không đồng nghĩa nhúng secret** nếu prefix là metadata công khai không nhạy cảm và phần còn lại là ID độc lập:
+Some organizations want key IDs carrying prefixes like `kid_live_`, `kid_test_`, or region codes. That **does not constitute secret embedding** if the prefix is non-sensitive public metadata and the remainder is an independent ID:
 
 ```text
-Có thể chấp nhận theo chính sách:
+Acceptable per policy:
   kid_live_<opaque-random-id>
   kid_test_<opaque-random-id>
 
-Không chấp nhận:
+Unacceptable:
   kid_live_<raw-secret>
   kid_live_<base64-secret>
   kid_live_<first-8-secret-bytes>
 ```
 
-Tuy nhiên việc encode region/client/tenant vào ID có thể làm lộ metadata, gây coupling và kéo theo nhu cầu đổi ID khi di chuyển hạ tầng. Với bài này, prefix `kid_` đơn giản được ưu tiên; audience/client/status nằm trong registry.
+However, encoding region/client/tenant in the ID leaks metadata, creates coupling, and forces ID churn during infrastructure migrations. In this lesson, a plain `kid_` prefix is preferred while audience/client/status reside in the registry.
 
-**Một kiểm tra format không bảo đảm bí mật:** chuỗi `kid_live_...` nhìn “đúng chuẩn” vẫn có thể chứa encoded secret ở phần sau. Phải review **quy trình sinh** chứ không chỉ regex.
+**A format check never guarantees secrecy:** a well-formed `kid_live_...` string could still encode a secret in its suffix. Review the **generation pipeline**, not just the regex.
 
-### 8.3. ID đến từ vendor hoặc secret manager
+### 8.3. IDs Originating from Vendors or Secret Managers
 
-Một cloud KMS/secret manager có thể cung cấp **key resource ID, ARN, version ID hoặc handle**. Những thứ đó thông thường **không phải raw key material**, nhưng không mặc nhiên thích hợp để gửi trong header công khai:
+A cloud KMS/secret manager may provide a **key resource ID, ARN, version ID, or handle**. While these are typically **not raw key material**, they are not automatically suitable for public headers:
 
-- Có thể lộ tài khoản cloud, region, tên dự án/tenant và cấu trúc nội bộ.
-- Có thể bị dùng để gọi API quản lý khóa nếu identity/permission khác bị cấu hình sai.
-- Có thể đổi semantics khi migrate provider, tài khoản hoặc version.
-- Một số sản phẩm có "access key ID" đi kèm "secret access key"; đây là **hai giá trị khác nhau** và không được gộp làm một.
+- They can reveal cloud account IDs, regions, project/tenant names, and internal layouts.
+- They could be abused to call key management APIs if another identity/permission is misconfigured.
+- Semantics can change across provider, account, or version migrations.
+- Some products pair an "access key ID" with a "secret access key"; these are **two distinct values** and must never be conflated.
 
-Thiết kế tốt là phát hành **public opaque keyId của ứng dụng** và ánh xạ nội bộ tới locator cloud; key manager giữ secret/cryptographic operation dưới quyền hạn thích hợp. Nếu thực sự chọn vendor handle làm public ID, phải review metadata disclosure và hợp đồng tích hợp, nhưng **không được đưa secret bytes vào handle**.
+Good design issues an **application-level public opaque `keyId`** mapped internally to the cloud locator, while the key manager guards secrets/cryptographic operations under tight permissions. If you do expose a vendor handle as a public ID, review metadata disclosure and integration contracts, and **never embed secret bytes in the handle**.
 
-### 8.4. Một số phản ứng sai khi phát hiện vấn đề
+### 8.4. Wrong Responses Upon Discovering the Issue
 
-| Phản ứng sai | Vì sao chưa an toàn? | Phản ứng đúng |
+| Wrong response | Why unsafe? | Right response |
 | --- | --- | --- |
-| Đổi tên ID nhưng vẫn dùng secret từng xuất hiện trong log | Người đã biết raw secret vẫn ký được. | Revoke/rotate secret thật; phát ID mới độc lập. |
-| Hash ID cũ (vốn là Base64 secret) rồi coi như xong | ID mới không chứa raw secret, nhưng **secret cũ đã có thể lộ**. | Thay key material và xử lý dữ liệu bị phơi bày. |
-| Xóa một dashboard, bỏ qua log backups | Các bản sao đã tồn tại vẫn có thể bị đọc. | Điều tra phạm vi exposure, phân quyền, retention, audit. |
-| Giảm quyền của key nhưng không revoke | Kẻ biết secret có thể tiếp tục ký trong phạm vi còn lại. | Revoke nếu credential đã lộ; cấp lại quyền tối thiểu. |
-| Đặt ID vào TLS rồi coi nó là secret | TLS chỉ bảo vệ đường truyền, không ngăn server/telemetry lưu ID. | Không nhúng secret và redaction theo tuyến xử lý. |
-| Đổi `clientId` nhưng giữ credential cũ | Có thể vẫn tạo MAC nếu registry còn chấp nhận alias. | Thu hồi mapping/key đúng, test negative cases. |
+| Rename the ID while keeping the secret that appeared in logs | Anyone who saw the raw secret can still sign. | Revoke/rotate the actual secret; issue a new independent ID. |
+| Hash the old ID (which was Base64 secret) and call it fixed | The new ID omits the raw secret, yet **the old secret was already exposed**. | Replace key material and triage exposed data. |
+| Delete one dashboard while ignoring log backups | Existing copies remain readable. | Scope exposure, tighten access control, retention, and audits. |
+| Narrow the key's permissions without revoking | Holders of the secret can still sign within remaining scope. | Revoke if credential was exposed; reissue least privilege. |
+| Wrap the ID in TLS and treat it as secret | TLS only protects transit, not server/telemetry storage of IDs. | Never embed secrets; redact across processing paths. |
+| Change `clientId` while retaining the old credential | May still verify MACs if registry allows alias. | Revoke old mapping/key cleanly; add negative tests. |
 
-## 9. Tích hợp key ID với key rotation, replay và authorization
+## 9. Integrating Key ID with Rotation, Replay Protection, and Authorization
 
-### 9.1. Ranh giới xác thực HMAC
+### 9.1. HMAC Authentication Boundary
 
-Quy trình xác minh production thường gồm:
+A production verification pipeline typically follows:
 
 ```text
 HTTP input / Authorization header
     |
     v
-Parse và giới hạn size, duplicate header, grammar, scheme
+Parse and enforce size, duplicate header, grammar, scheme
     |
     v
-Lookup (expectedAudience, clientId, keyId) theo public ID
+Lookup (expectedAudience, clientId, keyId) by public ID
     |
     v
 Credential policy: status, notBefore/notAfter, algorithm, version
     |
     v
-SHA-256(exact body bytes) + reconstruct canonical có keyId
+SHA-256(exact body bytes) + reconstruct canonical containing keyId
     |
     v
-HMAC(raw secret từ protected store, canonical bytes)
+HMAC(raw secret from protected store, canonical bytes)
     |
     v
 MessageDigest.isEqual(expectedRawMac, receivedRawMac)
@@ -1087,155 +1087,152 @@ MessageDigest.isEqual(expectedRawMac, receivedRawMac)
 Timestamp freshness + atomic nonce claim (shared store)
     |
     v
-Authenticated principal từ credential record
+Authenticated principal from credential record
     |
     v
 Authorization (tenant, resource, action, scope)
     |
     v
-Business idempotency/transaction nếu endpoint có side effect
+Business idempotency/transaction if endpoint has side effects
 ```
 
-**Không có bước nào "decode keyId để lấy secret".** Nếu một hệ thống cần decode public key ID thành raw secret để ký/verifier hoạt động, thiết kế đã vi phạm nguyên tắc của bài.
+**At no step does the system "decode `keyId` to get the secret."** Any design needing to decode a public key ID into a raw secret for signing or verification violates this lesson's core principle.
 
-### 9.2. Timing và oracle khi tra key ID
+### 9.2. Timing and Oracles When Looking Up Key ID
 
-Khi key ID không tồn tại, lookup có thể trả nhanh hơn khi nó tồn tại. Trên những hệ thống đặc thù, thời gian phản hồi hoặc mã lỗi có thể cho attacker đoán key IDs hợp lệ. Các biện pháp tùy threat model:
+When a key ID does not exist, lookup may return faster than when it exists. On specialized systems, response times or error codes can let attackers guess valid key IDs. Threat-model-dependent mitigations:
 
-- Giới hạn rate/quota và độ dài ID; không cho tìm kiếm wildcard/substring.
-- Trả lỗi xác thực công khai theo contract, tránh phân biệt “ID tồn tại nhưng MAC sai” với “ID không tồn tại” nếu không cần.
-- Theo dõi thất bại lookup từ nguồn đáng ngờ, không log secret/expected MAC.
-- Bảo vệ registry khỏi bị duyệt toàn bộ hoặc query không có giới hạn.
-- Không dùng delay tùy tiện như một bảo đảm constant-time toàn endpoint.
+- Enforce rate limits/quotas and ID length caps; forbid wildcard/substring searches.
+- Return consistent public authentication errors per contract, avoiding distinguishing "ID exists with wrong MAC" from "ID does not exist" unnecessarily.
+- Monitor lookup failures from suspicious sources without logging secrets or expected MACs.
+- Protect the registry from full scans or unbounded queries.
+- Never rely on arbitrary sleeps as an endpoint-wide constant-time guarantee.
 
-Dù tra key ID có khác biệt thời gian, bước so sánh MAC vẫn phải dùng primitive phù hợp như `MessageDigest.isEqual` trên raw byte MAC, không dùng `String.equals` để đoán prefix MAC.
+Regardless of key-lookup timing differences, MAC comparison itself must use an appropriate primitive like `MessageDigest.isEqual` over raw MAC bytes rather than `String.equals` leaking MAC prefixes.
 
-### 9.3. Proxy/gateway không được biến ID thành đường dẫn secret
+### 9.3. Proxies/Gateways Must Not Turn IDs into Secret File Paths
 
-Một anti-pattern nguy hiểm ở backend:
+A dangerous backend anti-pattern:
 
 ```text
 raw input: keyId = "../../../../prod/secret"
 openFile("/secrets/" + keyId)
 ```
 
-Kể cả `keyId` **không chứa secret**, nó vẫn là **untrusted input** trước authentication. Không đưa ID chưa kiểm tra vào path, SQL, shell command, URL hoặc key-management API theo cách tạo path traversal/injection. Dùng grammar allowlist, prepared query/composite lookup và một storage API bảo vệ.
+Even when `keyId` **contains no secret**, it remains **untrusted input** pre-authentication. Never feed unvalidated IDs into paths, SQL, shell commands, URLs, or key-management APIs enabling path traversal or injection. Enforce an allowlist grammar, parameterized/composite lookups, and protected storage APIs.
 
-Trong ví dụ `kid_[A-Za-z0-9_-]{22}`, dấu `/` và `.` không hợp lệ, nên path traversal đơn giản bị chặn; tuy nhiên **validation không thay access control của secret store**.
+In the `kid_[A-Za-z0-9_-]{22}` example, `/` and `.` are rejected, stopping simple path traversal; still, **input validation never replaces secret-store access controls**.
 
-### 9.4. Key ID không thay thế authorization
+### 9.4. Key ID Never Replaces Authorization
 
-Giả sử key record thuộc principal `payout-worker-prod` được cấp quyền tạo payout cho `merchant-42`. Client có secret đúng vẫn có thể ký:
+Suppose a key record for principal `payout-worker-prod` is authorized to create payouts for `merchant-42`. A client holding the valid secret can still sign:
 
 ```http
 POST /v1/payouts?tenant=merchant-99 HTTP/1.1
 Authorization: HMAC-SHA256 clientId="payout-worker-prod", keyId="<valid-id>", timestamp="<fresh>", nonce="<new>", signature="<valid-mac>"
 ```
 
-Nếu verifier xác thực thành công, principal vẫn **không có quyền** với tenant `merchant-99`. Policy phải xét effective operation và scopes/tenants ở server, không suy quyền từ `keyId` hoặc từ việc MAC đúng.
+Even if the verifier authenticates the request, the principal **lacks authority** for tenant `merchant-99`. Policy must inspect the effective operation and server-side scopes/tenants—never inferring permission from `keyId` or from a valid MAC.
 
-Khi trả stored result của một Idempotency-Key, hệ thống cũng phải xác thực/authorize **attempt hiện tại**, không coi biết operation key hoặc key ID là đủ để xem dữ liệu nhạy cảm.
+When returning a stored result for an `Idempotency-Key`, the system must still authenticate and authorize **the current attempt**, never treating knowledge of an operation key or key ID as sufficient to read sensitive records.
 
-## 10. Ma trận kiểm thử: secret không thể chảy vào key ID
+## 10. Test Matrix: Secrets Cannot Flow into Key IDs
 
-Bộ test cần bao gồm **quy trình sinh**, **định dạng**, **định vị credential**, **HMAC binding** và **đường lộ dữ liệu**. Một unit test `ID != secret` không đủ; Base64 hoặc hash của secret vẫn khác text raw secret.
+Tests must cover **generation**, **formatting**, **credential resolution**, **HMAC binding**, and **exposure paths**. A unit test asserting `ID != secret` is insufficient: Base64 or a hash of the secret already differs from the raw secret text.
 
-| Ca kiểm thử | Cách kiểm tra | Kỳ vọng |
+| Test case | How to check | Expectation |
 | --- | --- | --- |
-| Sinh ID từ CSPRNG riêng | Review `issue`/provisioning data flow | ID dùng **idBytes**, secret dùng **secretBytes** độc lập. |
-| ID dạng Base64(secret) | Đưa implementation sai vào test/migration scanner | Phát hiện và từ chối chính sách sinh ID này. |
-| ID dạng hex(secret) | Review generator | Không chấp nhận ID chứa key material đảo được. |
-| ID chứa 4/8/16 byte đầu của secret | Kiểm tra nguồn ID | Không chấp nhận tiết lộ prefix/suffix của secret. |
-| ID bằng SHA-256(secret) | Static review, đặc biệt với secret yếu | Không dùng symmetric secret digest làm public ID. |
-| ID dạng ciphertext chứa secret | Review protocol/data flow | Không coi encrypted key blob là ID công khai thông thường. |
-| ID hợp lệ | `kid_` + 22 Base64URL chars, canonical decode | Parse được 16 byte identifier, không có secret. |
-| ID có `/`, `.`, whitespace, Unicode | Thử input ngoài allowlist | Reject trước lookup/path/SQL usage. |
-| ID có pad bits noncanonical | Decode/re-encode suffix ID | Reject, không chấp nhận nhiều text cho một ID. |
-| ID rỗng/quá dài | Missing, max-size, regex | Reject; không fallback key mặc định. |
-| Composite lookup | Hai client cùng text keyId | Lookup hai record/secret **khác nhau**. |
-| Staging/prod trùng keyId | Audience khác | Không cross-environment access. |
-| ID chưa tồn tại | HMAC đúng giả lập bằng secret không thuộc registry | Reject, không thử key dự phòng ngẫu nhiên. |
-| ID được thay sau ký | Thay `keyId`, giữ signature cũ | BAD_MAC hoặc reject credential, không tiếp tục. |
-| Hai IDs trỏ cùng secret do lỗi test | Thay ID nhưng giữ MAC | MAC vẫn fail vì keyId **đã được ký**. |
-| Thay clientId sau ký | Tra record client khác | Reject, không dùng secret client gốc. |
-| Key `REVOKED` | Sign bằng secret cũ nhưng registry revoked | Reject, kể cả timestamp fresh/MAC toán học đúng. |
-| Key `RETIRING` sau deadline | Hết overlap | Reject theo key policy. |
-| Rotation đúng | ID mới + secret mới độc lập | Sign/verify với record mới; không fallback. |
-| Timestamp ngoài cửa sổ | MAC có thể đúng | Reject freshness. |
-| Replay signed attempt | Cùng nonce đã claim | Reject qua shared nonce store. |
-| Store nonce không khả dụng | Không thể xác nhận claim | Fail closed, không xử lý business. |
-| Retry với keyId mới | Same operation/Idempotency-Key, nonce/MAC mới | Xác thực credential mới; business dedup theo principal. |
-| Tenant ngoài quyền | MAC đúng | Authorization từ chối theo policy. |
-| Gateway sửa URI/body | Signed bytes khác | MAC fail hoặc verify tại trust boundary đúng. |
-| Gateway thay Authorization | Scheme/ID/signature mất hoặc đổi | Reject hoặc delegation được thiết kế rõ. |
-| Logs/APM chứa raw Authorization | Quét/test telemetry | Không cho lộ header/secret, dùng redaction. |
-| Secret trong error/debug representation | Kiểm tra exceptions, record toString, JSON serializer | Không serialize raw key material. |
-| Multi-node credential registry | Cùng ID nhưng status khác giữa node | Test rollout/invalidations, không chấp nhận revoked record. |
-| Database collision khi provision | Cấp đồng thời cùng namespace ID | Unique constraint/atomic create ngăn overwrite. |
+| Generate ID from separate CSPRNG call | Review `issue`/provisioning data flow | ID uses `idBytes`; secret uses independent `secretBytes`. |
+| ID as `Base64(secret)` | Run broken generator against test/migration scanner | Detected and rejected by ID-generation policy. |
+| ID as `hex(secret)` | Review generator | Disallow IDs containing reversible key material. |
+| ID contains first 4/8/16 bytes of secret | Inspect ID origin | Disallow leaking any secret prefix/suffix. |
+| ID as `SHA-256(secret)` | Static review, especially with weak secrets | Disallow symmetric secret digests as public IDs. |
+| ID as ciphertext carrying secret | Review protocol/data flow | Never treat encrypted key blobs as routine public IDs. |
+| Valid ID | `kid_` + 22 Base64URL chars, canonical decode | Parses 16-byte identifier with zero secret data. |
+| ID with `/`, `.`, whitespace, Unicode | Send out-of-allowlist input | Reject before lookup/path/SQL usage. |
+| ID with noncanonical pad bits | Decode/re-encode ID suffix | Reject; disallow multiple texts for one ID. |
+| Empty/oversized ID | Missing, max-size, regex | Reject; never fall back to default key. |
+| Composite lookup | Two clients share the same keyId text | Look up two **distinct** records/secrets. |
+| Staging/prod sharing keyId | Different audiences | Zero cross-environment access. |
+| Non-existent ID | Simulated valid HMAC with secret outside registry | Reject; never try arbitrary fallback keys. |
+| ID altered post-sign | Change `keyId`, keep old signature | `BAD_MAC` or credential reject; halt processing. |
+| Two IDs pointing to same secret via test bug | Swap ID while keeping MAC | MAC still fails because `keyId` **is signed**. |
+| Change `clientId` post-sign | Look up another client's record | Reject; never use original client's secret. |
+| `REVOKED` key | Sign with old secret while registry revoked | Reject despite fresh timestamp and valid math MAC. |
+| `RETIRING` key past deadline | Overlap expired | Reject per key policy. |
+| Proper rotation | New ID + new independent secret | Sign/verify with new record; no fallback. |
+| Timestamp outside window | MAC may be valid | Reject freshness. |
+| Replay signed attempt | Same claimed nonce | Reject via shared nonce store. |
+| Nonce store unavailable | Cannot verify claim | Fail closed; execute no business logic. |
+| Retry with new `keyId` | Same operation/Idempotency-Key, new nonce/MAC | Authenticate new credential; deduplicate business side effects per principal. |
+| Unauthorized tenant | Valid MAC | Authorization denies per policy. |
+| Gateway alters URI/body | Signed bytes differ | MAC fails or verify at proper trust boundary. |
+| Gateway modifies `Authorization` | Scheme/ID/signature stripped or altered | Reject or apply explicit designed delegation. |
+| Logs/APM capture raw `Authorization` | Scan/test telemetry | No header/secret leaks; enforce redaction. |
+| Secret in error/debug output | Inspect exceptions, `record.toString()`, JSON serializers | Never serialize raw key material. |
+| Multi-node credential registry | Same ID has differing status across nodes | Test rollout/invalidation; never accept revoked records. |
+| Database collision during provisioning | Concurrent issuance in same namespace | Unique constraint/atomic create prevents overwrite. |
 
-### 10.1. Test vector HMAC giữa nhiều SDK
+### 10.1. Cross-SDK HMAC Test Vectors
 
-Để Java, Go, Node.js hoặc một gateway tự kiểm chứng có cùng contract, có thể công bố **fixture với secret giả**:
+So Java, Go, Node.js, or an independent gateway can verify identical contracts, publish **fixtures with fake secrets**:
 
-- `audience`, `clientId`, `keyId` **opaque độc lập** với secret giả.
-- Raw secret test (hex/Base64URL) **chỉ trong test vector**; không sử dụng production secret.
-- Method, raw request-target, Content-Type và exact body bytes.
-- Idempotency-Key, timestamp, nonce và body SHA-256.
-- Canonical request **12 dòng UTF-8**, LF không LF cuối.
-- HMAC-SHA256 raw 32 bytes và signature Base64URL không padding 43 ký tự.
-- Negative vectors: đổi `keyId`, đổi `clientId`, sai audience, key revoked, đổi URI/body, replay nonce và idempotency conflict.
+- **Independent opaque** `audience`, `clientId`, and `keyId` unrelated to the fake secret.
+- Raw test secret (hex/Base64URL) **strictly for test vectors**; never use production secrets.
+- Method, raw request-target, Content-Type, and exact body bytes.
+- Idempotency-Key, timestamp, nonce, and body SHA-256.
+- Canonical request of **12 UTF-8 lines**, LF-delimited with no trailing LF.
+- Raw 32-byte HMAC-SHA256 and 43-char unpadded Base64URL signature.
+- Negative vectors: swapped `keyId`, swapped `clientId`, wrong audience, revoked key, altered URI/body, replayed nonce, and idempotency conflict.
 
-Đối chiếu khác biệt theo thứ tự: **raw secret đúng record → canonical bytes → body hash → algorithm → signature encoding → HTTP gateway/transport**. Không dùng việc key ID “trông khớp” làm bằng chứng raw secret đúng.
+Debug mismatches in order: **exact record raw secret → canonical bytes → body hash → algorithm → signature encoding → HTTP gateway/transport**. Never take a "matching-looking" key ID as proof the raw secret matches.
 
-## 11. Bài thực hành
+## 11. Hands-On Exercise
 
-Thiết kế một credential-issuing service và HMAC verifier cho endpoint `POST /v1/payouts?tenant={tenantId}`:
+Design a credential-issuing service and HMAC verifier for endpoint `POST /v1/payouts?tenant={tenantId}`:
 
-1. **Định nghĩa bất biến:** public key ID độc lập với shared secret, không xuất phát từ raw secret, encoded secret, hash của symmetric secret, prefix/suffix hay token chứa secret.
-2. **Viết generator:** tạo 16 byte ID + 32 byte raw secret từ hai lần `SecureRandom.nextBytes` riêng; tạo `kid_` + Base64URL ID; không derive ID từ secret.
-3. **Viết registry:** lưu `(audience, clientId, keyId)` → secret reference/status/scopes; unique constraint và atomic create-if-absent. Mỗi record chỉ thuộc đúng principal/audience.
-4. **Provision client:** giao key ID và secret qua kênh bảo vệ, ghi ID vào config định danh và secret vào secret store; không đưa secret vào URL/header/ID.
-5. **Viết canonical request:** 12 dòng `keyid-separated-v1` gồm algorithm/version/audience/client/keyId/method/raw target/Content-Type/body hash/Idempotency-Key/timestamp/nonce.
-6. **Viết signer:** tính SHA-256 exact body bytes và HMAC-SHA256 raw secret bytes, chữ ký Base64URL 43 ký tự không padding.
-7. **Viết verifier:** strict-parse Authorization headers/values, tra composite registry key, kiểm tra trạng thái khóa, freshness window, dựng canonical từ actual request, so raw MAC bằng `MessageDigest.isEqual`.
-8. **Thử thay key ID:** sửa header keyId thành một ID ACTIVE khác nhưng giữ signature cũ; request phải fail. Thử fixture hai IDs cố tình cùng secret để xác nhận keyId nằm trong MAC.
-9. **Thử nhiều client/audience:** cho hai client dùng cùng text keyId; xác nhận lookup không xuyên principal/prod/staging.
-10. **Thử rotation/revoke:** cấp ID + raw secret mới độc lập, chuyển key cũ sang RETIRING/REVOKED theo deadline; sau revoke HMAC bằng secret cũ không được chấp nhận.
-11. **Thêm anti-replay:** timestamp Unix seconds, nonce 16 byte mỗi attempt, atomic claim qua shared store; TTL tính đủ `past + future + margin`, fail closed khi store lỗi.
-12. **Thêm idempotency:** với payout, Idempotency-Key được ký và giữ qua retry; store nhận diện cùng logical operation và ngăn duplicate business commit.
-13. **Thử gateway:** header stripping, duplicate Authorization, path/query rewrite, JSON body reserialize; xác nhận verifier nhìn cùng canonical fields/secret registry record.
-14. **Kiểm tra đường lộ:** dùng test secret và thiết bị/telemetry thử nghiệm để kiểm tra key ID không chứa secret, error/log/APM không xuất Authorization hoặc raw secret.
-15. **Mô phỏng sự cố:** phát hiện một bản ghi legacy `keyId = Base64(secret)`, lập kế hoạch revoke, cấp lại secret/ID độc lập và thu hồi dữ liệu lộ theo quy trình.
+1. **Define the invariant:** public key ID is independent of the shared secret—never derived from raw secret, encoded secret, symmetric secret hash, prefix/suffix, or secret-bearing token.
+2. **Write generator:** generate a 16-byte ID and 32-byte raw secret via two separate `SecureRandom.nextBytes` calls; build `kid_` + Base64URL ID; never derive ID from secret.
+3. **Write registry:** store `(audience, clientId, keyId)` → secret reference/status/scopes with unique constraint and atomic create-if-absent. Each record belongs to exactly one principal/audience.
+4. **Provision client:** deliver key ID and secret over a secure channel, placing the ID in identity config and the secret in a secret store; never put secrets in URLs/headers/IDs.
+5. **Write canonical request:** 12-line `keyid-separated-v1` covering algorithm/version/audience/client/keyId/method/raw target/Content-Type/body hash/Idempotency-Key/timestamp/nonce.
+6. **Write signer:** compute SHA-256 over exact body bytes and HMAC-SHA256 over raw secret bytes, producing a 43-char unpadded Base64URL signature.
+7. **Write verifier:** strictly parse Authorization headers/values, query the composite registry key, verify key status and freshness window, reconstruct canonical from the actual request, and compare raw MACs with `MessageDigest.isEqual`.
+8. **Test key ID tampering:** change header `keyId` to another ACTIVE ID while keeping the old signature; request must fail. Also test a fixture where two IDs intentionally share a secret to prove `keyId` is inside the MAC.
+9. **Test multi-client/audience:** let two clients share the same keyId text; confirm lookups never cross principals or prod/staging.
+10. **Test rotation/revocation:** issue an independent new ID + raw secret, transition the old key to RETIRING/REVOKED on deadline; post-revocation, HMACs with the old secret must fail.
+11. **Add anti-replay:** Unix epoch seconds timestamp, 16-byte nonce per attempt, atomic claim in shared store; set TTL ≥ `past + future + margin`, failing closed on store errors.
+12. **Add idempotency:** for payouts, sign and keep Idempotency-Key across retries; store identifies the same logical operation and blocks duplicate business commits.
+13. **Test gateway:** header stripping, duplicate Authorization, path/query rewrites, JSON body reserialization; confirm the verifier sees identical canonical fields and registry records.
+14. **Audit leak paths:** use test secrets and test telemetry to confirm key IDs contain no secrets and errors/logs/APM never emit Authorization or raw secrets.
+15. **Incident drill:** discover a legacy record `keyId = Base64(secret)`; plan revocation, independent secret/ID reissuance, and triage of exposed logs per procedure.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- Nếu `keyId=Base64URL(secret)`, tại sao kẻ thấy ID có thể ký một request mới thay vì chỉ replay request cũ?
-- Vì sao `SHA-256(secret)` làm ID không đồng nghĩa lộ ngay secret 256 bit nhưng vẫn không nên dùng cho symmetric HMAC credential?
-- Việc dùng 16 byte đầu của một secret 32 byte làm ID có tác hại gì, kể cả khi không dễ brute-force phần secret còn lại?
-- Vì sao `keyId` có thể xuất hiện ở nhiều log và service có quyền truy cập rộng hơn secret manager?
-- Sinh 16 byte ID và 32 byte secret từ cùng một `SecureRandom` bằng **hai lần gọi khác nhau** có phải đang đặt ID bằng secret không?
-- Vì sao phải đưa `keyId` vào canonical request, kể cả khi registry đã lookup một secret khác cho mỗi key ID?
-- Tại sao server không được dùng `keyId` như scope/role hoặc như đường dẫn file không validate?
-- Nếu key cũ bị lộ qua ID legacy, đổi tên key ID nhưng giữ raw secret cũ có ngăn giả mạo HMAC không?
-- Vì sao key rotation vẫn phải giữ idempotency scope theo authenticated principal thay vì key ID?
-- Nếu HMAC đúng với key và nonce mới, client có tự động được phép tạo payout cho bất kỳ tenant nào không?
+- If `keyId=Base64URL(secret)`, why can an observer seeing the ID sign a brand-new request rather than only replaying an old one?
+- Why does using `SHA-256(secret)` as an ID not immediately expose a 256-bit secret yet still remain unsuitable for symmetric HMAC credentials?
+- What harm comes from taking the first 16 bytes of a 32-byte secret as the ID, even if brute-forcing the remaining bytes is infeasible?
+- Why do `keyId` values typically appear in far more logs and services with broader read permissions than secret managers?
+- Does drawing a 16-byte ID and 32-byte secret from the same `SecureRandom` in **two separate calls** violate secret independence?
+- Why must `keyId` be included in the canonical request even when the registry maps each key ID to a different secret?
+- Why must the server never treat `keyId` as a scope/role or an unvalidated file path?
+- If an old key leaked via a legacy ID, does renaming the key ID while keeping the old raw secret prevent HMAC forgery?
+- Why must key rotation still key idempotency scopes by authenticated principal instead of key ID?
+- If HMAC passes with a valid key and fresh nonce, is the client automatically allowed to create payouts for any tenant?
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication:** nguyên lý keyed hash và vai trò raw secret.
-- **RFC 9110 — HTTP Semantics:** `Authorization`, HTTP field semantics, authentication/authorization, method/URI và status code.
-- **RFC 4648 — The Base16, Base32, and Base64 Data Encodings:** Base64URL là binary-to-text encoding, **không phải mã hóa bảo mật**.
-- **RFC 4231 — Identifiers and Test Vectors for HMAC-SHA Algorithms:** vector dùng kiểm tra HMAC-SHA256 độc lập với HTTP.
-- **RFC 9421 — HTTP Message Signatures:** giao thức chuẩn khác custom `keyid-separated-v1` ở ví dụ; dùng đúng hợp đồng nếu ứng dụng theo RFC này.
-- **Java SE 17 API — `java.security.SecureRandom`, `java.security.MessageDigest`, `javax.crypto.Mac`, `javax.crypto.spec.SecretKeySpec`, `java.util.Base64`:** entropy, SHA-256, HMAC và encoding.
-- **OWASP Secrets Management Cheat Sheet và Logging Cheat Sheet:** quy tắc quản lý secret, giới hạn bề mặt lộ credential và logging.
-- **Tài liệu secret manager/KMS và API gateway cụ thể đang triển khai:** tra cứu ID, phân quyền secret reference, trạng thái key, header forwarding, failover và logging có thể khác nhau giữa các nền tảng.
+- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication:** foundations of keyed hashing and the role of the raw secret.
+- **RFC 4231 — Identifiers and Test Vectors for HMAC-SHA Algorithms:** vectors for verifying HMAC-SHA256 independently of HTTP.
+- **RFC 9110 — HTTP Semantics:** `Authorization`, HTTP field semantics, authentication/authorization, method/URI, and status codes.
+- **RFC 4648 — The Base16, Base32, and Base64 Data Encodings:** Base64URL is a binary-to-text encoding, **not security encryption**.
+- **RFC 9421 — HTTP Message Signatures:** standard protocol distinct from the example's custom `keyid-separated-v1`; follow the full RFC contract if implementing it.
+- **Java SE 17 API — `java.security.SecureRandom`, `java.security.MessageDigest`, `javax.crypto.Mac`, `javax.crypto.spec.SecretKeySpec`, `java.util.Base64`:** entropy, SHA-256, HMAC, and encoding.
+- **OWASP Secrets Management Cheat Sheet and Logging Cheat Sheet:** secret management, minimizing credential exposure surfaces, and logging rules.
+- **Documentation for your deployed secret manager/KMS and API gateway:** ID lookup, secret-reference permissions, key statuses, header forwarding, failover, and logging differ across platforms.
 
-## 13. Kết luận
+## 13. Conclusion
 
-**Không nhúng secret vào key ID** không chỉ là quy ước đặt tên. Đây là nguyên tắc giữ **hai ranh giới bảo mật độc lập**: **`keyId` là định danh được dùng để định vị credential**, có thể xuất hiện trong HTTP request, audit và telemetry; còn **raw shared secret là key material được giữ trong vùng bảo vệ**, chỉ được dùng để tính và xác minh HMAC.
+**Never embedding secrets in key IDs** is far more than a naming convention. It enforces **two independent security boundaries**: **`keyId` is a credential locator identifier** free to travel in HTTP requests, audits, and telemetry, whereas **the raw shared secret is protected key material** used solely to compute and verify HMACs.
 
-Hãy sinh ID opaque và secret **độc lập**, lưu mapping qua credential registry, tra theo `(audience, clientId, keyId)`, ký **chính giá trị keyId** vào canonical request và thực thi rotation/revoke đúng trạng thái. Nếu từng để raw secret, encoded secret, prefix hay digest dẫn xuất secret lọt vào ID, phải **điều tra exposure và rotate secret thực tế**, không chỉ đổi nhãn. Cuối cùng, HMAC đúng vẫn cần timestamp/nonce chống replay, gateway trust boundary, idempotency cho retry và authorization theo quyền nghiệp vụ — không phần nào được thay thế chỉ bằng một key ID.
-
-
-
+Generate opaque IDs and secrets **independently**, store mappings in a credential registry, look up by `(audience, clientId, keyId)`, sign **the `keyId` value itself** in the canonical request, and enforce rotation/revocation statuses strictly. If raw secrets, encoded secrets, prefixes, or secret-derived digests ever leaked into IDs, **investigate the exposure and rotate the actual secret**, never merely rename the label. Finally, a valid HMAC still relies on timestamp/nonce anti-replay, gateway trust boundaries, retry idempotency, and business authorization—none of which can be replaced by a key ID alone.

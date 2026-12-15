@@ -1,124 +1,124 @@
 # CSS encoding
 
-## 1. Mục tiêu: dữ liệu giao diện không trở thành chương trình CSS
+## 1. Goal: UI data must not become CSS code
 
-Một nền tảng học tập cho phép từng tổ chức chọn màu nhấn, cỡ chữ và nền cho trang khóa học. Các tùy chọn này có thể xuất phát từ biểu mẫu quản trị, API cấu hình hoặc dữ liệu đã lưu trong cơ sở dữ liệu. Khi chúng được đưa vào CSS, ranh giới bảo mật nằm ở chỗ: người dùng được chọn một giá trị trình bày đã cho phép, hay được thay đổi cả quy tắc trình bày của trang?
+A learning platform lets each organization choose an accent color, font size, and background for course pages. These options may come from admin forms, configuration APIs, or stored database data. When they enter CSS, the security boundary is: can the user pick an allowed presentation value, or alter the page's styling rules?
 
-Ví dụ ghép chuỗi sau đã trao quá nhiều quyền cho trường `accentColor`:
+The string concatenation example below grants too much power to the `accentColor` field:
 
 ```javascript
-// Ví dụ cần tránh: biến nghiệp vụ được ghép vào mã CSS.
+// Example to avoid: business variable concatenated into CSS code.
 styleElement.textContent = `.course-card { color: ${accentColor}; }`;
 ```
 
-Nếu dữ liệu là `red; display:none`, giá trị ban đầu của một thuộc tính đã trở thành hai khai báo. Tác động cụ thể phụ thuộc vị trí chèn và trình duyệt, nhưng yêu cầu “chỉ cho đổi màu chữ” đã bị vi phạm ngay cả khi không có JavaScript chạy.
+If the data is `red; display:none`, the original single-property value becomes two declarations. Exact impact depends on insertion point and browser, but the requirement to "only allow changing text color" is violated even without JavaScript running.
 
-Trong module yêu cầu bảo mật, CSS encoding cần được hiểu cùng một hợp đồng rõ ràng: nguồn dữ liệu nào được phép ảnh hưởng phần tử nào, ở thuộc tính nào, trong miền giá trị nào, và bằng chứng nào chứng minh giới hạn đó được giữ. Không thể đặc tả đủ bằng câu “escape CSS trước khi render”.
+In the security requirements module, CSS encoding must be understood alongside a clear contract: which data sources may affect which elements, on which properties, within what value domain, and what evidence proves those limits hold. Saying "escape CSS before rendering" is not sufficient specification.
 
-Sau bài học, người học cần phân biệt được chuỗi CSS, identifier, giá trị thuộc tính và URL; chọn được cách biểu diễn cho từng vị trí; đồng thời chuyển các lựa chọn đó thành yêu cầu và tiêu chí nghiệm thu.
+After this lesson, learners must be able to distinguish CSS strings, identifiers, property values, and URLs; select representations for each position; and translate those choices into requirements and acceptance criteria.
 
-## 2. Phân biệt encoding, validation và sanitization
+## 2. Distinguish encoding, validation, and sanitization
 
-Ba thao tác này giải quyết ba câu hỏi khác nhau:
+These three operations answer three different questions:
 
-| Thao tác | Câu hỏi cần trả lời | Ví dụ trong tính năng tùy chỉnh giao diện |
+| Operation | Question to answer | Example in theme customization |
 | --- | --- | --- |
-| Validation | Giá trị này có thuộc miền nghiệp vụ cho phép không? | Cỡ chữ phải là số nguyên từ 14 đến 24 |
-| Encoding hoặc serialization theo ngữ cảnh | Biểu diễn dữ liệu thế nào trong cú pháp đích? | Biểu diễn một nhãn bên trong CSS string có dấu nháy |
-| Sanitization | Những thành phần nào được giữ lại trong nội dung có cấu trúc? | Một trình soạn giao diện chuyên dụng lọc cây CSS theo chính sách |
+| Validation | Does this value belong to the allowed business domain? | Font size must be an integer from 14 to 24 |
+| Contextual encoding or serialization | How is data represented in the target syntax? | Representing a label inside a quoted CSS string |
+| Sanitization | Which components are retained in structured content? | A dedicated theme editor filtering a CSS tree by policy |
 
-Trong ví dụ cỡ chữ, server nên nhận số hoặc chuỗi số có định dạng chặt, kiểm tra miền, rồi tự tạo đơn vị `px`. Người dùng không cần cung cấp `calc(...)`, `var(...)` hay một đoạn declaration. Đây là giảm quyền của dữ liệu bằng thiết kế, không phải tìm một encoder “mạnh hơn”.
+In the font size example, the server should accept numbers or strictly formatted numeric strings, validate the range, and append the `px` unit itself. Users do not need to supply `calc(...)`, `var(...)`, or declaration snippets. This reduces data privileges by design rather than looking for a "stronger" encoder.
 
-Ngược lại, khi một chức năng thực sự cần chuỗi trong `content: "..."`, việc giới hạn độ dài không tự bảo vệ dấu nháy của CSS string. Vẫn cần encoder đúng ngữ cảnh. Nếu cho phép người dùng viết cả stylesheet, việc đó là một tính năng authoring với chính sách riêng, không còn là bài toán encoding một giá trị đơn lẻ.
+Conversely, when a feature genuinely needs a string inside `content: "..."`, limiting length does not protect CSS string quotes on its own. A context-appropriate encoder is still needed. If users are allowed to write full stylesheets, that is an authoring feature with its own policy, no longer a single-value encoding problem.
 
-## 3. Xác định vị trí trước khi chọn cơ chế bảo vệ
+## 3. Identify the position before choosing a protection mechanism
 
-“Nằm trong CSS” chưa đủ để xác định hợp đồng an toàn. Cần chỉ ra chính xác vị trí dữ liệu được chèn:
+"Inside CSS" is insufficient to define a safe contract. The exact insertion position must be named:
 
-| Vị trí | Ví dụ cú pháp | Quyết định thiết kế cho cổng học tập |
+| Position | Syntax example | Design decision for the learning portal |
 | --- | --- | --- |
-| Giá trị màu | `color: VALUE` | Chọn palette hoặc chấp nhận định dạng màu được giới hạn rõ |
-| Giá trị kích thước | `font-size: VALUE` | Số nguyên có miền; ứng dụng sinh đơn vị |
-| Nội dung CSS string | `content: "VALUE"` | Ưu tiên nội dung HTML; nếu cần CSS string thì dùng encoder cho string |
-| Một identifier trong selector | `#IDENTIFIER` | Dùng API tra cứu trực tiếp hoặc serialize identifier |
-| Toàn bộ selector | `SELECTOR { ... }` | Người dùng thông thường không được cung cấp |
-| Tên thuộc tính | `PROPERTY: value` | Tên thuộc tính cố định trong mã ứng dụng |
-| Danh sách declaration | `style="DECLARATIONS"` | Không nhận từ API tùy chỉnh giao diện thông thường |
-| Tài nguyên nền | `background-image: url(...)` | Nhận mã asset đã duyệt thay vì URL tùy ý |
-| Custom property | `--accent: VALUE` | Xác định cả nơi sử dụng `var(--accent)` trước khi cho phép |
+| Color value | `color: VALUE` | Select from palette or accept strictly bounded color formats |
+| Size value | `font-size: VALUE` | Bounded integer; application generates the unit |
+| CSS string content | `content: "VALUE"` | Prefer HTML content; if CSS string is needed, use a string encoder |
+| An identifier in a selector | `#IDENTIFIER` | Use direct lookup APIs or serialize identifier |
+| Entire selector | `SELECTOR { ... }` | Ordinary users must not supply this |
+| Property name | `PROPERTY: value` | Fixed property names in application code |
+| Declaration list | `style="DECLARATIONS"` | Do not accept from ordinary theme customization APIs |
+| Background resource | `background-image: url(...)` | Accept approved asset IDs instead of arbitrary URLs |
+| Custom property | `--accent: VALUE` | Identify all `var(--accent)` usage sites before permitting |
 
-Một chuỗi có thể hợp lệ ở vị trí này nhưng vô nghĩa hoặc nguy hiểm ở vị trí khác. Chẳng hạn, escape identifier có thể giúp xây dựng selector cho một ID; nó không chứng minh một giá trị `background-image` đáp ứng chính sách tải tài nguyên.
+A string valid in one position can be meaningless or dangerous in another. For example, identifier escaping helps build a selector for an ID; it does not prove a `background-image` value meets resource-loading policy.
 
-OWASP khuyến nghị tránh nội suy dữ liệu không tin cậy vào mã CSS; với giao diện động, dùng CSSOM với tên thuộc tính cố định và allowlist riêng cho giá trị. API nhận giá trị không thay thế việc quyết định ứng dụng cho phép giá trị nào. [OWASP: CSS contexts](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html#output-encoding-for-css-contexts).
+OWASP recommends avoiding interpolating untrusted data into CSS code; for dynamic styling, use CSSOM with fixed property names and separate allowlists for values. An API accepting values does not replace deciding which values the application permits. [OWASP: CSS contexts](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html#output-encoding-for-css-contexts).
 
-## 4. CSS escape thực sự biểu diễn điều gì?
+## 4. What does CSS escaping actually represent?
 
-CSS có escape dạng dấu gạch chéo ngược theo sau bởi 1 đến 6 chữ số hexadecimal. Một ký tự whitespace ngay sau phần hexadecimal có thể được tiêu thụ để kết thúc escape. Ví dụ bên dưới là cú pháp CSS, không phải JavaScript string:
+CSS has escapes consisting of a backslash followed by 1 to 6 hexadecimal digits. A single whitespace character immediately following the hex digits may be consumed to terminate the escape. The example below is CSS syntax, not a JavaScript string:
 
 ```css
-/* Hai CSS string này biểu diễn cùng nội dung: A&B. */
+/* These two CSS strings represent the same content: A&B. */
 .one::before { content: "A\26 B"; }
 .two::before { content: "A\000026B"; }
 ```
 
-Không có ký tự kết thúc phù hợp, chữ số hexadecimal tiếp theo có thể bị nhập vào cùng escape. Các code point không hợp lệ như zero hoặc surrogate được xử lý theo quy tắc thay thế của CSS, nên không được giả định mọi chuỗi đầu vào đều round-trip nguyên vẹn. [CSS Syntax: consume an escaped code point](https://www.w3.org/TR/css-syntax-3/#consume-escaped-code-point).
+Without a proper terminator, a subsequent hexadecimal digit may be absorbed into the same escape. Invalid code points such as zero or surrogates are handled per CSS replacement rules, so not every input string can be assumed to round-trip intact. [CSS Syntax: consume an escaped code point](https://www.w3.org/TR/css-syntax-3/#consume-escaped-code-point).
 
-Trong thiết kế ứng dụng, điều cần nhớ là escape bảo vệ một vị trí cú pháp cụ thể. Nó không thay đổi quyền nghiệp vụ của giá trị sau khi parser diễn giải. Một URL ngoài danh sách vẫn nằm ngoài chính sách dù đã được biểu diễn hợp lệ trong CSS; một identifier trỏ đến thành phần nhạy cảm vẫn không được phép sử dụng chỉ vì selector hợp lệ.
+In application design, remember that escaping protects a specific syntactic position. It does not change the business permissions of a value after the parser interprets it. An off-list URL remains out of policy even when validly represented in CSS; an identifier pointing to a sensitive element remains off-limits even though the selector is valid.
 
-Không viết encoder bằng vài lệnh `replace` cho dấu nháy, chấm phẩy và dấu ngoặc. Hợp đồng còn phải xét newline, backslash, Unicode, ranh giới token và môi trường bao ngoài. Đối với tính năng chỉ cần vài màu hoặc cỡ chữ, ánh xạ sang tập giá trị cố định thường tạo ra hợp đồng dễ kiểm chứng hơn nhiều.
+Do not write encoders with a few `replace` calls for quotes, semicolons, and parentheses. The contract must also account for newlines, backslashes, Unicode, token boundaries, and enclosing environments. For features needing only a few colors or font sizes, mapping to a fixed set of values produces a far more verifiable contract.
 
-## 5. CSS trong HTML có nhiều tầng parser
+## 5. CSS inside HTML has multiple parser layers
 
-### 5.1. Thuộc tính `style` không chỉ có CSS
+### 5.1. The `style` attribute is not just CSS
 
-Trong đoạn HTML sau, trình duyệt xử lý cú pháp thuộc tính HTML trước khi diễn giải CSS bên trong:
+In the HTML snippet below, the browser processes HTML attribute syntax before interpreting the CSS inside:
 
 ```html
-<div style="color: VALUE">Khóa học</div>
+<div style="color: VALUE">Course</div>
 ```
 
-Nếu bắt buộc sinh thuộc tính này trên server, giá trị phải đáp ứng chính sách của thuộc tính CSS rồi toàn bộ nội dung thuộc tính phải được biểu diễn đúng cho HTML attribute có dấu nháy. HTML entity encoding đơn độc không làm một declaration tùy ý trở thành màu hợp lệ; lớp HTML có thể giải mã entity trước khi CSS được xử lý.
+If generating this attribute on the server is unavoidable, the value must satisfy the CSS property's policy and then the entire attribute content must be represented properly for a quoted HTML attribute. HTML entity encoding alone does not turn an arbitrary declaration into a valid color; the HTML layer decodes entities before CSS is processed.
 
-Vì vậy, đặc tả nên chỉ rõ chuỗi xử lý, thay vì ghi mơ hồ “escape hai lần”:
+Therefore, the specification should state the exact processing chain rather than vaguely writing "escape twice":
 
 ```text
-Giá trị nghiệp vụ
-→ kiểm tra kiểu và miền
-→ tạo giá trị CSS theo hợp đồng của thuộc tính
-→ template encode cho HTML attribute nếu đi qua HTML source
+Business value
+→ validate type and domain
+→ construct CSS value per property contract
+→ template encodes for HTML attribute if passing through HTML source
 ```
 
-Nếu dùng DOM API ở runtime, không áp dụng máy móc lớp HTML encoding của template vào giá trị API.
+If using DOM APIs at runtime, do not mechanically apply the template's HTML encoding layer to the API value.
 
-### 5.2. Dấu nháy CSS không bảo vệ thẻ `style`
+### 5.2. CSS quotes do not protect a `style` tag
 
 ```html
-<!-- Mẫu ghép chuỗi cần tránh khi VALUE là dữ liệu tùy ý. -->
+<!-- String concatenation pattern to avoid when VALUE is arbitrary data. -->
 <style>
   .course-label::before { content: "VALUE"; }
 </style>
 ```
 
-Trong HTML thông thường, `style` được phân tích theo chế độ raw text. Chuỗi đóng thẻ phù hợp có thể kết thúc phần tử trước khi ý nghĩa CSS string được xét; đặt dữ liệu trong dấu nháy CSS không tự bảo vệ ranh giới HTML này. Đây là lý do phải xét parser bao ngoài khi chọn encoder hoặc đổi thiết kế. [WHATWG HTML: raw text end tag processing](https://html.spec.whatwg.org/multipage/parsing.html#rawtext-end-tag-name-state).
+In standard HTML, `style` is parsed in raw text mode. A matching closing tag sequence can terminate the element before CSS string semantics are even evaluated; putting data inside CSS quotes does not automatically protect this HTML boundary. This is why the enclosing parser must be considered when choosing an encoder or revising design. [WHATWG HTML: raw text end tag processing](https://html.spec.whatwg.org/multipage/parsing.html#rawtext-end-tag-name-state).
 
-Đối với cổng học tập, nhãn khóa học nên được đặt trong phần tử HTML bằng API văn bản hoặc template tự encode. Không đưa nhãn vào CSS chỉ để hiển thị chữ. Tách CSS tĩnh khỏi nội dung người dùng làm giảm số ngữ cảnh phải bảo vệ và giữ nội dung trong cấu trúc tài liệu phù hợp.
+For the learning portal, course labels should be placed inside HTML elements using text APIs or auto-encoding templates. Do not put labels into CSS just to display text. Separating static CSS from user content reduces the number of contexts needing protection and keeps content in proper document structure.
 
-## 6. Từ rủi ro tới mô hình dữ liệu có giới hạn
+## 6. From risk to a bounded data model
 
-Giả sử đội sản phẩm đề xuất cấu hình sau:
+Suppose the product team proposes the following configuration:
 
 ```json
 {
-  "accentColor": "bất kỳ chuỗi CSS nào",
-  "fontSize": "bất kỳ giá trị nào",
-  "background": "URL do quản trị viên nhập",
-  "extraStyle": "CSS bổ sung"
+  "accentColor": "any CSS string",
+  "fontSize": "any value",
+  "background": "admin-entered URL",
+  "extraStyle": "additional CSS"
 }
 ```
 
-Quản trị viên tổ chức vẫn là nguồn ngoài ranh giới tin cậy của mã ứng dụng. Tài khoản có thể bị chiếm, cấu hình có thể được nhập từ hệ thống khác, và trang có thể được học viên của nhiều vai trò xem. Việc gắn nhãn “admin” cho nguồn dữ liệu không giải quyết quyền tác động của CSS lên trang người khác.
+Organization administrators remain an external source outside the trust boundary of application code. Accounts can be compromised, configurations can be imported from other systems, and pages can be viewed by learners of many roles. Labeling a data source "admin" does not resolve CSS impact permissions on other users' pages.
 
-Một phương án cho cùng nhu cầu sản phẩm là:
+An alternative for the same product need is:
 
 ```json
 {
@@ -128,15 +128,15 @@ Một phương án cho cùng nhu cầu sản phẩm là:
 }
 ```
 
-Trong phương án này, `accent` là một trong ba lựa chọn; `fontSizePx` là số nguyên 14–24; `backgroundAssetId` tham chiếu asset do ứng dụng quản lý. Không có trường nhận selector, tên property hay declaration.
+In this design, `accent` is one of three choices; `fontSizePx` is an integer 14–24; `backgroundAssetId` references an application-managed asset. There are no fields accepting selectors, property names, or declarations.
 
-Các miền giá trị trên là chính sách của ví dụ, không phải ngưỡng bảo mật dùng chung cho mọi sản phẩm. Đội sản phẩm cần chọn miền phù hợp khả năng đọc, bố cục và quyền tùy chỉnh thực tế. Giá trị bảo mật của mô hình nằm ở khả năng mô tả chính xác tập hành vi được cấp.
+These value domains are example policies, not universal security thresholds for every product. Product teams must select domains matching readability, layout, and actual customization permissions. The security value of the model lies in accurately describing the granted behavior set.
 
-Đội thiết kế cũng cần xác định bề mặt tác động. Trong ví dụ này, tùy chỉnh chỉ áp dụng cho vùng giới thiệu khóa học, không áp dụng cho hộp xác nhận thanh toán, cảnh báo quyền riêng tư hay thông tin phân quyền. Cho phép đổi màu không có nghĩa cho phép làm một cảnh báo biến mất.
+The design team must also define the impact surface. In this example, customization applies only to the course introduction area, not to payment confirmation dialogs, privacy notices, or authorization information. Allowing color changes does not mean allowing a warning to disappear.
 
-## 7. Ví dụ Java: nhận tùy chọn, trả về class do ứng dụng kiểm soát
+## 7. Java example: accept options, return application-controlled classes
 
-Ví dụ dưới đây dùng Java 17 trở lên. Nó minh họa biên chuyển đổi dữ liệu cấu hình thành các CSS class cố định; không cần encoder CSS vì dữ liệu đầu vào không được chép thành mã CSS.
+The example below uses Java 17 or later. It illustrates a boundary converting configuration data into fixed CSS classes; no CSS encoder is needed because input data is never copied into CSS code.
 
 ```java
 import java.util.Map;
@@ -154,7 +154,7 @@ public final class CourseAppearancePolicy {
             "none", "course-grid", "course-dots"
     );
 
-    // Định dạng hẹp, tối đa hai chữ số; không nhận đơn vị hay biểu thức.
+    // Narrow format, at most two digits; accepts no units or expressions.
     private static final Pattern FONT_SIZE = Pattern.compile("[0-9]{1,2}");
 
     public record Appearance(
@@ -197,7 +197,7 @@ public final class CourseAppearancePolicy {
 }
 ```
 
-Stylesheet do ứng dụng quản lý chứa các class tương ứng:
+The application-managed stylesheet contains the corresponding classes:
 
 ```css
 .course-accent-ocean { --course-accent: #075985; }
@@ -227,15 +227,15 @@ Stylesheet do ứng dụng quản lý chứa các class tương ứng:
 }
 ```
 
-Các đường dẫn asset là hằng của ứng dụng; ví dụ giả định chúng trỏ đến tài nguyên tĩnh đã được duyệt. Tính năng upload asset, nếu có, cần chính sách riêng và không được coi là an toàn chỉ vì nhận được một asset ID.
+Asset paths are application constants; the example assumes they point to approved static resources. An asset upload feature, if any, requires its own policy and must not be assumed safe merely because an asset ID is received.
 
-Đầu ra `Appearance` được đưa vào thuộc tính `class` qua template tự encode HTML hoặc qua `classList.add` ở runtime. Không tắt escaping mặc định của template để tiện ghép class. Ba class do policy trả về mới là đầu ra được phép dùng; không lấy lại ba chuỗi đầu vào để render sau khi gọi `parse`.
+The `Appearance` output is placed into the `class` attribute via an auto-HTML-encoding template or via `classList.add` at runtime. Do not disable default template escaping for convenience when concatenating classes. Only the three classes returned by the policy are permitted outputs; do not read back the three input strings for rendering after calling `parse`.
 
-Ở tầng HTTP, lỗi validation nên được ánh xạ thành phản hồi từ chối cấu hình theo contract API. Không đưa toàn bộ giá trị nhận được vào thông báo lỗi hiển thị trên trang. Nếu cập nhật nhiều trường trong một lần, policy nên được kiểm tra trước khi ghi để tránh lưu cấu hình nửa hợp lệ.
+At the HTTP layer, validation errors should map to configuration rejection responses per the API contract. Do not place entire received values into error messages displayed on the page. When updating multiple fields at once, validate the policy before writing to avoid saving half-valid configurations.
 
-## 8. Ví dụ DOM: tên thuộc tính cố định, giá trị được tái tạo
+## 8. DOM example: fixed property names, reconstructed values
 
-Đôi khi giao diện cần cập nhật trực tiếp mà không thay toàn bộ class. Có thể dùng một API nhỏ với hợp đồng hẹp:
+Sometimes the UI needs direct updates without replacing entire classes. A small API with a narrow contract can be used:
 
 ```javascript
 const accentColors = new Map([
@@ -255,22 +255,22 @@ function applyCourseAppearance(card, options) {
     throw new TypeError("Invalid font size");
   }
 
-  // Kiểm tra toàn bộ tùy chọn trước khi cập nhật DOM.
+  // Validate all options before updating DOM.
   card.style.setProperty("border-color", color);
   card.style.setProperty("font-size", `${size}px`);
 }
 ```
 
-Hai thuộc tính được chọn trong mã ứng dụng. Dữ liệu chỉ chọn màu trong bảng và một số nguyên có miền. Không có đối số `propertyName`, `priority` hoặc chuỗi declaration đến từ API.
+Both properties are selected in application code. Data only selects a color from the table and a bounded integer. No `propertyName`, `priority`, or declaration string argument comes from the API.
 
-Không HTML-encode `color` trước khi gọi `setProperty`; đây không phải vị trí đang được HTML parser đọc. Cũng không dùng kết quả CSS string encoding cho số `size`: đầu ra `16px` được tạo từ số hợp lệ theo ngữ pháp của thuộc tính cần dùng.
+Do not HTML-encode `color` before calling `setProperty`; this is not a position read by the HTML parser. Also do not use CSS string encoding output for numeric `size`: the `16px` output is constructed from a valid integer matching the property's grammar.
 
-Đoạn mã này là một thành phần giao diện, không phải kiểm soát quyền ở server. Server vẫn phải kiểm tra tổ chức nào được sửa cấu hình khóa học nào; client chỉ giúp giới hạn đường dữ liệu đi vào DOM và phản hồi sớm khi nhận dữ liệu sai contract.
+This snippet is a UI component, not server-side authorization. The server must still verify which organization may modify which course configuration; the client only constrains data paths entering the DOM and fails early when receiving out-of-contract data.
 
-Tránh thay API hẹp bằng một tiện ích tổng quát như sau:
+Avoid replacing a narrow API with a generic utility like:
 
 ```javascript
-// Không dùng cho dữ liệu cấu hình không tin cậy.
+// Do not use for untrusted configuration data.
 function applyAnything(element, properties) {
   for (const [name, value] of Object.entries(properties)) {
     element.style.setProperty(name, value);
@@ -278,25 +278,25 @@ function applyAnything(element, properties) {
 }
 ```
 
-Vòng lặp này đã chuyển quyền chọn property cho nguồn dữ liệu. Dù mỗi lời gọi dùng CSSOM, yêu cầu “chỉ đổi màu viền và cỡ chữ” không còn được thể hiện trong mã.
+This loop transfers property selection authority to the data source. Even though each call uses CSSOM, the requirement to "only change border color and font size" is no longer enforced in code.
 
-## 9. Khi nào `CSS.escape()` phù hợp?
+## 9. When is `CSS.escape()` appropriate?
 
-`CSS.escape()` được đặc tả để serialize một identifier. Một ứng dụng đã có ID và muốn tìm đúng phần tử bằng selector có thể viết:
+`CSS.escape()` is specified to serialize an identifier. An application that already has an ID and wants to locate the matching element using a selector can write:
 
 ```javascript
 const matchingElement = document.querySelector("#" + CSS.escape(elementId));
 ```
 
-Nếu chỉ cần tìm theo ID, `document.getElementById(elementId)` tránh việc dựng selector. Không áp dụng `CSS.escape()` cho toàn bộ declaration rồi xem kết quả là CSS đã được duyệt; API này không kiểm tra quyền lựa chọn phần tử hay chính sách URL. [CSSOM: CSS.escape()](https://drafts.csswg.org/cssom/#the-css.escape()-method).
+If you only need to look up by ID, `document.getElementById(elementId)` avoids constructing a selector. Do not apply `CSS.escape()` to an entire declaration and treat the result as approved CSS; this API does not validate element selection permissions or URL policies. [CSSOM: CSS.escape()](https://drafts.csswg.org/cssom/#the-css.escape()-method).
 
-Trong cổng học tập, người dùng không cần truyền ID của một phần tử tùy ý để đổi kiểu hiển thị. Đối tượng DOM nên được thành phần giao diện chọn sẵn. Nếu một API cho phép gửi cả `targetSelector` và `styleValue`, việc sửa encoder của `styleValue` vẫn để nguyên một quyền tác động lớn ở `targetSelector`.
+In the learning portal, users do not need to pass the ID of an arbitrary element to change styling. The target DOM element should be pre-selected by the UI component. If an API allows sending both `targetSelector` and `styleValue`, fixing the encoder for `styleValue` still leaves broad power in `targetSelector`.
 
-## 10. Trường hợp thật sự cần CSS string trong Java
+## 10. When CSS strings are genuinely needed in Java
 
-Một chức năng xuất stylesheet độc lập có thể cần nhãn trang trí trong CSS string. OWASP Java Encoder có `Encode.forCssString` cho dữ liệu bên trong một CSS string có dấu nháy; `forCssUrl` dành cho giá trị URL trong `url(...)`, với chính sách URL phải được kiểm tra trước. Các API này không nhận thay cho numeric value, property name hoặc toàn bộ stylesheet. [OWASP Java Encoder: hợp đồng ngữ cảnh](https://raw.githubusercontent.com/OWASP/owasp-java-encoder/main/docs/contexts.md).
+A standalone stylesheet export feature may require a decorative label in a CSS string. OWASP Java Encoder provides `Encode.forCssString` for data inside a quoted CSS string; `forCssUrl` is for URL values inside `url(...)`, with URL policy checked beforehand. These APIs do not substitute for numeric values, property names, or entire stylesheets. [OWASP Java Encoder: context contracts](https://raw.githubusercontent.com/OWASP/owasp-java-encoder/main/docs/contexts.md).
 
-Ví dụ sau giới hạn ở tài nguyên CSS độc lập, được trả bằng `Content-Type: text/css; charset=UTF-8`. Đây không phải ví dụ để chèn kết quả vào HTML source:
+The following example is limited to a standalone CSS resource returned with `Content-Type: text/css; charset=UTF-8`. This is not an example for inserting output into HTML source:
 
 ```java
 import org.owasp.encoder.Encode;
@@ -317,25 +317,25 @@ public final class DecorativeLabelCss {
 }
 ```
 
-Giới hạn 80 code point là chính sách kích thước của ví dụ; nó không thay thế encoding. Dấu nháy bao quanh string và toàn bộ selector, property, dấu ngoặc đều do ứng dụng cung cấp. Không nhận chuỗi đã encode từ client và không decode lại `encoded` trước khi ghi response.
+The 80-code-point limit is the example's size policy; it does not replace encoding. The quotes surrounding the string and all selectors, properties, and braces are supplied by the application. Do not accept pre-encoded strings from the client and do not decode `encoded` before writing the response.
 
-Khi triển khai, dependency encoder phải được quản lý theo phiên bản đã duyệt của dự án. Ví dụ chỉ minh họa cách gọi API, không yêu cầu thay dependency hay cấu hình build của module học tập.
+In implementation, encoder dependencies must be managed per the project's approved version list. The example only illustrates API usage and does not require changing dependencies or build configuration of the learning module.
 
-Đối với nhãn có ý nghĩa nội dung, vẫn ưu tiên HTML text. Việc chọn CSS string phải bắt đầu từ nhu cầu chức năng cụ thể; không nên dùng generated content làm nơi duy nhất chứa thông tin bắt buộc để học viên hiểu hoặc thực hiện một hành động.
+For labels carrying substantive content, HTML text remains preferable. Choosing CSS strings must start from a specific functional need; generated content should not be the sole place holding information required for learners to understand or perform an action.
 
-## 11. URL và custom property cần chính sách theo nơi tiêu thụ
+## 11. URLs and custom properties require consumer-level policy
 
-### 11.1. Asset ID là quyết định sản phẩm có thể kiểm chứng
+### 11.1. Asset IDs are a verifiable product decision
 
-Với nền khóa học, đội sản phẩm có thể chốt rằng chỉ các asset được phát hành cùng ứng dụng được dùng. Khi đó yêu cầu ghi rõ: client gửi mã `course-grid`, server ánh xạ sang class tương ứng, stylesheet chứa đường dẫn hằng. Dữ liệu người dùng không chứa URL.
+For course backgrounds, the product team can decide that only assets shipped with the application are used. The requirement then states clearly: the client sends the code `course-grid`, the server maps it to the corresponding class, and the stylesheet contains the constant path. User data contains no URLs.
 
-Nếu sau này bổ sung nền từ URL, đó là thay đổi miền quyền, cần xem lại thiết kế: nguồn nào được phép tải, có cho redirect không, trường hợp URL tương đối được giải quyết theo base nào, và nội dung ngoài tổ chức có được hiển thị trên trang học viên không? URL hợp lệ về cú pháp chưa trả lời được các câu hỏi này.
+If URL-based backgrounds are added later, that is a privilege domain change requiring design review: which origins are permitted to load, are redirects allowed, which base resolves relative URLs, and may external organization content render on learner pages? A syntactically valid URL does not answer these questions.
 
-Không áp dụng percent-encoding lên toàn bộ URL rồi coi như đã kiểm tra chính sách. Encoding cho URL component, encoding cho CSS và quyết định đích tài nguyên là các hợp đồng khác nhau. Với mô hình asset ID hiện tại, không cần mở thêm bề mặt URL chỉ để hỗ trợ ba kiểu nền cố định.
+Do not apply percent-encoding to an entire URL and treat it as policy-validated. URL component encoding, CSS encoding, and resource destination decisions are distinct contracts. With the current asset ID model, there is no need to open a URL surface just to support three fixed background styles.
 
-### 11.2. Custom property không tự giới hạn loại giá trị
+### 11.2. Custom properties do not inherently restrict value types
 
-Ví dụ dưới đây cho thấy cùng một biến cấu hình có thể được tiêu thụ ở nơi khác:
+The example below shows how the same configuration variable can be consumed elsewhere:
 
 ```css
 .course-card {
@@ -343,104 +343,104 @@ Ví dụ dưới đây cho thấy cùng một biến cấu hình có thể đư�
 }
 ```
 
-Một API cho phép đặt tùy ý `--course-background` đã ảnh hưởng đến nguồn ảnh nền, dù tên custom property có vẻ là chi tiết nội bộ. Vì vậy, inventory phải ghi cả điểm gán và các điểm dùng `var(...)`.
+An API allowing arbitrary setting of `--course-background` now influences the background image source, even though the custom property name looks like an internal detail. Therefore, the inventory must record both assignment sites and `var(...)` usage sites.
 
-Trong ví dụ palette ở phần Java, biến `--course-accent` chỉ nhận hằng từ stylesheet do ứng dụng kiểm soát. Khi thay stylesheet để dùng biến đó ở vị trí mới, reviewer vẫn cần đối chiếu lại hợp đồng của tính năng. Không nên ghi yêu cầu chung rằng mọi custom property đều an toàn.
+In the Java palette example, `--course-accent` accepts only constants from an application-controlled stylesheet. When modifying the stylesheet to use that variable in a new place, reviewers must still cross-check the feature's contract. Never write a blanket requirement claiming all custom properties are safe.
 
-## 12. Đặc tả yêu cầu bảo mật có thể nghiệm thu
+## 12. Verifiable security requirements specification
 
-Dưới đây là bộ yêu cầu mẫu cho cấu hình giao diện khóa học. ID, phạm vi và ngưỡng là đề xuất cho tình huống trong bài:
+Below is a sample requirement set for course appearance configuration. IDs, scope, and thresholds are suggestions for the lesson's scenario:
 
-| ID | Yêu cầu | Bằng chứng nghiệm thu |
+| ID | Requirement | Acceptance evidence |
 | --- | --- | --- |
-| SR-CSS-01 | API tùy chỉnh chỉ nhận `accent`, `fontSizePx`, `backgroundAssetId`; không chấp nhận trường style mở rộng | Contract request và ca gửi trường ngoài schema |
-| SR-CSS-02 | `accent` chỉ nhận `ocean`, `forest`, `plum`; server ánh xạ sang class cố định | Kiểm tra bảng ánh xạ và giá trị ngoài tập |
-| SR-CSS-03 | `fontSizePx` chỉ nhận số nguyên 14–24; response hoặc template không sử dụng chuỗi kích thước gốc | Ca biên, sai kiểu, và kiểm tra đầu ra |
-| SR-CSS-04 | Nền chỉ chọn từ asset ID đã duyệt; request không cấp URL cho CSS | Ca thử URL ở trường asset ID và quan sát tài nguyên tải |
-| SR-CSS-05 | Mỗi điểm ghi CSS động có tên property cố định và miền giá trị được mô tả | Danh mục sink cùng policy chịu trách nhiệm |
-| SR-CSS-06 | Nếu xuất nhãn trong CSS string, chỉ đưa nhãn qua encoder có contract cho quoted CSS string; cấu trúc rule là hằng | Kiểm tra đường sinh stylesheet và fixture string |
-| SR-CSS-07 | Cấu hình sai bị từ chối trước khi lưu; trang đọc cấu hình không dùng giá trị raw làm phương án dự phòng | Ca cập nhật nhiều trường và ca dữ liệu cũ sai contract |
-| SR-CSS-08 | Tùy chỉnh chỉ tác động thành phần khóa học đã định; không cho chọn selector hoặc property tùy ý | Kiểm tra contract và quan sát vùng giao diện ngoài phạm vi |
+| SR-CSS-01 | Customization API accepts only `accent`, `fontSizePx`, `backgroundAssetId`; rejects extended style fields | Request contract and test cases sending out-of-schema fields |
+| SR-CSS-02 | `accent` accepts only `ocean`, `forest`, `plum`; server maps to fixed classes | Inspection of mapping table and out-of-set values |
+| SR-CSS-03 | `fontSizePx` accepts only integers 14–24; response or template never uses raw size strings | Boundary cases, wrong types, and output inspection |
+| SR-CSS-04 | Background selects only from approved asset IDs; requests supply no URLs to CSS | Cases sending URLs in asset ID field and observing loaded resources |
+| SR-CSS-05 | Every dynamic CSS write point has a fixed property name and documented value domain | Sink inventory with owning policy |
+| SR-CSS-06 | If exporting labels in CSS strings, pass label only through an encoder contracted for quoted CSS strings; rule structure is constant | Inspection of stylesheet generator and string fixtures |
+| SR-CSS-07 | Invalid configurations are rejected before saving; reading pages never uses raw values as fallback | Multi-field update cases and out-of-contract legacy data cases |
+| SR-CSS-08 | Customization affects only designated course components; no arbitrary selector or property choice | Contract check and inspection of out-of-scope UI regions |
 
-SR-CSS-01 cần hành vi rõ cho trường không biết. Nếu sản phẩm muốn bỏ qua trường lạ thay vì từ chối, phải ghi chính sách đó và vẫn chứng minh trường lạ không đi tới renderer. Không để server vô tình chấp nhận một `extraStyle` do cơ chế binding tự động.
+SR-CSS-01 requires explicit behavior for unknown fields. If the product prefers ignoring unknown fields rather than rejecting them, document that policy and still prove unknown fields never reach the renderer. Ensure the server does not accidentally accept an `extraStyle` via automatic binding.
 
-Đối với dữ liệu cũ không hợp lệ, có thể chọn bộ cấu hình mặc định do ứng dụng sở hữu để trang vẫn đọc được. Sự lựa chọn này cần được đặc tả riêng cho đường đọc; nó không đồng nghĩa API cập nhật được phép báo thành công với dữ liệu sai. Giá trị raw bị từ chối không được trở thành CSS dự phòng.
+For invalid legacy data, an application-owned default configuration may be selected so pages remain readable. That choice must be specified separately for the read path; it does not imply the update API may report success for invalid data. Rejected raw values must never become fallback CSS.
 
-## 13. Thiết kế tiêu chí kiểm thử cho yêu cầu
+## 13. Designing test criteria for requirements
 
-Phần này mô tả bằng chứng cần có khi triển khai sản phẩm; không khẳng định các kiểm thử đã được chạy trong bài học.
+This section describes evidence needed during product implementation; it does not claim tests were executed in this lesson.
 
-### 13.1. Kiểm tra theo miền dữ liệu
+### 13.1. Domain-based testing
 
-| Dữ liệu thử | Đường xử lý | Kỳ vọng của ví dụ |
+| Test input | Processing path | Example expectation |
 | --- | --- | --- |
-| `accent = ocean` | Palette | Chọn class `course-accent-ocean` |
-| `accent = red;display:none` | Palette | Từ chối; không có declaration mới |
-| `accent = url(...)` | Palette | Từ chối như mọi giá trị ngoài tập |
-| `fontSizePx = 14`, `24` | Miền số | Chấp nhận đúng hai biên |
-| `fontSizePx = 13`, `25` | Miền số | Từ chối ngoài miền |
-| `fontSizePx = "16px"` | Kiểu dữ liệu/API | Từ chối; client không chọn đơn vị |
-| `fontSizePx = "16;display:none"` | Kiểu dữ liệu/API | Từ chối toàn bộ, không chỉ đọc tiền tố `16` |
-| `backgroundAssetId = course-grid` | Asset ID | Chọn class nền được duyệt |
-| `backgroundAssetId = https://invalid.example/bg.png` | Asset ID | Từ chối; không tạo yêu cầu tải tới địa chỉ đó |
-| Nhãn chứa nháy kép và backslash | CSS string exporter | Vẫn là dữ liệu trong một string, không tạo rule khác |
-| Nhãn có chữ Việt và emoji | CSS string exporter | Giữ nội dung hợp lệ theo contract, không cắt đôi Unicode |
-| Nhãn trên 80 code point | CSS string exporter | Từ chối theo giới hạn của ví dụ |
+| `accent = ocean` | Palette | Selects class `course-accent-ocean` |
+| `accent = red;display:none` | Palette | Rejected; no new declarations |
+| `accent = url(...)` | Palette | Rejected like any out-of-set value |
+| `fontSizePx = 14`, `24` | Numeric domain | Accepts both boundaries accurately |
+| `fontSizePx = 13`, `25` | Numeric domain | Rejected as out of domain |
+| `fontSizePx = "16px"` | Data type/API | Rejected; client does not choose units |
+| `fontSizePx = "16;display:none"` | Data type/API | Rejected entirely, not parsed for prefix `16` |
+| `backgroundAssetId = course-grid` | Asset ID | Selects approved background class |
+| `backgroundAssetId = https://invalid.example/bg.png` | Asset ID | Rejected; triggers no fetch request to that address |
+| Label with double quotes and backslashes | CSS string exporter | Remains data inside one string, creates no additional rules |
+| Label with Vietnamese text and emoji | CSS string exporter | Preserves valid content per contract, does not split Unicode |
+| Label over 80 code points | CSS string exporter | Rejected per example limit |
 
-Đối với endpoint nhận JSON số, cần kiểm tra cả số thập phân, `null`, mảng, chuỗi và số vượt miền. Đối với adapter nhận chuỗi như ví dụ Java, kiểm tra thêm whitespace, chữ số ngoài ASCII và chuỗi quá dài. Đây là hai lớp binding khác nhau; không giả định contract của lớp này tự áp dụng cho lớp kia.
+For endpoints accepting JSON numbers, also test decimals, `null`, arrays, strings, and out-of-range numbers. For adapters accepting strings like the Java example, also test whitespace, non-ASCII digits, and overly long strings. These are two different binding layers; do not assume one layer's contract automatically applies to the other.
 
-### 13.2. Kiểm tra cả hiệu ứng, không chỉ chuỗi output
+### 13.2. Test effects, not just output strings
 
-Một response không chứa thẻ `script` chưa chứng minh chức năng an toàn. Cần quan sát những thuộc tính liên quan đến rủi ro đã xác định:
+A response containing no `script` tags does not prove the feature is safe. Observe properties tied to the identified risks:
 
-- Cấu hình bị từ chối không được lưu hoặc áp dụng một phần.
-- Không phát sinh selector, rule hoặc property ngoài hợp đồng tính năng.
-- Không có yêu cầu tài nguyên mới tới nguồn ngoài tập được duyệt.
-- Cảnh báo, nút xác nhận và thông tin quyền ở ngoài vùng tùy chỉnh giữ khả năng hiển thị như thiết kế.
-- Đường preview và đường hiển thị sau khi lưu dùng cùng chính sách miền giá trị.
+- Rejected configurations are never saved or partially applied.
+- No selectors, rules, or properties outside the feature contract are generated.
+- No new resource requests go to origins outside the approved set.
+- Warnings, confirmation buttons, and permission info outside the customizable area remain visible as designed.
+- Preview paths and post-save display paths enforce the same value-domain policy.
 
-Khi kiểm tra CSSOM, trình duyệt có thể serialize lại cách viết màu hoặc giá trị. Do đó không nên chỉ so sánh nguyên văn chuỗi style. Với ví dụ class, có thể đối chiếu class được chọn và kiểm tra kết quả hiển thị liên quan; với exporter CSS string, có thể phân tích rule rồi xác minh dữ liệu string vẫn nằm đúng vị trí.
+When inspecting CSSOM, browsers may re-serialize color or value notations. Therefore, do not rely solely on verbatim style string comparisons. For the class example, verify the selected class and related rendered output; for the CSS string exporter, parse the rule and verify string data stays in its exact position.
 
-### 13.3. Liên kết rủi ro, yêu cầu và bằng chứng
+### 13.3. Linking risks, requirements, and evidence
 
-Một hồ sơ yêu cầu ngắn có thể dùng các liên kết sau:
+A concise requirements record can use links like:
 
 ```text
-Rủi ro: cấu hình tổ chức che nội dung ngoài vùng được tùy chỉnh
+Risk: organization configuration obscures content outside customizable area
 → SR-CSS-01, SR-CSS-05, SR-CSS-08
-→ schema đóng + sink có property cố định + phạm vi thành phần
-→ ca gửi extraStyle và selector tùy ý, quan sát vùng ngoài phạm vi
+→ closed schema + fixed-property sink + component scope
+→ test sending extraStyle and arbitrary selectors, observe out-of-scope areas
 
-Rủi ro: nền trang tải tài nguyên do nguồn ngoài kiểm soát
+Risk: page background loads resources controlled by external source
 → SR-CSS-04
-→ asset ID ánh xạ sang stylesheet tĩnh
-→ ca gửi URL, quan sát không có request tương ứng
+→ asset ID mapped to static stylesheet
+→ test sending URL, observe no corresponding request occurs
 ```
 
-Cách liên kết này giúp reviewer trả lời “kiểm soát đang giảm rủi ro nào?” và “cần cập nhật bằng chứng nào khi sản phẩm thêm tùy chọn mới?”. Không chỉ lưu một danh sách payload đã thử mà không gắn với phạm vi bảo vệ.
+This traceability helps reviewers answer "which risk does the control mitigate?" and "what evidence must be updated when the product adds a new option?" rather than storing an unlinked list of tried payloads without protection scope.
 
-## 14. Những quyết định dễ làm mất hợp đồng an toàn
+## 14. Decisions that easily break the safety contract
 
-**Chỉ lọc dấu chấm phẩy.** Chính sách như vậy không mô tả miền giá trị của màu, kích thước hay URL. Cần tập giá trị hoặc bộ phân tích đúng loại dữ liệu, thay vì danh sách vài ký tự cấm.
+**Filtering only semicolons.** Such a policy fails to describe value domains for colors, sizes, or URLs. Use value sets or type-appropriate parsers instead of a few banned characters.
 
-**Dùng `parseInt` rồi bỏ qua phần còn lại.** Nếu API định nghĩa số nguyên, chuỗi có thêm đơn vị hoặc declaration phải bị từ chối, không được âm thầm biến thành một tiền tố số. Việc chuẩn hóa chỉ được thực hiện theo quy tắc đã định trước.
+**Using `parseInt` and ignoring the remainder.** If the API specifies an integer, strings with extra units or declarations must be rejected, not silently converted to a numeric prefix. Normalization may occur only under predefined rules.
 
-**Cho rằng dữ liệu từ database đã đáng tin.** Lưu trữ không cấp thêm quyền cho dữ liệu. Preview, trang học viên, email và bản xuất có thể có các renderer khác nhau; mỗi nơi cần contract riêng của ngữ cảnh đầu ra.
+**Assuming database data is trusted.** Storage grants no additional privileges to data. Previews, learner pages, emails, and exports may use different renderers; each needs its own output-context contract.
 
-**Mở một field để “hỗ trợ khách hàng đặc biệt”.** `extraStyle` có thể vô hiệu hóa toàn bộ giới hạn của các field còn lại. Nếu thực sự cần stylesheet do người dùng viết, tách thành tính năng có chủ sở hữu chính sách, phạm vi cô lập và quy trình xét duyệt riêng.
+**Opening a field to "support special customers."** `extraStyle` can nullify all limits on the remaining fields. If user-written stylesheets are truly needed, split them into a dedicated feature with a policy owner, isolation scope, and separate review process.
 
-**Kiểm tra một giá trị rồi render giá trị khác.** Chẳng hạn, server xác minh `fontSizePx` nhưng template lại lấy `request.getParameter("fontSize")` để dựng style. Renderer phải dùng kết quả đã được policy chuyển đổi, không đọc lại nguồn raw.
+**Validating one value while rendering another.** For instance, the server validates `fontSizePx` but the template reads `request.getParameter("fontSize")` to build styles. Renderers must use the policy-transformed result, never re-read raw sources.
 
-**Chỉ bảo vệ đường lưu.** Nếu preview ghép raw CSS nhưng đường lưu dùng allowlist, tài khoản quản trị vẫn tiếp xúc với bề mặt không có cùng hợp đồng. Cần ghi rõ tất cả đường xem trước, phục hồi và xuất tài liệu trong inventory của tính năng.
+**Protecting only the save path.** If preview concatenates raw CSS while save uses an allowlist, admin accounts are still exposed to a surface lacking the same contract. List all preview, restore, and export paths in the feature inventory.
 
-## 15. Bài tập vận dụng
+## 15. Practice exercise
 
-Một đội phát triển muốn thêm ba tùy chọn: khoảng cách giữa các thẻ khóa học, vị trí ảnh nền và stylesheet tùy chỉnh. Hãy thực hiện các quyết định sau trước khi chọn encoder:
+A development team wants to add three options: spacing between course cards, background image position, and a custom stylesheet. Make the following decisions before picking an encoder:
 
-1. Với khoảng cách, đề xuất kiểu số, miền và đơn vị do ứng dụng sinh; mô tả hành vi khi dữ liệu có hậu tố CSS.
-2. Với vị trí ảnh nền, chọn tập lựa chọn hữu hạn nếu nghiệp vụ cho phép; xác định class hoặc property cố định được tác động.
-3. Với stylesheet tùy chỉnh, xác định vì sao miền quyền khác hai trường còn lại và cần quy trình thiết kế riêng.
-4. Viết một yêu cầu đo được và hai ca nghiệm thu cho từng tùy chọn được chấp nhận.
-5. Chỉ ra đầu ra mà renderer được dùng sau validation, đồng thời xác định cách preview và trang đã lưu chia sẻ policy.
+1. For spacing, propose a numeric type, domain, and application-generated unit; describe behavior when input includes a CSS suffix.
+2. For background image position, pick a finite set of choices if business needs allow; identify the fixed classes or properties affected.
+3. For the custom stylesheet, explain why its privilege domain differs from the other two fields and needs a separate design process.
+4. Write one measurable requirement and two acceptance cases for each accepted option.
+5. Identify the output the renderer must consume after validation, and define how preview and saved pages share policy.
 
-Một câu trả lời tốt phải cho thấy dữ liệu được cấp quyền làm gì, đi vào parser nào và bằng chứng nào giữ được ranh giới đó. CSS encoding là một phần của quyết định này; nó phát huy tác dụng khi ngữ cảnh và hợp đồng giá trị đã được xác định rõ.
+A strong answer must show what privileges data is granted, which parser it enters, and which evidence holds that boundary. CSS encoding is one part of this decision; it works effectively once context and value contracts are clearly defined.

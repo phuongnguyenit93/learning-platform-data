@@ -1,262 +1,262 @@
-# Cloud configuration review: Rà soát cấu hình đám mây dựa trên bằng chứng
+# Cloud Configuration Review: Evidence-Based Cloud Configuration Assessment
 
-Trong môi trường cloud, một thay đổi cấu hình nhỏ có thể làm thay đổi đáng kể trạng thái bảo mật: một nhóm quyền IAM được mở rộng, một kho lưu trữ trở thành công khai, một endpoint quản trị bị đưa ra Internet hoặc một nguồn audit log bị tắt. Nhiều cấu hình có thể thay đổi qua giao diện quản trị, API, Infrastructure as Code (IaC), dịch vụ tự động hóa và cả hành động khẩn cấp của người vận hành. Vì vậy, tổ chức phải kiểm tra **trạng thái cấu hình đang có hiệu lực**, so sánh với yêu cầu bảo mật, xác minh phát hiện và lưu bằng chứng theo thời điểm.
+In a cloud environment, a small configuration change can significantly alter the security posture: an IAM permission group is broadened, a storage repository becomes public, an administrative endpoint is exposed to the Internet, or an audit log source is turned off. Many settings can be changed through management consoles, APIs, Infrastructure as Code (IaC), automation services, and operators' emergency actions. Therefore, an organization must inspect the **currently effective configuration state**, compare it against security requirements, verify findings, and retain point-in-time evidence.
 
-**Cloud configuration review** là hoạt động đánh giá có phương pháp đối với cấu hình tài khoản, dịch vụ và tài nguyên cloud nhằm xác định cấu hình có đáp ứng các mục tiêu kiểm soát và mức rủi ro đã được chấp nhận hay không. Trong module **SECURITY_SECURITY_ASSURANCE**, đây là một phần của **security assurance liên tục**: kết nối yêu cầu và security controls với bằng chứng kỹ thuật, kết quả kiểm tra, phát hiện sai lệch và quá trình khắc phục.
+**Cloud configuration review** is the methodical evaluation of cloud account, service, and resource configurations to determine whether they satisfy control objectives and accepted risk levels. In the **SECURITY_SECURITY_ASSURANCE** module, it is part of **continuous security assurance**: linking requirements and security controls to technical evidence, verification results, deviation findings, and remediation workflows.
 
-Một cuộc review tốt phải trả lời được năm câu hỏi: **Đang kiểm tra tài nguyên nào? Cấu hình đúng phải là gì? Trạng thái thực tế là gì? Vì sao sai lệch gây rủi ro trong ngữ cảnh này? Bằng chứng nào chứng minh kết luận và việc khắc phục?**
+A sound review must answer five questions: **Which resources are being inspected? What should the correct configuration be? What is the actual state? Why does the deviation create risk in this context? What evidence proves both the conclusion and the remediation?**
 
-## 1. Mục tiêu và ranh giới của Cloud configuration review
+## 1. Objectives and Boundaries of Cloud Configuration Review
 
-### 1.1. Những gì cần đạt
+### 1.1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Xác định phạm vi review từ danh mục tài khoản, dịch vụ, tài nguyên và luồng dữ liệu.
-2. Thiết lập baseline cấu hình gắn với mục tiêu bảo mật và mô hình trách nhiệm của dịch vụ cloud.
-3. Thu thập trạng thái cấu hình bằng API, xuất cấu hình hoặc IaC; đánh giá quyền hiệu lực và điều kiện áp dụng thay vì chỉ đọc một thuộc tính riêng lẻ.
-4. Phân loại phát hiện theo mức rủi ro, phân biệt sai lệch thật, ngoại lệ được duyệt và trường hợp chưa đủ bằng chứng.
-5. Tạo báo cáo có thể truy vết và khép kín vòng xử lý bằng sửa lỗi, kiểm thử lại và theo dõi configuration drift.
+1. Define review scope from inventories of accounts, services, resources, and data flows.
+2. Establish configuration baselines tied to security objectives and the cloud service's responsibility model.
+3. Collect configuration state via APIs, config exports, or IaC; assess effective permissions and applicability conditions instead of reading a single isolated attribute.
+4. Classify findings by risk level, distinguishing true deviations, approved exceptions, and insufficient-evidence cases.
+5. Produce traceable reports and close the loop through remediation, retesting, and configuration drift monitoring.
 
-### 1.2. Review cấu hình khác với những hoạt động nào?
+### 1.2. How Configuration Review Differs from Other Activities
 
-| Hoạt động | Câu hỏi chính | Ví dụ bằng chứng |
+| Activity | Core question | Example evidence |
 |---|---|---|
-| **Configuration review** | Cấu hình đang có hiệu lực có đáp ứng baseline và mục tiêu kiểm soát không? | Bản xuất policy/IAM, tham số mạng, tùy chọn mã hóa, cấu hình log, kết quả đối chiếu. |
-| **Vulnerability assessment** | Workload hoặc phần mềm có lỗ hổng đã biết không? | Danh sách phiên bản, kết quả quét CVE và đánh giá khả năng khai thác. |
-| **Penetration testing** | Có thể khai thác một chuỗi điểm yếu để gây ảnh hưởng gì trong phạm vi được cấp phép? | Chuỗi bằng chứng kỹ thuật và mức tác động đã xác minh. |
-| **Architecture/security design review** | Thiết kế, phân vùng tin cậy và lựa chọn biện pháp có phù hợp rủi ro không? | Sơ đồ kiến trúc, data flow, threat model, quyết định thiết kế. |
-| **Compliance audit** | Có đủ bằng chứng đáp ứng yêu cầu kiểm toán/quy định đã xác định không? | Quy trình, thực hiện kiểm soát theo kỳ, kết quả lấy mẫu và ngoại lệ. |
-| **Cloud Security Posture Management (CSPM)** | Có thể liên tục phát hiện, tổng hợp và theo dõi sai lệch cấu hình ở quy mô lớn không? | Phát hiện tự động, tài nguyên chịu ảnh hưởng, lịch sử drift và remediation. |
+| **Configuration review** | Does the currently effective configuration meet baselines and control objectives? | Policy/IAM exports, network parameters, encryption options, log configs, reconciliation results. |
+| **Vulnerability assessment** | Do workloads or software have known vulnerabilities? | Version lists, CVE scan results, and exploitability assessments. |
+| **Penetration testing** | What impact can be achieved by exploiting a weakness chain within authorized scope? | Technical evidence chains and verified impact levels. |
+| **Architecture / security design review** | Do design, trust segmentation, and control choices match risks? | Architecture diagrams, data flows, threat models, design decisions. |
+| **Compliance audit** | Is there sufficient evidence meeting defined audit/regulatory requirements? | Procedures, periodic control execution, sampling results, and exceptions. |
+| **Cloud Security Posture Management (CSPM)** | Can configuration deviations be continuously detected, aggregated, and tracked at scale? | Automated findings, affected resources, drift history, and remediation tracking. |
 
-Các hoạt động này hỗ trợ nhau nhưng không thay thế nhau. Công cụ báo “mã hóa đã bật” chưa chứng minh khóa được phân quyền đúng; cấu hình firewall không có cổng quản trị public chưa chứng minh ứng dụng không có lỗ hổng; chứng nhận của nhà cung cấp không chứng minh một tenant đã áp dụng baseline của khách hàng.
+These activities complement rather than replace one another. A tool reporting "encryption enabled" does not prove keys are properly authorized; a firewall configuration without public admin ports does not prove the application lacks vulnerabilities; a provider certification does not prove a tenant has applied the customer's baseline.
 
-### 1.3. Shared responsibility quyết định phạm vi đánh giá
+### 1.3. Shared Responsibility Determines Assessment Scope
 
-Rà soát phải dựa trên phần mà khách hàng có thể cấu hình và nghĩa vụ họ phải đáp ứng. Với máy ảo IaaS, khách hàng thường quản lý security group, hệ điều hành khách, tài khoản quản trị và phần mềm trong VM. Với managed database, nhà cung cấp có thể quản lý host và runtime nhưng khách hàng vẫn chịu trách nhiệm đối với kết nối, quyền database, policy, tùy chọn backup và một số tham số dịch vụ. Với SaaS, khách hàng tập trung vào tenant settings, SSO/MFA, vai trò người dùng, chia sẻ dữ liệu, tích hợp và retention khi được hỗ trợ.
+Reviews must align with what the customer can configure and the obligations they must meet. With IaaS virtual machines, customers typically manage security groups, guest OS, administrative accounts, and in-VM software. With managed databases, the provider may manage the host and runtime, yet the customer remains responsible for connectivity, database permissions, policies, backup options, and certain service parameters. With SaaS, customers focus on tenant settings, SSO/MFA, user roles, data sharing, integrations, and retention where supported.
 
-Nếu một thiết lập thuộc quyền kiểm soát của CSP, cần yêu cầu bằng chứng assurance phù hợp với phạm vi dịch vụ. Không đánh dấu kiểm soát “đạt” chỉ vì khách hàng không nhìn thấy cài đặt đó. Ghi rõ phần việc của mỗi bên và đầu mối chịu trách nhiệm giải trình ở phía tổ chức.
+If a setting falls under CSP control, request assurance evidence suited to the service scope. Never mark a control "passed" simply because the customer cannot see that setting. Record each party's tasks and the organization's accountable owner.
 
-## 2. Xây dựng baseline từ rủi ro và yêu cầu
+## 2. Building Baselines from Risks and Requirements
 
-**Configuration baseline** là tập điều kiện mong đợi cho từng loại tài nguyên hoặc môi trường. Baseline phải có phiên bản, chủ sở hữu, lý do bảo mật, điều kiện áp dụng và cách kiểm chứng. Nó có thể dựa trên chính sách nội bộ, threat model, yêu cầu hợp đồng, hướng dẫn hardening của CSP và các khung tham khảo như CIS Benchmarks, CSA Cloud Controls Matrix hoặc NIST SP 800-53. Không coi một baseline tham khảo là cấu hình bắt buộc áp dụng nguyên xi cho mọi môi trường.
+A **configuration baseline** is a set of expected conditions for each resource type or environment. Baselines must have a version, owner, security rationale, applicability conditions, and verification methods. They can draw from internal policies, threat models, contractual requirements, CSP hardening guides, and reference frameworks like CIS Benchmarks, CSA Cloud Controls Matrix, or NIST SP 800-53. Never treat a reference baseline as a mandatory configuration applied verbatim to every environment.
 
-Một control nên tách rõ:
+A control should clearly separate:
 
-- **Objective:** kết quả bảo mật cần bảo đảm, ví dụ “chỉ tài khoản được cấp quyền mới đọc dữ liệu khách hàng”.
-- **Configuration requirement:** điều kiện cụ thể, ví dụ “public access bị chặn và quyền đọc chỉ dành cho danh tính được phê duyệt”.
-- **Applicability:** tài nguyên nào, môi trường nào, ngoại lệ kỹ thuật nào.
-- **Verification:** lấy dữ liệu từ đâu, kiểm tra điều kiện gì, bằng chứng nào là đủ.
-- **Owner và response:** ai xử lý phát hiện, ai duyệt ngoại lệ, khi nào cần rà soát lại.
+- **Objective:** the security outcome to guarantee, e.g., "only authorized accounts may read customer data."
+- **Configuration requirement:** the concrete condition, e.g., "public access is blocked and read permissions are restricted to approved identities."
+- **Applicability:** which resources, which environments, and which technical exceptions.
+- **Verification:** where to pull data, which conditions to check, and what evidence suffices.
+- **Owner and response:** who handles findings, who approves exceptions, and when to reassess.
 
-Ví dụ về một baseline được diễn đạt đủ cụ thể:
+Example of a sufficiently concrete baseline:
 
-| ID | Đối tượng | Tiêu chí kỳ vọng | Cách xác minh |
+| ID | Target | Expected criterion | Verification method |
 |---|---|---|---|
-| IAM-01 | Tài khoản quản trị tương tác | MFA được thực thi theo chính sách cho mọi principal thuộc phạm vi. | Export cấu hình IAM/SSO, danh sách principal, chính sách và đánh giá trạng thái hiệu lực. |
-| IAM-02 | Vai trò máy và dịch vụ | Quyền được giới hạn theo nhiệm vụ; không có wildcard rộng trái phê duyệt. | Policy hiệu lực, trust relationship, phân tích quyền liên tài khoản. |
-| NET-01 | Network ingress | Cổng quản trị không mở từ Internet trừ ngoại lệ có biện pháp bảo vệ. | Security group/NSG, firewall, route, IP public và đường kết nối thực. |
-| DATA-01 | Object storage chứa dữ liệu nhạy cảm | Không thể truy cập công khai trái chính sách. | Public-access setting, bucket/container policy, ACL, chính sách kế thừa và thử truy cập an toàn nếu được cho phép. |
-| DATA-02 | Database và storage | Mã hóa được bật theo yêu cầu; quyền sử dụng khóa được giới hạn. | Trạng thái encryption, metadata về key, key policy và quyền liên quan. |
-| LOG-01 | Audit ở cấp tổ chức/tài khoản | Log quản trị cần thiết được bật, chuyển đến nơi bảo vệ và có retention phù hợp. | Cấu hình nguồn log, đích lưu, trạng thái ingest và sự kiện kiểm chứng. |
-| RES-01 | Managed database | Chỉ cho phép kết nối cần thiết và sao lưu đáp ứng mục tiêu khôi phục đã phê duyệt. | Network endpoint, rule truy cập, backup policy và kết quả thử restore. |
-| GOV-01 | Tài nguyên quan trọng | Có owner, phân loại dữ liệu và môi trường để xác định chính sách. | Inventory, tag/metadata, bản đồ ứng dụng và xác nhận của chủ hệ thống. |
+| IAM-01 | Interactive administrative accounts | MFA is enforced per policy for all in-scope principals. | Export IAM/SSO configs, principal lists, policies, and evaluate effective state. |
+| IAM-02 | Machine and service roles | Permissions are scoped to duties; no unapproved broad wildcards. | Effective policies, trust relationships, cross-account permission analysis. |
+| NET-01 | Network ingress | Administrative ports are not open to the Internet unless an approved exception has safeguards. | Security groups/NSGs, firewalls, routes, public IPs, and actual connectivity paths. |
+| DATA-01 | Object storage containing sensitive data | Not publicly accessible in violation of policy. | Public-access settings, bucket/container policies, ACLs, inherited policies, and safe access tests if allowed. |
+| DATA-02 | Databases and storage | Encryption is enabled as required; key usage rights are restricted. | Encryption status, key metadata, key policies, and related permissions. |
+| LOG-01 | Org/account-level auditing | Required management logs are enabled, sent to protected storage, and have proper retention. | Log source configs, storage destinations, ingest health, and verification events. |
+| RES-01 | Managed databases | Only needed connections permitted and backups meet approved recovery goals. | Network endpoints, access rules, backup policies, and restore drill results. |
+| GOV-01 | Critical resources | Has owner, data classification, and environment to determine policy. | Inventory, tags/metadata, application maps, and system owner confirmation. |
 
-Các câu trong bảng là **ví dụ định hướng**. Để triển khai thực tế, cần thay bằng control ID, quy tắc và ngưỡng do tổ chức phê duyệt. Ví dụ “mọi cổng quản trị đều phải đóng” có thể không phù hợp với một bastion được thiết kế riêng; review phải xem xét đường truy cập, điều kiện xác thực và ngoại lệ.
+The entries in this table are **illustrative guidelines**. For real-world implementation, replace them with organization-approved control IDs, rules, and thresholds. For example, "all admin ports must be closed" might not fit a dedicated bastion; reviews must examine access paths, authentication conditions, and exceptions.
 
-### Ma trận phạm vi
+### Scope Matrix
 
-Không áp dụng mọi phép kiểm tra cho mọi tài nguyên. Có thể lập bảng như sau:
+Do not apply every check to every resource. You can construct a table as follows:
 
-| Loại tài nguyên | Production chứa dữ liệu nhạy cảm | Development không chứa dữ liệu thật |
+| Resource type | Production with sensitive data | Development without real data |
 |---|---|---|
-| Object storage | Chặn public access, quyền tối thiểu, encryption, audit, retention/backup phù hợp. | Chặn public access theo chính sách, quyền tối thiểu, mã hóa và logging tương ứng mức rủi ro. |
-| VM/compute | Segmentation, quyền truy cập, khóa bí mật, cấu hình image, logging và bảo vệ host. | Kiểm tra exposure, IAM, image và log ở mức yêu cầu; loại bỏ tài nguyên không còn dùng. |
-| Managed database | Private connectivity nếu yêu cầu, authentication, encryption, backup và khả năng restore. | Không kết nối tới dữ liệu thật nếu không được duyệt; tách biệt quyền và secrets. |
-| Control plane | MFA/SSO, tách nhiệm vụ, audit, bảo vệ role có đặc quyền. | Vẫn cần kiểm soát quyền và audit; hạn chế quyền từ môi trường thử nghiệm sang production. |
+| Object storage | Block public access, least privilege, encryption, audit, appropriate retention/backup. | Block public access per policy, least privilege, encryption and logging matched to risk level. |
+| VM / compute | Segmentation, access permissions, secrets, image config, logging, and host protection. | Check exposure, IAM, images, and logs at required level; remove unused resources. |
+| Managed database | Private connectivity if required, authentication, encryption, backups, and restore capability. | Do not connect to real data unless approved; separate permissions and secrets. |
+| Control plane | MFA/SSO, separation of duties, audit, protect privileged roles. | Still requires access control and audit; restrict permissions from test environments into production. |
 
-**Điểm cốt lõi:** baseline dựa trên **nguy cơ và mục tiêu kiểm soát**; mức chặt chẽ thay đổi theo môi trường nhưng phải ghi rõ lý do và có phê duyệt phù hợp.
+**Core principle:** baselines derive from **risks and control objectives**; strictness varies by environment, yet rationales must be documented and properly approved.
 
-## 3. Xác định phạm vi và tạo inventory đáng tin cậy
+## 3. Defining Scope and Building a Reliable Inventory
 
-Một review có chất lượng phụ thuộc vào khả năng trả lời “đã kiểm tra đủ những gì?”. Không thể lấy kết quả sạch từ một phần tài nguyên rồi kết luận toàn bộ hệ thống an toàn.
+Review quality depends on answering "what has been sufficiently inspected?" You cannot take clean results from a subset of resources and conclude the entire system is secure.
 
-Tối thiểu cần xác định:
+At minimum, define:
 
-1. **Phạm vi tổ chức:** account/subscription/project, management group/organization, tenant, OU và các account liên kết.
-2. **Phạm vi kỹ thuật:** region, VPC/VNet, subnet, identity provider, compute, container, serverless, database, storage, key management, logging và dịch vụ được quản lý.
-3. **Phạm vi nghiệp vụ:** ứng dụng, mức nhạy cảm của dữ liệu, bên xử lý dữ liệu, kết nối Internet, hệ thống bên ngoài, mức độ quan trọng đối với vận hành.
-4. **Nguồn tạo cấu hình:** console, API, IaC, policy cấp tổ chức, pipeline triển khai, automation, cấu hình runtime hoặc thay đổi thủ công.
-5. **Thời gian:** thời điểm xuất dữ liệu, vòng đời tài nguyên, tần suất review, khoảng thời gian log hoặc lịch sử drift được bao phủ.
+1. **Organizational scope:** accounts/subscriptions/projects, management groups/organizations, tenants, OUs, and linked accounts.
+2. **Technical scope:** regions, VPCs/VNets, subnets, identity providers, compute, containers, serverless, databases, storage, key management, logging, and managed services.
+3. **Business scope:** applications, data sensitivity levels, data processors, Internet connectivity, external systems, and operational criticality.
+4. **Configuration sources:** consoles, APIs, IaC, organization-level policies, deployment pipelines, automation, runtime settings, or manual changes.
+5. **Timeframe:** data export timestamp, resource lifecycle, review frequency, log timeframe, or covered drift history.
 
-Nên lấy inventory từ nhiều nguồn phù hợp: API quản lý tài nguyên, hệ thống asset/CMDB, trạng thái IaC và thông tin của chủ ứng dụng. Nếu sử dụng API dưới một principal ít quyền, phải xác nhận rằng kết quả không bị thiếu tài nguyên vì permission, region, paging hoặc bộ lọc.
+Inventories should pull from appropriate multiple sources: resource management APIs, asset/CMDB systems, IaC state, and application owner records. When querying APIs under a low-privilege principal, confirm that results are not missing resources due to permissions, regions, pagination, or filters.
 
-Ví dụ, kết quả xuất cấu hình của một region **không đại diện** cho những region chưa quét. Tương tự, kho dữ liệu được tạo trực tiếp trên console có thể không nằm trong mã IaC. Hai loại thiếu sót này phải được ghi thành *coverage gap* và xử lý riêng.
+For example, configuration exports from one region **do not represent** unscanned regions. Similarly, data stores created directly in the console may not appear in IaC code. Both omissions must be recorded as *coverage gaps* and handled separately.
 
-### Mô hình biểu diễn phạm vi
+### Scope Representation Model
 
 ~~~text
-Tổ chức / Tenant
-  ├─ Chính sách cấp tổ chức và danh tính tập trung
-  ├─ Tài khoản production
+Organization / Tenant
+  ├─ Organization-level policies and centralized identities
+  ├─ Production account
   │    ├─ Region A: VPC, Load Balancer, VM, Database, Storage
   │    └─ Region B: Backup, Logs, KMS
-  ├─ Tài khoản development
-  │    └─ Resources tạm thời và pipeline
-  └─ SaaS / dịch vụ bên thứ ba
+  ├─ Development account
+  │    └─ Ephemeral resources and pipelines
+  └─ SaaS / third-party services
        └─ Tenant settings, SSO, sharing policy, audit
 ~~~
 
-Sơ đồ chỉ mô tả những lớp cần kiểm kê. Với hệ thống hybrid hoặc multi-cloud, bổ sung kết nối giữa cloud và on-premises, federation, quyền xuyên account, đường truyền dữ liệu và nhà cung cấp dịch vụ vận hành.
+This diagram only depicts layers to inventory. For hybrid or multi-cloud systems, add cloud-to-on-premises links, federation, cross-account permissions, data-transfer paths, and operational service providers.
 
-## 4. Thu thập cấu hình và bằng chứng có thể tái kiểm tra
+## 4. Collecting Configurations and Re-Verifiable Evidence
 
-### 4.1. Chọn nguồn dữ liệu phù hợp
+### 4.1. Choosing Appropriate Data Sources
 
-Có ba nguồn thường gặp:
+Three common sources exist:
 
-- **Trạng thái thực tế qua API/control plane:** phản ánh cấu hình đang được hệ thống quản lý cloud công bố tại thời điểm thu thập. Đây là nguồn trọng yếu để xác minh điều gì đã triển khai.
-- **Infrastructure as Code và policy-as-code:** phản ánh cấu hình dự kiến, lịch sử review và các chốt kiểm tra trước triển khai. Có thể thiếu tài nguyên tạo thủ công hoặc thay đổi sau deploy.
-- **Audit logs và kết quả thực thi kiểm soát:** cho biết ai đã thay đổi, lúc nào, và phần nào chứng minh các kiểm soát vận hành. Log không nhất thiết bao gồm mọi cấu hình hoặc sự kiện nếu chưa được bật từ trước.
+- **Actual state via API / control plane:** reflects configurations currently reported by the cloud management plane at collection time. This is the primary source for verifying what is deployed.
+- **Infrastructure as Code and policy-as-code:** reflects intended configurations, review history, and pre-deployment gates. May omit manually created resources or post-deployment edits.
+- **Audit logs and control execution results:** show who changed what and when, plus operational control proof. Logs may not cover all settings or events if not previously enabled.
 
-Đôi khi phải đọc cả **quyền hiệu lực**, bao gồm chính sách gắn vào tài nguyên, chính sách danh tính, kế thừa cấp tổ chức, trust relationship, ACL và các lớp chặn. Một thuộc tính đơn lẻ không đủ chứng minh khả năng truy cập thực tế.
+Sometimes **effective permissions** must be read, encompassing resource-attached policies, identity policies, organizational inheritance, trust relationships, ACLs, and blocking layers. A single attribute cannot prove actual access capability.
 
-Nên thực hiện phần lớn kiểm tra bằng quyền đọc với phạm vi tối thiểu cần thiết. Những phép thử có thể tạo lưu lượng, mở dữ liệu, thay đổi cấu hình hoặc ảnh hưởng dịch vụ phải có phê duyệt/phạm vi rõ ràng. Không đưa token, private key, dữ liệu cá nhân hay toàn bộ nội dung bí mật vào báo cáo.
+Perform most checks using read-only permissions with the minimum necessary scope. Tests that generate traffic, expose data, alter settings, or impact services require explicit approval/scope. Never include tokens, private keys, personal data, or full secrets in reports.
 
-### 4.2. Thuộc tính cần ghi cho một lần review
+### 4.2. Attributes to Record for a Review
 
-| Trường bằng chứng | Mục đích |
+| Evidence field | Purpose |
 |---|---|
-| Control ID, phiên bản baseline | Biết kỳ vọng đang được áp dụng là gì. |
-| Tên CSP, service type, account/project, region | Biết kết luận áp dụng cho vị trí/tài nguyên nào. |
-| Resource ID, môi trường, owner, mức phân loại | Biết mức độ quan trọng và người xử lý. |
-| Nguồn dữ liệu, danh tính thu thập, thời điểm UTC | Đánh giá nguồn gốc và độ mới của bằng chứng. |
-| Phép kiểm tra/phiên bản rule và giá trị quan sát | Có thể chạy lại và tái hiện kết quả. |
-| Điều kiện kế thừa, liên quan, ngoại lệ | Tránh kết luận sai vì chỉ xem một lớp cấu hình. |
-| Kết quả, mức rủi ro, mã phát hiện, bằng chứng retest | Theo dõi đến lúc đóng vòng khắc phục. |
+| Control ID, baseline version | Know what expectation was applied. |
+| CSP name, service type, account/project, region | Know which exact location/resource the conclusion applies to. |
+| Resource ID, environment, owner, classification | Know criticality and remediation owner. |
+| Data source, collector identity, UTC timestamp | Assess evidence provenance and freshness. |
+| Check / rule version and observed value | Enable re-running and reproducing results. |
+| Inherited conditions, related layers, exceptions | Avoid false conclusions from inspecting only one config layer. |
+| Result, risk level, finding ID, retest evidence | Track through closure of the remediation loop. |
 
-Một **ảnh chụp màn hình** có thể giúp giải thích nhưng thường chưa đủ để truy xuất chính xác cấu hình. Ưu tiên bản xuất dữ liệu có timestamp và resource ID; giới hạn truy cập kho bằng chứng. Nếu cần chứng minh dữ liệu không bị sửa đổi, có thể dùng checksum và audit trail cho tệp bằng chứng theo chính sách tổ chức.
+A **screenshot** can aid explanation but usually lacks the precision needed to trace configurations accurately. Prefer data exports with timestamps and resource IDs; restrict access to the evidence store. If proving data has not been tampered with is required, use checksums and audit trails for evidence files per organizational policy.
 
-### 4.3. Khi cấu hình “mong muốn” khác trạng thái thực tế
+### 4.3. When "Intended" Configuration Differs from Actual State
 
-Ví dụ, repository IaC mô tả một bucket private. Sau khi triển khai, quản trị viên sửa policy trên console để chia sẻ ra bên ngoài. Kết quả:
+For example, an IaC repository defines a private bucket. Post-deployment, an administrator edits the policy in the console to share externally. Results:
 
-- Đọc mã nguồn IaC có thể cho kết quả **PASS về cấu hình dự kiến**.
-- Đọc trạng thái control plane có thể cho kết quả **FAIL về trạng thái thực tế**.
-- So sánh hai nguồn tạo một phát hiện **configuration drift**.
-- Audit log có thể giúp xác định tác nhân và thời điểm thay đổi nếu ghi nhận đầy đủ.
+- Reading IaC source yields **PASS for intended configuration**.
+- Reading control-plane state yields **FAIL for actual state**.
+- Comparing both sources yields a **configuration drift** finding.
+- Audit logs may identify the actor and timestamp if sufficiently recorded.
 
-Hai loại bằng chứng nên cùng được lưu, vì sửa trực tiếp trên console không tự sửa mã IaC, và sửa IaC chưa chắc đã triển khai thành công.
+Both evidence types should be retained, because fixing directly in the console does not update IaC source, and fixing IaC does not prove successful deployment.
 
-## 5. Những nhóm cấu hình cần review sâu
+## 5. Configuration Areas Requiring Deep Review
 
-### 5.1. Identity, access và quyền quản trị
+### 5.1. Identity, Access, and Administrative Privileges
 
-Kiểm tra root/break-glass account, MFA/SSO, lifecycle của người dùng, account dịch vụ, role có đặc quyền, wildcard permission, chính sách assume-role, quyền liên tài khoản, token/API key dài hạn và thời gian tồn tại của phiên. Đối với cloud, **một đường ủy quyền gián tiếp** có thể nguy hiểm hơn quyền gắn trực tiếp vào tài khoản.
+Inspect root/break-glass accounts, MFA/SSO, user lifecycles, service accounts, privileged roles, wildcard permissions, assume-role policies, cross-account access, long-lived tokens/API keys, and session durations. In the cloud, **an indirect delegation path** can be riskier than permissions attached directly to an account.
 
-Câu hỏi mẫu: Một workload ở tài khoản development có thể assume role để đọc dữ liệu production không? Nếu chính sách ở cả hai bên cho phép, chỉ nhìn policy của tài khoản production có thể bỏ sót khả năng leo thang đặc quyền.
+Sample question: Can a workload in a development account assume a role to read production data? If policies on both sides permit it, inspecting only the production account's policies might miss the privilege escalation path.
 
-Bằng chứng cần xem xét là **effective permissions**, các ràng buộc cấp tổ chức, điều kiện trong policy, trust policy, tài nguyên đích và các luồng truy cập thực tế. Khi tính hiệu lực của quyền không thể xác định tự động, ghi trạng thái cần xác minh thủ công.
+Evidence to inspect includes **effective permissions**, organizational constraints, policy conditions, trust policies, target resources, and actual access flows. When effective permissions cannot be determined automatically, mark as requiring manual verification.
 
-### 5.2. Network exposure và segmentation
+### 5.2. Network Exposure and Segmentation
 
-Review địa chỉ public, route, NAT/Internet gateway, firewall, security group/NSG, network ACL, private endpoint, peering, VPN, load balancer và đường quản trị. Không nên kết luận một cổng Internet-reachable chỉ từ một rule cho phép, vì còn có tuyến mạng, firewall, subnet, địa chỉ public và lớp chặn khác.
+Review public addresses, routes, NAT/Internet gateways, firewalls, security groups/NSGs, network ACLs, private endpoints, peering, VPNs, load balancers, and management paths. Never conclude a port is Internet-reachable solely from one allow rule, as routes, firewalls, subnets, public IPs, and other blocking layers apply.
 
-Ưu tiên những trường hợp endpoint quản trị được công khai, database phục vụ Internet trái thiết kế, rule “allow all” và kết nối giữa các vùng tin cậy không được phân tách. Khi cần xác minh khả năng reachability, sử dụng mô hình đường mạng hoặc phép thử được cấp phép, có giới hạn tác động.
+Prioritize exposed administrative endpoints, Internet-facing databases violating design, "allow all" rules, and unsegmented connections across trust zones. When verifying reachability, use network path models or authorized tests with bounded impact.
 
-### 5.3. Storage, database và bảo vệ dữ liệu
+### 5.3. Storage, Databases, and Data Protection
 
-Kiểm tra khả năng public read/write, resource policy/ACL, encryption at rest, TLS, phân quyền quản trị khóa, phiên bản dữ liệu, logging, retention, backup và cấu hình xóa dữ liệu. Phân loại dữ liệu và mô hình chia sẻ quan trọng: một static website public có thể là chủ đích, trong khi bucket chứa hóa đơn cần private.
+Check public read/write exposure, resource policies/ACLs, encryption at rest, TLS, key-administration separation, data versioning, logging, retention, backups, and data deletion configurations. Data classification and sharing models matter: a public static website may be intentional, whereas an invoice bucket must remain private.
 
-Không nhầm **tính năng mã hóa đã được cung cấp** với **đã cấu hình mã hóa phù hợp**. Cần đối chiếu kiểu khóa được chọn, ai được phép sử dụng/xóa khóa, dịch vụ nào sử dụng khóa và tác động khi khóa bị vô hiệu hóa. Với backup, phải xét cả khả năng khôi phục, quyền xóa bản sao và sự độc lập cần thiết theo yêu cầu rủi ro.
+Do not confuse **encryption feature availability** with **proper encryption configuration**. Reconcile the chosen key type, who can use/delete keys, which services use the keys, and the impact of disabling a key. For backups, examine recoverability, replica-deletion rights, and independence required by risk tolerances.
 
-### 5.4. Logging, monitoring và cảnh báo
+### 5.4. Logging, Monitoring, and Alerting
 
-Review loại audit events được bật, vùng/account được bao phủ, thời gian lưu, đích log, quyền sửa/xóa log, tích hợp SIEM, cảnh báo các sự kiện quan trọng và xử lý phát hiện. Một log sink được cấu hình **không chứng minh** sự kiện đã tới hệ thống giám sát; cần xác nhận ingestion và một sự kiện thử nghiệm được phép.
+Review enabled audit event types, covered regions/accounts, retention periods, log destinations, log modification/deletion rights, SIEM integration, alerting on critical events, and finding workflows. A configured log sink **does not prove** events reach monitoring systems; verify ingestion and run an authorized test event.
 
-Nếu chính nguồn log bị tắt ở tài khoản có quyền cao, đó có thể là rủi ro đáng ưu tiên ngay cả khi chưa ghi nhận bất kỳ hành vi bất thường nào.
+If log sources themselves are disabled in high-privilege accounts, that can be a top-priority risk even if no anomalous behavior has been recorded.
 
-### 5.5. Workload, containers và CI/CD
+### 5.5. Workloads, Containers, and CI/CD
 
-Với VM, đánh giá machine image, quyền truy cập vào metadata service, gắn IAM role, cổng mạng, managed identity và những thiết lập bảo vệ workload thuộc quyền khách hàng. Với Kubernetes, kiểm tra RBAC, admission policies, network policies, secret management, quyền service account, khả năng truy cập API server và logging của cluster; phạm vi trách nhiệm khác nhau giữa cụm tự quản và cụm managed.
+For VMs, evaluate machine images, metadata service access, attached IAM roles, network ports, managed identities, and customer-controlled workload protections. For Kubernetes, inspect RBAC, admission policies, network policies, secret management, service account permissions, API server exposure, and cluster logging; responsibility scopes differ between self-managed and managed clusters.
 
-Với serverless, cần rà soát quyền thực thi, trigger công khai, environment variables chứa secret, cấu hình mạng và nguồn log. Với CI/CD, xem quyền của pipeline để tạo/sửa tài nguyên cloud, liên kết danh tính OIDC và cách quản lý secrets. Một cấu hình triển khai an toàn nhưng pipeline có quyền quản trị quá rộng vẫn là đường rủi ro lớn.
+For serverless, review execution permissions, public triggers, environment variables holding secrets, network settings, and log sources. For CI/CD, inspect pipeline permissions to create/modify cloud resources, OIDC identity bindings, and secret handling. A secure deployment manifest combined with an overly privileged pipeline remains a major risk vector.
 
-### 5.6. Governance và cấu hình cấp tổ chức
+### 5.6. Governance and Organization-Level Configurations
 
-Các cấu hình nền tảng gồm policy guardrail, giới hạn region, tài khoản chứa log tập trung, chính sách tạo tài nguyên, tag ownership, tách nhiệm vụ, chính sách key/secret và quy trình ngoại lệ. Cần kiểm tra cả **chính sách cấp tổ chức** lẫn thực tế cấu hình từng tài nguyên. Một guardrail chỉ ngăn thao tác mới có thể không tự sửa tài nguyên cũ; cần xác minh tác dụng thực tế.
+Foundational configurations include policy guardrails, region restrictions, centralized logging accounts, resource creation rules, ownership tagging, separation of duties, key/secret policies, and exception processes. Inspect both **organization-level policies** and actual individual resource settings. A guardrail blocking new actions may not automatically remediate legacy resources; verify actual effect.
 
-## 6. Quy trình review từ lập kế hoạch đến kết luận
+## 6. Review Process from Planning to Conclusion
 
 ~~~mermaid
 flowchart TD
-    A["Xác định mục tiêu bảo mật và phạm vi"] --> B["Lập inventory và baseline có phiên bản"]
-    B --> C["Thu thập cấu hình thực tế và nguồn IaC"]
-    C --> D["Chạy kiểm tra và lưu bằng chứng"]
-    D --> E["Xác minh ngữ cảnh, quyền hiệu lực và ngoại lệ"]
-    E --> F{"Kết luận kiểm soát"}
-    F -->|PASS| G["Lưu kết quả và lịch kiểm tra lại"]
-    F -->|FAIL| H["Giao owner, đánh giá rủi ro và khắc phục"]
-    F -->|INCONCLUSIVE| I["Bổ sung dữ liệu hoặc kiểm tra có kiểm soát"]
-    F -->|NOT_APPLICABLE| J["Lưu lý do không áp dụng"]
-    H --> K["Kiểm tra lại trên trạng thái thực tế"]
+    A["Define security objectives and scope"] --> B["Establish inventory and versioned baseline"]
+    B --> C["Collect actual state and IaC sources"]
+    C --> D["Run checks and store evidence"]
+    D --> E["Verify context, effective rights, and exceptions"]
+    E --> F{"Control conclusion"}
+    F -->|PASS| G["Save result and recheck schedule"]
+    F -->|FAIL| H["Assign owner, assess risk, and remediate"]
+    F -->|INCONCLUSIVE| I["Gather missing data or controlled test"]
+    F -->|NOT_APPLICABLE| J["Record non-applicability rationale"]
+    H --> K["Retest on actual state"]
     I --> D
     K --> F
-    G --> L["Theo dõi drift và thay đổi"]
+    G --> L["Monitor drift and changes"]
     J --> L
     L --> C
 ~~~
 
-Một vòng đánh giá có thể triển khai như sau:
+An assessment cycle can proceed as follows:
 
-**Bước 1 — Lập kế hoạch.** Gắn review với nghiệp vụ, data classification, threat model và yêu cầu kiểm soát. Chỉ định người sở hữu hệ thống, nhóm cloud/platform, security assurance và bên duyệt rủi ro. Chốt thời điểm lấy bằng chứng, phạm vi và phương pháp kiểm tra.
+**Step 1 — Planning.** Tie the review to business context, data classification, threat models, and control requirements. Assign system owners, cloud/platform teams, security assurance, and risk approvers. Lock evidence timestamps, scope, and verification methods.
 
-**Bước 2 — Xác minh completeness.** Đối chiếu danh mục account, region và resource với phạm vi được phê duyệt. Nêu rõ account không truy cập được, region không hỗ trợ hoặc loại tài nguyên chưa có rule; không gộp phần “chưa kiểm tra” vào tỷ lệ PASS.
+**Step 2 — Verify completeness.** Reconcile accounts, regions, and resources against approved scope. Explicitly list inaccessible accounts, unsupported regions, or resource types lacking rules; never merge "uninspected" items into PASS rates.
 
-**Bước 3 — Thu thập trạng thái.** Xuất cấu hình từ API và nguồn policy liên quan, kiểm tra cấu hình được kế thừa và so sánh với IaC nếu có. Ghi timestamp, bản rule, resource ID. Nếu kết quả từ API bị giới hạn quyền hoặc có lỗi phân trang, đánh dấu bằng chứng chưa hoàn chỉnh.
+**Step 3 — Collect state.** Export configurations from APIs and related policy sources, check inherited settings, and compare with IaC if present. Record timestamps, rule versions, and resource IDs. If API results are truncated by permissions or pagination errors, mark evidence incomplete.
 
-**Bước 4 — So sánh với baseline.** Chạy rule tự động cho điều kiện có thể máy kiểm; dùng review thủ công cho policy nhiều điều kiện, trust path, ngoại lệ nghiệp vụ hoặc hiệu lực thực tế không thể suy ra đơn giản.
+**Step 4 — Compare against baseline.** Run automated rules for machine-checkable conditions; use manual reviews for complex conditional policies, trust paths, business exceptions, or effective outcomes that cannot be trivially inferred.
 
-**Bước 5 — Triage và xác nhận.** Kiểm tra context: loại dữ liệu, môi trường, Internet exposure, khả năng thực thi quyền, biện pháp bù trừ và phê duyệt ngoại lệ. Tránh tạo ticket cho một “lỗ hổng” chỉ tồn tại do cách scanner giải thích sai đối tượng.
+**Step 5 — Triage and confirm.** Check context: data types, environment, Internet exposure, permission enforceability, compensating controls, and exception approvals. Avoid filing tickets for "vulnerabilities" stemming solely from scanner misinterpretation of an asset.
 
-**Bước 6 — Ghi nhận phát hiện.** Mỗi finding cần có điều kiện kỳ vọng, quan sát, rủi ro, tác động có thể xảy ra, bằng chứng và phương án sửa. Phân định trạng thái PASS, FAIL, INCONCLUSIVE và NOT_APPLICABLE.
+**Step 6 — Record findings.** Each finding needs expected conditions, observations, risks, potential impact, evidence, and remediation steps. Distinguish PASS, FAIL, INCONCLUSIVE, and NOT_APPLICABLE statuses.
 
-**Bước 7 — Khắc phục và retest.** Thay đổi theo quy trình quản lý cấu hình; cập nhật IaC hoặc policy guardrail để tránh lặp lại; kiểm tra lại trạng thái sau triển khai và đóng ticket khi có bằng chứng. Nếu phải chấp nhận rủi ro, cần quyết định có thẩm quyền, thời hạn hiệu lực và kiểm soát thay thế.
+**Step 7 — Remediate and retest.** Apply changes via configuration management; update IaC or guardrails to prevent recurrence; verify post-deployment state and close tickets with evidence. If risk must be accepted, obtain authorized decisions, validity dates, and compensating controls.
 
-**Bước 8 — Review liên tục.** Chạy kiểm tra khi tạo PR, trước triển khai, sau thay đổi quan trọng và theo lịch rủi ro. Cảnh báo drift cần đi tới owner có khả năng hành động, không chỉ tạo dashboard.
+**Step 8 — Continuous review.** Run checks on PRs, pre-deploy, post-significant-changes, and on risk-based schedules. Drift alerts must route to actionable owners rather than merely populating a dashboard.
 
-## 7. Kết luận dựa trên trạng thái kiểm soát
+## 7. Concluding Based on Control Status
 
-Một lược đồ kết quả rõ ràng giúp tránh tô xanh những gì chưa được kiểm chứng.
+A clear outcome schema prevents painting unverified states green.
 
-| Trạng thái | Định nghĩa | Cách xử lý |
+| Status | Definition | Handling |
 |---|---|---|
-| **PASS** | Phạm vi và bằng chứng đủ để xác nhận các tiêu chí của control đang được đáp ứng. | Lưu chứng cứ, timestamp và lịch rà soát lại. |
-| **FAIL** | Có bằng chứng về điều kiện thực tế không đạt yêu cầu áp dụng. | Tạo finding, xác định ưu tiên và owner, sửa rồi retest. |
-| **INCONCLUSIVE** | Thiếu dữ liệu, không thể xác định quyền hiệu lực, scan lỗi hoặc chưa đủ căn cứ để kết luận. | Thu thập bổ sung, xác nhận thủ công; không ghi PASS. |
-| **NOT_APPLICABLE** | Control thực sự không thuộc phạm vi tài nguyên theo quy tắc applicability đã duyệt. | Ghi rõ lý do và người xác nhận; review lại khi thay đổi. |
+| **PASS** | Scope and evidence suffice to confirm control criteria are met. | Retain evidence, timestamps, and re-review schedule. |
+| **FAIL** | Evidence shows actual state fails applicable requirements. | Create finding, set priority and owner, fix, then retest. |
+| **INCONCLUSIVE** | Missing data, unable to determine effective permissions, scan failure, or insufficient basis to conclude. | Collect additional data, manually confirm; never mark PASS. |
+| **NOT_APPLICABLE** | Control genuinely falls outside resource scope per approved applicability rules. | Record rationale and verifier; re-review upon change. |
 
-Một **ngoại lệ được chấp nhận** là thuộc tính quản trị của một kết quả FAIL hoặc một sai lệch, không tự biến cấu hình thành PASS. Ví dụ, cổng quản trị public trái baseline nhưng có phê duyệt tạm thời và bù trừ: trạng thái kỹ thuật vẫn ghi sai lệch, kèm rủi ro đã được chấp nhận đến ngày hết hạn.
+An **approved exception** is a governance attribute on a FAIL or deviation, not a transformation into PASS. For example, a public admin port violating the baseline yet having temporary approval and compensating controls: technical status still records the deviation alongside the accepted risk until expiration.
 
-### Mức độ ưu tiên theo ngữ cảnh
+### Contextual Prioritization
 
-Không nên xếp hạng chỉ dựa vào chữ “critical” của scanner. Đánh giá:
+Do not rank purely by a scanner's "critical" label. Evaluate:
 
-- **Tác động:** dữ liệu nhạy cảm, vai trò quản trị, độ quan trọng của ứng dụng, khả năng gây gián đoạn.
-- **Khả năng bị lợi dụng:** Internet reachability thực tế, điều kiện xác thực, khả năng người ngoài hoặc principal khác sử dụng quyền.
-- **Đường tấn công kết hợp:** misconfiguration cho phép truy cập secret, assume role hoặc di chuyển từ development sang production.
-- **Phạm vi và tồn tại:** có bao nhiêu resource bị ảnh hưởng, cấu hình tồn tại bao lâu, có log hay không.
-- **Kiểm soát bù trừ:** hiệu lực thực tế và độ tin cậy của biện pháp giảm thiểu đã được chứng minh.
+- **Impact:** sensitive data, administrative roles, application criticality, disruption potential.
+- **Exploitability:** actual Internet reachability, authentication conditions, ability for outsiders or other principals to abuse permissions.
+- **Chained attack paths:** misconfigurations enabling secret access, role assumption, or lateral movement from development to production.
+- **Scope and persistence:** how many resources are affected, how long the state existed, whether logs exist.
+- **Compensating controls:** actual effectiveness and reliability of proven mitigating measures.
 
-Ví dụ, security group chứa rule mở cổng 22 từ mọi IP nhưng VM không có tuyến Internet vào có thể chưa trực tiếp reachable; vẫn cần xem xét vì thay đổi tuyến sau đó có thể gây lộ. Ngược lại, một database public chứa dữ liệu nhạy cảm và tài khoản quản trị yếu có thể cần ưu tiên cao hơn nhiều. Cần kết luận theo đường truy cập và bằng chứng, không phỏng đoán từ một thuộc tính.
+For instance, a security group allowing port 22 from all IPs on a VM lacking an Internet route may not be directly reachable yet; it still needs review since subsequent routing changes could expose it. Conversely, a public database holding sensitive data with weak admin accounts warrants much higher priority. Conclude based on reachability paths and evidence rather than guessing from one attribute.
 
-## 8. Minh họa phát hiện, xác minh và khắc phục
+## 8. Illustrating Detection, Verification, and Remediation
 
-Tình huống giả định: ứng dụng kế toán lưu hóa đơn trong object storage thuộc tài khoản production. Baseline cấm truy cập công khai. Một scanner phát hiện policy chứa quyền đọc cho principal rộng.
+Hypothetical scenario: an accounting app stores invoices in object storage within a production account. The baseline forbids public access. A scanner detects a policy granting read permissions to a broad principal.
 
-**Không nên kết luận ngay dữ liệu đã bị lộ.** Cần xác minh policy có hiệu lực hay bị chặn bởi lớp cấu hình khác, loại tài nguyên và object, điều kiện áp dụng, tài nguyên có dữ liệu nhạy cảm không, và liệu có bằng chứng về truy cập thực tế hay không. Đồng thời, không được bỏ qua cảnh báo chỉ vì một cờ “block public” đang bật nếu các đường cấp quyền khác vẫn tồn tại.
+**Do not immediately conclude data was exposed.** Verify whether the policy is effective or blocked by another configuration layer, the resource and object types, applicable conditions, whether sensitive data is present, and whether evidence of actual access exists. Simultaneously, do not dismiss the alert solely because a "block public" flag is enabled if alternate grant paths remain.
 
-Ví dụ bản ghi review ở dạng YAML **minh họa**, không đại diện cho schema hoặc API của CSP:
+Illustrative review record in YAML, **not representing any CSP schema or API**:
 
 ~~~yaml
 review:
@@ -270,9 +270,9 @@ review:
 
 control:
   id: DATA-01
-  objective: "Không cho phép truy cập công khai vào hóa đơn"
-  applicability: "Object storage chứa dữ liệu confidential"
-  expected: "Không có đường truy cập công khai hiệu lực"
+  objective: "Disallow public access to invoices"
+  applicability: "Object storage containing confidential data"
+  expected: "No effective public access path"
 
 observation:
   source: "Cloud configuration API"
@@ -283,8 +283,8 @@ observation:
 
 assessment:
   result: "INCONCLUSIVE"
-  reason: "Chưa xác minh đầy đủ chính sách kế thừa và quyền hiệu lực"
-  next_action: "Đối chiếu policy kế thừa, principal và điều kiện truy cập"
+  reason: "Inherited policies and effective permissions not yet fully verified"
+  next_action: "Reconcile inherited policies, principals, and access conditions"
   evidence_reference: "evidence-store/reviews/CLOUD-REV-2026-011"
 
 ownership:
@@ -293,30 +293,30 @@ ownership:
   risk_approver: "Authorized Risk Owner"
 ~~~
 
-Các giá trị ID, region, ngày giờ và kết quả là dữ liệu giả định để trình bày cấu trúc. Một điều kiện chưa biết phải giữ nguyên **INCONCLUSIVE**; không suy diễn thành FAIL hoặc PASS.
+The IDs, region, timestamps, and outcomes are hypothetical data to present structure. Unconfirmed conditions must remain **INCONCLUSIVE**; do not guess FAIL or PASS.
 
-Nếu sau bước xác minh xác định một đường truy cập public trái chính sách đang có hiệu lực, tạo finding:
+If subsequent verification confirms an effective policy-violating public access path, create a finding:
 
-| Thuộc tính | Nội dung minh họa |
+| Attribute | Illustrative content |
 |---|---|
-| **Finding** | DATA-01 — Object storage chứa hóa đơn có quyền đọc công khai hiệu lực |
-| **Bằng chứng** | Resource ID, policy hiện tại, cấu hình chặn quyền công khai ở các lớp, thời điểm, kết quả kiểm tra đường truy cập được phép |
-| **Tác động cần đánh giá** | Người ngoài có thể đọc dữ liệu; cần xác định phạm vi object, độ nhạy cảm và lịch sử truy cập |
-| **Hành động ngay** | Giới hạn quyền về principal hợp lệ; bảo tồn log và đánh giá khả năng sự cố dữ liệu |
-| **Hành động phòng ngừa** | Sửa policy IaC, guardrail và kiểm tra pipeline để không tái xuất hiện |
-| **Điều kiện đóng** | Trạng thái thực tế đã chặn quyền trái chính sách, kiểm tra lại PASS, có ticket và evidence link |
+| **Finding** | DATA-01 — Object storage containing invoices has effective public read access |
+| **Evidence** | Resource ID, current policies, public-block configs across layers, timestamps, authorized access-path test results |
+| **Impact to assess** | Outsiders can read data; must determine object scope, sensitivity, and access history |
+| **Immediate action** | Restrict permissions to legitimate principals; preserve logs and assess potential data incident |
+| **Preventive action** | Fix IaC policies, guardrails, and pipeline checks to prevent recurrence |
+| **Closure criteria** | Actual state blocks unauthorized access, retest PASSES, ticket and evidence links attached |
 
-Nếu review phát hiện nguy cơ nghiêm trọng đang diễn ra, quy trình xử lý sự cố và bảo vệ dữ liệu của tổ chức có thể phải được kích hoạt song song với sửa cấu hình. Không thực hiện phép thử bằng cách tải xuống dữ liệu khách hàng thực khi chưa được phép.
+If the review uncovers severe ongoing exposure, organizational incident response and data protection processes may need activation alongside configuration fixes. Never test by downloading real customer data without authorization.
 
-### Phân biệt kiểm tra cấu hình với chứng minh tác động
+### Distinguishing Configuration Checks from Impact Proof
 
-Một policy cho phép quyền rộng là bằng chứng về **cấu hình có khả năng gây rủi ro**. Để khẳng định “dữ liệu đã bị truy cập trái phép”, cần chứng cứ hoạt động như access log, sự kiện audit hoặc kết quả điều tra; nhiều môi trường không có đủ telemetry để đưa ra kết luận chắc chắn về quá khứ. Báo cáo phải tách **exposure**, **khả năng khai thác** và **truy cập đã quan sát được**.
+A policy allowing broad access is evidence of a **potentially risky configuration**. Asserting "data was accessed without authorization" requires activity evidence such as access logs, audit events, or investigation findings; many environments lack sufficient telemetry for certainty about past events. Reports must separate **exposure**, **exploitability**, and **observed access**.
 
-## 9. Tự động hóa với policy-as-code và phát hiện drift
+## 9. Automation with Policy-as-Code and Drift Detection
 
-Công cụ CSPM hoặc các scanner cloud có thể thu thập cấu hình theo lịch và áp dụng rule. Kiểm tra trong CI/CD có thể chặn cấu hình sai trước khi triển khai. Cả hai cần sử dụng baseline đã được duyệt, có version và owner.
+CSPM tools or cloud scanners can collect configurations on schedule and apply rules. CI/CD checks can block misconfigurations pre-deployment. Both must use approved baselines with versions and owners.
 
-Ví dụ **mã giả**, chỉ minh họa logic kiểm soát, không phải chính sách dùng trực tiếp cho một CSP:
+**Pseudocode** example illustrating control logic only, not a policy usable directly on a CSP:
 
 ~~~text
 FOR each resource IN inventory:
@@ -337,95 +337,95 @@ FOR each resource IN inventory:
     store_evidence(resource, result, timestamp, baseline.version)
 ~~~
 
-Trong thực tế, kết quả `read_effective_configuration` phải xử lý chính sách kế thừa, IAM và rule phức tạp. Một scanner có thể chỉ đưa ra **candidate finding** để người có chuyên môn xác minh. Việc kiểm tra dựa trên trạng thái IaC phải phân biệt với đánh giá trạng thái đang chạy.
+In practice, `read_effective_configuration` must resolve inherited policies, IAM, and complex rules. A scanner may only surface a **candidate finding** for expert verification. Checks based on IaC state must be kept distinct from running-state assessments.
 
-Một luồng kiểm soát có thể kết nối:
+A control workflow can connect:
 
 ~~~text
-Pull request IaC
-  -> Kiểm tra định dạng, policy-as-code và peer review
-  -> Phê duyệt thay đổi
-  -> Triển khai qua pipeline
-  -> Quét cấu hình đã triển khai qua API
-  -> Phát hiện sai lệch / gửi alert có owner
-  -> Sửa nguồn cấu hình và retest
-  -> Lưu evidence vào control register
+IaC pull request
+  -> Format check, policy-as-code, and peer review
+  -> Change approval
+  -> Pipeline deployment
+  -> Deployed configuration scan via API
+  -> Deviation detection / route alert with owner
+  -> Fix configuration source and retest
+  -> Store evidence in control register
 ~~~
 
-Đối với tài nguyên tồn tại ngắn, quét mỗi tuần có thể bỏ lỡ toàn bộ vòng đời. Cần kết hợp kiểm soát ở thời điểm tạo tài nguyên, guardrail phòng ngừa, sự kiện thay đổi và các cuộc quét đủ thường xuyên theo rủi ro. Với drift, cần lưu lịch sử baseline và policy để phân biệt thay đổi tiêu chí với thay đổi tài nguyên.
+For short-lived resources, weekly scans can miss their entire lifecycle. Combine creation-time controls, preventive guardrails, change events, and sufficiently frequent risk-based scans. For drift, retain baseline and policy history to distinguish criteria changes from resource changes.
 
-### Nguy cơ của tự động sửa lỗi
+### Risks of Automated Remediation
 
-Auto-remediation có thể giảm thời gian phơi nhiễm nhưng cũng có thể gây gián đoạn, ví dụ tự động chặn endpoint đang phục vụ người dùng hoặc thay key policy khiến ứng dụng mất quyền giải mã. Chỉ tự sửa các trường hợp được phê duyệt trước, có quy tắc, ghi log, rollback và cơ chế xử lý lỗi. Các trường hợp ảnh hưởng lớn cần có xác minh và kế hoạch thay đổi phù hợp.
+Auto-remediation can shorten exposure windows yet also cause outages—for example, automatically blocking a live user-facing endpoint or altering a key policy so an application loses decryption rights. Only auto-fix pre-approved cases with clear rules, logging, rollback, and error handling. High-impact cases require human verification and proper change planning.
 
-## 10. Bảo đảm chất lượng của cuộc review
+## 10. Ensuring Review Quality
 
-### 10.1. Tránh các kết luận sai thường gặp
+### 10.1. Avoiding Common Misinterpretations
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Phenomenon | Cause | Proper handling |
 |---|---|---|
-| **False positive** | Rule nhìn thấy một quyền rộng nhưng lớp tổ chức thực sự chặn mọi đường truy cập liên quan. | Kiểm tra quyền hiệu lực; lưu bằng chứng của lớp chặn. |
-| **False negative** | Chỉ quét IaC trong khi cấu hình đã được sửa trên console. | Đối chiếu trạng thái API, audit log và drift. |
-| **Phạm vi thiếu** | Scanner không có quyền đọc một account hoặc bỏ một region. | Đánh dấu coverage gap, bổ sung quyền đọc phù hợp và chạy lại. |
-| **Ngoại lệ trôi nổi** | Sai lệch được bỏ qua mà không có owner hoặc ngày hết hạn. | Quản lý ngoại lệ với lý do, rủi ro, biện pháp bù trừ và lịch review. |
-| **Bằng chứng cũ** | Snapshot được lấy trước thay đổi quan trọng. | Rà soát lại sau change; lưu thời điểm và liên kết tới phiên bản tài nguyên. |
-| **Chỉ đếm alerts** | Một rule tạo nhiều finding trùng nhau hoặc finding đã hết hạn. | Nhóm theo control, tài nguyên, root cause và trạng thái đã xác nhận. |
-| **Chỉ xem trạng thái “enabled”** | Dịch vụ log/backup bật nhưng không hoạt động đầy đủ. | Kiểm tra hiệu quả bằng sự kiện thử/restore và dữ liệu quan sát được. |
+| **False positive** | Rule sees a broad permission, yet an organizational layer blocks all related access paths. | Verify effective permissions; store evidence of the blocking layer. |
+| **False negative** | Only scanning IaC while configurations were modified directly in the console. | Reconcile API state, audit logs, and drift. |
+| **Incomplete scope** | Scanner lacks permission to read an account or skips a region. | Mark coverage gap, grant appropriate read permissions, and re-run. |
+| **Orphaned exceptions** | Deviations ignored without an owner or expiration date. | Manage exceptions with rationale, risk, compensating controls, and review schedules. |
+| **Stale evidence** | Snapshot captured prior to a major change. | Reassess post-change; record timestamps and link to resource versions. |
+| **Counting alerts only** | One rule generates duplicate or outdated findings. | Group by control, resource, root cause, and confirmed status. |
+| **Checking only "enabled"** | Logging/backup service is turned on yet fails to operate fully. | Verify effectiveness via test events/restores and observed data. |
 
-### 10.2. Đo lường coverage và hiệu quả
+### 10.2. Measuring Coverage and Effectiveness
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- **Inventory coverage:** tỷ lệ tài nguyên trong phạm vi đã được phát hiện và định danh.
-- **Assessment coverage:** tỷ lệ cặp (tài nguyên, control áp dụng) đã được đánh giá bằng bằng chứng đủ mới.
-- **Evidence freshness:** tỷ lệ bằng chứng còn trong khoảng thời gian được chính sách chấp nhận.
-- **Open findings theo mức ưu tiên:** số phát hiện được xác nhận chưa xử lý, phân theo tuổi và owner.
-- **Mean time to remediate (MTTR):** thời gian trung bình từ xác nhận finding đến khi khắc phục được kiểm chứng.
-- **Recurrence/drift rate:** tỷ lệ lỗi cùng nguyên nhân tái xuất hiện sau khi đã sửa.
+- **Inventory coverage:** proportion of in-scope resources discovered and uniquely identified.
+- **Assessment coverage:** proportion of (resource, applicable control) pairs evaluated with sufficiently fresh evidence.
+- **Evidence freshness:** proportion of evidence still within policy-accepted age windows.
+- **Open findings by priority:** confirmed unresolved findings, broken down by age and owner.
+- **Mean time to remediate (MTTR):** average duration from finding confirmation to verified remediation.
+- **Recurrence / drift rate:** rate at which defects from the same root cause reappear after fixes.
 
-Ví dụ, nếu có 100 cặp tài nguyên–kiểm soát trong phạm vi, 8 cặp không thu thập được dữ liệu và 5 cặp có dữ liệu nhưng chưa thể xác minh, thì **assessment coverage có bằng chứng đủ để kết luận là 87/100 = 87%**. Không được chuyển 13 cặp chưa xác nhận sang PASS để làm đẹp báo cáo.
+For example, out of 100 in-scope resource–control pairs, 8 pairs failed data collection and 5 pairs had data yet could not be verified: **evidence-backed assessment coverage is 87/100 = 87%**. Never shift the 13 unverified pairs into PASS to polish reports.
 
-Mỗi chỉ số cần định nghĩa rõ mẫu số, kỳ đo, phạm vi và cách xử lý tài nguyên mới hoặc bị xóa. Việc giảm số cảnh báo có thể phản ánh cải thiện thực tế hoặc **mất khả năng quan sát**; nên xem coverage cùng số findings.
+Each metric must clearly define its denominator, measurement window, scope, and handling of added or deleted resources. Dropping alert counts may reflect genuine improvement or **loss of visibility**; review coverage alongside finding counts.
 
-### 10.3. Kiểm tra độ tin cậy của nguồn
+### 10.3. Verifying Source Reliability
 
-Đối với mỗi lần review, xác minh được rằng người thu thập có quyền đọc đủ, API không trả lỗi/thiếu trang, các dữ liệu kế thừa đã được xét, baseline đúng phiên bản và thời điểm, mẫu resource đại diện cho toàn bộ phạm vi, điều kiện áp dụng rõ ràng. Nếu có biến động quá nhanh giữa các API call, cần ghi khoảng thời gian thu thập và kiểm tra lại các tài nguyên liên quan.
+For every review, confirm collectors hold sufficient read rights, APIs returned no errors or missed pagination, inherited settings were evaluated, the baseline matches the current version and time, resource sampling represents the full scope, and applicability rules are clear. If environments change rapidly across API calls, record the collection window and re-verify affected resources.
 
-Báo cáo chính thức phải ghi **giới hạn của cuộc review**. Chẳng hạn “không có finding trong các account đã quét” khác với “toàn bộ môi trường cloud đáp ứng baseline”.
+Formal reports must state **review limitations**. For instance, "no findings in scanned accounts" differs from "the entire cloud environment satisfies the baseline."
 
-## 11. Bàn giao và vòng đời phát hiện
+## 11. Handoff and Finding Lifecycle
 
-Một bản báo cáo review nên có: mục tiêu, phạm vi, ngày/giờ và phương pháp thu thập, baseline version, mapping control, coverage và gaps, kết quả PASS/FAIL/INCONCLUSIVE/NOT_APPLICABLE, danh sách finding đã xác nhận, chủ sở hữu, rủi ro, ngoại lệ, bằng chứng, kế hoạch sửa và retest.
+A review report should contain: objectives, scope, collection date/time and methods, baseline version, control mappings, coverage and gaps, PASS/FAIL/INCONCLUSIVE/NOT_APPLICABLE results, confirmed findings, owners, risks, exceptions, evidence, remediation plans, and retests.
 
-Mô hình trách nhiệm thực hành:
+Practical responsibility model:
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibility |
 |---|---|
-| **Service/Application Owner** | Xác định nhu cầu nghiệp vụ, phân loại dữ liệu, chịu trách nhiệm giải trình về rủi ro dịch vụ. |
-| **Cloud Platform/Operations** | Duy trì tài nguyên, baseline kỹ thuật, IaC và thực hiện sửa cấu hình trong phạm vi mình quản lý. |
-| **Security Assurance/Cloud Security** | Xác định phương pháp kiểm tra, rà soát kết quả, xác minh finding và chất lượng bằng chứng. |
-| **Risk/Compliance** | Đối chiếu nghĩa vụ liên quan, theo dõi ngoại lệ và quá trình chấp nhận rủi ro có thẩm quyền. |
-| **CSP/Managed Service Provider** | Cung cấp trách nhiệm, tính năng, bằng chứng và hỗ trợ theo phạm vi dịch vụ/hợp đồng. |
+| **Service / Application Owner** | Define business needs, classify data, remain accountable for service risks. |
+| **Cloud Platform / Operations** | Maintain resources, technical baselines, IaC, and execute configuration fixes within managed scope. |
+| **Security Assurance / Cloud Security** | Define verification methods, review outcomes, confirm findings, and assess evidence quality. |
+| **Risk / Compliance** | Map applicable obligations, track exceptions and authorized risk acceptance processes. |
+| **CSP / Managed Service Provider** | Deliver responsibilities, features, evidence, and support per service/contract scope. |
 
-Người **thực hiện** có thể khác người **chịu trách nhiệm giải trình**. Đặc biệt với môi trường managed service, phải phân ranh giới giữa cấu hình khách hàng tự quản lý và cấu hình do nhà cung cấp vận hành.
+The **executor** may differ from the **accountable party**. Especially with managed services, delineate customer-managed settings from provider-operated configurations.
 
-## 12. Bài tập tình huống
+## 12. Scenario Exercise
 
-Một doanh nghiệp chuyển hệ thống đặt hàng lên cloud. Lần review đầu tiên ghi nhận:
+An enterprise moves an ordering system to the cloud. The first review observes:
 
-- Một security group mở cổng quản trị từ mọi địa chỉ IP, nhưng VM liên quan hiện không có public IP.
-- Một bucket chứa chứng từ được cấu hình private trong IaC, nhưng policy thực tế đã thay đổi thủ công sau lần triển khai gần nhất.
-- Audit logging của tài khoản production đang bật; tuy nhiên, nhóm vận hành không tìm thấy bản ghi nào được chuyển đến SIEM trong hai ngày gần đây.
-- Công cụ CSPM báo 100% PASS trên 60 tài nguyên nó nhìn thấy, trong khi inventory nghiệp vụ ghi 75 tài nguyên trong phạm vi.
+- A security group opens an administrative port from all IP addresses, yet the associated VM currently lacks a public IP.
+- A bucket storing documents is configured as private in IaC, yet the actual policy was changed manually after the last deployment.
+- Production account audit logging is enabled; however, operations finds no records forwarded to the SIEM over the past two days.
+- The CSPM tool reports 100% PASS across 60 visible resources, while the business inventory lists 75 resources in scope.
 
-**Câu hỏi:** Có thể kết luận môi trường đạt chuẩn bảo mật cấu hình không? Cần hành động và bằng chứng gì trước tiên?
+**Question:** Can we conclude the environment meets configuration security standards? What actions and evidence are needed first?
 
-**Gợi ý giải quyết:**
+**Suggested resolution:**
 
-1. **Chưa thể kết luận toàn bộ môi trường đạt.** Mười lăm tài nguyên chưa được bao phủ; cần xác minh nguyên nhân (quyền đọc, region, loại dịch vụ hoặc thiếu inventory) và đánh dấu coverage gap.
-2. Với **security group**, xác định route, public endpoint và đường truy cập hiệu lực; không tự khẳng định VM Internet-reachable. Đánh giá mức rủi ro còn lại, khả năng thay đổi tuyến và nhu cầu thật sự của cổng quản trị.
-3. Với **bucket**, xuất trạng thái policy có hiệu lực và so sánh với IaC; rà soát điều kiện kế thừa, các quyền public và nội dung dữ liệu. Nếu sai lệch trái baseline, sửa policy thực tế **và** nguồn IaC, điều tra log thay đổi, rồi retest.
-4. Với **logging**, kiểm tra đường dữ liệu từ nguồn tới nơi ingest: cấu hình sink, quyền, lỗi truyền, quota, retention và quy tắc lọc. Tạo sự kiện kiểm thử an toàn nếu được phép và xác nhận nó xuất hiện trong hệ thống giám sát.
-5. Cập nhật báo cáo với phạm vi thực quét, thời điểm, từng trạng thái kiểm soát, bằng chứng kỹ thuật, mức ưu tiên, owner và thời hạn xử lý. Chỉ đóng finding khi đã xác minh bằng chứng sau sửa.
+1. **We cannot conclude the entire environment passes.** Fifteen resources lack coverage; investigate causes (read permissions, regions, service types, or missing inventory) and flag a coverage gap.
+2. For the **security group**, inspect routes, public endpoints, and effective access paths; do not assume the VM is Internet-reachable or safe. Assess residual risk, routing-change potential, and whether the admin port is genuinely needed.
+3. For the **bucket**, export effective policy state and compare with IaC; check inherited conditions, public permissions, and data contents. If deviating from baseline, fix both the live policy **and** IaC source, investigate change logs, and retest.
+4. For **logging**, inspect the pipeline from source to ingestion: sink settings, permissions, transmission errors, quotas, retention, and filter rules. Generate a safe test event if permitted and confirm it appears in the monitoring system.
+5. Update the report with actual scanned scope, timestamps, individual control statuses, technical evidence, priorities, owners, and deadlines. Close findings only after post-fix evidence is verified.
 
-Bài học quan trọng của **Cloud configuration review** là chất lượng bảo đảm không phụ thuộc vào một con số “compliant” do công cụ hiển thị. Kết luận phải được xây dựng từ **baseline phù hợp, phạm vi đủ, cấu hình hiệu lực được xác minh, bằng chứng truy vết được và quy trình khắc phục có kiểm tra lại**.
+The key takeaway of **Cloud configuration review** is that assurance quality does not depend on a "compliant" number shown by a tool. Conclusions must rest on **appropriate baselines, complete scope, verified effective configurations, traceable evidence, and remediations backed by retesting**.

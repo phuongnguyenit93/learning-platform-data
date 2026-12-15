@@ -1,202 +1,202 @@
-# JWT authorization grant và điều kiện thiết lập tin cậy
+# JWT Authorization Grant and Trust Establishment Conditions
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Một dịch vụ đã có JWT do hệ thống danh tính A phát hành và cần gọi API thuộc miền B. Chép JWT đó sang B chưa chắc hợp lệ: B có issuer, audience, người dùng và chính sách quyền riêng. **JWT Authorization Grant** cho phép một client trình JWT assertion tới authorization server để xin access token, nhưng chỉ hoạt động an toàn khi các bên đã thiết lập quan hệ tin cậy rõ ràng.
+A service already holds a JWT issued by identity system A and needs to call an API in domain B. Copying that JWT straight into B may not be valid: B has its own issuer, audience, users, and authorization policies. **JWT Authorization Grant** allows a client to present a JWT assertion to an authorization server to obtain an access token, but it operates safely only when the parties have established an explicit trust relationship.
 
-Điều cần chứng minh không chỉ là “chữ ký đúng”. B còn phải biết ai được phép phát biểu về subject, assertion có dành cho B không, client nào được sử dụng quan hệ đó và token đầu ra được mang quyền gì.
+What needs to be proven is not merely "the signature is valid." B must also know who is allowed to make statements about the subject, whether the assertion is intended for B, which client may use that relationship, and what permissions the output token may carry.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của JWT assertion trong authorization grant.
-- Phân biệt grant assertion với JWT dùng để xác thực client.
-- Xác định các điều kiện về issuer, khóa, audience, subject, thời gian và replay.
-- Thiết kế trust theo client, IdP và realm thay vì chấp nhận mọi JWT có chữ ký.
-- Kiểm soát scope, audience và quyền ở token đầu ra.
-- Kiểm chứng các trường hợp từ chối trước khi sử dụng xuyên miền hoặc xuyên tenant.
+- Explain the role of a JWT assertion in an authorization grant.
+- Distinguish a grant assertion from a JWT used for client authentication.
+- Identify conditions on issuer, keys, audience, subject, timestamps, and replay.
+- Design trust per client, IdP, and realm instead of accepting every signed JWT.
+- Control scopes, audiences, and permissions in the output token.
+- Verify rejection cases before operating across domains or tenants.
 
-Nội dung thuộc chương **Tính năng nâng cao**, áp dụng cho Keycloak làm nền tảng danh tính tập trung với OIDC, federation, người dùng, role/group, phân quyền và nhiều tenant. Ví dụ độc lập ngôn ngữ/framework ứng dụng. Cấu hình và trạng thái tính năng phải được đối chiếu đúng release đang dùng.
+This content belongs to the **Advanced Features** chapter, applying Keycloak as a centralized identity platform with OIDC, federation, users, roles/groups, authorization, and multiple tenants. Examples are independent of application language/framework. Configuration and feature status must be verified against the exact release in use.
 
-## 1. JWT Authorization Grant giải quyết điều gì?
+## 1. What Does JWT Authorization Grant Solve?
 
-### 1.1. Một assertion là đầu vào cho quyết định cấp token
+### 1.1. An Assertion Is Input to a Token-Issuance Decision
 
-Framework assertion của OAuth phân biệt việc dùng assertion làm authorization grant với dùng assertion để xác thực client. JWT profile mô tả cách mang dữ liệu đó trong JWT; xem [RFC 7521](https://www.rfc-editor.org/rfc/rfc7521) và [RFC 7523](https://www.rfc-editor.org/rfc/rfc7523).
+The OAuth assertion framework distinguishes using an assertion as an authorization grant from using an assertion for client authentication. The JWT profile describes how to carry that data in a JWT; see [RFC 7521](https://www.rfc-editor.org/rfc/rfc7521) and [RFC 7523](https://www.rfc-editor.org/rfc/rfc7523).
 
-Trong grant đang học, client gửi:
+In the grant studied here, the client sends:
 
 ```text
 grant_type = urn:ietf:params:oauth:grant-type:jwt-bearer
 assertion  = <JWT assertion>
-scope      = <scope yeu cau, neu co>
+scope      = <requested scope, if any>
 ```
 
-Assertion là bằng chứng theo trust đã thỏa thuận, không phải lệnh bắt authorization server phải cấp mọi quyền ghi trong payload.
+An assertion is evidence under an agreed trust relationship, not an order forcing the authorization server to grant every permission written in the payload.
 
-### 1.2. Các bên tham gia
+### 1.2. Participating Parties
 
-| Bên | Trách nhiệm |
+| Party | Responsibility |
 |---|---|
-| Issuer A | Phát hành và ký assertion đúng subject, đích nhận và policy |
-| Requester client | Lấy assertion hợp lệ, bảo vệ nó và gửi yêu cầu bằng danh tính client được phép |
-| Keycloak B | Kiểm tra client, trust, assertion, liên kết danh tính và policy cấp token |
-| API thuộc B | Kiểm tra access token đầu ra và thực thi quyền trên tài nguyên |
-| Người vận hành trust | Quản lý issuer, khóa, liên kết, giới hạn và thu hồi quan hệ |
+| Issuer A | Issues and signs assertions with accurate subject, recipient, and policy |
+| Requester client | Obtains a valid assertion, protects it, and sends requests under an allowed client identity |
+| Keycloak B | Verifies client, trust, assertion, identity link, and token issuance policy |
+| API in B | Verifies output access token and enforces permissions on resources |
+| Trust operator | Manages issuers, keys, links, limits, and relationship revocation |
 
-Client có thể là thành phần nhận assertion từ một quy trình hợp lệ khác; không mặc định nó sở hữu khóa ký của issuer. Cách lấy assertion tại A phải được thiết kế và kiểm chứng riêng.
+The client may receive the assertion from another valid workflow; do not assume it owns the issuer's signing key. How the assertion is obtained at A must be designed and verified separately.
 
 ```mermaid
 sequenceDiagram
     participant A as Issuer A
     participant C as Requester client
     participant B as Keycloak B
-    participant API as API thuộc B
-    A-->>C: Assertion ký cho B theo trust
-    C->>B: Xác thực client + JWT authorization grant
-    B->>B: Kiểm tra assertion, subject link và policy
-    B-->>C: Access token của B nếu đạt
-    C->>API: Access token của B
-    API->>API: Kiểm tra token và quyền tài nguyên
+    participant API as API in B
+    A-->>C: Assertion signed for B under trust
+    C->>B: Client auth + JWT authorization grant
+    B->>B: Verifies assertion, subject link, and policy
+    B-->>C: Access token from B if passed
+    C->>API: Access token from B
+    API->>API: Verifies token and resource permissions
 ```
 
-Không có bước browser consent/MFA tại B trong sơ đồ này. Điều kiện nghiệp vụ nào cần sự tham gia trực tiếp của người dùng phải được giải quyết bằng luồng phù hợp, hoặc bằng chính sách tin cậy assurance được thiết kế rõ.
+There is no browser consent/MFA step at B in this diagram. Any business requirement needing direct user participation must be addressed with an appropriate flow or a clearly designed assurance trust policy.
 
-## 2. Phân biệt với các cơ chế tên gần nhau
+## 2. Distinguishing from Similarly Named Mechanisms
 
-### 2.1. Grant assertion và client assertion
+### 2.1. Grant Assertion vs. Client Assertion
 
-| Cơ chế | Câu hỏi trả lời | Tham số chính |
+| Mechanism | Question answered | Key parameters |
 |---|---|---|
-| JWT Authorization Grant | Dựa trên bằng chứng nào để cấp access token cho subject theo trust? | `grant_type=...jwt-bearer`, `assertion` |
-| JWT client authentication | Client gọi token endpoint là ai? | `client_assertion_type`, `client_assertion` |
-| Client credentials grant | Client xin token theo danh tính/quyền của chính nó | `grant_type=client_credentials` |
-| Token exchange | Chuyển một token đầu vào sang token khác theo cơ chế exchange | `grant_type=...token-exchange`, `subject_token` |
+| JWT Authorization Grant | Based on what evidence should an access token be issued for the subject under trust? | `grant_type=...jwt-bearer`, `assertion` |
+| JWT client authentication | Which client is calling the token endpoint? | `client_assertion_type`, `client_assertion` |
+| Client credentials grant | Client requests a token under its own identity/permissions | `grant_type=client_credentials` |
+| Token exchange | Converts an input token to another token via the exchange mechanism | `grant_type=...token-exchange`, `subject_token` |
 
-RFC 7523 định nghĩa cả hai vai trò của JWT. Chúng có thể xuất hiện trong cùng một yêu cầu nếu cơ chế xác thực client được cấu hình dùng JWT, nhưng đó vẫn là hai mục đích và hai tập kiểm tra khác nhau.
+RFC 7523 defines both roles for JWTs. Both can appear in the same request if client authentication is configured to use JWTs, yet they remain two distinct purposes and two separate verification sets.
 
-Không đặt assertion về người dùng vào `client_assertion` rồi kỳ vọng nó tự trở thành grant. Không coi việc client đã xác thực thành công là bằng chứng subject đã được chấp nhận.
+Do not put a user assertion into `client_assertion` expecting it to act as a grant. Do not treat successful client authentication as proof that the subject has been accepted.
 
-### 2.2. Một token có định dạng JWT chưa chắc dùng được
+### 2.2. A Token in JWT Format May Not Be Usable
 
-Access token, ID token và một assertion chuyên dụng có thể đều là JWT, nhưng khác recipient và ý nghĩa. Một token cho ứng dụng X không tự trở thành bằng chứng cấp token tại B.
+Access tokens, ID tokens, and dedicated assertions may all be JWTs, yet they differ in recipient and meaning. A token intended for application X does not automatically serve as evidence for issuing a token at B.
 
-Hướng dẫn JWT BCP yêu cầu tránh nhầm mục đích giữa các loại JWT và kiểm tra issuer, subject, audience, thuật toán theo ngữ cảnh; xem [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725).
+JWT BCP guidance requires avoiding confusion across JWT types and validating issuer, subject, audience, and algorithms in context; see [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725).
 
-Không lấy một ID token từ browser rồi thử vào mọi authorization server. Nếu một provider có cách tích hợp đặc thù, phải đánh giá và cấu hình đúng profile của provider đó, không suy thành quy tắc chung.
+Do not take a browser ID token and try submitting it to arbitrary authorization servers. If a provider has a specific integration pattern, evaluate and configure that provider's exact profile rather than generalizing.
 
-### 2.3. Không đồng nhất với mọi loại token exchange
+### 2.3. Not Identical to All Forms of Token Exchange
 
-Keycloak có tài liệu riêng cho Standard Token Exchange và các giới hạn theo release; xem [Configuring and using token exchange](https://www.keycloak.org/securing-apps/token-exchange). Không mặc định đổi từ `subject_token` sang `assertion` là giữ nguyên mọi hành vi của một đường exchange cũ.
+Keycloak provides separate documentation for Standard Token Exchange and its release-specific limitations; see [Configuring and using token exchange](https://www.keycloak.org/securing-apps/token-exchange). Do not assume switching from `subject_token` to `assertion` preserves every behavior of an older exchange path.
 
-Tương tự, các cơ chế identity assertion/identity chaining mở rộng có đặc tả và tính năng riêng. Tên gần giống không chứng minh cùng trạng thái hỗ trợ, request parameters hoặc mô hình quyền.
+Likewise, extended identity assertion/identity chaining mechanisms have their own specifications and features. Similar names do not prove identical support status, request parameters, or permission models.
 
-## 3. Trust là một chính sách có phạm vi
+## 3. Trust Is a Scoped Policy
 
-### 3.1. “Tin issuer” phải nói rõ tin điều gì
+### 3.1. "Trusting an Issuer" Must Specify What Is Trusted
 
-Một trust agreement nên trả lời:
+A trust agreement should answer:
 
 ```text
-Issuer chính xác nào được chấp nhận?
-Ai kiểm soát khóa và cơ chế phát hành assertion?
-Client nào được trình assertion từ issuer đó?
-Subject nào có thể được đại diện và ánh xạ thế nào?
-Assertion phải dành cho authorization server nào?
-Thời hạn, clock skew và chống replay ra sao?
-Scope/audience/quyền đầu ra tối đa là gì?
-Ai có thể sửa hoặc thu hồi trust?
-Làm sao kiểm chứng khi khóa xoay hoặc nguồn gặp sự cố?
+Which exact issuer is accepted?
+Who controls the keys and assertion issuance mechanism?
+Which clients may present assertions from that issuer?
+Which subjects may be represented and how are they mapped?
+Which authorization server must the assertion target?
+What are the lifetime, clock skew, and replay-protection rules?
+What are the maximum output scopes, audiences, and permissions?
+Who can modify or revoke the trust?
+How is verification handled during key rotation or source incidents?
 ```
 
-Một issuer hợp lệ về chữ ký vẫn có thể ngoài phạm vi trust của client hoặc tenant đang gọi. Ví dụ, issuer dành cho đối tác A không được tự tạo quyền cho người dùng thuộc đối tác B chỉ bằng việc đặt một claim tenant khác.
+An issuer with a valid signature may still fall outside the trust scope of the calling client or tenant. For example, an issuer dedicated to partner A must not be able to mint permissions for partner B's users merely by setting a different tenant claim.
 
-### 3.2. Mẫu ma trận thiết kế
+### 3.2. Design Matrix Template
 
-| Thành phần | Ví dụ chính sách giả định |
+| Component | Hypothetical policy example |
 |---|---|
 | Issuer | `https://issuer-a.example.test` |
-| Realm nhận | `resource-domain` trên Keycloak B |
-| Requester | Backend confidential `orders-bridge` |
-| Subject | ID bất biến ở A đã được liên kết tới user đúng ở B |
-| Audience assertion | Issuer identifier của realm B đã chốt |
-| Quyền tối đa | Chỉ luồng đọc đơn hàng được duyệt |
-| Thời gian | Cửa sổ ngắn đã chọn và kiểm chứng |
-| Replay | Assertion ID duy nhất và cơ chế one-time phù hợp |
-| Quản trị | Chủ trust ở hai bên, revision và quy trình thu hồi |
+| Receiving realm | `resource-domain` on Keycloak B |
+| Requester | Confidential backend `orders-bridge` |
+| Subject | Immutable ID at A already linked to the right user at B |
+| Assertion audience | Finalized issuer identifier of realm B |
+| Maximum permissions | Approved order-reading flows only |
+| Timing | Short chosen and verified window |
+| Replay | Unique assertion ID and suitable one-time mechanism |
+| Governance | Trust owners on both sides, revisions, and revocation procedure |
 
-Đây là mẫu quyết định, không phải schema cấu hình Keycloak. Mọi giá trị nhạy cảm như private key/client secret phải được quản lý trong nguồn riêng có quyền phù hợp.
+This is a decision template, not a Keycloak configuration schema. All sensitive values such as private keys and client secrets must be managed in separate stores with appropriate access control.
 
-## 4. Các điều kiện cấu hình đặc thù ở Keycloak
+## 4. Keycloak-Specific Configuration Conditions
 
-Theo hướng dẫn hiện hành, requester là confidential client; phải bật JWT Authorization Grant ở client và IdP, cùng allowlist IdP cho client. `sub` là ID bên ngoài, user local cần liên kết IdP từ trước. Trust dùng OIDC IdP hoặc loại JWT Authorization Grant. Xem [Keycloak JWT Authorization Grant](https://www.keycloak.org/securing-apps/jwt-authorization-grant).
+Per current documentation, the requester must be a confidential client; JWT Authorization Grant must be enabled on both client and IdP, along with an IdP allowlist on the client. `sub` is an external ID, and the local user must be pre-linked to the IdP. Trust uses an OIDC IdP or the JWT Authorization Grant type. See [Keycloak JWT Authorization Grant](https://www.keycloak.org/securing-apps/jwt-authorization-grant).
 
-Tài liệu phát hành ghi JWT Authorization Grant được chuyển từ preview sang supported ở Keycloak 26.6; xem [Keycloak 26.6.0 released](https://www.keycloak.org/2026/04/keycloak-2660-released). Điều này là mốc lịch sử, không thay việc đối chiếu release, provider và cấu hình mà tổ chức thực sự dùng.
+Release notes record JWT Authorization Grant moving from preview to supported in Keycloak 26.6; see [Keycloak 26.6.0 released](https://www.keycloak.org/2026/04/keycloak-2660-released). This is a historical milestone, not a substitute for checking the exact release, provider, and configuration your organization runs.
 
-### 4.1. Phía client
+### 4.1. Client Side
 
-Đối chiếu capability và allowlist của client bằng hướng dẫn đúng release.
+Verify client capabilities and allowlists against the guide for your exact release.
 
-Chỉ cấp cho client cần sử dụng. Nếu backend phục vụ nhiều tenant, không gom mọi IdP vào allowlist rồi chỉ dựa vào một trường tenant do request tự khai để phân cách.
+Grant access only to clients that need it. If a backend serves multiple tenants, do not put every IdP into the allowlist and rely solely on a request-supplied tenant field for isolation.
 
-Confidential client phải bảo vệ credential/khóa xác thực của nó. Không đưa secret của client vào SPA/mobile app như một cách làm ứng dụng trở thành confidential. Nếu kiến trúc cần backend trung gian, backend phải có trách nhiệm bảo vệ cả danh tính client và assertion.
+A confidential client must protect its authentication credentials/keys. Do not embed a client secret in an SPA or mobile app as a way to make the app "confidential." If the architecture requires an intermediate backend, that backend is responsible for protecting both the client identity and assertions.
 
-### 4.2. Phía IdP/trust
+### 4.2. IdP/Trust Side
 
-Xác định issuer và nguồn public key/JWKS được quản lý; chọn thuật toán, thời gian, skew và reuse theo thiết kế. Giá trị hiệu lực phải được kiểm tra ở đúng release.
+Identify the issuer and managed public key/JWKS source; select algorithms, lifetimes, skew, and reuse rules by design. Effective values must be verified on the exact release.
 
-Không bật grant chỉ vì đã có IdP dùng cho browser login. Đây là thêm một đường cấp token không tương tác và cần một quyết định quyền riêng.
+Do not enable the grant simply because an IdP already exists for browser login. This adds a non-interactive token issuance path and requires an explicit authorization decision.
 
-Hãy kiểm tra từng cặp client–IdP được phép, thay vì chỉ thử một request hợp lệ rồi kết luận toàn realm an toàn.
+Test every allowed client–IdP pair rather than trying one valid request and concluding the entire realm is safe.
 
-### 4.3. Phía user link
+### 4.3. User Link Side
 
-Một liên kết cần nối đúng danh tính ngoài với user local có thẩm quyền. Không thay nó bằng so sánh email hoặc username tùy tiện.
+A link must connect the external identity to the authoritative local user. Do not replace it with arbitrary matching by email or username.
 
-Hai issuer có thể dùng cùng chuỗi `sub` cho hai người khác nhau. Một email có thể đổi, tái cấp hoặc chưa được kiểm chứng theo mức tổ chức yêu cầu. Vì vậy, quản lý liên kết phải giữ cả nguồn issuer/provider và định danh subject đúng ngữ nghĩa.
+Two issuers can assign the same `sub` string to two different people. An email address can change, be recycled, or lack the verification level required by the organization. Therefore, link management must retain both the issuer/provider source and the semantic subject identifier.
 
-Nếu chưa có link, cần hoàn thành quy trình provisioning/linking đã thiết kế. Không tự cấp user mới hoặc tự nối tới một tài khoản quyền cao chỉ để request grant thành công.
+If no link exists yet, complete the designed provisioning/linking workflow. Never auto-create new users or auto-link to privileged accounts just to make a grant request succeed.
 
-## 5. Kiểm tra assertion theo từng lớp
+## 5. Layered Assertion Verification
 
-### 5.1. Issuer và khóa
+### 5.1. Issuer and Keys
 
-`iss` phải khớp nguồn tin cậy đã cấu hình. Public key chỉ có ý nghĩa khi biết nó thuộc issuer nào và được lấy từ đâu.
+`iss` must match the configured trusted source. A public key is meaningful only when you know which issuer it belongs to and where it was retrieved from.
 
-Với JWKS, bảo vệ đường lấy khóa: endpoint được quản lý, TLS/trust đúng và policy cập nhật phù hợp. Không nhận một URL khóa tùy ý trong request rồi coi khóa tại URL đó là bằng chứng tin cậy.
+With JWKS, protect the key-retrieval path: managed endpoint, valid TLS/trust, and appropriate refresh policy. Never accept an arbitrary key URL from a request and treat keys fetched from it as proof of trust.
 
-`kid` giúp chọn khóa trong nguồn đã tin cậy; nó không tự xác nhận issuer. Việc decode JWT thấy `alg`/`kid` chưa phải xác minh chữ ký.
+`kid` helps select a key within an already-trusted source; it does not verify the issuer by itself. Decoding a JWT and seeing `alg`/`kid` is not signature verification.
 
-Chọn tập thuật toán phù hợp policy và khả năng hỗ trợ, kiểm tra tính nhất quán với loại khóa. Không nhận `alg=none` cho đường assertion có yêu cầu chữ ký này. Không mở rộng thuật toán chỉ để làm một request thử hết lỗi.
+Select an algorithm set aligned with policy and product support, checking consistency with the key type. Never accept `alg=none` on an assertion path requiring signatures. Do not widen accepted algorithms merely to clear an error on a test request.
 
-### 5.2. Audience và địa chỉ đích
+### 5.2. Audience and Target Address
 
-Audience xác định nơi assertion được phép sử dụng. Nó khác audience của access token cuối cùng dành cho API.
+Audience specifies where the assertion is permitted to be used. It differs from the audience of the final access token intended for an API.
 
-RFC 10070, công bố tháng 11/2026, cập nhật RFC 7523: authorization grant có thể nhận diện authorization server bằng issuer identifier hoặc token endpoint URL; client authentication có yêu cầu audience riêng chặt hơn. Xem [RFC 10070, phần cập nhật RFC 7523](https://datatracker.ietf.org/doc/html/rfc10070#section-4).
+RFC 10070, published in November 2026, updates RFC 7523: an authorization grant may identify the authorization server by its issuer identifier or token endpoint URL; client authentication has stricter audience requirements of its own. See [RFC 10070, section updating RFC 7523](https://datatracker.ietf.org/doc/html/rfc10070#section-4).
 
-Keycloak hiện yêu cầu audience assertion chỉ có một giá trị cho grant này. Ví dụ trong bài chọn issuer identifier của realm B. Không dùng URL nội bộ của một pod chỉ vì request đi qua pod đó; giá trị phải đúng định danh đã chốt giữa các bên.
+Keycloak currently requires the assertion audience to be a single value for this grant. Our example chooses realm B's issuer identifier. Do not use a pod's internal URL merely because traffic traversed that pod; the value must match the agreed identifier between parties.
 
-Đối chiếu hostname/proxy và metadata của môi trường. Một assertion dành cho staging hoặc realm khác phải bị từ chối ở production/realm hiện tại.
+Check hostnames, proxies, and environment metadata. An assertion intended for staging or another realm must be rejected in production or the current realm.
 
-### 5.3. Subject và trạng thái danh tính
+### 5.3. Subject and Identity Status
 
-Kiểm tra subject theo trust, liên kết và policy local. “Issuer nói user là U” chưa đồng nghĩa user đó được làm mọi việc ở B.
+Verify the subject against trust, link, and local policy. "The issuer says the user is U" does not mean U is allowed to do everything in B.
 
-Cần thử tình huống user bị vô hiệu hóa, liên kết bị xóa hoặc quyền local đã bị thu hồi. Đừng giả định trạng thái ở A và B luôn đồng bộ tức thời; phải biết nguồn nào là thẩm quyền cho từng quyết định.
+Test scenarios where the user is disabled, the link is removed, or local permissions are revoked. Do not assume state in A and B stays synchronized instantaneously; know which source is authoritative for each decision.
 
-Nếu nghiệp vụ yêu cầu MFA hoặc mức assurance nhất định ở A, xác định claim/profile và chính sách kiểm tra tương ứng. Grant không tự chạy lại flow browser MFA ở B. Việc tin một claim assurance còn đòi hỏi biết issuer đã tạo nó theo quy tắc nào.
+If business rules require MFA or a specific assurance level at A, define the corresponding claim/profile and verification policy. The grant does not re-run a browser MFA flow at B. Trusting an assurance claim also requires knowing how the issuer produced it.
 
-### 5.4. Thời gian và replay
+### 5.4. Timing and Replay
 
-Các claim `exp`, cùng `nbf`/`iat` khi được dùng, xác định cửa sổ chấp nhận theo profile/policy. Thời gian ngắn giúp giảm cửa sổ lộ assertion nhưng không thay kiểm soát truy cập và chống replay.
+`exp`, along with `nbf`/`iat` when used, defines the acceptance window per profile/policy. Short lifetimes shrink the exposure window of an assertion, but do not replace access control and replay protection.
 
-Nếu chọn policy assertion dùng một lần, phải xác định assertion ID, cơ chế phát hiện sử dụng lại và cửa sổ cần giữ trạng thái. Đừng coi sự có mặt của `jti` tự làm token one-time: cần cơ chế ghi nhận/kiểm tra và phạm vi hoạt động phù hợp.
+If choosing a one-time assertion policy, define the assertion ID, duplicate-detection mechanism, and state retention window. Do not treat the presence of `jti` as making a token single-use on its own: a recording/checking mechanism with suitable scope is required.
 
-Thử replay trên các node và sau các tình huống chuyển trạng thái mà topology cần hỗ trợ. Không tự hứa bảo vệ còn giữ nguyên qua restart/failover khi chưa có căn cứ và kết quả kiểm chứng.
+Test replay across nodes and across state transitions that the topology must support. Do not promise protection survives restarts or failovers without evidence and test results.
 
-## 6. Ví dụ request và claims
+## 6. Example Request and Claims
 
-### 6.1. Claims minh họa
+### 6.1. Illustrative Claims
 
 ```json
 {
@@ -210,9 +210,9 @@ Thử replay trên các node và sau các tình huống chuyển trạng thái m
 }
 ```
 
-Các giá trị thời gian/ID là dữ liệu giả để đọc cấu trúc, không dùng nguyên vào request thật. Issuer phải tạo thời gian và ID mới theo policy; một assertion đã hết hạn hoặc đã sử dụng không được tái chế chỉ để lặp bài thử.
+Timestamps and IDs are dummy values for reading structure—do not use them verbatim in live requests. The issuer must generate fresh timestamps and IDs per policy; an expired or already-used assertion must not be recycled just to repeat a test.
 
-Header minh họa:
+Illustrative header:
 
 ```json
 {
@@ -221,148 +221,148 @@ Header minh họa:
 }
 ```
 
-Thuật toán và khóa phải được hai bên hỗ trợ và phê duyệt. JSON chưa ký không phải assertion. Client không được tự sửa `aud`, `sub` hay scope rồi coi chữ ký cũ còn giá trị; cũng không ký lại bằng khóa client và nhận mình là issuer A nếu trust không cho phép.
+Algorithms and keys must be supported and approved by both sides. Unsigned JSON is not an assertion. The client must never edit `aud`, `sub`, or scope and assume the old signature remains valid; nor may it re-sign with a client key claiming to be issuer A unless trust allows it.
 
-### 6.2. Yêu cầu tới token endpoint
+### 6.2. Request to the Token Endpoint
 
 ```http
 POST /realms/resource-domain/protocol/openid-connect/token HTTP/1.1
 Host: sso-b.example.test
-Authorization: Basic <base64-client-id-va-secret>
+Authorization: Basic <base64-client-id-and-secret>
 Content-Type: application/x-www-form-urlencoded
 Accept: application/json
 
-grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=<JWT-da-ky-va-url-encode>&scope=orders.read
+grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=<signed-and-url-encoded-JWT>&scope=orders.read
 ```
 
-Đây là mẫu request trên HTTPS với placeholder, không phải credential chạy được. Basic ở ví dụ là một lựa chọn xác thực client theo cấu hình; base64 của Basic không phải mã hóa bảo mật và TLS vẫn cần thiết. Không ghi Authorization header hoặc assertion thật vào log/chia sẻ.
+This is a sample HTTPS request with placeholders, not runnable credentials. Basic in the example is one configured client-authentication option; Basic base64 encoding is not encryption, so TLS remains essential. Never write real Authorization headers or assertions into logs or shared files.
 
-Nếu client dùng phương thức khác được hỗ trợ, thay phần xác thực đúng theo cấu hình. Phần `assertion` của authorization grant vẫn có vai trò riêng.
+If the client uses another supported method, replace the authentication part per configuration. The `assertion` part of the authorization grant retains its separate role.
 
-### 6.3. Kết quả cần kiểm tra
+### 6.3. Outputs to Verify
 
-Khi được chấp nhận, Keycloak cấp access token theo policy ở B. Hướng dẫn hiện hành nêu grant này không cấp refresh token và tạo transient session.
+When accepted, Keycloak issues an access token under B's policy. Current guidance states this grant does not issue a refresh token and creates a transient session.
 
-Không viết client dựa trên kỳ vọng sẽ có refresh token để dùng lâu dài. Muốn xin token sau này phải có cơ chế lấy assertion mới hợp lệ và được phép, hoặc chọn luồng khác phù hợp nghiệp vụ.
+Do not build clients expecting a refresh token for long-lived access. Obtaining tokens later requires a mechanism to acquire a fresh, valid, authorized assertion, or choosing another flow suitable for the business need.
 
-Kiểm tra token đầu ra về issuer, subject local, audience, scope/role và thời hạn. Sau đó thử API đích. Token được cấp thành công chưa chứng minh API đã thực thi đúng tenant hoặc quyền trên từng đối tượng.
+Inspect the output token for issuer, local subject, audience, scopes/roles, and lifetime. Then test the target API. Successful token issuance does not prove the API enforces tenant or object-level authorization.
 
-## 7. Chặn việc mở rộng quyền ngoài ý định
+## 7. Preventing Unintended Privilege Expansion
 
-### 7.1. Xác thực assertion khác quyết định quyền
+### 7.1. Validating an Assertion Differs from Deciding Permissions
 
-Một issuer có thể xác nhận subject đúng nhưng không được phép quyết định mọi role tại B. Thiết kế phải chỉ rõ claim nào dùng cho danh tính, claim nào dùng để giới hạn quyền và claim nào không được tin làm nguồn quyền.
+An issuer may confirm the subject accurately yet have no authority to decide every role in B. Design must specify which claims identify the subject, which constrain permissions, and which must not be trusted as permission sources.
 
-Ví dụ assertion chỉ phục vụ đọc đơn hàng. Nếu default client scopes/mappers hoặc role mappings tại B làm token có thêm quyền ghi, việc JWT hợp lệ không khiến kết quả đó phù hợp thiết kế.
+For instance, an assertion may serve only order reading. If default client scopes/mappers or role mappings at B grant write permissions in the token, a valid JWT does not make that outcome compliant with design.
 
-Cần đối chiếu các nguồn có thể ảnh hưởng token: quyền local, client scope, mapper, default scope, requested scope, audience và policy liên quan. Không mặc định external `scope` tự động là trần quyền nếu chưa có cơ chế enforcement.
+Audit all sources that can shape the token: local permissions, client scopes, mappers, default scopes, requested scope, audience, and related policies. Do not assume an external `scope` automatically acts as a permission ceiling without an enforcement mechanism.
 
-### 7.2. Policy cần được cấu hình và kiểm chứng
+### 7.2. Policies Must Be Configured and Verified
 
-Khi dùng policy để giới hạn scope hoặc kiểm tra claim, xác minh các điều kiện nào thực sự áp dụng cho client/IdP/request của bạn.
+When using policies to restrict scopes or validate claims, verify which conditions actually apply to your client, IdP, and request.
 
-Không chỉ thấy tên một policy tồn tại rồi kết luận mọi request đều bị giới hạn. Thử một requested scope ngoài tập được phép và một claim bắt buộc bị thiếu; kết quả phải là từ chối theo thiết kế.
+Do not merely see a policy name listed and conclude every request is bounded. Test a requested scope outside the permitted set and a missing required claim; the outcome must be rejection as designed.
 
-Với audience đầu ra, bảo đảm token chỉ dành cho API được phê duyệt. Assertion `aud=B` không tự có nghĩa access token đầu ra phải được tất cả API trong B chấp nhận.
+For output audience, ensure tokens target only approved APIs. Assertion `aud=B` does not imply the resulting access token should be accepted by every API in B.
 
-### 7.3. Mẫu ràng buộc tư duy
+### 7.3. Mental Constraint Pattern
 
-Có thể mô tả ý định bằng:
+You can express the intent as:
 
 ```text
-Quyền được cấp
-không vượt phạm vi mà trust cho issuer/client/subject
-và policy local cho phép
-và tài nguyên đích chấp nhận theo thiết kế.
+Granted permissions
+do not exceed what trust allows for issuer/client/subject
+and what local policy permits
+and what the target resource accepts by design.
 ```
 
-Đây là yêu cầu kiến trúc, không phải công thức Keycloak tự áp cho mọi claim. Phải chuyển ý định thành cấu hình, mapper/policy phù hợp và các phép thử quyền cụ thể.
+This is an architectural requirement, not a formula Keycloak automatically enforces on every claim. Intent must be translated into configuration, suitable mappers/policies, and concrete permission tests.
 
-## 8. Ngoại lệ tương thích cần đánh giá riêng
+## 8. Compatibility Exceptions Requiring Separate Review
 
-### 8.1. Custom audience không phải cách sửa mặc định
+### 8.1. Custom Audience Is Not a Default Fix
 
-Một số tích hợp đòi audience khác profile trong ví dụ. Nếu thiết kế cần ngoại lệ, phải đánh giá đó là một thay đổi phạm vi tin cậy.
+Some integrations demand an audience different from the example profile. If design requires an exception, evaluate it as a change in trust scope.
 
-Trước khi dùng ngoại lệ, ghi vì sao token đó không thể được phát hành cho audience chuẩn, client/IdP nào được phép, và điều gì ngăn token dùng cho một ứng dụng khác bị chuyển sang cấp quyền tại B.
+Before granting an exception, document why that token cannot be issued for the standard audience, which client/IdP is allowed, and what prevents a token meant for another app from being replayed to obtain tokens at B.
 
-Không thêm mọi audience đang thấy vào danh sách hợp lệ. Đó là mở rộng trust, không chỉ là đổi một chuỗi để request thành công.
+Do not add every observed audience to the allowlist. That expands trust rather than merely changing a string to make a request pass.
 
-### 8.2. Reuse là thay đổi cửa sổ rủi ro
+### 8.2. Reuse Changes the Risk Window
 
-Cho phép cùng assertion được dùng lại có thể đáp ứng một giới hạn provider nhưng làm thay đổi khả năng replay. Phải xét lifetime, client authentication, bảo vệ vận chuyển/lưu trữ và khả năng thu hồi.
+Allowing reuse of the same assertion may accommodate a provider limitation, yet it alters replay exposure. Weigh lifetime, client authentication, transport/storage protection, and revocation capability.
 
-Không tắt chống reuse chỉ để client retry không cần quản lý assertion mới. Khi request timeout, cần xử lý kết quả bất định theo cơ chế đã thiết kế; retry vô hạn cùng bearer assertion không phải quy tắc an toàn chung.
+Do not disable anti-reuse just so a client can retry without managing fresh assertions. On request timeout, handle uncertain outcomes with designed mechanisms; unbounded retries with the same bearer assertion are not a safe general rule.
 
-### 8.3. Không suy từ một provider ra mọi provider
+### 8.3. Do Not Generalize from One Provider to All Providers
 
-Một ID token từ provider có profile riêng không tạo ra quyền nhận mọi ID token làm assertion. Mỗi trust phải chỉ rõ issuer, audience, subject-link, lifetime và giới hạn tương thích.
+An ID token from a provider with its own profile does not grant permission to accept all ID tokens as assertions. Each trust must specify issuer, audience, subject link, lifetime, and compatibility bounds.
 
-Nếu provider không cung cấp claim hoặc hành vi mà policy bắt buộc yêu cầu, cần đổi thiết kế, bổ sung cơ chế phù hợp hoặc không chấp nhận trust đó. Không tự điền giá trị claim ở phía requester sau khi token đã được ký.
+If a provider lacks a claim or behavior required by mandatory policy, adjust the design, add an appropriate mechanism, or decline that trust. Never fill in claim values on the requester side after the token has been signed.
 
-## 9. Vận hành khóa, trust và thu hồi
+## 9. Operating Keys, Trust, and Revocation
 
-### 9.1. Rotation cần thử trước
+### 9.1. Rotation Must Be Tested Ahead of Time
 
-Kế hoạch đổi khóa cần biết thời điểm issuer bắt đầu ký bằng khóa mới, thời gian key distribution/cache và thời gian assertion cũ còn được chấp nhận theo policy.
+A key rotation plan needs to know when the issuer begins signing with the new key, key distribution/cache windows, and how long old assertions remain accepted under policy.
 
-Thử các trường hợp `kid` chưa thấy, JWKS không truy cập được, khóa không còn tin cậy và nhiều node xử lý request. Không dùng lỗi lấy JWKS làm lý do chấp nhận assertion chưa xác minh.
+Test unseen `kid` values, unreachable JWKS endpoints, untrusted keys, and multi-node request handling. Never treat a JWKS fetch failure as a reason to accept an unverified assertion.
 
-Khóa ký assertion của A và credential xác thực client ở B có vòng đời khác nhau. Đổi một bên không tự thay toàn bộ quan hệ tin cậy.
+Issuer A's assertion signing keys and client authentication credentials at B have separate lifecycles. Rotating one side does not rotate the whole trust relationship.
 
-### 9.2. Thu hồi trust và access token đầu ra
+### 9.2. Revoking Trust and Issued Access Tokens
 
-Tắt một client/IdP hoặc gỡ quan hệ trust có thể ngăn những lần cấp token tiếp theo theo cơ chế cấu hình. Nó không tự sửa token đã gửi tới API.
+Disabling a client/IdP or removing a trust relationship can block future token issuances per configured mechanism. It does not retroactively invalidate tokens already sent to APIs.
 
-Nếu cần ngăn token đầu ra đã phát hành, phải xét nơi API kiểm tra token, lifetime, cơ chế revoke/trạng thái và cache/trust của bên nhận. Không hứa một thao tác tắt grant làm mọi API xác minh JWT cục bộ thu hồi tức thời.
+If issued output tokens must be stopped, examine where APIs validate tokens, token lifetimes, revocation/status mechanisms, and consumer caches/trust. Never promise that turning off a grant immediately revokes tokens at APIs performing local JWT verification.
 
-Quy trình xâm phạm cần xét khóa issuer, client credential, subject-link, quyền local và access token đã cấp trong cửa sổ ảnh hưởng.
+Compromise runbooks must cover issuer keys, client credentials, subject links, local permissions, and access tokens issued within the impact window.
 
-### 9.3. Quan sát đủ để điều tra
+### 9.3. Enough Observability to Investigate
 
-Giữ metadata phù hợp: thời gian, realm/client/IdP, kết quả, mã lỗi được chuẩn hóa và tham chiếu liên kết khi được phép. Theo dõi lỗi signature, audience, subject-link, thời gian và replay theo khả năng nguồn dữ liệu.
+Retain appropriate metadata: timestamp, realm/client/IdP, outcome, normalized error code, and correlation reference when allowed. Track signature, audience, subject-link, timing, and replay errors per data-source capability.
 
-Không log assertion/access token nguyên vẹn, private key hoặc secret. Cũng không coi mọi mô tả lỗi là hợp đồng ổn định; kiểm tra schema/event của release và giảm dữ liệu nhạy cảm trước khi chuyển tới SIEM.
+Never log complete assertions/access tokens, private keys, or secrets. Nor treat every error description string as a stable contract; check release event schemas and redact sensitive data before forwarding to a SIEM.
 
-Admin changes với trust, key source, allowlist và policy cần có chủ sở hữu/audit phù hợp. Một thay đổi nhỏ ở audience hoặc mapper có thể mở rộng phạm vi quyền đáng kể.
+Admin changes to trust, key sources, allowlists, and policies require clear ownership and auditing. A minor change to audience or mappers can widen permission scope substantially.
 
-## 10. Ma trận kiểm thử điều kiện tin cậy
+## 10. Trust Condition Test Matrix
 
-| Tình huống | Kỳ vọng theo thiết kế |
+| Scenario | Expected by design |
 |---|---|
-| Client, issuer, subject-link và assertion đúng | Chỉ cấp token trong phạm vi đã chọn |
-| Client không được phép dùng IdP đó | Từ chối |
-| Chữ ký sai hoặc khóa ngoài nguồn tin cậy | Từ chối |
-| Issuer khác dù dùng tên subject giống nhau | Từ chối nếu không có trust riêng |
-| Audience sai realm/môi trường | Từ chối |
-| Nhiều audience ngoài profile Keycloak chấp nhận | Từ chối |
-| Hết hạn, chưa có hiệu lực hoặc lệch thời gian ngoài policy | Từ chối |
-| Thiếu ID hoặc replay khi yêu cầu one-time | Từ chối theo policy |
-| Subject chưa liên kết hoặc link bị thay trái policy | Không ánh xạ sang tài khoản khác để cấp quyền |
-| Scope yêu cầu vượt trần đã thiết kế | Từ chối hoặc giới hạn đúng cơ chế đã chọn |
-| User/quyền local đã bị thu hồi | Không tiếp tục cấp khả năng ngoài policy |
-| Key rotation/JWKS lỗi | Hành vi đúng policy, không bỏ xác minh |
-| Token được cấp tới API sai audience/tenant | API từ chối |
+| Valid client, issuer, subject link, and assertion | Issues token strictly within selected scope |
+| Client not allowed to use that IdP | Rejected |
+| Invalid signature or key outside trusted source | Rejected |
+| Different issuer despite identical subject name | Rejected unless separate trust exists |
+| Audience for wrong realm/environment | Rejected |
+| Multiple audiences outside Keycloak's accepted profile | Rejected |
+| Expired, not yet valid, or clock skew beyond policy | Rejected |
+| Missing ID or replay when one-time required | Rejected per policy |
+| Unlinked subject or link altered against policy | Not mapped to another account to grant permissions |
+| Requested scope exceeds designed ceiling | Rejected or constrained by chosen mechanism |
+| User/local permissions revoked | Stops issuing out-of-policy capabilities |
+| Key rotation/JWKS error | Behavior obeys policy, never skips verification |
+| Issued token sent to API with wrong audience/tenant | Rejected by API |
 
-Dùng dữ liệu thử do issuer thử phát hành và môi trường có quyền kiểm tra. Một token chỉnh payload bằng tay không còn chữ ký hợp lệ; nó chỉ kiểm tra lỗi chữ ký, chưa đủ kiểm tra một claim sai nhưng được issuer ký hợp lệ.
+Use test data issued by a test issuer in an environment you are authorized to test. A manually edited token payload no longer has a valid signature; it only tests signature failure, which is insufficient to test an invalid claim validly signed by the issuer.
 
-Cần tạo các assertion thử sai điều kiện qua issuer/khóa thử được kiểm soát để tách đúng từng lớp kiểm tra. Không thử bằng cách làm suy yếu cấu hình production.
+Generate invalid-condition test assertions via controlled test issuers/keys to isolate each verification layer properly. Never test by weakening production configuration.
 
-## 11. Bài tập thiết kế
+## 11. Design Exercise
 
-Một backend muốn trình JWT bất kỳ từ đối tác để xin token đọc/ghi dữ liệu mọi tenant. Đề xuất ban đầu là kiểm tra chữ ký bằng JWKS URL lấy từ request, ghép user bằng email, chấp nhận nhiều audience và bật reuse để retry dễ hơn.
+A backend wants to present any JWT from a partner to request a read/write token for all tenants. The initial proposal verifies signatures using a JWKS URL taken from the request, matches users by email, accepts multiple audiences, and enables reuse to simplify retries.
 
-**Yêu cầu:** chỉ ra các ranh giới tin cậy còn thiếu và thiết kế lại phạm vi tối thiểu.
+**Task:** Identify the missing trust boundaries and redesign for minimal scope.
 
-**Hướng phân tích:**
+**Analysis approach:**
 
-1. Chốt issuer và nguồn khóa từ cấu hình quản trị; không để request tự chọn nơi tạo trust.
-2. Chỉ cho confidential client được duyệt dùng IdP/trust tương ứng.
-3. Chốt subject-link đúng nguồn, không tự ghép email tới user quyền cao.
-4. Chọn audience dành cho đúng authorization server và từ chối môi trường/realm khác.
-5. Đặt lifetime/skew/replay theo khả năng provider và yêu cầu, không bỏ bảo vệ để che lỗi retry.
-6. Hạn chế scope/audience/role local theo tenant và nghiệp vụ; kiểm chứng cả default scopes/mappers.
-7. Thử token đầu ra tại API và các trường hợp đọc/ghi, quyền thiếu và chéo tenant.
-8. Chuẩn bị rotation, thu hồi trust, audit và runbook khi issuer/client credential bị lộ.
+1. Pin the issuer and key source in admin configuration; never let the request choose where trust is anchored.
+2. Permit only approved confidential clients to use the corresponding IdP/trust.
+3. Enforce source-qualified subject linking; never auto-match emails to privileged accounts.
+4. Choose an audience targeting the exact authorization server and reject other environments/realms.
+5. Configure lifetime/skew/replay per provider capability and requirements, without dropping protections to mask retry flaws.
+6. Restrict local scopes/audiences/roles by tenant and business function; verify default scopes/mappers as well.
+7. Test output tokens at the API across read/write, insufficient-permission, and cross-tenant scenarios.
+8. Prepare rotation, trust revocation, auditing, and incident runbooks for compromised issuer/client credentials.
 
-Một quan hệ JWT authorization grant đủ điều kiện sử dụng phải nêu rõ ai được phát hành assertion, ai được trình nó, subject nào được ánh xạ, đích nhận nào hợp lệ và quyền đầu ra bị giới hạn thế nào. Chữ ký là một bằng chứng trong chuỗi đó; sự tin cậy chỉ hoàn chỉnh khi các ràng buộc và phép thử còn lại cũng được xác nhận.
+A production-ready JWT authorization grant relationship must specify who may issue assertions, who may present them, which subjects are mapped, which recipients are valid, and how output permissions are bounded. A signature is one piece of evidence in that chain; trust is complete only when the remaining constraints and tests are verified as well.

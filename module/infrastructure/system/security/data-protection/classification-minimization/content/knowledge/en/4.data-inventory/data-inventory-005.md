@@ -1,236 +1,236 @@
 # Data custodian
 
-Trong chương **Inventory dữ liệu**, một bản kiểm kê chỉ hữu ích khi mỗi tài sản dữ liệu có người chịu trách nhiệm rõ ràng. Biết hệ thống chứa dữ liệu gì, đặt ở đâu và có nhãn nhạy cảm nào mới trả lời được một phần câu hỏi. Để chính sách phân loại, tối thiểu hóa, masking, retention và xóa dữ liệu thực sự hoạt động, tổ chức còn phải biết **ai quản lý kỹ thuật và có khả năng thực thi các biện pháp bảo vệ trên từng nơi dữ liệu tồn tại**. Đây là vai trò **Data custodian**.
+In the **Data Inventory** chapter, an inventory is useful only when every data asset has clearly assigned accountability. Knowing what data a system holds, where it resides, and what sensitivity label it carries answers only part of the question. For classification, minimization, masking, retention, and deletion policies to actually operate, an organization must also know **who technically manages and is able to enforce protection measures at every location where the data exists**. This is the **Data custodian** role.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, Data custodian là mắt xích nối yêu cầu quản trị với các hoạt động vận hành cụ thể: cấu hình truy cập, mã hóa, log, backup, bản sao dữ liệu, dữ liệu kiểm thử, lịch giữ và cơ chế xóa. Vai trò này phải phối hợp với người quyết định mục đích và phạm vi sử dụng dữ liệu; bản thân quyền quản trị máy chủ hay cơ sở dữ liệu không đồng nghĩa với quyền tự quyết dữ liệu được thu thập hoặc chia sẻ cho ai.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, the Data custodian bridges governance requirements and concrete operational activities: configuring access, encryption, logs, backups, data copies, test data, retention schedules, and deletion mechanisms. This role must coordinate with whoever decides the purpose and usage scope of the data; possessing server or database admin privileges alone does not confer authority to decide what data is collected or who it is shared with.
 
-> **Data custodian** là cá nhân hoặc nhóm được giao trông coi và vận hành kỹ thuật một tài sản dữ liệu hay môi trường lưu trữ, chịu trách nhiệm triển khai, duy trì, giám sát và cung cấp bằng chứng cho các kiểm soát dữ liệu trong phạm vi được phân công.
+> A **Data custodian** is an individual or team entrusted with the technical stewardship and operation of a data asset or storage environment, responsible for implementing, maintaining, monitoring, and providing evidence for data controls within their assigned scope.
 
-Tên chức danh có thể khác nhau giữa các tổ chức: database administrator, data platform team, application operations, cloud operations, analytics platform hay một nhóm kỹ thuật chuyên trách. Điều quan trọng trong inventory là **trách nhiệm và phạm vi thao tác có thể xác định, có đầu mối liên hệ, có khả năng bàn giao**, thay vì chỉ ghi một chức danh.
+Job titles vary across organizations: database administrator, data platform team, application operations, cloud operations, analytics platform, or a dedicated engineering group. What matters in the inventory is **identifiable responsibilities and operational scope, a point of contact, and handover capability**, rather than merely listing a job title.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vai trò Data custodian và phân biệt với Data owner, Data steward, Security/Privacy và bên cung cấp dịch vụ lưu trữ.
-2. Xác định Data custodian cho một tài sản dữ liệu từ nguồn phát sinh tới database, cache, log, export, backup, phân tích và test.
-3. Thiết kế các trường inventory mô tả trách nhiệm lưu ký, hệ thống, quyền truy cập, dữ liệu sao chép và điểm liên hệ.
-4. Chuyển quyết định về classification, purpose limitation và retention thành cấu hình kỹ thuật và quy trình vận hành.
-5. Xử lý tình huống nhiều đội cùng vận hành một tập dữ liệu hoặc dữ liệu được chuyển qua bên thứ ba.
-6. Xây dựng bằng chứng kiểm soát, quy trình thay đổi custodian, xử lý sự cố và xác nhận xóa dữ liệu.
+1. Explain the Data custodian role and distinguish it from Data owner, Data steward, Security/Privacy, and storage service providers.
+2. Identify the Data custodian for a data asset from its point of origin through databases, caches, logs, exports, backups, analytics, and test environments.
+3. Design inventory fields describing custodial accountability, systems, access rights, replicated data, and contact points.
+4. Translate decisions on classification, purpose limitation, and retention into technical configurations and operational procedures.
+5. Handle scenarios where multiple teams operate a dataset or data is transferred to third parties.
+6. Establish control evidence, custodian change procedures, incident handling, and data deletion verification.
 
-## 2. Data custodian thực sự chịu trách nhiệm gì?
+## 2. What is a Data custodian actually responsible for?
 
-Một tài sản dữ liệu cần được quản trị theo cả **giá trị nghiệp vụ** và **nơi tồn tại kỹ thuật**.
+A data asset must be governed by both its **business value** and its **technical locations of existence**.
 
-Ví dụ, bộ phận bán hàng quyết định dữ liệu nào là cần thiết để hoàn tất đơn hàng; bộ phận đó có thể là Data owner của dữ liệu đơn. Nhưng dữ liệu thực tế được lưu trong PostgreSQL, chỉ mục tìm kiếm, kho log, một bản xuất CSV và hệ thống backup. Đội hạ tầng hoặc ứng dụng có quyền cấu hình những nơi này là Data custodian trong phạm vi hệ thống của họ.
+For example, the sales department decides which data is necessary to complete an order; that department may be the Data owner of order data. However, the actual data resides in PostgreSQL, search indexes, log repositories, a CSV export, and backup systems. The infrastructure or application teams authorized to configure those places are Data custodians within their respective system scopes.
 
-Các trách nhiệm cốt lõi của custodian:
+Core custodian responsibilities:
 
-- **Xác định và duy trì vị trí dữ liệu:** ghi nhận nơi lưu, luồng đưa vào/đưa ra, các bản sao kỹ thuật và các hệ thống phụ thuộc.
-- **Triển khai kiểm soát truy cập:** cấu hình RBAC/ABAC, vai trò dịch vụ, quyền quản trị, cơ chế xác thực, thu hồi quyền và kiểm tra quyền đặc biệt theo chính sách được phê duyệt.
-- **Bảo vệ khi lưu trữ và truyền tải:** thực hiện mã hóa phù hợp, quản lý tích hợp khóa, phân tách môi trường, bảo vệ cấu hình mạng và các bản snapshot.
-- **Hạn chế dữ liệu được xử lý:** triển khai lọc trường, giới hạn export, masking/redaction, giảm dữ liệu trong log và pipeline kỹ thuật.
-- **Thực thi vòng đời:** thiết lập retention, archival, TTL, xóa, xử lý bản sao, restore và ngoại lệ được phê duyệt.
-- **Theo dõi và cung cấp bằng chứng:** lưu thay đổi cấu hình, kết quả job, cảnh báo truy cập bất thường, xác nhận xóa, kiểm thử phục hồi.
-- **Phối hợp sự cố:** khoanh vùng tài sản bị ảnh hưởng, hỗ trợ điều tra, khắc phục và phục hồi trong phạm vi quyền kỹ thuật.
-- **Duy trì khả năng bàn giao:** tài liệu hóa hệ thống, chủ sở hữu nghiệp vụ, runbook, cảnh báo và đầu mối trực vận hành.
+- **Identify and maintain data locations:** record storage locations, ingestion/egress flows, technical copies, and dependent systems.
+- **Implement access controls:** configure RBAC/ABAC, service roles, admin privileges, authentication mechanisms, permission revocation, and privileged access checks per approved policies.
+- **Protect data at rest and in transit:** apply appropriate encryption, manage key integration, segregate environments, and protect network configurations and snapshots.
+- **Limit processed data:** implement field filtering, export limits, masking/redaction, and data reduction in logs and technical pipelines.
+- **Enforce lifecycle:** configure retention, archival, TTLs, deletion, copy handling, restores, and approved exceptions.
+- **Monitor and provide evidence:** retain configuration change records, job outcomes, anomalous access alerts, deletion confirmations, and restore test results.
+- **Coordinate on incidents:** isolate affected assets and support investigation, remediation, and recovery within technical authority.
+- **Maintain handover readiness:** document systems, business owners, runbooks, alerts, and on-call contacts.
 
-**Giới hạn quyền hạn:** Custodian không tự đặt mục đích xử lý mới, không tự quyết định chia sẻ dữ liệu cho đối tác, không tự hạ mức phân loại hay kéo dài thời hạn lưu mà thiếu quyết định hợp lệ của chủ sở hữu dữ liệu và các bên có thẩm quyền.
+**Limits of authority:** Custodians do not independently establish new processing purposes, decide to share data with partners, downgrade classification labels, or extend retention periods without valid decisions from data owners and authorized parties.
 
-## 3. Phân biệt các vai trò dễ nhầm
+## 3. Distinguishing commonly confused roles
 
-Các tổ chức có thể gộp hoặc chia nhỏ trách nhiệm, nhưng khi triển khai inventory nên phân biệt rõ vai trò, dù một cá nhân kiêm nhiều vị trí.
+Organizations may combine or split responsibilities, yet an inventory should still distinguish roles clearly, even when one individual holds multiple positions.
 
-| Vai trò | Câu hỏi vai trò này giải quyết | Trọng tâm trách nhiệm | Ví dụ trong hệ thống đơn hàng |
+| Role | Question this role answers | Primary focus | Example in an order system |
 |---|---|---|---|
-| **Data owner** | Vì sao có dữ liệu, dùng vào việc gì, ai được phép dùng? | Chịu trách nhiệm nghiệp vụ, mục đích, phân loại, quyết định về sử dụng và chính sách giữ dữ liệu | Trưởng nghiệp vụ quản lý đơn hàng |
-| **Data steward** | Dữ liệu được định nghĩa và ghi nhận thống nhất thế nào? | Metadata, từ điển dữ liệu, chất lượng, chuẩn đặt tên, hoàn thiện catalog và phối hợp quản trị | Nhân sự phụ trách chất lượng dữ liệu đơn hàng |
-| **Data custodian** | Dữ liệu hiện ở đâu và biện pháp kỹ thuật nào đang được thực thi? | Vận hành database, storage, API, quyền, mã hóa, backup, retention, bằng chứng kỹ thuật | Nhóm vận hành cơ sở dữ liệu và dịch vụ đơn hàng |
-| **Security/Privacy** | Kiểm soát nào là cần thiết và việc xử lý có phù hợp yêu cầu liên quan không? | Tiêu chuẩn bảo vệ, đánh giá an ninh/riêng tư, giám sát, tư vấn hoặc phê duyệt theo thẩm quyền | Nhóm bảo mật và phụ trách bảo vệ dữ liệu |
-| **Data user/consumer** | Tôi được dùng dữ liệu nào cho công việc nào? | Sử dụng trong phạm vi được cấp quyền, không chuyển tiếp trái mục đích | Nhân viên hỗ trợ tra cứu đơn hàng |
-| **Service provider** | Nhà cung cấp vận hành phần hạ tầng/dịch vụ nào theo hợp đồng? | Các nghĩa vụ kỹ thuật được thỏa thuận cho dịch vụ được cung cấp | Đơn vị cung cấp cloud storage |
+| **Data owner** | Why does the data exist, what is it used for, and who may use it? | Business accountability, purpose, classification, usage decisions, and retention policy | Head of Order Management Operations |
+| **Data steward** | How is the data consistently defined and documented? | Metadata, data dictionary, quality, naming standards, catalog completeness, and governance coordination | Order data quality specialist |
+| **Data custodian** | Where does the data currently reside and which technical measures are enforced? | Operating databases, storage, APIs, permissions, encryption, backups, retention, technical evidence | Database and order service operations team |
+| **Security/Privacy** | Which controls are needed and does processing meet relevant requirements? | Protection standards, security/privacy assessments, monitoring, advisory or approval per authority | Security and data protection team |
+| **Data user/consumer** | Which data may I use for which task? | Using data within granted permissions; not forwarding beyond purpose | Support agent looking up orders |
+| **Service provider** | Which infrastructure/service layer does the vendor operate under contract? | Agreed technical obligations for the provided service | Cloud storage provider |
 
-**Data custodian không đương nhiên là “data controller” hoặc “data processor” theo pháp luật bảo vệ dữ liệu cá nhân.** Controller/processor là các tư cách pháp lý hoặc chức năng xử lý được xác định theo quy định áp dụng; Data custodian thường là vai trò phân công nội bộ hoặc vận hành. Không suy ra tư cách pháp lý chỉ từ quyền quản trị hệ thống.
+**A Data custodian is not automatically a "data controller" or "data processor" under personal data protection laws.** Controller/processor are legal statuses or processing roles defined under applicable regulations; Data custodian is typically an internal or operational assignment. Do not infer legal status solely from system admin privileges.
 
-Tương tự, trong môi trường cloud, nhà cung cấp chịu trách nhiệm cho phần dịch vụ theo mô hình trách nhiệm được chia sẻ, nhưng tổ chức sử dụng dịch vụ vẫn cần chỉ định custodian nội bộ để cấu hình, kiểm tra và giám sát dữ liệu thuộc phạm vi của mình.
+Similarly, in cloud environments, the provider is responsible for parts of the service under the shared responsibility model, yet the tenant organization still must designate internal custodians to configure, verify, and monitor data within its own scope.
 
-### 3.1. Ví dụ về phân công quyết định và thực thi
+### 3.1. Example of separating decision from execution
 
-Một đội sản phẩm đề nghị giữ bản ghi hỗ trợ khách hàng thêm một năm để phân tích.
+A product team proposes retaining customer support records for an extra year for analytics.
 
-- **Data owner** xem xét liệu mục đích có hợp lệ và cần dữ liệu nào.
-- **Data steward** kiểm tra định nghĩa trường, nguồn dữ liệu, bản sao và dữ liệu đang được dùng cho mục đích nào.
-- **Security/Privacy** đánh giá nghĩa vụ và rủi ro, đưa ra yêu cầu kiểm soát hoặc phê duyệt theo quy trình tổ chức.
-- **Data custodian** xác nhận hệ thống có thể tách dữ liệu nào, chi phí vận hành, quyền truy cập, lịch xóa và cách kiểm chứng.
-- Chỉ sau khi có quyết định được phê duyệt, **custodian mới triển khai thay đổi** và lưu bằng chứng.
+- **Data owner** evaluates whether the purpose is valid and which data is needed.
+- **Data steward** checks field definitions, data sources, copies, and current uses of the data.
+- **Security/Privacy** assesses obligations and risks, issuing control requirements or approvals per organizational workflow.
+- **Data custodian** confirms which data the system can isolate, operational costs, access permissions, deletion schedules, and verification methods.
+- Only after an approved decision is issued does the **custodian implement the change** and store evidence.
 
-Cách phân công này tránh tình huống quản trị viên có quyền kéo dài retention nên bị hiểu nhầm là người có quyền ra quyết định giữ dữ liệu.
+This separation prevents situations where administrators—because they technically have permission to extend retention—are mistaken for decision-makers authorized to keep data longer.
 
-## 4. Đưa Data custodian vào data inventory
+## 4. Putting Data custodians into the data inventory
 
-Inventory không chỉ là danh sách tên bảng. Với mỗi **tài sản dữ liệu**, cần liên kết chủ sở hữu nghiệp vụ với **đơn vị lưu ký kỹ thuật**, các nơi chứa và quan hệ dòng dữ liệu.
+An inventory is not just a list of table names. For each **data asset**, link the business owner with **technical custodial units**, storage places, and data flow relationships.
 
-Một record kiểm kê tối thiểu có thể gồm:
+A minimal inventory record may include:
 
-| Nhóm metadata | Trường gợi ý | Mục đích |
+| Metadata group | Suggested fields | Purpose |
 |---|---|---|
-| Định danh | asset_id, tên, loại tài sản, mô tả | Nhận diện duy nhất và tránh trùng lặp |
-| Giá trị nghiệp vụ | data_owner, mục đích, data_subjects | Xác định lý do dữ liệu tồn tại, ai chịu ảnh hưởng |
-| Lưu ký | primary_custodian, supporting_custodians, team_contact | Biết đội thực thi và nơi chuyển yêu cầu |
-| Hệ thống | storage_system, environment, region, service_name | Xác định nơi dữ liệu hiện diện và ranh giới kỹ thuật |
-| Dòng dữ liệu | source_assets, downstream_assets, exports | Tìm bản sao, nơi nhận, đường truyền và phụ thuộc |
-| Nhạy cảm | classification, confidentiality/integrity/availability | Áp kiểm soát theo mức tác động |
-| Quyền dùng | authorized_roles, sharing_scope, processors | Xác định người đọc, người ghi và nơi được phép chia sẻ |
-| Tối thiểu hóa | required_fields, derived_fields, excluded_fields | Biết trường thực sự cần và trường phải loại bỏ |
-| Vòng đời | retention_policy_id, trigger, expiry_action, hold_reference | Kết nối chính sách lưu và xóa |
-| Kiểm soát | encryption, key_owner, masking, audit, backup_policy | Biết chính sách đã được áp dụng bằng cơ chế nào |
-| Quản trị | last_verified_at, reviewer, runbook, evidence | Rà soát, liên hệ, kiểm toán và bàn giao |
+| Identification | asset_id, name, asset type, description | Unique identification and avoiding duplicates |
+| Business value | data_owner, purpose, data_subjects | Identify why data exists and who is affected |
+| Custody | primary_custodian, supporting_custodians, team_contact | Know the implementing team and where to route requests |
+| System | storage_system, environment, region, service_name | Locate where data exists and technical boundaries |
+| Data lineage | source_assets, downstream_assets, exports | Find copies, recipients, transmission paths, and dependencies |
+| Sensitivity | classification, confidentiality/integrity/availability | Apply controls aligned with impact level |
+| Usage rights | authorized_roles, sharing_scope, processors | Identify readers, writers, and authorized sharing destinations |
+| Minimization | required_fields, derived_fields, excluded_fields | Know genuinely required fields and fields to exclude |
+| Lifecycle | retention_policy_id, trigger, expiry_action, hold_reference | Link retention and deletion policies |
+| Controls | encryption, key_owner, masking, audit, backup_policy | Know how policy is technically enforced |
+| Governance | last_verified_at, reviewer, runbook, evidence | Support reviews, contacts, audits, and handover |
 
-Đối với thông tin liên hệ, nên ưu tiên **nhóm, hàng đợi hỗ trợ hoặc vai trò trực vận hành** hơn là chỉ ghi tên một nhân sự. Người phụ trách cụ thể có thể thay đổi mà tài sản vẫn cần được quản lý liên tục.
+For contact information, prefer **team aliases, support queues, or on-call roles** over naming only a single individual. Specific people change while assets still require continuous management.
 
-### 4.1. Một tài sản có thể có nhiều custodian
+### 4.1. One asset can have multiple custodians
 
-Một bảng trong database do nhóm Platform quản lý, nhưng pipeline sao chép sang kho phân tích do nhóm Analytics vận hành. Hai nhóm có trách nhiệm thực thi khác nhau.
+A database table may be managed by the Platform team, while a pipeline copying it to the analytics warehouse is operated by the Analytics team. Both teams have distinct execution responsibilities.
 
-Nên ghi:
+Record:
 
-- **Primary custodian:** đầu mối chính cho tài sản hoặc hệ thống nguồn, chịu trách nhiệm điều phối các yêu cầu liên quan.
-- **Supporting custodian(s):** đội vận hành bản sao, công cụ hoặc tầng kỹ thuật được nêu rõ.
-- **Technical control boundary:** quyền truy cập/configuration nào nằm trong tay mỗi nhóm.
-- **Owner của từng bản sao:** người quyết định mục đích dùng bản sao nếu mục đích đã thay đổi, có thể cần chỉ định một owner nghiệp vụ riêng.
+- **Primary custodian:** main point of contact for the asset or source system, responsible for coordinating related requests.
+- **Supporting custodian(s):** explicitly named teams operating copies, tools, or technical layers.
+- **Technical control boundary:** which access permissions/configurations sit with each team.
+- **Owner of each copy:** whoever decides the copy's usage purpose; if the purpose changes, a separate business owner may need to be assigned.
 
-Một nhãn “đã có custodian” cho cả hệ thống là chưa đủ nếu không biết **ai xóa dữ liệu khỏi cache, search index, log và backup**.
+Marking an entire system as "has a custodian" is insufficient if it is unknown **who deletes data from caches, search indexes, logs, and backups**.
 
-### 4.2. Kiểm kê theo nơi lưu hay theo tài sản nghiệp vụ?
+### 4.2. Inventory by storage location or by business asset?
 
-Có thể kết hợp hai góc nhìn:
+Both views can be combined:
 
-- **Tài sản nghiệp vụ:** “Thông tin liên hệ người nhận” giúp owner xác định mục đích, phân loại và quy tắc retention.
-- **Tài sản kỹ thuật:** bảng trong database, topic sự kiện, chỉ mục tìm kiếm, file export hoặc backup chỉ ra nơi custodian phải thực thi kiểm soát.
+- **Business asset:** "Recipient contact information" helps the owner define purpose, classification, and retention rules.
+- **Technical asset:** database tables, event topics, search indexes, export files, or backups pinpoint where the custodian must enforce controls.
 
-Nên có liên kết giữa hai góc nhìn. Không nhất thiết một tài sản nghiệp vụ ánh xạ 1–1 với bảng hay bucket. Một tập thông tin có thể được lưu ở nhiều nơi, và một bảng có thể chứa nhiều nhóm dữ liệu có chính sách khác nhau.
+Link the two views. A business asset does not have to map 1-to-1 to a table or bucket. One dataset may be stored across several places, and one table may hold multiple data groups governed by different policies.
 
-## 5. Lập bản đồ trách nhiệm theo luồng dữ liệu
+## 5. Mapping accountability along data flows
 
-Giả sử hệ thống đặt hàng nhận địa chỉ giao hàng, xử lý đơn, gửi sự kiện sang dịch vụ giao vận và ghi log. Sơ đồ sau minh họa nơi nào cần khai báo custodian:
+Suppose an ordering system receives delivery addresses, processes orders, sends events to a shipping service, and writes logs. The diagram below illustrates where custodians must be declared:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng nhận đơn\nOwner: nghiệp vụ đơn hàng"] --> B["API xử lý đơn\nCustodian: ứng dụng"]
-    B --> C["Database giao hàng\nCustodian: database/platform"]
+    A["Order intake app\nOwner: order business"] --> B["Order processing API\nCustodian: application"]
+    B --> C["Shipping database\nCustodian: database/platform"]
     B --> D["Event / queue\nCustodian: messaging team"]
     C --> E["Search index / cache\nCustodian: search/platform"]
-    D --> F["Đối tác giao vận\nĐầu mối tích hợp + bên nhận"]
-    B --> G["Log / telemetry\nCustodian: observability"]
+    D --> F["Shipping partner\nIntegration contact + recipient"]
+    B --> G["Logs / telemetry\nCustodian: observability"]
     C --> H["Backup / snapshot\nCustodian: backup/platform"]
-    C --> I["Kho phân tích\nCustodian: analytics"]
-    C -. "Chỉ tạo bản dữ liệu giả lập được phép" .-> J["Môi trường test\nCustodian: QA/dev platform"]
+    C --> I["Analytics warehouse\nCustodian: analytics"]
+    C -. "Generate approved synthetic data only" .-> J["Test environment\nCustodian: QA/dev platform"]
 ~~~
 
-Sơ đồ không hàm ý tên đội là một tiêu chuẩn bắt buộc; đây là cách phân công minh họa. Ở mỗi mũi tên, cần biết dữ liệu gì được chuyển đi, mục đích của việc chuyển, căn cứ chia sẻ, chính sách bảo vệ và người liên hệ khi phát sinh yêu cầu thu hồi hoặc xóa.
+The diagram does not imply team names are mandatory standards; this is an illustrative allocation. For every arrow, you must know what data moves, the purpose of the transfer, the sharing basis, the protection policy, and who to contact when revocation or deletion requests arise.
 
-### 5.1. Cách tìm các custodian chưa được ghi nhận
+### 5.1. How to uncover unrecorded custodians
 
-1. Bắt đầu từ dịch vụ hoặc dataset đã biết, ghi owner nghiệp vụ.
-2. Hỏi nhóm ứng dụng nơi dữ liệu được ghi xuống, được đọc lên và xuất ra.
-3. Kiểm tra tuyến dữ liệu ở mức kiến trúc: API, event bus, ETL/ELT, storage, search, BI, log, cache, snapshot, backup.
-4. Tại mỗi điểm, xác định **đơn vị có quyền kỹ thuật** cấu hình quyền, bảo vệ, TTL hoặc xóa.
-5. Xác minh bằng người vận hành thực tế, runbook và hệ thống quản lý dịch vụ; không đoán từ tên thư mục hoặc tên tài khoản.
-6. Ghi các khoảng trống trách nhiệm và giao đầu mối xử lý. Nếu không có custodian, coi đó là vấn đề quản trị cần giải quyết trước khi mở rộng chia sẻ hoặc dùng dữ liệu.
+1. Start from a known service or dataset and record the business owner.
+2. Ask the application team where data is written, read, and exported.
+3. Inspect data paths at the architecture level: APIs, event buses, ETL/ELT, storage, search, BI, logs, caches, snapshots, backups.
+4. At each point, identify **the unit with technical authority** to configure permissions, protections, TTLs, or deletion.
+5. Verify against live operators, runbooks, and service management systems; do not guess from folder names or account names.
+6. Document accountability gaps and assign points of contact to resolve them. If an asset lacks a custodian, treat it as a governance issue to fix before expanding sharing or usage.
 
-Khi một bản sao đang nằm trên máy cá nhân hoặc trong spreadsheet xuất thủ công, quy trình phải xác định người chịu trách nhiệm quản lý bản sao và hạn xóa. Đừng mặc định rằng nhóm database có thể thực thi chính sách lên thiết bị cá nhân hoặc ứng dụng ngoài phạm vi họ quản trị.
+When a copy sits on a personal device or in a manual spreadsheet export, processes must clarify who manages that copy and its deletion deadline. Never assume the database team can enforce policies on personal devices or applications outside their control.
 
-## 6. Trách nhiệm của custodian xuyên suốt vòng đời
+## 6. Custodian responsibilities across the lifecycle
 
-| Giai đoạn | Custodian cần làm | Bằng chứng điển hình |
+| Stage | What custodians must do | Typical evidence |
 |---|---|---|
-| **Thiết kế/thu thập** | Kiểm tra luồng nhận trường dữ liệu; tham gia xác minh trường không cần thiết; ngăn ghi payload dư vào log | Schema, cấu hình API, kiểm tra trường, tài liệu data flow |
-| **Gắn nhãn** | Nhận classification được phê duyệt; ánh xạ nhãn vào kho, policy và quyền | Record catalog, policy IAM/RBAC, ma trận quyền |
-| **Lưu và xử lý** | Mã hóa, phân tách môi trường, kiểm soát service account và secret, giám sát bất thường | Cấu hình hạ tầng, audit về truy cập và thay đổi |
-| **Chia sẻ/xuất** | Hạn chế field/row, phạm vi người nhận, giới hạn export và kênh chuyển | Quyền API, cấu hình export, lịch sử phê duyệt/kết quả |
-| **Dùng dữ liệu test** | Ưu tiên dữ liệu giả lập, xử lý dữ liệu thật có ngoại lệ được duyệt và ngày hết hạn | Kế hoạch test, nguồn dữ liệu test, báo cáo xóa |
-| **Retention** | Cấu hình trigger, TTL, lịch archive, trạng thái hold và quyền kho hạn chế | Policy version, job execution, số bản ghi quá hạn |
-| **Xóa/tiêu hủy** | Thực thi và xác minh xóa ở nguồn cùng bản sao thuộc phạm vi kiểm soát; điều phối với custodians khác | Job ID, phạm vi xử lý, kết quả xác nhận, lỗi còn tồn tại |
-| **Phục hồi/sự cố** | Kiểm soát restore, xác thực trạng thái dữ liệu, tái áp lệnh xóa, cung cấp log kỹ thuật phù hợp | Kết quả drill restore, biên bản sự cố, trạng thái khắc phục |
-| **Bàn giao** | Cập nhật đầu mối, quyền đặc biệt, tài liệu hạ tầng, lịch job và cảnh báo | Bản giao nhận và ngày xác minh trong inventory |
+| **Design/collection** | Inspect incoming field flows; help verify unnecessary fields; block excess payload logging | Schemas, API configs, field checks, data flow docs |
+| **Labeling** | Receive approved classification; map labels to stores, policies, and permissions | Catalog records, IAM/RBAC policies, permission matrices |
+| **Storage and processing** | Encryption, environment isolation, service account and secret controls, anomaly monitoring | Infrastructure configs, access and change audits |
+| **Sharing/export** | Restrict fields/rows, recipient scope, export limits, and transfer channels | API permissions, export configs, approval logs/outcomes |
+| **Test data usage** | Prefer synthetic data; handle real data only with approved exceptions and expiration dates | Test plans, test data sources, deletion reports |
+| **Retention** | Configure triggers, TTLs, archival schedules, hold states, and restricted store permissions | Policy versions, job runs, overdue record counts |
+| **Deletion/destruction** | Execute and verify deletion at sources and controlled copies; coordinate with other custodians | Job IDs, scope processed, confirmations, remaining errors |
+| **Recovery/incidents** | Control restores, validate data state, re-apply deletion commands, supply relevant technical logs | Restore drill results, incident records, remediation status |
+| **Handover** | Update contacts, privileged access, infrastructure docs, job schedules, and alerts | Handover sign-off and verification date in inventory |
 
-Trong các giai đoạn trên, custodian thường **Responsible** đối với hoạt động thực thi. Ai **Accountable** cho từng quyết định còn phụ thuộc mô hình quản trị của tổ chức; các quyết định về mục đích, phạm vi dữ liệu và chính sách lưu thường thuộc chủ sở hữu hoặc người có thẩm quyền tương ứng.
+Across these stages, custodians are usually **Responsible** for execution. Who is **Accountable** for each decision depends on the organization's governance model; decisions on purpose, data scope, and retention policies generally belong to owners or designated authorities.
 
-## 7. Dùng RACI để tránh vùng trách nhiệm mơ hồ
+## 7. Using RACI to eliminate ambiguous responsibility
 
-RACI là một cách ghi nhận vai trò:
+RACI is a way to document roles:
 
-- **R (Responsible):** người/nhóm trực tiếp thực hiện.
-- **A (Accountable):** người/nhóm chịu trách nhiệm cuối cùng và phê duyệt kết quả; với mỗi quyết định nên có một A rõ ràng.
-- **C (Consulted):** bên được tham vấn trước khi quyết định.
-- **I (Informed):** bên được thông tin sau quyết định hoặc khi trạng thái thay đổi.
+- **R (Responsible):** person/team directly executing the work.
+- **A (Accountable):** person/team ultimately accountable and approving outcomes; each decision should have one clear A.
+- **C (Consulted):** party consulted prior to the decision.
+- **I (Informed):** party notified after the decision or when status changes.
 
-Ma trận sau chỉ là **ví dụ phân công**. Khi áp dụng cần xác nhận thẩm quyền thực tế và các yêu cầu pháp lý/hợp đồng liên quan.
+The matrix below is only an **illustrative allocation**. When applying it, verify actual authority and relevant legal/contractual requirements.
 
-| Hoạt động | Data owner | Data steward | Data custodian | Security/Privacy |
+| Activity | Data owner | Data steward | Data custodian | Security/Privacy |
 |---|---|---|---|---|
-| Phê duyệt mục đích thu thập và chia sẻ | **A/R** | C | C | C |
-| Đề xuất và ghi metadata nghiệp vụ trong catalog | A | **R** | R (metadata kỹ thuật) | C |
-| Quyết định nhãn classification | **A** | R (đề xuất/ghi nhận) | C | C |
-| Thiết kế tiêu chuẩn kiểm soát bảo mật | C | C | R (đầu vào kỹ thuật) | **A** |
-| Triển khai IAM, masking, mã hóa | A (phạm vi sử dụng) | I | **R** | C |
-| Phê duyệt hạn giữ theo căn cứ hợp lệ | **A/R** | C | C | C |
-| Cấu hình job retention, backup và deletion | A (kết quả theo chính sách) | I | **R** | C |
-| Cập nhật inventory khi thay đổi hệ thống | C | **A** | **R** | I |
-| Ứng phó sự cố an ninh | C | I | R (kỹ thuật) | **A** |
-| Bàn giao nhiệm vụ custodian | A (xác nhận đầu mối) | C | **R** | I |
+| Approve collection and sharing purposes | **A/R** | C | C | C |
+| Propose and record business metadata in catalog | A | **R** | R (technical metadata) | C |
+| Decide classification label | **A** | R (proposes/records) | C | C |
+| Design security control standards | C | C | R (technical input) | **A** |
+| Implement IAM, masking, encryption | A (usage scope) | I | **R** | C |
+| Approve retention limits on valid basis | **A/R** | C | C | C |
+| Configure retention, backup, and deletion jobs | A (policy outcome) | I | **R** | C |
+| Update inventory when systems change | C | **A** | **R** | I |
+| Security incident response | C | I | R (technical) | **A** |
+| Hand over custodian duties | A (confirm contact) | C | **R** | I |
 
-Trong những dòng có hai vai trò **R**, trách nhiệm phải được tách cụ thể: ví dụ steward duy trì mô tả nghiệp vụ, custodian cung cấp vị trí lưu và đường truyền. Đặt R/A ở mức nhiệm vụ đủ nhỏ giúp các đội biết phải làm việc gì thay vì chỉ được “tag” tên trong tài liệu.
+In rows with two **R** roles, duties must be explicitly separated: e.g., the steward maintains business descriptions while the custodian supplies storage locations and paths. Assigning R/A at a sufficiently granular task level ensures teams know what to do instead of simply being "tagged" in documentation.
 
-Một số tổ chức giao Security/Privacy quyền phê duyệt nhãn hoặc retention cụ thể; khi đó cần sửa RACI theo chính sách thực tế. Không dùng bảng ví dụ để vượt qua thẩm quyền đã được thiết lập.
+Some organizations grant Security/Privacy approval authority for specific labels or retention periods; adapt the RACI to match actual policy. Never use an example table to override established authority.
 
-## 8. Custodian và thực thi classification
+## 8. Custodians and classification enforcement
 
-Giả sử dữ liệu liên hệ khách hàng được owner phân loại là “Mật” với tác động lớn về bí mật. Custodian nhận yêu cầu bảo vệ và biến nó thành kiểm soát ở các tầng có thể thực thi:
+Suppose customer contact data is classified by the owner as "Confidential" with high confidentiality impact. The custodian receives protection requirements and translates them into controls at enforceable layers:
 
-**Ở API:** chỉ trả các trường cần cho tác vụ, kiểm tra quyền ở server, giới hạn truy vấn hàng loạt, không tin rằng masking phía giao diện đủ bảo vệ.
+**At the API:** return only fields required for the task, verify authorization server-side, limit bulk queries, and do not rely on UI masking alone as protection.
 
-**Ở database:** phân quyền tài khoản ứng dụng, tách quyền đọc và sửa, bảo vệ người quản trị, dùng audit phù hợp, mã hóa dữ liệu và sao lưu.
+**At the database:** assign least-privilege application accounts, separate read and write rights, protect administrative access, enable appropriate auditing, and encrypt data and backups.
 
-**Ở pipeline:** lọc trường trước khi chuyển tới kho phân tích, kiểm soát người nhận, giữ nhãn hoặc ghi quyết định phân loại mới đối với dữ liệu dẫn xuất.
+**At the pipeline:** filter fields before transferring to the analytics warehouse, control recipients, preserve labels, or record new classification decisions for derived data.
 
-**Ở log/telemetry:** ngăn ghi số điện thoại, token, địa chỉ nếu không cần thiết; phân loại log thực tế theo khả năng liên kết hoặc thông tin đã bị ghi nhầm.
+**At logs/telemetry:** prevent recording phone numbers, tokens, or addresses unnecessarily; classify actual logs based on linkability or accidentally recorded details.
 
-**Ở export:** xác định ai được tạo file, loại trường được xuất, hạn tồn tại và người phải quản lý file sau xuất.
+**At exports:** define who may generate files, allowed export fields, expiration limits, and who must manage exported files afterward.
 
-Ví dụ, nhân viên hỗ trợ chỉ cần xác nhận bốn chữ số cuối số điện thoại:
+For example, a support agent only needs to confirm the last four digits of a phone number:
 
 ~~~text
-Dữ liệu nguồn:       0901234567
-Giá trị API trả về:  ******4567
-Audit tối thiểu:     ticket_id=T-1042; customer_ref=C-82; action=verify_phone_suffix
+Source data:         0901234567
+API returned value:  ******4567
+Minimal audit:       ticket_id=T-1042; customer_ref=C-82; action=verify_phone_suffix
 ~~~
 
-Data custodian đảm bảo lớp truy cập thực thi yêu cầu được Data owner phê duyệt. Nếu UI hiển thị giá trị đã che nhưng API vẫn trả số đầy đủ, custodian cần sửa tại điểm có thể truy cập, không chỉ sửa giao diện.
+The Data custodian ensures the access layer enforces requirements approved by the Data owner. If the UI displays masked values while the API still returns full numbers, the custodian must fix it at the access point, not only in the UI.
 
-### 8.1. Khi custodian phát hiện nhãn không còn phù hợp
+### 8.1. When the custodian notices a label is no longer accurate
 
-Một bảng ban đầu chỉ có mã đơn và trạng thái. Sau đó tích hợp mới bổ sung địa chỉ, ghi chú giao hàng và lịch sử vị trí. Dù owner chưa đổi nhãn, custodian phải:
+A table initially holds only order IDs and statuses. Later, a new integration adds addresses, delivery notes, and location history. Even before the owner changes the label, the custodian must:
 
-1. Ghi nhận thay đổi schema và các nơi dữ liệu mới được đồng bộ.
-2. Báo owner/steward/security để đánh giá lại tác động, phạm vi sử dụng và thời hạn lưu.
-3. Áp biện pháp bảo vệ tạm thời phù hợp theo quy trình tổ chức trong thời gian đánh giá.
-4. Chỉ thực hiện thay đổi nhãn/chính sách chính thức theo phê duyệt.
-5. Cập nhật inventory, lịch rà soát và kiểm tra các bản sao.
+1. Record schema changes and every location where the new data is synced.
+2. Notify owner/steward/security to re-evaluate impact, usage scope, and retention duration.
+3. Apply appropriate interim safeguards per organizational workflow while under review.
+4. Make official label/policy changes only upon approval.
+5. Update the inventory, review schedules, and check copies.
 
-Custodian **không nên tự hạ nhãn** vì cơ sở dữ liệu đã mã hóa hoặc người dùng ít truy cập. Classification phản ánh hậu quả và nghĩa vụ; biện pháp bảo vệ làm giảm rủi ro chứ không xóa hậu quả tiềm tàng.
+Custodians **must not unilaterally downgrade a label** because a database is encrypted or has few users. Classification reflects consequences and obligations; safeguards reduce risk rather than erasing potential consequences.
 
-## 9. Custodian và tối thiểu hóa dữ liệu
+## 9. Custodians and data minimization
 
-Tối thiểu hóa là yêu cầu **chỉ thu thập, xử lý, chia sẻ và giữ dữ liệu cần thiết cho mục đích hợp lệ**. Data owner xác định mục đích và trường cần thiết; custodian giúp phát hiện trường dư, thiết kế kỹ thuật và xác minh dữ liệu thực tế lưu trữ.
+Minimization requires **collecting, processing, sharing, and keeping only the data necessary for valid purposes**. Data owners define purposes and needed fields; custodians help spot redundant fields, engineer technical designs, and verify what is actually stored.
 
-Ví dụ, dịch vụ thống kê số đơn theo ngày chỉ cần ngày, danh mục sản phẩm và tổng số lượng. Nếu pipeline chuyển cả tên, số điện thoại và địa chỉ rồi mới bỏ ở báo cáo cuối, dữ liệu nhạy cảm đã xuất hiện không cần thiết trong nhiều nơi trung gian.
+For example, a service counting daily orders needs only dates, product categories, and totals. If a pipeline forwards full names, phone numbers, and street addresses only to drop them in the final report, sensitive data has needlessly transited multiple intermediate stores.
 
-Thiết kế phù hợp:
+Proper design:
 
 ~~~sql
--- Dataset cho báo cáo tổng hợp, ví dụ minh họa.
+-- Dataset for aggregated reporting, illustrative example.
 SELECT
     CAST(order_created_at AS DATE) AS order_day,
     product_category,
@@ -239,131 +239,131 @@ FROM approved_orders_view
 GROUP BY CAST(order_created_at AS DATE), product_category;
 ~~~
 
-Ví dụ SQL chỉ thể hiện cách chọn các trường tối thiểu và tổng hợp dữ liệu. Trước khi công bố đầu ra, vẫn cần kiểm tra nhóm quá nhỏ hoặc khả năng kết hợp dữ liệu khác để suy ra thông tin cá nhân. Không mặc định mọi tập tổng hợp đều an toàn để công khai.
+This SQL example only illustrates selecting minimal fields and aggregating data. Before publishing the output, small groups or linkability with other datasets that might infer individuals must still be assessed. Never assume every aggregated dataset is safe to publish publicly.
 
-Custodian nên xem xét bốn cấp độ minimization:
+Custodians should evaluate four levels of minimization:
 
-1. **Thu thập:** request/schema không cho phép trường không cần thiết; dữ liệu nhạy cảm không bị ghi tự động.
-2. **Xử lý:** service, job và tài khoản chỉ đọc tập trường/phân đoạn dữ liệu phục vụ tác vụ.
-3. **Chia sẻ:** hợp đồng/API/export chỉ cho phép các trường được duyệt đến bên nhận.
-4. **Lưu giữ:** trường đã hết mục đích được xóa, giảm độ chi tiết hoặc chuyển đổi được đánh giá phù hợp, thay vì giữ toàn bộ payload.
+1. **Collection:** requests/schemas reject unnecessary fields; sensitive data is not logged automatically.
+2. **Processing:** services, jobs, and accounts read only the fields and data segments needed for the task.
+3. **Sharing:** contracts/APIs/exports allow only approved fields to reach recipients.
+4. **Retention:** fields whose purpose has ended are deleted, reduced in granularity, or transformed as duly evaluated, instead of keeping full payloads.
 
-**Masking**, **pseudonymization** và **anonymization** không đồng nghĩa. Masking chỉ che khi hiển thị; giả danh vẫn có thể liên kết lại với cá nhân; ẩn danh thực chất đòi hỏi đánh giá khả năng tái nhận diện trong bối cảnh. Custodian phải hiểu biến đổi nào đã thực hiện để mô tả trung thực dữ liệu đầu ra.
+**Masking**, **pseudonymization**, and **anonymization** are not synonymous. Masking hides values only at display or output time; pseudonymized data can still be linked back to an individual; true anonymization requires evaluating re-identification risk in context. Custodians must understand which transformation was applied so outputs are described truthfully.
 
-## 10. Custodian và retention, xóa dữ liệu
+## 10. Custodians, retention, and data deletion
 
-Một tài sản có thể cần được lưu để giao hàng trong một giai đoạn và được giữ lại một số trường để đối soát trong giai đoạn khác. Data custodian **không đặt thời hạn chỉ theo nhãn dữ liệu**; thời hạn do mục đích và nghĩa vụ được phê duyệt quyết định.
+An asset may need to be stored for delivery during one phase and have certain fields retained for reconciliation during another. Data custodians **do not set retention limits solely from data labels**; retention duration is dictated by approved purposes and obligations.
 
-Custodian cần nhận được bản đặc tả đủ rõ:
+Custodians must receive sufficiently clear specifications:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| Asset và field scope | Bảng/trường/hồ sơ nào bị ảnh hưởng |
-| Mục đích | Tại sao được giữ |
-| Retention trigger | Sự kiện bắt đầu tính hạn: tạo bản ghi, đóng ticket, hoàn thành đơn... |
-| Retention duration/condition | Thời lượng hoặc sự kiện kết thúc có căn cứ |
-| Expiry action | Xóa, chuyển archive hạn chế hoặc giảm trường |
-| Legal/approved hold | Trường hợp nào tạm hoãn xóa và ai phê duyệt |
-| Copies | Kho chính, cache, search index, export, log, backup, đối tác |
-| Verification | Chứng cứ thực thi, cách xử lý lỗi, kiểm tra sau restore |
+| Asset and field scope | Which tables/fields/records are affected |
+| Purpose | Why it is retained |
+| Retention trigger | Event starting the clock: record creation, ticket closure, order completion, etc. |
+| Retention duration/condition | Justified duration or termination condition |
+| Expiry action | Delete, move to restricted archive, or strip fields |
+| Legal/approved hold | When deletion is suspended and who approves |
+| Copies | Primary store, caches, search indexes, exports, logs, backups, partners |
+| Verification | Execution evidence, error handling, post-restore checks |
 
-Cần đặc biệt chú ý **trigger**. Dùng cột cập nhật gần nhất để tính lại hạn có thể kéo dài lưu giữ vô thời hạn vì tác vụ kỹ thuật vẫn đang sửa record. Phải dùng mốc nghiệp vụ được phê duyệt.
+Pay special attention to the **trigger**. Using a `last_updated_at` column to reset retention timers can prolong retention indefinitely whenever technical jobs touch records. Always use an approved business milestone.
 
-### 10.1. Một yêu cầu xóa đi qua nhiều custodians
+### 10.1. A deletion request spanning multiple custodians
 
-Giả sử khách hàng có yêu cầu xóa hợp lệ. Dữ liệu nằm trong database, chỉ mục tìm kiếm, cache và kho phân tích. Các bước phối hợp có thể là:
+Suppose a customer submits a valid deletion request. Data resides in the database, search index, cache, and analytics warehouse. Coordination steps may look like:
 
 ~~~mermaid
 sequenceDiagram
-    participant O as Data owner / đầu mối yêu cầu
-    participant C as Custodian hệ thống nguồn
-    participant S as Custodian search/cache
-    participant A as Custodian analytics
-    O->>C: Yêu cầu đã duyệt + phạm vi + căn cứ
-    C->>C: Kiểm tra hold và retention còn hiệu lực
-    C->>C: Xóa/giảm trường tại nguồn
-    C->>S: Gửi lệnh xóa hoặc invalidate
-    C->>A: Gửi yêu cầu xử lý dữ liệu dẫn xuất
-    S-->>C: Xác nhận + mã kết quả
-    A-->>C: Xác nhận + mã kết quả
-    C-->>O: Báo cáo trạng thái + ngoại lệ + lỗi còn mở
+    participant O as Data owner / request contact
+    participant C as Source system custodian
+    participant S as Search/cache custodian
+    participant A as Analytics custodian
+    O->>C: Approved request + scope + basis
+    C->>C: Check active holds and retention
+    C->>C: Delete/strip fields at source
+    C->>S: Send delete or invalidation command
+    C->>A: Send request to handle derived data
+    S-->>C: Confirmation + result code
+    A-->>C: Confirmation + result code
+    C-->>O: Status report + exceptions + open errors
 ~~~
 
-Sơ đồ minh họa trách nhiệm kỹ thuật, không nói rằng custodian có quyền tự quyết yêu cầu xóa. Quy trình bắt đầu từ quyết định có căn cứ, xét các nghĩa vụ giữ lại, sau đó **phân phối lệnh có phạm vi chính xác** đến các hệ thống nằm trong catalog.
+The diagram illustrates technical responsibilities, not that custodians unilaterally adjudicate deletion requests. The workflow starts with a justified decision, checks retention obligations, and then **dispatches accurately scoped commands** to systems listed in the catalog.
 
-Một hệ thống thực tế cần hỗ trợ retry, idempotency, xử lý sự kiện đến muộn, xóa theo nhóm trường, giám sát lỗi, đối chiếu hệ thống downstream và bảo đảm bản ghi đã xóa không bị tạo lại từ queue hay backup. Không ghi nguyên giá trị nhạy cảm vào bằng chứng xóa.
+A production system must handle retries, idempotency, late-arriving events, field-group deletions, error monitoring, downstream reconciliation, and ensure deleted records are not resurrected from queues or backups. Never record raw sensitive values in deletion evidence.
 
-### 10.2. Backup: trách nhiệm không kết thúc sau khi xóa ở database
+### 10.2. Backups: accountability does not end after database deletion
 
-Custodian backup cần biết:
+Backup custodians must know:
 
-- Backup chứa những dữ liệu và nhãn nào, có thể gồm nhiều nhóm tác động khác nhau.
-- Lịch tạo, chu kỳ quay vòng, nơi lưu, quyền tải và quyền restore.
-- Cơ chế mã hóa, quản lý khóa, phân tách môi trường và log truy cập.
-- Khi nào backup hết hạn và cách xác nhận đã được xử lý.
-- Nếu backup bất biến không hỗ trợ xóa một bản ghi, biện pháp hạn chế truy cập, lịch hết hạn và quy trình tái áp yêu cầu xóa sau restore.
+- Which data and sensitivity labels backups contain, potentially spanning multiple impact levels.
+- Creation schedule, rotation cycle, storage locations, download rights, and restore permissions.
+- Encryption mechanisms, key management, environment separation, and access logs.
+- When backups expire and how expiration handling is confirmed.
+- When immutable backups do not support per-record deletion, the access restrictions, expiration schedule, and procedure to re-apply deletions after a restore.
 
-Không mặc định backup được miễn mọi nghĩa vụ xử lý dữ liệu. Cách tiếp cận phải được xác minh theo quy định, hợp đồng và tính năng kỹ thuật thực tế. **Một bản restore phải được kiểm tra trạng thái xóa trước khi phục vụ người dùng hoặc pipeline khác.**
+Do not assume backups are exempt from all data handling obligations. The approach must be verified against applicable regulations, contracts, and actual technical capabilities. **Any restore must have deletion status verified before serving users or downstream pipelines.**
 
-### 10.3. Ngoại lệ giữ dữ liệu
+### 10.3. Retention exceptions
 
-Nếu có yêu cầu bảo tồn hợp lệ (ví dụ phục vụ tranh chấp), custodian cần nhận mã yêu cầu, phạm vi, người duyệt, ngày rà soát và điều kiện giải tỏa. Giữ lại dữ liệu do ngoại lệ không cho phép tiếp tục dùng cho mọi mục đích trước đây.
+If a valid preservation hold exists (e.g., for dispute resolution), the custodian must receive the request ID, scope, approver, review date, and release condition. Retaining data under an exception does not authorize continuing all prior uses.
 
-Custodian phải giới hạn quyền truy cập, tránh xóa nhầm phạm vi được bảo tồn và tiếp tục xử lý phần **không thuộc ngoại lệ** theo lịch. Khi ngoại lệ kết thúc, dữ liệu đã quá hạn phải được đánh giá và xử lý, không tự động bắt đầu một kỳ lưu mới.
+Custodians must restrict access, prevent accidental deletion of preserved scope, and continue processing **non-exempt** portions on schedule. Once the exception ends, overdue data must be evaluated and processed rather than automatically starting a new retention term.
 
-## 11. Data custodian với log, bản sao và dữ liệu test
+## 11. Data custodians with logs, copies, and test data
 
-Ba nơi thường bị bỏ sót trong inventory là hệ thống log, file xuất ngoài quy trình và môi trường phát triển/kiểm thử.
+Three places commonly missed in inventories are logging systems, ad-hoc exports, and development/testing environments.
 
-### 11.1. Log và hệ thống quan sát
+### 11.1. Logs and observability systems
 
-Đội observability có thể quản lý nền tảng log, nhưng nhóm ứng dụng mới có khả năng sửa thông tin được ghi từ code. Vì vậy cần ghi rõ:
+The observability team may manage the logging platform, yet application teams control what code emits. Therefore, document clearly:
 
-- Ai chịu trách nhiệm **không phát sinh** payload dư và bí mật vào log?
-- Ai vận hành **kho log**, quyền tìm kiếm, thời hạn lưu và index?
-- Ai xử lý dữ liệu đã ghi nhầm, nhận diện các bản sao và đánh giá sự cố?
-- Ai xác nhận job xóa và hạn dùng ở các tầng lưu trữ log?
+- Who is responsible for **preventing** excess payloads and secrets from entering logs?
+- Who operates the **log store**, search permissions, retention periods, and indexes?
+- Who handles accidentally logged data, identifies copies, and evaluates incidents?
+- Who verifies deletion jobs and expiration across log storage tiers?
 
-Ví dụ:
+Example:
 
 ~~~text
-Không nên ghi:
+Avoid logging:
 WARN order request failed phone=0901234567 token=abc... address=...
 
-Nên ghi:
+Prefer logging:
 WARN order request failed order_ref=ORD-58231 error_code=INVALID_INPUT
 ~~~
 
-Ngay cả order_ref vẫn có thể được liên kết tới khách hàng; custodian không được tự cho rằng log an toàn vì không có tên trực tiếp. Đội ứng dụng và đội vận hành log cần cùng xác nhận việc lọc/truy cập/retention.
+Even `order_ref` can still be linked back to a customer; custodians must not assume logs are safe merely because direct names are absent. Application and log operations teams must jointly verify filtering, access, and retention.
 
-### 11.2. Bản export
+### 11.2. Exports
 
-Một nhân viên tải CSV từ hệ thống quản trị rồi lưu trên thư mục dùng chung. File này trở thành **bản sao có đời sống riêng**. Custodian nguồn có thể đặt giới hạn xuất, gắn nhãn, hạn tải và watermark theo chính sách; bên nhận file hoặc đội vận hành nơi lưu cần chịu trách nhiệm về quyền truy cập và hạn xóa sau đó.
+An employee downloads a CSV from the admin portal and saves it to a shared folder. That file becomes **a copy with its own lifecycle**. Source custodians can enforce export limits, labeling, download caps, and watermarks per policy; the recipient or operations team managing the destination store must take accountability for subsequent access controls and deletion deadlines.
 
-Inventory nên ghi các kênh xuất chính thức, người nhận, mục đích, chính sách hết hạn và biện pháp phát hiện export bất thường. Một bản sao không còn trong quyền kiểm soát kỹ thuật của custodian gốc cần có đầu mối tiếp nhận hoặc cơ chế ràng buộc rõ ràng.
+The inventory should list official export channels, recipients, purposes, expiration policies, and detection of anomalous exports. A copy outside the source custodian's technical control requires a clearly designated receiving contact or binding controls.
 
-### 11.3. Môi trường dev/test
+### 11.3. Dev/test environments
 
-Không được suy ra rằng môi trường test ít nhạy cảm vì không phục vụ khách hàng thật. Nếu dùng dữ liệu production, hậu quả lộ lọt có thể gần giống nguồn trong khi cơ chế bảo vệ yếu hơn.
+Never assume test environments are less sensitive because they do not serve live customers. If production data is used, exposure consequences can mirror production while controls are weaker.
 
-Custodian của test cần:
+Test custodians must:
 
-1. Ưu tiên dữ liệu giả lập hoặc tổng hợp được kiểm chứng.
-2. Xác nhận mục đích và phê duyệt ngoại lệ khi thật sự cần dữ liệu thật.
-3. Cấu hình quyền, mã hóa, cách giới hạn người dùng và kết nối ra ngoài.
-4. Xác định thời điểm xóa bản test, snapshot, artifact và log.
-5. Xác nhận hoàn thành xóa sau khi đợt kiểm thử kết thúc.
+1. Prioritize verified mock or synthetic data.
+2. Confirm purpose and exception approval when real data is strictly necessary.
+3. Configure permissions, encryption, user restrictions, and outbound network controls.
+4. Define deletion times for test datasets, snapshots, artifacts, and logs.
+5. Confirm deletion completion after the testing cycle concludes.
 
-Việc chỉ “mask tên” trên bản sao production không đủ nếu địa chỉ, định danh, lịch sử hành vi hoặc bảng ánh xạ vẫn cho phép nhận diện người thật.
+Simply "masking names" on a production copy is insufficient if addresses, identifiers, behavioral history, or mapping tables still allow identifying real people.
 
-## 12. Minh họa một record trong data catalog
+## 12. Illustrating a record in the data catalog
 
-Dưới đây là **mẫu YAML minh họa cho metadata inventory**, không phải định dạng bắt buộc và không phải file YAML bài học. Các nhãn và tên đội trong ví dụ là giả định.
+Below is an **illustrative YAML template for inventory metadata**, not a mandatory format or a lesson configuration YAML file. Labels and team names in the example are hypothetical.
 
 ~~~yaml
 asset_id: customer_delivery_contact
-name: Thong_tin_lien_he_giao_hang
-description: Thong tin nguoi nhan dung trong quy trinh giao hang
+name: Delivery_contact_information
+description: Recipient information used in the delivery process
 data_owner:
   team: order_business
   role: order_data_owner
@@ -433,177 +433,177 @@ governance:
   review_status: illustrative
 ~~~
 
-Mẫu cho thấy có thể liên kết mỗi bản sao với nhóm trông coi cụ thể. Trong hệ thống thật, cần có ID bất biến, liên hệ hợp lệ, chính sách retention đã duyệt, thông tin môi trường và vùng lưu thực tế, phiên bản chính sách, dữ liệu phân loại theo quy ước tổ chức và ngày rà soát có thể kiểm chứng.
+This sample shows how each copy can link to a specific custodial group. In production systems, you need immutable IDs, valid contacts, approved retention policies, actual environment and storage region details, policy versions, classification values matching organizational conventions, and verifiable review dates.
 
-**Không đưa mật khẩu, token, khóa mã hóa hoặc thông tin định danh khách hàng vào catalog.** Data inventory mô tả dữ liệu và quyền xử lý; nó không cần giữ các giá trị nhạy cảm mà mình đang quản lý.
+**Do not place passwords, tokens, encryption keys, or customer identifiers into the catalog.** The data inventory describes data and processing rights; it does not need to store the sensitive values it governs.
 
-### 12.1. Phân công theo cấp hệ thống không có nghĩa mọi dữ liệu giống nhau
+### 12.1. System-level assignment does not mean all data is identical
 
-Một database có thể chứa bảng đơn hàng, token tích hợp, dữ liệu tổng hợp và thông tin công khai. Cùng một đội platform có thể là custodian cho tất cả, nhưng chính sách kỹ thuật phải phân biệt theo từng tập dữ liệu hoặc trường nếu tác động và mục đích khác nhau.
+One database may hold order tables, integration tokens, aggregated data, and public information. The same platform team may be the custodian for all of them, yet technical policies must differentiate by dataset or field whenever impact and purpose differ.
 
-Tương tự, một hệ thống có thể lưu dữ liệu từ nhiều owner. Custodian có thể quản trị hạ tầng chung nhưng **không thay mặt mọi owner phê duyệt mọi mục đích sử dụng**.
+Similarly, one system may store data from multiple owners. The custodian can administer shared infrastructure, yet **cannot approve all usage purposes on behalf of all owners**.
 
-## 13. Đường đi của một thay đổi có ảnh hưởng đến dữ liệu
+## 13. Path of a change affecting data
 
-Xét yêu cầu thêm đối tác giao vận để nhận số điện thoại và địa chỉ giao hàng. Custodian cần được tham gia trước khi dữ liệu bắt đầu chảy qua tích hợp mới.
+Consider a request to add a shipping partner receiving phone numbers and delivery addresses. Custodians must be involved before data starts flowing through the new integration.
 
 ~~~mermaid
 flowchart TD
-    A["Đề xuất tích hợp hoặc thay đổi dữ liệu"] --> B["Owner xác nhận mục đích, trường và bên nhận"]
-    B --> C["Steward cập nhật inventory và lineage dự kiến"]
-    C --> D["Security/Privacy đánh giá yêu cầu và kiểm soát"]
-    D --> E["Custodian thiết kế API, phân quyền, lọc trường, log"]
-    E --> F["Phê duyệt theo chính sách tổ chức"]
-    F --> G["Triển khai, kiểm tra, ghi bằng chứng"]
-    G --> H["Cập nhật catalog, lịch rà soát và đầu mối xử lý"]
+    A["Proposed integration or data change"] --> B["Owner confirms purpose, fields, and recipient"]
+    B --> C["Steward updates inventory and expected lineage"]
+    C --> D["Security/Privacy assesses requirements and controls"]
+    D --> E["Custodian designs API, permissions, field filtering, logs"]
+    E --> F["Approve per organizational policy"]
+    F --> G["Deploy, test, record evidence"]
+    G --> H["Update catalog, review schedule, and contacts"]
 ~~~
 
-Custodian phải đặt các câu hỏi kỹ thuật cụ thể:
+Custodians must ask concrete technical questions:
 
-- API có gửi dư các trường không liên quan tới giao hàng không?
-- Có tách quyền đọc khỏi quyền sửa và quyền xuất hàng loạt không?
-- Log API gateway, middleware hoặc công cụ giám sát có lưu payload nhạy cảm không?
-- Có quy định thời hạn lưu và cơ chế xóa tại bên nhận không?
-- Ai tiếp nhận yêu cầu xóa, khiếu nại và sự cố?
-- Dữ liệu ở môi trường staging và test có được xử lý phù hợp không?
-- Việc mở tích hợp có tạo bản sao mới mà inventory chưa ghi nhận không?
+- Does the API send excess fields unrelated to delivery?
+- Are read privileges separated from write and bulk export privileges?
+- Do API gateway, middleware, or monitoring logs capture sensitive payloads?
+- Are retention duration and deletion mechanisms defined at the recipient?
+- Who handles deletion requests, complaints, and incidents?
+- Is data in staging and test environments handled appropriately?
+- Does opening the integration create a new copy not yet recorded in the inventory?
 
-Nếu quyền kỹ thuật hiện có không đáp ứng chính sách, custodian cần báo khoảng trống và đề xuất biện pháp, không triển khai rồi bỏ qua sự khác biệt.
+If existing technical permissions cannot meet policy, custodians must report the gap and propose mitigations rather than deploying and ignoring the discrepancy.
 
-## 14. Custodian trong hệ thống cloud và bên thứ ba
+## 14. Custodians in cloud and third-party systems
 
-Trong mô hình cloud, một phần trách nhiệm được nhà cung cấp thực hiện, như bảo vệ lớp hạ tầng hoặc tính năng lưu trữ, tùy dịch vụ. Nhưng nhiều quyết định thuộc đơn vị sử dụng dịch vụ:
+In cloud models, part of the responsibility is executed by the provider—such as infrastructure protection or storage capabilities—depending on the service. Still, many decisions remain with the customer organization:
 
-| Phạm vi | Trách nhiệm custodian phía tổ chức sử dụng |
+| Scope | Customer-side custodian responsibilities |
 |---|---|
-| Phân quyền cloud | Thiết kế, rà soát và thu hồi IAM role, service account và quyền export |
-| Cấu hình lưu trữ | Bucket policy, mã hóa, versioning, đường truy cập, vùng lưu, lifecycle phù hợp |
-| Dữ liệu đưa lên cloud | Gắn nhãn, kiểm tra loại dữ liệu, phạm vi chia sẻ và cách xử lý |
-| Backup/restore | Lịch lưu, nơi lưu, thử khôi phục và xác minh trạng thái xóa |
-| Kết nối nhà cung cấp khác | Kiểm soát luồng dữ liệu, danh sách bên nhận, chính sách hợp đồng và giám sát |
-| Sự cố | Phối hợp cung cấp log, cô lập tài sản, thu hồi khóa/quyền và xử lý dữ liệu bị ảnh hưởng |
+| Cloud permissions | Design, review, and revoke IAM roles, service accounts, and export rights |
+| Storage configuration | Bucket policies, encryption, versioning, access paths, storage regions, appropriate lifecycles |
+| Data uploaded to cloud | Label, verify data types, sharing scope, and handling methods |
+| Backup/restore | Retention schedule, storage location, restore drills, and deletion status verification |
+| Connecting other providers | Control data flows, recipient lists, contractual policies, and monitoring |
+| Incidents | Coordinate supplying logs, isolating assets, revoking keys/permissions, and handling affected data |
 
-Nếu một nhà cung cấp SaaS giữ thông tin khách hàng, cần ghi **owner nội bộ** của mục đích xử lý, **đầu mối custodian/integration nội bộ** và **bên cung cấp dịch vụ** cùng ranh giới trách nhiệm. Việc nhà cung cấp giữ dữ liệu vật lý không làm tổ chức được miễn kiểm kê, đánh giá phạm vi chia sẻ và theo dõi yêu cầu xóa theo trách nhiệm áp dụng.
+If a SaaS provider holds customer data, record the **internal owner** of the processing purpose, the **internal custodian/integration contact**, and the **service provider** along with responsibility boundaries. Having the provider store the physical data does not exempt the organization from inventorying, assessing sharing scope, and tracking deletion requests under applicable accountability.
 
-Nếu bên cung cấp có quyền truy cập và xử lý dữ liệu, thỏa thuận và quy trình phải nêu rõ điều kiện xử lý, lưu giữ, xóa, thông báo sự cố và hỗ trợ kiểm chứng, phù hợp với bối cảnh pháp lý/hợp đồng thực tế. Không suy luận rằng mọi nhà cung cấp có cùng mô hình trách nhiệm.
+If the provider accesses and processes data, agreements and procedures must specify processing terms, retention, deletion, incident notification, and verification support matching the actual legal/contractual context. Do not assume all providers share the same responsibility model.
 
-## 15. Dấu hiệu một custodian đang thực hiện tốt vai trò
+## 15. Signs a custodian is fulfilling the role effectively
 
-Một tên nhóm trong catalog chưa phải bằng chứng đủ. Data custodian cần duy trì khả năng vận hành thực tế và có thể chứng minh.
+A team name in a catalog is insufficient proof. Data custodians must maintain live operational readiness and verifiable evidence.
 
-Các câu hỏi kiểm tra:
+Inspection questions:
 
-- Có thể trả lời dữ liệu của tài sản đang nằm ở kho, môi trường và bản sao nào không?
-- Có thể xác định người quản trị, service account và vai trò được đọc/ghi/xuất không?
-- Có biết chính sách classification và retention nào đang hiệu lực không?
-- Có thể kiểm tra log, cache, backup, export và môi trường test đối với dữ liệu nhạy cảm không?
-- Có thể thu hồi quyền hay dừng pipeline trong phạm vi của mình khi có yêu cầu hợp lệ không?
-- Có thể hoàn tất yêu cầu xóa và trả kết quả theo từng nơi lưu, kể cả hệ thống downstream không?
-- Có kiểm thử restore để phát hiện dữ liệu đã xóa xuất hiện trở lại không?
-- Có biết phải liên hệ ai khi một trường hợp vượt quyền hoặc vượt hệ thống của nhóm không?
+- Can they answer which stores, environments, and copies hold the asset's data?
+- Can they identify admins, service accounts, and roles permitted to read/write/export?
+- Do they know which classification and retention policies are currently in force?
+- Can they audit logs, caches, backups, exports, and test environments for sensitive data?
+- Can they revoke permissions or halt pipelines within their scope upon a valid request?
+- Can they complete deletion requests and report outcomes per storage location, including downstream systems?
+- Do they test restores to catch deleted data reappearing?
+- Do they know whom to contact when a case crosses their team's permissions or system boundaries?
 
-### 15.1. Chỉ số đo lường khả thi
+### 15.1. Practical metrics
 
-| Chỉ số | Mục đích | Cách đọc kết quả |
+| Metric | Purpose | How to interpret results |
 |---|---|---|
-| Tỷ lệ tài sản có custodian đã xác minh | Phát hiện nơi chưa rõ trách nhiệm | Chỉ tính khi có đầu mối còn hoạt động và phạm vi được xác nhận |
-| Tỷ lệ bản sao có custodian được xác định | Bao phủ cache/log/backup/export/test | So sánh với sơ đồ data lineage và nơi lưu thực tế |
-| Số tài sản quá hạn rà soát | Duy trì inventory chính xác | Ưu tiên nhóm nhạy cảm và hệ thống thay đổi thường xuyên |
-| Quyền đặc biệt chưa được rà soát | Giảm đường truy cập không cần thiết | Kết hợp danh sách IAM thực tế và phê duyệt owner |
-| Số job retention/xóa lỗi hoặc quá hạn | Đo khả năng thực thi chính sách | Có owner xử lý, retry và báo cáo tiến độ |
-| Kết quả restore test | Chứng minh khả năng khôi phục và duy trì yêu cầu xóa | Không chỉ kiểm tra dữ liệu khôi phục, còn kiểm tra dữ liệu đáng lẽ đã xóa |
-| Thời gian phản hồi yêu cầu thay đổi | Đánh giá phối hợp owner–custodian | Dùng mục tiêu nội bộ và mức ưu tiên sự cố hợp lý |
+| Share of assets with verified custodian | Detect unclear accountability | Count only when contact is active and scope is confirmed |
+| Share of copies with identified custodian | Cover caches/logs/backups/exports/test | Compare against data lineage diagrams and actual stores |
+| Overdue asset reviews | Keep inventory accurate | Prioritize sensitive groups and rapidly changing systems |
+| Unreviewed privileged access | Reduce unnecessary access paths | Combine live IAM lists with owner approvals |
+| Failed or overdue retention/deletion jobs | Measure policy execution | Must have remediation owner, retries, and progress tracking |
+| Restore test outcomes | Prove recovery capability and deletion persistence | Check not only restored data, but also data that should stay deleted |
+| Change request turnaround time | Evaluate owner–custodian coordination | Use internal targets and reasonable incident priorities |
 
-Không nên đặt KPI khuyến khích “xóa nhanh bằng mọi giá” trong khi vẫn có nghĩa vụ giữ lại. Mục tiêu là **thực thi chính xác chính sách được phê duyệt, ghi rõ ngoại lệ và xác minh kết quả**.
+Avoid KPIs that incentivize "deleting fast at all costs" when retention obligations exist. The goal is **accurately enforcing approved policy, documenting exceptions, and verifying outcomes**.
 
-## 16. Bàn giao trách nhiệm custodian
+## 16. Handing over custodian responsibilities
 
-Trách nhiệm lưu ký thay đổi khi tổ chức tái cấu trúc, chuyển hệ thống lên cloud, di chuyển database hoặc thuê ngoài. Nếu danh mục chỉ ghi tên cá nhân, việc nghỉ việc hoặc đổi đội có thể khiến tài sản trở thành “không ai quản lý”.
+Custodial responsibility shifts during reorganizations, cloud migrations, database moves, or outsourcing. If the catalog lists only personal names, departures or team moves can leave assets "unmanaged."
 
-Quy trình bàn giao tối thiểu:
+Minimum handover process:
 
-1. **Xác định phạm vi:** tài sản, bảng, bucket, topic, pipeline, index, log, backup, test và các bên nhận liên quan.
-2. **Ghi chủ sở hữu và người tiếp nhận:** owner nghiệp vụ xác nhận nhóm custodian mới và thời điểm có hiệu lực.
-3. **Chuyển kiến thức vận hành:** sơ đồ dòng dữ liệu, mức phân loại, mục đích, chính sách retention, runbook sự cố/restore/xóa và các ngoại lệ đang mở.
-4. **Chuyển quyền kỹ thuật:** cấp quyền đúng mức cho nhóm mới, kiểm tra và thu hồi quyền không còn cần của nhóm cũ.
-5. **Bàn giao cảnh báo và job:** xác nhận lịch xóa, backup, giám sát, ticket đang mở và các lệnh xóa chưa hoàn thành có đầu mối tiếp tục xử lý.
-6. **Cập nhật inventory:** thay custodian, điểm liên hệ, thời điểm rà soát và đường dẫn đến bằng chứng phê duyệt.
-7. **Kiểm tra thực tế:** thử một yêu cầu truy xuất metadata, một yêu cầu đổi quyền và một trường hợp retention/xóa trong môi trường phù hợp để xác nhận nhóm mới vận hành được.
+1. **Define scope:** assets, tables, buckets, topics, pipelines, indexes, logs, backups, test data, and related recipients.
+2. **Record owner and successor:** business owner confirms the new custodian team and effective date.
+3. **Transfer operational knowledge:** data flow diagrams, classification levels, purposes, retention policies, incident/restore/deletion runbooks, and open exceptions.
+4. **Transfer technical permissions:** grant least-privilege access to the new team; audit and revoke unneeded permissions from the prior team.
+5. **Hand over alerts and jobs:** confirm deletion schedules, backups, monitoring, open tickets, and pending deletion commands have active owners.
+6. **Update the inventory:** replace custodian, contact point, review timestamp, and links to approval evidence.
+7. **Test in practice:** run one metadata query, one permission change request, and one retention/deletion scenario in an appropriate environment to verify the new team can operate.
 
-Ví dụ, khi chuyển quản lý Elasticsearch index từ đội ứng dụng sang đội Search Platform, không chỉ đổi trường “team” trong catalog. Cần bàn giao query access, index lifecycle, cấu hình redaction, quyền xuất, bản snapshot và trách nhiệm xử lý yêu cầu xóa.
+For example, when transferring Elasticsearch index management from the application team to the Search Platform team, do not just update the "team" field in the catalog. Hand over query access, index lifecycles, redaction configs, export rights, snapshots, and deletion request handling.
 
-## 17. Các lỗi thường gặp
+## 17. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ lưu tên Data owner mà thiếu custodian | Không biết ai có thể triển khai quyền, xóa hoặc khôi phục | Ghi riêng owner, primary custodian và support theo hệ thống |
-| Coi DBA là custodian cho mọi bản sao | Cache, log, export, test nằm ngoài quyền DBA | Ghi trách nhiệm theo nơi lưu và lineage |
-| Để custodian tự chọn mục đích, nhãn và retention | Quyết định nghiệp vụ/pháp lý không được phê duyệt | Tách quyết định với thực thi trong RACI |
-| Ghi tên cá nhân nhưng không có nhóm hoặc người thay thế | Mất liên hệ khi chuyển công tác | Dùng đầu mối nhóm, runbook và quy trình bàn giao |
-| Nhầm nhà cung cấp cloud với toàn bộ trách nhiệm nội bộ | Bỏ sót cấu hình IAM, vòng đời và quyền export | Ghi ranh giới trách nhiệm chia sẻ và custodian phía tổ chức |
-| Xóa ở database nhưng không kiểm tra bản sao | Dữ liệu vẫn còn ở cache, log, backup hoặc BI | Kiểm kê đường lan truyền và ghi xác nhận theo nơi lưu |
-| Chỉ masking ở giao diện | API, export hoặc log vẫn để lộ giá trị gốc | Thực thi kiểm soát ở server và các điểm truy xuất |
-| Cho rằng dữ liệu tổng hợp luôn công khai | Có thể suy ra cá nhân từ nhóm nhỏ | Đánh giá lại dữ liệu dẫn xuất và khả năng liên kết |
-| Không cập nhật catalog khi schema/pipeline thay đổi | Nhãn và chính sách không còn phản ánh thực tế | Tạo trigger rà soát trong quy trình thay đổi |
-| Chỉ đo “đã có policy” mà không kiểm tra job | Chính sách trên giấy không hoạt động | Đo kết quả kỹ thuật, lỗi, backlog và kiểm thử restore |
+| Storing only Data owner names without custodians | Unknown who can implement permissions, deletion, or recovery | Record owner, primary custodian, and supporting custodians by system |
+| Treating the DBA as custodian for every copy | Caches, logs, exports, and tests lie outside DBA control | Record accountability by storage location and lineage |
+| Letting custodians choose purpose, labels, and retention | Business/legal decisions lack proper approval | Separate decision from execution in RACI |
+| Recording individual names without teams or backups | Contact lost during staff changes | Use team contacts, runbooks, and handover processes |
+| Confusing cloud providers with internal accountability | IAM configs, lifecycles, and export rights are missed | Record shared responsibility boundaries and internal custodians |
+| Deleting in the database without checking copies | Data persists in caches, logs, backups, or BI | Inventory propagation paths and confirm per location |
+| Masking only in the UI | APIs, exports, or logs still expose raw values | Enforce controls server-side and at egress points |
+| Assuming aggregated data is always public | Individuals may be inferred from small groups | Re-evaluate derived data and linkability |
+| Not updating catalog when schemas/pipelines change | Labels and policies diverge from reality | Create review triggers inside change workflows |
+| Measuring only "policy exists" without checking jobs | Paper policies fail to execute | Measure technical outcomes, failures, backlogs, and restore drills |
 
-## 18. Bài tập tình huống và gợi ý giải
+## 18. Case scenarios and suggested solutions
 
-### Tình huống 1 — Ai là custodian của bản export?
+### Scenario 1 — Who is the custodian of an export?
 
-Nhân viên kinh doanh tải danh sách khách hàng từ CRM, lưu file CSV trên công cụ chia sẻ tài liệu của nhóm rồi gửi cho đối tác. CRM do đội Application Platform vận hành.
+A sales employee downloads a customer list from CRM, saves the CSV on a team document-sharing tool, and emails it to a partner. CRM is operated by the Application Platform team.
 
-**Câu hỏi:** Đội Application Platform có phải custodian duy nhất của CSV không?
+**Question:** Is the Application Platform team the sole custodian of the CSV?
 
-**Gợi ý:** Không. Custodian CRM chịu trách nhiệm chính trong phạm vi nguồn và khả năng kiểm soát export. Với CSV ngoài CRM, phải chỉ rõ đội/người chịu trách nhiệm quản lý nơi lưu, quyền chia sẻ, mục đích, retention và xóa; bên nhận cũng có nghĩa vụ theo thỏa thuận liên quan. Inventory cần mô tả kênh xuất và ranh giới trách nhiệm.
+**Guidance:** No. The CRM custodian holds primary accountability within the source system and export controls. For the CSV outside CRM, the team/person responsible for managing its storage, sharing rights, purpose, retention, and deletion must be specified; the recipient also holds obligations under relevant agreements. The inventory must document the export channel and accountability boundaries.
 
-### Tình huống 2 — Owner yêu cầu lưu toàn bộ payload vô thời hạn
+### Scenario 2 — Owner requests storing full payloads indefinitely
 
-Data owner muốn giữ đầy đủ request và response API để debug tương lai. Custodian phát hiện payload có token phiên và địa chỉ cá nhân.
+The data owner wants to retain complete API requests and responses for future debugging. The custodian discovers payloads contain session tokens and personal addresses.
 
-**Câu hỏi:** Custodian nên làm gì?
+**Question:** What should the custodian do?
 
-**Gợi ý:** Nêu rõ rủi ro và các dữ liệu không cần thiết, đề xuất dùng request ID, error code, chỉ số tổng hợp và lọc thông tin nhạy cảm. Chủ sở hữu xác định mục đích debug và thời hạn phù hợp; Security/Privacy tham vấn theo quy trình. Không cấu hình ghi mọi payload chỉ vì owner yêu cầu nếu điều đó xung đột với chính sách và nghĩa vụ đang áp dụng.
+**Guidance:** Highlight the risks and unnecessary data, and propose using request IDs, error codes, aggregated metrics, and sensitive-info filtering. The owner defines the debugging purpose and appropriate duration; Security/Privacy advises per workflow. Do not configure logging of full payloads merely because an owner asks if it conflicts with active policies and obligations.
 
-### Tình huống 3 — Yêu cầu xóa sau restore
+### Scenario 3 — Deletion request after a restore
 
-Khách hàng đã được xử lý yêu cầu xóa tại nguồn. Một bản restore backup sau sự cố khiến dữ liệu của khách xuất hiện lại trên dịch vụ tìm kiếm.
+A customer's deletion request was processed at the source. A backup restore after an incident causes the customer's data to reappear in the search service.
 
-**Câu hỏi:** Custodian nào cần phối hợp, và dữ liệu inventory nào giúp xử lý?
+**Question:** Which custodians must coordinate, and what inventory data helps handle this?
 
-**Gợi ý:** Custodian nguồn, backup, search và pipeline đồng bộ phải có đầu mối. Inventory cần có quan hệ nguồn–bản sao, retention policy, trạng thái xóa và phương thức tái áp lệnh xóa sau restore. Kiểm chứng trên các điểm phục hồi trước khi phục vụ dữ liệu ra ngoài.
+**Guidance:** Source, backup, search, and sync pipeline custodians must have active contacts. The inventory needs source–copy relationships, retention policies, deletion states, and a method to re-apply deletion commands after restore. Verify across recovery points before exposing data externally.
 
-### Tình huống 4 — Chuyển kho phân tích cho đội mới
+### Scenario 4 — Transferring the analytics warehouse to a new team
 
-Nhóm Data Platform bàn giao kho phân tích cho nhóm Analytics Operations. Có một job sao chép dữ liệu khách hàng T2 từ production vào kho phân tích mỗi đêm.
+The Data Platform team hands over the analytics warehouse to Analytics Operations. A nightly job copies T2 customer data from production into the warehouse.
 
-**Câu hỏi:** Những gì cần bàn giao ngoài quyền truy cập kho?
+**Question:** What must be handed over besides warehouse access permissions?
 
-**Gợi ý:** Mục đích pipeline, trường được phép sao chép, phân loại, lịch retention, dữ liệu historical, người nhận báo cáo, cách kiểm soát export, log, backup, secret, cảnh báo thất bại và quyền xử lý/xóa. Owner cần xác nhận nhóm nhận mới; inventory cập nhật phạm vi và lịch kiểm chứng.
+**Guidance:** Pipeline purpose, authorized fields to copy, classification, retention schedule, historical data, report recipients, export controls, logs, backups, secrets, failure alerts, and deletion authority. The owner must confirm the new receiving team; the inventory updates scope and verification schedules.
 
-### Tình huống 5 — Một tài sản, hai mục đích
+### Scenario 5 — One asset, two purposes
 
-Hồ sơ khách hàng được dùng để hỗ trợ đơn hàng và đối soát. Đội vận hành muốn đặt một TTL duy nhất lên toàn bộ bảng.
+Customer profiles are used for order support and financial reconciliation. Operations wants to put a single TTL across the entire table.
 
-**Câu hỏi:** Custodian có thể cấu hình TTL ngay không?
+**Question:** Should the custodian configure the TTL immediately?
 
-**Gợi ý:** Cần nhận quyết định về mục đích và trường còn phải giữ. Có thể tách bảng, nhóm trường, trạng thái active/archive hoặc pipeline lưu chứng từ tối thiểu. TTL cho toàn bảng có nguy cơ xóa thiếu hoặc giữ dư dữ liệu. Owner phê duyệt chính sách, custodian triển khai và kiểm chứng.
+**Guidance:** They must obtain decisions on purposes and fields that still must be retained. Options include splitting tables, field groups, active/archive states, or pipelines storing minimal evidence. A blanket table TTL risks under-deleting or over-retaining data. The owner approves the policy; the custodian implements and verifies it.
 
-## 19. Checklist đưa Data custodian vào vận hành
+## 19. Checklist for operationalizing Data custodians
 
-- [ ] Mỗi tài sản dữ liệu có Data owner và primary custodian rõ ràng.
-- [ ] Mỗi bản sao kỹ thuật quan trọng có đội thực thi được xác định.
-- [ ] Đã biết nơi lưu, môi trường, đường dữ liệu và bên nhận liên quan.
-- [ ] Đã gắn classification và mô tả tác động C/I/A phù hợp.
-- [ ] Đã có mục đích sử dụng, phạm vi chia sẻ và trường dữ liệu cần thiết.
-- [ ] Custodian có quyền kỹ thuật hoặc quy trình phối hợp để triển khai chính sách.
-- [ ] Đã cấu hình truy cập, masking/redaction, mã hóa và audit theo yêu cầu.
-- [ ] Đã xác định retention trigger, điều kiện hết hạn, trường ngoại lệ và cách xóa.
-- [ ] Log, cache, export, test, backup và restore có đầu mối trách nhiệm riêng.
-- [ ] Có bằng chứng kiểm tra quyền, lệnh xóa, kết quả job và lỗi cần xử lý.
-- [ ] Có quy trình thay đổi schema, tích hợp bên thứ ba và cập nhật inventory.
-- [ ] Có lịch rà soát, đầu mối dự phòng, runbook và cách bàn giao custodian.
+- [ ] Every data asset has a clear Data owner and primary custodian.
+- [ ] Every critical technical copy has a designated execution team.
+- [ ] Storage locations, environments, data paths, and relevant recipients are known.
+- [ ] Classification and appropriate C/I/A impact descriptions are attached.
+- [ ] Usage purposes, sharing scope, and required data fields are documented.
+- [ ] Custodians have technical authority or coordination workflows to implement policies.
+- [ ] Access, masking/redaction, encryption, and auditing are configured as required.
+- [ ] Retention triggers, expiration conditions, exceptions, and deletion mechanisms are defined.
+- [ ] Logs, caches, exports, tests, backups, and restores each have assigned accountability.
+- [ ] Evidence exists for access checks, deletion commands, job outcomes, and errors to fix.
+- [ ] Workflows cover schema changes, third-party integrations, and inventory updates.
+- [ ] Review schedules, backup contacts, runbooks, and custodian handover procedures are in place.
 
 ---
 
-**Điểm cần ghi nhớ:** Data custodian biến chính sách quản trị dữ liệu thành các kiểm soát kỹ thuật có thể vận hành và kiểm chứng. Trong data inventory, tên custodian phải đi kèm phạm vi trách nhiệm, hệ thống/bản sao được quản lý, đầu mối và khả năng thực thi. Data owner quyết định mục đích và chính sách theo thẩm quyền; custodian thực hiện các yêu cầu về classification, tối thiểu hóa, masking, truy cập, retention, xóa và bảo vệ log, backup, dữ liệu test trong toàn bộ vòng đời dữ liệu.
+**Takeaway:** The Data custodian turns data governance policies into operational, verifiable technical controls. In a data inventory, a custodian's name must be paired with accountability scope, managed systems/copies, contacts, and execution capability. Data owners decide purposes and policies within authority; custodians execute requirements for classification, minimization, masking, access, retention, deletion, and protection of logs, backups, and test data across the entire data lifecycle.

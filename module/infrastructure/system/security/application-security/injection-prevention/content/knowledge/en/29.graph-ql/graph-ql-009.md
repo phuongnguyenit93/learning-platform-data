@@ -1,23 +1,23 @@
-# Introspection policy
+# Introspection Policy
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học bài này, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Giải thích **GraphQL introspection** là khả năng truy vấn metadata về schema đang hoạt động: các type, fields, arguments, enums, interfaces, directives và những quan hệ kiểu.
-- Phân biệt các meta-fields `__schema`, `__type`, `__typename`; hiểu điều gì thực sự bị chặn khi một server “tắt introspection”.
-- Xác định **introspection policy** theo môi trường, danh tính caller, vai trò, phạm vi mạng và nhu cầu sử dụng công cụ; không biến cờ môi trường thành cơ chế bảo mật duy nhất.
-- Giải thích vì sao **ẩn introspection không tương đương authorization** và không sửa những field/resolver đã lộ hoặc SQL/NoSQL injection ở backend.
-- Cấu hình hoặc thiết kế enforcement bằng **GraphQL validation rule**, endpoint/gateway policy và operation registry; hiểu giới hạn của filter dựa vào raw query text.
-- Phân tích tác động với IDE, code generation, schema registry, CI, persisted queries, federation/subgraphs, public developer API và GraphQL clients.
-- Viết kiểm thử cho `__schema`, `__type`, aliases, fragments, directives, multiple operations, `__typename`, quyền giữa các principal và lỗi lộ metadata.
-- Đánh giá trade-off giữa **khả năng khám phá**, **bảo mật**, **khả năng vận hành**, **compatibility** và **developer experience**; xây ma trận chính sách rõ ràng.
+- Explain **GraphQL introspection** as the ability to query metadata about the active schema: types, fields, arguments, enums, interfaces, directives, and type relationships.
+- Distinguish the meta-fields `__schema`, `__type`, and `__typename`; understand what is actually blocked when a server "disables introspection."
+- Define an **introspection policy** by environment, caller identity, role, network scope, and tooling needs; never turn an environment flag into the sole security control.
+- Explain why **hiding introspection is not equivalent to authorization** and does not fix exposed fields/resolvers or backend SQL/NoSQL injection.
+- Configure or design enforcement via **GraphQL validation rules**, endpoint/gateway policies, and operation registries; understand the limits of raw query text filters.
+- Analyze impacts on IDEs, code generation, schema registries, CI, persisted queries, federation/subgraphs, public developer APIs, and GraphQL clients.
+- Write tests for `__schema`, `__type`, aliases, fragments, directives, multiple operations, `__typename`, per-principal permissions, and metadata-leaking errors.
+- Weigh trade-offs among **discoverability**, **security**, **operability**, **compatibility**, and **developer experience**, and build a clear policy matrix.
 
-Bài thuộc chương **GraphQL** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module tìm hiểu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi; phạm vi rộng gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng kỹ thuật tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Với bài này, GraphQL introspection là **cơ chế khám phá metadata**, còn trust boundary bảo mật nằm tại **query document → GraphQL parser/validator → schema/resolvers → backend**. SPECIAL_NOTE được giao rỗng nên không có ràng buộc nội dung bổ sung.
+This lesson belongs to the **GraphQL** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module explores injection vulnerabilities where untrusted data is interpreted as commands, queries, or execution syntax, spanning SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-aware defenses. In this lesson, GraphQL introspection is a **metadata discovery mechanism**, while the security trust boundaries reside along **query document → GraphQL parser/validator → schema/resolvers → backend**. No additional constraints were specified.
 
-## 1. Introspection trong GraphQL là gì?
+## 1. What Is Introspection in GraphQL?
 
-GraphQL thường cho phép client hỏi server về schema mà server đang chạy. Ví dụ một client có thể yêu cầu:
+GraphQL typically lets clients ask the server about the schema it is running. For example, a client can request:
 
 ~~~graphql
 query InspectRoot {
@@ -29,7 +29,7 @@ query InspectRoot {
 }
 ~~~
 
-Với schema có root `Query`, response minh họa:
+With a root `Query` type, an illustrative response:
 
 ~~~json
 {
@@ -43,29 +43,29 @@ Với schema có root `Query`, response minh họa:
 }
 ~~~
 
-Đây không phải một truy vấn đọc dữ liệu khách hàng. Nó là truy vấn **metadata** về kiểu gốc của GraphQL schema.
+This query does not read customer data. It queries **metadata** about the GraphQL schema's root type.
 
-Lợi ích của introspection gồm:
+Benefits of introspection include:
 
-- GraphQL IDE có thể hiện gợi ý fields/arguments và kiểm tra kiểu.
-- GraphQL clients có thể tạo type definitions và typed operations.
-- Các công cụ schema diff/validation có thể phát hiện breaking changes.
-- Developer có thể tự khám phá public API mà không cần tài liệu ngoài.
-- Monitoring hoặc tooling tích hợp có thể kiểm API contract.
+- GraphQL IDEs can offer field/argument autocomplete and type checking.
+- GraphQL clients can generate type definitions and typed operations.
+- Schema diff/validation tools can detect breaking changes.
+- Developers can self-explore a public API without external documentation.
+- Monitoring or integration tooling can verify the API contract.
 
-Tuy nhiên, cùng metadata đó cũng có thể cho người không mong muốn biết **tên types, fields và mô hình dữ liệu**. Vì vậy tổ chức cần quyết định **ai có quyền khám phá phần metadata nào, ở đâu, bằng cơ chế nào**.
+However, that same metadata can also reveal **type names, field names, and the data model** to unwanted parties. Organizations therefore must decide **who is permitted to discover which metadata, where, and through which mechanism**.
 
-## 2. Ba tên bắt đầu bằng hai dấu gạch dưới không giống nhau
+## 2. The Three Double-Underscore Names Are Not the Same
 
-Trong GraphQL cần phân biệt:
+In GraphQL, distinguish:
 
-| Meta-field | Ý nghĩa chính | Phạm vi |
+| Meta-field | Primary meaning | Scope |
 | --- | --- | --- |
-| `__schema` | Truy vấn thông tin tổng quan schema, type catalog, directives | Metadata schema |
-| `__type(name: "...")` | Truy vấn metadata của type theo tên | Metadata type |
-| `__typename` | Trả tên runtime GraphQL object type trong selection | Meta-field phục vụ client/cache/fragments |
+| `__schema` | Queries schema overview, type catalog, directives | Schema metadata |
+| `__type(name: "...")` | Queries metadata for a named type | Type metadata |
+| `__typename` | Returns the runtime GraphQL object type name in a selection | Meta-field for clients/caches/fragments |
 
-Ví dụ `__type`:
+Example `__type`:
 
 ~~~graphql
 query InspectProductType {
@@ -79,7 +79,7 @@ query InspectProductType {
 }
 ~~~
 
-Ví dụ `__typename`:
+Example `__typename`:
 
 ~~~graphql
 query ProductView($id: ID!) {
@@ -91,22 +91,22 @@ query ProductView($id: ID!) {
 }
 ~~~
 
-`__typename` rất quan trọng cho **polymorphic results, union/interface fragments và normalized client caching**. Nhiều quy tắc “tắt schema introspection” chặn `__schema`/`__type` nhưng vẫn cho phép `__typename`; hành vi cụ thể phụ thuộc thư viện và cách cấu hình. **Không suy rằng vô hiệu hóa introspection sẽ tự ẩn mọi tên kiểu**.
+`__typename` is vital for **polymorphic results, union/interface fragments, and normalized client caching**. Many rules that "disable schema introspection" block `__schema`/`__type` while still permitting `__typename`; exact behavior depends on library and configuration. **Never assume disabling introspection automatically hides all type names.**
 
-## 3. Introspection trả gì và không trả gì?
+## 3. What Does Introspection Return and Not Return?
 
-Một introspection response có thể mô tả:
+An introspection response can describe:
 
-- Các object/input/interface/union/enum/scalar types.
-- Tên các fields và arguments.
-- Kiểu input/output, nullability, list wrappers.
-- Enum values và descriptions.
-- Directives, deprecations và một số metadata được schema công bố.
-- Những root types như Query, Mutation, Subscription.
+- Object, input, interface, union, enum, and scalar types.
+- Field and argument names.
+- Input/output types, nullability, and list wrappers.
+- Enum values and descriptions.
+- Directives, deprecations, and schema-published metadata.
+- Root types such as Query, Mutation, and Subscription.
 
-Nhưng introspection thông thường **không trực tiếp trả** dữ liệu dòng trong database, session tokens hoặc nội dung object của người dùng.
+However, standard introspection **does not directly return** database rows, session tokens, or user object contents.
 
-Phân biệt:
+Distinction:
 
 ~~~text
 Schema metadata:
@@ -119,64 +119,64 @@ Business data:
   Customer(id="c_1", email="person@example.test")
 ~~~
 
-Vấn đề metadata exposure là **information disclosure ở mức thiết kế API**; việc một type `Customer.email` tồn tại **không tự cho phép** client đọc email của người khác. Nếu resolver trả email trái quyền, đó là **authorization failure** bất kể introspection đang bật hay tắt.
+Metadata exposure is **API-design-level information disclosure**; the existence of `Customer.email` **does not grant** clients permission to read someone else's email. If a resolver returns an unauthorized email, that is an **authorization failure** whether introspection is on or off.
 
-## 4. Vì sao cần một introspection policy?
+## 4. Why Do You Need an Introspection Policy?
 
-Các tổ chức có những ngữ cảnh rất khác nhau:
+Organizations operate in very different contexts:
 
-1. **Public developer API**: schema công khai là một phần của sản phẩm; introspection có thể là tính năng được chủ động hỗ trợ.
-2. **Internal API**: schema chứa cả những chức năng chỉ dùng trong tổ chức; có thể giới hạn introspection cho developer/service identity.
-3. **Customer-facing private API**: người dùng chỉ cần các operations ứng dụng cung cấp; có thể tắt hoặc hạn chế schema enumeration công khai.
-4. **Staging/QA**: công cụ kiểm schema, IDE và test cần introspection, nhưng môi trường thường chứa dữ liệu kiểm thử/đường đi nội bộ.
-5. **CI/CD hoặc schema registry**: cần schema contract nhưng có thể lấy từ build artifact, **không cần production anonymous introspection**.
-6. **GraphQL gateway/federation**: public schema, subgraph schema và metadata composition có các đường tiếp cận riêng.
+1. **Public developer API**: the public schema is part of the product; introspection may be an actively supported feature.
+2. **Internal API**: the schema includes internal-only capabilities; introspection may be restricted to developer/service identities.
+3. **Customer-facing private API**: users only need app-provided operations; public schema enumeration may be disabled or restricted.
+4. **Staging/QA**: schema checkers, IDEs, and tests need introspection, yet the environment may hold test data or internal paths.
+5. **CI/CD or schema registry**: needs the schema contract, which can come from build artifacts **without requiring anonymous production introspection**.
+6. **GraphQL gateway/federation**: public schemas, subgraph schemas, and composition metadata each have distinct access paths.
 
-**Không có một quy tắc “luôn tắt introspection” phù hợp cho mọi API.** Chính sách cần xuất phát từ threat model, mức độ công khai của contract, độ tin cậy của caller và nhu cầu tooling.
+**No single "always disable introspection" rule fits every API.** Policy must reflect your threat model, how public the contract is, caller trust levels, and tooling needs.
 
-## 5. Lưu đồ ra quyết định
+## 5. Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-  A["Xác định endpoint GraphQL và đối tượng dùng"] --> B{"Schema contract có được chủ động public?"}
-  B -->|"Có"| C["Cân nhắc mở introspection công khai"]
-  B -->|"Không"| D{"Có nhu cầu IDE/codegen/runtime discovery?"}
-  D -->|"Không"| E["Từ chối public introspection"]
-  D -->|"Có"| F["Cấp quyền cho trusted principals hoặc tooling channel"]
+  A["Identify GraphQL endpoint and audience"] --> B{"Is the schema contract intentionally public?"}
+  B -->|"Yes"| C["Consider enabling public introspection"]
+  B -->|"No"| D{"Is IDE/codegen/runtime discovery needed?"}
+  D -->|"No"| E["Deny public introspection"]
+  D -->|"Yes"| F["Authorize trusted principals or tooling channel"]
   C --> G["Authorization + cost limits + safe errors"]
   E --> G
   F --> G
-  G --> H["Kiểm gateway/subgraph, cache, tests và logging"]
+  G --> H["Verify gateway/subgraph, cache, tests, and logging"]
 ~~~
 
-Cách thực hiện cụ thể phải trả lời:
+An implementation must answer:
 
-- Ai được gọi `__schema`/`__type`?
-- Một caller đã xác thực nhưng không có quyền đặc biệt có được introspection không?
-- Chính sách có phụ thuộc vào endpoint hoặc API product/tier không?
-- Schema có được export riêng cho CI/client code generation không?
-- Có cần bảo vệ cả gateway và subgraph endpoints không?
-- Nếu tắt introspection, IDE/SDK/build sẽ lấy schema như thế nào?
-- Ai chịu trách nhiệm review khi schema thay đổi?
+- Who may call `__schema`/`__type`?
+- Should an authenticated caller without special privileges get introspection?
+- Does the policy vary by endpoint or API product/tier?
+- Is the schema exported separately for CI or client codegen?
+- Do both gateway and subgraph endpoints need protection?
+- If introspection is off, how do IDEs, SDKs, and builds obtain the schema?
+- Who owns schema-change reviews?
 
-## 6. Bảng chính sách mẫu theo đối tượng
+## 6. Sample Policy Matrix by Audience
 
-| Bối cảnh | Chính sách tham khảo | Kiểm soát quan trọng |
+| Context | Reference policy | Key controls |
 | --- | --- | --- |
-| Public documented API | Có thể bật | Chỉ public fields, resolver auth, query cost |
-| Public app backend | Cân nhắc hạn chế | Không xem ẩn schema là access control |
-| Admin/internal API | Chỉ principal có quyền công cụ | Strong auth và principal scope |
-| Staging/test | Có thể bật cho nhóm phát triển | Không dùng staging như production data leak |
-| CI schema tooling | Schema từ build artifact/registry | Artifact access control và version |
-| Federation subgraph | Service-to-service access | Auth giữa services và network isolation |
-| Production anonymous | Quyết định theo sản phẩm | Rate limits, errors, log privacy |
-| Security testing được cấp phép | Có thể dùng môi trường/test principal riêng | Tài liệu hóa và auditing |
+| Public documented API | May be enabled | Public fields only, resolver auth, query cost |
+| Public app backend | Consider restricting | Never treat schema hiding as access control |
+| Admin/internal API | Tooling-authorized principals only | Strong auth and principal scope |
+| Staging/test | May enable for dev teams | Prevent staging from leaking production data |
+| CI schema tooling | Schema from build artifact/registry | Artifact access control and versioning |
+| Federation subgraph | Service-to-service access | Inter-service auth and network isolation |
+| Production anonymous | Product decision | Rate limits, safe errors, log privacy |
+| Authorized security testing | Dedicated test environment/principal | Documentation and auditing |
 
-Đây là **ma trận gợi ý**, không thay policy của tổ chức. Một sản phẩm công khai có thể giữ introspection mở vì đó là yêu cầu chính đáng; một backend riêng có thể chọn chặn cho anonymous và cho nhóm tooling truy cập theo kênh riêng.
+This is an **illustrative matrix**, not a replacement for organizational policy. A public product may legitimately keep introspection open; a private backend may block anonymous callers while serving tooling over a dedicated channel.
 
-## 7. Introspection khác authorization như thế nào?
+## 7. How Does Introspection Differ from Authorization?
 
-Giả sử schema chứa:
+Suppose a schema contains:
 
 ~~~graphql
 type Query {
@@ -190,7 +190,7 @@ type Product {
 }
 ~~~
 
-Nếu server tắt introspection, client không hỏi được danh sách fields bằng `__type`. Nhưng nếu `internalCost` vẫn tồn tại trên public schema và resolver không kiểm quyền, request sau vẫn có thể hoạt động:
+If the server disables introspection, clients cannot list fields using `__type`. Yet if `internalCost` remains on the public schema and the resolver lacks permission checks, this request still works:
 
 ~~~graphql
 query {
@@ -200,29 +200,29 @@ query {
 }
 ~~~
 
-Ẩn metadata không loại field khỏi schema, không chặn resolver và **không thay field/resource authorization**.
+Hiding metadata does not remove fields from the schema, does not block resolvers, and **does not replace field/resource authorization**.
 
-Đúng hướng:
+Right direction:
 
-1. **Không đưa field internal** vào public schema nếu không cần.
-2. Nếu field được expose có chủ đích cho nhiều role, kiểm quyền tại resolver/data service.
-3. Kiểm principal, tenant, resource và action ở backend.
-4. Áp authorization cho nested fields, aliases, fragments và entry points khác.
-5. Dùng introspection policy như một lớp kiểm soát **khả năng khám phá**, không như lớp kiểm quyền chính.
+1. **Omit internal fields** from the public schema when unnecessary.
+2. When a field is intentionally exposed to certain roles, enforce permissions in the resolver/data service.
+3. Verify principal, tenant, resource, and action on the backend.
+4. Enforce authorization across nested fields, aliases, fragments, and alternate entrypoints.
+5. Treat introspection policy as a **discoverability** control, not a primary authorization layer.
 
-## 8. Introspection và injection là hai nhóm rủi ro khác nhau
+## 8. Introspection and Injection Are Distinct Risk Categories
 
-GraphQL introspection **không tự thực thi** SQL, OS command hoặc JavaScript của server. Nó cho client đọc một phần metadata GraphQL schema. Các lỗi injection xảy ra nếu resolver hoặc downstream code biến untrusted arguments thành cú pháp backend.
+GraphQL introspection **does not execute** SQL, OS commands, or server-side JavaScript by itself. It lets clients read part of the GraphQL schema metadata. Injection bugs happen when resolvers or downstream code turn untrusted arguments into backend syntax.
 
-Ví dụ **không nên**:
+**Do not do this:**
 
 ~~~js
-// Sai: GraphQL argument được nối vào SQL source.
+// Wrong: GraphQL argument concatenated into SQL source.
 const sql =
   "SELECT * FROM products WHERE id = '" + args.id + "'";
 ~~~
 
-Hướng phù hợp:
+Right direction:
 
 ~~~js
 const result = await db.query(
@@ -231,13 +231,13 @@ const result = await db.query(
 );
 ~~~
 
-Dù introspection bị chặn, input của query `product(id: ...)` vẫn phải được validate và parameterize ở backend. Ngược lại, một public API bật introspection có thể hoàn toàn hợp lý nếu schema, authorization, input handling và resource controls được thiết kế đúng.
+Even when introspection is blocked, inputs to `product(id: ...)` must still be validated and parameterized on the backend. Conversely, a public API with introspection enabled can be completely sound if schema, authorization, input handling, and resource controls are designed properly.
 
-**Đừng dùng tắt introspection để che dấu việc thiếu prepared statements, NoSQL operator allowlists hoặc field-level authorization.**
+**Never use disabling introspection to cover up missing prepared statements, NoSQL operator allowlists, or field-level authorization.**
 
-## 9. Introspection có làm lộ tên field nhạy cảm không?
+## 9. Can Introspection Leak Sensitive Field Names?
 
-Có thể. Nếu một field nhạy cảm đã nằm trong schema được introspection, metadata có thể cho biết:
+Yes. If sensitive fields exist in an introspectable schema, metadata can reveal:
 
 ~~~graphql
 type User {
@@ -248,33 +248,33 @@ type User {
 }
 ~~~
 
-Tuy nhiên cần phân biệt:
+Distinguish clearly:
 
-- **Metadata discovery:** người ngoài biết API có field `internalFlag`.
-- **Data exposure:** resolver thực sự trả giá trị `internalFlag` trái quyền.
-- **Authorization:** kiểm caller có quyền đọc trường này trên user record cụ thể không.
-- **Schema design:** có nên đưa field đó vào public schema ngay từ đầu không.
+- **Metadata discovery:** outsiders learn the API has an `internalFlag` field.
+- **Data exposure:** a resolver actually returns unauthorized `internalFlag` values.
+- **Authorization:** checking whether the caller may read that field on a specific user record.
+- **Schema design:** whether that field belonged in the public schema at all.
 
-Tắt introspection có thể **giảm một con đường khám phá thuận tiện**, nhưng client vẫn có thể đọc tài liệu công khai, ứng dụng client code, error messages hoặc tên field từ các nguồn khác. Không nên biến “đoán tên khó” thành security boundary.
+Disabling introspection **closes one convenient discovery channel**, yet clients can still find field names in public docs, client bundles, error messages, or elsewhere. Never turn "hard to guess names" into a security boundary.
 
-## 10. Không che schema bằng cách chỉ giấu GraphiQL/Playground
+## 10. Do Not Hide the Schema Merely by Hiding GraphiQL/Playground
 
-GraphiQL và các IDE khác là **giao diện sử dụng GraphQL API**. Ẩn `/graphiql` hoặc tắt một trang explorer không có nghĩa backend đã ngừng hỗ trợ các introspection queries.
+GraphiQL and similar IDEs are **UIs for consuming a GraphQL API**. Hiding `/graphiql` or disabling an explorer page does not mean the backend stopped serving introspection queries.
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /graphiql → 404
-POST /graphql → vẫn chấp nhận __schema
+POST /graphql → still accepts __schema
 ~~~
 
-Nếu chính sách là từ chối introspection đối với caller public, cần **enforce ở tầng server request/GraphQL validation**, không chỉ gỡ giao diện IDE.
+When policy forbids introspection for public callers, **enforce it at the server request/GraphQL validation layer**, not merely by removing the IDE UI.
 
-Ngược lại, nếu cho dev dùng IDE nhưng chặn introspection trên endpoint chính, phải cấp **nguồn schema khác** (registry, local introspection được xác thực, SDL artifact), nếu không autocomplete và codegen có thể bị hỏng.
+Conversely, if developers need an IDE while introspection is blocked on the main endpoint, provide an **alternative schema source** (registry, authenticated local introspection, SDL artifact), or autocomplete and codegen will break.
 
-## 11. Introspection fields và introspection types
+## 11. Introspection Fields and Introspection Types
 
-Introspection thường sử dụng những type nội bộ của GraphQL như:
+Introspection uses GraphQL internal types such as:
 
 ~~~text
 __Schema
@@ -287,7 +287,7 @@ __TypeKind
 __DirectiveLocation
 ~~~
 
-Ví dụ truy vấn metadata:
+Metadata query example:
 
 ~~~graphql
 query TypeInfo {
@@ -308,15 +308,15 @@ query TypeInfo {
 }
 ~~~
 
-Server có thể thay đổi các metadata descriptions theo schema và công cụ build. **Không đặt secrets, credentials, API keys hoặc tài liệu nội bộ quá nhạy cảm trong schema descriptions**, kể cả khi hiện tại introspection được hạn chế; descriptions có thể bị đưa vào artifacts, registry hoặc developer tooling.
+Servers emit metadata descriptions from the schema and build tools. **Never put secrets, credentials, API keys, or overly sensitive internal notes inside schema descriptions**, even if introspection is currently restricted; descriptions can end up in artifacts, registries, or developer tooling.
 
-## 12. `__typename` và client compatibility
+## 12. `__typename` and Client Compatibility
 
-Một GraphQL client có thể yêu cầu:
+A GraphQL client may request:
 
 ~~~graphql
 query {
-  search(query: "áo") {
+  search(query: "shirt") {
     __typename
     ... on Product {
       id
@@ -330,20 +330,20 @@ query {
 }
 ~~~
 
-`__typename` giúp client biết runtime type của một element thuộc interface/union. Nhiều client còn dùng `__typename` làm một phần normalized cache key.
+`__typename` tells the client the runtime type of an element inside an interface/union. Many clients also rely on `__typename` for normalized cache keys.
 
-**Policy cần nêu rõ**:
+**Policies must specify clearly**:
 
-- Có chặn schema introspection `__schema`/`__type` không?
-- `__typename` có được cho phép không? Thông thường nên cân nhắc giữ để tránh phá client, nhưng tùy threat model.
-- Có cần chặn việc trả runtime type names ở một vài endpoint đặc biệt không?
-- Các schema/version changes có gây khác biệt về `__typename` và cache không?
+- Are schema introspection `__schema` and `__type` blocked?
+- Is `__typename` allowed? Usually keeping it avoids breaking clients, subject to your threat model.
+- Do any special endpoints need to suppress runtime type names?
+- Could schema/version changes affect `__typename` and caching?
 
-Một rule chặn **mọi identifier bắt đầu bằng `__`** là cách làm thô, dễ phá introspection được phép hoặc `__typename` hợp lệ. Ưu tiên GraphQL validation rule nhận thức đúng AST/type semantics.
+A rule blocking **every identifier starting with `__`** is a blunt instrument that can break allowed introspection or legitimate `__typename`. Prefer GraphQL validation rules that understand AST and type semantics.
 
-## 13. Các field cần xem khi thiết kế policy
+## 13. Fields to Address When Designing Policy
 
-Để định nghĩa phạm vi, đừng chỉ liệt kê chuỗi `__schema`. Ví dụ:
+To define scope accurately, do not list only the string `__schema`. Consider:
 
 ~~~graphql
 query {
@@ -357,7 +357,7 @@ query {
 }
 ~~~
 
-và:
+and:
 
 ~~~graphql
 query {
@@ -368,19 +368,19 @@ query {
 }
 ~~~
 
-Một introspection policy đủ rõ nên nói:
+A clear introspection policy should specify:
 
-1. Có cho `__schema` không?
-2. Có cho `__type` không?
-3. Có cần cho `__typename` không?
-4. Có giới hạn **schema visibility** theo role, hoặc chỉ cho/từ chối toàn bộ introspection?
-5. Có cho một **introspection operation đã duyệt** qua tooling channel không?
-6. Đường nào có thể bypass validation rule: WebSocket/subscriptions, batch requests, federation subgraphs, internal HTTP, worker?
-7. Có hỗ trợ deprecation metadata/code generation trong CI không?
+1. Is `__schema` allowed?
+2. Is `__type` allowed?
+3. Should `__typename` remain allowed?
+4. Is **schema visibility** scoped by role, or all-or-nothing?
+5. Is an **approved introspection operation** allowed over a tooling channel?
+6. Which paths could bypass the validation rule: WebSockets/subscriptions, batch requests, federation subgraphs, internal HTTP, workers?
+7. Does CI need deprecation metadata or code generation?
 
-Không mặc định các cơ chế “partial schema masking” được GraphQL engine hỗ trợ chính xác nếu không có implementation và test cụ thể.
+Never assume "partial schema masking" works cleanly out of the box in your GraphQL engine without verifying a concrete implementation and tests.
 
-## 14. Mô hình bề mặt metadata
+## 14. Metadata Surface Model
 
 ~~~mermaid
 flowchart TD
@@ -390,71 +390,71 @@ flowchart TD
   Parse --> Val["Schema validation + introspection rule"]
   Val --> Cost["Cost / size / rate limits"]
   Cost --> Exec["Execution / resolver authorization"]
-  Exec --> R["Business data hoặc metadata response"]
-  Val -. "Forbidden introspection" .-> Deny["Reject trước khi execute"]
+  Exec --> R["Business data or metadata response"]
+  Val -. "Forbidden introspection" .-> Deny["Reject before execution"]
   Build["CI schema artifact"] --> Registry["Schema registry / developer docs"]
   Registry --> Tool["Authorized tooling"]
 ~~~
 
-Một chính sách tốt không dừng ở “cờ disabled” mà có:
+A sound policy goes beyond a "disabled flag" by specifying:
 
-- **Enforcement point:** nơi request bị từ chối, trước execution.
-- **Identity source:** principal được xác minh, không tự khai qua GraphQL variables.
-- **Consistency:** toàn bộ transports và entry points áp cùng policy thích hợp.
-- **Compatibility:** developer tooling có nguồn schema phù hợp.
-- **Evidence:** tests chứng minh metadata query bị chặn hoặc cho phép đúng vai trò.
+- **Enforcement point:** where requests are rejected, before execution.
+- **Identity source:** verified principal, never self-declared via GraphQL variables.
+- **Consistency:** every transport and entrypoint applies the matching policy.
+- **Compatibility:** developer tooling has an appropriate schema source.
+- **Evidence:** tests prove metadata queries are blocked or allowed per role.
 
-## 15. Chọn chính sách theo rủi ro chứ không theo lời đồn
+## 15. Base Policy on Risk, Not Folklore
 
-Không đúng khi nói:
+It is incorrect to claim:
 
-> “Introspection luôn phải tắt trong production vì bật sẽ tự tạo lỗ hổng.”
+> "Introspection must always be disabled in production because enabling it creates a vulnerability."
 
-Điều này trộn lẫn **khả năng khám phá metadata** và **khả năng khai thác một resolver sai**. Với GraphQL public developer API, bật introspection có thể là yêu cầu thiết kế. Với API private, hạn chế introspection anonymous có thể giảm schema enumeration không cần thiết.
+That conflates **metadata discoverability** with **exploiting a flawed resolver**. For a public GraphQL developer API, enabling introspection may be a core requirement. For private APIs, restricting anonymous introspection reduces unnecessary schema enumeration.
 
-Thay vì một quy tắc áp đặt, sử dụng câu hỏi:
+Instead of a blanket dogma, ask:
 
-| Câu hỏi | Tác động tới quyết định |
+| Question | Impact on decision |
 | --- | --- |
-| API là public contract hay internal? | Mức kỳ vọng khám phá |
-| Schema có chứa field chỉ dành nội bộ không? | Cần review schema exposure trước |
-| Client codegen cần introspection runtime không? | Có thể dùng build artifact/registry |
-| Có service accounts tin cậy để cấp quyền? | Có thể cho phép có điều kiện |
-| Có gateway và subgraph endpoints? | Phải kiểm nhiều đường truy cập |
-| Có operation registry? | Có thể giảm ad-hoc query surface |
-| Có cost/rate limits? | Tránh enumeration rất tốn tài nguyên |
-| Có logs/errors làm lộ schema? | Cần kiểm disclosure ngoài introspection |
+| Is the API a public contract or internal? | Expected level of discoverability |
+| Does the schema include internal-only fields? | Review schema exposure first |
+| Does client codegen need runtime introspection? | Can use build artifacts/registry |
+| Are there trusted service accounts to authorize? | Can allow conditionally |
+| Are there gateway and subgraph endpoints? | Must guard multiple access paths |
+| Is there an operation registry? | Can shrink the ad-hoc query surface |
+| Are cost/rate limits in place? | Prevents costly enumeration |
+| Do logs/errors leak the schema? | Control disclosure beyond introspection |
 
-**Kết luận phần nền tảng:** Introspection policy là quyết định **quyền đọc schema metadata và khả năng vận hành**, không phải cơ chế thay thế kiểm quyền hoặc phòng chống injection trong resolvers.
+**Foundational takeaway:** An introspection policy is a **schema-metadata read access and operational decision**, never a replacement for authorization or injection prevention in resolvers.
 
-## 16. Enforcement đúng chỗ: GraphQL validation thay vì regex
+## 16. Proper Enforcement: GraphQL Validation Instead of Regex
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~js
-// KHÔNG AN TOÀN VỀ CHÍNH SÁCH.
+// UNSAFE POLICY ENFORCEMENT.
 if (request.body.query.includes("__schema")) {
   throw new Error("Blocked");
 }
 ~~~
 
-Vì sao không nên dựa vào `includes`?
+Why avoid `includes`?
 
-- Có thể xuất hiện từ khóa trong **string literal, tên operation hoặc comment** dù không truy cập metadata.
-- GraphQL hỗ trợ **aliases**, nên response name không còn là field name.
-- Một introspection field có thể nằm trong **fragment**, không ở selection trực tiếp.
-- Có nhiều operations trong cùng document; một check chỉ áp vào operation mặc định có thể không đủ.
-- Query có nhiều cách xuống dòng/format/whitespace; chuỗi không đại diện cho semantics của AST.
-- Với `__type` và các introspection types, blacklist vài chuỗi có thể bị thiếu.
-- Một code path khác có thể bỏ qua middleware tự viết.
+- The keyword can appear inside a **string literal, operation name, or comment** without querying metadata.
+- GraphQL supports **aliases**, making response keys differ from field names.
+- An introspection field can sit inside a **fragment**, not the direct selection.
+- Multiple operations can exist in one document; checking only the default operation is insufficient.
+- Queries vary in line breaks, formatting, and whitespace; strings do not represent AST semantics.
+- A small string blocklist misses `__type` and other introspection paths.
+- Another code path may bypass custom middleware.
 
-Dùng **GraphQL parser + schema-aware validation rule** của thư viện và kiểm trên đúng document mà executor sẽ chạy. Nếu chỉ cần bật/tắt introspection theo endpoint, tùy framework có sẵn configuration chuẩn — vẫn phải test hiệu lực.
+Use the library's **GraphQL parser + schema-aware validation rule** against the exact document the executor will run. Even when using a framework's built-in toggle to enable/disable introspection per endpoint, test its actual effectiveness.
 
-## 17. graphql-js: NoSchemaIntrospectionCustomRule
+## 17. `graphql-js`: `NoSchemaIntrospectionCustomRule`
 
-Trong hệ sinh thái `graphql-js`, thư viện cung cấp validation rule `NoSchemaIntrospectionCustomRule` để hạn chế schema introspection.
+In the `graphql-js` ecosystem, the library provides the `NoSchemaIntrospectionCustomRule` validation rule to restrict schema introspection.
 
-Ví dụ thực thi tối giản:
+Minimal execution example:
 
 ~~~js
 const {
@@ -497,19 +497,19 @@ async function runWithIntrospectionPolicy(source, allowIntrospection) {
 }
 ~~~
 
-Điểm đáng chú ý:
+Notable points:
 
-1. Cả `parse` và `validate` đều chạy **trước `execute`**.
-2. Cấu hình rule được chọn theo **quyết định policy đáng tin**, không theo argument/variable từ client.
-3. `specifiedRules` gồm các validation rules chuẩn; custom rule được thêm vào, **không thay thế toàn bộ validation**.
-4. Rule này chủ đích hạn chế các introspection selections; `__typename` thường vẫn được cho phép vì nó trả tên type runtime và không trả introspection object type.
-5. Đoạn ví dụ **không phải HTTP server hoàn chỉnh**: cần giới hạn bytes, xử lý parse errors, xác thực principal, quotas, error sanitization và hỗ trợ variables/operation name.
+1. Both `parse` and `validate` run **before `execute`**.
+2. Rule selection comes from a **trusted policy decision**, not client arguments or variables.
+3. `specifiedRules` contains standard validation rules; the custom rule is appended, **never replacing standard validation**.
+4. This rule specifically blocks schema introspection selections; `__typename` typically stays allowed since it returns the runtime type name rather than introspection object types.
+5. This snippet **is not a complete HTTP server**: add byte limits, parse-error handling, principal authentication, quotas, error sanitization, and variable/operationName support.
 
-Cần kiểm behavior của **phiên bản `graphql` package đang dùng**, đặc biệt nếu server framework tự xây một pipeline validation khác.
+Verify the behavior of your **actual `graphql` package version**, especially if a server framework builds its own validation pipeline.
 
-## 18. Quyết định allow/deny phải dựa vào principal đã xác thực
+## 18. Allow/Deny Decisions Must Rely on an Authenticated Principal
 
-Không cho client tự bật introspection như sau:
+Never let clients enable introspection themselves like this:
 
 ~~~graphql
 query EnableIt($isAdmin: Boolean!) {
@@ -519,7 +519,7 @@ query EnableIt($isAdmin: Boolean!) {
 }
 ~~~
 
-Hoặc trong JSON HTTP body:
+Or in the HTTP JSON body:
 
 ~~~json
 {
@@ -528,7 +528,7 @@ Hoặc trong JSON HTTP body:
 }
 ~~~
 
-Các biến `isAdmin`, `allowIntrospection` từ caller là **dữ liệu**, không phải authority. Quyết định phải đến từ context đã được server xây dựng, ví dụ:
+Caller-supplied `isAdmin` and `allowIntrospection` are **data**, not authority. The decision must come from server-built context, e.g.:
 
 ~~~js
 function mayInspectSchema(principal) {
@@ -541,13 +541,13 @@ function mayInspectSchema(principal) {
 }
 ~~~
 
-Đây là **policy predicate minh họa**; `principal` phải được xác thực và cấp scope bởi cơ chế trusted identity trước đó. Không tin `X-Role: admin`, `tenantId` hoặc `scopes` trong GraphQL variables nếu không được hệ thống xác minh.
+This is an **illustrative policy predicate**; `principal` must be authenticated and granted scopes by a trusted identity mechanism beforehand. Never trust `X-Role: admin`, `tenantId`, or `scopes` inside GraphQL variables without server verification.
 
-Nếu mỗi principal có schema visibility khác nhau, có thể dùng **schema variants hoặc access-controlled schema registry** thay vì cố sửa object schema dùng chung cho từng request.
+When different principals have different schema visibility, use **schema variants or an access-controlled schema registry** instead of mutating a shared schema object per request.
 
-## 19. graphql-js: một pipeline HTTP/transport đáng tin hơn
+## 19. `graphql-js`: A More Trustworthy HTTP/Transport Pipeline
 
-Pseudo-adapter bên dưới nhận `trustedPrincipal` **từ middleware xác thực**, không từ request JSON:
+The pseudo-adapter below accepts `trustedPrincipal` **from authentication middleware**, never from request JSON:
 
 ~~~js
 const {
@@ -587,12 +587,12 @@ async function handleGraphQLPayload({
 
   const errors = validate(schema, document, rules);
   if (errors.length) {
-    // Production cần thiết kế error formatting/codes phù hợp.
+    // Production needs proper error formatting/codes.
     return {errors: [{message: "GraphQL request rejected"}]};
   }
 
-  // Ở đây còn cần cost/depth/rate policy trước execution.
-  // Không truyền caller-supplied role/tenant như authority.
+  // Cost/depth/rate policies are still needed here before execution.
+  // Never pass caller-supplied role/tenant as authority.
   return execute({
     schema,
     document,
@@ -603,19 +603,19 @@ async function handleGraphQLPayload({
 }
 ~~~
 
-**Những phần còn thiếu có chủ đích**:
+**Intentionally omitted pieces**:
 
-- Authentication/authorization thực tế, HTTP GET/POST, CSRF/CORS policy.
-- Batching, subscriptions/WebSocket, persisted operation handling.
-- Query cost, nesting/aliases, timeouts, concurrency và cancellation.
-- Exception/GraphQL execution error masking an toàn.
-- Resource/field authorization trong resolvers.
+- Real authentication/authorization, HTTP GET/POST, CSRF/CORS policies.
+- Batching, subscriptions/WebSockets, persisted operation handling.
+- Query cost, nesting/aliases, timeouts, concurrency, and cancellation.
+- Safe exception and GraphQL execution error masking.
+- Resource/field authorization inside resolvers.
 
-Quan trọng nhất: **không gọi `execute()` sau khi validation báo introspection bị từ chối**. Nếu có code path gọi executor trực tiếp mà bỏ validation, policy có thể không được thực thi trên đường đó.
+Most importantly: **never call `execute()` after validation reports introspection is denied**. If any code path invokes the executor directly and skips validation, policy can be bypassed on that path.
 
-## 20. Apollo Server: cấu hình introspection theo bối cảnh
+## 20. Apollo Server: Context-Specific Introspection Configuration
 
-Với các phiên bản Apollo Server hỗ trợ cấu hình `introspection`, một ví dụ cấu hình endpoint cố định:
+For Apollo Server versions supporting the `introspection` option, a static endpoint example:
 
 ~~~js
 const {ApolloServer} = require("@apollo/server");
@@ -627,66 +627,66 @@ const server = new ApolloServer({
 });
 ~~~
 
-Đây là **minh họa cấu hình**, không phải ứng dụng chạy độc lập; `typeDefs`, `resolvers`, middleware auth và server bootstrap cần được cung cấp. Tùy phiên bản Apollo Server, chế độ introspection mặc định có thể khác giữa môi trường.
+This is a **configuration illustration**, not a standalone runnable app; `typeDefs`, `resolvers`, auth middleware, and server bootstrap must be wired in. Depending on the Apollo Server version, default introspection behavior can vary across environments.
 
-Những điểm cần review:
+Items to review:
 
-1. `introspection: false` có thực sự được áp ở server/process/endpoint triển khai không?
-2. IDE vẫn xuất hiện có nghĩa gì? UI availability khác schema introspection.
-3. Có gateway hoặc endpoint thứ hai không áp config tương tự không?
-4. Nếu cần IDE nội bộ, có schema registry/build artifact hoặc **đường riêng đã xác thực** không?
-5. Validation/error behavior có cho phép `__typename` không?
-6. Bật/tắt theo environment có phù hợp yêu cầu sản phẩm và trust boundary thật không?
+1. Is `introspection: false` actually active on the deployed server/process/endpoint?
+2. What does it mean if an IDE still renders? UI availability is distinct from schema introspection.
+3. Is there a gateway or secondary endpoint missing the same config?
+4. If an internal IDE is needed, is there a schema registry, build artifact, or **authenticated dedicated route**?
+5. Does validation/error behavior still allow `__typename`?
+6. Does the environment-based toggle match real product requirements and trust boundaries?
 
-Không biến biến môi trường `NODE_ENV` thành cơ chế identity. Nếu chọn policy theo role, cần cơ chế per-request có hỗ trợ chính thức và được test; đừng sửa config toàn cục trong lúc nhiều requests đang chạy.
+Never turn `NODE_ENV` into an identity mechanism. For role-based policies, use an officially supported, tested per-request mechanism; never mutate shared global config while concurrent requests are running.
 
-## 21. Policy theo môi trường: có ích nhưng không đủ
+## 21. Environment-Based Policies: Useful, Yet Insufficient
 
-Một cấu hình hay gặp:
+A common setting:
 
 ~~~js
 const introspection = process.env.NODE_ENV !== "production";
 ~~~
 
-Nó có ích khi sản phẩm **chủ động quyết định** không mở metadata ở production. Nhưng:
+This helps when a product **deliberately decides** not to expose metadata in production. However:
 
-- Staging có thể mở ra internet.
-- Production có thể cần public introspection theo API contract.
-- Biến môi trường có thể sai hoặc bị override khi deploy.
-- Có nhiều deployment/canary/gateway/subgraph không đồng bộ.
-- Một principal developer có thể cần schema trong production để codegen/debug.
-- Một test thường cần kiểm endpoint thực tế, không chỉ đọc env.
+- Staging may still be internet-reachable.
+- Production may require public introspection per API contract.
+- Environment variables can be misconfigured or overridden during deployment.
+- Multiple deployments, canaries, gateways, and subgraphs may drift out of sync.
+- A developer principal might need schema access in production for codegen/debugging.
+- Tests should probe the actual endpoint rather than merely reading env vars.
 
-Đề xuất: viết policy bằng **cấu hình rõ ràng và kiểm thử deployment**, ví dụ `schemaDiscoveryMode: "PUBLIC" | "AUTHORIZED" | "DISABLED"`, cùng scope/endpoint rules tương ứng. Cấu hình này là policy dữ liệu do operator quản trị, không nhận từ GraphQL request.
+Recommendation: express policies with **explicit configuration and deployment tests**, e.g., `schemaDiscoveryMode: "PUBLIC" | "AUTHORIZED" | "DISABLED"` alongside matching scope/endpoint rules. This config is operator-managed policy data, never accepted from a GraphQL request.
 
-## 22. Policy theo role: tránh tạo một “bật/tắt” thay đổi toàn cục
+## 22. Role-Based Policy: Avoid a Shared Mutable Toggle
 
-Một lỗi nguy hiểm về tính đúng:
+A dangerous correctness bug:
 
 ~~~js
-// KHÔNG NÊN: thay đổi global setting theo mỗi request.
+// DO NOT DO THIS: mutating a global setting per request.
 app.post("/graphql", async (req, res) => {
   server.introspection = req.user?.isAdmin === true;
-  // Race giữa các requests của nhiều users.
+  // Race condition across concurrent user requests.
 });
 ~~~
 
-Khi có concurrent requests, một config chung có thể bị đổi vì một caller rồi ảnh hưởng caller khác.
+Under concurrent traffic, one caller flips the shared config and affects another caller.
 
-Đúng hướng:
+Right direction:
 
-- Role/scope được xác định từ **trusted request context**.
-- Validation rules được chọn riêng cho document/request.
-- Hoặc triển khai **separate endpoint/schema visibility** cho tooling và clients.
-- Không mutate shared schema/server instance tùy theo người dùng.
-- Cache của query planning/schema metadata phải có scope đúng.
-- Test concurrent request cho user có và không có quyền.
+- Derive role/scope from **trusted request context**.
+- Choose validation rules per document/request.
+- Or deploy **separate endpoints/schema visibility** for tooling versus clients.
+- Never mutate shared schema/server instances per user.
+- Properly scope query planning and schema metadata caches.
+- Test concurrent requests from authorized and unauthorized users.
 
-**Role-based introspection** là policy ở request boundary, không phải một biến global được bật tắt động.
+**Role-based introspection** is a per-request boundary policy, not a global variable toggled dynamically.
 
-## 23. Vì sao không thể chỉ chặn top-level `__schema`?
+## 23. Why Blocking Top-Level `__schema` Alone Is Insufficient
 
-Một document có thể chứa aliases:
+Documents can use aliases:
 
 ~~~graphql
 query {
@@ -696,7 +696,7 @@ query {
 }
 ~~~
 
-Hoặc type introspection:
+Or type introspection:
 
 ~~~graphql
 query {
@@ -706,13 +706,13 @@ query {
 }
 ~~~
 
-Việc kiểm `response.data.__schema` sẽ bỏ qua alias (`catalog`), còn blacklist chỉ `__schema` bỏ `__type`.
+Checking `response.data.__schema` misses the alias (`catalog`), and blocklisting only `__schema` misses `__type`.
 
-Thay vì quét response keys, chặn tại **validation/execution pipeline** với hiểu biết về **field definitions**. Lưu ý: `__schema` và `__type` là các meta-fields cấp root Query trong GraphQL introspection; chúng không phải bất kỳ string nào xuất hiện bên trong biến hoặc description.
+Instead of scanning response keys, block in the **validation/execution pipeline** using knowledge of **field definitions**. Note that `__schema` and `__type` are root Query meta-fields in GraphQL introspection; they are not arbitrary strings appearing inside variables or descriptions.
 
-## 24. Fragments có thể chứa introspection selections?
+## 24. Can Fragments Contain Introspection Selections?
 
-GraphQL query shape có thể chứa selections thông qua fragments. Ví dụ này chỉ dùng field bình thường:
+GraphQL query shapes can pull selections through fragments. Here is a normal field example:
 
 ~~~graphql
 fragment PublicFields on Product {
@@ -727,7 +727,7 @@ query {
 }
 ~~~
 
-Một introspection query phức tạp cũng có thể dùng **fragments trên introspection types**, ví dụ:
+A complex introspection query can also use **fragments on introspection types**, for example:
 
 ~~~graphql
 fragment TypeBasics on __Type {
@@ -742,13 +742,13 @@ query {
 }
 ~~~
 
-Nếu policy chỉ kiểm **một số field names tại operation root** hoặc chỉ theo text pattern, có thể bỏ qua fragment shapes và các alias khác.
+If a policy inspects only **certain root field names** or relies on text patterns, it can miss fragment shapes and aliases.
 
-GraphQL validation rules thích hợp được áp lên **AST document** bằng visitor và type information, cho phép phát hiện lựa chọn introspection theo semantics. Các fragments không tự cấp quyền mới, nhưng ảnh hưởng cách security analyzer đi qua document.
+Proper GraphQL validation rules operate on the **document AST** using visitors and type info, detecting introspection selections semantically. Fragments grant no new permissions, yet affect how security analyzers traverse documents.
 
-## 25. Multiple operations trong một document
+## 25. Multiple Operations in One Document
 
-Một GraphQL document có thể chứa:
+A GraphQL document can contain:
 
 ~~~graphql
 query PublicMessage {
@@ -762,19 +762,19 @@ query InspectSchema {
 }
 ~~~
 
-Client thường dùng `operationName` để chọn operation cần thực thi khi document chứa nhiều operations. Cần xác định policy:
+Clients use `operationName` to pick which operation executes when a document contains multiple operations. Clarify policy:
 
-- Validation rule về introspection được áp lên **toàn document** hay chỉ chosen operation?
-- Có cho một document chứa introspection không được chạy không?
-- Operation registry tính hash toàn document hay một operation riêng?
-- Batching HTTP hoặc persisted query cache có thay cách policy được áp không?
-- Có code path `execute()` trực tiếp, bỏ qua parse/validate vì “đã được cache” không?
+- Does the introspection validation rule apply to the **entire document** or only the chosen operation?
+- Should a document containing an unexecuted introspection operation be rejected?
+- Does the operation registry hash the entire document or a single operation?
+- Do HTTP batching or persisted query caches alter how the policy runs?
+- Is there any `execute()` path bypassing parse/validate because "it was already cached"?
 
-Một policy chặt và dễ audit có thể **từ chối mọi document chứa introspection selections cho caller không có quyền**, kể cả khi một operation khác được chọn. Cần test behavior thực tế của framework và phối hợp với operation allowlisting nếu sử dụng.
+A strict, easy-to-audit policy **rejects any document containing introspection selections for unauthorized callers**, even if another operation is selected. Test real framework behavior and align with operation allowlisting if used.
 
-## 26. Directives: đừng coi @skip như permission
+## 26. Directives: Do Not Treat `@skip` as Permission
 
-Một query:
+A query:
 
 ~~~graphql
 query InspectSometimes($inspect: Boolean!) {
@@ -784,9 +784,9 @@ query InspectSometimes($inspect: Boolean!) {
 }
 ~~~
 
-Nếu caller không có quyền introspection, không nên cho phép document chỉ vì variable `inspect=false` tại một lần gọi. Client có thể đổi variable vào lần khác. Trong thiết kế **schema introspection validation rule**, việc truy cập field bị chặn theo **document structure**, không phụ thuộc một điều kiện boolean từ client.
+If the caller lacks introspection permission, do not admit the document merely because `inspect=false` on one call—the client can flip the variable next time. In **schema introspection validation rules**, field access is blocked by **document structure**, independent of client-controlled boolean conditions.
 
-Tương tự:
+Similarly:
 
 ~~~graphql
 query {
@@ -796,51 +796,51 @@ query {
 }
 ~~~
 
-Với policy default deny, coi đây là **chứa introspection selection** mặc dù directive có thể ngăn resolver thực thi trong một lần chạy.
+Under a default-deny policy, treat this as **containing an introspection selection** even though the directive would skip execution in that run.
 
-Một client thật có thể cần conditional fragments để chọn business fields; đó là behavior hợp lệ khác với quyền đọc schema metadata.
+Real clients may legitimately use conditional fragments for business fields; that valid behavior is distinct from permission to read schema metadata.
 
-## 27. Operation allowlist không đồng nghĩa introspection disable
+## 27. Operation Allowlists Are Not the Same as Disabling Introspection
 
-**Operation allowlist** (chỉ cho các GraphQL documents/operation IDs đã được duyệt) có thể ngăn anonymous clients gửi introspection queries tùy ý nếu registry không chứa chúng.
+An **operation allowlist** (permitting only approved GraphQL documents/operation IDs) prevents anonymous clients from sending arbitrary introspection queries if the registry excludes them.
 
-Nhưng phải phân biệt:
+Keep the mechanisms distinct:
 
-| Cơ chế | Chức năng |
+| Mechanism | Function |
 | --- | --- |
-| Introspection validation rule | Từ chối schema introspection selection |
-| Approved operation registry | Chỉ chấp nhận documents được phê duyệt |
-| Automatic persisted queries (APQ) | Cache/query transport optimization theo hash trong nhiều triển khai |
-| Field-level authorization | Kiểm user có quyền đọc/sửa field/record không |
-| Query complexity limits | Giới hạn chi phí thực thi |
-| Authentication | Xác thực người gọi |
-| Schema registry/artifact | Cung cấp schema cho tooling có thể ngoài runtime API |
+| Introspection validation rule | Rejects schema introspection selections |
+| Approved operation registry | Accepts only approved documents |
+| Automatic persisted queries (APQ) | Hash-based cache/transport optimization in many implementations |
+| Field-level authorization | Checks whether user may read/edit fields/records |
+| Query complexity limits | Bounds execution cost |
+| Authentication | Verifies caller identity |
+| Schema registry/artifacts | Provides schemas to tooling outside the runtime API |
 
-**APQ không tự là operation allowlist.** Nếu server nhận một GraphQL document lạ rồi đăng ký hash mới, caller vẫn có thể gửi introspection query ad hoc dù dùng APQ.
+**APQ is not an operation allowlist.** If the server lets clients submit an unknown GraphQL document to register a new hash, callers can still send ad-hoc introspection queries via APQ.
 
-Đối với approved operation registry, cần từ chối **unknown documents/hash registrations** và bảo đảm cùng policy áp lên mọi request transports.
+For an approved operation registry, reject **unknown documents/hash registrations** and ensure the exact same policy covers all request transports.
 
-## 28. Query size, depth, complexity và introspection
+## 28. Query Size, Depth, Complexity, and Introspection
 
-Một schema lớn có thể tạo introspection response đáng kể. Ngay cả với policy cho phép introspection, vẫn cần:
+A large schema can yield sizable introspection responses. Even when policy permits introspection, still enforce:
 
-- Max request bytes và số operations/requests trong batch.
-- GraphQL query depth và complexity/cost.
-- Rate limits cho anonymous/caller roles.
-- Timeout, memory và response size limits.
-- HTTP body/parser quotas và concurrency constraints.
-- Control alias amplification, fragments và nested selections.
-- Caching response metadata thích hợp theo endpoint/principal/schema version.
-- Không cho schema enumeration tiêu thụ tài nguyên vô hạn.
+- Max request bytes and operations/requests per batch.
+- GraphQL query depth and complexity/cost.
+- Rate limits for anonymous and authenticated roles.
+- Timeouts, memory limits, and response size limits.
+- HTTP body/parser quotas and concurrency constraints.
+- Controls for alias amplification, fragments, and nested selections.
+- Appropriate metadata response caching per endpoint/principal/schema version.
+- Prevent schema enumeration from consuming unbounded resources.
 
-Một introspection query có thể hợp lệ về schema nhưng vẫn quá tốn tài nguyên. **Cho phép metadata discovery không đồng nghĩa bỏ các giới hạn vận hành.**
+An introspection query can be schema-valid yet resource-intensive. **Allowing metadata discovery never means dropping operational limits.**
 
-## 29. Introspection và persisted schema artifacts
+## 29. Introspection and Persisted Schema Artifacts
 
-Nếu tắt runtime introspection cho public clients nhưng vẫn cần tooling, có thể chuyển sang workflow **schema artifact**:
+If runtime introspection is disabled for public clients while tooling still needs schemas, adopt a **schema artifact** workflow:
 
 ~~~text
-CI build application schema
+CI builds application schema
    ↓
 Generate validated SDL artifact / schema snapshot
    ↓
@@ -848,25 +848,25 @@ Security review + versioning
    ↓
 Publish to access-controlled schema registry
    ↓
-Developer CLI / codegen / IDE lấy schema qua registry
+Developer CLI / codegen / IDE fetches schema from registry
    ↓
-Client build tạo typed operations
+Client build generates typed operations
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-- Registry access phải theo nhóm/product, tránh public bucket ngoài ý định.
-- Schema artifact không chứa secrets trong descriptions/directives.
-- Có version, checksum, provenance và kiểm breaking changes.
-- Nếu client build dùng schema snapshot, cần kiểm artifact tương ứng production version.
-- CI không phụ thuộc vào việc anonymous clients có quyền gọi `__schema` production.
-- Release pipeline phải xử lý federation/composed schema và subgraph SDL nếu có.
+- Restrict registry access by team/product, avoiding accidental public buckets.
+- Ensure schema artifacts contain no secrets in descriptions or directives.
+- Track versions, checksums, provenance, and breaking changes.
+- Verify client builds use schema snapshots matching production versions.
+- Do not depend on anonymous clients calling `__schema` in production during CI.
+- Have release pipelines handle federated/composed schemas and subgraph SDL where used.
 
-**Tắt introspection không buộc cấm schema tooling**; cần tách **schema distribution cho developer** khỏi **runtime API public query execution**.
+**Disabling introspection does not mean banning schema tooling**; separate **developer schema distribution** from **runtime public query execution**.
 
-## 30. Federation: chặn introspection tiêu chuẩn chưa đủ
+## 30. Federation: Blocking Standard Introspection Is Not Enough
 
-Một kiến trúc GraphQL federation có thể có:
+A federated GraphQL architecture can look like:
 
 ~~~text
 Internet client
@@ -877,14 +877,14 @@ Public GraphQL gateway/router
    └── Orders subgraph
 ~~~
 
-Có nhiều schema views khác nhau:
+Multiple schema views exist:
 
-- **Public composed schema** mà client được phép query.
-- **Subgraph schema** dùng cho service-to-service composition.
-- **Federation metadata** như entity keys, directives hoặc service SDL.
-- **Schema artifacts** từ CI/build hoặc registry.
+- **Public composed schema** queryable by clients.
+- **Subgraph schemas** used for service-to-service composition.
+- **Federation metadata** such as entity keys, directives, or service SDL.
+- **Schema artifacts** from CI/builds or registries.
 
-Ví dụ trong một số phiên bản Apollo Federation subgraph có thể cung cấp một field nội bộ giống:
+For example, some Apollo Federation subgraph versions expose an internal field like:
 
 ~~~graphql
 query {
@@ -894,22 +894,22 @@ query {
 }
 ~~~
 
-Đây **không phải** meta-field `__schema`/`__type` chuẩn. Vì vậy một validation rule chỉ chặn standard schema introspection **không tự bảo vệ `_service { sdl }`**, nếu endpoint đó vẫn được truy cập công khai.
+This is **not** a standard `__schema`/`__type` meta-field. Therefore a validation rule blocking only standard schema introspection **does not protect `_service { sdl }`**, if that endpoint remains publicly reachable.
 
-Phòng vệ:
+Defenses:
 
-1. Không expose trực tiếp subgraph endpoint ra internet trừ khi thiết kế chủ động yêu cầu.
-2. Có service authentication/mTLS/network policy phù hợp.
-3. Giới hạn những federation fields phục vụ composition theo trusted callers.
-4. Kiểm quyền của subgraph resolvers kể cả nếu gateway đã kiểm một phần quyền.
-5. Nếu public gateway tắt introspection, kiểm subgraph cũng có metadata disclosure paths khác.
-6. Đảm bảo schema registry/build artifacts không được phân phối sai audience.
+1. Never expose subgraph endpoints directly to the internet unless intentionally designed to be public.
+2. Enforce service authentication, mTLS, and network policies.
+3. Restrict composition-only federation fields to trusted callers.
+4. Enforce authorization in subgraph resolvers even when the gateway checks some permissions.
+5. When disabling introspection on the public gateway, audit subgraphs for alternate metadata disclosure paths.
+6. Ensure schema registries and build artifacts are not distributed to the wrong audience.
 
-**Chính sách introspection cần bao quát các cơ chế khám phá metadata ngoài `__schema`**, nhưng không vì thế mà tự viết blacklist tên field thiếu kiến thức về federation.
+**An introspection policy must cover metadata discovery mechanisms beyond `__schema`**, without writing naive field-name denylists ignorant of federation.
 
-## 31. Public schema và internal schema là hai sản phẩm khác nhau
+## 31. Public Schemas and Internal Schemas Are Different Products
 
-Một tổ chức có thể sử dụng cùng dữ liệu backend cho hai API:
+An organization may back two APIs with the same data:
 
 ~~~graphql
 # Public API
@@ -929,60 +929,60 @@ type InternalProduct {
 }
 ~~~
 
-Nếu server chỉ có **một schema chứa mọi fields** rồi quyết định hiển thị docs theo role, vẫn phải kiểm field authorization cho mọi đường.
+If a server runs **one schema with all fields** and hides docs by role, it must still enforce field authorization on every path.
 
-Một giải pháp kiến trúc có thể là:
+Architectural options:
 
-- Deploy một schema public tối thiểu trên endpoint public.
-- Deploy một schema internal riêng sau strong auth.
-- Hoặc tạo schema variants từ cùng source, version và test contract cho mỗi variant.
-- Nếu muốn role-dependent introspection trên cùng endpoint, dùng tooling được framework hỗ trợ, không sửa shared schema object theo từng request.
-- Xác định những thay đổi nào phải được công bố trong public docs/SDK.
+- Deploy a minimal public schema on the public endpoint.
+- Deploy a separate internal schema behind strong authentication.
+- Or generate schema variants from one source, versioning and contract-testing each variant.
+- If role-dependent introspection on one endpoint is needed, use framework-supported tooling rather than mutating a shared schema object per request.
+- Document which changes belong in public docs/SDKs.
 
-**Tối thiểu hóa schema public** là biện pháp rõ ràng hơn chỉ cố ẩn những field nội bộ bằng introspection policy.
+**Minimizing the public schema** is clearer than trying to hide internal fields solely via introspection policies.
 
-## 32. Validation errors có thể tiết lộ tên field
+## 32. Validation Errors Can Leak Field Names
 
-Một server có thể từ chối truy vấn unknown field với message dạng:
+A server may reject an unknown field with a message like:
 
 ~~~text
 Cannot query field "prce" on type "Product".
 Did you mean "price"?
 ~~~
 
-Gợi ý kiểu “Did you mean…” hữu ích cho developer, nhưng chúng cũng có thể giúp caller **suy ra các field names** khi introspection đã tắt.
+"Did you mean…" suggestions help developers, yet can also help callers **infer field names** when introspection is disabled.
 
-Điều này tạo câu hỏi policy:
+Policy questions:
 
-- Public API có cho phép validation errors đầy đủ để hỗ trợ developer không?
-- Internal API có cần format errors chung cho caller không có quyền không?
-- Có field errors, stack traces, debug extensions hoặc logger tiết lộ schema không?
-- Liệu việc ẩn gợi ý có gây ảnh hưởng đến client debugging chính đáng không?
+- Should public APIs return full validation errors to assist developers?
+- Should internal APIs return generic errors to unauthorized callers?
+- Do field errors, stack traces, debug extensions, or loggers leak the schema?
+- Will suppressing hints break legitimate client debugging?
 
-Trong production, có thể format errors theo trust level/endpoint, giảm thông tin backend nhạy cảm và tắt debug traces. **Không dùng error masking thay field authorization**; field nhạy cảm phải được bảo vệ khi client đoán đúng tên.
+In production, format errors by trust level/endpoint, omit sensitive backend info, and turn off debug traces. **Never use error masking instead of field authorization**; sensitive fields must stay protected even when a client guesses their exact name.
 
-Cũng không nên trả cùng một thông điệp generic trong mọi trường hợp nếu việc đó làm hỏng contract client mà không có lợi ích bảo mật rõ ràng. Mục tiêu là **chính sách disclosure nhất quán**.
+Conversely, do not return identical generic messages everywhere if it breaks client contracts without genuine security value. Aim for a **consistent disclosure policy**.
 
-## 33. Metadata cũng có thể lộ qua những nơi khác
+## 33. Metadata Can Also Leak Elsewhere
 
-Ngay cả khi `__schema` và `__type` bị chặn:
+Even when `__schema` and `__type` are blocked:
 
-- Client-side JavaScript bundle có thể chứa GraphQL operation documents.
-- Public docs/SDK có thể công bố GraphQL type names.
-- Error suggestions có thể giúp khám phá fields.
-- Schema registry/storage bucket có thể bị cấu hình public.
-- Federation composition endpoint có thể cung cấp SDL.
-- Development IDE/GraphiQL endpoint khác vẫn bật introspection.
-- Source maps hoặc debug extensions có thể đưa ra tên type/field.
-- Cache/CDN có thể giữ lại response introspection từ session khác.
+- Client-side JavaScript bundles may embed GraphQL operation documents.
+- Public docs and SDKs publish GraphQL type names.
+- Error suggestions can reveal field names.
+- Schema registries or storage buckets may be misconfigured as public.
+- Federation composition endpoints may serve SDL.
+- Another dev IDE/GraphiQL endpoint may still have introspection enabled.
+- Source maps or debug extensions may expose type/field names.
+- Caches/CDNs may retain introspection responses from another session.
 
-Điều này không có nghĩa phải ngăn mọi người học tên schema bằng mọi giá. Nó chứng minh rằng **schema name secrecy không phải một authorization boundary đáng tin**.
+This does not mean you must stop anyone from ever learning schema names at all costs. It proves **schema-name secrecy is not a reliable authorization boundary**.
 
-Rủi ro chính của các fields nhạy cảm vẫn là **được expose và resolve không đúng quyền**. Chỉnh sửa schema, field resolvers và backend permissions quan trọng hơn làm cho việc đoán tên khó hơn.
+The main risk for sensitive fields remains **being exposed and resolved without proper authorization**. Fixing schemas, field resolvers, and backend permissions matters far more than making names harder to guess.
 
-## 34. HTTP methods, WebSocket và query batching
+## 34. HTTP Methods, WebSockets, and Query Batching
 
-Một GraphQL service có thể hỗ trợ:
+A GraphQL service might support:
 
 ~~~text
 POST /graphql
@@ -993,78 +993,78 @@ Persisted operation ID / hash
 Internal subgraph/gateway forwarding
 ~~~
 
-Nếu chính sách được đặt ở một middleware chỉ chạy với `POST /graphql`, các đường khác có thể vô tình bypass.
+If policy lives in middleware running only on `POST /graphql`, other routes can accidentally bypass it.
 
-Với từng transport:
+For each transport:
 
-1. Xác thực principal trước khi chọn introspection policy.
-2. Enforce GraphQL parser/validation hoặc operation registry một cách nhất quán.
-3. Phân biệt GET requests, caching và CSRF/security policy theo operation type.
-4. Xử lý mọi entry trong batch, không chỉ phần tử đầu.
-5. Nếu WebSocket protocol có subscriptions hoặc execute operations, có policy với mỗi operation/message.
-6. Với persisted documents, vẫn kiểm quyền/cost theo principal và variables.
-7. Với subgraph calls, biết rõ metadata queries nào được router/registry cần dùng.
-8. Không để healthcheck/debug endpoints phát tán đầy đủ schema ngoài policy.
+1. Authenticate the principal before choosing the introspection policy.
+2. Enforce the GraphQL parser/validation or operation registry consistently.
+3. Distinguish GET requests, caching, and CSRF/security policies by operation type.
+4. Check every entry in a batch, not only the first item.
+5. If WebSockets support subscriptions or operation execution, enforce policy on each operation/message.
+6. With persisted documents, still enforce permissions and cost per principal and variables.
+7. For subgraph calls, know exactly which metadata queries routers/registries require.
+8. Never let healthcheck/debug endpoints expose full schemas outside policy.
 
-**Một test POST bị từ chối chưa chứng minh toàn bộ GraphQL surface bị hạn chế introspection.**
+**One rejected POST test does not prove the entire GraphQL surface restricts introspection.**
 
-## 35. Caching schema metadata cần kiểm audience
+## 35. Caching Schema Metadata Requires Audience Checks
 
-Introspection có thể tạo response phần lớn **không phụ thuộc vào user** nếu schema public và cố định. Nhưng với role-based schema visibility hoặc các endpoints internal:
+Introspection responses are largely **user-independent** when schemas are public and static. However, with role-based schema visibility or internal endpoints:
 
-- Metadata response có thể khác giữa principals.
-- Cache key chỉ dựa vào URL/query string có thể gây cross-role disclosure.
-- CDN/shared cache không nên publicize internal schema snapshot.
-- `Authorization`/identity headers không được tùy tiện bỏ qua khi caching sensitive metadata.
-- Đọc cached operation/query plan không được làm mất per-request auth.
-- Khi rollout schema mới, cache invalidation cần tránh lỗi version/client compatibility.
+- Metadata responses can differ across principals.
+- Cache keys built solely from URL/query string can cause cross-role disclosure.
+- CDNs/shared caches must never publicize internal schema snapshots.
+- `Authorization`/identity headers must never be ignored when caching sensitive metadata.
+- Reading cached operations/query plans must not skip per-request auth.
+- During schema rollouts, cache invalidation must prevent version/client compatibility bugs.
 
-Các lựa chọn:
+Options:
 
 ~~~text
 Public schema + public introspection:
-  cache có thể thiết kế theo schema version và hợp đồng public.
+  cache may key on schema version and public contract.
 
 Authorized schema introspection:
-  private cache / no-store hoặc cache tách audience và quyền.
+  private cache / no-store or cache partitioned by audience and permissions.
 
 Internal schema artifact:
-  registry access control + versioned immutable artifact.
+  registry access control + versioned immutable artifacts.
 ~~~
 
-Không cần mặc định tất cả introspection response phải `no-store`; quyết định theo **độ nhạy metadata và cache isolation**. Nhưng tránh dùng shared cache mà không phân biệt principal khi response phụ thuộc quyền.
+Not every introspection response must default to `no-store`; decide based on **metadata sensitivity and cache isolation**. Never use shared caches without partitioning by principal when responses depend on permissions.
 
-## 36. Introspection, query complexity và chỉ số vận hành
+## 36. Introspection, Query Complexity, and Operational Metrics
 
-Để biết policy có thực sự hoạt động, có thể thu telemetry dạng metadata có giới hạn:
+To confirm policies work in practice, collect bounded metadata telemetry:
 
-- Operation ID/name hoặc approved persisted hash.
+- Operation ID/name or approved persisted hash.
 - Caller category: anonymous, user, internal tooling account.
-- Number of attempted introspection queries.
-- Allowed vs denied count theo endpoint/environment.
-- Request size/depth/complexity và response size.
+- Count of attempted introspection queries.
+- Allowed vs. denied counts per endpoint/environment.
+- Request size, depth, complexity, and response size.
 - Rate-limit and cost-limit rejections.
-- Schema version được phục vụ cho tooling.
-- Những vi phạm quyền truy cập subgraph hoặc schema registry.
+- Schema version served to tooling.
+- Access violations against subgraphs or schema registries.
 
-Tránh:
+Avoid:
 
-- Log raw Authorization header, API keys hoặc session tokens.
-- Log toàn bộ variables chứa PII để “bắt introspection”.
-- Trả toàn bộ schema SDL trong exception/crash report công khai.
-- Khẳng định “không có introspection traffic” chỉ từ việc dashboard của một transport không thấy requests.
+- Logging raw `Authorization` headers, API keys, or session tokens.
+- Logging full variables containing PII to "catch introspection."
+- Emitting full schema SDL in public exception/crash reports.
+- Claiming "zero introspection traffic" from a dashboard watching only one transport.
 
-Monitoring giúp phát hiện policy drift, nhưng **logs/telemetry không thay enforcement và negative tests**.
+Monitoring detects policy drift, yet **logs/telemetry do not replace enforcement and negative tests**.
 
-## 37. Unit test cho graphql-js validation rule
+## 37. Unit Tests for the `graphql-js` Validation Rule
 
-Với function `runWithIntrospectionPolicy` ở mục 17, có thể kiểm trực tiếp:
+For `runWithIntrospectionPolicy` from Section 17, test directly:
 
 ~~~js
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-test("introspection bị chặn khi policy deny", async () => {
+test("introspection is blocked when policy denies", async () => {
   const result = await runWithIntrospectionPolicy(`
     query {
       __schema {
@@ -1077,7 +1077,7 @@ test("introspection bị chặn khi policy deny", async () => {
   assert.equal(result.data, undefined);
 });
 
-test("__type cũng bị chặn", async () => {
+test("__type is also blocked", async () => {
   const result = await runWithIntrospectionPolicy(`
     query {
       __type(name: "Query") {
@@ -1090,7 +1090,7 @@ test("__type cũng bị chặn", async () => {
   assert.ok(result.errors?.length);
 });
 
-test("alias không bypass policy", async () => {
+test("alias does not bypass policy", async () => {
   const result = await runWithIntrospectionPolicy(`
     query {
       catalog: __schema {
@@ -1102,7 +1102,7 @@ test("alias không bypass policy", async () => {
   assert.ok(result.errors?.length);
 });
 
-test("fragment trên __Type không bypass policy", async () => {
+test("fragment on __Type does not bypass policy", async () => {
   const result = await runWithIntrospectionPolicy(`
     fragment Basics on __Type {
       name
@@ -1119,7 +1119,7 @@ test("fragment trên __Type không bypass policy", async () => {
   assert.ok(result.errors?.length);
 });
 
-test("introspection được phép khi policy allow", async () => {
+test("introspection is allowed when policy permits", async () => {
   const result = await runWithIntrospectionPolicy(`
     query {
       __schema {
@@ -1133,14 +1133,14 @@ test("introspection được phép khi policy allow", async () => {
 });
 ~~~
 
-Đây là unit tests của **GraphQL validation** chứ chưa phải test authentication/authorization HTTP. Chỉ chạy những test này ở môi trường được kiểm soát; không cần payload nguy hiểm hoặc truy vấn dữ liệu thật.
+These are unit tests of **GraphQL validation**, not HTTP authentication/authorization tests. Run them only in controlled environments; no dangerous payloads or real data queries are needed.
 
-## 38. Test `__typename`, bình thường và directive behavior
+## 38. Testing `__typename`, Normal Queries, and Directive Behavior
 
-Cần bảo đảm policy không phá các truy vấn hợp lệ:
+Ensure the policy does not break valid queries:
 
 ~~~js
-test("truy vấn business field vẫn hoạt động", async () => {
+test("business field query still works", async () => {
   const result = await runWithIntrospectionPolicy(`
     query {
       publicMessage
@@ -1151,7 +1151,7 @@ test("truy vấn business field vẫn hoạt động", async () => {
   assert.equal(result.data.publicMessage, "Hello");
 });
 
-test("__typename được phép theo rule trong ví dụ", async () => {
+test("__typename is allowed per rule in example", async () => {
   const result = await runWithIntrospectionPolicy(`
     query {
       __typename
@@ -1162,7 +1162,7 @@ test("__typename được phép theo rule trong ví dụ", async () => {
   assert.equal(result.data.__typename, "Query");
 });
 
-test("client directive không được mở introspection", async () => {
+test("client directive cannot unlock introspection", async () => {
   const result = await runWithIntrospectionPolicy(`
     query {
       __schema @skip(if: true) {
@@ -1174,7 +1174,7 @@ test("client directive không được mở introspection", async () => {
   assert.ok(result.errors?.length);
 });
 
-test("một document có introspection trong operation khác bị chặn", async () => {
+test("document with introspection in another operation is blocked", async () => {
   const result = await runWithIntrospectionPolicy(`
     query Public {
       publicMessage
@@ -1189,203 +1189,203 @@ test("một document có introspection trong operation khác bị chặn", async
 });
 ~~~
 
-Test `__typename` mô tả **behavior mong muốn với rule/phiên bản trong ví dụ**, không phải bắt buộc mọi hệ thống phải cho phép. Nếu tổ chức muốn chặn cả runtime typename, hãy xác định chính sách và test khác; đồng thời đánh giá tác động tới các client phụ thuộc fragments/cache.
+The `__typename` test reflects **desired behavior for this example's rule and version**, not a requirement for every system to permit it. If your organization wants to block runtime typenames too, define a different policy and test while assessing the impact on clients relying on fragments and caches.
 
-Với policy per-principal, cần test **cùng document**, caller có/không có scope khác nhau, kể cả concurrent requests để phát hiện global mutable config.
+For per-principal policies, test **the same document** across callers with and without the scope, including concurrent requests to catch global mutable config bugs.
 
-## 39. Integration test: chính sách trên endpoint thực tế
+## 39. Integration Tests: Policy on Real Endpoints
 
-Một bộ kiểm thử end-to-end nên cover:
+An end-to-end test suite should cover:
 
-1. Public anonymous gọi `__schema`: bị chặn nếu policy yêu cầu.
-2. Public anonymous gọi `__type`: bị chặn tương tự.
-3. Đổi alias: `x: __schema` không đổi kết quả deny.
-4. Fragments trên introspection types: không bypass.
-5. `@skip` và `@include`: không tạo ngoại lệ quyền.
-6. `__typename`: đúng chính sách và không phá client cache.
-7. Business query thường: vẫn chạy khi dữ liệu/role hợp lệ.
-8. Tooling principal có scope được phê duyệt: truy cập schema đúng audience nếu policy cho phép.
-9. User xác thực nhưng không có scope: không truy cập metadata internal.
-10. GET và POST có cùng semantics policy nếu cả hai được hỗ trợ.
-11. Batch operations: không lọt introspection vì chỉ kiểm phần tử đầu.
-12. WebSocket/graphql-ws: operation policy được áp đúng nếu có đường thực thi.
-13. Persisted operations: không được đăng ký ad-hoc query nếu có approved allowlist.
-14. Schema registry/artifacts: access control theo nhóm/phiên bản.
-15. Federation gateway/subgraph: không lộ `_service.sdl` ngoài service trust.
-16. Cache: không dùng cached internal schema response cho public caller.
-17. Errors: không trả schema details, SQL stack hoặc secrets vượt policy.
-18. Rate/depth/cost: metadata query lớn bị từ chối theo budget.
-19. Rollout: staging/canary/production phản ánh chính sách dự kiến.
-20. Thay library/framework: test regressions cho rule/validation order.
+1. Public anonymous `__schema` call: blocked when policy requires.
+2. Public anonymous `__type` call: blocked similarly.
+3. Alias change: `x: __schema` does not alter denial.
+4. Fragments on introspection types: no bypass.
+5. `@skip` and `@include`: create no permission exceptions.
+6. `__typename`: behaves per policy without breaking client caches.
+7. Normal business queries: still succeed for valid data/roles.
+8. Tooling principal with approved scope: accesses the right schema when policy permits.
+9. Authenticated user without scope: cannot access internal metadata.
+10. GET and POST share identical policy semantics if both are supported.
+11. Batch operations: introspection never slips through because only the first element was checked.
+12. WebSocket/`graphql-ws`: operation policy applies if an execution path exists.
+13. Persisted operations: ad-hoc queries cannot be registered when an approved allowlist is active.
+14. Schema registry/artifacts: access controlled per team/version.
+15. Federation gateway/subgraphs: `_service.sdl` not exposed outside service trust.
+16. Cache: internal schema responses never served to public callers.
+17. Errors: no schema details, SQL stacks, or secrets leaked beyond policy.
+18. Rate/depth/cost: huge metadata queries rejected per budget.
+19. Rollout: staging/canary/production reflect intended policies.
+20. Library/framework upgrades: regression tests verify rule and validation order.
 
-**Kiểm trên endpoint thật** rất quan trọng: một function unit test đúng có thể bị bỏ qua nếu middleware thực thi khác, transport thay đổi hoặc gateway chuyển request sang một server chưa bật rule.
+**Testing against the real endpoint** is essential: a passing unit test on a helper function can be bypassed if runtime middleware differs, transports vary, or a gateway routes to an unconfigured server.
 
-## 40. Ma trận kiểm thử Introspection policy
+## 40. Introspection Policy Test Matrix
 
-| Ranh giới | Trường hợp | Kỳ vọng |
+| Boundary | Scenario | Expected |
 | --- | --- | --- |
-| `__schema` | Caller không có quyền | Deny khi policy yêu cầu |
-| `__type` | Caller không có quyền | Deny |
-| `__typename` | Client hợp lệ | Hoạt động theo policy đã định |
-| Alias | `catalog: __schema` | Không bypass |
-| Fragment | Introspection trong fragment spread | Không bypass |
-| Inline fragment | Selection nằm trong type condition | Validation policy nhất quán |
-| Directive | `@skip(if:true)` | Không thay quyền |
-| Variables | Client gửi `allowIntrospection=true` | Không được tin |
-| Multi-operation | Operation khác chứa introspection | Theo policy trên full document/selection |
-| Anonymous | Public endpoint | Đúng mode đã cấu hình |
-| Authenticated | User bình thường | Không tự có tooling scope |
-| Tooling principal | Scope hợp lệ | Chỉ thấy schema được phê duyệt |
-| Role concurrency | Admin và guest gửi đồng thời | Không lẫn policy |
-| GraphiQL | IDE bị ẩn | Backend vẫn kiểm introspection |
-| GET/POST | Hai methods nếu được hỗ trợ | Không có đường bypass |
-| WebSocket | Subscription/execute path | Policy vẫn áp |
-| Batch | Nhiều operations | Kiểm từng entry |
-| APQ | Ad-hoc query đăng ký được | Không nhầm là operation allowlist |
-| Registry | Approved operation hash | Quyền/variables vẫn kiểm |
-| Federation | `_service { sdl }` | Bảo vệ qua service trust |
-| Subgraph | Endpoint gọi trực tiếp | Không bypass gateway |
-| Error hints | Unknown field suggestions | Disclosure theo policy |
-| CI artifacts | Schema snapshot | Version/access control |
-| Cache | Internal schema response | Không rò cho public caller |
-| Cost | Query introspection rất lớn | Limits hoạt động |
-| Nested data | Field sensitive business | Auth độc lập introspection |
-| Injection | SQL/NoSQL resolver | Safe query construction |
-| Rollout | Môi trường cấu hình khác | Contract tests xác nhận |
+| `__schema` | Unauthorized caller | Denied when policy requires |
+| `__type` | Unauthorized caller | Denied |
+| `__typename` | Valid client | Works per defined policy |
+| Alias | `catalog: __schema` | No bypass |
+| Fragment | Introspection inside fragment spread | No bypass |
+| Inline fragment | Selection inside type condition | Consistent validation policy |
+| Directive | `@skip(if:true)` | Does not alter permissions |
+| Variables | Client sends `allowIntrospection=true` | Untrusted |
+| Multi-operation | Another operation contains introspection | Enforced per full-document/selection policy |
+| Anonymous | Public endpoint | Matches configured mode |
+| Authenticated | Regular user | Does not automatically get tooling scope |
+| Tooling principal | Valid scope | Sees only approved schema |
+| Role concurrency | Admin and guest send concurrently | No policy bleed |
+| GraphiQL | IDE hidden | Backend still enforces introspection |
+| GET/POST | Both methods if enabled | No bypass path |
+| WebSocket | Subscription/execute path | Policy still applies |
+| Batch | Multiple operations | Every entry checked |
+| APQ | Ad-hoc query can register | Not confused with operation allowlist |
+| Registry | Approved operation hash | Permissions/variables still checked |
+| Federation | `_service { sdl }` | Protected via service trust |
+| Subgraph | Direct endpoint call | Does not bypass gateway |
+| Error hints | Unknown field suggestions | Disclosed per policy |
+| CI artifacts | Schema snapshot | Versioned with access control |
+| Cache | Internal schema response | No leak to public callers |
+| Cost | Massive introspection query | Limits trigger |
+| Nested data | Sensitive business fields | Auth independent of introspection |
+| Injection | SQL/NoSQL resolvers | Safe query construction |
+| Rollout | Differently configured environments | Confirmed by contract tests |
 
-## 41. Các anti-pattern thường gặp
+## 41. Common Anti-Patterns
 
-| Anti-pattern | Tại sao nguy hiểm hoặc không đủ |
+| Anti-pattern | Why it is dangerous or insufficient |
 | --- | --- |
-| “Tắt introspection là đã bảo mật GraphQL” | Không thay resolver authorization/SQL safety |
-| Chỉ gỡ GraphiQL UI | `/graphql` vẫn có thể nhận metadata query |
-| `query.includes("__schema")` | Regex/substring không hiểu GraphQL AST |
-| Chỉ chặn `__schema` | Bỏ `__type` hoặc metadata paths khác |
-| Chặn tất cả fields bắt đầu `__` | Có thể phá `__typename` hợp lệ |
-| Trust `allowIntrospection` từ body | Client tự khai quyền |
-| Trust `X-Role` raw từ request | Identity không được xác minh |
-| Mutate shared schema/server config theo request | Race và policy leakage |
-| Chỉ dựa vào `NODE_ENV` | Không phản ánh caller hoặc deploy topology |
-| Cho APQ tự đăng ký query mà gọi là allowlist | Không enforce approved registry |
-| Chỉ kiểm operation đầu tiên | Batch/multi-operation bypass risk |
-| Bỏ validation vì document từ cache | Không cưỡng chế policy đúng request |
-| Chỉ bảo vệ gateway, quên subgraph | Có thể lộ federation schema |
-| Chặn standard introspection nhưng để `_service.sdl` public | Metadata disclosure ngoài rule |
-| Không giới hạn query cost/aliases | DoS/resource exhaustion |
-| Error messages chứa quá nhiều metadata | Có thể làm lộ tên schema nội bộ |
-| Cache response metadata theo URL chung | Cross-principal disclosure |
-| Đưa secrets vào schema descriptions | Có thể lộ qua docs/registry/artifacts |
-| Tắt introspection làm IDE hỏng rồi mở công khai lại | Thiếu thiết kế nguồn schema cho tooling |
-| Không có negative integration tests | Không biết rule có chạy trên transport thực |
+| "Disabling introspection secures GraphQL" | Does not replace resolver authorization or SQL safety |
+| Only removing GraphiQL UI | `/graphql` may still accept metadata queries |
+| `query.includes("__schema")` | Regex/substrings do not understand GraphQL AST |
+| Blocking only `__schema` | Misses `__type` or other metadata paths |
+| Blocking all `__`-prefixed fields | Can break legitimate `__typename` |
+| Trusting `allowIntrospection` from body | Client self-declares privilege |
+| Trusting raw `X-Role` from request | Unverified identity |
+| Mutating shared schema/server config per request | Race conditions and policy leaks |
+| Relying solely on `NODE_ENV` | Ignores caller identity and deployment topology |
+| Letting APQ auto-register queries and calling it an allowlist | Does not enforce an approved registry |
+| Checking only the first operation | Batch/multi-operation bypass risk |
+| Skipping validation for cached documents | Fails to enforce request-specific policy |
+| Protecting only gateway, forgetting subgraphs | Exposes federation schemas |
+| Blocking standard introspection while leaving `_service.sdl` public | Metadata disclosure outside the rule |
+| Unbounded query cost/aliases | DoS/resource exhaustion |
+| Error messages revealing rich metadata | Leaks internal schema names |
+| Caching metadata responses by shared URL | Cross-principal disclosure |
+| Putting secrets into schema descriptions | Leaks via docs, registries, and artifacts |
+| Turning off introspection, breaking IDEs, then re-enabling openly | Lacks a tooling schema-delivery design |
+| No negative integration tests | No proof the rule runs on real transports |
 
-## 42. Tình huống tự phân tích
+## 42. Self-Analysis Scenarios
 
-**A — Internal API bật introspection cho anonymous.** Cấu trúc schema chứa nhiều types nội bộ.
+**A — An internal API enables introspection for anonymous users.** The schema holds many internal types.
 
-*Phân tích:* Cần xem API contract, audience, khả năng lộ metadata và quyền của resolvers. Có thể giới hạn anonymous introspection; **không coi việc tắt là thay permission**.
+*Analysis:* Assess API contract, audience, metadata exposure, and resolver permissions. Consider restricting anonymous introspection; **never treat disabling it as replacing permissions**.
 
-**B — Product có trường `internalCost` trong schema public.** Team tắt introspection và kết luận người ngoài không thể xem field.
+**B — A product exposes `internalCost` on the public schema.** The team disables introspection and concludes outsiders cannot read the field.
 
-*Phân tích:* Không đúng. Client biết tên field vẫn có thể gửi query. Loại field khỏi public schema hoặc kiểm field authorization.
+*Analysis:* Incorrect. Clients who know the field name can still query it. Remove the field from the public schema or enforce field authorization.
 
-**C — Chỉ ẩn GraphiQL.** Backend `/graphql` vẫn cho `__schema`.
+**C — Only GraphiQL is hidden.** Backend `/graphql` still accepts `__schema`.
 
-*Phân tích:* Tắt IDE UI khác với GraphQL validation rule. Enforce ở server.
+*Analysis:* Disabling the IDE UI differs from a GraphQL validation rule. Enforce on the server.
 
-**D — Filter bằng substring.** Một query có chuỗi `"__schema"` nằm trong literal argument bị từ chối sai.
+**D — Filtering via substring.** A query with `"__schema"` inside a literal argument gets falsely rejected.
 
-*Phân tích:* False positive. Dùng parser và validation theo AST/schema.
+*Analysis:* False positive. Use an AST/schema-aware parser and validation.
 
-**E — `__typename` được client cache sử dụng.** Team chặn mọi `__`-prefixed field.
+**E — Client cache relies on `__typename`.** The team blocks all `__`-prefixed fields.
 
-*Phân tích:* Có thể phá client. Phân biệt introspection metadata và runtime typename, kiểm policy tương thích.
+*Analysis:* Breaks clients. Distinguish schema introspection metadata from runtime typename, and test compatibility policy.
 
-**F — Tooling principal cần codegen trong production.** Anonymous không được introspection.
+**F — Tooling principal needs codegen in production.** Anonymous users are barred from introspection.
 
-*Phân tích:* Có thể cấp quyền schema-read cho trusted principal hoặc dùng schema registry/build artifact, không nhất thiết bật public introspection.
+*Analysis:* Grant schema-read permission to a trusted principal or serve a schema registry/build artifact rather than enabling public introspection.
 
-**G — APQ cache tự nhận query mới.** Team nói chỉ có persisted queries nên đã chặn schema enumeration.
+**G — APQ cache auto-accepts new queries.** The team claims persisted queries stop schema enumeration.
 
-*Phân tích:* Nếu caller được tự đăng ký documents mới, đó không phải approved operation allowlist. Cần enforce registry thực.
+*Analysis:* If callers can register new documents, that is not an approved operation allowlist. Enforce a real registry.
 
-**H — Gateway chặn introspection, subgraph mở `_service.sdl`.**
+**H — Gateway blocks introspection, subgraph leaves `_service.sdl` open.**
 
-*Phân tích:* Federation metadata có thể lộ qua đường khác. Bảo vệ service endpoints và registry.
+*Analysis:* Federation metadata leaks through another route. Protect service endpoints and registries.
 
-**I — GraphQL caller gửi `allowIntrospection=true`.**
+**I — GraphQL caller sends `allowIntrospection=true`.**
 
-*Phân tích:* Dữ liệu client không được xác định policy. Quyền phải từ trusted identity/scope.
+*Analysis:* Client data must never dictate policy. Permissions come from trusted identity/scopes.
 
-**J — Staging bật introspection và có production-like dữ liệu.**
+**J — Staging enables introspection with production-like data.**
 
-*Phân tích:* Không giả định staging private. Cần network/auth policy, dữ liệu test và kiểm disclosure tương ứng.
+*Analysis:* Never assume staging is private. Enforce network/auth policies, use synthetic test data, and check disclosure.
 
-**K — Request có 200 aliases, mỗi alias đọc metadata lớn.**
+**K — Request has 200 aliases, each reading heavy metadata.**
 
-*Phân tích:* Dù được introspection, vẫn cần cost, depth, rate và response-size limits.
+*Analysis:* Even when introspection is allowed, enforce cost, depth, rate, and response-size limits.
 
-**L — Error formatter tiết lộ field suggestions khi introspection tắt.**
+**L — Error formatter leaks field suggestions when introspection is off.**
 
-*Phân tích:* Metadata discovery vẫn có thể xảy ra qua validation hints. Đặt error disclosure policy phù hợp, nhưng sửa thiếu authorization ở resolver mới quan trọng.
+*Analysis:* Metadata discovery still happens via validation hints. Configure an appropriate error-disclosure policy, though fixing missing authorization in resolvers remains paramount.
 
-## 43. Checklist triển khai và code review
+## 43. Implementation and Code Review Checklist
 
-- [ ] Có **introspection policy được viết rõ** cho mỗi endpoint/environment/audience.
-- [ ] Đã xác định public schema và internal/subgraph schema.
-- [ ] Không đồng nhất introspection discovery với authorization.
-- [ ] Schema chỉ expose những field cần thiết; nhạy cảm được kiểm quyền ở resolver.
-- [ ] `__schema` và `__type` được allow/deny đúng policy.
-- [ ] `__typename` được xử lý riêng để tránh phá client fragments/cache.
-- [ ] Có GraphQL parser/schema-aware validation, không dùng raw regex/substrings.
-- [ ] Mỗi request được kiểm identity/scope từ nguồn đáng tin.
-- [ ] Không tin role/tenant/flag trong variables hoặc raw headers chưa xác thực.
-- [ ] Không mutate global schema/server introspection config theo request.
-- [ ] Các transports GET/POST/WebSocket/batch áp policy tương ứng.
-- [ ] Multiple operations, aliases, fragments và directives có negative tests.
-- [ ] GraphiQL/Playground visibility không bị dùng làm security control.
-- [ ] Nếu tắt introspection public, tooling có schema từ registry/artifacts hoặc đường đã xác thực.
-- [ ] CI/codegen/schema diff có version/provenance/access control.
-- [ ] Operation registry thực sự từ chối ad-hoc documents nếu policy yêu cầu.
-- [ ] Không đánh đồng APQ cache với approved operation allowlisting.
-- [ ] Federation gateway/subgraph metadata paths có auth/network isolation.
-- [ ] Kiểm `_service.sdl` hoặc các cơ chế metadata riêng nếu framework hỗ trợ.
-- [ ] Schema descriptions/docs không chứa secrets hoặc metadata quá nhạy cảm.
-- [ ] Validation/error hints có disclosure policy; không trả internal stack/SQL.
-- [ ] Query bytes, depth, aliases, complexity, response size và rate được giới hạn.
-- [ ] Cache schema metadata được tách audience/permission nếu cần.
-- [ ] Backend resolvers vẫn dùng SQL binding, NoSQL allowlist và tenant/resource checks.
-- [ ] Có unit test validation rule và integration test trên endpoint thực.
-- [ ] Có tests concurrent callers với quyền introspection khác nhau.
-- [ ] Có regression tests sau khi đổi framework, schema, gateway hoặc deployment policy.
-- [ ] Theo dõi allow/deny metrics và policy drift mà không log secrets.
+- [ ] Written **introspection policy** exists per endpoint, environment, and audience.
+- [ ] Public schemas and internal/subgraph schemas are clearly separated.
+- [ ] Introspection discovery is never conflated with authorization.
+- [ ] Schemas expose only necessary fields; sensitive ones enforce permissions in resolvers.
+- [ ] `__schema` and `__type` are allowed/denied per policy.
+- [ ] `__typename` is handled explicitly to avoid breaking client fragments/caches.
+- [ ] GraphQL parser and schema-aware validation are used instead of raw regex/substrings.
+- [ ] Each request derives identity/scope from a trusted source.
+- [ ] Roles, tenants, and flags in variables or unverified raw headers are never trusted.
+- [ ] Global schema/server introspection config is never mutated per request.
+- [ ] GET, POST, WebSocket, and batch transports enforce matching policies.
+- [ ] Multiple operations, aliases, fragments, and directives have negative tests.
+- [ ] GraphiQL/Playground visibility is never treated as a security control.
+- [ ] When public introspection is off, tooling gets schemas from registries/artifacts or authenticated channels.
+- [ ] CI/codegen/schema diffs enforce versioning, provenance, and access control.
+- [ ] Operation registries genuinely reject ad-hoc documents if policy requires.
+- [ ] APQ caches are never confused with approved operation allowlisting.
+- [ ] Federation gateway/subgraph metadata paths enforce auth and network isolation.
+- [ ] `_service.sdl` or framework-specific metadata fields are checked.
+- [ ] Schema descriptions/docs contain no secrets or overly sensitive metadata.
+- [ ] Validation/error hints follow disclosure policy and never expose internal stacks/SQL.
+- [ ] Query bytes, depth, aliases, complexity, response sizes, and rates are bounded.
+- [ ] Schema metadata caches partition by audience/permission where needed.
+- [ ] Backend resolvers still enforce SQL binding, NoSQL allowlists, and tenant/resource checks.
+- [ ] Unit tests cover the validation rule and integration tests hit the real endpoint.
+- [ ] Concurrent callers with differing introspection rights are tested.
+- [ ] Regression tests run after framework, schema, gateway, or deployment policy changes.
+- [ ] Allow/deny metrics and policy drift are monitored without logging secrets.
 
-## 44. Quy trình triển khai thay đổi chính sách
+## 44. Rollout Process for Policy Changes
 
-Khi tổ chức quyết định thay đổi trạng thái introspection, có thể làm theo trình tự:
+When an organization changes introspection behavior, follow this sequence:
 
-1. **Khảo sát consumer:** GraphQL clients, IDEs, code generators, CI, monitoring, federation và internal scripts.
-2. **Phân loại metadata:** public docs, internal types, subgraph composition, descriptions chứa nội dung nhạy cảm.
-3. **Chọn mode:** public, authorized hoặc disabled cho từng endpoint.
-4. **Chọn enforcement point:** GraphQL validation rule/operation registry/auth gateway; đảm bảo không có code path bypass.
-5. **Thiết kế kênh tooling thay thế:** schema registry/SDL artifact hoặc authenticated introspection nếu cần.
-6. **Kiểm client compatibility:** đặc biệt `__typename`, persisted operations và schema snapshot versions.
-7. **Kiểm quyền resolver:** tránh nghĩ việc tắt introspection chữa được internal fields bị expose.
-8. **Áp giới hạn chi phí:** request bytes, depth, aliases, budgets, rate.
-9. **Chạy negative/positive tests:** các principal, transports, fragments, gateway/subgraph.
-10. **Canary và quan sát:** kiểm tỉ lệ validation errors, build failures, IDE/codegen issues và metadata requests.
-11. **Rollout có rollback path:** ghi policy version và deployment configuration.
-12. **Tái đánh giá định kỳ:** khi thêm types, subgraphs, tooling hoặc client SDK.
+1. **Survey consumers:** GraphQL clients, IDEs, code generators, CI, monitoring, federation, and internal scripts.
+2. **Classify metadata:** public docs, internal types, subgraph composition, sensitive descriptions.
+3. **Select mode:** public, authorized, or disabled per endpoint.
+4. **Select enforcement point:** GraphQL validation rule, operation registry, or auth gateway; ensure zero bypass paths.
+5. **Design alternative tooling channels:** schema registry/SDL artifacts or authenticated introspection if needed.
+6. **Verify client compatibility:** especially `__typename`, persisted operations, and schema snapshot versions.
+7. **Audit resolver permissions:** never assume turning off introspection fixes exposed internal fields.
+8. **Enforce cost limits:** request bytes, depth, aliases, budgets, rates.
+9. **Run negative/positive tests:** across principals, transports, fragments, and gateway/subgraphs.
+10. **Canary and observe:** monitor validation error rates, build failures, IDE/codegen issues, and metadata requests.
+11. **Roll out with a rollback path:** record policy versions and deployment configurations.
+12. **Re-evaluate periodically:** whenever adding types, subgraphs, tooling, or client SDKs.
 
-**Đừng tắt vội trên production rồi phát hiện CI/codegen cần introspection và mở lại vô điều kiện.** Chính sách tốt đi cùng phương án cung cấp schema có kiểm soát.
+**Do not disable hastily in production only to discover CI/codegen broke and reopen it unconditionally.** Good policies include controlled schema delivery.
 
-## 45. Ghi nhớ
+## 45. Key Takeaways
 
-- **GraphQL introspection** cho phép khám phá **metadata schema**, không trực tiếp đọc dữ liệu nghiệp vụ. Hai meta-fields chính là `__schema` và `__type`; `__typename` có mục đích client/runtime khác và cần được đánh giá riêng.
-- **Introspection policy là lựa chọn theo audience và use case.** Public developer API có thể chủ động bật; backend private có thể hạn chế hoặc cho tooling principal được xác thực.
-- **Tắt introspection không phải access control.** Resolver phải kiểm principal, tenant, resource và field; schema phải được tối thiểu hóa.
-- **Đừng chặn bằng raw string search.** Dùng GraphQL parser/schema validation rule hoặc cơ chế framework phù hợp, test aliases, fragments, directives và multi-operation.
-- **Apollo/graphql-js settings phải được kiểm trên transport thật**, không chỉ bằng cờ môi trường hoặc ẩn GraphiQL UI.
-- **Operation allowlist khác automatic persisted queries.** Cache hash không tự ngăn ad-hoc introspection nếu còn đường đăng ký document mới.
-- **Federation metadata, errors, schema artifacts và cache** là các đường khám phá khác có thể tồn tại ngoài standard introspection.
-- **Cho phép introspection vẫn cần cost/rate limits**, còn cấm introspection vẫn cần SQL/NoSQL safe APIs, authorization và contextual output protection.
-- Cách làm bền vững là **schema tối thiểu + policy đúng caller + enforcement theo AST/server + tooling path phù hợp + regression tests end-to-end**.
+- **GraphQL introspection** discovers **schema metadata**, not business data directly. The two main meta-fields are `__schema` and `__type`; `__typename` serves different client/runtime needs and should be evaluated separately.
+- **Introspection policy depends on audience and use case.** Public developer APIs may intentionally enable it; private backends may restrict it or permit authenticated tooling principals.
+- **Disabling introspection is not access control.** Resolvers must verify principal, tenant, resource, and field; schemas should be minimized.
+- **Never block via raw string search.** Use a GraphQL parser and schema validation rules or framework equivalents, and test aliases, fragments, directives, and multi-operation documents.
+- **Apollo/`graphql-js` settings must be verified on real transports**, not merely via environment flags or hiding GraphiQL UIs.
+- **Operation allowlists differ from Automatic Persisted Queries.** Hash caches do not prevent ad-hoc introspection if clients can still register new documents.
+- **Federation metadata, errors, schema artifacts, and caches** are other discovery channels beyond standard introspection.
+- **Allowing introspection still needs cost/rate limits**, while disabling introspection still requires safe SQL/NoSQL APIs, authorization, and contextual output protection.
+- The durable approach is **minimal schema + caller-appropriate policy + AST/server enforcement + appropriate tooling path + end-to-end regression tests**.

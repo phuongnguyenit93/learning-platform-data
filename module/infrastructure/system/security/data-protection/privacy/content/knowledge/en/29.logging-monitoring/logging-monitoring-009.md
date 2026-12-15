@@ -1,57 +1,57 @@
-# Cảnh báo truy cập bất thường
+# Alerting on anomalous access
 
-Trong hệ thống xử lý dữ liệu cá nhân, việc **ghi nhật ký** giúp trả lời câu hỏi “ai đã làm gì, khi nào, trên dữ liệu nào”; còn **cảnh báo truy cập bất thường** giúp phát hiện sớm hành vi có thể vượt quá mục đích sử dụng, quyền được cấp hoặc mức độ truy cập thông thường. Đây là một phần của chương **Nhật ký và giám sát** và trực tiếp hỗ trợ bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu: từ thiết kế quyền truy cập theo mục đích, giám sát việc chia sẻ, cho đến điều tra sự cố và kiểm soát lưu giữ thông tin.
+In systems processing personal data, **logging** helps answer "who did what, when, and to which data"; while **alerting on anomalous access** enables early detection of behaviors that may exceed intended use, granted permissions, or normal access patterns. This is part of the **Logging and Monitoring** chapter and directly supports privacy protection across the entire data lifecycle: from purpose-based access design and sharing oversight to incident investigation and retention control.
 
-Mục tiêu của bài học là giúp người học:
+The goal of this lesson is to help learners:
 
-1. Nhận diện dấu hiệu truy cập dữ liệu cá nhân đáng nghi trong bối cảnh nghiệp vụ cụ thể.
-2. Thiết kế tín hiệu, quy tắc và ngưỡng cảnh báo dựa trên rủi ro thay vì chỉ dựa vào số lượng truy cập.
-3. Xử lý cảnh báo theo một quy trình có bằng chứng, có người chịu trách nhiệm và có biện pháp phù hợp.
-4. Áp dụng **Privacy by Design** cho chính hệ thống giám sát: nhật ký đủ dùng để phát hiện sự cố nhưng không trở thành kho dữ liệu cá nhân thứ hai.
+1. Recognize suspicious personal data access indicators within specific business contexts.
+2. Design signals, rules, and alert thresholds based on risk rather than access volume alone.
+3. Handle alerts through an evidence-backed workflow with accountable owners and appropriate mitigations.
+4. Apply **Privacy by Design** to the monitoring system itself: logs sufficient to detect incidents without becoming a secondary personal data repository.
 
-## 1. Khi nào một lượt truy cập là “bất thường”?
+## 1. When is an access "anomalous"?
 
-Một lượt truy cập cần được xem xét khi **lệch đáng kể so với hành vi dự kiến hoặc vi phạm ràng buộc đã được xác định**. Hai nhóm này không đồng nhất:
+An access warrants review when it **deviates significantly from expected behavior or violates a defined constraint**. These two categories are not identical:
 
-- **Vi phạm chính sách rõ ràng:** tài khoản đã thu hồi quyền vẫn đọc dữ liệu; nhân viên truy cập hồ sơ ngoài phạm vi công việc; dịch vụ gọi API trái mục đích đã đăng ký; xuất dữ liệu khi không có phê duyệt bắt buộc.
-- **Bất thường theo ngữ cảnh:** tài khoản thường chỉ đọc vài hồ sơ mỗi giờ bỗng truy xuất hàng nghìn hồ sơ; xuất hiện nhiều lần tải dữ liệu vào giờ lạ; một tài khoản đổi thiết bị, mạng nguồn, rồi bắt đầu đọc dữ liệu nhạy cảm với tốc độ cao.
+- **Clear policy violations:** an account with revoked permissions still reads data; an employee accesses profiles outside job scope; a service calls APIs outside its registered purpose; data is exported without mandatory approval.
+- **Contextual anomalies:** an account that normally reads a few profiles per hour suddenly pulls thousands; multiple data downloads occur at unusual hours; an account switches device and source network, then begins reading sensitive data at high velocity.
 
-“Bất thường” **không tự động đồng nghĩa với xâm nhập hay vi phạm quyền riêng tư**. Ví dụ, nhân viên hỗ trợ khách hàng có thể xử lý lượng yêu cầu tăng đột biến khi hệ thống gặp sự cố. Cảnh báo là tín hiệu để kiểm tra **danh tính, quyền, mục đích, phạm vi và bằng chứng phê duyệt** trước khi kết luận.
+"Anomalous" **does not automatically mean intrusion or privacy breach**. For instance, a customer support agent might handle a spike in requests during a system outage. An alert is a signal to verify **identity, permissions, purpose, scope, and approval evidence** before drawing conclusions.
 
-Về mặt kiến trúc, một cơ chế phát hiện thường có luồng:
+Architecturally, a detection mechanism typically follows this flow:
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng, API, IAM, kho dữ liệu] --> B[Nhật ký có cấu trúc]
-    B --> C[Chuẩn hóa và bảo vệ dữ liệu log]
-    C --> D[Quy tắc và phân tích hành vi]
-    D --> E[Chấm điểm, khử trùng lặp]
-    E --> F[Cảnh báo và phân công xử lý]
-    F --> G[Điều tra, ứng phó, cải tiến]
-    G -. Phản hồi về ngưỡng .-> D
+    A[Apps, APIs, IAM, data stores] --> B[Structured logs]
+    B --> C[Normalize and protect log data]
+    C --> D[Rules and behavioral analytics]
+    D --> E[Scoring, deduplication]
+    E --> F[Alerts and triage assignment]
+    F --> G[Investigation, response, improvement]
+    G -. Feedback on thresholds .-> D
 ```
 
-Hệ thống phải đủ khả năng liên kết hành vi với một chủ thể có trách nhiệm, nhưng danh tính chi tiết chỉ nên được giải mã khi người xử lý có thẩm quyền và có lý do phù hợp.
+The system must be able to link behavior to an accountable subject, yet detailed identities should only be unmasked when responders hold proper authority and valid justification.
 
-## 2. Các dấu hiệu cần giám sát
+## 2. Signals to monitor
 
-| Nhóm tín hiệu | Ví dụ cần cảnh báo | Điều cần đối chiếu trước khi kết luận |
+| Signal category | Example alert triggers | What to verify before concluding |
 |---|---|---|
-| **Khối lượng và tốc độ** | Một tài khoản đọc số lượng hồ sơ lớn bất thường trong 5–15 phút; xuất dữ liệu liên tục. | Công việc được giao, chiến dịch hợp lệ, lô đồng bộ đã đăng ký, quy mô dữ liệu thông thường. |
-| **Phạm vi dữ liệu** | Truy cập nhóm hồ sơ ngoài khách hàng/đơn vị được phân công; đọc dữ liệu có mức nhạy cảm cao hơn vai trò. | Chính sách ABAC/RBAC, quyền truy cập tạm thời, trường hợp xử lý khẩn cấp có kiểm soát. |
-| **Thời điểm và vị trí** | Đọc lượng lớn dữ liệu ngoài ca làm việc hoặc từ mạng/thiết bị hiếm gặp. | Ca trực, công tác, kết nối VPN, thay đổi hạ tầng; không suy luận vi phạm chỉ từ địa lý. |
-| **Tài khoản và xác thực** | Nhiều lần thất bại rồi đăng nhập thành công; phiên mới không có bước xác thực bổ sung cần thiết. | Sự cố đăng nhập, chính sách MFA, thay đổi mật khẩu, trạng thái phiên và thiết bị. |
-| **Đặc quyền** | Nâng quyền ngay trước khi xem/tải dữ liệu nhạy cảm; dùng tài khoản kỹ thuật để đọc hàng loạt. | Phiếu thay đổi, phê duyệt, quyền khẩn cấp, chủ sở hữu tài khoản dịch vụ. |
-| **Mục đích và chia sẻ** | Mục đích ghi nhận trong truy vấn không phù hợp với tác vụ; tải dữ liệu rồi chuyển sang đích bên ngoài chưa được cho phép. | Phân loại dữ liệu, mục đích đã công bố, hợp đồng xử lý dữ liệu, danh sách đích được phê duyệt. |
-| **Sau thay đổi quyền** | Đọc dữ liệu sau khi nghỉ việc, hết hạn quyền tạm thời hoặc bị thu hồi vai trò. | Đồng bộ danh tính có trễ, thời điểm hiệu lực chính sách, tài khoản dùng chung còn tồn tại. |
+| **Volume and velocity** | An account reads an unusually high number of profiles in 5–15 minutes; continuous data exports. | Assigned tasks, valid campaigns, registered sync batches, normal data scale. |
+| **Data scope** | Accessing profiles outside assigned customers/units; reading data more sensitive than role permits. | ABAC/RBAC policies, temporary access grants, controlled emergency handling. |
+| **Timing and location** | Bulk data reads outside shift hours or from rare networks/devices. | On-call shifts, travel, VPN connections, infra changes; never infer violation from geography alone. |
+| **Account and authentication** | Multiple failures followed by successful login; new session lacking required step-up auth. | Login outages, MFA policies, password resets, session and device states. |
+| **Privileges** | Privilege elevation right before viewing/downloading sensitive data; service account used for bulk reads. | Change tickets, approvals, emergency rights, service account owners. |
+| **Purpose and sharing** | Query-logged purpose mismatches the task; downloading data then sending to an unapproved external destination. | Data classification, disclosed purposes, data processing agreements, approved destination lists. |
+| **Post-permission changes** | Data reads after offboarding, temporary grant expiration, or role revocation. | Identity sync lag, policy effective timestamps, lingering shared accounts. |
 
-Một tín hiệu đơn lẻ thường yếu. **Chuỗi sự kiện có quan hệ nhân quả** đáng tin hơn, chẳng hạn: đăng nhập từ thiết bị mới → yêu cầu cấp quyền nhạy cảm → truy cập hàng loạt → xuất tệp. Cần tương quan theo tài khoản, phiên, vai trò, tài nguyên, mục đích và khoảng thời gian.
+A single isolated signal is often weak. **Causally linked event sequences** are far more reliable, such as: login from a new device → request for sensitive privilege → bulk access → file export. Correlate across account, session, role, resource, purpose, and time window.
 
-## 3. Thu thập sự kiện đủ dùng để phát hiện
+## 3. Collecting sufficient events for detection
 
-Nguồn dữ liệu thường bao gồm hệ thống quản lý danh tính (IAM/SSO), nhật ký ứng dụng và API, cơ sở dữ liệu, kho đối tượng, hệ thống xuất báo cáo và cổng chia sẻ. Mọi nguồn nên dùng chung **thời gian UTC**, định danh tương quan và định nghĩa sự kiện nhất quán.
+Data sources typically include identity management (IAM/SSO), application and API logs, databases, object stores, report export systems, and sharing gateways. All sources should share **UTC time**, correlation IDs, and consistent event definitions.
 
-Ví dụ một sự kiện đã giảm thiểu dữ liệu nhạy cảm:
+Example event with minimized sensitive data:
 
 ```json
 {
@@ -73,45 +73,45 @@ Ví dụ một sự kiện đã giảm thiểu dữ liệu nhạy cảm:
 }
 ```
 
-Trong ví dụ này, `actor_token` là mã định danh được bảo vệ để liên kết sự kiện, không phải tên hay email. `case_reference` là mã tham chiếu nghiệp vụ, không đưa nội dung vụ việc vào log. Không ghi nội dung hồ sơ, mật khẩu, token xác thực, dữ liệu biểu mẫu hoặc bản sao kết quả truy vấn. Nếu cần điều tra danh tính thật, phải đi qua cơ chế ánh xạ có phân quyền, ghi nhận lượt tra cứu và lý do truy cập.
+In this example, `actor_token` is a protected identifier used to correlate events, not a name or email. `case_reference` is a business reference ID, keeping case contents out of logs. Do not log profile contents, passwords, auth tokens, form inputs, or copies of query results. If investigating the real identity is required, go through an authorized mapping mechanism that logs lookups and access reasons.
 
-Các trường quan trọng cần kiểm tra trước khi triển khai gồm:
+Key fields to verify before deployment include:
 
-- **Ai và qua đường nào:** actor, vai trò, tài khoản dịch vụ, phiên, phương thức xác thực, kết quả phân quyền.
-- **Đã làm gì:** loại hành động (`read`, `search`, `export`, `share`, `update`), số bản ghi hoặc đối tượng tác động, thành công/thất bại.
-- **Với dữ liệu nào:** loại tài nguyên, mức nhạy cảm, phạm vi nghiệp vụ; chỉ dùng định danh đối tượng khi thật cần thiết.
-- **Vì mục đích gì:** mã mục đích, mã tác vụ/phiếu phê duyệt và quy tắc áp dụng nếu hệ thống có quản lý theo mục đích.
-- **Trong ngữ cảnh nào:** thời gian, mức tin cậy thiết bị, loại mạng nguồn, dấu vết liên kết giữa các dịch vụ.
+- **Who and via what path:** actor, role, service account, session, authentication method, authorization result.
+- **What action:** action type (`read`, `search`, `export`, `share`, `update`), affected record/object count, success/failure.
+- **Which data:** resource type, sensitivity tier, business scope; use object IDs only when strictly needed.
+- **For what purpose:** purpose code, task/approval ticket ID, and applied policy if purpose-based governance exists.
+- **In what context:** timestamp, device trust level, source network class, cross-service correlation trails.
 
-Chất lượng phát hiện phụ thuộc vào độ đầy đủ của log: nếu chỉ ghi “đăng nhập thành công” thì không thể phát hiện truy xuất hàng loạt hồ sơ sau đăng nhập. Ngược lại, thu thập toàn bộ nội dung hồ sơ để giám sát là không cần thiết và làm tăng rủi ro riêng tư.
+Detection quality depends on log completeness: logging only "login succeeded" cannot detect post-login bulk profile scraping. Conversely, collecting entire profile contents for monitoring is unnecessary and heightens privacy risk.
 
-## 4. Thiết kế quy tắc cảnh báo theo rủi ro
+## 4. Designing risk-based alert rules
 
-### 4.1. Thiết lập đường cơ sở có ngữ cảnh
+### 4.1. Establishing context-aware baselines
 
-Thống kê hành vi bình thường theo **vai trò, nhóm công việc, loại dữ liệu, giờ làm việc, tài khoản người hay tài khoản dịch vụ** và tính mùa vụ. Có thể dùng trung vị, phân vị cao hoặc phân phối lịch sử theo các cửa sổ thời gian. Nên so sánh đồng thời:
+Compute normal behavior statistics by **role, job function, data type, business hours, human vs. service account**, and seasonality. Use medians, high percentiles, or historical distributions across time windows. Compare simultaneously against:
 
-- **Với chính tài khoản đó:** tài khoản A thường đọc 5–20 hồ sơ/giờ, nay đọc 600 hồ sơ trong 10 phút.
-- **Với nhóm tương đương:** công việc của A có thực sự khác những người cùng vai trò và phạm vi trách nhiệm?
-- **Với chính sách cứng:** dù số lượng nhỏ, đọc hồ sơ không được phân quyền vẫn cần ghi nhận và có thể cảnh báo mức cao.
+- **The account itself:** account A normally reads 5–20 profiles/hour, now reads 600 profiles in 10 minutes.
+- **Peer group:** does A's work genuinely differ from peers sharing the same role and scope?
+- **Hard policies:** even at low volume, reading unauthorized profiles must be logged and may trigger a high-severity alert.
 
-Đường cơ sở phải được cập nhật khi có thay đổi được phê duyệt, nhưng không nên để dữ liệu của một đợt truy cập đáng nghi tự động biến thành “bình thường”. Lưu lịch sử cấu hình để sau này biết một cảnh báo được đánh giá theo quy tắc nào.
+Baselines must be updated upon approved changes, yet suspicious access spikes should never automatically become "normal." Keep configuration history so investigators later know which rule version evaluated an alert.
 
-### 4.2. Kết hợp nhiều tín hiệu
+### 4.2. Combining multiple signals
 
-Ví dụ minh họa về **điểm rủi ro** của một chuỗi hành vi trong khoảng 10 phút:
+Illustrative example of **risk scoring** for an activity sequence within 10 minutes:
 
-| Tín hiệu | Điểm minh họa |
+| Signal | Illustrative score |
 |---|---:|
-| Số hồ sơ truy cập vượt ngưỡng lịch sử của vai trò | +30 |
-| Có hành động xuất hàng loạt dữ liệu nhạy cảm | +25 |
-| Thiết bị hoặc mạng nguồn không quen thuộc | +15 |
-| Vừa nâng quyền hoặc cấp quyền tạm thời | +20 |
-| Không có tham chiếu nghiệp vụ/phê duyệt hợp lệ khi bắt buộc | +25 |
+| Accessed profile count exceeds role's historical threshold | +30 |
+| Bulk export of sensitive data occurred | +25 |
+| Unfamiliar device or source network | +15 |
+| Recent privilege escalation or temporary access grant | +20 |
+| Missing required valid business/approval reference | +25 |
 
-Có thể gắn **mức cao** khi điểm từ 70 trở lên, **mức trung bình** khi từ 40 đến dưới 70; đồng thời đặt một số điều kiện chính sách cứng thành cảnh báo ngay, không chờ cộng điểm. Đây **chỉ là con số để học cách thiết kế**: đội vận hành phải hiệu chỉnh bằng dữ liệu, mức nhạy cảm và khả năng xử lý thực tế. Tránh cộng nhiều lần những tín hiệu vốn chỉ là hai cách mô tả cùng một hành vi.
+A **high** severity can trigger at 70+ points and **medium** from 40 to under 70, while hard policy violations trigger immediate alerts without waiting for score accumulation. These are **only numbers for learning design concepts**: operations teams must calibrate them with real data, sensitivity levels, and response capacity. Avoid double-counting signals that merely describe the same behavior twice.
 
-Ví dụ quy tắc mô tả cho một hệ thống giám sát, không phụ thuộc sản phẩm SIEM cụ thể:
+Example descriptive rule for a monitoring system, independent of any specific SIEM product:
 
 ```yaml
 rule_id: unusual-personal-data-bulk-read
@@ -128,82 +128,82 @@ deduplicate_for: 30m
 notify: [security_on_call, privacy_response_owner]
 ```
 
-Các điều kiện ở trên là **mã giả để minh họa ý tưởng**. Trong triển khai thật, `role_baseline_p99` phải được tính từ dữ liệu đủ chất lượng, `approved_bulk_job` phải xác minh bằng sổ đăng ký công việc hoặc phê duyệt thực tế; thiếu phê duyệt không được tự coi là đã có phê duyệt. Ngưỡng `100` và cửa sổ `10m` chỉ để thử nghiệm, không phải chuẩn bắt buộc.
+The conditions above are **pseudocode to illustrate the concept**. In real implementations, `role_baseline_p99` must come from quality-checked data, and `approved_bulk_job` must be verified against an actual job registry or approval; missing approval must never be treated as approved. The `100` threshold and `10m` window are illustrative only, not mandatory standards.
 
-### 4.3. Giảm nhiễu và ưu tiên đúng việc
+### 4.3. Reducing noise and prioritizing properly
 
-- **Khử trùng lặp:** gom các sự kiện cùng nguyên nhân và tài khoản thành một vụ việc; giữ lại số lần lặp, thời điểm đầu/cuối và diễn tiến.
-- **Ngoại lệ có kiểm soát:** các đợt chuyển dữ liệu hoặc sao lưu đã đăng ký phải có chủ sở hữu, phạm vi, lịch và ngày hết hạn ngoại lệ. Tránh miễn trừ vĩnh viễn theo tên tài khoản.
-- **Phân mức nghiêm trọng:** ưu tiên truy cập trái quyền, xuất dữ liệu nhạy cảm, vượt ranh giới mục đích và dấu hiệu chiếm quyền; dùng khối lượng truy cập làm tín hiệu bổ trợ.
-- **Xử lý thiếu log:** khi nguồn nhật ký ngừng gửi, đồng hồ sai lệch hoặc cơ chế phát hiện bị vô hiệu, phát cảnh báo về **khoảng trống giám sát**.
-- **Cải tiến có phản hồi:** người điều tra đánh dấu kết quả (đã xác nhận, hợp lệ, chưa đủ chứng cứ), giúp hiệu chỉnh luật mà không làm mất lịch sử.
+- **Deduplication:** group events sharing the same root cause and account into one case, retaining repeat counts, start/end timestamps, and progression.
+- **Controlled exceptions:** registered data transfers or backups must have an owner, scope, schedule, and exception expiry date. Avoid permanent account-level exemptions.
+- **Severity tiering:** prioritize unauthorized access, sensitive data exports, purpose-boundary crossings, and account takeover signs; use access volume as a supporting signal.
+- **Handling missing logs:** when log sources go silent, clocks drift, or detection stops, fire an alert for **monitoring blind spots**.
+- **Feedback-driven tuning:** investigators mark outcomes (confirmed, legitimate, inconclusive), helping tune rules without losing history.
 
-## 5. Từ cảnh báo đến ứng phó
+## 5. From alert to response
 
-Mỗi cảnh báo cần có **thông tin hành động được**, không chỉ một dòng “tài khoản bất thường”. Một bản ghi cảnh báo nên chứa: mã cảnh báo, thời điểm và cửa sổ phát hiện, quy tắc và phiên bản, mức độ nghiêm trọng, tín hiệu làm phát sinh, mã chủ thể/tài nguyên đã tối thiểu hóa, tham chiếu sự kiện, người tiếp nhận và trạng thái xử lý.
+Every alert needs **actionable information**, not just a line saying "anomalous account." An alert record should include: alert ID, timestamp and detection window, rule and version, severity, triggering signals, minimized subject/resource IDs, event references, assignee, and handling status.
 
-Quy trình xử lý thực tế:
+Practical handling workflow:
 
-| Bước | Hành động cần thực hiện | Dấu vết cần lưu |
+| Step | Actions to take | Trail to preserve |
 |---|---|---|
-| **1. Tiếp nhận và phân loại** | Kiểm tra độ tin cậy của nguồn log; xác định dữ liệu bị tác động, rủi ro và mức ưu tiên. | Mã vụ việc, thời điểm, người phụ trách, lý do phân mức. |
-| **2. Xác minh ngữ cảnh** | Đối chiếu nhiệm vụ, quyền tại thời điểm xảy ra, mục đích, phiếu phê duyệt, thay đổi tài khoản, nhật ký đăng nhập và xuất dữ liệu. | Liên kết đến bằng chứng đã bảo vệ, quyết định sơ bộ. |
-| **3. Khoanh vùng theo mức rủi ro** | Với dấu hiệu nghiêm trọng, thu hồi phiên, tạm khóa thông tin xác thực, chặn đường xuất dữ liệu hoặc thu hẹp quyền theo quy trình sự cố. | Ai phê duyệt, hành động, thời điểm, tác động nghiệp vụ. |
-| **4. Điều tra và phối hợp** | Xác định số lượng, loại dữ liệu, phạm vi truy cập và khả năng chia sẻ trái phép; phối hợp an ninh, chủ sở hữu dữ liệu và bộ phận phụ trách quyền riêng tư. | Dòng thời gian, bằng chứng, đánh giá tác động, quyết định thông báo nếu cần. |
-| **5. Khép lại và cải tiến** | Phân loại kết quả, sửa nguyên nhân gốc (quyền quá rộng, thiếu kiểm tra mục đích, lỗ hổng kiểm soát), thử lại quy tắc phát hiện. | Kết luận, hành động khắc phục, người xác nhận, ngày theo dõi lại. |
+| **1. Triage and classify** | Verify log source reliability; identify impacted data, risk, and priority. | Case ID, timestamp, owner, severity rationale. |
+| **2. Verify context** | Cross-check duties, permissions at event time, purpose, approvals, account changes, login logs, and data exports. | Links to protected evidence, preliminary decision. |
+| **3. Contain by risk level** | For severe signs, revoke sessions, suspend credentials, block export paths, or narrow rights per incident playbook. | Approver, action, timestamp, business impact. |
+| **4. Investigate and coordinate** | Determine volume, data categories, access scope, and potential unauthorized sharing; coordinate security, data owners, and privacy leads. | Timeline, evidence, impact assessment, notification decision if needed. |
+| **5. Close and improve** | Classify outcome, fix root cause (overly broad rights, missing purpose checks, control gaps), re-test detection rules. | Conclusion, remediations, verifier, follow-up review date. |
 
-Việc khóa tài khoản hoặc cắt phiên tự động có thể gây gián đoạn dịch vụ. Chỉ tự động thực thi các biện pháp đã được đánh giá rủi ro, kiểm thử và phê duyệt; còn lại cần cơ chế xác nhận theo mức độ nghiêm trọng. Mọi bước điều tra, bao gồm truy cập dữ liệu nhận dạng để xác minh, cũng phải được ghi nhật ký.
+Automatically locking accounts or terminating sessions can disrupt legitimate services. Automate only mitigations that have been risk-assessed, tested, and approved; otherwise require confirmation scaled to severity. Every investigative step, including unmasking identities for verification, must also be logged.
 
-Khi có khả năng xảy ra sự cố dữ liệu cá nhân, sử dụng quy trình ứng phó và đánh giá nghĩa vụ thông báo theo quy định áp dụng. Không xác nhận “rò rỉ dữ liệu” chỉ vì quy tắc phát hiện được kích hoạt; nhưng cũng không bỏ qua cảnh báo chỉ vì bước đầu chưa chứng minh được truy xuất trái phép.
+When a personal data incident is possible, follow incident response procedures and assess notification duties under applicable regulations. Never declare a "data breach" merely because a detection rule fired; equally, never dismiss an alert simply because initial checks have not yet proven unauthorized exfiltration.
 
-## 6. Privacy by Design cho chính hệ thống giám sát
+## 6. Privacy by Design for the monitoring system itself
 
-Hệ thống cảnh báo có thể làm lộ thêm thông tin nếu gửi trực tiếp dữ liệu cá nhân vào email, công cụ chat hoặc bảng điều khiển công khai. Các kiểm soát cần được thiết kế ngay từ đầu:
+Alerting systems can leak additional data if they send personal data directly into emails, chat tools, or public dashboards. Controls must be designed in from the start:
 
-1. **Giảm thu thập:** ưu tiên metadata truy cập và mã loại dữ liệu; không chép nội dung hồ sơ hoặc kết quả truy vấn vào log.
-2. **Giới hạn mục đích:** dùng log cho bảo mật, phát hiện bất thường, kiểm toán và điều tra theo mục đích đã xác định; kiểm soát việc sử dụng lại để theo dõi hành vi cá nhân ngoài phạm vi phù hợp.
-3. **Giảm khả năng nhận dạng:** sử dụng mã đại diện hoặc mã hóa danh tính có kiểm soát. Dữ liệu đã giả danh vẫn có thể là dữ liệu cá nhân nếu còn khả năng liên kết để nhận dạng.
-4. **Phân quyền và bảo mật:** giới hạn người xem log, cảnh báo và ánh xạ danh tính; mã hóa khi truyền/lưu; quản lý khóa và ghi nhận lịch sử truy cập log.
-5. **Bảo toàn bằng chứng:** giữ tính toàn vẹn nhật ký, đồng bộ thời gian, hạn chế sửa/xóa trái phép; quy định ai được trích xuất chứng cứ và cách chuyển giao.
-6. **Lưu giữ có thời hạn:** xác định thời hạn theo mục đích, nhu cầu điều tra và quy định áp dụng; có cơ chế xóa/ẩn dữ liệu hết hạn và xử lý ngoại lệ lưu giữ chứng cứ.
-7. **Minh bạch và đánh giá tác động:** mô tả hoạt động ghi log/giám sát trong tài liệu quản trị phù hợp; xem xét tác động riêng tư nếu mở rộng dữ liệu thu thập, kết hợp nhiều nguồn hoặc triển khai phân tích hành vi sâu.
+1. **Collection minimization:** favor access metadata and data category codes; never copy profile contents or query results into logs.
+2. **Purpose limitation:** use logs for security, anomaly detection, auditing, and investigation per defined purposes; control reuse for off-scope individual employee monitoring.
+3. **Reduced identifiability:** use surrogate tokens or controlled identity encryption. Pseudonymized data can still constitute personal data if linkable for identification.
+4. **Access control and security:** restrict viewers of logs, alerts, and identity mappings; encrypt in transit/at rest; manage keys and audit log access history.
+5. **Evidence preservation:** maintain log integrity, synchronize clocks, prevent unauthorized edits/deletes; define who extracts evidence and chain-of-custody procedures.
+6. **Time-limited retention:** set durations by purpose, investigative needs, and applicable regulations; implement automated deletion/masking on expiration and govern legal holds.
+7. **Transparency and impact assessment:** describe logging/monitoring in appropriate governance records; assess privacy impact when expanding collected data, combining sources, or deploying deep behavioral analytics.
 
-Kênh thông báo nên chuyển **mã cảnh báo + mức độ + đường dẫn tới giao diện được phân quyền**. Không gửi tên khách hàng, số định danh, ảnh chụp hồ sơ hoặc các trường nhạy cảm trong nội dung thông báo. Mỗi lần mở chi tiết hay giải mã danh tính cần được kiểm soát.
+Notification channels should transmit **alert ID + severity + link to a role-restricted UI**. Never send customer names, ID numbers, profile screenshots, or sensitive fields in notification bodies. Every detail expansion or identity unmasking must be controlled.
 
-## 7. Tình huống thực hành
+## 7. Practical scenario
 
-**Bối cảnh:** nhóm chăm sóc khách hàng có quyền đọc hồ sơ của khách hàng được giao khi xử lý yêu cầu hợp lệ. Một tài khoản thường đọc khoảng 20 hồ sơ/ngày. Trong 10 phút, tài khoản đọc 420 hồ sơ thuộc nhiều khu vực, xuất một tệp dữ liệu và phiên đăng nhập xuất phát từ thiết bị chưa từng thấy.
+**Context:** a customer care team has permission to read assigned customer profiles when handling valid requests. One account typically reads about 20 profiles/day. Within 10 minutes, the account reads 420 profiles across multiple regions, exports a data file, and its login session comes from a never-before-seen device.
 
-**Phân tích từng lớp:**
+**Layered analysis:**
 
-1. Quy tắc về khối lượng và thiết bị mới kích hoạt; hành động xuất dữ liệu làm tăng mức ưu tiên.
-2. Người trực xác minh phiên đăng nhập, thời điểm cấp quyền, phạm vi khách hàng được giao và mã tác vụ/phê duyệt của lượt xuất.
-3. Nếu hệ thống xác nhận đây là công việc đối soát đã được phê duyệt với phạm vi đúng, đánh dấu truy cập hợp lệ; cân nhắc đăng ký công việc để tránh lặp cảnh báo mà không miễn trừ toàn bộ tài khoản.
-4. Nếu không có mục đích hợp lệ hoặc xuất vượt phạm vi, kích hoạt quy trình ứng phó, bảo toàn bằng chứng, giới hạn truy cập theo mức rủi ro và phối hợp đánh giá tác động riêng tư.
+1. Volume and new-device rules trigger; the export action elevates priority.
+2. The responder verifies the login session, permission grant timing, assigned customer scope, and task/approval ID for the export.
+3. If confirmed as an approved reconciliation job within proper scope, mark the access legitimate; consider registering the job type to avoid repeat alerts without exempting the whole account.
+4. If no valid purpose exists or the export exceeded scope, trigger incident response, preserve evidence, restrict access according to risk, and coordinate a privacy impact assessment.
 
-**Điểm mấu chốt:** nhiều hồ sơ bị truy cập chưa chứng minh dữ liệu đã bị tiết lộ; còn việc đăng nhập thành công cũng không chứng minh các thao tác sau đó đúng mục đích. Cần xem xét **chuỗi hành động, chính sách và bằng chứng nghiệp vụ**.
+**Key takeaway:** many accessed profiles alone do not prove data was disclosed; likewise, a successful login does not prove subsequent actions match the authorized purpose. You must examine **action chains, policies, and business evidence**.
 
-## 8. Đo hiệu quả và vận hành bền vững
+## 8. Measuring effectiveness and sustainable operations
 
-Cần theo dõi cả chất lượng phát hiện lẫn chất lượng xử lý:
+Track both detection quality and response quality:
 
-| Chỉ số | Ý nghĩa và cách sử dụng |
+| Metric | Meaning and usage |
 |---|---|
-| **Độ bao phủ nhật ký** | Tỷ lệ luồng truy cập dữ liệu quan trọng phát ra sự kiện có đủ trường cần thiết; đo riêng các nguồn thiếu hoặc lỗi. |
-| **Độ trễ phát hiện** | Thời gian từ hành vi đầu tiên có thể phát hiện đến khi cảnh báo được tạo; dùng để xem có đáp ứng nhu cầu bảo vệ dữ liệu hay không. |
-| **Thời gian xác minh/ứng phó** | Thời gian từ cảnh báo đến khi có người xác minh, và đến khi hoàn thành hành động khoanh vùng thích hợp. |
-| **Tỷ lệ cảnh báo hữu ích** | Số cảnh báo có căn cứ cần hành động chia cho số cảnh báo đã được phân loại; phân tích theo từng quy tắc để giảm nhiễu. |
-| **Ca bỏ sót qua mô phỏng** | Tỷ lệ kịch bản truy cập trái phép được diễn tập nhưng quy tắc không phát hiện; dùng để tìm khoảng trống mà chỉ nhìn cảnh báo hiện có không thấy được. |
-| **Mức tuân thủ lưu giữ và truy cập log** | Số trường hợp truy cập log sai quyền, cảnh báo chứa dữ liệu thừa, log hết hạn chưa được xử lý. |
+| **Log coverage** | Share of critical data access flows emitting events with all required fields; measure missing or failing sources separately. |
+| **Detection latency** | Time from first detectable behavior to alert creation; verifies whether data protection needs are met. |
+| **Verification/response time** | Time from alert to human triage, and to completing appropriate containment actions. |
+| **Actionable alert rate** | Justified alerts requiring action divided by triaged alerts; analyze per rule to cut noise. |
+| **Missed cases via simulation** | Share of simulated unauthorized access scenarios missed by rules; uncovers blind spots invisible from existing alerts alone. |
+| **Log retention and access compliance** | Incidents of unauthorized log access, alerts carrying excess data, or expired logs left unprocessed. |
 
-Trước khi mở rộng triển khai, thử quy tắc bằng các trường hợp **đáng ngờ** (đọc ngoài phạm vi, truy xuất hàng loạt, nâng quyền rồi xuất dữ liệu) và **hợp lệ nhưng dễ gây nhiễu** (ca trực đêm, di chuyển qua VPN, xử lý sự cố, đồng bộ được duyệt). Điều chỉnh ngưỡng, kiểm thử tải, quy trình tiếp nhận và cách hiển thị thông tin tối thiểu trên cảnh báo.
+Before scaling deployment, test rules with **suspicious** cases (out-of-scope reads, bulk extraction, privilege escalation followed by export) and **legitimate but noisy** cases (night shifts, VPN travel, outage response, approved syncs). Tune thresholds, load-test pipelines, and refine triage workflows and minimal alert displays.
 
-### Tự kiểm tra sau bài học
+### Post-lesson self-check
 
-- Quy tắc có gắn truy cập với **vai trò, mục đích, phạm vi dữ liệu và thời điểm** hay chỉ đếm số lần gọi API?
-- Có phát hiện được **vi phạm chính sách cứng** dù khối lượng truy cập thấp không?
-- Có cách xác minh ngoại lệ được phê duyệt mà không bỏ qua mọi hành vi của một tài khoản không?
-- Cảnh báo có người chịu trách nhiệm, bằng chứng, trạng thái và quy trình khép lại không?
-- Nhật ký, bảng điều khiển và kênh gửi thông báo đã tối thiểu hóa dữ liệu cá nhân, hạn chế quyền xem và quy định thời hạn lưu giữ chưa?
+- Do rules tie access to **role, purpose, data scope, and timing**, or merely count API calls?
+- Can **hard policy violations** be detected even when access volume is low?
+- Is there a way to verify approved exceptions without blinding monitoring on an entire account?
+- Do alerts have an accountable owner, evidence, status, and closure workflow?
+- Have logs, dashboards, and notification channels minimized personal data, restricted viewers, and set retention periods?
 
-Một cơ chế cảnh báo có giá trị khi giúp phát hiện đúng rủi ro, đưa người xử lý đến quyết định có căn cứ và lưu lại bằng chứng để cải thiện kiểm soát. Với dữ liệu cá nhân, hiệu quả đó phải luôn đi cùng nguyên tắc **chỉ thu thập và sử dụng thông tin giám sát trong phạm vi cần thiết**.
+An alerting mechanism is valuable when it surfaces real risks, guides responders to evidence-based decisions, and preserves trails to strengthen controls. For personal data, that effectiveness must always pair with the principle of **collecting and using monitoring information strictly within necessary bounds**.

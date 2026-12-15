@@ -1,10 +1,10 @@
-# Canonical tenant context trong xác thực HMAC đa tenant
+# Canonical Tenant Context in Multi-tenant HMAC Authentication
 
-## 1. Vấn đề: chữ ký HMAC đúng nhưng ngữ cảnh tenant sai
+## 1. The Problem: Valid HMAC Signature but Wrong Tenant Context
 
-Một API đa tenant phục vụ nhiều tổ chức trên cùng hạ tầng. Mỗi tổ chức (tenant) có dữ liệu, chính sách, quota và quyền truy cập riêng. Trong hệ thống **HMAC request authentication**, client ký một **canonical request** bằng shared secret; server xác minh chữ ký để xác định ai sở hữu credential. Nhưng **xác minh HMAC thành công chưa tự chứng minh request được phép truy cập tenant nào**.
+A multi-tenant API serves multiple organizations on shared infrastructure. Each organization (tenant) has its own data, policies, quotas, and access permissions. In an **HMAC request authentication** system, the client signs a **canonical request** with a shared secret; the server verifies the signature to determine who owns the credential. However, **successful HMAC verification does not by itself prove that the request is allowed to access a given tenant**.
 
-Ví dụ, ứng dụng `billing-agent-a` chỉ được phép xử lý dữ liệu của tenant A. Request gửi:
+For example, the application `billing-agent-a` is only allowed to process data for tenant A. A request is sent:
 
 ~~~http
 POST /v1/invoices HTTP/1.1
@@ -18,85 +18,85 @@ X-Signature: <base64-hmac-sha256>
 {"invoiceId":"inv-420","amount":180000}
 ~~~
 
-Nếu server chỉ kiểm tra chữ ký với secret của `key-billing-a-07`, sau đó **tin ngay `X-Tenant-Id: tenant-b` để chọn database/schema**, một client thuộc A có thể yêu cầu xử lý dữ liệu B. Ngay cả khi `X-Tenant-Id` đã nằm trong chuỗi HMAC được ký, người sở hữu secret A vẫn có thể ký giá trị `tenant-b`; chữ ký chỉ bảo vệ dữ liệu khỏi bị **sửa đổi trên đường truyền**, không cấp quyền chọn tenant tùy ý.
+If the server only verifies the signature against the secret for `key-billing-a-07`, and then **immediately trusts `X-Tenant-Id: tenant-b` to select the database/schema**, a client belonging to A can request processing of B's data. Even when `X-Tenant-Id` is included in the signed HMAC string, the holder of secret A can still sign the value `tenant-b`; the signature only protects data from **tampering in transit**, and does not grant permission to choose an arbitrary tenant.
 
-**Canonical tenant context** là ngữ cảnh tenant được chuẩn hóa và xác định có cơ sở tin cậy, nhất quán qua các tầng xác thực, phân quyền và xử lý nghiệp vụ. Nó gồm ít nhất:
+**Canonical tenant context** is a standardized and reliably established tenant context that remains consistent across authentication, authorization, and business processing layers. It includes at least:
 
-1. **Tenant được yêu cầu (requested tenant):** giá trị trong path/header/host theo hợp đồng API; lúc nhận request đây chỉ là một **claim**, chưa đáng tin.
-2. **Tenant gắn với credential (credential owner tenant):** quan hệ được registry đáng tin cậy lưu cho key ID/client đã xác thực.
-3. **Tenant được phép (authorized target tenant):** tenant mà principal đã xác thực thực sự có quyền thao tác; thường trùng owner tenant, hoặc khác khi có ủy quyền rõ ràng.
-4. **Tenant hiệu lực (effective tenant):** giá trị chuẩn cuối cùng dùng để chọn dữ liệu, tạo audit, chọn policy và truyền qua các service.
+1. **Requested tenant:** the value in the path/header/host per the API contract; upon receiving the request, this is merely an untrusted **claim**.
+2. **Credential owner tenant:** the relationship stored by a trusted registry for the authenticated key ID/client.
+3. **Authorized target tenant:** the tenant on which the authenticated principal is actually permitted to operate; usually identical to the owner tenant, or different when explicit delegation exists.
+4. **Effective tenant:** the final canonical value used to select data, generate audit logs, select policies, and propagate across services.
 
-Không được đồng nhất bốn khái niệm này trước khi kiểm tra. Điểm mấu chốt: **effective tenant phải được thiết lập từ bằng chứng xác thực cùng quyết định phân quyền**, rồi không bị ghi đè bởi input tùy ý của client ở các tầng sau.
+Do not conflate these four concepts before verification. The key point: **the effective tenant must be established from authentication evidence together with an authorization decision**, and then must not be overwritten by arbitrary client input in subsequent layers.
 
-## 2. Ngữ cảnh tenant có những thuộc tính nào?
+## 2. What Attributes Does a Tenant Context Have?
 
-Một cấu trúc nội bộ tham khảo:
+A reference internal structure:
 
-| Trường | Ví dụ | Nguồn đáng tin cậy / cách dùng |
+| Field | Example | Trusted Source / Usage |
 | --- | --- | --- |
-| tenantId | `tenant-a` | Giá trị canonical đã xác thực và được cho phép |
-| principalId | `billing-agent-a` | Danh tính liên kết với credential trong registry |
-| credentialId | `key-billing-a-07` | Key ID từ request, sau khi tra cứu và xác minh HMAC |
-| credentialOwnerTenant | `tenant-a` | Mapping lưu ở registry, không lấy từ header tự khai |
-| requestedTenant | `tenant-a` | Input người gọi, sau khi kiểm tra định dạng và ràng buộc vào chữ ký |
-| authorizationMode | `OWN_TENANT` | Chính sách được server đánh giá, hoặc `DELEGATED` có grant rõ ràng |
-| requestId | `req-8f1b` | ID phục vụ truy vết, không phải dữ liệu quyết định tenant |
-| canonicalContractVersion | `HMAC-REQUEST-V1` | Hợp đồng ký đã được server phê duyệt |
+| tenantId | `tenant-a` | Authenticated and authorized canonical value |
+| principalId | `billing-agent-a` | Identity associated with the credential in the registry |
+| credentialId | `key-billing-a-07` | Key ID from the request, after lookup and HMAC verification |
+| credentialOwnerTenant | `tenant-a` | Mapping stored in the registry, not taken from self-asserted headers |
+| requestedTenant | `tenant-a` | Caller input, after format validation and binding into the signature |
+| authorizationMode | `OWN_TENANT` | Server-evaluated policy, or `DELEGATED` with an explicit grant |
+| requestId | `req-8f1b` | ID for tracing, not data for deciding the tenant |
+| canonicalContractVersion | `HMAC-REQUEST-V1` | Server-approved signing contract |
 
-Ở thời điểm vừa đọc header, chỉ có **candidate context**. Sau khi kiểm tra chữ ký, trạng thái credential/client, thời hạn, timestamp/nonce và chính sách tenant, mới được tạo **authenticated/authorized tenant context**.
+At the moment headers are first read, there is only a **candidate context**. Only after verifying the signature, credential/client status, validity period, timestamp/nonce, and tenant policy may an **authenticated/authorized tenant context** be created.
 
-Không nên tin tenantId lấy từ:
+Do not trust a tenantId taken from:
 
-- Header `X-Tenant-Id` chưa được xác thực.
-- Query `?tenant=...` hoặc field `tenantId` trong JSON chỉ vì client gửi nó.
-- HTTP Host hoặc subdomain do người gửi điều khiển, nếu chưa đối chiếu với mapping tenant tin cậy.
-- Header `X-Forwarded-Host`, `X-Original-URI`, `X-Authenticated-Tenant` đến trực tiếp từ Internet.
-- Bản ghi cache chỉ được khóa theo key ID khi key ID có thể trùng giữa các tenant hoặc cache thiếu điều kiện namespace.
+- An unauthenticated `X-Tenant-Id` header.
+- A `?tenant=...` query parameter or `tenantId` field in JSON merely because the client sent it.
+- An HTTP Host or subdomain controlled by the sender, unless matched against a trusted tenant mapping.
+- `X-Forwarded-Host`, `X-Original-URI`, or `X-Authenticated-Tenant` headers arriving directly from the Internet.
+- Cache entries keyed only by key ID when key IDs may collide across tenants or the cache lacks namespace conditions.
 
-**Một tenant ID chuẩn** nên là định danh nội bộ ổn định, bất biến về mặt tham chiếu và không chứa dữ liệu có ý nghĩa bảo mật tự thân. Ví dụ có thể dùng UUID chuẩn lowercase hoặc mã ASCII được cấp phát và kiểm soát chặt. Tên hiển thị của tổ chức, domain tùy chỉnh và tên schema không nên dùng thay tenant ID nếu có thể đổi hoặc có nhiều cách viết.
+**A canonical tenant ID** should be a stable internal identifier, referentially immutable, and free of data that carries intrinsic security meaning. For example, a canonical lowercase UUID or a tightly allocated and controlled ASCII code can be used. Organization display names, custom domains, and schema names should not be used in place of a tenant ID if they can change or have multiple representations.
 
-## 3. Xác định tenant trong các mô hình credential
+## 3. Resolving the Tenant Across Credential Models
 
-### 3.1. Credential chỉ thuộc một tenant (mô hình mặc định dễ kiểm soát)
+### 3.1. Single-Tenant Credential (Recommended Default for Easier Control)
 
-Registry gắn mỗi key ID với đúng một principal và tenant sở hữu:
+The registry binds each key ID to exactly one principal and owning tenant:
 
 | key_id | principal_id | owner_tenant | key_state | client_state |
 | --- | --- | --- | --- | --- |
 | key-billing-a-07 | billing-agent-a | tenant-a | ACTIVE | ENABLED |
 | key-billing-b-03 | billing-agent-b | tenant-b | ACTIVE | ENABLED |
 
-Với request khai `X-Key-Id: key-billing-a-07` và `X-Tenant-Id: tenant-b`, server tra credential theo key ID rồi thấy **requested tenant != owner tenant**. Request phải bị từ chối theo chính sách mô hình một tenant, dù chữ ký bằng key A là hoàn toàn chính xác.
+For a request claiming `X-Key-Id: key-billing-a-07` and `X-Tenant-Id: tenant-b`, the server looks up the credential by key ID and finds **requested tenant != owner tenant**. The request must be rejected under the single-tenant model policy, even though the signature with key A is completely valid.
 
-Trong mô hình này, **tenantId hiệu lực = ownerTenant của credential** sau khi HMAC hợp lệ và các điều kiện xác thực thỏa mãn. Trường tenant do client gửi có thể là một thông tin ràng buộc bổ sung và phải khớp; nó **không được dùng để đổi chủ sở hữu**.
+In this model, **effective tenantId = credential's ownerTenant** after the HMAC is valid and all authentication conditions are satisfied. The tenant field sent by the client can serve as an additional binding check and must match; it **must not be used to change the owner**.
 
-Nếu key ID chỉ duy nhất trong phạm vi tenant thay vì duy nhất toàn hệ thống, request có thể cần cặp (tenant ID được khai, key ID) để tìm candidate credential. Khi đó tenant ID được khai **chỉ là chỉ số tra cứu chưa đáng tin**. Phải xác minh HMAC bằng key tìm được, đối chiếu mapping owner tenant, đánh giá trạng thái và chính sách, rồi mới chấp nhận tenant đó. Không được vì đã lookup thành công mà coi tenant là xác thực.
+If a key ID is only unique within a tenant scope rather than globally unique across the system, the request may need the pair (claimed tenant ID, key ID) to locate a candidate credential. In that case, the claimed tenant ID is **only an untrusted lookup index**. The server must verify the HMAC with the located key, cross-check the owner tenant mapping, evaluate state and policy, and only then accept that tenant. Never treat a successful lookup alone as authenticating the tenant.
 
-### 3.2. Một client có quyền phục vụ nhiều tenant
+### 3.2. A Client Authorized to Serve Multiple Tenants
 
-Ví dụ một nền tảng thanh toán `payment-processor` có thể xử lý hóa đơn cho tenant A và B theo hợp đồng ủy quyền. Việc dùng một credential để phục vụ nhiều tenant chỉ an toàn khi:
+For example, a payment platform `payment-processor` may process invoices for tenants A and B under a delegation agreement. Using a single credential to serve multiple tenants is only safe when:
 
-- Principal từ credential được xác thực trước khi cho phép thao tác.
-- Tenant đích được chỉ định rõ ràng và **nằm trong canonical request được ký**.
-- Registry/policy lưu grant cụ thể: principal nào được thao tác ở tenant nào, với những action/resource nào và trong khoảng thời gian nào.
-- Effective tenant chính là tenant đích **đã qua authorization**, không mặc định là owner tenant.
-- Việc thu hồi grant hoặc disable tenant/client có hiệu lực trên mọi đường xử lý, bao gồm cache và các service phía sau.
+- The principal from the credential is authenticated before any operation is permitted.
+- The target tenant is explicitly specified and **included in the signed canonical request**.
+- The registry/policy stores specific grants: which principal is permitted to operate on which tenant, with which actions/resources, and within what time window.
+- The effective tenant is the target tenant **that has passed authorization**, not defaulting to the owner tenant.
+- Grant revocation or disabling a tenant/client takes effect across all processing paths, including caches and downstream services.
 
-Ví dụ, principal `payment-processor` sở hữu credential dưới tenant dịch vụ `tenant-processor`, nhưng có grant `CREATE_INVOICE` tại `tenant-a`. Request chọn `tenant-b` phải bị từ chối nếu không có grant phù hợp, kể cả khi HMAC hợp lệ.
+For instance, the principal `payment-processor` owns a credential under service tenant `tenant-processor`, but holds a `CREATE_INVOICE` grant at `tenant-a`. A request selecting `tenant-b` must be rejected if no appropriate grant exists, even if the HMAC is valid.
 
-Chính sách đa tenant này không thể thay bằng điều kiện đơn giản “principal có role ADMIN” mà không xét tenant đích. Quyền cần được kiểm tra trên bộ `(principalId, effectiveTenant, action, resource)`.
+This multi-tenant policy cannot be replaced by a simple condition like "principal has role ADMIN" without checking the target tenant. Permissions must be checked against the tuple `(principalId, effectiveTenant, action, resource)`.
 
-## 4. Thiết kế quy tắc canonical hóa tenant ID
+## 4. Designing Tenant ID Canonicalization Rules
 
-Từ “canonical” ở đây có **hai lớp** cần phân biệt:
+The word "canonical" here has **two layers** to distinguish:
 
-- **Canonical tenant identifier:** một cách biểu diễn thống nhất cho tenant, tránh cùng một tenant có nhiều chuỗi tương đương hoặc hai tenant khác nhau bị hợp nhất nhầm.
-- **Canonical request:** chuỗi byte được tạo theo hợp đồng ký HMAC; mọi trường ảnh hưởng đến quyết định bảo mật (đặc biệt tenant đích) phải được ràng buộc đúng quy tắc.
+- **Canonical tenant identifier:** a uniform representation for a tenant, preventing the same tenant from having multiple equivalent strings or two different tenants from being mistakenly merged.
+- **Canonical request:** the byte sequence constructed per the HMAC signing contract; every field affecting security decisions (especially the target tenant) must be bound according to the rules.
 
-### 4.1. Định dạng và chuẩn hóa
+### 4.1. Formatting and Normalization
 
-Giả sử hệ thống dùng mã tenant ASCII lowercase có dạng:
+Suppose the system uses lowercase ASCII tenant codes of the form:
 
 ~~~text
 tenant-a
@@ -104,23 +104,23 @@ tenant-b
 tenant-internal-01
 ~~~
 
-Hợp đồng có thể yêu cầu regex `[a-z0-9][a-z0-9-]{0,62}` và **từ chối** ký tự hoa, khoảng trắng đầu/cuối, ký tự Unicode giống nhau và giá trị rỗng. Chọn cách **từ chối biểu diễn không chuẩn** thường dễ kiểm toán hơn việc tự sửa chuỗi vào phút cuối rồi hy vọng client và server chuẩn hóa giống nhau.
+The contract may require the regex `[a-z0-9][a-z0-9-]{0,62}` and **reject** uppercase letters, leading/trailing whitespace, visually similar Unicode characters (homoglyphs), and empty values. Choosing to **reject non-canonical representations** is usually easier to audit than silently rewriting strings at the last minute and hoping client and server normalize identically.
 
-| Dữ liệu nhận được | Kết quả theo hợp đồng ví dụ |
+| Received Data | Result Under Example Contract |
 | --- | --- |
-| `tenant-a` | Hợp lệ |
-| `Tenant-A` | Từ chối; không tự hạ chữ hoa nếu giao thức chưa định nghĩa |
-| ` tenant-a ` | Từ chối, tránh khác biệt giữa framework và signer |
-| `tenant-a,tenant-b` | Từ chối, không chấp nhận nhiều tenant trong một header |
-| Hai header `X-Tenant-Id` | Từ chối trước khi canonicalize |
-| `tenant/a` hoặc `tenant%2Fa` | Từ chối theo định dạng tenant ID hiện hành |
-| Tenant ID không có trong registry | Không cấp quyền; không tiết lộ sự tồn tại qua phản hồi công khai |
+| `tenant-a` | Valid |
+| `Tenant-A` | Rejected; do not silently lowercase if not defined by the protocol |
+| ` tenant-a ` | Rejected, avoiding differences between framework and signer |
+| `tenant-a,tenant-b` | Rejected, multiple tenants in one header are not accepted |
+| Two `X-Tenant-Id` headers | Rejected prior to canonicalization |
+| `tenant/a` or `tenant%2Fa` | Rejected under the current tenant ID format |
+| Tenant ID not in registry | No access granted; do not disclose existence in public responses |
 
-Nếu tenant ID là UUID, có thể bắt buộc dạng `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` lowercase chuẩn. Dù chọn kiểu nào, parser, signer, gateway và verifier phải thống nhất **chuỗi UTF-8 và thứ tự byte**. Không dựa vào việc một framework tự trim, tự đổi case hoặc ghép header trùng để tạo ra giá trị ký khác nhau.
+If the tenant ID is a UUID, the canonical lowercase `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` form can be enforced. Whichever format is chosen, the parser, signer, gateway, and verifier must agree on **the exact UTF-8 string and byte order**. Do not rely on a framework automatically trimming, changing case, or merging duplicate headers to produce different signed values.
 
-### 4.2. Chọn một nguồn tenant chính thức
+### 4.2. Choosing One Authoritative Tenant Source
 
-Một API có thể truyền tenant trong path, host hoặc header:
+An API may pass the tenant in the path, host, or header:
 
 ~~~http
 GET /tenants/tenant-a/orders/123 HTTP/1.1
@@ -128,23 +128,23 @@ Host: api.example.test
 X-Tenant-Id: tenant-a
 ~~~
 
-Nếu hệ thống cho phép nhiều nguồn cùng tồn tại, phải có **quy tắc đối chiếu rõ ràng**. Ví dụ: path là định danh tenant đích của resource, header là giá trị bắt buộc để ký; chúng phải bằng nhau sau khi parse theo hợp đồng. Nếu không khớp, **từ chối**, không chọn theo thứ tự ưu tiên ngầm.
+If the system allows multiple sources to coexist, there must be **explicit reconciliation rules**. For example: the path is the target tenant identifier of the resource, and the header is a required value for signing; they must be equal after parsing per the contract. If they do not match, **reject** rather than selecting by an implicit precedence order.
 
-Đối với subdomain `tenant-a.api.example.test`, đừng mặc định host chính là tenant đáng tin. Kiểm tra host trên cấu hình gateway đáng tin, mapping domain → tenant trong registry, và ký hoặc ràng buộc thông tin host nếu nó ảnh hưởng đến quyết định tenant. Header forwarded phải được gateway **xóa rồi thiết lập lại** qua kết nối đã xác thực, không nhận trực tiếp giá trị người dùng khai báo.
+For a subdomain `tenant-a.api.example.test`, do not assume the host itself is a trusted tenant. Validate the host against trusted gateway configuration, map domain → tenant in the registry, and sign or bind host information if it affects the tenant decision. Forwarded headers must be **stripped and reset** by the gateway over an authenticated connection; never accept user-supplied values directly.
 
-## 5. Đưa tenant context vào canonical request HMAC
+## 5. Including Tenant Context in the HMAC Canonical Request
 
-Một hợp đồng ký ví dụ `HMAC-REQUEST-V1` quy định:
+An example signing contract `HMAC-REQUEST-V1` specifies:
 
-1. HTTP method viết hoa đúng format.
-2. Canonical path và query theo quy tắc URI đã thống nhất.
-3. Tenant ID chính tắc.
-4. Key ID của credential.
-5. Timestamp chính tắc UTC.
-6. Nonce có format cố định.
-7. SHA-256 hex lowercase của **body bytes thực tế**.
+1. Uppercase HTTP method in exact format.
+2. Canonical path and query per agreed URI rules.
+3. Canonical tenant ID.
+4. Credential Key ID.
+5. Canonical UTC timestamp.
+6. Fixed-format nonce.
+7. Lowercase hex SHA-256 of the **actual body bytes**.
 
-Ví dụ request:
+Example request:
 
 ~~~http
 POST /v1/invoices?currency=VND HTTP/1.1
@@ -159,7 +159,7 @@ X-Signature: <base64-hmac-sha256>
 {"invoiceId":"inv-420","amount":180000}
 ~~~
 
-Canonical request được định nghĩa bằng chuỗi UTF-8 gồm các dòng kết thúc bằng `LF` (không thêm dòng trống cuối nếu hợp đồng không yêu cầu):
+The canonical request is defined as a UTF-8 string of lines terminated by `LF` (with no trailing blank line unless required by the contract):
 
 ~~~text
 HMAC-REQUEST-V1
@@ -169,12 +169,12 @@ tenant-a
 key-billing-a-07
 2026-11-28T04:30:00Z
 c49d4b47-c12e-4d22-9fd2-e62a927bfcb3
-<sha256-hex-cua-body-bytes>
+<sha256-hex-of-body-bytes>
 ~~~
 
-Dòng digest chỉ là chỗ giữ chỗ để trình bày cấu trúc; phải thay bằng giá trị SHA-256 thực của body để tạo vector kiểm thử. Nếu path hoặc query cũng chứa tenant, nội dung đó vẫn phải được ký và kiểm tra nhất quán với `X-Tenant-Id`. Hợp đồng ký cần nói rõ URL trước/sau proxy rewrite, cách encode path/query, thứ tự tham số, ký tự Unicode, dấu gạch chéo và body rỗng.
+The digest line is only a placeholder to show structure; it must be replaced with the actual SHA-256 value of the body to produce test vectors. If the path or query also contains the tenant, that content must still be signed and verified for consistency with `X-Tenant-Id`. The signing contract must specify URL before/after proxy rewrite, path/query encoding rules, parameter ordering, Unicode characters, slashes, and empty bodies.
 
-Chữ ký được tính:
+The signature is computed as:
 
 \[
 \text{signature} =
@@ -184,17 +184,17 @@ Chữ ký được tính:
 \right)
 \]
 
-**Kết quả khi kẻ tấn công sửa X-Tenant-Id:** nếu một người trung gian đổi `tenant-a` thành `tenant-b`, canonical request server dựng lại sẽ khác và HMAC không khớp. Nhưng nếu **client hợp lệ của A** tự chọn `tenant-b` và ký lại bằng K_A, chữ ký có thể vẫn đúng. Vì vậy server phải tiếp tục đối chiếu tenant mục tiêu với **registry và quyết định phân quyền**.
+**Outcome when an attacker modifies `X-Tenant-Id`:** if an intermediary changes `tenant-a` to `tenant-b`, the canonical request reconstructed by the server will differ and the HMAC will not match. However, if a **legitimate client of A** chooses `tenant-b` and re-signs with `K_A`, the signature may still be valid. Therefore, the server must still check the target tenant against the **registry and authorization decision**.
 
-Đây là khác biệt căn bản giữa **bảo vệ tính toàn vẹn dữ liệu đã ký** và **quyền hoạt động trong tenant đích**.
+This is the fundamental difference between **protecting the integrity of signed data** and **having permission to operate within the target tenant**.
 
-### Vì sao key ID hoặc tenant ID cần được ràng buộc vào chữ ký?
+### Why do key ID or tenant ID need to be bound into the signature?
 
-Key ID là chỉ dẫn server chọn secret; tenant ID chọn ranh giới dữ liệu. Nếu một trong hai có thể bị thay đổi mà không làm thay đổi dữ liệu được ký, request có thể gặp lỗi định tuyến hoặc xác minh bằng context khác với context mà client tưởng mình đã ký.
+The key ID instructs the server which secret to select; the tenant ID selects the data boundary. If either can be altered without altering the signed data, the request may be misrouted or verified under a different context than the one the client intended to sign.
 
-Hợp đồng nên ký các định danh có ý nghĩa bảo mật và dùng các giá trị đã được parse nhất quán, không cho phép header trùng, prefix mơ hồ hoặc các alias tùy tiện. Việc ký không thay thế kiểm tra **mối quan hệ key → principal → tenant và policy**.
+The contract should sign security-relevant identifiers and use consistently parsed values, disallowing duplicate headers, ambiguous prefixes, or arbitrary aliases. Signing does not replace verifying the **key → principal → tenant relationship and policy**.
 
-## 6. Luồng xây dựng tenant context tin cậy
+## 6. Flow for Building a Trusted Tenant Context
 
 ~~~mermaid
 sequenceDiagram
@@ -205,42 +205,42 @@ sequenceDiagram
     participant A as Authorization
     participant S as Business Service
     C->>G: HTTP + keyId + requestedTenant + signature
-    G->>G: Kiểm tra định dạng, duplicate headers
-    G->>R: Tra keyId và client/tenant sở hữu
+    G->>G: Validate format, duplicate headers
+    G->>R: Lookup keyId and owning client/tenant
     R-->>G: Principal, ownerTenant, state, secretRef
-    G->>G: Kiểm tra client/tenant/key còn enabled
-    G->>G: Canonicalize các trường được ký
-    G->>G: Xác minh HMAC bằng secret của đúng keyId
-    G->>G: Kiểm tra timestamp server
-    G->>N: Đăng ký nonce nguyên tử nếu chưa dùng
-    N-->>G: Kết quả chống replay
+    G->>G: Check client/tenant/key still enabled
+    G->>G: Canonicalize signed fields
+    G->>G: Verify HMAC using exact keyId secret
+    G->>G: Check server timestamp
+    G->>N: Atomically register nonce if unused
+    N-->>G: Anti-replay result
     G->>A: Principal + requestedTenant + action + resource
-    A-->>G: Cho phép / từ chối
-    G->>G: Tạo effective TenantContext tin cậy
-    G->>S: Truyền tenant context qua kênh xác thực
-    S->>S: Truy vấn dữ liệu đúng tenant và kiểm tra quyền
-    S-->>C: Kết quả nghiệp vụ
+    A-->>G: Allow / deny
+    G->>G: Create trusted effective TenantContext
+    G->>S: Propagate tenant context over authenticated channel
+    S->>S: Query tenant-scoped data and check permissions
+    S-->>C: Business result
 ~~~
 
-Các bước thực thi quan trọng:
+Key execution steps:
 
-**Bước 1 – Parse request như dữ liệu không đáng tin.** Kiểm tra độ dài/charset của key ID và tenant ID, thiếu header, duplicate header, timestamp/nonce và định dạng signature. Không gán `TenantContext` tin cậy vào thread-local ngay từ header.
+**Step 1 – Parse the request as untrusted data.** Validate length/charset of key ID and tenant ID, missing headers, duplicate headers, timestamp/nonce, and signature format. Do not set a trusted `TenantContext` into a thread-local directly from headers.
 
-**Bước 2 – Tra đúng credential và kiểm tra trạng thái.** Key ID hoặc cặp (tenant candidate, key ID) phải trỏ tới một bản ghi cụ thể. Xác minh credential thuộc principal/owner tenant phù hợp; client chưa bị DISABLED, tenant còn hoạt động, key version ACTIVE và trong khoảng `valid_from <= serverNow < expires_at`. Nếu dữ liệu trạng thái không thể đọc đủ tin cậy, từ chối theo chính sách fail closed.
+**Step 2 – Look up the exact credential and check state.** The key ID or (candidate tenant, key ID) pair must point to a specific record. Verify the credential belongs to the appropriate principal/owner tenant; the client is not DISABLED, the tenant is still active, the key version is ACTIVE, and `valid_from <= serverNow < expires_at`. If state data cannot be read reliably, reject under a fail-closed policy.
 
-**Bước 3 – Xác minh chữ ký với đúng secret.** Dựng canonical request theo **contract phiên bản được server cho phép**, với trường tenant yêu cầu đã được định nghĩa. Chỉ dùng secret của credential tra được, không thử các key khác cho đến khi có chữ ký khớp. So sánh byte chữ ký bằng cách không tiết lộ mức độ khớp qua timing.
+**Step 3 – Verify the signature with the exact secret.** Construct the canonical request per the **server-permitted contract version**, with the defined requested tenant field. Only use the secret of the looked-up credential; never try other keys until a signature matches. Compare signature bytes in a way that does not leak match degree via timing.
 
-**Bước 4 – Chống replay.** Kiểm tra timestamp nằm trong cửa sổ cho phép bằng thời gian server; ghi nonce bằng thao tác atomic insert-if-absent trên kho dùng chung giữa các verifier **sau khi HMAC hợp lệ**. Replay key có thể là `(credentialId, nonce)` hoặc `(credentialId, tenantId, nonce)` nếu hợp đồng giới hạn nonce theo tenant; lựa chọn phải nhất quán giữa các node và TTL bao phủ toàn bộ cửa sổ timestamp được chấp nhận. Dùng `(credentialId, nonce)` là cách đơn giản hơn để ngăn tái sử dụng nonce trên nhiều tenant.
+**Step 4 – Prevent replay.** Verify the timestamp is within the allowed window using server time; record the nonce using an atomic insert-if-absent operation on a store shared across verifiers **after the HMAC is valid**. The replay key may be `(credentialId, nonce)` or `(credentialId, tenantId, nonce)` if the contract scopes nonces per tenant; the choice must be consistent across nodes and the TTL must cover the entire accepted timestamp window. Using `(credentialId, nonce)` is simpler for preventing nonce reuse across multiple tenants.
 
-**Bước 5 – Phân quyền theo tenant đích.** Trong chế độ `OWN_TENANT`, yêu cầu `requestedTenant == ownerTenant`. Trong chế độ `DELEGATED`, kiểm tra grant chính xác giữa principal, tenant đích, action và resource; kiểm tra cả trạng thái tenant đích. Không nhận một claim “isAdmin=true” trong request thay cho policy.
+**Step 5 – Authorize for the target tenant.** In `OWN_TENANT` mode, require `requestedTenant == ownerTenant`. In `DELEGATED` mode, check the exact grant between principal, target tenant, action, and resource; also check the target tenant's state. Never accept an `"isAdmin=true"` claim in the request in place of policy.
 
-**Bước 6 – Tạo context bất biến và truyền xuống service.** Sau khi có kết quả xác thực và phân quyền mới tạo `AuthenticatedTenantContext`. Service nghiệp vụ phải dùng `context.effectiveTenantId` để truy vấn dữ liệu và audit, không đọc lại header/query tenant chưa tin cậy.
+**Step 6 – Create an immutable context and pass it downstream.** Only after authentication and authorization succeed should `AuthenticatedTenantContext` be created. Business services must use `context.effectiveTenantId` for data queries and auditing, without re-reading untrusted tenant headers or query parameters.
 
-Nếu hệ thống xác minh chữ ký trước khi kiểm tra trạng thái hoặc chính sách tenant, thứ tự kỹ thuật có thể thay đổi. **Điều kiện bắt buộc** là không có đường chấp nhận request hoặc thực thi nghiệp vụ trước khi tất cả kiểm tra liên quan hoàn tất.
+If a system verifies the signature before checking credential state or tenant policy, the technical ordering may vary. **The mandatory condition** is that no code path accepts the request or executes business logic before all relevant checks complete.
 
-## 7. Ví dụ Java 17: phân giải tenant chỉ sau khi xác thực
+## 7. Java 17 Example: Resolving Tenant Only After Authentication
 
-Ví dụ sau minh họa policy xây dựng **tenant context tin cậy** từ thông tin đã xác minh HMAC và principal trong registry. Phần tra cứu, lấy secret, xác minh chữ ký, kiểm tra timestamp/nonce được mô tả qua interface để không làm lẫn trách nhiệm.
+The following example illustrates a policy for constructing a **trusted tenant context** from HMAC-verified information and the principal in the registry. Lookup, secret retrieval, signature verification, and timestamp/nonce checks are modeled through interfaces to keep responsibilities separate.
 
 ~~~java
 import java.time.Instant;
@@ -270,8 +270,8 @@ public final class CanonicalTenantContextResolver {
         String nonce
     ) {}
 
-    // Chỉ phát hành sau khi xác minh; không expose public constructor
-    // qua HTTP deserialization hoặc bind trực tiếp từ header.
+    // Issued only after verification; do not expose public constructor
+    // through HTTP deserialization or bind directly from headers.
     record AuthenticatedTenantContext(
         String principalId,
         String credentialId,
@@ -286,7 +286,7 @@ public final class CanonicalTenantContextResolver {
     }
 
     interface HmacVerifier {
-        // Phải dùng đúng secretRef và canonical bytes theo hợp đồng.
+        // Must use exact secretRef and canonical bytes per contract.
         boolean validSignature(
             String secretRef,
             String canonicalRequest,
@@ -295,8 +295,8 @@ public final class CanonicalTenantContextResolver {
     }
 
     interface ReplayGuard {
-        // Kiểm tra timestamp server và atomically nhận nonce mới,
-        // trả false nếu timestamp sai hoặc nonce đã xuất hiện.
+        // Check server timestamp and atomically accept a new nonce;
+        // return false if timestamp is invalid or nonce was already seen.
         boolean accept(String credentialId, String timestamp, String nonce);
     }
 
@@ -333,8 +333,8 @@ public final class CanonicalTenantContextResolver {
             throw new SecurityException("authentication_failed");
         }
 
-        // canonicalRequest là dữ liệu do VERIFIER dựng từ request gốc,
-        // không nhận một chuỗi canonical tự khai từ HTTP client.
+        // canonicalRequest is constructed by the VERIFIER from the raw request;
+        // never accept a self-asserted canonical string from the HTTP client.
         if (!verifier.validSignature(
                 key.secretRef(), request.canonicalRequest(),
                 request.signatureBase64())) {
@@ -346,8 +346,8 @@ public final class CanonicalTenantContextResolver {
             throw new SecurityException("authentication_failed");
         }
 
-        // Chế độ mặc định: một credential chỉ phục vụ owner tenant.
-        // Nếu hỗ trợ delegation, authorizer cần kiểm tra grant tường minh.
+        // Default mode: one credential serves only its owner tenant.
+        // If delegation is supported, the authorizer must check an explicit grant.
         boolean ownTenant = tenant.equals(key.ownerTenantId());
         if (!ownTenant
                 || !authorizer.mayAct(
@@ -374,15 +374,15 @@ public final class CanonicalTenantContextResolver {
 }
 ~~~
 
-**Phạm vi của ví dụ:** `RequestClaim.canonicalRequest` là một giá trị **do lớp verifier tạo từ HTTP request gốc**, theo hợp đồng ký và bao gồm đúng `keyId`, `requestedTenantId`, timestamp, nonce, method, URI và body digest. Constructor của Java record vẫn public trong phạm vi hiển thị tương ứng; ứng dụng cần bảo đảm class này chỉ được tạo bởi một thành phần kiểm soát nội bộ, không bind trực tiếp từ dữ liệu client. Cần kiểm tra sự nhất quán giữa các trường `RequestClaim` và các thành phần trong canonical request; production nên có một kiểu dữ liệu nội bộ không thể bị tách rời hoặc giả mạo bởi caller.
+**Scope of the example:** `RequestClaim.canonicalRequest` is a value **generated by the verifier layer from the raw HTTP request**, per the signing contract, and includes the exact `keyId`, `requestedTenantId`, timestamp, nonce, method, URI, and body digest. The Java record constructor remains public within its corresponding visibility scope; the application must ensure this class is only instantiated by an internally controlled component and never bound directly from client data. Consistency must be verified between the `RequestClaim` fields and the components inside the canonical request; production should use an internal data type that cannot be separated or forged by the caller.
 
-`ReplayGuard.accept` là interface minh họa cho hai bước kiểm tra timestamp và đăng ký nonce bằng thao tác atomic. TTL cần được tính theo cửa sổ chấp nhận timestamp, bảo đảm không xóa nonce khi request cũ vẫn còn có thể được nhận. Nếu hệ thống chọn delegated tenant, phải thay đoạn `!ownTenant` bằng kiểm tra grant thực sự; không được xóa điều kiện rồi chấp nhận mọi tenant.
+`ReplayGuard.accept` is an illustrative interface for two steps: checking the timestamp and registering the nonce atomically. The TTL must be computed from the timestamp acceptance window, ensuring a nonce is not evicted while an old request could still be accepted. If the system supports delegated tenants, the `!ownTenant` check must be replaced with an actual grant check; never delete the condition and accept every tenant.
 
-**Cảnh báo quan trọng về thứ tự xử lý:** Đừng tạo context kết luận `tenant-a` chỉ dựa vào việc `key.ownerTenantId()` là `tenant-a` mà chưa xác minh HMAC và chống replay. Thông tin owner tenant là metadata đáng tin, nhưng **request hiện tại** vẫn chưa được xác thực.
+**Critical warning on processing order:** Never create a context concluding `tenant-a` solely because `key.ownerTenantId()` is `tenant-a` without verifying the HMAC and preventing replay. The owner tenant information is trusted metadata, but **the current request** has not yet been authenticated.
 
-## 8. Registry và quan hệ tenant – client – credential
+## 8. Registry and the Tenant – Client – Credential Relationship
 
-Một sơ đồ tối giản có thể tách tenant, principal/client và credential:
+A minimal schema can separate tenants, principals/clients, and credentials:
 
 ~~~sql
 CREATE TABLE tenants (
@@ -415,13 +415,13 @@ CREATE TABLE hmac_credentials (
 );
 ~~~
 
-Từ bảng trên, quan hệ tin cậy là `key_id → client_id → owner_tenant_id`. Request khai tenant nào phải được đối chiếu với quan hệ đó theo mô hình cho phép. **Không** thiết kế dữ liệu để user tự chọn một `tenant_id` không thuộc client chỉ bằng cách truyền thêm query parameter.
+From the tables above, the trust chain is `key_id → client_id → owner_tenant_id`. Whatever tenant a request claims must be checked against that relationship under the permitted model. **Do not** design data access so that a user can select a `tenant_id` not belonging to the client simply by passing an extra query parameter.
 
-Với ủy quyền liên tenant, nên có bảng grant riêng, chẳng hạn `client_tenant_grants(client_id, target_tenant_id, action, valid_from, expires_at, state)`, với khóa ngoại, uniqueness, phiên bản chính sách và lịch sử kiểm toán. Không tạo grant mặc định theo wildcard `*` nếu không có yêu cầu nghiệp vụ và cơ chế phê duyệt rõ ràng.
+For cross-tenant delegation, there should be a dedicated grant table, such as `client_tenant_grants(client_id, target_tenant_id, action, valid_from, expires_at, state)`, with foreign keys, uniqueness, policy versioning, and audit history. Do not create default wildcard `*` grants without a clear business requirement and approval workflow.
 
-Trong hệ thống database dùng chung, mọi truy vấn dữ liệu tenant phải thêm điều kiện `tenant_id = :effectiveTenantId` từ context tin cậy; nếu dùng schema/database riêng, resolver phải chọn schema/database dựa trên mapping tenant đã được quản trị, không ghép tên schema tùy ý từ header.
+In a shared-database system, every tenant data query must include the condition `tenant_id = :effectiveTenantId` from the trusted context; if separate schemas or databases are used, the resolver must select the schema/database from a managed tenant mapping rather than concatenating arbitrary schema names from headers.
 
-Ví dụ repository:
+Repository example:
 
 ~~~sql
 SELECT invoice_id, amount, status
@@ -430,13 +430,13 @@ WHERE tenant_id = :effective_tenant_id
   AND invoice_id = :invoice_id;
 ~~~
 
-Tham số `:effective_tenant_id` phải lấy từ authenticated tenant context **sau** khi xác thực và phân quyền, không lấy từ body hoặc query string. Với nghiệp vụ cập nhật, `UPDATE/DELETE` cũng cần điều kiện tenant trong `WHERE`; dùng transaction và kiểm soát quyền ở cấp database (ví dụ row-level security khi phù hợp) để tạo lớp bảo vệ bổ sung.
+The `:effective_tenant_id` parameter must come from the authenticated tenant context **after** authentication and authorization, not from the body or query string. For mutating operations, `UPDATE/DELETE` also need the tenant condition in the `WHERE` clause; use transactions and database-level access controls (e.g., row-level security where appropriate) as an additional layer of defense.
 
-## 9. Bảo toàn ngữ cảnh tenant qua gateway và các service
+## 9. Preserving Tenant Context Across the Gateway and Services
 
-Trong kiến trúc microservice, HMAC có thể được xác minh tại gateway rồi kết quả được truyền tới service xử lý. Đường truyền tin cậy này có rủi ro **confused deputy**: service nhận nhầm tenant do header bị giả mạo hoặc context bị mất.
+In a microservice architecture, HMAC may be verified at the gateway and the result propagated to downstream processing services. This trusted handoff carries a **confused deputy** risk: a service receives the wrong tenant due to forged headers or lost context.
 
-Một sơ đồ luồng tin cậy:
+A trust-flow diagram:
 
 ~~~mermaid
 flowchart LR
@@ -446,150 +446,150 @@ flowchart LR
     S1 --> S2["Billing service"]
     S1 --> DB[("Tenant-scoped data")]
     S2 --> DB
-    U["Header X-Authenticated-Tenant do client tự gửi"] -.-> G
+    U["Client-supplied X-Authenticated-Tenant header"] -.-> G
 ~~~
 
-Biện pháp vận hành:
+Operational controls:
 
-- Gateway phải **loại bỏ mọi header nội bộ giả mạo** từ kết nối bên ngoài và chỉ tạo header/context do mình kiểm soát.
-- Service chỉ tin context từ gateway qua kênh đã xác thực và được ủy quyền, ví dụ mTLS hoặc token nội bộ có chữ ký, thời hạn, audience và tenant claim rõ ràng. Header plaintext tự gửi trên mạng nội bộ chưa xác thực là chưa đủ.
-- Không cho truy cập trực tiếp bypass gateway vào endpoint yêu cầu tenant context, trừ khi service đó có lớp xác thực/ủy quyền tương đương.
-- Truyền context qua tác vụ bất đồng bộ bằng envelope có nguồn gốc đáng tin và tenant ID đã được kiểm tra; consumer vẫn xác minh quyền/tenant phù hợp công việc của mình.
-- Khi dùng thread-local/MDC/reactive context, phải dọn context sau request để tránh một tenant bị “rò” sang request khác do reuse thread hoặc callback.
-- Nếu service đích có thông tin tenant từ path/body, phải **đối chiếu** với effective tenant đã xác thực, không ưu tiên giá trị người gọi chỉ định.
+- The gateway must **strip all forged internal headers** from external connections and only emit headers/context under its own control.
+- Services must only trust context from the gateway over an authenticated and authorized channel, such as mTLS or a signed internal token with explicit signature, expiry, audience, and tenant claims. Self-sent plaintext headers over an unauthenticated internal network are insufficient.
+- Disallow direct access bypassing the gateway to endpoints requiring tenant context, unless the service itself enforces an equivalent authentication/authorization layer.
+- Propagate context across asynchronous tasks using an envelope with trusted provenance and a validated tenant ID; the consumer must still verify permissions/tenant appropriate for its work.
+- When using thread-local/MDC/reactive context, clean up the context after the request to prevent one tenant from "leaking" into another request via thread or callback reuse.
+- If the destination service also receives tenant information from the path or body, it must **reconcile** it with the authenticated effective tenant, never prioritizing the caller-specified value.
 
-Ví dụ lỗi nguy hiểm: gateway xác thực tenant A, nhưng downstream đọc `X-Tenant-Id: tenant-b` (header client gửi) và dùng B để truy vấn. Chữ ký HMAC đúng ở gateway **không bảo vệ bước nhầm context tại downstream**. Hợp đồng giữa gateway và service phải yêu cầu dùng một context duy nhất, có nguồn gốc xác thực, cho toàn bộ đường xử lý.
+Example of a dangerous bug: the gateway authenticates tenant A, but a downstream service reads `X-Tenant-Id: tenant-b` (the client-sent header) and uses B for queries. A valid HMAC signature at the gateway **does not protect against context confusion downstream**. The contract between the gateway and services must require a single context of authenticated origin across the entire processing path.
 
-### Ký dữ liệu sau proxy rewrite
+### Signing Data Behind a Proxy Rewrite
 
-Nếu client ký `/tenants/tenant-a/orders` nhưng gateway rewrite thành `/orders`, service xác minh HMAC bằng target đã rewrite có thể tạo chữ ký khác. Hãy quyết định **điểm xác minh** và **canonical URI mà hợp đồng ký định nghĩa**; nếu bắt buộc xác minh sau proxy, chỉ dùng giá trị original URI được truyền qua kênh đáng tin từ proxy và không nhận header original URI do client tự khai. Kiểm thử end-to-end với method, path, query, header và body thực tế.
+If the client signs `/tenants/tenant-a/orders` but the gateway rewrites it to `/orders`, a service verifying the HMAC against the rewritten target may compute a different signature. Decide on **the verification point** and **the canonical URI defined by the signing contract**; if verification must happen behind a proxy, only use the original URI propagated over a trusted channel from the proxy and never accept a client-supplied original URI header. Test end-to-end with actual methods, paths, queries, headers, and bodies.
 
-## 10. Cache, key rotation và khả năng thu hồi theo tenant
+## 10. Caching, Key Rotation, and Tenant-Scoped Revocation
 
-Trong hệ thống nhiều tenant, cache là nguồn lỗi tách biệt cần kiểm soát:
+In a multi-tenant system, caching is a distinct source of errors that must be controlled:
 
-| Cache | Khóa/namespace khuyến nghị | Rủi ro |
+| Cache | Recommended Key / Namespace | Risk |
 | --- | --- | --- |
-| Credential cache | key ID toàn cục; hoặc tenant + key ID khi key chỉ unique theo tenant | Trả nhầm secret/principal khác tenant |
-| Tenant-state cache | tenant ID và phiên bản trạng thái | Dùng dữ liệu tenant đã DISABLED |
-| Authorization cache | principal + target tenant + action + resource + policy revision | Áp quyền của A cho B |
-| Response/business cache | tenant ID + resource key + permission context thích hợp | Rò dữ liệu giữa tenant |
-| Replay nonce | credential ID + nonce (hoặc tenant-scoped theo hợp đồng) | Cho request bị phát lại được chấp nhận tại node khác |
+| Credential cache | Global key ID; or tenant + key ID when keys are only tenant-unique | Returning wrong secret/principal for another tenant |
+| Tenant-state cache | Tenant ID and state version | Using data of a DISABLED tenant |
+| Authorization cache | Principal + target tenant + action + resource + policy revision | Applying A's permissions to B |
+| Response/business cache | Tenant ID + resource key + appropriate permission context | Cross-tenant data leakage |
+| Replay nonce | Credential ID + nonce (or tenant-scoped per contract) | Allowing replayed requests to be accepted on another node |
 
-Không cache `authorized = true` chỉ theo `principalId`: cùng principal có thể được ủy quyền ở A nhưng không có quyền ở B. Tương tự, không cache một `TenantContext` theo connection/thread rồi tái dùng cho request khác.
+Do not cache `authorized = true` solely by `principalId`: the same principal may be authorized in A while unauthorized in B. Likewise, never cache a `TenantContext` on a connection/thread and reuse it for another request.
 
-**Key rotation:** nhiều key version của một principal có thể đồng thời ACTIVE. Key mới phải gắn đúng owner tenant và dùng secret mới độc lập. Việc cấp key mới không làm thay đổi tenant context của client hoặc tạo grant liên tenant. Nếu tenant đã DISABLED, key mới dù HMAC đúng vẫn bị từ chối.
+**Key rotation:** multiple key versions of a principal may be ACTIVE simultaneously. The new key must remain bound to the proper owner tenant and use an independent new secret. Issuing a new key does not change the client's tenant context or create cross-tenant grants. If the tenant is already DISABLED, a new key must still be rejected even with a valid HMAC.
 
-**Thu hồi:** khi client, tenant, credential hoặc delegated grant bị thu hồi, mọi verifier phải biết trạng thái mới với độ trễ phù hợp cam kết bảo mật. Cần outbox/event, revision chống event đến sai thứ tự, giám sát lag và điểm xác thực fail closed khi không chứng minh được freshness. Một cache có TTL 60 giây có thể vẫn chấp nhận request trong 60 giây sau thu hồi nếu chỉ dựa vào TTL; tuyệt đối không gọi đó là “thu hồi tức thời”.
+**Revocation:** when a client, tenant, credential, or delegated grant is revoked, every verifier must learn the new state within a latency matching the security SLA. Outbox/events, monotonic revisions to prevent out-of-order events, lag monitoring, and fail-closed verification when freshness cannot be proven are required. A cache with a 60-second TTL can still accept requests for 60 seconds after revocation if relying solely on TTL; never call that "instant revocation."
 
-## 11. Tình huống tấn công và lỗi cấu hình thường gặp
+## 11. Common Attack Scenarios and Misconfigurations
 
-### 11.1. Thay tenant sau khi ký
+### 11.1. Modifying Tenant After Signing
 
-Client ký cho `tenant-a`; người trung gian sửa `X-Tenant-Id` thành `tenant-b`. Nếu tenant ID nằm trong canonical request và được chuẩn hóa nhất quán, HMAC phải sai. Nếu tenant ID **không** được ký nhưng được dùng chọn dữ liệu, đây là lỗi thiết kế nghiêm trọng: giá trị ảnh hưởng đến ranh giới dữ liệu có thể thay đổi mà không bị phát hiện.
+The client signs for `tenant-a`; an intermediary edits `X-Tenant-Id` to `tenant-b`. If the tenant ID is in the canonical request and normalized consistently, the HMAC must fail. If the tenant ID is **not** signed yet is used to select data, that is a critical design flaw: a value controlling data boundaries can be altered undetected.
 
-### 11.2. Client A cố tình ký request tới tenant B
+### 11.2. Client A Intentionally Signing a Request to Tenant B
 
-Client A sở hữu K_A và tự ký `tenant-b`. HMAC vẫn có thể đúng. Registry và authorization phải từ chối vì A không có quyền ở B. **Ký tenant ID không thay thế quyền tenant**.
+Client A owns `K_A` and signs `tenant-b` itself. The HMAC can still be valid. The registry and authorization must reject it because A has no permissions in B. **Signing the tenant ID does not replace tenant authorization.**
 
-### 11.3. Trùng key ID ở nhiều tenant
+### 11.3. Duplicate Key IDs Across Multiple Tenants
 
-Tenant A và B đều có `key-1`, server chỉ cache theo chuỗi `key-1`. Kết quả có thể lấy secret/owner sai. Hệ thống nên cấp key ID duy nhất toàn cục hoặc khóa cache/lookup theo cặp tenant + key ID, rồi đối chiếu owner sau xác minh.
+Tenants A and B both have `key-1`, and the server caches solely by the string `key-1`. The result may fetch the wrong secret or owner. The system should issue globally unique key IDs or key caches/lookups by `(tenant, keyId)`, then verify ownership after authentication.
 
-### 11.4. Hai nguồn tenant xung đột
+### 11.4. Two Conflicting Tenant Sources
 
-Path chứa `/tenants/tenant-a/` nhưng header `X-Tenant-Id: tenant-b`. Nếu API yêu cầu cả hai, phải từ chối. Đừng chọn path ở gateway nhưng chọn header ở service vì dễ dẫn tới định tuyến một tenant và truy vấn dữ liệu tenant khác.
+The path contains `/tenants/tenant-a/` while header `X-Tenant-Id: tenant-b`. If the API requires both, it must reject the mismatch. Never pick the path at the gateway and the header at the service, as that easily leads to routing one tenant and querying another's data.
 
-### 11.5. Gateway tin header nội bộ do client gửi
+### 11.5. Gateway Trusting Client-Sent Internal Headers
 
-Kẻ tấn công gửi `X-Authenticated-Tenant: tenant-b` cùng request HMAC cho A. Nếu gateway chuyển tiếp header này mà không xóa, service phía sau có thể bỏ qua context đã xác minh. Cần xóa header ngoài và tạo lại thông tin nội bộ qua trust boundary được bảo vệ.
+An attacker sends `X-Authenticated-Tenant: tenant-b` alongside an HMAC request for A. If the gateway forwards this header without stripping it, downstream services may bypass the verified context. Strip external headers and regenerate internal metadata across a protected trust boundary.
 
-### 11.6. Replay store bị phân vùng theo tenant sai
+### 11.6. Replay Store Improperly Partitioned by Tenant
 
-Một request hợp lệ vào tenant A có nonce N, kẻ tấn công phát lại tới vùng khác dùng cache nonce riêng. Nếu mỗi vùng chấp nhận nonce cục bộ, request có thể được xử lý hai lần. Kho nonce cần ghi nguyên tử và có tính nhất quán đủ mạnh trên các điểm xác minh chấp nhận cùng credential; phạm vi khóa nonce phải theo hợp đồng. Chống replay vẫn bắt buộc kể cả tenant đã nằm trong HMAC.
+A valid request to tenant A carries nonce `N`, and an attacker replays it to another region using a separate nonce cache. If each region accepts the nonce locally, the request may be processed twice. The nonce store needs atomic writes and sufficiently strong consistency across all verification points accepting the same credential; the nonce key scope must follow the contract. Replay protection remains mandatory even when the tenant is already in the HMAC.
 
-### 11.7. Phân quyền dựa vào owner tenant thay vì target tenant
+### 11.7. Authorizing Based on Owner Tenant Instead of Target Tenant
 
-Một nền tảng được phép xử lý dữ liệu tenant A qua grant, nhưng service phân quyền bằng owner tenant của nền tảng và không kiểm tra target tenant A. Kết quả có thể tạo quyền quá rộng. Với delegation, authorization luôn phải xét **target tenant, action và resource cụ thể**, cùng hạn sử dụng grant.
+A platform is permitted to process tenant A's data via a grant, but the service checks authorization using the platform's owner tenant without checking target tenant A. This can result in overly broad access. With delegation, authorization must always evaluate the **specific target tenant, action, and resource**, along with grant expiration.
 
-## 12. Phản hồi lỗi, audit và giám sát
+## 12. Error Responses, Auditing, and Monitoring
 
-Server nên trả phản hồi xác thực thất bại nhất quán cho các trường hợp key ID không tồn tại, credential bị thu hồi hoặc client/tenant bị vô hiệu hóa, tránh cung cấp thông tin giúp dò tenant hoặc key. 401 thường dùng cho thiếu/sai xác thực theo hợp đồng API; 403 dành cho trường hợp đã xác thực nhưng không đủ quyền tại tenant/tài nguyên đích. Không trả thông báo “tenant B tồn tại nhưng client A không có quyền” cho bên chưa được xác thực.
+The server should return consistent authentication failure responses for nonexistent key IDs, revoked credentials, or disabled clients/tenants, avoiding information that helps enumerate tenants or keys. `401` is typically used for missing/invalid authentication per the API contract; `403` is reserved for cases that are authenticated but lack permissions for the target tenant/resource. Never return a message like "tenant B exists but client A lacks permission" to an unauthenticated party.
 
-Log nội bộ và audit nên tách mã lỗi:
+Internal logs and audits should distinguish error codes:
 
-| Mã nội bộ | Diễn giải |
+| Internal Code | Meaning |
 | --- | --- |
-| INVALID_TENANT_FORMAT | Tenant ID không đúng dạng canonical |
-| TENANT_CLAIM_MISMATCH | Tenant từ path/header hoặc credential không khớp |
-| CREDENTIAL_NOT_ACTIVE | Key chưa kích hoạt, hết hạn hoặc bị thu hồi |
-| CLIENT_OR_TENANT_DISABLED | Client/tenant không được phép tiếp tục |
-| SIGNATURE_MISMATCH | HMAC không hợp lệ theo canonical request |
-| REPLAY_DETECTED | Timestamp/nonce không hợp lệ hoặc đã sử dụng |
-| TENANT_ACCESS_DENIED | Principal đã xác thực nhưng thiếu grant/quyền tại tenant đích |
-| CONTEXT_PROPAGATION_FAILURE | Không nhận được context tin cậy ở downstream |
+| INVALID_TENANT_FORMAT | Tenant ID does not match canonical format |
+| TENANT_CLAIM_MISMATCH | Tenant from path/header or credential does not match |
+| CREDENTIAL_NOT_ACTIVE | Key not yet active, expired, or revoked |
+| CLIENT_OR_TENANT_DISABLED | Client/tenant not permitted to continue |
+| SIGNATURE_MISMATCH | HMAC invalid per canonical request |
+| REPLAY_DETECTED | Timestamp/nonce invalid or already used |
+| TENANT_ACCESS_DENIED | Authenticated principal lacks grant/permission at target tenant |
+| CONTEXT_PROPAGATION_FAILURE | Trusted context not received downstream |
 
-Một audit event hữu ích gồm request/correlation ID, principal sau xác thực, key ID được bảo vệ thích hợp, owner tenant, requested tenant, effective tenant (nếu đã được chấp nhận), action/resource, policy revision, verifier ID và mã kết quả. **Không log shared secret, HMAC signature, body nhạy cảm hoặc toàn bộ canonical request**. Chi tiết tenant/client có thể nhạy cảm, cần phân quyền đọc log; tránh dùng tenant ID cardinality cao làm label Prometheus đại trà.
+A useful audit event includes request/correlation ID, authenticated principal, appropriately protected key ID, owner tenant, requested tenant, effective tenant (if accepted), action/resource, policy revision, verifier ID, and outcome code. **Never log shared secrets, HMAC signatures, sensitive bodies, or full canonical requests.** Tenant/client details can be sensitive and require log-reading access controls; avoid using high-cardinality tenant IDs as blanket Prometheus labels.
 
-Các chỉ số nên theo dõi: số lần mismatch tenant, lỗi HMAC theo gateway/route, lỗi authorization liên tenant, số request bị từ chối do tenant/client disabled, độ trễ cập nhật trạng thái, dấu hiệu bypass gateway và truy vấn dữ liệu thiếu tenant filter. Số liệu hỗ trợ điều tra nhưng không thay thế kiểm thử phân lập tenant thực tế.
+Metrics to monitor: tenant mismatch counts, HMAC failures by gateway/route, cross-tenant authorization failures, requests rejected due to disabled tenant/client, state propagation lag, signs of gateway bypass, and data queries missing a tenant filter. Metrics aid investigation but do not replace actual tenant isolation testing.
 
-## 13. Bộ kiểm thử cần thực hiện
+## 13. Test Suite to Implement
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Key A, requested tenant A, HMAC đúng, trạng thái hợp lệ | Qua xác thực; tiếp tục authorization |
-| Key A, requested tenant B, HMAC đúng, không có grant | Từ chối, không truy vấn dữ liệu B |
-| Key A, requested tenant B, có grant đúng action/resource | Có thể tạo context B nếu qua tất cả kiểm tra |
-| Key A, tenant trong header bị sửa sau khi ký | HMAC không khớp |
-| Path tenant A nhưng header tenant B | Từ chối mismatch nguồn |
-| Thiếu header tenant bắt buộc | Từ chối |
-| Hai header X-Tenant-Id | Từ chối, không chọn một giá trị tùy ý |
-| Tenant ID viết hoa hoặc có khoảng trắng ngoài hợp đồng | Từ chối định dạng |
-| Tenant hợp lệ nhưng không có trong registry | Không cấp quyền; phản hồi công khai không tiết lộ chi tiết |
-| Tenant bị DISABLED, key vẫn ACTIVE | Từ chối |
-| Client bị DISABLED, tenant còn ENABLED | Từ chối |
-| Credential REVOKED, client/tenant ENABLED | Từ chối |
-| Key ID lặp ở hai tenant khi lookup/cache sai namespace | Phát hiện và từ chối; không lẫn secret/owner |
-| Key rotation A có K3 và K4 cùng ACTIVE | Cả hai vẫn chỉ có quyền tenant A theo chính sách |
-| Tạo key mới cho tenant A nhưng ký request tenant B | Không mặc nhiên cấp quyền tới B |
-| HMAC hợp lệ nhưng nonce trùng ở gateway khác | Từ chối replay |
-| HMAC hợp lệ nhưng timestamp ngoài cửa sổ | Từ chối |
-| HMAC hợp lệ nhưng principal không được xem resource tại tenant | Từ chối authorization |
-| Gateway rewrite path/query gây sai canonical bytes | Phát hiện HMAC mismatch, không đổi tenant ngầm |
-| Client gửi X-Authenticated-Tenant giả | Gateway xóa và service không tin header ngoài |
-| Service có thread pool, request A xử lý trước B | Context A không rò sang B |
-| Tác vụ async mang context A tới worker của B | Worker kiểm tra nguồn gốc context và tenant đúng |
-| Tenant A vừa bị DISABLED nhưng gateway cache ENABLED cũ | Tuân thủ freshness/fail closed theo cam kết |
-| Event trạng thái version cũ đến sau version mới | Cache không quay về state cũ |
-| Registry hoặc nonce store không khả dụng | Không bỏ qua bước an toàn; fail closed |
+| Key A, requested tenant A, valid HMAC, valid state | Passes authentication; proceeds to authorization |
+| Key A, requested tenant B, valid HMAC, no grant | Rejected, no data of B queried |
+| Key A, requested tenant B, valid grant for action/resource | May create context B if all checks pass |
+| Key A, tenant in header modified after signing | HMAC mismatch |
+| Path tenant A but header tenant B | Rejected for source mismatch |
+| Missing required tenant header | Rejected |
+| Two `X-Tenant-Id` headers | Rejected, do not arbitrarily pick one |
+| Uppercase tenant ID or whitespace outside contract | Rejected for format |
+| Valid tenant format but absent from registry | No access granted; public response discloses no details |
+| Tenant DISABLED, key still ACTIVE | Rejected |
+| Client DISABLED, tenant still ENABLED | Rejected |
+| Credential REVOKED, client/tenant ENABLED | Rejected |
+| Duplicate Key ID across two tenants when lookup/cache lacks namespace | Detected and rejected; no secret/owner mix-up |
+| Key rotation A with K3 and K4 both ACTIVE | Both remain restricted to tenant A per policy |
+| New key created for tenant A signing a tenant B request | Does not implicitly grant access to B |
+| Valid HMAC but duplicate nonce on another gateway | Rejected as replay |
+| Valid HMAC but timestamp outside window | Rejected |
+| Valid HMAC but principal cannot view resource in tenant | Rejected by authorization |
+| Gateway path/query rewrite alters canonical bytes | HMAC mismatch detected, no silent tenant switch |
+| Client sends forged `X-Authenticated-Tenant` | Gateway strips it and service does not trust external header |
+| Service has thread pool, request A runs before B | Context A does not leak into B |
+| Async task carries context A to B's worker | Worker verifies context origin and correct tenant |
+| Tenant A just DISABLED while gateway caches stale ENABLED | Enforces freshness/fail-closed per SLA |
+| Older state-version event arrives after newer version | Cache does not revert to old state |
+| Registry or nonce store unavailable | Does not skip safety checks; fails closed |
 
-### Bài tập phân tích
+### Analysis Exercise
 
-Một nền tảng SaaS có tenant `tenant-a` và `tenant-b`. Client `collector-a` sở hữu key `key-a-12`, chỉ có quyền trong A. API gateway xác minh chữ ký HMAC thành công cho request `POST /tenants/tenant-a/reports`, nhưng header `X-Tenant-Id` lại là `tenant-b`. Gateway đang chuyển tiếp `X-Tenant-Id` nguyên vẹn tới report service, nơi lựa chọn database bằng header này.
+A SaaS platform has tenants `tenant-a` and `tenant-b`. Client `collector-a` owns key `key-a-12`, permitted only in A. The API gateway successfully verifies the HMAC signature for `POST /tenants/tenant-a/reports`, but the `X-Tenant-Id` header is `tenant-b`. The gateway forwards `X-Tenant-Id` intact to the report service, which selects the database using that header.
 
-Hãy tự trả lời:
+Answer for yourself:
 
-1. Vì sao HMAC thành công chưa chứng minh `tenant-b` là tenant được phép?
-2. Gateway phải đối chiếu những định danh tenant nào trước khi tạo context?
-3. Report service phải nhận tenant ID từ nguồn nào? Nếu thiếu context đáng tin thì xử lý ra sao?
-4. Nếu `collector-a` được ủy quyền thao tác B trong tương lai, những điều kiện nào phải có trước khi cấp quyền?
-5. Trong key rotation, cấp `key-a-13` có làm thay đổi tenant được phép của client không?
+1. Why does successful HMAC verification not prove `tenant-b` is an authorized tenant?
+2. Which tenant identifiers must the gateway reconcile before creating a context?
+3. From which source must the report service obtain the tenant ID? How should it behave if trusted context is missing?
+4. If `collector-a` is delegated to operate on B in the future, what conditions must exist before granting access?
+5. During key rotation, does issuing `key-a-13` change the client's permitted tenant?
 
-**Định hướng:** (1) HMAC chứng minh sở hữu secret, không cấp quyền vượt tenant. (2) Path/header/credential owner và grant theo chính sách, từ chối nếu các nguồn không khớp theo hợp đồng. (3) Từ `AuthenticatedTenantContext` được gateway hoặc verifier đáng tin thiết lập; thiếu thì fail closed. (4) Grant cụ thể cho principal–tenant–action–resource, request ký tenant B, kiểm tra trạng thái và chống replay. (5) Không; key mới vẫn phải gắn chủ sở hữu và quyền theo policy.
+**Guidance:** (1) HMAC proves secret possession, not cross-tenant authorization. (2) Path/header/credential owner and policy grants; reject if sources disagree per the contract. (3) From `AuthenticatedTenantContext` established by a trusted gateway or verifier; if missing, fail closed. (4) An explicit grant for principal–tenant–action–resource, a request signed for tenant B, state checks, and replay protection. (5) No; the new key remains bound to the owner and permissions defined by policy.
 
-## 14. Checklist triển khai canonical tenant context
+## 14. Canonical Tenant Context Deployment Checklist
 
-Trước khi vận hành production, kiểm tra rằng:
+Before running in production, verify that:
 
-- Định dạng tenant ID và nguồn tenant đích duy nhất được định nghĩa; mọi giá trị không chuẩn hoặc xung đột bị từ chối.
-- Tenant đích và key ID được ràng buộc vào canonical request theo hợp đồng ký nhất quán ở client, proxy và server.
-- Mỗi key tra về đúng principal/owner tenant; không tái sử dụng key ID hoặc cache thiếu namespace.
-- Client/tenant/credential có trạng thái hợp lệ; thay key version không bỏ qua trạng thái DISABLED hay REVOKED.
-- HMAC được xác minh với đúng secret; timestamp/nonce chống replay hoạt động nguyên tử trên mọi verifier.
-- Authorization dùng principal, **effective tenant**, action và resource; delegated grant được quản lý riêng, có hạn và có thể thu hồi.
-- Downstream chỉ nhận tenant context qua kênh đã xác thực; không đọc lại header tenant tự khai và không để context rò giữa request.
-- Truy vấn/ghi dữ liệu dùng tenant đã xác thực; gateway và storage cùng bảo vệ ranh giới tenant.
-- Cache trạng thái, grant và key rotation có chính sách freshness, revision, invalidation và fail closed.
-- Audit và kiểm thử end-to-end bao gồm mismatched tenant, proxy rewrite, nhiều gateway, dữ liệu chéo tenant và request đang xử lý khi bị thu hồi.
+- A canonical tenant ID format and single authoritative target tenant source are defined; all non-canonical or conflicting values are rejected.
+- Target tenant and key ID are bound into the canonical request under a signing contract consistent across client, proxy, and server.
+- Each key resolves to the exact owning principal/tenant; key IDs are not reused and caches are properly namespaced.
+- Client/tenant/credential have valid states; changing key versions never bypasses DISABLED or REVOKED states.
+- HMAC is verified with the exact secret; timestamp/nonce anti-replay operates atomically across all verifiers.
+- Authorization evaluates principal, **effective tenant**, action, and resource; delegated grants are managed separately, time-bounded, and revocable.
+- Downstream services receive tenant context only over an authenticated channel; never re-read self-asserted tenant headers or leak context across requests.
+- Data reads/writes use the authenticated tenant; both gateway and storage enforce the tenant boundary.
+- State, grant, and key-rotation caches enforce freshness, revisioning, invalidation, and fail-closed policies.
+- Audit and end-to-end testing cover mismatched tenants, proxy rewrites, multiple gateways, cross-tenant data access, and in-flight requests during revocation.
 
-**Canonical tenant context** chỉ thực sự đáng tin khi giá trị tenant dùng để thực thi nghiệp vụ được liên kết với **credential đã xác minh**, **chính sách phân quyền** và **canonical request có ràng buộc tenant**. HMAC bảo vệ tính toàn vẹn request; việc xác định tenant hiệu lực và cô lập dữ liệu đòi hỏi kiểm tra chủ sở hữu, grant và propagation nhất quán từ gateway tới từng service.
+**Canonical tenant context** is truly trustworthy only when the tenant value used to execute business logic is bound to an **authenticated credential**, **authorization policy**, and a **tenant-bound canonical request**. HMAC protects request integrity; determining the effective tenant and isolating data require verifying ownership, grants, and consistent propagation from the gateway to every service.

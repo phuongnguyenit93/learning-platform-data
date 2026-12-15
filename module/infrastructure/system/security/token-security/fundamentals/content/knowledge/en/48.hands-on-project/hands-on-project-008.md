@@ -1,23 +1,23 @@
-# Dự án thực hành: Thêm Introspection và Token Revocation
+# Hands-on Project: Add Introspection and Token Revocation
 
-## 1. Mục tiêu dự án
+## 1. Project Objectives
 
-Trong dự án này, bạn bổ sung hai khả năng quản lý vòng đời token cho một hệ thống OAuth 2.0 đang có:
+In this project, you add two token lifecycle management capabilities to an existing OAuth 2.0 system:
 
-- **Token Introspection** theo RFC 7662: Resource Server hỏi Authorization Server xem access token có còn active hay không và lấy các thuộc tính cần cho authorization.
-- **Token Revocation** theo RFC 7009: client yêu cầu Authorization Server thu hồi token; trạng thái thu hồi được lưu và áp dụng khi introspection hoặc refresh.
+- **Token Introspection** per RFC 7662: the Resource Server asks the Authorization Server whether an access token is still active and retrieves the attributes needed for authorization.
+- **Token Revocation** per RFC 7009: the client asks the Authorization Server to revoke a token; the revoked status is persisted and enforced during introspection or refresh.
 
-Lab sử dụng opaque access token để làm rõ vai trò của kho trạng thái trung tâm. Resource Server không tự giải mã token; nó gọi introspection endpoint qua kết nối đã xác thực. Khi client revoke token, lần introspection tiếp theo trả `active=false` và API từ chối request.
+The lab uses opaque access tokens to highlight the role of a central state store. The Resource Server does not decode tokens itself; it calls the introspection endpoint over an authenticated connection. When a client revokes a token, the next introspection returns `active=false` and the API rejects the request.
 
-Kết quả mong muốn là một luồng có thể kiểm thử từ đầu đến cuối: cấp token, gọi API, introspect token, revoke token, xác minh token không còn dùng được và kiểm tra refresh token/grant liên quan. Các ví dụ cấu hình hướng Spring Boot/Spring Security; endpoint và service phía Authorization Server được mô tả theo hợp đồng OAuth để có thể áp dụng với framework khác.
+The expected outcome is an end-to-end testable flow: issue a token, call the API, introspect the token, revoke the token, verify the token can no longer be used, and check related refresh tokens/grants. Configuration examples target Spring Boot/Spring Security; Authorization Server endpoints and services are described via OAuth contracts so they can be applied to other frameworks.
 
-## 2. Kiến trúc và giả định của lab
+## 2. Lab Architecture and Assumptions
 
-Lab giả định đã có ba thành phần:
+The lab assumes three components already exist:
 
-1. **Authorization Server (AS):** xác thực client/grant, cấp opaque access token và quản lý token store.
-2. **Orders Resource Server (RS):** bảo vệ API `/api/orders` và cần kiểm tra access token trước khi cho phép truy cập.
-3. **Database:** lưu metadata token, grant và trạng thái thu hồi. Có thể dùng PostgreSQL trong môi trường lab.
+1. **Authorization Server (AS):** authenticates clients/grants, issues opaque access tokens, and manages the token store.
+2. **Orders Resource Server (RS):** protects the `/api/orders` API and needs to validate access tokens before granting access.
+3. **Database:** stores token metadata, grants, and revocation state. PostgreSQL can be used in the lab environment.
 
 ```mermaid
 flowchart LR
@@ -34,30 +34,30 @@ flowchart LR
     AS -->|active=false| RS
 ```
 
-Giả định cụ thể:
+Specific assumptions:
 
-- AS phát hành opaque access token có entropy cao, không phải JWT.
-- Mỗi token được ràng buộc với client, subject (nếu có), audience/resource, scope, thời gian phát hành và hết hạn.
-- RS là confidential client được đăng ký riêng để gọi introspection; client ứng dụng gọi revoke được xác thực theo chính sách của AS.
-- Token endpoint, introspection endpoint và revocation endpoint chỉ truy cập qua HTTPS.
-- Lab không triển khai một Authorization Server hoàn chỉnh từ đầu. Hãy tích hợp hai endpoint vào AS hiện có hoặc dùng implementation OAuth tương thích để thực hành hợp đồng và kiểm thử.
+- The AS issues high-entropy opaque access tokens, not JWTs.
+- Each token is bound to a client, subject (if applicable), audience/resource, scope, issued-at time, and expiration time.
+- The RS is a confidential client separately registered to call introspection; application clients calling revoke are authenticated per AS policy.
+- Token, introspection, and revocation endpoints are accessible over HTTPS only.
+- The lab does not implement a full Authorization Server from scratch. Integrate both endpoints into an existing AS or use a compatible OAuth implementation to practice the contract and tests.
 
-## 3. Phân biệt hai endpoint
+## 3. Distinguishing the Two Endpoints
 
-| Thuộc tính | Introspection (RFC 7662) | Revocation (RFC 7009) |
+| Attribute | Introspection (RFC 7662) | Revocation (RFC 7009) |
 | --- | --- | --- |
-| Ai gọi? | Resource Server hoặc protected resource được AS cho phép | OAuth client đã xác thực theo policy |
-| Mục đích | Hỏi token có active không và lấy metadata cần thiết | Yêu cầu vô hiệu token/grant liên quan |
-| Tham số chính | `token`; `token_type_hint` tùy chọn | `token`; `token_type_hint` tùy chọn |
-| Response thành công | JSON có `active` và các thuộc tính được phép tiết lộ | Thường trả HTTP 200, không tiết lộ token có tồn tại hay không |
-| Ảnh hưởng trạng thái | Chỉ đọc trạng thái token | Thay đổi trạng thái token/grant |
-| Khi token không hợp lệ | Trả `active=false` | Vẫn trả thành công theo semantics RFC để tránh token scanning |
+| Who calls it? | Resource Server or protected resource authorized by the AS | OAuth client authenticated per policy |
+| Purpose | Query whether a token is active and obtain necessary metadata | Request invalidation of a token/related grant |
+| Main parameters | `token`; optional `token_type_hint` | `token`; optional `token_type_hint` |
+| Success response | JSON containing `active` and permitted attributes | Typically HTTP 200, without disclosing whether the token existed |
+| State effect | Read-only check of token state | Mutates token/grant state |
+| When token is invalid | Returns `active=false` | Still returns success per RFC semantics to prevent token scanning |
 
-Hai endpoint cần client authentication và authorization phù hợp. Việc biết URL endpoint hoặc có một token bất kỳ không cho phép mọi caller introspect hay revoke token của client khác.
+Both endpoints require proper client authentication and authorization. Knowing an endpoint URL or possessing an arbitrary token must not allow any caller to introspect or revoke another client's tokens.
 
-## 4. Thiết kế token store
+## 4. Designing the Token Store
 
-Opaque token nên là chuỗi ngẫu nhiên khó đoán. Không dùng ID tuần tự, email, user ID hay UUID có thể suy đoán làm access token. Ví dụ tạo token với 32 byte ngẫu nhiên bằng `SecureRandom`, sau đó mã hóa Base64 URL-safe không padding.
+Opaque tokens should be unpredictable random strings. Never use sequential IDs, emails, user IDs, or guessable UUIDs as access tokens. For example, generate tokens from 32 random bytes using `SecureRandom`, then encode as unpadded URL-safe Base64.
 
 ```java
 byte[] randomBytes = new byte[32];
@@ -67,9 +67,9 @@ String rawToken = Base64.getUrlEncoder()
     .encodeToString(randomBytes);
 ```
 
-Chỉ trả `rawToken` cho client tại thời điểm cấp token. Trong database, lưu digest của token thay vì giá trị raw. Với token có entropy ngẫu nhiên cao, SHA-256 phù hợp để tra cứu chính xác; có thể dùng HMAC-SHA-256 với server-side pepper nếu muốn thêm lớp bảo vệ trước việc đối chiếu offline. Pepper phải được lưu trong secret manager/KMS, không nằm trong cùng database.
+Return `rawToken` to the client only at token issuance time. In the database, store the token's digest rather than its raw value. For high-entropy random tokens, SHA-256 is suitable for exact lookups; HMAC-SHA-256 with a server-side pepper can be used to add defense against offline matching. The pepper must be stored in a secret manager/KMS, not in the same database.
 
-Ví dụ schema PostgreSQL tối giản:
+Minimal PostgreSQL schema example:
 
 ```sql
 CREATE TABLE oauth_token_record (
@@ -98,27 +98,27 @@ CREATE INDEX idx_oauth_token_expiry
     ON oauth_token_record (expires_at);
 ```
 
-Schema chỉ là điểm bắt đầu. Trong hệ thống thật, chuẩn hóa grant, token family, client/resource ownership và audit event theo mô hình dữ liệu hiện có. `token_hash` trong ví dụ là hex SHA-256 64 ký tự; nếu dùng binary hoặc HMAC digest, thay đổi kiểu cột cho phù hợp.
+This schema is only a starting point. In real systems, normalize grants, token families, client/resource ownership, and audit events according to your data model. `token_hash` in the example is 64-character hex SHA-256; adjust the column type if using binary or HMAC digests.
 
-### Metadata cần lưu
+### Metadata to Store
 
-- `token_kind`: `access` hoặc `refresh`.
-- `client_id`: client được cấp token.
-- `subject_id`: user/service subject nếu grant có subject; Client Credentials có thể đại diện client.
-- `audience`: resource server được phép sử dụng token.
-- `scope`: tập scope thực tế được cấp, không phải scope client yêu cầu ban đầu.
-- `issued_at`, `not_before`, `expires_at`: thời gian hiệu lực.
-- `grant_id`: liên kết token với authorization grant/session.
-- `token_family_id`: liên kết các refresh token được rotate trong cùng family.
-- `revoked_at`: trạng thái thu hồi; `NULL` nghĩa là chưa bị revoke.
+- `token_kind`: `access` or `refresh`.
+- `client_id`: client to which the token was issued.
+- `subject_id`: user/service subject if the grant has a subject; Client Credentials may represent the client.
+- `audience`: resource server permitted to use the token.
+- `scope`: actual granted scopes, not merely the scopes initially requested by the client.
+- `issued_at`, `not_before`, `expires_at`: validity window.
+- `grant_id`: links the token to an authorization grant/session.
+- `token_family_id`: links rotated refresh tokens within the same family.
+- `revoked_at`: revocation status; `NULL` means not revoked.
 
-Không lưu `rawToken`, Authorization header hoặc token trong log. Có thể xóa record hết hạn theo retention policy sau khi không còn cần cho revoke, replay detection hoặc audit.
+Never store `rawToken`, Authorization headers, or tokens in logs. Expired records can be purged per retention policy once no longer needed for revocation, replay detection, or auditing.
 
-## 5. Xây dựng Introspection Endpoint
+## 5. Building the Introspection Endpoint
 
-### 5.1. Request contract
+### 5.1. Request Contract
 
-Resource Server gọi endpoint bằng POST `application/x-www-form-urlencoded`. Ví dụ:
+The Resource Server calls the endpoint via POST `application/x-www-form-urlencoded`. Example:
 
 ```http
 POST /oauth2/introspect HTTP/1.1
@@ -129,13 +129,13 @@ Content-Type: application/x-www-form-urlencoded
 token=<opaque-access-token>&token_type_hint=access_token
 ```
 
-`token_type_hint` chỉ là gợi ý để AS tìm token nhanh hơn; AS vẫn phải xác định token thực tế và không được tin hint như một bằng chứng. Resource Server phải được xác thực, ví dụ bằng `private_key_jwt`, mTLS hoặc `client_secret_basic` theo phương thức đã đăng ký. Nên cấp riêng một client identity cho từng Resource Server hoặc nhóm resource có cùng trust boundary.
+`token_type_hint` is only a hint to help the AS locate the token faster; the AS must still identify the actual token and never trust the hint as proof. The Resource Server must be authenticated, e.g., using `private_key_jwt`, mTLS, or `client_secret_basic` per its registered method. Issue a separate client identity for each Resource Server or resource group sharing a trust boundary.
 
-### 5.2. Quy tắc xác định `active`
+### 5.2. Rules for Determining `active`
 
-AS chỉ trả `active=true` khi token tồn tại, chưa bị revoke, chưa hết hạn, đã tới `not_before` nếu có, thuộc issuer/token store hợp lệ và được phép introspect bởi resource caller. Token unknown, expired, revoked hoặc không hợp lệ phải trả `active=false`.
+The AS returns `active=true` only when the token exists, is unrevoked, unexpired, past `not_before` if present, belongs to a valid issuer/token store, and is permitted to be introspected by the resource caller. Unknown, expired, revoked, or invalid tokens must return `active=false`.
 
-Response active minh họa:
+Illustrative active response:
 
 ```http
 HTTP/1.1 200 OK
@@ -157,7 +157,7 @@ Pragma: no-cache
 }
 ```
 
-Response inactive nên tối thiểu như sau:
+An inactive response should be minimal as follows:
 
 ```json
 {
@@ -165,9 +165,9 @@ Response inactive nên tối thiểu như sau:
 }
 ```
 
-Không trả subject, client, scope, expiry hoặc lý do cụ thể khi token inactive. Điều này hạn chế khả năng dùng introspection để dò token hoặc thu thập metadata. Chỉ trả các thuộc tính cần thiết cho Resource Server; không tiết lộ claims nội bộ hoặc PII không liên quan.
+Never return subject, client, scope, expiry, or specific reasons when a token is inactive. This limits the ability to use introspection to probe tokens or harvest metadata. Return only attributes needed by the Resource Server; never expose internal claims or unrelated PII.
 
-### 5.3. Pseudocode phía Authorization Server
+### 5.3. Authorization Server Pseudocode
 
 ```java
 IntrospectionResponse introspect(
@@ -189,7 +189,7 @@ IntrospectionResponse introspect(
     }
 
     if (!resourcePolicy.mayIntrospect(caller, record.audience())) {
-        // Không tiết lộ token có tồn tại nhưng thuộc resource khác.
+        // Do not disclose that the token exists for another resource.
         return IntrospectionResponse.inactive();
     }
 
@@ -199,13 +199,13 @@ IntrospectionResponse introspect(
 }
 ```
 
-Đây là pseudocode, không phải API framework có thể biên dịch trực tiếp. `caller` phải là client vừa được xác thực ở endpoint, không lấy `client_id` từ form body. `resourcePolicy` phải kiểm tra Resource Server chỉ được introspect token thuộc audience/resource mà nó được phép phục vụ. Cần xử lý thêm clock skew theo policy, token type, issuer và grant status.
+This is pseudocode, not a directly compilable framework API. `caller` must be the client just authenticated at the endpoint—never take `client_id` from the form body. `resourcePolicy` must verify that the Resource Server is only allowed to introspect tokens whose audience/resource it is permitted to serve. Also handle clock skew per policy, token type, issuer, and grant status.
 
-## 6. Xây dựng Revocation Endpoint
+## 6. Building the Revocation Endpoint
 
-### 6.1. Request contract
+### 6.1. Request Contract
 
-Client gửi POST tới revocation endpoint:
+The client sends a POST to the revocation endpoint:
 
 ```http
 POST /oauth2/revoke HTTP/1.1
@@ -216,11 +216,11 @@ Content-Type: application/x-www-form-urlencoded
 token=<opaque-token>&token_type_hint=refresh_token
 ```
 
-Client phải được xác thực theo cấu hình. `token_type_hint` là gợi ý, không thay thế việc tìm token. Authorization Server phải kiểm tra client có quyền revoke token đó hay không, ví dụ token được cấp cho chính client hoặc thuộc grant mà client có quyền quản lý.
+The client must be authenticated per configuration. `token_type_hint` is a hint and does not replace token lookup. The Authorization Server must verify whether the client has permission to revoke that token—for instance, whether the token was issued to that client or belongs to a grant the client is authorized to manage.
 
-### 6.2. Response và nguyên tắc không tiết lộ
+### 6.2. Response and Non-Disclosure Principle
 
-Theo RFC 7009, nếu request hợp lệ và client được xác thực, Authorization Server thường trả `HTTP 200 OK` dù token hợp lệ, không hợp lệ hoặc đã bị revoke. Client không thể dùng response để dò xem token có tồn tại hay không. Nếu client authentication thất bại, endpoint trả lỗi xác thực client phù hợp.
+Per RFC 7009, if the request is valid and the client is authenticated, the Authorization Server typically returns `HTTP 200 OK` whether the token was valid, invalid, or already revoked. Clients cannot use the response to probe whether a token exists. If client authentication fails, the endpoint returns the appropriate client authentication error.
 
 ```http
 HTTP/1.1 200 OK
@@ -228,18 +228,18 @@ Cache-Control: no-store
 Pragma: no-cache
 ```
 
-Response 200 không có nghĩa token chắc chắn tồn tại hoặc trước đó đang active. Nó có nghĩa AS đã xử lý yêu cầu theo contract và không tiết lộ trạng thái token cho caller.
+A 200 response does not mean the token definitely existed or was previously active. It means the AS processed the request per contract and did not disclose token state to the caller.
 
-### 6.3. Quy tắc revoke
+### 6.3. Revocation Rules
 
-- Đánh dấu token mục tiêu revoked một cách nguyên tử.
-- Nếu token là refresh token, thu hồi các access token liên quan đến cùng grant/family theo policy và khuyến nghị của RFC 7009.
-- Nếu token là access token, xử lý các token liên quan cùng grant theo chính sách; không để refresh token tiếp tục tạo token mới trái với ý định thu hồi.
-- Khi phát hiện refresh token reuse sau rotation, thu hồi toàn bộ token family và ghi security event.
-- Không cho phép client A revoke token thuộc client B nếu không có quyền quản trị tương ứng.
-- Nếu token không tồn tại hoặc đã revoke, trả response thành công chung theo RFC; không tạo khác biệt có thể bị dò.
+- Mark the target token revoked atomically.
+- If the token is a refresh token, revoke access tokens associated with the same grant/family per policy and RFC 7009 recommendations.
+- If the token is an access token, handle related tokens in the same grant per policy; do not allow refresh tokens to keep issuing new tokens contrary to the revocation intent.
+- When refresh token reuse is detected after rotation, revoke the entire token family and record a security event.
+- Do not allow client A to revoke tokens belonging to client B without corresponding administrative privileges.
+- If the token does not exist or is already revoked, return a generic success response per RFC; create no distinguishable oracle.
 
-### 6.4. Pseudocode revoke nguyên tử
+### 6.4. Atomic Revocation Pseudocode
 
 ```java
 void revoke(
@@ -253,11 +253,11 @@ void revoke(
     transactionTemplate.executeWithoutResult(tx -> {
         TokenRecord token = tokenRepository.findByHashForUpdate(digest);
         if (token == null || token.revokedAt() != null) {
-            return; // Response bên ngoài vẫn là HTTP 200.
+            return; // External response remains HTTP 200.
         }
 
         if (!revocationPolicy.mayRevoke(caller, token)) {
-            // Không để lộ token thuộc client khác; áp dụng response policy chung.
+            // Do not disclose tokens belonging to other clients; apply generic response policy.
             return;
         }
 
@@ -268,11 +268,11 @@ void revoke(
 }
 ```
 
-Pseudocode minh họa thứ tự xử lý. Trong hệ thống thực, cần phân biệt response cho lỗi client authentication với token không tồn tại, áp dụng chính sách quyền revoke theo RFC và hợp đồng AS, ghi audit tối thiểu, và bảo đảm event được commit cùng trạng thái qua transactional outbox. Không gửi event trước khi transaction commit nếu consumer có thể xử lý một trạng thái chưa tồn tại.
+The pseudocode illustrates processing order. In a real system, distinguish client authentication error responses from nonexistent tokens, enforce revocation permissions per RFC and AS contract, record minimal audits, and ensure events commit atomically with state via a transactional outbox. Never publish events before the transaction commits if consumers might process uncommitted state.
 
-## 7. Tích hợp Resource Server bằng Spring Security
+## 7. Integrating the Resource Server with Spring Security
 
-Với Spring Boot/Spring Security Resource Server, có thể cấu hình opaque token introspection qua properties:
+With Spring Boot/Spring Security Resource Server, opaque token introspection can be configured via properties:
 
 ```yaml
 spring:
@@ -285,9 +285,9 @@ spring:
           client-secret: ${ORDERS_INTROSPECTION_SECRET}
 ```
 
-Không commit secret thật vào YAML. Dùng secret manager hoặc biến môi trường được bảo vệ. Với production, cân nhắc mTLS hoặc `private_key_jwt` nếu AS hỗ trợ và policy yêu cầu.
+Never commit real secrets to YAML. Use a secret manager or protected environment variables. For production, consider mTLS or `private_key_jwt` if supported by the AS and required by policy.
 
-Security filter chain ví dụ:
+Example security filter chain:
 
 ```java
 @Configuration
@@ -311,31 +311,31 @@ class ResourceServerSecurityConfiguration {
 }
 ```
 
-Spring Security dùng introspection response để tạo `Authentication` và ánh xạ scope thành authority, thường có prefix `SCOPE_`. Ví dụ `orders.read` trở thành `SCOPE_orders.read`. Nếu AS trả scope dưới định dạng khác hoặc có claim tùy chỉnh, cần cấu hình converter phù hợp và viết test cho mapping.
+Spring Security uses the introspection response to construct an `Authentication` and map scopes into authorities, usually prefixed with `SCOPE_`. For example, `orders.read` becomes `SCOPE_orders.read`. If the AS returns scopes in a different format or uses custom claims, configure an appropriate converter and write tests for the mapping.
 
-Không để API controller tự gọi introspection thủ công cho mỗi endpoint. Để Resource Server filter chain thực hiện xác thực tập trung, sau đó dùng authorization rule và object-level policy. Với opaque token, nếu introspection không khả dụng, hành vi mặc định an toàn là từ chối request cần xác minh; không tự coi token là hợp lệ vì AS đang lỗi.
+Do not let API controllers call introspection manually per endpoint. Let the Resource Server filter chain perform centralized authentication, then apply authorization rules and object-level policies. With opaque tokens, if introspection is unavailable, the safe default behavior is to reject requests requiring verification; never treat a token as valid because the AS is experiencing errors.
 
-## 8. Cache introspection và giới hạn thời gian thu hồi
+## 8. Introspection Caching and Revocation Latency Bounds
 
-Introspection là một request mạng, nên hệ thống có thể cân nhắc cache kết quả active để giảm latency và tải AS. Tuy nhiên, cache `active=true` làm chậm hiệu lực revoke.
+Introspection is a network request, so systems may consider caching active results to reduce latency and AS load. However, caching `active=true` delays revocation enforcement.
 
-Ví dụ: nếu RS cache active response trong 60 giây, token vừa revoke vẫn có thể được chấp nhận tới gần 60 giây nếu không có cache invalidation. Vì vậy:
+For example, if an RS caches active responses for 60 seconds, a newly revoked token could still be accepted for nearly 60 seconds without cache invalidation. Therefore:
 
-- Định nghĩa **revocation latency SLO**: thời gian tối đa từ lúc AS commit revoke đến khi mọi RS liên quan từ chối token.
-- Chọn cache TTL ngắn hơn SLO, hoặc phát sự kiện invalidation để xóa cache sớm.
-- Với endpoint nhạy cảm như quản trị, billing hoặc thay đổi quyền, cân nhắc introspection trực tiếp hoặc cache TTL rất ngắn.
-- Cache key phải gắn với token digest và resource server/issuer context; không log raw token làm cache key.
-- Không cache response `active=true` vượt quá `exp` của token.
-- Xử lý timeout/5xx theo fail-closed cho request không thể xác minh; không biến lỗi mạng thành `active=true`.
-- Cache `active=false` có thể giảm dò token nhưng phải có TTL hợp lý để token mới hoặc trạng thái được khôi phục không bị giữ sai lâu.
+- Define a **revocation latency SLO**: the maximum time from when the AS commits revocation until all relevant RS instances reject the token.
+- Choose a cache TTL shorter than the SLO, or emit invalidation events to evict caches early.
+- For sensitive endpoints such as admin, billing, or permission changes, consider direct introspection or a very short cache TTL.
+- Cache keys must include the token digest and resource server/issuer context; never log raw tokens as cache keys.
+- Never cache `active=true` responses past the token's `exp`.
+- Treat timeouts/5xx failures as fail-closed for unverifiable requests; never convert network errors into `active=true`.
+- Caching `active=false` can reduce token probing, but must use a reasonable TTL so newly valid or restored states are not wrongly held inactive too long.
 
-Nếu sử dụng event invalidation, consumer phải idempotent, retry khi lỗi, xử lý event đến sai thứ tự và đo thời gian propagation. Sự kiện chỉ là bổ trợ cho introspection; không bỏ kiểm tra issuer/resource và policy.
+If using invalidation events, consumers must be idempotent, retry on failure, handle out-of-order events, and measure propagation time. Events are only a supplement to introspection; never skip issuer/resource and policy checks.
 
-## 9. Thực hành gọi endpoint
+## 9. Practicing Endpoint Calls
 
-Các lệnh sau chỉ dùng trong môi trường lab với credential giả. Tránh truyền secret production trên command line vì shell history/process list có thể lưu lại.
+The following commands are strictly for lab environments with dummy credentials. Avoid passing production secrets on the command line where shell history or process lists may retain them.
 
-### 9.1. Introspect token
+### 9.1. Introspect a Token
 
 ```bash
 curl --request POST \
@@ -346,9 +346,9 @@ curl --request POST \
   https://auth.example.test/oauth2/introspect
 ```
 
-Kỳ vọng `active=true` khi token còn hiệu lực, chưa bị revoke và audience phù hợp. Nếu token không tồn tại, hết hạn hoặc đã revoke, response phải có `active=false`.
+Expect `active=true` when the token is valid, unrevoked, and matches the audience. If the token does not exist, is expired, or is revoked, the response must return `active=false`.
 
-### 9.2. Gọi API trước khi revoke
+### 9.2. Call the API Before Revocation
 
 ```bash
 curl --request GET \
@@ -356,9 +356,9 @@ curl --request GET \
   https://orders.api.example.test/api/orders
 ```
 
-Với token có `orders.read` và audience đúng, API trả kết quả theo dữ liệu test. Không lưu lệnh chứa token thật vào shell history.
+With a token carrying `orders.read` and the right audience, the API returns test data. Never save commands containing real tokens in shell history.
 
-### 9.3. Revoke token
+### 9.3. Revoke the Token
 
 ```bash
 curl --request POST \
@@ -369,30 +369,30 @@ curl --request POST \
   https://auth.example.test/oauth2/revoke
 ```
 
-Kỳ vọng endpoint trả HTTP 200 theo contract revocation. Gọi lại introspection và xác nhận `active=false`; sau đó gọi Orders API và xác nhận Resource Server từ chối token theo response authentication failure.
+Expect the endpoint to return HTTP 200 per the revocation contract. Call introspection again and confirm `active=false`; then call the Orders API and confirm the Resource Server rejects the token with an authentication failure response.
 
-## 10. Ma trận kiểm thử tích hợp
+## 10. Integration Test Matrix
 
-| Kịch bản | Thao tác | Kết quả mong đợi |
+| Scenario | Action | Expected Result |
 | --- | --- | --- |
-| Token active | Introspect token mới được cấp | `active=true`, metadata đúng client, scope, audience và thời hạn. |
-| Token không tồn tại | Introspect chuỗi ngẫu nhiên | `active=false`, không lộ metadata. |
-| Token hết hạn | Introspect token có `exp` trong quá khứ | `active=false`. |
-| Token đã revoke | Revoke rồi introspect | `active=false`. |
-| Thiếu authentication tại introspection | Gọi endpoint không credential | Từ chối caller theo cơ chế client authentication; không trả metadata token. |
-| Resource Server không được phép | Client RS A hỏi token chỉ dành cho RS B | Không tiết lộ metadata; trả inactive hoặc xử lý theo policy đã công bố. |
-| Scope không đủ | Token active nhưng thiếu `orders.read` | Introspection active; API authorization trả 403. |
-| Revoke token hợp lệ | Client có quyền revoke token | HTTP 200; trạng thái token chuyển revoked. |
-| Revoke token unknown | Client đã xác thực gửi token ngẫu nhiên | HTTP 200; không tiết lộ token tồn tại hay không. |
-| Revoke token của client khác | Client không có quyền quản lý token đó | Không thu hồi token; response không tạo oracle dò token theo policy. |
-| Revoke refresh token | Revoke refresh token thuộc grant | Refresh bị chặn; access token liên quan bị xử lý theo grant revocation policy. |
-| Refresh token reuse | Dùng lại refresh token cũ sau rotation | Phát hiện reuse và revoke family theo policy. |
-| AS timeout | RS gọi introspection khi AS không phản hồi | Request protected bị từ chối; có timeout/backoff/alert. |
-| Cache còn active sau revoke | Revoke khi RS đã cache response | Cache invalidation hoặc TTL đảm bảo revoke latency nằm trong SLO. |
-| Hai request revoke đồng thời | Revoke cùng token hai lần | Trạng thái cuối revoked; thao tác idempotent. |
-| Token bị revoke giữa hai request | Request đầu thành công, sau đó revoke, request kế tiếp | Request sau bị từ chối theo cache/propagation SLO. |
+| Active token | Introspect newly issued token | `active=true`, metadata matches client, scope, audience, and lifetime. |
+| Nonexistent token | Introspect random string | `active=false`, no metadata leaked. |
+| Expired token | Introspect token with past `exp` | `active=false`. |
+| Revoked token | Revoke then introspect | `active=false`. |
+| Missing authentication at introspection | Call endpoint without credentials | Caller rejected per client authentication; no token metadata returned. |
+| Unauthorized Resource Server | RS A client queries token meant only for RS B | No metadata leaked; returns inactive or handled per published policy. |
+| Insufficient scope | Active token missing `orders.read` | Introspection active; API authorization returns 403. |
+| Revoke valid token | Client authorized to revoke token | HTTP 200; token status transitions to revoked. |
+| Revoke unknown token | Authenticated client sends random token | HTTP 200; does not disclose whether token existed. |
+| Revoke another client's token | Client lacks permission to manage that token | Does not revoke token; response creates no token-probing oracle per policy. |
+| Revoke refresh token | Revoke refresh token belonging to grant | Refresh blocked; related access tokens handled per grant revocation policy. |
+| Refresh token reuse | Reuse old refresh token after rotation | Reuse detected and family revoked per policy. |
+| AS timeout | RS calls introspection when AS does not respond | Protected request rejected; timeout/backoff/alert triggered. |
+| Cache still active after revoke | Revoke while RS has cached response | Cache invalidation or TTL keeps revocation latency within SLO. |
+| Two concurrent revoke requests | Revoke same token twice | Final state revoked; operation is idempotent. |
+| Token revoked between two requests | First request succeeds, then revoke, then next request | Subsequent request rejected per cache/propagation SLO. |
 
-### Ví dụ test theo phong cách Spring MockMvc
+### Spring MockMvc-Style Test Example
 
 ```java
 @Test
@@ -412,59 +412,59 @@ void revokedOpaqueTokenCannotAccessOrdersApi() throws Exception {
 }
 ```
 
-Test này giả định không cache introspection hoặc đã invalidate cache đồng bộ trước request thứ hai. Nếu lab bật cache, test phải chờ xác nhận invalidation hoặc kiểm tra hành vi trong giới hạn revocation latency đã định nghĩa; không dùng sleep tùy ý làm bằng chứng chắc chắn.
+This test assumes introspection caching is disabled or the cache was synchronously invalidated before the second request. If the lab enables caching, the test must wait for confirmed invalidation or check behavior within the defined revocation latency window; never rely on arbitrary sleeps as definitive proof.
 
-## 11. Bảo mật, audit và vận hành
+## 11. Security, Auditing, and Operations
 
-### Bảo vệ endpoint
+### Endpoint Protection
 
-- Bắt buộc HTTPS và xác thực client tại cả introspection và revocation endpoint.
-- Chỉ cho Resource Server đã đăng ký quyền introspect token của resource tương ứng.
-- Chỉ cho client revoke token thuộc grant/client mà nó được phép quản lý.
-- Rate limit theo client và endpoint; tránh brute force token hoặc gây tải database.
-- Không trả thông tin chi tiết cho token inactive hoặc token không thuộc caller.
-- Dùng timeout, connection pool và retry có giới hạn; không retry POST revoke theo cách tạo side effect khác nhau.
+- Enforce HTTPS and client authentication on both introspection and revocation endpoints.
+- Allow only registered Resource Servers to introspect tokens for their respective resources.
+- Allow clients to revoke only tokens belonging to grants/clients they are permitted to manage.
+- Rate limit per client and endpoint; prevent token brute-forcing or database overload.
+- Never return detailed info for inactive tokens or tokens not belonging to the caller.
+- Use timeouts, connection pooling, and bounded retries; never retry POST revoke in a way that causes divergent side effects.
 
-### Audit và log
+### Auditing and Logging
 
-Ghi nhận sự kiện ở mức tối thiểu: client reference, token record reference/digest alias, grant reference, hành động introspect/revoke, outcome, timestamp và correlation ID. Không ghi raw token, Authorization header, client secret hoặc refresh token. Nếu cần tương quan token, dùng reference nội bộ không thể dùng để xác thực.
+Record minimal event metadata: client reference, token record reference/digest alias, grant reference, introspect/revoke action, outcome, timestamp, and correlation ID. Never log raw tokens, Authorization headers, client secrets, or refresh tokens. To correlate tokens, use an internal reference that cannot be used for authentication.
 
-Metric gợi ý:
+Suggested metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `oauth_introspection_requests_total` | Lượt introspection theo client class và outcome. |
-| `oauth_introspection_duration_seconds` | Latency endpoint introspection. |
-| `oauth_revocation_requests_total` | Lượt revoke theo token kind và outcome tổng quát. |
-| `oauth_revocation_propagation_seconds` | Thời gian từ commit revoke đến khi RS từ chối token. |
-| `oauth_refresh_token_reuse_total` | Số lần phát hiện refresh token reuse. |
+| `oauth_introspection_requests_total` | Introspection count by client class and outcome. |
+| `oauth_introspection_duration_seconds` | Introspection endpoint latency. |
+| `oauth_revocation_requests_total` | Revocation count by token kind and generic outcome. |
+| `oauth_revocation_propagation_seconds` | Time from revocation commit until RS rejects the token. |
+| `oauth_refresh_token_reuse_total` | Count of detected refresh token reuse events. |
 
-Label phải là enum hoặc danh mục hữu hạn; không dùng raw token, subject, email, tenant ID hay request ID làm metric label.
+Labels must be enums or bounded categories; never use raw tokens, subjects, emails, tenant IDs, or request IDs as metric labels.
 
-### Dọn dẹp token record
+### Token Record Cleanup
 
-Token record hết hạn có thể được dọn theo batch sau khi không còn cần cho replay detection, audit hoặc liên kết grant. Cần có index trên `expires_at`, batch size hợp lý và quan sát thời gian lock. Không xóa record revoked quá sớm nếu còn cần để ngăn token bị phát lại hoặc xử lý refresh family.
+Expired token records can be batch-purged once no longer needed for replay detection, auditing, or grant links. Ensure an index on `expires_at`, an appropriate batch size, and monitor lock durations. Never delete revoked records prematurely if they are still needed to prevent token replay or handle refresh families.
 
-## 12. Tiêu chí hoàn thành dự án
+## 12. Project Completion Criteria
 
-- [ ] AS phát hành opaque access token có entropy cao và chỉ lưu digest trong token store.
-- [ ] Introspection endpoint yêu cầu authenticated Resource Server client.
-- [ ] Introspection trả `active=true` chỉ khi token hợp lệ, chưa revoke, còn hạn và đúng resource policy.
-- [ ] Token unknown, expired hoặc revoked trả `active=false` mà không lộ metadata.
-- [ ] Revocation endpoint yêu cầu client authentication và không tiết lộ token có tồn tại hay không.
-- [ ] Revoke được thực hiện idempotent và cập nhật trạng thái trong transaction.
-- [ ] Refresh token family/grant liên quan được xử lý theo policy khi revoke hoặc phát hiện reuse.
-- [ ] Spring Resource Server gọi introspection và ánh xạ scope thành authority đúng.
-- [ ] API từ chối token sau revoke trong revocation latency SLO.
-- [ ] Timeout/5xx của AS không khiến RS tự chấp nhận token chưa xác minh.
-- [ ] Có test active/inactive, unknown, expired, unauthorized caller, wrong audience, insufficient scope, revoke và cache.
-- [ ] Log, trace, metric và CI artifact không chứa raw token hoặc secret.
+- [ ] AS issues high-entropy opaque access tokens and stores only digests in the token store.
+- [ ] Introspection endpoint requires an authenticated Resource Server client.
+- [ ] Introspection returns `active=true` only when the token is valid, unrevoked, unexpired, and passes resource policy.
+- [ ] Unknown, expired, or revoked tokens return `active=false` without leaking metadata.
+- [ ] Revocation endpoint requires client authentication and does not disclose whether a token exists.
+- [ ] Revocation is idempotent and updates state transactionally.
+- [ ] Related refresh token families/grants are handled per policy on revocation or reuse detection.
+- [ ] Spring Resource Server calls introspection and maps scopes to authorities accurately.
+- [ ] API rejects tokens after revocation within the revocation latency SLO.
+- [ ] AS timeouts/5xx do not cause the RS to accept unverified tokens.
+- [ ] Tests cover active/inactive, unknown, expired, unauthorized caller, wrong audience, insufficient scope, revocation, and caching.
+- [ ] Logs, traces, metrics, and CI artifacts contain no raw tokens or secrets.
 
-**Kết quả cần chứng minh:** trước revoke, token active có thể gọi API trong đúng scope và audience; sau revoke, introspection trả `active=false` và Resource Server từ chối token trong thời gian đã cam kết. Đây là bằng chứng thực tế rằng hệ thống quản lý được trạng thái token trong suốt vòng đời của nó.
+**What must be proven:** before revocation, an active token can call the API within its granted scope and audience; after revocation, introspection returns `active=false` and the Resource Server rejects the token within the committed timeframe. This provides practical proof that the system manages token state throughout its lifecycle.
 
-## Tài liệu tham khảo
+## References
 
-- IETF, **RFC 7662 — OAuth 2.0 Token Introspection**: request, response và xác thực client tại introspection endpoint. <https://www.rfc-editor.org/rfc/rfc7662>
-- IETF, **RFC 7009 — OAuth 2.0 Token Revocation**: revocation endpoint, client authentication và xử lý token liên quan. <https://www.rfc-editor.org/rfc/rfc7009>
-- IETF, **RFC 6749 — The OAuth 2.0 Authorization Framework**: access token, refresh token, client authentication và token endpoint. <https://www.rfc-editor.org/rfc/rfc6749>
-- Spring Security Reference, **OAuth 2.0 Resource Server Opaque Token**: cấu hình introspection cho Resource Server. <https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html>
+- IETF, **RFC 7662 — OAuth 2.0 Token Introspection**: requests, responses, and client authentication at the introspection endpoint. <https://www.rfc-editor.org/rfc/rfc7662>
+- IETF, **RFC 7009 — OAuth 2.0 Token Revocation**: revocation endpoint, client authentication, and handling related tokens. <https://www.rfc-editor.org/rfc/rfc7009>
+- IETF, **RFC 6749 — The OAuth 2.0 Authorization Framework**: access tokens, refresh tokens, client authentication, and the token endpoint. <https://www.rfc-editor.org/rfc/rfc6749>
+- Spring Security Reference, **OAuth 2.0 Resource Server Opaque Token**: configuring introspection for Resource Server. <https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html>

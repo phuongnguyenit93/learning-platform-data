@@ -1,138 +1,138 @@
 # Message confidentiality
 
-## 1. Xác định ai được biết nội dung message
+## 1. Determining who may know message contents
 
-Message confidentiality là yêu cầu chỉ những chủ thể được phép mới đọc được nội dung message trong phạm vi và thời gian đã xác định. Message có thể là request/response API, sự kiện bất đồng bộ, lệnh gửi qua broker, thông báo hoặc webhook. Đặc tả cần chỉ rõ nội dung nào được bảo vệ, đối tượng nào không được đọc và bảo vệ bắt đầu/kết thúc ở đâu.
+Message confidentiality is the requirement that only authorized principals can read message contents within a defined scope and timeframe. Messages may be API requests/responses, asynchronous events, broker commands, notifications, or webhooks. Specifications must state explicitly which content is protected, which parties must not read it, and where protection starts and ends.
 
-Trong module yêu cầu bảo mật, câu “message phải được mã hóa” chưa đủ. TLS có thể bảo vệ một kết nối nhưng nội dung vẫn được giải mã ở proxy hoặc broker; mã hóa storage không ngăn một consumer có quyền đọc queue nhìn thấy plaintext; mã hóa payload không tự giấu topic name, kích thước và thời điểm gửi.
+In the security-requirements module, stating "messages must be encrypted" is insufficient. TLS can protect a connection while content is still decrypted at a proxy or broker; storage encryption does not prevent any consumer with queue-read rights from viewing plaintext; payload encryption does not automatically hide topic names, sizes, or send timestamps.
 
-Ví dụ nền tảng học tập phát sự kiện cập nhật kết quả học tập qua một hạ tầng messaging dùng chung. Dịch vụ học vụ cần đọc chi tiết, còn đội vận hành broker chỉ cần định tuyến và xử lý hạ tầng. Nếu mô hình đe dọa không cho phép broker operator đọc điểm hoặc dữ liệu học viên, thiết kế phải giữ payload được bảo vệ khi đi qua broker, không chỉ trong lúc truyền đến broker.
+Consider a learning platform emitting academic-grade update events over a shared messaging infrastructure. The academic service needs to read details, while the broker operations team only needs routing and infrastructure handling. If the threat model forbids broker operators from reading grades or learner data, the design must keep payloads protected while traversing the broker, not just in transit to the broker.
 
-Một yêu cầu hữu ích trả lời được: ai tạo message, ai được giải mã, ai có thể thấy metadata, khóa do ai quản lý, bản sao nào được tạo, điều gì xảy ra khi mã hóa/giải mã thất bại và bằng chứng nào chứng minh không có đường fallback lộ nội dung.
+A useful requirement answers: who creates messages, who may decrypt them, who can see metadata, who manages keys, what copies are created, what happens when encryption/decryption fails, and what evidence proves no fallback leaks content.
 
-Bài dùng một profile giả định cho sự kiện học vụ nhạy cảm. Các giới hạn thời gian, kích thước và quyền trong ví dụ cần được hiệu chỉnh theo nghiệp vụ và kiến trúc thực tế; không phải cấu hình mặc định cho mọi hệ thống.
+This lesson uses a hypothetical profile for sensitive academic events. Time, size, and permission limits in the example must be calibrated to real business and architectural needs; they are not default settings for every system.
 
-## 2. Vẽ luồng dữ liệu và đánh dấu mọi nơi có thể có plaintext
+## 2. Diagram data flows and mark every potential plaintext location
 
-Phải xét cả đường chính và bản sao phát sinh khi lỗi. Một message có thể đi từ business service qua outbox, gateway, broker, retry topic, dead-letter queue, công cụ replay rồi tới consumer. Payload cũng có thể xuất hiện trong trace, exception hoặc bản chụp debug mà không nằm trên sơ đồ ban đầu.
+Consider both the primary path and copies created during failures. A message may travel from a business service through an outbox, gateway, broker, retry topic, dead-letter queue, replay tool, and on to a consumer. Payloads can also appear in traces, exceptions, or debug dumps absent from initial diagrams.
 
 ```mermaid
 flowchart LR
-    P[Producer được phép có plaintext] --> E[Bảo vệ payload tại ứng dụng]
-    E --> O[Outbox chứa envelope được bảo vệ]
-    O --> B[Broker và bản sao hạ tầng]
-    B --> C[Consumer được phép]
-    C --> D[Xác minh và giải mã trong phạm vi xử lý]
-    B --> Q[Retry hoặc DLQ giữ envelope]
-    K[Hệ quản lý khóa] -. cấp quyền theo identity và scope .-> E
-    K -. cấp quyền theo identity và scope .-> C
+    P[Producer authorized for plaintext] --> E[Protect payload at application]
+    E --> O[Outbox stores protected envelope]
+    O --> B[Broker and infrastructure replicas]
+    B --> C[Authorized consumer]
+    C --> D[Verify and decrypt within processing scope]
+    B --> Q[Retry or DLQ retains envelope]
+    K[Key management system] -. grants access per identity and scope .-> E
+    K -. grants access per identity and scope .-> C
 ```
 
-Sơ đồ đặt điểm bảo vệ trước integration outbox và điểm giải mã ở consumer được phép. Business database nguồn có chính sách bảo vệ riêng; điều đó không có nghĩa dữ liệu nguồn không còn plaintext ở mọi nơi. Phạm vi của profile là bản message và các bản sao tích hợp của nó.
+The diagram places protection before the integration outbox and decryption at the authorized consumer. The source business database has its own protection policy; that does not mean source data ceases to exist in plaintext everywhere. The profile covers messages and their integration copies.
 
-| Điểm | Có được có plaintext payload nhạy cảm trong profile? | Kiểm soát cần đặc tả |
+| Location | Is sensitive plaintext payload allowed in profile? | Control to specify |
 |---|---|---|
-| Producer tạo sự kiện | Có, trong phạm vi nghiệp vụ được phép | Quyền đọc nguồn, tối thiểu dữ liệu và vòng đời bộ nhớ |
-| Outbox tích hợp | Không; lưu envelope đã được bảo vệ | Transaction/độ bền và chống fallback plaintext |
-| Proxy, broker, replica, công cụ xem queue | Không | TLS, message encryption, ACL và không có quyền lấy khóa giải mã |
-| Retry/DLQ/quarantine tích hợp | Không | Giữ nguyên bảo vệ, quyền replay và retention riêng |
-| Consumer học vụ được phép | Có, sau các bước xác minh bắt buộc | Quyền theo message type/tenant/mục đích và giới hạn plaintext |
-| Log/trace/metric mặc định | Không | Allowlist metadata và chặn payload/key/token |
-| Dịch vụ thông báo ngoài hệ thống | Chỉ tập dữ liệu được duyệt cho đích đó | Tạo message riêng đã giảm dữ liệu, không forward toàn bộ sự kiện |
+| Producer creating event | Yes, within permitted business scope | Source read rights, data minimization, and memory lifecycle |
+| Integration outbox | No; store protected envelope | Transactions/durability and anti-plaintext-fallback |
+| Proxy, broker, replicas, queue viewers | No | TLS, message encryption, ACLs, and no decryption-key access |
+| Integration retry/DLQ/quarantine | No | Preserve protection, replay rights, and dedicated retention |
+| Authorized academic consumer | Yes, after mandatory verification steps | Permissions per message type/tenant/purpose and plaintext bounds |
+| Default logs/traces/metrics | No | Metadata allowlist and blocking payloads/keys/tokens |
+| External notification service | Only dataset approved for that target | Build a separate minimized message rather than forwarding the full event |
 
-Mô hình đe dọa cần nêu giới hạn. Nếu producer hoặc consumer được phép đọc đã bị chiếm quyền thực thi, message encryption không tự ngăn tiến trình đó lấy plaintext. Nếu cùng một quản trị viên có thể tự cấp quyền broker lẫn KMS và sửa ứng dụng, việc phân tách danh nghĩa có thể không đạt mục tiêu. Cần xét quyền thực tế trong chuỗi quản trị.
+The threat model must state its boundaries. If the producer or authorized consumer suffers execution compromise, message encryption alone will not prevent that process from reading plaintext. If the same administrator can self-grant both broker and KMS rights and alter application code, nominal separation may fail to meet the objective. Evaluate effective privileges across the administrative chain.
 
-## 3. Phân biệt bảo vệ đường truyền, storage và nội dung message
+## 3. Distinguishing transport, storage, and message-content protection
 
-| Lớp bảo vệ | Điều nó hỗ trợ | Những bên vẫn có thể thấy nội dung |
+| Protection layer | What it helps with | Parties that can still see content |
 |---|---|---|
-| TLS trên một kết nối | Giảm nguy cơ nghe lén/sửa trên chặng kết nối đó khi xác minh đúng endpoint | Các endpoint kết thúc TLS và thành phần xử lý plaintext sau đó |
-| Mã hóa broker/storage phía server | Bảo vệ dữ liệu lưu theo phạm vi backend | Dịch vụ broker và các consumer được cấp quyền phù hợp theo thiết kế |
-| Mã hóa payload tại ứng dụng | Giữ nội dung được bảo vệ qua các trung gian không có quyền giải mã | Producer, recipient và các bên thực sự giữ/quản lý khả năng giải mã |
-| Ký/MAC | Bảo vệ một số thuộc tính toàn vẹn/xác thực theo mô hình khóa | Payload vẫn có thể đọc được nếu không được mã hóa |
-| Base64/encoding | Biểu diễn bytes qua giao thức | Bất kỳ ai nhận được dữ liệu đều có thể decode |
+| TLS on a connection | Reduces eavesdropping/tampering on that hop when endpoints are properly verified | TLS-terminating endpoints and downstream plaintext processors |
+| Server-side broker/storage encryption | Protects stored data within backend scope | The broker service and consumers granted appropriate access by design |
+| Application-layer payload encryption | Keeps content protected across intermediaries lacking decryption rights | Producers, recipients, and parties genuinely holding/managing decryption capability |
+| Signing/MAC | Protects certain integrity/authenticity properties per key model | Payloads remain readable unless encrypted |
+| Base64/encoding | Represents bytes across protocols | Anyone receiving the data can decode it |
 
-Tài liệu [Amazon SQS — Encryption at rest](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-server-side-encryption.html) minh họa rõ phạm vi của một tính năng: SSE mã hóa message body khi lưu và SQS giải mã để gửi cho consumer được phép; metadata có phạm vi khác. Vì vậy, không suy mục tiêu “broker không đọc được” chỉ từ việc bật encryption-at-rest.
+[Amazon SQS — Encryption at rest](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-server-side-encryption.html) clearly illustrates feature scope: SSE encrypts message bodies at rest and SQS decrypts them to deliver to authorized consumers; metadata follows a different scope. Consequently, never infer "the broker cannot read payloads" merely from enabling encryption at rest.
 
-Cụm từ “end-to-end” phải đặt tên hai đầu. Nếu service A mã hóa và service B giải mã, đó là phạm vi ứng dụng A–B theo hợp đồng; gateway có khóa giải mã thì nó cũng là một đầu được tin cậy. Nếu mục tiêu chỉ người dùng cuối có khóa, kiến trúc và khả năng xử lý phía server sẽ khác đáng kể.
+The phrase "end-to-end" must name both ends. If service A encrypts and service B decrypts, that is application scope A–B by contract; if a gateway holds decryption keys, it is also a trusted endpoint. If the goal is that only end users hold keys, server-side processing capabilities and architecture differ markedly.
 
-Profile của bài chọn cả TLS cho các chặng được hỗ trợ và bảo vệ payload từ producer tới consumer học vụ. Broker vẫn xử lý một tập metadata tối thiểu. Đây là quyết định theo threat model; không phải mọi message công khai đều cần cùng mức bảo vệ.
+This lesson's profile selects both TLS for supported hops and payload protection from producer to academic consumer. The broker still processes a minimal set of metadata. That is a threat-model decision; not every public message requires the same level of protection.
 
-Không loại bỏ ACL hoặc xác thực vì payload đã được mã hóa. Bên có quyền nhận ciphertext vẫn có thể sao chép, xóa, replay hoặc gây tải; bên có quyền mã hóa không mặc nhiên có quyền yêu cầu mọi tác vụ nghiệp vụ. Confidentiality phải kết hợp với quyền, toàn vẹn và giới hạn tài nguyên.
+Never drop ACLs or authentication because payloads are encrypted. A party authorized to receive ciphertext can still copy, delete, replay, or generate load; a party authorized to encrypt is not implicitly authorized to request every business action. Confidentiality must pair with authorization, integrity, and resource bounds.
 
-## 4. Đặc tả bảo mật cho từng chặng truyền
+## 4. Specifying security for every transport hop
 
-[RFC 8446](https://www.rfc-editor.org/rfc/rfc8446.html) đặc tả TLS 1.3 để bảo vệ giao tiếp trước nghe lén, sửa đổi và giả mạo message trên kết nối. Muốn biến khả năng đó thành yêu cầu hệ thống, cần chỉ ra chặng nào dùng TLS, ai xác minh identity nào và điểm nào kết thúc bảo vệ.
+[RFC 8446](https://www.rfc-editor.org/rfc/rfc8446.html) specifies TLS 1.3 to protect communication against eavesdropping, tampering, and message forgery on a connection. Turning that capability into a system requirement demands naming which hops use TLS, who verifies which identity, and where protection terminates.
 
-Profile nội bộ giả định các thành phần được kiểm soát cùng hỗ trợ TLS 1.3 và chỉ cho phép profile đó trên producer–broker, broker–consumer, API quản lý và đường gọi dịch vụ khóa. Kết nối không đạt profile hoặc không xác minh được danh tính đích phải thất bại; không retry qua HTTP/plaintext để giữ throughput.
+The internal profile assumes controlled components support TLS 1.3 and permits only that profile on producer–broker, broker–consumer, admin APIs, and key-service calls. Connections failing the profile or server identity verification must fail; never retry over HTTP/plaintext to preserve throughput.
 
-Các trường hợp cần kiểm chứng gồm chứng chỉ không nằm trong trust policy, hết hạn, danh tính đích không khớp và endpoint bị đổi ngoài cấu hình được phép. Không dùng trust-all hoặc tắt hostname/endpoint verification. Private CA có thể là nguồn tin cậy hợp lệ nếu được cấu hình và quản lý đúng; không đánh đồng chứng chỉ từ hệ CA nội bộ với việc bỏ xác minh.
+Verification cases must include certificates outside trust policy, expired certificates, mismatched target identities, and endpoints changed outside allowed configuration. Never use trust-all or disable hostname/endpoint verification. A private CA can be a valid trust anchor when properly configured and managed; never equate internal CA certificates with skipping verification.
 
-Nếu dùng mTLS, cần ánh xạ identity chứng chỉ sang workload và scope được phép. mTLS xác thực một bên của kết nối, chưa tự cho phép đọc mọi topic hoặc giải mã mọi tenant. Khi TLS kết thúc ở sidecar/proxy, chặng từ proxy tới ứng dụng và quyền truy cập plaintext trong node vẫn phải nằm trong sơ đồ và chính sách.
+With mTLS, map certificate identities to permitted workloads and scopes. mTLS authenticates one side of a connection, without granting access to every topic or decryption across every tenant. When TLS terminates at a sidecar/proxy, the proxy-to-application hop and host-level plaintext access must remain inside diagrams and policy.
 
-Cấu hình phải bao phủ client SDK, broker replication, connector và công cụ vận hành thực sự truyền nội dung hoặc credential. Một packet capture trên chặng public chỉ chứng minh điều đã quan sát ở chặng đó. Tách endpoint quản lý có thể xem/replay message khỏi quyền vận hành hạ tầng thông thường.
+Configurations must cover client SDKs, broker replication, connectors, and operational tools that actually carry content or credentials. A packet capture on a public hop proves only what was observed on that hop. Separate management endpoints capable of viewing/replaying messages from routine infrastructure operations rights.
 
-Profile không gửi command nhạy cảm bằng TLS early data/0-RTT. Nếu có nhu cầu dùng tính năng đó, phải đánh giá thuộc tính và replay riêng trước khi cho phép. TLS ở một kết nối không thay chống replay message ở tầng ứng dụng khi dữ liệu được lưu rồi gửi lại qua kết nối khác.
+The profile disallows sending sensitive commands over TLS early data / 0-RTT. If there is a need for that feature, evaluate protocol properties and replay separately before permitting it. TLS on one connection does not replace application-layer replay protection when data is stored and re-sent over another connection.
 
-## 5. Bảo vệ payload bằng cơ chế có xác thực và ngữ cảnh ràng buộc
+## 5. Protecting payloads with authenticated mechanisms and context binding
 
-Khi chọn message encryption, dùng protocol/library được duy trì và crypto profile được duyệt thay vì tự thiết kế thuật toán. Profile minh họa chọn AEAD với AES-256-GCM, nonce 96 bit và tag 128 bit; lựa chọn cần được ánh xạ vào implementation đã kiểm chứng cùng giới hạn sử dụng, không chỉ một chuỗi tên algorithm trong config.
+When choosing message encryption, use maintained protocols/libraries and approved crypto profiles rather than inventing algorithms. The illustrative profile picks AEAD with AES-256-GCM, 96-bit nonce, and 128-bit tag; that choice must map to a verified implementation and usage bounds rather than just an algorithm string in config.
 
-[RFC 5116](https://www.rfc-editor.org/info/rfc5116/) mô tả interface AEAD gồm khóa, nonce, plaintext và associated data. Associated data được xác thực nhưng không được mã hóa. Trong thiết kế này, cần dùng nó để ràng buộc payload với ngữ cảnh xử lý mà không đưa bí mật vào phần còn nhìn thấy.
+[RFC 5116](https://www.rfc-editor.org/info/rfc5116/) defines the AEAD interface comprising key, nonce, plaintext, and associated data. Associated data is authenticated but not encrypted. In this design, use it to bind payloads to processing context without placing secrets in visible fields.
 
-Ví dụ các trường cần có quan hệ được bảo vệ có thể gồm envelope version, message ID, routing domain, recipient và schema/profile. Nếu một trường quyết định tenant hoặc quyền xử lý, consumer không được chỉ đọc giá trị đó rồi tin trước khi xác minh và đối chiếu với ngữ cảnh có thẩm quyền.
+Example fields requiring a protected relationship include envelope version, message ID, routing domain, recipient, and schema/profile. If a field governs tenant or processing authority, consumers must never read and trust it prior to verification and reconciliation against authoritative context.
 
 ```text
 Plaintext:
-  Nội dung học vụ tối thiểu cho tác vụ của recipient.
+  Minimal academic content for recipient's task.
 
-Ngữ cảnh được xác thực, có thể nhìn thấy:
-  Envelope/profile version, message ID và các giá trị scope/routing tối thiểu.
+Authenticated, visible context:
+  Envelope/profile version, message ID, and minimal scope/routing values.
 
 Ciphertext + tag:
-  Được library tạo và kiểm tra theo crypto profile.
+  Generated and verified by library per crypto profile.
 
-Không đặt vào associated data:
-  Điểm, email, access token, nội dung bài tập hoặc dữ liệu phải giữ bí mật.
+Exclude from associated data:
+  Grades, emails, access tokens, assignment content, or data that must stay secret.
 ```
 
-Associated data cần có encoding/canonicalization xác định theo protocol/library. Không để producer ký/xác thực một chuỗi JSON nhưng consumer diễn giải một object khác do field trùng, kiểu số hoặc thứ tự biến đổi. Kiểm tra schema và giới hạn cấu trúc trước xử lý đắt tiền; dữ liệu chỉ trở thành đáng tin theo thuộc tính tương ứng sau các bước xác minh bắt buộc.
+Associated data needs deterministic encoding/canonicalization per protocol/library. Never let the producer authenticate one JSON string while the consumer parses a different object due to duplicate fields, numeric types, or key reordering. Enforce schema and structural limits prior to costly processing; data becomes trustworthy for its corresponding properties only after required verification steps.
 
-AEAD hợp lệ không tự chứng minh một producer cụ thể trong mọi mô hình khóa. Bất kỳ bên nào giữ cùng khóa đối xứng đều có thể có khả năng tạo message hợp lệ; public-key encryption thông thường cũng không mặc định xác thực người gửi. Nếu cần bằng chứng nguồn gốc qua broker không tin cậy, chọn cơ chế xác thực nguồn riêng trong protocol/profile được duyệt, chẳng hạn chữ ký trên envelope thích hợp, và kiểm tra identity/scope của nguồn.
+Valid AEAD does not automatically prove a specific producer across all key models. Any party sharing a symmetric key may be able to create valid messages; standard public-key encryption likewise does not inherently authenticate the sender. If origin proof across an untrusted broker is required, choose a dedicated source-authentication mechanism within an approved protocol/profile—such as an appropriate envelope signature—and verify origin identity/scope.
 
-[RFC 9771](https://www.rfc-editor.org/rfc/rfc9771.html) phân biệt các thuộc tính của AEAD và những tính chất bổ sung có thể cần trong ứng dụng. Với profile này, consumer không được dùng plaintext chưa xác minh tag để log, parse nghiệp vụ hoặc tạo tác dụng phụ. Mã hóa và kiểm tra tag không thay authorization của hành động bên trong.
+[RFC 9771](https://www.rfc-editor.org/rfc/rfc9771.html) distinguishes AEAD properties from additional guarantees applications may need. Under this profile, consumers must never release tag-unverified plaintext to logs, business parsers, or side effects. Encryption and tag verification do not replace authorization of the inner action.
 
-## 6. Phân tách quyền nhận message và quyền giải mã
+## 6. Separating message-receive rights from decryption rights
 
-Quyền consume queue và quyền lấy khả năng giải mã là hai lớp khác nhau. Broker operator có thể cần quản lý backlog nhưng không cần đọc điểm; consumer học vụ có thể được giải mã một miền message nhưng không được giải mã mọi sự kiện của nền tảng.
+Queue-consume authority and decryption capability are two distinct layers. Broker operators may need to manage backlogs without reading grades; an academic consumer may decrypt one message domain without decrypting all platform events.
 
-Một mô hình envelope encryption dùng data encryption key (DEK) cho payload và key encryption key (KEK) để bảo vệ DEK. Wrapped DEK có thể đi cùng ciphertext; plaintext DEK chỉ tồn tại ở endpoint cần thiết theo hợp đồng. KEK được quản lý trong hệ quản lý khóa/HSM/KMS phù hợp, với quyền quản trị khác quyền sử dụng.
+An envelope-encryption model uses a data encryption key (DEK) for payloads and a key encryption key (KEK) to protect DEKs. Wrapped DEKs can travel with ciphertext; plaintext DEKs exist only at endpoints allowed by contract. KEKs live in a suitable KMS/HSM with administrative rights separated from usage rights.
 
-[OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html#key-management) nêu vai trò của quản lý vòng đời khóa và phân tách khóa với dữ liệu. Áp dụng vào messaging, yêu cầu cần nói rõ workload nào được tạo/wrap/unwrap key, trong scope nào và khi quyền đó bị thu hồi thì hệ thống phản ứng ra sao.
+[OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html#key-management) highlights key-lifecycle governance and separating keys from data. Applied to messaging, requirements must specify which workloads may generate/wrap/unwrap keys, in which scope, and how the system responds when that authority is revoked.
 
-| Chủ thể | Quyền minh họa | Giới hạn |
+| Principal | Illustrative permissions | Limits |
 |---|---|---|
-| Producer học vụ | Tạo payload và sử dụng encryption profile cho luồng đã duyệt | Không tự chọn recipient/key domain tùy ý từ request người dùng |
-| Broker/connector định tuyến | Nhận, lưu, chuyển envelope | Không có quyền unwrap DEK của payload học vụ |
-| Consumer học vụ | Giải mã message thuộc recipient/domain được giao | Kiểm scope từng message, không dùng key role rộng cho mọi tenant |
-| Nhân viên hỗ trợ queue | Xem metadata được phép, đề nghị replay | Không có mặc định quyền xuất plaintext hoặc lấy khóa |
-| Quản trị khóa | Quản lý key policy theo phân quyền | Thay policy có audit, đánh giá khả năng tự cấp quyền ngoài mục tiêu |
+| Academic producer | Build payloads and use encryption profile for approved flow | Cannot pick arbitrary recipient/key domain from user requests |
+| Routing broker/connector | Receive, store, forward envelopes | Lacks permission to unwrap academic payload DEKs |
+| Academic consumer | Decrypt messages belonging to assigned recipient/domain | Checks per-message scope; no broad key role across all tenants |
+| Queue support staff | View allowed metadata, request replays | Lacks default rights to export plaintext or fetch keys |
+| Key administrator | Manage key policies per authorization | Policy changes audited; evaluate self-grant escalation paths |
 
-Key ID trong envelope là dữ liệu đầu vào chưa tin cậy. Resolver phải ánh xạ qua danh mục/scope được phép, không nhận arbitrary URL, key ARN hoặc đường dẫn do message chỉ định rồi gọi decrypt bằng quyền rộng. Nếu không, consumer có thể bị biến thành công cụ giải mã hộ dữ liệu ngoài phạm vi.
+The key ID inside an envelope is untrusted input. Resolvers must map through an allowed catalog/scope rather than accepting arbitrary URLs, key ARNs, or paths from messages and calling decrypt with broad privileges. Otherwise, the consumer can be turned into a decryption oracle for out-of-scope data.
 
-Nếu service có quyền giải mã nhiều tenant, phải kiểm chứng ràng buộc tenant ở policy và consumer; một key ID có tên tenant không tự tạo phân tách. Nếu mục tiêu là broker và nhóm quản trị của nó không đọc được, họ cũng không được có đường tự cấp identity consumer, truy cập process memory hoặc thay key policy mà không có kiểm soát tương ứng.
+If a service may decrypt for multiple tenants, enforce tenant bindings in both key policies and the consumer; a key ID containing a tenant name does not enforce isolation by itself. If the goal is that the broker and its administrators cannot read payloads, they must likewise lack paths to self-grant consumer identities, read process memory, or alter key policies without corresponding controls.
 
-Không lưu plaintext DEK trong envelope, source code, log hoặc ticket hỗ trợ. Giới hạn thời gian giữ key cache, số lượng entry, scope và cách xử lý thu hồi. Trong runtime quản lý bộ nhớ như Java, giảm lifetime/copy và dùng khả năng thư viện phù hợp; không tuyên bố mọi bản sao key trong heap được xóa chắc chắn chỉ vì đã gán biến về null.
+Never store plaintext DEKs in envelopes, source code, logs, or support tickets. Bound key-cache lifetimes, entry counts, scopes, and revocation handling. In managed-memory runtimes like Java, minimize lifetime/copies and use appropriate library features; never claim every heap copy of a key is guaranteed erased merely by setting a variable to null.
 
-## 7. Quản lý nonce, envelope và giới hạn sử dụng
+## 7. Managing nonces, envelopes, and usage limits
 
-Profile dùng AES-GCM phải bảo đảm không tái sử dụng nonce cho các lần mã hóa khác nhau dưới cùng khóa, cùng giới hạn độ dài/số lần sử dụng của profile. Nhiều instance dùng chung key cần thiết kế phù hợp; chỉ ghép timestamp hoặc counter local có thể tạo trùng khi restart/scale.
+AES-GCM profiles must guarantee nonce uniqueness across distinct encryptions under the same key, alongside profile length/invocation bounds. Multiple instances sharing a key require appropriate design; concatenating timestamps or local counters can collide across restarts/scaling.
 
-Một lựa chọn minh họa là cấp DEK mới bằng cơ chế mật mã được quản lý cho mỗi lần mã hóa message ban đầu, và để library xử lý nonce theo profile. Cách này vẫn cần CSPRNG, kiểm soát vòng đời key và giới hạn của implementation. Không suy “random” thành bảo đảm toán học không thể trùng trong mọi điều kiện.
+One illustrative option is generating a fresh DEK via managed cryptography for each initial message encryption, letting the library handle nonces per profile. This still requires a CSPRNG, key-lifecycle controls, and implementation bounds. Never equate "random" with a mathematical guarantee of zero collisions under all conditions.
 
-Khi retry publish cùng một message, có thể gửi lại nguyên envelope đã được tạo mà không mã hóa lại payload. Đó không phải một lần gọi encryption mới với nonce cũ. Nếu payload/context thay đổi hoặc cần tạo ciphertext mới, dùng quy trình cấp key/nonce mới theo profile; không sửa body rồi giữ nguyên key/nonce của bản trước.
+When retrying publication of the exact same message, resend the already-built envelope without re-encrypting the payload. That is not a new encryption call reusing an old nonce. If payload/context changes or fresh ciphertext is needed, run the key/nonce generation workflow per profile; never modify the body while reusing the previous key/nonce.
 
-Envelope logic có thể chứa các trường sau. Đây là mô hình để viết yêu cầu, không phải đề xuất tự tạo wire protocol thay một định dạng/library đã được duyệt:
+A logical envelope may include the fields below. This is a model for writing requirements, not a proposal to invent a custom wire protocol instead of an approved format/library:
 
 ```json
 {
@@ -149,73 +149,73 @@ Envelope logic có thể chứa các trường sau. Đây là mô hình để vi
 }
 ```
 
-Encoding của bytes, trường nào nằm trong protected header/AAD, phạm vi origin proof và cách chọn key đều phải do protocol/profile xác định. Không chỉ đặt tên trường `protected` rồi cho client thay mà không kiểm chứng. Nếu dùng chữ ký, profile phải ràng buộc đúng các thành phần quan trọng, không chỉ một message ID tách rời khỏi ciphertext.
+Byte encoding, which fields sit in protected headers/AAD, origin-proof scope, and key selection must all be defined by the protocol/profile. Never merely name a field `protected` and let clients modify it unverified. If using signatures, the profile must bind critical components rather than just a message ID detached from the ciphertext.
 
-Đặt allowlist version/algorithm/profile ở consumer. Header do message gửi không được tự bật thuật toán yếu, tag ngắn hơn, unsigned mode hoặc đường legacy chưa được chấp thuận. Migration cần giai đoạn hỗ trợ version rõ và thời điểm ngừng nhận; không dùng `unknown version` làm lý do chuyển sang parse plaintext.
+Enforce version/algorithm/profile allowlists at consumers. Message-supplied headers must never enable weak algorithms, shorter tags, unsigned modes, or unapproved legacy paths. Migrations need clear multi-version support windows and cutoff dates; never treat `unknown version` as grounds to fall back to plaintext parsing.
 
-Ví dụ profile giới hạn plaintext nghiệp vụ tối đa 64 KiB, envelope tối đa 128 KiB và số field/độ sâu cấu trúc theo schema. Đây là trần ứng dụng để hạn chế tài nguyên, không phải giới hạn thuật toán. Message lớn dùng luồng tài nguyên riêng đã đặc tả; chuyển thành object reference không được làm đối tượng tham chiếu trở thành plaintext công khai.
+The example profile caps business plaintext at 64 KiB, envelopes at 128 KiB, and field counts/depths per schema. These are application bounds to limit resource consumption, not algorithm bounds. Large messages use a separately specified resource flow; converting to an object reference must not expose the referenced object as public plaintext.
 
-## 8. Chỉ giải mã và sử dụng trong ngữ cảnh được phép
+## 8. Decrypt and use only within authorized context
 
-Consumer không nên là một API giải mã tùy ý. Trước khi gọi cơ chế unwrap/open, kiểm tra định dạng và giới hạn đầu vào, profile/version được phép, recipient dự kiến, nguồn message theo cơ chế xác thực đã chọn và key domain được phép cho identity hiện tại. Giá trị trong envelope chỉ là claim cần đối chiếu, không tự là quyền.
+A consumer must not act as an arbitrary decryption API. Before invoking unwrap/open, check input format and limits, allowed profile/version, expected recipient, message origin per chosen auth mechanism, and key domain permitted for the current identity. Envelope values are claims to reconcile, not grants of authority.
 
-Một consumer đọc queue dùng chung cần biết routing domain được cấp từ cấu hình/authorization đáng tin cậy. Không lấy `tenantId` do người gửi bất kỳ khai rồi cấp quyền decrypt cho chính tenant đó. Key policy/context và consumer gate phải cùng giữ quan hệ giữa identity, domain, recipient và mục đích xử lý.
+A consumer reading a shared queue must obtain its allowed routing domain from trusted configuration/authorization. Never take a sender-supplied `tenantId` and grant decryption for that tenant. Both key policy/context and the consumer gate must enforce the relationship among identity, domain, recipient, and processing purpose.
 
-Sau khi AEAD xác minh thành công mới sử dụng plaintext để kiểm tra schema nghiệp vụ và quan hệ với protected context. Nếu body khai tenant/recipient khác phần ngữ cảnh được xác thực, không tự chọn một trong hai để tiếp tục. Dữ liệu được mã hóa hợp lệ vẫn có thể chứa một tác vụ không được phép hoặc giá trị nghiệp vụ sai.
+Only after AEAD verifies successfully should plaintext be used to check business schema and consistency with protected context. If the body asserts a tenant/recipient differing from authenticated context, never arbitrarily pick one and proceed. Validly encrypted data can still carry an unauthorized operation or invalid business values.
 
-Phải xác định ai có quyền tạo loại sự kiện này. mTLS từ consumer tới broker chỉ xác thực broker trên chặng đó, không tự chứng minh producer ban đầu là dịch vụ học vụ. Cơ chế origin proof của profile và quyền publish theo loại message phải ràng buộc nguồn gốc mà hệ thống thực sự cần kiểm chứng.
+Specify who is authorized to produce this event type. mTLS from consumer to broker authenticates only the broker on that hop, not that the original producer was the academic service. The profile's origin-proof mechanism and publish permissions per message type must bind the origin the system actually needs to verify.
 
-Confidentiality không tự chống replay. Một ciphertext hợp lệ được gửi lại vẫn có thể giải mã thành công. Profile chọn message ID gắn với nội dung/ngữ cảnh được bảo vệ, thời hạn sử dụng được xác thực và cơ chế chống lặp tại nơi tạo tác dụng phụ. Deduplication key không được chỉ dựa vào header message ID chưa được kiểm chứng.
+Confidentiality does not prevent replay. Re-sent valid ciphertext can still decrypt successfully. The profile binds message IDs to protected content/context, authenticated validity windows, and deduplication at the side-effect boundary. Deduplication keys must never rely solely on unverified message ID headers.
 
-Profile sự kiện minh họa cho phép xử lý nghiệp vụ trong 24 giờ từ thời điểm phát hành được bảo vệ. Message quá hạn không được tự thực hiện chỉ vì còn giải mã được. Nếu cần xử lý lại vì sự cố, có quy trình được cấp quyền để đối soát hoặc phát message mới với căn cứ và version phù hợp; không sửa timestamp của envelope cũ.
+The illustrative event profile permits business execution within 24 hours of protected issuance time. Expired messages must not execute automatically merely because they still decrypt. If reprocessing after an incident is needed, use an authorized workflow to reconcile or issue a new message with justification and version; never alter the old envelope's timestamp.
 
-Plaintext sau giải mã chỉ đi tới thành phần nghiệp vụ được phép. Không tự gửi toàn bộ sự kiện sang analytics, email hoặc công cụ hỗ trợ. Nếu một recipient khác cần tập dữ liệu ít hơn, tạo message được giảm dữ liệu và bảo vệ riêng cho recipient đó. Quyền giải mã không mặc nhiên cho quyền phát tán tiếp.
+Decrypted plaintext passes only to authorized business components. Never forward the full event automatically to analytics, email, or support tools. If another recipient needs a smaller dataset, construct a minimized message protected specifically for that recipient. Decryption rights do not imply onward-distribution rights.
 
-Hạn chế bản sao trong bộ nhớ, debug dump và serialization. Không giữ payload trong cache toàn cục không có scope/TTL. Với dữ liệu cần dùng lâu dài, chuyển sang kho nghiệp vụ có policy rõ thay vì giữ plaintext message vô thời hạn trong một cache xử lý.
+Minimize in-memory copies, debug dumps, and re-serializations. Do not hold payloads in global caches lacking scope/TTL. For long-lived data needs, persist to a business store with explicit policies rather than keeping plaintext messages indefinitely in a processing cache.
 
-## 9. Giữ bí mật trên retry, dead-letter queue và công cụ vận hành
+## 9. Preserving confidentiality across retries, dead-letter queues, and ops tools
 
-Một thiết kế thường kiểm tốt happy path nhưng để dữ liệu lộ khi xử lý lỗi. Payload đã được consumer giải mã có thể bị đưa vào exception rồi một error handler serialize nó thành message mới ở DLQ. Khi đó queue chính chứa ciphertext nhưng DLQ lại chứa plaintext.
+Designs often handle happy paths well while leaking data on errors. A consumer-decrypted payload can end up in an exception that an error handler serializes into a new DLQ message—leaving ciphertext in the main queue yet plaintext in the DLQ.
 
-| Thành phần | Quy tắc trong profile |
+| Component | Rule in profile |
 |---|---|
-| Outbox trước publish | Chỉ lưu envelope đã bảo vệ, không kèm bản JSON nghiệp vụ ở field debug |
-| Retry cùng recipient | Giữ envelope hoặc tạo bản mới theo protocol; không bỏ mã hóa để dễ retry |
-| Dead-letter/quarantine | Giữ nguyên nội dung được bảo vệ; error metadata chỉ thuộc allowlist |
-| Replay console | Quyền điều phối không tự cho quyền decrypt/export plaintext |
-| Connector tới hệ khác | Đích và tập dữ liệu được duyệt; không forward payload đã mở tùy ý |
-| Trace/log/alert | ID và error category cần thiết; không body, DEK, credential hay plaintext dump |
-| Backup của hạ tầng message | Bảo vệ envelope và quyền khôi phục; không có bản giải mã phụ phục vụ debug |
+| Outbox before publish | Store only protected envelopes; no business JSON in debug fields |
+| Retry to same recipient | Keep envelope or create a new one per protocol; never drop encryption to ease retries |
+| Dead-letter/quarantine | Keep protected content intact; error metadata strictly allowlisted |
+| Replay console | Orchestration rights do not imply plaintext decrypt/export rights |
+| Connectors to other systems | Approved targets and datasets; never forward opened payloads arbitrarily |
+| Traces/logs/alerts | Required IDs and error categories; no bodies, DEKs, credentials, or plaintext dumps |
+| Messaging infrastructure backups | Protect envelopes and restore rights; no auxiliary decrypted debug copies |
 
-Mỗi copy cần retention, quyền đọc, đường export và cơ chế xóa riêng. Không suy quyền của DLQ bằng quyền queue chính nếu chúng nằm ở tài khoản/vùng khác. Kiểm kê cả công cụ quản lý, tracing agent, service mesh capture, replay script và bản ghi hỗ trợ do con người tạo.
+Each copy requires dedicated retention, read access, export paths, and deletion mechanisms. Do not assume DLQ rights match main-queue rights if they reside in different accounts/regions. Inventory management tools, tracing agents, service-mesh captures, replay scripts, and human-created support records.
 
-Chuyển transport metadata không nhất thiết phải thay envelope được bảo vệ. Nếu routing/context nằm trong AAD hoặc origin proof, không sửa trực tiếp để replay sang recipient khác. Chuyển mục đích/recipient cần một hành động được cấp quyền và bảo vệ dữ liệu lại theo protocol, với audit liên kết tới nguồn.
+Changing transport metadata need not alter protected envelopes. When routing/context sits in AAD or origin proofs, never edit it directly to replay to another recipient. Changing purpose/recipient requires an authorized action and re-protection per protocol, audited back to the source.
 
-Không xử lý lại message quá hạn chỉ vì operator bấm replay. Quyền replay cần giới hạn scope, số lượng, môi trường và tác dụng phụ được phép. Dữ liệu production không được mang sang môi trường development với key rộng quyền hơn để “thử xem lỗi gì”. Một cơ chế điều tra plaintext nếu thực sự cần phải có quyền và quy trình riêng, không phải chế độ mặc định của console.
+Never re-execute expired messages merely because an operator clicked replay. Replay rights must limit scope, volume, environment, and allowed side effects. Production data must never move to development with broader key permissions to "see what broke". If plaintext inspection is genuinely needed, it requires dedicated authorization and procedures, never a default console mode.
 
-Quan sát lỗi nên phân loại schema, version/profile không hỗ trợ, identity/scope không hợp lệ, unwrap không sẵn sàng, xác minh mật mã thất bại và lỗi nghiệp vụ. Phản hồi cho caller không cần tiết lộ chi tiết nội bộ có thể biến consumer thành oracle dò key hoặc nội dung; người vận hành được phép có thể xem mã lỗi/correlation cần thiết trong kênh được kiểm soát.
+Error observability should classify schema errors, unsupported versions/profiles, invalid identity/scope, unwrap unavailability, cryptographic verification failures, and business errors. Responses to callers should avoid internal details that turn the consumer into a key- or content-probing oracle; authorized operators can inspect needed error codes/correlations over controlled channels.
 
-## 10. Vòng đời khóa, thu hồi quyền và phục hồi
+## 10. Key lifecycle, permission revocation, and recovery
 
-Xác định riêng khóa được dùng để bảo vệ message mới và khả năng giải mã message đã có. Khi quay vòng KEK hoặc đổi profile, backlog/DLQ/backup có thể vẫn tham chiếu key version cũ. Xóa key cũ quá sớm có thể làm dữ liệu không thể xử lý; giữ mọi quyền và key cũ vô hạn lại tăng phạm vi rủi ro.
+Distinguish keys protecting new messages from capability to decrypt existing messages. When rotating KEKs or changing profiles, backlogs/DLQs/backups may still reference older key versions. Deleting old keys too early makes data unprocessable; retaining all old permissions and keys indefinitely expands exposure.
 
-Một kế hoạch cần nêu: cryptoperiod/giới hạn sử dụng, key version mới, thời điểm producer chuyển sang key mới, tập key được phép decrypt, retention/replay tối đa và cách ngừng key cũ. Đổi KEK/wrapping có thể khác với mã hóa lại payload; cơ chế rewrap hoặc re-encrypt phải do implementation/profile hỗ trợ và được kiểm chứng.
+A plan must specify cryptoperiod/usage limits, new key versions, producer cutover timing, allowed decryption key sets, maximum retention/replay, and retirement of old keys. Changing KEK/wrapping can differ from re-encrypting payloads; rewrap or re-encrypt mechanisms must be supported by the implementation/profile and verified.
 
-Profile minh họa giữ message ở queue/DLQ tối đa bảy ngày theo lớp dữ liệu được duyệt, còn quyền thực hiện nghiệp vụ thông thường hết sau 24 giờ. Hai mốc có mục đích khác nhau. Nếu backup hoặc hồ sơ điều tra có thời hạn khác, thời gian giữ khả năng giải mã và quyền sử dụng phải được quyết định riêng, không suy chỉ từ retention queue chính.
+The illustrative profile retains queue/DLQ messages for up to seven days per approved data class, while normal business processing expires after 24 hours. The two bounds serve distinct purposes. If backups or investigation archives carry different horizons, decryption-capability retention and usage permissions must be decided separately rather than inferred solely from main-queue retention.
 
-Thu hồi quyền consumer cần xét credential, policy cache, DEK cache và plaintext đã được mở. Profile có thể đặt mục tiêu thay đổi quyền có hiệu lực tại gate đọc/giải mã mới trong tối đa 60 giây sau khi commit tại nguồn quyền, trong fixture đã công bố. Điều đó đòi hỏi cơ chế đồng bộ/cache/identity tương ứng; không phải bảo đảm tự có của KMS.
+Revoking consumer rights must account for credentials, policy caches, DEK caches, and already-opened plaintext. A profile may target permission changes taking effect at new read/decrypt gates within at most 60 seconds after commit at the authority source, under a published fixture. Achieving that requires corresponding synchronization/cache/identity mechanisms; it is not an automatic guarantee of KMS.
 
-Sau mốc thu hồi có hiệu lực, không cấp plaintext mới cho identity/scope đã bị thu hồi. Byte đã được recipient nhận trước đó không thể bị “thu lại” bằng một lần đổi ACL. KMS deny không tự xóa plaintext DEK đang được cache; cơ chế ứng dụng phải đáp ứng đúng giới hạn đã cam kết hoặc mô tả cửa sổ phơi lộ được chấp nhận.
+After revocation takes effect, grant no new plaintext to the revoked identity/scope. Bytes previously received by a recipient cannot be "unsent" via an ACL change. KMS denies do not erase cached plaintext DEKs; application mechanisms must meet committed bounds or document accepted exposure windows.
 
-Khi nghi ngờ lộ khóa hoặc một recipient bị chiếm quyền, cô lập identity/quyền bị ảnh hưởng, ngừng dùng key/profile liên quan cho message mới theo kế hoạch và đánh giá dữ liệu có thể đã bị lộ. Rotation không tự khôi phục bí mật của ciphertext mà kẻ tấn công đã sao chép cùng khả năng giải mã tương ứng.
+On suspected key compromise or recipient takeover, isolate affected identities/rights, stop using affected keys/profiles for new messages per plan, and assess potentially exposed data. Rotation does not restore confidentiality for ciphertext an attacker already copied alongside decryption capability.
 
-Phục hồi backup cần kiểm chứng cả key, policy và identity. Không cấp quyền rộng cho môi trường restore chỉ để đọc được mọi message. Áp lại hạn xử lý, quyền hiện tại và chống replay trước khi tạo tác dụng phụ; thành công giải mã một backlog không đồng nghĩa được thực thi toàn bộ backlog đó.
+Backup restores must verify keys, policies, and identities alike. Never grant broad permissions to a restore environment just to read all messages. Re-apply processing deadlines, current permissions, and replay protection before creating side effects; successfully decrypting a backlog does not authorize executing the entire backlog.
 
-Nếu dịch vụ khóa tạm lỗi, producer không publish plaintext và consumer không bypass crypto. Có thể chờ/retry có giới hạn với envelope còn được bảo vệ, giữ trạng thái pending/quarantine theo contract. Quota, timeout và cảnh báo cần ngăn outage KMS biến thành vòng retry hoặc backlog không giới hạn.
+If the key service temporarily fails, producers must not publish plaintext and consumers must not bypass crypto. Bound retries/waits with still-protected envelopes, holding pending/quarantined state per contract. Quotas, timeouts, and alerts must keep a KMS outage from becoming unbounded retries or backlogs.
 
-## 11. Minh họa luồng xử lý không fallback sang plaintext
+## 11. Illustrative processing flow without plaintext fallback
 
-Giả mã dưới đây biểu diễn hợp đồng, không phải wire format hoặc bản cài crypto. Các hàm `seal/open` phải đến từ protocol/library đã được duyệt; kiểm tra nguồn, scope, sử dụng key và version phải có implementation cụ thể, không chỉ tồn tại trong tên hàm.
+The pseudocode below expresses the contract, not a wire format or crypto implementation. `seal/open` functions must come from an approved protocol/library; origin, scope, key-usage, and version checks require concrete implementations rather than existing only in function names.
 
 ```text
 prepareMessage(actor, sourceSnapshot, intendedRecipient):
@@ -231,8 +231,8 @@ prepareMessage(actor, sourceSnapshot, intendedRecipient):
 
     persistOnlyProtectedEnvelopeInIntegrationOutbox(envelope)
     publishOverRequiredAuthenticatedTransport(envelope)
-    # Nếu seal hoặc lưu/publish lỗi, giữ đúng trạng thái đã cam kết.
-    # Không publish payload plaintext như một đường thay thế.
+    # If seal, persistence, or publish fails, maintain committed state.
+    # Never publish plaintext payload as an alternate path.
 
 consumeMessage(workloadIdentity, transportContext, envelope):
     enforceUntrustedInputBoundsAndEnvelopeAllowlist(envelope)
@@ -253,67 +253,67 @@ consumeMessage(workloadIdentity, transportContext, envelope):
         releasePlaintextAndKeyMaterialUnderTheLibraryRuntimeContract()
 ```
 
-Độ bền business event và integration outbox cần hợp đồng transaction riêng. Nếu một thay đổi nghiệp vụ đã xảy ra nhưng publish chưa rõ kết quả, dùng định danh/snapshot bền vững để đối soát và retry. Không tái dựng message từ một bản ghi nguồn đã thay đổi mà vẫn dùng message ID/version cũ; confidentiality không thay yêu cầu toàn vẹn sự kiện.
+Business-event durability and integration outboxes require their own transaction contract. If a business change occurred yet publish outcome is unknown, use durable identifiers/snapshots for reconciliation and retry. Never rebuild a message from a mutated source record while reusing the old message ID/version; confidentiality does not replace event-integrity requirements.
 
-Consumer phải bảo đảm `open` không phát plaintext chưa được xác minh cho parser nghiệp vụ, logger hoặc downstream. Với profile message nhỏ, có thể giữ bộ đệm có giới hạn cho tới khi xác minh hoàn tất. Nếu cần streaming, phải dùng protocol hỗ trợ xác thực từng đơn vị với ngữ nghĩa rõ, không tự cho rằng những byte trả về trước khi kiểm tag cuối đã an toàn để sử dụng.
+Consumers must ensure `open` never releases unverified plaintext to business parsers, loggers, or downstream systems. For small-message profiles, bounded buffering until verification completes can be used. If streaming is required, use a protocol supporting per-unit authentication with clear semantics rather than assuming bytes returned before the final tag check are safe to use.
 
-Decryption thành công không tạo quyền thực hiện một lệnh từ producer sai scope. Sau các bước mật mã, vẫn kiểm tra loại hành động, target, tenant và trạng thái nghiệp vụ. Message mã hóa từ một workload bị cấp quá nhiều quyền vẫn có thể là lệnh trái phép.
+Successful decryption grants no authority to execute a command from an out-of-scope producer. After cryptographic steps, still check action type, target, tenant, and business state. An encrypted message from an over-privileged workload can still be an unauthorized command.
 
-Giải phóng plaintext/key trong giả mã có nghĩa tuân theo khả năng thực tế của library/runtime: giảm copy, kết thúc scope và dùng cơ chế xử lý memory được hỗ trợ. Không coi một lệnh xóa reference là chứng minh đã zeroize mọi bản sao. Debug dump và crash report vẫn thuộc danh mục dữ liệu cần kiểm soát.
+Releasing plaintext/keys in pseudocode means honoring practical library/runtime capabilities: minimizing copies, closing scopes, and using supported memory-handling primitives. Never treat clearing a reference as proof all copies were zeroized. Debug dumps and crash reports remain data in scope for control.
 
-## 12. Tối thiểu metadata và nêu rõ phần không được che giấu
+## 12. Minimizing metadata and stating what remains unhidden
 
-Mã hóa payload thường vẫn để lộ ai nói chuyện với ai ở một mức nào đó, kích thước, thời điểm, số lượng, topic/queue name hoặc một phần routing header. Với message nhạy cảm, metadata cũng có thể tiết lộ tình trạng học tập hoặc nhóm người dùng dù không có điểm trong body.
+Payload encryption typically still reveals who communicates with whom to some degree, sizes, timings, counts, topic/queue names, or parts of routing headers. For sensitive messages, metadata alone can disclose academic status or user cohorts even with zero grades in the body.
 
-| Dữ liệu muốn đưa vào message | Quyết định minh họa |
+| Data considered for message | Illustrative decision |
 |---|---|
-| Điểm, email, lý do sửa hồ sơ | Chỉ trong payload được bảo vệ và chỉ khi recipient cần |
-| Tên người học trong topic/partition key | Không dùng; chọn key routing không chứa nội dung cá nhân và kiểm soát khả năng liên kết |
-| Access token hoặc signed URL tải tài liệu | Không đặt ở header/AAD/log; ưu tiên reference và kiểm quyền tại nơi truy cập |
-| Message ID ngẫu nhiên/opaque | Có thể dùng theo nhu cầu, vẫn kiểm soát correlation và retention |
-| Tên event thể hiện nội dung riêng tư | Xét liệu có cần public routing hay chuyển vào payload/nhóm loại ít chi tiết hơn |
-| `keyReference` và recipient | Tối thiểu thông tin cần cho protocol, không nhúng tên cá nhân hoặc secret |
+| Grades, email, record-edit reason | Only inside protected payload and only when recipient needs it |
+| Learner name in topic/partition key | Disallowed; pick routing keys free of personal content and control linkability |
+| Access tokens or signed download URLs | Keep out of headers/AAD/logs; prefer references with access checks at retrieval |
+| Random/opaque message ID | Allowed as needed while still controlling correlation and retention |
+| Event name revealing private conditions | Evaluate whether public routing is needed or move into payload/coarser categories |
+| `keyReference` and recipient | Minimal info required by protocol; no embedded personal names or secrets |
 
-Hash một email có miền giá trị dễ đoán không tự biến nó thành metadata vô hại. Base64 cũng không ẩn được thông tin. Khi cần pseudonym hoặc routing handle, xác định cơ chế, scope liên kết và quyền ánh xạ; không gọi mọi identifier opaque là dữ liệu hoàn toàn vô danh.
+Hashing an email from a predictable domain does not turn it into harmless metadata. Base64 hides nothing either. When pseudonyms or routing handles are needed, specify the mechanism, linkage scope, and mapping permissions; never call opaque identifiers completely anonymous data.
 
-Profile không cam kết giấu toàn bộ traffic pattern trước người quan sát mạng hoặc broker. Nếu mô hình đe dọa cần giảm lộ độ dài/tần suất, xem xét một policy padding/batching hoặc protocol phù hợp với giới hạn và chi phí được đo. Padding không tự che danh tính recipient, lịch gửi hoặc mọi đặc trưng lưu lượng.
+The profile does not promise hiding full traffic patterns from network observers or brokers. If the threat model requires reducing length/frequency leakage, evaluate a padding/batching policy or suitable protocol with measured bounds and costs. Padding does not automatically conceal recipient identities, schedules, or all traffic characteristics.
 
-Ciphertext gửi lại nguyên vẹn trên retry có thể được liên kết là cùng một message. Việc dùng DEK/nonce mới theo profile cho lần mã hóa mới không tự giấu được correlation ID hoặc lịch tác vụ. Đặc tả cần nêu dữ liệu nào được phép lộ thay vì chỉ nêu thuật toán.
+Identical ciphertext resent on retry can be correlated as the same message. Using a new DEK/nonce per profile for re-encryption does not automatically hide correlation IDs or job schedules. Specifications must state what metadata remains observable rather than listing algorithms alone.
 
-Minimize trước khi encrypt: một consumer chỉ cần biết có cập nhật để gọi API có quyền không nhất thiết cần cả hồ sơ học viên trong event. Tuy nhiên, reference cũng phải có quyền, thời hạn và tính nhất quán phù hợp. Không thay payload bí mật bằng một URL công khai dẫn tới cùng plaintext.
+Minimize before encrypting: a consumer needing only to know an update happened so it can call an authorized API does not necessarily need the entire learner record in the event. However, references also need appropriate permissions, expiration, and consistency. Never replace secret payloads with a public URL pointing to the same plaintext.
 
-## 13. Gắn rủi ro với yêu cầu đo được
+## 13. Linking risks to measurable requirements
 
-| Mã | Rủi ro |
+| ID | Risk |
 |---|---|
-| R-MSG-01 | Người quan sát đọc nội dung/credential trên một chặng truyền không được bảo vệ |
-| R-MSG-02 | Broker/operator/trung gian đọc payload ngoài tập được phép |
-| R-MSG-03 | Consumer hoặc key resolver giải mã sai tenant/recipient/scope |
-| R-MSG-04 | Retry/DLQ/log/backup tạo bản plaintext ngoài thiết kế |
-| R-MSG-05 | Nonce, profile, AAD hoặc xác minh tag sai làm mất thuộc tính mật mã |
-| R-MSG-06 | Quyền/key cũ hoặc đường legacy tiếp tục cấp plaintext sau thu hồi/migration |
-| R-MSG-07 | Lỗi KMS/crypto làm fallback plaintext, oracle hoặc cạn tài nguyên |
-| R-MSG-08 | Metadata và forwarding làm lộ dữ liệu dù payload đã mã hóa |
+| R-MSG-01 | Observer reads content/credentials on an unprotected transport hop |
+| R-MSG-02 | Broker/operator/intermediary reads payloads outside authorized set |
+| R-MSG-03 | Consumer or key resolver decrypts wrong tenant/recipient/scope |
+| R-MSG-04 | Retry/DLQ/logs/backups create unintended plaintext copies |
+| R-MSG-05 | Misconfigured nonce, profile, AAD, or tag verification breaks cryptographic properties |
+| R-MSG-06 | Old permissions/keys or legacy paths keep granting plaintext after revocation/migration |
+| R-MSG-07 | KMS/crypto failures trigger plaintext fallback, oracles, or resource exhaustion |
+| R-MSG-08 | Metadata and forwarding leak data despite encrypted payloads |
 
-| ID | Yêu cầu minh họa | Rủi ro | Bằng chứng nghiệm thu |
+| ID | Illustrative requirement | Risks | Acceptance evidence |
 |---|---|---|---|
-| MC-01 | Có danh mục chặng truyền, điểm giải mã, recipient và bản sao; mỗi plaintext point có căn cứ quyền | R-MSG-01, R-MSG-02 | Sơ đồ luồng và ma trận quyền nhìn thấy dữ liệu |
-| MC-02 | Profile nhạy cảm bảo vệ payload trước integration outbox; broker/connector không có quyền unwrap payload học vụ | R-MSG-02, R-MSG-04 | Quan sát outbox/queue bằng identity vận hành và kiểm key grants |
-| MC-03 | Các chặng của profile dùng TLS 1.3, xác minh endpoint, không trust-all/plaintext fallback | R-MSG-01 | Test certificate/identity và quan sát từng chặng |
-| MC-04 | Payload dùng AEAD/library/profile đã duyệt; nonce/key usage và tag length đáp ứng profile qua scale/restart | R-MSG-05 | Cấu hình, giới hạn sử dụng, test vector và kiểm thử vòng đời key/nonce |
-| MC-05 | Trường quyết định context được bảo vệ và so với scope có thẩm quyền; AAD không chứa bí mật | R-MSG-03, R-MSG-05, R-MSG-08 | Tamper tenant/recipient/schema/context và kiểm metadata |
-| MC-06 | Consumer chỉ nhận key reference/profile trong danh mục; không gọi key URL/domain tùy ý từ message | R-MSG-03, R-MSG-07 | Test key ID sai scope và outbound tới resolver |
-| MC-07 | Origin được xác minh theo profile; plaintext chỉ được phát hành sau kiểm chứng bắt buộc | R-MSG-02, R-MSG-05 | Message giả nguồn/tag sai và quan sát không có plaintext/tác dụng phụ |
-| MC-08 | Retry/DLQ/replay giữ payload được bảo vệ; quyền replay không tự gồm quyền xuất plaintext | R-MSG-04 | Fault injection trong consumer, DLQ và công cụ vận hành |
-| MC-09 | Producer/consumer không bypass crypto khi KMS/library lỗi; retry có timeout, quota và trạng thái rõ | R-MSG-07 | Tiêm lỗi wrap/unwrap/seal/open và đo backlog/tài nguyên |
-| MC-10 | Giới hạn plaintext 64 KiB, envelope 128 KiB và cấu trúc theo schema; không dùng quá tải để bật plaintext mode | R-MSG-07 | Test biên kích thước và input độc hại |
-| MC-11 | Profile xử lý trong 24 giờ, retention queue/DLQ bảy ngày; replay/restore áp lại quyền và thời hạn | R-MSG-04, R-MSG-06 | Clock-controlled test và diễn tập restore |
-| MC-12 | Thay đổi quyền có hiệu lực tại gate đọc/giải mã mới trong tối đa 60 giây theo fixture và nguồn commit đã xác định | R-MSG-03, R-MSG-06 | Test cache, credential và key authority trước/sau mốc |
-| MC-13 | Rotation/migration có tập key/version được phép và thời điểm ngừng; không bỏ backlog không đọc được mà không báo | R-MSG-06 | Diễn tập chuyển version với queue/DLQ/backup |
-| MC-14 | Log/trace/error/metric chỉ có metadata được duyệt, không payload/DEK/token; routing tối thiểu dữ liệu | R-MSG-04, R-MSG-08 | Canary và inspection tại các điểm quan sát đã kiểm kê |
-| MC-15 | Business authorization, chống replay và forwarding được kiểm tra riêng sau xác minh mật mã | R-MSG-03, R-MSG-08 | Ciphertext hợp lệ nhưng sai action/scope hoặc được gửi lại |
+| MC-01 | Maintain inventory of hops, decryption points, recipients, and copies; every plaintext point has an authorization basis | R-MSG-01, R-MSG-02 | Flow diagram and data-visibility permission matrix |
+| MC-02 | Sensitive profile protects payload prior to integration outbox; brokers/connectors lack unwrap authority for academic payloads | R-MSG-02, R-MSG-04 | Inspect outbox/queues as operational identity and verify key grants |
+| MC-03 | Profile hops use TLS 1.3, endpoint verification, no trust-all/plaintext fallback | R-MSG-01 | Certificate/identity tests and per-hop inspection |
+| MC-04 | Payloads use approved AEAD/library/profile; nonce/key usage and tag lengths meet profile across scaling/restarts | R-MSG-05 | Configs, usage bounds, test vectors, and key/nonce lifecycle tests |
+| MC-05 | Context-deciding fields are protected and matched against authoritative scope; AAD holds no secrets | R-MSG-03, R-MSG-05, R-MSG-08 | Tamper tenant/recipient/schema/context and inspect metadata |
+| MC-06 | Consumers accept only cataloged key references/profiles; never call arbitrary key URLs/domains from messages | R-MSG-03, R-MSG-07 | Out-of-scope key ID tests and outbound resolver traffic checks |
+| MC-07 | Origin verified per profile; plaintext released only after required checks | R-MSG-02, R-MSG-05 | Forged origin / bad tag tests confirming zero plaintext/side effects |
+| MC-08 | Retry/DLQ/replay retain protected payloads; replay rights do not implicitly include plaintext export | R-MSG-04 | Fault injection in consumers, DLQs, and operational tools |
+| MC-09 | Producers/consumers never bypass crypto on KMS/library failures; retries have clear timeouts, quotas, and states | R-MSG-07 | Wrap/unwrap/seal/open fault injection measuring backlog/resources |
+| MC-10 | Plaintext cap 64 KiB, envelope cap 128 KiB, and structural limits per schema; overload never enables plaintext mode | R-MSG-07 | Boundary-size and hostile-input tests |
+| MC-11 | Processing window 24 hours, queue/DLQ retention seven days; replay/restore re-apply permissions and deadlines | R-MSG-04, R-MSG-06 | Clock-controlled tests and restore drills |
+| MC-12 | Permission changes take effect at new read/decrypt gates within at most 60 seconds per published fixture and commit source | R-MSG-03, R-MSG-06 | Cache, credential, and key-authority tests before/after cutoff |
+| MC-13 | Rotation/migration defines allowed key/version sets and cutoff times; never silently drop unreadable backlogs | R-MSG-06 | Version-transition drills across queues/DLQs/backups |
+| MC-14 | Logs/traces/errors/metrics hold only approved metadata, no payloads/DEKs/tokens; routing minimizes data | R-MSG-04, R-MSG-08 | Canary checks and inspection across inventoried observability points |
+| MC-15 | Business authorization, replay protection, and forwarding checked separately after cryptographic verification | R-MSG-03, R-MSG-08 | Valid ciphertext with wrong action/scope or replayed |
 
-Đặc tả một yêu cầu trọng tâm có thể viết như sau. Đây là tài liệu yêu cầu, không phải cấu hình crypto production:
+A core requirement specification may be written as below. This is a requirements document, not production crypto configuration:
 
 ```yaml
 id: MC-02
@@ -343,59 +343,59 @@ verification:
 owner: academic_integration_team
 ```
 
-Fixture cần nêu library/profile version, identity/key policy, topology, các copy được quan sát, dữ liệu canary, giới hạn tải và thời điểm thay quyền. “Không thấy chuỗi canary” giúp tìm leak tại điểm kiểm tra, chưa chứng minh độ an toàn thuật toán hoặc sự vắng mặt của mọi bản sao chưa kiểm kê. Kết hợp inspection với cấu hình, test vector và đánh giá ranh giới thiết kế.
+Fixtures must document library/profile versions, identity/key policies, topology, observed copies, canary data, load limits, and permission-change timestamps. "No canary string found" helps detect leaks at inspected points, yet does not prove algorithm strength or the absence of uninventoried copies. Combine inspection with configurations, test vectors, and boundary reviews.
 
-## 14. Ma trận kiểm thử từ transport tới vận hành sự cố
+## 14. Test matrix from transport to incident operations
 
-Kiểm thử sử dụng dữ liệu giả lập và identity riêng trong môi trường được phép. Cần quan sát plaintext exposure, key access và tác dụng phụ, không chỉ việc message tới consumer thành công. Các ca dưới đây là kế hoạch xác minh yêu cầu, không phải khẳng định đã thực hiện trên một hệ thống thật.
+Tests use synthetic data and dedicated identities in authorized environments. Observe plaintext exposure, key access, and side effects—not merely whether messages reach consumers. The cases below form a requirement-verification plan, not claims already executed on a live system.
 
-| Ca | Kích thích | Kết quả cần chứng minh |
+| Case | Stimulus | Outcome to prove |
 |---|---|---|
-| T01 — Đường hợp lệ | Producer/recipient đúng scope và profile | Consumer nhận đúng dữ liệu sau xác minh; bản sao trung gian giữ bảo vệ |
-| T02 — TLS sai identity | Endpoint/certificate không thuộc trust policy, hết hạn hoặc không khớp | Kết nối thất bại, không trust-all hoặc fallback plaintext |
-| T03 — Chặng bị bỏ sót | Connector/proxy/replication và API quản lý trong sơ đồ | Mọi chặng đạt profile, nêu rõ điểm kết thúc TLS |
-| T04 — Broker operator | Xem outbox/queue và thử unwrap bằng role vận hành | Không đọc payload và không có khả năng giải mã ngoài quyền |
-| T05 — Consumer sai scope | Identity tenant/domain/recipient khác | Không nhận plaintext mới ngoài scope; không tự cấp quyền từ header |
-| T06 — Key reference | Key handle không thuộc danh mục hoặc URL tùy ý | Reject, không biến consumer thành resolver/decrypt oracle rộng quyền |
-| T07 — Sửa ciphertext/tag | Đổi byte, cắt tag hoặc trộn thành phần từ envelope khác | Xác minh thất bại, không log plaintext hoặc tạo tác dụng phụ |
-| T08 — Sửa context | Đổi domain, recipient, schema hoặc message ID được bảo vệ | Không xử lý như message hợp lệ của context mới |
-| T09 — Nonce/key lifecycle | Scale/restart, retry và fault trong nguồn key/nonce | Đáp ứng chiến lược uniqueness/usage của profile; không mã hóa payload mới bằng cặp bị tái sử dụng |
-| T10 — Retry envelope | Publish lại cùng envelope sau mất ack | Không gọi encryption mới sai nonce; tác dụng phụ chống lặp theo hợp đồng |
-| T11 — Nội dung thay đổi | Retry builder đọc snapshot mới nhưng giữ message identity cũ | Không gắn nội dung mới với bằng chứng/ID cũ trái profile |
-| T12 — Nguồn giả | Message có route hợp lệ nhưng origin proof sai/thiếu | Không coi kết nối broker là bằng chứng producer ban đầu |
-| T13 — Crypto hợp lệ, lệnh sai | Producer/scope không được yêu cầu action hoặc target đó | Business authorization vẫn chặn |
-| T14 — Version/downgrade | Unknown profile, tag rút ngắn, plaintext legacy mode | Không tự bật nhánh yếu hơn hoặc parse plaintext |
-| T15 — Giới hạn | Plaintext/envelope vượt trần, field trùng hoặc cấu trúc quá sâu | Reject có giới hạn, không tạo vòng xử lý đắt tiền vô hạn |
-| T16 — KMS lỗi phía gửi | Wrap/generate key/seal thất bại | Không ghi/publish bản plaintext thay thế |
-| T17 — KMS lỗi phía nhận | Unwrap/open timeout hoặc lỗi authority | Không bypass; pending/quarantine và retry đúng ngân sách |
-| T18 — Plaintext chưa xác minh | Library có output trung gian trước bước xác minh cuối | Parser nghiệp vụ/log/downstream không nhận output chưa được xác minh |
-| T19 — Consumer exception | Lỗi sau giải mã và đường error handler đưa vào DLQ | DLQ không chứa payload plaintext từ exception/context |
-| T20 — Replay console | Operator đổi recipient, xuất body hoặc replay message cũ | Scope, quyền và protected context không bị bỏ qua |
-| T21 — Hết hạn xử lý | Trước, bằng, sau mốc processing expiry đã được xác thực | Không thực hiện quá hạn chỉ vì vẫn decrypt được |
-| T22 — Thu hồi | Revoke ở nguồn, còn credential/policy/DEK cache | Gate mới chặn trong giới hạn 60 giây đã cam kết |
-| T23 — Rotation | Key mới cho producer, backlog/DLQ còn key cũ | Xử lý đúng tập được phép, không làm mất khả năng đọc âm thầm |
-| T24 — Restore | Khôi phục queue/backup với quyền hoặc deadline đã thay đổi | Áp lại policy, không tự thực hiện toàn bộ message khôi phục |
-| T25 — Quan sát | Log/trace/dump/alert ở success và failure | Không lộ payload, raw key, token hoặc dữ liệu ngoài allowlist |
-| T26 — Metadata | Topic, routing key, AAD, metric labels | Không chứa bí mật/PII trái policy; nêu phần traffic metadata còn lộ |
-| T27 — Forwarding/reference | Consumer gửi thông báo hoặc object reference sang đích khác | Chỉ dữ liệu/recipient được phép, không thay bằng URL plaintext công khai |
-| T28 — Sự cố và tải | Mất KMS trong tải cao rồi phục hồi cùng backlog | Quota/retry có giới hạn, không plaintext fallback và không mở quyền toàn cục để xử lý nhanh |
+| T01 — Happy path | Producer/recipient match scope and profile | Consumer receives expected data post-verification; intermediate copies remain protected |
+| T02 — TLS wrong identity | Endpoint/certificate outside trust policy, expired, or mismatched | Connection fails; no trust-all or plaintext fallback |
+| T03 — Missed hop | Connectors/proxies/replication and admin APIs in diagram | Every hop meets profile; TLS termination points documented |
+| T04 — Broker operator | Inspect outbox/queue and attempt unwrap with operator role | Cannot read payload and lacks unauthorized decryption capability |
+| T05 — Wrong-scope consumer | Different tenant/domain/recipient identity | Receives no new out-of-scope plaintext; no self-granted permissions from headers |
+| T06 — Key reference | Uncataloged key handle or arbitrary URL | Rejected; consumer never acts as broad-privilege resolver/decrypt oracle |
+| T07 — Tampered ciphertext/tag | Flip bytes, truncate tag, or mix parts from another envelope | Verification fails; no plaintext logged or side effects created |
+| T08 — Tampered context | Alter protected domain, recipient, schema, or message ID | Not processed as valid message under new context |
+| T09 — Nonce/key lifecycle | Scale/restart, retries, and faults in key/nonce source | Meets profile uniqueness/usage strategy; never encrypts new payload with reused pair |
+| T10 — Envelope retry | Republish identical envelope after lost ACK | No new encryption call with bad nonce; deduplicated side effects per contract |
+| T11 — Mutated content | Retry builder reads updated snapshot while keeping old message ID | Does not pair new content with old evidence/ID out of profile |
+| T12 — Forged origin | Validly routed message with missing/invalid origin proof | Broker connection not treated as proof of original producer |
+| T13 — Valid crypto, wrong command | Producer/scope unauthorized for that action or target | Business authorization still blocks |
+| T14 — Version/downgrade | Unknown profile, shortened tag, legacy plaintext mode | Never enables weaker branch or plaintext parser |
+| T15 — Limits | Plaintext/envelope over ceiling, duplicate fields, or excessive depth | Bounded rejection; no unbounded expensive parsing |
+| T16 — Sender KMS failure | Wrap/key-gen/seal failure | Never writes/publishes replacement plaintext |
+| T17 — Receiver KMS failure | Unwrap/open timeout or authority failure | No bypass; pending/quarantined and retried within budget |
+| T18 — Unverified plaintext | Library emits intermediate output prior to final verification | Business parsers/logs/downstream never receive unverified output |
+| T19 — Consumer exception | Error after decryption and error handler routes to DLQ | DLQ holds no plaintext payload from exception/context |
+| T20 — Replay console | Operator switches recipient, exports body, or replays old message | Scope, permissions, and protected context cannot be bypassed |
+| T21 — Processing expiry | Before, at, and after authenticated processing deadline | Not executed past deadline merely because it still decrypts |
+| T22 — Revocation | Revoke at source with credential/policy/DEK caches present | New gate blocks within committed 60-second limit |
+| T23 — Rotation | New key for producer while backlog/DLQ holds old key | Processes permitted set properly; does not silently lose readability |
+| T24 — Restore | Restore queue/backup with altered permissions or deadlines | Policy re-applied; restored messages not blindly executed |
+| T25 — Observability | Logs/traces/dumps/alerts on success and failure | No payloads, raw keys, tokens, or non-allowlisted data leaked |
+| T26 — Metadata | Topics, routing keys, AAD, metric labels | Free of out-of-policy secrets/PII; exposed traffic metadata documented |
+| T27 — Forwarding/reference | Consumer sends notifications or object references elsewhere | Only allowed data/recipients; never swapped for public plaintext URLs |
+| T28 — Incident and load | KMS outage under high load followed by backlog recovery | Bounded quotas/retries; no plaintext fallback or global permission widening for speed |
 
-Kiểm thử nonce không chỉ là chạy một số lượng nhỏ và thấy không trùng. Cần đánh giá cơ chế của implementation, scope key, giới hạn sử dụng và các trường hợp khởi động lại/nhiều producer. Test vector kiểm tra tương thích mật mã; fault test và cấu hình kiểm tra cách ứng dụng dùng cơ chế đó. Một round-trip encrypt/decrypt thành công chưa chứng minh chống thay đổi hoặc đúng authorization.
+Testing nonces is not merely running a small batch and seeing no duplicates. Evaluate the implementation's mechanism, key scope, usage bounds, and restart/multi-producer scenarios. Test vectors verify cryptographic interoperability; fault and config tests verify how the application uses that mechanism. One successful encrypt/decrypt round-trip does not prove tamper resistance or correct authorization.
 
-Kiểm thử quyền cần dùng các identity thực của producer, broker operator, support, consumer và key administrator trong phạm vi test. Không chỉ mock một hàm `isAllowed()` trả false rồi kết luận IAM/KMS production đã phân tách. Tương tự, inspection phải lấy ở broker/outbox/DLQ thực của fixture, qua các pipeline logging đang được cấu hình.
+Authorization tests must use real producer, broker-operator, support, consumer, and key-admin identities within test scope. Never mock `isAllowed()` returning false and conclude production IAM/KMS is separated. Likewise, run inspections against real fixture brokers/outboxes/DLQs through configured logging pipelines.
 
-Một diễn tập toàn luồng có thể phát message có canary giả lập, làm consumer lỗi sau khi mở payload, chuyển sang DLQ, rotate key, thu hồi một consumer rồi khôi phục và replay có kiểm soát. Đối chiếu mọi bản sao và log, quyền unwrap, thời điểm gate có hiệu lực và số tác dụng phụ. Các trường hợp chưa quan sát đủ phải được ghi là giới hạn bằng chứng, không tự đánh dấu đạt.
+An end-to-end drill can emit a synthetic canary message, fail the consumer after opening the payload, route to DLQ, rotate keys, revoke one consumer, then restore and perform controlled replay. Reconcile every copy and log, unwrap permissions, gate cutover timing, and side-effect counts. Cases lacking sufficient observation must be recorded as evidence limitations rather than marked compliant.
 
-Bằng chứng gồm phiên bản ứng dụng/profile/library, topology, policy/identity, thời điểm, message ID đã kiểm chứng, vị trí inspection và kết quả trước/sau tiêm lỗi. Không đưa plaintext thật, raw DEK hoặc credential vào hồ sơ test để chứng minh confidentiality.
+Evidence includes application/profile/library versions, topology, policies/identities, timestamps, verified message IDs, inspection sites, and before/after fault-injection results. Never include real plaintext, raw DEKs, or credentials in test records to prove confidentiality.
 
-## 15. Duy trì yêu cầu trong vòng đời phát triển
+## 15. Maintaining requirements across the development lifecycle
 
-Ở giai đoạn yêu cầu, xác định tài sản, recipient và những trung gian không được phép đọc nội dung. Ghi rõ các plaintext point, metadata còn nhìn thấy và giới hạn của mô hình đe dọa. Đội nghiệp vụ quyết định dữ liệu thực sự cần gửi; đội bảo mật và nền tảng xác định profile, quyền key và bằng chứng.
+At the requirements phase, identify assets, recipients, and intermediaries forbidden from reading contents. Document plaintext points, remaining visible metadata, and threat-model limits. Business teams decide what data truly needs sending; security and platform teams specify profiles, key permissions, and evidence.
 
-Trong thiết kế, chọn điểm mã hóa/giải mã, protocol/library và quyền trên từng bản sao. Trong triển khai, kiểm tra serializer, outbox, error handler, tracing, SDK, key cache và migration. Một tiện ích debug hoặc connector mới có thể tạo plaintext point ngoài sơ đồ dù phần mã hóa cốt lõi không đổi.
+During design, choose encryption/decryption points, protocols/libraries, and permissions per copy. During implementation, inspect serializers, outboxes, error handlers, tracing, SDKs, key caches, and migrations. A new debug utility or connector can introduce an unmapped plaintext point even when core encryption remains untouched.
 
-Khi thêm recipient, đổi tenant scope, broker/provider, library/profile, KMS, retention, replay hoặc môi trường restore, đánh giá lại ranh giới và ca kiểm chứng liên quan. Giữ khả năng rotate/revoke và diễn tập trước khi có sự cố; không để việc bảo vệ backlog chỉ dựa vào một khóa/identity không có kế hoạch vòng đời.
+When adding recipients or changing tenant scopes, brokers/providers, libraries/profiles, KMS, retention, replay, or restore environments, re-evaluate boundaries and verification cases. Maintain rotation/revocation readiness and drill before incidents occur; never leave backlog protection reliant on a key/identity with no lifecycle plan.
 
-Những dấu hiệu đặc tả còn thiếu gồm “dùng TLS” không chỉ rõ điểm kết thúc; “queue đã mã hóa” nhưng operator vẫn đọc body; “dùng AEAD” không có context/key/nonce policy; “DLQ nội bộ” không có quyền và retention; hoặc “đổi key là thu hồi dữ liệu” không xét cache và bản sao đã nhận. Mỗi câu cần bổ sung scope, điều kiện, hành vi khi lỗi và nguồn bằng chứng.
+Signs of incomplete specifications include "uses TLS" without termination points; "encrypted queue" where operators still read bodies; "uses AEAD" lacking context/key/nonce policy; "internal DLQ" lacking permissions and retention; or "rotating keys revokes data" ignoring caches and already-delivered copies. Supplement each statement with scope, conditions, failure behavior, and evidence sources.
 
-Message confidentiality đạt mục tiêu khi nội dung chỉ được mở tại các đầu được phép, các bản sao trung gian giữ đúng mức bảo vệ và đường lỗi/phục hồi không tạo ngoại lệ plaintext ngoài hợp đồng. Bảo đảm đó cần được kiểm chứng cùng quyền, toàn vẹn và vòng đời dữ liệu trong toàn bộ chuỗi truyền thông.
+Message confidentiality achieves its objective when contents open only at authorized endpoints, intermediate copies maintain proper protection, and error/recovery paths introduce no out-of-contract plaintext exceptions. That assurance must be verified alongside authorization, integrity, and data lifecycle across the entire communication chain.

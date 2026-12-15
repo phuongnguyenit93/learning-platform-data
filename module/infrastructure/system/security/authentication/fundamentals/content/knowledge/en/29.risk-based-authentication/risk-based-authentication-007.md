@@ -1,299 +1,299 @@
-# Behavior anomaly
+# Behavior Anomaly
 
-**Behavior anomaly** (bất thường hành vi) là một hoạt động xác thực hoặc sử dụng phiên có đặc điểm khác đáng kể so với hành vi hợp lệ đã quan sát được của một người dùng, thiết bị, client hoặc workload. Ví dụ gồm đăng nhập vào thời điểm hiếm gặp, thử nhiều mật khẩu trên nhiều account, thay đổi liên tục thiết bị, refresh token theo nhịp bất thường hoặc truy cập hàng loạt tài nguyên mà chủ thể thường không sử dụng.
+A **behavior anomaly** is an authentication or session usage activity whose characteristics differ significantly from observed legitimate behavior of a user, device, client, or workload. Examples include signing in at a rare hour, trying many passwords across multiple accounts, rapidly switching devices, refreshing tokens at an unusual cadence, or bulk-accessing resources the subject rarely touches.
 
-Phát hiện bất thường giúp hệ thống nhận ra dấu hiệu có thể liên quan tới credential stuffing, account takeover, session hijacking, MFA fatigue, bot hoặc lạm dụng token. Tuy nhiên, **bất thường không đồng nghĩa với tấn công**. Người dùng có thể đi công tác, đổi thiết bị, làm ca đêm hoặc bắt đầu công việc mới. Hệ thống phải kết hợp tín hiệu hành vi với bằng chứng xác thực, trạng thái account, context thiết bị/mạng và mức nhạy cảm của hành động trước khi quyết định.
+Anomaly detection helps systems identify indicators potentially tied to credential stuffing, account takeover, session hijacking, MFA fatigue, bots, or token abuse. However, **an anomaly does not equate to an attack**. Users may travel for work, switch devices, work night shifts, or start a new role. Systems must combine behavioral signals with authentication evidence, account state, device/network context, and action sensitivity before deciding.
 
-Bài học thuộc chương **Risk-based authentication** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Người học sẽ biết chọn tín hiệu hành vi phù hợp, xây dựng baseline, áp dụng rule/statistical/ML detection, đánh giá rủi ro và false positive, xử lý data drift/evasion, bảo vệ quyền riêng tư và kết nối kết quả phát hiện với step-up, rate limit, review hoặc thu hồi phiên.
+This lesson belongs to the **Risk-based authentication** chapter of **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Learners will learn how to choose appropriate behavioral signals, build baselines, apply rule/statistical/ML detection, evaluate risk and false positives, handle data drift/evasion, protect privacy, and connect detection results to step-up, rate limiting, review, or session revocation.
 
-## 1. Behavior anomaly là gì?
+## 1. What is a behavior anomaly?
 
-Một hành vi được xem là bất thường khi nó lệch khỏi một mô hình tham chiếu có ý nghĩa trong một ngữ cảnh cụ thể. Mô hình tham chiếu có thể là lịch sử của chính chủ thể, nhóm người có vai trò tương tự, đặc điểm của một loại client hoặc chính sách cố định của tổ chức.
+Behavior is considered anomalous when it deviates from a meaningful reference model in a specific context. The reference model may be the subject's own history, a peer group with similar roles, characteristics of a client type, or a fixed organizational policy.
 
-Ví dụ:
+Examples:
 
-- Một tài khoản thường đăng nhập từ laptop đã quản lý vào giờ làm việc, đột nhiên có nhiều lần đăng nhập thất bại từ nhiều ASN và nhiều quốc gia.
-- Một phiên vốn chỉ đọc hồ sơ bắt đầu đổi email khôi phục, thêm passkey mới rồi tạo API key trong vài phút.
-- Một workload bình thường gọi một endpoint mỗi 10 phút, đột nhiên gửi hàng nghìn request trong thời gian ngắn.
-- Một người dùng đăng nhập thành công bằng passkey nhưng ngay sau đó refresh token được sử dụng từ một thiết bị khác.
-- Nhiều account khác nhau bị thử bằng cùng một mật khẩu hoặc cùng một chuỗi user-agent từ một cụm IP.
+- An account that normally signs in from a managed laptop during business hours suddenly shows multiple failed logins across many ASNs and countries.
+- A session that previously only read profiles begins changing the recovery email, adding a new passkey, and creating an API key within minutes.
+- A workload that normally calls an endpoint every 10 minutes suddenly sends thousands of requests in a short window.
+- A user successfully signs in with a passkey, yet immediately afterward a refresh token is used from a different device.
+- Multiple distinct accounts are probed with the same password or identical user-agent string from a cluster of IPs.
 
-Các dấu hiệu này có thể cho thấy tấn công, nhưng cũng có thể do thay đổi hợp lệ, lỗi ứng dụng, automation hoặc cấu hình sai. Hệ thống phát hiện cần cung cấp **tín hiệu và mức độ tin cậy**, còn policy engine quyết định cách phản ứng.
+These signs may indicate an attack, or they may stem from legitimate changes, application bugs, automation, or misconfiguration. The detection system should output **signals and confidence levels**, while the policy engine decides how to respond.
 
-### 1.1. Phân biệt anomaly, risk và compromise
+### 1.1. Distinguishing anomaly, risk, and compromise
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Anomaly** | Quan sát khác baseline hoặc quy tắc dự kiến. | Người dùng đăng nhập vào giờ chưa từng thấy. |
-| **Risk signal** | Dữ liệu làm tăng hoặc giảm đánh giá rủi ro. | IP thuộc nguồn proxy rủi ro cao; token reuse được phát hiện. |
-| **Risk score/level** | Kết quả tổng hợp tín hiệu theo một mô hình/policy. | Request được xếp mức trung bình hoặc cao. |
-| **Compromise** | Có bằng chứng đủ mạnh rằng account, credential hoặc session bị chiếm quyền. | Chủ account xác nhận không thực hiện giao dịch; token bị đánh cắp được dùng trái phép. |
-| **Security decision** | Hành động được policy chọn dựa trên risk và yêu cầu bảo vệ. | Step-up, giới hạn, từ chối, revoke hoặc review. |
+| **Anomaly** | Observation differing from baseline or expected rules. | User signs in at an unprecedented hour. |
+| **Risk signal** | Data that increases or decreases risk assessment. | IP belongs to a high-risk proxy; token reuse detected. |
+| **Risk score/level** | Aggregated signal output under a model/policy. | Request classified as medium or high risk. |
+| **Compromise** | Sufficiently strong evidence that an account, credential, or session was taken over. | Account owner confirms they did not make a transaction; stolen token used illicitly. |
+| **Security decision** | Action chosen by policy based on risk and protection requirements. | Step-up, restrict, deny, revoke, or review. |
 
-Một anomaly đơn lẻ không chứng minh account bị compromise. Ngược lại, một cuộc tấn công tinh vi có thể bắt chước hành vi bình thường và không tạo anomaly rõ ràng. Không dùng điểm anomaly như kết luận pháp chứng hoặc làm lý do duy nhất để kỷ luật người dùng.
+A single anomaly does not prove account compromise. Conversely, a sophisticated attack can mimic normal behavior and produce no obvious anomaly. Never use an anomaly score as a forensic conclusion or as the sole basis to discipline a user.
 
-### 1.2. Behavior anomaly không phải authentication factor
+### 1.2. Behavior anomaly is not an authentication factor
 
-Hành vi gõ phím, tốc độ di chuyển chuột, vị trí, IP, thời gian đăng nhập hoặc device fingerprint là tín hiệu phân tích. Chúng không tự động trở thành yếu tố knowledge, possession hay inherence.
+Typing cadence, mouse movement speed, location, IP, login hour, or device fingerprints are analytical signals. They do not automatically become knowledge, possession, or inherence factors.
 
-Behavioral biometrics có thể được sử dụng trong một số sản phẩm chuyên biệt, nhưng cần đánh giá riêng về độ chính xác, khả năng giả mạo, quyền riêng tư, consent và tiêu chuẩn áp dụng. Không mặc định rằng “cách gõ bàn phím giống trước đây” chứng minh danh tính như một passkey hoặc security key.
+Behavioral biometrics may be used in specialized products, but require separate evaluation for accuracy, spoofability, privacy, consent, and applicable standards. Never assume "keystroke cadence matches past sessions" proves identity like a passkey or security key.
 
-## 2. Các nguồn tín hiệu hành vi trong authentication
+## 2. Behavioral signal sources in authentication
 
-Tín hiệu cần gắn với một chủ thể và một sự kiện cụ thể: account, authenticator, device, session, client, tenant, request và thời điểm. Chỉ thu thập những dữ liệu có mục đích bảo mật rõ ràng.
+Signals must attach to a concrete subject and event: account, authenticator, device, session, client, tenant, request, and timestamp. Collect only data with a clear security purpose.
 
 ### 2.1. Login behavior
 
-Các tín hiệu thường dùng:
+Commonly used signals:
 
-- Số lần đăng nhập thành công/thất bại trong cửa sổ thời gian.
-- Tỷ lệ thất bại trước một lần đăng nhập thành công.
-- Tần suất thử username/password và phân bố trên nhiều account.
-- Thời điểm đăng nhập theo lịch sử hợp lệ.
-- Số địa chỉ IP, ASN, thiết bị hoặc user-agent được thấy gần đây.
-- Tần suất password reset, MFA challenge, passkey registration và recovery.
-- Khoảng thời gian giữa đăng nhập, step-up và hành động nhạy cảm.
+- Count of successful/failed logins within a time window.
+- Failure ratio preceding a successful login.
+- Username/password attempt frequency and distribution across accounts.
+- Sign-in timing compared to legitimate history.
+- Number of IPs, ASNs, devices, or user-agents observed recently.
+- Frequency of password resets, MFA challenges, passkey enrollments, and recovery.
+- Elapsed time between sign-in, step-up, and sensitive actions.
 
-Ví dụ, 30 lần thất bại trên một account có thể là người dùng quên mật khẩu; cùng một nguồn thử một mật khẩu trên 500 account có thể là credential stuffing hoặc password spraying. Ngữ cảnh phân bố quan trọng hơn một con số đứng riêng.
+For example, 30 failures on one account could be a user who forgot their password; the same source trying one password across 500 accounts could be credential stuffing or password spraying. Distribution context matters more than an isolated number.
 
-### 2.2. Session và token behavior
+### 2.2. Session and token behavior
 
-Sau khi đăng nhập, các tín hiệu có thể gồm:
+After sign-in, signals may include:
 
-- Session được sử dụng từ các context khác nhau trong thời gian ngắn.
-- Refresh token rotation bị reuse hoặc xuất hiện nhiều nhánh không mong muốn.
-- Access token được dùng cho audience/resource không thường thấy.
-- Một session chuyển từ đọc sang thay đổi credential hoặc quyền.
-- Cookie/session identifier xuất hiện đồng thời ở nhiều thiết bị không giải thích được.
-- Số lần refresh, thời gian giữa các lần refresh và mẫu retry bất thường.
-- Session tiếp tục hoạt động sau sự kiện account disable hoặc credential revoke.
+- Session used across incompatible contexts within a short span.
+- Refresh token rotation triggering reuse or unexpected branching.
+- Access token used for unusual audiences/resources.
+- A session transitioning from reads to credential or privilege modifications.
+- Cookie/session identifier appearing concurrently across multiple devices without explanation.
+- Refresh count, intervals between refreshes, and unusual retry patterns.
+- Session continuing activity after account disablement or credential revocation.
 
-Phải phân biệt hành vi bất thường với thiết kế client hợp lệ. Nhiều tab, mobile background refresh, retry sau timeout hoặc nhiều service cùng dùng một token có thể tạo mẫu request trùng lặp. Cần hiểu kiến trúc trước khi kết luận.
+Anomalous behavior must be distinguished from valid client designs. Multiple browser tabs, mobile background refreshes, retries after timeouts, or multiple services sharing a token can create overlapping request patterns. Understand the architecture before drawing conclusions.
 
-### 2.3. Hành vi thay đổi account và authenticator
+### 2.3. Account and authenticator modification behavior
 
-Một chuỗi sự kiện có thể đáng chú ý hơn từng event riêng lẻ:
+A sequence of events can be far more revealing than individual events:
 
-1. Đăng nhập từ thiết bị mới.
-2. Yêu cầu reset password hoặc MFA.
-3. Thêm recovery email/phone mới.
-4. Đăng ký passkey hoặc authenticator mới.
-5. Thu hồi phương thức cũ.
-6. Tạo token/API key hoặc thêm quyền.
-7. Tải dữ liệu nhạy cảm.
+1. Sign-in from a new device.
+2. Request to reset password or MFA.
+3. Adding a new recovery email/phone.
+4. Enrolling a new passkey or authenticator.
+5. Revoking old methods.
+6. Creating tokens/API keys or adding permissions.
+7. Downloading sensitive data.
 
-Đây có thể là account takeover sau khi attacker chiếm session. Hệ thống nên phân tích chuỗi và thứ tự sự kiện, đồng thời áp dụng delay/notification/step-up cho thay đổi có hậu quả lớn.
+This can indicate post-session-hijack account takeover. Systems should analyze event sequences and order, applying delays, notifications, or step-up for high-consequence modifications.
 
-### 2.4. Workload và client behavior
+### 2.4. Workload and client behavior
 
-Với machine-to-machine authentication, baseline có thể được xây theo client identity, workload, environment và API route:
+For machine-to-machine authentication, baselines can be built per client identity, workload, environment, and API route:
 
-- Request rate và burst size.
-- Endpoint/method được gọi.
-- Tenant/resource được truy cập.
-- Phân bố response code.
-- Thời gian hoạt động, lịch batch và chu kỳ refresh.
-- Credential rotation và nguồn mạng đã được phê duyệt.
-- Thay đổi đột ngột về scope usage hoặc data volume.
+- Request rate and burst size.
+- Endpoints/methods invoked.
+- Tenants/resources accessed.
+- Response code distribution.
+- Active hours, batch schedules, and refresh cycles.
+- Credential rotation and approved network sources.
+- Sudden changes in scope usage or data volume.
 
-Không gộp mọi workload vào một baseline. Một job export hàng đêm và một API tương tác thời gian thực có hành vi khác nhau; so sánh chúng sẽ tạo nhiều cảnh báo sai.
+Do not lump all workloads into one baseline. A nightly export job and a real-time interactive API have different behaviors; comparing them creates noisy false alerts.
 
-## 3. Xây dựng baseline hành vi
+## 3. Building behavioral baselines
 
-Baseline là mô hình mô tả hoạt động hợp lệ mà hệ thống dùng làm điểm tham chiếu. Baseline cần phản ánh đúng chủ thể và công việc, có thời hạn, được cập nhật có kiểm soát và không bị attacker dễ dàng đầu độc.
+A baseline models legitimate activity used as a reference point. Baselines must reflect the right subject and workload, have expiration bounds, update under controlled conditions, and resist easy poisoning by attackers.
 
-### 3.1. Baseline theo nhiều cấp
+### 3.1. Multi-level baselines
 
-| Cấp baseline | Dữ liệu tham chiếu | Điểm mạnh | Hạn chế |
+| Baseline level | Reference data | Strengths | Limitations |
 | --- | --- | --- | --- |
-| **Per-user** | Lịch sử của một account. | Phát hiện thay đổi riêng của người dùng. | Người dùng mới thiếu dữ liệu; lịch sử có thể bị đầu độc. |
-| **Per-device** | Hành vi của một thiết bị/workstation. | Phát hiện session dùng trên thiết bị lạ. | Thiết bị dùng chung hoặc reset có thể gây nhầm. |
-| **Per-role/peer group** | Người có cùng vai trò, công việc hoặc tenant. | Có dữ liệu cho user mới và so sánh theo nhiệm vụ. | Nhóm không đồng nhất có thể tạo baseline sai. |
-| **Per-client/workload** | Integration hoặc service identity. | Phù hợp machine-to-machine và lịch batch. | Cần inventory và owner chính xác. |
-| **Global/system** | Mẫu tấn công và giới hạn toàn hệ thống. | Nhận ra chiến dịch phân tán. | Dễ bỏ qua khác biệt theo tenant và vai trò. |
+| **Per-user** | History of a single account. | Detects user-specific deviations. | New users lack history; history can be poisoned. |
+| **Per-device** | Behavior of a device/workstation. | Detects session usage on unfamiliar devices. | Shared devices or resets can confuse signals. |
+| **Per-role/peer group** | Users sharing a role, job function, or tenant. | Provides data for new users and task-based comparison. | Heterogeneous groups produce noisy baselines. |
+| **Per-client/workload** | Integration or service identity. | Suits machine-to-machine and batch schedules. | Requires accurate inventory and ownership. |
+| **Global/system** | System-wide attack patterns and limits. | Spots distributed campaigns. | Easily overlooks tenant and role differences. |
 
-Thực tế thường kết hợp nhiều cấp. Ví dụ, một login có thể so với lịch sử user, thiết bị hiện tại, nhóm nhân viên cùng role và tín hiệu toàn hệ thống về password spraying.
+In practice, levels are often combined. For example, a login may be compared against user history, current device, employees in the same role, and global password-spraying signals.
 
-### 3.2. Cửa sổ thời gian và mùa vụ
+### 3.2. Time windows and seasonality
 
-Hành vi thay đổi theo ngày trong tuần, mùa, kỳ học, đợt triển khai hoặc ca làm việc. Baseline dùng một cửa sổ quá ngắn có thể phản ứng quá mức; cửa sổ quá dài có thể chậm nhận ra account đã bị chiếm.
+Behavior varies by day of week, season, academic term, deployment cycle, or work shifts. A baseline with too short a window overreacts; one with too long a window is slow to notice a compromised account.
 
-Có thể duy trì:
-- Cửa sổ ngắn để phát hiện burst và chuỗi sự kiện tức thời.
-- Cửa sổ trung hạn để nhận ra xu hướng trong vài ngày/tuần.
-- Cửa sổ dài hơn để hiểu mùa vụ và hoạt động hiếm gặp.
+You can maintain:
+- Short windows to detect bursts and immediate sequences.
+- Medium windows to capture trends over days/weeks.
+- Longer windows to understand seasonality and rare operations.
 
-Không lấy dữ liệu tương lai hoặc dữ liệu sau sự cố để xây baseline cho đánh giá quá khứ. Khi điều tra, phải giữ được phiên bản baseline/model và thời điểm dữ liệu được quan sát.
+Never use future data or post-incident data to build a baseline for historical evaluation. During investigations, preserve the baseline/model version and observation timestamps.
 
-### 3.3. Cold start và người dùng mới
+### 3.3. Cold start and new users
 
-Người dùng mới, account mới, thiết bị mới hoặc workload mới chưa có lịch sử đủ dài. Không nên mặc định họ có rủi ro cao chỉ vì thiếu baseline, cũng không nên mặc định an toàn.
+New users, new accounts, new devices, or new workloads lack sufficient history. Do not treat them as high risk solely for lacking a baseline, nor assume they are automatically safe.
 
-Có thể dùng:
-- Policy nền theo role, tenant và loại account.
-- Bằng chứng từ nguồn danh tính có thẩm quyền.
-- Device posture và phương thức xác thực đã đăng ký.
-- Giới hạn quyền/tốc độ ban đầu.
-- Step-up cho hành động nhạy cảm trong giai đoạn đầu.
-- Baseline peer group khi nhóm đủ tương đồng.
+Options include:
+- Baseline policy by role, tenant, and account type.
+- Evidence from authoritative identity sources.
+- Device posture and enrolled authentication methods.
+- Initial privilege/rate limits.
+- Step-up for sensitive actions during initial onboarding.
+- Peer group baselines when groups are sufficiently homogeneous.
 
-Thiếu dữ liệu phải được biểu diễn là “unknown” hoặc “insufficient history”, không chuyển thành “normal”.
+Missing history must be represented as `unknown` or `insufficient history`, never converted to `normal`.
 
-### 3.4. Không để baseline tự học mọi hoạt động một cách vô điều kiện
+### 3.4. Do not let baselines learn every new activity unconditionally
 
-Nếu mọi hoạt động mới đều tự động trở thành hành vi bình thường, attacker có thể từ từ đầu độc baseline. Ví dụ attacker chiếm account rồi tăng dần số lần truy cập dữ liệu, thêm thiết bị và thay đổi lịch sử để hệ thống quen với hành vi đó.
+If all new activity automatically becomes normal behavior, attackers can gradually poison the baseline. For example, an attacker compromises an account and slowly ramps up data access, adds devices, and alters history so the system adapts to the intrusion.
 
-Cần:
-- Loại trừ hoặc giảm trọng số các sự kiện đang bị đánh dấu rủi ro.
-- Chỉ cập nhật baseline sau khi có đủ thời gian và tín hiệu tin cậy.
-- Giữ baseline/version cũ để so sánh và rollback.
-- Tách feedback của analyst khỏi dữ liệu tự động.
-- Rà soát các thay đổi đột ngột ở account đặc quyền và workload quan trọng.
+Controls:
+- Exclude or down-weight events flagged as risky.
+- Update baselines only after sufficient time and trustworthy signals.
+- Retain prior baseline/model versions for comparison and rollback.
+- Separate analyst feedback from automated learning data.
+- Review sudden baseline shifts on privileged accounts and critical workloads.
 
-## 4. Phương pháp phát hiện bất thường
+## 4. Anomaly detection methods
 
-Không có một thuật toán phù hợp cho mọi loại hành vi. Nên chọn cách đơn giản, giải thích được trước; chỉ dùng mô hình phức tạp khi có dữ liệu, năng lực vận hành và lợi ích rõ ràng.
+No single algorithm fits every type of behavior. Start with simple, explainable approaches; adopt complex models only when data, operational capacity, and clear benefits justify them.
 
 ### 4.1. Rule-based detection
 
-Rule dựa trên điều kiện cụ thể, ví dụ:
-- Nhiều lần đăng nhập thất bại trong thời gian ngắn.
-- Một IP thử một mật khẩu trên nhiều account.
-- Một session thêm authenticator mới rồi thay recovery method ngay sau đó.
-- Refresh token đã bị tiêu thụ được sử dụng lại.
-- Một workload gọi endpoint quản trị ngoài allowlist.
+Rules evaluate explicit conditions, such as:
+- Multiple failed logins within a short timeframe.
+- One IP trying one password across many accounts.
+- A session adding a new authenticator and immediately changing the recovery method.
+- A consumed refresh token being reused.
+- A workload calling an administrative endpoint outside its allowlist.
 
-Ưu điểm là dễ giải thích, dễ kiểm thử và có thể thực thi nhanh. Hạn chế là rule cứng dễ tạo false positive, dễ bị né tránh bằng cách giảm tốc độ hoặc phân tán nguồn.
+Pros: easy to explain, test, and execute quickly. Cons: rigid rules easily cause false positives and can be evaded by slowing down or distributing sources.
 
-Rule nên có scope, threshold, time window, exception có thời hạn, owner và version. Không tạo allowlist vĩnh viễn chỉ để dập cảnh báo mà không có review.
+Rules should have scope, thresholds, time windows, time-bounded exceptions, owners, and versions. Never create permanent allowlists merely to silence alerts without review.
 
 ### 4.2. Statistical detection
 
-Phương pháp thống kê so sánh một giá trị với phân phối lịch sử hoặc nhóm tương đồng. Ví dụ:
-- Z-score cho số lượng login thất bại khi dữ liệu gần phân phối chuẩn.
-- Median và median absolute deviation (MAD) khi dữ liệu có outlier hoặc lệch.
-- Percentile cho request rate hoặc data volume.
-- Tần suất và khoảng cách thời gian giữa các sự kiện.
-- Entropy hoặc số lượng account/ASN/thiết bị trong một cửa sổ.
+Statistical methods compare a value against historical or peer distributions, such as:
+- Z-scores for failed login counts when data approximates a normal distribution.
+- Median and median absolute deviation (MAD) when data is skewed or has outliers.
+- Percentiles for request rates or data volume.
+- Frequency and inter-arrival times between events.
+- Entropy or count of distinct accounts/ASNs/devices in a window.
 
-Ví dụ, nếu một account thường có 1–3 lần đăng nhập mỗi ngày, 80 lần trong 10 phút là dấu hiệu đáng xem xét. Nhưng với một service account, 80 lần có thể bình thường. Phải chọn baseline đúng loại chủ thể.
+For instance, if an account normally logs in 1–3 times per day, 80 logins in 10 minutes warrants inspection. Yet for a service account, 80 logins may be normal. Choose baselines matching the subject type.
 
-### 4.3. Sequence và graph analysis
+### 4.3. Sequence and graph analysis
 
-Một sự kiện riêng lẻ có thể bình thường nhưng chuỗi sự kiện lại bất thường. Sequence analysis quan sát thứ tự, thời gian và quan hệ giữa các event. Graph analysis tìm cụm account, IP, device, token hoặc client có quan hệ đáng chú ý.
+An individual event may look normal while a sequence is anomalous. Sequence analysis examines order, timing, and relationships across events. Graph analysis finds clusters of accounts, IPs, devices, tokens, or clients with notable connections.
 
-Ví dụ:
-- Nhiều account dùng chung một device fingerprint mới.
-- Một IP thử nhiều username, sau đó đăng nhập thành công vào vài account.
-- Một token được dùng từ nhiều client/session khác nhau.
-- Một account mới liên kết với nhiều tenant trong thời gian ngắn.
+Examples:
+- Multiple accounts sharing a single new device fingerprint.
+- One IP probing many usernames, then successfully logging into a few accounts.
+- One token used across distinct clients/sessions.
+- A new account linking to many tenants within a short span.
 
-Graph/sequence cần dữ liệu chính xác về entity resolution. Nếu NAT, proxy hoặc thiết bị dùng chung bị gộp sai, hệ thống có thể tạo mối liên hệ giả.
+Graph/sequence analysis requires accurate entity resolution. If NAT, proxies, or shared devices are conflated incorrectly, the system creates spurious links.
 
 ### 4.4. Machine learning
 
-Các nhóm mô hình có thể gồm:
+Model categories may include:
 
-- **Unsupervised:** tìm điểm hoặc cụm lệch khỏi phân bố đã học khi thiếu nhãn tấn công.
-- **Supervised:** học từ sự kiện đã được phân loại là hợp lệ hoặc độc hại.
-- **Semi-supervised:** học chủ yếu từ dữ liệu được cho là bình thường, sau đó phát hiện lệch.
-- **Sequence models:** học chuỗi event và thời gian giữa chúng.
-- **Graph models:** phát hiện quan hệ bất thường giữa account, device, IP, token và client.
+- **Unsupervised:** finds outliers or clusters deviating from learned distributions when attack labels are scarce.
+- **Supervised:** learns from events labeled legitimate or malicious.
+- **Semi-supervised:** learns primarily from presumed-normal data, then flags deviations.
+- **Sequence models:** learn event sequences and inter-event timing.
+- **Graph models:** detect anomalous relationships among accounts, devices, IPs, tokens, and clients.
 
-ML không tự tạo ra sự thật. Nhãn sự cố có thể thiếu, thiên lệch hoặc đến muộn; dữ liệu train có thể phản ánh hành vi của attacker; mô hình phức tạp có thể khó giải thích và vận hành. Dùng ML như một nguồn risk signal, có version, kiểm định và giám sát, không để model tự ý cấp quyền.
+ML does not create ground truth. Incident labels may be missing, biased, or delayed; training data may contain undetected attacker activity; complex models can be hard to explain and operate. Use ML as one risk signal source with versioning, validation, and monitoring—never let a model grant permissions on its own.
 
 ### 4.5. Hybrid detection
 
-Một kiến trúc thực tế có thể kết hợp:
-- Rule bắt buộc cho điều kiện chắc chắn, như credential revoked hoặc token sai audience.
-- Statistical/ML score để phát hiện mẫu chưa biết.
-- Policy engine quyết định theo action/resource sensitivity.
-- Human review cho trường hợp mơ hồ nhưng tác động cao.
+A practical architecture can combine:
+- Mandatory rules for deterministic conditions, such as revoked credentials or wrong token audience.
+- Statistical/ML scores to surface unknown patterns.
+- A policy engine deciding based on action/resource sensitivity.
+- Human review for ambiguous yet high-impact cases.
 
-Điều kiện bắt buộc như chữ ký sai, issuer không được tin, account bị khóa hoặc credential revoked không được bù trừ bằng một behavior score thấp.
+Mandatory failures like invalid signatures, untrusted issuers, locked accounts, or revoked credentials must never be offset by a low behavior score.
 
-## 5. Từ anomaly đến quyết định xác thực
+## 5. From anomaly to authentication decision
 
-Anomaly detector nên trả về các feature, reason code, score hoặc mức confidence cùng thời điểm và nguồn dữ liệu. Policy engine quyết định hành động dựa trên toàn bộ ngữ cảnh.
+The anomaly detector should return features, reason codes, scores, or confidence levels along with timestamps and data sources. The policy engine decides the action based on the complete context.
 
-### 5.1. Các phản ứng có thể áp dụng
+### 5.1. Applicable responses
 
-| Phản ứng | Khi phù hợp | Ví dụ |
+| Response | When appropriate | Example |
 | --- | --- | --- |
-| **Allow** | Anomaly thấp hoặc đã được giải thích; các điều kiện bắt buộc đều đạt. | Người dùng đổi IP do chuyển sang mạng di động. |
-| **Monitor** | Có dấu hiệu nhẹ, cần quan sát thêm. | Login vào giờ lạ nhưng dùng passkey và thiết bị quen thuộc. |
-| **Rate limit / throttle** | Tốc độ hoặc số lần thử vượt mức hợp lý. | Nhiều lần password failure từ một nguồn. |
-| **Step-up** | Cần thêm bằng chứng trước hành động nhạy cảm. | Thiết bị mới muốn thay recovery method. |
-| **Limit scope** | Có thể cho phép một phần ít rủi ro. | Chỉ đọc dữ liệu, tạm chặn export hoặc thay đổi account. |
-| **Deny** | Điều kiện bắt buộc không đạt hoặc rủi ro vượt ngưỡng. | Token revoked, account disabled, credential invalid. |
-| **Revoke / contain** | Có bằng chứng mạnh về session/credential compromise. | Refresh token reuse theo policy hoặc session được xác nhận bị đánh cắp. |
-| **Human review** | Tín hiệu mâu thuẫn và hậu quả cao. | Cấp quyền admin hoặc thay IdP tenant. |
+| **Allow** | Low or explained anomaly; all mandatory checks pass. | User changes IP due to switching to a mobile network. |
+| **Monitor** | Minor indicators warranting observation. | Login at an unusual hour using a valid passkey and familiar device. |
+| **Rate limit / throttle** | Attempt rate or count exceeds reasonable bounds. | Multiple password failures from one source. |
+| **Step-up** | Additional evidence needed before a sensitive action. | New device attempting to change recovery method. |
+| **Limit scope** | Partial low-risk access can be permitted. | Read-only access while temporarily blocking exports or account edits. |
+| **Deny** | Mandatory condition fails or risk exceeds threshold. | Revoked token, disabled account, invalid credential. |
+| **Revoke / contain** | Strong evidence of session/credential compromise. | Refresh token reuse per policy or confirmed stolen session. |
+| **Human review** | Conflicting signals with high consequences. | Granting admin privileges or modifying tenant IdP. |
 
-Không phải mọi cảnh báo đều cần MFA prompt. Nếu request có chữ ký sai hoặc account bị đình chỉ, step-up không sửa được điều kiện đó. Nếu chỉ có anomaly mơ hồ, step-up bằng authenticator phù hợp có thể giúp phân biệt người dùng hợp lệ với attacker.
+Not every alert needs an MFA prompt. If a request has a bad signature or the account is suspended, step-up cannot fix that condition. If there is only an ambiguous anomaly, step-up with a suitable authenticator helps distinguish legitimate users from attackers.
 
-### 5.2. Không để score ghi đè policy bắt buộc
+### 5.2. Never let scores override mandatory policy
 
-Một risk score thấp không thể làm token sai chữ ký trở nên hợp lệ. Một thiết bị compliant không thể cấp quyền vào tenant khác. Một lần step-up thành công không tự thêm role hoặc bỏ qua approval.
+A low risk score cannot make an invalid token signature valid. A compliant device cannot grant access to another tenant. A successful step-up does not add roles or skip approvals.
 
-Tách rõ:
-- **Hard deny conditions:** token/credential không hợp lệ, issuer/audience sai, account disabled, revoked.
-- **Risk conditions:** hành vi bất thường, context mới, device posture thiếu mới.
-- **Required assurance:** mức xác thực bắt buộc cho action.
-- **Authorization:** quyền của subject/client trên resource cụ thể.
-- **Workflow approval:** phê duyệt riêng nếu action cần.
+Clearly separate:
+- **Hard deny conditions:** invalid token/credential, wrong issuer/audience, disabled account, revoked status.
+- **Risk conditions:** anomalous behavior, new context, stale/missing device posture.
+- **Required assurance:** mandatory authentication strength for the action.
+- **Authorization:** permissions of the subject/client on the specific resource.
+- **Workflow approval:** separate sign-off if required by the action.
 
-### 5.3. Gắn quyết định với request cụ thể
+### 5.3. Bind decisions to specific requests
 
-Risk result cần gắn với subject, session, device, tenant, action/resource, thời điểm, model/policy version và thời hạn. Không tạo một “low-risk flag” lâu dài cho account để mọi request sau đều được miễn đánh giá.
+Risk results should bind to subject, session, device, tenant, action/resource, timestamp, model/policy version, and expiration. Do not create a long-lived "low-risk flag" on an account exempting future requests from evaluation.
 
-Nếu action hoặc resource thay đổi sau step-up, phải đánh giá lại hoặc yêu cầu xác nhận mới. Với thao tác nhạy cảm, kiểm tra lại trạng thái ngay trước khi commit để tránh race giữa đánh giá và thực thi.
+If the action or resource changes after step-up, re-evaluate or require fresh confirmation. For sensitive operations, re-check state immediately prior to commit to avoid race conditions between evaluation and execution.
 
-## 6. Các kịch bản bất thường thường gặp
+## 6. Common anomaly scenarios
 
 ### 6.1. Credential stuffing
 
-Attacker dùng danh sách username/password bị lộ từ dịch vụ khác để thử đăng nhập hàng loạt. Dấu hiệu:
-- Một IP hoặc cụm nguồn thử nhiều account.
-- Nhiều lần thất bại với một số ít mật khẩu phổ biến.
-- Tỷ lệ thành công thấp nhưng phân bố rộng.
-- User-agent, TLS/client fingerprint hoặc nhịp request lặp lại.
+Attackers use username/password lists leaked from other services to attempt mass logins. Indicators:
+- One IP or source cluster probing many accounts.
+- Many failures across a small set of common passwords.
+- Low success rate distributed widely.
+- Repeated user-agents, TLS/client fingerprints, or request cadences.
 
-Kiểm soát: rate limit theo nhiều chiều (account, IP, ASN, device, client), phát hiện phân tán, password screening, MFA/passkey và thông báo khi có đăng nhập bất thường. Không chỉ khóa theo IP vì attacker có thể phân tán nguồn và NAT có thể chứa nhiều người dùng hợp lệ.
+Controls: multi-dimensional rate limiting (account, IP, ASN, device, client), distributed pattern detection, password screening, MFA/passkeys, and alerts for unusual logins. Do not block solely by IP since attackers distribute sources and NAT groups legitimate users.
 
 ### 6.2. Password spraying
 
-Attacker thử một hoặc vài mật khẩu phổ biến trên nhiều account để tránh ngưỡng lockout từng account. Phát hiện cần quan sát ở cấp nguồn, tenant, dải thời gian và tập account, không chỉ số lần thất bại của một user.
+Attackers try one or a few common passwords across many accounts to stay below per-account lockout thresholds. Detection requires observing source, tenant, time window, and account sets—not just per-user failure counts.
 
-### 6.3. Account takeover sau đăng nhập
+### 6.3. Post-login account takeover
 
-Attacker có thể dùng credential hợp lệ hoặc session bị đánh cắp. Dấu hiệu sau login:
-- Thêm authenticator/recovery method mới.
-- Đổi email, password hoặc số điện thoại.
-- Tạo API key hoặc OAuth grant.
-- Thay role, tenant membership hoặc thông tin thanh toán.
-- Export dữ liệu lớn hoặc truy cập resource khác thường.
+Attackers may use valid credentials or stolen sessions. Post-login indicators:
+- Adding a new authenticator/recovery method.
+- Changing email, password, or phone number.
+- Creating an API key or OAuth grant.
+- Changing roles, tenant membership, or payout details.
+- Large data exports or accessing unusual resources.
 
-Biện pháp: step-up bằng phương thức đã đăng ký trước đó, delay có kiểm soát cho thay đổi nhạy cảm, notification tới kênh cũ, audit và revoke session/token khi có bằng chứng compromise.
+Countermeasures: step-up with a previously enrolled method, controlled delays on sensitive changes, notifications to the prior channel, auditing, and revoking sessions/tokens upon compromise evidence.
 
-### 6.4. MFA fatigue và push bombing
+### 6.4. MFA fatigue and push bombing
 
-Một attacker liên tục gửi push approval để người dùng mệt mỏi và chấp nhận nhầm. Tín hiệu gồm số challenge bất thường, nhiều deny/timeout, request lặp trong thời gian ngắn hoặc challenge không gắn với thao tác người dùng vừa bắt đầu.
+An attacker repeatedly sends push approvals hoping the user tires and approves by mistake. Signals include unusual challenge counts, repeated denials/timeouts, rapid bursts of requests, or challenges unlinked to any user-initiated action.
 
-Biện pháp: number matching hoặc transaction context khi phương thức hỗ trợ, giới hạn số challenge, thông báo rõ client/location/action, phát hiện push bombing và ưu tiên phương thức phishing-resistant như passkey/security key.
+Countermeasures: number matching or transaction context where supported, capping challenge counts, clear display of client/location/action, push bombing detection, and preferring phishing-resistant methods like passkeys/security keys.
 
-### 6.5. Session hijacking và token replay
+### 6.5. Session hijacking and token replay
 
-Một token hoặc cookie bị lấy có thể được sử dụng từ context khác. Phát hiện có thể dựa vào đồng thời sử dụng, thay đổi device/session, refresh token reuse, request pattern và resource access. Cần nhớ IP khác không đủ chứng minh token bị đánh cắp; người dùng có thể đổi mạng.
+A stolen token or cookie can be used from another context. Detection can rely on concurrent usage, device/session changes, refresh token reuse, request patterns, and resource access. Keep in mind a different IP alone does not prove token theft; users switch networks.
 
-Biện pháp: bảo vệ cookie/token, sender-constrained token khi phù hợp, refresh rotation, replay detection, session revocation và step-up cho hành động nhạy cảm.
+Countermeasures: protecting cookies/tokens, sender-constrained tokens where appropriate, refresh rotation, replay detection, session revocation, and step-up for sensitive actions.
 
 ### 6.6. Workload compromise
 
-Service account có thể bị lạm dụng sau khi secret bị lộ. Dấu hiệu gồm scope usage mới, gọi API từ môi trường không mong đợi, tăng data volume, truy cập tenant khác hoặc hoạt động ngoài lịch. Kiểm soát cần key riêng theo workload, short-lived credential/workload identity, least privilege, quota, egress policy và rotation/revoke.
+Service accounts can be abused after secret exposure. Indicators include new scope usage, API calls from unexpected environments, spikes in data volume, accessing different tenants, or off-schedule activity. Controls require per-workload keys, short-lived credentials/workload identities, least privilege, quotas, egress policies, and rotation/revocation.
 
-## 7. Kiến trúc pipeline phát hiện
+## 7. Detection pipeline architecture
 
-Một pipeline có thể tách thu thập event, chuẩn hóa, làm giàu context, tạo feature, phát hiện, policy và phản ứng.
+A pipeline can separate event collection, normalization, context enrichment, feature generation, detection, policy, and response.
 
 ```mermaid
 flowchart LR
@@ -316,31 +316,31 @@ flowchart LR
 
 ### 7.1. Event schema
 
-Mỗi event nên có tối thiểu:
-- Event ID duy nhất và event type.
-- Event time, ingestion time và clock/source metadata.
-- Subject/account/client/workload ID theo định danh ổn định.
-- Session ID hoặc credential ID dạng tham chiếu an toàn.
-- Tenant, action, resource và kết quả.
-- Nguồn mạng/device ở mức cần thiết, kèm provenance.
-- Correlation/transaction ID để nối các event liên quan.
+Every event should minimally include:
+- Unique event ID and event type.
+- Event time, ingestion time, and clock/source metadata.
+- Stable subject/account/client/workload IDs.
+- Safe references for session ID or credential ID.
+- Tenant, action, resource, and outcome.
+- Necessary network/device details with provenance.
+- Correlation/transaction ID linking related events.
 
-Không dùng email hoặc display name làm entity key duy nhất nếu chúng có thể thay đổi. Không đưa raw password, OTP, private key, session cookie, access token hoặc refresh token vào event.
+Never use email or display name as the sole entity key if mutable. Never include raw passwords, OTPs, private keys, session cookies, access tokens, or refresh tokens in events.
 
-### 7.2. Chuẩn hóa và entity resolution
+### 7.2. Normalization and entity resolution
 
-Các hệ thống có thể ghi thời gian, IP, device ID và account ID theo định dạng khác nhau. Chuẩn hóa cần bảo toàn nguồn gốc và không làm mất thông tin có ý nghĩa. Ví dụ, proxy có thể thêm header địa chỉ IP; pipeline chỉ tin header từ proxy đã cấu hình và phải giữ thông tin về hop tin cậy.
+Systems may record timestamps, IPs, device IDs, and account IDs in different formats. Normalization must preserve provenance without losing meaningful information. For instance, proxies may add IP headers; the pipeline trusts headers only from configured proxies and preserves trusted-hop metadata.
 
-Entity resolution cần tránh gộp nhầm:
-- IP chung của NAT không đồng nghĩa cùng một người.
-- User-agent giống nhau không đồng nghĩa cùng thiết bị.
-- Một device có thể được dùng chung theo chính sách.
-- Một account có thể đổi email hoặc liên kết nhiều identity provider.
-- Một service client có thể chạy trên nhiều instance hợp lệ.
+Entity resolution must avoid erroneous merges:
+- A shared NAT IP does not mean the same person.
+- Identical user-agents do not mean the same device.
+- A device may be legitimately shared under policy.
+- An account may change email or link multiple identity providers.
+- A service client may run across multiple valid instances.
 
-Sai entity resolution sẽ làm baseline và graph analysis sai theo.
+Flawed entity resolution corrupts baselines and graph analysis alike.
 
-### 7.3. Pseudocode tính risk signal
+### 7.3. Risk signal computation pseudocode
 
 ```text
 evaluateAuthenticationEvent(event):
@@ -381,226 +381,226 @@ evaluateAuthenticationEvent(event):
     executeAllowedResponse(decision)
 ```
 
-Đây là pseudocode minh họa. Các phép kiểm chữ ký, issuer, audience, credential validity và authorization phải được thực hiện bởi thành phần chuyên trách; anomaly score không thay thế các kiểm tra bắt buộc. Pipeline cần timeout, giới hạn tài nguyên, xử lý event duplicate/out-of-order và khả năng tiếp tục an toàn khi một nguồn context lỗi.
+This is illustrative pseudocode. Signature, issuer, audience, credential validity, and authorization checks must be handled by dedicated components; anomaly scores never replace mandatory verification. The pipeline needs timeouts, resource caps, duplicate/out-of-order event handling, and safe degradation if a context source fails.
 
-## 8. False positive, false negative và cách xử lý
+## 8. False positives, false negatives, and handling
 
-- **False positive:** hoạt động hợp lệ bị đánh dấu bất thường.
-- **False negative:** hành vi tấn công không bị phát hiện.
-- **True positive:** phát hiện đúng hoạt động độc hại.
-- **True negative:** hành vi hợp lệ được đánh giá bình thường.
+- **False positive:** legitimate activity flagged as anomalous.
+- **False negative:** malicious behavior undetected.
+- **True positive:** malicious activity correctly detected.
+- **True negative:** legitimate activity assessed as normal.
 
-Trong authentication, false positive có thể làm người dùng bị khóa, mất quyền truy cập hoặc phải recovery không cần thiết. False negative có thể để attacker tiếp tục chiếm account. Mục tiêu không phải đạt một con số accuracy tổng quát mà là cân bằng theo hành động, tài sản và hậu quả.
+In authentication, false positives can lock out users, cut off access, or force unnecessary recovery. False negatives can allow attackers to maintain account takeover. The goal is not maximizing a single aggregate accuracy metric, but balancing risk by action, asset, and consequence.
 
-### 8.1. Các chỉ số cần theo dõi
+### 8.1. Metrics to monitor
 
-| Chỉ số | Ý nghĩa | Cách sử dụng |
+| Metric | Meaning | Usage |
 | --- | --- | --- |
-| **Precision** | Trong cảnh báo được gắn nhãn, tỷ lệ thực sự là bất thường/tấn công. | Đánh giá chất lượng cảnh báo và tải analyst. |
-| **Recall** | Trong sự cố đã biết, tỷ lệ được phát hiện. | Đánh giá khả năng bắt được các tình huống tấn công. |
-| **False positive rate** | Tỷ lệ hoạt động hợp lệ bị cảnh báo. | Theo dõi tác động tới người dùng và vận hành. |
-| **Detection latency** | Thời gian từ event tới cảnh báo/quyết định. | Đánh giá tốc độ containment. |
-| **Step-up completion/abandonment** | Người dùng hoàn thành hay bỏ qua step-up. | Tìm friction và khả năng bị attacker lạm dụng. |
-| **Account lockout rate** | Tỷ lệ account bị khóa bởi policy. | Phát hiện threshold quá nhạy hoặc lockout abuse. |
-| **Analyst disposition** | Tỷ lệ cảnh báo được xác nhận, bác bỏ hoặc chưa rõ. | Cải thiện rule/model và phân loại nguyên nhân. |
+| **Precision** | Among flagged alerts, the proportion that are truly anomalous/malicious. | Evaluates alert quality and analyst load. |
+| **Recall** | Among known incidents, the proportion detected. | Evaluates ability to catch attack scenarios. |
+| **False positive rate** | Proportion of legitimate activity flagged. | Tracks user and operational impact. |
+| **Detection latency** | Time from event to alert/decision. | Measures containment speed. |
+| **Step-up completion/abandonment** | Whether users complete or drop out of step-up. | Spots friction and potential attacker abuse. |
+| **Account lockout rate** | Proportion of accounts locked by policy. | Detects overly sensitive thresholds or lockout abuse. |
+| **Analyst disposition** | Proportion of alerts confirmed, dismissed, or inconclusive. | Improves rules/models and categorizes causes. |
 
-Không so sánh model chỉ bằng accuracy khi dữ liệu tấn công hiếm. Một mô hình luôn dự đoán “bình thường” vẫn có thể đạt accuracy cao nhưng bỏ lọt gần như mọi cuộc tấn công. Cần đánh giá precision/recall, false positive theo nhóm, detection latency và chi phí xử lý.
+Do not compare models solely on accuracy when attacks are rare. A model predicting "normal" for everything can achieve high accuracy while missing nearly every attack. Track precision/recall, per-cohort false positives, detection latency, and handling costs.
 
-### 8.2. Xử lý người dùng hợp lệ bị challenge
+### 8.2. Handling challenged legitimate users
 
-Cần có đường xử lý khi người dùng không thể hoàn thành step-up:
-- Cung cấp phương thức thay thế đã được đăng ký và đạt policy.
-- Hướng dẫn recovery qua kênh chính thức.
-- Không cho helpdesk bỏ qua kiểm tra chỉ vì người dùng đang vội.
-- Giải thích ở mức phù hợp rằng cần xác minh thêm, không tiết lộ rule threshold chi tiết cho attacker.
-- Có cơ chế appeal/review khi false positive ảnh hưởng công việc.
-- Ghi lại kết quả xử lý để cải thiện policy nhưng không tự động coi mọi lần người dùng hoàn thành MFA là nhãn “normal”.
+Provide workflows when users cannot complete step-up:
+- Offer an enrolled alternative method meeting policy.
+- Guide recovery through official channels.
+- Never allow helpdesk staff to bypass checks simply because a user is in a hurry.
+- Explain appropriately that additional verification is required without leaking rule thresholds to attackers.
+- Provide an appeal/review mechanism when false positives disrupt work.
+- Record handling outcomes to improve policy, without automatically labeling every MFA completion as `normal`.
 
-### 8.3. Tránh lockout như một công cụ chống brute force duy nhất
+### 8.3. Avoid lockouts as the sole brute-force defense
 
-Khóa account sau một số lần thất bại cố định có thể bị attacker dùng để gây denial of service cho người dùng. Kết hợp rate limit theo account/source/device, progressive delay, bot detection, breached-password screening và MFA; thông báo an toàn khi có hoạt động đáng ngờ.
+Locking accounts after a fixed failure count can be weaponized by attackers for denial of service. Combine rate limits across account/source/device, progressive delays, bot detection, breached-password screening, and MFA; send safe notifications on suspicious activity.
 
-## 9. Evasion, poisoning và model drift
+## 9. Evasion, poisoning, and model drift
 
-Attacker có thể điều chỉnh hành vi để tránh ngưỡng phát hiện hoặc đầu độc baseline.
+Attackers can adapt behavior to stay below detection thresholds or poison baselines.
 
-### 9.1. Low-and-slow và phân tán
+### 9.1. Low-and-slow and distributed attacks
 
-Thay vì gửi hàng trăm request từ một IP, attacker có thể gửi ít request qua nhiều IP, device hoặc thời gian. Rule đơn giản theo IP sẽ bỏ sót.
+Instead of sending hundreds of requests from one IP, attackers can send few requests across many IPs, devices, or time. Simple per-IP rules miss this.
 
-Cần phân tích nhiều chiều: account, source cluster, ASN, client, tenant, device, password reuse pattern và chuỗi hành động. Tuy nhiên, các mối liên hệ suy ra phải có độ tin cậy và tránh gộp nhầm người dùng chung mạng.
+Analyze across multiple dimensions: account, source cluster, ASN, client, tenant, device, password reuse patterns, and action sequences. Inferred links must have sufficient confidence and avoid conflating users sharing a network.
 
 ### 9.2. Baseline poisoning
 
-Attacker chiếm account rồi thực hiện hành vi từ từ để mô hình coi đó là bình thường. Hệ thống cần:
-- Không học tự động từ event chưa được đánh giá hoặc có risk signal cao.
-- Dùng baseline peer group và policy độc lập làm điểm neo.
-- Theo dõi thay đổi baseline đột ngột.
-- Giữ model version, training data provenance và khả năng rollback.
-- Tách dữ liệu feedback đã xác minh khỏi dữ liệu event thô.
+An attacker compromises an account and acts gradually so models treat the behavior as normal. Systems must:
+- Never auto-learn from unevaluated events or events carrying high risk signals.
+- Anchor against peer-group baselines and independent policies.
+- Monitor sudden baseline shifts.
+- Maintain model versions, training data provenance, and rollback capability.
+- Separate verified analyst feedback from raw event streams.
 
 ### 9.3. Model drift
 
-Hành vi hợp lệ thay đổi khi tổ chức đổi lịch, triển khai ứng dụng mới, chuyển cloud hoặc thay chính sách làm việc. Model cũ có thể tạo nhiều cảnh báo sai hoặc bỏ sót mẫu mới.
+Legitimate behavior shifts when organizations change schedules, launch new apps, migrate to cloud, or update work policies. Stale models generate noisy alerts or miss new patterns.
 
-Theo dõi phân phối feature, score, alert rate, false positive theo role/tenant, drift theo thời gian và tác động của thay đổi sản phẩm. Khi retrain, dùng dữ liệu được kiểm tra, version hóa model, chạy shadow/canary và có rollback. Không tự động đưa model mới vào enforcement mạnh chỉ vì offline metric tăng.
+Monitor feature distributions, scores, alert rates, false positives by role/tenant, drift over time, and product-change impacts. When retraining, use vetted data, version the model, run shadow/canary tests, and keep rollback ready. Never push a new model into strict enforcement solely because offline metrics improved.
 
 ### 9.4. Adversarial adaptation
 
-Attacker có thể dò ngưỡng qua phản hồi của hệ thống, thử thay đổi tốc độ, user-agent hoặc thứ tự thao tác. Không hiển thị chi tiết rule/threshold cho client. Tuy nhiên, vẫn cần thông báo đủ để người dùng hiểu vì sao cần xác minh và cách tiếp tục hợp lệ.
+Attackers can probe thresholds via system responses, varying cadence, user-agent, or action ordering. Never expose detailed rules/thresholds to clients. Still, communicate enough so users understand why verification is needed and how to proceed legitimately.
 
-## 10. Quyền riêng tư và quản trị dữ liệu hành vi
+## 10. Privacy and behavioral data governance
 
-Dữ liệu hành vi có thể tiết lộ giờ làm việc, vị trí, thói quen, quan hệ và hoạt động cá nhân. Thu thập quá mức có thể gây rủi ro riêng tư, pháp lý và lòng tin.
+Behavioral data can reveal working hours, locations, habits, relationships, and personal activities. Over-collection creates privacy, legal, and trust risks.
 
-Nguyên tắc:
-- Xác định mục đích bảo mật cụ thể trước khi thu thập.
-- Thu thập tối thiểu; ưu tiên aggregate/feature thay cho raw telemetry khi có thể.
-- Không theo dõi nội dung riêng tư, thao tác ngoài phạm vi hoặc vị trí chính xác nếu không cần thiết.
-- Thông báo minh bạch cho người dùng theo chính sách tổ chức.
-- Đặt retention phù hợp; xóa hoặc aggregate dữ liệu khi hết mục đích.
-- Giới hạn truy cập theo vai trò; audit truy vấn và export dữ liệu hành vi.
-- Bảo vệ dữ liệu bằng encryption, access control và phân vùng tenant.
-- Kiểm tra thiên lệch theo nhóm, vai trò, địa điểm và loại thiết bị; tránh dùng proxy feature gây phân biệt không hợp lý.
+Principles:
+- Define a specific security purpose before collecting.
+- Minimize collection; prefer aggregates/features over raw telemetry where possible.
+- Do not monitor private content, out-of-scope actions, or exact locations unnecessarily.
+- Communicate transparently with users per organizational policy.
+- Enforce retention limits; purge or aggregate data once its purpose ends.
+- Enforce role-based access control; audit queries and exports of behavioral data.
+- Protect data with encryption, access controls, and tenant isolation.
+- Check bias across cohorts, roles, locations, and device types; avoid proxy features causing unjustified disparities.
 
-Không sử dụng anomaly score để đánh giá hiệu suất nhân viên hoặc ra quyết định nhân sự nếu mục đích thu thập chỉ là bảo vệ authentication và chưa có cơ sở/quy trình riêng được phê duyệt.
+Never use anomaly scores to evaluate employee performance or make HR decisions if the stated collection purpose was solely authentication protection without separate approved governance.
 
-## 11. Vận hành detection và human review
+## 11. Detection operations and human review
 
-Một hệ thống phát hiện tốt cần có owner, runbook, giám sát và quy trình phản hồi. Cảnh báo không được chỉ đẩy vào dashboard rồi bỏ đó.
+A strong detection system requires owners, runbooks, monitoring, and response workflows. Alerts must not simply sit in a dashboard.
 
-### 11.1. Nội dung cảnh báo hữu ích
+### 11.1. Useful alert contents
 
-Một alert nên nêu:
-- Subject/client/session liên quan bằng ID nội bộ.
-- Hành động và tài nguyên bị ảnh hưởng.
-- Thời gian, tenant và nguồn event.
-- Tín hiệu bất thường chính và baseline so sánh.
-- Model/rule version, score/confidence và reason code.
-- Các kiểm tra bắt buộc đã đạt/trượt.
-- Hành động tự động đã thực hiện.
-- Bằng chứng còn thiếu và bước điều tra tiếp theo.
+An alert should include:
+- Involved subject/client/session via internal IDs.
+- Affected action and resource.
+- Timestamp, tenant, and event source.
+- Primary anomalous signals and comparison baseline.
+- Model/rule version, score/confidence, and reason codes.
+- Mandatory checks passed/failed.
+- Automated actions already taken.
+- Missing evidence and next investigation steps.
 
-Không đưa password, OTP, token, cookie, private key hoặc dữ liệu cá nhân không cần thiết vào alert.
+Never put passwords, OTPs, tokens, cookies, private keys, or unnecessary personal data into alerts.
 
-### 11.2. Human review có giới hạn rõ
+### 11.2. Clearly bounded human review
 
-Analyst có thể phân loại:
+Analysts can classify cases as:
 - Confirmed malicious.
 - Expected/legitimate change.
 - Benign automation/configuration issue.
 - Insufficient evidence.
 - Duplicate/related incident.
 
-Quyền analyst phải được giới hạn; việc dismiss alert không tự động tạo allowlist vô thời hạn. Với sự kiện đặc quyền, có thể cần second reviewer hoặc security approval để mở lại quyền.
+Analyst permissions must be bounded; dismissing an alert must not automatically create a permanent allowlist. For privileged events, require a second reviewer or security approval before restoring access.
 
 ### 11.3. Feedback loop
 
-Kết quả điều tra có thể cải thiện detection, nhưng phải kiểm tra chất lượng nhãn. Một cảnh báo bị đóng vì “người dùng hoàn thành MFA” không nhất thiết chứng minh event ban đầu là hợp lệ; attacker cũng có thể đã vượt qua hoặc lừa người dùng.
+Investigation outcomes can improve detection, provided label quality is checked. An alert closed because "the user completed MFA" does not prove the initial event was legitimate; an attacker may have bypassed or tricked the user.
 
-Lưu reason code, nguồn xác minh, độ chắc chắn và thời điểm feedback. Khi dùng dữ liệu cho training, loại bỏ dữ liệu trùng, dữ liệu sai nhãn và thông tin không cần thiết.
+Record reason codes, verification source, certainty, and feedback timestamps. When preparing training data, deduplicate records, remove mislabeled samples, and strip unnecessary details.
 
-## 12. Kiểm thử behavior anomaly detection
+## 12. Testing behavior anomaly detection
 
-Kiểm thử cần bao gồm cả tình huống tấn công lẫn thay đổi hợp lệ để tránh hệ thống chỉ giỏi chặn người dùng bình thường.
+Testing must cover both attack scenarios and legitimate changes so the system does not simply excel at blocking normal users.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Nhiều account bị thử cùng mật khẩu trong thời gian ngắn | Phát hiện spraying ở cấp nguồn/tenant; rate limit hoặc challenge theo policy. |
-| Một account đăng nhập từ IP di động mới nhưng passkey hợp lệ | Không tự động kết luận compromise; có thể monitor hoặc allow. |
-| Session thêm recovery method rồi export dữ liệu | Phát hiện chuỗi sự kiện; step-up/limit/review theo policy. |
-| Refresh token cũ bị reuse sau rotation | Xử lý theo token family policy; revoke hoặc yêu cầu re-authentication. |
-| Nhiều tab tạo request song song | Không coi request hợp lệ là bot chỉ vì burst; baseline theo client behavior. |
-| Người dùng mới chưa có lịch sử | Dùng policy/peer group; đánh dấu insufficient history. |
-| Risk engine mất kết nối | Fallback theo resource sensitivity; không bỏ kiểm tra token và account bắt buộc. |
-| Attacker gửi request chậm và phân tán | Phát hiện tương quan nhiều chiều nếu dữ liệu đủ tin cậy. |
-| Model mới làm alert rate tăng đột biến | Chạy shadow/canary, điều tra drift và rollback nếu cần. |
-| Client gửi header trusted-device giả | Bỏ qua header không đáng tin và dùng nguồn server-side. |
+| Multiple accounts tried with same password rapidly | Detect spraying at source/tenant level; rate limit or challenge per policy. |
+| Account logs in from new mobile IP with valid passkey | Do not auto-conclude compromise; monitor or allow. |
+| Session adds recovery method then exports data | Detect event sequence; step-up/limit/review per policy. |
+| Old refresh token reused after rotation | Handle per token family policy; revoke or require re-authentication. |
+| Multiple browser tabs generate parallel requests | Do not treat valid requests as bots solely for bursts; baseline client behavior. |
+| New user lacks history | Apply policy/peer group; mark insufficient history. |
+| Risk engine loses connectivity | Fall back by resource sensitivity; never skip mandatory token/account checks. |
+| Attacker sends slow, distributed requests | Detect multi-dimensional correlations where data reliability suffices. |
+| New model spikes alert rate | Run shadow/canary, investigate drift, and rollback if needed. |
+| Client sends spoofed `trusted-device` header | Ignore untrusted headers and use server-side sources. |
 
-Cần kiểm thử end-to-end với event thật qua gateway, IdP, session service, API và SIEM. Unit test cho model hoặc rule không chứng minh toàn bộ pipeline hoạt động đúng.
+Test end-to-end with realistic events through the gateway, IdP, session service, APIs, and SIEM. Unit tests for a model or rule do not prove the full pipeline operates correctly.
 
-## 13. Tình huống thực hành: tài khoản học viên có chuỗi hành vi bất thường
+## 13. Practice scenario: student account with anomalous sequence
 
-**Bối cảnh:** Học viên An thường đăng nhập bằng passkey từ laptop cá nhân, xem lịch học và tiến độ. Trong 12 phút, hệ thống quan sát:
+**Context:** Student An normally signs in with a passkey from her personal laptop to view schedules and progress. Within 12 minutes, the system observes:
 
-1. Nhiều lần đăng nhập thất bại từ một cụm nguồn mới.
-2. Một lần đăng nhập thành công bằng password từ browser chưa từng thấy.
-3. Session yêu cầu reset MFA.
-4. Một recovery email mới được thêm.
-5. Client tạo OAuth grant có quyền đọc hồ sơ và chứng chỉ.
-6. Account tải một lượng lớn dữ liệu cá nhân.
+1. Multiple failed logins from a new source cluster.
+2. One successful password login from an unseen browser.
+3. Session requests an MFA reset.
+4. A new recovery email is added.
+5. Client creates an OAuth grant with permission to read profile and certificates.
+6. Account downloads a large volume of personal data.
 
-**Phân tích:**
+**Analysis:**
 
-- Một IP mới hoặc giờ lạ riêng lẻ chưa đủ kết luận.
-- Chuỗi reset MFA, thêm recovery channel, tạo grant và export dữ liệu trong thời gian ngắn làm tăng đáng kể rủi ro.
-- Nếu đăng nhập thành công bằng phương thức yếu hơn passkey vốn thường dùng, cần xem xét context và policy; không giả định password login là hợp lệ chỉ vì mật khẩu đúng.
-- OAuth grant mới có thể duy trì quyền truy cập sau khi session web kết thúc.
-- Cần kiểm tra liệu An có thực hiện yêu cầu thay đổi hay không qua kênh độc lập.
+- A new IP or odd hour alone is inconclusive.
+- The sequence of MFA reset, adding a recovery channel, creating a grant, and exporting data within minutes sharply raises risk.
+- Signing in with a weaker method than the usual passkey requires examining context and policy; do not assume a password login is legitimate merely because the password was right.
+- The new OAuth grant could persist access after the web session ends.
+- Verify via an independent channel whether An initiated these changes.
 
-**Phản ứng phù hợp:**
+**Appropriate response:**
 
-- Tạm dừng export và thay đổi recovery method.
-- Yêu cầu step-up bằng passkey đã đăng ký trước đó nếu còn đáng tin và policy cho phép.
-- Thông báo tới kênh cũ đã xác minh.
-- Nếu có bằng chứng compromise, revoke session, refresh token và grant mới; xử lý authenticator/recovery vừa thêm.
-- Rà soát log theo session/client/grant ID và xác định dữ liệu đã bị truy cập.
-- Mở quy trình recovery có proofing phù hợp nếu An mất quyền kiểm soát authenticator cũ.
-- Ghi lại quyết định và kết quả điều tra để cải thiện detection.
+- Hold the data export and recovery method change.
+- Require step-up with the previously enrolled passkey if still trusted and policy allows.
+- Notify via the previously verified channel.
+- If compromise is confirmed, revoke sessions, refresh tokens, and the new grant; remediate added authenticators/recovery methods.
+- Audit logs by session/client/grant ID and determine what data was accessed.
+- Initiate an appropriately proofed recovery flow if An lost control of her prior authenticator.
+- Record decisions and investigation outcomes to improve detection.
 
-**Câu hỏi:** Nếu An xác nhận đã đi công tác và đổi mạng, có nên bỏ toàn bộ cảnh báo không? Không. Việc đi công tác giải thích một số tín hiệu mạng/vị trí, nhưng không tự giải thích reset MFA, recovery email mới, OAuth grant và export dữ liệu. Cần đánh giá từng sự kiện và bằng chứng độc lập.
+**Question:** If An confirms she is traveling and switched networks, should all alerts be dismissed? No. Travel explains some network/location signals, but does not explain the MFA reset, new recovery email, OAuth grant, and data export. Each event and independent proof must be evaluated.
 
-## 14. Checklist triển khai behavior anomaly detection
+## 14. Behavior anomaly detection implementation checklist
 
-- [ ] Xác định mục tiêu phát hiện: credential stuffing, spraying, account takeover, session/token abuse hay workload compromise.
-- [ ] Phân biệt anomaly, risk signal, risk score, compromise và security decision.
-- [ ] Chọn event có provenance; gắn subject, device, session, client, tenant, action và timestamp.
-- [ ] Không thu thập password, OTP, private key, cookie hoặc token thô để xây baseline.
-- [ ] Xây baseline phù hợp theo user, role, device, workload và global campaign.
-- [ ] Xử lý cold start; thiếu lịch sử không có nghĩa là bình thường hoặc độc hại.
-- [ ] Kết hợp rule, thống kê, sequence/graph và ML theo dữ liệu/năng lực thực tế.
-- [ ] Version hóa rule/model, feature, baseline và policy; giữ khả năng rollback.
-- [ ] Không để anomaly score ghi đè hard security checks hoặc authorization.
-- [ ] Gắn risk decision với request/action/resource cụ thể và thời hạn ngắn.
-- [ ] Chọn allow, monitor, throttle, step-up, limit, deny, revoke hoặc review theo mức rủi ro.
-- [ ] Có quy trình xử lý false positive và đường recovery an toàn.
-- [ ] Theo dõi precision, recall, false positive rate, detection latency và analyst disposition.
-- [ ] Phát hiện low-and-slow, distributed attacks, baseline poisoning và model drift.
-- [ ] Có shadow/canary trước khi bật model mới vào enforcement.
-- [ ] Thu thập tối thiểu, giới hạn retention và audit truy cập dữ liệu hành vi.
-- [ ] Kiểm thử hành vi tấn công cùng thay đổi hợp lệ, nhiều tab, NAT, VPN và outage.
-- [ ] Có alert owner, runbook, incident response và feedback loop đã kiểm chứng.
+- [ ] Define detection objectives: credential stuffing, spraying, account takeover, session/token abuse, or workload compromise.
+- [ ] Distinguish anomaly, risk signal, risk score, compromise, and security decision.
+- [ ] Select events with provenance; attach subject, device, session, client, tenant, action, and timestamp.
+- [ ] Never collect raw passwords, OTPs, private keys, cookies, or tokens to build baselines.
+- [ ] Build baselines appropriately across user, role, device, workload, and global campaigns.
+- [ ] Handle cold start; missing history means neither normal nor malicious.
+- [ ] Combine rules, statistics, sequence/graph, and ML matching real data and operational capacity.
+- [ ] Version rules/models, features, baselines, and policies; retain rollback capability.
+- [ ] Never let anomaly scores override hard security checks or authorization.
+- [ ] Bind risk decisions to specific requests/actions/resources with short lifetimes.
+- [ ] Choose allow, monitor, throttle, step-up, limit, deny, revoke, or review by risk level.
+- [ ] Maintain false positive handling and safe recovery workflows.
+- [ ] Track precision, recall, false positive rate, detection latency, and analyst disposition.
+- [ ] Detect low-and-slow, distributed attacks, baseline poisoning, and model drift.
+- [ ] Run shadow/canary before enabling new models for enforcement.
+- [ ] Minimize collection, bound retention, and audit access to behavioral data.
+- [ ] Test attacks alongside legitimate changes, multiple tabs, NAT, VPN, and outages.
+- [ ] Maintain alert owners, runbooks, incident response, and verified feedback loops.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**1. Behavior anomaly là gì?**  
-Là hành vi lệch khỏi baseline hoặc quy tắc dự kiến trong một ngữ cảnh cụ thể, có thể là dấu hiệu rủi ro nhưng không tự chứng minh tấn công.
+**1. What is a behavior anomaly?**  
+Behavior deviating from a baseline or expected rules in a specific context; it can signal risk, but does not prove an attack on its own.
 
-**2. Một IP mới có đủ để khóa account không?**  
-Không. IP có thể thay đổi do VPN, NAT, mạng di động hoặc đi công tác. Cần kết hợp tín hiệu và độ nhạy của hành động.
+**2. Is a new IP enough to lock an account?**  
+No. IPs can change due to VPN, NAT, mobile networks, or travel. Combine signals and action sensitivity.
 
-**3. Baseline nên xây theo user hay theo nhóm?**  
-Thường kết hợp nhiều cấp: lịch sử user, thiết bị, role/peer group, workload và tín hiệu toàn hệ thống. Người dùng mới cần baseline thay thế theo policy.
+**3. Should baselines be built per user or per group?**  
+Usually across multiple levels: user history, device, role/peer group, workload, and global signals. New users require fallback baselines per policy.
 
-**4. Rule-based detection có ưu điểm gì?**  
-Dễ giải thích, kiểm thử và thực thi nhanh; nhưng có thể cứng nhắc, tạo false positive hoặc bị né bằng cách phân tán/giảm tốc độ.
+**4. What are the advantages of rule-based detection?**  
+Easy to explain, test, and execute quickly; however, it can be rigid, produce false positives, or be evaded through distribution or slowing down.
 
-**5. ML anomaly score có thể tự quyết định cho phép request không?**  
-Không nên. Score là một risk signal; policy vẫn phải kiểm tra credential, token, account, assurance và authorization bắt buộc.
+**5. Can an ML anomaly score decide to allow a request on its own?**  
+No. A score is one risk signal; policy must still verify mandatory credentials, tokens, account state, assurance, and authorization.
 
-**6. False positive và false negative khác nhau thế nào?**  
-False positive đánh dấu nhầm hoạt động hợp lệ là bất thường; false negative bỏ sót hành vi độc hại.
+**6. How do false positives and false negatives differ?**  
+False positives wrongly flag legitimate activity as anomalous; false negatives miss malicious behavior.
 
-**7. Vì sao cần chống baseline poisoning?**  
-Attacker có thể thực hiện hành vi chiếm account từ từ để hệ thống học nó thành bình thường, làm giảm khả năng phát hiện về sau.
+**7. Why must we defend against baseline poisoning?**  
+Attackers can gradually perform takeover activity so the system learns it as normal, degrading future detection.
 
-**8. Khi risk engine không khả dụng, có thể bỏ kiểm tra xác thực không?**  
-Không. Có thể dùng fallback đã định nghĩa theo độ nhạy, nhưng vẫn phải giữ các kiểm tra bắt buộc như chữ ký, issuer, audience, expiry và account state.
+**8. When the risk engine is unavailable, can authentication checks be skipped?**  
+No. Defined fallbacks may be used according to sensitivity, while mandatory checks such as signatures, issuer, audience, expiry, and account state must remain enforced.
 
-**9. Vì sao cần phân tích chuỗi sự kiện thay vì từng event riêng lẻ?**  
-Một lần đổi IP có thể bình thường, nhưng đổi MFA, thêm recovery method, tạo grant rồi export dữ liệu trong thời gian ngắn có thể tạo mẫu account takeover rõ hơn.
+**9. Why analyze event sequences instead of isolated events?**  
+A single IP change may be benign, whereas changing MFA, adding recovery methods, creating grants, and exporting data within minutes forms a clearer account takeover pattern.
 
-**10. Làm thế nào tránh biến behavior analytics thành giám sát quá mức?**  
-Chỉ thu thập tín hiệu cần thiết cho mục đích bảo mật, giảm chi tiết raw telemetry, giới hạn retention/access, minh bạch mục đích và kiểm tra thiên lệch.
+**10. How do we prevent behavior analytics from becoming excessive surveillance?**  
+Collect only signals needed for security purposes, minimize raw telemetry details, limit retention/access, be transparent about purposes, and audit for bias.
 
-**Ghi nhớ:** Behavior anomaly giúp phát hiện những thay đổi đáng chú ý trong login, session, token và hành vi sử dụng account. Hãy xây baseline đúng chủ thể, kết hợp rule/thống kê/ML có kiểm soát, đánh giá false positive và drift, bảo vệ dữ liệu hành vi, rồi để policy chọn phản ứng phù hợp. Bất thường là tín hiệu để điều tra và điều chỉnh mức xác minh; nó không tự chứng minh danh tính bị chiếm quyền và không thay thế authentication hay authorization.
+**Key Takeaways:** Behavior anomaly detection surfaces notable shifts in login, session, token, and account usage behavior. Build baselines for the right subject, combine controlled rules/statistics/ML, evaluate false positives and drift, protect behavioral data, and let policy choose the appropriate response. An anomaly is a signal to investigate and tune verification—it never proves identity compromise on its own and never replaces authentication or authorization.

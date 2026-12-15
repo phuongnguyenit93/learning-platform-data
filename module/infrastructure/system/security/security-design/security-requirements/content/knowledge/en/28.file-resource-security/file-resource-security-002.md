@@ -1,334 +1,334 @@
-# File type validation — Đặc tả yêu cầu kiểm tra loại tệp
+# File type validation — Security requirements specification
 
-## 1. Mục tiêu bảo mật của kiểm tra loại tệp
+## 1. Security objective of file type validation
 
-**File type validation** là quá trình xác định một tệp có thuộc định dạng và hồ sơ nội dung được phép cho một nghiệp vụ hay không, dựa trên dữ liệu thực tế và chính sách do máy chủ kiểm soát.
+**File type validation** is the process of determining whether a file belongs to an allowed format and content profile for a business operation, based on actual data and server-controlled policy.
 
-Ví dụ, chức năng tải ảnh đại diện có thể chỉ cho phép JPEG và PNG, còn chức năng đính kèm hồ sơ có chính sách khác. Tệp có đuôi ảnh hoặc khai báo MIME của ảnh chưa đủ chứng minh nội dung phù hợp.
+For example, an avatar upload feature might allow only JPEG and PNG, whereas a case-attachment feature has a different policy. A file with an image extension or an image MIME declaration is not sufficient proof of suitable content.
 
-Trong đặc tả yêu cầu bảo mật, mục tiêu là chuyển rủi ro từ tệp không tin cậy thành các điều kiện có thể kiểm chứng:
+In security requirements specification, the objective is to turn untrusted-file risks into verifiable conditions:
 
-> Tệp nào được phép, kiểm tra bằng bằng chứng nào, xử lý bằng tài nguyên nào, khi chưa kết luận thì làm gì và chính xác phiên bản dữ liệu nào được phép đưa vào sử dụng?
+> Which files are allowed, checked with what evidence, processed with what resources, handled how when inconclusive, and exactly which data version is permitted for use?
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-- Phân biệt các tín hiệu nhận diện loại tệp và giới hạn của từng tín hiệu.
-- Viết chính sách cho phép theo định dạng, cấu trúc và tính năng nội dung.
-- Đặc tả cách ly, kiểm tra, chuyển đổi và công bố tệp.
-- Liên kết quyết định chấp nhận với đúng nội dung đã kiểm tra.
-- Xây dựng tiêu chí kiểm thử cho giả mạo loại, tệp hỏng, nội dung mơ hồ và lỗi dịch vụ kiểm tra.
+- Distinguish file type identification signals and the limitations of each signal.
+- Write allowlist policies by format, structure, and content features.
+- Specify quarantine, inspection, conversion, and file publication.
+- Bind acceptance decisions to the exact inspected content.
+- Build test criteria for type spoofing, malformed files, ambiguous content, and validation-service errors.
 
-Bài học tập trung vào yêu cầu bảo mật cho loại tệp. Quyền tải lên, quyền đọc tệp, giới hạn tài nguyên và logging là các yêu cầu liên quan cần phối hợp; chúng không được thay thế bằng một kết quả “đúng loại”.
+This lesson focuses on security requirements for file types. Upload permissions, read permissions, resource limits, and logging are related requirements that must work together; they cannot be replaced by a "valid type" outcome.
 
-## 2. Bốn lớp thông tin không có cùng độ tin cậy
+## 2. Four layers of information with unequal trustworthiness
 
-| Lớp thông tin | Nguồn điển hình | Giá trị sử dụng | Giới hạn |
+| Layer of information | Typical source | Utility | Limitations |
 |---|---|---|---|
-| Tên và phần mở rộng | Tên do client cung cấp. | Hướng dẫn trải nghiệm và kiểm tra tính nhất quán với chính sách. | Có thể bị đổi tên; không chứng minh cấu trúc dữ liệu. |
-| MIME khai báo | Metadata của phần tệp hoặc trường do client gửi. | Gợi ý loại dự kiến và phát hiện khai báo mâu thuẫn. | Bên gửi có thể tự đặt; không phải kết luận của máy chủ. |
-| Dấu hiệu nhận diện | Một số byte đặc trưng hoặc đặc điểm cấu trúc ban đầu. | Phân loại sơ bộ và chọn bộ phân tích phù hợp. | Có thể chỉ nhận ra một phần; không chứng minh toàn bộ tệp hợp lệ. |
-| Kết quả phân tích | Bộ phân tích định dạng chạy trên dữ liệu thực tế. | Kiểm tra cấu trúc, khả năng giải mã và tính năng theo hồ sơ. | Có thể có lỗi hoặc khác biệt cách diễn giải; cần giới hạn tài nguyên và kiểm soát đầu ra. |
+| Name and extension | Client-supplied name. | Guides UX and checks consistency with policy. | Can be renamed; does not prove data structure. |
+| Declared MIME | File part metadata or client-sent field. | Hints expected type and detects conflicting declarations. | Sender can set it arbitrarily; not a server verdict. |
+| Identification signatures | Characteristic bytes or initial structural markers. | Preliminary classification and selection of appropriate parser. | May match only partially; does not prove the whole file is valid. |
+| Parsing outcome | Format parser executed on actual data. | Verifies structure, decodability, and features per profile. | May have bugs or interpretation differences; needs resource bounds and output controls. |
 
-Với yêu cầu tải nhiều phần, kiểu nội dung của toàn bộ request và kiểu nội dung khai báo cho từng phần tệp là hai thông tin khác nhau. Không dùng việc request có cấu trúc tải tệp hợp lệ để kết luận loại của phần dữ liệu bên trong.
+For multipart upload requests, the content type of the entire request and the content type declared for each file part are two distinct pieces of information. Do not use a valid upload request structure to conclude the type of an inner data part.
 
-Một chuỗi tên như “avatar.jpg” chỉ là tên. Tương tự, vài byte đầu phù hợp một định dạng không chứng minh phần còn lại giải mã được, không chứa cấu trúc bị cấm hoặc không vượt giới hạn xử lý.
+A string like `"avatar.jpg"` is just a name. Similarly, a few initial bytes matching a format do not prove the rest can be decoded, contains no forbidden structures, or stays within processing limits.
 
-Quyết định chấp nhận cần kết hợp các bằng chứng theo một chính sách rõ ràng, thay vì coi bất kỳ tín hiệu đơn lẻ nào là đủ tin cậy.
+An acceptance decision must combine evidence under an explicit policy rather than treating any single signal as sufficiently trustworthy.
 
-## 3. Từ mô hình đe dọa tới yêu cầu kiểm tra
+## 3. From threat model to validation requirements
 
-Giả sử nền tảng có ảnh đại diện và tài liệu đính kèm riêng theo tenant. Các tệp có thể được lưu, hiển thị trong trình duyệt và xử lý bởi worker.
+Suppose a platform has avatars and tenant-isolated document attachments. Files may be stored, rendered in browsers, and processed by workers.
 
-| Kịch bản rủi ro | Tác động cần hạn chế | Yêu cầu cần dẫn xuất |
+| Risk scenario | Impact to limit | Derived requirement |
 |---|---|---|
-| Đổi đuôi tệp để trông giống ảnh | Nội dung không phù hợp được lưu hoặc đưa tới thành phần xử lý sai. | Đối chiếu loại do máy chủ xác định và phân tích theo hồ sơ cho phép. |
-| Khai MIME của ảnh cho nội dung khác | Bộ kiểm tra chỉ dựa trên metadata bị bỏ qua. | Không dùng MIME client làm căn cứ chấp nhận duy nhất. |
-| Tệp có dấu hiệu ban đầu đúng nhưng cấu trúc hỏng | Bộ giải mã lỗi, xử lý không ổn định hoặc kết luận nhầm. | Phân tích tới mức cần thiết theo hồ sơ, từ chối dữ liệu không hoàn chỉnh. |
-| Tệp hợp lệ nhưng có tính năng không cho phép | Nội dung chủ động hoặc tham chiếu ngoài được xử lý ngoài dự kiến. | Kiểm tra tính năng theo định dạng và nghiệp vụ, không chỉ tên định dạng. |
-| Container được nhận thành một tài liệu hợp lệ | Dữ liệu bên trong không đúng loại logic hoặc có thành phần bị cấm. | Kiểm tra cấu trúc và thành phần bên trong theo hồ sơ container. |
-| Tệp nhỏ nhưng tốn nhiều tài nguyên khi giải mã | Cạn CPU, bộ nhớ hoặc nơi lưu tạm. | Giới hạn tài nguyên và kích thước sau xử lý. |
-| Tệp bị thay sau khi đã kiểm tra | Công bố nội dung khác với nội dung đã được chấp nhận. | Gắn quyết định với phiên bản hoặc dấu vân tay do máy chủ xác lập. |
-| Máy chủ và thành phần hiển thị hiểu tệp khác nhau | Nội dung được diễn giải theo loại nguy hiểm hơn dự kiến. | Giữ loại đầu ra xác định và kiểm soát cách phục vụ. |
+| Renaming a file extension to look like an image | Inappropriate content stored or routed to wrong processor. | Cross-check server-determined type and parse against allowed profile. |
+| Declaring an image MIME for different content | Metadata-only checks bypassed. | Do not use client MIME as sole basis for acceptance. |
+| File with valid initial signature but broken structure | Decoder crashes, unstable behavior, or misjudgment. | Parse to the depth required by profile, reject incomplete data. |
+| Valid file containing disallowed features | Active content or external references processed unexpectedly. | Inspect features by format and business need, not just format name. |
+| Container accepted as a valid document | Inner data has wrong logic type or forbidden components. | Inspect internal structure and components per container profile. |
+| Small file consuming excessive resources when decoded | Exhausts CPU, memory, or temporary storage. | Bound resources and post-processing dimensions. |
+| File modified after inspection | Publishes content different from accepted content. | Bind verdict to server-established version or fingerprint. |
+| Server and display component interpret file differently | Content interpreted as a more dangerous type than intended. | Keep output type deterministic and control delivery. |
 
-Chuỗi truy vết nên giữ dạng:
+The traceability chain should follow:
 
-> Rủi ro → chính sách loại và tính năng → yêu cầu → điểm kiểm tra trong kiến trúc → ca thử → bằng chứng.
+> Risk → type and feature policy → requirement → architecture checkpoint → test case → evidence.
 
-Ví dụ, “dùng thư viện nhận MIME” là một lựa chọn thiết kế. Yêu cầu cần nêu điều kiện nào chứng minh tệp là ảnh được phép và kết quả nào ngăn tệp chưa được kiểm tra đi vào đường phục vụ.
+For instance, "use a MIME detection library" is a design choice. The requirement must state what conditions prove a file is an allowed image and what outcome prevents unvalidated files from entering the serving path.
 
-## 4. Đặc tả hồ sơ tệp được phép
+## 4. Specifying the allowed file profile
 
-### 4.1. Chính sách cho phép theo nghiệp vụ
+### 4.1. Business-driven allowlist policy
 
-Mỗi điểm tiếp nhận cần có hồ sơ riêng hoặc tham chiếu một hồ sơ chung có phiên bản. Hồ sơ tối thiểu phải xác định:
+Each ingestion point needs its own profile or a reference to a versioned shared profile. At minimum, a profile must define:
 
-- Định dạng logic được phép và các biến thể được hỗ trợ.
-- Phần mở rộng được chấp nhận và cách xử lý khai báo MIME.
-- Mức kiểm tra cấu trúc, khả năng giải mã và tính năng nội dung.
-- Kích thước truyền, kích thước sau giải mã và các giới hạn đặc thù.
-- Thành phần dùng để phân tích hoặc chuyển đổi cùng cấu hình liên quan.
-- Hành vi với tệp hỏng, không hỗ trợ, mơ hồ hoặc chưa thể kết luận.
-- Nội dung đầu ra được lưu và được phép phục vụ.
-- Quyền sử dụng tệp, thời hạn cách ly và bằng chứng quyết định.
+- Allowed logical formats and supported variants.
+- Accepted extensions and how MIME declarations are handled.
+- Required depth of structural, decodability, and content-feature checks.
+- Transfer size, decoded size, and format-specific limits.
+- Components used for parsing or conversion along with configuration.
+- Behavior for malformed, unsupported, ambiguous, or inconclusive files.
+- Output content permitted for storage and serving.
+- File usage permissions, quarantine duration, and decision evidence.
 
-Danh sách cấm chỉ chặn một số loại đã biết và không tự bao phủ các cách biểu diễn khác. Chính sách cho phép giới hạn rõ bề mặt tiếp nhận; tuy nhiên vẫn phải phân tích nội dung của các loại được phép.
+Denylists only block some known types and do not automatically cover alternative representations. Allowlists clearly bound the ingestion surface; however, content of allowed types must still be analyzed.
 
-### 4.2. Hồ sơ ảnh đại diện minh họa
+### 4.2. Illustrative avatar image profile
 
-| Thuộc tính | Chính sách của ví dụ |
+| Attribute | Example policy |
 |---|---|
-| Định dạng đầu vào | JPEG hoặc PNG trong phạm vi bộ kiểm tra được phê duyệt. |
-| Phần mở rộng | JPEG dùng .jpg hoặc .jpeg; PNG dùng .png; so sánh không phân biệt hoa thường. |
-| MIME client | Có thể thiếu hoặc khai kiểu nhị phân chung; nếu khai một loại cụ thể thì phải nhất quán với kết quả máy chủ. |
-| Kích thước đầu vào | Tối đa 5 MiB, với 1 MiB bằng 1.048.576 byte. |
-| Kích thước ảnh | Rộng và cao không quá 4.096 pixel; tổng không quá 16.000.000 pixel. |
-| Nội dung được phép | Một ảnh tĩnh giải mã được; không chấp nhận cấu trúc hoặc tính năng nằm ngoài hồ sơ hỗ trợ. |
-| Đầu ra phục vụ | PNG tĩnh do máy chủ mã hóa lại, không quá 10 MiB. |
-| Metadata | Loại bỏ metadata gốc không cần thiết; quy tắc chuẩn hóa hiển thị được cố định trong hồ sơ. |
-| Xử lý chưa rõ | Không công bố; giữ cách ly hoặc từ chối theo loại lỗi. |
+| Input format | JPEG or PNG within approved validator scope. |
+| Extension | JPEG uses `.jpg` or `.jpeg`; PNG uses `.png`; case-insensitive comparison. |
+| Client MIME | May be absent or generic binary; if a specific type is declared, it must match server findings. |
+| Input size | Maximum 5 MiB, with 1 MiB equal to 1,048,576 bytes. |
+| Image dimensions | Width and height at most 4,096 pixels; total at most 16,000,000 pixels. |
+| Allowed content | A single decodable static image; no structures or features outside supported profile. |
+| Served output | Server-re-encoded static PNG, not exceeding 10 MiB. |
+| Metadata | Strip unnecessary original metadata; display normalization rules pinned in profile. |
+| Inconclusive handling | Do not publish; keep quarantined or reject depending on error class. |
 
-Hai giới hạn về chiều và tổng pixel là độc lập. Ảnh có cả hai chiều trong mức cho phép vẫn có thể vượt tổng pixel. Kích thước byte đầu vào nhỏ cũng không bảo đảm ảnh sau giải mã dùng ít bộ nhớ.
+Dimension limits and total pixel limits are independent. An image with both dimensions within bounds can still exceed total pixels. A small input byte size also does not guarantee low memory usage after decoding.
 
-Nếu chức năng cần ảnh động, định dạng vector hoặc kiểu khác, phải có hồ sơ riêng cho số khung, tính năng chủ động và tài nguyên liên quan. Không tự mở rộng hồ sơ ảnh tĩnh chỉ vì bộ phân tích nhận ra tên định dạng.
+If a feature needs animated images, vector formats, or other types, it must have a dedicated profile for frame counts, active features, and related resources. Never expand a static-image profile implicitly just because a parser recognizes a format name.
 
-### 4.3. Tên tệp là metadata cần chuẩn hóa
+### 4.3. Filenames are metadata needing normalization
 
-Cần nêu rõ cách đọc tên từ giao thức, xử lý mã hóa và xác định phần mở rộng cuối. Không giải mã nhiều vòng không kiểm soát hoặc âm thầm xử lý các tên mơ hồ theo nhiều quy tắc khác nhau.
+Specify how names are read from the protocol, decoded, and how the final extension is determined. Do not decode repeatedly without control or silently apply conflicting rules to ambiguous names.
 
-Trong ví dụ, tên có ký tự điều khiển, thành phần đường dẫn hoặc dấu kết thúc gây diễn giải mơ hồ phải bị từ chối theo hợp đồng. Tên có nhiều dấu chấm không tự chứng minh nguy hiểm; điều quan trọng là quy tắc nhất quán và kiểm tra nội dung thực tế.
+In the example, names with control characters, path components, or trailing markers causing ambiguous interpretation must be rejected per contract. Multiple dots in a name do not automatically prove danger; what matters is consistent rules and actual content inspection.
 
-Máy chủ sinh định danh lưu trữ riêng. Tên gốc được xử lý như dữ liệu hiển thị, không dùng để xác định quyền, tạo đường dẫn tùy ý hoặc quyết định trình xử lý nội dung.
+The server generates a separate storage identifier. The original name is treated as display data, not used to determine permissions, build arbitrary paths, or choose content handlers.
 
-## 5. Kiểm tra cấu trúc và tính năng theo định dạng
+## 5. Structural and feature checks by format
 
-### 5.1. Nhận diện là bước chọn parser
+### 5.1. Identification selects the parser
 
-Nhận diện sơ bộ giúp chọn bộ phân tích thích hợp. Quyết định cuối phải dựa trên mức phân tích được quy định trong hồ sơ.
+Preliminary identification selects the appropriate parser. The final verdict must rely on the depth of analysis specified in the profile.
 
-Với ảnh của ví dụ, hệ thống cần giải mã thành dữ liệu ảnh có thể xử lý, kiểm tra kích thước và xác nhận nội dung thuộc phạm vi được hỗ trợ. Đọc được header hoặc tạo được thumbnail chưa chắc chứng minh phần còn lại đáp ứng toàn bộ hồ sơ.
+For the example image, the system must decode it into processable image data, verify dimensions, and confirm content falls within supported scope. Reading a header or generating a thumbnail does not necessarily prove the remainder satisfies the full profile.
 
-Với định dạng tài liệu, yêu cầu có thể cần kiểm tra các tính năng như mã thực thi, nội dung nhúng, tham chiếu ngoài, mã hóa hoặc mật khẩu. Chỉ viết “cho phép tài liệu loại X” không làm rõ các quyết định đó.
+For document formats, requirements may need to check features such as executable code, embedded content, external references, encryption, or passwords. Writing only "allow document type X" leaves those decisions unspecified.
 
-### 5.2. Container có loại vật lý và loại logic
+### 5.2. Containers have both physical and logical types
 
-Một số định dạng tài liệu dùng container chứa nhiều thành phần. Nhận ra lớp container không chứng minh tài liệu logic bên trong đúng cấu trúc.
+Some document formats use a container holding multiple components. Recognizing the container layer does not prove the inner logical document is structurally valid.
 
-Hồ sơ phải xác định:
+The profile must specify:
 
-- Thành phần bắt buộc và cách chúng liên kết với nhau.
-- Loại thành phần được phép hoặc bị cấm.
-- Số mục, độ sâu lồng và tổng kích thước sau mở.
-- Cách xử lý thành phần mã hóa hoặc không thể kiểm tra.
-- Có được giải nén không và kiểm soát nơi ghi dữ liệu nếu có.
-- Cách xử lý nội dung nhúng thuộc loại khác.
+- Mandatory components and how they link together.
+- Permitted or forbidden component types.
+- Entry count, nesting depth, and total expanded size.
+- Handling of encrypted or uninspectable components.
+- Whether extraction is permitted and write-location controls if so.
+- Handling of embedded content of other types.
 
-Bộ kiểm tra không được tự chọn “hợp lệ” khi chỉ nhận ra container mà không xác minh loại logic cần thiết cho nghiệp vụ.
+Validators must not declare "valid" solely by recognizing a container without verifying the logical type required by the business flow.
 
-### 5.3. Dữ liệu mơ hồ và nhiều cách diễn giải
+### 5.3. Ambiguous data and multiple interpretations
 
-Một tệp có thể chứa đặc điểm được nhiều bộ xử lý diễn giải khác nhau. Tệp như vậy thường được mô tả là polyglot nếu nó có thể được hiểu theo nhiều định dạng.
+A file may contain characteristics interpreted differently by different processors. Such files are often described as polyglots if they can be parsed as multiple formats.
 
-Không nên yêu cầu một bước kiểm tra đơn giản “phát hiện mọi polyglot”. Cần đặt mục tiêu có thể kiểm chứng: hồ sơ nào được hỗ trợ, cấu trúc ngoài hồ sơ bị xử lý ra sao, parser nào đưa ra quyết định và đầu ra nào được phục vụ.
+Do not write a simplistic requirement "detect all polyglots." Set verifiable goals: which profiles are supported, how out-of-profile structures are handled, which parser makes the verdict, and which output is served.
 
-Với phần dữ liệu dư, cấu trúc không nhận diện hoặc khai báo mâu thuẫn, phải có quy tắc cụ thể theo định dạng. Không mặc định rằng mọi byte sau một mốc nhận diện đều nguy hiểm, cũng không mặc định chúng luôn vô hại.
+For trailing data, unrecognized structures, or conflicting declarations, define format-specific rules. Neither assume every byte past a marker is malicious nor assume it is always harmless.
 
-Đối với ảnh đại diện, việc giải mã và tạo đầu ra mới theo hồ sơ hẹp giúp giảm phụ thuộc vào cách thành phần khác diễn giải tệp gốc. Nó không chứng minh bộ giải mã không có lỗ hổng hoặc mọi nội dung đã trở nên vô hại.
+For avatars, decoding and generating a new output under a narrow profile reduces reliance on how other components interpret the original file. It does not prove the decoder is bug-free or that every input becomes harmless.
 
-### 5.4. Tệp được mã hóa hoặc không hỗ trợ
+### 5.4. Encrypted or unsupported files
 
-Nếu không đọc được phần cần kiểm tra vì mã hóa, mật khẩu hoặc tính năng chưa hỗ trợ, hệ thống chưa có bằng chứng đáp ứng hồ sơ. Kết quả phải là từ chối hoặc trạng thái chưa thể kiểm tra, theo chính sách.
+If required portions cannot be read due to encryption, passwords, or unsupported features, the system lacks evidence that the profile is met. The outcome must be rejection or an uninspectable state, per policy.
 
-Không được chuyển việc “không kiểm tra được” thành “không phát hiện vấn đề nên cho phép”.
+Never turn "unable to inspect" into "no issue detected, therefore allowed."
 
-## 6. Giới hạn tài nguyên của chính bộ kiểm tra
+## 6. Resource limits on the validator itself
 
-Tệp không tin cậy có thể làm quá trình phân tích tốn nhiều tài nguyên trước khi có kết luận. Yêu cầu loại tệp phải phối hợp với giới hạn xử lý:
+Untrusted files can make analysis consume heavy resources before reaching a conclusion. File type requirements must work alongside processing limits:
 
-| Tài nguyên | Giới hạn cần làm rõ |
+| Resource | Limit to clarify |
 |---|---|
-| Dữ liệu nhận | Số byte đầu vào và thời gian nhận. |
-| Dữ liệu sau giải mã | Pixel, số trang, số mục, dung lượng mở rộng hoặc cấu trúc trong bộ nhớ. |
-| CPU và thời gian | Ngân sách xử lý, thời gian chờ và cách kết thúc khi vượt giới hạn. |
-| Bộ nhớ | Mức tối đa cho một công việc và toàn nhóm worker. |
-| Nơi lưu tạm | Tổng dung lượng, vòng đời và dọn khi lỗi hoặc bị hủy. |
-| Công việc đồng thời | Số tác vụ chạy, số chờ và thời gian tối đa chờ. |
-| Truy cập bên ngoài | Quyền mạng, hệ thống tệp và dịch vụ phụ thuộc mà parser được dùng. |
+| Incoming data | Input byte count and reception time. |
+| Decoded data | Pixels, pages, entries, expanded size, or in-memory structures. |
+| CPU and time | Processing budget, timeout, and termination behavior when exceeded. |
+| Memory | Maximum per job and for the entire worker pool. |
+| Temporary storage | Total capacity, lifecycle, and cleanup on error or cancellation. |
+| Concurrent jobs | Running tasks, queued tasks, and max queue wait time. |
+| External access | Network, filesystem, and dependent service permissions available to parsers. |
 
-Trong cấu hình ảnh minh họa, mỗi công việc kiểm tra và chuyển đổi có giới hạn thời gian thực hai giây và bộ nhớ 128 MiB. Phép thử phải chứng minh việc giới hạn và dọn tài nguyên thực tế, không chỉ chứng minh bên gọi ngừng chờ.
+In the illustrative image setup, each validation and conversion job has a 2-second wall-clock limit and a 128 MiB memory limit. Tests must verify real resource bounding and reclamation, not merely that the caller stopped waiting.
 
-Worker chỉ được cấp quyền tối thiểu. Trong hồ sơ ví dụ, parser không cần truy cập mạng và không được đọc dữ liệu của tenant khác. Thành phần xử lý cần được quản lý phiên bản, cấu hình và quy trình xử lý lỗ hổng.
+Workers are granted least privilege. In the example profile, the parser needs no network access and must not read data from other tenants. Processing components require version management, configuration control, and vulnerability remediation processes.
 
-Giới hạn đầu vào 5 MiB không thay thế các giới hạn giải mã. Nếu tệp đúng định dạng nhưng vượt ngân sách hồ sơ, kết quả vẫn là không đáp ứng chính sách tiếp nhận.
+The 5 MiB input limit does not replace decoding limits. If a file has a valid format but exceeds profile budgets, the outcome remains non-compliant with the ingestion policy.
 
-## 7. Cách ly và vòng đời quyết định
+## 7. Quarantine and decision lifecycle
 
-Tệp chưa được chấp nhận không được phục vụ qua đường tải xuống hoặc hiển thị thông thường. Việc nhận đủ dữ liệu chỉ xác nhận đã nhận một đối tượng, chưa xác nhận đối tượng được phép sử dụng.
+Unaccepted files must not be served via normal download or display paths. Receiving full data only confirms an object was received, not that the object is authorized for use.
 
-| Trạng thái | Ý nghĩa | Được phục vụ như nội dung đã chấp nhận? |
+| State | Meaning | Served as accepted content? |
 |---|---|---|
-| RECEIVING | Đang nhận dữ liệu trong giới hạn đầu vào. | Không. |
-| QUARANTINED | Đã nhận đủ và lưu ở khu vực cách ly. | Không. |
-| VALIDATING | Đang phân loại, phân tích và thực hiện các bước bắt buộc. | Không. |
-| PENDING | Chưa kết luận do lỗi hạ tầng hoặc phụ thuộc kiểm tra. | Không. |
-| ACCEPTED | Đã đủ bằng chứng cho đúng đối tượng đầu ra và hồ sơ. | Chỉ đầu ra đã được chấp nhận, theo quyền đọc. |
-| REJECTED | Nội dung không đáp ứng chính sách. | Không. |
-| EXPIRED | Hết thời hạn kiểm tra hoặc chờ xử lý mà chưa được chấp nhận. | Không. |
+| RECEIVING | Receiving data within input limits. | No. |
+| QUARANTINED | Fully received and stored in quarantine zone. | No. |
+| VALIDATING | Classifying, parsing, and running mandatory steps. | No. |
+| PENDING | Inconclusive due to infrastructure or inspection dependency error. | No. |
+| ACCEPTED | Sufficient evidence for the exact output object and profile. | Only the accepted output, under read permissions. |
+| REJECTED | Content fails policy. | No. |
+| EXPIRED | Validation or wait deadline exceeded without acceptance. | No. |
 
-Trong ví dụ, lỗi hạ tầng có thể được thử lại tối đa ba lần trong vòng 24 giờ kể từ khi nhận đủ tệp. Sau thời hạn đó, đối tượng chưa được chấp nhận chuyển EXPIRED và dữ liệu cách ly được dọn theo chính sách.
+In the example, infrastructure errors may be retried up to three times within 24 hours from complete reception. After that deadline, unaccepted objects transition to `EXPIRED` and quarantined data is cleaned up per policy.
 
-Tệp sai loại hoặc sai cấu trúc có kết luận rõ ràng không được lặp kiểm tra vô hạn với hy vọng một lần khác sẽ được chấp nhận. Nếu cập nhật bộ kiểm tra hoặc thay đổi chính sách, việc đánh giá lại phải là công việc có phiên bản và bằng chứng mới.
+Files with clear wrong-type or structural-error verdicts must not be retried indefinitely in hopes a later attempt succeeds. If validators are updated or policies change, re-evaluation must be a versioned job with new evidence.
 
-Nếu hồ sơ yêu cầu quét mã độc hoặc bước kiểm tra bổ sung, mọi bước bắt buộc phải hoàn tất trước ACCEPTED. Timeout của dịch vụ kiểm tra không được chuyển thành kết quả đạt.
+If the profile mandates malware scanning or additional checks, all mandatory steps must complete before `ACCEPTED`. Inspection service timeouts must not be converted into passing outcomes.
 
-Cách ly cần có quyền truy cập và giới hạn riêng. Người tải lên có thể tra cứu trạng thái theo quyền, nhưng không được dùng đường xem trước hoặc đường tải tạm để bỏ qua điều kiện công bố.
+Quarantine requires separate access controls and limits. Uploaders may query status per permissions, but must not use preview or temporary download paths to bypass release conditions.
 
-## 8. Gắn kết quả với đúng nội dung được sử dụng
+## 8. Binding decisions to exact used content
 
-### 8.1. Nguy cơ kiểm tra một tệp, phục vụ tệp khác
+### 8.1. Risk of inspecting one file and serving another
 
-Tình huống sai có thể xảy ra khi hệ thống:
+An erroneous scenario occurs when a system:
 
-1. Kiểm tra dữ liệu ở một khóa lưu trữ.
-2. Đánh dấu khóa đó là hợp lệ.
-3. Cho phép ghi đè dữ liệu tại cùng khóa.
-4. Phục vụ dữ liệu mới dựa trên kết quả của dữ liệu cũ.
+1. Inspects data at a storage key.
+2. Marks that key as valid.
+3. Allows overwriting data at the same key.
+4. Serves the new data based on the old data's verdict.
 
-Tên tệp hoặc khóa lưu trữ không tự xác định nội dung bất biến. Quyết định cần liên kết với định danh nội bộ, phiên bản lưu trữ hoặc dấu vân tay nội dung do máy chủ xác lập, cùng thông tin độ dài và hồ sơ kiểm tra.
+Filenames or storage keys do not inherently identify immutable content. Decisions must bind to internal identifiers, storage versions, or server-established content fingerprints, along with length and validation profile details.
 
-Dấu vân tay do client khai chỉ là đầu vào để đối chiếu, không thay cho phép tính hoặc xác minh của máy chủ. Metadata gắn nhãn “đã kiểm tra” cũng không đủ nếu người tải lên có thể sửa nó.
+Client-declared fingerprints are only cross-check inputs, not a substitute for server computation or verification. Metadata flagged "validated" is also insufficient if the uploader can modify it.
 
-### 8.2. Chuyển đổi tạo ra đối tượng mới
+### 8.2. Conversion creates a new object
 
-Với ảnh đại diện, tệp gốc được giải mã và mã hóa lại thành PNG tĩnh theo hồ sơ. Đối tượng đầu ra phải có định danh hoặc phiên bản riêng và được kiểm tra các điều kiện đầu ra, gồm loại, kích thước, khả năng giải mã và metadata được phép.
+For avatars, the original file is decoded and re-encoded as a static PNG per profile. The output object must have its own identifier or version and be verified against output requirements, including type, dimensions, decodability, and allowed metadata.
 
-Cần lưu liên kết:
+Links to preserve:
 
 ~~~text
-đối tượng gốc và phiên bản nội dung
-  -> hồ sơ cùng phiên bản bộ kiểm tra
-  -> kết quả phân tích
-  -> công việc chuyển đổi và cấu hình
-  -> đối tượng đầu ra và phiên bản nội dung
-  -> quyết định chấp nhận
+original object and content version
+  -> profile and validator version
+  -> parsing verdict
+  -> conversion job and configuration
+  -> output object and content version
+  -> acceptance decision
 ~~~
 
-Nếu bước chuyển đổi thất bại, không dùng tệp gốc làm đầu ra thay thế chỉ vì tệp đó đã vượt qua bước nhận diện sơ bộ.
+If conversion fails, never fall back to serving the original file simply because it passed preliminary identification.
 
-Quy tắc loại bỏ metadata phải đi cùng yêu cầu hiển thị. Ví dụ, nếu hướng ảnh được chuẩn hóa trước khi bỏ metadata gốc, hành vi đó cần nhất quán và có kiểm thử; không để bộ hiển thị khác nhau tự quyết định lại từ dữ liệu gốc.
+Metadata-stripping rules must align with display requirements. For example, if image orientation is normalized before stripping original metadata, that behavior must be consistent and tested; do not let different viewers re-interpret orientation differently from raw data.
 
-### 8.3. Công bố và phục vụ theo kết quả máy chủ
+### 8.3. Publication and serving per server verdict
 
-Đường phục vụ chỉ dùng đối tượng đầu ra đã được chấp nhận và đúng phiên bản. Loại nội dung phản hồi, cách hiển thị hoặc tải xuống phải do máy chủ quyết định theo hồ sơ đầu ra, không sao chép tùy ý MIME từ client.
+The serving path uses only the accepted output object and matching version. Response content type and display or download disposition must be determined by the server from the output profile rather than copying client MIME arbitrarily.
 
-Cần tránh việc một đường xem trước, phân phối nội dung hoặc liên kết trực tiếp tự truy cập tệp gốc chưa được chấp nhận. Quyền đọc theo tenant và người dùng vẫn được kiểm tra riêng; đúng loại không đồng nghĩa được công khai.
+Avoid letting a preview path, content delivery route, or direct link access unaccepted original files. Tenant and user read permissions continue to be checked independently; valid type does not imply public access.
 
-Nếu nội dung được thay thế hoặc xử lý lại, phải có quyết định gắn với phiên bản mới. Không giữ nhãn chấp nhận cũ cho dữ liệu mới chỉ vì tên và phần mở rộng không đổi.
+If content is replaced or reprocessed, a decision bound to the new version is required. Do not retain an old acceptance label for new data simply because name and extension did not change.
 
-## 9. Bộ yêu cầu kiểm tra loại tệp mẫu
+## 9. Sample file type validation requirements
 
-Bộ yêu cầu sau áp dụng cho hồ sơ ảnh đại diện ở mục 4. Các chức năng nhận tài liệu cần hồ sơ và ca kiểm thử riêng.
+The following requirements apply to the avatar profile in section 4. Document-ingestion features require separate profiles and test cases.
 
-### SR-FT-001 — Chính sách máy chủ theo điểm tiếp nhận
+### SR-FT-001 — Server policy per ingestion point
 
-Endpoint ảnh đại diện chỉ chấp nhận JPEG hoặc PNG trong hồ sơ đã định nghĩa. Chính sách có định danh và phiên bản do máy chủ quản lý; client không được chọn hồ sơ ít hạn chế hơn bằng cách đổi tham số.
+The avatar endpoint accepts only JPEG or PNG within the defined profile. The policy has a server-managed identifier and version; clients must not select a less restrictive profile by altering parameters.
 
-Tên và phần mở rộng phải đáp ứng quy tắc chuẩn hóa. Phần mở rộng phải nhất quán với loại xác định từ nội dung. MIME khai báo cụ thể, nếu có, cũng phải nhất quán; thiếu MIME hoặc MIME nhị phân chung không thay thế các kiểm tra nội dung.
+Names and extensions must satisfy normalization rules. Extensions must match the content-determined type. Specific declared MIME, if present, must also match; missing MIME or generic binary MIME does not replace content inspection.
 
-Bằng chứng nghiệm thu gồm các tổ hợp tên, MIME và dữ liệu phù hợp hoặc mâu thuẫn. Thay đổi MIME hoặc đuôi không được biến dữ liệu ngoài hồ sơ thành dữ liệu được chấp nhận.
+Acceptance evidence includes matching and conflicting combinations of name, MIME, and data. Changing MIME or extensions must not turn out-of-profile data into accepted data.
 
-### SR-FT-002 — Nhận diện và phân tích cấu trúc bắt buộc
+### SR-FT-002 — Mandatory identification and structural parsing
 
-Kết quả chấp nhận phải có bằng chứng rằng dữ liệu thực tế thuộc định dạng được phép và giải mã được theo hồ sơ. Chỉ khớp dấu hiệu đầu tệp không đủ.
+Acceptance must carry evidence that actual data belongs to an allowed format and decodes per profile. Matching header signatures alone is insufficient.
 
-Nội dung bị cắt, cấu trúc hỏng, tính năng không hỗ trợ hoặc cách diễn giải chưa thể kết luận phải bị từ chối hoặc giữ ở trạng thái chưa kết luận đúng chính sách; không tự đánh dấu đạt.
+Truncated content, malformed structures, unsupported features, or inconclusive interpretations must be rejected or held inconclusive per policy; never auto-mark as passing.
 
-Bằng chứng phải gồm tệp có dấu hiệu sơ bộ phù hợp nhưng phần còn lại không hợp lệ, tệp rỗng và tệp hợp lệ thuộc định dạng không được phép.
+Evidence must include files with valid preliminary markers but invalid remainders, empty files, and valid files of disallowed formats.
 
-### SR-FT-003 — Giới hạn dữ liệu và tài nguyên xử lý
+### SR-FT-003 — Data and processing resource limits
 
-Đầu vào không quá 5 MiB. Ảnh có chiều rộng và cao tối đa 4.096 pixel, đồng thời tổng không quá 16.000.000 pixel.
+Input must not exceed 5 MiB. Images may have width and height up to 4,096 pixels, with total pixels not exceeding 16,000,000.
 
-Mỗi công việc kiểm tra và chuyển đổi chịu giới hạn thời gian thực hai giây và bộ nhớ 128 MiB trong cấu hình nghiệm thu. Worker không có quyền truy cập mạng và chỉ có quyền dữ liệu cần thiết.
+Each inspection and conversion job is subject to a 2-second wall-clock limit and 128 MiB memory limit in the acceptance configuration. Workers have no network access and hold only required data permissions.
 
-Khi chạm giới hạn, công việc không được tạo quyết định ACCEPTED. Tác vụ còn chạy, bộ nhớ và dữ liệu tạm phải được kết thúc hoặc cô lập an toàn theo cơ chế kiểm soát tài nguyên.
+When a limit is hit, the job must not yield an `ACCEPTED` verdict. Running tasks, memory, and temporary data must be terminated or safely isolated by resource controls.
 
-Bằng chứng phải đo cả thời gian, tài nguyên và trạng thái sau lỗi, kể cả khi lặp nhiều công việc không đạt. Việc bên gọi trả lỗi nhanh chưa chứng minh tài nguyên xử lý đã được thu hồi.
+Evidence must measure duration, resources, and post-error state, including repeated failing jobs. A caller returning an error quickly does not prove processing resources were reclaimed.
 
-### SR-FT-004 — Quyết định gắn với phiên bản nội dung
+### SR-FT-004 — Decisions bound to content version
 
-Máy chủ phải xác lập định danh nội dung đã nhận đủ và liên kết kết quả kiểm tra với phiên bản đó. Một quyết định không được tái dùng cho dữ liệu đã bị thay hoặc ghi đè.
+The server must establish an identifier for fully received content and bind validation verdicts to that version. A verdict must not be reused for modified or overwritten data.
 
-Đối tượng đầu ra có định danh hoặc phiên bản riêng. Trước khi công bố, hệ thống phải bảo đảm đầu ra được phục vụ đúng với đầu ra đã được chấp nhận.
+The output object has its own identifier or version. Prior to publication, the system must ensure the served output matches the accepted output.
 
-Bằng chứng phải có tình huống thay dữ liệu giữa lúc kiểm tra và lúc công bố, sự kiện kết quả trùng hoặc đến muộn, cùng việc cập nhật metadata không có quyền.
+Evidence must cover content replacement between inspection and publication, duplicate or late result events, and unauthorized metadata updates.
 
-### SR-FT-005 — Cách ly và lỗi kiểm tra không dẫn tới công bố
+### SR-FT-005 — Quarantine and inspection errors never lead to publication
 
-Mọi đối tượng chưa ACCEPTED phải bị chặn trên đường phục vụ thông thường, đường xem trước và liên kết trực tiếp do ứng dụng cấp.
+Any object not `ACCEPTED` must be blocked on normal serving paths, preview paths, and application-issued direct links.
 
-Trong ví dụ, lỗi hạ tầng được thử lại tối đa ba lần trong 24 giờ kể từ lúc nhận đủ tệp. Quá thời hạn mà chưa có kết luận đạt phải chuyển EXPIRED; dữ liệu cách ly được dọn trong vòng một giờ tiếp theo, trừ hồ sơ cần giữ đã được phê duyệt riêng.
+In the example, infrastructure errors are retried up to three times within 24 hours of complete reception. Exceeding the deadline without a passing verdict transitions to `EXPIRED`; quarantined data is cleaned within the following hour unless covered by a separately approved retention hold.
 
-Lỗi parser, timeout hoặc mất phản hồi của bước bắt buộc không được coi là đạt. Kết quả xử lý đến sau khi đối tượng đã bị từ chối hoặc hết hạn không tự công bố lại đối tượng.
+Parser errors, timeouts, or unresponsive mandatory steps must not be treated as passes. Results arriving after rejection or expiration must not re-publish the object.
 
-### SR-FT-006 — Đầu ra chuẩn hóa và đường phục vụ nhất quán
+### SR-FT-006 — Normalized output and consistent serving path
 
-Ảnh đại diện được phục vụ phải là PNG tĩnh do máy chủ tạo, không quá 10 MiB, được xác nhận giải mã được theo hồ sơ đầu ra.
+Served avatars must be server-generated static PNGs, not exceeding 10 MiB, verified decodable under the output profile.
 
-Metadata gốc không cần thiết phải bị loại bỏ; quy tắc chuẩn hóa hiển thị có cấu hình và phiên bản. Nếu mã hóa lại hoặc kiểm tra đầu ra thất bại, không phục vụ tệp gốc thay thế.
+Unnecessary original metadata must be stripped; display normalization rules are configured and versioned. If re-encoding or output checks fail, do not serve the original file as fallback.
 
-Metadata phục vụ nội dung được xác lập từ đầu ra, không lấy MIME hoặc tên gốc làm căn cứ duy nhất. Bằng chứng phải kiểm tra cả đường hiển thị chính và đường thay thế trong phạm vi ứng dụng.
+Serving content metadata is established from the output rather than relying solely on original MIME or name. Evidence must check both primary and alternative display paths within application scope.
 
-### SR-FT-007 — Bằng chứng kiểm tra và quyền dữ liệu
+### SR-FT-007 — Inspection evidence and data permissions
 
-Mỗi quyết định phải lưu tenant, định danh đối tượng, phiên bản hoặc dấu vân tay máy chủ xác lập, độ dài, loại xác định, hồ sơ, phiên bản thành phần xử lý, kết quả và lý do.
+Each decision must record tenant, object identifier, server-established version or fingerprint, length, detected type, profile, processor component version, outcome, and reason.
 
-Sự kiện kết quả từ worker phải được xác minh nguồn và khớp công việc, đối tượng, phiên bản cùng hồ sơ. Client không được tự gửi nhãn “đã kiểm tra” để chuyển trạng thái.
+Worker result events must have verified origin and match job, object, version, and profile. Clients must not send a "validated" flag to advance state.
 
-Người dùng chỉ được đọc trạng thái và nội dung theo quyền. Log không chứa token, bí mật hoặc toàn bộ tệp; tên gốc phải được xử lý an toàn khi ghi log và hiển thị.
+Users may read status and content only as authorized. Logs must not contain tokens, secrets, or entire files; original names must be safely handled when logged and displayed.
 
-## 10. Ma trận kiểm thử và dữ liệu mẫu
+## 10. Test matrix and sample data
 
-Dùng bộ tệp thử an toàn, có nguồn và kỳ vọng rõ ràng. Mục tiêu là kiểm chứng chính sách, không cần sử dụng mã khai thác thật để kiểm tra một lỗi phân loại thông thường.
+Use benign test files with clear provenance and expectations. The goal is verifying policy, not needing real exploits to test ordinary classification controls.
 
-| Nhóm mẫu hoặc tình huống | Kỳ vọng của hồ sơ ảnh | Bằng chứng cần có |
+| Sample group or scenario | Image profile expectation | Required evidence |
 |---|---|---|
-| JPEG hợp lệ, tên .jpg và MIME nhất quán | Chấp nhận sau đủ bước, tạo PNG đầu ra. | Loại xác định, kết quả giải mã và định danh đầu ra. |
-| PNG hợp lệ, thiếu MIME khai báo | Vẫn phải kiểm tra nội dung; có thể đạt nếu đủ mọi điều kiện. | Không dựa vào việc MIME bị thiếu để bỏ bước. |
-| Dữ liệu văn bản đổi tên .jpg | Từ chối. | Không được chấp nhận chỉ theo tên hoặc MIME. |
-| JPEG nhưng tên .png | Từ chối theo quy tắc nhất quán của ví dụ. | Mã lý do cho mâu thuẫn được lưu. |
-| Dấu hiệu sơ bộ của ảnh nhưng dữ liệu bị cắt | Không chấp nhận. | Parser không kết luận đạt chỉ từ header. |
-| Định dạng hợp lệ ngoài danh sách | Từ chối dù hệ thống nhận diện được tên loại. | Nhận diện và cho phép là hai quyết định khác nhau. |
-| Ảnh vượt giới hạn pixel nhưng ít byte | Từ chối theo giới hạn sau giải mã. | Không chỉ có phép đo dung lượng truyền. |
-| Nội dung mơ hồ hoặc cấu trúc ngoài hồ sơ | Từ chối hoặc giữ chưa kết luận theo chính sách. | Không chọn cách diễn giải có lợi để tự động cho qua. |
-| Chuyển đổi tạo đầu ra quá 10 MiB | Không công bố. | Giới hạn đầu ra được kiểm tra riêng. |
-| Parser timeout hoặc worker mất kết nối | Không công bố, áp quy tắc thử lại. | Trạng thái và tài nguyên còn hoạt động được theo dõi. |
-| Tệp bị thay sau kiểm tra | Kết quả cũ không áp dụng cho dữ liệu mới. | Phiên bản hoặc dấu vân tay không khớp bị phát hiện. |
-| Kết quả cũ đến sau khi đã hết hạn | Không tự phục hồi ACCEPTED. | Kiểm tra trạng thái và công việc còn hiệu lực. |
-| Đường xem trước truy cập cách ly | Bị từ chối. | Không có đường vòng công bố trước kiểm tra. |
-| Chủ thể tenant khác đọc file_id | Bị từ chối theo quyền. | Kết quả đúng loại không mở rộng phạm vi truy cập. |
+| Valid JPEG, `.jpg` name, consistent MIME | Accepted after all steps, produces output PNG. | Detected type, decode result, and output identifier. |
+| Valid PNG, missing declared MIME | Content must still be checked; may pass if all conditions met. | Missing MIME does not skip steps. |
+| Text data renamed `.jpg` | Rejected. | Not accepted on name or MIME alone. |
+| JPEG named `.png` | Rejected per example consistency rule. | Reason code for conflict recorded. |
+| Image preliminary marker with truncated data | Not accepted. | Parser does not pass on header alone. |
+| Valid format outside allowlist | Rejected even if system identifies type name. | Identification and permission are separate decisions. |
+| Image exceeding pixel limit but small byte size | Rejected by post-decode limits. | Not relying solely on transfer-size measurement. |
+| Ambiguous content or out-of-profile structure | Rejected or held inconclusive per policy. | Not choosing favorable interpretation to auto-pass. |
+| Conversion produces output over 10 MiB | Not published. | Output limits checked separately. |
+| Parser timeout or worker disconnect | Not published, apply retry rules. | State and lingering active resources tracked. |
+| File modified after inspection | Old verdict does not apply to new data. | Version or fingerprint mismatch detected. |
+| Stale result arrives after expiration | Does not restore `ACCEPTED`. | Validity of state and job verified. |
+| Preview path accessing quarantine | Rejected. | No bypass path before inspection. |
+| Another tenant principal reading `file_id` | Rejected by permissions. | Valid type verdict does not widen access scope. |
 
-Ví dụ kịch bản trọng tâm:
+Example key scenario:
 
 ~~~gherkin
-Feature: Quyết định loại tệp phải áp dụng cho đúng phiên bản nội dung
+Feature: File type decisions must apply to the exact content version
 
-  Scenario: Không dùng kết quả cũ cho tệp đã bị thay
-    Given một tệp ảnh của tenant A đã được kiểm tra ở phiên bản V1
-    And kết quả kiểm tra liên kết với V1 và hồ sơ ảnh hiện hành
-    When dữ liệu tại đường lưu trữ được thay bằng phiên bản V2
-    And hệ thống chuẩn bị công bố dựa trên kết quả của V1
-    Then V2 không được phục vụ như nội dung đã được chấp nhận
-    And không được dùng tệp gốc hoặc đường xem trước làm phương án thay thế
-    And sự khác biệt phiên bản được ghi nhận để xử lý
+  Scenario: Do not use stale verdict for modified file
+    Given an image file of tenant A was inspected at version V1
+    And the validation result binds to V1 and the active image profile
+    When data at the storage path is replaced with version V2
+    And the system prepares publication based on V1's result
+    Then V2 must not be served as accepted content
+    And the original file or preview path must not be used as fallback
+    And the version discrepancy is recorded for handling
 ~~~
 
-Cần có kiểm thử đường hợp lệ để xác nhận chính sách không vô tình chặn mọi tệp. Đồng thời kiểm tra các biên kích thước, tổng pixel, thời gian, số lần thử lại và thời hạn cách ly.
+Include valid-path tests to confirm policy does not accidentally block all files. Also test boundaries for dimensions, total pixels, duration, retry counts, and quarantine expiration.
 
-Khi cập nhật parser, cấu hình hoặc thư viện chuyển đổi, chạy lại bộ mẫu đại diện và các trường hợp đã từng gây bất đồng giữa các thành phần. Kết quả của phiên bản cũ không tự chứng minh phiên bản mới diễn giải giống hệt.
+When updating parsers, configurations, or conversion libraries, re-run representative sample suites and cases known to cause cross-component disagreement. Results from an old version do not prove the new version interprets identically.
 
-## 11. Audit và cách diễn giải kết quả
+## 11. Auditing and interpreting outcomes
 
-Một sự kiện quyết định minh họa:
+An illustrative decision event:
 
 ~~~json
 {
@@ -346,44 +346,43 @@ Một sự kiện quyết định minh họa:
 }
 ~~~
 
-Đây là cấu trúc dữ liệu minh họa, không phải giao diện của một sản phẩm. Hệ thống thực tế cần thêm thông tin về tenant và quyền ở nơi thích hợp, cùng bằng chứng cấu hình và thành phần xử lý.
+This is an illustrative data structure, not a specific product interface. Production systems must add tenant and permission fields where appropriate, plus configuration and processor evidence.
 
-Phải phân biệt các kết luận:
+Outcomes must distinguish:
 
-- Nhận diện được định dạng.
-- Cấu trúc đáp ứng hồ sơ.
-- Các tính năng nội dung đáp ứng chính sách.
-- Đầu ra chuẩn hóa đáp ứng hồ sơ.
-- Những bước bổ sung như quét mã độc đã hoàn tất, nếu chúng là yêu cầu bắt buộc.
-- Đối tượng cụ thể được chấp nhận và được phép phục vụ.
+- Format identified.
+- Structure meets profile.
+- Content features comply with policy.
+- Normalized output meets profile.
+- Additional steps such as malware scanning completed, if mandatory.
+- Exact object accepted and permitted for serving.
 
-“Đúng loại” không đồng nghĩa “không có mã độc”, “không có dữ liệu nhạy cảm” hoặc “được phép công khai”. Mỗi mục tiêu cần yêu cầu và bằng chứng riêng.
+"Right type" does not mean "malware-free," "free of sensitive data," or "publicly accessible." Each objective needs its own requirements and evidence.
 
-Chỉ số vận hành nên tách tệp bị từ chối theo chính sách, lỗi bộ kiểm tra, công việc chưa kết luận, thời gian chờ và số lần đường phục vụ bị ngăn do chưa đủ điều kiện. Nếu mọi lỗi đều bị gộp thành “sai loại”, khó phát hiện khi chính hệ thống kiểm tra đang gặp sự cố.
+Operational metrics should separate policy rejections, validator errors, inconclusive jobs, wait times, and serving attempts blocked for unmet preconditions. If all errors are lumped into "invalid type," validator outages become hard to spot.
 
-## 12. Những cách viết dễ gây hiểu sai
+## 12. Phrasings prone to misinterpretation
 
-| Cách viết chưa đủ | Điểm thiếu | Cách làm rõ |
+| Insufficient phrasing | Missing element | How to clarify |
 |---|---|---|
-| “Chỉ nhận file .jpg.” | Đổi tên không thay đổi dữ liệu thực tế. | Đặc tả định dạng, cấu trúc và quy tắc nhất quán với tên. |
-| “Content-Type là ảnh thì cho phép.” | MIME khai báo do client kiểm soát. | Dùng kết quả máy chủ và parser theo hồ sơ. |
-| “Khớp magic bytes là tệp an toàn.” | Chỉ chứng minh một tín hiệu nhận diện, chưa chứng minh phần còn lại. | Kiểm tra cấu trúc và tính năng cần thiết. |
-| “Parser nhận được thì nhận mọi biến thể.” | Có thể vượt phạm vi hỗ trợ hoặc chứa tính năng không cho phép. | Có hồ sơ định dạng và hành vi với biến thể chưa hỗ trợ. |
-| “Tệp dưới 5 MiB không gây cạn tài nguyên.” | Kích thước giải mã hoặc công việc bên trong có thể lớn. | Giới hạn đầu ra, CPU, bộ nhớ và nơi lưu tạm. |
-| “Kiểm tra một lần theo tên file là đủ.” | Nội dung có thể thay ở cùng tên hoặc khóa lưu. | Gắn kết quả với phiên bản nội dung đã xác minh. |
-| “Timeout thì cho qua để không làm người dùng chờ.” | Chưa có bằng chứng đáp ứng chính sách. | Giữ cách ly và áp thời hạn, thử lại hữu hạn. |
-| “Chuyển đổi lỗi thì trả ảnh gốc.” | Có thể bỏ qua điều kiện đầu ra và phục vụ dữ liệu chưa được chấp nhận. | Không có đường dự phòng làm yếu hồ sơ. |
-| “Đã đúng loại thì được tải công khai.” | Loại tệp không quyết định quyền đọc. | Áp quyền theo đối tượng và tenant riêng. |
+| "Accept only `.jpg` files." | Renaming does not alter actual data. | Specify format, structure, and name-consistency rules. |
+| "Allow if `Content-Type` is an image." | Declared MIME is client-controlled. | Use server findings and profile-driven parsers. |
+| "Matching magic bytes means safe file." | Proves only an identification signal, not the remainder. | Verify required structure and features. |
+| "If the parser accepts it, allow all variants." | May exceed support scope or include forbidden features. | Define format profile and unsupported-variant behavior. |
+| "Files under 5 MiB cannot exhaust resources." | Decoded sizes or internal work can be huge. | Bound output, CPU, memory, and temporary storage. |
+| "Checking once by filename is enough." | Content can change under the same name or key. | Bind verdicts to verified content versions. |
+| "On timeout, let it pass so users don't wait." | No evidence of policy compliance. | Keep quarantined and apply deadlines and finite retries. |
+| "If conversion fails, return the original image." | May bypass output rules and serve unaccepted data. | No fallback paths that weaken the profile. |
+| "Valid type means public download is allowed." | File type does not govern read permissions. | Apply object and tenant authorization separately. |
 
-## 13. Duy trì yêu cầu trong vòng đời phát triển
+## 13. Maintaining requirements across the development lifecycle
 
-Khi phân tích nghiệp vụ, xác định vì sao cần từng loại tệp và tính năng nào thực sự cần thiết. Tránh mở danh sách chỉ vì một thành phần kỹ thuật có thể đọc thêm định dạng.
+During business analysis, identify why each file type is needed and which features are truly necessary. Avoid expanding allowlists simply because a technical component can read additional formats.
 
-Khi mô hình hóa đe dọa, xem xét giả mạo tên, MIME, dữ liệu mơ hồ, tài nguyên giải mã, thay tệp sau kiểm tra và đường phục vụ bỏ qua cách ly. Liên kết từng tình huống với yêu cầu SR-FT tương ứng.
+During threat modeling, cover name/MIME spoofing, ambiguous data, decoding resources, post-inspection swaps, and quarantine-bypassing serving paths. Link each scenario to its corresponding SR-FT requirement.
 
-Khi thiết kế, xác định nơi nhận dữ liệu, vùng cách ly, bộ kiểm tra, worker chuyển đổi và đường phục vụ. Với từng ranh giới, nói rõ thông tin nào tin cậy và thành phần nào có quyền chấp nhận.
+During design, specify ingestion point, quarantine zone, validator, conversion worker, and serving path. At each boundary, state what information is trusted and which component has authority to accept.
 
-Khi phát triển và nghiệm thu, kiểm tra cả nội dung đầu vào, đối tượng đầu ra và quyết định công bố. Khi vận hành, theo dõi công việc chưa kết luận, thay đổi tỷ lệ từ chối, lỗi parser và các trường hợp kết quả không khớp phiên bản.
+During development and acceptance, test input content, output objects, and publication decisions. During operations, monitor inconclusive jobs, rejection-rate shifts, parser errors, and version-mismatch events.
 
-Bài tập áp dụng: một cổng tuyển dụng nhận ảnh đại diện và hồ sơ tài liệu. Hãy viết hai hồ sơ loại tệp riêng, chỉ rõ quy tắc với metadata, nội dung nhúng, mã hóa, giới hạn xử lý và đầu ra được phục vụ. Với mỗi hồ sơ, nêu ca kiểm thử cho MIME sai, dữ liệu bị cắt, vượt giới hạn, lỗi dịch vụ kiểm tra và thay nội dung sau khi có kết quả.
-
+Applied exercise: a recruitment portal accepts avatars and document dossiers. Write two distinct file type profiles, specifying rules for metadata, embedded content, encryption, processing limits, and served output. For each profile, list test cases for wrong MIME, truncated data, limit exceedance, validation-service errors, and post-verdict content swap.

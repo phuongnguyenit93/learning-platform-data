@@ -1,97 +1,97 @@
-# Xoay key với write-new read-old
+# Key Rotation with Write-New Read-Old
 
-Bài thực hành này hướng dẫn triển khai chiến lược **write-new read-old** khi xoay khóa mã hóa dữ liệu. Sau khi phát hành key version mới, mọi dữ liệu mới được mã hóa bằng version mới; ứng dụng vẫn đọc được ciphertext được tạo bằng version cũ thông qua metadata lưu cùng dữ liệu. Dữ liệu cũ được migrate dần, sau đó version cũ mới được đưa khỏi trạng thái có thể giải mã và cuối cùng được hủy khi không còn dependency.
+This hands-on exercise guides you through implementing the **write-new read-old** strategy when rotating a data encryption key. After issuing a new key version, all new data is encrypted with the new version; the application still reads ciphertexts created with old versions using metadata stored alongside the data. Legacy data is migrated gradually, after which the old version is removed from decryptable status and finally destroyed when no dependencies remain.
 
-Chiến lược này giúp rotation không buộc phải mã hóa lại toàn bộ dữ liệu trong cùng một thời điểm. Nó cũng tránh downtime nếu reader đã hỗ trợ nhiều version trước khi writer chuyển sang version mới. Tuy nhiên, việc giữ key cũ để đọc tạo ra một khoảng thời gian mà nhiều key version cùng có thể giải mã dữ liệu; khoảng thời gian đó cần được giới hạn và kiểm toán.
+This strategy avoids forcing rotation to re-encrypt all data at a single point in time. It also avoids downtime if readers already support multiple versions before writers switch to the new version. However, keeping old keys for reading creates a window where multiple key versions can decrypt data; that window must be bounded and audited.
 
-Bài học thuộc phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chương **Thực hành tổng hợp**. Bài kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán với vòng đời tạo, cấp phát, lưu trữ, sử dụng, backup, restore, xoay vòng, thu hồi và hủy khóa.
+This lesson falls within **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, in the **Hands-on Exercises** chapter. It connects symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing with the key lifecycle of generation, provisioning, storage, usage, backup, restore, rotation, revocation, and destruction.
 
-## 1. Mục tiêu thực hành
+## 1. Exercise Objectives
 
-Sau bài lab, bạn có thể:
+After this lab, you will be able to:
 
-- Gắn key ID và version vào metadata của ciphertext.
-- Mã hóa dữ liệu mới bằng write key hiện hành.
-- Đọc dữ liệu cũ bằng đúng key version được ghi trong metadata.
-- Triển khai reader hỗ trợ đồng thời version cũ và mới.
-- Chuyển writer sang version mới mà không làm mất khả năng đọc.
-- Re-encrypt dữ liệu cũ theo lô và xác minh kết quả.
-- Phát hiện ciphertext bị sửa hoặc metadata bị tráo.
-- Chỉ retire key cũ sau khi xác minh hết dependency.
-- Phân biệt rotation DEK với rewrap khi rotation KEK.
+- Attach key ID and version to ciphertext metadata.
+- Encrypt new data using the current active write key.
+- Read old data using the exact key version recorded in metadata.
+- Implement a reader that concurrently supports old and new versions.
+- Switch the writer to a new version without breaking readability.
+- Re-encrypt legacy data in batches and verify the results.
+- Detect modified ciphertext or swapped metadata.
+- Retire the old key only after verifying zero remaining dependencies.
+- Distinguish DEK rotation from rewrapping during KEK rotation.
 
-## 2. Kịch bản và giả định
+## 2. Scenario and Assumptions
 
-Một ứng dụng lưu dữ liệu đơn hàng được mã hóa bằng AES-GCM. Ban đầu, ứng dụng dùng key logic orders-data-aes version 1. Security team yêu cầu thay key theo cryptoperiod và tạo version 2.
+An application stores order data encrypted with AES-GCM. Initially, the application uses logical key `orders-data-aes` version 1. The security team requires rotating the key per its cryptoperiod and creates version 2.
 
-Trạng thái ban đầu:
+Initial state:
 
-| Thành phần | Trạng thái |
+| Component | State |
 |---|---|
-| Active write key | orders-data-aes, version 1 |
+| Active write key | `orders-data-aes`, version 1 |
 | Readable keys | Version 1 |
-| Ciphertext hiện có | Được mã hóa bằng version 1 |
-| Metadata | Chưa có version mới |
+| Existing ciphertext | Encrypted with version 1 |
+| Metadata | No new version yet |
 
-Trạng thái sau khi cutover:
+State after cutover:
 
-| Thành phần | Trạng thái |
+| Component | State |
 |---|---|
-| Active write key | orders-data-aes, version 2 |
-| Readable keys | Version 1 và 2 |
-| Ciphertext mới | Version 2 |
-| Ciphertext cũ | Vẫn đọc bằng version 1 cho tới khi migrate |
+| Active write key | `orders-data-aes`, version 2 |
+| Readable keys | Versions 1 and 2 |
+| New ciphertext | Version 2 |
+| Old ciphertext | Still read using version 1 until migrated |
 
-Lab dùng Java 17, AES-256-GCM và key ring trong memory để minh họa. Đây là mô hình học tập; key trong production phải được quản lý bởi KMS/HSM hoặc key store được phê duyệt. Không dùng Map trong JVM làm kho khóa bền vững cho hệ thống thật.
+The lab uses Java 17, AES-256-GCM, and an in-memory key ring for illustration. This is a learning model; production keys must be managed by a KMS/HSM or an approved key store. Do not use an in-JVM `Map` as a persistent key store for real systems.
 
-## 3. Quy tắc cốt lõi: write-new, read-old
+## 3. Core Rule: Write-New, Read-Old
 
-Reader cần chọn key theo metadata của từng ciphertext. Writer luôn chọn key version active:
+The reader must select the key according to each ciphertext's metadata. The writer always selects the active key version:
 
-- **write:** chỉ dùng version mới đã được kích hoạt.
-- **read:** chấp nhận các version cũ còn được phép đọc.
-- **migrate:** đọc bằng version ghi trên ciphertext, mã hóa lại bằng active write version.
-- **retire:** loại key cũ khỏi khả năng đọc sau khi xác minh hết dependency.
+- **write:** use only the newly activated version.
+- **read:** accept old versions still permitted for reading.
+- **migrate:** read using the version recorded on the ciphertext, re-encrypt using the active write version.
+- **retire:** remove the old key from decrypt capability after verifying no dependencies remain.
 
 ~~~mermaid
 flowchart TD
-    A["Ciphertext record"] --> B["Đọc keyId + keyVersion"]
-    B --> C["Resolve đúng key version"]
-    C --> D["Decrypt và xác thực"]
+    A["Ciphertext record"] --> B["Read keyId + keyVersion"]
+    B --> C["Resolve exact key version"]
+    C --> D["Decrypt and authenticate"]
     E["New write request"] --> F["Active write key v2"]
-    F --> G["Encrypt dữ liệu mới"]
-    G --> H["Lưu ciphertext + metadata v2"]
+    F --> G["Encrypt new data"]
+    G --> H["Store ciphertext + v2 metadata"]
     D --> I["Legacy plaintext"]
-    I --> J["Re-encrypt bằng active v2"]
-    J --> K["Ghi record mới có điều kiện"]
-    K --> L["Verify và cập nhật inventory"]
+    I --> J["Re-encrypt with active v2"]
+    J --> K["Conditionally write new record"]
+    K --> L["Verify and update inventory"]
 ~~~
 
-Không thử lần lượt tất cả key cho tới khi decrypt thành công. Cách đó làm mờ lỗi metadata, tăng chi phí, tạo side channel và có thể khiến ciphertext bị xử lý bằng key ngoài dự kiến. Key ID/version là một phần của định dạng dữ liệu và phải được xác thực.
+Do not try all keys sequentially until decryption succeeds. That obscures metadata errors, increases cost, introduces side channels, and can allow ciphertext to be processed with an unintended key. Key ID/version is part of the data format and must be authenticated.
 
-## 4. Vì sao phải lưu key ID và version?
+## 4. Why Must Key ID and Version Be Stored?
 
-Ciphertext không tự cho biết key nào đã mã hóa nó. Nếu chỉ lưu nonce và ciphertext, ứng dụng có thể không xác định được key cần dùng sau nhiều lần rotation.
+Ciphertext does not by itself tell you which key encrypted it. If only the nonce and ciphertext are stored, the application may be unable to determine which key to use after multiple rotations.
 
-Một envelope nên có metadata tối thiểu:
+An envelope should contain minimal metadata:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| formatVersion | Phiên bản định dạng dữ liệu |
-| keyId | Định danh logic của key |
-| keyVersion | Phiên bản key đã mã hóa dữ liệu |
-| algorithm | Thuật toán/profile cần dùng; phải khớp allowlist của format |
-| nonce | Nonce/IV của operation AEAD |
-| ciphertext | Ciphertext kèm authentication tag |
-| createdAt | Thời điểm tạo để phục vụ lifecycle/audit |
+| `formatVersion` | Data format version |
+| `keyId` | Logical identifier of the key |
+| `keyVersion` | Key version that encrypted the data |
+| `algorithm` | Algorithm/profile to use; must match the format's allowlist |
+| `nonce` | AEAD operation nonce/IV |
+| `ciphertext` | Ciphertext with authentication tag |
+| `createdAt` | Creation timestamp for lifecycle/auditing |
 
-Trong lab, keyId, keyVersion, formatVersion và algorithm được đưa vào Additional Authenticated Data (AAD). Khi metadata bị sửa, tag xác thực không còn hợp lệ. createdAt là metadata phục vụ inventory/audit; nếu cần chống sửa đổi, hãy đưa giá trị đó vào AAD hoặc bảo vệ bằng integrity mechanism riêng.
+In the lab, `keyId`, `keyVersion`, `formatVersion`, and `algorithm` are placed into Additional Authenticated Data (AAD). When metadata is modified, the authentication tag becomes invalid. `createdAt` is metadata for inventory/auditing; if tamper protection is needed, include that value in AAD or protect it with a separate integrity mechanism.
 
-Không đưa key bytes, password, PIN hoặc token vào metadata. Metadata không bí mật nhưng cần bảo vệ tính toàn vẹn và liên kết với đúng record/tenant.
+Do not place key bytes, passwords, PINs, or tokens into metadata. Metadata is not secret, but its integrity and linkage to the right record/tenant must be protected.
 
-## 5. Chuẩn bị project Java
+## 5. Setting Up the Java Project
 
-Tạo project Java 17 hoặc mới hơn. Lab không cần thư viện ngoài:
+Create a Java 17 or newer project. The lab requires no external libraries:
 
 ~~~text
 key-rotation-lab/
@@ -99,18 +99,18 @@ key-rotation-lab/
     KeyRotationLab.java
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -d out src/KeyRotationLab.java
 java -cp out KeyRotationLab
 ~~~
 
-Nếu dùng IDE, tạo class KeyRotationLab và dán chương trình hoàn chỉnh ở mục 12. Không đưa key hoặc password thật vào source code.
+If using an IDE, create class `KeyRotationLab` and paste the complete program from section 12. Do not put real keys or passwords into source code.
 
-## 6. Tạo key version 1
+## 6. Creating Key Version 1
 
-Bước đầu, tạo một AES key và đăng ký nó dưới định danh logic cùng version:
+First, create an AES key and register it under its logical identifier and version:
 
 ~~~java
 KeyRef v1 = new KeyRef("orders-data-aes", 1);
@@ -118,11 +118,11 @@ ring.add(v1, generateAesKey());
 ring.activateForWrite(v1);
 ~~~
 
-KeyRef là cặp (keyId, version). Không dùng alias đơn lẻ làm định danh vĩnh viễn nếu alias có thể được trỏ sang version khác. Một version đã được dùng để mã hóa dữ liệu phải được giữ nguyên identity trong inventory.
+`KeyRef` is the pair `(keyId, version)`. Do not use a standalone alias as a permanent identifier if the alias can be repointed to another version. A version already used to encrypt data must preserve its identity in inventory.
 
-## 7. Mã hóa dữ liệu và lưu metadata
+## 7. Encrypting Data and Storing Metadata
 
-Writer lấy active key từ key ring, tạo nonce mới cho AES-GCM, ràng buộc record ID và tenant ID vào AAD rồi lưu envelope:
+The writer gets the active key from the key ring, generates a new nonce for AES-GCM, binds record ID and tenant ID into AAD, and saves the envelope:
 
 ~~~java
 Envelope envelope = encrypt(
@@ -133,11 +133,11 @@ Envelope envelope = encrypt(
                 .getBytes(StandardCharsets.UTF_8));
 ~~~
 
-Trong production, recordId và tenantId phải lấy từ context đã xác thực, không tin giá trị tùy ý do caller gửi. Dùng AAD để chống việc chuyển ciphertext từ record hoặc tenant này sang record khác.
+In production, `recordId` and `tenantId` must come from an authenticated context, not arbitrary caller-supplied values. Use AAD to prevent moving ciphertext from one record or tenant to another.
 
-## 8. Reader chọn đúng key version
+## 8. Reader Selects the Right Key Version
 
-Reader lấy keyId và keyVersion từ envelope rồi resolve chính xác key tương ứng:
+The reader reads `keyId` and `keyVersion` from the envelope and resolves the exact corresponding key:
 
 ~~~java
 byte[] plaintext = decrypt(
@@ -147,11 +147,11 @@ byte[] plaintext = decrypt(
         envelope);
 ~~~
 
-Nếu key version không tồn tại, reader phải trả lỗi rõ ràng và fail closed. Không được thử active key thay thế hoặc bỏ qua xác thực GCM. Nếu ciphertext bị sửa, Cipher.doFinal sẽ phát hiện tag không hợp lệ và không được trả plaintext cho nghiệp vụ.
+If the key version does not exist, the reader must return a clear error and fail closed. Do not try the active key as a fallback or bypass GCM verification. If the ciphertext is modified, `Cipher.doFinal` will detect an invalid tag and must not return plaintext to business logic.
 
-## 9. Tạo version 2 và chuyển writer
+## 9. Creating Version 2 and Switching the Writer
 
-Tạo key mới, phân phối tới các reader và chỉ sau đó mới kích hoạt làm write key:
+Create a new key, distribute it to readers, and only then activate it as the write key:
 
 ~~~java
 KeyRef v2 = new KeyRef("orders-data-aes", 2);
@@ -159,32 +159,32 @@ ring.add(v2, generateAesKey());
 ring.activateForWrite(v2);
 ~~~
 
-Từ thời điểm cutover, mọi lần gọi encrypt sẽ ghi keyVersion=2. Reader vẫn giữ version 1 để đọc dữ liệu cũ. Việc đổi active write key không tự động migrate ciphertext đã lưu.
+From cutover onward, all `encrypt` calls will record `keyVersion=2`. Readers still retain version 1 to read legacy data. Changing the active write key does not automatically migrate stored ciphertexts.
 
-Trong triển khai nhiều instance, không switch writer trước khi tất cả reader hỗ trợ version mới và đã nhận key v2. Nếu instance cũ không biết version 2, nó có thể không đọc được dữ liệu mới do instance khác tạo ra.
+In multi-instance deployments, do not switch the writer before all readers support the new version and have received key v2. If an older instance does not know version 2, it may fail to read new data created by other instances.
 
-## 10. Migrate dữ liệu cũ
+## 10. Migrating Legacy Data
 
-Migration đọc từng record bằng key version ghi trong envelope, mã hóa lại bằng active write key rồi cập nhật record. Không tạo plaintext file trung gian.
+Migration reads each record using the key version written in its envelope, re-encrypts with the active write key, and updates the record. Do not create intermediate plaintext files.
 
-Quy trình:
+Workflow:
 
-1. Lấy một batch có giới hạn.
-2. Đọc record và version hiện tại.
-3. Decrypt bằng key version cũ được metadata chỉ định.
-4. Encrypt plaintext bằng active write key.
-5. Ghi envelope mới bằng conditional update/CAS.
-6. Xác minh version và khả năng decrypt.
-7. Ghi metric/audit cho thành công, bỏ qua hoặc lỗi.
-8. Tiếp tục batch tiếp theo theo giới hạn tải.
+1. Fetch a bounded batch.
+2. Read the record and current version.
+3. Decrypt using the old key version specified by metadata.
+4. Encrypt the plaintext using the active write key.
+5. Write the new envelope using conditional update/CAS.
+6. Verify the version and decryptability.
+7. Record metrics/audits for succeeded, skipped, or failed items.
+8. Continue to the next batch within load limits.
 
-Nếu record đã được ứng dụng cập nhật đồng thời, migration phải phát hiện conflict và đọc lại record mới nhất. Không ghi đè một bản ghi mới bằng plaintext cũ vừa đọc.
+If the record has been concurrently updated by the application, migration must detect the conflict and re-read the latest record. Do not overwrite a newer record with stale plaintext just read.
 
-## 11. Kiểm soát đồng thời và idempotency
+## 11. Concurrency Control and Idempotency
 
-Giả sử worker migration đọc record version 1. Trong lúc worker đang decrypt, request người dùng cập nhật record và writer đã mã hóa version 2. Nếu worker ghi kết quả cũ mà không kiểm tra, dữ liệu mới có thể bị ghi đè.
+Suppose a migration worker reads a version 1 record. While the worker is decrypting, a user request updates the record and the writer encrypts version 2. If the worker writes its old result without checking, the new data could be overwritten.
 
-Một cách xử lý là optimistic concurrency:
+One way to handle this is optimistic concurrency:
 
 ~~~sql
 UPDATE encrypted_records
@@ -196,13 +196,13 @@ WHERE record_id = :record_id
   AND record_revision = :revision_read;
 ~~~
 
-Nếu số dòng được cập nhật bằng 0, record đã thay đổi; worker bỏ kết quả vừa tạo, đọc lại và quyết định migrate lại. Ghi nhận trạng thái migration theo record/version để job có thể chạy lại an toàn.
+If the updated row count is 0, the record changed; the worker discards the result it just computed, re-reads, and decides whether to re-migrate. Record migration state per record/version so the job can be safely re-run.
 
-Migration phải idempotent: chạy lại không làm hỏng record đã migrate và không tạo plaintext artifact. Dùng checkpoint, batch ID và retry có giới hạn.
+Migration must be idempotent: re-running must not corrupt already-migrated records and must not produce plaintext artifacts. Use checkpoints, batch IDs, and bounded retries.
 
-## 12. Chương trình Java hoàn chỉnh
+## 12. Complete Java Program
 
-Chương trình sau minh họa key ring hai version, AES-GCM, AAD, write-new/read-old, migration và kiểm tra tampering. Key được giữ trong memory để dễ quan sát; chương trình không tạo file keystore hay gọi KMS.
+The following program illustrates a two-version key ring, AES-GCM, AAD, write-new/read-old, migration, and tampering checks. Keys are held in memory for easy observation; the program creates no keystore files and makes no KMS calls.
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -422,14 +422,14 @@ public final class KeyRotationLab {
                 ring, "order-1002", "tenant-a",
                 "total=250000".getBytes(StandardCharsets.UTF_8)));
 
-        // Giữ snapshot để kiểm tra behavior sau retirement trong lab.
+        // Keep a snapshot to verify post-retirement behavior in the lab.
         Envelope oldSnapshot = store.get("order-1001");
 
         KeyRef v2 = new KeyRef("orders-data-aes", 2);
         ring.add(v2, generateAesKey());
         ring.activateForWrite(v2);
 
-        // Reader vẫn đọc ciphertext cũ bằng version 1.
+        // Reader still reads legacy ciphertext using version 1.
         byte[] oldPlaintext = decrypt(
                 ring, "order-1001", "tenant-a", oldSnapshot);
         if (!Arrays.equals(
@@ -438,12 +438,12 @@ public final class KeyRotationLab {
         }
         Arrays.fill(oldPlaintext, (byte) 0);
 
-        // Mọi write mới kể từ cutover đều dùng version 2.
+        // All new writes since cutover use version 2.
         store.put("order-1003", encrypt(
                 ring, "order-1003", "tenant-a",
                 "total=99000".getBytes(StandardCharsets.UTF_8)));
 
-        // Migrate các record còn dùng version cũ.
+        // Migrate records still using the old version.
         for (String recordId : new ArrayList<>(store.keySet())) {
             Envelope current = store.get(recordId);
             if (current.keyVersion() != v2.version()) {
@@ -453,7 +453,7 @@ public final class KeyRotationLab {
             }
         }
 
-        // Xác minh mọi record đang dùng version 2 và đọc được.
+        // Verify all records use version 2 and are readable.
         for (Map.Entry<String, Envelope> entry : store.entrySet()) {
             if (entry.getValue().keyVersion() != v2.version()) {
                 throw new IllegalStateException("Old version remains");
@@ -463,7 +463,7 @@ public final class KeyRotationLab {
             Arrays.fill(value, (byte) 0);
         }
 
-        // Tampering phải làm AES-GCM authentication thất bại.
+        // Tampering must cause AES-GCM authentication to fail.
         Envelope sample = store.get("order-1003");
         byte[] damaged = sample.ciphertext();
         damaged[0] ^= 0x01;
@@ -477,7 +477,7 @@ public final class KeyRotationLab {
             System.out.println("Tampering rejected");
         }
 
-        // Chỉ retire v1 sau khi lab đã migrate mọi record và xác minh xong.
+        // Retire v1 only after the lab has migrated all records and verified.
         ring.retire(v1);
         try {
             decrypt(ring, "order-1001", "tenant-a", oldSnapshot);
@@ -493,7 +493,7 @@ public final class KeyRotationLab {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 Tampering rejected
@@ -503,13 +503,13 @@ Stored records: 3
 All current records use version 2
 ~~~
 
-KeyRing trong ví dụ giữ SecretKey trong heap và retire loại entry khỏi map. Đây chỉ là mô phỏng. Phương thức retire trong lab không tự kiểm tra database, backup, archive hoặc consumer; main chỉ gọi nó sau khi các record mẫu đã migrate. Production phải có retirement gate độc lập dựa trên inventory/dependency scan, retention và approval. Thay key ring bằng adapter KMS/HSM; không export key material về ứng dụng chỉ để tạo key ring trong memory.
+`KeyRing` in the example holds `SecretKey` objects in the heap and `retire` removes the entry from the map. This is only a simulation. The `retire` method in the lab does not automatically check databases, backups, archives, or consumers; `main` calls it only after the sample records have migrated. Production must have an independent retirement gate based on inventory/dependency scans, retention, and approval. Replace the key ring with a KMS/HSM adapter; do not export key material to the application just to build an in-memory key ring.
 
-Ví dụ dùng nonce ngẫu nhiên 96 bit để đơn giản hóa lab. AES-GCM yêu cầu nonce không lặp với cùng key. Production cần thiết kế nonce allocation và giới hạn số lần encrypt trên mỗi key; không coi nonce ngẫu nhiên là nguồn vô hạn cho workload có volume lớn. Phải tham khảo giới hạn và hướng dẫn của cryptographic provider/KMS đang dùng.
+The example uses a random 96-bit nonce to simplify the lab. AES-GCM requires non-repeating nonces under the same key. Production needs a nonce allocation design and encryption count limits per key; do not treat random nonces as an infinite resource for high-volume workloads. Consult the limits and guidance of the cryptographic provider/KMS in use.
 
-## 13. Tại sao phải đưa metadata vào AAD?
+## 13. Why Include Metadata in AAD?
 
-AES-GCM xác thực cả ciphertext và AAD. AAD không được mã hóa nhưng được bảo vệ tính toàn vẹn. Trong lab, AAD chứa:
+AES-GCM authenticates both ciphertext and AAD. AAD is not encrypted but is integrity-protected. In the lab, AAD contains:
 
 - Format version.
 - Record ID.
@@ -518,24 +518,24 @@ AES-GCM xác thực cả ciphertext và AAD. AAD không được mã hóa nhưng
 - Algorithm/profile.
 - Key version.
 
-Nếu attacker thay keyVersion=1 thành 2, hoặc copy envelope từ tenant A sang tenant B, AAD tính lại sẽ khác và GCM tag không hợp lệ. Cần dùng encoding có cấu trúc, ví dụ field length-prefix như DataOutputStream trong lab; tránh ghép chuỗi bằng delimiter có thể xuất hiện trong dữ liệu.
+If an attacker changes `keyVersion=1` to `2`, or copies an envelope from tenant A to tenant B, the recomputed AAD will differ and the GCM tag will be invalid. Use structured encoding, such as length-prefixed fields like `DataOutputStream` in the lab; avoid concatenating strings with a delimiter that could appear in the data.
 
-Metadata vẫn cần được kiểm soát ở tầng storage và API. AAD bảo vệ việc giải mã phát hiện thay đổi, nhưng không ngăn attacker xóa record, replay một record hợp lệ hoặc sửa các field không được đưa vào AAD.
+Metadata still needs to be controlled at the storage and API layers. AAD ensures decryption detects modifications, but it does not prevent an attacker from deleting a record, replaying a valid record, or modifying fields not included in AAD.
 
-## 14. Quy trình rollout nhiều instance
+## 14. Multi-Instance Rollout Sequence
 
-Không triển khai rotation bằng cách đổi config writer trên tất cả instance cùng lúc mà không kiểm soát reader compatibility. Trình tự an toàn:
+Do not roll out rotation by changing writer config across all instances simultaneously without controlling reader compatibility. Safe sequence:
 
-1. **Expand reader:** phát hành phiên bản ứng dụng có thể đọc version 1 và version 2; writer vẫn dùng version 1.
-2. **Provision v2:** tạo key version 2 trong KMS/HSM và cấp quyền đọc cần thiết cho các workload.
-3. **Verify readiness:** xác nhận mọi instance cần thiết đã nhận metadata/key reference v2 và đọc thử ciphertext test.
-4. **Switch writer:** đổi active write version sang v2 bằng một control plane có audit.
-5. **Observe:** kiểm tra mọi write mới mang version 2; phát hiện instance cũ còn ghi version 1.
-6. **Migrate:** re-encrypt dữ liệu cũ theo batch và conditional update.
-7. **Verify dependencies:** kiểm tra database, cache, queue, archive, replica, backup và offline export.
-8. **Restrict old key:** chuyển v1 sang decrypt-only hoặc policy tương đương khi không còn writer hợp lệ.
-9. **Retire:** chỉ loại v1 khỏi read path sau khi retention và recovery dependency đã hết.
-10. **Destroy:** thực hiện destruction theo quy trình riêng, có approval và audit.
+1. **Expand reader:** deploy an application version that can read both version 1 and version 2; writers still use version 1.
+2. **Provision v2:** create key version 2 in the KMS/HSM and grant the necessary read permissions to workloads.
+3. **Verify readiness:** confirm all necessary instances have received the v2 metadata/key reference and test-decrypt sample ciphertexts.
+4. **Switch writer:** change the active write version to v2 via an audited control plane.
+5. **Observe:** verify all new writes carry version 2; detect stale instances still writing version 1.
+6. **Migrate:** re-encrypt legacy data in batches using conditional updates.
+7. **Verify dependencies:** check databases, caches, queues, archives, replicas, backups, and offline exports.
+8. **Restrict old key:** transition v1 to decrypt-only or equivalent policy once no valid writers remain.
+9. **Retire:** remove v1 from the read path only after retention and recovery dependencies expire.
+10. **Destroy:** execute destruction through a separate workflow with approval and auditing.
 
 ~~~mermaid
 sequenceDiagram
@@ -555,229 +555,229 @@ sequenceDiagram
     App->>Ring: Restrict/retire v1 after approval
 ~~~
 
-## 15. Migration lazy và migration batch
+## 15. Lazy Migration vs. Batch Migration
 
-Có hai cách migrate:
+There are two migration approaches:
 
-| Cách | Cách làm | Ưu điểm | Rủi ro/cần kiểm soát |
+| Approach | How it works | Advantages | Risks / controls needed |
 |---|---|---|---|
-| Lazy migration | Khi đọc record cũ, re-encrypt và ghi version mới | Phân bổ tải theo traffic tự nhiên | Record ít truy cập có thể giữ key cũ rất lâu |
-| Batch migration | Worker quét toàn bộ record theo batch | Có tiến độ và coverage đo được | Tạo tải lớn, cần concurrency control và checkpoint |
+| Lazy migration | When reading an old record, re-encrypt and write the new version | Spreads load with natural traffic | Rarely accessed records can keep old keys for a very long time |
+| Batch migration | Workers scan all records in batches | Measurable progress and coverage | Creates heavy load; requires concurrency control and checkpointing |
 
-Có thể kết hợp: lazy migration cho record thường truy cập và batch migration cho phần còn lại. Cần có deadline rõ cho việc loại bỏ version cũ; nếu không, read-old có thể tồn tại vô hạn.
+They can be combined: lazy migration for frequently accessed records and batch migration for the remainder. A clear deadline is needed for retiring the old version; otherwise, read-old can persist indefinitely.
 
-## 16. Theo dõi tiến độ migration
+## 16. Monitoring Migration Progress
 
-Các metric hữu ích:
+Useful metrics:
 
-- Tổng số record theo key version.
-- Số record đã migrate, còn lại, lỗi và conflict.
-- Tỷ lệ write mới dùng active version.
-- Số instance còn cấu hình writer cũ.
-- Batch duration, throughput và retry count.
-- Decrypt failure, authentication failure và missing-key error.
-- Số backup/archive còn tham chiếu version cũ.
-- Tuổi của ciphertext cũ nhất.
+- Total records by key version.
+- Number of migrated, remaining, failed, and conflicted records.
+- Percentage of new writes using the active version.
+- Number of instances still configured with the old writer.
+- Batch duration, throughput, and retry count.
+- Decryption failures, authentication failures, and missing-key errors.
+- Number of backups/archives still referencing the old version.
+- Age of the oldest ciphertext.
 
-Ví dụ báo cáo:
+Example report:
 
-| Key version | Record count | Trạng thái |
+| Key version | Record count | Status |
 |---|---:|---|
-| v1 | 1,200 | Đang migrate |
+| v1 | 1,200 | Migrating |
 | v2 | 98,800 | Active write/read |
-| Unknown | 0 | Không được phép |
+| Unknown | 0 | Disallowed |
 
-Không suy ra đã migrate hết chỉ từ số record trong database chính. Cần tính cả replica, object storage, event queue, export, backup và bản sao offline thuộc phạm vi retention.
+Do not infer complete migration solely from record counts in the primary database. Include replicas, object storage, event queues, exports, backups, and offline copies within retention scope.
 
-## 17. Xử lý lỗi trong migration
+## 17. Error Handling During Migration
 
-Phân loại lỗi để quyết định retry:
+Classify errors to determine retry behavior:
 
-| Lỗi | Cách xử lý |
+| Error | Handling |
 |---|---|
-| KMS timeout/5xx | Retry bounded với backoff và jitter |
-| Throttling | Giảm concurrency, tôn trọng retry-after nếu có |
-| AccessDenied | Dừng batch liên quan, sửa quyền qua change process |
-| Key version missing | Không thể migrate; điều tra inventory/recovery |
-| GCM tag invalid | Cách ly record, điều tra corruption/tampering |
-| CAS conflict | Đọc lại record mới và đánh giá lại |
-| Storage unavailable | Giữ nguyên bản cũ, retry khi phục hồi |
-| Invalid metadata | Quarantine, không đoán key version |
+| KMS timeout/5xx | Bounded retry with backoff and jitter |
+| Throttling | Reduce concurrency; honor `Retry-After` if present |
+| AccessDenied | Halt affected batch; fix permissions via change process |
+| Key version missing | Cannot migrate; investigate inventory/recovery |
+| GCM tag invalid | Quarantine record; investigate corruption/tampering |
+| CAS conflict | Re-read newer record and re-evaluate |
+| Storage unavailable | Keep old copy intact; retry upon recovery |
+| Invalid metadata | Quarantine; do not guess key version |
 
-Không xóa ciphertext cũ trước khi ciphertext mới được ghi bền vững và xác minh. Nếu migrate thất bại giữa chừng, record cũ vẫn phải đọc được.
+Do not delete old ciphertext before the new ciphertext is durably written and verified. If migration fails midway, the old record must remain readable.
 
-## 18. Rollback và cutover
+## 18. Rollback and Cutover
 
-Trước khi migrate dữ liệu, có thể rollback writer về v1 nếu v1 vẫn được phép encrypt và chưa có incident compromise. Sau khi đã ghi v2, reader dual-read vẫn có thể đọc cả hai version.
+Before migrating data, the writer can be rolled back to v1 if v1 is still allowed to encrypt and no compromise incident has occurred. Once v2 has been written, dual-read readers can still read both versions.
 
-Rollback plan cần trả lời:
+A rollback plan must answer:
 
-- Có thể bật lại writer v1 trong bao lâu?
-- Version v1 có còn được phép encrypt theo policy không?
-- Reader hiện tại có đọc được cả v1 và v2 không?
-- Record đã migrate v2 có cần chuyển ngược không? Thường không cần nếu reader vẫn hỗ trợ v2.
-- Có change log và audit cho active write key không?
+- How long can writer v1 be re-enabled?
+- Is version v1 still permitted to encrypt under policy?
+- Do current readers read both v1 and v2?
+- Do records already migrated to v2 need to be converted back? Usually not if readers still support v2.
+- Are there change logs and audits for the active write key?
 
-Nếu rotation được kích hoạt do nghi ngờ v1 bị compromise, không rollback writer về v1 chỉ để khôi phục availability. Khi đó, cần incident response và giữ v1 chỉ trong phạm vi cần thiết để xử lý dữ liệu lịch sử theo policy.
+If rotation was triggered due to suspected compromise of v1, do not roll the writer back to v1 merely to restore availability. Instead, follow incident response and keep v1 only as needed to process historical data per policy.
 
-## 19. Retire, revoke và destroy key cũ
+## 19. Retiring, Revoking, and Destroying Old Keys
 
-Ba hành động có ý nghĩa khác nhau:
+These three actions have different meanings:
 
-- **Retire from write:** không còn mã hóa dữ liệu mới bằng version cũ.
-- **Decrypt-only/restricted:** giữ khả năng giải mã dữ liệu lịch sử nhưng chặn operation không cần thiết.
-- **Revoke/disable:** ngăn một số hoặc toàn bộ operation theo policy và backend.
-- **Destroy:** hủy vật liệu khóa theo quy trình; có thể không khôi phục được.
+- **Retire from write:** stop encrypting new data with the old version.
+- **Decrypt-only/restricted:** retain the ability to decrypt historical data while blocking unnecessary operations.
+- **Revoke/disable:** prevent some or all operations per policy and backend.
+- **Destroy:** destroy key material per workflow; may be irreversible.
 
-Trước khi destroy v1, xác nhận:
+Before destroying v1, confirm:
 
-- Không còn record hiện hành tham chiếu v1.
-- Không còn backup, archive hoặc snapshot cần v1 để restore.
-- Không còn replica, queue hoặc consumer offline chứa ciphertext v1.
-- Recovery test với v2 đã đạt.
-- Retention/legal hold đã được đáp ứng.
-- Owner và approver chấp thuận destruction.
-- Audit evidence và inventory được cập nhật.
+- No current records reference v1.
+- No backups, archives, or snapshots require v1 to restore.
+- No replicas, queues, or offline consumers hold v1 ciphertext.
+- Recovery tests with v2 have passed.
+- Retention/legal holds have been satisfied.
+- Owner and approver approve destruction.
+- Audit evidence and inventory are updated.
 
-Không đồng nhất “không thấy record trong database chính” với “key không còn cần thiết”. Key destruction là quyết định lifecycle riêng và có thể ảnh hưởng không thể đảo ngược tới khả năng đọc dữ liệu.
+Do not equate "no records visible in the primary database" with "key is no longer needed." Key destruction is a distinct lifecycle decision that can irreversibly affect data readability.
 
-## 20. Phân biệt rotation DEK và rotation KEK
+## 20. Distinguishing DEK Rotation from KEK Rotation
 
-Write-new/read-old trong lab áp dụng trực tiếp cho key mã hóa dữ liệu (DEK hoặc data-encryption key). Nếu xoay key-encryption key (KEK) trong envelope encryption, quy trình thường khác:
+Write-new/read-old in this lab applies directly to data-encryption keys (DEKs). When rotating a key-encryption key (KEK) in envelope encryption, the process usually differs:
 
-| Rotation | Dữ liệu cần thay đổi | Công việc |
+| Rotation | Data that changes | Work required |
 |---|---|---|
-| DEK rotation | Ciphertext dữ liệu | Decrypt bằng DEK cũ, encrypt bằng DEK mới |
-| KEK rotation | Wrapped DEK | Unwrap DEK bằng KEK cũ, wrap DEK bằng KEK mới |
-| Signing key rotation | Key tạo chữ ký | Ký mới bằng private key mới; giữ public key/certificate cũ để verify chữ ký lịch sử theo policy |
-| TLS key/certificate rotation | Identity trình trong handshake | Phát hành và rollout certificate/key mới; giữ overlap trust có kiểm soát |
+| DEK rotation | Data ciphertext | Decrypt with old DEK, encrypt with new DEK |
+| KEK rotation | Wrapped DEK | Unwrap DEK with old KEK, wrap DEK with new KEK |
+| Signing key rotation | Key creating signatures | Sign new items with new private key; retain old public key/certificate to verify historical signatures per policy |
+| TLS key/certificate rotation | Identity presented in handshake | Issue and roll out new certificate/key; maintain controlled trust overlap |
 
-Khi chỉ rotate KEK, ciphertext dữ liệu có thể giữ nguyên nếu DEK không thay đổi và wrapped DEK được cập nhật an toàn. Cần cập nhật key ID/version của KEK trong metadata và xác thực metadata đó bằng AAD hoặc cơ chế integrity phù hợp.
+When rotating only a KEK, data ciphertext can remain unchanged if the DEK does not change and the wrapped DEK is updated safely. Update the KEK key ID/version in metadata and authenticate that metadata with AAD or an appropriate integrity mechanism.
 
-## 21. Backup và restore trong thời gian rotation
+## 21. Backup and Restore During Rotation
 
-Backup có thể chứa ciphertext cũ cùng wrapped DEK hoặc key reference cũ. Vì vậy:
+Backups may contain old ciphertexts alongside old wrapped DEKs or key references. Therefore:
 
-- Ghi nhận key version mà mỗi backup phụ thuộc.
-- Giữ key cũ ít nhất đến khi backup hết retention hoặc đã rewrap/migrate.
-- Test restore từ backup được tạo trước rotation.
-- Test restore từ backup được tạo trong giai đoạn dual-read.
-- Test restore từ backup sau cutover.
-- Không xóa KEK/DEK cũ khi bản backup hợp lệ còn cần.
-- Lưu audit của restore và key version được sử dụng.
+- Record which key versions each backup depends on.
+- Keep old keys at least until backups expire retention or are rewrapped/migrated.
+- Test restoring from backups taken before rotation.
+- Test restoring from backups taken during the dual-read phase.
+- Test restoring from backups taken after cutover.
+- Do not delete old KEKs/DEKs while valid backups still need them.
+- Record audits of restores and the key versions used.
 
-Một backup không thể giải mã sau khi key cũ bị destroy là một dạng mất dữ liệu, dù file backup vẫn tồn tại.
+A backup that cannot be decrypted after an old key is destroyed is a form of data loss, even if the backup file still exists.
 
-## 22. Kiểm thử bảo mật và tính đúng đắn
+## 22. Security and Correctness Testing
 
-Thực hiện các test sau trong môi trường lab:
+Execute the following tests in the lab environment:
 
-| Test | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| Encrypt khi active v1 | Envelope ghi v1 |
-| Activate v2 rồi encrypt | Envelope mới ghi v2 |
-| Decrypt envelope v1 sau cutover | Đọc thành công bằng v1 |
-| Decrypt envelope v2 | Đọc thành công bằng v2 |
-| Sửa keyVersion trong metadata | GCM authentication fail |
-| Copy envelope sang tenant khác | AAD mismatch, decrypt fail |
-| Sửa ciphertext/nonce | Authentication fail |
-| Key version không tồn tại | Fail closed, không thử key khác |
-| Migrate record v1 | Record mới dùng v2, plaintext không đổi |
-| Chạy migration lần hai | Không làm hỏng record đã migrate |
-| Concurrent update trong migration | CAS conflict, không ghi đè dữ liệu mới |
-| Retire v1 khi còn record v1 | Gate/policy phải chặn retirement |
-| Restore backup cũ | Đọc được bằng key version còn được giữ |
+| Encrypt when v1 is active | Envelope records v1 |
+| Activate v2 then encrypt | New envelope records v2 |
+| Decrypt v1 envelope after cutover | Reads successfully using v1 |
+| Decrypt v2 envelope | Reads successfully using v2 |
+| Modify `keyVersion` in metadata | GCM authentication fails |
+| Copy envelope to another tenant | AAD mismatch; decrypt fails |
+| Modify ciphertext/nonce | Authentication fails |
+| Non-existent key version | Fail closed; do not try other keys |
+| Migrate v1 record | New record uses v2; plaintext unchanged |
+| Run migration a second time | Does not corrupt already-migrated record |
+| Concurrent update during migration | CAS conflict; does not overwrite newer data |
+| Retire v1 while v1 records exist | Gate/policy must block retirement |
+| Restore old backup | Readable using retained key version |
 
-Kiểm tra cả dữ liệu plaintext sau khi decrypt, metadata, audit event và trạng thái record. Không chỉ kiểm tra keyVersion == 2.
+Check the decrypted plaintext, metadata, audit events, and record state—not just `keyVersion == 2`.
 
-## 23. Bài tập thực hành
+## 23. Hands-On Tasks
 
-Hãy hoàn thành theo thứ tự:
+Complete in order:
 
-1. Chạy chương trình Java hoàn chỉnh và xác nhận output.
-2. Thêm record order-1004 khi active write key là v1.
-3. Tạo v2, kích hoạt v2 và ghi thêm order-1005.
-4. Chứng minh reader đọc được cả record v1 và v2.
-5. Viết hàm batch migration có checkpoint cho tất cả record v1.
-6. Thêm kiểm tra CAS hoặc revision để tránh ghi đè update đồng thời.
-7. Thử sửa keyVersion, tenantId và ciphertext; xác nhận decrypt bị từ chối.
-8. Thử retire v1 khi còn record v1 và thiết kế gate ngăn hành động.
-9. Mô phỏng backup còn tham chiếu v1; chứng minh retirement bị trì hoãn.
-10. Sau khi tất cả dependency được xử lý, retire v1 và kiểm tra reader fail closed với envelope cũ.
+1. Run the complete Java program and verify the output.
+2. Add record `order-1004` while the active write key is v1.
+3. Create v2, activate v2, and write `order-1005`.
+4. Prove the reader can read both v1 and v2 records.
+5. Write a batch migration function with checkpointing for all v1 records.
+6. Add a CAS or revision check to avoid overwriting concurrent updates.
+7. Try modifying `keyVersion`, `tenantId`, and ciphertext; confirm decryption is rejected.
+8. Try retiring v1 while v1 records remain and design a gate that blocks the action.
+9. Simulate a backup still referencing v1; demonstrate that retirement is deferred.
+10. After all dependencies are handled, retire v1 and verify the reader fails closed on the old envelope.
 
-## 24. Câu hỏi tự đánh giá
+## 24. Self-Assessment Questions
 
-1. Vì sao phải triển khai dual-read trước khi switch writer?
-2. Tại sao không thử tất cả key version nếu decrypt bằng key được metadata chỉ định thất bại?
-3. AAD bảo vệ những metadata nào và không bảo vệ điều gì?
-4. Điều gì xảy ra nếu worker migration ghi đè một record được cập nhật đồng thời?
-5. Khi nào có thể retire key cũ nhưng vẫn giữ nó cho decrypt?
-6. Vì sao backup cũ có thể ngăn việc destroy key?
-7. Khi rotate KEK, tại sao thường chỉ cần rewrap DEK?
-8. Nếu v1 bị compromise, điều gì thay đổi trong rollback plan?
+1. Why must dual-read be deployed before switching the writer?
+2. Why not try all key versions if decryption with the metadata-specified key fails?
+3. Which metadata does AAD protect and what does it not protect?
+4. What happens if a migration worker overwrites a concurrently updated record?
+5. When can an old key be retired from writing while still kept for decryption?
+6. Why can an old backup prevent destroying a key?
+7. When rotating a KEK, why is it usually only necessary to rewrap the DEK?
+8. If v1 is compromised, what changes in the rollback plan?
 
-## 25. Checklist hoàn thành rotation
+## 25. Rotation Completion Checklist
 
-Trước khi đóng change:
+Before closing the change:
 
-- [ ] Reader hỗ trợ version cũ và mới đã được triển khai.
-- [ ] Key version mới đã được tạo trong backend được phê duyệt.
-- [ ] Key ID/version và policy đã được ghi vào inventory.
-- [ ] Mọi writer đã chuyển sang version mới.
-- [ ] Không còn writer cũ ghi version cũ.
-- [ ] Ciphertext mới có metadata và AAD đúng.
-- [ ] Migration có checkpoint, retry bounded và concurrency control.
-- [ ] Record migrate được xác minh bằng decrypt.
-- [ ] Không có plaintext key/data trung gian bị ghi ra disk hoặc log.
-- [ ] Backup, archive, replica và consumer offline đã được kiểm kê.
-- [ ] Restore test cho dữ liệu trước và sau rotation đã đạt.
-- [ ] Key cũ được chuyển sang trạng thái phù hợp và có owner.
-- [ ] Destruction chỉ diễn ra sau approval và hết dependency.
-- [ ] Audit ghi active version change, migration, retire và destroy.
-- [ ] Có rollback/incident plan nếu rotation gây lỗi.
+- [ ] Reader supporting old and new versions is deployed.
+- [ ] New key version is created in an approved backend.
+- [ ] Key ID/version and policy are recorded in inventory.
+- [ ] All writers have switched to the new version.
+- [ ] No old writers remain writing the old version.
+- [ ] New ciphertexts have proper metadata and AAD.
+- [ ] Migration has checkpointing, bounded retries, and concurrency control.
+- [ ] Migrated records are verified by decryption.
+- [ ] No intermediate plaintext keys/data are written to disk or logs.
+- [ ] Backups, archives, replicas, and offline consumers have been inventoried.
+- [ ] Restore tests for pre- and post-rotation data passed.
+- [ ] Old key is transitioned to an appropriate state with an assigned owner.
+- [ ] Destruction occurs only after approval and zero remaining dependencies.
+- [ ] Audits record active version change, migration, retirement, and destruction.
+- [ ] Rollback/incident plan exists if rotation causes errors.
 
-## 26. Các lỗi thiết kế thường gặp
+## 26. Common Design Pitfalls
 
-- Switch writer trước khi reader mới được triển khai đầy đủ.
-- Chỉ lưu alias mà không lưu version bất biến.
-- Thử decrypt lần lượt mọi key khi metadata sai.
-- Dùng một nonce GCM lặp lại với cùng key.
-- Không đưa record/tenant/key version vào AAD.
-- Migrate không có CAS và làm mất update mới.
-- Xóa key cũ ngay sau cutover dù backup còn phụ thuộc.
-- Đánh dấu migration hoàn tất chỉ dựa trên số batch đã chạy.
-- Giữ read-old vô thời hạn và không có deadline retire.
-- Dùng plaintext key trong ứng dụng production thay cho KMS/HSM.
-- Không kiểm tra audit và inventory sau rotation.
-- Rollback về key đã bị nghi compromise.
+- Switching the writer before new readers are fully deployed.
+- Storing only an alias without an immutable version.
+- Trying every key sequentially when metadata is wrong.
+- Reusing a GCM nonce with the same key.
+- Not including record/tenant/key version in AAD.
+- Migrating without CAS and losing newer updates.
+- Deleting the old key right after cutover while backups still depend on it.
+- Marking migration complete solely based on the number of batches run.
+- Keeping read-old indefinitely with no retirement deadline.
+- Using plaintext keys in production applications instead of a KMS/HSM.
+- Failing to check audits and inventory after rotation.
+- Rolling back to a key suspected of compromise.
 
-## 27. Kết nối với KMS/HSM trong production
+## 27. Connecting to KMS/HSM in Production
 
-Khi chuyển từ lab sang production:
+When moving from lab to production:
 
-- KeyRing.add tương ứng với tạo/import key version hoặc đăng ký key reference trong KMS/HSM.
-- activateForWrite tương ứng với cập nhật active key version trong control plane/configuration có audit.
-- require tương ứng với resolve key ID/version và kiểm tra quyền operation.
-- encrypt/decrypt gọi KMS data plane hoặc dùng DEK được KMS cấp trong envelope encryption.
-- retire tương ứng với policy chuyển key cũ sang decrypt-only/disabled theo lifecycle.
-- destroy là workflow riêng, có approval, retention check và audit.
+- `KeyRing.add` corresponds to creating/importing a key version or registering a key reference in the KMS/HSM.
+- `activateForWrite` corresponds to updating the active key version in an audited control plane/configuration.
+- `require` corresponds to resolving key ID/version and checking operation permissions.
+- `encrypt`/`decrypt` call the KMS data plane or use KMS-issued DEKs in envelope encryption.
+- `retire` corresponds to a lifecycle policy transitioning the old key to decrypt-only/disabled.
+- `destroy` is a separate workflow with approval, retention checks, and auditing.
 
-Không lưu key bytes vào Java map trong production. Nếu dùng envelope encryption, ứng dụng có thể nhận plaintext DEK tạm thời từ KMS để mã hóa dữ liệu; DEK phải được giữ trong memory trong thời gian cần thiết, được xóa best effort và không ghi vào log/disk.
+Do not store key bytes in a Java map in production. If using envelope encryption, the application may temporarily hold a plaintext DEK from KMS to encrypt data; the DEK should be kept in memory only as long as necessary, cleared on a best-effort basis, and never written to logs/disk.
 
-## 28. Báo cáo kết quả lab
+## 28. Lab Completion Report
 
-Một báo cáo hoàn thành nên ghi:
+A completion report should document:
 
-| Hạng mục | Bằng chứng |
+| Item | Evidence |
 |---|---|
-| Active write version | Metadata của record mới sau cutover |
-| Dual-read | Decrypt thành công record v1 và v2 |
-| Migration coverage | Số record theo version trước/sau |
-| Integrity | Test tampering và AAD mismatch bị từ chối |
-| Concurrency | CAS conflict không ghi đè dữ liệu mới |
-| Backup dependency | Danh sách backup/version còn cần key cũ |
-| Retirement gate | Bằng chứng không còn dependency trước retire |
-| Audit | Event tạo v2, switch writer, migration và retire |
-| Recovery | Restore test cho dữ liệu cũ và mới |
+| Active write version | Metadata of new records after cutover |
+| Dual-read | Successful decryption of v1 and v2 records |
+| Migration coverage | Record counts by version before/after |
+| Integrity | Tampering and AAD mismatch tests rejected |
+| Concurrency | CAS conflict prevents overwriting newer data |
+| Backup dependency | List of backups/versions still needing old key |
+| Retirement gate | Evidence of zero dependencies before retirement |
+| Audit | Events for v2 creation, writer switch, migration, and retirement |
+| Recovery | Restore tests for old and new data |
 
-Write-new/read-old là một chiến lược chuyển đổi theo version, không phải chỉ thay một alias trong cấu hình. Reader phải hiểu version cũ và mới trước khi writer chuyển sang version mới; dữ liệu cũ cần được migrate có kiểm soát; metadata phải được xác thực; và key cũ chỉ được retire/destroy sau khi mọi record, backup và consumer đã được xử lý. Khi thực hiện đúng thứ tự, hệ thống duy trì khả năng đọc trong lúc rotation diễn ra mà vẫn có lộ trình rõ ràng để loại bỏ key version cũ.
+Write-new/read-old is a version-based transition strategy, not merely changing an alias in configuration. Readers must understand old and new versions before writers switch to the new version; legacy data needs controlled migration; metadata must be authenticated; and old keys must only be retired/destroyed after all records, backups, and consumers are handled. When executed in the right order, the system preserves readability during rotation while maintaining a clear path to phase out old key versions.

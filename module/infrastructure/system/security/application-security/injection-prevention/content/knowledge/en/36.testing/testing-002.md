@@ -1,31 +1,31 @@
 # Integration query test
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **integration query test** là kiểm thử đường đi thực từ repository/query builder qua **driver/ORM → database/search engine → kết quả hoặc lỗi**, thay vì chỉ kiểm một chuỗi SQL được tạo ra bằng mock.
-- Thiết kế test chứng minh **dữ liệu không tin cậy vẫn là giá trị dữ liệu** khi chạy query; dấu nháy, dấu phân cách, ký tự Unicode, khoảng trắng, toán tử hoặc JSON object không được tự trở thành cú pháp thực thi.
-- Kiểm thử **parameter binding**, mapping danh sách/sort/filter/identifiers, **NoSQL operator allowlist**, SQL transactions, stored procedures, ORM raw queries và đường đi qua API/GraphQL.
-- Kiểm tra **authorization trong query** với tenant, owner, ACL, field projection, action, nested relation, bulk update/delete, cursor pagination và cache.
-- Xây fixture cô lập, test database có version/schema gần production, role hạn quyền, thiết lập/rollback transaction và kiểm chứng **trạng thái database sau negative tests**.
-- Phân biệt **unit, integration, end-to-end (E2E), property-based, fuzzing** và biết mỗi loại phát hiện điều gì cũng như giới hạn của nó.
-- Đo **semantic correctness** (đúng rows, đúng fields, đúng side effects) bên cạnh **security invariants** (không lộ data, không cho query syntax thay đổi, không ghi ngoài scope).
-- Thiết kế regression tests cho query failures, SQLSTATE, timeout, serialization/deadlock và public error mapping mà không cố khai thác hệ thống production.
-- Tổ chức test suite trong CI với dữ liệu giả, tài nguyên có giới hạn, cleanup, logging không lộ secrets và test matrices đủ bối cảnh.
+- Explain that an **integration query test** tests the real path from repository/query builder through **driver/ORM → database/search engine → result or error**, rather than merely inspecting a mocked SQL string.
+- Design tests proving **untrusted data remains a data value** when executing queries; quotes, delimiters, Unicode characters, whitespace, operators, or JSON objects must never become executable syntax.
+- Test **parameter binding**, list/sort/filter/identifier mappings, **NoSQL operator allowlists**, SQL transactions, stored procedures, ORM raw queries, and paths through API/GraphQL.
+- Verify **authorization in queries** across tenants, owners, ACLs, field projections, actions, nested relations, bulk updates/deletes, cursor pagination, and caches.
+- Build isolated fixtures, test databases with production-like versions/schemas, least-privilege roles, transaction setup/rollback, and verify **database state after negative tests**.
+- Distinguish **unit, integration, end-to-end (E2E), property-based, and fuzz testing**, and know what each catches as well as its limits.
+- Measure **semantic correctness** (right rows, right fields, right side effects) alongside **security invariants** (no data leaks, no query syntax changes, no out-of-scope writes).
+- Design regression tests for query failures, SQLSTATE, timeouts, serialization/deadlocks, and public error mapping without attempting to exploit production systems.
+- Organize test suites in CI with synthetic data, bounded resources, cleanup, secret-free logging, and context-complete test matrices.
 
-Bài thuộc chương **Testing**, trong module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module nghiên cứu injection khi dữ liệu không tin cậy bị diễn giải thành lệnh/truy vấn/cú pháp: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; cách phòng vệ gồm tham số hóa, contextual output encoding, kiểm thử và bảo vệ theo từng sink. Bài này tập trung **kiểm thử tích hợp truy vấn ở backend**, đồng thời chỉ rõ việc một query an toàn trước injection **không tự chứng minh authorization hoặc output handling an toàn**. `SPECIAL_NOTE` của bài được truyền rỗng.
+This lesson belongs to the **Testing** chapter in the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module studies injection when untrusted data is interpreted as commands/queries/syntax: SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection; defenses include parameterization, contextual output encoding, testing, and per-sink protections. This lesson focuses on **backend query integration testing**, while making clear that a query safe against injection **does not by itself prove authorization or output handling is safe**. The `SPECIAL_NOTE` for this lesson is empty.
 
-## 1. Tình huống mở đầu: câu SQL trông đúng nhưng test gì?
+## 1. Opening scenario: the SQL looks right, but what are we testing?
 
-Một API nhận:
+An API receives:
 
 ~~~http
 GET /api/orders?orderId=o_105&sort=NEWEST
-Authorization: Bearer [token-gia]
+Authorization: Bearer [fake-token]
 ~~~
 
-Repository có thể gọi:
+The repository might execute:
 
 ~~~js
 const result = await db.query(
@@ -37,67 +37,67 @@ const result = await db.query(
 );
 ~~~
 
-Một unit test dùng fake driver có thể xác nhận câu SQL chứa `$1`, `$2`, `$3` và mảng parameters đúng thứ tự. Nhưng unit test đó **chưa chứng minh**:
+A unit test using a fake driver can confirm the SQL string contains `$1`, `$2`, `$3` and the parameter array in the right order. However, that unit test **does not yet prove**:
 
-- Driver thực bind và xử lý các giá trị theo kiểu dữ liệu mong muốn.
-- Database schema/index/collation khiến query trả đúng record.
-- Tenant/owner scoping thực sự loại bỏ row ngoài quyền.
-- `ORDER BY` trong các code paths khác không lấy raw input.
-- `NULL`, Unicode, escaped strings và invalid IDs xử lý đúng.
-- Ghi dữ liệu/rollback khi mutation thất bại có đúng không.
-- Error từ database có bị trả nguyên vẹn lên HTTP/GraphQL không.
+- The real driver binds and handles values according to the expected data types.
+- Database schema/indexes/collations cause the query to return the right record.
+- Tenant/owner scoping actually excludes out-of-scope rows.
+- `ORDER BY` in other code paths does not take raw input.
+- `NULL`, Unicode, escaped strings, and invalid IDs are handled properly.
+- Writes/rollbacks behave properly when a mutation fails.
+- Errors from the database are not returned verbatim to HTTP/GraphQL.
 
-**Integration query test** khớp các mảnh này bằng cách chạy một phần hệ thống thật với **database thử nghiệm cô lập**.
+**Integration query tests** tie these pieces together by running a real slice of the system against an **isolated test database**.
 
-## 2. Định nghĩa và phạm vi
+## 2. Definition and scope
 
-Integration query test là bài kiểm thử thực hiện **câu truy vấn qua những thành phần thật có ý nghĩa đối với kết quả**: repository, query builder/ORM, driver, connection, database engine, schema, constraints, indexes hoặc transaction manager.
+An integration query test executes **a query through the real components that matter to the outcome**: repository, query builder/ORM, driver, connection, database engine, schema, constraints, indexes, or transaction manager.
 
-Một ranh giới thường thấy:
+A common boundary:
 
 ~~~mermaid
 flowchart LR
   T["Test runner"] --> C["Repository / service"]
-  C --> Q["Query builder hoặc ORM"]
+  C --> Q["Query builder or ORM"]
   Q --> D["Driver/connection pool"]
-  D --> DB["Database test thật"]
+  D --> DB["Real test database"]
   DB --> R["Rows / affected count / SQLSTATE"]
   R --> A["Assertions: rows + scope + state + error"]
 ~~~
 
-Có thể còn thêm authentication context, cache hoặc API serializer nếu bài test cố ý mở rộng scope. Mỗi test phải ghi rõ **lớp thật và lớp giả**.
+It may also include authentication context, caches, or API serializers if a test intentionally widens scope. Every test must document **which layers are real and which are faked**.
 
-Integration query test **không bắt buộc** chạy qua giao diện trình duyệt. Nếu muốn chứng minh HTTP body và headers an toàn, cần integration ở API boundary hoặc E2E khác.
+Integration query tests **do not have to** run through a browser UI. To prove HTTP bodies and headers are safe, separate API-boundary integration or E2E tests are needed.
 
-## 3. So sánh unit, integration và E2E
+## 3. Comparing unit, integration, and E2E
 
-| Cấp test | Thành phần thật | Phát hiện tốt | Giới hạn |
+| Test level | Real components | Good at catching | Limitations |
 | --- | --- | --- | --- |
-| Unit query-builder | Hàm dựng SQL/filters | Placeholder, allowlist, type guards | Không kiểm DB engine/driver |
-| Repository integration | Repo + driver + DB thật | Bind semantics, scopes, constraints, transactions | Có thể chưa qua auth/HTTP |
-| Service integration | Service + repo + DB | Authz/business flow, mutation state | Có thể mock identity/cache |
-| API integration | Routing/auth/serialization + DB | Actual HTTP errors/status/headers | Có thể chưa qua gateway |
-| E2E/deployment | Gateway + API + DB + UI/client | Cross-layer, proxy/cache/rendering | Chậm, khó cô lập root cause |
-| SAST/static review | Source code | Phát hiện risky concatenation | Không xác nhận runtime behavior |
-| Dynamic/fuzz tests | Inputs có nhiều dạng | Bắt edge cases và parser differences | Không bảo đảm exhaustive coverage |
+| Unit query-builder | SQL/filter construction functions | Placeholders, allowlists, type guards | Does not test DB engine/driver |
+| Repository integration | Repo + driver + real DB | Bind semantics, scopes, constraints, transactions | May bypass auth/HTTP |
+| Service integration | Service + repo + DB | Authz/business flow, mutation state | May mock identity/cache |
+| API integration | Routing/auth/serialization + DB | Actual HTTP errors/status/headers | May bypass gateway |
+| E2E/deployment | Gateway + API + DB + UI/client | Cross-layer, proxy/cache/rendering | Slow, hard to isolate root cause |
+| SAST/static review | Source code | Detecting risky concatenation | Does not verify runtime behavior |
+| Dynamic/fuzz tests | Varied input shapes | Edge cases and parser differences | Does not guarantee exhaustive coverage |
 
-**Không thay toàn bộ integration tests bằng mocks**, cũng không ép mọi edge case chạy qua E2E. Dùng nhiều cấp test để vừa chạy nhanh vừa có bằng chứng thực tại query boundary.
+**Do not replace all integration tests with mocks**, and do not force every edge case through E2E. Use multiple test levels to stay fast while retaining real evidence at the query boundary.
 
-## 4. Hai bất biến cần kiểm: injection và authorization
+## 4. Two invariants to test: injection and authorization
 
-**Bất biến A — data không đổi thành syntax.** Với cùng một query template, thay đổi giá trị dữ liệu không được biến nó thành SQL keyword, operator, identifier, statement mới hoặc NoSQL operator ngoài ý định.
+**Invariant A — data does not turn into syntax.** For the same query template, changing data values must never turn them into SQL keywords, operators, identifiers, new statements, or unintended NoSQL operators.
 
-**Bất biến B — chỉ chạm đúng scope.** Dù query được bind chuẩn, caller cũng không được đọc/ghi ngoài tenant, owner, role hoặc action được cấp.
+**Invariant B — touch only the authorized scope.** Even when a query is properly bound, the caller must not read or write outside their granted tenant, owner, role, or action.
 
-Ví dụ câu query này không có interpolation nguy hiểm vào SQL value:
+For example, this query has no dangerous interpolation into a SQL value:
 
 ~~~sql
 SELECT id, total_cents FROM orders WHERE id = $1;
 ~~~
 
-Nhưng nó vẫn có thể gây **BOLA/IDOR** khi `id` thuộc tenant khác.
+Yet it can still cause **BOLA/IDOR** when `id` belongs to a different tenant.
 
-Một truy vấn tốt hơn trong mô hình người dùng chỉ được xem đơn của mình:
+A better query in a model where users may only view their own orders:
 
 ~~~sql
 SELECT id, total_cents
@@ -107,42 +107,42 @@ WHERE id = $1
   AND owner_id = $3;
 ~~~
 
-Trong integration tests, cần cả **positive case** (owner đọc được) và **negative case** (cùng tenant/khác owner, khác tenant đều không đọc được).
+Integration tests need both **positive cases** (owner can read) and **negative cases** (same tenant/different owner, different tenant cannot read).
 
-## 5. Thiết lập test environment đúng
+## 5. Setting up the right test environment
 
-Một môi trường integration query test nên có:
+An integration query test environment should have:
 
-- **Database riêng**, không trỏ vào production hoặc shared development database.
-- Cùng DB vendor và version tương thích production, nếu test nhằm phát hiện SQL dialect, RLS, indexing và transaction behavior.
-- Schema được tạo từ migrations/DDL đã biết; **không suy kết quả qua mock memory database** nếu production chạy engine khác.
-- Connection role có grants gần production; test quyền DB role khác với migration/admin role.
-- Seed data giả với tenant A/B, user A1/A2/B1, records authorized/unauthorized, null/empty/extreme cases.
-- Transaction/fixture cleanup có thể lặp lại; không test phụ thuộc thứ tự.
-- Secrets của test environment riêng, tối thiểu hóa quyền; không dùng dữ liệu khách hàng thật.
-- Timeout, connection limits và resource budgets cho test runner.
-- Logs không tự dump raw SQL params/PII khi một negative assertion thất bại.
+- A **dedicated database**, never pointing at production or a shared development database.
+- The same DB vendor and compatible version as production, if tests aim to catch SQL dialect, RLS, indexing, and transaction behavior.
+- A schema built from known migrations/DDL; **do not extrapolate results from an in-memory mock database** if production runs a different engine.
+- A connection role with production-like grants; test DB role privileges separately from the migration/admin role.
+- Synthetic seed data with tenant A/B, users A1/A2/B1, authorized/unauthorized records, and null/empty/extreme cases.
+- Repeatable transaction/fixture cleanup; no order-dependent tests.
+- Dedicated test environment secrets with least privilege; never use real customer data.
+- Timeouts, connection limits, and resource budgets for the test runner.
+- Logs that do not automatically dump raw SQL params/PII when a negative assertion fails.
 
-Không dùng endpoint production như môi trường “thử SQL injection”. Bài hướng dẫn **kiểm chứng trên hệ thống được phép** bằng fixture có kiểm soát.
+Never use a production endpoint as a place to "test SQL injection." This lesson teaches **authorized verification** using controlled fixtures.
 
-## 6. Ranh giới giữa fixture schema và schema production
+## 6. Boundary between fixture schemas and production schemas
 
-Một test suite có thể pass trên SQLite in-memory nhưng fail trên PostgreSQL vì:
+A test suite can pass on in-memory SQLite yet fail on PostgreSQL because:
 
-- Placeholder syntax khác (`?`, `$1`, `%s`).
-- Collation/case sensitivity, Unicode comparison khác.
-- JSON/array operators và type casting khác.
-- Transactions, isolation, sequences, locks khác.
-- `RETURNING`, `ON CONFLICT`, RLS, extensions, time zones khác.
-- Foreign keys và SQL constraint semantics không tương đồng.
+- Placeholder syntax differs (`?`, `$1`, `%s`).
+- Collation/case sensitivity and Unicode comparisons differ.
+- JSON/array operators and type casting differ.
+- Transactions, isolation, sequences, and locks differ.
+- `RETURNING`, `ON CONFLICT`, RLS, extensions, and time zones differ.
+- Foreign keys and SQL constraint semantics do not align.
 
-Nếu production dùng PostgreSQL, **integration suite quan trọng nên dùng PostgreSQL**. SQLite test vẫn có ích cho local speed khi sự khác biệt không ảnh hưởng test, nhưng không đủ để xác minh những controls đặc thù của PostgreSQL.
+If production uses PostgreSQL, **critical integration suites should use PostgreSQL**. SQLite tests remain useful for local speed when engine differences do not affect the test, but they are insufficient to verify PostgreSQL-specific controls.
 
-Ưu tiên quản lý schema test bằng chính migrations của application hoặc một fixture schema tối thiểu phản ánh đúng queries được kiểm. Không thay tên cột/constraint tùy tiện khiến test pass trên schema khác thiết kế thật.
+Prefer managing the test schema using the application's actual migrations or a minimal fixture schema accurately reflecting the tested queries. Do not arbitrarily alter column/constraint names so tests pass on a schema different from the real design.
 
-## 7. Mô hình dữ liệu fixture cho multi-tenant query test
+## 7. Fixture data model for multi-tenant query tests
 
-Giả sử một dịch vụ đặt hàng:
+Suppose an order service has:
 
 ~~~sql
 CREATE TABLE orders (
@@ -156,45 +156,45 @@ CREATE TABLE orders (
 );
 ~~~
 
-Dữ liệu seed **giả**, trong database test riêng:
+**Synthetic** seed data in a dedicated test database:
 
 ~~~sql
 INSERT INTO orders
   (id, tenant_id, owner_id, status, note, total_cents)
 VALUES
-  ('o_A1', 'tenant_A', 'user_A1', 'DRAFT', 'Áo & sách', 10000),
-  ('o_A2', 'tenant_A', 'user_A2', 'PAID', 'Đơn khác owner', 20000),
-  ('o_B1', 'tenant_B', 'user_B1', 'DRAFT', 'Khác tenant', 30000);
+  ('o_A1', 'tenant_A', 'user_A1', 'DRAFT', 'Shirts & books', 10000),
+  ('o_A2', 'tenant_A', 'user_A2', 'PAID', 'Different owner order', 20000),
+  ('o_B1', 'tenant_B', 'user_B1', 'DRAFT', 'Different tenant', 30000);
 ~~~
 
-Fixture này tạo tối thiểu ba trường hợp phân quyền:
+This fixture establishes at least three authorization scenarios:
 
-| Principal | Resource | Kỳ vọng theo mô hình chỉ-owner |
+| Principal | Resource | Expectation under owner-only model |
 | --- | --- | --- |
-| `user_A1` ở `tenant_A` | `o_A1` | Có thể đọc |
-| `user_A1` ở `tenant_A` | `o_A2` | Không được đọc nếu không có share/role |
-| `user_A1` ở `tenant_A` | `o_B1` | Không được đọc |
-| `user_B1` ở `tenant_B` | `o_B1` | Có thể đọc |
+| `user_A1` at `tenant_A` | `o_A1` | Readable |
+| `user_A1` at `tenant_A` | `o_A2` | Not readable without share/role |
+| `user_A1` at `tenant_A` | `o_B1` | Not readable |
+| `user_B1` at `tenant_B` | `o_B1` | Readable |
 
-Phân quyền của sản phẩm khác có thể cho mọi member trong tenant xem đơn; khi đó thay kỳ vọng theo **policy có thật**. Quan trọng là test cả **quyền theo tenant** và **quyền theo owner/ACL**, không suy rằng đã đăng nhập là được xem mọi row.
+Another product's authorization might allow every member in a tenant to view orders; in that case, adjust expectations to the **actual policy**. What matters is testing both **tenant permissions** and **owner/ACL permissions**, rather than assuming being logged in grants access to every row.
 
-## 8. Test isolation: đừng để fixture từ test này ảnh hưởng test khác
+## 8. Test isolation: prevent fixtures from one test from affecting another
 
-Các chiến lược phổ biến:
+Common strategies:
 
-1. **Database/schema được tạo mới cho mỗi test run**, hủy sau run.
-2. **Transaction per test rồi rollback** khi test không tự quản lý transaction và các thành phần dùng chung connection.
-3. Seed fixture với ID run-specific và xóa có phạm vi; tránh `DELETE`/`TRUNCATE` vào database không được xác minh là test.
-4. Sử dụng test containers hoặc CI services cho cùng DB vendor/version.
-5. Với integration cần commit, dùng DB/schema ephemeral riêng và reset bằng migrations/fixture.
+1. **Create a fresh database/schema per test run**, tearing it down afterward.
+2. **Transaction per test with rollback** when tests do not manage transactions themselves and components share a connection.
+3. Seed fixtures with run-specific IDs and perform scoped deletes; avoid running `DELETE`/`TRUNCATE` against a database not verified as a test DB.
+4. Use test containers or CI services matching the DB vendor/version.
+5. For integration tests that must commit, use a dedicated ephemeral DB/schema and reset via migrations/fixtures.
 
-**Không giả định `ROLLBACK` bên ngoài sẽ xóa tác động của mọi query**: nếu ứng dụng dùng pool connections khác, tự commit, gửi queue events hoặc gọi service ngoài, transaction của test có thể không kiểm soát side effects đó.
+**Do not assume an outer `ROLLBACK` undoes every query's effects**: if the application grabs other pool connections, commits internally, emits queue events, or calls external services, the test transaction may not control those side effects.
 
-Với parallel tests, dùng database/schema namespace riêng, keys unique hoặc có cơ chế cô lập transaction; không để hai tests sửa cùng fixture row rồi tạo flaky test.
+With parallel tests, use separate database/schema namespaces, unique keys, or transaction isolation; never let two tests mutate the same fixture row and create flaky tests.
 
-## 9. Đặt một connection/query API thực sự vào test
+## 9. Putting a real connection/query API into tests
 
-Ví dụ Node.js với PostgreSQL `pg`:
+Node.js example with PostgreSQL `pg`:
 
 ~~~js
 const {Pool} = require("pg");
@@ -202,7 +202,7 @@ const {Pool} = require("pg");
 const testUrl = process.env.TEST_DATABASE_URL;
 if (!testUrl || process.env.ALLOW_QUERY_TEST_DB !== "yes") {
   throw new Error(
-    "Cần TEST_DATABASE_URL và ALLOW_QUERY_TEST_DB=yes"
+    "Require TEST_DATABASE_URL and ALLOW_QUERY_TEST_DB=yes"
   );
 }
 
@@ -214,9 +214,9 @@ const pool = new Pool({
 });
 ~~~
 
-Đây chỉ là **điều kiện xác nhận ý định**; trong CI thật, cần provision một database isolated, credential hạn quyền, kiểm environment target theo tổ chức và có guard chống trỏ nhầm production. Không suy rằng một chuỗi kết nối có chữ “test” chắc chắn là an toàn.
+This is merely an **intent guard**; in real CI, provision an isolated database with least-privilege credentials, enforce organizational environment target checks, and guard against accidentally targeting production. Do not assume any connection string containing the word "test" is guaranteed safe.
 
-Đối với transaction test phải dùng **cùng `PoolClient`**:
+For transaction tests, use the **same `PoolClient`**:
 
 ~~~js
 const client = await pool.connect();
@@ -227,7 +227,7 @@ try {
     "SELECT id FROM orders WHERE tenant_id = $1",
     ["tenant_A"]
   );
-  // Assert rows ở đây.
+  // Assert rows here.
   await client.query("ROLLBACK");
 } catch (error) {
   await client.query("ROLLBACK");
@@ -237,11 +237,11 @@ try {
 }
 ~~~
 
-Không dùng `pool.query()` cho một statement nằm giữa `BEGIN` và `ROLLBACK` của `client` vì pool có thể chọn connection khác.
+Never call `pool.query()` for a statement between `BEGIN` and `ROLLBACK` on `client` because the pool might pick a different connection.
 
-## 10. Repository query minh họa: bound values + scope
+## 10. Illustrative repository query: bound values + scope
 
-Repository test target:
+Target repository under test:
 
 ~~~js
 async function findVisibleOrder(client, principal, orderId) {
@@ -262,22 +262,22 @@ async function findVisibleOrder(client, principal, orderId) {
 }
 ~~~
 
-Điểm cần kiểm:
+Points to verify:
 
-- `orderId` từ caller chỉ vào `$1`.
-- Tenant/owner được lấy từ trusted authentication context.
-- Không có raw interpolation cho ID, tenant hay owner.
-- Projection chỉ trả fields cho phép; không dùng `SELECT *` theo thói quen.
-- Query chạy qua driver thực; database trả một hoặc không row.
-- Không coi việc ID có format hợp lệ là quyền truy cập.
+- `orderId` from the caller goes only into `$1`.
+- Tenant/owner are taken from the trusted authentication context.
+- No raw interpolation for ID, tenant, or owner.
+- Projection returns only allowed fields; do not use `SELECT *` out of habit.
+- Query executes through the real driver; the database returns one or zero rows.
+- A syntactically valid ID format is not treated as access permission.
 
-Test vẫn cần một lớp riêng kiểm `principal` thật sự được lấy từ middleware/auth provider, thay vì client tự gửi `ownerId` làm authority.
+Tests still need a separate layer verifying `principal` truly comes from middleware/auth provider, rather than letting the client send `ownerId` as authority.
 
-## 11. Test an toàn cho dấu nháy và các ký tự đặc biệt
+## 11. Testing safety for quotes and special characters
 
-Một mục tiêu integration quan trọng: input có dấu nháy hoặc ký tự được SQL parser dùng làm delimiter **không được thay cấu trúc query**.
+A key integration goal: inputs containing quotes or characters used as delimiters by the SQL parser **must not alter query structure**.
 
-Dữ liệu thử:
+Test data:
 
 ~~~text
 o_A1
@@ -285,13 +285,13 @@ O'Reilly
 a"b
 value -- note
 value; extra
-Áo <Test> & Friends
-chuỗi có dấu gạch dưới _ và dấu phần trăm %
+Shirts <Test> & Friends
+string with underscore _ and percent %
 ~~~
 
-Đây là **các giá trị dữ liệu giả**, không phải lời mời khai thác một hệ thống đang chạy. Nếu query dùng equality với `id`, các giá trị khác fixture ID phải trả `null` mà không gây lỗi cú pháp hoặc trả row sai.
+These are **synthetic data values**, not an invitation to exploit a live system. When the query tests equality on `id`, values other than fixture IDs must return `null` without causing syntax errors or returning wrong rows.
 
-Ví dụ:
+Example:
 
 ~~~js
 const principalA = {
@@ -304,31 +304,31 @@ for (const candidate of [
   'a"b',
   "value -- note",
   "value; extra",
-  "Áo <Test> & Friends"
+  "Shirts <Test> & Friends"
 ]) {
   const row = await findVisibleOrder(client, principalA, candidate);
   assert.equal(row, null);
 }
 ~~~
 
-Một test như vậy **không chứng minh mọi injection payload bị chặn**. Nó cung cấp regression evidence cho cách data đi qua driver và bắt một số lỗi interpolation phổ biến.
+A test like this **does not prove every injection payload is blocked**. It provides regression evidence for how data flows through the driver and catches common interpolation bugs.
 
-## 12. Test positive/negative scope phải kiểm cùng một dữ liệu
+## 12. Positive/negative scope tests must check the same data
 
-Một ví dụ với `node:test`:
+An example with `node:test`:
 
 ~~~js
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-test("principal chỉ đọc order thuộc đúng scope", async () => {
+test("principal reads only orders within own scope", async () => {
   const client = await pool.connect();
   try {
     const a = {tenantId: "tenant_A", userId: "user_A1"};
 
     const own = await findVisibleOrder(client, a, "o_A1");
     assert.equal(own.id, "o_A1");
-    assert.equal(own.note, "Áo & sách");
+    assert.equal(own.note, "Shirts & books");
 
     const otherOwner = await findVisibleOrder(client, a, "o_A2");
     assert.equal(otherOwner, null);
@@ -341,20 +341,20 @@ test("principal chỉ đọc order thuộc đúng scope", async () => {
 });
 ~~~
 
-Điều kiện cho ví dụ:
+Conditions for the example:
 
-- Table/seed fixture từ mục 7 đã được tạo trên **DB test cô lập**.
-- `pool` và `findVisibleOrder` là các thành phần của cùng test project.
-- Tránh chạy song song các tests đang mutate cùng rows mà chưa có isolation.
-- Nếu production có RLS hoặc RBAC phức tạp, thử đúng role/DB credentials/policy; fixture `principal` này không thay authentication integration test.
+- Table/seed fixture from section 7 has been created in an **isolated test DB**.
+- `pool` and `findVisibleOrder` are components of the same test project.
+- Avoid running tests in parallel if they mutate the same rows without isolation.
+- If production uses RLS or complex RBAC, test with the actual role/DB credentials/policy; this `principal` fixture does not replace authentication integration tests.
 
-Một **negative test** phải chứng minh **zero unauthorized rows**, không chỉ rằng code phát hiện chuỗi “invalid”.
+A **negative test** must prove **zero unauthorized rows**, not just that code flagged a string as "invalid."
 
-## 13. Không chỉ kiểm row count: kiểm projection và dữ liệu
+## 13. Do not check only row count: check projection and data
 
-Nếu SQL trả `SELECT * FROM orders` nhưng API chỉ được công khai `id`, `status`, `note`, `total_cents`, test nên kiểm không có fields như `internal_note`, `risk_score`, `payment_token`.
+If SQL executes `SELECT * FROM orders` while the API should only expose `id`, `status`, `note`, `total_cents`, tests should verify fields like `internal_note`, `risk_score`, `payment_token` are absent.
 
-Ví dụ:
+Example:
 
 ~~~js
 const row = await findVisibleOrder(
@@ -369,18 +369,18 @@ assert.deepEqual(
 );
 ~~~
 
-Một query có thể trả đúng row nhưng sai **field-level authorization**. Với quyền xem khác nhau theo role, hãy kiểm projection hoặc response DTO ở lớp phù hợp.
+A query may return the right row yet get **field-level authorization** wrong. When visibility varies by role, assert projections or response DTOs at the appropriate layer.
 
-Cũng nên kiểm:
+Also verify:
 
-- Dữ liệu trả về đúng kiểu (`total_cents` có thể được driver trả thành string cho `BIGINT` tùy config).
-- Không làm mất Unicode/whitespace hợp lệ.
-- Không leak raw `tenant_id`/`owner_id` nếu API contract không cần.
-- Aggregates/counts được scope cùng principal; không suy chúng an toàn vì không trả raw row.
+- Returned data has the expected types (`total_cents` might be returned as a string by the driver for `BIGINT` depending on config).
+- Valid Unicode/whitespace is preserved.
+- Raw `tenant_id`/`owner_id` are not leaked if excluded from the API contract.
+- Aggregates/counts are scoped to the same principal; do not assume they are safe merely because raw rows are not returned.
 
-## 14. UPDATE: negative test phải xác nhận database không bị thay đổi
+## 14. UPDATE: negative tests must confirm the database was not modified
 
-Một lệnh `UPDATE` đã bind giá trị nhưng chỉ lọc `id` có thể sửa row ngoài quyền. Ví dụ mô hình người dùng chỉ được sửa ghi chú của **đơn DRAFT do mình sở hữu**:
+An `UPDATE` statement that binds values yet filters only by `id` can modify out-of-scope rows. For example, in a model where users may only edit notes on **their own DRAFT orders**:
 
 ~~~js
 async function updateOwnDraftNote(
@@ -406,7 +406,7 @@ async function updateOwnDraftNote(
 }
 ~~~
 
-Test **không chỉ** `assert.equal(response.status, 403)`. Hãy đọc lại dữ liệu sau mutation để biết dữ liệu ngoài quyền còn nguyên:
+Tests must **not only** `assert.equal(response.status, 403)`. Re-read the data after the mutation to ensure unauthorized data remains untouched:
 
 ~~~js
 const a = {tenantId: "tenant_A", userId: "user_A1"};
@@ -417,7 +417,7 @@ const before = await client.query(
 );
 
 const result = await updateOwnDraftNote(
-  client, a, "o_B1", "Ghi chú giả không được lưu"
+  client, a, "o_B1", "Unauthorized note must not persist"
 );
 
 const after = await client.query(
@@ -432,14 +432,14 @@ assert.equal(
 );
 ~~~
 
-Câu `SELECT` kiểm chứng fixture được test harness thực hiện trong **test database có quyền phù hợp**; không nên đưa nó thành một API cho user. Đối với integration test có RLS, việc đọc row ngoài tenant cần dùng một **test fixture/admin inspection connection riêng**, phân tách khỏi runtime role.
+The verification `SELECT` is performed by the test harness against a **test database with appropriate permissions**; it should not be exposed as a user API. For integration tests using RLS, reading cross-tenant rows requires a **separate test fixture/admin inspection connection**, distinct from the runtime role.
 
-## 15. Transaction-per-test để rollback thay đổi
+## 15. Transaction-per-test to roll back mutations
 
-Nếu test muốn kiểm mutation thực nhưng không để lại dữ liệu:
+If a test needs to exercise real mutations without leaving data behind:
 
 ~~~js
-test("update đúng owner, sai tenant không chạm row", async () => {
+test("update with valid owner, wrong tenant does not touch row", async () => {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -447,12 +447,12 @@ test("update đúng owner, sai tenant không chạm row", async () => {
     const a = {tenantId: "tenant_A", userId: "user_A1"};
 
     const updated = await updateOwnDraftNote(
-      client, a, "o_A1", "Note thử nghiệm"
+      client, a, "o_A1", "Test note"
     );
-    assert.equal(updated.note, "Note thử nghiệm");
+    assert.equal(updated.note, "Test note");
 
     const denied = await updateOwnDraftNote(
-      client, a, "o_B1", "Không được ghi"
+      client, a, "o_B1", "Must not write"
     );
     assert.equal(denied, null);
 
@@ -460,7 +460,7 @@ test("update đúng owner, sai tenant không chạm row", async () => {
       "SELECT note FROM orders WHERE id = $1",
       ["o_B1"]
     );
-    assert.equal(checked.rows[0].note, "Khác tenant");
+    assert.equal(checked.rows[0].note, "Different tenant");
   } finally {
     try {
       await client.query("ROLLBACK");
@@ -471,13 +471,13 @@ test("update đúng owner, sai tenant không chạm row", async () => {
 });
 ~~~
 
-Cấu trúc này chỉ cô lập mutation dùng **cùng client/transaction**. Nếu repository tự lấy `pool.query`, mở transaction mới hoặc gửi message/HTTP call, rollback của test không đảo mọi side effect. Trong suite thật có thể tạo database/schema ephemeral và reset ngoài transaction cho những luồng như vậy.
+This structure only isolates mutations using **the same client/transaction**. If the repository calls `pool.query` internally, opens a new transaction, or emits messages/HTTP calls, the test's rollback will not undo all side effects. Real suites can provision ephemeral databases/schemas and reset outside transactions for such flows.
 
-Nếu statement phát sinh SQL error, transaction có thể ở trạng thái aborted; cần rollback trước khi chạy câu query khác. Có thể thêm timeout và cleanup theo test runner để tránh giữ locks.
+If a statement triggers a SQL error, the transaction may enter an aborted state; roll back before running another query. Add timeouts and test-runner cleanup to avoid holding locks.
 
-## 16. DELETE và bulk mutations
+## 16. DELETE and bulk mutations
 
-Đối với DELETE:
+For DELETE:
 
 ~~~sql
 DELETE FROM orders
@@ -488,15 +488,15 @@ WHERE id = $1
 RETURNING id;
 ~~~
 
-Integration test cần xác nhận:
+Integration tests need to confirm:
 
-- Xóa record đúng quyền và đúng trạng thái → `RETURNING` đúng một ID.
-- ID thuộc cùng tenant nhưng owner khác → zero rows.
-- ID thuộc tenant khác → zero rows.
-- ID ở trạng thái không cho phép xóa → zero rows.
-- Sau một request bị từ chối, row và các quan hệ/side effects còn nguyên.
+- Deleting a record with valid permissions and valid status → `RETURNING` exactly one ID.
+- ID in the same tenant but different owner → zero rows.
+- ID in a different tenant → zero rows.
+- ID in a status disallowing deletion → zero rows.
+- After a rejected request, the row and related records/side effects remain intact.
 
-Bulk API thường nhận `ids`:
+Bulk APIs often accept `ids`:
 
 ~~~json
 {
@@ -504,44 +504,44 @@ Bulk API thường nhận `ids`:
 }
 ~~~
 
-Nếu code bind array IDs nhưng quên tenant/owner scope, nhiều rows ngoài quyền vẫn bị sửa/xóa. Hãy test trộn **authorized + unauthorized IDs trong một lần gọi**.
+If code binds an array of IDs yet forgets tenant/owner scoping, out-of-scope rows still get modified/deleted. Test mixing **authorized + unauthorized IDs in a single call**.
 
-Cần xác định business contract là:
+Determine whether the business contract is:
 
-- **All-or-nothing:** yêu cầu thất bại và transaction rollback nếu bất kỳ ID nào không được phép.
-- **Partial success:** chỉ xử lý IDs có quyền, trả danh sách/đếm phù hợp privacy policy.
+- **All-or-nothing:** the request fails and the transaction rolls back if any ID is unauthorized.
+- **Partial success:** only authorized IDs are processed, returning lists/counts per privacy policy.
 
-Nếu all-or-nothing, đếm số rows hoặc check quyền trước mutation phải ở **cùng transaction** khi có concurrency; không xác minh trước rồi thao tác trên scope rộng.
+If all-or-nothing, counting rows or checking permissions prior to mutation must occur within the **same transaction** under concurrency; do not verify first and then operate over a broader scope.
 
-## 17. Insert: tenant/owner của record mới phải đến từ server
+## 17. Insert: tenant/owner of new records must come from the server
 
-Một `INSERT` có parameter binding vẫn có thể sai bảo mật nếu client được quyền đặt `tenantId`/`ownerId` bất kỳ.
+A parameterized `INSERT` can still be insecure if the client is allowed to set arbitrary `tenantId`/`ownerId`.
 
-Test hai requests:
+Test two requests:
 
 ~~~json
 {
-  "title": "Báo cáo A",
+  "title": "Report A",
   "tenantId": "tenant_B",
   "ownerId": "user_B1"
 }
 ~~~
 
-Và một request không có hai trường đó.
+And a request without those two fields.
 
-Các assertions cần có:
+Required assertions:
 
-1. Dù client gửi tenant/owner tự khai, repository không sử dụng chúng làm authority.
-2. Record mới được gán tenant và owner từ **trusted principal** hoặc policy đã kiểm.
-3. Server-managed fields như `approvedBy`, `isAdmin`, `status` không bị ghi từ arbitrary object spread.
-4. Không dùng `INSERT INTO ... VALUES ($1, $2)` với `$1/$2` lấy thẳng từ raw body cho các authority fields.
-5. Row được tạo có đủ integrity constraints và không lộ sensitive columns trong `RETURNING`.
+1. Even if the client sends self-asserted tenant/owner fields, the repository does not use them as authority.
+2. The new record receives tenant and owner from the **trusted principal** or verified policy.
+3. Server-managed fields like `approvedBy`, `isAdmin`, `status` cannot be written via arbitrary object spreading.
+4. Never use `INSERT INTO ... VALUES ($1, $2)` with `$1/$2` pulled directly from raw body for authority fields.
+5. The created row satisfies integrity constraints and does not leak sensitive columns in `RETURNING`.
 
-Nếu API chủ động hỗ trợ tạo thay người khác, test riêng permission của action đó; không vô tình cho phép mọi user “impersonate” bằng một JSON field hợp lệ.
+If the API intentionally supports creating on behalf of others, test that action's permissions separately; do not accidentally let any user "impersonate" via a valid JSON field.
 
-## 18. Dynamic ORDER BY: test cú pháp được kiểm soát
+## 18. Dynamic ORDER BY: test controlled syntax
 
-`$1` có thể bind **value**, nhưng không thể thay toàn bộ SQL keyword hoặc identifier. Một lựa chọn sort phải đi qua registry:
+`$1` can bind a **value**, but cannot substitute an entire SQL keyword or identifier. A sort selection must pass through a registry:
 
 ~~~js
 const SORT_SQL = Object.freeze({
@@ -576,7 +576,7 @@ async function listVisibleOrders(client, principal, sortKey, limit) {
 }
 ~~~
 
-**Chỉ** SQL fragments do code viết nằm trong interpolation. Test cả expected sort result với database thật và negative inputs:
+**Only** code-authored SQL fragments appear in interpolation. Test both expected sort results against a real database and negative inputs:
 
 ~~~js
 for (const sort of [
@@ -593,43 +593,43 @@ for (const sort of [
 }
 ~~~
 
-Không dùng `orderByClause()` để chọn arbitrary field từ client. Nếu hệ thống có sorting trên sensitive fields, còn phải kiểm **quyền sort/filter** chứ không chỉ SQL structure.
+Do not use `orderByClause()` to let the client pick an arbitrary field. If the system allows sorting on sensitive fields, also verify **sort/filter permissions**, not just SQL structure.
 
-## 19. SQL LIKE: bind values chưa chắc literal search
+## 19. SQL LIKE: bound values do not ensure literal search
 
-Một điểm dễ bỏ sót: trong SQL `LIKE`/`ILIKE`, hai ký tự `%` và `_` là wildcard **trong pattern**, dù pattern được bind an toàn.
+An easily missed detail: in SQL `LIKE`/`ILIKE`, `%` and `_` are wildcards **inside the pattern**, even when the pattern is safely bound.
 
-Ví dụ:
+For example:
 
 ~~~sql
 SELECT id FROM products
 WHERE tenant_id = $1 AND title ILIKE $2;
 ~~~
 
-Nếu API có nghĩa “tìm nguyên văn ký tự `%`” nhưng truyền `$2 = '%'`, kết quả có thể khớp rất nhiều rows. Đây là **semantic filtering issue**, không phải SQL injection.
+If the API means "find the literal `%` character" yet passes `$2 = '%'`, it may match far too many rows. This is a **semantic filtering issue**, not SQL injection.
 
-Test phải phân biệt:
+Tests must distinguish:
 
-- Search mode là **substring/pattern search** được thiết kế, có escaping/limits.
-- Search mode là **literal substring**, cần escape wildcard của SQL dialect hoặc dùng API phù hợp.
-- Giá trị `%`, `_`, dấu `\`, Unicode và empty string tạo kết quả như contract.
-- Tenant scope vẫn được áp khi pattern có wildcard.
-- Limit/pagination và query cost không bị client điều khiển ngoài giới hạn.
+- Designed **substring/pattern search** mode, with escaping/limits.
+- **Literal substring** search mode, requiring SQL dialect wildcard escaping or an appropriate API.
+- Values `%`, `_`, `\`, Unicode, and empty string producing results per contract.
+- Tenant scope still applied when patterns contain wildcards.
+- Limit/pagination and query cost cannot be driven out of bounds by the client.
 
-Hãy viết test fixture có titles `100% cotton`, `a_b` và `axb`, rồi khẳng định literal/pattern behavior theo business requirement thay vì suy rằng parameter binding giải quyết mọi vấn đề của search.
+Write fixture tests with titles `100% cotton`, `a_b`, and `axb`, and assert literal/pattern behavior per business requirements instead of assuming parameter binding solves every search concern.
 
-## 20. Pagination, cursor, OFFSET và thứ tự ổn định
+## 20. Pagination, cursors, OFFSET, and deterministic ordering
 
-Một integration suite cần kiểm:
+An integration suite should check:
 
-- Sort có **tie-breaker duy nhất** (`id`) để pagination deterministic.
-- `LIMIT` và `OFFSET` được parse thành typed integers, bounded.
-- Cursor chứa tenant/owner/resource scope theo policy hoặc được xác minh/không tin raw.
-- Cùng dữ liệu, lật trang không lộ record từ tenant khác.
-- Không xuất total counts/aggregates từ rows ngoài scope.
-- Concurrent insert/delete có thể làm pagination thay đổi; dùng keyset pagination/snapshot nếu requirement cần độ ổn định.
+- Sorting includes a **unique tie-breaker** (`id`) so pagination is deterministic.
+- `LIMIT` and `OFFSET` are parsed as typed integers and bounded.
+- Cursors carry tenant/owner/resource scoping per policy or are verified rather than blindly trusted raw.
+- Over the same data, paging does not leak records from other tenants.
+- Total counts/aggregates are not exposed from out-of-scope rows.
+- Concurrent inserts/deletes can shift pagination; use keyset pagination/snapshots if stability is required.
 
-Ví dụ SQL keyset theo thứ tự `created_at DESC, id DESC`:
+Keyset SQL example ordered by `created_at DESC, id DESC`:
 
 ~~~sql
 SELECT id, created_at
@@ -644,23 +644,23 @@ ORDER BY created_at DESC, id DESC
 LIMIT $5;
 ~~~
 
-Cursor values vẫn là bound data. Nếu muốn page đầu không có cursor, dùng query branch có cấu trúc tĩnh riêng thay vì tạo SQL bằng phép nối raw. Test keyset với nhiều rows cùng timestamp và ID khác nhau.
+Cursor values remain bound data. For the first page without a cursor, use a separate statically structured branch instead of building SQL with raw string concatenation. Test keysets with multiple rows sharing the same timestamp and distinct IDs.
 
-## 21. Cột, schema và table names động
+## 21. Dynamic column, schema, and table names
 
-Có những sản phẩm cho chọn một trong nhiều views:
+Some products allow selecting one of several views:
 
 ~~~text
 VIEW_ORDERS
 VIEW_SUMMARY
 ~~~
 
-Không đưa raw `viewName` thành `FROM ${viewName}`. Một adapter chỉ map enum sang **literal identifiers do developer viết**:
+Do not place raw `viewName` into `FROM ${viewName}`. An adapter must map an enum solely to **developer-authored literal identifiers**:
 
 ~~~js
 const VIEW_SQL = Object.freeze({
   ORDERS: "orders",
-  // Các view khác phải được duyệt quyền và schema.
+  // Other views must be reviewed for permissions and schema.
 });
 
 function trustedViewIdentifier(viewCode) {
@@ -673,27 +673,27 @@ function trustedViewIdentifier(viewCode) {
 
 Test:
 
-- Tất cả codes được phép chọn đúng table/view.
-- Unknown code bị từ chối **trước database**.
-- Không có đường fallback về raw view name.
-- Các view có quyền trên table/row/field như dự kiến.
-- Dynamic schema selection trong multi-tenant không lấy tenant ID thẳng từ client.
-- DB role không có quyền trên các tables ngoài phạm vi.
+- All permitted codes select the right table/view.
+- Unknown codes are rejected **before hitting the database**.
+- There is no fallback path to raw view names.
+- Views have the intended table/row/field permissions.
+- Dynamic schema selection in multi-tenant setups never takes tenant ID directly from the client.
+- The DB role has no privileges on out-of-scope tables.
 
-Identifiers có thể cần quoting theo SQL dialect để xử lý tên đặc biệt, nhưng **quoting identifiers không quyết định user được phép đọc table nào**. Allowlist và authz vẫn phải độc lập.
+Identifiers may need SQL dialect quoting to handle special names, yet **quoting identifiers does not govern which tables a user is allowed to read**. Allowlists and authz must remain independent.
 
-## 22. NoSQL integration test: structured queries và operator keys
+## 22. NoSQL integration tests: structured queries and operator keys
 
-MongoDB driver nhận object query như dữ liệu cấu trúc, nhưng một JSON object tùy ý do client gửi có thể mang **operators** làm đổi query semantics.
+The MongoDB driver accepts query objects as structured data, so an arbitrary JSON object sent by a client can carry **operators** that alter query semantics.
 
-Không an toàn:
+Unsafe:
 
 ~~~js
 const filter = {...req.body.filter};
 return collection.find(filter).toArray();
 ~~~
 
-Hướng server-controlled:
+Server-controlled approach:
 
 ~~~js
 function buildOrderFilter(principal, input) {
@@ -721,21 +721,21 @@ function buildOrderFilter(principal, input) {
 }
 ~~~
 
-Test trên **MongoDB thật trong test environment**:
+Test against a **real MongoDB instance in the test environment**:
 
-- `status: "DRAFT"` lọc đúng rows.
-- `status` là object, list hoặc operator-looking document → bị từ chối.
-- Unknown key như `ownerId` không được spread và không thể ghi đè scope.
-- Tenant A không đọc document tenant B.
-- Projection không trả `internalNote`/secret fields.
-- Aggregation pipeline được tạo server-side, không copy raw client stages.
-- Nếu NoSQL backend có expression language, kiểm rõ parser/driver behavior theo version.
+- `status: "DRAFT"` filters the expected rows.
+- `status` as an object, list, or operator-looking document → rejected.
+- Unknown keys like `ownerId` are not spread and cannot overwrite scope.
+- Tenant A cannot read tenant B's documents.
+- Projection does not return `internalNote`/secret fields.
+- Aggregation pipelines are built server-side, never copying raw client stages.
+- If the NoSQL backend has an expression language, verify parser/driver behavior per version.
 
-**Mock object comparison không chứng minh MongoDB thực diễn giải filter thế nào.** Cần ít nhất một integration path qua driver và collection test.
+**Mock object comparison does not prove how real MongoDB interprets a filter.** At least one integration path through the driver and test collection is required.
 
-## 23. Ví dụ MongoDB integration read và isolation
+## 23. MongoDB integration read and isolation example
 
-Mô hình đơn giản:
+Simple pattern:
 
 ~~~js
 const principalA = {
@@ -758,7 +758,7 @@ async function findOwnOrders(collection, principal, input) {
 }
 ~~~
 
-**Lưu ý:** MongoDB projection **không thể trộn include/exclude fields tùy ý** (ngoại lệ đặc biệt với `_id`). Ví dụ dùng **chỉ include allowed fields**; đừng kết hợp `_id: 1` với một danh sách exclusions rồi giả định projection hợp lệ. Kiểm kết quả thật:
+**Note:** MongoDB projections **cannot arbitrarily mix include/exclude fields** (with a special exception for `_id`). The example uses **include allowed fields only**; do not combine `_id: 1` with an exclusion list and assume the projection is valid. Check actual results:
 
 ~~~js
 const results = await findOwnOrders(
@@ -773,21 +773,21 @@ for (const doc of results) {
 }
 ~~~
 
-Test phải kiểm **đúng projection** trên DB driver thật: nếu ORM/client bỏ qua projection hoặc thay đổi behavior khi nâng version, test có thể bắt được việc trả thêm sensitive fields. Fixture cần có đủ ba fields để expected keys có ý nghĩa. Một `find()` với `limit()` nhưng quên tenant scope vẫn không an toàn.
+Tests must check the **exact projection** on the real DB driver: if an ORM/client ignores projection or changes behavior on upgrade, the test catches extra sensitive fields being returned. Fixtures need all three fields so expected keys are meaningful. A `find()` with `limit()` that omits tenant scope remains insecure.
 
-## 24. ORM integration: kiểm SQL/behavior dưới ORM abstractions
+## 24. ORM integration: verifying SQL/behavior beneath ORM abstractions
 
-ORM thường bind values cho các query APIs tiêu chuẩn, nhưng vẫn có các đường rủi ro:
+ORMs generally bind values for standard query APIs, but risk paths remain:
 
 - Raw SQL/`queryRawUnsafe`/string interpolation.
-- Dynamic `orderBy`/filter fields lấy từ raw client object.
-- Global filters hoặc scopes bị tắt ở `unscoped`/admin paths.
-- Eager-loading relations không kiểm tenant/parent.
-- Mass assignment của `tenantId`, `role`, `isAdmin`.
-- Bulk updates/deletes không có `WHERE`/row scope.
-- Pagination và `count` trả cả rows ngoài quyền.
+- Dynamic `orderBy`/filter fields taken from raw client objects.
+- Global filters or scopes disabled on `unscoped`/admin paths.
+- Eager-loading relations without checking tenant/parent.
+- Mass assignment of `tenantId`, `role`, `isAdmin`.
+- Bulk updates/deletes lacking `WHERE`/row scoping.
+- Pagination and `count` returning out-of-scope rows.
 
-Ví dụ Prisma-style:
+Prisma-style example:
 
 ~~~ts
 const order = await prisma.order.findFirst({
@@ -804,15 +804,15 @@ const order = await prisma.order.findFirst({
 });
 ~~~
 
-Test cùng logic với database thật để xác minh generated query trên schema thật. **Không coi ORM safe query API đồng nghĩa authorization tự đúng**.
+Test this logic against a real database to verify the generated query on the real schema. **Do not equate an ORM safe query API with automatically correct authorization**.
 
-Khi dùng raw SQL, ưu tiên tagged-template parameterization API chính thức của thư viện; không dùng những hàm có chữ `Unsafe` nếu chưa có kiểm soát cấu trúc theo contract.
+When using raw SQL, prefer the library's official tagged-template parameterization API; avoid methods with `Unsafe` in their name unless strict contract-based structural controls are in place.
 
-## 25. PostgreSQL Row-Level Security trong integration test
+## 25. PostgreSQL Row-Level Security in integration tests
 
-Nếu production dùng PostgreSQL **RLS**, phải test bằng **runtime application DB role**. Với role đặc quyền, table owner hoặc role `BYPASSRLS`, kết quả có thể khác.
+If production uses PostgreSQL **RLS**, test with the **runtime application DB role**. With a privileged role, table owner, or `BYPASSRLS` role, results may differ.
 
-Một policy minh họa (chỉ phù hợp với role bị RLS cưỡng chế):
+An illustrative policy (effective only for roles subject to RLS):
 
 ~~~sql
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
@@ -827,7 +827,7 @@ WITH CHECK (
 );
 ~~~
 
-Trong transaction test:
+Inside a test transaction:
 
 ~~~sql
 BEGIN;
@@ -836,61 +836,61 @@ SELECT id FROM orders ORDER BY id;
 ROLLBACK;
 ~~~
 
-Kỳ vọng: chỉ rows tenant A đối với **role chịu RLS**. Test thêm khi không có context: không được trả rows ngoài policy. Không dùng admin connection để chứng minh RLS có hiệu lực.
+Expectation: only tenant A rows for an **RLS-enforced role**. Also test with missing context: no out-of-policy rows may be returned. Never use an admin connection to claim RLS is effective.
 
-Quan trọng:
+Important:
 
-- `set_config(..., true)` là transaction-local.
-- Query phải chạy trong **cùng transaction/connection**.
-- Tenant context phải đến từ trusted authentication/authorization context.
-- RLS không tự xác thực principal và không che sensitive columns trong permitted row.
-- Superusers và roles có `BYPASSRLS` không bị cưỡng chế như app role thông thường; table owner có thể bypass nếu không `FORCE ROW LEVEL SECURITY`.
-- Pooled connections không được giữ tenant context của request trước.
+- `set_config(..., true)` is transaction-local.
+- Queries must run within **the same transaction/connection**.
+- Tenant context must originate from a trusted authentication/authorization context.
+- RLS does not authenticate principals itself and does not hide sensitive columns within a permitted row.
+- Superusers and roles with `BYPASSRLS` are not restricted like normal app roles; table owners also bypass unless `FORCE ROW LEVEL SECURITY` is set.
+- Pooled connections must never retain a previous request's tenant context.
 
-## 26. RLS test với connection pool và context thiếu
+## 26. RLS tests with connection pools and missing context
 
-Cần kiểm nhiều trường hợp, không chỉ một câu SELECT:
+Multiple scenarios must be tested, not just a single SELECT:
 
 ~~~text
 Session/test A:
   BEGIN
-  SET LOCAL tenant = A (qua set_config)
-  SELECT/UPDATE chỉ rows A
+  SET LOCAL tenant = A (via set_config)
+  SELECT/UPDATE only A rows
   ROLLBACK
 
 Session/test B:
   BEGIN
-  Không set tenant
-  SELECT không nhìn rows A/B theo fail-closed policy
+  No tenant set
+  SELECT sees neither A nor B rows per fail-closed policy
   ROLLBACK
 
 Session/test C:
   BEGIN
   SET LOCAL tenant = B
-  SELECT/UPDATE chỉ rows B
+  SELECT/UPDATE only B rows
   ROLLBACK
 ~~~
 
-Thêm test:
+Additional tests:
 
-- `INSERT` record tenant khác bị chặn bởi `WITH CHECK`.
-- `UPDATE` làm đổi `tenant_id` sang tenant khác bị chặn.
-- `DELETE` chỉ ảnh hưởng rows permitted.
-- Views/`SECURITY DEFINER` functions không vô tình bypass.
-- Migration tạo table mới phải có policy/grants phù hợp.
-- Authorization nghiệp vụ owner/role vẫn được kiểm, vì policy tenant-only **không thay** owner/ACL.
+- `INSERT` for another tenant's record is blocked by `WITH CHECK`.
+- `UPDATE` changing `tenant_id` to another tenant is blocked.
+- `DELETE` affects only permitted rows.
+- Views/`SECURITY DEFINER` functions do not inadvertently bypass RLS.
+- Migrations creating new tables include appropriate policies/grants.
+- Business owner/role authorization is still tested, since tenant-only policies **do not replace** owner/ACL checks.
 
-Nếu RLS policy dựa trên custom setting mà app connection có thể tự set tùy ý, SQL injection/connection hijack vẫn là vấn đề cần phòng. RLS là **defense in depth**, không là quyền tự động theo giá trị do client gửi.
+If an RLS policy relies on a custom setting that the app connection can arbitrarily set, SQL injection/connection hijacking remains a concern. RLS is **defense in depth**, not automatic authorization over client-sent values.
 
-## 27. Nested relation và joins
+## 27. Nested relations and joins
 
-Một `order_line` có thể không chứa tenant ID, nhưng thuộc một `order` có tenant/owner. Query detail sai:
+An `order_line` might not store a tenant ID directly, instead belonging to an `order` with tenant/owner. Incorrect detail query:
 
 ~~~sql
 SELECT id, sku FROM order_lines WHERE id = $1;
 ~~~
 
-Hướng có parent-scoping:
+Parent-scoped approach:
 
 ~~~sql
 SELECT l.id, l.sku
@@ -903,42 +903,42 @@ WHERE l.id = $1
 
 Integration tests:
 
-- Line của owner A nằm trong order A → thấy.
-- Line thuộc owner A2 cùng tenant → không thấy.
-- Line thuộc tenant B → không thấy.
-- URL `orders/o_A1/lines/line_B1` không thể dùng line ID của parent khác.
-- Relation/eager load không trả internal fields hoặc cross-tenant counts.
-- Query performance vẫn trong giới hạn khi join thêm quyền; kiểm query plan và indexes khi cần.
+- Line belonging to owner A in order A → visible.
+- Line belonging to owner A2 in same tenant → not visible.
+- Line belonging to tenant B → not visible.
+- URL `orders/o_A1/lines/line_B1` cannot access a line ID from a different parent.
+- Relations/eager loading do not return internal fields or cross-tenant counts.
+- Query performance remains bounded when joining permission predicates; inspect query plans and indexes as needed.
 
-Không chỉ test parent endpoint và mặc định nested children có cùng quyền.
+Do not test only the parent endpoint and assume nested children inherit the same enforcement.
 
-## 28. Cache và DataLoader có thể làm test query pass nhưng API vẫn leak
+## 28. Cache and DataLoader can let query tests pass while API leaks
 
-Giả sử repository query đã scope đúng, nhưng cache dùng:
+Suppose the repository query is properly scoped, yet the cache uses:
 
 ~~~text
 cache key = "order:" + orderId
 ~~~
 
-Không có tenant/permission scope, một user B có thể nhận entry do user A làm ấm cache.
+Without tenant/permission scoping, user B could receive an entry warmed by user A.
 
-Cách kiểm:
+How to test:
 
-1. User A gọi API để cache data authorized của mình.
-2. User B gọi cùng ID (không có quyền).
-3. Response B phải không có nội dung A, kể cả khi database không được gọi.
-4. Đảo thứ tự A/B để bắt cache key collisions.
-5. Admin làm ấm cache có fields rộng, user thường gọi sau.
-6. Sau khi revoke share permission, cached result không được trả nếu policy yêu cầu revoke ngay.
-7. GraphQL DataLoader nên request-scoped hoặc key theo trusted context khi dữ liệu phụ thuộc quyền.
+1. User A calls the API to cache their authorized data.
+2. User B calls the same ID (unauthorized).
+3. User B's response must contain none of A's content, even when the database is not hit.
+4. Reverse A/B order to catch cache key collisions.
+5. Admin warms cache with broader fields, then an ordinary user queries afterward.
+6. After revoking share permissions, cached results must not be returned if policy demands immediate revocation.
+7. GraphQL DataLoaders should be request-scoped or keyed by trusted context whenever data depends on permissions.
 
-**Repository integration test không đủ chứng minh cache authorization.** Dùng thêm service/API integration test với cache thật hoặc controlled adapter theo architecture.
+**Repository integration tests cannot prove cache authorization.** Add service/API integration tests with a real cache or controlled adapter matching your architecture.
 
-## 29. GraphQL integration query test
+## 29. GraphQL integration query tests
 
-GraphQL cho client chọn **selection set**, aliases, fragments, variables và nested fields; một test query bằng HTTP có thể phải kiểm nhiều resolver/repository paths.
+GraphQL lets clients choose **selection sets**, aliases, fragments, variables, and nested fields; a single HTTP test query may need to exercise multiple resolver/repository paths.
 
-Schema minh họa:
+Illustrative schema:
 
 ~~~graphql
 type Query {
@@ -954,7 +954,7 @@ type Order {
 }
 ~~~
 
-Một resolver không an toàn về phân quyền:
+An authorization-unsafe resolver:
 
 ~~~js
 const resolvers = {
@@ -965,24 +965,24 @@ const resolvers = {
 };
 ~~~
 
-Integration tests cần gửi GraphQL document với variables rồi kiểm:
+Integration tests should send GraphQL documents with variables and verify:
 
-1. Resolver chỉ truy vấn các orders thuộc principal/tenant/owner/ACL được phép.
-2. Nested `lines` không truy cập object khác parent khi dùng ID trực tiếp.
-3. Alias/fragments không tạo đường bypass cho field authorization.
-4. Filter/sort/limit lấy từ allowlist/typed values, không raw query source.
-5. Partial `data` không lộ sensitive fields.
-6. `errors[].message`/`extensions` không chứa SQL/ORM query hoặc stack.
-7. Batching, federation, persisted operations hoặc DataLoader vẫn giữ cùng scope.
-8. Một field có auth denial không làm side effect của mutation xảy ra trước đó.
+1. Resolvers query only orders permitted for the principal/tenant/owner/ACL.
+2. Nested `lines` cannot access an object from another parent via direct ID.
+3. Aliases/fragments do not bypass field authorization.
+4. Filters/sorts/limits come from allowlists/typed values, not raw query source.
+5. Partial `data` does not expose sensitive fields.
+6. `errors[].message`/`extensions` do not contain SQL/ORM queries or stack traces.
+7. Batching, federation, persisted operations, or DataLoaders preserve the same scope.
+8. A field authorization denial does not leave prior mutation side effects committed.
 
-Một kết quả GraphQL có HTTP status `200` vẫn có thể chứa `errors`. Vì vậy test cần inspect **JSON body**, không chỉ status code.
+A GraphQL response with HTTP status `200` can still contain `errors`. Therefore tests must inspect the **JSON body**, not just the status code.
 
-## 30. Test API boundary khi query lỗi
+## 30. Testing the API boundary on query failures
 
-Repository integration test biết lỗi từ DB là gì nhưng không chứng minh API có **safe error mapping**.
+Repository integration tests see what the DB returns, but do not prove the API performs **safe error mapping**.
 
-Mô hình:
+Model:
 
 ~~~mermaid
 flowchart TD
@@ -996,7 +996,7 @@ flowchart TD
   JSON --> TEST["Assert body/status/headers/no secrets"]
 ~~~
 
-Với exception chứa canary giả:
+Given an exception with a fake canary:
 
 ~~~text
 message: relation private_table does not exist
@@ -1007,24 +1007,24 @@ cause: db-internal-host:5432
 
 HTTP integration assertions:
 
-- Có `code` và `requestId` phù hợp.
-- Unknown driver error → generic error, không raw SQL.
-- Không lộ table/index/constraint names, bind params, internal hostname, stack.
-- Có `Content-Type` phù hợp JSON/Problem Details.
-- Cache directives phù hợp dữ liệu nhạy cảm.
-- Known domain conflict giữ status/code đúng **theo operation**.
-- Không copy raw body/upstream error qua proxy hoặc GraphQL extensions.
+- Includes appropriate `code` and `requestId`.
+- Unknown driver error → generic error, no raw SQL.
+- Does not leak table/index/constraint names, bind params, internal hostnames, or stack traces.
+- Appropriate `Content-Type` for JSON/Problem Details.
+- Cache directives suitable for sensitive data.
+- Known domain conflicts preserve the right status/code **per operation**.
+- Does not copy raw bodies/upstream errors via proxies or GraphQL extensions.
 
-**Không dùng credentials thật làm canary.** Test framework/app handler nên tạo public DTO mới từ allowlisted fields.
+**Never use real credentials as canaries.** The test framework/app handler should construct new public DTOs from allowlisted fields.
 
-Ví dụ kiểm **HTTP error serialization** qua `supertest` với repository test double:
+Example testing **HTTP error serialization** via `supertest` with a repository test double:
 
 ~~~js
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const request = require("supertest");
 
-test("DB failure không lộ query ra HTTP", async () => {
+test("DB failure does not leak query over HTTP", async () => {
   const failure = Object.assign(
     new Error("relation private_table does not exist"),
     {
@@ -1060,68 +1060,68 @@ test("DB failure không lộ query ra HTTP", async () => {
 });
 ~~~
 
-`createTestApp` và test token là **fixtures/adapters giả định** cần triển khai và cấp quyền đúng trong dự án. Test này thực thi **HTTP handler + serializer** nhưng cố ý mock repository để tạo lỗi; nó bổ sung, **không thay** repository integration test chạy database thật. Trong staging, thêm một kiểm thử đi xuyên gateway/driver thật với điều kiện lỗi được tạo an toàn.
+`createTestApp` and the test token are **hypothetical fixtures/adapters** to be implemented and properly authorized in your project. This test executes the **HTTP handler + serializer** while deliberately mocking the repository to inject a failure; it complements, and **does not replace**, real-DB repository integration tests. In staging, add a test traversing the real gateway/driver with safely induced errors.
 
-## 31. Constraint, type errors và SQLSTATE integration
+## 31. Constraints, type errors, and SQLSTATE integration
 
-Những tín hiệu DB cần kiểm trong môi trường được phép:
+DB signals to test in authorized environments:
 
-| Lỗi PostgreSQL | Kích hoạt trong test | Điều cần assert |
+| PostgreSQL error | Triggered in test | What to assert |
 | --- | --- | --- |
-| `23505` unique | Hai row trùng known unique key | Chỉ known business operation map `409` |
-| `23503` FK | Reference giả đến parent không tồn tại | Không lộ tên relation/owner |
-| `23502` not null | Thiếu server-managed value ở test path | Generic server error nếu unexpected |
-| `23514` CHECK | Giá trị ngoài check constraint | Validate sớm hoặc safe mapper |
-| `22P02` typed syntax | Giá trị không parse được thành typed ID | Error không raw SQL |
-| `40001` serialization | Transaction concurrency được kiểm soát | Rollback, bounded retry |
-| `40P01` deadlock | Controlled concurrent transactions | Không retry vô hạn |
-| `57014` canceled query | Set timeout trong test | Safe response, không raw query |
-| `42501` insufficient DB privilege | App role cố truy cập table cấm | Không tự thành user `403` |
+| `23505` unique | Two rows colliding on known unique key | Only known business operations map to `409` |
+| `23503` FK | Fake reference to nonexistent parent | Do not leak relation/owner names |
+| `23502` not null | Missing server-managed value in test path | Generic server error if unexpected |
+| `23514` CHECK | Value outside check constraint | Validate early or safe mapper |
+| `22P02` typed syntax | Unparseable typed ID | Error without raw SQL |
+| `40001` serialization | Controlled transaction concurrency | Rollback, bounded retry |
+| `40P01` deadlock | Controlled concurrent transactions | No infinite retries |
+| `57014` canceled query | Timeout configured in test | Safe response, no raw query |
+| `42501` insufficient DB privilege | App role tries forbidden table | Does not masquerade as user `403` |
 
-Không nhất thiết có một test cố tạo thật **mọi** SQLSTATE trong CI thường xuyên. Với các lỗi đắt, khó lặp lại như deadlock, có thể tách:
+It is not necessary to force **every** SQLSTATE in frequent CI runs. For expensive or hard-to-reproduce errors like deadlocks, split into:
 
-- Integration test xác minh **driver error shape/version** ở môi trường chuyên dụng.
-- Unit test logic retry/classifier với lỗi giả có structured code.
-- Load/concurrency test định kỳ xác minh transaction behavior khi cần.
+- Integration tests verifying **driver error shape/version** in a dedicated environment.
+- Unit tests for retry/classifier logic using fake errors with structured codes.
+- Periodic load/concurrency tests to verify transaction behavior as needed.
 
-Không cố tạo deadlock hay chạy query nặng trên production. **Khả năng tái lập, giới hạn tài nguyên và rollback** là một phần thiết kế test.
+Never attempt to trigger deadlocks or heavy queries on production. **Reproducibility, resource limits, and rollback** are part of test design.
 
-## 32. Transaction + concurrency: thử ở isolation thực
+## 32. Transactions + concurrency: testing under real isolation
 
-Một ứng dụng có thể:
+An application might do:
 
 ~~~text
-T1 đọc trạng thái record DRAFT
-T2 chuyển record sang PAID
-T1 UPDATE theo ID, bỏ điều kiện status
+T1 reads record status DRAFT
+T2 transitions record to PAID
+T1 UPDATEs by ID, omitting status condition
 ~~~
 
-Đây là race/TOCTOU với state-dependent authorization. Kiểm:
+This is a race/TOCTOU affecting state-dependent authorization. Check:
 
-- UPDATE có `WHERE id = ... AND tenant = ... AND status = 'DRAFT'`.
-- `rowCount` phản ánh zero rows khi state đổi.
-- Transaction/isolation/lock dùng đúng policy.
-- Không có side effects trước commit.
-- Nếu retry deadlock/serialization, retry unit of work có giới hạn.
-- Client không nhận thành công khi DB rollback.
+- UPDATE includes `WHERE id = ... AND tenant = ... AND status = 'DRAFT'`.
+- `rowCount` reflects zero rows when state changes.
+- Transaction/isolation/locking match policy.
+- No side effects occur before commit.
+- If retrying deadlocks/serialization failures, retries on the unit of work are bounded.
+- Client does not receive success when the DB rolls back.
 
-Nếu một test cần tạo race, dùng **barrier/hook được kiểm soát trong test code** thay vì ngủ một khoảng cố định rồi hy vọng timing trùng. Có thể chạy hai connections riêng với isolation rõ, timeouts và cleanup trong database test.
+If a test needs to reproduce a race, use **controlled barriers/hooks in test code** rather than sleeping a fixed duration and hoping timings overlap. Run two separate connections with explicit isolation, timeouts, and cleanup in the test database.
 
-**Một test pass trên một máy không chứng minh vắng mọi race**. Chạy nhiều interleavings có chủ đích và dùng DB constraints/atomic predicates làm lớp bảo vệ mạnh nhất.
+**Passing on one machine does not prove all races are absent.** Exercise multiple deliberate interleavings and rely on DB constraints/atomic predicates as the strongest defense.
 
-## 33. Stored procedures, functions và quyền DB
+## 33. Stored procedures, functions, and DB privileges
 
-Stored procedure không tự an toàn chỉ vì có tên procedure cố định. Cần test:
+A stored procedure is not automatically safe merely because it has a fixed procedure name. Test:
 
-- Application truyền arguments dưới dạng bound values.
-- Procedure không ghép dynamic SQL từ raw input.
-- `SECURITY DEFINER` vs `SECURITY INVOKER` và grants đúng với runtime role.
-- Procedure không truy cập bảng/tenant ngoài quyền.
-- `search_path` và identifier resolution không bị client điều khiển.
-- Exception từ `RAISE` không lộ SQL/query/secret trong public response.
-- Transaction state/rollback đúng khi procedure thất bại.
+- Application passes arguments as bound values.
+- Procedure does not concatenate dynamic SQL from raw input.
+- `SECURITY DEFINER` vs. `SECURITY INVOKER` and grants match the runtime role.
+- Procedure does not access out-of-scope tables/tenants.
+- `search_path` and identifier resolution cannot be controlled by the client.
+- Exceptions from `RAISE` do not leak SQL/queries/secrets in public responses.
+- Transaction state/rollback behaves properly when the procedure fails.
 
-Ví dụ caller:
+Caller example:
 
 ~~~js
 await client.query(
@@ -1130,49 +1130,49 @@ await client.query(
 );
 ~~~
 
-Cách gọi có parameters là tốt ở value boundary, nhưng quyền `EXECUTE`, logic trong procedure, session identity và security-definer semantics **vẫn phải được kiểm tra**. Test bằng runtime role, không chỉ migration owner.
+Parameterized invocation is good at the value boundary, yet `EXECUTE` permissions, internal procedure logic, session identity, and security-definer semantics **must still be tested**. Test with the runtime role, not just the migration owner.
 
-## 34. Second-order injection: dữ liệu được lưu không tự thành trusted
+## 34. Second-order injection: stored data does not become trusted
 
-Một test có thể:
+A test can:
 
-1. Gửi chuỗi có dấu nháy/Unicode vào trường tên qua endpoint an toàn.
-2. Lưu nó qua query parameterized.
-3. Worker đọc lại sau nhiều giờ từ database.
-4. Worker dùng tên đó trong search/export/report query.
-5. Kiểm query thứ hai vẫn bind value, không ghép raw SQL/DSL.
-6. Xác minh output được HTML/CSV/header encode theo sink đích.
+1. Submit a string with quotes/Unicode in a name field through a safe endpoint.
+2. Store it via a parameterized query.
+3. Have a worker read it back hours later from the database.
+4. Have the worker use that name in a search/export/report query.
+5. Verify the second query still binds values and does not build raw SQL/DSL.
+6. Verify output is HTML/CSV/header encoded for the target sink.
 
-Ví dụ stored value:
+Example stored value:
 
 ~~~text
 Company: O'Reilly & Partners
 ~~~
 
-Một lỗi phổ biến là `INSERT` đã an toàn nhưng job báo cáo sử dụng:
+A common bug is a safe `INSERT` followed by a reporting job using:
 
 ~~~js
-// SAI: stored data trở thành SQL source ở bước sau.
+// WRONG: stored data becomes SQL source in a later step.
 const query =
   "SELECT id FROM customers WHERE name = '" + storedName + "'";
 ~~~
 
-Integration test cần bao phủ **readback + transformation + later sink**, không chỉ request ban đầu. Đây là kiểm thử giá trị từng không tin cậy được chuyển qua nhiều lớp.
+Integration tests must cover **readback + transformation + later sink**, not just the initial request. This tests values that were once untrusted passing through multiple layers.
 
-## 35. Timezone, Unicode, numeric và NULL semantics
+## 35. Timezone, Unicode, numeric, and NULL semantics
 
-Injection testing không chỉ là dấu nháy. Query có thể sai hành vi khi:
+Injection testing is not just about quotes. Queries can misbehave when:
 
-- Unicode NFC/NFD và collation/casefold khác nhau.
-- `NULL` không so sánh như string rỗng.
-- `BIGINT` trả string với driver do JavaScript không thể biểu diễn mọi số an toàn.
-- Decimal/monetary bị làm tròn nếu parse qua floating-point.
-- Datetime/timezone chuyển lệch khi query/range filtering.
-- Booleans được parse từ raw text khác policy.
-- Arrays/JSON/UUID có cast behavior khác.
-- Data quá dài gây constraint errors nhưng không được phản chiếu query.
+- Unicode NFC/NFD and collation/casefolding differ.
+- `NULL` does not compare like an empty string.
+- `BIGINT` is returned as a string by drivers because JavaScript cannot safely represent all numbers.
+- Decimal/monetary values get rounded if parsed through floating-point.
+- Datetime/timezones shift during query/range filtering.
+- Booleans parsed from raw text diverge from policy.
+- Arrays/JSON/UUID have differing cast behavior.
+- Overlong data causes constraint errors that must not reflect the query.
 
-Test có thể dùng fixtures:
+Tests can use fixtures:
 
 ~~~text
 O'Reilly
@@ -1183,67 +1183,67 @@ a_b
 empty string
 NULL
 boundary integer / decimal
-timestamps quanh DST (nếu nghiệp vụ áp dụng)
+timestamps around DST (if applicable to business logic)
 ~~~
 
-Mỗi test phải xác nhận **ngữ nghĩa ứng dụng** và query safety. Khi một input bị validator từ chối, đó có thể là hành vi đúng; đừng tự động coi mọi ký tự đặc biệt đều phải được chấp nhận nếu business contract không cho phép.
+Each test must verify **application semantics** as well as query safety. When an input is rejected by a validator, that may be the correct behavior; do not assume every special character must be accepted if the business contract forbids it.
 
-## 36. Performance, query budget và giới hạn tài nguyên
+## 36. Performance, query budgets, and resource limits
 
-Một query parameterized có thể vẫn bị abuse nếu caller được phép gửi:
+A parameterized query can still be abused if the caller is permitted to send:
 
-- Limit quá lớn.
-- Filters quá rộng hoặc hàng nghìn conditions.
-- Regex/search query tốn CPU.
-- GraphQL query depth/complexity quá cao.
+- Overly large limits.
+- Overly broad filters or thousands of conditions.
+- CPU-heavy regex/search queries.
+- Excessive GraphQL query depth/complexity.
 - Unbounded joins/aggregations.
-- Large `IN` lists hoặc quá nhiều parameters.
-- Sort theo field không có index.
-- Export toàn bộ tenant quá nhiều dữ liệu.
+- Large `IN` lists or too many parameters.
+- Sorting by unindexed fields.
+- Exporting an entire tenant's massive dataset.
 
-Integration tests nên kiểm:
+Integration tests should check:
 
-- Validation/range limits, pagination caps, timeouts.
-- Query plan/index behavior cho các paths quan trọng.
-- DB-level statement timeout trong test nơi phù hợp.
-- Rate/cost limits của API, GraphQL depth/complexity và queue worker.
-- Không gây timeouts vượt resource budget của CI.
-- Query failures phải được map an toàn, không lộ SQL hoặc nội bộ topology.
+- Validation/range limits, pagination caps, and timeouts.
+- Query plan/index behavior for critical paths.
+- DB-level statement timeouts in tests where appropriate.
+- API rate/cost limits, GraphQL depth/complexity, and queue workers.
+- Avoiding timeouts that exceed CI resource budgets.
+- Safe mapping of query failures without exposing SQL or internal topology.
 
-**Injection prevention không đồng nghĩa denial-of-service prevention**. Query test cần cả **tính đúng** và **khả năng chịu tải có giới hạn**, nhưng không biến CI thành một benchmark nặng không ổn định.
+**Injection prevention does not equal denial-of-service prevention.** Query tests need both **correctness** and **bounded resource consumption**, without turning CI into an unstable heavy benchmark.
 
-## 37. Property-based và fuzz testing cho query input
+## 37. Property-based and fuzz testing for query inputs
 
-Thay vì chỉ năm giá trị cố định, có thể sinh:
+Rather than only five static values, generators can produce:
 
-- Strings gồm Unicode, whitespace, dấu câu, quotes.
-- JSON values có kiểu khác nhau (string, number, array, object, null).
-- Sort/filter enums hợp lệ/không hợp lệ.
-- Độ dài biên: 0, 1, max, max+1.
-- Số cực trị, time ranges và duplicate IDs.
-- Các tổ hợp tenant/resource/action.
+- Strings with Unicode, whitespace, punctuation, and quotes.
+- JSON values of varying types (string, number, array, object, null).
+- Valid/invalid sort/filter enums.
+- Boundary lengths: 0, 1, max, max+1.
+- Extreme numbers, time ranges, and duplicate IDs.
+- Combinations of tenant/resource/action.
 
-Các bất biến có thể diễn đạt:
+Invariants can be expressed as:
 
 ~~~text
-Nếu input đã validate:
-  query không throw syntax error chỉ vì dấu câu hợp lệ;
-  kết quả thuộc principal scope;
-  output fields thuộc allowed projection.
+If input passed validation:
+  query does not throw syntax error merely due to valid punctuation;
+  results belong to principal scope;
+  output fields belong to allowed projection.
 
-Nếu input bị reject:
-  database không bị mutate;
-  public error không chứa raw query/secret;
-  request không làm phát sinh side effects ngoài ý định.
+If input is rejected:
+  database is not mutated;
+  public error contains no raw query/secret;
+  request produces no unintended side effects.
 ~~~
 
-**Shrink/replay seeds** rất quan trọng: khi fuzz test tìm failure, lưu seed/test case tối thiểu để tái lập. Không in raw sensitive inputs hoặc credentials vào logs/CI artifacts. Fuzz test trên DB test với giới hạn thời gian, số trường hợp và connections.
+**Shrink/replay seeds** are critical: when a fuzz test finds a failure, save the minimal seed/test case to reproduce it. Never print raw sensitive inputs or credentials to logs/CI artifacts. Fuzz test against a test DB with time, case-count, and connection caps.
 
-## 38. Kiểm query arguments và kết quả thật song song
+## 38. Checking query arguments and real results side by side
 
-Có hai loại bằng chứng hữu ích:
+Two complementary kinds of evidence:
 
-**White-box assertion** tại repository boundary:
+**White-box assertions** at the repository boundary:
 
 ~~~js
 const recorded = [];
@@ -1255,30 +1255,30 @@ const fakeDb = {
 };
 ~~~
 
-Kiểm chuỗi SQL tĩnh và mảng params. Đây là unit/contract test của driver boundary, nhanh và dễ phát hiện string interpolation.
+Checks static SQL strings and parameter arrays. This is a fast driver-boundary unit/contract test that catches string interpolation easily.
 
-**Black-box/integration assertion** với DB thật:
+**Black-box/integration assertions** against a real DB:
 
 ~~~text
 Given fixtures:
   tenant_A / tenant_B, own / other records
 
 When:
-  repository tìm theo ID và trusted principal
+  repository looks up by ID and trusted principal
 
 Then:
   own ID → expected row
   other tenant/owner → no row
   special-character ID → no SQL parse error
   missing ID → no row
-  protected fields không xuất hiện
+  protected fields absent
 ~~~
 
-Phải có **cả hai** khi logic phức tạp: một test SQL string không chứng minh database behavior, còn test output hiện tại không bảo đảm mọi query path đều tránh unsafe construction.
+Have **both** when logic is complex: a SQL string test alone does not prove database behavior, while checking only current outputs does not guarantee every query path avoids unsafe construction.
 
-## 39. CI strategy: nhanh, tái lập, không chạm dữ liệu thật
+## 39. CI strategy: fast, repeatable, never touching real data
 
-Một quy trình thực tế:
+A practical workflow:
 
 ~~~mermaid
 flowchart TD
@@ -1291,70 +1291,70 @@ flowchart TD
   G --> H["Tear down ephemeral test resources"]
 ~~~
 
-Khuyến nghị:
+Recommendations:
 
-- **Unit tests** chạy mọi commit/PR vì nhanh.
-- **Repository integration** chạy PR/CI theo thay đổi schema/query.
-- **API/GraphQL E2E** chạy PR/staging theo đường quan trọng.
-- **Concurrency/load/fuzz rộng** chạy định kỳ hoặc trong job có resource budget.
-- Pin DB major version phù hợp production và cập nhật có kiểm soát.
-- Không expose test DB ports publicly nếu không cần.
-- Test accounts/credentials chỉ có quyền trên test database.
-- Có cleanup khi job fail, không giữ secrets trong artifacts.
-- Có contract tests cho lỗi API sau nâng ORM/driver.
+- Run **unit tests** on every commit/PR because they are fast.
+- Run **repository integration** on PR/CI when schemas/queries change.
+- Run **API/GraphQL E2E** on PR/staging for critical paths.
+- Run broad **concurrency/load/fuzz** periodically or in jobs with resource budgets.
+- Pin the DB major version matching production and update deliberately.
+- Do not expose test DB ports publicly unnecessarily.
+- Test accounts/credentials only have privileges on the test database.
+- Clean up on job failure and keep secrets out of artifacts.
+- Keep contract tests for API errors after ORM/driver upgrades.
 
-CI success không phải bằng chứng an toàn tuyệt đối; cần bổ sung code review, threat modeling và monitoring production an toàn.
+CI success is not absolute proof of safety; complement it with code reviews, threat modeling, and safe production monitoring.
 
-## 40. Những gì một test không thể chứng minh
+## 40. What a test cannot prove
 
-**Một integration test pass không thể chứng minh:**
+**Passing integration tests cannot prove:**
 
-- Không tồn tại **bất kỳ** SQL injection ở những routes chưa test.
-- Mọi role/tenant/field permissions đã được bao phủ.
-- Không có race với mọi interleaving.
-- Không có second-order injection ở worker/path khác.
-- Không có lỗi cache/gateway khi production config khác.
-- Không có query cost abuse với dataset lớn.
-- Không có data leakage từ logging/traces mà test chưa kiểm.
-- Browser/CSV/OS shell sinks an toàn nếu chỉ test repository SQL.
+- Zero SQL injection across untested routes.
+- Complete coverage of every role/tenant/field permission.
+- Absence of races under every interleaving.
+- Absence of second-order injection in other workers/paths.
+- Absence of cache/gateway bugs when production config differs.
+- Resistance to query cost abuse on large datasets.
+- Absence of data leaks in logging/traces not yet tested.
+- Safety of browser/CSV/OS shell sinks when only testing SQL repositories.
 
-Đánh giá security là kết quả của **nhiều lớp chứng cứ**: schema/query review, tests tích hợp có mục tiêu, API/error boundary testing, authorization tests, static analysis, configuration checks và observability có giới hạn.
+Security assurance comes from **multiple layers of evidence**: schema/query reviews, targeted integration tests, API/error boundary testing, authorization tests, static analysis, configuration checks, and bounded observability.
 
-## 41. Ma trận kiểm thử tối thiểu
+## 41. Minimum testing matrix
 
-| Hạng mục | Fixture/input | Assertion chính |
+| Item | Fixture/input | Primary assertion |
 | --- | --- | --- |
-| Bound SQL value | Quotes, dấu câu, Unicode | Không SQL syntax change |
-| Equality filter | ID hợp lệ/không có | Đúng một/không row |
-| SQL sort | Enum hợp lệ/unknown | Đúng thứ tự/reject |
-| LIKE | `%`, `_`, backslash | Literal/pattern theo contract |
-| List pagination | Nhiều same timestamp | Stable order/scope |
-| Tenant scope | Tenant A/B | Không cross-tenant |
-| Owner scope | A1/A2 cùng tenant | Không cross-owner |
-| Field projection | Internal/private fields | Không lộ |
-| INSERT | Client gửi owner/tenant khác | Server-managed authority |
-| UPDATE | Owner vs non-owner | Correct affected rows |
+| Bound SQL value | Quotes, punctuation, Unicode | No SQL syntax change |
+| Equality filter | Valid/nonexistent ID | Exact one/zero rows |
+| SQL sort | Valid/unknown enum | Exact order/reject |
+| LIKE | `%`, `_`, backslash | Literal/pattern per contract |
+| List pagination | Multiple same timestamps | Stable order/scope |
+| Tenant scope | Tenant A/B | No cross-tenant access |
+| Owner scope | A1/A2 same tenant | No cross-owner access |
+| Field projection | Internal/private fields | Not leaked |
+| INSERT | Client sends other owner/tenant | Server-managed authority |
+| UPDATE | Owner vs. non-owner | Correct affected rows |
 | DELETE | Valid/invalid state | No unauthorized delete |
-| Bulk | IDs trộn quyền | All-or-nothing/partial đúng policy |
-| Nested join | Child thuộc parent khác | Không leak child |
-| ORM raw query | Dấu nháy/identifier input | Bind/allowlist |
+| Bulk | Mixed authorized/unauthorized IDs | All-or-nothing/partial per policy |
+| Nested join | Child of another parent | No child leak |
+| ORM raw query | Quote/identifier input | Bind/allowlist |
 | RLS | Runtime role + trusted context | Deny cross-tenant/absent scope |
 | MongoDB | Operator-like filter object | Reject/typed filters |
 | GraphQL | Aliases/fragments/nested | Resolver auth + safe errors |
-| Cache | A làm ấm, B đọc | No cross-principal leak |
-| Stored value | Đọc lại sau save | Safe second sink |
-| SQLSTATE | Known/unknown exceptions | Mapping đúng context |
+| Cache | A warms, B reads | No cross-principal leak |
+| Stored value | Re-read after save | Safe second sink |
+| SQLSTATE | Known/unknown exceptions | Context-appropriate mapping |
 | Timeout | Controlled cancel | Safe error response |
 | Concurrency | Interleavings | No invalid mutation |
-| JSON parse | Malformed/typed mismatch | Safe validation response |
+| JSON parse | Malformed/type mismatch | Safe validation response |
 | Query cost | Oversized limits/filters | Reject/bounded resources |
-| Logging | Canary secrets | Không log public/default |
+| Logging | Canary secrets | Not logged publicly/by default |
 
-Ma trận có thể mở rộng theo nghiệp vụ và hệ quản trị. Mỗi hàng phải được gắn với **test case cụ thể**, không chỉ tích vào checklist.
+The matrix can expand by business logic and database engine. Each row must map to a **concrete test case**, not merely a checklist checkmark.
 
-## 42. Bộ khung test tích hợp PostgreSQL có thể mở rộng
+## 42. Extensible PostgreSQL integration test harness
 
-Một file minh họa dùng `node:test`, `pg` và fixture được tạo **trước đó trong database test cô lập**:
+An illustrative file using `node:test`, `pg`, and fixtures created **beforehand in an isolated test database**:
 
 ~~~js
 const test = require("node:test");
@@ -1365,7 +1365,7 @@ if (
   !process.env.TEST_DATABASE_URL ||
   process.env.ALLOW_QUERY_TEST_DB !== "yes"
 ) {
-  throw new Error("Không được chạy nếu chưa xác minh test DB");
+  throw new Error("Refusing to run without verified test DB");
 }
 
 const pool = new Pool({
@@ -1397,7 +1397,7 @@ async function withinRollback(callback) {
   }
 }
 
-test("owner đọc được, khác owner/tenant không đọc được", async () => {
+test("owner can read, different owner/tenant cannot", async () => {
   await withinRollback(async (client) => {
     const own = await findVisibleOrder(
       client, principalA, "o_A1"
@@ -1416,14 +1416,14 @@ test("owner đọc được, khác owner/tenant không đọc được", async (
   });
 });
 
-test("special characters chỉ là values", async () => {
+test("special characters remain values", async () => {
   await withinRollback(async (client) => {
     for (const value of [
       "O'Reilly",
       'a"b',
       "value; extra",
       "value -- note",
-      "Áo & <Sách>"
+      "Shirts & <Books>"
     ]) {
       assert.equal(
         await findVisibleOrder(client, principalA, value),
@@ -1433,7 +1433,7 @@ test("special characters chỉ là values", async () => {
   });
 });
 
-test("mutation ngoài quyền không thay đổi dữ liệu", async () => {
+test("unauthorized mutation does not change data", async () => {
   await withinRollback(async (client) => {
     const before = await client.query(
       "SELECT note FROM orders WHERE id = $1",
@@ -1444,7 +1444,7 @@ test("mutation ngoài quyền không thay đổi dữ liệu", async () => {
       client,
       principalA,
       "o_B1",
-      "Ghi chú không được lưu"
+      "Note must not be saved"
     );
 
     const after = await client.query(
@@ -1458,28 +1458,28 @@ test("mutation ngoài quyền không thay đổi dữ liệu", async () => {
 });
 ~~~
 
-Điều kiện để áp dụng:
+Conditions to apply:
 
-- Chạy **migrations/schema và seed từ mục 7 trước suite** trong database chỉ dành cho test.
-- `findVisibleOrder` và `updateOwnDraftNote` là các hàm repository từ mục 10/14 cần được import, không phải global có sẵn.
-- `withinRollback` chỉ cô lập các thao tác dùng **cùng client**.
-- Không dùng cùng pool test này trên dữ liệu thật; biến `ALLOW_QUERY_TEST_DB` chỉ là một guard phụ.
-- Nếu production dùng RLS và runtime role không nhìn được tenant B, test negative state phải dùng **admin inspection connection riêng trong test environment**, không suy rằng runtime có quyền SELECT row đó.
-- Không chạy suite destructive song song trên cùng fixture namespace.
+- Run **migrations/schema and seeds from section 7 before the suite** in a test-only database.
+- `findVisibleOrder` and `updateOwnDraftNote` are repository functions from sections 10/14 that must be imported, not built-in globals.
+- `withinRollback` isolates only operations sharing **the same client**.
+- Never use this test pool on real data; `ALLOW_QUERY_TEST_DB` is only an auxiliary guard.
+- If production uses RLS and the runtime role cannot see tenant B, negative state tests must use a **separate admin inspection connection in the test environment**, rather than assuming the runtime role can SELECT that row.
+- Do not run destructive suites in parallel over the same fixture namespace.
 
-Một bộ test tốt có cả **input không nguy hiểm nhưng nhiều dấu câu**, quyền truy cập âm tính và kiểm tra side effects thật; không cần dồn những payload khai thác vào production.
+A good test suite combines **benign punctuation-rich inputs**, negative authorization checks, and real side-effect verification; there is no need to throw exploit payloads at production.
 
-## 43. Kiểm data integrity sau lỗi: atomicity quan trọng
+## 43. Verifying data integrity after errors: atomicity matters
 
-Một endpoint chuyển tiền giữa hai tài khoản cần update hai rows trong một transaction. Nếu update thứ hai lỗi:
+An endpoint transferring funds between two accounts must update two rows in a single transaction. If the second update fails:
 
-- Có rollback cả hai updates không?
-- Event/notification đã được phát trước commit chưa?
-- API có báo sai `200` hoặc `409` dù một phần dữ liệu đã thay đổi không?
-- Retry có tạo hai giao dịch không?
-- Error details có lộ số tài khoản hoặc SQL params không?
+- Are both updates rolled back?
+- Was an event/notification emitted before commit?
+- Does the API mistakenly return `200` or `409` even though part of the data changed?
+- Does a retry create two transfers?
+- Do error details leak account numbers or SQL params?
 
-Thiết kế test:
+Test design:
 
 ~~~text
 Given:
@@ -1487,141 +1487,137 @@ Given:
   Balance B = 500
 
 When:
-  Transfer 100 từ A sang B
-  Cố ý làm bước thứ hai lỗi trong test transaction
+  Transfer 100 from A to B
+  Deliberately fail the second step inside the test transaction
 
 Then:
   Balance A = 1000
   Balance B = 500
-  Không có payment event đã publish
-  Response là lỗi an toàn có requestId
-  Retry không tạo side effect trùng
+  No payment event published
+  Response is a safe error with requestId
+  Retry creates no duplicate side effects
 ~~~
 
-**Transaction rollbacks và idempotency là những bất biến có thể kiểm bằng integration**, không nên chỉ assert “có exception”.
+**Transaction rollbacks and idempotency are invariants verifiable through integration**, rather than merely asserting "an exception occurred."
 
-Nếu DB commit thành công nhưng HTTP response timeout, đó là **unknown outcome ở client**; cần test status lookup/reconciliation hơn là khẳng định mọi timeout đồng nghĩa rollback.
+If the DB commits successfully while the HTTP response times out, that is an **unknown outcome on the client**; test status lookup/reconciliation rather than asserting every timeout implies rollback.
 
-## 44. Những anti-pattern thường khiến test cho cảm giác an toàn giả
+## 44. Common anti-patterns that create false assurance
 
-| Anti-pattern | Vấn đề |
+| Anti-pattern | Problem |
 | --- | --- |
-| Chỉ assert SQL string chứa `$1` | Không kiểm DB thực hoặc cách driver bind |
-| Chỉ test một input chữ/số | Không kiểm quotes/Unicode/NULL |
-| SQLite in-memory thay mọi PostgreSQL test | Bỏ RLS/dialect/isolation differences |
-| Test bằng superuser trong khi app dùng role khác | Không đánh giá grants/RLS thực |
-| Mọi test dùng một tenant | Không phát hiện BOLA/cross-tenant |
-| Chỉ assert HTTP `403` | DB có thể đã bị mutate trước khi trả lỗi |
-| `SELECT *` rồi chỉ assert row count | Không phát hiện lộ internal fields |
-| Một test bulk chỉ chứa authorized IDs | Không kiểm mixed-scope request |
-| Mock MongoDB filter object | Không kiểm parser/operator behavior thật |
-| Query builder test thay authentication test | Không chứng minh principal scope đáng tin |
-| Chỉ negative test ID không tồn tại | Không kiểm một **ID có thật nhưng ngoài quyền** |
-| Chỉ xem HTTP status GraphQL `200` | Có thể vẫn có errors và partial data |
-| Test dùng fixture chia sẻ, parallel mutations | Dễ flaky/false pass |
-| `ROLLBACK` của test connection nhưng code dùng pool khác | Side effects không được rollback |
-| Chỉ so blacklist từ `error.message` | Không bao phủ nested causes/query params |
-| Chạy injection probes trên production | Rủi ro an toàn/dữ liệu và trái phạm vi |
-| Chỉ test raw SQL, không test cache/worker | Second-order/cache leaks bị bỏ qua |
-| Test phụ thuộc thứ tự chạy | Failure khó tái lập và audit |
-| Tắt query logs là đủ | Không giải quyết unsafe query construction |
-| “Tất cả test xanh nên không có injection” | Coverage luôn hữu hạn |
+| Asserting only SQL string contains `$1` | Does not verify real DB or how the driver binds |
+| Testing only one alphanumeric input | Misses quotes/Unicode/NULL |
+| In-memory SQLite replacing all PostgreSQL tests | Misses RLS/dialect/isolation differences |
+| Testing as superuser while app uses another role | Misses real grants/RLS |
+| Every test uses one tenant | Fails to catch BOLA/cross-tenant |
+| Asserting only HTTP `403` | DB may have mutated before returning the error |
+| `SELECT *` and asserting only row count | Fails to catch leaked internal fields |
+| Bulk test using only authorized IDs | Misses mixed-scope requests |
+| Mocking MongoDB filter object | Misses real parser/operator behavior |
+| Query builder test replacing authentication test | Does not prove principal scope is trustworthy |
+| Negative testing only nonexistent IDs | Misses an **existing out-of-scope ID** |
+| Checking only GraphQL HTTP status `200` | Errors and partial data may still be present |
+| Shared fixtures with parallel mutations | Prone to flakiness/false passes |
+| Test connection `ROLLBACK` while code uses another pool | Side effects are not rolled back |
+| Blacklisting strings in `error.message` | Misses nested causes/query params |
+| Running injection probes against production | Data/safety risk and out of scope |
+| Testing only raw SQL, ignoring cache/workers | Second-order/cache leaks go undetected |
+| Order-dependent tests | Failures hard to reproduce and audit |
+| Disabling query logs is enough | Does not fix unsafe query construction |
+| "All tests green means no injection" | Coverage is always finite |
 
-## 45. Bài tập thực hành
+## 45. Practice exercises
 
-**A — Repo có parameter binding nhưng thiếu tenant scope.**
+**A — Repo with parameter binding but missing tenant scope.**
 
 ~~~sql
 SELECT id, total_cents FROM orders WHERE id = $1;
 ~~~
 
-*Yêu cầu:* Thiết kế test negative bằng ID **có thật** của tenant B, chạy như user A. Sau đó bổ sung tenant/owner constraints đến từ trusted principal.
+*Requirement:* Design a negative test using a **real** ID from tenant B, executed as user A. Then add tenant/owner constraints sourced from the trusted principal.
 
-**B — API nhận `sort=TOTAL_DESC`.**
+**B — API receiving `sort=TOTAL_DESC`.**
 
-*Yêu cầu:* Test enum hợp lệ cho kết quả đúng; unknown sort key không được chuyển thành SQL source. Không test chỉ bằng việc “query không ném exception”.
+*Requirement:* Test valid enums produce the right order; unknown sort keys must never enter SQL source. Do not test merely by verifying "query did not throw."
 
-**C — Search theo tiêu đề có `%` và `_`.**
+**C — Searching titles containing `%` and `_`.**
 
-*Yêu cầu:* Xác định API muốn literal hay wildcard behavior, seed các titles khác nhau và test đúng semantics. Bound value không tự escape LIKE wildcards.
+*Requirement:* Determine whether the API intends literal or wildcard behavior, seed diverse titles, and test the exact semantics. Bound values do not automatically escape LIKE wildcards.
 
-**D — MongoDB filter lấy raw JSON.**
+**D — MongoDB filter receiving raw JSON.**
 
-*Yêu cầu:* Test status kiểu object/operator-looking và tenant ID tự khai, xác nhận code reject hoặc bỏ các keys ngoài schema; MongoDB thật không query vượt tenant.
+*Requirement:* Test object/operator-looking status and self-declared tenant ID, confirming code rejects or ignores out-of-schema keys; real MongoDB does not query across tenants.
 
 **E — GraphQL nested `order.lines`.**
 
-*Yêu cầu:* Test parent ID/child ID thuộc tenant khác, alias và fragment. Kết quả không có unauthorized child và lỗi không lộ SQL.
+*Requirement:* Test parent ID/child ID across tenants, aliases, and fragments. Results contain no unauthorized children and errors leak no SQL.
 
-**F — PostgreSQL bật RLS nhưng test dùng table owner.**
+**F — PostgreSQL RLS enabled, yet tests run as table owner.**
 
-*Yêu cầu:* Lặp test bằng restricted application role, trong cùng transaction set context đã được backend xác thực; test không có context phải fail closed.
+*Requirement:* Re-run tests using the restricted application role, setting backend-verified context within the same transaction; missing context must fail closed.
 
-**G — Job báo cáo đọc dữ liệu đã lưu.**
+**G — Reporting job reading stored data.**
 
-*Yêu cầu:* Test cả việc lưu text và lần dùng tiếp theo như query/search/report, không chỉ INSERT đầu tiên.
+*Requirement:* Test both saving text and subsequent reuse in queries/searches/reports, not just the initial INSERT.
 
-**H — Unauthorized UPDATE trả 404.**
+**H — Unauthorized UPDATE returning 404.**
 
-*Yêu cầu:* Đọc lại database state từ trusted test inspection connection, đảm bảo row và side effects không bị đổi.
+*Requirement:* Re-read database state via a trusted test inspection connection, ensuring the row and side effects remain unchanged.
 
-**I — Driver upgrade đổi error shape.**
+**I — Driver upgrade changing error shapes.**
 
-*Yêu cầu:* Run integration test known constraint và generic unknown-error response; không fallback public raw messages.
+*Requirement:* Run integration tests for known constraints and generic unknown-error responses; never fall back to public raw messages.
 
-**J — Concurrency thay trạng thái order từ DRAFT sang PAID.**
+**J — Concurrency changing order status from DRAFT to PAID.**
 
-*Yêu cầu:* Test atomic `UPDATE WHERE status='DRAFT'`, ảnh hưởng rows và rollback. Không chỉ dùng delay ngẫu nhiên để tạo race.
+*Requirement:* Test atomic `UPDATE WHERE status='DRAFT'`, affected rows, and rollback. Do not rely solely on random delays to induce races.
 
-## 46. Checklist triển khai Integration query test
+## 46. Integration query test implementation checklist
 
-- [ ] Đã định nghĩa query/repository paths và security invariants cần kiểm.
-- [ ] Có database test cô lập, credential hạn quyền và guard chống trỏ production.
-- [ ] Vendor/version/schema/migrations của test đủ gần production.
-- [ ] Fixture gồm nhiều tenant/owner/role, valid và unauthorized IDs.
-- [ ] Có positive tests cho query correctness, không chỉ test lỗi.
-- [ ] Có negative tests với ID có thật nhưng ngoài quyền.
-- [ ] Dữ liệu dấu nháy, Unicode, whitespace, `%`, `_`, NULL được xử lý theo contract.
-- [ ] Parameter values được bind, không đưa raw input thành SQL source.
-- [ ] Dynamic SQL identifiers/sort/fields có allowlisted mappings.
-- [ ] NoSQL operators/aggregation stages không đến từ raw client filter objects.
-- [ ] Queries có tenant/owner/ACL scopes khi policy yêu cầu.
-- [ ] Projection chỉ trả public fields theo role.
-- [ ] JOIN/nested relations kiểm parent và child access.
-- [ ] Pagination/count/aggregate/export không lộ cross-tenant data.
-- [ ] INSERT không tin owner/tenant/privileged fields do client tự khai.
-- [ ] UPDATE/DELETE kiểm action/state/affected rows.
-- [ ] Bulk mutations kiểm mixed authorized/unauthorized IDs.
-- [ ] Kiểm state DB sau denied mutation, không chỉ response status.
-- [ ] Test isolation/rollback đúng connection; cleanup khi job fail.
-- [ ] Parallel tests không dùng chung mutable fixtures ngoài kiểm soát.
-- [ ] PostgreSQL RLS kiểm bằng runtime role, transaction-local context và no-context case.
-- [ ] Stored procedure functions/grants/definer rights được kiểm khi dùng.
-- [ ] ORM raw queries/global scopes được cover.
-- [ ] GraphQL resolver/variables/fragments/aliases và partial data được kiểm khi áp dụng.
-- [ ] Cache/DataLoader/worker tiếp tục giữ tenant/principal scope.
-- [ ] Second-order data flows được đưa vào test khi giá trị lưu được dùng ở query khác.
-- [ ] Known/unknown SQLSTATE/driver errors map ra public response an toàn.
-- [ ] Không lộ raw SQL/params/schema/host/stack qua HTTP/GraphQL/gRPC error.
-- [ ] Retry/rollback/idempotency và unknown outcome có test riêng cho workflows quan trọng.
-- [ ] Query limits, timeouts, cost budgets và resource usage trong CI được giới hạn.
-- [ ] Có unit tests query construction và integration tests DB semantics song song.
-- [ ] Có canary test giả cho logs/traces, không dùng dữ liệu sản xuất.
-- [ ] CI chạy migrations, seed, tests và teardown có kiểm soát.
-- [ ] Có regression tests sau nâng database/ORM/driver/schema/authz policy.
+- [ ] Defined query/repository paths and security invariants to verify.
+- [ ] Isolated test database, least-privilege credentials, and guard against targeting production.
+- [ ] Test vendor/version/schema/migrations closely match production.
+- [ ] Fixtures include multiple tenants/owners/roles, valid and unauthorized IDs.
+- [ ] Positive tests verify query correctness, not just error cases.
+- [ ] Negative tests use real existing out-of-scope IDs.
+- [ ] Quotes, Unicode, whitespace, `%`, `_`, and NULL are handled per contract.
+- [ ] Parameter values are bound; raw input never enters SQL source.
+- [ ] Dynamic SQL identifiers/sorts/fields have allowlisted mappings.
+- [ ] NoSQL operators/aggregation stages never come from raw client filter objects.
+- [ ] Queries enforce tenant/owner/ACL scopes when required by policy.
+- [ ] Projections return only public fields per role.
+- [ ] JOINs/nested relations check parent and child access.
+- [ ] Pagination/counts/aggregates/exports do not leak cross-tenant data.
+- [ ] INSERTs do not trust client-supplied owner/tenant/privileged fields.
+- [ ] UPDATE/DELETE check action/state/affected rows.
+- [ ] Bulk mutations test mixed authorized/unauthorized IDs.
+- [ ] DB state is verified after denied mutations, not just response status.
+- [ ] Test isolation/rollback uses the proper connection; cleanup runs on job failure.
+- [ ] Parallel tests do not share uncontrolled mutable fixtures.
+- [ ] PostgreSQL RLS tested with runtime role, transaction-local context, and missing-context case.
+- [ ] Stored procedure functions/grants/definer rights tested when used.
+- [ ] ORM raw queries/global scopes are covered.
+- [ ] GraphQL resolvers/variables/fragments/aliases and partial data tested where applicable.
+- [ ] Cache/DataLoader/workers preserve tenant/principal scope.
+- [ ] Second-order data flows tested when stored values feed subsequent queries.
+- [ ] Known/unknown SQLSTATE/driver errors map safely to public responses.
+- [ ] No raw SQL/params/schema/host/stack leaked in HTTP/GraphQL/gRPC errors.
+- [ ] Retries/rollbacks/idempotency and unknown outcomes have dedicated tests for critical workflows.
+- [ ] Query limits, timeouts, cost budgets, and CI resource usage are bounded.
+- [ ] Both query construction unit tests and DB semantics integration tests exist.
+- [ ] Synthetic canary tests for logs/traces exist, without production data.
+- [ ] CI runs migrations, seeding, tests, and controlled teardown.
+- [ ] Regression tests exist for database/ORM/driver/schema/authz policy upgrades.
 
-## 47. Ghi nhớ
+## 47. Key takeaways
 
-- **Integration query test** kiểm bằng đường đi thực **repository → driver/ORM → database → results/errors**, thay vì chỉ tin mock SQL string.
-- **Data/syntax separation** và **authorization** phải được kiểm độc lập: prepared queries vẫn có thể BOLA nếu quên tenant/owner scope.
-- **Kiểm cả kết quả và tác động thật**: rows, fields, affected count, database state, transactions và side effects; không chỉ HTTP status.
-- **Test database phải cô lập và có phiên bản/quyền phù hợp**: RLS, isolation, SQL dialect và driver behavior có thể khác mock/in-memory DB.
-- **Dynamic query structures, NoSQL operators, GraphQL nested fields, cache và background jobs** là các đường dễ bị bỏ sót khi chỉ test một query mẫu.
-- **Các giá trị đặc biệt là dữ liệu kiểm thử**, không phải giấy phép thử khai thác trên production; dùng fixtures giả, bounded resources và phạm vi được phép.
-- **Error mapping vẫn cần test end-to-end**: không lộ SQLSTATE/query/parameters/stack qua public response hoặc observability không được kiểm soát.
-- **Unit + integration + API/E2E + code review + monitoring** cung cấp những bằng chứng bổ sung cho nhau; không bài test nào tự chứng minh tuyệt đối không có injection.
-- Một suite bền vững kiểm **query đúng ngữ nghĩa, giữ quyền theo principal/resource/action, tách data khỏi syntax, rollback/cleanup an toàn và chạy lặp lại ổn định trong CI**.
-
-
-
-
+- **Integration query tests** verify the real path **repository → driver/ORM → database → results/errors**, rather than trusting mocked SQL strings.
+- **Data/syntax separation** and **authorization** must be tested independently: prepared queries can still suffer BOLA if tenant/owner scoping is missing.
+- **Verify both results and real side effects**: rows, fields, affected counts, database state, transactions, and side effects—not just HTTP status.
+- **Test databases must be isolated and have matching versions/privileges**: RLS, isolation, SQL dialects, and driver behavior can differ from mocks/in-memory DBs.
+- **Dynamic query structures, NoSQL operators, GraphQL nested fields, caches, and background jobs** are easy to miss when testing only one sample query.
+- **Special characters are test data**, not a license to probe production; use synthetic fixtures, bounded resources, and authorized scopes.
+- **Error mapping still requires end-to-end testing**: never leak SQLSTATE/queries/parameters/stacks in public responses or uncontrolled observability.
+- **Unit + integration + API/E2E + code review + monitoring** provide complementary evidence; no single test proves absolute immunity to injection.
+- A durable suite verifies **correct query semantics, principal/resource/action authorization, separation of data from syntax, safe rollback/cleanup, and stable repeatability in CI**.

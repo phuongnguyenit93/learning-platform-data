@@ -1,63 +1,63 @@
-# Log injection: bảo vệ tính toàn vẹn bản ghi và đường xử lý nhật ký
+# Log injection: protecting record integrity and the log processing pipeline
 
-## 1. Log injection là gì?
+## 1. What is log injection?
 
-**Log injection** xảy ra khi dữ liệu không tin cậy đi vào hệ thống ghi nhật ký và được diễn giải như **cú pháp hoặc thông tin điều khiển của log**, thay vì chỉ là giá trị thuộc một sự kiện đã được ứng dụng xác định. Dạng phổ biến nhất là **log forging**: người gửi đưa ký tự xuống dòng vào một trường mà ứng dụng đang ghép trực tiếp vào log dạng văn bản, tạo cảm giác có thêm một hoặc nhiều sự kiện độc lập.
+**Log injection** occurs when untrusted data enters a logging system and is interpreted as **log syntax or control information**, rather than merely as a value belonging to an application-defined event. The most common form is **log forging**: a sender introduces newline characters into a field that the application concatenates directly into text-based logs, creating the appearance of one or more independent events.
 
-Ví dụ, một dịch vụ dự định ghi một dòng:
+For example, a service intends to write one line:
 
 ```text
 2026-11-30T08:00:00Z WARN login_failed user=alice
 ```
 
-Nếu `user` lấy từ request và được nối không kiểm soát vào log, một giá trị chứa carriage return và line feed (`CR`/`LF`) có thể khiến hệ thống giám sát, người trực vận hành hoặc chương trình phân tích hiểu sai số dòng và nguồn gốc sự kiện. Đây là rủi ro đối với **tính toàn vẹn của audit trail**, ngay cả khi ứng dụng không thực thi mã do người gửi cung cấp.
+If `user` is taken from the request and concatenated unchecked into the log, a value containing carriage return and line feed (`CR`/`LF`) can cause monitoring systems, operators, or parsers to misinterpret the line count and event origin. This is a risk to **audit trail integrity**, even when the application does not execute code supplied by the sender.
 
-Trong chương **Log và CSV injection** của mô-đun **Injection Prevention**, log injection là ví dụ điển hình về ranh giới dữ liệu/cú pháp. Tương tự SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, lỗi xuất hiện khi dữ liệu không tin cậy có quyền ảnh hưởng đến một ngôn ngữ hoặc giao thức **ngoài vai trò dữ liệu dự kiến**. Tuy nhiên, cách phòng vệ của log khác SQL parameterization hoặc HTML escaping: cần bảo vệ **định dạng bản ghi, schema sự kiện, đường truyền và các công cụ sử dụng log về sau**.
+In the **Log and CSV injection** chapter of the **Injection Prevention** module, log injection is a classic example of a data/syntax boundary. Similar to SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, the flaw arises when untrusted data gains the ability to influence a language or protocol **beyond its intended role as data**. However, log defense differs from SQL parameterization or HTML escaping: you must protect **record format, event schema, transport, and downstream log consumers**.
 
-Khái niệm thường được liên hệ với **CWE-117 – Improper Output Neutralization for Logs**. Không nên đồng nhất nó với mọi lỗ hổng của thư viện logging; việc một logger ghi nội dung có kiểm soát kém và việc một thư viện cũ thực thi lookup/code không an toàn là hai nhóm vấn đề khác nhau.
+The concept is commonly associated with **CWE-117 – Improper Output Neutralization for Logs**. It should not be equated with every logging library vulnerability; a logger writing poorly controlled content and an older library executing unsafe lookups or code are two different classes of issues.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-1. Nhận diện nguồn input không tin cậy trong HTTP, message queue, database và hệ thống tích hợp.
-2. Giải thích cách `CR`, `LF`, ký tự điều khiển hoặc terminal escape ảnh hưởng đến log text.
-3. Phân biệt **log message**, **log event**, **log record boundary** và **log viewer**.
-4. Áp dụng structured logging với event name cố định và trường dữ liệu được serialize đúng định dạng.
-5. Sử dụng logger có placeholder mà không nhầm nó với biện pháp bảo vệ tuyệt đối chống log forging.
-6. Thiết kế xử lý log text cũ theo hướng bảo toàn dữ liệu, encode các ký tự có khả năng đổi cấu trúc.
-7. Bảo vệ log collector, dashboard, search, export và các đường xử lý thứ cấp.
-8. Viết unit/integration test xác nhận một input không thể tạo bản ghi giả hoặc qua mặt correlation/authorization.
+1. Identify untrusted input sources across HTTP, message queues, databases, and integrated systems.
+2. Explain how `CR`, `LF`, control characters, or terminal escapes affect text logs.
+3. Distinguish **log message**, **log event**, **log record boundary**, and **log viewer**.
+4. Apply structured logging with fixed event names and properly serialized data fields.
+5. Use loggers with placeholders without mistaking them for complete protection against log forging.
+6. Design handling for legacy text logs that preserves data while encoding characters capable of altering structure.
+7. Protect log collectors, dashboards, search, exports, and secondary processing pipelines.
+8. Write unit/integration tests confirming that an input cannot forge a record or bypass correlation/authorization.
 
-## 2. Mô hình đe dọa: từ input đến audit trail
+## 2. Threat model: from input to audit trail
 
-Log thường được ghi bởi server nhưng **một phần nội dung bên trong** lại bắt nguồn từ user, thiết bị, service khác hoặc nội dung mà server vừa xử lý.
+Logs are usually written by the server, yet **part of the internal content** originates from users, devices, other services, or content the server has just processed.
 
-Các nguồn ít tin cậy bao gồm:
+Low-trust sources include:
 
-- Username, email, tên file, tên tài nguyên, tham số tìm kiếm, mô tả lỗi từ request.
-- HTTP method, URL path/query, header `User-Agent`, `Referer`, `X-Forwarded-For` hoặc ID do client tự khai.
-- Giá trị trong cookie, JSON body, XML payload, CSV import, queue message hoặc webhook.
-- Error text từ API đối tác, database hoặc thư viện; một thông báo lỗi có thể chứa dữ liệu gốc từ request.
-- Trường trong database vốn được nhập bởi user trước đó (**second-order log injection**).
-- Output của worker, command, build log hoặc response LLM; không mặc định tin nội dung chỉ vì đến từ một service nội bộ.
+- Usernames, emails, filenames, resource names, search parameters, and error descriptions from requests.
+- HTTP methods, URL paths/queries, `User-Agent`, `Referer`, `X-Forwarded-For` headers, or client-declared IDs.
+- Values in cookies, JSON bodies, XML payloads, CSV imports, queue messages, or webhooks.
+- Error text from partner APIs, databases, or libraries; an error message may echo raw data from a request.
+- Database fields previously entered by a user (**second-order log injection**).
+- Worker output, command output, build logs, or LLM responses; do not trust content by default just because it comes from an internal service.
 
-### Ranh giới dữ liệu và cấu trúc log
+### Data boundaries and log structure
 
 ```mermaid
 flowchart TD
-    A["HTTP / DB / queue / API ngoài"] --> B["Validation + authorization"]
-    B --> C["Tạo event có schema và tên cố định"]
+    A["HTTP / DB / queue / external API"] --> B["Validation + authorization"]
+    B --> C["Create event with fixed schema and name"]
     C --> D["Structured logger / serializer"]
-    D --> E["Một bản ghi JSON/structured event"]
-    E --> F["Collector và parser"]
+    D --> E["Single JSON/structured event record"]
+    E --> F["Collector and parser"]
     F --> G["Storage + access control"]
     G --> H["Dashboard / search / alert / CSV export"]
-    A -.->|"Tránh nối trực tiếp vào prefix/format/record boundary"| E
-    H --> I["Escape hoặc validate theo sink cuối"]
+    A -.->|"Avoid direct concatenation into prefix/format/record boundary"| E
+    H --> I["Escape or validate per final sink"]
 ```
 
-Điều ứng dụng thường muốn ghi là:
+What the application typically intends to record is:
 
 ```json
 {
@@ -68,131 +68,131 @@ flowchart TD
 }
 ```
 
-Trong trường hợp này, `event` và `result` do **logic server** quyết định. `username` có thể do người dùng cung cấp, nhưng chỉ được xem là **field value**. Người dùng không được tạo ra bản ghi có event type `login_succeeded` hoặc thay `result` thành `ALLOWED` chỉ bằng cách đưa cú pháp log vào `username`.
+In this case, `event` and `result` are decided by **server logic**. `username` may be user-supplied, but is treated strictly as a **field value**. Users must not be able to produce a record with event type `login_succeeded` or change `result` to `ALLOWED` simply by injecting log syntax into `username`.
 
-**Nguyên tắc:** log phản ánh những điều server thực sự quan sát hoặc quyết định; không nhận tuyên bố “đã xác thực thành công” từ dữ liệu user rồi ghi như một kết quả xác thực có thẩm quyền.
+**Principle:** logs reflect what the server actually observed or decided; never accept an "authenticated successfully" claim from user data and record it as an authoritative authentication outcome.
 
-## 3. Cơ chế log forging qua CR/LF
+## 3. How log forging works via CR/LF
 
-### 3.1. Cách một trường biến thành hai dòng
+### 3.1. How one field turns into two lines
 
-Mẫu Java sau **không an toàn** nếu log backend xuất ra dạng text nhiều dòng và không neutralize control characters:
+The following Java pattern is **unsafe** if the log backend outputs multiline text and does not neutralize control characters:
 
 ```java
-// KHÔNG AN TOÀN: rawUserName có thể chứa ký tự xuống dòng.
+// UNSAFE: rawUserName may contain newline characters.
 logger.warn(
     "login_failed username=" + rawUserName +
     " source=web"
 );
 ```
 
-Giả sử `rawUserName` là chuỗi gồm một tên và một dòng giả:
+Suppose `rawUserName` is a string containing a name and a forged line:
 
 ```text
-rawUserName (hiển thị các ký tự điều khiển để dễ thấy):
+rawUserName (showing control characters for visibility):
 alice\r\n2026-11-30T08:00:01Z INFO login_succeeded username=admin
 ```
 
-Nếu logger và collector xử lý line break như ranh giới bản ghi, kết quả trong text log có thể trông như:
+If the logger and collector treat line breaks as record boundaries, the text log output may look like:
 
 ```text
 2026-11-30T08:00:00Z WARN login_failed username=alice
 2026-11-30T08:00:01Z INFO login_succeeded username=admin source=web
 ```
 
-Bản ghi thứ hai **không phải một sự kiện đăng nhập thành công**. Nó chỉ là dữ liệu được user gửi, nhưng có thể được người đọc hoặc công cụ downstream hiểu thành một event hợp lệ.
+The second record is **not an actual successful login event**. It is merely user-submitted data, yet a human reader or downstream tool may interpret it as a legitimate event.
 
-Ví dụ trên dùng dữ liệu giả và thông báo không có side effect. Không cần thử bằng tài khoản production hay log hệ thống thực để xác định lỗi thiết kế.
+The example above uses synthetic data and benign messages with no side effects. There is no need to test against production accounts or real system logs to identify the design flaw.
 
-### 3.2. Các ký tự đặc biệt cần phân biệt
+### 3.2. Special characters to distinguish
 
-| Ký tự/nhóm | Ví dụ biểu diễn | Ảnh hưởng có thể xảy ra |
+| Character/group | Example representation | Potential impact |
 | --- | --- | --- |
-| Line feed | `\n` / U+000A | Tách bản ghi trong định dạng mỗi dòng một event. |
-| Carriage return | `\r` / U+000D | Trở về đầu dòng; tùy terminal/viewer có thể ghi đè phần hiển thị. |
-| CRLF | `\r\n` | Delimiter phổ biến của dòng văn bản. |
-| Tab | `\t` / U+0009 | Dịch cột trong log dùng tab làm delimiter. |
-| Null | `\0` / U+0000 | Gây sai lệch với một số parser/thư viện xử lý chuỗi. |
-| Escape | U+001B | Khởi đầu một số chuỗi điều khiển terminal như ANSI CSI. |
-| Backspace | U+0008 | Có thể thay đổi cách hiển thị trong terminal. |
-| Unicode separators | U+0085, U+2028, U+2029 | Một số renderer/parser xem như ngắt dòng hoặc đoạn. |
-| Delimiter riêng | `|`, `,`, `=`, `:` | Có thể tạo sai cột/key-value nếu format text tự chế không escape đúng. |
-| Unicode bidi controls | Một số code point điều khiển hướng chữ | Có thể làm người xem hiểu nhầm thứ tự hiển thị, tùy viewer. |
+| Line feed | `\n` / U+000A | Splits records in one-event-per-line formats. |
+| Carriage return | `\r` / U+000D | Returns to start of line; depending on terminal/viewer, may overwrite displayed text. |
+| CRLF | `\r\n` | Common text line delimiter. |
+| Tab | `\t` / U+0009 | Shifts columns in tab-delimited logs. |
+| Null | `\0` / U+0000 | Causes discrepancies in some parsers/string-handling libraries. |
+| Escape | U+001B | Starts certain terminal control sequences such as ANSI CSI. |
+| Backspace | U+0008 | Can alter display output in terminals. |
+| Unicode separators | U+0085, U+2028, U+2029 | Treated as line or paragraph breaks by some renderers/parsers. |
+| Custom delimiters | `|`, `,`, `=`, `:` | Can create spurious columns/key-values if ad-hoc text formats do not escape properly. |
+| Unicode bidi controls | Directional control code points | Can mislead viewers about visual ordering, depending on the viewer. |
 
-Không phải mọi ký tự đều được mọi log backend xem là delimiter. Chính sách phải dựa trên **định dạng thực sự được collector/viewer sử dụng**. Với structured JSON, `\n` trong một string được serializer escape; với format syslog/text hoặc TSV tự chế, các quy tắc có thể khác.
+Not every character is treated as a delimiter by every log backend. Policy must be based on the **format actually used by the collector/viewer**. With structured JSON, `\n` inside a string is escaped by the serializer; with syslog/text formats or custom TSV, the rules may differ.
 
-### 3.3. Vì sao log injection ảnh hưởng nhiều hơn việc “log xấu”?
+### 3.3. Why log injection matters beyond "ugly logs"
 
-Một bản ghi bị giả mạo hoặc hiển thị sai có thể:
+A forged or misrendered record can:
 
-1. Gây cảnh báo giả hoặc che một sự kiện thật trong điều tra sự cố.
-2. Làm hệ thống thống kê số lần đăng nhập thất bại, HTTP 5xx hoặc truy cập bị cấm tính sai.
-3. Gây sai lệch correlation giữa user ID, request ID, IP và event.
-4. Thay đổi quyết định của hệ thống tự động nếu nó dựa vào text log như nguồn dữ liệu không được kiểm chứng.
-5. Gây tác động khi xuất log ra dashboard HTML, terminal, spreadsheet hoặc truy vấn tìm kiếm.
-6. Làm khó phân tích pháp chứng nếu giá trị gốc bị xóa hoặc log chỉ lưu một chuỗi text không có schema.
+1. Trigger false alerts or mask a real event during incident investigation.
+2. Skew statistics for failed logins, HTTP 5xx responses, or denied access attempts.
+3. Break correlation across user ID, request ID, IP, and event.
+4. Alter automated system decisions if automation relies on text logs as an unverified data source.
+5. Cause impact when logs are exported to HTML dashboards, terminals, spreadsheets, or search queries.
+6. Complicate forensic analysis if original values are stripped or logs only store an unschematized text string.
 
-**Giới hạn:** log injection không tự đồng nghĩa attacker có thể xóa log bất biến hay sửa event đã được server ký. Mức độ rủi ro phụ thuộc hệ thống ghi, retention, quyền truy cập, collector và ứng dụng tiêu thụ log.
+**Scope limitation:** log injection does not automatically mean an attacker can delete immutable logs or alter server-signed events. Risk severity depends on the logging system, retention, access permissions, collector, and consuming applications.
 
-## 4. Bề mặt tấn công ở từng tầng logging
+## 4. Attack surface at each logging layer
 
-### 4.1. Appender dạng plain text
+### 4.1. Plain-text appenders
 
-Nhiều appender dùng pattern như:
+Many appenders use a pattern such as:
 
 ```text
 %d{ISO8601} %-5level [%thread] %logger - %msg%n
 ```
 
-Nếu `%msg` chứa line break, một **logical logging call** có thể chiếm nhiều **physical lines**. Collector cấu hình “mỗi dòng là một bản ghi” có thể tách chúng thành nhiều event.
+If `%msg` contains line breaks, one **logical logging call** can span multiple **physical lines**. A collector configured as "one line per record" may split them into multiple events.
 
-### 4.2. Log dạng key-value tự chế
+### 4.2. Ad-hoc key-value logs
 
 ```js
-// KHÔNG AN TOÀN: rawUserAgent có thể chứa delimiter của format.
+// UNSAFE: rawUserAgent may contain format delimiters.
 const line =
   "event=request_received|user_agent=" + rawUserAgent +
   "|status=200";
 ```
 
-Nếu parser downstream tách `|` và `=`, người dùng có thể ảnh hưởng tới số field hoặc giá trị được suy diễn. Thay vì tự viết định dạng phân tách chuỗi, dùng schema và serializer có hỗ trợ escape.
+If the downstream parser splits on `|` and `=`, a user can affect the inferred field count or values. Instead of inventing a string-delimited format, use a schema and a serializer that supports escaping.
 
-### 4.3. JSON Lines và multiline collection
+### 4.3. JSON Lines and multiline collection
 
-JSON Lines/NDJSON thường dùng **mỗi dòng là một JSON object**. Một JSON serializer đúng chuẩn sẽ escape CR, LF và nhiều ký tự control **bên trong string field**, giúp không làm vỡ ranh giới bản ghi. Tuy nhiên:
+JSON Lines/NDJSON typically uses **one JSON object per line**. A compliant JSON serializer escapes CR, LF, and many control characters **inside string fields**, avoiding record boundary breaks. However:
 
-- Collector phải parse đúng **JSON object mỗi dòng**, không phải regexp đoán level/timestamp từ message.
-- Nếu appender thêm một prefix text trước JSON, cấu hình parser phải biết prefix đó hoặc nên bỏ prefix để xuất JSON Lines thực sự.
-- Nếu ứng dụng tự nối JSON string bằng `+` thay vì serializer, dấu quote/backslash/newline vẫn có thể làm sai cấu trúc.
-- Stack trace có thể nhiều dòng trong format text; với JSON, nên serialize `stack_trace` như **một field** nếu thật sự cần và đã redaction.
-- Một collector bật multiline heuristic có thể gộp nhầm các dòng hoặc để dữ liệu user can thiệp ranh giới; kiểm tra cấu hình thật.
-- Trước khi lưu, một proxy/shipper hoặc viewer có thể decode/format lại string; cần test cả pipeline.
+- The collector must parse **one JSON object per line**, rather than using a regex to guess level/timestamp from a message.
+- If the appender prepends a text prefix before the JSON, the parser configuration must account for that prefix, or the prefix should be removed to emit true JSON Lines.
+- If the application concatenates JSON strings with `+` instead of using a serializer, quotes/backslashes/newlines can still corrupt the structure.
+- Stack traces can be multiline in text formats; in JSON, serialize `stack_trace` as **a single field** if genuinely needed and already redacted.
+- A collector with multiline heuristics enabled can mis-merge lines or let user data interfere with boundaries; verify the actual configuration.
+- Before storage, a proxy/shipper or viewer may decode or reformat strings; test the entire pipeline.
 
-### 4.4. Sink hiển thị và xuất dữ liệu
+### 4.4. Display and export sinks
 
-Log có thể được hiển thị trong terminal, trang quản trị, SIEM dashboard, email cảnh báo, báo cáo PDF hoặc file CSV. Tại mỗi điểm, **ngôn ngữ và parser lại thay đổi**.
+Logs may be rendered in terminals, admin pages, SIEM dashboards, alert emails, PDF reports, or CSV files. At each stage, **the language and parser change**.
 
-Dữ liệu an toàn trong một JSON string không mặc nhiên an toàn nếu chương trình sau đó:
+Data that is safe inside a JSON string is not automatically safe if a downstream program later:
 
-- đưa chuỗi trực tiếp vào `innerHTML`;
-- ghép vào một URL để điều hướng;
-- dùng như truy vấn SQL/DSL tìm kiếm log;
-- ghi thành một ô CSV được mở bằng spreadsheet;
-- chèn vào command line của công cụ hỗ trợ điều tra.
+- inserts the string directly into `innerHTML`;
+- concatenates it into a URL for navigation;
+- uses it inside a SQL/DSL query for log search;
+- writes it into a CSV cell opened in a spreadsheet;
+- passes it to the command line of an investigation tool.
 
-Đây là **second-order injection**: log lưu dữ liệu rồi một hệ thống thứ hai diễn giải dữ liệu theo cú pháp mới. Phòng vệ ở đầu nguồn và ở **sink cuối** có vai trò riêng.
+This is **second-order injection**: the log stores the data and a second system interprets it under a new syntax. Defenses at the source and at the **final sink** each have distinct roles.
 
-## 5. Chiến lược ưu tiên: structured logging với schema rõ ràng
+## 5. Primary strategy: structured logging with a clear schema
 
-### 5.1. Event cố định, dữ liệu nằm ở field
+### 5.1. Fixed events, data in fields
 
-Thay vì dựng câu văn từ dữ liệu gốc:
+Instead of building prose from raw data:
 
 ```text
 "User " + username + " failed to login from " + clientIp
 ```
 
-Hãy tạo một **event có tên do server quyết định**:
+Emit an **event whose name is decided by the server**:
 
 ```json
 {
@@ -207,56 +207,56 @@ Hãy tạo một **event có tên do server quyết định**:
 }
 ```
 
-Đặc điểm của thiết kế:
+Characteristics of this design:
 
-- `timestamp` đến từ đồng hồ server hoặc timestamp đáng tin cậy được đánh dấu nguồn.
-- `event`, `level`, `reason_code` được chọn từ tập trạng thái **do code quyết định**, không phải trường text user tùy ý.
-- `actor_id` lấy từ principal đã xác thực; nếu chưa xác thực, ghi là `anonymous` hoặc nullable theo schema, không lấy khẳng định identity từ client.
-- `client_ip` có thể đến từ kết nối hoặc header qua trusted proxy chain; không tin `X-Forwarded-For` trừ khi proxy configuration xác thực được.
-- `display_name` chỉ là dữ liệu hiển thị; nếu chứa ký tự điều khiển, nó vẫn là **giá trị của đúng một field**.
-- `request_id` và correlation IDs cần được tạo/validate theo định dạng rõ ràng; không để raw header quyết định metadata tin cậy.
+- `timestamp` comes from the server clock or a trusted timestamp whose source is marked.
+- `event`, `level`, and `reason_code` are selected from a **code-defined** set of states, not arbitrary user text fields.
+- `actor_id` comes from the authenticated principal; if unauthenticated, record `anonymous` or nullable per schema, rather than accepting identity claims from the client.
+- `client_ip` may come from the socket connection or headers through a trusted proxy chain; do not trust `X-Forwarded-For` unless proxy configuration verifies it.
+- `display_name` is display data only; even if it contains control characters, it remains the **value of a single field**.
+- `request_id` and correlation IDs should be generated/validated against an explicit format; do not let raw headers determine trusted metadata.
 
-### 5.2. Mẫu schema bảo mật cho audit event
+### 5.2. Security schema template for audit events
 
-| Field | Nguồn tin cậy | Chính sách |
+| Field | Trusted source | Policy |
 | --- | --- | --- |
-| `event_type` | Hằng số/enum từ code | Không lấy từ request. |
-| `outcome` | Kết quả server thực sự quyết định | Không copy từ lời khai client. |
-| `time_utc` | Đồng hồ server | Có định dạng chuẩn; lưu thêm trace metadata nếu cần. |
-| `request_id` | Server phát hoặc validate nghiêm | ID không chứa delimiter/control; giới hạn độ dài. |
-| `principal_id` | Identity layer | Không dùng display name làm khóa bảo mật. |
-| `tenant_id` | Context đã xác thực | Kiểm tra phân quyền, không nhận từ arbitrary text. |
-| `source_ip` | Connection/trusted proxy | Phân biệt client-declared và observed value. |
-| `user_input_excerpt` | Dữ liệu không tin cậy | Chỉ ghi khi cần; giới hạn kích thước, serialize, redaction. |
-| `error_code` | Enum từ app | Không dùng nguyên raw exception làm event label. |
-| `schema_version` | Code phát hành | Hỗ trợ collector và migration. |
+| `event_type` | Code constant/enum | Never read from request. |
+| `outcome` | Server's actual decision | Never copy from client claims. |
+| `time_utc` | Server clock | Standardized format; store additional trace metadata if needed. |
+| `request_id` | Server-issued or strictly validated | ID free of delimiters/controls; length-bounded. |
+| `principal_id` | Identity layer | Never use display name as a security key. |
+| `tenant_id` | Authenticated context | Enforce authorization; do not accept from arbitrary text. |
+| `source_ip` | Connection/trusted proxy | Distinguish client-declared from observed value. |
+| `user_input_excerpt` | Untrusted data | Log only when needed; size-limited, serialized, redacted. |
+| `error_code` | Application enum | Do not use raw exception text as the event label. |
+| `schema_version` | Released code | Supports collectors and migrations. |
 
-**Structured logging không đồng nghĩa “mọi nội dung đều đáng tin”**. Nó giúp tách trường dữ liệu khỏi cấu trúc log, nhưng vẫn cần giới hạn kích thước, phân quyền, bảo vệ dữ liệu nhạy cảm, schema validation và cấu hình appender/collector chính xác.
+**Structured logging does not mean "all content is trustworthy."** It separates data fields from log structure, but size limits, access control, sensitive-data protection, schema validation, and accurate appender/collector configuration are still required.
 
-### 5.3. Bảo toàn nội dung thô và biểu diễn an toàn
+### 5.3. Preserving raw content and safe representation
 
-Nếu cần điều tra một chuỗi có newline, **đừng âm thầm xóa hết newline rồi làm mất chứng cứ**. Một JSON serializer có thể ghi giá trị logic nguyên vẹn trong string field, nhưng escape nó ở **biểu diễn trên đĩa**, ví dụ:
+If you need to investigate a string containing newlines, **do not silently strip all newlines and destroy evidence**. A JSON serializer can preserve the exact logical value inside the string field while escaping it in the **on-disk representation**, for example:
 
 ```json
 {"event":"input_rejected","field":"display_name","value":"alice\r\nFAKE EVENT"}
 ```
 
-Đây là **một dòng JSON hợp lệ** với sequence `\r` và `\n` trong string JSON; khi parse, giá trị logic vẫn chứa CR và LF. Người xem dashboard phải hiển thị nó như dữ liệu, không tự chia thành event mới.
+This is **one valid JSON line** with `\r` and `\n` escape sequences inside the JSON string; when parsed, the logical value still contains CR and LF. Dashboard viewers must display it as data without splitting it into new events.
 
-Nếu không được phép lưu raw input vì quyền riêng tư, có thể lưu **một excerpt có giới hạn** và metadata phục vụ chẩn đoán; không coi log là nơi lưu toàn bộ request body.
+If privacy rules prohibit storing raw input, store a **bounded excerpt** plus diagnostic metadata; do not treat logs as storage for full request bodies.
 
-## 6. Java với SLF4J: parameterized logging và structured fields
+## 6. Java with SLF4J: parameterized logging and structured fields
 
-### 6.1. Tránh phép nối và format string do user điều khiển
+### 6.1. Avoiding concatenation and user-controlled format strings
 
-Đoạn Java:
+Java snippet:
 
 ```java
-// KHÔNG NÊN: tạo message tự do bằng cách nối raw input.
+// AVOID: building a free-form message by concatenating raw input.
 logger.warn("Login failed, username=" + rawUsername);
 ```
 
-Nên chuyển sang message template **cố định**:
+Switch to a **fixed** message template:
 
 ```java
 logger.warn(
@@ -265,19 +265,19 @@ logger.warn(
 );
 ```
 
-Cách này tách **mẫu message** khỏi **argument** ở API, giảm lỗi định dạng tùy ý và tạo thuận lợi cho xử lý structured fields. Nhưng **chưa đủ để chặn log forging** nếu appender format text vẫn chèn raw newline trong argument vào `%msg`.
+This separates the **message template** from the **argument** at the API level, reducing arbitrary formatting bugs and making structured field handling easier. However, it is **not enough to stop log forging** if a text-formatted appender still prints raw newlines from the argument into `%msg`.
 
-**Cần hai quyết định riêng:**
+**Two separate decisions are required:**
 
-1. **Message template cố định/structured API**: tránh để raw input quyết định cách tạo thông điệp.
-2. **Output layout/encoder an toàn**: đảm bảo field value được escape/serialize trước khi tới collector hoặc viewer.
+1. **Fixed message template/structured API:** prevent raw input from dictating message construction.
+2. **Safe output layout/encoder:** ensure field values are escaped/serialized before reaching the collector or viewer.
 
 ### 6.2. SLF4J 2.x fluent API
 
-Khi dự án sử dụng SLF4J 2.x, API `addKeyValue` có thể dùng để gắn field riêng:
+When a project uses SLF4J 2.x, the `addKeyValue` API can attach separate fields:
 
 ```java
-// Giả định dự án đang dùng SLF4J 2.x.
+// Assumes the project uses SLF4J 2.x.
 logger.atWarn()
     .addKeyValue("event_type", "authentication_failed")
     .addKeyValue("reason_code", "BAD_CREDENTIALS")
@@ -286,13 +286,13 @@ logger.atWarn()
     .log("Authentication attempt denied");
 ```
 
-**Điểm cần kiểm tra:** `addKeyValue` không tự bảo đảm output là JSON an toàn. Appender/layout thực tế phải được cấu hình để serialize các field thành **structured event** đúng chuẩn, ví dụ JSON encoder được duy trì theo version của logging stack. Nếu layout in field bằng một format text tự chế, CR/LF từ `rawUsername` vẫn có thể xuất hiện nguyên vẹn.
+**Verification point:** `addKeyValue` does not by itself guarantee JSON-safe output. The actual appender/layout must be configured to serialize fields into a **compliant structured event**, such as a JSON encoder maintained for your logging stack version. If the layout prints fields using a custom text format, CR/LF from `rawUsername` can still appear verbatim.
 
-Cũng phải đảm bảo `validatedRequestId` là ID đã được app kiểm soát; không biến một header client thành correlation ID đáng tin chỉ vì nó đã vào `addKeyValue`.
+You must also ensure `validatedRequestId` is an application-controlled ID; do not turn a client header into a trusted correlation ID merely because it was passed to `addKeyValue`.
 
-### 6.3. Demo Java: một JSON object từ event data
+### 6.3. Java demo: a JSON object from event data
 
-Ví dụ với Jackson (thư viện được khai báo riêng trong dự án):
+Example using Jackson (declared separately in the project):
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -313,7 +313,7 @@ public final class AuditEventJson {
             throw new IllegalArgumentException("Invalid request ID");
         }
 
-        // Ứng dụng cần áp giới hạn ký tự/độ dài trước khi ghi.
+        // The application should enforce character/length limits before logging.
         String displayValue = rawUsername == null ? "" : rawUsername;
 
         Map<String, Object> event = new LinkedHashMap<>();
@@ -328,21 +328,21 @@ public final class AuditEventJson {
 }
 ```
 
-`ObjectMapper.writeValueAsString` serialize dấu quote, backslash và control characters theo JSON, chứ **không nối các field thành chuỗi log tự chế**. Với input có `\r\n`, JSON string output chứa các escape sequences, không có physical line break từ giá trị đó.
+`ObjectMapper.writeValueAsString` serializes quotes, backslashes, and control characters according to JSON rules rather than **concatenating fields into an ad-hoc log string**. For input containing `\r\n`, the JSON string output contains escape sequences, with no physical line breaks produced by that value.
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- Hàm này **chỉ trả về chuỗi JSON**, không thay thế cấu hình **JSON appender** trong production. Nếu ghi vào log text có prefix hoặc appender không cấu trúc, phải kiểm thử pipeline thực.
-- Đừng tự append thêm raw field sau JSON serialization.
-- Nếu người gửi được phép nhập chuỗi rất dài, cần giới hạn trước khi serialize và log; demo chưa có quota cho `rawUsername`.
-- Sự kiện đăng nhập thất bại không nên ghi mật khẩu, token hoặc thông tin xác thực nhạy cảm dù serializer có encode đúng.
-- `ObjectMapper` phải được quản lý dependency và cấu hình nhất quán; output JSON không tự bảo vệ dashboard HTML hoặc CSV export.
+- This method **only returns a JSON string**; it does not replace a **JSON appender** configuration in production. If written to a text log with a prefix or an unstructured appender, test the actual pipeline.
+- Never append raw fields manually after JSON serialization.
+- If senders are allowed to submit very long strings, enforce limits before serialization and logging; the demo lacks a quota for `rawUsername`.
+- Failed login events must not record passwords, tokens, or sensitive credentials even when the serializer encodes them properly.
+- `ObjectMapper` must be dependency-managed and configured consistently; JSON output does not automatically protect HTML dashboards or CSV exports.
 
-## 7. Java: khi bắt buộc xuất log một dòng văn bản
+## 7. Java: when single-line text logs are unavoidable
 
-Không phải hệ thống nào cũng chuyển ngay sang structured logging. Với **legacy text line logs**, tối thiểu cần encode dữ liệu không tin cậy để chúng **không thay đổi ranh giới dòng hoặc terminal presentation**.
+Not every system can migrate immediately to structured logging. For **legacy text line logs**, untrusted data must at a minimum be encoded so it **cannot alter line boundaries or terminal presentation**.
 
-### 7.1. Helper mã hóa ký tự điều khiển cho field text
+### 7.1. Control-character encoding helper for text fields
 
 ```java
 public final class SafeLogText {
@@ -392,7 +392,7 @@ public final class SafeLogText {
 }
 ```
 
-Cách dùng với **message template cố định**:
+Usage with a **fixed message template**:
 
 ```java
 logger.warn(
@@ -402,36 +402,36 @@ logger.warn(
 );
 ```
 
-Helper này:
+This helper:
 
-- Biểu diễn CR, LF, tab, ESC và một số line separators bằng **ký tự in được**.
-- Có giới hạn số code points để không ghi cả megabyte dữ liệu vào một event.
-- Không tự cấp quyền ghi hay đọc audit logs cho người dùng.
-- Phục vụ **single-line text field**, **không phải JSON encoder, HTML sanitizer hay CSV formula neutralizer**.
-- Có thể cần xử lý Unicode bidi controls theo **viewer policy**, đồng thời giữ thông tin chẩn đoán thích hợp.
+- Represents CR, LF, tab, ESC, and certain line separators as **printable characters**.
+- Caps the code point count so megabytes of data are not written into a single event.
+- Does not by itself grant users permission to write or read audit logs.
+- Targets **single-line text fields**, **not JSON encoding, HTML sanitization, or CSV formula neutralization**.
+- May also need to handle Unicode bidi controls according to **viewer policy**, while preserving appropriate diagnostic information.
 
-**Lưu ý về tính nguyên vẹn:** helper trên có hành vi **truncation**, nên không dùng kết quả của nó làm **bản sao dữ liệu gốc duy nhất** cho điều tra pháp chứng. Nếu cần, lưu bằng chứng riêng trong kho hạn chế quyền, có retention và audit; log text chỉ chứa excerpt an toàn cùng event ID tham chiếu.
+**Integrity note:** the helper above performs **truncation**, so do not rely on its output as the **sole copy of raw data** for forensic investigation. When needed, store evidence separately in a restricted-access store with retention and auditing; keep only the safe excerpt and a referencing event ID in the text log.
 
-### 7.2. Tại sao không chỉ xóa `\n`?
+### 7.2. Why not simply strip `\n`?
 
 ```java
-// Không khuyến nghị làm phòng vệ tổng quát.
+// Not recommended as a general defense.
 String normalized = rawInput.replace("\n", "");
 ```
 
-Vấn đề:
+Problems:
 
-1. `\r` vẫn có thể tác động đến một số viewer hoặc terminal.
-2. Còn các control characters và Unicode separators khác.
-3. Việc xóa ký tự làm mất ý nghĩa của dữ liệu gốc và khó phân biệt “không có newline” với “newline đã bị xóa”.
-4. Nếu log xuất sang JSON/HTML/CSV, quy tắc neutralization sẽ khác.
-5. Một chuỗi nhiều dòng hợp lệ (ví dụ thông báo lỗi) nên được **serialize vào một field**, không nhất thiết bị xóa nội dung.
+1. `\r` can still affect some viewers or terminals.
+2. Other control characters and Unicode separators remain.
+3. Stripping characters alters the original data's meaning and makes it hard to distinguish "no newline" from "newline was removed."
+4. If logs are exported to JSON/HTML/CSV, neutralization rules differ.
+5. A legitimately multiline string (such as an error message) should be **serialized inside a field**, not necessarily stripped of content.
 
-Cách tốt hơn là **structured event + serializer**. Nếu legacy buộc phải dùng text logs, dùng encoder theo định dạng cuối cùng và kiểm thử trên appender thực.
+The better approach is **structured event + serializer**. If legacy constraints require text logs, use an encoder tailored to the final format and test on the real appender.
 
-## 8. Python: JSON formatter và một sự kiện mỗi dòng
+## 8. Python: JSON formatter and one event per line
 
-Thư viện chuẩn Python `logging` hỗ trợ message formatting bằng placeholder. Nhưng formatter text mặc định có thể đưa newline của `record.getMessage()` ra log nguyên vẹn. Ví dụ dưới dùng **formatter JSON** để serialize một event thành một dòng:
+Python's standard `logging` library supports placeholder-based message formatting. However, the default text formatter can emit newlines from `record.getMessage()` verbatim. The example below uses a **JSON formatter** to serialize one event into one line:
 
 ```python
 import json
@@ -478,31 +478,31 @@ def log_denied_request(raw_path: str, request_id: str):
     )
 ```
 
-Ví dụ sử dụng `json.dumps` nên newline trong `raw_path` được escape trong JSON string. `ensure_ascii=True` còn biểu diễn các ký tự Unicode ngoài ASCII bằng escape sequences; điều này dễ kiểm soát cho đường log line thuần nhưng có thể làm giảm khả năng đọc trực tiếp. Khi triển khai, có thể chọn một serializer/encoder tiêu chuẩn được duy trì thay vì tự viết formatter, miễn là vẫn có **schema** và **one-event-per-record**.
+Because the example uses `json.dumps`, newlines in `raw_path` are escaped inside the JSON string. `ensure_ascii=True` also represents non-ASCII Unicode characters with escape sequences; this makes pure-line log pipelines easier to control, though it can reduce direct human readability. In production, choose a maintained standard serializer/encoder instead of writing a custom formatter, as long as **schema** and **one-event-per-record** are preserved.
 
-**Giới hạn cần bổ sung trong production:**
+**Production gaps to address:**
 
-- Validate `request_id` theo schema, không tin arbitrary header; gắn với request context đáng tin.
-- `raw_path` có thể chứa credential/query bí mật; áp chính sách redaction trước log.
-- Đoạn demo chỉ cắt theo độ dài Python string, không phải quota chính xác của bytes UTF-8 và không thay giới hạn tổng event.
-- Nếu logging thêm exception stack trace hoặc message từ external library, JSON formatter cần xử lý riêng bằng field đã giới hạn; không tùy tiện đưa mọi `record.__dict__` vào output.
-- Nếu stdout bị wrap bằng runtime/collector khác, phải kiểm tra JSON Lines sau khi thu thập, không chỉ Python string trước khi gửi.
+- Validate `request_id` against a schema rather than trusting an arbitrary header; bind it to a trusted request context.
+- `raw_path` may contain credentials or secret query parameters; apply a redaction policy before logging.
+- The demo truncates by Python string length, not exact UTF-8 byte quota, and does not replace a total event size limit.
+- If logging adds exception stack traces or messages from external libraries, the JSON formatter must handle them in a dedicated bounded field; do not dump all of `record.__dict__` into output.
+- If stdout is wrapped by another runtime/collector, verify JSON Lines after collection, not just the Python string before emission.
 
-### Placeholder Python không giải quyết mọi rủi ro
+### Python placeholders do not solve every risk
 
 ```python
-# Tốt hơn việc để raw dữ liệu điều khiển format string:
+# Better than letting raw data control the format string:
 logger.warning("Login failed username=%s", raw_username)
 
-# Không nên dùng raw string như format template:
+# Do not use a raw string as the format template:
 logger.warning(raw_username, other_value)
 ```
 
-Trong lời gọi thứ hai, nội dung message template bị người gửi kiểm soát; tùy logger/args, việc định dạng có thể gây lỗi hoặc kết quả khó đoán. Kể cả với lời gọi thứ nhất, **log text output vẫn có thể chứa newline** nếu formatter không encode.
+In the second call, the message template is controlled by the sender; depending on the logger/args, formatting can raise errors or produce unpredictable results. Even with the first call, **text log output can still contain newlines** if the formatter does not encode them.
 
-## 9. Node.js: tạo JSON Lines bằng serializer, không nối chuỗi JSON
+## 9. Node.js: creating JSON Lines with a serializer, not JSON string concatenation
 
-Với Node.js, một hàm ghi event tối giản có thể dùng `JSON.stringify` thay vì tự tạo JSON từ input:
+In Node.js, a minimal event-writing helper can use `JSON.stringify` instead of assembling JSON manually from input:
 
 ```js
 function writeAuditEvent({ eventType, requestId, userInput }) {
@@ -522,7 +522,7 @@ function writeAuditEvent({ eventType, requestId, userInput }) {
     throw new Error("INVALID_USER_INPUT");
   }
 
-  // Không ghi raw input không giới hạn vào log.
+  // Do not write unbounded raw input into logs.
   const excerpt = Array.from(userInput).slice(0, 160).join("");
 
   const event = {
@@ -532,9 +532,9 @@ function writeAuditEvent({ eventType, requestId, userInput }) {
     input_excerpt: excerpt,
   };
 
-  // JSON.stringify xử lý CR/LF/control trong field value.
-  // Escape thêm các Unicode separators có thể làm lệch hiển thị
-  // ở một số pipeline text.
+  // JSON.stringify handles CR/LF/controls inside field values.
+  // Also escape Unicode separators that can skew display
+  // in some text pipelines.
   const line = JSON.stringify(event)
     .replace(/\u2028/g, "\\u2028")
     .replace(/\u2029/g, "\\u2029")
@@ -544,28 +544,28 @@ function writeAuditEvent({ eventType, requestId, userInput }) {
 }
 ```
 
-Trong ví dụ này, `eventType` vẫn được nhận dưới dạng argument để tiện thử, nhưng **caller phải lấy nó từ logic server**. Một API public không được phép nhận nguyên `eventType` từ request rồi tuyên bố đã có sự kiện bảo mật tương ứng.
+In this example, `eventType` is accepted as an argument for testing convenience, but the **caller must derive it from server logic**. A public API must never accept `eventType` directly from a request and claim a corresponding security event occurred.
 
-**Lưu ý:** `process.stdout.write` có thể chịu backpressure; hệ thống high-throughput nên dùng logger/transport chuẩn có quản lý queue, drop policy và metrics, không lấy hàm demo trên làm logging framework production. Sự kiện cũng cần giới hạn tổng byte, chống rò rỉ PII và chính sách retention phù hợp.
+**Note:** `process.stdout.write` is subject to backpressure; high-throughput systems should use a standard logger/transport with queue management, drop policies, and metrics rather than treating the demo function above as a production logging framework. Events also need total byte limits, PII leak prevention, and appropriate retention policies.
 
-### JSON string không phải một command hoặc template
+### A JSON string is not a command or template
 
-Không đưa output event vừa serialize vào `eval`, template compiler, shell command hoặc dynamic query. Nó chỉ là **dữ liệu log**. Nếu cần tìm kiếm event, dùng API truy vấn được tham số hóa và có scope theo tenant/role.
+Never pass serialized event output into `eval`, a template compiler, a shell command, or a dynamic query. It is strictly **log data**. To search events, use a parameterized query API scoped by tenant/role.
 
-## 10. MDC, correlation ID và metadata giả mạo
+## 10. MDC, correlation IDs, and forged metadata
 
-**Mapped Diagnostic Context (MDC)** và các cơ chế request context giúp đính kèm request ID, tenant ID, trace ID và principal với nhiều log trong cùng request. Rủi ro phát sinh khi ứng dụng lấy **raw header** hoặc dữ liệu chưa xác thực rồi gắn nhãn như metadata có thẩm quyền.
+**Mapped Diagnostic Context (MDC)** and request-context mechanisms attach request ID, tenant ID, trace ID, and principal across logs within a single request. Risk arises when the application reads **raw headers** or unverified data and labels it as authoritative metadata.
 
-Ví dụ không an toàn về tính đáng tin của metadata:
+Unsafe example regarding metadata trustworthiness:
 
 ```java
-// Không nên tin raw X-User-Id do client gửi.
+// Do not trust raw client-sent X-User-Id.
 MDC.put("principal_id", request.getHeader("X-User-Id"));
 ```
 
-Một giá trị ở `principal_id` có thể bị user tự khai, và downstream analytics lại xem nó như identity xác thực.
+A value in `principal_id` can be self-declared by the user, and downstream analytics may treat it as the authenticated identity.
 
-Thiết kế tốt hơn:
+Better design:
 
 ```java
 String principalId = authenticatedPrincipal.getId();
@@ -582,34 +582,34 @@ try {
 }
 ```
 
-Với stack request context hiện đại, dùng scope API và propagation được framework hỗ trợ, tránh tự chuyển MDC sang async task mà thiếu cleanup. MDC thường gắn với thread/context; **rò rỉ MDC qua thread pool** có thể khiến log của request sau mang metadata của request trước.
+With modern request-context stacks, use framework-supported scope APIs and propagation, avoiding manual MDC transfer to async tasks without cleanup. MDC is typically tied to a thread/context; **MDC leakage across a thread pool** can cause a later request's logs to carry the previous request's metadata.
 
-### Các điểm kiểm tra
+### Checkpoints
 
-- `principal_id` chỉ từ authentication layer.
-- `tenant_id` chỉ từ context đã xác minh và có kiểm tra quyền.
-- Trace/request ID do server sinh, hoặc nhận từ upstream proxy đáng tin rồi validate format/length.
-- Không cho user override field `level`, `event_type`, `outcome`, `time_utc` hay audit sequence.
-- Nếu log nhận IP từ header proxy, chỉ tin các hop/proxy được định nghĩa trong cấu hình.
-- Dọn context sau request/job; test concurrency để phát hiện trộn metadata.
+- `principal_id` comes only from the authentication layer.
+- `tenant_id` comes only from verified context with authorization checks.
+- Trace/request IDs are server-generated, or accepted from a trusted upstream proxy and validated for format/length.
+- Never allow users to override `level`, `event_type`, `outcome`, `time_utc`, or audit sequence fields.
+- If logs take IPs from proxy headers, trust only hops/proxies defined in configuration.
+- Clear context after each request/job; test under concurrency to catch metadata cross-contamination.
 
-Structured logging bảo vệ schema **chỉ khi ứng dụng không coi field từ client là sự thật có thẩm quyền**.
+Structured logging protects the schema **only when the application does not treat client fields as authoritative truth**.
 
-## 11. Dữ liệu nhạy cảm và log volume: an toàn cú pháp chưa đủ
+## 11. Sensitive data and log volume: syntactic safety is not enough
 
-Một log JSON hoàn toàn đúng cấu trúc vẫn có thể vi phạm bảo mật nếu ghi **mật khẩu, access token, session cookie, private key, thông tin thanh toán hoặc PII không cần thiết**.
+A syntactically valid JSON log can still violate security if it records **passwords, access tokens, session cookies, private keys, payment details, or unnecessary PII**.
 
-### Nguyên tắc minimization
+### Minimization principles
 
-1. **Log sự kiện, không dump toàn bộ request:** ghi `event_type`, mã lỗi, duration, request ID và những field phục vụ điều tra đã duyệt.
-2. **Không ghi secret:** luôn redaction các trường credential/token. Không chờ encoder “bảo vệ” vì escaping không bảo mật nội dung.
-3. **Giới hạn kích thước:** một user field nên có quota theo code points/bytes; tổng event và tốc độ log cũng cần hạn mức.
-4. **Tách dữ liệu bằng chứng:** nếu cần bảo toàn raw payload, lưu ở kho riêng đã phân quyền, mã hóa và có retention phù hợp; log chỉ giữ reference/metadata.
-5. **Sử dụng code/enum cho lỗi:** tránh đẩy exception message gốc chứa raw SQL, path hoặc request body vào log công khai.
-6. **Không để log tạo DoS:** tránh format string quá lớn, số field không giới hạn hoặc vòng lặp log theo từng byte dữ liệu lỗi.
-7. **Giới hạn quyền đọc log:** dashboard/collector/log storage là tài sản nhạy cảm, cần RBAC/tenant isolation, audit và retention.
+1. **Log events, not full request dumps:** record `event_type`, error code, duration, request ID, and approved investigative fields.
+2. **Do not log secrets:** always redact credential/token fields. Do not expect an encoder to "protect" them, because escaping does not make content confidential.
+3. **Bound sizes:** each user field should have a code-point/byte quota; total event size and log rate also need caps.
+4. **Separate evidence data:** if raw payloads must be preserved, store them in a separate access-controlled, encrypted store with proper retention; logs keep only a reference/metadata.
+5. **Use codes/enums for errors:** avoid pushing raw exception messages containing raw SQL, paths, or request bodies into general logs.
+6. **Prevent log-driven DoS:** avoid huge format strings, unbounded field counts, or per-byte logging loops over malformed data.
+7. **Restrict log read access:** dashboards/collectors/log storage are sensitive assets requiring RBAC/tenant isolation, auditing, and retention.
 
-### Mẫu sự kiện hữu ích cho incident response
+### Useful event sample for incident response
 
 ```json
 {
@@ -623,112 +623,112 @@ Một log JSON hoàn toàn đúng cấu trúc vẫn có thể vi phạm bảo m�
 }
 ```
 
-Đây là một ví dụ minh họa schema. Nếu `input_excerpt` chứa hai ký tự backslash và `r`, `n`, chúng là **biểu diễn đã neutralize**; nếu cần lưu giá trị gốc chứa CR/LF trong JSON, serializer sẽ xử lý escape mà không đổi logical value. Phải xác định rõ **excerpt đã biến đổi** hay **raw logical string** để người điều tra không nhầm.
+This is an illustrative schema example. If `input_excerpt` contains two characters—backslash and `r`/`n`—that is a **neutralized representation**; if you need to store the original value containing CR/LF in JSON, the serializer handles escaping without changing the logical value. Clearly specify whether a field is a **transformed excerpt** or a **raw logical string** so investigators are not misled.
 
-## 12. Log collector, parser, SIEM và dashboard
+## 12. Log collectors, parsers, SIEM, and dashboards
 
-Giải pháp không dừng ở `logger.info(...)`. Log đi qua nhiều hệ thống, và **mỗi bước có thể tái diễn giải nội dung**.
+The solution does not stop at `logger.info(...)`. Logs pass through multiple systems, and **each step can reinterpret the content**.
 
-### 12.1. Chọn contract định dạng giữa app và collector
+### 12.1. Choosing the format contract between app and collector
 
-Với JSON Lines:
+For JSON Lines:
 
-- Mỗi event là một JSON object serialized bằng thư viện chuẩn.
-- Một event nằm trên **một physical line** ở transport hỗ trợ line delimiting.
-- Collector dùng JSON parser, không dùng regexp “đoán” `timestamp level message` từ nội dung text.
-- Có `schema_version`/`event_type` được allowlist để consumer biết cách giải mã.
-- Parse error được đo đếm và xử lý; không tự cho log không hợp lệ trở thành event audit có thẩm quyền.
-- Nếu hệ thống còn text stack traces nhiều dòng, cấu hình multiline rules tách biệt khỏi dòng JSON audit để tránh gộp nhầm.
+- Each event is one JSON object serialized with a standard library.
+- One event occupies **one physical line** on transports supporting line delimiting.
+- The collector uses a JSON parser rather than a regex "guessing" `timestamp level message` from text.
+- An allowlisted `schema_version`/`event_type` tells consumers how to decode records.
+- Parse errors are metered and handled; never promote malformed logs into authoritative audit events.
+- If the system still emits multiline text stack traces, configure multiline rules separately from JSON audit lines to prevent accidental merging.
 
-### 12.2. HTML dashboard: escape đúng context
+### 12.2. HTML dashboards: escape for the right context
 
-Nếu dashboard render `event.message`, không dùng:
+If a dashboard renders `event.message`, do not use:
 
 ```js
-// KHÔNG AN TOÀN nếu message là dữ liệu log không tin cậy.
+// UNSAFE if message is untrusted log data.
 messageCell.innerHTML = event.message;
 ```
 
-Dùng text binding:
+Use text binding:
 
 ```js
 messageCell.textContent = event.message;
 ```
 
-Nếu cần link tới request details, tạo URL từ request ID đã validate và route cố định. **Không coi JSON parsing hoặc neutralize CR/LF là HTML sanitization**. Dữ liệu log có thể chứa markup không tin cậy; log viewer là một ứng dụng web riêng có khả năng bị DOM XSS.
+If linking to request details, build the URL from a validated request ID and a fixed route. **Do not treat JSON parsing or CR/LF neutralization as HTML sanitization.** Log data can contain untrusted markup; a log viewer is itself a web application vulnerable to DOM XSS.
 
-### 12.3. Terminal và control sequences
+### 12.3. Terminals and control sequences
 
-Một terminal log viewer có thể hiển thị raw ESC/ANSI sequences như lệnh đổi màu, di chuyển con trỏ hoặc thay cách hiển thị. Trước khi đưa dữ liệu user ra terminal, renderer cần **escape/hiển thị literal** các control sequences theo chính sách riêng.
+A terminal log viewer may interpret raw ESC/ANSI sequences as color changes, cursor movement, or display manipulation. Before writing user data to a terminal, the renderer must **escape/display control sequences literally** according to a dedicated policy.
 
-JSON serializer thường escape các ký tự control C0 trong JSON source, nhưng nếu UI parse JSON rồi in lại field raw, nguy cơ hiển thị khó hiểu quay trở lại. Cần test cả **raw log file** và **sau khi viewer decode**.
+JSON serializers typically escape C0 control characters in JSON source, but if a UI parses the JSON and prints the raw field, display-confusion risks return. Test both the **raw log file** and **after viewer decoding**.
 
-### 12.4. Log search và export CSV
+### 12.4. Log search and CSV export
 
-- Tìm kiếm log bằng SQL hoặc search DSL phải dùng API query/binding và scope theo quyền, không nối raw search text thành truy vấn.
-- Nếu export log ra CSV mở bằng spreadsheet, một ô bắt đầu bằng ký tự như `=`, `+`, `-`, `@` có thể bị ứng dụng spreadsheet diễn giải như công thức tùy định dạng/locale/ứng dụng. Đây là **CSV/formula injection** ở sink khác, không thể ngăn chỉ bằng JSON escaping.
-- Nếu tạo CSV, cần dùng writer đúng RFC 4180/định dạng tương ứng để quote delimiter/newline, **và** chính sách chống formula injection riêng theo trình đọc mục tiêu.
-- Một giá trị đã được sửa để an toàn cho terminal không được xem là tự động an toàn cho HTML, SQL hoặc CSV.
+- Searching logs via SQL or a search DSL must use query APIs/binding and permission scoping, never concatenating raw search text into queries.
+- When exporting logs to CSV for opening in a spreadsheet, a cell starting with characters such as `=`, `+`, `-`, `@` may be interpreted as a formula by spreadsheet apps depending on format/locale/application. This is **CSV/formula injection** at a different sink and cannot be prevented by JSON escaping alone.
+- When generating CSV, use an RFC 4180/format-compliant writer to quote delimiters/newlines, **and** apply a separate formula-injection policy tailored to target readers.
+- A value modified to be safe for a terminal must not be assumed automatically safe for HTML, SQL, or CSV.
 
-Log pipeline là chuỗi nhiều trust boundary; **kiểm tra đầu cuối** quyết định hiệu quả thực tế.
+A log pipeline is a chain of multiple trust boundaries; **end-to-end testing** determines actual effectiveness.
 
-## 13. Tính toàn vẹn audit trail ngoài encoding
+## 13. Audit trail integrity beyond encoding
 
-Neutralize ký tự điều khiển giúp bảo vệ **record boundary**, nhưng không giải quyết trường hợp user có thể xóa log, sửa server timestamp hoặc truy cập storage trái quyền.
+Neutralizing control characters protects **record boundaries**, but does not address cases where users can delete logs, alter server timestamps, or access storage without authorization.
 
-Một hệ thống audit cần cân nhắc thêm:
+An audit system should also consider:
 
-- **Append-only/immutable storage** khi phù hợp yêu cầu, kèm retention và delete policy đã phê duyệt.
-- Truy cập ghi/đọc riêng biệt, không để application user thường xóa/ghi đè log lịch sử.
-- Đồng bộ thời gian và lưu timezone rõ ràng; khi cần, có sequence/correlation ID từ server.
-- Transport tin cậy giữa app và collector; dùng authentication/TLS và kiểm soát quyền theo môi trường.
-- Giám sát thiếu log, gap sequence, parser errors, log drops và storage capacity.
-- Đảm bảo log của tenant A không xuất hiện trong dashboard tenant B.
-- Không dựa vào **log text do client tự nộp** làm bằng chứng server đã thực hiện một hành động.
-- Ký/hash-chain nếu threat model cần chống sửa sau ghi, với quản lý khóa/rotation riêng.
+- **Append-only/immutable storage** where required, paired with approved retention and deletion policies.
+- Separate read/write permissions so ordinary application users cannot delete or overwrite historical logs.
+- Time synchronization and explicit timezone storage; when needed, server-generated sequence/correlation IDs.
+- Trusted transport between app and collector using authentication/TLS and per-environment access controls.
+- Monitoring for missing logs, sequence gaps, parser errors, log drops, and storage capacity.
+- Ensuring tenant A's logs never appear in tenant B's dashboard.
+- Never relying on **client-submitted log text** as proof that the server performed an action.
+- Signing/hash-chaining if the threat model requires tamper-evidence after write, with dedicated key management and rotation.
 
-**Phân biệt:** chống log injection bảo vệ cách data đi vào record; các biện pháp audit integrity bảo vệ sự kiện sau khi được ghi và trong quá trình lưu/chuyển. Hai nhóm bổ sung nhau.
+**Distinction:** log-injection prevention protects how data enters a record; audit-integrity controls protect events after they are written and during storage/transit. The two groups complement each other.
 
-## 14. Testing: chứng minh một input không tạo hai sự kiện
+## 14. Testing: proving one input cannot create two events
 
-Một bộ test tốt nên đo cả **dạng vật lý** được ghi ra transport và **dạng logic** sau collector parse.
+A good test suite should measure both the **physical form** written to transport and the **logical form** after collector parsing.
 
-### 14.1. Ma trận kiểm thử
+### 14.1. Test matrix
 
-| Ca kiểm thử | Dữ liệu thử | Kết quả kỳ vọng |
+| Test case | Test data | Expected result |
 | --- | --- | --- |
-| Giá trị bình thường | `alice` | Event đúng schema, đúng username. |
-| LF | `alice\nFAKE_EVENT` | Đúng **một** record; newline nằm trong field value dưới dạng escape. |
-| CRLF | `alice\r\nINFO success` | Không phát sinh record audit mới. |
-| Carriage return | `alice\rADMIN` | Không thay hiển thị prefix của log text viewer. |
-| Tab và delimiter | `a\tb|level=ERROR` | Không tạo field `level` mới; vẫn là user data. |
-| Null/control | Chuỗi có `\0` hoặc `\u001B` | Serializer/renderer neutralize hoặc từ chối theo policy. |
-| ANSI escape | ESC + `[31m` trong field | Terminal viewer không tự đổi màu/di chuyển con trỏ. |
-| Unicode separators | U+0085, U+2028, U+2029 | Không phân tách event ở parser/transport. |
-| Bidi controls | Ký tự điều khiển hướng văn bản | Viewer hiển thị/đánh dấu theo policy, không che event metadata. |
-| Dấu quote/backslash | `"` và `\` | JSON serialization hợp lệ, parse round-trip đúng. |
-| JSON-looking text | `{"level":"ERROR"}` | Chỉ là field value, không thay event level. |
-| Log-looking text | Chuỗi có timestamp/level giả | Không tạo logical event thứ hai. |
-| Event type raw | Caller yêu cầu `event=login_succeeded` | API không cho thay event do server quyết định. |
-| Request ID sai format | `req\nx` | Bị validate hoặc thay bằng server ID. |
-| Principal giả | Header `X-User-Id: admin` | Không biến thành principal xác thực. |
-| Exception message | Text lỗi từ API chứa newline | Nằm trong field riêng có quota/redaction. |
-| Giá trị rất dài | Text vượt giới hạn | Truncate/reject theo policy; không gây log flooding. |
-| Secret trong input | Token hoặc password giả | Không lộ vào log; redaction áp dụng trước ghi. |
-| Concurrent request | Nhiều request với MDC riêng | Không rò tenant/principal/request ID giữa luồng. |
-| Collector JSON parse | Một JSON event trên stdout | Collector nhận đúng một event và field value. |
-| Multiline heuristic | Stream có stack trace | Không gộp/chép nhầm event security. |
-| Dashboard | Value chứa markup giả | Render bằng text, không tạo HTML element. |
-| Log search | Query text chứa ký tự đặc biệt | Search engine dùng binding/escape đúng DSL. |
-| CSV export | Cell bắt đầu bằng `=1+1` | Chính sách CSV formula injection được áp ở export. |
-| Second-order | Giá trị nhập ở DB rồi được log qua worker | Vẫn được serialize/neutralize tại sink. |
-| Transport failure | Queue/appender đầy | Drop/retry/alert theo policy, không giả tạo kết quả audit. |
-| Clock metadata | Client gửi thời gian giả | Event server time không bị override. |
-| Integration audit | Test request login bị từ chối | Chỉ một `authentication_failed` đúng outcome. |
+| Normal value | `alice` | Event matches schema and username. |
+| LF | `alice\nFAKE_EVENT` | Exactly **one** record; newline stays inside field value as escape. |
+| CRLF | `alice\r\nINFO success` | No new audit record produced. |
+| Carriage return | `alice\rADMIN` | Does not alter prefix display in text log viewer. |
+| Tab and delimiter | `a\tb|level=ERROR` | Does not create new `level` field; remains user data. |
+| Null/control | String with `\0` or `\u001B` | Serializer/renderer neutralizes or rejects per policy. |
+| ANSI escape | ESC + `[31m` in field | Terminal viewer does not change colors or move cursor. |
+| Unicode separators | U+0085, U+2028, U+2029 | Does not split events at parser/transport. |
+| Bidi controls | Directional control characters | Viewer renders/marks per policy without masking event metadata. |
+| Quotes/backslashes | `"` and `\` | Valid JSON serialization; accurate round-trip parsing. |
+| JSON-looking text | `{"level":"ERROR"}` | Remains a field value; does not change event level. |
+| Log-looking text | String with fake timestamp/level | Does not create a second logical event. |
+| Raw event type | Caller requests `event=login_succeeded` | API prevents overriding server-decided event. |
+| Malformed Request ID | `req\nx` | Rejected by validation or replaced with server ID. |
+| Spoofed principal | Header `X-User-Id: admin` | Does not become authenticated principal. |
+| Exception message | API error text with newline | Isolated in dedicated field with quota/redaction. |
+| Oversized value | Text exceeding limit | Truncated/rejected per policy; no log flooding. |
+| Secret in input | Fake token or password | Not exposed in logs; redaction applied before write. |
+| Concurrent requests | Multiple requests with separate MDC | No tenant/principal/request ID leakage across threads. |
+| Collector JSON parse | One JSON event on stdout | Collector receives exactly one event and field value. |
+| Multiline heuristic | Stream with stack trace | Security events are not mis-merged or mis-copied. |
+| Dashboard | Value with fake markup | Rendered as text; no HTML elements created. |
+| Log search | Query text with special characters | Search engine uses binding/escaping for the DSL. |
+| CSV export | Cell starting with `=1+1` | CSV formula-injection policy applied on export. |
+| Second-order | Value stored in DB then logged by worker | Still serialized/neutralized at the sink. |
+| Transport failure | Full queue/appender | Drop/retry/alert per policy; no fabricated audit results. |
+| Clock metadata | Client sends fake time | Event server time is not overridden. |
+| Integration audit | Test rejected login request | Single `authentication_failed` event with correct outcome. |
 
-### 14.2. JUnit 5: kiểm tra round-trip của JSON event
+### 14.2. JUnit 5: verifying JSON event round-trip
 
-Với `AuditEventJson` ở mục 6, ta có thể kiểm tra:
+For `AuditEventJson` in section 6, we can test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -746,8 +746,8 @@ class AuditEventJsonTest {
 
         String line = AuditEventJson.failedLogin("req_123", raw);
 
-        // JSON line có escape sequences, không chứa line break
-        // vật lý do dữ liệu input tạo ra.
+        // JSON line contains escape sequences, with no physical line breaks
+        // introduced by the input data.
         assertFalse(line.contains("\r"));
         assertFalse(line.contains("\n"));
 
@@ -772,11 +772,11 @@ class AuditEventJsonTest {
 }
 ```
 
-Điểm then chốt: một JSON string chứa `\\r` và `\\n` là **escape sequences trong source**; khi parse, field `username` lại có CR/LF như dữ liệu logic ban đầu. Test không chỉ xác nhận “không có newline” mà còn chứng minh **event_type/outcome không đổi**.
+Key point: a JSON string containing `\\r` and `\\n` holds **escape sequences in source**; when parsed, the `username` field recovers CR/LF as the original logical data. The test verifies not only "no newlines" but also that **event_type/outcome remain unchanged**.
 
-**Giới hạn:** helper sinh JSON đúng không có nghĩa appender của production đã bật JSON Lines. Cần integration test với logging config thực và collector; nếu formatter thêm prefix/raw suffix, các ký tự hoặc pipeline có thể hoạt động khác.
+**Limitation:** a helper producing valid JSON does not prove the production appender has JSON Lines enabled. An integration test against the real logging configuration and collector is required; if a formatter adds a prefix or raw suffix, characters or the pipeline may behave differently.
 
-### 14.3. Pytest cho formatter JSON
+### 14.3. Pytest for JSON formatter
 
 ```python
 import json
@@ -806,91 +806,91 @@ def test_json_formatter_keeps_one_record():
     assert "alice\r\nFAKE EVENT" in event["message"]
 ```
 
-Test này chỉ đánh giá formatter. Một integration test nên ghi qua `StreamHandler`/transport thật và parse output theo cấu hình collector. Nếu formatter bị áp vào sai handler hoặc logger propagation làm ghi bản thứ hai ở format text, test unit trên formatter sẽ không phát hiện.
+This test only evaluates the formatter. An integration test should write through a real `StreamHandler`/transport and parse output using the collector configuration. If the formatter is attached to the wrong handler or logger propagation writes a duplicate in text format, a unit test on the formatter will miss it.
 
-### 14.4. Test bảo vệ terminal và dashboard
+### 14.4. Tests protecting terminals and dashboards
 
-- Render một event field chứa ESC và Unicode separators qua terminal viewer trong môi trường mô phỏng, xác nhận output không đổi presentation ngoài chủ đích.
-- Render text chứa `<b>fake</b>` qua log dashboard, xác nhận DOM không có phần tử `b` mới do field.
-- Thử link từ log message tới request detail bằng ID bị sửa, xác nhận route được dựng từ validated ID.
-- Kiểm tra định dạng export CSV trên spreadsheet client mục tiêu, không suy ra an toàn chỉ từ JSON Lines.
+- Render an event field containing ESC and Unicode separators through a terminal viewer in a simulated environment, confirming the output does not alter presentation unintentionally.
+- Render text containing `<b>fake</b>` through the log dashboard, confirming the DOM contains no new `b` element from the field.
+- Test linking from a log message to request details with a tampered ID, confirming the route is constructed from a validated ID.
+- Test CSV export formatting in the target spreadsheet client rather than inferring safety solely from JSON Lines.
 
-## 15. Review static và những điểm gọi logger dễ bỏ sót
+## 15. Static review and easily overlooked logger call sites
 
-Các dấu hiệu cần tìm trong code review (tùy ngôn ngữ/framework):
+Indicators to look for during code review (depending on language/framework):
 
-| Dấu hiệu | Câu hỏi cần trả lời |
+| Indicator | Question to answer |
 | --- | --- |
-| `logger.info("..." + request.getParameter(...))` | Raw input có thể đổi ranh giới line không? |
-| `logger.error(rawMessage)` | Message template có bị dữ liệu ngoài điều khiển không? |
-| `logger.warn("...", rawException.getMessage())` | Formatter/encoder có neutralize newline và redaction không? |
-| `MDC.put("tenant_id", request.getHeader(...))` | Metadata có được xác thực/validate trước khi gắn không? |
-| `console.log(rawJsonString)` | Đang ghi JSON object hay string tự chế, có prefix khác không? |
-| `appendToAuditFile(csvRow)` | File log text/CSV có delimiter và formula injection không? |
-| `String.format(untrustedTemplate, ...)` | Có để user quyết định format string hoặc số placeholder không? |
-| `logViewer.innerHTML = message` | Dashboard có DOM XSS từ log nội dung ngoài không? |
-| `parseLogLineWithRegex(line)` | Dữ liệu có thể bắt chước timestamp/level/event boundary không? |
-| `batchUploadLogs(rawLogLines)` | Client có được giả mạo audit event như server event không? |
+| `logger.info("..." + request.getParameter(...))` | Can raw input alter line boundaries? |
+| `logger.error(rawMessage)` | Is the message template controlled by external data? |
+| `logger.warn("...", rawException.getMessage())` | Does the formatter/encoder neutralize newlines and apply redaction? |
+| `MDC.put("tenant_id", request.getHeader(...))` | Is metadata authenticated/validated before attachment? |
+| `console.log(rawJsonString)` | Is a JSON object or ad-hoc string being written, and is there any other prefix? |
+| `appendToAuditFile(csvRow)` | Are text/CSV log files exposed to delimiter and formula injection? |
+| `String.format(untrustedTemplate, ...)` | Can users dictate the format string or placeholder count? |
+| `logViewer.innerHTML = message` | Is the dashboard vulnerable to DOM XSS from external log content? |
+| `parseLogLineWithRegex(line)` | Can data mimic timestamp/level/event boundaries? |
+| `batchUploadLogs(rawLogLines)` | Can clients forge audit events as server events? |
 
-**Cần truy vết data flow**, không kết luận chỉ từ tên API. Một `logger.info("{}")` với appender được cấu hình JSON đúng khác một logger text format chèn raw newline. Ngược lại, một thư viện “structured logger” vẫn có thể bị dùng sai nếu developer tự tạo message JSON bằng phép nối chuỗi rồi ghi như raw line.
+**Trace data flow** rather than concluding from API names alone. A `logger.info("{}")` with a properly configured JSON appender differs from a text-formatted logger printing raw newlines. Conversely, a "structured logger" library can still be misused if developers build a JSON message via string concatenation and emit it as a raw line.
 
-### Đặc biệt: log framework vulnerability khác log injection
+### Note: logging framework vulnerabilities differ from log injection
 
-Một số lỗ hổng lịch sử của logging framework (ví dụ tính năng lookup được khai thác trong các phiên bản bị ảnh hưởng) có thể dẫn đến hậu quả nghiêm trọng hơn log forging. **Nâng cấp thư viện lên bản đã vá, tắt tính năng nguy hiểm và rà cấu hình** là yêu cầu riêng; không dùng việc escape CR/LF làm bằng chứng đã vá lỗ hổng thư viện. Cũng không suy ra một phiên bản thư viện bị ảnh hưởng chỉ từ việc ứng dụng có ghi log.
+Certain historical logging framework vulnerabilities (such as lookup features exploited in affected versions) can lead to far more severe consequences than log forging. **Upgrading libraries to patched versions, disabling dangerous features, and auditing configurations** are separate requirements; never cite CR/LF escaping as proof a library vulnerability is patched. Nor should you assume a library version is vulnerable merely because the application logs data.
 
-## 16. Quy trình xử lý khi phát hiện log forging trong hệ thống
+## 16. Incident response workflow when log forging is found
 
-1. **Tái hiện với dữ liệu giả trên môi trường cô lập.** Dùng `alice\r\nFAKE EVENT` hoặc text chứa một timestamp giả, không thao tác audit log production.
-2. **Xác định log sink và parser thật.** Ghi lại logger, appender/layout, collector agent, stream transport, dashboard và export.
-3. **Phân biệt logical event và physical line.** Kiểm tra một lệnh logging call bị chia thành mấy dòng và collector tạo mấy record.
-4. **Tìm nguồn input.** Header/query/body/DB/error text nào dẫn đến field bị ảnh hưởng? Có dữ liệu lưu trữ rồi job nền đưa vào log không?
-5. **Sửa ở contract sự kiện.** Dùng event type/level do server định nghĩa, field được schema hóa và JSON/structured serializer; nếu legacy text log thì dùng encoder single-line theo sink.
-6. **Rà metadata/authorization.** Principal, tenant, request ID và outcome có thể bị client tự khai hoặc trộn giữa request không?
-7. **Kiểm tra downstream.** Dashboard, search, export và alert có đang parse text thay vì structured fields hoặc render HTML raw không?
-8. **Thêm regression test** với CR, LF, Unicode separators, ANSI ESC, multiline stack, nhiều request đồng thời và dữ liệu second-order.
-9. **Đánh giá integrity lịch sử.** Nếu log đã có record giả, cần đánh dấu khả năng nhiễm bẩn và đối chiếu nguồn audit độc lập trước khi sử dụng làm chứng cứ.
-10. **Theo dõi sau sửa.** Quan sát parser errors, event counts, log volume, alert mismatch và behavior sau deployment.
+1. **Reproduce with synthetic data in an isolated environment.** Use `alice\r\nFAKE EVENT` or text with a fake timestamp; do not touch production audit logs.
+2. **Identify the actual log sink and parser.** Document the logger, appender/layout, collector agent, stream transport, dashboard, and exports.
+3. **Distinguish logical events from physical lines.** Check how many lines one logging call produces and how many records the collector creates.
+4. **Trace the input source.** Which header/query/body/DB/error text feeds the affected field? Is stored data later logged by a background job?
+5. **Fix at the event contract.** Use server-defined event types/levels, schematized fields, and a JSON/structured serializer; if legacy text logs remain, use a sink-appropriate single-line encoder.
+6. **Audit metadata/authorization.** Can principal, tenant, request ID, or outcome be client-declared or leaked across requests?
+7. **Check downstream consumers.** Are dashboards, search, exports, and alerts parsing text instead of structured fields, or rendering raw HTML?
+8. **Add regression tests** covering CR, LF, Unicode separators, ANSI ESC, multiline stacks, concurrent requests, and second-order data.
+9. **Assess historical integrity.** If logs already contain forged records, flag potential contamination and cross-check independent audit sources before relying on them as evidence.
+10. **Monitor after remediation.** Watch parser errors, event counts, log volume, alert mismatches, and post-deployment behavior.
 
-Không nên “vá” bằng cách blacklist một chuỗi `login_succeeded` hay một timestamp giả cụ thể. Attacker không cần dùng đúng từ khóa đó; lỗi gốc là **record boundary do input điều khiển**.
+Do not "patch" by blocklisting a specific string like `login_succeeded` or a specific fake timestamp. Attackers do not need that exact keyword; the root flaw is **input-controlled record boundaries**.
 
-## 17. Những hiểu lầm thường gặp
+## 17. Common misconceptions
 
-- **“Log chỉ là text, không có injection.”** Text log có delimiter; collector/dashboard là các parser với schema và hành vi riêng.
-- **“Chỉ khi có JavaScript mới là injection.”** Log forging có thể gây sai lệch điều tra dù không chạy code.
-- **“Dùng logger placeholder là đủ chống CRLF.”** Placeholder tách format khỏi args ở API; layout text vẫn có thể in newline raw.
-- **“JSON.stringify/json.dumps xong thì toàn bộ pipeline an toàn.”** Collector hoặc viewer có thể decode rồi đưa vào sink khác; secret cũng không được bảo vệ chỉ bằng JSON escaping.
-- **“Xóa `\n` là đủ.”** `\r`, ANSI ESC, Unicode separators, delimiter và downstream context còn tồn tại.
-- **“Không thấy log giả trong console nghĩa là parser không nhận.”** Có thể console/viewer đã format lại; cần test file/raw transport và collector.
-- **“Structured logs tự xác minh danh tính.”** Field `principal_id` vẫn sai nếu lấy từ header không đáng tin.
-- **“Ghi toàn bộ request giúp điều tra dễ hơn.”** Có thể làm lộ token/PII hoặc gây DoS; ghi dữ liệu tối thiểu có mục đích.
-- **“Đã sanitize khi lưu database thì không cần kiểm tra khi ghi log.”** Sink log và schema có quy tắc riêng; dữ liệu lưu vẫn ít tin cậy.
-- **“Log body hợp lệ là đủ để hệ thống cảnh báo tin.”** Cần kiểm tra event source, schema, quyền và tính toàn vẹn.
-- **“CSP giúp bảo vệ log injection.”** CSP có thể hỗ trợ log dashboard web trước một số XSS nhưng không bảo vệ record boundaries trong appender.
-- **“CSV export là cùng quy tắc với JSON log.”** Spreadsheet formula semantics khác JSON string escaping.
-- **“Log4Shell và CRLF log forging là cùng một lỗi.”** Đây là các vấn đề có nguyên nhân/khắc phục khác nhau; phải vá và cấu hình framework riêng.
-- **“Một test formatter PASS chứng minh production PASS.”** Appender, propagation, shipper, collector và viewer phải được kiểm tra toàn tuyến.
-- **“Chỉ cần log bị từ chối thì không còn forensic evidence.”** Cần thiết kế log đủ thông tin, bảo toàn ý nghĩa và phân quyền dữ liệu gốc khi cần.
+- **"Logs are just text, so injection isn't possible."** Text logs have delimiters; collectors and dashboards are parsers with their own schemas and behaviors.
+- **"It's only injection if JavaScript runs."** Log forging can mislead investigations even without code execution.
+- **"Using logger placeholders stops CRLF."** Placeholders separate format from args at the API level; text layouts can still print raw newlines.
+- **"Once JSON.stringify/json.dumps runs, the whole pipeline is safe."** Collectors or viewers can decode and forward data to another sink; JSON escaping does not protect secrets either.
+- **"Stripping `\n` is enough."** `\r`, ANSI ESC, Unicode separators, delimiters, and downstream contexts still exist.
+- **"Not seeing a forged log in the console means the parser missed it."** The console or viewer may have reformatted output; test the raw file/transport and collector.
+- **"Structured logs automatically verify identity."** A `principal_id` field is still wrong if populated from an untrusted header.
+- **"Logging the entire request makes investigation easier."** It can expose tokens/PII or cause DoS; log minimal, purposeful data.
+- **"Sanitizing before database storage means no checks are needed when logging."** Log sinks and schemas have distinct rules; stored data remains low-trust.
+- **"Valid log body syntax is enough for alerting systems to trust it."** Verify event source, schema, permissions, and integrity.
+- **"CSP prevents log injection."** CSP can help a web log dashboard against some XSS vectors, but it does not protect record boundaries in an appender.
+- **"CSV export follows the same rules as JSON logs."** Spreadsheet formula semantics differ from JSON string escaping.
+- **"Log4Shell and CRLF log forging are the same bug."** They have different root causes and fixes; frameworks must be patched and configured separately.
+- **"A passing formatter unit test proves production is safe."** Appenders, propagation, shippers, collectors, and viewers must be tested end-to-end.
+- **"Rejecting logs leaves no forensic evidence."** Design logs to capture sufficient diagnostic information while preserving meaning and restricting raw-data access when needed.
 
-## 18. Checklist triển khai và code review
+## 18. Implementation and code review checklist
 
-1. Mọi trường log có thể nhận dữ liệu từ user, request header/query/body, database, queue, API đối tác hoặc LLM đã được xác định chưa?
-2. Event type, outcome, severity, server timestamp, principal và tenant có được server xác định thay vì copy từ client không?
-3. Có đang nối raw data vào log prefix, message format, delimiter hoặc bản ghi key-value text tự chế không?
-4. Với audit/security events, có ưu tiên **structured logging/JSON appender** và schema cố định không?
-5. Log serializer có escape CR, LF, quote, backslash và control characters phù hợp định dạng không?
-6. Collector có parse đúng JSON Lines/event format, không đoán event boundary từ nội dung message không?
-7. Nếu bắt buộc dùng text logs, có encoder **single-line field** với chính sách Unicode/control và quota không?
-8. Có phân biệt giá trị raw logic trong JSON với excerpt đã neutralize/truncated cho viewer không?
-9. Request ID, trace ID và các field MDC có được validate/cấp bởi thành phần đáng tin, đồng thời cleanup đúng scope/async không?
-10. Có loại mật khẩu, token, cookie, private key và thông tin nhạy cảm không cần thiết khỏi log trước khi ghi không?
-11. Input length, tổng event bytes, concurrency, buffer/backpressure, log rate và retention có policy rõ ràng không?
-12. Dashboard có render log message như text hoặc HTML đã sanitize đúng sink; không dùng `innerHTML` trực tiếp không?
-13. Search/query log có binding/escaping theo DSL, còn export CSV có kiểm soát formula injection riêng không?
-14. Hệ thống audit có RBAC, append-only/retention, transport integrity và cảnh báo log drop/parser error không?
-15. Test đã bao phủ CR/LF, Unicode separators, ANSI ESC, delimiter, JSON round-trip, fake timestamp, multiline stack và request/tenant concurrency chưa?
-16. Có integration test chạy qua **logger → appender → collector → storage → viewer/export** thật không?
-17. Có kiểm tra trường hợp dữ liệu lưu DB rồi được job nền ghi log (second-order) không?
-18. Có phân biệt yêu cầu vá lỗ hổng logging framework với yêu cầu neutralize log data không?
-19. Nếu phát hiện log bị nhiễm bẩn, quy trình điều tra có đối chiếu audit trail độc lập và ghi rõ mức độ tin cậy của chứng cứ không?
+1. Have all log fields that may receive data from users, request headers/queries/bodies, databases, queues, partner APIs, or LLMs been identified?
+2. Are event type, outcome, severity, server timestamp, principal, and tenant determined by the server rather than copied from the client?
+3. Is raw data being concatenated into log prefixes, message formats, delimiters, or custom key-value text records?
+4. For audit/security events, are **structured logging/JSON appenders** and fixed schemas prioritized?
+5. Does the log serializer escape CR, LF, quotes, backslashes, and control characters appropriately for the format?
+6. Does the collector parse JSON Lines/event formats directly instead of guessing event boundaries from message content?
+7. If text logs are mandatory, is there a **single-line field** encoder with Unicode/control policies and quotas?
+8. Is there a clear distinction between raw logical values in JSON and neutralized/truncated excerpts for viewers?
+9. Are request IDs, trace IDs, and MDC fields validated/issued by trusted components and cleaned up across scopes/async execution?
+10. Are passwords, tokens, cookies, private keys, and unnecessary sensitive data excluded from logs before writing?
+11. Are there clear policies for input length, total event bytes, concurrency, buffers/backpressure, log rate, and retention?
+12. Does the dashboard render log messages as text or properly sink-sanitized HTML, avoiding direct `innerHTML`?
+13. Does log search/querying use DSL binding/escaping, and does CSV export have separate formula-injection controls?
+14. Does the audit system enforce RBAC, append-only/retention, transport integrity, and alerts on log drops/parser errors?
+15. Do tests cover CR/LF, Unicode separators, ANSI ESC, delimiters, JSON round-trip, fake timestamps, multiline stacks, and request/tenant concurrency?
+16. Are there integration tests exercising the real **logger → appender → collector → storage → viewer/export** path?
+17. Are cases checked where DB-stored data is later logged by background jobs (second-order)?
+18. Are logging framework patching requirements kept distinct from log-data neutralization requirements?
+19. If log contamination is discovered, does the investigation procedure cross-check independent audit trails and document evidence trustworthiness?
 
-**Nguyên tắc cốt lõi:** **log event là cấu trúc do hệ thống quyết định; dữ liệu user chỉ được tồn tại trong các field có giới hạn**. Hãy sử dụng structured logging và serializer đúng chuẩn, giữ event type/outcome/identity tách khỏi raw input, neutralize control characters khi còn dùng text logs, và kiểm tra toàn bộ pipeline từ appender đến dashboard/CSV export. Điều cần chứng minh là **một input có thể chứa dấu xuống dòng, nhưng không thể tạo ra một sự kiện audit giả được hệ thống tin là thật**.
+**Core principle:** **a log event is a system-defined structure; user data may exist only inside bounded fields.** Use structured logging and proper serializers, keep event type/outcome/identity separate from raw input, neutralize control characters where text logs remain, and test the entire pipeline from appender to dashboard/CSV export. What must be proven is that **an input may contain newlines, yet cannot produce a forged audit event that the system trusts as real**.

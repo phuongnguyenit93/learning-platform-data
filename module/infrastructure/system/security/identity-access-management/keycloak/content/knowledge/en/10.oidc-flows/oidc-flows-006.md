@@ -1,134 +1,134 @@
-# Device Authorization Grant và ngữ cảnh thiết bị hạn chế nhập liệu
+# Device Authorization Grant and Input-Constrained Device Contexts
 
-Một màn hình phòng họp, TV hoặc công cụ dòng lệnh có thể cần người dùng đăng nhập nhưng không thuận tiện hiển thị biểu mẫu và nhập credential. Device Authorization Grant giải quyết tình huống này bằng cách để người dùng xác nhận trên một thiết bị khác có trình duyệt, trong khi thiết bị ban đầu chờ kết quả.
+A conference room display, TV, or command-line tool may require user login without being able to conveniently display a form and accept credentials. The Device Authorization Grant solves this by letting the user confirm on another device that has a browser, while the initial device waits for the result.
 
-Luồng này không yêu cầu người dùng gõ mật khẩu vào thiết bị hạn chế nhập liệu. Đổi lại, hệ thống phải liên kết đúng hai phía của giao dịch, thăm dò có kiểm soát và giúp người dùng nhận biết họ đang cấp quyền cho thiết bị nào.
+This flow does not require the user to type a password into the input-constrained device. In return, the system must properly bind both sides of the transaction, poll under control, and help the user recognize which device they are authorizing.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện tình huống phù hợp với Device Authorization Grant.
-- Phân biệt `device_code`, `user_code` và các URI xác nhận.
-- Mô tả yêu cầu khởi tạo, bước người dùng xác nhận và bước lấy token.
-- Thiết kế polling đúng với `authorization_pending`, `slow_down`, hết hạn và từ chối.
-- Cấu hình capability, scope và quyền tối thiểu của client trong Keycloak.
-- Nhận diện rủi ro xác nhận nhầm thiết bị, lừa đảo qua mã hoặc QR và lạm dụng endpoint xác nhận.
-- Quản lý token, đăng xuất và chuyển người dùng trên thiết bị dùng chung.
+- Identify scenarios suited to the Device Authorization Grant.
+- Distinguish `device_code`, `user_code`, and verification URIs.
+- Describe the initiation request, user confirmation step, and token retrieval step.
+- Design proper polling with `authorization_pending`, `slow_down`, expiration, and denial.
+- Configure client capability, scopes, and least privilege in Keycloak.
+- Recognize risks of confirming the wrong device, phishing via codes or QR, and verification endpoint abuse.
+- Manage tokens, logout, and user switching on shared devices.
 
-Bài học tập trung vào Keycloak như một authorization server và nền tảng danh tính chung. Ví dụ không phụ thuộc ngôn ngữ hay framework ứng dụng. Cần kiểm tra phiên bản và feature đang triển khai trước khi sử dụng các endpoint cùng tùy chọn cụ thể.
+This lesson focuses on Keycloak as an authorization server and general identity platform. Examples are independent of application language or framework. Check the deployed version and active features before using specific endpoints and options.
 
-## 2. Khi nào nên dùng?
+## 2. When Should It Be Used?
 
-Các ví dụ phù hợp có thể gồm:
+Suitable examples may include:
 
-- Màn hình phòng họp cần hiển thị lịch được người có thẩm quyền cho phép.
-- TV hoặc thiết bị đa phương tiện cần liên kết tài khoản.
-- Công cụ dòng lệnh không có callback trình duyệt thuận tiện nhưng người dùng có thể mở trình duyệt ở nơi khác.
-- Thiết bị có bàn phím rất hạn chế và vẫn có kết nối mạng cần thiết.
+- A conference room display needing to show calendars authorized by an entitled person.
+- A TV or media appliance needing account linking.
+- A command-line tool without a convenient browser callback where the user can open a browser elsewhere.
+- A device with a very limited keyboard that still has the necessary network connectivity.
 
-Không nên chọn chỉ vì không muốn cấu hình callback cho một ứng dụng web vốn hỗ trợ Authorization Code với PKCE tốt.
+It should not be chosen merely to avoid configuring a callback for a web app that supports Authorization Code with PKCE well.
 
-### Không thay thế danh tính máy trong mọi tình huống
+### Does not replace machine identity in every situation
 
-Một thiết bị hoạt động hoàn toàn tự động bằng danh tính riêng có thể cần client credentials hoặc một mô hình danh tính thiết bị phù hợp. Device Authorization Grant là một luồng có sự tham gia của người dùng để cấp quyền theo giao dịch.
+A device operating entirely autonomously under its own identity may need client credentials or an appropriate device identity model. The Device Authorization Grant is a user-involved flow to authorize per transaction.
 
-Nếu một màn hình dùng danh tính của nhân viên đã nghỉ việc để hoạt động vô thời hạn, vấn đề vòng đời danh tính vẫn chưa được giải quyết chỉ vì lần đăng nhập đầu dùng device flow.
+If a display uses a departed employee's identity to run indefinitely, the identity lifecycle issue is not solved just because the initial login used device flow.
 
-## 3. Hai thiết bị, một giao dịch
+## 3. Two Devices, One Transaction
 
-Có ba thành phần chính:
+There are three main components:
 
 ```text
-Thiết bị ban đầu
-  -> khởi tạo và chờ token
+Initial device
+  -> initiates and waits for token
 
-Trình duyệt người dùng trên thiết bị khác
-  -> đăng nhập và xác nhận
+User browser on another device
+  -> logs in and confirms
 
 Keycloak
-  -> liên kết giao dịch, xác thực và cấp kết quả
+  -> binds transaction, authenticates, and issues result
 ```
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
-    participant D as Màn hình phòng họp
+    participant D as Conference room display
     participant K as Keycloak
-    participant B as Trình duyệt người dùng
-    D->>K: Yêu cầu device authorization
-    K-->>D: device_code, user_code, URI, thời hạn, interval
-    D-->>B: Hiển thị URI và user_code hoặc QR phù hợp
-    loop Chưa kết thúc, chờ đủ khoảng polling
-        D->>K: Đổi device_code tại token endpoint
+    participant B as User browser
+    D->>K: Device authorization request
+    K-->>D: device_code, user_code, URI, expiration, interval
+    D-->>B: Display URI and user_code or suitable QR
+    loop Not finished, wait full polling interval
+        D->>K: Exchange device_code at token endpoint
         K-->>D: authorization_pending
     end
-    B->>K: Mở URI, nhập hoặc kiểm tra mã
-    B->>K: Xác thực và xác nhận giao dịch
-    D->>K: Thăm dò tiếp theo theo lịch
-    K-->>D: Token nếu giao dịch được chấp nhận
+    B->>K: Open URI, enter or verify code
+    B->>K: Authenticate and confirm transaction
+    D->>K: Next poll on schedule
+    K-->>D: Tokens if transaction approved
 ```
 
-Thông điệp từ màn hình tới trình duyệt trong sơ đồ là việc người dùng quan sát, nhập mã hoặc quét QR; không hàm ý thiết bị phải có một kênh mạng trực tiếp tới điện thoại.
+The message from the display to the browser in the diagram represents the user reading, entering the code, or scanning the QR; it does not imply the device must have a direct network channel to the phone.
 
-Token được trả cho thiết bị ban đầu qua token endpoint sau khi hoàn tất điều kiện. Nó không được đưa về thiết bị bằng cách người dùng chép token từ trình duyệt.
+Tokens are returned to the initial device via the token endpoint after conditions complete. They are not delivered back to the device by having the user copy tokens from the browser.
 
-## 4. Device code và user code khác nhau thế nào?
+## 4. How Do Device Code and User Code Differ?
 
-| Dữ liệu | Bên sử dụng | Mục đích và cách bảo vệ |
+| Data | Using party | Purpose and protection |
 |---|---|---|
-| `device_code` | Client trên thiết bị ban đầu | Dùng để thăm dò và lấy kết quả; giữ kín trong giao dịch |
-| `user_code` | Người dùng và endpoint xác nhận | Mã thuận tiện để liên kết giao dịch; có thời hạn và cần bảo vệ khỏi thử hàng loạt |
-| `verification_uri` | Trình duyệt người dùng | Nơi người dùng mở để xác nhận |
-| `verification_uri_complete` | Trình duyệt người dùng khi được cung cấp | URI có thông tin giúp chọn giao dịch, thường thuận tiện cho QR hoặc mở liên kết |
-| `expires_in` | Client | Thời gian giao dịch còn hiệu lực theo phản hồi |
-| `interval` | Client | Khoảng tối thiểu để điều tiết thăm dò theo giao thức |
+| `device_code` | Client on initial device | Used to poll and retrieve result; keep private within transaction |
+| `user_code` | User and verification endpoint | Convenient code to bind transaction; time-limited and needs brute-force protection |
+| `verification_uri` | User browser | Where the user opens to confirm |
+| `verification_uri_complete` | User browser when provided | URI containing info to select transaction, often convenient for QR or link opening |
+| `expires_in` | Client | Remaining validity duration of transaction per response |
+| `interval` | Client | Minimum interval to throttle polling per protocol |
 
-`device_code` không phải mã cần hiển thị lớn trên màn hình cho người dùng nhập. Không đưa nó vào QR hoặc log nếu giao thức chỉ yêu cầu hiển thị user code và URI xác nhận.
+`device_code` is not a code to display in large letters on screen for the user to type. Do not put it in QR codes or logs when the protocol only calls for displaying the user code and verification URI.
 
-`user_code` cũng không phải một mật khẩu dài hạn hoặc token gọi API. Nó chỉ có ý nghĩa trong giao dịch đang chờ tại máy chủ.
+`user_code` is also not a long-lived password or API-calling token. It has meaning only within the pending transaction on the server.
 
-### Không tự chế URL xác nhận
+### Do not invent verification URLs
 
-Sử dụng URI do máy chủ tin cậy trả về, trong phạm vi issuer được cấu hình. Không nối `device_code` vào một URL do ứng dụng tự đoán.
+Use the URI returned by the trusted server, within the configured issuer scope. Do not append `device_code` to an application-guessed URL.
 
-Nếu có `verification_uri_complete`, chỉ sử dụng theo hợp đồng của máy chủ. Việc quét QR không nên khiến người dùng bỏ qua bước nhận biết và xác nhận giao dịch.
+If `verification_uri_complete` is present, use it only per the server contract. Scanning a QR code should not cause the user to skip recognizing and confirming the transaction.
 
-## 5. Cấu hình client trong Keycloak
+## 5. Client Configuration in Keycloak
 
-Giả sử client `meeting-room-screen` chỉ sử dụng device flow.
+Suppose client `meeting-room-screen` uses only device flow.
 
-Cần xác định:
+Determine:
 
-- Giao thức OIDC.
-- Khả năng OAuth 2.0 Device Authorization Grant được bật theo phiên bản.
-- Client có khả năng giữ credential an toàn hay là public client.
-- Scope, audience và quyền API thực sự cần.
-- Chính sách xác thực, consent hoặc xác nhận liên quan.
-- Các capability khác có cần thiết không.
+- OIDC protocol.
+- OAuth 2.0 Device Authorization Grant capability enabled per version.
+- Whether the client can securely hold credentials or is a public client.
+- Scopes, audiences, and API permissions actually required.
+- Related authentication, consent, or confirmation policies.
+- Whether other capabilities are needed.
 
-Nếu client chỉ dùng device flow, không tự bật Standard Flow, Implicit Flow, Direct Access Grants hoặc service account để dự phòng mà chưa có nhu cầu.
+If the client only uses device flow, do not automatically enable Standard Flow, Implicit Flow, Direct Access Grants, or service account "just in case" without a need.
 
-### Public và confidential
+### Public and confidential
 
-Thiết bị hoặc phần mềm được phân phối rộng thường không giữ được một secret dùng chung một cách bí mật. Không nhúng cùng một client secret vào mọi bản cài đặt rồi coi đó là bằng chứng mạnh về danh tính từng thiết bị.
+Widely distributed devices or software generally cannot keep a shared secret confidential. Do not embed the same client secret in every installation and treat it as strong proof of individual device identity.
 
-Nếu một thành phần có khả năng bảo vệ credential thật sự và được thiết kế là confidential client, nó phải xác thực theo cơ chế đã đăng ký ở những endpoint yêu cầu. Ví dụ công khai trong bài dùng `client_id` của public client, không mô tả đầy đủ lời gọi của confidential client.
+If a component can genuinely protect credentials and is designed as a confidential client, it must authenticate per its registered mechanism at required endpoints. Public examples in this lesson use a public client's `client_id` and do not fully depict confidential client calls.
 
-Danh tính duy nhất của từng thiết bị, quản lý khóa phần cứng hoặc quy trình đăng ký thiết bị là những nhu cầu có thể cần một lớp kiến trúc riêng.
+Unique per-device identities, hardware key management, or device enrollment workflows are needs that may require a separate architectural layer.
 
-## 6. Khởi tạo giao dịch
+## 6. Initiating the Transaction
 
-Với một triển khai Keycloak hỗ trợ endpoint tương ứng, đường dẫn device authorization thường có dạng:
+On a Keycloak deployment supporting the corresponding endpoint, the device authorization path typically looks like:
 
 ```text
 https://sso.example.internal/realms/company/protocol/openid-connect/auth/device
 ```
 
-Ưu tiên lấy endpoint từ discovery của issuer tin cậy khi thông tin đó được công bố và thư viện hỗ trợ. URL gốc phải phản ánh hostname cùng context path công khai thực tế.
+Prefer retrieving the endpoint from discovery of a trusted issuer when advertised and supported by the library. The base URL must reflect the actual public hostname and context path.
 
-Yêu cầu minh họa cho public client:
+Illustrative request for a public client:
 
 ```http
 POST /realms/company/protocol/openid-connect/auth/device
@@ -137,13 +137,13 @@ Content-Type: application/x-www-form-urlencoded
 client_id=meeting-room-screen&scope=openid%20room-calendar
 ```
 
-`room-calendar` là scope ví dụ đã được liên kết và cấu hình theo nhu cầu. Tên scope không tự cấp quyền đọc lịch.
+`room-calendar` is an example scope already linked and configured per need. A scope name does not grant calendar read permission on its own.
 
-Phản hồi minh họa:
+Illustrative response:
 
 ```json
 {
-  "device_code": "<gia-tri-ngau-nhien-danh-cho-client>",
+  "device_code": "<random-value-for-client>",
   "user_code": "ABCD-EFGH",
   "verification_uri": "https://sso.example.internal/realms/company/device",
   "verification_uri_complete": "https://sso.example.internal/realms/company/device?user_code=ABCD-EFGH",
@@ -152,321 +152,321 @@ Phản hồi minh họa:
 }
 ```
 
-Mã, URI và thời gian trong ví dụ chỉ để giải thích cấu trúc. Client phải sử dụng giá trị thực tế máy chủ trả về, không giả định mã luôn có cùng định dạng hoặc giao dịch luôn kéo dài 600 giây.
+Codes, URIs, and durations in the example only illustrate structure. The client must use the actual values returned by the server, without assuming codes always share the same format or transactions always last 600 seconds.
 
-### Dữ liệu phía thiết bị
+### Device-side data
 
-Thiết bị cần giữ `device_code`, thời điểm bắt đầu, thời hạn và lịch polling trong bộ nhớ hoặc nơi phù hợp với vòng đời giao dịch. Không cần lưu giao dịch chờ mãi sau khi bị hủy hoặc hết hạn.
+The device must hold `device_code`, start time, expiration, and polling schedule in memory or storage appropriate for the transaction lifecycle. Pending transactions need not be retained forever after cancellation or expiration.
 
-Nếu cần hiển thị thông tin hỗ trợ vận hành, dùng mã tương quan nội bộ thay vì in device code đầy đủ.
+If operational support info must be displayed, use an internal correlation ID instead of printing the full device code.
 
-## 7. Trải nghiệm xác nhận của người dùng
+## 7. User Confirmation Experience
 
-Thiết bị nên hiển thị:
+The device should display:
 
 ```text
-Đăng nhập để liên kết màn hình này
+Sign in to link this display
 
-Mở địa chỉ xác nhận của tổ chức trên điện thoại hoặc máy tính.
-Nhập mã: ABCD-EFGH
+Open the organization's verification address on your phone or computer.
+Enter code: ABCD-EFGH
 
-Giao dịch sẽ hết hạn theo thời gian được hiển thị.
-Chỉ xác nhận nếu bạn đang thực hiện thao tác trên màn hình này.
+The transaction will expire after the displayed time.
+Confirm only if you are performing this action on this display.
 ```
 
-Có thể bổ sung QR cho URI hoàn chỉnh mà máy chủ cung cấp. Vẫn nên giúp người dùng nhận diện nguồn xác thực và mã tương ứng, đặc biệt khi họ có thể nhận QR từ những kênh khác.
+You may add a QR code for the complete URI provided by the server. Still help the user identify the authentication source and corresponding code, especially when they might receive QR codes via other channels.
 
-Trên trình duyệt, người dùng xác thực với Keycloak theo chính sách và xác nhận giao dịch phù hợp. Việc họ đã có phiên SSO không loại bỏ nhu cầu nhận biết đúng giao dịch.
+In the browser, the user authenticates with Keycloak per policy and confirms the relevant transaction. Already having an SSO session does not eliminate the need to recognize the right transaction.
 
-### Mã đúng không tự chứng minh thiết bị đáng tin
+### A valid code does not prove a trustworthy device
 
-Một kẻ khác cũng có thể khởi tạo một giao dịch hợp lệ và thuyết phục người dùng nhập mã của kẻ đó. Vì vậy, “mã được Keycloak chấp nhận” chưa chứng minh người dùng chủ ý cấp quyền cho thiết bị đang ở trước mặt.
+Another party can also initiate a valid transaction and persuade a user to enter that party's code. Therefore, "the code was accepted by Keycloak" does not prove the user intended to authorize the device physically in front of them.
 
-Nội dung hiển thị và bước xác nhận phải giúp hạn chế nhầm lẫn. Một tên thiết bị do client tự khai báo không nên được coi là bằng chứng nhận diện phần cứng đã xác minh.
+Display text and the confirmation step must help reduce confusion. A device name self-declared by the client should not be treated as verified hardware identity proof.
 
-## 8. Thăm dò token endpoint
+## 8. Polling the Token Endpoint
 
-Trong khi chờ người dùng, client gọi token endpoint bằng device grant type:
+While waiting for the user, the client calls the token endpoint with the device grant type:
 
 ```http
 POST /realms/company/protocol/openid-connect/token
 Content-Type: application/x-www-form-urlencoded
 
-client_id=meeting-room-screen&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=<device-code-duoc-ma-hoa-form>
+client_id=meeting-room-screen&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=<form-encoded-device-code>
 ```
 
-Với confidential client, bổ sung xác thực client theo cơ chế đã đăng ký. Không chuyển client secret sang thiết bị không giữ được bí mật chỉ để làm ví dụ này hoạt động.
+For a confidential client, add client authentication per the registered mechanism. Do not move a client secret onto a device unable to keep secrets just to make this example work.
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- Token request sử dụng `device_code`.
-- Người dùng sử dụng `user_code` ở trang xác nhận.
-- Đây không phải yêu cầu Authorization Code thông thường có `code` và redirect URI.
+- Token requests use `device_code`.
+- Users use `user_code` on the verification page.
+- This is not a standard Authorization Code request with `code` and a redirect URI.
 
-### Khoảng thăm dò
+### Polling interval
 
-Tuân thủ `interval` của phản hồi; nếu trường này không có, dùng giá trị theo quy tắc giao thức mà thư viện triển khai. Không gửi hàng chục request mỗi giây để màn hình cập nhật nhanh hơn.
+Respect `interval` from the response; if omitted, use the protocol-rule default implemented by the library. Do not send dozens of requests per second just so the screen updates faster.
 
-Điều tiết cả lần thăm dò đầu và các lần sau. Client nên dùng một vòng polling cho mỗi giao dịch, có cơ chế hủy, không tạo nhiều worker đồng thời cùng thăm dò một device code.
+Throttle both the initial poll and subsequent ones. The client should run a single polling loop per transaction with a cancellation mechanism, not spawn multiple workers concurrently polling the same device code.
 
-## 9. Xử lý phản hồi polling
+## 9. Handling Polling Responses
 
-| Phản hồi | Hành vi client |
+| Response | Client behavior |
 |---|---|
-| `authorization_pending` | Chưa có quyết định hoàn tất; tiếp tục sau khoảng chờ hợp lệ |
-| `slow_down` | Tăng khoảng chờ theo giao thức và giữ mức điều tiết mới cho các lần tiếp theo |
-| `access_denied` | Dừng giao dịch; không tự biến thành một yêu cầu đồng ý mới |
-| `expired_token` | Dừng sử dụng device code; tạo giao dịch mới qua hành động phù hợp |
-| Lỗi xác thực client | Dừng và kiểm tra cấu hình hoặc credential; không polling liên tục bằng cùng lỗi |
-| Lỗi code/grant không hợp lệ | Không tiếp tục coi đây là một giao dịch đang chờ bình thường |
-| Timeout kết nối | Giảm tần suất theo chiến lược backoff phù hợp, vẫn tôn trọng thời hạn |
-| Token được cấp | Dừng polling ngay và chuyển sang xử lý token |
+| `authorization_pending` | No final decision yet; continue after a valid wait interval |
+| `slow_down` | Increase wait interval per protocol and keep the new throttle for subsequent polls |
+| `access_denied` | Stop transaction; do not automatically turn into a new consent request |
+| `expired_token` | Stop using the device code; create a new transaction via appropriate action |
+| Client authentication error | Stop and check configuration or credentials; do not keep polling with the same error |
+| Invalid code/grant error | Stop treating this as a normal pending transaction |
+| Connection timeout | Reduce frequency per suitable backoff strategy while respecting expiration |
+| Token issued | Stop polling immediately and proceed to token handling |
 
-Với `slow_down` trong giao thức Device Authorization Grant, khoảng polling cần tăng thêm 5 giây so với khoảng đang dùng cho yêu cầu đó và các yêu cầu tiếp theo. Không chỉ đợi lâu một lần rồi trở về tốc độ cũ.
+With `slow_down` in the Device Authorization Grant protocol, the polling interval must increase by 5 seconds over the interval currently used for that request and subsequent requests. Do not wait longer only once and then revert to the old speed.
 
-Nếu hạ tầng trả giới hạn tốc độ hoặc hướng dẫn retry bổ sung, client cũng phải xử lý phù hợp. Không để nhiều lớp retry bên ngoài khiến tốc độ thực tế vượt quá khoảng chờ của vòng polling.
+If infrastructure returns rate limits or extra retry guidance, the client must honor them too. Do not let outer retry layers push the actual rate above the polling loop's wait interval.
 
-### Minh họa lịch
+### Schedule illustration
 
 ```text
-Khoảng ban đầu: 5 giây
-  -> authorization_pending: vẫn chờ ít nhất theo khoảng này
-  -> slow_down: tăng thành 10 giây
-  -> authorization_pending: tiếp tục với 10 giây
-  -> slow_down: tăng tiếp thành 15 giây
+Initial interval: 5 seconds
+  -> authorization_pending: still wait at least this interval
+  -> slow_down: increase to 10 seconds
+  -> authorization_pending: continue with 10 seconds
+  -> slow_down: increase further to 15 seconds
 ```
 
-Các con số bắt đầu từ phản hồi ví dụ. Không mã hóa cứng 5 giây cho mọi máy chủ rồi bỏ qua `interval` thật.
+Numbers start from the example response. Do not hardcode 5 seconds for all servers and ignore the real `interval`.
 
-## 10. Giả mã vòng đời giao dịch
+## 10. Transaction Lifecycle Pseudocode
 
 ```text
 transaction = startDeviceAuthorization()
-nextInterval = transaction.intervalTheoGiaoThuc
+nextInterval = transaction.protocolInterval
 
-while transaction chưa hết hạn và chưa bị hủy:
-    chờ nextInterval theo lịch an toàn
-    nếu đã hết hạn hoặc bị hủy:
-        dừng
+while transaction not expired and not canceled:
+    wait nextInterval on safe schedule
+    if expired or canceled:
+        stop
 
     result = pollTokenEndpoint(transaction.deviceCode)
 
-    nếu result là token:
-        dừng polling
-        xử lý token theo hợp đồng
-        kết thúc thành công
+    if result is token:
+        stop polling
+        handle token per contract
+        finish successfully
 
-    nếu result là authorization_pending:
-        tiếp tục
+    if result is authorization_pending:
+        continue
 
-    nếu result là slow_down:
-        nextInterval = nextInterval + 5 giây
-        tiếp tục
+    if result is slow_down:
+        nextInterval = nextInterval + 5 seconds
+        continue
 
-    nếu result là timeout:
-        tăng khoảng chờ theo backoff phù hợp
-        tiếp tục nếu còn thời hạn
+    if result is timeout:
+        increase wait interval per suitable backoff
+        continue if time remains
 
-    nếu result là lỗi kết thúc:
-        kết thúc giao dịch và dọn dữ liệu tạm
+    if result is terminal error:
+        end transaction and clean up temporary data
 
-kết thúc do hết hạn hoặc hủy
+end due to expiration or cancellation
 ```
 
-Giả mã không mô tả đầy đủ mọi chi tiết HTTP, xác thực client và retry. Dùng thư viện giao thức được hỗ trợ khi có thể.
+Pseudocode does not depict every HTTP, client authentication, and retry detail. Use a supported protocol library whenever possible.
 
-Đo thời gian đã trôi qua bằng cơ chế phù hợp, tránh để một thay đổi đồng hồ làm client polling mãi. Thời hạn phía client giúp dừng giao dịch đúng trải nghiệm; máy chủ vẫn là nơi quyết định device code còn hiệu lực hay không.
+Measure elapsed time using an appropriate mechanism so clock adjustments do not cause the client to poll forever. Client-side expiration stops the transaction cleanly for UX; the server remains authoritative on whether the device code is still valid.
 
-## 11. Token được cấp không đồng nghĩa mọi nghiệp vụ được phép
+## 11. An Issued Token Does Not Permit Every Operation
 
-Phản hồi thành công có thể gồm access token và những trường khác theo scope, luồng và chính sách. Không giả định mọi giao dịch đều cấp refresh token, ID token hoặc quyền offline.
+A successful response may include an access token and other fields per scope, flow, and policy. Do not assume every transaction issues a refresh token, ID token, or offline access.
 
-Nếu sử dụng OIDC với `openid` và triển khai hỗ trợ ID token trong luồng này, xác minh kết quả theo hồ sơ giao thức và thư viện tương ứng. Không sao chép nguyên xử lý callback `state`/`nonce` của một code flow trình duyệt rồi coi đó là cách triển khai device flow chuẩn.
+If using OIDC with `openid` and the deployment supports ID tokens in this flow, verify the result per the corresponding protocol profile and library. Do not copy browser code flow `state`/`nonce` callback logic verbatim and treat it as standard device flow implementation.
 
-API nhận access token vẫn cần kiểm tra:
+The API receiving the access token still needs to check:
 
 ```text
-Nguồn và tính hợp lệ token
-Audience của API
-Role/scope/permission cần thiết
-Tenant, phòng hoặc tài nguyên cụ thể được cấp
-Điều kiện thời gian và trạng thái liên quan
+Token source and validity
+API audience
+Required roles/scopes/permissions
+Granted tenant, room, or specific resource
+Related time and state conditions
 ```
 
-Ví dụ màn hình phòng họp không nên đọc toàn bộ lịch riêng của nhân viên chỉ vì người đó đã liên kết thiết bị. Cần phạm vi dữ liệu đúng chức năng, chẳng hạn lịch của phòng được phê duyệt.
+For example, a conference room display should not read an employee's entire personal calendar just because that person linked the device. Scope data to the function—such as the approved room's calendar.
 
-### Scope không tự là phép gán quyền
+### Scope is not a permission assignment on its own
 
-`room-calendar` chỉ có ý nghĩa theo cấu hình scope, mapper và chính sách. Một client tự yêu cầu scope này không được vì thế cấp role mới cho người dùng.
+`room-calendar` only has meaning per scope configuration, mappers, and policy. A client requesting this scope does not thereby grant a new role to the user.
 
-Cần nguồn có thẩm quyền xác nhận ai được liên kết màn hình nào và thiết bị được truy cập tài nguyên nào.
+An authoritative source is needed to confirm who may link which display and which resources the device may access.
 
-## 12. Nguy cơ lừa người dùng xác nhận mã của kẻ khác
+## 12. Risk of Tricking Users into Confirming Another Party's Code
 
-Một kiểu lạm dụng có thể là:
+An abuse pattern can be:
 
 ```text
-Kẻ tấn công khởi tạo device flow trên client hoặc thiết bị do họ điều khiển.
-  -> nhận user_code của giao dịch đó
-  -> gửi mã hoặc QR cho nạn nhân với lời hướng dẫn có vẻ hợp lệ
-  -> nạn nhân đăng nhập và xác nhận
-  -> thiết bị của kẻ tấn công nhận token theo quyền được chấp nhận
+Attacker initiates device flow on a client or device they control.
+  -> receives that transaction's user_code
+  -> sends the code or QR to the victim with plausible-looking instructions
+  -> victim logs in and confirms
+  -> attacker's device receives tokens per approved permissions
 ```
 
-Kẻ tấn công không nhất thiết cần lấy mật khẩu. Họ có thể lợi dụng việc người dùng xác nhận nhầm một giao dịch hợp lệ.
+The attacker does not necessarily need the password. They can exploit a user mistakenly confirming a valid transaction.
 
-Các biện pháp giảm rủi ro gồm:
+Mitigations include:
 
-- Chỉ hiển thị và sử dụng mã từ thao tác mà người dùng chủ động bắt đầu trên thiết bị mong đợi.
-- Giúp người dùng so khớp mã hoặc thông tin giao dịch giữa hai màn hình.
-- Dùng tên ứng dụng rõ ràng và scope tối thiểu.
-- Có thông điệp xác nhận dễ hiểu về hành động cấp quyền.
-- Giới hạn khả năng device flow cho những client thực sự cần.
-- Theo dõi bất thường và có cách thu hồi liên kết thiết bị.
+- Only display and use codes from actions the user actively initiated on the expected device.
+- Help the user match the code or transaction details across both screens.
+- Use clear application names and minimal scopes.
+- Provide clear confirmation messages about the authorization action.
+- Restrict device flow capability to clients that genuinely need it.
+- Monitor anomalies and provide a way to revoke device links.
 
-Không hướng dẫn người dùng nhập bất kỳ mã nào nhận qua email hoặc tin nhắn chỉ vì trang xác nhận là trang Keycloak thật.
+Do not instruct users to enter any code received via email or message just because the confirmation page is the real Keycloak page.
 
-## 13. QR và URI xác nhận
+## 13. QR Codes and Verification URIs
 
-QR giúp giảm thao tác nhập nhưng có thể bị thay thế hoặc đưa qua kênh lừa đảo. Người dùng cần nhận diện nguồn đăng nhập đúng, và hệ thống không nên bỏ bước xác nhận chỉ vì URI đã có user code.
+QR codes reduce typing but can be swapped or delivered over phishing channels. Users must recognize the right login source, and the system should not skip the confirmation step just because the URI already carries the user code.
 
-Thiết bị cần sử dụng URI từ issuer tin cậy đã được cấu hình. Không cho một phản hồi giả từ máy chủ không tin cậy dẫn người dùng tới trang thu thập mật khẩu.
+The device must use URIs from the trusted configured issuer. Do not let a spoofed response from an untrusted server lead users to a password-harvesting page.
 
-### Không đưa device code vào QR
+### Do not put the device code in QR codes
 
-QR cho luồng này thường sử dụng `verification_uri_complete` khi được cung cấp. `device_code` là dữ liệu dành cho client lấy kết quả, không phải dữ liệu công khai để mọi người quét.
+QR codes for this flow typically use `verification_uri_complete` when provided. `device_code` is data for the client to fetch the result, not public data for anyone to scan.
 
-Giới hạn quyền đọc log, ảnh chụp màn hình và dữ liệu hỗ trợ. Mã xác nhận ngắn hạn không nên được lưu lâu chỉ để thống kê số lần liên kết.
+Restrict read access to logs, screenshots, and support data. Short-lived verification codes should not be retained long-term merely to count linking attempts.
 
-## 14. Chống thử mã và lạm dụng tài nguyên
+## 14. Preventing Code Guessing and Resource Abuse
 
-User code cần dễ nhập, nên không thể được xem như một bí mật dài có thể bỏ qua kiểm soát thử đoán. Endpoint xác nhận cần những biện pháp giới hạn và phát hiện phù hợp với triển khai.
+User codes need to be easy to type, so they cannot be treated as long secrets that skip brute-force controls. Verification endpoints need rate limiting and detection suited to the deployment.
 
-Cần đánh giá:
+Evaluate:
 
-- Giới hạn thử sai theo giao dịch và nguồn phù hợp.
-- Thời hạn code.
-- Hành vi khi có nhiều giao dịch được tạo hàng loạt.
-- Polling từ nhiều thiết bị hoặc worker cùng lúc.
-- Lưu lượng qua proxy và khả năng phát hiện một nguồn phân tán.
-- Trải nghiệm lỗi không làm lộ dữ liệu người dùng hoặc tạo đường dò không cần thiết.
+- Failed-attempt limits per transaction and appropriate source.
+- Code lifetime.
+- Behavior when many transactions are created in bulk.
+- Polling from many devices or workers simultaneously.
+- Traffic behind proxies and ability to detect a distributed source.
+- Error UX that does not leak user data or create unnecessary probing vectors.
 
-Không áp dụng giới hạn một cách đơn giản đến mức người khác dễ khóa mọi giao dịch của một tổ chức chỉ bằng vài request. Cần kiểm tra cả bảo vệ lạm dụng lẫn khả dụng.
+Do not apply naive rate limits so broadly that someone can easily lock out all transactions for an entire organization with a few requests. Test both abuse protection and availability.
 
-Ứng dụng phải dọn giao dịch hết hạn và dừng polling khi người dùng rời hoặc hủy. Không để một màn hình bị bỏ quên tạo request vô thời hạn.
+Applications must clean up expired transactions and stop polling when users leave or cancel. Do not let an abandoned screen generate requests indefinitely.
 
-## 15. Token và thiết bị dùng chung
+## 15. Tokens and Shared Devices
 
-Một TV hoặc màn hình phòng họp có thể được nhiều người sử dụng. Cần xác định token thuộc về ai, được lưu ở đâu và khi nào phải mất hiệu lực.
+A TV or conference room display may be used by multiple people. You need to define who owns the token, where it is stored, and when it must become invalid.
 
-Các yêu cầu thường cần có:
+Common requirements include:
 
-- Lưu token bằng cơ chế bảo vệ của thiết bị hoặc kiến trúc backend phù hợp.
-- Không hiển thị token, refresh token hoặc device code trong giao diện hỗ trợ.
-- Có thao tác ngắt liên kết và xóa credential cục bộ.
-- Không để người dùng sau tiếp tục truy cập dữ liệu riêng của người trước ngoài ý định.
-- Xử lý trường hợp người đã cấp quyền đổi vai trò, mất membership hoặc ngừng sử dụng tài khoản.
-- Có danh mục thiết bị và chủ sở hữu khi nghiệp vụ cần quản trị tập trung.
+- Store tokens using device-appropriate protection or suitable backend architecture.
+- Never display tokens, refresh tokens, or device codes in support UIs.
+- Provide an unlink action that wipes local credentials.
+- Prevent subsequent users from unintentionally accessing the previous user's private data.
+- Handle cases where the authorizing user changes roles, loses membership, or deactivates their account.
+- Maintain a device and owner inventory when business operations require centralized governance.
 
-### Refresh và offline access
+### Refresh and offline access
 
-Nếu được cấp refresh token hoặc offline access, thời gian thiết bị hoạt động có thể dài hơn giao dịch xác nhận ban đầu. Quyền này cần được lựa chọn riêng, không phải phần mặc định bắt buộc của device flow.
+If refresh tokens or offline access are issued, the device may operate longer than the initial confirmation transaction. That capability must be chosen explicitly, not treated as a mandatory default of device flow.
 
-Không cho phép truy cập dài hạn chỉ để thiết bị không phải liên kết lại, nếu chưa có cách thu hồi khi mất thiết bị hoặc thay người phụ trách.
+Do not allow long-term access just to avoid re-linking a device if you lack a way to revoke access when the device is lost or ownership changes.
 
-Đăng xuất tại thiết bị, phiên Keycloak và việc API chấp nhận access token cũ là những vấn đề liên quan nhưng khác nhau. Kiểm tra cơ chế thu hồi thực tế theo kiến trúc.
+Logging out on the device, Keycloak sessions, and whether APIs accept old access tokens are related but distinct issues. Test actual revocation behavior per architecture.
 
-## 16. So sánh với các luồng khác
+## 16. Comparison with Other Flows
 
-| Luồng | Chủ thể và trải nghiệm | Khi xem xét |
+| Flow | Subject and experience | When to consider |
 |---|---|---|
-| Authorization Code với PKCE | Người dùng tương tác qua trình duyệt và callback phù hợp | Ứng dụng web, SPA, native có khả năng thực hiện luồng |
-| Device Authorization Grant | Người dùng xác nhận trên thiết bị khác, client thăm dò | Thiết bị hạn chế đầu vào hoặc môi trường phù hợp |
-| Client credentials | Dịch vụ hoạt động bằng danh tính riêng | Công việc máy với máy không cần người dùng xác nhận giao dịch |
-| CIBA | Xác thực qua kênh tách biệt theo cơ chế được hỗ trợ | Kiến trúc có hệ thống xác thực và chính sách tương ứng |
-| Nhận credential người dùng trực tiếp | Client tiếp xúc mật khẩu theo cơ chế tương ứng | Tích hợp cũ cần đánh giá thay thế, không phải cách mặc định cho thiết bị |
+| Authorization Code with PKCE | User interacts via browser and suitable callback | Web, SPA, native apps capable of running the flow |
+| Device Authorization Grant | User confirms on another device, client polls | Input-constrained devices or suitable environments |
+| Client credentials | Service acts under its own identity | Machine-to-machine work requiring no user transaction confirmation |
+| CIBA | Authentication via decoupled channel per supported mechanism | Architectures with matching authenticator systems and policies |
+| Direct user credential collection | Client handles password per corresponding mechanism | Legacy integrations needing migration evaluation, not a default for devices |
 
-Device flow không phải một authorization code flow được sửa tên tham số. Nó có bước khởi tạo, mã người dùng, polling và điều kiện lỗi riêng.
+Device flow is not an authorization code flow with renamed parameters. It has its own initiation step, user code, polling, and error conditions.
 
-Cũng không phải mọi trường hợp “không có bàn phím” đều cần giữ danh tính người dùng lâu dài trên thiết bị. Hãy chọn theo chủ thể và phạm vi dữ liệu thật sự cần.
+Nor does every "no keyboard" scenario require keeping a long-lived user identity on the device. Choose based on the subject and the data scope genuinely needed.
 
-## 17. Quan sát và xử lý lỗi vận hành
+## 17. Observability and Operational Troubleshooting
 
-Những dữ liệu hữu ích có thể gồm:
+Useful data may include:
 
 ```text
-Client và môi trường
-Mã tương quan nội bộ của giao dịch
-Thời gian từ khởi tạo đến kết thúc
-Số lần polling và khoảng thực tế
-Kết quả: thành công, từ chối, hết hạn, hủy hoặc lỗi cấu hình
-Loại lỗi giao thức đã được xử lý
+Client and environment
+Internal transaction correlation ID
+Time from initiation to completion
+Poll count and actual interval
+Outcome: success, denied, expired, canceled, or config error
+Protocol error type handled
 ```
 
-Không ghi device code, access token, refresh token hoặc credential client vào log. Hạn chế cả user code và URI hoàn chỉnh nếu chúng còn có thể dùng trong giao dịch.
+Do not log device codes, access tokens, refresh tokens, or client credentials. Also limit logging user codes and complete URIs while they could still be used in a live transaction.
 
-### Một số triệu chứng
+### Some symptoms
 
-| Triệu chứng | Điều cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Không khởi tạo được | Capability, client ID, xác thực client, endpoint và policy |
-| Người dùng xác nhận nhưng thiết bị vẫn chờ | Giao dịch/mã có đúng không, polling còn chạy không, lỗi mạng hoặc phản hồi đã bị xử lý sai |
-| Liên tục nhận `slow_down` | Khoảng chờ thực tế, nhiều worker hoặc retry chồng nhau |
-| Mã hay hết hạn | Thời gian trải nghiệm, hướng dẫn người dùng và cách dừng/tạo giao dịch |
-| Có token nhưng API từ chối | Audience, role, scope, tenant và thời hạn token |
-| Thiết bị nhận dữ liệu quá rộng | Scope, mapper, nguồn quyền và chính sách API |
-| Người dùng bị gắn nhầm thiết bị | Trải nghiệm xác nhận, nguồn mã/QR và khả năng nhầm giao dịch |
+| Cannot initiate | Capability, client ID, client authentication, endpoint, and policy |
+| User confirmed but device keeps waiting | Whether transaction/code matches, whether polling is running, network errors, or mishandled responses |
+| Repeated `slow_down` | Actual wait interval, multiple workers, or overlapping retries |
+| Codes expire frequently | Experience timing, user guidance, and how transactions are stopped/created |
+| Has token but API rejects | Audience, roles, scopes, tenant, and token expiration |
+| Device receives overly broad data | Scopes, mappers, permission sources, and API policy |
+| User linked the wrong device | Confirmation UX, code/QR source, and potential transaction mix-up |
 
-Không tăng thời hạn mã và giảm polling interval một cách tùy tiện để che mọi lỗi trải nghiệm. Tìm đúng nguyên nhân và giữ các ràng buộc giao thức.
+Do not arbitrarily extend code lifetimes and slash polling intervals to mask UX bugs. Find the root cause and preserve protocol constraints.
 
-## 18. Ma trận kiểm tra trước triển khai
+## 18. Pre-Deployment Verification Matrix
 
-| Trường hợp | Kết quả cần xác minh |
+| Case | Outcome to confirm |
 |---|---|
-| Giao dịch đúng, người dùng được phép | Thiết bị nhận token đúng phạm vi |
-| Capability tắt | Không dùng được device grant ngoài hợp đồng |
-| Người dùng chưa xác nhận | `authorization_pending`, client chờ đúng lịch |
-| Máy chủ trả `slow_down` | Khoảng chờ tăng và giữ cho các lần tiếp theo |
-| Người dùng từ chối | Dừng giao dịch, không tiếp tục lấy token |
-| Mã hết hạn | Dừng, không tái sử dụng code cũ |
-| Sai user code | Không liên kết sang một giao dịch không mong đợi |
-| Thiết bị gửi user code thay device code | Không được coi là yêu cầu token hợp lệ |
-| Confidential client sai credential | Không nhận kết quả bằng danh tính client đó |
-| Mạng timeout | Backoff và thời hạn được giữ, không tạo polling chồng |
-| Hủy trên thiết bị | Polling dừng và dữ liệu tạm được dọn |
-| Hai giao dịch hiển thị gần nhau | Người dùng và client không ghép nhầm mã |
-| QR từ kênh không mong đợi | Quy trình hướng dẫn giúp phát hiện việc không chủ động khởi tạo |
-| Token đúng nhưng khác phòng/tenant | API từ chối dữ liệu ngoài phạm vi |
-| Thiết bị bị mất hoặc ngắt liên kết | Có quy trình xử lý token, phiên và credential còn tồn tại |
+| Valid transaction, permitted user | Device receives rightly scoped token |
+| Capability disabled | Device grant cannot be used outside contract |
+| User has not confirmed yet | `authorization_pending`, client waits on schedule |
+| Server returns `slow_down` | Wait interval increases and persists for subsequent polls |
+| User denies | Stops transaction, stops attempting token retrieval |
+| Code expires | Stops, does not reuse old code |
+| Wrong user code | Does not bind to an unexpected transaction |
+| Device sends user code instead of device code | Not treated as a valid token request |
+| Confidential client wrong credential | Cannot obtain result under that client identity |
+| Network timeout | Backoff and expiration respected, no stacked polling |
+| Canceled on device | Polling stops and temporary data cleaned up |
+| Two transactions displayed nearby | Users and clients do not mix up codes |
+| QR from unexpected channel | Guidance flow helps catch non-user-initiated attempts |
+| Valid token but wrong room/tenant | API rejects out-of-scope data |
+| Device lost or unlinked | Process exists for remaining tokens, sessions, and credentials |
 
-Kiểm tra cả Keycloak, client trên thiết bị và API đích. Sự kiện xác thực thành công tại Keycloak chưa chứng minh thiết bị đã lưu token đúng hoặc chỉ được đọc dữ liệu được phê duyệt.
+Test Keycloak, the device client, and the target API. A successful authentication event in Keycloak does not prove the device stored tokens properly or can only read approved data.
 
-## 19. Sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Cách điều chỉnh |
+| Mistake | Correction |
 |---|---|
-| Hiển thị device code cho người dùng | Hiển thị user code và URI theo phản hồi |
-| Mọi thiết bị dùng một secret nhúng là confidential | Đánh giá khả năng giữ bí mật và danh tính từng thiết bị |
-| Polling càng nhanh càng tốt | Tôn trọng interval, slow_down và backoff |
-| Mọi lỗi đều là pending | Phân biệt lỗi kết thúc, lỗi cấu hình và lỗi mạng |
-| Xác nhận một trang Keycloak thật luôn an toàn | Người dùng phải xác nhận đúng giao dịch chủ động khởi tạo |
-| QR thay thế mọi kiểm tra nhận diện | Giữ nguồn tin cậy và bước xác nhận phù hợp |
-| Có scope là tự có quyền | Kiểm tra nguồn role, mapper, audience và API |
-| Device flow luôn cấp token dài hạn | Quyết định refresh/offline access riêng |
-| Ngắt màn hình là đã thu hồi mọi quyền | Xử lý token, phiên và dữ liệu cục bộ theo cơ chế thực tế |
-| Dùng device flow cho mọi dịch vụ nền | Chọn danh tính máy hoặc người dùng theo nhu cầu nghiệp vụ |
+| Showing device code to the user | Show user code and URI per response |
+| Treating every device with an embedded secret as confidential | Evaluate secret-keeping ability and per-device identity |
+| Polling as fast as possible | Respect interval, `slow_down`, and backoff |
+| Treating every error as pending | Distinguish terminal errors, config errors, and network errors |
+| Confirming a real Keycloak page is always safe | User must confirm the exact transaction they initiated |
+| QR replaces all identity checks | Keep trusted sources and proper confirmation steps |
+| Having a scope automatically grants permissions | Check role sources, mappers, audience, and API |
+| Device flow always issues long-lived tokens | Decide refresh/offline access separately |
+| Unplugging the display revokes all access | Handle tokens, sessions, and local data via actual mechanisms |
+| Using device flow for all background services | Choose machine or user identity per business need |
 
-## 20. Câu hỏi tự đánh giá
+## 20. Self-Assessment Questions
 
-1. Tại sao device code và user code phải có mục đích và cách bảo vệ khác nhau?
-2. Token được trả cho thiết bị nào và qua endpoint nào?
-3. Khi nhận `authorization_pending`, client có được giảm thời gian chờ không?
-4. `slow_down` làm thay đổi những lần polling tiếp theo thế nào?
-5. Vì sao một URL xác nhận hợp lệ vẫn có thể xuất hiện trong một kịch bản lừa người dùng?
-6. Public client của thiết bị cần tránh cách sử dụng secret nào?
-7. Một màn hình dùng chung cần những cơ chế gì khi đổi người dùng hoặc bị mất?
-8. Khi token đã được cấp nhưng API báo thiếu quyền, cần kiểm tra gì ngoài device grant?
-9. Khi nào nên xem xét client credentials thay cho device flow?
-10. Vì sao offline access không nên được xem là phần bắt buộc của trải nghiệm liên kết thiết bị?
+1. Why must `device_code` and `user_code` have different purposes and protections?
+2. Which device receives the token and via which endpoint?
+3. When receiving `authorization_pending`, may the client shorten its wait interval?
+4. How does `slow_down` change subsequent polling attempts?
+5. Why can a valid verification URL still appear in a user-tricking scenario?
+6. What secret usage pattern must a device public client avoid?
+7. What mechanisms does a shared display need when switching users or when lost?
+8. When a token is issued but the API reports insufficient permissions, what should be checked besides the device grant?
+9. When should client credentials be considered instead of device flow?
+10. Why should offline access not be treated as a mandatory part of the device linking experience?
 
-Device Authorization Grant chuyển việc nhập credential sang một trình duyệt phù hợp hơn, đồng thời giữ một giao dịch để thiết bị ban đầu nhận kết quả. Để luồng có giá trị, cần giới hạn client và scope, giúp người dùng nhận biết đúng giao dịch, polling theo giao thức và quản lý token theo vòng đời thiết bị. Những điều kiện đó quan trọng ngang việc lấy được token thành công.
+The Device Authorization Grant moves credential entry to a more suitable browser while maintaining a transaction for the initial device to receive the result. For the flow to be sound, restrict clients and scopes, help users recognize the right transaction, poll per protocol, and manage tokens across the device lifecycle. Those conditions matter just as much as obtaining the token.

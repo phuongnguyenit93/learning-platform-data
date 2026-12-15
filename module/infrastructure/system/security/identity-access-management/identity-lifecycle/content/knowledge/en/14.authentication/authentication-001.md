@@ -1,192 +1,192 @@
-# Authentication là gì trong quản lý vòng đời danh tính IAM?
+# What is Authentication in IAM Identity Lifecycle Management?
 
-## 1. Khái niệm Authentication
+## 1. Concept of Authentication
 
-**Authentication (xác thực)** là quá trình kiểm tra một chủ thể đang yêu cầu sử dụng hệ thống có thể **chứng minh quyền kiểm soát một hoặc nhiều phương tiện xác thực** đã được liên kết với danh tính hoặc tài khoản mà chủ thể tuyên bố hay không. Chủ thể có thể là con người, ứng dụng, dịch vụ tự động hoặc workload. Kết quả xác thực cho phép hệ thống đưa ra một khẳng định có giới hạn về **ai đang tương tác và mức độ tin cậy của lần tương tác**, chứ không tự cấp mọi quyền trên tài nguyên.
+**Authentication** is the process of verifying whether a subject requesting to use a system can **prove control over one or more authentication credentials** that have been bound to the identity or account the subject claims. A subject can be a human user, an application, an automated service, or a workload. The authentication outcome allows the system to make a bounded assertion about **who is interacting and the assurance level of that interaction**, rather than automatically granting all permissions on resources.
 
-Ví dụ, nhân viên đăng nhập cổng nội bộ bằng passkey. Trình duyệt thực hiện thử thách mật mã với khóa riêng của người dùng; máy chủ kiểm tra kết quả bằng khóa công khai đã liên kết với tài khoản và các điều kiện bảo mật cần thiết. Nếu kiểm tra thành công, hệ thống có thể tạo phiên đăng nhập. Khi nhân viên mở báo cáo tài chính, ứng dụng vẫn phải kiểm tra **authorization**: người đó có vai trò và điều kiện truy cập báo cáo cụ thể hay không.
+For example, an employee logs into the internal portal using a passkey. The browser performs a cryptographic challenge with the user's private key; the server verifies the result using the public key bound to the account and the required security conditions. If verification succeeds, the system may create a login session. When the employee opens a financial report, the application still must check **authorization**: whether that person has the role and conditions to access that specific report.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, authentication là một thành phần của quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**. Tổ chức cần xác minh chủ thể khi khởi tạo danh tính, đăng ký phương tiện xác thực khi cấp tài khoản, điều chỉnh chính sách khi chuyển vai trò và vô hiệu hóa phương tiện/phiên khi chấm dứt quan hệ. Nội dung liên hệ với **Identity Provider (IdP), Single Sign-On (SSO), SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và giảm quyền truy cập tồn dư.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, authentication is a component of identity lifecycle management under **Joiner–Mover–Leaver (JML)**. An organization must verify the subject when creating an identity, enroll authenticators when provisioning an account, adjust policies when roles change, and disable authenticators/sessions when the relationship ends. This topic connects to **Identity Provider (IdP), Single Sign-On (SSO), SCIM, RBAC/ABAC, service accounts, auditing**, and reducing residual access.
 
-Sau bài học, người đọc có thể giải thích authentication, phân biệt với identity proofing và authorization, nhận diện yếu tố xác thực, mô tả MFA/passkey/SSO và phiên đăng nhập, thiết kế biện pháp bảo vệ trước các kiểu tấn công thường gặp, cũng như xử lý thay đổi authentication trong toàn bộ vòng đời IAM.
+After this lesson, readers can explain authentication, distinguish it from identity proofing and authorization, identify authentication factors, describe MFA/passkeys/SSO and login sessions, design protections against common attacks, and handle authentication changes across the entire IAM lifecycle.
 
-## 2. Phân biệt nhận diện, xác minh danh tính, xác thực và phân quyền
+## 2. Distinguishing Identification, Identity Proofing, Authentication, and Authorization
 
-Trong IAM, các thuật ngữ dễ bị dùng lẫn nhau. Một luồng truy cập đầy đủ có thể gồm nhiều quyết định độc lập.
+In IAM, these terms are easily used interchangeably. A complete access flow can consist of multiple independent decisions.
 
-| Hoạt động | Câu hỏi | Ví dụ | Điểm giới hạn |
+| Activity | Question | Example | Boundary |
 | --- | --- | --- | --- |
-| **Identification — nhận diện/khai báo danh tính** | Chủ thể nói mình là ai? | Nhập username hoặc chọn tài khoản | Tên tài khoản không chứng minh người khai báo là chủ tài khoản |
-| **Identity proofing — kiểm chứng danh tính** | Bằng chứng có đủ để liên kết người thật với hồ sơ danh tính? | Kiểm tra tài liệu định danh và chủ thể theo chính sách | Không mặc nhiên tạo phiên đăng nhập hay quyền dữ liệu |
-| **Enrollment/binding** | Phương tiện xác thực nào được liên kết với tài khoản nào? | Đăng ký passkey, gán khóa bảo mật cho `identityId` | Một liên kết sai người sẽ làm suy yếu các lần đăng nhập sau |
-| **Authentication — xác thực** | Chủ thể hiện có chứng minh được quyền kiểm soát phương tiện đăng nhập không? | Xác minh WebAuthn assertion, mật khẩu/MFA | Không tự quyết được chủ thể đọc dữ liệu gì |
-| **Authorization — ủy quyền** | Chủ thể đã xác thực được thực hiện hành động nào, trên tài nguyên nào, lúc nào? | RBAC/ABAC kiểm tra quyền đọc báo cáo | Quyền có thể bị thu hồi dù phiên xác thực vẫn tồn tại |
-| **Accounting/audit** | Chuyện gì đã xảy ra và có thể truy vết không? | Ghi nhận đăng nhập thành công, thất bại, step-up | Nhật ký không được lưu mật khẩu, mã OTP hay token bí mật |
+| **Identification — declaring identity** | Who does the subject claim to be? | Entering a username or selecting an account | An account name does not prove the claimant is the account owner |
+| **Identity proofing — verifying real-world identity** | Is the evidence sufficient to bind a real person to an identity record? | Checking identity documents and the subject per policy | Does not by itself create a login session or data permissions |
+| **Enrollment/binding** | Which authenticator is bound to which account? | Registering a passkey, assigning a security key to `identityId` | Binding to the wrong person weakens all subsequent logins |
+| **Authentication** | Can the subject currently prove control over the login authenticator? | Verifying a WebAuthn assertion, password/MFA | Does not itself determine what data the subject may read |
+| **Authorization** | Which actions can the authenticated subject perform, on which resources, and when? | RBAC/ABAC checking report read permission | Permissions can be revoked even while an authentication session still exists |
+| **Accounting/audit** | What happened and can it be traced? | Recording login successes, failures, step-up events | Logs must not store passwords, OTP codes, or secret tokens |
 
-Một người biết `username` và mã nhân viên là **đã cung cấp thông tin nhận diện**, chưa xác thực thành công. Một tài khoản đã được HRIS xác nhận là nhân viên vẫn phải thiết lập và bảo vệ phương tiện đăng nhập. Một người đăng nhập bằng MFA vẫn có thể bị từ chối truy cập cơ sở dữ liệu vì không đủ quyền.
+Someone who knows a `username` and employee ID has **provided identification information**, not authenticated successfully. An account confirmed by the HRIS as an employee still must set up and protect login authenticators. Someone who logs in with MFA can still be denied database access for lacking sufficient permissions.
 
-### Authentication chứng minh điều gì?
+### What does authentication prove?
 
-Kết quả xác thực phụ thuộc vào **loại phương tiện**, **cách thiết lập và lưu giữ**, **giao thức**, **điều kiện phiên** và **rủi ro hiện tại**. Chẳng hạn, việc kiểm tra mật khẩu cho biết ai đó biết bí mật liên kết với tài khoản, nhưng không đảm bảo người đó là chủ tài khoản ngoài đời; mật khẩu có thể bị lộ. Passkey có khả năng chống phishing tốt hơn trong những điều kiện triển khai đúng, nhưng vẫn cần bảo vệ thiết bị, quy trình khôi phục và chính sách đăng nhập.
+The authentication result depends on **the authenticator type**, **how it was set up and stored**, **the protocol**, **session conditions**, and **current risk**. For instance, checking a password indicates that someone knows the secret bound to the account, but does not guarantee that person is the real-world account owner; a password can be leaked. Passkeys provide better phishing resistance under proper deployment conditions, but still require device protection, recovery procedures, and login policies.
 
-Không nên dùng câu “đã xác thực” như một chứng nhận vô điều kiện rằng mọi thuộc tính của chủ thể đều chính xác. Các thuộc tính nghiệp vụ như `department`, `employmentStatus` hoặc `partnerId` phải lấy từ nguồn có thẩm quyền.
+One should not use the phrase "authenticated" as an unconditional certification that all attributes of the subject are accurate. Business attributes such as `department`, `employmentStatus`, or `partnerId` must come from an authoritative source.
 
-## 3. Các yếu tố và phương tiện xác thực
+## 3. Authentication Factors and Authenticators
 
-**Yếu tố xác thực** (*authentication factor*) mô tả loại bằng chứng mà chủ thể chứng minh quyền kiểm soát. Phân loại truyền thống gồm ba nhóm.
+An **authentication factor** describes the category of evidence over which a subject proves control. The traditional classification consists of three groups.
 
-| Nhóm yếu tố | Ý nghĩa | Ví dụ | Rủi ro tiêu biểu |
+| Factor Group | Meaning | Examples | Typical Risks |
 | --- | --- | --- | --- |
-| **Knowledge — điều biết** | Bí mật người dùng biết | Mật khẩu, PIN dùng để mở phương tiện xác thực | Phishing, đoán mật khẩu, tái sử dụng bí mật |
-| **Possession — điều sở hữu/kiểm soát** | Thiết bị hoặc khóa người dùng kiểm soát | Khóa bảo mật FIDO2, ứng dụng tạo OTP, khóa riêng trong thiết bị | Mất thiết bị, đánh cắp token hoặc sao chép phương tiện yếu |
-| **Inherence — đặc điểm của chủ thể** | Đặc trưng sinh trắc được kiểm tra | Vân tay, khuôn mặt dùng để mở khóa bộ xác thực | Sai số sinh trắc, trình diễn giả, khó thay đổi đặc điểm khi lộ |
+| **Knowledge — something you know** | A secret the user knows | Password, PIN used to unlock an authenticator | Phishing, password guessing, secret reuse |
+| **Possession — something you have/control** | A device or key the user controls | FIDO2 security key, OTP generator app, private key on a device | Device loss, token theft, or cloning of weak authenticators |
+| **Inherence — something you are** | A biometric characteristic being verified | Fingerprint, face used to unlock an authenticator | Biometric error rates, presentation spoofing, difficulty changing characteristics if exposed |
 
-Những tín hiệu như địa chỉ IP, vị trí, lịch sử thiết bị, giờ đăng nhập hoặc đánh giá hành vi **thường là thông tin ngữ cảnh/rủi ro**, không tự động được tính là yếu tố MFA độc lập. Việc nhập **hai mật khẩu** cũng không tạo thành xác thực hai yếu tố: cả hai đều thuộc nhóm *knowledge*.
+Signals such as IP address, location, device history, login time, or behavioral assessment **are usually contextual/risk signals**, not automatically counted as an independent MFA factor. Entering **two passwords** also does not constitute two-factor authentication: both belong to the *knowledge* group.
 
-Một phương tiện xác thực có thể cần nhiều cơ chế. Ví dụ passkey có thể yêu cầu vân tay hoặc PIN **cục bộ** để kích hoạt sử dụng khóa riêng; máy chủ thường kiểm tra bằng chứng mật mã từ authenticator, không trực tiếp nhận vân tay của người dùng. Cách tổ chức đáp ứng yêu cầu đa yếu tố phụ thuộc vào loại authenticator, tín hiệu user verification và chính sách xác thực áp dụng.
+One authenticator can require multiple mechanisms. For example, a passkey may require a fingerprint or PIN **locally** to activate use of the private key; the server typically verifies cryptographic proof from the authenticator, without directly receiving the user's fingerprint. How an organization satisfies multi-factor requirements depends on the authenticator type, user verification signals, and applicable authentication policy.
 
-### Phương tiện và yếu tố không đồng nghĩa
+### Authenticator and factor are not synonymous
 
-**Authenticator** là phương tiện thực hiện cơ chế xác thực: ứng dụng OTP, khóa phần cứng, passkey hoặc bộ lưu trữ khóa. **Factor** là loại bằng chứng. Ví dụ ứng dụng tạo TOTP trên điện thoại là một phương tiện thuộc nhóm possession khi được kiểm soát đúng cách; nhập TOTP cùng mật khẩu kết hợp hai nhóm khác nhau. Tuy nhiên, mã TOTP vẫn có thể bị đánh cắp qua trang giả mạo và dùng gần thời gian thực.
+An **authenticator** is the means that executes the authentication mechanism: an OTP app, hardware key, passkey, or key store. A **factor** is the category of evidence. For instance, a TOTP app on a phone is a possession authenticator when properly controlled; entering TOTP alongside a password combines two different groups. However, TOTP codes can still be stolen via a phishing site and used in near real time.
 
-## 4. Xác thực một yếu tố, MFA và step-up authentication
+## 4. Single-Factor Authentication, MFA, and Step-Up Authentication
 
-**Single-factor authentication (SFA)** sử dụng một yếu tố, ví dụ chỉ mật khẩu. **Multi-factor authentication (MFA)** yêu cầu các yếu tố thuộc **ít nhất hai nhóm độc lập** theo chính sách phù hợp. **Two-factor authentication (2FA)** là trường hợp MFA sử dụng hai yếu tố.
+**Single-factor authentication (SFA)** uses one factor, such as a password alone. **Multi-factor authentication (MFA)** requires factors from **at least two independent groups** according to an appropriate policy. **Two-factor authentication (2FA)** is a case of MFA using two factors.
 
-Ví dụ luồng đăng nhập bằng mật khẩu và TOTP:
+Example login flow using password and TOTP:
 
-1. Người dùng khai báo tài khoản và gửi mật khẩu qua kênh bảo vệ.
-2. Máy chủ kiểm tra mật khẩu bằng cơ chế xác minh bí mật an toàn.
-3. Hệ thống yêu cầu mã TOTP từ authenticator đã liên kết.
-4. Máy chủ kiểm tra mã TOTP trong cửa sổ thời gian và các điều kiện chống thử lại/phát lại.
-5. Nếu đạt chính sách, hệ thống tạo phiên với mức bảo đảm tương ứng và ghi nhận sự kiện xác thực.
+1. The user declares their account and submits their password over a protected channel.
+2. The server checks the password using a secure secret verification mechanism.
+3. The system requests a TOTP code from the bound authenticator.
+4. The server validates the TOTP code within the time window and retry/replay-prevention constraints.
+5. If policy is satisfied, the system creates a session with the corresponding assurance level and records the authentication event.
 
-**MFA không làm mọi kiểu tấn công biến mất.** Trang phishing có thể thu thập mật khẩu và TOTP rồi chuyển tiếp ngay; yêu cầu *push approval* có thể bị lợi dụng để gây mệt mỏi và dụ người dùng chấp thuận. Với ứng dụng nhạy cảm, nên cân nhắc **phương thức chống phishing** như WebAuthn/FIDO2 và đánh giá mức bảo đảm thực tế của từng luồng.
+**MFA does not eliminate every attack type.** A phishing site can harvest both password and TOTP and relay them immediately; *push approval* prompts can be abused to cause fatigue and trick users into approving. For sensitive applications, consider **phishing-resistant methods** such as WebAuthn/FIDO2 and evaluate the actual assurance level of each flow.
 
 ### Step-up authentication
 
-**Step-up** là việc yêu cầu kiểm tra xác thực bổ sung hoặc mạnh hơn khi rủi ro hoặc độ nhạy cảm tăng. Một người có thể đăng nhập portal bằng phương thức thông thường, nhưng khi muốn thay tài khoản ngân hàng nhận thanh toán hoặc cấp quyền quản trị, hệ thống yêu cầu xác thực mới với phương tiện đáp ứng chính sách cao hơn.
+**Step-up** is requesting additional or stronger authentication verification when risk or sensitivity increases. A user may log into a portal with a standard method, but when attempting to change a payout bank account or grant administrative privileges, the system requires fresh authentication with an authenticator that meets a higher policy bar.
 
-Step-up không thay thế authorization. Sau khi xác thực mạnh hơn, ứng dụng vẫn phải kiểm tra người đó **được phép thực hiện thao tác** và có lý do nghiệp vụ hợp lệ.
+Step-up does not replace authorization. Even after stronger authentication, the application must still verify that the user **is permitted to perform the operation** and has a valid business justification.
 
-### Xác thực thích ứng (*risk-based/adaptive authentication*)
+### Risk-based/adaptive authentication
 
-Một IdP có thể xem xét thiết bị, mạng, hành vi bất thường và dữ liệu mối đe dọa để điều chỉnh yêu cầu xác thực. Tín hiệu rủi ro cần được sử dụng có giải trình, giảm dương tính giả và có cơ chế xử lý ngoại lệ. Không nên xem địa chỉ IP “ở văn phòng” là bằng chứng đủ để bỏ tất cả các bước xác thực đối với tác vụ có rủi ro cao.
+An IdP can evaluate device, network, anomalous behavior, and threat intelligence data to adjust authentication requirements. Risk signals must be used transparently with explainability, low false positives, and exception handling mechanisms. An "in-office" IP address should not be treated as sufficient evidence to bypass all authentication steps for high-risk actions.
 
-## 5. Mật khẩu: cơ chế quen thuộc và giới hạn
+## 5. Passwords: A Familiar Mechanism and Its Limits
 
-Mật khẩu là cơ chế knowledge phổ biến nhưng dễ gặp rủi ro từ phishing, tái sử dụng, nhồi thông tin đăng nhập (*credential stuffing*), đoán tự động và rò rỉ cơ sở dữ liệu.
+Passwords are a common knowledge mechanism but face risks from phishing, reuse, credential stuffing, automated guessing, and database breaches.
 
-Một hệ thống còn dùng mật khẩu nên:
+A system that still uses passwords should:
 
-- Khuyến khích mật khẩu dài hoặc cụm mật khẩu có thể ghi nhớ, hỗ trợ trình quản lý mật khẩu và không áp đặt những quy tắc gây hại như bắt đổi định kỳ vô căn cứ.
-- Chặn mật khẩu phổ biến hoặc đã bị lộ theo cơ chế đáng tin, hạn chế số lần thử tự động và giám sát bất thường.
-- Truyền bí mật trên kết nối bảo vệ; không lưu hoặc gửi mật khẩu dạng rõ qua email, log hay telemetry.
-- Lưu **bộ kiểm tra mật khẩu** bằng thuật toán password hashing có salt và chi phí phù hợp như Argon2id hoặc lựa chọn được đánh giá theo môi trường; không dùng hash nhanh thông thường một mình.
-- Phân biệt lỗi xác thực với thông tin có thể tiết lộ tài khoản có tồn tại; có chính sách lockout/throttling hạn chế khả năng kẻ xấu khóa tài khoản người khác.
-- Dùng MFA phù hợp, ưu tiên phương tiện chống phishing ở phạm vi rủi ro cao.
+- Encourage long passwords or memorable passphrases, support password managers, and avoid imposing harmful rules such as arbitrary periodic password changes.
+- Block common or breached passwords using reliable mechanisms, rate-limit automated attempts, and monitor anomalies.
+- Transmit secrets over protected connections; never store or send plaintext passwords via email, logs, or telemetry.
+- Store **password verifiers** using a salted password hashing algorithm with appropriate cost parameters such as Argon2id or an option evaluated for the environment; never use fast general-purpose hashes alone.
+- Separate authentication errors from information that could reveal whether an account exists; implement lockout/throttling policies that limit attackers' ability to lock out others' accounts.
+- Use appropriate MFA, prioritizing phishing-resistant authenticators for high-risk scopes.
 
-Ví dụ, **mã hóa có thể giải mã rồi lấy lại mật khẩu** không tương đương với password hashing một chiều có tham số chi phí. Tương tự, sử dụng SHA-256 thuần không phải lựa chọn tốt để lưu mật khẩu vì quá nhanh trước tấn công đoán ngoại tuyến.
+For example, **reversible encryption that can decrypt and recover the password** is not equivalent to one-way password hashing with cost parameters. Similarly, using raw SHA-256 is not a good choice for storing passwords because it is far too fast against offline guessing attacks.
 
-### OTP, SMS và email magic link
+### OTP, SMS, and email magic links
 
-- **TOTP:** mã ngắn sinh từ bí mật chung và thời gian. Dễ triển khai nhưng có thể bị phishing thời gian thực; phải bảo vệ seed TOTP, giới hạn thử và ngăn dùng lại khi chính sách yêu cầu.
-- **SMS OTP:** dựa vào kênh viễn thông; có nguy cơ chuyển SIM (*SIM swap*), đánh cắp tin nhắn hoặc chuyển tiếp. Không nên mặc nhiên coi là phương thức chống phishing.
-- **Email OTP/magic link:** thường chứng minh người dùng kiểm soát hộp thư trong thời điểm nhất định. Mức bảo đảm phụ thuộc an ninh của email, tính một lần, thời hạn, liên kết với giao dịch và khả năng chống phát lại. Email là kênh khôi phục hoặc xác thực hữu ích trong một số tình huống nhưng không tự động tương đương yếu tố possession độc lập khi mật khẩu và link cùng dựa vào một hộp thư bị chiếm đoạt.
+- **TOTP:** short code generated from a shared secret and time. Easy to deploy, but vulnerable to real-time phishing; must protect the TOTP seed, limit retries, and prevent reuse where policy requires.
+- **SMS OTP:** relies on telecom channels; carries risks of SIM swap, message interception, or forwarding. Should not be assumed to be phishing-resistant.
+- **Email OTP/magic link:** typically proves the user controls a mailbox at a given point in time. Assurance depends on email security, single-use enforcement, expiration, transaction binding, and replay resistance. Email is useful as a recovery or authentication channel in some scenarios, but is not automatically equivalent to an independent possession factor when both password reset and the link rely on the same compromised mailbox.
 
-Mọi mã hoặc đường liên kết khôi phục cần có hạn sử dụng, phạm vi, cơ chế sử dụng một lần khi thích hợp và khả năng vô hiệu hóa khi phát hiện bất thường.
+Every recovery code or link must have an expiration, scope, single-use enforcement where appropriate, and the ability to be invalidated when anomalies are detected.
 
-## 6. Passkey, FIDO2/WebAuthn và khả năng chống phishing
+## 6. Passkeys, FIDO2/WebAuthn, and Phishing Resistance
 
-**Passkey** thường là một credential dựa trên mật mã khóa công khai, được sử dụng qua **WebAuthn/FIDO2**. Trong quá trình đăng ký, authenticator tạo cặp khóa: **khóa riêng** được quản lý bởi authenticator hoặc hệ sinh thái đồng bộ được hỗ trợ, **khóa công khai** được lưu tại dịch vụ nhận xác thực. Khi đăng nhập, máy chủ gửi một thử thách; authenticator tạo phản hồi có chữ ký gắn với ngữ cảnh trang web dự kiến.
+A **passkey** is typically a public-key cryptographic credential used via **WebAuthn/FIDO2**. During registration, the authenticator generates a key pair: the **private key** is managed by the authenticator or a supported syncing ecosystem, and the **public key** is stored at the relying service. At login, the server sends a challenge; the authenticator generates a signed response bound to the expected website context.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant U as Người dùng
-    participant B as Trình duyệt
+    participant U as User
+    participant B as Browser
     participant A as Authenticator / passkey
-    participant S as Relying Party (máy chủ)
-    U->>B: Mở trang đăng nhập hợp lệ
-    B->>S: Yêu cầu bắt đầu WebAuthn
-    S-->>B: Challenge và tùy chọn xác thực
-    B->>A: Yêu cầu assertion cho RP ID phù hợp
-    A->>U: Xác minh hiện diện/verification theo chính sách
-    A-->>B: Authenticator data và chữ ký
-    B->>S: Gửi credential ID, chữ ký, client data
-    S->>S: Kiểm tra challenge, origin, RP ID, chữ ký và flags
-    S-->>B: Tạo phiên nếu đạt mọi điều kiện
+    participant S as Relying Party (server)
+    U->>B: Open legitimate login page
+    B->>S: Request to start WebAuthn
+    S-->>B: Challenge and authentication options
+    B->>A: Request assertion for matching RP ID
+    A->>U: Verify presence/user verification per policy
+    A-->>B: Authenticator data and signature
+    B->>S: Send credential ID, signature, client data
+    S->>S: Verify challenge, origin, RP ID, signature, and flags
+    S-->>B: Create session if all conditions pass
 ```
 
-WebAuthn có khả năng **chống phishing** vì authenticator và trình duyệt ràng buộc việc sử dụng credential với **Relying Party ID/origin** phù hợp. Một trang giả mạo ở tên miền khác không thể tùy ý lấy chữ ký hợp lệ cho tên miền thật như cách lừa người dùng nhập OTP. Tính an toàn vẫn phụ thuộc triển khai kiểm tra server, bảo vệ thiết bị, quy trình đăng ký/khôi phục và các đường đăng nhập thay thế.
+WebAuthn is **phishing-resistant** because the authenticator and browser bind credential usage to the matching **Relying Party ID/origin**. A spoofed site on a different domain cannot arbitrarily obtain a valid signature for the real domain the way it can trick a user into typing an OTP. Security still depends on server-side validation implementation, device protection, enrollment/recovery workflows, and fallback login paths.
 
-**Lưu ý kỹ thuật:**
+**Technical notes:**
 
-- Máy chủ phải kiểm tra challenge, origin, RP ID hash, chữ ký bằng khóa công khai đã liên kết, các flags về user presence/user verification theo chính sách và các điều kiện liên quan.
-- Quy trình **đăng ký passkey** quan trọng không kém đăng nhập; nếu kẻ tấn công có thể lén thêm khóa mới vào tài khoản, các lần xác thực sau sẽ sai chủ thể.
-- Passkey có loại lưu trên thiết bị và loại đồng bộ giữa thiết bị; yêu cầu rủi ro hoặc môi trường quản trị cần chọn authenticator phù hợp.
-- Vân tay hoặc khuôn mặt thường được kiểm tra **trên thiết bị** để cho phép dùng khóa; ứng dụng không nên mặc định nhận hoặc lưu dữ liệu sinh trắc gốc.
-- Có thể cần cơ chế khôi phục khi mất thiết bị mà không hạ toàn bộ bảo đảm xác thực.
+- The server must verify the challenge, origin, RP ID hash, signature using the bound public key, user presence/user verification flags per policy, and related conditions.
+- The **passkey enrollment** flow is just as critical as login; if an attacker can stealthily add a new key to an account, subsequent authentications will authenticate the wrong subject.
+- Passkeys come in device-bound and cross-device synced variants; high-risk requirements or administrative environments must select appropriate authenticators.
+- Fingerprints or faces are typically verified **on the device** to authorize key usage; applications should not by default receive or store raw biometric data.
+- A recovery mechanism may be needed when a device is lost without downgrading overall authentication assurance.
 
-**Phishing-resistant không đồng nghĩa không thể bị chiếm tài khoản.** Malware trên thiết bị, phiên bị đánh cắp, quy trình recovery yếu hoặc thao tác cấp quyền sai có thể vượt qua những lợi thế của passkey ở tầng xác thực.
+**Phishing-resistant does not mean immune to account takeover.** On-device malware, stolen sessions, weak recovery processes, or misconfigured privilege grants can bypass the benefits of passkeys at the authentication layer.
 
-## 7. Quy trình authentication từ tài khoản đến phiên
+## 7. Authentication Flow from Account to Session
 
-Một hệ thống có thể xác thực trực tiếp hoặc ủy quyền cho IdP. Luồng cơ bản:
+A system can authenticate directly or delegate to an IdP. Basic flow:
 
 ```mermaid
 flowchart TD
-    A["Client yêu cầu đăng nhập"] --> B["Nhận diện tài khoản / chọn IdP"]
-    B --> C["Kiểm tra trạng thái identity, account và chính sách"]
-    C --> D{"Được phép bắt đầu xác thực?"}
-    D -->|Không| X["Từ chối và ghi dấu vết an toàn"]
-    D -->|Có| E["Challenge qua authenticator"]
-    E --> F{"Bằng chứng hợp lệ?"}
-    F -->|Không| G["Throttling, phản hồi không lộ thông tin"]
-    F -->|Có| H["Đánh giá MFA, thiết bị, rủi ro, re-auth"]
-    H --> I{"Đạt yêu cầu?"}
-    I -->|Không| J["Step-up / từ chối / review"]
-    I -->|Có| K["Tạo phiên hoặc phát token theo giao thức"]
-    K --> L["Ứng dụng kiểm tra authorization theo tài nguyên"]
-    L --> M["Ghi audit và kiểm soát vòng đời phiên"]
+    A["Client requests login"] --> B["Identify account / select IdP"]
+    B --> C["Check identity status, account, and policy"]
+    C --> D{"Allowed to start authentication?"}
+    D -->|No| X["Deny and record security audit trail"]
+    D -->|Yes| E["Challenge via authenticator"]
+    E --> F{"Valid evidence?"}
+    F -->|No| G["Throttling, non-enumerating response"]
+    F -->|Yes| H["Evaluate MFA, device, risk, re-auth"]
+    H --> I{"Meets requirements?"}
+    I -->|No| J["Step-up / deny / review"]
+    I -->|Yes| K["Create session or issue token per protocol"]
+    K --> L["Application checks per-resource authorization"]
+    L --> M["Record audit and control session lifecycle"]
 ```
 
-Các chính sách như account bị khóa, người dùng đã nghỉ việc hoặc guest hết hạn cần được kiểm tra **trước khi cấp phiên**, đồng thời vẫn phải có cơ chế xử lý **phiên đã tồn tại**. Authentication là một sự kiện có thời điểm; kết quả có thể mất giá trị khi chủ thể bị thu hồi, rủi ro tăng hoặc credential bị lộ.
+Policies such as locked accounts, terminated employees, or expired guests must be checked **before issuing a session**, while still maintaining mechanisms to handle **existing sessions**. Authentication is a point-in-time event; its result can lose validity when the subject is revoked, risk increases, or a credential is compromised.
 
-### Session khác gì credential?
+### How does a session differ from a credential?
 
-**Credential** là phương tiện xác thực danh tính, ví dụ khóa riêng hoặc mật khẩu. **Session** là trạng thái sau xác thực, cho phép hệ thống nhận biết các yêu cầu tiếp theo mà không lặp lại đầy đủ mọi bước. Một phiên có thể dùng cookie, token hoặc tham chiếu phía server.
+A **credential** is the means of authenticating an identity, such as a private key or password. A **session** is post-authentication state allowing the system to recognize subsequent requests without repeating every full step. A session may use a cookie, token, or server-side reference.
 
-Các kiểm soát phiên thường gồm:
+Common session controls include:
 
-- Cookie có cờ phù hợp như `Secure`, `HttpOnly`, `SameSite`; bảo vệ CSRF cho các luồng dùng cookie khi cần.
-- Tạo session ID đủ ngẫu nhiên, luân chuyển sau đăng nhập hoặc thay đổi đặc quyền, kiểm soát timeout bất hoạt và thời hạn tối đa.
-- Không đưa session token vào URL, log hoặc kho lưu trữ dễ bị đọc bởi mã không tin cậy.
-- Có logout và cơ chế vô hiệu hóa phiên theo khả năng thiết kế.
-- Đánh giá lại quyền khi chuyển vai trò hoặc khi truy cập dữ liệu nhạy cảm, không coi quyền trong một token cũ là vĩnh viễn.
+- Cookies with appropriate flags such as `Secure`, `HttpOnly`, `SameSite`; CSRF protection for cookie-based flows where needed.
+- Generating sufficiently random session IDs, rotating them after login or privilege changes, and enforcing idle timeouts and maximum lifetimes.
+- Not placing session tokens in URLs, logs, or storage readable by untrusted code.
+- Providing logout and session invalidation mechanisms within design capabilities.
+- Re-evaluating permissions upon role changes or sensitive data access, rather than treating permissions inside an old token as permanent.
 
-**Access token** không phải lúc nào cũng là session cookie, và **ID token** của OIDC không phải thứ dùng thay authorization token cho mọi API. Mỗi loại có người nhận (*audience*), mục đích, thời hạn và yêu cầu kiểm tra riêng.
+An **access token** is not always a session cookie, and an OIDC **ID token** is not a substitute for an authorization token across all APIs. Each token type has its own audience, purpose, lifetime, and validation requirements.
 
-## 8. Identity Provider, SSO và federation
+## 8. Identity Provider, SSO, and Federation
 
-**Identity Provider (IdP)** là thành phần cung cấp dịch vụ xác thực danh tính, quản lý các phương tiện đăng nhập và phát các khẳng định hoặc token theo giao thức. **Single Sign-On (SSO)** cho phép người dùng sau một quá trình đăng nhập có thể truy cập nhiều ứng dụng trong phạm vi quan hệ tin cậy và chính sách phiên, không phải nhập lại credential tại từng ứng dụng.
+An **Identity Provider (IdP)** is the component that provides identity authentication services, manages login credentials, and issues protocol-compliant assertions or tokens. **Single Sign-On (SSO)** allows a user, after a single authentication flow, to access multiple applications within trust boundaries and session policies without re-entering credentials at each application.
 
-**Federation** là quan hệ tin cậy giữa những miền danh tính khác nhau. Ví dụ, nhân viên đối tác đăng nhập ứng dụng của doanh nghiệp bằng IdP bên đối tác. Ứng dụng tiếp nhận có thể tin một số thông tin xác thực từ IdP ngoài, nhưng **quyền truy cập tài nguyên vẫn do tổ chức tiếp nhận quyết định**.
+**Federation** is a trust relationship between different identity domains. For example, a partner employee logs into an enterprise application using the partner's IdP. The relying application can trust certain authentication claims from the external IdP, but **resource access permissions are still decided by the receiving organization**.
 
-| Thành phần | Vai trò | Điểm cần kiểm soát |
+| Component | Role | Controls Needed |
 | --- | --- | --- |
-| **IdP** | Xác thực và cung cấp kết quả xác thực | Chính sách MFA, đăng ký/recovery credential, khóa phiên |
-| **Service Provider/Relying Party** | Ứng dụng sử dụng kết quả xác thực | Kiểm tra nguồn token/assertion, audience, thời hạn, liên kết account |
-| **SSO** | Tận dụng đăng nhập trung tâm giữa ứng dụng | Độ mới của phiên, logout và quản lý truy cập khi Leaver |
-| **Federation trust** | Chấp nhận kết quả từ IdP thuộc miền khác | Giới hạn issuer, chứng chỉ/khóa, loại claim, cách luân chuyển trust |
-| **SCIM/provisioning** | Tạo/cập nhật/disable user và group tại đích | Mapping, nguồn có thẩm quyền, quyền thực tế; **không phải giao thức đăng nhập** |
-| **IGA** | Quản trị phê duyệt, vai trò và vòng đời quyền | Không cho sự kiện login tự cấp nhóm quản trị nếu chưa được duyệt |
+| **IdP** | Authenticates and provides authentication results | MFA policy, credential enrollment/recovery, session locking |
+| **Service Provider/Relying Party** | Application consuming authentication results | Verify token/assertion source, audience, expiration, account mapping |
+| **SSO** | Reuses central login across applications | Session freshness, logout, and access handling for Leavers |
+| **Federation trust** | Accepts results from an IdP in another domain | Restrict issuer, certificates/keys, claim types, trust rotation |
+| **SCIM/provisioning** | Creates/updates/disables users and groups at targets | Mapping, authoritative source, effective permissions; **not a login protocol** |
+| **IGA** | Governs approvals, roles, and entitlement lifecycles | Do not let a login event self-grant admin groups without approval |
 
 ### OpenID Connect (OIDC)
 
-**OIDC** là lớp định danh dựa trên OAuth 2.0, cho phép client nhận thông tin về sự kiện xác thực và chủ thể qua token theo luồng phù hợp. Với ứng dụng web/mobile hiện đại, **Authorization Code Flow cùng PKCE** là lựa chọn phổ biến được khuyến nghị phù hợp kiến trúc. Phải kiểm tra giao thức đúng cách, bao gồm bảo vệ `state` và `nonce` khi áp dụng, ràng buộc redirect URI, không tiết lộ authorization code và xác minh token.
+**OIDC** is an identity layer built on OAuth 2.0, enabling clients to receive information about an authentication event and subject via tokens in an appropriate flow. For modern web/mobile apps, **Authorization Code Flow with PKCE** is a widely recommended choice suited to the architecture. Protocol checks must be implemented properly, including protecting `state` and `nonce` where applicable, strict redirect URI binding, preventing authorization code leakage, and validating tokens.
 
-Ví dụ **payload ID token mang tính minh họa**, chưa phải một token đã ký:
+Illustrative **ID token payload example** (not a signed token):
 
 ```json
 {
@@ -200,27 +200,27 @@ Ví dụ **payload ID token mang tính minh họa**, chưa phải một token đ
 }
 ```
 
-Khi nhận ID token, client phải xác minh chữ ký, `iss`, `aud`, `exp` và các trường liên quan theo quy tắc giao thức; nếu ứng dụng yêu cầu một phương thức hoặc thời điểm xác thực, cần đánh giá `amr`, `acr`, `auth_time` theo **hợp đồng IdP và chính sách**. Giá trị `amr` không có một mức bảo đảm phổ quát nếu hai bên chưa thỏa thuận cách diễn giải.
+Upon receiving an ID token, the client must verify the signature, `iss`, `aud`, `exp`, and related fields per protocol rules; if the application requires a specific authentication method or recency, it must evaluate `amr`, `acr`, and `auth_time` according to the **IdP contract and policy**. `amr` values do not carry a universal assurance meaning unless both sides have agreed on their interpretation.
 
-**`sub` là định danh chủ thể do issuer cấp**; để liên kết tài khoản, phải xét trong ngữ cảnh issuer, và không mặc nhiên dùng email làm khóa duy nhất. Một số issuer dùng subject theo từng client/sector, nên việc nối danh tính nhiều ứng dụng cần mô hình liên kết thích hợp.
+**`sub` is a subject identifier issued by the issuer**; to link accounts, it must be evaluated within the issuer context, and email should not be assumed as a unique primary key. Some issuers use per-client/sector subject identifiers, so correlating identities across applications requires an appropriate linking model.
 
 ### SAML 2.0
 
-**SAML 2.0** thường dùng trong federation doanh nghiệp. IdP phát assertion hoặc response được bảo vệ theo cấu hình tin cậy; ứng dụng nhận phải kiểm tra chữ ký, issuer, audience, recipient/destination, thời hạn, tương quan yêu cầu đăng nhập khi áp dụng và chống phát lại. Một assertion hợp lệ ở ứng dụng A không được tùy ý chấp nhận tại ứng dụng B.
+**SAML 2.0** is commonly used in enterprise federation. The IdP issues a protected assertion or response per trust configuration; the receiving application must verify the signature, issuer, audience, recipient/destination, expiration, login request correlation where applicable, and replay protection. An assertion valid for application A must not be arbitrarily accepted at application B.
 
-**SSO đăng nhập thành công không chứng minh người dùng vẫn có hợp đồng hoặc vai trò nghiệp vụ hợp lệ.** Các thuộc tính này phải được đánh giá theo nguồn thẩm quyền và chính sách ở resource organization.
+**A successful SSO login does not prove a user still holds a valid contract or business role.** Those attributes must be evaluated against authoritative sources and policies in the resource organization.
 
-## 9. MFA tại IdP và authorization trong ứng dụng
+## 9. MFA at the IdP and Authorization in the Application
 
-Để hạn chế tích hợp sai, cần tách:
+To minimize integration mistakes, separate:
 
-1. **Authentication policy tại IdP:** quy định credential/MFA, thiết bị, rủi ro và mức đảm bảo cho việc tạo phiên.
-2. **Application access policy:** quy định danh tính, nhóm hoặc điều kiện nào được sử dụng ứng dụng.
-3. **Resource authorization:** quyết định trên **từng hành động và tài nguyên** dựa vào RBAC/ABAC, không chỉ giao diện đã cho đăng nhập.
+1. **Authentication policy at the IdP:** governs credentials/MFA, device, risk, and assurance levels for creating a session.
+2. **Application access policy:** governs which identities, groups, or conditions may use the application.
+3. **Resource authorization:** decides on **each action and resource** based on RBAC/ABAC, not merely whether the UI allowed login.
 
-Ví dụ một người dùng đăng nhập thành công bằng passkey nhưng chỉ có vai trò `partner-order-reader`. Khi truy cập `GET /orders/583`, API cần kiểm tra `order.partnerId` trùng đối tác của người dùng, trạng thái hợp đồng đang hiệu lực và vai trò có quyền đọc. Việc token OIDC hợp lệ không cho phép trả về đơn hàng của đối tác khác.
+For example, a user logs in successfully with a passkey but only holds the `partner-order-reader` role. When accessing `GET /orders/583`, the API must check that `order.partnerId` matches the user's partner, the contract status is active, and the role permits reading. Having a valid OIDC token does not allow returning orders belonging to another partner.
 
-Giả mã kiểm tra một request:
+Pseudocode checking a request:
 
 ```text
 authorizeOrderRead(request, currentTime):
@@ -244,180 +244,180 @@ authorizeOrderRead(request, currentTime):
     return order
 ```
 
-Đây là **giả mã giải thích phân biệt xác thực và ủy quyền**, không phải mẫu API hoàn chỉnh. Trong hệ thống thực, xác minh token, audience, các nguồn thuộc tính, tenant isolation và khả năng thay đổi quyền giữa các request phải được thiết kế đầy đủ.
+This is **illustrative pseudocode separating authentication and authorization**, not a complete API template. In a real system, token validation, audience, attribute sources, tenant isolation, and permission changes between requests must be thoroughly designed.
 
-## 10. Authentication trong vòng đời Joiner–Mover–Leaver
+## 10. Authentication in the Joiner–Mover–Leaver Lifecycle
 
-Authentication không được thiết lập một lần rồi giữ nguyên. Quy trình vòng đời cần bảo đảm **chủ thể hợp lệ, phương tiện xác thực và phiên truy cập** luôn tương ứng với quan hệ nghiệp vụ hiện tại.
+Authentication is not configured once and left untouched. Lifecycle processes must ensure **valid subjects, authenticators, and active sessions** always reflect the current business relationship.
 
-### Joiner — khởi tạo credential và liên kết đúng người
+### Joiner — initializing credentials and binding to the right person
 
-Sau khi HRIS hoặc nguồn hợp đồng xác nhận joiner, IAM/IGA xác định danh tính chuẩn. Tùy rủi ro, **identity proofing** giúp liên kết người thật với hồ sơ; bước **authenticator enrollment** gắn passkey, khóa bảo mật hoặc phương tiện MFA vào đúng account. IdP thiết lập trạng thái xác thực, còn provisioning/SCIM có thể tạo tài khoản ứng dụng.
+After the HRIS or contract source confirms a joiner, IAM/IGA determines the canonical identity. Depending on risk, **identity proofing** links the real person to the record; **authenticator enrollment** binds a passkey, security key, or MFA authenticator to the right account. The IdP configures authentication status, while provisioning/SCIM can create target application accounts.
 
-Cần tránh gửi thông tin thiết lập tài khoản qua kênh dễ bị chiếm đoạt, tránh tự động liên kết MFA cho một người chỉ vì biết mã nhân viên, và không kích hoạt quyền nhạy cảm trước ngày hiệu lực. Nếu tài khoản được tạo trước ngày bắt đầu, chính sách phải quy định rõ **khi nào có thể đăng nhập** và **khi nào được truy cập tài nguyên** — hai thời điểm có thể khác nhau.
+Avoid sending account setup info over easily hijacked channels, avoid automatically binding MFA to someone solely because they know an employee ID, and do not activate sensitive permissions before the effective start date. If an account is pre-created before the start date, policy must clearly specify **when login is allowed** and **when resource access is allowed** — these two timestamps may differ.
 
-### Mover — thay đổi vai trò có thể thay yêu cầu xác thực
+### Mover — role changes can change authentication requirements
 
-Khi một nhân viên chuyển sang vai trò quản trị hệ thống, quyền mới có thể đòi hỏi **phương tiện chống phishing**, MFA mạnh hơn hoặc step-up trước thao tác nhạy cảm. Các quyền truy cập được cấp/thu hồi theo RBAC/ABAC, nhưng IdP cũng phải cập nhật chính sách session, điều kiện thiết bị và nhóm liên quan.
+When an employee moves into a system administrator role, the new privileges may require **phishing-resistant authenticators**, stronger MFA, or step-up before sensitive actions. Access rights are granted/revoked per RBAC/ABAC, but the IdP must also update session policies, device conditions, and relevant groups.
 
-Khi nhân viên không còn giữ quyền production, cần thu hồi đặc quyền và xem xét các phiên đang mang claim cũ, token đã phát hoặc phương tiện truy cập vào PAM. **Việc đổi role trong HRIS hay SCIM không tự bảo đảm mọi phiên cũ mất quyền lập tức.**
+When an employee no longer holds production privileges, revoke privileges and review existing sessions carrying stale claims, issued tokens, or PAM access credentials. **A role change in HRIS or SCIM does not guarantee all old sessions lose permissions immediately.**
 
-### Leaver — chặn đăng nhập và xử lý phiên đã tồn tại
+### Leaver — blocking new logins and handling existing sessions
 
-Khi người dùng nghỉ việc, hợp đồng nhà thầu kết thúc hoặc guest hết hạn, hệ thống phải xử lý theo chính sách:
+When a user leaves the company, a contractor engagement ends, or a guest expires, the system must act according to policy:
 
-- Đánh dấu danh tính/account không còn được phép sử dụng dựa trên **nguồn có thẩm quyền** và thời điểm hiệu lực.
-- Disable hoặc chặn đăng nhập mới ở IdP và ứng dụng đích phù hợp.
-- Thu hồi hoặc làm hết hiệu lực session, refresh token, API token, thiết bị đăng ký hoặc phương tiện khác **trong phạm vi hệ thống hỗ trợ**.
-- Thu hồi quyền cục bộ, nhóm và entitlement ở ứng dụng qua SCIM/API hoặc quy trình quản trị.
-- Đối soát các tài khoản, phiên và quyền thực tế; ghi nhận hệ thống chưa hỗ trợ thu hồi ngay để áp biện pháp kiểm soát bổ sung.
+- Mark the identity/account as no longer eligible based on **authoritative sources** and effective timestamps.
+- Disable or block new logins at the IdP and target applications as appropriate.
+- Revoke or invalidate sessions, refresh tokens, API tokens, registered devices, or other credentials **within what each system supports**.
+- Revoke local permissions, groups, and entitlements in applications via SCIM/API or administrative procedures.
+- Reconcile actual accounts, sessions, and permissions; record systems that do not support immediate revocation so compensating controls can be applied.
 
-**Lưu ý:** token tự chứa như JWT có thể còn được hệ thống chấp nhận đến lúc hết hạn nếu resource server chỉ kiểm tra chữ ký và hạn dùng mà không tra cứu trạng thái thu hồi. Vì vậy cần thiết kế TTL, kiểm tra trạng thái hoặc revocation/introspection khi phù hợp; không hứa “khóa IdP là mọi access token biến mất ngay”.
+**Note:** self-contained tokens like JWTs may continue to be accepted until expiration if the resource server only checks signature and expiration without querying revocation status. Therefore, design TTLs, status checks, or revocation/introspection where appropriate; never promise "locking the IdP makes every access token vanish immediately."
 
-### Rehire và chuyển đổi quan hệ
+### Rehire and relationship transitions
 
-Khi nhân viên quay lại hoặc nhà thầu chuyển thành nhân viên, đừng tự mở lại account và phục hồi mọi phương tiện MFA/role cũ chỉ vì cùng email. Cần xác minh liên kết danh tính theo quy trình, xem xét credential nào còn phù hợp, loại bỏ kênh recovery cũ không còn được kiểm soát và cấp quyền lại theo nhiệm vụ hiện tại.
+When an employee returns or a contractor converts to a full-time employee, do not automatically reopen the account and restore all previous MFA devices/roles just because the email matches. Verify identity binding per procedure, review which credentials remain valid, remove old recovery channels no longer controlled, and re-provision permissions according to the current assignment.
 
-## 11. Khôi phục tài khoản, thay credential và vòng đời MFA
+## 11. Account Recovery, Credential Replacement, and MFA Lifecycle
 
-**Account recovery** là một đường truy cập đặc biệt nhạy cảm: nếu kẻ tấn công vượt qua được khôi phục, MFA mạnh trong luồng đăng nhập thông thường có thể bị vô hiệu hóa về mặt thực tế.
+**Account recovery** is an especially sensitive access path: if an attacker bypasses recovery, strong MFA in the normal login flow is effectively defeated.
 
-Các tình huống phổ biến:
+Common scenarios:
 
-| Tình huống | Rủi ro | Hướng xử lý |
+| Scenario | Risk | Handling Approach |
 | --- | --- | --- |
-| Mất điện thoại tạo OTP | Không còn yếu tố possession thông thường | Dùng phương án khôi phục đã đăng ký hoặc proofing lại theo rủi ro |
-| Thay máy/passkey | Đăng ký khóa mới vào sai chủ thể | Yêu cầu xác thực hiện có hoặc quy trình kiểm tra thay thế đủ mạnh; ghi audit |
-| Nhân viên thay email/số điện thoại | Kênh recovery cũ có thể bị tái sử dụng | Cập nhật qua nguồn và bước phê duyệt/kiểm chứng phù hợp |
-| Nghi lộ credential | Kẻ xấu có thể tạo session mới | Vô hiệu hóa phương tiện bị ảnh hưởng, đăng ký lại và xử lý phiên liên quan |
-| Người dùng bị khóa nhầm | Gián đoạn công việc và gây sức ép bỏ chính sách | Có tuyến hỗ trợ được kiểm soát, không chia sẻ secret |
-| Quyền tài khoản quản trị tăng cao | Phương thức MFA cũ không đủ mức yêu cầu | Step-up hoặc chuyển phương thức theo chính sách đặc quyền |
+| Lost OTP phone | Standard possession factor is gone | Use registered backup method or re-proof according to risk |
+| Device/passkey replacement | Registering a new key under the wrong subject | Require existing authentication or sufficiently strong alternative verification; log audit |
+| Employee changes email/phone number | Old recovery channel could be reused | Update via authoritative source and proper approval/verification |
+| Suspected credential compromise | Attacker could create new sessions | Invalidate affected credential, re-enroll, and handle related sessions |
+| User locked out by mistake | Work disruption and pressure to bypass policy | Provide controlled support channel, never share secrets |
+| Elevated admin privileges | Old MFA method no longer meets required assurance | Step-up or switch to policy-compliant privileged method |
 
-Cần quản lý **binding** (đăng ký authenticator), **replacement** (thay), **revocation** (thu hồi) và **recovery** (khôi phục) như những sự kiện có thẩm quyền. Ghi nhận `credentialId`, loại authenticator, thời điểm đăng ký/thu hồi, mức bảo đảm và sự kiện xác minh; **không ghi secret, private key hoặc mã OTP vào log**.
+Manage **binding** (authenticator registration), **replacement**, **revocation**, and **recovery** as authoritative events. Record `credentialId`, authenticator type, enrollment/revocation timestamp, assurance level, and verification event; **never log secrets, private keys, or OTP codes**.
 
-Nếu hỗ trợ recovery codes, chúng phải đủ ngẫu nhiên, được lưu/kiểm chứng an toàn, dùng một lần hoặc bị vô hiệu hóa sau khi sử dụng theo thiết kế, và có quy trình phát hành lại thích hợp. Nhân viên helpdesk không nên bỏ qua chính sách chỉ vì người gọi biết tên, ngày sinh hoặc mã nhân sự — những thông tin đó có thể không còn bí mật.
+If recovery codes are supported, they must be sufficiently random, stored/verified securely, single-use or invalidated after use per design, and have a proper re-issuance workflow. Helpdesk staff must not bypass policy simply because a caller knows a name, date of birth, or employee ID — such details may no longer be secret.
 
-## 12. Xác thực cho service account và workload identity
+## 12. Authentication for Service Accounts and Workload Identities
 
-Không phải mọi danh tính đều là con người. Một service account có thể gọi API hằng đêm, một pod truy cập secret manager, hoặc một pipeline triển khai cần đăng nhập cloud. Những chủ thể này thường dùng **machine-to-machine authentication**, không phải MFA tương tác với người dùng.
+Not every identity is human. A service account may call an API nightly, a pod may access a secret manager, or a deployment pipeline may log into a cloud provider. These principals typically use **machine-to-machine authentication**, not interactive human MFA.
 
-| Phương thức | Ví dụ | Kiểm soát quan trọng |
+| Method | Example | Key Controls |
 | --- | --- | --- |
-| **OAuth 2.0 client credentials** | Backend nhận access token để gọi API | Bảo vệ client authentication, giới hạn scope/audience, TTL và quyền API |
-| **mTLS** | Hai dịch vụ xác thực qua chứng chỉ client/server | CA tin cậy, danh tính trong chứng chỉ, luân chuyển và thu hồi |
-| **Managed/workload identity** | Workload cloud nhận token theo identity được nền tảng quản lý | Liên kết đúng workload/issuer/subject, hạn quyền và tránh secret dài hạn |
-| **Workload federation** | CI/CD đổi bằng chứng từ nhà cung cấp sang quyền truy cập cloud | Kiểm tra issuer, audience, subject, workflow/repo/environment và hạn token |
-| **API key hoặc secret tĩnh** | Ứng dụng legacy gọi API | Bảo vệ secret, quyền tối thiểu, luân chuyển, phát hiện lộ và thay thế khi có thể |
+| **OAuth 2.0 client credentials** | Backend obtains access token to call an API | Protect client authentication, restrict scope/audience, TTL, and API permissions |
+| **mTLS** | Two services authenticate via client/server certificates | Trusted CA, certificate identity, rotation, and revocation |
+| **Managed/workload identity** | Cloud workload obtains tokens via platform-managed identity | Bind right workload/issuer/subject, least privilege, avoid long-lived secrets |
+| **Workload federation** | CI/CD exchanges provider attestation for cloud access | Verify issuer, audience, subject, workflow/repo/environment, and token expiration |
+| **API key or static secret** | Legacy app calling an API | Protect secret, least privilege, rotation, leak detection, migrate when possible |
 
-**OAuth 2.0 client credentials** thích hợp cho những luồng trao đổi token giữa các hệ thống, nhưng một access token chỉ có ích khi resource server xác minh issuer, audience, chữ ký hoặc introspection, hạn dùng và scope theo kiến trúc. Một bearer token bị lộ có thể bị dùng lại cho đến khi hết hạn hoặc bị vô hiệu hóa bởi các cơ chế có hỗ trợ; cần giảm mức đặc quyền và tuổi thọ token.
+**OAuth 2.0 client credentials** fits system-to-system token exchanges, but an access token is only meaningful when the resource server verifies issuer, audience, signature or introspection, expiration, and scope per architecture. A leaked bearer token can be reused until it expires or is invalidated where supported; minimize privileges and token lifetimes.
 
-Với workload, quá trình thiết lập danh tính tập trung xác minh **dịch vụ nào đang chạy, môi trường nào, repo/deployment nào, ai là owner và có chính sách nào cho phép quyền**. Không yêu cầu tài liệu định danh cá nhân cho tài khoản máy và cũng không dùng email của kỹ sư tạo dịch vụ làm căn cứ duy nhất cho quyền dài hạn.
+For workloads, identity setup focuses on verifying **which service is running, which environment, which repo/deployment, who the owner is, and which policy authorizes access**. Do not require personal identity documents for machine accounts, nor use the creating engineer's email as the sole basis for long-term permissions.
 
-### Service account và JML
+### Service accounts and JML
 
-- **Joiner:** dịch vụ được đăng ký, owner xác nhận mục đích, workload nhận danh tính và credential phù hợp.
-- **Mover:** ứng dụng đổi owner, môi trường hoặc nhiệm vụ; quyền API và trust condition phải được tính lại, luân chuyển credential khi cần.
-- **Leaver:** workload ngừng sử dụng; thu hồi token/secret/chứng chỉ hoặc điều kiện trust, vô hiệu hóa danh tính và đối soát quyền ở hệ thống đích.
+- **Joiner:** service is registered, owner confirms purpose, workload receives identity and appropriate credentials.
+- **Mover:** application changes owner, environment, or function; API permissions and trust conditions must be recalculated, rotating credentials when needed.
+- **Leaver:** workload is decommissioned; revoke tokens/secrets/certificates or trust conditions, disable identity, and reconcile permissions in target systems.
 
-Nếu **chủ dịch vụ là nhân viên nghỉ việc** nhưng workload vẫn hoạt động, cần chuyển giao owner và rà soát quyền; không tự ngừng mọi workload chỉ vì người tạo ban đầu đã leaver. Ngược lại, account máy còn hoạt động nhưng không có owner hợp lệ là rủi ro phải xử lý.
+If the **service owner leaves the company** while the workload remains active, transfer ownership and review permissions; do not blindly shut down production workloads just because the original creator became a leaver. Conversely, an active machine account with no valid owner is a risk that must be addressed.
 
-## 13. Những kiểu tấn công authentication thường gặp
+## 13. Common Authentication Attacks
 
-| Kiểu tấn công | Mô tả | Kiểm soát cần cân nhắc |
+| Attack Type | Description | Controls to Consider |
 | --- | --- | --- |
-| **Phishing** | Lừa người dùng nhập mật khẩu/OTP vào trang giả | Passkey/FIDO2 chống phishing, đào tạo và kiểm soát tên miền |
-| **Credential stuffing** | Dùng cặp username/password rò rỉ thử trên nhiều dịch vụ | Throttling, phát hiện mật khẩu lộ, MFA, giám sát bất thường |
-| **Password spraying** | Thử một vài mật khẩu phổ biến trên nhiều tài khoản | Rate limit theo nhiều chiều, cảnh báo và quản lý chính sách mật khẩu |
-| **MFA fatigue/push bombing** | Gửi dồn thông báo MFA để dụ người dùng chấp thuận | Number matching khi phù hợp, hạn thử, MFA chống phishing, cảnh báo |
-| **SIM swap** | Chiếm số điện thoại để nhận OTP | Giảm phụ thuộc SMS cho tài khoản nhạy cảm; quy trình thay số an toàn |
-| **Session hijacking** | Đánh cắp cookie/session hoặc token và dùng lại | Bảo vệ cookie/token, chống XSS, TTL, phát hiện bất thường, revoke khi hỗ trợ |
-| **OAuth/OIDC misconfiguration** | Token sai issuer/audience, redirect URI không an toàn hoặc thiếu kiểm tra | Validate đúng giao thức, dùng PKCE, `state`/`nonce` theo luồng, quản lý client |
-| **SAML assertion replay** | Dùng lại assertion hoặc chấp nhận assertion sai ngữ cảnh | Kiểm tra chữ ký, recipient/audience, hạn, tương quan và chống phát lại |
-| **Recovery abuse** | Vượt MFA bằng quy trình reset/helpdesk yếu | Proofing/recovery có rủi ro phù hợp, phê duyệt và audit |
-| **Stale access after leaver** | Phiên/token còn hiệu lực sau khi nguồn danh tính đã chấm dứt | Đồng bộ leaver, TTL, session revocation, kiểm tra quyền runtime |
-| **Service secret leakage** | Lộ API key hoặc client secret từ repo/log | Workload federation, secret manager, rotation, quyền tối thiểu |
+| **Phishing** | Tricking users into entering passwords/OTPs on fake sites | Phishing-resistant passkey/FIDO2, training, and domain controls |
+| **Credential stuffing** | Trying leaked username/password pairs across multiple services | Throttling, breached-password detection, MFA, anomaly monitoring |
+| **Password spraying** | Trying a few common passwords across many accounts | Multi-dimensional rate limiting, alerting, and password policy management |
+| **MFA fatigue/push bombing** | Flooding MFA prompts to trick users into approving | Number matching where appropriate, attempt limits, phishing-resistant MFA, alerts |
+| **SIM swap** | Hijacking a phone number to intercept OTPs | Reduce SMS reliance for sensitive accounts; secure number-change workflows |
+| **Session hijacking** | Stealing cookies/sessions or tokens and reusing them | Cookie/token protection, XSS defense, TTL, anomaly detection, revoke where supported |
+| **OAuth/OIDC misconfiguration** | Wrong issuer/audience tokens, unsafe redirect URIs, or missing checks | Proper protocol validation, PKCE, `state`/`nonce` per flow, client management |
+| **SAML assertion replay** | Reusing an assertion or accepting it out of context | Verify signature, recipient/audience, expiration, correlation, and replay resistance |
+| **Recovery abuse** | Bypassing MFA via weak reset/helpdesk workflows | Risk-appropriate proofing/recovery, approvals, and auditing |
+| **Stale access after leaver** | Sessions/tokens remaining valid after identity source termination | Leaver synchronization, TTL, session revocation, runtime permission checks |
+| **Service secret leakage** | API keys or client secrets leaked from repos/logs | Workload federation, secret managers, rotation, least privilege |
 
-Một hệ thống có thể phòng chống phishing tốt nhưng vẫn thất bại khi **authorization** kiểm tra sai dữ liệu. Ví dụ người dùng xác thực thật có thể khai thác lỗi *broken object-level authorization* để đọc tài nguyên của người khác. Vì vậy mô hình đe dọa nên kết nối xác thực, phiên, liên kết danh tính, phân quyền và vòng đời quyền.
+A system can defend well against phishing yet still fail when **authorization** checks data improperly. For example, a genuinely authenticated user could exploit *broken object-level authorization* to read another user's resources. Therefore, threat modeling should connect authentication, sessions, identity binding, authorization, and entitlement lifecycles.
 
-## 14. Kiểm toán và quan sát sự kiện authentication
+## 14. Auditing and Observing Authentication Events
 
-Nhật ký xác thực nên hỗ trợ điều tra an ninh, đánh giá chính sách và theo dõi JML, nhưng không được biến thành kho bí mật đăng nhập.
+Authentication logs should support security investigations, policy evaluation, and JML tracking, without turning into a repository of login secrets.
 
-| Sự kiện nên theo dõi | Trường dữ liệu hữu ích | Điều cần tránh |
+| Event to Track | Useful Data Fields | What to Avoid |
 | --- | --- | --- |
-| Đăng nhập thành công/thất bại | `identityId`, issuer, application, thời điểm, kết quả, mã tương quan | Ghi mật khẩu, OTP, raw token |
-| MFA/step-up | Loại authenticator, mức bảo đảm, quyết định, ngữ cảnh rủi ro | Ghi seed TOTP, dữ liệu sinh trắc gốc |
-| Đăng ký/thay/thu hồi credential | Credential reference, actor, kênh phê duyệt, kết quả | Lộ private key hoặc recovery code |
-| Khóa/mở account | Nguồn JML, trạng thái trước–sau, actor và lý do | Dùng email đơn thuần làm định danh duy nhất |
-| Phiên bị hủy hoặc hết hạn | Session ID dạng tham chiếu an toàn, ứng dụng, sự kiện kích hoạt | Lưu session cookie đầy đủ trong log |
-| Đăng nhập workload | Service ID, issuer, audience, scope, môi trường, kết quả | Ghi bearer token, client secret hoặc API key |
-| Xác thực ngoài qua federation | Đối tác/issuer, mapping identity, kết quả trust check | Tin claim nguồn ngoài vượt phạm vi cho phép |
+| Login success/failure | `identityId`, issuer, application, timestamp, outcome, correlation ID | Logging passwords, OTPs, raw tokens |
+| MFA/step-up | Authenticator type, assurance level, decision, risk context | Logging TOTP seeds, raw biometric data |
+| Credential enroll/replace/revoke | Credential reference, actor, approval channel, outcome | Exposing private keys or recovery codes |
+| Account lock/unlock | JML source, before/after state, actor, and reason | Using email alone as sole identifier |
+| Session terminated or expired | Safe reference session ID, application, triggering event | Storing full session cookies in logs |
+| Workload login | Service ID, issuer, audience, scope, environment, outcome | Logging bearer tokens, client secrets, or API keys |
+| External federated login | Partner/issuer, identity mapping, trust check result | Trusting external claims beyond allowed scope |
 
-Một hệ thống giám sát có thể phát hiện: nhiều đăng nhập sai từ nhiều nguồn, tài khoản đang ở trạng thái leaver vẫn có token hợp lệ, credential MFA mới được thêm ngay trước thao tác nhạy cảm, service account gọi API từ môi trường không được phê duyệt hoặc lỗi federation tăng sau khi thay chứng chỉ.
+Monitoring can detect: multiple failed logins from diverse sources, leaver accounts still holding valid tokens, new MFA credentials added right before sensitive actions, service accounts calling APIs from unapproved environments, or federation failures spiking after certificate rotation.
 
-Các chỉ số vận hành cần diễn giải thận trọng:
+Operational metrics require careful interpretation:
 
-- **Authentication success/failure rate:** theo ứng dụng, phương thức, nguồn và phân khúc rủi ro.
-- **MFA coverage:** tỷ lệ tài khoản nằm trong diện yêu cầu MFA đã đăng ký và thực thi phương thức phù hợp.
-- **Phishing-resistant coverage:** tỷ lệ trường hợp cần chống phishing thực sự sử dụng phương thức đáp ứng chính sách.
-- **Recovery incident rate:** số quy trình khôi phục bất thường, lỗi hoặc bị lạm dụng.
-- **Leaver session revocation latency:** thời gian từ tín hiệu chấm dứt có thẩm quyền đến khi các phiên cần vô hiệu hóa được xử lý theo khả năng từng hệ thống.
-- **Non-human credential age/rotation compliance:** tuổi của bí mật, tình trạng owner và tuân thủ chính sách workload.
+- **Authentication success/failure rate:** segmented by application, method, source, and risk tier.
+- **MFA coverage:** percentage of in-scope accounts with compliant authenticators enrolled and enforced.
+- **Phishing-resistant coverage:** percentage of scenarios requiring phishing resistance that actually use compliant methods.
+- **Recovery incident rate:** number of anomalous, failed, or abused recovery workflows.
+- **Leaver session revocation latency:** time from authoritative termination signal until required sessions are invalidated within each system's capabilities.
+- **Non-human credential age/rotation compliance:** secret age, owner status, and workload policy compliance.
 
-Mức mục tiêu phụ thuộc rủi ro và kiến trúc, không thể áp một con số chung cho mọi loại danh tính. Số lượng login thành công cao không đủ chứng minh chính sách bảo mật được tuân thủ.
+Targets depend on risk and architecture; one cannot apply a single number across every identity type. A high count of successful logins alone does not prove security policy compliance.
 
-## 15. Tình huống thực tế: một danh tính đi qua JML
+## 15. Practical Scenario: One Identity Moving Through JML
 
-Một doanh nghiệp có nhân viên **Mai** với `identityId=id-1042`. Mai làm việc trong nhóm chăm sóc khách hàng, đăng nhập qua IdP và sử dụng CRM với vai trò `customer-support-read`.
+An enterprise has an employee **Mai** with `identityId=id-1042`. Mai works in customer support, logs in via the IdP, and uses the CRM with the `customer-support-read` role.
 
-**Giai đoạn Joiner.** HRIS xác nhận Mai bắt đầu làm việc từ ngày được duyệt. IAM liên kết kết quả proofing với hồ sơ chuẩn, IdP yêu cầu Mai đăng ký passkey và phương án khôi phục phù hợp. IGA duyệt vai trò CRM cơ bản, bộ provisioning cấp tài khoản đích qua connector. Mai đăng nhập thành công; ứng dụng chỉ cho xem khách hàng thuộc phạm vi được phân quyền.
+**Joiner Phase.** The HRIS confirms Mai starts on the approved date. IAM links identity proofing results to the canonical record, and the IdP requires Mai to enroll a passkey and an appropriate recovery option. IGA approves the basic CRM role, and provisioning creates the target account via a connector. Mai logs in successfully; the application only allows viewing customers within her authorized scope.
 
-**Giai đoạn Mover.** Mai chuyển sang nhóm tài chính. HRIS cập nhật bộ phận và manager có hiệu lực từ ngày chuyển. IGA tính lại RBAC/ABAC, thu hồi quyền CRM không còn cần và cấp `finance-report-read`. Vì báo cáo tài chính nhạy cảm hơn, IdP/ứng dụng yêu cầu step-up hoặc điều kiện MFA đã được phê duyệt. Một phiên CRM cũ vẫn còn và ứng dụng chưa đánh giá lại quyền; hệ thống đối soát cảnh báo để xử lý thay vì tuyên bố mover hoàn tất.
+**Mover Phase.** Mai transfers to the finance team. The HRIS updates her department and manager effective on the transfer date. IGA recalculates RBAC/ABAC, revokes unneeded CRM permissions, and grants `finance-report-read`. Because financial reports are more sensitive, the IdP/application requires step-up or an approved MFA condition. An old CRM session remains open and the application has not re-evaluated permissions; reconciliation alerts so it is handled rather than declaring the mover complete.
 
-**Giai đoạn Leaver.** Mai nghỉ việc. HRIS phát sự kiện chấm dứt; IAM yêu cầu chặn IdP, vô hiệu hóa các tài khoản ứng dụng và thu hồi quyền theo chính sách. Các phiên có thể thu hồi được bị kết thúc; những access token tự chứa ở hệ thống không kiểm tra revocation được quản lý bằng TTL và kiểm soát quyền phía resource server. Nhật ký cho thấy hệ thống nào đã xác nhận trạng thái và ngoại lệ nào còn chờ khắc phục.
+**Leaver Phase.** Mai leaves the company. The HRIS emits a termination event; IAM directs blocking the IdP account, disabling application accounts, and revoking entitlements per policy. Revocable sessions are terminated; self-contained access tokens in systems without revocation checks are managed via TTL and resource-server permission checks. Logs show which systems confirmed status and which exceptions await remediation.
 
-Tình huống minh họa ba kết luận:
+This scenario illustrates three conclusions:
 
-1. **Authentication trả lời việc chủ thể kiểm soát phương tiện đăng nhập**, không thay vai trò cấp quyền của IGA và ứng dụng.
-2. **MFA mạnh chỉ phát huy ý nghĩa khi đăng ký/recovery và phiên cũng được bảo vệ.**
-3. **Leaver yêu cầu xử lý cả đăng nhập mới và các đường truy cập hiện hữu**, không chỉ xóa một bản ghi tài khoản ở IdP.
+1. **Authentication answers whether the subject controls login credentials**, without replacing IGA and application authorization.
+2. **Strong MFA is meaningful only when enrollment/recovery and sessions are also protected.**
+3. **Leaver handling requires addressing both new logins and existing access paths**, not just deleting one IdP account record.
 
-## 16. Những hiểu lầm phổ biến
+## 16. Common Misconceptions
 
-**Hiểu lầm 1 — Authentication = Authorization.** Xác thực thành công không tự cho phép xem dữ liệu. Phải kiểm tra quyền theo action/resource và chính sách.
+**Misconception 1 — Authentication = Authorization.** Successful authentication does not automatically allow reading data. Permissions must be checked per action/resource and policy.
 
-**Hiểu lầm 2 — Đăng nhập qua SSO nghĩa là các ứng dụng không cần account hay quyền riêng.** Tùy sản phẩm, account đích vẫn được tạo/đồng bộ qua SCIM, JIT hoặc connector khác; quyền cục bộ có thể tồn tại độc lập.
+**Misconception 2 — Logging in via SSO means applications don't need accounts or separate permissions.** Depending on the product, target accounts are still created/synced via SCIM, JIT, or other connectors; local permissions may exist independently.
 
-**Hiểu lầm 3 — MFA bằng mọi phương thức đều chống phishing.** Mật khẩu + TOTP/SMS vẫn có thể bị lừa chuyển tiếp; nên hiểu khả năng bảo vệ của từng phương thức và ưu tiên chống phishing nơi cần thiết.
+**Misconception 3 — MFA of any kind is phishing-resistant.** Password + TOTP/SMS can still be phished and relayed; understand each method's protection boundaries and prioritize phishing resistance where needed.
 
-**Hiểu lầm 4 — Hai mã bí mật tương đương hai yếu tố.** Hai mã cùng loại knowledge không tự tạo MFA độc lập.
+**Misconception 4 — Two secret codes equal two factors.** Two secrets of the same knowledge category do not automatically form independent MFA.
 
-**Hiểu lầm 5 — Passkey loại bỏ mọi rủi ro account takeover.** Cần kiểm soát đăng ký authenticator, recovery, malware, session và đường login dự phòng.
+**Misconception 5 — Passkeys eliminate all account takeover risk.** Authenticator enrollment, recovery, malware, sessions, and fallback login paths must still be controlled.
 
-**Hiểu lầm 6 — JWT hợp lệ về chữ ký thì người dùng chắc chắn vẫn được phép dùng tài nguyên.** Chữ ký và hạn token không tự phản ánh HRIS leaver, quyền đã đổi hoặc resource policy mới.
+**Misconception 6 — If a JWT has a valid signature, the user is definitely still allowed to use the resource.** Signature and token expiration do not automatically reflect HRIS leaver status, changed roles, or updated resource policies.
 
-**Hiểu lầm 7 — Khóa IdP sẽ thu hồi mọi token và license ở ứng dụng.** SSO session, local account, API key và license có vòng đời riêng; phải đối soát từng đích.
+**Misconception 7 — Locking the IdP revokes all tokens and licenses in applications.** SSO sessions, local accounts, API keys, and licenses have separate lifecycles; each target must be reconciled.
 
-**Hiểu lầm 8 — Service account phải xác thực như người dùng với OTP.** Workload cần phương tiện machine-to-machine, service owner và điều kiện trust riêng; không nên gắn tương tác người dùng giả tạo cho tác vụ tự động.
+**Misconception 8 — Service accounts must authenticate like humans with OTPs.** Workloads need machine-to-machine mechanisms, service owners, and separate trust conditions; do not attach artificial human interaction to automated tasks.
 
-**Hiểu lầm 9 — Có log tất cả request thì càng an toàn.** Ghi token, mật khẩu, mã OTP hoặc dữ liệu định danh không cần thiết có thể tạo rủi ro nghiêm trọng.
+**Misconception 9 — Logging every request in full makes things safer.** Recording tokens, passwords, OTP codes, or unnecessary identifying data creates severe risk.
 
-## 17. Checklist thiết kế authentication trong IAM
+## 17. Authentication Design Checklist in IAM
 
-Khi xây dựng hoặc đánh giá một hệ thống xác thực, cần trả lời:
+When building or evaluating an authentication system, answer:
 
-1. **Đối tượng:** ai đăng nhập — nhân viên, nhà thầu, khách B2B/B2C hay workload? Danh tính được liên kết với account bằng khóa ổn định nào?
-2. **Nguồn:** ai quyết định identity còn hợp lệ, ngày bắt đầu/kết thúc, đơn vị, hợp đồng hoặc service owner?
-3. **Proofing và enrollment:** phương tiện xác thực có được đăng ký cho đúng chủ thể, qua quy trình có đủ mức tin cậy và chống gắn nhầm không?
-4. **Authenticator:** chấp nhận mật khẩu, OTP, passkey, khóa bảo mật, mTLS hay workload identity? Mỗi loại phù hợp rủi ro nào?
-5. **MFA:** có yêu cầu đúng các yếu tố độc lập, mức bảo đảm và phương thức chống phishing cho đường truy cập nhạy cảm không?
-6. **SSO/federation:** IdP nào được tin cậy, ứng dụng kiểm tra issuer, audience, chữ ký, thời hạn, origin/redirect và chống phát lại theo giao thức thế nào?
-7. **Session/token:** thời gian sống, bảo vệ cookie, refresh token, xử lý logout, step-up, session theft và thay đổi quyền ra sao?
-8. **Authorization:** ứng dụng có kiểm tra RBAC/ABAC trên từng tài nguyên, tránh chỉ dựa vào việc đăng nhập không?
-9. **Mover:** khi đổi vai trò, có cập nhật MFA/assurance, thu hồi quyền cũ và xử lý session/claim chưa mới không?
-10. **Leaver:** có chặn đăng nhập mới và xử lý session, token, local account, API key cùng quyền tồn dư theo khả năng sản phẩm không?
-11. **Recovery:** ai được phép thêm/thay authenticator, cần proofing hay phê duyệt gì, có phòng chống social engineering/helpdesk abuse không?
-12. **Non-human identity:** workload dùng trust và credential gì, ai là owner, làm sao luân chuyển và thu hồi khi ngừng dịch vụ?
-13. **Kiểm toán:** các quyết định đăng nhập, đăng ký MFA, khôi phục, khóa tài khoản, sự kiện JML và kết quả đối soát có được ghi mà không lộ secret không?
+1. **Subjects:** who logs in — employees, contractors, B2B/B2C guests, or workloads? By what stable key is an identity bound to an account?
+2. **Authoritative sources:** who decides whether an identity remains valid, start/end dates, department, contract, or service owner?
+3. **Proofing and enrollment:** are authenticators bound to the right subject through a sufficiently trusted process that prevents misbinding?
+4. **Authenticators:** are passwords, OTPs, passkeys, security keys, mTLS, or workload identities accepted? Which risks does each suit?
+5. **MFA:** are genuinely independent factors, assurance levels, and phishing-resistant methods required for sensitive access paths?
+6. **SSO/federation:** which IdPs are trusted, and how do applications validate issuer, audience, signatures, expiration, origin/redirects, and replay protection per protocol?
+7. **Sessions/tokens:** how are lifetimes, cookie protections, refresh tokens, logout, step-up, session theft, and permission changes handled?
+8. **Authorization:** do applications enforce RBAC/ABAC on every resource rather than relying solely on login?
+9. **Mover:** upon role change, are MFA/assurance updated, old permissions revoked, and stale sessions/claims handled?
+10. **Leaver:** are new logins blocked and sessions, tokens, local accounts, API keys, and residual access handled within product capabilities?
+11. **Recovery:** who can add/replace authenticators, what proofing or approvals are required, and are social engineering/helpdesk abuses mitigated?
+12. **Non-human identities:** what trust and credentials do workloads use, who is the owner, and how are they rotated and revoked upon decommissioning?
+13. **Auditing:** are login decisions, MFA enrollments, recoveries, account locks, JML events, and reconciliation results logged without exposing secrets?
 
-**Authentication là cơ chế xây dựng niềm tin vào chủ thể đang truy cập ở một thời điểm cụ thể.** Một hệ thống IAM an toàn không chỉ xác thực đúng khi đăng nhập mà còn phải **đăng ký credential đúng người, bảo vệ phiên, áp dụng quyền theo RBAC/ABAC và phản ứng kịp thời với các thay đổi Joiner–Mover–Leaver**. Khi IdP, SSO, SCIM, ứng dụng và hệ thống kiểm toán phối hợp đúng vai trò, tổ chức giảm rủi ro chiếm tài khoản và hạn chế quyền truy cập tồn dư mà không đánh đồng xác thực với việc được phép sử dụng mọi tài nguyên.
+**Authentication is the mechanism for establishing trust in an accessing subject at a specific point in time.** A secure IAM system not only authenticates accurately at login, but also **enrolls credentials for the right person, protects sessions, enforces RBAC/ABAC permissions, and responds promptly to Joiner–Mover–Leaver changes**. When the IdP, SSO, SCIM, applications, and auditing coordinate in their proper roles, the organization reduces account takeover risk and limits residual access without equating authentication with permission to use every resource.

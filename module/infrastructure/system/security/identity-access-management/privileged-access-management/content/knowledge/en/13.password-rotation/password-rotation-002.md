@@ -1,395 +1,395 @@
-# Rotation khi nghi bị lộ
+# Rotation on Suspected Compromise
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Password rotation**, rotation khi nghi bị lộ là việc thay đổi mật khẩu có kiểm soát để chấm dứt khả năng sử dụng một bí mật không còn được tin cậy, đồng thời xử lý những đường truy cập và phụ thuộc liên quan.
+In the **Password rotation** chapter, rotation on suspected compromise is the controlled changing of a password to terminate the usability of a secret that is no longer trusted, while also addressing related access paths and dependencies.
 
-Trong **Privileged Access Management (PAM)**, đối tượng có thể là tài khoản quản trị, tài khoản dịch vụ hoặc tài khoản có quyền trên hạ tầng nhạy cảm. Rotation phải gắn với kiểm kê quyền, least privilege, JIT/JEA, vault, giám sát phiên và bằng chứng phục vụ ứng phó sự cố.
+In **Privileged Access Management (PAM)**, the target may be an administrative account, service account, or an account with privileges on sensitive infrastructure. Rotation must connect with permission inventory, least privilege, JIT/JEA, vaulting, session monitoring, and evidence for incident response.
 
-**Đổi mật khẩu thành công không tự chứng minh sự cố đã được kiểm soát.** Credential cũ có thể còn được chấp nhận ở một phần hệ thống, phiên đã mở có thể tiếp tục hoạt động và một chủ thể đã dùng đặc quyền có thể tạo thêm đường truy cập.
+**A successful password change alone does not prove the incident is under control.** The old credential may still be accepted in part of the system, already-open sessions may continue running, and a principal that used privileges may have created additional access paths.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt rotation khẩn cấp với rotation theo lịch.
-- Xác định phạm vi tài khoản, nguồn lộ và những khả năng còn hiệu lực.
-- Chọn đường thực hiện đáng tin cậy để tránh lộ ngay mật khẩu mới.
-- Điều phối thay đổi giữa vault, hệ thống đích và bên phụ thuộc.
-- Xử lý kết quả chưa xác định mà không thử lại một cách mù quáng.
-- Xác minh việc mất hiệu lực của credential cũ, xử lý phiên và lưu bằng chứng.
-- Duy trì dịch vụ bằng phương án phù hợp thay vì khôi phục bí mật đã bị nghi lộ.
+- Distinguish emergency rotation from scheduled rotation.
+- Scope the account, exposure source, and capabilities that remain active.
+- Choose a trustworthy execution path to avoid immediately exposing the new password.
+- Coordinate changes across the vault, target system, and dependent parties.
+- Handle indeterminate outcomes without retrying blindly.
+- Verify invalidation of the old credential, handle sessions, and preserve evidence.
+- Maintain service availability through appropriate means rather than restoring the suspected-compromised secret.
 
-## 1. Khi nào cần coi credential không còn đáng tin cậy?
+## 1. When Must a Credential Be Considered Untrusted?
 
-Những dấu hiệu có thể dẫn đến đánh giá khẩn cấp gồm:
+Indicators that may trigger an emergency assessment include:
 
-- Mật khẩu xuất hiện trong log, mã nguồn, tệp cấu hình hoặc bản xuất không được phép.
-- Có truy xuất bí mật từ danh tính, nguồn hoặc phạm vi bất thường.
-- Thiết bị của người quản trị hoặc môi trường chạy workload bị nghi kiểm soát.
-- Có đăng nhập hoặc hành động ở đích không phù hợp với công việc đã biết.
-- Một người không còn được phép vẫn có thể giữ bản sao mật khẩu dùng chung.
-- Vault, broker, connector hoặc cơ chế phân phối bí mật có dấu hiệu bị xâm phạm.
-- Có bằng chứng chia sẻ credential ngoài quy trình được chấp nhận.
+- The password appears in logs, source code, configuration files, or unauthorized exports.
+- Secret retrieval occurs from an anomalous identity, source, or scope.
+- An administrator's device or workload runtime environment is suspected of compromise.
+- Logins or actions occur at the target that do not match known work.
+- An unauthorized person may still hold a copy of a shared password.
+- The vault, broker, connector, or secret distribution mechanism shows signs of compromise.
+- There is evidence of credential sharing outside approved workflows.
 
-Một tín hiệu bất thường chưa tự chứng minh tài khoản đã bị chiếm quyền. Tuy nhiên, không nhất thiết phải chờ có bằng chứng sử dụng thành công mới xử lý một bí mật đã xuất hiện ở nơi không được phép.
+An anomalous signal does not by itself prove account takeover. However, it is not necessary to wait for proof of successful abuse before acting on a secret that has appeared in an unauthorized location.
 
-### Phân biệt các kết luận
+### Distinguishing Conclusions
 
-| Kết luận | Ý nghĩa |
+| Conclusion | Meaning |
 | --- | --- |
-| Có dấu hiệu bất thường | Cần đối chiếu ngữ cảnh và mức rủi ro |
-| Có khả năng lộ | Không còn đủ cơ sở tin rằng bí mật chỉ nằm trong phạm vi được phép |
-| Đã xác nhận lộ | Có bằng chứng bí mật hoặc bản sao đã nằm ngoài phạm vi được chấp nhận |
-| Đã có sử dụng trái phép | Có bằng chứng về hành động không được phép |
-| Đã xử lý credential | Có bằng chứng về thay đổi và mất hiệu lực theo phạm vi xác định |
-| Đã kết thúc sự cố | Có quyết định rộng hơn, bao gồm các tác động và việc còn lại |
+| Anomalous indicator | Requires correlation with context and risk level |
+| Likely exposed | Insufficient basis to trust that the secret remains solely within authorized scope |
+| Confirmed exposed | Evidence exists that the secret or a copy moved outside acceptable scope |
+| Unauthorized use occurred | Evidence exists of unauthorized actions |
+| Credential handled | Evidence exists of change and invalidation within defined scope |
+| Incident closed | Broader decision encompassing impacts and remaining tasks |
 
-Tránh dùng một trạng thái “đã đổi mật khẩu” để thay thế tất cả các kết luận trên.
+Avoid using a single "password changed" status to replace all of the conclusions above.
 
-## 2. Rotation khẩn cấp khác rotation theo lịch ở đâu?
+## 2. How Does Emergency Rotation Differ from Scheduled Rotation?
 
-| Khía cạnh | Theo lịch | Khi nghi bị lộ |
+| Aspect | Scheduled | On Suspected Compromise |
 | --- | --- | --- |
-| Mục tiêu chính | Duy trì vòng đời theo chính sách | Cắt khả năng dùng một bí mật không còn tin cậy |
-| Mức khẩn cấp | Theo kế hoạch và điều kiện vận hành | Theo khả năng gây tác động và dấu hiệu đang bị lạm dụng |
-| Nguồn phân phối | Luồng đã được thiết kế | Phải đánh giá luồng đó còn đáng tin không |
-| Bên phụ thuộc | Chuẩn bị theo lịch | Cần điều phối nhanh, có thể chấp nhận gián đoạn theo thẩm quyền |
-| Credential cũ | Xử lý theo kế hoạch chuyển đổi | Không được mặc định tiếp tục cho dùng lâu để thuận tiện |
-| Phiên và quyền phát sinh | Theo mục tiêu vòng đời | Cần xem xét như một phần containment |
-| Khôi phục | Theo phương án đã chuẩn bị | Phải tránh làm sống lại bí mật bị nghi lộ |
+| Primary goal | Maintain lifecycle per policy | Cut off ability to use an untrusted secret |
+| Urgency | Per plan and operational conditions | Per potential impact and signs of active abuse |
+| Distribution path | Pre-designed flow | Must evaluate whether that path is still trustworthy |
+| Dependencies | Prepared per schedule | Requires rapid coordination, possibly accepting authorized disruption |
+| Old credential | Handled per transition plan | Must not be left usable long-term by default for convenience |
+| Derived sessions and privileges | Per lifecycle objectives | Must be evaluated as part of containment |
+| Recovery | Per prepared plan | Must avoid resurrecting the suspected-compromised secret |
 
-Khẩn cấp không có nghĩa đổi mọi mật khẩu có thể tìm thấy mà không hiểu phạm vi. Cũng không có nghĩa trì hoãn mọi hành động đến khi kiểm kê hoàn hảo.
+Urgency does not mean rotating every password findable without understanding scope. Nor does it mean delaying all action until an inventory is perfect.
 
-Cần phối hợp hai việc: hạn chế tác động hiện tại và hoàn thiện phạm vi xử lý. Quyết định ưu tiên thuộc người có thẩm quyền theo quy trình ứng phó.
+Two efforts must be coordinated: limiting current impact and refining the remediation scope. Prioritization decisions belong to authorized personnel under the incident response process.
 
-## 3. Xác định mục tiêu containment cụ thể
+## 3. Defining Concrete Containment Objectives
 
-Trước khi thay đổi, cần phát biểu mục tiêu có thể xác minh.
+Before making changes, state verifiable objectives.
 
-Ví dụ:
+For example:
 
-> Mật khẩu phiên bản cũ của tài khoản dịch vụ A không còn xác thực được tại hệ thống đích thuộc phạm vi; ứng dụng hợp lệ chuyển sang credential mới qua đường phân phối được tin cậy; phiên và đường truy cập phát sinh được xử lý theo quyết định ứng phó.
+> The old password version of service account A can no longer authenticate at target systems within scope; legitimate applications switch to the new credential via a trusted distribution path; derived sessions and access paths are handled per response decision.
 
-Mục tiêu này có nhiều phần, không chỉ một lệnh đổi mật khẩu.
+This objective has multiple parts, not just a single password-change command.
 
-### Những hành động có thể cần phối hợp
+### Actions That May Need Coordination
 
-- Hạn chế cấp thêm credential từ vault.
-- Thu hồi quyền của danh tính đang bị nghi kiểm soát.
-- Hạn chế đường mạng hoặc đường phiên trong phạm vi phù hợp.
-- Dừng một workload, job hoặc môi trường thực thi không còn đáng tin.
-- Đổi hoặc reset mật khẩu tại nguồn có thẩm quyền.
-- Chuyển các consumer hợp lệ sang bí mật mới.
-- Xử lý token, phiên, khóa hoặc principal phát sinh.
-- Bảo toàn và liên kết bằng chứng.
+- Restrict further credential issuance from the vault.
+- Revoke privileges of identities suspected of compromise.
+- Restrict network paths or session paths within appropriate scope.
+- Stop an untrusted workload, job, or execution environment.
+- Change or reset the password at the authoritative source.
+- Migrate legitimate consumers to the new secret.
+- Address derived tokens, sessions, keys, or principals.
+- Preserve and correlate evidence.
 
-Mỗi hành động có phạm vi và tác động khác nhau. Chặn lấy bí mật mới không thu hồi được bản sao đã lấy; đổi mật khẩu không tự kết thúc mọi phiên.
+Each action has a different scope and impact. Blocking new secret retrieval does not revoke copies already taken; changing a password does not automatically terminate all sessions.
 
-## 4. Phân công trách nhiệm trước và trong thay đổi
+## 4. Assigning Responsibilities Before and During Changes
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical Responsibility |
 | --- | --- |
-| Người điều phối sự cố | Xác định ưu tiên, phạm vi quyết định và phối hợp |
-| Credential hoặc account owner | Giải thích nhu cầu, tài khoản và quan hệ sử dụng |
-| Resource owner | Xác nhận tác động và thẩm quyền trên tài nguyên |
-| Đội PAM/IAM | Quản lý vault, quyền cấp, connector và thao tác được giao |
-| Chủ sở hữu ứng dụng hoặc consumer | Chuyển credential, kiểm tra chức năng và xử lý cache |
-| Đội nền tảng hoặc hệ thống đích | Hỗ trợ reset, phiên, cụm và khôi phục |
-| Đội bảo mật | Phân tích bằng chứng, theo dõi và đánh giá đường truy cập khác |
+| Incident coordinator | Sets priorities, decision scope, and coordination |
+| Credential or account owner | Explains purpose, account details, and usage relationships |
+| Resource owner | Confirms impact and authority over resources |
+| PAM/IAM team | Manages vault, issuance permissions, connectors, and assigned operations |
+| Application or consumer owner | Switches credentials, tests functionality, and handles caches |
+| Platform or target system team | Supports resets, sessions, clusters, and recovery |
+| Security team | Analyzes evidence, monitors, and evaluates alternative access paths |
 
-Một người có thể giữ nhiều vai trò, nhưng phải biết ai quyết định khi an toàn và tính sẵn sàng có xung đột.
+One person may hold multiple roles, but it must be clear who decides when security and availability conflict.
 
-Nếu chưa tìm được owner nghiệp vụ, cần có đầu mối điều phối tạm thời. Không để khoảng trống ownership làm trì hoãn vô thời hạn containment đã có thẩm quyền.
+If a business owner cannot yet be located, assign a temporary coordination point of contact. Do not let an ownership gap indefinitely delay authorized containment.
 
-Quyền khẩn cấp cần có phạm vi, thời gian và bằng chứng. Không tự biến tài khoản thực hiện rotation thành quản trị toàn hệ thống vĩnh viễn.
+Emergency privileges require scope, duration, and evidence. Do not turn the account performing rotation into a permanent system-wide administrator.
 
-## 5. Khoanh vùng đúng credential và hệ thống đích
+## 5. Scoping the Right Credential and Target Systems
 
-Một tên tài khoản không đủ xác định phạm vi.
+An account name alone does not sufficiently define scope.
 
-Cần ghi nhận:
+Record:
 
-- Principal và ID gốc khi có.
-- Nguồn xác thực có thẩm quyền.
-- Hệ thống, tenant, miền, instance hoặc cụm liên quan.
-- Môi trường và endpoint.
-- Bản ghi vault và phiên bản credential đã biết.
-- Khoảng thời gian có khả năng bị phân phối ngoài phạm vi.
-- Người, workload, broker hoặc công cụ đã có thể nhận.
-- Các consumer và những phần chưa kiểm kê đủ.
-- Quyền của principal và khả năng tạo đường truy cập khác.
+- Principal and native ID when available.
+- Authoritative authentication source.
+- Related system, tenant, domain, instance, or cluster.
+- Environment and endpoints.
+- Vault record and known credential version.
+- Time window during which out-of-scope distribution may have occurred.
+- People, workloads, brokers, or tools that could have received it.
+- Consumers and areas not yet fully inventoried.
+- Principal privileges and ability to create alternative access paths.
 
-Không sao chép giá trị mật khẩu vào hồ sơ để định danh đối tượng. Dùng tham chiếu được bảo vệ và thông tin phiên bản.
+Do not copy the password value into records to identify the object. Use protected references and version information.
 
-### Mật khẩu dùng lại và nhiều bản ghi quản lý
+### Reused Passwords and Multiple Managed Records
 
-Nếu có dấu hiệu cùng một bí mật được dùng cho nhiều tài khoản hoặc môi trường, cần mở rộng đánh giá theo bằng chứng và mức rủi ro.
+If there are signs the same secret was used across multiple accounts or environments, expand assessment based on evidence and risk level.
 
-Không mặc định đổi một bản ghi vault là đã xử lý mọi đích. Cũng không mặc định hai bản ghi có tên khác nhau là hai credential độc lập.
+Do not assume changing one vault record covers every target. Likewise, do not assume two records with different names represent two independent credentials.
 
-Cần đối soát quan hệ thực tế, tránh để nhiều bộ rotation cùng thay đổi một principal.
+Reconcile actual relationships to avoid having multiple rotation engines simultaneously modify the same principal.
 
-### Nguồn xác thực bên ngoài
+### External Authentication Sources
 
-Nếu mật khẩu do hệ thống thư mục hoặc nguồn danh tính khác quản lý, thay đổi phải đi đến đúng nguồn có thẩm quyền. Một thao tác cục bộ tại ứng dụng đích có thể không tác động tới cơ chế xác thực đang dùng.
+If the password is managed by a directory system or another identity source, the change must go to the authoritative source. A local operation on a target application may not affect the authentication mechanism actually in use.
 
-Không áp dụng một lệnh reset chung cho mọi loại tài khoản.
+Do not apply one generic reset command to every account type.
 
-## 6. Bảo toàn bằng chứng mà không kéo dài phơi lộ
+## 6. Preserving Evidence Without Prolonging Exposure
 
-Những dữ liệu cần bảo toàn có thể gồm:
+Data to preserve may include:
 
-- Thời điểm và nơi phát hiện.
-- Định danh credential, principal và tài nguyên.
-- Các lần truy xuất, thay đổi policy và quyết định truy cập.
-- Nguồn, phiên và hành động tại đích.
-- Danh tính thực hiện containment hoặc rotation.
-- Kết quả, lỗi và những điểm chưa xác định.
+- Time and location of discovery.
+- Credential, principal, and resource identifiers.
+- Retrievals, policy changes, and access decisions.
+- Source, sessions, and actions at the target.
+- Identity performing containment or rotation.
+- Outcomes, errors, and indeterminate points.
 
-Bằng chứng cần được giới hạn quyền truy cập vì có thể mô tả hạ tầng đặc quyền.
+Evidence requires restricted access because it may describe privileged infrastructure.
 
-### Không lan truyền bí mật trong quá trình xử lý
+### Do Not Spread Secrets During Handling
 
-Không dán mật khẩu vào ticket, chat, ảnh chụp hoặc báo cáo. Nếu log chứa bí mật, cần hạn chế tiếp cận và bảo toàn dữ liệu liên quan theo quy trình, đồng thời ngăn tiếp tục phát tán.
+Do not paste passwords into tickets, chats, screenshots, or reports. If logs contain secrets, restrict access and preserve related data per procedure while preventing further dissemination.
 
-Không tùy tiện xóa mọi log để “xóa mật khẩu” vì có thể làm mất bằng chứng điều tra. Việc xử lý bản chứa bí mật cần phân biệt dữ liệu phục vụ điều tra với bản sao đang tiếp tục tạo rủi ro.
+Do not arbitrarily delete all logs to "erase the password," as that may destroy forensic evidence. Handling artifacts containing secrets must distinguish investigative data from copies that continue creating risk.
 
-Nếu bắt buộc phải xử lý vật liệu nhạy cảm trong điều tra, dùng cơ chế được bảo vệ và đúng thẩm quyền; báo cáo thông thường chỉ chứa tham chiếu.
+If handling sensitive material during investigation is unavoidable, use protected mechanisms with proper authorization; ordinary reports should contain references only.
 
-### Làm song song khi cần
+### Act in Parallel When Needed
 
-Thu thập bằng chứng không nên trở thành lý do chờ vô thời hạn trong khi khả năng lạm dụng đang tồn tại. Cần phối hợp những hành động bảo toàn và containment phù hợp với mức khẩn cấp.
+Evidence collection should not become a reason to wait indefinitely while abuse potential persists. Coordinate preservation and containment actions commensurate with urgency.
 
-Ghi rõ các giới hạn dữ liệu khi chưa thể hoàn thiện toàn bộ trước thay đổi.
+Document data limitations when full discovery cannot be completed before making changes.
 
-## 7. Đường rotation phải còn đáng tin cậy
+## 7. The Rotation Path Must Still Be Trustworthy
 
-Nếu mật khẩu mới đi qua đúng môi trường đang bị kiểm soát, nó có thể lộ ngay sau khi được tạo.
+If the new password traverses the very environment under compromise, it may be exposed immediately after creation.
 
-Cần đánh giá:
+Assess:
 
-- Máy hoặc danh tính của người thực hiện.
-- Broker, connector và tiến trình rotation.
-- Vault, policy và bên có quyền đọc.
-- Pipeline hoặc công cụ nhận và phân phối bí mật.
-- Môi trường runtime của consumer.
-- Đích thực hiện xác thực.
-- Cơ chế ghi log có làm lộ phản hồi không.
+- Machine or identity of the operator.
+- Broker, connector, and rotation process.
+- Vault, policies, and entities with read access.
+- Pipeline or tool receiving and distributing secrets.
+- Consumer runtime environment.
+- Target performing authentication.
+- Whether logging mechanisms expose responses.
 
-### Ví dụ về tái lộ
+### Example of Re-Exposure
 
-Một mật khẩu database bị lộ qua log của pipeline. Chỉ đổi mật khẩu rồi chạy lại pipeline với cùng cấu hình in biến bí mật có thể lặp lại sự cố.
+A database password leaked via pipeline logs. Simply changing the password and re-running the pipeline with the same configuration that prints secret variables may repeat the incident.
 
-Nếu runner bị nghi kiểm soát, xóa một dòng log không làm runner trở lại đáng tin. Cần đánh giá hoặc thay thế môi trường thực thi theo quy trình trước khi đưa credential mới vào đó.
+If the runner is suspected of compromise, deleting a log line does not make the runner trustworthy again. Evaluate or replace the execution environment per procedure before introducing a new credential there.
 
-### Thứ tự theo phụ thuộc tin cậy
+### Ordering by Trust Dependencies
 
-Khi một danh tính mạnh có thể đọc hoặc reset nhiều credential, cần xem xét đường kiểm soát đó trước khi coi rotation ở các đích là bền vững.
+When a powerful identity can read or reset many credentials, examine that control path before considering target rotations durable.
 
-Có thể cần bảo vệ hoặc phục hồi nguồn danh tính, quyền vault, connector hoặc môi trường quản trị, rồi mới phân phối bí mật mới.
+It may be necessary to protect or recover the identity source, vault permissions, connector, or administrative environment before distributing new secrets.
 
-Không có một thứ tự cứng áp dụng cho mọi sự cố. Kế hoạch phải dựa trên quan hệ quyền, trạng thái đang bị lạm dụng và yêu cầu duy trì dịch vụ. Những biện pháp hạn chế tạm thời có thể được thực hiện song song.
+There is no rigid order applicable to every incident. Plans must be based on privilege relationships, active abuse state, and service continuity requirements. Temporary restrictive measures can run in parallel.
 
-## 8. Chuẩn bị mật khẩu mới và phương án chuyển đổi
+## 8. Preparing the New Password and Transition Plan
 
-Mật khẩu mới cần được tạo bằng cơ chế ngẫu nhiên phù hợp cho mục đích bảo mật, đáp ứng giới hạn của hệ thống đích và không dùng lại giữa những tài khoản độc lập.
+The new password must be generated using a cryptographically suitable random mechanism, meet target system constraints, and not be reused across independent accounts.
 
-Không tạo mật khẩu bằng cách thêm một ký tự vào bản cũ hoặc dùng một chuỗi dễ đoán theo tên sự cố.
+Do not generate a password by appending a character to the old value or using a predictable string derived from the incident name.
 
-Cần kiểm tra khả năng của connector và đích:
+Check connector and target capabilities:
 
-- Độ dài, tập ký tự và quy tắc chấp nhận.
-- Có cần mật khẩu hiện tại để đổi hay có cơ chế reset.
-- Có ràng buộc ngăn đổi liên tiếp không.
-- Có cho phép nhiều credential cùng hiệu lực không.
-- Có đồng bộ trong cụm không và theo cơ chế nào.
-- Có thể xác minh trạng thái mà không gây khóa tài khoản không.
+- Length, character sets, and acceptance rules.
+- Whether current password is needed to change or if a reset mechanism exists.
+- Constraints preventing consecutive changes.
+- Whether multiple credentials can be valid simultaneously.
+- Whether clustering sync applies and by what mechanism.
+- Whether status can be verified without locking out the account.
 
-Không tự tắt chính sách toàn hệ thống để vượt một lỗi tương thích. Nếu cần đường reset hoặc ngoại lệ, phải dùng cơ chế đúng thẩm quyền và ghi phạm vi.
+Do not disable system-wide policies to bypass a compatibility error. If a reset path or exception is needed, use an authorized mechanism and record its scope.
 
-### Một credential hiện hành
+### Single Active Credential
 
-Nếu đích chỉ chấp nhận một mật khẩu, việc đổi có thể làm kết nối mới của consumer dùng bản cũ thất bại. Cần điều phối cập nhật hoặc chấp nhận một khoảng gián đoạn theo quyết định phù hợp.
+If the target accepts only one password, changing it may cause new connections from consumers using the old value to fail. Coordinate updates or accept a disruption window per appropriate decision.
 
-Không hứa không gián đoạn khi khả năng hệ thống không hỗ trợ.
+Do not promise zero disruption when system capabilities do not support it.
 
-### Giai đoạn hai credential
+### Two-Credential Phase
 
-Nếu nền tảng hỗ trợ nhiều credential, có thể chuyển consumer trước khi thu hồi bản cũ. Tuy nhiên, khi nghi bị lộ, mỗi khoảng cùng tồn tại vẫn giữ một đường rủi ro.
+If the platform supports multiple credentials, consumers can be migrated before revoking the old one. However, on suspected compromise, every coexistence interval retains an exposure path.
 
-Cần giới hạn thời gian chuyển tiếp theo quyết định ứng phó và xác minh việc thu hồi cuối. Không giữ bản cũ vô thời hạn như một “dự phòng”.
+Limit the transition period per response decision and verify final revocation. Do not keep the old value indefinitely as a "fallback."
 
-## 9. Thực hiện rotation như một chuỗi trạng thái
+## 9. Executing Rotation as a State Sequence
 
 ~~~mermaid
 flowchart TD
-    Suspect[Phát hiện nghi lộ] --> Scope[Khoanh vùng và quyết định containment]
-    Scope --> Trust[Chuẩn bị đường thực hiện tin cậy]
-    Trust --> Prepare[Chuẩn bị phiên bản mới được bảo vệ]
-    Prepare --> Apply[Áp dụng tại nguồn có thẩm quyền]
-    Apply --> Unknown[Kết quả chưa xác định]
-    Unknown --> Reconcile[Đối soát có kiểm soát]
-    Reconcile --> Verify[Xác minh ở đích]
+    Suspect[Suspected exposure detected] --> Scope[Scope and containment decision]
+    Scope --> Trust[Prepare trusted execution path]
+    Trust --> Prepare[Prepare protected new version]
+    Prepare --> Apply[Apply at authoritative source]
+    Apply --> Unknown[Indeterminate outcome]
+    Unknown --> Reconcile[Controlled reconciliation]
+    Reconcile --> Verify[Verify at target]
     Apply --> Verify
-    Verify --> Consumers[Chuyển và kiểm tra consumer]
-    Consumers --> Revoke[Xử lý credential cũ và phiên liên quan]
-    Revoke --> Observe[Theo dõi và ghi bằng chứng]
+    Verify --> Consumers[Migrate and test consumers]
+    Consumers --> Revoke[Handle old credential and related sessions]
+    Revoke --> Observe[Monitor and record evidence]
 ~~~
 
-Sơ đồ là mô hình trách nhiệm, không phải thứ tự lệnh có thể dùng nguyên trạng trên mọi nền tảng. Một số bước cần diễn ra song song hoặc theo trình tự khác do cơ chế đích.
+The diagram is a responsibility model, not a literal command order usable verbatim on every platform. Some steps must run in parallel or in a different order due to target mechanisms.
 
-### Bảo vệ trạng thái đang chuyển
+### Protecting In-Flight State
 
-Trong quá trình đổi, có thể cần lưu một phiên bản ứng viên hoặc trạng thái thao tác để phục hồi sau lỗi. Những dữ liệu đó phải được bảo vệ như bí mật, có quyền truy cập và vòng đời rõ ràng.
+During the change, storing a candidate version or operation state may be necessary for error recovery. Such data must be protected as a secret, with clear access controls and lifecycle.
 
-Không ghi mật khẩu ứng viên vào log để tránh “mất dấu” khi timeout.
+Do not log candidate passwords just to avoid "losing track" on timeout.
 
-### Không công bố thành công quá sớm
+### Do Not Declare Success Prematurely
 
-Phân biệt:
+Distinguish:
 
-1. Đã tạo mật khẩu mới.
-2. Đã gửi yêu cầu thay đổi.
-3. Đích đã chấp nhận.
-4. Vault hoặc hệ thống quản lý đã ghi đúng trạng thái.
-5. Kết nối mới đã xác thực.
-6. Consumer đã hoạt động.
-7. Credential cũ và các phiên đã được xử lý trong phạm vi.
+1. New password generated.
+2. Change request sent.
+3. Target accepted.
+4. Vault or management system recorded correct state.
+5. New connection authenticated.
+6. Consumers operational.
+7. Old credential and sessions handled within scope.
 
-Mỗi trạng thái cần bằng chứng tương ứng. Thành công ở bước đầu không thay thế kết quả của các bước sau.
+Each state requires corresponding evidence. Success at an earlier step does not substitute for outcomes of later steps.
 
-### Điều phối theo principal
+### Coordinating by Principal
 
-Cần tránh hai bộ điều phối hoặc hai người đồng thời thay cùng một mật khẩu. Cơ chế khóa, phiên bản hoặc điều phối tương đương phải phù hợp với nền tảng.
+Avoid having two orchestrators or two people simultaneously change the same password. Locks, versioning, or equivalent coordination must fit the platform.
 
-Khi tiếp nhận lại một công việc đã chạy dở, phải biết trạng thái trước đó thay vì mặc định bắt đầu một rotation mới.
+When resuming an interrupted job, know its prior state rather than blindly starting a fresh rotation.
 
-## 10. Xác minh tại đích và bên phụ thuộc
+## 10. Verification at Target and Dependent Parties
 
-### 10.1. Kết nối mới bằng credential mới
+### 10.1. New Connection with the New Credential
 
-Kiểm tra từ đúng đường sử dụng và đúng principal. Một phiên cũ đang hoạt động không chứng minh mật khẩu mới đã được dùng.
+Test from the right usage path and right principal. An existing active session does not prove the new password is in use.
 
-Với ứng dụng có connection pool, cần cách xác minh kết nối mới mà không đóng toàn bộ phiên ngoài kế hoạch.
+For applications with connection pools, have a way to verify new connections without shutting down all sessions outside the plan.
 
-Với broker, cần giữ liên kết người yêu cầu, tài khoản đích và phiên. Với connector, cần biết kết quả xác minh thuộc đúng tài khoản và endpoint.
+For brokers, maintain linkage across requester, target account, and session. For connectors, ensure verification results belong to the right account and endpoint.
 
-### 10.2. Tác vụ hợp lệ
+### 10.2. Valid Operations
 
-Đăng nhập được chưa chứng minh consumer có thể hoàn thành nhiệm vụ.
+Being able to log in does not prove the consumer can complete its tasks.
 
-Cần chọn tác vụ đại diện đã được chấp nhận, chẳng hạn chức năng ứng dụng hoặc thao tác quản trị hẹp. Nếu nhiệm vụ cần ghi dữ liệu, một phép đọc đơn giản có thể chưa đủ.
+Select an approved representative operation, such as an application function or narrow administrative check. If the task requires writing data, a simple read may be insufficient.
 
-Cách thử phải phù hợp với tác động; không dùng thao tác phá hủy trên production để làm bằng chứng.
+Testing must match acceptable impact; do not use destructive operations in production as evidence.
 
-### 10.3. Credential cũ không còn hiệu lực
+### 10.3. Old Credential No Longer Effective
 
-Có thể xác minh bằng cơ chế trạng thái hoặc kiểm tra xác thực được kiểm soát mà nền tảng hỗ trợ.
+Verify via status mechanisms or controlled authentication checks supported by the platform.
 
-Nếu thực hiện thử xác thực bằng phiên bản cũ, phải bảo vệ vật liệu đó, giới hạn số lần và xét nguy cơ khóa tài khoản. Không lấy bí mật từ một bản rò rỉ không tin cậy rồi phát tán để thử trên hàng loạt đích.
+If attempting authentication with the old version, protect that material, limit attempts, and consider lockout risk. Do not take a secret from an untrusted leak and spray it across numerous targets.
 
-Cần phân biệt bị từ chối vì credential không còn hợp lệ với lỗi mạng, sai endpoint hoặc dịch vụ không sẵn sàng.
+Distinguish rejection due to invalid credential from network errors, wrong endpoints, or unavailable services.
 
-### 10.4. Cụm và phạm vi xác thực
+### 10.4. Clusters and Authentication Scope
 
-Một endpoint thành công chưa chứng minh mọi nguồn xác thực thuộc phạm vi đã đồng nhất. Cần xét các node, vùng hoặc cơ chế cache có liên quan theo thiết kế thực tế.
+Success at one endpoint does not prove all authentication sources in scope are consistent. Account for relevant nodes, regions, or caching mechanisms per actual design.
 
-Nếu hệ thống có độ trễ áp dụng, ghi rõ phần đã xác minh, phần đang chờ và giới hạn chấp nhận theo quyết định. Không tự đặt một thời gian chung rồi coi hết thời gian đó là đã an toàn.
+If the system has propagation delay, document what is verified, what is pending, and acceptance limits per decision. Do not invent an arbitrary wait time and treat its expiration as guaranteed safety.
 
-## 11. Phiên, token và đường truy cập phát sinh
+## 11. Sessions, Tokens, and Derived Access Paths
 
-Đổi mật khẩu chủ yếu tác động đến một cơ chế xác thực. Nó không tự xử lý mọi khả năng được tạo trước đó.
+Changing a password primarily affects one authentication mechanism. It does not automatically address every capability created beforehand.
 
-Những đối tượng cần xem xét theo nền tảng gồm:
+Objects to examine depending on the platform include:
 
-- Phiên quản trị hoặc kết nối database đang hoạt động.
-- Token hoặc phiên đăng nhập có vòng đời độc lập.
-- Khóa, chứng thư hoặc phương thức xác thực được thêm vào.
-- Principal hoặc tài khoản mới.
-- Role và binding được cấp thêm.
-- Cấu hình workload, job hoặc pipeline đã bị sửa.
-- Quyền quản lý audit, backup hoặc cơ chế phục hồi.
+- Active administrative sessions or database connections.
+- Tokens or login sessions with independent lifecycles.
+- Added keys, certificates, or authentication methods.
+- Newly created principals or accounts.
+- Added role assignments and bindings.
+- Modified workload, job, or pipeline configurations.
+- Permissions managing audit, backups, or recovery mechanisms.
 
-Không nên tuyên bố “đã đổi mật khẩu nên mọi truy cập đã hết”.
+Do not claim "the password was changed so all access is gone."
 
-### Xử lý phiên có tác động
+### Handling Impactful Sessions
 
-Kết thúc phiên có thể làm ngắt tác vụ hợp lệ. Người điều phối cần cân nhắc mức rủi ro và khả năng duy trì dịch vụ trong phạm vi được giao.
+Terminating sessions may interrupt legitimate tasks. Coordinators must weigh risk against service continuity within delegated authority.
 
-Nếu không kết thúc ngay được một phiên còn hiệu lực, phải ghi đó là phần rủi ro tồn tại cùng biện pháp xử lý, không coi là đã hoàn tất thu hồi.
+If an active session cannot be terminated immediately, record it as residual risk with mitigation actions rather than treating revocation as complete.
 
-### Những credential khác
+### Other Credentials
 
-Mật khẩu, token, khóa API, khóa SSH và chứng thư có cơ chế phát hành, thu hồi và kiểm tra khác nhau.
+Passwords, tokens, API keys, SSH keys, and certificates have different issuance, revocation, and verification mechanisms.
 
-Nếu bằng chứng cho thấy các loại credential khác bị ảnh hưởng, cần luồng xử lý tương ứng. Không cho rằng đổi mật khẩu đồng nghĩa mọi khóa hoặc chứng thư của principal cũng mất hiệu lực.
+If evidence indicates other credential types were affected, apply corresponding workflows. Do not assume changing a password invalidates all keys or certificates of that principal.
 
-## 12. Xử lý lỗi và kết quả chưa xác định
+## 12. Error Handling and Indeterminate Outcomes
 
-| Tình huống | Nguy cơ | Hướng xử lý |
+| Situation | Risk | Handling Approach |
 | --- | --- | --- |
-| Mất kết nối sau yêu cầu đổi | Không biết đích đã đổi chưa | Giữ trạng thái chưa xác định và đối soát |
-| Vault còn bản cũ, đích đã đổi | Consumer nhận credential không khớp | Xác minh và đưa trạng thái quản lý về đúng phiên bản |
-| Vault có bản mới, đích chưa chấp nhận | Kết nối mới thất bại | Không phát hành trạng thái đã xác minh quá sớm |
-| Consumer chưa nạp lại | Một phần dịch vụ tiếp tục dùng bản cũ | Điều phối chuyển đổi và kiểm tra từng consumer |
-| Retry liên tục | Có thể khóa tài khoản hoặc làm lệch thêm | Giới hạn retry, phân loại lỗi và dừng đúng điều kiện |
-| Đường quản trị bị nghi kiểm soát | Mật khẩu mới có thể bị lộ lại | Dùng hoặc phục hồi đường thực hiện tin cậy |
-| Một đích trong phạm vi chưa cập nhật | Credential cũ có thể còn được chấp nhận | Giữ công việc mở, hạn chế đường rủi ro và xác minh tiếp |
+| Connection lost after change request | Unknown whether target changed | Keep indeterminate state and reconcile |
+| Vault holds old version, target changed | Consumers receive mismatched credential | Verify and bring management state to correct version |
+| Vault holds new version, target not accepted | New connections fail | Do not publish verified status prematurely |
+| Consumers not reloaded | Part of service keeps using old version | Coordinate cutover and test each consumer |
+| Continuous retries | May lock account or worsen drift | Limit retries, classify errors, and stop on defined conditions |
+| Management path suspected compromised | New password may re-leak | Use or restore a trusted execution path |
+| One target in scope not updated | Old credential may still be accepted | Keep task open, restrict risky paths, and continue verification |
 
-Một thông báo lỗi không luôn chứng minh thao tác chưa xảy ra. Retry cần dựa trên trạng thái và khả năng lặp của hành động.
+An error message does not always prove the operation did not occur. Retries must rely on state and action repeatability.
 
-### Phục hồi theo hướng an toàn
+### Safe Recovery Directions
 
-Các phương án có thể gồm:
+Options may include:
 
-- Hoàn tất cập nhật consumer sang credential mới đã xác minh.
-- Thực hiện reset có kiểm soát bằng danh tính phục hồi được bảo vệ.
-- Dùng một credential mới khác qua đường tin cậy.
-- Chuyển sang danh tính thay thế có phạm vi phù hợp theo quyết định.
-- Hạn chế tạm thời đường truy cập trong khi xử lý dịch vụ.
+- Completing consumer updates to the verified new credential.
+- Performing a controlled reset using a protected recovery identity.
+- Using another new credential through a trusted path.
+- Switching to an appropriately scoped alternative identity per decision.
+- Temporarily restricting access paths while recovering service.
 
-Không mặc định khôi phục mật khẩu bị nghi lộ để mọi kết nối hoạt động lại. Nếu phải đưa ra quyết định khẩn cấp có rủi ro, cần đúng thẩm quyền, phạm vi, biện pháp bù đắp và thời hạn xử lý tiếp.
+Do not default to restoring the suspected-compromised password to get connections working again. If a high-risk emergency decision must be made, require proper authority, scope, compensating controls, and a remediation deadline.
 
-Một backup hoặc tệp cấu hình cũ cũng có thể đưa credential bị nghi lộ trở lại. Khôi phục phải đi cùng đối soát vòng đời bí mật.
+An old backup or configuration file can also reintroduce a suspected-compromised credential. Restoration must be paired with secret lifecycle reconciliation.
 
-## 13. Ví dụ xuyên suốt: mật khẩu dịch vụ xuất hiện trong log
+## 13. End-to-End Example: Service Password Appears in Logs
 
-Một pipeline triển khai in nhầm mật khẩu của tài khoản dịch vụ A vào log. Tài khoản này đang được API và một job nền dùng chung. Có truy cập bất thường tại đích, nhưng chưa đủ bằng chứng xác định nguồn sử dụng.
+A deployment pipeline accidentally prints the password of service account A into logs. This account is shared by an API and a background job. Anomalous access appears at the target, though evidence is not yet sufficient to identify the user source.
 
-### 13.1. Khoanh vùng và hạn chế
+### 13.1. Scoping and Containment
 
-Nhóm ứng phó xác định bản ghi vault, principal, quyền và các consumer đã biết. Quyền tiếp cận log chứa bí mật được hạn chế, bằng chứng được bảo vệ và cấu hình tiếp tục in bí mật được xử lý.
+The response team identifies the vault record, principal, permissions, and known consumers. Access to logs containing the secret is restricted, evidence is preserved, and the configuration printing secrets is remediated.
 
-Nếu có dấu hiệu runner bị kiểm soát, không đưa mật khẩu mới trở lại runner đó trước khi có biện pháp phù hợp.
+If signs indicate the runner was compromised, do not deliver the new password back to that runner until appropriate measures are taken.
 
-Nhóm xem xét hạn chế đường truy cập và các lần cấp mới theo thẩm quyền, đồng thời chuẩn bị rotation.
+The team evaluates restricting access paths and new issuances under proper authority while preparing rotation.
 
-### 13.2. Thay đổi qua đường tin cậy
+### 13.2. Changing via a Trusted Path
 
-Bộ rotation được xác minh về danh tính, quyền và endpoint. Phiên bản mới được quản lý an toàn, áp dụng tại nguồn xác thực và kiểm tra.
+The rotation engine is verified for identity, permissions, and endpoints. The new version is securely managed, applied at the authentication source, and tested.
 
-API được chuyển sang phiên bản mới. Một kết nối mới thực hiện được chức năng hợp lệ.
+The API switches to the new version. A new connection performs a legitimate function.
 
-### 13.3. Phụ thuộc chưa chuyển xong
+### 13.3. Incomplete Dependencies
 
-Job nền vẫn dùng cấu hình cũ và bắt đầu gặp lỗi xác thực. Nhóm không bật lại mật khẩu cũ chỉ để job chạy.
+The background job still uses old configuration and starts hitting authentication errors. The team does not re-enable the old password just to keep the job running.
 
-Consumer owner phối hợp dừng retry không cần thiết, cập nhật cơ chế nhận bí mật và kiểm tra lần chạy phù hợp. Trong lúc đó, trạng thái chuyển đổi vẫn chưa hoàn tất.
+The consumer owner coordinates stopping unnecessary retries, updating secret retrieval, and testing an appropriate run. Meanwhile, transition status remains incomplete.
 
-### 13.4. Kiểm tra phạm vi còn lại
+### 13.4. Checking Remaining Scope
 
-Nhóm xác minh credential cũ theo cơ chế đích, xử lý các phiên liên quan theo quyết định và kiểm tra thay đổi quyền hoặc principal trong cửa sổ nghi vấn.
+The team verifies the old credential via target mechanisms, handles related sessions per decision, and checks for privilege or principal modifications during the suspect window.
 
-Audit được liên kết giữa lần lộ, lần truy xuất, thao tác rotation, kết nối mới và hành động ở đích. Những nguồn thiếu dữ liệu được ghi rõ.
+Audit records link exposure, retrievals, rotation operation, new connections, and target actions. Sources lacking data are explicitly noted.
 
-### 13.5. Kết luận đúng phạm vi
+### 13.5. Scoped Conclusion
 
-Có thể xác nhận rotation của credential trong phạm vi đã hoàn tất khi các tiêu chí liên quan đạt. Việc điều tra truy cập bất thường, khả năng lộ dữ liệu và đường truy cập phát sinh vẫn có thể tiếp tục.
+Credential rotation within scope can be confirmed complete when relevant criteria pass. Investigation of anomalous access, potential data exposure, and derived access paths can continue.
 
-Không đóng toàn bộ sự cố chỉ vì API đã kết nối lại.
+Do not close the entire incident just because the API reconnected.
 
-## 14. Hồ sơ rotation khẩn cấp
+## 14. Emergency Rotation Record
 
-Ví dụ sau là **mô tả hồ sơ minh họa, không phải cấu hình chạy trực tiếp của một sản phẩm**. Hồ sơ không chứa giá trị bí mật.
+The following example is an **illustrative record description, not a direct runtime configuration for a product**. The record contains no secret values.
 
 ~~~yaml
 emergency_rotation:
@@ -433,122 +433,122 @@ decision:
   incident_closure: separate-decision
 ~~~
 
-Các trạng thái trong hồ sơ cần có bằng chứng tương ứng. “Complete” cho một phần không tự đóng các mục còn pending.
+Statuses in the record must have corresponding evidence. "Complete" for one part does not automatically close items that remain pending.
 
-Thông tin nguồn thực thi tin cậy cũng phải được xác nhận; một nhãn “verified” do người yêu cầu tự điền không đủ.
+Trusted execution source details must also be verified; a "verified" label self-entered by a requester is insufficient.
 
-## 15. Tiêu chí hoàn tất và bàn giao
+## 15. Completion Criteria and Handover
 
-Một mục rotation khi nghi lộ có thể cần các tiêu chí sau, tùy phạm vi:
+A rotation item on suspected compromise may require the following criteria, depending on scope:
 
-- Đúng principal, credential và nguồn xác thực được xác định.
-- Nguồn phát tán hoặc đường không tin cậy đã được xử lý trong phạm vi quyết định.
-- Credential mới được tạo và phân phối qua đường được chấp nhận.
-- Đích chấp nhận credential mới.
-- Những consumer trong phạm vi dùng được cơ chế mới và tác vụ hợp lệ.
-- Credential cũ không còn hiệu lực trên phạm vi cần xử lý.
-- Phiên, token và đường quyền phát sinh được xử lý hoặc có trạng thái rõ.
-- Audit và bằng chứng liên kết được những kết luận trên.
-- Quyền khẩn cấp hoặc biện pháp tạm thời được review.
-- Người vận hành nhận bàn giao cùng phần việc còn lại.
+- Correct principal, credential, and authentication source identified.
+- Dissemination source or untrusted path addressed within decision scope.
+- New credential generated and distributed over an approved path.
+- Target accepts the new credential.
+- In-scope consumers use the new secret and pass valid operations.
+- Old credential is no longer valid across the scope to remediate.
+- Sessions, tokens, and derived privilege paths handled or given explicit status.
+- Audit and evidence link these conclusions.
+- Emergency privileges or temporary measures reviewed.
+- Operations receives handover along with remaining work.
 
-### Trạng thái cần tách riêng
+### Statuses That Must Stay Separate
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| Đang containment | Hạn chế tác động và hoàn thiện phạm vi |
-| Rotation chưa rõ kết quả | Cần đối soát thay đổi tại đích hoặc kho |
-| Credential mới đã xác minh | Chưa tự chứng minh consumer và phiên cũ đã xử lý |
-| Đã chuyển consumer | Chưa tự chứng minh mọi đường truy cập phát sinh đã bị thu hồi |
-| Rotation hoàn tất trong phạm vi | Đạt tiêu chí của credential và phạm vi đã định nghĩa |
-| Sự cố còn mở | Những vấn đề điều tra hoặc khắc phục khác còn tồn tại |
+| Containment in progress | Limiting impact and refining scope |
+| Rotation outcome indeterminate | Needs reconciliation of changes at target or store |
+| New credential verified | Does not automatically prove consumers and old sessions are handled |
+| Consumers migrated | Does not automatically prove all derived access paths are revoked |
+| Rotation complete within scope | Meets criteria for the defined credential and scope |
+| Incident still open | Other investigative or remediation issues remain |
 
-Nếu còn một ngoại lệ, phải ghi tài nguyên, chủ sở hữu, rủi ro, biện pháp bù đắp và thời hạn hoặc điều kiện xem xét. Không tính ngoại lệ thành đã vô hiệu hóa credential cũ.
+If an exception remains, record the resource, owner, risk, compensating controls, and expiration or review condition. Do not count an exception as having invalidated the old credential.
 
-## 16. Theo dõi sau thay đổi và cải thiện kiểm soát
+## 16. Post-Change Monitoring and Control Improvement
 
-Sau rotation, cần theo dõi các tín hiệu liên quan:
+After rotation, monitor relevant signals:
 
-- Lỗi xác thực còn dùng phiên bản cũ.
-- Job hoặc consumer bị bỏ sót.
-- Truy xuất bí mật từ nguồn không mong đợi.
-- Phiên hoặc hoạt động đặc quyền còn tồn tại.
-- Thay đổi principal, role hoặc phương thức xác thực.
-- Log hoặc cấu hình tiếp tục làm lộ bí mật.
-- Ngoại lệ và quyền khẩn cấp chưa được kết thúc.
+- Authentication failures still using the old version.
+- Missed jobs or consumers.
+- Secret retrievals from unexpected sources.
+- Remaining privileged sessions or activity.
+- Changes to principals, roles, or authentication methods.
+- Logs or configurations continuing to expose secrets.
+- Unclosed exceptions and emergency privileges.
 
-Không có cảnh báo chưa đủ chứng minh không còn hoạt động nếu đường giám sát thiếu dữ liệu.
+Absence of alerts is insufficient to prove absence of activity if monitoring paths lack data.
 
-### Chỉ số cần tách
+### Metrics to Separate
 
-Có thể đo khoảng thời gian từ lúc phát hiện đến hạn chế đường cấp mới, đến xác minh credential cũ mất hiệu lực, đến hoàn tất chuyển consumer và đến xử lý phiên.
+Measure durations from discovery to restricting new issuance, to verifying old credential invalidation, to completing consumer cutover, and to handling sessions.
 
-Các mốc này phản ánh những kết quả khác nhau. Không dùng thời gian đổi mật khẩu trên vault làm đại diện cho toàn bộ thời gian containment.
+These milestones reflect different outcomes. Do not use vault password-change time as a proxy for total containment time.
 
-Cửa sổ có khả năng phơi lộ cũng cần ghi giới hạn: thời điểm phát hiện có thể muộn hơn thời điểm bí mật bắt đầu bị tiếp cận ngoài phạm vi.
+Potential exposure windows must also note limits: discovery time may be later than when out-of-scope access to the secret began.
 
-### Giảm nguy cơ tái diễn
+### Reducing Recurrence Risk
 
-Tùy nguyên nhân, có thể cần:
+Depending on root cause, measures may include:
 
-- Sửa cơ chế ghi log và xử lý bí mật trong pipeline.
-- Tách principal cho các consumer khác mục đích.
-- Thu hẹp quyền ở đích và quyền truy xuất vault.
-- Giảm phân phối bí mật trực tiếp cho con người.
-- Dùng danh tính hoặc credential ngắn hạn khi phù hợp.
-- Cải thiện kiểm kê consumer và kiểm tra rotation.
-- Bảo vệ đường quản trị, audit và phục hồi.
+- Fixing logging and secret handling in pipelines.
+- Separating principals for consumers with different purposes.
+- Narrowing privileges at targets and vault read permissions.
+- Reducing direct human secret distribution.
+- Using workload identities or short-lived credentials where appropriate.
+- Improving consumer inventory and rotation verification.
+- Protecting management, audit, and recovery paths.
 
-JIT, JEA và vault hỗ trợ giảm rủi ro nhưng không tự sửa một workload bị kiểm soát hoặc một principal có quyền quá rộng.
+JIT, JEA, and vaults help reduce risk but do not automatically fix a compromised workload or an overly privileged principal.
 
-## 17. Những lỗi thường gặp
+## 17. Common Mistakes
 
-| Lỗi | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Chờ có bằng chứng đăng nhập trái phép mới xử lý bí mật đã lộ | Kéo dài khả năng bị sử dụng | Đánh giá khẩn cấp theo phơi lộ và mức tác động |
-| Chỉ đổi giá trị trong vault | Đích có thể vẫn chấp nhận bản cũ | Thay đúng nguồn xác thực và xác minh |
-| Đưa mật khẩu mới qua runner không tin cậy | Bí mật mới có thể lộ ngay | Xử lý đường thực thi và phân phối |
-| Đổi mật khẩu rồi coi mọi phiên đã hết | Đặc quyền có thể tiếp tục | Kiểm tra phiên, token và quyền phát sinh |
-| Không kiểm kê consumer | Gây gián đoạn hoặc giữ đường dùng bản cũ | Điều phối consumer và kiểm tra kết nối mới |
-| Retry đổi liên tục khi timeout | Lệch trạng thái hoặc khóa tài khoản | Giữ trạng thái chưa xác định và đối soát |
-| Khôi phục mật khẩu nghi lộ để giảm lỗi | Mở lại đường rủi ro | Chọn phương án phục hồi phù hợp qua đường tin cậy |
-| Dán bí mật vào ticket điều tra | Tạo thêm bản sao ngoài kiểm soát | Dùng tham chiếu và bằng chứng được bảo vệ |
-| Xóa mọi log chứa bí mật ngay lập tức | Có thể mất bằng chứng | Phối hợp bảo toàn và hạn chế phát tán |
-| Rotation xong là đóng sự cố | Bỏ sót tác động hoặc đường truy cập khác | Tách tiêu chí rotation với quyết định kết thúc sự cố |
+| Waiting for proof of unauthorized login before acting on exposed secret | Prolongs exposure to abuse | Perform emergency assessment based on exposure and impact |
+| Changing only the value in the vault | Target may still accept the old value | Change at the authoritative authentication source and verify |
+| Sending new password through untrusted runner | New secret may re-leak immediately | Remediate execution and distribution paths |
+| Treating password change as ending all sessions | Privileges may persist | Inspect sessions, tokens, and derived permissions |
+| Failing to inventory consumers | Causes outages or leaves paths using old value | Coordinate consumers and test new connections |
+| Continuously retrying changes on timeout | State drift or account lockout | Keep indeterminate state and reconcile |
+| Restoring suspected-compromised password to reduce errors | Reopens risk path | Choose appropriate recovery through a trusted path |
+| Pasting secret into investigation tickets | Creates additional uncontrolled copies | Use references and protected evidence |
+| Immediately deleting all logs containing secrets | May destroy forensic evidence | Coordinate preservation and restrict dissemination |
+| Closing incident once rotation finishes | Misses impact or other access paths | Separate rotation criteria from incident closure decision |
 
-## 18. Bài tập tự đánh giá
+## 18. Self-Assessment Exercise
 
-Một mật khẩu quản trị bị lộ trong log triển khai. Nhóm đổi mật khẩu bằng chính pipeline đó, cập nhật vault và thấy một phiên quản trị đang mở vẫn chạy được. Ứng dụng bắt đầu lỗi ở những kết nối mới. Để khôi phục nhanh, nhóm định đưa mật khẩu cũ trở lại.
+An administrative password was exposed in deployment logs. The team rotates the password using that same pipeline, updates the vault, and sees an open administrative session still running. Applications begin failing on new connections. To recover quickly, the team plans to restore the old password.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao mật khẩu mới có thể vẫn chưa đáng tin?
-2. Phiên đang hoạt động chứng minh điều gì và chưa chứng minh điều gì?
-3. Cần kiểm tra những lớp nào khi ứng dụng lỗi kết nối mới?
-4. Vì sao khôi phục mật khẩu cũ có thể làm mất mục tiêu containment?
-5. Cần bằng chứng nào trước khi đóng mục rotation?
-6. Những vấn đề nào có thể còn khiến sự cố tiếp tục mở?
+1. Why might the new password still be untrusted?
+2. What does the active session prove, and what does it not prove?
+3. What layers must be checked when applications fail new connections?
+4. Why might restoring the old password defeat containment objectives?
+5. What evidence is needed before closing the rotation item?
+6. What issues might keep the incident open?
 
-### Gợi ý phân tích
+### Analysis Hints
 
-**Đường thực hiện:** pipeline có thể vẫn ghi bí mật hoặc không còn đáng tin. Cần xử lý nguồn phát tán và môi trường trước khi coi mật khẩu mới đã được bảo vệ.
+**Execution path:** the pipeline may still log secrets or remain untrusted. Remediate the dissemination source and environment before considering the new password protected.
 
-**Phiên:** chỉ chứng minh phiên hiện hữu còn hoạt động theo cơ chế đích. Chưa chứng minh credential mới dùng được hoặc mọi phiên cũ đã bị thu hồi.
+**Sessions:** proves only that the existing session remains active under target behavior. Does not prove the new credential works or that all old sessions were revoked.
 
-**Ứng dụng:** kiểm tra đúng principal, nguồn xác thực, phiên bản, phân phối, cache, endpoint và tác vụ. Không mặc định lỗi là thiếu quyền rồi cấp admin rộng hơn.
+**Applications:** check exact principal, authentication source, version, distribution, caches, endpoints, and operations. Do not assume errors mean missing permissions and grant broader admin rights.
 
-**Khôi phục:** mật khẩu cũ đã không còn tin cậy; dùng lại có thể làm người giữ bản sao truy cập trở lại. Cần phương án tiến tới trạng thái mới đã xác minh.
+**Recovery:** the old password is no longer trusted; reusing it can let anyone holding a copy regain access. Move forward to a verified new state.
 
-**Đóng rotation:** cần xác nhận credential mới, consumer, bản cũ, phiên và bằng chứng theo phạm vi.
+**Closing rotation:** requires confirming new credential, consumers, old value, sessions, and evidence within scope.
 
-**Đóng sự cố:** còn phải xét đường truy cập phát sinh, hành động tại đích, dữ liệu bị ảnh hưởng, nguồn lộ và những phần chưa điều tra đủ.
+**Closing incident:** must still assess derived access paths, actions at target, affected data, exposure source, and under-investigated areas.
 
-## 19. Những điểm cần ghi nhớ
+## 19. Key Takeaways
 
-- Rotation khi nghi lộ là một phần của containment, không chỉ là thay giá trị mật khẩu.
-- Phải xác định đúng principal, nguồn xác thực, consumer và những đường truy cập còn hiệu lực.
-- Mật khẩu mới cần được tạo, áp dụng và phân phối qua đường tin cậy.
-- Vault, đích và consumer có trạng thái khác nhau; kết quả chưa rõ phải được đối soát.
-- Đổi mật khẩu không tự thu hồi mọi phiên, token, khóa hoặc quyền được tạo trước đó.
-- Không mặc định phục hồi bằng bí mật đã bị nghi lộ; phương án duy trì dịch vụ phải xét mục tiêu an toàn.
-- Chỉ kết luận theo phần đã xác minh và tách hoàn tất rotation khỏi kết thúc toàn bộ sự cố.
+- Rotation on suspected compromise is part of containment, not merely changing a password value.
+- Identify the exact principal, authentication source, consumers, and still-valid access paths.
+- New passwords must be generated, applied, and distributed over trusted paths.
+- Vault, target, and consumers have distinct states; ambiguous outcomes must be reconciled.
+- Changing a password does not automatically revoke prior sessions, tokens, keys, or grants.
+- Do not default to recovering with a suspected-compromised secret; continuity plans must consider security objectives.
+- Conclude only based on verified portions and separate rotation completion from closing the entire incident.

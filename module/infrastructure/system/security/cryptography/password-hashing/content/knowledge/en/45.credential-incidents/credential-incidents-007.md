@@ -1,234 +1,233 @@
-# Thông báo người dùng khi xảy ra sự cố credential
+# Notifying users during a credential incident
 
-Khi thông tin xác thực có nguy cơ bị lộ, người dùng cần được thông báo đủ sớm để tự bảo vệ tài khoản và nhận biết những hoạt động bất thường. Một thông báo tốt giúp người nhận hiểu điều gì đã xảy ra, tài khoản hoặc dữ liệu nào có thể bị ảnh hưởng, họ cần làm gì và nơi nào là kênh hỗ trợ chính thức. Thông báo thiếu căn cứ có thể gây hoang mang; thông báo quá muộn có thể khiến kẻ tấn công tiếp tục sử dụng mật khẩu, session hoặc token đã đánh cắp.
+When credentials are at risk of exposure, users must be notified promptly enough to protect their accounts and spot anomalous activity. A good notification helps recipients understand what happened, which accounts or data may be affected, what actions they need to take, and where official support channels are located. Unsubstantiated notifications can cause unnecessary panic; overly delayed notifications allow attackers to keep using stolen passwords, sessions, or tokens.
 
-Trong hệ thống password hashing, cần giải thích chính xác loại dữ liệu bị ảnh hưởng. Password hash là kết quả của hàm băm mật khẩu có salt và chi phí tính toán; đó không phải mật khẩu có thể giải mã trực tiếp như dữ liệu mã hóa. Tuy nhiên, nếu hash bị lấy cắp, kẻ tấn công có thể thử đoán mật khẩu ngoại tuyến. Vì vậy, không nên khẳng định rằng mật khẩu chắc chắn an toàn chỉ vì hệ thống lưu hash. Mức độ rủi ro phụ thuộc thuật toán, tham số, salt, pepper nếu có, độ mạnh của mật khẩu và bằng chứng điều tra.
+In password hashing systems, explain the affected data type accurately. A password hash is the result of a salted, computationally expensive password hashing function; it is not a password that can be directly decrypted like encrypted data. However, if hashes are stolen, attackers can try guessing passwords offline. Therefore, never claim passwords are guaranteed safe merely because the system stores hashes. Risk depends on the algorithm, parameters, salts, peppers if used, password strength, and investigative evidence.
 
-## 1. Xác định ai cần được thông báo và vì sao
+## 1. Identifying who needs to be notified and why
 
-Trước khi soạn thông điệp, nhóm ứng phó sự cố cần thống nhất những gì đã được xác minh, điều gì vẫn chưa rõ và nhóm người dùng nào có khả năng bị ảnh hưởng. Không gửi cùng một nội dung cho tất cả mọi người nếu phạm vi và hành động cần thiết khác nhau.
+Before drafting messages, the incident response team must agree on what is verified, what remains unclear, and which user groups may be affected. Never send identical content to everyone if scope and required actions differ.
 
-| Đối tượng | Khi nào cần thông báo | Nội dung trọng tâm |
+| Audience | When to notify | Key focus |
 |---|---|---|
-| Người dùng có tài khoản bị ảnh hưởng | Có bằng chứng hoặc nguy cơ đáng tin cậy tài khoản, mật khẩu, hash, session hoặc token của họ liên quan sự cố | Loại thông tin bị ảnh hưởng, hành động cần thực hiện, thời điểm và hỗ trợ |
-| Người dùng có thể bị ảnh hưởng gián tiếp | Sự cố liên quan một nhóm tài khoản, hệ thống dùng chung hoặc thông tin có thể được tái sử dụng | Phạm vi đã xác định, dấu hiệu cần kiểm tra và cách bảo vệ tài khoản |
-| Quản trị viên và chủ sở hữu tổ chức | Tài khoản thành viên hoặc hệ thống quản trị thuộc tổ chức bị ảnh hưởng | Phạm vi tổ chức, hành động quản trị, đầu mối phối hợp và cập nhật tiếp theo |
-| Bộ phận hỗ trợ khách hàng | Trước hoặc cùng thời điểm gửi thông báo ra ngoài | Kịch bản trả lời, câu hỏi thường gặp, quy trình xác minh và đường chuyển cấp |
-| Người dùng nói chung | Sự cố ảnh hưởng diện rộng hoặc cần cảnh báo về hành vi giả mạo đang diễn ra | Thông tin chung, kênh chính thức và cách nhận biết thông báo thật |
+| Users with affected accounts | Credible evidence or risk that their account, password, hash, session, or token is involved in the incident | Type of data affected, required actions, timing, and support |
+| Users who may be indirectly affected | Incident involves a cohort, shared system, or reusable information | Confirmed scope, signs to inspect, and how to protect accounts |
+| Organization administrators and owners | Member accounts or administrative systems belonging to an affected organization | Organizational scope, admin actions, coordination point, and next updates |
+| General support team | Before or simultaneously with external user notifications | Response scripts, FAQs, verification procedures, and escalation paths |
+| General users | Widespread incident or need to warn about ongoing impersonation | General information, official channels, and how to recognize genuine notices |
 
-Phân biệt ba trạng thái trong quá trình điều tra:
+Distinguish three states during an investigation:
 
-- **Đã xác nhận:** có bằng chứng đủ tin cậy về loại dữ liệu, hệ thống hoặc tài khoản bị ảnh hưởng.
-- **Đang điều tra:** có tín hiệu đáng tin cậy nhưng chưa xác định được đầy đủ phạm vi hoặc nguyên nhân.
-- **Chưa có bằng chứng:** hiện chưa tìm thấy dấu hiệu ảnh hưởng trong phạm vi đã kiểm tra. Trạng thái này không đồng nghĩa chứng minh rằng sự cố không thể xảy ra.
+- **Confirmed:** sufficiently reliable evidence regarding the affected data types, systems, or accounts.
+- **Investigating:** credible signals exist, though full scope or root cause is not yet determined.
+- **No evidence found:** no signs of impact found within the inspected scope so far. This status does not prove an incident could not have occurred.
 
-Thông điệp phải dùng đúng trạng thái tương ứng. Nếu chưa biết dữ liệu nào bị truy cập, hãy nói rõ phạm vi đang được điều tra và cam kết thời điểm cập nhật tiếp theo khi đã xác định được. Không suy đoán số lượng người bị ảnh hưởng hoặc tuyên bố dữ liệu không bị lấy cắp khi chưa có bằng chứng.
+Messages must use the matching status accurately. If you do not yet know which data was accessed, explicitly state that scope is under investigation and commit to when the next update will arrive once determined. Never guess affected user counts or claim data was not stolen without supporting evidence.
 
-## 2. Phân loại sự cố để chọn hành động phù hợp
+## 2. Classifying the incident to select appropriate actions
 
-Thông báo cần gắn với loại credential thực sự có rủi ro. Mật khẩu, password hash, session cookie, access token và refresh token không có cùng cách xử lý.
+Notifications must correspond to the credentials actually at risk. Passwords, password hashes, session cookies, access tokens, and refresh tokens do not share the same remediation.
 
-| Loại sự cố | Điều cần giải thích | Hành động người dùng có thể cần thực hiện |
+| Incident type | What to explain | Actions users may need to take |
 |---|---|---|
-| Mật khẩu rõ hoặc nguồn nhập mật khẩu bị lộ | Mật khẩu có thể bị người khác biết và dùng trực tiếp | Đổi mật khẩu ngay qua trang hoặc ứng dụng chính thức; đổi ở dịch vụ khác nếu đã tái sử dụng cùng mật khẩu |
-| Cơ sở dữ liệu password hash bị truy cập | Hash có thể bị dùng để đoán mật khẩu ngoại tuyến; rủi ro tùy cấu hình KDF và mật khẩu | Đổi mật khẩu nếu đánh giá rủi ro yêu cầu; chọn mật khẩu mới, riêng biệt; theo dõi đăng nhập bất thường |
-| Session cookie hoặc access token bị lộ | Người khác có thể sử dụng phiên đã đăng nhập mà không cần biết mật khẩu | Đăng xuất các thiết bị/phiên khác hoặc chờ hệ thống thu hồi toàn bộ phiên; xác thực lại qua kênh chính thức |
-| Refresh token bị lộ | Token có thể được dùng để cấp access token mới | Thu hồi token family; người dùng đăng nhập lại và kiểm tra thiết bị đang hoạt động |
-| Tài khoản có dấu hiệu bị chiếm quyền | Kẻ tấn công có thể đã thay đổi cài đặt, thông tin khôi phục hoặc yếu tố xác thực | Kiểm tra thông tin tài khoản, MFA, email/số điện thoại khôi phục, thiết bị và hoạt động gần đây |
-| API key hoặc token tích hợp bị lộ | Ứng dụng hoặc bên thứ ba có thể truy cập tài nguyên bằng quyền đã cấp | Chủ sở hữu tích hợp tạo key mới theo hướng dẫn, cập nhật ứng dụng và thu hồi key cũ |
+| Plaintext passwords or password entry source exposed | Passwords may be known by others and used directly | Change password immediately via official site or app; change on other services if the same password was reused |
+| Password hash database accessed | Hashes may be used for offline password guessing; risk depends on KDF config and passwords | Change password if risk assessment requires; pick a new, unique password; monitor for anomalous logins |
+| Session cookies or access tokens exposed | Others may use an already signed-in session without knowing the password | Sign out other devices/sessions or wait for system-wide revocation; re-authenticate via official channel |
+| Refresh tokens exposed | Tokens may be used to mint new access tokens | Revoke token families; users sign in again and inspect active devices |
+| Signs of account takeover | Attackers may have altered settings, recovery info, or authentication factors | Audit account details, MFA, recovery email/phone, devices, and recent activity |
+| API keys or integration tokens exposed | Applications or third parties may access resources under granted scopes | Integration owners generate new keys per instructions, update apps, and revoke old keys |
 
-Không yêu cầu tất cả người dùng đổi mật khẩu trong mọi tình huống. Ví dụ, nếu chỉ có session token bị lộ và hệ thống đã thu hồi token, hành động quan trọng có thể là đăng nhập lại và kiểm tra hoạt động. Ngược lại, nếu password hash bị lộ, việc chỉ thu hồi session không xử lý nguy cơ đoán mật khẩu ngoại tuyến.
+Do not ask all users to change passwords in every scenario. For instance, if only session tokens were exposed and the system revoked them, the key action may be signing in again and checking activity. Conversely, if password hashes were exposed, revoking sessions alone does not address offline password guessing risk.
 
-Khi cần đổi mật khẩu, giải thích lý do ở mức người dùng hiểu được. Nếu hash bị lộ, có thể nói rằng kẻ tấn công có thể thử đoán mật khẩu từ dữ liệu hash đã lấy được. Không cần đưa tham số nội bộ, cấu trúc cơ sở dữ liệu, tên bảng hoặc chi tiết có thể giúp kẻ tấn công nhắm mục tiêu vào hệ thống.
+When password changes are required, explain why in terms users can understand. If hashes were exposed, you can explain that attackers might try guessing passwords from stolen hash data. There is no need to expose internal parameters, database structures, table names, or details that could help attackers target the system.
 
-## 3. Chuẩn bị thông tin đã xác minh trước khi gửi
+## 3. Preparing verified facts before sending
 
-Trước khi phát hành, người phụ trách sự cố nên có một bản tóm tắt sự kiện đã được nhóm kỹ thuật và chủ sở hữu truyền thông xác nhận. Tối thiểu cần trả lời:
+Before publishing, the incident owner should have an event summary confirmed by technical and communications owners. At minimum, answer:
 
-1. Sự cố được phát hiện khi nào và khoảng thời gian có thể bị ảnh hưởng là bao lâu?
-2. Hệ thống, loại thông tin xác thực và nhóm tài khoản nào liên quan?
-3. Dữ liệu nào đã được xác nhận bị truy cập, dữ liệu nào mới chỉ có nguy cơ?
-4. Hành động kỹ thuật nào đã hoàn thành, ví dụ thu hồi session, khóa token, cô lập hệ thống hoặc buộc đặt lại mật khẩu?
-5. Người dùng cần làm gì ngay bây giờ và việc nào đã được hệ thống tự thực hiện?
-6. Người dùng có thể liên hệ ở đâu và khi nào sẽ nhận được cập nhật tiếp theo?
+1. When was the incident detected and how long could the potential exposure window be?
+2. Which systems, credential types, and account cohorts are involved?
+3. Which data is confirmed accessed versus merely at risk?
+4. Which technical actions are complete, such as revoking sessions, locking tokens, isolating systems, or forcing password resets?
+5. What must users do right now, and what has the system already handled automatically?
+6. Where can users reach support and when will they receive the next update?
 
-Ghi rõ mốc thời gian và múi giờ. Nếu chưa xác định được thời điểm bắt đầu, không tự tạo một khoảng thời gian chính xác; hãy mô tả giới hạn của dữ liệu điều tra. Tránh dùng các từ như “mọi dữ liệu”, “toàn bộ mật khẩu” hoặc “không có rủi ro” nếu bằng chứng không hỗ trợ kết luận đó.
+Specify timestamps and timezones. If the start time has not been established, do not fabricate a precise time range; describe the limitations of the investigative data. Avoid absolute phrases like "all data," "every password," or "zero risk" unless evidence supports them.
 
-Nội dung nên được rà soát bởi người phụ trách ứng phó sự cố, bảo mật, quyền riêng tư/pháp chế và truyền thông theo quy trình của tổ chức. Nghĩa vụ thông báo, thời hạn và cơ quan cần liên hệ phụ thuộc luật áp dụng, loại dữ liệu, vị trí người dùng và vai trò của tổ chức. Không lấy một mẫu thông báo chung làm căn cứ kết luận về nghĩa vụ pháp lý; cần chuyển người có trách nhiệm đánh giá yêu cầu cụ thể.
+Content should be reviewed by incident response, security, privacy/legal, and communications owners per organizational policy. Notification obligations, deadlines, and regulators to contact depend on applicable laws, data types, user locations, and organizational roles. Never use a generic notification template to draw conclusions on legal obligations; route to accountable reviewers for specific requirements.
 
-## 4. Cấu trúc một thông báo rõ ràng
+## 4. Structure of a clear notification
 
-Một thông báo gửi người dùng thường nên có các phần sau, theo thứ tự ưu tiên:
+A user notification should typically include the following sections, in priority order:
 
-- **Tiêu đề trực tiếp:** nêu rằng đây là thông báo bảo mật hoặc sự cố tài khoản, tránh tiêu đề mơ hồ khiến người dùng bỏ qua.
-- **Điều đã xảy ra:** mô tả ngắn gọn sự kiện bằng ngôn ngữ dễ hiểu và ghi thời điểm phát hiện.
-- **Thông tin có thể bị ảnh hưởng:** nêu đúng loại dữ liệu và phân biệt điều đã xác nhận với điều đang điều tra.
-- **Ảnh hưởng có thể có:** giải thích kịch bản thực tế như thử đoán mật khẩu, sử dụng session hoặc truy cập tài khoản.
-- **Hành động đã thực hiện:** cho biết tổ chức đã thu hồi session, vô hiệu hóa token, chặn truy cập hoặc triển khai biện pháp nào.
-- **Việc người dùng cần làm:** đưa ra hành động cụ thể, thứ tự ưu tiên và đường dẫn chính thức.
-- **Hỗ trợ và cập nhật:** cung cấp kênh liên hệ, mã sự cố nếu có và thời điểm dự kiến cập nhật.
+- **Direct subject line:** state that this is a security notice or account incident, avoiding vague subjects users might ignore.
+- **What happened:** briefly describe the event in plain language and state when it was detected.
+- **Information potentially affected:** state the exact data types and separate confirmed facts from ongoing investigation.
+- **Potential impact:** explain realistic scenarios such as password guessing, session misuse, or account access.
+- **Actions already taken:** state whether the organization revoked sessions, disabled tokens, blocked access, or deployed other controls.
+- **What users need to do:** provide specific, prioritized actions and official URLs.
+- **Support and updates:** provide contact channels, an incident reference ID if applicable, and expected update timing.
 
-Đặt hành động khẩn cấp ở gần đầu thông báo. Người đọc có thể chỉ xem vài dòng đầu trên điện thoại, vì vậy không nên chôn yêu cầu đổi mật khẩu hoặc kiểm tra tài khoản ở cuối một đoạn dài.
+Place urgent actions near the top of the notice. Readers may only view the first few lines on mobile screens, so do not bury password-change or account-review instructions at the bottom of a long paragraph.
 
-## 5. Thời điểm và kênh thông báo
+## 5. Notification timing and channels
 
-Thời điểm gửi phụ thuộc vào mức độ rủi ro, độ tin cậy của thông tin và nghĩa vụ áp dụng. Khi người dùng có thể ngăn thiệt hại bằng một hành động ngay lập tức, việc thông báo cần được ưu tiên sau khi đã xác định đủ thông tin tối thiểu để hướng dẫn đúng. Nếu điều tra còn tiếp tục, có thể gửi thông báo ban đầu nêu rõ những gì đã biết và bổ sung thông tin sau.
+Sending timing depends on risk level, information confidence, and applicable obligations. When users can prevent harm via immediate action, prioritize notifying once minimum verified details exist to give accurate instructions. If investigation continues, an initial notice can state what is known and promise follow-up details later.
 
-| Kênh | Khi phù hợp | Lưu ý vận hành |
+| Channel | When appropriate | Operational notes |
 |---|---|---|
-| Email đã xác minh | Cần gửi thông tin chi tiết và hướng dẫn cho từng tài khoản | Không đặt bí mật hoặc token trong email; dùng liên kết tới tên miền chính thức |
-| Thông báo trong ứng dụng | Người dùng có thể xem khi đăng nhập hoặc mở ứng dụng | Hiển thị cả với người chưa đăng nhập nếu cần hướng dẫn khôi phục; bảo đảm không phụ thuộc session đang bị thu hồi |
-| Trang trạng thái chính thức | Sự cố ảnh hưởng nhiều người hoặc làm gián đoạn dịch vụ | Cập nhật diễn biến và tình trạng khắc phục; không công bố dữ liệu cá nhân |
-| SMS hoặc cuộc gọi | Cần cảnh báo khẩn và người dùng đã đăng ký kênh này | Nội dung ngắn, không yêu cầu đọc mã OTP hoặc cung cấp mật khẩu |
-| Cổng quản trị tổ chức | Tổ chức có quản trị viên cần xử lý tài khoản thành viên | Cung cấp phạm vi tổ chức và hành động quản trị có thể thực hiện |
+| Verified email | Detailed per-account notices and instructions needed | Never put secrets or tokens in emails; link only to official domains |
+| In-app notification | Users can view upon login or opening the app | Display even to signed-out users if recovery instructions are needed; ensure it does not rely on revoked sessions |
+| Official status page | Incident affects many users or disrupts service | Update progress and remediation status; never publish personal data |
+| SMS or phone call | Urgent alert needed and users opted into this channel | Keep short; never ask users to read back OTPs or provide passwords |
+| Organization admin portal | Organization has admins managing member accounts | Provide organizational scope and available admin actions |
 
-Kênh gửi phải được chọn dựa trên thông tin liên hệ đáng tin cậy đã có trước sự cố. Nếu email chính của tài khoản có thể đã bị chiếm quyền, không dùng duy nhất email đó để hướng dẫn khôi phục; cần phương thức xác minh thay thế theo quy trình an toàn.
+Select channels using reliable contact details established prior to the incident. If an account's primary email may be compromised, do not use that email alone for recovery instructions; use alternative verification methods per secure procedures.
 
-Thông báo qua nhiều kênh cần nhất quán về sự kiện, phạm vi, hành động và thời gian. Email có thể chứa giải thích đầy đủ, còn SMS chỉ nên hướng dẫn người dùng mở ứng dụng hoặc trang web chính thức để đọc chi tiết. Không gửi đường dẫn rút gọn hoặc tên miền gần giống tên miền thật.
+Multi-channel notices must remain consistent regarding facts, scope, actions, and timing. Emails may contain full explanations, while SMS should simply direct users to open the official app or website for details. Never send shortened links or lookalike domains.
 
-## 6. Bảo vệ người dùng khỏi thông báo giả mạo
+## 6. Protecting users from spoofed notifications
 
-Sự cố credential thường kéo theo nguy cơ phishing. Kẻ tấn công có thể giả danh đội bảo mật để gửi email yêu cầu “xác minh lại mật khẩu”, cung cấp OTP hoặc mở tệp đính kèm. Vì vậy, thông báo chính thức cần chỉ rõ cách xác minh nguồn gửi.
+Credential incidents often trigger follow-on phishing risks. Attackers may impersonate security teams by sending emails asking users to "re-verify passwords," supply OTPs, or open attachments. Official notices should clearly explain how to verify sender authenticity.
 
-Các nguyên tắc cần áp dụng:
+Principles to enforce:
 
-- Không bao giờ yêu cầu người dùng trả lời email bằng mật khẩu, OTP, recovery code hoặc bearer token.
-- Không yêu cầu người dùng gửi password hash, cookie, ảnh chụp màn hình có chứa mã bí mật hoặc tệp cấu hình xác thực.
-- Dùng tên miền và ứng dụng chính thức đã được công bố; hướng dẫn người dùng tự nhập địa chỉ trang web nếu họ không chắc liên kết có đáng tin cậy.
-- Không đính kèm tệp thực thi, macro hoặc công cụ “quét thiết bị” trong thông báo sự cố.
-- Nêu rõ nhân viên hỗ trợ sẽ không hỏi mật khẩu hoặc mã xác thực dùng một lần.
-- Cung cấp cách báo cáo email/tin nhắn giả mạo qua kênh hỗ trợ đã xác minh.
+- Never ask users to reply to emails with passwords, OTPs, recovery codes, or bearer tokens.
+- Never ask users to send password hashes, cookies, screenshots containing secrets, or authentication config files.
+- Use published official domains and apps; instruct users to type the site address manually if they doubt whether a link is trustworthy.
+- Never attach executables, macros, or "device scanner" tools to incident notices.
+- State explicitly that support staff will never ask for passwords or one-time authentication codes.
+- Provide a way to report suspected phishing emails/messages through verified support channels.
 
-Nếu gửi liên kết đặt lại mật khẩu, liên kết phải dùng HTTPS trên đúng tên miền, có thời hạn ngắn, dùng một lần và được bảo vệ khỏi việc lộ qua log hoặc referrer. Không đưa mật khẩu mới vào URL. Hệ thống nên hiển thị trang xác nhận chính thức trước khi người dùng nhập thông tin mới.
+If sending a password reset link, the link must use HTTPS on the official domain, have a short lifetime, be single-use, and be protected against leaks via logs or referrers. Never place new passwords in URLs. Systems should display an official confirmation page before users submit new credentials.
 
-## 7. Hướng dẫn người dùng thực hiện hành động
+## 7. Guiding users to take action
 
-Hướng dẫn nên dùng động từ cụ thể, theo thứ tự dễ thực hiện. Tùy loại sự cố, có thể yêu cầu:
+Instructions should use concrete action verbs in an easy-to-follow order. Depending on the incident, request:
 
-1. Mở ứng dụng hoặc tự nhập địa chỉ trang web chính thức.
-2. Đổi mật khẩu nếu thông báo yêu cầu; chọn mật khẩu dài, khó đoán và chỉ dùng cho tài khoản này. Trình quản lý mật khẩu có thể giúp tạo và lưu mật khẩu riêng biệt.
-3. Nếu đã dùng cùng mật khẩu ở dịch vụ khác, đổi mật khẩu tại những dịch vụ đó qua trang chính thức của từng dịch vụ.
-4. Bật MFA nếu chưa bật; ưu tiên phương thức chống phishing khi hệ thống hỗ trợ.
-5. Kiểm tra danh sách thiết bị, session và hoạt động đăng nhập gần đây; báo cáo hoạt động không nhận ra.
-6. Xác nhận email/số điện thoại khôi phục vẫn thuộc quyền kiểm soát của mình; kiểm tra MFA và recovery code.
-7. Nếu đã nhận thông báo thu hồi session, đăng nhập lại qua ứng dụng chính thức và không dùng cookie hoặc liên kết cũ.
+1. Open the official app or manually type the official website address.
+2. Change your password if requested; choose a long, unpredictable password unique to this account. A password manager can help generate and store unique passwords.
+3. If you reused the same password on other services, change it on those services via each service's official site.
+4. Enable MFA if not already enabled; prefer phishing-resistant methods where supported.
+5. Inspect connected devices, sessions, and recent login activity; report unrecognized activity.
+6. Confirm recovery email/phone remain under your control; review MFA and recovery codes.
+7. If notified of session revocation, sign in again via the official app and do not use old cookies or links.
 
-Không yêu cầu người dùng đổi mật khẩu bằng cách gửi mật khẩu mới cho bộ phận hỗ trợ. Nhân viên hỗ trợ cũng không nên đặt hoặc biết mật khẩu của người dùng. Với tài khoản bị khóa hoặc mất quyền truy cập, dùng quy trình xác minh danh tính và khôi phục tài khoản đã được phê duyệt.
+Never ask users to change passwords by sending a new password to support. Support personnel should not set or know user passwords either. For locked accounts or lost access, use approved identity verification and account recovery procedures.
 
-## 8. Mẫu thông báo theo tình huống
+## 8. Notification templates by scenario
 
-Các mẫu dưới đây là khung nội dung. Thay phần trong ngoặc vuông bằng thông tin đã xác minh và loại bỏ câu không phù hợp. Không gửi mẫu có placeholder chưa được điền.
+The templates below are structural outlines. Replace bracketed placeholders with verified facts and remove inapplicable sentences. Never send templates with unfilled placeholders.
 
-### Mẫu A: Password hash có thể đã bị truy cập
+### Template A: Password hashes may have been accessed
 
 ```text
-Tiêu đề: Thông báo bảo mật về tài khoản của bạn
+Subject: Security notice regarding your account
 
-Chúng tôi phát hiện một sự cố bảo mật liên quan đến hệ thống lưu trữ
-thông tin tài khoản vào [thời điểm phát hiện, múi giờ]. Qua điều tra
-hiện tại, dữ liệu password hash của một nhóm tài khoản có thể đã bị
-truy cập. Chúng tôi chưa có bằng chứng cho thấy mật khẩu rõ đã bị lấy
-đi, nhưng dữ liệu hash có thể bị dùng để thử đoán mật khẩu ngoại tuyến.
+We detected a security incident involving an account storage system
+at [detection time, timezone]. Based on our current investigation,
+password hash data for a group of accounts may have been accessed.
+We have no evidence that plaintext passwords were taken, though
+hash data could be used for offline password guessing attempts.
 
-Tài khoản của bạn nằm trong nhóm có thể bị ảnh hưởng. Chúng tôi đã
-[biện pháp đã xác nhận]. Để bảo vệ tài khoản, vui lòng đổi mật khẩu
-qua [tên miền/ứng dụng chính thức] và bật MFA nếu chưa bật.
+Your account is within the potentially affected group. We have
+[confirmed actions taken]. To protect your account, please change
+your password via [official domain/app] and enable MFA if not enabled.
 
-Nếu bạn đã sử dụng mật khẩu này ở dịch vụ khác, hãy đổi mật khẩu ở
-các dịch vụ đó bằng trang chính thức của từng dịch vụ. Không gửi mật
-khẩu hoặc mã xác thực cho bất kỳ ai, kể cả người tự xưng là nhân viên
-hỗ trợ.
+If you have used this password on other services, change it on those
+services using each service's official site. Never share your password
+or authentication codes with anyone, including someone claiming to be
+support staff.
 
-Thông tin cập nhật: [trang trạng thái hoặc kênh chính thức].
-Hỗ trợ: [kênh liên hệ đã xác minh].
-Chúng tôi sẽ cập nhật tiếp vào [thời điểm dự kiến hoặc điều kiện cập nhật].
+Updates: [official status page or channel].
+Support: [verified contact channel].
+We will provide our next update by [expected time or update trigger].
 ```
 
-Chỉ dùng câu “tài khoản của bạn nằm trong nhóm” nếu hệ thống thực sự xác định được tài khoản đó thuộc phạm vi ảnh hưởng. Nếu chỉ có nguy cơ ở cấp hệ thống mà chưa xác định từng tài khoản, phải nói rõ đây là thông báo phòng ngừa và giải thích tiêu chí chọn người nhận.
+Only include "Your account is within the potentially affected group" if the system genuinely confirmed that account is in scope. If risk is only system-level without per-account confirmation, clearly state it is a precautionary notice and explain the recipient selection criteria.
 
-### Mẫu B: Session hoặc refresh token có thể đã bị lộ
+### Template B: Sessions or refresh tokens may have been exposed
 
 ```text
-Tiêu đề: Chúng tôi đã đăng xuất các phiên của tài khoản bạn
+Subject: We signed out active sessions on your account
 
-Chúng tôi phát hiện dấu hiệu cho thấy một số thông tin phiên đăng nhập
-có thể đã bị truy cập trái phép. Để ngăn việc tiếp tục sử dụng các
-thông tin này, chúng tôi đã thu hồi [phạm vi session/token đã xác nhận].
+We detected indicators that certain login session details may have
+been accessed without authorization. To prevent continued use of this
+information, we have revoked [confirmed session/token scope].
 
-Bạn sẽ cần đăng nhập lại trên các thiết bị. Sau khi đăng nhập, vui lòng
-kiểm tra hoạt động gần đây, thiết bị đang kết nối và thông tin khôi phục.
-Nếu thấy hoạt động không nhận ra, hãy liên hệ với chúng tôi qua
-[kênh hỗ trợ chính thức].
+You will need to sign in again on your devices. After signing in,
+please check recent activity, connected devices, and recovery details.
+If you spot unrecognized activity, contact us via
+[official support channel].
 
-Chúng tôi không yêu cầu bạn gửi mật khẩu, OTP hoặc mã khôi phục qua
-email hay tin nhắn.
+We will never ask you to send passwords, OTPs, or recovery codes over
+email or messages.
 ```
 
-### Mẫu C: Đang điều tra, chưa xác định phạm vi
+### Template C: Under investigation, scope not yet determined
 
 ```text
-Tiêu đề: Cập nhật về việc điều tra sự cố bảo mật
+Subject: Update on security incident investigation
 
-Chúng tôi đang điều tra hoạt động bất thường liên quan đến [hệ thống
-hoặc chức năng đã xác minh]. Hiện tại, chúng tôi chưa xác định đầy đủ
-loại dữ liệu và số tài khoản có thể bị ảnh hưởng.
+We are investigating anomalous activity involving [verified system
+or feature]. Currently, we have not yet fully determined the exact
+data types or number of accounts that may be affected.
 
-Chúng tôi đã [biện pháp đã thực hiện] và đang kiểm tra thêm. Trong
-thời gian này, hãy truy cập tài khoản qua ứng dụng hoặc tên miền
-chính thức. Không cung cấp mật khẩu, OTP hoặc mã khôi phục cho bất kỳ ai.
+We have [actions already taken] and are continuing our review.
+Meanwhile, access your account only via the official app or domain.
+Do not share passwords, OTPs, or recovery codes with anyone.
 
-Chúng tôi sẽ cập nhật khi có thông tin đã được xác minh tại
-[kênh chính thức]. Nếu nhận thấy hoạt động bất thường, hãy liên hệ
-[kênh hỗ trợ].
+We will provide verified updates at [official channel]. If you notice
+suspicious activity, contact [support channel].
 ```
 
-Mẫu C không được dùng để trì hoãn hành động bảo vệ đã rõ ràng. Nếu đã có bằng chứng token đang bị lạm dụng, phải thực hiện thu hồi và hướng dẫn người dùng tương ứng ngay cả khi nguyên nhân ban đầu vẫn đang được điều tra.
+Template C must not be used to delay obvious protective actions. If evidence already shows tokens are being abused, execute revocations and instruct users accordingly even while root cause investigation continues.
 
-## 9. Chuẩn bị hỗ trợ khách hàng và câu trả lời thường gặp
+## 9. Preparing customer support and FAQs
 
-Đội hỗ trợ cần nhận thông tin trước hoặc đồng thời với thông báo người dùng để tránh trả lời trái ngược. Bộ tài liệu hỗ trợ nên có bản tóm tắt sự cố, nhóm người dùng liên quan, câu trả lời đã được duyệt, quy trình xác minh danh tính, cách chuyển cấp và những thông tin tuyệt đối không được yêu cầu.
+Support teams must receive briefings before or alongside user notifications to prevent contradictory answers. Support kits should cover the incident summary, affected user groups, approved responses, identity verification procedures, escalation paths, and items that must never be requested.
 
-| Câu hỏi của người dùng | Cách trả lời nên có |
+| User question | Recommended response approach |
 |---|---|
-| Mật khẩu của tôi có bị lộ không? | Nêu chính xác trạng thái: mật khẩu rõ, password hash hay chưa xác định; giải thích hash có thể bị thử đoán ngoại tuyến nếu phù hợp |
-| Vì sao tôi phải đổi mật khẩu? | Giải thích hành động dựa trên loại dữ liệu và mức rủi ro; không nói rằng mật khẩu đã bị giải mã nếu chưa có bằng chứng |
-| Vì sao tôi bị đăng xuất? | Cho biết session hoặc token đã bị thu hồi để ngăn truy cập tiếp diễn; hướng dẫn đăng nhập lại chính thức |
-| Tôi có cần đổi mật khẩu ở nơi khác không? | Chỉ khuyên đổi ở dịch vụ khác nếu đã tái sử dụng cùng mật khẩu; không yêu cầu cung cấp danh sách dịch vụ hoặc mật khẩu |
-| Tôi có thể gửi mã OTP cho hỗ trợ không? | Khẳng định nhân viên không cần và không được yêu cầu OTP, mật khẩu hoặc recovery code |
-| Khi nào có thêm thông tin? | Đưa ra thời điểm cập nhật dự kiến hoặc điều kiện sẽ phát hành cập nhật tiếp theo |
+| Was my password exposed? | State exact status: plaintext password, password hash, or undetermined; explain hashes can be guessed offline if applicable |
+| Why do I have to change my password? | Explain the action based on data type and risk level; do not claim passwords were decrypted without evidence |
+| Why was I logged out? | Explain sessions or tokens were revoked to prevent ongoing access; guide official re-login |
+| Do I need to change passwords elsewhere? | Advise changing on other services only if the same password was reused; never ask for service lists or passwords |
+| Can I send my OTP code to support? | Reiterate that staff do not need and must never request OTPs, passwords, or recovery codes |
+| When will more information be available? | Give an expected update time or the trigger for releasing the next update |
 
-Nếu người dùng báo mất quyền kiểm soát email hoặc số điện thoại khôi phục, chuyển sang quy trình khôi phục tài khoản có xác minh bổ sung. Không xác nhận thông tin nhạy cảm về tài khoản cho người chưa được xác thực. Không hứa bồi thường, kết luận pháp lý hoặc phạm vi thiệt hại nếu người trả lời không có thẩm quyền và dữ liệu xác nhận.
+If a user reports losing control of their recovery email or phone number, route to an account recovery workflow with additional verification. Never confirm sensitive account details to an unauthenticated caller. Never promise compensation, legal conclusions, or damage scope if the responder lacks authority and confirmed data.
 
-## 10. Theo dõi sau khi gửi thông báo
+## 10. Monitoring after sending notifications
 
-Gửi thông báo không kết thúc công việc. Đội ngũ cần biết người dùng có nhận được thông tin và có thể hoàn thành hành động bảo vệ hay không.
+Sending notifications does not finish the job. Teams need to know whether users received the notice and could complete protective actions.
 
-Theo dõi các chỉ số tổng hợp như:
+Track aggregate metrics such as:
 
-- Tỷ lệ email gửi thành công, bị trả lại và không thể phân phối.
-- Tỷ lệ người dùng mở hướng dẫn hoặc hoàn tất đổi mật khẩu khi việc đổi mật khẩu được yêu cầu.
-- Số session/token tiếp tục bị sử dụng sau khi thu hồi và độ trễ từ lúc yêu cầu revoke đến lúc tất cả verifier từ chối token cũ.
-- Số yêu cầu hỗ trợ, chủ đề câu hỏi lặp lại và thời gian xử lý.
-- Số báo cáo phishing giả mạo thông báo sự cố.
-- Số tài khoản có hoạt động bất thường sau khi người dùng khôi phục truy cập.
+- Email delivery, bounce, and undeliverable rates.
+- Rate of users opening instructions or completing password changes when required.
+- Count of post-revocation session/token attempts and latency from revoke request until all verifiers reject old tokens.
+- Support ticket volume, recurring question themes, and resolution times.
+- Reports of phishing spoofing the incident notice.
+- Accounts showing anomalous activity after users restore access.
 
-Các số liệu này cần được tổng hợp, giới hạn quyền truy cập và không tạo metric nhãn chứa email, account ID hoặc token. Dùng chúng để điều chỉnh nội dung, kênh và hướng dẫn. Nếu nhiều người dùng không hiểu họ cần làm gì, hãy sửa thông báo và FAQ thay vì chỉ gửi lại cùng một nội dung.
+These figures must be aggregated with restricted access, without creating metric labels containing emails, account IDs, or tokens. Use them to refine copy, channels, and instructions. If many users misunderstand what to do, revise the notice and FAQ rather than simply re-sending identical text.
 
-Nếu có thông tin mới làm thay đổi đánh giá ban đầu, phát hành cập nhật nêu rõ điều gì thay đổi, vì sao thông tin trước đó cần được bổ sung và người dùng cần thực hiện hành động nào. Giữ lịch sử các phiên bản thông báo và thời điểm phát hành để phục vụ điều tra, kiểm toán và trả lời thắc mắc.
+If new facts alter the initial assessment, issue an update clearly stating what changed, why earlier information needed supplementation, and what actions users must take. Retain version history of notices and release timestamps for investigation, auditing, and inquiries.
 
-## 11. Tiêu chí kiểm tra trước khi phát hành
+## 11. Pre-release checklist
 
-Trước khi gửi, người phụ trách cần xác nhận:
+Before sending, owners must confirm:
 
-- Đối tượng nhận đã được chọn theo phạm vi và mức độ tin cậy của dữ liệu.
-- Mỗi phát biểu về sự cố, dữ liệu bị ảnh hưởng và hành động kỹ thuật đều có người chịu trách nhiệm xác nhận.
-- Thông báo phân biệt rõ điều đã xác nhận, điều đang điều tra và điều chưa có bằng chứng.
-- Hành động người dùng cần làm phù hợp với loại credential: hash, mật khẩu rõ, session, access token hay refresh token.
-- Các biện pháp đã thực hiện được mô tả đúng; không tuyên bố thu hồi toàn bộ nếu chỉ mới xử lý một phần.
-- Liên kết, tên miền, số điện thoại và kênh hỗ trợ là chính thức, hoạt động được và không dẫn tới trang giả mạo.
-- Không có yêu cầu gửi mật khẩu, OTP, recovery code, cookie, token hoặc dữ liệu bí mật qua email/tin nhắn.
-- Bộ phận hỗ trợ đã có FAQ, kịch bản xác minh và đường chuyển cấp.
-- Có kế hoạch cập nhật tiếp theo, theo dõi tỷ lệ gửi và tiếp nhận phản hồi.
-- Yêu cầu pháp lý, quyền riêng tư và hợp đồng đã được người có trách nhiệm đánh giá theo phạm vi áp dụng.
+- Recipients were selected based on scope and data confidence levels.
+- Every statement about the incident, affected data, and technical actions has an accountable verifier.
+- The notice clearly distinguishes confirmed facts, ongoing investigation, and unsubstantiated items.
+- Required user actions fit the credential type: hash, plaintext password, session, access token, or refresh token.
+- Completed controls are described accurately; do not claim full revocation if only partial handling occurred.
+- Links, domains, phone numbers, and support channels are official, functional, and do not lead to lookalike pages.
+- No requests to send passwords, OTPs, recovery codes, cookies, tokens, or secrets via email/messaging.
+- Support has FAQs, verification scripts, and escalation paths ready.
+- Plans exist for follow-up updates, delivery tracking, and feedback handling.
+- Legal, privacy, and contractual requirements were assessed by accountable reviewers for applicable jurisdictions.
 
-Thông báo người dùng là một phần của kiểm soát sự cố credential. Khi thông tin được xác minh, hành động được diễn đạt rõ và kênh liên hệ đáng tin cậy, người dùng có thể bảo vệ tài khoản kịp thời trong khi đội ngũ kỹ thuật tiếp tục điều tra và khắc phục nguyên nhân gốc.
+User notification is part of credential incident containment. When facts are verified, actions are phrased clearly, and contact channels are trustworthy, users can protect their accounts promptly while engineering teams continue investigating and remediating the root cause.

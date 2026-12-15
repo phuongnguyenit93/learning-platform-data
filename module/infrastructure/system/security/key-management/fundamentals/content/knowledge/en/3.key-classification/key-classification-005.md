@@ -1,173 +1,173 @@
-# Transport key: Khóa dùng để bảo vệ việc vận chuyển khóa mật mã
+# Transport Key: A Key Used to Protect Cryptographic Key Transport
 
-Giả sử dịch vụ A vừa tạo một khóa AES để mã hóa dữ liệu. Dịch vụ B cũng cần sử dụng khóa đó, nhưng A không thể gửi trực tiếp 32 byte khóa qua API rồi coi như đã an toàn. Ngoài nguy cơ bị nghe lén, hệ thống còn phải bảo đảm **đúng bên nhận**, **đúng khóa**, **đúng mục đích**, **không bị thay thế hoặc phát lại trái phép**, đồng thời có thể kiểm toán việc cấp phát.
+Suppose service A has just generated an AES key to encrypt data. Service B also needs to use that key, yet A cannot simply send 32 key bytes directly over an API and consider it secure. Beyond eavesdropping risks, the system must guarantee **the right recipient**, **the right key**, **the right purpose**, **no unauthorized substitution or replay**, and auditability of provisioning.
 
-Trong nhóm **Phân loại key**, **transport key** thường chỉ **khóa được dùng để bảo vệ một khóa khác trong quá trình chuyển giao giữa các bên hoặc các miền bảo mật**. Nó là một vai trò của khóa trong quản lý khóa, không phải tên riêng của một thuật toán. Tùy kiến trúc, transport key có thể là **key-encryption key (KEK) đối xứng** dùng để wrap khóa, hoặc **khóa công khai của bên nhận** trong cơ chế vận chuyển khóa bất đối xứng. Khóa cần vận chuyển được gọi là *transported key*; hai khái niệm này phải phân biệt rõ.
+Within the **Key Classification** group, a **transport key** typically refers to **a key used to protect another key during transfer between parties or security domains**. It is a key role in key management, not the name of a specific algorithm. Depending on the architecture, a transport key may be a **symmetric key-encryption key (KEK)** used to wrap a key, or **the recipient's public key** in an asymmetric key transport mechanism. The key being transported is called the *transported key*; these two concepts must be kept distinct.
 
-Trong mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, transport key liên kết việc tạo và cấp phát khóa với lưu trữ, sử dụng, xoay vòng, thu hồi, hủy, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán. Đây là mắt xích quan trọng khi một hệ thống cần đưa key material qua ranh giới tin cậy mà vẫn giảm thiểu khả năng lộ khóa bản rõ.
+In the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, transport keys bridge key generation and provisioning with storage, usage, rotation, revocation, destruction, KMS/HSM, envelope encryption, access control, and auditing. This is a critical link whenever a system must move key material across trust boundaries while minimizing plaintext key exposure.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích transport key, transported key và key transport mechanism.
-2. Phân biệt transport key với DEK, KEK, root/master key, session key và key-agreement key.
-3. Mô tả các cách vận chuyển khóa qua **symmetric key wrapping**, **public-key encryption** hoặc quy trình KMS/HSM.
-4. Phân tích những yêu cầu về **tính bí mật, tính toàn vẹn, xác thực nguồn và đích, mục đích sử dụng, chống phát lại**.
-5. Thiết kế quy trình cấp phát, xoay vòng, nhập/xuất có kiểm soát và xử lý sự cố đối với khóa vận chuyển.
+1. Explain transport key, transported key, and key transport mechanisms.
+2. Distinguish a transport key from a DEK, KEK, root/master key, session key, and key-agreement key.
+3. Describe methods of transporting keys via **symmetric key wrapping**, **public-key encryption**, or KMS/HSM workflows.
+4. Analyze requirements for **confidentiality, integrity, source and destination authentication, intended purpose, and replay protection**.
+5. Design provisioning, rotation, controlled import/export, and incident response workflows for transport keys.
 
-## 2. Transport key là gì?
+## 2. What Is a Transport Key?
 
-Một **transport key** là khóa được dùng để bảo vệ vật liệu khóa khác khi vật liệu ấy được chuyển từ một thực thể hay miền tin cậy sang thực thể hoặc miền khác. Trong nhiều tài liệu quản lý khóa, đó là một loại **key-wrapping key** hoặc **key-encryption key** có mục đích cụ thể là vận chuyển khóa. Cụ thể:
+A **transport key** is a key used to protect other key material when that material is transferred from one entity or trust domain to another entity or domain. In much of key management literature, it is a type of **key-wrapping key** or **key-encryption key** specifically dedicated to transporting keys. Specifically:
 
-- **Transport key:** khóa bảo vệ việc chuyển giao. Ví dụ: KEK AES dùng bọc DEK trước khi gửi, hoặc public key RSA của người nhận dùng mã hóa DEK.
-- **Transported key:** khóa được chuyển giao. Ví dụ: một AES DEK dùng mã hóa dữ liệu ở ứng dụng đích.
-- **Wrapped/encrypted key:** bản mã của transported key sau khi được bảo vệ bằng cơ chế thích hợp; đây vẫn là **key material đã mã hóa**, không phải metadata thông thường.
-- **Key transport:** quy trình một bên tạo/chọn một bí mật khóa rồi chuyển cho bên kia dưới cơ chế bảo vệ thích hợp.
+- **Transport key:** the key protecting the transfer. Example: an AES KEK used to wrap a DEK before sending, or a recipient's RSA public key used to encrypt a DEK.
+- **Transported key:** the key being transferred. Example: an AES DEK used to encrypt data at the target application.
+- **Wrapped/encrypted key:** the ciphertext of the transported key after protection by an appropriate mechanism; this remains **encrypted key material**, not ordinary metadata.
+- **Key transport:** the process where one party generates/selects a key secret and transfers it to another party under an appropriate protective mechanism.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-Khoá A tạo một DEK:          DEK = [32 byte bí mật]
-Đã có transport KEK:        KEK = [khóa AES được chia sẻ an toàn]
+Key party A creates a DEK:   DEK = [32 secret bytes]
+Existing transport KEK:      KEK = [securely shared AES key]
 
 wrappedDEK = KeyWrap(KEK, DEK)
 
-Bên gửi  ------------------ wrappedDEK ------------------> Bên nhận
-                                                        |
-                                                 KeyUnwrap(KEK, wrappedDEK)
-                                                        |
-                                                       DEK
+Sender  ------------------ wrappedDEK ------------------> Recipient
+                                                            |
+                                                     KeyUnwrap(KEK, wrappedDEK)
+                                                            |
+                                                           DEK
 ~~~
 
-Ở ví dụ này, **KEK là transport key**, **DEK là transported key**, còn **wrappedDEK** là vật liệu khóa ở dạng được bảo vệ. Giả định lớn nhất là bên gửi và nhận đã sở hữu đúng KEK theo một quy trình an toàn từ trước. Việc tạo một KEK rồi gửi nó qua email hoặc API dạng bản rõ chỉ đẩy bài toán bảo mật sang một khóa khác.
+In this example, **KEK is the transport key**, **DEK is the transported key**, and **wrappedDEK** is the key material in protected form. The major assumption is that both sender and recipient already possess the exact KEK via a prior secure process. Creating a KEK and sending it in plaintext over email or an API merely pushes the security problem onto another key.
 
-### 2.1. Tên gọi có thể thay đổi theo hệ thống
+### 2.1. Naming Can Vary by System
 
-Một số hệ thống dùng thuật ngữ *transport key* cho khóa công khai phục vụ nhập khóa, trong khi hệ thống khác dùng cho KEK chia sẻ giữa hai HSM, khóa bảo vệ giao tiếp với thiết bị, hoặc khóa chỉ dùng trong một phiên cấp phát. Do đó, trước khi tích hợp cần đọc contract để trả lời: **khóa được bảo vệ là gì, thuật toán wrapping nào được dùng, bên nào sở hữu khóa bí mật, thao tác nào được phép, cách xác thực peer ra sao**. Không thể suy ra cơ chế an toàn chỉ từ một trường có tên **transportKey**.
+Some systems use the term *transport key* for a public key used to import keys, while others use it for a KEK shared between two HSMs, a key protecting communication with a device, or a key used only during a provisioning session. Therefore, before integrating, read the contract to answer: **what key is protected, which wrapping algorithm is used, who holds the secret key, which operations are permitted, and how peers are authenticated**. You cannot deduce the security mechanism merely from a field named **transportKey**.
 
-## 3. So sánh transport key với các loại khóa khác
+## 3. Comparing Transport Keys with Other Key Types
 
-| Loại khóa | Vai trò chính | Dạng điển hình | Liên hệ với transport key |
+| Key Type | Primary Role | Typical Form | Relationship to Transport Key |
 |---|---|---|---|
-| **DEK (Data Encryption Key)** | Mã hóa payload thực tế | AES-256 | Thường là **khóa được vận chuyển**, không phải khóa bảo vệ vận chuyển |
-| **KEK (Key Encryption Key)** | Wrap/unwrap khóa khác | AES key-wrapping key | Có thể **đóng vai transport key** khi được dùng để chuyển khóa giữa các thực thể |
-| **Transport key** | Bảo vệ khóa khi cấp phát/chuyển giao qua ranh giới tin cậy | KEK đối xứng hoặc khóa công khai người nhận | Vai trò theo **mục đích và quy trình sử dụng** |
-| **Root/master key** | Bảo vệ tầng khóa cấp dưới hoặc dẫn xuất khóa theo kiến trúc | Key material trong HSM/KMS | Có thể bảo vệ KEK nhưng không nên tự động dùng trực tiếp để transport mọi khóa |
-| **Session key** | Bảo vệ lưu lượng trong một phiên | Khóa AEAD đối xứng | Có thể được vận chuyển hoặc được thỏa thuận; không mặc nhiên là transport key |
-| **Signing private key** | Tạo chữ ký số | Ed25519, ECDSA, RSA-PSS | Có thể ký gói chuyển giao để xác thực nguồn, nhưng **không phải** khóa wrap |
-| **Key-agreement private key** | Tham gia tạo bí mật chung | X25519/ECDH | Thường dùng trong **key agreement**, khác cơ chế một bên chọn khóa rồi vận chuyển |
+| **DEK (Data Encryption Key)** | Encrypts actual payload | AES-256 | Typically the **transported key**, not the key protecting transport |
+| **KEK (Key Encryption Key)** | Wraps/unwraps other keys | AES key-wrapping key | Can **act as a transport key** when used to transfer keys between entities |
+| **Transport key** | Protects keys during provisioning/transfer across trust boundaries | Symmetric KEK or recipient public key | A role defined by **purpose and usage workflow** |
+| **Root/master key** | Protects lower key tiers or derives keys per architecture | Key material inside HSM/KMS | May protect KEKs, but should not automatically be used directly to transport every key |
+| **Session key** | Protects traffic within one session | Symmetric AEAD key | May be transported or agreed upon; not implicitly a transport key |
+| **Signing private key** | Generates digital signatures | Ed25519, ECDSA, RSA-PSS | May sign the transfer package to authenticate source, but is **not** a wrapping key |
+| **Key-agreement private key** | Participates in establishing a shared secret | X25519/ECDH | Typically used in **key agreement**, distinct from one side choosing and transporting a key |
 
-Một khóa có thể mang nhiều tên kỹ thuật theo ngữ cảnh, nhưng **quyền sử dụng** phải giới hạn theo mục đích. Không nên dùng chung một AES key để mã hóa dữ liệu khách hàng, wrap khóa, rồi xác thực thông điệp chỉ vì tất cả đều là khóa đối xứng.
+A key may carry multiple technical labels depending on context, yet **usage permissions** must be restricted by purpose. Never reuse a single AES key to encrypt customer data, wrap keys, and authenticate messages just because they are all symmetric keys.
 
-### 3.1. Key transport khác key agreement
+### 3.1. Key Transport Differs from Key Agreement
 
-Sự phân biệt này rất quan trọng khi đọc thiết kế giao thức:
+This distinction is critical when reading protocol designs:
 
-| Tiêu chí | Key transport | Key agreement |
+| Criterion | Key Transport | Key Agreement |
 |---|---|---|
-| Cách có được bí mật chung | Một phía tạo/chọn khóa rồi chuyển cho phía nhận trong dạng được bảo vệ | Hai hoặc nhiều phía tham gia tạo ra bí mật chung |
-| Ví dụ điển hình | DEK được wrap bằng KEK; RSA-OAEP bảo vệ một khóa đối xứng do người gửi sinh | ECDH/X25519 rồi dẫn xuất khóa bằng KDF |
-| Dữ liệu truyền | Khóa đã mã hóa/wrapped key cùng thông tin cần thiết | Thường truyền public key tạm thời và ngữ cảnh |
-| Câu hỏi an ninh chính | Có đúng người nhận, đúng wrapping key và đúng khóa cần chuyển? | Có xác thực đúng peer, xử lý public key và KDF đúng? |
-| Forward secrecy | **Không tự có**; phụ thuộc giao thức và tuổi thọ khóa bảo vệ | Có thể đạt khi dùng khóa thỏa thuận tạm thời và xóa bí mật tạm thời theo giao thức |
+| How the shared secret is obtained | One party creates/selects a key and sends it to the recipient in protected form | Two or more parties jointly contribute to computing a shared secret |
+| Typical examples | DEK wrapped by a KEK; RSA-OAEP protecting a sender-generated symmetric key | ECDH/X25519 followed by key derivation via KDF |
+| Transmitted data | Encrypted/wrapped key plus required metadata | Typically ephemeral public keys and context |
+| Main security questions | Is it the right recipient, right wrapping key, and right key to transfer? | Is the peer authenticated, and are public key and KDF handled properly? |
+| Forward secrecy | **Not inherent**; depends on protocol and lifetime of protecting key | Achievable when using ephemeral agreement keys and erasing ephemeral secrets per protocol |
 
-Không đồng nhất **vận chuyển khóa** với **bắt tay TLS**. TLS 1.3 thông thường dùng thỏa thuận khóa (ECDHE hoặc cơ chế được giao thức hỗ trợ) để thiết lập bí mật phiên; không dùng cơ chế RSA key transport kiểu cũ để truyền trực tiếp premaster secret. Một kênh TLS bảo vệ giao tiếp ở tầng vận chuyển, nhưng chưa thay thế chính sách quản lý **key material được xuất/nhập** ở tầng ứng dụng.
+Do not equate **key transport** with a **TLS handshake**. TLS 1.3 normally uses key agreement ((EC)DHE or protocol-supported mechanisms) to establish session secrets; it does not use legacy RSA key transport to directly transmit a premaster secret. A TLS channel protects transport-layer communication, yet does not replace policies governing **exported/imported key material** at the application layer.
 
-## 4. Ba mô hình transport key thường gặp
+## 4. Three Common Transport Key Patterns
 
-### 4.1. Symmetric key wrapping qua KEK chung
+### 4.1. Symmetric Key Wrapping via a Shared KEK
 
-Bên gửi và bên nhận đã có KEK giống nhau, được cấp phát an toàn trước đó. Bên gửi wrap DEK bằng **AES Key Wrap (AES-KW)** hoặc **AES Key Wrap with Padding (AES-KWP)**; bên nhận unwrap bằng cùng KEK.
+Sender and recipient already hold the same KEK, securely provisioned beforehand. The sender wraps the DEK using **AES Key Wrap (AES-KW)** or **AES Key Wrap with Padding (AES-KWP)**; the recipient unwraps using the same KEK.
 
 ~~~mermaid
 sequenceDiagram
-    participant A as HSM/KMS bên A
-    participant C as Kênh chuyển giao
-    participant B as HSM/KMS bên B
-    Note over A,B: Hai miền đã thiết lập KEK chung theo quy trình an toàn
-    A->>A: Tạo/chọn DEK và kiểm tra quyền ExportWrapped
+    participant A as Party A HSM/KMS
+    participant C as Transfer Channel
+    participant B as Party B HSM/KMS
+    Note over A,B: Both domains established a shared KEK via a secure process
+    A->>A: Generate/select DEK and verify ExportWrapped permission
     A->>A: wrappedDEK = Wrap(KEK, DEK)
     A->>C: wrappedDEK + key reference + metadata
-    C->>B: Gói chuyển giao
-    B->>B: Xác thực người gửi, chính sách và metadata
-    B->>B: Unwrap(KEK, wrappedDEK) trong miền được bảo vệ
-    B-->>B: Lưu DEK với policy mới và ghi audit
+    C->>B: Transfer package
+    B->>B: Authenticate sender, policy, and metadata
+    B->>B: Unwrap(KEK, wrappedDEK) inside protected domain
+    B-->>B: Store DEK under new policy and log audit
 ~~~
 
-**AES-KW** theo RFC 3394 có cơ chế kiểm tra tính toàn vẹn của giá trị khóa đã bọc. **AES-KWP** theo RFC 5649 hỗ trợ dữ liệu đầu vào với độ dài không phải bội thích hợp của AES-KW. Tuy nhiên, AES-KW **không tự xác thực danh tính người gửi, người nhận, tenant hay metadata ngoài ciphertext**, và không tự ngăn phát lại một wrapped key cũ. Hệ thống cần các kiểm soát giao thức bổ sung cho những yêu cầu này.
+**AES-KW** per RFC 3394 includes an integrity check on the wrapped key value. **AES-KWP** per RFC 5649 supports input lengths that are not exact multiples required by AES-KW. However, AES-KW **does not itself authenticate sender identity, recipient, tenant, or external metadata**, nor does it inherently prevent replaying an old wrapped key. The system needs supplementary protocol controls for those requirements.
 
-Nếu DEK dài 32 byte và KEK là AES-256, đó là hai khóa **riêng biệt với mục đích khác nhau** dù có cùng độ dài.
+If the DEK is 32 bytes and the KEK is AES-256, they remain two **separate keys with distinct purposes** despite sharing the same length.
 
-### 4.2. Asymmetric key transport tới public key của người nhận
+### 4.2. Asymmetric Key Transport to the Recipient's Public Key
 
-Nếu không thể hoặc không muốn dùng KEK chung, bên nhận có thể cung cấp một public key được xác thực. Bên gửi mã hóa khóa cần chuyển bằng cơ chế mã hóa khóa công khai được hỗ trợ, ví dụ **RSA-OAEP** với tham số và độ dài khóa an toàn:
+If a shared KEK cannot or should not be used, the recipient can provide an authenticated public key. The sender encrypts the key to be transferred using a supported public-key encryption mechanism, such as **RSA-OAEP** with secure parameters and key length:
 
 ~~~text
-                  ĐƯỜNG GỬI                        ĐƯỜNG NHẬN
-         Tạo DEK ngẫu nhiên  ------------------------+
-                 |                                  |
-         Xác thực public key B                       |
-                 |                                  |
-         RSA-OAEP Encrypt(DEK, public_B)              |
-                 |                                  |
-            encryptedDEK -----------------------> RSA-OAEP Decrypt
-                                                  bằng private_B
-                                                        |
-                                                       DEK
+                   SENDING PATH                       RECEIVING PATH
+           Generate random DEK -------------------------+
+                   |                                    |
+           Authenticate public key B                    |
+                   |                                    |
+           RSA-OAEP Encrypt(DEK, public_B)              |
+                   |                                    |
+              encryptedDEK -----------------------> RSA-OAEP Decrypt
+                                                    with private_B
+                                                          |
+                                                         DEK
 ~~~
 
-Bên nhận giữ **private key** bí mật, ưu tiên giải mã trong KMS/HSM phù hợp. Public key không cần giữ kín nhưng bắt buộc phải có **nguồn tin cậy và ràng buộc đúng bên nhận**; nếu kẻ tấn công tráo public key, người gửi có thể mã hóa DEK cho kẻ tấn công.
+The recipient keeps the **private key** secret, preferably decrypting inside an appropriate KMS/HSM. The public key does not require secrecy, **but must come from a trusted source and be bound to the intended recipient**; if an attacker substitutes the public key, the sender may encrypt the DEK for the attacker.
 
-RSA-OAEP chỉ phù hợp cho payload nhỏ theo giới hạn của độ dài khóa và tham số OAEP; thường nó được dùng để vận chuyển **DEK**, không mã hóa dữ liệu ứng dụng lớn. **RSA-OAEP tự nó không chứng minh bên gửi là ai**. Nếu cần tính xác thực bên gửi, phải thiết kế chứng thực nguồn, chữ ký hoặc cơ chế xác thực giao thức tương ứng.
+RSA-OAEP is suitable only for small payloads bounded by key length and OAEP parameters; it is typically used to transport a **DEK**, never to encrypt large application data. **RSA-OAEP alone does not prove who the sender is.** If sender authentication is required, design corresponding origin attestation, signatures, or protocol authentication.
 
-Một số hệ thống sử dụng **KEM (Key Encapsulation Mechanism)** để tạo và đóng gói một bí mật rồi dẫn xuất keying material bằng KDF; đây là họ cơ chế có ngữ nghĩa khác việc trực tiếp mã hóa một DEK chọn sẵn. Không dùng các tên gọi interchangeably nếu API có yêu cầu cụ thể.
+Some systems use a **KEM (Key Encapsulation Mechanism)** to generate and encapsulate a secret and then derive keying material via a KDF; this family of mechanisms has different semantics from directly encrypting a pre-selected DEK. Never use the terms interchangeably if an API has specific requirements.
 
-### 4.3. Import/export khóa được bảo vệ trong KMS/HSM
+### 4.3. Protected Key Import/Export in KMS/HSM
 
-Trong môi trường nhiều miền quản trị, một HSM có thể wrap khóa bằng **transport KEK** được thiết lập giữa hai miền, hoặc một KMS cung cấp public key/tài liệu import để người gửi wrap khóa trước khi nhập.
+Across multi-administration domains, one HSM may wrap a key with a **transport KEK** established between two domains, or a KMS may provide a public key/import token so the sender can wrap a key prior to import.
 
-Quy trình khái niệm:
+Conceptual workflow:
 
-1. Bên nhận công bố **thông số import, wrapping algorithm, key reference và thời hạn/giới hạn sử dụng** từ kênh xác thực.
-2. Bên gửi kiểm tra đúng bên nhận, đúng thuật toán và chính sách **cho phép xuất dưới dạng được bảo vệ**.
-3. Bên gửi wrap key material hoặc dùng cơ chế transport đúng API; tuyệt đối không dùng đường export plaintext nếu quy trình yêu cầu bảo vệ.
-4. Bên nhận unwrap/import trong KMS/HSM, đặt **purpose, state, owner, tenant, export policy** theo chính sách đích.
-5. Hai phía xác nhận kết quả, ghi audit và xóa bản rõ trung gian nếu có thể thực hiện an toàn.
+1. The recipient publishes **import parameters, wrapping algorithm, key reference, and expiration/usage limits** over an authenticated channel.
+2. The sender verifies the exact recipient, algorithm, and policy **permitting export in protected form**.
+3. The sender wraps the key material or uses the API-compliant transport mechanism; strictly avoid plaintext export paths if protection is mandated.
+4. The recipient unwraps/imports inside KMS/HSM, setting **purpose, state, owner, tenant, and export policy** per target policy.
+5. Both sides confirm the result, log audits, and erase intermediate plaintext where safely feasible.
 
-Chữ **non-exportable** phải được hiểu theo chính sách của từng dịch vụ: có loại khóa không xuất được dưới bất kỳ hình thức nào, có loại cho phép **wrapped export** nhưng cấm plaintext export. Không suy luận khả năng import/export từ tên gọi “KMS” hay “HSM”.
+The label **non-exportable** must be interpreted per each service's policy: some key types cannot be exported in any form, while others permit **wrapped export** yet forbid plaintext export. Never infer import/export capabilities merely from the words "KMS" or "HSM."
 
-## 5. Transport key có phải luôn khác với envelope encryption?
+## 5. Is a Transport Key Always Different from Envelope Encryption?
 
-**Envelope encryption** thường dùng **DEK** mã hóa dữ liệu, còn **KEK** bảo vệ DEK. Khi wrapped DEK được chuyển giữa những bên hoặc miền tin cậy, KEK đang thực hiện **vai trò transport key**. Tuy nhiên, nếu wrapped DEK chỉ được lưu cạnh ciphertext trong cùng một hệ thống, người ta có thể gọi KEK là **wrapping key** mà không dùng tên “transport key”.
+**Envelope encryption** typically uses a **DEK** to encrypt data and a **KEK** to protect the DEK. When the wrapped DEK is transferred between parties or trust domains, the KEK is fulfilling **a transport key role**. However, if the wrapped DEK is simply stored alongside ciphertext within the same system, people may refer to the KEK as a **wrapping key** without using the term "transport key."
 
 ~~~mermaid
 flowchart LR
-    P["Dữ liệu gốc"] --> E["AES-GCM với DEK"]
-    D["DEK bí mật"] --> E
+    P["Original data"] --> E["AES-GCM with DEK"]
+    D["Secret DEK"] --> E
     E --> C["Ciphertext + nonce + tag"]
-    D --> W["Wrap DEK bằng transport KEK"]
-    K["Transport KEK trong KMS/HSM"] --> W
+    D --> W["Wrap DEK with transport KEK"]
+    K["Transport KEK in KMS/HSM"] --> W
     W --> WK["Wrapped DEK"]
-    WK --> T["Chuyển giao tới miền đích"]
+    WK --> T["Transfer to target domain"]
     C --> T
-    T --> R["Kiểm tra quyền, unwrap, giải mã"]
+    T --> R["Authorize, unwrap, decrypt"]
 ~~~
 
-| Thành phần trong gói | Vai trò | Lưu ý |
+| Component in Package | Role | Notes |
 |---|---|---|
-| **DEK bản rõ** | Key material cần vận chuyển | Không được gửi bản rõ qua giao diện không được bảo vệ; giảm tối đa thời gian tồn tại trong bộ nhớ |
-| **Transport KEK / private key nhận** | Key material dùng bảo vệ hoặc nhận khóa | Giữ trong ranh giới tin cậy, giới hạn quyền Wrap/Unwrap hoặc Encrypt/Decrypt |
-| **Wrapped DEK** | Key material được mã hóa | Không phải “metadata công khai” chỉ vì có thể lưu cùng ciphertext |
-| **Key ID, version, wrapping algorithm** | Metadata chọn đúng khóa bảo vệ và thuật toán | Không tin giá trị do request không xác thực tự khai |
-| **Recipient/tenant/purpose/message ID** | Ngữ cảnh chuyển giao và chính sách | Phải được ràng buộc/xác thực theo container hoặc giao thức |
-| **Nonce/IV/tag** | Tham số/cấu phần của phép mã hóa dữ liệu hoặc AEAD | Không phải transport key; nonce phải tuân thủ quy tắc thuật toán, đặc biệt tránh trùng dưới cùng khóa GCM |
+| **Plaintext DEK** | Key material to be transported | Never transmit plaintext over unprotected interfaces; minimize memory lifetime |
+| **Transport KEK / receiving private key** | Key material used to protect or receive keys | Keep inside trusted boundary, restrict Wrap/Unwrap or Encrypt/Decrypt permissions |
+| **Wrapped DEK** | Encrypted key material | Not "public metadata" merely because it can be stored alongside ciphertext |
+| **Key ID, version, wrapping algorithm** | Metadata selecting the right protecting key and algorithm | Never trust values self-asserted by unauthenticated requests |
+| **Recipient/tenant/purpose/message ID** | Transfer context and policy | Must be bound/authenticated via the container or protocol |
+| **Nonce/IV/tag** | Parameters/components of data encryption or AEAD | Not a transport key; nonces must follow algorithm rules, especially avoiding reuse under the same GCM key |
 
-Nếu đóng gói metadata thành JSON bên cạnh wrapped DEK, việc sửa JSON không nhất thiết làm **AES-KW unwrap thất bại**. Phải thiết kế cách **ràng buộc metadata với key material được bảo vệ**: chẳng hạn container có chữ ký/MAC xác thực toàn gói, giao thức key block được xác thực, hoặc dùng AEAD với AAD được xác định rõ. Việc chỉ dùng HTTPS cho đường truyền không tự xác thực dữ liệu sau khi gói được lưu, chuyển tiếp hay đọc lại ở hệ thống khác.
+If metadata is packaged as JSON alongside a wrapped DEK, modifying that JSON will not necessarily cause **AES-KW unwrap to fail**. You must design a way to **bind metadata to the protected key material**: for example, a container with a signature/MAC authenticating the entire package, an authenticated key block protocol, or AEAD with explicitly defined AAD. Merely using HTTPS on the wire does not authenticate the package once it is stored, forwarded, or read back in another system.
 
-## 6. Ví dụ Java 17: AES Key Wrap để bảo vệ DEK khi chuyển giao
+## 6. Java 17 Example: AES Key Wrap Protecting a DEK During Transfer
 
-Ví dụ dùng **AESWrap** của Java Cryptography Architecture (JCA), có trên provider thông dụng như SunJCE của OpenJDK/Oracle JDK 17. Chương trình mô phỏng hai bên đã được cấp **cùng một transport KEK**. Trong triển khai thật, KEK nên được cấp phát và giữ trong KMS/HSM hoặc cơ chế quản lý khóa phù hợp; không truyền KEK bằng phương thức trao đổi wrapped DEK.
+This example uses **AESWrap** from the Java Cryptography Architecture (JCA), available in standard providers such as SunJCE on OpenJDK/Oracle JDK 17. The program simulates two parties already provisioned with **the same transport KEK**. In real deployments, the KEK should be provisioned and kept inside a KMS/HSM or proper key management mechanism; never transmit the KEK using the wrapped DEK exchange mechanism.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -183,29 +183,29 @@ public final class TransportKeyDemo {
         KeyGenerator generator = KeyGenerator.getInstance("AES");
         generator.init(256);
 
-        // Mô phỏng KEK đã được phân phối an toàn cho hai miền.
+        // Simulates a KEK securely distributed to two domains.
         SecretKey transportKek = generator.generateKey();
 
-        // DEK này là key material được vận chuyển.
+        // This DEK is the transported key material.
         SecretKey originalDek = generator.generateKey();
 
-        // Bên gửi: AES Key Wrap dùng KEK để bảo vệ DEK.
+        // Sender: AES Key Wrap uses KEK to protect DEK.
         Cipher wrapper = Cipher.getInstance("AESWrap");
         wrapper.init(Cipher.WRAP_MODE, transportKek);
         byte[] wrappedDek = wrapper.wrap(originalDek);
 
-        // Chỉ trao đổi wrappedDek cùng metadata đã được xác thực.
+        // Exchange only wrappedDek along with authenticated metadata.
         System.out.println("Wrapped DEK (Base64): "
                 + Base64.getEncoder().encodeToString(wrappedDek));
 
-        // Bên nhận: đã sở hữu cùng transport KEK theo kênh an toàn.
+        // Recipient: already possesses the same transport KEK over a secure channel.
         Cipher unwrapper = Cipher.getInstance("AESWrap");
         unwrapper.init(Cipher.UNWRAP_MODE, transportKek);
         SecretKey receivedDek = (SecretKey) unwrapper.unwrap(
                 wrappedDek, "AES", Cipher.SECRET_KEY);
 
-        // Chứng minh nhận đúng DEK: mã hóa bằng khóa gốc,
-        // giải mã bằng khóa đã unwrap ở phía nhận.
+        // Verify the exact DEK was received: encrypt with original key,
+        // decrypt with unwrapped key at recipient side.
         byte[] nonce = new byte[12];
         new SecureRandom().nextBytes(nonce);
         byte[] plaintext = "demo data".getBytes(StandardCharsets.UTF_8);
@@ -223,47 +223,47 @@ public final class TransportKeyDemo {
         System.out.println("Restored: "
                 + new String(restored, StandardCharsets.UTF_8));
 
-        // Không log transportKek.getEncoded() hay originalDek.getEncoded().
+        // Never log transportKek.getEncoded() or originalDek.getEncoded().
     }
 }
 ~~~
 
-Lưu thành **TransportKeyDemo.java** và chạy với JDK 17+:
+Save as **TransportKeyDemo.java** and run with JDK 17+:
 
 ~~~bash
 javac TransportKeyDemo.java
 java TransportKeyDemo
 ~~~
 
-Kết quả sẽ in **Wrapped DEK (Base64): ...** và **Restored: demo data**. Giá trị wrapped DEK thay đổi giữa các lần chạy vì chương trình tạo KEK và DEK ngẫu nhiên mới. Đây là chứng minh cơ chế **wrap → chuyển giao bản mã khóa → unwrap → sử dụng khóa**, không phải mã triển khai một protocol cấp phát khóa hoàn chỉnh.
+The output prints **Wrapped DEK (Base64): ...** and **Restored: demo data**. The wrapped DEK value changes across runs because the program generates fresh random KEKs and DEKs. This demonstrates the **wrap → key-ciphertext transfer → unwrap → key usage** mechanism, not a complete key-provisioning protocol implementation.
 
-**Bốn giới hạn an ninh của demo cần hiểu rõ:**
+**Four security limitations of the demo to understand clearly:**
 
-1. **Khởi tạo KEK chung là vấn đề riêng.** Hai thực thể trong chương trình dùng chung một đối tượng SecretKey vì chúng nằm trong cùng tiến trình. Khi triển khai trên hai máy/HSM khác nhau, phải có cơ chế thiết lập KEK ban đầu và định danh khóa an toàn.
-2. **AESWrap không bảo vệ toàn bộ metadata của gói.** Demo chưa có chữ ký/MAC cho key ID, owner, tenant, mục đích, phiên bản, message ID hoặc anti-replay; hệ thống production phải bổ sung theo threat model.
-3. **DEK được tạo trong bộ nhớ Java để minh họa.** Với khóa không xuất được trong HSM, gọi API **Wrap/Unwrap** nội bộ thay vì đọc byte khóa ra ứng dụng; khả năng này phụ thuộc provider.
-4. **AES-GCM dùng nonce mới trên mỗi lần mã hóa với cùng DEK.** Ví dụ chỉ mã hóa một lần. Hệ thống có nhiều instance/lưu lượng lớn phải thiết kế nonce duy nhất và giới hạn sử dụng khóa cho phù hợp.
+1. **Bootstrapping the shared KEK is a separate problem.** Both entities in the program share one `SecretKey` object because they reside in the same process. Across two different hosts/HSMs, an initial KEK establishment and key-identification mechanism must exist securely.
+2. **AESWrap does not protect full package metadata.** The demo lacks a signature/MAC covering key ID, owner, tenant, purpose, version, message ID, or anti-replay; production systems must add these per their threat model.
+3. **The DEK is generated in Java memory for illustration.** With non-exportable HSM keys, invoke internal **Wrap/Unwrap** APIs instead of reading key bytes into the application; availability depends on the provider.
+4. **AES-GCM requires a fresh nonce per encryption under the same DEK.** The example encrypts only once. Multi-instance or high-throughput systems must design unique nonce allocation and appropriate key usage limits.
 
-Nếu provider báo không hỗ trợ **AESWrap**, cần chọn provider và cơ chế wrapping đã được kiểm chứng, đúng yêu cầu tương thích giữa hai bên. Không tự thay bằng việc dùng AES-ECB hay tự mã hóa raw key thiếu bảo vệ tính toàn vẹn.
+If a provider reports no support for **AESWrap**, select a vetted provider and wrapping mechanism meeting interoperability requirements between both sides. Never substitute AES-ECB or custom raw-key encryption lacking integrity protection.
 
-## 7. Metadata và hợp đồng trao đổi khóa
+## 7. Metadata and Key Exchange Contract
 
-Mỗi lần chuyển khóa nên có một *contract* rõ ràng để tránh thành công về mặt mật mã nhưng sai chính sách:
+Every key transfer should have a clear *contract* to prevent cryptographic success paired with policy failure:
 
-| Trường minh họa | Tại sao cần |
+| Illustrative Field | Why Needed |
 |---|---|
-| **transferId / messageId** | Phân biệt lần chuyển giao, hỗ trợ idempotency và xử lý chống replay |
-| **senderId / recipientId** | Xác định đúng chủ thể gửi và bên nhận được cấp khóa |
-| **transportKeyId / transportKeyVersion** | Chọn đúng KEK hoặc private key dùng unwrap |
-| **wrappedKey / wrappedKeyAlgorithm** | Vật liệu khóa được bảo vệ và cơ chế wrapping tương ứng |
-| **importedKeyType / purpose** | Ràng buộc khóa đích dùng AES, HMAC, ký, hay mục đích khác |
-| **tenant / application / environment** | Giới hạn phạm vi người dùng và bối cảnh sử dụng |
-| **issuedAt / expiresAt / policyRef** | Điều phối hiệu lực gói và chính sách import |
-| **integrity / authentication proof** | Chữ ký/MAC hoặc cơ chế container xác thực gắn nội dung với nguồn tin cậy |
+| **transferId / messageId** | Distinguishes transfer events, supports idempotency and anti-replay handling |
+| **senderId / recipientId** | Identifies exact sending principal and authorized recipient |
+| **transportKeyId / transportKeyVersion** | Selects the right KEK or private key for unwrapping |
+| **wrappedKey / wrappedKeyAlgorithm** | Protected key material and corresponding wrapping mechanism |
+| **importedKeyType / purpose** | Constrains target key to AES, HMAC, signing, or another purpose |
+| **tenant / application / environment** | Scopes eligible users and usage context |
+| **issuedAt / expiresAt / policyRef** | Governs package validity window and import policy |
+| **integrity / authentication proof** | Signature/MAC or authenticated container binding contents to a trusted source |
 
-Các tên trường là **schema minh họa**, không phải chuẩn bắt buộc. Một đối tượng JSON chứa các trường này **chưa tự an toàn** nếu không được xác thực, kiểm soát quyền và ràng buộc vào ngữ cảnh bảo vệ.
+Field names are an **illustrative schema**, not a mandatory standard. A JSON object containing these fields **is not automatically secure** without authentication, access control, and binding into the protection context.
 
-Ví dụ JSON chỉ để hình dung gói chuyển giao (**tất cả giá trị đều là placeholder**):
+Illustrative JSON to visualize a transfer package (**all values are placeholders**):
 
 ~~~json
 {
@@ -283,106 +283,106 @@ Ví dụ JSON chỉ để hình dung gói chuyển giao (**tất cả giá trị
 }
 ~~~
 
-Cần thống nhất **quy tắc canonicalization**, encoding và trường nào được xác thực. Nếu có một chữ ký trên gói thì bên nhận còn phải biết public key xác minh của người gửi từ **nguồn tin cậy**. Một client được quyền xem wrappedKey không đương nhiên có quyền unwrap hoặc đổi mục đích sử dụng khóa.
+Agree on **canonicalization rules**, encoding, and which fields are authenticated. If a signature covers the package, the recipient must also know the sender's verification public key from a **trusted source**. A client permitted to view `wrappedKey` does not implicitly gain permission to unwrap or alter the key's intended purpose.
 
-## 8. Kiểm soát truy cập, kiểm toán và vòng đời transport key
+## 8. Access Control, Auditing, and Transport Key Lifecycle
 
-### 8.1. Ai được phép làm gì?
+### 8.1. Who Is Permitted to Do What?
 
-| Vai trò | Quyền gợi ý | Quyền cần hạn chế |
+| Role | Suggested Permissions | Permissions to Restrict |
 |---|---|---|
-| **Key administrator** | Cấu hình policy, vòng đời, định danh và phân quyền | Không tự động có quyền xem/export raw key hoặc dùng mọi khóa |
-| **Exporting service** | Wrap/export **dưới dạng được bảo vệ** đúng key/recipient | Không được tự chuyển raw private key/DEK sang nơi tùy ý |
-| **Importing service** | Kiểm tra gói, unwrap/import vào miền đích và gắn purpose phù hợp | Không được dùng key transport của tenant khác |
-| **Data processing service** | Sử dụng DEK đã cấp để mã hóa/giải mã theo ứng dụng | Không cần quyền quản trị transport KEK |
-| **Auditor** | Xem metadata, kết quả và nhật ký nghiệp vụ | Không cần quyền đọc private key, KEK hoặc DEK |
+| **Key administrator** | Configure policies, lifecycle, identifiers, and permissions | Not automatically permitted to view/export raw keys or use every key |
+| **Exporting service** | Wrap/export **in protected form** for authorized key/recipient | Must not move raw private keys/DEKs to arbitrary destinations |
+| **Importing service** | Validate package, unwrap/import into target domain, and attach proper purpose | Must not use another tenant's transport keys |
+| **Data processing service** | Use provisioned DEKs for application encryption/decryption | Needs no administrative permission on transport KEKs |
+| **Auditor** | Read metadata, outcomes, and business logs | Needs no permission to read private keys, KEKs, or DEKs |
 
-Tách **Wrap**, **Unwrap**, **ImportKey**, **ExportWrappedKey**, **ManagePolicy** và **DestroyKey** khi KMS/HSM hỗ trợ. Một quyền **Decrypt/Unwrap** quá rộng có thể khiến người bị chiếm tài khoản lấy được DEK mà không cần biết raw KEK.
+Separate **Wrap**, **Unwrap**, **ImportKey**, **ExportWrappedKey**, **ManagePolicy**, and **DestroyKey** where supported by KMS/HSM. Overly broad **Decrypt/Unwrap** permissions can let a compromised account obtain DEKs without ever learning raw KEK bytes.
 
-### 8.2. Quản lý vòng đời
+### 8.2. Lifecycle Management
 
 ~~~mermaid
 flowchart TD
-    A["Sinh/nhập transport key phù hợp"] --> B["Xác thực các bên và gắn owner/purpose"]
-    B --> C["Phân phối/đăng ký an toàn"]
-    C --> D["Kích hoạt quyền wrap/unwrap"]
-    D --> E["Ghi audit từng lần chuyển khóa"]
-    E --> F["Đến hạn xoay hoặc xảy ra sự cố"]
-    F --> G["Cấp transport key phiên bản mới"]
-    G --> H["Chuyển gói mới sang phiên bản mới"]
-    H --> I["Xử lý khóa/gói cũ còn phụ thuộc"]
-    I --> J["Vô hiệu hóa và hủy khi đủ điều kiện"]
+    A["Generate/import appropriate transport key"] --> B["Authenticate parties and assign owner/purpose"]
+    B --> C["Distribute/register securely"]
+    C --> D["Activate wrap/unwrap permissions"]
+    D --> E["Audit every key transfer"]
+    E --> F["Rotation due or incident occurs"]
+    F --> G["Provision new transport key version"]
+    G --> H["Switch new packages to new version"]
+    H --> I["Handle legacy keys/packages still depending on old version"]
+    I --> J["Disable and destroy when conditions are met"]
 ~~~
 
-**Xoay transport key không đồng nghĩa tự xoay mọi DEK được transport.** Khi đổi KEK từ **v7** sang **v8**, các wrapped DEK cũ có thể vẫn cần **v7** để unwrap. Có thể phải **rewrap** DEK bằng KEK mới, cập nhật key ID/version và kiểm tra khả năng phục hồi trước khi hủy v7. Rewrap giúp thay khóa bảo vệ DEK, nhưng **không đổi bản thân DEK**; nếu DEK đã bị lộ, phải tạo DEK mới và xem xét mã hóa lại dữ liệu theo kế hoạch phù hợp.
+**Rotating a transport key does not automatically rotate every transported DEK.** When changing KEK from **v7** to **v8**, old wrapped DEKs may still need **v7** to unwrap. You may need to **rewrap** DEKs with the new KEK, update key IDs/versions, and test recoverability before destroying v7. Rewrapping replaces the key protecting the DEK, yet **does not change the DEK itself**; if a DEK was compromised, generate a new DEK and plan to re-encrypt data accordingly.
 
-**Thu hồi/vô hiệu hóa** ngăn hoặc giới hạn sử dụng transport key theo chính sách, nhưng bản sao KEK còn tồn tại ở miền khác hoặc bản ghi đã giải mã có thể tiếp tục là rủi ro. **Hủy** phải xét dữ liệu lịch sử, backup, bản sao phân phối và quy trình khôi phục. Với công cụ KMS cụ thể, hành vi xóa, thời gian chờ và khả năng hoàn tác tùy dịch vụ.
+**Revocation/disabling** blocks or restricts transport key usage per policy, yet KEK copies existing in another domain or already-decrypted records remain a risk. **Destruction** must account for historical data, backups, distributed copies, and recovery workflows. For a specific KMS tool, deletion behavior, waiting periods, and reversibility vary by service.
 
-### 8.3. Audit nên ghi và không nên ghi gì?
+### 8.3. What Should and Should Not Be Audited?
 
-Nên ghi: **actor/service identity**, thời gian, **key ID/version**, action **Wrap/Unwrap/Import/Export**, tenant, recipient, transfer ID, nguồn yêu cầu, kết quả và mã lỗi an toàn. Không ghi **KEK, plaintext DEK, private key, passphrase, thông tin bí mật trong context hoặc raw payload nhạy cảm**. Log phải được bảo vệ và có cơ chế tương quan yêu cầu để điều tra sự cố.
+Log: **actor/service identity**, timestamp, **key ID/version**, **Wrap/Unwrap/Import/Export** action, tenant, recipient, transfer ID, request source, outcome, and safe error codes. Never log **KEKs, plaintext DEKs, private keys, passphrases, confidential context fields, or sensitive raw payloads**. Logs must be protected and support request correlation for incident investigation.
 
-## 9. Threat model: vận chuyển khóa có thể thất bại như thế nào?
+## 9. Threat Model: How Can Key Transport Fail?
 
-| Sai sót | Hậu quả | Phòng vệ |
+| Mistake | Consequence | Defense |
 |---|---|---|
-| Gửi DEK bản rõ qua API, email, log hoặc file tạm | Rò rỉ khóa dù dữ liệu ứng dụng vẫn được mã hóa | Wrap/encrypt key theo cơ chế chuẩn; hạn chế plaintext export và bản sao trung gian |
-| Thiết lập KEK chung bằng kênh không an toàn | Kẻ nghe lén có thể unwrap mọi khóa đi qua | Bootstrap KEK qua KMS/HSM, quy trình cấp phát xác thực, hoặc chọn cơ chế public-key phù hợp |
-| Không xác thực public key người nhận | DEK bị mã hóa cho kẻ tấn công | PKI/pinning/kênh tin cậy; xác minh recipient và key reference |
-| Chỉ AES-KW wrappedKey mà không ràng buộc metadata | Gói có thể bị thay recipient, purpose, tenant, key ID | Xác thực toàn bộ container/context bằng MAC/chữ ký hoặc giao thức hỗ trợ |
-| Import gói cũ nhiều lần | Replay, trạng thái khóa cũ bị khôi phục trái phép, vượt chính sách | Transfer ID, nonce giao thức, hạn hiệu lực, idempotency và nhật ký chống replay |
-| Dùng cùng transport key cho nhiều miền mà không phân quyền | Một tài khoản bị chiếm ảnh hưởng nhiều tenant/hệ thống | Tách miền, purpose, môi trường và vai trò theo rủi ro |
-| Không ghi phiên bản transport KEK | Sau rotation không biết khóa nào unwrap bản ghi cũ | Lưu key ID/version chính xác theo hợp đồng của KMS |
-| Hủy KEK trước khi rewrap gói cũ | Không phục hồi được transported key, mất khả năng giải mã dữ liệu | Rewrap, thử restore/rollback, quy trình xóa có kiểm soát |
-| Cho phép unwrap không giới hạn | Người có quyền API có thể lấy DEK dù raw KEK vẫn an toàn | IAM tối thiểu, workload identity, quota, approval nếu phù hợp, audit và cảnh báo |
-| Tự xây giao thức wrapping bằng AES-ECB hoặc AES-CBC không kiểm tra toàn vẹn | Khóa bị sửa/tráo, lỗi giải mã hoặc kênh tấn công | Dùng AES-KW/AES-KWP, AEAD hoặc chuẩn key block phù hợp; kiểm tra toàn bộ contract |
+| Sending plaintext DEK via API, email, logs, or temp files | Key leak even while application data stays encrypted | Wrap/encrypt keys via standard mechanisms; restrict plaintext export and intermediate copies |
+| Bootstrapping shared KEK over an insecure channel | Eavesdroppers can unwrap every passing key | Bootstrap KEK via KMS/HSM, authenticated provisioning workflows, or appropriate public-key mechanisms |
+| Failing to authenticate recipient public key | DEK encrypted for an attacker | PKI/pinning/trusted channel; verify recipient and key reference |
+| Using AES-KW wrappedKey without binding metadata | Package recipient, purpose, tenant, or key ID can be tampered with | Authenticate full container/context via MAC/signature or supporting protocol |
+| Re-importing old packages repeatedly | Replay, unauthorized restoration of old key state, policy bypass | Transfer IDs, protocol nonces, expiration windows, idempotency, and anti-replay registry |
+| Sharing one transport key across domains without authorization checks | One compromised account affects multiple tenants/systems | Separate domains, purposes, environments, and roles by risk |
+| Failing to record transport KEK version | After rotation, unable to identify which key unwraps old records | Persist exact key ID/version per KMS contract |
+| Destroying KEK before rewrapping old packages | Unable to recover transported keys, losing data decryption capability | Rewrap, test restore/rollback, controlled deletion process |
+| Allowing unrestricted unwrap | Anyone with API access can obtain DEKs even while raw KEK stays safe | Least-privilege IAM, workload identity, quotas, approvals if warranted, audit and alerts |
+| Building custom wrapping with AES-ECB or unauthenticated AES-CBC | Keys tampered/swapped, decryption bugs, or side/oracle attacks | Use AES-KW/AES-KWP, AEAD, or standard key blocks; verify the full contract |
 
-Một **kết nối TLS hợp lệ** vẫn cần chính sách cấp phát và xác thực ở tầng ứng dụng: nếu một dịch vụ nội bộ đã bị chiếm, nó có thể gửi yêu cầu unwrap qua HTTPS hoàn toàn hợp lệ. Bảo vệ đường truyền và kiểm soát quyền **sử dụng khóa** là hai lớp bổ sung cho nhau.
+Even a **valid TLS connection** still requires application-layer provisioning and authorization policies: if an internal service is compromised, it can send completely valid unwrap requests over HTTPS. Transport protection and **key-usage** access control are complementary layers.
 
-## 10. Ví dụ tình huống: chuyển DEK giữa hai miền KMS
+## 10. Scenario Example: Transferring a DEK Between Two KMS Domains
 
-Một doanh nghiệp vận hành **KMS-A** phục vụ hệ thống lưu trữ và **KMS-B** phục vụ hệ thống phân tích. Cần chuyển một DEK từ miền A sang miền B để xử lý dữ liệu đã được cho phép, nhưng chính sách cấm truyền raw DEK.
+An enterprise operates **KMS-A** for its storage system and **KMS-B** for its analytics system. A DEK must be transferred from domain A to domain B for authorized data processing, while policy forbids transmitting raw DEKs.
 
-**Quy trình đề xuất:**
+**Proposed workflow:**
 
-1. Chủ sở hữu dữ liệu phê duyệt phạm vi tenant, loại dữ liệu, thời hạn và mục đích **ANALYTICS_DECRYPT**.
-2. Hai miền xác thực lẫn nhau; bên B cung cấp **wrapping/import parameters** từ nguồn xác thực hoặc hai miền đã thiết lập KEK dùng chung qua cơ chế an toàn.
-3. KMS-A kiểm tra chính sách export, tạo **wrapped DEK** đúng thuật toán và ghi transfer ID, source key ID/version, đích nhận, thời gian.
-4. Dịch vụ chuyển giao gửi gói **đã xác thực toàn bộ metadata**, có kiểm soát replay và thời hạn.
-5. KMS-B kiểm tra chữ ký/MAC, recipient, tenant, allowed purpose, version, duplicate transfer ID, sau đó unwrap/import trong ranh giới bảo vệ; gán key ID và policy đích.
-6. Cả hai bên đối soát audit theo transfer ID. Khi chuyển sang transport key mới, dữ liệu/gói cũ được rewrap hoặc giữ khả năng unwrap có giới hạn cho đến khi hết phụ thuộc.
+1. The data owner approves tenant scope, data type, expiration, and **ANALYTICS_DECRYPT** purpose.
+2. Both domains mutually authenticate; party B supplies **wrapping/import parameters** from an authenticated source, or both domains have established a shared KEK via a secure mechanism.
+3. KMS-A validates export policy, produces a **wrapped DEK** using the exact algorithm, and records transfer ID, source key ID/version, destination recipient, and timestamp.
+4. The transfer service sends a package **with all metadata authenticated**, enforcing replay and expiration controls.
+5. KMS-B verifies signature/MAC, recipient, tenant, allowed purpose, version, and non-duplicate transfer ID, then unwraps/imports inside its protection boundary; it assigns target key ID and policy.
+6. Both sides reconcile audits by transfer ID. When rotating to a new transport key, legacy packages/data are rewrapped or limited unwrap capability is retained until dependencies expire.
 
-Nếu KMS-A **không hỗ trợ wrapped export** của khóa nguồn, quy trình này phải thay đổi theo khả năng được phép của nền tảng; không tìm cách lấy raw key qua debug, backup hoặc thao tác vượt chính sách. Khi mô hình tin cậy không cho phép chuyển khóa, cần cân nhắc cho hệ thống B gọi phép toán được ủy quyền tại A thay vì xuất material.
+If KMS-A **does not support wrapped export** for the source key, this workflow must adapt to actual platform capabilities; never attempt to extract raw keys via debugging, backups, or policy-bypass tricks. When the trust model forbids moving keys, consider having system B invoke authorized operations at A rather than exporting key material.
 
-## 11. Checklist thiết kế transport key
+## 11. Transport Key Design Checklist
 
-1. **Phân loại:** đâu là transport key, đâu là transported key và đâu chỉ là metadata?
-2. **Chọn thuật toán:** AES-KW/KWP, public-key encryption/KEM hay API import/export của KMS/HSM có phù hợp với loại khóa và threat model?
-3. **Bootstrap:** hai phía có được khóa/cặp khóa bảo vệ từ kênh đáng tin cậy và xác thực đúng bên nhận?
-4. **Giới hạn quyền:** ai có quyền tạo, wrap, unwrap, export, import, quản trị policy và hủy? Có tách tenant/môi trường/mục đích?
-5. **Bảo vệ gói:** có bảo vệ tính toàn vẹn, xác thực nguồn, recipient, key version và thuộc tính purpose, chống replay?
-6. **Lưu tham chiếu:** có lưu đủ wrapping algorithm, transport key ID/version và thông tin cần cho giải mã/khôi phục?
-7. **Hạn chế lộ khóa:** có tránh raw key trong log, code, CI/CD, file tạm và response API không?
-8. **Rotation:** wrapped key cũ sẽ được rewrap hoặc sử dụng thế nào sau khi KEK thay đổi?
-9. **Thu hồi/hủy:** đã đánh giá tất cả gói, dữ liệu cũ và backup còn phụ thuộc chưa?
-10. **Kiểm toán:** mỗi lần chuyển giao có transfer ID, actor, target, kết quả và khả năng truy vết?
+1. **Classification:** which is the transport key, which is the transported key, and which is merely metadata?
+2. **Algorithm choice:** are AES-KW/KWP, public-key encryption/KEM, or KMS/HSM import/export APIs suitable for the key type and threat model?
+3. **Bootstrap:** did both parties obtain protection keys/key pairs from a trusted channel and authenticate the exact recipient?
+4. **Permission boundaries:** who can generate, wrap, unwrap, export, import, administer policy, and destroy? Are tenants/environments/purposes separated?
+5. **Package protection:** are integrity, source authentication, recipient, key version, purpose attributes, and anti-replay enforced?
+6. **Reference storage:** are wrapping algorithm, transport key ID/version, and information needed for decryption/recovery preserved?
+7. **Minimizing exposure:** are raw keys kept out of logs, code, CI/CD, temp files, and API responses?
+8. **Rotation:** how will legacy wrapped keys be rewrapped or consumed after a KEK change?
+9. **Revocation/destruction:** have all dependent packages, historical data, and backups been evaluated?
+10. **Auditing:** does every transfer have a transfer ID, actor, target, outcome, and traceability?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Bên A wrap DEK bằng KEK-1 rồi gửi wrapped DEK cho B. Khóa nào là transport key?
+**Question 1.** Party A wraps a DEK using KEK-1 and sends the wrapped DEK to B. Which key is the transport key?
 
-**Trả lời:** **KEK-1** là transport key; **DEK** là transported key; **wrapped DEK** là biểu diễn DEK đã được bảo vệ.
+**Answer:** **KEK-1** is the transport key; **DEK** is the transported key; **wrapped DEK** is the protected representation of the DEK.
 
-**Câu 2.** Đã dùng AES-KW, vậy có thể tin toàn bộ trường **tenant** và **recipientId** trong JSON đi kèm không?
+**Question 2.** Since AES-KW is used, can we trust all **tenant** and **recipientId** fields in the accompanying JSON?
 
-**Trả lời:** **Không.** AES-KW bảo vệ giá trị khóa được wrap nhưng không tự ràng buộc metadata JSON ở ngoài. Cần xác thực gói và kiểm tra chính sách nguồn/đích.
+**Answer:** **No.** AES-KW protects the wrapped key value but does not automatically bind external JSON metadata. Package authentication and source/target policy checks are required.
 
-**Câu 3.** KMS đổi KEK v2 sang v3. Những wrapped DEK tạo bằng v2 có tự giải mã bằng v3 được không?
+**Question 3.** KMS rotates KEK v2 to v3. Can wrapped DEKs created under v2 automatically be unwrapped by v3?
 
-**Trả lời:** **Không.** Phải còn quyền dùng KEK v2 để unwrap hoặc thực hiện quy trình **rewrap** có kiểm soát bằng v3.
+**Answer:** **No.** You must retain access to KEK v2 to unwrap, or perform a controlled **rewrap** workflow under v3.
 
-**Câu 4.** Vì sao ECDH không đơn giản được gọi là “gửi transport key”?
+**Question 4.** Why isn't ECDH simply described as "sending a transport key"?
 
-**Trả lời:** ECDH là **key agreement**: các bên cùng tính một bí mật chung từ private key của mình và public key phía kia, sau đó dẫn xuất khóa; không có bước một bên chọn sẵn DEK rồi mã hóa để gửi theo định nghĩa key transport truyền thống.
+**Answer:** ECDH is **key agreement**: parties jointly compute a shared secret from their own private key and the peer's public key, then derive keys; there is no step where one party pre-selects a DEK and encrypts it for transmission per traditional key transport.
 
-**Điểm cốt lõi:** Transport key bảo vệ **việc chuyển giao key material**, còn thiết kế giao thức bảo đảm **đúng bên, đúng mục đích, đúng phiên bản và đúng quyền**. Một wrapped key chỉ là một phần của quy trình quản lý khóa an toàn; hệ thống còn cần xác thực, metadata được ràng buộc, phân quyền, audit và kế hoạch rotation/recovery đầy đủ.
+**Core Takeaway:** A transport key protects **key material in transit**, while protocol design ensures **the right party, right purpose, right version, and right permissions**. A wrapped key is only one piece of a secure key management workflow; the system also needs authentication, bound metadata, authorization, auditing, and complete rotation/recovery planning.

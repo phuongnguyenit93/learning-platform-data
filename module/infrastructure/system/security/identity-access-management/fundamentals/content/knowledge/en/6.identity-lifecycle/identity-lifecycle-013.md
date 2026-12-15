@@ -1,98 +1,98 @@
-# Lifecycle state transition — Chuyển trạng thái vòng đời danh tính
+# Lifecycle state transition
 
-## 1. Vì sao cần mô hình chuyển trạng thái?
+## 1. Why is a state transition model needed?
 
-An đã được tiếp nhận vào tổ chức và có tài khoản chờ kích hoạt. Sau khi hoàn tất các điều kiện ghi danh, tài khoản được mở. Khi An tạm nghỉ, tổ chức tạm ngừng truy cập. An có thể trở lại làm việc, chuyển vị trí hoặc chấm dứt quan hệ với tổ chức.
+An was onboarded into the organization and has an account awaiting activation. After completing enrollment conditions, the account opens. When An takes leave, the organization temporarily pauses access. An may return to work, change roles, or end the relationship with the organization.
 
-Nếu mọi thay đổi chỉ là thao tác tùy ý sửa một trường `active`, hệ thống khó trả lời:
+If every change is an arbitrary edit to an `active` field, the system struggles to answer:
 
-- Vì sao tài khoản được mở hoặc bị chặn?
-- Ai được phép thực hiện thay đổi đó?
-- Những điều kiện nào phải đúng tại thời điểm thay đổi?
-- Phải xử lý nhóm, vai trò, phiên và tài khoản ứng dụng như thế nào?
-- Nếu sự kiện cũ đến muộn, điều gì ngăn nó mở lại tài khoản đã bị vô hiệu hóa?
+- Why was the account opened or blocked?
+- Who is permitted to perform that change?
+- Which conditions must hold true at change time?
+- How must groups, roles, sessions, and application accounts be handled?
+- If a stale event arrives late, what prevents it from reopening a disabled account?
 
-**Lifecycle state transition là sự chuyển đổi có kiểm soát từ một trạng thái vòng đời sang trạng thái khác khi một sự kiện hoặc yêu cầu được chấp nhận, các điều kiện cần thiết được đáp ứng và những hành động liên quan được ghi nhận hoặc thực hiện.**
+**A lifecycle state transition is a controlled change from one lifecycle state to another when a valid event or request is accepted, required guard conditions are satisfied, and related actions are recorded or executed.**
 
-Trong IAM, mô hình này biến những thao tác như kích hoạt, đình chỉ, khôi phục hay kết thúc tài khoản thành các quyết định có ngữ nghĩa rõ ràng. Một chuyển trạng thái không chỉ thay đổi dữ liệu; nó còn xác định khả năng truy cập nào phải được tạo, giữ, giới hạn hoặc thu hồi.
+In IAM, this model turns operations like activation, suspension, restoration, or account closure into decisions with clear semantics. A state transition does not merely mutate data; it defines which access capabilities must be created, retained, restricted, or revoked.
 
-## 2. Những thành phần của một chuyển trạng thái
+## 2. Components of a state transition
 
-Một mô hình cơ bản có thể được biểu diễn như sau:
-
-```text
-Trạng thái hiện tại
-    + sự kiện hoặc yêu cầu hợp lệ
-    + các điều kiện bảo vệ được đáp ứng
-    → trạng thái tiếp theo
-    + bản ghi quyết định
-    + những tác động cần thực thi
-```
-
-Các thành phần có vai trò riêng:
-
-| Thành phần | Ý nghĩa | Ví dụ trong IAM |
-| --- | --- | --- |
-| State — trạng thái | Tình trạng hiện tại của đối tượng đang được quản lý | Tài khoản đang chờ kích hoạt |
-| Event — sự kiện | Thông tin cho biết một việc đã xảy ra | Nguồn nhân sự xác nhận quan hệ đã kết thúc |
-| Command — yêu cầu hành động | Đề nghị hệ thống thực hiện một thao tác | Người có thẩm quyền yêu cầu tạm ngừng tài khoản |
-| Guard — điều kiện bảo vệ | Điều phải đúng để chấp nhận chuyển trạng thái | Không có điều kiện chặn còn hiệu lực trước khi mở lại |
-| Transition — quy tắc chuyển | Quy định trạng thái nào được đi tới trạng thái nào | Từ `pending` sang `active` qua thao tác kích hoạt |
-| Action — hành động | Thay đổi hoặc công việc phát sinh từ quyết định | Chặn đăng nhập, tính lại quyền, gửi yêu cầu tới ứng dụng đích |
-| Evidence — bằng chứng quyết định | Thông tin cần để đối soát vì sao thay đổi được chấp nhận | Nguồn, phiên bản, phê duyệt và chính sách đã dùng |
-
-Sự kiện “nguồn nhân sự báo đang làm việc” không đồng nghĩa mệnh lệnh “bỏ mọi chặn và mở toàn bộ tài khoản”. Hệ thống vẫn phải xét nguồn có thẩm quyền cho thuộc tính nào, trạng thái hiện tại và các điều kiện khác.
-
-Tương tự, người gửi yêu cầu có thể muốn mở tài khoản nhưng không có quyền phê duyệt hoặc chưa đủ bằng chứng. Cần phân biệt tiếp nhận yêu cầu với chấp nhận chuyển trạng thái.
-
-## 3. Trước hết phải xác định trạng thái của đối tượng nào
-
-### 3.1. Danh tính, quan hệ và tài khoản có thể có vòng đời khác nhau
-
-Một người có thể có định danh nội bộ ổn định, một quan hệ nhân viên đã kết thúc, một quan hệ đối tác còn hiệu lực và nhiều tài khoản phục vụ những mục đích khác nhau.
-
-Nếu chỉ có một trường `person.active`, hệ thống có thể vô tình giữ quyền nhân viên vì người đó vẫn có quan hệ đối tác. Chiều ngược lại, kết thúc một quan hệ không nên xóa lịch sử chủ thể hay tự động làm sai mọi quan hệ độc lập còn hợp lệ.
-
-Các lớp cần phân biệt gồm:
-
-- Chủ thể hoặc hồ sơ danh tính nội bộ.
-- Quan hệ với từng tổ chức và phạm vi tham gia.
-- Tài khoản ở miền IAM hoặc ứng dụng cụ thể.
-- Phương thức xác thực và khả năng khôi phục.
-- Nhóm, vai trò, quyền trực tiếp và các phê duyệt có thời hạn.
-- Phiên, token và các khả năng truy cập đã phát hành.
-- Yêu cầu xử lý và trạng thái thực thi tại từng hệ thống đích.
-
-Mỗi lớp cần mô hình phù hợp. Không dùng một trạng thái quy trình như `waiting_for_approval` để thay thế mọi trạng thái tài khoản hoặc trạng thái quan hệ.
-
-### 3.2. Tránh tạo một trạng thái cho mọi tổ hợp điều kiện
-
-Nếu ghép trạng thái tài khoản với tình trạng MFA, kết quả proofing, quan hệ lao động và tiến độ cấp phát, số tổ hợp sẽ tăng rất nhanh. Các tên như “active nhưng chưa có MFA và ứng dụng A đang chờ” vừa khó quản lý vừa không thể hiện rõ trách nhiệm.
-
-Một cách thiết kế dễ hiểu hơn là lưu các chiều riêng và định nghĩa điều kiện sử dụng:
+A basic model can be represented as:
 
 ```text
-Được phép thực hiện hành động
-    = trạng thái vòng đời cho phép
-      và quan hệ phù hợp đang có hiệu lực
-      và không có điều kiện chặn áp dụng
-      và yêu cầu xác thực được đáp ứng
-      và chính sách phân quyền cho phép
+Current state
+    + valid event or request
+    + guard conditions satisfied
+    → next state
+    + decision record
+    + actions requiring execution
 ```
 
-Biểu thức này là cách tư duy, không phải công thức áp dụng nguyên xi cho mọi hệ thống. Nó nhấn mạnh rằng `active` không tự đồng nghĩa với “được làm mọi việc”.
+Each component plays a distinct role:
 
-## 4. Một máy trạng thái tài khoản minh họa
-
-Phần này chọn một tài khoản nhân viên làm đối tượng quản lý. Các tên và ý nghĩa dưới đây là mô hình học tập, không phải quy ước bắt buộc của mọi sản phẩm IAM.
-
-| Trạng thái | Ý nghĩa trong mô hình | Khả năng sử dụng |
+| Component | Meaning | Example in IAM |
 | --- | --- | --- |
-| `pending` | Tài khoản tồn tại nhưng chưa hoàn tất điều kiện kích hoạt | Chỉ có thể dùng chức năng giới hạn phục vụ hoàn tất quy trình nếu chính sách cho phép |
-| `active` | Tài khoản được phép tham gia truy cập theo chính sách | Vẫn cần xác thực và phân quyền cho từng hành động |
-| `suspended` | Tài khoản tạm bị chặn, có thể được xem xét tiếp tục sử dụng | Không cho phép truy cập nghiệp vụ bị chặn bởi trạng thái này |
-| `deactivated` | Tài khoản đã bị vô hiệu hóa theo quyết định vòng đời | Không dùng để truy cập; mở lại cần một quy trình được chấp nhận |
-| `archived` | Tài khoản được giữ cho mục đích lịch sử trong mô hình này | Không có đường kích hoạt trực tiếp trong máy trạng thái minh họa |
+| State | Current condition of managed object | Account awaiting activation |
+| Event | Information that something occurred | HR source confirms relationship ended |
+| Command | Request asking system to perform an action | Authorized party requests pausing an account |
+| Guard | Condition that must hold true to accept transition | No active blocking holds remain before reopening |
+| Transition | Rule defining which state can move to which state | From `pending` to `active` via activation action |
+| Action | Change or job triggered by the decision | Block login, recompute permissions, dispatch requests to targets |
+| Evidence | Information needed to reconcile why change was accepted | Source, version, approvals, and policy used |
+
+The event "HR reports active employment" does not mean "clear all blocks and open all accounts." The system must still check which attributes that source is authoritative for, current state, and other conditions.
+
+Similarly, a requester may ask to open an account without holding approval authority or sufficient evidence. Distinguish receiving a request from accepting a state transition.
+
+## 3. First determine whose state is being modeled
+
+### 3.1. Identities, relationships, and accounts can have different lifecycles
+
+One person can have a stable internal identifier, an ended employee relationship, an active partner relationship, and multiple accounts serving distinct purposes.
+
+With only a `person.active` field, the system could accidentally keep employee permissions because the person still holds a partner relationship. Conversely, ending one relationship should not erase subject history or corrupt other valid independent relationships.
+
+Layers to distinguish include:
+
+- Subject or internal identity profile.
+- Relationships with each organization and participation scope.
+- Accounts in IAM domains or specific applications.
+- Authentication methods and recovery capabilities.
+- Groups, roles, direct grants, and time-bound approvals.
+- Sessions, tokens, and issued access capabilities.
+- Processing requests and enforcement status at each target system.
+
+Each layer needs an appropriate model. Never use a workflow status like `waiting_for_approval` to replace all account or relationship states.
+
+### 3.2. Avoid creating a state for every condition combination
+
+Combining account state with MFA status, proofing result, employment status, and provisioning progress explodes combinations rapidly. Labels like "active but lacking MFA and app A pending" are hard to manage and obscure accountability.
+
+A clearer design stores dimensions separately and defines usage conditions:
+
+```text
+Permitted to perform action
+    = lifecycle state permits
+      and matching relationship is effective
+      and no applicable blocking hold exists
+      and authentication requirements are satisfied
+      and authorization policy permits
+```
+
+This expression is a mental model, not a rigid formula for every system. It highlights that `active` does not automatically equal "allowed to do anything."
+
+## 4. An illustrative account state machine
+
+This section selects an employee account as the managed object. Names and meanings below are a learning model, not a mandatory convention across all IAM products.
+
+| State | Meaning in model | Usability |
+| --- | --- | --- |
+| `pending` | Account exists yet activation conditions are incomplete | May access only limited onboarding functions if policy permits |
+| `active` | Account is permitted to participate in access per policy | Still requires authentication and authorization per action |
+| `suspended` | Account temporarily blocked, reviewable for resumed use | Disallows business access blocked by this state |
+| `deactivated` | Account disabled per lifecycle decision | Cannot be used for access; reopening requires an accepted workflow |
+| `archived` | Account kept for historical purposes in this model | No direct activation path in this illustrative state machine |
 
 ```mermaid
 stateDiagram-v2
@@ -108,76 +108,76 @@ stateDiagram-v2
     Archived --> [*]
 ```
 
-Các mũi tên mô tả những đường có thể được xem xét. Mỗi mũi tên còn phải có điều kiện bảo vệ; sơ đồ không cho phép bỏ qua kiểm chứng, thời điểm hoặc thẩm quyền.
+Arrows depict paths eligible for consideration. Each arrow still requires guard conditions; the diagram never permits bypassing verification, timing, or authority.
 
-Trong mô hình này, reactivation từ `deactivated` quay về `pending` để đánh giá lại trước khi kích hoạt. Một tổ chức có thể chọn quy trình khác, nhưng phải chỉ rõ cách bảo đảm điều kiện hiện tại. Với `archived`, nếu chính sách cho phép người quay lại, việc tạo tài khoản hoặc thiết lập lại quan hệ cần một quy trình riêng; không âm thầm vượt đường chuyển đã định nghĩa.
+In this model, reactivation from `deactivated` returns to `pending` for re-evaluation prior to activation. An organization may pick another workflow, yet must specify how current conditions are ensured. For `archived`, if policy permits returning workers, creating an account or re-establishing relationships requires a dedicated workflow rather than silently jumping defined transitions.
 
-Lưu trữ lịch sử và xóa dữ liệu là hai vấn đề khác nhau. Trạng thái `archived` không có nghĩa hệ thống được giữ mọi dữ liệu mãi mãi, cũng không có nghĩa bản ghi đã bị xóa vật lý.
+Retaining history and erasing data are two distinct issues. Being `archived` does not mean retaining all data forever, nor does it mean the record was physically purged.
 
-## 5. Bảng chuyển trạng thái và điều kiện bảo vệ
+## 5. State transition table and guard conditions
 
-Sơ đồ dễ nhìn, nhưng bảng chuyển giúp diễn đạt chính xác điều kiện và tác động của từng đường.
+Diagrams are easy to read, while transition tables express exact conditions and effects of each path.
 
-| Từ | Yêu cầu hoặc sự kiện | Sang | Điều kiện chính | Tác động cần xem xét |
+| From | Request or event | To | Primary guard conditions | Effects to consider |
 | --- | --- | --- | --- | --- |
-| `pending` | Kích hoạt | `active` | Đủ tư cách, điều kiện ghi danh và phương thức xác thực đáp ứng chính sách, không còn chặn áp dụng | Cho phép sử dụng theo phạm vi, cấp phát quyền hiện tại |
-| `active` | Tạm ngừng | `suspended` | Sự kiện từ nguồn phù hợp hoặc yêu cầu có thẩm quyền | Chặn khả năng sử dụng liên quan, xử lý phiên và thông báo tới các đích |
-| `suspended` | Tiếp tục sử dụng | `active` | Lý do tạm ngừng đã được xử lý, không còn chặn khác, điều kiện hiện tại vẫn đạt | Tính lại quyền và cho phép truy cập mới theo chính sách |
-| `active` hoặc `suspended` | Vô hiệu hóa | `deactivated` | Quyết định vòng đời hợp lệ theo nguồn hoặc bên có thẩm quyền | Thu hồi khả năng truy cập, xử lý nhóm, vai trò và các đích |
-| `deactivated` | Bắt đầu mở lại | `pending` | Được phép bắt đầu quy trình theo quan hệ và chính sách hiện tại | Đánh giá lại danh tính, xác thực và kế hoạch quyền; chưa mở truy cập nghiệp vụ |
-| `deactivated` | Lưu trữ | `archived` | Đáp ứng điều kiện kết thúc, xử lý tài nguyên và chính sách lưu giữ áp dụng | Giữ phần lịch sử cần thiết, duy trì trạng thái không truy cập |
+| `pending` | Activate | `active` | Eligible, enrollment conditions and auth factors meet policy, no applicable holds | Allow usage within scope, provision current permissions |
+| `active` | Pause | `suspended` | Event from proper source or authorized request | Block relevant usage, handle sessions, notify targets |
+| `suspended` | Resume use | `active` | Pause reason resolved, no other holds remain, current conditions still pass | Recompute permissions and allow new access per policy |
+| `active` or `suspended` | Disable | `deactivated` | Valid lifecycle decision per source or authorized party | Revoke access capabilities, handle groups, roles, and targets |
+| `deactivated` | Start reopen | `pending` | Permitted to start workflow per current relationship and policy | Re-evaluate identity, authentication, and permission plan; do not open business access yet |
+| `deactivated` | Archive | `archived` | Closure conditions met, resources and applicable retention policy handled | Keep needed history, maintain no-access state |
 
-### 5.1. Điều kiện phải được kiểm tra lúc áp dụng
+### 5.1. Conditions must be verified at application time
 
-Một phê duyệt được tạo hôm qua có thể không còn đủ để mở tài khoản hôm nay. Trong thời gian chờ, quan hệ tổ chức có thể kết thúc hoặc xuất hiện một điều kiện chặn an ninh mới.
+An approval created yesterday may no longer suffice to open an account today. While waiting, the organizational relationship may end or a new security hold may appear.
 
-Vì vậy, cần kiểm tra lại các điều kiện liên quan khi thực sự chuyển trạng thái. Phê duyệt nên gắn với tài khoản, tổ chức, hành động, phạm vi và bối cảnh đã được xét; không phải giấy phép vô hạn để lặp lại cùng thao tác trong tương lai.
+Therefore, re-check relevant conditions when actually transitioning state. Approvals should bind to the reviewed account, organization, action, scope, and context—never acting as an unlimited pass to repeat the same action in the future.
 
-### 5.2. Có nhiều điều kiện chặn thì phải xét đầy đủ
+### 5.2. Multiple blocking conditions require complete evaluation
 
-Nguồn nhân sự có thể xác nhận An đã trở lại làm việc, trong khi bộ phận an ninh vẫn giữ một điều kiện chặn riêng. Sự kiện mới từ nhân sự không được tự xóa điều kiện chặn đó.
+HR may confirm An returned to work while security maintains a separate blocking hold. A new HR event must not automatically clear that hold.
 
-Một mô hình phù hợp có thể giữ từng lý do, nguồn chịu trách nhiệm và trạng thái xử lý. Quyết định mở lại xét tổng hợp các điều kiện áp dụng. Không để bên cập nhật sau cùng thắng chỉ vì nó ghi vào một cờ chung.
+An appropriate model stores each reason, accountable source, and resolution status separately. Reopening evaluates the aggregate of applicable conditions. Never let the last writer win simply by writing to a shared flag.
 
-### 5.3. Từ chối chuyển không đồng nghĩa lỗi kỹ thuật
+### 5.3. Transition rejection is not a technical error
 
-Yêu cầu `resume` khi tài khoản đã `deactivated` có thể là yêu cầu không còn phù hợp với trạng thái hiện tại. Nguồn đang lỗi có thể khiến chưa đủ dữ liệu để đánh giá. Người gửi thiếu thẩm quyền lại là một trường hợp khác.
+A `resume` request when the account is already `deactivated` may simply be invalid for the current state. A failing source may leave insufficient data to evaluate. An unauthorized sender is a separate case.
 
-Phân biệt các nguyên nhân giúp chọn đúng hướng xử lý: bắt đầu quy trình mở lại, chờ dữ liệu, yêu cầu phê duyệt hoặc từ chối. Không thử lại vô hạn một yêu cầu bị từ chối bởi chính sách như thể đó chỉ là lỗi mạng.
+Distinguishing causes chooses the right handling: initiate reopening workflow, wait for data, request approval, or reject. Never retry policy-rejected requests endlessly as though they were transient network errors.
 
-## 6. Không phải mọi sự kiện đều đổi trạng thái vòng đời
+## 6. Not every event changes lifecycle state
 
-An chuyển từ Phoenix sang Atlas nhưng vẫn làm việc bình thường. Tài khoản có thể tiếp tục ở `active`, trong khi quyền dự án phải thay đổi. Đây là sự kiện quan trọng đối với IAM dù trạng thái vòng đời không đổi.
+An transfers from Phoenix to Atlas while continuing normal work. The account can stay `active` while project permissions must change. This is a critical IAM event even though lifecycle state does not change.
 
-Có thể mô hình hóa việc này là một thao tác cập nhật giữ nguyên trạng thái hoặc một chuyển tự thân được định nghĩa rõ. Điều cần thiết là vẫn kiểm tra nguồn, áp dụng chính sách, cập nhật quyền và ghi nhận lịch sử liên quan.
+It can be modeled as a state-preserving update operation or an explicitly defined self-transition. What matters is still verifying the source, applying policy, updating permissions, and recording history.
 
-Tương tự:
+Similarly:
 
-- Đăng ký thêm phương thức MFA không nhất thiết đổi trạng thái tài khoản.
-- Hết hạn một quyền quản trị không nhất thiết vô hiệu hóa tài khoản làm việc.
-- Một lần xác thực thất bại không mặc nhiên kết thúc quan hệ nhân viên.
-- Đổi email không nên tạo chủ thể mới hoặc tự thay đổi quyền.
+- Registering another MFA method does not necessarily change account state.
+- Expiration of an administrative permission does not necessarily disable the work account.
+- One failed authentication attempt does not automatically terminate employment.
+- Changing email should not create a new subject or automatically alter permissions.
 
-Sự kiện, thay đổi thuộc tính, thay đổi quyền và chuyển trạng thái vòng đời có liên quan nhưng không đồng nhất. Mô hình tốt chỉ đổi trạng thái khi ý nghĩa của đối tượng thực sự thay đổi theo quy tắc đã xác định.
+Events, attribute changes, permission changes, and lifecycle state transitions are related yet distinct. Good models change state only when the object's lifecycle meaning actually changes per defined rules.
 
-## 7. Hành động đi kèm chuyển trạng thái
+## 7. Actions accompanying state transitions
 
-### 7.1. Chia phần ghi nhận nội bộ và phần thực thi bên ngoài
+### 7.1. Separate internal recording from external execution
 
-Khi chấp nhận vô hiệu hóa, IAM có thể ghi trạng thái mới, lý do và quyết định trong kho dữ liệu của mình. Sau đó cần thực hiện các công việc như:
+Upon accepting deactivation, IAM can write the new state, reason, and decision in its store. Afterward, execute tasks such as:
 
-- Chặn đăng nhập hoặc phát hành khả năng truy cập mới.
-- Thu hồi hoặc giới hạn phiên, token và các đường khôi phục theo chính sách.
-- Xóa hoặc kết thúc nhóm, vai trò và quyền liên quan.
-- Vô hiệu hóa tài khoản ở các ứng dụng đích.
-- Chuyển quyền quản lý tài nguyên khi cần.
-- Ghi thông báo hoặc yêu cầu xử lý tới bên chịu trách nhiệm.
+- Blocking new logins or access capability issuance.
+- Revoking or bounding sessions, tokens, and recovery paths per policy.
+- Removing or ending related groups, roles, and permissions.
+- Disabling accounts in target applications.
+- Transferring resource ownership when needed.
+- Logging notifications or action requests to accountable parties.
 
-Các công việc không phải lúc nào cũng hoàn tất trong một thao tác nguyên tử. Nếu một ứng dụng ngừng phục vụ, quyết định vô hiệu hóa vẫn có ý nghĩa, nhưng tiến độ thực thi tại đích đó đang thiếu.
+Tasks do not always finish in one atomic operation. If an application is down, the deactivation decision remains valid while enforcement progress at that target is marked incomplete.
 
-### 7.2. Trạng thái mong muốn khác trạng thái quan sát được
+### 7.2. Desired state differs from observed state
 
-Một mô hình đối soát có thể giữ:
+A reconciliation model may store:
 
 ```json
 {
@@ -191,71 +191,71 @@ Một mô hình đối soát có thể giữ:
 }
 ```
 
-Ví dụ này không phải định dạng chuẩn. Nó cho thấy tài khoản đã có quyết định vòng đời mới, nhưng một hệ thống đích chưa đạt trạng thái mong muốn. Sự khác biệt cần được nhìn thấy và xử lý, không bị che bằng một kết quả “thành công” chung.
+This example is not a standard format. It shows an account has a new lifecycle decision while one target system has not reached desired state. Discrepancies must be visible and handled rather than hidden behind a generic "success" status.
 
-Một phản hồi API có thể chỉ xác nhận đã tiếp nhận yêu cầu. Tùy khả năng của đích, cần kết quả xử lý hoặc bước đối soát phù hợp để biết trạng thái thực tế. Đồng thời, mọi quan sát đều có thời điểm; một lần kiểm tra không thay thế theo dõi những thay đổi tiếp theo.
+An API response may confirm only receipt of the request. Depending on target capabilities, execution outcomes or appropriate reconciliation steps are needed to know true state. Moreover, every observation has a timestamp; a one-time check does not replace tracking subsequent changes.
 
-### 7.3. Không đảo ngược quyết định an toàn chỉ vì tác động bị lỗi
+### 7.3. Do not reverse safe decisions merely because effects failed
 
-Nếu vô hiệu hóa tài khoản ở một đích thất bại, không tự chuyển tài khoản IAM về `active` để “rollback” cho đồng nhất. Cần giữ quyết định bảo vệ, thực hiện biện pháp giới hạn phù hợp và tiếp tục xử lý sai lệch.
+If disabling an account at one target fails, never flip the IAM account back to `active` to "roll back" for consistency. Keep the protective decision, apply suitable restriction measures, and keep resolving the discrepancy.
 
-Tương tự, khi kích hoạt chỉ hoàn tất một phần, không bật những đích còn quyền cũ chưa được xử lý. Hành động khắc phục phải hướng tới trạng thái đúng theo chính sách hiện tại, không phải đơn giản đưa mọi dữ liệu về ảnh chụp trước đó.
+Similarly, when activation succeeds only partially, do not enable targets where old permissions remain uncleaned. Remediation must move toward current policy-compliant state rather than simply reverting everything to an earlier snapshot.
 
-## 8. Thời gian, thứ tự sự kiện và nguồn có thẩm quyền
+## 8. Timing, event ordering, and authoritative sources
 
-### 8.1. Các thời điểm có ý nghĩa khác nhau
+### 8.1. Different timestamps carry distinct meanings
 
-| Thời điểm | Ý nghĩa |
+| Timestamp | Meaning |
 | --- | --- |
-| Thời điểm sự việc phát sinh | Sự kiện nghiệp vụ xảy ra khi nào |
-| Thời điểm có hiệu lực | Điều kiện hoặc thay đổi bắt đầu áp dụng khi nào |
-| Thời điểm nguồn phát hành | Nguồn gửi thông tin khi nào |
-| Thời điểm IAM tiếp nhận | IAM nhận được thông tin khi nào |
-| Thời điểm quyết định | IAM đánh giá và chấp nhận chuyển trạng thái khi nào |
-| Thời điểm thực thi được xác nhận | Hệ thống liên quan đạt yêu cầu khi nào |
+| Event occurrence time | When the business event happened |
+| Effective time | When the condition or change begins applying |
+| Source emission time | When the source sent the info |
+| IAM receipt time | When IAM received the info |
+| Decision time | When IAM evaluated and accepted the transition |
+| Enforcement confirmation time | When connected systems met requirements |
 
-Một sự kiện đến muộn có thể nói về thay đổi đã có hiệu lực từ trước. Một quyết định được phê duyệt trước cũng có thể chỉ được áp dụng vào ngày tương lai. Cần biểu diễn thời gian rõ ràng, có múi giờ hoặc quy ước thời gian nhất quán.
+A late-arriving event may describe a change effective earlier. A pre-approved decision may apply only on a future date. Express time unambiguously with timezones or consistent conventions.
 
-Với thay đổi được lập lịch, tới thời điểm thực hiện vẫn phải kiểm tra điều kiện hiện tại. Một tác vụ đã hẹn không được bỏ qua quyết định hủy, sự kiện kết thúc quan hệ hoặc điều kiện chặn mới.
+For scheduled changes, re-verify current conditions when execution time arrives. A scheduled job must never override a cancellation, termination event, or new blocking hold.
 
-### 8.2. Thời điểm nhận không phải thứ tự nghiệp vụ
+### 8.2. Receipt order is not business order
 
-Giả sử nguồn phát sự kiện “An trở lại” rồi sau đó phát sự kiện mới hơn “quan hệ của An đã kết thúc”. Nếu mạng làm sự kiện trở lại đến sau, xử lý theo thứ tự nhận có thể mở lại tài khoản sai.
+Suppose a source emits "An returned" and then emits a newer event "An's relationship ended." If network delivery causes the return event to arrive second, processing by receipt order can wrongly reopen the account.
 
-Cần cơ chế phù hợp như phiên bản theo hồ sơ nguồn, đối chiếu trạng thái nguồn hiện tại hoặc quy tắc xử lý thứ tự do kiến trúc xác định. Không dùng một dấu thời gian tự khai từ phía không tin cậy để ghi đè quyết định mới.
+Mechanisms such as source-record versioning, current source state lookups, or architecture-defined ordering rules are needed. Never use a self-reported timestamp from an untrusted party to overwrite newer decisions.
 
-Số phiên bản có ý nghĩa trong phạm vi của nó. Phiên bản của hồ sơ nhân sự không thể so trực tiếp với phiên bản của một điều kiện chặn an ninh từ nguồn khác như thể chúng cùng một dãy số.
+Version numbers hold meaning within their own scope. An HR record version cannot be compared directly against a security hold version from another source as if both shared one number sequence.
 
-### 8.3. Phân biệt các loại định danh và phiên bản
+### 8.3. Distinguish identifier and version types
 
-| Dữ liệu | Dùng để làm gì? | Không thay thế điều gì? |
+| Data | What it is used for | What it does not replace |
 | --- | --- | --- |
-| `eventId` | Nhận diện một sự kiện để xử lý gửi lại | Không tự cho biết sự kiện còn phù hợp với trạng thái hiện tại |
-| `sourceVersion` | Theo dõi thứ tự thay đổi trong phạm vi nguồn tương ứng | Không là thứ tự toàn cục của mọi nguồn |
-| `stateVersion` | Phát hiện thay đổi đồng thời của đối tượng nội bộ | Không chứng minh dữ liệu từ nguồn là đúng |
-| `policyVersion` | Cho biết quy tắc nào đã được dùng để quyết định | Không thay thế bằng chứng nguồn và thẩm quyền |
+| `eventId` | Identify an event for duplicate delivery handling | Does not indicate whether the event remains valid for current state |
+| `sourceVersion` | Track change ordering within that source's scope | Not a global ordering across all sources |
+| `stateVersion` | Detect concurrent changes to an internal object | Does not prove source data is accurate |
+| `policyVersion` | Show which rules were used for the decision | Does not replace source evidence and authority |
 
-Giữ riêng các ý nghĩa này giúp tránh lỗi như dùng sự kiện có mã mới để áp dụng một quyết định nghiệp vụ cũ, hoặc dùng phiên bản cao từ nguồn không đúng thẩm quyền để xóa điều kiện chặn.
+Keeping these meanings distinct avoids mistakes like using an event with a new ID to apply an outdated business decision, or letting a high version number from an unauthoritative source erase a blocking hold.
 
-## 9. Xử lý lặp và thay đổi đồng thời
+## 9. Idempotency and concurrent changes
 
-### 9.1. Nhận lại cùng yêu cầu phải an toàn
+### 9.1. Receiving the same request again must be safe
 
-Mạng lỗi có thể làm một yêu cầu gửi lại nhiều lần. Cùng một quyết định không nên tạo thêm tài khoản, cấp quyền trùng hoặc thực hiện các tác động không cần thiết mỗi lần nhận.
+Network errors can cause a request to be sent multiple times. The same decision must not create extra accounts, duplicate permissions, or execute unnecessary side effects on every retry.
 
-Hệ thống có thể ghi nhận định danh yêu cầu và kết quả trong đúng phạm vi. Nếu cùng định danh được gửi lại với nội dung khác, phải xử lý xung đột thay vì âm thầm dùng kết quả cũ cho một hành động mới.
+The system can record request IDs and outcomes within the proper scope. If the same ID is resent with different content, reject as a conflict rather than silently reusing the old result for a new action.
 
-Xử lý lặp an toàn không có nghĩa luôn thực hiện lại trạng thái đích. Nếu yêu cầu kích hoạt cũ đã hoàn tất, sau đó tài khoản bị vô hiệu hóa, gửi lại yêu cầu cũ không được mở tài khoản lần nữa. Nó chỉ có thể trả hoặc ghi nhận kết quả xử lý cũ theo quyền được phép xem.
+Safe idempotent handling does not mean always re-applying target state. If an old activation request finished and the account was later deactivated, resending the old request must never reopen the account. It may only return or note the prior outcome as permitted by view rights.
 
-### 9.2. Hai yêu cầu không được ghi đè nhau tùy ý
+### 9.2. Two requests must not arbitrarily overwrite each other
 
-Một người đang phê duyệt mở lại tài khoản trong khi hệ thống khác vừa thêm điều kiện chặn. Nếu cả hai đều đọc trạng thái cũ rồi ghi trạng thái mới, lần ghi sau có thể xóa hiệu lực của lần ghi trước.
+Someone is approving reopening an account while another system just added a blocking hold. If both read old state and write new state, the later write can wipe out the earlier one.
 
-Cần cơ chế như kiểm tra phiên bản hoặc khóa phù hợp trong phạm vi dữ liệu nội bộ, đồng thời đánh giá lại khi phát hiện trạng thái đã thay đổi. Các lý do chặn nên được quản lý riêng theo nguồn và thẩm quyền, thay vì bị ghi đè bằng một giá trị `enabled` chung.
+Mechanisms like version checks or appropriate locking within internal data are needed, alongside re-evaluation when state changes. Blocking reasons should be managed individually by source and authority rather than overwritten by a generic `enabled` flag.
 
-### 9.3. Luồng xử lý cục bộ minh họa
+### 9.3. Illustrative local processing flow
 
-Giả mã sau tập trung vào một quyết định và các bản ghi cục bộ. `require` biểu thị điều kiện bắt buộc; nếu không đạt, giao dịch phải kết thúc mà không ghi các thay đổi quyết định.
+The pseudocode below focuses on a single decision and local records. `require` denotes a mandatory guard; if unmet, the transaction must abort without writing decision changes.
 
 ```text
 handleLifecycleCommand(command, trustedActorContext):
@@ -287,130 +287,130 @@ handleLifecycleCommand(command, trustedActorContext):
     return decisionAcceptedWithTargetProgressPending
 ```
 
-Việc ghi quyết định và công việc cần phát vào cùng giao dịch cục bộ giúp tránh trường hợp đã đổi trạng thái nhưng mất dấu công việc cần thực thi. Thành phần gửi và các bên nhận vẫn phải xử lý gửi lại và thất bại.
+Writing the decision and outbound jobs in the same local transaction prevents changing state while losing track of enforcement work. Dispatchers and receivers must still handle retries and failures.
 
-Mã giả không bảo đảm một giao dịch chung với nguồn nhân sự hay mọi ứng dụng đích. Dữ liệu bên ngoài cần được tiếp nhận và đối soát theo cơ chế phù hợp; thay đổi mới phải tiếp tục tác động tới quyết định và khả năng truy cập. Đây là điểm khác giữa bảo vệ cập nhật cục bộ và bảo đảm nhất quán toàn hệ thống.
+The pseudocode does not guarantee a shared transaction with HR sources or target applications. External data must be ingested and reconciled via suitable mechanisms; new changes must continue affecting decisions and access. That is the difference between protecting local updates and ensuring system-wide consistency.
 
-## 10. Ví dụ: từ tạm ngừng tới vô hiệu hóa
+## 10. Example: from suspension to deactivation
 
-### 10.1. Bối cảnh
+### 10.1. Context
 
-An có tài khoản `active`. Tổ chức có nguồn nhân sự quản lý quan hệ lao động và nguồn an ninh quản lý điều kiện chặn riêng. Các phiên bản dưới đây chỉ minh họa những thay đổi đã ghi nhận trên đối tượng nội bộ.
+An has an `active` account. The organization has an HR source managing employment relationships and a security source managing separate blocking holds. Versions below merely illustrate recorded changes on the internal object.
 
-| Bước | Sự kiện hoặc yêu cầu | Trạng thái và cách xử lý |
+| Step | Event or request | State and handling |
 | --- | --- | --- |
-| 1 | An bắt đầu tạm nghỉ theo nguồn hợp lệ | Chuyển `active` sang `suspended`, ghi quyết định và phát công việc chặn liên quan |
-| 2 | Có điều kiện chặn an ninh mới | Giữ `suspended`, ghi nhận thêm điều kiện; không cần đổi tên trạng thái vòng đời |
-| 3 | Nguồn nhân sự xác nhận An trở lại | Cập nhật quan hệ, nhưng chưa chấp nhận `resume` vì điều kiện chặn vẫn còn |
-| 4 | Bên có thẩm quyền gỡ điều kiện chặn an ninh | Đánh giá lại yêu cầu theo điều kiện và quyền hiện tại; không chỉ sửa một cờ tùy ý |
-| 5 | Trước lúc hoàn tất mở lại, quan hệ của An kết thúc | Chấp nhận vô hiệu hóa theo nguồn và chính sách, chuyển sang `deactivated` |
-| 6 | Yêu cầu `resume` cũ được gửi lại | Không mở tài khoản; yêu cầu cũ không được vượt trạng thái và quyết định mới |
+| 1 | An starts leave per valid source | Transition `active` to `suspended`, record decision, and emit blocking jobs |
+| 2 | New security hold added | Stay `suspended`, record additional hold; lifecycle state name need not change |
+| 3 | HR confirms An returned | Update relationship, yet do not accept `resume` while hold remains |
+| 4 | Authorized party lifts security hold | Re-evaluate request against current conditions and permissions; do not just flip a flag |
+| 5 | Before reopening finishes, An's relationship ends | Accept deactivation per source and policy, transition to `deactivated` |
+| 6 | Old `resume` request is resent | Do not open account; stale request must not bypass newer state and decision |
 
-### 10.2. Quyền và phiên phải đi cùng quyết định
+### 10.2. Permissions and sessions must follow the decision
 
-Ở bước tạm ngừng, hệ thống không chỉ thay trạng thái mà phải xử lý các khả năng truy cập theo phạm vi đã định. Ở bước dự kiến mở lại, quyền được tính theo nhiệm vụ hiện tại, không mặc nhiên khôi phục mọi quyền trước khi nghỉ.
+On suspension, the system does not merely swap state; it handles access capabilities within defined scope. On planned reopening, permissions compute from current duties rather than automatically restoring pre-leave privileges.
 
-Ở bước vô hiệu hóa, các công việc tại đích cần phản ánh quyết định mới nhất. Nếu một công việc mở tài khoản cũ còn nằm trong hàng đợi, bên thực thi cần cơ chế phát hiện nó không còn phù hợp trước khi áp dụng, chẳng hạn đối chiếu phiên bản hoặc trạng thái mong muốn hiện tại.
+On deactivation, target jobs must reflect the latest decision. If an old reopen job sits in a queue, executors need a mechanism to detect it is no longer valid before applying, such as comparing versions or current desired state.
 
-### 10.3. Sai lệch ở một ứng dụng phải nhìn thấy được
+### 10.3. Discrepancy in one application must stay visible
 
-Giả sử cổng tài liệu đã chặn nhưng kho mã chưa xử lý được do lỗi kết nối. Trạng thái vòng đời tại IAM vẫn là `deactivated`; tiến độ thu hồi cần nêu rõ kho mã còn chưa xác nhận.
+Suppose the doc portal blocked access while the code repo failed due to a connection error. Lifecycle state in IAM remains `deactivated`; revocation progress must clearly note the code repo remains unconfirmed.
 
-Cần tiếp tục giới hạn và khắc phục theo khả năng của hệ thống. Không dùng thành công của cổng tài liệu làm bằng chứng toàn bộ truy cập đã kết thúc, cũng không mở lại IAM để che sự khác biệt.
+Continue restricting and remediating per system capabilities. Never cite the doc portal's success as proof all access ended, nor reopen IAM to mask the discrepancy.
 
-## 11. Liên hệ với xác thực, phân quyền và liên kết danh tính
+## 11. Connection to authentication, authorization, and identity linking
 
-### 11.1. Authentication và MFA không ghi đè vòng đời
+### 11.1. Authentication and MFA do not override lifecycle
 
-Một người có thể chứng minh quyền kiểm soát mật khẩu và MFA nhưng tài khoản vẫn bị chặn bởi vòng đời. Xác thực thành công không phải quyết định bỏ qua trạng thái `suspended` hoặc `deactivated`.
+Someone may prove control of a password and MFA while the account stays blocked by lifecycle state. Successful authentication is never an authorization to bypass `suspended` or `deactivated`.
 
-Khi kích hoạt hoặc mở lại, phương thức xác thực cũng phải đáp ứng chính sách. Phương thức đã bị thu hồi, mã khôi phục đã dùng hoặc bí mật có khả năng bị lộ không tự được tin lại vì tài khoản chuyển sang `active`.
+Upon activation or reopening, authentication methods must also meet policy. Revoked methods, used recovery codes, or potentially exposed secrets do not automatically become trusted again when the account moves to `active`.
 
-### 11.2. RBAC, ABAC và đặc quyền
+### 11.2. RBAC, ABAC, and privileges
 
-RBAC cần cập nhật vai trò theo quan hệ và công việc. ABAC cần thuộc tính có nguồn gốc và độ mới phù hợp. Cả hai đều có thể cho kết quả sai nếu thông tin vòng đời cũ còn trong cache hoặc các bản sao chưa được cập nhật.
+RBAC needs role updates aligned with relationships and duties. ABAC needs attributes with suitable provenance and freshness. Both can yield wrong results if stale lifecycle info remains in caches or un-updated replicas.
 
-Một tài khoản `active` chỉ là một điều kiện đầu vào. Quyền quản trị có thể cần phê duyệt riêng, giới hạn thời gian, MFA phù hợp và kiểm toán. Chuyển trạng thái không nên phá nguyên tắc ít quyền nhất hoặc gộp mọi đặc quyền vào quyền đăng nhập.
+An `active` account is merely one input condition. Admin rights may require separate approvals, time limits, appropriate MFA, and auditing. State transitions must not violate least privilege or bundle all privileges into basic login rights.
 
-### 11.3. SSO, OAuth/OIDC và ứng dụng đích
+### 11.3. SSO, OAuth/OIDC, and target applications
 
-Chặn tài khoản ở nhà cung cấp danh tính không tự chứng minh mọi ứng dụng đã hủy phiên cục bộ hoặc ngừng chấp nhận token cũ. Cần hiểu cơ chế cập nhật, kiểm tra trạng thái và giới hạn thời gian ở từng thành phần.
+Blocking an account at the identity provider does not prove all applications destroyed local sessions or stopped accepting old tokens. Understand update mechanisms, status checks, and time bounds at each component.
 
-Token hoặc phản hồi đăng nhập được kiểm tra hợp lệ không thay thế chính sách vòng đời của ứng dụng. Một luồng tạo tài khoản khi đăng nhập SSO lần đầu cũng không được vô tình tạo lại khả năng truy cập cho chủ thể đang bị chặn.
+Validated tokens or login responses do not replace an application's lifecycle policies. A first-login SSO provisioning flow must also never accidentally recreate access capabilities for a blocked subject.
 
-Định danh từ các bên phát hành cần được ánh xạ đúng phạm vi. Không chọn tài khoản để chuyển trạng thái chỉ từ email do bên gửi khai báo, vì email có thể đổi, dùng chung hoặc được cấp lại.
+Identifiers from issuers must map within exact scope. Never pick an account to transition solely from an email asserted by a sender, because emails can change, be shared, or be reassigned.
 
-### 11.4. Workload có máy trạng thái riêng
+### 11.4. Workloads have their own state machines
 
-Danh tính dịch vụ, tác vụ tự động và môi trường thực thi cũng có thể cần trạng thái như chờ cấp, hoạt động, bị chặn hoặc kết thúc. Nguồn sự kiện thường là hệ thống triển khai, bộ điều phối hoặc bên quản lý workload, thay vì chỉ dựa trên quan hệ nhân sự.
+Service accounts, automated jobs, and execution environments may also need states such as staged, active, blocked, or closed. Event sources are typically deployment systems, orchestrators, or workload managers rather than HR relationships.
 
-Cần phân biệt vòng đời của chủ sở hữu chịu trách nhiệm với vòng đời của phần mềm. Một người nghỉ việc có thể làm phát sinh yêu cầu chuyển trách nhiệm, kiểm tra credential và quyền của workload, nhưng không tự xác định mọi dịch vụ do người đó quản lý phải có cùng trạng thái.
+Distinguish the accountable owner's lifecycle from the software's lifecycle. A resignation can trigger ownership transfer and checks on workload credentials and permissions, without dictating that every managed service share the person's state.
 
-Các nguyên tắc chung vẫn áp dụng: đúng đối tượng, đúng nguồn, điều kiện rõ ràng, thử lại an toàn và kiểm chứng tác động tại tài nguyên.
+Core principles still apply: right object, right source, clear guards, safe retries, and impact verification at resources.
 
-## 12. Kiểm toán và trách nhiệm vận hành
+## 12. Auditing and operational accountability
 
-Một bản ghi chuyển trạng thái cần hỗ trợ trả lời:
+A transition record should help answer:
 
-- Đối tượng và tổ chức nào được thay đổi?
-- Trạng thái trước và sau là gì?
-- Sự kiện hoặc yêu cầu nào kích hoạt quyết định?
-- Ai hoặc dịch vụ nào gửi, phê duyệt và thực thi?
-- Nguồn, phiên bản, thời điểm có hiệu lực và chính sách nào được dùng?
-- Điều kiện nào được xác nhận hoặc khiến yêu cầu bị từ chối?
-- Những tác động nào đã hoàn tất, còn chờ hoặc thất bại?
+- Which object and organization changed?
+- What were the before and after states?
+- Which event or request triggered the decision?
+- Which person or service submitted, approved, and executed it?
+- Which source, version, effective time, and policy were used?
+- Which guard conditions were verified or caused rejection?
+- Which actions completed, remain pending, or failed?
 
-Không cần sao chép toàn bộ bằng chứng nhạy cảm vào log. Có thể giữ tham chiếu có kiểm soát, đồng thời bảo vệ dữ liệu nguồn và giới hạn người được xem theo nhiệm vụ. Không ghi mật khẩu, mã OTP, token hoặc bí mật của phương thức xác thực vào bản ghi quyết định.
+Raw sensitive evidence need not be copied into logs. Keep controlled references while protecting source data and restricting viewers by role. Never log passwords, OTPs, tokens, or authentication factor secrets in decision records.
 
-Phân công trách nhiệm phải cho biết ai sửa nguồn sai, ai giải quyết phê duyệt, ai chịu trách nhiệm connector và ai xử lý đích không đạt trạng thái mong muốn. Quyền kỹ thuật sửa trực tiếp cơ sở dữ liệu không nên thay thế quy trình quyết định có kiểm soát.
+Accountability must indicate who fixes bad source data, who resolves approvals, who owns connectors, and who handles targets failing to reach desired state. Technical permission to edit databases directly must never replace controlled decision workflows.
 
-## 13. Theo dõi chất lượng của chuyển trạng thái
+## 13. Monitoring transition quality
 
-Các chỉ báo hữu ích gồm:
+Useful indicators include:
 
-- Độ trễ từ nguồn tới lúc IAM nhận sự kiện.
-- Thời gian xử lý và thời gian chờ do thiếu bằng chứng hoặc phê duyệt.
-- Độ trễ tới khi các đích bắt buộc xác nhận trạng thái mong muốn.
-- Số sự kiện trùng, sự kiện cũ bị bỏ qua và xung đột phiên bản.
-- Số yêu cầu chuyển không hợp lệ theo trạng thái hoặc thẩm quyền.
-- Sai lệch giữa quyết định IAM và trạng thái quan sát được tại đích.
-- Trường hợp tài khoản bị mở lại ngoài ý muốn hoặc quyền cũ còn tồn tại được xác nhận.
+- Latency from source to IAM receiving the event.
+- Processing time and wait time caused by missing evidence or approvals.
+- Latency until mandatory targets confirm desired state.
+- Duplicate events, ignored stale events, and version conflicts.
+- Requests rejected as invalid by state or authority.
+- Drift between IAM decisions and observed state at targets.
+- Confirmed cases of unintended reopenings or leftover old permissions.
 
-Cần đo từ thời điểm có ý nghĩa nghiệp vụ. Một sự kiện đã có hiệu lực từ lâu nhưng tới IAM muộn không nên được coi là thu hồi nhanh chỉ vì bước xử lý nội bộ diễn ra trong thời gian ngắn.
+Measure from business-meaningful timestamps. An event effective long ago that reached IAM late should not be counted as fast revocation merely because internal processing ran quickly.
 
-Tỷ lệ API thành công không đủ để kết luận toàn bộ vòng đời được thực thi đúng. Cần cả bằng chứng áp dụng, thông tin sai lệch và khả năng giải thích những chuyển trạng thái đã diễn ra.
+API success rates alone cannot prove the entire lifecycle was enforced properly. Execution evidence, drift visibility, and the ability to explain past transitions are all required.
 
-## 14. Những sai lầm thường gặp
+## 14. Common pitfalls
 
-| Sai lầm | Hậu quả | Cách thiết kế phù hợp |
+| Pitfall | Consequence | Appropriate design approach |
 | --- | --- | --- |
-| Gán trạng thái trực tiếp từ dữ liệu người gửi | Bỏ qua đường chuyển, điều kiện và thẩm quyền | Nhận hành động có ngữ nghĩa, kiểm tra quy tắc phía máy chủ |
-| Xem `active` như đủ mọi quyền | Cấp quyền quá rộng | Đánh giá quan hệ, xác thực và phân quyền cho hành động cụ thể |
-| Dùng một cờ cho mọi lý do chặn | Một nguồn xóa chặn của nguồn khác | Quản lý điều kiện chặn theo phạm vi trách nhiệm |
-| Chỉ kiểm tra khi phê duyệt | Áp dụng quyết định cũ sau thay đổi mới | Đánh giá lại điều kiện liên quan lúc thực thi |
-| Xử lý theo thứ tự nhận thuần túy | Sự kiện cũ ghi đè trạng thái mới | Dùng cơ chế thứ tự, phiên bản và đối soát phù hợp với nguồn |
-| Gửi lại yêu cầu là thực hiện lại hành động | Kích hoạt lại tài khoản đã bị vô hiệu hóa sau đó | Ghi nhận yêu cầu đã xử lý và bảo vệ trạng thái hiện tại |
-| Đổi trạng thái nhưng không theo dõi tác động | Quyền hoặc tài khoản ở đích vẫn còn dùng được | Lưu công việc cần thực thi và đối soát kết quả |
-| Khôi phục trạng thái cũ khi một đích lỗi | Bỏ quyết định bảo vệ để che lỗi đồng bộ | Giữ giới hạn phù hợp và xử lý sai lệch có điều phối |
-| Đồng nhất lưu trữ với xóa | Giữ dữ liệu quá lâu hoặc mất dấu lịch sử cần thiết | Quản lý chính sách dữ liệu riêng với khả năng truy cập |
+| Assigning state directly from caller input | Bypasses transition paths, guards, and authority | Accept semantic actions, enforce rules server-side |
+| Treating `active` as granting all permissions | Overly broad privilege grants | Evaluate relationship, authentication, and authorization per action |
+| Using one flag for all blocking reasons | One source erases another source's block | Manage holds per scope of accountability |
+| Checking only at approval time | Applying stale decision after newer changes | Re-evaluate relevant guards at execution time |
+| Processing purely by receipt order | Stale events overwrite newer state | Use ordering, versioning, and reconciliation fit for the source |
+| Retrying request re-executes action | Reactivates an account disabled afterward | Record processed requests and protect current state |
+| Flipping state without tracking effects | Target permissions or accounts remain usable | Persist enforcement tasks and reconcile outcomes |
+| Reverting state when one target fails | Drops protective decision to hide sync failure | Keep appropriate restriction and resolve drift coordinately |
+| Equating archival with deletion | Retaining data too long or losing needed history | Govern data policies separately from access capability |
 
-## 15. Câu hỏi để tự kiểm tra mô hình
+## 15. Questions to self-verify the model
 
-1. Trạng thái đang mô tả chủ thể, quan hệ, tài khoản hay một yêu cầu xử lý?
-2. Mỗi mũi tên trong sơ đồ có sự kiện, thẩm quyền và điều kiện bảo vệ rõ ràng không?
-3. Có trường hợp chuyển dự án hoặc hết hạn quyền mà trạng thái vòng đời vẫn giữ nguyên không?
-4. Hai nguồn có thể ghi đè điều kiện chặn của nhau không?
-5. Điều gì xảy ra nếu phê duyệt mở lại và sự kiện kết thúc quan hệ đến gần nhau?
-6. Một yêu cầu cũ được gửi lại sau lần vô hiệu hóa mới có làm tài khoản hoạt động lại không?
-7. Máy chủ biết việc đã chấp nhận quyết định khác việc đã áp dụng ở mọi đích như thế nào?
-8. Nếu chỉ một đích thất bại, đường truy cập nào còn tồn tại và ai xử lý?
-9. Các phiên, token và quyền cũ được xử lý ở đâu trong kế hoạch chuyển?
-10. Có đủ dữ liệu để giải thích trạng thái hiện tại và chuỗi quyết định đã tạo ra nó không?
+1. Does the state describe a subject, relationship, account, or processing request?
+2. Does every arrow in the diagram carry an explicit event, authority, and guard condition?
+3. Are there cases like project transfers or permission expirations where lifecycle state stays unchanged?
+4. Can two sources overwrite each other's blocking holds?
+5. What happens if a reopen approval and a relationship-end event arrive close together?
+6. Can an old request resent after a newer disablement reopen the account?
+7. How does the server distinguish accepting a decision from enforcing it across all targets?
+8. If only one target fails, which access paths persist and who handles them?
+9. Where in the transition plan are stale sessions, tokens, and permissions handled?
+10. Is there enough data to explain the current state and the decision chain behind it?
 
-Những câu hỏi này giúp kiểm tra ý nghĩa và tính thực thi của máy trạng thái, thay vì chỉ kiểm tra giao diện có hiển thị đúng nhãn hay không.
+These questions test the semantics and enforceability of a state machine rather than merely checking whether the UI displays the right label.
 
-## 16. Điểm cần ghi nhớ
+## 16. Key takeaways
 
-Lifecycle state transition là một quyết định có điều kiện về sự thay đổi vòng đời của đúng đối tượng. Cần mô tả rõ trạng thái, sự kiện, thẩm quyền, điều kiện bảo vệ và những hành động phát sinh; không xem việc sửa một cờ dữ liệu là toàn bộ quá trình.
+A lifecycle state transition is a conditional decision about lifecycle changes of the right object. Clarify states, events, authority, guard conditions, and resulting actions; never treat flipping a data flag as the whole workflow.
 
-Trong IAM, quyết định phải phối hợp với quan hệ tổ chức, xác thực, MFA, phiên, quyền và các hệ thống đích. Xử lý đúng thứ tự, sự kiện lặp, thay đổi đồng thời và sai lệch thực thi giúp ngăn trạng thái cũ làm sống lại truy cập đã thu hồi, đồng thời duy trì khả năng kiểm toán trong suốt vòng đời danh tính.
+In IAM, decisions must coordinate with organizational relationships, authentication, MFA, sessions, permissions, and target systems. Properly handling ordering, duplicate events, concurrent changes, and enforcement drift prevents stale state from reviving revoked access while maintaining auditability across the entire identity lifecycle.

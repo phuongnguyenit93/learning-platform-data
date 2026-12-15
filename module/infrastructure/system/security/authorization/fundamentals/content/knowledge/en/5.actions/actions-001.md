@@ -1,71 +1,71 @@
-# Read action — Quyền đọc tài nguyên trong Authorization
+# Read action — Resource Read Permissions in Authorization
 
-> **Chương:** Action (bổ sung 2)  
+> **Chapter:** Action (Supplement 2)  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Trọng tâm:** Xác định **ai được phép đọc dữ liệu nào, ở mức chi tiết nào, qua đường truy cập nào**, rồi thực thi quyết định đó tại server.
+> **Focus:** Determining **who is permitted to read which data, at what level of detail, and through which access path**, and enforcing that decision on the server.
 
-Trong hệ thống phân quyền, hành động **read** không đơn giản là một request HTTP `GET`. Read là một **quyền nghiệp vụ**: cho phép một chủ thể tiếp nhận thông tin về một tài nguyên, trong phạm vi và điều kiện đã được chính sách xác định. Khi một ứng dụng trả về một tài liệu, một dòng kết quả tìm kiếm, tổng số bản ghi, nội dung tệp hay dữ liệu từ cache, ứng dụng đang thực hiện hành vi cung cấp thông tin cho người gọi.
+In an authorization system, the **read** action is not simply an HTTP `GET` request. Read is a **business permission**: it allows a subject to receive information about a resource within the scope and conditions defined by policy. When an application returns a document, a search result row, a total record count, file contents, or cached data, the application is performing the act of disclosing information to the caller.
 
-Ví dụ: một nhân viên có thể được đọc thông báo chung trong tenant của mình, nhưng không được đọc tài liệu riêng của đồng nghiệp. Người dùng có thể xem tiêu đề hóa đơn mà không được xem số tài khoản thanh toán. Quản trị viên tenant A không mặc nhiên có quyền đọc dữ liệu của tenant B.
+For example, an employee may be permitted to read general announcements within their own tenant, but not a colleague's private documents. A user may view an invoice title without being allowed to view the payment account number. An administrator of tenant A does not by default have permission to read data belonging to tenant B.
 
-Bài học này làm rõ ý nghĩa của **`read action`** trong mô hình **subject – action – resource – context**, cách kết hợp RBAC/ABAC/quyền cấp đối tượng/tenant, kiểm soát việc đọc trên server, và cách kiểm thử những điểm dễ làm lộ dữ liệu.
+This lesson clarifies the meaning of **`read action`** in the **subject – action – resource – context** model, how to combine RBAC/ABAC/object-level/tenant permissions, how to enforce read access on the server, and how to test common data exposure points.
 
-## 1. Read action trả lời câu hỏi gì?
+## 1. What question does a read action answer?
 
-Một quyết định phân quyền đọc có thể mô tả bằng:
+A read authorization decision can be expressed as:
 
 ~~~text
 decision = canRead(subject, resource, context, policy)
 
 subject:  u17
 action:   document.read
-resource: doc_42 thuộc tenant_acme
+resource: doc_42 in tenant_acme
 context:  membership=editor; visibility=team
 decision: ALLOW
 ~~~
 
-Các thành phần có vai trò riêng:
+Each component has a distinct role:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| **Subject** | `u17` | Chủ thể đang yêu cầu xem thông tin |
-| **Action** | `document.read` | Quyền nghiệp vụ đọc tài liệu |
-| **Resource** | `doc_42`, `tenant_acme` | Đối tượng cụ thể mà người dùng muốn đọc |
-| **Context** | Thành viên còn hiệu lực, trạng thái tài liệu, yêu cầu MFA nếu có | Điều kiện bổ sung của quyết định |
-| **Decision** | `ALLOW` / `DENY` | Kết quả mà server phải thực thi |
+| **Subject** | `u17` | The subject requesting to view information |
+| **Action** | `document.read` | The business permission to read a document |
+| **Resource** | `doc_42`, `tenant_acme` | The specific object the user wants to read |
+| **Context** | Active membership, document status, MFA requirement if any | Additional conditions for the decision |
+| **Decision** | `ALLOW` / `DENY` | The outcome the server must enforce |
 
-**Authentication** chỉ xác nhận danh tính `u17`. Nó không quyết định rằng người đó đọc được `doc_42`. **Authorization** mới đưa ra quyết định dựa trên thông tin về người dùng, tài nguyên và chính sách.
+**Authentication** only verifies the identity `u17`. It does not decide whether that person can read `doc_42`. **Authorization** makes the decision based on information about the user, the resource, and the policy.
 
-Không thể suy ra rằng:
+You cannot infer that:
 
-- Đọc được một đối tượng thì đọc được mọi đối tượng cùng loại.
-- Đọc được tài nguyên cha thì tự động được đọc mọi tài nguyên con.
-- Xem được metadata thì được tải toàn bộ nội dung tệp.
-- Xem được danh sách ID thì được đọc chi tiết của mọi ID.
-- Có quyền `document.update` thì tất nhiên có quyền `document.read`. Quan hệ giữa hai quyền phải được **quy định rõ trong chính sách**.
+- Being able to read one object means being able to read all objects of the same type.
+- Being able to read a parent resource automatically grants read access to all child resources.
+- Being able to view metadata grants permission to download the entire file contents.
+- Being able to view a list of IDs grants permission to read the details of every ID.
+- Having `document.update` permission necessarily implies having `document.read` permission. The relationship between the two permissions must be **explicitly defined in the policy**.
 
-## 2. Read khác HTTP GET như thế nào?
+## 2. How does read differ from HTTP GET?
 
-HTTP method và action nghiệp vụ là hai khái niệm có liên hệ nhưng không tương đương.
+An HTTP method and a business action are related concepts, but they are not equivalent.
 
-| Cách truy cập | HTTP/API thường gặp | Hành động nghiệp vụ cần xét |
+| Access Pattern | Common HTTP/API | Business Action to Evaluate |
 |---|---|---|
-| Xem chi tiết tài liệu | `GET /documents/:id` | `document.read` |
-| Tìm kiếm tài liệu | `GET /documents?query=...` | `document.search` / lọc các đối tượng đọc được |
-| Xem danh sách | `GET /documents` | `document.list` / lọc các đối tượng đọc được |
-| Tải tệp đính kèm | `GET /attachments/:id/download` | `attachment.read` hoặc `attachment.download` |
-| Xuất nhiều tài liệu | `POST /reports/export` | `document.export` và các quyền trên dữ liệu bên trong |
-| Truy vấn GraphQL | `POST /graphql` | Quyền trên từng trường/đối tượng được truy vấn |
-| Truy vấn tìm kiếm lưu sẵn | `POST /search/run` | Quyền đọc kết quả được trả về |
-| Xem bản xem trước | `GET /documents/:id/preview` | `document.preview` hoặc `document.read` theo chính sách |
+| View document details | `GET /documents/:id` | `document.read` |
+| Search documents | `GET /documents?query=...` | `document.search` / filter readable objects |
+| View list | `GET /documents` | `document.list` / filter readable objects |
+| Download attachment | `GET /attachments/:id/download` | `attachment.read` or `attachment.download` |
+| Export multiple documents | `POST /reports/export` | `document.export` and permissions on the underlying data |
+| GraphQL query | `POST /graphql` | Permissions on each queried field/object |
+| Run saved search query | `POST /search/run` | Permission to read the returned results |
+| View preview | `GET /documents/:id/preview` | `document.preview` or `document.read` per policy |
 
-Một request `POST` vẫn có thể **đọc** dữ liệu, ví dụ chạy truy vấn GraphQL hoặc tải file thông qua API tạo job xuất báo cáo. Ngược lại, việc `GET` thường được thiết kế là thao tác an toàn (*safe method*) theo ngữ nghĩa HTTP không làm cho tài nguyên được phép đọc bởi bất kỳ ai.
+A `POST` request can still **read** data—for instance, running a GraphQL query or downloading a file via an API that creates an export job. Conversely, the fact that `GET` is designed as a *safe method* in HTTP semantics does not make a resource readable by just anyone.
 
-Đặt tên quyền theo **nghiệp vụ và độ nhạy của thông tin**, ví dụ `invoice.readSummary`, `invoice.readDetails`, `invoice.export`, sẽ dễ kiểm soát hơn một quyền chung `api.get`.
+Naming permissions by **business intent and information sensitivity**—such as `invoice.readSummary`, `invoice.readDetails`, and `invoice.export`—is easier to control than a generic `api.get` permission.
 
-## 3. Một chính sách đọc xuyên suốt: hệ thống tài liệu đa tenant
+## 3. An end-to-end read policy: a multi-tenant document system
 
-Giả sử một dịch vụ quản lý tài liệu dành cho hai tổ chức:
+Suppose a document management service serves two organizations:
 
 ~~~text
 tenant_acme
@@ -81,41 +81,41 @@ document doc_43: tenant_acme; owner=u18; visibility=private
 document doc_44: tenant_beta; owner=u20; visibility=team
 ~~~
 
-Áp dụng chính sách **minh họa**:
+Apply this **illustrative** policy:
 
-1. Tài khoản phải hoạt động, membership tại tenant chứa tài liệu phải còn hiệu lực.
-2. `viewer`, `editor` và `admin` đều được đọc tài liệu có `visibility=team` **trong tenant của mình**.
-3. Tài liệu có `visibility=private` chỉ được đọc bởi **chủ sở hữu** hoặc `admin` hợp lệ của cùng tenant.
-4. Tài liệu đã bị xóa mềm không được trả qua API đọc thông thường.
-5. Nếu không có quy tắc cho phép hoặc không xác minh được thuộc tính bắt buộc, hệ thống **từ chối mặc định**.
+1. The account must be active, and the membership in the tenant containing the document must be active.
+2. `viewer`, `editor`, and `admin` may all read documents with `visibility=team` **within their own tenant**.
+3. Documents with `visibility=private` may only be read by the **owner** or a valid `admin` of the same tenant.
+4. Soft-deleted documents must not be returned through standard read APIs.
+5. If no allow rule applies or a required attribute cannot be verified, the system **denies by default**.
 
-| Người yêu cầu | Tài nguyên | Quyết định | Giải thích |
+| Requester | Resource | Decision | Explanation |
 |---|---|---|---|
-| `u17` – editor của Acme | `doc_42` – team, Acme | `ALLOW` | Thành viên hợp lệ của tenant |
-| `u18` – viewer của Acme | `doc_42` – team, Acme | `ALLOW` | Quy tắc team cho phép đọc |
-| `u17` – editor của Acme | `doc_43` – private, owner=u18 | `DENY` | Không phải owner hoặc admin |
-| `u18` – viewer của Acme | `doc_43` – private, owner=u18 | `ALLOW` | Chủ sở hữu được đọc |
-| `u19` – admin của Acme | `doc_43` – private, Acme | `ALLOW` | Admin cùng tenant được đọc |
-| `u19` – admin của Acme | `doc_44` – team, Beta | `DENY` | Admin Acme không có quyền xuyên tenant |
-| `u17` – membership bị thu hồi | `doc_42` | `DENY` | Danh tính hợp lệ nhưng không còn quyền |
-| Bất kỳ vai trò nào ở Acme | Tài liệu đã xóa mềm | `DENY` trong API thường | Chính sách loại bản ghi đã xóa |
+| `u17` – editor at Acme | `doc_42` – team, Acme | `ALLOW` | Valid tenant member |
+| `u18` – viewer at Acme | `doc_42` – team, Acme | `ALLOW` | Team rule permits reading |
+| `u17` – editor at Acme | `doc_43` – private, owner=u18 | `DENY` | Neither owner nor admin |
+| `u18` – viewer at Acme | `doc_43` – private, owner=u18 | `ALLOW` | Owner is permitted to read |
+| `u19` – admin at Acme | `doc_43` – private, Acme | `ALLOW` | Same-tenant admin is permitted to read |
+| `u19` – admin at Acme | `doc_44` – team, Beta | `DENY` | Acme admin has no cross-tenant permission |
+| `u17` – revoked membership | `doc_42` | `DENY` | Valid identity but no longer has permission |
+| Any role at Acme | Soft-deleted document | `DENY` in standard API | Policy excludes deleted records |
 
-Ví dụ này kết hợp:
+This example combines:
 
-- **RBAC:** vai trò `viewer`, `editor`, `admin` ở từng tenant.
-- **ABAC:** thuộc tính `visibility`, `deletedAt` và tình trạng membership.
-- **Object-level authorization:** so sánh `resource.ownerId` với `subject.id` cho tài liệu riêng.
-- **Tenant isolation:** bắt buộc `resource.tenantId` thuộc tenant mà chủ thể đang có membership hợp lệ.
+- **RBAC:** `viewer`, `editor`, and `admin` roles per tenant.
+- **ABAC:** `visibility`, `deletedAt`, and membership status attributes.
+- **Object-level authorization:** comparing `resource.ownerId` with `subject.id` for private documents.
+- **Tenant isolation:** requiring `resource.tenantId` to belong to a tenant where the subject holds an active membership.
 
-Nếu ứng dụng bổ sung chức năng chia sẻ tài liệu riêng qua ACL hoặc quan hệ nhóm (ReBAC), chính sách phải quy định chính xác quan hệ chia sẻ nào cho phép đọc. Không để một quyền ACL tùy ý bỏ qua điều kiện tenant nếu đó là ranh giới bắt buộc của hệ thống.
+If the application adds private document sharing via ACLs or group relationships (ReBAC), the policy must specify exactly which sharing relationships permit reading. An arbitrary ACL permission must never bypass tenant conditions if tenant isolation is a mandatory system boundary.
 
-## 4. Quyền đọc có thể được phân chia đến mức nào?
+## 4. How finely can read permissions be divided?
 
-Read action không nhất thiết là quyền “đọc toàn bộ nội dung”. Trong nhiều hệ thống, **phạm vi dữ liệu được tiết lộ** mới là điểm cần kiểm soát.
+A read action is not necessarily permission to “read the entire content.” In many systems, **the scope of exposed data** is what needs to be controlled.
 
-### 4.1. Đọc cả tài nguyên và đọc một phần
+### 4.1. Full-resource read vs. partial read
 
-Ví dụ dữ liệu nhân sự:
+Consider an HR record:
 
 ~~~json
 {
@@ -127,59 +127,59 @@ Ví dụ dữ liệu nhân sự:
 }
 ~~~
 
-Các nhóm người có thể có quyền khác nhau:
+Different groups may have different permissions:
 
-| Chủ thể | Được xem | Không được xem |
+| Subject | Allowed to View | Not Allowed to View |
 |---|---|---|
-| Nhân viên trong cùng phòng | `displayName`, `department` | `salary`, `personalId` |
-| Quản lý có thẩm quyền | Một số dữ liệu lương của nhân viên được quản lý | Hồ sơ ngoài phạm vi quản lý |
-| Nhân viên HR được chỉ định | Trường nhạy cảm theo chính sách | Dữ liệu của tenant khác |
+| Employee in the same department | `displayName`, `department` | `salary`, `personalId` |
+| Authorized manager | Certain salary data of managed employees | Records outside management scope |
+| Designated HR staff | Sensitive fields per policy | Data of other tenants |
 
-Có hai cách biểu đạt thường gặp:
+There are two common ways to express this:
 
-1. **Hành động riêng:** `employee.readProfile`, `employee.readSalary`, `employee.readIdentity`.
-2. **Quyền theo trường (field-level authorization):** quyết định có thể đọc trường nào, và thực thi bằng projection/che dữ liệu.
+1. **Separate actions:** `employee.readProfile`, `employee.readSalary`, `employee.readIdentity`.
+2. **Field-level authorization:** deciding which fields may be read and enforcing it via projection/data masking.
 
-Dù dùng cách nào, API phải lọc trường **trước khi tạo response**. Không được gửi đầy đủ dữ liệu về browser rồi chỉ dùng JavaScript để ẩn các trường nhạy cảm.
+Regardless of the approach, the API must filter fields **before constructing the response**. Never send the full payload to the browser and rely solely on JavaScript to hide sensitive fields.
 
-### 4.2. Đọc danh sách, thống kê và đọc đối tượng
+### 4.2. Reading lists, statistics, and individual objects
 
-Quyền `document.list` không thể tự động cho phép mọi bản ghi xuất hiện trong danh sách. Query phải giới hạn **từng bản ghi** theo cùng phạm vi đọc.
+The `document.list` permission must not automatically allow every record to appear in the list. Queries must restrict **each individual record** to the same read scope.
 
-Thống kê cũng có thể làm lộ thông tin. Ví dụ, một API trả “Có 1 tài liệu mật về sáp nhập” cho người không được xem tài liệu ấy có thể tiết lộ sự tồn tại hoặc tình hình kinh doanh. Các giá trị **count, facet, tổng tiền, biểu đồ và metadata** phải tính trên tập dữ liệu được phép xem hoặc tuân theo chính sách thống kê công khai riêng.
+Statistics can also leak information. For example, an API returning “There is 1 confidential document about the merger” to someone not authorized to view that document can reveal its existence or business situation. Values such as **counts, facets, totals, charts, and metadata** must be computed over the set of records the caller is permitted to view, or follow a separate public statistics policy.
 
-### 4.3. Đọc metadata, preview và nội dung tệp
+### 4.3. Reading metadata, previews, and file contents
 
-Tên tệp, kích thước, tác giả, thumbnail, trích đoạn hoặc tiêu đề tìm kiếm đều có thể nhạy cảm. Khi tạo preview, indexing, tải attachment, cung cấp bản dịch hoặc tạo ảnh thu nhỏ, cần bảo vệ đầu ra bằng quy tắc đọc tương ứng. Một đường dẫn download thứ hai không được trở thành lối đi vòng quanh chính sách xem tài liệu.
+File names, sizes, authors, thumbnails, snippets, or search titles can all be sensitive. When generating previews, indexing, downloading attachments, providing translations, or creating thumbnails, protect the output with the corresponding read rules. A secondary download path must never become a bypass around the document viewing policy.
 
-## 5. PEP và PDP xử lý read action ra sao?
+## 5. How do the PEP and PDP handle a read action?
 
-Quyền phải được **quyết định** và **thực thi** phía server.
+Permissions must be **decided** and **enforced** on the server.
 
 ~~~mermaid
 flowchart TD
-    A[Client yêu cầu đọc resource ID] --> B[Server xác thực chủ thể]
-    B --> C[Kiểm tra định dạng và scope của ID]
-    C --> D[Tra membership và tài nguyên trong tenant]
-    D --> E{Tài nguyên trong phạm vi được phép tra cứu?}
-    E -- Không --> F[404 hoặc lỗi phù hợp]
-    E -- Có --> G[PDP đánh giá policy đọc]
+    A[Client requests to read resource ID] --> B[Server authenticates subject]
+    B --> C[Validate ID format and scope]
+    C --> D[Look up membership and resource within tenant]
+    D --> E{Resource within allowed lookup scope?}
+    E -- No --> F[404 or appropriate error]
+    E -- Yes --> G[PDP evaluates read policy]
     G --> H{Decision ALLOW?}
-    H -- Không --> I[PEP từ chối]
-    H -- Có --> J[PEP chọn trường và dữ liệu được phép]
-    J --> K[Trả response có kiểm soát]
+    H -- No --> I[PEP denies]
+    H -- Yes --> J[PEP selects allowed fields and data]
+    J --> K[Return controlled response]
 ~~~
 
-- **PDP (Policy Decision Point)** đưa ra quyết định `ALLOW`/`DENY` từ subject, action, resource và context.
-- **PEP (Policy Enforcement Point)** chặn tại controller/service/data layer, chỉ trả thông tin nếu được cho phép.
-- **PIP (Policy Information Point)** cung cấp thông tin như membership, owner, tenant và visibility từ nguồn dữ liệu đáng tin cậy.
-- **PAP (Policy Administration Point)** quản lý các quy tắc, phạm vi quyền và phiên bản chính sách.
+- **PDP (Policy Decision Point)** produces the `ALLOW`/`DENY` decision from the subject, action, resource, and context.
+- **PEP (Policy Enforcement Point)** intercepts at the controller/service/data layer and returns information only if allowed.
+- **PIP (Policy Information Point)** supplies information such as membership, owner, tenant, and visibility from trusted data sources.
+- **PAP (Policy Administration Point)** manages rules, permission scopes, and policy versions.
 
-Một ứng dụng nhỏ có thể gộp các trách nhiệm này vào một service, nhưng **không được bỏ qua kiểm tra quyền** ở các đường dẫn khác nhau tới cùng tài nguyên. Giao diện có thể ẩn các nút hoặc mục điều hướng dựa trên quyền để cải thiện trải nghiệm, nhưng frontend không thay thế PEP phía server.
+A small application may combine these responsibilities into a single service, but it must **never skip authorization checks** across different access paths to the same resource. The UI may hide buttons or navigation items based on permissions to improve user experience, but the frontend never replaces the server-side PEP.
 
-## 6. Viết một policy đọc rõ ràng bằng TypeScript
+## 6. Writing a clear read policy in TypeScript
 
-Đoạn mã sau cài đặt đúng **chính sách minh họa ở mục 3**. Mọi dữ liệu đầu vào của hàm policy phải lấy từ môi trường server tin cậy. Đặc biệt, `role`, `visibility`, `ownerId` và trạng thái membership không được tin từ request body.
+The following code implements the exact **illustrative policy from Section 3**. All inputs to the policy function must come from a trusted server environment. In particular, `role`, `visibility`, `ownerId`, and membership status must never be trusted from the request body.
 
 ~~~ts
 type Role = "viewer" | "editor" | "admin";
@@ -241,18 +241,18 @@ function decideDocumentRead(
 }
 ~~~
 
-Đặc điểm cần chú ý:
+Key characteristics to note:
 
-- **Tài nguyên cụ thể** là tham số bắt buộc. Hai tài liệu cùng tenant nhưng khác `visibility` hoặc `ownerId` có thể cho quyết định khác nhau.
-- **Kiểm tra tenant/membership trước khi cho phép.** Quy tắc đọc theo owner không tự vượt qua ranh giới tenant.
-- **Không có quyền mặc định.** Đầu vào không phù hợp hoặc quy tắc không áp dụng phải dẫn tới từ chối; ở biên server cần kiểm tra schema runtime của dữ liệu ngoài hệ thống kiểu.
-- **Reason code** hữu ích cho log nội bộ nhưng không nên tùy tiện phơi bày cho client.
+- **A specific resource** is a required parameter. Two documents in the same tenant with different `visibility` or `ownerId` values can yield different decisions.
+- **Check tenant/membership before granting access.** An owner-based read rule must not automatically cross tenant boundaries.
+- **No default permissions.** Invalid inputs or non-matching rules must result in denial; at the server boundary, runtime schema validation is required for data outside the type system.
+- **Reason codes** are useful for internal logging but should not be arbitrarily exposed to the client.
 
-Nếu ứng dụng muốn cho phép `admin` đọc tài liệu đã xóa mềm qua chức năng khôi phục, hãy định nghĩa **action khác**, chẳng hạn `document.readDeleted`, cùng chính sách và endpoint riêng. Không thêm ngoại lệ vào hàm đọc thông thường mà thiếu kiểm thử.
+If the application wants to allow an `admin` to read soft-deleted documents through a restore feature, define a **different action**, such as `document.readDeleted`, with its own policy and endpoint. Do not add exceptions to the regular read function without testing.
 
-## 7. Áp dụng policy khi trả về chi tiết tài liệu
+## 7. Applying the policy when returning document details
 
-Một endpoint an toàn lấy user từ session đã xác thực; `tenantId` và `documentId` do client cung cấp chỉ là **phạm vi và đối tượng được yêu cầu**.
+A secure endpoint obtains the user from the authenticated session; `tenantId` and `documentId` provided by the client are merely the **requested scope and target object**.
 
 ~~~ts
 async function getDocument(request: Request) {
@@ -268,7 +268,7 @@ async function getDocument(request: Request) {
     tenantId
   );
 
-  // Tìm tài nguyên có ràng buộc tenant ngay từ data layer.
+  // Look up the resource with a tenant constraint directly at the data layer.
   const document = await documentRepo.findByIdAndTenant(
     documentId,
     tenantId
@@ -285,10 +285,10 @@ async function getDocument(request: Request) {
   );
 
   if (decision.effect !== "ALLOW") {
-    return response(404); // Hợp đồng API chọn che sự tồn tại.
+    return response(404); // API contract chooses to hide existence.
   }
 
-  // Projection rõ ràng: không trả toàn bộ entity của database.
+  // Explicit projection: do not return the entire database entity.
   return json(200, {
     id: document.id,
     title: document.title,
@@ -298,44 +298,44 @@ async function getDocument(request: Request) {
 }
 ~~~
 
-Đây là **giả mã minh họa**: repository phải bảo đảm `findForUser` và `findByIdAndTenant` trả về dữ liệu hiện hành, xác thực logic `parse...` đúng định dạng ID, và dữ liệu object trong server được đánh kiểu và kiểm chứng. Trong ví dụ, projection chỉ gồm các trường được phép đọc theo `document.read`; nếu `ownerId` hoặc `visibility` cũng nhạy cảm trong hệ thống thực tế, hãy áp dụng quyền trường tương ứng.
+This is **illustrative pseudocode**: the repository must ensure `findForUser` and `findByIdAndTenant` return up-to-date data, the `parse...` logic must validate ID formats, and server-side object data must be typed and validated. In this example, the projection includes only fields permitted for `document.read`; if `ownerId` or `visibility` is also sensitive in a real system, apply corresponding field-level permissions.
 
-Không viết:
+Do not write:
 
 ~~~ts
-// Sai: kiểm tra có đăng nhập rồi lấy document theo ID không giới hạn.
+// Incorrect: checks only login status and fetches document by ID without restriction.
 const doc = await db.documents.findUnique({ where: { id: documentId } });
 return json(200, doc);
 ~~~
 
-Code trên có hai vấn đề: **không kiểm tra quyền trên đối tượng**, và **trả toàn bộ bản ghi**, có thể làm lộ các thuộc tính nội bộ như cấu hình bảo mật, cờ quản trị hay thông tin nhạy cảm.
+The code above has two flaws: **it does not check object-level permissions**, and **it returns the entire record**, which can expose internal attributes such as security settings, administrative flags, or sensitive data.
 
-### HTTP status và rò rỉ sự tồn tại
+### HTTP status codes and existence leakage
 
-Tùy hợp đồng API:
+Depending on the API contract:
 
-- `401 Unauthorized`: chưa xác thực hợp lệ.
-- `403 Forbidden`: đã xác thực, nhưng không được phép đọc.
-- `404 Not Found`: không tìm thấy trong phạm vi tra cứu hoặc chủ đích không tiết lộ tài nguyên ngoài phạm vi.
+- `401 Unauthorized`: not validly authenticated.
+- `403 Forbidden`: authenticated, but not permitted to read.
+- `404 Not Found`: not found within the lookup scope or intentionally not disclosing out-of-scope resources.
 
-Không bắt buộc mọi `DENY` phải trả `403`; song chính sách chọn `403` hay `404` cần **nhất quán**, tránh cung cấp chi tiết giúp suy đoán tài liệu có tồn tại ở tenant khác hay không.
+It is not mandatory for every `DENY` to return `403`; however, the choice between `403` and `404` must be **consistent** and avoid leaking details that allow guessing whether a document exists in another tenant.
 
-## 8. Lọc danh sách và tìm kiếm ngay trong truy vấn dữ liệu
+## 8. Filtering lists and searches directly in data queries
 
-Một lỗi phổ biến là:
+A common mistake is:
 
-1. Query tất cả tài liệu trong database.
-2. Giới hạn 20 dòng để phân trang.
-3. Sau đó lọc bằng quyền trên ứng dụng.
+1. Query all documents in the database.
+2. Limit to 20 rows for pagination.
+3. Filter by permissions in the application layer afterward.
 
-Cách này có thể làm lộ các bản ghi qua metadata, tổng số kết quả và phân trang, đồng thời khiến trang kết quả thiếu dữ liệu hoặc thứ tự khó dự đoán. Để danh sách đúng và hiệu quả, **điều kiện phân quyền phải nằm trong hoặc được áp dụng trước khi phân trang truy vấn**.
+This approach can leak records through metadata, total result counts, and pagination, while also causing result pages to be short on items or have unpredictable ordering. For lists to be accurate and efficient, **authorization conditions must be included in or applied before query pagination**.
 
-Ví dụ PostgreSQL minh họa chính sách `team` hoặc `private` theo owner/admin:
+PostgreSQL example illustrating the `team` or `private` policy by owner/admin:
 
 ~~~sql
--- $1 = tenantId yêu cầu
--- $2 = userId từ phiên xác thực ở server
--- $3 = số bản ghi giới hạn đã được kiểm soát
+-- $1 = requested tenantId
+-- $2 = userId from the server-authenticated session
+-- $3 = controlled record limit
 SELECT d.id, d.title, d.owner_id, d.visibility, d.created_at
 FROM documents AS d
 JOIN memberships AS m
@@ -356,21 +356,21 @@ ORDER BY d.created_at DESC, d.id DESC
 LIMIT $3;
 ~~~
 
-Truy vấn này **vừa tìm đúng tenant, vừa kiểm tra membership còn hiệu lực, vừa giới hạn tài liệu theo quyền đọc**. Nó giúp giữ cho API danh sách và API chi tiết nhất quán. Nếu bảng `memberships` cho phép nhiều bản ghi cho cùng cặp `(tenant_id,user_id)`, mô hình dữ liệu cần ràng buộc tính duy nhất của membership hiệu lực hoặc dùng `EXISTS` để tránh nhân bản kết quả.
+This query **simultaneously locates the right tenant, verifies active membership, and restricts documents by read permission**. It helps keep the list API and detail API consistent. If the `memberships` table allows multiple records for the same `(tenant_id,user_id)` pair, the data model must enforce uniqueness on active memberships or use `EXISTS` to avoid duplicating results.
 
-Các điểm cần bảo vệ thêm:
+Additional areas to protect:
 
-- **Count và facet:** tính trên **chính tập bản ghi mà user được xem**.
-- **Search:** lọc trước khi trả tiêu đề, snippet, highlight, tên người tạo, nhãn, gợi ý.
-- **Sort/pagination:** áp dụng trên tập đã lọc; con trỏ phân trang phải ràng buộc hoặc xác thực phạm vi truy vấn, không tin cursor do client sửa.
-- **Filter đầu vào:** không để client tự đặt `ownerId` hoặc `tenantId` để vượt quyền; filter chỉ làm hẹp tập đã được cho phép.
-- **RLS:** có thể dùng row-level security của database để thêm lớp bảo vệ nếu thiết lập actor và tenant một cách đáng tin cậy, nhưng vẫn cần chính sách nghiệp vụ và kiểm thử thực tế.
+- **Counts and facets:** compute over **the exact set of records the user is permitted to view**.
+- **Search:** filter before returning titles, snippets, highlights, creator names, labels, and suggestions.
+- **Sort/pagination:** apply to the filtered set; pagination cursors must bind or validate the query scope, never trusting a client-modified cursor.
+- **Input filters:** do not let the client set `ownerId` or `tenantId` to bypass permissions; filters may only narrow an already authorized set.
+- **RLS:** database row-level security can be used as an additional layer of protection if the actor and tenant are set reliably, but business policies and real tests are still required.
 
-Với dữ liệu trả về quá lớn, truy vấn cursor-based và các chỉ mục thích hợp giúp hiệu năng tốt hơn, nhưng thay đổi tối ưu hóa không được làm mất điều kiện tenant/owner/visibility.
+With very large result sets, cursor-based queries and appropriate indexes improve performance, but optimization changes must never drop the tenant/owner/visibility conditions.
 
-## 9. Kiểm soát dữ liệu theo trường khi đọc
+## 9. Controlling field-level data on read
 
-Giả sử một bản ghi `employee` có trường thông thường và trường nhạy cảm:
+Suppose an `employee` record has both ordinary and sensitive fields:
 
 ~~~ts
 type EmployeeRecord = {
@@ -382,9 +382,9 @@ type EmployeeRecord = {
 };
 ~~~
 
-Một policy có thể cho người dùng xem `name` và `department`, chỉ nhóm HR được phép xem `salary` và `personalId` với điều kiện phạm vi đã xác minh.
+A policy may allow users to view `name` and `department`, while only HR staff are permitted to view `salary` and `personalId` under verified scope conditions.
 
-Phải **xây dựng response từ danh sách trường được phép**:
+The **response must be constructed from the list of permitted fields**:
 
 ~~~ts
 function toEmployeeResponse(
@@ -405,17 +405,17 @@ function toEmployeeResponse(
 }
 ~~~
 
-`rights` phải do server quyết định theo actor, tenant và employee cụ thể. Không đọc `readSensitive` từ body hoặc cookie chưa được bảo vệ. Hàm trên chỉ minh họa cách dựng response; đối với dữ liệu rất nhạy cảm, nên **tránh tải các trường chưa được phép ngay từ truy vấn**, khi thiết kế data layer hỗ trợ điều đó.
+`rights` must be determined by the server based on the specific actor, tenant, and employee. Never read `readSensitive` from the request body or an unprotected cookie. The function above only illustrates response construction; for highly sensitive data, **avoid loading unauthorized fields directly in the query** when the data layer design supports it.
 
-Một số giao diện dùng **masking** (ví dụ chỉ hiện bốn chữ số cuối), nhưng masking là một quy tắc dữ liệu riêng. Không nhầm che trường một phần với việc cấp phép đọc toàn bộ giá trị.
+Some interfaces use **masking** (for example, showing only the last four digits), but masking is a separate data rule. Do not confuse partial field masking with authorizing full-value read access.
 
-## 10. Download, preview, export và các kênh đọc gián tiếp
+## 10. Download, preview, export, and indirect read channels
 
-Bảo vệ trang chi tiết tài liệu sẽ vô ích nếu endpoint tải tệp cho phép truy cập trực tiếp bằng ID.
+Protecting the document detail page is pointless if the file download endpoint allows direct access by ID.
 
-### Tải tệp trong object storage
+### Downloading files from object storage
 
-Một hệ thống có thể lưu bản ghi tài liệu trong DB và nội dung thật ở object storage:
+A system may store the document record in the DB and the actual content in object storage:
 
 ~~~text
 document id = doc_42
@@ -423,72 +423,72 @@ tenant      = tenant_acme
 storageKey  = tenant_acme/doc_42/content.pdf
 ~~~
 
-Luồng an toàn:
+Secure flow:
 
-1. Xác thực người gọi.
-2. Tải bản ghi tài liệu bằng ID/tenant hợp lệ, kiểm tra quyền `document.download` hoặc `document.readContent` theo policy.
-3. Lấy `storageKey` **từ bản ghi đã được cấp quyền**, không tự ghép một đường dẫn storage từ chuỗi tự khai của client.
-4. Trả nội dung qua server hoặc phát hành URL ký có **phạm vi/hạn dùng ngắn** được thiết kế phù hợp với yêu cầu.
-5. Ghi audit nếu là dữ liệu nhạy cảm hoặc hoạt động cần truy vết.
+1. Authenticate the caller.
+2. Load the document record using a valid ID/tenant, and check the `document.download` or `document.readContent` permission per policy.
+3. Obtain `storageKey` **from the authorized record**; never construct a storage path from a client-supplied string.
+4. Stream the content through the server or issue a signed URL with a **narrow scope and short expiration** designed appropriately for the requirement.
+5. Write an audit log if the data is sensitive or the activity requires traceability.
 
-Một URL ký là một dạng khả năng truy cập mang theo bằng chứng có hiệu lực trong giới hạn thời gian/hành động. Sau khi phát hành, người sở hữu URL có thể còn dùng được cho tới khi hết hạn theo cơ chế storage; nếu cần thu hồi quyền tức thời, cân nhắc proxy download hoặc cách kiểm tra tại mỗi lần đọc.
+A signed URL is a capability token carrying proof valid within time/action limits. Once issued, the holder of the URL can keep using it until expiration per the storage mechanism; if immediate revocation is required, consider proxying downloads or performing checks on every read.
 
-### Export và xử lý bất đồng bộ
+### Exports and asynchronous processing
 
-Export `POST /reports/export` có thể đọc hàng nghìn bản ghi rồi tạo file. Policy cần làm rõ:
+An export via `POST /reports/export` may read thousands of records and generate a file. The policy must clarify:
 
-- Người dùng có quyền **yêu cầu export** không?
-- **Những bản ghi nào** được đưa vào file? Điều kiện lọc phải tương thích với quyền đọc.
-- Những **trường nào** được đưa vào export? Không được thêm cột nhạy cảm mà giao diện bình thường không cho xem nếu chính sách không cho phép.
-- Khi job chạy trễ, **actor/tenant nào** được dùng để đánh giá quyền? Có cần kiểm tra lại quyền ngay trước lúc sinh file hoặc tải file không?
-- File tạo ra được lưu ở đâu, có thời hạn, và **ai có quyền tải file kết quả**?
+- Does the user have permission to **request an export**?
+- **Which records** are included in the file? Filter conditions must align with read permissions.
+- **Which fields** are included in the export? Do not add sensitive columns hidden in the normal UI unless policy permits it.
+- When the job runs asynchronously, **which actor/tenant** is used to evaluate permissions? Should permissions be re-checked right before generating or downloading the file?
+- Where is the generated file stored, what is its expiration, and **who has permission to download the output file**?
 
-Một job được cho phép ở thời điểm xếp hàng không mặc nhiên có quyền truy cập bất kỳ dữ liệu nào mãi về sau. Hãy xác định thời điểm chốt quyền, cách thu hồi và phạm vi dữ liệu để tránh quyền cũ kéo dài ngoài ý muốn.
+A job authorized at queue time does not implicitly retain access to any data indefinitely afterward. Define when permissions are snapshotted or re-evaluated, how revocation works, and the data scope to prevent stale privileges from persisting unintendedly.
 
-### Các dạng truy cập khác
+### Other access channels
 
-Quyền đọc cũng áp dụng cho: GraphQL nested resolvers, báo cáo tổng hợp, API tìm kiếm, WebSocket subscription, log tra cứu, hệ thống indexing, thumbnail, AI retrieval và các endpoint metadata. Mỗi kênh có thể cần một điểm thực thi riêng nhưng phải bám **cùng chính sách nghiệp vụ**.
+Read permissions also apply to: GraphQL nested resolvers, aggregate reports, search APIs, WebSocket subscriptions, lookup logs, indexing pipelines, thumbnails, AI retrieval, and metadata endpoints. Each channel may require a distinct enforcement point, but all must follow **the same business policy**.
 
-## 11. Cache, HTTP 304 và nội dung đọc có điều kiện
+## 11. Caching, HTTP 304, and conditional reads
 
-Cache có thể làm lộ dữ liệu ngay cả khi policy ở endpoint gốc hoàn toàn đúng.
+Caching can leak data even when the policy at the origin endpoint is completely correct.
 
-**Tình huống:** user A đọc `doc_43` và response được lưu vào cache dùng chung với khóa chỉ là `/documents/doc_43`. Sau đó user B yêu cầu cùng URL và nhận bản cache của A mà không qua kiểm tra quyền.
+**Scenario:** user A reads `doc_43` and the response is stored in a shared cache keyed only by `/documents/doc_43`. Later, user B requests the same URL and receives A's cached copy without going through authorization checks.
 
-Hướng kiểm soát:
+Controls:
 
-- Với dữ liệu riêng tư/nhạy cảm, cân nhắc `Cache-Control: private, no-store` theo mức độ nhạy cảm và yêu cầu sản phẩm.
-- Nếu thực sự cache nội dung riêng, phải thiết kế khóa cache bao gồm hoặc bảo đảm tách biệt theo **tenant, chủ thể/nhóm quyền, resource và các yếu tố ảnh hưởng kết quả**, kèm cơ chế vô hiệu hóa khi quyền thay đổi.
-- Không dựa đơn lẻ vào `Vary: Authorization` như một cơ chế phân quyền thay thế; phải hiểu cụ thể hành vi của proxy/CDN/cache được triển khai.
-- Khi nhận `If-None-Match` hoặc `If-Modified-Since`, **kiểm tra quyền trước khi quyết định `304 Not Modified`**. Phản hồi 304 cũng có thể tiết lộ thông tin về trạng thái tài nguyên nếu bỏ qua authorization.
-- Với `HEAD`, `Range` hoặc streaming, xác minh quyền như với đọc bình thường; metadata, tổng kích thước hoặc các đoạn file cũng là thông tin cần bảo vệ.
+- For private/sensitive data, consider `Cache-Control: private, no-store` according to data sensitivity and product requirements.
+- If private content must be cached, design cache keys that include or guarantee isolation by **tenant, subject/permission group, resource, and any factor affecting the output**, paired with invalidation when permissions change.
+- Do not rely solely on `Vary: Authorization` as a substitute for authorization; understand the exact behavior of the deployed proxy/CDN/cache.
+- When receiving `If-None-Match` or `If-Modified-Since`, **check permissions before deciding `304 Not Modified`**. A 304 response can also disclose information about a resource's state if authorization is skipped.
+- For `HEAD`, `Range`, or streaming requests, verify permissions just as for a normal read; metadata, total size, or file byte ranges are also information that must be protected.
 
-Cache decision (kết quả `ALLOW`/`DENY`) cũng cần chú ý. Membership, quyền owner, ACL và visibility có thể thay đổi. TTL, version policy và sự kiện thu hồi phải phù hợp với nguy cơ; đối với dữ liệu nhạy cảm, tái đánh giá thường cần được thực hiện gần thời điểm truy cập.
+Cached authorization decisions (`ALLOW`/`DENY` results) also require care. Memberships, ownership, ACLs, and visibility can change. TTLs, policy versioning, and revocation events must match the risk profile; for sensitive data, re-evaluation often needs to happen close to access time.
 
-## 12. Các lỗ hổng điển hình liên quan đến read action
+## 12. Typical vulnerabilities related to the read action
 
-| Lỗ hổng | Dấu hiệu | Cách phòng tránh |
+| Vulnerability | Symptom | Prevention |
 |---|---|---|
-| **BOLA/IDOR** | Thay `documentId` là đọc được tài liệu của người khác | Kiểm tra đúng resource/owner/ACL cho mỗi yêu cầu |
-| **Truy cập chéo tenant** | Admin Acme lấy được ID tài liệu Beta | Luôn kiểm tra membership và tenant của tài nguyên |
-| **Excessive data exposure** | API trả nguyên entity, trong đó có cột bí mật | Explicit projection và phân quyền theo trường |
-| **Không lọc list/search** | Kết quả/tổng số chứa bản ghi không được xem | Filter theo quyền ngay tại truy vấn và count/facet |
-| **Broken nested authorization** | Resolver con tải attachment theo ID toàn cục | Kiểm tra quan hệ cha–con và tenant, rồi kiểm tra action |
-| **Bypass qua download/export** | Trang chi tiết chặn nhưng link tải/CSV vẫn hoạt động | Kiểm quyền ở tất cả đường đọc và trên file được tạo |
-| **Cache nhầm chủ thể** | User B nhận response của user A | Phân vùng hoặc tắt cache nội dung cá nhân nhạy cảm |
-| **Tin client gửi role/owner** | `role=admin` trong body mở quyền đọc | Lấy thuộc tính phân quyền từ nguồn server tin cậy |
-| **Lỗi khi thiếu dữ liệu** | Policy service lỗi nhưng API vẫn trả response | **Deny by default**, xử lý lỗi mà không tiết lộ dữ liệu |
-| **Rò rỉ sự tồn tại** | Mã lỗi/thông điệp/count cho biết tài liệu bí mật tồn tại | Hợp đồng lỗi nhất quán, hạn chế metadata/chi tiết nội bộ |
+| **BOLA/IDOR** | Changing `documentId` allows reading someone else's document | Check resource/owner/ACL properly on every request |
+| **Cross-tenant access** | Acme admin retrieves a Beta document ID | Always verify membership and the resource's tenant |
+| **Excessive data exposure** | API returns the whole entity, including secret columns | Explicit projection and field-level authorization |
+| **Unfiltered list/search** | Results/counts include unauthorized records | Filter by permissions directly in queries, counts, and facets |
+| **Broken nested authorization** | Child resolver loads attachments by global ID | Verify parent–child relationship and tenant, then check the action |
+| **Bypass via download/export** | Detail page blocks access, but download link/CSV still works | Enforce permissions on all read paths and on generated files |
+| **Cross-subject cache poisoning/leak** | User B receives user A's response | Partition or disable caching for sensitive private content |
+| **Trusting client-sent role/owner** | `role=admin` in body unlocks read access | Source authorization attributes from trusted server stores |
+| **Fail-open on missing data** | Policy service fails, yet API still returns a response | **Deny by default**, handle errors without disclosing data |
+| **Existence leakage** | Error codes/messages/counts reveal a secret document exists | Consistent error contracts; restrict metadata/internal details |
 
-### Nguy cơ từ nội dung và thời điểm
+### Risks from content and timing
 
-Ngay cả khi người dùng được phép đọc một tài liệu, không phải mọi cách sử dụng dữ liệu đều tự động được phép. Ví dụ, một đường xuất dữ liệu có thể yêu cầu quyền `export` riêng, hoặc việc đọc dữ liệu cá nhân cần giới hạn mục đích/độ nhạy theo chính sách của tổ chức. Nội dung đọc tại thời điểm T cũng không bảo đảm quyền còn hiệu lực ở T+1 nếu membership vừa bị thu hồi.
+Even when a user is permitted to read a document, not every use of that data is automatically permitted. For example, an export path may require a separate `export` permission, or reading personal data may require purpose/sensitivity restrictions under organizational policy. Having read access at time T also does not guarantee the permission remains valid at T+1 if membership was just revoked.
 
-## 13. Kiểm toán và quản lý chính sách đọc
+## 13. Auditing and managing read policies
 
-Read action có tần suất cao, nên không phải hệ thống nào cũng cần ghi log chi tiết mọi lần xem một tài liệu thông thường. Tuy nhiên, dữ liệu nhạy cảm hoặc truy cập bị từ chối có thể cần dấu vết.
+Read actions occur at high frequency, so not every system needs detailed logs of every ordinary document view. However, sensitive data reads or denied accesses may require an audit trail.
 
-Ví dụ bản ghi audit:
+Example audit record:
 
 ~~~json
 {
@@ -505,18 +505,18 @@ Ví dụ bản ghi audit:
 }
 ~~~
 
-Cần chú ý:
+Points to note:
 
-- Log phục vụ **điều tra ai đã cố đọc hoặc đã đọc dữ liệu nào**, nhưng không chứa token, cookie, nội dung tài liệu hoặc các trường nhạy cảm không cần thiết.
-- `reasonCode` chi tiết nên được bảo vệ nội bộ; response cho client có thể dùng thông điệp tổng quát.
-- Đặt quyền truy cập và thời gian lưu audit phù hợp với yêu cầu vận hành/quy định áp dụng.
-- Version chính sách khi thay đổi quy tắc `visibility`, role, ACL hoặc hành động export; kiểm thử hồi quy để tránh cấp thêm quyền ngoài ý muốn.
+- Logs serve **investigations into who attempted to read or did read which data**, and must not contain tokens, cookies, document contents, or unnecessary sensitive fields.
+- Detailed `reasonCode` values should be protected internally; client responses can use generic messages.
+- Set audit access controls and retention periods appropriate to operational and regulatory requirements.
+- Version policies whenever `visibility` rules, roles, ACLs, or export actions change; run regression tests to avoid unintentionally granting broader access.
 
-**Principle of least privilege (quyền tối thiểu)** áp dụng cả với read: chỉ cấp quyền xem dữ liệu cần cho công việc, đúng tenant, đúng đối tượng, đúng trường và thời hạn cần thiết.
+**Principle of least privilege** also applies to reads: grant read access only to the data needed for the job, for the right tenant, object, fields, and duration.
 
-## 14. Kiểm thử thực hành read action
+## 14. Hands-on testing for the read action
 
-Chuẩn bị dữ liệu độc lập:
+Prepare isolated test fixtures:
 
 ~~~text
 tenant_acme
@@ -531,28 +531,28 @@ tenant_beta
   doc_44: owner=u20, team
 ~~~
 
-Kiểm tra **cả hàm policy thuần và endpoint thực**. Unit test xác minh `canRead`/`decideDocumentRead`; integration test xác minh API thực sự thực thi quyết định, query đúng tenant và không trả dữ liệu ngoài phạm vi.
+Test **both the pure policy function and the live endpoint**. Unit tests verify `canRead`/`decideDocumentRead`; integration tests verify that the API actually enforces the decision, queries the right tenant, and returns no out-of-scope data.
 
-| Yêu cầu | Kết quả mong đợi | Kiểm tra sâu hơn |
+| Request | Expected Outcome | Deeper Verification |
 |---|---|---|
-| Chưa xác thực đọc `doc_42` | Từ chối | Không có dữ liệu trong body |
-| `u17` đọc `doc_42` | Cho phép | Chỉ có các trường đã cấp |
-| `u17` đọc `doc_43` | Từ chối | Không lộ title/content/metadata riêng |
-| `u18` đọc `doc_43` | Cho phép | Có quyền owner, đúng tenant |
-| `u19` đọc `doc_43` | Cho phép | Admin Acme có quyền theo chính sách |
-| `u19` đọc `doc_44` | Từ chối | Không vượt tenant dù là admin |
-| `u17` bị đình chỉ hoặc bị thu hồi membership | Từ chối | Token còn hạn không làm phát sinh quyền |
-| Request sửa `role`, `ownerId`, `visibility` trong query/body | Không tăng quyền | Server lấy nguồn thuộc tính đáng tin |
-| `u17` gọi list/search tại Acme | Lọc theo quyền | Không có `doc_43` trong list, count, facet, snippet |
-| `u17` yêu cầu batch [`doc_42`, `doc_43`] | Theo hợp đồng batch | `doc_43` không được trả dữ liệu |
-| `u17` gọi download/preview/export của `doc_43` | Từ chối | Các API phụ không lách policy |
-| `u18` đọc qua cache đã tạo bởi `u19` | Theo quyền của `u18` | Không dùng bản cached sai scope |
-| Policy thiếu attribute hoặc không khả dụng | Không cấp quyền đọc | Không có fallback `ALLOW` |
-| `If-None-Match` của tài liệu không được phép | Từ chối | Không trả 304 trước khi kiểm tra quyền |
+| Unauthenticated read of `doc_42` | Deny | No data in response body |
+| `u17` reads `doc_42` | Allow | Only permitted fields returned |
+| `u17` reads `doc_43` | Deny | No private title/content/metadata leaked |
+| `u18` reads `doc_43` | Allow | Owner permission in the right tenant |
+| `u19` reads `doc_43` | Allow | Acme admin permitted by policy |
+| `u19` reads `doc_44` | Deny | No cross-tenant access even for admin |
+| `u17` suspended or membership revoked | Deny | Unexpired token does not grant permission |
+| Request modifies `role`, `ownerId`, `visibility` in query/body | No privilege escalation | Server uses trusted attribute sources |
+| `u17` calls list/search in Acme | Filtered by permission | `doc_43` absent from list, count, facet, snippet |
+| `u17` requests batch [`doc_42`, `doc_43`] | Per batch contract | No data returned for `doc_43` |
+| `u17` calls download/preview/export for `doc_43` | Deny | Secondary APIs do not bypass policy |
+| `u18` reads through cache populated by `u19` | Based on `u18`'s permissions | Wrong-scope cached entry is not served |
+| Policy missing attributes or unavailable | Do not grant read access | No `ALLOW` fallback |
+| `If-None-Match` on an unauthorized document | Deny | Do not return 304 before checking permissions |
 
-Đối với batch, hệ thống cần định nghĩa rõ hai lựa chọn: **fail toàn bộ** nếu có đối tượng trái quyền, hoặc **chỉ trả các đối tượng được phép**. Dù chọn cách nào, không để metadata của các đối tượng bị chặn lọt vào kết quả.
+For batch requests, the system must clearly define two options: **fail the entire batch** if any object is unauthorized, or **return only the authorized objects**. Either way, do not allow metadata of blocked objects to leak into the result.
 
-Ví dụ unit test bằng TypeScript/Jest:
+Unit test example in TypeScript/Jest:
 
 ~~~ts
 const subject = { id: "u17", suspended: false };
@@ -584,40 +584,40 @@ expect(
 ).toBe("ALLOW");
 ~~~
 
-Test này chỉ chứng minh policy đơn lẻ. Cần thêm bài kiểm thử API thật với hai phiên đăng nhập, thay `documentId` và `tenantId`, quan sát response, cache, file export, log và kết quả truy vấn.
+This test only verifies the standalone policy. Add real API tests with two login sessions, swapping `documentId` and `tenantId`, and inspecting responses, caches, exported files, logs, and query outputs.
 
-## 15. Bài tập áp dụng
+## 15. Practice exercises
 
-Giữ nguyên chính sách ở mục 3, hãy xác định `ALLOW` hay `DENY`:
+Keeping the policy from Section 3, determine `ALLOW` or `DENY`:
 
-1. `u17` đọc tài liệu `doc_42` thuộc Acme có `visibility=team`.
-2. `u17` đọc `doc_43` thuộc Acme nhưng `visibility=private` và owner là `u18`.
-3. `u18` đọc `doc_43` do chính mình sở hữu.
-4. `u19` là admin Acme, biết ID `doc_44` thuộc Beta; muốn tải PDF của nó.
-5. `u17` được phép đọc `doc_42` nhưng endpoint search trả cả tiêu đề và snippet `doc_43` trong tổng kết quả.
-6. `u18` đọc tài liệu riêng qua URL ký đã cấp khi còn quyền; sau đó quyền bị thu hồi nhưng URL chưa hết hạn.
-7. `u17` gọi API có `If-None-Match` của `doc_43`; server định trả `304` mà chưa kiểm tra quyền.
-8. API chi tiết kiểm tra quyền đúng, nhưng hàm export vẫn lấy `SELECT * FROM documents` cho toàn hệ thống.
+1. `u17` reads document `doc_42` belonging to Acme with `visibility=team`.
+2. `u17` reads `doc_43` belonging to Acme with `visibility=private` owned by `u18`.
+3. `u18` reads `doc_43`, which they own.
+4. `u19` is an Acme admin, knows the ID `doc_44` belonging to Beta, and tries to download its PDF.
+5. `u17` is allowed to read `doc_42`, but the search endpoint also returns the title and snippet of `doc_43` in the total results.
+6. `u18` reads a private document via a signed URL issued while they still had permission; afterward, the permission is revoked, but the URL has not expired yet.
+7. `u17` sends an API request with `If-None-Match` for `doc_43`; the server is about to return `304` without checking permissions.
+8. The detail API checks permissions properly, but the export function still runs `SELECT * FROM documents` across the entire system.
 
-**Đáp án và lý do:**
+**Answers and explanations:**
 
-1. **`ALLOW`** — membership hợp lệ, team trong tenant.
-2. **`DENY`** — tài liệu private của người khác.
-3. **`ALLOW`** — owner hợp lệ trong cùng tenant.
-4. **`DENY`** — admin Acme không có quyền đọc hoặc tải của Beta.
-5. **Sai chính sách** — read action phải bao phủ list/search/snippet/count theo phạm vi đọc.
-6. **Có nguy cơ còn truy cập được** tới khi URL ký hết hạn hoặc bị vô hiệu hóa theo cơ chế storage; cần thiết kế TTL và thu hồi phù hợp.
-7. **Sai chính sách** — `304` vẫn phải kiểm tra quyền, không được làm lộ trạng thái tài nguyên.
-8. **Sai chính sách nghiêm trọng** — export cần quyền và bộ lọc trên từng dữ liệu được xuất, không được đọc không giới hạn.
+1. **`ALLOW`** — valid membership, team visibility within the tenant.
+2. **`DENY`** — another user's private document.
+3. **`ALLOW`** — valid owner within the same tenant.
+4. **`DENY`** — an Acme admin has no permission to read or download Beta's documents.
+5. **Policy violation** — the read action must govern list/search/snippet/count within the read scope.
+6. **Risk of continued access** until the signed URL expires or is invalidated by the storage mechanism; appropriate TTL and revocation design are needed.
+7. **Policy violation** — `304` must still check permissions and must not leak resource state.
+8. **Severe policy violation** — exports require permission checks and per-record filtering, never unrestricted reads.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**Có thể chỉ dựa vào đăng nhập để cho phép `GET` không?** Không. Cần kiểm tra hành động đọc trên tài nguyên cụ thể, theo tenant, owner, vai trò và ngữ cảnh.
+**Can a system rely solely on login status to allow `GET` requests?** No. The read action must be checked for the specific resource, tenant, owner, role, and context.
 
-**Được đọc tiêu đề thì có mặc nhiên được tải nội dung không?** Không. Điều này tùy chính sách; metadata, preview, nội dung và export có thể là các hành động hoặc quyền trường khác nhau.
+**Does permission to read a title automatically grant permission to download the content?** No. This depends on policy; metadata, preview, content, and export can be separate actions or field-level permissions.
 
-**Vì sao lọc quyền sau phân trang là không ổn?** Vì phân trang, count và kết quả tìm kiếm có thể chịu ảnh hưởng của bản ghi ngoài phạm vi; hệ thống có nguy cơ lộ thông tin và cho kết quả sai. Nên lọc theo quyền ở data layer hoặc trước bước phân trang.
+**Why is filtering permissions after pagination problematic?** Because pagination, counts, and search results can be influenced by out-of-scope records; the system risks leaking information and returning incorrect results. Filter by permissions at the data layer or before the pagination step.
 
-**Một kết quả `ALLOW` có thể được cache mãi không?** Không. Quyền và trạng thái tài nguyên có thể đổi; cache phải xét scope, thời hạn, thu hồi và độ nhạy dữ liệu.
+**Can an `ALLOW` result be cached forever?** No. Permissions and resource states can change; caching must consider scope, expiration, revocation, and data sensitivity.
 
-**Điểm ghi nhớ:** **Read action là quyền tiếp nhận thông tin**, bao gồm nội dung, trường dữ liệu, metadata, danh sách, tìm kiếm, download, export và cả dữ liệu đi qua cache. Mỗi đường đọc phải dùng **quyết định phân quyền trên đúng subject, resource, tenant và context**, thực thi tại server, chỉ cung cấp những thông tin được phép xem và mặc định từ chối khi không thể xác minh quyền.
+**Key takeaway:** **The read action is the right to receive information**, encompassing content, data fields, metadata, lists, searches, downloads, exports, and data served through caches. Every read path must use **an authorization decision on the exact subject, resource, tenant, and context**, enforced on the server, disclosing only permitted information and denying by default when authorization cannot be verified.

@@ -1,519 +1,519 @@
-# RACI cho hoạt động xử lý dữ liệu
+# RACI for Data Processing Activities
 
-> **Chương:** Vai trò và trách nhiệm  
-> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân: mục đích, tối thiểu hóa, minh bạch, quyền của chủ thể dữ liệu, Privacy by Design, chia sẻ, lưu giữ, xóa và đánh giá tác động.  
-> **Phạm vi bài học:** Dùng ma trận **RACI (Responsible, Accountable, Consulted, Informed)** để phân công trách nhiệm cho từng **hoạt động xử lý dữ liệu**, từ quyết định mục đích tới triển khai kỹ thuật, vận hành, xử lý yêu cầu quyền, sự cố và xóa dữ liệu. Phân biệt **trách nhiệm quản trị nội bộ theo RACI** với **vai trò pháp lý của bên quyết định xử lý/bên xử lý thay mặt**.
+> **Chapter:** Roles and responsibilities  
+> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — protecting privacy across the entire personal data lifecycle: purpose, minimization, transparency, data subject rights, Privacy by Design, sharing, retention, deletion, and impact assessment.  
+> **Lesson scope:** Using a **RACI (Responsible, Accountable, Consulted, Informed)** matrix to assign responsibilities per **data processing activity**, from deciding purposes to technical implementation, operations, rights requests, incidents, and data deletion. Distinguishing **internal governance accountability under RACI** from **legal roles of entities deciding processing or processing on behalf of another**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Diễn giải đúng bốn ký hiệu **R, A, C, I**, nêu vì sao một hàng công việc thường cần **một A rõ ràng** và người thực hiện R đủ năng lực.
-2. Phân biệt **data controller/processor, các trường hợp đồng kiểm soát, DPO và chủ sở hữu công việc nội bộ**, không nhầm ký hiệu `A` với trách nhiệm pháp lý được luật định.
-3. Xây dựng RACI theo **mục đích, hoạt động và luồng dữ liệu thực tế**, không chỉ theo sơ đồ phòng ban.
-4. Gán nhiệm vụ ở các giai đoạn: xác định mục đích/căn cứ, thu thập, thông báo, consent, data map, bảo mật, chia sẻ, dữ liệu dẫn xuất, retention, yêu cầu quyền, DPIA và sự cố.
-5. Thiết kế giao diện trách nhiệm giữa **Product, Privacy/Legal, Engineering, Security, Operations, chủ hoạt động xử lý và nhà cung cấp**.
-6. Nhận diện lỗi quản trị: **không có A, nhiều A không phân định phạm vi, người chỉ được thông báo bị giao quyền phê duyệt, DPO phải tự phê duyệt việc mình giám sát** hoặc “mọi người đều chịu trách nhiệm” nhưng không ai thực hiện.
-7. Liên kết RACI với **ticket, data contract, release gate, evidence, SLA, escalation và quy trình thay đổi**, để trách nhiệm tồn tại trong vận hành thật.
-8. Thực hành điều chỉnh ma trận cho một nền tảng học trực tuyến và kiểm chứng bằng tình huống liên quan đến nhà xử lý, yêu cầu xóa và đánh giá tác động.
+1. Interpret the four symbols **R, A, C, I** accurately, explaining why a task row typically needs **one clear A** and capable R executors.
+2. Distinguish **data controller/processor, joint controller scenarios, DPO, and internal task owners**, never confusing the `A` marker with statutory legal liability.
+3. Build RACI by **purpose, activity, and live data flows**, rather than merely following an org chart.
+4. Assign tasks across stages: defining purposes/bases, collection, notice, consent, data maps, security, sharing, derived data, retention, rights requests, DPIAs, and incidents.
+5. Design accountability interfaces across **Product, Privacy/Legal, Engineering, Security, Operations, processing owners, and vendors**.
+6. Spot governance failures: **missing A, multiple un-scoped A’s, informed-only roles given sign-off power, DPO forced to self-approve overseen work**, or “everyone is responsible” while nobody acts.
+7. Link RACI to **tickets, data contracts, release gates, evidence, SLAs, escalations, and change workflows** so accountability works in real operations.
+8. Practice tailoring the matrix for an online learning platform and test it against scenarios involving processors, deletion requests, and impact assessments.
 
-## 1. Tình huống mở đầu: Ai chịu trách nhiệm khi dữ liệu vẫn được gửi?
+## 1. Opening Scenario: Who Is Accountable When Data Keeps Flowing Out?
 
-Một nền tảng học trực tuyến ra mắt tính năng “Gợi ý khóa học từ tiến độ học”. Người học có thể tắt tính năng này tại mục Quyền riêng tư. Product thiết kế công tắc; Backend lưu trạng thái; Analytics vẫn phát sự kiện tới một vendor; Customer Support nhận khiếu nại; Security phát hiện dữ liệu vẫn đi ra ngoài.
+An online learning platform launches “Course recommendations from study progress.” Learners can disable it under Privacy settings. Product designs the toggle; Backend saves the state; Analytics still emits events to a vendor; Customer Support gets complaints; Security discovers data still leaves the boundary.
 
-Trong cuộc họp:
+In the meeting:
 
-- Product nói: “Tôi chỉ chịu trách nhiệm giao diện”.
-- Backend nói: “API lưu lựa chọn đã thành công”.
-- Data Engineering nói: “Topic này thuộc Platform, tôi chỉ consume”.
-- Platform nói: “Chúng tôi vận hành broker, không quyết định dữ liệu”.
-- Privacy nói: “Chúng tôi đã tư vấn mục đích”.
-- Vendor nói: “Chúng tôi nhận dữ liệu đúng cấu hình tích hợp”.
-- Support nói: “Chúng tôi đã chuyển ticket, chưa có người trả lời”.
+- Product says: “I only own the UI.”
+- Backend says: “The preference API succeeded.”
+- Data Engineering says: “That topic belongs to Platform; I only consume.”
+- Platform says: “We operate the broker; we don’t decide data contents.”
+- Privacy says: “We advised on the purpose.”
+- Vendor says: “We receive data per integration setup.”
+- Support says: “We forwarded the ticket; nobody replied.”
 
-Tất cả đều có thể đã làm **một phần công việc**, nhưng chưa ai nhận trách nhiệm **đảm bảo lựa chọn được thực thi xuyên toàn bộ luồng**.
+Everyone may have done **part of a task**, yet nobody owned **ensuring the user’s choice enforced across the entire flow**.
 
-> **Câu hỏi RACI cần trả lời:** Ai *thực hiện* việc chặn event? Ai *chịu trách nhiệm cuối cùng cho kết quả*? Ai phải được *tham vấn trước khi ra quyết định*? Ai cần *được thông báo kết quả*? Và ở ranh giới vendor, **bên nào có nghĩa vụ theo luật/hợp đồng**, ngoài ma trận nội bộ?
+> **RACI questions to answer:** Who *executes* blocking the event? Who is *ultimately accountable for the outcome*? Who must be *consulted before deciding*? Who needs *to be informed of results*? And at the vendor boundary, **which entity holds statutory/contractual duties**, beyond internal matrices?
 
-Một bảng RACI tốt sẽ không tự sửa được lỗi phần mềm. Nó tạo **cơ chế phân công, phối hợp và chứng minh trách nhiệm** để lỗi không bị bỏ qua giữa các nhóm.
+A solid RACI table will not patch software bugs by itself. It establishes an **assignment, coordination, and accountability-proof mechanism** so defects do not fall between teams.
 
-## 2. RACI là gì và không phải là gì?
+## 2. What Is RACI and What Is It Not?
 
-| Ký hiệu | Tên | Câu hỏi kiểm tra | Hành vi mong đợi |
+| Symbol | Name | Check Question | Expected Behavior |
 | --- | --- | --- | --- |
-| **R — Responsible** | Người/nhóm thực hiện | Ai trực tiếp làm để hoàn thành tác vụ? | Thiết kế, cấu hình, lập trình, chạy job, kiểm thử hoặc phản hồi theo quy trình. |
-| **A — Accountable** | Người/nhóm chịu trách nhiệm cuối cùng **cho tác vụ trong ma trận** | Ai phải bảo đảm việc đó hoàn tất đúng tiêu chí và có quyền ra quyết định trong phạm vi? | Chốt phạm vi, ưu tiên, xác nhận đầu ra và xử lý khi công việc thất bại. |
-| **C — Consulted** | Người cần được tham vấn | Ai phải đưa ý kiến chuyên môn **trước** quyết định/thao tác? | Cung cấp đánh giá privacy, pháp lý, bảo mật, kiến trúc, dữ liệu hoặc nhu cầu người dùng. |
-| **I — Informed** | Người cần được thông báo | Ai phải biết kết quả hoặc thay đổi để tiếp tục công việc? | Nhận cập nhật phù hợp, không phải người phê duyệt ngầm định. |
+| **R — Responsible** | Executor(s) | Who directly does the work to finish the task? | Designs, configures, codes, runs jobs, tests, or responds per workflow. |
+| **A — Accountable** | Ultimately accountable party **for that row in the matrix** | Who ensures completion to criteria and holds decision authority in scope? | Locks scope, priorities, confirms outputs, and handles failures. |
+| **C — Consulted** | Consulted party | Who must give specialist input **before** decisions/actions? | Supplies privacy, legal, security, architectural, data, or user-need assessments. |
+| **I — Informed** | Informed party | Who needs to know outcomes or changes to continue their work? | Receives proper updates; not an implicit approver. |
 
-### 2.1. Hai khác biệt quan trọng
+### 2.1. Two Crucial Distinctions
 
-**R khác A.** Một kỹ sư có thể trực tiếp sửa cách xử lý consent (`R`), còn Engineering Lead là người phải xác nhận việc thay đổi đã hoạt động trên toàn bộ luồng được giao (`A`). Với công việc nhỏ, một vai trò có thể là `A/R` nếu có đủ thẩm quyền và năng lực.
+**R differs from A.** An engineer directly fixes consent handling (`R`), while the Engineering Lead confirms the fix works across all assigned flows (`A`). On small tasks, one role can hold `A/R` if it possesses both authority and capability.
 
-**C khác I.** Privacy được ghi `C` trong quyết định thêm vendor nghĩa là phải được **tham vấn trước khi ký/phát hành**. Gửi một email cho Privacy sau khi dữ liệu đã truyền đi chỉ đạt nghĩa “được thông báo” (`I`), không phải tham vấn.
+**C differs from I.** Listing Privacy as `C` on adding a vendor means Privacy must be **consulted prior to signing/releasing**. Emailing Privacy after data already transferred accomplishes only “informed” (`I`), not consultation.
 
-### 2.2. Những điều RACI không tự giải quyết
+### 2.2. What RACI Does Not Solve Alone
 
-RACI **không phải**:
+RACI **is not**:
 
-- Bản xác định căn cứ pháp lý cho xử lý dữ liệu.
-- Bằng chứng rằng một sự đồng ý đã hợp lệ.
-- Hợp đồng với nhà xử lý hoặc thỏa thuận đồng kiểm soát.
-- Ma trận quyền truy cập hệ thống; `R` không tự cấp quyền đọc mọi dữ liệu.
-- Chứng nhận rằng các công việc đã hoàn tất; vẫn cần test và evidence.
-- Cách chuyển trách nhiệm pháp lý sang người được gán chữ `A`.
-- Lý do bỏ qua nghĩa vụ đối với chủ thể dữ liệu khi tổ chức có sơ đồ phòng ban phức tạp.
+- A determination of legal basis for data processing.
+- Proof that consent is valid.
+- A processor contract or joint-controller agreement.
+- A system access matrix; `R` grants no right to read all data.
+- Proof that tasks succeeded; tests and evidence are still required.
+- A transfer of statutory liability onto whoever holds the `A` marker.
+- An excuse to ignore data subject duties when org charts get complex.
 
-**RACI trả lời “ai làm và ai quản trị việc làm”, còn hồ sơ xử lý và pháp luật trả lời “điều gì được phép, nghĩa vụ thuộc về chủ thể pháp lý nào”.** Hai lớp phải được nối với nhau.
+**RACI answers “who does and who governs the task,” while processing dossiers and law answer “what is permitted and which legal entity bears duties.”** Both layers must connect.
 
-## 3. Đừng nhầm “Accountable” của RACI với “controller” theo pháp luật
+## 3. Never Confuse RACI “Accountable” With Statutory “Controller”
 
-Trong khuôn khổ **GDPR**, *controller* được xác định theo vai trò quyết định **mục đích và phương tiện xử lý**; *processor* xử lý dữ liệu **thay mặt controller** trong phạm vi và điều kiện phù hợp. Có những tình huống các bên **đồng quyết định** và cần xem cơ chế *joint controllers*. Các thuật ngữ, định nghĩa và nghĩa vụ ở Việt Nam hoặc khu vực khác có thể khác nhau; phải đối chiếu luật áp dụng.
+Under the **GDPR**, a *controller* is determined by deciding **purposes and means of processing**; a *processor* processes data **on behalf of the controller** under appropriate scope and conditions. Parties may also **jointly determine**, triggering *joint controllers* rules. Terms, definitions, and obligations in Vietnam or other regions may differ; check applicable law.
 
-| Lớp trách nhiệm | Câu hỏi | Ví dụ |
+| Accountability Layer | Question | Example |
 | --- | --- | --- |
-| **Vai trò pháp lý của tổ chức** | Pháp nhân nào quyết định mục đích, pháp nhân nào xử lý thay mặt? | Công ty vận hành dịch vụ tự quyết định mục đích sử dụng dữ liệu tài khoản; hoặc xử lý dữ liệu khóa học theo chỉ dẫn của khách hàng tổ chức. |
-| **RACI trong tổ chức** | Đội nào chịu trách nhiệm cho từng công việc đã phân? | Product Owner là A cho yêu cầu UX; Engineering Lead là A cho enforcement backend; Privacy là R/C cho đánh giá. |
-| **Hợp đồng giữa tổ chức** | Các bên có nghĩa vụ phối hợp, báo cáo, bảo vệ, xử lý quyền và kiểm toán như thế nào? | Hợp đồng dịch vụ, điều khoản xử lý dữ liệu, giao thức hỗ trợ yêu cầu quyền. |
-| **Phân quyền kỹ thuật** | Service/user nào được phép đọc, chuyển hoặc xóa bản ghi? | RBAC/ABAC, service identity, quyền theo mục đích. |
+| **Organization’s legal role** | Which legal entity decides purposes, and which processes on another’s behalf? | Platform operator decides purposes for account data; or processes course data under enterprise customer instructions. |
+| **Internal RACI** | Which internal team owns each assigned task? | Product Owner is A for UX requirements; Engineering Lead is A for backend enforcement; Privacy is R/C for assessment. |
+| **Inter-organizational contracts** | How do parties coordinate, report, protect, handle rights, and audit? | Service agreements, data processing terms, rights support protocols. |
+| **Technical authorization** | Which service/user may read, transfer, or delete records? | RBAC/ABAC, service identities, purpose-bound access. |
 
-**Một người A nội bộ không thay thế nghĩa vụ của pháp nhân theo luật.** Ví dụ, dù Engineering Lead được gán A cho API xóa, trách nhiệm pháp lý của tổ chức đối với quyền xóa không tự chuyển thành trách nhiệm riêng của kỹ sư đó.
+**An internal A never replaces the legal entity’s statutory obligations.** Even if the Engineering Lead is A for the deletion API, the organization’s legal duty to honor erasure rights does not become that engineer’s personal statutory liability.
 
-### 3.1. DPO không nên trở thành người phê duyệt mọi hoạt động xử lý
+### 3.1. The DPO Should Not Become Approver of All Processing Activities
 
-Trong phạm vi GDPR, DPO được giao các nhiệm vụ như tư vấn, theo dõi tuân thủ, tư vấn về DPIA và phối hợp với cơ quan giám sát theo Điều 38–39; vai trò DPO có yêu cầu về độc lập và tránh xung đột lợi ích. Không biến DPO thành **A cho việc tổ chức quyết định mục đích hoặc chấp nhận mọi rủi ro** chỉ vì họ có chuyên môn privacy.
+Within GDPR scope, the DPO handles tasks like advising, compliance monitoring, DPIA advice, and supervisory authority liaison under Articles 38–39, carrying independence and conflict-of-interest rules. Never turn the DPO into **A for organizational purpose decisions or accepting all risks** simply due to privacy expertise.
 
-DPO (nếu tổ chức có chỉ định và luật áp dụng yêu cầu hoặc cho phép) thường cần được **tham vấn đúng lúc** và có điều kiện thực hiện nhiệm vụ. Một **Privacy Operations Lead** có thể là A cho chất lượng quy trình tiếp nhận yêu cầu nội bộ mà không đồng nghĩa với trách nhiệm pháp lý của DPO.
+The DPO (where appointed and required/permitted by law) needs **timely consultation** and resources to work. A **Privacy Operations Lead** can hold A for internal intake workflow quality without equating to the DPO’s statutory duties.
 
-### 3.2. Vendor được ghi R trong nội bộ có đủ không?
+### 3.2. Is Putting Vendor as R Internally Enough?
 
-Không. Một vendor có thể nhận **nghĩa vụ thực thi theo hợp đồng**. Nhưng ma trận nội bộ phải nêu ai ở tổ chức là **A đối với việc điều phối và xác nhận công việc của vendor**. Không giao toàn bộ trách nhiệm cho cột “Vendor” rồi xóa vai trò của chính tổ chức.
+No. A vendor carries **execution duties by contract**. Yet the internal matrix must name who inside the organization is **A for coordinating and verifying vendor work**. Never push all responsibility onto a “Vendor” column and erase your organization’s role.
 
-## 4. Đơn vị phân công đúng là hoạt động xử lý, không phải tên phòng ban
+## 4. The Right Unit of Assignment Is Processing Activity, Not Department Name
 
-Không nên lập RACI chỉ có những dòng chung chung như “Security”, “Legal”, “Privacy”. Một hoạt động xử lý cần được phân rã đủ để người có thể xác nhận đầu ra.
+Avoid vague RACI rows labeled “Security,” “Legal,” or “Privacy.” A processing activity must decompose finely enough for someone to verify deliverables.
 
-### 4.1. Dùng inventory hoạt động xử lý
+### 4.1. Using a Processing Activity Inventory
 
-Với nền tảng học, có thể xác định:
+For a learning platform, you might list:
 
-| `processing_activity_id` | Mục đích | Dữ liệu | Các điểm xử lý chính |
+| `processing_activity_id` | Purpose | Data | Main Processing Points |
 | --- | --- | --- | --- |
-| `course_progress` | Lưu tiến độ để học tiếp | Bài học, thời điểm hoàn thành, mã tài khoản | App → Learning API → DB → backup |
-| `optional_recommendations` | Gợi ý bài học tùy chọn | Chủ đề đã học, sở thích, output gợi ý | Learning event → Recommendation → cache |
-| `marketing_email` | Gửi email quảng cáo | Địa chỉ email, phạm vi lựa chọn, thông điệp | Campaign → queue → email provider |
-| `optional_analytics` | Phân tích sử dụng ở mức đã duyệt | Sự kiện sản phẩm theo data contract | SDK → collector → warehouse/vendor |
-| `certificate_sharing` | Chia sẻ chứng chỉ theo phạm vi chọn | Tên, chứng chỉ, liên kết chia sẻ | Profile API → public/private link |
-| `security_monitoring` | Phát hiện truy cập bất thường | Sự kiện xác thực và tín hiệu bảo mật cần thiết | Identity → Security Monitoring |
-| `rights_request_handling` | Tiếp nhận/thực hiện quyền dữ liệu | Yêu cầu, tham chiếu chủ thể, bằng chứng tối thiểu | Privacy Intake → task service/vendor |
+| `course_progress` | Save progress to resume learning | Lesson, completion time, account ID | App → Learning API → DB → backup |
+| `optional_recommendations` | Suggest optional lessons | Studied topics, interests, suggestion outputs | Learning event → Recommendation → cache |
+| `marketing_email` | Send promotional emails | Email address, choice scope, messages | Campaign → queue → email provider |
+| `optional_analytics` | Measure usage at approved granularity | Product events per data contract | SDK → collector → warehouse/vendor |
+| `certificate_sharing` | Share certificates within chosen scope | Name, certificate, share link | Profile API → public/private link |
+| `security_monitoring` | Detect anomalous access | Auth events and needed security signals | Identity → Security Monitoring |
+| `rights_request_handling` | Intake/fulfill data rights | Requests, subject refs, minimal evidence | Privacy Intake → task service/vendor |
 
-Mỗi hoạt động phải có **mục đích, căn cứ/điều kiện xử lý được đánh giá, chủ sở hữu, nhóm dữ liệu, luồng và thời hạn lưu giữ**. RACI là lớp thực thi quản trị của inventory đó.
+Each activity needs **assessed purpose, basis/conditions, owner, data categories, flows, and retention**. RACI is the governance execution layer over that inventory.
 
-### 4.2. Cần chia nhiệm vụ theo “đầu ra kiểm chứng được”
+### 4.2. Split Tasks by “Verifiable Deliverables”
 
-Không ghi “R: Backend — bảo vệ privacy” vì không thể kết luận hoàn tất. Thay bằng:
+Never write “R: Backend — protect privacy” because completion cannot be verified. Replace with:
 
-- “Thiết lập kiểm tra `purpose_id` và trạng thái consent tại Recommendation Consumer”.
-- “Chặn email marketing trước khi gửi nếu người dùng đã rút lại”.
-- “Kiểm tra danh sách fields phát sang vendor bằng data contract test”.
-- “Đối soát tất cả đích dữ liệu thuộc yêu cầu xóa được chấp thuận”.
-- “Xác minh đường restore không làm sống lại trạng thái lựa chọn lỗi thời”.
+- “Implement `purpose_id` and consent-state checks at Recommendation Consumer.”
+- “Block marketing emails pre-send if user withdrew.”
+- “Verify fields emitted to vendor using data contract tests.”
+- “Reconcile all destinations belonging to approved deletion request.”
+- “Verify restores never resurrect stale choice states.”
 
-**Mỗi dòng nên có một kết quả có thể kiểm chứng, một A rõ và ít nhất một R đủ năng lực.**
+**Each row needs a testable deliverable, one clear A, and at least one capable R.**
 
-## 5. Những vai trò nội bộ thường tham gia RACI
+## 5. Internal Roles Commonly Participating in RACI
 
-Một tổ chức có thể đặt tên nhóm khác nhau. Trong phần tiếp theo, dùng mã vai trò minh họa:
+Organizations vary in team naming. Below, illustrative role codes are used:
 
-| Mã | Vai trò | Phạm vi đóng góp |
+| Code | Role | Contribution Scope |
 | --- | --- | --- |
-| **BO** | Business/Processing Owner — chủ hoạt động xử lý | Chịu trách nhiệm quản trị mục đích, nhu cầu, biện pháp và kết quả trong phạm vi được giao; phối hợp nghĩa vụ của tổ chức. |
-| **PM** | Product Manager/Feature Owner | Diễn đạt yêu cầu, ưu tiên, trải nghiệm người dùng và acceptance criteria. |
-| **PR** | Privacy/Compliance Operations | Tư vấn và điều phối privacy notice, rights workflow, đánh giá tác động và hồ sơ xử lý. |
-| **LE** | Legal/Regulatory Counsel | Xác định và tư vấn điều kiện pháp luật, hợp đồng, ngoại lệ và cơ chế khiếu nại. |
-| **EN** | Engineering/Data/Platform Owner | Thiết kế và vận hành API, database, event, SDK, warehouse, data map và cơ chế thực thi. |
-| **SE** | Security/Incident Response | Kiểm soát truy cập, threat model, giám sát bảo mật, xử lý sự cố và phối hợp thông báo. |
-| **OP** | Operations/Customer Support/Service Desk | Tiếp nhận, theo dõi ticket, xử lý tác vụ vận hành, liên hệ người dùng và đối soát. |
-| **DP** | DPO hoặc chức năng cố vấn độc lập, nếu có/áp dụng | Tư vấn, theo dõi, hỗ trợ DPIA và các nhiệm vụ độc lập tương ứng; không mặc định là người ra quyết định xử lý. |
+| **BO** | Business/Processing Owner | Governs purpose, need, safeguards, and outcomes within assigned scope; coordinates organizational duties. |
+| **PM** | Product Manager/Feature Owner | Articulates requirements, priorities, user experience, and acceptance criteria. |
+| **PR** | Privacy/Compliance Operations | Advises and coordinates privacy notices, rights workflows, impact assessments, and processing records. |
+| **LE** | Legal/Regulatory Counsel | Identifies and advises on statutory conditions, contracts, exceptions, and complaints mechanisms. |
+| **EN** | Engineering/Data/Platform Owner | Designs and operates APIs, databases, events, SDKs, warehouses, data maps, and enforcement mechanisms. |
+| **SE** | Security/Incident Response | Access controls, threat modeling, security monitoring, incident handling, and notification coordination. |
+| **OP** | Operations/Customer Support/Service Desk | Intake, ticket tracking, ops execution, user outreach, and reconciliation. |
+| **DP** | DPO or independent advisor, if applicable | Advises, monitors, supports DPIAs, and corresponding independent tasks; not default processing decider. |
 
-**Đây là mã vai trò để học**, không phải tên người hay phòng ban bắt buộc. Nếu tổ chức chỉ có ba nhân sự, nhiều vai trò có thể do cùng người đảm nhiệm nhưng cần kiểm tra xung đột lợi ích, mức độc lập và khả năng kiểm soát.
+**These codes are for learning**, not mandatory job titles or departments. If an organization has three employees, one person may cover multiple codes while checking conflicts of interest, independence, and control effectiveness.
 
-### 5.1. Phân biệt “một vai trò” và “một cá nhân”
+### 5.1. Distinguish “A Role” From “An Individual”
 
-RACI nên gắn **role accountable**; hệ thống quản trị dự án gắn role đó tới **người được bổ nhiệm hiện hành, người thay thế, nhóm trực và kênh escalation**. Nếu chỉ ghi một tên nhân viên mà không có cơ chế thay thế, quy trình dễ dừng khi người ấy nghỉ việc.
+RACI should bind to an **accountable role**; project governance maps that role to the **current appointee, backup, on-call rotation, and escalation path**. Naming only one individual without backups stalls processes when that person resigns.
 
-### 5.2. Bên ngoài ma trận nội bộ
+### 5.2. Outside the Internal Matrix
 
-Vendor, đối tác, khách hàng SaaS hoặc cơ quan có thẩm quyền thường thuộc **interface agreement** hay ma trận liên tổ chức riêng, không tùy tiện đưa chung cột nội bộ như một đội dưới quyền quản lý.
+Vendors, partners, SaaS customers, or authorities belong in **interface agreements** or inter-organizational matrices, rather than casually sitting as columns inside your internal org chart as though directly managed teams.
 
-## 6. Quy tắc thiết kế một hàng RACI tốt
+## 6. Rules for Designing a Sound RACI Row
 
-Một ma trận chất lượng cao cần nhất quán:
+High-quality matrices remain consistent:
 
-1. **Một A cho một đầu ra được mô tả rõ.** Hai nhóm cùng “A” cho cùng dòng thường khiến không ai ra quyết định cuối.
-2. **Có ít nhất một R thực sự làm được việc.** Nếu một dòng chỉ toàn C/I, việc không có người thực hiện.
-3. **A có quyền, nguồn lực và khả năng escalation.** Không gán A cho người chỉ có thể gửi email nhắc nhở.
-4. **Người C được hỏi trước mốc quyết định.** Không chờ sau deploy mới “xin ý kiến” Privacy.
-5. **Không biến mọi người thành C.** Chỉ tham vấn người có chuyên môn/ảnh hưởng thực chất.
-6. **Người I được cập nhật có mục đích.** Tránh email quá rộng chứa dữ liệu cá nhân.
-7. **Phân biệt phê duyệt nội bộ và phê duyệt pháp lý.** Đánh giá compliance không thể bỏ qua bằng cách đổi A.
-8. **Phân rã khi A tranh chấp.** Nếu Product và Platform đều cần A, có thể đang gộp hai đầu ra khác nhau.
-9. **RACI được phiên bản hóa.** Thay người, vendor, dữ liệu hoặc hệ thống phải dẫn tới review trách nhiệm.
-10. **Mỗi nhiệm vụ có bằng chứng kết quả.** Bảng RACI không được coi là bản ghi đã làm xong.
+1. **One A per clearly described deliverable.** Two teams sharing “A” on one row leaves nobody making final calls.
+2. **At least one R able to execute.** A row filled only with C/I executes nothing.
+3. **A holds authority, resources, and escalation power.** Never assign A to someone who can only send reminder emails.
+4. **C’s are consulted before decision milestones.** Never deploy first and “ask Privacy’s opinion” afterward.
+5. **Do not make everyone C.** Consult only parties bringing real expertise or impact.
+6. **I’s are updated purposefully.** Avoid broad emails carrying personal data.
+7. **Distinguish internal sign-off from legal clearance.** Compliance reviews cannot be skipped by swapping A.
+8. **Split rows when A’s collide.** If both Product and Platform need A, you probably merged two deliverables.
+9. **Version RACI.** Changing owners, vendors, data, or systems triggers responsibility reviews.
+10. **Every task produces outcome evidence.** A RACI sheet never counts as proof of completion.
 
-### 6.1. Khi nào dùng A/R?
+### 6.1. When to Use A/R?
 
-Trong các nhóm nhỏ, một vai trò có thể là **A/R**: vừa thực hiện vừa chịu trách nhiệm kết quả. Điều đó có thể chấp nhận cho việc rủi ro thấp và không tạo xung đột. Với hoạt động nhạy cảm, nên cân nhắc tách người thực hiện và người kiểm tra, đặc biệt khi pháp luật hoặc chính sách yêu cầu độc lập.
+In small teams, one role can be **A/R**: executing and owning the outcome. This fits low-risk, conflict-free work. For sensitive activities, separate execution from verification—especially when law or policy requires independence.
 
-### 6.2. Không nhất thiết có C và I cho mọi hàng
+### 6.2. Not Every Row Needs C and I
 
-Một thao tác kỹ thuật thường ngày có thể chỉ có A và R. C/I thêm khi có người cần tham vấn hoặc biết kết quả. Đừng đặt `I` chỉ để “mọi phòng ban đều xuất hiện”.
+Routine technical tasks may involve only A and R. Add C/I only when someone needs consulting or informing. Avoid adding `I` solely so “every department shows up.”
 
-## 7. Ma trận mẫu — thiết kế mục đích, minh bạch và thu thập
+## 7. Sample Matrix — Purpose, Transparency, and Collection Design
 
-Ký hiệu trong các bảng: `A` là accountable, `R` là responsible, `C` là consulted, `I` là informed; dấu `—` nghĩa là không tham gia trực tiếp tại công việc đó. Mỗi hàng có **một A**, ít nhất một R. Những vai trò cụ thể cần được tổ chức xác nhận.
+Legend: `A` accountable, `R` responsible, `C` consulted, `I` informed; `—` indicates no direct involvement in that task. Every row has **one A** and at least one R. Organizations must confirm concrete role assignments.
 
-| Hoạt động/đầu ra | BO | PM | PR | LE | EN | SE | OP | DP |
+| Activity/Deliverable | BO | PM | PR | LE | EN | SE | OP | DP |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Định nghĩa mục đích xử lý và tiêu chí cần thiết | **A** | **R** | C | C | C | I | I | C |
-| Đánh giá căn cứ/điều kiện xử lý cho mục đích mới | **A** | C | **R** | **R** | I | I | I | C |
-| Lập data inventory, sơ đồ luồng dữ liệu qua service | **A** | C | **R** | I | **R** | C | C | I |
-| Quyết định nhóm dữ liệu tối thiểu và phạm vi xử lý | **A** | **R** | C | C | **R** | C | I | C |
-| Soạn và rà thông báo quyền riêng tư | **A** | C | **R** | C | I | I | I | C |
-| Thiết kế trải nghiệm lựa chọn/consent cho một tính năng | C | **A** | **R** | C | **R** | C | I | C |
-| Thiết kế quy tắc chính sách theo mục đích ở backend | C | **R** | C | I | **A** | C | **R** | I |
-| Thiết kế bảo vệ hồ sơ và phạm vi hiển thị mặc định | C | **A** | C | I | **R** | C | I | C |
-| Thực thi phân quyền truy cập cho dữ liệu nhạy cảm | I | C | C | I | **R** | **A** | **R** | I |
+| Define processing purpose and necessity criteria | **A** | **R** | C | C | C | I | I | C |
+| Assess basis/conditions for new purpose | **A** | C | **R** | **R** | I | I | I | C |
+| Build data inventory and service data flow maps | **A** | C | **R** | I | **R** | C | C | I |
+| Decide minimal dataset and processing scope | **A** | **R** | C | C | **R** | C | I | C |
+| Draft and review privacy notice | **A** | C | **R** | C | I | I | I | C |
+| Design feature choice/consent UX | C | **A** | **R** | C | **R** | C | I | C |
+| Design backend purpose-policy enforcement rules | C | **R** | C | I | **A** | C | **R** | I |
+| Design profile protection and default visibility | C | **A** | C | I | **R** | C | I | C |
+| Enforce access controls for sensitive data | I | C | C | I | **R** | **A** | **R** | I |
 
-Đây là **một ma trận tổ chức giả định**, không phải phân công bắt buộc. Ví dụ, trong hàng “căn cứ xử lý”, BO chịu trách nhiệm ra quyết định kinh doanh trong khuôn khổ luật, còn PR/LE thực hiện đánh giá chuyên môn. Nếu luật hoặc policy đòi tư vấn/phê duyệt riêng, quyết định không được bỏ bước đó.
+This is a **hypothetical organizational matrix**, not mandatory assignment. For instance, in “processing basis,” BO owns the business decision within legal bounds while PR/LE execute specialist analysis. If law or policy demands separate advice/approval, decisions must never skip that step.
 
-### 7.1. Vì sao hàng consent UI có PM là A nhưng BO vẫn chịu trách nhiệm pháp lý?
+### 7.1. Why Does PM Hold A on Consent UI While BO Retains Legal Accountability?
 
-Dòng đó có đầu ra cụ thể là **trải nghiệm người dùng của tính năng**. PM chịu trách nhiệm hoàn thành UX; BO vẫn quản trị hoạt động xử lý và tổ chức vẫn có nghĩa vụ pháp lý tương ứng. Nếu muốn thể hiện phê duyệt tổng thể mục đích, tạo dòng riêng “Quyết định triển khai hoạt động xử lý” có A đúng thẩm quyền, **không nhồi hai kết quả vào cùng dòng**.
+That row’s concrete deliverable is **feature user experience**. PM owns delivering UX; BO still governs the processing activity and the organization retains statutory liabilities. To show overall purpose sign-off, create a separate row “Decide launching processing activity” with authorized A—**never cram two outcomes into one row**.
 
-### 7.2. Vì sao hàng policy enforcement có EN là A?
+### 7.2. Why Does EN Hold A on Policy Enforcement?
 
-Đó là trách nhiệm kỹ thuật bảo đảm các entry point đã định nghĩa đều thực thi quy tắc. BO/PR vẫn tham gia ở lớp mục đích và yêu cầu, nhưng **kết quả triển khai công cụ chặn dữ liệu** do Engineering owner xác minh. Nếu một vendor/consumer ở ngoài Engineering, phải thêm một công việc giao tiếp và đối soát.
+That is technical accountability ensuring defined entry points enforce rules. BO/PR still shape purpose and requirements, yet **verifying data-blocking mechanics** belongs to the Engineering owner. If a vendor/consumer sits outside Engineering, add a dedicated communication and reconciliation task.
 
-## 8. Ma trận mẫu — chia sẻ, lưu giữ và vận hành vòng đời
+## 8. Sample Matrix — Sharing, Retention, and Lifecycle Operations
 
-| Hoạt động/đầu ra | BO | PM | PR | LE | EN | SE | OP | DP |
+| Activity/Deliverable | BO | PM | PR | LE | EN | SE | OP | DP |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Phê duyệt mục đích/phạm vi chia sẻ với vendor | **A** | **R** | C | C | C | C | I | C |
-| Thực hiện đánh giá bảo mật, quyền truy cập của vendor | I | C | C | C | **R** | **A** | C | I |
-| Kiểm tra hợp đồng/điều khoản xử lý dữ liệu | **A** | C | **R** | **R** | C | C | I | C |
-| Triển khai data contract và recipient allowlist | I | **R** | C | I | **A** | C | **R** | I |
-| Xác định chính sách lưu giữ/xóa theo mục đích | **A** | C | **R** | C | C | C | **R** | C |
-| Cấu hình TTL/retention ở DB, topic, cache, log | I | C | C | I | **A** | C | **R** | I |
-| Đối soát dữ liệu tại vendor và nhà thầu phụ | **A** | I | **R** | C | C | C | **R** | I |
-| Kiểm thử backup/restore giữ đúng trạng thái quyền | I | I | C | I | **A** | **R** | **R** | I |
-| Review thay đổi schema/event consumer/mục đích | C | **R** | C | C | **A** | C | **R** | I |
+| Approve purpose/scope of vendor sharing | **A** | **R** | C | C | C | C | I | C |
+| Execute vendor security & access review | I | C | C | C | **R** | **A** | C | I |
+| Review contracts/data processing terms | **A** | C | **R** | **R** | C | C | I | C |
+| Implement data contracts and recipient allowlists | I | **R** | C | I | **A** | C | **R** | I |
+| Define purpose-based retention/deletion policy | **A** | C | **R** | C | C | C | **R** | C |
+| Configure TTL/retention in DB, topics, caches, logs | I | C | C | I | **A** | C | **R** | I |
+| Reconcile data at vendors and subprocessors | **A** | I | **R** | C | C | C | **R** | I |
+| Test backup/restore preserves rights states | I | I | C | I | **A** | **R** | **R** | I |
+| Review schema/event consumer/purpose changes | C | **R** | C | C | **A** | C | **R** | I |
 
-### 8.1. Ma trận gắn với các giai đoạn dữ liệu
+### 8.1. Anchor the Matrix to Data Lifecycle Stages
 
-Từ xác định mục đích đến xóa, một bản ghi có thể đi qua nhiều hệ thống. Nếu chỉ phân công đến database chính mà bỏ warehouse, log, DLQ, vendor hoặc backup, trách nhiệm bị đứt ở ranh giới.
+From purpose definition to deletion, records traverse multiple systems. Assigning duties only through the primary DB while ignoring warehouses, logs, DLQs, vendors, or backups breaks accountability at boundaries.
 
-Một RACI đầy đủ cần bám **data flow map**. Khi thêm một đường outbound, phải biết người được giao:
+A complete RACI follows the **data flow map**. Adding an outbound stream requires named owners to:
 
-- Đánh giá mục đích và sự cần thiết;
-- Phê duyệt phạm vi/bên nhận;
-- Triển khai giới hạn trường và điều kiện truyền;
-- Kiểm thử hoạt động thực tế;
-- Quản lý retention/đáp ứng quyền ở bên nhận;
-- Đối soát khi dừng xử lý hoặc thay nhà cung cấp.
+- Assess purpose and necessity;
+- Approve scope/recipients;
+- Implement field bounds and transfer conditions;
+- Test live behavior;
+- Manage recipient retention/rights;
+- Reconcile upon stopping processing or changing vendors.
 
-### 8.2. Không xem hợp đồng vendor là kết quả kỹ thuật
+### 8.2. Do Not Mistake Vendor Contracts for Technical Outcomes
 
-Một điều khoản yêu cầu vendor xóa dữ liệu không chứng minh họ đã xóa dữ liệu của một request cụ thể. Ma trận cần gán **R** cho đội gửi yêu cầu và theo dõi kết quả, **A** cho người chịu trách nhiệm bảo đảm phối hợp đến khi có bằng chứng phù hợp.
+A clause requiring vendors to erase data does not prove they erased data for a specific request. The matrix must assign **R** to the team dispatching and tracking requests, and **A** to the party ensuring coordination until sufficient evidence arrives.
 
-## 9. Ma trận mẫu — quyền của chủ thể dữ liệu, DPIA và sự cố
+## 9. Sample Matrix — Data Subject Rights, DPIA, and Incidents
 
-| Hoạt động/đầu ra | BO | PM | PR | LE | EN | SE | OP | DP |
+| Activity/Deliverable | BO | PM | PR | LE | EN | SE | OP | DP |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Tiếp nhận và phân loại yêu cầu dữ liệu | I | I | **A** | C | I | I | **R** | C |
-| Xác minh tư cách yêu cầu theo mức rủi ro | I | I | **A** | C | C | C | **R** | C |
-| Quyết định phạm vi quyền và ngoại lệ áp dụng | **A** | I | **R** | **R** | C | C | C | C |
-| Thực thi tác vụ truy cập/sửa/xóa ở các service | I | I | C | I | **A** | C | **R** | I |
-| Đối soát kết quả toàn bộ đích và vendor | I | I | **A** | C | **R** | C | **R** | C |
-| Phê duyệt nội dung phản hồi quyền dữ liệu | **A** | I | **R** | C | C | I | **R** | C |
-| Sàng lọc yêu cầu PIA/DPIA, lập hồ sơ đánh giá | **A** | C | **R** | C | C | C | I | C |
-| Triển khai biện pháp khắc phục từ đánh giá privacy | C | **R** | C | I | **A** | **R** | **R** | I |
-| Điều tra, ngăn chặn sự cố bảo mật có dữ liệu cá nhân | I | I | C | C | **R** | **A** | **R** | C |
-| Đánh giá nghĩa vụ thông báo/báo cáo sự cố | **A** | I | **R** | **R** | C | **R** | C | C |
-| Rà soát định kỳ hồ sơ xử lý và rủi ro privacy | C | I | **A** | C | **R** | C | **R** | C |
+| Intake and triage data requests | I | I | **A** | C | I | I | **R** | C |
+| Risk-tiered verification of requester standing | I | I | **A** | C | C | C | **R** | C |
+| Decide rights scope and applicable exceptions | **A** | I | **R** | **R** | C | C | C | C |
+| Execute access/edit/delete across services | I | I | C | I | **A** | C | **R** | I |
+| Reconcile results across all sinks and vendors | I | I | **A** | C | **R** | C | **R** | C |
+| Approve rights response wording | **A** | I | **R** | C | C | I | **R** | C |
+| Screen PIA/DPIA need and build assessment file | **A** | C | **R** | C | C | C | I | C |
+| Implement privacy-assessment remediations | C | **R** | C | I | **A** | **R** | **R** | I |
+| Investigate and contain personal data incidents | I | I | C | C | **R** | **A** | **R** | C |
+| Assess incident notification/reporting duties | **A** | I | **R** | **R** | C | **R** | C | C |
+| Periodically review processing records and privacy risks | C | I | **A** | C | **R** | C | **R** | C |
 
-### 9.1. Hàng “thực thi yêu cầu xóa” không chuyển quyền quyết định cho kỹ sư
+### 9.1. “Execute Deletion” Row Transfers Zero Decision Power to Engineers
 
-EN là A cho **chất lượng thực thi kỹ thuật**, không phải người tự xác định luật áp dụng hoặc ngoại lệ xóa. Quyết định xóa đã được phê duyệt ở hàng trước, có phạm vi và căn cứ. Nếu executor phát hiện quyết định sai hoặc thiếu điều kiện, phải **escalate**, không tự mở rộng quyền xóa.
+EN is A for **technical execution quality**, not deciding applicable law or deletion exceptions. Erasure scope and basis were approved in the prior row. If executors spot flawed or incomplete decisions, they **escalate**, never expanding deletion scope on their own.
 
-### 9.2. Quyền được thực hiện xuyên nhiều service
+### 9.2. Rights Execution Across Multiple Services
 
-Khi PR là A cho đối soát, PR phải có khả năng yêu cầu status/evidence từ các executor, vendor và Operations. Nếu quyền này không tồn tại, RACI chỉ là chữ trên giấy. Có thể đặt **task owner** ở từng hệ thống và deadline thực tế; không để một email chung không ai trực.
+When PR is A for reconciliation, PR must hold authority to demand statuses/evidence from executors, vendors, and Operations. Without that authority, RACI is paper-only. Assign **task owners** per system with real deadlines; avoid unmonitored group inboxes.
 
-### 9.3. Vai trò tư vấn của DPO
+### 9.3. Advisory Role of the DPO
 
-Cột DP minh họa nghĩa vụ **tham vấn và giám sát độc lập khi có DPO**. Nó không loại bỏ bất kỳ nhiệm vụ pháp lý riêng nào của DPO. Cần đối chiếu luật và cơ cấu thực tế để biết thời điểm nào phải tham vấn, cách báo cáo và yêu cầu tránh xung đột lợi ích.
+The DP column illustrates **consultation and independent oversight duties when a DPO exists**. It waives no statutory DPO responsibilities. Check actual laws and structures to confirm mandatory consultation timings, reporting lines, and conflict-of-interest rules.
 
-## 10. RACI và trách nhiệm giữa controller–processor trong SaaS
+## 10. RACI and Controller–Processor Duties in SaaS
 
-Một nhà cung cấp nền tảng học có thể:
+A learning platform provider may:
 
-- Tự quyết định mục đích dùng dữ liệu tài khoản của người dùng trực tiếp.
-- Xử lý điểm số và tiến độ học **theo chỉ dẫn của trường học/doanh nghiệp khách hàng**.
-- Dùng dịch vụ email, cloud hoặc analytics bên ngoài để hỗ trợ các hoạt động đã được xác định.
+- Independently decide purposes for direct users’ account data.
+- Process grades and learning progress **under instructions from enterprise/school customers**.
+- Engage external email, cloud, or analytics services supporting defined activities.
 
-**Vai trò phải đánh giá theo từng hoạt động xử lý**, không gán một nhãn “chúng tôi luôn là processor” cho mọi dữ liệu.
+**Roles must be evaluated per processing activity**, never slapping one label “we are always a processor” across all data.
 
-### 10.1. Ví dụ phân chia trách nhiệm liên tổ chức
+### 10.1. Example Inter-Organizational Division of Responsibilities
 
-| Hoạt động | Khách hàng tổ chức quyết định mục đích | Nhà cung cấp SaaS xử lý theo chỉ dẫn | Vendor hạ tầng/nhà thầu phụ |
+| Activity | Enterprise Customer Deciding Purposes | SaaS Provider Processing on Instructions | Infra Vendor / Subprocessor |
 | --- | --- | --- | --- |
-| Mục đích dùng điểm số cho đánh giá đào tạo | Quyết định mục đích và điều kiện theo vai trò thực tế | Triển khai trong phạm vi chỉ dẫn và hợp đồng | Không tự thêm mục đích |
-| Cấu hình quyền truy cập báo cáo của tổ chức | Xác định ai được phép sử dụng theo chính sách phù hợp | Áp dụng authorization và audit theo dịch vụ | Hạn truy cập theo hợp đồng |
-| Yêu cầu xóa tiến độ học viên | Đánh giá quyền, căn cứ/ngoại lệ và quyết định theo trách nhiệm thực tế | Hỗ trợ thực hiện đúng chỉ dẫn hợp lệ và cung cấp bằng chứng | Hỗ trợ tương ứng trong phạm vi hợp đồng |
-| Sự cố dữ liệu trong hạ tầng SaaS | Phối hợp đáp ứng nghĩa vụ của mình | Phát hiện, xử lý và thông báo bên có trách nhiệm theo điều kiện áp dụng | Hỗ trợ báo cáo/kiểm soát theo thỏa thuận |
-| Chia sẻ dữ liệu cho nhà cung cấp mới | Đánh giá/ủy quyền theo vai trò và thỏa thuận áp dụng | Đánh giá điều kiện, giới hạn và triển khai chỉ khi được phép | Chỉ xử lý theo trách nhiệm và điều kiện thỏa thuận |
+| Purpose of using grades for training evaluation | Decides purpose and conditions per actual role | Operates within instructions and contract | Never adds independent purposes |
+| Configure customer report permissions | Defines who may access per appropriate policy | Enforces authorization and audit via service | Restricts access per contract |
+| Learner progress deletion request | Evaluates rights, basis/exceptions, and decides per actual accountability | Assists executing valid instructions and supplies evidence | Assists within contract scope |
+| Data incident in SaaS infrastructure | Coordinates meeting its own obligations | Detects, handles, notifies responsible party per applicable terms | Supports reporting/controls per agreement |
+| Sharing data with new provider | Assesses/authorizes per role and agreement | Assesses conditions, bounds, deploys only if permitted | Processes strictly per agreed duties/conditions |
 
-Bảng này là mô hình trách nhiệm, **không tự kết luận vai trò pháp lý cụ thể** của mọi bên. Trong GDPR, hợp đồng processor theo Điều 28, thỏa thuận joint controller theo Điều 26 (nếu có) và các nghĩa vụ liên quan cần được xem theo từng trường hợp. Pháp luật Việt Nam có quy tắc, thuật ngữ và điều kiện riêng cần đối chiếu.
+This table is a responsibility model and **does not conclude exact legal roles** for every party. Under GDPR, Article 28 processor contracts, Article 26 joint-controller arrangements (if any), and related duties apply per case. Vietnamese law carries its own rules, terms, and conditions requiring review.
 
-### 10.2. Ma trận nội bộ không thay thế điều khoản hợp đồng
+### 10.2. Internal Matrices Never Replace Contract Terms
 
-Ngay cả khi khách hàng SaaS là bên quyết định xử lý đối với một hoạt động, nhà cung cấp vẫn cần RACI **bên trong** để biết người nhận chỉ dẫn, người xác minh hợp lệ, người thực hiện, người đối soát và người báo lại khách hàng.
+Even when a SaaS customer is the entity deciding processing for an activity, the provider still needs an **internal RACI** knowing who receives instructions, verifies validity, executes, reconciles, and reports back.
 
-Nếu một chỉ dẫn có vẻ trái luật hoặc ngoài phạm vi đã thỏa thuận, cần quy trình escalation phù hợp, **không làm mù quáng chỉ vì đối tác được đặt chữ A** trong bảng nội bộ.
+If an instruction appears unlawful or outside agreed scope, trigger appropriate escalation rather than **blindly obeying merely because a partner holds A** in an internal chart.
 
-### 10.3. Trường hợp đồng quyết định xử lý
+### 10.3. Jointly Deciding Processing
 
-Khi hai tổ chức thực sự cùng quyết định mục đích và phương tiện trong một hoạt động, chỉ gán mỗi bên một chữ R/A trong bảng dự án không đủ để xác định và thực thi trách nhiệm pháp lý. Cần phân tích vai trò và sắp xếp nghĩa vụ minh bạch theo luật áp dụng.
+When two organizations genuinely co-determine purposes and means in an activity, putting an R/A for each in a project table does not establish or execute statutory duties. Analyze roles and establish transparent allocation of responsibilities per applicable law.
 
-## 11. Các điểm bàn giao dễ làm rơi trách nhiệm
+## 11. Handoffs Where Accountability Easily Drops
 
-RACI có giá trị nhất ở **ranh giới nhóm hoặc hệ thống**.
+RACI brings maximum value at **team or system boundaries**.
 
 ### 11.1. Product → Privacy → Engineering
 
-Product đề xuất cá nhân hóa; Privacy/Legal đánh giá mục đích và dữ liệu; Engineering thiết kế policy gate.
+Product proposes personalization; Privacy/Legal assesses purposes and data; Engineering builds policy gates.
 
-Nếu Product chưa chốt định nghĩa “dữ liệu nào được dùng” thì Privacy không thể đánh giá đủ. Nếu Privacy tư vấn rằng consent cần được kiểm tra tại thời điểm xử lý nhưng Engineering chỉ kiểm tra lúc người dùng bấm nút, có khoảng trống giữa **thiết kế chính sách** và **triển khai**.
+If Product has not locked “which data is used,” Privacy cannot assess adequately. If Privacy advises checking consent at processing time yet Engineering checks only at button click, a gap opens between **policy design** and **implementation**.
 
-Cần có artifact bàn giao: purpose ID, phiên bản mục đích, data contract, consent/choice state, được phép gửi tới đâu, retention, acceptance tests và quyết định review.
+Require handoff artifacts: purpose ID, purpose version, data contract, consent/choice state, allowed destinations, retention, acceptance tests, and review decisions.
 
 ### 11.2. Engineering → Platform/Data
 
-Backend có thể phát `lesson.completed` mà không biết một consumer thứ ba vừa được thêm vào broker. Nên có `consumer registry` và release gate với **A** rõ cho quyền đăng ký consumer mới; không chỉ quy định “ai làm code thì người đó chịu trách nhiệm”.
+Backend emits `lesson.completed` unaware a third consumer subscribed to the broker. Maintain a `consumer registry` and release gate with a clear **A** for authorizing new consumers; avoid vague norms like “whoever wrote the code owns it.”
 
 ### 11.3. Privacy/Operations → Vendor
 
-Privacy mở yêu cầu dừng xử lý với nhà cung cấp; vendor trả “Accepted”; Operations đánh dấu xong. Cần xác định **A cho đối soát kết quả**, không nhầm chấp nhận yêu cầu với hoàn thành.
+Privacy opens a stop-processing request with a vendor; vendor replies “Accepted”; Operations marks it done. Assign an **A for outcome reconciliation**, avoiding mistaking request acceptance for completion.
 
 ### 11.4. Incident Response → Legal/Privacy
 
-Security xử lý xâm nhập; PR/LE phải xác định có dữ liệu cá nhân bị ảnh hưởng và nghĩa vụ thông báo/báo cáo nào. Không nên dùng việc đã vá lỗ hổng làm bằng chứng không còn nghĩa vụ về dữ liệu.
+Security contains an intrusion; PR/LE must evaluate affected personal data and notification/reporting duties. Never treat patching the vulnerability as proof zero data obligations remain.
 
-## 12. Một workflow có thể thực thi: từ đề xuất đến release
+## 12. Executable Workflow: From Proposal to Release
 
 ~~~mermaid
 flowchart TD
-    P["Product đề xuất xử lý dữ liệu mới"] --> I["Inventory: mục đích, dữ liệu,<br/>chủ thể, hệ thống, bên nhận"]
-    I --> BO["Business/Processing Owner<br/>chốt phạm vi và trách nhiệm"]
-    BO --> PR["Privacy / Legal tham vấn<br/>điều kiện xử lý và thông báo"]
-    PR --> RISK["Đánh giá rủi ro privacy<br/>và DPIA/PIA nếu cần"]
-    RISK --> EN["Engineering + Security<br/>thiết kế safeguards"]
-    EN --> TEST["Kiểm thử enforcement,<br/>retention, rights và vendor"]
-    TEST --> G{"Đã đủ bằng chứng<br/>và điều kiện phát hành?"}
-    G -->|"Chưa"| FIX["Owner cụ thể xử lý thiếu sót<br/>và đánh giá lại"]
+    P["Product proposes new data processing"] --> I["Inventory: purpose, data,<br/>subjects, systems, recipients"]
+    I --> BO["Business/Processing Owner<br/>locks scope and accountability"]
+    BO --> PR["Consult Privacy / Legal<br/>on processing conditions & notices"]
+    PR --> RISK["Privacy risk assessment<br/>and DPIA/PIA if needed"]
+    RISK --> EN["Engineering + Security<br/>design safeguards"]
+    EN --> TEST["Test enforcement,<br/>retention, rights, and vendors"]
+    TEST --> G{"Sufficient evidence<br/>and release conditions?"}
+    G -->|"No"| FIX["Named owner fixes gaps<br/>and re-evaluates"]
     FIX --> EN
-    G -->|"Đủ"| A["A có thẩm quyền chấp nhận<br/>đầu ra công việc"]
-    A --> REL["Phát hành có kiểm soát"]
-    REL --> MON["Giám sát, thực hiện quyền<br/>và review khi thay đổi"]
+    G -->|"Yes"| A["Authorized A accepts<br/>deliverable outputs"]
+    A --> REL["Controlled release"]
+    REL --> MON["Monitor, fulfill rights,<br/>and review on changes"]
 ~~~
 
-Mỗi hộp cần có **A/R** ở cấp phù hợp, nhưng không có một người duy nhất phải A cho toàn bộ mọi quyết định trong sơ đồ. Những quyết định pháp lý bắt buộc, DPIA và kiểm soát rủi ro cao cần thực hiện đúng quy trình, không được “vượt gate” chỉ nhờ người quản lý dự án đồng ý.
+Each box needs appropriately leveled **A/R**, yet no single individual must be A for every decision in the chart. Mandatory legal steps, DPIAs, and high-risk controls must follow proper workflows—never bypassed merely because a project manager agrees.
 
-### 12.1. Ví dụ release checklist gắn RACI
+### 12.1. Example RACI-Linked Release Checklist
 
-| Điều kiện trước release | A | R | Bằng chứng |
+| Pre-Release Condition | A | R | Evidence |
 | --- | --- | --- | --- |
-| Mục đích và dữ liệu được duyệt | BO | PM, PR | Purpose record, legal review |
-| Data flow/consumer map cập nhật | BO | EN, PR | Data map, schema/consumer registry |
-| UX lựa chọn minh bạch, không có dark pattern | PM | PM/EN, PR | UX test, bản nội dung phê duyệt |
-| Kiểm tra điều kiện xử lý ở các điểm thực thi | EN | EN/OP | Integration test, network test, test queue |
-| Quyền truy cập và logging an toàn | SE | EN/SE | Security test, logging review |
-| Retention/xóa và rights workflow sẵn sàng | BO | PR, EN, OP | Retention policy, test DSAR |
-| Vendor được xem xét và kiểm soát | BO | PM, PR, LE | Hợp đồng, assessment, technical evidence |
-| DPIA/PIA hoặc review rủi ro hoàn tất khi cần | BO | PR, EN, SE | Hồ sơ đánh giá và quyết định phù hợp |
+| Purpose and data approved | BO | PM, PR | Purpose record, legal review |
+| Data flow/consumer map updated | BO | EN, PR | Data map, schema/consumer registry |
+| Transparent choice UX, zero dark patterns | PM | PM/EN, PR | UX tests, approved copy |
+| Processing conditions checked at enforcement points | EN | EN/OP | Integration tests, network tests, queue tests |
+| Access controls and secure logging | SE | EN/SE | Security tests, logging review |
+| Retention/deletion and rights workflows ready | BO | PR, EN, OP | Retention policy, DSAR tests |
+| Vendors reviewed and controlled | BO | PM, PR, LE | Contracts, assessments, technical evidence |
+| DPIA/PIA or risk review finished if needed | BO | PR, EN, SE | Assessment file and proper decisions |
 
-Bảng là bản tóm tắt đầu ra; nhiều việc phải chia nhỏ trong issue tracker để tránh “BO A cho mọi thứ” trở thành quá tải.
+This table summarizes outputs; break large items into issue-tracker tasks so “BO A for everything” does not overload one role.
 
-## 13. RACI cho yêu cầu quyền dữ liệu (DSAR) trong thực tế
+## 13. Practical RACI for Data Subject Rights Requests (DSAR)
 
-Một người học yêu cầu xóa dữ liệu đủ điều kiện. Hệ thống có các nguồn `Account DB`, `Learning DB`, `Analytics Warehouse`, `Email Provider`, `Search Index` và backup.
+A learner requests eligible erasure. Systems span `Account DB`, `Learning DB`, `Analytics Warehouse`, `Email Provider`, `Search Index`, and backups.
 
-### 13.1. RACI của các chặng
+### 13.1. Per-Stage RACI
 
-| Chặng | A | R | C | I |
+| Stage | A | R | C | I |
 | --- | --- | --- | --- | --- |
-| Tiếp nhận, ghi mốc nhận và phân loại | Privacy Operations Lead | Service Desk | Legal khi khó phân loại | Business Owner |
-| Xác minh tư cách khi cần | Privacy Operations Lead | Identity/Support | Security, Legal | Người điều phối |
-| Xác định quyền, phạm vi và ngoại lệ | Business/Processing Owner | Privacy + Legal | Data Owners, Security, DPO nếu có | Support |
-| Phát task tới các kho liên quan | Rights Coordinator Lead | Service Owners | Privacy | Người phụ trách phản hồi |
-| Thực thi tác vụ ở Learning DB | Learning Engineering Lead | Learning Executor | Privacy, Security khi cần | Rights Coordinator |
-| Thực thi ở Analytics Warehouse | Data Platform Lead | Data Executor | Privacy, Business Owner | Rights Coordinator |
-| Yêu cầu và xác nhận với vendor | Vendor Operations Owner | Vendor Coordinator | Privacy + Legal | Rights Coordinator |
-| Đối soát bằng chứng toàn phạm vi | Privacy Operations Lead | Rights Coordinator + Service Owners | Legal, DPO nếu áp dụng | Business Owner |
-| Gửi phản hồi đã duyệt cho đúng người | Business/Processing Owner | Privacy/Support | Legal khi cần | Service Owners |
+| Intake, timestamping, and triage | Privacy Operations Lead | Service Desk | Legal on hard triage | Business Owner |
+| Standing verification as needed | Privacy Operations Lead | Identity/Support | Security, Legal | Coordinator |
+| Determine right, scope, and exceptions | Business/Processing Owner | Privacy + Legal | Data Owners, Security, DPO if any | Support |
+| Dispatch tasks to relevant stores | Rights Coordinator Lead | Service Owners | Privacy | Response owner |
+| Execute in Learning DB | Learning Engineering Lead | Learning Executor | Privacy, Security if needed | Rights Coordinator |
+| Execute in Analytics Warehouse | Data Platform Lead | Data Executor | Privacy, Business Owner | Rights Coordinator |
+| Request and confirm with vendor | Vendor Operations Owner | Vendor Coordinator | Privacy + Legal | Rights Coordinator |
+| Reconcile full-scope evidence | Privacy Operations Lead | Rights Coordinator + Service Owners | Legal, DPO if applicable | Business Owner |
+| Send approved reply to right person | Business/Processing Owner | Privacy/Support | Legal if needed | Service Owners |
 
-Mỗi hàng có một A ở cấp task. Các vai trò tên gần nhau có thể là cùng người trong tổ chức nhỏ nhưng nên có chính sách chống xung đột, kiểm tra quyền và người thay thế.
+Every row has one task-level A. Similar titles may belong to one person in small orgs, yet pair with conflict controls, access checks, and backups.
 
-### 13.2. Chuỗi thực hiện và bằng chứng
+### 13.2. Execution Sequence and Evidence
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người học
+    participant U as Learner
     participant IN as Privacy Intake
     participant BO as Processing Owner
     participant CO as Rights Coordinator
     participant LE as Learning Service
     participant WH as Warehouse
     participant VD as Vendor
-    U->>IN: Yêu cầu xóa trong phạm vi quyền
-    IN->>IN: Tiếp nhận và xác minh phù hợp
-    IN->>BO: Trình phạm vi, căn cứ và ngoại lệ
-    BO-->>CO: Quyết định được duyệt
-    par Thực thi theo data map
+    U->>IN: Submit scoped erasure request
+    IN->>IN: Intake and verify appropriately
+    IN->>BO: Present scope, basis, and exceptions
+    BO-->>CO: Approved decision
+    par Execute per data map
       CO->>LE: Task + scope + request ID
       CO->>WH: Task + scope + request ID
-      CO->>VD: Yêu cầu theo hợp đồng
+      CO->>VD: Contractual request
     end
-    LE-->>CO: Kết quả commit + evidence
-    WH-->>CO: Kết quả/ngoại lệ + evidence
-    VD-->>CO: Accepted hoặc applied
-    CO->>CO: Đối soát các task và đích còn chờ
-    CO-->>IN: Kết quả có thể chứng minh
-    IN-->>U: Phản hồi phù hợp với kết quả
+    LE-->>CO: Commit outcome + evidence
+    WH-->>CO: Outcome/exception + evidence
+    VD-->>CO: Accepted or applied
+    CO->>CO: Reconcile pending tasks and sinks
+    CO-->>IN: Provable outcome
+    IN-->>U: Accurate outcome response
 ~~~
 
-Sự kiện `VENDOR_REQUEST_ACCEPTED` chưa đồng nghĩa `VENDOR_APPLIED`. RACI phải đảm bảo người **A cho đối soát** không đóng ticket chỉ vì một nhóm khác đã gửi yêu cầu.
+`VENDOR_REQUEST_ACCEPTED` does not equal `VENDOR_APPLIED`. RACI must ensure **A for reconciliation** never closes tickets just because another team sent a request.
 
-### 13.3. Thời hạn phản hồi
+### 13.3. Response Deadlines
 
-Thời hạn theo loại quyền và luật áp dụng, không do bảng RACI tự quyết định. Người A cần bảo đảm task có **deadline phù hợp, cơ chế escalation và thông báo kết quả**, không “khoán” cho team khác rồi tự coi nghĩa vụ đã chuyển hết.
+Deadlines follow right type and applicable law, never set unilaterally by a RACI table. The A must ensure tasks carry **matching deadlines, escalations, and outcome notices**, rather than dumping tasks on another team and assuming obligations vanished.
 
-## 14. RACI cho quản lý consent và lựa chọn của người dùng
+## 14. RACI for Consent and User Choice Management
 
-Nếu một tính năng dựa vào consent, chuỗi công việc có thể gồm:
+If a feature relies on consent, tasks can include:
 
-1. Xác định mục đích và điều kiện xử lý.
-2. Thiết kế bản thông báo và cơ chế lựa chọn.
-3. Ghi sự kiện GRANT/DENY/WITHDRAW với mốc thời gian và phiên bản.
-4. Đặt điểm kiểm tra tại SDK, API, consumer, queue và vendor.
-5. Đồng bộ thay đổi xuyên thiết bị, tránh GRANT cũ ghi đè withdrawal.
-6. Dừng hoạt động xử lý mới khi lựa chọn không còn hợp lệ.
-7. Đánh giá dữ liệu đã thu và quyền xóa/hạn chế riêng.
+1. Define purpose and processing conditions.
+2. Design notice and choice mechanisms.
+3. Log GRANT/DENY/WITHDRAW events with timestamps and versions.
+4. Place checks at SDKs, APIs, consumers, queues, and vendors.
+5. Sync changes across devices, preventing stale GRANTs overwriting withdrawals.
+6. Halt new processing when choice expires or revokes.
+7. Assess collected legacy data and separate erasure/restriction rights.
 
-### 14.1. Những câu hỏi phải gán A/R
+### 14.1. Questions Needing Explicit A/R
 
-- **Ai là A** cho việc xác định mục đích có thực sự dựa trên consent? Không được tự kết luận chỉ vì Product gọi là “tùy chọn”.
-- **Ai là A** cho giao diện rút lại dễ sử dụng? Có người thực hiện usability test không?
-- **Ai là A** cho trạng thái authoritative? Thiết bị offline và retry xử lý thế nào?
-- **Ai là A** để bảo đảm marketing queue không gửi sau WITHDRAW?
-- **Ai là A** cho vendor confirmation nếu đối tác không nhận sự kiện?
-- **Ai là A** cho đánh giá dữ liệu lịch sử sau withdrawal?
+- **Who is A** for determining whether the purpose genuinely relies on consent? Never assume merely because Product calls it “optional.”
+- **Who is A** for usable withdrawal UI? Does someone run usability tests?
+- **Who is A** for authoritative state? How are offline devices and retries handled?
+- **Who is A** for ensuring marketing queues stop sending after WITHDRAW?
+- **Who is A** for vendor confirmations if partners miss events?
+- **Who is A** for evaluating historical data post-withdrawal?
 
-RACI chính là cách chuyển “tôn trọng lựa chọn người dùng” từ khẩu hiệu thành chuỗi nhiệm vụ có thể kiểm thử.
+RACI turns “respect user choice” from a slogan into testable tasks.
 
-### 14.2. Không để khoảng trống giữa UI và backend
+### 14.2. Close Gaps Between UI and Backend
 
-Nếu PM chỉ A cho UI, EN A cho API và không ai chịu trách nhiệm **test đầu-cuối**, có thể xuất hiện lỗi “UI OFF nhưng data vẫn truyền”. Thêm một đầu ra riêng: **“Xác minh dừng xử lý theo mục đích qua toàn bộ service boundary”** — A là người có quyền chốt end-to-end release gate, R gồm Engineering/QA, với Privacy tham vấn.
+If PM holds A only for UI and EN holds A only for APIs while nobody owns **end-to-end testing**, bugs like “UI OFF yet data still transmits” appear. Add a dedicated deliverable: **“Verify purpose-scoped processing halts across all service boundaries”** — A holds end-to-end release-gate sign-off, R includes Engineering/QA, with Privacy consulted.
 
-## 15. RACI cho đánh giá tác động quyền riêng tư và rủi ro
+## 15. RACI for Privacy Impact Assessments and Risk
 
-Đánh giá tác động không phải chỉ tạo một tệp “DPIA.pdf” và để Privacy tự chịu mọi việc.
+An impact assessment is not creating one “DPIA.pdf” and leaving Privacy to shoulder everything.
 
-### 15.1. Phân tách sáu đầu ra
+### 15.1. Splitting Six Deliverables
 
-| Đầu ra | A gợi ý | R gợi ý | C bắt buộc xem xét theo tình huống |
+| Deliverable | Suggested A | Suggested R | Mandatory C to Evaluate Contextually |
 | --- | --- | --- | --- |
-| Mô tả xử lý, mục đích, hệ thống | Processing Owner | Product + Engineering | Privacy |
-| Sàng lọc cần PIA/DPIA theo luật và rủi ro | Processing Owner | Privacy | Legal, DPO nếu có |
-| Mô tả kịch bản hậu quả với cá nhân | Processing Owner | Privacy + Data Owners | Security, Legal, đại diện người dùng phù hợp |
-| Đề xuất và triển khai biện pháp giảm rủi ro | Engineering Owner cho đầu ra kỹ thuật | Engineering + Platform | Privacy, Security |
-| Đánh giá lại rủi ro sau kiểm soát | Processing Owner | Privacy + Engineering | Legal, Security, DPO nếu có |
-| Quyết định triển khai/không triển khai trong khuôn khổ quy định | Cấp có thẩm quyền theo policy | Processing Owner | Privacy/Legal/DPO theo nghĩa vụ và đánh giá |
+| Processing, purpose, system description | Processing Owner | Product + Engineering | Privacy |
+| Screen need for PIA/DPIA per law and risk | Processing Owner | Privacy | Legal, DPO if any |
+| Describe individual harm scenarios | Processing Owner | Privacy + Data Owners | Security, Legal, fitting user advocates |
+| Propose and deploy risk mitigations | Engineering Owner for technical deliverables | Engineering + Platform | Privacy, Security |
+| Re-assess residual risk post-controls | Processing Owner | Privacy + Engineering | Legal, Security, DPO if any |
+| Deploy/non-deploy decision within rules | Authorized tier per policy | Processing Owner | Privacy/Legal/DPO per duties and assessment |
 
-**A gợi ý không thay thế nghĩa vụ cụ thể** của pháp luật. Trong phạm vi GDPR Điều 35, DPO được xin tư vấn khi có DPIA theo quy tắc liên quan; không mặc định DPO là người quyết định mục đích hay chấp nhận thay rủi ro cho tổ chức.
+**Suggested A’s never supersede statutory duties.** Under GDPR Article 35, the DPO is consulted on DPIAs per rules; never default the DPO into deciding purposes or accepting risk on the organization’s behalf.
 
-### 15.2. Không “ký nhận” rủi ro không được phép chấp nhận
+### 15.2. Never “Sign Off” Unacceptable Risks
 
-Nếu hoạt động thiếu căn cứ xử lý hoặc DPIA/thủ tục bắt buộc chưa được thực hiện, việc BO hoặc một lãnh đạo được gán chữ A không hợp thức hóa phát hành. Ma trận cần có hàng **đối chiếu điều kiện pháp lý** và **stop/escalation rule** bên cạnh hàng chấp nhận rủi ro còn lại.
+If an activity lacks a processing basis or mandatory DPIA/steps remain unfinished, having BO or an executive hold A never legitimizes launch. Add rows for **statutory condition verification** and **stop/escalation rules** alongside residual risk acceptance.
 
-## 16. RACI khi xảy ra sự cố dữ liệu cá nhân
+## 16. RACI During Personal Data Incidents
 
-Một sự cố có thể vừa là vấn đề Security vừa là vấn đề privacy. Các nhiệm vụ khác nhau cần A khác nhau:
+An incident can be both Security and privacy. Different tasks need different A’s:
 
-| Nhiệm vụ | A | R | C/I quan trọng |
+| Task | A | R | Key C/I |
 | --- | --- | --- | --- |
-| Tiếp nhận cảnh báo và kích hoạt incident playbook | Incident Commander | Security Operations | Engineering, Privacy được thông báo theo quy tắc |
-| Cô lập thành phần và chặn luồng lộ dữ liệu | Security Lead | Security + Engineering | Service Owner, Privacy |
-| Điều tra hệ thống, dữ liệu và chủ thể bị ảnh hưởng | Incident Commander | Security + Data Owners | Privacy, Legal |
-| Xác định nghĩa vụ thông báo/báo cáo theo luật áp dụng | Processing/Legal Decision Owner được chỉ định | Privacy + Legal | Security, DPO nếu có |
-| Phê duyệt nội dung thông báo/khắc phục với cá nhân | Cấp có thẩm quyền theo chính sách | Privacy + Communications | Legal, Security |
-| Sửa lỗ hổng và kiểm thử tái diễn | Engineering Lead | Engineering + Security | Privacy, Product |
-| Tổng kết và cập nhật risk register/RACI | Privacy Governance Lead | Privacy + Incident Team | Processing Owner, Legal |
+| Intake alert and activate incident playbook | Incident Commander | Security Operations | Engineering, Privacy notified per rules |
+| Isolate component and halt leak flow | Security Lead | Security + Engineering | Service Owner, Privacy |
+| Investigate affected systems, data, and subjects | Incident Commander | Security + Data Owners | Privacy, Legal |
+| Determine statutory notification/reporting duties | Designated Processing/Legal Decision Owner | Privacy + Legal | Security, DPO if any |
+| Approve notice/remediation wording to individuals | Authorized tier per policy | Privacy + Communications | Legal, Security |
+| Fix vulnerability and test non-recurrence | Engineering Lead | Engineering + Security | Privacy, Product |
+| Post-mortem and update risk register/RACI | Privacy Governance Lead | Privacy + Incident Team | Processing Owner, Legal |
 
-### 16.1. Ví dụ kiểm tra sự cố
+### 16.1. Incident Check Example
 
-Một file export của nhóm học viên bị gửi nhầm. Incident Commander có A cho điều tra và chặn chia sẻ; Legal/Privacy phải đánh giá nghĩa vụ về dữ liệu theo luật áp dụng; Engineering có trách nhiệm chặn đường export sai; Customer Support có thể hỗ trợ liên hệ cá nhân theo nội dung đã được duyệt.
+A student export file gets mis-sent. Incident Commander holds A for investigation and cutting sharing; Legal/Privacy assesses statutory data obligations; Engineering blocks the bad export path; Customer Support helps contact individuals using approved copy.
 
-Nếu người duy nhất A cho mọi công việc là “Security”, quy trình có nguy cơ bỏ qua **quyền riêng tư, nội dung thông báo và nghĩa vụ pháp lý**. Cần phân chia theo **đầu ra** chứ không đánh đồng sự cố với việc sửa lỗi kỹ thuật.
+If “Security” holds sole A for every row, workflows risk overlooking **privacy harms, notification text, and legal duties**. Assign by **deliverable** rather than equating incidents with technical patching alone.
 
-## 17. Hợp đồng dữ liệu và tiêu chí bàn giao làm RACI khả thi
+## 17. Data Contracts and Handoff Criteria Make RACI Work
 
-RACI không thể chạy tốt nếu người R không biết “xong” nghĩa là gì.
+RACI fails if R does not know what “done” looks like.
 
-### 17.1. Gắn mỗi công việc với điều kiện hoàn thành
+### 17.1. Attach Completion Criteria to Every Task
 
-Ví dụ task `IMPLEMENT_PURPOSE_GATE`:
+Example task `IMPLEMENT_PURPOSE_GATE`:
 
-| Thuộc tính | Nội dung ví dụ |
+| Attribute | Example Content |
 | --- | --- |
-| Task | Chặn event cá nhân hóa khi không có lựa chọn hợp lệ |
+| Task | Block personalization events lacking valid choice |
 | Processing activity | `optional_recommendations` |
 | A | Recommendation Engineering Lead |
 | R | Backend/Consumer Team |
 | C | Privacy, Product, Security |
 | I | Rights Operations |
 | Input | Purpose policy, consent state, revision, event schema |
-| Output | Consumer không xử lý event thiếu điều kiện |
-| Acceptance test | GRANT/DENY/WITHDRAW, event cũ, retry, mất kết nối |
-| Evidence | Test report, log kết quả metadata, change reference |
-| Deadline | Mốc triển khai đã được duyệt, không tùy ý hứa |
-| Escalation | Engineering Lead → Processing Owner khi không đạt điều kiện release |
+| Output | Consumer drops events missing conditions |
+| Acceptance test | GRANT/DENY/WITHDRAW, stale events, retries, disconnects |
+| Evidence | Test reports, metadata outcome logs, change references |
+| Deadline | Approved release milestone, no arbitrary promises |
+| Escalation | Engineering Lead → Processing Owner if release criteria fail |
 
-Nếu thiếu policy input hoặc vendor contract, đội R có quyền báo **blocked dependency**, không tự giả định “cho phép mặc định” để hoàn thành ticket.
+If policy inputs or vendor contracts are missing, R teams hold authority to flag **blocked dependency** instead of assuming “allow by default” to close tickets.
 
-### 17.2. Data contract là giao thức trách nhiệm
+### 17.2. Data Contracts as Accountability Protocols
 
-Một `data_contract` tốt mô tả:
+A strong `data_contract` specifies:
 
-- `purpose_id` và hoạt động xử lý được duyệt;
-- nguồn gửi và nơi nhận;
-- những trường được phép gửi và loại dữ liệu;
-- điều kiện consent/lựa chọn hoặc căn cứ tương ứng khi áp dụng;
-- giới hạn retention và vùng lưu;
-- schema version và owner;
-- xử lý yêu cầu quyền và thay đổi/xóa;
-- hành động khi không kiểm tra được điều kiện;
-- test và bằng chứng trước khi thêm consumer.
+- Approved `purpose_id` and processing activity;
+- Source producer and destination recipients;
+- Allowed fields and data categories;
+- Consent/choice or corresponding basis conditions where applicable;
+- Retention bounds and storage regions;
+- Schema version and owner;
+- Rights handling and change/deletion rules;
+- Behavior when conditions cannot be verified;
+- Tests and evidence required before adding consumers.
 
-Ma trận RACI có thể nối mỗi trường trách nhiệm tới một người và đầu ra cụ thể, thay vì chỉ nói “Data team owns everything”.
+RACI links each accountability field to a concrete role and deliverable, instead of saying “Data team owns everything.”
 
-## 18. Mẫu YAML: RACI gắn processing activity và release gate
+## 18. YAML Template: RACI Bound to Processing Activity and Release Gate
 
 ~~~yaml
 processing_activity_id: optional_recommendations
 raci_version: "1.0"
-title: "Gợi ý khóa học dựa trên tiến độ"
+title: "Course recommendations based on progress"
 
 legal_context:
   role_assessment_ref: APPROVED_ROLE_ASSESSMENT_REQUIRED
@@ -532,7 +532,7 @@ role_directory:
 
 tasks:
   - task_id: PURPOSE_APPROVAL
-    deliverable: "Mục đích, dữ liệu và căn cứ được đánh giá"
+    deliverable: "Purpose, data, and basis assessed"
     A: BO
     R: [PM, PR]
     C: [LE, EN, DP]
@@ -541,7 +541,7 @@ tasks:
       - approved_processing_record
 
   - task_id: PRIVACY_CONTROLS
-    deliverable: "Chặn xử lý theo lựa chọn và mục đích"
+    deliverable: "Block processing per choice and purpose"
     A: EN
     R: [EN, OP]
     C: [PR, SE, PM]
@@ -552,7 +552,7 @@ tasks:
       - withdrawal_replay_test
 
   - task_id: RELEASE_PRIVACY_GATE
-    deliverable: "Review điều kiện xử lý, test và rủi ro trước phát hành"
+    deliverable: "Review processing conditions, tests, and risks pre-release"
     A: BO
     R: [PR, EN]
     C: [LE, SE, PM, DP]
@@ -573,31 +573,31 @@ governance:
     - rights_incident_or_control_failure
 ~~~
 
-Đây là **YAML minh họa, không phải cấu hình được phê duyệt**. Các giá trị `APPROVED_*_REQUIRED` phải được thay bằng tài liệu có thật; `DP` chỉ áp dụng nếu vai trò được xác định. Mã vai trò không được tự cấp quyền truy cập dữ liệu.
+This is an **illustrative YAML, not an approved config**. Replace `APPROVED_*_REQUIRED` values with real records; `DP` applies only when the role is established. Role codes never grant data access privileges automatically.
 
-### 18.1. Tránh biến tài liệu RACI thành danh sách người có dữ liệu nhạy cảm
+### 18.1. Avoid Turning RACI Files Into Sensitive Personal Data Lists
 
-Tham chiếu `role_directory` có thể trỏ tới nhóm công việc và người trực theo nguồn quản lý nội bộ. Không đưa số định danh, thông tin tài khoản cá nhân hoặc mật khẩu vào tài liệu trách nhiệm.
+`role_directory` may reference functional groups and on-call rotations in internal directories. Never put national IDs, personal account details, or passwords into responsibility docs.
 
-### 18.2. Gắn thêm phiên bản khi thay đổi
+### 18.2. Version Every Change
 
-Khi thêm vendor analytics hoặc thay sở hữu service, cập nhật `raci_version`, ngày hiệu lực, scope, đầu ra, người phê duyệt và bằng chứng thay đổi. Không viết đè bản đã phê duyệt ở một thời điểm rồi mất lịch sử ai chịu trách nhiệm khi sự kiện xảy ra.
+When adding an analytics vendor or switching service ownership, update `raci_version`, effective dates, scope, deliverables, approvers, and change evidence. Never overwrite a point-in-time approved matrix and lose audit history of who was accountable when an event occurred.
 
-## 19. Kiểm tra chất lượng RACI bằng quy tắc tự động
+## 19. Checking RACI Quality With Automated Rules
 
-Một ma trận lớn dễ mắc các lỗi:
+Large matrices easily suffer flaws:
 
-- Một hàng không có A.
-- Hai A cùng tồn tại cho một đầu ra chưa tách.
-- Không có người R.
-- Một role code không có trong danh mục nhân sự.
-- A không có authority hoặc người thay thế.
-- Nhiệm vụ bắt buộc thiếu evidence hoặc deadline.
-- DPO bị gán A cho quyết định có thể làm mất tính độc lập.
-- Vendor là bên duy nhất A trong khi tổ chức vẫn phải điều phối.
-- Task quyền dữ liệu không nối tới service owner.
+- A row lacks an A.
+- Two A’s coexist on an unsplit deliverable.
+- Zero R’s assigned.
+- A role code missing from the directory.
+- A lacks authority or a backup.
+- Critical tasks omit evidence or deadlines.
+- DPO assigned A on decisions compromising independence.
+- Vendor listed as sole A while the org still must coordinate.
+- Data rights tasks disconnected from service owners.
 
-### 19.1. Mã giả kiểm tra cơ bản
+### 19.1. Basic Validation Pseudocode
 
 ~~~text
 function validateRaci(activity):
@@ -631,116 +631,116 @@ function validateRaci(activity):
     return validation_report
 ~~~
 
-Đây là **mã giả**, không tự xác định quyền hạn hợp pháp. Một script có thể kiểm tra hình thức, nhưng không biết việc chọn “EN A cho điều khoản pháp lý” có phù hợp thực tế hay không nếu không có governance review.
+This is **pseudocode**, not a legal authority validator. A script checks structure, yet cannot tell whether picking “EN as A for legal clauses” makes sense without governance review.
 
-### 19.2. Phân biệt kiểm tra cú pháp và kiểm tra nội dung
+### 19.2. Distinguish Syntax Checks From Substantive Checks
 
-**Cú pháp:** mỗi hàng có đúng một A, ≥1 R, vai trò tồn tại, task ID không trùng.
+**Syntax:** every row has exactly one A, ≥1 R, defined roles, unique task IDs.
 
-**Nội dung:** A có quyền thực sự không? C có được tham vấn trước quyết định không? Có bỏ sót vendor, backup, data lineage hay nhóm người dùng bị ảnh hưởng không? Việc chấp nhận rủi ro có đúng thẩm quyền và luật áp dụng không?
+**Substance:** does A truly hold authority? Were C’s consulted before decisions? Were vendors, backups, data lineage, or affected user groups missed? Does risk acceptance fit proper authority and applicable law?
 
-Cả hai cần thiết.
+Both are required.
 
-## 20. Nguyên tắc về quyền quyết định và khi có xung đột
+## 20. Decision Rights Principles and Handling Conflicts
 
-Không ít trường hợp Product muốn phát hành nhanh nhưng Privacy/Legal hoặc Security nêu vấn đề chưa được giải quyết.
+Often Product wants to launch quickly while Privacy/Legal or Security raises unresolved issues.
 
-### 20.1. RACI không cho phép A vượt “hard stop”
+### 20.1. RACI Never Lets A Override a “Hard Stop”
 
-Nếu có yêu cầu bắt buộc chưa đáp ứng — ví dụ chưa xác định được điều kiện xử lý, chưa thực hiện DPIA khi pháp luật yêu cầu, hoặc có nguy cơ nghiêm trọng chưa được xử lý theo quy định — người A cho release **không được coi quyền quản trị nội bộ là giấy phép bỏ qua**.
+If mandatory conditions fail—such as unestablished processing conditions, missing legally required DPIA, or unmitigated severe risk—the release A **may not treat internal governance authority as a pass to skip them**.
 
-Cần quy tắc **stop, escalate, remediate, re-review** với đúng thẩm quyền chuyên môn.
+Enforce **stop, escalate, remediate, re-review** with proper specialist authorities.
 
-### 20.2. Khi hai người cùng muốn là A
+### 20.2. When Two People Both Want to Be A
 
-Một ví dụ: PM nhận trách nhiệm phát hành UX, EN nhận trách nhiệm backend enforcement.
+Example: PM owns UX release, EN owns backend enforcement.
 
-Cách giải quyết không phải tùy tiện chọn một người, mà **tách đầu ra**:
+Do not pick one arbitrarily; **split deliverables**:
 
-- “UX mô tả lựa chọn rõ và thao tác rút lại được” → PM A.
-- “Backend áp dụng trạng thái có hiệu lực ở mọi entry point được giao” → EN A.
-- “Hoạt động xử lý đã đáp ứng các điều kiện phát hành được duyệt” → BO A, có review chuyên môn theo quy trình.
+- “UX displays clear choices and working withdrawal” → PM A.
+- “Backend enforces live state at all assigned entry points” → EN A.
+- “Processing activity satisfies approved release conditions” → BO A, with specialist reviews per workflow.
 
-### 20.3. Khi A không có khả năng kiểm soát vendor
+### 20.3. When A Cannot Control a Vendor Directly
 
-Không đặt một nhân viên junior thành A cho “Vendor xóa dữ liệu” nếu họ chỉ có thể mở ticket. Tách:
+Do not assign a junior staffer A for “Vendor deletes data” if they can only file a ticket. Split:
 
-- “Gửi yêu cầu theo hợp đồng” — Vendor Coordinator R, Vendor Operations Owner A.
-- “Thực thi yêu cầu phía vendor” — trách nhiệm của vendor theo hợp đồng và vai trò pháp lý.
-- “Kiểm tra xác nhận/đối soát với quyền dữ liệu” — Privacy Operations Lead A, Vendor Coordinator R.
+- “Send contractual request” — Vendor Coordinator R, Vendor Operations Owner A.
+- “Execute vendor-side request” — vendor’s duty under contract and legal role.
+- “Verify confirmation/reconcile with data rights” — Privacy Operations Lead A, Vendor Coordinator R.
 
-Điều này thể hiện **giới hạn kiểm soát nhưng không bỏ trách nhiệm phối hợp**.
+This reflects **control boundaries without abandoning coordination accountability**.
 
-## 21. Cơ chế escalation, dự phòng và xử lý việc còn treo
+## 21. Escalation, Backups, and Handling Stalled Work
 
-Một RACI chỉ định danh vai trò mà không có người trực, deadline và quyền escalation sẽ nhanh chóng mất giá trị.
+A RACI naming roles without on-call coverage, deadlines, and escalation rights quickly decays.
 
-### 21.1. Cấu trúc vận hành gợi ý
+### 21.1. Suggested Operational Structure
 
-| Thành phần | Ví dụ |
+| Component | Example |
 | --- | --- |
-| **Task owner (R)** | Một service owner thực hiện tác vụ ở hệ thống cụ thể. |
-| **Accountable owner (A)** | Người xác minh kết quả đầu ra của công việc. |
-| **Backup owner** | Người thay thế khi người phụ trách vắng mặt. |
-| **Deadline policy** | Thời hạn theo tính chất nhiệm vụ và luật áp dụng, không hứa mốc tùy ý. |
-| **Escalation trigger** | Quá hạn, lỗi bảo mật, vendor không xác nhận, policy không rõ, dữ liệu ngoài phạm vi. |
-| **Escalation path** | Service Lead → Processing Owner → Privacy/Legal/Incident governance theo trường hợp. |
-| **Evidence** | Test report, transaction reference, vendor acknowledgement hoặc quyết định review. |
-| **Closure criteria** | Kết quả đã được xác minh hoặc ngoại lệ được xử lý phù hợp, không chỉ đổi trạng thái ticket. |
+| **Task owner (R)** | A service owner executing tasks in a concrete system. |
+| **Accountable owner (A)** | Person verifying task deliverable outcomes. |
+| **Backup owner** | Alternate covering when primary owner is unavailable. |
+| **Deadline policy** | Deadlines matching task nature and applicable law, no arbitrary promises. |
+| **Escalation trigger** | Overdue tasks, security bugs, silent vendor, unclear policy, out-of-scope data. |
+| **Escalation path** | Service Lead → Processing Owner → Privacy/Legal/Incident governance per case. |
+| **Evidence** | Test reports, transaction refs, vendor acknowledgements, or review rulings. |
+| **Closure criteria** | Verified outcome or properly handled exception, not just ticket status toggles. |
 
-### 21.2. Người I cần biết điều gì?
+### 21.2. What Must Informed (I) Parties Receive?
 
-Người được thông báo chỉ cần metadata phục vụ công việc, ví dụ request ID, loại nhiệm vụ, tình trạng, tác động release. Không gửi nguyên hồ sơ học, tài liệu xác minh danh tính hoặc thông tin nhạy cảm tới danh sách email rộng chỉ vì tất cả đều có chữ I.
+Informed roles need only task metadata, e.g., request ID, task type, status, release impact. Never send full study records, ID verification docs, or sensitive data to wide email lists just because everyone holds `I`.
 
-### 21.3. Khi xử lý sự cố khẩn
+### 21.3. Handling Urgent Incidents
 
-Trong tình huống sự cố, có thể cần người trực có quyền quyết định chặn tạm thời. RACI nên quy định **quyền hành động khẩn**, sau đó điều phối đánh giá/privacy/legal và ghi bằng chứng, thay vì đợi mọi người tham vấn trong khi dữ liệu đang bị lộ.
+During incidents, on-call responders may need authority to block flows temporarily. RACI should define **emergency action authority**, followed by privacy/legal assessment and evidence logging—instead of waiting on full consultation while data leaks live.
 
-## 22. Các lỗi thường gặp khi lập RACI cho privacy
+## 22. Common Mistakes When Building Privacy RACI
 
-| Anti-pattern | Biểu hiện | Hậu quả | Cách khắc phục |
+| Anti-pattern | Symptom | Consequence | Fix |
 | --- | --- | --- | --- |
-| **Everyone accountable** | Gán A cho cả Product, Privacy, Security ở cùng một dòng | Không rõ ai chốt và xử lý khi thất bại | Chia đầu ra nhỏ, một A cho mỗi dòng |
-| **No responsible party** | Chỉ có A và nhiều C/I | Không ai thực hiện | Chỉ định R có năng lực, thời hạn và nguồn lực |
-| **Privacy owns all privacy work** | PR luôn A/R, Engineering và Product chỉ I | Không ai thực thi tại service thật | BO/PM/EN chịu trách nhiệm phần tương ứng |
-| **DPO is universal approver** | DPO A cho mục đích, rủi ro, DPIA và triển khai | Có thể gây xung đột và nhầm nghĩa vụ | Tư vấn/giám sát đúng vai trò; A cho decision owner |
-| **Legal consulted after launch** | Đưa LE vào C nhưng chỉ gửi tài liệu khi đã phát hành | Không thể điều chỉnh trước quyết định | Đặt review gate và thời hạn tham vấn |
-| **Vendor owns deletion** | Đội nội bộ bỏ task khi gửi API tới vendor | Không ai xác minh kết quả | A nội bộ cho điều phối, theo dõi accepted/applied |
-| **One matrix for everything** | Một hàng “Data privacy compliance” cho mọi loại xử lý | Không phân ranh giới và không có evidence | Lập theo activity và loại đầu ra |
-| **No data map link** | RACI không biết log, warehouse, backup | Bỏ sót dữ liệu khi xóa hoặc chia sẻ | Nối task với data map/consumer/vendor registry |
-| **RACI never updated** | Người A chuyển việc, vendor đổi, bảng không sửa | Handoff thất bại và không còn ownership | Versioning, review trigger, backup owner |
-| **RACI equals access control** | Gắn R cho support rồi cấp đọc mọi hồ sơ | Lộ dữ liệu ngoài nhiệm vụ | Phân quyền kỹ thuật riêng theo least privilege |
-| **Ticket closed, no evidence** | Các team tự báo DONE nhưng không có kiểm tra | Phản hồi quyền sai hoặc rủi ro tồn đọng | Acceptance criteria và evidence manifest |
-| **A without authority** | A không được quyết định nguồn lực hoặc dừng release | Kế hoạch không thể thực thi | Gán A có thẩm quyền hoặc định nghĩa escalation |
+| **Everyone accountable** | A assigned to Product, Privacy, and Security on one row | Unclear who decides and handles failures | Split smaller deliverables, one A per row |
+| **No responsible party** | Only A plus many C/I’s | Nobody executes | Assign capable R with deadlines and resources |
+| **Privacy owns all privacy work** | PR always A/R, Engineering and Product only I | Zero enforcement in live services | BO/PM/EN own their respective parts |
+| **DPO is universal approver** | DPO is A for purposes, risks, DPIAs, and execution | Conflict risk and muddled obligations | Advise/monitor in role; decision owners hold A |
+| **Legal consulted after launch** | LE marked C yet sent docs post-release | Cannot adjust before decisions | Enforce review gates and consultation SLAs |
+| **Vendor owns deletion** | Internal team drops task once API hits vendor | Nobody verifies results | Internal A for coordination; track accepted/applied |
+| **One matrix for everything** | One row “Data privacy compliance” for all processing | Missing boundaries and evidence | Build per activity and deliverable type |
+| **No data map link** | RACI ignores logs, warehouses, backups | Misses data during deletion or sharing | Link tasks to data maps/consumer/vendor registries |
+| **RACI never updated** | A leaves, vendor changes, sheet stays stale | Handoffs fail and ownership vanishes | Versioning, review triggers, backup owners |
+| **RACI equals access control** | Granting R to support gives read-all access | Out-of-duty data exposure | Separate technical least-privilege authorization |
+| **Ticket closed, no evidence** | Teams declare DONE without checks | False rights replies or lingering risk | Acceptance criteria and evidence manifests |
+| **A without authority** | A cannot allocate resources or stop release | Plans stay unexecutable | Assign A with authority or define escalation |
 
-### 22.1. Kiểm tra bằng câu hỏi “nếu người đó nghỉ thì sao?”
+### 22.1. Test With “What If That Person Goes on Leave?”
 
-Nếu một A đi nghỉ hai tuần, liệu team có thể biết ai thay, tác vụ nào còn mở, điều kiện nào chặn release và evidence nằm ở đâu? Nếu không, cần **role directory**, backup owner, dashboard trạng thái và cơ chế chuyển giao.
+If an A takes two weeks off, can the team identify the backup, open tasks, release blockers, and where evidence lives? If not, build a **role directory**, backup owners, status dashboards, and handover protocols.
 
-## 23. Đo hiệu quả phân công RACI
+## 23. Measuring RACI Assignment Effectiveness
 
-Không chỉ đếm số bảng được viết. Nên xem RACI có khiến công việc diễn ra chính xác hơn không.
+Do not merely count written tables. Check whether RACI drives accurate execution.
 
-| Chỉ số | Ý nghĩa | Điểm cần tránh |
+| Metric | Meaning | Pitfall to Avoid |
 | --- | --- | --- |
-| Tỷ lệ processing activity có owner rõ | Mức bao phủ trách nhiệm | Không đồng nghĩa hoạt động đã hợp pháp |
-| Tỷ lệ task có một A và ít nhất một R | Chất lượng cấu trúc RACI | Không chứng minh A có đúng thẩm quyền |
-| Số công việc privacy bị trễ vì không rõ owner | Lỗ hổng phân công | Phân tích nguyên nhân thay vì đổ lỗi cá nhân |
-| Tỷ lệ thay đổi vendor/schema có review đúng thời điểm | Kiểm soát đổi thiết kế | Không coi email CC là một review thực chất |
-| Tỷ lệ kiểm soát có evidence đã kiểm chứng | Mức thực thi | Không chấm giảm rủi ro khi control chỉ là kế hoạch |
-| Thời gian đưa yêu cầu quyền tới đúng service owner | Năng lực điều phối | Đảm bảo không mở rộng dữ liệu ticket ngoài phạm vi |
-| Số vendor request chưa được xác nhận | Phụ thuộc cần escalation | Phân biệt accepted và applied |
-| Số kết quả xóa/withdrawal bị đảo ngược khi restore | Rủi ro vòng đời và vận hành | Cần restore test có kiểm chứng |
-| Số sự cố có handoff/privacy review thiếu | Hiệu quả incident governance | Xem trách nhiệm nhóm, không lộ chi tiết cá nhân |
-| Tỷ lệ RACI được review khi có thay đổi quan trọng | Tính cập nhật | Đừng cập nhật chỉ để hoàn thành KPI |
+| % of processing activities with clear owners | Accountability coverage | Does not prove activity is lawful |
+| % of tasks with one A and ≥1 R | RACI structural quality | Does not prove A holds real authority |
+| Privacy tasks delayed by unclear owner | Assignment gaps | Analyze root cause rather than blaming staff |
+| % of vendor/schema changes reviewed on time | Design-change control | Never count CC emails as substantive reviews |
+| % of controls with verified evidence | Execution level | Never credit risk reduction for planned controls |
+| Time to route rights tasks to right service owner | Coordination capability | Avoid expanding ticket data beyond scope |
+| Unconfirmed vendor requests | Dependencies needing escalation | Separate accepted from applied |
+| Deletions/withdrawals reversed on restore | Lifecycle and ops risk | Require verified restore tests |
+| Incidents missing handoff/privacy review | Incident governance effectiveness | Track team accountability without exposing personal details |
+| % of RACIs reviewed upon material change | Freshness | Never update merely to hit KPIs |
 
-Dashboard chỉ nên dùng metadata cần thiết. Không tạo một công cụ toàn công ty có thể xem lịch sử yêu cầu quyền riêng tư của từng người học.
+Dashboards should carry only necessary metadata. Never expose a company-wide dashboard displaying individual learners’ privacy request histories.
 
-## 24. Tình huống tổng hợp: thêm nhà cung cấp phân tích học tập
+## 24. Comprehensive Case: Adding a Learning Analytics Vendor
 
-### 24.1. Bối cảnh
+### 24.1. Context
 
-Nền tảng `LearningHub` đang có `Learning Service` và `Analytics Warehouse` nội bộ. Product muốn thêm một vendor để đo mức tương tác. Đề xuất ban đầu gửi mỗi event:
+`LearningHub` runs an internal `Learning Service` and `Analytics Warehouse`. Product wants a vendor to measure engagement. Initial proposal emits per event:
 
 ~~~json
 {
@@ -752,150 +752,150 @@ Nền tảng `LearningHub` đang có `Learning Service` và `Analytics Warehouse
 }
 ~~~
 
-Nhóm dự án có PM, BO, PR, LE, EN, SE, OP và vendor. Product muốn launch trong một sprint. Nhà cung cấp đã có API key nhưng chưa thống nhất rõ:
+The team includes PM, BO, PR, LE, EN, SE, OP, and the vendor. Product wants to ship in one sprint. The vendor already supplied an API key, yet clarity is missing on:
 
-- Mục đích và căn cứ cho hoạt động mới;
-- Dữ liệu tối thiểu thực sự cần;
-- Phạm vi/điều kiện consent hoặc lựa chọn nếu có;
-- Data flow và vendor subcontractors;
-- Retention, khả năng thực hiện quyền và cơ chế ngừng gửi;
-- Ai có thẩm quyền duyệt, ai implement, ai test và ai đối soát sau phát hành.
+- Purpose and basis for the new activity;
+- Minimal data genuinely needed;
+- Consent or choice scope/conditions if applicable;
+- Data flows and vendor subcontractors;
+- Retention, rights execution, and stop-sending mechanisms;
+- Who approves, who implements, who tests, and who reconciles post-launch.
 
-### 24.2. RACI chưa phù hợp
+### 24.2. Poor RACI
 
-Một bảng duy nhất:
+A single table:
 
-| Công việc | Product | Engineering | Privacy | Vendor |
+| Task | Product | Engineering | Privacy | Vendor |
 | --- | --- | --- | --- | --- |
-| “Bổ sung analytics” | A | A | I | R |
+| “Add analytics” | A | A | I | R |
 
-Bảng sai vì có **hai A cho công việc quá rộng**, Privacy chỉ biết sau quyết định và vendor là R nhưng không ai chịu trách nhiệm kiểm tra luồng dữ liệu và quyền tại tổ chức.
+Broken because **two A’s cover an overly broad task**, Privacy learns only post-decision, and the vendor is R while nobody internally owns checking data flows and rights.
 
-### 24.3. Phân rã và gán lại
+### 24.3. Decompose and Reassign
 
-| Đầu ra | A | R | C | Bằng chứng |
+| Deliverable | A | R | C | Evidence |
 | --- | --- | --- | --- | --- |
-| Nhu cầu và mục đích kinh doanh cụ thể | BO | PM | PR, LE | Purpose proposal, xử lý thay thế ít dữ liệu hơn |
-| Căn cứ/điều kiện và transparency | BO | PR, LE | PM, DPO nếu có | Review tài liệu, notice/consent khi cần |
-| Data contract và data map | EN | EN, Data Platform | PR, SE | Schema allowlist, luồng outbound |
-| Vendor assessment và hợp đồng | BO | Vendor Coordinator, LE | PR, SE | Assessment/contract theo luật áp dụng |
-| Bảo vệ SDK, event và policy gate | EN | SDK/Backend/Data Teams | PR, SE | Test before/after choice, retry và queue |
-| Quy tắc retention/xóa/vendor rights | BO | PR, OP, EN | LE | Retention record, task workflow và test |
-| Review rủi ro, PIA/DPIA khi cần | BO | PR, EN | LE, SE, DPO | Hồ sơ đánh giá, mitigations |
-| Điều kiện phát hành được xác minh | BO | PM, EN, PR | LE, SE | Release checklist và kết quả test |
-| Giám sát vận hành sau launch | EN | OP, Data Platform | PR, SE | Dashboard giới hạn dữ liệu, incident trigger |
-| Đối soát yêu cầu quyền liên quan tới vendor | PR | OP, Vendor Coordinator | LE, EN | Ticket, accepted/applied evidence |
+| Specific business need and purpose | BO | PM | PR, LE | Purpose proposal, lower-data options |
+| Basis/conditions and transparency | BO | PR, LE | PM, DPO if any | Assessment docs, notices/consent if needed |
+| Data contracts and data maps | EN | EN, Data Platform | PR, SE | Schema allowlist, outbound flows |
+| Vendor assessment and contract | BO | Vendor Coordinator, LE | PR, SE | Assessment/contract under applicable law |
+| SDK, event, and policy gate protections | EN | SDK/Backend/Data Teams | PR, SE | Pre/post choice tests, retries, queues |
+| Retention/deletion/vendor rights rules | BO | PR, OP, EN | LE | Retention records, task workflows, tests |
+| Risk review, PIA/DPIA when needed | BO | PR, EN | LE, SE, DPO | Assessment file, mitigations |
+| Verified release conditions | BO | PM, EN, PR | LE, SE | Release checklist and test results |
+| Post-launch operational monitoring | EN | OP, Data Platform | PR, SE | Data-limit dashboards, incident triggers |
+| Reconcile vendor-linked rights requests | PR | OP, Vendor Coordinator | LE, EN | Tickets, accepted/applied evidence |
 
-**Các vai trò A ở đây phụ thuộc phạm vi đầu ra**, không thay thế phân tích vai trò pháp lý của tổ chức và bên xử lý. Với công việc quyền dữ liệu, PR là người được giao A cho **quy trình đối soát nội bộ**, không phải tự thay controller quyết định mục đích.
+**A roles here belong to deliverable scopes**, not replacing legal-role analyses of the organization and processors. In data rights tasks, PR holds A for **internal reconciliation processes**, not deciding purposes in place of the controller.
 
-### 24.4. Hai thay đổi thiết kế quan trọng
+### 24.4. Two Critical Design Changes
 
-**Thứ nhất: tối thiểu hóa.** Đội phân tích cần tỷ lệ hoàn thành theo khóa học, không cần raw device metadata hoặc ID ổn định ở mọi event. Cần xem phương án tổng hợp hoặc giảm chi tiết trước khi trao dữ liệu cá nhân cho vendor.
+**First: minimization.** Analytics needs course completion rates, not raw device metadata or persistent IDs on every event. Explore aggregation or granularity reduction before handing personal data to a vendor.
 
-**Thứ hai: điều kiện lựa chọn và enforcement.** Nếu mục đích phụ thuộc consent, không phát SDK/event tới vendor khi chưa có điều kiện hợp lệ, phải dừng sau withdrawal và kiểm tra khi job chạy. Việc đặt `privacy_notice_link` trên giao diện không thay thế kiểm soát backend.
+**Second: choice conditions and enforcement.** If purpose depends on consent, block SDKs/events to the vendor until valid conditions exist, stop post-withdrawal, and recheck on job runs. Placing a `privacy_notice_link` in UI never replaces backend controls.
 
-### 24.5. Khi phát hiện sự cố sau phát hành
+### 24.5. Post-Launch Incident Detection
 
-Giả sử sau launch, một thử nghiệm cho thấy vendor vẫn nhận dữ liệu từ các tài khoản đã rút consent.
+Suppose post-launch tests reveal the vendor still receives data from withdrawn accounts.
 
-- EN A cho dừng luồng kỹ thuật ở service được giao; EN/SE R sửa và kiểm thử.
-- Incident Commander nhận nhiệm vụ điều phối khi đủ ngưỡng sự cố; Security/Engineering điều tra.
-- BO, PR, LE đánh giá tác động, nghĩa vụ và cách xử lý phần dữ liệu đã chuyển.
-- Vendor Coordinator theo dõi vendor xác nhận những biện pháp tương ứng.
-- PR/OP phối hợp các yêu cầu quyền và phản hồi phù hợp.
-- Người ra quyết định về tiếp tục/dừng tính năng phải có thẩm quyền và dựa trên điều kiện pháp luật cùng đánh giá rủi ro.
+- EN holds A to cut the technical flow in assigned services; EN/SE hold R to fix and test.
+- Incident Commander takes coordination if incident thresholds trigger; Security/Engineering investigate.
+- BO, PR, LE assess impact, obligations, and handling of transferred data.
+- Vendor Coordinator tracks vendor confirmation of matching measures.
+- PR/OP coordinate rights requests and appropriate replies.
+- Decision-makers deciding to continue/halt the feature must hold proper authority grounded in statutory conditions and risk review.
 
-Không đổ toàn bộ lỗi vào một cá nhân “chủ công tắc” nếu thiếu thiết kế ownership ở event broker và bên nhận dữ liệu.
+Never blame a single “toggle owner” when ownership over event brokers and recipients was never designed.
 
-## 25. Bài tập: kiểm tra và sửa RACI có vấn đề
+## 25. Exercise: Inspect and Fix a Flawed RACI
 
-### Đề bài
+### Prompt
 
-Một dự án xử lý dữ liệu cá nhân có ma trận:
+A project processing personal data has this matrix:
 
-| Công việc | PM | Privacy | Engineering | Security | Support |
+| Task | PM | Privacy | Engineering | Security | Support |
 | --- | --- | --- | --- | --- | --- |
-| Xác định mục đích và căn cứ | A | I | R | — | — |
-| Thiết kế consent UI | A | I | R | — | — |
-| Kiểm tra xử lý sau rút consent | — | A | C | I | R |
-| Xóa dữ liệu ở warehouse | — | A | I | C | R |
-| Báo cáo sự cố dữ liệu | A | A | R | R | I |
-| Phối hợp vendor | — | — | R | I | — |
+| Define purpose and basis | A | I | R | — | — |
+| Design consent UI | A | I | R | — | — |
+| Check processing post-withdrawal | — | A | C | I | R |
+| Delete data in warehouse | — | A | I | C | R |
+| Report data incidents | A | A | R | R | I |
+| Coordinate vendor | — | — | R | I | — |
 
-Hãy đánh giá:
+Evaluate:
 
-1. Những hàng nào thiếu A hoặc có quá nhiều A?
-2. “Xác định mục đích và căn cứ” đã có đủ vai trò chuyên môn chưa?
-3. Ai thực sự có khả năng code/test việc dừng xử lý sau withdrawal?
-4. Support có thể trực tiếp xóa dữ liệu warehouse không? Nếu không, cần chuyển R/A thế nào?
-5. Hàng “Báo cáo sự cố” đang gộp những công việc khác nhau nào?
-6. Có ai chịu trách nhiệm nội bộ đối với vendor và quyền dữ liệu không?
-7. Cần thêm những đầu ra kiểm chứng được nào vào bảng?
-8. Trong tổ chức nhỏ, nếu một người làm cả Product và Privacy, cần bảo vệ xung đột và quyền quyết định thế nào?
-9. Nếu cùng một dịch vụ là processor cho khách hàng tổ chức nhưng controller cho dữ liệu tài khoản, RACI phải thay đổi ở lớp nào?
-10. Tại sao không thể dùng RACI để bỏ qua DPIA bắt buộc hoặc nghĩa vụ thông báo theo luật?
+1. Which rows lack A or have too many A’s?
+2. Does “Define purpose and basis” engage enough specialist roles?
+3. Who can actually code/test stopping processing after withdrawal?
+4. Can Support directly delete warehouse data? If not, how should R/A shift?
+5. Which distinct tasks are merged into “Report data incidents”?
+6. Is anyone internally accountable for vendors and data rights?
+7. Which verifiable deliverables should be added to the table?
+8. In a small org, if one person covers Product and Privacy, how are conflicts and decision rights protected?
+9. If the same service acts as processor for enterprise customers yet controller for account data, at which layer must RACI change?
+10. Why can RACI never skip a mandatory DPIA or statutory notification duties?
 
-### Gợi ý sửa
+### Suggested Fixes
 
-- **Mục đích/căn cứ:** BO được chỉ định A, Product R cho nhu cầu; Privacy/Legal tham gia đánh giá phù hợp, DPO nếu có cần được tư vấn khi áp dụng.
-- **Consent UX:** PM A là hợp lý cho đầu ra UI nhưng Privacy không nên chỉ là I khi cần đánh giá nội dung lựa chọn; đổi thành C hoặc R theo quy trình.
-- **Enforcement sau withdrawal:** Engineering/Service Owner A, Engineering R; Privacy C, Operations R cho đối soát và vendor.
-- **Xóa warehouse:** Data Platform Lead A, Data Engineering R; Privacy C/giám sát trong phạm vi, Support nhận và điều phối ticket chứ không mặc nhiên có quyền xóa trực tiếp.
-- **Sự cố:** tách containment, đánh giá tác động, quyết định nghĩa vụ báo cáo, thông điệp và khắc phục; mỗi đầu ra một A.
-- **Vendor:** cần A nội bộ cho mục đích/chia sẻ/đối soát, R cho đánh giá hợp đồng, kỹ thuật và vận hành tương ứng.
-- **Bằng chứng:** purpose record, legal assessment, test kiểm soát, data map, task outcome, vendor confirmation, quyết định rủi ro và response record.
-- **Phân lớp:** RACI nội bộ phục vụ quản trị, còn pháp nhân xử lý dữ liệu có vai trò, nghĩa vụ và hợp đồng theo luật áp dụng.
+- **Purpose/basis:** Assign BO as A, Product R for business need; Privacy/Legal participate in proper review, DPO consulted if present when applicable.
+- **Consent UX:** PM as A fits UI deliverables, yet Privacy must not be mere I when choice text needs evaluation; change to C or R per process.
+- **Post-withdrawal enforcement:** Engineering/Service Owner A, Engineering R; Privacy C, Operations R for reconciliation and vendors.
+- **Warehouse deletion:** Data Platform Lead A, Data Engineering R; Privacy C/oversight within scope; Support intakes and routes tickets rather than holding direct delete privileges.
+- **Incidents:** split containment, impact assessment, notification duty rulings, messaging, and remediation; one A per deliverable.
+- **Vendors:** require internal A for sharing purpose/reconciliation, and R’s for contract, technical, and operational reviews.
+- **Evidence:** purpose records, legal reviews, control tests, data maps, task outcomes, vendor confirmations, risk rulings, response records.
+- **Layering:** internal RACI serves governance, while processing legal entities carry roles, duties, and contracts under applicable law.
 
-## 26. Checklist xây và vận hành RACI cho xử lý dữ liệu
+## 26. Checklist for Building and Operating Data Processing RACI
 
-### Trước khi phân công
+### Before Assigning
 
-- [ ] Có processing activity inventory theo mục đích cụ thể, không chỉ sơ đồ phòng ban.
-- [ ] Có data map đến client, API, service, event broker, warehouse, log, backup và vendor.
-- [ ] Đã xác định vai trò pháp lý của các tổ chức theo từng hoạt động và luật áp dụng.
-- [ ] Có danh mục các nhóm và người thay thế, không phụ thuộc vào tên cá nhân duy nhất.
-- [ ] Đã phân biệt nghĩa vụ pháp lý của tổ chức với trách nhiệm công việc nội bộ.
+- [ ] Processing activity inventory exists by specific purpose, not only org charts.
+- [ ] Data maps trace through clients, APIs, services, event brokers, warehouses, logs, backups, and vendors.
+- [ ] Legal roles of entities are established per activity and applicable law.
+- [ ] Directory lists functional groups and backups rather than single individual names.
+- [ ] Organizational legal obligations are distinguished from internal task duties.
 
-### Chất lượng mỗi hàng RACI
+### Quality of Every RACI Row
 
-- [ ] Đầu ra được mô tả rõ, có thể nghiệm thu.
-- [ ] Mỗi hàng có **đúng một A** trong phạm vi công việc.
-- [ ] Có **ít nhất một R** có năng lực và quyền làm việc.
-- [ ] A có thẩm quyền, nguồn lực, cơ chế escalation và quyền chốt kết quả.
-- [ ] Người C được hỏi **trước** quyết định có tác động; người I chỉ nhận thông tin cần thiết.
-- [ ] Không gán DPO làm người quyết định mọi hoạt động xử lý, gây xung đột với vai trò độc lập.
-- [ ] Quyền truy cập hệ thống được cấp riêng theo nguyên tắc tối thiểu, không suy từ chữ R.
+- [ ] Deliverables are clearly stated and testable.
+- [ ] Every row has **exactly one A** within task scope.
+- [ ] At least **one capable, permissioned R** exists.
+- [ ] A holds authority, resources, escalation paths, and sign-off power.
+- [ ] C’s are consulted **before** impactful decisions; I’s receive only needed updates.
+- [ ] DPO is not assigned to decide every processing activity, conflicting with independent oversight.
+- [ ] Technical permissions are granted separately per least privilege, never inferred from `R`.
 
-### Phạm vi vòng đời và phối hợp
+### Lifecycle and Coordination Coverage
 
-- [ ] Có A/R cho mục đích, căn cứ, tối thiểu hóa, thông báo và lựa chọn người dùng.
-- [ ] Có A/R cho technical enforcement ở SDK, API, consumer, batch và cache.
-- [ ] Có A/R cho vendor assessment, hợp đồng, thay đổi bên nhận và kết quả vendor.
-- [ ] Có A/R cho retention, xóa dữ liệu, bản sao, backup và restore.
-- [ ] Có A/R cho tiếp nhận, xác minh, quyết định và thực thi yêu cầu quyền.
-- [ ] Có A/R cho DPIA/PIA khi cần, review rủi ro và nghĩa vụ sự cố.
-- [ ] Có đầu mối phối hợp giữa controller–processor/khách hàng tổ chức tương ứng.
+- [ ] A/R assigned for purpose, basis, minimization, notices, and user choices.
+- [ ] A/R assigned for technical enforcement across SDKs, APIs, consumers, batches, and caches.
+- [ ] A/R assigned for vendor vetting, contracts, recipient changes, and vendor outcomes.
+- [ ] A/R assigned for retention, data deletion, copies, backups, and restores.
+- [ ] A/R assigned for rights intake, verification, decisions, and execution.
+- [ ] A/R assigned for DPIAs/PIAs where needed, risk reviews, and incident duties.
+- [ ] Coordination focal points exist across controller–processor/enterprise customer boundaries.
 
-### Bằng chứng và vận hành
+### Evidence and Operations
 
-- [ ] Task có input, output, acceptance criteria, owner, hạn và evidence.
-- [ ] Có release gate không thể vượt khi chưa đáp ứng điều kiện pháp lý bắt buộc.
-- [ ] Có escalation cho nhiệm vụ còn treo, vendor chậm, người phụ trách vắng mặt.
-- [ ] Bằng chứng phân biệt **đã yêu cầu, đã nhận, đã áp dụng và đã xác minh**.
-- [ ] Có RACI version, ngày hiệu lực, trigger review và lịch sử phê duyệt.
-- [ ] Định kỳ kiểm tra ma trận bằng bài tập tabletop và tình huống sự cố thực tế.
-- [ ] Việc chia sẻ thông tin RACI/ticket không làm lộ dữ liệu cá nhân ngoài nhiệm vụ.
+- [ ] Tasks specify inputs, outputs, acceptance criteria, owners, deadlines, and evidence.
+- [ ] Release gates block bypassing unmet mandatory legal conditions.
+- [ ] Escalations exist for stalled tasks, slow vendors, and absent owners.
+- [ ] Evidence distinguishes **requested, received, applied, and verified**.
+- [ ] RACI includes versions, effective dates, review triggers, and approval history.
+- [ ] Matrices are tested periodically via tabletops and realistic incident drills.
+- [ ] Sharing RACI/ticket updates never exposes personal data outside task scope.
 
-## Tài liệu tham khảo định hướng
+## Guiding References
 
-- **GDPR — Regulation (EU) 2016/679:** [Văn bản chính thức tại EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/). Xem các điều liên quan: Điều 4(7)–(8) về controller/processor, Điều 5(2) về trách nhiệm giải trình, Điều 24–25 về trách nhiệm và thiết kế, Điều 26 về đồng kiểm soát, Điều 28–29 về processor, Điều 32–36 về an ninh, sự cố và DPIA, Điều 37–39 về DPO.
-- **EDPB:** [Hướng dẫn và tài liệu của European Data Protection Board](https://www.edpb.europa.eu/). Dùng để tra cứu thêm cách xác định vai trò controller–processor và nghĩa vụ tương ứng trong phạm vi GDPR.
-- **ISO/IEC 27701:** Tài liệu quản trị thông tin quyền riêng tư (PIMS) có thể tham khảo cho phân công trách nhiệm và quản trị hoạt động xử lý; kiểm tra phiên bản tiêu chuẩn hiện hành khi áp dụng.
-- **ISO/IEC 27001:** Tài liệu hệ thống quản lý an toàn thông tin có thể hỗ trợ xác định trách nhiệm, quyền và kiểm soát kỹ thuật; không thay thế yêu cầu privacy hoặc vai trò pháp lý.
-- **Việt Nam:** Luật Bảo vệ dữ liệu cá nhân số **91/2025/QH15** cùng các quy định chi tiết và pháp luật liên quan có hiệu lực tại thời điểm triển khai. Cần xác định nghĩa vụ của các vai trò tương ứng theo pháp luật Việt Nam, không tự áp nguyên thuật ngữ GDPR hoặc một bảng RACI ví dụ thành quy định pháp lý.
+- **GDPR — Regulation (EU) 2016/679:** [Official text on EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/). Relevant articles: Article 4(7)–(8) on controller/processor, Article 5(2) on accountability, Articles 24–25 on responsibility and design, Article 26 on joint controllers, Articles 28–29 on processors, Articles 32–36 on security, breaches, and DPIAs, Articles 37–39 on the DPO.
+- **EDPB:** [Guidelines and resources from the European Data Protection Board](https://www.edpb.europa.eu/). Useful for further guidance on identifying controller–processor roles and duties under GDPR.
+- **ISO/IEC 27701:** Privacy Information Management System (PIMS) guidance for responsibility allocation and processing governance; check current standard editions when applying.
+- **ISO/IEC 27001:** Information security management guidance supporting roles, access, and technical controls; does not replace privacy requirements or legal roles.
+- **Vietnam:** Personal Data Protection Law No. **91/2025/QH15** alongside implementing rules and related legislation effective at deployment time. Duties of corresponding roles must be determined under Vietnamese law, never copying GDPR terms or example RACI tables verbatim as legal mandates.
 
-RACI là một **công cụ quản trị có thể điều chỉnh**, không phải một ma trận pháp lý chung cho mọi tổ chức. Phải đối chiếu quyền hạn, hợp đồng, tổ chức thực tế và quy định áp dụng trước khi dùng trong dự án production.
+RACI is an **adaptable governance tool**, not a universal legal matrix for all organizations. Verify authorities, contracts, real org structures, and applicable regulations before production use.
 
-## Ghi nhớ
+## Takeaways
 
-**RACI cho hoạt động xử lý dữ liệu giúp biến trách nhiệm privacy từ khẩu hiệu thành các đầu ra có người thực hiện, người chịu trách nhiệm cuối cùng, người được tham vấn và người cần biết.** Hãy bắt đầu từ **mục đích, data map và vai trò pháp lý**, rồi phân rã việc theo vòng đời: thiết kế, thu thập, sử dụng, chia sẻ, retention, quyền dữ liệu, sự cố và DPIA. Mỗi hàng cần **một A có quyền**, **R đủ năng lực**, **C được hỏi kịp thời** và **I nhận thông tin vừa đủ**. Đừng nhầm chữ A nội bộ với controller theo luật, đừng đặt toàn bộ nghĩa vụ lên DPO hay vendor, và đừng đánh dấu hoàn tất khi thiếu bằng chứng thực thi. RACI chỉ có giá trị khi được nối với **quy trình thay đổi, release gate, task/evidence và cơ chế escalation**, để mọi lựa chọn và quyền của người dùng được thực thi xuyên hệ thống.
+**RACI for data processing activities turns privacy accountability from slogans into deliverables with executors, ultimate owners, consulted specialists, and informed parties.** Start from **purposes, data maps, and legal roles**, then decompose work across the lifecycle: design, collection, use, sharing, retention, data rights, incidents, and DPIAs. Every row needs **an empowered A**, **capable R’s**, **timely C’s**, and **bounded I’s**. Never equate an internal A with the statutory controller, dump all duties onto the DPO or vendors, or mark complete without execution evidence. RACI works only when wired into **change workflows, release gates, task/evidence tracking, and escalation paths**, ensuring user choices and rights execute end to end.

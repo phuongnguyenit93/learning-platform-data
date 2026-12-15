@@ -1,232 +1,232 @@
-# Cô lập admin workstation
+# Isolate Admin Workstation
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and Scope
 
-Admin workstation là máy trạm dùng để thực hiện công việc quản trị: truy cập vault, mở phiên PAM, xin quyền JIT, kết nối tới máy chủ, quản trị cloud hoặc vận hành hạ tầng nhạy cảm. Máy này có thể là thiết bị vật lý chuyên dụng, máy ảo quản trị hoặc một môi trường desktop từ xa được kiểm soát. Trong bài học, thuật ngữ này chỉ môi trường thực sự chạy phiên và công cụ quản trị, không mặc định là mọi máy cá nhân của quản trị viên.
+An admin workstation is a workstation used to perform administrative tasks: accessing a vault, opening PAM sessions, requesting JIT privileges, connecting to servers, managing cloud platforms, or operating sensitive infrastructure. This machine may be a dedicated physical device, an administrative virtual machine, or a controlled remote desktop environment. In this lesson, the term refers to the environment actually running administrative sessions and tools, not automatically every personal device of an administrator.
 
-Khi một admin workstation bị nghi xâm nhập, rủi ro không dừng ở dữ liệu trên máy. Kẻ tấn công có thể lợi dụng phiên đã xác thực, credential đã được cấp, token của công cụ dòng lệnh, khóa SSH, quyền JIT đang hiệu lực hoặc đường kết nối tới hệ thống khác. Vì vậy, cô lập máy trạm là một phần của ứng phó sự cố PAM, phải phối hợp với kiểm soát danh tính, quyền đặc biệt và phiên truy cập.
+When an admin workstation is suspected of compromise, the risk does not stop at data on the machine. An attacker can abuse authenticated sessions, already issued credentials, command-line tool tokens, SSH keys, active JIT privileges, or network connections to other systems. Therefore, workstation isolation is part of PAM incident response and must be coordinated with identity, privilege, and session controls.
 
-Sau bài này, người học cần thực hiện được các việc sau:
+After this lesson, learners should be able to do the following:
 
-- Xác định đúng máy trạm và các đường quản trị có liên quan.
-- Chọn biện pháp cô lập phù hợp với mức khẩn cấp và khả năng bảo toàn bằng chứng.
-- Phối hợp thu hồi quyền, đóng phiên và xử lý credential từ một môi trường tin cậy.
-- Kiểm chứng việc cô lập bằng kết quả quan sát được.
-- Đặt điều kiện khôi phục mà không đưa môi trường hoặc credential đáng ngờ trở lại hoạt động.
+- Accurately identify the workstation and associated administrative paths.
+- Choose isolation measures suited to urgency and evidence preservation capabilities.
+- Coordinate privilege revocation, session closure, and credential handling from a trusted environment.
+- Verify isolation through observable results.
+- Set recovery conditions without returning untrusted environments or credentials to service.
 
-**Cô lập thành công không đồng nghĩa sự cố đã được xử lý xong.** Thiết bị có thể đã mất kết nối nhưng phiên tới máy chủ vẫn còn sống; token đã bị sao chép có thể được dùng ở nơi khác; một tài khoản dịch vụ có thể vẫn giữ quyền quá rộng. Kết quả cần đạt là giảm khả năng tiếp tục gây hại và xác định rõ phần rủi ro chưa được kiểm soát.
+**Successful isolation does not mean the incident is resolved.** The device may have lost connectivity while sessions to servers remain alive; copied tokens may be used elsewhere; a service account may still hold overly broad privileges. The required outcome is reducing the capacity for ongoing harm and clearly identifying residual uncontrolled risk.
 
-## 2. Vì sao admin workstation cần được xử lý như một điểm tin cậy đặc biệt?
+## 2. Why Must an Admin Workstation Be Treated as a Critical Trust Boundary?
 
-Một máy trạm quản trị thường đứng tại giao điểm của ba loại quyền:
+An administrative workstation typically sits at the intersection of three privilege categories:
 
-| Thành phần | Ví dụ | Rủi ro khi máy trạm bị xâm nhập |
+| Component | Examples | Risk When Workstation Is Compromised |
 |---|---|---|
-| Danh tính con người | Tài khoản quản trị, phiên SSO, thiết bị đã đăng ký | Hành động có thể tiếp tục mang danh người quản trị hợp lệ |
-| Vật liệu xác thực | Khóa riêng, token, credential vừa checkout từ vault | Có thể bị sao chép và sử dụng ngoài máy ban đầu |
-| Đường truy cập đặc quyền | Phiên PAM, VPN quản trị, kết nối tới control plane | Có thể bị dùng để chuyển tiếp sang hệ thống có giá trị cao |
+| Human identity | Admin accounts, SSO sessions, registered devices | Actions may continue under the legitimate administrator's name |
+| Authentication material | Private keys, tokens, credentials recently checked out from vault | Can be copied and used outside the original machine |
+| Privileged access paths | PAM sessions, admin VPN, connections to control plane | Can be used to pivot into high-value systems |
 
-Ví dụ, một quản trị viên đã xác thực đa yếu tố để mở phiên tới máy chủ cơ sở dữ liệu. Nếu phần mềm độc hại chiếm được môi trường máy trạm sau thời điểm đó, yêu cầu nhập lại mật khẩu không phải lúc nào cũng là rào cản đối với phiên đã mở. Cần đánh giá phiên hiện hữu và quyền đang hoạt động, không chỉ trạng thái mật khẩu.
+For example, an administrator authenticated with MFA to open a session to a database server. If malware compromises the workstation environment after that point, a password re-prompt is not always a barrier to the already open session. Existing sessions and active privileges must be assessed, not just password state.
 
-Tương tự, việc đổi mật khẩu tài khoản quản trị không tự chứng minh rằng mọi token, khóa SSH hay phiên ở hệ thống đích đều đã mất hiệu lực. Cơ chế thu hồi phụ thuộc từng loại thông tin xác thực và từng hệ thống. Runbook phải ghi rõ đã xử lý đối tượng nào, ở đâu và kiểm tra bằng cách nào.
+Similarly, changing an admin account's password does not prove that all tokens, SSH keys, or sessions on target systems have been invalidated. Revocation mechanisms depend on each credential type and system. Runbooks must record what object was handled, where, and how it was verified.
 
-Một nguyên tắc quan trọng là **không dùng chính máy trạm đang nghi xâm nhập để điều khiển quá trình khắc phục**. Đăng nhập tài khoản cứu hộ hoặc mở vault từ máy đó có thể làm lộ thêm credential. Kênh điều phối và công cụ quản trị ứng cứu cần được chuyển sang môi trường đã được xác minh độc lập.
+A vital principle is **never use the suspected compromised workstation itself to control remediation**. Logging into rescue accounts or opening the vault from that machine can expose additional credentials. Coordination channels and response tools must move to an independently verified environment.
 
-## 3. Các tín hiệu có thể dẫn tới quyết định cô lập
+## 3. Signals That May Lead to an Isolation Decision
 
-Một cảnh báo đơn lẻ không phải lúc nào cũng chứng minh thiết bị đã bị chiếm quyền. Tuy nhiên, khi ảnh hưởng tiềm tàng liên quan tới quyền quản trị cao, đội ứng phó có thể cần cô lập trước khi có kết luận điều tra đầy đủ.
+A single alert does not always prove a device is compromised. However, when potential impact involves high administrative privileges, the response team may need to isolate before reaching full investigative conclusions.
 
-Những tín hiệu đáng chú ý gồm:
+Notable signals include:
 
-- Phát hiện hoạt động đáng ngờ liên quan tới kho credential hoặc tiến trình quản trị.
-- Một phiên PAM sử dụng tài khoản đúng nhưng nguồn truy cập, thời điểm hoặc hành động không phù hợp với công việc.
-- Quyền JIT được xin hoặc sử dụng ngoài phạm vi thay đổi đã được duyệt.
-- Máy trạm tạo kết nối quản trị tới nhiều đích không có trong nhiệm vụ hiện tại.
-- Công cụ bảo vệ bị vô hiệu hóa, mất liên lạc bất thường hoặc có dấu hiệu bị can thiệp.
-- Token, khóa hoặc credential gắn với máy trạm xuất hiện trong một sự cố khác.
-- Quản trị viên xác nhận không thực hiện hành động đang được ghi nhận dưới danh tính của mình.
+- Suspicious activity involving credential stores or administrative processes.
+- A PAM session using the right account, but with access source, timing, or actions misaligned with work duties.
+- JIT privileges requested or used outside an approved change scope.
+- The workstation initiates administrative connections to multiple targets absent from current assignments.
+- Security agents are disabled, lose contact abnormally, or show signs of tampering.
+- Tokens, keys, or credentials tied to the workstation surface in another incident.
+- The administrator confirms they did not perform actions recorded under their identity.
 
-Trước khi tác động, xác định thiết bị bằng nhiều thuộc tính nếu có thể: mã thiết bị trong hệ thống quản lý, tên máy, người đang sử dụng, mã phiên, địa chỉ mạng và thời điểm quan sát. Địa chỉ IP đơn lẻ không phải định danh bền vững; nó có thể thay đổi hoặc đại diện cho một cổng mạng dùng chung.
+Before acting, identify the device using multiple attributes if possible: management-system device ID, hostname, active user, session ID, network address, and observation timestamp. An IP address alone is not a durable identifier; it can change or represent a shared gateway.
 
-Trong trường hợp có dấu hiệu phá hoại đang diễn ra, không trì hoãn cô lập chỉ để hoàn thiện tất cả thuộc tính. Ghi nhận các thông tin đã biết, người quyết định và lý do hành động khẩn cấp; bổ sung điều tra sau khi đã giảm nguy cơ trước mắt.
+When signs of ongoing destruction appear, do not delay isolation just to populate all attributes. Record known details, decision-maker, and emergency rationale; supplement investigation after immediate danger is reduced.
 
-## 4. Xác định đối tượng cần cô lập: thiết bị, phiên, danh tính và credential
+## 4. Identifying Targets for Containment: Device, Session, Identity, and Credential
 
-Cô lập admin workstation gồm nhiều lớp độc lập. Có thể triển khai song song tùy tình huống và cơ chế kiểm soát sẵn có.
+Isolating an admin workstation spans multiple independent layers. They may be executed in parallel depending on situation and available controls.
 
-| Lớp | Hành động điển hình | Điều hành động đó chưa giải quyết |
+| Layer | Typical Action | What That Action Leaves Unresolved |
 |---|---|---|
-| Thiết bị | Chặn lưu lượng từ máy trạm bằng cơ chế quản lý hoặc kiểm soát mạng | Token đã bị sao chép sang máy khác |
-| Đường truy cập | Thu hồi truy cập VPN hoặc ngăn thiết bị vào vùng quản trị | Phiên đã tồn tại tại máy chủ đích |
-| Phiên | Chấm dứt phiên PAM, phiên quản trị và phiên tại đích có liên quan | Credential còn khả năng tạo phiên mới |
-| Danh tính và quyền | Thu hồi JIT, hạn chế hoặc tạm khóa tài khoản bị ảnh hưởng | Khóa hoặc tài khoản khác mà kẻ tấn công đã lấy được |
-| Credential | Thu hồi token, vô hiệu khóa hoặc luân chuyển secret có nguy cơ lộ | Cấu hình độc hại hoặc quyền tồn tại lâu dài đã được tạo trước đó |
+| Device | Block workstation traffic via management or network controls | Tokens already copied to another machine |
+| Access path | Revoke VPN access or block device from admin zone | Pre-existing sessions on target servers |
+| Session | Terminate PAM, administrative, and related target sessions | Credentials still capable of creating new sessions |
+| Identity and privileges | Revoke JIT, restrict, or temporarily lock affected accounts | Other keys or accounts the attacker already obtained |
+| Credentials | Revoke tokens, disable keys, or rotate at-risk secrets | Malicious configurations or persistent rights created earlier |
 
-Không cần áp dụng mọi hành động cho mọi tài khoản trong tổ chức. Cần lập phạm vi theo chứng cứ, thời gian có nguy cơ và mức nhạy cảm. Khi chưa đủ thông tin, có thể mở rộng phạm vi kiểm soát có lý do và cập nhật dần thay vì tuyên bố đã biết chính xác toàn bộ ảnh hưởng.
+There is no need to apply every action to every account in the organization. Scope must follow evidence, window of exposure, and sensitivity. When information is incomplete, control scope can be expanded with documented justification and updated incrementally rather than claiming exact full impact is already known.
 
-Đối với một phiên PAM, tối thiểu cần đối chiếu người khởi tạo, thiết bị nguồn, tài khoản đặc quyền được sử dụng, hệ thống đích, thời điểm mở và tình trạng phiên. Nếu kết nối có nhiều chặng, cần kiểm tra từng chặng liên quan; đóng cửa sổ trên máy trạm không phải bằng chứng phiên ở đích đã chấm dứt.
+For a PAM session, cross-check at minimum the initiator, source device, privileged account used, target system, start time, and session state. If connections span multiple hops, check each relevant hop; closing a window on the workstation is not proof that the target session ended.
 
-## 5. Chuẩn bị kênh ứng cứu đáng tin cậy
+## 5. Preparing a Trusted Response Channel
 
-Trước khi nhập bất kỳ credential ứng cứu nào, xác định môi trường sẽ dùng để điều khiển sự cố. Môi trường đó có thể là một máy trạm quản trị dự phòng, một môi trường ứng cứu được xây dựng riêng hoặc một kênh quản trị ngoài băng đã được kiểm soát.
+Before entering any rescue credentials, establish the environment that will control the incident. This environment may be a backup admin workstation, a dedicated incident response build, or a controlled out-of-band administrative channel.
 
-Kênh ứng cứu cần đáp ứng các yêu cầu thực tế:
+The response channel must meet practical requirements:
 
-1. Có căn cứ cho thấy nó không cùng nằm trong phạm vi nghi xâm nhập.
-2. Có thể xác thực người xử lý và ghi nhận hành động theo từng cá nhân.
-3. Có đủ quyền cho biện pháp đã được phê duyệt, không cấp quyền rộng hơn chỉ vì đang có sự cố.
-4. Có đường truy cập tới hệ thống quản lý cần dùng mà không phụ thuộc vào máy trạm đáng ngờ.
-5. Có phương án dự phòng nếu hệ thống danh tính hoặc PAM chính cũng bị ảnh hưởng.
+1. Evidence shows it does not fall within the suspected compromised scope.
+2. It authenticates responders and logs actions per individual.
+3. It holds sufficient privileges for approved measures without granting broader rights merely because an incident exists.
+4. It can reach necessary management systems without relying on the suspicious workstation.
+5. A backup plan exists if the primary identity or PAM system is also affected.
 
-Tài khoản break-glass chỉ nên dùng khi cần thiết theo quy trình. Cần kiểm tra nơi sử dụng, thời hạn, người phê duyệt, nhật ký và kế hoạch thay credential sau sự cố. Không đưa credential break-glass vào kênh chat chung hoặc lưu trong ghi chú điều tra.
+Break-glass accounts should only be used when necessary per procedure. Track usage location, duration, approver, logs, and post-incident credential rotation plans. Never place break-glass credentials in general chat channels or investigation notes.
 
-Nếu nghi ngờ máy trạm đã làm lộ quyền quản trị của chính nền tảng PAM, đội ứng cứu phải xem xét độ tin cậy của control plane PAM. Không thể mặc định mọi lệnh thu hồi hoặc mọi nhật ký ở đó vẫn đáng tin chỉ vì giao diện đang hoạt động.
+If the workstation is suspected of exposing administrative rights to the PAM platform itself, the response team must evaluate the trustworthiness of the PAM control plane. Never assume every revocation command or log there remains trustworthy simply because the UI responds.
 
-## 6. Chọn hình thức cô lập
+## 6. Choosing the Form of Isolation
 
-### 6.1. Cô lập bằng cơ chế quản lý thiết bị
+### 6.1. Isolation via Device Management Controls
 
-Một hệ thống quản lý hoặc bảo vệ endpoint có thể cung cấp thao tác cách ly thiết bị. Lợi ích là có thể thực hiện từ xa và lưu lại dấu vết của hành động. Tuy nhiên, thông báo nhận lệnh chưa đủ để kết luận thiết bị đã thực thi.
+An endpoint management or protection system may offer a device containment operation. Benefits include remote execution and action audit trails. However, command acknowledgment does not suffice to conclude the device executed isolation.
 
-Cần kiểm tra:
+Verify:
 
-- Thiết bị được chọn có đúng là máy trạm cần xử lý không.
-- Lệnh đã được thực thi hay chỉ đang chờ thiết bị kết nối.
-- Phạm vi chặn bao gồm các giao diện và đường truy cập liên quan nào.
-- Các kết nối đang tồn tại có thực sự bị ngắt theo cơ chế đó không.
-- Ngoại lệ liên lạc phục vụ quản lý hoặc thu thập bằng chứng còn hoạt động ra sao.
+- Whether the selected device is the exact workstation needing handling.
+- Whether the command executed or is merely pending device check-in.
+- Which interfaces and access paths the block actually covers.
+- Whether existing connections are actually dropped by that mechanism.
+- How communication exceptions for management or evidence collection behave.
 
-Chỉ giữ lại kênh quản lý nếu cơ chế hỗ trợ, đã kiểm chứng và có phạm vi tối thiểu. Ngoại lệ quá rộng có thể tạo đường vòng ra ngoài mạng. Nếu agent bị can thiệp hoặc không phản hồi, chuyển sang biện pháp độc lập ở mạng hoặc tại chỗ.
+Retain a management channel only if supported by the mechanism, verified, and minimally scoped. Overly broad exceptions can create an outbound bypass route. If the agent is tampered with or unresponsive, switch to independent network or on-site measures.
 
-### 6.2. Cô lập ở lớp mạng
+### 6.2. Network-Layer Isolation
 
-Có thể sử dụng cơ chế kiểm soát mạng để chặn máy trạm khỏi vùng quản trị, chuyển sang vùng cách ly hoặc chặn các kết nối cụ thể. Đây là lựa chọn hữu ích khi không thể tin cậy agent trên thiết bị.
+Network controls can block the workstation from administrative zones, move it to a quarantine segment, or block specific connections. This is useful when the device's endpoint agent cannot be trusted.
 
-Cần chú ý đường mạng có dây, không dây, VPN, giao diện ảo và những đường ra khác mà thiết bị thực sự có. Một quy tắc chỉ chặn lưu lượng tại một cổng mạng sẽ không chứng minh các đường còn lại đã bị loại bỏ.
+Watch for wired, wireless, VPN, virtual interfaces, and any egress paths the device actually possesses. A rule blocking traffic on one network port does not prove remaining paths are eliminated.
 
-Biện pháp tại mạng cũng có thể ảnh hưởng tới thiết bị hoặc người dùng khác nếu định danh không chính xác. Trước khi áp dụng quy tắc theo địa chỉ mạng, đối chiếu phạm vi và kiểm tra tác động dự kiến. Không chặn cả một vùng mạng lớn chỉ vì chưa tìm được đúng thiết bị, trừ khi quyết định ứng phó đã xác nhận nhu cầu đó.
+Network measures can also impact other devices or users if identification is imprecise. Before applying network-address rules, verify scope and expected impact. Do not block an entire large subnet just because the exact device has not been located, unless incident command confirms that need.
 
-### 6.3. Cô lập vật lý
+### 6.3. Physical Isolation
 
-Khi điều khiển từ xa không khả dụng hoặc không đáng tin, nhân sự tại chỗ có thể ngắt các đường mạng được xác định. Cần hướng dẫn rõ thiết bị nào, đường kết nối nào và cách xác nhận hoàn tất.
+When remote control is unavailable or untrusted, on-site personnel may disconnect identified network paths. Provide clear instructions on which device, which links, and how to confirm completion.
 
-Rút cáp mạng không xử lý kết nối không dây hoặc kết nối qua thiết bị khác. Đóng nắp máy cũng không phải một biện pháp cô lập có thể kiểm chứng ổn định.
+Unplugging an Ethernet cable does not handle wireless connections or connections via another device. Closing a laptop lid is also not a reliably verifiable isolation measure.
 
-Không mặc định tắt nguồn ngay lập tức. Tắt máy có thể làm mất dữ liệu dễ biến đổi phục vụ điều tra. Ngược lại, nếu thiết bị đang tiếp tục gây thiệt hại và không có cách ngăn chặn phù hợp, ưu tiên giảm thiệt hại có thể dẫn tới quyết định tắt nguồn. Người chỉ huy sự cố cần ghi nhận căn cứ và hệ quả của quyết định đó.
+Do not power off immediately by default. Shutting down may lose volatile forensic data. Conversely, if the device continues causing harm and no suitable containment exists, prioritizing harm reduction may lead to a power-off decision. The incident commander must document the rationale and consequences of that decision.
 
-### 6.4. Admin workstation là máy ảo hoặc desktop từ xa
+### 6.4. Admin Workstations That Are VMs or Remote Desktops
 
-Phải phân biệt thiết bị đầu cuối của quản trị viên với môi trường desktop thực sự đang chạy phiên quản trị. Ngắt đầu cuối không đảm bảo tiến trình trong desktop từ xa đã dừng; ngắt desktop từ xa không chứng minh máy đầu cuối không làm lộ token.
+Distinguish the administrator's endpoint device from the desktop environment actually running administrative sessions. Disconnecting the endpoint does not guarantee processes in the remote desktop stopped; shutting down the remote desktop does not prove the endpoint did not leak tokens.
 
-Nếu môi trường quản trị là máy ảo, cần xem xét kết nối tại lớp mạng ảo, console, cơ chế khôi phục và độ tin cậy của nền tảng quản lý. Ảnh chụp máy ảo không mặc định chứa toàn bộ dữ liệu bộ nhớ, cũng không thay thế quy trình thu thập bằng chứng. Lựa chọn kỹ thuật cần được đội điều tra xác định theo nền tảng và mục tiêu thu thập.
+If the administrative environment is a VM, inspect virtual network connections, console access, snapshot/recovery mechanisms, and management platform trust. A VM snapshot does not inherently capture complete memory state, nor does it replace forensic acquisition workflows. Technical choices must be set by the investigation team per platform and collection goals.
 
-## 7. Quy trình xử lý theo các mốc kiểm soát
+## 7. Checkpoint-Based Handling Workflow
 
-Sơ đồ dưới đây thể hiện quan hệ giữa các việc chính. Một số việc có thể chạy đồng thời; không cần đợi thu thập xong toàn bộ bằng chứng mới ngăn chặn hành vi đang gây hại.
+The diagram below shows relationships among key tasks. Some tasks may run concurrently; do not wait for complete evidence collection before stopping actively harmful behavior.
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện máy trạm quản trị đáng ngờ] --> B[Xác định thiết bị và mức khẩn cấp]
-    B --> C[Kích hoạt kênh ứng cứu tin cậy]
-    C --> D[Cô lập thiết bị và đường quản trị]
-    C --> E[Thu hồi phiên, quyền và credential liên quan]
-    D --> F[Kiểm chứng ngăn chặn]
+    A[Detect suspicious admin workstation] --> B[Identify device and urgency]
+    B --> C[Activate trusted response channel]
+    C --> D[Isolate device and admin paths]
+    C --> E[Revoke related sessions, privileges, and credentials]
+    D --> F[Verify containment]
     E --> F
-    F --> G[Mở rộng điều tra và bảo toàn bằng chứng]
-    G --> H[Khôi phục môi trường quản trị sạch]
-    H --> I[Xác nhận điều kiện kết nối lại]
+    F --> G[Expand investigation and preserve evidence]
+    G --> H[Restore clean admin environment]
+    H --> I[Confirm conditions to reconnect]
 ~~~
 
-### Mốc 1 — Ghi nhận và nhận quyền điều phối
+### Checkpoint 1 — Record and Assume Coordination Authority
 
-Tạo mã sự cố, ghi thời điểm theo một chuẩn thời gian thống nhất và xác định người chỉ huy. Tách vai trò điều phối, vận hành PAM, vận hành endpoint hoặc mạng, điều tra và chủ hệ thống đích khi cần.
+Create an incident ID, record timestamps under a unified time standard, and identify the incident commander. Separate coordination, PAM operations, endpoint/network operations, investigation, and target system owners as needed.
 
-Thông tin ban đầu nên bao gồm:
+Initial information should include:
 
-- Định danh thiết bị và người sử dụng.
-- Tín hiệu kích hoạt, thời điểm phát hiện và khoảng thời gian có nguy cơ.
-- Phiên PAM hoặc hoạt động quản trị đang biết.
-- Hệ thống quan trọng có thể bị ảnh hưởng.
-- Hành động khẩn cấp đã được thực hiện.
-- Mức độ chắc chắn và các giả định chưa được xác minh.
+- Device and user identifiers.
+- Trigger signal, detection time, and window of exposure.
+- Known PAM sessions or administrative activities.
+- Critical systems potentially affected.
+- Emergency actions already taken.
+- Confidence levels and unverified assumptions.
 
-### Mốc 2 — Ngăn chặn khả năng tiếp tục sử dụng quyền quản trị
+### Checkpoint 2 — Prevent Continued Use of Administrative Privileges
 
-Thực hiện cô lập qua kênh đã chọn. Đồng thời, đội PAM và IAM đánh giá việc chặn cấp thêm quyền JIT, thu hồi quyền đang hiệu lực, kết thúc phiên và hạn chế danh tính có nguy cơ.
+Execute isolation via the chosen channel. Simultaneously, PAM and IAM teams evaluate blocking new JIT grants, revoking active privileges, terminating sessions, and restricting at-risk identities.
 
-Không coi việc người dùng đăng xuất khỏi một giao diện là đủ. Kiểm tra phiên tại broker, hệ thống đích và các hệ thống danh tính có liên quan theo cơ chế thực tế.
+Do not treat logging out of one UI as sufficient. Check sessions at brokers, target systems, and relevant identity systems per actual mechanics.
 
-Một quyền JIT hết hạn cũng chưa phải bằng chứng mọi công việc đã khởi tạo dưới quyền đó đều dừng. Nếu có tiến trình hoặc tác vụ chạy tiếp trên máy đích, phải điều tra và xử lý tại đích.
+An expired JIT privilege is also not proof that every task launched under it stopped. If processes or jobs continue running on targets, investigate and handle them at the target.
 
-### Mốc 3 — Xác định phạm vi credential
+### Checkpoint 3 — Scope Credentials
 
-Lập danh sách credential có thể đã đi qua máy trạm trong khoảng thời gian có nguy cơ:
+List credentials that may have passed through the workstation during the exposure window:
 
-- Secret được checkout hoặc sử dụng trực tiếp.
-- Token của công cụ quản trị, token truy cập API và phiên trình duyệt liên quan.
-- Khóa SSH hoặc chứng chỉ đã được sử dụng.
-- Credential dịch vụ được quản trị viên xem, thay hoặc cấu hình.
-- Credential ứng cứu đã vô tình được nhập vào máy trong quá trình xử lý ban đầu.
+- Secrets checked out or used directly.
+- Admin tool tokens, API access tokens, and related browser sessions.
+- SSH keys or certificates used.
+- Service credentials viewed, changed, or configured by the administrator.
+- Response credentials accidentally entered onto the machine during initial handling.
 
-Không cần xuất giá trị secret để lập danh sách. Sử dụng mã credential, tài khoản, đích sử dụng, phiên và thời điểm. Tránh sao chép thêm vật liệu xác thực vào hồ sơ sự cố.
+Exporting raw secret values is unnecessary to build this list. Use credential IDs, accounts, target usage, sessions, and timestamps. Avoid copying extra authentication material into incident records.
 
-Với mỗi mục, xác định biện pháp riêng: thu hồi token, vô hiệu khóa, thay secret, thu hồi chứng chỉ theo cơ chế hiện có hoặc chặn đường sử dụng tại đích. Nếu cơ chế thu hồi không tác động ngay tới đối tượng đã phát hành, ghi rõ khoảng trễ và biện pháp bù đắp.
+For each item, identify a dedicated measure: revoke tokens, disable keys, rotate secrets, revoke certificates per available mechanisms, or block usage paths at targets. If a revocation mechanism does not immediately affect issued objects, document the delay window and compensating controls.
 
-### Mốc 4 — Giữ bằng chứng và mở rộng điều tra
+### Checkpoint 4 — Preserve Evidence and Expand Investigation
 
-Thu thập theo quy trình điều tra được tổ chức chấp nhận. Ưu tiên dữ liệu có nguy cơ mất, đồng thời bảo đảm việc thu thập không mở lại đường truy cập quản trị nguy hiểm.
+Collect according to organizationally accepted forensic workflows. Prioritize volatile data while ensuring collection does not reopen dangerous administrative access paths.
 
-Đối chiếu nhật ký từ nhiều nguồn: endpoint, PAM, IAM, vault, VPN, mạng và hệ thống đích. Nhật ký của chính máy nghi bị chiếm quyền có thể không đầy đủ; không sử dụng nó làm nguồn duy nhất để khẳng định không có hoạt động khác.
+Correlate logs across sources: endpoint, PAM, IAM, vault, VPN, network, and target systems. Logs from the suspected compromised machine itself may be incomplete; never use them as the sole source to claim no other activity occurred.
 
-Xem xét các đích đã được truy cập. Cô lập một máy trạm không xóa cấu hình độc hại, tài khoản mới, tác vụ tự động hoặc quyền tồn tại lâu dài đã được tạo trên hệ thống khác.
+Examine accessed targets. Isolating a workstation does not remove malicious configurations, new accounts, automated jobs, or persistent privileges created on other systems.
 
-### Mốc 5 — Khôi phục có kiểm soát
+### Checkpoint 5 — Controlled Recovery
 
-Chuẩn bị máy trạm sạch hoặc xây dựng lại từ nguồn tin cậy phù hợp với loại sự cố. Đánh giá cấu hình, bản vá, chính sách quản trị, agent bảo vệ và đăng ký thiết bị trước khi cấp lại quyền.
+Prepare a clean workstation or rebuild from a trusted source suited to the incident type. Review configuration, patches, management policies, security agents, and device enrollment before re-granting privileges.
 
-Không đưa nguyên hồ sơ người dùng, token cache, khóa riêng hoặc công cụ chưa rõ nguồn từ máy nghi xâm nhập sang máy mới. Dữ liệu cần phục hồi phải qua quy trình đánh giá riêng.
+Do not migrate entire user profiles, token caches, private keys, or unknown tools from the suspected compromised machine to the new machine. Data requiring recovery must undergo dedicated review.
 
-Khôi phục quyền theo nhu cầu công việc, thời hạn và phạm vi tối thiểu. Theo dõi chặt các phiên đầu tiên sau khôi phục và giữ khả năng thu hồi nhanh nếu xuất hiện tín hiệu bất thường.
+Restore privileges per business need, time bounds, and minimal scope. Closely monitor initial post-recovery sessions and keep rapid revocation ready if anomalies reappear.
 
-## 8. Xử lý credential và phiên mà không gây gián đoạn không kiểm soát
+## 8. Handling Credentials and Sessions Without Uncontrolled Disruption
 
-Đổi hàng loạt secret ngay khi có cảnh báo có thể làm hỏng dịch vụ phụ thuộc và khiến đội vận hành mất đường ứng cứu. Nhưng giữ credential có nguy cơ lộ chỉ để tránh gián đoạn cũng để lại rủi ro.
+Bulk-rotating secrets upon an alert can break dependent services and cost the operations team its rescue paths. Yet keeping potentially exposed credentials active merely to avoid disruption leaves risk intact.
 
-Cần phân loại theo khả năng bị lộ, mức quyền, khả năng sử dụng từ xa, hệ thống phụ thuộc và cơ chế thay thế. Khi credential đang bị lợi dụng, chặn khả năng sử dụng trước; quy trình chuyển đổi vận hành tiếp tục theo kế hoạch sự cố.
+Classify by exposure likelihood, privilege level, remote usability, dependent systems, and replacement mechanisms. When a credential is actively abused, block usage first; operational migration continues per the incident plan.
 
-| Đối tượng | Biện pháp cần xem xét | Bằng chứng cần tìm |
+| Object | Measure to Consider | Evidence to Seek |
 |---|---|---|
-| Tài khoản quản trị con người | Hạn chế đăng nhập, thu hồi phiên và quyền JIT | Phiên cũ không dùng được, không cấp lại quyền trái phép |
-| Token quản trị | Thu hồi theo cơ chế của hệ thống phát hành hoặc tài nguyên đích | Yêu cầu sử dụng token cũ bị từ chối tại đúng đích |
-| Khóa SSH | Gỡ quyền tin cậy hoặc vô hiệu cơ chế cấp quyền tương ứng | Khóa cũ không tạo được phiên ở những đích trong phạm vi |
-| Secret dịch vụ | Luân chuyển có phối hợp với các consumer đã xác định | Consumer dùng secret mới; secret cũ bị từ chối |
-| Phiên PAM | Chấm dứt và đối chiếu trạng thái ở hệ thống đích | Không còn phiên hoặc tác vụ đặc quyền chưa được xử lý |
+| Human admin account | Restrict login, revoke sessions and JIT rights | Old sessions unusable, no unauthorized re-issuance |
+| Admin token | Revoke per issuer or target resource mechanism | Requests using old token rejected at exact target |
+| SSH key | Remove trust or disable corresponding grant mechanism | Old key cannot open sessions on in-scope targets |
+| Service secret | Coordinated rotation with identified consumers | Consumers use new secret; old secret rejected |
+| PAM session | Terminate and reconcile state on target systems | No unhandled privileged sessions or tasks remain |
 
-Các cơ chế trong bảng không phải lệnh dùng chung cho mọi sản phẩm. Runbook triển khai cần ánh xạ sang hệ thống thực tế, bao gồm quyền thực hiện và cách xác minh.
+Mechanisms in this table are not universal commands across all products. Operational runbooks must map them to actual systems, including execution rights and verification methods.
 
-Khi luân chuyển secret dịch vụ, phải biết dịch vụ nào sử dụng và cách chúng nhận giá trị mới. Không phát tán secret mới qua kênh sự cố. Nếu cần giai đoạn chuyển tiếp, ghi thời hạn, cơ chế giám sát và thời điểm vô hiệu giá trị cũ; không để hai secret cùng hợp lệ vô thời hạn vì quên bước kết thúc.
+When rotating service secrets, know which services use them and how they receive new values. Do not distribute new secrets via incident chat channels. If a transition period is needed, document deadline, monitoring, and cutoff time for the old value; never leave two secrets indefinitely valid by forgetting the final step.
 
-Đối với token hoặc chứng chỉ chưa thể thu hồi ngay, có thể cần biện pháp bù tại hệ thống đích hoặc đường truy cập. Ghi rõ biện pháp đó chỉ bao phủ nơi nào. Việc chặn một nguồn mạng không loại bỏ khả năng dùng token từ nguồn khác.
+For tokens or certificates that cannot be revoked immediately, compensating controls at target systems or access paths may be required. Explicitly record what those controls cover. Blocking one network source does not eliminate the ability to use a token from another source.
 
-## 9. Bảo toàn bằng chứng và khả năng kiểm toán
+## 9. Evidence Preservation and Auditability
 
-Mục tiêu của bằng chứng là giúp giải thích đã xảy ra việc gì, ai thực hiện hành động ứng phó và vì sao kết luận ngăn chặn có căn cứ.
+Evidence aims to explain what happened, who executed response actions, and why containment conclusions are justified.
 
-Một hồ sơ tối thiểu có thể bao gồm:
+A minimum record may include:
 
-- Cảnh báo gốc và dữ liệu định danh thiết bị tại thời điểm phát hiện.
-- Dòng thời gian: phát hiện, quyết định, gửi lệnh, nhận xác nhận, kiểm chứng.
-- Mã yêu cầu cô lập và kết quả thực thi ở endpoint hoặc lớp mạng.
-- Mã phiên PAM, tài khoản đặc quyền, đích truy cập và thời điểm đóng phiên.
-- Danh sách quyền và credential đã thu hồi hoặc luân chuyển, chỉ dùng định danh tham chiếu.
-- Dữ liệu điều tra được thu thập, người thu thập, nguồn và phương thức bảo quản.
-- Các kiểm tra không thành công, ngoại lệ còn tồn tại và người nhận trách nhiệm xử lý tiếp.
+- Original alert and device identification data at detection time.
+- Timeline: detection, decision, command sent, confirmation received, verification.
+- Isolation request ID and execution outcome at endpoint or network layer.
+- PAM session ID, privileged account, target asset, and session end time.
+- List of revoked or rotated privileges and credentials, using reference IDs only.
+- Collected forensic data, collector, source, and preservation method.
+- Failed checks, remaining exceptions, and follow-up owners.
 
-Giá trị băm giúp phát hiện thay đổi của một tệp bằng chứng sau khi thu thập, nhưng không tự chứng minh nội dung ban đầu đầy đủ hoặc nguồn thu thập đáng tin. Cần kết hợp với nhật ký thu thập, kiểm soát truy cập và lịch sử chuyển giao.
+Hashes detect post-collection alteration of an evidence file, but do not by themselves prove original completeness or trustworthy collection sources. Combine them with collection logs, access controls, and chain-of-custody history.
 
-Dữ liệu bộ nhớ, bản ghi phiên và nhật ký có thể chứa thông tin nhạy cảm hoặc credential. Lưu chúng trong kho bằng chứng có kiểm soát, hạn chế người được đọc và áp dụng chính sách lưu giữ phù hợp. Không dán toàn bộ dữ liệu vào ticket hoặc kênh chat chỉ để tiện trao đổi.
+Memory dumps, session recordings, and logs may contain sensitive data or credentials. Store them in a controlled evidence repository, restrict readers, and apply proper retention policies. Do not paste full dumps into tickets or chats merely for convenience.
 
-Mẫu ghi nhận dưới đây chỉ dùng giá trị giả và định danh tham chiếu:
+The logging template below uses synthetic values and reference IDs only:
 
 ~~~yaml
 incident_id: IR-DEMO-005
@@ -244,128 +244,128 @@ privileged_access:
   jit_grants: revoked
   credential_actions_ref: ACTIONS-DEMO-07
 open_items:
-  - "Xác minh các đích mà token quản trị có thể truy cập"
+  - "Verify targets reachable by the administrative token"
 recovery:
   reconnect_approved: false
 ~~~
 
-Mẫu này không phải cấu hình thực thi và không chứa secret. Giá trị “isolated” chỉ nên được ghi sau khi có kiểm chứng; nếu lệnh còn chờ, ghi đúng trạng thái chờ và biện pháp thay thế.
+This template is not an executable configuration and contains no secrets. Values like "isolated" should only be written after verification; if a command is pending, record the pending status and alternate controls accurately.
 
-## 10. Kiểm chứng cô lập bằng kết quả cụ thể
+## 10. Verifying Isolation with Concrete Outcomes
 
-Cần phân biệt ba mức bằng chứng:
+Distinguish three levels of evidence:
 
-1. **Đã gửi yêu cầu:** hệ thống quản lý nhận thao tác.
-2. **Đã thực thi:** thiết bị hoặc lớp kiểm soát xác nhận áp dụng.
-3. **Đã đạt mục tiêu:** các đường truy cập và quyền liên quan bị ngăn chặn theo phạm vi đã đặt ra.
+1. **Request sent:** management system accepted the operation.
+2. **Enforced:** device or control layer confirmed application.
+3. **Objective achieved:** related access paths and privileges are blocked within defined scope.
 
-Mức thứ ba mới trả lời được câu hỏi quan trọng của ứng phó. Mỗi kiểm tra cần nguồn quan sát độc lập khi có thể và tránh tạo thêm hoạt động rủi ro trên thiết bị đáng ngờ.
+Only the third level answers the essential response question. Each check requires independent observation sources where possible and should avoid generating risky activity on the suspicious device.
 
-| Mục tiêu | Kiểm tra phù hợp | Điều chưa thể suy ra |
+| Objective | Suitable Verification | What Cannot Be Inferred from the Check Alone |
 |---|---|---|
-| Máy trạm không vào vùng quản trị | Quan sát kiểm soát mạng và kết quả kiểm tra được phép qua các đường liên quan | Credential đã sao chép không dùng được ở nơi khác |
-| Phiên PAM đã đóng | Đối chiếu trạng thái broker và hệ thống đích | Mọi tác vụ đã khởi tạo đều đã dừng |
-| Quyền JIT đã thu hồi | Kiểm tra quyền hiệu lực và ngăn yêu cầu dùng quyền cũ | Các quyền thường trực khác đã hết |
-| Credential cũ bị vô hiệu | Kiểm tra có kiểm soát ở đúng hệ thống sử dụng | Mọi consumer đều dùng cấu hình mới |
-| Kênh điều tra còn hoạt động | Xác nhận liên lạc quản lý được phép, đúng phạm vi | Các kết nối ngoài phạm vi cũng an toàn |
+| Workstation cannot enter admin zone | Observe network controls and authorized test results across relevant paths | Copied credentials cannot be used elsewhere |
+| PAM session closed | Reconcile broker and target system states | All launched tasks have stopped |
+| JIT privileges revoked | Verify effective rights and block requests using old grants | Other standing privileges are gone |
+| Old credential invalidated | Controlled check on exact consuming system | All consumers use the new config |
+| Investigation channel functional | Confirm permitted, properly scoped management communication | Out-of-scope connections are also safe |
 
-Không đăng nhập lại bằng credential có nguy cơ lộ chỉ để “thử xem còn dùng được không” nếu cách thử có thể phát tán secret hoặc mở phiên nguy hiểm. Sử dụng cơ chế kiểm tra được hệ thống hỗ trợ, tài khoản kiểm chứng hoặc đội có thẩm quyền theo runbook.
+Do not log back in with a potentially exposed credential just to "test if it still works" if testing could leak secrets or open dangerous sessions. Use system-supported verification mechanisms, test accounts, or authorized teams per runbook.
 
-Nếu không thể kiểm tra một lớp, kết luận phải nói rõ. Ví dụ: “Đã xác minh chặn truy cập từ máy trạm; chưa xác minh thu hồi token tại hệ thống X.” Đây là thông tin để điều phối hành động tiếp theo, không nên bị rút gọn thành “đã cô lập hoàn toàn”.
+If a layer cannot be verified, the conclusion must state so explicitly. For example: "Verified access blocked from workstation; token revocation on system X not yet verified." This guides follow-up coordination and must not be shortened to "fully isolated."
 
-## 11. Tình huống minh họa
+## 11. Illustrative Scenario
 
-### Bối cảnh
+### Context
 
-Một quản trị viên sử dụng PAW-LAB-17 để mở phiên PAM vào máy chủ ứng dụng. Trong lúc phiên đang hoạt động, hệ thống giám sát phát hiện hoạt động đáng ngờ trên máy trạm. Vault cho thấy tài khoản này vừa sử dụng một secret quản trị khác trong cùng khoảng thời gian.
+An administrator uses PAW-LAB-17 to open a PAM session to an application server. While the session is active, monitoring detects suspicious activity on the workstation. The vault shows the account also accessed another administrative secret in the same timeframe.
 
-Những dữ kiện chưa biết gồm: secret có thực sự bị lấy ra hay không, token nào còn hiệu lực và máy chủ đích có bị thay đổi cấu hình không. Đội ứng phó không đợi biết hết mới ngăn chặn.
+Unknown facts include: whether the secret was actually exfiltrated, which tokens remain valid, and whether the target server had config changes. The response team does not wait to know everything before intervening.
 
-### Cách xử lý
+### Handling Approach
 
-Người chỉ huy xác nhận đúng thiết bị qua mã quản lý và phiên PAM, sau đó điều phối ba nhóm công việc:
+The commander confirms the exact device via management ID and PAM session, then coordinates three tracks:
 
-- Nhóm endpoint cô lập PAW-LAB-17, kiểm tra trạng thái thực thi và đường kết nối còn lại.
-- Nhóm PAM và IAM thu hồi quyền đang hoạt động, kết thúc phiên liên quan và xác định credential có nguy cơ.
-- Nhóm hệ thống đích đối chiếu phiên, tác vụ đang chạy và các thay đổi gần thời điểm cảnh báo.
+- Endpoint team isolates PAW-LAB-17, verifying execution state and remaining network paths.
+- PAM and IAM teams revoke active privileges, terminate related sessions, and identify at-risk credentials.
+- Target system team reconciles sessions, running tasks, and changes near the alert timestamp.
 
-Các thao tác được điều khiển từ máy ứng cứu đã kiểm chứng. Nhóm điều tra bảo quản nhật ký và dữ liệu cần thiết theo quy trình; không nhập thêm credential vào PAW-LAB-17.
+Actions are controlled from a verified response machine. The investigation team preserves logs and required data per procedure; no additional credentials are entered on PAW-LAB-17.
 
-Sau khi broker báo phiên đã đóng, nhóm đích vẫn tìm thấy một tác vụ được khởi tạo trong khoảng thời gian nghi vấn. Tác vụ đó cần được đánh giá riêng. Kết quả này cho thấy đóng phiên là cần thiết nhưng chưa đủ để kết thúc ứng phó.
+After the broker reports the session closed, the target team still finds a task launched during the suspicious window. That task requires separate evaluation. This outcome shows closing the session was necessary but insufficient to end response.
 
-Secret có nguy cơ được luân chuyển theo danh sách consumer. Nhóm vận hành kiểm tra consumer nhận giá trị mới, sau đó xác nhận giá trị cũ không còn sử dụng được tại các đích trong phạm vi.
+At-risk secrets are rotated following the consumer list. Operations verifies consumers receive the new value, then confirms the old value no longer works across in-scope targets.
 
-### Điều kiện để chuyển sang khôi phục
+### Conditions to Move to Recovery
 
-Chỉ chuyển bước khi các đường truy cập chính đã được kiểm soát, việc thu thập bằng chứng đã được điều phối và các điểm chưa rõ có người phụ trách. Máy trạm mới được chuẩn bị từ nguồn tin cậy, nhận credential mới qua cơ chế an toàn và được cấp quyền JIT theo nhiệm vụ.
+Proceed only when primary access paths are controlled, evidence collection is coordinated, and unknowns have assigned owners. A new workstation is provisioned from a trusted source, receives new credentials via secure mechanisms, and receives task-scoped JIT access.
 
-Nếu điều tra phát hiện credential đã bị dùng từ một thiết bị khác, phạm vi sự cố mở rộng sang nguồn đó và các đích liên quan. Cô lập PAW-LAB-17 vẫn là một kết quả có ích, nhưng không phải ranh giới cuối cùng của sự cố.
+If investigation discovers a credential was used from another device, incident scope expands to that source and related targets. Isolating PAW-LAB-17 remains a useful result, but not the final boundary of the incident.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-**Chỉ rút cáp rồi coi là xong.** Thiết bị có thể còn đường mạng khác, còn phiên tại đích hoặc có credential đã bị sao chép. Cần xác minh từng lớp có liên quan.
+**Unplugging the cable and calling it done.** The device may have other network paths, surviving target sessions, or copied credentials. Verify each relevant layer.
 
-**Đổi mật khẩu nhưng giữ nguyên phiên và token.** Mỗi loại đối tượng có vòng đời và cơ chế thu hồi riêng. Theo dõi hành động theo định danh credential và hệ thống sử dụng.
+**Changing passwords while leaving sessions and tokens intact.** Each object type has its own lifecycle and revocation mechanism. Track actions by credential ID and consuming system.
 
-**Dùng máy nghi xâm nhập để đăng nhập tài khoản cứu hộ.** Hành động này có thể mở rộng phạm vi lộ lọt. Chuyển sang môi trường ứng cứu tin cậy trước khi nhập credential mới.
+**Using the suspected compromised machine to log into rescue accounts.** This can widen exposure. Move to a trusted response environment before entering new credentials.
 
-**Tắt máy theo phản xạ trong mọi trường hợp.** Có thể làm mất dữ liệu phục vụ điều tra. Cân nhắc thiệt hại đang diễn ra, khả năng ngăn chặn khác và mục tiêu thu thập bằng chứng.
+**Reflexively powering off in every case.** Can destroy volatile forensic data. Weigh ongoing harm, other containment options, and evidence collection goals.
 
-**Giữ một ngoại lệ mạng rộng để tiện điều tra.** Ngoại lệ cần được giới hạn, theo dõi và thu hồi. Nếu chưa biết chính xác phạm vi ngoại lệ, không nên coi việc cô lập đã được kiểm chứng.
+**Keeping a broad network exception for investigation convenience.** Exceptions must be scoped, monitored, and revoked. Until exact exception scope is known, do not treat isolation as verified.
 
-**Mở lại kết nối chỉ vì công cụ quét không còn báo lỗi.** Một kết quả quét không chứng minh môi trường đã sạch hoặc mọi quyền tồn tại lâu dài đã bị loại bỏ. Khôi phục cần dựa trên kết luận điều tra và các tiêu chí tin cậy.
+**Reopening connectivity simply because a scanner stops alerting.** A scan result does not prove an environment is clean or persistent access was removed. Recovery must rely on investigation conclusions and trust criteria.
 
-**Luân chuyển secret dịch vụ mà không xác định consumer.** Có thể gây gián đoạn, tạo nhu cầu dùng lại secret cũ hoặc buộc đội vận hành mở rộng quyền. Phối hợp phục hồi dịch vụ với vô hiệu credential có nguy cơ.
+**Rotating service secrets without identifying consumers.** Can cause outages, create pressure to reuse old secrets, or force teams to widen permissions. Coordinate service recovery with invalidating at-risk credentials.
 
-**Chỉ xem nhật ký trên máy trạm.** Đối chiếu với PAM, IAM, vault và hệ thống đích để giảm phụ thuộc vào một nguồn có thể bị can thiệp.
+**Looking only at logs on the workstation.** Cross-check PAM, IAM, vault, and target systems to reduce reliance on a potentially tampered source.
 
-## 13. Điều kiện kết nối lại và đóng giai đoạn ngăn chặn
+## 13. Conditions for Reconnection and Closing Containment
 
-Kết nối lại là một thay đổi trạng thái có chủ đích, không phải thao tác tự động sau một khoảng thời gian. Người có thẩm quyền cần xác nhận tối thiểu:
+Reconnection is a deliberate state change, not an automatic action after a timer expires. An authorized person must verify at minimum:
 
-- Môi trường sẽ dùng để quản trị đã được xây dựng hoặc đánh giá lại theo quy trình phù hợp.
-- Phạm vi danh tính, phiên, quyền JIT và credential liên quan đã được xử lý; phần chưa xử lý có biện pháp bù và người chịu trách nhiệm.
-- Các hệ thống đích trong phạm vi đã được đánh giá về phiên, tác vụ và thay đổi đáng ngờ.
-- Bằng chứng cần giữ đã được bảo quản trước các thao tác có thể làm mất dữ liệu.
-- Quyền được cấp lại theo least privilege, có thời hạn khi phù hợp và không khôi phục quyền rộng chỉ để tiện thao tác.
-- Hệ thống giám sát có khả năng theo dõi các phiên sau khôi phục.
-- Có tiêu chí tái cô lập và người trực tiếp nhận cảnh báo nếu dấu hiệu cũ xuất hiện lại.
+- The environment to be used for administration has been rebuilt or reassessed per appropriate workflow.
+- In-scope identities, sessions, JIT privileges, and credentials have been handled; unhandled items have compensating controls and accountable owners.
+- In-scope target systems have been evaluated for suspicious sessions, tasks, and changes.
+- Necessary evidence was preserved prior to operations that could destroy data.
+- Privileges are re-granted per least privilege, time-bound where appropriate, without restoring broad rights for convenience.
+- Monitoring systems can observe post-recovery sessions.
+- Re-isolation criteria and on-call alert recipients are defined if old indicators reappear.
 
-Không cần chờ hoàn tất mọi hoạt động điều tra dài hạn để khôi phục một máy quản trị sạch, nếu các rủi ro còn lại đã được đánh giá và chấp nhận bởi đúng người có thẩm quyền. Tuy nhiên, phải phân biệt khôi phục năng lực vận hành với kết luận đóng toàn bộ sự cố.
+Long-term investigations need not complete before restoring a clean admin machine if residual risks are evaluated and accepted by the proper authority. However, restoring operational capability must be distinguished from closing the entire incident.
 
-Sau sự cố, rà soát vì sao máy trạm có thể tiếp cận những quyền hoặc credential đó. Các cải tiến có thể gồm giảm secret được hiển thị trực tiếp, giới hạn quyền thường trực, tăng sử dụng JIT/JEA, tách môi trường làm việc thường ngày khỏi môi trường quản trị và chuẩn bị đường ứng cứu độc lập. Chọn cải tiến theo nguyên nhân đã xác minh.
+Post-incident, review why the workstation could access those privileges or credentials. Improvements may include reducing directly exposed secrets, limiting standing privileges, increasing JIT/JEA usage, separating daily work environments from administrative environments, and preparing independent response paths. Select improvements based on verified root causes.
 
-## 14. Bài tập thực hành theo mô phỏng
+## 14. Simulation Practice Exercise
 
-Thực hiện trong môi trường lab với tài khoản, máy trạm và đích thử nghiệm được phép. Không dùng credential sản xuất hoặc cố tạo phần mềm độc hại để diễn tập.
+Perform in a lab environment using authorized test accounts, workstations, and targets. Never use production credentials or attempt to deploy real malware for drills.
 
-### Đề bài
+### Prompt
 
-Một admin workstation mô phỏng có hai đường kết nối mạng và một phiên PAM tới máy chủ lab. Tài khoản quản trị có một quyền JIT còn hiệu lực. Một token thử nghiệm của công cụ quản trị cũng đang tồn tại.
+A simulated admin workstation has two network paths and one PAM session to a lab server. The admin account holds an active JIT privilege. A test admin tool token also exists.
 
-Hãy lập và thực hiện kịch bản diễn tập:
+Plan and execute a drill scenario:
 
-1. Xác định thiết bị, phiên PAM, quyền JIT, token và hệ thống đích.
-2. Chọn kênh ứng cứu và ghi lý do coi kênh đó là tin cậy.
-3. Mô phỏng cô lập thiết bị bằng cơ chế đã được phê duyệt trong lab.
-4. Kiểm tra cả hai đường kết nối và các ngoại lệ được giữ.
-5. Kết thúc phiên và đối chiếu trạng thái ở máy chủ đích.
-6. Thu hồi quyền JIT và token thử nghiệm theo cơ chế có sẵn.
-7. Ghi kết quả kiểm chứng, phần chưa xác minh và điều kiện khôi phục.
+1. Identify the device, PAM session, JIT privilege, token, and target system.
+2. Select a response channel and document why it is considered trusted.
+3. Simulate isolating the device using a lab-approved mechanism.
+4. Check both network paths and retained exceptions.
+5. Terminate the session and reconcile state on the target server.
+6. Revoke the JIT privilege and test token using available mechanisms.
+7. Record verification outcomes, unverified items, and recovery conditions.
 
-### Sản phẩm cần nộp
+### Deliverables
 
-Một bảng thời gian, một sơ đồ đường truy cập, một danh sách hành động theo từng lớp và các tham chiếu bằng chứng. Không đưa giá trị token, mật khẩu hoặc khóa riêng vào tài liệu.
+A timeline table, an access path diagram, a per-layer action list, and evidence references. Do not include token values, passwords, or private keys in documentation.
 
-Bài diễn tập đạt mục tiêu khi người khác có thể dựa vào hồ sơ để phân biệt rõ: yêu cầu nào đã được gửi, biện pháp nào đã thực thi, đường truy cập nào đã bị chặn và rủi ro nào còn mở. Nếu chỉ có ảnh giao diện “success” mà không có kiểm chứng tại phạm vi cần bảo vệ, bài diễn tập chưa chứng minh được hiệu quả ngăn chặn.
+The drill succeeds when another person can read the record to clearly distinguish: which requests were sent, which measures enforced, which access paths were blocked, and which risks remain open. A UI screenshot showing "success" without verification across protected scope does not prove containment effectiveness.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao cô lập mạng của admin workstation chưa đủ để xử lý token đã bị sao chép?
-2. Vì sao phải kiểm tra cả broker PAM và hệ thống đích khi kết thúc một phiên quản trị?
-3. Khi nào việc ưu tiên ngăn thiệt hại có thể ảnh hưởng tới lựa chọn bảo toàn dữ liệu dễ biến đổi?
-4. Làm thế nào giữ kênh điều tra mà không tạo ngoại lệ mạng quá rộng?
-5. Vì sao thay secret dịch vụ phải đi cùng xác định consumer và vô hiệu giá trị cũ?
-6. Những bằng chứng nào cần có trước khi cho môi trường quản trị kết nối lại?
+1. Why is network isolation of an admin workstation insufficient to handle copied tokens?
+2. Why must both the PAM broker and target system be checked when terminating an admin session?
+3. When might prioritizing harm prevention affect volatile data preservation choices?
+4. How do you maintain an investigation channel without creating an overly broad network exception?
+5. Why must rotating a service secret go together with identifying consumers and invalidating old values?
+6. What evidence is required before allowing an administrative environment to reconnect?
 
-Các câu trả lời nên thể hiện được mối liên hệ giữa thiết bị, danh tính, phiên, credential và hệ thống đích. Đó là cơ sở để biến thao tác cô lập một máy thành biện pháp ứng phó PAM có thể kiểm chứng và kiểm toán.
+Answers should demonstrate relationships among device, identity, session, credential, and target system. That is the basis for turning single-host isolation into verifiable, auditable PAM incident response.

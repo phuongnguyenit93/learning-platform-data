@@ -1,41 +1,41 @@
-# Digital signature
+# Digital Signatures
 
-## 1. Chữ ký số xác minh điều gì?
+## 1. What Do Digital Signatures Verify?
 
-Digital signature, hay chữ ký số, sử dụng một cặp khóa: private key để ký và public key tương ứng để kiểm tra chữ ký. Ở mức cơ chế, người xác minh đưa đúng dữ liệu, chữ ký và public key vào thuật toán để kiểm tra mối liên hệ mật mã giữa chúng.
+A digital signature uses a key pair: a private key to sign and a corresponding public key to verify the signature. At the mechanism level, a verifier feeds the exact data, signature, and public key into the algorithm to check the cryptographic relationship between them.
 
 ```text
-Private key + dữ liệu cần ký → chữ ký
-Public key + dữ liệu + chữ ký → kết quả kiểm tra mật mã
+Private key + data to sign → signature
+Public key + data + signature → cryptographic verification result
 ```
 
-Chữ ký giúp phát hiện thay đổi dữ liệu và hỗ trợ xác thực nguồn khi public key đã được gắn với một bên phát hành theo mô hình tin cậy phù hợp. NIST Digital Signature Standard mô tả các mục tiêu liên quan đến phát hiện sửa đổi và xác thực bên ký. [NIST: FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final).
+Signatures help detect data alterations and support origin authentication when the public key is bound to an issuer under an appropriate trust model. The NIST Digital Signature Standard describes objectives related to tamper detection and signer authentication. [NIST: FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final).
 
-Trong thiết kế yêu cầu bảo mật, một kết quả `verify=true` chưa đủ để chấp nhận một tài liệu. Hệ thống còn phải biết public key có thuộc bên được tin không, dữ liệu có đúng mục đích không, có hết hiệu lực hoặc bị thu hồi không và đối tượng nhận có được phép dùng kết quả đó cho thao tác hiện tại không.
+In security requirements design, a `verify=true` result is insufficient to accept a document. The system must also know whether the public key belongs to a trusted party, whether the data matches the intended purpose, whether it is expired or revoked, and whether the recipient is permitted to use that result for the current operation.
 
-Ví dụ trong nền tảng học tập, một chứng chỉ có chữ ký hợp lệ bằng khóa do người gửi tự tạo không chứng minh nó được trường học phát hành. Ngay cả chứng chỉ thật của khóa học A cũng không tự cho phép đổi nó thành bằng chứng hoàn thành khóa học B.
+For example, in a learning platform, a certificate with a valid signature under a sender-generated key does not prove the school issued it. Even an authentic certificate for course A does not automatically allow turning it into proof of completing course B.
 
-Bài học tập trung vào những yêu cầu biến chữ ký số thành một cơ chế có ý nghĩa trong hệ thống: dữ liệu được ký, nguồn tin cậy của khóa, quy trình xác minh, vòng đời và bằng chứng nghiệm thu.
+This lesson focuses on the requirements that turn digital signatures into a meaningful system control: signed data, key trust sources, verification workflows, lifecycles, and acceptance evidence.
 
-## 2. Phân biệt chữ ký, mã hóa, hash và MAC
+## 2. Distinguishing Signatures, Encryption, Hashes, and MACs
 
-| Cơ chế | Thuộc tính chính cần xét | Khác chữ ký số ở điểm nào? |
+| Mechanism | Primary property to examine | How it differs from digital signatures |
 | --- | --- | --- |
-| Hash mật mã | Digest của dữ liệu theo thuật toán | Ai cũng có thể tính lại; digest không được bảo vệ không xác thực nguồn |
-| MAC/HMAC | Toàn vẹn và xác thực giữa các bên giữ khóa chung | Bên được quyền kiểm tra bằng khóa chung cũng có thể tạo MAC |
-| Chữ ký số | Kiểm tra dữ liệu bằng public key tương ứng với private key đã ký | Có thể phân phối quyền xác minh mà không phân phối quyền ký |
-| Mã hóa | Giữ bí mật theo mô hình khóa và cơ chế được chọn | Không tự có cùng hợp đồng xác thực chữ ký |
-| Base64/hex | Biểu diễn byte dưới dạng text | Không giữ bí mật và không tạo bằng chứng nguồn |
+| Cryptographic hash | Digest of data per algorithm | Anyone can recompute it; an unprotected digest does not authenticate origin |
+| MAC/HMAC | Integrity and authentication among parties sharing a key | Any party permitted to check with the shared key can also create MACs |
+| Digital signature | Verifies data using public key matching signing private key | Verification rights can be distributed without distributing signing rights |
+| Encryption | Preserves confidentiality per chosen key model and mechanism | Does not inherently share the same signature verification contract |
+| Base64/hex | Represents bytes as text | Preserves no confidentiality and creates no origin evidence |
 
-Một tài liệu chỉ được ký vẫn có thể đọc nội dung. Nếu chứng chỉ hoặc báo cáo chứa thông tin riêng, cần quyết định riêng về công bố dữ liệu, quyền truy cập hoặc lớp mã hóa phù hợp. Chữ ký không phải phương pháp che nội dung.
+A document that is merely signed remains readable in content. If a certificate or report holds private information, separate decisions are needed regarding data disclosure, access control, or an appropriate encryption layer. Signatures are not a method for hiding content.
 
-Không mô tả ký số như “mã hóa bằng private key” rồi dùng API mã hóa tổng quát để tự thực hiện. Chữ ký là một scheme có quy tắc và tham số riêng; phải sử dụng implementation của scheme đã được duyệt.
+Do not describe digital signing as "encrypting with a private key" and use general encryption APIs to implement it yourself. Signing is a scheme with its own rules and parameters; an implementation of an approved scheme must be used.
 
-Chữ ký cũng không tự chứng minh một cá nhân đã hiểu hoặc chấp thuận nội dung. Kết luận về ý nghĩa người ký cần dựa vào việc kiểm soát khóa, nhận diện chủ thể, quyền ký và flow xác nhận của ứng dụng. Không biến một kết quả mật mã thành bảo đảm tuyệt đối ngoài ranh giới đó.
+A signature also does not prove an individual understood or consented to the content. Conclusions about signer intent rely on key control, subject identification, signing authority, and application confirmation flows. Never turn a cryptographic result into an absolute guarantee outside those boundaries.
 
-## 3. Tình huống: chứng chỉ hoàn thành khóa học
+## 3. Scenario: Course Completion Certificate
 
-Một nền tảng muốn cấp chứng chỉ mà nhà tuyển dụng hoặc đối tác có thể kiểm tra. Tài liệu dữ liệu của tình huống có thể gồm:
+A platform wants to issue certificates verifiable by employers or partners. The scenario's data document might contain:
 
 ```json
 {
@@ -50,100 +50,100 @@ Một nền tảng muốn cấp chứng chỉ mà nhà tuyển dụng hoặc đ�
 }
 ```
 
-Các định danh và thời điểm trên chỉ minh họa contract của bài học. Chúng không mô tả chứng chỉ đã được hệ thống thật phát hành.
+The identifiers and timestamps above merely illustrate the lesson's contract. They do not describe certificates issued by a real system.
 
-### 3.1. Tài sản và rủi ro cần đặc tả
+### 3.1. Assets and Risks Requiring Specification
 
-| Rủi ro | Yêu cầu cần hình thành |
+| Risk | Requirement to formulate |
 | --- | --- |
-| Sửa người học hoặc khóa học trên chứng chỉ | Các trường có ý nghĩa nghiệp vụ phải nằm trong phần được xác thực |
-| Tự tạo key rồi gửi cùng một chứng chỉ giả | Public key phải có nguồn tin cậy độc lập với tài liệu chưa được xác minh |
-| Dùng dữ liệu có chữ ký ở một mục đích khác | Kiểm tra type/purpose/profile và domain nghiệp vụ |
-| Đưa lại chứng chỉ đã bị thu hồi | Kiểm tra trạng thái theo policy, không chỉ kiểm tra chữ ký |
-| Chiếm được dịch vụ ký | Giới hạn quyền ký, scope khóa, audit và kế hoạch compromise |
-| Kết quả hiển thị khác đối tượng đã kiểm tra | Renderer/consumer dùng đúng dữ liệu đã được xác minh |
-| Public verification làm lộ dữ liệu học viên | Tập trường công bố và quyền tra cứu có policy riêng |
+| Altering learner or course on a certificate | Business-significant fields must reside inside the authenticated portion |
+| Generating own key and submitting with a fake certificate | Public keys must come from a trust source independent of the unverified document |
+| Reusing signed data for another purpose | Verify type/purpose/profile and business domain |
+| Resubmitting a revoked certificate | Check status per policy, not merely signature verification |
+| Compromising the signing service | Restrict signing rights, key scope, auditing, and compromise plans |
+| Displayed result differs from verified object | Renderers/consumers use the exact data that was verified |
+| Public verification leaks learner data | Disclosure field sets and lookup permissions have separate policies |
 
-Một mã QR trên PDF có thể dẫn tới trang tra cứu, nhưng không tự ký các byte PDF. Ngược lại, ký payload dữ liệu không tự bảo đảm mọi dòng trên một PDF được trình bày tương ứng với payload đó. Phải chốt chính xác artifact nào được xác minh và người dùng được hướng dẫn hiểu kết quả nào.
+A QR code on a PDF may link to a lookup page, yet does not sign the PDF bytes itself. Conversely, signing a data payload does not automatically guarantee every line rendered on a PDF matches that payload. It is essential to lock down exactly which artifact is verified and what users are guided to understand from the result.
 
-## 4. Thiết kế signing contract trước khi gọi API ký
+## 4. Designing the Signing Contract Before Calling Signing APIs
 
-Một signing profile cần mô tả ít nhất:
+A signing profile must describe at least:
 
 ```text
-Loại tài liệu và mục đích sử dụng
-Format/version và giới hạn kích thước
-Những field hoặc byte nằm trong phạm vi chữ ký
-Quy tắc serialize/canonicalize
-Thuật toán, tham số và provider được duyệt
-Nguồn chọn signing key và verification key
-Issuer, audience/context nếu use case cần
-Thời điểm, hiệu lực, trạng thái và chống replay nếu cần
-Hành vi lỗi và tập kết quả được công bố
+Document type and intended purpose
+Format/version and size limits
+Which fields or bytes lie within signature scope
+Serialization/canonicalization rules
+Approved algorithm, parameters, and provider
+Source for selecting signing keys and verification keys
+Issuer, audience/context if the use case needs them
+Timestamps, validity, status, and anti-replay if needed
+Error behavior and published outcome set
 ```
 
-Không cung cấp một endpoint có đặc quyền ký mọi byte do client gửi rồi coi đó là dịch vụ cấp chứng chỉ. Quyền dùng private key phải đi sau command nghiệp vụ: người học đủ điều kiện, khóa học đúng, bên phát hành đúng và actor được phép cấp.
+Do not expose an endpoint privileged to sign arbitrary client-submitted bytes and treat it as a certificate issuance service. Permission to use the private key must follow authorized business commands: eligible learner, valid course, right issuer, and authorized actor.
 
-Với chứng chỉ mẫu, service nên tạo dữ liệu đã kiểm tra từ nguồn có thẩm quyền rồi serialize theo profile. Client có thể yêu cầu cấp chứng chỉ của một trường hợp được phép; nó không được tự chọn nội dung `issuer`, key hoặc điều kiện hoàn thành rồi đưa cho signer đóng dấu.
+For the sample certificate, the service should build validated data from authoritative sources and serialize per profile. Clients may request certificate issuance for an eligible case; they must not choose `issuer`, keys, or completion criteria themselves and hand them to the signer to stamp.
 
-Một use case ký dữ liệu tùy ý có thể hợp lệ trong sản phẩm khác, nhưng có mô hình quyền và mục tiêu khác. Không tái sử dụng khóa cấp chứng chỉ làm khóa ký tổng quát để tiện tích hợp.
+An arbitrary-data signing use case might be valid in another product, yet carries a different permission model and objective. Do not reuse a certificate-issuance key as a general-purpose signing key for integration convenience.
 
-## 5. Ký byte nào và xác minh byte nào?
+## 5. Which Bytes Are Signed and Which Bytes Are Verified?
 
-Thuật toán chữ ký xử lý dữ liệu theo đầu vào đã định. Nếu hai bên dựng byte khác nhau từ một object tưởng là giống nhau, kết quả kiểm tra có thể thất bại hoặc lớp ứng dụng có thể hiểu nội dung khác nhau.
+Signature algorithms process data according to defined inputs. If two parties construct different bytes from an object that looks identical, verification can fail or the application layer may interpret different content.
 
-### 5.1. Hai lựa chọn contract cần phân biệt
+### 5.1. Two Contract Choices to Distinguish
 
-| Lựa chọn | Hợp đồng | Điểm cần kiểm soát |
+| Choice | Contract | Control points |
 | --- | --- | --- |
-| Ký đúng byte payload | Giữ và xác minh nguyên payload đã ký | Không parse rồi serialize lại trước verify nếu cách đó đổi byte |
-| Ký biểu diễn canonical | Hai bên tạo cùng biểu diễn chuẩn trước thao tác mật mã | Quy tắc canonicalization, parser và miền dữ liệu phải thống nhất |
+| Sign exact payload bytes | Preserve and verify the exact signed payload | Do not parse then re-serialize before verify if that alters bytes |
+| Sign canonical representation | Both sides produce identical standard representation before crypto | Canonicalization rules, parsers, and data domains must align |
 
-JSON có thể khác thứ tự property, khoảng trắng hoặc biểu diễn số mà trông vẫn tương đương ở một tầng ứng dụng. RFC 8785 định nghĩa JSON Canonicalization Scheme cho một biểu diễn JSON ổn định theo các ràng buộc cụ thể. Nó không phải chỉ là thao tác “sort key rồi stringify” tùy runtime. [RFC 8785: JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785.html).
+JSON can vary in property order, whitespace, or number formatting while looking equivalent at an application layer. RFC 8785 defines the JSON Canonicalization Scheme for a deterministic JSON representation under specific constraints. It is not merely an arbitrary runtime "sort keys then stringify" operation. [RFC 8785: JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785.html).
 
-Nếu chọn JCS, dùng implementation phù hợp và test vector, đồng thời tuân miền dữ liệu của scheme. Không tự chuẩn hóa Unicode, ngày giờ hoặc số theo một quy tắc riêng mà phía kia không biết. Canonicalization xác định biểu diễn; nó không thay validation nghiệp vụ của field.
+If choosing JCS, use compliant implementations and test vectors while obeying the scheme's data domain. Do not normalize Unicode, dates, or numbers under custom rules unknown to the other party. Canonicalization defines representation; it does not replace business validation of fields.
 
-### 5.2. Metadata quan trọng phải được xác thực
+### 5.2. Critical Metadata Must Be Authenticated
 
-Format chữ ký có thể có phần metadata được bảo vệ và phần không được bảo vệ. Signing profile phải chỉ rõ nơi đặt thông tin như algorithm/profile và key identifier; không mặc định mọi field trong envelope đều nằm trong chữ ký.
+Signature formats may have protected metadata and unprotected metadata. The signing profile must specify where items like algorithm/profile and key identifier reside; do not assume every field in an envelope falls inside the signature.
 
-JWS là một ví dụ định dạng biểu diễn nội dung được bảo vệ bằng chữ ký hoặc MAC, với các quy tắc về protected header và signing input. Nếu mục tiêu là chữ ký bất đối xứng, phải chọn đúng nhóm thuật toán và thư viện theo profile, không cho client đổi sang MAC hoặc bỏ chữ ký. [RFC 7515: JSON Web Signature](https://www.rfc-editor.org/rfc/rfc7515.html).
+JWS is an example format representing content protected by a signature or MAC, with rules for protected headers and signing inputs. If the goal is asymmetric signatures, select the exact algorithm family and library per profile, prohibiting clients from switching to MAC or unsigned modes. [RFC 7515: JSON Web Signature](https://www.rfc-editor.org/rfc/rfc7515.html).
 
-Không tự ghép byte JWS bằng một helper ký tổng quát rồi công bố đã triển khai chuẩn. Tương tự, PDF, XML hoặc container khác có quy tắc riêng cần thư viện và validation tương ứng.
+Do not assemble JWS bytes manually using a generic signing helper and claim standard compliance. Likewise, PDF, XML, or other containers have distinct rules requiring matching libraries and validation.
 
-### 5.3. Dữ liệu được sử dụng phải là dữ liệu đã được kiểm tra
+### 5.3. Data Used Must Be the Data That Was Verified
 
-Sau khi verify, không lấy một bản object khác do request gửi để hiển thị hoặc cấp quyền. Với detached signature, cần ràng buộc đúng payload và chữ ký của cùng artifact, không cho một trường `displayPayload` chưa được bảo vệ quyết định nội dung trên màn hình.
+After verifying, do not take a different object copy sent by the request to display or grant permissions. With detached signatures, bind the exact payload and signature of the same artifact, never letting an unprotected `displayPayload` field dictate what appears on screen.
 
-Với format có cấu trúc, tránh parser hiểu khác nhau về field lặp, alias, kiểu số hoặc vị trí tham chiếu. Một chữ ký đúng trên một phần tài liệu chưa chắc bảo vệ được phần mà business code thực sự đọc.
+For structured formats, avoid parsers interpreting duplicate fields, aliases, numeric types, or reference positions differently. A valid signature over one section of a document may not protect the section business code actually reads.
 
-## 6. Public key cần nguồn tin cậy độc lập
+## 6. Public Keys Need an Independent Trust Source
 
-Một bước verify bằng public key lấy nguyên từ file người gửi chỉ cho biết chữ ký khớp key đó. Nó chưa gắn key với tổ chức phát hành mà hệ thống tin.
+Verifying with a public key taken directly from the sender's file only shows the signature matches that key. It does not bind the key to an issuing organization the system trusts.
 
-Ba mô hình thường cần cân nhắc:
+Three models typically require consideration:
 
-| Mô hình | Nguồn tin cậy | Yêu cầu vận hành |
+| Model | Trust source | Operational requirements |
 | --- | --- | --- |
-| Registry public key được cấu hình | Mapping issuer–purpose–key đã được duyệt | Phân phối, rotation, thu hồi và bảo vệ quyền sửa registry |
-| PKI/X.509 | Trust anchor và quy trình kiểm tra certificate path | Issuer/key usage/hiệu lực, policy và trạng thái thu hồi thích hợp |
-| Cơ chế discovery của một giao thức đã chọn | Issuer/endpoint gốc đã được thiết lập tin cậy | HTTPS, allowlist, cache, rotation và giới hạn việc tìm key |
+| Configured public key registry | Approved issuer–purpose–key mapping | Distribution, rotation, revocation, and protecting registry edit permissions |
+| PKI/X.509 | Trust anchors and certificate path validation | Appropriate issuer/key usage/validity, policies, and revocation status |
+| Discovery mechanism of a chosen protocol | Pre-established trusted root issuer/endpoint | HTTPS, allowlists, caching, rotation, and bounding key lookups |
 
-RFC 5280 mô tả profile X.509 và quy trình xác minh certificate path. Một certificate tự ký hoặc một chuỗi gửi kèm tài liệu không mặc định trở thành trust anchor. [RFC 5280: PKIX Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280.html).
+RFC 5280 describes the X.509 profile and certificate path validation procedure. A self-signed certificate or a chain bundled with a document does not become a trust anchor by default. [RFC 5280: PKIX Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280.html).
 
-### 6.1. `keyId` chỉ là bộ chọn trong một namespace được phép
+### 6.1. `keyId` Is Only a Selector Within a Permitted Namespace
 
-Nếu envelope có `keyId`, verifier dùng nó để tìm trong tập key đã được chốt theo issuer và mục đích. Không biến `keyId` thành đường dẫn filesystem, câu query tùy ý hoặc URL mạng không giới hạn.
+If an envelope carries `keyId`, the verifier uses it to look up within the key set locked down for that issuer and purpose. Never turn `keyId` into a filesystem path, arbitrary query, or unrestricted network URL.
 
-Với header chứa tham chiếu key/certificate bên ngoài, không tự tải từ mọi địa chỉ client gửi. Phải theo cơ chế discovery và network policy đã được duyệt; certificate material được gửi kèm vẫn chỉ là ứng viên cần xác minh trust.
+For headers referencing external keys/certificates, never auto-fetch from arbitrary client-supplied addresses. Follow approved discovery mechanisms and network policies; bundled certificate material remains only a candidate requiring trust validation.
 
-Một key hợp lệ của tenant A không tự có thẩm quyền ký cho tenant B. Registry và payload phải ràng buộc được key với issuer/purpose tương ứng, không chỉ có một danh sách public key dùng được cho mọi tài liệu.
+A valid key for tenant A does not automatically authorize signing for tenant B. Registries and payloads must bind keys to corresponding issuers/purposes rather than keeping a single public key list usable across all documents.
 
-## 7. Ví dụ Java: ký và verify đúng byte bằng Ed25519
+## 7. Java Example: Signing and Verifying Exact Bytes with Ed25519
 
-Java cung cấp API `Signature` với các bước khởi tạo bằng private/public key, đưa dữ liệu vào `update`, rồi `sign` hoặc `verify`. [Oracle Java 17: Signature](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/Signature.html).
+Java provides the `Signature` API initialized with private/public keys, feeding data via `update`, followed by `sign` or `verify`. [Oracle Java 17: Signature](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/Signature.html).
 
-Ví dụ sau dùng profile minh họa Ed25519 và giới hạn payload 64 KiB. Tên thuật toán là hằng do ứng dụng chọn, không nhận từ envelope. Java có tên chuẩn Ed25519; khả năng và chế độ của provider triển khai vẫn phải được xác nhận theo môi trường. [Oracle: Standard Algorithm Names](https://docs.oracle.com/en/java/javase/17/docs/specs/security/standard-names.html#signature-algorithms), [RFC 8032: EdDSA](https://www.rfc-editor.org/rfc/rfc8032.html).
+The following example uses an illustrative Ed25519 profile with a 64 KiB payload limit. Algorithm names are application-chosen constants, not taken from envelopes. Java has standard name `Ed25519`; deployed provider capabilities and modes must still be confirmed per environment. [Oracle: Standard Algorithm Names](https://docs.oracle.com/en/java/javase/17/docs/specs/security/standard-names.html#signature-algorithms), [RFC 8032: EdDSA](https://www.rfc-editor.org/rfc/rfc8032.html).
 
 ```java
 import java.security.GeneralSecurityException;
@@ -199,243 +199,243 @@ public final class Ed25519SignatureExample {
 }
 ```
 
-Đoạn mã chỉ minh họa primitive trên đúng byte đầu vào, không triển khai JWS, PDF signature hay một dịch vụ cấp chứng chỉ hoàn chỉnh. Không tự hash payload bằng một thuật toán tùy chọn rồi đưa digest vào helper này nếu signing profile không quy định cách đó; khi đó thông điệp được ký đã thay đổi.
+This code only illustrates the primitive over exact input bytes; it does not implement JWS, PDF signatures, or a complete certificate issuance service. Do not hash the payload yourself with an arbitrary algorithm and feed the digest into this helper unless the signing profile specifies that; doing so changes the signed message.
 
-`trustedVerificationKey` phải do lớp trust resolution đã kiểm tra cung cấp. Hàm Java không thể biết một public key caller đưa vào có thực sự thuộc trường học hay không. Tương tự, quyền gọi `signBytes` phải được bảo vệ bởi service nghiệp vụ và quyền private key.
+`trustedVerificationKey` must be supplied by a verified trust resolution layer. The Java method cannot know whether a caller-supplied public key actually belongs to the school. Likewise, permission to invoke `signBytes` must be protected by business services and private key permissions.
 
-Giới hạn 64 KiB là chính sách ví dụ cho payload chứng chỉ nhỏ, không phải giới hạn của mọi chữ ký số. Signature object được tạo cho từng thao tác trong ví dụ; không chia sẻ một instance có trạng thái giữa các request đồng thời.
+The 64 KiB limit is an example policy for small certificate payloads, not a limit for all digital signatures. Signature objects are created per operation in the example; do not share a stateful instance across concurrent requests.
 
-Khi `verify` trả false hoặc phát sinh lỗi, lớp tích hợp phải xử lý như không chấp nhận artifact theo contract. Không catch exception rồi coi nội dung là hợp lệ để giữ khả năng đọc tài liệu.
+When `verify` returns false or throws an error, the integration layer must reject the artifact per contract. Never catch exceptions and treat content as valid to preserve document readability.
 
-## 8. Quy trình xác minh phải đi tới quyết định nghiệp vụ
+## 8. Verification Workflows Must Lead to Business Decisions
 
-Một pipeline mẫu cho tài liệu từ nguồn ngoài:
+A sample pipeline for documents from external sources:
 
 ```text
-Giới hạn kích thước request/artifact
-→ parse envelope tối thiểu bằng parser có giới hạn
-→ kiểm tra format/profile và metadata cần thiết
-→ resolve verification key trong trust registry được phép
-→ verify đúng signing input của format
-→ parse/validate payload theo schema của profile
-→ kiểm tra issuer, purpose, thời gian và trạng thái
-→ kiểm tra quyền/điều kiện của use case
-→ sử dụng đúng dữ liệu đã được xác minh
+Bound request/artifact size
+→ parse minimal envelope with bounded parser
+→ check required format/profile and metadata
+→ resolve verification key in permitted trust registry
+→ verify exact signing input of the format
+→ parse/validate payload per profile schema
+→ check issuer, purpose, timestamps, and status
+→ check use-case permissions/conditions
+→ use the exact data that was verified
 ```
 
-Một số format cần parse hoặc canonicalize payload trước bước mật mã; khi đó parser và canonicalization phải có giới hạn và đúng profile. Không diễn giải bước parse như đã tin nội dung, và không thực thi extension tùy ý từ dữ liệu chưa được xác minh.
+Some formats require parsing or canonicalizing payloads before the cryptographic step; in those cases, parsers and canonicalization must be bounded and profile-compliant. Never interpret the parsing step as trusting the content, and never execute arbitrary extensions from unverified data.
 
-### 8.1. Tách kết quả mật mã và kết quả chấp nhận
+### 8.1. Separating Cryptographic Results from Acceptance Results
 
-| Kết quả riêng | Ý nghĩa | Không được suy ra |
+| Individual result | Meaning | Must not be inferred |
 | --- | --- | --- |
-| Chữ ký khớp public key | Dữ liệu đáp ứng phép verify với key được đưa vào | Key thuộc một issuer được tin hoặc artifact còn hiệu lực |
-| Key được trust registry chấp nhận | Key thuộc phạm vi/mục đích được phép | Payload có đúng khóa học hay người học không |
-| Payload đúng schema và context | Field đáp ứng contract đã chốt | Chứng chỉ chưa bị thu hồi tại thời điểm sử dụng |
-| Tài liệu còn hiệu lực theo policy | Các kiểm tra thời gian/trạng thái đạt | Actor hiện tại có quyền thực hiện mọi hành động dựa vào tài liệu |
-| Use case chấp nhận | Tất cả điều kiện của thao tác cụ thể đạt | Tài liệu được dùng cho một mục đích khác trong tương lai |
+| Signature matches public key | Data passes verification with the supplied key | Key belongs to a trusted issuer or artifact is still valid |
+| Key accepted by trust registry | Key belongs to permitted scope/purpose | Whether payload matches the right course or learner |
+| Payload matches schema and context | Fields satisfy locked-down contract | Certificate has not been revoked at time of use |
+| Document still valid per policy | Time/status checks pass | Current actor has permission to perform every action using the document |
+| Use case accepts | All conditions of the specific operation pass | Document may be used for another purpose in the future |
 
-Một trang tra cứu có thể cần hiển thị kết luận dễ hiểu, nhưng bên trong vẫn nên phân biệt các lớp kiểm tra để điều tra đúng nguyên nhân. Không chỉ có một boolean `valid` được mọi service diễn giải theo ý riêng.
+A lookup page may need to display a human-friendly conclusion, yet internally should distinguish verification layers to diagnose root causes accurately. Avoid having a single boolean `valid` interpreted differently by every service.
 
-### 8.2. Không cho metadata chưa được kiểm tra mở rộng thuật toán
+### 8.2. Do Not Let Unverified Metadata Expand Algorithms
 
-Algorithm identifier trong artifact chỉ được so với allowlist của profile và loại key tương ứng. Không gọi `Signature.getInstance` theo một chuỗi tùy ý do client gửi. Nếu cần hỗ trợ nhiều profile, mapping profile–algorithm–key type phải do cấu hình tin cậy quản lý.
+Algorithm identifiers in artifacts may only be checked against profile and corresponding key-type allowlists. Never call `Signature.getInstance` with an arbitrary client-supplied string. If multiple profiles must be supported, profile–algorithm–key-type mappings must be managed by trusted configuration.
 
-Với format cho cả chữ ký và MAC, tránh nhầm public key thành secret của MAC hoặc chấp nhận mode không có chữ ký cho một use case yêu cầu ký bất đối xứng. Thư viện protocol được chọn vẫn cần cấu hình chính sách thuật toán và key đúng mục đích.
+For formats supporting both signatures and MACs, avoid confusing a public key for a MAC secret or accepting unsigned modes for a use case requiring asymmetric signing. Chosen protocol libraries still require configuring algorithm policies and purpose-appropriate keys.
 
-Format hay key không được hỗ trợ phải có kết quả từ chối rõ. Không thử một danh sách mode yếu hơn hoặc bỏ verify sau khi một cách xác minh thất bại.
+Unsupported formats or keys must produce clear rejections. Do not try a list of weaker modes or skip verification after one verification attempt fails.
 
-## 9. Hiệu lực, thu hồi và tính mới là các yêu cầu riêng
+## 9. Validity, Revocation, and Freshness Are Separate Requirements
 
-### 9.1. Chữ ký không tự hết hạn
+### 9.1. Signatures Do Not Automatically Expire
 
-Một phép verify có thể vẫn trả true sau thời điểm nghiệp vụ muốn ngừng chấp nhận tài liệu. Các field `issuedAt`, `validUntil`, audience hoặc purpose chỉ có hiệu lực nếu được bảo vệ trong signing contract và được bên nhận kiểm tra đúng.
+A verification check can still return true after the business date when a document should stop being accepted. Fields like `issuedAt`, `validUntil`, audience, or purpose hold force only if protected inside the signing contract and properly checked by recipients.
 
-Nguồn thời gian, độ lệch cho phép, cách xử lý múi giờ và điều kiện tại đúng mốc hết hạn phải được chốt. Không để client tự gửi thời gian hiện tại cho server để quyết định một chứng chỉ còn hạn.
+Time sources, allowed clock skew, timezone handling, and exact expiration-boundary conditions must be finalized. Never let a client send current time to the server to decide whether a certificate remains valid.
 
-Với payload thời gian dạng string, parser phải hiểu định dạng mà profile công bố, không tự đoán nhiều cách ghi gây khác nhau giữa consumer. Giới hạn khoảng hiệu lực cũng cần gắn với loại tài liệu và quyền của issuer.
+For string-formatted timestamps in payloads, parsers must follow the profile's published format rather than guessing multiple representations causing consumer discrepancies. Validity windows must also align with document types and issuer authority.
 
-### 9.2. Ba loại trạng thái dễ bị gọi chung là certificate
+### 9.2. Three Status Types Often Conflated as "Certificate"
 
-Trong tình huống này cần phân biệt:
+In this scenario, distinguish:
 
-- Chứng chỉ hoàn thành khóa học là đối tượng nghiệp vụ có thể bị thu hồi vì kết quả bị hủy hoặc phát hành sai.
-- Certificate X.509, nếu dùng, là cấu trúc gắn public key với thông tin và policy của PKI.
-- Signing key có vòng đời sử dụng riêng, bao gồm rotation, ngừng ký hoặc compromise.
+- A course completion certificate is a business object that may be revoked due to rescinded results or erroneous issuance.
+- An X.509 certificate, if used, is a structure binding a public key to PKI information and policies.
+- A signing key has its own usage lifecycle, including rotation, signing retirement, or compromise.
 
-Một chứng chỉ học tập có thể bị thu hồi dù signing key vẫn tốt. Một signing key bị thay thế không tự làm mọi chứng chỉ cũ mất giá trị. Chính sách chấp nhận phải mô tả những quan hệ này thay vì gộp thành một cờ `revoked` không rõ nghĩa.
+A learning certificate can be revoked while the signing key remains healthy. A rotated signing key does not automatically invalidate all older certificates. Acceptance policies must describe these relationships rather than collapsing them into an ambiguous `revoked` flag.
 
-### 9.3. Xác minh offline có giới hạn về trạng thái hiện tại
+### 9.3. Offline Verification Has Limits on Current Status
 
-Offline verification có thể xác minh chữ ký và những dữ liệu đã mang theo theo mô hình trust được phân phối trước. Nó không tự biết sự kiện thu hồi vừa xảy ra mà không có dữ liệu trạng thái đủ mới.
+Offline verification can verify signatures and bundled data against a pre-distributed trust model. It cannot automatically learn about a just-occurred revocation without sufficiently fresh status data.
 
-Nếu cần kiểm tra trạng thái online, phải chốt nguồn trạng thái có thẩm quyền, xác thực kênh, timeout, cache TTL và hành vi khi không liên hệ được. `STATUS_UNKNOWN` không được tự đổi thành “đã xác nhận chưa thu hồi” chỉ để màn hình luôn hiển thị màu xanh.
+If online status checks are required, finalize authoritative status sources, channel authentication, timeouts, cache TTLs, and behavior when unreachable. `STATUS_UNKNOWN` must never flip to "confirmed not revoked" merely to keep screens green.
 
-Use case có thể cho phép xem nội dung nhưng không chấp nhận nó làm bằng chứng cho một hành động nhạy cảm khi trạng thái chưa rõ. Quyết định phải được ghi trong policy thay vì ẩn bên trong một fallback thư viện.
+A use case may permit viewing content without accepting it as proof for a sensitive action when status is unknown. Decisions must be documented in policy rather than hidden inside a library fallback.
 
-### 9.4. Replay phụ thuộc loại tài liệu
+### 9.4. Replay Depends on Document Type
 
-Một chứng chỉ công khai có thể được xác minh nhiều lần; đó thường là chức năng mong muốn. Ngược lại, một thông điệp phê duyệt một lần hoặc lệnh từ đối tác có thể cần event ID, nonce/challenge, TTL và trạng thái đã xử lý ở server.
+A public certificate can be verified many times; that is usually the intended functionality. Conversely, a one-time approval message or partner command may require an event ID, nonce/challenge, TTL, and server-side processed state.
 
-Chữ ký xác thực thông điệp không tự ngăn việc phát lại thông điệp hợp lệ. Nếu cần one-time use, việc đánh dấu đã dùng phải có tính nhất quán phù hợp với đồng thời và retry, đồng thời ràng buộc đúng thao tác/đối tượng.
+A signature authenticating a message does not automatically prevent replaying a valid message. If one-time use is required, marking as used must maintain consistency across concurrency and retries while binding the exact operation/object.
 
-Không thêm nonce một cách hình thức rồi bỏ qua kiểm tra phía nhận. Tương tự, đặt một `certificateId` duy nhất không tự biến một chứng chỉ nhiều lần xác minh thành chứng từ chỉ dùng được một lần.
+Never add a nonce symbolically while skipping recipient verification. Likewise, assigning a unique `certificateId` does not turn a repeatedly verifiable certificate into a single-use voucher.
 
-## 10. Vòng đời signing key và khả năng kiểm tra lâu dài
+## 10. Signing Key Lifecycle and Long-Term Verifiability
 
-### 10.1. Giới hạn quyền ký trước khi bảo vệ key material
+### 10.1. Restrict Signing Permissions Before Protecting Key Material
 
-Private key không được hard-code, đưa vào source repository, log hoặc phân phối cho các bên chỉ cần verify. Có thể dùng KMS/HSM hoặc cơ chế bảo vệ key phù hợp với môi trường; identity sử dụng cần được giới hạn đúng key và đúng thao tác.
+Private keys must never be hard-coded, placed into source repositories, logged, or distributed to parties needing only verification. KMS/HSM or environment-appropriate key protection can be used; using identities must be scoped to exact keys and exact operations.
 
-Tuy nhiên một HSM không tự ngăn service có quyền ký phát hành chứng chỉ sai. Nếu service bị chiếm hoặc nhận command không được phân quyền, kẻ tấn công có thể sử dụng chính API ký hợp lệ. Cần kiểm soát command nghiệp vụ, tách mục đích khóa, quota và audit.
+However, an HSM cannot stop a service permitted to sign from issuing wrong certificates. If the service is compromised or accepts unauthorized commands, an attacker can invoke the legitimate signing API itself. Business command controls, key purpose separation, quotas, and auditing are required.
 
-Không dùng cùng private key cho môi trường dev và production hoặc cho nhiều mục đích không có cùng trust boundary. Verifier phải phân biệt được issuer và purpose, thay vì chấp nhận mọi artifact có key từng xuất hiện trong hệ thống.
+Never use the same private key across dev and production environments or across purposes lacking identical trust boundaries. Verifiers must distinguish issuers and purposes instead of accepting any artifact matching any key ever seen in the system.
 
-### 10.2. Rotation cần kế hoạch cho cả signer và verifier
+### 10.2. Rotation Requires Plans for Both Signers and Verifiers
 
-Khi chuyển sang key mới, dữ liệu phát hành mới dùng key version đã active. Public key cũ có thể cần tiếp tục có trong trust registry cho tài liệu còn được chấp nhận theo policy.
+When switching to a new key, newly issued data uses the active key version. Old public keys may need to remain in the trust registry for documents still accepted under policy.
 
-Không xóa public key cũ khỏi mọi consumer chỉ vì đã ngừng dùng private key đó để ký. Cũng không giữ key ở trạng thái ký mới vô hạn chỉ vì còn tài liệu lịch sử cần verify. Hai quyền có vòng đời khác nhau.
+Do not delete old public keys from all consumers merely because that private key stopped signing. Nor keep a key in active-signing state indefinitely merely because historical documents need verification. The two permissions have different lifecycles.
 
-Registry cần liên kết key ID với issuer, purpose, algorithm/profile, thời điểm và trạng thái sử dụng. Phân phối thay đổi tới consumer phải có revision và khả năng đối soát, đặc biệt với verifier offline hoặc đối tác có cache.
+Registries must link key IDs with issuer, purpose, algorithm/profile, timestamps, and usage states. Distributing changes to consumers requires revisions and reconciliation capability, especially for offline verifiers or caching partners.
 
-### 10.3. Compromise khác rotation theo lịch
+### 10.3. Compromise Differs from Scheduled Rotation
 
-Khi private key bị lộ, đối thủ có thể tạo chữ ký hợp lệ dưới key đó. Chỉ đổi key cho tài liệu mới chưa trả lời những artifact nào đã được phát hành trái phép hoặc phải ngừng chấp nhận.
+When a private key is exposed, an adversary can forge valid signatures under that key. Changing keys only for new documents does not address which artifacts were issued illegitimately or must stop being accepted.
 
-Cần kế hoạch giới hạn ảnh hưởng, ngừng quyền ký, cập nhật trust/status, xác định tài liệu liên quan và phát hành lại theo nghiệp vụ nếu cần. Log của signer giúp điều tra nhưng không mặc định chứng minh mọi chữ ký ngoài log đều giả nếu log không đầy đủ.
+A plan is needed to contain impact, halt signing permissions, update trust/status, identify affected artifacts, and reissue per business rules if needed. Signer logs aid investigation yet do not prove by default that every off-log signature is forged if logging is incomplete.
 
-Field `issuedAt` do bên ký đưa vào không phải bằng chứng độc lập về thời điểm chữ ký được tạo. Một người đã có private key bị compromise có thể đặt thời điểm quá khứ trong payload mới.
+An `issuedAt` field inserted by the signer is not independent proof of when the signature was created. Anyone holding a compromised private key can set a past timestamp in a new payload.
 
-Nếu yêu cầu xác minh lâu dài cần bằng chứng dữ liệu đã tồn tại trước một mốc, có thể sử dụng cơ chế trusted timestamp theo profile phù hợp. RFC 3161 mô tả Time-Stamp Protocol và dịch vụ TSA cho loại bằng chứng đó; timestamp vẫn phải được xác minh với mô hình trust riêng. [RFC 3161: Time-Stamp Protocol](https://www.rfc-editor.org/rfc/rfc3161.html).
+If long-term verification requires proof that data existed before a point in time, a trusted timestamp mechanism under an appropriate profile can be used. RFC 3161 describes the Time-Stamp Protocol and TSA services for such evidence; timestamps still require verification under a separate trust model. [RFC 3161: Time-Stamp Protocol](https://www.rfc-editor.org/rfc/rfc3161.html).
 
-Timestamp không tự chứng minh người ký đã có quyền nghiệp vụ hoặc nội dung chứng chỉ là sự thật. Nó bổ sung một loại bằng chứng thời gian, không thay toàn bộ chuỗi kiểm tra.
+A timestamp does not prove the signer had business authority or that certificate contents are truthful. It adds one type of temporal evidence rather than replacing the full verification chain.
 
-## 11. Vận hành, lỗi và audit
+## 11. Operations, Errors, and Auditing
 
-### 11.1. Chặn lỗi mà không bỏ xác minh
+### 11.1. Block Errors Without Skipping Verification
 
-| Lỗi | Hành vi cần đặc tả |
+| Error | Behavior to specify |
 | --- | --- |
-| Chữ ký không khớp hoặc malformed | Không chấp nhận artifact; không dùng payload như đã xác thực |
-| Key ID không biết hoặc issuer ngoài trust | Không tự tin key được gửi kèm; không discovery ngoài policy |
-| Algorithm/profile không hỗ trợ | Từ chối, không downgrade hoặc chuyển sang mode không ký |
-| Signer/KMS không sẵn có | Không cấp chứng chỉ unsigned rồi báo phát hành thành công |
-| Nguồn trạng thái không truy cập được | Kết quả theo policy unknown, không giả kết luận còn hiệu lực |
-| Parser/canonicalization lỗi | Không verify một representation khác rồi dùng nội dung chưa được kiểm tra |
+| Signature mismatch or malformed | Reject artifact; do not use payload as verified |
+| Unknown key ID or untrusted issuer | Do not auto-trust bundled keys; no out-of-policy discovery |
+| Unsupported algorithm/profile | Reject; no downgrade or switch to unsigned mode |
+| Signer/KMS unavailable | Do not issue unsigned certificates and report issuance success |
+| Status source unreachable | Result follows unknown policy; never fake valid conclusions |
+| Parser/canonicalization error | Never verify an alternate representation and use unverified content |
 
-Lớp HTTP có thể gom thông báo để hạn chế lộ thông tin nội bộ. Lớp quan sát vẫn cần reason code phân biệt integrity, trust, expiry, revocation và availability để xử lý đúng.
+The HTTP layer may aggregate messages to limit internal disclosure. Observability still needs reason codes distinguishing integrity, trust, expiry, revocation, and availability to respond properly.
 
-### 11.2. Giới hạn tài nguyên trước những thao tác đắt
+### 11.2. Bound Resources Before Expensive Operations
 
-Verifier nhận input không tin cậy cần giới hạn kích thước artifact, độ sâu cấu trúc, số chữ ký/certificate, độ dài key ID và chi phí discovery. Không để một file nhỏ trỏ tới vô hạn tài nguyên mạng hoặc một tập candidate key không giới hạn.
+Verifiers accepting untrusted input must bound artifact size, structural depth, signature/certificate counts, key ID lengths, and discovery costs. Never let a tiny file trigger unbounded network fetches or unlimited candidate key sets.
 
-Signer cần rate limit/quota theo tác vụ và actor được cấp quyền. Điều này bảo vệ năng lực dịch vụ và hỗ trợ phát hiện lạm dụng khóa, nhưng không thay điều kiện học viên đã hoàn thành khóa học.
+Signers need rate limits/quotas by operation and authorized actor. This protects service capacity and helps detect key abuse, yet does not replace checking whether a learner actually completed the course.
 
-### 11.3. Audit ghi được ý nghĩa thao tác
+### 11.3. Auditing Records Operation Meaning
 
-Một sự kiện phát hành có thể liên kết certificate ID, actor/workload, issuer, profile, key version, payload digest và kết quả nghiệp vụ. Không ghi private key, password hoặc toàn bộ dữ liệu học viên chỉ để chẩn đoán chữ ký.
+An issuance event can correlate certificate ID, actor/workload, issuer, profile, key version, payload digest, and business outcome. Do not log private keys, passwords, or entire learner datasets merely to diagnose signatures.
 
-Payload digest trong audit giúp đối soát nội dung theo thiết kế, nhưng quyền sửa và tính toàn vẹn của audit cũng phải được bảo vệ. Một digest lưu trong log mà đối thủ cùng có thể thay không tự tạo bằng chứng độc lập.
+Payload digests in audits aid content reconciliation per design, yet edit permissions and integrity of audit logs themselves must also be protected. A digest stored in logs that an adversary can also modify creates no independent proof.
 
-Public verification cũng cần giới hạn dữ liệu trả về. Chữ ký của một chứng chỉ không tự cấp quyền tra cứu toàn bộ hồ sơ học tập hoặc dùng một endpoint để dò thông tin người học hàng loạt.
+Public verification must also restrict returned data. A certificate's signature does not automatically grant permission to query entire academic records or use an endpoint to harvest learner information in bulk.
 
-## 12. Bộ yêu cầu bảo mật có thể nghiệm thu
+## 12. Verifiable Security Requirements Set
 
-| ID | Yêu cầu mẫu | Bằng chứng nghiệm thu |
+| ID | Sample requirement | Acceptance evidence |
 | --- | --- | --- |
-| SR-SIG-01 | Mỗi loại tài liệu ký có purpose, format/profile, scope dữ liệu và bên phát hành được chốt | Signing contract và ma trận trust/use case |
-| SR-SIG-02 | Signer chỉ ký dữ liệu đã qua command nghiệp vụ được phân quyền; không là oracle ký byte tùy ý | Ca actor/đối tượng sai và kiểm tra đường gọi key service |
-| SR-SIG-03 | Mọi field có ý nghĩa chấp nhận tài liệu và metadata cần thiết nằm trong signing input theo profile | Đối chiếu protected data với quyết định nghiệp vụ |
-| SR-SIG-04 | Hai bên thống nhất byte/canonicalization; không dùng object đã parse lại khác representation ngoài contract | Test vector và ca serialize khác biệt |
-| SR-SIG-05 | Verification key lấy từ trust model được duyệt, gắn với issuer/purpose; không tin key tự gửi kèm | Ca key tự tạo, issuer lạ và key khác tenant |
-| SR-SIG-06 | Algorithm và key type được allowlist; không chấp nhận mode ngoài profile hoặc bỏ chữ ký | Ca algorithm lạ, mode không ký và loại key không phù hợp |
-| SR-SIG-07 | Consumer chỉ dùng đúng dữ liệu đã được verify và validate | Ca detached payload, object hiển thị khác và field không được bảo vệ |
-| SR-SIG-08 | Hiệu lực, trạng thái thu hồi và trường hợp unknown được xử lý theo policy | Ca hết hạn, revoked, nguồn trạng thái lỗi và boundary thời gian |
-| SR-SIG-09 | Thông điệp cần one-time use có ràng buộc freshness và xử lý replay nhất quán | Ca phát lại, retry và đồng thời |
-| SR-SIG-10 | Private key được bảo vệ và tách mục đích/môi trường; quyền ký tối thiểu có audit | Ma trận key identity và ca workload bị từ chối |
-| SR-SIG-11 | Rotation/compromise có kế hoạch cho phát hành mới và kiểm tra tài liệu lịch sử | Diễn tập đổi key, cập nhật registry và đối soát artifact |
-| SR-SIG-12 | Lỗi parser, verify hoặc signer không dẫn tới chấp nhận/cấp unsigned artifact | Fault injection có kiểm soát và đọc lại trạng thái |
-| SR-SIG-13 | Verifier/signer giới hạn tài nguyên, discovery và dữ liệu log | Ca quá kích thước, nhiều candidate key và kiểm tra telemetry |
+| SR-SIG-01 | Each signed document type has finalized purpose, format/profile, data scope, and issuer | Signing contract and trust/use-case matrix |
+| SR-SIG-02 | Signers sign only data passing authorized business commands; never act as arbitrary byte-signing oracles | Wrong actor/object cases and key service call-path checks |
+| SR-SIG-03 | All acceptance-relevant fields and necessary metadata lie in signing input per profile | Cross-check protected data against business decisions |
+| SR-SIG-04 | Both sides agree on bytes/canonicalization; never use re-parsed objects outside contract representations | Test vectors and serialization discrepancy cases |
+| SR-SIG-05 | Verification keys come from an approved trust model bound to issuer/purpose; never trust bundled keys blindly | Self-generated key, unknown issuer, and cross-tenant key cases |
+| SR-SIG-06 | Algorithms and key types are allowlisted; never accept out-of-profile or unsigned modes | Unknown algorithm, unsigned mode, and mismatched key type cases |
+| SR-SIG-07 | Consumers use only the exact data verified and validated | Detached payload, mismatched display object, and unprotected field cases |
+| SR-SIG-08 | Validity, revocation status, and unknown states are handled per policy | Expired, revoked, status-source error, and time-boundary cases |
+| SR-SIG-09 | One-time-use messages bind freshness and handle replay consistently | Replay, retry, and concurrency cases |
+| SR-SIG-10 | Private keys are protected and separated by purpose/environment; least-privilege signing is audited | Key identity matrix and denied workload cases |
+| SR-SIG-11 | Rotation/compromise plans cover new issuance and historical document verification | Key swap drills, registry updates, and artifact reconciliation |
+| SR-SIG-12 | Parser, verify, or signer errors never lead to accepting/issuing unsigned artifacts | Controlled fault injection and state readback |
+| SR-SIG-13 | Verifiers/signers bound resources, discovery, and log data | Oversized input, many candidate keys, and telemetry checks |
 
-SR-SIG-09 chỉ áp dụng với thông điệp cần dùng một lần; chứng chỉ nhiều lần xác minh không cần bị vô tình tiêu thụ sau lần tra cứu đầu tiên. Yêu cầu phải theo mục tiêu của từng use case, không sao chép một cơ chế replay cho mọi loại artifact.
+SR-SIG-09 applies only to messages requiring single use; repeatedly verifiable certificates must not accidentally be consumed on the first lookup. Requirements must follow each use case's goals rather than copying one replay mechanism onto every artifact type.
 
-Nếu dự án yêu cầu chứng nhận provider, một định dạng chữ ký cụ thể hoặc khả năng kiểm tra dài hạn, cần bổ sung gate đúng môi trường đó. Việc tên thuật toán xuất hiện trong tiêu chuẩn không tự chứng minh mọi library build và cấu hình của ứng dụng đáp ứng yêu cầu triển khai.
+If the project requires provider validation, a specific signature format, or long-term verifiability, add gates matching that exact environment. An algorithm name appearing in a standard does not prove every library build and application configuration meets deployment requirements.
 
-## 13. Thiết kế bằng chứng kiểm chứng
+## 13. Designing Verification Evidence
 
-Phần này mô tả cách xác minh một triển khai sản phẩm; không khẳng định các kiểm thử dưới đây đã được thực thi trong bài học.
+This section describes how to verify a product implementation; it does not claim the tests below were executed in this lesson.
 
-### 13.1. Ma trận ca kiểm thử
+### 13.1. Test Case Matrix
 
-| Ca | Dữ liệu/hành động | Kỳ vọng |
+| Case | Data/action | Expectation |
 | --- | --- | --- |
-| S1 | Artifact hợp lệ từ issuer/key được tin | Đạt các lớp kiểm tra và được chấp nhận đúng use case |
-| S2 | Đổi learnerRef/courseId trong phần được ký | Verify thất bại hoặc artifact bị từ chối theo format |
-| S3 | Đổi một byte chữ ký hoặc cắt ngắn chữ ký | Không chấp nhận, không có fallback unsigned |
-| S4 | Tạo key riêng và gửi public key kèm tài liệu | Không thành issuer được tin chỉ vì chữ ký khớp key tự gửi |
-| S5 | Key có thật nhưng thuộc issuer/tenant/purpose khác | Từ chối theo trust/context |
-| S6 | Đổi algorithm hoặc yêu cầu mode không ký | Từ chối theo profile trước khi chấp nhận dữ liệu |
-| S7 | Thay whitespace/order của JSON | Kết quả đúng contract raw-byte hoặc canonical đã chọn, không đoán linh hoạt |
-| S8 | Payload có duplicate field, kiểu sai hoặc vượt giới hạn | Bị chặn theo parser/schema, không có hai cách hiểu nghiệp vụ |
-| S9 | Chữ ký đúng nhưng purpose hoặc audience không phù hợp | Không dùng cho thao tác hiện tại |
-| S10 | Artifact hết hạn, bị thu hồi hoặc trạng thái chưa rõ | Kết quả đúng policy, không gộp thành valid chỉ vì verify=true |
-| S11 | Signer/KMS lỗi trong lúc phát hành | Không tạo trạng thái đã cấp kèm artifact thiếu chữ ký |
-| S12 | Rotate key, giữ chứng chỉ cũ còn được chấp nhận | Signer dùng key mới; verifier xử lý lịch sử theo policy |
-| S13 | Phát lại thông điệp chỉ được dùng một lần | Không lặp tác dụng phụ; retry theo contract |
-| S14 | Nội dung hiển thị khác payload đã verify | Không công bố kết luận hợp lệ cho phần chưa được bảo vệ |
+| S1 | Valid artifact from trusted issuer/key | Passes verification layers and accepted for right use case |
+| S2 | Alter `learnerRef`/`courseId` inside signed portion | Verification fails or artifact rejected per format |
+| S3 | Alter one signature byte or truncate signature | Rejected; no unsigned fallback |
+| S4 | Generate own key and send public key with document | Does not become a trusted issuer merely because signature matches self-sent key |
+| S5 | Real key belonging to a different issuer/tenant/purpose | Rejected by trust/context |
+| S6 | Change algorithm or request unsigned mode | Rejected per profile before accepting data |
+| S7 | Alter JSON whitespace/key order | Outcome matches raw-byte or canonical contract chosen, no flexible guessing |
+| S8 | Payload with duplicate fields, wrong types, or over-limit sizes | Blocked by parser/schema; no dual business interpretations |
+| S9 | Valid signature with unsuitable purpose or audience | Not used for current operation |
+| S10 | Expired, revoked, or unknown-status artifact | Outcome follows policy; not collapsed to valid just because `verify=true` |
+| S11 | Signer/KMS fails during issuance | Does not create issued state paired with unsigned artifact |
+| S12 | Rotate keys while retaining acceptance for old certificates | Signer uses new key; verifier handles history per policy |
+| S13 | Replay a one-time-use message | No repeated side effects; retries follow contract |
+| S14 | Displayed content differs from verified payload | Does not publish valid conclusion for unprotected portion |
 
-S7 phải có kỳ vọng riêng theo lựa chọn format. Với helper Java ký đúng byte trong bài, thay byte làm đầu vào khác. Với một JCS profile đúng, các biểu diễn được scheme chuẩn hóa tương đương có thể cùng được xác minh sau canonicalization; không trộn hai contract trong cùng một phép thử.
+S7 must have expectations tailored to the format choice. With the exact-byte Java signing helper in this lesson, changing bytes changes the input. With a proper JCS profile, canonically equivalent representations verify identically after canonicalization; never mix both contracts in one test.
 
-### 13.2. Phải thử trust sai dù phép verify có thể thành công
+### 13.2. Must Test Untrusted Trust Anchors Even When Verification Succeeds
 
-Một bài test tạo key pair, ký rồi verify bằng public key cùng pair là kiểm tra happy path của primitive. Ca S4 cần chứng minh ứng dụng không chấp nhận một key pair mới do bên gửi tự tạo như một issuer có thẩm quyền.
+A test that generates a key pair, signs, and verifies with that pair's public key is a primitive happy-path check. Case S4 must prove the application rejects a new key pair self-generated by the sender as an authoritative issuer.
 
-Tương tự, ca S5 chứng minh giới hạn issuer/purpose. Nếu verifier chỉ thử tất cả public key đã từng biết tới rồi nhận bất kỳ key nào verify được, có thể bỏ mất ranh giới giữa bên phát hành, tenant và mục đích.
+Similarly, case S5 proves issuer/purpose boundaries. If a verifier simply tries every known public key and accepts whichever verifies, boundaries across issuers, tenants, and purposes can vanish.
 
-### 13.3. Kiểm tra đúng thời điểm và trạng thái
+### 13.3. Test Exact Time Boundaries and Status
 
-Sử dụng nguồn thời gian có thể kiểm soát trong môi trường kiểm thử để thử trước, đúng và sau mốc hiệu lực. Không sửa đồng hồ production để chạy ca expiry.
+Use controllable time sources in the test environment to test before, at, and after validity boundaries. Never alter production clocks to run expiry cases.
 
-Với trạng thái online, thử cache cũ, dịch vụ trạng thái timeout và sự kiện thu hồi sau khi chữ ký đã được phát hành. Kết quả phải thể hiện đúng cửa sổ hiệu lực/cập nhật mà policy cam kết, không hứa immediate revocation nếu consumer offline hoặc cache còn sống.
+For online status, test stale caches, status service timeouts, and revocation events occurring after signature issuance. Outcomes must reflect exact validity/update windows committed by policy, without promising immediate revocation if consumers are offline or caches remain live.
 
-Nếu có trusted timestamp, cần ca timestamp đúng/không đúng, trust TSA sai và dữ liệu timestamp không khớp. Một field thời gian trong payload không thay ca kiểm tra bằng chứng thời gian độc lập.
+If trusted timestamps exist, include valid/invalid timestamp, wrong TSA trust, and mismatched timestamp data cases. A time field inside the payload does not replace independent time-evidence checks.
 
-### 13.4. Quan sát tác dụng phụ và dữ liệu thực sự được dùng
+### 13.4. Observe Side Effects and Data Actually Used
 
-Đọc lại trạng thái phát hành sau một lỗi signer để chắc không có chứng chỉ đã được đánh dấu thành công mà thiếu artifact hợp lệ. Với thông điệp one-time, kiểm tra tác dụng phụ chỉ xảy ra theo semantics retry đã chốt.
+Read back issuance state after a signer failure to ensure no certificate was marked successful while lacking a valid artifact. For one-time messages, verify side effects occur strictly under settled retry semantics.
 
-Đối với màn hình xác minh, đối chiếu learner/course/issuer hiển thị với đúng phần đã được verify. Một badge “signature valid” nằm cạnh nội dung lấy từ một object chưa được bảo vệ là một lỗi thiết kế dù phép kiểm tra mật mã tự nó đúng.
+For verification screens, reconcile displayed learner/course/issuer against the exact verified portion. A "signature valid" badge sitting next to content pulled from an unprotected object is a design flaw even if the cryptographic check itself passed.
 
-## 14. Những giả định cần loại bỏ
+## 14. Assumptions to Eliminate
 
-**“Public key có trong file nên đã có đủ thông tin tin cậy.”** File chỉ cung cấp một ứng viên key. Cần nguồn trust độc lập và phạm vi issuer/purpose.
+**"The public key is inside the file, so trust information is sufficient."** Files supply only a key candidate. Independent trust sources and issuer/purpose scopes are required.
 
-**“Đã ký thì dữ liệu là bí mật.”** Chữ ký không tự mã hóa nội dung. Public verification phải có quyết định riêng về dữ liệu được công bố.
+**"Signed means the data is confidential."** Signatures do not encrypt content. Public verification requires separate decisions on disclosed fields.
 
-**“Verify=true là giấy phép thực hiện mọi hành động.”** Phải kiểm tra context, thời gian, trạng thái và quyền nghiệp vụ của thao tác cụ thể.
+**"`Verify=true` is a license to execute any action."** Context, timestamps, status, and business permissions for the specific operation must all be checked.
 
-**“Signer trong HSM không thể phát hành sai.”** HSM bảo vệ key material và thao tác theo cơ chế của nó; service có quyền gọi ký vẫn cần authorization và dữ liệu có thẩm quyền.
+**"A signer in an HSM cannot issue wrongly."** HSMs protect key material and operations per their mechanisms; services permitted to invoke signing still need authorization and authoritative data.
 
-**“Một field issuedAt chứng minh chữ ký được tạo lúc đó.”** Field do người giữ khóa đặt không phải timestamp độc lập, đặc biệt sau compromise.
+**"An `issuedAt` field proves when the signature was created."** Fields set by key holders are not independent timestamps, especially after compromise.
 
-**“Đổi tên một field JSON không ảnh hưởng chữ ký.”** Điều đó phụ thuộc signing contract. Phải xác định đúng byte hoặc canonical representation được ký.
+**"Renaming a JSON field does not affect signatures."** That depends on the signing contract. Exact signed bytes or canonical representations must be specified.
 
-**“Rotation nghĩa là bỏ mọi public key cũ.”** Quyền ký mới và khả năng xác minh tài liệu lịch sử là hai vòng đời cần quản lý riêng.
+**"Rotation means deleting all old public keys."** New signing authority and historical document verification are two separate lifecycles requiring separate management.
 
-**“Đếm số lần verify thành công là đủ audit.”** Audit cần liên kết issuer, profile, artifact và quyết định chấp nhận của use case, trong giới hạn dữ liệu cho phép.
+**"Counting successful verifications suffices for auditing."** Audits must link issuer, profile, artifact, and use-case acceptance decisions within allowed data limits.
 
-## 15. Bài tập vận dụng
+## 15. Applied Exercise
 
-Một nền tảng phát chứng chỉ PDF kèm một JSON payload có chữ ký. Trang tra cứu nhận cả payload, public key và một field `displayName` riêng từ client, rồi hiển thị “hợp lệ” nếu phép verify trả true. Signing key sắp được rotate và một đối tác muốn xác minh offline trong nhiều năm.
+A platform issues PDF certificates alongside a signed JSON payload. The lookup page receives payload, public key, and a separate `displayName` field from the client, then displays "valid" if verification returns true. The signing key is about to rotate and a partner wants to verify offline for several years.
 
-Hãy đề xuất một thiết kế thay thế:
+Propose an alternative design:
 
-1. Chọn artifact và những field thực sự được bảo vệ; mô tả quan hệ giữa PDF, payload và kết quả tra cứu.
-2. Định nghĩa trust model cho issuer/key và cách từ chối public key tự gửi không có thẩm quyền.
-3. Chọn raw-byte hoặc canonical/protocol profile, cùng yêu cầu parser và metadata được bảo vệ.
-4. Tách kết quả verify mật mã khỏi kiểm tra expiry, thu hồi, purpose và quyết định chấp nhận.
-5. Lập kế hoạch rotation/compromise và mô tả giới hạn của verifier offline đối với trạng thái hiện tại.
-6. Viết ba yêu cầu và các ca nghiệm thu chứng minh không thể hiển thị dữ liệu khác phần đã được xác minh.
+1. Choose the artifact and exact protected fields; describe the relationship between PDF, payload, and lookup results.
+2. Define the trust model for issuer/keys and how unauthorized self-sent public keys are rejected.
+3. Choose a raw-byte or canonical/protocol profile, along with parser and protected metadata requirements.
+4. Separate cryptographic verification results from expiry, revocation, purpose, and acceptance decisions.
+5. Create a rotation/compromise plan and describe offline verifier limitations regarding current status.
+6. Write three requirements and acceptance cases proving it is impossible to display data differing from the verified portion.
 
-Kết quả cần cho thấy dữ liệu nào được ký, ai có thẩm quyền ký nó và vì sao bên nhận chấp nhận nó trong một tình huống cụ thể. Chữ ký số trở thành kiểm soát có ý nghĩa khi phép xác minh mật mã được gắn với trust, context, vòng đời khóa và quyết định nghiệp vụ rõ ràng.
+The output must show what data is signed, who has authority to sign it, and why recipients accept it in a concrete scenario. Digital signatures become a meaningful control when cryptographic verification is bound to clear trust, context, key lifecycles, and business decisions.

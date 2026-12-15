@@ -1,173 +1,173 @@
-# Migrate SSH key
+# Migrate SSH Key
 
-## 1. Mục tiêu của việc di chuyển SSH key vào PAM
+## 1. Goal of Migrating SSH Keys into PAM
 
-Di chuyển SSH key trong một chương trình Privileged Access Management (PAM) là chuyển một quan hệ truy cập SSH sang cách quản lý có chủ sở hữu, chính sách cấp quyền, kiểm soát vật liệu khóa và bằng chứng sử dụng. Công việc này có thể bao gồm nhập khóa hiện hữu vào vault, thay khóa bằng một cặp khóa mới do quy trình PAM quản lý, hoặc chuyển sang chứng thư SSH có thời hạn.
+Migrating SSH keys in a Privileged Access Management (PAM) program means moving an SSH access relationship into a management model with ownership, authorization policies, key-material controls, and usage evidence. This work may involve importing existing keys into a vault, replacing keys with a new key pair managed by PAM workflows, or transitioning to time-bounded SSH certificates.
 
-Đích đến không chỉ là “đăng nhập được bằng khóa mới”. Sau migration, tổ chức cần trả lời được:
+The destination is not merely "being able to log in with the new key." After migration, the organization must be able to answer:
 
-- Ai hoặc workload nào được dùng khóa để truy cập tài khoản nào, trên những máy nào?
-- Yêu cầu truy cập được phê duyệt ở đâu, có giới hạn thời gian và phạm vi lệnh hay không?
-- Private key được tạo, giữ, sử dụng và luân chuyển như thế nào?
-- Những đường truy cập bằng khóa cũ đã được đóng ở đâu?
-- Có thể truy vết một lần sử dụng về đúng người, workload, yêu cầu và phiên làm việc hay không?
-- Nếu cutover lỗi, ai được phép rollback và bằng chứng nào chứng minh việc phục hồi an toàn?
+- Who or which workload is allowed to use a key to access which account, on which hosts?
+- Where are access requests approved, and are there time limits and command-scope restrictions?
+- How are private keys generated, held, used, and rotated?
+- Where have access paths using the old key been closed?
+- Can an instance of usage be traced back to the exact person, workload, request, and session?
+- If cutover fails, who is permitted to roll back and what evidence proves safe recovery?
 
-Ví dụ xuyên suốt bài: một job triển khai tên `deploy-agent` dùng tài khoản `release` trên ba máy ứng dụng. Private key cũ nằm trên runner, public key được cài thủ công vào tài khoản đích. Mục tiêu là chuyển sang khóa do PAM quản lý, giữ nguyên nhu cầu triển khai đã được phê duyệt, loại bỏ bản private key cũ trên runner và ngăn khóa cũ mở kết nối SSH mới.
+Running example throughout this lesson: a deployment job named `deploy-agent` uses account `release` on three application hosts. The old private key resides on the runner, and the public key was manually installed on the target account. The goal is to transition to a PAM-managed key, preserve approved deployment needs, remove the old private key from the runner, and prevent the old key from opening new SSH connections.
 
-Migration không tự động cấp thêm quyền. Một khóa được lưu trong vault nhưng vẫn đăng nhập tài khoản đặc quyền không giới hạn từ mọi nơi chưa đáp ứng mục tiêu least privilege.
+Migration does not automatically grant extra least-privilege controls. A key stored in a vault that still logs into a privileged account unrestricted from anywhere has not met the least-privilege objective.
 
-## 2. Hiểu chính xác đối tượng đang di chuyển
+## 2. Understand Precisely What Is Being Migrated
 
-### 2.1. Cặp khóa người dùng và quan hệ tin cậy
+### 2.1. User Key Pairs and Trust Relationships
 
-Trong xác thực SSH bằng public key, client chứng minh mình có thể thực hiện thao tác ký bằng private key tương ứng. Server kiểm tra public key đó có được chấp nhận cho tài khoản đích theo cấu hình và chính sách hiện hành hay không. Private key không cần được gửi sang server đích để thực hiện xác thực SSH thông thường.
+In SSH public-key authentication, the client proves it can perform a signing operation with the corresponding private key. The server checks whether that public key is accepted for the target account according to current configuration and policy. The private key does not need to be sent to the target server for standard SSH authentication.
 
-Có ba nhóm đối tượng cần phân biệt:
+Three object groups must be distinguished:
 
-| Đối tượng | Vai trò | Ý nghĩa trong migration |
+| Object | Role | Meaning in Migration |
 |---|---|---|
-| Private key của người dùng hoặc workload | Dùng để ký trong quá trình xác thực | Vật liệu bí mật; phải kiểm soát nơi lưu và nơi thực hiện thao tác ký |
-| Public key tương ứng | Định danh phía công khai của cặp khóa | Được đối chiếu với nguồn cấp quyền cho tài khoản đích |
-| Quy tắc chấp nhận public key | Gắn khóa với tài khoản, nguồn truy cập và giới hạn sử dụng | Phải di chuyển và kiểm tra cùng khóa, không chỉ sao chép chuỗi public key |
+| User or workload private key | Used to sign during authentication | Secret material; storage location and signing execution location must be controlled |
+| Corresponding public key | Public identifier of the key pair | Reconciled against authorization sources for the target account |
+| Public key acceptance rules | Binds key to account, access source, and usage limits | Must be migrated and verified alongside the key, not just copying the public key string |
 
-Public key và quyền truy cập là hai khái niệm khác nhau. Biết fingerprint của một khóa không chứng minh khóa đó chỉ có một nơi sử dụng; cùng một public key có thể xuất hiện trên nhiều máy và nhiều tài khoản.
+A public key and access privileges are two different concepts. Knowing a key's fingerprint does not prove the key is only used in one place; the same public key may appear on multiple hosts and multiple accounts.
 
-### 2.2. Không nhầm user key với host key
+### 2.2. Do Not Confuse User Keys with Host Keys
 
-**User key** xác thực client hoặc workload đối với tài khoản trên server. **Host key** giúp client xác thực server mà nó đang kết nối.
+**User keys** authenticate a client or workload to an account on a server. **Host keys** help the client authenticate the server it is connecting to.
 
-Bài này tập trung di chuyển user key. Không lấy private host key của server nhập vào vault như một khóa đăng nhập người dùng. Nếu migration đồng thời đổi bastion, proxy hoặc đích kết nối, cần xử lý nhận diện host theo một công việc được xác định rõ: kiểm chứng fingerprint hoặc nguồn tin cậy, cập nhật cấu hình client có kiểm soát và lưu bằng chứng.
+This lesson focuses on migrating user keys. Do not import a server's private host key into a vault as a user login key. If migration simultaneously changes bastions, proxies, or connection targets, handle host identification as a clearly defined task: verify fingerprints or trust sources, update client configuration under control, and store evidence.
 
-Không tắt kiểm tra host key để làm bài kiểm tra cutover thành công. Kết nối thành công tới một host chưa được xác thực không chứng minh migration an toàn.
+Do not disable host key checking just to make a cutover test pass. Connecting successfully to an unauthenticated host does not prove a safe migration.
 
-### 2.3. Phân biệt khóa tĩnh với chứng thư SSH
+### 2.3. Distinguish Static Keys from SSH Certificates
 
-Một chứng thư SSH của người dùng gắn public key với danh tính, thời hạn và các ràng buộc do một SSH certificate authority ký. Đây không phải chứng chỉ TLS/X.509.
+An SSH user certificate binds a public key to an identity, validity period, and constraints signed by an SSH certificate authority. This is not a TLS/X.509 certificate.
 
-Khi chuyển từ khóa tĩnh sang chứng thư SSH, phạm vi thay đổi còn bao gồm:
+When migrating from static keys to SSH certificates, change scope also includes:
 
-- Server tin cậy CA nào.
-- Principal nào được chấp nhận cho tài khoản đích.
-- Thời hạn và điều kiện cấp chứng thư.
-- Cơ chế xử lý thu hồi, sự cố CA và độ lệch thời gian.
-- Các nguồn tin cậy cũ còn cho phép khóa tĩnh đăng nhập hay không.
+- Which CA the server trusts.
+- Which principals are accepted for the target account.
+- Certificate validity periods and issuance conditions.
+- Revocation handling, CA failure, and clock-skew mechanisms.
+- Whether legacy trust sources still permit static keys to log in.
 
-Chỉ cài CA mới mà vẫn để toàn bộ khóa tĩnh cũ được chấp nhận sẽ để lại đường truy cập ngoài vòng đời chứng thư.
+Installing a new CA while still allowing all legacy static keys to be accepted leaves access paths outside certificate lifecycles.
 
-## 3. Chọn mô hình đích trước khi chuyển khóa
+## 3. Select the Target Model Before Moving Keys
 
-Có thể gặp ba hướng migration. Lựa chọn phải dựa trên khả năng của nền tảng PAM, hệ thống SSH, chính sách mật mã và yêu cầu vận hành thực tế.
+Three migration approaches may apply. The choice must rely on PAM platform capabilities, SSH systems, cryptographic policies, and actual operational requirements.
 
-| Hướng | Cách thực hiện | Điểm phải kiểm chứng |
+| Approach | Execution | Points to Verify |
 |---|---|---|
-| Nhập private key hiện hữu | Đưa khóa đang dùng vào vùng quản lý được phê duyệt của PAM | Không tạo thêm bản sao ngoài kiểm soát; nhận diện và xử lý các bản sao cũ |
-| Thay bằng cặp khóa mới | Tạo khóa mới, cài public key mới, chuyển client, sau đó thu hồi khóa cũ | Cả client lẫn server đã chuyển; khóa cũ bị từ chối trên toàn bộ phạm vi |
-| Chuyển sang chứng thư SSH | Client dùng khóa và chứng thư do CA được server tin cậy cấp | Đúng principal, thời hạn, ràng buộc và cơ chế thu hồi; đường tĩnh cũ đã được xử lý |
+| Import existing private key | Bring key currently in use into PAM-approved managed area | No uncontrolled copies created; identify and handle old copies |
+| Replace with new key pair | Generate new key, install new public key, switch client, then revoke old key | Both client and server switched; old key rejected across full scope |
+| Transition to SSH certificates | Client uses key and certificate issued by server-trusted CA | Right principals, validity, constraints, and revocation; legacy static paths handled |
 
-Nhập khóa cũ có thể là một bước trung gian để kiểm kê và quản lý. Nó không xóa được rủi ro của những bản private key đã từng bị sao chép. Khi lịch sử phân phối không rõ, cần lập kế hoạch thay khóa thay vì coi việc nhập vault là bằng chứng rằng chỉ PAM còn sở hữu khóa.
+Importing an old key can be an intermediate step for inventory and management. It does not erase the risk of private key copies previously made. When distribution history is unclear, plan for key replacement rather than treating vault import as proof that only PAM possesses the key.
 
-Với ví dụ `deploy-agent`, nhóm chọn tạo cặp khóa mới cho workload. Public key mới được cấp quyền trên ba máy; private key được giữ trong thành phần quản lý bí mật đã chọn. Runner sử dụng một cơ chế được phê duyệt để yêu cầu thao tác SSH cho đúng job, thay vì gắn một private key dùng chung vào repository.
+In the `deploy-agent` example, the team chooses to generate a new key pair for the workload. The new public key is authorized on three hosts; the private key is held in the selected secret management component. The runner uses an approved mechanism to request SSH operations for the specific job, rather than embedding a shared private key in a repository.
 
-Mô hình đích phải mô tả nơi thực sự sử dụng private key:
+The target model must describe where the private key is actually used:
 
-1. PAM hoặc broker giữ khóa và thực hiện kết nối thay mặt người dùng.
-2. Client được cấp quyền dùng một agent hoặc dịch vụ ký.
-3. Workload nhận khóa qua một kênh cấp phát được kiểm soát và phải xử lý vòng đời bản sao tại runtime.
+1. PAM or a broker holds the key and establishes the connection on the user's behalf.
+2. The client is authorized to use an agent or signing service.
+3. The workload receives the key through a controlled delivery channel and must manage the runtime copy's lifecycle.
 
-Ba cách này có rủi ro khác nhau. Không giả định mọi tích hợp PAM đều giữ private key hoàn toàn bên trong vault. Nếu runtime nhận private key, kế hoạch phải bao gồm quyền file, thời gian tồn tại, bộ nhớ hoặc ổ đĩa tạm, cleanup và cách tránh rò rỉ vào log.
+These three approaches carry different risks. Do not assume every PAM integration keeps the private key entirely inside the vault. If the runtime receives a private key, the plan must cover file permissions, lifetime, memory or temporary disk usage, cleanup, and preventing leakage into logs.
 
-## 4. Kiểm kê theo quan hệ truy cập
+## 4. Inventory by Access Relationship
 
-### 4.1. Lập danh sách cạnh, không chỉ danh sách file khóa
+### 4.1. List Edges, Not Just Key Files
 
-Đơn vị cần di chuyển là một quan hệ truy cập:
+The unit to migrate is an access relationship:
 
 ```text
-Chủ sở hữu → Client/workload → Khóa hoặc chứng thư
-            → Đường mạng/bastion → Host đích → Tài khoản đích → Quyền thực thi
+Owner -> Client/workload -> Key or certificate
+      -> Network path/bastion -> Target host -> Target account -> Execution privileges
 ```
 
-Một file private key có thể được nhiều job sử dụng. Một tài khoản đích có thể tin cậy nhiều public key. Chỉ kiểm tra một máy thử nghiệm sẽ không phát hiện đầy đủ các phụ thuộc này.
+One private key file may be used by multiple jobs. One target account may trust multiple public keys. Checking only one test machine will miss these dependencies.
 
-Với mỗi quan hệ, ghi tối thiểu:
+For each relationship, record at minimum:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 |---|---|
-| Chủ sở hữu | Nhóm chịu trách nhiệm, người phê duyệt và liên hệ khi lỗi |
-| Danh tính sử dụng | Người dùng cụ thể hoặc workload cụ thể |
-| Client | Runner, máy quản trị, container, thiết bị hoặc job sử dụng |
-| Dấu định danh khóa | Fingerprint có ghi rõ cách biểu diễn, loại khóa và vị trí metadata |
-| Đích | Mã tài sản/host và tài khoản SSH |
-| Nguồn cấp quyền | File, dịch vụ tra cứu khóa, CA/principal hoặc nguồn cấu hình tương ứng |
-| Giới hạn | Nguồn mạng, lệnh cưỡng bức, forwarding, thời gian và quyền hệ điều hành |
-| Lịch sử sử dụng | Lần dùng gần nhất, chu kỳ job và bằng chứng quan sát |
-| Phương án đích | Nhập khóa, thay khóa hoặc chứng thư SSH |
-| Cutover/rollback | Cửa sổ thay đổi, người thực hiện và điều kiện kích hoạt |
+| Owner | Accountable team, approver, and failure contact |
+| Using identity | Specific user or specific workload |
+| Client | Runner, jump box, container, device, or job using the key |
+| Key identifier | Fingerprint with explicit format, key type, and metadata location |
+| Target | Asset/host ID and SSH account |
+| Authorization source | File, key lookup service, CA/principal, or corresponding config source |
+| Restrictions | Network source, forced commands, forwarding, time windows, and OS privileges |
+| Usage history | Last used, job schedule, and observation evidence |
+| Target option | Import key, replace key, or SSH certificate |
+| Cutover/rollback | Change window, executor, and trigger conditions |
 
-Không đưa private key, passphrase hoặc credential mở vault vào bảng kiểm kê.
+Do not include private keys, passphrases, or vault-unlock credentials in the inventory table.
 
-### 4.2. Fingerprint giúp đối chiếu, không thay thế kiểm kê quyền
+### 4.2. Fingerprints Aid Reconciliation, Not Privilege Inventory
 
-Ví dụ sau chỉ đọc public key đã được thu thập hợp lệ:
+The following example only reads a validly collected public key:
 
 ```bash
 ssh-keygen -lf /secure-inventory/deploy-agent-old.pub
 ```
 
-Kết quả giúp đối chiếu cùng một khóa giữa các nguồn. Trường comment trong public key có thể hỗ trợ tra cứu nhưng không phải bằng chứng đáng tin cậy về chủ sở hữu: comment có thể tùy ý sửa, bỏ trống hoặc được sao chép từ một khóa khác.
+The output helps match the same key across sources. The comment field in a public key can aid lookup, but is not reliable proof of ownership: comments can be arbitrarily edited, left blank, or copied from another key.
 
-Cũng cần xác định một public key trong nguồn cấu hình có thực sự đang có hiệu lực hay không. Một file đã cũ hoặc nằm ngoài đường dẫn được SSH server sử dụng không đủ chứng minh quyền hiện tại.
+It is also necessary to verify whether a public key in a configuration source is actually effective. An old file or one outside the path used by the SSH server does not prove current privilege.
 
-Không quét toàn bộ thư mục cá nhân rồi sao chép private key về một nơi để “kiểm kê”. Nếu cần phát hiện khóa, dùng phương pháp được phê duyệt, ưu tiên metadata, public key và cấu hình cấp quyền; xử lý nội dung bí mật theo quy trình riêng.
+Do not scan all home directories and copy private keys into one place to "take inventory." When key discovery is needed, use approved methods prioritizing metadata, public keys, and authorization configurations; handle secret material under separate procedures.
 
-### 4.3. Tìm đủ nguồn tin cậy
+### 4.3. Find All Trust Sources
 
-Nguồn chấp nhận khóa có thể bao gồm:
+Key acceptance sources may include:
 
-- Các file được cấu hình qua `AuthorizedKeysFile`.
-- Chương trình hoặc dịch vụ được gọi qua `AuthorizedKeysCommand`.
-- Hệ thống quản lý cấu hình sinh lại file cấp quyền.
-- Cấu hình CA và nguồn principal nếu dùng chứng thư SSH.
-- Bastion, gateway hoặc thiết bị trung gian có kho khóa riêng.
-- Image, mẫu máy, bootstrap và quy trình phục hồi có thể cài lại khóa cũ.
+- Files configured via `AuthorizedKeysFile`.
+- Programs or services invoked via `AuthorizedKeysCommand`.
+- Configuration management systems regenerating authorization files.
+- CA configurations and principal sources if using SSH certificates.
+- Bastions, gateways, or intermediate devices holding separate key stores.
+- Images, machine templates, bootstrap scripts, and recovery procedures that could reinstall old keys.
 
-Không mặc định mọi server dùng đúng một file `~/.ssh/authorized_keys`. Cần xác minh cấu hình thực tế, kể cả cấu hình áp dụng riêng cho từng nhóm người dùng hoặc kết nối.
+Do not assume every server uses a single `~/.ssh/authorized_keys` file. Verify actual configurations, including configurations applied specifically per user group or connection.
 
-Một khóa đã bị xóa khỏi máy đang chạy có thể quay lại sau lần cấu hình tiếp theo nếu nguồn quản lý cấu hình vẫn giữ nó. Vì vậy, nguồn khai báo và trạng thái runtime đều thuộc phạm vi migration.
+A key removed from a running machine can return on the next configuration run if configuration management still holds it. Therefore, declarative sources and runtime state both belong to migration scope.
 
-## 5. Bảo toàn giới hạn quyền khi cài khóa mới
+## 5. Preserve Privilege Restrictions When Installing New Keys
 
-Một dòng trong nguồn cấp quyền có thể mang các điều kiện bổ sung. Khi thay public key, phải hiểu và giữ các giới hạn cần thiết, đồng thời đánh giá lại những quyền đang quá rộng.
+A line in an authorization source may carry additional conditions. When replacing a public key, understand and retain necessary restrictions while re-evaluating overly broad privileges.
 
-Ví dụ minh họa một entry trong `authorized_keys`:
+Illustrative example of an entry in `authorized_keys`:
 
 ```text
 from="192.0.2.10",command="/usr/local/libexec/release-gateway",no-agent-forwarding,no-port-forwarding,no-X11-forwarding,no-pty ssh-ed25519 <PUBLIC_KEY_BASE64> deploy-agent-migration
 ```
 
-Đây là mẫu giải thích, không phải cấu hình để sao chép nguyên trạng. Địa chỉ `192.0.2.10` là địa chỉ minh họa, chuỗi public key là placeholder và thuật toán thực tế phải theo chính sách đã được phê duyệt cùng khả năng tương thích của môi trường.
+This is an explanatory sample, not a configuration to copy verbatim. Address `192.0.2.10` is an illustrative documentation IP, the public key string is a placeholder, and the actual algorithm must follow approved policy and environment compatibility.
 
-Những điểm cần kiểm tra:
+Points to verify:
 
-- Địa chỉ mà server quan sát có phải IP của runner, NAT hay bastion hay không.
-- Lệnh cưỡng bức có kiểm tra đầu vào và chỉ cho phép nghiệp vụ dự kiến hay không.
-- Workflow có thực sự cần PTY, chuyển tiếp cổng hoặc chuyển tiếp agent hay không.
-- Tài khoản đích có quyền `sudo`, quyền file và nhóm phù hợp hay không.
-- Cơ chế triển khai dùng shell, SFTP hay SCP có tương thích với lệnh cưỡng bức không.
-- Các điều kiện này có được biểu diễn tương đương trong mô hình chứng thư hoặc broker mới hay không.
+- Whether the address observed by the server is the IP of the runner, NAT, or bastion.
+- Whether the forced command validates inputs and only permits intended business actions.
+- Whether the workflow genuinely requires PTY, port forwarding, or agent forwarding.
+- Whether the target account has appropriate `sudo`, file permissions, and groups.
+- Whether deployment mechanisms using shell, SFTP, or SCP are compatible with the forced command.
+- Whether these conditions are equivalently expressed in the new certificate or broker model.
 
-Một forced command không tự động bảo đảm JEA. Nếu chương trình được gọi cho phép chạy shell tùy ý hoặc sửa file đặc quyền, phạm vi quyền vẫn rộng. Tương tự, cấp khóa trong một khoảng thời gian không tự động kết thúc các phiên SSH đã mở.
+A forced command does not automatically guarantee JEA. If the invoked program allows arbitrary shell execution or modifying privileged files, privilege scope remains broad. Similarly, issuing a key for a bounded window does not automatically terminate open SSH sessions.
 
-Không bật agent forwarding chỉ để migration dễ chạy. Agent forwarding có thể cho phép bên nhận chuyển tiếp yêu cầu agent thực hiện xác thực trong thời gian kết nối còn khả dụng, dù không nhất thiết làm lộ byte của private key.
+Do not enable agent forwarding just to make migration run easily. Agent forwarding can allow the receiving side to forward signing requests to the agent while the connection remains open, even if it does not directly expose private key bytes.
 
-## 6. Chuẩn bị phương án thay đổi
+## 6. Prepare the Change Plan
 
-### 6.1. Tạo kế hoạch riêng cho từng nhóm phụ thuộc
+### 6.1. Create Separate Plans per Dependency Group
 
-Gom tài sản theo cùng chủ sở hữu, client, đường mạng và cách quản lý khóa. Bắt đầu với nhóm có thể quan sát và phục hồi được. Không dùng một đợt thay đồng loạt cho các máy có cấu hình khác nhau chỉ vì chúng tin cậy cùng fingerprint.
+Group assets by common owner, client, network path, and key management method. Start with an observable and recoverable group. Do not apply a single bulk change wave to differently configured machines merely because they trust the same fingerprint.
 
-Một kế hoạch có thể được mô tả bằng metadata như sau:
+A plan can be described with metadata as follows:
 
 ```yaml
 migrationId: pam-ssh-deploy-wave-01
@@ -202,90 +202,90 @@ rollback:
   channel: approved-recovery-path
 ```
 
-Đây là mẫu kế hoạch trung lập với sản phẩm, không phải schema import của một hệ thống PAM. Các tham chiếu khóa chỉ là định danh; không chứa vật liệu bí mật. Thời điểm thực tế, điều kiện đo và người phê duyệt phải được điền rõ trong kế hoạch triển khai.
+This is a vendor-neutral plan template, not an import schema for a PAM system. Key references are identifiers only; they contain no secret material. Actual timestamps, measurement conditions, and approvers must be filled out explicitly in the deployment plan.
 
-### 6.2. Xác định kênh phục hồi trước khi thay đổi
+### 6.2. Define the Recovery Channel Before Changing Anything
 
-Cần có một đường phục hồi đã kiểm thử, ví dụ console được kiểm soát hoặc quy trình break-glass đã được phê duyệt. Không chỉ dựa vào “một phiên SSH còn mở” vì phiên đó có thể bị đứt hoặc không đủ quyền sửa cấu hình.
+A tested recovery path is required, such as a controlled console or an approved break-glass procedure. Do not rely solely on "an already open SSH session," as that session may drop or lack privileges to fix configurations.
 
-Trước cutover, xác nhận:
+Before cutover, confirm:
 
-1. Người có quyền phục hồi đang sẵn sàng trong cửa sổ thay đổi.
-2. Kênh phục hồi truy cập được đúng host.
-3. Quyền sửa nguồn cấp quyền được cấp đúng người và đúng thời gian.
-4. Bản cấu hình cần khôi phục có provenance và quyền truy cập phù hợp.
-5. Dùng kênh phục hồi tạo ra bằng chứng và được thu hồi sau khi xử lý.
+1. Personnel authorized for recovery are available during the change window.
+2. The recovery channel reaches the right hosts.
+3. Permissions to edit authorization sources are granted to the right people at the right time.
+4. Configuration backups to restore have verified provenance and appropriate access controls.
+5. Using the recovery channel generates evidence and is revoked after handling.
 
-Nếu khóa cũ bị nghi lộ, không dùng việc cài lại khóa đó làm phương án rollback mặc định. Cần một credential phục hồi riêng và xử lý theo quy trình sự cố.
+If the old key is suspected compromised, do not use reinstalling that key as the default rollback plan. A dedicated recovery credential and incident-response handling are required.
 
-### 6.3. Tách người phê duyệt, người thực hiện và người xác nhận
+### 6.3. Separate Approvers, Executors, and Verifiers
 
-Với hệ thống nhạy cảm, có thể bố trí:
+For sensitive systems, arrange:
 
-- Chủ tài sản xác nhận nhu cầu truy cập và thời điểm thay đổi.
-- Nhóm PAM quản lý khóa, chính sách cấp quyền và bằng chứng vault.
-- Nhóm hệ thống cập nhật nguồn tin cậy trên host.
-- Chủ workload kiểm tra hành vi ứng dụng.
-- Người xác nhận nghiệm thu đối chiếu bằng chứng và các ngoại lệ còn lại.
+- Asset owner confirms access need and change timing.
+- PAM team manages keys, authorization policies, and vault evidence.
+- Systems team updates trust sources on hosts.
+- Workload owner checks application behavior.
+- Acceptance verifier reconciles evidence and remaining exceptions.
 
-PAM không nên biến một tài khoản kỹ thuật dùng chung thành một danh tính không thể quy trách nhiệm. Nếu nhiều người dùng chung tài khoản đích, hệ thống phải liên kết từng lần truy cập với danh tính cá nhân và yêu cầu đã được phê duyệt.
+PAM must not turn a shared technical account into an unattributable identity. If multiple people share a target account, the system must link each access instance to an individual identity and an approved request.
 
-## 7. Thực hiện theo các cổng kiểm tra
+## 7. Execute by Verification Gates
 
-### 7.1. Cổng 1 — Chuẩn hóa và tiếp nhận khóa
+### 7.1. Gate 1 — Standardize and Ingest Keys
 
-Nếu nhập khóa hiện hữu:
+If importing an existing key:
 
-- Xác minh đúng cặp khóa bằng metadata và fingerprint public key.
-- Chọn kênh nhập được phê duyệt, có kiểm soát truy cập và bảo vệ dữ liệu truyền.
-- Xử lý passphrase qua kênh bí mật riêng nếu quy trình cần.
-- Xác định các bản sao đang có, chủ sở hữu và kế hoạch loại bỏ.
-- Kiểm tra PAM có thể thực hiện thao tác sử dụng khóa theo mô hình đích.
+- Verify the exact key pair via metadata and public key fingerprint.
+- Choose an approved import channel with access control and transport protection.
+- Handle passphrases via a separate secret channel if required by the workflow.
+- Identify existing copies, owners, and removal plans.
+- Verify PAM can execute key operations per the target model.
 
-Nếu tạo khóa mới:
+If generating a new key:
 
-- Tạo trong môi trường và cơ chế sinh khóa được phê duyệt.
-- Chọn loại khóa, kích thước, khả năng xuất và chính sách bảo vệ theo quy định của tổ chức.
-- Gắn khóa với danh tính, mục đích, môi trường và chu kỳ luân chuyển.
-- Chỉ phân phối public key tới nguồn cấp quyền.
-- Không ghi private key vào ticket, dòng lệnh, biến đầu ra CI hay log chẩn đoán.
+- Generate in an approved environment and key-generation mechanism.
+- Select key type, size, exportability, and protection policy per organizational rules.
+- Bind the key to identity, purpose, environment, and rotation cycle.
+- Distribute only the public key to authorization sources.
+- Do not log private keys into tickets, command lines, CI output variables, or diagnostic logs.
 
-Một cơ chế ký không cho xuất private key có thể giảm phạm vi phân phối, nhưng phải kiểm tra tích hợp thực tế có hỗ trợ nó không. Không tuyên bố khóa “không thể xuất” nếu pipeline vẫn tải private key về file tạm.
+A signing mechanism that forbids exporting the private key can reduce distribution scope, but real integrations must be checked to see if they support it. Do not claim a key is "non-exportable" if the pipeline still downloads the private key to a temporary file.
 
-### 7.2. Cổng 2 — Cài public key hoặc cấu hình trust mới
+### 7.2. Gate 2 — Install New Public Key or Trust Configuration
 
-Cập nhật đúng nguồn được xác định trong kiểm kê. Nếu cần khoảng chồng lấn, cho phép khóa cũ và mới cùng tồn tại trong một khoảng đã có chủ sở hữu, hạn kết thúc và cơ chế theo dõi.
+Update the exact sources identified in inventory. If an overlap window is needed, allow old and new keys to coexist for an interval with an owner, end deadline, and tracking mechanism.
 
-Khoảng chồng lấn phục vụ chuyển đổi, không phải trạng thái đích. Ghi nhận rõ máy nào đã cài khóa mới và máy nào còn chờ, tránh tình trạng một file báo “đã migrate” trong khi một phần tài sản vẫn chỉ nhận khóa cũ.
+An overlap window serves transition, not target state. Explicitly record which machines have the new key installed and which are still pending, avoiding a state where one file reports "migrated" while part of the assets still accepts only the old key.
 
-Khi sửa nguồn cấp quyền:
+When editing authorization sources:
 
-- Giữ nguyên quyền sở hữu và quyền truy cập file/thư mục cần thiết.
-- Không thay cả file bằng một danh sách thiếu các khóa hợp lệ khác.
-- Dùng cơ chế cập nhật phù hợp với nguồn cấu hình để tránh ghi dở.
-- Kiểm tra agent quản lý cấu hình không khôi phục bản cũ.
-- Nếu thay cấu hình SSH server, xác minh cấu hình theo quy trình của môi trường trước khi áp dụng.
+- Preserve required file/directory ownership and permissions.
+- Do not overwrite the entire file with a list missing other valid keys.
+- Use update mechanisms suited to the config source to avoid partial writes.
+- Verify configuration management agents do not restore the old copy.
+- If changing SSH server config, validate config per environment procedure before applying.
 
-Đổi public key trong `authorized_keys` và đổi cấu hình daemon SSH là hai loại thay đổi khác nhau. Không khởi động lại dịch vụ một cách máy móc chỉ để thêm một public key; phải theo cách nguồn cấp quyền được hệ thống thực sự đọc.
+Changing a public key in `authorized_keys` and changing SSH daemon configuration are two different types of changes. Do not mechanically restart the service just to add a public key; follow how the system actually reads the authorization source.
 
-### 7.3. Cổng 3 — Chuyển client hoặc workload
+### 7.3. Gate 3 — Switch Clients or Workloads
 
-Cập nhật cấu hình client để dùng tham chiếu khóa hoặc cơ chế broker mới. Đồng thời kiểm tra:
+Update client configuration to use the new key reference or broker mechanism. At the same time verify:
 
-- Đúng endpoint, tài khoản, bastion và nguồn mạng.
-- Runner hoặc người dùng có quyền yêu cầu credential mới.
-- Workflow nhận được đúng credential cho đúng môi trường.
-- Không còn fallback tự động sang khóa cũ hoặc mật khẩu ngoài kế hoạch.
-- Không ghi secret ra đầu ra khi kiểm tra lỗi.
-- Job không tiếp tục dùng secret được cache từ một lần chạy trước.
+- Exact endpoint, account, bastion, and network source.
+- Runner or user has permission to request the new credential.
+- Workflow receives the right credential for the right environment.
+- No automatic fallback remains to the old key or unplanned passwords.
+- Secrets are not logged during failure checks.
+- Jobs do not continue using cached secrets from a prior run.
 
-Nếu PAM chỉ cung cấp private key cho runner, việc runner đã gọi được API của PAM chưa chứng minh SSH thành công. Nếu broker kết nối thay client, cần kiểm tra cả xác thực client vào broker và kết nối broker tới host đích.
+If PAM only supplies the private key to a runner, the runner calling the PAM API does not prove SSH succeeded. If a broker connects on the client's behalf, verify both client-to-broker authentication and broker-to-target-host connectivity.
 
-### 7.4. Cổng 4 — Kiểm tra bằng kết nối mới, có cô lập phương thức xác thực
+### 7.4. Gate 4 — Test with Fresh Connections and Isolated Authentication Methods
 
-Một kết nối SSH đã có sẵn có thể được tái sử dụng qua connection multiplexing. SSH agent hoặc cấu hình client cũng có thể cung cấp một khóa khác. Vì thế, “lệnh vừa chạy thành công” chưa chắc chứng minh khóa mới đã được dùng.
+An existing SSH connection can be reused via connection multiplexing. An SSH agent or client config can also offer a different key. Therefore, "the command just succeeded" does not prove the new key was used.
 
-Ví dụ kiểm tra cho mô hình có private key file trên một client thử nghiệm được phê duyệt:
+Test example for a private-key-file model on an approved test client:
 
 ```bash
 ssh -F /dev/null \
@@ -303,208 +303,208 @@ ssh -F /dev/null \
   release@app-01.example.invalid 'id -un'
 ```
 
-Lệnh chỉ minh họa một phiên kiểm tra. Host dùng tên miền ví dụ, file host trust phải được kiểm chứng trước, và private key file chỉ tồn tại nếu mô hình được phê duyệt cho phép. Cần điều chỉnh tương thích với SSH client đang triển khai. Nếu môi trường yêu cầu bastion hoặc cấu hình đặc thù, phải khai báo đường đi tương ứng; không dùng `-F /dev/null` rồi vô tình kiểm tra một tuyến khác với tuyến production.
+This command only illustrates a test session. The host uses an example domain name, the host trust file must be verified beforehand, and the private key file exists only if allowed by the approved model. Adjust for compatibility with the deployed SSH client. If the environment requires a bastion or specific settings, declare the corresponding route; do not use `-F /dev/null` and accidentally test a route different from production.
 
-Ở mô hình broker, agent chuyên dụng hoặc chứng thư, thiết kế phép thử tương đương với phương thức được hỗ trợ. Không xuất private key chỉ để chạy lệnh mẫu này.
+In broker, dedicated-agent, or certificate models, design an equivalent test using supported methods. Do not export a private key just to run this sample command.
 
-`id -un` kiểm tra tài khoản thực thi, chưa kiểm tra đủ quyền nghiệp vụ. Sau phép thử xác thực, phải chạy workflow nghiệp vụ đã được phê duyệt trên phạm vi phù hợp. Đối chiếu thời điểm và định danh khóa trong log xác thực phía đích hoặc bằng chứng của broker để chứng minh không có đường fallback.
+`id -un` checks the execution account, not full business privileges. After the authentication test, run the approved business workflow within appropriate scope. Reconcile timestamps and key identifiers in target authentication logs or broker evidence to prove no fallback path was taken.
 
-### 7.5. Cổng 5 — Thu hồi khóa cũ trên toàn bộ nguồn
+### 7.5. Gate 5 — Revoke Old Key Across All Sources
 
-Chỉ thu hồi sau khi kiểm tra mới đạt yêu cầu và nhóm phụ thuộc đã được đối chiếu. Việc thu hồi phải bao gồm:
+Revoke only after new tests pass and dependency groups are reconciled. Revocation must include:
 
-1. Xóa hoặc vô hiệu hóa public key cũ tại mọi nguồn đang cấp quyền thuộc phạm vi.
-2. Cập nhật nguồn quản lý cấu hình, bootstrap và image liên quan để khóa không quay lại.
-3. Đóng quyền checkout hoặc dùng khóa cũ trong PAM và các kho bí mật liên quan.
-4. Thu hồi bản cấp phát tại runner, máy quản trị và agent đang giữ khóa.
-5. Xử lý backup và bản lưu theo chính sách, đồng thời bảo đảm phục hồi không tái cấp quyền cũ.
-6. Kiểm tra kết nối mới bằng khóa cũ bị từ chối tại từng quan hệ đã di chuyển.
+1. Removing or disabling the old public key at every in-scope authorization source.
+2. Updating configuration management sources, bootstrap scripts, and related images so the key does not return.
+3. Closing checkout or usage rights for the old key in PAM and related secret stores.
+4. Revoking distributions on runners, jump hosts, and agents holding the key.
+5. Handling backups and archives per policy, ensuring restores do not re-grant old privileges.
+6. Verifying new connections with the old key are rejected across every migrated relationship.
 
-Việc xóa public key cũ trên một host không tự động vô hiệu hóa private key trên các host khác. Xóa private key khỏi một runner cũng không thu hồi quyền của những bản sao còn ở nơi khác.
+Removing an old public key on one host does not automatically invalidate the private key on other hosts. Deleting a private key from one runner also does not revoke privileges of copies sitting elsewhere.
 
-Nếu đang dùng chứng thư, cần kiểm tra đúng cơ chế thu hồi mà server thực sự áp dụng, ví dụ danh sách thu hồi được hỗ trợ và cách phân phối. Không giả định một thay đổi trạng thái trong PAM tức thì vô hiệu hóa chứng thư đang còn hiệu lực trên mọi host.
+If using certificates, check the exact revocation mechanism the server actually enforces, such as supported revocation lists and distribution methods. Do not assume a status change in PAM instantly invalidates still-valid certificates on every host.
 
-### 7.6. Cổng 6 — Xử lý phiên đang hoạt động
+### 7.6. Gate 6 — Handle Active Sessions
 
-Thu hồi quyền xác thực thường chỉ chặn các lần xác thực mới. Phiên đã mở, kết nối điều khiển đang được tái sử dụng và tác vụ đã chạy cần được đánh giá riêng.
+Revoking authentication privileges typically only blocks new authentication attempts. Open sessions, reused control connections, and already-running tasks must be evaluated separately.
 
-Kế hoạch phải xác định:
+The plan must determine:
 
-- Có cần kết thúc phiên cũ không.
-- Ai có quyền kết thúc và ảnh hưởng nghiệp vụ là gì.
-- Có tiến trình nền hoặc tác vụ đặc quyền còn chạy không.
-- Có kết nối được multiplex qua phiên cũ không.
-- Sau khi xử lý phiên, các phép thử có thực sự tạo xác thực mới không.
+- Whether old sessions must be terminated.
+- Who has authority to terminate them and what the business impact is.
+- Whether background processes or privileged tasks are still running.
+- Whether connections are multiplexed over an old session.
+- After handling sessions, whether tests genuinely create fresh authentications.
 
-Không tuyên bố khóa cũ đã bị vô hiệu hóa hoàn toàn chỉ dựa trên một lần đăng nhập mới thất bại.
+Do not claim the old key is completely disabled based solely on one failed new login attempt.
 
-## 8. Kiểm thử migration có đủ chiều rộng
+## 8. Test Migration with Sufficient Breadth
 
-Dùng một ma trận gồm cả điều kiện được phép và bị từ chối. Các phép thử phủ định chỉ thực hiện trong phạm vi được ủy quyền, với số lần giới hạn phù hợp để tránh gây khóa tài khoản hoặc nhiễu giám sát.
+Use a matrix covering both permitted and denied conditions. Negative tests run only within authorized scope, with bounded attempts to avoid account lockouts or monitoring noise.
 
-| Phép thử | Kết quả kỳ vọng | Bằng chứng cần có |
+| Test | Expected Result | Required Evidence |
 |---|---|---|
-| Khóa mới, đúng workload và đúng host | Xác thực mới thành công | Tài khoản, host, thời điểm và dấu định danh khóa tương ứng |
-| Workflow được phê duyệt | Chức năng cần thiết chạy đúng | Kết quả job, mã thay đổi và đối chiếu quyền |
-| Khóa cũ sau thu hồi | Xác thực mới bị từ chối | Nguồn tin cậy đã cập nhật và log từ chối |
-| Nguồn mạng ngoài điều kiện cho phép | Truy cập bị chặn theo chính sách | Kết quả từ điểm kiểm thử đã được ủy quyền |
-| Workload khác xin dùng khóa | Bị từ chối ở lớp PAM | Danh tính yêu cầu và quyết định chính sách |
-| Hết thời gian được cấp quyền | Yêu cầu hoặc xác thực mới bị từ chối như thiết kế | Thời hạn và bằng chứng thực thi ở đúng lớp |
-| Lệnh hoặc forwarding ngoài phạm vi | Bị từ chối nếu mô hình đích có giới hạn đó | Sự kiện và kết quả kiểm tra giới hạn |
-| Cấu hình được áp dụng lại | Khóa cũ không xuất hiện trở lại | Kết quả đối chiếu nguồn khai báo và runtime |
-| Phục hồi cấu hình được diễn tập | Không tái cấp khóa cũ ngoài kế hoạch | Biên bản diễn tập và nguồn cấu hình sau phục hồi |
+| New key, right workload, right host | Fresh authentication succeeds | Corresponding account, host, timestamp, and key identifier |
+| Approved workflow | Required functions run properly | Job result, change ID, and privilege reconciliation |
+| Old key post-revocation | New authentication rejected | Updated trust source and denial log |
+| Unpermitted network source | Access blocked per policy | Result from authorized test point |
+| Different workload requests key | Denied at PAM layer | Requesting identity and policy decision |
+| Authorization duration expires | New request or authentication denied as designed | Expiration and enforcement evidence at right layer |
+| Out-of-scope command or forwarding | Denied if target model enforces that limit | Events and limit-check results |
+| Configuration re-applied | Old key does not reappear | Reconciliation between declarative source and runtime |
+| Configuration recovery rehearsed | Does not re-grant old key outside plan | Drill record and post-recovery config source |
 
-Bài kiểm tra hết thời gian cần chỉ rõ đang thử TTL của credential, thời hạn chứng thư, quyền checkout hay thời hạn phiên. Các giới hạn này không đồng nghĩa với nhau.
+Expiration tests must specify whether they are testing credential TTL, certificate validity, checkout entitlement, or session timeout. These limits are not synonymous.
 
-Nếu PAM chỉ ghi nhận việc lấy khóa mà kết nối SSH đi trực tiếp từ runner đến host, sự kiện checkout không thay thế log xác thực hay ghi nhận phiên phía đích. Cũng không mặc định có session recording cho các kết nối không đi qua thành phần có khả năng ghi phiên.
+If PAM only logs key retrieval while the SSH connection goes directly from runner to host, checkout events do not substitute for target authentication logs or session recording. Also do not assume session recording exists for connections not passing through a recording-capable component.
 
-## 9. Cutover và rollback qua một ví dụ
+## 9. Cutover and Rollback Through an Example
 
-### 9.1. Lộ trình cutover của deploy-agent
+### 9.1. Cutover Path for deploy-agent
 
-Giả sử kiểm kê cho thấy cùng public key cũ được cấp cho `release` trên `app-01`, `app-02`, `app-03`; runner chính và runner dự phòng đều sử dụng nó.
+Suppose inventory shows the same old public key is granted to `release` on `app-01`, `app-02`, and `app-03`; both primary and standby runners use it.
 
-Lộ trình có thể là:
+A path could be:
 
-1. Tạo khóa mới, cấu hình quyền workload và xác nhận đường phục hồi.
-2. Cài public key mới lên cả ba máy qua nguồn quản lý cấu hình.
-3. Chuyển runner thử nghiệm, xác nhận kết nối mới và workflow triển khai.
-4. Chuyển runner chính và dự phòng; kiểm tra cả hai.
-5. Chạy các job theo chu kỳ cần thiết hoặc kiểm tra có kiểm soát để bao phủ job ít chạy.
-6. Thu hồi khóa cũ ở ba máy và các nguồn sinh cấu hình.
-7. Kiểm tra khóa cũ không mở kết nối mới, xử lý phiên cũ theo quyết định.
-8. Dọn các bản private key cũ và chốt bằng chứng.
+1. Generate new key, configure workload privileges, and confirm recovery path.
+2. Install new public key on all three hosts via configuration management source.
+3. Switch a test runner, confirm fresh connection and deployment workflow.
+4. Switch primary and standby runners; verify both.
+5. Run periodic jobs or controlled checks to cover infrequently run jobs.
+6. Revoke old key on all three hosts and config-generation sources.
+7. Verify old key cannot open new connections; handle old sessions per decision.
+8. Clean up old private key copies and finalize evidence.
 
-Nếu runner chính đã chuyển nhưng runner dự phòng chưa chuyển, chưa thể thu hồi khóa cũ rồi tuyên bố dự phòng vẫn hoạt động. Ngược lại, giữ khóa cũ vô thời hạn chỉ để dự phòng sẽ làm migration không đạt mục tiêu thu hồi.
+If the primary runner has switched but the standby runner has not, the old key cannot yet be revoked while claiming standby still works. Conversely, keeping the old key indefinitely just for standby prevents migration from meeting revocation objectives.
 
-Không đặt một khoảng quan sát cố định cho mọi workload. Một job chạy hằng ngày và một job chỉ chạy cuối kỳ cần cách chứng minh khác nhau; phải có chủ sở hữu xác nhận đủ độ bao phủ.
+Do not set one fixed observation window for every workload. A daily job and a period-end job require different proof; an owner must confirm sufficient coverage.
 
-### 9.2. Điều kiện rollback phải đo được
+### 9.2. Rollback Conditions Must Be Measurable
 
-Ví dụ điều kiện rollback:
+Example rollback conditions:
 
-- Workload không lấy hoặc sử dụng được credential mới trong thời gian cho phép.
-- Một host trong phạm vi không xác thực được theo mô hình mới.
-- Workflow nghiệp vụ thất bại do khác biệt quyền đã được xác minh.
-- Bằng chứng danh tính hoặc audit bị thiếu ở một cổng bắt buộc.
-- Đường truy cập thay đổi làm mất điều kiện vận hành đã được phê duyệt.
+- Workload cannot fetch or use new credential within allowed time.
+- Any in-scope host cannot authenticate under the new model.
+- Business workflow fails due to verified privilege differences.
+- Identity or audit evidence is missing at a mandatory gate.
+- Access-path changes break approved operational conditions.
 
-Khi lỗi xuất hiện, trước hết xác định lớp lỗi: cấp quyền tại PAM, định tuyến, host trust, xác thực user key, quyền tài khoản hay hành vi nghiệp vụ. Không nới tất cả quyền hoặc tắt kiểm tra bảo mật để tìm cách cho job chạy.
+When a failure appears, first identify the fault layer: PAM authorization, routing, host trust, user key auth, account privileges, or business behavior. Do not loosen all permissions or disable security checks just to make the job run.
 
-Rollback có thể chỉ chuyển một nhóm máy hoặc một workload về trạng thái trước đó, thay vì đảo toàn bộ đợt migration. Phạm vi rollback phải được ghi rõ để tránh một nhóm tiếp tục dùng khóa mới trong khi báo cáo lại coi mọi hệ thống đã quay về khóa cũ.
+Rollback may revert only one host group or one workload to its prior state rather than reversing the entire migration wave. Rollback scope must be explicitly documented to prevent one group from continuing on the new key while reports claim everything reverted to the old key.
 
-### 9.3. Rollback cũng là một thay đổi có kiểm soát
+### 9.3. Rollback Is Also a Controlled Change
 
-Nếu cần phục hồi quyền của khóa cũ, phải có quyết định, phạm vi và hạn kết thúc. Kiểm tra lại quyền thật sự sau phục hồi, ghi dấu thời gian và giữ trạng thái bài migration là chưa hoàn tất.
+If restoring old key privileges is necessary, there must be a decision, scope, and end deadline. Re-verify actual privileges after recovery, record timestamps, and keep the migration item's status as incomplete.
 
-Không khôi phục nguyên một file `authorized_keys` cũ lên nhiều máy nếu sau snapshot có những thay đổi hợp lệ khác. Cần phục hồi đúng entry hoặc đúng phiên bản cấu hình được xác định, bảo toàn các thay đổi ngoài phạm vi.
+Do not restore an entire old `authorized_keys` file across multiple machines if other valid changes occurred after the snapshot. Restore only the specific entry or identified configuration version, preserving out-of-scope changes.
 
-Sau khi khắc phục nguyên nhân, tạo kế hoạch cutover lại. Không xóa log hoặc sửa bằng chứng của lần thử trước để báo cáo chỉ còn kết quả thành công.
+After fixing the root cause, create a new cutover plan. Do not delete logs or alter prior attempt evidence so reports show only successful outcomes.
 
-## 10. Bằng chứng và điều kiện nghiệm thu
+## 10. Evidence and Acceptance Conditions
 
-Một gói bằng chứng hữu ích gồm:
+A useful evidence package includes:
 
-- Danh sách quan hệ truy cập và chủ sở hữu đã xác nhận.
-- Fingerprint cũ/mới hoặc định danh chứng thư phù hợp, không có private key.
-- Tham chiếu phê duyệt và cấu hình chính sách PAM.
-- Nguồn cấp quyền trước/sau theo phạm vi, với dữ liệu nhạy cảm được xử lý phù hợp.
-- Kết quả kiểm thử xác thực mới, nghiệp vụ và từ chối khóa cũ.
-- Bằng chứng xử lý runner dự phòng, job ít chạy và nguồn quản lý cấu hình.
-- Quyết định về phiên còn mở và kết quả thực hiện.
-- Kết quả cleanup credential, ngoại lệ tồn tại và thời hạn xử lý.
+- Confirmed list of access relationships and owners.
+- Old/new fingerprints or appropriate certificate identifiers, without private keys.
+- Approval references and PAM policy configurations.
+- Before/after in-scope authorization sources, with sensitive data appropriately redacted.
+- Test results for fresh authentication, business functions, and old-key rejection.
+- Evidence of handling standby runners, infrequent jobs, and configuration management sources.
+- Decisions on open sessions and execution results.
+- Credential cleanup results, active exceptions, and remediation deadlines.
 
-Đồng bộ thời gian giữa các nguồn log cần đủ để liên kết sự kiện. Một chuỗi bằng chứng nên nối được:
+Time synchronization across log sources must suffice to link events. An evidence chain should connect:
 
 ```text
-Yêu cầu/Job → Danh tính đã xác thực → Quyết định cấp quyền PAM
-            → Khóa/chứng thư được sử dụng → Host/tài khoản đích
-            → Phiên hoặc lần xác thực → Kết quả nghiệp vụ
+Request/Job -> Authenticated identity -> PAM authorization decision
+            -> Key/certificate used -> Target host/account
+            -> Session or authentication event -> Business outcome
 ```
 
-Chỉ đánh dấu một quan hệ truy cập đã hoàn tất khi tất cả điều kiện liên quan đạt yêu cầu:
+Mark an access relationship complete only when all relevant conditions pass:
 
-1. Chủ sở hữu và mục đích sử dụng đã được xác nhận.
-2. Mô hình mới hoạt động cho đầy đủ client và host trong phạm vi.
-3. Quyền thực tế không rộng hơn phạm vi đã được phê duyệt.
-4. Khóa cũ bị từ chối cho xác thực mới ở toàn bộ nguồn thuộc phạm vi.
-5. Các bản private key và phiên cũ đã được xử lý theo kế hoạch.
-6. Nguồn sinh cấu hình và quy trình phục hồi không tái tạo quyền cũ ngoài kiểm soát.
-7. Có bằng chứng kiểm thử, luân chuyển và người chịu trách nhiệm vận hành tiếp theo.
+1. Owner and usage purpose are confirmed.
+2. New model works for all in-scope clients and hosts.
+3. Actual privileges are no broader than approved scope.
+4. Old key is rejected for new authentication at all in-scope sources.
+5. Old private key copies and sessions are handled per plan.
+6. Config generation sources and recovery procedures do not recreate old privileges uncontrolled.
+7. Testing, rotation evidence, and ongoing operations owner are in place.
 
-Nếu một tài sản chưa thể thu hồi khóa cũ, ghi nó là ngoại lệ có chủ sở hữu và thời hạn. Không gộp ngoại lệ vào trạng thái “đã hoàn tất toàn bộ”.
+If an asset cannot yet revoke the old key, record it as an exception with owner and deadline. Do not lump exceptions into "fully completed."
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-### 11.1. Nhập vào vault nhưng không xử lý bản sao
+### 11.1. Importing into Vault Without Handling Copies
 
-**Biểu hiện:** khóa mới xuất hiện trong PAM nhưng private key cũ vẫn nằm trên nhiều laptop và runner.
+**Symptom:** new key appears in PAM, yet old private keys remain on many laptops and runners.
 
-**Hệ quả:** việc dùng khóa ngoài PAM có thể tiếp tục mà không qua phê duyệt hoặc quy trách nhiệm.
+**Consequence:** key usage outside PAM can continue without approval or attribution.
 
-**Cách xử lý:** kiểm kê nơi sử dụng, thay cặp khóa khi cần, thu hồi public key cũ và xử lý bản sao theo quy trình. Không lấy thao tác import làm bằng chứng hoàn tất.
+**Resolution:** inventory usage locations, replace key pairs when needed, revoke old public keys, and handle copies per procedure. Do not use the import operation as completion evidence.
 
-### 11.2. Thử thành công nhờ agent hoặc kết nối cũ
+### 11.2. Passing Tests via Agent or Existing Connections
 
-**Biểu hiện:** test qua ngay nhưng log không xác nhận dấu định danh của khóa mới.
+**Symptom:** test passes immediately, yet logs do not confirm the new key's identifier.
 
-**Hệ quả:** cutover thật có thể thất bại khi client sạch chạy lần đầu.
+**Consequence:** real cutover may fail when a clean client runs for the first time.
 
-**Cách xử lý:** dùng kết nối mới, kiểm soát tập identity mà client được phép thử, tách connection multiplexing và đối chiếu log phía đích.
+**Resolution:** use fresh connections, restrict the identity set the client may offer, disable connection multiplexing, and reconcile target-side logs.
 
-### 11.3. Bỏ mất option hạn chế khi thay public key
+### 11.3. Dropping Restriction Options When Replacing Public Keys
 
-**Biểu hiện:** entry mới chỉ có public key, không còn điều kiện nguồn mạng hoặc lệnh cưỡng bức của entry cũ.
+**Symptom:** new entry contains only the public key, missing network source conditions or forced commands from the old entry.
 
-**Hệ quả:** migration làm mở rộng quyền truy cập.
+**Consequence:** migration expands access privileges.
 
-**Cách xử lý:** kiểm tra cả khóa lẫn điều kiện cấp quyền, kiểm thử phủ định và quyền hệ điều hành.
+**Resolution:** check both key and authorization conditions, run negative tests, and check OS privileges.
 
-### 11.4. Xóa khóa ở runtime nhưng cấu hình tự cài lại
+### 11.4. Deleting Key at Runtime While Config Automation Reinstalls It
 
-**Biểu hiện:** khóa cũ bị từ chối sau cutover, rồi được chấp nhận trở lại sau một đợt cấu hình.
+**Symptom:** old key is rejected post-cutover, then accepted again after a configuration run.
 
-**Hệ quả:** quyền đã thu hồi quay lại mà nhóm vận hành không nhận ra.
+**Consequence:** revoked privileges return without operations noticing.
 
-**Cách xử lý:** cập nhật nguồn khai báo, image và bootstrap; kiểm tra sau một chu kỳ áp dụng lại hoặc diễn tập phục hồi phù hợp.
+**Resolution:** update declarative sources, images, and bootstrap scripts; check after a re-application cycle or appropriate recovery drill.
 
-### 11.5. Bật fallback để che lỗi
+### 11.5. Enabling Fallbacks to Mask Failures
 
-**Biểu hiện:** job chuyển sang khóa mới nhưng khi thất bại tự dùng mật khẩu hoặc một khóa quản trị chung.
+**Symptom:** job switches to new key, but on failure falls back to a password or shared admin key.
 
-**Hệ quả:** kết quả job không còn chứng minh mô hình PAM mới hoạt động.
+**Consequence:** job success no longer proves the new PAM model works.
 
-**Cách xử lý:** xác định rõ fallback nào được phép, kiểm thử độc lập từng đường và ghi nhận đường thực tế đã sử dụng. Fallback tạm thời phải có chủ sở hữu và hạn đóng.
+**Resolution:** explicitly define permitted fallbacks, test each path independently, and log the actual path used. Temporary fallbacks must have an owner and closing deadline.
 
-### 11.6. Nhầm thu hồi khóa với kết thúc phiên
+### 11.6. Confusing Key Revocation with Session Termination
 
-**Biểu hiện:** public key đã bị xóa nhưng một kết nối vẫn thực hiện lệnh.
+**Symptom:** public key removed, yet an existing connection continues executing commands.
 
-**Hệ quả:** báo cáo thu hồi không phản ánh quyền truy cập đang còn tồn tại.
+**Consequence:** revocation reports do not reflect still-existing access privileges.
 
-**Cách xử lý:** đánh giá phiên, connection multiplexing và tiến trình nền; kết thúc theo thẩm quyền và tác động nghiệp vụ đã được duyệt.
+**Resolution:** evaluate sessions, connection multiplexing, and background processes; terminate under approved authority and business impact.
 
-## 12. Bài thực hành theo tình huống
+## 12. Scenario-Based Practice Exercise
 
-Một tổ chức có hai runner, bốn máy ứng dụng và một máy dự phòng chưa bật thường xuyên. Tất cả đang dùng một public key cho tài khoản `release`. Public key được sinh vào cấu hình máy bởi công cụ quản lý cấu hình. Một job triển khai hằng ngày chạy trên runner chính; job kiểm tra phục hồi chạy theo lịch ít hơn.
+An organization has two runners, four application hosts, and one standby host not frequently powered on. All use one public key for the `release` account. The public key is generated into host configurations by a configuration management tool. A daily deployment job runs on the primary runner; a recovery check job runs less frequently.
 
-Hãy lập kế hoạch migration với các đầu ra:
+Create a migration plan with the following deliverables:
 
-1. Bảng quan hệ client–host–tài khoản, có chủ sở hữu cho cả máy dự phòng.
-2. Lựa chọn mô hình quản lý private key và cách workload được phép sử dụng.
-3. Danh sách điều kiện quyền phải bảo toàn, gồm quyền lệnh và forwarding.
-4. Trình tự cài khóa mới, chuyển hai runner, kiểm tra máy dự phòng và đóng khoảng chồng lấn.
-5. Ma trận test chứng minh khóa mới hoạt động và khóa cũ bị từ chối bằng xác thực mới.
-6. Phương án phục hồi nếu công cụ quản lý cấu hình cài lại khóa cũ.
-7. Gói bằng chứng không chứa secret và tiêu chí xác nhận hoàn tất.
+1. Client–host–account relationship table, including an owner for the standby host.
+2. Choice of private-key management model and how workloads are permitted to use it.
+3. List of privilege conditions to preserve, including command and forwarding restrictions.
+4. Sequence to install the new key, switch both runners, verify the standby host, and close the overlap window.
+5. Test matrix proving the new key works and the old key is rejected on fresh authentication.
+6. Recovery plan if the configuration management tool reinstalls the old key.
+7. Secret-free evidence package and completion verification criteria.
 
-Các câu hỏi cần tự giải thích:
+Questions to explain to yourself:
 
-- Vì sao chỉ kiểm tra runner chính chưa đủ?
-- Vì sao xóa file private key trên runner không thu hồi quyền trên server?
-- Vì sao khôi phục một image cũ có thể làm khóa cũ được chấp nhận trở lại?
-- Làm sao chứng minh một kết nối không dùng SSH agent hoặc phiên đã mở?
-- Khi nào cần kết thúc phiên cũ thay vì chỉ từ chối lần xác thực mới?
-- Nếu tổ chức chuyển sang chứng thư SSH, những điều kiện trust, principal và vòng đời nào cần bổ sung?
+- Why is testing only the primary runner insufficient?
+- Why does deleting the private key file on a runner not revoke privileges on the server?
+- Why can restoring an old image cause the old key to be accepted again?
+- How do you prove a connection did not use an SSH agent or an already-open session?
+- When must old sessions be terminated rather than only rejecting new authentication attempts?
+- If the organization transitions to SSH certificates, what trust, principal, and lifecycle conditions must be added?
 
-Một kế hoạch đạt yêu cầu phải chứng minh được toàn bộ quan hệ truy cập đã chuyển sang mô hình PAM đích, các giới hạn quyền được giữ đúng và quyền cũ đã được xử lý có bằng chứng. Việc sao chép một private key hoặc chạy thành công một lệnh SSH chỉ là một phần của quá trình đó.
+A satisfactory plan must prove all access relationships moved to the target PAM model, privilege limits are preserved properly, and legacy privileges are handled with evidence. Copying a private key or running one successful SSH command is only part of that process.

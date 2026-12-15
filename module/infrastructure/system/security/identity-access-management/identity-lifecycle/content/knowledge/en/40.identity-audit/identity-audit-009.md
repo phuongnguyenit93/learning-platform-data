@@ -1,138 +1,138 @@
-# Audit finding trong IAM: phát hiện kiểm toán, bằng chứng và khắc phục
+# Audit Findings in IAM: Discovery, Evidence, and Remediation
 
-> **Chương:** Identity audit  
-> **Bài:** Audit finding  
+> **Chapter:** Identity audit  
+> **Lesson:** Audit finding  
 > **Module:** SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE  
-> **Bối cảnh:** Quản lý vòng đời danh tính trong IAM theo **Joiner–Mover–Leaver**, từ xác minh, tạo tài khoản, cấp quyền, thay đổi vai trò đến rà soát và thu hồi. Phân tích liên quan **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và quyền truy cập tồn dư**.
+> **Context:** Identity lifecycle management in IAM following **Joiner–Mover–Leaver**, from verification, account creation, access provisioning, role changes, to review and revocation. Analysis spans **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and residual access**.
 
-## 1. Audit finding là gì?
+## 1. What Is an Audit Finding?
 
-Một công ty quy định tài khoản nhân viên phải bị vô hiệu tại các ứng dụng quan trọng trong thời hạn được phê duyệt sau khi người đó nghỉ việc. Khi kiểm tra một mẫu hồ sơ Leaver, auditor thấy ba tài khoản SaaS vẫn hoạt động sau thời điểm phải thu hồi, dù công cụ IAM đã ghi nhận lệnh gửi thành công. Auditor thu thập chính sách, dữ liệu HRIS, lịch sử connector và trạng thái tài khoản tại SaaS để xác định sai lệch, tác động và nguyên nhân.
+A company requires employee accounts at critical applications to be disabled within an approved timeframe after departure. While inspecting a sample of Leaver files, an auditor finds three SaaS accounts remain active past the revocation deadline, even though the IAM tool recorded commands as sent successfully. The auditor gathers policies, HRIS data, connector history, and target SaaS account statuses to determine discrepancies, impacts, and root causes.
 
-Kết quả có thể trở thành một **audit finding (phát hiện kiểm toán)**: kết luận được hỗ trợ bởi **tiêu chí kiểm soát, bằng chứng về thực tế và đánh giá rủi ro**, chỉ ra một sai lệch hoặc điểm yếu cần được quản lý, sửa chữa và theo dõi.
+The result can become an **audit finding**: a conclusion supported by **control criteria, factual evidence, and risk assessment**, identifying a discrepancy or weakness needing management, remediation, and tracking.
 
-**Trong Identity and Access Management (IAM), audit finding** là phát hiện về việc thiết kế hoặc vận hành kiểm soát danh tính/quyền truy cập **không đáp ứng tiêu chí đã xác định**, hoặc có điểm yếu khiến mục tiêu bảo mật, tuân thủ hay vận hành không đạt kỳ vọng.
+**In Identity and Access Management (IAM), an audit finding** is a determination that the design or operation of an identity/access control **fails to meet defined criteria**, or has a weakness preventing security, compliance, or operational objectives from meeting expectations.
 
-Audit finding không đơn thuần là cảnh báo SIEM, dòng log bất thường, một screenshot hoặc ý kiến chủ quan. Nó là **một nhận định có khả năng kiểm tra lại**: kiểm soát nào được mong đợi, tình trạng nào được quan sát, bằng chứng nào chứng minh, tác động là gì, nguyên nhân nào được xác định và ai phải giải quyết.
+An audit finding is not merely a SIEM alert, an anomalous log line, a screenshot, or subjective opinion. It is a **verifiable statement**: which control was expected, what condition was observed, what evidence proves it, what the impact is, what cause was identified, and who must resolve it.
 
-### 1.1. Ví dụ một câu finding đầy đủ
+### 1.1. Example of a Complete Finding Statement
 
-> Theo chính sách deprovisioning nội bộ, tài khoản của nhân viên Leaver thuộc nhóm ứng dụng quan trọng phải được thu hồi trong thời hạn được phê duyệt. Kiểm tra 40 hồ sơ Leaver trong kỳ cho thấy 5 hồ sơ còn quyền tại ít nhất một ứng dụng sau deadline; trong đó 2 hồ sơ có local SaaS role không được workflow SCIM xử lý. Bằng chứng HRIS và target readback hỗ trợ sai lệch; nguyên nhân sơ bộ là inventory thiếu local grants và thiếu đối soát trạng thái quyền thực tế. Rủi ro: quyền truy cập tồn dư có thể bị sử dụng sau khi quan hệ lao động kết thúc. Khuyến nghị: mở rộng inventory, bổ sung revoke/readback cho local grants và xác minh các hồ sơ đang tồn dư.
+> Under internal deprovisioning policy, Leaver accounts in critical applications must be revoked within the approved deadline. Inspecting 40 Leaver records during the period showed 5 records retained access in at least one application past the deadline; 2 of these held local SaaS roles unhandled by the SCIM workflow. HRIS evidence and target readback support the discrepancy; preliminary cause is an inventory missing local grants and lacking effective-access reconciliation. Risk: residual access could be used after employment ends. Recommendation: expand inventory, add revoke/readback for local grants, and verify remaining residual records.
 
-Con số trên **là tình huống minh họa**, không phải báo cáo kiểm toán của một tổ chức thật.
+The numbers above **are an illustrative scenario**, not an audit report of a real organization.
 
-### 1.2. Mục tiêu học tập
+### 1.2. Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-1. Phân biệt audit finding với observation, event, alert, incident và control deficiency.
-2. Viết finding theo **criteria–condition–cause–effect/risk**, có evidence và scope.
-3. Thu thập bằng chứng phù hợp từ HRIS, IdP, SCIM, SaaS, cloud IAM và access review.
-4. Đánh giá severity theo mức rủi ro, quyền đặc biệt và khả năng kiểm soát.
-5. Xác định root cause và viết corrective action plan có owner, deadline, tiêu chí hoàn tất.
-6. Quản lý exceptions, compensating controls và residual risk minh bạch.
-7. Re-test và chỉ đóng finding khi có bằng chứng khắc phục đủ phạm vi.
-8. Đo xu hướng finding, overdue, repeated findings và hiệu lực kiểm soát theo vòng đời IAM.
+1. Distinguish audit findings from observations, events, alerts, incidents, and control deficiencies.
+2. Write findings using **criteria–condition–cause–effect/risk**, with evidence and scope.
+3. Gather appropriate evidence from HRIS, IdP, SCIM, SaaS, cloud IAM, and access reviews.
+4. Assess severity based on risk level, elevated privileges, and controllability.
+5. Identify root causes and write corrective action plans with owners, deadlines, and acceptance criteria.
+6. Manage exceptions, compensating controls, and residual risk transparently.
+7. Re-test and close findings only with sufficient scoped remediation evidence.
+8. Measure finding trends, overdue items, repeat findings, and control effectiveness across the IAM lifecycle.
 
-## 2. Audit finding khác alert, observation và incident
+## 2. How Audit Findings Differ from Alerts, Observations, and Incidents
 
-Các khái niệm có liên quan nhưng không thể dùng thay nhau.
+These concepts are related yet not interchangeable.
 
-| Khái niệm | Ý nghĩa | Ví dụ IAM |
+| Concept | Meaning | IAM Example |
 |---|---|---|
-| **Log event** | Bản ghi một hành động hoặc thay đổi | SCIM PATCH group membership nhận HTTP 204 |
-| **Alert** | Tín hiệu cần xem xét theo rule | Một quyền privileged vẫn active sau cutoff |
-| **Observation** | Điều kiểm tra viên ghi nhận ban đầu | Có account chưa thấy bằng chứng revoke |
-| **Exception** | Trường hợp không đáp ứng rule hoặc được chấp thuận khác biệt | Giữ một account tạm thời theo phê duyệt |
-| **Control deficiency** | Khiếm khuyết trong thiết kế/vận hành kiểm soát | Không đối chiếu local grants khi Leaver |
-| **Audit finding** | Kết luận có tiêu chí, bằng chứng, mức độ và yêu cầu xử lý | 5/40 Leaver hồ sơ thu hồi quá hạn do thiếu inventory |
-| **Security incident** | Sự kiện làm tổn hại hoặc có khả năng tổn hại an ninh cần ứng phó | Tài khoản Leaver thực hiện export trái phép |
-| **Risk acceptance** | Quyết định quản trị chấp nhận rủi ro còn lại theo thẩm quyền | Chấp thuận ngoại lệ có thời hạn và biện pháp bù trừ |
-| **Corrective action** | Hành động giải quyết nguyên nhân/điểm yếu | Bổ sung connector, đối soát tự động, kiểm thử |
-| **Follow-up / retest** | Kiểm tra khắc phục đã có hiệu lực | Chạy Leaver test và target readback trên các hệ thống |
+| **Log event** | Record of an action or change | SCIM PATCH group membership receives HTTP 204 |
+| **Alert** | Signal needing review per rule | A privileged permission remains active post-cutoff |
+| **Observation** | Initial fact noted by an examiner | An account lacks visible revocation evidence |
+| **Exception** | Case failing a rule or granted approved variance | Temporarily keeping an account per approval |
+| **Control deficiency** | Flaw in control design or operation | Not reconciling local grants for Leavers |
+| **Audit finding** | Conclusion with criteria, evidence, severity, and required action | 5/40 Leaver records revoked late due to missing inventory |
+| **Security incident** | Event harming or threatening security requiring response | Leaver account performed unauthorized export |
+| **Risk acceptance** | Governance decision accepting remaining risk with authority | Approving time-bound exception with compensating controls |
+| **Corrective action** | Action resolving the cause/weakness | Adding connectors, auto-reconciliation, testing |
+| **Follow-up / retest** | Verifying remediation took effect | Running Leaver tests and target readbacks across systems |
 
-### 2.1. Alert chưa chắc là finding
+### 2.1. An Alert Is Not Automatically a Finding
 
-SIEM báo “privileged login sau 18:00” chỉ là tín hiệu; có thể là ca trực được phê duyệt. Muốn kết luận finding phải so với tiêu chí có hiệu lực, identity/role scope và bằng chứng. Không ghi “vi phạm” chỉ dựa trên dấu hiệu chưa xác minh.
+SIEM reporting "privileged login after 18:00" is just a signal; it could be an approved on-call shift. Concluding a finding requires comparing against active criteria, identity/role scope, and evidence. Never write "violation" solely from unverified signals.
 
-### 2.2. Finding không đồng nghĩa có attacker
+### 2.2. A Finding Does Not Mean an Attacker Exists
 
-Một lỗi cấp quyền quá rộng có thể chưa bị khai thác nhưng vẫn là finding đáng xử lý. Ngược lại, khi có bằng chứng truy cập trái phép, phải khởi động **incident response** tương ứng; không để quy trình kiểm toán chậm trễ xử lý sự cố đang diễn ra.
+An overly broad permission bug may remain unexploited yet still be a finding worth fixing. Conversely, when evidence shows unauthorized access, trigger **incident response** immediately; never let the audit process delay active incident handling.
 
-### 2.3. Observation có thể chuyển thành finding sau xác minh
+### 2.3. An Observation Can Become a Finding After Verification
 
-Ví dụ auditor thấy user.status=ACTIVE nhưng chưa biết account thuộc service account được phê duyệt hay nhân viên Leaver. Cần kiểm tra identity mapping, loại account và scope trước khi lập finding chính thức.
+For instance, an auditor sees `user.status=ACTIVE` without yet knowing if the account belongs to an approved service account or a Leaver employee. Check identity mapping, account type, and scope before drafting a formal finding.
 
-### 2.4. Risk acceptance không biến lỗi thành “không có finding”
+### 2.4. Risk Acceptance Does Not Make a Finding Disappear
 
-Một risk owner có thể chấp nhận ngoại lệ theo chính sách, nhưng lịch sử finding, bằng chứng, thời hạn và trách nhiệm phải được lưu. Không xóa finding khỏi báo cáo chỉ vì chưa thể sửa ngay.
+A risk owner may accept an exception per policy, yet finding history, evidence, expiration, and accountability must remain recorded. Never delete a finding from reports merely because it cannot be fixed right away.
 
-## 3. Bộ khung chuẩn để viết một Audit finding
+## 3. Standard Framework for Writing an Audit Finding
 
-Một finding IAM có thể theo cấu trúc **5C** hoặc biến thể tương tự:
+An IAM finding can follow the **5C** structure or a similar variant:
 
-| Thành phần | Câu hỏi cần trả lời | Nội dung minh họa |
+| Component | Question to Answer | Illustrative Content |
 |---|---|---|
-| **Criteria (tiêu chí)** | Điều gì phải đúng, và dựa trên nguồn nào? | Policy yêu cầu revoke Leaver trước deadline |
-| **Condition (thực trạng)** | Điều gì thực tế không đạt? | 5/40 account còn active quá hạn |
-| **Cause (nguyên nhân)** | Vì sao sai lệch xảy ra? | Connector không quản lý local roles |
-| **Consequence/Effect (tác động)** | Sai lệch gây hậu quả hoặc rủi ro gì? | Residual access sau Leaver |
-| **Corrective action (khắc phục)** | Cần làm gì, ai làm, khi nào và cách chứng minh? | Mở inventory, thu hồi grants, readback, test |
+| **Criteria** | What must be true, and based on which source? | Policy requires revoking Leavers before deadline |
+| **Condition** | What in reality failed to meet it? | 5/40 accounts remained active past deadline |
+| **Cause** | Why did the discrepancy occur? | Connector does not manage local roles |
+| **Consequence/Effect** | What consequence or risk does the gap pose? | Residual access after Leaver |
+| **Corrective action** | What must be done, by whom, when, and how proven? | Expand inventory, revoke grants, read back, test |
 
-Có thể bổ sung **scope, period, sample method, criteria version, severity, evidence references, control owner, management response, residual risk và verification plan**.
+Add **scope, period, sample method, criteria version, severity, evidence references, control owner, management response, residual risk, and verification plan**.
 
-### 3.1. Criteria phải là tiêu chí có thẩm quyền
+### 3.1. Criteria Must Be Authoritative
 
-Nguồn tiêu chí có thể là:
+Sources of criteria can include:
 
-- Chính sách IAM/JML, Access Control hoặc quy trình deprovision được phê duyệt.
-- Yêu cầu contract, regulatory hoặc compliance thực sự áp dụng cho tổ chức.
-- Security architecture/policy được công bố có version và effective date.
-- Cam kết SLA/SLO được quản trị, ví dụ thời hạn thu hồi privilege.
-- Yêu cầu hệ thống như SoD, least privilege, MFA, access recertification.
-- Internal control design được owner phê duyệt.
+- Approved IAM/JML, Access Control policies, or deprovisioning procedures.
+- Contractual, regulatory, or compliance obligations actually applicable to the organization.
+- Published security architectures/policies with versions and effective dates.
+- Governed SLA/SLO commitments, e.g., privilege revocation timeframes.
+- System requirements such as SoD, least privilege, MFA, access recertification.
+- Owner-approved internal control designs.
 
-**Không tự bịa một yêu cầu pháp lý hoặc mặc định mọi công ty phải thu hồi trong 24 giờ.** Nếu tổ chức chưa có chính sách xác định, finding có thể liên quan **thiếu tiêu chí/quy trình quản trị** thay vì gán vi phạm một SLA không tồn tại.
+**Never invent a legal requirement or assume every company must revoke within 24 hours.** If an organization lacks a defined policy, the finding may concern **missing governance criteria/processes** rather than alleging breach of a non-existent SLA.
 
-### 3.2. Condition cần dữ liệu kiểm chứng được
+### 3.2. Condition Needs Verifiable Data
 
-Không viết “nhiều tài khoản có vấn đề” nếu có thể xác định **bao nhiêu account trong mẫu nào, tại hệ thống nào, vượt ngưỡng bao lâu**. Kết luận cần phù hợp bằng chứng; nếu chỉ kiểm tra mẫu 40 trên quần thể 400, không suy 5 lỗi nghĩa là 50 lỗi cho toàn tổ chức mà thiếu phương pháp thống kê hợp lệ.
+Do not write "many accounts have problems" when you can state **how many accounts in which sample, in which system, past threshold by how long**. Conclusions must fit the evidence; if you only tested 40 out of 400, do not extrapolate 5 defects into 50 across the enterprise without valid statistical methodology.
 
-### 3.3. Cause không nên là suy đoán
+### 3.3. Cause Should Not Be Guesswork
 
-“Tại người dùng bất cẩn” thường không giải thích cơ chế. Cần tìm hiểu source mapping, approval design, SCIM capability, retry/race, owner assignment, configuration drift, risk acceptance và review process.
+"Because users are careless" rarely explains the mechanism. Examine source mappings, approval designs, SCIM capabilities, retries/races, owner assignments, configuration drift, risk acceptance, and review processes.
 
-Nếu chưa kiểm chứng được nguyên nhân, ghi **“nguyên nhân đang được xác minh”**, không gắn lời khẳng định thiếu chứng cứ. Có thể nêu contributing factors riêng.
+If a cause is not yet verified, record **"cause under verification"**, avoiding unsupported assertions. Contributing factors may be listed separately.
 
-### 3.4. Effect phân biệt thực tế và tiềm tàng
+### 3.4. Effect Separates Actual from Potential
 
-- **Observed impact:** đã có bằng chứng privileged action sau termination.
-- **Potential risk:** local role còn active có thể cho phép truy cập trái chính sách, nhưng chưa thấy misuse.
+- **Observed impact:** evidence shows privileged actions occurred post-termination.
+- **Potential risk:** active local role could permit unauthorized access, though no misuse was observed.
 
-Không viết “dữ liệu đã bị đánh cắp” chỉ vì có quyền tồn dư mà không có evidence exfiltration.
+Never write "data was stolen" solely from residual access without exfiltration evidence.
 
-### 3.5. Corrective action phải có thể xác minh
+### 3.5. Corrective Action Must Be Verifiable
 
-“Nhắc các đội tuân thủ tốt hơn” thường không đủ. Một plan tốt có:
+"Remind teams to comply better" is usually insufficient. A solid plan contains:
 
 - Scope: target connectors, user cohorts, grants.
-- Fix ngay: thu hồi những quyền tồn dư đã biết.
-- Fix gốc: bổ sung inventory, desired-state checks, reviewer ownership.
-- Owner và approver.
-- Due date/SLA và dependency.
+- Immediate fix: revoke known residual permissions.
+- Systemic fix: add inventory, desired-state checks, reviewer ownership.
+- Owner and approver.
+- Due date/SLA and dependencies.
 - Evidence requirements.
-- Retest methodology và acceptance criteria.
-- Biện pháp giảm rủi ro tạm thời đến khi fix.
+- Retest methodology and acceptance criteria.
+- Interim risk-mitigation measures until fixed.
 
-## 4. Quy trình tạo Finding từ kiểm tra thực tế
+## 4. Process for Creating a Finding from Practical Testing
 
 ~~~mermaid
 flowchart TD
     A[Audit Scope & Criteria] --> B[Collect Evidence]
     B --> C[Validate Source, Identity & Completeness]
     C --> D{Does condition depart from criteria?}
-    D -- Không --> E[Document Tested Control / No Finding]
-    D -- Có --> F[Draft Observation]
+    D -- No --> E[Document Tested Control / No Finding]
+    D -- Yes --> F[Draft Observation]
     F --> G[Confirm Facts with Control Owner]
     G --> H[Root Cause & Risk Assessment]
     H --> I[Formal Finding & Management Response]
@@ -140,104 +140,104 @@ flowchart TD
     J --> K[Implement & Preserve Evidence]
     K --> L[Independent Retest]
     L --> M{Criteria Met and Residual Risk addressed?}
-    M -- Chưa --> N[OPEN / PARTIAL / ESCALATED]
+    M -- No --> N[OPEN / PARTIAL / ESCALATED]
     N --> J
-    M -- Có --> O[VERIFIED_CLOSED]
+    M -- Yes --> O[VERIFIED_CLOSED]
 ~~~
 
-Quy trình có thể khác giữa internal audit, second-line compliance, external audit hoặc engineering control assessment. **Sự xác nhận của owner không thay thế chứng cứ độc lập** khi finding yêu cầu kiểm tra lại.
+Processes can vary among internal audits, second-line compliance, external audits, or engineering control assessments. **Owner confirmation does not replace independent evidence** when a finding requires re-verification.
 
-### 4.1. Xác định audit universe
+### 4.1. Defining the Audit Universe
 
-Trước khi chọn mẫu, phải biết quần thể:
+Before sampling, know the universe:
 
 - Workforce identities: employees, contractors, guests, partners.
 - Non-human identities: service principals, workloads, integrations, robots.
 - Targets: IdP, SaaS, source control, cloud, databases, PAM, legacy systems.
-- Grants: group-derived, direct roles, ACL, delegation, session/token paths.
+- Grants: group-derived, direct roles, ACLs, delegations, session/token paths.
 - Events: Joiner, Mover, Leaver, request/approval, recertification, exception.
-- Kỳ: event effectiveAt, policy version, target system version.
+- Period: event effectiveAt, policy version, target system version.
 
-Nếu audit universe thiếu direct grants và accounts local, finding “không có sai lệch” trên quần thể không đầy đủ cũng có thể gây hiểu nhầm.
+If the audit universe omits direct grants and local accounts, a "no discrepancies" finding on an incomplete universe is misleading.
 
-### 4.2. Chọn kiểm soát và expected behavior
+### 4.2. Selecting Controls and Expected Behavior
 
-Ví dụ:
+Example:
 
 ~~~text
 Control ID: IAM-JML-LEAVER-07
-Objective: Chặn quyền truy cập của Leaver theo approved cutoff
-Trigger: HRIS Leaver event hợp lệ
+Objective: Block Leaver access rights per approved cutoff
+Trigger: Valid HRIS Leaver event
 Scope: IdP + critical SaaS + cloud IAM
 Evidence: lifecycle event, command history, target readback
-Exception: Có phê duyệt và thời hạn rõ
+Exception: Clear approval and expiration
 ~~~
 
-Đây là **control minh họa**, không phải yêu cầu chung hoặc ID chuẩn bên ngoài.
+This is an **illustrative control**, not a universal requirement or external standard ID.
 
-### 4.3. Thu thập và đối chiếu evidence
+### 4.3. Collecting and Reconciling Evidence
 
-Không chỉ đọc log IAM; cần target readback khi kết luận về quyền hiệu lực. Nguồn evidence phải có provenance, timestamp, identity mapping, tenant scope, người/công cụ thu thập và tình trạng dữ liệu.
+Reading IAM logs alone is insufficient; target readback is needed when concluding on effective permissions. Evidence sources require provenance, timestamps, identity mappings, tenant scope, collector actor/tool, and data status.
 
-### 4.4. Trao đổi với management
+### 4.4. Engaging Management
 
-Gửi observation để owner xác nhận facts, business context, target capability và exceptions. Management có thể cung cấp bằng chứng phản biện. Auditor cần đánh giá độc lập, sửa kết luận nếu evidence mới hợp lệ, tránh ép dữ liệu vào finding dự kiến.
+Send draft observations for owners to confirm facts, business context, target capabilities, and exceptions. Management may supply counter-evidence. Auditors must evaluate independently, revising conclusions if new valid evidence warrants it, never forcing data into a preconceived finding.
 
-### 4.5. Phân loại và theo dõi
+### 4.5. Classifying and Tracking
 
-Ghi severity/risk owner, corrective action, dueAt, status, retest results và next review date. Khi sự cố tức thời được nhận diện, đồng thời dùng incident workflow mà không đợi kỳ audit kết thúc.
+Record severity/risk owner, corrective actions, dueAt, status, retest outcomes, and next review date. When immediate incidents emerge, trigger incident workflows simultaneously rather than waiting for audit close.
 
-## 5. Phạm vi Audit finding trong vòng đời danh tính
+## 5. Audit Finding Scope Across the Identity Lifecycle
 
-Một finding thường thuộc một hoặc nhiều nhóm:
+Findings typically fall into one or more categories:
 
-| Miền | Mẫu sai lệch | Bằng chứng thường cần |
+| Domain | Discrepancy Pattern | Commonly Required Evidence |
 |---|---|---|
-| **Identity enrollment** | Account được tạo không có xác minh/sponsor | Request, HRIS/contract, approval |
-| **Joiner provisioning** | User có quyền trước ngày hiệu lực | EffectiveAt, target grant, policy |
-| **Mover** | Role cũ không bị gỡ sau đổi nhiệm vụ | Before/after grants, effective role |
-| **Leaver** | Account/session vẫn active quá hạn | HRIS, IdP, target readback, access logs |
-| **Access request** | Quyền được cấp thiếu approval | Ticket, approval, grant log |
-| **Role design** | Role quá rộng hoặc xung đột | RBAC/ABAC policy, permissions, SoD |
-| **Access recertification** | Reviewer auto-KEEP, thiếu owner | Campaign snapshot, reviewer decisions |
-| **Privileged access** | Admin role standing, không JIT/approval | PAM/IAM binding, activation |
-| **Non-human identity** | Service principal orphan, key dài hạn | Registry, owner, role, credential |
-| **Federation/SSO** | Mapping sai principal/group, MFA thiếu | IdP policy, token claims, RP config |
-| **Session management** | Session không revoke theo Leaver | IdP/RP sessions, resource access |
-| **Logging/audit** | Không có target evidence hoặc log bị mất | Event trace, pipeline health |
-| **Exception governance** | Exception quá hạn không reassess | Exception register, owner, expiry |
-| **Segregation of Duties** | Một actor tự request, approve và grant | Approval/role/event history |
+| **Identity enrollment** | Account created lacking verification/sponsor | Requests, HRIS/contracts, approvals |
+| **Joiner provisioning** | User holds access prior to effective date | EffectiveAt, target grants, policies |
+| **Mover** | Old roles unremoved after duty change | Before/after grants, effective roles |
+| **Leaver** | Accounts/sessions remain active past deadline | HRIS, IdP, target readback, access logs |
+| **Access request** | Access granted lacking approval | Tickets, approvals, grant logs |
+| **Role design** | Overly broad or conflicting roles | RBAC/ABAC policies, permissions, SoD |
+| **Access recertification** | Reviewer auto-KEEP, missing owners | Campaign snapshots, reviewer decisions |
+| **Privileged access** | Standing admin roles, no JIT/approval | PAM/IAM bindings, activations |
+| **Non-human identity** | Orphan service principal, long-lived keys | Registry, owner, roles, credentials |
+| **Federation/SSO** | Wrong principal/group mapping, missing MFA | IdP policies, token claims, RP configs |
+| **Session management** | Sessions unrevoked upon Leaver | IdP/RP sessions, resource access |
+| **Logging/audit** | Missing target evidence or dropped logs | Event traces, pipeline health |
+| **Exception governance** | Expired exceptions un-reassessed | Exception register, owners, expiries |
+| **Segregation of Duties** | One actor self-requests, approves, and grants | Approval/role/event history |
 
-### 5.1. Một phát hiện có thể liên quan nhiều kiểm soát
+### 5.1. One Finding Can Involve Multiple Controls
 
-Một Leaver còn cloud-admin có thể do HRIS event đến muộn, connector bỏ sót IAM binding và target không hỗ trợ revoke token tức thời. Nên phân biệt **finding chính**, **contributing control deficiencies** và các hành động khắc phục để tránh tạo nhiều ticket trùng mà không ai chịu trách nhiệm toàn bộ.
+A Leaver retaining cloud-admin may involve a late HRIS event, a connector missing IAM bindings, and a target incapable of instant token revocation. Distinguish the **primary finding**, **contributing control deficiencies**, and remediation actions to avoid duplicate tickets with fragmented ownership.
 
-### 5.2. Không ép mọi vấn đề thành “user management”
+### 5.2. Do Not Force Everything into "User Management"
 
-Một principal phi con người không có hợp đồng nhân sự. Nếu workload vẫn còn quyền sau khi service decommission, finding nên bám **service lifecycle and ownership**, không giả vờ có HRIS Leaver event.
+Non-human principals have no HR contracts. If a workload retains access post-decommission, findings should follow **service lifecycle and ownership**, never pretending an HRIS Leaver event exists.
 
-## 6. Evidence: thế nào là đủ, đúng và có thể tái hiện?
+## 6. Evidence: What Makes It Sufficient, Accurate, and Reproducible?
 
-**Bằng chứng kiểm toán** phải liên quan trực tiếp đến tiêu chí, đủ tin cậy và có phạm vi/thời điểm rõ ràng. Dữ liệu trích xuất cần cho phép người kiểm tra khác hiểu kết luận.
+**Audit evidence** must relate directly to criteria, be sufficiently trustworthy, and have clear scope/timing. Extracted data should allow another examiner to understand the conclusion.
 
-### 6.1. Nhóm nguồn evidence phổ biến
+### 6.1. Common Evidence Source Groups
 
-| Nguồn | Chứng minh được điều gì | Hạn chế |
+| Source | What It Can Prove | Limitations |
 |---|---|---|
-| **HRIS/contract events** | Trạng thái/biến động nhân sự và cutoff | Không chứng minh target đã revoke |
-| **IdP logs** | Identity status, authentication, group membership | Không bao phủ local SaaS role |
-| **SCIM operation logs** | Request/response tới User/Group | HTTP ACK không thay effective access |
-| **Target readback** | Account/grant state tại hệ thống đích | Có thể stale hoặc thiếu session view |
-| **Cloud IAM inventory** | Principal/role/policy bindings | Không tự xác định token/session cũ |
-| **PAM records** | Privileged activation, session lifecycle | Không bao phủ mọi local admin |
-| **Access review records** | Decision, reviewer, justification | Quyết định REVOKE không chứng minh remediation |
-| **Application/API audit logs** | Resource actions thực tế | Có thể thiếu coverage/retention |
-| **Change records** | Approval, config/role changes | Ticket closed không chứng minh enforcement |
-| **Security policy** | Criteria/control design | Cần xác nhận version/effectiveAt |
+| **HRIS/contract events** | Personnel status/changes and cutoffs | Does not prove target revoked |
+| **IdP logs** | Identity status, auth, group memberships | Misses local SaaS roles |
+| **SCIM operation logs** | Requests/responses for Users/Groups | HTTP ACK does not replace effective access |
+| **Target readback** | Account/grant state at target | May be stale or lack session visibility |
+| **Cloud IAM inventory** | Principals/roles/policy bindings | Does not determine old tokens/sessions |
+| **PAM records** | Privileged activations, session lifecycles | Misses local admins outside PAM |
+| **Access review records** | Decisions, reviewers, justifications | REVOKE decision does not prove remediation |
+| **Application/API audit logs** | Actual resource actions | May lack coverage/retention |
+| **Change records** | Approvals, config/role edits | Closed ticket does not prove enforcement |
+| **Security policy** | Criteria/control design | Must verify version/effectiveAt |
 
-### 6.2. Provenance và reliability
+### 6.2. Provenance and Reliability
 
-Một evidence record nên có:
+An evidence record should contain:
 
 ~~~text
 evidenceId
@@ -247,183 +247,183 @@ subjectId / targetAccountId / resourceId
 observedAt / collectedAt / ingestedAt
 sourceVersion / queryParameters / asOf
 collectorIdentity / toolVersion
-integrityReference / checksum nếu phù hợp
+integrityReference / checksum if appropriate
 redactionClass / retentionPolicy
 relatedControlId / findingId
 ~~~
 
-Không phải mọi field đều có trong một SaaS; ghi rõ điểm thiếu thay vì tạo giá trị đoán. Raw token, password và private key không được sao chép vào evidence package.
+Not every SaaS provides every field; explicitly note gaps instead of guessing values. Raw tokens, passwords, and private keys must never be copied into evidence packages.
 
-### 6.3. Readback quan trọng hơn command ACK khi kết luận revoke
+### 6.3. Readback Matters More Than Command ACK When Concluding Revocation
 
-Một lệnh SCIM PATCH active=false được chấp nhận chưa chứng minh local session, refresh token hoặc direct ACL không còn. Nếu finding nói “quyền chưa được thu hồi”, cần xác định đúng **access path** và bằng chứng trạng thái thực tế.
+An accepted SCIM PATCH `active=false` does not prove local sessions, refresh tokens, or direct ACLs are gone. If a finding says "access not revoked", specify the exact **access path** and actual-state evidence.
 
-### 6.4. Point-in-time và dữ liệu hiện tại khác nhau
+### 6.4. Point-in-Time Differs from Current Data
 
-Snapshot lúc 10:00 có thể cho thấy cloud-admin vẫn active; readback lúc 15:00 thấy đã mất. Hai dữ kiện không mâu thuẫn. Finding có thể là **thu hồi quá hạn** dù hiện tại đã được sửa. Lưu cả evidence lịch sử và remediation readback.
+A 10:00 snapshot may show cloud-admin active; a 15:00 readback sees it gone. The two facts do not contradict. The finding can still be **overdue revocation** even if fixed later. Preserve both historical evidence and remediation readbacks.
 
-### 6.5. Thiếu log không chứng minh không có sự kiện
+### 6.5. Missing Logs Do Not Prove Zero Events
 
-Một application không phát audit logs cho local token. Auditor không được viết “không có misuse” chỉ vì log trống. Có thể lập finding về **insufficient logging/control evidence** nếu tiêu chí yêu cầu, đồng thời nói rõ giới hạn kết luận.
+An application emits no audit logs for local tokens. Auditors cannot write "no misuse" merely because logs are empty. Open a finding for **insufficient logging/control evidence** if required by criteria, while stating conclusion limits.
 
-### 6.6. Chain of custody
+### 6.6. Chain of Custody
 
-Trong điều tra nghiêm trọng, lưu việc ai thu thập, chuyển giao, đọc/chỉnh và bảo quản evidence; có thể dùng hash/chữ ký số, append-only store và quyền truy cập độc lập. Hash chỉ hỗ trợ phát hiện thay đổi khi thiết kế chuỗi tin cậy đúng; không tự làm evidence không thể bị giả mạo.
+In serious investigations, record who collected, transferred, read/edited, and preserved evidence; hashes/digital signatures, append-only stores, and independent access controls can be used. Hashes help detect tampering only under sound trust-chain design; they do not make evidence unforgeable on their own.
 
-## 7. Đơn vị kiểm toán, mẫu và tỷ lệ sai lệch
+## 7. Audit Units, Samples, and Discrepancy Rates
 
-Kết quả rất khác nhau tùy **đơn vị kiểm tra**:
+Results vary widely depending on the **inspection unit**:
 
-- Một **identity** có thể có nhiều target accounts.
-- Một **account** có thể mang nhiều grants.
-- Một **grant** có thể được cấp qua nhiều nguồn.
-- Một **workflow Leaver** có thể chứa nhiều tasks.
-- Một **review campaign** có thể chứa nhiều review items.
-- Một **role** có thể ảnh hưởng hàng nghìn subjects.
+- One **identity** can own multiple target accounts.
+- One **account** can carry multiple grants.
+- One **grant** can come from multiple sources.
+- One **Leaver workflow** can spawn multiple tasks.
+- One **review campaign** can contain many review items.
+- One **role** can affect thousands of subjects.
 
-### 7.1. Định nghĩa mẫu trước khi đếm
+### 7.1. Define Units Before Counting
 
-Ví dụ audit 40 Leaver workflows, 5 workflow có ít nhất một target quá hạn:
-
-~~~text
-Workflow exception rate = 5 / 40 * 100 = 12,5%
-~~~
-
-Nếu 40 workflow tương ứng 240 target accounts mà 7 accounts quá hạn:
+For example, auditing 40 Leaver workflows finds 5 workflows with at least one overdue target:
 
 ~~~text
-Target-account exception rate = 7 / 240 * 100 = 2,92%
+Workflow exception rate = 5 / 40 * 100 = 12.5%
 ~~~
 
-Cả hai số có thể đúng nhưng **không thay thế nhau**. Báo cáo cần ghi tử số, mẫu số, cohort, kỳ kiểm tra và mức rủi ro.
-
-### 7.2. Không tính attempts như các đơn vị độc lập
-
-Connector gỡ một role qua ba retries không tạo ba findings hay ba quyền tồn dư. Ghi operationId và attemptId riêng, đếm đúng grant/account/workflow theo mục tiêu.
-
-### 7.3. Sampling và phạm vi kết luận
-
-Nếu chọn mẫu theo rủi ro (chủ yếu privileged users), exception rate phản ánh mẫu đó, không tự đại diện toàn bộ nhân viên. Khi muốn suy diễn thống kê tới quần thể, cần thiết kế mẫu/ngưỡng tin cậy phù hợp; tài liệu này không giả định mọi đợt audit đều là random sample.
-
-### 7.4. Null và UNKNOWN không phải PASS
-
-Target không trả dữ liệu về trạng thái session: observation là **UNKNOWN**. Không xếp vào compliant chỉ vì không thấy access. Cũng không kết luận có vi phạm nếu thiếu bằng chứng; báo scope limitation/control evidence gap và hành động xác minh.
-
-### 7.5. Phân nhóm theo rủi ro
-
-Ngoài overall exceptions, báo riêng high/critical grants, production-admin, finance approver, guest và non-human account. Hai critical findings có thể cần ưu tiên hơn vài chục minor exceptions.
-
-## 8. Root cause analysis: tìm nguyên nhân thật sự
-
-Một finding tốt nêu sai lệch có thể kiểm chứng; corrective action tốt giải quyết **nguyên nhân** khiến sai lệch lặp lại.
-
-### 8.1. Ví dụ từ triệu chứng đến nguyên nhân
+If 40 workflows correspond to 240 target accounts and 7 accounts are overdue:
 
 ~~~text
-Triệu chứng:
-  Leaver vẫn có quyền Finance export sau cutoff
-
-Phát hiện trung gian:
-  IdP group đã gỡ, nhưng direct SaaS role vẫn active
-
-Câu hỏi nguyên nhân:
-  Vì sao direct role không có trong revoke plan?
-  Vì sao access inventory chỉ lấy group từ IdP?
-  Vì sao target readback chỉ kiểm tra account.active?
-  Vì sao access review không phát hiện local grant?
-  Vì sao owner/policy không yêu cầu scope coverage?
-
-Root cause có thể được xác minh:
-  Inventory và connector thiết kế thiếu local grants,
-  không có control bắt buộc reconciliation effective access.
+Target-account exception rate = 7 / 240 * 100 = 2.92%
 ~~~
 
-### 8.2. Five Whys không phải công thức điền đủ năm câu
+Both numbers can be true yet **cannot substitute for each other**. Reports must state numerator, denominator, cohort, audit period, and risk level.
 
-Hỏi “tại sao” nhiều tầng để tìm thiết kế/process/control gap nhưng không ép đúng năm lần hoặc dừng tại lỗi cá nhân. Có thể dùng causal diagram, process mapping, fault tree hoặc phân tích incident nếu phù hợp.
+### 7.2. Never Count Retry Attempts as Independent Units
 
-### 8.3. Phân biệt root cause và contributing factors
+A connector removing one role across three retries does not create three findings or three residual permissions. Record operationIds and attemptIds separately, counting grants/accounts/workflows accurately per objective.
 
-- **Root cause:** nguyên nhân chính nếu được khắc phục sẽ ngăn hoặc giảm đáng kể tái diễn.
-- **Contributing factor:** làm tăng xác suất/tác động, ví dụ connector retry thiếu alert hoặc owner thiếu training.
-- **Trigger:** event cụ thể làm vấn đề xuất hiện, ví dụ Leaver hôm đó.
-- **Detection gap:** tại sao hệ thống không phát hiện kịp, ví dụ thiếu SIEM rule.
+### 7.3. Sampling and Conclusion Boundaries
 
-Có thể có nhiều root causes hợp lệ; cần evidence cho từng kết luận.
+When sampling by risk (primarily privileged users), the exception rate reflects that sample, not the entire workforce automatically. Statistical extrapolation to the full population requires valid sampling/confidence design; this document does not assume every audit uses random sampling.
 
-### 8.4. Corrective action không nên chỉ xử lý mẫu đã kiểm toán
+### 7.4. Null and UNKNOWN Are Not PASS
 
-Thu hồi 5 accounts được phát hiện là **immediate remediation**. Nếu 400 accounts khác không được kiểm tra, vẫn cần **population-wide discovery** và fix nguyên nhân connector/inventory. Không chỉ “sửa mẫu cho auditor xem”.
+Target returns no session state data: observation is **UNKNOWN**. Never classify as compliant merely because no access was observed. Nor conclude a violation without evidence; report scope limitations/control evidence gaps and verification actions.
 
-### 8.5. Management disagreement
+### 7.5. Segmenting by Risk
 
-Owner có thể phản biện severity, scope hoặc cause bằng evidence. Ghi nhận response, kiểm chứng tài liệu và điều chỉnh nếu đúng. Không nhầm disagreement về đánh giá rủi ro với bằng chứng cho thấy condition không tồn tại.
+Alongside overall exceptions, report high/critical grants, production-admins, finance approvers, guests, and non-human accounts separately. Two critical findings can outweigh dozens of minor exceptions.
 
-## 9. Severity và mức ưu tiên của Audit finding
+## 8. Root Cause Analysis: Finding the Real Cause
 
-Không có một bảng severity duy nhất áp dụng cho mọi tổ chức. Nên dùng rubric được owner/risk function phê duyệt và giữ version.
+A good finding states a verifiable discrepancy; good corrective action fixes the **root cause** making discrepancies recur.
 
-| Yếu tố | Câu hỏi | Gợi ý đánh giá |
+### 8.1. Example from Symptom to Cause
+
+~~~text
+Symptom:
+  Leaver still holds Finance export access post-cutoff
+
+Intermediate finding:
+  IdP group removed, yet direct SaaS role remains active
+
+Causal questions:
+  Why wasn't the direct role in the revocation plan?
+  Why did access inventory pull only IdP groups?
+  Why did target readback check only account.active?
+  Why didn't access review detect the local grant?
+  Why didn't owner/policy require scope coverage?
+
+Verifiable root cause:
+  Inventory and connector design omitted local grants,
+  and no control enforced effective-access reconciliation.
+~~~
+
+### 8.2. Five Whys Is Not a Rigid Five-Question Form
+
+Ask "why" across layers to uncover design/process/control gaps without forcing exactly five iterations or stopping at individual human blame. Causal diagrams, process mapping, fault trees, or incident analysis can be used as suitable.
+
+### 8.3. Distinguishing Root Cause and Contributing Factors
+
+- **Root cause:** primary cause which, once fixed, prevents or drastically cuts recurrence.
+- **Contributing factor:** raises likelihood/impact, e.g., connector retries lacking alerts or untrained owners.
+- **Trigger:** specific event surfacing the issue, e.g., that day's Leaver.
+- **Detection gap:** why systems missed it earlier, e.g., missing SIEM rule.
+
+Multiple valid root causes may exist; each requires supporting evidence.
+
+### 8.4. Corrective Actions Must Go Beyond the Audited Sample
+
+Revoking the 5 discovered accounts is **immediate remediation**. If 400 other accounts went unchecked, **population-wide discovery** and connector/inventory fixes are still required. Never just "fix the auditor's sample".
+
+### 8.5. Management Disagreement
+
+Owners may challenge severity, scope, or cause using evidence. Record responses, verify documents, and adjust if valid. Never confuse disagreement over risk rating with evidence disproving the condition.
+
+## 9. Severity and Prioritization of Audit Findings
+
+No single severity table fits every organization. Use a versioned rubric approved by owners/risk functions.
+
+| Factor | Question | Assessment Hint |
 |---|---|---|
-| **Độ nhạy dữ liệu** | Quyền liên quan tài chính, PII, bí mật? | Critical data tăng impact |
-| **Đặc quyền** | Admin, policy.write, credential.create, delete? | Có thể nâng privilege |
-| **Phạm vi** | Một user/tenant hay nhiều hệ thống? | Blast radius |
-| **Exploitability** | Credential/phiên có thể sử dụng thực tế? | Need evidence, không suy đoán |
-| **Thời gian tồn dư** | Quyền mở bao lâu sau cutoff? | Exposure window |
-| **Tần suất** | Lỗi cá biệt hay lặp trong population? | Systemic weakness |
-| **Kiểm soát bù trừ** | Có deny gateway, session revoke, JIT? | Giảm risk nếu verified |
-| **Detection/response** | Có cảnh báo, owner, SLO rõ? | Khả năng phản ứng |
-| **Regulatory/contract** | Tiêu chí áp dụng có bắt buộc? | Xem nguồn thật, không bịa |
-| **Khả năng tái diễn** | Fix riêng lẻ hay lỗi thiết kế? | Root cause priority |
+| **Data sensitivity** | Involves financial data, PII, secrets? | Critical data increases impact |
+| **Privilege** | Admin, policy.write, credential.create, delete? | Can escalate privileges |
+| **Scope** | Single user/tenant or many systems? | Blast radius |
+| **Exploitability** | Can credentials/sessions actually be used? | Needs evidence, no guessing |
+| **Residual duration** | How long stayed open post-cutoff? | Exposure window |
+| **Frequency** | Isolated error or systemic across population? | Systemic weakness |
+| **Compensating controls** | Gateway denies, session revokes, JIT? | Reduces risk if verified |
+| **Detection/response** | Alerts, owners, clear SLOs? | Responsiveness |
+| **Regulatory/contract** | Mandatory applicable criteria? | Check real sources, never fabricate |
+| **Recurrence likelihood** | One-off fix or design flaw? | Root cause priority |
 
-### 9.1. Ví dụ severity mang tính minh họa
+### 9.1. Illustrative Severity Examples
 
-| Mức | Kịch bản giả định | Hướng ưu tiên |
+| Level | Fictional Scenario | Priority Direction |
 |---|---|---|
-| **Critical** | Leaver vẫn có production-admin và credential đang usable | Containment/incident path theo policy |
-| **High** | Hàng loạt Leaver trong SaaS nhạy cảm quá hạn, thiếu verification | Khắc phục sớm, owner cấp phù hợp |
-| **Medium** | Một số group membership stale nhưng scope thấp và có kiểm soát khác | Time-bound remediation và retest |
-| **Low** | Audit evidence metadata thiếu field nhỏ, control vẫn effective | Sửa quy trình và evidence quality |
+| **Critical** | Leaver retains production-admin with usable credentials | Containment/incident path per policy |
+| **High** | Batch of sensitive SaaS Leavers overdue, lacking verification | Prompt fix, appropriate owner tier |
+| **Medium** | Some stale group memberships, low scope with other controls | Time-bound remediation and retest |
+| **Low** | Minor missing audit evidence metadata, control still effective | Process and evidence quality fix |
 
-Không khẳng định mọi trường hợp production-admin đều phải được xếp Critical nếu chưa xét thực tế; rubric, tình trạng privilege và risk context quyết định.
+Never assert every production-admin case must be Critical without assessing reality; the rubric, privilege state, and risk context decide.
 
-### 9.2. Likelihood và impact cần căn cứ
+### 9.2. Likelihood and Impact Require Basis
 
-Nếu chưa thấy attacker lợi dụng, có thể vẫn có likelihood dựa trên mức độ exposed và credential viability. Viết rõ **potential impact** và điều kiện xảy ra. Không suy exfiltration chỉ từ account ACTIVE.
+Even without observed exploitation, likelihood may remain high given exposure and credential viability. State **potential impact** and conditions clearly. Never infer exfiltration solely from an ACTIVE account.
 
-### 9.3. Severity có thể thay đổi khi xuất hiện evidence
+### 9.3. Severity Can Change as Evidence Emerges
 
-Finding ban đầu Medium do nghi thiếu log; readback sau đó cho thấy active credential có quyền xóa production database. Có thể re-rate theo quy trình có audit, lưu severity history thay vì overwrite âm thầm.
+An initially Medium finding suspected as missing logs may shift upon readback revealing active credentials capable of dropping production databases. Re-rate via an audited workflow, keeping severity history rather than silently overwriting.
 
-## 10. Audit finding điển hình: Leaver còn quyền truy cập
+## 10. Typical Audit Finding: Leaver Retains Access
 
-### 10.1. Finding minh họa
+### 10.1. Illustrative Finding
 
-| Thành phần | Nội dung |
+| Element | Content |
 |---|---|
 | Finding ID | IAM-FIND-LEAVER-001 |
-| Criteria | Chính sách Leaver yêu cầu thu hồi quyền critical trước cutoff đã phê duyệt |
-| Scope | 40 Leaver workflows tại ba SaaS và một IdP |
-| Condition | 5 workflow còn quyền quá hạn; 2 có direct local roles |
-| Evidence | HRIS effectiveAt, IAM command, SCIM ACK, target readback |
-| Root cause | Inventory không bao gồm local grants; thiếu effective-access reconciliation |
-| Risk | Residual access có thể bị dùng sau khi hết quan hệ lao động |
-| Action owner | IAM Engineering và Target Application Owner |
-| Fix ngay | Revoke quyền còn tồn dư, đánh giá sessions/tokens |
-| Fix hệ thống | Mở inventory, bổ sung connector, readback, monitor |
-| Retest | Kiểm tra quần thể mới, đường grant khác và cutoff |
+| Criteria | Leaver policy requires critical access revoked before approved cutoff |
+| Scope | 40 Leaver workflows across three SaaS apps and one IdP |
+| Condition | 5 workflows retained access past deadline; 2 had direct local roles |
+| Evidence | HRIS effectiveAt, IAM commands, SCIM ACK, target readbacks |
+| Root cause | Inventory excluded direct local grants; no effective-access reconciliation |
+| Risk | Residual access usable after employment terminates |
+| Action owner | IAM Engineering and Target Application Owners |
+| Immediate fix | Revoke remaining permissions, evaluate sessions/tokens |
+| Systemic fix | Expand inventory, add connectors, readbacks, monitoring |
+| Retest | Test new cohort, alternate grant paths, and cutoffs |
 
-Các con số trên chỉ minh họa; finding thực cần evidence IDs và policy version thật.
+Numbers are illustrative; real findings need actual evidence IDs and policy versions.
 
-### 10.2. ACK không chứng minh quyền đã mất
+### 10.2. ACK Does Not Prove Access Vanished
 
-SCIM PATCH User.active=false có thể thành công nhưng local role, session, API key hoặc resource ACL vẫn có quyền theo provider contract. Kết luận phải dựa trên **đường quyền cụ thể**, không chỉ response HTTP 2xx.
+SCIM PATCH `User.active=false` can succeed while local roles, sessions, API keys, or resource ACLs stay permitted per provider contract. Conclusions must cite **specific access paths**, not just HTTP 2xx responses.
 
-### 10.3. Không có login không phải bằng chứng revoke
+### 10.3. No Logins Is Not Revocation Evidence
 
-Một account không phát sinh login sau Leaver vẫn có thể active trái chính sách. Ngược lại, account active cũng không chứng minh đã có hành vi đánh cắp dữ liệu; phải tách **observed condition** với **potential impact**.
+An account with zero post-Leaver logins can still violate active-account policies. Conversely, active accounts do not prove data theft occurred; separate **observed condition** from **potential impact**.
 
-### 10.4. Đo thời gian đúng
+### 10.4. Accurate Time Measurement
 
 ~~~text
 Leaver effectiveAt: 17:00
@@ -432,17 +432,17 @@ Target role absent: 17:04 (readback observed)
 Finding verified:   17:05
 ~~~
 
-Được phép nói time-to-verified là 5 phút trong ví dụ; không được nói chính xác role bị chặn lúc 17:04 nếu chỉ có điểm quan sát.
+You may state time-to-verified was 5 minutes in this example; never claim the role was blocked at exactly 17:04 from a single observation point.
 
-### 10.5. Retest phải vượt ra ngoài mẫu ban đầu
+### 10.5. Retesting Must Extend Beyond the Original Sample
 
-Thu hồi 5 grants đã biết là correction; nếu connector vẫn bỏ qua local role cho 400 accounts khác, nguyên nhân chưa khắc phục. Cần population review, thiết kế discovery mới và thử nghiệm Leaver mới.
+Revoking the 5 known grants is correction; if the connector still skips local roles for 400 other accounts, the cause persists. Population reviews, new discovery designs, and new Leaver testing are required.
 
-## 11. Audit finding: Mover tích lũy quyền cũ
+## 11. Audit Finding: Mover Accumulates Old Access
 
-Mover cần cập nhật quyền khi thay vị trí, team, region, project, tenant hoặc level.
+Movers must update access when changing roles, teams, regions, projects, tenants, or levels.
 
-### 11.1. Tình huống
+### 11.1. Scenario
 
 ~~~text
 Change: Finance -> Operations
@@ -456,56 +456,56 @@ Observed grants:
   operations.dashboard.view = ACTIVE
 ~~~
 
-### 11.2. Cấp quyền mới chưa đủ hoàn tất Mover
+### 11.2. Adding New Roles Does Not Complete a Mover
 
-Workflow chỉ thêm Operations group mà quên gỡ Finance group dẫn tới **privilege accumulation**. Finding liên quan state reconciliation và SoD; không nhất thiết cần disable user toàn cục.
+Workflows adding Operations groups while forgetting Finance groups cause **privilege accumulation**. Findings involve state reconciliation and SoD; globally disabling the user is rarely appropriate.
 
-### 11.3. Bằng chứng
+### 11.3. Evidence
 
-HRIS role-change effectiveAt, desired entitlement catalog, group/ACL before-after, request approvals, target readback, session/role cache nếu có.
+HRIS role-change effectiveAt, desired entitlement catalog, before/after groups/ACLs, request approvals, target readbacks, and session/role caches if present.
 
-### 11.4. RBAC và ABAC
+### 11.4. RBAC and ABAC
 
-Trong RBAC cần gỡ role/grant cũ. Trong ABAC, department/region/classification có thể thay đổi dù role name không đổi; stale attributes hoặc authorization cache gây quyền sai. Cần evidence về attribute source/freshness và effective policy decision.
+In RBAC, old roles/grants must be removed. In ABAC, department/region/classification can change even when role names stay identical; stale attributes or authorization caches grant wrong access. Evidence must cover attribute sources/freshness and effective policy decisions.
 
 ### 11.5. Action
 
-Tính desired-state diff, revoke previous entitlements, kiểm tra SoD, phát hiện Mover không có remove operations, xác minh target, giới hạn migration overlap được phê duyệt.
+Compute desired-state diffs, revoke prior entitlements, check SoD, flag Movers lacking remove operations, verify targets, and bound approved migration overlaps.
 
-## 12. Audit finding: Joiner được mở quyền quá sớm
+## 12. Audit Finding: Joiner Opened Access Too Early
 
-### 12.1. Khác biệt giữa provision và enable
+### 12.1. Difference Between Provision and Enable
 
-Tổ chức có thể tạo preboarding account trước ngày đi làm. Điều đó không mặc định vi phạm. Nếu chính sách cho phép account ở trạng thái DISABLED cho tới ngày bắt đầu, cần audit **thời điểm quyền có hiệu lực**, không chỉ createdAt.
+Organizations may create preboarding accounts prior to start dates. That is not automatically a violation. If policy permits accounts in DISABLED status until start date, audit **when access becomes effective**, not just createdAt.
 
-### 12.2. Condition và criteria
+### 12.2. Condition and Criteria
 
-Một user được mở quyền production-data trước startDate dù policy yêu cầu chỉ mở từ effectiveAt. Finding cần đối chiếu HRIS startDate, target active/grant history, approval và policy version.
+A user opened production-data access prior to startDate despite policy requiring activation only at effectiveAt. Findings must reconcile HRIS startDate, target active/grant history, approvals, and policy versions.
 
-### 12.3. Cause có thể có
+### 12.3. Possible Causes
 
-Provisioning không kiểm tra effectiveAt; role inheritance áp ngay khi user được thêm vào group; connector target đồng bộ quá sớm; hoặc mapping nhầm user/tenant.
+Provisioning skips effectiveAt checks; role inheritance activates immediately upon group addition; target connectors sync prematurely; or user/tenant mappings mismatch.
 
-### 12.4. Corrective action
+### 12.4. Corrective Action
 
-Tách account creation và access activation, kiểm thử boundary dates/timezones, áp policy trước khi cấp quyền, đối soát trước/đúng/sau startDate.
+Separate account creation from access activation, test boundary dates/timezones, enforce policies pre-grant, and reconcile before/on/after startDate.
 
-## 13. Audit finding: Access Recertification chỉ hoàn tất trên giấy
+## 13. Audit Finding: Access Recertification Completed Only on Paper
 
-Access review giúp owner xác nhận quyền còn phù hợp, nhưng tỷ lệ người đã bấm KEEP/REVOKE không nói lên mọi quyền đã được xử lý.
+Access reviews let owners confirm whether permissions stay fit, yet button-click rates do not guarantee permissions were addressed.
 
-| Condition | Nguyên nhân/rủi ro | Evidence |
+| Condition | Cause/Risk | Evidence |
 |---|---|---|
-| Role nằm ngoài campaign | Coverage gap | Inventory và snapshot |
-| Reviewer là chính người có role, policy cấm tự review | SoD | Reviewer authority history |
-| Auto-KEEP quá hạn trái policy | Review không thực chất | Workflow rules |
-| KEEP thiếu justification với admin role | Business need không rõ | Decision evidence |
-| REVOKE được chọn nhưng grant vẫn active | Remediation gap | Decision + target readback |
-| Reviewer đã Leaver | Owner không hợp lệ | HRIS và campaign assignment |
-| Xóa pending items khỏi mẫu số | Thổi phồng completion | Immutable snapshot/exclusion audit |
-| Service principals bị loại khỏi scope | Non-human coverage gap | NHI inventory |
+| Role outside campaign | Coverage gap | Inventory and snapshots |
+| Reviewer holds the role when policy forbids self-review | SoD | Reviewer authority history |
+| Auto-KEEP on overdue violating policy | Rubber-stamp review | Workflow rules |
+| KEEP lacks justification for admin roles | Unclear business need | Decision evidence |
+| REVOKE chosen yet grant stays active | Remediation gap | Decisions + target readbacks |
+| Reviewer already Leaver | Invalid owner | HRIS and campaign assignments |
+| Pending items dropped from denominator | Inflated completion | Immutable snapshots/exclusion audits |
+| Service principals excluded from scope | Non-human coverage gap | NHI inventory |
 
-### 13.1. Ba metric phải tách
+### 13.1. Three Metrics That Must Be Separated
 
 ~~~text
 Decision completion = valid decisions / in-scope items
@@ -516,121 +516,121 @@ Remediation completion =
 Coverage = reviewable grants included / eligible inventory grants
 ~~~
 
-Kỳ review 100% decision completion trên 70% inventory không chứng minh 100% quyền đã được rà soát.
+A 100% decision completion rate over 70% of inventory does not prove 100% of permissions were reviewed.
 
-### 13.2. Chất lượng review khác tốc độ review
+### 13.2. Review Quality Differs from Review Speed
 
-Một reviewer tự approve admin role của mình hoặc auto-KEEP tất cả items để đạt deadline có thể tạo finding. Cần authority, SoD, justification, evidence và risk-based follow-up.
+Reviewers self-approving admin roles or auto-KEEPing all items to hit deadlines can trigger findings. Check authority, SoD, justifications, evidence, and risk-based follow-up.
 
 ### 13.3. Fix
 
-Snapshot đầy đủ, owners rõ, validation reviewer, high-risk escalation, remediation verification và audit trail của mọi exclusion.
+Complete snapshots, explicit owners, reviewer validation, high-risk escalation, remediation verification, and audit trails for every exclusion.
 
-## 14. Audit finding: Non-human identity không có owner hoặc quá quyền
+## 14. Audit Finding: Non-Human Identity Lacks Owner or Is Over-Privileged
 
-Workloads, integrations, service principals và API keys thuộc IAM audit dù không có HRIS record.
+Workloads, integrations, service principals, and API keys belong in IAM audits despite lacking HRIS records.
 
-| Condition | Cause khả dĩ | Rủi ro |
+| Condition | Possible Cause | Risk |
 |---|---|---|
-| Service principal orphan | Registry không theo deployment | Không có reviewer/retirement |
-| API key không biết chủ | Credential inventory thiếu | Không kiểm soát secret |
-| Dev runtime dùng prod-admin | Shared principal | Cross-environment blast radius |
-| CI federation trust quá rộng | Thiếu issuer/subject/audience binding | Job khác có thể lấy token |
-| Service retired vẫn xin token mới | Trust/STS chưa revoke | Quyền tồn dư |
-| Rotate key nhưng key cũ vẫn usable | Rotation không verify | Credential tồn dư |
-| Human owner Leaver còn quyền vault | Thiếu human JML | Credential bị lạm dụng |
-| Shared technical user cho nhiều connector | Vendor limitation | Khó quy trách nhiệm |
+| Orphan service principal | Registry detached from deployments | No reviewer/retirement |
+| Unowned API key | Missing credential inventory | Uncontrolled secrets |
+| Dev runtime uses prod-admin | Shared principal | Cross-environment blast radius |
+| Overbroad CI federation trust | Missing issuer/subject/audience binding | Unauthorized jobs mint tokens |
+| Retired service still obtains new tokens | Unrevoked trust/STS | Residual access |
+| Key rotated yet old key stays usable | Unverified rotation | Residual credentials |
+| Human owner Leaver retains vault rights | Missing human JML | Credential abuse |
+| Shared technical user across connectors | Vendor limitation | Hard attribution |
 
-### 14.1. MFA của người không phải yêu cầu áp máy móc cho máy
+### 14.1. Human MFA Must Not Be Mechanically Applied to Machines
 
-Workload thường dùng mTLS, managed identity, federation hoặc client auth; không nhất thiết dùng OTP tương tác. Tiêu chí audit phải phù hợp loại principal và mục đích.
+Workloads typically use mTLS, managed identities, federation, or client auth, not interactive OTPs. Audit criteria must suit principal type and purpose.
 
-### 14.2. Token ngắn hạn không tự giảm standing privileges
+### 14.2. Short-Lived Tokens Do Not Reduce Standing Privileges Alone
 
-Token 5 phút có thể xin mới liên tục nếu workload trust/role còn active. Audit privilege bindings, issuer/subject trust và khả năng issuance, không chỉ thời hạn token.
+A 5-minute token can be renewed endlessly if workload trust/roles remain active. Audit privilege bindings, issuer/subject trust, and issuance capability, not just token lifetime.
 
-### 14.3. Human owner nghỉ không tự xóa workload
+### 14.3. Departing Human Owners Do Not Mean Deleting Workloads
 
-Backup service vẫn cần chạy thì phải bàn giao owner, revoke human admin grants, xem secret export/rotation và review service role; không disable máy không có kế hoạch.
+Backup services still needing to run require owner handover, revoking human admin grants, checking secret exports/rotation, and reviewing service roles—never blindly disabling machines.
 
-### 14.4. Runtime trust là boundary riêng
+### 14.4. Runtime Trust Is a Distinct Boundary
 
-Một Kubernetes ServiceAccount không tự có quyền cloud. Finding cần kiểm tra mapping namespace/subject/issuer/audience sang cloud IAM principal, scope và target.
+A Kubernetes ServiceAccount does not automatically hold cloud rights. Findings must check namespace/subject/issuer/audience mappings to cloud IAM principals, scopes, and targets.
 
-## 15. Audit finding: Federation, SSO và session
+## 15. Audit Finding: Federation, SSO, and Sessions
 
-### 15.1. Những lỗi thường rà soát
+### 15.1. Commonly Reviewed Defects
 
-- SAML/OIDC issuer/audience/signature/token type validation không đúng.
-- Account linking bằng email thiếu xác minh, thay vì trusted issuer+subject.
-- IdP group mapping thành role quá rộng hoặc sai tenant.
-- MFA/step-up thiếu ở thao tác đặc quyền theo policy.
-- RP session dùng lại ID anonymous sau login.
-- IdP disable nhưng RP session không bị chặn đúng SLA.
-- Token/refresh token/local role tồn dư.
-- Partner federation trust không retire sau hợp đồng.
-- Thiếu authentication và authorization audit correlation.
+- Improper SAML/OIDC issuer/audience/signature/token type validation.
+- Unverified email-based account linking instead of trusted issuer+subject.
+- IdP group mappings granting overly broad roles or wrong tenants.
+- Missing MFA/step-up on privileged operations per policy.
+- RP session reusing anonymous pre-login IDs.
+- IdP disabled yet RP sessions not blocked within SLA.
+- Residual tokens/refresh tokens/local roles.
+- Partner federation trust unretired post-contract.
+- Missing correlation between authentication and authorization audits.
 
-### 15.2. Authentication không thay authorization
+### 15.2. Authentication Does Not Replace Authorization
 
-IdP xác thực user đúng nhưng ứng dụng nhận group stale rồi vẫn cấp finance.export là vấn đề role mapping/cache. Reset password không giải quyết sai lệch entitlement.
+IdP authenticates accurately yet the app reads stale groups and grants `finance.export`—that is a role mapping/cache bug. Password resets do not fix entitlement drift.
 
-### 15.3. Ví dụ finding Session fixation
+### 15.3. Example Session Fixation Finding
 
-**Criteria:** local authenticated session ID không tái sử dụng pre-auth identifier có thể bị biết trước.
+**Criteria:** local authenticated session IDs must not reuse predictable pre-auth identifiers.
 
-**Condition:** ứng dụng giữ S0 sau callback login; S0 được server ánh xạ tới user đã xác thực.
+**Condition:** app retains S0 after login callback; server maps S0 to the authenticated user.
 
-**Cause:** Custom authentication callback không đi qua session rotation strategy.
+**Cause:** custom auth callback bypasses session rotation strategy.
 
-**Risk:** Người biết S0 trước login có thể dùng phiên user.
+**Risk:** someone knowing S0 pre-login could hijack the user's session.
 
-**Action:** Đổi ID, vô hiệu old-ID authentication mapping, kiểm thử mọi nodes. Test phải dùng test accounts được phép, không dùng phiên thật của người khác.
+**Action:** rotate IDs, invalidate old-ID auth mappings, test across all nodes. Tests must use authorized test accounts, never others' real sessions.
 
-### 15.4. Partner federation
+### 15.4. Partner Federation
 
-Sau khi hợp đồng đối tác hết hạn, trust connection có thể còn cho token mới dù guest accounts đã disable. Audit gồm partner issuer trust, credential/authorization và session/grants, không chỉ human Leaver.
+After partner contracts expire, trust connections may still mint new tokens even if guest accounts are disabled. Audits must cover partner issuer trust, credentials/authorization, and sessions/grants, not just human Leavers.
 
-## 16. Audit finding: evidence logging thiếu hoặc không đáng tin
+## 16. Audit Finding: Missing or Untrustworthy Evidence Logging
 
-Có hai finding khác nhau:
+Two distinct findings exist:
 
-- **Control failure đã có bằng chứng:** direct grant thực sự còn active.
-- **Evidence/control gap:** IAM chỉ có command ACK, không đủ thông tin để xác minh target.
+- **Evidenced control failure:** direct grant truly remained active.
+- **Evidence/control gap:** IAM holds only command ACKs, lacking data to verify targets.
 
-Không suy sai lệch thứ nhất chỉ từ sự thiếu dữ liệu của thứ hai.
+Never infer the first discrepancy solely from the second's lack of data.
 
-### 16.1. Các vấn đề thường gặp
+### 16.1. Common Issues
 
-- Thiếu sourceEventId, workflowId, operationId, attemptId.
-- Thiếu effectiveAt dẫn tới không thể đo SLA.
-- Dùng email thay immutable subjectId/target namespace.
-- Retry overwrite thất bại cũ.
-- Thiếu observedAt/sourceVersion, evidence stale.
-- Pipeline mất events nhưng không có health alert.
-- Logs bị chỉnh/xóa không có audit trail.
-- Log raw bearer token, password hoặc PII dư thừa.
-- Không correlate principal, action, resource và tenant.
+- Missing sourceEventId, workflowId, operationId, attemptId.
+- Missing effectiveAt making SLA measurement impossible.
+- Using emails instead of immutable subjectIds/target namespaces.
+- Retries overwriting past failures.
+- Missing observedAt/sourceVersion, causing stale evidence.
+- Pipelines dropping events without health alerts.
+- Logs edited/deleted without audit trails.
+- Logging raw bearer tokens, passwords, or excessive PII.
+- Failing to correlate principal, action, resource, and tenant.
 
-### 16.2. Tính toàn vẹn và privacy
+### 16.2. Integrity and Privacy
 
-Có thể sử dụng append-only evidence store, retention lock, hash chaining và quyền truy cập tách biệt. Không khẳng định một checksum tự làm log bất biến. Hạn chế PII, encrypt, retention/legal hold và audit chính hành động xem/export logs.
+Use append-only evidence stores, retention locks, hash chaining, and separated access permissions. Never claim a checksum alone makes logs immutable. Minimize PII, encrypt, enforce retention/legal hold, and audit log reads/exports themselves.
 
 ### 16.3. Fix
 
-Canonical event schema, producer trust, source-to-sink reconciliation, pipeline heartbeat, missing-evidence alert, authorized evidence repository và kiểm thử audit end-to-end.
+Canonical event schemas, producer trust, source-to-sink reconciliation, pipeline heartbeats, missing-evidence alerts, authorized evidence repositories, and end-to-end audit testing.
 
-## 17. Mẫu dữ liệu cho Audit finding
+## 17. Data Model for Audit Findings
 
-### 17.1. Các trường cần quản lý
+### 17.1. Fields to Manage
 
-| Nhóm | Thông tin |
+| Group | Information |
 |---|---|
 | Identity | findingId, title, findingType, status |
 | Criteria | controlId, policyVersion, criteriaRef, effectiveDate |
-| Scope | audit period, tenant, systems, population, sample method |
+| Scope | audit period, tenants, systems, population, sample method |
 | Condition | observed facts, affectedItems, numerator/denominator |
-| Evidence | evidenceRefs, source, observedAt, provenance |
+| Evidence | evidenceRefs, sources, observedAt, provenance |
 | Analysis | cause, contributing factors, actual impact, potential risk |
 | Severity | rating, modelVersion, risk tier |
 | Owners | control owner, action owner, risk owner, reviewer |
@@ -639,12 +639,12 @@ Canonical event schema, producer trust, source-to-sink reconciliation, pipeline 
 | Verification | retestMethod, evidenceRef, tester, outcome |
 | History | status transitions, timestamps, approvals |
 
-### 17.2. JSON mô phỏng
+### 17.2. Simulated JSON
 
 ~~~json
 {
   "findingId": "IAM-FIND-LEAVER-001",
-  "title": "Local SaaS role tồn dư sau Leaver",
+  "title": "Residual local SaaS role post-Leaver",
   "auditId": "IAM-AUDIT-2026-Q4",
   "control": {
     "id": "IAM-JML-LEAVER-07",
@@ -657,9 +657,9 @@ Canonical event schema, producer trust, source-to-sink reconciliation, pipeline 
     "sampleMethod": "risk-based",
     "targetSystems": ["finance-saas", "idp"]
   },
-  "condition": "5/40 workflow còn entitlement quá hạn",
+  "condition": "5/40 workflows retained overdue entitlements",
   "evidenceRefs": ["evidence/find001/role-a", "evidence/find001/role-b"],
-  "rootCause": "Inventory thiếu direct local role",
+  "rootCause": "Inventory excluded direct local roles",
   "severity": "HIGH",
   "severityModelVersion": "risk-model-v5",
   "status": "OPEN",
@@ -674,9 +674,9 @@ Canonical event schema, producer trust, source-to-sink reconciliation, pipeline 
 }
 ~~~
 
-Schema và dữ liệu này là ví dụ, không phải chuẩn của auditor/provider. Lưu raw evidence trong kho riêng có version/permissions; finding chỉ tham chiếu. Không lưu tokens/secret/PII dư thừa.
+Schema and data are examples, not auditor/provider standards. Store raw evidence in a separate repository with versions/permissions; findings hold only references. Never store tokens/secrets/unneeded PII.
 
-### 17.3. State history
+### 17.3. State History
 
 ~~~text
 DRAFT -> VALIDATED -> OPEN -> ACTION_IN_PROGRESS
@@ -685,188 +685,188 @@ DRAFT -> VALIDATED -> OPEN -> ACTION_IN_PROGRESS
       -> VERIFIED_CLOSED
 ~~~
 
-Không xóa lần retest failed. Mỗi transition có actor, time, reason và evidence. Overdue là thuộc tính thời gian của một OPEN finding, không nhất thiết là trạng thái độc lập.
+Never delete failed retest attempts. Every transition records actor, time, reason, and evidence. Overdue is a time attribute of an OPEN finding, not necessarily an independent status.
 
 ## 18. Corrective Action Plan (CAPA)
 
-### 18.1. Immediate correction và systemic fix
+### 18.1. Immediate Correction and Systemic Fix
 
-- **Immediate:** revoke grants được phát hiện, hạn chế credential/session, xử lý incident nếu có.
-- **Systemic:** sửa inventory, connector, approval, policy, review, monitoring và regression tests.
+- **Immediate:** revoke discovered grants, restrict credentials/sessions, handle incidents if any.
+- **Systemic:** fix inventory, connectors, approvals, policies, reviews, monitoring, and regression tests.
 
-### 18.2. Action có thể xác minh
+### 18.2. Verifiable Actions
 
-Thay “cải thiện IAM” bằng yêu cầu cụ thể: “Đưa direct-role discovery vào Leaver workflow cho Finance SaaS; gỡ role trái policy, readback, alert nếu quá deadline; chứng minh bằng cohort mới và test cases”.
+Replace "improve IAM" with concrete specifications: "Integrate direct-role discovery into the Finance SaaS Leaver workflow; remove non-compliant roles, read back, alert past deadlines; verify with new cohorts and test cases."
 
-### 18.3. Phân công vai trò
+### 18.3. Role Assignments
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Finding owner | Theo dõi finding và lịch sử |
-| Control owner | Chịu trách nhiệm hiệu lực kiểm soát |
-| Action owner | Triển khai fix |
-| Risk owner | Xử lý residual risk/exceptions |
-| Target owner | Xác minh state ở target |
-| Independent tester | Re-test acceptance criteria |
-| Management sponsor | Nguồn lực và dependency |
+| Finding owner | Tracks finding and history |
+| Control owner | Accountable for control effectiveness |
+| Action owner | Implements fixes |
+| Risk owner | Handles residual risk/exceptions |
+| Target owner | Verifies target state |
+| Independent tester | Re-tests acceptance criteria |
+| Management sponsor | Resources and dependencies |
 
-Owner tự đánh dấu DONE chưa phải independent verification.
+An owner marking DONE is not independent verification.
 
-### 18.4. Deadline, dependency và gia hạn
+### 18.4. Deadlines, Dependencies, and Extensions
 
-Nếu cần vendor API hoặc migration, ghi milestones, interim controls, owner, approval extension và deadline mới. Không gia hạn âm thầm để làm đẹp overdue rate.
+If vendor APIs or migrations are required, record milestones, interim controls, owners, approved extensions, and new deadlines. Never silently extend deadlines to polish overdue rates.
 
-### 18.5. Fix nguyên nhân, không chỉ mẫu
+### 18.5. Fix the Cause, Not Just the Sample
 
-Thu hồi năm accounts trong mẫu là correction; nếu connector vẫn bỏ qua local grants, recurrence vẫn xảy ra. CAPA phải kiểm soát được quần thể và chứng minh hiệu lực trong kỳ mới.
+Revoking five sampled accounts is correction; if connectors still omit local grants, recurrence will happen. CAPA must govern the full population and prove effectiveness in new periods.
 
-## 19. Exceptions, compensating controls và residual risk
+## 19. Exceptions, Compensating Controls, and Residual Risk
 
-Một finding không phải lúc nào cũng có thể khắc phục ngay: vendor không hỗ trợ revoke active token, migration cần giữ dual access hoặc hệ thống legacy thiếu API. Tuy nhiên, việc chưa thể xử lý phải được quản trị theo rủi ro.
+Findings cannot always be fixed immediately: vendors may lack active-token revocation, migrations require dual access, or legacy apps lack APIs. Unresolved items must be risk-managed.
 
-### 19.1. Exception cần đầy đủ thông tin
+### 19.1. Exceptions Need Complete Details
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| exceptionId, findingId | Liên kết exception với audit |
-| reason, scope | Tại sao chưa thể tuân thủ và ảnh hưởng quyền nào |
-| affectedSubjects/targets | Identity, tenant, system và grant |
+| exceptionId, findingId | Links exception to audit |
+| reason, scope | Why compliance is blocked and which permissions are affected |
+| affectedSubjects/targets | Identities, tenants, systems, and grants |
 | riskAssessment | Likelihood, impact, residual risk |
-| riskOwner/approver | Người có thẩm quyền chấp nhận |
-| acceptedAt/expiresAt | Thời hạn rõ ràng |
-| compensatingControls | Biện pháp giảm rủi ro đã xác minh |
+| riskOwner/approver | Authorized risk acceptor |
+| acceptedAt/expiresAt | Clear expiration |
+| compensatingControls | Verified risk-reducing measures |
 | monitoring | Alerts, owner, review cadence |
-| remediationPlan | Bước fix gốc và dependency |
-| evidenceRefs | Phê duyệt và bằng chứng |
+| remediationPlan | Systemic fix steps and dependencies |
+| evidenceRefs | Approvals and evidence |
 
-### 19.2. Ví dụ kiểm soát bù trừ
+### 19.2. Example Compensating Controls
 
-SaaS không hỗ trợ hủy access token hiện có. Tùy contract và threat model, có thể cân nhắc token TTL ngắn, deny tại gateway, resource-side authorization checks hoặc chặn local account. Phải **kiểm thử biện pháp thực sự chặn được đường truy cập**; không chỉ ghi “gateway enabled”.
+SaaS lacks existing-access-token revocation. Depending on contract and threat model, consider short token TTLs, gateway denies, resource-side authorization checks, or blocking local accounts. **Test that measures actually block access paths**, rather than just writing "gateway enabled".
 
-### 19.3. Risk accepted không giống verified closed
+### 19.3. Risk Accepted Differs from Verified Closed
 
-Nếu risk owner chấp thuận ngoại lệ có thời hạn, finding vẫn tồn tại với status/record thích hợp và ngày rà soát lại. Không đổi nó thành VERIFIED_CLOSED khi root cause và control deficiency chưa được khắc phục.
+If a risk owner approves a time-bound exception, the finding persists with appropriate status/records and a re-review date. Never convert it to VERIFIED_CLOSED while root causes and control deficiencies remain unfixed.
 
-### 19.4. Exception hết hạn và lịch sử
+### 19.4. Expired Exceptions and History
 
-Khi hết hạn mà vấn đề còn, phải escalated/renew theo thẩm quyền; không tự gia hạn hay ẩn khỏi dashboard. Một exception được phê duyệt hôm nay cũng không xóa lịch sử vi phạm trong kỳ trước.
+Upon expiration with the issue unresolved, escalate/renew with authority; never auto-renew or hide from dashboards. An exception approved today also does not erase prior-period violations.
 
-## 20. Retest và tiêu chí đóng Finding
+## 20. Retesting and Finding Closure Criteria
 
-Đóng finding cần có bằng chứng corrective action **thực sự xử lý tiêu chí đã thất bại**, không chỉ ticket đã được deploy.
+Closing a finding requires evidence that corrective actions **actually satisfied the failed criteria**, not merely that a deployment ticket merged.
 
-### 20.1. Acceptance criteria cho finding Leaver local grant
+### 20.1. Acceptance Criteria for a Leaver Local Grant Finding
 
-1. Local grants thuộc scope xuất hiện trong inventory.
-2. Workflow revoke tất cả grants trái policy.
-3. Readback chứng minh grant/role đã mất tại target.
-4. Session/token được xử lý theo capability/SLO đã công bố.
-5. Log liên kết sourceEventId, operationId, observedAt và policyVersion.
-6. Event Mover cũ không tái cấp quyền sau Leaver.
-7. Cohort Leaver mới đạt control trong phạm vi được kiểm tra.
-8. SIEM alert khi target chưa verified đúng hạn.
+1. In-scope local grants appear in inventory.
+2. Workflow revokes all non-compliant grants.
+3. Readback proves grants/roles are absent at targets.
+4. Sessions/tokens are handled per published capability/SLO.
+5. Logs link sourceEventId, operationId, observedAt, and policyVersion.
+6. Old Mover events do not re-grant access post-Leaver.
+7. New Leaver cohorts pass control checks within tested scope.
+8. SIEM alerts if targets go unverified past deadlines.
 
-Đây là tiêu chí minh họa; có thể điều chỉnh theo control và vendor, nhưng mọi thay đổi phải có lý do/approval, không sửa tiêu chí âm thầm để dễ pass.
+These criteria are illustrative; adjust per control and vendor, yet document reasons/approvals for every edit rather than silently lowering standards to pass.
 
-### 20.2. Design vs operating effectiveness
+### 20.2. Design vs. Operating Effectiveness
 
-- **Thiết kế:** workflow/config có thể đạt mục tiêu kiểm soát không?
-- **Vận hành:** trong trường hợp thực tế và test được phép, control có thực thi hiệu quả không?
+- **Design:** can the workflow/config meet the control objective?
+- **Operating:** in live practice and authorized tests, does the control enforce effectively?
 
-Một commit hoặc policy document được duyệt không đủ nếu target connector vẫn bỏ sót direct role.
+An approved commit or policy document is insufficient if target connectors still skip direct roles.
 
-### 20.3. Re-test với phạm vi xác định
+### 20.3. Re-Testing Within Defined Scope
 
-Ghi rõ tester, test case, environment, sampled population, version, evidenceRef, observedAt và outcome. Nếu chỉ thử finance-saas thì không tuyên bố cloud IAM đã được verified.
+Record tester, test cases, environment, sampled population, versions, evidenceRef, observedAt, and outcomes. Testing only `finance-saas` does not verify cloud IAM.
 
-### 20.4. Negative và regression tests
+### 20.4. Negative and Regression Tests
 
-Sau khi sửa, nên kiểm tra user vẫn được làm action hợp lệ, Leaver/Mover không được làm action đã revoke, cross-tenant request bị chặn và IdP/SCIM workflow xử lý retry đúng. Dùng test principal và tài nguyên được phép.
+Post-fix, verify valid users keep allowed actions, Leavers/Movers cannot perform revoked actions, cross-tenant requests are blocked, and IdP/SCIM workflows handle retries properly. Use test principals and authorized resources.
 
-### 20.5. Retest failed và reopen
+### 20.5. Failed Retests and Reopening
 
-Lần test thất bại phải được giữ trong history. Nếu tìm thấy quyền tồn dư sau lần verified closure, ghi recurrence/drift và reopen hoặc tạo linked finding theo policy; đừng sửa lịch sử cho giống như chưa từng pass.
+Preserve failed test attempts in history. If residual access reappears post-verified-closure, log recurrence/drift and reopen or create linked findings per policy; never rewrite history to erase prior failures.
 
-### 20.6. Independent verification
+### 20.6. Independent Verification
 
-Đối với finding rủi ro cao, reviewer kiểm thử nên đủ độc lập với người sửa lỗi theo chính sách tổ chức. Không nhất thiết phải là bên ngoài doanh nghiệp; quan trọng là thẩm quyền và tính khách quan.
+For high-risk findings, verification testers must be sufficiently independent of the fix implementer per organizational policy. External independence isn't strictly required; authority and objectivity are what matter.
 
-## 21. Trạng thái vòng đời của một Finding
+## 21. Lifecycle Statuses of a Finding
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> VALIDATED: Criteria và evidence đủ
-    DRAFT --> DISMISSED: Không thuộc scope hoặc false positive
-    VALIDATED --> OPEN: Phát hành finding
-    OPEN --> ACTION_IN_PROGRESS: Kế hoạch được phê duyệt
-    OPEN --> RISK_ACCEPTED: Ngoại lệ hợp lệ
-    ACTION_IN_PROGRESS --> READY_FOR_RETEST: Có remediation evidence
-    READY_FOR_RETEST --> VERIFIED_CLOSED: Retest PASS
-    READY_FOR_RETEST --> RETEST_FAILED: Retest FAIL
+    DRAFT --> VALIDATED: Sufficient criteria and evidence
+    DRAFT --> DISMISSED: Out of scope or false positive
+    VALIDATED --> OPEN: Finding published
+    OPEN --> ACTION_IN_PROGRESS: Plan approved
+    OPEN --> RISK_ACCEPTED: Valid exception
+    ACTION_IN_PROGRESS --> READY_FOR_RETEST: Remediation evidence exists
+    READY_FOR_RETEST --> VERIFIED_CLOSED: Retest PASSes
+    READY_FOR_RETEST --> RETEST_FAILED: Retest FAILs
     RETEST_FAILED --> ACTION_IN_PROGRESS
-    RISK_ACCEPTED --> ACTION_IN_PROGRESS: Cần sửa nguyên nhân
+    RISK_ACCEPTED --> ACTION_IN_PROGRESS: Root cause fix needed
     VERIFIED_CLOSED --> REOPENED: Recurrence / drift
     REOPENED --> ACTION_IN_PROGRESS
     VERIFIED_CLOSED --> [*]
     DISMISSED --> [*]
 ~~~
 
-### 21.1. Transition tối thiểu
+### 21.1. Minimum Transitions
 
-| Transition | Điều kiện |
+| Transition | Condition |
 |---|---|
-| DRAFT → VALIDATED | Criteria, condition, scope, evidence có thể kiểm tra |
-| VALIDATED → OPEN | Severity, owner, management response được ghi |
-| OPEN → ACTION_IN_PROGRESS | Action plan, owner, due date và milestones |
-| ACTION_IN_PROGRESS → READY_FOR_RETEST | Fix thực thi và có evidence |
-| READY_FOR_RETEST → VERIFIED_CLOSED | Retest theo acceptance criteria đạt |
-| READY_FOR_RETEST → RETEST_FAILED | Có test outcome, failure reason |
-| OPEN → RISK_ACCEPTED | Risk owner phê duyệt scope, expiry, controls |
-| VERIFIED_CLOSED → REOPENED | Recurrence có evidence, linked history |
+| DRAFT → VALIDATED | Verifiable criteria, condition, scope, and evidence |
+| VALIDATED → OPEN | Severity, owner, management response recorded |
+| OPEN → ACTION_IN_PROGRESS | Action plan, owner, due date, and milestones |
+| ACTION_IN_PROGRESS → READY_FOR_RETEST | Fix implemented with evidence |
+| READY_FOR_RETEST → VERIFIED_CLOSED | Retest passes acceptance criteria |
+| READY_FOR_RETEST → RETEST_FAILED | Test outcome and failure reason recorded |
+| OPEN → RISK_ACCEPTED | Risk owner approves scope, expiry, controls |
+| VERIFIED_CLOSED → REOPENED | Evidenced recurrence, linked history |
 
-### 21.2. Dismissed không phải xóa dấu vết
+### 21.2. Dismissed Is Not Deleting Traces
 
-Một observation có thể bị dismissed do evidence phản biện hợp lệ; phải giữ quyết định và lý do, không xóa audit record.
+An observation may be dismissed upon valid counter-evidence; retain the decision and rationale without deleting the audit record.
 
-### 21.3. Overdue là thuộc tính
+### 21.3. Overdue Is an Attribute
 
-Finding vừa OPEN vừa overdue nếu đã qua approved dueAt. Giữ originalDueAt và extension history, không thay deadline lén.
+A finding is simultaneously OPEN and overdue if past approved dueAt. Preserve originalDueAt and extension history without stealthily shifting deadlines.
 
-### 21.4. Re-rate severity
+### 21.4. Re-Rating Severity
 
-Khi bằng chứng cho thấy quyền nhạy cảm hơn dự đoán, có thể nâng severity theo rubric. Ghi old/new value, authority, timestamp và risk model version.
+When evidence reveals more sensitive access than estimated, raise severity per rubric. Record old/new values, authority, timestamp, and risk model version.
 
-## 22. Case study: IAM Audit Leaver ở ba hệ thống
+## 22. Case Study: Three-System IAM Leaver Audit
 
-### 22.1. Bối cảnh
+### 22.1. Context
 
-Một doanh nghiệp dùng HRIS, IdP, Finance SaaS và Cloud IAM. Policy yêu cầu quyền critical applications của Leaver được thu hồi trước cutoff và có bằng chứng tại target.
+An enterprise uses HRIS, IdP, Finance SaaS, and Cloud IAM. Policy requires Leaver access to critical applications to be revoked before cutoff with target-side evidence.
 
-Auditor kiểm tra **40 Leaver workflows** trong kỳ, đối chiếu HRIS effectiveAt, IdP group status, connector operations, SaaS direct roles và cloud IAM inventory. Đây là **tình huống giả lập**.
+Auditors inspect **40 Leaver workflows** in-period, reconciling HRIS effectiveAt, IdP group statuses, connector operations, SaaS direct roles, and cloud IAM inventory. This is a **simulated scenario**.
 
-### 22.2. Kết quả quan sát
+### 22.2. Observed Results
 
-| Đơn vị kiểm tra | Số |
+| Inspection Unit | Count |
 |---|---:|
-| Leaver workflows trong mẫu | 40 |
-| Workflow có ít nhất một quyền quá hạn | 5 |
-| Target accounts trong mẫu | 240 |
-| Target accounts quá hạn | 7 |
-| Workflow có direct SaaS role chưa revoke | 2 |
-| Workflow thiếu bằng chứng session termination | 3 |
+| Leaver workflows in sample | 40 |
+| Workflows with at least one overdue privilege | 5 |
+| Target accounts in sample | 240 |
+| Overdue target accounts | 7 |
+| Workflows with unrevoked direct SaaS role | 2 |
+| Workflows missing session termination evidence | 3 |
 
-### 22.3. Hai tỷ lệ có mẫu số khác nhau
+### 22.3. Two Rates with Different Denominators
 
 ~~~text
-Workflow exception rate = 5 / 40 * 100 = 12,50%
+Workflow exception rate = 5 / 40 * 100 = 12.50%
 
-Target-account exception rate = 7 / 240 * 100 = 2,92%
+Target-account exception rate = 7 / 240 * 100 = 2.92%
 ~~~
 
-Mẫu được chọn theo rủi ro thì không tự suy ra tỷ lệ exception của cả doanh nghiệp. Hai tỷ lệ đo hai đơn vị khác nhau.
+Risk-based samples do not extrapolate automatically to enterprise-wide rates. The two rates measure two distinct units.
 
-### 22.4. Một timeline cụ thể
+### 22.4. A Specific Timeline
 
 ~~~text
 subjectId: employee-1042
@@ -877,97 +877,97 @@ Direct finance.export role:   ACTIVE, observed 10:20
 Role absent after correction: observed at 11:05
 ~~~
 
-Dữ liệu giả lập cho thấy ACK đã thành công nhưng local role vẫn tồn dư sau cutoff. Không tự khẳng định exact enforcement time bằng mốc readback.
+Simulated data shows ACK succeeded while a local role persisted past cutoff. Never assert exact enforcement timestamps solely from readback times.
 
-### 22.5. Finding statement
+### 22.5. Finding Statement
 
-**Criteria:** Policy yêu cầu Leaver critical access bị thu hồi và verified đúng cutoff.
+**Criteria:** Policy requires Leaver critical access revoked and verified by cutoff.
 
-**Condition:** Năm workflow trong mẫu còn quyền quá hạn; hai có direct role ngoài scope SCIM group cleanup.
+**Condition:** Five sampled workflows retained overdue access; two held direct roles outside SCIM group cleanup scope.
 
-**Cause:** Inventory thiếu direct local grants; verification chỉ kiểm tra account.active.
+**Cause:** Inventory omitted direct local grants; verification checked only `account.active`.
 
-**Risk:** Residual access có thể bị dùng sau khi quan hệ lao động kết thúc; không có bằng chứng misuse không đồng nghĩa không có quyền.
+**Risk:** Residual access usable post-termination; absent misuse evidence does not prove absent access.
 
-**Action:** Thu hồi quyền còn tồn, mở inventory/adapters, sửa closure criteria, tạo monitoring và retest.
+**Action:** Revoke remaining rights, expand inventory/adapters, fix closure criteria, add monitoring, and retest.
 
-### 22.6. CAPA và trách nhiệm
+### 22.6. CAPA and Accountability
 
-| Hành động | Owner | Bằng chứng đạt |
+| Action | Owner | Acceptance Evidence |
 |---|---|---|
-| Revoke các target grants quá hạn | SaaS/Cloud Owner | Target readback |
-| Rà sessions/tokens | IdP và App Owners | Evidence hoặc limitation/exception |
+| Revoke overdue target grants | SaaS/Cloud Owner | Target readback |
+| Sweep sessions/tokens | IdP and App Owners | Evidence or limitations/exceptions |
 | Discover direct roles | IAM Engineering | Coverage report |
-| Sửa workflow và retry logic | IAM Platform | Integration regression tests |
-| Alert overdue high-risk | Security Operations | Rule test và dashboard |
-| Re-test độc lập | Audit | Test report theo acceptance criteria |
+| Fix workflow and retry logic | IAM Platform | Integration regression tests |
+| Alert high-risk overdue | Security Operations | Rule tests and dashboards |
+| Independent re-test | Audit | Test report per acceptance criteria |
 
-### 22.7. Đóng finding khi nào?
+### 22.7. When to Close the Finding?
 
-Không đóng chỉ vì connector code đã merge. Phải xác minh grants được thu hồi, discovery đủ scope, controls thực thi trong cohort mới, và exception còn lại có rủi ro/owner/time-bound được quản trị theo policy.
+Never close merely because connector code merged. Verify grants are revoked, discovery covers scope, controls operate on new cohorts, and any residual exceptions have governed risks/owners/time-bounds per policy.
 
-## 23. Dashboard và KPI để theo dõi Audit findings
+## 23. Dashboards and KPIs for Tracking Audit Findings
 
-Một dashboard hiệu quả không chỉ đếm số ticket đóng. Nó cần hiển thị **severity, tuổi finding, rủi ro còn lại, deadline, scope và kết quả retest**.
+An effective dashboard does not just count closed tickets. It shows **severity, finding age, remaining risk, deadlines, scope, and retest results**.
 
-| Metric | Diễn giải | Sai lầm thường gặp |
+| Metric | Interpretation | Common Mistake |
 |---|---|---|
-| Open findings | Số finding chưa giải quyết | Không phân loại rủi ro |
-| High/Critical open | Backlog nhạy cảm | Bị che bởi nhiều Low đã đóng |
-| Overdue findings | Chưa xử lý sau approved due date | Đổi deadline lén |
-| Time-to-contain | Thời gian tới containment có evidence | Không phải systemic fix |
-| Time-to-action-complete | Owner hoàn thành action items | Không phải verified closure |
-| Time-to-verified-close | Thời gian tới retest PASS | Có thể bao gồm thời gian chờ auditor |
-| Repeat findings | Lỗi cùng root cause tái diễn | Cần phân loại finding category nhất quán |
-| Exception aging | Thời gian residual risk được chấp thuận | Risk accepted không phải zero risk |
-| Evidence completeness | Criteria/condition/provenance đủ | Không chứng minh control effectiveness |
-| Audit universe coverage | Đã kiểm tra bao nhiêu hệ thống/grants | Kết quả ít findings do scope hẹp |
-| Residual access after cutoff | Grants còn active trái policy | Cần target readback |
-| CAPA effectiveness | Control mới vận hành đạt hay không | Chỉ xem code deployed |
+| Open findings | Unresolved findings count | Not segmented by risk |
+| High/Critical open | Sensitive backlog | Masked by many closed Low items |
+| Overdue findings | Unresolved past approved due date | Stealth deadline edits |
+| Time-to-contain | Time to evidenced containment | Not systemic fixes |
+| Time-to-action-complete | Owner finishes action items | Not verified closure |
+| Time-to-verified-close | Time to passing retest | May include auditor queue wait |
+| Repeat findings | Same root cause recurring | Needs consistent finding categorization |
+| Exception aging | Duration residual risk accepted | Risk accepted is not zero risk |
+| Evidence completeness | Criteria/condition/provenance complete | Does not prove control effectiveness |
+| Audit universe coverage | Share of systems/grants tested | Few findings due to narrow scope |
+| Residual access after cutoff | Grants still active against policy | Needs target readback |
+| CAPA effectiveness | Whether new control operates well | Looking only at deployed code |
 
-### 23.1. Ba nghĩa của completion
+### 23.1. Three Meanings of Completion
 
 ~~~text
 Action completion:
-  Owner đã triển khai thay đổi theo kế hoạch.
+  Owner implemented planned changes.
 
 Verification completion:
-  Retest đã đánh giá thay đổi theo criteria.
+  Retest evaluated changes against criteria.
 
 Finding closure:
-  Finding đạt VERIFIED_CLOSED với bằng chứng đủ scope.
+  Finding reached VERIFIED_CLOSED with full-scope evidence.
 ~~~
 
-Một chương trình audit có 100% action tickets DONE vẫn có thể còn nhiều findings OPEN do test chưa đạt hoặc thiếu evidence.
+An audit program with 100% action tickets DONE can still hold many OPEN findings due to failed tests or missing evidence.
 
 ### 23.2. Verified Closure Rate
 
 ~~~text
 Verified Closure Rate (%) =
-    findings ở trạng thái VERIFIED_CLOSED trong cohort
-    / all in-scope findings của cohort
+    findings in VERIFIED_CLOSED status in cohort
+    / all in-scope findings in cohort
     * 100
 ~~~
 
-Phải công bố cohort, date cutoff, policy exclusions, denominator và as-of. Khi mẫu số bằng 0, kết quả là N/A, không tự hiển thị 100%.
+Publish cohort, date cutoff, policy exclusions, denominator, and as-of date. When the denominator is 0, report N/A rather than displaying 100%.
 
-### 23.3. Risk-tier breakdown
+### 23.3. Risk-Tier Breakdown
 
-Một finding production-admin còn OPEN có thể ưu tiên hơn 20 low findings đã đóng. Dashboard nên có số lượng critical overdue, owner, scope, residual access và interim controls.
+One OPEN production-admin finding can outweigh 20 closed low findings. Dashboards should show critical overdue counts, owners, scopes, residual access, and interim controls.
 
-### 23.4. Số findings giảm chưa chắc kiểm soát tốt hơn
+### 23.4. Fewer Findings Does Not Mean Stronger Controls
 
-Nếu kỳ này bỏ cloud IAM hoặc service principals khỏi audit universe, có thể ít findings vì audit coverage kém. So sánh giữa kỳ cần xem cả population, sampling method, test depth, criteria version và detection capability.
+If cloud IAM or service principals were dropped from this period's audit universe, fewer findings may reflect poor audit coverage. Period-over-period comparisons must weigh population, sampling methods, test depth, criteria versions, and detection capability.
 
-### 23.5. Định nghĩa repeat finding nhất quán
+### 23.5. Consistent Repeat-Finding Definitions
 
-Một nhóm lỗi cùng root cause nhưng xuất hiện ở nhiều SaaS có thể được gom thành systemic finding hoặc liên kết findings. Tổ chức cần quy tắc tránh vừa đếm trùng vừa bỏ sót tác động ở các targets.
+Multiple occurrences of one root cause across SaaS apps can be grouped into a systemic finding or linked findings. Organizations need rules avoiding both double-counting and hiding multi-target impact.
 
-## 24. SQL mẫu cho finding metrics
+## 24. Sample SQL for Finding Metrics
 
-Giả định PostgreSQL read model có một hàng trên mỗi finding, tổng hợp từ immutable audit events. Đây là ví dụ phân tích, không phải schema hay implementation bắt buộc.
+Assumes a PostgreSQL read model with one row per finding aggregated from immutable audit events. This is an analytical example, not a mandatory schema or implementation.
 
-### 24.1. Backlog theo severity
+### 24.1. Backlog by Severity
 
 ~~~sql
 SELECT
@@ -980,9 +980,9 @@ WHERE audit_program_id = :auditProgramId
 GROUP BY severity, status;
 ~~~
 
-Tenant của người xem phải được backend authorization xác nhận; không được tin input client tự gán tenantId bất kỳ.
+The viewer's tenant must be verified by backend authorization; never trust client-supplied arbitrary `tenantId` inputs.
 
-### 24.2. Tìm các finding quá hạn
+### 24.2. Finding Overdue Findings
 
 ~~~sql
 SELECT
@@ -1000,9 +1000,9 @@ WHERE status NOT IN ('VERIFIED_CLOSED', 'DISMISSED')
 ORDER BY severity_rank DESC, approved_due_at ASC;
 ~~~
 
-Việc loại hay báo riêng RISK_ACCEPTED phụ thuộc chính sách; không mặc định chấp nhận rủi ro thì hết overdue. Giữ original_due_at để truy xuất history gia hạn.
+Excluding or reporting `RISK_ACCEPTED` separately depends on policy; never assume risk acceptance cancels overdue status. Preserve `original_due_at` to trace extension history.
 
-### 24.3. Verified closure rate theo control
+### 24.3. Verified Closure Rate by Control
 
 ~~~sql
 SELECT
@@ -1023,7 +1023,7 @@ WHERE audit_id = :auditId
 GROUP BY control_id;
 ~~~
 
-### 24.4. Tính thời gian tới verified closure
+### 24.4. Calculating Time to Verified Closure
 
 ~~~sql
 SELECT
@@ -1039,19 +1039,19 @@ WHERE status = 'VERIFIED_CLOSED'
 GROUP BY severity;
 ~~~
 
-**Lưu ý survivorship bias:** chỉ tính findings đã đóng khiến các finding open lâu biến mất khỏi số trung bình. Báo cùng outstanding age, percentiles và overdue counts.
+**Note on survivorship bias:** averaging only closed findings omits long-standing open findings from the average. Report alongside outstanding age, percentiles, and overdue counts.
 
-### 24.5. Không nhân findings khi JOIN
+### 24.5. Avoid Multiplying Findings on JOINs
 
-Một finding có nhiều corrective actions, mỗi action có nhiều retest attempts. JOIN thẳng rồi COUNT(*) sẽ nhân số hàng. Aggregate per findingId trước hoặc dùng unique finding projection, trong khi giữ attempts như dữ liệu riêng.
+One finding has many corrective actions, each with multiple retest attempts. A direct JOIN followed by `COUNT(*)` inflates row counts. Aggregate per `findingId` first or use a unique finding projection while retaining attempts separately.
 
-### 24.6. Historical as-of
+### 24.6. Historical As-Of
 
-Một report kết thúc ngày 30/09 không được lấy retest PASS tháng 11 để thay đổi kết quả tháng 9 trừ khi có quy tắc restatement công bố. Lưu effective events và audit snapshot để tái hiện.
+A report ending Sept 30 must not use a November PASS retest to alter September's results unless under a published restatement rule. Store effective events and audit snapshots for reproducibility.
 
-## 25. Java và pseudocode cho quản trị finding
+## 25. Java and Pseudocode for Finding Governance
 
-### 25.1. Model dữ liệu Java tối giản
+### 25.1. Minimal Java Data Model
 
 ~~~java
 import java.time.Instant;
@@ -1076,9 +1076,9 @@ record IdentityAuditFinding(
 }
 ~~~
 
-Đây là model minh họa, chưa có multi-tenant authorization, database, lifecycle validation, policy/rating model hay audit history. Không dùng nó làm toàn bộ hệ thống audit production.
+This is an illustrative model lacking multi-tenant authorization, database persistence, lifecycle validation, policy/rating models, or audit history. Never deploy it alone as a production audit system.
 
-### 25.2. Pseudocode cho trạng thái VERIFIED_CLOSED
+### 25.2. Pseudocode for VERIFIED_CLOSED Transition
 
 ~~~text
 function verifyAndCloseFinding(findingId, retest):
@@ -1109,221 +1109,214 @@ function verifyAndCloseFinding(findingId, retest):
     return VERIFIED_CLOSED
 ~~~
 
-Cần kiểm soát concurrency/version, SoD, exception approvals, evidence integrity và transition history. Không cho client tự đặt status VERIFIED_CLOSED mà bỏ verification service.
+Enforce concurrency/versioning, SoD, exception approvals, evidence integrity, and transition history. Never allow clients to set `VERIFIED_CLOSED` directly bypassing the verification service.
 
-### 25.3. Không xóa lịch sử khi retest mới pass
+### 25.3. Preserve History When a New Retest Passes
 
-Nếu retest đầu FAIL và lần hai PASS, cả hai là facts quan trọng. Lưu event append-only với actor, time, criteria version và evidenceRef; read model có thể thể hiện state mới nhất.
+If the first retest FAILed and the second PASSed, both are crucial facts. Store append-only events with actor, timestamp, criteria version, and `evidenceRef`; read models can surface latest state.
 
-### 25.4. Change management và release
+### 25.4. Change Management and Releases
 
-Khi action owner thông báo connector fix đã deploy, đó là evidence của remediation implementation. Auditor vẫn phải re-test desired vs actual grant ở target, không suy outcome từ trạng thái CI pipeline.
+When an action owner reports a connector fix deployed, that is evidence of remediation implementation. Auditors must still re-test desired vs. actual target grants rather than inferring outcomes from CI pipeline statuses.
 
-## 26. Những anti-pattern trong quản lý Audit finding
+## 26. Anti-Patterns in Audit Finding Management
 
-| Anti-pattern | Hệ quả | Cách cải thiện |
+| Anti-Pattern | Consequence | Improvement |
 |---|---|---|
-| Dùng alert làm finding ngay | False positive | Xác minh criteria/evidence |
-| Tuyên bố vi phạm mà không có policy | Criteria không có căn cứ | Dẫn chính sách có version |
-| Finding mô tả mơ hồ | Không biết sửa gì | Condition có scope/count/IDs |
-| Chỉ đổ lỗi con người | Fix không chạm root cause | Phân tích process/system |
-| Dựa riêng vào SCIM HTTP 204 | Tưởng quyền đã hết | Target effective-access verification |
-| Chỉ xem IdP group | Bỏ local/direct grants | Inventory toàn diện |
-| Tính retry attempts như nhiều lỗi | Thổi số | Đếm đúng đơn vị |
-| Dùng email làm identity key | Nhầm người/account | Immutable ID/namespace |
-| Thiếu sample method | Suy rộng không hợp lệ | Công bố population/cohort |
-| Gộp actual impact với potential risk | Phóng đại phát hiện | Tách observed/potential |
-| Severity do cảm tính | Ưu tiên sai | Risk rubric có version |
-| Fix chỉ accounts trong mẫu | Recurrence | Systemic CAPA/population review |
-| Chủ sửa lỗi tự đóng finding | Thiếu verification độc lập | Retest có evidence |
-| Xóa failed retest | Mất audit trail | Append-only history |
-| Exception không hết hạn | Rủi ro tồn dư vô hạn | Owner, expiry, monitoring |
-| Thay deadline để đẹp KPI | Sai báo cáo | Giữ original/approved due |
-| Bỏ non-human identities | Service privileges mồ côi | NHI registry và review |
-| Không kiểm tra token/session | Residual access sau Leaver | IdP/RP/target evidence |
-| Log raw tokens/PII | Rò dữ liệu audit | Redaction/least privilege |
-| Chỉ đo finding closed count | Che critical backlog | Severity/coverage/SLO |
-| Gộp nhiều root causes vô căn cứ | Khắc phục sai | Causal analysis/evidence |
-| Tự động xóa finding sau deploy | Không chứng minh control | Re-test và sign-off |
+| Turning alerts straight into findings | False positives | Verify criteria/evidence |
+| Declaring violations without policies | Criteria lack basis | Cite versioned policies |
+| Vague finding descriptions | Unclear what to fix | Condition with scope/counts/IDs |
+| Blaming humans only | Fixes miss root causes | Analyze processes/systems |
+| Relying solely on SCIM HTTP 204 | Illusion access is gone | Target effective-access verification |
+| Inspecting IdP groups only | Misses local/direct grants | Comprehensive inventory |
+| Counting retry attempts as multiple defects | Inflated metrics | Count right units |
+| Using email as identity key | Confuses people/accounts | Immutable IDs/namespaces |
+| Omitting sample methodology | Invalid extrapolation | Disclose populations/cohorts |
+| Mixing actual impact with potential risk | Exaggerated findings | Separate observed/potential |
+| Subjective severity ratings | Skewed prioritization | Versioned risk rubric |
+| Fixing only sampled accounts | Recurrence | Systemic CAPA/population reviews |
+| Fix owner self-closes findings | Lacks independent verification | Evidenced retests |
+| Deleting failed retests | Lost audit trails | Append-only history |
+| Non-expiring exceptions | Perpetual residual risk | Owners, expiries, monitoring |
+| Altering deadlines for prettier KPIs | Distorted reporting | Preserve original/approved due dates |
+| Omitting non-human identities | Orphaned service privileges | NHI registries and reviews |
+| Ignoring tokens/sessions | Residual access post-Leaver | IdP/RP/target evidence |
+| Logging raw tokens/PII | Audit data exposure | Redaction/least privilege |
+| Measuring closed finding counts only | Masks critical backlog | Severity/coverage/SLOs |
+| Grouping unrelated root causes blindly | Misdirected fixes | Causal analysis/evidence |
+| Auto-closing findings upon deployment | Unproven controls | Re-tests and sign-offs |
 
-### 26.1. Sửa finding không phải sửa số liệu
+### 26.1. Fixing Findings Is Not Fixing Numbers
 
-Một dashboard có ít finding không có nghĩa quyền thực tế an toàn. Phải tập trung **control hiệu quả, coverage đầy đủ, entitlement đúng và evidence truy xuất được**.
+A dashboard showing few findings does not mean access is safe. Focus on **effective controls, complete coverage, accurate entitlements, and traceable evidence**.
 
-### 26.2. Không biến retrospective audit thành sự cố giả
+### 26.2. Do Not Turn Retrospective Audits into Fake Incidents
 
-Nếu condition chỉ là thiếu evidence, không nên khẳng định có breach. Ngược lại, nếu có actual residual permission nguy hiểm đang dùng được, phải xử lý khẩn theo policy, không chỉ mở ticket chờ kỳ audit.
+If a condition is solely missing evidence, do not assert a breach occurred. Conversely, if dangerous residual access is currently usable, escalate urgently per policy rather than waiting in a regular audit ticket queue.
 
-## 27. Ma trận kiểm thử Finding và CAPA
+## 27. Finding and CAPA Test Matrix
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected Outcome |
 |---|---|
-| Observation không có criteria | Chưa phát hành finding chính thức |
-| Criteria đã hết hiệu lực trước kỳ audit | Dùng đúng version hoặc điều chỉnh |
-| User được tạo sớm nhưng DISABLED đúng policy | Không tự coi Joiner violation |
-| User có production access trước effectiveAt | Finding nếu trái control |
-| Mover role mới thêm, role cũ còn | Condition về residual entitlement |
-| Leaver đã IdP disable nhưng SaaS local role còn | Condition theo target scope |
-| SCIM ACK nhưng chưa có readback | Evidence gap/PENDING |
-| Group A gỡ nhưng grant B hợp lệ còn | Đánh giá đúng expected access |
-| Direct role ngoài IdP | Đưa vào inventory/condition |
-| Reviewer tự KEEP admin trái SoD | Invalid review decision |
-| REVOKE decision chưa thực thi | Remediation finding |
-| Access review campaign bỏ service accounts | Coverage finding |
-| Service principal owner Leaver | Reassign owner và rà grants |
-| Workload retired vẫn lấy token mới | Finding trust/issuance tồn dư |
-| IdP session hết nhưng RP vẫn active | Re-evaluate theo session SLA |
-| SAML/OIDC mapping dựa email dễ nhầm | Điều tra issuer/subject mapping |
-| API logs không có sau cutoff | Không kết luận không có misuse |
-| Evidence source trả timeout | UNKNOWN, không PASS |
-| Auditor lấy mẫu risk-based | Không suy tỷ lệ toàn dân số vô căn cứ |
-| Một account có nhiều grants | Đếm đúng audit unit |
-| Một finding có nhiều action tickets | Không nhân số finding |
-| Severity tăng do evidence mới | Lưu history và authority |
-| CAPA chỉ xử lý đúng mẫu | Không pass systemic acceptance |
-| CAPA đã deploy nhưng retest FAIL | Giữ OPEN/RETEST_FAILED |
-| Retest thiếu target evidence | Không VERIFIED_CLOSED |
-| Owner tự duyệt exception không đủ quyền | Reject/ESCALATE |
-| Exception đã hết hạn | Alert và đánh giá lại |
-| Risk accepted | Không giả thành resolved control |
-| Finding closed rồi quyền tái xuất hiện | Link recurrence/REOPENED |
-| Hai tenant cùng local ID | Không gộp identity |
-| Dashboard không có data vì pipeline lỗi | Alert pipeline gap |
-| Finding log bị sửa/xóa | Tamper alert hoặc integrity failure |
-| User tenant A đọc finding tenant B | Authorization DENY |
-| Due date bị sửa không approval | Phát hiện và bảo toàn original |
-| Historical report as-of quý cũ | Không dùng retest events tương lai |
-| Mẫu số bằng 0 | Rate = N/A, không 100% |
-| Critical finding còn OPEN | Hiển thị riêng bất kể closure tổng |
+| Observation lacks criteria | Do not publish formal finding yet |
+| Criteria expired prior to audit period | Use exact version or adjust |
+| User created early yet DISABLED per policy | Do not auto-flag Joiner violation |
+| User holds production access pre-effectiveAt | Finding if violating control |
+| Mover new role added, old role remains | Condition on residual entitlement |
+| Leaver disabled at IdP yet SaaS local role remains | Condition per target scope |
+| SCIM ACK without readback | Evidence gap/PENDING |
+| Group A removed yet valid grant B remains | Evaluate expected access accurately |
+| Direct role outside IdP | Include in inventory/condition |
+| Reviewer self-KEEPs admin violating SoD | Invalid review decision |
+| Unexecuted REVOKE decision | Remediation finding |
+| Access review campaign omits service accounts | Coverage finding |
+| Service principal owner Leaver | Reassign owner and review grants |
+| Retired workload still mints new tokens | Residual trust/issuance finding |
+| IdP session ended yet RP stays active | Re-evaluate per session SLA |
+| Ambiguous email-based SAML/OIDC mapping | Investigate issuer/subject mapping |
+| Missing API logs post-cutoff | Do not conclude zero misuse |
+| Evidence source times out | UNKNOWN, not PASS |
+| Auditor draws risk-based sample | Do not extrapolate enterprise rates baselessly |
+| One account holds multiple grants | Count right audit unit |
+| One finding spawns multiple action tickets | Do not multiply finding counts |
+| Severity increases on new evidence | Preserve history and authority |
+| CAPA addresses sampled accounts only | Fails systemic acceptance |
+| CAPA deployed yet retest FAILs | Stay OPEN/RETEST_FAILED |
+| Retest lacks target evidence | Not VERIFIED_CLOSED |
+| Owner self-approves exception lacking authority | Reject/ESCALATE |
+| Exception expired | Alert and re-evaluate |
+| Risk accepted | Never misrepresent as resolved control |
+| Closed finding sees access reappear | Link recurrence/REOPENED |
+| Two tenants share local IDs | Do not merge identities |
+| Dashboard lacks data due to pipeline failure | Alert pipeline gap |
+| Finding logs altered/deleted | Tamper alert or integrity failure |
+| Tenant A user reads Tenant B finding | Authorization DENY |
+| Due date altered without approval | Detect and preserve original |
+| Historical report as-of prior quarter | Exclude future retest events |
+| Denominator equals 0 | Rate = N/A, not 100% |
+| Critical finding remains OPEN | Highlight separately regardless of overall closure |
 
-### 27.1. Kiểm thử bảo mật hệ thống audit
+### 27.1. Testing Audit System Security
 
-Audit tool cũng cần RBAC/ABAC, tenant isolation, retention policy, evidence references và logging thao tác của auditor/owner. Không để một action owner vừa sửa cấu hình IAM vừa âm thầm xóa finding và evidence.
+Audit tools also require RBAC/ABAC, tenant isolation, retention policies, evidence references, and action logging for auditors/owners. Never allow an action owner to edit IAM configs while silently deleting findings and evidence.
 
-### 27.2. Kiểm thử sự chính xác của nguyên nhân
+### 27.2. Testing Root-Cause Accuracy
 
-Một finding “SCIM không revoke” có thể thực ra do target direct role nằm ngoài SCIM scope. Retest phải đánh giá nguồn grant và desired state, tránh sửa nhầm module.
+A finding claiming "SCIM failed to revoke" may actually stem from direct target roles sitting outside SCIM scope. Retests must inspect grant sources and desired states to avoid patching the wrong module.
 
-### 27.3. Test bằng dữ liệu không nhạy cảm
+### 27.3. Testing with Non-Sensitive Data
 
-Sử dụng fixtures, principals và hệ thống được cấp phép; không cần truy cập session token hoặc secret thật để trình bày hay xác minh logic finding.
+Use authorized fixtures, principals, and systems; never touch real session tokens or production secrets just to demonstrate or verify finding logic.
 
-## 28. Bài tập tự đánh giá
+## 28. Self-Assessment Exercises
 
-### A. Leaver quá hạn nhưng không có log đăng nhập
+### A. Overdue Leaver with No Login Logs
 
-Một tài khoản vẫn active sau cutoff, không thấy sign-in nào.
+An account stays active post-cutoff with zero sign-ins observed.
 
-**Cách xử lý:** Nếu criteria yêu cầu disable đúng hạn, đó có thể là finding dù không có sign-in. Không khẳng định đã có data theft. Thu thập account state, role/credential scope, policy và thời gian, rồi yêu cầu revoke/readback.
+**Handling:** If criteria mandate timely disablement, this remains a finding despite zero sign-ins. Do not assert data theft occurred. Collect account state, role/credential scope, policy, and timestamps, then require revocation/readback.
 
-### B. Mover role cũ còn vì group lồng
+### B. Mover Retains Old Role via Nested Group
 
-SCIM gỡ một group nhưng nested group khác tiếp tục cấp role.
+SCIM removes one group yet another nested group continues granting the role.
 
-**Cách xử lý:** Finding về effective entitlement reconciliation và role mapping. Phân biệt grant source, sửa policy/connector và test quyền thực tế.
+**Handling:** Finding on effective entitlement reconciliation and role mapping. Identify grant sources, fix policies/connectors, and test effective permissions.
 
-### C. Campaign recertification 100% KEEP
+### C. Recertification Campaign 100% KEEP
 
-Reviewer hoàn tất mọi task đúng hạn, nhưng nhiều quyền privileged không có justification.
+Reviewers finish all tasks on time, yet many privileged roles lack justifications.
 
-**Cách xử lý:** Decision completion cao không chứng minh quality. So sánh với criteria reviewer authority/justification, đánh giá severity và kiểm soát bù trừ.
+**Handling:** High decision completion does not prove quality. Compare against reviewer authority/justification criteria, assess severity, and apply compensating controls.
 
-### D. API key của job không có owner
+### D. Unowned Job API Key
 
-Một integration vẫn chạy, engineer tạo key đã nghỉ.
+An integration keeps running while the key-creating engineer departed.
 
-**Cách xử lý:** Kiểm tra workload business need, chuyển owner, thu hồi human vault access, rà key/trust/role; không tắt workload production vô điều kiện.
+**Handling:** Verify workload business need, transfer ownership, revoke human vault access, review keys/trust/roles; do not unconditionally shut down production workloads.
 
-### E. Control owner đã sửa code
+### E. Control Owner Fixed Code
 
-Ticket ghi “Merged” và “Deployed”, nhưng không có target readback.
+Ticket says "Merged" and "Deployed", lacking target readbacks.
 
-**Cách xử lý:** Action có thể đã implemented; finding chưa đủ VERIFIED_CLOSED cho tới khi retest đạt.
+**Handling:** Action may be implemented; finding is not VERIFIED_CLOSED until retests pass.
 
-### F. Severity ban đầu Low, sau đó tìm thấy cloud-admin
+### F. Initial Severity Low, Later Found Cloud-Admin
 
-Evidence mới cho thấy quyền cao hơn giả định.
+New evidence reveals higher privileges than assumed.
 
-**Cách xử lý:** Re-rate theo rubric, giữ lịch sử, cân nhắc containment khẩn và cập nhật CAPA.
+**Handling:** Re-rate per rubric, preserve history, consider urgent containment, and update CAPA.
 
-### G. Ngoại lệ do vendor không hỗ trợ session revoke
+### G. Exception Due to Vendor Lacking Session Revoke
 
-Risk owner chấp thuận kiểm soát tạm trong 30 ngày.
+Risk owner approves interim controls for 30 days.
 
-**Cách xử lý:** Lưu time-bound exception, test hiệu lực control bù trừ, theo dõi expiry và kế hoạch sửa; không xóa finding lịch sử.
+**Handling:** Record time-bound exception, test compensating control effectiveness, track expiry and fix plans; never delete historical finding.
 
-### H. Auditor thiếu dữ liệu 30% hệ thống
+### H. Auditor Missing Data from 30% of Systems
 
-SIEM không có logs từ ba SaaS.
+SIEM lacks logs from three SaaS apps.
 
-**Cách xử lý:** Công bố scope limitation/evidence gap, không suy “không có lỗi”; xem finding về auditability nếu policy yêu cầu, khắc phục pipeline/inventory.
+**Handling:** Disclose scope limitation/evidence gap, never infer "no errors"; evaluate an auditability finding if required by policy, and fix pipelines/inventories.
 
-## 29. Checklist viết và đóng Audit finding IAM
+## 29. Checklist for Writing and Closing IAM Audit Findings
 
-1. **Bài toán:** finding liên quan identity, entitlement, session hay logging?
-2. **Criteria:** có chính sách/control có thẩm quyền và version?
-3. **Period:** effective dates và audit window đúng?
-4. **Population:** biết toàn bộ inventory thuộc phạm vi?
-5. **Sampling:** method được ghi rõ, không suy rộng tùy tiện?
-6. **Identity mapping:** dùng immutable IDs và target namespace?
-7. **Condition:** nêu hành vi/trạng thái sai một cách đo được?
-8. **Numerator/denominator:** định nghĩa đơn vị đếm và cohort?
-9. **Evidence:** có nguồn, timestamp, version, collector, integrity?
-10. **Freshness:** target readback đủ mới và đúng scope?
-11. **Trust:** source logs và event producers đáng tin?
-12. **Cause:** root cause được kiểm chứng, không đổ lỗi cảm tính?
-13. **Effect:** tách observed impact với potential risk?
-14. **Severity:** áp rubric có version và risk factors?
-15. **Owner:** finding, control, action và risk owner rõ?
-16. **Management response:** có xác nhận/ý kiến phản biện và chứng cứ?
-17. **JML:** Joiner/Mover/Leaver được xét theo effectiveAt?
-18. **IdP/SSO:** login và RP session không bị coi là một quyền duy nhất?
-19. **SCIM:** ACK không thay hiệu lực target?
-20. **RBAC/ABAC:** role, attribute, resource, tenant và quyền kế thừa?
-21. **Non-human:** service principal/API key/owner/trust có trong inventory?
-22. **Access review:** coverage, valid decision, remediation đủ?
-23. **Privilege:** JIT/PAM/admin SoD được kiểm tra khi phù hợp?
-24. **Residual access:** đo đường quyền thật còn sau cutoff?
-25. **Immediate correction:** các quyền sai đã biết được xử lý?
-26. **Systemic CAPA:** nguyên nhân chính đã được sửa?
-27. **Acceptance criteria:** có định nghĩa pass có thể kiểm chứng?
-28. **DueAt:** deadline, dependencies, extensions có audit?
-29. **Compensating control:** có test hiệu lực thay vì chỉ mô tả?
-30. **Exception:** được phê duyệt, time-bound và có owner?
-31. **Retest:** có tester, method, scope, outcome, evidenceRefs?
-32. **Independent review:** đủ thẩm quyền/khách quan theo policy?
-33. **History:** failed retests và severity changes không bị xóa?
-34. **Closure:** không coi action DONE là finding VERIFIED_CLOSED?
-35. **Reopen:** recurrence/drift liên kết finding gốc?
-36. **Audit security:** không log raw tokens/secrets/PII dư thừa?
-37. **Access control:** người xem finding/evidence có quyền theo tenant?
-38. **Retention:** logs và evidence có hạn phù hợp/pháp lý áp dụng?
-39. **Dashboard:** báo Critical open, overdue và coverage song song?
-40. **Reporting:** as-of, metric versions, original cohort được giữ?
-41. **Testing:** negative cases, out-of-order, stale roles, timeout được xét?
-42. **Governance:** không đổi criteria hoặc mẫu số âm thầm?
-43. **Incident path:** quyền nguy hiểm đang usable có escalation ngay?
-44. **Outcome:** có bằng chứng rủi ro thực sự giảm?
+1. **Problem:** Does the finding involve identity, entitlement, session, or logging?
+2. **Criteria:** Are authoritative policies/controls and versions cited?
+3. **Period:** Are effective dates and audit windows accurate?
+4. **Population:** Is the full in-scope inventory known?
+5. **Sampling:** Is methodology clearly stated without arbitrary extrapolation?
+6. **Identity mapping:** Are immutable IDs and target namespaces used?
+7. **Condition:** Are non-compliant behaviors/states stated measurably?
+8. **Numerator/denominator:** Are counting units and cohorts defined?
+9. **Evidence:** Are sources, timestamps, versions, collectors, and integrity present?
+10. **Freshness:** Are target readbacks fresh enough and rightly scoped?
+11. **Trust:** Are source logs and event producers trustworthy?
+12. **Cause:** Is the root cause verified rather than subjective blame?
+13. **Effect:** Is observed impact separated from potential risk?
+14. **Severity:** Are versioned rubrics and risk factors applied?
+15. **Owner:** Are finding, control, action, and risk owners clear?
+16. **Management response:** Are owner confirmations/challenges and counter-evidence recorded?
+17. **JML:** Are Joiner/Mover/Leaver evaluated by effectiveAt?
+18. **IdP/SSO:** Are login and RP sessions treated separately?
+19. **SCIM:** Are ACKs not substituted for target effectiveness?
+20. **RBAC/ABAC:** Are roles, attributes, resources, tenants, and inherited rights checked?
+21. **Non-human:** Are service principals/API keys/owners/trusts inventoried?
+22. **Access review:** Are coverage, valid decisions, and remediation sufficient?
+23. **Privilege:** Are JIT/PAM/admin SoD verified where appropriate?
+24. **Residual access:** Are remaining effective access paths post-cutoff measured?
+25. **Immediate correction:** Are known erroneous permissions remediated?
+26. **Systemic CAPA:** Are primary root causes fixed?
+27. **Acceptance criteria:** Are verifiable pass definitions stated?
+28. **DueAt:** Are deadlines, dependencies, and extensions audited?
+29. **Compensating controls:** Is effectiveness tested rather than merely described?
+30. **Exceptions:** Approved, time-bound, and owned?
+31. **Retests:** Are testers, methods, scopes, outcomes, and evidenceRefs recorded?
+32. **Independent review:** Sufficient authority/objectivity per policy?
+33. **History:** Are failed retests and severity edits preserved?
+34. **Closure:** Never equate action DONE with finding VERIFIED_CLOSED?
+35. **Reopen:** Do recurrences/drifts link back to original findings?
+36. **Audit security:** No raw tokens/secrets/excess PII logged?
+37. **Access control:** Do finding/evidence viewers hold tenant-scoped permissions?
+38. **Retention:** Do logs and evidence follow applicable retention/legal policies?
+39. **Dashboards:** Are Critical open, overdue, and coverage reported side-by-side?
+40. **Reporting:** Are as-of dates, metric versions, and original cohorts preserved?
+41. **Testing:** Are negative cases, out-of-order, stale roles, and timeouts tested?
+42. **Governance:** Never silently alter criteria or denominators?
+43. **Incident path:** Do dangerous usable permissions trigger immediate escalation?
+44. **Outcomes:** Is there evidence risk actually decreased?
 
-## 30. Tổng kết
+## 30. Summary
 
-**Audit finding trong Identity Audit** là một kết luận được quản trị, dựa trên **criteria, condition, evidence, cause, impact/risk và corrective actions**. Một finding hữu ích không chỉ “nêu lỗi”, mà phải đủ rõ để biết **kiểm soát nào không đạt, ai chịu trách nhiệm và làm sao chứng minh đã khắc phục**.
+**An audit finding in Identity Audit** is a governed conclusion backed by **criteria, condition, evidence, cause, impact/risk, and corrective actions**. A useful finding does not merely "point out bugs", but clarifies **which control failed, who is accountable, and how remediation is proven**.
 
-- **Criteria:** yêu cầu nào thật sự có hiệu lực trong kỳ kiểm tra.
-- **Condition:** sai lệch có thể tái hiện, đúng identity/entitlement/tenant/period.
-- **Evidence:** đáng tin, đủ phạm vi và có provenance.
-- **Cause:** lỗi thiết kế, vận hành, mapping hay khả năng kiểm chứng.
-- **Risk:** tách tác động quan sát được khỏi hệ quả tiềm tàng.
-- **CAPA:** vừa xử lý sai lệch hiện tại vừa ngăn tái diễn.
-- **Retest:** kiểm tra hiệu lực target và control, không đóng theo cảm tính.
+- **Criteria:** which requirements were genuinely effective during the audit period.
+- **Condition:** reproducible discrepancies with accurate identities/entitlements/tenants/periods.
+- **Evidence:** trustworthy, sufficiently scoped, with provenance.
+- **Cause:** design, operational, mapping, or verifiability flaws.
+- **Risk:** separating observed impacts from potential consequences.
+- **CAPA:** remediating current discrepancies while preventing recurrence.
+- **Retest:** verifying target and control effectiveness, never closing on gut feeling.
 
-Trong IAM theo **Joiner–Mover–Leaver**, audit finding có thể liên quan preboarding sai thời điểm, quyền Mover tồn dư, Leaver chưa thu hồi, access recertification hình thức, IdP/SSO/SCIM không đồng bộ, RBAC/ABAC quá rộng, tài khoản dịch vụ mồ côi hoặc logging thiếu bằng chứng.
+Within **Joiner–Mover–Leaver** IAM, audit findings can involve mistimed preboarding, residual Mover rights, unrevoked Leavers, rubber-stamp access recertifications, out-of-sync IdP/SSO/SCIM, overly broad RBAC/ABAC, orphaned service accounts, or logging lacking evidence.
 
-**Ghi nhớ:** **Một finding không kết thúc khi ticket báo “Done”; nó chỉ được đóng khi tiêu chí kiểm soát đã được chứng minh đạt trong phạm vi có thẩm quyền, nguyên nhân được giải quyết hoặc residual risk được quản trị minh bạch.** Audit có giá trị khi giúp **giảm quyền truy cập tồn dư và ngăn sai lệch tái diễn**, không chỉ cải thiện số liệu trên dashboard.
-
-
-
-
-
-
-
+**Key takeaway:** **A finding does not end when a ticket reads "Done"; it closes only when control criteria are proven met within authoritative scope, root causes are resolved, or residual risk is transparently governed.** Auditing adds value when it **reduces residual access and stops recurring gaps**, not when it merely boosts dashboard numbers.

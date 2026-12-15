@@ -1,63 +1,63 @@
-# JSON schema validation: kiểm soát cấu trúc và dữ liệu API trước khi xử lý nghiệp vụ
+# JSON schema validation: controlling API structure and data before business processing
 
-## 1. JSON schema validation là gì và giải quyết vấn đề nào?
+## 1. What is JSON schema validation and what problem does it solve?
 
-**JSON (JavaScript Object Notation)** là định dạng trao đổi dữ liệu phổ biến của REST API, webhook, message queue và các hệ thống tích hợp. JSON có cú pháp đơn giản: object, array, string, number, boolean và `null`. Khi một JSON parser đọc thành công một request, nó mới chứng minh rằng **biểu diễn dữ liệu có thể được phân tích theo cú pháp JSON**; nó chưa chứng minh request có đúng hợp đồng API hay người gửi có quyền yêu cầu thao tác tương ứng.
+**JSON (JavaScript Object Notation)** is a common data exchange format for REST APIs, webhooks, message queues, and integration systems. JSON has a simple syntax: object, array, string, number, boolean, and `null`. When a JSON parser successfully reads a request, it only proves that **the data representation can be parsed according to JSON syntax**; it does not prove that the request conforms to the API contract or that the sender has permission to request the corresponding operation.
 
-**JSON Schema** là một ngôn ngữ khai báo các ràng buộc trên **dữ liệu JSON**: kiểu, field bắt buộc, tập giá trị, giới hạn số, độ dài chuỗi, cấu trúc object/array và những quan hệ điều kiện. **JSON schema validation** là việc đối chiếu một JSON instance với schema mà ứng dụng đã phê duyệt, rồi từ chối dữ liệu không đạt trước khi đưa vào logic nghiệp vụ.
+**JSON Schema** is a declarative language for expressing constraints on **JSON data**: types, required fields, value sets, numeric bounds, string lengths, object/array structures, and conditional relationships. **JSON schema validation** is the process of checking a JSON instance against an application-approved schema and rejecting non-conforming data before passing it into business logic.
 
-Ví dụ API tạo đơn hàng chỉ chấp nhận `customerId`, một danh sách `items` và `shippingMethod`. Nếu không kiểm tra schema, request có thể mang thêm `isAdmin`, `priceOverride`, một số lượng hàng quá lớn hoặc kiểu dữ liệu bất ngờ. JSON hoàn toàn có thể **đúng cú pháp nhưng sai ý định**.
+For example, an order-creation API only accepts `customerId`, a list of `items`, and `shippingMethod`. Without schema validation, a request could include extra `isAdmin`, `priceOverride`, an excessively large item quantity, or unexpected data types. JSON can be **syntactically valid yet wrong in intent**.
 
-Bài **“JSON schema validation”**, thuộc chương **API và JSON** của mô-đun **Injection Prevention**, đặt JSON Schema trong hệ thống phòng vệ khi dữ liệu ít tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi. Bài liên hệ với SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection: schema giữ dữ liệu theo **shape và miền giá trị đã duyệt**, nhưng **không** thay thế parameterized queries, output encoding hay authorization tại sink cuối.
+The lesson **"JSON schema validation"**, in the **APIs and JSON** chapter of the **Injection Prevention** module, situates JSON Schema within the defense system when untrusted data is interpreted as commands, queries, or executable syntax. The lesson connects to SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection: a schema keeps data within an **approved shape and value domain**, but **does not** replace parameterized queries, output encoding, or authorization at the final sink.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-1. Phân biệt **JSON parsing**, **JSON Schema validation**, **business validation** và **authorization**.
-2. Định nghĩa schema có kiểu cụ thể, field bắt buộc, field bổ sung bị cấm và giới hạn object/array.
-3. Sử dụng đúng các từ khóa của JSON Schema Draft 2020-12 như `type`, `properties`, `required`, `additionalProperties`, `unevaluatedProperties`, `enum` và `oneOf`.
-4. Hiểu các giới hạn của `pattern`, `format`, `default`, `readOnly`/`writeOnly` và những metadata keyword khác.
-5. Triển khai kiểm tra trong Node.js/Ajv hoặc Python/jsonschema theo hướng **không ép kiểu hoặc tự sửa request âm thầm**.
-6. Kiểm soát các trường hợp khó: duplicate JSON keys, parser differences, Unicode, numeric precision, `null` và field bị bỏ qua.
-7. Giảm nguy cơ mass assignment, operator injection và DoS; tách schema khỏi policy về user/tenant.
-8. Thiết kế ma trận kiểm thử và quy trình đổi phiên bản schema an toàn.
+1. Distinguish between **JSON parsing**, **JSON Schema validation**, **business validation**, and **authorization**.
+2. Define schemas with concrete types, required fields, forbidden additional fields, and object/array limits.
+3. Correctly use JSON Schema Draft 2020-12 keywords such as `type`, `properties`, `required`, `additionalProperties`, `unevaluatedProperties`, `enum`, and `oneOf`.
+4. Understand the limitations of `pattern`, `format`, `default`, `readOnly`/`writeOnly`, and other metadata keywords.
+5. Implement validation in Node.js/Ajv or Python/jsonschema in a way that **does not coerce types or silently modify requests**.
+6. Handle tricky cases: duplicate JSON keys, parser differences, Unicode, numeric precision, `null`, and ignored fields.
+7. Reduce the risk of mass assignment, operator injection, and DoS; separate schemas from user/tenant policies.
+8. Design a test matrix and a safe schema versioning workflow.
 
-## 2. Bốn ranh giới: parser, schema, nghiệp vụ và sink
+## 2. Four boundaries: parser, schema, business logic, and sink
 
 ```mermaid
 flowchart TD
-    A["HTTP / queue / webhook: JSON bytes không tin cậy"] --> B["Giới hạn bytes, content type, decoding"]
+    A["HTTP / queue / webhook: untrusted JSON bytes"] --> B["Byte limit, content type, decoding"]
     B --> C["Strict JSON parser: syntax / duplicate-key policy"]
-    C --> D["JSON Schema do server phê duyệt"]
-    D --> E["Business validation và authorization"]
+    C --> D["Server-approved JSON Schema"]
+    D --> E["Business validation and authorization"]
     E --> F["Typed DTO / service command"]
-    F --> G["DB, file, URL, template... với API an toàn riêng"]
-    G --> H["Response + audit có kiểm soát"]
-    A -.-> I["Không dùng input làm schema / query / command source tùy ý"]
+    F --> G["DB, file, URL, template... with dedicated safe APIs"]
+    G --> H["Controlled response + audit"]
+    A -.-> I["Do not use input as an arbitrary schema / query / command source"]
 ```
 
-| Lớp | Chứng minh điều gì? | Không thể tự chứng minh |
+| Layer | What does it prove? | What can it not prove on its own? |
 | --- | --- | --- |
-| Transport | Request thuộc phương thức/content type được phép, không quá số byte | JSON có đúng field, quyền hay không |
-| JSON parser | Dữ liệu đúng cú pháp JSON và theo chính sách decoder | Kiểu nghiệp vụ/field có được phép hay không |
-| JSON Schema validator | Instance đạt ràng buộc kiểu, shape, enum, độ dài, cấu trúc | Owner/tenant, inventory, giá thực, SQL injection ở resolver |
-| Service/business validation | Điều kiện phụ thuộc database, quyền và trạng thái hiện tại | Query/file/HTML được dựng đúng ngữ cảnh hay không |
-| Backend sink | Các giá trị không phá cú pháp SQL/NoSQL/OS/HTML... | Business rule đúng nếu app bỏ qua ACL |
+| Transport | The request uses an allowed method/content type and is within byte limits | Whether JSON has the right fields or permissions |
+| JSON parser | Data is syntactically valid JSON and follows decoder policy | Whether business types/fields are allowed |
+| JSON Schema validator | The instance satisfies type, shape, enum, length, and structural constraints | Owner/tenant, inventory, actual price, SQL injection in the resolver |
+| Service/business validation | Conditions depending on the database, permissions, and current state | Whether query/file/HTML is constructed in the right context |
+| Backend sink | Values do not break SQL/NoSQL/OS/HTML... syntax | Correct business rules if the app bypasses ACLs |
 
-**Ví dụ:** `{"customerId":"cus_42"}` có thể hợp lệ về schema, nhưng caller của tenant A không đương nhiên được đặt hàng cho `cus_42` thuộc tenant B. Ngược lại, một JSON object đã qua kiểm tra schema vẫn có thể gây SQL injection nếu code nối một field string vào SQL text.
+**Example:** `{"customerId":"cus_42"}` may be schema-valid, but a caller from tenant A is not automatically allowed to place an order for `cus_42` belonging to tenant B. Conversely, a JSON object that passed schema validation can still cause SQL injection if code concatenates a string field into SQL text.
 
-### Tại sao phải validate ngay ở boundary?
+### Why validate right at the boundary?
 
-- Giảm khả năng một trường bất ngờ đi sâu vào hệ thống.
-- Cho client lỗi nhất quán, có mã lỗi ổn định.
-- Tạo hợp đồng có thể dùng lại trong test, tài liệu API và code review.
-- Ngăn nhiều trường hợp **type confusion** và **over-posting** trước khi domain model được thay đổi.
-- Giới hạn một phần khối lượng xử lý trước khi gọi backend đắt đỏ.
+- Reduces the chance of an unexpected field propagating deep into the system.
+- Gives clients consistent errors with stable error codes.
+- Establishes a reusable contract across tests, API documentation, and code review.
+- Prevents many cases of **type confusion** and **over-posting** before the domain model is modified.
+- Partially bounds processing workload before calling expensive backends.
 
-Nhưng nếu transport đã phải parse một JSON body không giới hạn mới chạy schema validator, hệ thống **vẫn có thể bị DoS trước khi validation bắt đầu**. Cần chặn request size và tài nguyên ở từng giai đoạn.
+However, if the transport layer already has to parse an unbounded JSON body before running the schema validator, the system **can still suffer DoS before validation begins**. Request size and resources must be constrained at every stage.
 
-## 3. JSON và JSON Schema: hai ngôn ngữ khác nhau
+## 3. JSON and JSON Schema: two different languages
 
 JSON instance:
 
@@ -69,7 +69,7 @@ JSON instance:
 }
 ```
 
-Một schema tương ứng:
+A corresponding schema:
 
 ```json
 {
@@ -85,31 +85,31 @@ Một schema tương ứng:
 }
 ```
 
-Hai vai trò cần phân biệt:
+Two roles to distinguish:
 
-- **Instance** là dữ liệu mà request gửi tới. Nó không được tự quyết định policy.
-- **Schema** là policy do server lựa chọn, được lưu/publish như cấu hình hoặc source code đã review.
+- **Instance** is the data sent by the request. It must not decide its own policy.
+- **Schema** is the server-chosen policy, stored/published as reviewed configuration or source code.
 
-**Không cho client tự gửi một JSON Schema để “chứng minh” chính request của họ hợp lệ.** Nếu caller có thể chọn schema thoải mái, họ có thể chọn schema quá rộng hoặc vô hiệu các ràng buộc. Một hệ thống cung cấp tính năng thiết kế schema cho khách hàng là use case riêng: cần giới hạn ngôn ngữ, nguồn `$ref`, tài nguyên compile và quyền publish.
+**Do not allow clients to send a JSON Schema to "prove" their own request is valid.** If callers can freely choose the schema, they can pick an overly broad schema or disable constraints. A system that offers a schema-design feature to customers is a separate use case: it must restrict the language, `$ref` sources, compile resources, and publish permissions.
 
-### Draft và dialect
+### Drafts and dialects
 
-JSON Schema có nhiều phiên bản/dialect, chẳng hạn Draft 7, 2019-09 và 2020-12. Các từ khóa, behavior của reference và hỗ trợ trong thư viện **không hoàn toàn giống nhau**. Bài này dùng **Draft 2020-12** làm nền và chỉ rõ trường hợp cần lưu ý theo validator.
+JSON Schema has multiple versions/dialects, such as Draft 7, 2019-09, and 2020-12. Keywords, reference behavior, and library support **are not identical**. This lesson uses **Draft 2020-12** as its baseline and calls out validator-specific caveats.
 
-Khai báo `"$schema": "https://json-schema.org/draft/2020-12/schema"` giúp chỉ rõ dialect; nó **không tự cập nhật hoặc tải thư viện**. Ứng dụng cần dùng validator thật sự hỗ trợ dialect đó, cấu hình và kiểm thử trên phiên bản triển khai.
+Declaring `"$schema": "https://json-schema.org/draft/2020-12/schema"` specifies the dialect; it **does not automatically update or download a library**. The application must use a validator that genuinely supports that dialect, configured and tested on the deployed version.
 
-## 4. Thiết kế schema API tạo đơn hàng
+## 4. Designing an order-creation API schema
 
-Giả sử API tạo đơn hàng chỉ cho phép input gồm:
+Suppose the order-creation API only permits input consisting of:
 
-- `customerId`: ID theo hợp đồng.
-- `items`: từ 1 đến 20 dòng, mỗi dòng có `sku` và `quantity`.
-- `shippingMethod`: một trong `STANDARD` hoặc `EXPRESS`.
-- `couponCode`: mã tùy chọn.
+- `customerId`: ID per the contract.
+- `items`: from 1 to 20 line items, each with `sku` and `quantity`.
+- `shippingMethod`: one of `STANDARD` or `EXPRESS`.
+- `couponCode`: optional code.
 
-Không nhận `totalPrice`, `isPaid`, `role`, `tenantId` hay SQL filter từ client làm field có thẩm quyền.
+Do not accept `totalPrice`, `isPaid`, `role`, `tenantId`, or a SQL filter from the client as authoritative fields.
 
-### Schema Draft 2020-12 đầy đủ
+### Full Draft 2020-12 schema
 
 ```json
 {
@@ -161,39 +161,39 @@ Không nhận `totalPrice`, `isPaid`, `role`, `tenantId` hay SQL filter từ cli
 }
 ```
 
-### Diễn giải theo lớp
+### Layer-by-layer interpretation
 
-| Ràng buộc | Mục đích | Điều còn phải làm |
+| Constraint | Purpose | What still remains to be done |
 | --- | --- | --- |
-| `type: object` | Không nhận array, string, số làm request root | Giới hạn body, parser policy |
-| `required` | Đảm bảo ba field có mặt | `null` cần xử lý bằng type, không chỉ required |
-| `properties` | Gắn schema riêng cho từng field được biết | Không tự ngăn field lạ nếu thiếu `additionalProperties` |
-| `additionalProperties: false` | Chặn field root/item không được khai báo | Không thay thế permission trên field được khai báo |
-| `minItems` / `maxItems` | Giới hạn số dòng hàng | Kiểm tra tồn kho, số lượng tổng và tính tiền |
-| `type: integer` + `minimum` / `maximum` | Không nhận số lượng âm/quá lớn | Business cap theo SKU và tồn kho |
-| `enum` | Giới hạn tập shipping methods | Caller có được chọn EXPRESS ở khu vực này không |
-| `minLength` / `maxLength` | Giới hạn độ dài theo semantics của spec | Giới hạn bytes transport và normalization |
-| `pattern` | Giới hạn hình thức identifier | Kiểm tra **toàn bộ ID** và quyền sở hữu |
-| `$id` / `$schema` | Nhận diện schema và dialect | Version governance, không dùng ID từ client để fetch tùy ý |
+| `type: object` | Reject array, string, or number as the request root | Body limit, parser policy |
+| `required` | Ensure the three fields are present | `null` must be handled via type, not just required |
+| `properties` | Attach a dedicated schema to each known field | Does not block unknown fields on its own without `additionalProperties` |
+| `additionalProperties: false` | Block undeclared root/item fields | Does not replace permissions on declared fields |
+| `minItems` / `maxItems` | Bound the number of line items | Check inventory, total quantity, and price calculation |
+| `type: integer` + `minimum` / `maximum` | Reject negative or oversized quantities | Per-SKU business cap and inventory |
+| `enum` | Restrict the set of shipping methods | Whether the caller is allowed to choose EXPRESS in this region |
+| `minLength` / `maxLength` | Limit length per spec semantics | Transport byte limits and normalization |
+| `pattern` | Restrict identifier syntax | Validate the **entire ID** and ownership |
+| `$id` / `$schema` | Identify schema and dialect | Version governance; do not use client-supplied IDs for arbitrary fetching |
 
-**Chú ý quan trọng về dấu `$` trong regex:** trong nhiều regex engine, `$` có thể khớp **trước một line terminator cuối**, không chỉ ở cuối tuyệt đối của string. JSON Schema `pattern` có semantics tìm một match, không tự bao toàn chuỗi. Vì vậy với những identifier quan trọng về quyền, service nên dùng một **full-string validator** hoặc so khớp exact theo định dạng hẹp sau schema; không xem ví dụ `"^...$"` là biện pháp duy nhất bảo đảm không có newline ở cuối.
+**Important note on `$` in regex:** in many regex engines, `$` can match **before a trailing line terminator**, not only at the absolute end of the string. JSON Schema `pattern` has search-match semantics and does not automatically span the whole string. Therefore, for permission-critical identifiers, the service should use a **full-string validator** or exact narrow-format matching after schema validation; do not treat `"^...$"` as the sole guarantee against a trailing newline.
 
-### Bước nghiệp vụ sau schema
+### Business steps after schema validation
 
-Một request đã hợp lệ vẫn phải qua:
+A valid request must still go through:
 
-1. Xác thực principal và xác định tenant từ context đáng tin.
-2. Kiểm tra `customerId` thuộc phạm vi mà caller được đặt hàng.
-3. Kiểm tra từng SKU tồn tại, được phép mua, số lượng và inventory.
-4. Tính giá trên **server**, không dùng tổng tiền do client tự khai.
-5. Kiểm tra coupon theo thời điểm, tenant, sản phẩm và quyền.
-6. Tạo đơn qua transaction/service với ràng buộc nhất quán.
+1. Authenticating the principal and determining the tenant from a trusted context.
+2. Verifying `customerId` falls within the scope the caller is allowed to order for.
+3. Checking that each SKU exists, is purchasable, and meets quantity and inventory checks.
+4. Calculating the price on the **server**, never using a client-supplied total.
+5. Validating the coupon by time window, tenant, products, and eligibility.
+6. Creating the order inside a transaction/service with consistency constraints.
 
-**JSON Schema xác minh dữ liệu có hình dạng đúng. Domain service xác minh hành động có được phép.**
+**JSON Schema verifies that data has the right shape. Domain services verify that the action is permitted.**
 
-## 5. Object keywords: `required`, `properties` và field bổ sung
+## 5. Object keywords: `required`, `properties`, and additional fields
 
-### 5.1. `properties` không tự biến một field thành bắt buộc
+### 5.1. `properties` does not automatically make a field required
 
 ```json
 {
@@ -204,7 +204,7 @@ Một request đã hợp lệ vẫn phải qua:
 }
 ```
 
-Schema trên **vẫn cho phép `{}`** vì `email` không nằm trong `required`. Muốn field xuất hiện, phải khai báo:
+The schema above **still allows `{}`** because `email` is not in `required`. To require a field to appear, declare:
 
 ```json
 {
@@ -217,9 +217,9 @@ Schema trên **vẫn cho phép `{}`** vì `email` không nằm trong `required`.
 }
 ```
 
-`required` kiểm tra **field có tồn tại**, không tự cấm `null`. Chính `type: string` trong `properties` mới từ chối `null`.
+`required` checks that **the field exists**, and does not automatically forbid `null`. It is `type: string` inside `properties` that rejects `null`.
 
-### 5.2. Field bổ sung: chọn policy có chủ đích
+### 5.2. Additional fields: choose a deliberate policy
 
 ```json
 {
@@ -231,13 +231,13 @@ Schema trên **vẫn cho phép `{}`** vì `email` không nằm trong `required`.
 }
 ```
 
-Input `{"name":"A","isAdmin":true}` bị từ chối. Đây là lựa chọn tốt cho request object có tập field hẹp, đặc biệt trước khi map sang domain command.
+Input `{"name":"A","isAdmin":true}` is rejected. This is a good choice for request objects with a narrow field set, especially before mapping to a domain command.
 
-Ngược lại, `additionalProperties: true` hoặc bỏ keyword này cho phép các field không được định nghĩa trong `properties`, trừ khi có ràng buộc khác. Điều này đôi khi hợp lệ cho metadata object, nhưng phải kiểm soát namespace, kiểu, độ dài, số lượng key và **không map vào thuộc tính đặc quyền**.
+Conversely, `additionalProperties: true` or omitting this keyword allows fields not defined in `properties`, unless constrained elsewhere. This is sometimes valid for metadata objects, but must control namespace, type, length, key count, and **must not map to privileged attributes**.
 
-### 5.3. `patternProperties` và `propertyNames`
+### 5.3. `patternProperties` and `propertyNames`
 
-Nếu một hệ thống cần bản đồ tùy biến có key tuân theo quy tắc:
+If a system needs a custom map whose keys follow a rule:
 
 ```json
 {
@@ -253,18 +253,18 @@ Nếu một hệ thống cần bản đồ tùy biến có key tuân theo quy t�
 }
 ```
 
-- `propertyNames` kiểm tra **tên key**.
-- `additionalProperties` dạng schema kiểm tra **giá trị** của các property không thuộc `properties`/`patternProperties`.
-- `maxProperties` giới hạn số key.
-- `patternProperties` dùng regex để chọn những property names cần áp một subschema; phải review regex và semantics.
+- `propertyNames` validates **key names**.
+- `additionalProperties` as a schema validates the **values** of properties outside `properties`/`patternProperties`.
+- `maxProperties` limits the number of keys.
+- `patternProperties` uses regexes to select property names to which a subschema applies; regexes and semantics must be reviewed.
 
-Không dùng object metadata do user nhập làm **ORM update object, command arguments hoặc query operators** chỉ vì tên key đúng một regex đơn giản.
+Do not use a user-supplied metadata object as an **ORM update object, command arguments, or query operators** merely because key names match a simple regex.
 
-## 6. `additionalProperties` và `unevaluatedProperties` trong schema composition
+## 6. `additionalProperties` and `unevaluatedProperties` in schema composition
 
-Một bẫy phổ biến khi dùng `allOf` là tưởng `additionalProperties: false` “nhìn xuyên” vào các field được khai báo bên trong schema con.
+A common pitfall when using `allOf` is assuming `additionalProperties: false` "sees through" fields declared inside child schemas.
 
-### Mẫu dễ sai
+### Error-prone pattern
 
 ```json
 {
@@ -280,9 +280,9 @@ Một bẫy phổ biến khi dùng `allOf` là tưởng `additionalProperties: f
 }
 ```
 
-Ở vị trí này, `additionalProperties` đánh giá dựa trên những property được nhận diện trong **cùng schema object** theo quy tắc của keyword; nó không đơn giản coi tất cả `properties` của `allOf` là khai báo tại cấp cha. Kết quả có thể từ chối luôn `id`, trái điều developer mong đợi.
+In this position, `additionalProperties` evaluates based on properties recognized in the **same schema object** per the keyword's rules; it does not simply treat all `properties` inside `allOf` as declared at the parent level. The result can end up rejecting `id` itself, contrary to what the developer expects.
 
-Với Draft 2020-12 và validator hỗ trợ đầy đủ, `unevaluatedProperties` có thể đóng field còn lại **sau** khi các subschema áp dụng được đánh giá:
+With Draft 2020-12 and a fully compliant validator, `unevaluatedProperties` can close remaining fields **after** applicable subschemas have been evaluated:
 
 ```json
 {
@@ -305,16 +305,16 @@ Với Draft 2020-12 và validator hỗ trợ đầy đủ, `unevaluatedPropertie
 }
 ```
 
-**Cần lưu ý:**
+**Points to note:**
 
-- `unevaluatedProperties` phụ thuộc annotation và những nhánh subschema được đánh giá; semantics phức tạp hơn `additionalProperties`.
-- Thư viện phải hỗ trợ đúng dialect; validator cũ có thể không nhận hoặc không xử lý giống mong đợi.
-- Khi có `$ref`, `if/then/else`, `oneOf` và `anyOf`, hãy test **từng nhánh**, không tự giả định danh sách field hợp lệ.
-- Nếu có thể, thiết kế request schema **phẳng và rõ ràng**; đừng thêm composition không cần thiết vào API security boundary.
+- `unevaluatedProperties` depends on annotations and which subschema branches are evaluated; its semantics are more complex than `additionalProperties`.
+- The library must support the right dialect; older validators may not recognize it or may not process it as expected.
+- When using `$ref`, `if/then/else`, `oneOf`, and `anyOf`, test **every branch** and do not assume the allowed field list.
+- Where possible, design request schemas to be **flat and explicit**; do not add unnecessary composition at the API security boundary.
 
-## 7. Array, nested object và collection constraints
+## 7. Arrays, nested objects, and collection constraints
 
-### 7.1. `items`, `minItems` và `maxItems`
+### 7.1. `items`, `minItems`, and `maxItems`
 
 ```json
 {
@@ -329,9 +329,9 @@ Với Draft 2020-12 và validator hỗ trợ đầy đủ, `unevaluatedPropertie
 }
 ```
 
-Schema giới hạn **số phần tử và shape của từng phần tử**. Nó không xác minh các ID trong danh sách thuộc user hoặc tenant nào.
+The schema constrains the **number of elements and the shape of each element**. It does not verify which user or tenant the IDs in the list belong to.
 
-### 7.2. `uniqueItems` không thay business uniqueness
+### 7.2. `uniqueItems` does not replace business uniqueness
 
 ```json
 {
@@ -344,11 +344,11 @@ Schema giới hạn **số phần tử và shape của từng phần tử**. Nó
 }
 ```
 
-`uniqueItems` so sánh giá trị JSON theo semantics của validator. Hai object khác nhau về field phụ có thể vẫn được coi khác nhau, dù nghiệp vụ nhận chúng là **cùng một SKU**. Nếu cần mỗi SKU xuất hiện một lần, kiểm tra **tập SKU** ở service layer. Ngoài ra, so sánh deep equality với các collection lớn có thể gây chi phí đáng kể: **giới hạn `maxItems` trước**.
+`uniqueItems` compares JSON values per validator semantics. Two objects differing in a secondary field may still be considered distinct even if business logic treats them as **the same SKU**. If each SKU must appear only once, check the **SKU set** at the service layer. Furthermore, deep-equality comparisons on large collections can incur substantial cost: **enforce `maxItems` first**.
 
-### 7.3. `contains`, `minContains` và `maxContains`
+### 7.3. `contains`, `minContains`, and `maxContains`
 
-Draft 2020-12 hỗ trợ ràng buộc số phần tử thỏa một subschema:
+Draft 2020-12 supports constraining the number of elements satisfying a subschema:
 
 ```json
 {
@@ -367,21 +367,21 @@ Draft 2020-12 hỗ trợ ràng buộc số phần tử thỏa một subschema:
 }
 ```
 
-Ví dụ biểu diễn điều kiện **đúng một object có `primary: true`** trong danh sách. Muốn **mỗi item** đều có schema hẹp, phải bổ sung `items` và field policies. Không dùng riêng `contains` để thay validation toàn bộ collection.
+This example expresses the condition **exactly one object has `primary: true`** in the list. To ensure **every item** has a narrow schema, you must also add `items` and field policies. Do not use `contains` alone to replace validation of the entire collection.
 
-### 7.4. Tuple và `prefixItems`
+### 7.4. Tuples and `prefixItems`
 
-Với dữ liệu dạng tuple cố định, Draft 2020-12 dùng `prefixItems` và `items` phù hợp. Đừng lẫn cú pháp của `items` giữa Draft 7 và 2020-12 khi chuyển version.
+For fixed tuple-style data, Draft 2020-12 uses `prefixItems` and `items` appropriately. Do not confuse `items` syntax between Draft 7 and 2020-12 when upgrading versions.
 
-Tuy nhiên, với HTTP business API, **object có tên field** thường dễ đọc, dễ mở rộng và ít rủi ro nhầm thứ tự hơn tuple chứa ý nghĩa ngầm.
+However, for HTTP business APIs, **objects with named fields** are usually more readable, easier to extend, and less prone to positional mix-ups than tuples carrying implicit meaning.
 
-## 8. Chuỗi, Unicode, regex `pattern` và `format`
+## 8. Strings, Unicode, regex `pattern`, and `format`
 
-### 8.1. `minLength` / `maxLength` không phải giới hạn byte
+### 8.1. `minLength` / `maxLength` are not byte limits
 
-JSON Schema định nghĩa độ dài string dựa trên **Unicode code points** theo semantics của tiêu chuẩn. Trong JavaScript, `string.length` đếm **UTF-16 code units**, còn `Buffer.byteLength` đo số byte UTF-8 khi encode. Những giá trị này có thể khác nhau với emoji hoặc ký tự ngoài BMP.
+JSON Schema defines string length based on **Unicode code points** per standard semantics. In JavaScript, `string.length` counts **UTF-16 code units**, while `Buffer.byteLength` measures UTF-8 bytes when encoded. These values can differ for emoji or characters outside the BMP.
 
-Ví dụ:
+Example:
 
 ```js
 const sample = "😀";
@@ -391,25 +391,25 @@ console.log([...sample].length);             // 1 code point
 console.log(Buffer.byteLength(sample, "utf8")); // 4 bytes
 ```
 
-Vì thế, **schema maxLength không thay thế HTTP body byte limit**. Với field quan trọng về storage/index, cần định nghĩa giới hạn theo ký tự, code point, grapheme hay bytes và kiểm tra theo hệ thống thực dùng.
+Therefore, **schema maxLength does not replace an HTTP body byte limit**. For storage- or index-critical fields, define whether limits are in characters, code points, graphemes, or bytes and enforce them according to the actual system used.
 
-### 8.2. `pattern` là regex search semantics
+### 8.2. `pattern` has regex search semantics
 
-JSON Schema keyword `pattern` sử dụng regex theo định hướng ECMA-262 trong tiêu chuẩn. Validator có thể biên dịch bằng regex engine của runtime; một số feature/Unicode behavior có thể khác giữa JavaScript, Python hoặc Java. Không dùng regex phức tạp không portable khi schema cần chạy qua nhiều ngôn ngữ.
+The JSON Schema `pattern` keyword uses ECMA-262-oriented regexes in the specification. Validators may compile them using the runtime's regex engine; certain features or Unicode behaviors can differ across JavaScript, Python, or Java. Avoid complex non-portable regexes when schemas must run across multiple languages.
 
-Quan trọng: `pattern` **không mặc định bao toàn chuỗi**. Schema:
+Crucially, `pattern` **does not span the full string by default**. The schema:
 
 ```json
 {"type": "string", "pattern": "[A-Za-z0-9]+"}
 ```
 
-có thể chấp nhận một string chỉ **chứa một đoạn** alphanumeric cùng ký tự khác. Nếu hợp đồng là chỉ gồm các ký tự cho phép, cần anchor đúng engine và kiểm tra full-string tại service cho identifier nhạy cảm.
+can accept a string that merely **contains an alphanumeric segment** alongside other characters. If the contract requires only allowed characters, anchor properly for the engine and perform full-string checks in the service for sensitive identifiers.
 
-Một regex có backtracking xấu còn có thể gây **ReDoS** ngay trong schema validation; review `pattern` và `patternProperties` như source code, giới hạn input và tránh cho user sửa schema tùy ý.
+A regex with poor backtracking can also cause **ReDoS** right inside schema validation; review `pattern` and `patternProperties` like source code, bound input lengths, and avoid letting users supply arbitrary schemas.
 
-### 8.3. `format` không tự là assertion
+### 8.3. `format` is not automatically an assertion
 
-Một schema có thể khai báo:
+A schema may declare:
 
 ```json
 {
@@ -419,19 +419,19 @@ Một schema có thể khai báo:
 }
 ```
 
-Trong JSON Schema Draft 2020-12, `format` có phân biệt **annotation** và **assertion vocabulary**. Không được mặc định rằng mọi validator **sẽ từ chối** một email sai định dạng chỉ vì có `format: email`. Việc kiểm tra format phụ thuộc dialect/vocabulary, thư viện, plugin và cấu hình.
+In JSON Schema Draft 2020-12, `format` distinguishes between the **annotation** and **assertion vocabularies**. Do not assume every validator **will reject** a malformed email merely because `format: email` is present. Format checking depends on dialect/vocabulary, library, plugins, and configuration.
 
-Với Ajv 8, các format phổ biến thường được cung cấp qua plugin như `ajv-formats` khi dự án chủ động cài đặt; phải test đúng cấu hình. Ngay cả khi một format email/URI/date-time được kiểm tra thành công, nó **không chứng minh** email có thật, URL được backend phép fetch hoặc người gửi có quyền.
+With Ajv 8, common formats are typically provided via plugins such as `ajv-formats` when explicitly installed by the project; test the exact configuration. Even when an email/URI/date-time format passes validation, it **does not prove** the email exists, the URL is safe for the backend to fetch, or the sender is authorized.
 
-### 8.4. `contentEncoding` và `contentMediaType`
+### 8.4. `contentEncoding` and `contentMediaType`
 
-Các metadata liên quan nội dung của một JSON string (ví dụ encoding/loại nội dung) **không nên được hiểu là luôn decode, validate file hoặc sanitize nội dung**. Cần xem chính sách validator/dialect; nếu nhận base64, phải giới hạn **bytes sau decode**, định dạng tệp và thao tác xử lý tiếp theo.
+Metadata concerning the content of a JSON string (such as encoding or media type) **should not be assumed to always decode, validate files, or sanitize content**. Check the validator/dialect policy; if accepting base64, bound the **post-decode bytes**, file format, and subsequent processing.
 
-**Không dùng JSON Schema để thay parser an toàn** của HTML, XML, URL, CSV hoặc những ngôn ngữ nằm trong giá trị string.
+**Do not use JSON Schema to replace safe parsers** for HTML, XML, URLs, CSV, or languages embedded inside string values.
 
-## 9. Số, precision và `integer` trong JSON
+## 9. Numbers, precision, and `integer` in JSON
 
-JSON có cú pháp `number`, nhưng cách runtime lưu trữ số khác nhau.
+JSON has a `number` syntax, but runtimes store numbers differently.
 
 ```json
 {
@@ -440,17 +440,17 @@ JSON có cú pháp `number`, nhưng cách runtime lưu trữ số khác nhau.
 }
 ```
 
-### Các rủi ro cần kiểm soát
+### Risks to control
 
-- JSON Schema `type: integer` kiểm tra giá trị số nguyên theo semantics của instance. Một giá trị `1.0` có thể được coi là integer về mặt toán học, tùy parser/coercion và representation.
-- JavaScript `Number` dùng IEEE-754 double: integer rất lớn có thể mất chính xác trước khi schema validation chạy.
-- JSON text như `1e309` có thể được một số parser chuyển thành số không hữu hạn; service phải yêu cầu `Number.isFinite` khi phù hợp.
-- `NaN` và `Infinity` không phải literal JSON chuẩn, nhưng một số decoder cho phép chúng ở chế độ không chuẩn. Cần tắt behavior ấy ở boundary.
-- Đối với giá tiền, sử dụng **integer cents** trong khoảng phù hợp hoặc decimal string với parser exact, không ngầm tính tiền bằng floating point.
-- `minimum`/`maximum` giới hạn khoảng giá trị; `exclusiveMinimum`/`exclusiveMaximum` có semantics riêng và phiên bản JSON Schema cần đúng.
-- `multipleOf` hữu ích cho bước giá trị nhưng có thể gặp vấn đề numeric precision/implementation; hãy kiểm thử với biểu diễn thực của runtime.
+- JSON Schema `type: integer` checks integral numeric values according to instance semantics. A value `1.0` may be treated as mathematically integer, depending on parser/coercion and representation.
+- JavaScript `Number` uses IEEE-754 double: very large integers can lose precision before schema validation runs.
+- JSON text like `1e309` can be converted by some parsers into a non-finite number; services must require `Number.isFinite` where appropriate.
+- `NaN` and `Infinity` are not standard JSON literals, though some decoders accept them in non-standard modes. Disable that behavior at the boundary.
+- For monetary amounts, use **integer cents** within an appropriate range or decimal strings with an exact parser; do not implicitly compute money using floating point.
+- `minimum`/`maximum` bound value ranges; `exclusiveMinimum`/`exclusiveMaximum` have specific semantics and require the right JSON Schema version.
+- `multipleOf` is useful for step increments but can hit numeric precision/implementation issues; test against the runtime's actual representation.
 
-### Schema ví dụ cho số tiền
+### Example schema for monetary amounts
 
 ```json
 {
@@ -460,13 +460,13 @@ JSON có cú pháp `number`, nhưng cách runtime lưu trữ số khác nhau.
 }
 ```
 
-Đây là quy tắc giới hạn dữ liệu, **không quyết định client được phép khai giá**. Nếu đơn giá phải lấy từ catalog phía server, request **không nên có field tiền** dù schema có thể kiểm tra nó.
+This is a data-bounding rule; **it does not decide whether the client is allowed to declare the price**. If unit prices must come from a server-side catalog, the request **should not contain a price field** even though a schema could validate it.
 
-## 10. Logic điều kiện: `oneOf`, `anyOf`, `allOf`, `if/then/else`
+## 10. Conditional logic: `oneOf`, `anyOf`, `allOf`, `if/then/else`
 
-Một API có thể hỗ trợ nhiều biến thể dữ liệu theo **discriminator nghiệp vụ**. Ví dụ phương thức liên hệ bằng email hoặc SMS.
+An API may support multiple data variants based on a **business discriminator**, such as contacting via email or SMS.
 
-### 10.1. `oneOf`: đúng một nhánh
+### 10.1. `oneOf`: exactly one branch
 
 ```json
 {
@@ -494,9 +494,9 @@ Một API có thể hỗ trợ nhiều biến thể dữ liệu theo **discrimin
 }
 ```
 
-`oneOf` yêu cầu **đúng một** nhánh thành công. `anyOf` chấp nhận **ít nhất một**, còn `allOf` yêu cầu **tất cả**. Với một discriminator `kind` cố định, các nhánh `oneOf` dễ loại trừ nhau và dễ review hơn các nhánh chồng lấn.
+`oneOf` requires **exactly one** branch to succeed. `anyOf` accepts **at least one**, while `allOf` requires **all**. With a fixed `kind` discriminator, `oneOf` branches are mutually exclusive and easier to review than overlapping branches.
 
-**Lưu ý:** validator vẫn cần xét các nhánh, nên schema quá lớn hoặc nhiều `oneOf` lồng nhau có thể làm tăng chi phí. Không cho client tự tạo schema phức tạp rồi bắt server compile không giới hạn.
+**Note:** the validator still evaluates branches, so oversized schemas or deeply nested `oneOf` constructs can raise evaluation cost. Do not let clients create complex schemas and force the server to compile them without bounds.
 
 ### 10.2. `if/then/else`
 
@@ -524,15 +524,15 @@ Một API có thể hỗ trợ nhiều biến thể dữ liệu theo **discrimin
 }
 ```
 
-Schema này yêu cầu `address` khi `method = DELIVERY` và cấm `address` khi `PICKUP`. Phần `required` trong `if` rất quan trọng: một subschema chỉ có `properties.method` có thể vacuously valid khi field `method` vắng mặt.
+This schema requires `address` when `method = DELIVERY` and forbids `address` when `PICKUP`. The `required` inside `if` is critical: a subschema with only `properties.method` can be vacuously valid when the `method` field is absent.
 
-### 10.3. `dependentRequired` và `dependentSchemas`
+### 10.3. `dependentRequired` and `dependentSchemas`
 
-Có thể dùng những keyword này khi một field kéo theo yêu cầu có field khác hoặc một subschema khác. Tuy nhiên, chúng vẫn chỉ diễn đạt **ràng buộc dữ liệu**, không tự biết tồn kho, tài khoản đang đăng nhập hoặc trạng thái giao dịch hiện tại.
+These keywords can be used when one field entails requiring another field or subschema. However, they still express only **data constraints** and have no awareness of inventory, the logged-in account, or current transaction state.
 
-## 11. `$ref`, registry và schema không đáng tin
+## 11. `$ref`, registries, and untrusted schemas
 
-Schema có thể tái sử dụng cấu trúc qua `$defs` và `$ref`:
+Schemas can reuse structures via `$defs` and `$ref`:
 
 ```json
 {
@@ -553,25 +553,25 @@ Schema có thể tái sử dụng cấu trúc qua `$defs` và `$ref`:
 }
 ```
 
-`$ref` là cơ chế tái sử dụng/phân giải schema, **không phải trường hợp dữ liệu request được tự chọn một URL để backend fetch**.
+`$ref` is a schema reuse/resolution mechanism, **not a case where request data may freely pick a URL for the backend to fetch**.
 
-### Chính sách an toàn cho reference resolution
+### Safe policy for reference resolution
 
-1. Schema chính và dependencies được **server phê duyệt/pin version**.
-2. Ưu tiên `$defs`/`$ref` nội bộ hoặc registry offline đã duyệt.
-3. Không nhận arbitrary remote `$ref` do request hoặc tenant chưa được cấp quyền kiểm soát.
-4. Nếu sản phẩm cố ý hỗ trợ import schema, đặt allowlist scheme/origin, chặn redirect ngoài chính sách, hạn chế DNS/IP, timeout và quotas; tốt hơn là **fetch/publish qua pipeline quản trị riêng**, không trong request validation.
-5. Cache và giới hạn số schema, số reference, độ sâu/chu kỳ và số lần compile.
-6. Cần hiểu `$dynamicRef` và `$dynamicAnchor` ở Draft 2020-12 nếu dùng; không xem mọi reference là một chuỗi thay thế đơn giản.
-7. Không dùng schema registry URL chưa xác minh làm đường đọc file/mạng ở quyền của API process.
+1. Primary schemas and dependencies are **server-approved/version-pinned**.
+2. Prefer internal `$defs`/`$ref` or an approved offline registry.
+3. Do not accept arbitrary remote `$ref` values from requests or untrusted tenants.
+4. If the product intentionally supports schema imports, enforce a scheme/origin allowlist, block off-policy redirects, restrict DNS/IPs, enforce timeouts and quotas; even better, **fetch/publish via a dedicated administrative pipeline**, not during request validation.
+5. Cache and bound the number of schemas, references, recursion depth/cycles, and compilation attempts.
+6. Understand `$dynamicRef` and `$dynamicAnchor` in Draft 2020-12 if used; do not treat every reference as a simple string substitution.
+7. Do not let an unverified schema registry URL become a file/network read vector under the API process's privileges.
 
-**SSRF không tự xảy ra từ ký tự `$ref` trong JSON instance.** Nó phụ thuộc vào việc **schema loader/validator thực sự đi tải remote resource**. Một số validator chỉ resolve schema đã đăng ký và mặc định không fetch ngoài. Rủi ro xuất hiện nếu ứng dụng bật/viết remote loader không được kiểm soát.
+**SSRF does not occur automatically from `$ref` characters inside a JSON instance.** It depends on whether the **schema loader/validator actually fetches remote resources**. Some validators only resolve registered schemas and do not fetch externally by default. Risk arises if the application enables or implements an uncontrolled remote loader.
 
-## 12. Node.js với Ajv: validate schema trước khi tạo business command
+## 12. Node.js with Ajv: validating schemas before creating business commands
 
-Đây là ví dụ với **Ajv 8 dùng dialect Draft 2020-12**. API import và cấu hình có thể cần điều chỉnh theo môi trường ESM/CommonJS thực tế; hãy kiểm tra đúng phiên bản thư viện của dự án.
+This example uses **Ajv 8 with the Draft 2020-12 dialect**. Import APIs and configuration may need adjustment for your actual ESM/CommonJS environment; check your project's exact library version.
 
-### 12.1. Compile schema trusted một lần
+### 12.1. Compile a trusted schema once
 
 ```js
 import Ajv2020 from "ajv/dist/2020.js";
@@ -625,17 +625,17 @@ const ajv = new Ajv2020({
 export const validateCreateOrder = ajv.compile(schema);
 ```
 
-**Vì sao lựa chọn này quan trọng?**
+**Why do these options matter?**
 
-- `strict: true` giúp phát hiện một số lỗi/mơ hồ trong **schema source** trong quá trình compile; không có nghĩa JSON input tự an toàn về mọi mặt.
-- `coerceTypes: false` tránh việc validator tự chuyển `"2"` thành số `2` hoặc thay đổi kiểu input.
-- `useDefaults: false` không tự điền field rồi tạo ra semantics ngoài ý định.
-- `removeAdditional: false` không âm thầm xóa field lạ; kết hợp `additionalProperties: false` để **từ chối request** ngoài hợp đồng.
-- `allErrors: false` chỉ nhằm giảm số lỗi được thu thập/chi phí và rủi ro lộ chi tiết; không thay thế quota parser.
-- Schema do code quản lý và được compile **một lần**, không tạo validator mới từ JSON do mỗi client gửi.
-- Không dùng custom formats ở ví dụ này; nếu thêm `format`, phải đăng ký và kiểm thử plugin/vocabulary phù hợp.
+- `strict: true` helps catch certain mistakes/ambiguities in **schema source** during compilation; it does not mean JSON input is automatically safe in every respect.
+- `coerceTypes: false` prevents the validator from converting `"2"` into the number `2` or altering input types.
+- `useDefaults: false` avoids auto-populating fields and creating unintended semantics.
+- `removeAdditional: false` avoids silently deleting unknown fields; combine with `additionalProperties: false` to **reject out-of-contract requests**.
+- `allErrors: false` limits the number of collected errors/cost and the risk of leaking details; it does not replace parser quotas.
+- The schema is managed in code and compiled **once**, rather than creating a new validator from JSON sent by each client.
+- No custom formats are used in this example; if adding `format`, register and test the appropriate plugin/vocabulary.
 
-### 12.2. Nhận bytes và kiểm tra dữ liệu
+### 12.2. Receiving bytes and validating data
 
 ```js
 import { TextDecoder } from "node:util";
@@ -644,7 +644,7 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 const MAX_BODY_BYTES = 16 * 1024;
 
 function badRequest() {
-  // API thực nên chuyển lỗi này thành 400 với mã ổn định.
+  // Real APIs should map this error to 400 with a stable code.
   return new Error("INVALID_CREATE_ORDER_REQUEST");
 }
 
@@ -663,14 +663,14 @@ export function decodeCreateOrder(rawBody) {
     throw badRequest();
   }
 
-  // Cần giới hạn depth/parse workload và duplicate keys riêng;
-  // JSON.parse của JavaScript không tự reject duplicate keys.
+  // Depth/parse workload and duplicate keys must be constrained separately;
+  // JavaScript's JSON.parse does not reject duplicate keys by itself.
   if (!validateCreateOrder(data)) {
     throw badRequest();
   }
 
-  // Bảo đảm regex khớp toàn bộ identifier, kể cả khi
-  // dấu $ có thể khớp trước newline cuối trong một engine.
+  // Ensure regex matches the entire identifier, even when
+  // $ may match before a trailing newline in an engine.
   function exactMatch(pattern, value) {
     const match = pattern.exec(value);
     return match !== null && match[0] === value;
@@ -682,8 +682,8 @@ export function decodeCreateOrder(rawBody) {
     throw badRequest();
   }
 
-  // Tạo command mới gồm đúng các field hợp lệ;
-  // không spread data vào entity/trạng thái đặc quyền.
+  // Build a new command with only valid fields;
+  // do not spread data into privileged entities/state.
   return {
     customerId: data.customerId,
     items: data.items.map((line) => ({
@@ -698,32 +698,32 @@ export function decodeCreateOrder(rawBody) {
 }
 ```
 
-Giả định `validateCreateOrder` và `schema` ở cùng module hoặc được import từ module cấu hình trusted. Hàm trên minh họa ranh giới **bytes → UTF-8 → JSON.parse → Ajv → DTO mới**.
+Assume `validateCreateOrder` and `schema` live in the same module or are imported from a trusted configuration module. The function illustrates the **bytes → UTF-8 → JSON.parse → Ajv → new DTO** boundary.
 
-**Giới hạn quan trọng của ví dụ:**
+**Important limitations of the example:**
 
-- `JSON.parse` mặc định **không từ chối duplicate JSON object keys**. Nếu hợp đồng yêu cầu reject duplicate, cần một JSON parser/streaming decoder hỗ trợ strict duplicate-key detection trước khi có JS object; **không dùng regex để tìm duplicate keys**.
-- Body limit 16 KiB kiểm soát bytes đầu vào, nhưng một JSON object có nesting cực sâu vẫn có thể làm parser/validator đệ quy tốn tài nguyên. Với input đe dọa cao, dùng parser có depth/node constraints hoặc cô lập worker phù hợp; không coi Ajv tự bảo đảm mọi quota.
-- Với Unicode có ký tự bất thường, cần xác định policy decode và representation trong các thành phần khác nhau; `TextDecoder` với `fatal: true` từ chối byte sequence UTF-8 không hợp lệ.
-- Một `number` cực lớn có thể mất precision hoặc thành `Infinity` khi parse ở runtime. Giới hạn `quantity <= 100` trong ví dụ ngăn nhận giá trị đó cho quantity, nhưng các trường numeric khác cần bounds/`Number.isSafeInteger` phù hợp.
-- `pattern` trong schema minh họa chưa tự chứng minh ID tuyệt đối không có newline cuối; ví dụ đã bổ sung **kiểm tra full-string trên ID/SKU** sau schema. Ngoài ra còn phải xác minh ID thực thuộc registry/tenant trong service.
-- Với production, HTTP middleware vẫn phải giới hạn **trước khi buffer toàn bộ body**, áp authentication/rate limiting và tối thiểu hóa thông tin lỗi.
+- `JSON.parse` by default **does not reject duplicate JSON object keys**. If the contract requires rejecting duplicates, use a JSON parser/streaming decoder that supports strict duplicate-key detection before creating a JS object; **do not use regex to scan for duplicate keys**.
+- The 16 KiB body limit controls input bytes, but an extremely deeply nested JSON object can still make recursive parsers/validators consume resources. For high-threat inputs, use a parser with depth/node constraints or appropriate worker isolation; do not assume Ajv alone guarantees all quotas.
+- For Unicode containing unusual characters, define decode and representation policies across components; `TextDecoder` with `fatal: true` rejects invalid UTF-8 byte sequences.
+- An extremely large `number` can lose precision or become `Infinity` when parsed at runtime. The `quantity <= 100` limit here prevents accepting such values for quantity, but other numeric fields need appropriate bounds/`Number.isSafeInteger`.
+- `pattern` in the illustrative schema does not by itself prove an ID has no trailing newline; the example adds **full-string validation on ID/SKU** after schema validation. The service must also verify that the actual ID belongs to the registry/tenant.
+- In production, HTTP middleware must enforce limits **before buffering the entire body**, apply authentication/rate limiting, and minimize error details.
 
-### 12.3. Không bao giờ lấy schema source từ field request
+### 12.3. Never take schema source from a request field
 
 ```js
-// KHÔNG AN TOÀN về policy nếu client tự chọn schema.
+// POLICY-UNSAFE if the client chooses the schema itself.
 // const validate = ajv.compile(req.body.schema);
 // if (validate(req.body.data)) { ... }
 ```
 
-Nếu sản phẩm thật sự cung cấp “schema builder”, đó là một chức năng đặc quyền khác: cần giới hạn dialect, keyword, reference, compile cost, publish rights và cách áp dụng schema; không dùng nó như ranh giới bảo vệ endpoint nhạy cảm.
+If a product genuinely offers a "schema builder", that is a separate privileged feature: it must constrain dialects, keywords, references, compile cost, publish rights, and how schemas are applied; do not use it as the protective boundary for sensitive endpoints.
 
-## 13. Python với jsonschema: kiểm tra JSON parser và Draft 2020-12
+## 13. Python with jsonschema: checking the JSON parser and Draft 2020-12
 
-Python `json` chuẩn có thể dùng với `jsonschema` để áp schema, nhưng cần chú ý **duplicate keys**, nonstandard numeric literals và JSON byte limits.
+Python's standard `json` module can be used with `jsonschema` to enforce schemas, with attention to **duplicate keys**, nonstandard numeric literals, and JSON byte limits.
 
-### 13.1. Bộ decoder strict cho ví dụ hẹp
+### 13.1. Strict decoder for a narrow example
 
 ```python
 import json
@@ -776,48 +776,48 @@ def parse_request(raw: bytes):
 
     VALIDATOR.validate(data)
 
-    # Không dùng raw dict để mass-assign entity nội bộ.
+    # Do not use raw dict to mass-assign internal entities.
     return {
         "name": data["name"],
         "quantity": data["quantity"],
     }
 ```
 
-### Phân tích
+### Analysis
 
-- `object_pairs_hook` nhận các cặp key/value theo thứ tự parser đọc và **từ chối duplicate keys**, kể cả ở object lồng sâu.
-- `parse_constant` từ chối `NaN`/`Infinity` và những literal không thuộc JSON chuẩn mà `json.loads` có thể chấp nhận theo mặc định.
-- `check_schema` kiểm tra schema do developer quản lý theo dialect; không dùng schema do request cung cấp.
-- `VALIDATOR.validate` kiểm tra instance; nếu lỗi, service phải chuyển thành response có **mã lỗi phù hợp**, không in nguyên serialized error chứa PII/paths.
-- Python `bool` là subtype của `int` trong ngôn ngữ, nhưng `jsonschema` có type checking riêng; test cần xác minh `true` không được nhận như `integer`.
-- JSON numbers rất lớn, nesting sâu và parser exceptions vẫn phải chịu quotas và exception handling. Schema không bảo vệ memory nếu parser đọc dữ liệu quá lớn trước khi kiểm tra.
+- `object_pairs_hook` receives key/value pairs in parser order and **rejects duplicate keys**, including in deeply nested objects.
+- `parse_constant` rejects `NaN`/`Infinity` and non-standard JSON literals that `json.loads` can accept by default.
+- `check_schema` validates the developer-managed schema against the dialect; never use a schema supplied by the request.
+- `VALIDATOR.validate` checks the instance; on failure, the service must map it to a response with an **appropriate error code** without printing raw serialized errors containing PII/paths.
+- Python `bool` is a subtype of `int` in the language, though `jsonschema` performs its own type checking; tests should verify `true` is not accepted as `integer`.
+- Very large JSON numbers, deep nesting, and parser exceptions still require quotas and exception handling. The schema does not protect memory if the parser reads oversized data before validation.
 
-**Khác biệt engine:** JSON Schema `pattern` hướng tới semantics ECMA-262, nhưng Python validators có thể dựa vào Python regex trong triển khai. Nếu schema có những pattern phức tạp, phải test **cùng fixtures trên từng validator ngôn ngữ**, không mặc định semantics đồng nhất.
+**Engine differences:** JSON Schema `pattern` targets ECMA-262 semantics, whereas Python validators may rely on Python regexes in their implementation. If a schema uses complex patterns, test **the same fixtures across each language validator**, rather than assuming identical semantics.
 
-### 13.2. Không auto-fix input khi contract muốn từ chối
+### 13.2. Do not auto-fix input when the contract intends rejection
 
-Một số tool/validator hỗ trợ **coercion**, tự thêm defaults hoặc loại field không biết. Những tính năng đó có thể hữu ích trong cấu hình nội bộ nhưng có thể khiến API nhận dữ liệu khác với thứ client gửi:
+Some tools/validators support **coercion**, auto-filling defaults, or stripping unknown fields. Those features can be helpful for internal configuration, but they can cause an API to accept data different from what the client sent:
 
 ```text
 Request:
     {"quantity": "2", "isAdmin": true}
 
-Policy mong đợi:
+Expected policy:
     INVALID_REQUEST
 
-Auto-mutation ngoài ý định:
+Unintended auto-mutation:
     quantity: "2" -> 2
-    isAdmin: true -> bị xóa
-    request được coi là hợp lệ
+    isAdmin: true -> removed
+    request treated as valid
 ```
 
-Với security boundary, thường nên **từ chối rõ ràng** và yêu cầu client sửa request; nếu có nhu cầu normalize/coerce, cần định nghĩa chính xác transformation order, ghi dấu audit và test nhất quán giữa các tầng.
+At a security boundary, it is usually better to **reject explicitly** and require the client to fix the request; if normalization/coercion is needed, define the exact transformation order, log audit trails, and test consistently across layers.
 
-## 14. Duplicate keys, parser khác nhau và canonical representation
+## 14. Duplicate keys, differing parsers, and canonical representation
 
-JSON object dùng tên property; nhưng cùng một payload có thể được giải thích khác giữa các parser, middleware hoặc ngôn ngữ khi gặp **duplicate keys**.
+JSON objects use property names, yet the same payload can be interpreted differently across parsers, middleware, or languages when **duplicate keys** are present.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -826,31 +826,31 @@ Ví dụ:
 }
 ```
 
-Nhiều decoder chọn **giá trị cuối**, một số có thể từ chối, còn hệ thống kiểm tra chữ ký/gateway và service có thể dùng library khác nhau. Nếu hai thành phần hiểu khác nhau, một request có thể vượt qua kiểm tra ở nơi này nhưng mang ý nghĩa khác ở nơi sau.
+Many decoders pick the **last value**, some reject it, and a signature-verification or gateway component may use a different library. If two components interpret it differently, a request may pass checks in one place yet carry a different meaning downstream.
 
-### Chính sách nên có
+### Recommended policy
 
-1. Quy định **reject duplicate object member names** tại JSON decoder ở trust boundary nếu cần deterministic contract.
-2. Bật strict duplicate detection bằng thư viện hỗ trợ. JSON Schema chạy **sau khi parse** không thể khôi phục thông tin rằng source từng có duplicate key nếu parser đã ghi đè nó.
-3. Kiểm tra **invalid UTF-8** và các trường hợp string escapes theo decoder policy; không để gateway và backend dùng hai cách decode khác nhau.
-4. Không tự viết phát hiện duplicate bằng regex: chuỗi JSON có quote, escapes, nesting khiến regex giản lược dễ sai.
-5. Nếu có HMAC/signature trên JSON, định nghĩa ký cái gì (raw bytes hay canonicalized representation) và parser/coercion policy; không giả định JSON objects có một biểu diễn byte duy nhất.
-6. Kiểm tra numeric precision và `1` so với `1.0` qua các parser khác nhau; ý nghĩa nghiệp vụ không nên dựa vào một quyết định ép kiểu ngầm.
-7. Bảo vệ ở **transport, deserializer, schema và service** bằng cùng contract; không có một bước thứ hai tự decode/normalize input sau validation rồi dùng biểu diễn khác.
+1. Require **rejecting duplicate object member names** at the JSON decoder on the trust boundary if a deterministic contract is needed.
+2. Enable strict duplicate detection in a supporting library. JSON Schema running **after parsing** cannot recover the fact that the source had duplicate keys once the parser overwrote them.
+3. Enforce **invalid UTF-8** and string-escape rules per decoder policy; do not let gateway and backend decode differently.
+4. Do not hand-roll duplicate detection with regex: JSON strings with quotes, escapes, and nesting make naive regexes error-prone.
+5. If using HMAC/signatures over JSON, define what is signed (raw bytes or a canonicalized representation) along with parser/coercion policy; do not assume JSON objects have a single unique byte representation.
+6. Check numeric precision and `1` versus `1.0` across parsers; business meaning should not hinge on implicit type coercion.
+7. Enforce the same contract across **transport, deserializer, schema, and service**; do not run a second step that re-decodes/normalizes input after validation and consumes a different representation.
 
-**Điểm chính:** schema validation là phép kiểm trên **giá trị JSON mà validator nhận được**, không phải là bằng chứng mọi thành phần đã hiểu raw bytes giống nhau.
+**Key takeaway:** schema validation checks **the JSON values received by the validator**, not proof that all components interpreted the raw bytes identically.
 
-## 15. Schema validation không chặn injection ở sink tiếp theo
+## 15. Schema validation does not stop injection at downstream sinks
 
-### 15.1. SQL: string hợp lệ vẫn là dữ liệu không tin cậy
+### 15.1. SQL: valid strings are still untrusted data
 
 ```js
-// KHÔNG AN TOÀN dù payload đã đạt JSON Schema.
+// UNSAFE even after the payload passed JSON Schema.
 const sql = "SELECT * FROM orders WHERE customer_id = '" +
   request.customerId + "'";
 ```
 
-Một schema cho `customerId: string` hoặc regex ID hẹp làm giảm input bất thường, nhưng **không thay thế SQL parameterization**. Hãy giữ SQL source cố định:
+A schema for `customerId: string` or a narrow ID regex reduces unusual input, **but does not replace SQL parameterization**. Keep SQL source fixed:
 
 ```js
 async function listOrders(db, context, request) {
@@ -868,16 +868,16 @@ async function listOrders(db, context, request) {
 }
 ```
 
-Còn phải kiểm tra `request.customerId` thuộc tập resource mà caller được xem. SQL bind chặn giá trị biến thành SQL syntax, **không cấp quyền dữ liệu**.
+You must also check that `request.customerId` belongs to the resource set the caller is allowed to view. SQL binding stops variable values from becoming SQL syntax; **it does not grant data permissions**.
 
-### 15.2. NoSQL: không pass raw object/filter
+### 15.2. NoSQL: do not pass raw objects/filters
 
 ```js
-// KHÔNG AN TOÀN khi request.filter là object JSON từ client.
+// UNSAFE when request.filter is a JSON object from the client.
 // db.collection("orders").find(request.filter)
 ```
 
-Nếu cho user chọn toàn bộ predicate, họ có thể đưa key/toán tử khác với hợp đồng như `$ne`, `$or` hoặc operator/path của engine. Thay bằng schema input cụ thể và query builder do code quản lý:
+If users can choose the entire predicate, they can supply keys/operators outside the contract such as `$ne`, `$or`, or engine-specific operators/paths. Replace with a concrete input schema and a code-managed query builder:
 
 ```js
 const doc = await db.collection("orders").findOne({
@@ -886,25 +886,25 @@ const doc = await db.collection("orders").findOne({
 });
 ```
 
-Ngay cả JSON object có `additionalProperties: false` vẫn cần **authorization** và mapping rõ ràng cho từng query field. Đừng tái dùng metadata client làm collection name, operator hay update document tùy ý.
+Even a JSON object with `additionalProperties: false` still requires **authorization** and explicit mapping for each query field. Do not reuse client metadata as arbitrary collection names, operators, or update documents.
 
-### 15.3. Regex, file, URL, template, shell và HTML
+### 15.3. Regex, files, URLs, templates, shells, and HTML
 
-| Sink | Sai lầm sau schema | Phòng vệ bổ sung |
+| Sink | Mistake after schema validation | Additional defense |
 | --- | --- | --- |
-| Regex | Dùng một chuỗi từ JSON làm regex source | Literal search hoặc escape theo regex engine |
-| File | Dùng field `filePath` để mở file | File ID registry, path containment, no-follow/open-time controls |
-| URL fetch | Fetch URL có format URI hợp lệ | Scheme/host/IP/redirect/SSRF policy |
-| OS command | Ghép field vào shell command string | Command/argument API và allowlist |
-| Template | Biến field thành template source | Template trusted, text/data binding |
-| HTML | Đưa JSON string vào `innerHTML` | Output encoding/textContent/sanitizer theo context |
-| CSV | Xuất string thành spreadsheet cell | CSV quoting **và** formula-injection policy |
+| Regex | Using a JSON string as regex source | Literal search or engine-appropriate escaping |
+| File | Using a `filePath` field to open a file | File ID registry, path containment, no-follow/open-time controls |
+| URL fetch | Fetching a URL with valid URI format | Scheme/host/IP/redirect/SSRF policy |
+| OS command | Concatenating a field into a shell command string | Command/argument API and allowlist |
+| Template | Turning a field into template source | Trusted template, text/data binding |
+| HTML | Passing a JSON string into `innerHTML` | Context-aware output encoding/textContent/sanitizer |
+| CSV | Exporting strings as spreadsheet cells | CSV quoting **and** formula-injection policy |
 
-**Không có “sanitization toàn cục” cho mọi sink.** JSON Schema giúp giới hạn dữ liệu tại boundary; khi dữ liệu đi vào một ngôn ngữ khác, cần API và encoding theo ngữ cảnh đó.
+**There is no "universal sanitization" for all sinks.** JSON Schema bounds data at the boundary; when data enters another language, it requires APIs and encoding specific to that context.
 
-## 16. Mass assignment, trường đặc quyền và field-level authorization
+## 16. Mass assignment, privileged fields, and field-level authorization
 
-Một request có thể chứa những field không nên do client quyết định:
+A request may contain fields that the client should never decide:
 
 ```json
 {
@@ -917,14 +917,14 @@ Một request có thể chứa những field không nên do client quyết đị
 }
 ```
 
-Schema tạo đơn ở mục 4 từ chối object này vì `additionalProperties: false`. Nhưng kiểm tra ở schema chỉ là **một lớp**. Domain service vẫn cần tránh:
+The order schema in Section 4 rejects this object due to `additionalProperties: false`. Yet schema checking is only **one layer**. The domain service must still avoid:
 
 ```js
-// KHÔNG NÊN: copy trực tiếp object request vào database entity.
+// DO NOT: directly copy the request object into a database entity.
 // await repository.insert({ ...requestBody });
 ```
 
-### Mapping có kiểm soát
+### Controlled mapping
 
 ```js
 async function createOrder(service, context, validated) {
@@ -948,93 +948,93 @@ async function createOrder(service, context, validated) {
 }
 ```
 
-Bên trong `service.createAuthorized` vẫn phải kiểm tra customer/sku ownership, tồn kho, coupon, hạn mức và tính giá **trên server**. Schema có thể chấp nhận một `customerId` đúng regex nhưng không biết principal có quyền trên customer đó không.
+Inside `service.createAuthorized`, you must still check customer/SKU ownership, inventory, coupon eligibility, quotas, and calculate prices **on the server**. A schema can accept a regex-valid `customerId` without knowing whether the principal has access to that customer.
 
-### Prototype pollution ở JavaScript
+### Prototype pollution in JavaScript
 
-`JSON.parse` một mình không tự sửa prototype của mọi object chỉ vì payload có key `__proto__`. Rủi ro thường xuất hiện khi code **deep merge**, set thuộc tính theo đường dẫn hoặc dùng thư viện xử lý map không an toàn. `additionalProperties: false` giúp không nhận các key lạ trong request object hẹp, nhưng còn cần tránh merge raw input vào object cấu hình/privileged state.
+`JSON.parse` alone does not mutate prototypes across all objects just because a payload contains a `__proto__` key. Risk typically arises when code **deep-merges**, sets properties by path, or uses unsafe map-handling libraries. `additionalProperties: false` keeps unknown keys out of narrow request objects, but you must also avoid merging raw input into configuration or privileged-state objects.
 
-## 17. Resource limits: không để parser hoặc validator trở thành DoS sink
+## 17. Resource limits: do not let parsers or validators become a DoS sink
 
-Một request có thể **sai schema** nhưng vẫn khiến parser/validator phải xử lý rất nhiều bytes trước khi biết nó sai.
+A request can be **schema-invalid** yet still force the parser/validator to process a large volume of bytes before discovering it is invalid.
 
-### Các giới hạn cần kết hợp
+### Limits to combine
 
-| Tài nguyên | Rủi ro | Biện pháp |
+| Resource | Risk | Mitigation |
 | --- | --- | --- |
-| HTTP body bytes | Payload khổng lồ trước parse | Max body/upload bytes ngay ở transport |
-| Decompressed bytes | Nội dung nén nhỏ nhưng phình lớn | Quota sau giải nén và trước parser |
-| JSON nesting depth | Stack/heap hoặc parser recursion | Depth limit ở decoder/validator hoặc worker cô lập |
-| Số object/array nodes | Graph JSON quá rộng | Node/collection quota, schema `maxItems`/`maxProperties` |
-| Độ dài field | Text rất dài, Unicode phức tạp | `maxLength` cộng byte quotas |
-| Regex complexity | `pattern`/`patternProperties` gây backtracking | Review regex, giới hạn input, engine/timeout phù hợp |
-| Schema compilation | Schema quá lớn/nhiều `$ref` | Compile trusted schemas trước, cache có giới hạn |
-| Validation errors | Rất nhiều lỗi được tạo và phản hồi | Giới hạn error count, redaction, không lộ raw input |
-| CPU/time | Validation hoặc xử lý nghiệp vụ lâu | Deadline/cancellation/worker quotas |
-| Concurrency | Nhiều request hợp lệ cùng lúc | Rate limit, queue bound, memory budget |
-| Backend data | Schema hợp lệ nhưng truy vấn nhiều records | Pagination, query timeout, row limit |
-| Logging | Input/lỗi quá dài | Structured logs có redaction/truncation |
+| HTTP body bytes | Huge payload before parsing | Max body/upload bytes right at transport |
+| Decompressed bytes | Small compressed body expanding large | Quota after decompression and before parsing |
+| JSON nesting depth | Stack/heap or parser recursion | Depth limit in decoder/validator or isolated worker |
+| Object/array node count | Overly wide JSON graph | Node/collection quota, schema `maxItems`/`maxProperties` |
+| Field length | Very long text, complex Unicode | `maxLength` plus byte quotas |
+| Regex complexity | `pattern`/`patternProperties` backtracking | Regex review, input bounds, appropriate engine/timeout |
+| Schema compilation | Huge schema / many `$ref`s | Pre-compile trusted schemas, bounded cache |
+| Validation errors | Huge number of generated/returned errors | Error count cap, redaction, no raw input leakage |
+| CPU/time | Slow validation or business processing | Deadline/cancellation/worker quotas |
+| Concurrency | Many valid requests at once | Rate limit, queue bound, memory budget |
+| Backend data | Valid schema triggering huge queries | Pagination, query timeout, row limit |
+| Logging | Oversized input/errors | Structured logs with redaction/truncation |
 
-**`maxItems: 20` không thay `maxDepth`**; `maxLength: 100` không thay tổng byte limit. Một schema phẳng/hẹp có thể giúp giảm chi phí, nhưng nếu body rất lớn hoặc có cấu trúc ngoài schema, parser vẫn phải đọc nó để từ chối.
+**`maxItems: 20` does not replace `maxDepth`**; `maxLength: 100` does not replace a total byte limit. A flat/narrow schema reduces cost, but if the body is huge or off-schema, the parser still has to read it to reject it.
 
-### Validation phải fail closed
+### Validation must fail closed
 
-- Nếu không load/compile được schema yêu cầu, **không fallback sang accept-all**.
-- Nếu validator báo lỗi hoặc timeout, **không tiếp tục thực hiện command nghiệp vụ**.
-- Nếu một schema mới chưa được review/publish, không tự dùng version do client chỉ định.
-- Nếu quá trình parse/validate lỗi, response phải thể hiện request bị từ chối, không trả một object mặc định rồi chạy.
-- Nếu có auto-coercion hoặc remove unknown fields, phải là quyết định có chủ đích với bộ test tương ứng; không âm thầm cho qua.
+- If the required schema cannot be loaded/compiled, **do not fall back to accept-all**.
+- If the validator errors or times out, **do not proceed with the business command**.
+- If a new schema has not been reviewed/published, do not dynamically load a client-specified version.
+- If parsing/validation fails, the response must indicate rejection rather than returning a default object and continuing.
+- If auto-coercion or unknown-field removal is used, it must be an intentional decision with corresponding tests; never let data pass silently.
 
-## 18. Kiểm thử JSON schema validation theo từng ranh giới
+## 18. Testing JSON schema validation at each boundary
 
-### 18.1. Ma trận kiểm thử
+### 18.1. Test matrix
 
-| Ca kiểm thử | Payload/tình huống | Kỳ vọng |
+| Test case | Payload/scenario | Expected |
 | --- | --- | --- |
-| Request hợp lệ | Đủ customerId/items/shippingMethod | Parse/validate thành công |
-| Object root sai kiểu | `[]`, `null`, string | Từ chối |
-| Thiếu required | Không có `items` | Từ chối |
-| Required có `null` | `items: null` | Từ chối qua `type: array` |
-| Field rỗng | `items: []` | Từ chối qua `minItems` |
-| Quá nhiều items | 21 dòng | Từ chối qua `maxItems` |
-| Item sai kiểu | Array chứa string thay vì object | Từ chối |
-| Field item lạ | Thêm `priceOverride` | Từ chối qua nested `additionalProperties` |
-| Field root lạ | Thêm `isAdmin` | Từ chối |
-| String quá dài | `sku` > 64 ký tự | Từ chối |
-| Identifier khác format | `customerId` không đúng quy tắc | Từ chối |
-| Identifier có newline cuối | `"cus_42\\n"` | Kiểm tra full-string policy; không chỉ dựa vào `$` anchor |
-| Numeric string | `quantity: "2"` | Từ chối nếu không bật coercion |
-| Decimal quantity | `quantity: 1.5` | Từ chối |
-| Quantity ngoài range | `0` hoặc `101` | Từ chối |
-| Number quá lớn | Giá trị vượt range/safe integer | Từ chối, không silent precision loss |
-| Nonstandard number | JSON literal `NaN` / `Infinity` | Strict JSON parser từ chối |
-| Shipping method lạ | `"DRONE"` | Từ chối qua enum |
-| Coupon omitted | Không có `couponCode` | Hợp lệ nếu optional |
-| Coupon null | `couponCode: null` | Từ chối nếu chỉ type string |
-| Duplicate JSON key | Hai `shippingMethod` | Strict parser từ chối nếu đó là policy |
-| Invalid UTF-8 | Byte sequence hỏng | Strict transport/parser từ chối |
-| Schema source bị thay | Request gửi `$schema`/`$ref` để điều khiển policy | Bị coi là field lạ, không tải schema mới |
-| Remote schema reference | Registry bị chỉnh trỏ URL ngoài | Không fetch ngoài allowlist |
-| Regex input | Text chứa metacharacters | Không phá syntax ở sink tiếp theo |
-| Unknown property với `allOf` | Field chưa được evaluated | `unevaluatedProperties` hoạt động theo dialect |
-| `oneOf` overlap | Hai branch cùng chấp nhận | Bị từ chối nếu không đúng một |
-| Conditional rule | DELIVERY thiếu address | Từ chối |
-| Array uniqueness nghiệp vụ | Trùng SKU ở các object khác nhau | Service kiểm tra trùng SKU |
-| Customer khác tenant | ID hợp lệ nhưng owner khác | Authorization từ chối |
-| Backend SQL | String giống SQL fragment | Query parameter binding; không thay SQL source |
-| MongoDB operator | Raw `$ne` object trong request | Schema/builder không đưa operator tùy ý vào query |
-| Mass assignment | `isPaid`, `tenantId` | Không tạo privileged state |
-| Depth/size budget | Payload sâu/rộng/quá byte | Quota chặn trước side effect |
-| Error response | Input chứa token giả/PII | Không echo secret/stack trace |
-| Schema upgrade | Thêm field/oneOf mới | Regression về compatibility và security |
+| Valid request | Complete customerId/items/shippingMethod | Parse/validate succeeds |
+| Wrong root type | `[]`, `null`, string | Reject |
+| Missing required | Missing `items` | Reject |
+| Required with `null` | `items: null` | Reject via `type: array` |
+| Empty field | `items: []` | Reject via `minItems` |
+| Too many items | 21 lines | Reject via `maxItems` |
+| Wrong item type | Array containing string instead of object | Reject |
+| Unknown item field | Extra `priceOverride` | Reject via nested `additionalProperties` |
+| Unknown root field | Extra `isAdmin` | Reject |
+| Overlong string | `sku` > 64 chars | Reject |
+| Malformed identifier | `customerId` breaks pattern | Reject |
+| Identifier with trailing newline | `"cus_42\n"` | Enforce full-string policy; do not rely solely on `$` anchor |
+| Numeric string | `quantity: "2"` | Reject if coercion is disabled |
+| Decimal quantity | `quantity: 1.5` | Reject |
+| Out-of-range quantity | `0` or `101` | Reject |
+| Oversized number | Value beyond range/safe integer | Reject without silent precision loss |
+| Nonstandard number | JSON literal `NaN` / `Infinity` | Strict JSON parser rejects |
+| Unknown shipping method | `"DRONE"` | Reject via enum |
+| Coupon omitted | No `couponCode` | Valid if optional |
+| Coupon null | `couponCode: null` | Reject if type is string only |
+| Duplicate JSON key | Two `shippingMethod`s | Strict parser rejects if policy requires |
+| Invalid UTF-8 | Broken byte sequence | Strict transport/parser rejects |
+| Schema source tampering | Request sends `$schema`/`$ref` to control policy | Treated as unknown field, does not load new schema |
+| Remote schema reference | Registry pointed to external URL | Do not fetch outside allowlist |
+| Regex input | Text with metacharacters | Must not break syntax at downstream sink |
+| Unknown property with `allOf` | Unevaluated field | `unevaluatedProperties` works per dialect |
+| `oneOf` overlap | Two branches both match | Reject if not exactly one |
+| Conditional rule | DELIVERY missing address | Reject |
+| Business array uniqueness | Duplicate SKU across distinct objects | Service checks duplicate SKUs |
+| Cross-tenant customer | Valid ID belonging to another owner | Authorization rejects |
+| Backend SQL | SQL-like string fragment | Query parameter binding; does not alter SQL source |
+| MongoDB operator | Raw `$ne` object in request | Schema/builder prevents arbitrary operators in query |
+| Mass assignment | `isPaid`, `tenantId` | Does not create privileged state |
+| Depth/size budget | Deep/wide/oversized payload | Quota blocks before side effects |
+| Error response | Input with fake token/PII | Does not echo secrets or stack traces |
+| Schema upgrade | Adding new field/`oneOf` | Compatibility and security regression |
 
-### 18.2. Vitest cho Ajv schema
+### 18.2. Vitest for Ajv schema
 
 ```js
 import { describe, expect, it } from "vitest";
 
-// Giả định validateCreateOrder được export từ module trusted
-// chứa schema/ajv ở mục 12.
+// Assumes validateCreateOrder is exported from the trusted module
+// containing the schema/ajv from section 12.
 import { validateCreateOrder, decodeCreateOrder } from "./order-schema.js";
 
 const valid = {
@@ -1044,11 +1044,11 @@ const valid = {
 };
 
 describe("CreateOrder JSON Schema", () => {
-  it("nhận request đúng hợp đồng", () => {
+  it("accepts a contract-compliant request", () => {
     expect(validateCreateOrder(valid)).toBe(true);
   });
 
-  it("từ chối field root và item không được khai báo", () => {
+  it("rejects undeclared root and item fields", () => {
     expect(validateCreateOrder({
       ...valid,
       isPaid: true,
@@ -1060,14 +1060,14 @@ describe("CreateOrder JSON Schema", () => {
     })).toBe(false);
   });
 
-  it("không ép kiểu numeric string", () => {
+  it("does not coerce numeric strings", () => {
     expect(validateCreateOrder({
       ...valid,
       items: [{ sku: "SKU-100", quantity: "2" }],
     })).toBe(false);
   });
 
-  it("giới hạn danh sách và enum", () => {
+  it("enforces list bounds and enum", () => {
     expect(validateCreateOrder({
       ...valid,
       items: Array.from({ length: 21 },
@@ -1080,7 +1080,7 @@ describe("CreateOrder JSON Schema", () => {
     })).toBe(false);
   });
 
-  it("từ chối identifier chứa newline ở cuối", () => {
+  it("rejects identifier with trailing newline", () => {
     const payload = Buffer.from(JSON.stringify({
       ...valid,
       customerId: "cus_42\n",
@@ -1091,9 +1091,9 @@ describe("CreateOrder JSON Schema", () => {
 });
 ```
 
-**Đây là test trên JSON object đã parse**, chưa kiểm tra raw bytes và duplicate keys. Cần thêm test ở HTTP decoder/strict JSON parser và integration test tới service để xác minh quyền, không có side effect khi request sai.
+**These tests operate on already-parsed JSON objects** and do not yet test raw bytes or duplicate keys. Add tests at the HTTP decoder/strict JSON parser and integration tests into the service to verify permissions and zero side effects on invalid requests.
 
-### 18.3. Pytest cho decoder strict
+### 18.3. Pytest for strict decoder
 
 ```python
 import pytest
@@ -1128,90 +1128,90 @@ def test_numeric_string():
         )
 ```
 
-Dùng exception assertions là một phần của kiểm thử; phải bổ sung kiểm tra **không có database write, file read hay external request** khi dữ liệu bị từ chối. Không sử dụng dữ liệu production nhạy cảm làm fixture.
+Exception assertions are one part of testing; you must also verify **no database writes, file reads, or external requests** occur when data is rejected. Do not use sensitive production data as fixtures.
 
-### 18.4. Property-based testing và integration
+### 18.4. Property-based testing and integration
 
-- Sinh một tập nhỏ input có giới hạn: `null`, missing, unknown, nested, emoji, control characters, số ngoài range, duplicate keys.
-- Xác nhận cùng một instance được chấp nhận/từ chối nhất quán ở gateway/backend nếu có nhiều implementation JSON Schema.
-- Chạy integration qua **endpoint thật**, đảm bảo size/quota áp trước parser, không chỉ gọi `ajv.validate` trong unit test.
-- Dùng hai user/tenant có dữ liệu giả để kiểm tra object-level authorization.
-- Khi đổi schema version, chạy lại fixtures của client cũ và input bị từ chối trước đây.
-- Kiểm thử error redaction, logging, monitoring và các downstream sinks (SQL/NoSQL/HTML/CSV).
-- Nếu có feature nhận schema từ user, test remote refs, cache/compile quotas và quyền publish trong môi trường cô lập.
+- Generate a small bounded set of inputs: `null`, missing, unknown, nested, emoji, control characters, out-of-range numbers, duplicate keys.
+- Verify the same instance is consistently accepted/rejected across gateway and backend if multiple JSON Schema implementations are used.
+- Run integration tests through the **actual endpoint**, ensuring size/quotas apply before the parser, not only calling `ajv.validate` in unit tests.
+- Use two users/tenants with synthetic data to verify object-level authorization.
+- When changing schema versions, re-run fixtures from old clients and previously rejected inputs.
+- Test error redaction, logging, monitoring, and downstream sinks (SQL/NoSQL/HTML/CSV).
+- If there is a user-supplied schema feature, test remote refs, cache/compile quotas, and publish permissions in an isolated environment.
 
-## 19. Schema evolution, compatibility và quản lý hợp đồng API
+## 19. Schema evolution, compatibility, and API contract governance
 
-### 19.1. Strict validation và khả năng mở rộng
+### 19.1. Strict validation and extensibility
 
-`additionalProperties: false` giúp tránh over-posting ở request có schema hẹp, nhưng có thể làm client cũ/mới không tương thích khi thêm field. Cần versioning rõ:
+`additionalProperties: false` helps prevent over-posting on narrow request schemas, but can break compatibility between older/newer clients when fields are added. Explicit versioning is required:
 
-1. Có version của request contract và schema được server định nghĩa.
-2. Thay đổi field bắt buộc/enum/range có kiểm tra tác động tới client.
-3. Nếu thêm field tùy chọn, cập nhật schema đã duyệt rồi publish đồng bộ.
-4. Không tự bỏ `additionalProperties: false` ở mọi object “cho dễ tương thích”.
-5. Nếu API cần metadata mở rộng, đặt nó trong một object `metadata` riêng với schema, key/size limits và **không map sang privileged attributes**.
-6. Thêm version trong telemetry/contract tests; không cho user tự gửi schema arbitrary để né validation.
+1. Maintain versioned request contracts and server-defined schemas.
+2. Check client impact when changing required fields, enums, or ranges.
+3. When adding optional fields, update the approved schema and publish in sync.
+4. Do not blindly drop `additionalProperties: false` on every object "for easier compatibility".
+5. If the API needs extensible metadata, place it in a dedicated `metadata` object with its own schema, key/size limits, and **no mapping to privileged attributes**.
+6. Include version tracking in telemetry/contract tests; never let users send arbitrary schemas to bypass validation.
 
-### 19.2. OpenAPI và JSON Schema khác nhau ở từng phiên bản
+### 19.2. OpenAPI and JSON Schema differ across versions
 
-OpenAPI 3.0 dùng một **Schema Object** có những đặc thù riêng, không đồng nhất với toàn bộ JSON Schema Draft 2020-12. OpenAPI 3.1 có mức căn chỉnh tốt hơn với JSON Schema nhưng còn liên quan dialect/vocabulary và tooling. Đừng copy một schema giữa OpenAPI 3.0, OpenAPI 3.1 và validator 2020-12 rồi giả định mọi keyword có cùng semantics.
+OpenAPI 3.0 uses a **Schema Object** with its own specifics that do not align completely with JSON Schema Draft 2020-12. OpenAPI 3.1 aligns better with JSON Schema, though dialects/vocabularies and tooling still matter. Do not copy a schema between OpenAPI 3.0, OpenAPI 3.1, and a 2020-12 validator assuming every keyword shares identical semantics.
 
-**Một tài liệu OpenAPI không tự thực hiện runtime validation**. Phải xác nhận middleware/validator đang chạy thật áp hợp đồng mong muốn, bao gồm cả request/response, unknown fields và error handling.
+**An OpenAPI document does not perform runtime validation by itself.** Confirm that the running middleware/validator genuinely enforces the intended contract, including requests/responses, unknown fields, and error handling.
 
-### 19.3. Ghi nhận kết quả validation và thay đổi policy
+### 19.3. Recording validation outcomes and policy changes
 
-Log nên có event name, endpoint, schema version, mã lỗi, request ID, principal/tenant tin cậy và thời gian xử lý. Không dump raw request chứa token, mật khẩu, dữ liệu cá nhân hoặc những chuỗi quá dài. Nếu cần error paths, chỉ đưa tên field có trong allowlist và không lộ nội dung field nhạy cảm.
+Logs should capture event name, endpoint, schema version, error code, request ID, trusted principal/tenant, and processing duration. Do not dump raw requests containing tokens, passwords, personal data, or excessively long strings. If error paths are needed, include only allowlisted field names and avoid exposing sensitive field contents.
 
-Với schema registry hoặc config dynamic, quản lý quyền chỉnh sửa và quy trình review; một schema nới rộng policy có thể là **thay đổi bảo mật**, không chỉ thay đổi tài liệu.
+For schema registries or dynamic configs, govern edit permissions and review workflows; loosening a schema can be a **security change**, not just a documentation update.
 
-## 20. Những hiểu lầm thường gặp
+## 20. Common misconceptions
 
-- **“JSON parse thành công nghĩa request hợp lệ.”** Parser chỉ kiểm tra cú pháp/representation, không xác minh schema hay quyền.
-- **“JSON Schema chặn SQL injection.”** Resolver vẫn phải parameterize SQL, allowlist identifiers và kiểm tra quyền.
-- **“`properties` tự làm tất cả field bắt buộc.”** Cần `required` độc lập.
-- **“`required` tự cấm `null`.”** Cần ràng buộc kiểu hoặc semantic policy riêng.
-- **“`type: integer` đủ cho mọi số.”** Cần kiểm tra range, precision và miền nghiệp vụ.
-- **“`maxLength` là giới hạn bytes UTF-8.”** Chuỗi và transport byte size có semantics khác nhau.
-- **“`pattern` tự full-match.”** Regex thường dùng search semantics; cần full-string policy cho ID.
-- **“`format: email` luôn được mọi validator kiểm tra.”** Cần assertion/plugin/config phù hợp.
-- **“`default` tự được thêm vào JSON instance.”** Default là metadata/annotation trừ khi tool chủ động mutate.
-- **“`readOnly`/`writeOnly` là authorization.”** Chúng không thay thế kiểm tra quyền trong service và runtime.
-- **“`additionalProperties: false` luôn nhìn được các field của `allOf`.”** Scope keyword có giới hạn; xem `unevaluatedProperties` ở đúng dialect.
-- **“`uniqueItems` bảo đảm SKU không trùng nghiệp vụ.”** Nó so giá trị JSON, không suy ra khóa doanh nghiệp.
-- **“`oneOf` nghĩa chỉ có một field.”** `oneOf` yêu cầu đúng một **subschema** match, không tự đếm field.
-- **“Schema validator tự chặn JSON duplicate keys.”** Khi parser đã ghi đè, thông tin duplicate thường mất.
-- **“Thêm `$ref` là tự động fetch URL ngoài.”** Phụ thuộc loader/provider; remote refs phải có policy.
-- **“Unknown fields nên tự xóa cho tiện.”** Auto-remove có thể che lỗi client và thay semantics request.
-- **“JSON đã ký có thể bỏ schema.”** Authenticity không chứng minh publisher có quyền ra lệnh mọi thao tác.
-- **“Dữ liệu qua schema là safe cho HTML/regex/URL/file.”** Mỗi sink có cú pháp/quyền riêng.
-- **“Strict schema là đủ chống DoS.”** Parser, reference resolution, regex và số lượng request vẫn cần quotas.
-- **“Dữ liệu từ DB/queue luôn đáng tin.”** Nếu user từng sửa field, lần parse sau vẫn phải xem là dữ liệu ngoài.
-- **“Unit test validator PASS là endpoint production an toàn.”** Cần test bytes, middleware, service ACL, backend sinks và concurrency.
+- **"Successful JSON parsing means the request is valid."** The parser only checks syntax/representation, not schema or permissions.
+- **"JSON Schema blocks SQL injection."** The resolver must still parameterize SQL, allowlist identifiers, and enforce authorization.
+- **"`properties` automatically makes all fields required."** `required` is needed separately.
+- **"`required` automatically forbids `null`."** Type constraints or separate semantic policies are needed.
+- **"`type: integer` suffices for all numbers."** Range, precision, and business domain must still be checked.
+- **"`maxLength` is a UTF-8 byte limit."** String length and transport byte size have different semantics.
+- **"`pattern` automatically full-matches."** Regexes typically use search semantics; IDs require a full-string policy.
+- **"`format: email` is always enforced by every validator."** Appropriate assertion/plugin/configuration is required.
+- **"`default` is automatically inserted into the JSON instance."** Defaults are metadata/annotations unless a tool actively mutates the instance.
+- **"`readOnly`/`writeOnly` is authorization."** They do not replace service and runtime permission checks.
+- **"`additionalProperties: false` always sees fields inside `allOf`."** Keyword scope is limited; check `unevaluatedProperties` in the right dialect.
+- **"`uniqueItems` guarantees no duplicate SKUs in business terms."** It compares JSON values, not business keys.
+- **"`oneOf` means only one field."** `oneOf` requires exactly one **subschema** to match, not a field count.
+- **"Schema validators automatically block JSON duplicate keys."** Once the parser overwrites them, duplicate info is usually lost.
+- **"Adding `$ref` automatically fetches external URLs."** Depends on loader/provider; remote refs require explicit policy.
+- **"Unknown fields should be auto-deleted for convenience."** Auto-removal can mask client bugs and alter request semantics.
+- **"Signed JSON can skip schema validation."** Authenticity does not prove the publisher is authorized to command every operation.
+- **"Schema-validated data is safe for HTML/regex/URL/files."** Each sink has its own syntax and permission rules.
+- **"Strict schema alone prevents DoS."** Parsing, reference resolution, regexes, and request volume still need quotas.
+- **"Data from DB/queue is always trusted."** If users ever wrote the field, re-parsing it later must still treat it as external data.
+- **"Passing unit tests on the validator means the production endpoint is safe."** You must test bytes, middleware, service ACLs, backend sinks, and concurrency.
 
-## 21. Checklist triển khai và code review: JSON schema validation
+## 21. Implementation and code review checklist: JSON schema validation
 
-1. Có xác định rõ dữ liệu JSON nào đến từ HTTP, webhook, queue, database, file hoặc bên thứ ba không?
-2. API có giới hạn **raw body bytes, decompressed bytes, content type và request rate** trước khi parse không?
-3. JSON decoder có chính sách về invalid UTF-8, duplicate keys, nonstandard numbers và numeric precision không?
-4. Mọi request command có schema **do server phê duyệt**, không do client tự cung cấp không?
-5. Schema có khai báo đúng `$schema`/dialect và được validator hỗ trợ trên runtime thực không?
-6. Object root/child có `type`, `required`, `properties`, `additionalProperties` hoặc `unevaluatedProperties` phù hợp không?
-7. List có `minItems`/`maxItems`, nested objects có field/size limits và uniqueness theo business keys không?
-8. String có `minLength`/`maxLength`, charset/normalization policy và regex được review chống bypass/ReDoS không?
-9. Số có đúng kiểu, range, precision/safe integer và không dùng floating point sai cho tiền không?
-10. Enum/discriminator có chỉ nhận tập hành vi đã duyệt; `oneOf`/`if/then/else` có được test mọi nhánh không?
-11. `format`, `contentEncoding`, `default`, `readOnly` và `writeOnly` có được hiểu đúng semantics, không coi như defense tự động không?
-12. `$ref` và schema registry có bị kiểm soát nguồn, phiên bản, remote loading, redirect và quota không?
-13. Validator có **từ chối** unknown fields/type mismatch thay vì âm thầm coerce/remove ngoài contract không?
-14. Request DTO có được map tường minh, tránh mass assignment vào entity/config/privileged state không?
-15. ID/tenant/owner/role/price/status có được kiểm tra **quyền và ngữ nghĩa** trong service sau schema không?
-16. Resolver SQL/NoSQL, regex, shell, file, URL và HTML có phòng vệ riêng theo **sink context** không?
-17. Có byte/depth/node/regex/compile/CPU/time/concurrency limits ở tất cả bước parse–validate–execute không?
-18. Errors/logs có mask secrets, giới hạn số lỗi và lưu audit metadata đủ dùng không?
-19. Khi bổ sung field hoặc thay schema version, có regression tests về client compatibility và quyền không?
-20. Test có bao phủ duplicate keys, null/missing, unknown fields, arrays, enums, Unicode, numeric boundaries, condition branches, remote refs và malformed bytes không?
-21. Integration test có gọi **HTTP endpoint thật** và kiểm tra không có DB write/file/network side effect khi request bị từ chối không?
-22. Nếu nhiều ngôn ngữ/tooling dùng cùng schema, có cross-validator test để phát hiện khác biệt pattern, format và number semantics không?
+1. Are all JSON inputs from HTTP, webhooks, queues, databases, files, or third parties clearly identified?
+2. Does the API bound **raw body bytes, decompressed bytes, content type, and request rate** before parsing?
+3. Does the JSON decoder enforce policies for invalid UTF-8, duplicate keys, nonstandard numbers, and numeric precision?
+4. Does every command request have a **server-approved** schema rather than a client-supplied one?
+5. Does the schema declare the proper `$schema`/dialect and is it supported by the actual runtime validator?
+6. Do root/child objects have appropriate `type`, `required`, `properties`, `additionalProperties`, or `unevaluatedProperties`?
+7. Do lists enforce `minItems`/`maxItems`, and do nested objects enforce field/size limits and business-key uniqueness?
+8. Do strings specify `minLength`/`maxLength`, charset/normalization policy, and regexes reviewed against bypass/ReDoS?
+9. Do numbers enforce exact type, range, precision/safe integer, and avoid unsafe floating point for money?
+10. Do enums/discriminators permit only approved actions, and are all `oneOf`/`if/then/else` branches tested?
+11. Are `format`, `contentEncoding`, `default`, `readOnly`, and `writeOnly` understood accurately rather than treated as automatic defenses?
+12. Are `$ref` and schema registries controlled for source, version, remote loading, redirects, and quotas?
+13. Does the validator **reject** unknown fields/type mismatches instead of silently coercing/removing them outside the contract?
+14. Are request DTOs mapped explicitly to avoid mass assignment into entities/config/privileged state?
+15. Are ID/tenant/owner/role/price/status checked for **permissions and semantics** in the service after schema validation?
+16. Do SQL/NoSQL, regex, shell, file, URL, and HTML resolvers apply defenses specific to the **sink context**?
+17. Are byte/depth/node/regex/compile/CPU/time/concurrency limits enforced across parse–validate–execute?
+18. Do errors/logs mask secrets, cap error counts, and retain sufficient audit metadata?
+19. When adding fields or changing schema versions, are there regression tests for client compatibility and permissions?
+20. Do tests cover duplicate keys, null/missing, unknown fields, arrays, enums, Unicode, numeric boundaries, conditional branches, remote refs, and malformed bytes?
+21. Do integration tests call the **actual HTTP endpoint** and verify no DB writes/file/network side effects occur on rejected requests?
+22. If multiple languages/tools share a schema, are cross-validator tests run to catch pattern, format, and number semantic differences?
 
-**Nguyên tắc cốt lõi:** **một JSON request phải vượt qua cả cú pháp, schema, nghiệp vụ và quyền truy cập trước khi tạo tác động**. Dùng **JSON Schema có dialect rõ, cấu trúc hẹp, giới hạn tài nguyên và validator được cấu hình nghiêm ngặt**; từ chối các field/kiểu ngoài hợp đồng và kiểm thử parser nhất quán. Nhưng đừng xem schema là rào chắn duy nhất: mọi giá trị đã validate vẫn phải được **parameterize, encode hoặc xử lý bằng API an toàn tại sink cuối**, và mọi hành động cần **authorization** dựa trên trạng thái tin cậy của server.
+**Core principle:** **a JSON request must pass syntax, schema, business logic, and access control before causing side effects**. Use a **JSON Schema with an explicit dialect, narrow structure, resource limits, and strictly configured validator**; reject out-of-contract fields/types and test parser consistency. Never treat the schema as the sole barrier: all validated values must still be **parameterized, encoded, or handled via safe APIs at the final sink**, and every action requires **authorization** grounded in trusted server state.

@@ -1,40 +1,40 @@
-# Label vocabulary – Bộ từ vựng nhãn dữ liệu
+# Label vocabulary – Data Label Vocabulary
 
-**Label vocabulary (bộ từ vựng nhãn)** là tập hợp **thuật ngữ, mã định danh, định nghĩa và quy tắc sử dụng nhãn** đã được tổ chức thống nhất. Nhãn dùng để mô tả một đặc tính của dữ liệu, chẳng hạn mức nhạy cảm, nhóm thông tin, mục đích sử dụng, điều kiện chia sẻ hoặc tình trạng đã được đánh giá. Bộ từ vựng tốt giúp các nhóm phát triển, bảo mật, vận hành, quản trị dữ liệu và đối tác trao đổi thông tin bằng những khái niệm có nghĩa rõ ràng, thay vì mỗi nơi tự đặt tên riêng.
+**Label vocabulary** is a set of **terms, identifiers, definitions, and label usage rules** standardized across an organization. Labels are used to describe a characteristic of data, such as sensitivity level, information group, processing purpose, sharing conditions, or review status. A well-designed vocabulary enables development, security, operations, data governance teams, and partners to exchange information using clearly defined concepts, rather than each team inventing its own names.
 
-Ví dụ, nhóm ứng dụng gắn trường email là CONFIDENTIAL, công cụ quản lý tài liệu gọi nó là SENSITIVE, còn dashboard xuất khẩu dữ liệu lại ghi PRIVATE. Nếu không có từ vựng và quy tắc ánh xạ chung, tổ chức khó biết đây là ba mức khác nhau hay ba cách gọi cho cùng một mức. Hệ quả có thể là quyền truy cập, masking và chính sách chia sẻ không nhất quán.
+For example, the application team labels an email field as CONFIDENTIAL, the document management tool calls it SENSITIVE, and the data export dashboard writes PRIVATE. Without a shared vocabulary and mapping rules, the organization can hardly tell whether these are three different levels or three names for the same level. The consequence can be inconsistent access rights, masking, and sharing policies.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, Label vocabulary hỗ trợ thiết kế chính sách từ **kiểm kê, phân loại dữ liệu, xác định mục đích và phạm vi chia sẻ** đến thực thi các biện pháp **hạn chế thu thập, masking, retention, xóa, bảo vệ log, bản sao và dữ liệu kiểm thử**. Nhãn không thay thế những quyết định này: nó là ngôn ngữ chuẩn để mô tả và truyền đạt quyết định tới các hệ thống thực thi.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, Label vocabulary supports policy design from **inventory, data classification, defining purpose and sharing scope** to enforcing measures for **collection limitation, masking, retention, deletion, protecting logs, copies, and test data**. Labels do not replace these decisions: they are the standard language to describe and communicate decisions to enforcement systems.
 
-## 1. Vì sao cần một bộ từ vựng nhãn thống nhất?
+## 1. Why is a unified label vocabulary needed?
 
-Một hệ thống có thể lưu dữ liệu ở database, object storage, hệ thống ticket, cache, data warehouse, file xuất, log và kho backup. Các hệ thống có thể dùng từ ngữ và kiểu dữ liệu khác nhau để đánh dấu nhãn. Nếu không có định nghĩa chuẩn, một tài sản được coi là “mật” tại nguồn có thể biến thành “nội bộ” khi được xuất thành CSV chỉ vì bộ công cụ nhận nhãn không nhận ra mã nguồn.
+A system may store data in databases, object storage, ticketing systems, caches, data warehouses, export files, logs, and backup repositories. Different systems may use different terms and data types to mark labels. Without standard definitions, an asset considered "confidential" at the source may turn into "internal" when exported to CSV simply because the receiving tool does not recognize the source code.
 
-Label vocabulary giải quyết những vấn đề sau:
+A label vocabulary solves the following problems:
 
-1. **Giảm mơ hồ:** phân biệt nhãn thực sự có nghĩa gì và trường hợp nào được áp dụng.
-2. **Đảm bảo tính nhất quán:** cùng một giá trị chuẩn được hiểu giống nhau ở API, catalog, kho dữ liệu và chính sách.
-3. **Hỗ trợ tự động hóa:** hệ thống có thể xác thực mã nhãn, từ chối mã lạ và liên kết nhãn với bộ quy tắc truy cập.
-4. **Hỗ trợ giải trình:** mỗi nhãn có chủ sở hữu, phiên bản chính sách, lý do gán và lịch sử thay đổi.
-5. **Giảm rủi ro do bản sao:** nhãn phù hợp được truyền tới file xuất, bảng dẫn xuất, log hay tài sản mới.
-6. **Hỗ trợ phân tích khoảng trống:** nhận diện asset không có nhãn, nhãn cũ, nhãn mâu thuẫn hoặc đối tượng chưa qua review.
+1. **Reduces ambiguity:** clarifies what a label actually means and in which cases it applies.
+2. **Ensures consistency:** the same canonical value is understood identically across APIs, catalogs, data stores, and policies.
+3. **Supports automation:** systems can validate label codes, reject unknown codes, and link labels to access rule sets.
+4. **Supports accountability:** each label has an owner, policy version, assignment reason, and change history.
+5. **Reduces risks from copies:** appropriate labels are propagated to export files, derived tables, logs, or new assets.
+6. **Supports gap analysis:** identifies unlabeled assets, stale labels, conflicting labels, or objects not yet reviewed.
 
-**Một nhãn là metadata, không phải bản thân biện pháp bảo vệ.** Việc ghi label=RESTRICTED trong YAML không tự mã hóa dữ liệu, đóng quyền export hoặc xóa file quá hạn. Giá trị của bộ từ vựng xuất hiện khi tổ chức định nghĩa được cách kiểm tra và thực thi những quyết định gắn với nhãn.
+**A label is metadata, not the protection measure itself.** Writing `label=RESTRICTED` in YAML does not automatically encrypt data, close export permissions, or delete expired files. The value of the vocabulary emerges when the organization defines how to verify and enforce the decisions attached to the label.
 
-## 2. Phân biệt các trục nhãn: không trộn mọi ý nghĩa vào một trường
+## 2. Separating label axes: do not mix every meaning into one field
 
-Nhiều hệ thống dùng một trường tên label để chỉ những khái niệm hoàn toàn khác nhau. Một bản ghi có thể vừa chứa contact data, vừa ở mức CONFIDENTIAL, vừa được xử lý để giao hàng. Đây **không phải ba mức của một thang phân loại**.
+Many systems use a single field named `label` to denote completely different concepts. A record may simultaneously contain contact data, be at the CONFIDENTIAL level, and be processed for delivery. These are **not three levels of a single classification scale**.
 
-| Trục nhãn | Câu hỏi trả lời | Giá trị tham khảo | Vai trò |
+| Label axis | Question answered | Reference values | Role |
 | --- | --- | --- | --- |
-| **Sensitivity / confidentiality** | Tiết lộ hoặc sử dụng sai dữ liệu có tác động thế nào? | PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED | Chọn mức bảo vệ và giới hạn đọc/chia sẻ. |
-| **Data category** | Dữ liệu thuộc nhóm nội dung nào? | CONTACT_DATA, IDENTITY_DATA, FINANCIAL_DATA, AUTH_SECRET, FREE_TEXT | Hỗ trợ kiểm kê, phát hiện và quy tắc xử lý theo loại. |
-| **Processing purpose** | Dữ liệu được dùng để thực hiện mục tiêu nào? | ORDER_FULFILLMENT, SUPPORT_RESPONSE, SECURITY_INVESTIGATION | Giới hạn sử dụng và chứng minh tính cần thiết. |
-| **Handling restriction** | Có ràng buộc xử lý bổ sung nào? | NO_EXTERNAL_SHARE, EXPORT_REVIEW_REQUIRED | Định nghĩa những điều kiện riêng, không thay mức nhạy cảm. |
-| **Review state** | Nhãn đã được đánh giá/phê duyệt đến đâu? | PENDING_REVIEW, APPROVED, EXPIRED | Trạng thái quy trình, không phải cấp nhạy cảm. |
-| **Origin / evidence** | Nhãn đến từ đâu và độ chắc chắn ra sao? | AUTO_DETECTED, OWNER_ASSIGNED, REVIEWER_APPROVED | Phân biệt tín hiệu tự động với quyết định đã xác nhận. |
+| **Sensitivity / confidentiality** | What is the impact if data is disclosed or misused? | PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED | Select protection level and read/share restrictions. |
+| **Data category** | Which content group does the data belong to? | CONTACT_DATA, IDENTITY_DATA, FINANCIAL_DATA, AUTH_SECRET, FREE_TEXT | Support inventory, detection, and type-based handling rules. |
+| **Processing purpose** | For what objective is the data used? | ORDER_FULFILLMENT, SUPPORT_RESPONSE, SECURITY_INVESTIGATION | Limit usage and demonstrate necessity. |
+| **Handling restriction** | Are there additional handling constraints? | NO_EXTERNAL_SHARE, EXPORT_REVIEW_REQUIRED | Define specific conditions, not replacing sensitivity level. |
+| **Review state** | How far has the label been assessed/approved? | PENDING_REVIEW, APPROVED, EXPIRED | Process status, not sensitivity tier. |
+| **Origin / evidence** | Where did the label come from and how certain is it? | AUTO_DETECTED, OWNER_ASSIGNED, REVIEWER_APPROVED | Distinguish automated signals from confirmed decisions. |
 
-Ví dụ metadata của một trường email có thể biểu diễn:
+An example of metadata for an email field can be represented as:
 
 ~~~json
 {
@@ -47,81 +47,81 @@ Ví dụ metadata của một trường email có thể biểu diễn:
 }
 ~~~
 
-Những giá trị trên chỉ mang tính minh họa. Các nhãn phải được xác định theo chính sách thực tế, và trường allowedPurposeRefs cần được liên kết với **quyền thực thi có thể kiểm chứng**, không chỉ là danh sách dùng để hiển thị.
+The values above are illustrative only. Labels must be defined according to actual policy, and the `allowedPurposeRefs` field needs to be linked to **verifiable enforcement permissions**, not merely a display list.
 
-### Ba nhầm lẫn cần tránh
+### Three confusions to avoid
 
-- **CONTACT_DATA không phải một mức bảo mật:** loại dữ liệu mô tả nội dung; mức nhạy cảm cần xét thêm đối tượng, phạm vi công bố và ngữ cảnh.
-- **PENDING_REVIEW không phải mức thấp nhất:** nó báo chưa đủ cơ sở phê duyệt, nên các hoạt động chia sẻ phải được xử lý thận trọng.
-- **RESTRICTED không phải mục đích sử dụng:** dữ liệu dù được bảo vệ ở mức cao vẫn có thể bị dùng sai mục đích nếu hệ thống không kiểm tra quyền xử lý.
+- **CONTACT_DATA is not a security level:** data category describes the content; sensitivity level must also consider the subject, disclosure scope, and context.
+- **PENDING_REVIEW is not the lowest level:** it indicates there is not yet enough basis for approval, so sharing activities must be handled cautiously.
+- **RESTRICTED is not a processing purpose:** even data protected at a high level can still be misused for the wrong purpose if the system does not check processing permissions.
 
-## 3. Từ vựng nhãn nhạy cảm bốn mức – một ví dụ chuẩn hóa
+## 3. Four-tier sensitivity label vocabulary – a standardized example
 
-Tổ chức có thể có ba, bốn hoặc nhiều mức. Bộ từ vựng sau chỉ nhằm minh họa cách đặt mã và mô tả, **không phải quy định bắt buộc**.
+An organization may have three, four, or more levels. The following vocabulary only illustrates how to name codes and write descriptions; it is **not a mandatory specification**.
 
-| Canonical ID | Tên hiển thị | Định nghĩa ngắn | Ví dụ | Lưu ý |
+| Canonical ID | Display name | Short definition | Example | Notes |
 | --- | --- | --- | --- | --- |
-| **PUBLIC** | Công khai | Đã được chấp thuận công bố đối với nội dung và phiên bản cụ thể. | FAQ đã xuất bản, tài liệu công khai được duyệt. | Vẫn cần bảo vệ toàn vẹn và quyền sửa. |
-| **INTERNAL** | Nội bộ | Không dành cho công chúng; chỉ dùng trong phạm vi nội bộ có nhu cầu hợp lệ. | Hướng dẫn vận hành, thông tin quy trình thường. | Không có nghĩa mọi nhân viên đều được truy cập. |
-| **CONFIDENTIAL** | Mật | Tiết lộ hoặc sử dụng sai có thể gây tác động đáng kể. | Hồ sơ hỗ trợ chứa dữ liệu cá nhân, thông tin kinh doanh chưa công bố. | Giới hạn theo vai trò và mục đích; bảo vệ cả bản sao. |
-| **RESTRICTED** | Hạn chế nghiêm ngặt | Tiết lộ hoặc lạm dụng có thể gây hậu quả đặc biệt nghiêm trọng. | Khóa bí mật production, một số hồ sơ định danh rất nhạy cảm. | Quyền và đường chia sẻ rất hạn chế, kiểm soát đặc biệt. |
+| **PUBLIC** | Public | Approved for public release for specific content and version. | Published FAQ, approved public documentation. | Still requires integrity protection and edit permissions. |
+| **INTERNAL** | Internal | Not intended for the general public; only for internal use with a valid need. | Operational guides, routine process information. | Does not mean every employee has access. |
+| **CONFIDENTIAL** | Confidential | Unauthorized disclosure or misuse could cause significant impact. | Support records containing personal data, unpublished business information. | Restricted by role and purpose; protect copies as well. |
+| **RESTRICTED** | Strictly Restricted | Disclosure or abuse could cause particularly severe consequences. | Production secret keys, certain highly sensitive identity records. | Very narrow permissions and sharing paths, special controls. |
 
-Mỗi định nghĩa cần có **tiêu chí ranh giới**: khi nào một đối tượng chuyển từ INTERNAL sang CONFIDENTIAL, khi nào cần RESTRICTED, ai có quyền quyết định trường hợp chưa rõ. Nên có cả ví dụ phù hợp và ví dụ **không phù hợp** để tránh gắn nhãn quá mức hoặc quá thấp.
+Each definition needs **boundary criteria**: when an object moves from INTERNAL to CONFIDENTIAL, when RESTRICTED is required, and who has authority to decide unclear cases. Both appropriate examples and **inappropriate** examples should be provided to avoid over-labeling or under-labeling.
 
-Một số chính sách còn đánh giá riêng **integrity** và **availability**. Chẳng hạn tài liệu PUBLIC vẫn có thể yêu cầu tính toàn vẹn cao; hệ thống tính tiền cần độ chính xác cao dù một phần thông tin được hiển thị cho khách. Không nên ép cả bí mật, toàn vẹn và sẵn sàng thành một thang duy nhất nếu như vậy làm mất ý nghĩa kiểm soát.
+Some policies also evaluate **integrity** and **availability** separately. For example, a PUBLIC document may still require high integrity; a billing system requires high accuracy even though part of the information is displayed to customers. Confidentiality, integrity, and availability should not be forced into a single scale if doing so obscures control meaning.
 
-## 4. Từ vựng data category: đặt tên theo đặc tính nội dung
+## 4. Data category vocabulary: naming by content characteristics
 
-Data category mô tả **dữ liệu là gì**, hỗ trợ người kiểm kê, bộ phát hiện và người quyết định mục đích chọn đúng quy tắc. Một trường có thể thuộc nhiều category.
+Data category describes **what the data is**, helping inventory owners, detectors, and purpose decision-makers choose the right rules. One field may belong to multiple categories.
 
-| Canonical ID tham khảo | Phạm vi | Ví dụ trường hoặc tài liệu | Điều cần kiểm tra |
+| Reference Canonical ID | Scope | Example fields or documents | What to check |
 | --- | --- | --- | --- |
-| **CONTACT_DATA** | Kênh dùng để liên hệ | Email, số điện thoại, địa chỉ bưu chính | Mục đích liên lạc, người nhận, thay đổi kênh. |
-| **IDENTITY_DATA** | Thuộc tính xác định hoặc liên kết danh tính | Tên, accountId, số định danh theo ngữ cảnh | Khả năng nhận diện và liên kết với hệ thống khác. |
-| **AUTH_SECRET** | Bí mật dùng xác thực/ủy quyền | Mật khẩu, access token, API key | Tránh ghi vào log, hạn chế xuất; xử lý sự cố nếu lộ. |
-| **FINANCIAL_DATA** | Thông tin giao dịch hoặc tài chính | Giá trị thanh toán, tài khoản, chứng từ | Loại dữ liệu, nghĩa vụ và mức chi tiết. |
-| **TRANSACTION_DATA** | Dữ liệu nghiệp vụ của giao dịch | Mã đơn, trạng thái, lịch sử xử lý | Có thể liên kết với cá nhân dù không chứa tên. |
-| **LOCATION_DATA** | Thông tin vị trí | Tọa độ, địa chỉ hoặc khu vực di chuyển | Độ chính xác, lịch sử và khả năng suy luận. |
-| **FREE_TEXT** | Văn bản do người dùng hoặc nhân viên nhập | Mô tả ticket, ghi chú, hội thoại | Có thể chứa nhiều nhóm dữ liệu bất ngờ. |
-| **DOCUMENT_ATTACHMENT** | Tài liệu được đính kèm | PDF, ảnh, file nén, bảng tính | Cần kiểm tra nội dung, quyền, thành phần nhúng. |
-| **AUDIT_EVENT** | Sự kiện phục vụ truy vết | Actor ref, hành động, kết quả, thời gian | Tính toàn vẹn, quyền đọc, retention. |
-| **OPERATIONS_TELEMETRY** | Dữ liệu vận hành và hiệu năng | Duration, error code, trace metadata | Tránh copy payload, token hoặc định danh không cần thiết. |
+| **CONTACT_DATA** | Channels used for contacting | Email, phone number, postal address | Contact purpose, recipients, channel changes. |
+| **IDENTITY_DATA** | Attributes identifying or linking identity | Name, accountId, contextual identifier numbers | Identifiability and linkability with other systems. |
+| **AUTH_SECRET** | Secrets used for authentication/authorization | Password, access token, API key | Avoid logging, restrict export; incident response if exposed. |
+| **FINANCIAL_DATA** | Transaction or financial information | Payment value, account, vouchers | Data type, obligations, and level of detail. |
+| **TRANSACTION_DATA** | Business data of a transaction | Order ID, status, processing history | May be linked to an individual even without containing a name. |
+| **LOCATION_DATA** | Location information | Coordinates, address, or movement area | Precision, history, and inference capability. |
+| **FREE_TEXT** | Text entered by users or staff | Ticket descriptions, notes, conversations | May unexpectedly contain multiple data groups. |
+| **DOCUMENT_ATTACHMENT** | Attached documents | PDF, images, archives, spreadsheets | Need to inspect content, permissions, embedded components. |
+| **AUDIT_EVENT** | Events for traceability | Actor ref, action, outcome, timestamp | Integrity, read permissions, retention. |
+| **OPERATIONS_TELEMETRY** | Operational and performance data | Duration, error code, trace metadata | Avoid copying unnecessary payloads, tokens, or identifiers. |
 
-Không nên diễn giải category như một danh sách đầy đủ mọi trường hợp pháp lý. Tên category kỹ thuật và khái niệm pháp lý có thể không trùng hoàn toàn. Nếu cần nhóm đặc biệt theo quy định áp dụng, định nghĩa phải được người có trách nhiệm rà soát và liên kết với khuôn khổ tương ứng.
+Categories should not be interpreted as an exhaustive list of every legal case. Technical category names and legal concepts may not align completely. If special categories are needed under applicable regulations, definitions must be reviewed by responsible personnel and mapped to the corresponding framework.
 
-### Multi-label là bình thường
+### Multi-label is normal
 
-Trường contactEmail có thể mang CONTACT_DATA và IDENTITY_DATA vì được dùng để liên hệ lẫn đăng nhập. Một ticket dạng FREE_TEXT có thể chứa CONTACT_DATA, FINANCIAL_DATA hoặc AUTH_SECRET do người dùng nhập vào. Vì thế **category có thể là tập nhiều giá trị**; mức nhạy cảm vẫn được đánh giá theo nội dung thực và các rủi ro kết hợp.
+The `contactEmail` field may carry both CONTACT_DATA and IDENTITY_DATA because it is used for both contact and login. A `FREE_TEXT` ticket may contain CONTACT_DATA, FINANCIAL_DATA, or AUTH_SECRET entered by the user. Therefore, **category can be a multi-valued set**; sensitivity level is still evaluated based on actual content and combined risks.
 
-Khi chưa biết nội dung, dùng trạng thái chờ kiểm tra. Không đặt category NONE chỉ vì detector không tìm thấy pattern: kết quả âm tính có thể do file scan, ngôn ngữ, lỗi parser hoặc quy tắc phát hiện thiếu.
+When content is unknown, use a pending-inspection state. Do not set category to NONE simply because a detector found no pattern: a negative result may be due to scanned files, language, parser errors, or missing detection rules.
 
-## 5. Quy tắc đặt mã: canonical ID, display name và alias
+## 5. Naming rules: canonical ID, display name, and alias
 
-Một bộ từ vựng ổn định cần tách **mã dành cho máy** khỏi **tên hiển thị cho người dùng**.
+A stable vocabulary needs to separate **machine-readable codes** from **user-facing display names**.
 
-| Thành phần | Ví dụ | Nguyên tắc |
+| Component | Example | Principle |
 | --- | --- | --- |
-| **Canonical ID** | CONFIDENTIAL | Mã ổn định, duy nhất trong namespace, không phụ thuộc ngôn ngữ hiển thị. |
-| **Display name tiếng Việt** | Mật | Có thể bản địa hóa và diễn giải dễ hiểu. |
-| **Display name tiếng Anh** | Confidential | Phục vụ nhóm và công cụ đa ngôn ngữ. |
-| **Description** | Tiết lộ trái phép có tác động đáng kể | Định nghĩa có điều kiện áp dụng và ví dụ. |
-| **Namespace** | sensitivity | Không nhầm CONFIDENTIAL với category hoặc trạng thái. |
-| **Alias cũ** | PRIVATE | Chỉ dùng để hỗ trợ chuyển đổi sau khi đã xác minh ý nghĩa cũ. |
-| **Version / trạng thái** | v1 / ACTIVE | Cho biết bộ từ vựng nào đang được áp dụng. |
-| **Owner** | data-governance | Vai trò duy trì định nghĩa, review và deprecation. |
+| **Canonical ID** | CONFIDENTIAL | Stable, unique within namespace, independent of display language. |
+| **Vietnamese display name** | Mật | Can be localized and clearly explained. |
+| **English display name** | Confidential | Serves multilingual teams and tools. |
+| **Description** | Unauthorized disclosure has significant impact | Definition with applicability conditions and examples. |
+| **Namespace** | sensitivity | Do not confuse CONFIDENTIAL with category or status. |
+| **Legacy alias** | PRIVATE | Used only to support migration after verifying legacy meaning. |
+| **Version / status** | v1 / ACTIVE | Indicates which vocabulary is currently in force. |
+| **Owner** | data-governance | Role maintaining definitions, reviews, and deprecation. |
 
-Khuyến nghị:
+Recommendations:
 
-1. Dùng ID ngắn, ổn định, không trùng nghĩa; ví dụ ký tự in hoa và dấu gạch dưới theo quy ước.
-2. Không đưa nghĩa pháp lý cụ thể vào tên khi chưa được xác định; mô tả cần theo chính sách.
-3. **Không tái sử dụng ID cũ cho ý nghĩa mới.** Nếu thay đổi làm khác điều kiện áp dụng, cần phiên bản hoặc mã mới và kế hoạch migration.
-4. Tránh sử dụng trực tiếp tên hiển thị được dịch như giá trị so sánh trong code.
-5. Alias phải có **ánh xạ rõ ràng và thời hạn chuyển đổi**; nếu PRIVATE từng mang hai nghĩa, không tự động map tất cả sang CONFIDENTIAL.
-6. Có mô tả trường hợp sử dụng, trường hợp không sử dụng và liên kết tới handling policy.
+1. Use short, stable, unambiguous IDs; for example, uppercase characters and underscores by convention.
+2. Do not embed specific legal meanings into names when not yet established; descriptions must follow policy.
+3. **Do not reuse old IDs for new meanings.** If a change alters applicability conditions, a new version or new code and a migration plan are required.
+4. Avoid using translated display names directly as comparison values in code.
+5. Aliases must have **explicit mapping and transition deadlines**; if PRIVATE previously carried two meanings, do not automatically map all of them to CONFIDENTIAL.
+6. Include descriptions of valid use cases, non-use cases, and links to handling policy.
 
-### Ví dụ lỗi khi không chuẩn hóa
+### Example error when not standardized
 
-Một API trả về:
+An API returns:
 
 ~~~json
 {
@@ -129,7 +129,7 @@ Một API trả về:
 }
 ~~~
 
-Ứng dụng nhận dữ liệu từ nước khác chỉ hiểu giá trị PRIVATE hoặc CONFIDENTIAL. Khi không nhận ra chuỗi “Mật”, nó có thể bỏ qua quy tắc chia sẻ. Hợp đồng API nên dùng **mã canonical có kiểm tra schema**, chẳng hạn:
+An application receiving data from another country only understands PRIVATE or CONFIDENTIAL. When it does not recognize the string "Mật", it may bypass sharing rules. API contracts should use **schema-validated canonical codes**, for example:
 
 ~~~json
 {
@@ -138,11 +138,11 @@ Một API trả về:
 }
 ~~~
 
-Giao diện có thể hiển thị “Mật”, “Confidential” hoặc tên khác theo ngôn ngữ, nhưng quyết định phân quyền không được phụ thuộc vào chuỗi bản địa hóa.
+The UI may display "Mật", "Confidential", or another localized name, but authorization decisions must not depend on localized strings.
 
-## 6. Mô hình metadata cho một nhãn chuẩn
+## 6. Metadata model for a standardized label
 
-Một vocabulary entry cần đủ thông tin để người dùng hiểu nhãn và hệ thống sử dụng được. Ví dụ cấu trúc YAML logic:
+A vocabulary entry needs enough information for users to understand the label and for systems to use it. Example logical YAML structure:
 
 ~~~yaml
 vocabulary:
@@ -189,72 +189,72 @@ vocabulary:
     downgradeRequiresReview: true
 ~~~
 
-Đây là **mẫu mô tả** để thiết kế policy registry hoặc data catalog; không phải cấu hình sẽ được mọi sản phẩm hiểu và áp dụng tự động. Mỗi tổ chức cần định nghĩa cách ánh xạ tới policy engine, schema validator, storage metadata và audit. Cũng cần tránh coi cách viết ONE/MANY trong YAML ví dụ là một tiêu chuẩn kỹ thuật độc lập.
+This is a **descriptive template** for designing a policy registry or data catalog; it is not a configuration automatically understood and applied by every product. Each organization must define how to map it to policy engines, schema validators, storage metadata, and audits. Also avoid treating the ONE/MANY notation in the example YAML as an independent technical standard.
 
-## 7. Gán nhãn cho tài sản, trường và bản sao
+## 7. Assigning labels to assets, fields, and copies
 
-Nhãn có thể gắn ở cấp repository, bucket, database, bảng, cột, tài liệu, file, event hoặc bản ghi. Cấp gắn nhãn phải tương ứng với **đường truy cập thực tế** và khả năng áp dụng kiểm soát ở cấp đó.
+Labels can be attached at the repository, bucket, database, table, column, document, file, event, or record level. The labeling level must correspond to the **actual access path** and the ability to enforce controls at that level.
 
-| Đơn vị được gắn | Ví dụ | Cách dùng và giới hạn |
+| Labeled unit | Example | Usage and limitations |
 | --- | --- | --- |
-| **Repository/bucket** | support-attachments | Là baseline cho cả vùng; một file có thể đòi hỏi mức cao hơn. |
-| **Bảng/dataset** | support_tickets | Giúp quản lý truy cập ở cấp tập; không thay thế nhãn cấp trường nếu có nhiều mức. |
-| **Trường/cột** | contactEmail | Có thể giới hạn/masking riêng nếu hạ tầng hỗ trợ enforcement ở cấp trường. |
-| **Document/file** | scan-identity-doc | Phân loại theo nội dung và phiên bản, kể cả file nhúng. |
-| **Event/payload** | OrderStatusChanged | Chỉ công bố các trường cần cho consumer; kiểm tra có token/PII hay không. |
-| **Dẫn xuất/export** | support-summary.csv | Phải được đánh giá theo nội dung kết quả, không mặc nhiên kế thừa mức thấp. |
-| **Log/trace** | audit event hoặc error log | Có thể chứa định danh hoặc bí mật; bảo vệ theo nội dung thực. |
+| **Repository/bucket** | support-attachments | Serves as a baseline for the whole area; a file may require a higher level. |
+| **Table/dataset** | support_tickets | Helps manage access at the collection level; does not replace field-level labels if multiple levels exist. |
+| **Field/column** | contactEmail | Can be restricted/masked individually if infrastructure supports field-level enforcement. |
+| **Document/file** | scan-identity-doc | Classified by content and version, including embedded files. |
+| **Event/payload** | OrderStatusChanged | Publish only fields needed by consumers; check for tokens/PII. |
+| **Derived/export** | support-summary.csv | Must be evaluated by resulting content, not automatically inheriting a lower level. |
+| **Log/trace** | audit event or error log | May contain identifiers or secrets; protect according to actual content. |
 
-### Quy tắc kế thừa thận trọng
+### Conservative inheritance rules
 
-Giả sử bảng ticket có issueType mức INTERNAL, contactEmail mức CONFIDENTIAL và file identityDocument mức RESTRICTED.
+Suppose the `ticket` table has `issueType` at INTERNAL, `contactEmail` at CONFIDENTIAL, and `identityDocument` file at RESTRICTED.
 
-- **Bản sao nguyên bảng:** cần mức bảo vệ đủ cho trường nhạy cảm nhất mà tài khoản đọc được.
-- **API chỉ trả issueType:** có thể đánh giá output riêng, nhưng phải xét khả năng liên kết qua ticketId và nguồn bên ngoài.
-- **Cache chứa toàn bộ hồ sơ:** không được coi là INTERNAL chỉ vì là cache ngắn hạn.
-- **Tài liệu đã che thông tin:** phải đánh giá nội dung còn lại, khả năng nhận diện và nơi giữ bản gốc/bảng ánh xạ trước khi cân nhắc hạ nhãn.
-- **Dataset ghép nhiều nguồn:** có thể có rủi ro lớn hơn từng nguồn, nên cần review nhãn cuối cùng.
+- **Full-table copy:** requires a protection level sufficient for the most sensitive field readable by the account.
+- **API returning only `issueType`:** output can be evaluated separately, but linkability via `ticketId` and external sources must be considered.
+- **Cache containing the entire record:** must not be treated as INTERNAL just because it is a short-lived cache.
+- **Redacted document:** remaining content, identifiability, and storage of the original/mapping table must be assessed before considering a downgrade.
+- **Multi-source combined dataset:** may carry higher risk than each individual source, so the final label requires review.
 
-Nếu tổ chức thiết kế một thứ tự nhạy cảm PUBLIC → INTERNAL → CONFIDENTIAL → RESTRICTED, quy tắc bảo vệ ở cấp tập có thể bắt đầu từ **mức cao nhất của nội dung có thể truy cập**. Đây không phải thuật toán đầy đủ để phân loại mọi bản biến đổi; một phép tổng hợp hoặc kết hợp vẫn đòi hỏi đánh giá ngữ cảnh.
+If an organization defines a sensitivity order PUBLIC → INTERNAL → CONFIDENTIAL → RESTRICTED, collection-level protection rules can start from **the highest level of accessible content**. This is not a complete algorithm for classifying every transformation; aggregation or combination still requires contextual assessment.
 
-### Khi nhãn mâu thuẫn
+### When labels conflict
 
-Ví dụ file do data owner đánh CONFIDENTIAL nhưng pipeline phát hiện token có thể đang còn hiệu lực. Không được tự chọn mức thấp để giúp luồng chạy tiếp. Nên giữ biện pháp bảo vệ thận trọng, gắn trạng thái cần review, báo người có thẩm quyền và cân nhắc quy trình sự cố nếu phát hiện bí mật thật.
+For example, a file is marked CONFIDENTIAL by the data owner, but a pipeline detects a potentially still-valid token. Do not automatically pick the lower level to keep the pipeline running. Conservative protections should be kept, a review-required state attached, authorized personnel notified, and an incident process considered if a real secret is found.
 
-## 8. Label vocabulary và policy enforcement
+## 8. Label vocabulary and policy enforcement
 
-Nhãn phải được nối với quyết định **ai được làm gì**, nhưng không nên lấy riêng nhãn để quyết định toàn bộ quyền sử dụng. Một tài liệu CONFIDENTIAL có thể được nhân viên hỗ trợ đọc để giải quyết ticket, song không được tự dùng để quảng cáo hoặc gửi ra công cụ AI ngoài phạm vi.
+Labels must be connected to decisions on **who is allowed to do what**, but labels alone should not decide all usage permissions. A CONFIDENTIAL document may be read by support staff to resolve a ticket, yet must not be used for advertising or sent to an out-of-scope AI tool.
 
-| Nhãn hoặc thuộc tính | Ý nghĩa đối với policy | Ví dụ |
+| Label or attribute | Meaning for policy | Example |
 | --- | --- | --- |
-| sensitivity=PUBLIC | Có thể công bố nội dung đã duyệt, vẫn bảo vệ quyền sửa và tính toàn vẹn | FAQ phát hành chính thức |
-| sensitivity=CONFIDENTIAL | Hạn chế đọc, tìm kiếm và export theo role, scope, purpose | Ticket có email, nội dung riêng tư |
-| sensitivity=RESTRICTED | Kiểm soát đặc biệt, thu hẹp người nhận và giám sát truy cập | Khóa bí mật hoặc tài liệu định danh nhạy cảm |
-| category=AUTH_SECRET | Không đưa bí mật vào log, URL, ticket hoặc file test | Access token production |
-| category=CONTACT_DATA | Kiểm tra mục đích liên hệ và danh sách người nhận | Email/điện thoại phục vụ thông báo |
-| purpose=DELIVERY_CONTACT | Chỉ những trường cần giao nhận được truy cập | Số điện thoại người nhận đang được giao đơn |
-| reviewState=PENDING_REVIEW | Không mở rộng quyền truy cập/chia sẻ do chưa có kết luận | File đính kèm chưa đọc hết nội dung |
+| sensitivity=PUBLIC | Approved content can be published, while protecting edit rights and integrity | Officially published FAQ |
+| sensitivity=CONFIDENTIAL | Restrict read, search, and export by role, scope, purpose | Ticket with email, private content |
+| sensitivity=RESTRICTED | Special controls, narrow recipients, and access monitoring | Secret keys or sensitive identity documents |
+| category=AUTH_SECRET | Do not put secrets in logs, URLs, tickets, or test files | Production access token |
+| category=CONTACT_DATA | Verify contact purpose and recipient list | Email/phone for notifications |
+| purpose=DELIVERY_CONTACT | Only fields required for delivery are accessible | Recipient phone number for an order currently out for delivery |
+| reviewState=PENDING_REVIEW | Do not expand access/sharing because no conclusion exists yet | Attachment not yet fully inspected |
 
-**Thứ tự kiểm tra hợp lý:** xác thực người dùng hoặc service → giải quyết policy đã phê duyệt → kiểm tra nhãn, purpose, tài nguyên, hành động, recipient và phạm vi → trả trường phù hợp → ghi sự kiện kiểm toán an toàn.
+**Logical check order:** authenticate user or service → resolve approved policy → check label, purpose, resource, action, recipient, and scope → return appropriate fields → log safe audit event.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu đọc / export dữ liệu"] --> B["Xác thực chủ thể và ngữ cảnh mục đích"]
-    B --> C["Lấy nhãn chuẩn + phiên bản từ catalog"]
-    C --> D["Kiểm tra mã, trạng thái review và policy"]
-    D --> E{"Đã phê duyệt và đủ quyền?"}
-    E -->|Không| X["Từ chối / chuyển review"]
-    E -->|Có| F["Giới hạn trường, bản ghi và người nhận"]
-    F --> G["Masking / biến đổi nếu cần"]
-    G --> H["Trả dữ liệu và ghi audit metadata an toàn"]
-    H --> I["Theo dõi bản sao, retention và xóa"]
+    A["Data read / export request"] --> B["Authenticate subject and purpose context"]
+    B --> C["Fetch canonical label + version from catalog"]
+    C --> D["Check code, review state, and policy"]
+    D --> E{"Approved and authorized?"}
+    E -->|No| X["Deny / route to review"]
+    E -->|Yes| F["Restrict fields, records, and recipients"]
+    F --> G["Mask / transform if required"]
+    G --> H["Return data and log safe audit metadata"]
+    H --> I["Track copies, retention, and deletion"]
 ~~~
 
-Ma trận xử lý theo nhãn phải được quản trị như chính sách độc lập và có phiên bản; việc thay đổi từ vựng không nên tự động nới quyền. Nếu một connector không hiểu nhãn hoặc nhận mã lạ, hành vi an toàn là **không tự hạ nhãn và không mở rộng chia sẻ** cho đến khi có ánh xạ được phê duyệt.
+The label-based handling matrix must be governed as an independent, versioned policy; changing the vocabulary must not automatically relax permissions. If a connector does not understand a label or receives an unknown code, the safe behavior is **not to auto-downgrade and not to expand sharing** until an approved mapping exists.
 
-## 9. Gắn nhãn với data inventory và mục đích xử lý
+## 9. Linking labels with data inventory and processing purposes
 
-Một bản ghi catalog có thể mô tả nhiều trục nhãn nhưng cần giữ rõ **dữ liệu nguồn, phạm vi và người chịu trách nhiệm**.
+A catalog record can describe multiple label axes while keeping clear **source data, scope, and accountable owners**.
 
 ~~~yaml
 asset:
@@ -291,21 +291,21 @@ asset:
     - access_boundary_change
 ~~~
 
-Trong ví dụ, nhãn cấp bảng và trường thống nhất khi mọi trường đã được đánh giá. Nếu một trường mới có dữ liệu RESTRICTED nhưng API vẫn dùng quyền đọc toàn bảng, cấu hình cần được cập nhật trước khi mở truy cập. Catalog nên tham chiếu tới **quyết định phân loại và kết quả kiểm tra**, không chỉ chứa các chuỗi nhãn.
+In the example, table-level and field-level labels align once all fields have been assessed. If a new field contains RESTRICTED data while the API still uses table-wide read permissions, configuration must be updated before opening access. The catalog should reference **classification decisions and inspection results**, rather than only holding label strings.
 
-### Nhãn có thay thế được mục đích xử lý?
+### Can a label replace processing purpose?
 
-Không. Một tập dữ liệu CONFIDENTIAL có thể được dùng cho SUPPORT_RESPONSE và có thể không phù hợp cho MARKETING. Việc một người có quyền đọc dữ liệu nhạy cảm để làm hỗ trợ không suy ra họ có quyền tái sử dụng cho mọi mục đích. Bộ từ vựng cần cho phép thể hiện **trục purpose riêng biệt** và liên kết với kết luận xử lý/điều kiện áp dụng.
+No. A CONFIDENTIAL dataset may be used for SUPPORT_RESPONSE and may be inappropriate for MARKETING. Having permission to read sensitive data for support does not imply permission to reuse it for every purpose. The vocabulary must allow expressing a **separate purpose axis** and linking it to processing conclusions/applicability conditions.
 
-### Nhãn có quyết định retention không?
+### Does a label determine retention?
 
-Không. Nhãn có thể làm tăng yêu cầu bảo vệ khi lưu, nhưng **thời gian giữ dữ liệu** phụ thuộc mục đích, nghĩa vụ và chính sách cụ thể. Có thể có dữ liệu công khai không cần giữ lâu và hồ sơ mật phải giữ theo nghĩa vụ trong một khoảng thời gian được phê duyệt. Retention cần được gắn qua policyRef, không suy từ một enum nhạy cảm.
+No. Labels can increase storage protection requirements, but **data retention duration** depends on purpose, obligations, and specific policies. There may be public data that does not need to be kept long, and confidential records that must be retained under obligations for an approved period. Retention must be attached via `policyRef`, not inferred from a sensitivity enum.
 
-## 10. Chuẩn hóa nhãn trên API, event và file export
+## 10. Standardizing labels across APIs, events, and file exports
 
-Những vị trí truyền dữ liệu cần thống nhất mã và cách xử lý phiên bản.
+Data transfer points must standardize codes and version handling.
 
-### Ví dụ schema sự kiện có nhãn
+### Example labeled event schema
 
 ~~~json
 {
@@ -324,9 +324,9 @@ Những vị trí truyền dữ liệu cần thống nhất mã và cách xử l
 }
 ~~~
 
-Event được thiết kế để truyền **ít trường cần thiết**; nhãn phải được xác định theo nội dung mà consumer thực sự nhận, không chỉ theo tên event. Nếu một service thêm email hoặc nội dung khách hàng vào payload, cần đánh giá lại schema và quyền các consumer.
+Events are designed to transmit **only the minimal necessary fields**; labels must be determined by the content consumers actually receive, not just the event name. If a service adds customer email or message content to the payload, schema and consumer permissions must be re-evaluated.
 
-### Ví dụ kiểm tra mã nhãn
+### Example label code validation
 
 ~~~text
 function validateLabelMetadata(metadata, registry):
@@ -347,117 +347,117 @@ function validateLabelMetadata(metadata, registry):
     return validatedCanonicalMetadata(metadata)
 ~~~
 
-Đây là mã giả kiểm tra schema, **chưa phải toàn bộ hệ thống phân quyền**. Một client không được tự đánh dấu APPROVED hoặc tự thay sensitivity để có thêm quyền: server phải lấy nhãn được quản trị từ nguồn đáng tin cậy, kiểm tra actor, purpose, phạm vi tài nguyên và người nhận trước khi cho truy cập.
+This is schema-validation pseudocode, **not a complete authorization system**. A client must not self-mark APPROVED or alter sensitivity to gain extra access: the server must fetch governed labels from a trusted source and check actor, purpose, resource scope, and recipient before granting access.
 
-### Metadata trên file và object storage
+### Metadata on files and object storage
 
-Nhãn có thể được lưu trong data catalog, metadata object, cơ chế tag riêng của nền tảng hoặc sidecar được quản lý. Phải kiểm tra:
+Labels may be stored in a data catalog, object metadata, platform-native tagging mechanisms, or managed sidecars. Checks must cover:
 
-- Công cụ sao chép hoặc export có **giữ lại nhãn hay không**.
-- Khi chuyển từ object storage sang ZIP/CSV/email, nhãn có **bị mất hoặc đổi nghĩa** không.
-- Có thể **giả mạo hoặc tự sửa tag** khi chưa được ủy quyền hay không.
-- Cơ chế **enforcement** có đọc nhãn từ nguồn tin cậy và xử lý đúng phiên bản không.
-- Metadata label có làm lộ **tên tài liệu, chủ thể hoặc thông tin nội bộ** khi bị công bố không.
+- Whether copy or export tools **preserve labels**.
+- When transferring from object storage to ZIP/CSV/email, whether labels **are lost or change meaning**.
+- Whether tags can be **spoofed or modified without authorization**.
+- Whether the **enforcement** mechanism reads labels from a trusted source and handles the right version.
+- Whether label metadata exposes **document titles, subjects, or internal information** if disclosed.
 
-Nếu hệ thống đích không hỗ trợ metadata nhãn, cần một **mapping có kiểm soát hoặc biện pháp bảo vệ mặc định phù hợp**, không tự bỏ nhãn rồi coi file là công khai.
+If the target system does not support label metadata, a **controlled mapping or appropriate default protection** is needed—do not simply drop the label and treat the file as public.
 
-## 11. Quản lý synonym, label drift và phiên bản
+## 11. Managing synonyms, label drift, and versioning
 
-Những từ như PRIVATE, SENSITIVE, PROTECTED, SECRET hoặc INTERNAL_ONLY có thể xuất hiện ở các công cụ cũ. Không thể tự khẳng định chúng tương đương chỉ dựa vào tên.
+Terms such as PRIVATE, SENSITIVE, PROTECTED, SECRET, or INTERNAL_ONLY may appear in legacy tools. Equivalence cannot be assumed based solely on names.
 
-| Tình huống | Rủi ro | Cách xử lý |
+| Situation | Risk | Handling approach |
 | --- | --- | --- |
-| Hệ thống A dùng PRIVATE, B dùng CONFIDENTIAL | Nghĩa và mức bảo vệ có thể khác | Đọc định nghĩa nguồn, lập bảng mapping được phê duyệt. |
-| Bộ từ vựng đổi tên tiếng Việt | Code dựa trên tên hiển thị bị lỗi | Giữ canonical ID ổn định, chỉ đổi display name. |
-| Thêm một mức nhạy cảm mới | Consumer cũ không nhận mã | Version schema, mặc định không nới quyền, kế hoạch nâng cấp. |
-| Một label cũ bị ngừng dùng | Tài sản vẫn lưu label deprecated | Gắn cảnh báo, thời hạn migration và quy tắc chuyển đổi rõ. |
-| Công cụ quét tự gắn label khi chưa review | Nhãn máy bị hiểu là quyết định cuối | Phân biệt origin, confidence và review state. |
-| Nhãn không theo bản sao/export | File thoát khỏi phạm vi kiểm soát | Kiểm tra propagation, áp dụng mapping hoặc cô lập bản xuất. |
-| Một team tạo nhãn tùy ý | Taxonomy phình to, khó tự động hóa | Quy trình đề xuất nhãn mới, kiểm tra trùng nghĩa và owner. |
+| System A uses PRIVATE, B uses CONFIDENTIAL | Meaning and protection levels may differ | Read source definitions, build an approved mapping table. |
+| Vocabulary changes Vietnamese display name | Code relying on display names breaks | Keep canonical ID stable, change display name only. |
+| Adding a new sensitivity level | Legacy consumers do not recognize the code | Version schema, default to no privilege expansion, upgrade plan. |
+| An old label is deprecated | Assets still store deprecated label | Attach warnings, migration deadline, and clear transition rules. |
+| Scanner auto-assigns label before review | Machine label mistaken for final decision | Separate origin, confidence, and review state. |
+| Labels do not follow copies/exports | Files escape control boundaries | Test propagation, apply mapping, or isolate exports. |
+| A team creates ad-hoc labels | Taxonomy bloats, hard to automate | Proposal process for new labels, duplicate-meaning check, and owner. |
 
-**Label drift** xảy ra khi cách gắn nhãn trên thực tế dần khác định nghĩa hoặc chính sách. Ví dụ một nhóm gắn mọi báo cáo INTERNAL vì tiện chia sẻ, trong khi báo cáo chứa email và dữ liệu khách hàng. Drift có thể được phát hiện bằng so sánh catalog với kết quả quét nội dung, chính sách truy cập và các quyết định phê duyệt.
+**Label drift** occurs when actual labeling practice gradually diverges from definitions or policies. For example, a team marks every report INTERNAL for easy sharing, while the reports contain emails and customer data. Drift can be detected by comparing the catalog against content scan results, access policies, and approval decisions.
 
-### Quy trình thay đổi bộ từ vựng
+### Vocabulary change process
 
-1. Ghi yêu cầu đổi tên, thêm, gộp, tách hoặc ngừng một nhãn.
-2. Xác định tài sản, API, event, rule DLP, dashboard, tài liệu và bản xuất đang sử dụng mã liên quan.
-3. Đánh giá tác động tới quyền, mục đích, bản sao và nghĩa vụ; ghi lý do nghiệp vụ/bảo mật.
-4. Phê duyệt phiên bản mới cùng chính sách mapping và thời hạn chuyển đổi.
-5. Cập nhật schema, validator, policy engine và công cụ phát hiện; kiểm tra tương thích trước khi triển khai.
-6. Theo dõi mã cũ hoặc không nhận diện được; không dỡ biện pháp bảo vệ trước khi migration hoàn tất.
-7. Lưu lịch sử thay đổi và cách khôi phục nếu phát sinh lỗi.
+1. Record the request to rename, add, merge, split, or retire a label.
+2. Identify assets, APIs, events, DLP rules, dashboards, documents, and exports using the related code.
+3. Assess impact on permissions, purposes, copies, and obligations; document business/security rationale.
+4. Approve the new version along with mapping policy and transition timeline.
+5. Update schemas, validators, policy engines, and detection tools; test compatibility before rollout.
+6. Monitor legacy or unrecognized codes; do not remove protections before migration completes.
+7. Maintain change history and rollback procedures in case of errors.
 
-Không nên viết lại âm thầm định nghĩa của CONFIDENTIAL để phù hợp mục tiêu tạm thời. Điều đó khiến các quyết định cũ trở nên khó giải thích hoặc không còn an toàn.
+Do not silently rewrite the definition of CONFIDENTIAL to fit a temporary goal. That makes past decisions hard to explain or no longer safe.
 
-## 12. Gắn nhãn ở các giai đoạn vòng đời dữ liệu
+## 12. Labeling across data lifecycle stages
 
-| Giai đoạn | Label vocabulary giúp gì? | Điều phải làm ngoài việc gắn nhãn |
+| Stage | How does label vocabulary help? | What must be done beyond labeling |
 | --- | --- | --- |
-| **Thu thập** | Nhận diện CONTACT_DATA, IDENTITY_DATA, AUTH_SECRET và mức dự kiến | Xác minh mục đích; bỏ trường không cần; bảo vệ nhập liệu. |
-| **Lưu trữ** | Chọn mức bảo vệ và vùng truy cập phù hợp | Phân quyền, mã hóa khi thích hợp, giám sát thay đổi. |
-| **API, event và chia sẻ** | Truyền mã nhãn nhất quán giữa các bên | Giới hạn field, bản ghi, purpose và recipient; kiểm tra quyền. |
-| **Masking và hiển thị** | Biết trường nào cần che hoặc không cho xem | Áp dụng phép biến đổi đúng chỗ và bảo vệ dữ liệu gốc. |
-| **Log và tracing** | Nhận diện category không nên lọt vào event log | Không ghi token, payload thừa; dùng schema cho phép. |
-| **Cache, queue, file tạm** | Truyền nhãn và nhận diện bản sao nhạy cảm | TTL, cleanup, quyền đọc, xử lý retry/DLQ và snapshot. |
-| **Data warehouse và phân tích** | Ghi nhãn của dataset dẫn xuất và khả năng liên kết | Tổng hợp tối thiểu, giới hạn export, đánh giá nhóm nhỏ. |
-| **Dev/test** | Không tự giảm nhãn khi sao chép từ production | Ưu tiên dữ liệu giả; quản lý ngoại lệ và thời hạn xóa. |
-| **Retention và xóa** | Liên kết asset với chính sách vòng đời | Áp dụng theo mục đích/nghĩa vụ; tìm nguồn và bản sao để xử lý. |
-| **Backup/restore** | Biết dữ liệu được khôi phục cần mức bảo vệ nào | Kiểm soát restore, quyền đọc, lịch hết hạn và tái áp dụng yêu cầu hợp lệ. |
+| **Collection** | Identify CONTACT_DATA, IDENTITY_DATA, AUTH_SECRET and expected level | Verify purpose; drop unneeded fields; protect input ingestion. |
+| **Storage** | Select appropriate protection level and access zones | Access control, encryption where appropriate, change monitoring. |
+| **API, events, and sharing** | Transmit consistent label codes across parties | Restrict fields, records, purpose, and recipients; verify permissions. |
+| **Masking and display** | Know which fields to mask or hide from view | Apply transformations at the right place and protect original data. |
+| **Logging and tracing** | Identify categories that must not enter event logs | Do not log tokens or excess payloads; use allowed schemas. |
+| **Cache, queue, temp files** | Propagate labels and identify sensitive copies | TTL, cleanup, read permissions, retry/DLQ, and snapshot handling. |
+| **Data warehouse and analytics** | Record labels of derived datasets and linkability | Minimal aggregation, restrict exports, assess small groups. |
+| **Dev/test** | Do not auto-downgrade labels when copying from production | Prefer synthetic data; manage exceptions and deletion deadlines. |
+| **Retention and deletion** | Link assets to lifecycle policies | Apply by purpose/obligations; locate source and copies for action. |
+| **Backup/restore** | Know what protection level restored data needs | Control restore, read access, expiration schedules, and reapply valid requirements. |
 
-Ví dụ, một file export gồm contactEmail và nội dung ticket cần được bảo vệ theo nội dung thực. Nếu file được đặt trong thư mục tạm hoặc gửi sang công cụ kiểm thử, nhãn không tự thay đổi. Nếu cần báo cáo số lượng ticket, cách tốt hơn thường là **không đưa email và nội dung gốc vào bản xuất**, thay vì chỉ gắn mức bảo vệ cao cho dữ liệu thừa.
+For example, an export file containing `contactEmail` and ticket content must be protected according to its actual content. If the file is placed in a temp folder or sent to a testing tool, its label does not change automatically. If only a ticket count report is needed, it is usually better to **exclude emails and raw content from the export**, rather than merely attaching a high protection label to excessive data.
 
-## 13. Vai trò và trách nhiệm quản trị vocabulary
+## 13. Vocabulary governance roles and responsibilities
 
-Một label vocabulary dùng được lâu dài cần có người duy trì, quy trình phê duyệt và kênh hỗ trợ các hệ thống tiêu thụ.
+A sustainable label vocabulary requires maintainers, approval workflows, and support channels for consuming systems.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Data governance / policy owner** | Duy trì ID, định nghĩa, version, alias và quy trình thay đổi. |
-| **Data owner** | Phê duyệt nhãn của tài sản và trường theo nội dung/mục đích thuộc phạm vi quản lý. |
-| **Data steward** | Duy trì metadata, trạng thái review, mapping và chất lượng nhãn trong catalog. |
-| **Security/privacy reviewer** | Đánh giá mức nhạy cảm, yêu cầu kiểm soát và nghĩa vụ phù hợp với bối cảnh. |
-| **Technical owner** | Tích hợp validator, API, storage tags, masking, access policy, log và vòng đời. |
-| **Consumer owner** | Bảo đảm bản sao, báo cáo, export và tích hợp hiểu đúng mã nhãn và purpose. |
-| **Auditor/control reviewer** | Kiểm tra căn cứ, trạng thái và bằng chứng enforcement theo chính sách. |
+| **Data governance / policy owner** | Maintain IDs, definitions, versions, aliases, and change process. |
+| **Data owner** | Approve labels of assets and fields according to content/purpose within their scope. |
+| **Data steward** | Maintain metadata, review states, mappings, and label quality in the catalog. |
+| **Security/privacy reviewer** | Assess sensitivity levels, control requirements, and obligations appropriate to context. |
+| **Technical owner** | Integrate validators, APIs, storage tags, masking, access policies, logs, and lifecycle. |
+| **Consumer owner** | Ensure copies, reports, exports, and integrations interpret label codes and purposes properly. |
+| **Auditor/control reviewer** | Inspect rationale, status, and enforcement evidence against policy. |
 
-Đối với tổ chức nhỏ, một người có thể giữ nhiều vai trò; vẫn cần phân biệt **ai đề xuất, ai có thẩm quyền phê duyệt và ai triển khai**.
+For small organizations, one person may hold multiple roles; it is still necessary to distinguish **who proposes, who has approval authority, and who implements**.
 
-### Những thông tin nên ghi trong quyết định gán nhãn
+### Information to record in a labeling decision
 
-- Asset/field/document hoặc phạm vi bản ghi áp dụng.
-- Canonical ID và phiên bản vocabulary/policy.
-- Mục đích, danh mục dữ liệu, mức nhạy cảm, giới hạn chia sẻ.
-- Lý do dựa trên nội dung và tác động, không dựa riêng vào tên file.
-- Nguồn nhãn: máy phát hiện, owner đề xuất, reviewer xác nhận.
-- Ngày/phạm vi hiệu lực, người phê duyệt và trạng thái cần rà soát.
-- Điều kiện thay đổi: thêm field, mục đích, consumer, địa điểm, bản sao hoặc dữ liệu kết hợp.
+- Asset/field/document or applicable record scope.
+- Canonical ID and vocabulary/policy version.
+- Purpose, data categories, sensitivity level, sharing restrictions.
+- Rationale based on content and impact, not solely on filename.
+- Label origin: machine-detected, owner-proposed, reviewer-confirmed.
+- Effective date/scope, approver, and review-needed status.
+- Change triggers: added fields, purpose, consumer, location, copies, or combined data.
 
-Hồ sơ gán nhãn cũng cần được bảo vệ và tối thiểu hóa. Không đính kèm token hoặc hồ sơ khách hàng thật vào ticket phân loại khi chỉ cần mô tả loại dữ liệu và mã tham chiếu.
+Labeling records must also be protected and minimized. Do not attach tokens or real customer records to a classification ticket when only a data type description and reference ID are needed.
 
-## 14. Kiểm thử và theo dõi chất lượng bộ từ vựng
+## 14. Testing and monitoring vocabulary quality
 
-| Ca kiểm tra | Kết quả mong đợi |
+| Test case | Expected outcome |
 | --- | --- |
-| Gửi nhãn không nằm trong vocabulary | Validator từ chối hoặc đánh dấu cần review; không tự coi là PUBLIC. |
-| Thay tên hiển thị từ “Mật” sang “Confidential” | API/policy vẫn dùng canonical ID và hoạt động nhất quán. |
-| Dùng alias PRIVATE chưa được mapping | Không tự chuyển sang mức thấp hơn; ghi lỗi cần xử lý. |
-| Thêm cột chứa AUTH_SECRET vào bảng INTERNAL | Kích hoạt phân loại lại và không mở quyền xem rộng. |
-| Export file từ bucket có nhãn | Nhãn hoặc chính sách tương đương được bảo toàn/áp dụng ở đích. |
-| Dataset tổng hợp chỉ còn số lượng | Không tự công bố; kiểm tra khả năng suy luận rồi duyệt mức mới. |
-| Nhãn sensitivity đã APPROVED nhưng purpose chưa hợp lệ | Từ chối truy cập ngoài mục đích, không coi nhãn là đủ. |
-| Event chứa mã nhãn phiên bản mới mà consumer cũ không hiểu | Không bỏ qua nhãn; hệ thống áp dụng chiến lược tương thích an toàn. |
-| Dữ liệu production được sao chép sang test | Không tự hạ nhãn; bảo vệ hoặc ưu tiên thay bằng synthetic data. |
-| Thời hạn retention kết thúc | Thực hiện chính sách xóa/giữ có căn cứ, không suy đoán từ nhãn. |
-| Scanner phát hiện token trong log | Chặn nguồn phát sinh, đánh giá sự cố và nơi lưu bản sao. |
-| Nhãn chỉ do AI/detector gợi ý | Được phân biệt với nhãn đã có reviewer và bằng chứng phê duyệt. |
+| Submit a label not in the vocabulary | Validator rejects or marks for review; does not default to PUBLIC. |
+| Change display name from "Mật" to "Confidential" | API/policy still uses canonical ID and behaves consistently. |
+| Use unmapped legacy alias PRIVATE | Does not auto-convert to a lower level; logs error for handling. |
+| Add column containing AUTH_SECRET to INTERNAL table | Triggers reclassification and does not open broad read access. |
+| Export file from a labeled bucket | Label or equivalent policy is preserved/enforced at destination. |
+| Aggregated dataset containing only counts | Not auto-published; check inference risk before approving new level. |
+| Sensitivity label APPROVED but purpose invalid | Deny out-of-purpose access; do not treat label as sufficient. |
+| Event contains new label version unknown to old consumer | Does not ignore label; system applies safe compatibility strategy. |
+| Production data copied to test | Does not auto-downgrade; protect or prefer replacing with synthetic data. |
+| Retention period ends | Execute deletion/retention with basis, not guessed from label. |
+| Scanner detects token in logs | Block generating source, assess incident, and locate copy storage. |
+| Label only suggested by AI/detector | Distinguished from labels with reviewer and approval evidence. |
 
-Các chỉ số quản trị hữu ích: tỷ lệ tài sản có nhãn hợp lệ và owner, số nhãn PENDING_REVIEW, số mã lạ/deprecated, số trường nhạy cảm không được truyền nhãn sang export, tỷ lệ tài sản có nhãn lệch với nội dung, thời gian hoàn tất migration và số policy thực thi chưa nhận diện phiên bản mới.
+Useful governance metrics: percentage of assets with valid labels and owners, count of PENDING_REVIEW labels, count of unknown/deprecated codes, number of sensitive fields whose labels are not propagated to exports, percentage of assets whose labels drift from content, migration completion time, and count of enforcement policies not yet recognizing the new version.
 
-Không nên tạo một log chứa nguyên dữ liệu nhạy cảm chỉ để thống kê chất lượng phân loại. Số liệu có thể dựa trên mã asset, loại finding, nhãn và trạng thái không chứa payload.
+Do not create a log containing raw sensitive data just to compute classification quality statistics. Metrics can rely on asset IDs, finding types, labels, and statuses without payloads.
 
-## 15. Tình huống thực hành: đồng bộ từ vựng nhãn giữa ba hệ thống
+## 15. Practical scenario: synchronizing label vocabularies across three systems
 
-Một tổ chức có các hệ thống và bộ nhãn riêng:
+An organization has systems with separate label sets:
 
 ~~~text
 customer-profile:
@@ -468,56 +468,56 @@ customer-profile:
 support-service:
   customerMessage   -> "SENSITIVE"
   ticketId          -> "INTERNAL"
-  accessToken (log) -> không có nhãn
+  accessToken (log) -> unlabeled
 
 analytics-platform:
   tickets-export    -> "LOW"
   count-by-month    -> "PUBLIC"
 
-shared vocabulary dự kiến:
+planned shared vocabulary:
   sensitivity = PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED
   categories  = CONTACT_DATA, IDENTITY_DATA, AUTH_SECRET,
                 FREE_TEXT, TRANSACTION_DATA
 ~~~
 
-Nhóm vận hành muốn gộp mọi nhãn cũ vào bộ chuẩn và cho phép chia sẻ dữ liệu giữa ba hệ thống.
+The operations team wants to merge all legacy labels into the standard vocabulary and allow data sharing across the three systems.
 
-### Yêu cầu thực hành
+### Practical tasks
 
-1. Xác định những nhãn cũ **không thể tự ánh xạ** nếu thiếu định nghĩa và bằng chứng.
-2. Đề xuất canonical ID, category và review state cho email, phone, nội dung ticket và token.
-3. Thiết kế cách xử lý dataset xuất từ support-service sang analytics để giảm dữ liệu.
-4. Mô tả điều kiện để báo cáo đếm ticket theo tháng có thể được chia sẻ rộng.
-5. Nêu cách xử lý khi consumer không hiểu một nhãn mới và khi phát hiện token trong log.
-6. Lập danh sách metadata và ca kiểm tra cần có trước khi chuyển đổi.
+1. Identify legacy labels that **cannot be automatically mapped** without definitions and evidence.
+2. Propose canonical IDs, categories, and review states for email, phone, ticket content, and token.
+3. Design how to handle the dataset exported from `support-service` to `analytics` to minimize data.
+4. Describe conditions under which the monthly ticket count report may be broadly shared.
+5. State how to handle cases where a consumer does not understand a new label and when a token is detected in logs.
+6. List the metadata and test cases needed before migration.
 
-### Hướng giải tham khảo
+### Reference solution guide
 
-**Bước 1 – Đánh giá alias.** PRIVATE có thể tương đương CONFIDENTIAL trong một hệ thống, nhưng cũng có thể mang nghĩa khác. SENSITIVE chưa cho biết là mức CONFIDENTIAL hay RESTRICTED. LOW không chứng minh bản export ít nhạy cảm. Cần đọc định nghĩa cũ do owner xác nhận; nếu thiếu, gắn PENDING_REVIEW và giữ biện pháp hạn chế thích hợp.
+**Step 1 – Evaluate aliases.** PRIVATE may correspond to CONFIDENTIAL in one system, yet mean something else in another. SENSITIVE does not indicate whether it is CONFIDENTIAL or RESTRICTED. LOW does not prove the export is low sensitivity. Legacy definitions confirmed by owners must be read; if missing, set PENDING_REVIEW and maintain appropriate restrictions.
 
-**Bước 2 – Phân loại dữ liệu gốc.** Email và số điện thoại có thể mang CONTACT_DATA, kèm IDENTITY_DATA nếu được dùng nhận diện. customerMessage có FREE_TEXT và có thể chứa nhiều category khác sau kiểm tra. Token là AUTH_SECRET và cần bảo vệ đặc biệt. Mức nhạy cảm cụ thể phải do owner/reviewer quyết định theo chính sách và nội dung thật.
+**Step 2 – Classify source data.** Email and phone may carry CONTACT_DATA, plus IDENTITY_DATA if used for identification. `customerMessage` has FREE_TEXT and may contain several other categories upon inspection. Token is AUTH_SECRET and needs special protection. Specific sensitivity levels must be decided by owners/reviewers per policy and real content.
 
-**Bước 3 – Giảm dữ liệu khi export.** Nếu analytics chỉ cần số ticket theo tháng, nên lấy kết quả tổng hợp gồm tháng và số lượng thay vì email, số điện thoại, nội dung ticket hay access token. Bản tổng hợp được đánh giá lại độ nhạy cảm, nhất là với nhóm rất nhỏ và khả năng kết hợp nguồn.
+**Step 3 – Minimize data on export.** If analytics only needs monthly ticket counts, provide aggregated results containing month and count instead of email, phone, ticket content, or access tokens. The aggregate is re-evaluated for sensitivity, especially with very small groups and source-combination potential.
 
-**Bước 4 – Công bố báo cáo.** Giá trị PUBLIC chỉ phù hợp sau khi xác nhận nội dung được phép công bố, không tiết lộ cá nhân hoặc hoạt động không được phép, và có chủ sở hữu phê duyệt. Tên file count-by-month không đủ để coi dữ liệu là PUBLIC.
+**Step 4 – Publish report.** PUBLIC is only appropriate after confirming the content is approved for release, does not disclose individuals or unauthorized operations, and has owner approval. The filename `count-by-month` is not enough to treat data as PUBLIC.
 
-**Bước 5 – Nhãn không hiểu và bí mật bị lộ.** Consumer gặp mã mới phải áp dụng hành vi không mở rộng quyền và phát cảnh báo cần mapping/upgrade. Token trong log cần ngăn ghi tiếp, xác định bản sao/index, giới hạn truy cập và đánh giá việc thu hồi/đổi bí mật theo quy trình sự cố.
+**Step 5 – Unknown labels and exposed secrets.** A consumer encountering a new code must apply non-escalating behavior and emit alerts requiring mapping/upgrade. Tokens in logs require stopping further writes, locating copies/indexes, restricting access, and evaluating secret revocation/rotation per incident procedures.
 
-**Bước 6 – Kiểm chứng.** Ghi vocabularyVersion, originalLabel, canonicalLabel, mappingDecisionRef, assetId, owner, reviewStatus, purposeRefs và handlingPolicyRef. Thử các ca mã lạ, alias mơ hồ, đổi ngôn ngữ, phân quyền và export, bản sao test, log, retention và rollback migration.
+**Step 6 – Verification.** Record `vocabularyVersion`, `originalLabel`, `canonicalLabel`, `mappingDecisionRef`, `assetId`, `owner`, `reviewStatus`, `purposeRefs`, and `handlingPolicyRef`. Test unknown codes, ambiguous aliases, language changes, authorization and export, test copies, logs, retention, and migration rollback.
 
-## 16. Checklist cuối bài
+## 16. End-of-lesson checklist
 
-- Tôi có thể giải thích **Label vocabulary** khác **ma trận phân loại** và **cơ chế bảo vệ** như thế nào?
-- Bộ từ vựng đã tách **sensitivity, category, purpose, restriction và review state** thay vì gộp một trường?
-- Mỗi nhãn có **canonical ID, định nghĩa, ví dụ, owner, phiên bản và quy tắc sử dụng**?
-- Có khả năng **hiển thị đa ngôn ngữ** mà không làm đổi mã máy sử dụng?
-- Có quy tắc xử lý **nhãn chưa rõ, alias mơ hồ, mã không hợp lệ và nhãn deprecated**?
-- Có phân biệt **nhãn đề xuất bởi scanner** và **nhãn đã được người có thẩm quyền phê duyệt**?
-- Việc gắn nhãn ở cấp trường, tài sản, file và bản sao có khớp **đường truy cập thực tế**?
-- Khi ghép, trích xuất, masking hoặc tổng hợp, có **đánh giá lại mức nhạy cảm và rủi ro liên kết**?
-- Mục đích sử dụng và retention được kiểm soát bằng **policy riêng**, không chỉ một nhãn?
-- API, event, catalog, storage, log, export và test có **truyền đạt nhãn đúng phiên bản**?
-- Khi vocabulary đổi, có **migration plan, thử nghiệm tương thích, rollback và theo dõi drift**?
-- Các biện pháp như masking, chặn export, quyền đọc, cleanup và xóa có **bằng chứng thực thi**, chứ không chỉ metadata?
+- Can I explain how **Label vocabulary** differs from a **classification matrix** and **protection mechanisms**?
+- Does the vocabulary separate **sensitivity, category, purpose, restriction, and review state** instead of merging them into one field?
+- Does each label have a **canonical ID, definition, examples, owner, version, and usage rules**?
+- Is there **multilingual display** capability without changing machine-used codes?
+- Are there rules for **unknown labels, ambiguous aliases, invalid codes, and deprecated labels**?
+- Is there a distinction between **scanner-suggested labels** and **labels approved by authorized personnel**?
+- Does labeling at field, asset, file, and copy levels match **actual access paths**?
+- When joining, extracting, masking, or aggregating, are **sensitivity levels and linkability risks re-evaluated**?
+- Are processing purposes and retention controlled by **separate policies**, not just a single label?
+- Do APIs, events, catalogs, storage, logs, exports, and tests **communicate version-accurate labels**?
+- When the vocabulary changes, are there a **migration plan, compatibility tests, rollback, and drift monitoring**?
+- Do measures such as masking, export blocking, read permissions, cleanup, and deletion have **enforcement evidence**, not just metadata?
 
-**Kết quả học tập mong đợi:** người học thiết kế được bộ từ vựng nhãn dữ liệu nhất quán, phân biệt rõ cấp nhạy cảm với nhóm dữ liệu và mục đích xử lý, xác định canonical ID và metadata cần thiết, quản trị ánh xạ/phiên bản, đưa nhãn vào data catalog và hợp đồng trao đổi dữ liệu, đồng thời kiểm chứng các kiểm soát về quyền truy cập, masking, chia sẻ, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử.
+**Expected learning outcome:** learners can design a consistent data label vocabulary, clearly distinguish sensitivity tiers from data categories and processing purposes, define canonical IDs and required metadata, govern mappings/versioning, integrate labels into data catalogs and data-exchange contracts, and verify controls across access permissions, masking, sharing, retention, deletion, and protecting logs, copies, and test data.

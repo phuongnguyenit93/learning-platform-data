@@ -1,27 +1,27 @@
-# WebFilter trong tích hợp xác thực HMAC với Spring WebFlux
+# WebFilter in HMAC Request Authentication Integration with Spring WebFlux
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**, một HTTP request được xác thực bằng chữ ký HMAC tạo từ **shared secret** và một **canonical request** mà client và server đã thống nhất. Ở Spring WebFlux, `WebFilter` là điểm chặn thích hợp để xác minh request trước khi chuyển tiếp tới handler/controller trong một chuỗi xử lý bất đồng bộ.
+In the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module, an HTTP request is authenticated using an HMAC signature generated from a **shared secret** and a **canonical request** agreed upon by client and server. In Spring WebFlux, `WebFilter` is the appropriate interception point to verify a request before forwarding it to a handler/controller within an asynchronous processing chain.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vị trí, hợp đồng và vòng đời của `WebFilter` trong WebFlux so với Servlet `Filter`.
-- Cài đặt bước kiểm tra HMAC dựa trên method, raw URI, timestamp, nonce và SHA-256 của body; xử lý request body theo mô hình reactive.
-- Đưa danh tính đã xác thực vào **Reactor Context** để Spring Security tiếp tục kiểm tra quyền truy cập.
-- Chống phát lại (replay) bằng kho nonce dùng thao tác ghi nguyên tử và hỗ trợ credential/key rotation.
-- Nhận diện các lỗi thực tế do proxy/gateway thay đổi URI, body, header hoặc do đọc `DataBuffer` sai cách.
-- Phân biệt **authentication** (request thuộc client nào) với **authorization** (client đó được phép thực hiện hành động gì).
+- Explain the placement, contract, and lifecycle of `WebFilter` in WebFlux compared to Servlet `Filter`.
+- Implement HMAC verification based on HTTP method, raw URI, timestamp, nonce, and SHA-256 of the body; process the request body using the reactive model.
+- Place the authenticated identity into **Reactor Context** so Spring Security can continue checking access permissions.
+- Prevent replay attacks using a nonce store with atomic writes and support credential/key rotation.
+- Identify real-world failures caused by proxies/gateways altering URI, body, or headers, or by mishandling `DataBuffer` reads.
+- Distinguish **authentication** (which client owns the request) from **authorization** (which actions that client is allowed to perform).
 
-## 1. WebFilter nằm ở đâu?
+## 1. Where Does WebFilter Live?
 
-`org.springframework.web.server.WebFilter` có một phương thức chính:
+`org.springframework.web.server.WebFilter` has one primary method:
 
 ```java
 Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain);
 ```
 
-`ServerWebExchange` chứa request, response và các thuộc tính theo lượt gọi. `WebFilterChain` đại diện cho phần xử lý phía sau. `chain.filter(exchange)` trả về `Mono<Void>`; request được xử lý khi publisher được subscribe. Vì vậy, không dùng `block()`, không tạo `subscribe()` thủ công và không đọc body bằng API Servlet.
+`ServerWebExchange` holds the request, response, and per-exchange attributes. `WebFilterChain` represents the downstream processing pipeline. `chain.filter(exchange)` returns `Mono<Void>`; the request is processed when the publisher is subscribed to. Therefore, do not use `block()`, do not create manual `subscribe()` calls, and do not read the body with Servlet APIs.
 
 ```mermaid
 flowchart LR
@@ -34,29 +34,29 @@ flowchart LR
     E -- "403" --> G
 ```
 
-Với Spring Security WebFlux, có hai cách thường gặp:
+With Spring Security WebFlux, there are three common approaches:
 
-| Cách tích hợp | Dùng khi nào | Lưu ý |
+| Integration Approach | When to Use | Notes |
 |---|---|---|
-| `WebFilter` độc lập, đăng ký toàn cục | Lọc/correlation ID, quy tắc hạ tầng áp dụng cho nhiều route | Phải tự kiểm soát thứ tự với Spring Security; dễ xác thực hai lần nếu đồng thời add vào security chain |
-| `WebFilter` chèn qua `ServerHttpSecurity.addFilterAt(..., SecurityWebFiltersOrder.AUTHENTICATION)` | Đặt HMAC đúng vị trí trong chuỗi security và dùng `authorizeExchange` | Thích hợp cho ví dụ trong bài; chỉ đăng ký filter **một lần** |
-| `AuthenticationWebFilter` với `ServerAuthenticationConverter` và `ReactiveAuthenticationManager` | Muốn dùng đầy đủ cơ chế authentication chuẩn của Spring Security | Có thể chuyển riêng phần parse/verify bên dưới sang các thành phần đó khi hệ thống lớn hơn |
+| Standalone `WebFilter`, registered globally | Filtering/correlation IDs, infrastructure rules across many routes | Must manually control ordering relative to Spring Security; easy to authenticate twice if also added to the security chain |
+| `WebFilter` inserted via `ServerHttpSecurity.addFilterAt(..., SecurityWebFiltersOrder.AUTHENTICATION)` | Place HMAC at the exact security chain position and use `authorizeExchange` | Suitable for the example in this lesson; register the filter **only once** |
+| `AuthenticationWebFilter` with `ServerAuthenticationConverter` and `ReactiveAuthenticationManager` | When you want full standard Spring Security authentication machinery | The parsing/verification logic below can be moved into these components as the system grows |
 
-**Điểm cốt lõi:** chữ ký hợp lệ tạo ra một `Authentication` đáng tin cậy; quyền truy cập vẫn phải được Spring Security hoặc tầng nghiệp vụ xác định. HMAC không tự cấp quyền quản trị hay quyền trên mọi tenant.
+**Key point:** a valid signature produces a trusted `Authentication`; access permissions must still be determined by Spring Security or the business layer. HMAC does not automatically grant administrative privileges or access across all tenants.
 
-## 2. Chốt hợp đồng ký trước khi viết filter
+## 2. Finalizing the Signing Contract Before Writing the Filter
 
-Giả sử endpoint cần bảo vệ là `/partner/**`. Client gửi các header:
+Suppose the protected endpoint is `/partner/**`. The client sends these headers:
 
-| Header | Ý nghĩa | Hợp đồng ví dụ |
+| Header | Meaning | Example Contract |
 |---|---|---|
-| `X-Key-Id` | ID công khai để tra khóa và trạng thái credential | 1–64 ký tự `[A-Za-z0-9._-]` |
-| `X-Timestamp` | Unix epoch **giây**, UTC | 10 chữ số; sai lệch tối đa ±300 giây so với clock server |
-| `X-Nonce` | Giá trị duy nhất cho mỗi request | 16 byte ngẫu nhiên mã hóa Base64URL không padding, thành 22 ký tự |
-| `X-Content-SHA256` | SHA-256 của **byte body thực tế**, viết hex chữ thường | Đúng 64 ký tự |
-| `X-Signature` | HMAC-SHA256 của canonical request | Base64 chuẩn của 32 byte MAC |
+| `X-Key-Id` | Public ID for looking up the key and credential status | 1–64 characters `[A-Za-z0-9._-]` |
+| `X-Timestamp` | Unix epoch **seconds**, UTC | 10 digits; maximum ±300 seconds skew vs. server clock |
+| `X-Nonce` | Unique value per request | 16 random bytes encoded in Base64URL without padding, forming 22 characters |
+| `X-Content-SHA256` | SHA-256 of the **actual body bytes**, lowercase hex | Exactly 64 characters |
+| `X-Signature` | HMAC-SHA256 of the canonical request | Standard Base64 of the 32-byte MAC |
 
-Trong phiên bản minh họa `HMAC-SHA256-V1`, canonical request gồm đúng tám dòng UTF-8 dưới đây, ngăn cách bằng ký tự LF (`\n`), **không có LF cuối**:
+In the illustrative version `HMAC-SHA256-V1`, the canonical request consists of exactly the eight UTF-8 lines below, separated by LF (`\n`), **with no trailing LF**:
 
 ```text
 HMAC-SHA256-V1
@@ -69,7 +69,7 @@ HMAC-SHA256-V1
 <LOWERCASE_HEX_SHA256_OF_BODY>
 ```
 
-Ví dụ request `GET /partner/orders?state=ready%2Fhold&limit=10` với body rỗng cho chuỗi cần ký:
+Example request `GET /partner/orders?state=ready%2Fhold&limit=10` with an empty body produces the string to sign:
 
 ```text
 HMAC-SHA256-V1
@@ -82,24 +82,24 @@ AbCdEfGhIjKlMnOpQrStUv
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
-Giá trị timestamp trên chỉ để minh họa cấu trúc; request thật phải dùng thời gian hiện tại trong cửa sổ cho phép. Client tính:
+The timestamp value above is purely for structural illustration; real requests must use the current time within the allowed window. The client computes:
 
 ```text
 contentDigest = lowercaseHex(SHA256(rawRequestBodyBytes))
 signature = Base64(HMAC-SHA256(secretBytes, UTF8(canonicalRequest)))
 ```
 
-Cần thống nhất thêm các điểm sau trước khi phát hành client SDK:
+Additional points must be agreed upon before releasing a client SDK:
 
-1. **URI:** dùng `getRawPath()` và `getRawQuery()` như server nhận được; `%2F` khác `/`, `a=1&b=2` khác `b=2&a=1`. Không tự decode, sort hay làm sạch query ở một phía.
-2. **Body:** ký từng byte mà tầng xác minh đọc được. Không parse rồi serialize lại JSON vì whitespace, thứ tự field, encoding hay dạng số có thể thay đổi.
-3. **Header có ảnh hưởng ngữ nghĩa:** ví dụ `Content-Type`, `Content-Encoding`, tenant hoặc API version cần được cố định bằng policy hoặc đưa vào phiên bản canonical tiếp theo. Không được đổi hợp đồng ký ngầm giữa client/server.
-4. **Khóa:** `X-Key-Id` chỉ là định danh tra cứu; shared secret không gửi trong request. Mỗi client/tenant có credential độc lập và phạm vi quyền được cấu hình tại server.
-5. **Đường truyền:** HMAC không thay thế TLS. Luôn dùng HTTPS; request bị thay đổi trên gateway phải tuân theo hợp đồng ký đã thống nhất.
+1. **URI:** use `getRawPath()` and `getRawQuery()` as received by the server; `%2F` differs from `/`, `a=1&b=2` differs from `b=2&a=1`. Do not unilaterally decode, sort, or sanitize the query on one side.
+2. **Body:** sign the exact bytes read by the verification layer. Do not parse and re-serialize JSON because whitespace, field order, encoding, or number formatting may change.
+3. **Semantically significant headers:** e.g., `Content-Type`, `Content-Encoding`, tenant, or API version should be fixed by policy or included in the next canonical version. Never change the signing contract implicitly between client and server.
+4. **Keys:** `X-Key-Id` is only a lookup identifier; the shared secret is never sent in the request. Each client/tenant has an independent credential and permission scope configured on the server.
+5. **Transport:** HMAC does not replace TLS. Always use HTTPS; requests altered by a gateway must adhere to the agreed signing contract.
 
-## 3. Ví dụ WebFilter thực thi bất đồng bộ
+## 3. Asynchronous WebFilter Implementation Example
 
-Đoạn dưới dùng Java 17+, Spring WebFlux và Spring Security reactive. Ví dụ minh họa đầy đủ luồng của **một** filter; registry credential và replay guard được tách thành interface để nối vào secret store/Redis thật. Body được giới hạn 1 MiB cho mục đích học tập; giới hạn thực tế tùy API và khả năng chịu tải.
+The snippet below uses Java 17+, Spring WebFlux, and Spring Security reactive. The example illustrates the full flow of **a single** filter; the credential registry and replay guard are separated into interfaces to plug into a real secret store/Redis. The body is capped at 1 MiB for learning purposes; production limits depend on the API and load capacity.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -140,12 +140,12 @@ record HmacClient(
         List<GrantedAuthority> authorities) {}
 
 interface HmacClientRegistry {
-    // Trả Mono.empty() nếu không có key ID hoặc credential đã bị vô hiệu hóa.
+    // Returns Mono.empty() if key ID does not exist or credential has been disabled.
     Mono<HmacClient> findActive(String keyId);
 }
 
 interface ReplayGuard {
-    // True chỉ cho lời gọi đầu tiên; triển khai phải atomic trên mọi instance.
+    // True only on the first call; implementation must be atomic across all instances.
     Mono<Boolean> claim(String key, Duration ttl);
 }
 
@@ -177,8 +177,8 @@ public final class HmacWebFilter implements WebFilter {
         return readBody(request)
                 .flatMap(body -> authenticate(request, body)
                         .flatMap(authentication -> {
-                            // getBody() là stream dùng một lần: cấp lại byte body
-                            // để controller hoặc filter phía sau vẫn đọc được.
+                            // getBody() is a single-use stream: re-provide body bytes
+                            // so downstream controllers or filters can still read them.
                             ServerHttpRequest replayable =
                                     new ServerHttpRequestDecorator(request) {
                                 @Override
@@ -213,7 +213,7 @@ public final class HmacWebFilter implements WebFilter {
                         buffer.read(body);
                         return body;
                     } finally {
-                        // DataBuffer có thể là pooled buffer; luôn release.
+                        // DataBuffer may be a pooled buffer; always release it.
                         DataBufferUtils.release(buffer);
                     }
                 })
@@ -229,7 +229,7 @@ public final class HmacWebFilter implements WebFilter {
         String digestHeader = singleHeader(request, "X-Content-SHA256");
         String signatureHeader = singleHeader(request, "X-Signature");
 
-        // Quy ước cú pháp chặt chẽ để tránh nhiều cách diễn giải một request.
+        // Strict syntax rules to prevent multiple interpretations of one request.
         if (keyId == null || !keyId.matches("[A-Za-z0-9._-]{1,64}")
                 || timestamp == null || !timestamp.matches("[0-9]{10}")
                 || nonce == null || !nonce.matches("[A-Za-z0-9_-]{22}")
@@ -280,7 +280,7 @@ public final class HmacWebFilter implements WebFilter {
                         return Mono.error(new InvalidHmacException());
                     }
 
-                    // Chỉ giữ nonce SAU KHI chữ ký hợp lệ.
+                    // Claim the nonce ONLY AFTER the signature is valid.
                     String replayKey = "hmac:v1:" + keyId + ":" + nonce;
                     return replayGuard.claim(replayKey, NONCE_TTL)
                             .flatMap(firstUse -> {
@@ -330,20 +330,20 @@ public final class HmacWebFilter implements WebFilter {
 }
 ```
 
-**Những quyết định cần hiểu trong đoạn code:**
+**Design decisions to understand in this code:**
 
-- `readBody()` gom body có **giới hạn kích thước**, tính digest từ byte thực, `release` buffer sau khi sao chép và dùng decorator để controller đọc tiếp. Nếu `join` vượt giới hạn, request nhận HTTP 413. Với tải lớn/streaming thật, thiết kế xác minh khác hoặc cơ chế ký theo chunk sẽ phù hợp hơn; tránh giữ toàn bộ body của nhiều request đồng thời.
-- `Mono` nối tiếp các tác vụ: đọc body → xác minh nội dung và chữ ký → `ReplayGuard.claim` → dựng `Authentication` → gọi tiếp chain. Không có lời gọi `block()` hoặc `subscribe()` ngoài luồng.
-- `MessageDigest.isEqual` kiểm tra MAC mà không dùng so sánh chuỗi thông thường. Chữ ký không hợp lệ, timestamp quá hạn, key bị khóa hoặc nonce đã dùng đều trở thành lỗi 401 chung, không lộ nội dung secret hay lý do nhạy cảm.
-- Chỉ xác thực bằng `clients.findActive(keyId)` khi credential còn hiệu lực. `HmacPrincipal` chứa danh tính tenant và client; `secret` **không** đưa vào principal hoặc security context.
-- `contextWrite(ReactiveSecurityContextHolder.withAuthentication(...))` truyền danh tính trong **Reactor Context** cho đoạn xử lý tiếp theo; `ThreadLocal` thông thường không đáng tin trong reactive pipeline do đổi thread.
-- Lỗi hạ tầng của registry/Redis **không** được coi là `firstUse=true`. Để lỗi lan tới xử lý 5xx/503 của ứng dụng, đóng xác thực khi kho nonce không khả dụng; không bỏ qua replay guard.
+- `readBody()` buffers the body with a **size limit**, computes the digest from the actual bytes, calls `release` on the buffer after copying, and uses a decorator so the controller can read it downstream. If `join` exceeds the limit, the request receives HTTP 413. For high throughput or true streaming, another verification design or chunked signing scheme is more appropriate; avoid holding the entire body of many concurrent requests in memory.
+- `Mono` sequences the tasks: read body → verify content and signature → `ReplayGuard.claim` → build `Authentication` → invoke downstream chain. There are no `block()` or out-of-band `subscribe()` calls.
+- `MessageDigest.isEqual` verifies the MAC without ordinary string comparison. Invalid signatures, expired timestamps, locked keys, or reused nonces all become a generic 401 error, leaking neither secret material nor sensitive reasons.
+- `clients.findActive(keyId)` authenticates only when the credential is still valid. `HmacPrincipal` holds tenant and client identity; `secret` is **not** placed in the principal or security context.
+- `contextWrite(ReactiveSecurityContextHolder.withAuthentication(...))` propagates identity in the **Reactor Context** for subsequent processing; ordinary `ThreadLocal` is unreliable in a reactive pipeline due to thread switching.
+- Infrastructure errors from the registry/Redis must **not** be treated as `firstUse=true`. Let errors propagate to the application's 5xx/503 handling, failing closed when the nonce store is unavailable; never skip the replay guard.
 
-Ví dụ chủ động tập trung vào xác thực. Trong hệ thống thật, nên tiền kiểm tra các header nhỏ và cú pháp trước khi gom body để tiết kiệm tài nguyên khi gặp request rác; giới hạn kích thước header, concurrency và timeout ở gateway/web server, cũng như cấu hình mã lỗi theo chính sách API.
+This example intentionally focuses on authentication. In a real system, pre-validate small headers and syntax before buffering the body to save resources on junk requests; enforce header size, concurrency, and timeout limits at the gateway/web server, and configure error responses per API policy.
 
-## 4. Đưa WebFilter vào SecurityWebFilterChain
+## 4. Putting WebFilter into SecurityWebFilterChain
 
-Nếu endpoint đối tác dùng HMAC, hãy đưa filter vào **security chain** của chính route đó. Ví dụ cấu hình:
+If partner endpoints use HMAC, place the filter into the **security chain** for those exact routes. Configuration example:
 
 ```java
 import java.time.Clock;
@@ -367,8 +367,8 @@ class PartnerSecurityConfig {
             HmacClientRegistry clients,
             ReplayGuard replayGuard) {
 
-        // Tạo trực tiếp trong chain để tránh đăng ký lại
-        // cùng WebFilter như filter toàn cục của WebFlux.
+        // Instantiate directly inside the chain to avoid re-registering
+        // the same WebFilter as a global WebFlux filter.
         HmacWebFilter hmac = new HmacWebFilter(
                 clients, replayGuard, Clock.systemUTC());
 
@@ -386,90 +386,89 @@ class PartnerSecurityConfig {
 }
 ```
 
-Ở đây `@Order(0)` ưu tiên chain `/partner/**` khi ứng dụng có nhiều `SecurityWebFilterChain`. Các route khác phải có security chain và chính sách riêng. Việc tắt CSRF trong ví dụ chỉ áp dụng cho API HMAC không dựa trên cookie/session trình duyệt; phải đánh giá lại nếu API còn nhận xác thực bằng cookie.
+Here `@Order(0)` prioritizes the `/partner/**` chain when the application has multiple `SecurityWebFilterChain` instances. Other routes must have their own security chains and policies. Disabling CSRF in the example applies only to HMAC APIs that do not rely on browser cookies/sessions; this must be re-evaluated if the API also accepts cookie authentication.
 
-Không đồng thời gắn `@Component`/`@Bean` để Spring tự thu thập `HmacWebFilter` như một global filter nếu đã tạo trực tiếp và chèn nó vào security chain. Nếu vô tình chạy hai lần, lần thứ hai sẽ xem cùng nonce là replay và trả 401.
+Do not simultaneously annotate `HmacWebFilter` with `@Component`/`@Bean` so Spring auto-collects it as a global filter if you already instantiate and insert it directly into the security chain. If it accidentally runs twice, the second pass will see the same nonce as a replay and return 401.
 
-Trong controller, có thể lấy danh tính đã xác thực bằng `Authentication` hoặc `ReactiveSecurityContextHolder`. Tuy nhiên, việc client thuộc tenant A **không** tự cho phép truy cập đơn hàng của tenant B. Hãy kiểm tra `tenantId`, scope và quyền trên từng tài nguyên sau xác thực; thiếu quyền thường là HTTP 403.
+In the controller, you can retrieve the authenticated identity via `Authentication` or `ReactiveSecurityContextHolder`. However, a client belonging to tenant A does **not** automatically gain access to tenant B's orders. Check `tenantId`, scopes, and permissions on each resource after authentication; lacking permission typically results in HTTP 403.
 
-## 5. ReplayGuard phải dùng thao tác nguyên tử
+## 5. ReplayGuard Must Use Atomic Operations
 
-Bước `claim(replayKey, ttl)` không thể triển khai bằng “`GET` kiểm tra rồi `SET`”, vì hai request song song có thể cùng thấy chưa tồn tại. Trên Redis, dùng một thao tác tương đương:
+The `claim(replayKey, ttl)` step cannot be implemented as "`GET` to check, then `SET`", because two parallel requests can both observe the key as absent. On Redis, use an equivalent atomic operation:
 
 ```text
 SET hmac:v1:partner-k1:AbCdEfGhIjKlMnOpQrStUv 1 NX EX 660
 ```
 
-- Trả `OK` cho request đầu tiên: `claim = true`.
-- Trả null cho request trùng key: `claim = false`.
-- Có lỗi kết nối/timeout: phát lỗi ra ngoài, không xác thực thành công.
+- Returns `OK` for the first request: `claim = true`.
+- Returns null for duplicate key: `claim = false`.
+- On connection error/timeout: propagate the error outward; do not authenticate successfully.
 
-TTL 660 giây lớn hơn hai lần cửa sổ timestamp 300 giây và có khoảng đệm; giá trị thực cần khớp hợp đồng clock skew/retry. Replay store phải được **dùng chung giữa mọi instance** để một chữ ký không qua được server A rồi tiếp tục qua server B.
+The 660-second TTL is greater than twice the 300-second timestamp window plus a buffer; the actual value must match the clock skew/retry contract. The replay store must be **shared across all instances** so a signature accepted by server A cannot be replayed against server B.
 
-Nếu client retry sau khi mất response, **không tái sử dụng nonce**. Client phải tạo nonce mới và ký lại request. Điều này chỉ ngăn phát lại ở lớp giao thức; nếu nghiệp vụ tạo đơn/thanh toán có thể được gọi hai lần bằng hai request hợp lệ, vẫn cần `Idempotency-Key` cùng kiểm tra giao dịch ở tầng nghiệp vụ.
+If a client retries after losing a response, **do not reuse the nonce**. The client must generate a new nonce and re-sign the request. This only prevents replay at the protocol layer; if an order/payment creation operation might be invoked twice by two valid requests, an `Idempotency-Key` along with business-layer transaction checks is still required.
 
-## 6. Key rotation và cách gán quyền
+## 6. Key Rotation and Permission Assignment
 
-`X-Key-Id` cho phép tra đúng version credential khi client và server đổi khóa. Một mô hình khả thi:
+`X-Key-Id` allows looking up the right credential version when client and server rotate keys. A viable workflow:
 
-1. Cấp key mới với ID mới, secret mới và quyền/tenant được ràng buộc ở server.
-2. Cho phép key cũ và mới cùng có hiệu lực trong một khoảng chuyển tiếp ngắn theo chính sách.
-3. Client ký bằng key mới, server xác minh theo ID tương ứng; đo tỷ lệ sử dụng key cũ.
-4. Vô hiệu hóa key cũ sau thời hạn, xử lý yêu cầu bị từ chối như credential không hợp lệ.
+1. Provision a new key with a new ID, a new secret, and server-bound permissions/tenant.
+2. Allow old and new keys to both remain valid during a short transition period per policy.
+3. Client signs with the new key, server verifies by the corresponding ID; monitor usage rate of the old key.
+4. Disable the old key after the deadline; treat rejected requests as invalid credentials.
 
-Không chọn secret theo header tenant tự khai hoặc đoán tuần tự qua mọi khóa. `HmacClientRegistry` cần kiểm soát trạng thái active, thời hạn, owner client, tenant và scope. Quyền trong `GrantedAuthority` phải được cấp từ dữ liệu server đã xác thực, không suy ra từ header do client tự gửi.
+Do not select a secret based on a self-declared tenant header or try secrets sequentially across all keys. `HmacClientRegistry` must enforce active status, validity window, owning client, tenant, and scopes. Authorities in `GrantedAuthority` must be granted from verified server-side data, never inferred from headers sent by the client.
 
-## 7. Proxy/gateway: thống nhất byte thực sự được ký
+## 7. Proxy/Gateway: Agreeing on the Actual Signed Bytes
 
-Các lỗi khó tìm nhất thường xuất hiện khi client ký chuỗi A nhưng `WebFilter` nhận chuỗi B:
+The hardest bugs to track down usually appear when the client signs string A while `WebFilter` receives string B:
 
-| Tình huống | Rủi ro | Hướng xử lý |
+| Scenario | Risk | Mitigation |
 |---|---|---|
-| Gateway rewrite `/api/v1/partner/orders` thành `/partner/orders` | Raw path ký ở client khác raw path nhìn từ ứng dụng | Quy định rõ ký path trước hay sau rewrite; cố định cấu hình gateway và test end-to-end |
-| Proxy decode `%2F`, đổi thứ tự query hoặc chuẩn hóa encoding | Hai bên tạo canonical khác nhau | Dùng đúng raw path/raw query theo hợp đồng; tránh normalize ngầm |
-| Gateway giải nén, thay body, đổi line ending hoặc charset | SHA-256 body không khớp | Quy định ký bytes ở điểm nào và tránh biến đổi sau khi ký |
-| Header trùng, bị nối, bị đổi giá trị hoặc bị strip | Cách đọc/định dạng header khác nhau | Chỉ chấp nhận một giá trị cho từng header ký; xác định chính sách proxy và giới hạn header |
-| Tin `X-Forwarded-Uri` từ client ngoài | Kẻ tấn công điều khiển chuỗi dùng để xác minh | Chỉ dùng metadata forwarded từ proxy **đáng tin** theo cấu hình; không tự tin header tùy ý |
-| App chạy nhiều node với clock lệch hoặc nonce store cục bộ | Request hợp lệ bị từ chối, hoặc replay vượt qua node khác | Đồng bộ thời gian, dùng replay store chung và atomic |
+| Gateway rewrites `/api/v1/partner/orders` to `/partner/orders` | Raw path signed by client differs from raw path seen by application | Explicitly specify whether signing uses pre-rewrite or post-rewrite path; lock down gateway config and run end-to-end tests |
+| Proxy decodes `%2F`, reorders query parameters, or normalizes encoding | Both sides build different canonical strings | Use the exact raw path/raw query per contract; avoid implicit normalization |
+| Gateway decompresses, modifies body, or changes line endings or charset | Body SHA-256 mismatch | Specify at which boundary bytes are signed and avoid transformations after signing |
+| Duplicate headers, merged values, altered values, or stripped headers | Different header parsing/formatting | Accept only a single value for each signed header; define proxy policy and header limits |
+| Trusting `X-Forwarded-Uri` from external clients | Attacker controls the string used for verification | Only use forwarded metadata from a **trusted** proxy per configuration; never blindly trust arbitrary headers |
+| Multi-node app with clock drift or local nonce store | Valid requests get rejected, or replays succeed on another node | Synchronize clocks; use a shared atomic replay store |
 
-Với request body dạng JSON, việc “JSON giống nhau” về ngữ nghĩa không đủ: `{"a":1}` và `{ "a": 1 }` có digest khác nhau. Nếu muốn ký cấu trúc logic thay vì bytes, phải thiết kế một chuẩn canonical JSON riêng và kiểm thử các trường hợp Unicode, số, `null`, trùng key; không tự thêm vào HMAC V1.
+For JSON request bodies, "semantically identical JSON" is not enough: `{"a":1}` and `{ "a": 1 }` have different digests. If you want to sign logical structure instead of raw bytes, you must design a dedicated canonical JSON specification and test Unicode, numbers, `null`, and duplicate keys; do not bolt it onto HMAC V1 ad hoc.
 
-## 8. Ma trận kiểm thử cần có
+## 8. Required Test Matrix
 
-Dùng `WebTestClient`/integration test và signer ở phía client độc lập với code verify. Với mỗi trường hợp, kiểm tra cả HTTP status lẫn việc handler có được gọi hay không.
+Use `WebTestClient`/integration tests and a client-side signer independent of the verification code. For every case, assert both the HTTP status and whether the handler was invoked.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Chữ ký hợp lệ, timestamp còn hạn, nonce mới, key active | Qua filter; quyền được kiểm tra tiếp, handler nhận đầy đủ body |
-| Sai một byte body hoặc `X-Content-SHA256` | 401; handler không chạy |
-| Thay method/path/raw query khi tái sử dụng chữ ký | 401 |
-| Timestamp quá ±300 giây, nonce trùng, key không tồn tại hoặc đã revoke | 401 |
-| Thiếu header, ký tự Base64 sai, nhiều giá trị header cùng tên | 401 |
-| Body quá 1 MiB | 413; không cấp authentication |
-| Ký hợp lệ nhưng không có quyền trên resource/tenant | 403 từ authorization |
-| Hai request **đồng thời** cùng key ID và nonce qua hai instance | Chính xác một claim thành công |
-| Redis/replay store ngừng hoạt động | Không xác thực thành công; kiểm tra đáp ứng lỗi hạ tầng |
-| Body rỗng, UTF-8, binary, JSON có khoảng trắng; query chứa `%2F` | Digest/canonical đúng trên bytes nhận được |
-| End-to-end qua gateway có rewrite/path prefix, proxy header, body forwarding | Cùng hợp đồng ký hoặc từ chối rõ ràng khi sai |
-| Xoay key: cùng lúc old/new active; old bị revoke | Đúng trạng thái từng key ID |
+| Valid signature, fresh timestamp, new nonce, active key | Passes filter; permissions checked next; handler receives full body |
+| Single byte altered in body or `X-Content-SHA256` | 401; handler does not run |
+| Method/path/raw query altered while reusing signature | 401 |
+| Timestamp beyond ±300 seconds, duplicate nonce, nonexistent or revoked key | 401 |
+| Missing header, invalid Base64 characters, multiple values for same header name | 401 |
+| Body exceeds 1 MiB | 413; no authentication granted |
+| Valid signature but lacking permission on resource/tenant | 403 from authorization |
+| Two **concurrent** requests with same key ID and nonce across two instances | Exactly one claim succeeds |
+| Redis/replay store down | Fails to authenticate; verify infrastructure error handling |
+| Empty body, UTF-8, binary, JSON with whitespace; query containing `%2F` | Digest/canonical matches received bytes |
+| End-to-end through gateway with path/prefix rewrite, proxy headers, body forwarding | Matches signing contract or rejects clearly on mismatch |
+| Key rotation: old/new both active; old revoked | Matches status of each key ID |
 
-Nên kiểm tra riêng trường hợp **đọc body hai lần**: controller phải nhận nguyên vẹn bytes sau khi xác thực. Kiểm tra thêm request bị hủy giữa chừng để phát hiện rò rỉ pooled `DataBuffer`. Dùng `Clock.fixed(...)` khi test thời gian và fake `ReplayGuard` có hành vi atomic khi test race.
+Test **reading the body twice** separately: the controller must receive the exact intact bytes after authentication. Also test requests cancelled mid-stream to catch pooled `DataBuffer` leaks. Use `Clock.fixed(...)` when testing time windows and an atomic fake `ReplayGuard` when testing race conditions.
 
-### Quan sát hệ thống và xử lý sự cố
+### Observability and Troubleshooting
 
-Log các trường an toàn như request ID, key ID đã rút gọn/mã hóa, mã lỗi, độ trễ xác minh, kết quả credential lookup và replay check. **Không** ghi shared secret, raw body chứa dữ liệu nhạy cảm, canonical request đầy đủ hay signature vào log. Với 401, thông báo trả về client nên chung chung; chi tiết phân loại lỗi có thể lưu trong metrics/log nội bộ với quyền truy cập phù hợp.
+Log safe fields such as request ID, truncated/hashed key ID, error code, verification latency, credential lookup result, and replay check result. **Do not** log shared secrets, raw bodies containing sensitive data, full canonical requests, or signatures. For 401 responses, return a generic message to the client; detailed failure categories can be recorded in internal metrics/logs with proper access controls.
 
-Những metric có ích: `hmac.verify.success`, `hmac.verify.failure` theo nhóm nguyên nhân, tỷ lệ replay, kích thước body, thời gian lookup key, độ trễ Redis, lỗi proxy mismatch và tỷ lệ key cũ trong giai đoạn rotation.
+Useful metrics: `hmac.verify.success`, `hmac.verify.failure` by reason group, replay rate, body size, key lookup duration, Redis latency, proxy mismatch errors, and old-key ratio during rotation.
 
-## 9. Bài thực hành
+## 9. Hands-On Exercise
 
-Giả sử dịch vụ WebFlux nhận `POST /partner/orders` với JSON body, có hai client `partner-a` và `partner-b` thuộc hai tenant. Hãy triển khai ba tình huống sau:
+Suppose a WebFlux service receives `POST /partner/orders` with a JSON body, and has two clients `partner-a` and `partner-b` belonging to two tenants. Implement these three scenarios:
 
-1. Viết signer nhỏ cho client dùng `SecureRandom` tạo 16 byte nonce, `Instant.now().getEpochSecond()` để gửi timestamp và HMAC-SHA256 cho canonical V1. Xác minh rằng gửi lại nguyên request sau khi thành công sẽ nhận 401.
-2. Cấu hình `HmacClientRegistry` lưu hai key ID có tenant và quyền khác nhau; chỉ cho một client được đọc tài nguyên thuộc tenant của mình. Chứng minh chữ ký hợp lệ vẫn có thể bị 403.
-3. Đưa ứng dụng sau một reverse proxy có path rewrite. Tạo hai phép thử: signer và verifier cùng nhìn thấy path đã thống nhất thì thành công; signer dùng path khác thì 401. Ghi lại chính xác các chuỗi canonical ở môi trường test (không log secret trong production).
+1. Write a small client signer using `SecureRandom` to generate a 16-byte nonce, `Instant.now().getEpochSecond()` for the timestamp, and HMAC-SHA256 for canonical V1. Verify that re-sending the exact same request after a successful call returns 401.
+2. Configure `HmacClientRegistry` with two key IDs having different tenants and permissions; allow each client to read only resources belonging to its own tenant. Demonstrate that a valid signature can still receive 403.
+3. Place the application behind a reverse proxy with path rewriting. Create two tests: when signer and verifier observe the agreed path, it succeeds; when the signer uses a different path, it returns 401. Record the exact canonical strings in the test environment (never log secrets in production).
 
-**Câu hỏi tự kiểm tra:** Vì sao `WebFilter` không được `subscribe()` thủ công? Vì sao cùng một `Mono<Void>` trả về từ `chain.filter` cần được bọc `contextWrite`? Vì sao nonce store phải atomic và dùng chung giữa các node? Vì sao cần kiểm tra quyền sau khi HMAC đã được xác minh?
+**Self-check questions:** Why must `WebFilter` never call `subscribe()` manually? Why must the same `Mono<Void>` returned by `chain.filter` be wrapped with `contextWrite`? Why must the nonce store be atomic and shared across nodes? Why must permissions still be checked after HMAC has been verified?
 
-**Kết quả cần đạt:** Người học có thể gắn xác thực HMAC vào luồng reactive của Spring WebFlux mà không chặn event loop; request chỉ đi tiếp khi chữ ký, body digest, timestamp, nonce và credential hợp lệ; danh tính được truyền đúng trong Reactor Context và quyền được kiểm soát độc lập ở Spring Security/tầng nghiệp vụ.
-
+**Desired outcome:** Learners can integrate HMAC authentication into Spring WebFlux's reactive flow without blocking the event loop; requests proceed only when the signature, body digest, timestamp, nonce, and credential are valid; identity propagates properly in the Reactor Context; and authorization is controlled independently in Spring Security/the business layer.

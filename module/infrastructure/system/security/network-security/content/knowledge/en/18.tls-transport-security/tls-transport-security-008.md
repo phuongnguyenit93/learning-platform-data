@@ -1,31 +1,31 @@
-# Cipher suite và tiêu chí lựa chọn trong TLS: bảo mật kênh truyền theo đúng ngữ cảnh
+# Cipher Suites and Selection Criteria in TLS: Context-Aware Transport Security
 
-**Cipher suite** là tập lựa chọn thuật toán mật mã được hai đầu kết nối TLS thương lượng để bảo vệ dữ liệu trong một phiên. Nhưng ý nghĩa của tên cipher suite **khác nhau rõ rệt giữa TLS 1.2 và TLS 1.3**: với TLS 1.2, tên suite thường biểu thị cả cơ chế trao đổi khóa, xác thực và bảo vệ bản ghi; với TLS 1.3, cipher suite chủ yếu xác định **thuật toán AEAD cho dữ liệu và hàm băm dùng trong HKDF**, còn trao đổi khóa và chữ ký được thương lượng bằng các phần mở rộng riêng.
+A **cipher suite** is a negotiated set of cryptographic algorithms used by both ends of a TLS connection to protect session data. Yet the meaning of a cipher suite name **differs markedly between TLS 1.2 and TLS 1.3**: in TLS 1.2, the suite name usually expresses key exchange, authentication, and record protection together; in TLS 1.3, the cipher suite primarily specifies the **AEAD algorithm for data and the hash function used in HKDF**, while key exchange and signatures are negotiated via separate extensions.
 
-Trong chương **TLS và bảo mật kênh truyền** của học phần **SECURITY_NETWORK_SECURITY**, chọn cipher suite là một phần của thiết kế phòng vệ nhiều lớp. Kênh mã hóa phục vụ HTTPS, API, VPN kiểu TLS, DNS over TLS/HTTPS, kết nối dịch vụ nội bộ và một số luồng quản trị. Nó phải phối hợp với **định danh endpoint, quản lý chứng chỉ, firewall, phân đoạn, IDS/IPS, chính sách truy cập, cloud load balancer và vận hành khóa**.
+In the **TLS and Transport Security** chapter of the **SECURITY_NETWORK_SECURITY** module, selecting cipher suites is part of defense-in-depth design. Encrypted channels serve HTTPS, APIs, TLS-style VPNs, DNS over TLS/HTTPS, internal service links, and certain management flows. It must coordinate with **endpoint identity, certificate management, firewalls, segmentation, IDS/IPS, access policies, cloud load balancers, and key operations**.
 
-Bài này không xếp hạng một tên thuật toán như câu trả lời tuyệt đối. Thay vào đó, người học sẽ xây dựng **hồ sơ TLS (TLS policy/profile)** từ mô hình đe dọa, tính tương thích client, khả năng tăng tốc phần cứng, yêu cầu chuẩn hóa/tuân thủ, độ sẵn sàng và cách kiểm chứng thực tế. Các cấu hình và lệnh minh họa chỉ dùng cho môi trường được quản lý hoặc lab được cấp phép.
+This lesson does not rank one algorithm name as an absolute winner. Instead, learners build **TLS policies/profiles** grounded in threat models, client compatibility, hardware acceleration, compliance/standards mandates, availability, and practical verification. Illustrated configurations and commands apply strictly to managed environments or authorized labs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Đọc tên cipher suite TLS 1.2 và TLS 1.3 mà không đánh đồng cấu trúc.
-2. Phân biệt **key exchange, server/client authentication, record encryption, integrity và key derivation**.
-3. Giải thích AEAD, AES-GCM, ChaCha20-Poly1305, HKDF, nonce và authentication tag ở mức kiến trúc.
-4. Hiểu vì sao **(EC)DHE** quan trọng đối với forward secrecy và tại sao cơ chế PSK/resumption cần xét riêng.
-5. Phân tích vai trò RSA, ECDSA và những thuật toán chữ ký hỗ trợ trong xác thực TLS.
-6. Lựa chọn profile hiện đại cho TLS 1.3 và cấu hình tương thích TLS 1.2 khi thực sự cần.
-7. Đánh giá cipher suite theo client/OS, server library, CPU, hardware acceleration và quy định tổ chức.
-8. Kiểm chứng negotiated protocol, cipher suite, certificate, supported groups, ALPN và hành vi từ chối cấu hình không được phép.
-9. Nhận diện tình huống cấu hình sai tại reverse proxy, load balancer, VPN/TLS gateway hoặc đường service-to-service.
-10. Viết ma trận thử nghiệm, tiêu chí triển khai, giám sát và rollback có bằng chứng.
+1. Read TLS 1.2 and TLS 1.3 cipher suite names without conflating their structures.
+2. Distinguish **key exchange, server/client authentication, record encryption, integrity, and key derivation**.
+3. Explain AEAD, AES-GCM, ChaCha20-Poly1305, HKDF, nonces, and authentication tags at an architectural level.
+4. Understand why **(EC)DHE** matters for forward secrecy and why PSK/resumption mechanisms require separate evaluation.
+5. Analyze the roles of RSA, ECDSA, and supported signature algorithms in TLS authentication.
+6. Select modern profiles for TLS 1.3 and compatibility configs for TLS 1.2 when genuinely needed.
+7. Evaluate cipher suites by client/OS, server library, CPU, hardware acceleration, and organizational rules.
+8. Verify negotiated protocol, cipher suite, certificate, supported groups, ALPN, and rejection of disallowed settings.
+9. Spot misconfigurations at reverse proxies, load balancers, VPN/TLS gateways, or service-to-service paths.
+10. Draft an evidence-backed test matrix, deployment criteria, monitoring, and rollback plan.
 
-## 2. TLS bảo vệ điều gì?
+## 2. What Does TLS Protect?
 
-**Transport Layer Security (TLS)** thiết lập một kênh truyền có bảo vệ mật mã giữa các endpoint đã được xác thực theo profile và chính sách. TLS thường chạy trên transport đáng tin cậy như TCP; với QUIC, TLS 1.3 cung cấp cơ chế handshake và bí mật mật mã nhưng **QUIC có cơ chế bảo vệ packet riêng**, không đơn giản là các bản ghi TLS/TCP được chuyển qua UDP.
+**Transport Layer Security (TLS)** establishes a cryptographically protected channel between endpoints authenticated per profile and policy. TLS commonly runs over reliable transports like TCP; with QUIC, TLS 1.3 provides the handshake and cryptographic secrets while **QUIC applies its own packet protection**, rather than sending TLS/TCP records over UDP unchanged.
 
-Trong một phiên HTTPS điển hình:
+In a typical HTTPS session:
 
 ~~~mermaid
 sequenceDiagram
@@ -33,485 +33,485 @@ sequenceDiagram
     participant S as TLS server
     C->>S: ClientHello: versions, suites, key_share, groups
     S-->>C: ServerHello: version, suite, key_share
-    Note over C,S: Tính toán khóa handshake
+    Note over C,S: Compute handshake keys
     S-->>C: EncryptedExtensions, Certificate, CertificateVerify, Finished
-    C->>S: Finished sau khi xác minh theo chính sách
-    Note over C,S: Hai đầu có traffic secrets
-    C->>S: Application Data được bảo vệ
-    S-->>C: Application Data được bảo vệ
+    C->>S: Finished after verifying per policy
+    Note over C,S: Both ends hold traffic secrets
+    C->>S: Protected Application Data
+    S-->>C: Protected Application Data
 ~~~
 
-Đây là trình tự **TLS 1.3 full handshake giản lược**, không mô tả mọi trường hợp PSK, HelloRetryRequest, mutual TLS hoặc 0-RTT. Với TLS 1.2, thứ tự và cách thương lượng khác.
+This is a **simplified TLS 1.3 full handshake** sequence, omitting PSK, HelloRetryRequest, mutual TLS, and 0-RTT cases. In TLS 1.2, ordering and negotiation differ.
 
-### 2.1. Bốn câu hỏi bảo mật tách biệt
+### 2.1. Four Distinct Security Questions
 
-| Câu hỏi | Thành phần chính | Ví dụ |
+| Question | Primary Component | Example |
 |---|---|---|
-| Đang nói chuyện với **đúng endpoint**? | Certificate/identity và signature verification | Browser kiểm tra tên và chuỗi tin cậy chứng chỉ máy chủ |
-| Hai bên tạo **khóa phiên** như thế nào? | Key exchange, PSK và key schedule | ECDHE với X25519 hoặc P-256 khi được hỗ trợ |
-| Nội dung record được **mã hóa và xác thực** thế nào? | AEAD cipher | AES-GCM, ChaCha20-Poly1305 |
-| Khóa được **dẫn xuất và ràng buộc với handshake** ra sao? | KDF/hash, transcript, Finished | HKDF-SHA256 trong TLS 1.3 suite tương ứng |
+| Talking to **the right endpoint**? | Certificate/identity and signature verification | Browser checks server cert name and trust chain |
+| How do both sides establish **session keys**? | Key exchange, PSK, and key schedule | ECDHE with X25519 or P-256 where supported |
+| How are record contents **encrypted and authenticated**? | AEAD cipher | AES-GCM, ChaCha20-Poly1305 |
+| How are keys **derived and bound to the handshake**? | KDF/hash, transcript, Finished | HKDF-SHA256 in the matching TLS 1.3 suite |
 
-**Cipher suite không trả lời mọi câu hỏi trên trong TLS 1.3.** Ngay cả khi tên suite nhìn “mạnh”, client có thể gặp sự cố do xác thực chứng chỉ không đúng, cấu hình key exchange yếu ở phiên bản cũ hoặc có đường HTTP không mã hóa ngoài TLS.
+**The cipher suite does not answer all of these questions in TLS 1.3.** Even when a suite name looks “strong,” a client can still fail due to faulty certificate checks, weak key exchange in older versions, or unencrypted HTTP hops outside TLS.
 
-### 2.2. TLS không bảo đảm toàn bộ hệ thống an toàn
+### 2.2. TLS Does Not Guarantee Total System Security
 
-Một kết nối TLS có thể đúng về mật mã nhưng vẫn có rủi ro nếu:
+A TLS connection can be cryptographically sound yet remain at risk if:
 
-- Máy chủ hoặc client bị chiếm quyền, nên nội dung sau giải mã bị đọc.
-- Ứng dụng có lỗi authorization hoặc bị tấn công qua request hợp lệ về cú pháp.
-- DNS/route trỏ tới endpoint không mong muốn và client bỏ qua kiểm tra identity.
-- Traffic bị chặn, làm quá tải hoặc mất kết nối: **TLS không chống DoS hoàn toàn**.
-- Reverse proxy giải mã rồi gửi plaintext qua một đoạn nội bộ ngoài thiết kế.
-- Private key/certificate, session ticket key hoặc log chứa secret bị lộ.
+- Server or client is compromised, exposing post-decryption content.
+- The application contains authorization flaws or suffers syntactically valid attacks.
+- DNS/routing steers to an unintended endpoint and the client skips identity checks.
+- Traffic is blocked, overloaded, or dropped: **TLS does not stop DoS completely**.
+- A reverse proxy decrypts and forwards plaintext across an unplanned internal segment.
+- Private keys/certificates, session ticket keys, or secret-bearing logs leak.
 
-Vì vậy, việc chọn cipher suite phải nằm trong **TLS security profile** gồm version, groups, signature, certificate, verify policy, session behavior, observability và access control.
+Therefore, cipher suite selection must sit inside a broader **TLS security profile** covering versions, groups, signatures, certificates, verify policies, session behavior, observability, and access controls.
 
-## 3. Cipher suite là gì?
+## 3. What Is a Cipher Suite?
 
-Một **cipher suite** là định danh chuẩn cho một tổ hợp thuật toán nhất định. Khi TLS handshake, client quảng bá các suite hỗ trợ và server chọn một suite phù hợp với protocol version, chính sách và năng lực của hai phía.
+A **cipher suite** is a standard identifier for a specific combination of algorithms. During the TLS handshake, the client advertises supported suites and the server picks one matching the protocol version, policy, and mutual capabilities.
 
-### 3.1. Ví dụ tên TLS 1.2
+### 3.1. TLS 1.2 Name Example
 
 **TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256**
 
-Có thể đọc thành:
+Breakdown:
 
-| Thành phần | Ý nghĩa trong ví dụ TLS 1.2 |
+| Component | Meaning in the TLS 1.2 Example |
 |---|---|
-| TLS_ | Tiền tố định danh suite |
-| ECDHE | Trao đổi khóa Diffie–Hellman dạng elliptic curve tạm thời |
-| RSA | Cơ chế xác thực trao đổi bằng chứng chỉ/chữ ký RSA trong loại suite này |
-| WITH | Ngăn cách phần key exchange/authentication với record protection |
-| AES_128_GCM | AES với khóa 128-bit ở chế độ GCM, AEAD |
-| SHA256 | Hàm băm liên quan tới PRF/handshake theo định nghĩa TLS 1.2 suite |
+| `TLS_` | Suite identifier prefix |
+| `ECDHE` | Ephemeral Elliptic-Curve Diffie–Hellman key exchange |
+| `RSA` | Exchange authentication mechanism via RSA certificate/signature in this suite type |
+| `WITH` | Separates key exchange/auth from record protection |
+| `AES_128_GCM` | AES with 128-bit key in GCM mode, AEAD |
+| `SHA256` | Hash function tied to PRF/handshake per TLS 1.2 suite definition |
 
-Không nên suy ra “AES-128” là thuật toán trao đổi khóa, hoặc “RSA” nghĩa RSA mã hóa dữ liệu ứng dụng. Trong ví dụ này **ECDHE tạo bí mật khóa**, RSA phục vụ xác thực máy chủ, AES-GCM bảo vệ bản ghi.
+Never infer “AES-128” is the key-exchange algorithm, or “RSA” means RSA encrypts application payloads. Here **ECDHE derives key secrets**, RSA authenticates the server, and AES-GCM protects records.
 
-### 3.2. Ví dụ tên TLS 1.3
+### 3.2. TLS 1.3 Name Example
 
 **TLS_AES_128_GCM_SHA256**
 
-Tên ngắn hơn, **không có ECDHE hoặc RSA**:
+Shorter name, **no ECDHE or RSA**:
 
-| Thành phần | Ý nghĩa trong TLS 1.3 |
+| Component | Meaning in TLS 1.3 |
 |---|---|
-| TLS_AES_128_GCM | AEAD bảo vệ record dùng AES-128-GCM |
-| SHA256 | Hash dùng trong HKDF/key schedule của suite |
-| ECDHE/X25519/P-256 | Được thương lượng ngoài tên cipher suite nếu sử dụng (EC)DHE |
-| RSA-PSS/ECDSA/EdDSA | Thuật toán ký xác thực được thương lượng theo hỗ trợ và policy, không cố định bởi suite |
+| `TLS_AES_128_GCM` | AEAD protecting records using AES-128-GCM |
+| `SHA256` | Hash used in the suite's HKDF/key schedule |
+| `ECDHE/X25519/P-256` | Negotiated outside the cipher suite name when using (EC)DHE |
+| `RSA-PSS/ECDSA/EdDSA` | Authentication signing algorithms negotiated per support and policy, not fixed by suite |
 
-**Cùng một cipher suite TLS 1.3 có thể đi với những nhóm trao đổi khóa và loại chứng chỉ khác nhau**, khi những lựa chọn đó hợp lệ và hai phía đều hỗ trợ.
+**The same TLS 1.3 cipher suite can pair with different key-exchange groups and certificate types**, when valid and mutually supported.
 
-### 3.3. Tên suite không phải tiêu chuẩn đánh giá đơn độc
+### 3.3. A Suite Name Is Not a Standalone Evaluation Criterion
 
-Để đánh giá đầy đủ một kết nối cần biết ít nhất:
+To assess a connection thoroughly, determine at least:
 
-- Phiên bản TLS được thương lượng.
-- Cipher suite được chọn.
-- Supported/key-exchange group, ví dụ X25519 hay P-256.
-- Certificate chain, loại public key và signature algorithm.
-- Client có thật sự xác minh tên máy chủ/trust chain không.
-- Session dùng full handshake, resumption hoặc PSK profile nào.
-- Các lựa chọn ALPN (HTTP/2, HTTP/1.1...) khi có.
-- Có client authentication/mTLS khi chính sách yêu cầu không.
-- Record được bảo vệ đến endpoint nào và đoạn phía sau còn TLS không.
+- Negotiated TLS version.
+- Selected cipher suite.
+- Supported/key-exchange group, e.g., X25519 vs. P-256.
+- Certificate chain, public key type, and signature algorithm.
+- Whether the client truly verifies server hostname/trust chain.
+- Whether the session used full handshake, resumption, or which PSK profile.
+- ALPN selections (HTTP/2, HTTP/1.1, etc.) when used.
+- Whether client authentication/mTLS applies where policy mandates.
+- Which endpoint terminates protected records and whether subsequent hops stay on TLS.
 
-## 4. Sự khác nhau giữa TLS 1.2 và TLS 1.3
+## 4. Differences Between TLS 1.2 and TLS 1.3
 
-TLS 1.3 không chỉ đổi số phiên bản. Nó tái cấu trúc việc thương lượng mật mã và loại bỏ nhiều lựa chọn cũ từng làm TLS khó cấu hình đúng.
+TLS 1.3 did not merely bump a version number. It restructured cryptographic negotiation and removed legacy options that historically made TLS hard to configure safely.
 
-| Nội dung | TLS 1.2 | TLS 1.3 |
+| Topic | TLS 1.2 | TLS 1.3 |
 |---|---|---|
-| Cấu trúc cipher suite | Gồm các thành phần key exchange/authentication/record/KDF theo suite | Chủ yếu chọn AEAD + HKDF hash |
-| Key exchange | Có nhiều kiểu, gồm cả RSA key transport trong các suite cũ | (EC)DHE hoặc PSK modes theo profile; key exchange tách khỏi suite |
-| Record cipher | Có AEAD, CBC và các lựa chọn lịch sử | Chỉ các AEAD cipher được định nghĩa/hỗ trợ |
-| Signature | Gắn phần nào với loại suite, song có extension hỗ trợ | Thương lượng độc lập qua signature_algorithms và profile |
-| Forward secrecy | Chỉ có khi cơ chế exchange phù hợp, ví dụ ECDHE | Full (EC)DHE handshake hỗ trợ; **PSK-only không có tính chất tương đương** |
-| Renegotiation kiểu TLS 1.2 | Có cơ chế renegotiation | Không sử dụng renegotiation kiểu TLS 1.2 |
-| 0-RTT | Không theo cơ chế 0-RTT của TLS 1.3 | Có thể có trong PSK/resumption và phải quản lý replay |
-| Độ phức tạp cấu hình suite | Nhiều tổ hợp cipher/auth/kex | Danh sách suite ngắn hơn; policy vẫn cần groups/signatures/PSK |
+| Cipher suite structure | Bundles key exchange/auth/record/KDF per suite | Primarily picks AEAD + HKDF hash |
+| Key exchange | Multiple types, including RSA key transport in older suites | (EC)DHE or PSK modes per profile; key exchange decoupled from suite |
+| Record cipher | Includes AEAD, CBC, and historical options | Only defined/supported AEAD ciphers |
+| Signature | Partially tied to suite type, though extensions exist | Negotiated independently via `signature_algorithms` and profile |
+| Forward secrecy | Only with suitable exchange like ECDHE | Full (EC)DHE handshake supports it; **PSK-only lacks equivalent property** |
+| TLS 1.2-style renegotiation | Renegotiation mechanism present | Does not use TLS 1.2-style renegotiation |
+| 0-RTT | Not per TLS 1.3 0-RTT mechanism | Available in PSK/resumption; replay must be governed |
+| Suite config complexity | Many cipher/auth/kex combinations | Shorter suite list; policy still needs groups/signatures/PSK |
 
-**Lưu ý quan trọng:** TLS 1.3 thường được ưu tiên cho triển khai hiện đại; **TLS 1.2 có thể vẫn cần** khi có client được quản trị chưa nâng cấp và được cấu hình với profile mạnh. TLS 1.0/1.1 và SSL phiên bản cũ không phải lựa chọn phù hợp cho endpoint bảo mật hiện đại.
+**Important note:** TLS 1.3 is normally preferred for modern deployments; **TLS 1.2 may still be needed** for managed un-upgraded clients when configured with a strong profile. TLS 1.0/1.1 and older SSL versions are unsuitable for modern secure endpoints.
 
-### 4.1. Khi client và server không có suite chung
+### 4.1. When Client and Server Share No Common Suite
 
-Ví dụ server chỉ cho TLS 1.3 + AEAD hiện đại, nhưng client quá cũ chỉ biết TLS 1.0/1.1 hoặc suite CBC/RC4. Handshake có thể bị từ chối; đây không phải lúc nào cũng là “lỗi mạng”.
+For instance, a server allows only TLS 1.3 + modern AEAD, while an ancient client knows only TLS 1.0/1.1 or CBC/RC4 suites. The handshake will be rejected; this is not always a “network outage.”
 
-**Không giải quyết bằng cách bật mọi cipher yếu để tương thích.** Nên nâng cấp client, tạo endpoint riêng được phân vùng chặt cho trường hợp ngoại lệ và có thời hạn loại bỏ, hoặc thay ứng dụng nếu không bảo đảm được mức bảo mật yêu cầu.
+**Never fix this by enabling all weak ciphers for compatibility.** Upgrade the client, isolate an exception-scoped segmented endpoint with a retirement date, or replace the app if security minimums cannot be met.
 
-## 5. AEAD: mã hóa và xác thực dữ liệu trong một cơ chế
+## 5. AEAD: Encrypting and Authenticating Data in One Mechanism
 
-**AEAD (Authenticated Encryption with Associated Data)** bảo vệ cả **tính bí mật và tính toàn vẹn/xác thực** của bản ghi trong phạm vi khóa và cấu trúc giao thức. Những thuật toán AEAD quan trọng trong TLS hiện đại gồm **AES-GCM** và **ChaCha20-Poly1305**.
+**AEAD (Authenticated Encryption with Associated Data)** protects both **confidentiality and integrity/authenticity** of records within key and protocol bounds. Key AEAD algorithms in modern TLS include **AES-GCM** and **ChaCha20-Poly1305**.
 
-Ở mức khái niệm:
+Conceptually:
 
 ~~~text
 Input:
   key
-  nonce (duy nhất theo yêu cầu của cơ chế)
+  nonce (unique per mechanism rules)
   plaintext
-  associated_data (header/context được xác thực)
+  associated_data (authenticated header/context)
 
 AEAD Encrypt -> ciphertext + authentication tag
 
 AEAD Decrypt:
-  kiểm tra authentication tag
-  nếu không hợp lệ -> từ chối record
-  nếu hợp lệ -> cung cấp plaintext
+  verify authentication tag
+  if invalid -> reject record
+  if valid -> output plaintext
 ~~~
 
-**Associated data (AAD)** là thông tin không nhất thiết được mã hóa nhưng được ràng buộc toàn vẹn. Trong TLS, cách record header, sequence number và nonce kết hợp phụ thuộc phiên bản và thuật toán.
+**Associated data (AAD)** is data not necessarily encrypted yet bound for integrity. In TLS, how record headers, sequence numbers, and nonces combine depends on protocol version and algorithm.
 
-### 5.1. Nonce và nguy cơ dùng lại
+### 5.1. Nonces and Reuse Risks
 
-Nhiều AEAD mode có yêu cầu nghiêm ngặt về **không tái sử dụng nonce cùng một key**, đặc biệt với AES-GCM. Reuse có thể phá vỡ giả định bảo mật nghiêm trọng.
+Many AEAD modes strictly require **never reusing a nonce with the same key**, especially AES-GCM. Reuse can severely shatter security assumptions.
 
-Trong TLS, **record protection tự quản lý nonce/sequence theo giao thức**. Người cấu hình server thường không tự viết nonce cho từng packet, nhưng phải đảm bảo implementation được cập nhật và không tự tạo một giao thức tùy ý bằng cách sao chép AES-GCM mà thiếu quản lý nonce.
+In TLS, **record protection manages nonces/sequences automatically per protocol**. Server operators do not manually generate nonces per packet, yet must keep implementations patched and never invent custom protocols copying AES-GCM without nonce governance.
 
-### 5.2. Authentication tag không phải chữ ký của máy chủ
+### 5.2. An Authentication Tag Is Not a Server Signature
 
-Tag AEAD chứng minh record không bị thay đổi theo khóa phiên trong mô hình mật mã tương ứng; nó **không thay thế xác thực danh tính endpoint ban đầu**. Chứng chỉ và handshake verification vẫn cần để client biết khóa phiên được thiết lập với đúng server.
+The AEAD tag proves a record was not altered under the session key within the cryptographic model; it **does not replace initial endpoint identity authentication**. Certificates and handshake verification remain required so the client knows session keys were established with the right server.
 
-### 5.3. Không đánh đồng AEAD với mọi dạng “AES”
+### 5.3. Do Not Equate AEAD with Every Form of “AES”
 
-AES là **block cipher**, có nhiều mode sử dụng. **AES-GCM** là AEAD; **AES-CBC** trong các TLS 1.2 cipher suite cũ có cách kết hợp mã hóa và MAC khác, cần xử lý padding và lỗi giải mã cẩn thận. Không thể đánh giá an toàn của một suite chỉ bằng việc thấy chữ “AES”.
+AES is a **block cipher** with multiple modes. **AES-GCM** is AEAD; **AES-CBC** in older TLS 1.2 suites pairs encryption and MAC differently, demanding strict padding and decryption-error handling. You cannot judge a suite's safety simply by spotting the letters “AES.”
 
-## 6. Các cipher suite thường gặp trong TLS 1.3
+## 6. Common Cipher Suites in TLS 1.3
 
-| Suite | Record cipher | HKDF hash | Gợi ý sử dụng |
+| Suite | Record Cipher | HKDF Hash | Usage Guidance |
 |---|---|---|---|
-| **TLS_AES_128_GCM_SHA256** | AES-128-GCM | SHA-256 | Lựa chọn hiện đại phổ biến, thường hiệu quả với AES acceleration |
-| **TLS_AES_256_GCM_SHA384** | AES-256-GCM | SHA-384 | Có thể phù hợp chính sách yêu cầu AES-256 và nền tảng hỗ trợ |
-| **TLS_CHACHA20_POLY1305_SHA256** | ChaCha20-Poly1305 | SHA-256 | Lựa chọn hiện đại hữu ích khi AES hardware acceleration không có hoặc không tối ưu |
-| **TLS_AES_128_CCM_SHA256** | AES-128-CCM | SHA-256 | Lựa chọn tiêu chuẩn ở những triển khai/profile có yêu cầu cụ thể |
-| **TLS_AES_128_CCM_8_SHA256** | AES-128-CCM với tag rút ngắn | SHA-256 | Chỉ cân nhắc trong bối cảnh chuyên biệt; không là mặc định chung cho dịch vụ Internet |
+| **TLS_AES_128_GCM_SHA256** | AES-128-GCM | SHA-256 | Common modern choice, typically fast with AES acceleration |
+| **TLS_AES_256_GCM_SHA384** | AES-256-GCM | SHA-384 | Suits policies requiring AES-256 on supported platforms |
+| **TLS_CHACHA20_POLY1305_SHA256** | ChaCha20-Poly1305 | SHA-256 | Helpful modern choice where AES hardware acceleration is absent or suboptimal |
+| **TLS_AES_128_CCM_SHA256** | AES-128-CCM | SHA-256 | Standard option in deployments/profiles with specific mandates |
+| **TLS_AES_128_CCM_8_SHA256** | AES-128-CCM with shortened tag | SHA-256 | Consider only in specialized contexts; not a general Internet default |
 
-Không phải mọi thư viện TLS hoặc client hỗ trợ toàn bộ năm suite. Hỗ trợ **CCM/CCM_8** thường không phổ biến như GCM và ChaCha20-Poly1305 trong nhiều stack web thông dụng.
+Not every TLS library or client supports all five suites. **CCM/CCM_8** support is far less widespread than GCM and ChaCha20-Poly1305 across common web stacks.
 
-### 6.1. AES-128-GCM có “yếu” vì chỉ 128-bit?
+### 6.1. Is AES-128-GCM “Weak” Because It Is 128-Bit?
 
-Không thể kết luận như vậy. **AES-128** là một độ dài khóa được sử dụng rộng rãi cho bảo mật hiện đại. Sự an toàn của kênh không chỉ do số bit khóa đối xứng: key exchange, private key protection, certificate verification, downgrade resistance và endpoint security cũng có vai trò lớn.
+No such conclusion is warranted. **AES-128** is a key length widely used for modern security. Channel security depends on more than symmetric bit length: key exchange, private key protection, certificate validation, downgrade resistance, and endpoint security all play major roles.
 
-**AES-256-GCM** có khóa dài hơn và một số profile/đánh giá tuân thủ có thể ưu tiên. Tuy nhiên lựa chọn nó không tự làm mọi phần của TLS tương đương “256-bit security”; các thuật toán trao đổi khóa, chữ ký và hash có **mức bảo mật khác nhau**.
+**AES-256-GCM** uses a longer key and certain profiles/compliance checks prefer it. Still, picking it does not elevate every TLS component to “256-bit security”; key-exchange, signature, and hash algorithms possess **different security levels**.
 
-### 6.2. Vì sao ChaCha20-Poly1305 đáng cân nhắc?
+### 6.2. Why Consider ChaCha20-Poly1305?
 
-ChaCha20-Poly1305 thường hiệu quả trên những nền tảng thiếu phần cứng tăng tốc AES hoặc có yêu cầu phần mềm nhất định. Nhưng ở server có AES-NI hoặc acceleration phù hợp, **AES-GCM có thể nhanh hơn**. Không áp đặt thứ tự tối ưu cho mọi CPU, điện thoại hay thiết bị IoT mà không đo workload thực tế.
+ChaCha20-Poly1305 often performs competitively on platforms lacking dedicated AES hardware acceleration or under specific software needs. On servers with AES-NI or hardware offload, **AES-GCM can be faster**. Never impose one fixed preference order across all CPUs, phones, or IoT gear without measuring real workloads.
 
-### 6.3. CCM và tag ngắn
+### 6.3. CCM and Short Tags
 
-Một số suite AES-CCM được tiêu chuẩn hóa cho các trường hợp cụ thể. Với **CCM_8**, tag xác thực ngắn hơn, ảnh hưởng đến biên an toàn giả mạo theo mô hình sử dụng. **Không bật mặc định chỉ để có nhiều suite hơn**; hãy dùng profile/nền tảng có cơ sở và đánh giá riêng về giới hạn bảo mật, khả năng tương thích.
+Certain AES-CCM suites are standardized for specialized use cases. With **CCM_8**, the shorter authentication tag narrows forgery margins depending on the usage model. **Do not enable it by default just to list more suites**; rely on sound platform profiles and review security margins and interoperability explicitly.
 
-## 7. Các cipher suite TLS 1.2 nên hiểu và chọn thế nào?
+## 7. How to Understand and Select TLS 1.2 Cipher Suites
 
-Khi một endpoint buộc phải hỗ trợ TLS 1.2, ưu tiên thường là suite dùng **ECDHE + AEAD** cùng phương thức xác thực phù hợp với chứng chỉ và client.
+When an endpoint must support TLS 1.2, prefer suites pairing **ECDHE + AEAD** with an authentication method matching the certificate and clients.
 
-| Cipher suite TLS 1.2 | Ý nghĩa chính | Đánh giá khái niệm |
+| TLS 1.2 Cipher Suite | Core Meaning | Conceptual Assessment |
 |---|---|---|
-| **TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256** | ECDHE, RSA auth, AES-128-GCM | Ứng viên mạnh khi cần TLS 1.2 và chứng chỉ RSA |
-| **TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384** | ECDHE, RSA auth, AES-256-GCM | Ứng viên nếu profile và thiết bị hỗ trợ |
-| **TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256** | ECDHE, ECDSA auth, AES-128-GCM | Ứng viên phù hợp chứng chỉ ECDSA và client tương thích |
-| **TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384** | ECDHE, ECDSA auth, AES-256-GCM | Ứng viên TLS 1.2 với ECDSA và AES-256 |
-| **TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256** | ECDHE, RSA auth, ChaCha20-Poly1305 | Khi thư viện/client hỗ trợ profile tương ứng |
-| **TLS_RSA_WITH_AES_128_GCM_SHA256** | RSA key transport, AES-GCM | Có AEAD nhưng **không có forward secrecy kiểu ECDHE**; không là lựa chọn ưu tiên |
+| **TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256** | ECDHE, RSA auth, AES-128-GCM | Strong candidate when needing TLS 1.2 and RSA certs |
+| **TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384** | ECDHE, RSA auth, AES-256-GCM | Candidate if profile and hardware support it |
+| **TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256** | ECDHE, ECDSA auth, AES-128-GCM | Fits ECDSA certs and compatible clients |
+| **TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384** | ECDHE, ECDSA auth, AES-256-GCM | TLS 1.2 candidate with ECDSA and AES-256 |
+| **TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256** | ECDHE, RSA auth, ChaCha20-Poly1305 | When libraries/clients support this profile |
+| **TLS_RSA_WITH_AES_128_GCM_SHA256** | RSA key transport, AES-GCM | Has AEAD yet **lacks ECDHE-style forward secrecy**; not preferred |
 
-Đây là **tên định danh IANA** minh họa; OpenSSL/Nginx hoặc một sản phẩm khác có thể dùng **tên cấu hình alias** khác. Chẳng hạn một số triển khai OpenSSL dùng dạng **ECDHE-RSA-AES128-GCM-SHA256** thay cho tên TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256.
+These are illustrative **IANA identifier names**; OpenSSL/Nginx or other products may use different **config aliases**. For example, some OpenSSL setups use **ECDHE-RSA-AES128-GCM-SHA256** instead of `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`.
 
-### 7.1. Vì sao tránh static RSA key transport?
+### 7.1. Why Avoid Static RSA Key Transport?
 
-Các suite TLS 1.2 bắt đầu bằng **TLS_RSA_WITH_...** dùng RSA key transport, khác với **TLS_ECDHE_RSA_WITH_...**. Với static RSA key transport, nếu một private key dài hạn bị lộ, điều đó có thể tạo nguy cơ cho những phiên đã được ghi lại theo mô hình trao đổi khóa và điều kiện tấn công tương ứng.
+TLS 1.2 suites starting with **`TLS_RSA_WITH_...`** use RSA key transport, distinct from **`TLS_ECDHE_RSA_WITH_...`**. With static RSA key transport, compromise of a long-term private key can endanger previously recorded sessions under that key-exchange model and attack conditions.
 
-ECDHE sử dụng ephemeral key exchange để cung cấp **forward secrecy** cho những phiên được tạo đúng; việc lộ private key xác thực về sau không tự giải mã các session cũ đã được ghi lại. Dù vậy, nếu endpoint bị chiếm lúc phiên đang hoạt động hoặc traffic secrets bị đánh cắp, forward secrecy **không bảo vệ được những bí mật đó**.
+ECDHE uses ephemeral key exchange to deliver **forward secrecy** for properly established sessions; later exposure of the authentication private key does not automatically decrypt recorded sessions. Still, if an endpoint is compromised during an active session or traffic secrets are stolen, forward secrecy **cannot protect those exposed secrets**.
 
-### 7.2. Vì sao không ưu tiên CBC trong TLS 1.2?
+### 7.2. Why Avoid CBC in TLS 1.2?
 
-TLS 1.2 CBC suites có cơ chế MAC/padding và phụ thuộc implementation xử lý lỗi theo cách an toàn. Lịch sử TLS có nhiều vấn đề liên quan CBC và cách xử lý timing/padding; AEAD giảm một số lớp rủi ro này và có profile rõ hơn cho cấu hình hiện đại.
+TLS 1.2 CBC suites use separate MAC/padding handling and depend heavily on error-safe implementations. TLS history contains numerous issues tied to CBC timing/padding handling; AEAD eliminates several of those risk classes and provides cleaner modern profiles.
 
-Không tuyên bố **mọi triển khai CBC đều đang bị khai thác thành công**, nhưng đối với hệ thống mới, nên ưu tiên TLS 1.3 và TLS 1.2 ECDHE+AEAD thay vì mở rộng CBC vì mục tiêu tương thích không được xác minh.
+Never claim **every CBC deployment is actively exploited**, yet for new systems prioritize TLS 1.3 and TLS 1.2 ECDHE+AEAD instead of keeping CBC for unverified compatibility.
 
-## 8. Những thuật toán/cơ chế cũ cần tránh
+## 8. Legacy Algorithms and Mechanisms to Avoid
 
-| Nhóm | Vấn đề | Chính sách phòng thủ |
+| Group | Issue | Defensive Policy |
 |---|---|---|
-| SSL 2.0/3.0, TLS 1.0/1.1 | Phiên bản cũ với hạn chế bảo mật lịch sử | Không bật trên endpoint hiện đại |
-| RC4 | Thiên lệch và điểm yếu mật mã đã được công bố | Không cho phép RC4 suites |
-| 3DES / DES | Độ an toàn và kích thước block/tính năng không phù hợp nhu cầu hiện đại | Không dùng trong TLS profile mới |
-| NULL / aNULL / EXPORT | Không mã hóa, thiếu xác thực hoặc độ an toàn cực thấp | Loại bỏ hoàn toàn |
-| Static RSA key transport | Thiếu forward secrecy như ECDHE | Không ưu tiên; loại khỏi profile hiện đại |
-| CBC suites lịch sử | Phức tạp về padding/MAC và có rủi ro thực thi | Tránh khi có TLS 1.2 AEAD hoặc TLS 1.3 |
-| Anonymous key exchange | Không xác thực peer, nguy cơ man-in-the-middle | Không cho phép |
-| Weak groups/short keys | Giảm mức an toàn trao đổi khóa hoặc chữ ký | Dùng nhóm/độ dài được policy chấp nhận |
+| SSL 2.0/3.0, TLS 1.0/1.1 | Outdated versions with historical security limits | Disable on modern endpoints |
+| RC4 | Published cryptographic biases and weaknesses | Disallow RC4 suites |
+| 3DES / DES | Security margin and 64-bit block size unfit for modern use | Exclude from new TLS profiles |
+| NULL / aNULL / EXPORT | Unencrypted, unauthenticated, or severely weakened | Eliminate completely |
+| Static RSA key transport | Lacks ECDHE-style forward secrecy | Disprefer; exclude from modern profiles |
+| Historical CBC suites | Padding/MAC complexity and implementation risks | Avoid where TLS 1.2 AEAD or TLS 1.3 exists |
+| Anonymous key exchange | No peer authentication, MITM exposure | Prohibit |
+| Weak groups / short keys | Lowers key-exchange or signature security | Enforce policy-approved groups/lengths |
 
-Một số hệ thống cũ có thể chỉ hỗ trợ profile không đạt yêu cầu. Khi đó lựa chọn an toàn hơn thường là **nâng cấp/loại bỏ client**, hoặc cô lập bằng một gateway chuyển tiếp có kiểm soát và thời hạn chấm dứt, thay vì làm suy giảm TLS của mọi người dùng trên endpoint public.
+Some legacy devices may support only non-compliant profiles. In those cases, the safer choice is usually **upgrading/retiring the client**, or isolating it behind a controlled translation gateway with an end date, rather than degrading TLS for all users on a public endpoint.
 
-### 8.1. Không chỉ là danh sách cipher
+### 8.1. More Than a Cipher List
 
-Ngay cả khi đã tắt suite yếu, nếu client bỏ xác minh chứng chỉ, server cho HTTP plaintext hoặc có thể bị downgrade vì cấu hình version sai, kênh vẫn thiếu bảo vệ. **Hardening là tập kiểm soát**, không phải một dòng danh sách cipher.
+Even after disabling weak suites, if clients skip certificate verification, servers permit plaintext HTTP, or misconfigured versions allow downgrade, the channel remains exposed. **Hardening is a set of controls**, not a single cipher-list line.
 
-## 9. Key exchange, forward secrecy và supported groups
+## 9. Key Exchange, Forward Secrecy, and Supported Groups
 
-Các nhóm trao đổi khóa xác định cách hai bên tạo **shared secret** cho key schedule. Với TLS 1.3 dùng (EC)DHE, sự lựa chọn group được thương lượng **riêng** khỏi cipher suite.
+Key-exchange groups define how both sides establish the **shared secret** feeding the key schedule. In TLS 1.3 with (EC)DHE, group selection is negotiated **separately** from the cipher suite.
 
-### 9.1. ECDHE và các nhóm thường gặp
+### 9.1. ECDHE and Common Groups
 
-| Nhóm | Họ thuật toán | Ý nghĩa |
+| Group | Algorithm Family | Meaning |
 |---|---|---|
-| **X25519** | Elliptic-curve Diffie–Hellman | Được hỗ trợ rộng rãi trong nhiều TLS stack hiện đại |
-| **secp256r1 (P-256)** | ECDHE theo đường cong NIST | Có thể phù hợp nhiều profile, thư viện và yêu cầu tuân thủ |
-| **secp384r1 (P-384)** | ECDHE theo đường cong NIST | Có thể cần trong một số profile hoặc chính sách cụ thể |
-| **Finite-field DHE** | Diffie–Hellman trên nhóm hữu hạn | Có thể được hỗ trợ, nhưng cần nhóm an toàn phù hợp và cấu hình chuẩn |
-| **Hybrid/post-quantum groups** | Kết hợp cơ chế trao đổi khóa theo chuẩn/hỗ trợ mới | Cần kiểm tra phiên bản, interoperability và policy, **không phải một cipher suite AEAD mới** |
+| **X25519** | Elliptic-curve Diffie–Hellman | Broadly supported across modern TLS stacks |
+| **secp256r1 (P-256)** | NIST-curve ECDHE | Fits many profiles, libraries, and compliance mandates |
+| **secp384r1 (P-384)** | NIST-curve ECDHE | Required by certain specific profiles or policies |
+| **Finite-field DHE** | Diffie–Hellman over finite fields | Supported where needed, requiring strong safe groups and clean config |
+| **Hybrid/post-quantum groups** | Combines standardized/emerging key exchanges | Requires checking versions, interop, and policy; **not a new AEAD cipher suite** |
 
-Lựa chọn nhóm phụ thuộc **stack, chính sách, khả năng kết nối và mức bảo mật**. Không mặc định tất cả client đều biết X25519; cũng không mặc định một tổ chức bắt buộc dùng P-384 cho mọi ứng dụng.
+Group selection depends on **stack, policy, interoperability, and security level**. Do not assume every client speaks X25519, nor assume every organization mandates P-384 everywhere.
 
-### 9.2. Forward secrecy là gì?
+### 9.2. What Is Forward Secrecy?
 
-**Forward secrecy** có nghĩa ở phạm vi thỏa thuận khóa phù hợp: việc lộ **khóa xác thực dài hạn về sau** không tự cho phép giải mã những session đã được ghi lại, vì session dùng bí mật tạm thời đã được xử lý/loại bỏ đúng.
+**Forward secrecy** means within proper key agreement: future compromise of **long-term authentication keys** does not allow decrypting recorded past sessions, because sessions relied on ephemeral secrets properly generated and discarded.
 
 ~~~text
-Chứng chỉ/khóa dài hạn của server
+Server long-term certificate/key
       |
-      +--> xác thực handshake
+      +--> authenticates handshake
               
 Ephemeral secret C + Ephemeral secret S
       |
       +--> shared secret --> key schedule --> traffic secrets
                                          |
-                                         +--> AEAD bảo vệ record
+                                         +--> AEAD protects records
 ~~~
 
-Trong thực tế, endpoint phải dùng PRNG phù hợp, xử lý khóa an toàn và không lưu traffic secrets dài hạn ngoài ý muốn. Nếu một attacker có quyền đọc bộ nhớ ở thời điểm phiên đang hoạt động, forward secrecy không tự ngăn họ lấy session keys.
+In practice, endpoints must use sound PRNGs, handle keys securely, and avoid retaining traffic secrets past necessity. If an attacker reads process memory while a session runs, forward secrecy cannot stop them from stealing active session keys.
 
-### 9.3. TLS 1.3 và PSK resumption
+### 9.3. TLS 1.3 and PSK Resumption
 
-TLS 1.3 hỗ trợ **PSK (pre-shared key)**, ví dụ trong session resumption. Có thể sử dụng **PSK kết hợp (EC)DHE** hoặc những mode theo tiêu chuẩn không bổ sung DHE. Vì vậy câu “mọi phiên TLS 1.3 đều forward-secret giống nhau” **không chính xác**.
+TLS 1.3 supports **PSKs (pre-shared keys)**, such as for session resumption. It can run **PSK combined with (EC)DHE** or standard modes without adding DHE. Thus claiming “every TLS 1.3 session has identical forward secrecy” is **false**.
 
-Khi cần mức đảm bảo chặt, hãy xác định **PSK key-exchange mode, session ticket lifecycle, key rotation, resumption scope và cấu hình forward secrecy** của triển khai. Cipher suite TLS_AES_128_GCM_SHA256 một mình không nói mode nào đã được dùng.
+When strict assurance matters, verify the **PSK key-exchange mode, session ticket lifecycle, key rotation, resumption scope, and forward secrecy configuration** of your deployment. `TLS_AES_128_GCM_SHA256` alone never reveals which mode ran.
 
-## 10. Chứng chỉ TLS và signature algorithms
+## 10. TLS Certificates and Signature Algorithms
 
-Trong HTTPS server authentication, client thường kiểm tra chứng chỉ máy chủ và xác minh handshake signature bằng những thuật toán được phép. Có thể dùng:
+In HTTPS server authentication, clients verify the server certificate and handshake signature using permitted algorithms. Options include:
 
-- **RSA signatures**, ví dụ những profile RSA-PSS phù hợp với TLS version.
-- **ECDSA signatures** với đường cong và hash tương ứng.
-- **EdDSA signatures** như Ed25519 trong những triển khai và policy hỗ trợ.
-- Những profile mới khác nếu tiêu chuẩn, sản phẩm và tổ chức cho phép.
+- **RSA signatures**, such as RSA-PSS profiles matching the TLS version.
+- **ECDSA signatures** with matching curves and hashes.
+- **EdDSA signatures** like Ed25519 where supported by implementations and policy.
+- Other emerging profiles permitted by standards, products, and policy.
 
-### 10.1. Public-key algorithm khác cipher suite AEAD
+### 10.1. Public-Key Algorithms Differ from AEAD Cipher Suites
 
-Trong TLS 1.3, một server có certificate ECDSA có thể thương lượng **TLS_AES_128_GCM_SHA256**; server dùng RSA certificate phù hợp cũng có thể thương lượng cùng suite nếu các signature algorithms được hỗ trợ.
+In TLS 1.3, an ECDSA-certificate server can negotiate **`TLS_AES_128_GCM_SHA256`**; an RSA-certificate server can negotiate the exact same suite if supported signature algorithms align.
 
-Trong TLS 1.2, tên **TLS_ECDHE_RSA_...** hoặc **TLS_ECDHE_ECDSA_...** liên quan trực tiếp đến kiểu xác thực của suite, nên cert/key capabilities ảnh hưởng danh sách suite có thể chọn.
+In TLS 1.2, names like **`TLS_ECDHE_RSA_...`** or **`TLS_ECDHE_ECDSA_...`** bind directly to authentication type, so cert/key types constrain which suites can be picked.
 
-### 10.2. Kiểm tra certificate chain
+### 10.2. Checking the Certificate Chain
 
-Một client an toàn cần thực hiện những bước phù hợp với ứng dụng:
+A secure client performs application-appropriate checks:
 
-1. Kiểm tra chuỗi chứng chỉ tới trust anchor được chấp nhận.
-2. Kiểm tra **tên máy chủ** theo SAN và quy tắc xác thực tương ứng.
-3. Kiểm tra thời hạn, key usage và extended key usage khi áp dụng.
-4. Kiểm tra thuật toán chữ ký, độ dài khóa và các ràng buộc certificate policy.
-5. Xử lý trạng thái thu hồi theo cơ chế/sản phẩm/chính sách phù hợp.
-6. Không tự động bỏ xác minh vì gặp lỗi chứng chỉ của lab/production.
+1. Validate certificate chain back to an accepted trust anchor.
+2. Validate **hostname** against SAN and matching rules.
+3. Validate validity period, key usage, and extended key usage where applicable.
+4. Validate signature algorithms, key lengths, and certificate policy constraints.
+5. Handle revocation status per product/platform/policy.
+6. Never automatically bypass verification upon lab/production certificate errors.
 
-**Có TLS handshake thành công không đủ chứng minh endpoint identity đã được kiểm tra đúng.** Công cụ kiểm thử như OpenSSL cần dùng các tùy chọn verify phù hợp hoặc kiểm tra riêng kết quả.
+**A successful TLS handshake alone does not prove endpoint identity was properly checked.** Test tools like OpenSSL require explicit verify options or separate inspection of results.
 
 ### 10.3. Mutual TLS (mTLS)
 
-Với **mTLS**, server yêu cầu client chứng minh danh tính bằng chứng chỉ hoặc cơ chế xác thực tương ứng. Cipher suite vẫn bảo vệ record; **mTLS thêm kiểm tra client identity** chứ không tạo một lớp mã hóa AEAD khác.
+With **mTLS**, the server requires the client to prove identity via a client certificate or equivalent auth mechanism. The cipher suite still protects records; **mTLS adds client identity checks** rather than creating a second AEAD encryption layer.
 
-Trong service mesh, VPN hoặc API B2B, mTLS giúp xác thực workload/device, nhưng **authorization** vẫn cần quy định danh tính đó được gọi endpoint nào. Một certificate hợp lệ không tự cấp quyền tới mọi dịch vụ.
+In service meshes, VPNs, or B2B APIs, mTLS authenticates workloads/devices, yet **authorization** must still govern which endpoints that identity can call. A valid certificate does not grant access to every service.
 
-## 11. SHA-256, SHA-384, HKDF và transcript hash
+## 11. SHA-256, SHA-384, HKDF, and Transcript Hash
 
-Tên TLS 1.3 như **TLS_AES_256_GCM_SHA384** có hậu tố SHA384, nhưng điều này **không có nghĩa SHA-384 được dùng để “mã hóa dữ liệu”**, cũng không đơn giản là một MAC rời cho payload.
+A TLS 1.3 name like **`TLS_AES_256_GCM_SHA384`** ends in SHA384, yet this **does not mean SHA-384 “encrypts data,”** nor is it merely a standalone payload MAC.
 
-Trong TLS 1.3:
+In TLS 1.3:
 
-- **HKDF** dẫn xuất secret/khóa từ shared secret/PSK và transcript theo key schedule.
-- **Hash** phù hợp được suite lựa chọn, ví dụ SHA-256 hoặc SHA-384.
-- **AEAD** thực hiện mã hóa và xác thực record, ví dụ AES-GCM.
-- **Transcript hash** giúp ràng buộc handshake messages với các bước xác thực/Finished theo giao thức.
+- **HKDF** derives secrets/keys from shared secrets/PSKs and the transcript per the key schedule.
+- The suite selects the matching **hash**, such as SHA-256 or SHA-384.
+- **AEAD** encrypts and authenticates records, e.g., AES-GCM.
+- **Transcript hash** binds handshake messages into authentication/Finished checks per protocol.
 
-### 11.1. Tại sao cần transcript integrity?
+### 11.1. Why Does Transcript Integrity Matter?
 
-Nếu attacker sửa một thông số handshake đang được bảo vệ/kiểm chứng, hai bên phải có cơ chế phát hiện bất nhất. Các bước Finished và certificate verification gắn với transcript giúp ngăn nhiều kiểu giả mạo/can thiệp trong phạm vi giả định của TLS.
+If an attacker alters a protected/verified handshake parameter, both peers must detect the mismatch. Finished and certificate verification steps bound to the transcript block many tampering/interference vectors within TLS's assumptions.
 
-**Không tự thiết kế lại tổ hợp hash/KDF/cipher** vì tên gọi nghe “mạnh”. Hãy dùng thư viện TLS chuẩn và profile được bảo trì.
+**Never re-design hash/KDF/cipher combinations** just because names sound “strong.” Use standard, maintained TLS libraries and profiles.
 
-### 11.2. Hash length không bằng security của toàn hệ thống
+### 11.2. Hash Length Does Not Equal Overall System Security
 
-SHA-384 không biến chứng chỉ RSA yếu hay endpoint bị chiếm thành an toàn. Mức bảo mật hiệu dụng còn phụ thuộc độ dài khóa, elliptic curve, chế độ exchange, xác thực và khả năng giữ secret.
+SHA-384 does not rescue a weak RSA certificate or a compromised endpoint. Effective security also rests on key sizes, elliptic curves, key-exchange modes, authentication, and secret protection.
 
-Một hồ sơ chọn AES-256-GCM/SHA-384 nhưng lại dùng client không kiểm tra chứng chỉ có thể **kém an toàn hơn nhiều** so với AES-128-GCM/SHA-256 với verification đúng.
+A profile using AES-256-GCM/SHA-384 with a client skipping certificate checks is **far less secure** than AES-128-GCM/SHA-256 with sound verification.
 
-## 12. Tiêu chí lựa chọn cipher suite theo threat model
+## 12. Cipher Suite Selection Criteria by Threat Model
 
-Lựa chọn phải bắt đầu từ yêu cầu và bề mặt tấn công.
+Selection must start from requirements and attack surface.
 
-| Câu hỏi | Ý nghĩa với lựa chọn |
+| Question | Impact on Selection |
 |---|---|
-| Endpoint phục vụ Internet public hay private service? | Phạm vi client và khả năng bị downgrade/scan/DoS khác nhau |
-| Có client quá cũ không? | Cần xác minh TLS 1.2 compatibility, không bật suite yếu mặc định |
-| Dữ liệu cần bảo vệ lâu dài không? | Ưu tiên profile có forward secrecy và quản lý khóa tốt; đánh giá cập nhật chống rủi ro dài hạn |
-| Có yêu cầu compliance/FIPS cụ thể không? | Chọn thuật toán và **implementation được phép**, không chỉ tên |
-| Server có tăng tốc AES không? | Ảnh hưởng hiệu năng AES-GCM so với ChaCha20-Poly1305 |
-| Client là mobile/IoT/embedded hay desktop? | Năng lực CPU, thư viện, battery và supported groups khác nhau |
-| Có TLS termination tại CDN/WAF/LB không? | Phải đánh giá mỗi chặng TLS riêng, gồm re-encryption tới origin |
-| Có mTLS hoặc private PKI không? | Certificate/signature và client auth có thể loại một số profile |
-| Có nhiều vùng cloud/OS/library khác nhau không? | Cần policy nhất quán nhưng compatible với từng stack |
-| Có QUIC/HTTP/3 không? | Phải đánh giá TLS 1.3 + QUIC transport và telemetry tương ứng |
-| 0-RTT/resumption có được bật không? | Cần xử lý replay risk và session ticket governance |
-| Có thiết bị IDS/IPS cần metadata không? | TLS giảm khả năng đọc payload ở điểm không giải mã |
+| Public Internet or private service? | Client diversity and downgrade/scan/DoS exposure differ |
+| Any very old clients? | Verify TLS 1.2 compatibility; never turn on weak suites by default |
+| Does data need long-term confidentiality? | Prefer forward secrecy and strict key governance; track long-term crypto migration |
+| Specific compliance/FIPS mandates? | Pick **approved implementations** and algorithms, not just names |
+| Does the server have AES acceleration? | Affects AES-GCM vs. ChaCha20-Poly1305 performance |
+| Mobile/IoT/embedded vs. desktop clients? | CPU, library, battery, and supported groups vary |
+| TLS termination at CDN/WAF/LB? | Evaluate every TLS hop separately, including origin re-encryption |
+| mTLS or private PKI used? | Cert/signature types and client auth may rule out certain profiles |
+| Diverse cloud regions/OSes/libraries? | Need consistent policy compatible across stacks |
+| QUIC/HTTP/3 in use? | Must evaluate TLS 1.3 + QUIC transport and matching telemetry |
+| 0-RTT/resumption enabled? | Must handle replay risk and session ticket governance |
+| Do IDS/IPS need metadata? | TLS hides payloads where traffic is not decrypted |
 
-### 12.1. Phân loại yêu cầu bắt buộc và tối ưu
+### 12.1. Separating Mandatory vs. Optimization Requirements
 
-**Yêu cầu bắt buộc** có thể gồm: TLS 1.2 trở lên theo profile được phê duyệt, certificate verification, AEAD, forward secrecy theo policy, chứng chỉ còn hạn, không dùng cipher yếu, log bảo mật và cập nhật thư viện.
+**Mandatory requirements** can include: TLS 1.2+ per approved profile, certificate verification, AEAD, forward secrecy per policy, valid unexpired certs, zero weak ciphers, secure logging, and patched libraries.
 
-**Yêu cầu tối ưu** có thể gồm: throughput, CPU, năng lượng, handshakes/second, lựa chọn AES-256 hay ChaCha20 và ưu tiên suite của server.
+**Optimization requirements** can include: throughput, CPU, power, handshakes/second, AES-256 vs. ChaCha20 choices, and server suite preference order.
 
-Không được dùng điểm hiệu năng cao để bù cho việc **không xác minh certificate** hoặc chấp nhận suite bị cấm bởi chính sách.
+Never trade **missing certificate verification** or prohibited suites for higher benchmark scores.
 
-## 13. Hiệu năng: AES-GCM hay ChaCha20-Poly1305?
+## 13. Performance: AES-GCM or ChaCha20-Poly1305?
 
-Một hệ thống TLS phục vụ nhiều kết nối, chẳng hạn API gateway hoặc reverse proxy, cần cân nhắc hiệu năng handshake và record processing.
+High-connection TLS systems like API gateways or reverse proxies must weigh handshake and record-processing performance.
 
-### 13.1. AES-GCM và tăng tốc phần cứng
+### 13.1. AES-GCM and Hardware Acceleration
 
-AES-GCM thường có lợi khi CPU/SoC hỗ trợ **AES acceleration và các phép toán cần cho GCM**. Tuy nhiên việc có tên AES-NI trong thông số CPU không tự chứng minh mọi tác vụ GCM đều được tăng tốc hiệu quả; cần kiểm tra kernel/library/hardware path.
+AES-GCM typically excels when CPUs/SoCs support **AES acceleration and GCM instructions**. Still, seeing AES-NI on a spec sheet doesn't prove every GCM path is accelerated effectively; verify kernel/library/hardware paths.
 
-### 13.2. ChaCha20-Poly1305 trên CPU không tăng tốc AES
+### 13.2. ChaCha20-Poly1305 on CPUs Without AES Acceleration
 
-ChaCha20-Poly1305 là thuật toán AEAD hiện đại, có thể rất cạnh tranh ở những nền tảng không có tăng tốc AES chuyên dụng. Một số client mobile hoặc thiết bị nhúng có thể hưởng lợi, tùy triển khai.
+ChaCha20-Poly1305 is a modern AEAD cipher that can be highly competitive on platforms lacking dedicated AES hardware. Some mobile clients or embedded devices benefit, depending on implementation.
 
-### 13.3. Những yếu tố gây sai lệch benchmark
+### 13.3. Factors That Skew Benchmarks
 
-- CPU/server không giống client thực.
-- TLS termination chạy trên CDN hoặc phần cứng appliance thay vì server ứng dụng.
-- Tốc độ handshake bị giới hạn bởi RSA/ECDSA verify, network RTT hoặc PKI.
-- Record size và tỷ lệ kết nối ngắn/dài khác nhau.
-- HTTP/2 multiplexing, HTTP/3 QUIC và session resumption làm thay đổi chi phí.
-- mTLS có thêm client certificate verification.
-- IPS/WAF logging và proxy transform tạo overhead ngoài crypto.
-- CPU giới hạn nhiệt/điện hoặc autoscaling làm tăng chi phí cloud.
-- Dữ liệu đo quá ít, không có p95/p99, error rate hoặc saturation.
+- Test CPU/server differs from real clients.
+- TLS terminates on a CDN or hardware appliance instead of the app server.
+- Handshake speed is bottlenecked by RSA/ECDSA verification, network RTT, or PKI.
+- Varying record sizes and short vs. long connection ratios.
+- HTTP/2 multiplexing, HTTP/3 QUIC, and session resumption shift costs.
+- mTLS adds client certificate verification overhead.
+- IPS/WAF logging and proxy transformations add non-crypto overhead.
+- CPU thermal/power throttling or autoscaling shifts cloud cost.
+- Too few samples, lacking p95/p99, error rates, or saturation data.
 
-**Không kết luận AES-256 luôn chậm đáng kể** hay ChaCha20 luôn nhanh hơn chỉ từ một benchmark. Cần test workload thật với thư viện TLS và platform đã chọn.
+**Never declare AES-256 always markedly slower** or ChaCha20 always faster from one synthetic test. Measure real workloads on your target TLS library and platform.
 
-## 14. Tương thích và lựa chọn phiên bản
+## 14. Compatibility and Version Selection
 
-Trong nhiều triển khai, lựa chọn thực tế là:
+In many deployments, a practical approach is:
 
-1. **Ưu tiên TLS 1.3** cho các client/servers hỗ trợ.
-2. **Cho TLS 1.2** trên những endpoint còn cần tương thích, giới hạn vào các ECDHE+AEAD suite được phê duyệt.
-3. **Không bật TLS 1.0/1.1 và SSL cũ** cho profile bảo mật hiện đại.
-4. Kiểm tra những client Java, Windows, thiết bị nhúng và thư viện cũ đang sử dụng version nào.
-5. Phân loại exception có owner, kỳ hạn nâng cấp và giới hạn mạng.
-6. Duy trì telemetry để biết client nào còn TLS 1.2 và do yêu cầu gì.
+1. **Prefer TLS 1.3** for supporting clients/servers.
+2. **Allow TLS 1.2** on endpoints needing compatibility, restricted to approved ECDHE+AEAD suites.
+3. **Disallow TLS 1.0/1.1 and old SSL** in modern security profiles.
+4. Audit which versions older Java, Windows, embedded, and legacy library clients use.
+5. Scope exceptions with owners, upgrade deadlines, and network restrictions.
+6. Maintain telemetry showing which clients still use TLS 1.2 and why.
 
-### 14.1. TLS client compatibility là kết quả kiểm thử, không phải dự đoán
+### 14.1. TLS Client Compatibility Is Verified by Testing, Not Guessing
 
-Không nên suy ra một ứng dụng **Java** cụ thể chỉ từ phiên bản ngôn ngữ; còn phụ thuộc runtime, security provider, JVM flags, trust store, server policy và bản vá. Với Windows cũng phải xét SCHANNEL/OS policy. Với browser, phiên bản và chính sách enterprise ảnh hưởng supported suites/groups.
+Do not deduce a **Java** app's TLS behavior solely from language version; it depends on runtime, security providers, JVM flags, trust stores, server policy, and patches. On Windows, check SCHANNEL/OS policies. For browsers, version and enterprise policies shape supported suites/groups.
 
-**ClientHello** cho biết những khả năng client quảng bá ở phiên cụ thể; handshake thành công cho biết tổ hợp thực tế được chọn. Không có một danh sách “mọi client Java” dùng chung.
+**ClientHello** reveals what a client advertises in a specific session; a completed handshake shows the actual negotiated combination. No single list covers “all Java clients.”
 
-### 14.2. Lỗi no shared cipher
+### 14.2. “No Shared Cipher” Errors
 
-Nếu client và server không có cipher suite hoặc nhóm/thuật toán chữ ký tương thích, handshake có thể thất bại. Các lỗi bên ngoài có thể được báo là **handshake_failure**, **protocol_version**, **no shared cipher**, hoặc lỗi khác tùy stack.
+If client and server lack a compatible cipher suite or group/signature algorithm, the handshake fails. External errors may surface as **`handshake_failure`**, **`protocol_version`**, **`no shared cipher`**, or other stack-specific errors.
 
-Để chẩn đoán, cần xét đồng thời:
+To diagnose, examine together:
 - TLS version.
 - Cipher suites.
 - Supported groups/key shares.
 - Signature algorithms/certificate type.
-- Chứng chỉ/tên và trust.
-- SNI/ALPN, reverse proxy route và mTLS.
-- Policy cấm thuật toán ở OS/provider.
-- Sự khác biệt giữa endpoint công khai và origin.
+- Certificate/name and trust.
+- SNI/ALPN, reverse proxy routing, and mTLS.
+- OS/provider algorithm disablement policies.
+- Differences between public edge and origin.
 
-## 15. Lựa chọn theo compliance và môi trường quản trị
+## 15. Compliance and Governed Environment Choices
 
-Một số tổ chức phải theo tiêu chuẩn hoặc yêu cầu của khách hàng, có thể đề cập đến **NIST, FIPS 140 validated cryptographic modules**, chuẩn ngành hay chính sách cấp tổ chức.
+Organizations bound by standards or customer mandates may reference **NIST, FIPS 140 validated cryptographic modules**, industry standards, or corporate policies.
 
-### 15.1. Thuật toán được chấp nhận khác module được chứng nhận
+### 15.1. Accepted Algorithms Differ from Validated Modules
 
-Câu “AES-256 là FIPS-compliant” theo cách diễn đạt chung chung là thiếu chính xác. FIPS có thể yêu cầu **một cryptographic module đã được xác nhận, ở chế độ và phiên bản được phép**, với tập thuật toán, cài đặt và môi trường vận hành phù hợp. Tên AES trong cipher suite **không tự chứng minh** hệ thống đang đáp ứng toàn bộ yêu cầu.
+Saying broadly “AES-256 is FIPS-compliant” is imprecise. FIPS often requires **a validated cryptographic module, running in an approved mode and version**, with compliant algorithms, settings, and operating environment. Seeing `AES` in a cipher suite name **does not prove** compliance.
 
-Cần hỏi:
-- Tài liệu/chính sách nào áp dụng, phiên bản nào?
-- Sản phẩm và crypto module có trạng thái xác nhận nào?
-- Phiên bản OpenSSL/BoringSSL/OS crypto provider có nằm trong scope không?
-- Có bật đúng compliance mode và kiểm soát theo chính sách không?
-- Những nhóm ECDHE, hash, signature và PSK mode có được cho phép?
-- Log và evidence kiểm toán có được lưu đủ?
+Ask:
+- Which exact standard/policy and version apply?
+- Which products and crypto modules hold active validation?
+- Are your OpenSSL/BoringSSL/OS crypto provider versions in scope?
+- Is compliance mode enabled and enforced per policy?
+- Which ECDHE groups, hashes, signatures, and PSK modes are permitted?
+- Are audit logs and evidence captured sufficiently?
 
-### 15.2. ChaCha20-Poly1305 trong môi trường giới hạn
+### 15.2. ChaCha20-Poly1305 in Restricted Environments
 
-Một thuật toán có thể an toàn về mật mã trong TLS hiện đại nhưng **không nằm trong profile thuật toán được một tổ chức/hệ thống chứng nhận cụ thể chấp nhận**. Vì vậy việc chọn ChaCha20-Poly1305 hay AES-GCM cần xét **policy** riêng, không chỉ độ mạnh.
+An algorithm may be cryptographically sound in modern TLS yet **excluded from a specific organization's or certification regime's allowed profile**. Thus choosing ChaCha20-Poly1305 vs. AES-GCM must consider **specific policy**, not strength alone.
 
-### 15.3. Tách endpoint khi có client legacy đặc biệt
+### 15.3. Isolating Endpoints for Special Legacy Clients
 
-Nếu một thiết bị không nâng cấp được, có thể cân nhắc kiến trúc:
+If a device cannot be upgraded, consider this architecture:
 
 ~~~text
-Client hiện đại ---> Public TLS 1.3/1.2 AEAD endpoint
-Client legacy ----> Gateway riêng, network ACL chặt
-                         |
-                         v
-                Backend qua TLS profile mạnh
+Modern client ---> Public TLS 1.3/1.2 AEAD endpoint
+Legacy client ---> Dedicated gateway, strict network ACLs
+                        |
+                        v
+               Backend via strong TLS profile
 ~~~
 
-Gateway ngoại lệ **không biến kết nối client legacy thành an toàn như TLS 1.3**; nó chỉ giới hạn phạm vi phơi bày và giúp kiểm soát quá trình chuyển đổi. Cần owner, thời hạn, giám sát rủi ro và kế hoạch loại bỏ.
+An exception gateway **does not make the legacy client hop as secure as TLS 1.3**; it limits exposure scope and governs migration. Require an owner, deadline, risk monitoring, and retirement plan.
 
-## 16. Đề xuất hồ sơ TLS theo nhóm hệ thống
+## 16. Recommended TLS Profiles by System Group
 
-### 16.1. Hồ sơ A — Website/API hiện đại
+### 16.1. Profile A — Modern Website / Public API
 
-- Cho phép TLS 1.3; hỗ trợ TLS 1.2 **chỉ khi còn nhu cầu tương thích hợp lý**.
-- TLS 1.3 dùng các AEAD phổ biến như **TLS_AES_128_GCM_SHA256**, **TLS_AES_256_GCM_SHA384**, **TLS_CHACHA20_POLY1305_SHA256** theo policy và thư viện.
-- TLS 1.2 nếu bật: **ECDHE + AES-GCM hoặc ChaCha20-Poly1305** cùng xác thực phù hợp.
-- Certificate chain và hostname verification đúng; quản lý cấp/thay cert.
-- Groups/signature algorithms hiện đại, không dùng anonymous/static RSA key transport.
-- Không có HTTP plaintext vào vùng nhạy cảm ngoài ngoại lệ được kiểm soát; dùng HTTPS redirect/HSTS theo thiết kế.
-- Có logging negotiated TLS version/cipher, lỗi handshake, mTLS status và certificate expiry.
+- Enable TLS 1.3; support TLS 1.2 **only while legitimate compatibility needs persist**.
+- TLS 1.3 uses mainstream AEADs like **`TLS_AES_128_GCM_SHA256`**, **`TLS_AES_256_GCM_SHA384`**, and **`TLS_CHACHA20_POLY1305_SHA256`** per policy and library.
+- TLS 1.2 if enabled: **ECDHE + AES-GCM or ChaCha20-Poly1305** with proper authentication.
+- Proper certificate chain and hostname verification; managed issuance/rotation.
+- Modern groups/signature algorithms; zero anonymous/static RSA key transport.
+- No plaintext HTTP in sensitive zones outside controlled exceptions; HTTPS redirects/HSTS per design.
+- Log negotiated TLS version/cipher, handshake errors, mTLS status, and certificate expiry.
 
-### 16.2. Hồ sơ B — API nội bộ yêu cầu mTLS
+### 16.2. Profile B — Internal API Requiring mTLS
 
-- TLS 1.3 nếu client/service mesh hỗ trợ; tương thích TLS 1.2 theo chính sách nếu cần.
-- Mutual authentication bằng certificate/workload identity được quản lý.
-- Chọn AEAD phù hợp module và hiệu năng.
-- Authorization theo service identity và path/operation, không chỉ “đã có chứng chỉ”.
-- Certificate rotation/revocation hoặc workload identity lifecycle tự động hóa.
-- Nguồn logs đủ để biết workload nào kết nối; tránh ghi secret.
-- Kiểm tra service-to-service qua proxy và những đường bypass mesh.
+- TLS 1.3 if clients/service mesh support it; TLS 1.2 compatibility per policy if needed.
+- Mutual authentication using managed certificates/workload identities.
+- Select AEAD suited to modules and performance.
+- Authorize by service identity and path/operation, not merely “cert present.”
+- Automated certificate rotation/revocation or workload identity lifecycles.
+- Logs sufficient to identify calling workloads without logging secrets.
+- Verify service-to-service traffic through proxies and check mesh bypass paths.
 
-### 16.3. Hồ sơ C — Thiết bị legacy trong vùng cô lập
+### 16.3. Profile C — Legacy Devices in an Isolated Zone
 
-- Chỉ chấp nhận client thực sự cần và có kế hoạch thay thế.
-- Endpoint tách biệt, firewall allowlist chặt, không mở toàn Internet nếu không cần.
-- Ưu tiên TLS 1.2 với AEAD nếu thiết bị hỗ trợ; không hạ xuống suite yếu ngoài policy.
-- Có cảnh báo client lỗi thời, theo dõi phiên bản/suite, owner và deadline.
-- Backend nối qua kênh bảo mật đạt profile hiện đại.
-- Test cả positive/negative behavior và đường dữ liệu sau proxy.
+- Admit only genuinely required clients with a replacement roadmap.
+- Dedicated endpoint, tight firewall allowlists, never open to the whole Internet needlessly.
+- Prefer TLS 1.2 with AEAD if supported by the device; never drop to out-of-policy weak suites.
+- Alert on outdated clients, tracking versions/suites, owners, and deadlines.
+- Backend connects over a channel meeting modern profile standards.
+- Test both positive/negative behavior and post-proxy data paths.
 
-### 16.4. Hồ sơ D — Cloud load balancer và CDN
+### 16.4. Profile D — Cloud Load Balancers and CDNs
 
-- Xác định **TLS client → CDN/LB** và **TLS CDN/LB → origin** là hai phiên khác nhau.
-- Mỗi hop có policy version/cipher/certificate/verification riêng.
-- Ghi log negotiated TLS cho từng hop khi nhà cung cấp hỗ trợ.
-- Kiểm tra origin có bị truy cập trực tiếp bỏ qua edge không.
-- Không tin vào “Full (strict)” hoặc một nhãn sản phẩm nếu chưa xác định certificate validation, trust và đường kết nối.
-- Xem giới hạn thuật toán do cloud provider quản lý; có thể chỉ chọn **predefined TLS security policy**, không cấu hình suite riêng.
+- Treat **client → CDN/LB TLS** and **CDN/LB → origin TLS** as two distinct sessions.
+- Each hop enforces its own version/cipher/certificate/verification policy.
+- Log negotiated TLS per hop where the provider supports it.
+- Verify the origin cannot be reached directly bypassing the edge.
+- Never trust “Full (strict)” or a vendor label blindly until verifying certificate validation, trust, and path config.
+- Account for cloud-managed algorithm limits; you may only choose **predefined TLS security policies** rather than individual suites.
 
-## 17. Cấu hình mẫu và những điều không nên hiểu sai
+## 17. Sample Configs and Pitfalls to Avoid Misreading
 
-Các ví dụ dưới đây là **mẫu minh họa**, không phải cấu hình khuyến nghị áp dụng nguyên vẹn cho mọi version. Trước khi triển khai cần đọc tài liệu của **đúng phần mềm, OpenSSL/crypto backend, OS và profile đã phê duyệt**.
+Examples below are **illustrative samples**, not configurations safe to paste verbatim across versions. Before deploying, consult docs for **your exact software, OpenSSL/crypto backend, OS, and approved profile**.
 
-### 17.1. Ví dụ cấu hình Nginx
+### 17.1. Nginx Config Example
 
 ~~~nginx
-# Ví dụ cho môi trường thử nghiệm; cần kiểm chứng version và hỗ trợ
+# Example for a test environment; verify version and support
 server {
     listen 443 ssl;
     server_name tls.lab.example;
@@ -521,67 +521,67 @@ server {
 
     ssl_protocols TLSv1.2 TLSv1.3;
 
-    # ssl_ciphers chủ yếu áp dụng cho TLS <= 1.2 trên nhiều Nginx/OpenSSL.
+    # ssl_ciphers mainly applies to TLS <= 1.2 on many Nginx/OpenSSL builds.
     ssl_ciphers 'ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384';
 
-    # TLS 1.3 cipher suites có cơ chế cấu hình riêng, tùy Nginx/OpenSSL.
-    # Không dùng ssl_ciphers để cho rằng đã kiểm soát TLS 1.3.
+    # TLS 1.3 cipher suites use a separate config mechanism depending on Nginx/OpenSSL.
+    # Never rely on ssl_ciphers assuming it controls TLS 1.3.
 }
 ~~~
 
-Giới hạn:
+Limitations:
 
-- Đây **không phải cấu hình hoàn chỉnh**: còn chứng chỉ thật, server block, quyền file, HSTS, OCSP theo chính sách, session, logging, reverse proxy và security headers.
-- Tên **ECDHE-RSA-AES128-GCM-SHA256** là alias thường thấy ở OpenSSL/Nginx cho suite TLS 1.2 tương ứng.
-- Có thể dùng cơ chế cấu hình TLS 1.3 riêng tùy build, chẳng hạn giao diện OpenSSL **Ciphersuites** được sản phẩm hỗ trợ; không giả định một directive hoạt động trên mọi bản Nginx.
-- Cần xác minh cert type phù hợp, groups, signatures và negotiated suite thực tế sau triển khai.
-- Server có thể chịu ảnh hưởng chính sách crypto toàn hệ điều hành và container image.
+- This is **not a complete config**: real certificates, server blocks, file permissions, HSTS, OCSP per policy, sessions, logging, reverse proxying, and security headers are still needed.
+- **`ECDHE-RSA-AES128-GCM-SHA256`** is a common OpenSSL/Nginx alias for the corresponding TLS 1.2 suite.
+- Separate TLS 1.3 settings may apply depending on build, such as OpenSSL **`Ciphersuites`** directives where supported; never assume one directive works identically across all Nginx releases.
+- Verify matching cert types, groups, signatures, and actual negotiated suites post-deploy.
+- Servers may also be governed by OS-wide and container-image crypto policies.
 
-### 17.2. Trong Java/JSSE
+### 17.2. In Java/JSSE
 
-Với hệ sinh thái Java, TLS sử dụng security provider và cấu hình runtime. Các yếu tố cần xem:
+In the Java ecosystem, TLS uses security providers and runtime config. Factors to inspect:
 
-- Runtime/JDK version và nhà cung cấp TLS.
-- **EnabledProtocols / enabled cipher suites** ở client/server cụ thể.
-- Trust store, key store, endpoint identification và mTLS.
-- Security properties loại bỏ thuật toán không chấp nhận.
-- Supported groups, signature algorithms và client auth.
-- Tác động từ framework như Spring, Tomcat, Netty hoặc reverse proxy đặt trước.
+- Runtime/JDK version and TLS provider.
+- Specific client/server **`EnabledProtocols` / enabled cipher suites**.
+- Trust store, key store, endpoint identification, and mTLS.
+- Security properties disabling unacceptable algorithms.
+- Supported groups, signature algorithms, and client auth.
+- Framework behavior such as Spring, Tomcat, Netty, or an upstream reverse proxy.
 
-**Không kết luận JDK hỗ trợ TLS 1.3 nghĩa mọi ứng dụng Java tự dùng TLS 1.3.** Library/framework, endpoint và chính sách có thể giới hạn phiên bản hoặc loại suite.
+**A JDK supporting TLS 1.3 does not mean every Java app automatically uses TLS 1.3.** Libraries/frameworks, endpoints, and policies can restrict versions or suite lists.
 
-### 17.3. Trong cloud managed services
+### 17.3. In Cloud Managed Services
 
-Nhiều load balancer, CDN và API gateway có **TLS security policy/profile** do provider quản lý. Người vận hành có thể chọn profile nhưng không sửa từng suite. Hãy kiểm tra:
+Many load balancers, CDNs, and API gateways expose provider-managed **TLS security policies/profiles**. Operators select a profile rather than editing individual suites. Check:
 
-1. TLS versions được profile cho phép.
-2. Danh sách suites thực tế và ưu tiên thương lượng.
-3. Chứng chỉ RSA/ECDSA, SNI, ALPN và client auth nếu hỗ trợ.
-4. Support cho HTTP/2 và HTTP/3/QUIC.
-5. Chứng chỉ và TLS profile của **origin**.
-6. Điều gì xảy ra khi profile/phiên bản thay đổi và cách rollback.
+1. TLS versions allowed by the profile.
+2. Actual suite list and negotiation order.
+3. RSA/ECDSA certificates, SNI, ALPN, and client auth if supported.
+4. Support for HTTP/2 and HTTP/3/QUIC.
+5. **Origin** certificate and TLS profile.
+6. Behavior when profiles/versions update and rollback mechanics.
 
-Một profile có tên “modern” không thay thế kiểm tra **thực tế negotiated version/cipher** và khả năng kết nối từ client đại diện.
+A profile named “modern” does not replace checking **actual negotiated version/cipher** and connectivity from representative clients.
 
-## 18. Lệnh quan sát và kiểm chứng an toàn
+## 18. Safe Observation and Verification Commands
 
-Những lệnh sau chỉ chạy với **endpoint do bạn quản trị hoặc được phép kiểm tra**. Các tên **tls.lab.example** chỉ là placeholder; không đại diện một dịch vụ đã sẵn sàng. Những lệnh kiểm tra bên dưới tạo kết nối TLS đơn lẻ, không tạo tải cao.
+Run the commands below **only against endpoints you administer or are authorized to test**. `tls.lab.example` is a placeholder, not a live service. These commands make single TLS connections without high load.
 
-### 18.1. Kiểm tra phiên bản OpenSSL
+### 18.1. Checking OpenSSL Version
 
 ~~~bash
 openssl version -a
 
-# Liệt kê tên cipher theo library/config hiện hành
+# List cipher names per active library/config
 openssl ciphers -v
 ~~~
 
-**openssl ciphers** cho biết khả năng/cấu hình của thư viện theo lệnh và profile được chọn, **không chứng minh server đích đã bật toàn bộ**. Các tùy chọn và output thay đổi theo version.
+**`openssl ciphers`** reports local library capabilities/config for the given flags and profile—**not proving the target server enabled them all**. Flags and output vary by version.
 
-### 18.2. Quan sát handshake TLS 1.3
+### 18.2. Observing a TLS 1.3 Handshake
 
 ~~~bash
-# Endpoint phải là tài sản lab của bạn, DNS và cert cần hợp lệ
+# Endpoint must be your lab asset, with valid DNS and cert
 openssl s_client \
   -connect tls.lab.example:443 \
   -servername tls.lab.example \
@@ -591,17 +591,17 @@ openssl s_client \
   -brief
 ~~~
 
-Đọc các trường:
+Inspect fields:
 
 - Negotiated protocol version.
 - Negotiated cipher suite.
-- Certificate verification outcome, hostname verification và trust.
-- Peer certificate/key/signature khi output hỗ trợ.
-- ALPN nếu client/server có cung cấp qua tùy chọn phù hợp.
+- Certificate verification outcome, hostname verification, and trust.
+- Peer certificate/key/signature when output includes them.
+- ALPN if offered by client/server via appropriate options.
 
-**-servername** gửi SNI, không thay thế xác minh hostname. **-verify_hostname** và **-verify_return_error** cần OpenSSL version hỗ trợ và trust store phù hợp. Một lệnh s_client không mô phỏng toàn bộ policy của browser/Java client.
+**`-servername`** sends SNI; it does not replace hostname verification. **`-verify_hostname`** and **`-verify_return_error`** require OpenSSL version support and a proper trust store. One `s_client` run does not simulate full browser/Java client policy.
 
-### 18.3. Thử một TLS 1.3 cipher suite cụ thể trong lab
+### 18.3. Testing a Specific TLS 1.3 Cipher Suite in the Lab
 
 ~~~bash
 openssl s_client \
@@ -614,11 +614,11 @@ openssl s_client \
   -brief
 ~~~
 
-Nếu handshake thất bại, nguyên nhân có thể là suite bị tắt, version/group/signature không khớp, cert/mTLS hoặc policy khác. Không được kết luận ngay “AES-GCM không an toàn”.
+If the handshake fails, the cause may be a disabled suite, version/group/signature mismatch, cert/mTLS failure, or other policy. Never jump to “AES-GCM is insecure.”
 
-**Phân biệt tùy chọn:** nhiều phiên bản OpenSSL dùng **-cipher** để điều chỉnh TLS 1.2 và **-ciphersuites** cho TLS 1.3. Tránh nghĩ một danh sách dùng chung có thể kiểm soát cả hai phiên bản.
+**Distinguish options:** many OpenSSL builds use **`-cipher`** for TLS 1.2 and **`-ciphersuites`** for TLS 1.3. Never assume one shared list governs both versions.
 
-### 18.4. Kiểm tra TLS 1.2 suite khi endpoint hỗ trợ
+### 18.4. Testing a TLS 1.2 Suite When Supported by the Endpoint
 
 ~~~bash
 openssl s_client \
@@ -631,24 +631,24 @@ openssl s_client \
   -brief
 ~~~
 
-Kết nối có thể thất bại nếu server chỉ dùng chứng chỉ ECDSA hoặc không hỗ trợ suite này, ngay cả khi endpoint có TLS 1.2 mạnh. Chọn suite kiểm tra **phù hợp loại chứng chỉ và profile**. Không giảm server security profile để chỉ làm câu lệnh demo chạy được.
+The connection may fail if the server uses only ECDSA certificates or disables this suite, even with strong TLS 1.2 enabled. Pick test suites **matching certificate type and profile**. Never weaken the server security profile just to make a demo command succeed.
 
-### 18.5. Kiểm tra HTTPS bằng curl
+### 18.5. Checking HTTPS with curl
 
 ~~~bash
-# Kết nối HTTPS và xem thông tin vận hành/response
+# Connect via HTTPS and inspect operational/response info
 curl -Iv --tlsv1.3 --tls-max 1.3 https://tls.lab.example/
 ~~~
 
-Tùy chọn **--tlsv1.3** yêu cầu tối thiểu TLS 1.3 trên những bản curl hỗ trợ; dùng **--tls-max 1.3** khi muốn giới hạn tối đa. Curl phụ thuộc TLS backend và certificate trust store; lỗi HTTP 403 hay 404 sau khi TLS thành công **không tự là lỗi cipher suite**.
+**`--tlsv1.3`** requires minimum TLS 1.3 on supporting `curl` builds; pass **`--tls-max 1.3`** to cap maximum version. `curl` relies on its TLS backend and certificate trust store; HTTP 403 or 404 after TLS succeeds **is not a cipher suite error**.
 
-### 18.6. Không đưa private key hoặc session secret vào log
+### 18.6. Never Log Private Keys or Session Secrets
 
-Không dùng cờ debug làm lộ key material để “chứng minh cipher mạnh” trong hệ thống thật. Các dạng key log phục vụ giải mã packet capture, khi cần trong lab, phải được quản lý như **bí mật nhạy cảm**. Không đăng chúng vào ticket/chat/repo không được phép.
+Never enable debug flags exposing key material to “prove strong ciphers” on live systems. Key logs used to decrypt packet captures, when needed in a lab, must be guarded as **sensitive secrets**. Never post them into unauthorized tickets/chats/repos.
 
-## 19. Cách đọc kết quả thử nghiệm
+## 19. Interpreting Test Results
 
-Giả sử một endpoint lab trả về:
+Suppose a lab endpoint returns:
 
 ~~~text
 Protocol version: TLSv1.3
@@ -657,291 +657,291 @@ Peer certificate: verified for tls.lab.example
 ALPN: h2
 ~~~
 
-**Những điều có thể kết luận:**
+**What you can conclude:**
 
-- Kết nối thử đã thương lượng TLS 1.3.
-- Suite bảo vệ record được báo là AES-128-GCM với SHA-256 theo TLS 1.3.
-- Công cụ báo chứng chỉ được xác minh theo tùy chọn trust/name đã dùng.
-- ALPN được chọn là h2 trong phiên giả định.
+- The test connection negotiated TLS 1.3.
+- The record-protection suite reported is TLS 1.3 AES-128-GCM with SHA-256.
+- The tool reported certificate verification passed under the supplied trust/name flags.
+- ALPN chose `h2` in this hypothetical session.
 
-**Những điều chưa thể kết luận:**
+**What you cannot yet conclude:**
 
-- Tất cả client đều dùng TLS 1.3 hay cùng suite.
-- Endpoint không hỗ trợ TLS 1.2/cipher yếu nếu chưa test negative.
-- TLS giữa load balancer và backend cũng được bảo vệ tương đương.
-- Client đã dùng (EC)DHE trong mọi resumption/PSK case.
-- Ứng dụng đã xác thực/ủy quyền user thành công.
-- Không có lỗi ứng dụng hoặc dữ liệu cá nhân bị rò ở endpoint.
+- All clients use TLS 1.3 or this same suite.
+- The endpoint rejects TLS 1.2/weak ciphers without negative tests.
+- TLS between load balancer and backend is equally protected.
+- Clients use (EC)DHE across all resumption/PSK cases.
+- The application authenticated/authorized the user cleanly.
+- No application bugs or endpoint data leaks exist.
 
-### 19.1. Phân biệt lỗi TLS và lỗi ứng dụng
+### 19.1. Separating TLS Errors from Application Errors
 
-| Triệu chứng | Hướng xác minh |
+| Symptom | Verification Direction |
 |---|---|
-| Protocol version alert | Client/server không có version chung hoặc policy chặn |
-| No shared cipher | Xem version, cipher suites, cert, groups, signatures |
-| Certificate verify failed | Trust, hostname, SAN, chain, thời gian, policy |
+| Protocol version alert | Client/server lack a common version or policy blocks it |
+| No shared cipher | Check version, cipher suites, cert, groups, signatures |
+| Certificate verify failed | Trust, hostname, SAN, chain, clock, policy |
 | Handshake timeout | Routing, firewall, proxy, MTU, TLS backend load |
-| TLS thành công nhưng HTTP 401/403 | Authorization/app authentication, không phải cipher |
-| HTTP 502/503 tại reverse proxy | Backend/TLS upstream/health/route, không chỉ cipher client |
-| Một số client Java lỗi | JDK provider, truststore, disabled algorithms, SNI/ALPN |
-| Chỉ HTTP/3 lỗi | QUIC/UDP path, LB/proxy support, TLS 1.3 handshake đặc thù |
-| mTLS client lỗi | Client certificate, issuer, EKU, revocation, identity policy |
+| TLS succeeds yet HTTP 401/403 | Authorization/app authentication, not cipher |
+| HTTP 502/503 at reverse proxy | Backend/upstream TLS/health/route, not just client cipher |
+| Specific Java clients fail | JDK provider, truststore, disabled algorithms, SNI/ALPN |
+| Only HTTP/3 fails | QUIC/UDP path, LB/proxy support, specific TLS 1.3 handshake |
+| mTLS client fails | Client certificate, issuer, EKU, revocation, identity policy |
 
-## 20. Phiên TLS tại proxy, CDN, WAF và VPN
+## 20. TLS Sessions at Proxies, CDNs, WAFs, and VPNs
 
-Trong kiến trúc mạng, có thể tồn tại **nhiều phiên TLS riêng biệt**.
+In network architectures, **multiple separate TLS sessions** often exist.
 
 ~~~mermaid
 flowchart LR
     C[Client] -->|TLS A| EDGE[CDN / WAF]
-    EDGE -->|TLS B hoặc policy riêng| LB[Load balancer]
-    LB -->|TLS C hoặc mTLS| APP[Application]
+    EDGE -->|TLS B or separate policy| LB[Load balancer]
+    LB -->|TLS C or mTLS| APP[Application]
     APP -->|TLS D| DB[(Database)]
     EDGE -.TLS logs.-> SIEM[SIEM]
     LB -.Upstream TLS logs.-> SIEM
     APP -.App/DB auth.-> SIEM
 ~~~
 
-Một edge có thể cho client **TLS_AES_128_GCM_SHA256** nhưng phía origin dùng TLS 1.2 hoặc thậm chí plaintext nếu thiết kế sai. **Không suy từ TLS của trình duyệt ra toàn bộ đường truyền end-to-end**.
+An edge might serve **`TLS_AES_128_GCM_SHA256`** to clients while talking TLS 1.2 or even plaintext to the origin if misdesigned. **Never infer end-to-end encryption from browser TLS alone.**
 
-### 20.1. TLS termination và kiểm tra bảo mật
+### 20.1. TLS Termination and Security Checks
 
-- **CDN/WAF:** có thể giải mã để áp policy HTTP, rồi tạo một phiên TLS khác tới origin.
-- **Reverse proxy:** có certificate và cipher policy phía client, và trust policy riêng khi nối backend.
-- **Service mesh:** mTLS giữa workload/proxy, certificate identity và authorization qua control plane.
-- **VPN TLS:** phải phân biệt data channel của sản phẩm với HTTPS/TLS ứng dụng bên trong.
-- **DoH/DoT:** bảo vệ kết nối client–resolver; phía resolver có thể tiếp tục tra cứu DNS theo đường khác.
+- **CDN/WAF:** may decrypt to enforce HTTP policies, then initiate a separate TLS session to the origin.
+- **Reverse proxy:** maintains client-facing certificate/cipher policies and a separate trust policy when calling backends.
+- **Service mesh:** mTLS between workloads/proxies, with certificate identity and authorization via control plane.
+- **TLS VPN:** distinguish the product's tunnel data channel from internal HTTPS/TLS apps.
+- **DoH/DoT:** protects client–resolver links; the resolver may still query upstream DNS via other paths.
 
-Khi đánh giá crypto, ghi rõ **hop nào có policy nào** và liệu secret hoặc dữ liệu đã giải mã có đi qua nơi không được phê duyệt không.
+When evaluating cryptography, record **which hop enforces which policy** and whether secrets or decrypted data cross unapproved zones.
 
-### 20.2. IDS/IPS quan sát điều gì?
+### 20.2. What Do IDS/IPS Observe?
 
-NIDS nằm trước TLS termination thường thấy IP, port, timing, kích thước và một số handshake metadata tùy giao thức. Nó **không đọc được HTTP payload** đã mã hóa chỉ từ packet capture thông thường.
+An NIDS before TLS termination typically sees IPs, ports, timing, sizes, and some handshake metadata depending on protocol. It **cannot read encrypted HTTP payloads** from passive packet capture alone.
 
-Có thể lấy dữ liệu giải thích từ WAF, reverse proxy, app logs hoặc endpoint telemetry tại điểm hợp pháp sau giải mã. Không tắt TLS để IDS đọc payload khi chưa đánh giá yêu cầu bảo mật/quyền riêng tư.
+Obtain investigative data from WAFs, reverse proxies, app logs, or endpoint telemetry at legitimate post-decryption points. Never disable TLS so an IDS can read payloads without assessing security/privacy mandates.
 
-## 21. TLS 1.3 session resumption, 0-RTT và replay
+## 21. TLS 1.3 Session Resumption, 0-RTT, and Replay
 
-TLS 1.3 cho phép **session resumption** dựa trên PSK/ticket. Điều này có thể giảm chi phí handshake, hữu ích khi client kết nối lại hoặc hệ thống có nhiều phiên ngắn.
+TLS 1.3 allows **session resumption** via PSKs/tickets. This cuts handshake overhead, helping when clients reconnect frequently or systems handle many short sessions.
 
-### 21.1. 0-RTT không đồng nghĩa an toàn với mọi nghiệp vụ
+### 21.1. 0-RTT Is Not Automatically Safe for Every Business Operation
 
-Khi **0-RTT early data** được dùng, dữ liệu có thể được gửi trước khi handshake hoàn tất. Theo mô hình TLS 1.3, **early data có nguy cơ replay** và không có đầy đủ thuộc tính như dữ liệu sau handshake theo mọi khía cạnh.
+When **0-RTT early data** is enabled, data can be transmitted prior to handshake completion. Per the TLS 1.3 model, **early data carries replay risk** and lacks identical guarantees to post-handshake data in all respects.
 
-Vì vậy:
-- Không mặc định bật 0-RTT cho các thao tác đổi trạng thái như **thanh toán, chuyển tiền, thay mật khẩu, tạo đơn**.
-- Khi dùng 0-RTT cho request phù hợp, ứng dụng và edge cần cơ chế giới hạn replay/anti-replay theo thiết kế.
-- Phân biệt nhận early data ở CDN với backend thực sự xử lý request.
-- Cần có log và kịch bản test riêng cho early data.
-- Không đánh đồng 0-RTT với lựa chọn **TLS_AES_128_GCM_SHA256**; đó là thuộc tính handshake/session, không phải AEAD suite.
+Therefore:
+- Never enable 0-RTT by default for state-changing operations like **payments, transfers, password changes, order creation**.
+- When using 0-RTT for eligible requests, edge and app need designed replay limits/anti-replay controls.
+- Distinguish the CDN accepting early data from the backend actually executing the request.
+- Maintain dedicated logs and test scenarios for early data.
+- Never equate 0-RTT with choosing **`TLS_AES_128_GCM_SHA256`**; it is a handshake/session property, not an AEAD suite.
 
-### 21.2. Session ticket và quyền quản trị khóa
+### 21.2. Session Tickets and Key Governance
 
-Session ticket/PSK có vòng đời và key material riêng. Một hệ thống có nhiều TLS terminators cần quản lý **ticket keys/rotation**, thời hạn, phạm vi chia sẻ và khả năng revoke. Không dùng key cố định quá lâu hoặc chia sẻ secret ngoài phạm vi thiết kế chỉ để tăng hit rate resumption.
+Session tickets/PSKs have their own lifecycle and key material. Fleets with multiple TLS terminators must govern **ticket keys/rotation**, lifetimes, sharing scope, and revocation. Never keep static keys indefinitely or share secrets beyond design bounds merely to boost resumption hit rates.
 
-## 22. Quy trình chọn và kiểm thử profile TLS
+## 22. Process for Selecting and Testing TLS Profiles
 
-### Bước 1 — Định nghĩa endpoint
+### Step 1 — Define the Endpoint
 
-Xác định hostname, IP/LB, port, SNI, ALPN, loại client, nhóm người dùng và chặng TLS. Với mTLS, xác định CA/identity của client và quyền của service.
+Map hostname, IP/LB, port, SNI, ALPN, client types, user groups, and TLS hops. For mTLS, identify client CA/identity and service permissions.
 
-### Bước 2 — Chốt yêu cầu bắt buộc
+### Step 2 — Lock Mandatory Requirements
 
-Ghi phiên bản TLS tối thiểu, AEAD, forward secrecy, certificate policy, groups/signatures, compliance, logging và độ sẵn sàng. Phân biệt các ngoại lệ dành cho client cũ.
+Document minimum TLS version, AEAD, forward secrecy, certificate policy, groups/signatures, compliance, logging, and availability. Isolate legacy client exceptions.
 
-### Bước 3 — Kiểm tra hỗ trợ thực tế
+### Step 3 — Check Actual Support
 
-Thu thông tin từ **server TLS library, OS, client runtimes, cloud provider profile và certificate type**. Không dùng danh sách cipher lấy từ một máy khác để kết luận về server thật.
+Gather real facts from **server TLS library, OS, client runtimes, cloud provider profiles, and certificate types**. Never use another host's cipher list to assume what the live server runs.
 
-### Bước 4 — Chọn candidate profiles
+### Step 4 — Select Candidate Profiles
 
-Ưu tiên profile TLS 1.3 đã bảo trì; nếu cần TLS 1.2, chỉ giữ **ECDHE+AEAD** phù hợp với cert/client. Không thêm cipher yếu chỉ để đạt “hỗ trợ càng nhiều càng tốt”.
+Prefer maintained TLS 1.3 profiles; if TLS 1.2 is needed, keep only **ECDHE+AEAD** matching certs/clients. Never add weak ciphers just for “maximum compatibility.”
 
-### Bước 5 — Kiểm thử trong lab/staging
+### Step 5 — Test in Lab/Staging
 
-Thử client representative, certificate validation, TLS versions, cipher negotiation, supported groups, mTLS, resumption, HTTP/2/3, routing, firewall và negative cases. Ghi kết quả với timestamp, client/server version và evidence.
+Test representative clients, certificate validation, TLS versions, cipher negotiation, supported groups, mTLS, resumption, HTTP/2/3, routing, firewalls, and negative cases. Record results with timestamps, client/server versions, and evidence.
 
-### Bước 6 — Triển khai có kiểm soát
+### Step 6 — Controlled Deployment
 
-Rollout theo canary/nhóm nhỏ, theo dõi handshake failures, app success rate, p95/p99 latency và CPU. Có cách rollback **về profile an toàn đã phê duyệt**, không rollback sang cấu hình yếu không kiểm soát.
+Roll out via canary/small batches; monitor handshake failures, app success rates, p95/p99 latency, and CPU. Keep a rollback plan **back to an approved secure profile**, never rolling back to an unvetted weak setup.
 
-### Bước 7 — Duy trì
+### Step 7 — Maintain
 
-Review định kỳ certificate expiry, library patches, cipher/profile drift, client legacy usage, 0-RTT/resumption, compliance và changes từ cloud provider. Cập nhật ma trận test khi có phiên bản mới hoặc endpoint thay đổi.
+Periodically review certificate expiry, library patches, cipher/profile drift, legacy client usage, 0-RTT/resumption, compliance, and cloud provider updates. Update test matrices when libraries or endpoints change.
 
-## 23. Ma trận kiểm thử TLS theo giao thức, cipher và chính sách
+## 23. TLS Testing Matrix by Protocol, Cipher, and Policy
 
-| Test | Điều kiện | Kỳ vọng | Bằng chứng |
+| Test | Condition | Expectation | Evidence |
 |---|---|---|---|
-| T01 | Client TLS 1.3 hiện đại, certificate hợp lệ | Handshake thành công và cipher thuộc allowlist | Client log + server TLS metrics |
-| T02 | TLS 1.3 AES-128-GCM được phép | Thương lượng khi cả hai hỗ trợ | Negotiated suite |
-| T03 | TLS 1.3 ChaCha20 được phép | Có thể thương lượng trên client hỗ trợ | Negotiated suite và backend |
-| T04 | TLS 1.2 ECDHE+AES-GCM được phê duyệt | Thành công nếu endpoint hỗ trợ TLS 1.2 | Protocol, cipher, certificate |
-| T05 | Client chỉ hỗ trợ TLS 1.0/1.1 | Bị từ chối theo policy | Handshake failure có kiểm soát |
-| T06 | Suite RC4/NULL/3DES hoặc static RSA bị cấm | Không thương lượng thành công | Server profile + negative test trong lab |
-| T07 | Hostname không khớp certificate | Client xác minh đúng và từ chối | Verify error |
-| T08 | Certificate hết hạn hoặc chain không tin cậy | Không vượt qua xác minh | Client validation log |
-| T09 | Client chỉ hỗ trợ group không được phép | Bị từ chối hoặc xử lý theo profile | Handshake/alert và supported groups |
-| T10 | Server dùng RSA và ECDSA cert tùy SNI | Chọn certificate/signature tương thích | SNI, cert và negotiated TLS |
-| T11 | mTLS client không có chứng chỉ hợp lệ | Bị từ chối theo policy | Gateway auth + TLS logs |
-| T12 | App yêu cầu ALPN h2 | Chọn đúng protocol/behavior được hỗ trợ | ALPN, HTTP transaction |
-| T13 | TLS 1.3 resumption với PSK | Đúng key policy và app hoạt động | Resumption log, expiry |
-| T14 | Endpoint nhận 0-RTT | Chỉ xử lý nghiệp vụ được phép và có anti-replay | Edge/app logs |
-| T15 | CDN → origin | TLS profile/certificate đúng ở hop upstream | Origin handshake + CDN logs |
-| T16 | Library/server được nâng cấp | Không tự bật lại cipher/protocol bị cấm | Configuration diff + scan có quyền |
-| T17 | CPU/băng thông ở tải POC được duyệt | Không vượt SLO đã xác định | CPU, p95/p99, handshake rate |
-| T18 | Client Java/Windows/mobile đại diện | Client có thể kết nối với cert và suite phù hợp | Real client logs |
-| T19 | Session ticket key rotation | Client reconnect đúng, không lỗi lan rộng | TLS terminator logs |
-| T20 | TLS endpoint hết chứng chỉ trong lab | Monitoring/renewal/rollback hoạt động | Expiry alert, test failure |
-| T21 | Firewall/IDS tại trước termination | Chỉ nhìn metadata trong ciphertext | Packet/flow + app log |
-| T22 | Endpoint khác SNI trên cùng LB | Không rơi vào default cert/profile sai | SNI-specific verification |
+| T01 | Modern TLS 1.3 client, valid certificate | Handshake succeeds, cipher in allowlist | Client log + server TLS metrics |
+| T02 | TLS 1.3 AES-128-GCM allowed | Negotiated when mutually supported | Negotiated suite |
+| T03 | TLS 1.3 ChaCha20 allowed | Negotiated on supporting clients | Negotiated suite and backend |
+| T04 | TLS 1.2 ECDHE+AES-GCM approved | Succeeds if endpoint permits TLS 1.2 | Protocol, cipher, certificate |
+| T05 | Client supports only TLS 1.0/1.1 | Rejected per policy | Controlled handshake failure |
+| T06 | Banned RC4/NULL/3DES or static RSA | Fails to negotiate | Server profile + lab negative test |
+| T07 | Hostname mismatches certificate | Client verifies properly and rejects | Verify error |
+| T08 | Expired cert or untrusted chain | Fails verification | Client validation log |
+| T09 | Client offers only disallowed group | Rejected or handled per profile | Handshake/alert and supported groups |
+| T10 | Server serves RSA and ECDSA certs by SNI | Chooses compatible cert/signature | SNI, cert, and negotiated TLS |
+| T11 | mTLS client lacks valid certificate | Rejected per policy | Gateway auth + TLS logs |
+| T12 | App mandates ALPN `h2` | Selects supported protocol/behavior | ALPN, HTTP transaction |
+| T13 | TLS 1.3 resumption with PSK | Matches key policy and app succeeds | Resumption log, expiry |
+| T14 | Endpoint receives 0-RTT | Executes only allowed logic with anti-replay | Edge/app logs |
+| T15 | CDN → origin | Right TLS profile/cert on upstream hop | Origin handshake + CDN logs |
+| T16 | Library/server upgraded | Disallowed ciphers/protocols stay off | Config diff + authorized scan |
+| T17 | CPU/bandwidth at approved POC load | Within defined SLOs | CPU, p95/p99, handshake rate |
+| T18 | Representative Java/Windows/mobile clients | Clients connect with matching cert and suite | Real client logs |
+| T19 | Session ticket key rotation | Clients reconnect cleanly, no wide errors | TLS terminator logs |
+| T20 | Cert expires in lab | Monitoring/renewal/rollback engage | Expiry alert, test failure |
+| T21 | Firewall/IDS before termination | Sees metadata in ciphertext only | Packet/flow + app logs |
+| T22 | Alternate SNI endpoint on shared LB | Does not fall back to wrong default cert/profile | SNI-specific check |
 
-**Không ghi PASS nếu chưa chạy và có bằng chứng.** Một phép thử chỉ ép cipher trên công cụ CLI khác với kiểm thử app production đầy đủ. Trường hợp **NOT_RUN/BLOCKED/INCONCLUSIVE** cần được ghi rõ.
+**Never mark PASS without running and recording evidence.** Forcing one cipher in a CLI tool differs from full production app testing. Explicitly mark **NOT_RUN/BLOCKED/INCONCLUSIVE** where applicable.
 
-## 24. Tình huống thực hành có đáp án gợi ý
+## 24. Practice Scenarios with Suggested Answers
 
-### Tình huống A — Server dùng TLS 1.3 và AES-128-GCM
+### Scenario A — Server Uses TLS 1.3 and AES-128-GCM
 
-Một báo cáo gọi **TLS_AES_128_GCM_SHA256** là “yếu vì không có RSA hoặc ECDHE trong tên”.
+A report calls **`TLS_AES_128_GCM_SHA256`** “weak because neither RSA nor ECDHE appears in the name.”
 
-**Gợi ý:** nhận xét sai. Trong TLS 1.3, suite không chứa key exchange/signature trong tên; phải xem **supported group/key share và certificate signature** được thương lượng riêng. AES-128-GCM là AEAD hiện đại, không bị coi yếu chỉ vì khóa 128-bit.
+**Hint:** incorrect claim. In TLS 1.3, suite names omit key exchange/signatures; inspect the separately negotiated **supported group/key share and certificate signature**. AES-128-GCM is a modern AEAD cipher, not weak simply because of its 128-bit key.
 
-### Tình huống B — Chuyển sang AES-256 nhưng client vẫn báo MITM
+### Scenario B — Switching to AES-256 Yet Client Still Reports MITM
 
-Endpoint dùng TLS_AES_256_GCM_SHA384, nhưng ứng dụng mobile bỏ kiểm tra hostname/certificate.
+An endpoint uses `TLS_AES_256_GCM_SHA384`, yet the mobile app skips hostname/certificate checks.
 
-**Gợi ý:** cipher suite mạnh không thay thế xác thực server. Client có thể thiết lập kênh mã hóa tới endpoint sai. Ưu tiên sửa hostname/trust validation, sau đó đánh giá cipher/group/signature.
+**Hint:** strong cipher suites do not replace server authentication. The client can establish an encrypted channel with the wrong endpoint. Fix hostname/trust validation first, then review cipher/group/signature.
 
-### Tình huống C — TLS 1.2 ECDHE_RSA và TLS_RSA cùng dùng AES-GCM
+### Scenario C — TLS 1.2 `ECDHE_RSA` and `TLS_RSA` Both Use AES-GCM
 
-Hai suite đều kết thúc bằng **AES_128_GCM_SHA256**, nhưng tiền tố khác nhau.
+Both suites end in **`AES_128_GCM_SHA256`**, yet their prefixes differ.
 
-**Gợi ý:** ECDHE_RSA trao đổi khóa ephemeral và dùng RSA authentication, hỗ trợ forward secrecy theo điều kiện; TLS_RSA là RSA key transport và không có thuộc tính FS tương đương. Record cipher giống nhau không làm hai suite có cùng security profile.
+**Hint:** `ECDHE_RSA` performs ephemeral key exchange with RSA authentication, supporting forward secrecy under standard assumptions; `TLS_RSA` uses RSA key transport and lacks equivalent FS. Identical record ciphers do not give two suites identical security profiles.
 
-### Tình huống D — Thiết bị IoT chỉ biết TLS 1.0
+### Scenario D — IoT Device Speaks Only TLS 1.0
 
-Một bộ cảm biến không nâng cấp được, gây lỗi khi server tắt TLS 1.0.
+An unpatchable sensor breaks when the server turns off TLS 1.0.
 
-**Gợi ý:** không bật TLS 1.0 trên toàn API public. Đánh giá thay thiết bị, gateway tách biệt, mạng cô lập, profile ngoại lệ được phê duyệt có thời hạn và logging. Ghi rõ rủi ro còn lại.
+**Hint:** do not enable TLS 1.0 across the public API. Evaluate hardware replacement, an isolated dedicated gateway, network segmentation, time-bound approved exceptions, and logging. Document residual risk.
 
-### Tình huống E — ChaCha20 được quảng bá nhanh hơn AES
+### Scenario E — ChaCha20 Touted as Faster Than AES
 
-Một kỹ sư đề xuất chỉ giữ ChaCha20-Poly1305 vì “luôn nhanh hơn AES-GCM”.
+An engineer proposes keeping only ChaCha20-Poly1305 because it is “always faster than AES-GCM.”
 
-**Gợi ý:** hiệu năng tùy CPU, AES acceleration, thư viện, lưu lượng và client. Giữ tập AEAD được phép theo profile, đo thực tế trên server/client đại diện và không áp đặt chỉ số một nền tảng cho mọi thiết bị.
+**Hint:** performance varies by CPU, AES acceleration, library, traffic, and clients. Keep approved AEADs per profile, benchmark on representative servers/clients, and never extrapolate one platform's numbers everywhere.
 
-### Tình huống F — Cloud LB TLS 1.3 nhưng origin dùng plaintext
+### Scenario F — Cloud LB Uses TLS 1.3 While Origin Uses Plaintext
 
-Người dùng thấy khóa HTTPS ở browser, công ty tuyên bố dữ liệu đã mã hóa end-to-end tới ứng dụng.
+Users see the browser HTTPS padlock; the company claims data is encrypted end-to-end to the app.
 
-**Gợi ý:** trình duyệt chỉ kiểm chứng phiên client–LB. Nếu LB → origin là plaintext, kết luận end-to-end sai; cần kiểm tra TLS/mTLS upstream, certificate validation, private network, firewall và policy tại mỗi hop.
+**Hint:** browsers verify only client–LB. If LB → origin is plaintext, the end-to-end claim is false; review upstream TLS/mTLS, certificate validation, private networking, firewalls, and per-hop policy.
 
-### Tình huống G — Nginx đã đặt ssl_ciphers nhưng TLS 1.3 không đổi
+### Scenario G — Nginx Sets `ssl_ciphers` Yet TLS 1.3 Unchanged
 
-Admin thay danh sách ssl_ciphers và không thấy TLS 1.3 suite mới.
+An admin modifies `ssl_ciphers` and sees no change in TLS 1.3 suites.
 
-**Gợi ý:** trên nhiều Nginx/OpenSSL, ssl_ciphers áp cho TLS 1.2 và cũ hơn; TLS 1.3 ciphersuites có cơ chế cấu hình riêng hoặc do library/provider profile quản lý. Kiểm tra version, module và thử handshake đúng TLS 1.3.
+**Hint:** on many Nginx/OpenSSL builds, `ssl_ciphers` governs TLS 1.2 and older; TLS 1.3 ciphersuites use separate directives or library/provider profiles. Check version, modules, and test with actual TLS 1.3 handshakes.
 
-### Tình huống H — TLS 1.3 resumption không dùng ECDHE
+### Scenario H — TLS 1.3 Resumption Without ECDHE
 
-Một hệ thống bật PSK-only resumption và khẳng định “TLS 1.3 đương nhiên có forward secrecy trong mọi phiên”.
+A system enables PSK-only resumption and claims “TLS 1.3 naturally provides forward secrecy for every session.”
 
-**Gợi ý:** không chính xác. Cần đánh giá **PSK key exchange mode**, có kết hợp (EC)DHE hay không, ticket lifetime và key security. AEAD cipher suite không tiết lộ tất cả thuộc tính key exchange.
+**Hint:** inaccurate. Evaluate **PSK key exchange mode** (whether (EC)DHE is combined), ticket lifetime, and key security. An AEAD cipher suite reveals nothing about key-exchange mode.
 
-### Tình huống I — HTTP/2 bị từ chối dù TLS thành công
+### Scenario I — HTTP/2 Rejected Despite Successful TLS
 
-Client thương lượng TLS 1.2 AEAD hợp lệ nhưng không đạt yêu cầu ứng dụng/protocol khi ALPN hoặc profile HTTP/2 không phù hợp.
+A client negotiates valid TLS 1.2 AEAD yet fails app/protocol checks due to incompatible ALPN or HTTP/2 profiles.
 
-**Gợi ý:** TLS handshake thành công không có nghĩa HTTP/2 được sử dụng. Kiểm tra ALPN, HTTP/2 cipher/version restrictions ở stack cụ thể, server config và response. Phân biệt lỗi giao thức ứng dụng với lỗi mật mã.
+**Hint:** TLS handshake success does not mean HTTP/2 runs. Check ALPN, HTTP/2 cipher/version constraints in the specific stack, server config, and responses. Separate application-protocol errors from cryptographic errors.
 
-### Tình huống J — Cert ECDSA và client legacy
+### Scenario J — ECDSA Cert and Legacy Client
 
-Một server chỉ dùng cert ECDSA/TLS 1.2, trong khi một client cũ chỉ hỗ trợ những suite TLS 1.2 xác thực RSA.
+A server uses only an ECDSA cert/TLS 1.2, while an older client supports only RSA-authenticated TLS 1.2 suites.
 
-**Gợi ý:** không nhất thiết lỗi AES-GCM. Client và server không có tổ hợp certificate/signature/suite tương thích. Có thể dùng profile và certificate RSA hợp lệ song song khi sản phẩm hỗ trợ, hoặc nâng cấp client; không bật anonymous/static RSA key transport vì tương thích.
+**Hint:** not necessarily an AES-GCM issue. Client and server lack a compatible cert/signature/suite intersection. Dual RSA/ECDSA certs and profiles can run side-by-side where supported, or upgrade the client; never enable anonymous/static RSA key transport for compatibility.
 
-### Tình huống K — SOC không thấy nội dung HTTP sau bật TLS 1.3
+### Scenario K — SOC Loses HTTP Content Visibility After Enabling TLS 1.3
 
-NIDS ở firewall biên không còn đọc payload ứng dụng nhưng firewall flow log vẫn có metadata.
+Perimeter firewall NIDS stops reading app payloads, though firewall flow logs still show metadata.
 
-**Gợi ý:** TLS bảo vệ nội dung kênh; NIDS trước termination không giải mã HTTP body. Thu telemetry ở WAF/reverse proxy/application/endpoint theo quyền được cấp, không kết luận IDS bị tắt hoặc disable TLS để lấy payload.
+**Hint:** TLS protects channel content; pre-termination NIDS does not decrypt HTTP bodies. Gather authorized telemetry at WAF/reverse proxy/app/endpoints, rather than claiming the IDS broke or disabling TLS to read payloads.
 
-### Tình huống L — Kiểm thử chỉ thấy một cipher
+### Scenario L — Test Shows Just One Cipher
 
-Một phép s_client kết nối thành công với TLS_AES_128_GCM_SHA256; báo cáo kết luận server không hỗ trợ cipher yếu nào khác.
+One `s_client` run connects with `TLS_AES_128_GCM_SHA256`; a report concludes the server disables all weak ciphers.
 
-**Gợi ý:** một negotiated suite chỉ chứng minh **một đường thương lượng thành công**. Cần kiểm tra allowed protocol/cipher profile, những negative tests ở lab và các hostname/SNI khác; không dùng một phép kết nối để suy ra đầy đủ server capabilities.
+**Hint:** one negotiated suite proves **one successful negotiation path**. Verify the full allowed protocol/cipher profile, lab negative tests, and alternate SNI hostnames; never extrapolate full server capabilities from one connection.
 
-### Tình huống M — Chính sách yêu cầu FIPS
+### Scenario M — Policy Mandates FIPS
 
-Ứng dụng bật AES-256-GCM và đánh dấu **FIPS compliant**, nhưng không biết crypto module, cấu hình hay phạm vi chứng nhận.
+An app enables AES-256-GCM and marks **FIPS compliant**, unaware of crypto module, settings, or certification scope.
 
-**Gợi ý:** phải xác định chính sách cụ thể, module/provider được phê duyệt, version và mode được phép. Tên cipher đơn lẻ không chứng minh tuân thủ. Nếu profile không cho ChaCha20, đó là yêu cầu compliance của môi trường, không đồng nghĩa nó yếu về mật mã.
+**Hint:** identify the exact policy, approved module/provider, versions, and permitted modes. A cipher name alone never proves compliance. If a profile excludes ChaCha20, that reflects environment compliance rules, not cryptographic weakness.
 
-### Tình huống N — API thay đổi state chấp nhận 0-RTT
+### Scenario N — State-Changing API Accepts 0-RTT
 
-Một CDN cho phép 0-RTT tới endpoint tạo đơn hàng, không có cơ chế chống replay ở ứng dụng.
+A CDN enables 0-RTT to an order-creation endpoint lacking app-level anti-replay.
 
-**Gợi ý:** không nên coi 0-RTT như request sau handshake. Rà soát replay/idempotency và policy nhận early data; tắt 0-RTT cho thao tác thay đổi trạng thái nếu chưa có biện pháp phù hợp.
+**Hint:** never treat 0-RTT identically to post-handshake requests. Review replay/idempotency and early-data acceptance policy; turn off 0-RTT for state-changing operations lacking proper safeguards.
 
-## 25. Những sai lầm thường gặp
+## 25. Common Mistakes
 
-1. **Đọc TLS 1.3 suite như TLS 1.2.** Tên TLS 1.3 không chỉ rõ ECDHE/RSA.
-2. **Coi AES-256 tự động an toàn hơn mọi phương án.** Thiếu cert verification vẫn tạo rủi ro lớn.
-3. **Đánh đồng SHA256 ở tên suite với mã hóa payload.** Trong TLS 1.3, hash phục vụ HKDF/key schedule.
-4. **Coi TLS 1.3 mọi trường hợp đều forward-secret.** PSK-only/resumption cần phân tích riêng.
-5. **Coi RSA trong ECDHE_RSA là thuật toán mã hóa nội dung.** Nó liên quan xác thực handshake.
-6. **Coi TLS_RSA_WITH_AES_GCM ngang với ECDHE_RSA vì đều AES-GCM.** Khác forward secrecy.
-7. **Bật RC4/3DES/CBC cũ chỉ để có nhiều cipher.** Mở rộng attack surface mà ít giá trị.
-8. **Dùng NULL/anonymous/EXPORT suites để debug.** Làm mất thuộc tính mật mã quan trọng.
-9. **Tin danh sách openssl ciphers là danh sách server bật.** Đó là library/local policy.
-10. **Chỉ chạy một handshake rồi kết luận policy an toàn.** Thiếu negative tests và client coverage.
-11. **Bỏ qua nhóm trao đổi khóa.** Suite TLS 1.3 không định nghĩa toàn bộ group/key share.
-12. **Bỏ qua loại chứng chỉ.** TLS 1.2 ECDHE_ECDSA/RSA cần khả năng xác thực tương ứng.
-13. **Bỏ kiểm tra hostname khi test.** SNI không thay certificate verification.
-14. **Nhầm cert hợp lệ với authorization.** mTLS identity còn cần quyền ứng dụng.
-15. **Không đánh giá TLS CDN–origin.** Browser TLS đúng không chứng minh đường nội bộ đã mã hóa.
-16. **Không xét QUIC/HTTP/3.** Cấu hình TLS/TCP không đại diện hoàn toàn cho QUIC.
-17. **Không xét 0-RTT replay.** Đặc biệt nguy hiểm với thao tác đổi trạng thái nếu thiếu bảo vệ.
-18. **Cho rằng ChaCha20 luôn nhanh hơn AES-GCM.** CPU acceleration tạo khác biệt.
-19. **Cho rằng AES-256 trong tên suite chứng minh FIPS compliance.** Cần module và mode hợp lệ.
-20. **Không theo dõi certificate expiry/rotation.** Cipher tốt nhưng chứng chỉ hết hạn vẫn outage.
-21. **Không lưu negotiated TLS version/cipher.** Khó xác minh rollout và tương thích.
-22. **Mở lại TLS 1.0 cho một client legacy trên endpoint chung.** Làm giảm baseline cho mọi người.
-23. **Không review disabledAlgorithms/provider policy.** Các cấu hình hệ điều hành/JDK có thể khác.
-24. **Không thử failback/rollback.** Upgrade crypto có thể gây outage nếu chỉ thử một client.
-25. **Bỏ qua firewall/IPS và dịch vụ phía sau.** TLS thành công không đồng nghĩa ứng dụng có quyền hay còn hoạt động.
+1. **Reading TLS 1.3 suites like TLS 1.2.** TLS 1.3 names omit ECDHE/RSA.
+2. **Assuming AES-256 is automatically safer than everything else.** Missing cert checks still create huge risk.
+3. **Confusing SHA256 in suite names with payload encryption.** In TLS 1.3, hash serves HKDF/key schedule.
+4. **Assuming every TLS 1.3 case is forward-secret.** PSK-only/resumption needs separate analysis.
+5. **Assuming RSA in `ECDHE_RSA` encrypts content.** It handles handshake authentication.
+6. **Equating `TLS_RSA_WITH_AES_GCM` with `ECDHE_RSA` because both use AES-GCM.** They differ on forward secrecy.
+7. **Enabling old RC4/3DES/CBC just to offer more ciphers.** Widens attack surface with little gain.
+8. **Using NULL/anonymous/EXPORT suites for debugging.** Strips vital cryptographic protections.
+9. **Treating `openssl ciphers` as the server's enabled list.** It shows local library policy only.
+10. **Running one handshake and calling the policy secure.** Misses negative tests and client diversity.
+11. **Ignoring key exchange groups.** TLS 1.3 suites do not define groups/key shares.
+12. **Ignoring certificate types.** TLS 1.2 `ECDHE_ECDSA`/`RSA` require matching auth capabilities.
+13. **Skipping hostname checks when testing.** SNI never replaces certificate verification.
+14. **Confusing a valid cert with authorization.** mTLS identity still needs application permissions.
+15. **Ignoring CDN–origin TLS.** Browser TLS does not prove internal hops are encrypted.
+16. **Ignoring QUIC/HTTP/3.** TCP/TLS configs do not fully represent QUIC.
+17. **Ignoring 0-RTT replay.** Especially dangerous on state-changing operations without guards.
+18. **Assuming ChaCha20 is always faster than AES-GCM.** Hardware CPU acceleration flips the equation.
+19. **Assuming AES-256 in a suite name proves FIPS compliance.** Validated modules and modes are required.
+20. **Neglecting cert expiry/rotation tracking.** Strong ciphers still suffer outages on expired certs.
+21. **Not logging negotiated TLS version/cipher.** Makes rollout and compatibility validation blind.
+22. **Re-opening TLS 1.0 on a shared endpoint for one legacy client.** Lowers the baseline for everyone.
+23. **Ignoring `disabledAlgorithms`/provider policies.** OS/JDK settings vary across environments.
+24. **Skipping failback/rollback testing.** Crypto upgrades can trigger outages if tested on one client only.
+25. **Forgetting firewalls/IPS and downstream services.** Successful TLS does not imply app authorization or health.
 
-## 26. Checklist lựa chọn và vận hành cipher suite TLS
+## 26. TLS Cipher Suite Selection and Operations Checklist
 
-- [ ] Xác định **mỗi chặng TLS** gồm client–edge, edge–origin, app–DB, VPN hoặc DoH/DoT.
-- [ ] Có threat model và yêu cầu về bí mật, xác thực, toàn vẹn và availability.
-- [ ] Ưu tiên TLS 1.3; TLS 1.2 chỉ khi cần và dùng AEAD+ECDHE theo profile.
-- [ ] Không dùng SSL cũ, TLS 1.0/1.1, RC4, 3DES, NULL, anonymous hay EXPORT.
-- [ ] Không dùng static RSA key transport trong profile hiện đại.
-- [ ] Hiểu cipher suite TLS 1.3 tách khỏi key exchange group và signature.
-- [ ] Chọn AEAD như AES-GCM hoặc ChaCha20-Poly1305 theo policy và hỗ trợ thực tế.
-- [ ] Không bật CCM_8 chung nếu không có lý do/profile chuyên biệt.
-- [ ] Xác minh key exchange groups, ephemeral secrets và PSK/resumption mode.
-- [ ] Có chính sách certificate chain, hostname/SAN, key usage, trust và expiry.
-- [ ] Đánh giá RSA/ECDSA/EdDSA theo hỗ trợ client và yêu cầu certificate.
-- [ ] Nếu dùng mTLS, kiểm tra client cert **và** authorization sau handshake.
-- [ ] Kiểm tra ALPN/HTTP2/HTTP3/QUIC trong môi trường có hỗ trợ.
-- [ ] Nếu dùng 0-RTT, có chính sách replay và chỉ cho nghiệp vụ phù hợp.
-- [ ] Gắn lựa chọn với OS/library/framework/cloud policy được xác minh.
-- [ ] Kiểm tra khả năng tăng tốc AES, CPU, throughput, p95/p99, handshakes/second.
-- [ ] Nếu có compliance, kiểm tra crypto module/validation/mode thay vì tên thuật toán.
-- [ ] Có danh sách client đại diện và kịch bản negative tests.
-- [ ] Dùng SNI/hostname verify trong công cụ kiểm thử, không bỏ TLS verification.
-- [ ] Theo dõi handshake failures, negotiated version/suite, session resumption và cert renewal.
-- [ ] Xem xét firewall/NAT/IDS/WAF và logging sau điểm TLS termination.
-- [ ] Bảo vệ private key, session ticket key và secret khỏi logs/ticket/repo.
-- [ ] Có rollout canary, rollback và người chịu trách nhiệm khi đổi TLS profile.
-- [ ] Cô lập ngoại lệ legacy với owner và thời hạn loại bỏ rõ ràng.
-- [ ] Review định kỳ theo cập nhật thư viện, chứng chỉ, client và chính sách doanh nghiệp.
+- [ ] Map **every TLS hop**: client–edge, edge–origin, app–DB, VPN, and DoH/DoT.
+- [ ] Maintain a threat model and confidentiality, integrity, authentication, and availability requirements.
+- [ ] Prefer TLS 1.3; use TLS 1.2 only when needed with AEAD+ECDHE per profile.
+- [ ] Exclude legacy SSL, TLS 1.0/1.1, RC4, 3DES, NULL, anonymous, and EXPORT.
+- [ ] Exclude static RSA key transport from modern profiles.
+- [ ] Understand TLS 1.3 cipher suites decouple key exchange groups and signatures.
+- [ ] Choose AEAD such as AES-GCM or ChaCha20-Poly1305 per policy and real support.
+- [ ] Never enable `CCM_8` globally without specialized justification/profile.
+- [ ] Verify key exchange groups, ephemeral secrets, and PSK/resumption modes.
+- [ ] Enforce policies for certificate chains, hostname/SAN, key usage, trust, and expiry.
+- [ ] Evaluate RSA/ECDSA/EdDSA against client support and certificate mandates.
+- [ ] With mTLS, verify client certs **and** post-handshake authorization.
+- [ ] Test ALPN/HTTP2/HTTP3/QUIC where supported.
+- [ ] If using 0-RTT, enforce replay policies and restrict to suitable operations.
+- [ ] Align choices with verified OS/library/framework/cloud policies.
+- [ ] Benchmark AES acceleration, CPU, throughput, p95/p99, and handshakes/second.
+- [ ] Under compliance rules, validate crypto modules/modes rather than suite names alone.
+- [ ] Maintain representative client lists and negative test scenarios.
+- [ ] Always pass SNI/hostname verification in test tools; never strip TLS verification.
+- [ ] Monitor handshake failures, negotiated versions/suites, session resumption, and cert renewals.
+- [ ] Account for firewalls/NAT/IDS/WAF and logging behind TLS termination.
+- [ ] Keep private keys, session ticket keys, and secrets out of logs/tickets/repos.
+- [ ] Establish canary rollouts, rollbacks, and accountable owners for TLS profile updates.
+- [ ] Isolate legacy exceptions with clear owners and retirement dates.
+- [ ] Review periodically alongside library, certificate, client, and enterprise policy updates.
 
-## 27. Tổng kết
+## 27. Summary
 
-**Lựa chọn cipher suite** là quá trình lựa chọn một **hồ sơ mật mã và vận hành phù hợp**, không phải tìm tên thuật toán dài nhất. Với **TLS 1.3**, cipher suite chủ yếu biểu thị **AEAD + HKDF hash**, trong khi group trao đổi khóa, chữ ký, certificate và PSK/resumption có cơ chế thương lượng riêng. Với **TLS 1.2**, tên suite mang nhiều thành phần hơn; khi còn cần hỗ trợ, nên ưu tiên **ECDHE + AEAD** theo policy, thay vì bật những lựa chọn cũ không cần thiết.
+**Cipher suite selection** is choosing a **coherent cryptographic and operational profile**, not hunting for the longest algorithm name. In **TLS 1.3**, cipher suites mainly specify **AEAD + HKDF hash**, whereas key exchange groups, signatures, certificates, and PSK/resumption are negotiated separately. In **TLS 1.2**, suite names bundle more components; where support remains necessary, prefer **ECDHE + AEAD** per policy instead of enabling unneeded legacy options.
 
-Trong phạm vi **SECURITY_NETWORK_SECURITY**, một kênh truyền an toàn phải được kiểm chứng từ **certificate identity, key exchange, cipher negotiation, endpoint policy, dữ liệu sau termination, firewall/IPS, DNS/VPN/cloud route, logging và thực tế ứng dụng**. Quyết định tốt được chứng minh bằng **client compatibility, positive/negative tests, performance, compliance và khả năng rollback**, đồng thời bảo vệ đúng người dùng, đúng dữ liệu và đúng ranh giới tin cậy của hệ thống.
+Within **SECURITY_NETWORK_SECURITY**, a secure transport channel must be verified end-to-end across **certificate identity, key exchange, cipher negotiation, endpoint policy, post-termination data, firewalls/IPS, DNS/VPN/cloud routing, logging, and actual application behavior**. Sound decisions are proven via **client compatibility, positive/negative tests, performance, compliance, and rollback readiness**, protecting the right users, data, and system trust boundaries.

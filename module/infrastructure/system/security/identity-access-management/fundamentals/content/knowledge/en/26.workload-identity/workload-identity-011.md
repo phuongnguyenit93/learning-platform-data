@@ -1,163 +1,163 @@
-# Identity rotation trong workload identity
+# Identity rotation in workload identity
 
-Một dịch vụ có thể chạy liên tục nhiều tuần, nhưng bằng chứng mà nó dùng để chứng minh danh tính không nên mặc nhiên có cùng tuổi thọ. Nếu một credential bị lấy cắp, thời gian credential còn được chấp nhận ảnh hưởng trực tiếp đến khoảng thời gian kẻ tấn công có thể mạo danh workload.
+A service can run continuously for weeks, yet the evidence it uses to prove its identity should not implicitly share the same lifespan. If a credential is stolen, how long the credential remains accepted directly affects the window an attacker can impersonate the workload.
 
-Trong ngữ cảnh workload identity, **identity rotation** thường chỉ việc luân chuyển credential, khóa và tài liệu chứng minh danh tính trong khi giữ ổn định danh tính logic của workload. Việc đổi principal hoặc định danh dịch vụ là một thay đổi khác, cần xử lý như di chuyển danh tính và quyền truy cập.
+In the context of workload identity, **identity rotation** generally refers to rotating credentials, keys, and identity-proving documents while keeping the workload's logical identity stable. Changing the service's principal or identifier is a different change that must be handled as an identity and access migration.
 
-Bài học này giúp người học phân biệt các đối tượng cần luân chuyển, thiết kế vòng đời credential tự động, duy trì kết nối khi chuyển đổi và xử lý trường hợp không gia hạn được hoặc nghi ngờ lộ khóa.
+This lesson helps learners distinguish objects requiring rotation, design automated credential lifecycles, maintain connections during transitions, and handle renewal failures or suspected key compromise.
 
-## 1. Phân biệt danh tính với bằng chứng danh tính
+## 1. Distinguishing identity from identity evidence
 
-Giả sử dịch vụ `invoice-worker` được phép đọc một hàng đợi và ghi kết quả xử lý hóa đơn. Chính sách cấp quyền nên gắn với danh tính dịch vụ trong môi trường tương ứng, thay vì gắn với một chuỗi token sẽ thay đổi thường xuyên.
+Suppose the `invoice-worker` service is allowed to read a queue and write invoice-processing results. Authorization policies should attach to the service identity in the corresponding environment, rather than to a token string that changes frequently.
 
-| Đối tượng | Vai trò | Thay đổi khi nào? |
+| Object | Role | When does it change? |
 | --- | --- | --- |
-| Danh tính logic, như `invoice-worker` trong production | Cho biết workload nào đang truy cập | Khi thay đổi ranh giới dịch vụ, môi trường, chủ sở hữu hoặc mô hình quyền |
-| Credential, như access token hoặc chứng thư | Cung cấp bằng chứng để bên nhận xác thực danh tính | Theo tuổi thọ, chính sách cấp phát hoặc sự kiện bảo mật |
-| Khóa riêng của workload | Chứng minh quyền sở hữu khóa trong cơ chế dùng khóa bất đối xứng | Theo chính sách luân chuyển khóa; thay chứng thư không tự bảo đảm đã thay khóa |
-| Khóa ký của issuer hoặc CA | Làm cơ sở xác minh credential do bên cấp phát hành | Theo vòng đời hạ tầng tin cậy hoặc khi xử lý sự cố |
-| Trust bundle hoặc tập khóa xác minh | Cho bên nhận biết những khóa phát hành nào được tin cậy | Khi thêm, thay hoặc loại bỏ khóa tin cậy |
+| Logical identity, such as `invoice-worker` in production | Indicates which workload is accessing | When service boundaries, environment, owner, or permission model change |
+| Credential, such as access token or certificate | Provides evidence for receivers to authenticate identity | By lifetime, issuance policy, or security event |
+| Workload private key | Proves key possession in asymmetric mechanisms | By key rotation policy; replacing a certificate does not guarantee replacing the key |
+| Issuer or CA signing key | Basis for verifying credentials issued by the issuer | By trust infrastructure lifecycle or incident handling |
+| Trust bundle or verification key set | Tells receivers which issuing keys are trusted | When adding, replacing, or removing trusted keys |
 
-Ví dụ, hai credential `C1` và `C2` có thể cùng đại diện cho `invoice-worker`. Chúng có thời điểm cấp, thời điểm hết hạn và định danh credential khác nhau. Bên nhận vẫn áp dụng cùng chính sách tối thiểu quyền cho dịch vụ này.
+For example, two credentials `C1` and `C2` can both represent `invoice-worker`. They have different issuance times, expiration times, and credential identifiers. The receiving party still enforces the same least-privilege policy for this service.
 
-Nếu mỗi lần gia hạn lại tạo một principal mới, chính sách và bản ghi kiểm toán dễ bị phân mảnh. Ngược lại, nếu mọi replica dùng chung một khóa riêng lâu dài, mất một replica có thể làm lộ credential của cả nhóm. Cần chọn rõ mức định danh và phạm vi credential: dịch vụ, instance, phiên chạy hay tác vụ.
+Creating a new principal on every renewal fragments policies and audit records. Conversely, having every replica share one long-lived private key means losing one replica can compromise credentials for the whole group. Clearly choose identity granularity and credential scope: service, instance, run session, or task.
 
-## 2. Rotation giảm rủi ro nào?
+## 2. What risks does rotation reduce?
 
-### 2.1. Giới hạn thời gian sử dụng credential bị lấy cắp
+### 2.1. Limiting usage time of stolen credentials
 
-Credential có thời hạn ngắn giúp giới hạn khoảng thời gian một bản sao bị đánh cắp có thể vượt qua kiểm tra thời hạn. Tuy nhiên, điều này chỉ hữu ích khi các bên nhận thực sự kiểm tra hiệu lực và workload có thể nhận credential mới mà không cần lưu một bí mật lâu dài tương đương.
+Short-lived credentials limit how long a stolen copy can pass expiration checks. However, this is only useful when receivers actually check validity and the workload can obtain new credentials without storing an equivalent long-lived secret.
 
-Ví dụ, một bearer token còn hiệu lực trong 15 phút có thể tiếp tục bị sử dụng trong phần thời gian còn lại nếu không có cơ chế chặn bổ sung. Việc cấp token mới cho workload hợp lệ không tự làm token cũ mất hiệu lực.
+For instance, a bearer token valid for 15 minutes can continue to be used for the remaining duration if no additional blocking mechanism exists. Issuing a new token to the legitimate workload does not by itself invalidate the old token.
 
-### 2.2. Giảm phụ thuộc vào thao tác thủ công
+### 2.2. Reducing reliance on manual operations
 
-Một vòng đời tự động giúp dịch vụ không phải chờ con người thay token trong biến môi trường hoặc triển khai lại chỉ để gia hạn. Tự động hóa cũng cho phép phát hiện sớm các lỗi như agent không kết nối được issuer, ứng dụng không nạp credential mới hoặc bên nhận chưa nhận khóa xác minh mới.
+An automated lifecycle prevents services from waiting for humans to swap tokens in environment variables or redeploy merely to renew. Automation also enables early detection of errors such as agents unable to reach the issuer, applications failing to reload new credentials, or receivers lacking updated verification keys.
 
-### 2.3. Rotation không thay thế các biện pháp khác
+### 2.3. Rotation does not replace other controls
 
-Credential ngắn hạn không sửa được chính sách cấp quá nhiều quyền. Nó cũng không khắc phục một host vẫn đang bị kiểm soát: kẻ tấn công có thể tiếp tục yêu cầu credential mới nếu vẫn đáp ứng điều kiện cấp phát hoặc chiếm được đường gia hạn.
+Short-lived credentials cannot fix overly permissive policies. Nor do they fix an actively compromised host: an attacker can keep requesting new credentials if issuance conditions are still met or the renewal path is hijacked.
 
-Ngoài ra, thời hạn credential không phải lúc nào cũng là thời hạn của phiên ứng dụng hay kết nối đã xác thực. Một kênh TLS thiết lập trước khi chứng thư hết hạn không mặc nhiên bị đóng đúng lúc chứng thư hết hạn. Cần xem xét riêng tuổi thọ kết nối, cơ chế tái xác thực và cách thực thi thay đổi quyền.
+Furthermore, credential lifetime is not always the lifetime of an application session or authenticated connection. A TLS channel established before a certificate expires is not implicitly closed at the exact moment the certificate expires. Connection lifetimes, re-authentication mechanisms, and how permission changes are enforced must be considered separately.
 
-## 3. Vòng đời rotation tự động
+## 3. Automated rotation lifecycle
 
-Một thiết kế thông thường có ba vai trò: workload, thành phần quản lý credential và issuer. Thành phần quản lý có thể là thư viện trong ứng dụng, agent, proxy hoặc cơ chế do nền tảng cung cấp.
+A typical design has three roles: the workload, a credential-managing component, and the issuer. The managing component can be an in-app library, agent, proxy, or platform-provided mechanism.
 
 ```mermaid
 sequenceDiagram
     participant W as Workload
-    participant M as Thành phần quản lý credential
+    participant M as Credential manager
     participant I as Issuer
-    participant R as Dịch vụ nhận
-    M->>I: Yêu cầu credential theo bằng chứng workload
-    I->>I: Kiểm tra điều kiện cấp phát hiện tại
-    I-->>M: Credential C1 và thời hạn
-    M-->>W: Cung cấp C1
-    W->>R: Yêu cầu được xác thực bằng C1
-    M->>I: Yêu cầu credential mới trước hạn
+    participant R as Receiving service
+    M->>I: Request credential using workload evidence
+    I->>I: Check current issuance conditions
+    I-->>M: Credential C1 and lifetime
+    M-->>W: Provide C1
+    W->>R: Request authenticated with C1
+    M->>I: Request new credential before expiration
     I-->>M: Credential C2
-    M->>M: Kiểm tra và chuẩn bị C2
-    M-->>W: Chuyển sang C2
-    W->>R: Yêu cầu mới dùng C2
-    M->>M: Loại bỏ bản sao C1 theo chính sách
+    M->>M: Validate and prepare C2
+    M-->>W: Switch to C2
+    W->>R: New request uses C2
+    M->>M: Retire copy of C1 per policy
 ```
 
-Quá trình này cần bảo đảm các điều kiện sau:
+This process must ensure the following conditions:
 
-1. Issuer xác định workload đủ điều kiện nhận credential cho đúng danh tính. Tùy nền tảng, việc này dựa vào attestation, danh tính của nền tảng hoặc một chuỗi trao đổi credential được kiểm soát.
-2. Credential mới có đúng subject, issuer, đối tượng sử dụng và thời hạn theo hợp đồng. Không được nhận credential cho môi trường hoặc workload khác chỉ vì chữ ký hợp lệ.
-3. Ứng dụng sử dụng được credential mới trước khi credential hiện tại hết hiệu lực.
-4. Quyết định cấp lại phải tôn trọng trạng thái workload và chính sách hiện tại. Một workload đã bị vô hiệu hóa không nên được tiếp tục gia hạn vô thời hạn.
-5. Credential hết hạn không được tiếp tục dùng để mở truy cập mới; không bỏ qua xác thực chỉ để duy trì khả dụng.
+1. The issuer determines the workload is eligible to receive credentials for the right identity. Depending on the platform, this relies on attestation, platform identity, or a controlled credential exchange chain.
+2. The new credential has the exact subject, issuer, intended audience, and lifetime per contract. Never accept credentials for another environment or workload solely because the signature is valid.
+3. The application can use the new credential before the current credential loses validity.
+4. Reissuance decisions must respect current workload state and policy. A disabled workload should not continue renewing indefinitely.
+5. Expired credentials must not continue being used to open new access; never bypass authentication just to preserve availability.
 
-SPIFFE minh họa cách tách định danh ổn định khỏi bằng chứng ngắn hạn: SPIFFE ID định danh workload, còn SVID mang bằng chứng có thể xác minh. Workload API cung cấp credential và dữ liệu tin cậy; tài liệu SPIFFE mô tả việc tự động luân chuyển khóa và chứng thư có thời hạn ngắn. [Nguồn: SPIFFE Concepts](https://spiffe.io/docs/latest/spiffe-about/spiffe-concepts/).
+SPIFFE illustrates separating stable identifiers from short-lived evidence: SPIFFE ID identifies the workload, while SVID carries verifiable evidence. The Workload API supplies credentials and trust data; SPIFFE documentation describes automatically rotating short-lived keys and certificates. [Source: SPIFFE Concepts](https://spiffe.io/docs/latest/spiffe-about/spiffe-concepts/).
 
-## 4. Chọn thời điểm gia hạn và khoảng chồng lấn
+## 4. Choosing renewal timing and overlap windows
 
-### 4.1. Không chờ đến sát hạn
+### 4.1. Do not wait until near expiration
 
-Thời điểm gia hạn cần chừa đủ thời gian cho yêu cầu cấp phát, retry, nạp credential, kiểm tra kết nối và sai lệch đồng hồ. Những yếu tố này phụ thuộc vào hệ thống; không có một tỷ lệ gia hạn cố định phù hợp cho mọi nền tảng.
+Renewal timing must allow enough margin for issuance requests, retries, credential loading, connection checks, and clock skew. These factors depend on the system; no single fixed renewal percentage fits every platform.
 
-Một điều kiện thiết kế có thể diễn đạt như sau:
+A design condition can be expressed as:
 
 ```text
-Thời gian còn lại khi bắt đầu gia hạn
-    > ngân sách yêu cầu cấp mới
-    + ngân sách retry
-    + thời gian nạp và chuyển đổi
-    + biên an toàn đồng hồ và vận hành
+Remaining time when starting renewal
+    > renewal request budget
+    + retry budget
+    + loading and switchover time
+    + clock and operational safety margin
 ```
 
-Các thành phần trên là ngân sách cần đo và lựa chọn, không phải cam kết rằng issuer luôn phục hồi trong thời gian đó. Khi hệ thống cung cấp SDK hoặc lịch gia hạn chính thức, cần hiểu và dùng cơ chế đó thay vì tự thêm một vòng lặp có thể xung đột.
+These components are budgets to measure and select, not a guarantee that the issuer will always recover within that time. When the system provides an official SDK or renewal schedule, understand and use that mechanism rather than adding a conflicting custom loop.
 
-Jitter làm lệch nhẹ thời điểm gia hạn giữa các replica. Nếu hàng nghìn replica cùng khởi động lúc 10:00 rồi cùng gia hạn lúc 10:40, issuer có thể gặp một đợt tải đột biến ngay cả khi tải trung bình thấp.
+Jitter slightly staggers renewal times across replicas. If thousands of replicas start at 10:00 and all renew at 10:40, the issuer can experience a sudden load spike even when average load is low.
 
-### 4.2. Ví dụ chồng lấn hai credential
+### 4.2. Example overlap of two credentials
 
-Đây là lịch giả định để minh họa, không phải cấu hình bắt buộc:
+This is a hypothetical schedule for illustration, not a mandatory configuration:
 
-| Thời điểm | Sự kiện |
+| Time | Event |
 | --- | --- |
-| 10:00 | Cấp `C1`, hết hạn lúc 11:00 |
-| 10:40 | Bắt đầu gia hạn, nhận `C2`, hết hạn lúc 11:40 |
-| 10:42 | Ứng dụng đã nạp `C2`; yêu cầu mới bắt đầu dùng `C2` |
-| 10:42–11:00 | `C1` có thể vẫn được bên nhận chấp nhận nếu chưa bị thu hồi hoặc chặn |
-| 11:00 | `C1` hết hạn; bên nhận kiểm tra thời hạn phải từ chối việc dùng `C1` để xác thực mới |
+| 10:00 | Issue `C1`, expires at 11:00 |
+| 10:40 | Begin renewal, receive `C2`, expires at 11:40 |
+| 10:42 | Application loads `C2`; new requests begin using `C2` |
+| 10:42–11:00 | `C1` may still be accepted by receivers if not revoked or blocked |
+| 11:00 | `C1` expires; receivers checking expiration must reject `C1` for new authentication |
 
-Khoảng chồng lấn hỗ trợ chuyển đổi, nhưng cũng là khoảng cả hai credential có thể được chấp nhận. Không giữ credential cũ vô thời hạn để phòng lỗi. Nếu `C1` bị lộ, lịch chuyển đổi bình thường có thể phải nhường chỗ cho quy trình xử lý sự cố.
+The overlap window aids smooth transition, yet is also the period when both credentials can be accepted. Do not keep old credentials indefinitely as a fallback. If `C1` leaks, normal rotation schedules may need to yield to incident response procedures.
 
-### 4.3. Cân bằng tuổi thọ và khả năng vận hành
+### 4.3. Balancing lifetime and operability
 
-Tuổi thọ ngắn làm tăng tần suất cấp phát và mức phụ thuộc vào đường gia hạn. Tuổi thọ dài tăng khoảng thời gian tồn tại của credential bị đánh cắp. Khi lựa chọn, cần xét độ nhạy cảm của quyền, đặc tính workload, độ tin cậy của issuer và khả năng chặn credential trước hạn.
+Short lifetimes increase issuance frequency and dependency on the renewal path. Long lifetimes increase how long a stolen credential remains usable. When choosing, weigh permission sensitivity, workload characteristics, issuer reliability, and the ability to block credentials early.
 
-Một batch job chạy trong vài phút có nhu cầu khác dịch vụ xử lý liên tục. Một hệ thống ở vùng kết nối gián đoạn cũng có ràng buộc khác một cụm nội bộ ổn định. Không giải quyết sự khác biệt này bằng cách cấp mọi workload một credential dài hạn dùng chung.
+A batch job running for a few minutes has different needs from a continuously processing service. A system in an intermittently connected environment also has different constraints from a stable internal cluster. Do not resolve these differences by issuing all workloads a shared long-lived credential.
 
-## 5. Cấp mới thành công chưa đồng nghĩa chuyển đổi thành công
+## 5. Successful reissuance does not guarantee successful switchover
 
-Rotation có ít nhất ba kết quả cần phân biệt: issuer đã cấp credential mới, workload đã nạp credential mới và dịch vụ nhận đã xác thực thành công credential mới.
+Rotation has at least three distinct outcomes to separate: the issuer minted a new credential, the workload loaded the new credential, and the receiving service successfully authenticated the new credential.
 
-### 5.1. Token và cache trong ứng dụng
+### 5.1. Tokens and in-application caching
 
-Nếu ứng dụng chỉ đọc token lúc khởi động rồi cache vô hạn, việc nền tảng cập nhật token trên đĩa không có tác dụng với các yêu cầu tiếp theo. Thành phần gửi yêu cầu cần lấy token từ nguồn có hỗ trợ cập nhật hoặc sử dụng cơ chế refresh phù hợp với thư viện.
+If an application reads a token only at startup and caches it indefinitely, the platform updating the token on disk has no effect on subsequent requests. The request-sending component must fetch tokens from an updatable source or use a library-appropriate refresh mechanism.
 
-Không đưa token vào log để kiểm tra phiên bản. Có thể quan sát thời điểm hết hạn, phiên bản do hệ thống quản lý cấp hoặc định danh credential phù hợp, với kiểm soát truy cập cho dữ liệu quan sát.
+Do not put tokens into logs to verify versions. Observe expiration timestamps, system-managed versions, or suitable credential identifiers, with access controls on observability data.
 
-### 5.2. Chứng thư, khóa riêng và TLS context
+### 5.2. Certificates, private keys, and TLS context
 
-Chứng thư mới và khóa riêng tương ứng phải được nạp nhất quán. Nếu ứng dụng đọc chứng thư mới nhưng khóa cũ, bắt tay TLS có thể thất bại. Việc thay từng file độc lập có thể tạo một khoảng thời gian quan sát thấy cặp dữ liệu không đồng bộ.
+New certificates and their corresponding private keys must be loaded consistently. If an application reads a new certificate paired with an old key, TLS handshakes can fail. Replacing files independently can create a window where mismatched pairs are observed.
 
-Một cách thiết kế là chuẩn bị một bộ credential hoàn chỉnh, kiểm tra bộ đó rồi chuyển tham chiếu đang dùng sang bộ mới bằng cơ chế nguyên tử phù hợp. Cơ chế chính xác phụ thuộc thư viện và nền tảng; thay file không tự bảo đảm một `SSLContext` hoặc connection pool hiện hữu đã được cập nhật.
+One design pattern is preparing a complete credential bundle, validating it, then atomically switching the active reference to the new bundle. Exact mechanisms depend on the library and platform; swapping files does not automatically guarantee an existing `SSLContext` or connection pool has been updated.
 
-Tài liệu tích hợp SPIFFE mô tả SPIFFE Helper có thể nhận và ghi credential, theo dõi hạn dùng, chủ động lấy bản mới và gửi tín hiệu cho tiến trình con. Điều này minh họa hai trách nhiệm riêng: phân phối credential và khiến ứng dụng sử dụng credential đã đổi. [Nguồn: Working with SVIDs](https://spiffe.io/docs/latest/deploying/svids/).
+SPIFFE integration docs describe how SPIFFE Helper can fetch and write credentials, monitor expiration, proactively retrieve new versions, and signal child processes. This illustrates two separate responsibilities: distributing credentials and making the application use the rotated credentials. [Source: Working with SVIDs](https://spiffe.io/docs/latest/deploying/svids/).
 
-### 5.3. Kết nối và tác vụ đang chạy
+### 5.3. In-flight connections and tasks
 
-Yêu cầu đã gửi hoặc một stream dài có thể gắn với trạng thái xác thực cũ. Cần xác định cách xử lý kết nối đang mở: cho hoàn thành trong giới hạn, giảm tuổi thọ connection pool, tái kết nối hoặc đóng theo chính sách sự cố.
+Already-sent requests or long-lived streams may remain bound to an older authentication state. Define how open connections are handled: drain within limits, cap connection pool lifetime, reconnect, or close per incident policy.
 
-Không đóng đồng loạt mọi kết nối chỉ vì nhận một credential mới nếu điều đó gây gián đoạn không cần thiết. Ngược lại, không giả định rằng một kết nối tồn tại hàng ngày vẫn đáp ứng yêu cầu kiểm soát quyền chỉ vì đã xác thực ở lần bắt tay đầu tiên.
+Do not tear down all connections simultaneously just upon receiving a new credential if doing so causes unnecessary disruption. Conversely, do not assume a connection staying open for days still satisfies authorization requirements solely because it authenticated at initial handshake.
 
-## 6. Luân chuyển khóa của issuer và dữ liệu tin cậy
+## 6. Rotating issuer keys and trust data
 
-Rotation credential của workload và rotation khóa ký của issuer là hai quá trình có liên quan nhưng khác phạm vi. Nếu workload đã nhận token mới ký bằng `K2`, còn dịch vụ nhận chỉ biết `K1`, việc xác thực vẫn thất bại.
+Workload credential rotation and issuer signing-key rotation are related processes with different scopes. If a workload already received a new token signed with `K2`, while the receiving service only knows `K1`, authentication still fails.
 
-Với một đợt thay khóa ký JWT có kế hoạch, trình tự minh họa là:
+For a planned JWT signing-key rotation, an illustrative sequence is:
 
-1. Phân phối khóa công khai `K2` qua kênh tin cậy đến bên xác minh trước khi dùng nó để ký.
-2. Xác nhận đường cập nhật khóa hoạt động, kể cả các cache và instance ít phát sinh lưu lượng.
-3. Bắt đầu phát hành token ký bằng `K2`.
-4. Giữ khả năng xác minh `K1` cho những token cũ còn hợp lệ trong phạm vi chính sách đã định.
-5. Sau khi token cũ cuối cùng hết hiệu lực, cộng biên thời gian đã chấp thuận, loại `K1` khỏi tập khóa được chấp nhận.
+1. Distribute public key `K2` via trusted channels to verifiers before signing with it.
+2. Confirm key-update paths work, including caches and low-traffic instances.
+3. Begin issuing tokens signed with `K2`.
+4. Retain `K1` verification capability for old still-valid tokens within defined policy bounds.
+5. After the last old token expires, plus an approved time margin, remove `K1` from accepted keys.
 
-Nếu `K1` ký token cuối cùng lúc 10:00 và tuổi thọ tối đa của các token đó là một giờ, loại `K1` lúc 10:05 sẽ làm hỏng những token còn hiệu lực đến 11:00. Nếu token có nhiều loại tuổi thọ, cần xét tất cả loại thuộc phạm vi khóa đó.
+If `K1` signed its last token at 10:00 and the maximum lifetime of those tokens is one hour, removing `K1` at 10:05 breaks tokens valid until 11:00. If tokens have multiple lifetime tiers, consider every tier covered by that key.
 
-Đối với PKI, còn phải xét chuỗi chứng thư, intermediate CA, trust anchor và đường xây dựng chuỗi của bên nhận. Không sao chép máy móc lịch thay khóa JWT sang việc thay root CA. Nguyên tắc chung là bảo đảm đường tin cậy mới đã sẵn sàng trước khi phát hành credential phụ thuộc vào nó.
+For PKI, also account for certificate chains, intermediate CAs, trust anchors, and receiver chain-building paths. Do not mechanically copy a JWT key-rotation schedule to a root CA rotation. The general rule is to ensure the new trust path is ready before issuing credentials that depend on it.
 
-Trong sự cố lộ khóa ký hoặc CA, có thể cần loại bỏ tin cậy cũ sớm và chấp nhận ảnh hưởng khả dụng. Đây là một quyết định ứng cứu khác với chồng lấn để bảo trì định kỳ.
+During a signing-key or CA compromise incident, it may be necessary to remove old trust early and accept availability impact. That is an emergency response decision distinct from routine maintenance overlap.
 
-## 7. Mô hình logic quản lý rotation
+## 7. Logical model for managing rotation
 
-Đoạn giả mã dưới đây mô tả hành vi mong muốn, không phải một SDK hay mã để triển khai trực tiếp. Các hàm cấp phát và xác minh phải được hiện thực bằng cơ chế tin cậy của nền tảng.
+The pseudocode below describes desired behavior, not an SDK or production code to deploy directly. Issuance and verification functions must be implemented using the platform's trusted mechanisms.
 
 ```text
 activeCredential = NONE
@@ -189,109 +189,109 @@ beforeNewAuthenticatedRequest():
     sendRequestUsing(snapshot)
 ```
 
-Một số điểm cần diễn giải rõ:
+Several points warrant clarification:
 
-- Bước probe chỉ kiểm tra xác thực qua một đường kiểm tra phù hợp; không tạo hóa đơn, chuyển tiền hoặc gọi thao tác có tác dụng phụ để thử credential.
-- Nếu probe thất bại, không chuyển sang candidate chưa dùng được. Vẫn phải theo dõi thời gian còn lại của credential hiện tại và cảnh báo nguyên nhân.
-- Việc “retire” bản cũ tại workload không chứng minh mọi bản sao bị lấy cắp đã bị thu hồi tại bên nhận.
-- Nếu có nhiều luồng cùng phát hiện sắp hết hạn, cơ chế single-flight hoặc quản lý tập trung giúp tránh cấp lại đồng thời không cần thiết.
-- Tiếp tục retry để phục hồi là hợp lệ; tiếp tục gửi yêu cầu bằng credential đã hết hạn hoặc nới lỏng xác thực là không hợp lệ.
+- The probe step checks authentication only through an appropriate check path; do not create invoices, transfer funds, or invoke side-effecting operations to test a credential.
+- If the probe fails, do not switch to an unusable candidate. Continue tracking remaining lifetime of the current credential and alert on the cause.
+- “Retiring” the old copy on the workload does not prove stolen copies were revoked at the receiver.
+- If multiple threads detect approaching expiration simultaneously, single-flight or centralized management avoids unnecessary concurrent reissuance.
+- Continuing to retry for recovery is valid; continuing to send requests with an expired credential or relaxing authentication is invalid.
 
-Ứng dụng nên dùng thành phần credential đã có hỗ trợ rotation khi phù hợp. Tự viết vòng lặp gia hạn chỉ nên được cân nhắc khi hiểu rõ hợp đồng cấp phát, đồng hồ, cache, retry và cách thư viện sử dụng credential.
+Applications should use credential components with built-in rotation support when appropriate. Writing custom renewal loops should only be considered when issuance contracts, clocks, caching, retries, and how libraries consume credentials are thoroughly understood.
 
-## 8. Ví dụ: invoice-worker gọi dịch vụ lưu trữ
+## 8. Example: invoice-worker calling a storage service
 
-Giả sử có 20 replica của `invoice-worker`. Mỗi replica nhận credential ngắn hạn theo điều kiện của nền tảng. Dịch vụ lưu trữ cho phép danh tính này ghi vào vùng kết quả hóa đơn, nhưng không cho đọc dữ liệu nhân sự.
+Suppose there are 20 replicas of `invoice-worker`. Each replica receives short-lived credentials per platform conditions. The storage service allows this identity to write to the invoice-results area, but denies reading HR data.
 
-Luồng vận hành mong muốn gồm:
+The desired operational flow includes:
 
-1. Replica khởi động và chứng minh mình đủ điều kiện nhận danh tính của workload trong production.
-2. Thành phần quản lý nhận credential, thiết lập client và chỉ báo sẵn sàng sau khi đường truy cập cần thiết hoạt động.
-3. Các replica gia hạn trước hạn với lịch có jitter.
-4. Mỗi replica chuyển client cho yêu cầu mới sang credential vừa nhận.
-5. Kết nối cũ được xử lý theo giới hạn tuổi thọ và chính sách của dịch vụ.
-6. Khi một replica kết thúc, việc cấp credential cho phiên chạy đó phải bị ngăn theo cơ chế của nền tảng; quyền xử lý các credential còn sống được xác định riêng.
+1. Replicas start up and prove eligibility to receive the production workload's identity.
+2. The managing component retrieves credentials, sets up clients, and reports readiness only after required access paths work.
+3. Replicas renew before expiration on a jittered schedule.
+4. Each replica switches clients for new requests to the newly received credential.
+5. Old connections are handled per lifetime limits and service policy.
+6. When a replica terminates, issuing credentials for that run session must be prevented per platform mechanics; handling of still-living credentials is defined separately.
 
-Giả sử issuer đã cấp bản mới, nhưng năm replica vẫn báo lỗi sau hạn của bản cũ. Cần kiểm tra chúng có thật sự nạp credential và cập nhật client hay không. Chỉ tăng TTL có thể che lỗi reload mà không sửa nguyên nhân.
+Suppose the issuer already minted a new version, yet five replicas report errors after the old version expires. Check whether they actually reloaded the credential and updated their clients. Merely increasing TTL can mask a reload bug without fixing the cause.
 
-Nếu lỗi xảy ra ở mọi replica chỉ khi issuer thay khóa ký, cần kiểm tra đường phân phối và cache khóa xác minh ở dịch vụ lưu trữ. Cấp lại token nhiều lần bằng cùng khóa mới không giúp một bên nhận vẫn chỉ tin khóa cũ.
+If errors occur across all replicas only when the issuer rotates signing keys, inspect verification-key distribution and caching at the storage service. Reissuing tokens repeatedly with the new key will not help a receiver that still trusts only the old key.
 
-Quyền không được tăng lên trong lúc chuyển đổi để “thử cho chạy”. Credential mới cho cùng workload phải tiếp tục chịu chính sách tối thiểu quyền đã xác định.
+Permissions must not be widened during switchover to “try getting it working.” New credentials for the same workload must remain subject to the defined least-privilege policy.
 
-## 9. Xử lý khi nghi ngờ lộ credential
+## 9. Handling suspected credential compromise
 
-Rotation định kỳ là hoạt động phòng ngừa. Khi có bằng chứng credential bị lấy cắp, chỉ yêu cầu một credential mới là chưa đủ.
+Periodic rotation is a preventive activity. When evidence shows a credential was stolen, simply requesting a new credential is insufficient.
 
-Cần xác định ít nhất ba câu hỏi: credential nào đã lộ, kẻ tấn công còn khả năng xin credential mới không và những bên nhận nào có thể vẫn chấp nhận credential cũ.
+Determine at least three questions: which credential leaked, whether the attacker can still request new credentials, and which receivers might still accept the old credential.
 
-Một quy trình ứng cứu có thể gồm:
+A response procedure may include:
 
-1. Cô lập workload hoặc môi trường bị xâm nhập và chặn đường cấp lại trái phép.
-2. Vô hiệu hóa registration, điều kiện attestation hoặc quyền cấp phát liên quan khi cơ chế hỗ trợ.
-3. Chặn credential cũ bằng cơ chế thu hồi, deny policy hoặc thay đổi tin cậy phù hợp với loại credential.
-4. Đánh giá và xử lý các phiên, stream hoặc kết nối đã được thiết lập bằng credential đó.
-5. Cấp credential mới cho workload sạch và xác nhận quyền truy cập cần thiết.
-6. Đối chiếu audit để tìm hành động phát sinh trong khoảng credential có thể bị lạm dụng.
+1. Isolate the compromised workload or environment and block unauthorized reissuance paths.
+2. Disable relevant registrations, attestation conditions, or issuance permissions where mechanisms support it.
+3. Block old credentials via revocation, deny policies, or trust changes appropriate to the credential type.
+4. Assess and handle sessions, streams, or connections established using that credential.
+5. Issue new credentials to clean workloads and confirm required access.
+6. Cross-check audit logs for actions occurring while the credential could have been abused.
 
-Với token tự chứa được kiểm tra ngoại tuyến, ngừng cấp token mới không tự thông báo cho mọi bên nhận rằng token cũ đã bị thu hồi. Muốn dừng trước hạn cần một cơ chế thực thi bổ sung tại nơi xác minh hoặc nơi cấp quyền. Khả năng cụ thể phụ thuộc thiết kế.
+For self-contained tokens verified offline, stopping new token issuance does not automatically notify every receiver that the old token is revoked. Stopping access before expiration requires an additional enforcement mechanism at the verifier or authorization layer. Exact capability depends on design.
 
-Với chứng thư và khóa riêng bị lộ, cũng không được mặc định mọi hệ thống đã kiểm tra thu hồi theo thời gian thực. Phải biết cơ chế đang triển khai, thời gian lan truyền và ảnh hưởng đến các kết nối đã mở.
+For compromised certificates and private keys, likewise do not assume every system checks revocation in real time. Know the deployed mechanism, propagation latency, and effect on open connections.
 
-## 10. Theo dõi rotation bằng tín hiệu vận hành
+## 10. Monitoring rotation with operational signals
 
-Đếm số lần issuer cấp credential là chưa đủ. Tín hiệu tốt cần phản ánh cả cấp phát, nạp, sử dụng và từ chối.
+Counting how many times the issuer minted credentials is insufficient. Good signals reflect issuance, loading, usage, and rejection.
 
-| Tín hiệu | Ý nghĩa khi có bất thường | Hướng kiểm tra |
+| Signal | Meaning when abnormal | Investigation path |
 | --- | --- | --- |
-| Thời gian còn lại của credential đang được ứng dụng dùng | Có nguy cơ hết hạn dù issuer có thể vẫn hoạt động | Lịch gia hạn, đường gọi issuer, cache và reload |
-| Lần rotation thành công gần nhất tại workload | Không có bằng chứng chuyển đổi trong thời gian dự kiến | Agent, SDK, luồng xử lý cập nhật |
-| Số lỗi gia hạn theo nguyên nhân | Phân biệt quá tải, mạng, từ chối cấp phát, lỗi định danh | Issuer, chính sách và bằng chứng workload |
-| Độ trễ từ lúc cấp đến lúc dùng bản mới | Phát hiện bản mới bị kẹt ở bước phân phối hoặc nạp | File watcher, TLS context, client cache |
-| Lỗi xác thực sau rotation | Có thể sai audience, issuer, khóa tin cậy hoặc thời gian | Log lý do từ chối đã lọc dữ liệu nhạy cảm |
-| Số bên nhận còn dùng dữ liệu tin cậy cũ | Có nguy cơ lỗi khi chuyển khóa ký | Cache khóa và đường phân phối trust bundle |
+| Remaining lifetime of credential currently used by app | Risk of expiration even though issuer may still be healthy | Renewal schedule, issuer call path, cache, and reload |
+| Most recent successful rotation at workload | No evidence of switchover within expected interval | Agent, SDK, update-handling flow |
+| Renewal errors by cause | Separates overload, network, issuance denial, identity error | Issuer, policy, and workload evidence |
+| Latency from issuance to active use of new copy | Detects new copy stuck in distribution or loading | File watcher, TLS context, client cache |
+| Authentication errors after rotation | Possible wrong audience, issuer, trusted key, or clock | Filtered rejection-reason logs without sensitive data |
+| Receivers still using old trust data | Risk of failure during signing-key transition | Key cache and trust-bundle distribution path |
 
-Ngưỡng cảnh báo nên gắn với ngân sách phục hồi. Nếu cần mười phút để xử lý một lỗi phổ biến mà cảnh báo chỉ xuất hiện khi credential còn hai phút, cảnh báo đến quá muộn cho tình huống đó.
+Alert thresholds should align with recovery budgets. If fixing a common failure takes ten minutes while alerts fire only when two minutes remain on a credential, the alert arrives too late for that scenario.
 
-Không ghi bearer token, khóa riêng hoặc toàn bộ header xác thực vào log. Nhật ký nên giúp liên hệ danh tính workload, thời điểm, issuer, kết quả và định danh sự kiện; dữ liệu nhận diện instance cũng cần được quản lý phù hợp, tránh tạo số lượng nhãn metric không giới hạn.
+Do not log bearer tokens, private keys, or full authorization headers. Logs should correlate workload identity, timestamp, issuer, outcome, and event identifier; instance-identifying data must also be managed appropriately to avoid unbounded metric cardinality.
 
-## 11. Các tình huống cần kiểm chứng khi thiết kế
+## 11. Scenarios to verify during design
 
-Những tình huống sau là bài tập kiểm chứng cho hệ thống triển khai, không phải một lần QA hay chạy thử đã được thực hiện trong bài viết này.
+The scenarios below are verification exercises for deployed systems, not QA runs or tests performed within this article.
 
-### Tình huống A: Issuer gián đoạn tạm thời
+### Scenario A: Temporary issuer outage
 
-Workload đang có credential còn hiệu lực nhưng một lượt gia hạn thất bại. Hành vi mong muốn là tiếp tục dùng credential hợp lệ trong giới hạn chính sách, retry có backoff và jitter, đồng thời quan sát thời gian còn lại. Nếu credential hết hạn trước khi phục hồi, những thao tác cần danh tính đó phải dừng hoặc trả lỗi rõ ràng.
+A workload holds a valid credential while a renewal attempt fails. Desired behavior is to keep using the valid credential within policy limits, retry with backoff and jitter, and monitor remaining lifetime. If the credential expires before recovery, operations needing that identity must stop or return clear errors.
 
-### Tình huống B: Credential mới đã xuất hiện nhưng ứng dụng không reload
+### Scenario B: New credential appears but application does not reload
 
-Hệ thống phải phân biệt được “đã cấp” và “đang dùng”. Kiểm tra bằng yêu cầu mới hoặc telemetry phía client và bên nhận phù hợp. Không kết luận thành công chỉ từ thời gian cập nhật của file credential.
+The system must distinguish “issued” from “in use.” Verify via new requests or appropriate client and receiver telemetry. Do not conclude success solely from the modification timestamp of a credential file.
 
-### Tình huống C: Khóa xác minh mới chưa đến bên nhận
+### Scenario C: New verification key has not reached receiver
 
-Triển khai canary hoặc một bước kiểm tra có kiểm soát để phát hiện sự lệch nhau giữa phát hành và xác minh. Với thay khóa có kế hoạch, hoàn tất phân phối tin cậy mới trước khi mở rộng phát hành bằng khóa mới.
+Use canary rollout or a controlled check to detect drift between issuance and verification. For planned key rotation, finish distributing new trust data before expanding issuance with the new key.
 
-### Tình huống D: Một replica bị xâm nhập
+### Scenario D: One replica is compromised
 
-Kiểm tra có thể ngăn replica đó nhận credential mới hay không, có thể chặn credential đã phát hành đến mức nào và phạm vi ảnh hưởng là một instance hay cả dịch vụ. Kết quả phụ thuộc cách tách khóa, attestation và chính sách cấp phát; không chỉ phụ thuộc TTL.
+Verify whether that replica can be blocked from receiving new credentials, to what extent already-issued credentials can be blocked, and whether blast radius is one instance or the entire service. Outcomes depend on key separation, attestation, and issuance policies—not TTL alone.
 
-### Tình huống E: Đổi principal
+### Scenario E: Changing principal
 
-Nếu chuyển từ `invoice-worker-v1` sang một principal mới, cần chuyển chính sách và đối chiếu audit như một đợt di chuyển danh tính. Thời gian cả hai principal có quyền phải được giới hạn và theo dõi. Gia hạn một credential bình thường không đòi hỏi quy trình thay principal này.
+If migrating from `invoice-worker-v1` to a new principal, migrate policies and reconcile audits as an identity migration. Overlap while both principals hold permissions must be time-bounded and monitored. Routine credential rotation does not require this principal-change workflow.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**Vì sao đã cấp credential mới mà credential cũ vẫn gọi API được?**
+**Why can an old credential still call APIs after a new credential was issued?**
 
-Vì cấp mới và thu hồi là hai hành động khác nhau. Credential cũ có thể vẫn còn hạn và chưa bị chặn tại bên nhận. Một kết nối đã xác thực trước đó cũng có thể có vòng đời riêng.
+Because reissuance and revocation are two separate actions. The old credential may still be unexpired and unblocked at the receiver. A previously authenticated connection can also have its own lifecycle.
 
-**Thay chứng thư có chắc đã thay khóa riêng không?**
+**Does replacing a certificate guarantee the private key was replaced?**
 
-Không. Có thể cấp chứng thư mới cho cùng một khóa. Nếu mục tiêu là giảm thời gian tồn tại của khóa hoặc xử lý lộ khóa, cần xác nhận quy trình thực sự tạo và chuyển sang khóa mới.
+No. A new certificate can be issued for the same key. If the goal is reducing key lifetime or handling key compromise, verify the process actually generates and switches to a new key.
 
-**Có nên kéo dài TTL mỗi khi thấy lỗi hết hạn?**
+**Should TTL be extended whenever expiration errors appear?**
 
-Cần xác định nguyên nhân trước. Lỗi có thể nằm ở đường gia hạn, quyền cấp phát, tải issuer, đồng hồ hoặc cơ chế nạp credential. TTL dài hơn là một thay đổi về rủi ro và khả dụng, không phải cách sửa mặc định cho lỗi rotation.
+Identify the cause first. Errors may lie in the renewal path, issuance permissions, issuer load, clocks, or credential reload mechanisms. A longer TTL is a risk and availability trade-off, not a default fix for rotation bugs.
 
-**Một thiết kế rotation hoàn chỉnh cần chứng minh điều gì?**
+**What must a complete rotation design demonstrate?**
 
-Workload hợp lệ nhận được credential đúng phạm vi, chuyển sang sử dụng bản mới trước hạn, loại bỏ bản cũ theo chính sách và có hành vi rõ ràng khi cấp lại thất bại. Hệ thống còn phải kiểm soát dữ liệu tin cậy, phiên đã mở và khả năng chặn truy cập khi có sự cố. Danh tính logic và quyền tối thiểu phải tiếp tục nhất quán trong suốt quá trình.
+Eligible workloads receive scoped credentials, switch to new versions before expiration, retire old copies per policy, and behave clearly when reissuance fails. The system must also govern trust data, open sessions, and access blocking during incidents. Logical identity and least privilege must remain consistent throughout.

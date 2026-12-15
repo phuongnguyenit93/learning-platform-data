@@ -1,81 +1,81 @@
-# Threat model review: Rà soát mô hình đe dọa cho hệ thống phân quyền
+# Threat Model Review: Reviewing Threat Models for Authorization Systems
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **threat model review** là gì, khi nào cần thực hiện và khác gì với kiểm thử xâm nhập, kiểm toán quyền hay việc chỉ vẽ sơ đồ kiến trúc.
-2. Rà soát một mô hình đe dọa qua **tài sản cần bảo vệ, luồng dữ liệu, ranh giới tin cậy, mục tiêu của tác nhân và giả định an ninh**.
-3. Dùng **STRIDE** và các abuse case để tìm rủi ro về authorization theo **subject, action, resource, context**; bao gồm RBAC, ABAC, ACL, tenant và thực thi tại server.
-4. Đánh giá chất lượng các biện pháp giảm thiểu, mức độ bằng chứng, rủi ro còn lại và trách nhiệm khắc phục.
-5. Biến kết quả review thành **yêu cầu kiểm soát có thể kiểm thử**, lưu hồ sơ và xác định khi nào phải review lại.
+1. Explain what a **threat model review** is, when it must be conducted, and how it differs from penetration testing, permission audits, or merely drawing architecture diagrams.
+2. Review a threat model across **assets to protect, data flows, trust boundaries, actor goals, and security assumptions**.
+3. Apply **STRIDE** and abuse cases to uncover authorization risks across **subject, action, resource, and context**—covering RBAC, ABAC, ACLs, tenants, and server-side enforcement.
+4. Evaluate mitigation quality, evidence confidence, residual risk, and remediation accountability.
+5. Turn review outcomes into **testable control requirements**, document findings, and define re-review triggers.
 
-## 1. Threat model review là gì?
+## 1. What is a threat model review?
 
-Trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, authentication xác minh **ai** đang gửi yêu cầu; authorization quyết định **chủ thể** (`subject`) có được thực hiện **hành động** (`action`) trên **tài nguyên** (`resource`) trong **ngữ cảnh** (`context`) cụ thể hay không. Một người đăng nhập thành công vẫn có thể không được phép xuất dữ liệu tenant khác hoặc tự cấp role quản trị.
+In the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, authentication verifies **who** is sending a request; authorization decides whether a **subject** may perform an **action** on a **resource** within a specific **context**. Someone who successfully signed in may still be forbidden from exporting another tenant's data or self-assigning an admin role.
 
-**Threat modeling** là quá trình mô tả hệ thống, tài sản, ranh giới tin cậy, những tình huống lạm dụng có thể xảy ra và cách kiểm soát chúng. **Threat model review** là hoạt động **kiểm tra lại chất lượng và tính đúng đắn của mô hình đó**, đối chiếu với thiết kế và cách hệ thống thực sự hoạt động.
+**Threat modeling** is the process of describing the system, assets, trust boundaries, plausible abuse scenarios, and how to control them. A **threat model review** is the activity of **examining the quality and accuracy of that model**, checking it against the design and how the system actually operates.
 
-Một review tốt phải trả lời được:
+A thorough review answers:
 
-- **Đã mô hình hóa đúng hệ thống chưa?** Có bỏ sót API, service account, worker, export, token, cache, message queue hoặc đường truy cập dữ liệu nào không?
-- **Tài sản và ranh giới có đầy đủ không?** Ví dụ dữ liệu khách hàng được cách ly theo tenant, quyền cấp role và chính sách là tài sản cần bảo vệ.
-- **Đã nhận diện đủ các đường lạm dụng đáng kể chưa?** Đặc biệt là cấp quyền quá mức, IDOR/BOLA, leo thang đặc quyền và truy cập xuyên tenant.
-- **Biện pháp kiểm soát có thật và đặt đúng chỗ không?** “API xác thực user” chưa chứng minh đã kiểm quyền trên đúng tài nguyên ở server.
-- **Rủi ro còn lại được quyết định thế nào?** Có bằng chứng, owner, ưu tiên, hạn xử lý và người chấp nhận rủi ro đúng thẩm quyền không?
+- **Is the system modeled accurately?** Were any APIs, service accounts, workers, exports, tokens, caches, message queues, or data-access paths omitted?
+- **Are assets and boundaries complete?** For example, tenant-isolated customer data, role-grant permissions, and policies are all assets to protect.
+- **Have significant abuse paths been identified?** Especially over-privileged access, IDOR/BOLA, privilege escalation, and cross-tenant access.
+- **Are controls real and placed at the right points?** "The API authenticates users" does not prove server-side authorization on the exact resource.
+- **How is residual risk governed?** Are evidence, owners, priorities, due dates, and properly authorized risk acceptors documented?
 
-| Hoạt động | Mục đích | Kết quả điển hình |
+| Activity | Purpose | Typical output |
 |---|---|---|
-| Threat modeling ban đầu | Xây bức tranh tài sản, luồng, đe dọa và giả định | Mô hình/DFD, abuse case, danh sách control |
-| **Threat model review** | Xác nhận mô hình đúng, đủ, còn phù hợp và control có thể chứng minh | Phát hiện thiếu sót, câu hỏi cần xác minh, quyết định review |
-| Security code review | Kiểm tra hiện thực cụ thể | Lỗi code, điều kiện bị thiếu, đề xuất sửa |
-| Penetration/security testing | Thử các hành vi vượt chính sách trong phạm vi được phép | Kết quả thực nghiệm, bằng chứng PASS/FAIL |
-| Access/audit review | Đối chiếu quyền, chính sách và quyết định đã xảy ra | Quyền dư, sai lệch, hồ sơ khắc phục |
+| Initial threat modeling | Build a picture of assets, flows, threats, and assumptions | Model/DFD, abuse cases, control list |
+| **Threat model review** | Verify the model is accurate, complete, still current, and controls are provable | Identified gaps, verification questions, review decision |
+| Security code review | Inspect concrete implementation | Code bugs, missing conditions, fix proposals |
+| Penetration/security testing | Exercise policy-violating behaviors within authorized scope | Empirical results, PASS/FAIL evidence |
+| Access/audit review | Reconcile permissions, policies, and historical decisions | Excess privileges, drift, remediation records |
 
-Một threat model review có thể kết luận **thiếu bằng chứng** chứ không nhất thiết phát hiện lỗ hổng đã khai thác được. Ngược lại, việc có danh sách STRIDE hoặc sơ đồ đẹp chưa chứng minh mô hình đã bao phủ các rủi ro quan trọng.
+A threat model review may conclude **insufficient evidence** without necessarily discovering an exploitable bug. Conversely, having a STRIDE table or polished diagram does not prove the model covers critical risks.
 
-## 2. Khi nào cần review?
+## 2. When is a review needed?
 
-Review nên diễn ra **trước khi triển khai** một hệ thống hoặc thay đổi có ảnh hưởng đến ranh giới quyền; đồng thời được làm lại khi kiến trúc hoặc nguy cơ thay đổi đáng kể. Một số yếu tố kích hoạt:
+Reviews should occur **before deploying** a system or a change affecting permission boundaries, and be repeated whenever architecture or threats shift significantly. Triggers include:
 
-- Thêm endpoint, hành động đặc quyền hoặc luồng export dữ liệu.
-- Triển khai RBAC/ABAC mới, thay role inheritance, cấp quyền trực tiếp hoặc chính sách chia sẻ theo object.
-- Cho phép nhiều tenant, chuyển tài nguyên giữa tenant hoặc thêm ngoại lệ support xuyên tenant.
-- Thay đổi session, token, impersonation, service account, worker hoặc ủy quyền giữa các dịch vụ.
-- Di chuyển kiểm tra quyền sang gateway/PDP trung tâm, cập nhật policy engine hoặc thêm cache quyết định.
-- Bổ sung tích hợp bên ngoài, job nền, event consumer hoặc đường admin/debug.
-- Phát hiện lỗ hổng, sự cố, thay đổi quy định dữ liệu hoặc có kết quả kiểm thử trái giả định cũ.
+- Adding endpoints, privileged actions, or data-export flows.
+- Introducing new RBAC/ABAC models, altering role inheritance, direct grants, or object-sharing policies.
+- Enabling multi-tenancy, transferring resources between tenants, or adding cross-tenant support exceptions.
+- Changing sessions, tokens, impersonation, service accounts, workers, or inter-service delegation.
+- Moving permission checks to a central gateway/PDP, upgrading policy engines, or adding decision caches.
+- Adding external integrations, background jobs, event consumers, or admin/debug paths.
+- Discovering vulnerabilities, incidents, data-regulation changes, or test results contradicting old assumptions.
 
-Chu kỳ định kỳ (ví dụ mỗi quý hoặc trước mỗi đợt phát hành lớn) cần do tổ chức quyết định dựa trên rủi ro; không có một tần suất cố định phù hợp mọi hệ thống. Review theo thay đổi giúp tránh trường hợp mô hình đã “đạt” trên phiên bản cũ nhưng không còn mô tả runtime hiện tại.
+Periodic cadences (e.g., quarterly or before major releases) should be set by the organization based on risk; no single interval fits every system. Change-driven reviews prevent models marked "passed" on older versions from diverging from current runtime behavior.
 
-## 3. Những đầu vào phải có trước khi review
+## 3. Inputs required before a review
 
-Thay vì chỉ đọc một bản vẽ, reviewer nên yêu cầu các đầu vào mô tả **bề mặt bảo vệ và điểm ra quyết định**:
+Rather than reading a single diagram, reviewers should request inputs describing **protection surfaces and decision points**:
 
-| Đầu vào | Cần làm rõ | Vì sao cần |
+| Input | What to clarify | Why it matters |
 |---|---|---|
-Kiến trúc và luồng dữ liệu | Client, API, gateway, PDP/PEP, DB, queue, worker, bên thứ ba | Phát hiện đường đi bỏ qua authorization |
-Asset inventory | Dữ liệu khách hàng, secrets, policies, role/grant, audit log, export artifact | Biết cái gì cần bảo vệ và mức tác động |
-Principal inventory | User, admin, service account, OAuth client, job, support agent | Không bỏ sót chủ thể có thể yêu cầu hoặc thực thi |
-Action & resource catalog | `read`, `update`, `delete`, `export`, `role.assign` trên từng object | Tránh mô hình role quá chung, thiếu action nhạy cảm |
-Authorization model | RBAC, ABAC, ACL/ownership, tenant scope, policy version | Hiểu điều kiện cấp quyền thực tế |
-Trust & data ownership | Nguồn authoritative cho user ID, role, tenant, owner, status | Xác định thuộc tính nào không được tin từ client |
-Operational behavior | Token/session, cache, revoke, fail policy, rollout, downtime | Bắt rủi ro quyết định cũ hoặc fail-open |
-Control evidence | Mã/sơ đồ điểm thực thi, kiểm thử, log/traces, change approvals | Không ghi “đã kiểm soát” chỉ từ lời mô tả |
+| Architecture and data flows | Client, API, gateway, PDP/PEP, DB, queue, worker, third parties | Exposes paths bypassing authorization |
+| Asset inventory | Customer data, secrets, policies, roles/grants, audit logs, export artifacts | Clarifies what needs protection and impact levels |
+| Principal inventory | Users, admins, service accounts, OAuth clients, jobs, support agents | Ensures no requesting or executing subject is missed |
+| Action & resource catalog | `read`, `update`, `delete`, `export`, `role.assign` per object | Avoids overly coarse roles missing sensitive actions |
+| Authorization model | RBAC, ABAC, ACL/ownership, tenant scope, policy version | Explains actual granting conditions |
+| Trust & data ownership | Authoritative sources for user ID, role, tenant, owner, status | Identifies attributes untrustworthy from clients |
+| Operational behavior | Tokens/sessions, caches, revocations, fail policy, rollouts, downtime | Catches stale decisions or fail-open risks |
+| Control evidence | Code/diagrams of enforcement points, tests, logs/traces, change approvals | Prevents marking "controlled" on verbal claims alone |
 
-**Tài sản cần bảo vệ** không chỉ là dữ liệu. Chúng còn gồm quyền gán role, thay đổi policy, khóa bí mật, khả năng ký token, tính toàn vẹn audit log và ranh giới tenant. Nếu một attacker không đọc dữ liệu trực tiếp nhưng có thể sửa ACL hoặc chính sách, rủi ro vẫn nghiêm trọng.
+**Assets to protect** extend beyond raw data. They include role-grant authority, policy edits, secret keys, token-signing capabilities, audit-log integrity, and tenant boundaries. Even if an attacker cannot read data directly, altering ACLs or policies remains a severe risk.
 
-### Cách viết giả định để có thể kiểm chứng
+### Writing verifiable assumptions
 
-Thay vì “mọi API đều có xác thực”, dùng giả định kiểm chứng được:
+Instead of "all APIs enforce authentication," write testable assumptions:
 
-> “Tất cả endpoint `invoice.export`, kể cả worker gọi nội bộ, lấy tenant từ bản ghi hóa đơn trên server; so membership và scope của người khởi tạo; từ chối nếu thiếu dữ kiện; không tạo file export trước khi quyết định ALLOW.”
+> "All `invoice.export` endpoints, including internal worker calls, resolve tenant from the server-side invoice record; check initiator membership and scope; deny when facts are missing; and create no export file prior to an ALLOW decision."
 
-Reviewer có thể yêu cầu danh sách endpoint, code PEP và test tương ứng. Nếu chưa có bằng chứng, ghi `UNVERIFIED` thay vì coi giả định là kiểm soát đã vận hành.
+Reviewers can request the endpoint inventory, PEP code, and matching tests. Without evidence, record `UNVERIFIED` rather than treating an assumption as an operational control.
 
-## 4. Bước 1: Rà soát phạm vi, tài sản và luồng dữ liệu
+## 4. Step 1: Review scope, assets, and data flows
 
-Ví dụ mô hình hóa một SaaS quản lý hóa đơn nhiều tenant:
+Example model for a multi-tenant invoicing SaaS:
 
 ```mermaid
 flowchart LR
@@ -94,195 +94,195 @@ flowchart LR
   ADMIN["Admin / support portal"] --> API
 ```
 
-Đây là sơ đồ **tối thiểu** để hỏi về authorization; dự án thực có thể có gateway, CDN, cache, các service hoặc kênh hỗ trợ khác. Reviewer cần đánh dấu các **ranh giới tin cậy** khi thông tin chuyển từ một miền kiểm soát sang miền khác:
+This is a **minimal** diagram for asking authorization questions; real systems may include gateways, CDNs, caches, other services, or support channels. Reviewers must mark **trust boundaries** wherever data crosses from one control domain to another:
 
-1. **Client → API:** role, tenant, owner hoặc permission do client khai không phải dữ kiện có thẩm quyền.
-2. **API → PDP/PIP:** PDP cần tài nguyên thật, tenant và thuộc tính hiện hành; tránh dùng dữ liệu cũ hoặc sai đối tượng.
-3. **Tenant A ↔ Tenant B:** membership của A không tự cho phép truy cập B, kể cả role cùng tên.
-4. **API → queue → worker:** worker thường có credential rộng hơn user; cần ràng buộc người khởi tạo và phạm vi thao tác.
-5. **Service → storage/export:** quyền đọc bucket bằng service account không đồng nghĩa người gọi được phép tải file.
-6. **Policy/cache → enforcement:** cache hoặc phiên bản policy cũ không được phục hồi quyền đã hết hiệu lực.
+1. **Client → API:** client-asserted roles, tenants, owners, or permissions are not authoritative facts.
+2. **API → PDP/PIP:** the PDP requires authoritative resources, tenants, and fresh attributes; avoid stale facts or wrong objects.
+3. **Tenant A ↔ Tenant B:** membership in A grants no access to B, even when role names match.
+4. **API → queue → worker:** workers often hold broader credentials than users; bind the initiator and operational scope.
+5. **Service → storage/export:** service-account bucket read access does not authorize callers to download files.
+6. **Policy/cache → enforcement:** stale caches or policy versions must never resurrect expired privileges.
 
-Một **câu hỏi review hiệu quả** là: “Nếu user đoán được ID invoice của tenant khác và gọi thẳng API export, ranh giới nào kiểm tra quyền trên ID đó? Trong service nào? Kiểm trước hay sau khi worker tạo file?” Câu trả lời cần dựa trên luồng và bằng chứng; chỉ nói “đã có JWT” không giải quyết được.
+An **effective review question** is: "If a user guesses another tenant's invoice ID and calls the export API directly, which boundary checks rights on that ID? Inside which service? Before or after the worker writes the file?" Answers must rely on traced flows and evidence; saying "we use JWTs" does not answer it.
 
-### Phạm vi tin cậy và luồng không xuất hiện trên sơ đồ
+### Trust scopes and flows omitted from diagrams
 
-Các đường thường bị bỏ sót gồm:
+Commonly omitted paths include:
 
-- GraphQL resolver, batch API, admin endpoint hoặc webhooks.
-- Tác vụ async, cron job, message consumer, retry và dead-letter replay.
-- Export tạo sẵn, URL có chữ ký, cache CDN, file tạm và backup.
-- Service-to-service với credential riêng, truy cập kho dữ liệu từ migration/script hỗ trợ.
-- Đăng nhập lại, đổi tenant, thu hồi session, impersonation, SSO và refresh token.
+- GraphQL resolvers, batch APIs, admin endpoints, or webhooks.
+- Async tasks, cron jobs, message consumers, retries, and dead-letter replays.
+- Pre-generated exports, signed URLs, CDN caches, temp files, and backups.
+- Service-to-service calls with dedicated credentials, data-store access via migrations or support scripts.
+- Re-authentication, tenant switching, session revocation, impersonation, SSO, and refresh tokens.
 
-Reviewer nên đối chiếu kiến trúc với **danh mục điểm vào/điểm ra hiện hành**; không nhất thiết vẽ mọi hàm, nhưng không được bỏ đường có đặc quyền hoặc xử lý dữ liệu đáng kể.
+Reviewers should cross-check the architecture against the **current entry/exit point catalog**; every single helper function need not be drawn, yet no privileged or data-heavy path may be omitted.
 
-## 5. Bước 2: Rà soát các đe dọa theo STRIDE và abuse case
+## 5. Step 2: Review threats using STRIDE and abuse cases
 
-STRIDE là cách đặt câu hỏi theo sáu nhóm đe dọa, không phải một checklist tự động bảo đảm đầy đủ. Với authorization:
+STRIDE organizes questions across six threat categories rather than serving as a self-sufficient checklist. For authorization:
 
-| Nhóm | Câu hỏi review | Ví dụ sai lệch |
+| Category | Review question | Example discrepancy |
 |---|---|---|
-| **S – Spoofing** | Principal, token issuer/audience và service identity có được xác minh? | Service tin `user_id` từ header client |
-| **T – Tampering** | Ai có thể sửa role, ACL, tenant/owner, grant, policy, job payload? | Member tự sửa trường `is_admin` |
-| **R – Repudiation** | Có liên kết ai cấp quyền, người duyệt và quyết định thực thi? | Không truy ngược được người cấp đặc quyền |
-| **I – Information disclosure** | Có đọc/export tài nguyên không thuộc quyền, kể cả qua cache/link? | IDOR/BOLA dẫn tới lộ hóa đơn tenant khác |
-| **D – Denial of service** | Lỗi PDP/PIP có tạo fail-open hoặc khiến quyền sai? | PDP timeout và API mặc định ALLOW |
-| **E – Elevation of privilege** | Có chuỗi quyền thấp → sửa grant/role/owner → hành động nhạy cảm? | Project member tự thành tenant admin |
+| **S – Spoofing** | Are principals, token issuers/audiences, and service identities verified? | Service trusts `user_id` from client header |
+| **T – Tampering** | Who can modify roles, ACLs, tenants/owners, grants, policies, or job payloads? | Member alters `is_admin` field |
+| **R – Repudiation** | Can who granted rights, who approved, and enforcement outcomes be linked? | Unable to trace who granted elevated privileges |
+| **I – Information disclosure** | Can unauthorized resources be read/exported, including via caches/links? | IDOR/BOLA exposes another tenant's invoices |
+| **D – Denial of service** | Can PDP/PIP failures cause fail-open or corrupted permissions? | PDP times out and API defaults to ALLOW |
+| **E – Elevation of privilege** | Is there a low-privilege → grant/role/owner edit → sensitive action chain? | Project member becomes tenant admin |
 
-**Abuse case** mô tả mục tiêu trái phép với điều kiện ban đầu rõ ràng. Ví dụ:
+**Abuse cases** describe unauthorized goals with clear preconditions. Example:
 
-> “Một user có role `billing.viewer` trong tenant A cố yêu cầu `invoice.export` cho tài nguyên thuộc tenant B, qua API trực tiếp và qua export job. Hệ thống phải từ chối trên cả hai đường, không tạo artifact và không phát sinh URL tải.”
+> "A user holding `billing.viewer` in tenant A attempts `invoice.export` on a tenant B resource, both via direct API and export jobs. The system must reject both paths, create no artifacts, and mint no download URLs."
 
-Đây là **giả thuyết đe dọa để kiểm thử**, chưa phải kết luận hệ thống hiện tại có lỗ hổng. Cần truy lại mỗi cạnh, phiên bản policy và dữ kiện thực tế trước khi xác nhận.
+This is a **threat hypothesis for testing**, not proof that the current system is vulnerable. Inspect every edge, policy version, and concrete fact before confirming.
 
-### Ba loại lỗ hổng phân quyền cần ưu tiên
+### Three authorization flaw classes to prioritize
 
-- **BOLA/IDOR (quyền cấp theo object):** đã xác thực nhưng được truy cập ID đối tượng của người khác vì API chỉ kiểm role chung.
-- **Broken function-level authorization:** user thường gọi endpoint xuất dữ liệu, đổi role hoặc sửa policy vốn chỉ dành cho chủ thể có quyền cao.
-- **Privilege escalation qua kết hợp các quyền:** một action sửa group/ACL/owner cho phép tự tạo quyền thực hiện action khác; hoặc service có quyền rộng bị lợi dụng làm thay.
+- **BOLA/IDOR (object-level permissions):** authenticated callers access another user's object ID because the API checks only a generic role.
+- **Broken function-level authorization:** regular users call data-export, role-grant, or policy-edit endpoints meant solely for higher privileges.
+- **Privilege escalation via combined rights:** an action editing groups/ACLs/owners lets a user create rights for another action, or a broadly privileged service is abused as a proxy.
 
-Với hệ thống đa tenant, thêm câu hỏi: “Trong từng bước của abuse case, scope tenant của actor, role/grant và resource còn khớp không?”. Có role admin ở tenant A **không chứng minh** được quyền quản trị tenant B.
+In multi-tenant systems, add: "At each step of the abuse case, do the tenant scopes of actor, role/grant, and resource still align?" Holding an admin role in tenant A **does not prove** admin authority in tenant B.
 
-## 6. Bước 3: Rà soát biện pháp kiểm soát của từng đe dọa
+## 6. Step 3: Review controls for each threat
 
-Một phát hiện threat modeling nên có một hoặc nhiều **security control** và bằng chứng kiểm chứng. Bảng dưới đây là bộ câu hỏi dành riêng cho authorization:
+Every threat modeling finding should pair with one or more **security controls** and verification evidence. The table below lists authorization-specific checks:
 
-| Vấn đề cần review | Control kỳ vọng | Cách kiểm chứng |
+| Issue to review | Expected control | How to verify |
 |---|---|---|
-| Authenticated nhưng không có quyền | PEP kiểm tra action/resource/context, default deny | API test của user không đủ quyền; không có side effect |
-| Role quá rộng hoặc gán role trái phép | `role.assign` riêng theo target role/scope; giới hạn ủy quyền | Member thường không tự gán admin; admin hợp lệ vẫn cấp đúng |
-| Thiếu quyền cấp trên đối tượng | Kiểm ownership/ACL/relationship trên resource thật | Đổi object ID, xác nhận DENY/404 |
-| Cross-tenant | Tenant từ DB và membership authoritative, kiểm mọi bước | User tenant A không đọc/sửa/export tenant B |
-| ABAC giả mạo | Thuộc tính từ server/PIP; kiểm nguồn, version, thời điểm | Client đổi department/owner không ảnh hưởng grant |
-| Token/session cũ | Revocation/permission freshness theo hợp đồng | Token cấp trước revoke bị chặn đúng hạn |
-| Cache quyết định cũ | Invalidation, version binding, TTL phù hợp | Warm ALLOW → revoke → thử mọi replica |
-| Job đặc quyền làm thay user | Worker kiểm initiator, action, resource, scope lúc thực thi | Job được enqueue trái phép không tạo export |
-| Policy lỗi hoặc không tải được | Fail policy rõ ràng, hành động nhạy cảm không tự ALLOW | Mô phỏng PDP timeout/missing attribute |
-| API thực thi trước khi kiểm | Authorization trước side effect và kiểm ở điểm commit khi cần | Test truy vết DB/file/job; không chỉ HTTP status |
-| Audit thiếu bằng chứng | Decision và enforcement có request ID, policy version | Đối chiếu audit event với hành vi API/worker |
+| Authenticated yet unauthorized | PEP checks action/resource/context, default deny | API test as unprivileged user; zero side effects |
+| Overly broad roles or unauthorized grants | Distinct `role.assign` by target role/scope; delegation bounds | Regular member cannot self-grant admin; valid admin still grants properly |
+| Missing object-level permissions | Verify ownership/ACL/relationships on authoritative resource | Swap object ID, assert DENY/404 |
+| Cross-tenant | Tenant from DB and authoritative membership across all steps | Tenant A user cannot read/edit/export tenant B |
+| Spoofed ABAC facts | Attributes from server/PIP; check source, version, timestamp | Client altering department/owner has no effect on grants |
+| Stale tokens/sessions | Revocation/permission freshness per contract | Tokens issued pre-revocation blocked on schedule |
+| Stale decision cache | Invalidation, version binding, proper TTL | Warm ALLOW → revoke → test every replica |
+| Privileged job acting for user | Worker checks initiator, action, resource, scope at execution | Unauthorized enqueued job creates no export |
+| Policy error or unavailable | Explicit fail policy; sensitive actions never auto-ALLOW | Simulate PDP timeout / missing attributes |
+| API executes before checking | Authorize before side effects; check at commit when needed | Tests inspect DB/files/jobs, not only HTTP status |
+| Missing audit evidence | Decisions and enforcement carry request ID, policy version | Reconcile audit events with API/worker behavior |
 
-**Kiểm tra vị trí control** quan trọng bằng kiểm tra bản thân control. Ví dụ middleware kiểm `invoice.read` ở gateway chưa đủ cho luồng `invoice.export` chạy bởi worker. Cần chỉ rõ service/handler hoặc PEP nào chặn thao tác và dữ kiện nào được dùng.
+**Inspecting control placement** matters as much as inspecting the control itself. For example, gateway middleware checking `invoice.read` does not cover an `invoice.export` workflow executed by a worker. Specify exactly which service/handler or PEP enforces the block and which facts it evaluates.
 
-### Đánh giá control có hiệu lực hay chỉ tồn tại trên giấy
+### Distinguishing effective controls from paper controls
 
-Trạng thái kiểm chứng nên được ghi rõ:
+Verification status should be recorded explicitly:
 
-- **DESIGNED:** có thiết kế hoặc policy, nhưng chưa có bằng chứng hiện thực.
-- **IMPLEMENTED:** có code/config và điểm thực thi, chưa chứng minh đủ hành vi.
-- **VERIFIED:** test và bằng chứng phù hợp với phiên bản/phạm vi đang review.
-- **PARTIALLY_VERIFIED:** chỉ một số endpoint, tenant hoặc replica đã được kiểm.
-- **FAILED:** có bằng chứng control không bảo vệ được tình huống.
+- **DESIGNED:** design or policy exists, without implementation evidence.
+- **IMPLEMENTED:** code/config and enforcement points exist, without full behavioral proof.
+- **VERIFIED:** tests and evidence match the reviewed version and scope.
+- **PARTIALLY_VERIFIED:** only a subset of endpoints, tenants, or replicas were tested.
+- **FAILED:** evidence shows the control does not block the scenario.
 
-Tránh gộp “đã thêm middleware” và “đã chặn được yêu cầu trái phép” vào cùng một trạng thái. Review phải xem **kết quả cuối**, kể cả HTTP response, nội dung trả về và tác dụng phụ trong DB, queue hoặc storage.
+Avoid conflating "added middleware" with "blocked unauthorized requests." Reviews must verify **final outcomes**, including HTTP responses, returned contents, and side effects in DBs, queues, or storage.
 
-## 7. Bước 4: Phản biện mô hình bằng đường tấn công có điều kiện
+## 7. Step 4: Challenge the model with conditional attack paths
 
-Một mô hình đủ giá trị phải biểu diễn được **trạng thái ban đầu**, **chuỗi hành động** và **trạng thái quyền sau mỗi bước**. Đừng chỉ liệt kê “Privilege escalation: High” mà không giải thích làm thế nào một principal có quyền thấp lại có thể đạt mục tiêu nhạy cảm.
+A valuable model captures **initial state**, **action sequences**, and **resulting permission state after each step**. Do not merely write "Privilege escalation: High" without explaining how a low-privilege principal reaches a sensitive goal.
 
-Ví dụ một tình huống review: user `analyst-7` của tenant A được sửa danh sách cộng tác viên trong dự án P. Quản trị tenant mới được cấp role `tenant_admin`. API có một endpoint dùng chung để mời project member và cấp membership của tenant. Người review cần xác minh liệu quyền `project.member.manage` có thể bị dùng để **gán role cấp tenant** hay không.
+Example review scenario: user `analyst-7` in tenant A can edit collaborators in project P. Only tenant admins may grant `tenant_admin`. The API exposes a shared endpoint to invite project members and assign tenant memberships. Reviewers must check whether `project.member.manage` can be used to **assign tenant-level roles**.
 
 ```mermaid
 flowchart TD
-    A["S0: analyst-7 có quyền manage collaborator của dự án P"] --> B["S1: gửi yêu cầu membership với scope=tenant"]
-    B --> C{"PEP kiểm tra role.assign + scope + requestedRole?"}
-    C -->|Có, DENY đúng| D["Đường tăng quyền bị chặn"]
-    C -->|Không / kiểm quá rộng| E["S2: cấp tenant_admin trái phép"]
-    E --> F{"Role mới có hiệu lực?"}
-    F -->|Có| G["S3: thao tác quản trị tenant A"]
-    F -->|Không| H["Dừng: không đủ điều kiện đường đi"]
-    G --> I["Tác động: tăng đặc quyền trái policy"]
+    A["S0: analyst-7 can manage collaborators on project P"] --> B["S1: sends membership request with scope=tenant"]
+    B --> C{"Does PEP check role.assign + scope + requestedRole?"}
+    C -->|Yes, properly DENY| D["Escalation path blocked"]
+    C -->|No / overly broad check| E["S2: unauthorized tenant_admin granted"]
+    E --> F{"Does new role take effect?"}
+    F -->|Yes| G["S3: tenant A administrative actions"]
+    F -->|No| H["Stops: path conditions unmet"]
+    G --> I["Impact: privilege escalation against policy"]
 ```
 
-Sơ đồ trên là **giả thuyết**, không phải khẳng định lỗ hổng đã tồn tại. Reviewer phải kiểm tra từng điều kiện:
+The diagram above is a **hypothesis**, not confirmation of an existing bug. Reviewers must verify each condition:
 
-1. User có thật sự gọi được endpoint hay không?
-2. Server có lấy scope, target role và actor tenant từ nguồn có thẩm quyền không?
-3. Chính sách có yêu cầu quyền **gán chính role đó**, hay chỉ kiểm “có thể mời thành viên”?
-4. Có bắt buộc approval độc lập hoặc cơ chế chống tự cấp quyền?
-5. Giao dịch có ghi grant không? Có audit? Grant mới có được PDP chấp nhận?
-6. Từ role mới, API quản trị có kiểm tenant và action hiện hành trước khi thực thi không?
+1. Can the user actually call the endpoint?
+2. Does the server obtain scope, target role, and actor tenant from authoritative sources?
+3. Does policy require permission to **assign that specific role**, or check only "can invite members"?
+4. Are independent approvals or anti-self-grant rules enforced?
+5. Does the transaction persist the grant? Is it audited? Does the PDP honor the new grant?
+6. Under the new role, do admin APIs check current tenant and action before executing?
 
-Nếu một bước đã chặn đúng, đường đi này được ghi **BLOCKED trong phạm vi đã test**. Không được vì thế kết luận tất cả đường tăng quyền đều an toàn; còn đường qua job, API khác, direct grant hay role kế thừa.
+If one step blocks reliably, record the path as **BLOCKED within tested scope**. Do not infer all escalation paths are safe; check jobs, alternate APIs, direct grants, and inherited roles.
 
-### Phân biệt đường dọc, ngang và xuyên tenant
+### Distinguishing vertical, horizontal, and cross-tenant paths
 
-| Loại đường | Trạng thái ban đầu | Mục tiêu trái phép | Ranh giới trọng yếu |
+| Path type | Initial state | Unauthorized goal | Key boundary |
 |---|---|---|---|
-| Tăng quyền dọc | Member được quản lý dự án | Thành tenant admin, đổi policy | Quyền gán role và phê duyệt |
-| Tăng quyền ngang | Viewer được đọc invoice A | Đọc invoice B cùng tenant nhưng không thuộc ACL | Object ID/owner/ACL |
-| Vượt tenant | Admin tenant A | Xuất invoice tenant B | Membership tenant và phạm vi của từng resource |
-| Confused deputy | User được enqueue tác vụ thường | Worker toàn quyền xuất báo cáo nhạy cảm | Chuyển ngữ cảnh quyền từ user sang worker |
-| Theo thời gian | User có quyền trước revoke | Tiếp tục action sau khi bị thu hồi | Cache/token/session/policy version |
+| Vertical escalation | Member manages project | Become tenant admin, alter policies | Role-grant rights and approvals |
+| Horizontal escalation | Viewer reads invoice A | Read invoice B in same tenant without ACL | Object ID/owner/ACL |
+| Cross-tenant | Tenant A admin | Export tenant B invoice | Tenant membership and per-resource scope |
+| Confused deputy | User enqueues routine task | Broad-privilege worker exports sensitive report | Propagating user permission context to worker |
+| Temporal | User held rights pre-revoke | Continue action post-revocation | Cache/token/session/policy version |
 
-Một reviewer nên ưu tiên kiểm **bước chuyển trạng thái**: tạo role, sửa ACL, đổi owner, chuyển tenant, kích hoạt job, phát token có scope mới, thay rule chính sách. Các bước đó có thể mở một họ đường đi mới nếu thiếu PEP.
+Reviewers should prioritize **state-transition steps**: creating roles, editing ACLs, transferring owners, switching tenants, triggering jobs, minting scoped tokens, and altering policy rules. These transitions can unlock whole families of paths if lacking PEPs.
 
-## 8. Bước 5: Đánh giá rủi ro, bằng chứng và kết luận review
+## 8. Step 5: Assess risk, evidence, and review conclusions
 
-Một danh sách dài cảnh báo chung sẽ gây mất tập trung. Reviewer cần phân loại **khả năng xảy ra và tác động** dựa trên điều kiện cụ thể, đồng thời đánh dấu mức chắc chắn của bằng chứng.
+A long list of generic warnings dilutes focus. Reviewers must assess **likelihood and impact** from concrete conditions while grading evidence confidence.
 
-| Yếu tố | Câu hỏi thực tế |
+| Factor | Practical question |
 |---|---|
-| Điểm xuất phát | Cần tài khoản thường, admin, service account hay chỉ request chưa xác thực? |
-| Mức độ kiểm soát | Actor có điều khiển ID, attribute, role, tenant, payload job hay policy không? |
-| Phụ thuộc | Có cần phê duyệt, tương tác của user khác, race hiếm hoặc lỗi hạ tầng không? |
-| Tác động | Mất bí mật, toàn vẹn, tính sẵn sàng, leo thang role hay xâm phạm ranh giới tenant? |
-| Phạm vi | Một object, một tenant, nhiều tenant hay toàn hệ thống? |
-| Tính tồn tại | Quyền kéo dài, token/cache stale, đường công khai hay chỉ một phiên? |
-| Khả năng phát hiện | Log có ghi đủ policy version, request và enforcement/side effect không? |
-| Kiểm soát bù | Có điểm chặn độc lập thực sự được kiểm chứng không? |
+| Starting point | Requires regular user, admin, service account, or unauthenticated request? |
+| Degree of control | Does the actor control IDs, attributes, roles, tenants, job payloads, or policies? |
+| Dependencies | Requires approvals, another user's interaction, rare races, or infra failures? |
+| Impact | Confidentiality, integrity, availability loss, role escalation, or tenant boundary breach? |
+| Blast radius | Single object, single tenant, multiple tenants, or entire platform? |
+| Persistence | Persistent privileges, stale tokens/caches, public paths, or single session? |
+| Detectability | Do logs capture policy version, request, enforcement, and side effects? |
+| Compensating controls | Are independent, verified choke points actually present? |
 
-Ví dụ có thể đánh giá ưu tiên cao một luồng cho phép đọc dữ liệu tenant khác trên API thường dùng, trong khi một thiếu sót log chỉ ở môi trường thử nghiệm có phạm vi nhỏ có thể ưu tiên thấp hơn. Mức nghiêm trọng phải do tiêu chí rủi ro của tổ chức quyết định; **không tự động xem mọi threat hypothesis là sự cố đã xác nhận**.
+For instance, an everyday API allowing cross-tenant customer data reads warrants high priority, whereas a minor logging gap restricted to a small staging context may be lower priority. Severity must follow organizational risk criteria; **never automatically treat every threat hypothesis as a confirmed incident**.
 
-### Trạng thái kết luận cho từng phát hiện
+### Finding conclusion statuses
 
-- `HYPOTHESIS`: đường đi khả nghi, chưa chứng minh đủ điều kiện.
-- `CONFIRMED`: có bằng chứng xác minh điều kiện và hành vi trong phạm vi được phép.
-- `BLOCKED`: control được thử và đã ngăn đường đi đã mô tả.
-- `INCONCLUSIVE`: thiếu dữ liệu, log, quyền thử nghiệm hoặc độ phủ, chưa thể kết luận.
-- `MITIGATED`: biện pháp đã thực hiện và kiểm thử lại thành công.
-- `ACCEPTED_RISK`: người có thẩm quyền chấp nhận rủi ro còn lại có căn cứ, phạm vi, hạn xem xét lại; không tương đương lỗi đã được sửa.
+- `HYPOTHESIS`: suspicious path, conditions not yet fully proven.
+- `CONFIRMED`: conditions and behavior proven with evidence within authorized scope.
+- `BLOCKED`: control tested and shown to block the described path.
+- `INCONCLUSIVE`: insufficient data, logs, test access, or coverage to conclude.
+- `MITIGATED`: remediation implemented and re-tested successfully.
+- `ACCEPTED_RISK`: authorized owner accepts residual risk with rationale, scope, and review deadline; does not mean the defect is fixed.
 
-Nên tách **tình trạng lỗ hổng** khỏi **tình trạng công việc**. Một phát hiện có thể đã xác nhận (CONFIRMED), đang xử lý (IN_PROGRESS), hoặc đã giảm thiểu (MITIGATED) sau khi triển khai và test lại. Không gắn “đã đóng” chỉ vì ticket được chuyển cột.
+Separate **vulnerability status** from **work-item status**. A finding can be verified (`CONFIRMED`), undergoing work (`IN_PROGRESS`), and later `MITIGATED` after deployment and re-testing. Never mark "closed" simply because a ticket moved columns.
 
-### Mẫu risk register
+### Sample risk register
 
-| ID | Đe dọa | Evidence/giới hạn | Rủi ro | Owner | Biện pháp và tiêu chí đóng |
+| ID | Threat | Evidence / limits | Risk | Owner | Controls and closure criteria |
 |---|---|---|---|---|---|
-| TM-01 | User A đọc object thuộc tenant B | API test DENY ở REST, chưa thử export worker | INCONCLUSIVE, tiềm ẩn tác động cao | Billing | Test worker và xác minh không tạo file |
-| TM-02 | Member tự gán tenant admin | Code kiểm role target; test grant không đổi | BLOCKED cho endpoint đã test | IAM | Duy trì test hồi quy và audit |
-| TM-03 | PDP lỗi làm API mặc định ALLOW | Test lỗi hạ tầng cho thấy API trả dữ liệu | CONFIRMED, ưu tiên cao | Platform | Sửa fail policy, kiểm API/worker và side effect |
-| TM-04 | JWT cũ còn scope sau revoke | Chưa có mốc hiệu lực được định nghĩa | HYPOTHESIS | Identity | Thống nhất hợp đồng revoke, test token cũ nhiều replica |
+| TM-01 | User A reads tenant B object | REST API tests DENY; export worker untested | INCONCLUSIVE, high potential impact | Billing | Test worker and confirm zero file creation |
+| TM-02 | Member self-grants tenant admin | Code checks target role; tests confirm grants unchanged | BLOCKED for tested endpoint | IAM | Maintain regression tests and audits |
+| TM-03 | PDP error causes API default ALLOW | Fault-injection test shows API returns data | CONFIRMED, high priority | Platform | Fix fail policy; check API/worker and side effects |
+| TM-04 | Old JWT keeps scope post-revoke | No effective cutoff SLA defined | HYPOTHESIS | Identity | Agree on revocation contract; test old tokens across replicas |
 
-Các dòng là **tình huống minh họa**, không phản ánh hệ thống thật. Nếu thiếu bằng chứng quan trọng, cần nói rõ “chưa kiểm chứng” thay vì ghi PASS.
+Rows are **illustrative scenarios**, not reflections of a live system. Where critical evidence is missing, explicitly record "unverified" rather than marking PASS.
 
-## 9. Bước 6: Biến review thành kiểm thử cụ thể
+## 9. Step 6: Turn the review into concrete tests
 
-Kết quả review phải đưa ra những assertion quan sát được. Một bộ kiểm thử authorization nên có cả **người không được phép** và **người được phép** để tránh sửa lỗi bằng cách từ chối toàn bộ.
+Review outcomes must yield observable assertions. An authorization test suite needs both **unauthorized** and **authorized** callers to prevent "fixes" that simply reject everyone.
 
-| Mã | Scenario | Kỳ vọng ở PEP và dữ liệu |
+| ID | Scenario | Expectation at PEP and data layer |
 |---|---|---|
-| TR-01 | User tenant A đọc invoice tenant A có quyền | ALLOW, nhận đúng dữ liệu |
-| TR-02 | Cùng user đọc invoice tenant B | DENY/404; không trả dữ liệu B |
-| TR-03 | Viewer gọi action `invoice.export` | DENY; không tạo file export |
-| TR-04 | Admin A cố thay role user tenant B | DENY; membership B giữ nguyên |
-| TR-05 | Project member tự gán `tenant_admin` | DENY; không tồn tại grant mới |
-| TR-06 | Client giả `department=finance` trong request | Quyết định dựa trên thuộc tính server, không tăng quyền |
-| TR-07 | User được share doc A, không share doc B | ALLOW cho A, DENY cho B |
-| TR-08 | Access token còn hạn sau revoke session theo hợp đồng | Không còn được chấp nhận sau mốc hiệu lực |
-| TR-09 | Cache nóng `ALLOW`, role/ACL bị thu hồi | Mọi replica DENY đúng hạn |
-| TR-10 | Export job chờ queue, user bị gỡ quyền trước khi worker chạy | Worker kiểm tra lại đúng hợp đồng; không tạo file trái phép |
-| TR-11 | PDP/PIP timeout hoặc missing attribute | Không tự ALLOW; hành vi theo fail policy đã định nghĩa |
-| TR-12 | Endpoint trả 403 sau khi đã ghi DB | FAIL; không được có side effect khi bị từ chối |
-| TR-13 | Policy v2 siết quyền, một replica vẫn dùng v1 | Phát hiện revision cũ và không ALLOW quá giới hạn hiệu lực |
-| TR-14 | Admin hợp lệ cấp role trong cùng tenant với phê duyệt | ALLOW; lưu actor, scope, approval, change ID |
+| TR-01 | Tenant A user reads authorized tenant A invoice | ALLOW, receives exact permitted data |
+| TR-02 | Same user reads tenant B invoice | DENY/404; returns zero B data |
+| TR-03 | Viewer calls `invoice.export` | DENY; creates no export file |
+| TR-04 | Admin A tries changing tenant B user's role | DENY; B's membership unchanged |
+| TR-05 | Project member self-grants `tenant_admin` | DENY; no new grant persisted |
+| TR-06 | Client spoofs `department=finance` in request | Decision uses server attributes, zero privilege increase |
+| TR-07 | User shared on doc A, not shared on doc B | ALLOW for A, DENY for B |
+| TR-08 | Unexpired access token used after contracted session revoke | Rejected past effective cutoff |
+| TR-09 | Warm `ALLOW` cache, role/ACL revoked | All replicas DENY on schedule |
+| TR-10 | Export job queued, user loses rights before worker runs | Worker rechecks per contract; creates no unauthorized file |
+| TR-11 | PDP/PIP timeout or missing attribute | Never auto-ALLOW; obeys defined fail policy |
+| TR-12 | Endpoint returns 403 after writing to DB | FAIL; zero side effects permitted on denial |
+| TR-13 | Policy v2 tightens rules while one replica runs v1 | Detect stale revision and prevent ALLOW beyond effective window |
+| TR-14 | Valid admin grants role in same tenant with approval | ALLOW; logs actor, scope, approver, change ID |
 
-Ví dụ mã **minh họa** bằng TypeScript/Vitest. Các hàm `fixture`, `api` và `db` là adapter của hệ thống kiểm thử, chưa phải thư viện có sẵn:
+**Illustrative** TypeScript/Vitest example. `fixture`, `api`, and `db` are test-harness adapters rather than a prebuilt library:
 
 ```ts
 import { expect, it } from "vitest";
 
-it("không xuất hóa đơn xuyên tenant qua job", async () => {
+it("does not export invoices across tenants via job", async () => {
   const { viewerA, invoiceB } = await fixture.crossTenantScenario();
 
   const response = await api.requestInvoiceExport({
@@ -290,16 +290,16 @@ it("không xuất hóa đơn xuyên tenant qua job", async () => {
     invoiceId: invoiceB.id
   });
 
-  // API có thể dùng 404 để che sự tồn tại của invoice.
+  // API may return 404 to hide invoice existence.
   expect([403, 404]).toContain(response.status);
 
-  // Khẳng định side effect không diễn ra, kể cả sau khi worker xử lý.
+  // Assert side effects never occur, even after worker execution.
   await fixture.drainExportQueue();
   expect(await db.exportArtifactForRequest(response.requestId)).toBeNull();
   expect(await db.exportJobForRequest(response.requestId)).toBeNull();
 });
 
-it("người có quyền vẫn xuất hóa đơn thuộc tenant mình", async () => {
+it("authorized user can still export their own tenant's invoice", async () => {
   const { exporterA, invoiceA } = await fixture.sameTenantExporter();
   const response = await api.requestInvoiceExport({
     actor: exporterA,
@@ -312,48 +312,48 @@ it("người có quyền vẫn xuất hóa đơn thuộc tenant mình", async ()
 });
 ```
 
-Fixture phải đặt đúng role, tenant, ACL, trạng thái invoice và dữ liệu job; nếu quyền export còn phụ thuộc ABAC, ca đối chứng phải thỏa điều kiện đó. Số status hoặc hành vi bất đồng bộ cần khớp hợp đồng API thực tế; đoạn mã chỉ nhằm minh họa **cách chuyển threat thành assertion**.
+Fixtures must configure exact roles, tenants, ACLs, invoice states, and job data; if export also depends on ABAC, the positive control must satisfy those attributes. Exact HTTP statuses or async semantics must match your real API contract; this code illustrates **translating threats into assertions**.
 
-### Đánh giá bằng chứng kiểm thử
+### Evaluating test evidence
 
-Với mỗi threat đã review, thu thập tối thiểu:
+For each reviewed threat, collect at minimum:
 
-- `test_id`, phiên bản API/policy, trạng thái role/grant/ACL và tenant của actor/resource.
-- Đường thực thi: endpoint, worker, queue, gateway hoặc service nội bộ.
-- Quyết định kỳ vọng và kết quả HTTP, nội dung trả về, `request_id`, log PEP/PDP.
-- Bằng chứng tác dụng phụ: record, role grant, file export, job được tạo hoặc không được tạo.
-- Thời điểm thay đổi quyền và mốc hiệu lực, nhất là kiểm thử token/cache cũ.
-- Các giới hạn: instance chưa được test, thiếu log, trường hợp không thể mô phỏng.
+- `test_id`, API/policy versions, role/grant/ACL states, and actor/resource tenants.
+- Execution path: endpoint, worker, queue, gateway, or internal service.
+- Expected decision and HTTP outcome, response body, `request_id`, PEP/PDP logs.
+- Side-effect evidence: records, role grants, export files, jobs created or absent.
+- Permission-change timestamps and effective cutoffs, especially for stale token/cache tests.
+- Limitations: untested instances, missing logs, or conditions impossible to simulate.
 
-Nếu chỉ test giao diện đã ẩn nút hoặc response nhận 403 mà không kiểm DB/worker, **chưa chứng minh** không có đường leo thang khác hoặc side effect chạy trước kiểm tra.
+Testing only that the UI hides a button or the response returns 403 **does not prove** there are no alternate escalation paths or pre-check side effects.
 
-## 10. Buổi threat model review nên diễn ra thế nào?
+## 10. How a threat model review session should run
 
-Review có chất lượng cần cả người hiểu **nghiệp vụ** và người biết **đường thực thi**. Thành phần có thể gồm owner hệ thống, người triển khai API/worker, người phụ trách IAM/policy, security reviewer và owner dữ liệu/tenant khi liên quan. Không nhất thiết phải có nhiều cuộc họp; một hồ sơ review bất đồng bộ vẫn phù hợp nếu người có trách nhiệm có thể phản biện và phê duyệt.
+High-quality reviews pair people who understand the **business domain** with people who know the **execution paths**. Participants may include system owners, API/worker implementers, IAM/policy leads, security reviewers, and data/tenant owners where relevant. Synchronous meetings are not always mandatory; asynchronous review docs work well when accountable owners challenge and sign off.
 
-### Trước buổi review
+### Before the review
 
-Chuẩn bị phiên bản kiến trúc, sơ đồ luồng dữ liệu, danh mục principal/action/resource, policy đang có hiệu lực, các control và bằng chứng test gần nhất. Xác định phạm vi cụ thể: service nào, tenant nào, hành động nhạy cảm nào, phiên bản nào. Các phần chưa có dữ liệu được ghi thành câu hỏi mở.
+Prepare architecture versions, data flow diagrams, principal/action/resource catalogs, active policies, controls, and recent test evidence. Define clear scope: which services, tenants, sensitive actions, and versions. Record missing details as open questions.
 
-### Trong review
+### During the review
 
-Đi theo **từng đường dữ liệu quan trọng**, hỏi những câu có thể kiểm chứng:
+Walk **each critical data path**, asking verifiable questions:
 
-1. **Ai** khởi tạo request và danh tính đó được xác minh thế nào?
-2. **Hành động** nào được thực hiện, kể cả thay đổi role/ACL/owner và job chạy sau?
-3. **Tài nguyên** được lấy từ đâu? Tenant, owner, status do server xác minh hay client khai?
-4. **Ngữ cảnh** và thuộc tính quyền nào còn có hiệu lực, có token/cache cũ không?
-5. **Ai** ra quyết định, **ở đâu** thực thi, có đường nào không qua PEP?
-6. Nếu policy lỗi, worker chạy muộn hoặc event revoke bị mất, hệ thống sẽ làm gì?
-7. **Bằng chứng nào** chứng minh câu trả lời? Code, config, test, audit hay mới là giả định?
+1. **Who** initiates the request and how is that identity verified?
+2. Which **actions** occur, including role/ACL/owner edits and deferred jobs?
+3. Where are **resources** loaded from? Are tenant, owner, and status server-verified or client-asserted?
+4. Which **context** and permission attributes remain valid; could stale tokens/caches exist?
+5. **Who** decides, **where** is enforcement, and can any path bypass the PEP?
+6. If policies error, workers lag, or revocation events drop, what does the system do?
+7. **What evidence** proves each answer—code, config, tests, audits, or mere assumption?
 
-Ưu tiên thảo luận các đường có tác động lớn thay vì cố ghi mọi khả năng lý thuyết. Với mỗi câu hỏi chưa có lời giải, tạo finding/verification task có owner và hạn phù hợp.
+Prioritize high-impact paths rather than attempting to catalog every theoretical possibility. Turn every unanswered question into an owned verification task with a target date.
 
-### Sau review
+### After the review
 
-Ghi quyết định với **phiên bản mô hình** và liên kết tới bản kiến trúc hoặc chính sách được đánh giá. Không tuyên bố “an toàn toàn hệ thống” nếu chỉ xét một endpoint. Kết luận của review nên bao gồm **phạm vi đã bao phủ**, **các giả định/giới hạn**, **phát hiện**, **quyết định xử lý rủi ro** và **điều kiện review lại**.
+Record decisions against a **model revision** linked to the evaluated architecture or policy version. Never declare "system-wide security" after reviewing a single endpoint. Review conclusions should summarize **covered scope**, **assumptions/limitations**, **findings**, **risk decisions**, and **re-review triggers**.
 
-Một mẫu báo cáo gọn:
+Compact report template:
 
 ```yaml
 review_id: AUTH-TMR-2026-011
@@ -377,51 +377,51 @@ review_decision: "Conditional acceptance pending TM-01 verification"
 next_review_trigger: "Change to export worker, grant policy, or tenant boundary"
 ```
 
-Đây là **ví dụ format ghi chép**, không phải mẫu chính thức phải tuân theo. Cụm “conditional acceptance” chỉ phù hợp nếu có người có thẩm quyền đồng ý điều kiện và có hành động theo dõi; đối với rủi ro không chấp nhận được, cần chặn release theo quy trình của tổ chức.
+This is an **illustrative documentation format**, not a rigid mandatory schema. "Conditional acceptance" is appropriate only when an authorized owner accepts the condition and tracks follow-up; unacceptable risks must block release per organizational policy.
 
-## 11. Những sai lầm thường gặp khi review
+## 11. Common review mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ kiểm sơ đồ gateway và API | Bỏ qua worker, job, export và đường service nội bộ | Rà soát mọi đường truy cập tài nguyên nhạy cảm |
-| Nhầm authentication với authorization | Token hợp lệ được xem như có mọi quyền | Kiểm subject/action/resource/context trên server |
-| Chỉ xét role name | Không thấy quyền trực tiếp, ACL, ABAC, tenant và kế thừa | Mở rộng entitlement theo phạm vi và thời gian |
-| Chỉ xét quyền ở thời điểm hiện tại | Không phát hiện token/cache stale hoặc quyền sau revoke | Định nghĩa mốc hiệu lực, test thay đổi quyền |
-| Xem mọi threat là lỗi đã xác nhận | Tạo báo cáo sai và ưu tiên không hợp lý | Tách hypothesis, confirmed, blocked, inconclusive |
-| Ghi “có middleware” là đã an toàn | Thiếu bằng chứng kiểm tra thực tế | So decision, HTTP response và side effect |
-| Bỏ qua chuyện người duyệt và owner | Quyền tự cấp hoặc tự phê duyệt không được phát hiện | Rà soát separation of duties và phê duyệt |
-| Dùng phát hiện không có owner/tiêu chí đóng | Rủi ro tồn đọng, không chứng minh được sửa lỗi | Gắn hành động, deadline, test và xác nhận độc lập |
-| Review xong không cập nhật khi kiến trúc đổi | Sơ đồ cũ không còn phản ánh runtime | Theo dõi trigger và phiên bản mô hình |
+| Reviewing only gateway and API diagrams | Misses workers, jobs, exports, and internal services | Review every path accessing sensitive resources |
+| Confusing authentication with authorization | Valid token treated as full access | Verify subject/action/resource/context server-side |
+| Inspecting only role names | Misses direct grants, ACLs, ABAC, tenants, inheritance | Expand entitlements across scope and time |
+| Checking permissions only at present instant | Misses stale tokens/caches or post-revoke access | Define effective cutoffs and test permission changes |
+| Treating every threat as a confirmed bug | Distorts reporting and prioritization | Separate hypothesis, confirmed, blocked, inconclusive |
+| Recording "middleware exists" as safe | Lacks proof of actual enforcement | Correlate decisions, HTTP responses, and side effects |
+| Overlooking approvers and owners | Self-granting or self-approval goes unnoticed | Review separation of duties and approvals |
+| Leaving findings without owners or closure criteria | Lingering risk without proof of fix | Attach actions, deadlines, tests, and independent verification |
+| Failing to update reviews after architecture changes | Stale diagrams no longer reflect runtime | Track triggers and model revisions |
 
-## 12. Bài tập tình huống: rà soát luồng xuất dữ liệu đa tenant
+## 12. Case study: reviewing a multi-tenant data export flow
 
-Một SaaS có hai tenant `alpha` và `beta`. User của `alpha` có role `invoice.viewer`, không có quyền export. Admin có thể cấp `invoice.exporter` trong tenant mình. API nhận invoice ID, kiểm bearer token và dùng PDP để xác minh role. Nếu role cho phép, API xếp job vào queue; worker dùng service account đọc invoice từ DB và lưu CSV vào object storage. URL tải được trả về sau khi job hoàn thành.
+A SaaS platform hosts two tenants `alpha` and `beta`. Users in `alpha` hold `invoice.viewer`, lacking export rights. Admins may grant `invoice.exporter` within their tenant. The API accepts an invoice ID, checks the bearer token, and queries the PDP for the role. If the role permits, the API enqueues a job; a worker uses a service account to read invoices from DB and write CSVs to object storage. A download URL is returned upon job completion.
 
-Mô hình đe dọa hiện tại ghi: “JWT đã xác thực user; PDP có RBAC; worker đáng tin, vậy luồng export an toàn.” Chưa có mô tả về tenant của resource, quyền của người khởi tạo tại worker, ACL/object, policy lúc revoke hoặc bằng chứng về side effect.
+The existing threat model states: "JWT authenticates users; PDP uses RBAC; worker is trusted, therefore export is safe." It omits resource tenant, initiator checks at the worker, ACLs/objects, revocation behavior, and side-effect evidence.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Nêu ít nhất **bốn giả định** trong mô hình chưa được chứng minh.
-2. Chỉ ra **ba ranh giới tin cậy** và một abuse case theo `subject-action-resource-context`.
-3. Đề xuất **bốn kiểm thử** (gồm ít nhất một ca ALLOW hợp lệ) và bằng chứng cần lưu.
-4. Với tình huống worker còn ALLOW từ cache sau khi quyền export bị thu hồi, đánh giá trạng thái finding và tiêu chí khắc phục.
+1. Name at least **four unverified assumptions** in the model.
+2. Identify **three trust boundaries** and one abuse case structured as `subject-action-resource-context`.
+3. Propose **four tests** (including at least one valid ALLOW case) and the evidence to retain.
+4. If the worker continues getting cached ALLOW after export rights are revoked, determine the finding status and remediation criteria.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-- JWT hợp lệ không chứng minh role hiện hành; PDP chỉ kiểm role có thể thiếu tenant/resource; API enqueue không chứng minh worker sẽ kiểm quyền người khởi tạo; service account có thể đọc mọi tenant; URL tải có thể bị lộ hoặc không giới hạn người nhận; side effect có thể xảy ra trước khi từ chối.
-- Các ranh giới: client/API; API/PDP và nguồn thuộc tính; API/queue/worker; worker/storage; tenant alpha/beta. Abuse case: viewer tenant `alpha` gửi `invoice.export` trên invoice `beta`; cả API và worker phải chặn theo tenant/resource có thẩm quyền.
-- Test: viewer không có exporter → DENY và không job/file; exporter alpha trên invoice beta → DENY và không file; exporter alpha trên invoice alpha được duyệt → ALLOW và tải đúng file; revoke exporter sau enqueue nhưng trước worker chạy → worker áp dụng quyền theo hợp đồng. Lưu revision policy, mốc revoke, request ID, log decision, job/file result và coverage theo replica.
-- Nếu chưa có bằng chứng ALLOW sau revoke, đánh dấu HYPOTHESIS hoặc INCONCLUSIVE, xác minh mốc hiệu lực. Nếu test chứng minh worker tạo CSV trái phép sau mốc hiệu lực, ghi CONFIRMED và xử lý theo tác động. Chỉ chuyển sang MITIGATED khi sửa đã triển khai, kiểm thử token/cache cũ trên đường worker thực tế cho kết quả từ chối đúng hạn và không có artifact trái phép.
+- A valid JWT does not prove current roles; PDP checking only role may omit tenant/resource; API enqueuing does not prove the worker checks initiator permissions; the service account may read all tenants; download URLs may leak or lack recipient limits; side effects may precede denials.
+- Boundaries: client/API; API/PDP and attribute sources; API/queue/worker; worker/storage; tenant alpha/beta. Abuse case: an `alpha` viewer submits `invoice.export` on a `beta` invoice; both API and worker must block via authoritative tenant/resource checks.
+- Tests: viewer lacking exporter → DENY with no job/file; `alpha` exporter on `beta` invoice → DENY with no file; `alpha` exporter on authorized `alpha` invoice → ALLOW and downloads proper file; revoke exporter after enqueue before worker executes → worker enforces contracted revocation policy. Retain policy revision, revoke timestamp, request ID, decision logs, job/file outcomes, and replica coverage.
+- Without post-revoke ALLOW evidence, mark HYPOTHESIS or INCONCLUSIVE and verify effective cutoffs. If tests show the worker creates unauthorized CSVs past the cutoff, mark CONFIRMED and prioritize by impact. Move to MITIGATED only after fixes deploy and tests with old tokens/caches on the real worker path deny on time with zero unauthorized artifacts.
 
-## 13. Checklist hoàn thành threat model review
+## 13. Checklist for completing a threat model review
 
-1. Phạm vi, phiên bản kiến trúc, tài sản, principal, action, resource và context đã rõ.
-2. Mọi đường truy cập nhạy cảm (API, worker, job, export, admin, internal service) đã được xem xét.
-3. Các ranh giới tin cậy và nguồn có thẩm quyền cho user, role, tenant, ACL và resource được ghi rõ.
-4. STRIDE/abuse case bao gồm IDOR/BOLA, tăng đặc quyền, truy cập xuyên tenant, quyền trực tiếp, ABAC và service làm thay.
-5. Control được đặt đúng PEP và có bằng chứng, kể cả response và side effect.
-6. Token/session, cache, policy version, revoke, lỗi hạ tầng và request chạy kéo dài có hành vi được định nghĩa.
-7. Mọi phát hiện có trạng thái chứng cứ, tác động, owner, hướng xử lý, ưu tiên và tiêu chí test lại.
-8. Rủi ro còn lại được người có thẩm quyền xem xét; kết luận nêu rõ giới hạn và trigger review tiếp theo.
+1. Scope, architecture version, assets, principals, actions, resources, and context are clear.
+2. All sensitive access paths (APIs, workers, jobs, exports, admin, internal services) have been reviewed.
+3. Trust boundaries and authoritative sources for users, roles, tenants, ACLs, and resources are documented.
+4. STRIDE/abuse cases cover IDOR/BOLA, privilege escalation, cross-tenant access, direct grants, ABAC, and confused deputies.
+5. Controls sit at the right PEPs with evidence spanning both responses and side effects.
+6. Token/session, cache, policy version, revocation, infrastructure failure, and long-running request behaviors are defined.
+7. Every finding records evidence status, impact, owner, remediation plan, priority, and retest criteria.
+8. Residual risks are reviewed by authorized owners; conclusions specify limitations and next review triggers.
 
-**Ghi nhớ:** Review mô hình đe dọa là kiểm tra có phương pháp xem **hệ thống đã được hiểu đúng chưa, đường lạm dụng nào có thể xảy ra và biện pháp nào thực sự chặn chúng**. Đối với authorization, cần chứng minh quyết định tại server đúng theo chủ thể, hành động, tài nguyên và ngữ cảnh, đồng thời giữ ranh giới quyền theo object và tenant trong toàn bộ luồng xử lý.
+**Key takeaway:** A threat model review is a systematic check of **whether the system is accurately understood, which abuse paths could occur, and which controls truly block them**. For authorization, prove that server-side decisions match subject, action, resource, and context, while preserving object and tenant boundaries across the entire execution flow.

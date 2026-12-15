@@ -1,207 +1,207 @@
-# Deprovisioning là gì trong quản lý vòng đời danh tính IAM?
+# What is Deprovisioning in IAM Identity Lifecycle Management?
 
-**Account deprovisioning** là quá trình thu hồi, vô hiệu hóa hoặc loại bỏ quyền sử dụng tài khoản và các quyền truy cập liên quan khi chủ thể không còn đủ căn cứ truy cập. Trong **Identity and Access Management (IAM)**, deprovisioning không chỉ là xóa một tài khoản: đó là chuỗi hoạt động đưa **quyền truy cập thực tế** về trạng thái được chính sách cho phép, đồng thời bảo toàn dữ liệu, trách nhiệm sở hữu và bằng chứng kiểm toán cần thiết.
+**Account deprovisioning** is the process of revoking, disabling, or removing the right to use an account and its associated access permissions when the subject no longer has sufficient grounds for access. In **Identity and Access Management (IAM)**, deprovisioning is not merely deleting an account: it is a sequence of activities that brings **actual access** back to the state permitted by policy, while preserving the necessary data, ownership accountability, and audit evidence.
 
-Deprovisioning thường được nhắc tới ở giai đoạn **Leaver** của mô hình **Joiner–Mover–Leaver (JML)**, ví dụ nhân viên nghỉ việc hoặc nhà thầu hết hạn hợp đồng. Tuy nhiên, deprovisioning cũng xuất hiện trong **Mover** khi người dùng chuyển bộ phận và phải mất quyền của vị trí cũ, hoặc khi một ứng dụng, dự án hay tài khoản dịch vụ ngừng hoạt động.
+Deprovisioning is most commonly mentioned during the **Leaver** phase of the **Joiner–Mover–Leaver (JML)** model, such as when an employee resigns or a contractor's contract expires. However, deprovisioning also occurs during **Mover** when a user changes departments and must lose permissions from their previous role, or when an application, project, or service account is decommissioned.
 
-Điểm mấu chốt: **khóa đăng nhập tại Identity Provider (IdP) không đồng nghĩa đã thu hồi mọi quyền tại tất cả ứng dụng**. Một ứng dụng có thể lưu tài khoản cục bộ, role riêng, phiên đăng nhập còn hiệu lực hoặc API key độc lập; quy trình phải xác minh trạng thái trên từng hệ thống đích.
+Key takeaway: **disabling login at the Identity Provider (IdP) does not mean all permissions across all applications have been revoked**. An application may store local accounts, its own roles, active login sessions, or independent API keys; the process must verify state on every target system.
 
-## 1. Phân biệt deprovisioning với các thao tác liên quan
+## 1. Distinguishing Deprovisioning from Related Operations
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Provisioning** | Tạo hoặc cập nhật tài khoản và quyền | Tạo user mới trên CRM, gán nhóm hỗ trợ |
-| **Deprovisioning** | Thu hồi khả năng truy cập không còn được phép | Gỡ role kế toán, khóa tài khoản CRM |
-| **Disable / suspend** | Vô hiệu hóa việc sử dụng tài khoản, có thể giữ hồ sơ | Đặt tài khoản thành không hoạt động |
-| **Delete** | Xóa tài khoản hoặc đối tượng theo khả năng hệ thống | Xóa account sau thời hạn lưu giữ phù hợp |
-| **Revoke entitlement** | Thu hồi một quyền cụ thể, không nhất thiết khóa cả account | Gỡ quyền `invoice-approver` |
-| **Revoke session/token** | Chấm dứt khả năng dùng phiên/token đã phát hành | Thu hồi refresh token hoặc phiên ứng dụng |
-| **Offboarding** | Quy trình kết thúc quan hệ rộng hơn IAM | Bàn giao tài sản, dữ liệu và trách nhiệm |
+| **Provisioning** | Creating or updating accounts and permissions | Creating a new user in CRM, assigning the support group |
+| **Deprovisioning** | Revoking access capabilities that are no longer permitted | Removing the accounting role, disabling the CRM account |
+| **Disable / suspend** | Disabling the use of an account while potentially keeping the record | Setting the account to inactive |
+| **Delete** | Removing an account or object according to system capabilities | Deleting the account after the appropriate retention period |
+| **Revoke entitlement** | Revoking a specific permission without necessarily disabling the entire account | Removing the `invoice-approver` permission |
+| **Revoke session/token** | Terminating the ability to use already-issued sessions/tokens | Revoking a refresh token or application session |
+| **Offboarding** | A broader relationship-termination process beyond IAM | Handing over assets, data, and responsibilities |
 
-**Disable, delete và revoke không thay thế được nhau.** Một account có thể bị vô hiệu hóa để ngăn truy cập nhưng vẫn cần giữ hồ sơ vì yêu cầu kiểm toán; một người chuyển vị trí có thể chỉ cần thu hồi entitlement cũ mà vẫn giữ tài khoản và phương thức đăng nhập.
+**Disable, delete, and revoke are not interchangeable.** An account may be disabled to prevent access while still needing its record retained for audit requirements; a person transferring roles may only need old entitlements revoked while keeping their account and login method.
 
-Deprovisioning đúng phải xuất phát từ câu hỏi: **chủ thể không còn được phép làm hành động gì, với tài nguyên nào, kể từ thời điểm nào?**
+Proper deprovisioning must start from the question: **what actions is the subject no longer permitted to perform, on which resources, and starting from what time?**
 
-## 2. Vì sao deprovisioning là biện pháp bảo mật quan trọng?
+## 2. Why is Deprovisioning a Critical Security Control?
 
-Nếu một nhân viên đã chuyển bộ phận nhưng vẫn xem được dữ liệu tài chính từ vai trò trước, họ đang có **quyền truy cập tồn dư** (*residual access*). Nếu nhà thầu đã hết hạn hợp đồng nhưng API key vẫn còn hiệu lực, rủi ro không nằm ở trạng thái tài khoản nhân sự mà nằm ở khả năng hệ thống vẫn chấp nhận credential đó.
+If an employee has transferred departments but can still view financial data from their previous role, they possess **residual access**. If a contractor's contract has expired but their API key remains valid, the risk does not lie in their HR account status—it lies in the fact that the system still accepts that credential.
 
-Deprovisioning giúp:
+Deprovisioning helps:
 
-1. **Thực thi nguyên tắc đặc quyền tối thiểu:** quyền không còn cần thiết phải được gỡ bỏ.
-2. **Giảm tích lũy đặc quyền sau Mover:** tránh giữ đồng thời quyền của nhiều vị trí từng đảm nhiệm.
-3. **Ngăn truy cập sau Leaver:** chặn đăng nhập và các đường truy cập cũ vào hệ thống.
-4. **Bảo vệ dữ liệu và tính liên tục:** chuyển giao quyền sở hữu dữ liệu, quy trình hoặc workload trước khi xóa đối tượng phụ thuộc.
-5. **Tăng khả năng kiểm toán:** cung cấp bằng chứng quyền nào đã bị thu hồi, ở đâu, vào lúc nào.
+1. **Enforce the principle of least privilege:** permissions that are no longer needed must be removed.
+2. **Reduce privilege creep after Mover:** avoid retaining permissions simultaneously across multiple previously held positions.
+3. **Prevent access after Leaver:** block logins and legacy access paths into systems.
+4. **Protect data and continuity:** transfer ownership of data, workflows, or workloads before deleting dependent objects.
+5. **Improve auditability:** provide evidence of which permissions were revoked, where, and when.
 
-Quy trình cũng phải tránh một lỗi ngược lại: xóa nhầm tài khoản dịch vụ chung khiến hệ thống nghiệp vụ ngừng hoạt động. Cần phân biệt **chủ thể con người**, **tài khoản kỹ thuật** và **tài nguyên do người đó sở hữu**.
+The process must also avoid the opposite mistake: accidentally deleting a shared service account and causing business systems to go down. It is essential to distinguish between **human subjects**, **technical accounts**, and **resources owned by that person**.
 
-## 3. Khi nào cần kích hoạt deprovisioning?
+## 3. When Must Deprovisioning Be Triggered?
 
-| Sự kiện | Phạm vi xử lý điển hình | Lưu ý |
+| Event | Typical Handling Scope | Notes |
 | --- | --- | --- |
-| **Leaver — nghỉ việc** | Tài khoản, phiên, token, entitlement, quyền đặc biệt | Căn cứ theo thời điểm chấm dứt có thẩm quyền |
-| **Mover — chuyển vai trò** | Quyền không còn cần thiết; có thể giữ account | Không chỉ cộng thêm quyền của vai trò mới |
-| Hết hạn hợp đồng đối tác | Membership, tài khoản B2B, API và quyền theo dự án | Xét cả người dùng lẫn workload của đối tác |
-| Hết hạn quyền tạm thời | Entitlement hoặc role có thời hạn | Thu hồi đúng hạn, đối soát tại đích |
-| Tài khoản nghi ngờ bị chiếm | Khóa, thu hồi credential/phiên khẩn cấp | Theo quy trình ứng phó sự cố; điều tra riêng |
-| Ngừng ứng dụng hoặc workload | Tài khoản dịch vụ, khóa, role và tích hợp | Xử lý phụ thuộc và chuyển giao trước khi xóa |
+| **Leaver — termination** | Accounts, sessions, tokens, entitlements, privileged access | Based on the authoritative termination effective time |
+| **Mover — role change** | Permissions no longer needed; account may be retained | Do not merely add permissions for the new role |
+| **Partner contract expiration** | Memberships, B2B accounts, APIs, and project-based permissions | Consider both partner users and workloads |
+| **Temporary access expiration** | Time-bound entitlements or roles | Revoke on time and reconcile at target |
+| **Suspected account compromise** | Emergency lock and credential/session revocation | Follow incident response process; investigate separately |
+| **Application or workload retirement** | Service accounts, keys, roles, and integrations | Handle dependencies and handover before deletion |
 
-Không phải mọi sự kiện đều dẫn tới xóa danh tính gốc. Một người chuyển từ kế toán sang phân tích dữ liệu thường vẫn giữ **human identity**; những quyền cần thu hồi là quyền kế toán không còn phù hợp với công việc mới.
+Not every event leads to deleting the root identity. A person moving from accounting to data analytics usually retains their **human identity**; the permissions to revoke are the accounting permissions no longer appropriate for the new job.
 
-## 4. Quy trình deprovisioning từ nguồn đến hệ thống đích
+## 4. Deprovisioning Process from Source to Target System
 
 ```mermaid
 flowchart TD
-    A[Sự kiện HR / hợp đồng / hệ thống có thẩm quyền] --> B[Xác định identity, ngày hiệu lực và phạm vi]
-    B --> C[Khám phá tài khoản, role, session và credential]
-    C --> D[Đánh giá quyền phải thu hồi và tài nguyên cần bàn giao]
-    D --> E[Khóa truy cập / thu hồi entitlement / phiên và token]
-    E --> F[Đồng bộ qua SCIM, connector hoặc API riêng]
-    F --> G[Readback trạng thái và kiểm tra truy cập thực tế]
-    G --> H{Đã đạt trạng thái mục tiêu?}
-    H -->|Chưa| I[Khắc phục lỗi và theo dõi ngoại lệ]
+    A[Authoritative HR / Contract / System Event] --> B[Identify identity, effective date, and scope]
+    B --> C[Discover accounts, roles, sessions, and credentials]
+    C --> D[Evaluate permissions to revoke and resources to hand over]
+    D --> E[Block access / revoke entitlements / sessions and tokens]
+    E --> F[Sync via SCIM, connector, or custom API]
+    F --> G[Read back state and check actual access]
+    G --> H{Target state reached?}
+    H -->|No| I[Remediate errors and track exceptions]
     I --> F
-    H -->|Có| J[Ghi kiểm toán và đóng yêu cầu]
+    H -->|Yes| J[Record audit log and close request]
 ```
 
-### Bước 1 — Tiếp nhận sự kiện và xác định phạm vi
+### Step 1 — Ingest the Event and Determine Scope
 
-Nguồn HRIS/HCM, hệ thống quản lý hợp đồng hoặc chủ sở hữu ứng dụng cần cung cấp **mã định danh ổn định**, loại quan hệ, thời điểm có hiệu lực và phạm vi thay đổi. Không chỉ dựa vào tên hoặc email, vì một người có thể dùng nhiều tài khoản, có tài khoản đặc quyền riêng hoặc email đã thay đổi.
+The HRIS/HCM source, contract management system, or application owner must provide a **stable identifier**, relationship type, effective timestamp, and scope of change. Do not rely solely on name or email, because one person may use multiple accounts, have a separate privileged account, or have had their email changed.
 
-Với trường hợp nghỉ việc khẩn cấp, chính sách có thể yêu cầu chặn truy cập ngay sau khi sự kiện được xác nhận. Không để việc chờ thủ tục phê duyệt cấp quyền thông thường trì hoãn thu hồi bảo mật.
+For urgent terminations, policy may require blocking access immediately once the event is confirmed. Do not let waiting for routine access-provisioning approval workflows delay security revocation.
 
-### Bước 2 — Lập danh sách tài khoản và quyền
+### Step 2 — Inventory Accounts and Permissions
 
-Từ một identity, IAM cần xác định:
+Starting from an identity, IAM must identify:
 
-- Tài khoản ở IdP, directory, SaaS, hệ thống nội bộ và ứng dụng cũ.
-- Nhóm, vai trò **RBAC**, quyền trực tiếp, quyền kế thừa và các điều kiện **ABAC**.
-- Tài khoản quản trị, quyền tạm thời hoặc quyền khẩn cấp.
-- Phiên SSO, phiên ứng dụng, refresh token và credential còn dùng được.
-- Khóa API, tài khoản dịch vụ hoặc workload có quan hệ sở hữu hay phụ thuộc cần kiểm tra.
-- Dữ liệu, tài nguyên chia sẻ hoặc quy trình phê duyệt cần chuyển giao.
+- Accounts at the IdP, directory, SaaS, internal systems, and legacy applications.
+- Groups, **RBAC** roles, direct permissions, inherited permissions, and **ABAC** conditions.
+- Administrative accounts, temporary permissions, or emergency access.
+- SSO sessions, application sessions, refresh tokens, and still-usable credentials.
+- API keys, service accounts, or workloads with ownership or dependency relationships that require review.
+- Data, shared resources, or approval workflows that need handover.
 
-Danh sách chỉ dựa trên nhóm IdP có thể bỏ sót role cục bộ trong ứng dụng. Vì vậy, khả năng **đối soát quyền ở đích** quan trọng ngang khả năng gửi lệnh thu hồi.
+An inventory based solely on IdP groups can miss local roles inside applications. Therefore, the ability to **reconcile permissions at the target** is just as important as the ability to issue revocation commands.
 
-### Bước 3 — Xác định trạng thái mục tiêu
+### Step 3 — Determine the Target State
 
-Đối với Leaver, trạng thái mong muốn thường là **không thể xác thực hoặc truy cập** các tài nguyên thuộc quan hệ đã chấm dứt. Với Mover, trạng thái mong muốn là **vẫn có đủ quyền mới nhưng không còn quyền cũ**.
+For a Leaver, the desired state is typically **unable to authenticate or access** resources belonging to the terminated relationship. For a Mover, the desired state is **retaining full new permissions while no longer having old permissions**.
 
-Có thể biểu diễn đơn giản:
+This can be expressed simply as:
 
 ```text
-current_permissions = quyền thực tế tại các hệ thống
-target_permissions  = quyền được phép sau sự kiện
+current_permissions = actual permissions across systems
+target_permissions  = permissions allowed after the event
 to_revoke           = current_permissions - target_permissions
 to_keep             = current_permissions ∩ target_permissions
 ```
 
-Đây là mô hình logic. Thực tế còn có quyền tạm thời, nhóm lồng nhau, điều kiện theo tài nguyên và các ngoại lệ được phê duyệt. Quyền cần giữ để bàn giao phải được ghi rõ thời hạn và người chịu trách nhiệm, không được bỏ qua bước kiểm tra.
+This is a logical model. In practice, there are also temporary permissions, nested groups, resource-based conditions, and approved exceptions. Permissions retained for handover must have a clearly documented deadline and accountable owner, and verification steps must not be skipped.
 
-### Bước 4 — Thực thi ngăn truy cập và thu hồi
+### Step 4 — Execute Access Blocking and Revocation
 
-Hệ thống có thể vô hiệu hóa account tại IdP, dùng **SCIM** hoặc connector để cập nhật trạng thái user/group và dùng API riêng để gỡ entitlement. Các hệ thống chỉ hỗ trợ thao tác thủ công cần workflow có người chịu trách nhiệm, bằng chứng và thời hạn xử lý.
+The system can disable the account at the IdP, use **SCIM** or connectors to update user/group status, and use dedicated APIs to remove entitlements. Systems that only support manual operations require a workflow with an accountable owner, evidence, and a processing deadline.
 
-**SSO là phương thức xác thực liên kết, không phải công cụ deprovisioning đầy đủ.** Khóa IdP có thể ngăn đăng nhập mới nhưng không luôn kết thúc phiên ứng dụng đã tồn tại. Tương tự, SCIM có thể hỗ trợ cập nhật account mà không tự thu hồi mọi access token.
+**SSO is a federated authentication method, not a complete deprovisioning tool.** Disabling the IdP may prevent new logins, but does not always terminate already-existing application sessions. Similarly, SCIM may support updating accounts without automatically revoking all access tokens.
 
-Đối với các tài khoản nhạy cảm, nên xem xét thu hồi phiên, refresh token, API key, credential và quyền quản trị song song với việc khóa account.
+For sensitive accounts, revoking sessions, refresh tokens, API keys, credentials, and administrative permissions should be evaluated in parallel with disabling the account.
 
-### Bước 5 — Đối soát và kiểm chứng
+### Step 5 — Reconcile and Verify
 
-Sau mỗi thao tác, kiểm tra trạng thái **thực tế** của account, role, nhóm và session tại đích. Cần phân biệt:
+After each operation, check the **actual** state of the account, roles, groups, and sessions at the target. Distinguish between:
 
-- **Đã gửi yêu cầu:** connector nhận nhiệm vụ.
-- **Đích đã phản hồi:** hệ thống báo nhận hoặc xử lý thao tác.
-- **Đích đã đạt trạng thái mục tiêu:** readback và kiểm tra quyền xác nhận kết quả.
+- **Request sent:** the connector accepted the task.
+- **Target responded:** the system reported receiving or processing the operation.
+- **Target reached desired state:** readback and permission checks confirm the result.
 
-Một HTTP thành công không luôn chứng minh quyền đã bị gỡ hoàn toàn, nhất là khi ứng dụng áp dụng thay đổi bất đồng bộ hoặc có cache. Quy trình phải ghi lỗi, retry an toàn và chuyển ngoại lệ cho owner xử lý; không đánh dấu hoàn tất khi chưa có đủ bằng chứng theo chính sách.
+A successful HTTP status does not always prove permissions have been completely removed, especially when an application applies changes asynchronously or uses caching. The process must log errors, retry safely, and route exceptions to an owner for handling; never mark as complete without sufficient evidence per policy.
 
-### Bước 6 — Bàn giao, lưu giữ và đóng vòng đời
+### Step 6 — Handover, Retention, and Lifecycle Closure
 
-Không nên tự động xóa dữ liệu nghiệp vụ cùng account khi chưa xem xét nghĩa vụ lưu giữ, quy định pháp lý và phụ thuộc ứng dụng. Thư mục tài liệu, dashboard, lịch tác vụ, khóa tích hợp và workflow phê duyệt có thể cần chuyển sang owner mới.
+Do not automatically delete business data along with the account without reviewing retention obligations, regulatory requirements, and application dependencies. Document folders, dashboards, scheduled jobs, integration keys, and approval workflows may need to be transferred to a new owner.
 
-Việc **xóa hẳn** account có thể diễn ra sau khi truy cập đã bị chặn và hết thời hạn lưu giữ phù hợp, nếu chính sách cho phép. Deprovisioning trước hết ưu tiên **chặn quyền không hợp lệ**, không đồng nghĩa xóa ngay mọi dữ liệu liên quan tới chủ thể.
+**Permanent deletion** of an account can take place after access has been blocked and the appropriate retention period has expired, if policy permits. Deprovisioning prioritizes **blocking invalid access** first; it does not mean immediately deleting all data associated with the subject.
 
-## 5. Ví dụ Leaver: nhân viên nghỉ việc nhưng CRM còn phiên cũ
+## 5. Leaver Example: Employee Leaves but CRM Retains an Old Session
 
-Giả sử Minh nghỉ việc có hiệu lực lúc 17:00. Minh có tài khoản IdP, CRM, tài khoản quản trị thử nghiệm và một API key dùng cho báo cáo cá nhân.
+Suppose Minh's termination is effective at 17:00. Minh has an IdP account, a CRM account, a test admin account, and an API key used for personal reporting.
 
-| Đối tượng | Biện pháp | Cần xác minh |
+| Object | Measure | Verification Required |
 | --- | --- | --- |
-| Tài khoản IdP | Vô hiệu hóa theo thời điểm Leaver | Không đăng nhập mới được |
-| Tài khoản CRM | Disable qua connector hoặc API | Trạng thái tại CRM và quyền đọc dữ liệu thực tế |
-| Phiên CRM trước 17:00 | Thu hồi hoặc chặn tại điểm thực thi | Cookie cũ không còn sử dụng được quyền |
-| Tài khoản quản trị | Thu hồi quyền đặc quyền/khóa tài khoản | Không còn đường truy cập quản trị |
-| API key cá nhân | Thu hồi và ngừng chấp nhận key | Gọi API bằng key cũ bị từ chối |
-| Dashboard do Minh sở hữu | Chuyển giao theo quy trình | Người nhận tiếp tục vận hành mà không khôi phục quyền của Minh |
+| IdP account | Disable at the Leaver effective time | New logins are not possible |
+| CRM account | Disable via connector or API | Status in CRM and actual data-read permissions |
+| Pre-17:00 CRM session | Revoke or block at the enforcement point | Old cookie can no longer exercise permissions |
+| Admin account | Revoke privileges / disable account | No remaining administrative access path |
+| Personal API key | Revoke and stop accepting the key | API calls with the old key are rejected |
+| Dashboards owned by Minh | Hand over per process | Recipient continues operations without restoring Minh's permissions |
 
-Nếu CRM dùng access token tự chứa (chẳng hạn JWT) và chỉ kiểm chữ ký, `exp`, `iss`, `aud`, token cũ có thể còn được chấp nhận đến khi hết hạn dù IdP đã khóa account. Tùy kiến trúc, tổ chức có thể dùng token ngắn hạn, introspection, kiểm tra trạng thái truy cập hoặc danh sách thu hồi để giảm **cửa sổ truy cập tồn dư**. Không khẳng định token mất hiệu lực ngay nếu chưa có cơ chế và bằng chứng phù hợp.
+If CRM uses self-contained access tokens (such as JWTs) and only verifies signature, `exp`, `iss`, and `aud`, an old token may still be accepted until expiration even though the IdP has disabled the account. Depending on the architecture, the organization may use short-lived tokens, introspection, access-state checks, or revocation lists to reduce the **residual access window**. Do not claim tokens are invalidated immediately without an appropriate mechanism and evidence.
 
-## 6. Deprovisioning ở Mover: thu hồi quyền, không xóa danh tính
+## 6. Deprovisioning in Mover: Revoke Permissions, Not Identity
 
-Giả sử Hà chuyển từ bộ phận tài chính sang phân tích dữ liệu:
+Suppose Ha transfers from Finance to Data Analytics:
 
-1. HR xác nhận sự kiện Mover và ngày hiệu lực.
-2. IAM tính vai trò mục tiêu theo **RBAC/ABAC**, bao gồm phạm vi tài nguyên mới.
-3. Quyền `invoice-preparer` và các quyền tài chính không còn phù hợp được thu hồi.
-4. Quyền `analytics-reader` được cấp theo chính sách, các quyền chung cần thiết được giữ.
-5. IAM đọc lại entitlement thực tế tại ứng dụng kế toán và nền tảng phân tích.
-6. Phiên hoặc token chứa quyền cũ được đánh giá, xử lý theo cơ chế ứng dụng.
+1. HR confirms the Mover event and effective date.
+2. IAM computes target roles under **RBAC/ABAC**, including the new resource scope.
+3. The `invoice-preparer` permission and no-longer-appropriate finance permissions are revoked.
+4. The `analytics-reader` permission is granted per policy, and necessary common permissions are retained.
+5. IAM reads back actual entitlements at the accounting application and analytics platform.
+6. Sessions or tokens containing old permissions are evaluated and handled according to the application's mechanism.
 
-Nếu quyền cũ vẫn tồn tại, người dùng có thể tích lũy đặc quyền qua nhiều vị trí. Nhưng nếu chỉ thu hồi mà không cấp đủ quyền mới, quy trình Mover cũng chưa hoàn tất về nghiệp vụ. Vì vậy cần đo **cả quyền thừa và quyền thiếu**.
+If old permissions persist, the user can accumulate privileges across multiple positions. Conversely, if old permissions are revoked without granting sufficient new permissions, the Mover process is also incomplete from a business standpoint. Therefore, **both excess permissions and missing permissions** must be measured.
 
-## 7. Tài khoản dịch vụ và quyền thuộc về workload
+## 7. Service Accounts and Workload-Owned Permissions
 
-Một nhân viên nghỉ việc có thể là người tạo hoặc duy trì **service account** cho nhiều ứng dụng. Không nên xóa account dịch vụ dùng chung chỉ vì owner cá nhân đã rời tổ chức nếu hành động đó làm gián đoạn nghiệp vụ. Thay vào đó cần:
+A departing employee may have created or maintained **service accounts** for multiple applications. A shared service account should not be deleted solely because an individual owner left the organization if doing so disrupts business operations. Instead, you must:
 
-- Xác định workload thật sự sử dụng credential và chủ sở hữu nghiệp vụ/kỹ thuật mới.
-- Thu hồi khả năng người nghỉ việc xem hoặc thay đổi secret, vault và cấu hình dịch vụ.
-- Xoay vòng credential, chứng thư hoặc khóa khi có rủi ro chúng đã được cá nhân biết hoặc nắm giữ.
-- Rà soát API scope, role và quyền tối thiểu của workload.
-- Ngừng và deprovision danh tính kỹ thuật khi workload không còn được sử dụng, sau khi xử lý phụ thuộc.
+- Identify the workload actually using the credential and the new business/technical owner.
+- Revoke the departing employee's ability to view or modify secrets, vaults, and service configurations.
+- Rotate credentials, certificates, or keys when there is a risk they were known or held by the individual.
+- Review API scopes, roles, and least-privilege permissions of the workload.
+- Retire and deprovision the technical identity when the workload is no longer in use, after handling dependencies.
 
-Ưu tiên **workload identity federation** hoặc credential ngắn hạn khi nền tảng hỗ trợ; không dùng token cá nhân lâu dài để chạy tác vụ tự động.
+Prefer **workload identity federation** or short-lived credentials when the platform supports them; do not use long-lived personal tokens to run automated tasks.
 
-## 8. Kiểm toán, ngoại lệ và chỉ số đo lường
+## 8. Auditing, Exceptions, and Measurement Metrics
 
-Một hồ sơ deprovisioning cần cho biết **ai hoặc workload nào**, sự kiện nguồn nào, **quyền gì phải thu hồi**, hệ thống nào chịu ảnh hưởng, thời điểm nào cần mất hiệu lực, kết quả ra sao và ai xử lý lỗi.
+A deprovisioning record must show **who or which workload**, which source event, **which permissions must be revoked**, which systems are affected, when revocation must take effect, what the outcome was, and who handles errors.
 
-| Chỉ số | Điều cần đo |
+| Metric | What to Measure |
 | --- | --- |
-| **Time to revoke** | Thời gian từ sự kiện có hiệu lực đến khi quyền thực tế bị chặn |
-| **Coverage** | Tỷ lệ tài khoản/ứng dụng được phát hiện và đưa vào phạm vi xử lý |
-| **Reconciliation success** | Tỷ lệ hệ thống đích xác nhận trạng thái mong muốn |
-| **Residual entitlements** | Số quyền không còn căn cứ nhưng vẫn hiệu lực |
-| **Orphaned accounts** | Số account không gắn được với identity hoặc owner hợp lệ |
-| **Overdue exceptions** | Quyền chưa thu hồi quá hạn hoặc chưa có biện pháp giảm rủi ro |
+| **Time to revoke** | Time from event effective timestamp until actual access is blocked |
+| **Coverage** | Percentage of accounts/applications discovered and brought into scope |
+| **Reconciliation success** | Percentage of target systems confirming the desired state |
+| **Residual entitlements** | Number of permissions without justification that remain valid |
+| **Orphaned accounts** | Number of accounts that cannot be linked to a valid identity or owner |
+| **Overdue exceptions** | Unrevoked permissions past deadline or lacking risk-mitigation controls |
 
-Nhật ký cần lưu mã identity, correlation ID, thời điểm, quyết định, kết quả cập nhật và bằng chứng đối soát; **không ghi mật khẩu, token thô, API key hoặc private key vào log**. Trường hợp ứng dụng đích không hỗ trợ thu hồi tự động, phải có owner, hướng xử lý thủ công, thời hạn và xác minh độc lập phù hợp rủi ro.
+Logs must record identity ID, correlation ID, timestamp, decision, update outcome, and reconciliation evidence; **never log passwords, raw tokens, API keys, or private keys**. Where a target application does not support automated revocation, there must be an owner, manual procedure, deadline, and independent verification commensurate with the risk.
 
-## 9. Các lỗi thường gặp
+## 9. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Chỉ khóa IdP | Ứng dụng cục bộ hoặc session cũ còn truy cập | Đối soát từng hệ thống đích và xử lý phiên/token |
-| Coi SCIM thành công là hoàn tất | Role/ACL hoặc token chưa được thu hồi | Readback và kiểm chứng quyền thực tế |
-| Quên tài khoản đặc quyền | Giữ đường truy cập nhạy cảm sau Leaver | Liệt kê PAM, tài khoản thứ cấp, quyền tạm thời |
-| Xóa account trước khi bàn giao | Mất chủ sở hữu dữ liệu, gián đoạn tác vụ | Phân tách chặn truy cập, chuyển giao, lưu giữ, xóa |
-| Quên service identity | API key hoặc workload trở thành mồ côi | Quản lý owner và vòng đời workload riêng |
-| Chỉ cấp thêm quyền khi Mover | Tích lũy đặc quyền | Tính quyền mục tiêu và thu hồi chênh lệch |
-| Không xử lý lỗi đồng bộ | Quyền tồn dư không được phát hiện | Retry an toàn, cảnh báo, đối soát và quản lý ngoại lệ |
+| Disabling only the IdP | Local apps or old sessions still grant access | Reconcile each target system and handle sessions/tokens |
+| Treating SCIM success as completion | Roles/ACLs or tokens remain unrevoked | Perform readback and verify actual access |
+| Forgetting privileged accounts | Sensitive access paths remain after Leaver | Inventory PAM, secondary accounts, and temporary privileges |
+| Deleting accounts before handover | Loss of data ownership, task disruption | Separate access blocking, handover, retention, and deletion |
+| Forgetting service identities | API keys or workloads become orphaned | Manage owners and workload lifecycles separately |
+| Only adding permissions on Mover | Privilege creep | Compute target permissions and revoke the difference |
+| Failing to handle sync errors | Residual access goes undetected | Safe retry, alerting, reconciliation, and exception management |
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Tình huống A:** HR ghi nhận nhân viên nghỉ việc và IdP khóa tài khoản, nhưng CRM vẫn chấp nhận phiên cũ. Deprovisioning đã hoàn tất chưa? **Chưa.** Cần xử lý phiên CRM và kiểm chứng quyền truy cập bị từ chối.
+**Scenario A:** HR records an employee resignation and the IdP disables the account, but CRM still accepts an old session. Is deprovisioning complete? **No.** The CRM session must be handled and access denial verified.
 
-**Tình huống B:** Nhân viên chuyển bộ phận, quyền kế toán đã thu hồi và quyền phân tích được cấp nhưng vẫn có role kế toán cục bộ ở ứng dụng cũ. Có rủi ro không? **Có.** Đây là quyền tồn dư, phải đối soát và gỡ quyền tại đích.
+**Scenario B:** An employee transfers departments; accounting permissions were revoked and analytics permissions were granted, but a local accounting role remains in a legacy app. Is there a risk? **Yes.** This is residual access and must be reconciled and removed at the target.
 
-**Tình huống C:** Một service account đang chạy tác vụ quan trọng do người nghỉ việc tạo. Có nên xóa ngay account ấy? **Không mặc nhiên.** Trước hết cần xác định owner mới, xử lý secret và phụ thuộc, rồi thu hồi đúng phần quyền không còn hợp lệ.
+**Scenario C:** A service account running a critical job was created by a departing employee. Should that account be deleted immediately? **Not automatically.** First identify a new owner, handle secrets and dependencies, and then revoke only the permissions that are no longer valid.
 
-**Tình huống D:** Connector trả kết quả thành công nhưng không đọc lại entitlement được. Có thể tuyên bố đã thu hồi chắc chắn không? **Không.** Cần phương pháp kiểm chứng được phê duyệt hoặc ghi nhận ngoại lệ, giới hạn bằng chứng và rủi ro còn lại.
+**Scenario D:** A connector returns success, but entitlements cannot be read back. Can revocation be declared certain? **No.** An approved verification method must be used, or an exception, evidence limitation, and residual risk must be recorded.
 
-**Tình huống E:** Quyền tạm thời của nhà thầu đã hết hạn nhưng hợp đồng mới chưa được xác nhận. Có nên tự động gia hạn? **Không.** Cần dựa vào quan hệ và phê duyệt hợp lệ; nếu không đủ căn cứ, quyền phải hết hiệu lực theo chính sách.
+**Scenario E:** A contractor's temporary access has expired, but a new contract has not yet been confirmed. Should it be automatically extended? **No.** Access must be based on a valid relationship and approval; without sufficient grounds, permissions must expire per policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Deprovisioning** là quá trình kiểm soát việc **mất hiệu lực quyền truy cập**, không chỉ là thao tác xóa tài khoản. Trong vòng đời **Joiner–Mover–Leaver**, deprovisioning cần kết hợp sự kiện từ nguồn có thẩm quyền, **IdP/SSO**, **SCIM/connector**, kiểm soát **RBAC/ABAC**, quản lý session/token/credential, tài khoản dịch vụ và kiểm toán. Một yêu cầu chỉ hoàn tất đáng tin cậy khi **quyền thực tế tại hệ thống đích** đã đạt trạng thái mục tiêu hoặc ngoại lệ còn lại được quản trị rõ ràng, qua đó giảm quyền truy cập tồn dư.
+**Deprovisioning** is the process of controlling the **invalidation of access permissions**, not merely deleting an account. Within the **Joiner–Mover–Leaver** lifecycle, deprovisioning must combine events from authoritative sources, **IdP/SSO**, **SCIM/connectors**, **RBAC/ABAC** controls, session/token/credential management, service accounts, and auditing. A request is reliably complete only when **actual permissions at the target systems** have reached the desired state or any remaining exceptions are explicitly governed, thereby reducing residual access.

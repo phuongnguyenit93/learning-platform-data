@@ -1,28 +1,28 @@
-# Docker network mode và rủi ro lựa chọn: thiết kế mạng container an toàn
+# Docker Network Modes and Selection Risks: Designing Secure Container Networks
 
-Trong chương **Bảo mật mạng container** thuộc module **SECURITY_NETWORK_SECURITY**, việc chọn **Docker network mode** quyết định container có network namespace riêng hay chia sẻ mạng với host hoặc container khác, gắn với mạng ảo nào, có thể trao đổi với những endpoint nào và các luồng Internet/điều khiển sẽ đi qua đâu. Đây là một quyết định **kiến trúc và bảo mật**, không đơn thuần là tùy chọn để ứng dụng “ping được” hay mở cổng thuận tiện.
+Within the **Container Network Security** chapter of the **SECURITY_NETWORK_SECURITY** module, choosing a **Docker network mode** determines whether a container gets its own network namespace or shares networking with the host or another container, which virtual network it attaches to, which endpoints it can exchange traffic with, and where Internet and control flows travel. This is an **architectural and security decision**, not merely a setting to make an application "pingable" or expose a port conveniently.
 
-Docker cung cấp những cách tổ chức mạng thường gặp như **bridge, host, none, container network namespace**, và những driver/kịch bản chuyên biệt như **macvlan, ipvlan, overlay**. Các tên này không đồng nghĩa hoàn toàn: **network mode** trong lệnh chạy container xác định cách tham gia network namespace hoặc network; **network driver** quy định cách một Docker network được triển khai. Ví dụ **bridge** vừa là driver vừa là kiểu kết nối quen thuộc, trong khi **container:ID** là chế độ chia sẻ network namespace của một container khác, không phải một driver mạng độc lập.
+Docker offers common networking options such as **bridge, host, none, and container network namespaces**, as well as specialized drivers/scenarios including **macvlan, ipvlan, and overlay**. These terms are not strictly interchangeable: the **network mode** in a container run command specifies how the container joins a network namespace or network; the **network driver** governs how a Docker network is implemented. For instance, **bridge** is both a driver and a familiar connection mode, whereas **`container:ID`** is a mode that shares another container's network namespace rather than an independent network driver.
 
-Lựa chọn sai có thể khiến database mở ra Internet qua port publishing, một container dùng **host network** nhìn thấy nhiều dịch vụ host hơn dự kiến, hai nhóm ứng dụng chia sẻ broadcast domain không cần thiết, hoặc traffic liên node không được bảo vệ theo giả định. Một lựa chọn khác có thể tạo đường đi vòng firewall, phá DNS service discovery, làm mất khả năng giám sát hoặc khiến ứng dụng không thể kết nối qua môi trường Docker Desktop/rootless.
+A poor choice can expose a database to the Internet via port publishing, allow a **host-network** container to see more host services than expected, put two application groups on an unnecessary shared broadcast domain, or leave inter-node traffic unprotected against assumptions. Other choices can create firewall bypasses, break DNS service discovery, blind monitoring tools, or block connectivity across Docker Desktop and rootless environments.
 
-**Mục tiêu học tập:**
+**Learning Objectives:**
 
-- Phân biệt **network namespace, Docker bridge, veth, host stack, NAT, route, Docker DNS và port publishing**.
-- Chọn đúng **bridge/default bridge/user-defined bridge, host, none, container, macvlan, ipvlan và overlay** theo trust boundary.
-- Biết rõ kết nối **container ↔ container, host ↔ container, Internet ↔ container, container ↔ Internet** có cùng hay khác chính sách.
-- Nhận diện rủi ro **lateral movement, exposed ports, Docker daemon/socket access, network escape/bypass, IPv6, DNS, overlay trust và route/firewall drift**.
-- Thiết kế **Docker Compose networks**, quyền kết nối và chính sách firewall/egress, không lạm dụng network mode để thay cho authorization.
-- Kiểm chứng cấu hình bằng **Docker inspect, network inspect, port list, host firewall/flow logs, kiểm tra route và positive/negative tests** trong môi trường được cấp quyền.
+- Distinguish **network namespaces, Docker bridges, veth pairs, the host stack, NAT, routing, Docker DNS, and port publishing**.
+- Choose the appropriate option among **default bridge / user-defined bridge, host, none, container, macvlan, ipvlan, and overlay** based on trust boundaries.
+- Know whether **container ↔ container, host ↔ container, Internet ↔ container, and container ↔ Internet** share or differ in policy.
+- Identify risks including **lateral movement, exposed ports, Docker daemon/socket access, network escape/bypass, IPv6, DNS, overlay trust, and route/firewall drift**.
+- Design **Docker Compose networks**, connectivity permissions, and firewall/egress policies without abusing network modes in place of authorization.
+- Verify configurations using **`docker inspect`, `network inspect`, port lists, host firewall/flow logs, route inspection, and positive/negative tests** in authorized environments.
 
-## 1. Mô hình mạng container: lớp nào đang bị cô lập?
+## 1. The Container Network Model: Which Layer Is Isolated?
 
-Trên Docker Engine chạy Linux thông thường, container dùng **Linux network namespace** để có góc nhìn riêng về network interfaces, routing table, socket bindings và một phần trạng thái mạng khác. Hệ thống có thể dùng **virtual Ethernet pairs (veth)** nối namespace với bridge của host, đồng thời áp NAT, filtering và các chức năng mạng của Linux. Chi tiết thực thi phụ thuộc **network driver, hệ điều hành, rootless/rootful, Docker Desktop và phiên bản**.
+On standard Linux Docker Engine, containers use **Linux network namespaces** for an isolated view of network interfaces, routing tables, socket bindings, and partial network state. The system may use **virtual Ethernet pairs (veth)** connecting the namespace to a host bridge while applying NAT, filtering, and Linux networking functions. Exact implementation varies by **network driver, OS, rootless vs rootful, Docker Desktop, and version**.
 
 ~~~mermaid
 flowchart LR
-    U["Client ngoài Docker host"] --> H["Host NIC và host firewall"]
-    H --> N["DNAT / published port hoặc proxy"]
+    U["External client outside Docker host"] --> H["Host NIC and host firewall"]
+    H --> N["DNAT / published port or proxy"]
     N --> B["Docker bridge / virtual fabric"]
     B --> V1["veth -> Container APP namespace"]
     B --> V2["veth -> Container DB namespace"]
@@ -31,115 +31,115 @@ flowchart LR
     B -. "routing/NAT/forward filtering" .-> F["Host network controls"]
 ~~~
 
-Sơ đồ minh họa **Linux bridge network phổ biến**, không khẳng định mọi traffic bắt buộc qua cùng một NAT/proxy process. Trong **host mode**, container chia sẻ network namespace của host và không đi qua một veth bridge riêng theo mô hình này. Trên **Docker Desktop**, Docker Engine thường nằm sau lớp VM và đường host/container có khác biệt.
+The diagram illustrates a **common Linux bridge network**, without implying every flow traverses the same NAT/proxy process. In **host mode**, the container shares the host's network namespace and does not go through a separate veth bridge under this model. On **Docker Desktop**, Docker Engine typically runs behind a VM layer, changing the host/container path.
 
-### 1.1. Network namespace không phải toàn bộ sandbox
+### 1.1. A Network Namespace Is Not a Complete Sandbox
 
-Network namespace cô lập cách container nhìn/điều khiển các interface và socket theo cấu hình. Nó **không tự cô lập**:
+A network namespace isolates how a container views and controls interfaces and sockets per configuration. It **does not isolate**:
 
-1. Các thư mục host được bind mount vào container.
-2. Docker API/socket hoặc credential cloud được cấp cho workload.
-3. Kernel mà container chia sẻ với host Linux.
-4. Quyền Linux capabilities, privileged mode, device mounts và chính sách seccomp/LSM.
-5. Các ứng dụng reachable qua những route và firewall rules được phép.
-6. Dữ liệu qua DNS, HTTP proxy, mounted secrets và ứng dụng bên ngoài.
+1. Host directories bind-mounted into the container.
+2. Docker APIs/sockets or cloud credentials supplied to the workload.
+3. The kernel shared between the container and the Linux host.
+4. Linux capabilities, privileged mode, device mounts, and seccomp/LSM policies.
+5. Applications reachable along permitted routes and firewall rules.
+6. Data flowing through DNS, HTTP proxies, mounted secrets, and external services.
 
-Một container trên mạng **none** vẫn có thể làm lộ dữ liệu bằng cách **ghi vào host-mounted path, gọi một host socket được mount hoặc sử dụng một khả năng ngoài mạng khác** nếu các quyền đó được cấp. Vì vậy, đừng dùng **network isolation** như bằng chứng hoàn chỉnh về **workload isolation**.
+A container on the **`none`** network can still exfiltrate data by **writing to a host-mounted path, calling a mounted host socket, or using non-network capabilities** if those privileges exist. Never use **network isolation** as complete evidence of **workload isolation**.
 
-### 1.2. Bốn câu hỏi phải giải trước khi chọn mode
+### 1.2. Four Questions to Answer Before Selecting a Mode
 
-- **Ingress:** ai được kết nối từ ngoài host? Có cần public endpoint, internal reverse proxy hay chỉ giao tiếp cùng host?
-- **East–west:** container được nói chuyện với những container/service nào? Dùng network identity hoặc authentication gì?
-- **Egress:** container có cần DNS, Internet, registry, object storage hay chỉ database nội bộ?
-- **Control plane:** ai có thể chạy container, tạo network, thay network mode, publish ports hoặc sửa rules? Quyền đó có thể phá mọi giới hạn data plane.
+- **Ingress:** who may connect from outside the host? Do you need a public endpoint, an internal reverse proxy, or same-host access only?
+- **East–west:** which containers/services may this container talk to? What network identity or authentication is used?
+- **Egress:** does the container need DNS, the Internet, registries, object storage, or internal databases only?
+- **Control plane:** who can launch containers, create networks, switch network modes, publish ports, or alter rules? Those privileges can bypass any data-plane boundary.
 
-## 2. Bảng so sánh nhanh các lựa chọn mạng
+## 2. Quick Comparison of Network Options
 
-| Mode/driver | Không gian mạng của container | Điểm mạnh | Rủi ro cần xét | Phù hợp khi |
+| Mode / Driver | Container Network Space | Strengths | Risks to Evaluate | Best Suited When |
 | --- | --- | --- | --- | --- |
-| **bridge mặc định** | Namespace riêng, gắn bridge mặc định của Engine | Dễ bắt đầu, hỗ trợ nhiều container trên một host | Chia sẻ mạng mặc định, discovery/cách ly kém linh hoạt, nguy cơ dùng chung môi trường | Lab ngắn, workload đơn giản có kiểm soát |
-| **user-defined bridge** | Namespace riêng trên bridge do người dùng tạo | DNS theo tên, tách nhóm networks, kết nối/ngắt mạng linh hoạt | Các container **cùng network** có thể trao đổi trực tiếp theo policy; không mặc định per-port deny | Mặc định ưu tiên cho ứng dụng nhiều container cùng host |
-| **host** | Dùng chung network namespace với host | Ít lớp ảo hóa mạng, một số workload đặc thù dễ dùng | Giảm network isolation, port collision, service binding, telemetry khó tách | Một số agent/thiết bị cần host networking và đã được phê duyệt |
-| **none** | Namespace riêng, không cấu hình network connectivity thông thường; có loopback | Không có đường IP thông thường tới mạng khác | Không thay bảo vệ host mounts/daemon, không phù hợp service cần kết nối | Job tính toán offline, xử lý cô lập |
-| **container:<id>** | Chia sẻ namespace của container khác | Sidecar dùng chung localhost/IP stack | Sidecar có thể truy cập listener nội bộ của peer; khó áp route/port riêng | Sidecar đồng mức tin cậy, được thiết kế cùng lifecycle |
-| **macvlan** | Namespace riêng; container xuất hiện trực tiếp trên LAN L2 theo mô hình driver | Có IP/MAC riêng trên mạng vật lý | Bỏ qua giả định bridge NAT/host firewall; L2 exposure, switch/VLAN, MAC limits | Thiết bị/ứng dụng legacy phải hiện diện trên LAN |
-| **ipvlan** | Namespace riêng; dùng mô hình L2/L3 của ipvlan | Có thể giảm nhu cầu nhiều MAC, hỗ trợ routing theo thiết kế | Phức tạp route/parent interface/host reachability, policy khác bridge | Mạng L2/L3 được quản trị chặt và có yêu cầu IP riêng |
-| **overlay** | Namespace riêng, kết nối nhiều Docker hosts tham gia overlay | Service-to-service nhiều node, Swarm networking | Underlay ports, trust giữa nodes, encryption không tự được suy ra, routing mesh exposure | Dịch vụ đa node/Swarm với lifecycle rõ ràng |
+| **Default `bridge`** | Isolated namespace attached to Engine's default bridge | Easy to start; supports multiple containers on one host | Shared default network, less flexible discovery/isolation, shared-environment risk | Short-lived labs, controlled simple workloads |
+| **User-defined `bridge`** | Isolated namespace on a user-created bridge | Name-based DNS, grouped networks, dynamic attach/detach | Containers on the **same network** can talk directly per policy; no per-port deny by default | Preferred default for multi-container apps on a single host |
+| **`host`** | Shares network namespace with the host | Fewer virtualization layers; simplifies specialized workloads | Reduced network isolation, port collisions, service binding exposure, harder telemetry attribution | Specific approved agents/appliances requiring host networking |
+| **`none`** | Isolated namespace with no normal network connectivity configured; retains loopback | No normal IP path to other networks | Does not replace host mount/daemon protections; unsuitable for networked services | Offline batch jobs, isolated processing |
+| **`container:<id>`** | Shares another container's network namespace | Sidecar shares `localhost` and IP stack | Sidecar can access peer's internal listeners; cannot isolate per-container routes/ports | Co-trusted sidecars sharing a lifecycle |
+| **`macvlan`** | Isolated namespace; container appears directly on L2 LAN per driver | Dedicated MAC/IP on physical network | Bypasses bridge NAT/host firewall assumptions; L2 exposure, switch/VLAN, MAC limits | Legacy apps/appliances requiring direct L2 LAN presence |
+| **`ipvlan`** | Isolated namespace; uses ipvlan L2/L3 model | Reduces multiple-MAC demands; supports L3 routing by design | Complex routing/parent interface/host reachability; differs from bridge policies | Tightly managed L2/L3 networks needing dedicated IPs |
+| **`overlay`** | Isolated namespace spanning multiple Docker hosts | Multi-node service-to-service and Swarm networking | Underlay ports, inter-node trust, encryption not automatic, routing mesh exposure | Multi-node/Swarm services with clear lifecycles |
 
-**Không có mode nào làm ứng dụng “tự động an toàn”.** Người thiết kế cần xác minh route, firewall, identity, TLS/mTLS, quyền Docker control plane và khả năng quan sát phù hợp với từng mode.
+**No mode makes an application "automatically secure."** Architects must verify routing, firewalls, identity, TLS/mTLS, Docker control-plane permissions, and observability tailored to each mode.
 
-### 2.1. Mode không đồng nghĩa driver
+### 2.1. Mode Is Not Driver
 
-Ví dụ:
+Examples:
 
 ~~~text
-docker run --network bridge ...       # Tham gia network 'bridge' mặc định
-docker run --network app_net ...      # Tham gia user-defined Docker network
-docker run --network host ...         # Chia sẻ mạng với host (nếu được hỗ trợ)
-docker run --network none ...         # Không thiết lập network thông thường
-docker run --network container:api ...# Chia sẻ namespace của container api
+docker run --network bridge ...        # Joins default 'bridge' network
+docker run --network app_net ...       # Joins user-defined Docker network
+docker run --network host ...          # Shares network with host (if supported)
+docker run --network none ...          # No standard network configured
+docker run --network container:api ... # Shares namespace of container api
 ~~~
 
-Một Docker network được tạo bằng **--driver bridge**, **--driver macvlan**, **--driver ipvlan** hoặc **--driver overlay** tùy hệ thống. Khi dùng **--network app_net**, mode ở góc nhìn container là tham gia network đó; driver của app_net mới quyết định data plane.
+A Docker network is created with **`--driver bridge`**, **`--driver macvlan`**, **`--driver ipvlan`**, or **`--driver overlay`** depending on the setup. When passing **`--network app_net`**, the container's mode is joining that network; `app_net`'s driver dictates the underlying data plane.
 
-Các lệnh trong bài nhằm **giải thích**, chỉ chạy trên môi trường/lab được cấp quyền; phần lớn image và tên tài nguyên là ví dụ.
+Commands in this article are **illustrative** and must only be run in authorized lab environments; most images and resource names are placeholders.
 
-## 3. Bridge networking: nền tảng cho nhiều container trên một host
+## 3. Bridge Networking: Foundation for Multiple Containers on One Host
 
-### 3.1. Default bridge là gì?
+### 3.1. What Is the Default Bridge?
 
-Trên Docker Engine Linux thông thường, network **bridge** mặc định là mạng bridge có sẵn; container không chỉ định network có thể được gắn vào đó tùy daemon configuration. Mỗi container thường có network namespace riêng, một interface liên quan veth, IP của Docker-managed subnet và default route phù hợp.
+On standard Linux Docker Engine, the default **`bridge`** network is pre-created; containers launched without a network flag often attach to it depending on daemon settings. Each container typically receives its own network namespace, a veth interface, an IP from the Docker-managed subnet, and an appropriate default route.
 
-**Các container trên cùng bridge** có thể giao tiếp theo policy mạng/daemon, nhưng **khả năng phân giải tên tự động bằng tên container** trên default bridge không giống user-defined bridge. Những cơ chế legacy như links có hạn chế và không nên được dùng thay quản lý service discovery hiện đại.
+**Containers on the same bridge** can communicate per network/daemon policy, yet **automatic container-name resolution** on the default bridge does not behave like user-defined bridges. Legacy mechanisms like `--link` have drawbacks and should not replace modern service discovery.
 
 ~~~text
 Docker host
   |
-  +-- bridge mặc định
+  +-- default bridge
         |
         +-- container-A: 172.x.y.a
         +-- container-B: 172.x.y.b
 
 Container-A ↔ Container-B:
-  Có khả năng giao tiếp bằng IP trên cùng bridge theo cấu hình/policy.
-  Tên container không tự có cùng DNS discovery như user-defined bridge.
+  Can communicate by IP on the same bridge per config/policy.
+  Container names do not automatically get user-defined-bridge DNS discovery.
 ~~~
 
-### 3.2. User-defined bridge khác gì?
+### 3.2. How Is a User-Defined Bridge Different?
 
-Tạo mạng bridge dành riêng cho một ứng dụng:
+Create a bridge dedicated to one application:
 
 ~~~bash
-# Chỉ chạy trong lab đã được phê duyệt.
+# Run only in an approved lab.
 docker network create --driver bridge demo_app
 
-# Kiểm tra sau khi tạo; không làm trên production ngoài change process.
+# Inspect after creation; never run ad hoc on production outside change control.
 docker network inspect demo_app
 ~~~
 
-**User-defined bridge** có các lợi ích thường gặp:
+**User-defined bridges** commonly provide:
 
-- **Service/container-name resolution** thông qua Docker embedded DNS theo ngữ cảnh network.
-- Tách workload sang **nhiều bridge networks** có membership được kiểm soát.
-- Cho phép gắn/tách container vào network theo cơ chế Docker khi được hỗ trợ.
-- Có thể cấu hình IPAM/subnet, gateway hoặc các driver options trong phạm vi hỗ trợ.
-- Không cần publish port ra host để **hai container trên cùng user-defined bridge** giao tiếp.
+- **Service/container-name resolution** via Docker embedded DNS scoped to the network.
+- Separation of workloads into **multiple bridge networks** with controlled membership.
+- Dynamic attach/detach of containers to networks where supported.
+- Custom IPAM/subnet, gateway, and driver options within supported bounds.
+- No need to publish host ports for **two containers on the same user-defined bridge** to communicate.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
     P["reverse-proxy"] -->|app_net| A["api"]
     A -->|data_net| D["database"]
-    P -. "Không cùng data_net" .- D
-    P -. "ports public/host chỉ khi được phép" .-> H["Host ingress"]
+    P -. "Not on data_net" .- D
+    P -. "public/host ports only when allowed" .-> H["Host ingress"]
 ~~~
 
-**Sơ đồ mạng hai nhánh không tự chứng minh reverse-proxy không thể tiếp cận database bằng mọi cách:** proxy có thể gửi request tới API để API tác động DB; API có thể làm application-layer proxy; host có thể có tuyến/đặc quyền; và workload có thể được nối thêm network khác. Đây là **tách connectivity**, không thay quyền truy cập ứng dụng.
+**A two-branch network diagram does not prove `reverse-proxy` can never affect `database`:** the proxy can send requests to API that query the DB; API could act as an application-layer proxy; the host has routes/privileges; and workloads could be attached to another network. This is **connectivity separation**, not a substitute for application access control.
 
-### 3.3. Hành vi khi các container cùng bridge
+### 3.3. Behavior When Containers Share a Bridge
 
-Một sai lầm là nghĩ chỉ những container có **ports: hoặc EXPOSE** mới nghe được từ container khác. Trong Docker bridge thông thường, **một process lắng nghe trên địa chỉ phù hợp bên trong container** có thể reachable từ các container **cùng network** mà không cần publish host port; firewall và các hạn chế riêng vẫn có thể thay đổi điều đó.
+A common mistake is believing only containers with **`ports:` or `EXPOSE`** accept traffic from other containers. In standard Docker bridge networking, **a process listening on an appropriate address inside the container** is reachable by containers on the **same network** without publishing a host port; firewalls or custom restrictions can still alter this.
 
 ~~~text
 Container DB:
@@ -147,101 +147,101 @@ Container DB:
   No host -p or ports declared
 
 Container APP on same bridge:
-  Có thể kết nối DB:5432 theo network reachability/policy.
+  Can connect to DB:5432 per network reachability/policy.
 
-Client ngoài Docker host:
-  Không vì thế được cấp host published port 5432.
+Client outside Docker host:
+  Does NOT receive a host published port 5432 from this alone.
 ~~~
 
-**Không publish port** giảm exposure từ bên ngoài host trong mô hình thường gặp, nhưng **không tạo firewall per-port giữa các container chung bridge**.
+**Omitting port publishing** reduces external exposure from outside the host in common setups, but **does not create a per-port firewall between containers sharing a bridge**.
 
-### 3.4. Giới hạn của tách bridge
+### 3.4. Limits of Bridge Separation
 
-Hai user-defined bridge networks khác nhau thường được Docker quản lý theo mô hình cô lập tương ứng; container chỉ gắn với một mạng không mặc định thông nhau với container chỉ gắn mạng kia. Tuy nhiên:
+Two distinct user-defined bridge networks are normally isolated by Docker; containers attached solely to one cannot talk directly to containers attached solely to the other by default. However:
 
-- Một container **multi-homed** tham gia cả hai mạng có thể truy cập dịch vụ ở cả hai mạng.
-- Host có quyền network và Docker daemon có thể có khả năng kết nối/định tuyến vượt ranh giới namespace.
-- Docker **published ports** hoặc cơ chế proxy/service ingress có thể mở đường giữa các vùng qua endpoint công khai.
-- Những workload có **NET_ADMIN, privileged, Docker socket hoặc host networking** có thể làm thay đổi giả định threat model.
-- Cấu hình daemon, inter-container communication và Docker firewall backend có thể thay đổi behavior.
+- A **multi-homed** container attached to both networks can reach services on both.
+- A privileged host network actor or the Docker daemon can route or connect across namespace boundaries.
+- Docker **published ports** or proxy/service ingress can expose paths between zones via host endpoints.
+- Workloads with **`NET_ADMIN`, `privileged`, the Docker socket, or host networking** invalidate standard threat-model assumptions.
+- Daemon settings, inter-container communication flags, and the Docker firewall backend affect behavior.
 
-Vì vậy, user-defined bridge là một cơ chế **tách mạng hữu ích**, không được coi ngang với VPC có network firewall độc lập hoặc một mandatory access control cho từng ứng dụng.
+Therefore, user-defined bridges are a **useful segmentation layer**, not equivalent to a VPC with independent network firewalls or per-application mandatory access control.
 
-## 4. Host network mode: giảm cô lập, mở rộng bề mặt host
+## 4. Host Network Mode: Reduced Isolation, Expanded Host Surface
 
-Chế độ **--network host** làm container sử dụng **host network namespace** trên môi trường hỗ trợ. Container không còn có namespace riêng cho interfaces, routing table và socket bindings theo mô hình bridge mặc định.
+**`--network host`** attaches the container to the **host network namespace** on supported platforms. The container no longer receives its own namespace for interfaces, routing tables, or socket bindings as in default bridge mode.
 
 ~~~mermaid
 flowchart LR
-    H["Host IP stack / TCP-UDP ports"] --> P["Process host"]
-    H --> C["Process trong container host network"]
-    C -. "Không có container bridge/veth riêng" .-> H
-    P -. "Cạnh tranh port / cùng network namespace" .-> C
+    H["Host IP stack / TCP-UDP ports"] --> P["Host process"]
+    H --> C["Process in host-network container"]
+    C -. "No separate container bridge/veth" .-> H
+    P -. "Port contention / shared network namespace" .-> C
 ~~~
 
-### 4.1. Hệ quả bảo mật
+### 4.1. Security Consequences
 
-1. **Mất ranh giới network namespace riêng**: container nhìn network interfaces/routes/socket context theo cùng namespace với host; mức thao tác thực tế còn phụ thuộc Linux capabilities, quyền người dùng và host controls.
-2. **Port collision:** hai process không thể cùng bind một địa chỉ/protocol/port nếu không có cơ chế chia sẻ socket thích hợp.
-3. **Loopback scope thay đổi:** localhost trong container **host mode** là loopback của host network namespace, không còn loopback container độc lập.
-4. **Port publication semantics khác:** tùy Docker/OS, **-p/--publish bị bỏ qua** hoặc không có ý nghĩa như bridge vì không có lớp DNAT mapping riêng.
-5. **Host service exposure:** process trong container có thể truy cập những dịch vụ host đang lắng nghe theo địa chỉ và policy, kể cả các dịch vụ vốn giả định chỉ host-local.
-6. **Quan sát và quy kết:** log IP/port có thể khó phân biệt traffic của workload với host nếu thiếu process/cgroup/identity telemetry.
+1. **Loss of separate network namespace boundary:** the container sees host interfaces, routes, and socket contexts directly; exact capabilities to alter them still depend on Linux capabilities, user privileges, and host controls.
+2. **Port collisions:** two processes cannot bind the exact same address/protocol/port without explicit socket-sharing options.
+3. **Changed loopback scope:** `localhost` inside a **host-mode** container is the host network namespace's loopback, not an isolated container loopback.
+4. **Different port-publishing semantics:** depending on Docker/OS, **`-p`/`--publish` flags are ignored** or lose bridge meaning because no separate DNAT mapping layer exists.
+5. **Host service exposure:** container processes can reach host services bound to applicable addresses—including services assumed to be host-local only.
+6. **Observability and attribution:** IP/port logs struggle to distinguish workload traffic from host traffic without process/cgroup/identity telemetry.
 
-Không nên tuyên bố mọi container host mode **mặc nhiên có quyền đổi firewall hoặc sniff mọi packet**; các thao tác đó phụ thuộc capabilities/privileges, hệ điều hành và cơ chế bảo vệ khác. Nhưng **mất cô lập mạng** là thay đổi trust boundary đáng kể.
+Do not claim every host-mode container **automatically gains rights to edit firewalls or sniff all packets**; those depend on capabilities, privileges, OS, and other controls. Still, **losing network isolation** is a major trust-boundary shift.
 
-### 4.2. Khi nào có thể phù hợp?
+### 4.2. When Might It Be Appropriate?
 
-Một số **host-level monitoring agents, performance-sensitive services hoặc workload cần tiếp cận network stack đặc thù** có thể chọn host mode. Trước khi dùng, hãy hỏi:
+Certain **host-level monitoring agents, performance-sensitive services, or workloads needing direct access to specialized host networking stacks** may choose host mode. Before approving it, ask:
 
-- Có thể thay bằng **user-defined bridge + published ports hẹp** không?
-- Agent có thật sự cần **host network namespace** hay chỉ cần một socket/metrics endpoint được ủy quyền?
-- Container process chạy dưới **user không đặc quyền**, đã bỏ capabilities không cần thiết và có seccomp/AppArmor/SELinux phù hợp chưa?
-- Host firewall và cloud security group có kiểm soát **port thực sự bind** không?
-- Có các host services chỉ bind **127.0.0.1** với kỳ vọng không bị container khác gọi tới không?
-- Những môi trường **Docker Desktop/rootless** đang dùng có hỗ trợ host networking theo ngữ nghĩa được mong đợi không?
+- Can it use a **user-defined bridge + narrow published ports** instead?
+- Does the agent genuinely require the **host network namespace**, or only an authorized socket/metrics endpoint?
+- Does the container process run as a **non-root user**, drop unneeded capabilities, and apply seccomp/AppArmor/SELinux?
+- Do host firewalls and cloud security groups control **actual bound ports**?
+- Are there host services bound to **`127.0.0.1`** expecting not to be reachable by containers?
+- Do **Docker Desktop/rootless** environments in use support host networking with the expected semantics?
 
-**Docker Desktop host networking có khả năng và giới hạn khác Linux Engine**, phụ thuộc nền tảng/phiên bản/tùy chọn. Không chuyển một lệnh host mode từ Linux server sang macOS/Windows rồi giả định nhìn được mọi interface host hoặc L2 như Linux native.
+**Docker Desktop host networking has different capabilities and limits than Linux Engine**, depending on platform/version/settings. Never copy a host-mode command from a Linux server to macOS/Windows assuming it sees all host interfaces or L2 identically to native Linux.
 
-### 4.3. Không dùng host mode để sửa lỗi DNS tùy tiện
+### 4.3. Never Use Host Mode to Work Around DNS Errors
 
-Nếu container bridge không resolve được tên API, nguyên nhân có thể là **DNS configuration, proxy, resolver, firewall hoặc default route**. Chuyển sang host mode để “chạy được” có thể che lỗi và mở thêm quyền mạng. Hãy chẩn đoán DNS và đường đi trước khi đổi trust boundary.
+If a bridge container fails to resolve an API name, the cause may be **DNS config, proxies, resolvers, firewalls, or default routes**. Switching to host mode to "make it work" hides the bug and expands network privileges. Diagnose DNS and paths before changing trust boundaries.
 
-## 5. None network mode: cắt đường IP thông thường
+## 5. `none` Network Mode: Cutting Normal IP Paths
 
-**--network none** tạo container không được cấu hình kết nối vào một Docker network thông thường. Trong môi trường Docker Linux, namespace vẫn có **loopback interface**, nhưng không có đường veth/bridge/host route mặc định như mode bridge.
+**`--network none`** creates a container without configuring connectivity to any standard Docker network. On Docker Linux, the namespace still retains a **loopback interface**, with no default veth/bridge/host routes as in bridge mode.
 
 ~~~text
 docker run --rm --network none alpine:3.20 ip addr
 
-Kỳ vọng khái niệm:
-  - Có loopback (lo) trong namespace.
-  - Không có network interface/route đi tới bridge hoặc Internet thông thường.
+Conceptual expectation:
+  - Loopback (lo) exists inside the namespace.
+  - No normal network interface/route to a bridge or the Internet.
 ~~~
 
-Lệnh trên chỉ là ví dụ cho **lab**, cần image đã được phê duyệt và công cụ ip trên image. Không phải mọi image tối giản đều có tiện ích ip.
+This command is a **lab example** requiring an approved image containing the `ip` utility. Not every minimal image includes `ip`.
 
-### 5.1. Trường hợp sử dụng
+### 5.1. Use Cases
 
-- Batch job xử lý dữ liệu có sẵn trong container/volume và **không cần network**.
-- Công cụ parse/convert dữ liệu không tin cậy mà yêu cầu giảm kênh giao tiếp.
-- Test cô lập network stack hoặc chương trình cần xác minh behavior offline.
+- Batch jobs processing data already present inside containers/volumes that **need no network**.
+- Parsers/converters handling untrusted files where eliminating communication channels is desired.
+- Testing network-stack isolation or verifying offline program behavior.
 
-### 5.2. Giới hạn của none
+### 5.2. Limitations of `none`
 
-**None không tương đương air gap hoàn chỉnh** nếu workload vẫn có:
+**`none` is not an air gap** if the workload still holds:
 
-- **Bind-mounted host directories**, có thể ghi kết quả vào file được process khác đọc hoặc đồng bộ.
-- **Unix domain sockets** được mount từ host, ví dụ Docker socket hoặc service socket có quyền mạnh.
-- **Privileged/device access**, kernel interfaces hoặc khả năng tạo/thay network namespace nếu được trao quyền quá rộng.
-- **Logging/output channels**, job orchestration và artifact upload do host/control plane thực hiện.
-- Cơ chế network được thêm sau đó bởi actor có quyền, nếu lifecycle/daemon cho phép.
+- **Bind-mounted host directories**, allowing data writes readable or synced by other processes.
+- **Host-mounted Unix domain sockets**, such as the Docker socket or privileged service sockets.
+- **Privileged/device access**, kernel interfaces, or permissions to create/switch network namespaces.
+- **Logging/output channels**, job orchestration, and artifact uploads executed by the host/control plane.
+- Network attachments added later by an authorized actor if the lifecycle/daemon allows.
 
-Để cô lập mạnh hơn, kết hợp **read-only filesystem, rootless/non-root UID, capability dropping, seccomp/LSM, không mount Docker socket, ít volumes, secret minimization** và kiểm soát đường xuất kết quả.
+For stronger isolation, pair with **read-only filesystems, rootless/non-root UIDs, capability dropping, seccomp/LSMs, no Docker socket mounts, minimal volumes, secret minimization**, and controlled output channels.
 
-## 6. Container network namespace sharing: network=container:...
+## 6. Container Network Namespace Sharing: `--network container:<target>`
 
-Chế độ **--network container:<target>** cho một container dùng **network namespace của một container khác**. Các process có thể thấy cùng IP addresses, interface, routing table và TCP/UDP port namespace theo mô hình Docker/Linux hỗ trợ.
+**`--network container:<target>`** places a container into **another container's network namespace**. Processes share IP addresses, interfaces, routing tables, and the TCP/UDP port namespace as supported by Docker/Linux.
 
 ~~~mermaid
 flowchart LR
@@ -252,84 +252,84 @@ flowchart LR
     S --> L
 ~~~
 
-Đây là dạng hữu ích cho **sidecar proxy, diagnostics agent hoặc thành phần cùng lifecycle**, nhưng:
+This pattern is useful for **sidecar proxies, diagnostic agents, or lifecycle-coupled components**, but:
 
-- **localhost không còn private giữa app và sidecar**. Service chỉ bind 127.0.0.1 của namespace chung có thể được peer cùng namespace gọi nếu policy ứng dụng cho phép.
-- **Port bind collision** có thể xảy ra giữa app và sidecar trên cùng namespace.
-- Không thể luôn gán **port mappings, DNS, MAC/IP/network flags riêng** cho container tham gia namespace; tùy Docker có các hạn chế cụ thể.
-- Nếu một sidecar không được tin cậy bị chiếm, nó có thể truy cập những dịch vụ của app reachable trong namespace chung theo quyền process.
-- Lifecycle/chuyển trạng thái namespace phải được quản lý; target container kết thúc có thể ảnh hưởng kỳ vọng mạng/diagnostics.
+- **`localhost` is no longer private between app and sidecar.** Services bound solely to `127.0.0.1` in the shared namespace can be called by the peer if app policy permits.
+- **Port bind collisions** can occur between app and sidecar in the shared namespace.
+- The joining container typically cannot set **independent port mappings, DNS, MAC/IP, or network flags**; Docker enforces specific restrictions.
+- If an untrusted sidecar is compromised, it can reach the app's local services in the shared namespace within process permissions.
+- Namespace lifecycle transitions must be managed; terminating the target container impacts networking and diagnostics.
 
-**Chia sẻ namespace không đồng nghĩa chia sẻ filesystem, PID namespace hoặc user namespace** trừ khi có cấu hình khác. Dù vậy, **độ tin cậy giữa sidecar và app cần cao**, đặc biệt nếu sidecar được trao credential hoặc quyền điều khiển traffic.
+**Sharing a network namespace does not share filesystems, PID namespaces, or user namespaces** unless separately configured. Even so, **trust between sidecar and app must be high**, especially when the sidecar holds credentials or intercepts traffic.
 
-## 7. Macvlan: đưa container trực tiếp ra broadcast domain L2
+## 7. Macvlan: Placing Containers Directly on an L2 Broadcast Domain
 
-**macvlan** cung cấp cách gắn container vào mạng vật lý/ảo ở tầng 2 theo thiết kế, thường giúp container có **địa chỉ MAC riêng** và IP trên cùng LAN/VLAN của parent interface.
+**`macvlan`** attaches containers directly to a physical/virtual Layer 2 network by design, typically giving each container **its own MAC address** and an IP on the parent interface's LAN/VLAN.
 
 ~~~mermaid
 flowchart LR
     SW["Physical/virtual switch + VLAN"] --> H["Docker host parent NIC"]
     H --> M["macvlan network"]
-    M --> C1["Container A: MAC/IP riêng trên LAN"]
-    M --> C2["Container B: MAC/IP riêng trên LAN"]
+    M --> C1["Container A: dedicated MAC/IP on LAN"]
+    M --> C2["Container B: dedicated MAC/IP on LAN"]
     SW --> X["LAN peers / network firewall"]
 ~~~
 
-### 7.1. Điểm khác biệt với bridge NAT
+### 7.1. Differences from Bridge NAT
 
-- Container có thể **xuất hiện như một thiết bị mạng riêng** đối với các LAN peers, tùy switch và virtualization.
-- Luồng thường **không dùng cơ chế host port publishing/NAT giống bridge**, vì container tham gia LAN với IP riêng.
-- **Firewall/NAT rules dành cho Docker bridge chưa chắc kiểm soát traffic macvlan** theo cùng cách.
-- Network security phải được áp ở **switch/VLAN, router/firewall, container host/endpoint** và chính sách workload.
-- Có thể cần cấu hình **promiscuous mode/MAC learning/port security** phù hợp; không phải cloud/vSwitch nào cũng cho phép.
+- Containers can **appear as distinct network devices** to LAN peers, depending on switch and virtualization settings.
+- Flows generally **do not use bridge-style host port publishing/NAT**, since containers join the LAN with their own IPs.
+- **Firewall/NAT rules written for Docker bridges may not govern macvlan traffic** the same way.
+- Network security must be enforced at **switches/VLANs, routers/firewalls, container hosts/endpoints**, and workload policies.
+- **Promiscuous mode, MAC learning, and port-security** adjustments may be required; not all cloud providers or vSwitches allow multiple MACs.
 
-### 7.2. Host-to-macvlan limitation
+### 7.2. Host-to-Macvlan Limitation
 
-Một đặc điểm Linux macvlan phổ biến: **host parent interface không tự giao tiếp trực tiếp với các macvlan endpoints theo đường vật lý đơn giản**. Người triển khai có thể cần **một macvlan subinterface trên host và route phù hợp** hoặc thiết kế khác nếu host phải quản trị container. Cách giải quyết phụ thuộc mode/macvlan/parent interface.
+A well-known Linux macvlan property: **the host parent interface cannot communicate directly with macvlan child endpoints over the simple physical link**. Operators may need a **host macvlan subinterface with appropriate routing** or another design if the host must manage the containers. Solutions depend on macvlan mode and parent interface setup.
 
-Đừng suy luận rằng container có IP trong LAN thì host và mọi workload trên host mặc nhiên ping hoặc truy cập được IP đó.
+Never assume that because a container has a LAN IP, the host and host workloads can automatically ping or reach that IP.
 
-### 7.3. Rủi ro bảo mật
+### 7.3. Security Risks
 
-1. **Vượt giả định private bridge:** endpoint trở thành tài sản mạng LAN; các hosts ngoài Docker có thể thấy hoặc truy cập nó tùy ACL.
-2. **MAC/VLAN exposure:** có thể ảnh hưởng switch port-security, MAC count và policy L2.
-3. **Thiếu NAT boundary:** dịch vụ lắng nghe trên IP macvlan có thể reachable trực tiếp, không cần **docker -p**.
-4. **Khó tương thích trên public cloud/VM:** hypervisor hoặc provider có thể hạn chế nhiều MAC trên một virtual NIC.
-5. **Giám sát lệch:** IDS chỉ đặt trên Docker bridge không nhất thiết thấy luồng macvlan.
+1. **Bypasses private-bridge assumptions:** endpoints become direct LAN assets; non-Docker hosts can discover or reach them per VLAN ACLs.
+2. **MAC/VLAN exposure:** can violate switch port-security, MAC table limits, and L2 policies.
+3. **No NAT boundary:** services listening on macvlan IPs may be directly reachable without **`docker -p`**.
+4. **Cloud/VM incompatibility:** hypervisors or cloud providers often block multiple MACs on one virtual NIC.
+5. **Monitoring blind spots:** an IDS placed only on a Docker bridge will not see macvlan flows.
 
-### 7.4. Khi nào chọn?
+### 7.4. When to Choose It
 
-Thích hợp trong **lab thiết bị mạng, ứng dụng legacy cần hiện như host L2, một số dịch vụ discovery/broadcast** khi các giới hạn driver và quyền mạng đã được hiểu rõ. Không nên dùng macvlan chỉ vì muốn tránh cấu hình reverse proxy hoặc DNS.
+Suitable for **network appliance labs, legacy apps requiring native L2 LAN presence, and certain broadcast/discovery services** once driver constraints and network rights are clear. Never use macvlan merely to avoid configuring a reverse proxy or DNS.
 
-## 8. Ipvlan: tách IP theo mô hình L2/L3
+## 8. Ipvlan: Separating IPs Under L2/L3 Models
 
-**ipvlan** cho phép các containers sử dụng địa chỉ IP theo mô hình chung với parent interface, với **L2 mode** hoặc **L3 mode** tùy thiết kế.
+**`ipvlan`** lets containers share the parent interface's characteristics while receiving distinct IP addresses under **L2 mode** or **L3 mode**.
 
-| Chế độ | Mô hình khái niệm | Điểm cần quản trị |
+| Mode | Conceptual Model | Administrative Considerations |
 | --- | --- | --- |
-| **IPvlan L2** | Các container IP cùng phân đoạn L2 theo cách driver điều phối, thường chia sẻ MAC của parent theo mô hình Linux | IPAM, switch/ARP/ND, VLAN và reachability |
-| **IPvlan L3** | Container subnets được định tuyến qua parent/host; giảm phụ thuộc broadcast theo thiết kế | Routes ở mạng upstream, return path, router/firewall policies |
+| **IPvlan L2** | Container IPs share the L2 segment per driver orchestration, typically sharing the parent MAC under Linux semantics | IPAM, switch/ARP/ND, VLANs, and reachability |
+| **IPvlan L3** | Container subnets are routed through the parent/host, reducing broadcast dependency by design | Upstream router routes, return paths, router/firewall policies |
 
-**Ipvlan L3 không tự động làm mạng upstream biết route đến container prefix**. Nếu không có route quay về hoặc next hop hợp lệ, traffic một chiều có thể bị drop dù container có IP/route đúng.
+**IPvlan L3 does not automatically advertise routes to container prefixes upstream.** Without a valid return route or next hop, asymmetric one-way traffic drops even when container IPs and routes look right.
 
-### 8.1. Rủi ro cần kiểm tra
+### 8.1. Risks to Check
 
-- **Overlapping IP ranges** với host/LAN/VPN hoặc VPC gây route ambiguity.
-- **Firewall host/bridge không nằm trên path** như sơ đồ thiết kế ban đầu.
-- **IP address ownership, L2 isolation và neighbor discovery** khác bridge/macvlan.
-- Phải kiểm tra **host–container reachability**, không dựa trên kỳ vọng bridge mode.
-- Cần hiểu giới hạn **Docker Engine Linux, host kernel, vSwitch và provider** trước khi triển khai.
-- Chuyển driver **không bảo vệ ứng dụng** khỏi authentication bypass hoặc lộ secrets.
+- **Overlapping IP ranges** with host/LAN/VPNs or VPCs causing routing ambiguity.
+- **Host/bridge firewalls not sitting on the packet path** as originally diagrammed.
+- **IP address ownership, L2 isolation, and neighbor discovery** differing from bridge/macvlan.
+- Verify **host–container reachability** rather than relying on bridge expectations.
+- Understand constraints of **Linux Docker Engine, host kernel, vSwitch, and cloud provider** before deployment.
+- Switching drivers **never protects applications** against authentication bypass or secret leaks.
 
-### 8.2. Macvlan và ipvlan: chọn theo hạ tầng thật
+### 8.2. Macvlan vs Ipvlan: Choose Based on Real Infrastructure
 
-Macvlan thường được nhắc tới khi **cần MAC độc lập** của container trên LAN; ipvlan có thể hữu ích khi **mạng upstream không chấp nhận nhiều MAC** hoặc khi cần routing L3 theo thiết kế. Nhưng hiệu quả/bảo mật phụ thuộc **switch topology, cloud policies, IPAM, ACL, Linux kernel và ứng dụng**.
+Macvlan is often selected when **an independent container MAC** is required on a LAN; ipvlan helps when **upstream networks forbid multiple MACs** or when L3 routing fits the topology. Actual security and viability depend on **switch topology, cloud policies, IPAM, ACLs, Linux kernel, and application behavior**.
 
-Trước khi quyết định, thử **khả năng triển khai thật trên switch/vSwitch**, đánh giá ARP/ND, upstream routes và firewall visibility. Không coi một câu lệnh thành công trong laptop Docker Desktop là bằng chứng driver sẽ hoạt động trên cluster production.
+Before committing, test **real deployment on your switch/vSwitch**, inspecting ARP/ND, upstream routes, and firewall visibility. Never treat a successful command on a Docker Desktop laptop as proof a driver works in a production cluster.
 
-## 9. Overlay networking: liên lạc giữa nhiều Docker hosts
+## 9. Overlay Networking: Connecting Multiple Docker Hosts
 
-**Overlay network** trong hệ sinh thái Docker thường được dùng với **Swarm mode** để kết nối container/services trên nhiều nodes qua một underlay IP network, dựa trên cơ chế encapsulation và điều phối endpoint.
+An **overlay network** in the Docker ecosystem is commonly paired with **Swarm mode** to connect containers/services across multiple nodes over an underlay IP network using encapsulation and endpoint orchestration.
 
 ~~~mermaid
 flowchart LR
@@ -348,125 +348,125 @@ flowchart LR
     N2 -. "Host/underlay ACL" .-> F
 ~~~
 
-### 9.1. Overlay không tự bảo đảm mã hóa
+### 9.1. Overlays Do Not Automatically Encrypt
 
-Encapsulation là cơ chế đưa packet của overlay qua mạng vật lý, **không tự đồng nghĩa data confidentiality/integrity**. Trong môi trường Docker Swarm phù hợp, overlay network có thể hỗ trợ **mã hóa dữ liệu overlay bằng option driver thích hợp**, nhưng:
+Encapsulation transports overlay packets across a physical network; **it does not guarantee data confidentiality or integrity**. In compatible Docker Swarm environments, overlay networks support **data-plane encryption via an appropriate driver option**, yet:
 
-- Cần **chủ động bật, xác minh và kiểm thử** cơ chế mã hóa được dùng.
-- Xem compatibility/performance/OS limitations; đừng giả định Linux/Windows nodes hỗ trợ đồng nhất.
-- **Control-plane bảo mật của cluster** và **data-plane overlay encryption** là những phạm vi khác nhau.
-- Service-to-service **mTLS ở tầng ứng dụng** vẫn có thể cần cho định danh và quyền truy cập.
-- Underlay firewall vẫn phải giới hạn **node-to-node control/data ports** theo topology triển khai.
+- You must **explicitly enable, verify, and test** the encryption option.
+- Check compatibility, performance, and OS constraints; never assume uniform support across Linux and Windows nodes.
+- **Cluster control-plane security** and **data-plane overlay encryption** are distinct scopes.
+- Application-layer **service-to-service mTLS** may still be required for identity and access control.
+- Underlay firewalls must still restrict **node-to-node control/data ports** per deployment topology.
 
-Không đưa cluster overlay lên mạng không đáng tin chỉ vì thấy chữ “overlay”.
+Never run a cluster overlay over an untrusted network merely because you see the word "overlay."
 
-### 9.2. Swarm ingress routing mesh không phải overlay service isolation
+### 9.2. Swarm Ingress Routing Mesh Is Not Overlay Service Isolation
 
-Trong Docker Swarm, **published service ports** có thể dùng **routing mesh/ingress** tùy publish mode. Điều đó có thể khiến port được tiếp nhận ở nhiều nodes và chuyển đến task phù hợp, **không chỉ node đang chạy ứng dụng**.
+In Docker Swarm, **published service ports** can use the **routing mesh/ingress** depending on publish mode. That accepts the port across multiple cluster nodes and routes it to an eligible task—**not solely the node running the container**.
 
-Khi review phải tách:
+When reviewing, separate:
 
-- **Overlay network membership:** task/service nào có thể nói chuyện bên trong.
-- **Published service port:** những node/IP nào lắng nghe ingress và được client ngoài cluster kết nối.
-- **Host firewall/security group:** node nào chấp nhận traffic từ Internet hoặc subnet khác.
-- **Service authentication:** ai được phép gọi API sau khi kết nối.
+- **Overlay network membership:** which tasks/services may talk internally.
+- **Published service ports:** which nodes/IPs listen for ingress and accept external connections.
+- **Host firewalls/security groups:** which nodes accept traffic from the Internet or other subnets.
+- **Service authentication:** who is authorized to invoke APIs once connected.
 
-Chỉ xem IP của task đang chạy có thể bỏ sót **các node khác đang mở cổng ingress**.
+Checking only the IP of the node running a task can miss **other cluster nodes exposing the ingress port**.
 
-### 9.3. Overlay và phân đoạn multi-tenant
+### 9.3. Overlays and Multi-Tenant Segmentation
 
-Một overlay network chung cho nhiều nhóm ứng dụng có thể tạo **east–west reachability** rộng. Nên:
+A single overlay shared across multiple application groups creates broad **east–west reachability**. You should:
 
-1. Tách network membership theo trust boundaries và nhu cầu ứng dụng.
-2. Có **identity/mTLS** cho service-to-service và authorization theo role.
-3. Hạn chế quyền **join/attach network**, deploy services và publish ports.
-4. Theo dõi **overlay endpoint inventory, service discovery, inter-node flows và node membership**.
-5. Đánh giá **MTU/encapsulation overhead, packet fragmentation, latency và failover**.
+1. Separate network membership by trust boundaries and application need.
+2. Enforce **service-to-service identity/mTLS** and role-based authorization.
+3. Restrict permissions to **join/attach networks**, deploy services, and publish ports.
+4. Monitor **overlay endpoint inventories, service discovery, inter-node flows, and node membership**.
+5. Evaluate **MTU/encapsulation overhead, packet fragmentation, latency, and failover**.
 
-Overlay là công cụ kết nối đa node; nó **không tự mang đầy đủ policy engine như Kubernetes NetworkPolicy**. Các nền tảng orchestration dùng network policy riêng không được trộn lẫn semantics vào Docker Swarm nếu không có implementation tương ứng.
+An overlay is a multi-host connectivity mechanism; **it does not include a built-in policy engine like Kubernetes NetworkPolicy**. Do not conflate Kubernetes policy semantics with Docker Swarm unless an equivalent policy implementation exists.
 
-## 10. Port publishing, EXPOSE, bind address và bề mặt Internet
+## 10. Port Publishing, `EXPOSE`, Bind Addresses, and Internet Exposure
 
-**Dockerfile EXPOSE** thường là **metadata/documentation** cho cổng mà ứng dụng dự kiến sử dụng; nó **không tự publish cổng của container lên Docker host hoặc Internet**.
+**Dockerfile `EXPOSE`** is **metadata/documentation** indicating ports an application expects to use; it **does not automatically publish container ports to the Docker host or Internet**.
 
-Trong Docker bridge networking:
+In Docker bridge networking:
 
 ~~~bash
-# Minh họa lab: host port 8080 chuyển vào container port 80.
+# Lab example: host port 8080 forwards to container port 80.
 docker run --rm --name web-lab \
   --network demo_app \
   --publish 8080:80 \
   nginx:stable-alpine
 ~~~
 
-Nếu không chỉ định host bind IP, Docker có thể publish cổng trên **nhiều/all host interfaces**, bao gồm IPv4/IPv6 tùy môi trường và daemon settings. Cần kiểm tra **cổng thực tế đang bind**, không suy rằng nó chỉ mở ở localhost.
+When host bind IP is omitted, Docker may publish the port across **multiple or all host interfaces**, including IPv4/IPv6 depending on environment and daemon settings. Always inspect **actual bound listening ports**, never assuming `localhost`-only exposure.
 
-### 10.1. Ví dụ các dạng publish
+### 10.1. Examples of Publish Forms
 
-| Ví dụ | Ý nghĩa thường gặp | Kiểm tra bảo mật |
+| Example | Typical Meaning | Security Checks |
 | --- | --- | --- |
-| **-p 8080:80** | Host port 8080 đến container port 80, trên host bind addresses mặc định | Có thể exposed rộng; kiểm tra host IP, IPv4/IPv6 và firewall |
-| **-p 127.0.0.1:8080:80** | Ràng buộc host-side publish tới IPv4 loopback theo cấu hình | Dùng cho local agent/reverse proxy, kiểm thử remote reachability và phiên bản Docker |
-| **-p 10.1.2.3:8080:80** | Publish tại địa chỉ host cụ thể | IP có tồn tại, SG/firewall có chặn ngoài phạm vi không? |
-| **-p 8443:443** | Host port 8443 trỏ tới TLS service trong container | TLS identity/cert chain, trusted reverse proxy và auth |
-| **--publish-all hoặc -P** | Publish các exposed ports vào host ports được cấp phát theo Docker semantics | Có thể mở ngoài ý muốn nhiều service; cần inventory port |
-| **Không có -p** | Không thiết lập host port mapping do tham số này | Vẫn có giao tiếp trên cùng Docker network hoặc đường route khác |
+| **`-p 8080:80`** | Host port 8080 to container port 80 on default host bind addresses | Can expose broadly; check host IP, IPv4/IPv6, and firewall |
+| **`-p 127.0.0.1:8080:80`** | Constrains host-side publish to IPv4 loopback per config | For local agents/reverse proxies; test remote reachability and Docker version |
+| **`-p 10.1.2.3:8080:80`** | Publishes on a specific host IP | Does the IP exist? Does SG/firewall block out-of-scope sources? |
+| **`-p 8443:443`** | Host port 8443 points to TLS service in container | Verify TLS identity/cert chain, trusted reverse proxy, and auth |
+| **`--publish-all` or `-P`** | Publishes all exposed ports to dynamically allocated host ports per Docker semantics | Can inadvertently expose multiple services; inventory ports |
+| **No `-p`** | No host port mapping created by this parameter | Communication on same Docker network or other routes may still exist |
 
-**Cẩn trọng phiên bản:** Một số phiên bản Docker Engine cũ từng có trường hợp localhost-bound published port có thể được máy trong cùng L2 segment tiếp cận trong điều kiện nhất định; không được coi **127.0.0.1 bind** là biện pháp bảo vệ duy nhất khi chưa kiểm tra trên đúng host/version. Host firewall và network boundary vẫn cần thiết.
+**Version caution:** Certain older Docker Engine versions had cases where localhost-bound published ports could be reached from hosts on the same L2 segment under specific conditions; never treat **`127.0.0.1` binding** as your sole protection without testing on your target host and version. Host firewalls and network boundaries remain necessary.
 
-### 10.2. Lắng nghe 127.0.0.1 bên trong container khác host 127.0.0.1
+### 10.2. Listening on `127.0.0.1` Inside the Container Differs from Host `127.0.0.1`
 
-Trong **bridge mode**, khi ứng dụng chỉ bind **127.0.0.1** trong container network namespace, nó thường **không lắng nghe trên địa chỉ container interface** mà Docker port mapping hoặc container khác muốn tới. Đó có thể là nguyên nhân khiến publish không hoạt động.
+In **bridge mode**, if an app binds only **`127.0.0.1`** inside its container network namespace, it does **not listen on the container interface address** targeted by Docker port mappings or peer containers. That often causes publishing to fail.
 
-Ngược lại, ứng dụng bind **0.0.0.0** trong container có thể được các peers cùng network gọi. Nhưng **0.0.0.0 ở container không tự tạo host published port** khi không có -p, và **0.0.0.0** là địa chỉ bind/khái niệm wildcard, không phải một địa chỉ nguồn/đích để dùng như server IP cụ thể.
+Conversely, binding **`0.0.0.0`** inside a container allows same-network peers to reach it. Yet **`0.0.0.0` inside a container does not create a host published port** without `-p`, and **`0.0.0.0`** is a wildcard bind concept rather than a specific server IP to connect to.
 
-### 10.3. Published port có thể đi vòng suy đoán host firewall
+### 10.3. Published Ports Can Bypass Naive Host Firewall Assumptions
 
-Docker có thể quản lý NAT/filtering rules trong **iptables/nftables** hoặc cơ chế tương ứng. Trên một số cấu hình Linux, traffic published ports được xử lý qua chuỗi Docker trước những quy tắc host firewall tưởng sẽ chặn, khiến công cụ quản trị như **UFW** không có hiệu quả như người vận hành suy đoán.
+Docker manages NAT and filtering rules in **`iptables`/`nftables`** or equivalent backends. On some Linux configurations, published-port traffic passes through Docker chains ahead of host firewall rules operators expect to block it, causing tools like **UFW** to behave differently than assumed.
 
-Biện pháp:
+Mitigations:
 
-- Kiểm tra **firewall backend và ruleset thực tế** của Docker Engine/host.
-- Áp chính sách ở **cloud security group, upstream firewall hoặc host filtering đúng hook**.
-- Không xóa tùy tiện các Docker-managed rules vì có thể mất networking hoặc làm lộ đường khác.
-- Với backend iptables tương thích, vị trí **DOCKER-USER** có thể hữu ích để đặt rules trước forwarding cho bridge; **không mặc định chain này có cùng ngữ nghĩa trên mọi phiên bản hoặc nftables backend**.
-- Nếu dùng pre-DNAT IP/port cho policy, nhớ rằng rules nhìn thấy **địa chỉ/port có thể đã bị DNAT**; muốn match original destination có thể cần cơ chế conntrack/phù hợp với firewall.
-- Kiểm tra bằng **external reachability test có quyền**, không chỉ xem firewall config text.
+- Inspect the **active firewall backend and live ruleset** on the Docker Engine host.
+- Enforce rules in **cloud security groups, upstream firewalls, or the proper host filtering hook**.
+- Never delete Docker-managed rules arbitrarily, as doing so can break networking or expose alternate paths.
+- On compatible iptables backends, **`DOCKER-USER`** is useful for filtering before bridge forwarding; **never assume this chain works identically across all versions or nftables backends**.
+- When writing pre-DNAT IP/port rules, remember downstream chains may see **already-DNATed addresses/ports**; matching the original destination may require conntrack/firewall-specific features.
+- Validate via **authorized external reachability tests**, not just reading firewall text configs.
 
-## 11. DNS, service discovery và rủi ro nhầm danh tính
+## 11. DNS, Service Discovery, and Identity Confusion Risks
 
-### 11.1. Docker embedded DNS
+### 11.1. Docker Embedded DNS
 
-Trên **user-defined Docker networks** theo cấu hình hỗ trợ, Docker cung cấp **service/container name resolution** và thường hiển thị resolver nội bộ qua địa chỉ như **127.0.0.11** trong góc nhìn container. Resolver này có thể forward những truy vấn không thuộc Docker network tới DNS upstream theo policy của Engine.
+On supported **user-defined Docker networks**, Docker provides **service/container-name resolution**, typically exposing an internal resolver at **`127.0.0.11`** from the container's perspective. This resolver forwards non-Docker queries to upstream DNS per Engine policy.
 
 ~~~text
 Network: app_net
 
-proxy  ---> resolves "api" ---> container/service IP hiện tại
-api    ---> resolves "db"  ---> database endpoint cùng network được tham gia
+proxy  ---> resolves "api" ---> current container/service IP
+api    ---> resolves "db"  ---> database endpoint on joined network
 
-Không publish host port chỉ để gọi api bằng service name.
+Do not publish a host port merely to call api by service name.
 ~~~
 
-**Tên DNS không phải bằng chứng authentication.** Nếu workload có thể tự tham gia mạng và đăng ký alias trùng/ngữ nghĩa gây nhầm, hoặc DNS bị đổi, client có thể kết nối sai endpoint. Cần TLS/mTLS, service authorization, hạn chế network membership và kiểm soát container orchestration.
+**A DNS name is not proof of authentication.** If a workload can join the network and register a colliding or misleading alias, or if DNS is altered, clients can connect to the wrong endpoint. Require TLS/mTLS, service authorization, restricted network membership, and orchestration controls.
 
-### 11.2. Default bridge và user-defined bridge
+### 11.2. Default Bridge vs User-Defined Bridge
 
-Không giả định default bridge tự phân giải tên container giống user-defined bridge. Nếu một ứng dụng chạy được trên Compose nhưng không resolve tên khi chạy bằng lệnh Docker tùy ý, hãy kiểm tra **network membership, aliases, resolver và DNS policy**, thay vì đưa container sang host mode.
+Do not expect the default bridge to resolve container names like a user-defined bridge. If an app resolves names in Compose but fails when launched with ad hoc `docker run` commands, inspect **network membership, aliases, resolvers, and DNS policies** instead of switching the container to host mode.
 
-### 11.3. DNS security vẫn cần ở các tầng khác
+### 11.3. DNS Security Remains Necessary at Other Layers
 
-- **DNS queries** có thể đi qua Docker resolver hoặc DNS upstream; phải xem route/egress policy.
-- **DoH/DoT** có thể đi theo đường ứng dụng, không được coi Docker DNS là điểm quan sát duy nhất.
-- Response DNS có thể trả **IPv6 AAAA** khiến client chọn đường mà firewall IPv4 chưa bao phủ.
-- Khi nhiều user-defined networks có **aliases giống nhau**, cần xác minh resolution context và kết quả trên đúng container.
-- Đối với database/identity endpoints, nên sử dụng **TLS hostname/identity verification**, không tin mỗi IP trả từ DNS.
+- **DNS queries** flow through the Docker resolver or upstream DNS; inspect routing and egress policies.
+- **DoH/DoT** may travel directly from the app; do not treat Docker DNS as the sole visibility point.
+- DNS answers may include **IPv6 `AAAA`** records causing clients to choose paths uncovered by IPv4-only firewalls.
+- When multiple user-defined networks share **identical aliases**, verify resolution context and results inside the exact container.
+- For database/identity endpoints, enforce **TLS hostname/identity verification** instead of trusting raw IPs returned by DNS.
 
-## 12. IPv4, IPv6, NAT và đường đi thực của container
+## 12. IPv4, IPv6, NAT, and Actual Container Paths
 
-### 12.1. Bridge IPv4 và NAT
+### 12.1. Bridge IPv4 and NAT
 
-Trong cấu hình Docker bridge Linux phổ biến, container có private IPv4 và có thể sử dụng Docker-managed routing/NAT để kết nối ra ngoài khi network/daemon/host firewall cho phép.
+In common Linux Docker bridge setups, containers receive private IPv4 addresses and can use Docker-managed routing/NAT for outbound connectivity when network, daemon, and host firewalls allow.
 
 ~~~text
 Container APP 172.x.0.5:54000
@@ -478,67 +478,67 @@ Host Docker bridge -> source NAT / routing -> external service
       v
 Internet / internal networks
 
-Return traffic cần khớp trạng thái flow/NAT và host policy.
+Return traffic must match flow/NAT state and host policy.
 ~~~
 
-**NAT không phải access control**. Một container có thể gửi yêu cầu tới địa chỉ không mong muốn nếu default egress không được hạn chế. Firewall outbound, DNS policy, service identity và workload-level authorization vẫn cần thiết.
+**NAT is not access control.** A container can reach undesirable destinations unless default egress is restricted. Outbound firewalls, DNS policies, service identities, and workload-level authorization are still required.
 
-### 12.2. IPv6 cần đánh giá độc lập
+### 12.2. IPv6 Requires Independent Evaluation
 
-Docker có hỗ trợ nhiều cấu hình IPv6 tùy daemon/network, nhưng không thể lấy một rule IPv4 để kết luận traffic IPv6 đã được kiểm soát. Khi bật dual-stack:
+Docker supports various IPv6 setups depending on daemon/network configuration, and an IPv4 rule never implies IPv6 is controlled. When dual-stack is enabled:
 
-- Xác minh **IPv6 address allocation và route** trong namespace.
-- Kiểm tra **IPv6 inbound/outbound firewall**, NAT hoặc chế độ routing đúng thực tế.
-- Xác nhận cổng publish có **IPv6 host listener/exposure** không.
-- Kiểm tra DNS AAAA và application preference/happy eyeballs.
-- Đánh giá security policy cho **neighbor discovery, router advertisement và traffic tới mạng ngoài** theo phạm vi có hỗ trợ.
+- Verify **IPv6 address allocation and routes** inside the namespace.
+- Check **IPv6 inbound/outbound firewalls**, NAT, or active routing modes.
+- Confirm whether published ports expose **IPv6 host listeners**.
+- Check DNS `AAAA` records and client address selection/Happy Eyeballs behavior.
+- Review security policies for **neighbor discovery, router advertisements, and external traffic** within supported scopes.
 
-**Container không publish IPv4 port** vẫn có thể có đường IPv6 riêng trong cấu hình định tuyến phù hợp; không được suy từ một lệnh Docker hiển thị IPv4 mà bỏ IPv6.
+**A container without a published IPv4 port** can still have an independent IPv6 path in routed configurations; never rely on IPv4-only Docker inspection output and ignore IPv6.
 
-### 12.3. Không có Internet không có nghĩa không có mạng
+### 12.3. No Internet Does Not Mean No Network
 
-Một **internal bridge network** có thể được cấu hình hạn chế kết nối ngoài; container trên mạng đó vẫn có thể liên lạc nội bộ theo policy và có thể truy cập một số dịch vụ host/network tùy cấu hình triển khai. Nếu container được nối thêm **mạng thứ hai có egress**, nó có thể có đường ra ngoài qua mạng đó.
+An **internal bridge network** can be configured to restrict external connectivity; containers on it can still communicate internally per policy and potentially reach certain host/network services depending on deployment settings. If a container also attaches to a **second network with egress**, it can exit via that network.
 
-**internal: true không phải ranh giới chống exfiltration tuyệt đối**. Cần xét multi-homing, host mounts, mounted sockets, application proxying và quyền quản trị Docker.
+**`internal: true` is not an absolute anti-exfiltration boundary.** Review multi-homing, host mounts, mounted sockets, application proxying, and Docker administrative privileges.
 
-## 13. Rootful, rootless và Docker Desktop: cùng cú pháp chưa chắc cùng đường đi
+## 13. Rootful, Rootless, and Docker Desktop: Same Syntax, Different Paths
 
-### 13.1. Docker Engine rootful trên Linux
+### 13.1. Rootful Docker Engine on Linux
 
-Docker daemon rootful có quyền rất mạnh với host network, namespaces và firewall rules. Người có quyền sử dụng **Docker socket/API** có thể tạo container với mount, privileges hoặc network mode mới; trên mô hình phổ biến, quyền điều khiển Docker daemon gần với **quyền quản trị host**.
+A rootful Docker daemon holds very high privileges over host networking, namespaces, and firewall rules. Anyone permitted to use the **Docker socket/API** can launch containers with arbitrary mounts, privileges, or network modes; in common setups, controlling the Docker daemon approaches **host administrative control**.
 
-Do đó:
+Therefore:
 
-- Không mount **/var/run/docker.sock** vào ứng dụng không được tin.
-- Không cho application user không cần thiết quyền chạy Docker admin commands.
-- Dùng **RBAC, approval, CI credentials giới hạn và kiểm toán Docker API** ở nơi có thể.
-- Cân nhắc **rootless mode, user namespaces, capabilities/LSM** như các lớp giảm rủi ro, nhưng hiểu giới hạn còn lại.
+- Never mount **`/var/run/docker.sock`** into untrusted applications.
+- Never grant unnecessary application users rights to run Docker admin commands.
+- Enforce **RBAC, approvals, scoped CI credentials, and Docker API auditing** wherever feasible.
+- Consider **rootless mode, user namespaces, capabilities/LSMs** as risk-reduction layers while understanding remaining limits.
 
 ### 13.2. Rootless Docker
 
-**Rootless Docker** chạy daemon/containers trong cơ chế user namespaces, giảm quyền hệ thống cần cho nhiều thao tác. Tuy nhiên, network stack có thể dựa vào **user-mode networking** (ví dụ một số triển khai dùng slirp4netns hoặc pasta), khiến behavior về **host ports, source IP, network performance, ping, low ports và host reachability** khác rootful Linux.
+**Rootless Docker** runs the daemon and containers inside user namespaces, lowering host privileges needed for many tasks. However, the network stack often relies on **user-mode networking** (such as `slirp4netns` or `pasta`), making behavior for **host ports, source IPs, network performance, ping, low ports, and host reachability** differ from rootful Linux.
 
-**Rootless không có nghĩa mọi chức năng network driver hoạt động y hệt rootful**. Cần test mode/driver trên đúng phiên bản và host policy, không dựa vào output từ môi trường khác.
+**Rootless does not mean every network driver works identically to rootful.** Test modes and drivers on your exact version and host policy rather than copying assumptions from another setup.
 
-### 13.3. Docker Desktop trên Windows/macOS
+### 13.3. Docker Desktop on Windows/macOS
 
-Docker Desktop thường chạy Linux containers trong **VM/lớp ảo hóa**, nên:
+Docker Desktop typically runs Linux containers inside a **VM/virtualization layer**, meaning:
 
-- Bridge interfaces có thể nằm **bên trong VM**, không xuất hiện như Linux bridge trực tiếp trên host OS.
-- **Host-to-container access và port forwarding** có cơ chế trung gian.
-- Host network mode có thể yêu cầu version/tùy chọn riêng và không giống Linux native trong mọi lớp giao thức.
-- **macvlan/ipvlan** thường không trực tiếp nối được tới NIC vật lý host giống Linux Engine theo mô hình đơn giản.
-- Kết quả traceroute, firewall rules và inbound exposure phải được kiểm tra trên **host OS + VM/Engine + upstream network**.
+- Bridge interfaces reside **inside the VM**, not directly as Linux bridges on the host OS.
+- **Host-to-container access and port forwarding** pass through an intermediary layer.
+- Host network mode requires specific versions/options and differs from native Linux across protocol layers.
+- **`macvlan`/`ipvlan`** generally cannot attach directly to the host's physical NIC like native Linux Engine.
+- Traceroutes, firewall rules, and inbound exposure must be inspected across **host OS + VM/Engine + upstream network**.
 
-Một quy trình bảo mật nên ghi rõ **Docker Engine version, OS, rootless/rootful, Desktop/VM architecture** và network backend. Không kết luận production tương đương chỉ dựa trên việc cùng chạy Compose YAML ở laptop.
+A security review should document **Docker Engine version, OS, rootless/rootful status, Desktop/VM architecture**, and network backend. Never assume production equivalence just because Compose YAML runs on a laptop.
 
-## 14. Segmentation và kiểm soát quyền: network membership mới là điểm bắt đầu
+## 14. Segmentation and Access Control: Network Membership Is Only the Start
 
-Docker networks giúp tách các tập endpoint, nhưng **Docker bridge network không mặc định là zero trust**. Hai containers cùng mạng có thể có khả năng truy cập nhiều listener của nhau.
+Docker networks separate endpoint groups, yet **a Docker bridge network is not zero trust by default**. Two containers on the same network can reach many of each other's listeners.
 
-### 14.1. Thiết kế theo luồng nghiệp vụ
+### 14.1. Designing Around Business Flows
 
-Giả sử kiến trúc ba tầng:
+Consider a three-tier architecture:
 
 ~~~text
 External client -> Reverse proxy -> API -> Database
@@ -555,81 +555,81 @@ Denied by design:
   unrelated service -> db
 ~~~
 
-Các luồng **denied** cần được thực thi bằng **network membership, host/cloud firewall, application authentication/authorization và egress policy** thích hợp. Việc proxy không cùng data network giảm direct reachability, nhưng không ngăn nó sử dụng API để gây tác động DB nếu API có lỗ hổng.
+**Denied** flows must be enforced through **network membership, host/cloud firewalls, application authentication/authorization, and egress policies**. Keeping the proxy off the data network cuts direct reachability, yet does not stop it from exploiting a vulnerable API to impact the DB.
 
-### 14.2. Phân biệt reachability và authorization
+### 14.2. Distinguishing Reachability from Authorization
 
-| Khả năng | Ý nghĩa | Ví dụ |
+| Capability | Meaning | Example |
 | --- | --- | --- |
-| **Same-network membership** | Hai containers có thể có IP route tới nhau | API và DB cùng data network |
-| **TCP reachability** | Có thể tạo connection tới cổng listener theo policy | API kết nối TCP 5432 |
-| **Authenticated session** | Endpoint nhận được danh tính hợp lệ | PostgreSQL xác thực user của API |
-| **Authorized operation** | Identity được phép thực hiện hành động | API user chỉ được đọc bảng cần thiết |
-| **Observed successful access** | Có evidence application đã thực hiện | DB audit ghi một truy vấn thành công |
+| **Same-network membership** | Two containers have an IP route to each other | API and DB share `data` network |
+| **TCP reachability** | Can open a connection to the listening port per policy | API connects to TCP/5432 |
+| **Authenticated session** | Endpoint validates a legitimate identity | PostgreSQL authenticates API's DB user |
+| **Authorized operation** | Identity is allowed to perform the specific action | API user may read only designated tables |
+| **Observed successful access** | Evidence confirms the application executed the action | DB audit records a successful query |
 
-**Một container có thể ping được DB không chứng minh được phép đọc DB**; ngược lại, **không ping được** không tự chứng minh cổng TCP đã bị chặn, vì ICMP có policy riêng.
+**Being able to ping a DB does not prove permission to read the DB**; conversely, **ping failing** does not prove the TCP port is blocked, because ICMP often has separate rules.
 
-### 14.3. Multi-homed container và đường vòng
+### 14.3. Multi-Homed Containers and Bypass Paths
 
-Một container gắn cả **front_net** và **data_net** có quyền kết nối tới cả hai, và có thể trở thành điểm **application proxy/forwarding** hoặc kênh exfil nếu bị chiếm quyền. Hạn chế:
+A container attached to both **`front_net`** and **`data_net`** can reach both, and can become an **application proxy/forwarding** pivot or exfiltration channel if compromised. Mitigations:
 
-- Không gắn **proxy/sidecar** vào data network nếu không có nghiệp vụ rõ.
-- Dùng **application credentials** tách theo service, hạn chế quyền DB.
-- Không cấp **NET_ADMIN, privileged hoặc Docker socket** cho mọi container.
-- Giới hạn outbound bằng host/cloud firewall hoặc policy engine phù hợp với mô hình Docker.
-- Theo dõi sự kiện **network connect/disconnect** và thay đổi Compose/service topology.
+- Never attach **proxies/sidecars** to the data network without clear business need.
+- Use per-service **application credentials** with least-privilege DB permissions.
+- Never grant **`NET_ADMIN`, `privileged`, or the Docker socket** to arbitrary containers.
+- Constrain outbound traffic with host/cloud firewalls or a policy engine compatible with your Docker model.
+- Monitor **`network connect`/`disconnect`** events and Compose/service topology changes.
 
-**Network driver không thay cho một policy engine egress per-container bắt buộc**. Với yêu cầu chặn chặt, phải lựa chọn và kiểm thử công nghệ thực thi tại đúng host/overlay/cluster, thay vì dựa vào tên network.
+**A network driver is not a replacement for mandatory per-container egress policy enforcement.** Where strict blocking is required, select and test enforcement technology at the appropriate host, overlay, or cluster layer rather than trusting network names.
 
-## 15. Docker Compose: phân chia network theo ba tầng
+## 15. Docker Compose: Three-Tier Network Partitioning
 
-### 15.1. Ví dụ kiến trúc
+### 15.1. Architecture Example
 
-Một stack minh họa gồm reverse proxy, API và database:
+An illustrative stack with reverse proxy, API, and database:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / test client"] -->|Host published port| P["proxy"]
+    U["Users / test client"] -->|Host published port| P["proxy"]
     subgraph APPNET["app_net (internal bridge)"]
         P --> A["api"]
     end
     subgraph DATANET["data_net (internal bridge)"]
         A --> D["db"]
     end
-    P -. "Không tham gia data_net" .- D
-    D -. "Không publish host port" .- H["Docker host ingress"]
+    P -. "Not on data_net" .- D
+    D -. "No host published port" .- H["Docker host ingress"]
 ~~~
 
-### 15.2. Compose YAML có chú giải về phạm vi
+### 15.2. Annotated Compose YAML on Scope
 
 ~~~yaml
-# compose.yaml — ví dụ học tập, KHÔNG phải stack production chạy ngay.
-# Thay placeholder images và cấu hình ứng dụng/TLS trước khi triển khai.
+# compose.yaml — educational example, NOT a production-ready stack.
+# Replace placeholder images and add real app/TLS config before deploying.
 services:
   proxy:
     image: nginx:stable-alpine
     ports:
-      - "127.0.0.1:8080:80"  # Chỉ local-facing theo cấu hình này.
+      - "127.0.0.1:8080:80"  # Local-facing only under this config.
     networks:
       - edge_net
       - app_net
-    # Thực tế cần cấu hình upstream api và TLS/WAF ở điểm ingress phù hợp.
+    # Production requires explicit api upstream config and TLS/WAF at ingress.
 
   api:
     image: registry.example.invalid/team/api:1.0
     expose:
-      - "8080"                # Metadata, không phải firewall rule.
+      - "8080"                # Metadata, not a firewall rule.
     networks:
       - app_net
       - data_net
-    # Không publish API trực tiếp lên Docker host.
+    # Do not publish API directly on the Docker host.
 
   db:
     image: registry.example.invalid/team/db:1.0
     networks:
       - data_net
-    # Không đặt database password cố định trong file này.
-    # Thiết lập secrets, volumes, health checks và DB auth thực tế riêng.
+    # Never hardcode database passwords in this file.
+    # Provision secrets, volumes, health checks, and real DB auth separately.
 
 networks:
   edge_net:
@@ -644,27 +644,27 @@ networks:
     internal: true
 ~~~
 
-**Cấu hình có placeholder** và chưa có database credentials, volume, healthcheck hay cấu hình NGINX upstream: nó là bài toán **đọc network membership**, không phải tệp triển khai đầy đủ.
+**The configuration uses placeholders** and omits database credentials, volumes, health checks, and NGINX upstream routing: it is an exercise in **reading network membership**, not a complete deployment file.
 
-### 15.3. Phân tích điểm được và chưa được bảo vệ
+### 15.3. Analyzing Protected vs Unprotected Aspects
 
-| Kiểm soát | Mục tiêu trong ví dụ | Giới hạn còn lại |
+| Control | Intended Goal in Example | Remaining Limitations |
 | --- | --- | --- |
-| **proxy: edge_net + app_net** | Có đường nhận request và gọi API | Proxy multi-homed có thể là pivot nếu bị chiếm |
-| **api: app_net + data_net** | API nói chuyện với proxy và DB | API có thể truy cập mọi listener hợp lệ trong data_net |
-| **db: data_net** | Không join edge_net/app_net; không có published host port | Docker host, người có quyền daemon hoặc các đường khác vẫn cần xét |
-| **internal: true** | Hạn chế kết nối ngoài với các bridge được đánh dấu internal | Không thay application auth, không ngăn egress thông qua một thành viên multi-homed có chức năng proxy |
-| **127.0.0.1 host bind** | Thu hẹp ingress ví dụ về phía host | Cần xác minh Docker version, host firewall và remote reachability |
-| **Không dùng host mode/privileged** | Giữ network namespace riêng cho dịch vụ | Vẫn phải hạn chế daemon socket, capabilities, mounts và IAM |
+| **`proxy: edge_net + app_net`** | Receives requests and calls API | Multi-homed proxy can pivot if compromised |
+| **`api: app_net + data_net`** | API talks to proxy and DB | API can reach any valid listener on `data_net` |
+| **`db: data_net`** | Excluded from `edge_net`/`app_net`; no host publish | Docker host, daemon-privileged actors, or other paths still matter |
+| **`internal: true`** | Restricts external connectivity on bridges marked internal | Does not replace app auth or block egress via a multi-homed proxying member |
+| **`127.0.0.1` host bind** | Narrows example ingress on the host | Verify Docker version, host firewall, and remote reachability |
+| **No host mode/`privileged`** | Preserves separate network namespaces | Must still restrict daemon socket, capabilities, mounts, and IAM |
 
-**Network membership chỉ giảm các đường kết nối trực tiếp.** Một client có thể gửi yêu cầu hợp lệ tới proxy rồi API bị khai thác để làm thay đổi DB; bài toán đó cần **authentication, authorization, input validation, WAF/API controls, mTLS và DB least privilege**.
+**Network membership only reduces direct connection paths.** A client can still send legitimate requests to the proxy to exploit the API and alter the DB; defending against that requires **authentication, authorization, input validation, WAF/API controls, mTLS, and DB least privilege**.
 
-### 15.4. Compose network_mode cần dùng đúng
+### 15.4. Using Compose `network_mode` Properly
 
-Trong Compose, **network_mode** dùng cho những kiểu như **host**, **none** hoặc chia sẻ namespace với service khác tùy khả năng/nền tảng.
+In Compose, **`network_mode`** selects modes like **`host`**, **`none`**, or sharing another service's namespace where supported by the platform.
 
 ~~~yaml
-# Các đoạn minh họa ĐỘC LẬP, không ghép nguyên xi vào Compose ở trên.
+# INDEPENDENT snippets; do not paste verbatim into the Compose file above.
 services:
   diagnostic:
     image: alpine:3.20
@@ -675,23 +675,23 @@ services:
     network_mode: "service:api"
 ~~~
 
-**Không đồng thời đặt network_mode và networks trên cùng một service** nếu đó là tổ hợp không hợp lệ theo Compose. Với network_mode: host, các cấu hình host-port mapping theo kiểu bridge **không nên được sử dụng**; hành vi validation/ignore tùy Docker/Compose. Với network_mode chia sẻ service, phải hiểu rằng **127.0.0.1 và port namespace được dùng chung**, không còn là hai endpoint mạng tách biệt.
+**Do not specify both `network_mode` and `networks` on the same service** where Compose forbids the combination. With `network_mode: host`, bridge-style host port mappings **should not be used**; validation/ignore behavior varies by Docker/Compose version. With service-shared `network_mode`, remember that **`127.0.0.1` and the port namespace are shared**, no longer isolated endpoints.
 
-### 15.5. Khi nào nên dùng một mạng hoặc nhiều mạng?
+### 15.5. When to Use One Network vs Multiple Networks
 
-- Dùng **một user-defined bridge riêng** cho một nhóm microservices có độ tin cậy và quyền tương tự nếu overhead đơn giản được ưu tiên.
-- Tách **frontend, application, data, management** khi nhiều thành phần không cần giao tiếp trực tiếp.
-- Tránh tạo **một network lớn dùng chung mọi stack** chỉ để DNS resolution thuận tiện.
-- Không tạo quá nhiều mạng mà không có owner, kiểm thử và khả năng quan sát: phức tạp sai cấu hình có thể lớn hơn lợi ích.
-- Nếu yêu cầu **policy theo identity/port/egress** không được đáp ứng bằng Docker networks, bổ sung **host/network firewall, service proxy, policy-capable platform hoặc orchestration** tương ứng.
+- Use **one dedicated user-defined bridge** for a group of microservices sharing similar trust and privileges when operational simplicity is preferred.
+- Split **frontend, application, data, and management** whenever components do not need direct communication.
+- Avoid creating **one giant network shared across all stacks** just for DNS convenience.
+- Do not proliferate dozens of networks without owners, tests, or observability: misconfiguration complexity can outweigh benefits.
+- When requirements call for **per-identity/port/egress policies** beyond Docker networks, add **host/network firewalls, service proxies, policy-capable platforms, or orchestration**.
 
-## 16. Firewall, ingress và egress trên Linux Docker host
+## 16. Firewalls, Ingress, and Egress on a Linux Docker Host
 
-### 16.1. Ba điểm thực thi nên phân biệt
+### 16.1. Three Enforcement Points to Distinguish
 
 ~~~mermaid
 flowchart TD
-    E["Client từ bên ngoài"] --> N["Cloud SG / upstream firewall"]
+    E["External client"] --> N["Cloud SG / upstream firewall"]
     N --> H["Docker host listener / DNAT / packet filtering"]
     H --> C["Container network interface"]
     C --> A["Application listener + authorization"]
@@ -700,87 +700,87 @@ flowchart TD
     F --> D["External DNS/API/database"]
 ~~~
 
-- **Cloud SG / upstream ACL:** hữu ích để giới hạn trước khi traffic tới host; phải ghi đúng source CIDR, port, IPv4/IPv6 và network path.
-- **Docker host firewall:** chịu ảnh hưởng Docker-managed rules, NAT/forwarding, iptables/nftables backend, daemon config và network driver.
-- **Application/service policy:** giới hạn chức năng kể cả khi connection đã tới được cổng.
+- **Cloud SG / upstream ACL:** filters traffic before it reaches the host; verify source CIDRs, ports, IPv4/IPv6, and network paths.
+- **Docker host firewall:** shaped by Docker-managed rules, NAT/forwarding, iptables/nftables backend, daemon config, and network drivers.
+- **Application/service policy:** restricts operations even after a connection reaches the listening port.
 
-Một policy “cloud SG chỉ cho Internet tới TCP 443” không tự bảo vệ traffic giữa các containers trên host bridge. Ngược lại, chỉ đặt rule trong container không bảo vệ các host ports ngoài vùng kiểm soát.
+A rule stating "cloud SG allows Internet only to TCP 443" does not protect container-to-container traffic on a host bridge. Conversely, filtering inside a container does not secure unmanaged host ports.
 
-### 16.2. DOCKER-USER và các điều kiện áp dụng
+### 16.2. `DOCKER-USER` and Its Applicability Conditions
 
-Trên Linux Engine sử dụng **iptables backend** phù hợp, chain **DOCKER-USER** là điểm thường dùng để áp filtering cho traffic được Docker chuyển tiếp, trước một số Docker rules trong forward path. Nhưng:
+On Linux Engine using a compatible **iptables backend**, the **`DOCKER-USER`** chain is the standard hook for filtering Docker-forwarded traffic ahead of certain Docker rules in the forward path. However:
 
-1. **Không phải mọi traffic đều qua FORWARD/DOCKER-USER**: host-local, output của host, loopback hoặc host networking có thể theo hook khác.
-2. **DNAT có thể đã xảy ra** khi packet đến điểm filtering; destination hiện tại có thể là container IP/port, khác host published port ban đầu.
-3. Với **nftables backend**, vị trí/khả năng dùng chain tương đương và behavior có thể khác.
-4. Docker daemon có thể cập nhật rules; sửa trực tiếp các chuỗi managed mà không có cơ chế quản trị có thể làm hỏng network hoặc mất quy tắc.
-5. **IPv6** cần ruleset/address family tương ứng; không mặc định iptables IPv4 kiểm soát traffic IPv6.
-6. Host mode và macvlan/ipvlan có thể đòi hỏi **policy ở hook/gateway khác**.
+1. **Not all traffic traverses `FORWARD`/`DOCKER-USER`:** host-local, host-originated output, loopback, or host-networking traffic can hit different hooks.
+2. **DNAT may have already occurred** when packets reach the filter point; current destination may be the container IP/port rather than the original published host port.
+3. With an **nftables backend**, equivalent chain placement and behavior differ.
+4. The Docker daemon updates rules dynamically; editing Docker-managed chains directly without proper integration can break networking or lose rules.
+5. **IPv6** requires its own address-family ruleset; IPv4 iptables rules do not govern IPv6 traffic.
+6. Host mode and `macvlan`/`ipvlan` often require **policies at different hooks or upstream gateways**.
 
-**Đọc đúng ruleset, xác minh đường data plane và dùng cấu hình đã được hỗ trợ** là phương pháp an toàn hơn sao chép một lệnh iptables từ Internet.
+**Inspect the actual ruleset, trace the data-plane path, and use supported configuration hooks** instead of copying arbitrary iptables commands from the Internet.
 
-### 16.3. Container egress cần policy riêng
+### 16.3. Container Egress Needs Its Own Policy
 
-Một workload bị khai thác có thể liên lạc với:
+A compromised workload can reach out to:
 
-- Endpoint Internet thông qua Docker bridge NAT.
-- Các subnet nội bộ reachable từ host/router.
-- Host services hoặc metadata/credential services nếu topology/policy cho phép.
-- DNS servers, HTTP proxies, object storage, database và bên thứ ba.
+- Internet endpoints via Docker bridge NAT.
+- Internal subnets reachable via the host/router.
+- Host services or metadata/credential endpoints if topology/policy permits.
+- DNS servers, HTTP proxies, object storage, databases, and third parties.
 
-Thiết kế egress:
+Egress design:
 
-1. Kiểm kê **đích nghiệp vụ, ports/protocols, DNS/identity** của từng service.
-2. Đặt **default deny hoặc allowlist hợp lý** tại enforcement point có quan sát đúng packet.
-3. Hạn chế access tới **host management, Docker API socket, cloud metadata endpoints** khi không cần.
-4. Có phương án **DNS egress**, proxy authentication, certificate verification và xử lý IPv6.
-5. Kiểm tra **fail-open/fail-closed** của proxy/firewall/agent nếu policy phụ thuộc thành phần ngoài container.
-6. Ghi telemetry và **negative tests** để chứng minh traffic không được phép thực sự bị chặn.
+1. Inventory each service's **business destinations, ports/protocols, and DNS/identities**.
+2. Enforce **default-deny or tight allowlists** at an enforcement point that sees the real packets.
+3. Restrict access to **host management, the Docker API socket, and cloud metadata endpoints** when unneeded.
+4. Plan **DNS egress**, proxy authentication, certificate verification, and IPv6 handling.
+5. Verify **fail-open/fail-closed** behavior of proxies/firewalls/agents when external dependencies fail.
+6. Capture telemetry and run **negative tests** proving unauthorized egress is actually dropped.
 
-Nếu container được nối tới mạng **internal** và một mạng có default egress, không được mô tả nó là “không có Internet” chỉ vì có network internal.
+If a container connects to both an **`internal`** network and a default-egress network, never label it "no Internet access" merely because one network is internal.
 
-## 17. Threat model: chọn network mode sai tạo ra rủi ro nào?
+## 17. Threat Model: Which Risks Arise from Choosing the Wrong Network Mode?
 
-| Threat / sai cấu hình | Mode/driver liên quan | Tác động có thể xảy ra | Control / bằng chứng |
+| Threat / Misconfiguration | Related Mode/Driver | Potential Impact | Control / Evidence |
 | --- | --- | --- | --- |
-| **DB exposed qua published port** | bridge + -p | Ngoài host có thể chạm trực tiếp DB nếu firewall cho phép | Port inventory, host bind IP, SG/firewall, external negative test |
-| **Host localhost service reachable ngoài ý định** | host mode | Workload host-network có thể gọi host-local listeners | Network mode inventory, host services, capability and policy audit |
-| **Lateral movement giữa dịch vụ** | Bridge network chung | Container bị chiếm tiếp cận nhiều service ports trên cùng network | Tách networks, app auth, host/network policy, east–west flow test |
-| **Multi-homed pivot** | Một container nối nhiều networks | API/sidecar làm trung gian ngoài intended boundary | Membership review, least privilege, egress policy |
-| **Misleading localhost isolation** | container:ID/service sharing | Sidecar gọi endpoint app vốn chỉ bind loopback | Shared namespace review, listener inspection, authorization |
-| **False assumption of air gap** | none | Data vẫn đi qua host mounts/socket/artifacts | Mount/API audit, non-network controls, isolation tests |
-| **LAN exposure ngoài ý muốn** | macvlan | Container trở thành node LAN, reachable theo VLAN policy | Switch/VLAN ACL, container IP scan có quyền, network inventory |
-| **Route/return path thiếu** | ipvlan L3/macvlan | Timeout, kết nối một chiều, khó điều tra | Effective routes, upstream ARP/ND, firewall logs |
-| **Overlay traffic bị nghe trộm trên underlay** | overlay nếu encryption không được áp | Mất confidentiality trong các threat models phù hợp | Overlay encryption audit, wire/underlay test, mTLS |
-| **Swarm ingress rộng hơn dự kiến** | overlay + published service | Port exposed qua nhiều nodes | Swarm port publishing inventory, node SG, external tests |
-| **Untrusted container controls Docker** | Mọi mode nếu có Docker API/socket | Có thể tạo privileged/host-network container hoặc thay topology | API RBAC, daemon audit, không mount socket, rootless khi phù hợp |
-| **IPv6 alternate ingress/egress** | bridge/macvlan/host | IPv6 đường ngoài policy IPv4 | IPv6 routes, host/container firewalls, AAAA/dns tests |
-| **Docker firewall drift** | bridge + iptables/nftables | Host firewall không enforce như suy đoán | Ruleset review, post-deploy reachability/flow evidence |
-| **IPAM collision** | custom bridge/macvlan/ipvlan/overlay | Route ambiguity, VPN/CIDR overlap, outage | IPAM inventory, CIDR reviews, negative overlap tests |
-| **Alias/DNS confusion** | user-defined networks | Kết nối sai service hoặc trust name quá mức | Service identity, TLS/mTLS, restrict network joins |
-| **Open metrics/admin port** | host hoặc published bridge port | Lộ debug/admin endpoints | Port scan có quyền, bind addresses, auth, firewall |
-| **Resource exhaustion qua connections** | Mọi mode có network ingress | Sockets/RAM/CPU/conntrack bị cạn | Rate/concurrency/timeouts, queue bounds, host/network monitoring |
-| **Host routing/firewall manipulation** | host network + excessive capabilities | Ảnh hưởng lưu lượng host | Drop NET_ADMIN/privileged, host security baseline, audit |
+| **DB exposed via published port** | `bridge` + `-p` | External callers reach DB directly if firewall permits | Port inventory, host bind IP, SG/firewall, external negative test |
+| **Host `localhost` service reachable unintentionally** | `host` mode | Host-network workload calls host-local listeners | Network mode inventory, host services, capability and policy audit |
+| **Lateral movement across services** | Shared bridge network | Compromised container reaches peer ports on same network | Split networks, app auth, host/network policy, east–west flow tests |
+| **Multi-homed pivot** | Container on multiple networks | API/sidecar bridges across intended trust boundaries | Membership review, least privilege, egress policy |
+| **Misleading `localhost` isolation** | `container:ID`/service sharing | Sidecar calls app endpoint assumed loopback-only | Shared namespace review, listener inspection, authorization |
+| **False air-gap assumption** | `none` | Data still flows via host mounts, sockets, or artifacts | Mount/API audit, non-network controls, isolation tests |
+| **Unintended LAN exposure** | `macvlan` | Container becomes a LAN node reachable per VLAN policy | Switch/VLAN ACLs, authorized container IP scans, network inventory |
+| **Missing route/return path** | `ipvlan` L3/`macvlan` | Timeouts, asymmetric connections, tough troubleshooting | Effective routes, upstream ARP/ND, firewall logs |
+| **Overlay traffic sniffed on underlay** | `overlay` without encryption | Loss of confidentiality under relevant threat models | Overlay encryption audit, wire/underlay check, mTLS |
+| **Swarm ingress wider than expected** | `overlay` + published service | Port exposed across multiple cluster nodes | Swarm port publishing inventory, node SGs, external tests |
+| **Untrusted container controls Docker** | Any mode if Docker API/socket mounted | Can spawn privileged/host-network containers or alter topology | API RBAC, daemon audit, no socket mounts, rootless where suitable |
+| **IPv6 alternate ingress/egress** | `bridge`/`macvlan`/`host` | IPv6 path outside IPv4-only policy | IPv6 routes, host/container firewalls, AAAA/DNS tests |
+| **Docker firewall drift** | `bridge` + iptables/nftables | Host firewall stops enforcing as expected | Ruleset review, post-deploy reachability/flow evidence |
+| **IPAM collision** | Custom bridge/`macvlan`/`ipvlan`/overlay | Route ambiguity, VPN/CIDR overlap, outages | IPAM inventory, CIDR reviews, negative overlap tests |
+| **Alias/DNS confusion** | User-defined networks | Connecting to wrong service or over-trusting names | Service identity, TLS/mTLS, restrict network joins |
+| **Open metrics/admin port** | `host` or published bridge port | Debug/admin endpoints exposed | Authorized port check, bind addresses, auth, firewalls |
+| **Connection resource exhaustion** | Any mode with network ingress | Exhausted sockets/RAM/CPU/conntrack | Rate/concurrency/timeouts, queue bounds, host/network monitoring |
+| **Host routing/firewall tampering** | `host` network + broad capabilities | Alters host traffic handling | Drop `NET_ADMIN`/`privileged`, host security baseline, audit |
 
-### 17.1. Chứng minh mức độ rủi ro bằng từng lớp
+### 17.1. Proving Risk Severity Layer by Layer
 
-Một **port publish** hoặc **network route** có thể tạo khả năng kết nối, nhưng không chứng minh đã có compromise. Cần tách:
+A **published port** or **network route** establishes potential connectivity, not confirmed compromise. Distinguish:
 
-1. **Potential exposure:** Docker host đã bind/publish port hoặc macvlan IP nằm trong LAN.
-2. **Network reachability:** nguồn thử nghiệm thực sự đến được listener theo ACL/firewall hiện hành.
-3. **Authentication/authorization:** ứng dụng cho phép định danh nào sử dụng dịch vụ.
-4. **Observed action:** logs cho thấy một thao tác đã được thực hiện.
+1. **Potential exposure:** Docker host bound/published a port or a macvlan IP sits on the LAN.
+2. **Network reachability:** an authorized test source actually reaches the listener under live ACLs/firewalls.
+3. **Authentication/authorization:** which identities the application permits to use the service.
+4. **Observed action:** logs confirm an operation was executed.
 
-Không kết luận “đã rò dữ liệu DB” chỉ vì thấy TCP 5432 được mở; nhưng cũng **không coi port mở là vô hại** chỉ vì chưa tìm thấy request thành công.
+Never report "DB data leaked" simply from seeing TCP/5432 open; equally, **never treat an open port as harmless** simply because no successful unauthorized query was logged yet.
 
-## 18. Case study 1: Docker database bị công khai do publish port
+## 18. Case Study 1: Docker Database Exposed by Port Publishing
 
-### 18.1. Bối cảnh giả định
+### 18.1. Hypothetical Context
 
-Một nhóm triển khai database để phục vụ API trong cùng host. File Compose cũ có mapping:
+A team deploys a database for an API on the same host. An old Compose file includes:
 
 ~~~yaml
-# VÍ DỤ CẦN ĐÁNH GIÁ LẠI; không phải cấu hình được khuyến nghị.
+# EXAMPLE REQUIRING REMEDIATION; not a recommended configuration.
 services:
   db:
     image: postgres:16
@@ -788,203 +788,203 @@ services:
       - "5432:5432"
 ~~~
 
-Nhóm nghĩ rằng vì database ở **bridge network** và không có DNS public nên Internet không thể truy cập nó. Tuy nhiên, Docker host có **public IP** và upstream firewall đang cho phép cổng 5432 từ vùng mạng quá rộng.
+The team assumed that because the database sits on a **bridge network** with no public DNS record, the Internet cannot reach it. However, the Docker host has a **public IP** and an upstream firewall permits port 5432 from an overly broad CIDR.
 
-### 18.2. Evidence giả định
+### 18.2. Hypothetical Evidence
 
-| Evidence | Quan sát | Có thể kết luận | Chưa thể kết luận |
+| Evidence | Observation | What Can Be Concluded | What Cannot Yet Be Concluded |
 | --- | --- | --- | --- |
-| **E1 – Compose config** | db được publish host port 5432 không chỉ định bind IP | Có ý định mở mapping ở host theo mặc định Docker | Không khẳng định Internet reachability qua mọi firewall |
-| **E2 – docker port / inspect** | Host binding trên địa chỉ rộng | Mapping tồn tại ở Docker level | Không chứng minh ứng dụng đang authenticate |
-| **E3 – Cloud SG** | Inbound TCP 5432 được phép từ CIDR rộng | Có khả năng exposure lớn | Chưa chứng minh kết nối đã đến DB |
-| **E4 – Authorized external test** | Có TCP connection tới host:5432 | Network reachability xác nhận | Không chứng minh truy cập dữ liệu |
-| **E5 – DB auth audit** | Log ghi các lần authenticate failed | Có truy cập tới DB authentication surface | Không khẳng định thành công hoặc exfiltration |
-| **E6 – Firewall/flow logs** | Traffic từ nguồn không thuộc app subnet | Có access attempts không mong muốn | Cần đánh giá nguồn, mức độ và timeline |
+| **E1 – Compose config** | `db` publishes host port 5432 with no bind IP | Intent to open host mapping per Docker default | Does not confirm Internet reachability across all firewalls |
+| **E2 – `docker port` / `inspect`** | Host binding on wildcard address | Mapping exists at Docker level | Does not prove how the app authenticates |
+| **E3 – Cloud SG** | Inbound TCP/5432 allowed from broad CIDR | High potential exposure | Does not prove connections hit the DB |
+| **E4 – Authorized external test** | TCP connection succeeds to `host:5432` | Network reachability confirmed | Does not prove data access |
+| **E5 – DB auth audit** | Logs show failed authentication attempts | DB authentication surface is being probed | Does not prove successful login or exfiltration |
+| **E6 – Firewall/flow logs** | Traffic from outside the app subnet | Unwanted connection attempts occurred | Requires assessing sources, scope, and timeline |
 
-### 18.3. Xử lý đúng
+### 18.3. Proper Remediation
 
-1. **Tạo incident/change record**, inventory DB listener, Docker mapping và nguồn được phép.
-2. **Giới hạn ingress ngay tại upstream firewall/cloud SG** theo policy khẩn cấp phù hợp, đồng thời bảo vệ đường quản trị.
-3. **Bỏ host port mapping của DB** nếu API nằm cùng user-defined network và không cần host exposure.
-4. Tạo **app_net/data_net** hẹp; chỉ những service cần DB được tham gia data network.
-5. Bảo đảm **DB authentication, credential rotation nếu có nghi vấn, TLS khi phù hợp và least privilege**.
-6. Kiểm tra **external negative test** tới host:5432, **internal positive test** API→DB, log firewall và DB.
-7. Rà soát **IPv6 exposure, other Docker hosts, backup instances và drift**.
-8. Nếu phát hiện xác thực thành công trái phép, mở rộng phạm vi điều tra về truy cập dữ liệu theo quy trình IR.
+1. **Open an incident/change record**, inventory the DB listener, Docker mapping, and authorized sources.
+2. **Restrict ingress immediately at the upstream firewall/cloud SG** per emergency policy while preserving admin access.
+3. **Remove the DB's host port mapping** if the API shares a user-defined network and needs no host exposure.
+4. Create narrow **`app_net`/`data_net`** networks; attach only services requiring the DB to `data_net`.
+5. Enforce **DB authentication, credential rotation if suspected, TLS where appropriate, and least privilege**.
+6. Run **external negative tests** against `host:5432`, **internal positive tests** for API→DB, and inspect firewall/DB logs.
+7. Check for **IPv6 exposure, other Docker hosts, backup instances, and drift**.
+8. If successful unauthorized authentication is found, expand investigation into data access per IR procedures.
 
-### 18.4. Bài học
+### 18.4. Lesson
 
-**Bridge mode không tự ngăn ingress từ Internet khi đã publish port ra host.** Phải kết hợp **port inventory, host binding, upstream firewall và app auth**. Một database được gắn **internal network** nhưng có host port mapping không được tự gán nhãn “không reachable từ bên ngoài” mà chưa kiểm tra behavior thực.
+**Bridge mode does not block Internet ingress once a port is published to the host.** Combine **port inventory, host binding, upstream firewalls, and app auth**. Never label a database on an **`internal` network** as "unreachable externally" if it defines a host port mapping without verifying live behavior.
 
-## 19. Case study 2: đổi sang host mode làm lộ admin endpoint
+## 19. Case Study 2: Switching to Host Mode Exposes an Admin Endpoint
 
-### 19.1. Bối cảnh
+### 19.1. Context
 
-Một ứng dụng đang ở **bridge** và chỉ cần public ingress qua reverse proxy. Sau một sự cố performance, đội triển khai chuyển service sang **network_mode: host** mà không rà soát listeners. Ứng dụng có endpoint metrics/admin lắng nghe trên **0.0.0.0:9090**.
+An app normally runs on **`bridge`** with public ingress only through a reverse proxy. Following a performance incident, the deployment team switches the service to **`network_mode: host`** without auditing listeners. The app happens to expose a metrics/admin endpoint on **`0.0.0.0:9090`**.
 
-### 19.2. Sự thay đổi trust boundary
+### 19.2. Trust Boundary Shift
 
 ~~~text
-Trước khi đổi:
-  Container bridge:
-    APP listens 0.0.0.0:9090 bên trong container namespace
-    Không có host published port tương ứng
-    Mức truy cập tùy container networks và host policy
+Before change:
+  Bridge container:
+    APP listens on 0.0.0.0:9090 inside container namespace
+    No matching host published port
+    Access limited by container networks and host policy
 
-Sau khi đổi:
-  Container dùng host network namespace:
-    APP binds trên host network addresses/port theo behavior OS
-    Host firewall / upstream SG quyết định ingress tới 9090
+After change:
+  Container uses host network namespace:
+    APP binds directly on host network addresses/port per OS behavior
+    Host firewall / upstream SG alone governs ingress to 9090
 ~~~
 
-Nếu cloud SG/host firewall vô tình cho phép port 9090 hoặc network nội bộ không tin cậy có đường tới host, endpoint có thể exposed rộng hơn dự kiến.
+If the cloud SG or host firewall inadvertently allows port 9090, or an untrusted internal network routes to the host, the endpoint becomes exposed far wider than intended.
 
-### 19.3. Ứng phó và phòng ngừa
+### 19.3. Response and Prevention
 
-1. Đối chiếu **network mode change, container process listeners, host listening ports và SG/firewall**.
-2. Kiểm tra endpoint metrics/admin có **authentication, bind restriction và sensitive information exposure** không.
-3. Trở lại **user-defined bridge** nếu không có yêu cầu bắt buộc host networking.
-4. Nếu cần host mode, ràng buộc port/bind address phù hợp, lọc ingress/egress và giảm capabilities.
-5. Thực hiện external/internal tests từ các nguồn đã cấp quyền; xác nhận metrics endpoint chỉ reachable từ monitoring zone.
-6. Đặt kiểm soát CI/IaC để **network_mode: host** phải có security approval.
+1. Compare the **network mode change, container process listeners, host listening ports, and SG/firewall rules**.
+2. Check whether the metrics/admin endpoint enforces **authentication, narrow binding, and avoids leaking sensitive info**.
+3. Revert to a **user-defined bridge** unless host networking is strictly required.
+4. If host mode is truly needed, restrict bind addresses/ports, filter ingress/egress, and drop capabilities.
+5. Run authorized external/internal tests confirming the metrics endpoint is reachable only from the monitoring zone.
+6. Add CI/IaC guardrails requiring security approval for **`network_mode: host`**.
 
-**Bài học:** không dùng host mode như một mẹo “tăng hiệu năng” mặc định; trước tiên phải đo bottleneck và đánh giá những dịch vụ **tự động trở thành host listeners**.
+**Lesson:** Never treat host mode as a default "performance trick"; measure bottlenecks first and audit every listener that **automatically binds to the host network**.
 
-## 20. Case study 3: macvlan và overlay gây sai giả định phân đoạn
+## 20. Case Study 3: Macvlan and Overlay Causing Segmentation Assumptions to Fail
 
-### 20.1. Macvlan trên VLAN nội bộ
+### 20.1. Macvlan on an Internal VLAN
 
-Một ứng dụng cũ cần IP riêng trên VLAN vận hành. Team chuyển nó từ bridge sang macvlan, nhưng quên cập nhật sơ đồ firewall: trước đây port được expose qua host và có host filtering, còn hiện tại container có IP LAN riêng.
+A legacy application needs a dedicated IP on the operations VLAN. A team moves it from bridge to macvlan, forgetting to update firewall diagrams: previously the port went through host publishing and host filtering, whereas now the container holds its own LAN IP.
 
-**Kết quả có thể xảy ra:** các máy trên VLAN có đường tới container bằng IP riêng theo switch/router ACL; host firewall rules dành cho Docker bridge không nhất thiết thấy flow như trước.
+**Likely outcome:** hosts on the VLAN can reach the container at its own IP per switch/router ACLs; host firewall rules built for Docker bridges may no longer inspect the flow as before.
 
-Các bước cần kiểm tra:
+Verification steps:
 
-- Parent interface và VLAN ID đúng; switch cho phép topology/MAC learning cần thiết.
-- Container IP/CIDR/gateway không overlap, nằm trong IPAM được phê duyệt.
-- **Network ACL/firewall ở LAN edge** kiểm soát những source được phép.
-- Host ↔ macvlan connectivity được thiết kế nếu cần monitoring/management.
-- Flow/IDS sensor được đặt đúng vị trí, không chỉ trên Docker bridge.
+- Verify parent interface and VLAN ID; ensure switches support the required topology and MAC learning.
+- Ensure container IP/CIDR/gateway do not overlap and belong to approved IPAM.
+- **LAN-edge network ACLs/firewalls** restrict permitted sources.
+- Design host ↔ macvlan connectivity explicitly if monitoring/management requires it.
+- Place flow/IDS sensors appropriately—not solely on the Docker bridge.
 
-**Không kết luận macvlan làm container “có quyền ngang host”.** Đây là thay đổi **network attachment và L2 exposure**, còn quyền OS/filesystem/daemon tùy cấu hình khác.
+**Do not conclude macvlan gives the container "host root privileges."** It changes **network attachment and L2 exposure**, while OS/filesystem/daemon access depend on separate controls.
 
-### 20.2. Overlay Swarm và encrypted data plane
+### 20.2. Swarm Overlay and Data-Plane Encryption
 
-Một Swarm application dùng overlay giữa hai nodes. Nhóm bảo mật tin rằng vì cluster được bảo vệ bằng mutual TLS ở control plane nên **mọi application traffic giữa nodes đều encrypted**.
+A Swarm app runs over an overlay across two nodes. The security team assumes that because the cluster control plane uses mutual TLS, **all inter-node application traffic is encrypted**.
 
-Rủi ro là **trộn hai lớp bảo vệ**. Cần xác minh:
+The risk is **conflating two distinct layers**. Verify:
 
-1. Overlay network có **encryption option** tương thích và đã được bật không?
-2. Những nodes/workloads nào có thể **tham gia overlay** và nhận workload IP?
-3. Underlay firewall chỉ cho phép **những node IP/ports thực sự cần thiết** không?
-4. Có **mTLS ở lớp ứng dụng** nếu cần xác thực end-to-end giữa services?
-5. Swarm ingress có publish ports ở **các nodes ngoài vùng ingress dự kiến** không?
-6. MTU/encapsulation và failover có tạo packet loss hoặc bypass khi lỗi không?
+1. Is the compatible overlay **encryption option** enabled?
+2. Which nodes/workloads may **join the overlay** and receive workload IPs?
+3. Does the underlay firewall allow only **strictly required node IPs/ports**?
+4. Is **application-layer mTLS** enabled if end-to-end service authentication is needed?
+5. Does Swarm ingress publish ports on **nodes outside the intended ingress tier**?
+6. Do MTU/encapsulation or failover introduce packet loss or bypasses?
 
-**Bài học:** overlay là một cơ chế connectivity đa host; phải chứng minh rõ **encryption, membership, ingress exposure và identity**.
+**Lesson:** An overlay provides multi-host connectivity; explicitly prove **encryption, membership, ingress exposure, and identity**.
 
-## 21. Điều tra Docker network: quy trình chẩn đoán không xâm lấn
+## 21. Investigating Docker Networks: Non-Invasive Diagnostic Workflow
 
-### 21.1. Thu trạng thái trước khi đổi cấu hình
+### 21.1. Capture State Before Changing Configuration
 
-Đầu tiên, xác định **Docker host, Engine/rootless/Desktop, container ID/service, thời gian, error và luồng cần kiểm tra**. Với sự cố đang xảy ra, ưu tiên **read-only Docker queries** để tránh vô tình xóa networks hoặc ngắt traffic.
+First record **Docker host, Engine/rootless/Desktop type, container ID/service, timestamp, error, and target flow**. During an active outage, prioritize **read-only Docker queries** to avoid accidentally deleting networks or breaking traffic.
 
 ~~~bash
-# Chỉ chạy trên Docker daemon được phép quản trị.
-# Liệt kê Docker networks: tên, driver và scope.
+# Run only on an authorized Docker daemon.
+# List Docker networks: name, driver, and scope.
 docker network ls
 
-# Xem container nào đang chạy, gồm biểu diễn published ports.
+# List running containers including published port notation.
 docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Ports}}'
 
-# Xem network mode của container.
+# Check a container's network mode.
 docker inspect --format '{{.HostConfig.NetworkMode}}' api-container
 
-# Xem Docker networks mà container đang tham gia.
+# Check Docker networks the container is attached to.
 docker inspect --format '{{json .NetworkSettings.Networks}}' api-container
 
-# Xem host-published ports của container.
+# Check host-published ports for the container.
 docker port api-container
 
-# Xem driver, subnet, gateway và endpoints thuộc network được phép.
+# Inspect driver, subnet, gateway, and endpoints on an authorized network.
 docker network inspect app_net
 ~~~
 
-**Lưu ý dữ liệu nhạy cảm:** output từ inspect có thể chứa IP nội bộ, tên services, labels/metadata. Không xuất toàn bộ **docker inspect** hoặc environment/secret values vào ticket công khai; chỉ lấy các trường cần điều tra.
+**Sensitive data note:** `inspect` outputs may expose internal IPs, service names, and labels/metadata. Never dump full **`docker inspect`** output or environment/secret values into public tickets; extract only relevant fields.
 
-### 21.2. Kiểm tra từ trong container
+### 21.2. Inspecting Inside the Container
 
-Nếu image có công cụ phù hợp:
+If the image includes the necessary tools:
 
 ~~~bash
-# Chỉ kiểm tra đúng container/network và service được sở hữu.
+# Inspect only authorized containers, networks, and services you own.
 docker exec api-container ip address
 docker exec api-container ip route
 docker exec api-container ss -lnt
 docker exec api-container cat /etc/resolv.conf
 
-# Kiểm tra DNS và kết nối ứng dụng tới endpoint được cấp quyền.
-# Công cụ curl/getent có thể không tồn tại trong image tối giản.
+# Test DNS and application connectivity to an authorized endpoint.
+# curl/getent may be absent in minimal images.
 docker exec api-container getent hosts db
 docker exec api-container curl -fsS http://api:8080/health
 ~~~
 
-Khi image không có shell/curl/ip/ss, sử dụng **debug tooling được phê duyệt, telemetry của platform hoặc container kiểm thử trên lab network**; tránh cài thêm công cụ và thêm capabilities vào container production chỉ để kiểm tra.
+When an image lacks a shell, `curl`, `ip`, or `ss`, use **approved debugging tooling, platform telemetry, or a test container on a lab network**; avoid installing tools or adding capabilities to production containers just to inspect.
 
-### 21.3. Điều tra theo loại lỗi
+### 21.3. Troubleshooting by Failure Symptom
 
-| Triệu chứng | Nhóm nguyên nhân có thể | Bằng chứng ưu tiên |
+| Symptom | Likely Cause Category | Priority Evidence |
 | --- | --- | --- |
-| **Container không resolve được tên service** | Không cùng user-defined network, alias sai, DNS upstream, service chưa có endpoint | Network membership, resolver, service/alias |
-| **Resolve đúng nhưng TCP connect fail** | Listener bind loopback, route/ACL, app không chạy, host firewall | Listener, IP/port, flow logs, app health |
-| **Container khác gọi được nhưng host không gọi được** | Không publish port, host route/firewall hoặc driver hạn chế | docker port, host bind, network driver |
-| **Host gọi được nhưng Internet không gọi được** | Bind loopback, SG/ACL, host firewall, NAT/public IP | Host listeners, external test, firewall logs |
-| **Public endpoint reachable ngoài ý muốn** | -p all interfaces, host mode, macvlan LAN, Swarm ingress | Docker port, network mode, host/SG logs |
-| **Container không có Internet** | internal/none, DNS, default route, SNAT/conntrack, rootless setup | Network inspect, route, DNS, egress logs |
-| **Chỉ IPv6 có đường khác IPv4** | Dual-stack config, IPv6 publish/default route | IPv4/IPv6 listeners, routes, firewalls |
-| **macvlan host không ping được container** | Host/macvlan namespace behavior, routing/parent interface | L2/L3 topology, host subinterface, ARP/ND |
-| **ipvlan L3 một chiều** | Upstream return route thiếu hoặc firewall không đúng | Routes cả hai chiều, counters, policy |
-| **Overlay liên node lỗi** | Underlay ACL, node membership, MTU, route, encryption option | Swarm overlay info, node health, inter-node logs |
-| **High latency hoặc packet loss** | MTU mismatch, CPU/TLS, conntrack, DNS, backend saturation | Packet/flow evidence, host metrics, app traces |
-| **Traffic không thấy tại host firewall mong muốn** | Route/driver khác, firewall hook khác, logging thiếu | Actual forwarding path, nft/iptables ruleset |
+| **Container cannot resolve service name** | Not on same user-defined network, wrong alias, upstream DNS, service lacks endpoints | Network membership, resolver, service/aliases |
+| **Resolves OK, TCP connect fails** | Listener bound to loopback, route/ACL, app down, host firewall | Listener, IP/port, flow logs, app health |
+| **Peer container connects, host cannot** | Port unpublished, host route/firewall, or driver restriction | `docker port`, host bind, network driver |
+| **Host connects, Internet cannot** | Loopback bind, SG/ACL, host firewall, NAT/public IP | Host listeners, external test, firewall logs |
+| **Public endpoint unexpectedly reachable** | `-p` all interfaces, host mode, macvlan LAN, Swarm ingress | `docker port`, network mode, host/SG logs |
+| **Container lacks Internet** | `internal`/`none`, DNS, default route, SNAT/conntrack, rootless setup | `network inspect`, route, DNS, egress logs |
+| **IPv6 takes a different path than IPv4** | Dual-stack config, IPv6 publish/default route | IPv4/IPv6 listeners, routes, firewalls |
+| **Macvlan host cannot ping container** | Host/macvlan namespace behavior, routing/parent interface | L2/L3 topology, host subinterface, ARP/ND |
+| **IPvlan L3 one-way connectivity** | Missing upstream return route or asymmetric firewall | Bidirectional routes, counters, policies |
+| **Cross-node overlay fails** | Underlay ACLs, node membership, MTU, routes, encryption option | Swarm overlay info, node health, inter-node logs |
+| **High latency or packet loss** | MTU mismatch, CPU/TLS, conntrack, DNS, backend saturation | Packet/flow evidence, host metrics, app traces |
+| **Traffic missing from expected host firewall** | Different route/driver, different firewall hook, missing logging | Actual forwarding path, nft/iptables ruleset |
 
-### 21.4. Phân biệt lỗi Docker network với lỗi ứng dụng
+### 21.4. Distinguishing Docker Network Errors from Application Errors
 
-Một client có thể TCP connect thành công nhưng API trả **401/403/500**, hoặc một database mở TCP port nhưng từ chối login. Đây không phải bằng chứng network driver lỗi. Ngược lại, **ECONNREFUSED** có thể do app không listen hoặc firewall reject; **timeout** có thể do drop, route hoặc backend quá tải.
+A client can establish TCP and still receive **HTTP 401/403/500**, or a database can accept TCP and reject login. That is not a broken network driver. Conversely, **`ECONNREFUSED`** can indicate either no listening app or an explicit firewall reject; **timeout** can indicate packet drops, missing routes, or an overloaded backend.
 
-Một quy trình tốt đi theo:
+A sound workflow follows:
 
 ~~~mermaid
 flowchart TD
-    A["Xác định source -> destination:port"] --> B["Inspect network mode và membership"]
-    B --> C{"DNS / IP address đúng?"}
-    C -- "Không" --> D["Kiểm tra DNS, aliases, networks"]
-    C -- "Có" --> E{"Route và host/published-port đúng?"}
-    E -- "Không" --> F["Kiểm tra route/NAT/firewall/driver"]
-    E -- "Có" --> G{"TCP/TLS connect thành công?"}
-    G -- "Không" --> H["Listener, firewall, MTU, packet/flow"]
-    G -- "Có" --> I["Kiểm tra authentication, app policy, logs"]
+    A["Identify source -> destination:port"] --> B["Inspect network mode and membership"]
+    B --> C{"DNS / IP address valid?"}
+    C -- "No" --> D["Check DNS, aliases, networks"]
+    C -- "Yes" --> E{"Route and host/published-port valid?"}
+    E -- "No" --> F["Check route/NAT/firewall/driver"]
+    E -- "Yes" --> G{"TCP/TLS connect succeeds?"}
+    G -- "No" --> H["Listeners, firewalls, MTU, packets/flows"]
+    G -- "Yes" --> I["Check authentication, app policy, logs"]
 ~~~
 
-**Đừng chuyển container sang --network host chỉ để bỏ qua bước chẩn đoán**. Hành động đó làm thay đổi trust boundary và có thể tạo một sự cố security trong khi chưa sửa nguyên nhân.
+**Never switch a container to `--network host` just to skip diagnostics.** Doing so changes the trust boundary and can create a security incident without fixing the root cause.
 
-## 22. Observability: chứng minh đúng mode và đúng đường đi
+## 22. Observability: Proving Mode and Packet Path
 
-### 22.1. Metrics và audit cần có
+### 22.1. Required Metrics and Audits
 
-| Nguồn | Trường cần thu | Mục tiêu |
+| Source | Fields to Capture | Goal |
 | --- | --- | --- |
-| **Docker daemon events/audit** | Container create/start, network connect/disconnect, publish changes, actor | Phát hiện drift hoặc thay đổi network membership |
-| **Container inventory** | Image, service, network mode, networks, IPs, published ports | Biết bề mặt kết nối thực tế |
-| **Host firewall/NAT** | Conntrack, DNAT/SNAT mapping, policy action, IPv4/IPv6 | Phân biệt published port với path thật |
-| **Cloud SG/flow logs** | Source/destination/port, allow/deny, subnet/host | Xác minh host exposure từ vùng ngoài |
-| **Service/application logs** | Request ID, auth identity, action, response | Không nhầm reachability với successful access |
-| **DNS metrics** | Query target, resolver, NXDOMAIN, latency, IP answer | Phát hiện routing/name discovery sai |
-| **Network/host resource metrics** | PPS, BPS, drops, retransmits, CPU, FD, conntrack | DDoS/resource exhaustion và capacity |
-| **Overlay/Swarm metrics** | Node membership, endpoint attach, health, ingress ports | Quan sát cross-host topology |
-| **Security alerts** | New host mode, docker.sock mount, privileged, open admin ports | Phát hiện thay đổi security posture |
+| **Docker daemon events/audit** | Container create/start, network connect/disconnect, publish changes, actor | Detect drift or unauthorized network membership edits |
+| **Container inventory** | Image, service, network mode, networks, IPs, published ports | Know actual connectivity surface |
+| **Host firewall/NAT** | Conntrack, DNAT/SNAT mappings, policy action, IPv4/IPv6 | Distinguish published ports from live paths |
+| **Cloud SG/flow logs** | Source/destination/port, allow/deny, subnet/host | Verify host exposure from external zones |
+| **Service/app logs** | Request ID, auth identity, action, response | Never confuse reachability with authorized access |
+| **DNS metrics** | Query target, resolver, NXDOMAIN, latency, IP answers | Spot misrouting or broken name discovery |
+| **Network/host resource metrics** | PPS, BPS, drops, retransmits, CPU, FDs, conntrack | Detect DDoS, resource exhaustion, capacity issues |
+| **Overlay/Swarm metrics** | Node membership, endpoint attach, health, ingress ports | Observe cross-host topology |
+| **Security alerts** | New host mode, `docker.sock` mount, `privileged`, open admin ports | Catch security posture regressions |
 
-### 22.2. Mẫu event điều tra
+### 22.2. Illustrative Investigation Event
 
 ~~~json
 {
@@ -1005,197 +1005,197 @@ flowchart TD
 }
 ~~~
 
-Đây là **schema học tập**, không phải output gốc của Docker. Nếu log có **credential, token, Docker socket URI, secrets, internal asset IDs hoặc dữ liệu cá nhân**, chỉ thu thập theo chính sách bảo mật và che thông tin khi chia sẻ.
+This is an **educational schema**, not native Docker output. If logs capture **credentials, tokens, Docker socket URIs, secrets, internal asset IDs, or personal data**, collect only per security policy and redact before sharing.
 
-### 22.3. Thiếu firewall logs không chứng minh không có traffic
+### 22.3. Absence of Firewall Logs Does Not Prove Absence of Traffic
 
-Tùy mode/driver, packet có thể **không đi qua đúng hook/sensor** mà người vận hành kỳ vọng. Không thấy conntrack trên một interface cũng có thể do **namespace, overlay encapsulation, capture point hoặc policy logging**.
+Depending on mode/driver, packets may **not pass through the hook/sensor** an operator expects. Seeing no conntrack entry on one interface can stem from **namespaces, overlay encapsulation, capture placement, or logging configuration**.
 
-Hãy ghép **network mode + interface/route + firewall hook + flow logs + app evidence**, thay vì dùng một packet capture duy nhất để kết luận toàn bộ traffic bị chặn.
+Combine **network mode + interface/routing + firewall hooks + flow logs + app evidence** rather than relying on a single packet capture to declare all traffic blocked.
 
-## 23. Bộ kiểm thử Docker network an toàn
+## 23. Safe Docker Network Verification Suite
 
-Các test sau áp dụng cho **Docker host/network có ủy quyền rõ**, ưu tiên **staging hoặc lab**. Không tạo hàng loạt kết nối, scan nhiều subnet hay thử phá firewall trên tài nguyên của người khác. Có thể dùng **read-only inspection và synthetic health checks** để tránh gây nhiễu production.
+The following tests apply strictly to **explicitly authorized Docker hosts/networks**, preferably **staging or labs**. Never generate traffic floods, scan multiple subnets, or try to bypass firewalls on infrastructure you do not own. Use **read-only inspections and synthetic health checks** to avoid disrupting production.
 
-| Test | Điều kiện/thao tác trong phạm vi được phép | Kỳ vọng |
+| Test | Conditions / Action Within Authorized Scope | Expected Result |
 | --- | --- | --- |
-| **P1 – bridge name resolution** | Hai containers trên cùng user-defined bridge | Resolve service name và kết nối endpoint hợp lệ |
-| **N1 – bridge isolation** | Container không tham gia data_net thử tới DB private IP/port | Không có direct connectivity theo policy đã thiết kế |
-| **P2 – API → DB** | API được tham gia data_net dùng DB credential đã cấp | Kết nối và auth đúng role, không cần host publish |
-| **N2 – DB host port** | Kiểm tra DB không có host-published port, external test có quyền | Không reachable qua host ingress ngoài thiết kế |
-| **N3 – host mode unauthorized** | Review policy/CI test với service không được phép host mode | Config bị từ chối hoặc flagged trước deploy |
-| **P3 – host-mode controlled service** | Lab agent thực sự cần host network | Port/loopback behavior đúng, host firewall vẫn enforce |
-| **N4 – none network** | Job lab network none thử kết nối TCP ngoài namespace | Không có route IP thông thường, không cấp daemon socket |
-| **P4 – shared namespace** | App và sidecar test có chủ đích dùng chung loopback | Cả hai hiểu đúng port/lifecycle, auth của admin endpoints vẫn có |
-| **N5 – macvlan LAN exposure** | Authorized test từ LAN peer tới macvlan IP/port | Chỉ các source/ports được firewall/VLAN cho phép |
-| **P5 – ipvlan L3 return** | Truy cập endpoint với routes hai chiều | Connectivity thành công và đúng path upstream |
-| **N6 – overlay encryption** | Review overlay settings và traffic proof trong lab | Không gán nhãn encrypted nếu data plane chưa cấu hình/xác minh |
-| **N7 – Swarm ingress** | Liệt kê published ports ở mọi nodes được phép | Không có mở ingress ngoài network policy |
-| **N8 – IPv6 egress bypass** | Dual-stack test tới endpoint IPv6 không được duyệt | Bị chặn tại policy IPv6 mong muốn |
-| **N9 – Docker socket** | Review volumes/mounts/privileges trong Compose/IaC | Không mount socket vào workload không cần |
-| **N10 – DNS trust** | Test alias/service DNS đúng network, TLS identity đúng | Service discovery hoạt động, app không tin DNS như auth |
-| **O1 – drift detection** | Thay network membership trong test pipeline có quyền | Có audit/alert với actor, network cũ/mới |
-| **F1 – network failure** | Trong staging làm upstream DNS/gateway unavailable | Ứng dụng fail theo policy, không tự đổi host mode |
+| **P1 – bridge name resolution** | Two containers on the same user-defined bridge | Resolve service name and connect to valid endpoint |
+| **N1 – bridge isolation** | Container outside `data_net` probes DB private IP/port | No direct connectivity per designed policy |
+| **P2 – API → DB** | API on `data_net` uses provisioned DB credentials | Connects and authenticates with exact role without host publish |
+| **N2 – DB host port** | Verify DB has no host-published port; authorized external test | Unreachable via host ingress outside design |
+| **N3 – unauthorized host mode** | Policy/CI check with service forbidden from host mode | Config rejected or flagged prior to deployment |
+| **P3 – controlled host-mode service** | Lab agent genuinely needing host networking | Port/loopback behaves as designed; host firewall enforces |
+| **N4 – `none` network** | Offline lab job on `none` tries outbound TCP beyond namespace | No normal IP routes; no daemon socket attached |
+| **P4 – shared namespace** | App and intentional sidecar share loopback | Both honor ports/lifecycle; admin endpoints still enforce auth |
+| **N5 – macvlan LAN exposure** | Authorized LAN peer probes macvlan IP/port | Only firewall/VLAN-permitted sources/ports succeed |
+| **P5 – ipvlan L3 return** | Access endpoint with bidirectional routing | Connectivity succeeds cleanly over intended upstream path |
+| **N6 – overlay encryption** | Audit overlay driver options and wire proof in lab | Never label encrypted unless data-plane encryption is configured/verified |
+| **N7 – Swarm ingress** | List published ports across all authorized cluster nodes | No ingress exposed outside network policy |
+| **N8 – IPv6 egress bypass** | Dual-stack test to unapproved IPv6 endpoint | Blocked by matching IPv6 policy |
+| **N9 – Docker socket** | Audit volumes/mounts/privileges in Compose/IaC | Socket never mounted into unneeded workloads |
+| **N10 – DNS trust** | Test network-scoped DNS alias and TLS identity verification | Discovery works; app does not trust DNS as authentication |
+| **O1 – drift detection** | Change network membership in authorized test pipeline | Audit/alert captures actor plus old and new networks |
+| **F1 – network failure** | Make upstream DNS/gateway unavailable in staging | App fails per policy without switching to host mode |
 
-### 23.1. Các tiêu chí chấp nhận
+### 23.1. Acceptance Criteria
 
-Một lựa chọn Docker network được coi là đáp ứng thiết kế khi:
+A Docker network selection satisfies design when:
 
-- **Network mode và driver được ghi rõ**, tương thích Engine/OS/rootless/Desktop thực tế.
-- **Ingress ports** có owner và nằm sau các điểm WAF/LB/firewall được phê duyệt; không có host-published admin/DB ports trái ý định.
-- **Service-to-service reachability** chỉ đúng các luồng nghiệp vụ, có authorization và mTLS/TLS khi cần.
-- **Egress** bị kiểm soát ở đúng điểm, gồm DNS, IPv4/IPv6, internal/external services và đường multi-homed.
-- Các đường **macvlan/ipvlan/overlay** được xác minh trên hạ tầng thật, có return paths/underlay security.
-- Người dùng workload không có khả năng tự đổi trust boundary thông qua **Docker socket, privileged hoặc host networking** nếu không được cấp quyền.
-- Có **positive và negative test** chứng minh policy, không chỉ “ping không được”.
-- Có **telemetry, owner, versioned config và rollback plan**.
+- **Network mode and driver are explicitly documented** and verified compatible with the live Engine/OS/rootless/Desktop stack.
+- **Ingress ports** have owners and sit behind approved WAF/LB/firewall boundaries, with no unintended host-published admin/DB ports.
+- **Service-to-service reachability** matches business flows only, backed by authorization and TLS/mTLS where required.
+- **Egress** is controlled at proper enforcement points across DNS, IPv4/IPv6, internal/external targets, and multi-homed interfaces.
+- **`macvlan`/`ipvlan`/`overlay` paths** are verified on real infrastructure with valid return paths and underlay security.
+- Workload operators cannot alter trust boundaries via **Docker socket, `privileged`, or host networking** without explicit authorization.
+- **Positive and negative tests** prove enforcement—not just "ping failed."
+- **Telemetry, ownership, versioned configs, and a rollback plan** are in place.
 
-## 24. Lộ trình triển khai và thay đổi network mode
+## 24. Roadmap for Deploying and Changing Network Modes
 
-### 24.1. Trước thay đổi
+### 24.1. Pre-Change
 
-1. **Inventory:** container/service, host, Engine version, Docker Desktop/rootless, network mode/driver, IPAM, published ports, mounts, capabilities.
-2. **Flow matrix:** user, proxy, API, DB, monitoring, DNS, registry, external API và management traffic.
-3. **Trust boundaries:** phân định public ingress, internal east–west, management plane, egress và multi-node/overlay.
-4. **Policy mapping:** control ở Docker network, host firewall, cloud SG, API identity, mTLS hay NVA nào thực thi từng luồng.
-5. **Compatibility:** kiểm tra macvlan/ipvlan host/vSwitch, overlay node setup, Compose validation và app listeners.
-6. **Rollback:** nơi lưu cấu hình trước đổi, ai có quyền restore, đường quản trị out-of-band.
+1. **Inventory:** containers/services, hosts, Engine versions, Desktop/rootless status, network modes/drivers, IPAM, published ports, mounts, capabilities.
+2. **Flow matrix:** users, proxies, APIs, DBs, monitoring, DNS, registries, external APIs, and management traffic.
+3. **Trust boundaries:** separate public ingress, internal east–west, management plane, egress, and multi-node/overlay zones.
+4. **Policy mapping:** specify which Docker network, host firewall, cloud SG, API identity, mTLS, or NVA enforces each flow.
+5. **Compatibility:** verify `macvlan`/`ipvlan` host/vSwitch support, overlay node setup, Compose validation, and app listeners.
+6. **Rollback:** store prior configuration, confirm restore authority, and keep out-of-band management available.
 
-### 24.2. Thực hiện trong staging/canary
+### 24.2. Execution in Staging/Canary
 
-- Tạo network với **driver/IPAM/options** phù hợp và **không overlap** những networks hiện có.
-- Gắn dịch vụ pilot, kiểm tra DNS/route/ports, user và device authentication.
-- Xác minh **tất cả luồng cần thiết** và **các luồng phải bị deny**, gồm host-side và Internet-side tests.
-- Đo latency, throughput, MTU, CPU, packet drops, firewall/session logs và storage/database connectivity.
-- Thử restart/update, host reboot hoặc failover theo phạm vi staging.
-- Không quên **IPv6, Docker API access, privileged/capabilities** trong policy review.
+- Create networks with appropriate **drivers/IPAM/options** that **do not overlap** existing networks.
+- Attach pilot services; verify DNS, routing, ports, and user/device authentication.
+- Verify **all required flows** and **mandatory denied flows**, including host-side and Internet-side tests.
+- Measure latency, throughput, MTU, CPU, packet drops, firewall/session logs, and storage/database health.
+- Test restarts/updates, host reboots, or failovers within staging scope.
+- Do not overlook **IPv6, Docker API access, and `privileged`/capabilities** in policy review.
 
-### 24.3. Sau triển khai
+### 24.3. Post-Deployment
 
-- So **desired Compose/IaC** với runtime Docker network inspect và cloud/host firewall.
-- Đối chiếu port inventory mới với danh sách endpoint được công bố.
-- Kiểm tra logs chứng minh flow đi đúng WAF/ingress/egress; nếu phải overlay encryption, xác minh nó **đã được bật và hoạt động**.
-- Ghi **incident/change ID, owner, hiệu quả, false positives, residual risks**.
-- Thiết lập cảnh báo khi thêm **host networking, new published port, network joins và Docker socket mounts** ngoài policy.
+- Reconcile **desired Compose/IaC** against live `docker network inspect` and cloud/host firewalls.
+- Compare the new port inventory against approved published endpoints.
+- Verify logs confirm traffic passes through WAF/ingress/egress properly; if overlay encryption is required, verify it **is active and working**.
+- Record **incident/change ID, owner, effectiveness, false positives, and residual risks**.
+- Configure alerts for policy-violating **host networking, new published ports, network joins, and Docker socket mounts**.
 
-## 25. Những nhầm lẫn thường gặp
+## 25. Common Misconceptions
 
-1. **“EXPOSE làm cổng container public.”** EXPOSE chỉ là metadata; host publish và network routes quyết định exposure.
-2. **“Không có -p nghĩa không ai truy cập được container.”** Các peers cùng network có thể gọi trực tiếp; macvlan có IP LAN riêng; host có thể có đường.
-3. **“Bridge là firewall chặn mọi container khác.”** Containers cùng bridge có thể kết nối nhiều listeners với nhau theo policy.
-4. **“User-defined bridge cho mỗi container một danh tính được xác thực.”** Docker DNS name/IP không thay TLS/mTLS hoặc application authorization.
-5. **“Tách network tự động cấm mọi đường vòng.”** Multi-homed containers, published ports, host access và Docker daemon quyền cao có thể tạo đường khác.
-6. **“Host mode chỉ làm nhanh hơn, không đổi security.”** Nó làm mất network namespace riêng và thay đổi listener/loopback semantics.
-7. **“Host mode cần -p để publish port.”** Với host namespace, cơ chế host-port NAT mapping không như bridge và publish thường bị bỏ qua/không phù hợp.
-8. **“localhost bên trong container bridge là localhost của host.”** Đó là loopback của container namespace.
-9. **“None là air gap hoàn chỉnh.”** Host mounts, sockets, privileged access và orchestrator channels vẫn có thể tồn tại.
-10. **“network=container:... cho sidecar một IP/port namespace riêng.”** Nó chia sẻ network namespace với target.
-11. **“Macvlan giống bridge nhưng có IP đẹp hơn.”** Nó thay đổi L2 exposure và assumptions về host firewall/NAT.
-12. **“Host luôn truy cập được macvlan container bằng parent NIC.”** Linux macvlan có host reachability restrictions phổ biến.
-13. **“Ipvlan L3 tự động quảng bá route tới toàn bộ LAN.”** Upstream router cần route/next hop hợp lệ.
-14. **“Overlay là encrypted tự động.”** Encapsulation và mã hóa data plane là hai chuyện khác.
-15. **“Swarm service port chỉ mở trên node chạy container.”** Ingress routing mesh có thể mở trên nhiều nodes.
-16. **“Một TCP connection tương đương một HTTP request.”** H2/H3 multiplex và application request concurrency vẫn cần kiểm soát.
-17. **“Docker networking trên Linux, Windows/macOS Desktop và rootless giống hệt.”** VM/user-mode networking và driver support khác nhau.
-18. **“Docker engine đã có firewall nên host UFW luôn chặn được -p.”** Docker-managed NAT/filter chains có thể thay đổi điểm thực thi.
-19. **“DOCKER-USER xử lý toàn bộ network modes.”** Hook đó không mặc định thấy host mode, macvlan, local host traffic hoặc nft backend như iptables.
-20. **“Đã chặn IPv4 thì IPv6 cũng chặn.”** Dual-stack cần route/firewall/capture riêng.
-21. **“internal: true chặn mọi kiểu thoát dữ liệu.”** Multi-homed, mounts, host sockets và ứng dụng proxy có thể tạo kênh khác.
-22. **“Container có network riêng thì Docker socket không nguy hiểm.”** Docker daemon control có thể phá chính network isolation.
-23. **“Không ping được DB chứng minh DB port bị chặn.”** ICMP và TCP có policy khác, cần kiểm tra đúng service/port.
-24. **“Port công khai chắc chắn đã bị khai thác.”** Exposure là rủi ro cần xử lý; truy cập dữ liệu phải dựa trên auth/app evidence.
-25. **“Nâng Docker privileges sẽ sửa mọi lỗi mạng.”** Điều đó có thể tăng nguy cơ host compromise mà chưa giải quyết DNS/route.
-26. **“Giữ mọi container trên một mạng lớn giúp dễ vận hành nên an toàn.”** Dễ tạo lateral movement và không rõ owner/trust boundary.
+1. **"`EXPOSE` makes a container port public."** `EXPOSE` is metadata only; host publishing and routes govern exposure.
+2. **"No `-p` means no one can reach the container."** Same-network peers can call it directly; `macvlan` holds a LAN IP; the host may have routes.
+3. **"A bridge is a firewall blocking all other containers."** Containers on the same bridge can reach each other's listeners per policy.
+4. **"User-defined bridges give each container a verified identity."** Docker DNS names/IPs do not replace TLS/mTLS or application authorization.
+5. **"Splitting networks blocks all bypass paths automatically."** Multi-homed containers, published ports, host access, and high-privilege Docker daemons create alternate paths.
+6. **"Host mode only speeds things up without changing security."** It removes isolated network namespaces and changes listener/loopback semantics.
+7. **"Host mode needs `-p` to publish ports."** With the host namespace, bridge-style host-port NAT mappings do not apply and `-p` is usually ignored/inapplicable.
+8. **"`localhost` inside a bridge container is the host's `localhost`."** It is the container namespace's loopback.
+9. **"`none` is a complete air gap."** Host mounts, sockets, privileged access, and orchestrator channels may still exist.
+10. **"`--network container:...` gives a sidecar its own IP/port namespace."** It shares the target's network namespace.
+11. **"`macvlan` is just like `bridge` with nicer IPs."** It changes L2 exposure and invalidates host firewall/NAT bridge assumptions.
+12. **"The host can always reach a `macvlan` container via the parent NIC."** Linux `macvlan` commonly restricts direct host-to-child communication.
+13. **"`ipvlan` L3 automatically advertises routes to the whole LAN."** Upstream routers require valid static/dynamic routes and next hops.
+14. **"Overlays are automatically encrypted."** Encapsulation and data-plane encryption are separate properties.
+15. **"Swarm service ports open only on nodes running the container."** Ingress routing mesh can expose ports across multiple cluster nodes.
+16. **"One TCP connection equals one HTTP request."** HTTP/2 and HTTP/3 multiplex requests; application concurrency still needs control.
+17. **"Docker networking on Linux, Windows/macOS Desktop, and rootless works identically."** VM/user-mode networking and driver support differ significantly.
+18. **"Docker Engine includes a firewall, so host UFW always blocks `-p`."** Docker-managed NAT/filter chains can alter enforcement order.
+19. **"`DOCKER-USER` filters every network mode."** That hook does not automatically see host mode, `macvlan`, local host traffic, or nftables backends identically to iptables.
+20. **"Blocking IPv4 blocks IPv6 too."** Dual-stack requires separate routing, firewalling, and inspection.
+21. **"`internal: true` stops all data exfiltration."** Multi-homing, mounts, host sockets, and proxying apps create alternate channels.
+22. **"If a container has its own network, the Docker socket is harmless."** Daemon control can bypass network isolation entirely.
+23. **"Being unable to ping the DB proves the DB port is blocked."** ICMP and TCP follow separate rules; test the actual service port.
+24. **"A public port is definitely already exploited."** Exposure is an urgent risk; confirming data access requires auth/app log evidence.
+25. **"Raising Docker privileges fixes all network errors."** It increases host compromise risk without fixing DNS or routing.
+26. **"Putting all containers on one big network is simpler and therefore safe."** It enables lateral movement and blurs ownership/trust boundaries.
 
-## 26. Bài tập vận dụng và gợi ý
+## 26. Practice Exercises and Hints
 
-### Bài 1 — EXPOSE và publish
+### Exercise 1 — `EXPOSE` and Publishing
 
-Dockerfile của API có **EXPOSE 8080**, nhưng Compose không khai **ports**. API nằm trong user-defined network cùng proxy. Người dùng Internet có tự truy cập được API qua host:8080 không? Proxy có gọi API:8080 được không?
+An API Dockerfile has **`EXPOSE 8080`**, while Compose declares no **`ports`**. The API sits on a user-defined network with a proxy. Can Internet users reach the API via `host:8080` automatically? Can the proxy call `API:8080`?
 
-**Gợi ý:** EXPOSE không tự publish host port. Proxy cùng network có thể gọi listener API phù hợp bằng network DNS/IP nếu các policy cho phép. Internet→host:8080 cần một đường ingress được cấu hình và cho phép riêng.
+**Hint:** `EXPOSE` does not publish host ports. The proxy on the same network can reach the API listener via network DNS/IP if policies allow. `Internet → host:8080` requires an explicitly configured and permitted ingress path.
 
-### Bài 2 — Host mode thay đổi gì?
+### Exercise 2 — What Does Host Mode Change?
 
-Một agent chạy bridge, metrics listener chỉ bind **127.0.0.1:9100** trong container. Team chuyển sang host mode. Địa chỉ loopback đó bây giờ thuộc namespace nào và cần kiểm tra điều gì?
+An agent runs in bridge mode with its metrics listener bound only to **`127.0.0.1:9100`** inside the container. The team switches to host mode. Which namespace does that loopback belong to now, and what must be reviewed?
 
-**Gợi ý:** host network namespace. Cần rà soát host-local services, bind conflicts, host firewall, khả năng agent đọc/gửi traffic theo quyền và mô hình metrics authentication; không dùng -p với kỳ vọng như bridge.
+**Hint:** The host network namespace. Audit host-local services, bind conflicts, host firewalls, what traffic the agent can now read/send per privileges, and metrics authentication; do not expect `-p` to act like bridge mode.
 
-### Bài 3 — None có đủ để chạy mã không đáng tin?
+### Exercise 3 — Is `none` Enough for Untrusted Code?
 
-Một worker chạy **--network none** nhưng được mount **/var/run/docker.sock** và một thư mục host chứa secret. Có thể tuyên bố nó “offline an toàn” không?
+A worker runs with **`--network none`** while mounting **`/var/run/docker.sock`** and a host directory containing secrets. Can it be declared "offline safe"?
 
-**Gợi ý:** không. Docker socket cho quyền điều khiển daemon, host mount có thể tạo kênh truy xuất dữ liệu và ảnh hưởng host. Cần tách quyền control plane/volumes và áp sandbox controls ngoài network namespace.
+**Hint:** No. The Docker socket grants daemon control, and host mounts create data access/exfiltration channels and host impact. Remove control-plane/volume exposure and apply non-network sandbox controls.
 
-### Bài 4 — Macvlan và host firewall
+### Exercise 4 — Macvlan and Host Firewalls
 
-Ứng dụng đổi từ bridge có host publish TCP 8443 sang macvlan có IP riêng trên VLAN. Host firewall trước đây chặn cổng 8443 theo Docker bridge path. Vì sao phải review lại?
+An app migrates from a bridge with published TCP/8443 to `macvlan` with its own VLAN IP. The host firewall previously blocked 8443 on the Docker bridge path. Why must rules be re-evaluated?
 
-**Gợi ý:** macvlan traffic có đường L2/ACL khác. Cần kiểm tra switch/VLAN/router firewall, IPAM, source/dest reachability, host–container limitations và sensor coverage; không mặc định host Docker NAT rules vẫn kiểm soát luồng.
+**Hint:** Macvlan traffic uses a different L2/ACL path. Inspect switch/VLAN/router firewalls, IPAM, source/dest reachability, host–container restrictions, and sensor placement; never assume host Docker NAT rules still control the flow.
 
-### Bài 5 — Ipvlan L3 kết nối một chiều
+### Exercise 5 — IPvlan L3 One-Way Connectivity
 
-Container có IP thuộc subnet riêng và default route được cấu hình, có thể gửi packet ra router, nhưng LAN peer không gửi response về được. Nguyên nhân gì cần kiểm tra?
+A container receives an IP in its own subnet and a configured default route, can send packets to the router, yet LAN peers cannot return responses. What root causes should be checked?
 
-**Gợi ý:** upstream router thiếu route return tới container CIDR qua host/parent interface, firewall và L3 policy không phù hợp, hoặc IP overlap. Cần kiểm tra **hai chiều**, không chỉ route tại container.
+**Hint:** Upstream routers lack a return route to the container CIDR via the host/parent interface, asymmetric firewall/L3 policies exist, or IP ranges overlap. Inspect **both directions**, not only container routes.
 
-### Bài 6 — Overlay giữa hai nodes
+### Exercise 6 — Overlay Across Two Nodes
 
-Hai services chạy ở hai Docker hosts khác nhau, cùng overlay. Cluster manager dùng kết nối bảo mật; application traffic giữa nodes đã được bảo vệ confidentiality theo yêu cầu chưa?
+Two services run on separate Docker hosts sharing an overlay. Cluster managers use secure connections; is inter-node application traffic guaranteed confidential as required?
 
-**Gợi ý:** chưa thể kết luận. Cần kiểm tra overlay encryption data plane option, underlay ACL, khả năng tương thích, service-level mTLS và ingress publish mode; control plane protection không đủ.
+**Hint:** Not confirmed yet. Verify the overlay data-plane encryption option, underlay ACLs, OS compatibility, service-level mTLS, and ingress publish mode; control-plane protection alone is insufficient.
 
-### Bài 7 — Multi-homed API và phân đoạn
+### Exercise 7 — Multi-Homed API and Segmentation
 
-Proxy ở **front_net + app_net**, API ở **app_net + data_net**, DB chỉ ở **data_net**. Proxy không có direct DB connection. Thiết kế đã loại bỏ hoàn toàn rủi ro proxy làm lộ dữ liệu DB chưa?
+Proxy sits on **`front_net + app_net`**, API sits on **`app_net + data_net`**, and DB sits only on **`data_net`**. Proxy has no direct DB attachment. Does this eliminate all risk of the proxy exposing DB data?
 
-**Gợi ý:** chưa. Proxy có thể khai thác API logic hoặc gọi endpoint quyền rộng; API có thể trở thành pivot. Cần API authentication/authorization, DB role tối thiểu, mTLS khi phù hợp, rate limits, WAF, logging và hạn chế quyền container.
+**Hint:** No. The proxy can exploit API logic or call overly broad API endpoints, turning API into a pivot. Enforce API authentication/authorization, least-privilege DB roles, mTLS where appropriate, rate limits, WAF, logging, and container hardening.
 
-### Bài 8 — IPv6 ngoài ý muốn
+### Exercise 8 — Unintended IPv6
 
-Host có IPv4 firewall chặn TCP 9090 từ Internet. Một container host-network bind wildcard trên IPv6 và mạng có route IPv6. Mức bảo vệ đã đủ chưa?
+A host has an IPv4 firewall blocking TCP/9090 from the Internet. A host-network container binds wildcard IPv6 on a network with IPv6 routing. Is protection sufficient?
 
-**Gợi ý:** phải xác minh listener là IPv4/IPv6 hay dual-stack, cloud SG/host IPv6 firewall, ::/0, DNS AAAA và external test IPv6 trong phạm vi được phép.
+**Hint:** Verify whether the listener is IPv4-only, IPv6-only, or dual-stack, check cloud SG/host IPv6 firewalls, `::/0` routes, DNS `AAAA` records, and run authorized external IPv6 tests.
 
-### Bài 9 — Thiết kế threat → control → evidence
+### Exercise 9 — Threat → Control → Evidence Design
 
-Bạn có **Docker Linux host, reverse proxy, API, DB, metrics agent và một worker offline**. Hãy lập bảng:
+You have a **Linux Docker host, reverse proxy, API, DB, metrics agent, and an offline worker**. Create a matrix answering:
 
-1. Service nào nên dùng **user-defined bridge, host, none hoặc network namespace sharing**?
-2. Những network memberships và host-published ports nào thực sự cần?
-3. Có cần **macvlan/ipvlan/overlay** không, hay chúng chỉ tăng complexity?
-4. Control nào xác nhận **Internet→DB denied, proxy→API allowed, API→DB allowed, DB→Internet hạn chế**?
-5. Docker daemon/socket, rootless, capabilities, host firewall và IPv6 được bảo vệ thế nào?
-6. Những **read-only commands, host/cloud flow logs và positive/negative tests** nào chứng minh quyết định?
+1. Which services should use **user-defined bridge, host, none, or shared container namespaces**?
+2. Which network memberships and host-published ports are genuinely required?
+3. Are **`macvlan`/`ipvlan`/`overlay`** needed, or do they only add complexity?
+4. Which controls verify **Internet→DB denied, proxy→API allowed, API→DB allowed, DB→Internet restricted**?
+5. How are the Docker daemon/socket, rootless mode, capabilities, host firewall, and IPv6 protected?
+6. Which **read-only commands, host/cloud flow logs, and positive/negative tests** prove those decisions?
 
-**Gợi ý:** bắt đầu từ **luồng nghiệp vụ và trust boundaries**, không bắt đầu từ network driver yêu thích; ánh xạ từng luồng tới policy thực thi và evidence.
+**Hint:** Start from **business flows and trust boundaries**, not a favorite network driver; map each flow to enforceable controls and evidence.
 
-## 27. Checklist quyết định network mode trước deployment
+## 27. Pre-Deployment Network Mode Decision Checklist
 
-| Câu hỏi | Evidence mong đợi |
+| Question | Expected Evidence |
 | --- | --- |
-| Container chạy trên Linux Engine, Docker Desktop hay rootless? | OS/Engine version, rootless status, driver support |
-| Có cần host namespace không hay bridge là đủ? | Requirement được phê duyệt, alternatives đã đánh giá |
-| Có cần LAN IP/MAC riêng hoặc multi-host overlay không? | L2/L3/Swarm requirements, network topology |
-| Những Docker networks nào mỗi service được join? | Compose/IaC, docker network inspect |
-| Có container multi-homed tạo đường vòng không? | Network membership matrix và egress tests |
-| Những ports nào được publish trên host, bind IP nào? | docker port, host listeners, IPv4/IPv6 mapping |
-| Có cổng DB/admin/metrics ngoài vùng được duyệt không? | External negative tests và SG/firewall evidence |
-| DNS/service aliases và upstream resolvers đúng? | Resolver state, name resolution, TLS identity |
-| Docker bridge isolation đang dựa trên control nào? | Firewall/backend rules và inter-network tests |
-| Host firewall/DOCKER-USER/nftables có đúng hook cho mode? | Ruleset, actual packet path, test result |
-| Macvlan/ipvlan có IPAM, VLAN/route và return path hợp lệ? | Switch/vSwitch config và end-to-end connectivity |
-| Overlay có cần encryption và mTLS không? | Driver option audit, data-plane validation, service identity |
-| Swarm ingress có mở trên những nodes không mong muốn? | Published service ports và node firewalls |
-| Có egress restriction và DNS/IPv6 policy không? | Routes, flow logs, negative tests |
-| Container có privileged, NET_ADMIN, host mounts hoặc Docker socket? | Runtime/Compose security review |
-| Đã kiểm thử failure, restart và drift chưa? | Staging/canary validation, monitoring, change history |
-| Có owner và rollback plan không? | Runbook, ticket, approval, accountable team |
+| Does the container run on Linux Engine, Docker Desktop, or rootless? | OS/Engine version, rootless status, driver support |
+| Is the host namespace truly required, or does a bridge suffice? | Approved requirement, evaluated alternatives |
+| Are dedicated LAN IPs/MACs or multi-host overlays required? | L2/L3/Swarm requirements, network topology |
+| Which Docker networks may each service join? | Compose/IaC, `docker network inspect` |
+| Do any multi-homed containers create bypass paths? | Network membership matrix and egress tests |
+| Which ports are published on the host and on which bind IPs? | `docker port`, host listeners, IPv4/IPv6 mapping |
+| Are any DB/admin/metrics ports outside approved zones? | External negative tests and SG/firewall evidence |
+| Are DNS/service aliases and upstream resolvers valid? | Resolver state, name resolution, TLS identity |
+| Which control enforces Docker bridge isolation? | Firewall/backend rules and inter-network tests |
+| Do host firewall/`DOCKER-USER`/nftables target the right hook for the mode? | Ruleset, actual packet path, test results |
+| Do `macvlan`/`ipvlan` have valid IPAM, VLANs/routes, and return paths? | Switch/vSwitch config and end-to-end connectivity |
+| Does the overlay require encryption and mTLS? | Driver option audit, data-plane check, service identity |
+| Does Swarm ingress open ports on unintended nodes? | Published service ports and node firewalls |
+| Are egress restrictions and DNS/IPv6 policies enforced? | Routes, flow logs, negative tests |
+| Does the container have `privileged`, `NET_ADMIN`, host mounts, or the Docker socket? | Runtime/Compose security review |
+| Have failures, restarts, and drift been tested? | Staging/canary validation, monitoring, change history |
+| Are an owner and rollback plan defined? | Runbook, ticket, approvals, accountable team |
 
-## 28. Tổng kết
+## 28. Summary
 
-**Docker network mode và rủi ro lựa chọn** phải được hiểu theo **đường đi thật của traffic và ranh giới tin cậy**, không chỉ theo tên driver. **User-defined bridge** thường là điểm khởi đầu hợp lý cho ứng dụng nhiều containers trên một Linux host, nhưng cần tách mạng theo luồng nghiệp vụ và không coi DNS hay network membership là xác thực. **Host** làm giảm network namespace isolation; **none** cắt kết nối IP thông thường nhưng không thay sandboxing toàn diện; **container:ID** tạo shared loopback/port namespace cho sidecar. **Macvlan/ipvlan** đưa workload vào topology L2/L3 đặc thù, còn **overlay** giúp kết nối đa host nhưng yêu cầu kiểm soát underlay, encryption, membership và published service ports.
+**Docker network modes and their selection risks** must be understood through **actual traffic paths and trust boundaries**, not driver names alone. **User-defined bridges** are usually the right starting point for multi-container apps on a single Linux host, provided networks follow business flows and neither DNS nor membership is treated as authentication. **`host`** reduces network namespace isolation; **`none`** cuts normal IP connectivity without replacing full sandboxing; **`container:ID`** creates a shared loopback/port namespace for sidecars. **`macvlan`/`ipvlan`** place workloads directly into L2/L3 topologies, while **`overlay`** spans hosts yet demands underlay, encryption, membership, and published-port controls.
 
-Để thiết kế **SECURITY_NETWORK_SECURITY** an toàn, phải kết hợp **Docker mode/driver, port publishing, IPv4/IPv6 routing, DNS, host/cloud firewall, WAF/API authentication, TLS/mTLS, daemon authorization, workload hardening và observability**. Đặc biệt, **EXPOSE không phải publish**, **internal network không phải air gap**, **NAT không phải firewall**, và **Docker socket có thể phá giả định cô lập mạng** nếu được cấp cho workload không đáng tin.
+To architect **`SECURITY_NETWORK_SECURITY`** securely, combine **Docker modes/drivers, port publishing, IPv4/IPv6 routing, DNS, host/cloud firewalls, WAF/API authentication, TLS/mTLS, daemon authorization, workload hardening, and observability**. Above all, **`EXPOSE` is not publishing**, **`internal` networks are not air gaps**, **NAT is not a firewall**, and **the Docker socket can defeat network isolation entirely** if exposed to untrusted workloads.
 
-Một quyết định network mode chỉ được xem là đã kiểm chứng khi **dịch vụ hợp lệ hoạt động qua đường đã phê duyệt**, **luồng trái quyền bị chặn ở đúng điểm enforcement**, **không có port/route/IPv6/overlay bypass ngoài ý muốn** và **có đủ log, runtime inspection, positive/negative tests, owner cùng phương án rollback để duy trì bảo mật khi hệ thống thay đổi**.
+A network mode choice is verified only when **legitimate services work along approved paths**, **unauthorized flows are blocked at the exact enforcement points**, **no unintended port/route/IPv6/overlay bypasses exist**, and **logs, runtime inspection, positive/negative tests, clear ownership, and rollback plans are ready to sustain security as the system evolves**.

@@ -1,31 +1,31 @@
-# Cache stampede trong hệ thống phân quyền
+# Cache Stampede in Authorization Systems
 
-**Cache stampede** (còn gọi là *thundering herd* hoặc *cache dogpile*) xảy ra khi nhiều request cùng cần một dữ liệu/đáp án từ cache, nhưng entry tương ứng đang thiếu, vừa hết hạn hoặc vừa bị vô hiệu hóa. Thay vì một request tính toán rồi chia sẻ kết quả, hàng trăm request đồng thời truy vấn nguồn dữ liệu hoặc thực hiện cùng phép tính đắt tiền, gây quá tải và kéo dài thời gian phản hồi.
+**Cache stampede** (also called *thundering herd* or *cache dogpile*) occurs when many requests simultaneously need a piece of data/answer from cache, yet the corresponding entry is missing, just expired, or was just invalidated. Instead of one request computing and sharing the result, hundreds of requests concurrently query the data source or run the same expensive calculation, causing overload and stretching response times.
 
-Trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, đây là vấn đề của chương **Caching** khi tối ưu hóa việc ra quyết định phân quyền theo **chủ thể, hành động, tài nguyên và ngữ cảnh**. Các quyết định có thể cần tra cứu RBAC, ABAC, quyền ở mức đối tượng, tenant, policy và thông tin xác thực; do đó một đợt cache miss đồng thời có thể gây tải lớn lên policy engine, cơ sở dữ liệu hoặc dịch vụ quan hệ quyền.
+In module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, this is a **Caching** chapter problem when optimizing authorization decisions by **subject, action, resource, and context**. Decisions may require looking up RBAC, ABAC, object-level permissions, tenants, policies, and authentication info; therefore, a burst of simultaneous cache misses can put heavy load on the policy engine, database, or permission relationship service.
 
-Điểm cần giữ xuyên suốt: **chống cache stampede là tối ưu hiệu năng; tính đúng đắn của phân quyền luôn có ưu tiên cao hơn.** Đặc biệt, không được dùng một quyết định `ALLOW` đã cũ để che giấu sự cố cache nếu role đã bị thu hồi hoặc ngữ cảnh ABAC đã thay đổi.
+The principle to hold throughout: **mitigating cache stampede is a performance optimization; authorization correctness always takes higher priority.** Specifically, never use a stale `ALLOW` decision to mask a cache incident if a role has been revoked or ABAC context has changed.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao một key nóng (hot key) vừa hết hạn có thể tạo hàng loạt lần tính lại quyết định phân quyền.
-2. Phân biệt cache stampede với cache penetration, hot key, stale authorization decision và lỗi cache invalidation.
-3. Áp dụng request coalescing/singleflight, khóa phân tán, TTL jitter, giới hạn đồng thời và cách xử lý quá tải.
-4. Thiết kế luồng kiểm tra quyền tại server bảo toàn ranh giới tenant, scope, phiên bản role/policy và điều kiện ABAC trong lúc xử lý stampede.
-5. Kiểm thử đồng thời, mất kết nối cache, thu hồi quyền và tính đúng đắn của cache sau khi policy thay đổi.
+1. Explain why a hot key that just expired can trigger a surge of authorization decision recomputations.
+2. Distinguish cache stampede from cache penetration, hot keys, stale authorization decisions, and cache invalidation bugs.
+3. Apply request coalescing/singleflight, distributed locks, TTL jitter, concurrency limits, and overload handling.
+4. Design a server-side permission check flow preserving tenant boundaries, scope, role/policy versions, and ABAC conditions during stampede handling.
+5. Test concurrency, cache disconnection, permission revocation, and cache correctness after policy changes.
 
-## 1. Cache stampede diễn ra như thế nào?
+## 1. How does a cache stampede happen?
 
-Giả sử một dashboard gọi liên tục:
+Suppose a dashboard repeatedly calls:
 
 ```text
 authorize(user:u_42, action:project:read, resource:project:p_17,
           tenant:t_acme, policyRevision:v12)
 ```
 
-Một quyết định trước đó được cache trong 20 giây. Đúng lúc entry hết hạn, 300 request cùng tới. Nếu mỗi request đều thấy `MISS` rồi gọi policy engine độc lập, có thể xảy ra:
+A previous decision was cached for 20 seconds. Right when the entry expires, 300 requests arrive together. If each request sees `MISS` and independently calls the policy engine, the following occurs:
 
 ```mermaid
 sequenceDiagram
@@ -40,42 +40,42 @@ sequenceDiagram
     Cache-->>A: MISS
     Cache-->>B: MISS
     Cache-->>C: MISS
-    A->>PDP: evaluate cùng decision
-    B->>PDP: evaluate cùng decision
-    C->>PDP: evaluate cùng decision
+    A->>PDP: evaluate same decision
+    B->>PDP: evaluate same decision
+    C->>PDP: evaluate same decision
     PDP-->>A: ALLOW
     PDP-->>B: ALLOW
     PDP-->>C: ALLOW
 ```
 
-Thay vì một phép đánh giá quyền, hệ thống thực hiện ba phép trong sơ đồ; với thực tế hàng trăm hoặc hàng nghìn request, mức lãng phí lớn hơn nhiều. Một chính sách thường đòi hỏi nhiều phép đọc role assignment, group membership, ACL tài nguyên, thuộc tính của resource và phiên bản policy. Khi DB chậm vì tải tăng, các request tiếp tục chồng lên nhau, dẫn đến hiệu ứng dây chuyền.
+Instead of one permission evaluation, the system runs three in the diagram; in reality with hundreds or thousands of requests, the waste is far larger. A policy often requires multiple reads of role assignments, group memberships, resource ACLs, resource attributes, and policy versions. As the DB slows under rising load, requests pile up further, triggering a cascading failure.
 
-### 1.1. Những thời điểm stampede thường xuất hiện
+### 1.1. When stampedes commonly appear
 
-- **Cold start:** hệ thống vừa triển khai, cache trống, nhiều request cùng đổ vào endpoint.
-- **TTL đồng loạt:** nhiều entry được tạo trong cùng thời điểm (ví dụ ngay sau deployment) và hết hạn cùng lúc.
-- **Invalidation diện rộng:** admin thay đổi policy hoặc định nghĩa role, khiến hàng loạt decision key phải tính lại.
-- **Cache node lỗi hoặc mất kết nối:** mọi instance chuyển sang nguồn quyền trong cùng thời điểm.
-- **Một key quá nóng:** nhiều request lặp cùng phép kiểm tra, ví dụ cùng service principal dùng chung tài nguyên; một lần miss đủ tạo tải đột biến.
-- **Truy vấn quyền theo danh sách:** một request cần kiểm tra quyền của hàng trăm tài nguyên; nhiều request song song có thể nhân số lần gọi policy engine.
+- **Cold start:** system just deployed, cache is empty, heavy traffic hits endpoints simultaneously.
+- **Synchronized TTL expiration:** many entries created at the same time (e.g., right after deployment) expire together.
+- **Widespread invalidation:** admin updates a policy or role definition, forcing bulk decision keys to recompute.
+- **Cache node failure or disconnection:** all instances fall back to the permission authority at the same moment.
+- **An overly hot key:** many requests repeat the same check, e.g., a shared service principal on a shared resource; one miss causes a traffic spike.
+- **List permission queries:** a single request checks permissions across hundreds of resources; parallel requests multiply policy engine calls.
 
-Một mô hình gần đúng: nếu có `N` request đồng thời miss cùng key và một phép tính mất `L` mili giây, cách làm ngây thơ có thể tạo **xấp xỉ N phép tính** trong khoảng đó. Cơ chế gộp request trong *một tiến trình* có thể giảm thành **một phép tính cho cùng key tại cùng thời điểm trên tiến trình ấy**, nếu đầu vào và điều kiện dùng chung thực sự tương đương.
+An approximate model: if `N` concurrent requests miss the same key and one evaluation takes `L` milliseconds, a naive implementation can generate **roughly N evaluations** in that window. Request coalescing within *a single process* can reduce that to **one evaluation for the same key at the same moment on that process**, provided shared inputs and conditions are genuinely equivalent.
 
-### 1.2. Phân biệt các vấn đề cache gần nhau
+### 1.2. Distinguishing closely related cache problems
 
-| Hiện tượng | Dấu hiệu | Cách xử lý chính |
+| Phenomenon | Symptom | Primary mitigation |
 | --- | --- | --- |
-| **Stampede** | Nhiều request miss **cùng key** và tính lại đồng thời | Singleflight, khóa phân tán, giới hạn đồng thời |
-| **Cache penetration** | Nhiều key không tồn tại hoặc không có khả năng cache, liên tục miss | Kiểm tra đầu vào, hạn chế truy vấn, negative caching khi an toàn |
-| **Hot key** | Một key nhận lượng request rất cao, kể cả khi cache hit | Tối ưu đọc, phân tải, cache gần ứng dụng |
-| **Stale decision** | Cache hit nhưng `ALLOW/DENY` không còn đúng | Revision, invalidation, TTL phù hợp, đánh giá lại khi cần |
-| **Cache avalanche** | Hàng loạt key khác nhau hết hạn/cùng mất khả dụng | TTL jitter, phân bổ tải, phục hồi có kiểm soát |
+| **Stampede** | Many requests miss the **same key** and recompute concurrently | Singleflight, distributed lease, concurrency limits |
+| **Cache penetration** | Many nonexistent or uncacheable keys repeatedly miss | Input validation, query throttling, safe negative caching |
+| **Hot key** | One key receives huge request volume, even on cache hit | Read optimization, load distribution, near-app caching |
+| **Stale decision** | Cache hit yet `ALLOW/DENY` is no longer accurate | Revisions, invalidation, proper TTL, re-evaluation when needed |
+| **Cache avalanche** | Large numbers of distinct keys expire or become unavailable together | TTL jitter, load distribution, controlled recovery |
 
-Những vấn đề này có thể đồng thời xảy ra. Ví dụ một thay đổi policy làm invalidation hàng nghìn key; trong mỗi key nóng lại có nhiều request song song miss. Khi đó cần cả chiến lược phân tải trên diện rộng và gộp tính toán theo từng key.
+These issues can occur simultaneously. For example, a policy change invalidates thousands of keys; on each hot key, many parallel requests miss. Both broad load distribution and per-key computation coalescing are needed.
 
-## 2. Ràng buộc an toàn trước khi tối ưu
+## 2. Security constraints before optimizing
 
-Đối với authorization, cache key không thể chỉ là `userId` hoặc `roleId`. Kết quả được xác định bởi bộ dữ kiện được policy sử dụng:
+For authorization, a cache key cannot be just `userId` or `roleId`. Results are determined by the set of facts used by the policy:
 
 ```text
 Decision = evaluate(
@@ -85,117 +85,117 @@ Decision = evaluate(
 )
 ```
 
-Ví dụ `u_42` có `project_editor` tại `p_17`, không có tại `p_19`. Nếu coalescing theo `(userId, action)`, request sửa tài liệu ở `p_19` có thể nhận nhầm kết quả `ALLOW` của `p_17`. Đây là lỗi BOLA/IDOR do **gộp sai đối tượng**, nghiêm trọng hơn việc hệ thống chậm.
+For example, `u_42` holds `project_editor` on `p_17`, not on `p_19`. Coalescing by `(userId, action)` could let a request editing a document in `p_19` erroneously receive `p_17`'s `ALLOW` result. That is a BOLA/IDOR flaw from **wrongly coalescing objects**, worse than a slow system.
 
-| Thành phần phân quyền | Phải bảo toàn khi tạo key/gộp request |
+| Authorization component | Must be preserved when keying/coalescing requests |
 | --- | --- |
-| Chủ thể | `principalId`, loại danh tính, trạng thái xác thực và ủy quyền khi chính sách sử dụng |
-| Hành động | Tên action chuẩn hóa: `document:read` khác `document:update` |
-| Tài nguyên | Loại tài nguyên, ID, tenant, scope và quan hệ cấp đối tượng cần thiết |
-| Chính sách | Phiên bản policy, phiên bản role/permission definition liên quan |
-| Trạng thái quyền | Revision đáng tin cậy của role binding, ACL và group membership |
-| ABAC | Thuộc tính tài nguyên, MFA, network zone, điều kiện thời gian và các dependency động khác |
+| Subject | `principalId`, identity type, auth state, and delegation when policy uses it |
+| Action | Normalized action name: `document:read` differs from `document:update` |
+| Resource | Resource type, ID, tenant, scope, and required object-level relationships |
+| Policy | Policy version, relevant role/permission definition versions |
+| Permission state | Trusted revisions of role bindings, ACLs, and group memberships |
+| ABAC | Resource attributes, MFA, network zone, time conditions, and other dynamic dependencies |
 
-**Chỉ gộp các request được phép dùng chung cùng một kết quả ở cùng một thời điểm.** Trường hợp policy dựa vào nonce, quota, số lần sử dụng, trạng thái chống gian lận hoặc thao tác một lần thì thường không nên chia sẻ/cached kết quả.
+**Only coalesce requests permitted to share the exact same result at the same point in time.** When policies depend on nonces, quotas, usage counts, anti-fraud state, or one-time operations, results generally should not be shared/cached.
 
-### 2.1. Ba nguồn sự thật khác nhau
+### 2.1. Three distinct sources of truth
 
-1. **Danh tính:** mỗi request vẫn phải xác thực phiên/token theo cơ chế hệ thống; cache decision không thay bước này.
-2. **Trạng thái quyền:** role assignment, ACL, membership, thuộc tính và policy được đọc từ nguồn có thẩm quyền với mức nhất quán thích hợp.
-3. **Kết quả tạm thời:** cache quyết định chỉ được sử dụng khi phiên bản và ngữ cảnh của nguồn sự thật còn hợp lệ.
+1. **Identity:** every request must still authenticate its session/token per system mechanisms; decision caching does not replace this step.
+2. **Permission state:** role assignments, ACLs, memberships, attributes, and policies are read from authoritative sources with appropriate consistency.
+3. **Ephemeral results:** cached decisions are used only while the source-of-truth versions and context remain valid.
 
-Khi actor bị thu hồi `tenant_admin`, việc vừa xảy ra stampede không phải lý do chấp nhận một `ALLOW` cũ. Nếu không xác minh được dữ kiện quyền tại thời điểm request, hệ thống phải xử lý lỗi một cách an toàn theo chính sách, chẳng hạn trả `503 Service Unavailable` cho sự cố hạ tầng. Không đổi lỗi hạ tầng thành `403` mang vẻ như một quyết định policy đã được đánh giá.
+When an actor has `tenant_admin` revoked, an ongoing stampede is no reason to accept a stale `ALLOW`. If permission facts cannot be verified at request time, the system must handle the failure safely per policy—such as returning `503 Service Unavailable` for an infrastructure failure. Never turn infrastructure errors into `403` disguised as an evaluated policy denial.
 
-## 3. Các kỹ thuật giảm stampede
+## 3. Techniques to mitigate stampedes
 
-### 3.1. Singleflight: gộp các request đồng thời trong cùng instance
+### 3.1. Singleflight: coalescing concurrent requests within one instance
 
-**Singleflight** hoặc *request coalescing* giữ một `Promise` đang tính cho mỗi key. Request đầu tiên tính; request sau cùng key **chờ cùng Promise**, thay vì gọi policy engine thêm lần nữa. Khi xong, Promise phải được xóa khỏi bảng in-flight, kể cả khi thất bại.
+**Singleflight** or *request coalescing* tracks an in-flight `Promise` per key. The first request computes; subsequent requests for the same key **await the same Promise** instead of calling the policy engine again. Upon completion, the Promise must be removed from the in-flight map, even on failure.
 
 ```text
-100 request same key trên một instance
-  -> 1 request trở thành leader (compute)
-  -> 99 request follower chờ kết quả
-  -> 1 lần gọi policy engine (nếu cùng trạng thái)
+100 same-key requests on one instance
+  -> 1 request becomes leader (computes)
+  -> 99 follower requests wait for result
+  -> 1 policy engine call (if same state)
 ```
 
-Ưu điểm là triển khai đơn giản, không cần khóa phân tán. Giới hạn là nếu có 8 instance, về lý thuyết vẫn có tối đa 8 leader cho cùng key; đồng thời, đầu vào phân quyền cần được chuẩn hóa và gắn revision tin cậy **trước khi** gộp. Nếu phần nạp ACL/role trước singleflight mới là nút thắt, cần xem lại phạm vi gộp, batch lookup hoặc cache dữ liệu phụ thuộc với mức nhất quán phù hợp.
+Pros: simple to implement, requires no distributed locks. Limitation: with 8 instances, theoretically up to 8 leaders still run for the same key; meanwhile, authorization inputs must be normalized and tagged with trusted revisions **before** coalescing. If loading ACLs/roles prior to singleflight is the real bottleneck, revisit coalescing scope, batch lookups, or caching dependency data at matching consistency.
 
-### 3.2. Khóa phân tán: phối hợp nhiều instance
+### 3.2. Distributed locks: coordinating across multiple instances
 
-Nếu nhiều instance dùng chung Redis, có thể dùng một **lease** ngắn theo key để chỉ một instance chịu trách nhiệm tính lại và ghi cache:
+When multiple instances share Redis, a short per-key **lease** ensures only one instance recomputes and populates the cache:
 
 ```mermaid
 flowchart TD
-    A[Cache miss] --> B{Giành lease theo key?}
-    B -- Có --> C[Leader đọc lại cache]
-    C --> D{Đã có entry hợp lệ?}
-    D -- Có --> E[Dùng entry còn hợp lệ]
+    A[Cache miss] --> B{Acquire lease for key?}
+    B -- Yes --> C[Leader re-reads cache]
+    C --> D{Valid entry already exists?}
+    D -- Yes --> E[Use still-valid entry]
     E --> H
-    D -- Không --> F[Đánh giá policy từ nguồn tin cậy]
-    F --> G[Ghi entry phù hợp TTL/revision]
-    G --> H[Nhả lease nếu còn sở hữu]
-    B -- Không --> I[Follower chờ có giới hạn + jitter]
-    I --> J{Đã có entry hợp lệ?}
-    J -- Có --> K[Trả entry]
-    J -- Không --> L{Hết thời gian chờ?}
-    L -- Không --> I
-    L -- Có --> M[Fallback theo ngân sách tải, hoặc báo tạm thời không sẵn sàng]
+    D -- No --> F[Evaluate policy from trusted source]
+    F --> G[Write entry with safe TTL/revision]
+    G --> H[Release lease if still owned]
+    B -- No --> I[Follower waits with bound + jitter]
+    I --> J{Valid entry exists?}
+    J -- Yes --> K[Return entry]
+    J -- No --> L{Wait deadline reached?}
+    L -- No --> I
+    L -- Yes --> M[Fallback within load budget, or return temporarily unavailable]
 ```
 
-Với Redis, thao tác nhận lease thường dùng `SET lockKey token NX PX leaseMs`. **Token phải ngẫu nhiên và riêng cho mỗi chủ sở hữu**; khi nhả lease, dùng lệnh nguyên tử chỉ xóa khi token vẫn khớp, tránh xóa nhầm lease của instance khác. Lease phải có hạn để tránh lock kẹt khi process crash.
+With Redis, acquiring a lease typically uses `SET lockKey token NX PX leaseMs`. **The token must be random and unique per owner**; when releasing the lease, use an atomic compare-and-delete command so one instance never deletes another's lease. Leases must have an expiration to avoid deadlocks if a process crashes.
 
-Tuy nhiên, lease hết hạn trong lúc leader vẫn đang chạy có thể làm hai instance cùng tính; **khóa phân tán chủ yếu giảm tải, không đảm bảo exactly-once**. Với thao tác ghi trạng thái chung cần tính nhất quán mạnh, dùng phiên bản/fencing hoặc so sánh điều kiện khi ghi. Riêng quyết định phân quyền, điểm quyết định bảo mật vẫn là revision/ngữ cảnh tin cậy, không phải việc có giành được lock hay không. Follower không được xem việc giữ lock hoặc thấy lock hết hạn là bằng chứng `ALLOW`.
+However, a lease expiring while the leader is still running can cause two instances to compute simultaneously; **distributed locks mainly reduce load, not guarantee exactly-once**. For shared state writes needing strong consistency, use versioning/fencing or compare-and-set on write. For authorization decisions, the security decision point remains trusted revisions/context, not whether a lock was won. Followers must never treat holding a lock or seeing a lock expire as proof of `ALLOW`.
 
-Giữ thời gian chờ có giới hạn. Khi leader chậm, đừng cho tất cả follower tự đồng loạt đánh giá: điều đó tạo một stampede thứ hai. Có thể giới hạn tổng số request được phép fallback, trả lỗi tạm thời hoặc áp dụng backpressure theo yêu cầu độ sẵn sàng của API.
+Keep wait times bounded. When a leader is slow, do not let all followers fall back to evaluating simultaneously: that triggers a second stampede. Cap total fallback evaluations, return temporary errors, or apply backpressure per API availability requirements.
 
-### 3.3. TTL jitter: tránh hết hạn đồng loạt
+### 3.3. TTL jitter: preventing simultaneous expiration
 
-Nếu đặt TTL cố định là 60 giây cho hàng nghìn key được tạo trong cùng khoảng thời gian, chúng có thể cùng hết hạn. TTL jitter chọn ngẫu nhiên một TTL **không vượt quá giới hạn an toàn**:
+If a fixed 60-second TTL is set on thousands of keys created together, they can expire together. TTL jitter randomizes TTL **without exceeding the safe bound**:
 
 ```text
 maxAllowedTtl = min(configTtl, policyValidUntil - now, contextValidUntil - now)
 actualTtl     = randomBetween(0.75 * maxAllowedTtl, maxAllowedTtl)
 ```
 
-Các mốc chỉ minh họa; trong hệ thống thật, phải xét cả ngày hết hạn quyền, phiên xác thực, thời điểm MFA hết hiệu lực và ranh giới ABAC (ví dụ giờ làm việc kết thúc). Jitter phân tán thời điểm hết hạn, nhưng **không có tác dụng hợp thức hóa một kết quả stale** và không thay yêu cầu invalidation khi policy/role thay đổi.
+These bounds are illustrative; in real systems, consider permission expiration, authentication session, MFA expiration, and ABAC boundaries (e.g., end of business hours). Jitter spreads out expiration times, yet **does not legitimize stale results** and does not replace invalidation when policies/roles change.
 
-### 3.4. Prewarming và cập nhật chủ động
+### 3.4. Prewarming and proactive refresh
 
-Có thể chủ động nạp một số decision phổ biến sau deploy hoặc trước thời gian tải cao **khi biết chính xác đầu vào, policy version và trạng thái quyền**, để tránh cold start. Không nên tạo sẵn `ALLOW` chỉ vì một người dùng thường có quyền; prewarm cần đi qua cùng policy engine và các kiểm tra của đường request thật.
+Popular decisions can be proactively populated after deployment or before peak load **when exact inputs, policy versions, and permission states are known**, avoiding cold starts. Never pre-generate `ALLOW` simply because a user usually has access; prewarming must go through the exact same policy engine and checks as real request paths.
 
-Với nhiều tenant, prewarming có thể tạo ra tải lớn và làm lộ thông tin nếu khóa không được cô lập. Giới hạn số key, ngân sách truy vấn và quyền của tiến trình chạy prewarm.
+With multi-tenancy, prewarming can create heavy load and leak data if keys are unisolated. Bound key counts, query budgets, and the prewarming process's permissions.
 
-### 3.5. Giới hạn đồng thời, queue và load shedding
+### 3.5. Concurrency limits, queues, and load shedding
 
-Singleflight giảm trùng lặp **trên cùng key**; nếu 10.000 request hỏi 10.000 key khác nhau, nó không giảm đáng kể tải. Khi đó cần:
+Singleflight deduplicates **on the same key**; if 10,000 requests ask 10,000 distinct keys, it barely reduces load. Then you need:
 
-- **Semaphore/concurrency limit** giới hạn số phép policy evaluation đồng thời cho mỗi instance hoặc trên toàn hệ thống.
-- **Queue có kích thước và timeout giới hạn** để tránh tăng bộ nhớ vô hạn.
-- **Rate limiting** theo principal, tenant, endpoint và nguồn gọi khi phù hợp, đồng thời tránh để một tenant độc chiếm tài nguyên.
-- **Batch evaluation** khi policy engine hỗ trợ để xử lý nhiều resource cùng một lần mà vẫn kiểm tra từng resource.
-- **Circuit breaker** đối với dịch vụ quyền đang lỗi, kèm một fallback an toàn; không tự động `ALLOW`.
+- **Semaphore/concurrency limit** bounding concurrent policy evaluations per instance or system-wide.
+- **Bounded-size and bounded-timeout queues** to prevent unbounded memory growth.
+- **Rate limiting** by principal, tenant, endpoint, and caller where appropriate, preventing one tenant from starving resources.
+- **Batch evaluation** when the policy engine supports checking multiple resources at once while still enforcing per-resource checks.
+- **Circuit breaker** for failing permission services, paired with a safe fallback; never default to `ALLOW`.
 
-Nếu vượt ngân sách xử lý, có thể trả `429` khi người gọi vượt giới hạn hoặc `503` khi dịch vụ không đủ năng lực. Phân biệt các lỗi này với `403` do policy từ chối.
+If processing budgets are exceeded, return `429` when callers exceed limits or `503` when the service lacks capacity. Distinguish these errors from policy-denied `403`.
 
-### 3.6. Có nên dùng stale-while-revalidate?
+### 3.6. Should stale-while-revalidate be used?
 
-Với cache thông thường, `stale-while-revalidate` trả dữ liệu cũ ngay lập tức và tính lại trong nền, giúp giảm stampede. **Đối với quyết định phân quyền, đây là kỹ thuật rủi ro cao.**
+For ordinary caches, `stale-while-revalidate` returns old data immediately and recomputes in the background, reducing stampedes. **For authorization decisions, this is a high-risk technique.**
 
-Nếu admin thu hồi role lúc 10:00:05 nhưng decision `ALLOW` cũ vẫn được phục vụ trong khi revalidate, người dùng có thể tiếp tục truy cập trái phép. Do đó:
+If an admin revokes a role at 10:00:05 while a stale `ALLOW` continues being served during revalidation, the user retains unauthorized access. Therefore:
 
-| Loại kết quả | Khi stale | Hướng xử lý |
+| Result type | When stale | Handling approach |
 | --- | --- | --- |
-| `ALLOW` cho hành động nhạy cảm | Có thể cấp quyền đã bị thu hồi | **Không phục vụ stale; kiểm tra mới từ nguồn đáng tin cậy** |
-| `ALLOW` cho thao tác ít nhạy cảm | Vẫn có nguy cơ sai phạm vi hoặc ngữ cảnh | Chỉ cân nhắc nếu chính sách cho phép bounded staleness rõ ràng và đã xác minh revision/ngữ cảnh cần thiết |
-| `DENY` | Có thể từ chối người vừa được cấp quyền | Chỉ dùng nếu chấp nhận độ trễ cấp quyền và phân biệt được quyết định policy với lỗi hệ thống |
-| Lỗi/timeout | Không phải quyết định phân quyền | Không cache thành `ALLOW`; trả lỗi/fallback theo chính sách |
+| `ALLOW` for sensitive actions | Could grant revoked permissions | **Do not serve stale; check fresh from trusted source** |
+| `ALLOW` for low-sensitivity operations | Still risks wrong scope or context | Consider only if policy explicitly allows bounded staleness and required revisions/context are verified |
+| `DENY` | Might deny a newly authorized user | Use only if grant delay is acceptable and policy denials are distinguished from system errors |
+| Errors/timeouts | Not an authorization decision | Never cache as `ALLOW`; return error/fallback per policy |
 
-Trong phần lớn endpoint ghi/sửa/xóa dữ liệu, thao tác quản trị role và truy cập tài nguyên nhạy cảm, nên chọn **chờ kết quả mới có giới hạn hoặc fail closed** thay vì dùng `ALLOW` stale.
+Across most data-write/edit/delete endpoints, role admin operations, and sensitive resource accesses, choose **bounded waiting for fresh results or fail closed** rather than serving stale `ALLOW`.
 
-## 4. Triển khai singleflight an toàn ở server
+## 4. Implementing safe singleflight on the server
 
-Ví dụ TypeScript sau sử dụng `Map<string, Promise<Decision>>` để gộp các phép đánh giá đang chạy trong cùng một instance. Đây là **mã minh họa**, không phải thư viện đầy đủ để dùng nguyên xi cho production:
+The following TypeScript example uses `Map<string, Promise<Decision>>` to coalesce in-flight evaluations within one instance. This is **illustrative code**, not a production-ready drop-in library:
 
 ```ts
 type Decision = {
@@ -228,12 +228,12 @@ async function authorize(
   action: string,
   resourceRef: ResourceRef
 ): Promise<Decision> {
-  // Lấy tenant từ danh tính đã xác thực, đọc policy/revision đủ mới;
-  // kiểm tra scope, ABAC và ranh giới tenant trước khi tạo cache key.
+  // Derive tenant from authenticated identity, read sufficiently fresh policy/revisions;
+  // check scope, ABAC, and tenant boundaries before building cache key.
   const facts = await loadTrustedAuthzFacts(authenticated, action, resourceRef);
 
   if (facts.sensitiveAction || !facts.dependenciesKnown) {
-    return policyEngine.evaluate(facts); // Không cache hoặc dùng stale ALLOW.
+    return policyEngine.evaluate(facts); // Do not cache or use stale ALLOW.
   }
 
   const key = "authz:v4:" + sha256(canonicalJson({
@@ -262,20 +262,20 @@ async function authorize(
   if (hit) return hit;
 
   return singleflight(key, async () => {
-    // Double-check: một request khác có thể đã điền cache.
+    // Double-check: another request may have populated the cache.
     const secondHit = await readValidCache();
     if (secondHit) return secondHit;
 
-    // Lỗi policy engine phải lan ra thành lỗi hệ thống thích hợp,
-    // không được âm thầm chuyển thành ALLOW.
+    // Policy engine errors must propagate as proper system errors,
+    // never silently converted into ALLOW.
     const decision = await policyEngine.evaluate(facts);
-    const maxTtlMs = 3_000; // Minh họa, không phải TTL khuyến nghị chung.
+    const maxTtlMs = 3_000; // Illustrative, not a general recommended TTL.
     const hardExpiryMs = Math.min(
       Date.now() + maxTtlMs,
       decision.validUntilMs,
       facts.contextValidUntilMs
     );
-    // Jitter chỉ rút ngắn thời gian sống; giữ cứng mốc hết hạn.
+    // Jitter only shortens lifetime; preserves hard expiration bound.
     const ttlMs = Math.floor(
       (hardExpiryMs - Date.now()) * (0.75 + Math.random() * 0.25)
     );
@@ -300,128 +300,128 @@ async function authorize(
 }
 ```
 
-**Cần hiểu giới hạn của ví dụ:**
+**Understand the limitations of the example:**
 
-1. `loadTrustedAuthzFacts` có thể vẫn là bước đắt tiền trước singleflight. Cần đo chính xác nút thắt; có thể batch hoặc gộp phần đọc dữ liệu nếu biết chắc những request tương đương, nhưng không gộp mù quáng trước xác thực/kiểm tra tenant.
-2. `Map` được giữ trong bộ nhớ tiến trình: khi nhiều instance chạy song song, mỗi instance có leader riêng. Cần theo dõi số in-flight key, giới hạn tài nguyên và cân nhắc distributed lease nếu policy engine là tài nguyên khan hiếm.
-3. Revision trong key chỉ hữu ích nếu chúng **đủ mới**. Nếu role đã revoke nhưng `facts.principalRevision` vẫn đọc từ replica cũ, cache có thể trả `ALLOW` sai. Muốn thu hồi có hiệu lực ngay, cần snapshot nhất quán hoặc kiểm tra trực tiếp phù hợp.
-4. Cache key phải phân biệt cả những context ảnh hưởng kết quả; thông tin có thời hạn phải giới hạn `validUntilMs`. Không đưa token, mật khẩu hoặc dữ liệu nhạy cảm thô vào key.
-5. `ALLOW` kèm `obligations` (ví dụ bắt buộc xác thực lại hoặc ghi approval) được bỏ qua cache trong ví dụ để tránh quên thực thi nghĩa vụ.
-6. Việc cùng chờ một Promise không miễn trừ timeout, hủy request và giới hạn số follower. Nếu policy engine ngừng phản hồi, hệ thống phải giải phóng tài nguyên và trả lỗi phù hợp.
+1. `loadTrustedAuthzFacts` may itself be an expensive step prior to singleflight. Measure the exact bottleneck; data reads can be batched or coalesced if request equivalence is certain, yet never coalesce blindly before authentication/tenant checks.
+2. `Map` lives in process memory: across parallel instances, each instance has its own leader. Track in-flight key counts, bound resources, and consider distributed leases if the policy engine is a scarce resource.
+3. Revisions in keys help only if they are **sufficiently fresh**. If a role was revoked yet `facts.principalRevision` is still read from a lagging replica, cache can return a wrong `ALLOW`. For immediate revocation, use consistent snapshots or appropriate direct checks.
+4. Cache keys must distinguish context affecting results; time-bounded info must cap `validUntilMs`. Never put tokens, passwords, or raw sensitive data in keys.
+5. `ALLOW` with `obligations` (e.g., mandatory re-authentication or approval logging) skips caching in the example to avoid forgetting obligations.
+6. Sharing a Promise does not exempt timeouts, cancellation, or follower limits. If the policy engine stops responding, release resources and return an appropriate error.
 
-### 4.1. Biến thể với distributed lease
+### 4.1. Variant with distributed lease
 
-Một cách triển khai ở nhiều instance:
+A multi-instance implementation approach:
 
 ```text
-1. GET decisionKey, kiểm tra TTL + revision.
-2. Nếu MISS, cố gắng SET lockKey randomToken NX PX leaseMs.
+1. GET decisionKey, check TTL + revision.
+2. If MISS, attempt SET lockKey randomToken NX PX leaseMs.
 3. Leader:
-     - GET lại decisionKey (double-check).
-     - Đánh giá theo facts đủ mới.
-     - Chỉ ghi decision với key/revision tương ứng, TTL an toàn.
-     - Release lease bằng compare-token-and-delete nguyên tử.
+     - GET decisionKey again (double-check).
+     - Evaluate against sufficiently fresh facts.
+     - Write decision only for matching key/revision, with safe TTL.
+     - Release lease via atomic compare-token-and-delete.
 4. Follower:
-     - Chờ ngắn với jitter và có deadline.
-     - GET lại decisionKey và xác minh revision + expiry.
-     - Nếu deadline hết, đi qua fallback có giới hạn hoặc trả lỗi tạm thời.
+     - Wait briefly with jitter and a deadline.
+     - GET decisionKey again and verify revision + expiry.
+     - If deadline expires, take bounded fallback or return temporary error.
 ```
 
-Không dùng distributed lock như một cơ chế ủy quyền: người giữ lock **không có thêm quyền**, follower **không được mặc định `ALLOW`** vì leader đã bắt đầu tính. Trường hợp cả Redis và policy engine đều lỗi, hệ thống phải bảo vệ tài nguyên bằng cách từ chối xử lý thao tác có rủi ro hoặc trả lỗi hạ tầng.
+Never use distributed locks as an authorization mechanism: holding a lock **grants no extra permissions**, and followers **must never default to `ALLOW`** just because a leader started computing. If both Redis and the policy engine fail, protect resources by refusing risky operations or returning infrastructure errors.
 
-## 5. Khi cấp hoặc thu hồi quyền làm phát sinh stampede
+## 5. When granting or revoking permissions triggers a stampede
 
-Thay đổi role, ACL, group membership, thuộc tính tài nguyên hoặc policy có thể vô hiệu hóa nhiều decision key. Dưới đây là trình tự mong muốn sau một lần **revoke**:
+Changes to roles, ACLs, group memberships, resource attributes, or policies can invalidate many decision keys. Below is the desired sequence after a **revoke**:
 
 ```text
 T0: authorize(u_42, document:update, doc_17) = ALLOW
-    cache chứa key phiên bản principalRev=81.
+    cache holds key with principalRev=81.
 
-T1: Admin revoke project_editor của u_42 tại p_17.
-    Transaction commit: assignment bị thu hồi,
-    principalRev tăng từ 81 lên 82; ghi audit/outbox.
+T1: Admin revokes u_42's project_editor on p_17.
+    Transaction commits: assignment revoked,
+    principalRev increments from 81 to 82; audit/outbox written.
 
-T2: 200 request update doc_17 tới cùng lúc.
-    Mỗi request xác thực và lấy revision đủ mới (=82).
-    Key mới khác key rev=81 => MISS.
+T2: 200 requests to update doc_17 arrive simultaneously.
+    Each request authenticates and reads sufficiently fresh revision (=82).
+    New key differs from rev=81 key => MISS.
 
-T3: Singleflight/lease cho phép ít request đánh giá policy mới.
-    Decision mới = DENY; các follower chỉ nhận DENY hợp lệ.
+T3: Singleflight/lease lets few requests evaluate new policy.
+    New decision = DENY; followers receive valid DENY.
 
-T4: Event invalidation dọn key rev=81; TTL cũng dần xóa cache cũ.
+T4: Invalidation event cleans up rev=81 key; TTL also clears old cache.
 ```
 
-Trong thực tế, nếu revision ở `T2` còn bị đọc từ replica trễ hoặc cache invalidation đến chậm, cơ chế chống stampede **không sửa được** lỗi stale decision. Cần xác định cam kết nhất quán sau revoke trước khi chọn giải pháp: với các quyền cao, đường kiểm tra phải bảo đảm không tái dùng `ALLOW` đã bị thu hồi.
+In practice, if revision at `T2` is still read from a lagging replica or invalidation arrives late, anti-stampede mechanisms **cannot fix** stale decision bugs. Define post-revoke consistency guarantees before picking solutions: for high privileges, the check path must ensure revoked `ALLOW`s are never reused.
 
-Ngược lại, một lần **grant** có thể khiến negative cache `DENY` đã cũ cản người được cấp quyền. Vấn đề có thể ít nghiêm trọng hơn stale `ALLOW`, nhưng vẫn ảnh hưởng tính đúng đắn và trải nghiệm. Revision và invalidation cần áp dụng cho cả hai hướng.
+Conversely, a **grant** can cause a stale `DENY` negative cache to block a newly authorized user. While typically less severe than stale `ALLOW`, it still impacts correctness and user experience. Revisions and invalidation must apply in both directions.
 
-### 5.1. Tại sao không nên tắt kiểm tra quyền khi quá tải?
+### 5.1. Why you must never turn off permission checks under overload
 
-Một anti-pattern thường gặp là:
+A common anti-pattern:
 
 ```ts
-// SAI: lỗi cache/PDP không phải bằng chứng được cấp quyền.
+// WRONG: cache/PDP failure is not proof of granted permission.
 if (cacheUnavailable || policyTimeout) {
   return { effect: "allow" };
 }
 ```
 
-Đường khôi phục đúng cần tách riêng:
+Proper recovery separates the paths:
 
-- **Cache lỗi, policy engine còn hoạt động:** đánh giá trực tiếp với số lượng đồng thời được giới hạn.
-- **Cache hoạt động, entry đã hết hạn:** không trả `ALLOW` stale cho thao tác nhạy cảm; thực hiện kiểm tra mới.
-- **Policy engine hoặc dữ kiện quyền không sẵn sàng:** không tự sinh quyết định cho phép; phản hồi lỗi hoặc từ chối thao tác theo chính sách fail closed.
-- **Request bị từ chối do policy:** trả `403` thích hợp, và ghi log/audit đúng loại từ chối.
+- **Cache fails, policy engine healthy:** evaluate directly under bounded concurrency.
+- **Cache healthy, entry expired:** never serve stale `ALLOW` for sensitive operations; run a fresh check.
+- **Policy engine or permission facts unavailable:** never fabricate an allow decision; return an error or deny per fail-closed policy.
+- **Request denied by policy:** return appropriate `403`, logging/auditing the exact denial type.
 
-Sự chậm trễ là vấn đề vận hành; bỏ qua phân quyền sẽ biến sự cố hiệu năng thành sự cố an ninh.
+Slowness is an operational issue; skipping authorization turns a performance incident into a security breach.
 
-## 6. Giám sát và chẩn đoán
+## 6. Monitoring and diagnostics
 
-Chỉ số `cache_hit_rate` thấp chưa đủ chứng minh stampede, vì nhiều request duy nhất cũng tạo miss. Cần đo mối tương quan giữa **số request miss cùng key** và **số lần thật sự đánh giá policy**.
+Low `cache_hit_rate` alone does not prove a stampede, since many unique requests also miss. Correlate **same-key misses** with **actual policy evaluations**.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `authz_cache_hit_rate`, `authz_cache_miss_rate` | Quan sát tình trạng cache theo endpoint/tenant |
-| `authz_singleflight_leader_total` | Số lần một instance thực sự tính lại key |
-| `authz_singleflight_join_total` | Số request được gộp chờ leader |
-| `authz_singleflight_wait_ms` | Thời gian follower chờ, đặc biệt p95/p99 |
-| `authz_policy_eval_total`, `authz_policy_eval_ms` | Tải và độ trễ của policy engine/DB |
-| `authz_inflight_keys`, `authz_waiters` | Số key đang tính và số follower chờ |
-| `authz_lock_acquire_failed_total`, `authz_lease_expired_total` | Tranh chấp và sự cố distributed lease |
-| `authz_invalidation_delay_ms`, `authz_stale_decision_detected_total` | Độ mới của trạng thái quyền và nguy cơ bảo mật |
-| `authz_overload_reject_total`, `authz_cache_error_total` | Backpressure và lỗi hạ tầng cache |
+| `authz_cache_hit_rate`, `authz_cache_miss_rate` | Observe cache health per endpoint/tenant |
+| `authz_singleflight_leader_total` | How many times an instance actually recomputed a key |
+| `authz_singleflight_join_total` | Number of requests coalesced waiting on a leader |
+| `authz_singleflight_wait_ms` | Follower wait duration, especially p95/p99 |
+| `authz_policy_eval_total`, `authz_policy_eval_ms` | Load and latency of policy engine/DB |
+| `authz_inflight_keys`, `authz_waiters` | Count of keys being computed and waiting followers |
+| `authz_lock_acquire_failed_total`, `authz_lease_expired_total` | Contention and distributed lease issues |
+| `authz_invalidation_delay_ms`, `authz_stale_decision_detected_total` | Permission state freshness and security risk |
+| `authz_overload_reject_total`, `authz_cache_error_total` | Backpressure and cache infrastructure errors |
 
-Ví dụ: nếu 500 request cùng miss một key trong 100 ms mà policy engine thực hiện 500 lần cùng một đánh giá, đó là dấu hiệu rõ của stampede. Nếu chính sách vẫn thực thi đúng nhưng p99 tăng, cần tối ưu đồng thời. Nếu quyết định cũ tiếp tục được phục vụ sau revoke, đó là **lỗi tính đúng đắn cần ưu tiên xử lý**.
+Example: if 500 requests miss the same key within 100 ms and the policy engine executes 500 identical evaluations, that clearly signals a stampede. If policies still enforce properly yet p99 rises, optimize concurrency. If old decisions continue being served after revoke, that is a **correctness bug taking top priority**.
 
-Đối với log, liên kết `request_id`, `trace_id`, `tenant_id`, action, loại tài nguyên, revision và trạng thái `cache_hit`/`singleflight_follower`/`policy_evaluated`. Không ghi raw JWT, session token hay thông tin nhạy cảm; chỉ dùng định danh/giá trị đã giảm thiểu phù hợp chính sách log. Audit các thao tác cấp/thu hồi role phải được ghi tại nguồn thay đổi, không lệ thuộc vào cache hit/miss.
+For logs, correlate `request_id`, `trace_id`, `tenant_id`, action, resource type, revision, and status (`cache_hit`/`singleflight_follower`/`policy_evaluated`). Never log raw JWTs, session tokens, or sensitive payloads; use minimized identifiers/values per logging policy. Audit role grant/revoke operations at the source of change, independent of cache hits/misses.
 
-## 7. Chiến lược kiểm thử
+## 7. Testing strategy
 
-Các test cần kiểm tra **hiệu năng khi trùng miss** và **quyền được thực thi chính xác**:
+Tests must verify both **efficiency on concurrent misses** and **accurate permission enforcement**:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| 100 request cùng key, cùng snapshot quyền, cache trống trên một instance | Một leader đánh giá; follower dùng chung kết quả; không phát sinh 100 lần gọi policy engine |
-| 100 request nhưng khác user/resource/action/tenant | Không gộp sai key, kết quả theo từng đối tượng |
-| TTL nhiều key cùng hết hạn | Tải tính lại được phân bố nhờ jitter/giới hạn đồng thời; không làm DB sụp |
-| Leader tính lỗi hoặc timeout | Các request chờ nhận lỗi phù hợp; entry in-flight được xóa để có thể retry |
-| Process leader crash khi có distributed lease | Lease hết hạn; follower có thể phục hồi có giới hạn, không deadlock vô thời hạn |
-| Lease hết hạn trước khi leader hoàn thành | Không coi lock là bảo đảm exactly-once, kết quả ghi cache được kiểm soát bằng revision/TTL |
-| Revoke role khi cache chứa `ALLOW` | Request mới theo cam kết nhất quán phải `DENY`, kể cả lúc stampede |
-| Grant role khi cache chứa `DENY` | Quyền mới có hiệu lực theo cam kết thời gian đã công bố |
-| Resource chuyển từ `draft` sang `locked` | Không gộp/tái dùng `ALLOW` theo resource revision cũ |
-| Cache bị mất kết nối | Policy engine được gọi qua limiter; không tự mặc định `ALLOW` |
-| Policy engine cũng không sẵn sàng | Không có truy cập trái phép; lỗi hạ tầng được báo đúng |
-| ABAC có hạn MFA hoặc mốc thời gian | Entry và singleflight không vượt qua expiry của điều kiện |
+| 100 same-key requests, same permission snapshot, empty cache on one instance | One leader evaluates; followers share result; does not trigger 100 policy engine calls |
+| 100 requests differing in user/resource/action/tenant | No cross-key coalescing; per-target results |
+| Multiple keys' TTLs expire simultaneously | Recomputation load is spread via jitter/concurrency caps; DB does not crash |
+| Leader errors or times out | Waiting requests receive appropriate error; in-flight entry is removed for retry |
+| Leader process crashes under distributed lease | Lease expires; followers recover within bounds, no infinite deadlock |
+| Lease expires before leader completes | Do not treat lock as exactly-once; cache writes gated by revision/TTL |
+| Role revoked while cache holds `ALLOW` | New requests per consistency SLA must `DENY`, even during stampede |
+| Role granted while cache holds `DENY` | New permission takes effect within published time bound |
+| Resource moves from `draft` to `locked` | Does not coalesce/reuse `ALLOW` under old resource revision |
+| Cache disconnected | Policy engine called through limiter; never defaults to `ALLOW` |
+| Policy engine also unavailable | Zero unauthorized access; infra errors reported properly |
+| ABAC with MFA expiry or time cutoff | Cached entries and singleflight do not exceed condition expiry |
 
-### 7.1. Ví dụ kiểm thử đồng thời
+### 7.1. Concurrency test example
 
-Đoạn mã kiểm thử minh họa cho cơ chế `singleflight` đơn giản:
+Test snippet illustrating a simple `singleflight` mechanism:
 
 ```ts
-it("gop 100 request trung key thanh mot lan policy evaluation", async () => {
+it("coalesces 100 same-key requests into one policy evaluation", async () => {
   let evaluations = 0;
-  const gate = deferred<void>(); // Promise được test điều khiển.
+  const gate = deferred<void>(); // Test-controlled Promise.
 
   const work = async (): Promise<Decision> => {
     evaluations++;
@@ -446,23 +446,23 @@ it("gop 100 request trung key thanh mot lan policy evaluation", async () => {
 });
 ```
 
-Đây là test minh họa cho **cơ chế gom Promise**, không chứng minh endpoint authorization là an toàn. Integration test phải thực sự tạo principal, tenant, role assignment, tài nguyên, policy và cache; sau đó phát request đồng thời qua server rồi đổi role/ACL giữa các đợt để kiểm tra **effective permission**, nhất là BOLA/IDOR và truy cập chéo tenant.
+This test illustrates **Promise coalescing**, not endpoint authorization safety. Integration tests must actually create principals, tenants, role assignments, resources, policies, and caches; then fire concurrent requests through the server while changing roles/ACLs between waves to verify **effective permissions**, especially BOLA/IDOR and cross-tenant access.
 
-### 7.2. Bài tập tình huống
+### 7.2. Case study exercise
 
-Một SaaS có hai tenant `t_red` và `t_blue`. User `u_8` có `project_editor` tại `t_red/project:p_1`. Hệ thống cache quyết định `document:update` với TTL 30 giây, có 6 instance API và Redis dùng chung.
+A SaaS system has two tenants `t_red` and `t_blue`. User `u_8` has `project_editor` on `t_red/project:p_1`. The system caches `document:update` decisions with a 30-second TTL across 6 API instances and shared Redis.
 
-Tình huống:
+Scenario:
 
-1. 600 request sửa cùng `doc_A` tới khi cache `ALLOW` vừa hết hạn.
-2. Ngay sau đó admin thu hồi `project_editor` và phát event invalidation, nhưng worker xử lý event trễ 5 giây.
-3. Một request khác cố sửa `doc_B` của `t_blue` với cùng `userId` cục bộ.
-4. Redis bị mất kết nối trong 10 giây, policy engine vẫn hoạt động nhưng chỉ xử lý an toàn 50 đánh giá đồng thời.
+1. 600 requests to edit `doc_A` arrive right as the cached `ALLOW` expires.
+2. Immediately afterward, an admin revokes `project_editor` and emits an invalidation event, yet the event worker lags by 5 seconds.
+3. Another request attempts to edit `t_blue`'s `doc_B` using the same local `userId`.
+4. Redis loses connectivity for 10 seconds; the policy engine remains up but can safely handle only 50 concurrent evaluations.
 
-**Yêu cầu:** Đề xuất cache key, chiến lược giảm stampede và phản hồi của API trong cả bốn bước. Giải thích cách chứng minh hệ thống không trả `ALLOW` sai sau revoke.
+**Task:** Propose cache keys, stampede mitigation strategies, and API responses across all four steps. Explain how to prove the system never returns a wrong `ALLOW` after revocation.
 
-**Đáp án tham khảo:** Key phải phân biệt tenant, subject, action, resource, scope, trạng thái ABAC và policy/assignment revision. Dùng singleflight trên mỗi instance có thể giảm số lần đánh giá cho một key từ 600 xuống tối đa khoảng 6 trong thời điểm chồng lấp; có thể dùng distributed lease nếu cần giảm thêm. Sau revoke, quyết định cũ bị loại khi server đọc revision mới từ nguồn đủ nhất quán; event invalidation trễ không được trở thành cơ sở cho phép dùng `ALLOW` cũ. Request ở `t_blue` phải kiểm tra tenant độc lập và bị từ chối nếu không có quyền. Khi Redis lỗi, dùng limiter để chỉ tối đa 50 đánh giá đồng thời, các request còn lại chờ có deadline hoặc nhận lỗi `503`; không trả `ALLOW` vì cache unavailable.
+**Reference answer:** Keys must distinguish tenant, subject, action, resource, scope, ABAC state, and policy/assignment revisions. Using singleflight per instance reduces evaluations for one key from 600 down to roughly 6 at most during overlap; distributed leases can cut it further. After revocation, old decisions are rejected when the server reads the new revision from a sufficiently consistent source; delayed invalidation events must never justify serving stale `ALLOW`. Requests in `t_blue` must undergo independent tenant checks and be denied if unauthorized. When Redis fails, use a limiter allowing at most 50 concurrent evaluations, while remaining requests wait with a deadline or receive `503`; never return `ALLOW` because the cache is unavailable.
 
-## 8. Ghi nhớ
+## 8. Key takeaways
 
-**Cache stampede** tạo ra nhiều phép đánh giá trùng lặp khi cache đồng thời miss hoặc bị invalidation. Công cụ quan trọng gồm **singleflight**, **distributed lease có thời hạn**, **TTL jitter**, **batch evaluation** và **giới hạn tải**. Trong hệ thống phân quyền, mọi cơ chế gộp request phải dùng key đại diện đúng cho **chủ thể – hành động – tài nguyên – ngữ cảnh – tenant – phiên bản chính sách/quyền**. Không phục vụ `ALLOW` stale cho thao tác nhạy cảm, không coi lỗi cache là quyền truy cập và không để cơ chế chống quá tải bỏ qua kiểm tra ở server.
+**Cache stampedes** generate duplicate evaluations when caches simultaneously miss or get invalidated. Key tools include **singleflight**, **time-bounded distributed leases**, **TTL jitter**, **batch evaluation**, and **load limiting**. In authorization systems, any request coalescing must use keys accurately representing **subject – action – resource – context – tenant – policy/permission versions**. Never serve stale `ALLOW` for sensitive operations, never treat cache errors as access grants, and never let overload protections bypass server-side checks.

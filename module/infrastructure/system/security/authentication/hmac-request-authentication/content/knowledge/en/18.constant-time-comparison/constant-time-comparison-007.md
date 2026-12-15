@@ -1,171 +1,171 @@
-# Timing trong error
+# Timing in Errors
 
-## 1. Một chữ ký sai có thể tiết lộ điều gì ngoài mã lỗi?
+## 1. What Can an Invalid Signature Reveal Beyond the Status Code?
 
-Trong hệ thống HTTP authentication bằng HMAC, client ký **canonical request** từ HTTP method, URI, selected headers và body/hash body bằng **shared secret**. Server dùng secret tương ứng để tính lại HMAC, so tag rồi kiểm tra timestamp, nonce và phân quyền. Khi request thất bại, server có thể trả cùng `401 Unauthorized` nhưng **thời gian xử lý** vẫn khác tùy lý do.
+In HMAC-based HTTP authentication, the client signs a **canonical request** built from the HTTP method, URI, selected headers, and body/body hash using a **shared secret**. The server uses the matching secret to recompute the HMAC, compare tags, and then check timestamp, nonce, and authorization. When a request fails, the server may return the exact same `401 Unauthorized` while **processing time** still varies by failure reason.
 
-Ví dụ quan sát được từ bên ngoài:
+Externally observable example:
 
 ```text
-Request A: key ID không tồn tại        -> lookup miss -> trả 401
-Request B: key ID hợp lệ, HMAC sai     -> lookup hit -> HMAC -> trả 401
-Request C: key ID bị thu hồi          -> lookup hit -> policy reject -> 401
-Request D: HMAC đúng, nonce đã dùng    -> HMAC -> shared nonce store -> 401
+Request A: nonexistent key ID          -> lookup miss -> returns 401
+Request B: valid key ID, wrong HMAC    -> lookup hit -> HMAC -> returns 401
+Request C: revoked key ID              -> lookup hit -> policy reject -> 401
+Request D: valid HMAC, reused nonce    -> HMAC -> shared nonce store -> 401
 ```
 
-Nếu các nhánh có độ trễ khác nhau **ổn định và đủ lớn**, một caller có thể phân biệt trạng thái nội bộ dù response body giống nhau. Đó là **timing side channel qua error path**. Trong chương *Constant-time comparison*, bài **Timing trong error** tập trung vào vấn đề này, không chỉ vào lệnh so sánh hai byte array.
+If branches exhibit **consistent and sufficiently large** latency differences, a caller can distinguish internal states despite identical response bodies. That is a **timing side channel through the error path**. In the *Constant-time comparison* chapter, **Timing in Errors** focuses on this broader issue—not merely on the line comparing two byte arrays.
 
-Bài thuộc module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Phạm vi module là xác thực request HMAC với shared secret và canonical method/URI/headers/body, chống replay bằng timestamp/nonce, key rotation, thử nghiệm proxy/gateway và phân biệt **authentication** với **authorization**. Timing trong error xuất hiện tại **mọi ranh giới** vừa nêu.
+This lesson belongs to module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. The module covers HMAC request authentication with shared secrets and canonical method/URI/headers/body, replay protection with timestamp/nonce, key rotation, proxy/gateway testing, and separating **authentication** from **authorization**. Timing in errors arises at **every one of those boundaries**.
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao **constant-time MAC comparison** là cần thiết nhưng **chưa đủ** để loại toàn bộ timing leak.
-- Phân biệt lỗi parse/format, credential lookup, key state, MAC mismatch, timestamp, nonce, authorization và outage.
-- Thiết kế phản hồi lỗi không vô tình tạo oracle tiết lộ key ID, client tồn tại, secret, tình trạng revocation hoặc tài nguyên.
-- Biết **khi nào cần cân bằng một phần công việc** giữa những nhánh lỗi, khi nào không nên cố làm toàn bộ request cùng thời gian.
-- Viết Java 17 sử dụng `MessageDigest.isEqual` với **raw tag bytes**, lookup credential scoped đúng client/key ID, và dummy HMAC work ở nhánh thích hợp.
-- Kiểm thử golden vector, error behavior, proxy/gateway, replay/rotation và đo timing có phương pháp.
+- Explain why **constant-time MAC comparison** is necessary yet **insufficient** to eliminate all timing leaks.
+- Distinguish parse/format errors, credential lookups, key states, MAC mismatches, timestamps, nonces, authorization, and outages.
+- Design error responses that do not accidentally create oracles leaking key IDs, client existence, secrets, revocation status, or resources.
+- Know **when to partially balance work** across error branches and when not to force equal timing across entire requests.
+- Write Java 17 using `MessageDigest.isEqual` on **raw tag bytes**, credential lookups properly scoped by client/key ID, and dummy HMAC work on appropriate branches.
+- Test golden vectors, error behavior, proxies/gateways, replay/rotation, and methodical timing measurements.
 
-**Ý chính:** không có một lời gọi API nào biến toàn bộ HTTP authentication thành “constant-time”. Mục tiêu thực tế là **giảm sự khác biệt có thể tiết lộ bí mật**, chốt một security boundary đáng tin và không tạo lối đi bỏ qua xác thực.
+**Core idea:** no single API call turns all of HTTP authentication into “constant-time.” The realistic goal is **reducing differences capable of leaking secrets**, locking down a trusted security boundary, and leaving no authentication bypasses.
 
-## 2. Timing side channel là gì trong HTTP error?
+## 2. What Is a Timing Side Channel in HTTP Errors?
 
-### 2.1. Dữ liệu attacker nhìn thấy
+### 2.1. Data Visible to an Attacker
 
-Một caller điều khiển các phần của HTTP request và có thể quan sát:
+A caller controls parts of the HTTP request and can observe:
 
-- Mã HTTP, body, headers, `Content-Length`, thời điểm response và thời gian từ khi gửi đến khi nhận.
-- Những khác biệt giữa request qua gateway/CDN và request đi trực tiếp đến service nếu mạng cho phép.
-- Phân phối thời gian khi gửi nhiều request có kiểm soát, không chỉ một lần đo.
-- Có hoặc không có retry, rate limiting, cache hit, redirect hoặc WAF challenge.
+- HTTP status codes, bodies, headers, `Content-Length`, response timestamps, and round-trip duration from send to receive.
+- Differences between requests routed through a gateway/CDN and direct service requests if the network permits.
+- Latency distributions across controlled repeated requests, not just a single sample.
+- Presence or absence of retries, rate limiting, cache hits, redirects, or WAF challenges.
 
-Caller **không nhất thiết** biết mã lỗi nội bộ như `UNKNOWN_KEY` hoặc `INVALID_HMAC`. Tuy nhiên latency có thể gợi ý server đã chạy đến nhánh nào.
+Callers **do not necessarily** see internal error codes like `UNKNOWN_KEY` or `INVALID_HMAC`. Yet latency can hint at which branch the server executed.
 
-Một ví dụ sai:
+A flawed example:
 
 ```java
 Credential c = store.find(clientId, keyId);
 if (c == null) {
-    return unauthorized();       // Không chạy HMAC.
+    return unauthorized();       // Skips HMAC computation.
 }
 byte[] expected = computeHmac(c.secret(), canonical);
 if (!Arrays.equals(expected, receivedTag)) {
-    return unauthorized();       // HMAC được tính và so.
+    return unauthorized();       // Computes and compares HMAC.
 }
 ```
 
-Hai response đều `401`, nhưng công việc khác nhau. Chỉ riêng điều này **chưa chứng minh** có lỗ hổng timing khai thác được từ Internet: nhiễu mạng, backend store, cache và tải hệ thống có thể che sự khác biệt. Tuy vậy, đây là một **điểm cần đánh giá và kiểm thử**, nhất là khi endpoint có tốc độ cao, latency ổn định hoặc attacker có thể lấy nhiều mẫu.
+Both responses return `401`, yet work performed differs. This alone **does not prove** a timing flaw is exploitable over the Internet: network noise, backend stores, caches, and system load may obscure the delta. Even so, it is a **point to evaluate and test**, especially when endpoints are fast, latency is stable, or an attacker can gather many samples.
 
-### 2.2. Timing oracle là cách nhìn đúng
+### 2.2. Timing Oracle Is the Right Mental Model
 
-Trong mật mã, một *oracle* là hành vi có thể quan sát cho phép suy ra điều gì đó từ input. Với request authentication, các ví dụ cần chú ý:
+In cryptography, an *oracle* is observable behavior allowing inferences from inputs. For request authentication, key examples to watch:
 
-| Thứ có thể bị suy đoán | Nguồn khác biệt |
+| Inferable Secret/State | Source of Difference |
 | --- | --- |
-| Key ID/client ID có tồn tại không | Lookup miss nhanh hơn lookup hit + HMAC |
-| Key đã bị thu hồi hay chưa | Revocation branch trả ngay, key active chạy MAC |
-| Tag khớp bao nhiêu byte đầu | So sánh dừng tại byte không khớp đầu tiên |
-| Timestamp/nonce có được chấp nhận không | Chỉ request qua HMAC mới chạm tới nonce store |
-| Resource có tồn tại không | Router trả `404`/`403` với latency khác trước/đằng sau authn |
-| Gateway hay backend từ chối | Response headers/caching/processing time khác nhau |
+| Does Key ID / Client ID exist? | Lookup miss finishes faster than lookup hit + HMAC |
+| Has the key been revoked? | Revocation branch returns immediately; active keys compute MAC |
+| How many leading tag bytes match? | Comparison halts at the first differing byte |
+| Were timestamp/nonce accepted? | Only requests passing HMAC touch the nonce store |
+| Does the resource exist? | Router returns `404`/`403` with distinct latency before/after authn |
+| Did gateway or backend reject? | Response headers, caching, or processing times differ |
 
-Không phải mọi thông tin trong bảng đều có cùng độ nhạy. Ví dụ principal đã xác thực **có thể được phép biết** giao dịch của mình đã bị replay; trong khi caller chưa xác thực **không nên phân biệt** một key thuộc khách hàng khác có tồn tại hay đã bị thu hồi.
+Not every item in the table carries the same sensitivity. For instance, an authenticated principal **may reasonably learn** their own transaction was replayed; an unauthenticated caller **must not distinguish** whether another customer’s key exists or is revoked.
 
-### 2.3. “Constant-time” là thuộc tính có phạm vi
+### 2.3. “Constant-Time” Is a Scoped Property
 
-Có ít nhất bốn mức khác nhau:
+There are at least four distinct levels:
 
-1. **So sánh MAC không phụ thuộc nội dung tag** khi hai tag có độ dài cố định. Đây là mức có thể kiểm soát trong primitive so sánh.
-2. **Các bước xử lý mật mã được cân bằng tương đối** giữa một số nhánh lỗi, chẳng hạn unknown key và key tồn tại nhưng HMAC sai.
-3. **Giao thức phản hồi khó phân biệt** giữa các lỗi authentication nhạy cảm: không đưa lý do chi tiết cho caller, giữ response shape nhất quán.
-4. **Toàn bộ latency request giống nhau** bất kể route, network, database, cache, nonce store và quyền. Mức 4 **không thực tế** và không phải cam kết mặc định.
+1. **Content-independent MAC comparison** across two fixed-length tags. This is controllable inside the comparison primitive.
+2. **Roughly balanced cryptographic work** across certain error branches, such as unknown keys vs. existing keys with bad HMACs.
+3. **Indistinguishable response protocol** across sensitive authentication failures: omitting detailed reasons to callers and keeping response shapes consistent.
+4. **Identical total request latency** regardless of route, network, database, cache, nonce store, and permissions. Level 4 is **unrealistic** and not a default guarantee.
 
-Đừng viết “API đã constant-time vì dùng `MessageDigest.isEqual`”. Đó chỉ là một thành phần. Ngược lại, không cần cố làm mọi yêu cầu `400`, `401`, `403` và `503` trông như nhau nếu việc đó gây hại cho khả năng vận hành hoặc phá ngữ nghĩa HTTP.
+Never write “the API is constant-time because it uses `MessageDigest.isEqual`.” That is just one piece. Conversely, do not try to make every `400`, `401`, `403`, and `503` look identical if doing so harms operability or breaks HTTP semantics.
 
-## 3. Bản đồ đường đi lỗi trong HMAC verifier
+## 3. Mapping Error Paths in an HMAC Verifier
 
 ```mermaid
 flowchart TD
-    A["Nhận HTTP request qua TLS"] --> B{"Syntax, size, duplicate headers hợp lệ?"}
-    B -- "Sai" --> P["Reject malformed request"]
-    B -- "Đúng" --> C["Đọc clientId, keyId, signature"]
-    C --> D{"Encoding signature hợp lệ?"}
-    D -- "Không" --> Q["Reject malformed credential"]
-    D -- "Có" --> E["Lookup credential trong trusted store"]
-    E --> F{"Credential đúng owner, thuật toán, trạng thái?"}
-    F -- "Không" --> G["Rejected credential / dummy work nếu phù hợp"]
-    F -- "Có" --> H["Dựng canonical bytes, tính HMAC"]
-    G --> I["Cùng nhóm phản hồi authn thất bại"]
-    H --> J{"Raw HMAC tag khớp?"}
-    J -- "Không" --> I
-    J -- "Có" --> K{"Timestamp trong cửa sổ?"}
-    K -- "Không" --> I
-    K -- "Có" --> L{"Atomic nonce claim thành công?"}
-    L -- "Không" --> I
-    L -- "Có" --> M["Verified principal"]
+    A["Receive HTTP request over TLS"] --> B{"Syntax, size, duplicate headers valid?"}
+    B -- "No" --> P["Reject malformed request"]
+    B -- "Yes" --> C["Read clientId, keyId, signature"]
+    C --> D{"Signature encoding valid?"}
+    D -- "No" --> Q["Reject malformed credential"]
+    D -- "Yes" --> E["Look up credential in trusted store"]
+    E --> F{"Credential matches owner, algorithm, status?"}
+    F -- "No" --> G["Rejected credential / dummy work if appropriate"]
+    F -- "Yes" --> H["Build canonical bytes, compute HMAC"]
+    G --> I["Uniform authn failure response group"]
+    H --> J{"Raw HMAC tag matches?"}
+    J -- "No" --> I
+    J -- "Yes" --> K{"Timestamp in window?"}
+    K -- "No" --> I
+    K -- "Yes" --> L{"Atomic nonce claim succeeds?"}
+    L -- "No" --> I
+    L -- "Yes" --> M["Verified principal"]
     M --> N{"Authorization scope/action/resource?"}
-    N -- "Không" --> Z["403 / policy deny"]
-    N -- "Có" --> O["Idempotency + business"]
+    N -- "No" --> Z["403 / policy deny"]
+    N -- "Yes" --> O["Idempotency + business"]
 ```
 
-Đường đi lỗi là một phần của **bề mặt quan sát được**. Khi thiết kế, cần trả lời:
+Error paths are part of the **observable surface**. During design, answer:
 
-- Request nào bị từ chối **trước khi** tính HMAC?
-- Với key ID không tồn tại, server có thực hiện cùng primitive MAC như trường hợp HMAC sai không?
-- Key `REVOKED` còn được phép thử MAC không? Nếu cân bằng bằng dummy work, có ràng buộc fail-closed không?
-- Lỗi từ DB/KMS/nonce store có bị ghi nhầm thành “invalid signature” không?
-- Người gọi không được xác thực có thể nhận khác biệt về sự tồn tại của tài nguyên qua `404`/`403` hay không?
-- Gateway và service có trả shape lỗi khác nhau làm lộ điểm chặn không?
+- Which requests are rejected **before** computing HMAC?
+- For nonexistent key IDs, does the server run the same MAC primitive as for invalid HMACs?
+- Is a `REVOKED` key still allowed to test MACs? If balanced via dummy work, is fail-closed enforced?
+- Can DB/KMS/nonce-store errors be misreported as “invalid signature”?
+- Can unauthenticated callers infer resource existence via `404`/`403`?
+- Do gateway and service return distinct error shapes exposing which layer blocked the request?
 
-Những quyết định này cần dựa trên **threat model** và đo đạc thực tế, không chỉ cảm giác latency.
+Base these decisions on a **threat model** and real measurements rather than gut feel about latency.
 
-### 3.1. Các lớp lỗi thường gặp
+### 3.1. Common Error Classes
 
-| Nhóm | Ví dụ | Có thể xử lý sớm? | Điều phải giữ |
+| Class | Examples | Can Reject Early? | Invariant to Preserve |
 | --- | --- | --- | --- |
-| HTTP syntax / kích thước | CRLF injection, header quá lớn, duplicate signed header | **Có** tại parser/ingress | Không xử lý nghiệp vụ; không được “sửa để qua” |
-| Signature format | Base64url sai alphabet, thiếu padding policy, length ≠ 43 | Có thể reject sớm | Không chấp nhận tag mơ hồ/noncanonical |
-| Unknown key/client | ID đúng schema nhưng không có credential | Cần cân nhắc dummy MAC | Không tiết lộ key existence |
-| Revoked/expired key | ID tồn tại nhưng không được sử dụng | Cần phản hồi authn đồng nhất | Không cho key cũ xác thực |
-| HMAC sai | Tag đúng format nhưng không khớp | Compare raw bytes | Không leak vị trí byte khác |
-| Timestamp sai / nonce lặp | MAC hợp lệ nhưng request cũ | Reject freshness/replay | Không claim nonce trước HMAC |
-| Scope/owner sai | Principal hợp lệ nhưng thiếu quyền | Authorization riêng | Không lẫn `401` và `403` tùy ý |
-| Credential/crypto/nonce outage | Store hoặc JCA provider không hoạt động | Fail-closed | Không giả vờ xác thực thành công |
+| HTTP syntax / size | CRLF injection, oversized headers, duplicate signed header | **Yes** at parser/ingress | Execute no business logic; never “repair to pass” |
+| Signature format | Wrong Base64URL alphabet, bad padding policy, length ≠ 43 | Can reject early | Never accept ambiguous/noncanonical tags |
+| Unknown key/client | Schema-valid ID with no credential | Consider dummy MAC | Do not disclose key existence |
+| Revoked/expired key | ID exists but is unusable | Uniform authn response needed | Never let old keys authenticate |
+| Wrong HMAC | Right tag format but mismatched bytes | Compare raw bytes | Do not leak differing byte position |
+| Bad timestamp / duplicate nonce | Valid MAC but stale/reused request | Reject freshness/replay | Never claim nonce prior to HMAC |
+| Bad scope/owner | Valid principal lacking permission | Separate authorization | Do not arbitrarily conflate `401` and `403` |
+| Credential/crypto/nonce outage | Store or JCA provider unavailable | Fail closed | Never pretend authentication succeeded |
 
-**Không đặt yêu cầu “phải equal-time” lên mọi dòng trong bảng.** Ví dụ đầu vào có 10 MB header nên bị cắt bởi limit trước khi làm MAC; cố chạy dummy HMAC cho mọi request sai định dạng có thể biến một API an toàn thành mục tiêu DoS tốn CPU.
+**Do not impose “must be equal-time” on every row of the table.** For instance, a 10 MB header input should be cut off by limits before MAC computation; forcing dummy HMAC work on every malformed request turns a secure API into a CPU DoS target.
 
-## 4. Vì sao `Arrays.equals` và so chuỗi dễ trở thành lỗi?
+## 4. Why `Arrays.equals` and String Comparisons Easily Become Bugs
 
-### 4.1. So sánh dừng sớm
+### 4.1. Early-Exit Comparison
 
-Với hai raw tag:
+Given two raw tags:
 
 ```text
 expected = [a0, b1, c2, d3, ... 32 bytes]
 received = [00, b1, c2, d3, ... 32 bytes]
-           ^ khác ngay đầu
+           ^ differs at start
 
 received = [a0, b1, c2, 00, ... 32 bytes]
-                       ^ khác muộn hơn
+                       ^ differs later
 ```
 
-Một phép so sánh thông thường có thể dừng tại vị trí đầu tiên sai; lượng công việc vì thế có thể phụ thuộc vào **prefix trùng**. Nếu attacker có oracle timing đủ chính xác, đây là sự phụ thuộc không cần thiết vào dữ liệu nhạy cảm.
+An ordinary comparison can stop at the first mismatch; work performed thus depends on **matching prefix**. If an attacker has a sufficiently precise timing oracle, this introduces unnecessary dependence on sensitive data.
 
-Không dùng:
+Avoid:
 
 ```java
-// Không dùng như MAC verification primitive có bảo đảm timing.
+// Do not use as a MAC verification primitive with timing guarantees.
 if (Arrays.equals(expectedTag, receivedTag)) { ... }
 
-// Không dùng equals trên text signature làm phép xác thực MAC.
+// Do not use equals on text signatures to verify MACs.
 if (expectedBase64url.equals(receivedSignature)) { ... }
 ```
 
-Cả hai có thể cho kết quả logic đúng, nhưng **không phải lựa chọn chuẩn để giảm timing leak của MAC comparison**.
+Both can return the right logical boolean, yet **are not standard choices for minimizing timing leaks in MAC comparison**.
 
-### 4.2. Dùng `MessageDigest.isEqual` cho raw tag bytes
+### 4.2. Using `MessageDigest.isEqual` for Raw Tag Bytes
 
-Trong Java 17:
+In Java 17:
 
 ```java
 byte[] expected = mac.doFinal(canonicalBytes);
@@ -174,19 +174,19 @@ byte[] received = strictDecodeBase64url(signatureText);
 boolean authenticated = MessageDigest.isEqual(expected, received);
 ```
 
-`MessageDigest.isEqual` được JDK cung cấp để so sánh các digest/tag bytes mà không dựa vào vị trí byte sai theo cách so sánh dừng sớm thông thường. Với **hai mảng byte có cùng độ dài cố định**, đây là lựa chọn thích hợp hơn `Arrays.equals` cho kiểm tra HMAC.
+`MessageDigest.isEqual` is supplied by the JDK to compare digest/tag bytes without short-circuiting on the first differing byte position like ordinary comparisons. For **two fixed-length byte arrays**, it is preferable to `Arrays.equals` for HMAC verification.
 
-Cần lưu ý:
+Note carefully:
 
-- Bài dùng **full HMAC-SHA256 32 byte**, không tự cắt tag. Kiểm tra raw length sau decode.
-- `MessageDigest.isEqual` **không che được** thời gian credential lookup, dựng canonical request, I/O, parser và nonce store.
-- Nếu một bên dài 16 byte, một bên 32 byte, **format đã sai contract**; reject, không cắt phần dư rồi so prefix.
-- Không tự viết một hàm “XOR tất cả byte” nếu thư viện runtime đã có API được kiểm chứng; compiler/JIT và cấu trúc input có thể tạo hành vi khó dự đoán.
-- So sánh **byte tag**, không phải text Base64url sau `lowercase` hoặc các phép biến đổi không thuộc hợp đồng.
+- This lesson uses **full 32-byte HMAC-SHA256**, never truncating tags. Check raw length after decoding.
+- `MessageDigest.isEqual` **cannot mask** credential lookup, canonical request building, I/O, parser, or nonce-store times.
+- If one side is 16 bytes and the other 32 bytes, **the format violates the contract**; reject instead of slicing excess bytes to compare a prefix.
+- Do not write a custom “XOR all bytes” loop when the runtime library already provides a vetted API; compiler/JIT and input shapes can yield unpredictable behavior.
+- Compare **tag bytes**, not lowercased Base64URL strings or uncontracted transformations.
 
-### 4.3. Kiểm tra Base64url trước khi so MAC
+### 4.3. Checking Base64URL Before MAC Comparison
 
-Với HMAC-SHA256:
+For HMAC-SHA256:
 
 ```text
 Raw HMAC tag: 32 bytes
@@ -195,21 +195,21 @@ Wire length: 43 ASCII characters
 Alphabet: [A-Za-z0-9_-]
 ```
 
-Một decoder có thể giải mã alias text về cùng raw bytes nếu **các bit padding cuối không canonical**. Hợp đồng nên kiểm tra alphabet/length, decode thành đúng 32 byte, sau đó **encode lại và so chính xác text** để loại noncanonical forms.
+A decoder may map text aliases to identical raw bytes if **trailing pad bits are noncanonical**. Contracts should check alphabet/length, decode into strictly 32 bytes, then **re-encode and check exact text equality** to reject noncanonical forms.
 
-Kiểm tra representation này có thể trả lỗi nhanh hơn MAC mismatch. Đó là quyết định **format validation**, không phải bằng chứng toàn endpoint constant-time. Nếu cần giảm oracle timing giữa credential-malformed và credential-invalid, phải thiết kế bổ sung nhưng **không được đánh đổi tính chặt chẽ của parser**.
+This representation check can fail faster than a MAC mismatch. That is a **format validation** decision, not proof that the entire endpoint is constant-time. If timing oracles between malformed and invalid credentials must be reduced, design additional measures **without sacrificing parser strictness**.
 
-## 5. Thiết kế error response: nhất quán ở mức nào?
+## 5. Designing Error Responses: How Consistent Should They Be?
 
-### 5.1. Bên ngoài: ít thông tin nhạy cảm
+### 5.1. Externally: Minimal Sensitive Detail
 
-Thay vì trả chi tiết:
+Instead of returning specifics:
 
 ```json
 {"code":"KEY_EXISTS_BUT_REVOKED","keyId":"key-2026-b"}
 ```
 
-có thể trả phản hồi authn tổng quát:
+return a generic authn response:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -219,25 +219,25 @@ Cache-Control: no-store
 {"title":"Authentication failed","status":401}
 ```
 
-Cùng một dạng phản hồi có thể dùng cho **key không tồn tại, key revoked, HMAC sai hoặc credential không đúng owner**, khi threat model yêu cầu không cho caller phân biệt. Đối với custom HMAC scheme, header `WWW-Authenticate` (nếu cần theo HTTP authentication semantics) phải theo schema nhất quán; không dùng giá trị khác để lộ key state.
+The same response format can serve **nonexistent keys, revoked keys, wrong HMACs, and wrong-owner credentials** when the threat model requires preventing callers from telling them apart. For custom HMAC schemes, `WWW-Authenticate` headers (if needed by HTTP auth semantics) must follow a uniform schema without values disclosing key states.
 
-**Không cần xóa mọi ngữ nghĩa:** một request đã xác thực nhưng thiếu scope cần được phân biệt với một request chưa xác thực để client xử lý `403 Forbidden`; lỗi hạ tầng nên có phản hồi dịch vụ phù hợp, không giả thành credential sai mãi mãi.
+**Do not erase all semantics:** an authenticated request lacking scope should be distinguished from an unauthenticated request so clients can handle `403 Forbidden`; infrastructure outages deserve proper service responses rather than pretending credentials are permanently wrong.
 
-### 5.2. Không chỉ status và body
+### 5.2. Beyond Status Codes and Bodies
 
-Các dấu hiệu phụ có thể làm response phân biệt được:
+Secondary cues can make responses distinguishable:
 
-- `Content-Length`, loại `Content-Type`, `WWW-Authenticate`, `Cache-Control`.
-- Header khác như `Retry-After`, `Server-Timing`, `X-Backend-Node` hoặc correlation ID với format khác.
-- Có/không có response body, JSON field khác, redirect hoặc cookie.
-- HTTP/2 status/stream handling, connection reuse, TLS handshake và gateway retry behavior.
-- Cache hit/miss khác nhau giữa unknown key và known key.
+- `Content-Length`, `Content-Type` variants, `WWW-Authenticate`, `Cache-Control`.
+- Other headers such as `Retry-After`, `Server-Timing`, `X-Backend-Node`, or differentially formatted correlation IDs.
+- Presence/absence of response bodies, differing JSON fields, redirects, or cookies.
+- HTTP/2 status/stream behavior, connection reuse, TLS handshakes, and gateway retry behavior.
+- Different cache hit/miss patterns between unknown and known keys.
 
-Không nhất thiết **giấu mọi header vận hành**. Cần đánh giá từng field theo thông tin nó có thể tiết lộ cho caller chưa xác thực và áp dụng chính sách nhất quán cho **nhóm lỗi nhạy cảm**.
+You do not need to **hide every operational header**. Evaluate each field by what it discloses to unauthenticated callers and enforce consistency across **sensitive error groups**.
 
-### 5.3. Bên trong: phân loại lỗi để điều tra
+### 5.3. Internally: Classify Errors for Investigation
 
-Error taxonomy nội bộ có thể gồm:
+An internal error taxonomy might include:
 
 ```text
 MALFORMED_HTTP_REQUEST
@@ -255,13 +255,13 @@ CRYPTO_PROVIDER_UNAVAILABLE
 NONCE_STORE_UNAVAILABLE
 ```
 
-Nhưng không gửi những mã này thẳng ra ngoài nếu chúng giúp enumerate credential. Log/metrics nội bộ cần giới hạn quyền truy cập, redaction và không ghi shared secret hoặc toàn bộ request nhạy cảm. Không nên tạo label metrics chứa key ID/người dùng tùy ý dẫn tới **high-cardinality** và rò rỉ.
+Never expose these codes externally if they aid credential enumeration. Internal logs/metrics need access controls, redaction, and must exclude shared secrets and sensitive full requests. Avoid metric labels containing arbitrary key IDs or users that cause **high cardinality** and leaks.
 
-## 6. Giảm timing leak từ credential lookup bằng công việc thay thế
+## 6. Reducing Credential-Lookup Timing Leaks With Substitute Work
 
-### 6.1. Vấn đề unknown key trả quá sớm
+### 6.1. The Problem With Unknown Keys Returning Too Fast
 
-Một verifier có thể viết:
+A verifier might be written as:
 
 ```java
 Optional<Credential> c = store.find(clientId, keyId);
@@ -273,11 +273,11 @@ return MessageDigest.isEqual(expected, receivedTag)
     : unauthorized();
 ```
 
-Nhánh `unknown` không chạy HMAC; nhánh `known-but-bad-tag` có chạy HMAC. Đây là khác biệt có thể đo được trong một số môi trường.
+The `unknown` branch skips HMAC; the `known-but-bad-tag` branch runs HMAC. That difference can be measurable in some environments.
 
-Một chiến lược phòng vệ **có điều kiện**: với request **đúng cú pháp và đúng giới hạn**, nếu credential không tồn tại hoặc không được phép dùng, thực hiện **một phép HMAC tương đương trên cùng canonical bytes** với **dummy key do server quản lý**, rồi **vẫn từ chối**. Điều này giảm chênh lệch do primitive MAC, nhưng không làm đồng đều thời gian DB/KMS, cache hay nonce store.
+A **conditional** defensive strategy: for requests that are **syntactically valid and within bounds**, if a credential is absent or ineligible, compute **an equivalent HMAC over the same canonical bytes** using a **server-managed dummy key**, and **still reject**. This narrows the MAC primitive gap, though it does not equalize DB/KMS, cache, or nonce-store times.
 
-### 6.2. Mô hình pseudocode
+### 6.2. Pseudocode Model
 
 ```text
 validate syntax + limits
@@ -298,41 +298,41 @@ create verified principal from trusted candidate
 authorize action/resource separately
 ```
 
-Các ràng buộc quan trọng:
+Critical constraints:
 
-- Dummy key là **secret do server cấu hình**, không lấy từ request. Không sử dụng key của một client khác làm dummy key.
-- **Không bao giờ trả authenticated** khi `eligible == false`, ngay cả nếu `tagMatches` tình cờ là true.
-- Đừng tạo credential giả rồi coi nó có owner/scopes thật.
-- Lỗi credential store/KMS không được tự động trở thành lookup miss; outage là lỗi hệ thống và **fail-closed**.
-- Không chạy dummy work cho mọi input malformed/oversized; áp giới hạn ở parser trước để chống resource exhaustion.
-- Không claim nonce với request HMAC chưa được xác thực. Dummy work **không** làm request unknown-key được quyền chạm vào replay state.
-- Cân nhắc overhead CPU và latency khi số request sai lớn. **Rate limit, bot protection, caching an toàn và monitoring** vẫn cần thiết.
-- Đừng hứa “constant-time endpoint”: DB lookup hit/miss, cache/KMS, JIT/GC và network vẫn có thể khác.
+- The dummy key is a **server-configured secret**, never taken from the request. Never use another client’s key as a dummy key.
+- **Never return authenticated** when `eligible == false`, even if `tagMatches` happens by chance to be true.
+- Never fabricate a fake credential and treat it as having real owners or scopes.
+- Credential-store/KMS errors must not silently become lookup misses; outages are system errors and must **fail closed**.
+- Do not run dummy work for malformed/oversized inputs; enforce parser limits upfront to prevent resource exhaustion.
+- Never claim nonces for requests with unverified HMACs. Dummy work **does not** grant an unknown-key request access to replay state.
+- Weigh CPU overhead and latency when invalid traffic is heavy. **Rate limits, bot protection, safe caching, and monitoring** remain necessary.
+- Never promise a “constant-time endpoint”: DB hit/miss latencies, cache/KMS, JIT/GC, and networks still differ.
 
-**Có thể không dùng dummy HMAC** nếu threat model cho thấy lợi ích không đáng so với DoS cost, ví dụ hệ thống đã có một lớp credential auth bảo vệ key lookup hoặc rate limit rất chặt. Điều cần làm là **đánh giá/ghi nhận rủi ro**, không biến dummy work thành quy tắc tuyệt đối.
+**Dummy HMAC may be omitted** if the threat model shows its benefit is outweighed by DoS cost—for example, if key lookup is already behind credentialed auth or strict rate limits. What matters is **assessing and documenting the risk**, not turning dummy work into a dogma.
 
-### 6.3. Vì sao không thêm `Thread.sleep` ngẫu nhiên?
+### 6.3. Why Not Add Random `Thread.sleep`?
 
-Ví dụ sai:
+Wrong example:
 
 ```java
 if (credentialMissing) {
-    Thread.sleep(50); // “che timing” bằng một delay cố định.
+    Thread.sleep(50); // "masking timing" with a fixed delay.
 }
 return unauthorized();
 ```
 
-Delay cố định không đảm bảo thời gian bằng nhau khi store cache miss hoặc queue thay đổi. Jitter ngẫu nhiên chỉ làm tăng nhiễu; nếu attacker lấy đủ mẫu, tín hiệu thống kê vẫn có thể tồn tại. Sleep còn giữ tài nguyên xử lý, tạo latency xấu và dễ bị abuse.
+Fixed delays fail to equalize timing when store cache misses or queues fluctuate. Random jitter only adds noise; given enough samples, an attacker can still extract statistical signals. Sleeping also ties up worker threads, harms latency, and invites abuse.
 
-Nếu sản phẩm có chiến lược response pacing, đó phải là cơ chế **được đo đạc, rate-limited và vận hành rõ ràng**, không thay thế constant-time tag comparison, credential policy hay parser validation.
+If a product employs response pacing, it must be an **explicitly measured, rate-limited, well-operated mechanism**, never a replacement for constant-time tag comparison, credential policy, or parser validation.
 
-## 7. Golden vector: định vị lỗi MAC trước khi đo timing
+## 7. Golden Vector: Pinpointing MAC Bugs Before Measuring Timing
 
-Trước khi so thời gian hai nhánh lỗi, phải biết implementation **tính đúng HMAC**. Nếu canonical request, secret hoặc tag decoding sai, mọi phép đo timing sẽ khó diễn giải.
+Before comparing error-branch timings, confirm the implementation **computes the right HMAC**. If canonical requests, secrets, or tag decoding are broken, timing measurements become meaningless.
 
-Bài dùng hợp đồng minh họa **HTTP-HMAC-ERROR-TIMING-V1**, không phải một chuẩn bắt buộc.
+This lesson uses an illustrative contract **HTTP-HMAC-ERROR-TIMING-V1**, not a mandatory standard.
 
-### 7.1. Request và canonical bytes
+### 7.1. Request and Canonical Bytes
 
 ```http
 POST /v1/charges?currency=VND HTTP/1.1
@@ -347,13 +347,13 @@ X-Signature: <base64url-hmac>
 {"chargeId":"ch-501","amount":250000}
 ```
 
-Hợp đồng học tập quy định:
+The learning contract defines:
 
-- Method `POST`, raw path `/v1/charges`, raw query `currency=VND` và external authority `api.example.test` được kiểm tra ở đúng ingress boundary.
-- Signed headers có content-type, client ID, key ID, timestamp và nonce. Tên field lowercase, value theo schema; từ chối duplicate và CR/LF.
-- Body hash SHA-256 của **chính xác UTF-8 bytes** từ JSON fixture, không kèm newline cuối, trước khi middleware tự reserialize.
-- 11 dòng canonical text, nối bằng **LF `0x0A`**, không thêm LF cuối; UTF-8 encoding.
-- HMAC-SHA256 full tag 32 bytes; `X-Signature` là Base64url **no-padding 43 ký tự**. Không đưa chính signature header vào input.
+- Method `POST`, raw path `/v1/charges`, raw query `currency=VND`, and external authority `api.example.test` checked at the proper ingress boundary.
+- Signed headers include content-type, client ID, key ID, timestamp, and nonce. Lowercase field names, schema-validated values; duplicates and CR/LF rejected.
+- Body hash is SHA-256 of **the exact UTF-8 bytes** from the JSON fixture, without trailing newline, prior to any middleware reserialization.
+- 11 lines of canonical text, joined by **LF `0x0A`**, no trailing LF; UTF-8 encoded.
+- Full 32-byte HMAC-SHA256 tag; `X-Signature` is **43-char unpadded Base64URL**. Exclude the signature header itself from input.
 
 Canonical request:
 
@@ -371,9 +371,9 @@ x-nonce:S0meR4ndomNonce_9
 01de6745ede59f38d6d98bbe28e6938fd680f96a3780b23fee2388c4c311eb52
 ```
 
-### 7.2. Expected output tính độc lập
+### 7.2. Independently Computed Expected Output
 
-Secret test công khai (32 bytes từ `00` đến `1f`):
+Public test secret (32 bytes from `00` to `1f`):
 
 ```text
 Test secret hex:
@@ -391,15 +391,15 @@ Base64url no padding (43 characters):
 1nEh3DznK0MakGC-QWXlIevpRNRlbKkFQmEaqbd10m8
 ```
 
-Kết quả đã được tính bằng primitive SHA-256/HMAC-SHA256 độc lập với lớp Java minh họa ở dưới. Một test tốt kiểm tra **body digest**, **canonical bytes** và **raw MAC** trước khi quan tâm latency.
+These values were computed using SHA-256/HMAC-SHA256 primitives independent of the Java class below. Good tests verify **body digest**, **canonical bytes**, and **raw MAC** before investigating latency.
 
-Timestamp `1790000000` cố định để golden test tái lập; **không bảo đảm request còn hợp lệ theo cửa sổ thời gian hiện tại**. Để kiểm thử authentication end-to-end, phải dùng injected test clock hoặc sinh timestamp/nonce mới rồi ký lại toàn bộ request.
+Timestamp `1790000000` is fixed so golden tests are repeatable; **it does not ensure the request is valid under current wall-clock time**. For end-to-end authentication tests, use an injected test clock or generate a fresh timestamp/nonce and re-sign.
 
-## 8. Java 17: error path giảm thông tin nhạy cảm
+## 8. Java 17: Error Paths Reducing Sensitive Information Disclosure
 
-Ví dụ sau dùng `MessageDigest.isEqual` trên raw MAC tag và **dummy HMAC computation** khi credential vắng mặt hoặc không đủ điều kiện. Nó **không hứa constant-time end-to-end**, không thay HTTP parser và không xử lý toàn bộ rủi ro cache/KMS.
+The example below uses `MessageDigest.isEqual` on raw MAC tags and **dummy HMAC computation** when credentials are missing or ineligible. It **does not promise end-to-end constant-time**, does not replace an HTTP parser, and does not solve all cache/KMS risks.
 
-### 8.1. Bản ghi và pipeline xác minh
+### 8.1. Records and Verification Pipeline
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -416,8 +416,8 @@ public final class ErrorTimingVerifierV1 {
     private static final String HMAC_ALGORITHM = "HmacSHA256";
     private static final long TIME_WINDOW = 300L;
 
-    // HTTP adapter phải giữ đủ occurrences và reject duplicate/CRLF
-    // trước khi tạo Request. Không lấy authority từ X-Forwarded-Host lạ.
+    // HTTP adapter must preserve occurrences and reject duplicates/CRLF
+    // before building Request. Never take authority from untrusted X-Forwarded-Host.
     public record Request(
         String method, String rawPath, String rawQuery,
         String trustedAuthority, String contentType,
@@ -425,7 +425,7 @@ public final class ErrorTimingVerifierV1 {
         String nonce, byte[] exactBodyBytes
     ) {}
 
-    // Server quản lý credential: không bao giờ đọc secret từ request.
+    // Server manages credentials: never read secrets from requests.
     public record Credential(
         String clientId, String keyId, String environment,
         String algorithm, boolean active, byte[] secret
@@ -439,7 +439,7 @@ public final class ErrorTimingVerifierV1 {
     }
 
     public interface NonceStore {
-        // True chỉ khi claim mới thành công; thao tác atomic/shared.
+        // True only when fresh claim succeeds; atomic/shared operation.
         boolean claim(
             String clientId, String nonce, long expiresAtEpochSeconds);
     }
@@ -525,20 +525,20 @@ public final class ErrorTimingVerifierV1 {
         return mac.doFinal(data);
     }
 
-    // environment và dummyKey do server cấp, không nhận từ HTTP.
-    // store / nonceStore phải fail-closed khi backend unavailable.
+    // environment and dummyKey are server-provided, never from HTTP.
+    // store / nonceStore must fail-closed when backend unavailable.
     public static Optional<VerifiedPrincipal> verify(
             Request request, String receivedSignature,
             String environment, CredentialStore store,
             NonceStore nonceStore, byte[] dummyKey,
             long nowEpochSeconds
     ) throws GeneralSecurityException {
-        // Lỗi cấu trúc có thể reject sớm tại ingress; đừng ép
-        // mọi malformed request chạy cùng workload với HMAC.
+        // Structural errors may reject early at ingress; do not force
+        // every malformed request to burn HMAC workload.
         byte[] input = canonicalBytes(request);
         byte[] receivedTag = strictDecodeTag(receivedSignature);
 
-        // clientId/keyId chỉ là selector CHƯA xác thực.
+        // clientId/keyId are still UNAUTHENTICATED selectors.
         Optional<Credential> candidate = store.find(
             environment, request.clientId(), request.keyId());
         Credential c = candidate.orElse(null);
@@ -550,15 +550,15 @@ public final class ErrorTimingVerifierV1 {
             && request.keyId().equals(c.keyId())
             && HMAC_ALGORITHM.equals(c.algorithm());
 
-        // Với credential ineligible: làm dummy MAC computation
-        // cùng số byte canonical input; TUYỆT ĐỐI không cấp principal.
+        // For ineligible credentials: run dummy MAC computation over
+        // the same canonical byte count; NEVER grant principal.
         byte[] key = eligible ? c.secret() : dummyKey;
         byte[] expectedTag = computeHmac(key, input);
         boolean macMatches =
             MessageDigest.isEqual(expectedTag, receivedTag);
 
         if (!eligible || !macMatches) {
-            return Optional.empty(); // Cùng nhóm lỗi authn public.
+            return Optional.empty(); // Same public authn error class.
         }
 
         long ts = Long.parseLong(request.timestamp());
@@ -567,7 +567,7 @@ public final class ErrorTimingVerifierV1 {
             return Optional.empty();
         }
 
-        // Claim nonce SAU HMAC; shared atomic store có TTL đủ.
+        // Claim nonce AFTER HMAC; shared atomic store has proper TTL.
         if (!nonceStore.claim(
                 c.clientId(), request.nonce(),
                 ts + TIME_WINDOW + 1)) {
@@ -577,7 +577,7 @@ public final class ErrorTimingVerifierV1 {
         return Optional.of(new VerifiedPrincipal(c.clientId()));
     }
 
-    // Chỉ dùng để kiểm tra golden fixture; không vận chuyển secret.
+    // Only for checking golden fixtures; never transports secrets.
     public static String signForTest(Request r, byte[] testSecret)
             throws GeneralSecurityException {
         byte[] tag = computeHmac(testSecret, canonicalBytes(r));
@@ -587,27 +587,27 @@ public final class ErrorTimingVerifierV1 {
 }
 ```
 
-### 8.2. Điều gì giảm timing leak, điều gì chưa?
+### 8.2. What Reduces Timing Leaks and What Remains Uncovered
 
-**Có giảm:**
+**What helps reduce leaks:**
 
-- Trường hợp key đúng schema nhưng **unknown/revoked** vẫn đi qua một phép HMAC-SHA256 có kích thước input tương đương, thay vì trả ngay trước phép MAC.
-- Với tag 32 byte hợp lệ về format, phép so dùng `MessageDigest.isEqual`, không so theo prefix bằng `Arrays.equals` hay `String.equals`.
-- Phản hồi authentication có thể gom một nhóm lỗi public đồng nhất sau khi verifier trả empty.
+- Schema-valid **unknown/revoked** keys still pass through an HMAC-SHA256 computation of matching input size rather than returning immediately before MAC.
+- Format-valid 32-byte tags are compared via `MessageDigest.isEqual`, not prefix comparisons like `Arrays.equals` or `String.equals`.
+- Authentication responses can map to one uniform public error class when the verifier returns empty.
 
-**Không cam kết:**
+**What is not guaranteed:**
 
-- `CredentialStore.find` có thể khác latency giữa cache hit/miss hoặc KMS có/không có key. Dummy MAC **không** xóa được dấu hiệu đó.
-- Lỗi request malformed hoặc signature encoding sai bị reject trước MAC. Đây là quyết định parser/DoS hợp lý; không tự tuyên bố mọi lỗi đều cùng thời gian.
-- Timestamp sai/nonce lặp chỉ được kiểm tra **sau MAC khớp**; nhánh này vẫn có thể khác nhánh HMAC sai.
-- Runtime JIT/GC, thread scheduling, CPU throttling, TLS và gateway retry có thể thay đổi timing.
-- `Credential.active()` là boolean đơn giản phục vụ lab; production cần trạng thái rotation, expiry, revocation và propagation giữa replicas.
-- `NonceStore.claim` là interface; implement thực phải nguyên tử và fail-closed, không check–then–insert hai bước rời.
-- `verify` giả định HTTP adapter đã phát hiện **duplicate signature/signed headers**, content coding và framing; class nhận các field đã parse nên tự nó không thể chứng minh request trên wire hợp lệ.
+- `CredentialStore.find` can differ in latency between cache hits/misses or KMS hits/misses. Dummy MAC **cannot** erase that signal.
+- Malformed requests or bad signature encodings reject before MAC. This is a sound parser/DoS trade-off; do not claim all errors take equal time.
+- Expired timestamps and duplicate nonces are checked **after MAC matches**; those branches still differ from bad-HMAC branches.
+- Runtime JIT/GC, thread scheduling, CPU throttling, TLS, and gateway retries alter timing.
+- `Credential.active()` is a simplified boolean for the lab; production requires rotation states, expiry, revocation, and cross-replica propagation.
+- `NonceStore.claim` is an interface; real implementations must be atomic and fail closed, never two-step check-then-insert.
+- `verify` assumes the HTTP adapter already detected **duplicate signatures/signed headers**, content coding, and framing; receiving parsed fields alone cannot prove wire validity.
 
-**Không dùng dummy computation để “hợp thức hóa” credential sai.** Khi candidate không eligible, kết quả luôn là authentication failure, dù tag toán học trùng với dummy HMAC.
+**Never let dummy computation “legitimize” an invalid credential.** When a candidate is ineligible, the result must always be authentication failure, even if a tag mathematically matched the dummy HMAC.
 
-### 8.3. Golden vector Java 17
+### 8.3. Java 17 Golden Vector
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -642,17 +642,17 @@ if (!expectedTag.equals(
         ErrorTimingVerifierV1.signForTest(fixture, secret))) {
     throw new AssertionError("Golden tag mismatch");
 }
-// Tập trung kiểm thử canonical bytes và HMAC.
-// Test timing/replay sẽ dùng injected clock, store giả và request mới.
+// Focuses on testing canonical bytes and HMAC.
+// Timing/replay tests will use an injected clock, mock stores, and fresh requests.
 ```
 
-Đây chỉ là golden test, **không** là minh chứng “đo thời gian hằng số”. Test runtime timing phải là **một bài thử độc lập** với thiết kế đo/kiểm soát nhiễu thích hợp.
+This is solely a golden test, **not** proof of “constant-time execution.” Runtime timing evaluation must be **a separate test** with proper measurement and noise controls.
 
-## 9. Đo timing có ý nghĩa mà không tự tạo kết luận sai
+## 9. Measuring Timing Meaningfully Without False Conclusions
 
-### 9.1. Không dùng một lần `System.nanoTime()` để tuyên bố an toàn
+### 9.1. Do Not Use a Single `System.nanoTime()` Call to Claim Safety
 
-Ví dụ:
+Example:
 
 ```java
 long start = System.nanoTime();
@@ -661,223 +661,222 @@ long elapsed = System.nanoTime() - start;
 System.out.println(elapsed);
 ```
 
-Đoạn code đo **một lần** có thể bao gồm JIT compilation, scheduling, cache miss và nhiễu hệ điều hành. Kết quả không chứng minh chức năng constant-time hoặc có/không có timing side channel exploitable. Đặc biệt với API từ xa, network variance có thể lớn hơn thời gian vài phép toán byte.
+A **single-shot** measurement captures JIT compilation, scheduling, cache misses, and OS noise. Results prove neither constant-time behavior nor the presence/absence of an exploitable timing side channel. Especially on remote APIs, network variance easily dwarfs a few byte operations.
 
-### 9.2. Cách thiết kế thử nghiệm phòng vệ
+### 9.2. Designing Defensive Experiments
 
-Một phép kiểm tra tương đối nghiêm túc:
+A disciplined relative evaluation:
 
-1. **Xác định mục đích:** so unknown key với known-key/bad-MAC để tìm chênh lệch do credential lookup, hay so MAC sai byte đầu/cuối để kiểm tra primitive comparison? Không trộn các câu hỏi.
-2. **Giữ input có cùng kích thước:** method, URI, body length, số headers và signature format. Chỉ đổi một yếu tố mục tiêu.
-3. **Dùng dữ liệu test**, không gửi secret production. Có các fixture: unknown key, revoked key, active/bad MAC, active/good MAC/bad timestamp, replay, authenticated/forbidden.
-4. **Warm up runtime**, dùng seed test tái lập, đảo thứ tự các lớp request và lặp nhiều lần để giảm thiên lệch do thứ tự.
-5. **Đo tại nhiều điểm:** ở unit level trước/sau `computeHmac`, ở gateway latency toàn HTTP, và ở service store/replay latency có telemetry phân loại.
-6. **Xem phân phối**, không chỉ average. Báo p50/p95/p99 hoặc biểu đồ mật độ, số mẫu, độ tin cậy/khoảng biến động, trạng thái CPU/JIT/GC/cache.
-7. **Thử cả các cấu hình vận hành:** cache hit/miss, hai replica, network hop và tải có kiểm soát.
-8. **Tái kiểm chứng** sau thay đổi để tránh kết luận từ một lần đo ngẫu nhiên. Nếu thấy chênh lệch, kiểm tra lại trên môi trường cô lập và xác minh root cause.
-9. **Không coi phép đo pass** là bảo đảm cryptographic constant-time. Kết luận chỉ áp dụng cho code path, runtime và môi trường đã thử.
+1. **Define the question:** are you comparing unknown keys vs. known-key/bad-MAC to measure credential-lookup skew, or first-byte vs. last-byte wrong MACs to inspect comparison? Never mix questions.
+2. **Hold input sizes constant:** method, URI, body length, header count, and signature format. Vary only the target factor.
+3. **Use test data**, never production secrets. Prepare fixtures: unknown key, revoked key, active/bad MAC, active/good MAC/bad timestamp, replay, and authenticated/forbidden.
+4. **Warm up the runtime**, use reproducible test seeds, interleave request classes, and repeat many iterations to mitigate ordering bias.
+5. **Measure at multiple layers:** unit level around `computeHmac`, full HTTP gateway latency, and categorized service store/replay telemetry.
+6. **Examine distributions**, not just averages. Report p50/p95/p99 or density plots, sample counts, confidence/variance intervals, and CPU/JIT/GC/cache state.
+7. **Test operational configurations:** cache hits/misses, multiple replicas, network hops, and controlled load.
+8. **Re-verify** after changes to avoid trusting a fluke run. If a gap appears, isolate and confirm the root cause.
+9. **Never treat passing measurements** as cryptographic proof of constant-time. Conclusions apply only to the tested code path, runtime, and environment.
 
-### 9.3. Mẫu bảng ghi kết quả
+### 9.3. Sample Result Recording Table
 
-| Group | Điều kiện | Assertion về chức năng | Ghi nhận latency |
+| Group | Condition | Functional Assertion | Recorded Latency |
 | --- | --- | --- | --- |
-| G1 | Unknown key, signature đúng format | `401` generic, không cấp principal | p50/p95/p99 + số mẫu |
-| G2 | Active key, HMAC sai | Cùng nhóm public authn response | So với G1 |
-| G3 | Revoked key, tag đúng theo secret cũ | Reject ở mọi replica | So với G1/G2 |
-| G4 | MAC đúng, timestamp quá hạn | Reject freshness | So riêng với G2 |
-| G5 | MAC đúng, nonce lặp | Reject replay | So riêng với G4 |
-| G6 | Authn pass, thiếu scope | `403` hoặc deny theo policy | Không ép giống `401` |
-| G7 | Credential store unavailable | Fail-closed, có vận hành alert | Không giả định giống lookup miss |
+| G1 | Unknown key, valid-format signature | Generic `401`, no principal granted | p50/p95/p99 + sample count |
+| G2 | Active key, wrong HMAC | Same public authn response class | Compare with G1 |
+| G3 | Revoked key, valid tag under old secret | Rejected across all replicas | Compare with G1/G2 |
+| G4 | Valid MAC, expired timestamp | Freshness reject | Compare separately with G2 |
+| G5 | Valid MAC, duplicate nonce | Replay reject | Compare separately with G4 |
+| G6 | Authn pass, missing scope | `403` or policy deny | Do not force identical to `401` |
+| G7 | Credential store unavailable | Fail closed, ops alert emitted | Do not treat like a lookup miss |
 
-Trước khi thực hiện, định nghĩa **ngưỡng chấp nhận dựa trên threat model** (độ nhạy thông tin, khả năng lấy mẫu của caller, network, SLA và capacity). Không lấy ngưỡng tuyệt đối kiểu “hai request chênh dưới 1 ns là an toàn”.
+Before running, define **acceptance thresholds based on the threat model** (information sensitivity, caller query budget, network, SLA, and capacity). Never invent arbitrary absolute thresholds like “a delta under 1 ns is safe.”
 
-### 9.4. Kết quả thống kê không đồng nghĩa kết luận exploitability
+### 9.4. Statistical Significance Does Not Equal Exploitability
 
-Một chênh lệch có ý nghĩa thống kê không nhất thiết dễ khai thác từ xa; ngược lại, phép đo có nhiễu lớn không chứng minh không có leak. Cần xem **khả năng attacker điều khiển input, số mẫu lấy được, rate limiting, độ ổn định của môi trường** và thông tin có thể suy ra.
+A statistically significant delta is not automatically remotely exploitable; conversely, noisy measurements showing no delta do not prove the absence of leaks. Evaluate **attacker input control, query budget, rate limiting, environment stability**, and what information could be inferred.
 
-Nếu sản phẩm chịu rủi ro timing leakage cao (ví dụ xác thực khóa cho hạ tầng multi-tenant có giá trị lớn), cân nhắc security review chuyên biệt và các phương pháp kiểm thử side-channel được cộng đồng chuyên môn đánh giá, thay vì tự viết benchmark đơn giản.
+If a product carries high timing-leakage risk (such as key auth for high-value multi-tenant infrastructure), engage specialized security reviews and community-vetted side-channel testing methods rather than relying on homegrown benchmarks.
 
-## 10. Proxy/gateway có thể làm lộ error timing dù Java compare đúng
+## 10. Proxies/Gateways Can Leak Error Timing Even When Java Comparison Is Sound
 
 ```mermaid
 flowchart LR
-    C["Client đo end-to-end latency"] --> G["WAF / CDN / Gateway"]
+    C["Client measuring end-to-end latency"] --> G["WAF / CDN / Gateway"]
     G --> P["HTTP parser / canonicalizer"]
     P --> K["Credential lookup + HMAC"]
     K --> N["Freshness + nonce store"]
     N --> B["Backend authorization"]
-    G -. "Early reject / cache / retry" .-> T["Latency hoặc response shape khác"]
+    G -. "Early reject / cache / retry" .-> T["Differing latency or response shape"]
     K -. "Lookup hit/miss" .-> T
     N -. "Store I/O" .-> T
 ```
 
-Những nguồn khác biệt có thể không nằm trong Java:
+Sources of difference outside Java:
 
-| Tầng | Đường đi lỗi khác nhau | Biện pháp |
+| Layer | Divergent Error Path | Mitigation |
 | --- | --- | --- |
-| WAF/CDN | Chặn header malformed ở edge, trả HTML khác JSON backend | Phân loại theo loại lỗi; không leak credential state |
-| Gateway | Unknown key xử lý ở edge, known key forward đến service | Chốt trust boundary, tránh oracle không chủ đích |
-| Reverse proxy | Retry backend trên `503` hoặc timeout | Không để retry gây khác biệt có thể suy từ auth state |
-| HTTP parser | Duplicate header bị reject trước verifier | **Đúng** khi input malformed; không “cân bằng” bằng chấp nhận ambiguity |
-| Credential cache | Unknown key negative cache, active key KMS read | Đo hit/miss, hạn chế metadata leak, rate limiting |
-| Nonce store | Chỉ chạm Redis sau MAC đúng | Đúng thứ tự chống DoS/replay; tránh public error quá chi tiết |
-| Load balancer | Route sang region/instance khác theo header | Bảo đảm policy nhất quán, không tin forwarded data giả |
-| Backend | `403` gọi resource DB, `401` không | Khác semantics, kiểm soát enumeration nếu resource nhạy cảm |
+| WAF/CDN | Blocks malformed headers at edge returning HTML unlike backend JSON | Classify by error type; do not leak credential state |
+| Gateway | Unknown keys handled at edge, known keys forwarded to service | Pin trust boundary; avoid unintended oracles |
+| Reverse proxy | Retries backend on `503` or timeout | Ensure retries do not betray auth state differences |
+| HTTP parser | Duplicate headers rejected before verifier | **Correct** for malformed input; never “balance” by accepting ambiguity |
+| Credential cache | Negative cache for unknown keys, KMS reads for active keys | Measure hits/misses, curb metadata leaks, rate limit |
+| Nonce store | Redis touched only after valid MAC | Proper order against DoS/replay; avoid overly verbose public errors |
+| Load balancer | Routes to different regions/instances by header | Keep policy consistent; distrust spoofed forwarded data |
+| Backend | `403` queries resource DB, `401` does not | Different semantics; control enumeration if resources are sensitive |
 
-Một gateway có thể rewrite method/URI/authority/body **sau** HMAC verification; khi đó tag bảo vệ request khác request được xử lý. Đây là **lỗi tính toàn vẹn dữ liệu** độc lập với timing. Gateway phải xác minh ở điểm trước rewrite hoặc truyền original representation và verified principal qua kênh nội bộ **có xác thực nguồn**.
+A gateway might rewrite method/URI/authority/body **after** HMAC verification; the tag then protects a different request than what is executed. That is a **data integrity bug** independent of timing. Gateways must verify prior to rewriting or forward original representations and verified principals over an **authenticated internal channel**.
 
-HTTP/2 và HTTP/3 sử dụng field names lowercase và framing khác HTTP/1.1. Test phải kiểm tra canonical components và duplicate handling chứ không ký raw HTTP/1.1 request framing. Không tin `X-Verified-Client` hay `X-Original-URI` do caller bên ngoài gửi.
+HTTP/2 and HTTP/3 use lowercase field names and different framing than HTTP/1.1. Tests must verify canonical components and duplicate handling rather than signing raw HTTP/1.1 wire framing. Never trust external `X-Verified-Client` or `X-Original-URI` headers.
 
-## 11. Replay, key rotation và quyền: error timing không thay kiểm soát nghiệp vụ
+## 11. Replay, Key Rotation, and Permissions: Error Timing Does Not Replace Business Controls
 
-### 11.1. Replay protection sau HMAC
+### 11.1. Replay Protection After HMAC
 
-HMAC đúng chưa bảo đảm request còn mới. Server phải kiểm tra `X-Timestamp` trong cửa sổ (ví dụ ±300 giây) và claim `X-Nonce` **nguyên tử** trong kho dùng chung. Claim nonce **sau** HMAC hợp lệ để attacker không có secret không thể chiếm nonce của client khác.
+A valid HMAC does not prove freshness. The server must check `X-Timestamp` within a window (e.g., ±300 seconds) and **atomically** claim `X-Nonce` in a shared store. Claim nonces **after** valid HMACs so unauthenticated attackers cannot burn other clients’ nonces.
 
-Nếu request bị replay, HMAC tính lại vẫn đúng, nhưng nonce đã dùng. Đường đi timing có thể khác một request sai HMAC vì đã chạm nonce store; điều đó không có nghĩa nên bỏ kiểm tra nonce để “cân bằng”. **Tính chống replay quan trọng hơn che mọi khác biệt thời gian**.
+If a request is replayed, the recomputed HMAC still matches, yet the nonce is already used. Its timing path may differ from an invalid-HMAC request because it touches the nonce store; that is no reason to skip nonce checks to “equalize timing.” **Replay resistance outweighs hiding every timing delta.**
 
-Khi nonce store lỗi hoặc không thể claim với độ tin cậy cần thiết, endpoint nhạy cảm phải **fail-closed**. Không biến lỗi backend thành cho qua request.
+When the nonce store fails or cannot claim with required certainty, sensitive endpoints must **fail closed**. Never turn backend errors into request acceptance.
 
-### 11.2. Key rotation và revocation
+### 11.2. Key Rotation and Revocation
 
-`X-Key-Id` được đưa vào canonical request và giúp chọn credential theo `(environment,clientId,keyId)`. Trong rotation, có thể có giai đoạn chấp nhận key cũ/mới có thời hạn; client phải chọn **đúng key ID**, server không thử mọi secret cho đến khi tag khớp.
+`X-Key-Id` sits in the canonical request and selects credentials by `(environment,clientId,keyId)`. During rotation, a bounded overlap window may permit old and new keys; clients must pick the **right key ID**, and servers must never try every secret until a tag matches.
 
-Khi secret bị lộ, thu hồi key cũ trên mọi verifier/cache. Tag HMAC bằng secret cũ **vẫn có thể đúng về toán học**; trạng thái `REVOKED` phải khiến request không được xác thực. Không đổi algorithm hoặc bỏ kiểm tra revocation chỉ để giảm timing của một error path.
+Upon secret compromise, revoke the old key across all verifiers and caches. An HMAC tag computed with the old secret **can still be mathematically valid**; `REVOKED` status must block authentication. Never alter algorithms or skip revocation checks just to smooth error-path timing.
 
-### 11.3. Authorization là bước tách biệt
+### 11.3. Authorization Is a Separate Step
 
-Một request của `merchant-42` có HMAC, timestamp, nonce hợp lệ vẫn có thể yêu cầu đọc hoặc tạo giao dịch cho `merchant-73`. Server cần kiểm tra **verified principal, scope/action và resource ownership**, trả `403` hoặc chính sách che giấu resource phù hợp.
+A request from `merchant-42` with a valid HMAC, timestamp, and nonce can still ask to read or create transactions for `merchant-73`. The server must verify **verified principal, scope/action, and resource ownership**, returning `403` or an appropriate resource-hiding policy.
 
-Đừng cố làm `403` của principal đã xác thực có cùng latency với `401` của caller chưa xác thực theo mọi hoàn cảnh. Mục tiêu là không để **bên không được phép** suy ra tài nguyên/credential nhạy cảm; phân loại authn và authz vẫn phải đúng.
+Do not force `403` for an authenticated principal to have identical latency to `401` for an unauthenticated caller in all cases. The objective is keeping **unauthorized parties** from inferring sensitive resources or credentials while keeping authn and authz classifications accurate.
 
-## 12. Bộ test thực hành “Timing trong error”
+## 12. Hands-On Test Suite for “Timing in Errors”
 
-Cần kết hợp **unit**, **golden**, **functional error-path**, **measurement** và **HTTP integration**. Mỗi ca nên xác định chính xác **kết quả bắt buộc** và **đại lượng timing cần quan sát**, tránh viết “phải bằng nhau từng nanosecond”.
+Combine **unit**, **golden**, **functional error-path**, **measurement**, and **HTTP integration** tests. Each case should specify **required outcome** and **observed timing metric**, avoiding claims like “must match to the nanosecond.”
 
-### 12.1. Primitive và canonicalization
+### 12.1. Primitives and Canonicalization
 
-| Test | Input | Kỳ vọng |
+| Test | Input | Expected |
 | --- | --- | --- |
-| C01 | Golden canonical fixture `HTTP-HMAC-ERROR-TIMING-V1` | 11 dòng, 270 UTF-8 bytes |
-| C02 | Exact JSON body fixture | SHA-256 khớp `01de6745...11eb52` |
+| C01 | Golden canonical fixture `HTTP-HMAC-ERROR-TIMING-V1` | 11 lines, 270 UTF-8 bytes |
+| C02 | Exact JSON body fixture | SHA-256 matches `01de6745...11eb52` |
 | C03 | Test secret `00..1f`, canonical bytes | Raw HMAC `d67121dc...75d26f` |
-| C04 | Base64url tag expected | `1nEh3DznK0MakGC-QWXlIevpRNRlbKkFQmEaqbd10m8` |
-| C05 | So raw 32-byte tag đúng | `MessageDigest.isEqual` trả true |
-| C06 | So tag sai ở byte đầu | Trả false; không dùng compare early-exit tự viết |
-| C07 | So tag sai ở byte cuối | Trả false; cùng primitive comparison |
-| C08 | Signature 42 hoặc 44 ký tự | Reject format, không nhận truncated tag |
-| C09 | Signature có `+`, `/`, `=` hoặc whitespace | Reject Base64url V1 |
-| C10 | Base64url alias noncanonical | Reject bằng re-encode validation |
-| C11 | Đổi method/path/query/body giữ tag | HMAC mismatch hoặc validation reject |
-| C12 | Đổi key ID/client ID sau ký | Credential reject hoặc HMAC mismatch |
+| C04 | Expected Base64URL tag | `1nEh3DznK0MakGC-QWXlIevpRNRlbKkFQmEaqbd10m8` |
+| C05 | Compare valid raw 32-byte tag | `MessageDigest.isEqual` returns true |
+| C06 | Compare tag wrong at first byte | Returns false; no custom early-exit compare used |
+| C07 | Compare tag wrong at last byte | Returns false; same comparison primitive |
+| C08 | 42- or 44-char signature | Format reject; truncated tags disallowed |
+| C09 | Signature with `+`, `/`, `=`, or whitespace | Rejected under V1 Base64URL |
+| C10 | Noncanonical Base64URL alias | Rejected by re-encode validation |
+| C11 | Alter method/path/query/body keeping tag | HMAC mismatch or validation reject |
+| C12 | Alter key ID/client ID after signing | Credential reject or HMAC mismatch |
 
-### 12.2. Lỗi authentication và phản hồi public
+### 12.2. Authentication Errors and Public Responses
 
-| Test | Đường đi lỗi | Kỳ vọng bắt buộc |
+| Test | Error Path | Mandatory Expectation |
 | --- | --- | --- |
-| E01 | Unknown key ID đúng schema | Authn reject, không tiết lộ key existence |
-| E02 | Key đúng owner nhưng raw HMAC sai | Authn reject, response public cùng nhóm với E01 |
-| E03 | Key `REVOKED` | Reject dù tag toán học đúng |
-| E04 | Key thuộc tenant khác | Không dùng secret khác owner |
-| E05 | Key ID sai schema | Reject trước lookup; không giả vờ phải constant-time mọi input |
-| E06 | Header `X-Signature` duplicate | Reject tại parser/ingress |
-| E07 | Header có CR/LF/obs-fold | Reject; không trim để pass |
-| E08 | Key thuật toán không được hỗ trợ | Không fallback HMAC-SHA1; fail-closed |
-| E09 | CredentialStore unavailable | Fail-closed, internal outage code |
-| E10 | Invalid HMAC đúng Base64url format | Không claim nonce, không cấp principal |
-| E11 | HMAC đúng nhưng timestamp cũ | Reject freshness |
-| E12 | HMAC đúng nhưng nonce đã dùng | Reject replay |
-| E13 | Hai instance cùng nonce | Tối đa một atomic claim thành công |
-| E14 | NonceStore unavailable | Fail-closed; không cấp principal |
-| E15 | Authn thành công nhưng thiếu permission | Authz deny `403`/policy, không coi là MAC error |
-| E16 | Backend role header do caller tự khai | Không cấp role/admin |
-| E17 | Provider JCA lỗi hoặc secret record thiếu | Fail-closed, alert/readiness |
-| E18 | Unknown key và bad MAC cùng `401` nhưng response header/body khác | Regression test phát hiện information disclosure |
+| E01 | Schema-valid unknown key ID | Authn reject without leaking key existence |
+| E02 | Owner-matched key with wrong raw HMAC | Authn reject, same public response class as E01 |
+| E03 | `REVOKED` key | Reject even when tag is mathematically valid |
+| E04 | Key belonging to another tenant | Never use another owner’s secret |
+| E05 | Malformed key ID schema | Reject before lookup; do not pretend all inputs are constant-time |
+| E06 | Duplicate `X-Signature` header | Reject at parser/ingress |
+| E07 | Header with CR/LF/obs-fold | Reject; do not trim to pass |
+| E08 | Key with unsupported algorithm | Never fall back to HMAC-SHA1; fail closed |
+| E09 | CredentialStore unavailable | Fail closed, internal outage code |
+| E10 | Invalid HMAC in valid Base64URL format | Do not claim nonce, do not grant principal |
+| E11 | Valid HMAC with stale timestamp | Freshness reject |
+| E12 | Valid HMAC with used nonce | Replay reject |
+| E13 | Two instances claim same nonce | At most one atomic claim succeeds |
+| E14 | NonceStore unavailable | Fail closed; grant no principal |
+| E15 | Authn succeeds, missing permission | Authz deny `403`/policy, never misclassified as MAC error |
+| E16 | Caller-supplied backend role header | Grants no role/admin access |
+| E17 | JCA provider failure or missing secret record | Fail closed, alert/readiness impact |
+| E18 | Unknown key and bad MAC share `401` yet differ in headers/body | Regression test catches information disclosure |
 
-### 12.3. Measurement và infrastructure
+### 12.3. Measurement and Infrastructure
 
-| Test | Điều kiện đo | Điều cần quan sát |
+| Test | Measurement Condition | What to Observe |
 | --- | --- | --- |
-| M01 | Active bad-MAC vs unknown key | p50/p95/p99 và confidence, không so một lần |
-| M02 | Active bad-MAC vs revoked key | Latency/response shape, metadata leak |
-| M03 | MAC sai byte đầu vs byte cuối | Không có dependency do custom early-exit compare |
-| M04 | Format malformed vs tag đúng format | Đường parser được phép khác; giới hạn CPU |
-| M05 | Cache hit vs miss | Đánh giá chênh lệch store latency |
-| M06 | Có/không dummy HMAC trong môi trường cô lập | Hiểu overhead và mức giảm chênh lệch |
-| M07 | Gateway/HTTP2 vs backend direct (môi trường test) | Kiểm tra trust boundary, policy drift |
-| M08 | Hai replica/region | Latency khác nhau nhưng revocation/replay policy đồng nhất |
-| M09 | CPU load, warmup, JIT/GC | Không kết luận từ một phân phối nhiễu |
-| M10 | Rate limiting với nhiều credential guesses | Phát hiện và hạn chế abuse mà không leak key existence |
-| M11 | Error response headers/body size theo authn class | Kiểm tra không lộ trạng thái key |
-| M12 | Request quá lớn hoặc duplicate signed fields | Early reject bảo vệ DoS; không bắt làm dummy work |
+| M01 | Active bad-MAC vs. unknown key | p50/p95/p99 and confidence bounds, not single runs |
+| M02 | Active bad-MAC vs. revoked key | Latency/response shape, metadata leaks |
+| M03 | MAC wrong at first byte vs. last byte | No dependency from custom early-exit compare |
+| M04 | Malformed format vs. valid-format tag | Parser path allowed to differ; CPU capped |
+| M05 | Cache hit vs. miss | Measure store latency skew |
+| M06 | With/without dummy HMAC in isolated env | Understand overhead and skew reduction |
+| M07 | Gateway/HTTP2 vs. direct backend (test env) | Verify trust boundary and policy drift |
+| M08 | Two replicas/regions | Latency varies, yet revocation/replay policy stays uniform |
+| M09 | CPU load, warmup, JIT/GC | Do not draw conclusions from noisy distributions |
+| M10 | Rate limiting against repeated credential guesses | Detect and curb abuse without leaking key existence |
+| M11 | Error response headers/body size by authn class | Ensure key state is not leaked |
+| M12 | Oversized request or duplicate signed fields | Early reject prevents DoS; skip dummy work |
 
-### 12.4. Đừng dựa vào test round-trip trong một class
+### 12.4. Do Not Rely on Single-Class Round-Trip Tests
 
-Nếu `sign` và `verify` cùng sai canonical header parsing, test round-trip có thể vẫn xanh. Cần golden vector **độc lập** và integration test với gateway/SDK khác stack. Test timing phải được xem là **bổ sung**, không thay việc kiểm tra correctness của MAC/nonce/key state/authorization.
+If `sign` and `verify` share a bug in canonical header parsing, a round-trip test can still pass. Use **independent** golden vectors and integration tests across separate gateway/SDK stacks. Treat timing tests as **complementary**, never as a substitute for verifying MAC/nonce/key-state/authorization correctness.
 
-## 13. Tình huống thực tế và phân tích
+## 13. Real-World Scenarios and Analysis
 
-### A. “Hai response đều 401 nên không lộ thông tin”
+### A. “Both responses are 401, so nothing leaks”
 
-Unknown key được trả ngay sau database miss, known key/bad MAC được tính HMAC rồi trả `401` cùng JSON.
+Unknown keys return right after a database miss, while known keys with bad MACs compute HMAC before returning `401` with identical JSON.
 
-**Phân tích:** Mã và body giống nhau **chưa đủ**. Timing, cache và header phụ vẫn có thể khác. Đánh giá threat model, đo phân phối ở môi trường kiểm soát, cân nhắc dummy HMAC cho input hợp lệ và rate limiting; không hứa toàn endpoint constant-time.
+**Analysis:** Identical status and body are **not enough**. Timing, caching, and auxiliary headers can still differ. Evaluate the threat model, measure distributions in a controlled environment, consider dummy HMAC for valid-format inputs plus rate limiting, and never promise constant-time across the entire endpoint.
 
-### B. “Dùng MessageDigest.isEqual là an toàn hoàn toàn”
+### B. “Using `MessageDigest.isEqual` makes it completely safe”
 
-Nhóm sửa `Arrays.equals` thành `MessageDigest.isEqual` và tuyên bố toàn bộ hệ thống không có timing attack.
+A team replaces `Arrays.equals` with `MessageDigest.isEqual` and declares the whole system immune to timing attacks.
 
-**Phân tích:** Phép so tag tốt hơn, nhưng lookup hit/miss, revoked branch, HTTP parser, freshness, nonce store và authorization vẫn có thể tiết lộ khác biệt. Cần kiểm thử toàn pipeline, response shape và gateway.
+**Analysis:** Tag comparison is improved, yet lookup hits/misses, revocation branches, HTTP parsing, freshness, nonce stores, and authorization can still leak differences. Test the full pipeline, response shapes, and gateways.
 
-### C. “Cho mọi request sleep 100 ms”
+### C. “Make every request sleep 100 ms”
 
-Một gateway muốn ngăn timing leak bằng `Thread.sleep(100)` cho mọi lỗi.
+A gateway attempts to stop timing leaks with `Thread.sleep(100)` on all errors.
 
-**Phân tích:** Delay cố định không xóa chênh lệch nền từ DB/cache; jitter còn có thể lấy trung bình bằng nhiều request. Sleep gây resource exhaustion khi bị spam. Phải sửa nguyên nhân rò thông tin và có rate limiting; pacing chỉ là biện pháp phụ được đo đạc.
+**Analysis:** Fixed delays do not erase underlying DB/cache deltas; added jitter can still be averaged out over many requests. Sleeping causes resource exhaustion under floods. Fix leak sources and enforce rate limits; pacing is at best a measured secondary layer.
 
-### D. “Key revoked chạy HMAC dummy có thể pass?”
+### D. “Can a revoked key running dummy HMAC pass?”
 
-Một verifier dùng dummy key cho mọi credential revoked, tính HMAC rồi vô tình chỉ kiểm tra `tagMatches` trước khi cấp principal.
+A verifier swaps in a dummy key for revoked credentials, runs HMAC, and accidentally checks only `tagMatches` before granting a principal.
 
-**Phân tích:** **Nghiêm trọng.** Điều kiện xác thực phải luôn bao gồm `eligible && tagMatches` và trạng thái khóa. Dummy work chỉ để giảm một phần khác biệt timing, **không bao giờ** được xem là credential hợp lệ.
+**Analysis:** **Critical flaw.** Authentication must always require `eligible && tagMatches` plus key state checks. Dummy work only narrows timing skew and must **never** validate a credential.
 
-### E. “HMAC đúng nhưng thời gian phản hồi khác vì nonce”
+### E. “Valid HMAC has different response timing because of nonce”
 
-Một client có secret hợp lệ nhận `401` khi replay; bad HMAC được trả nhanh hơn do không chạm nonce store.
+A client with a valid secret receives `401` on replay; bad HMACs return faster by skipping the nonce store.
 
-**Phân tích:** Thứ tự là đúng: **không claim nonce trước MAC**. Đừng đảo lại chỉ để thời gian bằng nhau vì sẽ tạo DoS. Cân nhắc generic error nếu cần, nhưng giữ anti-replay và nguyên tử giữa các instance.
+**Analysis:** The ordering is correct: **never claim nonces before MAC**. Do not reverse the order just to equalize timing, as that creates a DoS vector. Consider generic errors if warranted, while keeping atomic anti-replay across instances.
 
-### F. “Gateway sửa request sau khi xác minh”
+### F. “Gateway alters request after verification”
 
-Gateway verify HMAC đúng trên `POST /public/v1/charges`, sau đó sửa thành path nội bộ khác; backend sử dụng header không được ký để quyết định owner. Response timing có vẻ đồng đều.
+The gateway properly verifies HMAC on `POST /public/v1/charges`, then rewrites to an internal path; the backend uses an unsigned header to decide ownership. Response timing looks uniform.
 
-**Phân tích:** Không có leak timing nào bảo đảm dữ liệu được ký đúng. Phải bảo vệ **semantic binding** giữa request verified và request executed; hạn chế rewrite, truyền trusted principal và kiểm tra authorization riêng.
+**Analysis:** Uniform timing does not ensure signed data integrity. Preserve **semantic binding** between the verified request and executed request; restrict rewrites, forward trusted principals, and check authorization separately.
 
-### G. “Secret bị lộ, giảm timing có cứu được không?”
+### G. “If the secret is leaked, does reducing timing help?”
 
-Kẻ có shared secret bị lộ tạo request mới với timestamp/nonce mới và tag đúng. Server đã sử dụng `MessageDigest.isEqual`, dummy HMAC và response error chung.
+An adversary with a compromised shared secret crafts new requests with fresh timestamps/nonces and valid tags. The server uses `MessageDigest.isEqual`, dummy HMACs, and generic error responses.
 
-**Phân tích:** Không. Timing mitigation không ngăn **credential compromise**. Cần thu hồi key, phân phối revocation nhanh, cấp secret mới và điều tra hoạt động bất thường. Key rotation/revocation là lớp kiểm soát riêng.
+**Analysis:** No. Timing mitigations cannot stop **credential compromise**. Revoke the key, propagate revocation rapidly, issue a new secret, and audit activity. Key rotation/revocation is an independent control.
 
-## 14. Checklist đánh giá Timing trong error
+## 14. Evaluation Checklist for Timing in Errors
 
-- [ ] Threat model chỉ rõ attacker có thể quan sát latency/response ở boundary nào, với tần suất và độ nhạy thông tin gì.
-- [ ] Full HMAC-SHA256 tag 32 byte được decode nghiêm ngặt từ Base64url 43 ký tự; từ chối malformed/noncanonical/truncated input.
-- [ ] So **raw MAC bytes bằng `MessageDigest.isEqual`**, không dùng text comparison hoặc early-exit compare cho tag.
-- [ ] Không tuyên bố toàn endpoint constant-time chỉ vì so tag được làm an toàn hơn.
-- [ ] Credential lookup theo đúng environment/client/key ID; kiểm tra owner, algorithm, hiệu lực và trạng thái `REVOKED`.
-- [ ] Lỗi unknown key, revoked key và invalid MAC có public response **không tiết lộ** key existence hoặc lifecycle theo threat model.
-- [ ] Đánh giá dummy HMAC cho credential không hợp lệ trên **bounded valid input**; không dùng dummy key để tạo principal.
-- [ ] Không thêm sleep/jitter tùy tiện thay cho parser limits, MAC comparison và credential policy.
-- [ ] HTTP parser chặn duplicate, CRLF, obs-fold, malformed signed fields trước khi gộp; không cân bằng thời gian bằng việc chấp nhận dữ liệu sai.
-- [ ] Timestamp/nonce nằm trong canonical input, kiểm tra freshness và atomic claim nonce **sau HMAC hợp lệ**.
-- [ ] Nonce store/KMS/provider outage **fail-closed**, có alert và loại lỗi nội bộ riêng, không bị diễn giải thành authn success.
-- [ ] Gateway/proxy/HTTP2 và backend có thống nhất canonical method, URI, authority, headers và body digest.
-- [ ] Principal đến từ credential đã verify, không từ forwarded role/identity header của caller; authorization riêng theo scope/action/resource.
-- [ ] Test golden canonical bytes/HMAC, unit compare, error response shape, đo p50/p95/p99 và chênh lệch cache/replica.
-- [ ] Rate limit credential guessing, giảm high-cardinality metrics và redact secret/signature trong telemetry.
-- [ ] Rotation và revocation đồng nhất ở mọi verifier; không thử mọi key hoặc fallback crypto để “cứu” request sai.
-- [ ] Trước release, ghi rõ **mức giảm timing risk đã đạt** và **rủi ro còn lại**; không tuyên bố timing side channel đã bị loại bỏ tuyệt đối.
+- [ ] Threat model specifies where attackers observe latency/responses, at what rate, and which information is sensitive.
+- [ ] Full 32-byte HMAC-SHA256 tags are strictly decoded from 43-char Base64URL; malformed/noncanonical/truncated inputs rejected.
+- [ ] Compare **raw MAC bytes via `MessageDigest.isEqual`**, without text comparison or early-exit tag comparators.
+- [ ] Never claim the entire endpoint is constant-time merely because tag comparison was hardened.
+- [ ] Credential lookup scopes by environment/client/key ID; verifies owner, algorithm, validity window, and `REVOKED` status.
+- [ ] Unknown key, revoked key, and invalid MAC share public responses that **do not disclose** key existence or lifecycle per threat model.
+- [ ] Evaluate dummy HMAC for invalid credentials on **bounded valid inputs**; never let dummy keys create principals.
+- [ ] Never insert arbitrary sleeps/jitter instead of parser bounds, proper MAC comparison, and credential policies.
+- [ ] HTTP parser blocks duplicates, CRLF, obs-fold, and malformed signed fields prior to coalescing; never equalize timing by accepting bad inputs.
+- [ ] Timestamp/nonce are inside canonical input, freshness-checked, and atomically claimed **after valid HMAC**.
+- [ ] Nonce store/KMS/provider outages **fail closed** with alerts and distinct internal error codes, never treated as authn success.
+- [ ] Gateway/proxy/HTTP2 and backend agree on canonical method, URI, authority, headers, and body digest.
+- [ ] Principals come from verified credentials, never caller-forwarded role/identity headers; authorization checks scope/action/resource separately.
+- [ ] Test golden canonical bytes/HMAC, unit comparisons, error response shapes, p50/p95/p99 measurements, and cache/replica skew.
+- [ ] Rate-limit credential guessing, avoid high-cardinality metrics, and redact secrets/signatures from telemetry.
+- [ ] Rotation and revocation stay consistent across all verifiers; never try all keys or fall back on crypto to “save” invalid requests.
+- [ ] Before release, document **achieved timing-risk reduction** and **residual risk**; never claim timing side channels are 100% eliminated.
 
-**Kết luận:** *Timing trong error* là rủi ro thông tin phát sinh khi các nhánh lỗi của HMAC verifier tiêu thụ tài nguyên và phản hồi khác nhau. Một thiết kế tốt dùng **constant-time raw MAC comparison**, giới hạn parser, lookup credential tin cậy, error response không tiết lộ trạng thái khóa, và **cân bằng công việc có chọn lọc** ở những nhánh rủi ro cao. Dù vậy, tính mới của timestamp/nonce, thu hồi khóa, tính toàn vẹn request qua gateway và **authorization độc lập** vẫn là điều kiện bắt buộc; không thể thay chúng bằng bất kỳ thủ thuật timing nào.
-
+**Conclusion:** *Timing in errors* is the information risk that arises when error paths in an HMAC verifier consume different resources and return distinguishable responses. A solid design uses **constant-time raw MAC comparison**, parser limits, trusted credential lookups, error responses that avoid leaking key states, and **selective work balancing** on high-risk branches. Even then, timestamp/nonce freshness, key revocation, end-to-end gateway integrity, and **independent authorization** remain mandatory—none can be replaced by any timing trick.

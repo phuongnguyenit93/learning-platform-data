@@ -1,402 +1,402 @@
-# Xử lý để thực hiện hợp đồng
+# Processing for Performance of a Contract
 
-> **Chương:** Cơ sở xử lý  
-> **Mô-đun:** SECURITY_DATA_PROTECTION_PRIVACY  
-> **Trọng tâm:** Hiểu khi nào việc xử lý dữ liệu cá nhân thực sự cần để thực hiện hợp đồng với chủ thể dữ liệu hoặc thực hiện bước tiền hợp đồng theo yêu cầu của họ; phân biệt với các mục đích phụ, kiểm chứng tính cần thiết và thiết kế luồng dữ liệu phù hợp từ thu thập đến xóa.
+> **Chapter:** Lawful Basis for Processing  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY  
+> **Focus:** Understanding when processing personal data is genuinely necessary to perform a contract with the data subject or take pre-contractual steps at their request; distinguishing it from secondary purposes, verifying necessity, and designing compliant data flows from collection to deletion.
 
-Một khách hàng đặt mua một chiếc áo giao tận nhà. Cửa hàng cần biết sản phẩm, địa chỉ giao và một cách liên hệ phù hợp để thực hiện giao dịch. Nhưng liệu cửa hàng có thể bắt khách cung cấp ngày sinh, toàn bộ lịch sử vị trí và cho phép quảng cáo theo hành vi với lý do “những hoạt động này đã được ghi trong điều khoản mua hàng” hay không? **Không thể kết luận như vậy chỉ từ việc có một hợp đồng**.
+A customer orders a shirt for home delivery. The store needs to know the item, delivery address, and a suitable contact method to fulfill the transaction. Yet can the store force the customer to provide their date of birth, full location history, and consent to behavioral advertising on the grounds that "these activities are written into the purchase terms"? **Such a conclusion cannot be drawn merely from the existence of a contract.**
 
-Trong những khung pháp luật công nhận **sự cần thiết để thực hiện hợp đồng** là cơ sở xử lý dữ liệu cá nhân, phép thử quan trọng không phải là *doanh nghiệp có đề cập hoạt động trong hợp đồng hay không*, mà là *hoạt động xử lý cụ thể đó có thật sự cần để thực hiện một mục tiêu hợp đồng với cá nhân hay không*. Dữ liệu có thể được thu thập cho giao hàng, nhưng sử dụng lại để xây hồ sơ quảng cáo là một mục đích khác cần được đánh giá riêng.
+In legal frameworks that recognize **necessity for the performance of a contract** as a lawful basis for processing personal data, the critical test is not *whether the business mentioned the activity in the contract*, but *whether that specific processing activity is genuinely necessary to fulfill a contractual objective with the individual*. Data may be collected for delivery, yet reusing it to build an advertising profile is a different purpose requiring separate evaluation.
 
-Bài học thuộc mô-đun **SECURITY_DATA_PROTECTION_PRIVACY**, kết nối cơ sở xử lý với việc xác định mục đích, giảm thu thập, thông báo minh bạch, Privacy by Design, kiểm soát chia sẻ, thời hạn lưu và xóa, quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư.
+This lesson belongs to the **SECURITY_DATA_PROTECTION_PRIVACY** module, connecting lawful basis with purpose specification, data minimization, transparent notices, Privacy by Design, sharing controls, retention and deletion limits, data subject rights, and privacy impact assessment.
 
-> **Lưu ý pháp lý:** Cơ sở “thực hiện hợp đồng” được trình bày ở đây theo cách phân tích phổ biến, trong đó có ví dụ từ **Điều 6(1)(b) GDPR của Liên minh châu Âu**. Các quốc gia có thể quy định cơ sở, điều kiện, ngoại lệ, loại dữ liệu đặc biệt và thủ tục khác nhau. Đặc biệt, không mặc định rằng quy định của GDPR đương nhiên áp dụng tại Việt Nam hoặc rằng mọi quan hệ hợp đồng đều được xử lý theo cùng một cơ sở. Khi áp dụng thực tế, phải đối chiếu văn bản có hiệu lực, bối cảnh xử lý và ý kiến của đầu mối pháp lý/quyền riêng tư phù hợp.
+> **Legal note:** The "performance of a contract" basis is presented here using standard analytical practice, including examples from **Article 6(1)(b) of the European Union's GDPR**. Countries may prescribe different bases, conditions, exceptions, special data categories, and procedures. In particular, do not assume GDPR provisions automatically apply in Vietnam or that all contractual relationships are processed under the same basis. In real-world implementation, one must verify currently effective legal texts, processing context, and guidance from the appropriate legal/privacy contact.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích ý nghĩa của cơ sở xử lý **cần thiết cho việc thực hiện hợp đồng**, phân biệt nó với quyền tự do đưa bất kỳ điều khoản nào vào hợp đồng.
-2. Phân biệt **thực hiện hợp đồng** với **thực hiện bước tiền hợp đồng theo yêu cầu của chủ thể dữ liệu** trong khung pháp luật có cơ chế tương ứng.
-3. Áp dụng phép thử **tính cần thiết khách quan** đối với từng mục đích, loại dữ liệu, nhóm người và thao tác xử lý.
-4. Nhận diện các hoạt động có thể nằm ngoài cơ sở hợp đồng, chẳng hạn quảng cáo hành vi, khai thác dữ liệu cho sản phẩm khác hoặc giữ dữ liệu vô thời hạn.
-5. Phân biệt cơ sở hợp đồng với **sự đồng ý**, **nghĩa vụ pháp lý**, **lợi ích hợp pháp** và các cơ sở khác theo hệ thống pháp luật cụ thể.
-6. Lập được ma trận **mục đích – cơ sở xử lý – trường dữ liệu – bên nhận – hạn lưu – quyền của cá nhân** và chuyển nó thành kiểm soát kỹ thuật.
-7. Xử lý các tình huống thay đổi hợp đồng, chấm dứt dịch vụ, chuyển dữ liệu cho processor và yêu cầu của chủ thể dữ liệu mà không suy diễn về quyền hoặc nghĩa vụ pháp lý.
+1. Explain the meaning of the processing basis **necessary for the performance of a contract**, distinguishing it from unrestricted freedom to insert any clause into a contract.
+2. Distinguish **contract performance** from **taking pre-contractual steps at the data subject's request** within legal frameworks having a corresponding mechanism.
+3. Apply the **objective necessity** test to each purpose, data type, group of individuals, and processing operation.
+4. Identify activities that may fall outside the contractual basis, such as behavioral advertising, exploiting data for other products, or retaining data indefinitely.
+5. Distinguish the contractual basis from **consent**, **legal obligation**, **legitimate interests**, and other bases under a specific legal system.
+6. Build a matrix of **purpose – lawful basis – data fields – recipients – retention limit – individual rights** and translate it into technical controls.
+7. Handle contract modifications, service termination, transfers to processors, and data subject requests without making unfounded inferences about legal rights or obligations.
 
-## 2. Cơ sở hợp đồng là gì?
+## 2. What Is the Contractual Basis?
 
-### 2.1. Hai nhánh trong ví dụ GDPR
+### 2.1. Two Limbs in the GDPR Example
 
-Trong phạm vi GDPR, Điều 6(1)(b) đề cập đến xử lý **cần thiết để thực hiện hợp đồng mà chủ thể dữ liệu là một bên**, hoặc **cần thiết để thực hiện các bước theo yêu cầu của chủ thể dữ liệu trước khi giao kết hợp đồng**. Đây là hai nhánh cần được xem xét tách biệt:
+Within GDPR, Article 6(1)(b) refers to processing **necessary for the performance of a contract to which the data subject is party**, or **in order to take steps at the request of the data subject prior to entering into a contract**. These are two limbs that must be examined separately:
 
-| Nhánh | Câu hỏi trung tâm | Ví dụ minh họa |
+| Limb | Central Question | Illustrative Example |
 | --- | --- | --- |
-| **Thực hiện hợp đồng** | Xử lý này có cần để thực hiện cam kết cụ thể trong hợp đồng với chính người liên quan không? | Dùng địa chỉ được cung cấp để giao sản phẩm đến nơi khách đã chọn |
-| **Tiền hợp đồng theo yêu cầu** | Cá nhân có yêu cầu thực hiện bước chuẩn bị cụ thể trước khi ký kết và xử lý có cần cho bước đó không? | Người dùng đề nghị báo giá dịch vụ theo thông số do họ cung cấp |
+| **Performance of a contract** | Is this processing needed to fulfill a specific commitment in the contract with the individual concerned? | Using the provided address to deliver a product to the location chosen by the customer |
+| **Pre-contractual steps at request** | Did the individual request a specific preparatory step prior to signing, and is processing needed for that step? | A user requests a service quote based on specifications they provided |
 
-Việc **doanh nghiệp chủ động gửi quảng cáo cho người chưa yêu cầu** không tự trở thành bước tiền hợp đồng. Cũng không nên suy rằng bất kỳ thông tin nào thu trước lúc ký hợp đồng đều có thể dùng cơ sở tiền hợp đồng; cần xem chính xác **yêu cầu của cá nhân** và **sự cần thiết của dữ liệu cho bước được yêu cầu**.
+A **business proactively sending ads to someone who has not requested them** does not automatically become a pre-contractual step. Nor should one infer that any information collected prior to signing a contract can rely on the pre-contractual basis; one must examine the exact **individual request** and the **necessity of the data for the requested step**.
 
-### 2.2. Mục đích và cơ sở xử lý là hai quyết định khác nhau
+### 2.2. Purpose and Lawful Basis Are Two Separate Decisions
 
-**Mục đích** trả lời *“Tại sao xử lý dữ liệu?”*. **Cơ sở xử lý** trả lời *“Điều kiện pháp lý nào cho phép thực hiện hoạt động đó?”*. Một cơ sở xử lý phải được đánh giá **cho hoạt động/mục đích đã xác định**, chứ không gắn vĩnh viễn cho một cá nhân hoặc toàn bộ cơ sở dữ liệu.
+**Purpose** answers *"Why is the data being processed?"*. **Lawful basis** answers *"Which legal condition permits carrying out that activity?"*. A lawful basis must be assessed **for the defined activity/purpose**, rather than attached permanently to an individual or an entire database.
 
-Ví dụ, hồ sơ khách hàng có thể được dùng cho:
+For example, a customer profile may be used for:
 
-- Xác nhận và giao đơn: có thể xem xét cơ sở hợp đồng nếu đáp ứng các điều kiện áp dụng.
-- Lưu chứng từ theo một nghĩa vụ luật định: có thể liên quan đến **nghĩa vụ pháp lý** thay vì cơ sở hợp đồng, nếu khung pháp luật có cơ sở tương ứng.
-- Gửi ưu đãi mới: cần đánh giá mục đích tiếp thị và điều kiện xử lý riêng.
-- Điều tra gian lận: cần xác định hoạt động, tính cần thiết và cơ sở xử lý phù hợp; không mặc định mọi xử lý an ninh đều là thực hiện hợp đồng.
+- Confirming and delivering an order: contractual basis may be considered if applicable conditions are met.
+- Retaining records under a statutory obligation: may involve **legal obligation** rather than contractual basis, if the legal framework provides such a basis.
+- Sending new offers: requires assessing marketing purpose and separate processing conditions.
+- Investigating fraud: requires defining the activity, necessity, and appropriate lawful basis; do not assume all security processing is contract performance.
 
-Không có nguyên tắc rằng “một khi khách đã ký hợp đồng, mọi dữ liệu của khách đều có cơ sở hợp đồng”.
+There is no rule stating "once a customer has signed a contract, all of the customer's data has a contractual basis."
 
-### 2.3. Hợp đồng dịch vụ với người dùng khác hợp đồng với nhà cung cấp
+### 2.3. A Service Contract with a User Differs from Vendor Contracts
 
-Một cửa hàng có thể ký hợp đồng với đơn vị vận chuyển, nền tảng SaaS hoặc nhà cung cấp cloud. **Hợp đồng giữa hai tổ chức không tự biến toàn bộ việc xử lý dữ liệu khách hàng thành xử lý cần thiết theo hợp đồng với chủ thể dữ liệu**.
+A store may sign contracts with a shipping carrier, a SaaS platform, or a cloud provider. **A contract between two organizations does not automatically make all processing of customer data necessary under the contract with the data subject.**
 
-Để xác định cơ sở hợp đồng theo cấu trúc như Điều 6(1)(b) GDPR, cần xem **người có dữ liệu có là một bên của hợp đồng được viện dẫn hay không** (hoặc đã yêu cầu bước tiền hợp đồng trong nhánh tương ứng), đồng thời xem hoạt động xử lý có thực sự cần cho việc thực hiện hay không. Quan hệ với nhà cung cấp còn đòi hỏi xác định vai trò controller/processor, chỉ dẫn xử lý, điều kiện chia sẻ, biện pháp bảo vệ và nghĩa vụ khác.
+To establish a contractual basis under a structure like GDPR Article 6(1)(b), one must check **whether the individual whose data is processed is a party to the cited contract** (or requested pre-contractual steps under the corresponding limb), and whether the processing activity is genuinely necessary for performance. Vendor relationships also require defining controller/processor roles, processing instructions, sharing conditions, safeguards, and other obligations.
 
-## 3. Tính cần thiết phải được đánh giá một cách khách quan
+## 3. Necessity Must Be Assessed Objectively
 
-### 3.1. “Có ích” không đồng nghĩa “cần thiết”
+### 3.1. "Useful" Does Not Mean "Necessary"
 
-Một thao tác có thể giúp tăng doanh thu, giảm chi phí hoặc tạo thêm tiện ích nhưng chưa chắc cần để thực hiện hợp đồng đã cam kết. Ví dụ, thu vị trí liên tục của người dùng có thể giúp cửa hàng hiểu hành vi di chuyển; điều đó không chứng minh theo dõi liên tục là cần để giao một đơn hàng.
+An operation may increase revenue, reduce costs, or add convenience without being necessary to perform the committed contract. For instance, collecting continuous user location may help a store understand movement patterns; that does not prove continuous tracking is needed to deliver an order.
 
-Tính cần thiết nên dựa trên **bản chất thực sự của dịch vụ/hợp đồng**, mục tiêu cụ thể và các phương án có thể đạt mục tiêu với ít dữ liệu hơn. Việc đơn phương ghi một hoạt động vào điều khoản sử dụng **không tự tạo ra tính cần thiết khách quan**.
+Necessity should be grounded in the **true nature of the service/contract**, the specific objective, and alternatives capable of achieving the objective with less data. Unilaterally writing an activity into terms of service **does not create objective necessity**.
 
-### 3.2. Phép thử sáu câu hỏi
+### 3.2. The Six-Question Test
 
-Đối với **từng hoạt động xử lý cụ thể**, hãy trả lời:
+For **each specific processing activity**, answer:
 
-1. **Hợp đồng và chủ thể:** Hợp đồng nào đang được xem xét? Người liên quan có là một bên của hợp đồng theo điều kiện pháp luật áp dụng không?
-2. **Cam kết cốt lõi:** Dịch vụ hoặc kết quả cụ thể nào đã được thỏa thuận? Điều gì người dùng yêu cầu và có thể kỳ vọng một cách hợp lý?
-3. **Hoạt động xử lý:** Thu, đọc, đối chiếu, lưu, truyền hay phân tích dữ liệu nào? Cho mục đích gì?
-4. **Tính cần thiết:** Nếu không thực hiện xử lý này, tổ chức có thực sự không thể hoàn thành cam kết hoặc bước tiền hợp đồng được yêu cầu không?
-5. **Phương án ít dữ liệu hơn:** Có thể dùng dữ liệu tổng hợp, trường ít chi tiết hơn, phương thức thay thế hoặc chỉ xử lý khi tính năng được chọn không?
-6. **Điều kiện còn lại:** Dù thỏa phép thử cần thiết, có đáp ứng nghĩa vụ minh bạch, giới hạn mục đích, bảo mật, hạn lưu, quyền của cá nhân và các yêu cầu riêng cho dữ liệu nhạy cảm/chuyển dữ liệu không?
+1. **Contract and data subject:** Which contract is being examined? Is the individual a party to the contract under applicable legal conditions?
+2. **Core commitment:** What specific service or outcome was agreed? What did the user request and what can they reasonably expect?
+3. **Processing operation:** Which data is collected, read, matched, stored, transmitted, or analyzed? For what purpose?
+4. **Necessity:** Without performing this processing, would the organization truly be unable to fulfill the commitment or requested pre-contractual step?
+5. **Data-minimizing alternatives:** Can aggregated data, less granular fields, an alternative method, or processing only when a feature is selected be used?
+6. **Remaining conditions:** Even if the necessity test passes, are transparency, purpose limitation, security, retention limits, individual rights, and specific rules for sensitive data/transfers met?
 
-Kết quả có thể là **có cơ sở để tiếp tục xem xét**, **không phù hợp với cơ sở hợp đồng**, hoặc **chưa đủ bằng chứng**. Không nên tự động gán “cần thiết” khi người phụ trách chưa giải thích được câu 4 và 5.
+The outcome may be **justified to proceed with review**, **unsuitable for the contractual basis**, or **insufficient evidence**. One should not automatically assign "necessary" when the owner cannot explain questions 4 and 5.
 
-### 3.3. Thử phản chứng: nếu bỏ dữ liệu này thì sao?
+### 3.3. Counterfactual Test: What If We Remove This Data?
 
-Hãy đặt những giả định thực tế:
+Pose realistic counterfactuals:
 
-- Nếu bỏ **ngày sinh** khỏi biểu mẫu mua áo, cửa hàng vẫn giao đúng áo không?
-- Nếu không cấp quyền **vị trí liên tục**, ứng dụng có thể cho người dùng nhập điểm đón thủ công hoặc cung cấp điểm đón trong lúc đặt chuyến không?
-- Nếu bỏ **mã quảng cáo bền vững**, dịch vụ vẫn đăng nhập và cung cấp nội dung đã mua không?
-- Nếu chỉ chuyển **mã tham chiếu đơn** thay vì toàn bộ hồ sơ khách hàng cho đối tác, có vẫn nhận được trạng thái giao hàng không?
+- If **date of birth** is removed from the shirt purchase form, can the store still deliver the right shirt?
+- If **continuous location permission** is not granted, can the app let the user enter a pickup point manually or provide a pickup point while booking a ride?
+- If a **persistent advertising ID** is removed, can the service still log in and provide purchased content?
+- If only an **order reference ID** instead of the full customer profile is sent to a partner, can delivery status still be received?
 
-Phương án thay thế không phải lúc nào cũng khả thi hoặc tương đương. Cần có bằng chứng nghiệp vụ và kỹ thuật. Nhưng **không kiểm tra phương án ít xâm lấn** thường dẫn đến việc gắn nhãn bắt buộc cho dữ liệu chỉ vì hệ thống hiện tại được thiết kế theo cách đó.
+Alternatives are not always feasible or equivalent. Business and technical evidence is needed. Yet **failing to examine less intrusive options** often leads to marking data as mandatory simply because the current system was designed that way.
 
-### 3.4. Hợp đồng có nhiều tính năng
+### 3.4. Contracts with Multiple Features
 
-Một nền tảng có thể cung cấp tài khoản, kho lưu trữ, gợi ý nội dung và bản tin. Không phải mọi tính năng đều cần cùng dữ liệu. Cần phân biệt **dịch vụ cốt lõi mà người dùng thực sự giao kết** với các chức năng độc lập, bổ sung hoặc được bật tùy chọn.
+A platform may offer an account, storage, content recommendations, and newsletters. Not every feature needs the same data. One must distinguish the **core service the user actually contracted for** from independent, supplementary, or optionally enabled functions.
 
-Nếu người dùng không chọn một tính năng phụ, tổ chức nên đánh giá liệu có thể **không thu và không xử lý** những trường chỉ phục vụ tính năng đó. Việc gộp các tính năng vào một điều khoản dài không tự chứng minh sự cần thiết của một hoạt động theo cơ sở hợp đồng.
+If the user does not select a secondary feature, the organization should evaluate **not collecting and not processing** fields serving only that feature. Bundling features into a lengthy terms document does not prove an activity's necessity under the contractual basis.
 
-## 4. Khi thực hiện hợp đồng thực sự cần dữ liệu cá nhân
+## 4. When Contract Performance Truly Needs Personal Data
 
-### 4.1. Giao dịch mua sản phẩm vật lý
+### 4.1. Purchasing Physical Products
 
-Khách đặt mua một sản phẩm và chọn **giao tận nơi**. Để hoàn thành giao dịch, hệ thống có thể cần:
+A customer orders a product and selects **home delivery**. To complete the transaction, the system may need:
 
-- Mã đơn, mặt hàng, số lượng và trạng thái thanh toán cần thiết.
-- Tên hoặc thông tin nhận hàng phù hợp với phương thức giao.
-- Địa chỉ giao và một kênh liên hệ khi quy trình giao cần thiết.
-- Những trạng thái vận chuyển để khách và cửa hàng theo dõi hoàn tất đơn.
+- Order ID, items, quantities, and necessary payment status.
+- Recipient name or delivery details appropriate to the delivery method.
+- Delivery address and a contact channel when required by the delivery workflow.
+- Shipping status updates for the customer and store to track fulfillment.
 
-Tuy nhiên, **không phải mọi trường luôn bắt buộc**. Nếu khách chọn nhận tại cửa hàng, địa chỉ giao có thể không cần. Nếu có phương thức liên hệ thay thế an toàn và khả thi, không nhất thiết mọi người phải cung cấp cả email lẫn số điện thoại. Cần đánh giá theo sản phẩm, địa điểm và cách thực hiện giao dịch thực tế.
+However, **not every field is always mandatory**. If the customer chooses in-store pickup, a delivery address may not be needed. If a secure and viable alternative contact method exists, not everyone necessarily needs to provide both email and phone number. Assess by actual product, location, and fulfillment method.
 
-### 4.2. Dịch vụ tài khoản và quyền truy cập
+### 4.2. Account and Access Services
 
-Đối với một dịch vụ yêu cầu tài khoản, xử lý thông tin đăng nhập và trạng thái phiên có thể cần để thực hiện chức năng đăng nhập/quản lý truy cập. Nhưng điều này không tự biện minh cho việc thu:
+For a service requiring an account, processing login credentials and session state may be necessary to perform login/access management. However, this does not automatically justify collecting:
 
-- Ngày sinh đầy đủ chỉ để phân nhóm tiếp thị.
-- Quyền truy cập danh bạ hoặc ảnh cá nhân không liên quan tính năng.
-- Dấu vết duyệt web liên tục để xây hồ sơ quảng cáo.
-- Định danh thiết bị bền vững vượt mức cần cho mục đích đăng nhập.
+- Full date of birth purely for marketing segmentation.
+- Contact list or personal photo permissions unrelated to the feature.
+- Continuous browsing traces to build an advertising profile.
+- Persistent device identifiers beyond what is needed for login.
 
-Nhiều hệ thống có thể giảm thu thập qua tên hiển thị, phương thức xác thực phù hợp và quyền truy cập theo yêu cầu thay vì đòi hỏi hồ sơ cá nhân toàn diện ngay lúc đăng ký.
+Many systems can reduce collection through display names, appropriate authentication methods, and on-demand permissions rather than demanding a comprehensive personal profile right at registration.
 
-### 4.3. Dịch vụ nội dung số
+### 4.3. Digital Content Services
 
-Một người mua quyền truy cập khóa học hoặc nội dung số. Dữ liệu cần thiết có thể liên quan đến việc xác thực quyền truy cập, lưu tiến độ khi tính năng đó thuộc dịch vụ được cam kết và thực hiện giao dịch. **Lập hồ sơ quảng cáo theo mọi thao tác xem nội dung** lại cần xem xét riêng; không mặc định đây là điều kiện cần để cấp quyền truy cập nội dung đã mua.
+A person purchases access to a course or digital content. Necessary data may relate to authenticating access rights, saving progress when that feature is part of the committed service, and executing the transaction. **Advertising profiling across every content-viewing action** requires separate review; do not assume it is a prerequisite for granting access to purchased content.
 
-Với những dịch vụ có chức năng cá nhân hóa là thành phần thật sự của dịch vụ, việc đánh giá cần cụ thể hơn: **cá nhân hóa ở mức nào, trường nào thật sự cần và có phương án ít xâm lấn hơn không**. Không thể kết luận chỉ dựa trên nhãn “dịch vụ cá nhân hóa”.
+For services where personalization is a genuine component of the service, evaluation must be more specific: **personalization to what extent, which fields are genuinely needed, and whether less intrusive options exist**. One cannot conclude based solely on the label "personalized service."
 
-## 5. Nhánh tiền hợp đồng theo yêu cầu của cá nhân
+## 5. Pre-Contractual Steps at the Individual's Request
 
-Trong khung có cơ chế như GDPR Điều 6(1)(b), một số hoạt động có thể cần thiết **trước khi hợp đồng được ký**, nếu được thực hiện **theo yêu cầu của chính người liên quan**.
+In frameworks with a mechanism like GDPR Article 6(1)(b), certain activities may be necessary **before a contract is signed**, if carried out **at the request of the individual themselves**.
 
-### 5.1. Ví dụ phù hợp để phân tích
+### 5.1. Examples Suitable for Analysis
 
-- Cá nhân yêu cầu báo giá theo các thông số họ cung cấp.
-- Người dùng yêu cầu kiểm tra điều kiện kỹ thuật để biết dịch vụ có thể lắp đặt tại địa điểm họ chọn không.
-- Khách yêu cầu tổ chức chuẩn bị một phương án cung cấp dịch vụ cụ thể trước khi quyết định ký.
+- An individual requests a quote based on specifications they provide.
+- A user requests a technical feasibility check to see whether a service can be installed at their chosen location.
+- A customer asks the organization to prepare a specific service delivery plan before deciding to sign.
 
-Trong mỗi ví dụ, phải tiếp tục kiểm tra **những trường nào thực sự cần cho bước được yêu cầu**. Nếu chỉ cần mã bưu chính để báo giá, yêu cầu địa chỉ chi tiết, ngày sinh và lịch sử mua sắm có thể không tương xứng.
+In each example, one must continue checking **which fields are genuinely needed for the requested step**. If only a postal code is needed for a quote, requesting a detailed street address, date of birth, and purchase history may be disproportionate.
 
-### 5.2. Những hoạt động không tự thành tiền hợp đồng
+### 5.2. Activities That Do Not Automatically Become Pre-Contractual
 
-- Tổ chức tự mua một danh sách khách hàng tiềm năng rồi gửi thư mời chào hàng.
-- Người dùng chỉ mở trang web, trong khi hệ thống tự lập hồ sơ quảng cáo.
-- Doanh nghiệp phân tích hành vi dài hạn để dự đoán ai có thể muốn mua sản phẩm.
-- Tổ chức tạo tệp tiếp thị từ những người từng yêu cầu báo giá nhưng đã kết thúc nhu cầu.
+- The organization buys a list of leads on its own and sends solicitation letters.
+- A user merely opens a website while the system automatically builds an advertising profile.
+- A business analyzes long-term behavior to predict who might want to buy a product.
+- An organization builds marketing audiences from people who once requested a quote whose need has ended.
 
-Những hoạt động này có thể cần được đánh giá theo **mục đích và cơ sở khác nếu được pháp luật cho phép**; việc người đó *có thể trở thành khách hàng trong tương lai* không tự đáp ứng điều kiện “bước tiền hợp đồng theo yêu cầu”.
+These activities may need evaluation under **other purposes and bases if permitted by law**; the fact that the person *might become a customer in the future* does not satisfy the condition of "pre-contractual steps at request."
 
-### 5.3. Hết giai đoạn báo giá thì dữ liệu đi đâu?
+### 5.3. After the Quote Stage Ends, Where Does the Data Go?
 
-Nếu người đề nghị báo giá không ký hợp đồng, cần xác định dữ liệu còn phục vụ mục đích hợp lệ nào không, thời hạn lưu phù hợp và điều kiện sử dụng tiếp. Không nên tự động chuyển toàn bộ thông tin sang chiến dịch tiếp thị không giới hạn hoặc giữ vô thời hạn chỉ vì đã có một cuộc trao đổi tiền hợp đồng.
+If the person requesting a quote does not sign a contract, determine whether the data still serves any valid purpose, the appropriate retention limit, and conditions for further use. Do not automatically roll all details into an unlimited marketing campaign or retain them indefinitely simply because a pre-contractual exchange occurred.
 
-## 6. Phân biệt cơ sở hợp đồng với những cơ sở xử lý khác
+## 6. Distinguishing Contractual Basis from Other Processing Bases
 
-**Không phải mọi hệ thống pháp luật đều định nghĩa các cơ sở giống nhau.** Bảng dưới sử dụng một số khái niệm thường được thảo luận trong GDPR và các khung tương tự để giúp nhận diện câu hỏi, không phải hướng dẫn chọn cơ sở pháp lý tự động cho mọi quốc gia.
+**Not all legal systems define bases identically.** The table below uses several concepts commonly discussed in GDPR and similar frameworks to help identify questions—not as an automated legal basis selector for every country.
 
-| Cơ sở/điều kiện được xem xét | Câu hỏi nổi bật | Không nên nhầm thành |
+| Basis / Condition Considered | Key Question | Do Not Confuse With |
 | --- | --- | --- |
-| **Cần thiết để thực hiện hợp đồng** | Có cần cho hợp đồng với chính chủ thể dữ liệu hoặc bước tiền hợp đồng họ yêu cầu không? | “Đã ghi trong điều khoản”, “khách đã mua hàng” |
-| **Sự đồng ý** | Hoạt động có dựa trên sự đồng ý đáp ứng điều kiện pháp luật và có cách rút lại phù hợp không? | Chỉ cần người dùng nhập dữ liệu hoặc đồng ý điều khoản chung |
-| **Nghĩa vụ pháp lý** | Có quy định bắt buộc bên chịu trách nhiệm phải xử lý nhóm dữ liệu này không? | Điều khoản hợp đồng do doanh nghiệp tự soạn |
-| **Lợi ích hợp pháp** (nếu luật cho phép) | Có lợi ích cụ thể, sự cần thiết và phép cân bằng quyền/lợi ích theo tiêu chí áp dụng không? | Mọi lợi ích thương mại đều đủ điều kiện |
-| **Bảo vệ lợi ích sống còn** (nếu luật quy định) | Có hoàn cảnh và điều kiện khẩn cấp phù hợp nhằm bảo vệ lợi ích sống còn không? | Mọi tiện ích liên quan sức khỏe hay an ninh |
-| **Nhiệm vụ công/quyền lực công** (nếu luật quy định) | Có nhiệm vụ hoặc thẩm quyền được giao theo điều kiện pháp luật không? | Doanh nghiệp tự gọi hoạt động là “phục vụ cộng đồng” |
+| **Necessary for contract performance** | Is it needed for a contract with the data subject or pre-contractual steps they requested? | "Written in the terms," "customer made a purchase" |
+| **Consent** | Is the activity based on consent meeting legal conditions with an appropriate withdrawal method? | Merely having the user input data or accept general terms |
+| **Legal obligation** | Is there a rule obligating the responsible party to process this data group? | Contractual clauses drafted by the business itself |
+| **Legitimate interests** (if permitted by law) | Is there a specific interest, necessity, and balancing of rights/interests under applicable criteria? | Any commercial interest qualifying automatically |
+| **Protecting vital interests** (if prescribed by law) | Are there appropriate emergency circumstances and conditions to protect vital interests? | Any health- or security-related convenience feature |
+| **Public task / official authority** (if prescribed by law) | Is there a task or authority vested under legal conditions? | A business calling its own activity "serving the community" |
 
-### 6.1. Không coi “hợp đồng” là sự đồng ý
+### 6.1. Do Not Treat "Contract" as "Consent"
 
-**Đồng ý điều khoản dịch vụ** và **sự đồng ý làm cơ sở xử lý dữ liệu cá nhân** không phải lúc nào cũng đồng nhất. Một người có thể giao kết hợp đồng mua hàng nhưng không đồng ý nhận quảng cáo cá nhân hóa nếu đó là mục đích riêng chịu điều kiện về sự đồng ý.
+**Agreeing to terms of service** and **consent as a lawful basis for processing personal data** are not always identical. A person may enter a purchase contract yet decline personalized advertising if that is a separate purpose governed by consent conditions.
 
-Ngược lại, nếu xử lý thực sự dựa vào cơ sở hợp đồng theo khung pháp luật cho phép, không nên mô tả sai rằng mọi xử lý đều phụ thuộc vào một checkbox đồng ý có thể rút lại bất kỳ lúc nào, trong khi giao dịch đang cần được thực hiện. **Điều kiện chấp thuận, quyền từ chối hoặc rút lại và hệ quả đối với dịch vụ phải được trình bày chính xác theo cơ sở áp dụng.**
+Conversely, if processing is genuinely based on contract performance under a permitting legal framework, one should not misrepresent that all processing depends on a consent checkbox withdrawable at any time while the transaction needs to be fulfilled. **Acceptance conditions, rights to refuse or withdraw, and consequences for the service must be accurately presented according to the applicable basis.**
 
-### 6.2. “Theo nghĩa vụ hợp đồng” khác “theo nghĩa vụ pháp lý”
+### 6.2. "Under Contractual Obligation" Differs from "Under Legal Obligation"
 
-Hợp đồng có thể cam kết xuất hóa đơn, trong khi pháp luật có thể độc lập yêu cầu lưu giữ một số chứng từ giao dịch. Cần phân tích **vì sao giữ từng loại dữ liệu**: để hoàn thành giao dịch, để thực hiện nghĩa vụ luật định hay vì mục đích khác. Không gom mọi hoạt động lưu chứng từ vào cơ sở hợp đồng chỉ vì chứng từ phát sinh từ hợp đồng.
+A contract may commit to issuing an invoice, while the law may independently require retaining certain transaction records. One must analyze **why each data type is kept**: to complete the transaction, to fulfill a statutory obligation, or for another purpose. Do not lump all record retention into the contractual basis merely because records originated from a contract.
 
-### 6.3. Không chọn lại cơ sở một cách cơ hội sau khi đã xử lý
+### 6.3. Do Not Opportunistically Re-Select a Basis After Processing Has Occurred
 
-Cơ sở xử lý nên được xác định phù hợp **trước khi** triển khai hoạt động, được phản ánh trong thông báo và hồ sơ quản trị. Không nên chuyển sang nhãn “thực hiện hợp đồng” chỉ để tiếp tục một hoạt động đã dựa trên sự đồng ý mà người dùng vừa rút lại, nếu hoạt động không thực sự đáp ứng tiêu chí hợp đồng.
+A lawful basis should be properly determined **before** deploying the activity, reflected in notices and governance records. Do not switch to the "contract performance" label merely to continue an activity that relied on consent the user just withdrew, if the activity does not genuinely meet contractual criteria.
 
-Khi mục đích, hoàn cảnh hoặc quy định thay đổi, cần đánh giá lại có căn cứ và cập nhật thông tin/kiểm soát theo nghĩa vụ áp dụng, thay vì sửa một ô trong bảng để hợp thức hóa trạng thái kỹ thuật sẵn có.
+When purposes, context, or regulations change, reassess with justification and update notices/controls according to applicable obligations, rather than editing a table cell to legitimize an existing technical state.
 
-## 7. Tình huống nào khó hoặc không phù hợp với cơ sở hợp đồng?
+## 7. Which Scenarios Are Difficult or Unsuitable for a Contractual Basis?
 
-| Hoạt động đề xuất | Vì sao cần cảnh giác? | Cách tiếp cận phù hợp |
+| Proposed Activity | Why Caution Is Needed | Appropriate Approach |
 | --- | --- | --- |
-| **Theo dõi hành vi để quảng cáo cá nhân hóa** khi người dùng chỉ mua sản phẩm | Không tự cần để hoàn tất giao dịch | Tách mục đích; đánh giá cơ sở, thông báo, lựa chọn, bên nhận và rủi ro riêng |
-| **Bán dữ liệu giao dịch cho đối tác khác** | Thường là mục đích và bên nhận độc lập | Không dùng việc có giao dịch làm lý do tự động; xem phạm vi chia sẻ và điều kiện pháp lý |
-| **Thu danh bạ điện thoại khi đăng ký tài khoản học tập** | Có thể không liên quan đến cung cấp nội dung học | Bỏ quyền truy cập không cần; chỉ xem xét nếu người dùng chọn tính năng phù hợp |
-| **Đòi vị trí liên tục để giao một đơn đã xác định** | Mức độ theo dõi có thể vượt nhu cầu giao hàng | Xem có thể dùng địa chỉ giao hoặc cập nhật có giới hạn không |
-| **Giữ log chi tiết vô thời hạn vì “hợp đồng chưa kết thúc”** | Hạn lưu không tự kéo dài theo tuổi thọ tài khoản | Xác định mục đích log, sự cần thiết, quyền và thời hạn riêng |
-| **Huấn luyện mô hình AI bằng toàn bộ hội thoại hỗ trợ** | Mục đích mới, dữ liệu có thể chứa thông tin nhạy cảm | Đánh giá cơ sở, nguồn, biện pháp giảm dữ liệu, bên nhận, tác động và quyền |
-| **Chia sẻ hồ sơ cho processor** theo hợp đồng SaaS | Hợp đồng với nhà cung cấp không tự chứng minh dữ liệu thừa là cần cho hợp đồng với khách | Đánh giá đúng dữ liệu cần cho dịch vụ, vai trò, chỉ dẫn và giới hạn xử lý |
+| **Tracking behavior for personalized ads** when a user only buys a product | Not inherently needed to complete the transaction | Separate the purpose; assess basis, notice, choices, recipients, and risks independently |
+| **Selling transaction data to another partner** | Typically an independent purpose and recipient | Do not use the existence of a transaction as automatic justification; review sharing scope and legal conditions |
+| **Collecting phone contacts upon learning account registration** | Likely unrelated to delivering learning content | Remove unnecessary permission; consider only if the user selects a relevant feature |
+| **Requiring continuous location to deliver one specific order** | Tracking level may exceed delivery needs | Check whether delivery address or bounded updates suffice |
+| **Retaining detailed logs indefinitely because "the contract hasn't ended"** | Retention limits do not automatically extend with account lifespan | Define log purpose, necessity, rights, and dedicated retention period |
+| **Training an AI model on all support conversations** | New purpose; data may contain sensitive information | Assess basis, sources, data minimization, recipients, impact, and rights |
+| **Sharing profiles with a processor** under a SaaS contract | A vendor contract does not prove excess data is necessary for the customer contract | Assess data genuinely needed for the service, roles, instructions, and processing limits |
 
-Không kết luận rằng các hoạt động ở bảng *luôn bị cấm* theo mọi luật. Điểm cần nhớ là **không được suy ra cơ sở hợp đồng chỉ từ tính tiện lợi, lợi ích kinh doanh hoặc sự hiện diện của một điều khoản**.
+Do not conclude that activities in the table are *always prohibited* under all laws. The takeaway is **never infer a contractual basis merely from convenience, business benefit, or the presence of a clause**.
 
-## 8. Lập bản đồ mục đích – cơ sở – dữ liệu theo từng hành trình
+## 8. Mapping Purpose – Basis – Data per Journey
 
-Ví dụ tham khảo cho nền tảng thương mại điện tử:
+Reference example for an e-commerce platform:
 
-| Hoạt động | Mục đích cụ thể | Dữ liệu có thể cần | Cơ sở cần xem xét và lưu ý |
+| Activity | Specific Purpose | Potentially Needed Data | Basis to Review and Notes |
 | --- | --- | --- | --- |
-| Người dùng tạo tài khoản | Xác thực và quản lý quyền truy cập | Định danh đăng nhập, phương thức xác thực, trạng thái phiên | Có thể xem xét hợp đồng nếu đáp ứng điều kiện về dịch vụ và chủ thể; không tự đòi mọi thông tin hồ sơ |
-| Khách đặt giao hàng tận nơi | Tạo và hoàn tất đơn | Mã đơn, mặt hàng, địa chỉ và liên hệ cần thiết | Có thể xem xét cơ sở hợp đồng cho phần thực sự cần giao đơn |
-| Khách chọn nhận tại cửa hàng | Chuẩn bị hàng để khách đến nhận | Mã đơn, thông tin nhận hàng phù hợp | Địa chỉ giao tận nhà có thể không cần trong nhánh này |
-| Người dùng đề nghị báo giá trước ký | Chuẩn bị báo giá theo yêu cầu | Thông số dịch vụ và cách trả báo giá cần thiết | Có thể xem xét nhánh tiền hợp đồng theo yêu cầu, trong khung có quy định tương ứng |
-| Lưu chứng từ theo yêu cầu luật định | Đáp ứng nghĩa vụ chứng từ | Trường chứng từ mà pháp luật yêu cầu | Phải xem nghĩa vụ pháp lý áp dụng, không mặc định là hợp đồng |
-| Gửi ưu đãi quảng cáo | Tiếp thị và xây dựng quan hệ với khách | Thông tin liên hệ hoặc tín hiệu phân nhóm được xác định | Là mục đích riêng; không tự đáp ứng cơ sở hợp đồng |
-| Đo số lượt hoàn tất thanh toán | Đánh giá hiệu năng luồng mua | Có thể chỉ cần số đếm tổng hợp | Ưu tiên tối thiểu hóa; nếu có xử lý dữ liệu cá nhân, xác định mục đích và cơ sở phù hợp |
-| Phát hiện dấu hiệu gian lận | Bảo vệ giao dịch và hệ thống | Tín hiệu cụ thể, giới hạn theo rủi ro | Cần đánh giá cơ sở, sự cần thiết và biện pháp bảo vệ trong khung áp dụng |
+| User creates an account | Authenticate and manage access rights | Login identifier, auth method, session state | Contract may be reviewed if service/subject conditions are met; do not automatically demand full profile info |
+| Customer orders home delivery | Create and fulfill order | Order ID, items, address, and necessary contact | Contractual basis may be reviewed for parts strictly needed to deliver the order |
+| Customer chooses in-store pickup | Prepare goods for customer pickup | Order ID, appropriate pickup contact info | Home delivery address may not be needed in this branch |
+| User requests pre-signing quote | Prepare requested quote | Service specs and needed quote delivery channel | Pre-contractual limb at request may be reviewed in frameworks with such provision |
+| Retain records per statutory requirement | Fulfill record obligations | Record fields required by law | Must examine applicable legal obligation; do not default to contract |
+| Send promotional offers | Marketing and customer engagement | Defined contact info or segment signals | Separate purpose; does not automatically satisfy contractual basis |
+| Measure checkout completions | Evaluate purchase flow performance | Aggregate counts may suffice | Prioritize minimization; if personal data is processed, identify appropriate purpose and basis |
+| Detect fraud signals | Protect transactions and systems | Specific signals bounded by risk | Must assess basis, necessity, and safeguards under applicable framework |
 
-Một **tập dữ liệu có thể hỗ trợ nhiều hoạt động**, nhưng không nên gán duy nhất nhãn “cơ sở: hợp đồng” cho toàn bộ bảng khách hàng. Mỗi mục đích và luồng xử lý cần được xác định riêng, kể cả khi cùng dùng email hoặc user ID.
+A **single dataset can support multiple activities**, yet one should not assign only the label "basis: contract" to the entire customer table. Each purpose and flow must be specified separately, even when sharing the same email or user ID.
 
-### 8.1. Một bảng dữ liệu, nhiều căn cứ và thời hạn lưu
+### 8.1. One Data Table, Multiple Bases and Retention Periods
 
-Giả sử đơn hàng có email, số tiền, địa chỉ, trạng thái giao và ghi chú cho người giao. Sau khi giao hàng xong:
+Suppose an order has email, amount, address, delivery status, and courier notes. After delivery completes:
 
-- Một số trường có thể còn phục vụ hỗ trợ giao dịch trong khoảng thời gian phù hợp.
-- Một số chứng từ có thể phải được giữ theo nghĩa vụ luật định.
-- Ghi chú giao hàng có thể không còn cần cho mục đích giao sau khi hoàn tất.
-- Mọi lựa chọn tiếp thị phải được quản lý theo mục đích và điều kiện riêng.
+- Some fields may still serve transaction support for an appropriate period.
+- Some records may need to be retained under a statutory obligation.
+- Delivery notes may no longer be needed for delivery once fulfilled.
+- Any marketing preference must be governed under its own purpose and conditions.
 
-Điều này dẫn đến thiết kế **retention theo loại dữ liệu và mục đích**, thay vì một thời hạn chung vô hạn cho “toàn bộ hồ sơ khách”.
+This leads to **retention by data type and purpose**, rather than one blanket indefinite period for "the entire customer record."
 
-## 9. Gắn hợp đồng với quyền riêng tư tại thời điểm thiết kế
+## 9. Embedding Contract with Privacy at Design Time
 
-### 9.1. Bắt đầu từ cam kết với người dùng
+### 9.1. Start from the Commitment to the User
 
-Trước khi viết biểu mẫu, nhóm sản phẩm nên mô tả:
+Before writing forms, the product team should describe:
 
-1. Chức năng hoặc kết quả cốt lõi người dùng được hưởng.
-2. Những bước bắt buộc để thực hiện chức năng đó.
-3. Dữ liệu cần tại mỗi bước và lý do phải xử lý.
-4. Những tính năng phụ hoặc mục đích mới có thể tách rời.
-5. Các nhà cung cấp cần tham gia, nhiệm vụ và trường dữ liệu được nhận.
-6. Điểm kết thúc mục đích, lịch lưu giữ và cơ chế thực hiện quyền.
+1. The core function or outcome the user receives.
+2. Mandatory steps to deliver that function.
+3. Data needed at each step and why it must be processed.
+4. Secondary features or new purposes that can be decoupled.
+5. Vendors required to participate, their tasks, and fields received.
+6. Purpose termination point, retention schedule, and rights execution mechanisms.
 
-Không nên chỉ lấy **tên trường hiện có trong database** làm đầu vào cho quyết định cần thiết; kiến trúc cũ có thể thu nhiều hơn nhu cầu thật.
+Do not simply take **existing column names in the database** as input for necessity decisions; legacy architectures may collect far more than actually needed.
 
-### 9.2. Sơ đồ quyết định cơ sở hợp đồng
+### 9.2. Contractual Basis Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    A[Đề xuất xử lý dữ liệu cá nhân] --> B[Mô tả mục đích cụ thể và dữ liệu]
-    B --> C{Có hợp đồng với chính chủ thể hoặc bước tiền hợp đồng họ yêu cầu?}
-    C -- Không --> X[Không viện dẫn cơ sở hợp đồng; đánh giá cơ sở khác]
-    C -- Có --> D[Đối chiếu cam kết và hành trình thực tế]
-    D --> E{Xử lý khách quan cần để thực hiện mục đích đó?}
-    E -- Không --> X
-    E -- Chưa rõ --> Y[Thu thập bằng chứng hoặc thiết kế ít xâm lấn hơn]
-    E -- Có --> F[Giới hạn trường, độ chi tiết, thời điểm và người nhận]
-    F --> G[Kiểm tra minh bạch, luật áp dụng, dữ liệu đặc biệt và quyền]
-    G --> H{Các điều kiện liên quan đã được đáp ứng?}
-    H -- Không --> Z[Dừng hoặc điều chỉnh hoạt động]
-    H -- Có --> I[Ghi hồ sơ, phê duyệt, triển khai và kiểm thử]
-    I --> J[Rà soát khi thay mục đích, dịch vụ hoặc bên nhận]
+    A[Proposed personal data processing] --> B[Describe specific purpose and data]
+    B --> C{Is there a contract with the subject or pre-contractual step they requested?}
+    C -- No --> X[Do not invoke contractual basis; assess another basis]
+    C -- Yes --> D[Cross-check commitment and actual user journey]
+    D --> E{Is processing objectively necessary to fulfill that purpose?}
+    E -- No --> X
+    E -- Unclear --> Y[Gather evidence or design a less intrusive option]
+    E -- Yes --> F[Limit fields, granularity, timing, and recipients]
+    F --> G[Check transparency, applicable law, special data, and rights]
+    G --> H{Are relevant conditions met?}
+    H -- No --> Z[Halt or adjust the activity]
+    H -- Yes --> I[Document, approve, implement, and test]
+    I --> J[Review when purpose, service, or recipients change]
 ~~~
 
-Sơ đồ là **công cụ sàng lọc** chứ không phải phán quyết pháp lý tự động. Một hoạt động có thể thuộc trường hợp ngoại lệ hoặc chịu nghĩa vụ bổ sung theo luật, quy định ngành và loại dữ liệu.
+The diagram is a **screening tool**, not an automated legal verdict. An activity may fall under exceptions or carry additional obligations by law, sector regulation, and data category.
 
-### 9.3. Privacy by Design cho cơ sở hợp đồng
+### 9.3. Privacy by Design for the Contractual Basis
 
-Một số lựa chọn thiết kế thường hữu ích:
+Commonly useful design choices:
 
-- **Hỏi đúng lúc:** Chỉ yêu cầu địa chỉ khi khách chọn giao tận nhà, không bắt điền ngay lúc tạo tài khoản.
-- **Giảm độ chi tiết:** Nếu báo giá chỉ cần khu vực hoặc mã bưu chính, không thu địa chỉ chính xác.
-- **Đưa quyền lựa chọn phù hợp:** Cho người dùng chọn nhánh nhận tại cửa hàng, liên lạc qua kênh khác hoặc bỏ qua dữ liệu phụ nếu khả thi.
-- **Không trộn mục đích:** Tách dữ liệu giao dịch với luồng marketing và phân tích hành vi theo điều kiện xử lý tương ứng.
-- **Thiết kế ít chia sẻ:** Gửi cho processor/đối tác đúng trường cần thiết, không gửi nguyên hồ sơ.
-- **Quản lý thời hạn:** Dữ liệu phục vụ giao hàng, log và chứng từ có quy tắc lưu/xóa khác nhau.
-- **Có bằng chứng:** Ma trận mục đích và kết quả kiểm thử chứng minh hệ thống thực sự thực hiện những gì đã mô tả.
+- **Ask just in time:** Only request an address when the customer selects home delivery, not upfront at account creation.
+- **Reduce granularity:** If a quote only needs a region or postal code, do not collect an exact street address.
+- **Offer appropriate choices:** Let users choose in-store pickup, alternate contact channels, or skip optional fields where feasible.
+- **Do not mix purposes:** Separate transactional data from marketing and behavioral analytics under corresponding processing conditions.
+- **Minimize sharing:** Send processors/partners only the exact fields needed, not the entire profile.
+- **Manage lifespans:** Delivery data, logs, and statutory records carry distinct retention/deletion rules.
+- **Keep evidence:** Purpose matrices and test results prove the system actually does what was described.
 
-## 10. Minh bạch không biến mất khi dùng cơ sở hợp đồng
+## 10. Transparency Does Not Disappear Under a Contractual Basis
 
-**Không phải xin sự đồng ý cho mọi xử lý** không đồng nghĩa **không phải thông báo**. Người liên quan vẫn cần được cung cấp thông tin theo nghĩa vụ pháp luật áp dụng, chẳng hạn:
+**Not needing consent for every processing activity** does not mean **not needing to give notice**. Individuals still must be provided information under applicable legal obligations, such as:
 
-- Bên chịu trách nhiệm cho hoạt động xử lý và kênh liên hệ.
-- Mục đích cụ thể và cơ sở xử lý tương ứng.
-- Những nhóm dữ liệu được thu, nguồn và bên nhận liên quan khi cần.
-- Thời hạn lưu hoặc tiêu chí xác định thời hạn.
-- Những quyền, giới hạn và cách thực hiện quyền.
-- Hệ quả thực tế nếu không cung cấp trường cần cho một dịch vụ theo yêu cầu thông tin áp dụng.
-- Những thông tin bổ sung về chuyển dữ liệu, xử lý tự động hoặc nhóm dữ liệu đặc biệt khi pháp luật yêu cầu.
+- The party responsible for processing and contact channels.
+- Specific purposes and corresponding lawful bases.
+- Categories of data collected, sources, and relevant recipients where needed.
+- Retention period or criteria used to determine it.
+- Rights, limitations, and how to exercise those rights.
+- Practical consequences of not providing a field required for a service per applicable disclosure rules.
+- Additional disclosures on data transfers, automated processing, or special categories of data when legally required.
 
-### 10.1. Ví dụ thông báo theo ngữ cảnh
+### 10.1. Example Contextual Notice
 
-Thay vì chỉ ghi “Chúng tôi dùng dữ liệu của bạn để vận hành dịch vụ”, giao diện checkout có thể giải thích:
+Instead of merely stating "We use your data to operate the service," a checkout UI can explain:
 
-> **Địa chỉ giao hàng:** Chỉ yêu cầu khi bạn chọn giao tận nơi. Chúng tôi sử dụng địa chỉ để gửi đơn và chia sẻ những trường cần thiết với đơn vị vận chuyển. Thời hạn giữ và các quyền liên quan được mô tả trong thông báo quyền riêng tư.
+> **Delivery address:** Only required when you choose home delivery. We use this address to ship your order and share necessary fields with the shipping carrier. Retention periods and related rights are described in the privacy notice.
 
-Câu chữ phải được đối chiếu với hành vi thực tế: nếu địa chỉ còn được sử dụng cho phân tích khu vực hoặc quảng cáo, cần xác định và thông tin về những mục đích khác theo điều kiện áp dụng, chứ không để một câu “chỉ dùng để giao hàng” sai thực tế.
+The wording must match actual behavior: if the address is also used for regional analytics or advertising, those other purposes must be identified and disclosed under applicable conditions rather than leaving an inaccurate "used only for delivery" statement.
 
-### 10.2. Điều khoản bắt buộc và thông báo quyền riêng tư
+### 10.2. Mandatory Terms vs. Privacy Notices
 
-Hợp đồng dịch vụ định nghĩa các cam kết thương mại và quyền/nghĩa vụ của các bên. Thông báo quyền riêng tư giải thích hoạt động xử lý dữ liệu. Hai tài liệu có liên quan nhưng **không thay thế nhau**.
+A service contract defines commercial commitments and the parties' rights/obligations. A privacy notice explains data processing activities. The two documents are related, yet **do not replace each other**.
 
-Đưa câu “bằng việc dùng dịch vụ, bạn đồng ý mọi hình thức xử lý” vào hợp đồng không tự chứng minh cơ sở xử lý phù hợp cho các hoạt động độc lập, nhất là khi hoạt động đó không cần thiết để thực hiện dịch vụ mà người dùng yêu cầu.
+Inserting "by using the service, you agree to all forms of processing" into a contract does not establish an appropriate lawful basis for independent activities, especially when those activities are unnecessary to deliver the service the user requested.
 
-## 11. Chia sẻ cho processor, đối tác và nhà cung cấp
+## 11. Sharing with Processors, Partners, and Vendors
 
-### 11.1. Giao việc kỹ thuật không làm mục đích biến đổi
+### 11.1. Technical Outsourcing Does Not Change the Purpose
 
-Một cửa hàng có thể thuê đơn vị vận chuyển, nhà cung cấp thanh toán, cloud hoặc hệ thống hỗ trợ khách hàng. Khi đánh giá từng luồng, cần phân biệt:
+A store may hire a shipping carrier, payment provider, cloud host, or customer support system. When evaluating each flow, distinguish:
 
-- **Bên kiểm soát (controller):** Chủ thể quyết định mục đích và phương tiện thiết yếu trong hoạt động cụ thể, theo định nghĩa pháp luật liên quan.
-- **Bên xử lý (processor):** Chủ thể xử lý thay mặt và theo chỉ dẫn phù hợp, khi quan hệ này thực sự tồn tại.
-- **Bên nhận có mục đích độc lập:** Có thể cần đánh giá tư cách controller và điều kiện chia sẻ/tiếp tục xử lý riêng.
+- **Controller:** The entity determining essential purposes and means in the specific activity, per relevant legal definition.
+- **Processor:** An entity processing on behalf of and under appropriate instructions, where that relationship genuinely exists.
+- **Recipient with independent purposes:** May require assessing its own controller status and separate sharing/further processing conditions.
 
-Sử dụng bên ngoài không tự làm cho việc gửi **tất cả trường dữ liệu** trở nên cần thiết. Một đối tác vận chuyển cần giao đơn không nhất thiết được nhận ngày sinh, điểm thưởng, lịch sử xem sản phẩm hoặc thông tin đăng nhập của khách.
+Using an external party does not automatically make sending **all data fields** necessary. A shipping partner delivering an order does not necessarily need to receive the customer's date of birth, loyalty points, product browsing history, or login credentials.
 
-### 11.2. Các câu hỏi trước khi chuyển dữ liệu
+### 11.2. Questions Before Transferring Data
 
-| Câu hỏi | Bằng chứng nên có |
+| Question | Evidence to Have |
 | --- | --- |
-| Bên nhận giúp thực hiện cam kết nào với cá nhân? | Mục đích rõ ràng, chức năng cần nhà cung cấp |
-| Các trường nào cần và trường nào có thể bỏ? | Data contract và quyết định tối thiểu hóa |
-| Bên nhận xử lý theo chỉ dẫn hay có mục đích độc lập? | Phân tích vai trò thực tế và thỏa thuận liên quan |
-| Dữ liệu được lưu/truy cập ở đâu? | Bản đồ hệ thống, khu vực xử lý, nhà thầu phụ nếu có |
-| Bên nhận có được dùng cho quảng cáo, huấn luyện mô hình hoặc phân tích chung không? | Giới hạn mục đích, cấu hình, điều khoản và kiểm thử |
-| Có bảo mật, phân quyền, thời hạn lưu và xóa phù hợp không? | Đánh giá nhà cung cấp, biện pháp kỹ thuật, quy trình kết thúc |
-| Có phối hợp thực hiện yêu cầu của chủ thể dữ liệu không? | Đầu mối, API/quy trình tra cứu, xóa, xuất và xác nhận |
+| Which commitment to the individual does the recipient help fulfill? | Clear purpose, function requiring the vendor |
+| Which fields are needed and which can be omitted? | Data contract and minimization decision |
+| Does the recipient process on instructions or have independent purposes? | Analysis of actual roles and relevant agreements |
+| Where is data stored/accessed? | System map, processing regions, subprocessors if any |
+| Is the recipient permitted to use data for ads, model training, or general analytics? | Purpose restrictions, configuration, clauses, and testing |
+| Are appropriate security, access controls, retention, and deletion in place? | Vendor assessment, technical measures, offboarding process |
+| Do they coordinate on data subject rights requests? | Contact point, API/workflow for lookup, deletion, export, and confirmation |
 
-Trong trường hợp luồng chuyển dữ liệu qua biên giới hoặc dữ liệu nhạy cảm, có thể cần đánh giá pháp lý bổ sung theo luật áp dụng. Không mặc định một hợp đồng với processor đã giải quyết hết nghĩa vụ.
+For cross-border data flows or sensitive data, additional legal review under applicable law may be required. Never assume a processor agreement alone settles every obligation.
 
-## 12. Lưu giữ, xóa và kết thúc hợp đồng
+## 12. Retention, Deletion, and Contract Termination
 
-### 12.1. Khi dịch vụ hoàn tất
+### 12.1. When the Service Is Completed
 
-Việc thực hiện hợp đồng có thời điểm và phạm vi cụ thể. Khi một đơn hàng đã hoàn tất, cần xem từng loại dữ liệu:
+Contract performance has a specific timeframe and scope. Once an order is completed, examine each data type:
 
-- Có còn cần để giải quyết vấn đề phát sinh trong thời gian phù hợp không?
-- Có phải giữ một phần chứng từ theo nghĩa vụ pháp lý độc lập không?
-- Dữ liệu ghi chú giao hàng, token phiên hoặc dữ liệu tạm có còn cần không?
-- Nhà cung cấp có bản sao và cơ chế xử lý phù hợp không?
+- Is it still needed to resolve issues arising within an appropriate period?
+- Must part of the record be kept under an independent legal obligation?
+- Are delivery notes, session tokens, or temporary data still needed?
+- Do vendors hold copies and have appropriate handling mechanisms?
 
-**Cơ sở hợp đồng không phải giấy phép lưu mọi dữ liệu mãi mãi.** Thời gian lưu cần được xác định theo mục đích còn hiệu lực, nghĩa vụ áp dụng và mức dữ liệu thực sự cần.
+**The contractual basis is not a license to retain all data forever.** Retention duration must be determined by still-valid purposes, applicable obligations, and the data actually needed.
 
-### 12.2. Khi hợp đồng bị hủy hoặc chấm dứt trước hạn
+### 12.2. When a Contract Is Canceled or Terminated Early
 
-Nếu khách hủy đơn trước khi giao, xử lý địa chỉ giao trong một số luồng có thể không còn cần. Nhưng có thể còn những xử lý liên quan hoàn tiền, xử lý tranh chấp hoặc nghĩa vụ chứng từ. Mỗi hoạt động cần được đánh giá theo mục đích/cơ sở phù hợp; không tự áp dụng một kết luận “hủy là xóa mọi thứ” hoặc “hủy vẫn giữ mọi thứ”.
+If a customer cancels an order before shipment, processing the delivery address in some flows may no longer be needed. Yet processing related to refunds, dispute resolution, or statutory records may remain. Each activity must be evaluated under its appropriate purpose/basis; do not blindly apply "cancellation means delete everything" or "cancellation still keeps everything."
 
-Nếu người dùng xóa tài khoản, cần có quy trình phân biệt hồ sơ cần xóa, hồ sơ phải giữ theo điều kiện áp dụng, dữ liệu ở nhà cung cấp và những hệ thống có nguy cơ phục hồi lại dữ liệu cũ qua hàng đợi hoặc bản sao lưu.
+If a user deletes their account, a process is needed to distinguish records to delete, records to retain under applicable conditions, data at vendors, and systems risking resurrection of old data via queues or backups.
 
-### 12.3. Một bản ghi có nhiều mục đích lưu giữ
+### 12.3. One Record May Have Multiple Retention Purposes
 
-Có thể cần tách:
+It may be necessary to separate:
 
-| Loại dữ liệu | Mục đích có thể liên quan | Quy tắc thiết kế |
+| Data Type | Potentially Related Purpose | Design Rule |
 | --- | --- | --- |
-| Địa chỉ cho đơn đang giao | Thực hiện giao hàng | Hạn chế truy cập, chỉ chuyển cho bên cần, xác định điểm kết thúc |
-| Dữ liệu thanh toán cần cho giao dịch | Thanh toán/đối soát theo quan hệ thực tế | Giữ đúng trường cần, không chứa bí mật thanh toán thô khi không cần |
-| Chứng từ có nghĩa vụ lưu theo luật | Nghĩa vụ pháp lý độc lập | Có lịch lưu và giới hạn sử dụng phù hợp |
-| Dữ liệu phân tích hành vi | Mục đích đo lường/phân tích riêng | Giảm dữ liệu và xem xét cơ sở khác nếu không cần cho hợp đồng |
-| Log truy cập | Vận hành và an ninh | Hạn lưu riêng, phân quyền, không ghi token và payload nhạy cảm |
+| Address for active order | Fulfill delivery | Restrict access, send only to needed parties, define end point |
+| Payment data needed for transaction | Payment / reconciliation per actual relationship | Keep exact needed fields; avoid storing raw payment secrets unnecessarily |
+| Records with statutory retention obligation | Independent legal obligation | Dedicated retention schedule and usage restrictions |
+| Behavioral analytics data | Separate measurement/analytics purpose | Minimize data and evaluate another basis if not needed for the contract |
+| Access logs | Operations and security | Dedicated retention, access controls, do not log tokens or sensitive payloads |
 
-Thiết kế nên hỗ trợ **hạn lưu theo mục đích**, tránh gắn một cờ \`contract_active=true\` để giữ toàn bộ dữ liệu liên quan một người không giới hạn.
+Designs should support **retention by purpose**, avoiding a single `contract_active=true` flag that keeps all data about a person unboundedly.
 
-## 13. Quyền của chủ thể dữ liệu khi xử lý dựa trên hợp đồng
+## 13. Data Subject Rights When Processing Relies on a Contract
 
-Các quyền cụ thể phụ thuộc vào luật áp dụng, cơ sở xử lý và ngoại lệ. Tùy hệ thống pháp luật, chúng có thể bao gồm được thông tin, truy cập, đính chính, xóa, hạn chế xử lý, phản đối trong những điều kiện phù hợp, khả năng chuyển dữ liệu, rút lại sự đồng ý đối với xử lý dựa vào sự đồng ý, và các quyền khác.
+Specific rights depend on applicable law, processing basis, and exceptions. Depending on the legal system, they may include being informed, access, rectification, erasure, restriction of processing, objection under qualifying conditions, data portability, withdrawing consent for consent-based processing, and others.
 
-### 13.1. Quyền rút lại sự đồng ý không đồng nghĩa quyền hủy mọi xử lý hợp đồng
+### 13.1. Right to Withdraw Consent Does Not Mean Right to Cancel All Contractual Processing
 
-Nếu một hoạt động thật sự dựa vào cơ sở hợp đồng trong khung pháp luật tương ứng, không nên giải thích rằng người dùng có thể **rút lại sự đồng ý của hoạt động đó** như thể nó được đặt trên sự đồng ý. Nhưng điều đó không làm mất các quyền khác mà pháp luật có thể trao cho họ.
+If an activity genuinely relies on the contractual basis within a corresponding legal framework, one should not explain that the user can **withdraw consent for that activity** as though it were grounded in consent. Yet that does not remove other rights the law may grant them.
 
-Ngược lại, nếu khách có lựa chọn tham gia quảng cáo dựa vào sự đồng ý hợp lệ, việc rút lựa chọn quảng cáo không nên tự ngăn hoàn tất đơn đang được xử lý trên cơ sở khác, trừ trường hợp pháp luật hoặc thiết kế dịch vụ có điều kiện phù hợp được xác định rõ.
+Conversely, if a customer opted into advertising under valid consent, withdrawing the advertising preference should not automatically block fulfilling an ongoing order processed under another basis, unless clearly defined conditions in law or service design dictate otherwise.
 
-### 13.2. Xóa dữ liệu không phải lúc nào cũng tuyệt đối
+### 13.2. Erasure Is Not Always Absolute
 
-Khi nhận yêu cầu xóa, controller cần:
+When receiving an erasure request, the controller must:
 
-1. Xác minh người yêu cầu ở mức phù hợp, không thu thêm giấy tờ quá mức cần thiết.
-2. Xác định những mục đích và cơ sở đang áp dụng đối với các tập dữ liệu liên quan.
-3. Xem quyền xóa và những ngoại lệ/nghĩa vụ lưu giữ có áp dụng không.
-4. Xử lý dữ liệu chính, bản sao, dữ liệu dẫn xuất và nhà cung cấp theo nghĩa vụ.
-5. Phản hồi đúng phạm vi đã thực hiện, lý do giữ lại nếu phù hợp và cách tiếp tục yêu cầu.
+1. Verify the requester at a proportionate level without demanding excessive ID documents.
+2. Identify the active purposes and bases for the relevant datasets.
+3. Review the right to erasure and any applicable exceptions/retention obligations.
+4. Handle primary data, copies, derived data, and vendors per obligations.
+5. Respond accurately on the scope executed, reasons for retention if applicable, and how to follow up.
 
-Một yêu cầu xóa không tự xóa được nghĩa vụ lưu chứng từ hợp lệ, và nghĩa vụ giữ chứng từ cũng **không cho phép sử dụng chứng từ ấy cho mọi mục đích khác**.
+An erasure request does not erase a valid statutory record retention obligation, and a record retention obligation **does not authorize using those records for arbitrary other purposes**.
 
-### 13.3. Thiết kế để hỗ trợ yêu cầu
+### 13.3. Designing to Support Requests
 
-Nên lưu metadata đủ để biết dữ liệu nào đang phục vụ mục đích nào, hệ thống/bên nhận nào giữ bản sao, thời hạn bao lâu và ai chịu trách nhiệm. Nhưng hồ sơ xử lý yêu cầu quyền của cá nhân cũng cần giới hạn truy cập, nội dung và thời hạn lưu.
+Store enough metadata to know which data serves which purpose, which systems/recipients hold copies, for how long, and who is accountable. However, records of handling individual rights requests also require restricted access, content minimization, and retention limits.
 
-## 14. Mẫu quản trị và ví dụ kỹ thuật
+## 14. Governance Template and Technical Example
 
-### 14.1. YAML: ghi hồ sơ hoạt động xử lý
+### 14.1. YAML: Recording a Processing Activity
 
-Mẫu dưới minh họa cách lưu bằng chứng phân tích mục đích hợp đồng, **không phải mẫu pháp lý bắt buộc**:
+The template below illustrates how to store evidence of contractual purpose analysis, **not a mandatory legal form**:
 
 ~~~yaml
 activity_id: "order-home-delivery"
-service: "Bán hàng và giao tận nơi"
-purpose: "Giao đơn đã được khách đặt"
+service: "Sales and home delivery"
+purpose: "Deliver an order placed by the customer"
 proposed_legal_basis: "contract_necessity"
 basis_assessment:
-  contract_with_data_subject: "Cần kiểm chứng theo quan hệ thực tế"
-  specific_commitment: "Giao đơn đến địa chỉ khách chọn"
-  objective_necessity: "Thông tin địa chỉ cần khi chọn giao tận nơi"
+  contract_with_data_subject: "Requires verification against actual relationship"
+  specific_commitment: "Deliver order to customer-selected address"
+  objective_necessity: "Address details needed when home delivery is selected"
   less_intrusive_alternatives:
-    - "Không thu địa chỉ khi khách chọn nhận tại cửa hàng"
-    - "Không thu vị trí liên tục"
+    - "Do not collect address when customer selects in-store pickup"
+    - "Do not collect continuous location"
 data_fields:
   required_if_home_delivery:
     - "recipientName"
@@ -408,22 +408,22 @@ data_fields:
     - "advertisingId"
     - "browsingHistory"
 recipients:
-  - "Đối tác vận chuyển, giới hạn theo trường cần thiết"
-retention: "Theo lịch lưu giữ và nghĩa vụ được phê duyệt"
-data_subject_rights: "Quy trình hỗ trợ khách hàng"
-owner: "Nhóm vận hành đơn hàng"
+  - "Shipping partner, restricted to necessary fields"
+retention: "Per approved retention schedule and obligations"
+data_subject_rights: "Customer support workflow"
+owner: "Order operations team"
 review_triggers:
-  - "Thay mô hình giao nhận"
-  - "Thêm trường hoặc bên nhận"
-  - "Thay mục đích hoặc thời hạn lưu"
-  - "Chấm dứt dịch vụ hoặc có yêu cầu quyền dữ liệu"
+  - "Delivery model change"
+  - "Field or recipient addition"
+  - "Purpose or retention limit change"
+  - "Service termination or data rights request"
 ~~~
 
-Điểm quan trọng là **bằng chứng về tính cần thiết**, phương án thay thế, trách nhiệm và thời hạn; riêng giá trị chuỗi \`contract_necessity\` không chứng minh xử lý đã phù hợp luật.
+The key elements are **evidence of necessity**, alternatives, accountability, and retention; the string value `contract_necessity` alone does not prove processing complies with law.
 
-### 14.2. TypeScript: chỉ nhận trường cần cho từng nhánh giao hàng
+### 14.2. TypeScript: Accepting Only Fields Needed for Each Fulfillment Branch
 
-Giả sử hệ thống có hai phương thức: **giao tận nhà** và **nhận tại cửa hàng**. Việc gửi địa chỉ là cần có điều kiện, không phải bắt buộc với mọi đơn.
+Suppose the system has two fulfillment methods: **home delivery** and **in-store pickup**. Submitting an address is conditionally necessary, not mandatory for every order.
 
 ~~~ts
 type Fulfillment = "delivery" | "pickup";
@@ -471,7 +471,7 @@ function parseFulfillment(input: unknown): RequestInput | null {
   if (contactChannel === null) return null;
 
   if (raw.fulfillment === "pickup") {
-    // Địa chỉ giao không thuộc nhánh nhận tại cửa hàng.
+    // Delivery address does not belong in the in-store pickup branch.
     if (raw.deliveryAddress !== undefined ||
         raw.recipientName !== undefined) return null;
     return {
@@ -491,179 +491,179 @@ function parseFulfillment(input: unknown): RequestInput | null {
   };
 }
 
-// Đây chỉ là kiểm tra dữ liệu và phạm vi trường.
-// Endpoint thật còn cần xác thực người gọi, phân quyền đơn,
-// chống lạm dụng, giới hạn request, lưu/xóa phù hợp
-// và kiểm soát dữ liệu trong log, queue, SDK và đối tác.
+// This only validates data and field scope.
+// A real endpoint still needs caller auth, order authorization,
+// anti-abuse, rate limiting, proper retention/deletion,
+// and data controls in logs, queues, SDKs, and partners.
 ~~~
 
-Đoạn mã **không tự xác định cơ sở pháp lý** và không đại diện cho một quy trình giao hàng hoàn chỉnh. Nó minh họa cách một quyết định về tính cần thiết phải được thực thi ở server, kể cả khi client tự ý gửi trường ngoài giao diện.
+The snippet **does not determine a legal basis** and does not represent a complete delivery workflow. It illustrates how a necessity decision must be enforced on the server, even when a client arbitrarily submits fields outside the UI.
 
-### 14.3. Kiểm thử để chứng minh thiết kế
+### 14.3. Testing to Verify the Design
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Khách chọn giao tận nhà và gửi đúng thông tin cần thiết | Request hợp lệ; chỉ lưu/chia sẻ những trường đã phê duyệt |
-| Khách chọn nhận tại cửa hàng, không gửi địa chỉ | Hoàn thành quy trình nếu các điều kiện khác hợp lệ |
-| Client gửi ngày sinh hoặc advertising ID vào API đơn | Không tự động nhận/lưu trường ngoài hợp đồng dữ liệu |
-| Khách không tham gia chương trình quảng cáo | Vẫn thực hiện đơn hàng; không kích hoạt luồng marketing tùy chọn |
-| Đơn bị hủy | Kiểm tra từng dữ liệu và mục đích cần tiếp tục/không cần tiếp tục |
-| Đối tác vận chuyển nhận payload | Không chứa lịch sử mua, dữ liệu quảng cáo hoặc bí mật xác thực |
-| Hệ thống gặp lỗi xác thực đầu vào | Log không ghi toàn bộ địa chỉ, token và dữ liệu cá nhân thô |
-| Người dùng gửi yêu cầu quyền dữ liệu | Tìm được bản sao, đối tác và căn cứ lưu của từng loại dữ liệu liên quan |
+| Customer selects home delivery and submits required info | Request succeeds; only approved fields are stored/shared |
+| Customer selects in-store pickup without sending address | Workflow completes if other conditions are valid |
+| Client sends date of birth or advertising ID to order API | Fields outside data contract are not automatically accepted/stored |
+| Customer declines advertising program | Order still executes; optional marketing flow is not triggered |
+| Order is canceled | Each data item and purpose is checked for continuation vs. stopping |
+| Shipping partner receives payload | Does not contain purchase history, ad data, or auth secrets |
+| System hits input validation error | Logs do not record full addresses, tokens, and raw personal data |
+| User submits a data rights request | Copies, partners, and retention bases for each data category are locatable |
 
-Khi kiểm tra, dùng dữ liệu giả lập và xem **payload thực tế** của API, SDK, log, hàng đợi, webhook và bên nhận; một màn hình không hiển thị trường không chứng minh trường đã biến mất khỏi hệ thống.
+When testing, use synthetic data and inspect **actual payloads** of APIs, SDKs, logs, queues, webhooks, and recipients; a screen hiding a field does not prove the field vanished from the system.
 
-## 15. Thay đổi dịch vụ, mục đích hoặc hợp đồng
+## 15. Changes in Service, Purpose, or Contract
 
-### 15.1. Khi thêm một tính năng mới
+### 15.1. Adding a New Feature
 
-Ví dụ một nền tảng học tập ban đầu chỉ cung cấp khóa học và theo dõi tiến độ. Sau đó tổ chức muốn:
+For instance, a learning platform initially only provides courses and tracks progress. Later the organization wants to:
 
-- Gửi gợi ý nội dung cá nhân hóa bằng lịch sử xem bài.
-- Tạo hồ sơ năng lực để giới thiệu cho nhà tuyển dụng.
-- Cho bên thứ ba dùng dữ liệu học tập để huấn luyện sản phẩm AI.
+- Send personalized content recommendations using lesson viewing history.
+- Build a competency profile to pitch to employers.
+- Let a third party use learning data to train AI products.
 
-Đây là các quyết định cần phân tích **mục đích, trường dữ liệu, người nhận, quyền và cơ sở xử lý** riêng. Không thể suy từ việc người học có hợp đồng sử dụng khóa học rằng mọi tính năng mới đều cần để thực hiện hợp đồng cũ.
+These decisions require separate analysis of **purpose, data fields, recipients, rights, and lawful basis**. One cannot infer from a learner having a course usage contract that every new feature is necessary to perform the old contract.
 
-### 15.2. Khi sửa điều khoản sử dụng
+### 15.2. Amending Terms of Service
 
-Một công ty có thể sửa hợp đồng, nhưng việc thêm câu “được dùng dữ liệu để phục vụ mọi phân tích và quảng cáo” không làm mất yêu cầu **tính cần thiết khách quan** nếu đang viện dẫn cơ sở hợp đồng theo khung tương ứng.
+A company can amend its contract, yet adding the sentence "data may be used for all analytics and advertising" does not eliminate the **objective necessity** requirement if relying on a contractual basis under a corresponding framework.
 
-Cần xem thay đổi có thực sự làm biến đổi chức năng/cam kết hay chỉ nhằm đưa một hoạt động độc lập vào văn bản. Nếu là mục đích mới, phải xác định cơ sở, thông báo, quyền và điều kiện xử lý phù hợp trước khi triển khai.
+One must examine whether the change truly alters the core function/commitment or merely inserts an independent activity into text. If it is a new purpose, appropriate basis, notices, rights, and processing conditions must be determined before deployment.
 
-### 15.3. Khi người dùng chọn nhánh dịch vụ khác
+### 15.3. When the User Switches Service Branches
 
-Một trường dữ liệu có thể cần cho **giao tận nơi** nhưng không cần cho **nhận tại cửa hàng**. Nếu người dùng chuyển nhánh, ứng dụng nên dừng đòi hỏi hoặc truyền dữ liệu không còn cần, đồng thời xử lý thông tin đã nhập tạm theo thiết kế phù hợp.
+A data field may be necessary for **home delivery** but unnecessary for **in-store pickup**. If the user switches branches, the application should stop requiring or transmitting data that is no longer needed, and handle temporarily entered info per appropriate design.
 
-Tính cần thiết là quan hệ giữa **mục đích cụ thể và hoạt động xử lý**, không phải nhãn vĩnh viễn gắn với một trường trong toàn ứng dụng.
+Necessity is a relationship between a **specific purpose and a processing activity**, not a permanent label attached to a field across the entire app.
 
-## 16. Rủi ro quyền riêng tư và đánh giá tác động
+## 16. Privacy Risks and Impact Assessment
 
-Kể cả khi có cơ sở xử lý phù hợp, tổ chức vẫn phải đánh giá những rủi ro phát sinh từ thiết kế và vận hành:
+Even with an appropriate lawful basis, an organization must assess risks arising from design and operations:
 
-- **Thu quá mức:** Hỏi dữ liệu nhạy cảm hoặc định danh dài hạn không cần cho nhiệm vụ hợp đồng.
-- **Liên kết ngoài kỳ vọng:** Ghép lịch sử của nhiều dịch vụ để lập hồ sơ.
-- **Chia sẻ ngoài mục đích:** Gửi thông tin giao dịch cho đối tác tiếp thị hoặc nhà cung cấp dùng vào mục đích riêng.
-- **Suy luận nhạy cảm:** Kết hợp dữ liệu hợp đồng để đoán sức khỏe, tài chính hoặc hành vi riêng tư.
-- **Lưu giữ quá lâu:** Để dữ liệu trong log, cache, bản sao và kho phân tích sau khi mục đích kết thúc.
-- **Thiếu khả năng thực hiện quyền:** Không tìm được dữ liệu đã chuyển hoặc không tách được các cơ sở xử lý.
-- **Quyết định sai do dữ liệu:** Dùng thông tin kém chính xác để tự động từ chối dịch vụ hoặc áp điều kiện bất lợi.
+- **Over-collection:** Asking for sensitive data or long-term identifiers unnecessary for the contractual task.
+- **Unexpected linking:** Combining history across multiple services to build profiles.
+- **Out-of-purpose sharing:** Sending transaction details to marketing partners or vendors for their own purposes.
+- **Sensitive inferences:** Combining contractual data to infer health, financial status, or private behavior.
+- **Excessive retention:** Leaving data in logs, caches, copies, and analytics warehouses after the purpose ends.
+- **Inability to fulfill rights:** Failing to locate transferred data or separate processing bases.
+- **Erroneous decisions from data:** Using inaccurate data to automatically deny service or impose adverse terms.
 
-**Privacy Impact Assessment (PIA)** hoặc, trong những khuôn khổ tương ứng, **Data Protection Impact Assessment (DPIA)** có thể cần xem xét đối với hoạt động rủi ro cao như xử lý thông tin nhạy cảm, theo dõi diện rộng, liên kết dữ liệu hoặc quyết định tự động có tác động đáng kể. Điều kiện bắt buộc, nội dung và thủ tục thay đổi theo luật áp dụng.
+A **Privacy Impact Assessment (PIA)** or, in corresponding frameworks, a **Data Protection Impact Assessment (DPIA)** may need consideration for high-risk activities such as processing sensitive info, large-scale tracking, data linking, or automated decisions with significant effect. Mandatory triggers, content, and procedures vary under applicable law.
 
-Một hồ sơ đánh giá hữu ích cần ghi: mục đích và cơ sở xử lý dự kiến; mô tả hợp đồng và tiêu chí cần thiết; dữ liệu, nguồn, người liên quan, bên nhận; phương án ít xâm lấn; rủi ro và giảm thiểu; rủi ro còn lại; chủ sở hữu; quyết định phê duyệt và thời điểm rà soát.
+A useful assessment record should document: proposed purpose and basis; contract description and necessity criteria; data, sources, affected persons, and recipients; less intrusive options; risks and mitigations; residual risk; owner; approval decision; and review date.
 
-## 17. Năm tình huống thực hành
+## 17. Five Practical Scenarios
 
-### Tình huống A — Mua hàng trực tuyến, giao tận nhà và quảng cáo
+### Scenario A — Online Purchase, Home Delivery, and Advertising
 
-Một cửa hàng ghi trong điều khoản mua hàng rằng khách phải cung cấp địa chỉ, số điện thoại, ngày sinh và đồng ý theo dõi hành vi để “đảm bảo trải nghiệm mua sắm”. Nếu khách không chọn quảng cáo cá nhân hóa, hệ thống không cho thanh toán.
+A store states in its purchase terms that customers must provide an address, phone number, date of birth, and agree to behavioral tracking to "ensure the shopping experience." If the customer declines personalized ads, checkout is blocked.
 
-**Phân tích:** Địa chỉ và thông tin liên hệ phù hợp có thể cần cho phương thức giao đã chọn. Ngày sinh và theo dõi hành vi nhằm quảng cáo không tự cần để giao áo. Việc đưa các trường vào điều khoản không chứng minh được tính cần thiết.
+**Analysis:** Address and appropriate contact details may be necessary for the selected delivery method. Date of birth and behavioral tracking for advertising are not inherently necessary to deliver a shirt. Putting those fields in the terms does not prove necessity.
 
-**Hướng xử lý:** Tách quy trình giao dịch và mục đích tiếp thị; xác định những trường bắt buộc thực tế; cân nhắc các lựa chọn nhận hàng khác; đánh giá điều kiện xử lý, thông báo và lựa chọn tiếp thị theo luật áp dụng; kiểm thử để không kích hoạt SDK quảng cáo ngoài phạm vi đã xác định.
+**Course of action:** Separate the transaction flow from the marketing purpose; identify genuinely required fields; consider alternative delivery options; assess processing conditions, notices, and marketing choices under applicable law; test to ensure ad SDKs do not fire outside defined scope.
 
-**Bài học:** Cơ sở hợp đồng không phải cách biến hoạt động quảng cáo thành điều kiện kỹ thuật của thanh toán.
+**Lesson:** Contractual basis is not a way to turn advertising into a technical prerequisite for checkout.
 
-### Tình huống B — Báo giá theo yêu cầu trước khi ký
+### Scenario B — Pre-Signing Quote Upon Request
 
-Một cá nhân yêu cầu báo giá lắp đặt dịch vụ tại khu vực mình ở. Công ty muốn thu số giấy tờ, ngày sinh, số người trong gia đình và vị trí chính xác để tạo hồ sơ khách tiềm năng lâu dài.
+An individual requests a service installation quote in their neighborhood. The company wants to collect ID number, date of birth, household size, and exact GPS location to build a long-term lead profile.
 
-**Phân tích:** Nhánh tiền hợp đồng trong khung phù hợp chỉ bao quát bước **được cá nhân yêu cầu** và dữ liệu **cần cho bước đó**. Nếu báo giá sơ bộ chỉ phụ thuộc khu vực và thông số dịch vụ, các dữ liệu khác có thể không cần.
+**Analysis:** The pre-contractual limb in suitable frameworks covers only the step **requested by the individual** and data **needed for that step**. If a preliminary quote depends only on area and service specifications, other data may be unnecessary.
 
-**Hướng xử lý:** Phân tích thông số để lập báo giá; chỉ hỏi mức địa chỉ cần thiết cho kiểm tra kỹ thuật; giới hạn thời hạn giữ hồ sơ báo giá chưa chốt; không tự đưa vào chiến dịch marketing; xem xét riêng bước xác minh nếu và khi thật sự cần.
+**Course of action:** Analyze parameters to prepare the quote; ask only for the address granularity needed for technical checks; limit retention of unclosed quote records; do not auto-enroll in marketing campaigns; review verification separately if and when actually needed.
 
-**Bài học:** Trước khi giao kết hợp đồng, tính cần thiết càng cần gắn với **yêu cầu cụ thể của người liên quan**.
+**Lesson:** Before contract conclusion, necessity must tie even more closely to the **individual's specific request**.
 
-### Tình huống C — Ứng dụng giao đồ ăn đòi quyền vị trí liên tục
+### Scenario C — Food Delivery App Demanding Continuous Location Permission
 
-Ứng dụng giao đồ ăn bắt người dùng cấp quyền vị trí ở chế độ nền mọi lúc, kể cả sau khi đơn hoàn tất. Nhóm kỹ thuật giải thích rằng việc này “cần để giao hàng”.
+A food delivery app forces users to grant background location permission at all times, even after the order is delivered. Engineering explains this is "necessary for delivery."
 
-**Phân tích:** Giao một đơn có thể cần biết địa chỉ hoặc điểm nhận. Việc liên tục theo dõi sau khi giao là một hoạt động khác về thời gian và mức độ xâm lấn. Cần chứng minh vì sao phương án nhập địa chỉ thủ công hoặc cấp quyền theo phiên không đủ, nếu thật sự tồn tại yêu cầu đặc biệt.
+**Analysis:** Delivering an order may require knowing the address or drop-off point. Continuous post-delivery tracking is a different activity in duration and intrusiveness. One must prove why manual address entry or session-scoped permission is insufficient if any special requirement genuinely exists.
 
-**Hướng xử lý:** Thiết kế quyền vị trí gắn với tính năng và thời điểm cần; cho nhập thủ công nếu khả thi; tắt thu khi không cần; kiểm tra SDK và retention. Đánh giá riêng những mục đích phân tích hành vi hoặc quảng cáo dựa trên vị trí.
+**Course of action:** Tie location permission to the needed feature and timeframe; allow manual entry where feasible; disable collection when unnecessary; audit SDKs and retention. Separately evaluate location-based behavioral analytics or advertising purposes.
 
-**Bài học:** Một trường dữ liệu có thể cần **trong một khoảng thời gian rất hẹp** nhưng không cần theo dõi không giới hạn.
+**Lesson:** A data field may be necessary **within a very narrow window** yet unnecessary for unbounded tracking.
 
-### Tình huống D — Nhà cung cấp SaaS muốn dùng dữ liệu cho AI
+### Scenario D — SaaS Vendor Wants to Use Data for AI
 
-Một cửa hàng dùng SaaS để xử lý thông tin đơn. Nhà cung cấp đề nghị dùng lịch sử mua, tin nhắn hỗ trợ và thông tin khách hàng để huấn luyện mô hình chung cho nhiều khách hàng, rồi viện dẫn hợp đồng SaaS đã ký với cửa hàng.
+A store uses a SaaS platform to process order information. The vendor proposes using purchase history, support messages, and customer details to train a general multi-tenant model, citing the SaaS contract signed with the store.
 
-**Phân tích:** Hợp đồng giữa SaaS và cửa hàng không tự xác lập cơ sở hợp đồng với từng cá nhân. Huấn luyện mô hình chung có thể là mục đích độc lập với việc xử lý đơn theo chỉ dẫn; cần đánh giá vai trò, dữ liệu, căn cứ, minh bạch, quyền, chia sẻ và rủi ro.
+**Analysis:** A contract between the SaaS vendor and the store does not establish a contractual basis with individual customers. Training a general model can be an independent purpose from processing orders on instructions; roles, data, basis, transparency, rights, sharing, and risks must be assessed.
 
-**Hướng xử lý:** Rà soát điều khoản và hành vi sử dụng dữ liệu; không cho phép tự động dùng lại chỉ vì dịch vụ có quyền truy cập kỹ thuật; cân nhắc phương án dữ liệu tổng hợp/giả lập, giới hạn bên nhận và thực hiện đánh giá tác động khi phù hợp.
+**Course of action:** Review terms and data usage behavior; forbid automatic reuse merely because the service has technical access; consider aggregated/synthetic options, limit recipients, and conduct an impact assessment where appropriate.
 
-**Bài học:** Hợp đồng với processor không phải giấy phép xử lý dữ liệu cá nhân cho mục đích riêng của nhà cung cấp.
+**Lesson:** A processor contract is not a license to process personal data for the vendor's own purposes.
 
-### Tình huống E — Hủy hợp đồng và yêu cầu xóa
+### Scenario E — Contract Cancellation and Deletion Request
 
-Khách hủy dịch vụ và yêu cầu xóa thông tin. Nhóm kỹ thuật muốn xóa mọi bản ghi ngay lập tức; bộ phận kế toán muốn giữ toàn bộ hồ sơ và lịch sử hành vi vì “trước đây có hợp đồng”.
+A customer cancels the service and requests deletion of their information. Engineering wants to delete all records immediately; Accounting wants to keep full profiles and behavioral history because "there was a contract previously."
 
-**Phân tích:** Hai cách cực đoan đều cần xem lại. Có thể còn hồ sơ liên quan hoàn tiền, tranh chấp hoặc nghĩa vụ luật định; nhưng điều đó không tự biện minh giữ các dấu vết không còn cần. Quyền xóa và những ngoại lệ phải được xem xét theo luật áp dụng.
+**Analysis:** Both extremes require review. Records relating to refunds, disputes, or statutory obligations may remain; however, that does not justify keeping traces no longer needed. The right to erasure and its exceptions must be reviewed under applicable law.
 
-**Hướng xử lý:** Phân loại theo mục đích/cơ sở và thời hạn lưu; xử lý phần không còn cần hoặc thuộc yêu cầu xóa hợp lệ; giới hạn sử dụng dữ liệu phải giữ; phối hợp nhà cung cấp và bản sao; phản hồi phạm vi xử lý thực tế cho cá nhân.
+**Course of action:** Classify by purpose/basis and retention period; act on portions no longer needed or subject to valid erasure requests; restrict use of retained data; coordinate with vendors and copies; inform the individual of the actual scope processed.
 
-**Bài học:** Khi hợp đồng chấm dứt, tổ chức cần rà soát **từng hoạt động và nghĩa vụ**, không giữ hoặc xóa mù quáng toàn bộ hồ sơ.
+**Lesson:** When a contract terminates, the organization must review **each activity and obligation**, neither blindly keeping nor blindly deleting entire profiles.
 
-## 18. Bảng kiểm dành cho sản phẩm, pháp lý, kỹ thuật và vận hành
+## 18. Checklist for Product, Legal, Engineering, and Operations
 
-| Câu hỏi cần xác minh | Bằng chứng mong đợi |
+| Verification Question | Expected Evidence |
 | --- | --- |
-| Đã xác định đúng **hợp đồng và cá nhân** liên quan chưa? | Bản mô tả quan hệ, hành trình và chủ thể dữ liệu |
-| Mục đích có cụ thể và gắn với cam kết thực tế không? | Danh mục mục đích, bản mô tả chức năng và hợp đồng |
-| Nếu là tiền hợp đồng, cá nhân có **yêu cầu bước đó** không? | Luồng yêu cầu và phạm vi dữ liệu cần cho việc phản hồi |
-| Có phân tích **tính cần thiết khách quan** chưa? | Kết quả phép thử, phương án ít xâm lấn hơn |
-| Có tách các mục đích quảng cáo, analytics, AI, nghĩa vụ luật định không? | Ma trận mục đích – cơ sở và biên bản rà soát |
-| Đã chọn cơ sở xử lý theo luật áp dụng **trước khi xử lý** chưa? | Hồ sơ đánh giá và người chịu trách nhiệm |
-| Những trường bắt buộc có cần với **từng nhánh dịch vụ** không? | Ma trận trường, API schema và kiểm thử UI/server |
-| Thông báo có phản ánh đúng dữ liệu, mục đích và bên nhận không? | Nội dung thông báo và kết quả kiểm tra lưu lượng |
-| Có dùng SDK, log hoặc công cụ khác thu nhiều hơn mức cần không? | Kiểm thử request thực tế, telemetry và nhật ký |
-| Dữ liệu gửi cho processor/đối tác có được giới hạn đúng mục đích không? | Hợp đồng, data contract và quyền truy cập |
-| Có hạn lưu/xóa riêng cho giao hàng, chứng từ, log và phân tích không? | Retention schedule và kết quả kiểm thử xóa |
-| Có hỗ trợ quyền của chủ thể dữ liệu theo từng mục đích/cơ sở không? | Quy trình yêu cầu, tra cứu bản sao và bằng chứng |
-| Có kiểm tra lại khi thay điều khoản, tính năng, đối tác không? | Phiếu thay đổi và phê duyệt |
-| Hoạt động có rủi ro cao cần PIA/DPIA hay đánh giá chuyên môn không? | Hồ sơ sàng lọc rủi ro và kết luận có căn cứ |
-| Ai chịu trách nhiệm duy trì hồ sơ cơ sở xử lý? | Owner, lịch rà soát và quy trình quản trị |
+| Have the relevant **contract and individuals** been accurately identified? | Description of relationship, journey, and data subjects |
+| Is the purpose specific and tied to actual commitments? | Purpose inventory, feature spec, and contract |
+| If pre-contractual, did the individual **request that step**? | Request flow and data scope needed to respond |
+| Has **objective necessity** been analyzed? | Test results, less intrusive alternatives |
+| Are advertising, analytics, AI, and statutory obligations separated? | Purpose–basis matrix and review records |
+| Was the lawful basis selected under applicable law **before processing**? | Assessment record and accountable owner |
+| Are required fields necessary for **each service branch**? | Field matrix, API schema, and UI/server tests |
+| Do notices accurately reflect data, purposes, and recipients? | Notice text and data flow audit results |
+| Do SDKs, logs, or other tools collect more than necessary? | Actual request tests, telemetry, and logs |
+| Is data sent to processors/partners restricted to the exact purpose? | Agreements, data contracts, and access controls |
+| Are there distinct retention/deletion rules for delivery, records, logs, and analytics? | Retention schedule and deletion test results |
+| Are data subject rights supported per purpose/basis? | Request workflow, copy lookup, and evidence |
+| Is reassessment triggered when terms, features, or partners change? | Change tickets and approvals |
+| Do high-risk activities require PIA/DPIA or specialist review? | Risk screening record and reasoned conclusion |
+| Who is accountable for maintaining lawful basis records? | Owner, review schedule, and governance workflow |
 
-## 19. Những nhầm lẫn thường gặp
+## 19. Common Misconceptions
 
-**“Có hợp đồng thì muốn xử lý dữ liệu gì cũng được.”** Sai. Cần đánh giá hoạt động cụ thể có thực sự cần cho việc thực hiện hợp đồng và đáp ứng các điều kiện khác không.
+**"With a contract, we can process any data we want."** False. One must assess whether each specific activity is genuinely necessary to perform the contract and meets other conditions.
 
-**“Thêm một điều khoản vào hợp đồng sẽ biến quảng cáo thành cần thiết.”** Không. Việc mô tả một hoạt động trong điều khoản không thay thế phép thử khách quan về sự cần thiết.
+**"Adding a clause to the contract makes advertising necessary."** No. Describing an activity in terms does not replace the objective necessity test.
 
-**“Mọi dữ liệu thu lúc đăng ký đều có cơ sở hợp đồng.”** Không. Cần xem những trường nào thực sự cần cho chức năng được yêu cầu, ở thời điểm nào.
+**"All data collected at signup has a contractual basis."** No. One must examine which fields are truly needed for the requested function and at which stage.
 
-**“Nếu không có hợp đồng đã ký thì không thể có cơ sở này trong mọi trường hợp.”** Không đúng trong khung có nhánh tiền hợp đồng theo yêu cầu của chủ thể dữ liệu, nhưng phải đáp ứng điều kiện tương ứng.
+**"Without a signed contract, this basis can never apply."** Incorrect in frameworks featuring a pre-contractual limb at the data subject's request, though its corresponding conditions must be met.
 
-**“Mọi liên hệ chào hàng trước khi ký đều là tiền hợp đồng.”** Không đúng. Tính chủ động của tổ chức khác với bước được cá nhân thực sự yêu cầu.
+**"Every sales outreach before signing is pre-contractual."** Incorrect. Proactive outreach by the organization differs from a step genuinely requested by the individual.
 
-**“Hợp đồng với nhà cung cấp đủ để dùng cơ sở hợp đồng đối với dữ liệu khách hàng.”** Không tự động. Phải phân biệt quan hệ với chủ thể dữ liệu, vai trò các bên và mục đích xử lý.
+**"A vendor contract is enough to use contractual basis for customer data."** Not automatic. Must distinguish relationships with data subjects, party roles, and processing purposes.
 
-**“Dữ liệu cần khi giao hàng thì cần mãi về sau.”** Không. Mục đích và thời hạn lưu phải được xét theo từng loại dữ liệu, nghĩa vụ và giai đoạn.
+**"Data needed during delivery is needed forever afterward."** No. Purpose and retention limits must be evaluated by data type, obligation, and stage.
 
-**“Đã có cơ sở hợp đồng thì không cần thông báo hay bảo mật.”** Sai. Minh bạch, giảm thu thập, quyền, chia sẻ, bảo vệ và xóa vẫn là những yêu cầu riêng.
+**"With a contractual basis, no notice or security is needed."** False. Transparency, minimization, rights, sharing, protection, and deletion remain independent requirements.
 
-**“Rút lại đồng ý tiếp thị có nghĩa hủy luôn giao dịch đang thực hiện.”** Không thể mặc định như vậy. Cần phân biệt các mục đích và cơ sở xử lý, cùng điều kiện của từng quyền theo luật áp dụng.
+**"Withdrawing marketing consent cancels ongoing transactions."** Cannot be assumed. Must distinguish purposes, lawful bases, and conditions of each right under applicable law.
 
-**“Chỉ cần mã hóa thông tin là đủ.”** Mã hóa bảo vệ một khía cạnh an ninh, không chứng minh một hoạt động cần thiết cho hợp đồng.
+**"Encrypting information is enough."** Encryption protects one security aspect; it does not prove an activity is necessary for a contract.
 
-**“Một bản ghi chỉ được có một cơ sở xử lý cho mọi trường và mọi mục đích.”** Không nhất thiết. Phải phân tích từng hoạt động và nghĩa vụ, tránh trộn lẫn hồ sơ giao dịch với quảng cáo hoặc lưu chứng từ.
+**"One record can only have one lawful basis across all fields and purposes."** Not necessarily. Analyze each activity and obligation to avoid mixing transaction profiles with advertising or statutory record retention.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Một ứng dụng bán sách điện tử yêu cầu địa chỉ giao hàng vật lý khi khách tải sách. Hãy áp dụng phép thử cần thiết để xem có thể viện dẫn cơ sở hợp đồng cho trường đó không.
-2. Người dùng chủ động xin báo giá lắp đặt, nhưng hệ thống yêu cầu ngày sinh và quyền truy cập danh bạ. Điều gì cần chứng minh trước khi thu?
-3. Một SaaS có hợp đồng với doanh nghiệp A và muốn dùng dữ liệu khách của A để huấn luyện mô hình chung. Vì sao hợp đồng với A chưa đủ kết luận cơ sở hợp đồng đối với các cá nhân?
-4. Khách từ chối quảng cáo cá nhân hóa nhưng vẫn muốn giao đơn đã mua. Cần tách những luồng xử lý nào?
-5. Một doanh nghiệp giữ dữ liệu thanh toán và log thao tác nhiều năm sau khi khách hủy dịch vụ. Nên phân loại theo những mục đích và điều kiện nào?
-6. Có thể kết luận “cần thiết cho hợp đồng” chỉ vì trường dữ liệu được đánh dấu \`required\` trong biểu mẫu không? Bằng chứng nào quan trọng hơn?
-7. Khi hệ thống chuyển từ giao tận nhà sang nhận tại cửa hàng, điều gì thay đổi trong ma trận dữ liệu, phép thử cần thiết và API?
+1. An e-book store app asks for a physical shipping address when customers download e-books. Apply the necessity test to see if a contractual basis can be invoked for that field.
+2. A user proactively asks for an installation quote, yet the system demands date of birth and contact list access. What must be substantiated before collecting them?
+3. A SaaS vendor has a contract with Enterprise A and wants to use A's customer data to train a shared model. Why is the contract with A insufficient to conclude a contractual basis for the individuals?
+4. A customer declines personalized ads yet still wants purchased orders delivered. Which processing flows must be separated?
+5. A business retains payment data and activity logs for years after a customer cancels service. Under which purposes and conditions should they be classified?
+6. Can one conclude "necessary for the contract" solely because a data field is marked `required` in a form? What evidence matters more?
+7. When a system switches from home delivery to in-store pickup, what changes in the data matrix, necessity test, and API?
 
-**Gợi ý phân tích:** Với mỗi tình huống, đi theo chuỗi **quan hệ với chủ thể → cam kết hoặc yêu cầu tiền hợp đồng → mục đích → hoạt động và trường dữ liệu → tính cần thiết khách quan → phương án ít dữ liệu hơn → cơ sở/điều kiện pháp lý → thông báo, chia sẻ, lưu giữ, quyền và kiểm chứng**.
+**Analysis guide:** For each scenario, follow the chain: **relationship with data subject → commitment or pre-contractual request → purpose → processing operations and data fields → objective necessity → less data alternative → legal basis/conditions → notice, sharing, retention, rights, and verification**.
 
-## Kết luận
+## Conclusion
 
-**Xử lý để thực hiện hợp đồng** là một cơ sở pháp lý có điều kiện trong những khung pháp luật công nhận nó; không phải quyền xử lý mọi dữ liệu vì người dùng đã đăng ký hoặc chấp nhận điều khoản. Hạt nhân của việc đánh giá là **mối liên hệ thực chất giữa cam kết với cá nhân, mục đích xử lý và tính cần thiết khách quan của từng hoạt động**. Với bước tiền hợp đồng, còn cần xem bước đó có được người liên quan yêu cầu và có cần thiết để thực hiện yêu cầu hay không.
+**Processing for the performance of a contract** is a conditional lawful basis in frameworks that recognize it; it is not a blanket right to process arbitrary data because a user registered or accepted terms. The core of the assessment is the **substantive link between the commitment to the individual, the processing purpose, and the objective necessity of each activity**. For pre-contractual steps, one must also verify that the step was requested by the individual concerned and is necessary to fulfill that request.
 
-Thực hành tốt không dừng ở việc gắn nhãn “cơ sở: hợp đồng” trong hồ sơ. Tổ chức cần **thu ít dữ liệu nhất để đáp ứng mục đích, minh bạch, tách mục đích phụ, kiểm soát processor và bên nhận, giới hạn thời gian lưu, xử lý yêu cầu của chủ thể dữ liệu và đánh giá tác động khi thích hợp**. Khi những quyết định này được đưa vào biểu mẫu, API, data contract, quyền truy cập, kiểm thử và quy trình thay đổi, **Privacy by Design** giúp bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân.
+Good practice does not stop at labeling "basis: contract" in documentation. Organizations must **collect the minimum data needed to meet the purpose, ensure transparency, segregate secondary purposes, govern processors and recipients, bound retention durations, handle data subject requests, and assess impacts where appropriate**. When these decisions are embedded into forms, APIs, data contracts, access controls, testing, and change workflows, **Privacy by Design** protects privacy throughout the entire personal data lifecycle.

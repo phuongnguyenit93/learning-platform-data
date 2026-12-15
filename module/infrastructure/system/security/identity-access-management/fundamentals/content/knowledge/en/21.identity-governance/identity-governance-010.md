@@ -1,148 +1,148 @@
-# Exception management
+# Exception Management
 
-## 1. Ngoại lệ IAM là gì?
+## 1. What is an IAM exception?
 
-**Exception management**, hay quản lý ngoại lệ, là quá trình xác định, đánh giá, phê duyệt, thực thi, giám sát và kết thúc những trường hợp được phép khác với một yêu cầu hoặc chính sách IAM thông thường trong phạm vi đã xác định.
+**Exception management** is the process of identifying, evaluating, approving, enforcing, monitoring, and terminating approved deviations from a standard IAM requirement or policy within a defined scope.
 
-Ví dụ, chính sách yêu cầu ứng dụng doanh nghiệp tích hợp đăng nhập một lần qua nhà cung cấp danh tính của tổ chức. Một ứng dụng cũ chưa hỗ trợ tích hợp nhưng vẫn cần vận hành trong thời gian chuyển đổi. Tổ chức có thể xem xét ngoại lệ cho đúng ứng dụng và nhóm người dùng cần thiết, kèm kiểm soát bổ sung, người chịu trách nhiệm, mốc xem xét và kế hoạch chấm dứt ngoại lệ.
+For example, policy requires enterprise applications to integrate single sign-on via the organization's identity provider. A legacy application does not yet support integration but must remain operational during a transition period. The organization may evaluate an exception for that specific application and necessary user group, accompanied by compensating controls, an accountable owner, review milestones, and an exit plan.
 
-Ngoại lệ không phải một quyền miễn trừ chung. Nó chỉ có ý nghĩa đối với yêu cầu chính sách, danh tính, tài nguyên, hành động, khoảng thời gian và điều kiện được duyệt. Cho phép sử dụng đăng nhập cục bộ trong một ứng dụng không đồng nghĩa cho phép bỏ qua kiểm soát truy cập dữ liệu của ứng dụng đó.
+An exception is not a blanket exemption. It applies only to the approved policy requirement, identities, resources, actions, timeframe, and conditions. Allowing local login in an application does not mean bypassing that application's data access controls.
 
-Trong bài này, “exception” là ngoại lệ về quản trị và chính sách, không phải cơ chế bắt và xử lý lỗi của một ngôn ngữ lập trình.
+In this article, "exception" refers to governance and policy exceptions, not error-catching and handling mechanisms in a programming language.
 
-NIST CSF 2.0 đặt việc quản lý, đánh giá tác động rủi ro, ghi nhận và theo dõi thay đổi cùng ngoại lệ trong kết quả ID.RA-07. Các ví dụ triển khai cũng đề cập xem xét, phê duyệt và đánh giá lại rủi ro đã chấp nhận. Đây là định hướng quản trị; quy trình cụ thể vẫn cần được tổ chức xác định. [NIST Cybersecurity Framework — ID.RA-07](https://csrc.nist.gov/Projects/Cybersecurity-Framework/Filters).
+NIST CSF 2.0 places managing, assessing risk impacts, recording, and tracking changes and exceptions under outcome ID.RA-07. Implementation examples also mention reviewing, approving, and re-evaluating accepted risks. This is governance guidance; specific processes must still be defined by the organization. [NIST Cybersecurity Framework — ID.RA-07](https://csrc.nist.gov/Projects/Cybersecurity-Framework/Filters).
 
-## 2. Phân biệt ngoại lệ với các tình huống gần giống
+## 2. Distinguishing exceptions from similar situations
 
-| Tình huống | Đặc điểm | Cách xử lý |
+| Situation | Characteristic | Handling approach |
 |---|---|---|
-| Cấp quyền thông thường | Yêu cầu nằm trong chính sách hiện hành | Dùng quy trình yêu cầu và phê duyệt truy cập thông thường |
-| Ngoại lệ được quản lý | Có đề xuất khác chính sách, được đánh giá và có quyết định đúng thẩm quyền | Theo dõi phạm vi, điều kiện, rủi ro và vòng đời ngoại lệ |
-| Sai lệch chưa được cho phép | Cấu hình hoặc quyền thực tế khác chính sách nhưng chưa có quyết định hợp lệ | Xử lý sai lệch; không tự coi là ngoại lệ |
-| Sự cố vận hành | Connector lỗi hoặc ứng dụng không đáp ứng | Khắc phục sự cố và đánh giá có cần cơ chế khẩn cấp hay không |
-| Truy cập khẩn cấp | Sử dụng cơ chế đặc biệt để xử lý tình huống đã xác định | Áp dụng quy trình khẩn cấp cùng bằng chứng và xem xét sau sử dụng |
-| Thay đổi chính sách | Nhiều trường hợp cho thấy yêu cầu chung cần được điều chỉnh | Thực hiện quản lý thay đổi chính sách, không gia hạn hàng loạt để che vấn đề |
+| Standard access grant | Request falls within current policy | Use standard access request and approval workflow |
+| Managed exception | Proposed deviation from policy, evaluated and decided under proper authority | Track scope, conditions, risks, and exception lifecycle |
+| Unauthorized drift | Actual configuration or permissions deviate from policy without valid decision | Remediate drift; do not automatically treat as an exception |
+| Operational incident | Connector failure or unresponsive application | Resolve incident and assess whether emergency mechanism is needed |
+| Emergency access | Special mechanism used to handle a defined situation | Apply emergency workflow with evidence and post-use review |
+| Policy change | Many cases indicate a general requirement needs adjustment | Perform policy change management; do not bulk-renew to mask issues |
 
-Một quyền tồn tại lâu không tự trở thành quyền hợp lệ. Tương tự, việc một nhóm thường xuyên xin ngoại lệ không đủ để chứng minh yêu cầu chính sách nên bị bỏ. Cần xem nguyên nhân, khả năng đáp ứng và rủi ro thực tế.
+A long-standing permission does not automatically become valid. Similarly, one team frequently requesting exceptions does not prove the policy requirement should be dropped. Root causes, feasibility, and actual risks must be examined.
 
-Nếu phát hiện tài khoản không tuân thủ trước khi có phê duyệt, phải ghi lại đúng diễn biến. Một quyết định sau đó có thể cho phép vận hành từ một thời điểm mới, nhưng không nên được ghi lùi ngày để biến thời gian chưa được cho phép thành đã được duyệt.
+If non-compliant accounts are discovered prior to approval, record the actual timeline accurately. A subsequent decision can authorize operation from a new point forward, but should not be backdated to make unauthorized periods look pre-approved.
 
-## 3. Những trường hợp ngoại lệ thường gặp trong IAM
+## 3. Common IAM exception scenarios
 
-Ngoại lệ có thể xuất hiện ở nhiều phần của vòng đời danh tính:
+Exceptions can appear across multiple parts of the identity lifecycle:
 
-- Ứng dụng cũ chưa hỗ trợ SSO hoặc phương thức xác thực theo yêu cầu chung.
-- Workload còn phụ thuộc thông tin xác thực dài hạn trong thời gian chuyển sang cơ chế phù hợp hơn.
-- Một người cần tạm thời thực hiện hai nhiệm vụ vốn được yêu cầu phân tách.
-- Tài khoản nhà thầu cần tồn tại lâu hơn mốc kết thúc ban đầu để bàn giao công việc.
-- Tác vụ xử lý sự cố cần quyền cao hơn vai trò thông thường trong một khoảng thời gian ngắn.
-- Một hệ thống chưa hỗ trợ tự động thu hồi hoặc chưa cung cấp đủ dữ liệu cho đối soát.
+- Legacy applications not yet supporting SSO or required authentication methods.
+- Workloads still relying on long-lived credentials while migrating to a better mechanism.
+- One person temporarily needing to perform two duties normally required to be separated.
+- Contractor accounts needing to persist past the initial end date for work handover.
+- Incident response tasks needing higher privileges than standard roles for a brief period.
+- Systems not yet supporting automated revocation or lacking reconciliation data.
 
-Những ví dụ này là tình huống cần đánh giá, không phải danh sách mặc nhiên được chấp thuận. Trước khi mở ngoại lệ, cần kiểm tra xem có cách đáp ứng đúng chính sách bằng phạm vi hẹp hơn, vai trò khác, tài khoản phù hợp hoặc thay đổi quy trình hay không.
+These examples are situations requiring evaluation, not a pre-approved list. Before opening an exception, check whether standard policy can be met through a narrower scope, different role, appropriate account, or process change.
 
-Quyền tạm thời cũng không luôn là ngoại lệ. Nếu chính sách đã cho phép quyền quản trị theo yêu cầu, có phê duyệt và thời hạn ngắn, việc cấp đúng cơ chế đó là vận hành bình thường. Chỉ khi phải khác một yêu cầu cụ thể mới cần xác định phần ngoại lệ.
+Temporary access is also not always an exception. If policy already permits on-demand administrative privileges with approval and short duration, granting via that mechanism is normal operation. Only when departing from a specific requirement must an exception be defined.
 
-## 4. Hồ sơ ngoại lệ cần trả lời những câu hỏi nào?
+## 4. What questions must an exception record answer?
 
-### 4.1. Chính sách nào đang được đề nghị khác đi?
+### 4.1. Which policy is proposed to be varied?
 
-Hồ sơ cần nêu mã hoặc định danh yêu cầu, phiên bản và nội dung kiểm soát liên quan. “Xin ngoại lệ bảo mật” là quá rộng. Một mô tả tốt hơn là: ứng dụng A chưa tích hợp với nhà cung cấp danh tính theo yêu cầu SSO của chính sách phiên bản hiện hành.
+The record must cite the requirement code or identifier, version, and relevant control details. "Request security exception" is too broad. A better description is: application A does not yet integrate with the identity provider per the SSO requirement of the current policy version.
 
-Phải tách phần đề nghị được khác với phần vẫn phải tuân thủ. Ngoại lệ với yêu cầu SSO không mặc nhiên thay đổi thời hạn tài khoản, quy tắc ít quyền nhất, quyền xem dữ liệu hoặc trách nhiệm kiểm toán.
+Separate what is proposed to vary from what must still be obeyed. An exception to the SSO requirement does not implicitly alter account durations, least-privilege rules, data access permissions, or audit accountability.
 
-### 4.2. Ai và tài nguyên nào nằm trong phạm vi?
+### 4.2. Who and which resources are in scope?
 
-Cần xác định danh tính hoặc nhóm được quản lý, tài khoản đích, ứng dụng, môi trường, vai trò và hành động. Phạm vi “toàn bộ bộ phận” có thể rộng hơn nhu cầu của vài người thực hiện bàn giao.
+Identify managed identities or groups, target accounts, applications, environments, roles, and actions. A scope of "entire department" may be wider than the few individuals conducting handover.
 
-Nếu dùng nhóm để áp dụng ngoại lệ, phải kiểm soát thành viên nhóm. Phê duyệt cho năm người không đủ làm căn cứ cho việc người thứ sáu được thêm sau đó. Tùy chính sách, việc thêm thành viên có thể cần đánh giá lại hoặc một quyết định mới.
+If using a group to enforce an exception, control group membership. Approval for five people does not justify adding a sixth person later. Depending on policy, adding members may require re-evaluation or a new decision.
 
-### 4.3. Vì sao không thể đáp ứng cách thông thường?
+### 4.3. Why cannot the standard approach be met?
 
-Lý do cần có bằng chứng và các phương án đã xem xét: giới hạn kỹ thuật, phụ thuộc nhà cung cấp, thời gian chuyển đổi hoặc tác động vận hành. “Tiện hơn”, “người dùng không thích” hoặc “quản lý yêu cầu gấp” chưa giải thích vì sao cần khác chính sách.
+Justification requires evidence and considered alternatives: technical constraints, vendor dependencies, migration timelines, or operational impact. "More convenient," "users dislike it," or "manager requested urgently" do not explain why departing from policy is necessary.
 
-Cần đánh giá cả rủi ro khi cho phép và ảnh hưởng khi không cho phép. So sánh này giúp chọn giải pháp thực tế, nhưng không làm mất yêu cầu về thẩm quyền chấp thuận.
+Assess both the risk of allowing and the impact of disallowing. This comparison guides practical solutions without removing authorization requirements for acceptance.
 
-### 4.4. Ai chịu trách nhiệm và khi nào kết thúc?
+### 4.4. Who is accountable and when does it end?
 
-Hồ sơ cần có người sở hữu ngoại lệ, chủ tài nguyên, người đánh giá, người được trao thẩm quyền chấp nhận rủi ro, người triển khai và người giám sát. Vai trò có thể do một nhóm đảm nhiệm nhưng trách nhiệm phải đủ rõ để có thể liên hệ và xử lý.
+The record needs an exception owner, resource owner, evaluator, authorized risk acceptor, implementer, and monitor. Roles may be held by a team, provided accountability is clear enough to contact and act.
 
-Ngoại lệ tạm thời cần thời điểm bắt đầu, kết thúc, mốc xem xét và tiêu chí kết thúc. Ngoài ngày hết hạn, nên có kế hoạch khắc phục với người thực hiện và các mốc có thể kiểm chứng. Nếu chỉ ghi “đến khi nâng cấp xong”, ngoại lệ có thể tồn tại vô thời hạn mà không ai chịu trách nhiệm về tiến độ.
+Temporary exceptions need start time, end time, review milestones, and exit criteria. Beyond an expiration date, include a remediation plan with assignees and verifiable milestones. Writing only "until upgrade completes" allows an exception to persist indefinitely with no one accountable for progress.
 
-## 5. Đánh giá rủi ro và kiểm soát bù trừ
+## 5. Risk assessment and compensating controls
 
-### 5.1. Mô tả rủi ro bằng tình huống cụ thể
+### 5.1. Describe risk through concrete scenarios
 
-Không chỉ điền một nhãn “trung bình” vào biểu mẫu. Cần giải thích chủ thể nào có thể khai thác điểm yếu gì và hậu quả là gì. Ví dụ, đăng nhập cục bộ không đi qua hệ thống danh tính trung tâm có thể làm việc thu hồi khi nhân viên nghỉ việc không được đồng bộ tự động.
+Do not merely enter a "medium" label on a form. Explain which actor could exploit which weakness and to what consequence. For example, local logins bypassing the central identity system may prevent termination revocations from syncing automatically.
 
-Các yếu tố cần xem xét gồm độ nhạy của dữ liệu, mức đặc quyền, khả năng tiếp cận hệ thống, số danh tính bị ảnh hưởng, thời gian tồn tại và khả năng phát hiện hoặc thu hồi. Rủi ro còn phụ thuộc các quyền khác của cùng danh tính, không chỉ quyền trong một yêu cầu riêng lẻ.
+Factors to consider include data sensitivity, privilege level, system reachability, affected identity count, duration, and detection or revocation capability. Risk also depends on other permissions held by the same identity, not solely the permission in one standalone request.
 
-Mô hình chấm điểm có thể hỗ trợ so sánh theo phương pháp nội bộ, nhưng con số không thay thế lập luận. Không có một công thức chung chứng minh rằng cộng thêm một biện pháp giám sát sẽ làm mọi loại rủi ro giảm đúng một mức.
+Scoring models can support comparisons under internal methodology, but numbers do not replace reasoning. No universal formula proves that adding one monitoring measure reduces every risk type by exactly one tier.
 
-### 5.2. Kiểm soát bù trừ phải tác động vào rủi ro
+### 5.2. Compensating controls must address the risk
 
-**Compensating control**, hay kiểm soát bù trừ, là biện pháp được dùng để giảm rủi ro trong bối cảnh chưa thể đáp ứng đầy đủ kiểm soát thông thường. Nó cần có mục tiêu, chủ sở hữu, cách kiểm chứng và phản ứng khi không còn hoạt động.
+A **compensating control** is a measure used to reduce risk when standard controls cannot yet be fully met. It requires an objective, owner, verification method, and response when it ceases operating.
 
-| Điểm thiếu hoặc rủi ro | Biện pháp có thể xem xét | Giới hạn cần đánh giá |
+| Gap or risk | Measures to consider | Limitations to evaluate |
 |---|---|---|
-| Tài khoản cục bộ chưa được thu hồi tự động | Danh sách tài khoản có chủ sở hữu, đối soát và quy trình thu hồi theo sự kiện nghỉ việc | Vẫn có độ trễ và phụ thuộc người thực hiện |
-| Ứng dụng chỉ tiếp cận qua một cổng kiểm soát | Xác thực mạnh ở cổng, giới hạn đường kết nối, chặn truy cập trực tiếp vào đích | Chỉ có ý nghĩa nếu không tồn tại đường bỏ qua cổng |
-| Workload còn dùng bí mật dài hạn | Lưu trong hệ thống quản lý bí mật, giới hạn quyền, kiểm soát người đọc và luân chuyển phù hợp | Không loại bỏ hoàn toàn rủi ro sao chép hoặc lộ bí mật |
-| Hai nhiệm vụ nhạy cảm tạm do cùng người thực hiện | Thu hẹp thời gian, thêm bước kiểm tra độc lập đối với kết quả nghiệp vụ | Kiểm tra sau không luôn thay thế được ngăn chặn trước |
-| Quyền cao cần cho một tác vụ | Cấp đúng tác vụ và thời hạn, theo dõi sử dụng, có khả năng chấm dứt | Quyền vẫn gây tác động trong thời gian hoạt động |
+| Local accounts not auto-revoked | Account inventory with owners, reconciliation, and termination-triggered revocation flow | Still carries latency and human execution dependency |
+| Application reachable only via control gateway | Strong auth at gateway, restricted connection paths, blocking direct target access | Meaningful only if no path bypasses the gateway |
+| Workload still uses long-lived secrets | Store in secret manager, restrict permissions, control readers, and rotate appropriately | Does not fully eliminate secret copying or leakage risk |
+| Two sensitive duties temporarily by same person | Shorten duration, add independent review of business outcomes | Post-hoc review does not always replace preventive blocking |
+| Elevated privilege needed for a task | Grant for exact task and duration, monitor usage, maintain termination capability | Privileges still carry impact while active |
 
-Các biện pháp trong bảng là lựa chọn cần đánh giá, không phải bằng chứng mặc định về mức bảo vệ tương đương. Ví dụ, giới hạn IP không thay thế xác thực danh tính; giám sát log có thể giúp phát hiện nhưng không tự ngăn một thao tác sai.
+Measures in the table are options to evaluate, not automatic proof of equivalent protection. For example, IP allowlisting does not replace identity authentication; log monitoring aids detection but does not itself block an erroneous operation.
 
-Khi phê duyệt có điều kiện, cần xác nhận các kiểm soát bắt buộc đã được triển khai và kiểm tra trước khi kích hoạt ngoại lệ. Một kế hoạch “sẽ bật cảnh báo” chưa tương đương cảnh báo đang hoạt động và có người xử lý.
+When approving conditionally, confirm mandatory controls are deployed and tested before activating the exception. A plan stating "alerts will be enabled" is not equivalent to active alerts with a responder.
 
-### 5.3. Rủi ro còn lại phải được chấp nhận đúng thẩm quyền
+### 5.3. Residual risk must be accepted under proper authority
 
-**Residual risk** là rủi ro còn lại sau khi tính đến các biện pháp kiểm soát. Chấp nhận rủi ro không làm rủi ro biến mất; nó ghi nhận người có thẩm quyền đồng ý với việc vận hành trong điều kiện đã xác định.
+**Residual risk** is the risk remaining after accounting for controls. Accepting risk does not make risk vanish; it records that an authorized party agrees to operate under defined conditions.
 
-Đội an ninh có thể đánh giá và đưa khuyến nghị, còn người được ủy quyền chấp nhận rủi ro phải được chính sách xác định. Quản trị viên có quyền sửa cấu hình không tự có thẩm quyền quyết định mọi ngoại lệ.
+Security teams can assess and recommend, while policy must specify who is authorized to accept risk. Administrators able to edit configurations do not automatically hold authority to decide every exception.
 
-Nếu một yêu cầu nằm ngoài quyền được phép miễn trừ của người duyệt, cần chuyển đúng cấp hoặc chọn phương án đáp ứng yêu cầu. Không dùng một chữ ký phê duyệt thông thường để thay thế thẩm quyền mà người ký không có.
+If a request exceeds an approver's exemption authority, escalate to the proper level or choose a compliant alternative. Do not use a routine approval signature to substitute for authority the signer lacks.
 
-## 6. Vòng đời của một ngoại lệ
+## 6. Lifecycle of an exception
 
 ```mermaid
 flowchart TD
-    A[Đề nghị và xác định phạm vi] --> B[Đánh giá phương án và rủi ro]
-    B --> C{Quyết định đúng thẩm quyền}
-    C -->|Từ chối| D[Không kích hoạt ngoại lệ]
-    C -->|Chấp thuận có điều kiện| E[Triển khai và kiểm tra kiểm soát]
-    E --> F{Đạt điều kiện đã duyệt?}
-    F -->|Chưa| G[Giữ chờ hoặc đánh giá lại]
-    F -->|Có| H[Kích hoạt đúng phạm vi]
-    H --> I[Giám sát và xem xét định kỳ hoặc theo sự kiện]
-    I --> J{Còn hợp lệ?}
-    J -->|Có| I
-    J -->|Không hoặc đến hạn| K[Kết thúc và xử lý quyền hoặc cấu hình]
-    K --> L[Xác minh trạng thái đích]
-    L --> M[Đóng hồ sơ với bằng chứng]
+    A[Propose and define scope] --> B[Assess alternatives and risk]
+    B --> C{Authorized decision}
+    C -->|Deny| D[Do not activate exception]
+    C -->|Conditional approval| E[Deploy and verify controls]
+    E --> F{Approved conditions met?}
+    F -->|Not yet| G[Hold pending or re-evaluate]
+    F -->|Yes| H[Activate within exact scope]
+    H --> I[Monitor and review periodically or by event]
+    I --> J{Still valid?}
+    J -->|Yes| I
+    J -->|No or expired| K[Terminate and remediate permissions or config]
+    K --> L[Verify target state]
+    L --> M[Close record with evidence]
 ```
 
-Các trạng thái nội bộ minh họa có thể là `REQUESTED`, `UNDER_REVIEW`, `APPROVED`, `ACTIVE`, `ENDING` và `CLOSED`. Cần phân biệt một ngoại lệ đã được duyệt với một ngoại lệ đã triển khai đủ điều kiện; không báo đang hoạt động hợp lệ khi các kiểm soát bắt buộc vẫn chưa có.
+Illustrative internal states may include `REQUESTED`, `UNDER_REVIEW`, `APPROVED`, `ACTIVE`, `ENDING`, and `CLOSED`. Distinguish an approved exception from one deployed with all prerequisites met; never report active compliance while mandatory controls remain absent.
 
-Tương tự, hết hiệu lực quản trị không chứng minh cấu hình đã được gỡ khỏi ứng dụng. Có thể cần theo dõi riêng **hiệu lực quyết định** và **tiến độ thực thi** để thấy rõ những trường hợp hết hạn nhưng chưa kết thúc được về kỹ thuật.
+Similarly, administrative expiration does not prove the configuration was removed from the application. Tracking **decision validity** separately from **execution progress** may be needed to surface cases expired yet technically unclosed.
 
-Mọi thay đổi đáng kể về phạm vi, quyền, chủ thể, thời hạn hoặc điều kiện cần được đánh giá tác động. Không sửa trực tiếp nội dung hồ sơ cũ rồi tiếp tục dùng chữ ký đã duyệt cho một nội dung khác. Lưu phiên bản và lịch sử giúp xác định quyết định nào áp dụng cho cấu hình nào.
+Any significant change in scope, permissions, subjects, duration, or conditions requires impact assessment. Do not edit old record contents directly and reuse prior approval signatures for different contents. Preserving versions and history clarifies which decision applies to which configuration.
 
-## 7. Ví dụ: ứng dụng cũ chưa tích hợp SSO
+## 7. Example: legacy application not integrated with SSO
 
-Giả sử một ứng dụng lập lịch sản xuất chưa hỗ trợ SSO và sẽ được thay thế. Chính sách tổ chức yêu cầu SSO đối với ứng dụng thuộc phạm vi này. Bộ phận vận hành đề nghị tiếp tục dùng tài khoản cục bộ trong giai đoạn chuyển đổi.
+Suppose a production scheduling application does not yet support SSO and is scheduled for replacement. Organizational policy requires SSO for applications in this scope. Operations proposes continuing local accounts during transition.
 
-Một đề xuất ngoại lệ có thể được thu hẹp như sau:
+An exception proposal can be narrowed as follows:
 
-- Chỉ áp dụng cho ứng dụng và môi trường đã chỉ định, với danh sách danh tính cần vận hành.
-- Dùng tài khoản cá nhân có liên kết với danh tính trung tâm, không dùng chung một tài khoản cho cả ca.
-- Chỉ có các vai trò cần thiết cho vận hành; tài khoản quản trị được đánh giá riêng.
-- Giới hạn đường truy cập qua một cổng được kiểm soát nếu kiến trúc cho phép, đồng thời xác minh không có đường truy cập trực tiếp ngoài phạm vi.
-- Có nguồn sự kiện nghỉ việc, người thực hiện thu hồi, đối soát tài khoản và cơ chế cảnh báo.
-- Có kế hoạch chuyển đổi, mốc kiểm tra tiến độ và thời điểm hết hạn cụ thể.
+- Apply only to the specified application and environment, with an approved list of operational identities.
+- Use individual accounts linked to central identities; no shared shift account.
+- Assign only roles needed for operations; evaluate admin accounts separately.
+- Restrict access paths through a controlled gateway if architecture allows, while verifying no direct out-of-scope paths exist.
+- Establish termination event sources, revocation executors, account reconciliation, and alerting.
+- Include a migration plan, progress checkpoints, and a specific expiration date.
 
-Hồ sơ vẫn phải mô tả rủi ro còn lại: tài khoản cục bộ có thể không đồng bộ trạng thái ngay với hệ thống danh tính, ứng dụng có thể có hạn chế về log hoặc phiên đăng nhập. Các kiểm soát bổ sung cần được đánh giá dựa trên các hạn chế đó.
+The record must still describe residual risk: local accounts may not sync status instantly with the identity system, and the application may have logging or session limitations. Additional controls must be evaluated against those limits.
 
-Một bản ghi minh họa có thể có cấu trúc sau:
+An illustrative record structure might look like:
 
 ```yaml
 exceptionId: iam-exception-028
@@ -164,103 +164,103 @@ exitPlanReference: migration-plan-073
 activationStatus: pending-verification
 ```
 
-Các giá trị và tên trường ở đây chỉ phục vụ minh họa, không phải schema của một sản phẩm. Những tham chiếu phải trỏ tới bằng chứng có thể kiểm tra; bản thân tên `controlled-access-path` không chứng minh đường truy cập đã được giới hạn.
+Field names and values here are illustrative only, not a product schema. References must point to verifiable evidence; the string `controlled-access-path` alone does not prove access paths were restricted.
 
-Khi đến ngày kết thúc, kết quả không chỉ là đổi trạng thái hồ sơ. Đội vận hành phải triển khai phương án đã duyệt: chuyển người dùng sang ứng dụng mới, dừng đường truy cập cũ hoặc đưa hệ thống trở về trạng thái phù hợp với chính sách. Sau đó xác minh tài khoản, cấu hình và đường truy cập liên quan trước khi đóng.
+When the end date arrives, the outcome is not just changing record status. Operations must execute the approved plan: migrate users to the new application, shut down the old access path, or bring the system into policy compliance. Then verify related accounts, configurations, and access paths before closing.
 
-## 8. Thực thi ngoại lệ đúng phạm vi
+## 8. Enforcing exceptions within exact scope
 
-### 8.1. Tránh loại trừ rộng hơn quyết định
+### 8.1. Avoid exclusions broader than the decision
 
-Một cấu hình loại trừ ở cấp chính sách có thể tác động đến nhiều ứng dụng hoặc nhiều kiểm soát hơn dự kiến. Trước khi áp dụng, cần kiểm tra những gì thực sự bị bỏ qua, các chính sách còn tác dụng và khả năng truy cập theo những đường khác.
+A policy-level exclusion configuration can impact more applications or controls than intended. Before applying, inspect what is actually bypassed, which policies still apply, and access possibilities via other paths.
 
-Không nên giải quyết ngoại lệ cho vài tài khoản bằng cách tắt một chính sách cho cả tổ chức. Nếu nền tảng không hỗ trợ phạm vi đủ hẹp, đó là thông tin cần đưa lại vào đánh giá rủi ro và lựa chọn phương án; không được tuyên bố đã thực thi đúng phạm vi khi công cụ chỉ làm được rộng hơn.
+Do not resolve an exception for a few accounts by turning off a policy organization-wide. If the platform lacks narrow enough scoping, feed that constraint back into risk assessment and option selection; do not claim exact-scope enforcement when the tool only supports broader settings.
 
-### 8.2. Kiểm soát nhóm và cấu hình ngoại lệ
+### 8.2. Control exclusion groups and configurations
 
-Nhóm loại trừ, danh sách cho phép hoặc bản ghi cấu hình ngoại lệ thực chất có thể làm thay đổi quyền truy cập. Chúng cần được giới hạn người sửa, ghi lịch sử và đối soát với danh sách đã được duyệt.
+Exclusion groups, allowlists, or exception configuration records can effectively alter access rights. Restrict who can edit them, log history, and reconcile against approved lists.
 
-Khi có thể, liên kết mỗi cấu hình với mã ngoại lệ và phiên bản quyết định để truy vết. Việc thử lại triển khai phải kiểm tra quyết định còn hiệu lực; công việc cũ không được thêm lại một thành viên sau khi ngoại lệ đã kết thúc.
+Where possible, link each configuration to an exception ID and decision version for traceability. Deployment retries must check whether the decision remains valid; stale jobs must not re-add a member after an exception has ended.
 
-### 8.3. Không bỏ kiểm tra quyền khi sử dụng
+### 8.3. Do not skip runtime authorization checks
 
-Một ngoại lệ về phương thức xác thực không mặc nhiên cấp thêm quyền dữ liệu. Ứng dụng vẫn phải kiểm tra chủ thể, tài nguyên và hành động theo các quy tắc còn áp dụng. Các điều kiện của ngoại lệ cần được chuyển thành cấu hình hoặc kiểm soát có thể thực hiện, không chỉ nằm trong bình luận.
+An authentication-method exception does not implicitly grant extra data permissions. Applications must still check subject, resource, and action against applicable rules. Exception conditions must translate into enforceable configurations or controls rather than sitting only in comments.
 
-Với workload, phạm vi phải gắn với đúng danh tính dịch vụ và tài nguyên cần truy cập. Không sao chép bí mật hoặc dùng một tài khoản quản trị chung chỉ vì quá trình chuyển đổi chưa hoàn tất.
+For workloads, scope must bind to the exact service identity and needed resources. Do not copy secrets or use a shared admin account simply because migration is incomplete.
 
-## 9. Xem xét lại, gia hạn và thu hồi
+## 9. Re-evaluation, renewal, and revocation
 
-### 9.1. Xem xét theo thời gian và theo sự kiện
+### 9.1. Time-based and event-driven reviews
 
-Mốc xem xét phụ thuộc mức rủi ro và thời gian tồn tại. Ngoài lịch định kỳ, cần đánh giá lại khi có thay đổi như người hưởng quyền chuyển vị trí, hợp đồng kết thúc, chủ ứng dụng thay đổi, phát hiện sự cố hoặc kiểm soát bù trừ ngừng hoạt động.
+Review milestones depend on risk level and duration. Beyond schedules, re-evaluate upon changes such as beneficiary role transfer, contract termination, application owner change, incident detection, or compensating control failure.
 
-Câu hỏi cần trả lời là: nhu cầu còn tồn tại không, phạm vi có bị mở rộng không, rủi ro có thay đổi không, các kiểm soát có bằng chứng hoạt động không và kế hoạch chấm dứt có tiến triển không?
+Questions to answer: does the need persist, did scope expand, did risk change, is there evidence controls are working, and is the exit plan progressing?
 
-Nếu không đọc được dữ liệu giám sát, không được mặc định rằng không có sự kiện bất thường. Cần ghi nhận khoảng trống quan sát và xử lý theo điều kiện đã duyệt; với một số ngoại lệ, mất kiểm soát bắt buộc có thể là lý do tạm dừng hoặc thu hồi.
+If monitoring data cannot be read, do not assume no anomalies occurred. Log the observation gap and act per approved conditions; for certain exceptions, losing a mandatory control may require suspension or revocation.
 
-### 9.2. Gia hạn là một quyết định mới
+### 9.2. Renewal is a new decision
 
-Gia hạn phải dựa trên trạng thái hiện tại, lịch sử sử dụng, hiệu quả kiểm soát và tiến độ khắc phục. Cần nêu vì sao chưa hoàn thành, kế hoạch mới và người chấp thuận thời gian tiếp theo. Không tự kéo dài ngày hết hạn chỉ vì không ai phản hồi.
+Renewals must rely on current state, usage history, control effectiveness, and remediation progress. State why completion was delayed, the new plan, and who approved the next period. Never extend expiration dates automatically just because no one responded.
 
-Nếu dự kiến kết thúc không khả thi, vấn đề phải được đưa lên trước khi đến hạn để có quyết định đúng thẩm quyền. Trong lúc chờ, không coi ngoại lệ đã hết hạn là vẫn hợp lệ. Nếu cần duy trì tạm thời, phải có một căn cứ mới hợp lệ và thời hạn rõ ràng.
+If the planned exit becomes unfeasible, escalate before expiration for an authorized decision. While waiting, do not treat an expired exception as still valid. Temporary continuation requires a new valid basis and clear deadline.
 
-Việc gia hạn nhiều lần là tín hiệu cần xem lại đầu tư, kiến trúc hoặc chính sách. Nó không tự chứng minh ngoại lệ phải bị từ chối, nhưng cần được nhìn thấy và giải thích thay vì biến thành thao tác hành chính lặp lại.
+Repeated renewals signal a need to revisit investment, architecture, or policy. They do not automatically mean the exception must be denied, yet they must be surfaced and explained rather than becoming repetitive administrative paperwork.
 
-### 9.3. Kết thúc phải có bằng chứng thực tế
+### 9.3. Closure requires actual evidence
 
-Kế hoạch kết thúc cần xác định hành động, người thực hiện, thời điểm và cách xác minh. Tùy trường hợp, có thể cần gỡ thành viên nhóm loại trừ, thu hồi vai trò, vô hiệu hóa thông tin xác thực, đóng đường truy cập cũ hoặc xác nhận kiểm soát chuẩn đã hoạt động.
+Exit plans must specify actions, executors, timing, and verification methods. Depending on the case, this may require removing exclusion group members, revoking roles, disabling credentials, closing legacy access paths, or confirming standard controls are active.
 
-Một ngoại lệ hết hạn không luôn đòi hỏi xóa tài khoản. Nếu tài khoản vẫn có vai trò hợp lệ khác, chỉ kết thúc phần khác chính sách hoặc quan hệ quyền thuộc ngoại lệ theo phương án đã duyệt. Ngược lại, nếu cần chấm dứt toàn bộ truy cập, phải xét các nguồn quyền, phiên và thông tin xác thực liên quan theo khả năng của hệ thống.
+An expired exception does not always require deleting an account. If the account holds other valid roles, terminate only the policy deviation or exception-linked relationship per the approved plan. Conversely, if full access termination is required, address relevant permission sources, sessions, and credentials per system capability.
 
-Nếu bước thu hồi thất bại, hồ sơ phải thể hiện phần tồn đọng, rủi ro và người xử lý. Không đánh dấu đóng hoàn tất chỉ vì đã gửi lệnh hoặc đã qua ngày kết thúc.
+If revocation fails, the record must display the remaining backlog, risk, and assignee. Never mark closed complete merely because commands were sent or the end date passed.
 
-## 10. Tài khoản khẩn cấp và trường hợp không chỉ là ngoại lệ ngắn hạn
+## 10. Emergency accounts and cases beyond short-term exceptions
 
-**Break-glass** là cơ chế truy cập khẩn cấp được chuẩn bị trước để xử lý những tình huống mà đường quản trị thông thường không dùng được. Tài khoản khẩn cấp có thể tồn tại lâu dài theo thiết kế, trong khi từng lần sử dụng vẫn phải được kiểm soát và xem xét.
+**Break-glass** is a pre-staged emergency access mechanism for situations where normal administrative paths are unavailable. Emergency accounts may exist long-term by design, while each usage still requires control and review.
 
-Vì vậy, không nên áp dụng máy móc một ngày hết hạn ngắn rồi xóa mọi tài khoản khẩn cấp mà bỏ qua mục tiêu khôi phục truy cập. Nếu có khác biệt với chính sách thông thường, cần tài liệu hóa phạm vi, cơ sở thiết kế, chủ sở hữu, phương thức bảo vệ, giám sát và lịch kiểm tra lại.
+Therefore, do not mechanically apply short expiration dates to delete all emergency accounts while ignoring access recovery goals. Where differing from standard policy, document scope, design rationale, owner, protection methods, monitoring, and re-testing schedule.
 
-Microsoft Entra có hướng dẫn riêng cho tài khoản khẩn cấp, gồm cách bảo vệ phương thức xác thực, tránh các phụ thuộc có thể chặn truy cập trong sự cố và theo dõi việc sử dụng. Đây là ví dụ về thiết kế chuyên biệt; không nên suy diễn thành cho phép mọi tài khoản đặc quyền tự loại khỏi chính sách. [Hướng dẫn tài khoản truy cập khẩn cấp của Microsoft Entra](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access).
+Microsoft Entra provides dedicated guidance for emergency access accounts, covering protecting authentication methods, avoiding dependencies that could block access during incidents, and monitoring usage. This exemplifies specialized design; it should not be stretched into allowing every privileged account to exempt itself from policy. [Microsoft Entra emergency access account guidance](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access).
 
-Với ngoại lệ vận hành dài hạn khác, cũng cần quyết định rõ đó là một trường hợp kiến trúc được quản lý hay một khoảng chuyển đổi chưa hoàn tất. Dù không dùng cùng kiểu hết hạn ngắn, chúng vẫn cần cơ sở chấp thuận hiện hành và đánh giá lại; nhãn “vĩnh viễn” không thay thế việc quản trị rủi ro.
+For other long-term operational exceptions, explicitly decide whether a case is a managed architectural pattern or an unfinished transition gap. Even without short-term expirations, they still require current approval basis and re-evaluation; a "permanent" label does not replace risk governance.
 
-## 11. Bằng chứng và chỉ số quản trị
+## 11. Governance evidence and metrics
 
-Một danh mục ngoại lệ có ích phải cho biết ngoại lệ nào đang hoạt động, ở đâu, ai chịu trách nhiệm và rủi ro nào còn được chấp nhận. Các thông tin nên liên kết được với quyết định, cấu hình và kết quả xác minh, thay vì chỉ là danh sách ticket đã đóng.
+A useful exception register must show which exceptions are active, where, who is accountable, and which residual risks are accepted. Information should link to decisions, configurations, and verification results rather than just a list of closed tickets.
 
-Những chỉ số có thể theo dõi gồm:
+Trackable metrics include:
 
-- Số ngoại lệ đang hoạt động theo loại chính sách, hệ thống và mức rủi ro.
-- Số ngoại lệ quá hạn hoặc đã hết hiệu lực nhưng chưa kết thúc về kỹ thuật.
-- Số ngoại lệ thiếu chủ sở hữu, thiếu bằng chứng kiểm soát hoặc quá mốc xem xét.
-- Tuổi ngoại lệ, số lần gia hạn và tiến độ các mốc khắc phục.
-- Số danh tính và tài nguyên thực tế được loại trừ so với phạm vi đã duyệt.
-- Thời gian từ quyết định thu hồi đến khi xác minh hoàn tất ở đích.
+- Active exceptions by policy type, system, and risk level.
+- Exceptions overdue or administratively expired yet technically unclosed.
+- Exceptions lacking owners, control evidence, or past review checkpoints.
+- Exception age, renewal counts, and remediation milestone progress.
+- Actual excluded identities and resources compared against approved scope.
+- Latency from revocation decision to verified completion at the target.
 
-Các chỉ số cần có ngữ cảnh. Số ngoại lệ giảm do xóa hồ sơ nhưng giữ cấu hình loại trừ không phản ánh cải thiện. Ngược lại, số ngoại lệ tăng có thể do tổ chức vừa phát hiện và ghi nhận những trường hợp trước đó chưa được quản lý.
+Metrics require context. Reducing exception counts by deleting records while leaving exclusion configs intact reflects no improvement. Conversely, rising counts may occur because the organization newly discovered and recorded previously unmanaged cases.
 
-Hồ sơ phải được bảo vệ phù hợp vì nó có thể tiết lộ điểm yếu, tài khoản đặc quyền và đường truy cập đặc biệt. Chỉ lưu dữ liệu cần thiết; không đưa mật khẩu hoặc token vào biểu mẫu ngoại lệ. Các thay đổi hồ sơ, quyết định và cấu hình cần có lịch sử để phục vụ điều tra và kiểm toán.
+Protect records appropriately because they can reveal weaknesses, privileged accounts, and special access paths. Store only necessary data; omit passwords or tokens from exception forms. Record, decision, and configuration changes require history for investigation and auditing.
 
-## 12. Tình huống tự kiểm tra
+## 12. Self-check scenarios
 
-**Có ticket ghi “đã chấp nhận rủi ro” là đủ để thêm cả phòng ban vào nhóm loại trừ không?**
+**Is a ticket saying "risk accepted" enough to add an entire department to an exclusion group?**
 
-Chưa. Phải xác minh người chấp thuận có thẩm quyền, quyết định còn hiệu lực, nhóm danh tính nằm trong phạm vi và các điều kiện kích hoạt đã được đáp ứng. Cấu hình không được rộng hơn nội dung đã duyệt.
+Not yet. Verify the acceptor holds authority, the decision remains valid, the identity group is within scope, and activation prerequisites are met. Configuration must not exceed approved contents.
 
-**Kiểm soát bù trừ là giám sát log, nhưng nguồn log bị ngắt. Ngoại lệ có tiếp tục như cũ không?**
+**The compensating control is log monitoring, but the log feed disconnected. Does the exception continue unchanged?**
 
-Cần đánh giá ngay theo điều kiện đã chấp thuận và quy trình phản ứng. Không có log không chứng minh không có vấn đề. Nếu giám sát là điều kiện bắt buộc, việc mất điều kiện có thể yêu cầu tạm dừng, thu hồi hoặc một quyết định mới đúng thẩm quyền.
+Assess immediately per accepted conditions and response workflows. No logs does not prove no issues. If monitoring was a mandatory condition, losing it may require suspension, revocation, or a new authorized decision.
 
-**Ngoại lệ đã hết hạn, nhưng dừng quyền có thể làm gián đoạn công việc. Có tự gia hạn được không?**
+**An exception expired, yet stopping access could disrupt work. Can it be auto-renewed?**
 
-Không tự gia hạn vì im lặng hoặc vì lo gián đoạn. Kế hoạch kết thúc cần được chuẩn bị trước, và mọi nhu cầu duy trì phải được đánh giá, chấp thuận lại theo thẩm quyền. Nếu việc kết thúc đang thất bại, phải ghi nhận rủi ro tồn đọng và chuyển xử lý thay vì báo đã hoàn tất.
+Do not auto-renew out of silence or fear of disruption. Exit plans must be prepared upfront, and any continuation need must be re-evaluated and approved under proper authority. If termination is failing, record remaining risk and escalate rather than reporting completion.
 
-**Đã gỡ người dùng khỏi một nhóm loại trừ. Có thể chắc chắn mọi ngoại lệ của người đó đã kết thúc không?**
+**Removed the user from one exclusion group. Is it certain all of that user's exceptions have ended?**
 
-Chưa. Cần xác minh các cấu hình và đường truy cập nằm trong phạm vi, kể cả nhóm khác, phép gán trực tiếp hoặc tài khoản đích có liên quan. Bằng chứng đóng phải phản ánh những gì thực sự đã được kiểm tra.
+Not yet. Verify configurations and access paths within scope, including other groups, direct grants, or relevant target accounts. Closure evidence must reflect what was actually checked.
 
-**Một ngoại lệ được gia hạn nhiều lần thì nên làm gì?**
+**What should be done when an exception has been renewed repeatedly?**
 
-Đánh giá nguyên nhân chưa khắc phục, rủi ro hiện tại, chất lượng kiểm soát và tính khả thi của kế hoạch. Có thể cần quyết định đầu tư, thay kiến trúc hoặc xem xét chính sách qua quy trình riêng. Không chỉ thay ngày hết hạn rồi giữ nguyên mọi giả định cũ.
+Evaluate why remediation stalled, current risk, control quality, and plan feasibility. Decisions on investment, architecture changes, or policy review via separate workflows may be needed. Do not just bump the expiration date while keeping all old assumptions.
 
-Quản lý ngoại lệ có hiệu quả khi tổ chức giải thích được phần nào đang khác chính sách, vì sao được cho phép, ai chịu trách nhiệm, điều kiện nào giữ quyết định còn hiệu lực và bằng chứng nào xác nhận ngoại lệ đã kết thúc.
+Exception management is effective when an organization can explain what deviates from policy, why it was permitted, who is accountable, what conditions keep the decision valid, and what evidence confirms the exception has ended.

@@ -1,22 +1,22 @@
-# textContent an toàn: hiển thị dữ liệu không tin cậy mà không phân tích thành HTML
+# Safe textContent: displaying untrusted data without parsing it as HTML
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích chính xác `Node.textContent` làm gì khi **đọc** và khi **ghi** vào một DOM node.
-2. Hiểu vì sao gán dữ liệu vào `textContent` của một **phần tử hiển thị văn bản** thường ngăn DOM-based XSS do dữ liệu bị phân tích thành HTML, trong khi `innerHTML` có ranh giới bảo mật khác.
-3. Phân biệt `textContent`, `innerText`, `innerHTML`, `createTextNode`, `insertAdjacentText`, `value` và các cách thêm node bằng DOM APIs.
-4. Xây giao diện an toàn với text thuần, danh sách, bình luận, bảng, thông báo và kết quả tìm kiếm bằng JavaScript, không tự nối HTML từ dữ liệu người dùng.
-5. Nhận diện giới hạn quan trọng: `textContent` **không phải sanitizer tổng quát**; ghi vào `script`, `style` hay dùng chuỗi đó ở các sink khác vẫn có thể nguy hiểm.
-6. Chọn biện pháp theo ngữ cảnh đối với URL, HTML attributes, CSS, rich HTML, Markdown, framework escape bypass và nội dung được lưu trữ.
-7. Viết unit/integration tests kiểm tra **DOM structure thực tế**, không chỉ dựa vào việc một chuỗi kiểm thử có thực thi hay không.
+1. Explain accurately what `Node.textContent` does when **reading** from and **writing** to a DOM node.
+2. Understand why assigning data to `textContent` of a **text-displaying element** generally prevents DOM-based XSS caused by data being parsed as HTML, whereas `innerHTML` has a different security boundary.
+3. Distinguish `textContent`, `innerText`, `innerHTML`, `createTextNode`, `insertAdjacentText`, `value`, and ways of adding nodes via DOM APIs.
+4. Build safe UIs with plain text, lists, comments, tables, notifications, and search results in JavaScript without manually concatenating HTML from user data.
+5. Recognize an important limitation: `textContent` is **not a universal sanitizer**; writing into `script`, `style`, or using the string in other sinks can still be dangerous.
+6. Choose context-appropriate controls for URLs, HTML attributes, CSS, rich HTML, Markdown, framework escape bypasses, and stored content.
+7. Write unit/integration tests that verify the **actual DOM structure**, rather than relying solely on whether a test string executes.
 
-Bài thuộc chương **JavaScript và DOM** trong module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module nghiên cứu các lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi, gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng các kỹ thuật tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Đề bài trực tiếp ở đây là **textContent an toàn**: làm sao bảo toàn ranh giới giữa chuỗi dữ liệu và cấu trúc DOM khi hiển thị nội dung từ những nguồn không đáng tin.
+This lesson belongs to the **JavaScript and DOM** chapter in module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. The module studies injection vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax—covering SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection—alongside parameterization, output encoding, testing, and context-aware defenses. The direct topic here is **safe `textContent`**: how to preserve the boundary between data strings and DOM structure when displaying content from untrusted sources.
 
-## 1. Quy tắc cốt lõi: dữ liệu phải đi vào text node
+## 1. Core rule: data must go into a text node
 
-Giả sử một dịch vụ nhận tên hiển thị từ người dùng:
+Suppose a service receives a display name from a user:
 
 ~~~json
 {
@@ -24,13 +24,13 @@ Giả sử một dịch vụ nhận tên hiển thị từ người dùng:
 }
 ~~~
 
-Tên có dấu nháy, dấu `<` và `>` vẫn có thể là **dữ liệu hợp lệ**. Mục tiêu giao diện là hiển thị nguyên văn:
+A name with quotes, `<`, and `>` can still be **valid data**. The UI goal is to display it verbatim:
 
 ~~~text
 O'Neil <developer>
 ~~~
 
-Đường triển khai nên dùng:
+Recommended implementation path:
 
 ~~~javascript
 const target = document.getElementById("display-name");
@@ -39,91 +39,91 @@ const displayName = profile.displayName;
 target.textContent = displayName;
 ~~~
 
-Gán `textContent` vào một phần tử HTML thông thường như `div`, `span` hoặc `p` sẽ thay nội dung con của phần tử bằng **một text node chứa chuỗi dữ liệu** (hoặc xóa nội dung khi gán chuỗi rỗng). Browser không dùng HTML parser để biến dấu `<` trong chuỗi thành một element mới.
+Assigning `textContent` on a normal HTML element such as `div`, `span`, or `p` replaces the element's child content with **a text node containing the data string** (or clears content when assigning an empty string). The browser does not use the HTML parser to turn `<` in the string into a new element.
 
-**Điểm an toàn nằm ở DOM sink**, không nằm ở việc tên người dùng không chứa một vài ký tự đặc biệt. Ký tự có cú pháp HTML được giữ như văn bản.
+**The safety lies in the DOM sink**, not in whether the username lacks certain special characters. Characters with HTML syntax are preserved as text.
 
-So sánh với cách sai:
+Compare with the wrong approach:
 
 ~~~javascript
-// SAI: giá trị chưa đáng tin được xử lý như HTML markup.
+// WRONG: untrusted value is processed as HTML markup.
 target.innerHTML = displayName;
 ~~~
 
-Với `innerHTML`, trình duyệt phân tích chuỗi như một HTML fragment. Thẻ, thuộc tính, liên kết hoặc event handler trong dữ liệu có thể tạo DOM khác ý định. Không phải mọi chuỗi đưa vào `innerHTML` đều thực thi JavaScript, nhưng **đã mở một ranh giới diễn giải HTML** không cần thiết cho nhu cầu hiển thị tên.
+With `innerHTML`, the browser parses the string as an HTML fragment. Tags, attributes, links, or event handlers in the data can produce an unintended DOM. Not every string passed to `innerHTML` executes JavaScript, but **an unnecessary HTML interpretation boundary has been opened** for a simple name display requirement.
 
-## 2. textContent thuộc API nào?
+## 2. Which API does textContent belong to?
 
-`textContent` là property của **DOM Node**, được triển khai trên nhiều loại node như `Element` và `Text`. Chức năng cụ thể tùy node:
+`textContent` is a property of **DOM Node**, implemented across many node types such as `Element` and `Text`. Exact behavior depends on the node:
 
-| Loại node | Đọc `textContent` | Ghi `textContent` |
+| Node type | Reading `textContent` | Writing `textContent` |
 |---|---|---|
-| `Element` thông thường | Nối nội dung của các text node hậu duệ (không dựa vào layout) | Thay các node con bằng nội dung text mới |
-| `Text` | Nội dung ký tự của text node | Thay dữ liệu ký tự trong text node |
-| `DocumentFragment` | Lấy nội dung text từ các node bên trong | Thay children bằng text mới |
-| `Document` hoặc `DocumentType` | Theo DOM API, giá trị thường là `null` | Không phải cách cập nhật nội dung document |
+| Normal `Element` | Concatenates contents of descendant text nodes (not layout-based) | Replaces child nodes with new text content |
+| `Text` | Character content of the text node | Replaces character data in the text node |
+| `DocumentFragment` | Retrieves text content from internal nodes | Replaces children with new text |
+| `Document` or `DocumentType` | Per DOM API, value is typically `null` | Not the way to update document content |
 
-Đối với **phần tử HTML hiển thị nội dung văn bản**, cách ghi `element.textContent = data` là sink an toàn cho mục đích render text. Đây là phạm vi mà câu “`textContent` an toàn” có ý nghĩa thực tế.
+For **HTML elements displaying text content**, writing `element.textContent = data` is a safe sink for rendering text. This is the scope within which the phrase "`textContent` is safe" holds practical meaning.
 
-Không nên diễn giải câu đó thành “bất kỳ `textContent` nào ở bất kỳ đâu đều không thể dẫn đến thực thi mã”. Chẳng hạn phần tử `script` và `style` có **ngữ nghĩa riêng** khi được browser sử dụng; bài sẽ phân tích ở mục sau.
+Do not interpret that phrase as "any `textContent` anywhere can never lead to code execution". For example, `script` and `style` elements have **distinct semantics** when used by the browser; the lesson will analyze this in a later section.
 
-### Có cần HTML-escape trước khi gán textContent không?
+### Do you need to HTML-escape before assigning textContent?
 
-Không. Nếu chuỗi đã được HTML-encode như `&lt;developer&gt;` rồi đưa vào `textContent`, browser sẽ hiển thị chính các ký tự `&lt;` và `&gt;`, không tự decode chúng thành dấu `<` và `>` trong cách gán này.
+No. If a string has already been HTML-encoded such as `&lt;developer&gt;` and is then passed into `textContent`, the browser will display the literal characters `&lt;` and `&gt;`, without automatically decoding them into `<` and `>` during this assignment.
 
 ~~~javascript
 const box = document.createElement("div");
 
-box.textContent = "<b>Xin chào</b>";
-// Trên màn hình hiển thị: <b>Xin chào</b>
-// Không tạo một element <b> bên trong box.
+box.textContent = "<b>Hello</b>";
+// On screen displays: <b>Hello</b>
+// Does not create a <b> element inside box.
 
-box.textContent = "&lt;b&gt;Xin chào&lt;/b&gt;";
-// Trên màn hình hiển thị: &lt;b&gt;Xin chào&lt;/b&gt;
-// Đã làm dữ liệu bị double-encode ở mức trải nghiệm hiển thị.
+box.textContent = "&lt;b&gt;Hello&lt;/b&gt;";
+// On screen displays: &lt;b&gt;Hello&lt;/b&gt;
+// Causes double-encoding at the display experience level.
 ~~~
 
-**Nguyên tắc:** hãy truyền **giá trị văn bản gốc** tới DOM text APIs; dùng output encoding khi *tự xây một HTML string* cho ngữ cảnh HTML thích hợp.
+**Principle:** pass the **original text value** to DOM text APIs; use output encoding when *manually building an HTML string* for an appropriate HTML context.
 
-## 3. Luồng dữ liệu và điểm vượt ranh giới tin cậy
+## 3. Data flow and trust boundary crossing points
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn không tin cậy: input / API / DB / URL / webhook"] --> B["Parse dữ liệu và validate schema"]
-    B --> C["Chuỗi dữ liệu"]
+    A["Untrusted source: input / API / DB / URL / webhook"] --> B["Parse data and validate schema"]
+    B --> C["Data string"]
     C --> D{"DOM sink"}
-    D -->|textContent hoặc createTextNode| E["Text node: hiển thị nguyên văn"]
-    D -->|innerHTML hoặc HTML parser| F["HTML element/attribute tree"]
-    F --> G["Nguy cơ XSS/HTML injection nếu không kiểm soát"]
-    E --> H["UI hiển thị"]
+    D -->|textContent or createTextNode| E["Text node: displayed verbatim"]
+    D -->|innerHTML or HTML parser| F["HTML element/attribute tree"]
+    F --> G["Risk of XSS/HTML injection if uncontrolled"]
+    E --> H["Displayed UI"]
     G --> H
 ~~~
 
-Nguồn dữ liệu chưa đáng tin không chỉ có request hiện tại. Có thể là:
+Untrusted data sources are not limited to the current request. They can be:
 
-- Dữ liệu nhập từ form, query parameter, URL fragment, `postMessage` hoặc storage phía client.
-- JSON API, GraphQL response, database record, cache, search index, log.
-- Nội dung từ diễn đàn, chat, bình luận, hồ sơ, email và tài liệu bên ngoài.
-- Dữ liệu import CSV/XML, filename, metadata hoặc phản hồi của một dịch vụ tích hợp.
-- Nội dung sinh bởi AI/agent, kể cả khi được một backend nội bộ trả về.
+- Input from forms, query parameters, URL fragments, `postMessage`, or client-side storage.
+- JSON APIs, GraphQL responses, database records, caches, search indexes, logs.
+- Content from forums, chat, comments, profiles, emails, and external documents.
+- CSV/XML import data, filenames, metadata, or responses from an integrated service.
+- Content generated by AI/agents, even when returned by an internal backend.
 
-Khi nguồn đã được lưu, một chỗ render sai vẫn có thể tạo **Stored XSS**. Khi lỗi nằm ở JavaScript thao tác DOM, nó cũng có thể được mô tả là **DOM-based XSS**. “Stored” nói về vòng đời dữ liệu; “DOM-based” nói về nơi ranh giới bị phá vỡ. Hai khái niệm có thể cùng xuất hiện.
+When a source has been stored, an improper rendering path can still produce **Stored XSS**. When the flaw lies in JavaScript manipulating the DOM, it can also be described as **DOM-based XSS**. "Stored" describes the data lifecycle; "DOM-based" describes where the boundary is broken. Both concepts can coexist.
 
-### Quy tắc bất biến
+### Invariant rule
 
 ~~~text
-source không tin cậy
+untrusted source
   -> parse/validate
-  -> giá trị thuộc một kiểu dữ liệu
-  -> textContent trên phần tử hiển thị
-  -> browser chỉ có text node, không có markup từ giá trị đó
+  -> typed data value
+  -> textContent on display element
+  -> browser has only a text node, no markup from that value
 ~~~
 
-Nếu dữ liệu được chuyển tiếp sang URL, CSS, JavaScript source hoặc một HTML parser ở bước khác thì cần đánh giá **một ranh giới mới**, không dựa vào việc nó đã từng đi qua `textContent`.
+If the data is forwarded into a URL, CSS, JavaScript source, or an HTML parser in a later step, **a new boundary** must be evaluated—do not rely on the fact that it previously passed through `textContent`.
 
-## 4. Ví dụ trực quan: cùng một chuỗi, hai DOM khác nhau
+## 4. Visual example: same string, two different DOMs
 
-Chuẩn bị:
+Setup:
 
 ~~~html
 <section>
@@ -132,7 +132,7 @@ Chuẩn bị:
 </section>
 ~~~
 
-JavaScript minh họa:
+Illustrative JavaScript:
 
 ~~~javascript
 const sample =
@@ -142,61 +142,61 @@ const safe = document.getElementById("safe-target");
 const unsafe = document.getElementById("unsafe-target");
 
 safe.textContent = sample;
-unsafe.innerHTML = sample; // Chỉ minh họa lỗi, không dùng cho input thật.
+unsafe.innerHTML = sample; // Demonstrates flaw only; do not use for real input.
 
 console.log(safe.querySelector("img"));   // null
 console.log(unsafe.querySelector("img")); // HTMLImageElement
 console.log(safe.textContent === sample); // true
 ~~~
 
-Điểm khác nằm ở **cấu trúc DOM**:
+The difference lies in the **DOM structure**:
 
-| Kiểm tra | Gán `textContent` | Gán `innerHTML` |
+| Check | Assigning `textContent` | Assigning `innerHTML` |
 |---|---|---|
-| Chuỗi `<img ...>` có hiện ra dưới dạng chữ? | Có | Không, được parse thành element |
-| Có `img` node được tạo từ dữ liệu? | Không | Có |
-| Có event-handler attribute được tạo từ dữ liệu? | Không | Có thể có |
-| Có cần rich HTML sanitization? | Không, vì không parse HTML cho text | Có nếu nguồn HTML không tin cậy và thật sự cần markup |
-| Có thể làm mất descendants hiện có? | Có, setter thay children | Có, setter cũng thay descendants |
+| Does string `<img ...>` appear as text? | Yes | No, parsed into an element |
+| Is an `img` node created from data? | No | Yes |
+| Is an event-handler attribute created from data? | No | Possibly |
+| Is rich HTML sanitization needed? | No, because HTML is not parsed for text | Yes, if HTML source is untrusted and markup is truly needed |
+| Can existing descendants be lost? | Yes, setter replaces children | Yes, setter also replaces descendants |
 
-Trong môi trường thử nghiệm, không cần dựa vào việc event handler thực thi để kết luận về injection. Một CSP có thể chặn handler nhưng **DOM vẫn bị biến đổi không mong muốn**. Test tốt nên assert `querySelector("img") === null` ở đường render văn bản thuần.
+In testing environments, there is no need to rely on whether the event handler executes to conclude injection. A CSP might block the handler while **the DOM is still unexpectedly altered**. Good tests should assert `querySelector("img") === null` on plain-text rendering paths.
 
-## 5. textContent, innerHTML và innerText khác nhau thế nào?
+## 5. How do textContent, innerHTML, and innerText differ?
 
-| API | Có parse chuỗi thành HTML? | Giá trị thường dùng | Ghi chú |
+| API | Parses string as HTML? | Typical use | Notes |
 |---|---|---|---|
-| `element.textContent = data` | **Không** đối với HTML element thông thường | Hiển thị văn bản thuần | Ưu tiên cho text do user cung cấp |
-| `element.innerHTML = data` | **Có** | Render HTML fragments | Cần HTML tin cậy/sanitized đúng policy |
-| `element.outerHTML = data` | **Có** | Thay chính element bằng HTML | Có thể biến dữ liệu thành cấu trúc mới |
-| `element.innerText = data` | Không diễn giải chuỗi thành raw HTML | Hiển thị text theo ngữ nghĩa rendered text | Phụ thuộc layout/CSS hơn, setter có thể tạo line breaks |
-| `document.createTextNode(data)` | Không | Tạo text node độc lập | Tốt khi xây DOM có cấu trúc |
-| `element.insertAdjacentText(..., data)` | Không | Chèn text tại vị trí xác định | Không đồng nghĩa với `insertAdjacentHTML` |
-| `element.append(data)` | Với argument là string: tạo text node | Thêm text sau children hiện có | Chú ý `Node` argument là node thật |
-| `element.replaceChildren(data)` | Với argument là string: tạo text node | Thay children bằng text | Cũng nhận node objects, cần kiểm nguồn |
+| `element.textContent = data` | **No** for ordinary HTML elements | Displaying plain text | Preferred for user-supplied text |
+| `element.innerHTML = data` | **Yes** | Rendering HTML fragments | Requires trusted/properly sanitized HTML per policy |
+| `element.outerHTML = data` | **Yes** | Replacing element itself with HTML | Can turn data into new structure |
+| `element.innerText = data` | Does not interpret string as raw HTML | Displaying text per rendered-text semantics | More layout/CSS-dependent; setter may create line breaks |
+| `document.createTextNode(data)` | No | Creating standalone text node | Good when building structured DOM |
+| `element.insertAdjacentText(..., data)` | No | Inserting text at specific position | Not equivalent to `insertAdjacentHTML` |
+| `element.append(data)` | With string argument: creates text node | Appending text after existing children | Note `Node` arguments are real nodes |
+| `element.replaceChildren(data)` | With string argument: creates text node | Replacing children with text | Also accepts node objects; check source |
 
-`innerText` không phải một “phiên bản bảo mật hơn” của `textContent`. Nó phản ánh **rendered text** và có thể gây tính toán layout/reflow khi đọc. `textContent` làm việc với nội dung text trong DOM, không yêu cầu đọc layout. Với nhu cầu hiển thị dữ liệu thuần, `textContent` thường đơn giản và dễ dự đoán hơn.
+`innerText` is not a "more secure version" of `textContent`. It reflects **rendered text** and can trigger layout/reflow calculation when read. `textContent` works with text content in the DOM without requiring layout reads. For displaying plain data, `textContent` is usually simpler and more predictable.
 
-### Đọc textContent không tương đương đọc những gì người dùng thấy
+### Reading textContent is not equivalent to reading what the user sees
 
 ~~~html
 <div id="box">
-  <span>Hiển thị</span>
-  <span hidden>Nội dung bị ẩn</span>
+  <span>Visible</span>
+  <span hidden>Hidden content</span>
 </div>
 ~~~
 
 ~~~javascript
 const box = document.getElementById("box");
 console.log(box.textContent);
-// Bao gồm text ở các descendants, kể cả phần tử hidden;
-// có thể kèm whitespace/newlines do HTML source tạo ra.
+// Includes text in descendants, including hidden elements;
+// may include whitespace/newlines produced by HTML source.
 ~~~
 
-Đừng dùng `textContent` làm căn cứ xác định một dữ liệu có được phép hiển thị hoặc export hay không. Nó là **DOM property**, không phải bộ kiểm quyền, bộ lọc PII hay “chỉ đọc text đang thấy trên màn hình”.
+Do not use `textContent` as a basis to determine whether data is allowed to be displayed or exported. It is a **DOM property**, not an authorization check, PII filter, or "read only visible screen text".
 
-## 6. Cập nhật nhiều lần mà không sinh HTML injection
+## 6. Repeated updates without introducing HTML injection
 
-Một vùng thông báo có thể thay đổi khi request hoàn thành:
+A notification region can change as requests complete:
 
 ~~~html
 <p id="status-message" role="status" aria-live="polite"></p>
@@ -212,23 +212,23 @@ function setStatus(message) {
   statusMessage.textContent = message;
 }
 
-setStatus("Đã lưu: O'Neil <manager>");
+setStatus("Saved: O'Neil <manager>");
 ~~~
 
-Khi chạy lại `setStatus`, nội dung văn bản cũ được thay, không tích lũy một chuỗi HTML được parser xử lý. Cách này phù hợp cho toast, error message, tên tài liệu, nhãn trạng thái, kết quả tìm kiếm và preview text.
+When `setStatus` runs again, old text content is replaced rather than accumulating an HTML string processed by the parser. This works well for toasts, error messages, document names, status labels, search results, and preview text.
 
-Tuy nhiên:
+However:
 
-- Gán `textContent` cho parent có thể xóa **toàn bộ child elements** và event listeners gắn trực tiếp vào những children đã bị xóa.
-- Nếu parent có controls, icons hoặc rich structure, hãy gán text vào **phần tử con dành riêng cho text**, không ghi đè root của widget.
-- Đừng chèn raw server error message có secret/stack trace: `textContent` ngăn HTML injection nhưng không ngăn **rò rỉ dữ liệu nội bộ**.
-- Nội dung quá dài vẫn gây ảnh hưởng UX/bộ nhớ/layout; validate length theo hợp đồng.
+- Assigning `textContent` on a parent can delete **all child elements** and event listeners attached directly to those removed children.
+- If a parent contains controls, icons, or rich structure, assign text to a **dedicated child element for text**, rather than overwriting the widget root.
+- Do not insert raw server error messages containing secrets/stack traces: `textContent` prevents HTML injection, not **internal data leakage**.
+- Excessively long content still affects UX/memory/layout; validate length per contract.
 
-## 7. Xây DOM có cấu trúc: createElement + textContent
+## 7. Building structured DOM: createElement + textContent
 
-Nếu giao diện cần icon, thẻ, danh sách hoặc liên kết, **không phải** lúc nào cũng phải dùng `innerHTML`. Có thể tạo những element cố định bằng DOM APIs, rồi đặt dữ liệu vào các text node.
+If the UI needs icons, tags, lists, or links, you do **not** always have to use `innerHTML`. Fixed elements can be created with DOM APIs, placing data into text nodes.
 
-Ví dụ render một bình luận:
+Example rendering a comment:
 
 ~~~javascript
 function renderComment(comment) {
@@ -257,35 +257,35 @@ function renderComment(comment) {
 
 const root = document.getElementById("comment-list");
 const comment = {
-  author: 'Người dùng <trưởng nhóm>',
+  author: 'User <team lead>',
   body: '<img src=x onerror="console.log(1)">'
 };
 
 root.appendChild(renderComment(comment));
 ~~~
 
-Trong ví dụ:
+In the example:
 
-1. Các tên tag `article`, `strong` và `p` được **mã nguồn quyết định**.
-2. Dữ liệu của client đi vào `textContent`, không quyết định tag, event handler hoặc attribute names.
-3. `className` có giá trị hằng do code định nghĩa, không được suy ra từ raw `comment.body`.
-4. DOM structure được tạo rõ ràng, dễ test bằng `querySelector`.
-5. Dù comment đã được lấy từ database, nó vẫn phải được coi là dữ liệu không tin cậy ở sink.
+1. Tag names `article`, `strong`, and `p` are **determined by source code**.
+2. Client data goes into `textContent` and does not determine tags, event handlers, or attribute names.
+3. `className` has constant values defined by code, not derived from raw `comment.body`.
+4. The DOM structure is created explicitly and easily tested with `querySelector`.
+5. Even though the comment was retrieved from a database, it must still be treated as untrusted data at the sink.
 
-Về phân quyền, caller tạo bình luận cần quyền ghi; người xem cần quyền đọc. `textContent` xử lý **rendering**, không tự kiểm tra người dùng có được phép thấy comment này không.
+Regarding authorization, the caller creating a comment needs write permission; the viewer needs read permission. `textContent` handles **rendering**, not checking whether the user is permitted to see this comment.
 
-## 8. Danh sách và bảng: tránh nối HTML trong vòng lặp
+## 8. Lists and tables: avoid concatenating HTML in loops
 
-Pattern dễ gặp:
+Common anti-pattern:
 
 ~~~javascript
-// SAI: biến cả mảng tên thành một HTML string chưa được encode.
+// WRONG: turns entire array of names into an unencoded HTML string.
 list.innerHTML = names
   .map((name) => "<li>" + name + "</li>")
   .join("");
 ~~~
 
-Hướng an toàn:
+Safe approach:
 
 ~~~javascript
 function renderNameList(list, names) {
@@ -306,9 +306,9 @@ function renderNameList(list, names) {
 }
 ~~~
 
-`DocumentFragment` giúp gom những nodes mới trước khi đưa vào DOM. Nó không phải sanitizer, nhưng phối hợp tốt với `createElement` và `textContent` để tránh tạo HTML string.
+`DocumentFragment` batches new nodes before inserting into the DOM. It is not a sanitizer, but pairs well with `createElement` and `textContent` to avoid building HTML strings.
 
-### Bảng dữ liệu
+### Data tables
 
 ~~~javascript
 function addTableRow(tbody, row) {
@@ -322,99 +322,99 @@ function addTableRow(tbody, row) {
 }
 ~~~
 
-Đây là mẫu render **text**. Với dữ liệu nghiệp vụ, cần schema validation trước khi làm `String(value)`; đừng để object tùy ý từ client được ép chuỗi rồi dùng như một ID hoặc nội dung hiển thị đáng tin. `textContent` không làm một object sai kiểu trở thành dữ liệu đúng.
+This is a **text** rendering pattern. For business data, schema validation is needed before calling `String(value)`; do not let an arbitrary client object be coerced to string and used as a trusted ID or display value. `textContent` does not turn a mistyped object into valid data.
 
-## 9. append, replaceChildren và insertAdjacentText
+## 9. append, replaceChildren, and insertAdjacentText
 
-Ba cách sau có thể dùng khi muốn tránh HTML parsing:
+The following three approaches can be used when wanting to avoid HTML parsing:
 
 ~~~javascript
 const box = document.createElement("div");
 
-box.append("Xin chào ", user.displayName);
-// Với những arguments là string, tạo text nodes.
+box.append("Hello ", user.displayName);
+// For string arguments, creates text nodes.
 
-box.replaceChildren("Tên mới: ", user.displayName);
-// Thay toàn bộ children bằng text nodes mới.
+box.replaceChildren("New name: ", user.displayName);
+// Replaces all children with new text nodes.
 
-box.insertAdjacentText("beforeend", " | Trạng thái: " + user.status);
-// Chèn text ở vị trí xác định mà không parse HTML.
+box.insertAdjacentText("beforeend", " | Status: " + user.status);
+// Inserts text at specified position without parsing HTML.
 ~~~
 
-Phân biệt rõ với:
+Distinguish clearly from:
 
 ~~~javascript
-// CẦN kiểm soát HTML source/sanitization:
+// REQUIRES HTML source control/sanitization:
 box.insertAdjacentHTML("beforeend", user.displayName);
 ~~~
 
-`append` và `replaceChildren` cũng chấp nhận **Node objects**. Nếu một thư viện bên ngoài đã parse HTML string thành nodes trước khi truyền chúng, hàm thêm node không thể tự “hoàn tác” markup và các attributes có thể nguy hiểm. Vì vậy hãy kiểm tra **nguồn của Node**, không chỉ tên API đang append.
+`append` and `replaceChildren` also accept **Node objects**. If an external library has already parsed an HTML string into nodes before passing them, the append method cannot automatically "undo" markup and potentially dangerous attributes. Therefore, check the **source of the Node**, not just the name of the append API.
 
-## 10. Ký tự đặc biệt và Unicode: giữ nguyên dữ liệu
+## 10. Special characters and Unicode: preserve data verbatim
 
-Với phần tử văn bản thông thường, các chuỗi sau không nên bị cấm chỉ để chống XSS:
+For ordinary text elements, the following strings should not be banned merely to prevent XSS:
 
 ~~~text
-<b>Không phải chữ đậm</b>
+<b>Not bold text</b>
 O'Neil "QA"
 1 < 2 && 3 > 1
 &lt;demo&gt;
-Tên có dấu: Nguyễn Ánh
+Accented name: Nguyễn Ánh
 Emoji: 🧩
-Đường dẫn ví dụ: C:\Users\Public
+Example path: C:\Users\Public
 ~~~
 
-Khi gán nguyên văn vào `textContent`, chúng được hiển thị như text, không parse HTML entities hoặc thẻ theo cách `innerHTML` làm. Chúng vẫn có thể cần **validation nghiệp vụ** như giới hạn độ dài, Unicode normalization, loại bỏ ký tự điều khiển không hợp đồng hoặc chính sách hiển thị.
+When assigned verbatim to `textContent`, they are displayed as text without parsing HTML entities or tags the way `innerHTML` does. They may still need **business validation** such as length limits, Unicode normalization, stripping out-of-contract control characters, or display policies.
 
-### Không decode nhiều lần để “hiển thị đẹp”
+### Do not decode multiple times for "pretty display"
 
-Đừng tự gọi một hàm HTML-decode rồi chuyển sang `innerHTML` để hiển thị các dấu đặc biệt. Hành động decode không làm chuỗi an toàn hơn, và việc đưa nó qua HTML parser sau đó có thể phá ranh giới dữ liệu.
+Do not call an HTML-decode function and switch to `innerHTML` to display special symbols. Decoding does not make a string safer, and passing it through an HTML parser afterward can break data boundaries.
 
-Nếu API trả chuỗi đúng dạng JSON, hãy dùng JSON parser chuẩn, validate kiểu string rồi gán `textContent`. Không cần biến dữ liệu thành HTML string để hiển thị Unicode hoặc dòng mới.
+If an API returns strings properly formatted as JSON, use a standard JSON parser, validate string types, and assign `textContent`. There is no need to turn data into HTML strings to display Unicode or newlines.
 
-## 11. Ngoại lệ quan trọng: textContent trên script và style
+## 11. Important exception: textContent on script and style
 
-Một lời khuyên được rút gọn quá mức là “`textContent` **luôn** an toàn”. Điều đó không chính xác nếu **đích đến** là một phần tử mà browser xử lý text như một **ngôn ngữ thực thi hoặc có ngữ nghĩa riêng**.
+An oversimplified piece of advice is "`textContent` is **always** safe". That is inaccurate if the **destination** is an element whose text the browser processes as an **executable language or with special semantics**.
 
-### Không viết mã JavaScript chưa tin cậy vào script.textContent
+### Do not write untrusted JavaScript code into script.textContent
 
 ~~~javascript
-// SAI: untrustedCode trở thành source của một inline script mới.
+// WRONG: untrustedCode becomes the source of a new inline script.
 const script = document.createElement("script");
 script.textContent = untrustedCode;
 document.head.appendChild(script);
 ~~~
 
-`textContent` ở đây vẫn tạo **nội dung text**, nhưng browser sẽ xử lý text của một **script element được gắn vào document** như JavaScript, theo quy tắc của script type/CSP/browser. Một script được tạo động có thể thực thi khi được append; không dựa vào hành vi của một script node đã kết nối sẵn để suy ra script mới an toàn.
+`textContent` here still creates **text content**, yet the browser will treat the text of a **script element attached to the document** as JavaScript according to script type/CSP/browser rules. A dynamically created script can execute when appended; do not rely on the behavior of an already-connected script node to infer that a new script is safe.
 
-Lỗi không nằm ở chỗ text node bị HTML parser đổi thành `<script>`; lỗi nằm ở **đích là vùng mã JavaScript**. Đây là ranh giới thứ hai sau DOM API.
+The bug is not that a text node was converted by the HTML parser into `<script>`; the bug is that **the destination is a JavaScript code region**. This is a second boundary after the DOM API.
 
-### Không đưa CSS tùy ý vào style.textContent
+### Do not put arbitrary CSS into style.textContent
 
 ~~~javascript
-// SAI nếu rawCss do nguồn không tin cậy quyết định.
+// WRONG if rawCss is controlled by an untrusted source.
 const style = document.createElement("style");
 style.textContent = rawCss;
 document.head.appendChild(style);
 ~~~
 
-Browser sẽ diễn giải text đó như CSS. Đây không tự động đồng nghĩa arbitrary JavaScript execution trong các browser hiện đại, nhưng có thể dẫn tới **CSS injection, UI manipulation, network requests qua các tính năng CSS được cho phép** hoặc vi phạm chính sách giao diện. Hãy dùng những CSS classes và style properties đã allowlist thay vì cho phép raw CSS source.
+The browser interprets that text as CSS. This does not automatically equate to arbitrary JavaScript execution in modern browsers, but it can lead to **CSS injection, UI manipulation, network requests via permitted CSS features**, or violations of UI policies. Use allowlisted CSS classes and style properties instead of allowing raw CSS source.
 
-### Ranh giới theo vị trí
+### Boundary by destination
 
-| Vị trí ghi `textContent` | Kết quả |
+| Destination of `textContent` write | Result |
 |---|---|
-| `p`, `span`, `div`, `li` để hiển thị text | Dữ liệu trở thành text node, không parse HTML |
-| `script` mới được đưa vào document | Text có thể trở thành **JavaScript source** |
-| `style` mới được đưa vào document | Text trở thành **CSS source** |
-| `textarea` | Thay text children/default content; với giá trị form đang hoạt động nên dùng `.value` |
-| `template` hoặc `noscript` | Cần hiểu ngữ nghĩa của element và bước sử dụng tiếp theo, không xem như chỗ render text thông thường |
+| `p`, `span`, `div`, `li` for displaying text | Data becomes a text node, no HTML parsing |
+| Newly document-inserted `script` | Text can become **JavaScript source** |
+| Newly document-inserted `style` | Text becomes **CSS source** |
+| `textarea` | Replaces child text/default content; for active form values use `.value` |
+| `template` or `noscript` | Must understand element semantics and subsequent usage; do not treat as ordinary text rendering |
 
-Do đó nên nói chính xác: **Ghi dữ liệu vào `textContent` của các phần tử hiển thị văn bản thông thường là cách an toàn để không biến chuỗi thành HTML markup tại sink đó.**
+Therefore, state accurately: **Writing data to `textContent` of ordinary text-displaying elements is a safe way to avoid turning strings into HTML markup at that sink.**
 
-## 12. input, textarea và form controls: thường dùng value
+## 12. input, textarea, and form controls: normally use value
 
-Đối với input và textarea, thứ người dùng đang chỉnh sửa thường là **giá trị form control**, không phải text node con.
+For `input` and `textarea`, what the user is editing is usually the **form control value**, not child text nodes.
 
 ~~~javascript
 const input = document.querySelector("#display-name-input");
@@ -424,17 +424,17 @@ const textarea = document.querySelector("#notes");
 textarea.value = profile.notes;
 ~~~
 
-`input.value` và `textarea.value` là APIs dành cho dữ liệu trong control. Chúng không parse chuỗi thành HTML markup chỉ vì giá trị có ký tự `<` hoặc `>`.
+`input.value` and `textarea.value` are APIs meant for data inside controls. They do not parse strings as HTML markup merely because the value contains `<` or `>`.
 
-Nhưng:
+However:
 
-- Việc đặt `.value` không chứng minh người dùng có quyền xem/sửa nội dung.
-- Không sử dụng `input.value` như một bằng chứng giá trị đã được validate cho backend; client có thể gửi request tùy ý.
-- Nếu sau đó đưa `.value` vào `innerHTML`, rủi ro DOM XSS quay lại.
-- Khi tạo `<option>`, đặt `.textContent` cho nhãn và `.value` cho giá trị định danh riêng, có mapping/validation phù hợp.
-- Khi cần đặt placeholder, `input.placeholder = text` là đặt một attribute/property dữ liệu có tên cố định; không phải HTML parsing.
+- Setting `.value` does not prove the user has permission to view/edit the content.
+- Do not use `input.value` as proof that a value has been validated for the backend; clients can send arbitrary requests.
+- If `.value` is later passed into `innerHTML`, DOM XSS risk returns.
+- When creating `<option>`, set `.textContent` for the label and `.value` for the separate identifier, with appropriate mapping/validation.
+- When needing to set a placeholder, `input.placeholder = text` sets a data attribute/property with a fixed name; it is not HTML parsing.
 
-Ví dụ select:
+Select example:
 
 ~~~javascript
 function addChoice(select, code, label) {
@@ -442,27 +442,27 @@ function addChoice(select, code, label) {
     throw new TypeError("Invalid choice");
   }
   const option = document.createElement("option");
-  option.value = code;        // ID/code cho form.
-  option.textContent = label; // Nhãn text, không parse markup.
+  option.value = code;        // Form ID/code.
+  option.textContent = label; // Text label, no markup parsing.
   select.appendChild(option);
 }
 ~~~
 
-Không dùng `select.innerHTML += "<option>..." + label + "</option>"` với nhãn không tin cậy.
+Do not use `select.innerHTML += "<option>..." + label + "</option>"` with untrusted labels.
 
-## 13. textContent không bảo vệ các sink URL
+## 13. textContent does not protect URL sinks
 
-Giả sử UI cần hiển thị một liên kết:
+Suppose the UI needs to display a link:
 
 ~~~javascript
 const link = document.createElement("a");
-link.textContent = userProvidedLabel; // Nhãn text an toàn.
-link.href = userProvidedUrl;          // Vẫn cần URL policy.
+link.textContent = userProvidedLabel; // Safe text label.
+link.href = userProvidedUrl;          // Still requires URL policy.
 ~~~
 
-Ở đây `link.textContent` chỉ bảo vệ **nhãn liên kết**, không xử lý **destination URL**. Một URL có scheme không phù hợp hoặc trỏ tới trang giả có thể gây rủi ro độc lập.
+Here `link.textContent` only protects the **link label**, not the **destination URL**. A URL with an inappropriate scheme or pointing to a spoofed page can pose an independent risk.
 
-Ví dụ thiết kế chỉ cho phép link HTTPS tới host được duyệt:
+Design example allowing only HTTPS links to approved hosts:
 
 ~~~javascript
 const ALLOWED_HOSTS = new Set([
@@ -503,13 +503,13 @@ function makeResourceLink(rawLabel, rawUrl) {
 }
 ~~~
 
-Các domain `example.com` chỉ là ví dụ, phải thay bằng host thật được sản phẩm phê duyệt. Nếu sản phẩm cho phép mọi HTTPS URL, quy tắc có thể khác nhưng vẫn cần xem xét phishing/navigation và policy.
+The `example.com` domains are examples only and must be replaced with real product-approved hosts. If the product allows any HTTPS URL, the rules may differ, though phishing/navigation and policy still need review.
 
-**Quan trọng:** URL validation ở trình duyệt không thay thế backend SSRF protection nếu server sẽ tự tải URL. Với server-side fetch cần kiểm thêm IP/DNS/redirect/port/protocol, vì chương trình backend có quyền truy cập mạng khác browser.
+**Important:** Browser URL validation does not replace backend SSRF protection if the server will fetch the URL itself. Server-side fetches must additionally check IP/DNS/redirects/ports/protocols, as backend programs have different network access rights than browsers.
 
-## 14. Attributes: setAttribute không đồng nghĩa mọi attribute đều an toàn
+## 14. Attributes: setAttribute does not mean every attribute is safe
 
-Một element có thể chứa nhiều thuộc tính:
+An element can hold many attributes:
 
 ~~~javascript
 const image = document.createElement("img");
@@ -517,50 +517,50 @@ image.alt = userProvidedCaption;
 image.title = userProvidedCaption;
 ~~~
 
-`alt` và `title` là nơi phù hợp để đặt text ngắn theo hợp đồng. Nhưng đừng tổng quát thành:
+`alt` and `title` are suitable places for short text per contract. But do not generalize to:
 
 ~~~javascript
-// SAI: client chọn cả tên lẫn giá trị attribute.
+// WRONG: client chooses both attribute name and value.
 element.setAttribute(req.attributeName, req.attributeValue);
 ~~~
 
-Một số thuộc tính liên quan trực tiếp tới mã và ngữ nghĩa thực thi:
+Some attributes relate directly to code and execution semantics:
 
-- `onclick`, `onerror` và những **event handler attributes**.
-- `href`, `src`, `action`, `formaction` hoặc các URL-bearing properties.
-- `srcdoc` của iframe, nơi chuỗi có thể trở thành **HTML document**.
-- `style`, một vùng có cú pháp CSS.
-- `id` và `name` trong một số cấu trúc có thể tạo **DOM clobbering** hoặc xung đột selectors khi ứng dụng dựa vào tên DOM.
+- `onclick`, `onerror`, and other **event handler attributes**.
+- `href`, `src`, `action`, `formaction`, or URL-bearing properties.
+- `iframe`'s `srcdoc`, where a string can become an **HTML document**.
+- `style`, an area with CSS syntax.
+- `id` and `name` in certain structures, which can cause **DOM clobbering** or selector collisions when the app relies on DOM names.
 
-Cần cố định **tên attribute** ở mã nguồn, kiểm tra riêng kiểu/ngữ nghĩa giá trị và tránh event-handler/HTML/script sinks. Với nhãn, văn bản hoặc tiêu đề, dùng những DOM properties phù hợp; với link, kiểm URL như mục trước.
+Fix **attribute names** in source code, validate value types/semantics separately, and avoid event-handler/HTML/script sinks. For labels, text, or titles, use appropriate DOM properties; for links, validate URLs as in the previous section.
 
-### DOM clobbering là vấn đề khác
+### DOM clobbering is a different problem
 
-Một đoạn HTML được parse có thể tạo các elements với `id` hoặc `name` trùng tên mà ứng dụng JavaScript dựa vào, dẫn tới hành vi lạ. **`textContent` không tạo HTML elements từ dữ liệu**, nên tránh được con đường này khi chỉ hiển thị text.
+Parsed HTML can create elements with `id` or `name` matching names that JavaScript application code relies on, leading to strange behavior. **`textContent` does not create HTML elements from data**, thus avoiding this path when only displaying text.
 
-Tuy nhiên nếu hệ thống vẫn nhận raw HTML ở một nơi khác, cần xử lý vấn đề ID/name collisions, namespace và DOM references trong HTML sanitization policy. Không coi textContent ở một màn hình là bằng chứng các màn hình khác đã an toàn.
+However, if the system still accepts raw HTML elsewhere, ID/name collisions, namespaces, and DOM references must be handled in the HTML sanitization policy. Do not treat `textContent` on one screen as proof that other screens are safe.
 
-## 15. Khi nào textContent không đủ vì cần rich text?
+## 15. When is textContent insufficient because rich text is needed?
 
-Nếu sản phẩm thật sự cho phép:
+If the product genuinely permits:
 
-- In đậm, in nghiêng, headings và danh sách.
-- Liên kết, bảng, trích dẫn.
-- Một số kiểu nội dung soạn bằng Markdown/WYSIWYG.
+- Bold, italics, headings, and lists.
+- Links, tables, blockquotes.
+- Certain content authored with Markdown/WYSIWYG.
 
-thì `textContent` sẽ hiển thị các thẻ HTML như ký tự, **không giữ định dạng**. Có ba cách tiếp cận chính:
+then `textContent` will show HTML tags as literal characters, **not preserving formatting**. There are three main approaches:
 
-| Nhu cầu | Cách phù hợp |
+| Requirement | Appropriate approach |
 |---|---|
-| Không cần HTML, chỉ có text và xuống dòng | `textContent` + CSS `white-space: pre-wrap` |
-| Cần một số thành phần UI biết trước | `createElement`, `classList`, `textContent` trong một renderer cố định |
-| Cần nhận HTML fragment từ rich editor | **HTML sanitization** bằng thư viện và allowlist đã review, rồi chỉ đưa output đã kiểm soát vào HTML sink |
+| No HTML needed, only text and line breaks | `textContent` + CSS `white-space: pre-wrap` |
+| Known set of UI components needed | `createElement`, `classList`, `textContent` in a fixed renderer |
+| Receiving HTML fragments from a rich editor | **HTML sanitization** via reviewed library and allowlist, then pass only controlled output to HTML sink |
 
-### Không dùng regex để lọc HTML
+### Do not use regex to filter HTML
 
-HTML có nhiều trường hợp parser error recovery, entities, attributes, SVG/MathML, lồng tag, cách quote và DOM mutation. Một hàm tự viết chỉ tìm/xóa `<script>` hoặc chữ `onerror` không thể bảo vệ tất cả trường hợp.
+HTML has many cases of parser error recovery, entities, attributes, SVG/MathML, nested tags, quoting styles, and DOM mutation. A custom function just finding/removing `<script>` or the word `onerror` cannot protect against all cases.
 
-Ví dụ dùng DOMPurify khi thực sự cần rich HTML:
+Example using DOMPurify when rich HTML is genuinely required:
 
 ~~~javascript
 import DOMPurify from "dompurify";
@@ -576,32 +576,32 @@ function showRichFragment(target, rawHtml) {
     ALLOWED_ATTR: ["href", "title"]
   });
 
-  // Chỉ dùng HTML sink sau khi qua sanitizer/policy đã kiểm tra.
+  // Only use HTML sink after passing an inspected sanitizer/policy.
   target.innerHTML = sanitized;
 }
 ~~~
 
-Ví dụ mang tính kiến trúc: phải kiểm tra URL schemes, host/destination nếu sản phẩm yêu cầu, phiên bản sanitizer và DOM adapter khi dùng trên server. Đừng chỉnh sửa/ghép thêm raw HTML **sau** sanitization. Nếu dữ liệu không cần rich formatting, đừng chuyển sang `innerHTML` chỉ để tiện tạo giao diện.
+Architectural example: must verify URL schemes, host/destination if required by product, sanitizer version, and DOM adapter when used on the server. Do not modify/concatenate raw HTML **after** sanitization. If data does not need rich formatting, do not switch to `innerHTML` just for UI convenience.
 
-### Dạng Markdown có thể dẫn đến HTML
+### Markdown formats can lead to HTML
 
-Khi render Markdown, một số thư viện cho phép raw HTML hoặc extension sinh HTML. Nếu người dùng gửi Markdown, output là HTML fragment và được đưa vào DOM, phải kiểm tra:
+When rendering Markdown, some libraries allow raw HTML or extensions generating HTML. If users submit Markdown, the output is an HTML fragment put into the DOM, so check:
 
-1. Markdown renderer có bật raw HTML không?
-2. Link/image URLs có được kiểm scheme không?
-3. Syntax highlighter, linkify hoặc plugins có tạo thêm markup **sau** sanitize không?
-4. HTML kết quả có qua sanitizer phù hợp trước khi gán vào HTML sink không?
-5. Preview, server-render và email renderer có cùng chính sách không?
+1. Does the Markdown renderer enable raw HTML?
+2. Are link/image URLs checked for schemes?
+3. Do syntax highlighters, linkify, or plugins add markup **after** sanitization?
+4. Does the resulting HTML pass through an appropriate sanitizer before assignment to an HTML sink?
+5. Do preview, server-render, and email renderer share the same policy?
 
-## 16. Framework interpolation và những API bỏ escaping mặc định
+## 16. Framework interpolation and APIs that bypass default escaping
 
-Nhiều framework đã cung cấp cách render text tương tự về **ý nghĩa** với `textContent`, dù triển khai bên trong không nhất thiết gọi cùng DOM setter.
+Many frameworks already provide ways to render text with **equivalent semantics** to `textContent`, even if internal implementations do not necessarily call the same DOM setter.
 
-| Framework | Hướng render text thông thường | Lối render HTML cần review |
+| Framework | Normal text rendering path | HTML rendering path needing review |
 |---|---|---|
-| React | JSX `{user.name}` trong text position | `dangerouslySetInnerHTML` |
-| Vue | `{{ user.name }}` hoặc `v-text` | `v-html` |
-| Angular | `{{ user.name }}` và bindings theo ngữ cảnh | Raw DOM APIs, `bypassSecurityTrustHtml` |
+| React | JSX `{user.name}` in text position | `dangerouslySetInnerHTML` |
+| Vue | `{{ user.name }}` or `v-text` | `v-html` |
+| Angular | `{{ user.name }}` and context-aware bindings | Raw DOM APIs, `bypassSecurityTrustHtml` |
 | Svelte | Text interpolation | `{@html ...}` |
 | Thymeleaf | `th:text` | `th:utext` |
 | Handlebars | `{{value}}` | `{{{value}}}` |
@@ -614,10 +614,10 @@ function ProfileName({ user }) {
 }
 ~~~
 
-React render text expression theo cơ chế escaping của nó, không coi `displayName` là source HTML trong text position. Không thay bằng:
+React renders text expressions via its escaping mechanism, not treating `displayName` as HTML source in text position. Do not replace with:
 
 ~~~jsx
-// CẦN HTML từ nguồn tin cậy/sanitized, không dùng cho displayName.
+// REQUIRES HTML from trusted/sanitized source, do not use for displayName.
 <span dangerouslySetInnerHTML={{ __html: user.displayName }} />
 ~~~
 
@@ -628,55 +628,55 @@ React render text expression theo cơ chế escaping của nó, không coi `disp
 <span v-text="user.displayName"></span>
 ~~~
 
-`v-text` đặt nội dung văn bản thay vì HTML fragment. Ngược lại, `v-html` là raw HTML rendering path, cần policy HTML phù hợp.
+`v-text` sets text content instead of an HTML fragment. Conversely, `v-html` is a raw HTML rendering path requiring an appropriate HTML policy.
 
 ### Angular
 
-Angular template interpolation thường được framework xử lý an toàn cho text. Các binding vào HTML/URL/style có **security contexts khác nhau**, nên không dùng “framework có escaping” làm bằng chứng mọi binding an toàn. Việc gọi `DomSanitizer.bypassSecurityTrustHtml` bỏ qua bảo vệ tại HTML context tương ứng; không áp dụng với dữ liệu chưa tin cậy.
+Angular template interpolation is generally handled safely by the framework for text. Bindings into HTML/URL/style have **different security contexts**, so do not use "framework has escaping" as proof that all bindings are safe. Calling `DomSanitizer.bypassSecurityTrustHtml` bypasses protection at the corresponding HTML context; do not apply it to untrusted data.
 
-### Can thiệp DOM ngoài framework
+### DOM manipulation outside the framework
 
-Một component React/Vue/Angular an toàn ở template vẫn có thể bị DOM XSS nếu code thư viện bên ngoài tự gọi:
+A React/Vue/Angular component that is safe in its template can still suffer DOM XSS if external library code directly calls:
 
 ~~~javascript
-// SAI: component đi vòng qua escaping mặc định.
+// WRONG: component bypasses default escaping.
 document.querySelector("#external-preview").innerHTML =
   apiResult.description;
 ~~~
 
-Đánh giá bảo mật phải theo **đường đi thật tới DOM sink**, kể cả thư viện UI, chart, tooltip, editor, Markdown preview và custom directives.
+Security assessment must follow the **real path to the DOM sink**, including UI libraries, charts, tooltips, editors, Markdown previews, and custom directives.
 
-## 17. Cẩn trọng với template literal và string interpolation
+## 17. Caution with template literals and string interpolation
 
-Template literal JavaScript **không tự gây injection**. Điều quan trọng là chuỗi kết quả được **sử dụng ở đâu**.
+JavaScript template literals **do not inherently cause injection**. What matters is **where the resulting string is used**.
 
 ~~~javascript
-const message = "Xin chào " + userName + "!";
+const message = "Hello " + userName + "!";
 
-// ĐÚNG: message được đưa vào DOM text node.
+// RIGHT: message goes into a DOM text node.
 greeting.textContent = message;
 
-// SAI: message được đưa vào HTML parser.
+// WRONG: message goes into the HTML parser.
 greeting.innerHTML = "<strong>" + message + "</strong>";
 ~~~
 
-Nếu cần thẻ `strong`:
+If a `strong` tag is needed:
 
 ~~~javascript
 const strong = document.createElement("strong");
-strong.textContent = "Xin chào " + userName + "!";
+strong.textContent = "Hello " + userName + "!";
 greeting.replaceChildren(strong);
 ~~~
 
-Đây là kỹ thuật rất quan trọng: **cấu trúc HTML do ứng dụng tạo**, **nội dung text do dữ liệu cung cấp**. Không cần tự nghĩ ra cú pháp escape phức tạp hoặc lọc mọi dấu đặc biệt từ tên người dùng.
+This is a vital technique: **HTML structure created by the application**, **text content supplied by data**. No need to invent complex escape syntax or strip all special characters from usernames.
 
-### Template an toàn không có nghĩa mọi ngữ cảnh là text
+### A safe template does not mean every context is text
 
-Nếu chuỗi được dùng để tạo URL, CSS selector, SQL, shell command, regex pattern, JSON trong inline script hoặc một DSL, nó sẽ đi vào **một bộ diễn giải khác**. Khi ấy phải dùng cơ chế bảo vệ của ngữ cảnh mới, không dựa vào tên biến `message` hay việc nó từng được gán vào text node.
+If the string is used to build a URL, CSS selector, SQL, shell command, regex pattern, JSON inside an inline script, or a DSL, it enters **another interpreter**. In that case, use the protection mechanism of the new context rather than relying on a variable named `message` or the fact that it was previously assigned to a text node.
 
-## 18. JSON response, localStorage và postMessage vẫn chưa là trusted data
+## 18. JSON responses, localStorage, and postMessage are still not trusted data
 
-Dữ liệu đã đi qua JSON serialization vẫn có thể chứa chuỗi giống markup:
+Data that has gone through JSON serialization can still contain markup-like strings:
 
 ~~~json
 {
@@ -684,7 +684,7 @@ Dữ liệu đã đi qua JSON serialization vẫn có thể chứa chuỗi giố
 }
 ~~~
 
-Parse JSON:
+Parsing JSON:
 
 ~~~javascript
 const response = await fetch("/api/notifications");
@@ -698,79 +698,79 @@ if (typeof data.message !== "string") {
 document.getElementById("notice").textContent = data.message;
 ~~~
 
-**JSON là định dạng dữ liệu**, không phải sanitizer và không xác định sink an toàn cho frontend. Gán `data.message` vào `textContent` là điều bảo vệ ranh giới HTML trong ví dụ này.
+**JSON is a data format**, not a sanitizer and does not determine a safe frontend sink. Assigning `data.message` to `textContent` is what protects the HTML boundary in this example.
 
-Tương tự, `localStorage`, `sessionStorage`, `URLSearchParams`, `location.hash` và `postMessage` có thể mang nội dung do bên không tin cậy kiểm soát. Khi nhận `postMessage`, kiểm tra origin/source và schema theo thiết kế; sử dụng `textContent` chỉ xử lý **render text**, không thay kiểm soát nguồn thông điệp hoặc hành động được phép.
+Similarly, `localStorage`, `sessionStorage`, `URLSearchParams`, `location.hash`, and `postMessage` can carry content controlled by untrusted parties. When receiving `postMessage`, check origin/source and schema per design; using `textContent` only handles **text rendering**, not replacing message source validation or permitted actions.
 
-### Không decode và parse HTML để “khôi phục” dữ liệu
+### Do not decode and parse HTML to "restore" data
 
-Nếu hệ thống lưu chuỗi `&lt;b&gt;hello&lt;/b&gt;` trong một field text vì migration cũ, đừng dùng:
+If a system stores `&lt;b&gt;hello&lt;/b&gt;` in a text field due to an old migration, do not use:
 
 ~~~javascript
-// SAI: chuyển text-looking encoded data thành HTML parser input.
+// WRONG: turns text-looking encoded data into HTML parser input.
 preview.innerHTML = decodeHtmlEntities(apiValue);
 ~~~
 
-Hãy xác định schema dữ liệu: **plain text** hay **HTML fragment**. Nếu plain text, render như text; nếu rich HTML, cần pipeline sanitize đúng chính sách. Không dùng `innerHTML` như một bộ chuyển đổi text tiện lợi.
+Define the data schema clearly: **plain text** or **HTML fragment**. If plain text, render as text; if rich HTML, use a properly policed sanitization pipeline. Do not use `innerHTML` as a convenient text converter.
 
-## 19. textContent không thay thế authorization và validation
+## 19. textContent does not replace authorization and validation
 
-Ví dụ tên hồ sơ được hiển thị an toàn:
+Example of a profile name displayed safely:
 
 ~~~javascript
 document.getElementById("profile-title").textContent =
   profile.displayName;
 ~~~
 
-Điều này chỉ bảo đảm tên không trở thành HTML markup tại **phần tử đích này**. Nó không trả lời:
+This only ensures the name does not become HTML markup at **this target element**. It does not answer:
 
-- Người đang xem có quyền truy cập hồ sơ đó không?
-- Dữ liệu có thuộc đúng tenant/owner không?
-- Field có chứa thông tin cá nhân mà API không được phép trả không?
-- Tên có quá dài, gây lỗi layout hoặc tiêu tốn tài nguyên không?
-- API có chấp nhận object/array thay vì string không?
-- Có đường render thứ hai của cùng field dùng `innerHTML` không?
+- Is the viewer authorized to access that profile?
+- Does the data belong to the right tenant/owner?
+- Does the field contain personal info the API is not permitted to return?
+- Is the name too long, breaking layout or exhausting resources?
+- Does the API accept objects/arrays instead of strings?
+- Is there a second rendering path for the same field using `innerHTML`?
 
-Schema validation có thể kiểm tra `displayName` là string không rỗng, giới hạn chiều dài và Unicode policy. **Không cần cấm dấu nháy, dấu `<` hay dấu `&` chỉ vì lo HTML injection** khi render bằng text API.
+Schema validation can verify `displayName` is a non-empty string, enforce length limits, and apply Unicode policy. **No need to ban quotes, `<`, or `&` merely out of HTML injection fears** when rendering via text APIs.
 
-Các kiểm soát độc lập:
+Independent controls:
 
 ~~~text
-Backend authorization: Ai được đọc dữ liệu?
-API schema: Dữ liệu có đúng loại/phạm vi?
-Frontend DOM sink: Text hay HTML markup?
-Browser/security policy: Có CSP, Trusted Types, isolation?
-Output handling: Dữ liệu có đi vào sink khác sau đó không?
+Backend authorization: Who is allowed to read the data?
+API schema: Is the data the right type/scope?
+Frontend DOM sink: Text or HTML markup?
+Browser/security policy: Are CSP, Trusted Types, isolation present?
+Output handling: Does the data go into another sink afterward?
 ~~~
 
-Không có bước nào tự thay thế toàn bộ bước khác.
+No single step replaces all the others.
 
-## 20. CSP và Trusted Types giúp gì khi đã dùng textContent?
+## 20. How do CSP and Trusted Types help when textContent is already used?
 
-**Content Security Policy (CSP)** và **Trusted Types** là các cơ chế phòng vệ chiều sâu giúp giới hạn khả năng thực thi mã hoặc đưa chuỗi vào một số injection sinks.
+**Content Security Policy (CSP)** and **Trusted Types** are defense-in-depth mechanisms that restrict code execution or passing strings into certain injection sinks.
 
-Với nội dung text:
+For text content:
 
 ~~~javascript
 notice.textContent = untrustedNotice;
 ~~~
 
-bạn **không cần biến chuỗi thành TrustedHTML** để hiển thị. Thực tế, việc cố dùng Trusted Types policy trả về raw HTML chỉ để tránh cảnh báo của `innerHTML` là một dấu hiệu thiết kế cần sửa.
+you **do not need to turn the string into `TrustedHTML`** to display it. In fact, trying to use a Trusted Types policy returning raw HTML just to silence `innerHTML` warnings is a design smell that needs fixing.
 
-Một CSP chặt có thể làm giảm tác động của một số payload khi HTML sink còn lỗi, nhưng:
+A strict CSP can reduce the impact of some payloads when an HTML sink still has a bug, yet:
 
-- Không biến `innerHTML = rawText` thành thiết kế nên dùng cho text.
-- Có thể không ngăn được UI spoofing hoặc thay đổi DOM không mong muốn.
-- Không thay kiểm quyền tài nguyên, text validation hay sanitization rich HTML.
-- Cần được kiểm thử trên browser thực tế và theo deployment policy.
+- It does not make `innerHTML = rawText` a proper design for text.
+- It may not prevent UI spoofing or unintended DOM changes.
+- It does not replace resource authorization, text validation, or rich HTML sanitization.
+- It must be tested in real browsers and per deployment policy.
 
-**Trusted Types** giúp hạn chế những DOM sinks được browser hỗ trợ khi enforcement được bật; nó không phải một bộ tự động phân loại HTML nào là “đúng nghiệp vụ”. Với text-only UI, sử dụng `textContent` trực tiếp vẫn là tuyến phòng vệ gọn và rõ nhất.
+**Trusted Types** restrict browser-supported DOM sinks when enforcement is enabled; it is not an automatic classifier determining which HTML is "business-valid". For text-only UI, using `textContent` directly remains the cleanest and clearest line of defense.
 
-## 21. Giao diện chat: case study ngắn theo từng bước
+## 21. Chat interface: brief step-by-step case study
 
-Một ứng dụng chat hiển thị tin nhắn mới nhận qua WebSocket hoặc API. Nguồn dữ liệu có thể do người dùng khác kiểm soát; nội dung có thể được lưu để người dùng đọc lại sau.
+A chat application displays new messages received via WebSocket or API. Data sources may be controlled by other users; content may be stored for users to read later.
 
-### Phương án không an toàn
+### Unsafe approach
 
 ~~~javascript
 socket.addEventListener("message", (event) => {
@@ -780,14 +780,14 @@ socket.addEventListener("message", (event) => {
 });
 ~~~
 
-Các lỗi:
+Flaws:
 
-- `item.text` được dùng làm **HTML source**, không còn chỉ là text.
-- `innerHTML +=` đọc markup hiện tại, nối chuỗi rồi parse lại toàn bộ, gây rủi ro về an toàn, hiệu năng và làm mất trạng thái DOM/event listeners.
-- Không validate schema hoặc nguồn message.
-- Không kiểm tra quyền người xem/channel; điều này là lỗi quyền độc lập với XSS.
+- `item.text` is used as **HTML source**, no longer just text.
+- `innerHTML +=` reads current markup, concatenates strings, and re-parses everything, causing security and performance risks and losing DOM state/event listeners.
+- No schema or message source validation.
+- No viewer/channel permission check; this is an authorization flaw independent of XSS.
 
-### Phương án sử dụng DOM text node
+### Approach using DOM text nodes
 
 ~~~javascript
 const messages = document.getElementById("messages");
@@ -813,34 +813,34 @@ socket.addEventListener("message", (event) => {
   try {
     data = JSON.parse(event.data);
   } catch {
-    return; // Thông điệp không đúng JSON.
+    return; // Malformed JSON message.
   }
 
   try {
     appendChatMessage(data);
   } catch {
-    // Báo lỗi ở kênh quan sát có kiểm soát; không log secret.
+    // Report error to controlled observability channel; do not log secrets.
   }
 });
 ~~~
 
-Mã minh họa mới chỉ giải quyết **shape và sink** của tin nhắn. Một ứng dụng thật còn phải xác thực kết nối/kênh, kiểm tra message IDs, rate limits, quyền xem conversation, message ordering, duplicate handling và origin/scheme của WebSocket.
+This illustrative code only addresses the **shape and sink** of the message. A real application must also authenticate the connection/channel, verify message IDs, enforce rate limits, check conversation read access, handle message ordering, handle duplicates, and check WebSocket origin/scheme.
 
-Điểm quan trọng là không có chỗ nào biến `payload.text` thành source HTML. Với dữ liệu cũ lấy từ database, hãy sử dụng **cùng renderer text** để tránh một nhánh “history” render khác nhánh tin nhắn realtime.
+The key point is that nowhere does `payload.text` become HTML source. For historical data fetched from the database, use the **same text renderer** to avoid a "history" branch rendering differently from real-time messages.
 
-## 22. Search result highlighting mà không nối HTML
+## 22. Search result highlighting without HTML concatenation
 
-Một nhu cầu phổ biến là tô nổi bật từ khóa mà người dùng tìm. Cách không an toàn:
+A common requirement is highlighting user-searched keywords. Unsafe way:
 
 ~~~javascript
-// SAI: raw result và raw term bị nối vào HTML string.
+// WRONG: raw result and raw term are concatenated into an HTML string.
 result.innerHTML =
   rawText.replace(rawTerm, "<mark>" + rawTerm + "</mark>");
 ~~~
 
-Vấn đề không chỉ là việc `rawTerm` có cú pháp HTML. Cả **phần text trước/sau từ khóa** cũng có thể chứa ký tự HTML. Nếu dùng regex từ input, còn có thêm rủi ro **regex interpretation** và hiệu năng nếu không validate/escape.
+The problem is not only that `rawTerm` has HTML syntax. Both **text before and after the keyword** can also contain HTML characters. If constructing a regex from input, there is additional **regex interpretation** and performance risk without validation/escaping.
 
-Hướng an toàn có thể dùng phép tìm **substring literal**:
+A safe approach can use **literal substring search**:
 
 ~~~javascript
 function highlightFirstMatch(rawText, rawTerm) {
@@ -880,67 +880,67 @@ function highlightFirstMatch(rawText, rawTerm) {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-1. `mark` là element **cố định do code tạo**, không đến từ dữ liệu.
-2. Các phần text được tạo bằng text nodes.
-3. `indexOf` tìm substring nguyên văn, không biên dịch `rawTerm` thành regex.
-4. Không có `innerHTML`, `insertAdjacentHTML` hoặc eval.
-5. Code chỉ tô nổi bật **lần xuất hiện đầu tiên**; nếu cần nhiều match, phải thiết kế thêm cơ chế lặp và giới hạn số nodes để tránh DOM quá lớn.
+1. `mark` is a **fixed element created by code**, not from data.
+2. Text segments are created with text nodes.
+3. `indexOf` finds literal substrings without compiling `rawTerm` into a regex.
+4. No `innerHTML`, `insertAdjacentHTML`, or `eval`.
+5. The code only highlights the **first occurrence**; if multiple matches are needed, design an iteration mechanism and limit node count to avoid an oversized DOM.
 
-Kiểm thử có thể dùng `rawText = "A <b>dog</b> named dog"` và `rawTerm = "dog"`: DOM sau khi render chỉ có element `mark` do code tạo, không có element `b` từ dữ liệu.
+Testing can use `rawText = "A <b>dog</b> named dog"` and `rawTerm = "dog"`: after rendering, the DOM contains only the `mark` element created by code, and no `b` element from data.
 
-## 23. Dữ liệu được lưu trữ: đừng tin database là sanitizer
+## 23. Stored data: do not trust the database as a sanitizer
 
-Stored XSS thường xảy ra khi dữ liệu được ghi vào database an toàn nhưng được render qua một HTML sink không an toàn.
+Stored XSS often occurs when data is written safely into a database yet rendered through an unsafe HTML sink.
 
 ~~~text
-Client gửi nội dung chứa <img ...>
-  -> Backend lưu bằng prepared statement
-  -> Database lưu đúng chuỗi
-  -> API GET trả JSON đúng schema
+Client submits content containing <img ...>
+  -> Backend saves via prepared statement
+  -> Database stores exact string
+  -> GET API returns valid-schema JSON
   -> Frontend:
-      A. textContent   => văn bản, không tạo img
-      B. innerHTML     => HTML parser, có thể tạo img
+      A. textContent   => text, does not create img
+      B. innerHTML     => HTML parser, can create img
 ~~~
 
-Trường hợp A giúp bảo vệ XSS tại DOM text sink. Tuy nhiên cần rà soát **tất cả đường hiển thị**:
+Case A protects against XSS at the DOM text sink. However, **all display paths** must be reviewed:
 
-- Trang người dùng.
-- Trang quản trị, quản lý log, hỗ trợ khách hàng.
-- Search results và autocomplete.
-- Toast, tooltip, modal, notification.
-- Email preview và rich editor preview.
-- Mobile WebView, bản in và bản export HTML.
+- User pages.
+- Admin, log management, and customer support pages.
+- Search results and autocomplete.
+- Toasts, tooltips, modals, notifications.
+- Email previews and rich editor previews.
+- Mobile WebViews, print views, and HTML exports.
 
-Một bản ghi có thể được hiển thị an toàn ở trang A nhưng gây lỗi ở trang B. Hãy thống nhất component dành cho **plain-text rendering** thay vì tự viết code render mỗi nơi.
+A record may be displayed safely on page A yet cause a bug on page B. Standardize on a shared component for **plain-text rendering** rather than writing ad-hoc rendering code everywhere.
 
-### Không cần HTML-encode khi lưu plain text
+### No need to HTML-encode when storing plain text
 
-Với trường kiểu plain text, thường nên lưu văn bản gốc có schema/độ dài phù hợp; **encode tại ngữ cảnh output**. Nếu luôn HTML-encode lúc lưu, dữ liệu sẽ bị biến dạng trong JSON, PDF, tìm kiếm và những giao diện dùng `textContent`. Ngoài ra, lập trình viên có thể decode lại ở đường khác và vô tình mở ranh giới HTML.
+For plain-text fields, it is generally best to store the original text with appropriate schema/length; **encode at the output context**. If you always HTML-encode on storage, data becomes mangled in JSON, PDF, search, and `textContent` UIs. Additionally, developers might decode it on another path and inadvertently open an HTML boundary.
 
-Nếu sản phẩm thật sự lưu rich HTML fragments, đó là **schema khác** và cần quy trình sanitization có chính sách riêng. Không dùng một field mơ hồ khi thì text, khi thì HTML mà không phân biệt dữ liệu và nơi sử dụng.
+If the product genuinely stores rich HTML fragments, that is a **different schema** and needs a dedicated sanitization workflow with its own policy. Do not use an ambiguous field that is sometimes text and sometimes HTML without distinguishing data and usage context.
 
-## 24. Một số lỗi tưởng là “textContent an toàn” nhưng chưa đủ
+## 24. Common mistakes assuming "textContent is safe" is enough
 
-| Cách làm | Vì sao vẫn có vấn đề? | Hướng sửa |
+| Practice | Why is it still a problem? | Fix |
 |---|---|---|
-| Gán textContent vào `p`, rồi đọc và dùng `innerHTML` ở trang khác | Sink sau lại parse HTML | Tiếp tục dùng text API ở mọi nơi cần text |
-| Gán source tùy ý vào `script.textContent` | Text trở thành JavaScript source khi script được thực thi | Không tạo script từ dữ liệu |
-| Gán raw CSS vào `style.textContent` | Browser diễn giải CSS | Dùng class/style allowlist |
-| Gán nhãn link bằng textContent nhưng URL từ client chưa validate | URL vẫn có ngữ nghĩa riêng | URL policy |
-| Gán textContent vào element cha của widget | Xóa children, state/listeners | Dùng text container riêng |
-| Gọi `textContent` cho nội dung kiểu rich HTML | Hiển thị markup dưới dạng text, không phải lỗi bảo mật nhưng sai yêu cầu | Renderer an toàn có cấu trúc hoặc sanitizer |
-| Encode HTML entities rồi gán textContent | Hiển thị `&lt;` thay vì `<` | Gán raw text đã validate |
-| Dùng textContent nhưng lộ secret/PII trong string | Không phải XSS nhưng vẫn lộ dữ liệu | Backend projection và authorization |
-| Gán vào textContent rồi dùng text làm CSS selector/query | Có parser khác ở bước tiếp | Validate/allowlist theo parser đó |
-| Dùng `setAttribute` với tên từ client | Có thể chọn event/URL/HTML attributes | Chỉ set thuộc tính được code phê duyệt |
-| Tin third-party rich text nodes rồi `append` | Node đã chứa markup hoạt động | Kiểm nguồn và HTML policy của node |
-| Gán textContent cho một node không tồn tại | Runtime exception, không xử lý dữ liệu | Kiểm element tồn tại, fail rõ ràng |
+| Assign `textContent` to `p`, then read and use `innerHTML` on another page | Later sink parses HTML again | Continue using text API everywhere text is needed |
+| Assign arbitrary source to `script.textContent` | Text becomes JavaScript source when script executes | Do not create scripts from data |
+| Assign raw CSS to `style.textContent` | Browser interprets CSS | Use class/style allowlist |
+| Set link label via `textContent` while client URL is unvalidated | URL still has distinct semantics | URL policy |
+| Assign `textContent` on widget's parent element | Deletes children, state/listeners | Use a dedicated text container |
+| Call `textContent` for rich HTML content | Displays markup as text; not a security bug, but breaks requirements | Structured safe renderer or sanitizer |
+| Encode HTML entities then assign `textContent` | Displays `&lt;` instead of `<` | Assign validated raw text |
+| Use `textContent` yet leak secrets/PII in string | Not XSS, yet still exposes data | Backend projection and authorization |
+| Assign to `textContent` then use text as CSS selector/query | Another parser follows | Validate/allowlist for that parser |
+| Use `setAttribute` with client-supplied name | Can pick event/URL/HTML attributes | Set only code-approved attributes |
+| Trust third-party rich text nodes then `append` | Node already holds active markup | Verify node source and HTML policy |
+| Assign `textContent` on non-existent node | Runtime exception, fails to handle data | Check element exists, fail clearly |
 
-### Phân biệt lỗi chức năng và lỗ hổng
+### Distinguishing functional bugs from vulnerabilities
 
-Nếu bạn muốn hiển thị text có xuống dòng mà gán `textContent` khiến màn hình trông như một dòng, đó là vấn đề **CSS/rendering**, không phải lý do chuyển sang `innerHTML`. Có thể dùng:
+If you want to display multiline text and assigning `textContent` makes the screen look like a single line, that is a **CSS/rendering** issue, not a reason to switch to `innerHTML`. You can use:
 
 ~~~css
 .message-body {
@@ -949,11 +949,11 @@ Nếu bạn muốn hiển thị text có xuống dòng mà gán `textContent` kh
 }
 ~~~
 
-Nếu bạn cần gắn biểu tượng hoặc link, hãy xây **elements cố định** bằng DOM APIs rồi gán những phần dữ liệu vào text nodes. Chỉ chọn raw HTML khi có yêu cầu rich HTML thật sự và policy chặt.
+If you need to attach icons or links, build **fixed elements** with DOM APIs and assign data parts into text nodes. Only choose raw HTML when there is a genuine rich HTML requirement and a strict policy.
 
-## 25. Kiểm thử đơn vị: chứng minh string không thành HTML node
+## 25. Unit testing: proving strings do not become HTML nodes
 
-Ví dụ test chạy trong môi trường có `document` (browser hoặc test DOM được cấu hình):
+Test example running in an environment with `document` (browser or configured test DOM):
 
 ~~~javascript
 function renderPlainText(container, value) {
@@ -979,7 +979,7 @@ function testPlainTextRender() {
     '<img src=x onerror="console.log(1)">',
     '<script>console.log(1)</script>',
     "&lt;tag&gt;",
-    "Xin chào 🧩"
+    "Hello 🧩"
   ];
 
   for (const sample of samples) {
@@ -1002,9 +1002,9 @@ function testPlainTextRender() {
 }
 ~~~
 
-**Lưu ý:** mã test này không đòi chạy payload trên trang có dữ liệu thật. Nó kiểm tra trực tiếp cấu trúc DOM, điều quan trọng hơn việc xem một đoạn `onerror` có được browser thực thi trong môi trường test hay không.
+**Note:** this test code does not require running payloads on pages with real data. It directly inspects DOM structure, which is more important than checking whether an `onerror` snippet happened to be executed by the browser in a test environment.
 
-### Test chuỗi rỗng và các lần gán liên tiếp
+### Testing empty strings and consecutive assignments
 
 ~~~javascript
 function testReplacesOldChildren() {
@@ -1032,31 +1032,31 @@ function testReplacesOldChildren() {
 }
 ~~~
 
-Một test chỉ khẳng định `container.textContent === sample` chưa đủ nếu renderer có thể giữ thêm HTML nodes; kiểm cả **child node types** và descendants.
+A test asserting only `container.textContent === sample` is insufficient if the renderer can retain additional HTML nodes; check both **child node types** and descendants.
 
-## 26. Kiểm thử tích hợp: API → DOM → browser
+## 26. Integration testing: API → DOM → browser
 
-Trong ứng dụng thực, một field có thể đi qua nhiều bước:
+In a real application, a field may pass through several steps:
 
 ~~~text
-Người dùng lưu bình luận
-  -> backend validate + authorize
-  -> database lưu nguyên chuỗi
-  -> API trả JSON
-  -> frontend gọi renderComment()
+User saves comment
+  -> backend validates + authorizes
+  -> database stores raw string
+  -> API returns JSON
+  -> frontend calls renderComment()
   -> DOM text node
-  -> người khác mở trang
+  -> another user opens the page
 ~~~
 
-Unit test của hàm render ở mục trước chưa bảo đảm **mọi route** đều sử dụng nó. Ví dụ đường “bình luận mới” dùng `textContent` nhưng đường “tải lịch sử” lại dùng `innerHTML`. Vì vậy cần test end-to-end theo đường lưu → tải lại → hiển thị.
+Unit tests of the render function above do not guarantee **every route** uses it. For instance, the "new comment" path uses `textContent`, while the "load history" path uses `innerHTML`. Thus end-to-end tests are needed along the save → reload → display path.
 
-Ví dụ bằng **Playwright** cho một ứng dụng giả định có endpoint tạo tin nhắn và một vùng `data-message-id` trong UI:
+Example using **Playwright** for a hypothetical application with a message creation endpoint and a `data-message-id` area in the UI:
 
 ~~~javascript
 import { test, expect } from "@playwright/test";
 
 test("stored message renders as text after reload", async ({ page }) => {
-  // Cần fixture đăng nhập và dữ liệu thử nghiệm trong dự án thật.
+  // Requires login fixture and test data in a real project.
   const payload =
     '<img src="missing.png" ' +
     'onerror="window.__domXssProbe = true">';
@@ -1073,7 +1073,7 @@ test("stored message renders as text after reload", async ({ page }) => {
   });
   await page.goto("/conversations/test-room");
 
-  // data-message-id do ứng dụng/fixture xác định, không tin một ID raw.
+  // data-message-id determined by app/fixture; do not trust a raw ID.
   const message = page.locator(
     '[data-message-id="' + saved.id + '"]'
   );
@@ -1087,67 +1087,67 @@ test("stored message renders as text after reload", async ({ page }) => {
 });
 ~~~
 
-Đây là **template kiểm thử**, không phải mã tự chạy trên mọi dự án: cần setup tài khoản test, fixture database, response shape, selectors và chính sách cleanup. Trong code production, không nên xây CSS selector bằng cách nối raw ID chưa được kiểm tra; có thể dùng `CSS.escape` hoặc locator theo API kiểm soát khi ID đến từ nguồn không tin cậy. Điều này là **ranh giới của CSS selector parser**, khác với HTML XSS.
+This is a **test template**, not runnable out-of-the-box on every project: it requires test account setup, database fixtures, response shapes, selectors, and cleanup policies. In production code, do not build CSS selectors by concatenating unvalidated raw IDs; use `CSS.escape` or controlled locator APIs when IDs come from untrusted sources. That is the **CSS selector parser boundary**, distinct from HTML XSS.
 
-### Vì sao assert DOM quan trọng hơn chỉ assert callback không chạy?
+### Why asserting DOM matters more than asserting a callback didn't run?
 
-Một CSP có thể chặn inline `onerror` dù code đã gọi `innerHTML` và tạo `img` element. Nếu test chỉ assert `window.__domXssProbe === false`, bạn có thể kết luận sai rằng đường render an toàn.
+A CSP can block inline `onerror` even if the code called `innerHTML` and created an `img` element. If a test only asserts `window.__domXssProbe === false`, you could falsely conclude the rendering path is safe.
 
-Với **text-only contract**, kiểm tra mạnh hơn là:
+With a **text-only contract**, stronger checks are:
 
-1. Giá trị `textContent` hoặc rendered text bằng đúng chuỗi gốc.
-2. Không có tag `img`, `script`, `svg` hay bất kỳ element do nội dung user tạo trong vùng text.
-3. Không có event handler attributes được tạo từ nội dung.
-4. Không có side effect khi trang hiển thị.
-5. Đường render sau reload, route admin và kết quả tìm kiếm có cùng bất biến nếu sử dụng cùng field.
+1. `textContent` or rendered text matches the original string exactly.
+2. No `img`, `script`, `svg`, or any user-data-created element exists inside the text area.
+3. No event handler attributes are created from content.
+4. No side effects occur when the page renders.
+5. Rendering paths after reload, admin routes, and search results share the same invariant if using the same field.
 
-### Nếu có rich text thật sự
+### If rich text truly exists
 
-Khi contract cho phép HTML đã sanitize, không thể assert “không có descendant elements”. Thay vào đó, assert chỉ có **elements và attributes được phép**, link đúng scheme, không có event handler, không có markup có khả năng thực thi, và DOM không biến đổi nguy hiểm sau các plugin.
+When the contract permits sanitized HTML, you cannot assert "no descendant elements". Instead, assert only **permitted elements and attributes**, valid link schemes, no event handlers, no executable markup, and no dangerous DOM mutations after plugins run.
 
-## 27. Ma trận kiểm thử theo source và sink
+## 27. Source-and-sink testing matrix
 
-| Trường hợp | Dữ liệu hoặc hành vi | Bất biến cần xác nhận |
+| Case | Data or behavior | Invariant to confirm |
 |---|---|---|
-| Plain text | `"Xin chào"` | Hiển thị nguyên văn |
-| Tên có nháy | `"O'Neil"` | Không biến thành HTML/JS syntax |
-| HTML tag nhìn như text | `"<b>hello</b>"` | Không tạo `b` element |
-| Image/event handler | `"<img ... onerror=...>"` | Không tạo `img` node |
-| Script-looking string | `"<script>...</script>"` | Chỉ là text |
-| HTML entities | `"&lt;b&gt;"` | Không tự decode thành markup |
-| Dấu `&`, `<`, `>` | Chuỗi hợp lệ | Bảo toàn dữ liệu |
-| Unicode/emoji | Tên có dấu và emoji | Không lỗi encoding hoặc mất ký tự |
-| Newlines | Nội dung nhiều dòng | Hiển thị qua CSS/DOM text đúng yêu cầu |
-| Rỗng | `""` | Clear text container theo contract |
-| Sai kiểu | Object/array/null ở string field | Schema từ chối hoặc xử lý minh bạch |
-| Input rất dài | Vượt ngưỡng UI/API | Có giới hạn, không treo giao diện |
-| Gán liên tục | Cập nhật status nhiều lần | Không còn HTML node từ dữ liệu cũ |
-| Gán trên parent widget | Container chứa icon/button | Không xóa nhầm cấu trúc UI |
-| createTextNode | Chuỗi chứa HTML syntax | Node type luôn là `TEXT_NODE` |
-| append string | String có markup | Không tự tạo element |
-| append Node object | Node do thư viện ngoài tạo | Chỉ chấp nhận node đã có policy phù hợp |
-| insertAdjacentText | Chuỗi có thẻ HTML | Chỉ thêm text, không parse |
-| innerHTML | Chuỗi từ user | Lộ sink cần sửa hoặc sanitize |
-| script.textContent | Chuỗi source không tin cậy | Không được dùng làm executable script |
-| style.textContent | Chuỗi CSS từ user | Không được tự quyết định CSS source |
-| Input value | Chuỗi có HTML | Hiển thị trong control, không dùng innerHTML |
-| Link label | `textContent = label` | Nhãn an toàn như text |
-| Link destination | URL ngoài chính sách | Bị URL validation từ chối |
-| Attribute name | Client gửi `onclick` | Không thể chọn event handler name |
-| Raw HTML preview | Markdown/rich content | Chính sách sanitizer đúng |
-| Stored message | Dữ liệu lưu từ lần trước | Route đọc lại vẫn dùng safe text sink |
-| Search highlight | Từ khóa có dấu `<` | Chỉ element `mark` do code tạo |
-| Framework template | JSX/Vue interpolation | Không có raw HTML escape bypass |
-| CSS selector from ID | ID chứa dấu quote/dấu `]` | Selector được dựng đúng/escape theo API |
-| Tenant khác | Nội dung của user ngoài quyền | Backend không trả dữ liệu |
-| Admin dashboard | Nội dung user hiện trên màn hình admin | Cùng contract text-only |
-| CSP chặn event | Payload không chạy | Vẫn assert DOM không tạo markup |
+| Plain text | `"Hello"` | Displayed verbatim |
+| Name with quote | `"O'Neil"` | Does not become HTML/JS syntax |
+| HTML-looking tag as text | `"<b>hello</b>"` | Does not create `b` element |
+| Image/event handler | `"<img ... onerror=...>"` | Does not create `img` node |
+| Script-looking string | `"<script>...</script>"` | Remains text only |
+| HTML entities | `"&lt;b&gt;"` | Not auto-decoded into markup |
+| `&`, `<`, `>` characters | Valid string | Data preserved |
+| Unicode/emoji | Accented names and emoji | No encoding corruption or lost characters |
+| Newlines | Multiline content | Displayed properly via CSS/DOM text |
+| Empty | `""` | Clears text container per contract |
+| Wrong type | Object/array/null in string field | Schema rejects or handles transparently |
+| Very long input | Exceeds UI/API threshold | Bounded, does not freeze UI |
+| Consecutive writes | Updating status repeatedly | No leftover HTML nodes from old data |
+| Write on widget parent | Container holding icons/buttons | Does not accidentally erase UI structure |
+| `createTextNode` | String with HTML syntax | Node type is always `TEXT_NODE` |
+| `append` string | String with markup | Does not auto-create elements |
+| `append` Node object | Node built by external library | Accepts only nodes under proper policy |
+| `insertAdjacentText` | String with HTML tags | Inserts text only, no parsing |
+| `innerHTML` | String from user | Exposes sink needing fix or sanitization |
+| `script.textContent` | Untrusted source string | Must not be used as executable script |
+| `style.textContent` | CSS string from user | Must not determine CSS source freely |
+| Input value | String with HTML | Displayed inside control, no `innerHTML` |
+| Link label | `textContent = label` | Label safe as text |
+| Link destination | Out-of-policy URL | Rejected by URL validation |
+| Attribute name | Client sends `onclick` | Cannot choose event handler name |
+| Raw HTML preview | Markdown/rich content | Correct sanitizer policy |
+| Stored message | Data saved previously | Reading route still uses safe text sink |
+| Search highlight | Keyword containing `<` | Only code-created `mark` element |
+| Framework template | JSX/Vue interpolation | No raw HTML escape bypass |
+| CSS selector from ID | ID containing quotes/`]` | Selector built properly/escaped per API |
+| Cross-tenant | Content of unauthorized user | Backend does not return data |
+| Admin dashboard | User content shown on admin screen | Same text-only contract |
+| CSP blocks event | Payload does not run | Still assert DOM created no markup |
 
-Những phép thử nên chạy trên browser và framework version mà sản phẩm hỗ trợ. Một test trong DOM giả lập có thể khác browser thật ở một số parsing behaviors; unit và browser integration tests bổ sung cho nhau.
+Tests should run on the browsers and framework versions supported by the product. A test in a simulated DOM may differ from real browsers in certain parsing behaviors; unit and browser integration tests complement each other.
 
-## 28. Debugging: nhìn đúng DOM, không chỉ nhìn chuỗi HTML
+## 28. Debugging: look at the real DOM, not just HTML strings
 
-Khi nghi ngờ một vùng UI bị DOM injection, trình duyệt Developer Tools có thể giúp phân biệt:
+When suspecting DOM injection in a UI region, browser Developer Tools can help distinguish:
 
 ~~~javascript
 const node = document.getElementById("preview");
@@ -1158,113 +1158,113 @@ console.log(node.childNodes);
 console.log([...node.children].map((x) => x.tagName));
 ~~~
 
-Nếu `textContent` được gán một chuỗi `"<b>hello</b>"`, thì `innerHTML` **khi đọc** có thể hiển thị dạng encoded serialization như:
+If `textContent` was assigned `"<b>hello</b>"`, then **reading `innerHTML`** may show encoded serialization like:
 
 ~~~text
 &lt;b&gt;hello&lt;/b&gt;
 ~~~
 
-Điều này bình thường: **đọc `innerHTML`** biến DOM hiện tại thành HTML serialization; nó không chứng minh ứng dụng đã từng gọi `innerHTML` setter. Ngược lại, thấy một element `b` trong `node.children` nghĩa là có HTML element thật, cần truy nguồn tạo element (có thể do code cố định hoặc do raw HTML).
+This is normal: **reading `innerHTML`** serializes the current DOM into HTML; it does not prove the app ever called the `innerHTML` setter. Conversely, seeing a `b` element in `node.children` means a real HTML element exists, and its creation source must be traced (either fixed code or raw HTML).
 
-### Những câu hỏi điều tra
+### Investigation questions
 
-1. Node con là `Text` hay `Element`? Có attributes hoạt động không?
-2. Giá trị được lấy từ `fetch`, database, `location.hash`, `postMessage` hay thư viện nào?
-3. Có `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, DOMParser hoặc template render raw HTML không?
-4. Framework có escape bypass hay third-party widget dùng HTML string không?
-5. Có code đọc lại `node.textContent` rồi đưa sang script, style, SQL, URL hoặc một parser khác không?
-6. Có DOM mutation do plugin xảy ra **sau** renderer an toàn ban đầu không?
-7. Dữ liệu có nằm trong nhiều routes, portal, iframe hoặc shadow root không?
+1. Are child nodes `Text` or `Element`? Are there active attributes?
+2. Was the value fetched from `fetch`, database, `location.hash`, `postMessage`, or a library?
+3. Is there `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `DOMParser`, or template raw HTML rendering?
+4. Does the framework have an escape bypass or does a third-party widget use HTML strings?
+5. Does code read back `node.textContent` and pass it into script, style, SQL, URL, or another parser?
+6. Does a plugin perform DOM mutation **after** an initially safe renderer?
+7. Does the data appear across multiple routes, portals, iframes, or shadow roots?
 
-Khi debug, tránh dùng payload nguy hiểm trên trang thực chứa tài khoản hoặc dữ liệu nhạy cảm. Sử dụng fixture và nội dung kiểm thử vô hại trong môi trường được phép.
+When debugging, avoid using dangerous payloads on live pages holding real accounts or sensitive data. Use fixtures and harmless test content in authorized environments.
 
-## 29. Hiệu năng, khả năng truy cập và trải nghiệm người dùng
+## 29. Performance, accessibility, and user experience
 
-`textContent` thường là lựa chọn tốt cho văn bản thuần nhưng vẫn phải được sử dụng đúng kiến trúc UI.
+`textContent` is usually a good choice for plain text, yet it still must be used with proper UI architecture.
 
-### Hiệu năng
+### Performance
 
-- **Đừng nối `innerHTML +=` trong vòng lặp** để cập nhật danh sách, vì mỗi lần có thể parse lại nhiều markup.
-- Khi tạo nhiều mục, cân nhắc **`DocumentFragment` và `replaceChildren`** như ở mục 8.
-- Với danh sách rất lớn, dùng pagination/virtualization để giới hạn số DOM nodes; `textContent` không tự giải quyết DOM size.
-- `innerText` phụ thuộc rendered layout, nên việc đọc có thể tốn chi phí hơn `textContent` trong một số tình huống.
-- Đừng cập nhật `textContent` của một root lớn liên tục nếu nó xóa các descendants và bắt buộc tái tạo toàn UI.
+- **Do not concatenate `innerHTML +=` inside loops** to update lists, as each iteration may re-parse lots of markup.
+- When creating many items, consider **`DocumentFragment` and `replaceChildren`** as in section 8.
+- For very large lists, use pagination/virtualization to limit DOM node counts; `textContent` alone does not solve DOM size.
+- `innerText` depends on rendered layout, so reading it can be more expensive than `textContent` in some scenarios.
+- Do not repeatedly update `textContent` on a large root if it wipes descendants and forces rebuilding the entire UI.
 
 ### Accessibility
 
-- Sử dụng các element đúng ngữ nghĩa: `p`, `label`, `li`, `button`, `span`.
-- Khi thông báo thay đổi, cân nhắc vùng `role="status"` hoặc `aria-live` phù hợp, tránh thông báo quá dày.
-- Đừng dùng raw HTML chỉ để tạo xuống dòng; CSS `white-space: pre-wrap` giữ nội dung text và giảm lỗi parser.
-- Nếu gán text cho một button, cần bảo đảm icon/accessible name không bị xóa ngoài ý định.
-- Với link, đặt `textContent` cho nhãn có nghĩa và `href` qua URL policy; đừng dùng nhãn an toàn làm bằng chứng destination an toàn.
+- Use semantic elements: `p`, `label`, `li`, `button`, `span`.
+- For status announcements, consider `role="status"` or `aria-live` appropriately, avoiding overly noisy updates.
+- Do not use raw HTML just to create line breaks; CSS `white-space: pre-wrap` preserves text content and reduces parser bugs.
+- If setting text on a button, ensure icons/accessible names are not unintentionally wiped out.
+- For links, set `textContent` for a meaningful label and `href` through a URL policy; do not use a safe label as proof of a safe destination.
 
-### Tính đúng đắn của dữ liệu
+### Data correctness
 
-Đừng tự HTML-escape trước khi gán text; nếu dữ liệu đến từ một hệ thống cũ đã encode HTML entities, phải có **migration/hợp đồng dữ liệu** rõ ràng. Không sửa bằng cách đổi sang `innerHTML`, bởi cách đó chuyển vấn đề dữ liệu sang vấn đề injection.
+Do not manually HTML-escape before assigning text; if data comes from a legacy system that already encoded HTML entities, establish an explicit **migration/data contract**. Do not fix it by switching to `innerHTML`, as that turns a data problem into an injection problem.
 
-## 30. Checklist code review: textContent an toàn
+## 30. Code review checklist: safe textContent
 
-Hãy dùng checklist này khi review một tính năng có dữ liệu được hiển thị trên web.
+Use this checklist when reviewing a feature where data is displayed on the web.
 
-1. **Đối tượng dữ liệu:** field đang hiển thị là plain text, rich HTML, URL, CSS hay JavaScript? Schema có phân biệt rõ không?
-2. **Nguồn:** có thể đến từ HTTP, query string, database, cache, log, webhook, localStorage, `postMessage` hoặc AI-generated content không?
-3. **DOM sink:** nội dung plain text có đi vào `textContent`, `createTextNode`, `insertAdjacentText` hoặc framework text interpolation không?
-4. **Các HTML sinks:** có `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `DOMParser`, `Range.createContextualFragment` hoặc framework raw HTML APIs không?
-5. **Element đích:** `textContent` được ghi vào `div/span/p/li` hay vô tình ghi vào `script`/`style` hoặc một ngữ cảnh có parser khác?
-6. **Cấu trúc DOM:** tag names và attribute names có được code quyết định thay vì user điều khiển không?
-7. **URL:** các `href`, `src`, `action`, `formaction` có được kiểm scheme/destination theo policy không?
-8. **Attributes:** có event handler attribute, `srcdoc` hoặc `style` lấy từ user không?
-9. **HTML encoding:** có ai HTML-encode từ trước rồi gán textContent, khiến dữ liệu hiển thị sai hoặc bị decode lại về sau không?
-10. **Chuỗi với markup:** test `<b>`, `<img>`, `<script>` có xác nhận không tạo HTML nodes khi contract là text không?
-11. **Framework bypass:** có `dangerouslySetInnerHTML`, `v-html`, `{@html}`, `th:utext` hoặc tương đương không?
-12. **Rich text:** nếu cần HTML, có sanitizer chuyên dụng, tag/attribute/URL allowlist và kiểm bước transform sau sanitize không?
-13. **Stored data:** cùng field có được render trên admin, search, notification, email preview hoặc WebView theo cách khác không?
-14. **Tái sử dụng dữ liệu:** chuỗi đã là text có bị dùng lại làm HTML, SQL, shell, CSS selector, regex hoặc script source không?
-15. **Typing:** API và frontend validate string vs object/array/null, length và enum theo nghiệp vụ chưa?
-16. **Authorization:** backend có kiểm user, tenant, owner và resource scope trước khi trả dữ liệu không?
-17. **DOM updates:** gán textContent có xóa children/state/handlers không mong đợi không? Có element con dành riêng cho nội dung không?
-18. **UI chất lượng:** có xử lý xuống dòng, overflow, accessibility và văn bản quá dài bằng CSS/layout thay vì raw HTML không?
-19. **Defense in depth:** CSP và Trusted Types có được cấu hình phù hợp, không bị bypass bằng policy cho qua raw HTML không?
-20. **Kiểm thử end-to-end:** có assert lưu/đọc/render, text node types, absence of active attributes và behavior trong browser thật không?
+1. **Data subject:** Is the displayed field plain text, rich HTML, URL, CSS, or JavaScript? Does the schema clearly distinguish them?
+2. **Source:** Can it come from HTTP, query string, database, cache, logs, webhook, `localStorage`, `postMessage`, or AI-generated content?
+3. **DOM sink:** Does plain-text content go into `textContent`, `createTextNode`, `insertAdjacentText`, or framework text interpolation?
+4. **HTML sinks:** Are there `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `DOMParser`, `Range.createContextualFragment`, or framework raw HTML APIs?
+5. **Target element:** Is `textContent` written to `div`/`span`/`p`/`li` or accidentally written to `script`/`style` or another parser context?
+6. **DOM structure:** Are tag names and attribute names decided by code rather than user-controlled?
+7. **URLs:** Are `href`, `src`, `action`, `formaction` checked for scheme/destination per policy?
+8. **Attributes:** Are there event handler attributes, `srcdoc`, or `style` taken from user input?
+9. **HTML encoding:** Did anything pre-encode HTML entities before assigning `textContent`, causing corrupted display or later decoding?
+10. **Strings with markup:** Do tests with `<b>`, `<img>`, `<script>` confirm no HTML nodes are created when the contract is text?
+11. **Framework bypass:** Are there `dangerouslySetInnerHTML`, `v-html`, `{@html}`, `th:utext`, or equivalents?
+12. **Rich text:** If HTML is needed, is there a dedicated sanitizer, tag/attribute/URL allowlist, and check for post-sanitization transforms?
+13. **Stored data:** Is the same field rendered on admin, search, notification, email preview, or WebView differently?
+14. **Data reuse:** Is a string already rendered as text later reused as HTML, SQL, shell, CSS selector, regex, or script source?
+15. **Typing:** Do API and frontend validate string vs object/array/null, length, and enums per business rules?
+16. **Authorization:** Does the backend check user, tenant, owner, and resource scope before returning data?
+17. **DOM updates:** Does assigning `textContent` unexpectedly wipe children/state/handlers? Is there a dedicated child element for content?
+18. **UI quality:** Are line breaks, overflow, accessibility, and overly long text handled via CSS/layout rather than raw HTML?
+19. **Defense in depth:** Are CSP and Trusted Types properly configured, without being bypassed by permissive policies allowing raw HTML?
+20. **End-to-end testing:** Are save/read/render paths, text node types, absence of active attributes, and real-browser behaviors asserted?
 
-Một cuộc review tốt phải chỉ ra được **dòng dữ liệu nào đi qua sink nào**, không dừng ở kết luận “đã dùng `textContent` nên toàn bộ tính năng an toàn”.
+A good review must trace **which data flow goes through which sink**, rather than stopping at "used `textContent`, so the whole feature is safe".
 
-## 31. Bài tập tình huống: hệ thống bình luận và thông báo theo thời gian thực
+## 31. Case study exercise: real-time comments and notifications system
 
-Một hệ thống đặt lịch có tính năng:
+A booking system has these features:
 
-- Người dùng gửi bình luận dưới mỗi giao dịch.
-- Một bảng điều khiển hiển thị bình luận mới bằng WebSocket.
-- Trang lịch sử tải bình luận cũ từ database.
-- Trang quản trị tìm kiếm trong bình luận và tô nổi bật từ khóa.
-- Người dùng có thể thêm một liên kết hỗ trợ với nhãn tùy ý.
-- Một trường ghi chú nội bộ có hỗ trợ rich text được chỉ định rõ.
+- Users post comments under each transaction.
+- A dashboard displays new comments via WebSocket.
+- A history page loads old comments from the database.
+- An admin page searches within comments and highlights keywords.
+- Users can add a support link with a custom label.
+- An internal notes field explicitly supports rich text.
 
-API nhận một bình luận:
+The API receives a comment:
 
 ~~~json
 {
   "transactionId": "tx-2048",
   "authorName": "O'Neil <support>",
-  "body": "<b>Không có định dạng HTML</b>",
+  "body": "<b>No HTML formatting</b>",
   "helpLink": "https://help.example.com/article"
 }
 ~~~
 
-### Ràng buộc
+### Constraints
 
-1. `authorName` và `body` là **plain text**, có thể chứa dấu nháy và chuỗi giống markup nhưng phải xuất hiện nguyên văn.
-2. `helpLink` là URL. Nó phải được validate theo scheme/destination mà sản phẩm cho phép; nhãn liên kết là text node.
-3. `transactionId` phải được backend kiểm quyền theo user/tenant/owner; không dùng ID hợp lệ về format làm bằng chứng quyền.
-4. Tin nhắn mới qua WebSocket và lịch sử qua HTTP phải dùng **cùng một component render text**.
-5. Trang quản trị tô nổi bật từ khóa bằng cách tạo `mark` element do code quyết định, không dùng `innerHTML` từ một phép replace chuỗi.
-6. Ghi chú rich text có schema và HTML sanitizer riêng, không biến trường bình luận thuần text thành HTML vì cần một vài thẻ.
-7. Không cho phép dữ liệu người dùng quyết định tên tag, tên attribute hoặc JavaScript/CSS source.
-8. Mọi trang render field phải được kiểm thử bằng ít nhất một chuỗi giống HTML element và một chuỗi có dấu nháy.
+1. `authorName` and `body` are **plain text**, may contain quotes and markup-like strings, and must appear verbatim.
+2. `helpLink` is a URL. It must be validated against schemes/destinations permitted by the product; the link label is a text node.
+3. `transactionId` must be backend-authorized by user/tenant/owner; do not use a syntactically valid ID as proof of permission.
+4. New WebSocket messages and HTTP history must use the **same text-rendering component**.
+5. The admin page highlights keywords by creating code-determined `mark` elements, not using `innerHTML` from string replacement.
+6. Rich text notes have a separate schema and HTML sanitizer; do not turn plain-text comment fields into HTML just for a few tags.
+7. Do not allow user data to determine tag names, attribute names, or JavaScript/CSS source.
+8. Every page rendering the field must be tested with at least one HTML-element-like string and one string containing quotes.
 
-### Bước thực hành
+### Practice steps
 
-**Bước 1 — Viết một renderer duy nhất:**
+**Step 1 — Write a single renderer:**
 
 ~~~javascript
 function makeCommentCard(comment, rawHelpUrl) {
@@ -1287,7 +1287,7 @@ function makeCommentCard(comment, rawHelpUrl) {
   body.textContent = comment.body;
 
   const help = document.createElement("a");
-  help.textContent = "Xem hướng dẫn";
+  help.textContent = "View guide";
   help.href = normalizeApprovedUrl(rawHelpUrl);
 
   card.append(heading, body, help);
@@ -1295,22 +1295,22 @@ function makeCommentCard(comment, rawHelpUrl) {
 }
 ~~~
 
-`normalizeApprovedUrl` ở mục 13 minh họa một URL policy. Trong sản phẩm thật cần thay danh mục host và hình thức validation theo hợp đồng.
+`normalizeApprovedUrl` in section 13 illustrates a URL policy. In a real product, replace the host list and validation logic per contract.
 
-**Bước 2 — Test:** dùng các giá trị `"O'Neil <support>"`, `"<img src=x onerror=...>"` và `"Tôi chỉ muốn tìm <b>bold</b>"`. Assert:
+**Step 2 — Test:** use `"O'Neil <support>"`, `"<img src=x onerror=...>"`, and `"I just want to search <b>bold</b>"`. Assert:
 
-- `heading.textContent` và `body.textContent` đúng chuỗi gốc.
-- `heading.querySelector("*")` và `body.querySelector("*")` đều `null`.
-- `help.href` thuộc scheme/destination cho phép.
-- Một request với `transactionId` ngoài tenant bị từ chối trước khi xuất bình luận.
+- `heading.textContent` and `body.textContent` match the original strings.
+- `heading.querySelector("*")` and `body.querySelector("*")` are both `null`.
+- `help.href` belongs to allowed schemes/destinations.
+- A request with a cross-tenant `transactionId` is rejected before emitting the comment.
 
-**Bước 3 — Tích hợp:** tạo một comment trong môi trường test, đọc lại qua trang lịch sử và bảng realtime. Kiểm tra cả hai đường không có HTML elements được sinh từ nội dung.
+**Step 3 — Integration:** create a comment in a test environment, read it back via the history page and real-time panel. Verify neither path produces HTML elements from content.
 
-**Bước 4 — Mở rộng:** thêm search highlighting và rich note. Viết rõ sự khác nhau giữa **DOM element do ứng dụng chủ động tạo**, **HTML fragment được sanitize**, và **raw HTML do user cung cấp**.
+**Step 4 — Extension:** add search highlighting and rich notes. Document clearly the difference between **DOM elements explicitly created by the app**, **sanitized HTML fragments**, and **user-supplied raw HTML**.
 
-### Câu hỏi mở rộng
+### Extension question
 
-Một developer cho rằng mọi nơi dùng `textContent` đều an toàn, nên đề xuất:
+A developer claims using `textContent` anywhere is safe, and proposes:
 
 ~~~javascript
 const script = document.createElement("script");
@@ -1318,36 +1318,36 @@ script.textContent = ruleFromDatabase;
 document.head.append(script);
 ~~~
 
-Hãy phản biện. Trong thiết kế này, `ruleFromDatabase` là **JavaScript source do script element đánh giá**, bất kể nó có được lưu trong database hay không. Giải pháp không phải HTML-escape `ruleFromDatabase`; cần **không dùng dữ liệu làm code**, hoặc thay bằng một API/DSL hạn chế và policy thực thi phù hợp nếu ứng dụng thực sự cần cơ chế rule engine.
+Critique this. In this design, `ruleFromDatabase` is **JavaScript source evaluated by the script element**, regardless of whether it was stored in the database. The fix is not HTML-escaping `ruleFromDatabase`; you must **not use data as code**, or replace it with a constrained API/DSL and appropriate execution policy if the application truly needs a rule engine.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-check questions
 
-1. `Node.textContent` làm gì khi được gán một chuỗi trên `div` thông thường?
-2. Vì sao `"<img ...>"` đi qua `textContent` không tạo `img` element?
-3. Đọc `element.innerHTML` có đồng nghĩa ứng dụng từng gán `innerHTML` không?
-4. `textContent` khác `innerText` ở những điểm nào liên quan đến DOM và layout?
-5. Có cần HTML-encode `<` trước khi gán vào `textContent` không? Vì sao?
-6. `createTextNode`, `insertAdjacentText` và `append` khi nhận string có gì giống `textContent`?
-7. Vì sao `append` với một Node object do thư viện ngoài tạo cần kiểm nguồn?
-8. Vì sao `innerHTML +=` vừa gây rủi ro injection vừa có thể gây lỗi cập nhật DOM?
-9. `textContent` trên `script` mới được đưa vào document có an toàn cho raw user code không?
-10. `style.textContent` có thể dẫn tới loại rủi ro nào?
-11. Vì sao `textarea.value` phù hợp hơn việc gán `textarea.textContent` cho nội dung người đang chỉnh sửa?
-12. Nếu nhãn link được đặt bằng `textContent`, `href` có cần kiểm soát nữa không?
-13. Có thể gán `setAttribute(rawName, rawValue)` với rawName từ client mà coi là an toàn không?
-14. Khi muốn tô nổi bật từ khóa, có thể dùng `mark.textContent` và các text nodes như thế nào?
-15. Một API trả JSON có tự chống DOM XSS không? Sink nào quyết định?
-16. Vì sao dữ liệu trong database vẫn có thể tạo Stored XSS ở trang admin?
-17. Trong React/Vue, raw HTML escape bypass khác text interpolation thế nào?
-18. Khi chỉ cần xuống dòng, có thể dùng `white-space: pre-wrap` thay `innerHTML` như thế nào?
-19. Với rich HTML, vì sao cần sanitizer chuyên dụng và không tự xóa vài tag bằng regex?
-20. Vì sao CSP chặn một event handler không chứng minh đường render đã an toàn?
-21. Trusted Types giúp giải quyết vấn đề gì và có cần dùng để gán textContent không?
-22. Unit test nào chứng minh không có element được tạo từ chuỗi giống HTML?
-23. Vì sao integration test cần đi từ lưu dữ liệu đến tải lại trang hoặc nhận WebSocket message?
-24. Một ứng dụng gọi `textContent` an toàn ở một trang có thể còn lỗ hổng ở trang khác không?
-25. Sau khi một chuỗi được hiển thị bằng textContent, nếu lại đưa nó vào CSS selector, SQL hay shell thì cần làm gì?
+1. What does `Node.textContent` do when assigned a string on an ordinary `div`?
+2. Why does `"<img ...>"` passing through `textContent` not create an `img` element?
+3. Does reading `element.innerHTML` mean the application ever assigned `innerHTML`?
+4. In what ways does `textContent` differ from `innerText` regarding DOM and layout?
+5. Do you need to HTML-encode `<` before assigning to `textContent`? Why?
+6. How do `createTextNode`, `insertAdjacentText`, and `append` when receiving strings resemble `textContent`?
+7. Why does `append` with a Node object created by an external library require checking its source?
+8. Why does `innerHTML +=` introduce both injection risk and DOM update bugs?
+9. Is `textContent` on a newly document-inserted `script` safe for raw user code?
+10. What kinds of risk can `style.textContent` lead to?
+11. Why is `textarea.value` better suited than assigning `textarea.textContent` for content the user is editing?
+12. If a link label is set using `textContent`, does `href` still need control?
+13. Can assigning `setAttribute(rawName, rawValue)` with client-supplied `rawName` be considered safe?
+14. When wanting to highlight keywords, how can `mark.textContent` and text nodes be used?
+15. Does an API returning JSON automatically prevent DOM XSS? Which sink decides?
+16. Why can data in the database still cause Stored XSS on an admin page?
+17. In React/Vue, how does a raw HTML escape bypass differ from text interpolation?
+18. When only line breaks are needed, how can `white-space: pre-wrap` be used instead of `innerHTML`?
+19. For rich HTML, why is a dedicated sanitizer needed instead of removing a few tags with regex?
+20. Why does CSP blocking an event handler not prove the rendering path is safe?
+21. What problem do Trusted Types solve, and do they need to be used for `textContent` assignments?
+22. Which unit test proves no elements are created from HTML-like strings?
+23. Why should integration tests trace from saving data through reloading the page or receiving WebSocket messages?
+24. Can an application calling `textContent` safely on one page still have a vulnerability on another page?
+25. After a string is displayed via `textContent`, what must be done if it is later passed into a CSS selector, SQL, or shell?
 
-## Kết luận
+## Conclusion
 
-**`textContent` là một trong những DOM APIs quan trọng nhất để hiển thị dữ liệu không tin cậy như văn bản thuần.** Khi gán chuỗi vào `textContent` của một phần tử hiển thị text thông thường, trình duyệt tạo nội dung text thay vì phân tích chuỗi thành HTML; dấu nháy, ký tự `<`, `>` và chuỗi trông như thẻ vẫn được giữ là dữ liệu. Kết hợp `createElement`, `createTextNode`, `append` hoặc `replaceChildren` để tạo giao diện có cấu trúc mà không nối HTML string. Tuy nhiên, `textContent` **không phải sanitizer tổng quát**: ghi vào `script`/`style`, dùng giá trị ở URL/attribute khác, hoặc chuyển dữ liệu sang HTML parser/SQL/shell sau đó đều cần bảo vệ riêng. Với rich HTML, dùng sanitizer có policy được duyệt; với text thuần, **không cần raw HTML**. Hãy kiểm chứng bằng các test assert DOM structure, đường lưu–đọc–render, phân quyền backend và mọi consumer của cùng dữ liệu. Giữ dữ liệu đúng vai trò ở từng sink mới là cách phòng tránh DOM/XSS injection bền vững.
+**`textContent` is one of the most important DOM APIs for displaying untrusted data as plain text.** When assigning a string to `textContent` of an ordinary text-displaying element, the browser creates text content rather than parsing the string as HTML; quotes, `<`, `>`, and tag-like strings remain data. Combine `createElement`, `createTextNode`, `append`, or `replaceChildren` to build structured UIs without concatenating HTML strings. However, `textContent` is **not a universal sanitizer**: writing into `script`/`style`, using values in URLs/other attributes, or passing data to an HTML parser/SQL/shell later all require dedicated protection. For rich HTML, use a sanitizer with an approved policy; for plain text, **no raw HTML is needed**. Verify with tests asserting DOM structure, save–read–render paths, backend authorization, and all consumers of the same data. Keeping data in its proper role at each sink is the sustainable way to prevent DOM/XSS injection.

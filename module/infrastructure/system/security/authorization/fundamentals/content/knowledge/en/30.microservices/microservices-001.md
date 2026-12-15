@@ -1,10 +1,10 @@
-# Service-to-service authorization — Phân quyền giữa các dịch vụ trong kiến trúc microservices
+# Service-to-service authorization — Authorization between services in a microservices architecture
 
-> **Chương:** Microservices  
+> **Chapter:** Microservices  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Trọng tâm:** Khi một dịch vụ gọi dịch vụ khác, server đích phải xác minh **danh tính workload gọi** và quyết định **service nào được làm hành động gì trên tài nguyên nào, của tenant nào, trong bối cảnh nào**. Kết nối nội bộ, mTLS hoặc token hợp lệ **không tự tạo quyền nghiệp vụ**.
+> **Focus:** When one service calls another, the target server must verify the **identity of the calling workload** and decide **which service is allowed to perform what action on which resource, belonging to which tenant, and in what context**. Internal connectivity, mTLS, or a valid token **does not automatically grant business permissions**.
 
-Một nền tảng SaaS có luồng:
+A SaaS platform has the following flow:
 
 ~~~text
 Browser -> API Gateway -> order-service -> invoice-service
@@ -13,7 +13,7 @@ batch-worker -----------------------> invoice-service
 support-service --------------------> invoice-service
 ~~~
 
-Một lời gọi:
+A call:
 
 ~~~http
 POST /internal/tenants/t1/invoices/inv42/approve
@@ -23,29 +23,29 @@ Content-Type: application/json
 {"approvedBy":"u17","tenantId":"t1"}
 ~~~
 
-Nếu `invoice-service` chỉ xác minh rằng request đến từ một service đã kết nối mTLS, service này có thể bị lợi dụng để chọn hóa đơn tenant khác, giả người phê duyệt hoặc thực hiện hành động vượt quyền. `order-service` có thể cần đọc invoice để hiển thị đơn hàng, nhưng **không vì thế được approve, xóa hoặc refund invoice**.
+If `invoice-service` only verifies that the request comes from an mTLS-connected service, that service can be abused to select an invoice of another tenant, spoof the approver, or perform an over-privileged action. `order-service` might need to read an invoice to display an order, but **that does not grant it permission to approve, delete, or refund an invoice**.
 
-**Service-to-service authorization** là việc cấp và thực thi **quyền của workload/service gọi tới API/tài nguyên thuộc service khác**, có thể kèm quyền được ủy quyền bởi end user, tenant/object policies, ABAC workflow, deny rules và audit. Đây là phần mở rộng tự nhiên của mô hình **subject – action – resource – context**, RBAC, ABAC, object-level, tenant isolation và server-side enforcement.
+**Service-to-service authorization** is the granting and enforcement of **permissions for a calling workload/service to access APIs/resources belonging to another service**, potentially including end-user-delegated permissions, tenant/object policies, ABAC workflows, deny rules, and auditing. This is a natural extension of the **subject – action – resource – context** model, RBAC, ABAC, object-level authorization, tenant isolation, and server-side enforcement.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt service authentication, service authorization và user delegation/on-behalf-of.
-- Thiết kế workload identity và service permissions theo least privilege.
-- Hiểu mTLS, service mesh, SPIFFE-style identities, OAuth 2.0 service tokens, audience/scope/expiry.
-- Chặn token substitution, confused deputy, BOLA, BFLA và lateral movement.
-- Áp dụng PEP/PDP/PIP/PAP tại service đích, kiểm actor service, user, tenant, action và resource.
-- Viết ví dụ TypeScript middleware/PDP, guarded SQL, authorization trên gRPC, queue và worker.
-- Thiết kế policy versioning, token rotation/revocation, consistency, audit và ma trận kiểm thử.
+- Distinguish between service authentication, service authorization, and user delegation/on-behalf-of.
+- Design workload identities and service permissions following least privilege.
+- Understand mTLS, service mesh, SPIFFE-style identities, OAuth 2.0 service tokens, audience/scope/expiry.
+- Prevent token substitution, confused deputy, BOLA, BFLA, and lateral movement.
+- Apply PEP/PDP/PIP/PAP at the target service, checking actor service, user, tenant, action, and resource.
+- Write TypeScript middleware/PDP examples, guarded SQL, and authorization across gRPC, queues, and workers.
+- Design policy versioning, token rotation/revocation, consistency, auditing, and test matrices.
 
-## 1. Authentication khác authorization giữa các service
+## 1. Authentication differs from authorization between services
 
-**Service authentication** trả lời: “Request này chứng minh danh tính workload nào?”  
-**Service authorization** trả lời: “Workload đó được làm gì trên API/action/resource này?”  
-**End-user authorization** trả lời: “Nếu lời gọi đại diện người dùng, người dùng có quyền đó trên object cụ thể không?”
+**Service authentication** answers: "Which workload identity does this request prove?"  
+**Service authorization** answers: "What is that workload allowed to do on this API/action/resource?"  
+**End-user authorization** answers: "If the call acts on behalf of a user, does the user have that permission on the specific object?"
 
-Ví dụ:
+Example:
 
 ~~~text
 callerService = service:order-service
@@ -53,40 +53,40 @@ targetService = service:invoice-service
 businessAction = invoice.readSummary
 resource = invoice:inv42
 resourceTenant = t1
-originalUser = user:u17 (nếu có delegated flow)
+originalUser = user:u17 (if a delegated flow is present)
 ~~~
 
-Một certificate mTLS hợp lệ có thể xác định `order-service`. Nó **không chứng minh** `order-service` có quyền `invoice.approve`, và không chứng minh `u17` đã phê duyệt.
+A valid mTLS certificate can identify `order-service`. It **does not prove** that `order-service` has the `invoice.approve` permission, and it does not prove that `u17` approved it.
 
-| Kiểm tra | Loại | Ví dụ |
+| Check | Type | Example |
 |---|---|---|
-| Chứng thư/token hợp lệ? | Authentication | Verify certificate, JWT signature, issuer/audience |
-| Service được gọi function? | Function-level | `order-service` có `invoice.readSummary` |
-| Tenant được phép? | Tenant-level | Grant cho `t1` |
-| Object được phép? | Object-level | `inv42` thuộc đúng tenant/order |
-| User gốc có quyền? | Delegated authorization | `u17` có quyền xem `inv42` |
-| State/business policy hợp lệ? | ABAC/SoD | Invoice ở state thích hợp, approval độc lập |
-| Field nào được xuất? | Field-level | Amount được đọc, không lộ payment secret |
-| Quyền còn hiệu lực lúc ghi? | Enforcement | Conditional update/transaction |
+| Valid certificate/token? | Authentication | Verify certificate, JWT signature, issuer/audience |
+| Service allowed to call function? | Function-level | `order-service` has `invoice.readSummary` |
+| Tenant allowed? | Tenant-level | Grant for `t1` |
+| Object allowed? | Object-level | `inv42` belongs to the right tenant/order |
+| Original user has permission? | Delegated authorization | `u17` is allowed to view `inv42` |
+| State/business policy valid? | ABAC/SoD | Invoice is in the appropriate state, independent approval |
+| Which fields are exposed? | Field-level | Amount is readable, payment secret is not leaked |
+| Permission still valid at write time? | Enforcement | Conditional update/transaction |
 
-**Authenticated ≠ authorized.** Không bỏ object-level checks vì service gọi là “nội bộ”.
+**Authenticated ≠ authorized.** Do not skip object-level checks just because the calling service is "internal".
 
-## 2. Phân biệt actor, workload và resource
+## 2. Distinguishing actor, workload, and resource
 
-Trong microservices, “ai đang gọi” đôi khi có nhiều lớp:
+In microservices, "who is calling" can sometimes have multiple layers:
 
-| Thành phần | Ý nghĩa | Nguồn tin cậy |
+| Component | Meaning | Trusted Source |
 |---|---|---|
-| `callerService` | Workload trực tiếp gọi API đích | Validated mTLS/token |
-| `targetService` | Workload/API nhận request | Service routing/audience |
-| `originalUser` | End user khởi phát yêu cầu nếu có | Validated user/delegation context |
-| `effectiveSubject` | Subject dùng trong policy nghiệp vụ | PDP-defined |
-| `tenantId` | Tenant của object và access scope | Trusted DB/PIP, membership |
-| `resourceId` | Resource bị yêu cầu | Request ID + DB resolution |
-| `delegationGrant` | Được phép thay mặt user trong action nào | Trusted issuer/authorization service |
-| `purpose` | Lý do nghiệp vụ/job | Verified workflow/ticket |
+| `callerService` | Workload directly calling the target API | Validated mTLS/token |
+| `targetService` | Workload/API receiving the request | Service routing/audience |
+| `originalUser` | End user initiating the request if present | Validated user/delegation context |
+| `effectiveSubject` | Subject used in business policy | PDP-defined |
+| `tenantId` | Tenant of the object and access scope | Trusted DB/PIP, membership |
+| `resourceId` | Requested resource | Request ID + DB resolution |
+| `delegationGrant` | Actions allowed on behalf of the user | Trusted issuer/authorization service |
+| `purpose` | Business/job reason | Verified workflow/ticket |
 
-### Hai kiểu operation
+### Two types of operations
 
 Machine-owned:
 
@@ -105,67 +105,67 @@ originalUser = u17
 requestedAction = invoice.readSummary
 ~~~
 
-Trong flow sau, đích thường phải kiểm **cả service caller và original user**. Không biến original user thành service và không dùng một Boolean `isInternal=true` để bỏ quyền của user.
+In the latter flow, the target usually must check **both the caller service and the original user**. Do not turn the original user into the service, and do not use a boolean `isInternal=true` to bypass user permissions.
 
-## 3. Threat model: vì sao mạng nội bộ chưa đủ an toàn?
+## 3. Threat model: why is an internal network not secure enough?
 
-Những giả định nguy hiểm:
+Dangerous assumptions:
 
-- “Chạy cùng Kubernetes namespace/VPC thì mọi service có quyền.”
-- “mTLS thành công nên approve invoice được.”
-- “API gateway đã xác thực user nên downstream không cần authz.”
-- “`X-Service-Name` trong header là identity đáng tin.”
-- “Workload có `invoice.read` thì cũng có quyền `invoice.refund`.”
-- “Worker không có user nên có thể ghi mọi tenant.”
-- “JWT cùng issuer thì service đích nào cũng nhận được.”
-- “Nếu PDP timeout nên allow để tránh downtime.”
+- "Running in the same Kubernetes namespace/VPC means every service has permission."
+- "mTLS succeeded, so approving an invoice is allowed."
+- "The API gateway already authenticated the user, so downstream doesn't need authz."
+- "`X-Service-Name` in the header is a trusted identity."
+- "A workload with `invoice.read` also has `invoice.refund` permission."
+- "A worker has no user, so it can write to every tenant."
+- "A JWT with the same issuer can be accepted by any target service."
+- "If the PDP times out, we should allow to avoid downtime."
 
-Rủi ro thực tế:
+Real risks:
 
-1. **Lateral movement:** Một service ít quyền bị chiếm và gọi API service đặc quyền cao.
-2. **Confused deputy:** Service có đặc quyền bị dùng để làm thay actor không đủ quyền.
-3. **Cross-tenant BOLA:** Caller chọn object ID thuộc tenant khác.
-4. **BFLA:** Caller gọi nhầm action quản trị vượt scope.
-5. **Token substitution:** Token có audience khác hoặc token loại khác bị nhận.
-6. **Header spoofing:** Caller gửi `X-User-Id`/`X-Tenant-Id` giả.
-7. **Stale grants:** Role/service grant đã thu hồi nhưng cache vẫn ALLOW.
-8. **Overprivileged service principal:** Mọi workload dùng chung root secret.
-9. **Data-layer bypass:** Raw SQL/worker ghi DB không qua guard.
-10. **Audit mất actor:** Log chỉ ghi target service hoặc target user.
+1. **Lateral movement:** A low-privilege service is compromised and calls high-privilege service APIs.
+2. **Confused deputy:** A privileged service is used to act on behalf of an under-privileged actor.
+3. **Cross-tenant BOLA:** The caller selects an object ID belonging to another tenant.
+4. **BFLA:** The caller invokes an administrative action beyond its scope.
+5. **Token substitution:** A token with a different audience or a different token type is accepted.
+6. **Header spoofing:** The caller sends forged `X-User-Id`/`X-Tenant-Id`.
+7. **Stale grants:** A role/service grant has been revoked, but the cache still returns ALLOW.
+8. **Overprivileged service principal:** All workloads share a common root secret.
+9. **Data-layer bypass:** Raw SQL/workers write to the DB without going through guards.
+10. **Lost actor in audit:** Logs only record the target service or target user.
 
-**Thiết kế với giả định một workload nội bộ có thể bị xâm nhập** và chỉ được quyền tối thiểu.
+**Design under the assumption that an internal workload can be compromised** and is granted only least privilege.
 
-## 4. Kiến trúc zero trust và trách nhiệm các lớp
+## 4. Zero trust architecture and layer responsibilities
 
 ~~~mermaid
 flowchart TD
-    A[User hoặc Scheduler] --> B[Caller service]
-    B --> C[Workload identity và token mTLS]
-    C --> D[Target PEP verify caller token]
+    A[User or Scheduler] --> B[Caller service]
+    B --> C[Workload identity and mTLS token]
+    C --> D[Target PEP verifies caller token]
     D --> E[PIP roles membership resource tenant]
-    F[PAP policies grants deny rules versions] --> G[PDP evaluate action object context]
+    F[PAP policies grants deny rules versions] --> G[PDP evaluates action object context]
     E --> G
     G --> H{PERMIT?}
     H -- No --> I[DENY audit]
     H -- Yes --> J[Handler repository guards]
     J --> K[DB transaction output projection]
-    K --> L[Audit decision và outcome]
+    K --> L[Audit decision and outcome]
 ~~~
 
-Vai trò:
+Roles:
 
-- **PEP:** Chặn tại service đích trước side effects; gateway/mesh có thể bổ sung rào chắn.
-- **PDP:** Trả PERMIT/DENY/obligations với caller, action, resource và context.
-- **PIP:** Cung cấp caller identity, grants, user memberships, tenant/resource/ACL/state.
-- **PAP:** Quản lý permissions, role assignments, policy versions và thu hồi.
-- **Repository/DB:** Enforce đúng hàng/trường và điều kiện mutation.
-- **Audit:** Ghi đủ service actor, delegated user nếu có, action/resource, decision và outcome.
+- **PEP:** Intercepts at the target service before side effects; gateway/mesh can add extra barriers.
+- **PDP:** Returns PERMIT/DENY/obligations given caller, action, resource, and context.
+- **PIP:** Provides caller identity, grants, user memberships, tenant/resource/ACL/state.
+- **PAP:** Manages permissions, role assignments, policy versions, and revocation.
+- **Repository/DB:** Enforces the right rows/fields and mutation conditions.
+- **Audit:** Records full service actor, delegated user if present, action/resource, decision, and outcome.
 
-**Zero trust** nghĩa là không kế thừa đặc quyền chỉ vì mạng/namespace/cluster đã được kết nối. Mỗi ranh giới phải xác minh theo bằng chứng thẩm quyền phù hợp.
+**Zero trust** means no privileges are inherited solely because the network/namespace/cluster is connected. Every boundary must verify according to appropriate authority evidence.
 
-## 5. Ma trận quyền giữa các service
+## 5. Inter-service permission matrix
 
-Giả sử có:
+Suppose we have:
 
 ~~~text
 order-service
@@ -176,20 +176,20 @@ retention-worker
 admin-service
 ~~~
 
-| Caller → Target | Business action | Policy mặc định |
+| Caller → Target | Business action | Default policy |
 |---|---|---|
-| order → invoice | `invoice.readSummary` | Có thể PERMIT đúng tenant/order |
+| order → invoice | `invoice.readSummary` | May PERMIT for the right tenant/order |
 | order → invoice | `invoice.approve` | DENY |
-| payment → invoice | `invoice.markPaidFromVerifiedSettlement` | Chỉ khi settlement evidence hợp lệ |
-| notification → invoice | `invoice.readRecipientMetadata` | PERMIT hẹp, lọc field |
+| payment → invoice | `invoice.markPaidFromVerifiedSettlement` | Only when settlement evidence is valid |
+| notification → invoice | `invoice.readRecipientMetadata` | Narrow PERMIT, field-filtered |
 | notification → invoice | `invoice.updateAmount` | DENY |
-| retention-worker → document | `document.expireByRetentionPolicy` | Theo tenant/job scope |
-| admin → invoice | `invoice.refund` | Không tự PERMIT vì tên “admin” |
-| Unknown workload → bất kỳ target | Bất kỳ action | DENY |
+| retention-worker → document | `document.expireByRetentionPolicy` | By tenant/job scope |
+| admin → invoice | `invoice.refund` | Do not auto-PERMIT just because the name is "admin" |
+| Unknown workload → any target | Any action | DENY |
 
-**Tên endpoint hoặc tên service không tự ban quyền.** Một `POST /internal/invoices/markPaid` phải map tới business action chính xác.
+**An endpoint name or service name does not automatically grant permission.** A `POST /internal/invoices/markPaid` must map to the exact business action.
 
-Một permission catalog:
+A permission catalog:
 
 ~~~text
 invoice.readSummary
@@ -202,19 +202,19 @@ invoice.refund
 serviceGrant.manage
 ~~~
 
-Service chỉ cần `invoice.readSummary` không nên được cấp wildcard `invoice.*`. Quyền đọc không tự cấp quyền ghi, approve, refund hoặc cấp quyền mới.
+A service that only needs `invoice.readSummary` should not be granted a wildcard `invoice.*`. Read permission does not automatically grant write, approve, refund, or permission-granting rights.
 
-## 6. Workload identity: xác định đúng service đang gọi
+## 6. Workload identity: identifying the calling service accurately
 
-Một **workload identity** được cấp cho tiến trình/service chứ không phải người dùng. Có thể được thể hiện bằng:
+A **workload identity** is issued to a process/service rather than a human user. It can be represented by:
 
-- **mTLS client certificate** liên kết workload và CA đáng tin.
-- **SPIFFE-style ID** như `spiffe://prod.example/ns/orders/sa/order-service` trong hệ thống áp dụng SPIFFE/SPIRE hoặc tương tự.
-- **OAuth 2.0 client credentials** cấp access token cho service principal.
-- **Cloud managed/workload identity** gắn service account runtime với identity provider.
-- **Short-lived service credential/capability** có audience, scope, expiration và issuer.
+- **mTLS client certificate** binding the workload to a trusted CA.
+- **SPIFFE-style ID** such as `spiffe://prod.example/ns/orders/sa/order-service` in systems adopting SPIFFE/SPIRE or similar.
+- **OAuth 2.0 client credentials** issuing an access token to a service principal.
+- **Cloud managed/workload identity** binding a runtime service account to an identity provider.
+- **Short-lived service credential/capability** with audience, scope, expiration, and issuer.
 
-Phân biệt:
+Distinguish:
 
 ~~~text
 prod/order-service
@@ -223,9 +223,9 @@ prod/payment-service
 prod/notification-service
 ~~~
 
-Không nên dùng một danh tính chung `service=backend` cho mọi workload. Môi trường staging không được tự gọi các tài nguyên production chỉ vì service có cùng tên.
+Do not use a shared generic identity `service=backend` for all workloads. A staging environment must not be able to call production resources just because the service has the same name.
 
-### Service identity khác service permission
+### Service identity differs from service permission
 
 ~~~text
 Authenticated identity:
@@ -237,43 +237,43 @@ Authorization policy:
   MAY read only invoices authorized for requested tenant/order
 ~~~
 
-Certificate xác minh peer identity; nó không biết invoice thuộc tenant nào, ai tạo hóa đơn hay có rule SoD đang áp dụng.
+The certificate verifies peer identity; it does not know which tenant an invoice belongs to, who created the invoice, or whether an SoD rule applies.
 
-## 7. mTLS: bảo vệ transport, không thay quyền nghiệp vụ
+## 7. mTLS: protects transport, does not replace business permissions
 
-**Mutual TLS** cho phép client và server xác minh chứng chỉ của nhau theo trust configuration. Khi cấu hình đúng, nó cung cấp transport encryption và authentication cho peer workload.
+**Mutual TLS** allows the client and server to verify each other's certificates against a trust configuration. When configured properly, it provides transport encryption and peer workload authentication.
 
-Các yêu cầu chính:
+Key requirements:
 
-1. Verify certificate chain, issuer/CA, expiry và expected peer identity.
-2. Gắn certificate identity với workload thực, không chỉ namespace hoặc IP.
-3. Tách trust domains/prod–staging hoặc quản lý federation chặt.
-4. Cấp certificate ngắn hạn, tự rotate; không dùng private key chung cho nhiều service.
-5. Không cấp wildcard workload identity trừ khi thật sự được thiết kế có scope chặt.
-6. Nếu TLS terminate tại sidecar/ingress, phải xác định **đường nào được phép gọi app trực tiếp**.
-7. Identity headers do proxy thêm phải được proxy **xóa/ghi đè** từ client; không tin giá trị tự khai.
-8. Kiểm chính sách sau rotation, revoke và reconnect; long-lived connections có thể tiếp tục dùng bối cảnh đã xác thực cũ theo lifecycle.
-9. Kết hợp network policy/service mesh với PEP ở service.
+1. Verify certificate chain, issuer/CA, expiry, and expected peer identity.
+2. Bind certificate identity to the actual workload, not just namespace or IP.
+3. Separate trust domains/prod–staging or manage federation strictly.
+4. Issue short-lived certificates with automatic rotation; do not share a private key across multiple services.
+5. Do not issue wildcard workload identities unless truly designed with a tight scope.
+6. If TLS terminates at a sidecar/ingress, define **which paths are allowed to call the app directly**.
+7. Proxy-added identity headers must be **stripped/overwritten** by the proxy from client requests; do not trust self-declared values.
+8. Re-check policies after rotation, revocation, and reconnection; long-lived connections may continue using previously authenticated context according to their lifecycle.
+9. Combine network policy/service mesh with a PEP in the service.
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~ts
-// SAI: attacker/client có thể tự gửi header.
+// WRONG: attacker/client can send this header themselves.
 const caller = request.headers["x-service-name"];
 if (caller === "payment-service") {
   await invoice.markPaid();
 }
 ~~~
 
-Ngay cả khi mTLS thành công, server đích vẫn phải kiểm **caller có permission `invoice.markPaidFromVerifiedSettlement`**, invoice đúng tenant và settlement evidence hợp lệ.
+Even when mTLS succeeds, the target server must still verify **whether the caller has the `invoice.markPaidFromVerifiedSettlement` permission**, that the invoice belongs to the right tenant, and that the settlement evidence is valid.
 
-### Service mesh là lớp phòng vệ bổ sung
+### Service mesh is an additional defense layer
 
-Mesh có thể kiểm peer identity, allowed methods/routes hoặc một số claims. Nhưng mesh thường thiếu dữ kiện business như `invoice.ownerId`, `document.classification`, `amount`, `SoD` hoặc `expectedVersion`. Do đó **service handler và repository** vẫn phải enforce object/action/field-level policy.
+A mesh can check peer identity, allowed methods/routes, or certain claims. However, a mesh usually lacks business facts such as `invoice.ownerId`, `document.classification`, `amount`, `SoD`, or `expectedVersion`. Therefore, **the service handler and repository** must still enforce object/action/field-level policies.
 
-## 8. OAuth service tokens: issuer, audience, scope và thời hạn
+## 8. OAuth service tokens: issuer, audience, scope, and lifetime
 
-Một service access token có thể chứa payload JWT **minh họa, chưa có chữ ký**:
+A service access token may contain an **illustrative, unsigned** JWT payload:
 
 ~~~json
 {
@@ -289,21 +289,21 @@ Một service access token có thể chứa payload JWT **minh họa, chưa có 
 }
 ~~~
 
-Điều kiện cần:
+Required conditions:
 
-- `iss` nằm trong trusted issuers, token signature/alg được library chuẩn verify.
-- `aud` chứa **đúng target API**, không chỉ cùng tổ chức.
-- `sub`/`client_id` được hiểu theo hợp đồng issuer và ràng buộc service principal.
-- `scope` là quyền tối đa mà issuer cấp cho token; target phải map tới action chính xác.
-- `tenant_scope` là custom claim và **chỉ đáng tin khi do issuer được phép cấp**; tenant thực còn phải kiểm với resource.
-- `iat`, `nbf`, `exp` tuân validation thời gian và clock skew được cấu hình hợp lý.
-- `jti` có thể dùng cho audit/denylist/replay policy, không tự chứng minh permission.
-- Không nhận token từ query string hay log raw token.
-- TTL ngắn, refresh/rotation được bảo vệ; short TTL không thay revoke design.
+- `iss` is in the trusted issuers list, and the token signature/alg is verified by a standard library.
+- `aud` contains **the exact target API**, not just the same organization.
+- `sub`/`client_id` is interpreted according to the issuer contract and bound to the service principal.
+- `scope` is the maximum permission granted by the issuer to the token; the target must map it to the exact action.
+- `tenant_scope` is a custom claim and **is only trusted when issued by an authorized issuer**; the actual tenant must still be checked against the resource.
+- `iat`, `nbf`, `exp` follow time validation with reasonably configured clock skew.
+- `jti` can be used for audit/denylist/replay policy, not to prove permission by itself.
+- Do not accept tokens from query strings or log raw tokens.
+- Short TTL, with protected refresh/rotation; a short TTL does not replace revocation design.
 
-Một token `invoice.readSummary` **không cho service đọc tất cả invoices** vì mỗi invoice còn chịu tenant, user delegation, object ACL và data classification.
+A token with `invoice.readSummary` **does not allow the service to read all invoices** because each invoice is still governed by tenant, user delegation, object ACL, and data classification.
 
-### Chống token substitution
+### Preventing token substitution
 
 ~~~text
 Token A:
@@ -314,13 +314,13 @@ Request:
   POST invoice-api/invoices/inv42/approve
 ~~~
 
-Dù JWT có signature hợp lệ từ issuer chung, `invoice-service` phải từ chối vì **audience không hợp lệ**, scope không phù hợp và action trái policy.
+Even if the JWT has a valid signature from a shared issuer, `invoice-service` must reject it because **the audience is invalid**, the scope does not match, and the action violates policy.
 
-Nếu một token được phát cho nhiều audience, phải có lý do bảo mật/kiến trúc rõ, không mặc định chia sẻ toàn bộ access token giữa các service.
+If a token is issued for multiple audiences, there must be a clear security/architectural reason, rather than sharing the entire access token across services by default.
 
-## 9. Client credentials khác quyền đại diện người dùng
+## 9. Client credentials differ from user-delegated permissions
 
-**Client credentials** là flow máy gọi máy, dùng danh tính service:
+**Client credentials** is a machine-to-machine flow using a service identity:
 
 ~~~text
 subject = service:retention-worker
@@ -329,9 +329,9 @@ resource = document:doc42
 context = approvedJobId, tenant t1, retention policy version
 ~~~
 
-Nó **không tạo ra bằng chứng user u17 đã đồng ý hoặc hoàn thành MFA**.
+It **does not produce evidence that user u17 consented or completed MFA**.
 
-**Delegated/on-behalf-of request** có end user khởi phát:
+A **delegated/on-behalf-of request** has an initiating end user:
 
 ~~~text
 u17 -> order-service -> invoice-service
@@ -341,7 +341,7 @@ resource = inv42@t1
 action = invoice.readSummary
 ~~~
 
-Đích cần kiểm tối thiểu:
+At minimum, the target needs to check:
 
 ~~~text
 serviceAllowed(order-service, invoice.readSummary)
@@ -351,11 +351,11 @@ AND resourceTenant(inv42) = t1
 AND noExplicitDeny
 ~~~
 
-Không nên chuyển tiếp một raw user bearer token cho mọi downstream không quan tâm audience và scope. Có thể dùng **token exchange/on-behalf-of** do authorization server thực hiện, tạo token riêng cho target, hoặc cơ chế delegation khác có provenance và ranh giới rõ.
+Do not blindly forward a raw user bearer token to every downstream service regardless of audience and scope. Use **token exchange/on-behalf-of** performed by an authorization server to create a token specific to the target, or another delegation mechanism with clear provenance and boundaries.
 
-## 10. Token exchange và provenance của actor chain
+## 10. Token exchange and actor-chain provenance
 
-Một token đại diện người dùng có thể chứa claims **minh họa**:
+A token representing a user may contain **illustrative** claims:
 
 ~~~json
 {
@@ -369,9 +369,9 @@ Một token đại diện người dùng có thể chứa claims **minh họa**:
 }
 ~~~
 
-Trong các thiết kế sử dụng actor-chain claims, `sub` biểu diễn user đại diện và `act` biểu diễn actor đang hành động. **Không phải mọi token exchange protocol/issuer đều phát claims theo cấu trúc này**, nên receiver phải dùng **hợp đồng issuer đã định**, không tự suy `act` luôn tồn tại.
+In designs using actor-chain claims, `sub` represents the user being represented and `act` represents the acting actor. **Not every token exchange protocol/issuer emits claims in this structure**, so the receiver must use **the defined issuer contract**, rather than assuming `act` always exists.
 
-Một flow khái quát:
+A conceptual flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -388,43 +388,43 @@ sequenceDiagram
     I-->>O: Only authorized invoice summary
 ~~~
 
-**Không được cho service tự đặt `act=user:u17` hoặc `userId=u17` trong JSON rồi tin là ủy quyền.** Provenance phải được xác minh từ identity provider/authorization server, signed capability hoặc nguồn tin cậy tương đương. Nếu dùng mTLS và token, cần định nghĩa rõ có ràng buộc token với workload hay không và xử lý khi claims mâu thuẫn với peer certificate.
+**A service must not be allowed to self-assert `act=user:u17` or `userId=u17` in JSON and have it trusted as delegation.** Provenance must be verified from an identity provider/authorization server, a signed capability, or an equivalent trusted source. If both mTLS and tokens are used, clearly define whether the token is bound to the workload and how to handle conflicts between claims and the peer certificate.
 
-### Token forwarding cần giới hạn rõ
+### Token forwarding needs clear boundaries
 
-Nếu một API gateway nhận user token `aud=gateway` rồi forward nguyên token sang `invoice-service`, backend invoice không được chấp nhận token sai audience chỉ vì qua gateway. Phải dùng token phù hợp target hoặc kiến trúc mà receiver xác minh trust/authentication context một cách có cơ sở.
+If an API gateway receives a user token with `aud=gateway` and forwards the raw token unchanged to `invoice-service`, the invoice backend must not accept a wrong-audience token just because it came through the gateway. Use a target-appropriate token or an architecture where the receiver verifies trust/authentication context on a sound basis.
 
-## 11. Confused deputy: service bị lợi dụng làm thay việc cấm
+## 11. Confused deputy: a service tricked into performing forbidden work
 
-Tình huống:
+Scenario:
 
 ~~~text
-u17 được xem order ord42 của tenant t1.
-order-service có service token đọc invoice trong nhiều tenants.
-u17 gửi invoiceId=inv44 thuộc tenant t2 trong query.
-order-service dùng service credential đọc inv44 rồi trả cho u17.
+u17 is allowed to view order ord42 of tenant t1.
+order-service has a service token to read invoices across multiple tenants.
+u17 sends invoiceId=inv44 belonging to tenant t2 in the query.
+order-service uses its service credential to read inv44 and returns it to u17.
 ~~~
 
-Nếu `invoice-service` chỉ kiểm service token mà bỏ user/tenant/object context, `order-service` trở thành **confused deputy**.
+If `invoice-service` only checks the service token and skips user/tenant/object context, `order-service` becomes a **confused deputy**.
 
-Phòng vệ kết hợp:
+Combined defenses:
 
-1. `order-service` kiểm user có được gọi nghiệp vụ này không.
-2. `invoice-service` verify caller service identity, target audience và service permission.
-3. Delegated context/user authority phải được xác minh (không tin user ID raw).
-4. Invoice tenant/order linkage và user permission phải được kiểm từ DB/PIP.
-5. Data layer query có `tenant_id`, `invoice_id`, order link/ACL guards.
-6. Trả chỉ fields `invoice.readSummary`, không trả full invoice entity.
-7. Audit cả user u17, caller order-service, invoice và outcome.
-8. Không cho request “internal” bypass bởi caller là order-service.
+1. `order-service` checks whether the user is allowed to invoke this business operation.
+2. `invoice-service` verifies the caller service identity, target audience, and service permission.
+3. Delegated context/user authority must be verified (do not trust a raw user ID).
+4. Invoice tenant/order linkage and user permissions must be checked from DB/PIP.
+5. Data-layer queries include `tenant_id`, `invoice_id`, and order link/ACL guards.
+6. Return only `invoice.readSummary` fields, not the full invoice entity.
+7. Audit user u17, caller order-service, invoice, and outcome.
+8. Do not allow "internal" requests to bypass checks just because the caller is order-service.
 
-### Không dùng `isAdminService` làm shortcut
+### Do not use `isAdminService` as a shortcut
 
-Một service `admin-service` vẫn phải có permission cụ thể cho `invoice.cancel` hoặc `user.roleGrant`, approval/SoD nếu cần. Nếu có break-glass, phải là **policy khẩn cấp riêng**, scope/time/actor/audit rõ, không là header `skipAuthorization=true`.
+An `admin-service` still needs specific permissions for `invoice.cancel` or `user.roleGrant`, plus approval/SoD if required. If break-glass exists, it must be a **separate emergency policy**, with clear scope/time/actor/audit, never a `skipAuthorization=true` header.
 
-## 12. Quyền hiệu lực: giao của nhiều điều kiện
+## 12. Effective permission: intersection of multiple conditions
 
-Một công thức cho delegated flow:
+A formula for a delegated flow:
 
 ~~~text
 PERMIT =
@@ -438,7 +438,7 @@ PERMIT =
   AND NoExplicitDeny
 ~~~
 
-Đối với machine-owned flow:
+For a machine-owned flow:
 
 ~~~text
 PERMIT =
@@ -450,29 +450,29 @@ PERMIT =
   AND NoExplicitDeny
 ~~~
 
-**Không cố tạo `userId=system` rồi tự động cho toàn quyền.** Machine-owned jobs cần service principal, action và scope hợp lệ, không phải user giả.
+**Do not try to fabricate `userId=system` and automatically grant full permissions.** Machine-owned jobs need a valid service principal, action, and scope, not a fake user.
 
-Ví dụ:
+Example:
 
 ~~~text
 order-service: invoice.readSummary=t1
 user u17: invoice.readSummary(inv42@t1)=true
-=> có thể PERMIT nếu context/field policy đạt.
+=> may PERMIT if context/field policy is satisfied.
 
 order-service: invoice.approve=false
 user u17: invoice.approve(inv42@t1)=true
-=> DENY vì service không có action grant.
+=> DENY because the service lacks the action grant.
 
 order-service: invoice.readSummary=t1
 user u17: invoice.readSummary(inv44@t2)=false
-=> DENY dù service có khả năng kỹ thuật truy vấn DB.
+=> DENY even though the service technically has DB query capability.
 ~~~
 
-**Không dùng union giữa quyền service và quyền user** để tăng quyền. Với một số workflow hỗ trợ riêng, có thể có explicit support action và approval riêng; không giả đó là user thường có quyền rộng hơn.
+**Do not take the union of service permissions and user permissions** to elevate privileges. For certain dedicated support workflows, there may be explicit support actions and separate approvals; do not pretend a regular user has broader permissions.
 
-## 13. Nguồn dữ kiện tin cậy và tenant isolation
+## 13. Trusted fact sources and tenant isolation
 
-Một request có thể chứa:
+A request might contain:
 
 ~~~http
 GET /tenants/t1/invoices/inv42
@@ -481,54 +481,54 @@ X-Tenant-Id: t2
 X-Service-Name: payment-service
 ~~~
 
-Header này có thể bị giả. Server đích nên:
+These headers can be forged. The target server should:
 
-- Lấy `callerService` từ verified mTLS identity hoặc service access token.
-- Lấy user gốc từ verified delegated token/capability, không tự dùng `X-User-Id` không bảo vệ.
-- Kiểm `tenantId` từ server-side context/verified claims rồi đối chiếu resource tenant trong DB.
-- Resolve invoice thật theo `(tenant_id, invoice_id)`, không lấy tenant từ path làm bằng chứng quyền.
-- Với actor có membership nhiều tenant, không tự áp role t1 cho resource t2.
-- Không để service broker/job chuyển tenant tùy ý bằng một field không có provenance.
-- Gắn action/policy-version/object scope vào decision và query.
-- Không cấp wildcard tenant cho service thông thường chỉ vì muốn dễ xử lý batch.
+- Obtain `callerService` from a verified mTLS identity or service access token.
+- Obtain the original user from a verified delegated token/capability, rather than relying on an unprotected `X-User-Id`.
+- Check `tenantId` from server-side context/verified claims and cross-check it against the resource tenant in the DB.
+- Resolve the actual invoice by `(tenant_id, invoice_id)`, without treating the tenant in the path as proof of permission.
+- For actors with memberships in multiple tenants, do not automatically apply a t1 role to a t2 resource.
+- Do not let a service broker/job arbitrarily switch tenants via a field lacking provenance.
+- Bind action/policy-version/object scope to the decision and query.
+- Do not grant wildcard tenant access to an ordinary service just to make batch processing easier.
 
-Một query chỉ theo `id` dễ dẫn đến **BOLA**:
+A query filtering only by `id` easily leads to **BOLA**:
 
 ~~~sql
--- SAI: tìm invoice theo ID không có tenant/permission.
+-- WRONG: looking up an invoice by ID without tenant/permission checks.
 SELECT * FROM invoices WHERE id = $1;
 ~~~
 
-Tối thiểu cần tenant/object scope và các permission guards bổ sung. `tenant_id` một mình cũng chưa đủ khi user chỉ có quyền trên một phần invoices trong tenant.
+At minimum, tenant/object scope and additional permission guards are required. `tenant_id` alone is also insufficient when a user only has access to a subset of invoices within a tenant.
 
-## 14. Trình tự quyết định tại service đích
+## 14. Decision sequence at the target service
 
 ~~~text
-1. Verify peer workload hoặc service credential.
+1. Verify peer workload or service credential.
 2. Verify token signature/issuer/audience/type/expiry.
-3. Map endpoint sang business action cụ thể.
-4. Kiểm service caller được action đó ở target.
-5. Nếu delegated: verify nguồn user/actor chain và quyền user.
-6. Resolve resource/tenant/owner/ACL/state từ DB/PIP.
-7. Check ABAC, SoD, explicit deny và version.
-8. Nếu thiếu điều kiện -> DENY, không side effect.
-9. Nếu PERMIT -> guarded data-layer operation.
-10. Audit quyết định và execution outcome tách biệt.
+3. Map endpoint to a specific business action.
+4. Check whether the caller service is allowed that action on the target.
+5. If delegated: verify the user/actor chain provenance and user permissions.
+6. Resolve resource/tenant/owner/ACL/state from DB/PIP.
+7. Check ABAC, SoD, explicit deny, and version.
+8. If any condition is missing -> DENY, no side effects.
+9. If PERMIT -> guarded data-layer operation.
+10. Audit decision and execution outcome separately.
 ~~~
 
-Các loại kết quả:
+Result types:
 
-| Decision | Ý nghĩa | Enforcement |
+| Decision | Meaning | Enforcement |
 |---|---|---|
-| `PERMIT` | Đủ điều kiện theo policy | Chạy guarded operation |
-| `DENY` | Trái quyền | Không đọc/ghi dữ liệu cấm |
-| `INDETERMINATE` | Lỗi PDP/PIP hoặc thiếu chứng cứ | Không fail-open |
-| `STEP_UP_REQUIRED` | Cần approval/MFA bổ sung | Chưa thực thi |
-| `NOT_APPLICABLE` | Policy không áp cho action | Không tự động cho phép |
+| `PERMIT` | Satisfies policy conditions | Run guarded operation |
+| `DENY` | Violates authorization | Do not read/write forbidden data |
+| `INDETERMINATE` | PDP/PIP error or missing evidence | Do not fail-open |
+| `STEP_UP_REQUIRED` | Additional approval/MFA needed | Do not execute yet |
+| `NOT_APPLICABLE` | Policy does not apply to action | Do not automatically allow |
 
-Đừng thực thi business mutation rồi mới kiểm quyền. Không lấy `action` trực tiếp từ JSON như bằng chứng; route/domain command phải map tới permission được PAP quản lý.
+Do not execute the business mutation first and check permissions afterward. Do not take `action` directly from JSON as evidence; the route/domain command must map to a PAP-managed permission.
 
-## 15. TypeScript: định nghĩa identity và resource
+## 15. TypeScript: defining identity and resource
 
 ~~~ts
 type ServiceId = "order-service" | "payment-service"
@@ -592,13 +592,13 @@ function permit(reasonCode: string): Decision {
 }
 ~~~
 
-`VerifiedWorkload` và `VerifiedToken` là **kết quả từ bộ xác minh đáng tin**, không phải object do client gửi. `UserGrant` lấy từ PIP/database; classification, invoice tenant và version lấy từ nguồn resource thật.
+`VerifiedWorkload` and `VerifiedToken` are **outputs from trusted verifiers**, not objects sent by the client. `UserGrant` is fetched from the PIP/database; classification, invoice tenant, and version come from the authoritative resource source.
 
-TypeScript type chỉ hỗ trợ developer, **không tự xác minh JSON runtime**.
+TypeScript types only assist developers; **they do not verify JSON at runtime**.
 
-## 16. TypeScript: xác minh caller và token
+## 16. TypeScript: verifying caller and token
 
-Không tự cài thuật toán JWT. Dùng verifier/library tiêu chuẩn được cấu hình đúng issuer, audience, thuật toán/khoá và token type. Pseudocode:
+Do not implement JWT algorithms yourself. Use a standard verifier/library configured with the right issuer, audience, algorithms/keys, and token type. Pseudocode:
 
 ~~~ts
 interface WorkloadVerifier {
@@ -625,8 +625,8 @@ async function verifyCaller(
     const bearer = readBearerHeader(req);
     if (!bearer) return { ok: false, reason: "TOKEN_MISSING" };
 
-    // Verifier kiểm signature, issuer, audience, exp/nbf,
-    // algorithm/key, schema và token class.
+    // Verifier checks signature, issuer, audience, exp/nbf,
+    // algorithm/key, schema, and token class.
     const token = await tokenVerifier.verifyForAudience(
       bearer, "invoice-api"
     );
@@ -643,11 +643,11 @@ async function verifyCaller(
 }
 ~~~
 
-Ví dụ yêu cầu **cả verified peer identity và token**, nhưng không phải mọi kiến trúc đều bắt buộc hai lớp này. Một kiến trúc chỉ dùng workload token cần có trust boundary và validation tương đương. Quan trọng là không coi header client `X-Service-Name` là chứng chỉ.
+The example requires **both a verified peer identity and a token**, though not every architecture requires both layers. An architecture using only workload tokens needs equivalent trust boundaries and validation. The key is never to treat a client header `X-Service-Name` as a credential.
 
-**Không nhận token sai `aud` chỉ vì cùng issuer.** Nếu endpoint yêu cầu delegated user, không lấy `userId` từ body làm cách thay thế cho token delegation.
+**Do not accept a wrong-`aud` token just because it shares the same issuer.** If an endpoint requires a delegated user, do not take `userId` from the body as a substitute for token delegation.
 
-## 17. TypeScript: PDP service + user + tenant + object
+## 17. TypeScript: PDP for service + user + tenant + object
 
 ~~~ts
 type ReadContext = {
@@ -699,11 +699,11 @@ function decideInvoiceRead(
 }
 ~~~
 
-**Ví dụ giả định PIP đã tính grant theo object, service permissions đã được issuer/PAP quản trị**, chứ không dùng `grant.canReadSummary` do user gửi. Trong production cần các rule bổ sung về direct ACL, order ownership, account state, expiration, explicit deny và permission revision.
+**The example assumes the PIP has computed the object grant and service permissions are governed by the issuer/PAP**, rather than using a user-supplied `grant.canReadSummary`. In production, additional rules are needed for direct ACLs, order ownership, account state, expiration, explicit deny, and permission revision.
 
-Không cache PERMIT chỉ theo `(serviceId, action)` rồi dùng trên mọi invoice. Cache key/decision phải gắn action, resource, tenant, subject/delegation và policy version, đồng thời đáp ứng revoke consistency.
+Do not cache PERMIT solely by `(serviceId, action)` and reuse it across all invoices. Cache keys/decisions must bind action, resource, tenant, subject/delegation, and policy version, while also meeting revocation consistency.
 
-## 18. TypeScript: PEP của invoice-service và response projection
+## 18. TypeScript: invoice-service PEP and response projection
 
 ~~~ts
 app.get(
@@ -745,7 +745,7 @@ app.get(
     });
     if (decision.effect !== "PERMIT") return res.sendStatus(403);
 
-    // Final query phải có DB scope và permission guards.
+    // Final query must include DB scope and permission guards.
     const summary = await invoiceRepo.readSummaryAuthorized({
       tenantId, invoiceId,
       delegatedUserId: verified.token.delegatedUserId,
@@ -763,16 +763,16 @@ app.get(
 );
 ~~~
 
-Đây là **pseudocode**: `app`, verifier, parser, repo và audit là những interface cần được triển khai. Data layer và serializer chỉ trả **fields được phép**, không serialize toàn bộ object (payment secrets, risk flags, internal notes). `PERMIT` ở PDP nhưng final query trả 0 hàng không được báo là đọc thành công.
+This is **pseudocode**: `app`, verifier, parser, repo, and audit are interfaces that must be implemented. The data layer and serializer must only return **allowed fields**, never serializing the entire object (payment secrets, risk flags, internal notes). A `PERMIT` from the PDP where the final query returns 0 rows must not be reported as a successful read.
 
-## 19. SQL: tenant- và object-scoped read
+## 19. SQL: tenant- and object-scoped read
 
-Ví dụ quyền đọc có bảng `invoice_read_grants`, `tenant_memberships`:
+Example read permission with `invoice_read_grants` and `tenant_memberships` tables:
 
 ~~~sql
--- $1 tenantId tin cậy, $2 invoiceId,
--- $3 userId từ verified delegated token,
--- $4 expectedVersion (nếu contract yêu cầu).
+-- $1 trusted tenantId, $2 invoiceId,
+-- $3 userId from verified delegated token,
+-- $4 expectedVersion (if required by contract).
 SELECT i.id, i.order_id, i.status, i.total_minor
 FROM invoices AS i
 WHERE i.tenant_id = $1
@@ -795,24 +795,24 @@ WHERE i.tenant_id = $1
   );
 ~~~
 
-Đây chỉ là policy grant minh họa. Nếu quyền được xác định bằng owner, project relationships, classification hoặc deny overrides, phải bổ sung vào PDP/query. **Tenant guard không thay object authorization**.
+This is only an illustrative grant policy. If permissions are determined by owner, project relationships, classification, or deny overrides, they must be added to the PDP/query. **A tenant guard does not replace object authorization.**
 
-Nếu dùng RLS, database runtime role không là superuser và không có `BYPASSRLS`; context tenant đặt từ server trong đúng transaction/connection, không tin body. RLS tenant-only không thay chức năng invoice-level và field-level policy.
+If RLS is used, the database runtime role must not be a superuser and must not have `BYPASSRLS`; the tenant context must be set by the server within the proper transaction/connection, without trusting the body. Tenant-only RLS does not replace invoice-level and field-level policies.
 
-## 20. Guarded write: payment-service không thể tự markPaid tùy ý
+## 20. Guarded write: payment-service cannot arbitrarily markPaid
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~sql
--- SAI: service có credential mạnh có thể ghi mọi invoice.
+-- WRONG: a service with strong credentials can write to any invoice.
 UPDATE invoices SET status = 'paid' WHERE id = $1;
 ~~~
 
-Một guarded command `invoice.markPaidFromVerifiedSettlement`:
+A guarded `invoice.markPaidFromVerifiedSettlement` command:
 
 ~~~sql
 -- $1 tenantId, $2 invoiceId
--- $3 paymentId đã xác minh, $4 expectedVersion
+-- $3 verified paymentId, $4 expectedVersion
 UPDATE invoices AS i
 SET status = 'paid',
     paid_payment_id = $3,
@@ -833,13 +833,13 @@ WHERE i.tenant_id = $1
 RETURNING i.id, i.version;
 ~~~
 
-**Bắt buộc ngoài query:** Target PEP xác minh caller là payment-service, action/tenant scope hợp lệ và settlement record từ pipeline đáng tin, không phải body user tự khai. Cần idempotency, chống duplicate settlement, isolation/locking phù hợp, audit payment evidence và outbox nếu phát `InvoicePaid`.
+**Mandatory outside the query:** The target PEP verifies that the caller is `payment-service`, that the action/tenant scope is valid, and that the settlement record comes from a trusted pipeline, not a self-declared user body. Idempotency, duplicate settlement prevention, appropriate isolation/locking, payment evidence audit, and an outbox if publishing `InvoicePaid` are required.
 
-Nếu `RETURNING` rỗng, không được ghi `APPLIED`. Nếu có action khác như `invoice.refund`, `invoice.approve`, `invoice.cancel`, phải có permission/workflow khác; không tái dùng token markPaid làm quyền wildcard.
+If `RETURNING` is empty, `APPLIED` must not be recorded. For other actions such as `invoice.refund`, `invoice.approve`, or `invoice.cancel`, separate permissions/workflows are required; do not reuse a markPaid token as a wildcard permission.
 
-## 21. Gateway, service mesh và PEP tại đích
+## 21. Gateway, service mesh, and target PEP
 
-Một request có thể đi qua:
+A request may pass through:
 
 ~~~text
 Browser -> API Gateway -> order-service
@@ -847,23 +847,23 @@ Browser -> API Gateway -> order-service
         -> repository / DB
 ~~~
 
-Mỗi lớp có vai trò:
+Each layer has a role:
 
-| Lớp | Có thể kiểm | Không thể tự suy ra |
+| Layer | Can check | Cannot infer on its own |
 |---|---|---|
-| Gateway | User authentication, route policy, throttling | Quyền trên invoice cụ thể ở DB đích |
+| Gateway | User authentication, route policy, throttling | Permission on a specific invoice in the target DB |
 | Mesh | mTLS peer identity, service allowlist, routing | Invoice state, owner, SoD |
-| Target service | Token audience, caller permission, delegation, action/object | Không được tin header user tùy ý |
-| Repository | Tenant/object/field guards và version | Một PERMIT chung là quyền mọi row |
-| Broker/worker | Workload provenance và job scope | Message nội bộ luôn đủ quyền |
+| Target service | Token audience, caller permission, delegation, action/object | Must not trust arbitrary user headers |
+| Repository | Tenant/object/field guards and version | A general PERMIT as permission for every row |
+| Broker/worker | Workload provenance and job scope | That internal messages always carry sufficient permissions |
 
-**Không chỉ bảo vệ gateway** nếu còn đường direct tới invoice-service. Service đích phải verify caller và business authorization dù request đi từ mesh, debug endpoint hay mạng private.
+**Do not only protect the gateway** if a direct path to `invoice-service` still exists. The target service must verify caller and business authorization even if the request arrives from the mesh, a debug endpoint, or a private network.
 
-Nếu sidecar chuyển client identity qua header, sidecar phải strip/overwrite incoming header do client tự gửi và app không được bị gọi trực tiếp theo đường bypass.
+If a sidecar forwards client identity via headers, the sidecar must strip/overwrite incoming client-supplied headers, and the app must not be directly reachable via a bypass path.
 
-## 22. gRPC, GraphQL và API nội bộ khác REST
+## 22. gRPC, GraphQL, and non-REST internal APIs
 
-Một action `invoice.readSummary` có thể xuất hiện ở:
+An `invoice.readSummary` action can appear in:
 
 ~~~text
 REST: GET /invoices/:id/summary
@@ -872,11 +872,11 @@ GraphQL: invoiceSummary(id)
 Worker: GenerateInvoiceSummaryJob
 ~~~
 
-Mọi entry point phải map vào **cùng business action/policy**. Một gRPC interceptor có thể verify service principal và method-level permission, nhưng handler vẫn phải resolve invoice thật và kiểm tenant/user/object. GraphQL resolver, gRPC, legacy REST và worker không được dùng repository `findById` mở chỉ vì không đi qua REST middleware.
+Every entry point must map to the **same business action/policy**. A gRPC interceptor can verify the service principal and method-level permission, but the handler must still resolve the real invoice and check tenant/user/object. GraphQL resolvers, gRPC, legacy REST, and workers must not use an open `findById` repository method just because they bypass REST middleware.
 
-Cần test paths có thể trực tiếp truy cập, nested GraphQL field resolvers, gRPC reflection/admin methods và interceptors. **Mã method không phải authorization**: biết tên `InvoiceService.Refund` không tạo quyền refund.
+Test paths that can be directly accessed, nested GraphQL field resolvers, gRPC reflection/admin methods, and interceptors. **Method names are not authorization**: knowing the name `InvoiceService.Refund` does not grant refund permission.
 
-## 23. Queue và async worker: không tin payload như grant
+## 23. Queues and async workers: do not trust payloads as grants
 
 Flow:
 
@@ -886,7 +886,7 @@ order-service -> queue: InvoiceCreateRequested
 invoice-worker -> invoice-service: create invoice
 ~~~
 
-Payload minh họa:
+Illustrative payload:
 
 ~~~json
 {
@@ -901,19 +901,19 @@ Payload minh họa:
 }
 ~~~
 
-**Không coi JSON này là bằng chứng quyền.** Worker cần xác minh trusted producer/job record, workload identity, action, tenant, order linkage, policy/approval và current resource state.
+**Do not treat this JSON as proof of permission.** The worker must verify the trusted producer/job record, workload identity, action, tenant, order linkage, policy/approval, and current resource state.
 
-Có hai mô hình:
+There are two models:
 
-1. **Recheck at execution:** Actor/user và service grant phải còn hợp lệ khi worker chạy.
-2. **Committed authorization artifact:** Một operation được phê duyệt/commit ở bước trước, worker được phép hoàn tất theo grant có provenance, action/resource binding, TTL, revocation và semantics rõ.
+1. **Recheck at execution:** The actor/user and service grant must still be valid when the worker runs.
+2. **Committed authorization artifact:** An operation was approved/committed in a previous step, and the worker is allowed to complete it under a grant with clear provenance, action/resource binding, TTL, revocation, and semantics.
 
-Không tự chọn (2) chỉ vì token người dùng hết hạn hoặc recheck khó. Một service-owned background operation cần identity riêng, job purpose và permission cụ thể, không phải `userId=system` với toàn quyền.
+Do not choose (2) just because the user token expired or rechecking is inconvenient. A service-owned background operation needs its own identity, job purpose, and specific permissions, not `userId=system` with full permissions.
 
-### Confused deputy qua worker
+### Confused deputy through a worker
 
 ~~~ts
-// SAI: worker tin tenant và user ID trong message.
+// WRONG: worker trusts tenant and user ID in the message.
 await invoiceRepo.create({
   tenantId: job.tenantId,
   ownerId: job.originalUserId,
@@ -921,123 +921,123 @@ await invoiceRepo.create({
 });
 ~~~
 
-Nếu message bị giả hoặc producer có quyền quá rộng, worker có thể tạo invoice sai tenant. Hãy đối chiếu order/tenant/actor trong trusted data source, dùng guarded write và DB role có quyền tối thiểu.
+If the message is forged or the producer has overly broad permissions, the worker can create an invoice in the wrong tenant. Cross-check order/tenant/actor in a trusted data source, use guarded writes, and use a least-privilege DB role.
 
-## 24. Idempotency và retries giữa services
+## 24. Idempotency and retries between services
 
-HTTP/gRPC timeout hoặc queue at-least-once delivery có thể khiến cùng command chạy hai lần:
+HTTP/gRPC timeouts or queue at-least-once delivery can cause the same command to execute twice:
 
 ~~~text
-Call #1: payment-service -> markPaid, DB commit nhưng response timeout.
-Call #2: retry -> markPaid cùng payment.
+Call #1: payment-service -> markPaid, DB commits but response times out.
+Call #2: retry -> markPaid same payment.
 ~~~
 
-Nếu không có idempotency, có thể phát hai events, trừ quota nhiều lần hoặc tạo side effects trùng.
+Without idempotency, duplicate events may be emitted, quotas deducted multiple times, or duplicate side effects created.
 
-Idempotency key phải ràng:
+The idempotency key must bind:
 
 ~~~text
 callerServiceIdentity
-delegatedUser/grant nếu có
+delegatedUser/grant if present
 tenantId + resourceId
 businessAction
 canonical request fingerprint
 idempotencyKey
 ~~~
 
-Không để actor khác dùng lại key như bearer capability. Key ngăn trùng side effect, **không thay authentication/authorization**.
+Do not let another actor reuse the key as a bearer capability. The key prevents duplicate side effects; **it does not replace authentication/authorization**.
 
 ### Outbox
 
-DB transaction của invoice-service không tự bao phủ broker, payment gateway hoặc email provider. Dùng transactional outbox và consumer idempotent khi cần; audit và reconciliation xác định operation đã được commit thật hay chưa. Không tuyên bố all-or-nothing toàn hệ phân tán chỉ vì một câu SQL COMMIT.
+`invoice-service`'s DB transaction does not automatically cover the broker, payment gateway, or email provider. Use a transactional outbox and idempotent consumers when needed; auditing and reconciliation determine whether the operation actually committed. Do not claim distributed all-or-nothing atomicity just because of a single SQL COMMIT.
 
-## 25. Credential lifecycle, token rotation và revocation
+## 25. Credential lifecycle, token rotation, and revocation
 
-Token có chữ ký đúng nhưng vẫn phải bị chặn nếu:
+A token with a valid signature must still be blocked if:
 
-- Hết hạn/chưa đến hiệu lực hoặc sai issuer/audience/type.
-- Caller service bị suspended hoặc mất permission.
-- Tenant scope hoặc delegated user ACL đã đổi.
-- Workload certificate/issuer trust bị thu hồi.
-- Policy version mới cấm action.
-- Token bị rò và được replay ở peer/workload khác.
-- Service account bị xóa hoặc chuyển môi trường.
+- It is expired/not yet valid, or has the wrong issuer/audience/type.
+- The caller service is suspended or lost its permission.
+- The tenant scope or delegated user ACL has changed.
+- The workload certificate/issuer trust has been revoked.
+- A new policy version forbids the action.
+- The token was leaked and replayed from another peer/workload.
+- The service account was deleted or moved to another environment.
 
-Biện pháp phối hợp:
+Coordinated measures:
 
-- Short-lived service tokens; key/cert rotation tự động.
-- Managed workload identity thay static shared secrets trong repo.
-- Verify service principal và sender binding khi dùng mTLS-bound tokens.
-- Introspection/denylist hoặc server-side revision checks nếu cần revoke nhanh.
-- Permission/ACL cache invalidation và policy versioning.
-- Monitor identity issuance, anomalous peer calls và failed verification.
-- Cleanup stale sessions/connections sau revoke.
+- Short-lived service tokens; automated key/cert rotation.
+- Managed workload identity instead of static shared secrets in repos.
+- Verify service principal and sender binding when using mTLS-bound tokens.
+- Introspection/denylist or server-side revision checks if rapid revocation is needed.
+- Permission/ACL cache invalidation and policy versioning.
+- Monitor identity issuance, anomalous peer calls, and failed verification.
+- Clean up stale sessions/connections after revocation.
 
-**Một token còn 15 phút TTL không bảo đảm quyền được thu hồi ngay.** SLA revoke phải tính cả verifier cache, mesh connections, background workers, replication và token state.
+**A token with a 15-minute TTL does not guarantee immediate permission revocation.** Revocation SLA must account for verifier caches, mesh connections, background workers, replication, and token state.
 
-## 26. Policy cache, latency và fail closed
+## 26. Policy cache, latency, and fail closed
 
-Một cache key quá rộng:
+An overly broad cache key:
 
 ~~~text
 allow[order-service] = true
 allow[u17, invoice.read] = true
 ~~~
 
-sẽ áp sai target action, invoice hoặc tenant.
+will wrongly apply to other target actions, invoices, or tenants.
 
-Một decision cache cần xét:
+A decision cache should consider:
 
 ~~~text
 caller workload identity + environment
 target audience + business action
 token type + relevant scopes
-delegated user/grant nếu có
+delegated user/grant if present
 tenant ID + object ID
 policy version + ACL/membership revision
-context thời gian/state/risk khi cần
+time/state/risk context when needed
 ~~~
 
-Ngay cả khi cache key đủ, phải có expiration/invalidation/consistency. Các hành động sensitive (approve/refund/grant) cần recheck gần commit và conditional writes phù hợp.
+Even with a sufficient cache key, expiration/invalidation/consistency is required. Sensitive actions (approve/refund/grant) need near-commit rechecks and appropriate conditional writes.
 
-Nếu PDP/PIP timeout hay unavailable, **không được cho `allowAllInternalServices`**. Trả lỗi retryable hoặc DENY theo contract; không tự dùng stale ALLOW không có bảo đảm. Rate limit và circuit breaker giúp giảm tải nhưng không tạo permission.
+If the PDP/PIP times out or is unavailable, **do not `allowAllInternalServices`**. Return a retryable error or DENY per contract; do not rely on stale ALLOW without guarantees. Rate limits and circuit breakers help reduce load, not create permission.
 
-## 27. SoD, approvals và quyền nhạy cảm xuyên services
+## 27. SoD, approvals, and sensitive cross-service permissions
 
-Một workflow:
+A workflow:
 
 ~~~text
-order-service tạo invoice inv42.
-payment-service xác nhận settlement.
-admin-service yêu cầu refund.
+order-service creates invoice inv42.
+payment-service confirms settlement.
+admin-service requests refund.
 ~~~
 
-Mỗi bước có action và actor provenance riêng. `admin-service` có permission refund **chưa đủ** nếu nghiệp vụ đòi reviewer độc lập, MFA, amount threshold hoặc customer approval.
+Each step has its own action and actor provenance. `admin-service` having the refund permission **is not enough** if the business requires an independent reviewer, MFA, an amount threshold, or customer approval.
 
-- Check caller service có exact action/tenant/scope.
-- Check original human requester/approver nếu workflow cần.
-- Không tin body `approvedBy`, `mfaComplete`, `ticketApproved`.
-- Enforce maker–checker dựa trên **actor thật**, không chỉ effective user.
-- Approval artifact ràng đúng action/resource/reviewer/TTL.
-- Không cho caller impersonate admin/user để tự grant/approve.
-- Với permissions bulk, kiểm từng role/resource/recipient, ngăn self-grant.
-- Ghi audit quyền, evidence và business transition.
+- Check that the caller service has the exact action/tenant/scope.
+- Check the original human requester/approver if required by the workflow.
+- Do not trust body fields `approvedBy`, `mfaComplete`, `ticketApproved`.
+- Enforce maker–checker based on the **real actor**, not just the effective user.
+- Bind the approval artifact to the exact action/resource/reviewer/TTL.
+- Do not allow the caller to impersonate an admin/user to self-grant/self-approve.
+- For bulk permissions, check each role/resource/recipient individually and prevent self-grant.
+- Audit permissions, evidence, and business transitions.
 
-**Machine token không được coi là sự đồng ý của con người** đối với những hành động đòi ý chí người dùng hoặc approval độc lập.
+**A machine token must not be treated as human consent** for actions that require human intent or independent approval.
 
-## 28. Audit và truy vết xuyên microservices
+## 28. Auditing and tracing across microservices
 
-Một request đi qua nhiều service cần audit giúp trả lời:
+A request traversing multiple services needs auditing that can answer:
 
-- Caller service thực là ai, lấy identity từ đâu?
-- Original user/delegated actor có tồn tại và hợp lệ không?
-- Target service/API, action, resource, tenant nào đã được yêu cầu?
-- Token audience/scope và policy version nào đã được áp dụng?
-- PDP trả `PERMIT`, `DENY`, `ERROR` hay yêu cầu step-up?
-- Data layer thực sự đọc/ghi bao nhiêu rows, có commit không?
-- Trace ID, job ID, request ID nào liên kết các hop?
+- Who is the actual caller service, and where was its identity obtained?
+- Does the original user/delegated actor exist and remain valid?
+- Which target service/API, action, resource, and tenant were requested?
+- Which token audience/scope and policy version were applied?
+- Did the PDP return `PERMIT`, `DENY`, `ERROR`, or require step-up?
+- How many rows did the data layer actually read/write, and did it commit?
+- Which trace ID, job ID, or request ID links the hops?
 
-Ví dụ audit:
+Audit example:
 
 ~~~json
 {
@@ -1057,7 +1057,7 @@ Ví dụ audit:
 }
 ~~~
 
-Một trường hợp `PERMIT` nhưng database không cập nhật được:
+A case of `PERMIT` where the database failed to update:
 
 ~~~json
 {
@@ -1073,34 +1073,34 @@ Một trường hợp `PERMIT` nhưng database không cập nhật được:
 }
 ~~~
 
-**PERMIT không đồng nghĩa APPLIED.** Quyền có thể đúng lúc policy evaluation nhưng mutation bị từ chối do state/version/transaction conflict. Audit phải phân biệt **authorization decision** và **enforcement outcome**.
+**PERMIT does not mean APPLIED.** Authorization may be valid at policy evaluation time while the mutation is rejected due to a state/version/transaction conflict. Audits must distinguish **authorization decision** from **enforcement outcome**.
 
-### Không ghi bí mật
+### Do not log secrets
 
-Không log raw bearer tokens, mTLS private keys, cookies, payment credentials hoặc toàn bộ dữ liệu khách hàng. Log có thể ghi identity reference, service subject, issuer/audience, reason code, resource ID và correlation ID theo retention và quyền xem phù hợp.
+Do not log raw bearer tokens, mTLS private keys, cookies, payment credentials, or full customer data. Logs may record identity references, service subjects, issuer/audience, reason codes, resource IDs, and correlation IDs under appropriate retention and access controls.
 
 ### Monitoring
 
-Những tín hiệu có giá trị:
+Valuable signals:
 
-1. Workload chưa có grant liên tục thử gọi action nhạy cảm.
-2. Token sai audience/type/issuer dù signature hợp lệ.
-3. Caller identity mTLS khác service principal trong token.
+1. Workloads without grants repeatedly attempting to call sensitive actions.
+2. Tokens with wrong audience/type/issuer despite valid signatures.
+3. mTLS caller identity differing from the service principal in the token.
 4. Cross-tenant object access attempts.
-5. Service gọi action bất thường như refund, role grant hoặc export.
-6. PDP/PIP errors tạo spikes hoặc phát hiện fallback ALLOW.
-7. Worker thiếu trusted job provenance.
-8. Cache PERMIT sau role/ACL revoke.
-9. Một token ID được sử dụng từ nhiều workload identity.
-10. PDP PERMIT nhưng guarded writes trả 0 rows bất thường.
+5. Services calling unusual actions such as refund, role grant, or export.
+6. Spikes in PDP/PIP errors or detection of fallback ALLOW.
+7. Workers lacking trusted job provenance.
+8. Cached PERMIT hits after role/ACL revocation.
+9. One token ID used from multiple workload identities.
+10. Abnormal occurrences of PDP PERMIT followed by guarded writes returning 0 rows.
 
-## 29. Kịch bản tấn công và phòng vệ
+## 29. Attack scenarios and defenses
 
-### A. Nội bộ không có nghĩa được tin tuyệt đối
+### A. Internal does not mean unconditionally trusted
 
-Một `notification-service` bị chiếm gọi `invoice-service /refund`. Nếu đích chỉ kiểm IP nội bộ, attacker được refund. **Phòng vệ:** Workload identity, exact service action grant, business policy, approval/SoD và guarded writes.
+A compromised `notification-service` calls `invoice-service /refund`. If the target only checks internal IPs, the attacker gets to refund. **Defense:** Workload identity, exact service action grant, business policy, approval/SoD, and guarded writes.
 
-### B. Token sai audience
+### B. Wrong-audience token
 
 ~~~text
 Token:
@@ -1111,7 +1111,7 @@ Target:
   invoice-api
 ~~~
 
-Dù token được issuer ký hợp lệ, invoice-service phải **DENY** vì audience/action không phù hợp.
+Even if the token is validly signed by the issuer, `invoice-service` must **DENY** because the audience/action does not match.
 
 ### C. Header spoofing
 
@@ -1121,105 +1121,105 @@ X-User-Id: finance-admin
 X-Tenant-Id: t2
 ~~~
 
-Không dùng các header client tự đặt như authority; phải xác minh identity và delegation từ trust boundary đáng tin.
+Do not use client-supplied headers as authority; verify identity and delegation from a trusted boundary.
 
-### D. Confused deputy cross-tenant
-
-~~~text
-u17 được xem order ord42@t1.
-u17 yêu cầu order-service đọc invoice inv44@t2.
-order-service có token service rộng.
-invoice-service chỉ kiểm token service, bỏ user/object rights.
-~~~
-
-**Phòng vệ:** Verify user delegation, tenant/order↔invoice relation, object permission, projection và audit tại đích.
-
-### E. Self-approval qua service trung gian
-
-`u17` tạo invoice rồi dùng `admin-service` approve nó. Nếu target chỉ nhìn `callerService=admin-service`, SoD có thể bị bỏ qua. **Phòng vệ:** Giữ original actor, kiểm maker–checker và approval artifact độc lập.
-
-### F. Worker dùng quyền stale
+### D. Cross-tenant confused deputy
 
 ~~~text
-T0: u17 enqueue refund job.
-T1: admin revoke role của u17.
-T2: worker chạy bằng service credential mạnh.
+u17 is allowed to view order ord42@t1.
+u17 asks order-service to read invoice inv44@t2.
+order-service has a broad service token.
+invoice-service only checks the service token, skipping user/object rights.
 ~~~
 
-**Phòng vệ:** Recheck permission at execution hoặc grant đã commit với action/resource/TTL/revocation rõ.
+**Defense:** Verify user delegation, tenant/order↔invoice relationship, object permission, projection, and audit at the target.
 
-### G. Token replay từ workload khác
+### E. Self-approval through an intermediary service
 
-Service token của order-service bị đánh cắp và sử dụng từ notification-service. **Phòng vệ:** Verify token/peer binding nếu yêu cầu, giảm TTL/scope, monitor và revoke token/credential.
+`u17` creates an invoice and uses `admin-service` to approve it. If the target only looks at `callerService=admin-service`, SoD can be bypassed. **Defense:** Preserve original actor, enforce maker–checker, and require an independent approval artifact.
 
-### H. Field-level leak sau PDP PERMIT
+### F. Worker using stale permissions
 
-PDP cho `invoice.readSummary` nhưng query/serializer trả toàn bộ invoice kèm paymentSecret. **Phòng vệ:** DB query projection và serializer allowlist.
+~~~text
+T0: u17 enqueues a refund job.
+T1: admin revokes u17's role.
+T2: worker runs using a privileged service credential.
+~~~
+
+**Defense:** Recheck permissions at execution or use a committed grant with clear action/resource/TTL/revocation.
+
+### G. Token replay from another workload
+
+`order-service`'s service token is stolen and used from `notification-service`. **Defense:** Verify token/peer binding if required, reduce TTL/scope, monitor, and revoke tokens/credentials.
+
+### H. Field-level leak after PDP PERMIT
+
+PDP allows `invoice.readSummary`, but the query/serializer returns the entire invoice including `paymentSecret`. **Defense:** DB query projection and serializer allowlist.
 
 ### I. Policy drift
 
-Policy v5 thu hồi một grant nhưng service khác còn cache v4. **Phòng vệ:** Policy version/revision, invalidation, re-evaluate và SLA.
+Policy v5 revokes a grant, but another service still caches v4. **Defense:** Policy version/revision, invalidation, re-evaluation, and SLAs.
 
-### J. Root service principal dùng chung
+### J. Shared root service principal
 
-Tất cả pods có một secret với `invoice.*`, `payment.*`, `user.*`. Một pod bị chiếm làm lộ toàn hệ thống. **Phòng vệ:** Workload identities riêng, least-privilege grants, môi trường tách biệt, rotation và audit.
+All pods share one secret with `invoice.*`, `payment.*`, `user.*`. One compromised pod exposes the entire system. **Defense:** Separate workload identities, least-privilege grants, isolated environments, rotation, and auditing.
 
-## 30. Ma trận kiểm thử Service-to-service authorization
+## 30. Service-to-service authorization test matrix
 
-| Tình huống | Kết quả |
+| Scenario | Result |
 |---|---|
-| Workload, token, user và object grant đúng | Có thể PERMIT |
-| Không có workload credential | DENY |
-| mTLS peer ngoài trust domain | DENY |
-| Certificate hết hạn hoặc sai peer | DENY |
-| Thiếu service token khi endpoint yêu cầu | DENY |
-| JWT signature/algorithm không hợp lệ | DENY |
-| Token issuer không được tin | DENY |
-| Token `aud=notification-api` gọi invoice-api | DENY |
-| Token expired hoặc chưa đến `nbf` | DENY |
-| Staging workload gọi prod | DENY |
-| Peer notification nhưng token order-service | DENY |
-| Header `X-Service-Name` giả | Không đổi identity |
-| Header `X-User-Id` giả | Không tạo delegated grant |
-| Order-service có readSummary nhưng gọi approve | DENY |
-| Service có tenant scope t1 nhưng object thuộc t2 | DENY |
-| User có object grant nhưng service thiếu action | DENY |
-| Service có action nhưng user thiếu object grant | DENY |
-| Delegated token thiếu user khi endpoint yêu cầu | DENY |
-| User inactive/mất membership tenant | DENY |
-| Object ID hợp lệ nhưng user không có ACL | DENY |
-| Invoice tenant khác URL tenant | DENY |
-| ReadSummary token gọi readSensitive | DENY |
-| Response lộ payment secret hoặc fraud notes | Không xuất field |
-| Client credentials gọi delegated-only endpoint | DENY |
-| Role/ACL revoke sau token issuance | Không vượt consistency/revoke SLA |
-| Service principal bị suspended khi token còn hạn | Không tiếp tục PERMIT quá policy |
-| Policy version cũ đã bị thu hồi | DENY/migrate theo quy định |
-| Sender-bound token bị dùng từ workload khác | DENY |
-| Settlement chưa verified | Không markPaid |
-| Settlement sai invoice/tenant/amount | Không markPaid |
-| Invoice cancelled hoặc status không phải issued | Không markPaid |
-| UPDATE có expectedVersion stale | CONFLICT/0 rows |
-| UPDATE sai tenant | 0 rows |
-| Bulk có một item cross-tenant | Không ghi item trái quyền |
-| gRPC handler thiếu object check | Test phát hiện |
-| GraphQL resolver query rộng | Test phát hiện |
-| Debug/legacy endpoint bypass gateway | PEP tại đích DENY |
-| Worker dùng queue message giả | Không coi là grant |
-| User role revoke sau enqueue | Recheck hoặc committed grant đúng |
-| Scheduler không có user gốc | Service-owned action scope riêng |
-| Retry idempotency key giống body | Không side effect lặp |
-| Reuse idempotency key khác actor/tenant/body | Không dùng lại authority |
+| Valid workload, token, user, and object grant | May PERMIT |
+| Missing workload credential | DENY |
+| mTLS peer outside trust domain | DENY |
+| Expired certificate or wrong peer | DENY |
+| Missing service token when required by endpoint | DENY |
+| Invalid JWT signature/algorithm | DENY |
+| Untrusted token issuer | DENY |
+| Token `aud=notification-api` calling invoice-api | DENY |
+| Expired token or before `nbf` | DENY |
+| Staging workload calling prod | DENY |
+| Notification peer presenting order-service token | DENY |
+| Spoofed `X-Service-Name` header | Does not change identity |
+| Spoofed `X-User-Id` header | Does not create delegated grant |
+| Order-service has readSummary but calls approve | DENY |
+| Service has tenant scope t1 but object belongs to t2 | DENY |
+| User has object grant but service lacks action | DENY |
+| Service has action but user lacks object grant | DENY |
+| Delegated token missing user when endpoint requires it | DENY |
+| Inactive user/lost tenant membership | DENY |
+| Valid object ID but user lacks ACL | DENY |
+| Invoice tenant differs from URL tenant | DENY |
+| ReadSummary token calling readSensitive | DENY |
+| Response leaks payment secret or fraud notes | Do not expose fields |
+| Client credentials calling delegated-only endpoint | DENY |
+| Role/ACL revoked after token issuance | Within consistency/revocation SLA |
+| Service principal suspended while token still valid | Do not continue PERMIT beyond policy |
+| Old policy version revoked | DENY/migrate per rules |
+| Sender-bound token used from another workload | DENY |
+| Unverified settlement | Do not markPaid |
+| Settlement has wrong invoice/tenant/amount | Do not markPaid |
+| Invoice cancelled or status is not issued | Do not markPaid |
+| UPDATE with stale expectedVersion | CONFLICT/0 rows |
+| UPDATE wrong tenant | 0 rows |
+| Bulk request with one cross-tenant item | Do not write unauthorized item |
+| gRPC handler missing object check | Caught by tests |
+| Overbroad GraphQL resolver query | Caught by tests |
+| Debug/legacy endpoint bypassing gateway | Target PEP still DENYs |
+| Worker receives forged queue message | Not treated as grant |
+| User role revoked after enqueue | Recheck or valid committed grant |
+| Scheduler without original user | Dedicated service-owned action scope |
+| Retry with same idempotency key and body | No duplicate side effects |
+| Reuse idempotency key with different actor/tenant/body | Do not reuse authority |
 | PDP/PIP timeout | Fail closed |
-| Permission cache stale | Trong revoke contract |
-| RLS thiếu tenant context | Không đọc rows ngoài scope |
-| Runtime DB role có BYPASSRLS | Config test fail |
-| PDP PERMIT, DB UPDATE 0 row | Outcome NOT_APPLIED |
-| Gateway chặn nhưng direct target port mở | Target PEP vẫn chặn |
-| SoD maker/checker cùng actor | DENY |
-| Admin-service không có refund approval | DENY |
+| Stale permission cache | Within revocation contract |
+| RLS missing tenant context | Do not read out-of-scope rows |
+| Runtime DB role has BYPASSRLS | Config test fails |
+| PDP PERMIT, DB UPDATE 0 rows | Outcome NOT_APPLIED |
+| Gateway blocks but direct target port open | Target PEP still blocks |
+| SoD maker/checker same actor | DENY |
+| Admin-service without refund approval | DENY |
 
-### Unit test PDP
+### PDP unit tests
 
 ~~~ts
 const invoice: Invoice = {
@@ -1286,122 +1286,122 @@ expect(decideInvoiceRead(
 ).effect).toBe("DENY");
 ~~~
 
-**Unit tests chỉ kiểm hàm PDP với objects giả định đã verified.** Cần integration tests qua token verifier, mTLS peers, REST/gRPC/GraphQL, PIP/DB roles, queue workers, concurrent writes và audit.
+**Unit tests only verify the PDP function with assumed-verified objects.** Integration tests are required across token verifiers, mTLS peers, REST/gRPC/GraphQL, PIP/DB roles, queue workers, concurrent writes, and auditing.
 
-## 31. Bài tập thực hành
+## 31. Practice exercises
 
-Giả sử:
+Suppose:
 
 ~~~text
 Target = invoice-service, audience=invoice-api
 Caller = order-service (prod), mTLS verified
 Service token: scope=invoice.readSummary, tenant=t1
 Delegated user: u17, active member t1
-u17 có quyền readSummary inv42@t1
-u17 không có quyền inv44@t2
+u17 has permission readSummary inv42@t1
+u17 does not have permission inv44@t2
 inv42: status=issued, classification=normal
 
-payment-service: có markPaidFromVerifiedSettlement
-notification-service: chỉ có readRecipientMetadata
+payment-service: has markPaidFromVerifiedSettlement
+notification-service: only has readRecipientMetadata
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. mTLS thành công có cho order-service quyền approve inv42 không?
-2. Token đúng signature nhưng `aud=notification-api` có được invoice-api nhận không?
-3. Header `X-Service-Name=payment-service` từ client có đáng tin không?
-4. Vì sao scope `invoice.readSummary` không thay object ACL?
-5. Có thể đọc inv44@t2 vì order-service là service nội bộ không?
-6. Nếu u17 mất quyền inv42 nhưng token còn sống, xử lý thế nào?
-7. Vì sao callerService và delegatedUser phải giữ riêng?
-8. Nếu order-service không có action permission nhưng u17 có, PERMIT không?
-9. Nếu order-service có permission nhưng u17 không có, PERMIT không?
-10. Machine-owned retention-worker có bắt buộc original user không?
-11. Worker nhận job `tenant=t2` do client khai có nguy cơ nào?
-12. `userId=u17` trong JSON body chứng minh điều gì?
-13. Khi nào nên dùng token exchange/on-behalf-of?
-14. Vì sao không forward mọi raw user token sang downstream?
-15. Peer là notification-service nhưng token claim order-service, xử lý sao?
-16. Có nên dùng một service account root chung cho mọi workloads không?
-17. Vì sao gateway PERMIT không chứng minh DB query an toàn?
-18. gRPC `InvoiceService.GetSummary` cần object-level authorization không?
-19. Payment-service có markPaid permission thì tự có refund permission không?
-20. Settlement evidence phải lấy từ đâu?
-21. UPDATE trả 0 rows có audit APPLIED không?
-22. Vì sao idempotency key không thay permission?
-23. Role được revoke giữa enqueue và worker execution thì sao?
-24. Service token hết hạn sau 15 phút có đảm bảo revoke ngay không?
-25. Quyền nào cần thể hiện trong authorization cache key?
-26. Khi PDP/PIP timeout, có nên allow để hệ thống không gián đoạn không?
-27. Có thể dùng `approvedBy` từ body để vượt SoD không?
-28. Audit nào cần để điều tra confused deputy?
-29. Phải kiểm thử đường API nào ngoài REST?
-30. Vì sao response projection là một phần service authorization?
+1. Does successful mTLS grant `order-service` permission to approve `inv42`?
+2. Should a token with a valid signature but `aud=notification-api` be accepted by `invoice-api`?
+3. Is a client-supplied `X-Service-Name=payment-service` header trustworthy?
+4. Why does the `invoice.readSummary` scope not replace object ACLs?
+5. Can `inv44@t2` be read because `order-service` is an internal service?
+6. If `u17` loses permission on `inv42` while the token is still alive, how should this be handled?
+7. Why must `callerService` and `delegatedUser` be kept separate?
+8. If `order-service` lacks the action permission but `u17` has it, is it PERMIT?
+9. If `order-service` has the permission but `u17` does not, is it PERMIT?
+10. Does a machine-owned `retention-worker` require an original user?
+11. What risk arises when a worker accepts a client-declared job `tenant=t2`?
+12. What does `userId=u17` in a JSON body prove?
+13. When should token exchange/on-behalf-of be used?
+14. Why not forward every raw user token downstream?
+15. The peer is `notification-service` but the token claims `order-service`; how should this be handled?
+16. Should one shared root service account be used for all workloads?
+17. Why does a gateway PERMIT not prove a DB query is safe?
+18. Does gRPC `InvoiceService.GetSummary` need object-level authorization?
+19. If `payment-service` has the `markPaid` permission, does it automatically have the `refund` permission?
+20. Where must settlement evidence come from?
+21. If `UPDATE` returns 0 rows, should `APPLIED` be audited?
+22. Why does an idempotency key not replace permissions?
+23. What if a role is revoked between enqueue and worker execution?
+24. Does a service token expiring in 15 minutes guarantee immediate revocation?
+25. Which factors must be represented in an authorization cache key?
+26. When PDP/PIP times out, should we allow so the system isn't interrupted?
+27. Can `approvedBy` from the body be used to bypass SoD?
+28. What audit data is needed to investigate a confused deputy?
+29. Which API paths besides REST must be tested?
+30. Why is response projection part of service authorization?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. **Không**, cần `invoice.approve` và workflow SoD/approval.
-2. **Không**, sai audience của target API.
-3. Không, caller identity phải được verify từ workload/token/proxy đáng tin.
-4. Scope là giới hạn action, quyền trên từng invoice vẫn cần tenant/ACL.
-5. Không, sai tenant/object.
-6. Recheck grants/revision theo revoke consistency contract.
-7. Để biết workload nào thực thi và user nào được đại diện, giữ audit/SoD.
-8. Không, caller permission là điều kiện bắt buộc.
-9. Không, delegated user permission cũng bắt buộc.
-10. Không; dùng service principal, job purpose và action scope riêng.
+1. **No**, `invoice.approve` and the SoD/approval workflow are required.
+2. **No**, wrong audience for the target API.
+3. No, caller identity must be verified from a trusted workload/token/proxy.
+4. Scope limits the action; permissions on each invoice still require tenant/ACL checks.
+5. No, wrong tenant/object.
+6. Recheck grants/revisions according to the revocation consistency contract.
+7. To know which workload executed the action and which user was represented, preserving audit/SoD.
+8. No, caller permission is a mandatory condition.
+9. No, delegated user permission is also mandatory.
+10. No; use a dedicated service principal, job purpose, and action scope.
 11. Confused deputy/cross-tenant write.
-12. Chỉ chứng minh client gửi một chuỗi, không chứng minh authority.
-13. Khi caller cần token target audience có user/actor provenance.
-14. Có thể sai audience, lan quyền quá rộng và tăng rủi ro token theft.
-15. DENY khi token/peer binding policy yêu cầu trùng danh tính.
-16. Không nên; tăng blast radius và giảm accountability.
-17. Gateway thiếu object/tenant/state của database downstream.
-18. Có, cần interceptor + handler/repository enforcement.
-19. Không, refund là action nghiệp vụ khác.
-20. Trusted payment verification pipeline và settlement records có thẩm quyền.
-21. Không; ghi NOT_APPLIED/CONFLICT.
-22. Idempotency chống lặp, không tạo authorization grant.
-23. Recheck khi execute hoặc dùng committed grant có semantics rõ.
-24. Không; TTL không thay server-side revoke/revision checks.
+12. It only proves the client sent a string, not authority.
+13. When the caller needs a target-audience token with user/actor provenance.
+14. It may have the wrong audience, over-propagate permissions, and increase token theft risk.
+15. DENY when the token/peer binding policy requires matching identities.
+16. Should not; it increases blast radius and reduces accountability.
+17. The gateway lacks the downstream database's object/tenant/state context.
+18. Yes, interceptor + handler/repository enforcement are needed.
+19. No, refund is a different business action.
+20. Trusted payment verification pipeline and authoritative settlement records.
+21. No; record NOT_APPLIED/CONFLICT.
+22. Idempotency prevents duplicates; it does not create an authorization grant.
+23. Recheck at execution time or use a committed grant with clear semantics.
+24. No; TTL does not replace server-side revocation/revision checks.
 25. Service identity, target/action, tenant, object, user/delegation, policy revision/context.
-26. Không, fail closed.
-27. Không; reviewer provenance phải được server xác minh.
-28. Caller, delegated user, target, action, resource, tenant, policy decision và actual outcome.
-29. gRPC, GraphQL, queue/worker, legacy/debug/admin/internal endpoints.
-30. Đọc đúng row vẫn có thể lộ field nhạy cảm nếu serialize full entity.
+26. No, fail closed.
+27. No; reviewer provenance must be verified by the server.
+28. Caller, delegated user, target, action, resource, tenant, policy decision, and actual outcome.
+29. gRPC, GraphQL, queues/workers, legacy/debug/admin/internal endpoints.
+30. Reading the right row can still leak sensitive fields if the full entity is serialized.
 
-## 32. Checklist triển khai Service-to-service authorization
+## 32. Service-to-service authorization implementation checklist
 
-- [ ] Cấp workload identities riêng theo service, environment, trust domain.
-- [ ] Không dùng static root secret/service account toàn quyền chung.
-- [ ] Xác thực peer/token: trust chain, issuer, signature/algorithm, audience, expiry, token class.
-- [ ] Nếu có token sender binding, verify workload peer khớp caller principal.
-- [ ] Không tin `X-Service-Name`, `X-User-Id`, `X-Tenant-Id` tự khai.
-- [ ] Action/permission catalog rõ; không cấp wildcard scope cho service chỉ cần read.
-- [ ] Gateway/mesh chặn sớm nhưng target service PEP luôn kiểm business permission.
-- [ ] Direct routes, gRPC, GraphQL, admin/debug/legacy handlers không bypass.
-- [ ] Caller service và original user/delegation có danh tính/provenance riêng.
-- [ ] Delegated token chỉ cho target audience, action scope, user và tenant được phép.
-- [ ] Machine-owned jobs có service action, purpose/tenant scope riêng, không user giả toàn quyền.
-- [ ] PDP kiểm service permission **và** user permission khi action mang delegation.
-- [ ] Tenant/resource từ trusted DB/PIP, không tin ID/path/body như bằng chứng quyền.
-- [ ] Object-level, field-level, RBAC/ABAC/ReBAC, SoD và explicit deny vẫn áp.
-- [ ] Projection response chỉ trả fields được phép.
-- [ ] Data layer có tenant/object/state/version guards, transaction phù hợp chống TOCTOU.
-- [ ] RLS/DB roles không bị bypass bởi shared root runtime credentials.
-- [ ] Worker/queue verify producer/job grant, không tin raw message như authority.
-- [ ] Idempotency/outbox giúp retry an toàn nhưng không thay authorization.
-- [ ] Token/cert rotation, key management, revoke và policy versioning có SLA.
-- [ ] Authorization cache theo caller/action/object/tenant/user/revision với invalidation.
-- [ ] PDP/PIP lỗi hoặc thiếu context phải fail closed.
-- [ ] Audit lưu caller, delegated actor, target, action, tenant/resource, decision và outcome.
-- [ ] Logs không chứa raw token/private key/PII hoặc sensitive payload.
-- [ ] Monitor lateral movement, token substitution, cross-tenant attempts, revoked grants.
-- [ ] Test invalid/missing token, audience mismatch, expired claims và peer mismatch.
-- [ ] Test confused deputy, BOLA/BFLA, data exposure, SoD và conditional DB writes.
-- [ ] Test gRPC/GraphQL/worker, direct service bypass và cross-environment identity.
-- [ ] Test concurrent permission changes, stale caches, token revoke, audit accuracy.
-- [ ] Không coi “nội bộ”, “JWT hợp lệ” hoặc “mTLS connected” là PERMIT cuối.
+- [ ] Issue distinct workload identities by service, environment, and trust domain.
+- [ ] Do not use shared static root secrets or all-powerful service accounts.
+- [ ] Authenticate peer/token: trust chain, issuer, signature/algorithm, audience, expiry, token class.
+- [ ] If token sender binding is used, verify the peer workload matches the caller principal.
+- [ ] Do not trust self-declared `X-Service-Name`, `X-User-Id`, `X-Tenant-Id`.
+- [ ] Clear action/permission catalog; do not grant wildcard scopes to services that only need read.
+- [ ] Gateway/mesh blocks early, but the target service PEP always checks business permissions.
+- [ ] Direct routes, gRPC, GraphQL, admin/debug/legacy handlers cannot bypass checks.
+- [ ] Caller service and original user/delegation have separate identities/provenance.
+- [ ] Delegated tokens are restricted to permitted target audience, action scope, user, and tenant.
+- [ ] Machine-owned jobs have dedicated service actions and purpose/tenant scopes, not fake all-powerful users.
+- [ ] PDP checks service permission **and** user permission when an action carries delegation.
+- [ ] Tenant/resource comes from trusted DB/PIP, without trusting ID/path/body as proof of permission.
+- [ ] Object-level, field-level, RBAC/ABAC/ReBAC, SoD, and explicit deny still apply.
+- [ ] Response projection returns only allowed fields.
+- [ ] Data layer has tenant/object/state/version guards and proper transactions to prevent TOCTOU.
+- [ ] RLS/DB roles are not bypassed by shared root runtime credentials.
+- [ ] Workers/queues verify producer/job grants, not treating raw messages as authority.
+- [ ] Idempotency/outbox makes retries safe but does not replace authorization.
+- [ ] Token/cert rotation, key management, revocation, and policy versioning have SLAs.
+- [ ] Authorization cache is keyed by caller/action/object/tenant/user/revision with invalidation.
+- [ ] PDP/PIP errors or missing context must fail closed.
+- [ ] Audits store caller, delegated actor, target, action, tenant/resource, decision, and outcome.
+- [ ] Logs do not contain raw tokens/private keys/PII or sensitive payloads.
+- [ ] Monitor lateral movement, token substitution, cross-tenant attempts, and revoked grants.
+- [ ] Test invalid/missing tokens, audience mismatch, expired claims, and peer mismatch.
+- [ ] Test confused deputy, BOLA/BFLA, data exposure, SoD, and conditional DB writes.
+- [ ] Test gRPC/GraphQL/workers, direct service bypass, and cross-environment identities.
+- [ ] Test concurrent permission changes, stale caches, token revocation, and audit accuracy.
+- [ ] Never treat "internal", "valid JWT", or "mTLS connected" as the final PERMIT.
 
-**Điểm ghi nhớ:** **Xác thực workload không đồng nghĩa có quyền nghiệp vụ.** Mỗi lời gọi giữa microservices cần xác minh **caller identity**, **target audience**, **exact business action**, **tenant/object/field scope** và **user delegation nếu có**. Service đích phải thực thi PEP/PDP cùng guarded data access, bảo vệ worker/token lifecycle và audit **service nào đã làm gì, thay mặt ai, với kết quả thực tế nào**. Đó là cách ngăn confused deputy và privilege escalation lan truyền trong hệ thống phân tán.
+**Key takeaway:** **Authenticating a workload does not mean granting business permissions.** Every call between microservices must verify **caller identity**, **target audience**, **exact business action**, **tenant/object/field scope**, and **user delegation if applicable**. The target service must enforce PEP/PDP along with guarded data access, protect the worker/token lifecycle, and audit **which service did what, on behalf of whom, and with what actual outcome**. That is how to stop confused deputy and privilege escalation from propagating in distributed systems.

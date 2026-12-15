@@ -1,400 +1,400 @@
 # Key Management Practices Statement (KMPS)
 
-> **Chương:** Nền tảng key management  
-> **Phạm vi:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — hiểu và quản trị toàn bộ vòng đời khóa mật mã, từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+> **Chapter:** Key Management Fundamentals  
+> **Scope:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — understand and govern the entire cryptographic key lifecycle, from generation, provisioning, storage, usage, and rotation to revocation and destruction; connecting symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **Key Management Practices Statement (KMPS)** là gì và vì sao một tổ chức cần tài liệu này khi vận hành hệ thống dùng khóa mật mã.
-2. Phân biệt **Key Management Policy (KMP)**, **KMPS**, quy trình thao tác (SOP/runbook) và bằng chứng triển khai.
-3. Xây dựng nội dung KMPS cho các loại khóa như khóa mã hóa dữ liệu (DEK), khóa bọc khóa (KEK), khóa ký số, khóa TLS và khóa gốc trong KMS/HSM.
-4. Ánh xạ từng giai đoạn của vòng đời khóa tới biện pháp kiểm soát, người chịu trách nhiệm, nhật ký và cơ chế khôi phục.
-5. Phát hiện những KMPS chỉ nói chung chung, thiếu khả năng kiểm chứng hoặc bỏ sót rủi ro thực tế.
+1. Explain what a **Key Management Practices Statement (KMPS)** is and why an organization needs this document when operating systems that use cryptographic keys.
+2. Distinguish **Key Management Policy (KMP)**, **KMPS**, standard operating procedures (SOP/runbooks), and implementation evidence.
+3. Author KMPS content for key types such as Data Encryption Keys (DEKs), Key Encryption Keys (KEKs), signing keys, TLS keys, and root keys in KMS/HSM.
+4. Map each stage of the key lifecycle to controls, accountable parties, logs, and recovery mechanisms.
+5. Spot KMPS documents that are overly generic, lack verifiability, or miss real operational risks.
 
-## 2. KMPS là gì?
+## 2. What Is a KMPS?
 
-**Key Management Practices Statement** là bản mô tả có kiểm soát về **những thực hành mà một tổ chức thực sự áp dụng để quản lý khóa mật mã**. KMPS giải thích tổ chức triển khai các yêu cầu của chính sách quản lý khóa bằng hệ thống, quy trình và trách nhiệm cụ thể ra sao, trong phạm vi nào, với bằng chứng nào.
+A **Key Management Practices Statement** is a controlled description of **the practices an organization actually applies to manage cryptographic keys**. A KMPS explains how the organization implements its key management policy requirements through specific systems, procedures, and responsibilities, within which scope, and with what evidence.
 
-Chẳng hạn, câu “khóa mã hóa sản xuất phải được bảo vệ” chưa đủ để người vận hành biết phải làm gì và người kiểm toán biết kiểm tra điều gì. Một KMPS có thể làm rõ: khóa bọc dữ liệu được quản lý trong KMS; quyền dùng khóa gắn với danh tính workload; tài khoản quản trị không mặc nhiên có quyền giải mã dữ liệu; thao tác thay đổi chính sách phải qua phê duyệt; mọi lần gọi API nhạy cảm được ghi nhận trong hệ thống audit tập trung.
+For example, the statement "production encryption keys must be protected" is not enough for operators to know what to do or for auditors to know what to check. A KMPS clarifies: data-wrapping keys are managed in KMS; key usage permissions bind to workload identities; administrative accounts do not automatically hold data decryption rights; policy changes require approval; every sensitive API call is recorded in the centralized audit system.
 
-KMPS là **cam kết mô tả thực hành đang vận hành**, không phải một danh sách mong muốn. Nếu bản tuyên bố nói “phân tách nhiệm vụ” nhưng một tài khoản có thể tự phê duyệt, xuất khóa, xóa log và hủy khóa thì nội dung đó không phản ánh thực tế.
+A KMPS is a **commitment describing operational reality**, not a wish list. If the statement claims "separation of duties" while a single account can self-approve, export keys, delete logs, and destroy keys, the document does not reflect reality.
 
-Trong kiến trúc key management, có thể xem bốn lớp tài liệu như sau:
+In a key management architecture, four documentation layers can be viewed as follows:
 
-| Lớp | Câu hỏi trả lời | Ví dụ |
+| Layer | Question Answered | Example |
 | --- | --- | --- |
-| **KMP — chính sách** | *Phải đáp ứng yêu cầu nào?* | Khóa sản xuất phải có chủ sở hữu, giới hạn mục đích sử dụng và được kiểm toán. |
-| **KMPS — tuyên bố thực hành** | *Tổ chức thực hiện yêu cầu ấy bằng cách nào?* | KEK sản xuất được tạo trong KMS, chỉ workload có danh tính được cấp quyền sử dụng, thay đổi quyền có phê duyệt và lưu audit log. |
-| **SOP/runbook — hướng dẫn thao tác** | *Người trực vận hành thực hiện từng bước gì?* | Các bước đề nghị tạo khóa, kiểm tra cấu hình, phê duyệt, kích hoạt, rollback và xử lý lỗi. |
-| **Bằng chứng** | *Làm sao chứng minh những điều trên đang diễn ra?* | Cấu hình IAM/KMS, phiếu phê duyệt, log sự kiện, báo cáo kiểm tra và biên bản diễn tập khôi phục. |
+| **KMP — Policy** | *Which requirements must be met?* | Production keys must have an owner, restricted usage purposes, and auditing. |
+| **KMPS — Practices Statement** | *How does the organization fulfill those requirements?* | Production KEKs are generated in KMS, only identified workloads receive usage rights, permission changes require approval, and audit logs are retained. |
+| **SOP / runbook** | *What step-by-step actions do on-call operators take?* | Steps to request key creation, verify config, approve, activate, roll back, and handle errors. |
+| **Evidence** | *How do we prove the above are actually happening?* | IAM/KMS configs, approval tickets, event logs, audit reports, and recovery drill records. |
 
-Tài liệu chuyên về **Certificate Practice Statement (CPS)** của hệ thống PKI tập trung vào thực hành của tổ chức cung cấp chứng thư số, chẳng hạn CA. KMPS có phạm vi rộng hơn về quản lý **vật liệu khóa** trong hệ thống: khóa đối xứng, khóa bất đối xứng, khóa ký số, khóa bọc, khóa sao lưu và các thực hành liên quan. Một tổ chức có thể cần cả hai nếu đồng thời quản lý PKI và những hệ thống mã hóa khác.
+A **Certificate Practice Statement (CPS)** in a PKI system focuses on the practices of a certificate-issuing organization such as a CA. A KMPS has broader scope over managing **key material** across systems: symmetric keys, asymmetric keys, signing keys, wrapping keys, backup keys, and related practices. An organization may need both if it manages PKI alongside other cryptographic systems.
 
-### Vì sao KMPS cần thiết?
+### Why Is a KMPS Necessary?
 
-- **Nhất quán:** Các đội phát triển, an ninh, vận hành và kiểm toán cùng hiểu một cách xử lý khóa.
-- **Truy xuất trách nhiệm:** Biết ai sở hữu khóa, ai phê duyệt, ai được phép sử dụng và ai có quyền thay đổi cấu hình.
-- **Giảm rủi ro phụ thuộc cá nhân:** Quy trình không chỉ tồn tại trong trí nhớ của người thiết lập KMS.
-- **Kiểm toán và cải tiến:** Có thể đối chiếu cam kết với cấu hình, nhật ký, kiểm thử và các ngoại lệ đã chấp thuận.
-- **Ứng phó sự cố:** Khi nghi khóa bị lộ, tổ chức biết phải cô lập, thay khóa, mã hóa lại, giữ bằng chứng và phục hồi như thế nào.
+- **Consistency:** Development, security, operations, and audit teams share one understanding of how keys are handled.
+- **Accountability:** Clarity on who owns keys, who approves, who is allowed to use them, and who may change configurations.
+- **Reduced single-person dependency:** Procedures do not live solely in the memory of whoever set up the KMS.
+- **Auditing and continuous improvement:** Commitments can be checked against configurations, logs, tests, and approved exceptions.
+- **Incident response:** When key compromise is suspected, the organization knows how to isolate, replace keys, re-encrypt, preserve evidence, and recover.
 
-## 3. Xác định phạm vi trước khi viết
+## 3. Defining Scope Before Writing
 
-Không có một cách quản lý phù hợp cho mọi loại khóa. Ví dụ, khóa TLS phục vụ xác thực kênh truyền khác DEK mã hóa dữ liệu lưu trữ, và khác khóa riêng dùng ký bản phát hành phần mềm. Vì vậy KMPS phải nói rõ **hệ thống, loại khóa, môi trường và ranh giới tin cậy** mà nó bao phủ.
+No single management approach fits all key types. For example, TLS keys protecting transport authentication differ from DEKs encrypting data at rest, and differ from private keys used to sign software releases. Therefore, a KMPS must state the **systems, key types, environments, and trust boundaries** it covers.
 
-Các thông tin tối thiểu cần xác định:
+Minimum information to define:
 
-| Thuộc tính | Cần ghi rõ điều gì? | Hậu quả nếu bỏ trống |
+| Attribute | What Must Be Stated? | Consequence if Omitted |
 | --- | --- | --- |
-| Hệ thống/dữ liệu | Dịch vụ nào, phân loại dữ liệu nào, môi trường dev/staging/prod nào | Khóa thử nghiệm có thể bị dùng lẫn với sản xuất |
-| Loại khóa và mục đích | DEK, KEK, ký số, TLS, khóa gốc; mã hóa, bọc khóa hay ký | Một khóa bị dùng chéo mục đích và mở rộng phạm vi thiệt hại |
-| Chủ sở hữu | Đội, vai trò và đầu mối chịu trách nhiệm | Khóa “mồ côi”, không ai quyết định thay hoặc hủy |
-| Nguồn tạo và nơi lưu | KMS, HSM, module mật mã phần mềm được chấp thuận; khu vực triển khai | Không biết ranh giới bảo vệ hay nơi có bản sao khóa |
-| Hệ thống sử dụng | Danh tính dịch vụ, ứng dụng, tài khoản và quyền cần thiết | Quyền giải mã quá rộng |
-| Vòng đời | Điều kiện tạo, kích hoạt, xoay vòng, vô hiệu, lưu giữ, hủy | Dữ liệu không giải mã được hoặc khóa lộ còn dùng được |
-| Phụ thuộc | Bản sao lưu, dữ liệu cũ, dịch vụ khác, vùng khôi phục | Xóa khóa làm gián đoạn phục hồi dữ liệu |
-| Bằng chứng | Log, chính sách truy cập, yêu cầu thay đổi, kết quả diễn tập | Không thể chứng minh việc tuân thủ |
+| Systems/data | Which services, data classifications, dev/staging/prod environments | Test keys may be mixed up with production |
+| Key types and purposes | DEK, KEK, signing, TLS, root keys; encryption, wrapping, or signing | A single key used across purposes, widening damage radius |
+| Ownership | Accountable team, role, and point of contact | "Orphaned" keys with no one deciding replacement or destruction |
+| Origin and storage | KMS, HSM, approved software cryptographic module; deployment regions | Unknown protection boundary or locations of key copies |
+| Consuming systems | Service identities, applications, accounts, and required permissions | Overly broad decryption permissions |
+| Lifecycle | Criteria for creation, activation, rotation, disabling, retention, destruction | Data becomes undecryptable or leaked keys remain usable |
+| Dependencies | Backups, legacy data, other services, recovery regions | Deleting a key disrupts data recovery |
+| Evidence | Logs, access policies, change requests, drill results | Inability to prove compliance |
 
-Một **key inventory** (danh mục khóa) hữu ích nên có mã tham chiếu khóa, chủ sở hữu, loại/mục đích, phạm vi dữ liệu, hệ thống dùng, nơi quản lý, trạng thái, thời điểm tạo/kích hoạt, chính sách thời hạn sử dụng, lịch thay khóa, quy tắc lưu bản cũ, phụ thuộc khôi phục và liên kết tới tài liệu phê duyệt. Danh mục này lưu **metadata**, tuyệt đối không dùng làm nơi chứa khóa bí mật dạng rõ.
+A useful **key inventory** should include key reference ID, owner, type/purpose, data scope, consuming systems, custody location, state, creation/activation timestamps, lifetime policy, replacement schedule, legacy retention rules, recovery dependencies, and links to approval records. This inventory stores **metadata**; it must never serve as a store for plaintext secret keys.
 
-### Ví dụ về ranh giới tin cậy
+### Trust Boundary Example
 
-Giả sử một ứng dụng đặt hàng mã hóa địa chỉ giao hàng trong cơ sở dữ liệu. Dữ liệu nằm ở DB, ứng dụng chạy trong cluster, KEK nằm trong dịch vụ KMS. KMPS phải chỉ rõ các ranh giới:
+Suppose an ordering application encrypts shipping addresses in a database. Data resides in the DB, the application runs in a cluster, and the KEK resides in the KMS service. The KMPS must clearly specify the boundaries:
 
-1. Workload được xác thực bằng danh tính riêng trước khi gọi KMS.
-2. KMS quyết định có cho phép bọc/mở bọc DEK hay không.
-3. DEK dạng rõ chỉ hiện diện trong bộ nhớ của thành phần được phép mã hóa/giải mã, trong khoảng thời gian cần thiết; không ghi log hay lưu vào DB.
-4. DB chỉ lưu ciphertext, DEK đã bọc và metadata phiên bản/thuật toán cần thiết để giải mã.
-5. Quản trị DB không mặc nhiên trở thành người có thể gọi KMS để giải mã.
+1. Workloads authenticate with their own identity before calling the KMS.
+2. The KMS decides whether to permit wrapping/unwrapping DEKs.
+3. Plaintext DEKs exist only in the memory of components authorized to encrypt/decrypt, for the duration needed; never logged or stored in the DB.
+4. The DB stores only ciphertext, wrapped DEKs, and version/algorithm metadata required for decryption.
+5. DB administrators do not automatically gain the ability to call KMS to decrypt.
 
-Nếu người có quyền đọc toàn bộ DB **đồng thời** có quyền gọi KMS để giải mã tùy ý, KMPS phải nhận diện đường tấn công này và yêu cầu hạn chế quyền theo workload, dữ liệu, ngữ cảnh và môi trường.
+If someone with full DB read access **also** has permission to call KMS for arbitrary decryption, the KMPS must identify this attack path and require restricting permissions by workload, data, context, and environment.
 
-## 4. Các phần cốt lõi của một KMPS
+## 4. Core Sections of a KMPS
 
-KMPS thường được tổ chức thành các phần sau. Tổ chức có thể thay đổi tên mục, nhưng các quyết định quan trọng cần **đủ cụ thể để kiểm chứng**.
+A KMPS is commonly organized into the following sections. Organizations may adjust section names, provided critical decisions are **specific enough to verify**.
 
-| Phần | Nội dung cần nêu |
+| Section | Content to Cover |
 | --- | --- |
-| Kiểm soát tài liệu | Mã tài liệu, phiên bản, chủ sở hữu, người duyệt, ngày hiệu lực, chu kỳ rà soát, quy trình thay đổi |
-| Mục đích và phạm vi | Hệ thống, dữ liệu, môi trường, loại khóa, đối tượng áp dụng và ngoại lệ |
-| Căn cứ chính sách | Yêu cầu nội bộ, yêu cầu pháp lý/hợp đồng liên quan, chuẩn tham chiếu phù hợp |
-| Quản trị và phân quyền | Vai trò tạo, dùng, quản trị, phê duyệt, kiểm toán; phân tách nhiệm vụ, quyền khẩn cấp |
-| Thiết kế mật mã | Mục đích khóa, thuật toán/bộ tham số được duyệt, giải pháp KMS/HSM, cách sử dụng khóa |
-| Vòng đời khóa | Sinh khóa, cấp phát, kích hoạt, lưu trữ, dùng, sao lưu, khôi phục, xoay vòng, thu hồi và hủy |
-| Bảo vệ và phân phối | Kiểm soát truy cập, kênh truyền, xuất/nhập khóa, bảo vệ plaintext key, vùng địa lý |
-| Giám sát và xử lý sự cố | Log, cảnh báo, quy trình nghi lộ khóa, ứng phó mất khóa/KMS mất khả dụng |
-| Bằng chứng và đánh giá | Chứng cứ tuân thủ, người thu thập, lưu giữ, kiểm thử định kỳ và xử lý sai lệch |
-| Phê duyệt ngoại lệ | Lý do, đánh giá rủi ro, người chấp thuận, biện pháp bù trừ, hạn hết hiệu lực |
+| Document control | Document ID, version, owner, approver, effective date, review cycle, change process |
+| Purpose and scope | Systems, data, environments, key types, applicable entities, and exceptions |
+| Policy basis | Internal requirements, relevant legal/contractual obligations, applicable reference standards |
+| Governance and authorization | Roles for creating, using, administering, approving, auditing; separation of duties, emergency access |
+| Cryptographic design | Key purposes, approved algorithms/parameter sets, KMS/HSM solutions, key usage rules |
+| Key lifecycle | Generation, provisioning, activation, storage, usage, backup, recovery, rotation, revocation, and destruction |
+| Protection and distribution | Access control, transport channels, import/export, plaintext key protection, geographic regions |
+| Monitoring and incident response | Logs, alerts, suspected compromise procedures, lost-key/KMS-outage response |
+| Evidence and assessment | Compliance evidence, collectors, retention, periodic testing, and remediation of gaps |
+| Exception approval | Rationale, risk assessment, approver, compensating controls, expiration date |
 
-**Nguyên tắc viết:** Mỗi phát biểu quan trọng nên xác định được **đối tượng + hành động + điều kiện/quyền hạn + điểm thực thi + bằng chứng**.
+**Writing principle:** Every important statement should identify **subject + action + conditions/permissions + enforcement point + evidence**.
 
-Ví dụ:
+Example:
 
-- Mơ hồ: “Tất cả khóa quan trọng đều được bảo vệ tốt”.
-- Có thể kiểm chứng: “KEK dùng cho dữ liệu khách hàng ở môi trường prod được tạo và giữ trong dịch vụ KMS được phê duyệt; quyền giải mã chỉ cấp cho danh tính dịch vụ đã đăng ký; mọi thay đổi quyền cần phiếu thay đổi được phê duyệt; sự kiện dùng khóa và thay đổi chính sách được gửi đến hệ thống audit”.
+- Vague: "All important keys are well protected."
+- Verifiable: "KEKs used for customer data in the prod environment are generated and kept in the approved KMS service; decryption permissions are granted only to registered service identities; all permission changes require an approved change ticket; key usage events and policy changes are sent to the audit system."
 
-KMPS **không nên** đưa toàn bộ giá trị cấu hình bí mật, đường dẫn credential, seed, secret, token, hoặc vật liệu khóa vào tài liệu. Chỉ cần tham chiếu mã tài nguyên và vị trí lưu bằng chứng an toàn.
+A KMPS **should not** include raw secret configuration values, credential paths, seeds, secrets, tokens, or key material inside the document. Reference resource IDs and secure evidence locations only.
 
-## 5. Phân định vai trò và trách nhiệm
+## 5. Defining Roles and Responsibilities
 
-Thiết kế quyền quản lý khóa phải dựa trên **least privilege** và **separation of duties**. Trong một hệ thống thực tế, vai trò có thể gộp hoặc tách tùy quy mô và mức rủi ro, nhưng KMPS phải nêu rõ lựa chọn và biện pháp kiểm soát.
+Key management authorization must rely on **least privilege** and **separation of duties**. In real systems, roles may be combined or split depending on scale and risk, but the KMPS must state the choice and controls clearly.
 
-| Vai trò | Trách nhiệm điển hình | Giới hạn cần xác định |
+| Role | Typical Responsibilities | Boundaries to Define |
 | --- | --- | --- |
-| **Data/System Owner** | Phân loại dữ liệu, phê duyệt nhu cầu dùng khóa, quyết định thời gian lưu dữ liệu | Không có quyền trực tiếp đọc khóa chỉ vì là chủ hệ thống |
-| **Key Custodian / KMS Administrator** | Cấp phát, cấu hình, thay đổi trạng thái khóa theo quy trình | Không tự động có quyền giải mã dữ liệu nghiệp vụ |
-| **Security/Approver** | Phê duyệt kiểm soát, ngoại lệ, thay khóa rủi ro cao, xử lý sự cố | Không tự ý bỏ qua dấu vết kiểm toán |
-| **Application/Workload Identity** | Gọi thao tác mã hóa, giải mã, ký/xác minh đúng mục đích | Không được sửa policy, xuất khóa hoặc xóa khóa |
-| **Auditor/Monitor** | Đọc bằng chứng, kiểm tra thay đổi và phát hiện bất thường | Quyền đọc log/cấu hình không đồng nghĩa quyền dùng khóa |
-| **Incident Responder** | Cô lập danh tính, vô hiệu khóa, phối hợp thay khóa và phục hồi | Quyền khẩn cấp cần giới hạn thời gian và được hậu kiểm |
+| **Data/System Owner** | Classifies data, approves key usage needs, decides data retention duration | No direct access to read keys simply by being system owner |
+| **Key Custodian / KMS Administrator** | Provisions, configures, transitions key states per procedure | Does not automatically get permission to decrypt business data |
+| **Security/Approver** | Approves controls, exceptions, high-risk key replacements, incident handling | Cannot unilaterally bypass audit trails |
+| **Application/Workload Identity** | Calls encrypt, decrypt, sign/verify operations for intended purpose | Cannot modify policies, export keys, or delete keys |
+| **Auditor/Monitor** | Reads evidence, inspects changes, detects anomalies | Read access to logs/configs does not mean key usage permission |
+| **Incident Responder** | Isolates identities, disables keys, coordinates replacement and recovery | Emergency permissions must be time-bounded and reviewed post-incident |
 
-Với khóa gốc, khóa bảo vệ số lượng lớn dữ liệu hoặc khóa ký có giá trị cao, có thể bổ sung **dual control** (hai người cùng tham gia/phê duyệt) và **split knowledge** (không một cá nhân nắm toàn bộ bí mật, khi kiến trúc yêu cầu). Hai cơ chế này khác nhau: hai người phê duyệt thao tác chưa chắc làm cho vật liệu khóa được chia thành các phần.
+For root keys, keys protecting large volumes of data, or high-value signing keys, **dual control** (two people participating/approving together) and **split knowledge** (no single individual holds the entire secret, when architecture requires) can be added. These two mechanisms differ: two people approving an operation does not mean key material itself is split into shares.
 
-Quyền khẩn cấp (**break-glass**) phải có điều kiện kích hoạt, thời gian hiệu lực, ghi log độc lập, thông báo và xem xét sau sự kiện. Không thể coi tài khoản quản trị toàn quyền không giám sát là một quy trình khẩn cấp an toàn.
+Emergency (**break-glass**) permissions must have activation criteria, validity windows, independent logging, notifications, and post-event review. An unmonitored full-privilege admin account cannot be treated as a safe emergency process.
 
-## 6. Tuyên bố thực hành theo vòng đời khóa
+## 6. Lifecycle Practice Statements
 
-Một KMPS tốt không dừng ở câu “có cơ chế xoay vòng khóa”; tài liệu phải mô tả những hành động và bằng chứng ở **từng giai đoạn**.
+A good KMPS does not stop at "we have key rotation"; the document must describe actions and evidence at **each stage**.
 
-| Giai đoạn | Thực hành cần mô tả | Bằng chứng có thể kiểm tra |
+| Stage | Practices to Describe | Verifiable Evidence |
 | --- | --- | --- |
-| **1. Yêu cầu/tạo lập** | Phê duyệt mục đích khóa, phân loại, loại khóa; tạo bằng bộ sinh số ngẫu nhiên mật mã phù hợp hoặc trong hệ thống được chấp thuận | Yêu cầu cấp khóa, cấu hình thuật toán, sự kiện tạo khóa |
-| **2. Đăng ký/cấp phát** | Gắn mã khóa, owner, môi trường, purpose, policy và quyền sử dụng | Key inventory, cấu hình IAM/KMS, ticket |
-| **3. Phân phối/kích hoạt** | Giao quyền cho đúng workload; nếu chuyển vật liệu khóa thì dùng kênh/cơ chế bảo vệ được phê duyệt | Log cấp quyền, kiểm tra quyền, biên bản chuyển giao |
-| **4. Lưu trữ** | Bảo vệ khóa tại nơi lưu; kiểm soát xuất khóa, bản sao, vùng dự phòng; quản lý khóa gốc/KEK | KMS/HSM policy, cấu hình sao lưu và hạn chế xuất |
-| **5. Sử dụng** | Chỉ cho phép thao tác đúng mục đích; kiểm tra danh tính và ngữ cảnh; hạn chế hiện diện khóa dạng rõ | Log API KMS, kiểm tra quyền workload, kết quả kiểm thử |
-| **6. Thay/xoay vòng** | Điều kiện thay theo chính sách, rủi ro hoặc sự cố; chuyển dữ liệu/ứng dụng sang khóa mới; kế hoạch rollback | Kế hoạch thay khóa, log phiên bản khóa, kết quả kiểm tra dữ liệu |
-| **7. Tạm ngừng/thu hồi** | Khóa bị nghi lộ hoặc không còn được dùng phải ngăn sử dụng mới; đánh giá tác động tới dữ liệu cũ | Sự kiện disable/revoke, phiếu xử lý, log truy cập bị chặn |
-| **8. Lưu giữ/khôi phục** | Xác định khóa cũ nào còn cần để đọc dữ liệu hoặc xác minh chữ ký; bảo vệ bản lưu và thử khôi phục | Kiểm thử restore, danh mục bản phụ thuộc, nhật ký truy cập |
-| **9. Hủy** | Phê duyệt, kiểm tra phụ thuộc, hủy mọi bản còn liên quan theo khả năng kỹ thuật và quy định lưu giữ | Hồ sơ phê duyệt, log/sự kiện hủy, biên bản xác nhận |
+| **1. Request / generation** | Approve key purpose, classification, key type; generate via suitable CSPRNG or inside an approved system | Key provisioning request, algorithm config, key creation event |
+| **2. Registration / provisioning** | Attach key ID, owner, environment, purpose, policy, and usage permissions | Key inventory, IAM/KMS config, ticket |
+| **3. Distribution / activation** | Grant permissions to the right workload; if transferring key material, use approved protected channels/mechanisms | Permission grant logs, permission checks, handover records |
+| **4. Storage** | Protect keys at rest; control exports, replicas, standby regions; manage root keys/KEKs | KMS/HSM policies, backup config, and export restrictions |
+| **5. Usage** | Permit only intended operations; check identity and context; minimize plaintext key presence | KMS API logs, workload permission checks, test results |
+| **6. Replacement / rotation** | Triggers for replacement by policy, risk, or incident; migrating data/apps to new key; rollback plan | Key replacement plan, key version logs, data verification results |
+| **7. Suspension / revocation** | Suspected or retired keys must block new usage; assess impact on legacy data | Disable/revoke events, incident tickets, blocked-access logs |
+| **8. Retention / recovery** | Identify which old keys remain needed to read data or verify signatures; protect stored copies and test recovery | Restore tests, dependency inventory, access logs |
+| **9. Destruction** | Approval, dependency checks, destroying all remaining relevant copies per technical capability and retention rules | Approval records, destruction logs/events, confirmation sign-offs |
 
-### 6.1. Sinh khóa và lựa chọn thuật toán
+### 6.1. Key Generation and Algorithm Selection
 
-KMPS phải yêu cầu khóa được sinh từ nguồn ngẫu nhiên có chất lượng mật mã phù hợp, thông qua thư viện hoặc mô-đun được tổ chức phê duyệt. **Không** lấy timestamp, ID tăng dần, mật khẩu người dùng hay hàm random thông thường làm khóa.
+The KMPS must require keys to be generated from a cryptographically suitable source of randomness via an organization-approved library or module. **Do not** use timestamps, sequential IDs, user passwords, or general-purpose random functions as keys.
 
-Với mỗi loại khóa, nêu rõ họ thuật toán, tham số/bậc an toàn được phép, mục đích sử dụng và cách thay đổi khi thuật toán không còn phù hợp. Chẳng hạn:
+For each key type, specify the algorithm family, permitted parameters/security strengths, intended purpose, and how transitions occur when an algorithm is deprecated. For instance:
 
-- **Khóa đối xứng:** mã hóa dữ liệu bằng thuật toán và chế độ mã hóa có xác thực (ví dụ AES-GCM với quản lý nonce đúng quy tắc); tránh tái sử dụng nonce dưới cùng một khóa nếu cấu hình yêu cầu nonce duy nhất.
-- **Khóa bất đối xứng:** phân biệt cặp khóa để ký/xác minh với cặp khóa để trao đổi hoặc bao gói khóa; hạn chế dùng lại một cặp khóa cho nhiều mục đích.
-- **Khóa ký số:** bảo vệ khóa riêng ở ranh giới tin cậy phù hợp; khóa công khai và metadata chứng thư có thể cần được lưu để xác minh chữ ký cũ.
-- **TLS:** mô tả nguồn quản lý khóa riêng của máy chủ, chứng thư, cơ chế gia hạn và quyền truy cập; không đồng nhất việc gia hạn chứng thư với việc thay khóa cho dữ liệu lưu trữ.
+- **Symmetric keys:** encrypt data using authenticated encryption algorithms and modes (e.g., AES-GCM with proper nonce rules); prevent nonce reuse under the same key when uniqueness is required.
+- **Asymmetric keys:** distinguish key pairs for signing/verification from key pairs for key exchange or key wrapping; avoid reusing one key pair across multiple purposes.
+- **Digital signing keys:** protect the private key inside an appropriate trust boundary; public keys and certificate metadata may need retention to verify legacy signatures.
+- **TLS:** describe the management source for server private keys, certificates, renewal mechanisms, and access rights; do not conflate certificate renewal with rotating keys for data at rest.
 
-Chọn độ dài khóa và thuật toán theo mô hình đe dọa, chính sách và yêu cầu pháp lý áp dụng. KMPS có thể viện dẫn bộ tiêu chuẩn của tổ chức (ví dụ các hướng dẫn NIST SP 800-57) nhưng vẫn phải chỉ rõ **cấu hình thực tế** và cách kiểm soát thay đổi của hệ thống.
+Choose key lengths and algorithms according to the threat model, policies, and applicable regulations. The KMPS can cite organizational standards (e.g., NIST SP 800-57 guidance) while still specifying **actual configurations** and change control for the system.
 
-### 6.2. Quản lý lưu trữ, truy cập và xuất khóa
+### 6.2. Storage, Access, and Key Export Management
 
-**KMS** cung cấp các chức năng quản lý vòng đời khóa và chính sách sử dụng. **HSM** là thiết bị/mô-đun chuyên dụng bảo vệ thao tác mật mã và vật liệu khóa dưới một ranh giới bảo mật xác định. Một dịch vụ KMS có thể được hậu thuẫn bằng HSM; điều đó không mặc định có nghĩa mọi khóa và mọi thao tác của hệ thống đều ở bên trong HSM.
+**KMS** provides key lifecycle management and usage policy functions. **HSM** is a dedicated device/module protecting cryptographic operations and key material beneath a defined security boundary. A KMS service may be backed by an HSM; that does not automatically imply every key and every system operation runs inside the HSM.
 
-KMPS cần nêu:
+The KMPS should state:
 
-1. Loại khóa nào được tạo và giữ bên trong KMS/HSM, loại nào được nhập từ bên ngoài; ai có quyền yêu cầu thao tác.
-2. Vật liệu khóa có được phép xuất hay không, dưới điều kiện nào, bằng phương thức bảo vệ nào; ai xác nhận và lưu bằng chứng.
-3. Phân biệt quyền **quản trị tài nguyên khóa**, **sử dụng khóa** và **đọc dữ liệu đã mã hóa**.
-4. Cách xác thực workload (ví dụ workload identity và thông tin xác thực ngắn hạn), hạn chế theo môi trường, dự án, vùng hoặc ngữ cảnh mã hóa.
-5. Cách thu hồi quyền khi nhân sự rời vị trí, workload bị xâm nhập hoặc quan hệ tin cậy hết hạn.
+1. Which key types are generated and held inside KMS/HSM, and which are imported externally; who is authorized to request operations.
+2. Whether key material may be exported, under what conditions, and with what protection mechanism; who confirms and retains evidence.
+3. Separation between **key resource administration**, **key usage**, and **reading encrypted data**.
+4. How workloads authenticate (e.g., workload identity and short-lived credentials), scoped by environment, project, region, or encryption context.
+5. How permissions are revoked when personnel change roles, workloads are compromised, or trust relationships expire.
 
-Đối với khóa không xuất được, một API “decrypt” được cấp quá rộng vẫn có thể trở thành **oracle giải mã**: kẻ tấn công không cần lấy được byte của KEK, chỉ cần lạm dụng quyền gọi dịch vụ. Vì vậy yêu cầu “non-exportable” không thay thế kiểm soát truy cập và giám sát.
+For non-exportable keys, an overly broad "decrypt" API can still act as a **decryption oracle**: an attacker does not need the KEK bytes, only to abuse the service call permission. Hence "non-exportable" does not replace access control and monitoring.
 
-### 6.3. Envelope encryption: DEK và KEK
+### 6.3. Envelope Encryption: DEK and KEK
 
-**Envelope encryption** chia trách nhiệm:
+**Envelope encryption** splits responsibilities:
 
-- **DEK (Data Encryption Key):** trực tiếp mã hóa dữ liệu.
-- **KEK (Key Encryption Key):** bọc/bảo vệ DEK; thường được quản lý bằng KMS/HSM.
-- **Wrapped DEK:** DEK đã được mã hóa/bọc bằng KEK; có thể lưu cạnh ciphertext nếu kiểm soát truy cập và metadata phù hợp.
+- **DEK (Data Encryption Key):** directly encrypts data.
+- **KEK (Key Encryption Key):** wraps/protects the DEK; usually managed by KMS/HSM.
+- **Wrapped DEK:** DEK encrypted/wrapped by the KEK; can be stored next to ciphertext if access control and metadata are sound.
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng có danh tính được cấp quyền] -->|Yêu cầu DEK hoặc giải bọc DEK| B[KMS/HSM quản lý KEK]
-    B -->|Kiểm tra policy và thực hiện thao tác khóa| A
-    A -->|Dùng DEK trong bộ nhớ để mã hóa| C[Ciphertext]
-    A -->|Lưu DEK đã bọc| D[Wrapped DEK]
-    C --> E[(Kho lưu dữ liệu)]
+    A[Application with authorized identity] -->|Request DEK or unwrap DEK| B[KMS/HSM managing KEK]
+    B -->|Check policy and perform key operation| A
+    A -->|Use DEK in memory to encrypt| C[Ciphertext]
+    A -->|Store wrapped DEK| D[Wrapped DEK]
+    C --> E[(Data store)]
     D --> E
-    E -->|Đọc ciphertext và wrapped DEK| A
+    E -->|Read ciphertext and wrapped DEK| A
 ~~~
 
-Ở một số mô hình, API tạo DEK trả về cả DEK dạng rõ và wrapped DEK cho ứng dụng; ở mô hình khác thao tác được thực hiện trong mô-đun tin cậy. KMPS phải mô tả **mô hình thực sự dùng**, cách giới hạn thời gian lưu DEK dạng rõ trong bộ nhớ và cách ngăn lộ qua log, crash dump, telemetry hoặc cache.
+In some models, the DEK generation API returns both the plaintext DEK and wrapped DEK to the application; in others, operations execute inside a trusted module. The KMPS must describe the **model actually used**, how plaintext DEK residence in memory is minimized, and how exposure via logs, crash dumps, telemetry, or caches is prevented.
 
-Ba khái niệm thường bị nhầm:
+Three commonly confused concepts:
 
-| Thao tác | Điều gì thay đổi? | Có tự khắc phục mọi rủi ro lộ khóa không? |
+| Operation | What Changes? | Does It Automatically Remediate All Key Compromise Risks? |
 | --- | --- | --- |
-| **Xoay KEK** | Tạo/chọn phiên bản KEK mới cho các thao tác bọc khóa tiếp theo | Không. Ciphertext cũ và wrapped DEK cũ vẫn có thể phụ thuộc KEK cũ. |
-| **Rewrap DEK** | Mở bọc rồi bọc lại **cùng DEK** dưới KEK mới, theo quy trình an toàn | Không. Nếu chính DEK đã lộ thì dữ liệu mã hóa bằng DEK ấy vẫn có rủi ro. |
-| **Đổi DEK và mã hóa lại dữ liệu** | Sinh DEK mới, giải mã/mã hóa lại dữ liệu hoặc thay cơ chế lưu trữ tương đương | Giảm phụ thuộc DEK cũ, nhưng còn phải xử lý bản sao dữ liệu, backup, quyền truy cập và bằng chứng sự cố. |
+| **Rotate KEK** | Creates/selects a new KEK version for subsequent key-wrapping operations | No. Old ciphertexts and old wrapped DEKs may still depend on the old KEK. |
+| **Rewrap DEK** | Unwraps and rewraps the **same DEK** under the new KEK via a secure workflow | No. If the DEK itself leaked, data encrypted with that DEK remains at risk. |
+| **Replace DEK and re-encrypt data** | Generates a new DEK, decrypts/re-encrypts data or replaces storage equivalently | Reduces reliance on the old DEK, yet data copies, backups, access rights, and incident evidence must still be handled. |
 
-KMPS phải chỉ rõ khi xoay KEK thì dữ liệu cũ được đọc như thế nào, có rewrap hay không, thời hạn loại bỏ phiên bản cũ là bao lâu và cách xác minh khả năng khôi phục. Không được mô tả xoay KEK như một bảo đảm rằng toàn bộ dữ liệu đã được mã hóa lại.
+The KMPS must clarify how legacy data is read when rotating a KEK, whether rewrapping happens, how long old versions remain before removal, and how recoverability is verified. Never describe KEK rotation as a guarantee that all data has been re-encrypted.
 
-### 6.4. Cryptoperiod, xoay vòng và thay khóa do sự cố
+### 6.4. Cryptoperiod, Rotation, and Incident-Driven Key Replacement
 
-**Cryptoperiod** là khoảng thời gian khóa được cho phép dùng cho một hay nhiều chức năng mật mã cụ thể. Thời gian **dùng để mã hóa/ký mới** có thể khác thời gian cần **giữ khóa để giải mã/xác minh dữ liệu cũ**.
+**Cryptoperiod** is the time span during which a key is authorized for one or more specific cryptographic functions. The duration **used for new encryption/signing** may differ from how long the key must be **retained to decrypt/verify legacy data**.
 
-KMPS nên xác định:
+The KMPS should specify:
 
-- Căn cứ chọn thời hạn: mức nhạy cảm dữ liệu, khối lượng sử dụng, thuật toán, mức độ lộ diện, yêu cầu lưu giữ và khả năng vận hành.
-- Sự kiện kích hoạt thay sớm: nghi xâm nhập workload, thay đổi nhân sự có đặc quyền, lộ secret, cấu hình sai, phát hiện thuật toán không còn phù hợp, thay hệ thống quản lý khóa.
-- Phương thức thay: tạo key/version mới, cấp quyền, chuyển traffic, mã hóa lại/rewrap (nếu cần), xác minh tương thích, ngừng dùng khóa cũ, thu hồi quyền.
-- Quy tắc khóa cũ: chỉ cho phép giải mã dữ liệu lịch sử nếu còn cần, lưu ở trạng thái hạn chế, không tiếp tục mã hóa dữ liệu mới.
-- Cơ chế phát hiện khóa quá hạn và ghi nhận ngoại lệ có thời hạn.
+- Criteria for choosing lifetimes: data sensitivity, usage volume, algorithm, exposure level, retention obligations, and operational capability.
+- Early replacement triggers: suspected workload compromise, privileged staff changes, secret exposure, misconfiguration, algorithm deprecation, or key management system changes.
+- Replacement method: creating new key/version, granting permissions, shifting traffic, re-encrypting/rewrapping (if needed), verifying compatibility, retiring old key, revoking rights.
+- Legacy key rules: permit only decrypting historical data if still needed, hold in a restricted state, block new data encryption.
+- Mechanisms to detect overdue keys and record time-bounded exceptions.
 
-**Không có một chu kỳ xoay vòng cố định phù hợp mọi loại khóa.** Ví dụ “thay KEK mỗi 180 ngày” có thể là một quyết định trong KMPS của *một hệ thống minh họa*, không phải chuẩn bắt buộc cho mọi hệ thống. Xoay khóa quá thường xuyên nhưng thiếu kế hoạch kiểm thử và khôi phục cũng có thể gây mất dữ liệu.
+**There is no single fixed rotation cycle appropriate for all key types.** For example, "replace KEK every 180 days" might be a decision in *one illustrative system's* KMPS, not a universal mandate. Rotating too frequently without testing and recovery plans can itself cause data loss.
 
-### 6.5. Sao lưu, khôi phục, lưu trữ dài hạn và hủy
+### 6.5. Backup, Recovery, Long-Term Archival, and Destruction
 
-Khả năng **giữ bí mật khóa** và **khả năng khôi phục khóa khi xảy ra sự cố** đều quan trọng. Phải đánh giá rủi ro thất lạc khóa: dữ liệu vẫn còn trên đĩa nhưng có thể không bao giờ giải mã được.
+**Keeping keys secret** and **recovering keys during incidents** are both vital. Evaluate the risk of losing keys: data still sits on disk yet may never be decryptable again.
 
-KMPS cần mô tả các trường hợp phục hồi (mất vùng hạ tầng, xóa nhầm, lỗi policy, bị khóa tài khoản, KMS/HSM không khả dụng), phương án bảo vệ bản sao, người phê duyệt phục hồi, các bước diễn tập và cách xác minh dữ liệu mẫu sau khôi phục. Một số khóa HSM/KMS **không cho phép xuất vật liệu**; khi đó kế hoạch khả dụng có thể dựa vào khả năng dự phòng, nhân bản hoặc phương thức khôi phục mà nhà cung cấp hỗ trợ, thay vì sao lưu byte khóa ra ngoài.
+The KMPS must describe recovery scenarios (region outage, accidental deletion, policy error, account lockout, KMS/HSM unavailability), copy protection methods, recovery approvers, drill steps, and how sample data is verified post-recovery. Some HSM/KMS keys **forbid exporting material**; in those cases, availability plans may rely on provider-supported redundancy, replication, or recovery workflows rather than exporting raw key bytes externally.
 
-Đối với khóa ký số, giữ được thông tin để **xác minh chữ ký cũ** khác với việc tiếp tục cho phép **tạo chữ ký mới**. Khóa ký riêng đã thu hồi không nên tiếp tục ký; việc xác minh lịch sử có thể cần khóa công khai, chứng thư, bằng chứng trạng thái chứng thư và thời điểm ký.
+For digital signing keys, keeping information to **verify old signatures** differs from continuing to permit **creating new signatures**. Revoked private signing keys should no longer sign; historical verification may require public keys, certificates, certificate-status evidence, and signing timestamps.
 
-Trước khi hủy khóa, phải kiểm tra dữ liệu gốc, dữ liệu trong backup, snapshot, bản sao chéo vùng, lịch sử phiên bản và nghĩa vụ lưu giữ. **Cryptographic erasure** chỉ có cơ sở khi dữ liệu thực sự phụ thuộc vào khóa đó và không còn bản sao khóa hữu dụng nào khác; nút “schedule deletion” của KMS không tự chứng minh rằng tất cả ciphertext, bản sao khóa và bộ nhớ đệm đã bị xử lý ngay.
+Before destroying a key, inspect primary data, backup data, snapshots, cross-region replicas, version history, and retention obligations. **Cryptographic erasure** is grounded only when data genuinely depends on that key and no other usable key copy remains; clicking "schedule deletion" in KMS does not prove all ciphertexts, key replicas, and caches have been addressed immediately.
 
-### 6.6. Thu hồi: phải mô tả hệ quả kỹ thuật
+### 6.6. Revocation: Describe Technical Consequences
 
-**Disable/revoke** có thể ngăn sử dụng khóa trong tương lai theo chính sách của hệ thống quản lý khóa, nhưng không thu hồi dữ liệu đã bị giải mã hoặc các byte khóa đã bị sao chép trước đó.
+**Disable/revoke** can prevent future key usage under the key management system's policies, yet it cannot recall data already decrypted or key bytes previously copied.
 
-Một KMPS rõ ràng phải phân biệt:
+A clear KMPS must distinguish:
 
-- **Khóa đối xứng/DEK lộ:** cần xác định phạm vi ciphertext bị ảnh hưởng, thay DEK và mã hóa lại phần dữ liệu cần bảo vệ.
-- **KEK hoặc quyền giải bọc lộ:** khóa/thu hồi quyền truy cập, đánh giá lịch sử sử dụng và các DEK có khả năng bị giải bọc; thay KEK/rewrap và có thể thay cả DEK theo phân tích sự cố.
-- **Khóa ký riêng lộ:** chặn ký mới, thu hồi chứng thư nếu có, phát hành khóa/chứng thư thay thế, điều tra chữ ký bất thường; không mặc định coi mọi chữ ký lịch sử là hợp lệ hay không hợp lệ khi chưa đánh giá.
-- **Danh tính workload lộ:** thu hồi token/credential, sửa chính sách và khóa quyền; xem xét liệu kẻ tấn công đã gọi API KMS hợp lệ trong thời gian bị xâm nhập.
+- **Symmetric key/DEK compromise:** determine the scope of affected ciphertexts, replace the DEK, and re-encrypt data requiring protection.
+- **KEK or unwrap permission compromise:** lock/revoke access permissions, review usage history and DEKs potentially unwrapped; replace KEK/rewrap and potentially replace DEKs per incident analysis.
+- **Private signing key compromise:** block new signing, revoke certificates if applicable, issue replacement keys/certificates, investigate anomalous signatures; do not assume all historical signatures are valid or invalid without assessment.
+- **Workload identity compromise:** revoke tokens/credentials, update policies, and lock permissions; investigate whether the attacker invoked legitimate KMS APIs during compromise.
 
-Những thao tác này phải có owner, mốc thời gian, cách giám sát và điều kiện xác nhận hoàn tất.
+These actions must have owners, timelines, monitoring methods, and completion verification criteria.
 
-## 7. Kiểm toán, giám sát và xử lý ngoại lệ
+## 7. Auditing, Monitoring, and Exception Handling
 
-Tài liệu KMPS nên quy định các sự kiện cần ghi nhận: tạo khóa, cấp/thu hồi quyền, thay chính sách, import/export nếu được phép, sử dụng encrypt/decrypt/sign/unwrap theo mức độ có thể quan sát, disable, lịch xóa, hủy, restore và truy cập break-glass.
+The KMPS should mandate events to record: key creation, permission grants/revocations, policy changes, import/export where permitted, encrypt/decrypt/sign/unwrap usage to the observable extent, disable, deletion scheduling, destruction, restore, and break-glass access.
 
-Với mỗi lớp sự kiện, chỉ rõ **thời gian, danh tính gọi, tài nguyên khóa, hành động, kết quả, nguồn gọi và correlation ID** khi khả dụng. Nhật ký không được ghi vật liệu khóa dạng rõ, plaintext nhạy cảm hoặc thông tin xác thực. Log cần được bảo vệ trước sửa/xóa trái phép, có chính sách lưu giữ và cách truy vấn khi điều tra.
+For each event class, specify **timestamp, caller identity, key resource, action, outcome, call source, and correlation ID** when available. Logs must never contain plaintext key material, sensitive plaintext, or credentials. Logs must be protected from unauthorized modification/deletion, have a retention policy, and be queryable during investigations.
 
-Các chỉ báo cần theo dõi có thể gồm:
+Indicators to monitor may include:
 
-- Workload dev bất ngờ gọi khóa prod hoặc yêu cầu giải mã từ vị trí bất thường.
-- Danh tính chưa từng được cấp quyền gọi decrypt/unwrap nhiều lần, hoặc số lần lỗi tăng mạnh.
-- Thay đổi policy cho phép nhóm quản trị rộng hơn sử dụng khóa.
-- Yêu cầu xuất khóa, lên lịch xóa khóa hoặc thay trạng thái khóa ngoài khung thay đổi đã phê duyệt.
-- Không có audit log trong khoảng thời gian mà hệ thống đáng lẽ phải phát sự kiện.
+- A dev workload unexpectedly calling a prod key or requesting decryption from an unusual location.
+- An identity never granted permission calling decrypt/unwrap repeatedly, or sharp spikes in error counts.
+- Policy changes enabling a broader admin group to use keys.
+- Key export requests, scheduled deletions, or key state transitions outside approved change windows.
+- Missing audit logs during intervals when the system should have emitted events.
 
-Không phải nhà cung cấp nào cũng cung cấp cùng loại log hoặc cùng độ chi tiết cho mọi API. KMPS phải phản ánh **khả năng giám sát thực tế**, xác định lỗ hổng quan sát và nêu biện pháp bù trừ, chẳng hạn audit ở lớp ứng dụng hoặc cơ chế đối soát.
+Not every provider offers identical log types or granularity across all APIs. The KMPS must reflect **actual monitoring capabilities**, identify observability gaps, and state compensating controls such as application-layer auditing or reconciliation checks.
 
-### Sự cố: mô hình quyết định
+### Incidents: Decision Model
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện nghi lộ khóa hoặc lạm dụng quyền] --> B[Phân loại khóa và xác định dữ liệu, hệ thống liên quan]
-    B --> C[Chặn quyền truy cập hoặc vô hiệu khóa theo phương án ứng phó]
-    C --> D[Giữ bằng chứng, phân tích thời gian và phạm vi tác động]
-    D --> E{Chỉ lộ quyền dùng khóa hay có khả năng lộ vật liệu khóa/DEK?}
-    E -->|Quyền dùng| F[Thu hồi danh tính, rà soát lịch sử gọi API]
-    E -->|Có thể lộ khóa| G[Thay khóa, rewrap hoặc mã hóa lại theo phạm vi]
-    F --> H[Kiểm tra phục hồi và giám sát tái diễn]
+    A[Detect suspected key compromise or permission abuse] --> B[Classify key and identify related data and systems]
+    B --> C[Block access permissions or disable key per response plan]
+    C --> D[Preserve evidence, analyze timeframe and impact scope]
+    D --> E{Only usage permission leaked or possible key material/DEK leak?}
+    E -->|Usage permission| F[Revoke identity, review API call history]
+    E -->|Possible key leak| G[Replace key, rewrap or re-encrypt per scope]
+    F --> H[Verify recovery and monitor for recurrence]
     G --> H
-    H --> I[Cập nhật KMPS, chính sách, runbook và bằng chứng]
+    H --> I[Update KMPS, policies, runbooks, and evidence]
 ~~~
 
-Trong xử lý sự cố, việc disable khóa có thể khiến dịch vụ ngừng giải mã dữ liệu hợp lệ. Vì vậy phải có phương án cô lập hợp lý, phân quyền quyết định và thử nghiệm khôi phục trước đó. Không vì ưu tiên tính sẵn sàng mà bỏ qua nguy cơ dữ liệu đã bị xâm phạm.
+During incident handling, disabling a key may prevent services from decrypting valid data. Therefore, establish sensible isolation measures, decision authority, and prior recovery testing. Never ignore the risk of already-compromised data simply to prioritize availability.
 
-**Ngoại lệ KMPS** phải được quản lý rõ ràng: yêu cầu nào chưa đáp ứng, phạm vi, lý do kinh doanh, đánh giá rủi ro, biện pháp bù trừ, người chấp thuận, ngày hết hạn và người phụ trách đóng ngoại lệ. Ngoại lệ không thể biến một thực hành chưa triển khai thành cam kết đã đáp ứng.
+**KMPS exceptions** must be explicitly governed: which requirement is unmet, scope, business justification, risk assessment, compensating controls, approver, expiration date, and person responsible for closing the exception. An exception does not turn an unimplemented practice into a fulfilled commitment.
 
-## 8. Ví dụ: KMPS rút gọn cho ứng dụng đặt hàng
+## 8. Example: Condensed KMPS for an Ordering Application
 
-Đây là **ví dụ giả định dùng để học**, không phải quy định bắt buộc cho mọi hệ thống. Ứng dụng “OrderLab” lưu địa chỉ giao hàng được mã hóa trong cơ sở dữ liệu. Workload chạy trên hạ tầng đám mây và dùng KMS để bảo vệ KEK; dữ liệu được mã hóa bằng DEK.
+This is a **hypothetical learning example**, not a mandatory rule for every system. The "OrderLab" application stores encrypted shipping addresses in a database. Workloads run on cloud infrastructure and use KMS to protect the KEK; data is encrypted with DEKs.
 
-### 8.1. Bản tuyên bố thực hành mẫu
+### 8.1. Sample Practices Statement
 
-| ID | Cam kết và cách triển khai cụ thể | Trách nhiệm | Bằng chứng |
+| ID | Commitment and Specific Implementation | Accountability | Evidence |
 | --- | --- | --- | --- |
-| KM-01 | Mọi KEK ở prod có mã quản lý, owner, môi trường, mục đích và hệ thống sử dụng trong key inventory | Security + System Owner | Danh mục khóa đối chiếu tài nguyên KMS |
-| KM-02 | KEK prod do KMS được phê duyệt quản lý; không xuất vật liệu KEK nếu hệ thống không cho phép và policy cấm yêu cầu xuất | KMS Administrator | Cấu hình key origin/policy và kết quả kiểm tra |
-| KM-03 | Mỗi đối tượng dữ liệu được mã hóa bằng DEK theo thiết kế ứng dụng; DB chỉ giữ ciphertext, wrapped DEK và metadata cần thiết | Development Lead | Kiểm tra mô hình dữ liệu, test tích hợp |
-| KM-04 | Chỉ danh tính dịch vụ OrderLab-prod được phép gọi unwrap/decrypt cho đúng phạm vi khóa; môi trường dev/staging dùng khóa tách biệt | Security + Platform | IAM/KMS policy, kiểm thử truy cập được phép/bị từ chối |
-| KM-05 | Quyền thay chính sách khóa tách khỏi quyền nghiệp vụ giải mã; thay đổi quyền phải được phê duyệt và hậu kiểm | Security Approver | Phiếu thay đổi, log IAM/KMS |
-| KM-06 | DEK dạng rõ chỉ dùng tạm trong bộ nhớ khi cần, không ghi vào DB, log, tracing hoặc cấu hình | Development Lead | Code review, kiểm thử log, scan rò rỉ secret |
-| KM-07 | Xoay KEK theo thời hạn do chính sách nội bộ quyết định hoặc sớm hơn khi có sự cố; có kế hoạch chuyển đổi khóa cũ và kiểm thử giải mã | Key Owner + Platform | Lịch/phiếu thay, kết quả kiểm tra dữ liệu cũ |
-| KM-08 | Khi nghi lộ DEK, đánh giá dữ liệu liên quan và thay DEK/mã hóa lại theo kế hoạch ứng phó; chỉ rewrap không đủ | Incident Commander | Hồ sơ sự cố, log migration, kiểm tra checksum/tính toàn vẹn |
-| KM-09 | Có phương án đọc dữ liệu hợp lệ trong khôi phục thảm họa và diễn tập định kỳ trên dữ liệu thử nghiệm | SRE + Data Owner | Kết quả diễn tập, biên bản restore |
-| KM-10 | Sự kiện dùng khóa và thay policy được gom vào audit tập trung; cảnh báo cho thay đổi có rủi ro và truy cập bất thường | SOC/Platform | Truy vấn log, mẫu cảnh báo, báo cáo kiểm tra |
-| KM-11 | Chỉ yêu cầu hủy khóa sau khi xác nhận không còn dữ liệu/bản sao cần giải mã và đã qua phê duyệt | Data Owner + Security | Danh sách phụ thuộc và phiếu phê duyệt hủy |
-| KM-12 | KMPS được rà soát khi thay kiến trúc, nhà cung cấp KMS, thuật toán hoặc sau sự cố, ngoài lịch định kỳ | Document Owner | Lịch sử phiên bản, biên bản rà soát |
+| KM-01 | Every KEK in prod has a managed ID, owner, environment, purpose, and consuming system in the key inventory | Security + System Owner | Key inventory reconciled against KMS resources |
+| KM-02 | Prod KEKs are managed by an approved KMS; KEK material is not exported if disallowed by system, and policy forbids export requests | KMS Administrator | Key origin/policy config and audit check results |
+| KM-03 | Each data object is encrypted with a DEK per app design; DB stores only ciphertext, wrapped DEK, and necessary metadata | Development Lead | Data model review, integration tests |
+| KM-04 | Only the OrderLab-prod service identity may call unwrap/decrypt for the right key scope; dev/staging use separate keys | Security + Platform | IAM/KMS policies, positive/negative access tests |
+| KM-05 | Key policy modification permissions are separated from business decryption rights; permission changes require approval and post-audit | Security Approver | Change tickets, IAM/KMS logs |
+| KM-06 | Plaintext DEKs are held briefly in memory only when needed, never written to DB, logs, tracing, or config | Development Lead | Code review, log tests, secret leak scanning |
+| KM-07 | Rotate KEKs on an internal policy schedule or earlier on incidents; maintain legacy transition plan and decryption tests | Key Owner + Platform | Schedule/change tickets, legacy data test results |
+| KM-08 | On suspected DEK leak, scope affected data and replace DEK/re-encrypt per response plan; rewrap alone is insufficient | Incident Commander | Incident records, migration logs, checksum/integrity checks |
+| KM-09 | Maintain capability to read valid data during disaster recovery and conduct periodic drills on test data | SRE + Data Owner | Drill results, restore logs |
+| KM-10 | Key usage and policy change events feed centralized auditing; alert on risky changes and anomalous access | SOC/Platform | Log queries, alert rules, audit reports |
+| KM-11 | Request key destruction only after confirming no data/copies need decryption and obtaining approval | Data Owner + Security | Dependency list and destruction approval ticket |
+| KM-12 | Review KMPS upon architecture, KMS provider, or algorithm changes or post-incident, outside regular schedule | Document Owner | Version history, review minutes |
 
-Ví dụ có thể được mô tả thêm bằng cấu trúc rút gọn:
+The example can also be expressed in condensed structured form:
 
 ~~~yaml
 document:
   id: KMPS-ORDERLAB-PROD
   version: 1.0
   owner: Security Engineering
-  scope: "OrderLab production, dữ liệu địa chỉ giao hàng"
+  scope: "OrderLab production, shipping address data"
   approval: "Security Owner + Data Owner"
 key_classes:
   - id: orderlab-dek
-    purpose: "Mã hóa dữ liệu ứng dụng"
-    storage: "Chỉ dùng dạng rõ trong bộ nhớ ứng dụng khi cần"
+    purpose: "Application data encryption"
+    storage: "Plaintext only in application memory when needed"
     persisted_form: "Wrapped DEK"
   - id: orderlab-kek
-    purpose: "Bọc/mở bọc DEK"
-    custody: "KMS được phê duyệt, theo policy riêng prod"
+    purpose: "Wrap/unwrap DEKs"
+    custody: "Approved KMS, governed by prod-specific policy"
 access:
   use_identity: "orderlab-prod workload identity"
-  administrative_changes: "Phải có phê duyệt và audit"
+  administrative_changes: "Requires approval and auditing"
 lifecycle:
-  key_rotation: "Theo chính sách và sự kiện rủi ro; có kiểm thử dữ liệu cũ"
-  incident: "Thu hồi quyền, đánh giá lộ DEK, thay khóa/mã hóa lại khi cần"
-  destruction: "Phê duyệt sau khi kiểm tra tất cả phụ thuộc khôi phục"
+  key_rotation: "Per policy and risk events; legacy data tested"
+  incident: "Revoke permissions, assess DEK exposure, replace/re-encrypt as needed"
+  destruction: "Approved after verifying all recovery dependencies"
 evidence:
-  - "Key inventory và KMS policy"
-  - "Audit log và hồ sơ thay đổi"
-  - "Kết quả kiểm thử truy cập, xoay khóa, khôi phục"
+  - "Key inventory and KMS policy"
+  - "Audit logs and change records"
+  - "Access, rotation, and recovery test results"
 ~~~
 
-Bản mẫu này đủ để nêu hướng triển khai nhưng **chưa phải bản KMPS được phê duyệt**. Khi áp dụng thật, cần điền giá trị cụ thể: hệ thống KMS, key IDs/tham chiếu, thuật toán/chế độ, lịch sử phiên bản, đầu mối phê duyệt, thời hạn lưu giữ bằng chứng, ngưỡng cảnh báo, thông số cryptoperiod, kết quả kiểm thử và liên kết runbook. Không để những cụm như “theo chính sách” trở thành chỗ trống vĩnh viễn.
+This template illustrates implementation direction yet is **not an approved KMPS**. In real adoption, fill in concrete values: KMS system, key IDs/references, algorithms/modes, version history, approval contacts, evidence retention windows, alert thresholds, cryptoperiod numbers, test results, and runbook links. Do not let phrases like "per policy" become permanent placeholders.
 
-### 8.2. Tình huống đánh giá mẫu
+### 8.2. Sample Assessment Scenario
 
-Sau khi triển khai, một quản trị viên đề xuất tự động thay KEK hằng tháng và kết luận “mọi dữ liệu cũ đã an toàn với khóa mới”. Kiểm tra cho thấy DB vẫn chứa wrapped DEK do KEK phiên bản cũ tạo ra.
+After deployment, an administrator proposes automatically rotating the KEK monthly and concludes "all legacy data is now protected by the new key." Inspection shows the DB still holds wrapped DEKs created by the old KEK version.
 
-Nhận định cần đưa vào đánh giá:
+Findings to include in the assessment:
 
-1. **Thay KEK mới chưa đủ kết luận dữ liệu cũ đã được bảo vệ bằng KEK mới.** Cần xác minh cách KMS lưu phiên bản, cách unwrap dữ liệu cũ và liệu đã rewrap hay chưa.
-2. Nếu **DEK cũ đã lộ**, chỉ rewrap nó bằng KEK mới không làm mất khả năng giải mã của kẻ đã lấy được DEK. Có thể phải sinh DEK mới và mã hóa lại dữ liệu bị ảnh hưởng.
-3. Trước khi ngừng hoặc hủy phiên bản KEK cũ, cần thử giải mã dữ liệu lịch sử, snapshot và backup theo phương án phục hồi.
-4. KMPS phải ghi rõ người phê duyệt, điều kiện chuyển đổi, bằng chứng kiểm thử và tiêu chí hoàn tất, thay vì chỉ ghi “auto rotation = enabled”.
+1. **Rotating to a new KEK is not enough to conclude legacy data is protected by the new KEK.** Verify how the KMS stores versions, how legacy data unwraps, and whether rewrapping occurred.
+2. If an **old DEK leaked**, merely rewrapping it with the new KEK does not remove decryption capability from whoever already obtained that DEK. Generating new DEKs and re-encrypting affected data may be necessary.
+3. Before retiring or destroying the old KEK version, test decrypting historical data, snapshots, and backups per the recovery plan.
+4. The KMPS must state approvers, transition criteria, test evidence, and completion criteria, rather than just stating "auto rotation = enabled".
 
-## 9. Kiểm chứng KMPS đã khớp thực tế hay chưa
+## 9. Verifying Whether the KMPS Matches Reality
 
-Một phương pháp đánh giá đơn giản là lần lượt đi từ **cam kết → điểm thực thi → bằng chứng → kiểm thử**.
+A straightforward verification method walks sequentially from **commitment -> enforcement point -> evidence -> testing**.
 
-| Phát biểu trong KMPS | Cần đối chiếu | Cách phát hiện sai lệch |
+| Statement in KMPS | What to Verify Against | How to Spot Deviations |
 | --- | --- | --- |
-| “Chỉ workload prod được giải mã” | KMS/IAM policy, danh tính thực tế | Thử gọi bằng workload staging hoặc tài khoản vận hành |
-| “Khóa không xuất được” | Thuộc tính khóa, API và quyền xuất/backup | Kiểm tra chính sách và cơ chế tạo/import khóa |
-| “Có phân tách nhiệm vụ” | Ma trận vai trò, quyền thực tế, thay đổi IAM | Tìm một danh tính có thể vừa sửa policy vừa giải mã/che log |
-| “Xoay khóa an toàn” | Các phiên bản khóa, dữ liệu cũ, backup, runbook | Diễn tập thay khóa và giải mã bộ dữ liệu trước/sau |
-| “Có thể phục hồi” | Dự phòng, quyền khôi phục, kịch bản DR | Restore dữ liệu thử trong điều kiện hạn chế quyền |
-| “Ghi đủ nhật ký” | Cấu hình audit, pipeline lưu log, quy tắc cảnh báo | Tạo sự kiện kiểm thử và tìm đủ trường dữ liệu |
-| “Hủy khóa đúng quy định” | Phụ thuộc dữ liệu, retention, lịch xóa, phê duyệt | Xác nhận không còn đối tượng cần giải mã bằng khóa đó |
+| "Only prod workloads can decrypt" | KMS/IAM policies, real identities | Try calling with a staging workload or operator account |
+| "Keys are non-exportable" | Key attributes, APIs, and export/backup rights | Inspect key creation/import policies and mechanisms |
+| "Separation of duties exists" | Role matrix, effective permissions, IAM changes | Look for an identity that can both edit policies and decrypt/hide logs |
+| "Safe key rotation" | Key versions, legacy data, backups, runbooks | Rehearse key replacement and decrypt pre/post datasets |
+| "Recoverable" | Redundancy, restore permissions, DR scenarios | Test data restore under constrained permissions |
+| "Full audit logging" | Audit config, log pipeline, alert rules | Trigger test events and verify all required fields |
+| "Compliant key destruction" | Data dependencies, retention, deletion schedule, approval | Confirm no objects still require decryption with that key |
 
-Một vòng rà soát thực tế gồm:
+A practical review cycle includes:
 
-1. **Lấy mẫu khóa và workload:** chọn khóa có mức rủi ro cao, khóa mới, khóa sắp hết thời hạn và khóa đã ngừng hoạt động.
-2. **So sánh tuyên bố với cấu hình hiện tại:** quyền, kiểu khóa, trạng thái, vùng lưu trữ, trạng thái log, cảnh báo.
-3. **Kiểm thử tình huống âm:** người không có quyền không giải mã được; workload môi trường khác không dùng lẫn khóa; không thể sử dụng khóa đã vô hiệu theo thiết kế.
-4. **Diễn tập có kiểm soát:** thay khóa, khôi phục từ backup và xử lý yêu cầu hủy; kiểm tra tác động đến dữ liệu còn tồn tại.
-5. **Ghi nhận kết quả:** sai lệch, mức rủi ro, owner, hạn xử lý, ngoại lệ và phiên bản KMPS cần cập nhật.
+1. **Sample keys and workloads:** pick high-risk keys, newly created keys, keys nearing expiration, and retired keys.
+2. **Compare statements with current config:** permissions, key types, states, storage regions, logging status, alerts.
+3. **Run negative tests:** unauthorized users cannot decrypt; workloads from other environments cannot cross-use keys; disabled keys cannot be used as designed.
+4. **Conduct controlled drills:** replace keys, restore from backup, and process deletion requests; check impact on surviving data.
+5. **Document findings:** gaps, risk levels, owners, remediation deadlines, exceptions, and KMPS updates required.
 
-Kiểm toán không nên chỉ kiểm tra có tệp KMPS hay không; yếu tố quan trọng là **độ chính xác của các tuyên bố so với triển khai**.
+Auditing should not merely verify whether a KMPS file exists; what matters is **how accurately the statements match the actual implementation**.
 
-## 10. Những lỗi thường gặp khi soạn hoặc vận hành KMPS
+## 10. Common Mistakes When Authoring or Operating a KMPS
 
-| Lỗi | Vì sao nguy hiểm? | Cách sửa |
+| Mistake | Why Dangerous? | How to Fix |
 | --- | --- | --- |
-| Sao chép nguyên một chính sách thành KMPS | Chỉ có yêu cầu, không mô tả cách triển khai | Bổ sung hệ thống thực thi, vai trò, điều kiện và bằng chứng |
-| Ghi “toàn bộ khóa nằm trong HSM” khi ứng dụng xử lý DEK dạng rõ | Che khuất nơi khóa có thể bị lộ | Vẽ luồng dữ liệu, nói rõ ranh giới bảo vệ của từng khóa |
-| Chỉ kiểm tra việc bật automatic rotation | Bỏ sót dữ liệu cũ, wrapped DEK, backup và khóa đã lộ | Quy định cách rewrap, re-encrypt và kiểm thử khôi phục |
-| Cấp tài khoản quản trị cả quyền decrypt và sửa policy | Mất phân tách nhiệm vụ, tăng nguy cơ lạm dụng | Tách role, hạn chế điều kiện gọi và giám sát |
-| Không xác định ai sở hữu khóa | Không ai chịu trách nhiệm thay, phục hồi và hủy | Dùng inventory gắn owner và vòng đời |
-| Ghi plaintext key, token hoặc secret vào log/tài liệu | Biến bằng chứng thành nguồn rò rỉ | Chỉ lưu metadata và tham chiếu an toàn |
-| Xóa khóa vì “không còn traffic” | Dữ liệu cũ, snapshot hoặc backup có thể mất khả năng giải mã | Kiểm tra toàn bộ phụ thuộc trước khi hủy |
-| Không theo dõi ngoại lệ | Thực hành ngoài chính sách kéo dài vô thời hạn | Ghi rủi ro, thời hạn, biện pháp bù trừ và người chịu trách nhiệm |
-| Cập nhật kiến trúc nhưng không cập nhật KMPS | Cam kết trở nên sai so với hệ thống thật | Đưa rà soát KMPS vào quy trình thay đổi kiến trúc |
+| Copying a policy verbatim as a KMPS | States requirements only, without describing implementation | Add enforcement systems, roles, conditions, and evidence |
+| Writing "all keys live in HSM" while apps process plaintext DEKs | Hides where keys can actually leak | Diagram data flows and state each key's protection boundary |
+| Checking only that automatic rotation is enabled | Misses legacy data, wrapped DEKs, backups, and leaked keys | Specify rewrap, re-encrypt, and recovery testing |
+| Granting admin accounts both decrypt and policy-edit rights | Breaks separation of duties, raises abuse risk | Separate roles, restrict call conditions, and monitor |
+| Not defining who owns each key | No one is accountable for replacement, recovery, or destruction | Use an inventory binding owners and lifecycles |
+| Writing plaintext keys, tokens, or secrets into logs/docs | Turns evidence into a leak source | Store only metadata and safe references |
+| Deleting keys because "there's no more traffic" | Legacy data, snapshots, or backups may become undecryptable | Check all dependencies before destruction |
+| Failing to track exceptions | Non-compliant practices linger indefinitely | Record risk, expiration, compensating controls, and owner |
+| Updating architecture without updating the KMPS | Commitments diverge from the real system | Make KMPS review part of architecture change workflows |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Tình huống A.** Tổ chức có KMP yêu cầu “không người nào có thể một mình xuất khóa gốc”. KMPS ghi “chúng tôi tuân thủ nguyên tắc hai người”, nhưng HSM vẫn cho tài khoản admin xuất vật liệu khóa qua một thao tác duy nhất. Có đạt yêu cầu không?
+**Scenario A.** An organization's KMP requires "no single person may unilaterally export the root key." The KMPS states "we enforce dual control," yet the HSM still lets an admin account export key material in one single operation. Does it meet the requirement?
 
-**Gợi ý:** Không. Phải xác định cơ chế thực thi dual control/split knowledge nếu áp dụng, kiểm tra quyền thật, quy trình phê duyệt và bằng chứng thao tác. Một câu khẳng định không thay thế kiểm soát kỹ thuật.
+**Hint:** No. You must specify the mechanism enforcing dual control/split knowledge if applicable, verify effective permissions, approval workflow, and operation evidence. A written assertion does not replace technical controls.
 
-**Tình huống B.** Một dịch vụ bị lộ credential có quyền gọi API KMS để giải mã. KEK được đánh dấu non-exportable. Có thể kết luận dữ liệu an toàn không?
+**Scenario B.** A service's credential with permission to call KMS decrypt APIs is leaked. The KEK is marked non-exportable. Can we conclude data is safe?
 
-**Gợi ý:** Không. Kẻ tấn công có thể gọi API giải mã dù không xuất được KEK. Cần thu hồi credential, kiểm tra log và dữ liệu đã bị truy cập, rà soát quyền, đánh giá việc thay DEK/KEK và cập nhật KMPS.
+**Hint:** No. Attackers can invoke the decryption API even without exporting the KEK. Revoke the credential, check logs and accessed data, review permissions, evaluate DEK/KEK replacement, and update the KMPS.
 
-**Tình huống C.** Sau khi vô hiệu hóa khóa ký riêng, hệ thống vẫn cần xác minh chữ ký của hồ sơ phát hành từ năm trước. Có phải khôi phục quyền ký mới không?
+**Scenario C.** After disabling a private signing key, the system still needs to verify signatures on records issued last year. Must new signing permission be restored?
 
-**Gợi ý:** Không. Phải tách quyền ký mới khỏi chức năng xác minh chữ ký lịch sử; lưu khóa công khai và bằng chứng liên quan theo chính sách xác minh.
+**Hint:** No. Separate new-signing rights from historical signature verification; retain public keys and related evidence per verification policy.
 
-**Tình huống D.** Team vận hành có log tạo và xóa khóa nhưng không có log gọi decrypt. KMPS ghi “ghi nhận mọi lần sử dụng khóa”. Kết quả đánh giá?
+**Scenario D.** Operations has logs for key creation and deletion, but no logs for decrypt calls. The KMPS states "every key usage is logged." What is the assessment finding?
 
-**Gợi ý:** Đây là sai lệch giữa tuyên bố và khả năng quan sát. Cần kiểm tra khả năng audit của KMS hiện tại; cập nhật cấu hình, bổ sung audit ở tầng ứng dụng nếu cần và sửa KMPS cho chính xác.
+**Hint:** There is a discrepancy between the statement and observability. Check current KMS audit capabilities; update configuration, add application-layer auditing if needed, and correct the KMPS accurately.
 
-## 12. Ghi nhớ khi áp dụng
+## 12. Takeaways When Applying
 
-**KMPS biến chính sách quản lý khóa thành những tuyên bố triển khai có thể kiểm tra.** Một KMPS hữu ích phải trả lời được: **khóa nào**, **phục vụ mục đích gì**, **ai được thao tác**, **khóa ở đâu**, **được bảo vệ và thay đổi thế nào**, **nếu mất hoặc lộ khóa thì sao**, và **bằng chứng nào xác nhận mọi điều đó**.
+**A KMPS turns key management policy into verifiable implementation statements.** A useful KMPS must answer: **which keys**, **for what purpose**, **who may operate**, **where keys reside**, **how they are protected and changed**, **what happens if lost or compromised**, and **what evidence confirms all of this**.
 
-Đặc biệt, hãy giữ ba nguyên tắc xuyên suốt:
+In particular, keep three overarching principles in mind:
 
-1. **Bảo vệ khóa không chỉ là giữ kín byte khóa:** quyền gọi KMS, log, danh tính workload, backup và quy trình khẩn cấp cũng là một phần của ranh giới bảo mật.
-2. **Các giai đoạn vòng đời gắn với nhau:** xoay KEK, rewrap DEK, thay DEK, thu hồi quyền, mã hóa lại và hủy khóa là các thao tác khác nhau với hệ quả khác nhau.
-3. **Mọi tuyên bố cần kiểm chứng được:** KMPS phải phản ánh thực tế vận hành, được cập nhật khi hệ thống thay đổi, và có owner cùng bằng chứng đi kèm.
+1. **Key protection is more than hiding key bytes:** KMS calling rights, logs, workload identities, backups, and emergency procedures are also part of the security boundary.
+2. **Lifecycle stages are interconnected:** rotating a KEK, rewrapping a DEK, replacing a DEK, revoking permissions, re-encrypting, and destroying a key are distinct operations with distinct consequences.
+3. **Every claim must be verifiable:** the KMPS must reflect operational reality, be updated when systems change, and carry owners alongside evidence.
 
-### Tài liệu tham chiếu để học sâu
+### Reference Documents for Deeper Study
 
-- **NIST SP 800-57 Part 1:** hướng dẫn chung về quản lý khóa mật mã, loại khóa, cryptoperiod và vòng đời khóa.
-- **NIST SP 800-57 Part 2:** thực hành quản lý khóa ở cấp tổ chức, bao gồm quan hệ giữa chính sách, tuyên bố thực hành và trách nhiệm quản trị.
-- **NIST SP 800-130:** khung thiết kế hệ thống quản lý khóa mật mã, hữu ích khi xác định các chức năng và ranh giới hệ thống.
-- **RFC 3647:** khung chính sách chứng thư và tuyên bố thực hành chứng thực trong PKI, hữu ích để phân biệt CPS với KMPS.
+- **NIST SP 800-57 Part 1:** general guidance on cryptographic key management, key types, cryptoperiods, and key lifecycles.
+- **NIST SP 800-57 Part 2:** organizational key management practices, including relationships between policy, practice statements, and governance responsibilities.
+- **NIST SP 800-130:** framework for designing cryptographic key management systems, helpful for defining system functions and boundaries.
+- **RFC 3647:** framework for Certificate Policies and Certification Practice Statements in PKI, helpful for distinguishing a CPS from a KMPS.
 
-Các tài liệu tham chiếu cung cấp khung tư duy; nội dung KMPS áp dụng phải được đối chiếu với chính sách, yêu cầu tuân thủ và khả năng thực tế của hệ thống mà tổ chức quản lý.
+Reference documents provide a mental framework; any applied KMPS must be reconciled against organizational policies, compliance requirements, and the actual capabilities of the managed systems.

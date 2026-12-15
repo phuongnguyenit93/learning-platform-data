@@ -1,97 +1,97 @@
-# Checklist rà soát một module Java
+# Checklist for Reviewing a Java Module
 
-Một module Java có thể không có lỗi phân quyền rõ ràng nhưng vẫn gây rủi ro quyền riêng tư: trả thêm trường trong JSON, ghi dữ liệu cá nhân vào log, phát sự kiện chứa toàn bộ hồ sơ hoặc giữ dữ liệu phân tích vô thời hạn. Vì vậy, rà soát quyền riêng tư phải đi từ mục đích và luồng dữ liệu đến mã nguồn, cấu hình, cách vận hành và trải nghiệm của cá nhân.
+A Java module may have no obvious authorization bug yet still create privacy risk: returning extra fields in JSON, logging personal data, emitting events containing an entire profile, or keeping analytics data indefinitely. Therefore, a privacy review must trace from purposes and data flows down to source code, configurations, operations, and individual experience.
 
-Trong bài này, “module” là một thành phần nghiệp vụ hoặc nhóm chức năng của ứng dụng Java, chẳng hạn quản lý hồ sơ, tiến độ học, thông báo hoặc báo cáo. Checklist không phụ thuộc vào việc ứng dụng có dùng Java Platform Module System hay một framework cụ thể. Các ví dụ gần với ứng dụng dịch vụ thông thường; khi dùng Spring, Jakarta, JPA hoặc thư viện khác, cần điều chỉnh theo phiên bản và kiến trúc thực tế.
+In this lesson, "module" means a business component or group of functions in a Java application, such as profile management, learning progress, notifications, or reporting. The checklist does not depend on whether the application uses the Java Platform Module System or a specific framework. Examples resemble typical service applications; when using Spring, Jakarta, JPA, or other libraries, adapt to actual versions and architecture.
 
-Mục tiêu rà soát là xác định module có xử lý dữ liệu cá nhân đúng mục đích, thu thập vừa đủ, minh bạch, giới hạn chia sẻ, hỗ trợ quyền của cá nhân và thực thi thời hạn lưu giữ hay không. Đây là một cách áp dụng Privacy by Design vào công việc kỹ thuật; việc rà soát không thay thế đánh giá nghĩa vụ pháp lý theo bối cảnh cụ thể.
+The review goal is to verify whether the module processes personal data for the intended purpose, collects only enough, provides transparency, limits sharing, supports individual rights, and enforces retention limits. This is one way of applying Privacy by Design to engineering work; the review does not replace assessing legal obligations in specific contexts.
 
-## 1. Cách sử dụng checklist
+## 1. How to Use the Checklist
 
-Mỗi hạng mục được đánh dấu bằng một trong bốn trạng thái:
+Each item is marked with one of four statuses:
 
-| Trạng thái | Cách dùng |
+| Status | Usage |
 | --- | --- |
-| Đạt | Có bằng chứng phù hợp với phạm vi đang rà soát |
-| Chưa đạt | Có thiếu sót hoặc kiểm tra cho kết quả không đáp ứng |
-| Chưa xác minh | Chưa đủ thông tin hoặc chưa thử được hành vi cần kiểm tra |
-| Không áp dụng | Có lý do cụ thể cho phạm vi này, không chỉ để trống |
+| Pass | Appropriate evidence exists for the scope under review |
+| Fail | Shortcomings found or tests failed to meet requirements |
+| Unverified | Insufficient information or required behavior not yet tested |
+| Not applicable | Specific justification for this scope, not merely left blank |
 
-Không coi “chưa thấy lỗi” là “đạt”. Một chú thích trong mã hoặc tài liệu nói rằng dữ liệu được xóa không đủ nếu tác vụ xóa chưa hoạt động trong môi trường triển khai. Tương tự, trạng thái “không áp dụng” cho chức năng chia sẻ chỉ hợp lý khi đã kiểm tra rằng module không gửi dữ liệu qua API khác, sự kiện, log hoặc nhà cung cấp.
+Do not treat "no defects seen" as "Pass." A code comment or doc stating data is deleted is insufficient if the deletion job is not active in the deployed environment. Similarly, marking "Not applicable" for sharing is only valid after verifying the module does not send data via other APIs, events, logs, or vendors.
 
-Với mỗi điểm chưa đạt, ghi: kịch bản tổn hại, phạm vi ảnh hưởng, người phụ trách, cách khắc phục, bằng chứng cần có và mốc xử lý. Những điểm ảnh hưởng nghiêm trọng đến điều kiện xử lý, quyền truy cập hoặc khả năng thực hiện quyền của cá nhân cần được giải quyết hoặc nâng cấp quyết định trước khi mở xử lý tương ứng.
+For each Fail item, record: harm scenario, affected scope, accountable owner, remediation, required evidence, and target date. Issues severely affecting processing conditions, access permissions, or individuals' ability to exercise rights must be resolved or escalated for decision before opening the corresponding processing.
 
-## 2. Chốt phạm vi và mục đích trước khi đọc mã
+## 2. Lock Down Scope and Purpose Before Reading Code
 
-Một bản rà soát nên bắt đầu bằng vài câu mô tả module làm gì và vì sao cần dữ liệu cá nhân. Ví dụ:
+A review should start with a few sentences describing what the module does and why it needs personal data. For example:
 
-> Module tiến độ học lưu trạng thái hoàn thành để người học tiếp tục khóa học và xem tiến độ của mình. Báo cáo cho người quản lý là một luồng sử dụng riêng, có phạm vi dữ liệu và quyền truy cập được xác định.
+> The learning progress module stores completion state so learners can resume courses and view their own progress. Manager reporting is a separate usage flow with its own defined data scope and access permissions.
 
-Mô tả này tốt hơn “module quản lý dữ liệu người dùng”, vì nó cho phép hỏi trường nào thực sự cần và luồng sử dụng nào nằm ngoài mục đích ban đầu.
+This description is better than "user data management module," because it lets you ask which fields are truly necessary and which usage flows fall outside the original purpose.
 
-| Hạng mục cần kiểm tra | Bằng chứng có thể dùng |
+| Item to check | Usable evidence |
 | --- | --- |
-| Mục đích của từng hoạt động xử lý đã rõ và không chỉ là “để cải thiện dịch vụ” | Mô tả chức năng, quyết định sản phẩm, danh sách mục đích |
-| Các điều kiện xử lý và yêu cầu áp dụng đã được người phụ trách phù hợp xác định | Hồ sơ quyết định và các yêu cầu chuyển thành tiêu chí kỹ thuật |
-| Đã liệt kê người có dữ liệu được xử lý, kể cả người không trực tiếp đăng nhập | Bản đồ chủ thể và nguồn dữ liệu |
-| Đã nhận diện dữ liệu trực tiếp, dữ liệu phát sinh và dữ liệu suy luận | Danh mục trường, phép tính và đầu ra phân tích |
-| Đã xem xét quan hệ quyền lực, nhóm người dễ bị bất lợi và khả năng từ chối thực tế | Đánh giá tình huống sử dụng, thiết kế lựa chọn |
-| Đã đánh giá xem thay đổi có cần đánh giá tác động quyền riêng tư sâu hơn không | Kết quả sàng lọc, người quyết định, lý do và việc cần làm |
+| Purposes of each processing activity are clear and not merely "to improve service" | Feature descriptions, product decisions, purpose list |
+| Applicable processing conditions and requirements have been identified by appropriate owners | Decision records and requirements translated into engineering criteria |
+| Individuals whose data is processed are listed, including those who do not log in directly | Subject map and data sources |
+| Direct, generated, and inferred data are identified | Field catalog, calculations, and analytics outputs |
+| Power dynamics, vulnerable groups, and realistic opt-out options have been considered | Usage-scenario assessment, choice design |
+| Assessed whether the change requires a deeper privacy impact assessment | Screening result, decision-maker, rationale, and follow-up actions |
 
-Không suy ra điều kiện xử lý chỉ từ tên trường `consent` trong cơ sở dữ liệu. Một cờ kỹ thuật không giải thích được mục đích, nội dung lựa chọn, ai đưa ra lựa chọn và lựa chọn đó có được áp dụng đúng hay không.
+Do not infer processing conditions merely from a database column named `consent`. A technical flag does not explain the purpose, choice content, who made the choice, or whether that choice is applied properly.
 
-## 3. Lập bản đồ dữ liệu xuyên qua module
+## 3. Map Data Across the Module
 
-Đừng chỉ đọc entity chính. Hãy theo một bản ghi từ điểm vào đến điểm cuối của vòng đời, bao gồm cả các bản sao phụ.
+Do not read only the primary entity. Follow a record from entry point to end of lifecycle, including secondary copies.
 
 ```text
-Biểu mẫu / API / nguồn nhập
+Forms / APIs / ingestion sources
             |
             v
-   Controller -> Service -> Repository -> Cơ sở dữ liệu
+   Controller -> Service -> Repository -> Database
                     |
-                    +--> Sự kiện -> Hàng đợi -> Consumer
-                    +--> Log / trace / giám sát lỗi
-                    +--> Bộ nhớ đệm / chỉ mục tìm kiếm
-                    +--> Báo cáo / tệp xuất / đối tác
-                    +--> Kho phân tích / bản sao lưu
+                    +--> Events -> Queues -> Consumers
+                    +--> Logs / traces / error monitoring
+                    +--> Caches / search indexes
+                    +--> Reports / exports / partners
+                    +--> Analytics warehouse / backups
 ```
 
-Sơ đồ chỉ là khung kiểm tra; một hệ thống cụ thể có thể có nhiều hoặc ít nhánh hơn. Mỗi nhánh cần chỉ rõ dữ liệu gì đi qua, mục đích gì, ai truy cập và khi nào dữ liệu được loại bỏ.
+The diagram is an inspection frame only; a concrete system may have more or fewer branches. Each branch must state what data passes through, for what purpose, who accesses it, and when it is removed.
 
-| Hạng mục cần kiểm tra | Bằng chứng có thể dùng |
+| Item to check | Usable evidence |
 | --- | --- |
-| Đã liệt kê nguồn nhập qua API, tác vụ định kỳ, quản trị, tệp và đồng bộ | Danh sách điểm vào và cấu hình tác vụ |
-| Mỗi trường cá nhân có mục đích và nơi lưu tương ứng | Ma trận trường dữ liệu – mục đích – kho lưu |
-| Dữ liệu suy luận, thuộc tính tính toán và đầu ra thống kê được đưa vào phạm vi | Mã biến đổi và lược đồ đầu ra |
-| Cache, chỉ mục, kho tệp, hàng đợi và log được tính là nơi có thể chứa dữ liệu | Sơ đồ triển khai, cấu hình và mẫu dữ liệu đã kiểm soát |
-| Có cách xác định các bản ghi liên quan khi sửa hoặc xóa dữ liệu của một người | Bản đồ định danh và quan hệ giữa các hệ thống |
-| Mỗi nơi lưu có người chịu trách nhiệm và thời hạn hoặc điều kiện kết thúc lưu | Danh mục tài sản dữ liệu và quy tắc lưu giữ |
+| Ingestion sources via APIs, scheduled jobs, admin tools, files, and syncs are listed | Entry-point inventory and job configs |
+| Each personal field has a corresponding purpose and storage location | Field – purpose – store matrix |
+| Inferred data, computed attributes, and statistical outputs are in scope | Transformation code and output schemas |
+| Caches, indexes, file stores, queues, and logs are counted as places that may hold data | Deployment diagrams, configs, and controlled data samples |
+| There is a way to locate related records when rectifying or deleting an individual's data | Identifier map and cross-system relationships |
+| Every store has an accountable owner and a retention limit or termination condition | Data asset catalog and retention rules |
 
-Mã định danh nội bộ, địa chỉ IP hoặc mã thiết bị có thể liên quan đến cá nhân khi cho phép liên kết hoặc nhận diện trong bối cảnh sử dụng. Không tự loại chúng khỏi danh mục chỉ vì không chứa tên hoặc email.
+Internal identifiers, IP addresses, or device IDs can relate to an individual when enabling linkage or identification in context. Do not exclude them from the catalog merely because they lack names or emails.
 
-## 4. Rà soát DTO, API và hợp đồng dữ liệu
+## 4. Review DTOs, APIs, and Data Contracts
 
-### 4.1. Thu thập đúng những gì cần thiết
+### 4.1. Collect Only What Is Needed
 
-Kiểm tra cả biểu mẫu lẫn API. Giao diện có thể ẩn một trường nhưng API vẫn nhận và lưu trường đó. Một dịch vụ cũng có thể tự thêm vị trí, thông tin thiết bị hoặc dữ liệu suy luận mà người dùng không trực tiếp nhập.
+Inspect both forms and APIs. A UI may hide a field while the API still accepts and stores it. A service may also automatically append location, device info, or inferred data the user never entered directly.
 
-| Hạng mục cần kiểm tra | Bằng chứng có thể dùng |
+| Item to check | Usable evidence |
 | --- | --- |
-| Request DTO chỉ nhận các trường cần cho thao tác và mục đích đó | DTO, tài liệu API và đối chiếu với mục đích |
-| Các trường không cần thiết đã được loại bỏ hoặc giảm độ chi tiết | So sánh lược đồ trước và sau thay đổi |
-| Dữ liệu do hệ thống quản lý như chủ sở hữu hoặc phạm vi tổ chức không bị ghi đè từ request | Mã ánh xạ và kiểm thử gửi tham số ngoài quyền |
-| Các giá trị ngoài hợp đồng được xử lý rõ, không âm thầm đi vào vùng lưu mở rộng | Hành vi với thuộc tính JSON lạ, map tùy ý và trường metadata |
-| Đã phân biệt trường bắt buộc cho dịch vụ với trường phục vụ mục đích tùy chọn | Thiết kế biểu mẫu và xử lý phía máy chủ |
-| Query string, đường dẫn và tên tệp không chứa dữ liệu cá nhân không cần thiết | Mẫu URL, cấu hình ghi truy cập và luồng tải xuống |
+| Request DTOs accept only fields needed for that operation and purpose | DTOs, API docs, and comparison against purpose |
+| Unnecessary fields have been removed or reduced in granularity | Schema comparison before and after changes |
+| System-managed data such as owner or tenant scope cannot be overwritten from requests | Mapping code and tests sending out-of-privilege parameters |
+| Out-of-contract values are handled explicitly, not silently written to extended storage | Behavior with unknown JSON properties, arbitrary maps, and metadata fields |
+| Service-required fields are distinguished from fields for optional purposes | Form design and server-side handling |
+| Query strings, paths, and filenames do not contain unnecessary personal data | URL patterns, access-log configs, and download flows |
 
-Validation kiểm tra định dạng và giới hạn đầu vào; nó không chứng minh rằng trường dữ liệu cần thiết hoặc người gửi có quyền thay đổi trường đó. Một email hợp lệ vẫn có thể là dữ liệu không cần thu cho thao tác đang xét.
+Validation checks input format and bounds; it does not prove a field is necessary or that the sender has permission to change it. A valid email can still be data unnecessary to collect for the operation at hand.
 
-### 4.2. Trả về dữ liệu theo mục đích sử dụng
+### 4.2. Return Data According to Usage Purpose
 
-Trả trực tiếp entity từ controller dễ khiến cấu trúc lưu trữ trở thành hợp đồng công khai. Khi một cột mới được thêm hoặc quan hệ được nạp, trường đó có thể đi vào JSON ngoài dự kiến, tùy cách serialization được cấu hình.
+Returning entities directly from controllers easily turns storage structure into a public contract. When a new column is added or a relation loaded, that field may leak into JSON unexpectedly depending on serialization settings.
 
-Mẫu sau minh họa việc tạo đầu ra rõ ràng cho một màn hình chỉ cần số lượng bài đã hoàn thành:
+The following example illustrates building an explicit output for a screen needing only completed lesson counts:
 
 ```java
 public final class ProgressView {
@@ -113,24 +113,24 @@ public final class ProgressView {
 }
 ```
 
-DTO này không cần chứa email, số điện thoại hoặc lịch sử truy cập từng lần. Việc kiểm tra quyền vẫn phải diễn ra trước khi lấy và trả dữ liệu; DTO nhỏ chỉ giảm phạm vi đầu ra.
+This DTO does not need email, phone number, or per-session access history. Authorization checks must still happen before fetching and returning data; a small DTO only narrows the output surface.
 
-| Hạng mục cần kiểm tra | Bằng chứng có thể dùng |
+| Item to check | Usable evidence |
 | --- | --- |
-| Response DTO được thiết kế cho từng nhóm người nhận và mục đích | DTO, projection và mã ánh xạ |
-| Không có endpoint hoặc đường xuất phụ trả entity đầy đủ ngoài ý muốn | Controller, resolver, serializer và chức năng xuất |
-| Quan hệ ORM không làm xuất thêm hồ sơ liên quan | Mẫu response và kiểm thử serialization |
-| Thay đổi entity không tự mở rộng dữ liệu đầu ra | Kiểm thử hợp đồng với danh sách trường được phép |
-| Các thuộc tính mở rộng và thông báo lỗi không chứa dữ liệu ngoài phạm vi | Response lỗi, trường debug và metadata |
-| API tài liệu hóa dữ liệu thực sự trả về, bao gồm hành vi phân trang và lọc | Đối chiếu hợp đồng với kết quả chạy |
+| Response DTOs are designed per recipient group and purpose | DTOs, projections, and mapping code |
+| No auxiliary endpoint or export path unintentionally returns full entities | Controllers, resolvers, serializers, and export functions |
+| ORM relationships do not pull in extra related profiles | Response samples and serialization tests |
+| Entity changes do not automatically expand output data | Contract tests against an allowed-field list |
+| Extension attributes and error messages contain no out-of-scope data | Error responses, debug fields, and metadata |
+| API documentation matches actually returned data, including pagination and filtering | Contract cross-checked against runtime results |
 
-Các annotation loại trừ trường khi serialization có thể hữu ích nhưng không nên là điểm kiểm soát duy nhất. Cần xem cả tệp xuất, sự kiện, `toString()`, thư viện ánh xạ và các đường sử dụng entity khác.
+Field-exclusion annotations during serialization can help, but should not be the sole control point. Also inspect exports, events, `toString()`, mapping libraries, and other code paths using the entity.
 
-## 5. Kiểm tra phân quyền đến từng đối tượng dữ liệu
+## 5. Check Object-Level Authorization
 
-Đăng nhập thành công không đồng nghĩa được đọc mọi bản ghi. Với module có nhiều tổ chức hoặc nhóm, việc kiểm tra phải bao gồm phạm vi dữ liệu và quan hệ của người gọi với đối tượng đích.
+Successful login does not grant permission to read every record. In multi-organization or multi-group modules, checks must include data scope and the caller's relationship to the target object.
 
-Ví dụ minh họa cấu trúc dịch vụ:
+Illustrative service structure example:
 
 ```java
 public ProgressView readProgress(Actor actor, UUID learnerId) {
@@ -144,202 +144,202 @@ public ProgressView readProgress(Actor actor, UUID learnerId) {
 }
 ```
 
-`Actor`, `AccessScope` và các lớp liên quan là thành phần minh họa của ứng dụng. Chúng phải lấy thông tin danh tính từ ngữ cảnh đã xác thực; phần triển khai chính sách và truy vấn phải thực sự kiểm tra người gọi, tổ chức, đối tượng và quyền cần thiết. Chỉ đặt tên phương thức là `findWithinAuthorizedScope` không tạo ra bảo đảm bảo mật.
+`Actor`, `AccessScope`, and related classes are illustrative application components. They must derive identity from an authenticated context; policy and query implementations must actually verify caller, organization, object, and required permission. Naming a method `findWithinAuthorizedScope` alone provides no security guarantee.
 
-| Hạng mục cần kiểm tra | Bằng chứng có thể dùng |
+| Item to check | Usable evidence |
 | --- | --- |
-| Kiểm tra quyền được áp dụng phía máy chủ cho đọc, sửa, xóa và xuất | Mã chính sách và các điểm gọi |
-| Không lấy phạm vi tổ chức chỉ từ tham số do người dùng gửi | Nguồn xác định danh tính và phạm vi |
-| Repository hoặc lớp truy vấn ràng buộc đúng phạm vi được cho phép | Truy vấn và kiểm thử dữ liệu thuộc các phạm vi khác nhau |
-| Quyền được kiểm tra cho từng đối tượng, không chỉ dựa vào vai trò rộng | Trường hợp chủ sở hữu, người quản lý, hỗ trợ và quản trị |
-| Endpoint quản trị, batch API và tác vụ nền không bỏ qua chính sách cần thiết | Các đường thực thi ngoài controller chính |
-| Kết quả lỗi không làm lộ sự tồn tại hoặc thuộc tính của người ngoài phạm vi không cần thiết | So sánh hành vi với đối tượng có và không có quyền |
-| Quyền thay đổi hoặc bị thu hồi được áp dụng ở các luồng liên quan | Kiểm thử phiên, cache quyền và tác vụ đang chờ |
+| Authorization checks are enforced server-side for read, update, delete, and export | Policy code and call sites |
+| Tenant/organization scope is never taken solely from caller-supplied parameters | Identity and scope resolution sources |
+| Repository or query layer constrains to the exact authorized scope | Queries and tests with cross-scope data |
+| Permissions are checked per object, not solely via broad roles | Cases for owner, manager, support, and admin |
+| Admin endpoints, batch APIs, and background jobs do not bypass required policies | Execution paths outside main controllers |
+| Error outputs do not unnecessarily reveal existence or attributes of out-of-scope individuals | Comparing behavior for permitted vs. unpermitted objects |
+| Changed or revoked permissions take effect across relevant flows | Session tests, permission caches, and queued tasks |
 
-Cần có kiểm thử truy cập chéo: cùng vai trò nhưng khác tổ chức; cùng tổ chức nhưng khác đối tượng được phụ trách; tài khoản bị thu hồi quyền; gọi thẳng API thay vì qua giao diện. Không chỉ kiểm tra một trường hợp hợp lệ và một người chưa đăng nhập.
+Cross-access testing is essential: same role in a different organization; same organization for an unassigned object; revoked account; direct API calls bypassing the UI. Do not test only one valid user and one unauthenticated user.
 
-## 6. Rà soát entity, ORM và tầng lưu trữ
+## 6. Review Entities, ORM, and Storage Layer
 
-Tầng dữ liệu ảnh hưởng trực tiếp đến khả năng giảm thu thập, giới hạn mục đích, sửa và xóa. Một thiết kế lưu tiện cho phát triển có thể khiến mọi chức năng cùng đọc một hồ sơ quá rộng.
+The data layer directly affects collection minimization, purpose limitation, rectification, and deletion. A storage design convenient for development can cause every feature to read the same overly broad profile.
 
-| Hạng mục cần kiểm tra | Bằng chứng có thể dùng |
+| Item to check | Usable evidence |
 | --- | --- |
-| Cột và quan hệ đang lưu đều có mục đích hiện tại, kể cả cột cũ không còn dùng | Entity, migration và danh mục trường |
-| Truy vấn phục vụ màn hình hoặc báo cáo không lấy dữ liệu chi tiết không cần thiết một cách mặc định | Projection, truy vấn và dữ liệu trả về |
-| `toString()`, phương thức debug hoặc mã tự sinh không đưa trường nhạy cảm vào log | Entity, DTO, cấu hình sinh mã và mẫu log |
-| Cache ORM hoặc cache ứng dụng có phạm vi, thời hạn và cơ chế làm mới phù hợp | Cấu hình và kiểm thử sửa/xóa dữ liệu |
-| Khóa, token và thông tin xác thực không bị quản lý như trường hồ sơ thông thường | Thiết kế lưu bí mật, cấu hình và phân quyền |
-| Cơ chế bảo vệ khi lưu và truyền phù hợp với rủi ro và phạm vi truy cập | Kiến trúc, quản lý khóa và kiểm tra cấu hình |
-| Migration không tạo bản sao dữ liệu cá nhân tồn tại ngoài kế hoạch | Script chuyển đổi, bảng tạm, tệp xuất và kế hoạch dọn |
-| Bản sao đọc, môi trường phân tích và công cụ quản trị nằm trong phạm vi lưu giữ | Danh sách nơi nhận bản sao và quy trình xử lý |
+| Stored columns and relations all have a current purpose, including legacy unused columns | Entities, migrations, and field catalogs |
+| Queries for screens or reports do not fetch unnecessary detailed data by default | Projections, queries, and returned payloads |
+| `toString()`, debug methods, or generated code do not send sensitive fields to logs | Entities, DTOs, codegen configs, and log samples |
+| ORM caches or application caches have appropriate scope, TTL, and invalidation | Configs and update/delete tests |
+| Keys, tokens, and credentials are not managed like ordinary profile fields | Secret storage design, configs, and access control |
+| Protections at rest and in transit match risk and access scope | Architecture, key management, and config checks |
+| Migrations do not leave unplanned personal data copies behind | Migration scripts, temp tables, export files, and cleanup plans |
+| Read replicas, analytics environments, and admin tools fall within retention scope | Copy recipient list and handling procedures |
 
-Mã hóa là một lớp bảo vệ, không làm dữ liệu trở thành ít cần thiết hơn và không thay thế phân quyền. Tương tự, đổi tên bằng mã thường chỉ làm giảm khả năng nhận diện trực tiếp; nếu có thể liên kết lại, vẫn cần đánh giá nguy cơ và quản lý phù hợp.
+Encryption is a protective layer; it does not make data less necessary and does not replace authorization. Likewise, replacing names with codes usually only reduces direct identifiability; if re-linkage is possible, assess risk and govern appropriately.
 
-Không tự xóa cột hoặc quan hệ chỉ vì có vẻ không dùng. Trước hết xác minh phụ thuộc, nghĩa vụ lưu giữ và đường dữ liệu khác; sau đó thực hiện thay đổi có kiểm soát, bao gồm dọn dữ liệu cũ ở các bản sao liên quan.
+Do not delete columns or relations blindly just because they appear unused. First verify dependencies, retention obligations, and other data paths; then apply controlled changes, including cleaning up old data in related copies.
 
-## 7. Rà soát log, trace, metric và xử lý ngoại lệ
+## 7. Review Logs, Traces, Metrics, and Exception Handling
 
-Trong ứng dụng Java, dữ liệu thường đi vào log qua câu lệnh debug, interceptor ghi request, exception hoặc thư viện giám sát. Việc che dữ liệu ở giao diện không ngăn những đường này.
+In Java applications, data commonly enters logs via debug statements, request-logging interceptors, exceptions, or monitoring libraries. Masking data in the UI does not block these paths.
 
-| Hạng mục cần kiểm tra | Bằng chứng có thể dùng |
+| Item to check | Usable evidence |
 | --- | --- |
-| Không ghi mặc định toàn bộ request, response, cookie hoặc header xác thực | Cấu hình filter/interceptor và mẫu log |
-| Thông báo lỗi không nối nguyên đầu vào cá nhân vào chuỗi | Mã ném và xử lý exception |
-| Stack trace và thông báo từ tầng dữ liệu được kiểm soát trước khi gửi ra ngoài | Exception handler, hệ thống theo dõi lỗi |
-| Trace và metric không dùng email, tên hoặc định danh người dùng làm nhãn tùy tiện | Quy ước nhãn và cấu hình instrumentation |
-| Log kiểm toán có mục đích, trường dữ liệu, quyền đọc và thời hạn lưu rõ | Thiết kế audit và chính sách vận hành |
-| Cơ chế che dữ liệu được kiểm tra với định dạng lồng nhau và lỗi đầu vào | Kiểm thử log ở đường thành công lẫn thất bại |
-| Công cụ giám sát bên ngoài nhận đúng phạm vi dữ liệu được phê duyệt | Cấu hình SDK, lọc dữ liệu và hồ sơ bên nhận |
+| Full requests, responses, cookies, or auth headers are not logged by default | Filter/interceptor configs and log samples |
+| Error messages do not concatenate raw personal inputs into strings | Exception-throwing and handling code |
+| Stack traces and data-layer messages are sanitized before leaving boundaries | Exception handlers, error tracking systems |
+| Traces and metrics do not arbitrarily use email, name, or user IDs as labels | Tagging conventions and instrumentation configs |
+| Audit logs have clear purpose, fields, read permissions, and retention limits | Audit design and operating policies |
+| Data masking is tested against nested formats and malformed inputs | Log tests on both success and failure paths |
+| External monitoring tools receive only the approved data scope | SDK configs, data filters, and recipient records |
 
-Ví dụ rủi ro:
+Risky example:
 
 ```java
 logger.info("Updating learner: {}", learnerEntity);
 ```
 
-Nếu entity có `toString()` chứa hồ sơ, một thao tác cập nhật đơn giản có thể sao chép toàn bộ dữ liệu sang hệ thống log. Có thể thiết kế sự kiện vận hành theo mục đích:
+If the entity's `toString()` prints profile data, a simple update copies the entire record into logs. Operational events can be designed purposefully:
 
 ```java
 logger.info("progress_update completed; requestId={}", requestId);
 ```
 
-Ví dụ sau chỉ minh họa việc bỏ payload cá nhân khỏi thông báo. `requestId` vẫn có thể cho phép liên kết hoạt động và cần được quản lý theo bối cảnh. Những trường hợp cần dấu vết ai tác động lên đối tượng nào nên dùng thiết kế audit có kiểm soát, thay vì ghi tùy ý vào mọi log ứng dụng.
+This example illustrates removing personal payloads from log messages. `requestId` may still allow linking activities and must be governed in context. Cases needing an audit trail of who acted on which object should use a controlled audit design rather than logging arbitrarily into every application log.
 
-## 8. Kiểm tra sự kiện, hàng đợi và tác vụ nền
+## 8. Check Events, Queues, and Background Jobs
 
-Một module có thể bảo vệ API tốt nhưng phát một sự kiện quá rộng cho nhiều consumer. Tác vụ nền cũng có thể chạy sau khi mục đích, quyền hoặc lựa chọn của cá nhân đã thay đổi.
+A module may protect its APIs well yet emit an overly broad event to many consumers. Background jobs may also run after an individual's purpose, permission, or choice has changed.
 
-| Hạng mục cần kiểm tra | Bằng chứng có thể dùng |
+| Item to check | Usable evidence |
 | --- | --- |
-| Payload sự kiện chỉ có thông tin consumer cần cho mục đích đã xác định | Lược đồ sự kiện và danh sách consumer |
-| Không phát toàn bộ entity chỉ để thuận tiện cho bên nhận | Mã publisher và mẫu payload |
-| Topic, queue, consumer và công cụ quản trị có quyền truy cập phù hợp | Cấu hình quyền và tài khoản dịch vụ |
-| Retry, dead-letter queue và dữ liệu lỗi có thời hạn lưu và người xử lý | Cấu hình hàng đợi, tác vụ dọn và quy trình vận hành |
-| Tác vụ xác định rõ danh tính dịch vụ, phạm vi dữ liệu và quyền thực hiện | Mã job, chính sách tài khoản dịch vụ |
-| Tác vụ trì hoãn đánh giá lại các điều kiện cần thiết tại lúc chạy hoặc giao kết quả | Kiểm thử khi quyền hoặc lựa chọn thay đổi giữa lúc tạo và chạy |
-| Tệp xuất tạm, bộ nhớ đệm kết quả và liên kết tải được kiểm soát | Vị trí tệp, quyền tải, thời hạn và cơ chế dọn |
-| Xóa hoặc sửa dữ liệu có cơ chế phối hợp với các consumer liên quan | Luồng thông báo thay đổi và kiểm thử xuyên hệ thống |
+| Event payloads contain only info consumers need for defined purposes | Event schemas and consumer lists |
+| Full entities are not emitted merely for recipient convenience | Publisher code and sample payloads |
+| Topics, queues, consumers, and admin tools have appropriate access permissions | Permission configs and service accounts |
+| Retries, dead-letter queues, and error payloads have retention limits and handlers | Queue configs, cleanup jobs, and runbooks |
+| Jobs define clear service identity, data scope, and execution permissions | Job code, service account policies |
+| Delayed jobs re-evaluate required conditions at execution or delivery time | Tests when permissions or choices change between enqueue and run |
+| Temp exports, result caches, and download links are controlled | File locations, download permissions, TTLs, and cleanup |
+| Data deletion or rectification coordinates with relevant consumers | Change-notification flows and cross-system tests |
 
-Không giả định một sự kiện “xóa người dùng” được gửi là mọi bản sao đã bị xóa. Cần biết consumer nào phải xử lý, cách thử lại, cách phát hiện thất bại và bằng chứng hoàn tất. Nếu chọn cách đồng bộ, sự kiện hoặc một mẫu giao dịch như outbox, vẫn phải đánh giá tính nhất quán và các tình huống lỗi của thiết kế thực tế.
+Do not assume emitting a "user deleted" event means all copies are deleted. Know which consumers must act, how retries work, how failures are detected, and what proves completion. Whether using synchronous calls, events, or a transactional pattern like outbox, evaluate consistency and failure modes of the actual design.
 
-Một liên kết tải hết hạn không thu hồi được tệp đã tải. Nếu yêu cầu nghiệp vụ chỉ cần xem kết quả tổng hợp, cần xem xét thiết kế đầu ra đó trước khi thêm cơ chế tải dữ liệu chi tiết.
+An expired download link does not retract an already-downloaded file. If the business need only requires viewing summary results, review that output design before adding detailed file downloads.
 
-## 9. Kiểm tra thông báo, lựa chọn và việc thực hiện quyền
+## 9. Check Notices, Choices, and Exercising Rights
 
-Quyền riêng tư là hành vi mà cá nhân có thể trải nghiệm, không chỉ là thuộc tính của cơ sở dữ liệu. Rà soát cần nối giao diện, API và các hệ thống phía sau.
+Privacy is behavior individuals experience, not just a database property. Reviews must connect UI, APIs, and backend systems.
 
-| Hạng mục cần kiểm tra | Bằng chứng có thể dùng |
+| Item to check | Usable evidence |
 | --- | --- |
-| Thông báo mô tả đúng dữ liệu, mục đích, bên nhận và cách liên hệ trong phạm vi liên quan | Đối chiếu nội dung với luồng xử lý thực tế |
-| Thông báo xuất hiện ở thời điểm có ý nghĩa trước hoặc khi thu thập theo yêu cầu áp dụng | Luồng giao diện và điểm gọi API |
-| Nếu có lựa chọn, lựa chọn đó tách bạch, dễ hiểu và có hiệu lực trong hệ thống | Trạng thái lựa chọn và thử nghiệm luồng đầy đủ |
-| Thay đổi hoặc rút lại lựa chọn được truyền đến nơi xử lý liên quan khi cần | Kiểm thử sự kiện, cache và tác vụ chờ |
-| Có đầu mối tiếp nhận yêu cầu truy cập, sửa, xóa và các yêu cầu liên quan theo phạm vi áp dụng | Quy trình, API hoặc công cụ hỗ trợ |
-| Xác minh người yêu cầu tương xứng với rủi ro và không thu thêm dữ liệu không cần thiết | Kịch bản hỗ trợ và dữ liệu xác minh |
-| Có cách tìm dữ liệu đúng người trong các hệ thống liên quan | Bản đồ định danh và kết quả thử với dữ liệu tổng hợp |
-| Dữ liệu trả cho người yêu cầu được rà soát để tránh lộ thông tin của người khác | Mẫu kết quả và cơ chế lọc |
-| Yêu cầu có trạng thái, người chịu trách nhiệm, xử lý lỗi và phản hồi rõ | Hồ sơ xử lý và cảnh báo quá hạn theo quy tắc áp dụng |
+| Notices accurately describe data, purposes, recipients, and contacts in relevant scope | Cross-checking content against real processing flows |
+| Notices appear at meaningful moments before or during collection per applicable rules | UI flows and API call points |
+| Where choices exist, they are distinct, understandable, and enforced in systems | Choice state and full end-to-end flow testing |
+| Changing or withdrawing choices propagates to relevant processors when needed | Testing events, caches, and queued jobs |
+| Intake exists for access, rectification, deletion, and related requests per applicable scope | Processes, APIs, or support tools |
+| Requester verification is proportionate to risk without collecting unnecessary data | Support scenarios and verification data |
+| A mechanism exists to locate an individual's data across relevant systems | Identifier map and test results with synthetic data |
+| Data returned to requesters is reviewed to avoid exposing others' info | Output samples and filtering mechanisms |
+| Requests have statuses, owners, error handling, and clear responses | Case records and overdue alerts per applicable rules |
 
-Không mặc định mọi yêu cầu xóa đều có cùng kết quả. Cần phân loại phần có thể xóa, phần cần giữ theo nghĩa vụ phù hợp và cách hạn chế sử dụng phần giữ lại. Quyết định và thông báo phải phản ánh bối cảnh cụ thể; một cờ `deleted = true` không chứng minh đã hoàn thành toàn bộ yêu cầu.
+Do not assume every deletion request has the exact same outcome. Separate what can be deleted, what must be kept under appropriate obligations, and how retained portions are restricted. Decisions and notices must reflect specific context; a `deleted = true` flag does not prove the entire request is complete.
 
-## 10. Kiểm tra lưu giữ và xóa dữ liệu
+## 10. Check Data Retention and Deletion
 
-Thời hạn lưu chỉ có tác dụng khi có cơ chế thực thi và xử lý ngoại lệ. Với module Java, cần kiểm tra cả mã job, cấu hình lịch chạy, múi giờ, phép tính thời gian và việc giám sát thất bại.
+Retention limits only work with enforcement and exception handling. For Java modules, inspect job code, schedules, timezones, date calculations, and failure monitoring.
 
-| Hạng mục cần kiểm tra | Bằng chứng có thể dùng |
+| Item to check | Usable evidence |
 | --- | --- |
-| Mỗi nhóm dữ liệu có thời hạn hoặc điều kiện kết thúc lưu gắn với mục đích | Ma trận lưu giữ và người phê duyệt |
-| Mốc tính thời hạn phù hợp: tạo dữ liệu, kết thúc dịch vụ hoặc sự kiện khác | Mã xác định hạn và trường dữ liệu nguồn |
-| Tác vụ hết hạn thực sự được bật trong môi trường triển khai | Cấu hình runtime và kết quả chạy |
-| Có kiểm thử biên thời gian, bản ghi thiếu mốc và lỗi tác vụ | Dữ liệu thử và kết quả kiểm thử |
-| Xóa được thiết kế an toàn khi chạy lại, có thử lại và phát hiện thất bại | Hành vi khi lỗi giữa chừng và chạy lại |
-| Cache, chỉ mục, bảng tổng hợp, tệp và nơi nhận liên quan được xử lý | Bản đồ dọn dữ liệu và kết quả kiểm chứng |
-| Dữ liệu cần giữ do ngoại lệ được tách hoặc hạn chế sử dụng phù hợp | Căn cứ quyết định, phạm vi, quyền và ngày xem xét |
-| Bản sao lưu có thời hạn, giới hạn truy cập và quy trình khôi phục phù hợp | Chính sách backup và bài thử khôi phục |
-| Sau khôi phục có cách áp lại các quyết định sửa/xóa cần thiết trước khi phục vụ | Kết quả diễn tập và bước kiểm tra trước mở hệ thống |
-| Dữ liệu dùng để theo dõi việc xóa cũng được giảm thiểu và có thời hạn | Thiết kế bản ghi điều phối hoặc dấu vết thực hiện |
+| Each data category has a retention limit or termination condition tied to purpose | Retention matrix and approvers |
+| Retention clock trigger matches: creation, end of service, or other event | Expiration logic code and source date fields |
+| Expiration jobs are actually enabled in deployed environments | Runtime configs and job run results |
+| Boundary dates, records missing timestamps, and job failures are tested | Test data and test outcomes |
+| Deletion is idempotent, supports retries, and detects failures | Behavior on mid-run failure and re-execution |
+| Related caches, indexes, summary tables, files, and recipients are handled | Data cleanup map and verification results |
+| Data kept under exceptions is separated or appropriately restricted in use | Decision basis, scope, permissions, and review date |
+| Backups have retention limits, access controls, and proper restore procedures | Backup policies and restore drills |
+| Post-restore, required rectification/deletion decisions are reapplied before serving | Drill results and pre-opening verification steps |
+| Data tracking deletion itself is minimized and retention-bound | Orchestration record or execution trail design |
 
-Bản sao lưu thường có đặc điểm khác hệ thống đang phục vụ. Không nên tuyên bố “đã xóa ở mọi nơi ngay lập tức” nếu thực tế backup còn tồn tại theo vòng đời riêng. Cần mô tả đúng cách dữ liệu bị hạn chế sử dụng, khi nào bị loại bỏ và điều gì xảy ra nếu khôi phục.
+Backups typically behave differently from live systems. Do not claim "deleted everywhere immediately" if backups persist on their own lifecycle. Accurately describe how data is restricted, when it expires, and what happens upon restore.
 
-Xóa mềm có thể phục vụ một giai đoạn vận hành nhưng vẫn giữ dữ liệu. Nếu còn khả năng đọc, tìm kiếm hoặc khôi phục, phải đánh giá thời hạn và quyền truy cập đối với phần dữ liệu đó. Ngược lại, dữ liệu tổng hợp cũng không tự động được giữ vô thời hạn nếu vẫn cho phép nhận diện hoặc suy luận về cá nhân.
+Soft deletion can serve an operational window while still retaining data. If records remain readable, searchable, or restorable, assess retention and access permissions for that data. Conversely, aggregated data cannot automatically be kept indefinitely if it still allows identifying or inferring individuals.
 
-## 11. Kiểm tra phát triển, kiểm thử và cấu hình triển khai
+## 11. Check Development, Testing, and Deployment Configurations
 
-| Hạng mục cần kiểm tra | Bằng chứng có thể dùng |
+| Item to check | Usable evidence |
 | --- | --- |
-| Kiểm thử mặc định dùng dữ liệu giả lập phù hợp thay vì sao chép production | Fixture, công cụ tạo dữ liệu và quy trình cấp dữ liệu |
-| Tệp test, snapshot và tài nguyên mẫu không chứa dữ liệu cá nhân thực ngoài dự kiến | Rà soát tài nguyên và quy tắc quản lý dữ liệu thử |
-| Pipeline không in payload, biến nhạy cảm hoặc bản ghi production vào kết quả build | Cấu hình CI và mẫu output |
-| Cấu hình debug, ghi body và giao diện quản trị được kiểm soát ở production | Cấu hình hiệu lực và kiểm tra triển khai |
-| Secret được quản lý phù hợp, không nằm trong mã, test hoặc tệp chia sẻ | Cơ chế nạp cấu hình và kiểm soát truy cập |
-| Thư viện, SDK và công cụ theo dõi được xem xét về dữ liệu chúng thu hoặc gửi | Danh mục phụ thuộc, cấu hình và luồng mạng liên quan |
-| Nhà cung cấp và dịch vụ ngoài có mục đích, phạm vi, lưu giữ và trách nhiệm rõ | Hồ sơ đánh giá, thỏa thuận và kiểm tra cấu hình |
-| Tài liệu vận hành có bước xử lý sự cố, thu hồi truy cập và dọn bản sao | Runbook và kết quả diễn tập phù hợp |
+| Tests use appropriate synthetic data by default instead of copying production | Fixtures, data generators, and provisioning processes |
+| Test files, snapshots, and sample resources contain no unexpected real personal data | Resource reviews and test-data governance rules |
+| Pipelines do not print payloads, sensitive vars, or production records into build logs | CI configs and sample outputs |
+| Debug settings, body logging, and admin UIs are controlled in production | Effective configurations and deployment checks |
+| Secrets are managed properly, never in code, tests, or shared files | Config loading mechanisms and access controls |
+| Libraries, SDKs, and trackers are reviewed for data collected or sent | Dependency lists, configs, and network flows |
+| Vendors and external services have clear purposes, scope, retention, and responsibilities | Assessment records, agreements, and config checks |
+| Operational docs include incident steps, access revocation, and copy cleanup | Runbooks and relevant drill results |
 
-Nếu cần dữ liệu gần thực tế để tái hiện lỗi, phải xác định phạm vi tối thiểu và biện pháp phù hợp cho tình huống đó. Thay tên và email chưa chắc ngăn nhận diện khi lịch sử hành vi hoặc thuộc tính hiếm vẫn còn. Đánh giá phương pháp tạo hoặc biến đổi dữ liệu theo nguy cơ liên kết lại, thay vì gọi mọi dữ liệu đã che là “ẩn danh”.
+If near-realistic data is needed to reproduce a bug, define minimal scope and suitable safeguards for that situation. Replacing names and emails does not guarantee preventing identification if behavioral history or rare attributes remain. Evaluate data generation or transformation methods against re-linkage risk rather than calling any masked data "anonymous."
 
-## 12. Bộ tình huống kiểm chứng tối thiểu
+## 12. Minimum Verification Test Suite
 
-Tùy mức rủi ro, nhóm có thể bổ sung kiểm thử tích hợp, kiểm thử hợp đồng, rà soát thủ công hoặc diễn tập vận hành. Những tình huống sau giúp kiểm tra các điểm mà unit test đơn lẻ thường bỏ sót:
+Depending on risk, teams can add integration tests, contract tests, manual reviews, or operational drills. These scenarios catch gaps that isolated unit tests often miss:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Một người đổi `learnerId` hoặc phạm vi tổ chức trong request | Không đọc hoặc sửa được dữ liệu ngoài quyền; phản hồi không lộ thông tin thừa |
-| Thêm một trường hồ sơ mới vào entity | Response hiện tại không tự xuất trường mới |
-| Request lỗi chứa dữ liệu cá nhân trong nhiều cấp JSON | Log và hệ thống theo dõi lỗi không nhận payload ngoài thiết kế |
-| Người dùng tắt một lựa chọn trước khi job đang chờ chạy | Job tuân theo quy tắc xử lý khi điều kiện thay đổi |
-| Người quản lý bị thu hồi quyền trước khi tải báo cáo | Quyền được đánh giá theo thiết kế tại thời điểm truy cập phù hợp |
-| Một yêu cầu xóa thất bại ở kho tìm kiếm nhưng thành công ở cơ sở dữ liệu | Có thể phát hiện, thử lại và không báo hoàn tất sai |
-| Dữ liệu vừa qua mốc hết hạn và tác vụ được chạy lại | Dữ liệu được xử lý đúng, chạy lại không tạo hậu quả ngoài dự kiến |
-| Khôi phục bản sao lưu có dữ liệu đã có yêu cầu xóa | Quyết định cần thiết được áp lại trước khi mở dữ liệu để sử dụng |
-| Xuất báo cáo với nhóm nhỏ và các bộ lọc gần nhau | Không dễ suy ra cá nhân ngoài phạm vi được phép; có biện pháp bổ sung nếu cần |
-| Thu thập bằng chứng kiểm toán cho chính các phép thử | Bằng chứng đủ đánh giá nhưng không tạo thêm kho dữ liệu cá nhân không cần thiết |
+| User swaps `learnerId` or organization scope in request | Cannot read or modify out-of-privilege data; response leaks no extra info |
+| A new profile field is added to an entity | Existing responses do not automatically expose the new field |
+| Failing request contains personal data nested across JSON levels | Logs and error trackers do not receive out-of-design payloads |
+| User turns off a choice before a queued job runs | Job follows processing rules for the changed condition |
+| Manager's permissions are revoked before downloading a report | Permissions are evaluated per design at the appropriate access time |
+| Deletion fails in search index but succeeds in primary database | Failure is detected, retried, and not falsely reported complete |
+| Record passes expiration boundary and job re-runs | Record is handled properly; re-running causes no unexpected side effects |
+| Restoring a backup containing data subject to a deletion request | Required decisions are reapplied before opening data for use |
+| Exporting reports with small groups and overlapping filters | Cannot easily infer unauthorized individuals; additional safeguards apply if needed |
+| Collecting audit evidence for the tests themselves | Evidence suffices for evaluation without creating an unnecessary personal data store |
 
-Không cần biến mọi dòng checklist thành một unit test mô phỏng lại chính câu lệnh triển khai. Hãy ưu tiên các phép thử có thể phát hiện sai khác giữa chính sách và hành vi thực tế, nhất là ở ranh giới API, phân quyền, hàng đợi và hệ thống phụ.
+You do not need to turn every checklist line into a unit test mirroring implementation statements. Prioritize tests capable of catching discrepancies between policy and actual behavior, especially at API boundaries, authorization, queues, and secondary systems.
 
-## 13. Mẫu ghi nhận một phát hiện
+## 13. Template for Recording a Finding
 
-Một phát hiện tốt nối được vấn đề kỹ thuật với tổn hại đối với con người và hành động khắc phục.
+A good finding connects a technical issue to human harm and remediation actions.
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| Mã | JAVA-PRIV-08 |
-| Phạm vi | Chức năng xuất tiến độ học cho đối tác |
-| Bằng chứng | Tệp xuất có email và lịch sử từng lần truy cập dù mục đích chỉ cần tiến độ tổng hợp |
-| Kịch bản tổn hại | Người học bị nhận diện và bị theo dõi chi tiết ngoài mục đích đã xác định |
-| Nguyên nhân | Dùng chung entity và bộ xuất cho báo cáo quản trị với báo cáo đối tác |
-| Biện pháp | Tạo đầu ra riêng, bỏ trường không cần, kiểm soát nhóm nhỏ và quyền xuất |
-| Người phụ trách | Chủ sở hữu tính năng phối hợp nhóm dữ liệu và kỹ thuật |
-| Nghiệm thu | Kiểm tra đầu ra, API xuất, tác vụ gửi tự động và trường hợp gọi ngoài quyền |
-| Phần còn lại | Người nhận vẫn có thể lưu thông tin đã nhận; cần quản lý mục đích, lưu giữ và nghĩa vụ bên nhận |
-| Quyết định | Người có thẩm quyền quyết định sau kiểm chứng; ghi điều kiện và ngày xem lại |
+| ID | JAVA-PRIV-08 |
+| Scope | Partner learning-progress export feature |
+| Evidence | Export file includes emails and per-session access logs even though purpose only needs aggregate progress |
+| Harm scenario | Learners are identified and tracked in detail outside defined purposes |
+| Root cause | Reusing the same entity and exporter for internal admin and partner reports |
+| Mitigation | Create separate output, drop unnecessary fields, enforce small-group and export controls |
+| Owner | Feature owner coordinating with data and engineering teams |
+| Acceptance | Verify outputs, export API, scheduled delivery jobs, and unauthorized-call cases |
+| Residual | Recipients can still store received info; must govern purpose, retention, and recipient duties |
+| Decision | Authorized decision-maker decides post-verification; record conditions and review date |
 
-Tránh ghi “thiếu DTO, mức cao” rồi dừng lại. Thiếu DTO là một dấu hiệu thiết kế; rủi ro nằm ở việc dữ liệu nào có thể bị đưa cho ai và hậu quả gì có thể xảy ra. Cũng không hạ mức rủi ro chỉ vì mã sửa ít dòng: phạm vi tổn hại không tỷ lệ với kích thước bản vá.
+Avoid writing "missing DTO, high severity" and stopping there. A missing DTO is a design symptom; the risk lies in what data can go to whom and what harm may result. Also do not downgrade risk just because the code fix is few lines: scope of harm is not proportional to patch size.
 
-## 14. Điều kiện hoàn tất rà soát trước phát hành
+## 14. Pre-Release Review Completion Criteria
 
-Một module không cần đạt một lời hứa chung chung rằng “không còn rủi ro”. Nó cần có một quyết định có căn cứ về phạm vi sẽ triển khai.
+A module does not need a vague promise of "zero remaining risk." It needs an evidence-based decision for the deployment scope.
 
-Trước khi kết thúc, người rà soát nên xác nhận:
+Before concluding, reviewers should confirm:
 
-- Mục đích, dữ liệu, người nhận và thời hạn lưu của phạm vi phát hành đã rõ.
-- Các đường thu thập, sử dụng, chia sẻ, log và tác vụ nền liên quan đã được xem xét.
-- Những thiếu sót ngăn đáp ứng điều kiện xử lý hoặc tạo rủi ro không chấp nhận được đã được giải quyết hoặc khiến phạm vi phát hành bị thu hẹp.
-- Các biện pháp chính đã có bằng chứng hiệu lực, không chỉ có ticket đánh dấu hoàn thành.
-- Rủi ro còn lại, phần chưa xác minh và giới hạn đánh giá được ghi rõ cho người có thẩm quyền quyết định.
-- Người vận hành biết cách theo dõi lỗi, xử lý yêu cầu của cá nhân và đánh giá lại khi module thay đổi.
+- Purposes, data, recipients, and retention limits for the release scope are clear.
+- Related collection, usage, sharing, logging, and background job paths have been reviewed.
+- Deficiencies preventing processing conditions or creating unacceptable risk have been resolved or forced release scope narrowing.
+- Key controls have effectiveness evidence, not just tickets marked Done.
+- Residual risks, unverified portions, and evaluation limits are clearly documented for the authorized decision-maker.
+- Operators know how to monitor failures, handle individual requests, and re-evaluate when the module changes.
 
-Nếu thêm trường dữ liệu, mục đích, đối tác, loại báo cáo hoặc cách suy luận mới, hãy mở lại phần checklist tương ứng. Một bản rà soát gắn với phiên bản và phạm vi cụ thể; nó không tự động bao phủ mọi thay đổi sau đó.
+If adding new fields, purposes, partners, report types, or inferences, reopen the relevant checklist sections. A review applies to a specific version and scope; it does not automatically cover subsequent changes.
 
-## 15. Bài tập thực hành
+## 15. Practical Exercise
 
-Chọn một module Java quen thuộc và thực hiện một lượt rà soát giới hạn trong một luồng, chẳng hạn đọc hồ sơ hoặc xuất báo cáo:
+Pick a familiar Java module and perform a scoped review on one flow, such as reading profiles or exporting reports:
 
-1. Mô tả mục đích và vẽ luồng dữ liệu, bao gồm log và bản sao phụ.
-2. Chọn năm mục checklist có nguy cơ cao nhất trong luồng đó.
-3. Với mỗi mục, ghi bằng chứng và trạng thái; không đánh dấu “đạt” nếu chỉ mới đọc tên phương thức.
-4. Viết một phát hiện theo kịch bản tổn hại và đề xuất một thay đổi giảm dữ liệu hoặc thu hẹp xử lý.
-5. Thiết kế một phép thử truy cập ngoài quyền và một phép thử sửa/xóa xuyên hệ thống nếu luồng có liên quan.
-6. Ghi rõ phần chưa kiểm tra, người cần xử lý và điều kiện để hoàn tất rà soát.
+1. Describe the purpose and map the data flow, including logs and secondary copies.
+2. Pick the five highest-risk checklist items in that flow.
+3. For each item, record evidence and status; do not mark "Pass" merely from reading a method name.
+4. Write one finding using a harm scenario and propose a data-reducing or scope-narrowing change.
+5. Design one unauthorized-access test and one cross-system rectification/deletion test if relevant.
+6. Record untested areas, owners, and conditions to complete the review.
 
-Sản phẩm của bài tập là một bản ghi đủ để người khác kiểm tra lại quyết định. Khi mục đích, mã nguồn, cấu hình và bằng chứng được nối với nhau, checklist trở thành công cụ bảo vệ quyền riêng tư trong công việc phát triển hằng ngày.
+The exercise deliverable is a record detailed enough for someone else to re-verify the decision. When purposes, source code, configurations, and evidence are linked, the checklist becomes an everyday engineering tool for protecting privacy.

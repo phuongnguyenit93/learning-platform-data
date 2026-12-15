@@ -1,201 +1,201 @@
-# Cấu hình hệ điều hành trong Security Assurance
+# Operating System Configuration in Security Assurance
 
-## 1. Vì sao cấu hình hệ điều hành cần được bảo đảm?
+## 1. Why must operating system configuration be assured?
 
-Hệ điều hành (Operating System, OS) kiểm soát tài khoản, tiến trình, tệp, thiết bị, mạng và nhật ký hoạt động của một máy. Một ứng dụng có thể được viết an toàn nhưng vẫn bị đặt vào rủi ro nếu máy chủ cho phép đăng nhập quản trị qua kênh không phù hợp, mở cổng không cần thiết, thiếu bản vá hoặc không ghi nhận các sự kiện quan trọng.
+The operating system (OS) controls accounts, processes, files, devices, networking, and activity logs on a machine. An application may be securely written yet still be placed at risk if the host allows administrative login over an improper channel, exposes unnecessary ports, lacks patches, or fails to record critical events.
 
-Trong **Configuration assurance** của chương trình **SECURITY_SECURITY_ASSURANCE**, mục tiêu không dừng ở việc “đã harden máy”. Ta phải **cung cấp bằng chứng có thể kiểm tra** rằng cấu hình hệ điều hành trên từng nhóm tài sản đáp ứng mục tiêu bảo mật, yêu cầu và các security control đã phê duyệt; phát hiện sai lệch; đánh giá rủi ro; khắc phục và xác minh lại trong suốt quá trình phát triển, vận hành.
+Within **Configuration assurance** of the **SECURITY_SECURITY_ASSURANCE** program, the goal does not stop at "the machine has been hardened." We must **provide verifiable evidence** that OS configurations across each asset group meet approved security objectives, requirements, and security controls; detect drift; assess risk; remediate; and re-verify throughout development and operations.
 
-Ba khái niệm cần phân biệt:
+Three concepts must be distinguished:
 
-- **Secure configuration (cấu hình an toàn):** tập lựa chọn về tài khoản, quyền, dịch vụ, giao thức, nhật ký, bảo vệ dữ liệu... phù hợp với chức năng và rủi ro của máy.
-- **Hardening (gia cố):** các thao tác đưa hệ điều hành về cấu hình đã định, chẳng hạn tắt dịch vụ thừa hoặc yêu cầu xác thực mạnh hơn.
-- **Configuration assurance (bảo đảm cấu hình):** xác định điều gì *phải đúng*, thu thập bằng chứng điều gì *đang đúng*, kết luận mức tuân thủ và duy trì trạng thái đó theo thời gian.
+- **Secure configuration:** the set of choices regarding accounts, permissions, services, protocols, logging, data protection, etc., suited to the machine's role and risk.
+- **Hardening:** the actions taken to bring an OS to the defined configuration, such as disabling redundant services or requiring stronger authentication.
+- **Configuration assurance:** defining what *must be true*, collecting evidence of what *is true*, concluding compliance status, and maintaining that state over time.
 
-Ví dụ, việc đặt `PermitRootLogin no` trong một tệp cấu hình SSH chưa đủ chứng minh rằng đăng nhập root từ xa đã bị vô hiệu hóa. Cần xét cấu hình SSH **có hiệu lực** (có thể chịu tác động của `Include` hoặc `Match`), kiểm tra dịch vụ đang dùng cấu hình đó và, với kiểm soát quan trọng, thử nghiệm hành vi đăng nhập trong phạm vi được phép.
+For example, setting `PermitRootLogin no` in one SSH config file is not enough to prove remote root login is disabled. You must inspect the **effective** SSH configuration (which may be affected by `Include` or `Match`), verify that the running service uses that configuration, and, for critical controls, test login behavior within authorized scope.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Xây dựng baseline cấu hình theo vai trò và mức độ rủi ro của hệ điều hành Linux/Windows.
-2. Kiểm tra cấu hình đã khai báo, cấu hình có hiệu lực và hành vi thực tế của một security control.
-3. Gắn kết quả kiểm tra với bằng chứng, phiên bản baseline, tài sản và người chịu trách nhiệm.
-4. Thiết kế quy trình thay đổi, phát hiện configuration drift và xử lý ngoại lệ có thời hạn.
+1. Build configuration baselines tailored to the role and risk level of Linux/Windows operating systems.
+2. Verify declared configuration, effective configuration, and actual behavior of a security control.
+3. Link check results to evidence, baseline versions, assets, and accountable owners.
+4. Design change workflows, configuration drift detection, and time-bound exception handling.
 
-## 2. Xác định phạm vi trước khi đặt baseline
+## 2. Defining scope before setting a baseline
 
-Một baseline áp dụng cho mọi máy thường gây sai lệch: máy bastion, máy cơ sở dữ liệu, máy trạm người dùng và domain controller không có cùng dịch vụ, luồng mạng hay yêu cầu quản trị. Cần lập danh mục tài sản trước khi kiểm thử.
+A single baseline applied to every machine often causes discrepancies: bastion hosts, database servers, user workstations, and domain controllers do not share the same services, network flows, or administrative requirements. Asset inventory must be established before testing.
 
-| Thông tin cần có | Ví dụ | Ảnh hưởng đến đánh giá |
+| Required information | Example | Impact on assessment |
 |---|---|---|
-| Định danh và chủ sở hữu | `asset_id`, nhóm vận hành, môi trường | Ai chịu trách nhiệm xử lý phát hiện |
-| Nền tảng và vòng đời | Linux distribution/Windows edition, bản phát hành, kiến trúc CPU | Control nào được hỗ trợ; hệ điều hành còn được bảo trì không |
-| Vai trò máy | Bastion, web server, database, workstation | Cổng, tài khoản, dịch vụ và ngoại lệ nào hợp lệ |
-| Mức độ nhạy cảm | Dữ liệu cá nhân, bí mật, production hay lab | Mức ưu tiên kiểm soát và thời gian khắc phục |
-| Nguồn quản lý cấu hình | Golden image, Ansible, Group Policy, MDM, cloud-init | Nơi phải sửa để thay đổi bền vững |
-| Ràng buộc dịch vụ | Phụ thuộc ứng dụng, cửa sổ bảo trì, khả năng truy cập khẩn cấp | Cách thử nghiệm và kế hoạch rollback |
+| Identity and owner | `asset_id`, operations team, environment | Who is responsible for remediating findings |
+| Platform and lifecycle | Linux distribution/Windows edition, release version, CPU architecture | Which controls are supported; whether the OS is still maintained |
+| Machine role | Bastion, web server, database, workstation | Which ports, accounts, services, and exceptions are legitimate |
+| Sensitivity level | Personal data, secrets, production vs. lab | Control priority and remediation timelines |
+| Configuration management source | Golden image, Ansible, Group Policy, MDM, cloud-init | Where edits must be made for persistent changes |
+| Service constraints | Application dependencies, maintenance windows, emergency access | Testing approach and rollback plans |
 
-**Phạm vi trách nhiệm** phải rõ. Đối với máy ảo tự quản lý, nhóm vận hành thường chịu trách nhiệm OS, tài khoản, cấu hình dịch vụ và agent. Với dịch vụ quản lý (managed service), một số lớp OS do nhà cung cấp kiểm soát: chỉ kiểm thử các thiết lập và bằng chứng mà khách hàng có quyền quản lý. Với container, phân biệt cấu hình **host/kernel**, container runtime và image/container; kiểm tra cấu hình bên trong container không thay thế đánh giá host.
+**Responsibility boundaries** must be clear. For self-managed VMs, operations typically owns the OS, accounts, service configurations, and agents. For managed services, some OS layers are controlled by the provider: test only settings and evidence that the customer is authorized to manage. For containers, distinguish **host/kernel**, container runtime, and image/container configurations; checking inside a container does not replace assessing the host.
 
-Baseline nên được **phiên bản hóa**, có người phê duyệt và ánh xạ về yêu cầu/rủi ro: ví dụ `baseline/linux-bastion/v3`, `baseline/windows-member-server/v2`. Có thể dùng các tài liệu như CIS Benchmarks, hướng dẫn nhà cung cấp và tiêu chuẩn nội bộ làm điểm khởi đầu, nhưng phải chọn phiên bản phù hợp và điều chỉnh theo chức năng hệ thống. Một khuyến nghị bảo mật không tự động trở thành yêu cầu bắt buộc cho mọi máy.
+Baselines should be **versioned**, approved, and mapped back to requirements/risks: e.g., `baseline/linux-bastion/v3`, `baseline/windows-member-server/v2`. Documents such as CIS Benchmarks, vendor guides, and internal standards can serve as starting points, but appropriate versions must be selected and adapted to system functionality. A security recommendation does not automatically become a mandatory requirement for every machine.
 
-## 3. Các miền cấu hình phải đánh giá
+## 3. Configuration domains to assess
 
-Một bảng điều khiển “compliant/non-compliant” chỉ có ý nghĩa khi mỗi mục có tiêu chí đạt và nguồn chứng cứ cụ thể.
+A "compliant/non-compliant" dashboard is meaningful only when each item has pass criteria and concrete evidence sources.
 
-| Miền kiểm soát | Mục tiêu/tiêu chí kiểm tra mẫu | Bằng chứng phù hợp |
+| Control domain | Sample check objective / criteria | Appropriate evidence |
 |---|---|---|
-| **Vòng đời và bản vá** | OS còn được hỗ trợ; bản vá cần thiết được triển khai theo mức rủi ro và cửa sổ bảo trì | Phiên bản/build, inventory bản vá, lịch sử triển khai, trạng thái lỗ hổng |
-| **Danh tính và xác thực** | Tài khoản dùng đúng mục đích, chính sách đăng nhập từ xa phù hợp, tài khoản không sử dụng bị vô hiệu hóa | Cấu hình xác thực có hiệu lực, danh sách tài khoản, log đăng nhập, kết quả kiểm thử |
-| **Đặc quyền** | Quyền quản trị chỉ cấp cho nhóm/định danh đã phê duyệt; tài khoản dịch vụ tối thiểu quyền | Thành viên nhóm admin/sudo, chính sách phân quyền, bản ghi rà soát quyền |
-| **Dịch vụ và cổng** | Chỉ những dịch vụ/cổng cần cho vai trò máy mới được kích hoạt và có đường truy cập hợp lệ | Danh sách tiến trình, cổng lắng nghe, firewall OS và kiểm thử mạng |
-| **Bảo vệ mạng** | Luồng vào/ra phù hợp với kiến trúc, chính sách host firewall đang hoạt động | Quy tắc thực tế, trạng thái profile, kết quả thử kết nối từ vùng mạng cụ thể |
-| **Bảo vệ kernel/tiến trình** | Các cơ chế giảm thiểu khai thác và mandatory access control thích hợp được bật | Trạng thái SELinux/AppArmor, cấu hình exploit protection, agent được hỗ trợ |
-| **Dữ liệu và hệ thống tệp** | Mã hóa khi lưu trữ nếu bắt buộc; quyền truy cập tệp nhạy cảm được giới hạn | Trạng thái mã hóa, chính sách cấp khóa, ACL/permission và phép thử truy cập |
-| **Ghi log và giám sát** | Sự kiện xác thực, tăng quyền, thay đổi quan trọng được ghi và chuyển về nơi giám sát | Chính sách audit, log thực tế, thời gian nhận tại SIEM, cảnh báo thử nghiệm |
-| **Bảo vệ điểm cuối** | Công cụ bảo vệ được yêu cầu hoạt động, cập nhật và báo trạng thái về hệ thống quản lý | Trạng thái EDR/antimalware, agent heartbeat, chính sách quản lý |
-| **Khôi phục và tính sẵn sàng** | Có backup/khôi phục phù hợp, thời gian được đồng bộ, thay đổi có rollback | Bản ghi backup, kết quả thử restore, trạng thái đồng bộ thời gian |
+| **Lifecycle and patching** | OS remains supported; required patches deployed per risk and maintenance windows | Version/build, patch inventory, deployment history, vulnerability status |
+| **Identity and authentication** | Accounts used for intended purposes, appropriate remote login policies, unused accounts disabled | Effective auth configuration, account list, login logs, test results |
+| **Privileges** | Administrative rights granted only to approved groups/identities; service accounts least-privileged | Admin/sudo group membership, authorization policies, access review records |
+| **Services and ports** | Only services/ports needed for the machine's role are enabled with valid access paths | Process list, listening ports, OS firewall, and network tests |
+| **Network protection** | Inbound/outbound flows match architecture; host firewall policy is active | Effective rules, profile status, connectivity test results from specific network zones |
+| **Kernel / process protection** | Appropriate exploit mitigations and mandatory access control are enabled | SELinux/AppArmor status, exploit protection config, supported agents |
+| **Data and filesystem** | Encryption at rest if required; access permissions on sensitive files restricted | Encryption status, key provisioning policy, ACLs/permissions, and access tests |
+| **Logging and monitoring** | Auth events, privilege escalations, critical changes logged and forwarded for monitoring | Audit policy, actual logs, SIEM ingestion latency, test alerts |
+| **Endpoint protection** | Required protection tools running, updated, and reporting status to management | EDR/antimalware status, agent heartbeat, management policies |
+| **Recovery and availability** | Appropriate backup/recovery, synchronized time, rollback capability for changes | Backup logs, restore test results, time synchronization status |
 
-Để tránh kiểm tra hình thức, mỗi dòng trong baseline nên có tối thiểu: `control_id`, mục tiêu, đối tượng áp dụng, giá trị kỳ vọng, phương pháp đo, nguồn bằng chứng, mức ưu tiên, chủ sở hữu và chu kỳ đánh giá.
+To avoid superficial checks, each baseline entry should include at minimum: `control_id`, objective, applicability target, expected value, measurement method, evidence source, priority, owner, and assessment cadence.
 
-### Kiểm tra ở ba lớp
+### Checking across three layers
 
-1. **Khai báo (declared):** file cấu hình, registry, template, GPO, chính sách IaC nói gì?
-2. **Hiệu lực (effective):** dịch vụ/OS thực tế sử dụng giá trị nào sau khi xét kế thừa, override, chính sách ưu tiên và trạng thái runtime?
-3. **Hành vi (behavioral):** control thực sự chặn hoặc ghi nhận tình huống đã định? Ví dụ luồng truy cập trái phép bị từ chối và ghi log hay không?
+1. **Declared:** what do configuration files, registry keys, templates, GPOs, or IaC policies specify?
+2. **Effective:** what values does the service/OS actually enforce after accounting for inheritance, overrides, policy precedence, and runtime state?
+3. **Behavioral:** does the control actually block or log the defined scenario? For instance, is an unauthorized access flow denied and logged?
 
-Không phải mọi control đều cần kiểm thử hành vi trên production. Hãy ưu tiên theo rủi ro, dùng môi trường thử hoặc canary khi phép kiểm tra có thể ảnh hưởng dịch vụ. Kết quả chỉ đọc cấu hình nên được ghi rõ là “configuration check”, tránh diễn giải thành bằng chứng toàn diện về hiệu quả kiểm soát.
+Not every control requires behavioral testing in production. Prioritize by risk, and use test environments or canaries when checks could disrupt services. Configuration-only readouts should be explicitly labeled "configuration check" rather than interpreted as comprehensive proof of control effectiveness.
 
-## 4. Linux: xác minh cấu hình hệ điều hành
+## 4. Linux: verifying operating system configuration
 
-Các lệnh dưới đây là **ví dụ kiểm tra chỉ đọc** trên máy Linux dùng systemd/OpenSSH. Tính khả dụng tùy distribution, vai trò máy và gói đã cài. Chạy với tài khoản được ủy quyền; lệnh yêu cầu `sudo` cần quyền phù hợp.
+The commands below are **read-only check examples** on a Linux host using systemd/OpenSSH. Availability depends on distribution, machine role, and installed packages. Run with an authorized account; commands requiring `sudo` need appropriate privileges.
 
 ```bash
-# Bản phát hành, kernel và các dịch vụ/cổng mạng
+# OS release, kernel, and enabled services/network ports
 cat /etc/os-release
 uname -r
 systemctl list-unit-files --type=service --state=enabled
 sudo ss -lntup
 
-# Chính sách SSH sau khi OpenSSH xử lý cấu hình và các Match
+# Effective SSH policy after OpenSSH evaluates configs and Match blocks
 sudo sshd -T -C user=root,host=bastion.example.internal,addr=192.0.2.10 \
   | grep -E '^(permitrootlogin|passwordauthentication|pubkeyauthentication) '
 
-# Ví dụ cho host dùng nftables: cấu hình firewall đang được nạp
+# Example for hosts using nftables: active loaded firewall configuration
 sudo nft list ruleset
 
-# Trạng thái auditd, nếu máy dùng auditd
+# Auditd status, if the host uses auditd
 systemctl is-enabled auditd
 systemctl is-active auditd
 
-# Kiểm tra Mandatory Access Control nếu nền tảng có hỗ trợ
+# Mandatory Access Control checks if supported by the platform
 getenforce      # SELinux
 sudo aa-status  # AppArmor
 ```
 
-**Diễn giải cẩn thận:**
+**Interpret carefully:**
 
-- `systemctl list-unit-files` chỉ cho biết unit được bật khởi động, không chứng minh tiến trình đang chạy hoặc cổng đang lắng nghe. Đối chiếu `systemctl is-active`, `ss` và inventory dịch vụ.
-- `sshd -T -C ...` cho biết thiết lập OpenSSH sau khi tính đến điều kiện `Match` cho ngữ cảnh kiểm tra đã chọn. Cần dùng ngữ cảnh người dùng/nguồn kết nối phù hợp; kết quả này chưa tự chứng minh đường mạng đã chặn hoặc xác thực đã hoạt động đúng.
-- `nft list ruleset` hữu ích khi nftables là cơ chế sử dụng; các host quản lý firewall bằng UFW, firewalld hay công cụ khác cần thu thập thêm trạng thái tương ứng và kiểm tra chính sách thực sự được nạp.
-- SELinux và AppArmor không tồn tại đồng thời trên mọi bản Linux. Một lệnh không có sẵn là tín hiệu cần xác định công nghệ áp dụng, không tự động là lỗi cấu hình.
-- Đối với `sudo`, PAM, các tệp trong `/etc/ssh/sshd_config.d/`, các chính sách từ identity provider và image/cloud-init, phải kiểm tra nguồn tạo cấu hình và thứ tự ưu tiên. Không chỉ đọc một tệp rồi kết luận.
+- `systemctl list-unit-files` shows only whether a unit is enabled at boot, not whether a process is running or a port is listening. Cross-check `systemctl is-active`, `ss`, and the service inventory.
+- `sshd -T -C ...` reports OpenSSH settings after evaluating `Match` conditions for the chosen test context. Use appropriate user/source connection contexts; this output alone does not prove network blocking or proper authentication behavior.
+- `nft list ruleset` is useful when nftables is in use; hosts managing firewalls via UFW, firewalld, or other tools require collecting their respective status and checking the actually loaded policy.
+- SELinux and AppArmor do not coexist on every Linux distribution. An unavailable command indicates the need to identify the applicable technology, not automatically a misconfiguration.
+- For `sudo`, PAM, files under `/etc/ssh/sshd_config.d/`, identity provider policies, and image/cloud-init configs, inspect configuration sources and precedence order. Never read a single file and draw a conclusion.
 
-**Ví dụ tiêu chí kiểm soát:** OS-SSH-01 yêu cầu máy bastion cấm đăng nhập trực tiếp bằng tài khoản root qua SSH. Giá trị kỳ vọng là `permitrootlogin no`, đo bằng `sshd -T` với ngữ cảnh phù hợp, sau đó xác nhận bằng phép thử kết nối được phê duyệt. Nếu kết quả là `prohibit-password`, root vẫn có thể đăng nhập bằng phương thức khác nên **không đạt** tiêu chí “cấm hoàn toàn”. Chính sách tài khoản khẩn cấp phải được giải quyết bằng cơ chế riêng có kiểm soát.
+**Example control criterion:** OS-SSH-01 requires bastion hosts to forbid direct root login over SSH. The expected value is `permitrootlogin no`, measured via `sshd -T` with appropriate context, then confirmed by an authorized connection test. If the result is `prohibit-password`, root can still log in via other methods and thus **fails** the "completely forbidden" criterion. Emergency account policies must be addressed through a separate controlled mechanism.
 
-### Những cấu hình Linux thường cần xem xét sâu hơn
+### Linux configurations often needing deeper review
 
-- **Xác thực và phân quyền:** quyền nhóm `sudo`, giới hạn tài khoản dịch vụ, quản trị khóa SSH, cấu hình PAM, thời hạn và thu hồi tài khoản.
-- **Kernel và hệ thống tệp:** chính sách `sysctl` phù hợp vai trò, quyền trên tệp nhạy cảm, mount options, SELinux/AppArmor, Secure Boot nếu được yêu cầu và hỗ trợ.
-- **Dịch vụ nền:** daemon không phục vụ nhiệm vụ máy, cơ chế sandbox của systemd khi phù hợp, bảo vệ secret trong môi trường chạy.
-- **Theo dõi và kiểm toán:** quy tắc audit, journal/syslog, chuyển log, đồng bộ thời gian, nhận biết mất log hoặc thiếu dung lượng.
-- **Bản vá:** trạng thái package và kernel đang chạy; lưu ý cài một bản kernel mới không chứng minh máy đã khởi động vào bản đó.
+- **Authentication and authorization:** `sudo` group privileges, service account restrictions, SSH key management, PAM configuration, account expiration and revocation.
+- **Kernel and filesystem:** role-appropriate `sysctl` policies, sensitive file permissions, mount options, SELinux/AppArmor, Secure Boot if required and supported.
+- **Background services:** daemons not serving the host's role, systemd sandboxing where appropriate, protecting secrets in runtime environments.
+- **Monitoring and auditing:** audit rules, journal/syslog, log forwarding, time synchronization, detecting dropped logs or disk exhaustion.
+- **Patching:** package state and running kernel; note that installing a new kernel does not prove the host has rebooted into it.
 
-Không tự động áp một giá trị `sysctl`, mount option hay quy tắc firewall cho toàn bộ fleet: một thay đổi có thể phá yêu cầu định tuyến, container runtime, hệ thống tệp hoặc kết nối vận hành.
+Do not blindly push a `sysctl` value, mount option, or firewall rule across an entire fleet: a single change can break routing, container runtimes, filesystems, or operational connectivity.
 
-## 5. Windows: kiểm tra chính sách có hiệu lực
+## 5. Windows: checking effective policy
 
-Với Windows Server và Windows workstation, cấu hình có thể đến từ Local Security Policy, Group Policy, MDM, registry, security baseline, công cụ quản lý endpoint và phần mềm bên thứ ba. Đọc riêng local setting có thể không phản ánh giá trị mà hệ điều hành thực thi.
+On Windows Server and Windows workstations, settings can come from Local Security Policy, Group Policy, MDM, the registry, security baselines, endpoint management tools, and third-party software. Reading local settings alone may not reflect what the OS enforces.
 
-Các lệnh PowerShell/công cụ tích hợp sau dùng để **quan sát**, không tự chỉnh chính sách:
+The following built-in PowerShell commands/tools are for **observation**, not modifying policy:
 
 ```powershell
-# Phiên bản hệ điều hành và build
+# OS version and build
 Get-ComputerInfo -Property WindowsProductName,WindowsVersion,OsBuildNumber
 
-# Hồ sơ firewall và hành động mặc định theo chính sách đang áp dụng
+# Firewall profiles and default actions under active policy
 Get-NetFirewallProfile -PolicyStore ActiveStore |
   Select-Object Name, Enabled, DefaultInboundAction, DefaultOutboundAction
 
-# Cổng TCP đang lắng nghe
+# Listening TCP ports
 Get-NetTCPConnection -State Listen |
   Select-Object LocalAddress, LocalPort, OwningProcess
 
-# Thành viên nhóm Administrators tích hợp (SID tránh lệ thuộc tên ngôn ngữ)
+# Built-in Administrators group members (SID avoids OS language dependency)
 Get-LocalGroupMember -SID 'S-1-5-32-544'
 
-# Chính sách audit thực tế; kết quả phụ thuộc ngôn ngữ hệ điều hành
+# Effective audit policy; output depends on OS language
 auditpol /get /category:*
 
-# Thông tin áp dụng Group Policy ở phạm vi máy
+# Computer-scope Group Policy application info
 gpresult /scope computer /r
 
-# Chỉ dùng khi Microsoft Defender Antivirus hiện diện
+# Use only when Microsoft Defender Antivirus is present
 Get-MpComputerStatus |
   Select-Object AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled
 ```
 
-**Ý nghĩa bằng chứng:**
+**Evidence significance:**
 
-- Profile firewall “Enabled” chưa chứng minh từng luồng mạng được chặn; cần xét rule hiệu lực, ngoại lệ và kiểm thử từ phân đoạn mạng tương ứng.
-- Danh sách local administrator phải được đối chiếu danh tính nhóm miền, nhóm được cho phép và quyền quản trị tạm thời. Tên nhóm thành viên chưa đủ để kết luận ai có thể sử dụng quyền.
-- `gpresult` giúp biết GPO nào áp dụng, nhưng cần kiểm tra riêng giá trị hiệu lực của control, chẳng hạn audit policy hoặc host firewall; Group Policy có thể bị thay đổi bởi các tầng quản lý khác tùy tính năng.
-- Nếu môi trường dùng EDR khác Microsoft Defender, phải kiểm chứng **agent đang triển khai** bằng cơ chế quản lý của sản phẩm đó. Không suy ra thiếu bảo vệ chỉ vì cmdlet Defender không trả về dữ liệu.
-- Các cấu hình BitLocker, Credential Guard, AppLocker/WDAC, RDP, WinRM, SMB, TLS và cập nhật Windows cần được đánh giá theo phiên bản, edition, phần cứng và vai trò máy; không phải chức năng nào cũng sẵn có cho mọi đối tượng.
+- An "Enabled" firewall profile does not prove individual network flows are blocked; inspect effective rules, exceptions, and test from relevant network segments.
+- The local administrators list must be reconciled against domain group identities, authorized groups, and temporary administrative access. Member group names alone do not reveal who can exercise the privilege.
+- `gpresult` identifies applied GPOs, but you must separately check effective control values such as audit policy or host firewall; Group Policy may be overridden by other management layers depending on the feature.
+- If the environment uses an EDR other than Microsoft Defender, verify the **deployed agent** via that product's management mechanism. Do not infer missing protection merely because Defender cmdlets return no data.
+- Settings for BitLocker, Credential Guard, AppLocker/WDAC, RDP, WinRM, SMB, TLS, and Windows Update must be evaluated by OS version, edition, hardware, and machine role; not every feature is available on all targets.
 
-Một máy được thiết lập firewall đúng hôm nay vẫn có thể bị thay đổi bởi GPO hoặc tác vụ quản trị ở lần đồng bộ kế tiếp. Vì vậy nguồn cấu hình phải được quản lý tập trung, kiểm tra cả policy đang áp dụng và quan sát lại sau các sự kiện thay đổi.
+A host with a properly configured firewall today can still be altered by a GPO or administrative task at the next sync cycle. Therefore, configuration sources must be centrally managed, applied policies verified, and re-observed after change events.
 
-## 6. Quy trình Configuration Assurance từ thiết kế đến vận hành
+## 6. Configuration Assurance process from design to operations
 
 ```mermaid
 flowchart LR
-    A["Danh mục tài sản<br/>và rủi ro"] --> B["Baseline theo vai trò<br/>có phiên bản"]
-    B --> C["Triển khai cấu hình<br/>và thay đổi được duyệt"]
-    C --> D["Thu thập bằng chứng<br/>declared / effective / behavior"]
-    D --> E{"Đáp ứng tiêu chí?"}
-    E -- "Có" --> F["Lưu bằng chứng<br/>và giám sát drift"]
-    E -- "Không" --> G["Finding / ưu tiên<br/>và khắc phục"]
+    A["Asset inventory<br/>and risks"] --> B["Versioned role-based<br/>baseline"]
+    B --> C["Deploy configs<br/>and approved changes"]
+    C --> D["Collect evidence<br/>declared / effective / behavior"]
+    D --> E{"Meets criteria?"}
+    E -- "Yes" --> F["Store evidence<br/>and monitor drift"]
+    E -- "No" --> G["Finding / prioritize<br/>and remediate"]
     G --> D
-    F --> H["Thay đổi OS, policy,<br/>image hoặc rủi ro"]
+    F --> H["OS, policy, image,<br/>or risk changes"]
     H --> B
 ```
 
-**Bước 1 — Chọn mục tiêu và phạm vi.** Ví dụ, “chỉ cổng quản trị được phê duyệt mới truy cập máy chủ từ mạng quản trị”. Ràng buộc control với tài sản, luồng mạng, threat/risk tương ứng và người phê duyệt.
+**Step 1 — Select objectives and scope.** For example, "only approved administrative ports may access servers from the management network." Bind the control to assets, network flows, corresponding threats/risks, and approvers.
 
-**Bước 2 — Định nghĩa baseline đo được.** Viết điều kiện theo dạng quan sát được: “đối với `linux-bastion`, SSH root trực tiếp bị vô hiệu hóa”, thay vì chỉ “SSH phải an toàn”. Nêu rõ control bắt buộc, điều kiện không áp dụng và ngoại lệ hợp lệ.
+**Step 2 — Define a measurable baseline.** Write observable conditions: "for `linux-bastion`, direct root SSH is disabled," rather than merely "SSH must be secure." Specify mandatory controls, non-applicability conditions, and valid exceptions.
 
-**Bước 3 — Triển khai và quản lý thay đổi.** Dùng image chuẩn, Ansible, GPO/MDM hoặc công cụ tương đương. Với control ảnh hưởng khả năng đăng nhập hay đường mạng, cần thử trên canary, kiểm tra cú pháp/chính sách và giữ phương án truy cập, phục hồi đã kiểm chứng.
+**Step 3 — Deploy and manage changes.** Use standard images, Ansible, GPO/MDM, or equivalent tools. For controls affecting login capability or network paths, test on canaries, validate syntax/policies, and maintain verified access and recovery paths.
 
-**Bước 4 — Đánh giá và thu thập chứng cứ.** Scanner tự động xác minh nhiều máy; người vận hành kiểm tra mẫu những control rủi ro cao. So sánh trạng thái thực tế với baseline **đúng phiên bản, đúng nhóm tài sản**. Đặt kết quả `PASS`, `FAIL`, `NOT_APPLICABLE` hoặc `INCONCLUSIVE` cùng lý do; không ép lỗi truy cập scanner thành `PASS`.
+**Step 4 — Evaluate and collect evidence.** Automated scanners verify many hosts; operators sample-check high-risk controls. Compare actual state against the **exact baseline version and asset group**. Assign `PASS`, `FAIL`, `NOT_APPLICABLE`, or `INCONCLUSIVE` with rationale; never coerce scanner access errors into `PASS`.
 
-**Bước 5 — Xử lý phát hiện.** Mỗi sai lệch có mức rủi ro, người xử lý, hạn, điều kiện kiểm tra lại và liên kết tới ticket thay đổi. Với trường hợp không thể tuân thủ, sử dụng ngoại lệ đã phê duyệt có lý do, biện pháp bù trừ và ngày hết hạn.
+**Step 5 — Remediate findings.** Each discrepancy gets a risk level, assignee, deadline, retest condition, and link to a change ticket. Where compliance is impossible, use an approved exception with justification, compensating controls, and expiration date.
 
-**Bước 6 — Theo dõi liên tục.** Đánh giá lại sau khi tạo máy, thay image, vá hệ điều hành, đổi policy, thay nhóm admin hoặc theo lịch. Configuration drift là sự khác biệt giữa trạng thái kỳ vọng và trạng thái thực tế tại một thời điểm; drift có thể đến từ thao tác tay, GPO/MDM, tác vụ khởi động hoặc ứng dụng.
+**Step 6 — Monitor continuously.** Re-evaluate after provisioning, image changes, OS patching, policy updates, admin group changes, or on schedule. Configuration drift is the difference between expected state and actual state at a point in time; drift can stem from manual actions, GPO/MDM, startup tasks, or applications.
 
-## 7. Thiết kế bằng chứng có thể truy vết
+## 7. Designing traceable evidence
 
-Một ảnh chụp màn hình không gắn với tài sản và thời điểm rất khó tái kiểm tra. Mỗi kết quả nên chứa các trường sau:
+A screenshot unlinked to an asset and timestamp is difficult to re-verify. Each result should contain these fields:
 
-| Nhóm dữ liệu | Trường tiêu biểu |
+| Data group | Typical fields |
 |---|---|
-| Định danh | `asset_id`, môi trường, vai trò, OS/version, hostname hoặc cloud resource ID |
-| Control | `control_id`, phiên bản baseline, mức độ ưu tiên, giá trị kỳ vọng |
-| Thu thập | Scanner/phiên bản, phương pháp/lệnh, thời điểm UTC, người hoặc service identity thực thi |
-| Kết quả | Giá trị quan sát, trạng thái, lỗi kiểm tra, phạm vi mẫu, tham chiếu bằng chứng thô |
-| Truy vết | Finding/ticket, người sở hữu, quyết định ngoại lệ, lần kiểm tra lại, lịch sử thay đổi |
+| Identity | `asset_id`, environment, role, OS/version, hostname or cloud resource ID |
+| Control | `control_id`, baseline version, priority, expected value |
+| Collection | Scanner/version, method/command, UTC timestamp, executing user or service identity |
+| Result | Observed value, status, check error, sample scope, raw evidence reference |
+| Traceability | Finding/ticket, owner, exception decision, retest timestamp, change history |
 
-Ví dụ bản ghi **minh họa**, chưa phải kết quả đo từ hệ thống thực:
+**Illustrative** example record, not actual measurements from a live system:
 
 ```yaml
 asset_id: vm-bastion-01
@@ -213,82 +213,82 @@ owner: platform-ops
 evidence_ref: "evidence/SEC-204/ssh-effective-config.txt"
 ```
 
-Cần lưu đủ đầu ra để người khác kiểm tra lại kết luận, đồng thời giới hạn truy cập vào evidence. Log, policy, tên tài khoản hoặc danh sách cổng có thể tiết lộ thông tin nhạy cảm; cần che secret/token, lưu theo phân quyền, chính sách retention và bảo vệ tính toàn vẹn (chẳng hạn hash hoặc cơ chế lưu trữ có audit trail). Một dòng `PASS` trong dashboard không thay thế bản ghi gốc và logic đánh giá.
+Retain enough output for others to independently verify conclusions, while restricting access to evidence. Logs, policies, account names, or port lists can disclose sensitive information; redact secrets/tokens, store under access control with retention policies, and protect integrity (such as hashes or audit-trailed storage). A single `PASS` line in a dashboard does not replace raw records and evaluation logic.
 
-**Những câu hỏi khi review bằng chứng:** Máy được đo có đúng máy trong inventory không? Thời điểm đo trước hay sau lần thay đổi cuối? Phương pháp có đặc quyền đầy đủ và hỗ trợ OS đó không? Scanner có đọc chính sách hiệu lực không? Một kiểm tra thất bại do thiếu quyền truy cập có đang bị bỏ qua không?
+**Questions when reviewing evidence:** Does the measured host match the inventory? Was measurement taken before or after the last change? Did the method have sufficient privileges and support that OS? Did the scanner read effective policy? Is a check failing due to lack of access permissions being ignored?
 
-## 8. Kiểm soát drift và tự động hóa
+## 8. Drift control and automation
 
-Tự động hóa có thể thực hiện ở hai thời điểm bổ trợ nhau:
+Automation can operate at two complementary stages:
 
-- **Trước triển khai:** kiểm tra golden image, template, policy hoặc pipeline để giảm khả năng cấu hình sai được đưa vào môi trường; chặn bản build nếu control bắt buộc không đạt.
-- **Sau triển khai:** kiểm tra host thực tế định kỳ và khi có sự kiện thay đổi; đo độ lệch giữa desired state và effective state; theo dõi đến khi khắc phục xong.
+- **Pre-deployment:** check golden images, templates, policies, or pipelines to reduce misconfigurations entering the environment; block builds if mandatory controls fail.
+- **Post-deployment:** inspect actual hosts periodically and on change events; measure divergence between desired state and effective state; track until remediation completes.
 
-Ví dụ quy tắc đánh giá ở mức ý tưởng:
+Conceptual evaluation rule example:
 
 ```text
-Áp dụng OS-SSH-01 khi:
+Apply OS-SSH-01 when:
   asset.role == "bastion" AND asset.os_family == "linux"
 
-PASS khi:
+PASS when:
   scan.error == null
   AND scan.ssh.effective.permitrootlogin == "no"
 
-FAIL khi:
-  thu thập thành công nhưng giá trị khác "no"
+FAIL when:
+  collection succeeded but value differs from "no"
 
-INCONCLUSIVE khi:
-  không đọc được cấu hình hiệu lực hoặc không biết OS/role
+INCONCLUSIVE when:
+  unable to read effective configuration or OS/role unknown
 
-NOT_APPLICABLE khi:
-  asset ngoài phạm vi control và lý do được ghi nhận
+NOT_APPLICABLE when:
+  asset is outside control scope and rationale is recorded
 ```
 
-Không nên tự động “sửa mọi drift” mà không đánh giá tác động: reset firewall có thể ngắt quản trị, thay đổi PAM/SSH có thể khóa tài khoản, thay đổi audit có thể ảnh hưởng dung lượng hoặc hiệu năng. Với thay đổi rủi ro cao, ưu tiên canary, cửa sổ bảo trì, kiểm tra kết nối khẩn cấp, rollback và quan sát sau triển khai.
+Do not automatically "fix all drift" without assessing impact: resetting a firewall can drop administrative access, changing PAM/SSH can lock out accounts, and changing audit settings can impact storage or performance. For high-risk changes, prefer canaries, maintenance windows, emergency connectivity checks, rollback plans, and post-deployment observation.
 
-Một số **chỉ số assurance** có ích là:
+Useful **assurance metrics** include:
 
-- **Độ phủ đánh giá:** số tài sản trong phạm vi đã kiểm tra thành công / tổng tài sản trong phạm vi.
-- **Tỷ lệ đạt:** số kiểm soát áp dụng và kiểm tra thành công có trạng thái `PASS` / tổng số kiểm soát áp dụng và kiểm tra thành công. Công bố riêng `INCONCLUSIVE` và ngoại lệ, không giấu chúng khỏi mẫu số tổng quan.
-- **Tuổi bằng chứng:** thời gian từ lần đo gần nhất; bằng chứng cũ phải được gắn cờ.
-- **Thời gian xử lý finding:** từ lúc phát hiện đến lúc xác minh lại đạt; có thể phân nhóm theo mức độ nghiêm trọng.
-- **Tỷ lệ drift tái diễn:** control hoặc tài sản sai lệch trở lại sau khi đã khắc phục.
+- **Assessment coverage:** in-scope assets successfully checked / total in-scope assets.
+- **Pass rate:** applicable and successfully checked controls with `PASS` / total applicable and successfully checked controls. Disclose `INCONCLUSIVE` and exceptions separately; do not hide them from the overall denominator.
+- **Evidence age:** time since last measurement; stale evidence must be flagged.
+- **Finding remediation time:** from detection to verified passing retest; can be grouped by severity.
+- **Recurring drift rate:** controls or assets drifting back after remediation.
 
-Một hệ thống có 100% số lần kiểm tra đạt nhưng mới quét 20% máy chủ không đủ cơ sở để kết luận toàn bộ fleet tuân thủ.
+A system with 100% passing checks across only 20% of scanned servers provides insufficient basis to conclude the entire fleet is compliant.
 
-## 9. Tình huống thực hành: xác minh SSH trên máy bastion
+## 9. Practical scenario: verifying SSH on a bastion host
 
-**Bối cảnh:** một máy Linux bastion phục vụ quản trị từ mạng nội bộ. Nhóm đã phê duyệt yêu cầu OS-SSH-01: không đăng nhập trực tiếp bằng root qua SSH; quản trị viên sử dụng tài khoản định danh và nâng quyền theo chính sách. Hệ thống cần giữ kênh khôi phục qua console được kiểm soát.
+**Context:** A Linux bastion host serves administrative access from the internal network. The team approved requirement OS-SSH-01: no direct root login via SSH; administrators use named accounts and escalate privileges per policy. The system must preserve a controlled console recovery path.
 
-**Quan sát:** scanner đọc cấu hình có hiệu lực cho ngữ cảnh nguồn kết nối quản trị và nhận `permitrootlogin prohibit-password`. Một tệp cấu hình chung có thể chứa `PermitRootLogin no` nhưng bị override ở phần khác. Theo tiêu chí đã định, trạng thái là `FAIL` vì khóa công khai vẫn có thể cho phép root đăng nhập.
+**Observation:** The scanner reads effective configuration for the administrative connection context and receives `permitrootlogin prohibit-password`. A generic config file may contain `PermitRootLogin no` while being overridden elsewhere. By the defined criteria, the status is `FAIL` because public keys could still permit root login.
 
-**Xử lý:** ghi lại đầu ra, phiên bản OS/OpenSSH, cấu hình hiệu lực, thời điểm và control ID; tạo finding với chủ sở hữu. Nhóm vận hành tìm nguồn ghi đè trong các tệp include, `Match` hoặc công cụ triển khai; sửa **nguồn quản lý cấu hình** theo quy trình thay đổi. Trước khi reload SSH, kiểm tra cú pháp (chẳng hạn `sshd -t`), thử trên canary và bảo đảm một đường quản trị/rollback đã được xác thực.
+**Remediation:** Record the output, OS/OpenSSH version, effective config, timestamp, and control ID; create a finding with an owner. Operations locates the override in include files, `Match` blocks, or deployment tooling; fixes the **configuration management source** via change control. Before reloading SSH, validate syntax (e.g., `sshd -t`), test on a canary, and ensure a verified management/rollback path exists.
 
-**Xác minh lại:** đo lại `sshd -T -C ...` với cùng ngữ cảnh; đối với control quan trọng, kiểm thử từ mạng được phép để xác nhận root trực tiếp bị từ chối trong khi tài khoản quản trị hợp lệ vẫn đăng nhập được. Lưu bằng chứng trước/sau, ticket, người phê duyệt và kết quả hành vi. Chỉ đóng finding khi tiêu chí đạt và hệ thống hoạt động bình thường.
+**Re-verification:** Re-run `sshd -T -C ...` with the same context; for critical controls, test from an authorized network to confirm direct root login is denied while valid admin accounts still succeed. Store before/after evidence, ticket, approver, and behavioral results. Close the finding only when criteria pass and the system operates normally.
 
-Nếu ứng dụng phụ thuộc vào một phương thức đăng nhập đặc biệt, nhóm không được mặc định “PASS” vì có lý do kinh doanh: cần đánh giá rủi ro, tìm phương án thay thế hoặc phê duyệt **ngoại lệ có thời hạn, phạm vi cụ thể và kiểm soát bù trừ**.
+If an application depends on a special login method, the team must not default to "PASS" for business reasons: assess the risk, seek alternatives, or approve a **time-bound, narrowly scoped exception with compensating controls**.
 
-## 10. Những sai lầm làm suy yếu kết luận assurance
+## 10. Mistakes that weaken assurance conclusions
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ so file cấu hình gốc | Bỏ qua override từ `Include`, `Match`, GPO, MDM hoặc runtime | Thu thập cấu hình hiệu lực và kiểm tra hành vi nếu cần |
-| Áp một baseline cho mọi vai trò | False positive, phá tính sẵn sàng hoặc bỏ sót rủi ro riêng | Phân nhóm theo OS, chức năng, môi trường và mức rủi ro |
-| Coi không quét được là đạt | Che khuất vùng thiếu quan sát | Ghi `INCONCLUSIVE`, điều tra quyền và khả năng kết nối của scanner |
-| Kiểm tra một lần sau khi cài máy | Không phát hiện drift, bản vá hoặc chính sách mới | Quét theo sự kiện và chu kỳ; theo dõi tuổi bằng chứng |
-| Chỉ đếm tỉ lệ đạt | Tỷ lệ cao vẫn có thể che finding nghiêm trọng hoặc phạm vi quét thấp | Báo riêng độ phủ, mức rủi ro, ngoại lệ, finding quá hạn |
-| Tự động sửa cấu hình nhạy cảm ngay trên production | Nguy cơ mất kết nối, dừng dịch vụ | Canary, kiểm tra trước, triển khai theo đợt và rollback |
-| Đóng finding khi đã sửa file | Không biết thay đổi có tác dụng hay không | Đọc lại cấu hình hiệu lực và xác minh hành vi |
+| Comparing only base config files | Misses overrides from `Include`, `Match`, GPO, MDM, or runtime | Collect effective configuration and test behavior where needed |
+| Applying one baseline to all roles | False positives, breaks availability, or misses role-specific risks | Segment by OS, function, environment, and risk level |
+| Treating unscannable hosts as passing | Hides blind spots in visibility | Record `INCONCLUSIVE`, investigate scanner permissions and connectivity |
+| Checking once after provisioning | Fails to detect drift, missing patches, or new policies | Scan on events and schedules; track evidence age |
+| Counting only pass rate | High percentage can mask critical findings or low scan coverage | Report coverage, risk levels, exceptions, and overdue findings separately |
+| Auto-fixing sensitive configs directly in production | Risk of lockout or service outage | Canaries, pre-checks, phased rollouts, and rollback |
+| Closing findings upon editing a file | Unknown whether the change took effect | Re-read effective config and verify behavior |
 
-## 11. Tiêu chí hoàn thành một lượt đánh giá
+## 11. Completion criteria for an assessment cycle
 
-Một lượt assurance được xem là đủ hồ sơ khi có baseline đã phê duyệt, danh sách tài sản và control áp dụng, kết quả đo kèm thời điểm/phương pháp, bằng chứng truy vết được, các finding có chủ sở hữu, ngoại lệ rõ ràng và bằng chứng kiểm tra lại sau khắc phục. Báo cáo cuối phải cho thấy cả **điều đã được chứng minh** và **giới hạn của phép kiểm tra**.
+An assurance cycle is considered adequately documented when it has an approved baseline, asset inventory and applicable controls, measurement results with timestamps/methods, traceable evidence, findings with owners, explicit exceptions, and post-remediation retest evidence. The final report must show both **what has been proven** and **limitations of the checks**.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao giá trị trong một file SSH hoặc registry chưa đủ để khẳng định control đang hoạt động?
-2. Máy Linux có firewall đang chạy nhưng vẫn mở cổng quản trị cho mọi mạng. Bạn cần bằng chứng bổ sung gì để đánh giá?
-3. Một công cụ quét không truy cập được 30 máy trong 200 máy, còn 170 máy đều `PASS`. Có thể kết luận tỷ lệ tuân thủ của toàn bộ 200 máy là 100% không? Vì sao?
-4. Khi GPO thay đổi chính sách firewall sau khi đội vận hành harden cục bộ, bạn sẽ sửa nguồn nào và xác minh lại ở những lớp nào?
+1. Why is a value in an SSH file or registry insufficient to confirm a control is active?
+2. A Linux host has an active firewall but still opens an admin port to all networks. What additional evidence do you need to evaluate?
+3. A scanner cannot reach 30 of 200 machines, while 170 machines report `PASS`. Can you conclude 100% compliance across all 200 machines? Why?
+4. When a GPO alters firewall policy after operations hardened the host locally, which source should you fix and at which layers should you re-verify?
 
-Cấu hình hệ điều hành chỉ trở thành một **kết luận security assurance đáng tin cậy** khi có mục tiêu đo được, kiểm tra trạng thái hiệu lực, bằng chứng gắn với đúng tài sản và thời điểm, quy trình xử lý sai lệch và khả năng theo dõi liên tục.
+Operating system configuration becomes a **trustworthy security assurance conclusion** only when backed by measurable objectives, effective-state checks, evidence tied to exact assets and timestamps, discrepancy handling processes, and continuous monitoring capability.

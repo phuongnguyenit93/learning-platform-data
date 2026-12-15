@@ -1,148 +1,148 @@
-# Keystore — Lưu trữ và quản lý khóa mật mã an toàn
+# Keystores — Storing and Managing Cryptographic Keys Securely
 
-## 1. Keystore là gì?
+## 1. What Is a Keystore?
 
-**Keystore** là cơ chế hoặc vùng lưu trữ có cấu trúc dùng để quản lý **khóa mật mã, chứng chỉ và những đối tượng liên quan**. Tùy công nghệ, keystore có thể là **một tệp được bảo vệ bằng mật khẩu**, **một kho khóa thông qua Java Security Provider**, hoặc một lớp API cung cấp quyền truy cập đến khóa nằm trong **HSM**. Vì vậy, câu “khóa nằm trong keystore” mới chỉ nói được một phần: phải hỏi **keystore loại nào, vật liệu khóa được bảo vệ ở đâu, ai có quyền đọc/sử dụng và việc sao lưu diễn ra thế nào**.
+A **keystore** is a structured mechanism or storage area used to manage **cryptographic keys, certificates, and related objects**. Depending on the technology, a keystore may be **a password-protected file**, **a key repository accessed via a Java Security Provider**, or an API layer providing access to keys residing inside an **HSM**. Thus, saying "the key is in a keystore" tells only part of the story: you must ask **what kind of keystore it is, where the key material is protected, who can read or use it, and how backups are handled**.
 
-Trong Java, **`java.security.KeyStore`** là một API thống nhất để tải, liệt kê và truy xuất những entry như private key, symmetric secret key và chứng chỉ. Nhưng **KeyStore là abstraction, không tự bảo đảm mọi private key đều non-exportable**, không tự thay thế IAM của ứng dụng và cũng không tự cung cấp hệ thống xoay vòng, thu hồi, hủy khóa hay kiểm toán đầy đủ.
+In Java, **`java.security.KeyStore`** is a unified API for loading, listing, and retrieving entries such as private keys, symmetric secret keys, and certificates. However, **`KeyStore` is an abstraction—it does not guarantee every private key is non-exportable**, does not replace application IAM, and does not automatically provide key rotation, revocation, destruction, or complete auditing.
 
-Ví dụ, một dịch vụ Java có thể dùng:
+For example, a Java service might use:
 
-- **PKCS#12 keystore** chứa private key TLS cùng chuỗi chứng chỉ của server.
-- **Truststore** chứa các chứng chỉ CA hoặc trust anchors mà client được cấu hình tin cậy.
-- **KMS/HSM** để bảo vệ một KEK hoặc private signing key không xuất ra khỏi thiết bị.
-- **Secret manager** để phân phối thông tin cấu hình hoặc mật khẩu mở file keystore, theo quyền của workload.
+- A **PKCS#12 keystore** holding the server's TLS private key and certificate chain.
+- A **truststore** holding CA certificates or trust anchors that a client is configured to trust.
+- A **KMS/HSM** to protect a KEK or private signing key without exporting it from the device.
+- A **secret manager** to distribute configuration values or the password for opening a keystore file, scoped by workload identity.
 
-Trong mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, keystore thuộc chương **Key storage**, liên quan trực tiếp đến vòng đời khóa **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi và hủy**. Một thiết kế đúng phải gắn lưu trữ khóa với **mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, least privilege và audit**, không chỉ tìm chỗ đặt một tệp `.p12`.
+Within the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, keystores belong to the **Key storage** chapter and directly connect to the **generation, provisioning, storage, usage, rotation, revocation, and destruction** lifecycle. A sound design ties key storage to **symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, least privilege, and auditing**, rather than merely finding a place to put a `.p12` file.
 
-> **Quy tắc cốt lõi:** Keystore không đồng nghĩa “an toàn tuyệt đối”. **Mật khẩu, quyền hệ điều hành, nơi lưu tệp, cơ chế backup, provider, quyền ứng dụng và khóa đang được sử dụng** cùng quyết định mức bảo vệ thực tế.
+> **Core rule:** A keystore does not mean "absolute security." **Passwords, OS permissions, file locations, backup mechanisms, providers, application privileges, and the keys being used** jointly determine the actual level of protection.
 
-### 1.1. Vật liệu nào thường có trong keystore?
+### 1.1. What Material Is Commonly Inside a Keystore?
 
-| Loại vật liệu | Ví dụ | Mức độ cần bảo vệ |
+| Material Type | Example | Required Protection Level |
 | --- | --- | --- |
-| **Private key** | Private RSA/EC/Ed25519 dùng TLS hoặc chữ ký số | Bí mật; kiểm soát quyền Sign/Decrypt/Derive và khả năng xuất |
-| **Secret key đối xứng** | AES key, HMAC key trong định dạng/provider có hỗ trợ | Bí mật; cần giới hạn Encrypt/Decrypt/GenerateMac/VerifyMac |
-| **Certificate chain** | Certificate của service và intermediate CA | Công khai nhưng phải bảo đảm đúng key và chuỗi tin cậy |
-| **Trusted certificate** | Root/intermediate CA được tin cậy theo chính sách | Có thể công khai; phải bảo vệ **tính toàn vẹn và nguồn gốc** |
-| **Alias / metadata** | `billing-signing-v2`, `tls-server` | Không nhất thiết bí mật; cần chống tráo đổi hoặc nhầm đối tượng |
+| **Private key** | RSA/EC/Ed25519 private key for TLS or signing | Secret; control `Sign`/`Decrypt`/`Derive` permissions and exportability |
+| **Symmetric secret key** | AES key, HMAC key in supported formats/providers | Secret; restrict `Encrypt`/`Decrypt`/`GenerateMac`/`VerifyMac` |
+| **Certificate chain** | Service certificate and intermediate CAs | Public, yet must guarantee correct key binding and trust chain |
+| **Trusted certificate** | Root/intermediate CAs trusted per policy | Can be public; must protect **integrity and provenance** |
+| **Alias / metadata** | `billing-signing-v2`, `tls-server` | Not necessarily secret; prevent swapping or object confusion |
 
-Một **chứng chỉ công khai** không cần mã hóa vì tính bí mật của nó, nhưng nếu truststore bị sửa để thêm CA do kẻ tấn công kiểm soát, ứng dụng có thể chấp nhận kết nối giả mạo. Vì vậy **bảo vệ toàn vẹn của truststore quan trọng ngang việc giữ bí mật private key trong keystore**.
+A **public certificate** does not require encryption for confidentiality, yet if a truststore is modified to add an attacker-controlled CA, the application can accept forged connections. Therefore, **protecting a truststore's integrity is just as critical as protecting the confidentiality of private keys inside a keystore**.
 
-## 2. Keystore trong Java hoạt động như thế nào?
+## 2. How Do Keystores Work in Java?
 
-Java Cryptography Architecture (**JCA**) cung cấp `KeyStore` thông qua **provider**. Ứng dụng chọn loại keystore, tải nội dung hoặc kết nối đến backend, rồi làm việc với **alias và entry**.
+Java Cryptography Architecture (**JCA**) provides `KeyStore` through **providers**. An application selects a keystore type, loads its contents or connects to a backend, and operates on **aliases and entries**.
 
 ~~~mermaid
 flowchart TD
     APP["Java application / JSSE"] --> API["java.security.KeyStore API"]
-    API --> P12["PKCS12 provider<br/>file/container có bảo vệ"]
-    API --> JKS["JKS provider<br/>định dạng Java legacy"]
-    API --> P11["PKCS11 provider<br/>token/HSM nếu cấu hình hỗ trợ"]
-    APP --> KMS["KMS SDK / API riêng<br/>không mặc định là KeyStore"]
-    APP --> POLICY["Application authorization<br/>và key inventory"]
+    API --> P12["PKCS12 provider<br/>protected file/container"]
+    API --> JKS["JKS provider<br/>legacy Java format"]
+    API --> P11["PKCS11 provider<br/>token/HSM if config supports"]
+    APP --> KMS["Dedicated KMS SDK / API<br/>not a KeyStore by default"]
+    APP --> POLICY["Application authorization<br/>and key inventory"]
     POLICY --> API
     POLICY --> KMS
 ~~~
 
-Điểm cần hiểu:
+Key points to understand:
 
-1. **`KeyStore.getInstance(type)`** chọn implementation; type không nói đủ nơi chứa vật liệu khóa.
-2. **`load(...)`** tải hoặc khởi tạo kho; ý nghĩa tham số phụ thuộc provider. Với file PKCS#12, thường dùng InputStream và password; với PKCS#11 có thể dùng cơ chế token/provider riêng.
-3. **`getEntry(alias, protection)`** truy xuất entry theo alias. Kiểu entry xác định những gì có trong kho.
-4. **`store(...)`** lưu thay đổi nếu backend có hỗ trợ và policy cho phép. Không mặc định mọi token HSM hoạt động như file có thể serialise.
-5. **`KeyStore` không thực hiện authorization nghiệp vụ** như “tenant A có được xem hóa đơn B không?”. Tầng ứng dụng và IAM vẫn phải kiểm tra.
+1. **`KeyStore.getInstance(type)`** chooses an implementation; the type alone does not fully specify where key material resides.
+2. **`load(...)`** loads or initializes the store; parameter semantics depend on the provider. For PKCS#12 files, an `InputStream` and password are common; for PKCS#11, token/provider-specific mechanisms may apply.
+3. **`getEntry(alias, protection)`** retrieves an entry by alias. The entry type determines what resides in the store.
+4. **`store(...)`** persists changes if the backend supports it and policy permits. Never assume every HSM token behaves like a serializable file.
+5. **`KeyStore` does not perform business authorization** such as "can tenant A read invoice B?". The application layer and IAM must still enforce that.
 
-### 2.1. Alias là tên tham chiếu, không phải danh tính tin cậy
+### 2.1. An Alias Is a Lookup Name, Not a Trusted Identity
 
-Alias như `app-server` chỉ là tên để chọn một entry trong kho. Một keystore có thể được cập nhật để alias đó trỏ đến **key/certificate khác**. Vì vậy:
+An alias such as `app-server` is simply a label used to select an entry in a store. A keystore can be updated so that the same alias points to a **different key/certificate**. Therefore:
 
-- Không coi alias là bằng chứng chứng chỉ thuộc đúng hostname/issuer.
-- Khi rotation, theo dõi **key ID, version, certificate serial/public fingerprint và thời điểm hiệu lực** trong inventory.
-- Kiểm tra đúng alias và entry type trước khi dùng; không tự chọn “alias đầu tiên” nếu ứng dụng cần danh tính cụ thể.
-- Bảo vệ quyền thay alias/entry; việc tráo trust certificate có thể gây **MITM**, dù không lấy được private key.
+- Do not treat an alias as proof that a certificate belongs to the expected hostname or issuer.
+- During rotation, track **key ID, version, certificate serial/public key fingerprint, and validity period** in inventory.
+- Verify the exact alias and entry type before use; never pick "the first alias" when the application requires a specific identity.
+- Protect permissions to modify aliases/entries; swapping a trust certificate can enable **MITM** attacks even without stealing a private key.
 
-### 2.2. Ba entry thường gặp trong Java KeyStore
+### 2.2. Three Common Entries in Java KeyStore
 
-| Java KeyStore entry | Thành phần | Công dụng điển hình |
+| Java KeyStore Entry | Components | Typical Usage |
 | --- | --- | --- |
-| **`KeyStore.PrivateKeyEntry`** | Private key + certificate chain liên quan | TLS identity, ký số khi khóa có thể được ứng dụng/provider truy xuất |
-| **`KeyStore.SecretKeyEntry`** | SecretKey đối xứng | AES/HMAC key trong provider/format hỗ trợ |
-| **`KeyStore.TrustedCertificateEntry`** | Chứng chỉ được đánh dấu trusted | Truststore và quản lý trust anchors |
+| **`KeyStore.PrivateKeyEntry`** | Private key + associated certificate chain | TLS identity, digital signing when app/provider can access the key |
+| **`KeyStore.SecretKeyEntry`** | Symmetric `SecretKey` | AES/HMAC keys in supported providers/formats |
+| **`KeyStore.TrustedCertificateEntry`** | Certificate marked as trusted | Truststores and trust-anchor management |
 
-**`PrivateKeyEntry` cần certificate chain** khi lưu vào API Java KeyStore thông dụng. Một cặp khóa vừa sinh ra bằng `KeyPairGenerator` chưa tự có certificate: chứng chỉ có thể được cấp qua PKI/CSR hoặc một quy trình phát hành đã được kiểm soát.
+**`PrivateKeyEntry` requires a certificate chain** when stored via standard Java KeyStore APIs. A key pair freshly generated by `KeyPairGenerator` does not automatically have a certificate; certificates must be issued via PKI/CSR or a controlled issuance workflow.
 
-**Không phải mọi provider hoặc kiểu keystore đều hỗ trợ mọi entry**. Ví dụ, hỗ trợ `SecretKeyEntry`, key wrapping hoặc khả năng export private key có thể khác nhau giữa PKCS#12, JKS, PKCS#11 và nhà cung cấp HSM.
+**Not every provider or keystore type supports every entry type.** For example, `SecretKeyEntry` support, key wrapping, or private key exportability can differ across PKCS#12, JKS, PKCS#11, and HSM vendors.
 
-## 3. Những loại keystore cần phân biệt
+## 3. Types of Keystores to Distinguish
 
 ### 3.1. PKCS#12 (P12/PFX)
 
-**PKCS#12** là định dạng container phổ biến để lưu private key, chứng chỉ và một số loại secret key tùy provider. Trong Java hiện đại, **`PKCS12` là kiểu keystore mặc định thường gặp**. File thường mang đuôi `.p12` hoặc `.pfx`, nhưng **đuôi file không quyết định định dạng thực tế**.
+**PKCS#12** is a widely supported container format for storing private keys, certificates, and certain secret keys depending on the provider. In modern Java, **`PKCS12` is the typical default keystore type**. Files commonly carry `.p12` or `.pfx` extensions, though **the file extension does not determine the actual format**.
 
-Ưu điểm:
+Advantages:
 
-- Hỗ trợ trao đổi chứng chỉ và private key giữa các công cụ khi cấu hình tương thích.
-- Hữu ích cho TLS certificate deployments và một số ứng dụng Java standalone.
-- Có thể được bảo vệ bằng cơ chế mật khẩu, integrity và encryption của định dạng/provider.
+- Supports exchanging certificates and private keys across tools when configured compatibly.
+- Useful for TLS certificate deployments and standalone Java applications.
+- Can be protected by password-based mechanisms, integrity checks, and encryption per format/provider.
 
-Giới hạn:
+Limitations:
 
-- Khi process có quyền mở kho, private key có thể được tải vào bộ nhớ của ứng dụng/provider.
-- Mật khẩu yếu, tệp lộ qua artifact/backup hoặc quyền file quá rộng làm tăng rủi ro.
-- Các thuật toán bảo vệ bên trong PKCS#12, khả năng nhập/xuất secret key và tương thích công cụ **phụ thuộc provider và phiên bản**.
-- Việc có `storePassword` không chứng minh private key hoàn toàn **non-exportable**.
+- Once a process has permission to open the store, the private key may be loaded into application/provider memory.
+- Weak passwords, files leaked via artifacts/backups, or overly broad file permissions increase risk.
+- Internal PKCS#12 protection algorithms, secret key import/export support, and tool compatibility **depend on the provider and version**.
+- Having a `storePassword` does not prove a private key is genuinely **non-exportable**.
 
-### 3.2. JKS (Java KeyStore) và định dạng legacy
+### 3.2. JKS (Java KeyStore) and Legacy Formats
 
-**JKS** là định dạng lịch sử của Java, từng được dùng rộng rãi cho chứng chỉ và private keys. Trong nhiều dự án Java cũ có file `.jks`. Nó vẫn có thể được đọc ở môi trường tương thích, nhưng **không nên tự chọn JKS cho một thiết kế mới chỉ vì tài liệu cũ dùng JKS**.
+**JKS** is Java's historical format, once widely used for certificates and private keys. Many older Java projects contain `.jks` files. They remain readable in compatible environments, yet **you should not choose JKS for a new design merely because old documentation uses JKS**.
 
-Khi cần migration, cần:
+When migrating, you must:
 
-- Biết **định dạng gốc thực tế**, không chỉ suy từ extension.
-- Xác minh alias, entry types, certificate chains, thuật toán bảo vệ và password.
-- Chuyển sang **PKCS#12 hoặc giải pháp HSM/KMS** phù hợp chính sách và kiểm thử thực tế.
-- Không mất khả năng TLS handshake, Verify chữ ký lịch sử hay phục hồi backup sau migration.
+- Know the **actual underlying format**, not infer it solely from the extension.
+- Verify aliases, entry types, certificate chains, protection algorithms, and passwords.
+- Migrate to **PKCS#12 or an HSM/KMS solution** aligned with policy and test thoroughly.
+- Ensure TLS handshakes, historical signature verification, and backup restores continue working after migration.
 
-**JCEKS** cũng là định dạng/provider legacy thường thấy trong hệ Java cũ. Không mặc định “JCEKS hỗ trợ secret key” đồng nghĩa an toàn hơn PKCS#12/KMS hiện đại. Đánh giá thuật toán bảo vệ nội bộ và chính sách hiện hành trước khi giữ hoặc di chuyển.
+**JCEKS** is another legacy format/provider common in older Java systems. Do not assume "JCEKS supports secret keys" makes it safer than modern PKCS#12/KMS. Evaluate internal protection algorithms and current security policy before retaining or migrating it.
 
-### 3.3. PKCS#11 và HSM
+### 3.3. PKCS#11 and HSMs
 
-**PKCS#11** là giao diện tiêu chuẩn để tương tác với **cryptographic token/HSM**, không phải chỉ là một đuôi file khác. Khi Java có provider tương thích (chẳng hạn họ SunPKCS11 trên môi trường phù hợp), `KeyStore` loại `PKCS11` có thể cho phép **tham chiếu đến các object trong token**.
+**PKCS#11** is a standard interface for interacting with **cryptographic tokens/HSMs**, not merely another file extension. When Java has a compatible provider (such as the `SunPKCS11` family in an appropriate environment), a `PKCS11` `KeyStore` can **reference objects inside the token**.
 
-Ở đây:
+Here:
 
-- Private key có thể được tạo **ngay trong HSM** và đánh dấu non-exportable theo chính sách thiết bị.
-- `PrivateKey` trong Java có thể đóng vai trò **handle/đối tượng proxy** phục vụ phép toán, không phải chứa bytes giải mã được.
-- Việc load, PIN/slot/token selection, login, alias và key availability có **ngữ nghĩa đặc thù provider**.
-- Phải xét HSM partitions, cluster/replicas, quyền Sign/Decrypt, backup, tamper response và audit.
+- Private keys can be generated **inside the HSM** and marked non-exportable per device policy.
+- A `PrivateKey` in Java may act as a **handle/proxy object** for operations, rather than holding extractable raw bytes.
+- Loading, PIN/slot/token selection, login, aliases, and key availability carry **provider-specific semantics**.
+- You must evaluate HSM partitions, clusters/replicas, `Sign`/`Decrypt` grants, backups, tamper response, and auditing.
 
-**Không mặc định Java KeyStore PKCS11 là một “bản sao HSM nằm trong RAM”**, cũng không nên ép xuất raw private key chỉ để chuyển thành file P12 nếu mục tiêu là bảo vệ trong HSM.
+**Do not assume a PKCS11 Java KeyStore is an "HSM copy residing in RAM,"** and never force raw private key export just to convert into a `.p12` file when the goal is HSM protection.
 
-### 3.4. KMS, cloud secret manager và OS key store
+### 3.4. KMS, Cloud Secret Managers, and OS Key Stores
 
-Một **KMS managed service** có thể cung cấp APIs như **CreateKey, Sign, Decrypt, GenerateDataKey, Wrap/Unwrap** nhưng không nhất thiết expose toàn bộ qua `java.security.KeyStore`. Ứng dụng có thể dùng **SDK KMS riêng** và chỉ giữ **key ID/resource reference**.
+A **managed KMS** provides APIs such as **CreateKey, Sign, Decrypt, GenerateDataKey, and Wrap/Unwrap** without necessarily exposing everything through `java.security.KeyStore`. Applications may use a **dedicated KMS SDK** and hold only a **key ID/resource reference**.
 
-**Secret manager** có thể lưu một file PKCS#12 hoặc password của keystore, nhưng điều đó không đồng nghĩa với cơ chế **non-exportable private key** của HSM. Hệ điều hành cũng có những keystore/truststore riêng, có thể được một provider Java tích hợp tùy nền tảng.
+A **secret manager** may store a PKCS#12 file or keystore password, but that is not equivalent to an HSM's **non-exportable private key** mechanism. Operating systems also maintain their own keystores/truststores, which a Java provider may integrate depending on the platform.
 
-| Giải pháp | Vật liệu khóa nằm ở đâu? | Ranh giới cần đánh giá |
+| Solution | Where Key Material Resides | Boundaries to Evaluate |
 | --- | --- | --- |
-| File PKCS#12 | File được bảo vệ, có thể được ứng dụng tải vào JVM | File ACL, password, process memory, backup |
-| File JKS/JCEKS legacy | File định dạng Java/provider tương ứng | Tương thích, thuật toán bảo vệ, kế hoạch thay đổi |
-| PKCS#11/HSM | Token/HSM theo key attributes | Non-exportability, key usage, PIN, slots, grants và HSM audit |
-| Managed KMS | Backend của nhà cung cấp qua API/SDK | IAM, API scope, key deletion/rotation, replication, logging |
-| Secret manager | Kho bí mật có quản lý phiên bản/truy cập | Có thể trả nguyên private key bytes; policy cấp phát và cache |
+| PKCS#12 file | Protected file, which the app may load into the JVM | File ACLs, passwords, process memory, backups |
+| Legacy JKS/JCEKS file | Java/provider-specific file format | Compatibility, protection algorithms, migration plan |
+| PKCS#11/HSM | Token/HSM per key attributes | Non-exportability, key usage, PINs, slots, grants, HSM audits |
+| Managed KMS | Provider backend accessed via API/SDK | IAM, API scope, key deletion/rotation, replication, logging |
+| Secret manager | Versioned/access-controlled secret vault | May return raw private key bytes; delivery policy and caching |
 
-**Kết luận:** Chọn **kiểu lưu giữ theo mô hình đe dọa**. Định dạng `.p12` không tự đồng nghĩa an toàn cao hay thấp; khả năng bảo vệ phụ thuộc cả **quy trình cấp phát, định danh, vận hành và giới hạn xuất khóa**.
+**Conclusion:** Choose the **storage type based on the threat model**. The `.p12` format is neither inherently high-security nor low-security; protection depends on **provisioning, identity, operations, and export restrictions**.
 
-## 4. Keystore khác truststore như thế nào?
+## 4. How Does a Keystore Differ from a Truststore?
 
-Trong triển khai TLS/JSSE của Java, hai thuật ngữ này thường đi cùng nhau nhưng khác **vai trò**:
+In Java TLS/JSSE deployments, these two terms appear together yet serve different **roles**:
 
-- **Keystore dùng cho identity** thường chứa **private key và certificate chain** của endpoint để chứng minh danh tính qua cơ chế TLS.
-- **Truststore** chứa các **chứng chỉ/trust anchors** mà endpoint được phép tin khi xác minh chứng chỉ của bên kia.
+- An **identity keystore** typically holds the endpoint's **private key and certificate chain** to prove its identity during TLS handshakes.
+- A **truststore** holds **certificates/trust anchors** that the endpoint is allowed to trust when verifying a peer's certificate.
 
-Điểm quan trọng: **Keystore và truststore đều có thể sử dụng cùng API `KeyStore` và cùng định dạng PKCS#12/JKS**. Sự khác nhau là **nội dung và cách sử dụng**, không nhất thiết là hai loại file khác nhau.
+Key point: **both keystores and truststores can use the same `KeyStore` API and the same PKCS#12/JKS format**. The difference lies in **contents and usage**, not necessarily two distinct file formats.
 
 ~~~mermaid
 sequenceDiagram
@@ -150,85 +150,85 @@ sequenceDiagram
     participant SERVER as TLS server
     participant KS as Server identity keystore
     participant TS as Client truststore
-    SERVER->>KS: Sử dụng private key qua provider
-    KS-->>SERVER: Phép ký/chứng minh sở hữu khóa
+    SERVER->>KS: Use private key via provider
+    KS-->>SERVER: Signing / proof-of-possession operation
     CLIENT->>SERVER: TLS handshake
     SERVER-->>CLIENT: Certificate chain + handshake authentication
-    CLIENT->>TS: Kiểm tra trust anchor theo chính sách
-    TS-->>CLIENT: Trust material được cấu hình
+    CLIENT->>TS: Check trust anchor per policy
+    TS-->>CLIENT: Configured trust material
     CLIENT->>CLIENT: Verify chain, hostname/identity, validity, usage, policy
-    Note over CLIENT,SERVER: TLS key agreement và traffic keys thuộc TLS stack
+    Note over CLIENT,SERVER: TLS key agreement and traffic keys belong to the TLS stack
 ~~~
 
-### 4.1. Truststore không biến một chứng chỉ thành an toàn nếu cấu hình sai
+### 4.1. A Truststore Does Not Make a Certificate Safe If Misconfigured
 
-Ngay cả khi certificate chain dẫn đến một CA trong truststore, ứng dụng vẫn cần kiểm tra:
+Even when a certificate chain leads to a CA in the truststore, the application must still verify:
 
-1. **Hostname/endpoint identity** phù hợp với đích kết nối.
-2. Chứng chỉ đúng **thời hạn, Key Usage/EKU, thuật toán và chain** theo policy.
-3. Trạng thái **thu hồi** theo cơ chế PKI được yêu cầu trong hệ thống.
-4. Trust anchor có đúng **mục đích/môi trường** không.
+1. **Hostname/endpoint identity** matches the intended destination.
+2. Certificate **validity period, Key Usage/EKU, algorithms, and chain** meet policy.
+3. **Revocation status** per the PKI mechanisms required by the system.
+4. Whether the trust anchor matches the intended **purpose/environment**.
 
-**Không dùng một TrustManager “accept all certificates”** để giải quyết lỗi truststore. Việc này bỏ qua một lớp bảo vệ chống man-in-the-middle.
+**Never install an "accept all certificates" `TrustManager`** to work around truststore errors. Doing so disables protection against man-in-the-middle attacks.
 
-### 4.2. mTLS yêu cầu hai phía có vai trò rõ ràng
+### 4.2. mTLS Requires Clear Roles on Both Sides
 
-Với **mutual TLS (mTLS)**, cả client lẫn server có thể cần:
+With **mutual TLS (mTLS)**, both client and server may need:
 
-- **Identity keystore:** Chứng chỉ + private key của chính mình.
-- **Truststore:** Danh sách trust anchors/chứng chỉ cần thiết để xác minh đối tác.
+- **Identity keystore:** their own certificate + private key.
+- **Truststore:** the trust anchors/certificates required to verify the peer.
 
-Keystore bảo vệ danh tính kỹ thuật; **mTLS không tự thay thế authorization nghiệp vụ** như tenant, scope, quyền sửa hoặc đọc đơn hàng. Cần phân biệt **“đã xác thực workload”** với **“được phép làm hành động này”**.
+A keystore protects technical identity; **mTLS does not replace business authorization** such as tenant, scope, or order read/write permissions. Distinguish **"workload authenticated"** from **"authorized to perform this action."**
 
-## 5. Mật khẩu keystore bảo vệ những gì và có giới hạn nào?
+## 5. What Does a Keystore Password Protect, and What Are Its Limits?
 
-Với keystore dạng file, mật khẩu thường phục vụ một hoặc nhiều mục tiêu như **bảo vệ nội dung nhạy cảm, dẫn xuất khóa để mã hóa entry và kiểm tra tính toàn vẹn của kho**, tùy định dạng/provider. Đừng xem password là cơ chế bảo vệ duy nhất.
+For file-based keystores, a password typically serves one or more goals—such as **protecting sensitive contents, deriving keys to encrypt entries, and verifying store integrity**—depending on format and provider. Never treat a password as the sole protection mechanism.
 
-### 5.1. Những lớp mật khẩu dễ nhầm lẫn
+### 5.1. Password Layers Commonly Confused
 
-| Khái niệm | Dùng vào việc gì? | Lưu ý |
+| Concept | What It Is Used For | Notes |
 | --- | --- | --- |
-| **Store password** | Tải/lưu keystore và các cơ chế bảo vệ ở mức container tùy provider | Không phải quyền nghiệp vụ theo tenant |
-| **Key entry password / PasswordProtection** | Bảo vệ hoặc truy xuất một entry chứa key khi backend hỗ trợ | Một số kiểu/provider yêu cầu trùng store password |
-| **Token PIN / HSM login** | Xác thực phiên hoặc vai trò với cryptographic token | Thường là quyền token/provider, không phải password file P12 |
-| **Secret manager credential** | Cho phép workload lấy password hoặc secret cần thiết | Bị chiếm có thể dẫn đến lấy password rồi mở file |
-| **OS account / file ACL** | Kiểm soát tiến trình/người có thể đọc hoặc thay file | Vẫn cần ngay cả khi file được mã hóa bằng password |
+| **Store password** | Loading/saving the keystore and container-level protections per provider | Not a per-tenant business permission |
+| **Key entry password / PasswordProtection** | Protecting or retrieving a key entry when supported by the backend | Some formats/providers require matching the store password |
+| **Token PIN / HSM login** | Authenticating a session or role with a cryptographic token | Token/provider privilege, not a `.p12` file password |
+| **Secret manager credential** | Allowing a workload to fetch needed passwords or secrets | Compromise can yield the password and unlock the file |
+| **OS account / file ACL** | Controlling which processes/users can read or replace the file | Still required even when the file is password-encrypted |
 
-**Không giả định một PKCS#12 entry được bảo vệ riêng độc lập chỉ vì code truyền hai biến password khác nhau.** Khả năng đặt password riêng và khả năng tương tác khi import/export phụ thuộc **provider, loại entry và công cụ**; phải kiểm thử chính xác môi trường triển khai.
+**Do not assume a PKCS#12 entry is independently protected merely because code passes two different password variables.** Support for distinct entry passwords and import/export interoperability depend on the **provider, entry type, and tools**; test in the exact target environment.
 
-### 5.2. Kẻ tấn công có file nhưng không có password
+### 5.2. Attacker Has the File Without the Password
 
-Nếu attacker lấy được file keystore:
+If an attacker obtains a keystore file:
 
-- Có thể thử **đoán password offline** tùy thuật toán bảo vệ và cách định dạng được cấu hình.
-- Nếu password yếu, khả năng bị mở kho tăng lên, dù file được mã hóa.
-- Nếu có thêm backup, build artifact, password trong file cấu hình hoặc môi trường chạy, mức độ xâm phạm có thể cao hơn nhiều.
-- Khóa đã được xuất và lưu ngoài keystore trước đó không còn được bảo vệ bởi password của file hiện tại.
+- They can attempt **offline password guessing** depending on protection algorithms and format configuration.
+- If the password is weak, the risk of opening the store increases despite encryption.
+- If backups, build artifacts, config-file passwords, or runtime environments are also accessible, exposure can be far worse.
+- Keys previously exported and stored outside the keystore are no longer protected by the current file's password.
 
-Vì vậy, chọn **password mạnh sinh từ cơ chế bí mật phù hợp**, hạn chế quyền lấy password, không hardcode trong Git, image, environment dump hoặc command line. Mật khẩu có thể được cấp qua secret manager với danh tính workload và chính sách truy cập cụ thể; vẫn phải xem xét cache, việc xuất hiện trong memory và quá trình rotation.
+Therefore, choose **strong passwords generated via a proper secret mechanism**, restrict password access, and never hardcode them in Git, images, environment dumps, or command lines. Passwords can be delivered via a secret manager scoped to workload identity; still evaluate caching, memory residency, and rotation.
 
-### 5.3. Kẻ tấn công có quyền trong process
+### 5.3. Attacker Has Privileges Inside the Process
 
-Khi JVM đang chạy và đã mở file PKCS#12, hệ điều hành, debugger hoặc một mã độc trong cùng process có thể có khả năng truy cập **đối tượng khóa đã giải bảo vệ** hoặc yêu cầu provider thực hiện phép toán. Chỉ dùng password dài không tự bảo vệ trước một process bị chiếm hoàn toàn.
+While the JVM is running and has opened a PKCS#12 file, the OS, a debugger, or malicious code in the same process may access the **unprotected key object** or invoke the provider. A long password alone cannot defend against a fully compromised process.
 
-Với HSM non-exportable, việc trích xuất raw bytes có thể khó hơn, nhưng attacker chiếm workload có quyền **Sign/Decrypt** vẫn có thể yêu cầu phép toán trái phép. Bảo vệ khóa bao gồm **IAM, giới hạn phạm vi operation, authorization trước khi ký/giải mã, audit và phát hiện bất thường**.
+With non-exportable HSM keys, extracting raw bytes is much harder, yet an attacker compromising a workload with **`Sign`/`Decrypt`** permissions can still request unauthorized operations. Key protection requires **IAM, operation scoping, pre-sign/pre-decrypt authorization, auditing, and anomaly detection**.
 
-### 5.4. Bảo vệ tính toàn vẹn của truststore
+### 5.4. Protecting Truststore Integrity
 
-Truststore có thể chỉ chứa public certificates; việc “không có secret để lộ” **không cho phép ai cũng được sửa file**. Attacker thay nội dung truststore bằng root CA của mình có thể làm ứng dụng tin chứng chỉ giả.
+A truststore may contain only public certificates; having "no secret to leak" **does not allow arbitrary write access**. An attacker who replaces truststore contents with their own root CA can trick the application into trusting forged certificates.
 
-Phải kiểm soát:
+You must control:
 
-- Quyền thay file/entry và nguồn certificate import.
-- Cơ chế integrity bảo vệ container (nếu có) và tính toàn vẹn của quá trình deployment.
-- Fingerprint/trust anchor được phê duyệt, thay đổi có ticket và audit.
-- Không để application runtime không cần thiết có quyền **ghi** truststore.
+- File/entry modification rights and certificate import sources.
+- Container integrity mechanisms (where available) and deployment pipeline integrity.
+- Approved fingerprints/trust anchors, with changes tracked by tickets and audits.
+- Never giving application runtimes unnecessary **write** permissions on truststores.
 
-## 6. Java 17: tạo và đọc PKCS#12 SecretKeyEntry trong bộ nhớ
+## 6. Java 17: Creating and Reading a PKCS#12 SecretKeyEntry in Memory
 
-Đoạn mã minh họa sự khác nhau giữa **secret key đối xứng** và **password bảo vệ keystore**. Nó dùng **AES-256 SecretKey**, đặt vào một **PKCS#12 KeyStore**, serialize container vào byte array, tải lại rồi so sánh key bytes. Đây là **bài tập API**, không phải kiến trúc lưu trữ DEK production.
+This snippet demonstrates the difference between a **symmetric secret key** and the **keystore protection password**. It generates an **AES-256 `SecretKey`**, stores it in a **PKCS#12 `KeyStore`**, serializes the container to a byte array, reloads it, and compares key bytes. This is an **API exercise**, not a production DEK storage architecture.
 
-**Yêu cầu:** Java 17 với provider PKCS#12 hỗ trợ SecretKeyEntry. Nếu provider cụ thể không hỗ trợ kiểu entry hoặc cấu hình bảo vệ, nó sẽ báo lỗi; không tự động chuyển sang một legacy keystore chỉ để né policy.
+**Requirement:** Java 17 with a PKCS#12 provider supporting `SecretKeyEntry`. If a specific provider does not support that entry type or protection configuration, it throws an error; never silently downgrade to a legacy keystore just to bypass policy.
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -256,11 +256,11 @@ public final class Pkcs12SecretKeyDemo {
 
         try {
             KeyGenerator generator = KeyGenerator.getInstance("AES");
-            generator.init(256); // Provider sử dụng RNG mật mã phù hợp.
+            generator.init(256); // Provider uses an appropriate cryptographic RNG.
             SecretKey generated = generator.generateKey();
 
             KeyStore store = KeyStore.getInstance("PKCS12");
-            store.load(null, password); // Tạo kho mới trong bộ nhớ.
+            store.load(null, password); // Create a new in-memory store.
             store.setEntry(
                     "demo-aes-key-v1",
                     new KeyStore.SecretKeyEntry(generated),
@@ -271,7 +271,7 @@ public final class Pkcs12SecretKeyDemo {
             store.store(serialized, password);
             byte[] containerBytes = serialized.toByteArray();
 
-            // Mô phỏng quá trình tải lại kho đã được bảo vệ.
+            // Simulate reloading the protected store.
             KeyStore reopened = KeyStore.getInstance("PKCS12");
             reopened.load(
                     new ByteArrayInputStream(containerBytes), password);
@@ -307,47 +307,47 @@ public final class Pkcs12SecretKeyDemo {
 }
 ~~~
 
-Kết quả dự kiến, nếu provider hỗ trợ:
+Expected output, if supported by the provider:
 
 ~~~text
 Entry type: SecretKeyEntry
 Key recovered: true
 ~~~
 
-### 6.1. Vì sao ví dụ không ghi file?
+### 6.1. Why Does the Example Not Write to a File?
 
-Mục tiêu ở đây là minh họa **API và protection**, tránh tạo ra một file secret không được quản trị ngay trong ví dụ. Dù byte array chỉ ở RAM, nó vẫn có **sao chép và giới hạn zeroization**:
+The goal here is to illustrate the **API and protection**, avoiding creating an unmanaged secret file inside the example. Even when byte arrays stay in RAM, there are **copying and zeroization limits**:
 
-- **ByteArrayOutputStream** có thể giữ bản sao buffer ngoài mảng trả bởi toByteArray.
-- **SecretKey/provider** có thể giữ bản sao của raw key.
-- **Arrays.fill** chỉ xóa những mảng byte/char mà chương trình có quyền truy cập, không chứng minh JVM đã loại bỏ mọi bản sao.
-- Mật khẩu được nhập qua console để không in lên command line, nhưng phải tiếp tục bảo vệ nguồn cấp phát/password ở môi trường thực tế.
+- **`ByteArrayOutputStream`** may keep internal buffer copies beyond the array returned by `toByteArray`.
+- **`SecretKey`/provider** may hold copies of the raw key.
+- **`Arrays.fill`** clears only the byte/char arrays accessible to application code, without proving the JVM eliminated every copy.
+- Passwords are read via the console to stay off command lines, yet password delivery/sources still must be protected in real deployments.
 
-**Không dùng generated.getEncoded() trong production chỉ để kiểm tra key** nếu khóa phải non-exportable. Ví dụ thao tác trên khóa đối xứng xuất được bytes; trong HSM nên kiểm tra bằng phép toán được phép và handle thay vì xuất key material.
+**Never call `generated.getEncoded()` in production just to inspect a key** if the key must be non-exportable. The example operates on an exportable symmetric key; in an HSM, validate via permitted operations and handles instead of exporting key material.
 
-### 6.2. Nếu cần ghi PKCS#12 xuống disk
+### 6.2. If PKCS#12 Must Be Written to Disk
 
-Trong ứng dụng thực, phải dùng **thư mục do hệ thống quản lý, quyền file tối thiểu, mật khẩu được cấp qua kênh phù hợp và cơ chế ghi an toàn**. Cân nhắc tạo file tạm trong cùng filesystem với quyền hạn chế rồi thay thế có kiểm soát, xử lý crash/rollback và kiểm tra độ toàn vẹn sau khi cập nhật.
+In real applications, use a **system-managed directory, least-privilege file permissions, proper secret delivery for passwords, and safe write mechanisms**. Consider creating a temporary file on the same filesystem with restrictive permissions followed by controlled replacement, crash/rollback handling, and post-update integrity verification.
 
-Lưu ý:
+Notes:
 
-- **Không** ghi vào đường dẫn tạm công khai hoặc thư mục artifact không kiểm soát.
-- **Không** đưa store password trực tiếp vào shell history hoặc command-line arguments.
-- **Không** giả định file permission kiểu POSIX hoạt động tương tự trên Windows; phải xem xét ACL theo hệ điều hành.
-- **Không** xem copy/backup keystore file là một hành động vô hại: đó có thể là bản sao private key.
-- **Không** bỏ qua đồng bộ giữa key file, certificate chain, alias và key inventory khi triển khai.
+- **Do not** write to public temp paths or uncontrolled artifact directories.
+- **Do not** put store passwords directly into shell history or command-line arguments.
+- **Do not** assume POSIX file permissions behave identically on Windows; handle OS-specific ACLs.
+- **Do not** treat copying/backing up a keystore file as harmless: it can be a copy of private keys.
+- **Do not** neglect synchronizing key files, certificate chains, aliases, and key inventory during deployment.
 
-### 6.3. Khi SecretKeyEntry là lựa chọn không phù hợp
+### 6.3. When Is SecretKeyEntry the Wrong Choice?
 
-Đối với dữ liệu production ở quy mô lớn, thường **không nên đưa hàng triệu DEK riêng vào một file PKCS#12**. Thiết kế envelope encryption thường lưu DEK ở dạng **wrapped DEK cạnh ciphertext**, còn KEK trong KMS/HSM; ứng dụng dùng DEK trong phạm vi ngắn hạn và bảo vệ memory/caches.
+At large production scale, you usually **should not put millions of individual DEKs inside one PKCS#12 file**. Envelope encryption designs typically store DEKs as **wrapped DEKs alongside ciphertexts**, with KEKs inside KMS/HSM; applications use DEKs briefly while protecting memory/caches.
 
-Một tệp keystore chứa nhiều secret keys làm phức tạp **rotation theo tenant, backup, quyền phân tách và crypto-erasure**. Tách cấu trúc theo nhu cầu thay vì biến keystore thành một “secret database” tổng quát.
+A single keystore packed with many secret keys complicates **per-tenant rotation, backups, privilege separation, and crypto-erasure**. Structure storage around actual requirements rather than turning a keystore into a general-purpose "secret database."
 
-## 7. Java 17: tải keystore/truststore cho SSLContext
+## 7. Java 17: Loading Keystores and Truststores for SSLContext
 
-Trong Java, **JSSE (Java Secure Socket Extension)** dùng **KeyManager** để chọn danh tính/chứng chỉ cùng private key của endpoint và **TrustManager** để kiểm tra trust khi xác minh peer. Các thành phần này có thể được cấu hình từ hai keystore PKCS#12 khác nhau.
+In Java, **JSSE (Java Secure Socket Extension)** uses a **`KeyManager`** to select an endpoint's identity/certificate and private key, and a **`TrustManager`** to check trust when verifying peers. These can be configured from two separate PKCS#12 keystores.
 
-Ví dụ dưới đây **không tạo chứng chỉ**, chỉ tải hai tệp do hệ thống triển khai cung cấp. Mật khẩu được truyền tới hàm từ nguồn an toàn do caller quản lý; ví dụ không hardcode mật khẩu. Chứng chỉ và private key phải được cấp/phân phối trước qua PKI/quy trình tin cậy.
+The example below **does not generate certificates**; it loads two deployment-provided files. Passwords are supplied by the caller from a secure source; no passwords are hardcoded. Certificates and private keys must be pre-issued and distributed through a trusted PKI/workflow.
 
 ~~~java
 import java.io.InputStream;
@@ -396,158 +396,158 @@ public final class TlsKeyStoreLoader {
 }
 ~~~
 
-### 7.1. Phần code đã làm được
+### 7.1. What the Code Accomplishes
 
-1. Tải **identity keystore** chứa private key entry với certificate chain.
-2. Cấp **private key password** cho KeyManagerFactory. Với một số PKCS#12/provider, key entry password phải phù hợp store password; phải kiểm thử.
-3. Tải **truststore** riêng và khởi tạo TrustManagerFactory.
-4. Tạo SSLContext từ KeyManagers và TrustManagers; ứng dụng có thể dùng nó để cấu hình TLS client/server.
-5. Dùng InputStream trong **try-with-resources** để đóng tệp sau khi đọc.
+1. Loads the **identity keystore** holding a private key entry and certificate chain.
+2. Supplies the **private key password** to `KeyManagerFactory`. For some PKCS#12 implementations/providers, key entry passwords must match the store password; test carefully.
+3. Loads a separate **truststore** and initializes `TrustManagerFactory`.
+4. Constructs an `SSLContext` from `KeyManagers` and `TrustManagers`; applications can use it to configure TLS clients/servers.
+5. Uses `InputStream` inside **try-with-resources** to close files after reading.
 
-### 7.2. Những điều SSLContext chưa bảo đảm
+### 7.2. What SSLContext Does Not Guarantee on Its Own
 
-**SSLContext không tự thực hiện một handshake chỉ vì nó được tạo.** Khi dùng client socket/engine hoặc HTTP client, phải bảo đảm:
+**An `SSLContext` does not perform a handshake simply by being constructed.** When using client sockets/engines or HTTP clients, ensure:
 
-- **Endpoint identification/hostname verification** được bật đúng với API và loại kết nối. Với raw SSLSocket, cần cấu hình **SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")** cho client khi muốn kiểm tra danh tính HTTPS; với HttpClient tiêu chuẩn, không tắt cơ chế hostname verification.
-- Chọn **giao thức/cipher suites** phù hợp chính sách; `SSLContext.getInstance("TLS")` không có nghĩa code tự ép chỉ TLS 1.3.
-- Server yêu cầu **client authentication** khi mTLS là yêu cầu; cấu hình client certificate và truststore tương ứng.
-- Chứng chỉ có **SAN, Key Usage, EKU, trust chain và thời hạn** phù hợp; chính sách revocation cần được cấu hình/kiểm chứng theo hệ thống.
-- **Authorization** theo người dùng, service, tenant và resource vẫn được ứng dụng xử lý sau TLS.
-- Không cài một custom TrustManager chấp nhận toàn bộ chứng chỉ để bỏ qua lỗi cấu hình.
+- **Endpoint identification/hostname verification** is properly enabled for the API and connection type. For raw `SSLSocket`, configure **`SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")`** on clients when HTTPS identity checks are needed; with standard `HttpClient`, never disable hostname verification.
+- Select policy-approved **protocols/cipher suites**; `SSLContext.getInstance("TLS")` does not automatically force TLS 1.3 only.
+- Servers enforce **client authentication** when mTLS is required; configure client certificates and truststores accordingly.
+- Certificates satisfy **SAN, Key Usage, EKU, trust chain, and validity** checks; revocation policies must be configured/verified per system.
+- **Authorization** by user, service, tenant, and resource is still enforced by the application after TLS.
+- Never install a custom `TrustManager` that accepts all certificates to silence configuration errors.
 
-### 7.3. Mật khẩu và khả năng làm mới phiên TLS
+### 7.3. Passwords and TLS Session Refresh
 
-Phần code nhận **char[]** nhưng không tự xóa vì **caller có thể còn sử dụng chúng**. Ở nơi sở hữu mật khẩu, phải quản lý thời gian sống, sau khi cấu hình xong thì xóa những mảng được phép xóa. Việc xóa char[] không loại bỏ mọi bản sao trong Java provider.
+The code takes **`char[]`** without wiping them because **the caller may still need them**. The password owner should manage their lifetime and wipe permitted arrays after configuration. Clearing `char[]` does not eliminate every copy inside Java providers.
 
-Khi **rotate certificate/private key**, ứng dụng đang chạy có thể giữ **SSLContext, KeyManager hoặc kết nối TLS cũ**. Thay file `.p12` trên disk không bảo đảm mọi connection ngay lập tức sử dụng key mới. Cần thiết kế **reload/recreate SSLContext, rolling deployment, connection draining và kiểm thử handshake**, tùy framework.
+When **rotating certificates/private keys**, running services may hold **older `SSLContext`, `KeyManager`, or active TLS connections** in memory. Replacing `.p12` on disk does not guarantee all connections immediately use the new key. Design **reloading/recreating `SSLContext`, rolling deployments, connection draining, and handshake tests**, depending on the framework.
 
-## 8. Quản trị keystore bằng keytool: thao tác nào cần biết?
+## 8. Administering Keystores with `keytool`: Essential Operations
 
-**keytool** là công cụ kèm Java để làm việc với keystores và certificates. Nó hữu ích cho kiểm tra, tạo mẫu thử và chuyển định dạng, nhưng **không thay thế PKI/CA, HSM policy hoặc quy trình phê duyệt production**.
+**`keytool`** ships with Java for working with keystores and certificates. It is useful for inspection, prototyping, and format conversion, yet **does not replace PKI/CA governance, HSM policies, or production approval workflows**.
 
-### 8.1. Xem danh sách entry và loại kho
+### 8.1. Listing Entries and Store Types
 
-Ví dụ lệnh:
+Example command:
 
 ~~~text
 keytool -list -v -keystore service-identity.p12 -storetype PKCS12
 ~~~
 
-Thông thường công cụ sẽ yêu cầu nhập store password. Quan sát **alias, entry type, certificate chain, serial, issuer, validity và fingerprint** theo nhu cầu. **Không hiển thị hoặc chia sẻ password, private key hoặc nội dung nhạy cảm** trong ticket/log.
+Typically the tool prompts for the store password. Inspect **aliases, entry types, certificate chains, serial numbers, issuers, validity, and fingerprints** as needed. **Never expose or share passwords, private keys, or sensitive contents** in tickets/logs.
 
-### 8.2. Tạo keystore cho thử nghiệm (không phải chứng chỉ production)
+### 8.2. Generating a Keystore for Testing (Not Production Certificates)
 
 ~~~text
 keytool -genkeypair -alias demo-tls -keyalg RSA -keysize 3072 -sigalg SHA256withRSA -keystore demo-identity.p12 -storetype PKCS12 -validity 30 -dname "CN=demo.local" -ext "SAN=dns:demo.local"
 ~~~
 
-Lệnh tạo RSA key pair và một **chứng chỉ tự ký** để minh họa thao tác. Nó **không tạo chứng chỉ tự động được client production tin cậy**. Với dịch vụ thật, cần cơ chế cấp chứng chỉ/chứng minh danh tính được quản lý và thuật toán/cấu hình theo chính sách.
+This creates an RSA key pair and a **self-signed certificate** to demonstrate the command. It **does not produce a certificate automatically trusted by production clients**. Real services require managed certificate issuance/identity attestation and policy-compliant algorithms/profiles.
 
-Đối với những môi trường bắt buộc **HSM non-exportable**, **không chạy lệnh sinh file private key** rồi dùng như đường vòng của chính sách.
+In environments mandating **non-exportable HSM keys**, **do not run commands generating file-based private keys** as a workaround around policy.
 
-### 8.3. Import certificate/trust anchor có kiểm soát
+### 8.3. Importing Certificates / Trust Anchors Safely
 
 ~~~text
 keytool -importcert -alias approved-root-ca -file approved-root-ca.pem -keystore client-trust.p12 -storetype PKCS12
 ~~~
 
-**Trước khi import**, xác minh CA certificate/fingerprint qua **nguồn tin cậy độc lập** và quyết định phạm vi trust. Việc import một certificate do attacker gửi rồi chấp nhận confirmation không tạo niềm tin an toàn.
+**Before importing**, verify the CA certificate/fingerprint via an **independent trusted source** and define the trust scope. Importing an attacker-supplied certificate and clicking "yes" at the confirmation prompt does not establish secure trust.
 
-Một truststore chứa CA root quá rộng có thể mở rộng những tổ chức phát hành được ứng dụng tin. **Không nhập mọi CA công khai vào truststore nội bộ** nếu ứng dụng chỉ cần tin một miền dịch vụ cụ thể.
+A truststore packed with overly broad root CAs expands which issuers the application trusts. **Do not import every public CA into an internal truststore** if the application only needs to trust a specific service domain.
 
-### 8.4. Chuyển JKS sang PKCS#12
+### 8.4. Converting JKS to PKCS#12
 
 ~~~text
 keytool -importkeystore -srckeystore legacy.jks -srcstoretype JKS -destkeystore migrated.p12 -deststoretype PKCS12
 ~~~
 
-Đây chỉ là **ví dụ lệnh chuyển đổi**. Khi migration:
+This is an **illustrative conversion command** only. During migration:
 
-1. Đọc được **nguồn** và bảo vệ các password theo cơ chế an toàn.
-2. Kiểm tra **alias, private key entry, certificate chains và loại thuật toán** được chuyển đủ.
-3. Chỉ thực hiện trong môi trường được cấp quyền, không làm rò keystore qua log hoặc artifact.
-4. Kiểm thử **TLS handshake, Sign/Verify, DR restore và key usage** trước khi chuyển production.
-5. Xử lý file/backup JKS cũ theo retention và quy trình hủy; không xóa ngay khi chưa biết còn phụ thuộc.
+1. Read the **source** and protect all passwords securely.
+2. Verify **aliases, private key entries, certificate chains, and algorithm types** transferred intact.
+3. Run only in authorized environments without leaking keystores into logs or artifacts.
+4. Test **TLS handshakes, `Sign`/`Verify`, DR restores, and key usage** before switching production.
+5. Handle legacy JKS files/backups per retention and destruction workflows; never delete immediately without verifying dependencies.
 
-**Chuyển format không tự thay private key hoặc nâng độ mạnh của cặp khóa**. Nếu private key yếu hoặc đã lộ, phải xem xét **sinh cặp mới và thay chứng chỉ/trust**, không chỉ đưa nó vào container mới.
+**Converting formats does not rotate private keys or strengthen weak key pairs.** If a private key is weak or compromised, **generate a new key pair and replace certificates/trust**, rather than merely moving it into a new container.
 
-## 9. Thiết kế quyền truy cập keystore: không chỉ có password
+## 9. Designing Keystore Access Controls: More Than Just Passwords
 
-**Least privilege** yêu cầu người dùng, workload và hệ thống vận hành chỉ có **quyền cần thiết** đối với file, secret, HSM hoặc API KMS.
+**Least privilege** requires users, workloads, and operational systems to hold only the **permissions strictly needed** for files, secrets, HSMs, or KMS APIs.
 
-### 9.1. Ranh giới truy cập thực tế
+### 9.1. Practical Access Boundaries
 
-| Lớp | Câu hỏi kiểm soát | Rủi ro nếu cấu hình sai |
+| Layer | Control Question | Risk If Misconfigured |
 | --- | --- | --- |
-| **Filesystem** | Ai có thể đọc, ghi, thay tệp PKCS#12/JKS? | Lấy file, thay certificate/private key |
-| **Secret distribution** | Ai lấy được password/token/PIN và trong bao lâu? | Mở kho từ backup hoặc nạp kho trái phép |
-| **Process identity** | Service nào được mount/đọc file? | Workload không liên quan dùng private key |
-| **IAM/KMS/HSM** | Principal có những operation Sign/Decrypt/Unwrap/Delete nào? | Lạm dụng API dù vật liệu non-exportable |
-| **Application authorization** | Ai được yêu cầu ký hoặc giải mã dữ liệu nào? | Ký tài liệu giả hoặc đọc dữ liệu sai tenant |
-| **Deployment pipeline** | Ai thay file keystore/truststore được? | Chèn khóa hoặc CA giả từ CI/CD |
-| **Audit** | Có phát hiện thay file, policy hoặc khối lượng Sign bất thường? | Không thể điều tra và thu hồi kịp thời |
+| **Filesystem** | Who can read, write, or replace PKCS#12/JKS files? | File theft, certificate/private-key substitution |
+| **Secret distribution** | Who can fetch passwords/tokens/PINs and for how long? | Unlocking stores from backups or unauthorized loading |
+| **Process identity** | Which services can mount/read the file? | Unrelated workloads using private keys |
+| **IAM/KMS/HSM** | Which `Sign`/`Decrypt`/`Unwrap`/`Delete` operations do principals hold? | API abuse despite non-exportable material |
+| **Application authorization** | Who may request signing or decryption of which data? | Signing forged documents or reading wrong-tenant data |
+| **Deployment pipeline** | Who can replace keystore/truststore files? | Injecting rogue keys or CAs via CI/CD |
+| **Auditing** | Are file/policy changes or anomalous `Sign` volumes detected? | Inability to investigate and revoke promptly |
 
-### 9.2. File permissions và mount chỉ đọc
+### 9.2. File Permissions and Read-Only Mounts
 
-Một ứng dụng không cần cập nhật keystore tại runtime nên thường chỉ cần **đọc** file keystore và truststore, không có quyền **ghi**. Thao tác thay certificate/key được thực hiện qua **deployment đã kiểm soát**.
+An application that does not update its keystore at runtime generally needs only **read** access to keystores and truststores, never **write** access. Key/certificate updates happen through **controlled deployments**.
 
-Trên Windows cần kiểm tra **NTFS ACL, service account, quyền backup và file share**. Trên Linux/Unix kiểm tra **owner, permission bits, ACL, container bind mount, secret volume và snapshot**. Không dùng một câu lệnh chmod mang tính minh họa rồi cho rằng mọi môi trường đều đã được bảo vệ.
+On Windows, verify **NTFS ACLs, service accounts, backup rights, and file shares**. On Linux/Unix, verify **owners, permission bits, ACLs, container bind mounts, secret volumes, and snapshots**. Never apply an illustrative `chmod` command and assume every environment is protected.
 
-### 9.3. Không chia sẻ cùng keystore và secret giữa mọi môi trường
+### 9.3. Never Share the Same Keystore and Secrets Across Environments
 
-**Development/test/staging/production** nên có **key material, password, identity và trust policy riêng**. Nếu production private key bị sao chép vào dev, việc xâm nhập máy phát triển có thể dẫn đến mạo danh production.
+**Development/test/staging/production** must maintain **separate key material, passwords, identities, and trust policies**. If a production private key is copied into dev, compromising a developer machine can lead to production impersonation.
 
-Đối với mTLS, test certificate nên được phân phối bởi **CA/trust domain** phù hợp cho test; không chỉ dùng chung production CA và hi vọng mỗi ứng dụng tự phân biệt bằng tên file.
+For mTLS, test certificates should be issued by a **test-appropriate CA/trust domain**; never share a production CA and rely on applications distinguishing environments by filename.
 
-### 9.4. Non-exportable key vẫn cần kiểm soát nội dung phép toán
+### 9.4. Non-Exportable Keys Still Require Operation Content Controls
 
-Nếu dịch vụ được quyền gọi **HSM Sign**, application owner cần yêu cầu:
+If a service is allowed to call **HSM `Sign`**, application owners must require:
 
-- Kiểm tra **issuer/tenant, nội dung ký, loại tài liệu và quyền nghiệp vụ** trước khi gọi Sign.
-- Giới hạn request rate, principal, môi trường và key ID.
-- Không cấp quyền **Export, Delete, ChangePolicy** cho service chỉ cần ký.
-- Audit **ai gọi, key nào, operation nào, kết quả** mà không ghi private bytes.
+- Verification of **issuer/tenant, content to be signed, document type, and business authorization** before calling `Sign`.
+- Limits on request rate, principal, environment, and key ID.
+- Never granting `Export`, `Delete`, or `ChangePolicy` to a service that only needs to sign.
+- Auditing **who called, which key, which operation, and outcome** without logging private bytes.
 
-Điều này phân biệt **bảo vệ key material** với **ngăn lạm dụng quyền sử dụng khóa**.
+This separates **protecting key material** from **preventing key-capability abuse**.
 
-## 10. Keystore trong vòng đời khóa: từ tạo đến hủy
+## 10. Keystores in the Key Lifecycle: From Creation to Destruction
 
-Một keystore là **một phần của key lifecycle**, không phải nơi cất khóa bất biến mãi mãi. Mỗi giai đoạn cần quyết định rõ ràng.
+A keystore is **part of the key lifecycle**, not a static place where keys sit unchanged forever. Each stage requires clear decisions.
 
-| Giai đoạn | Yêu cầu đối với keystore | Ví dụ lỗi |
+| Stage | Keystore Requirements | Common Failure Example |
 | --- | --- | --- |
-| **Tạo** | Chọn thuật toán, provider, key size/curve, password/attributes, key ID | Sinh RSA key yếu hoặc JKS không đáp ứng policy |
-| **Cấp phát** | Đưa kho/key handle tới đúng workload qua kênh được kiểm soát | Gửi file P12 cùng password qua cùng một chat |
-| **Lưu trữ** | ACL, secret manager, backup, integrity, môi trường và region | Bỏ file P12 vào container image hoặc public artifact |
-| **Sử dụng** | Chỉ đúng alias, Key Usage, IAM, kiểm tra certificate/authorization | Truy xuất alias bất kỳ và dùng để Sign |
-| **Xoay vòng** | Sinh key mới, certificate mới, rollout trust, reload keystore, versioning | Thay file nhưng tiến trình vẫn dùng SSLContext cũ |
-| **Thu hồi** | Chặn Sign/Decrypt/Derive hoặc ngừng tin certificate theo policy | Disable HSM key nhưng verifier vẫn tin public key cũ |
-| **Hủy** | Kiểm kê bản sao và dữ liệu/chữ ký phụ thuộc, xác minh destruction | Xóa file private RSA key khi ciphertext cũ cần giải mã |
-| **Kiểm toán** | Truy vết thay file/entry, key ID, version, quyền và yêu cầu API | Log chỉ ghi “keystore loaded” mà không biết phiên bản nào |
+| **Generation** | Choose algorithm, provider, key size/curve, password/attributes, key ID | Generating weak RSA keys or JKS failing policy |
+| **Provisioning** | Deliver store/key handle to the right workload via controlled channels | Sending `.p12` file and password in the same chat message |
+| **Storage** | ACLs, secret manager, backups, integrity, environment, and region | Putting `.p12` inside a container image or public artifact |
+| **Usage** | Exact alias, Key Usage, IAM, certificate/authorization checks | Picking an arbitrary alias and signing with it |
+| **Rotation** | Generate new key, new cert, roll out trust, reload keystore, version | Replacing file while process keeps using old `SSLContext` |
+| **Revocation** | Block `Sign`/`Decrypt`/`Derive` or stop trusting cert per policy | Disabling HSM key while verifiers still trust old public key |
+| **Destruction** | Inventory copies and dependent data/signatures, verify destruction | Deleting RSA private key file while old ciphertexts still need decryption |
+| **Auditing** | Track file/entry changes, key ID, version, permissions, and API requests | Logs say only "keystore loaded" with no version tracked |
 
-### 10.1. Không xoay vòng chỉ bằng đổi password
+### 10.1. Do Not "Rotate" Merely by Changing the Password
 
-Thay mật khẩu một file PKCS#12 có thể tăng bảo vệ file nếu password cũ không còn an toàn, nhưng **không đổi vật liệu private key hoặc symmetric key bên trong**.
+Changing a PKCS#12 file's password strengthens file protection if the old password was compromised, yet **does not alter the private key or symmetric key material inside**.
 
-Nếu **private signing key đã bị sao chép**, đổi store password chỉ làm bản sao hiện tại khó mở hơn; attacker vẫn có thể dùng **private key bytes đã lấy được**. Khi key material bị compromised, cần **tạo cặp khóa mới và cập nhật trust**, cùng xử lý chữ ký/dữ liệu bị ảnh hưởng.
+If a **private signing key was copied**, changing the store password only makes opening current copies harder; an attacker can still use **the already-extracted private key bytes**. When key material is compromised, **generate a new key pair and update trust**, while addressing impacted signatures/data.
 
-### 10.2. Rotation chứng chỉ không luôn là rotation private key
+### 10.2. Certificate Rotation Is Not Always Private Key Rotation
 
-**Gia hạn/reissue certificate** có thể dùng lại public/private key cũ trong một số quy trình, hoặc có thể sinh key pair mới. Đó là hai quyết định khác nhau.
+**Renewing/reissuing a certificate** may reuse an existing public/private key pair in some workflows, or generate a new key pair. Those are two distinct decisions.
 
-Với một chính sách yêu cầu **thay key pair**, application owner phải xác minh private/public material thực sự thay đổi, không chỉ **certificate serial, ngày hết hạn hay alias**.
+When policy requires **replacing the key pair**, application owners must verify the private/public material actually changed—not merely **certificate serial numbers, expiration dates, or aliases**.
 
-### 10.3. KeyStore alias không thay key inventory
+### 10.3. KeyStore Aliases Do Not Replace a Key Inventory
 
-Giả sử alias `tls-server` trước đây chứa certificate v1, nay được thay bằng v2. Nếu log chỉ ghi alias đó, sau một sự cố sẽ khó xác định request nào được ký bằng v1.
+Suppose alias `tls-server` previously held certificate v1 and is updated to v2. If logs record only that alias, post-incident investigation cannot easily tell which requests were signed with v1.
 
-Nên lưu trong inventory **key ID/version, certificate serial hoặc public key fingerprint, owner, environment, purpose, keystore resource/version và mốc active/retired**. Không đưa raw private key vào inventory.
+Inventory should store **key ID/version, certificate serial or public key fingerprint, owner, environment, purpose, keystore resource/version, and active/retired timestamps**. Never put raw private keys into inventory.
 
-## 11. Rotation keystore và certificate: triển khai mà không gián đoạn
+## 11. Rotating Keystores and Certificates: Deploying Without Disruption
 
-Các dịch vụ Java thường giữ KeyManager và SSLContext trong bộ nhớ, nên **thay file không đồng nghĩa thay khóa đang được dùng**. Một kế hoạch rotation cần phối hợp phía **identity producer** và các **trust consumers**.
+Java services commonly cache `KeyManager` and `SSLContext` in memory, so **replacing a file does not automatically replace the active key**. A rotation plan must coordinate **identity producers** and **trust consumers**.
 
-### 11.1. Luồng rotation khái niệm
+### 11.1. Conceptual Rotation Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -556,120 +556,120 @@ sequenceDiagram
     participant DEP as Deployment / Secret manager
     participant SERVER as Java TLS server
     participant CLIENT as Client / verifier
-    AO->>CA: Request key/cert v2 được phê duyệt
+    AO->>CA: Request approved key/cert v2
     CA-->>AO: Key reference + public certificate chain v2
-    AO->>CLIENT: Chuẩn bị trust/identity policy cho v2
-    AO->>DEP: Phát hành keystore/key handle v2
-    DEP->>SERVER: Reload/restart SSLContext có kiểm soát
-    SERVER->>CLIENT: TLS handshake dùng identity v2
-    CLIENT->>CLIENT: Verify chain, endpoint identity và policy
-    CLIENT-->>AO: Kết quả test handshake/trust
-    AO->>DEP: Ngừng dùng key/cert v1 theo kế hoạch
-    Note over AO,CLIENT: Đối soát phiên cũ, cache, DR và audit
+    AO->>CLIENT: Prepare trust/identity policy for v2
+    AO->>DEP: Publish keystore/key handle v2
+    DEP->>SERVER: Controlled SSLContext reload/restart
+    SERVER->>CLIENT: TLS handshake using identity v2
+    CLIENT->>CLIENT: Verify chain, endpoint identity, and policy
+    CLIENT-->>AO: Handshake/trust test results
+    AO->>DEP: Retire key/cert v1 per schedule
+    Note over AO,CLIENT: Reconcile old sessions, caches, DR, and audits
 ~~~
 
-**Không phải mọi client cần import certificate riêng của server**: nếu client tin một CA phù hợp và certificate mới nằm trong chuỗi được tin, có thể không cần thêm leaf certificate vào truststore. Nhưng nếu client **pin leaf public key/certificate** hoặc dùng trust registry riêng, rollout phải tính đến cập nhật đó.
+**Not every client must import the server's individual certificate**: if clients trust an appropriate CA and the new certificate chains cleanly to it, adding the leaf certificate to truststores may be unnecessary. However, if clients **pin leaf public keys/certificates** or use a custom trust registry, rollouts must update those pins.
 
-### 11.2. Trình tự đề xuất cho planned rotation
+### 11.2. Recommended Sequence for Planned Rotation
 
-1. **Kiểm kê:** Key/cert v1 ở keystore nào, alias nào, instance nào, truststore/pin của client nào, khi nào hết hạn?
-2. **Sinh vật liệu mới:** Nếu policy yêu cầu key pair mới, sinh trong đúng KMS/HSM hoặc môi trường được phê duyệt.
-3. **Cấp certificate chain:** Kiểm tra SAN, issuer, validity, KU/EKU, signature algorithm và danh tính endpoint.
-4. **Kiểm tra trust trước:** Client cần biết trust anchor hoặc pin mới trước thời điểm server chuyển, nếu thiết kế có yêu cầu.
-5. **Triển khai v2:** Ghi file/secret mới, cập nhật cấu hình/alias, restart hoặc reload KeyManager/SSLContext theo framework.
-6. **Test:** TLS handshake mới dùng v2, hostname verification đạt, client authentication hoạt động nếu là mTLS; không có fallback không an toàn.
-7. **Quan sát:** Lỗi handshake theo cert version, client chưa cập nhật, instance còn dùng v1, DR và các endpoint dự phòng.
-8. **Retire v1:** Ngừng sử dụng theo lịch và policy, lưu metadata/certificate lịch sử khi cần.
-9. **Destruction:** Xóa private v1 theo điều kiện phụ thuộc, retention, backup và phê duyệt; không xóa chỉ vì v2 đã sẵn sàng.
+1. **Inventory:** which keystores, aliases, instances, client truststores/pins use key/cert v1, and when does it expire?
+2. **Generate new material:** if policy requires a new key pair, generate it in the approved KMS/HSM or environment.
+3. **Issue certificate chain:** verify SAN, issuer, validity, KU/EKU, signature algorithm, and endpoint identity.
+4. **Pre-verify trust:** clients need the new trust anchor or pin ahead of server cutover if required by the design.
+5. **Deploy v2:** write new files/secrets, update config/aliases, and restart or reload `KeyManager`/`SSLContext` per framework.
+6. **Test:** new TLS handshakes use v2, hostname verification passes, client auth works for mTLS, and no insecure fallback exists.
+7. **Observe:** monitor handshake errors by cert version, un-updated clients, instances still on v1, DR, and backup endpoints.
+8. **Retire v1:** stop usage per schedule and policy; retain historical metadata/certificates as needed.
+9. **Destruction:** delete private v1 only after satisfying dependency, retention, backup, and approval requirements—never merely because v2 is ready.
 
-### 11.3. Khóa bị compromised cần xử lý khác planned rotation
+### 11.3. Compromised Keys Require Different Handling Than Planned Rotation
 
-Nếu private key v1 đã lộ, cho phép v1 tiếp tục phục vụ một “cửa sổ tương thích” dài có thể tạo thời gian cho đối thủ **mạo danh endpoint hoặc giả mạo chữ ký**. Khi đó cần **emergency revocation**:
+If private key v1 has leaked, allowing v1 a long "compatibility window" gives adversaries time to **impersonate endpoints or forge signatures**. Perform **emergency revocation**:
 
-- Chặn việc dùng private key cũ ở workload và KMS/HSM theo mức rủi ro.
-- Thu hồi certificate/trust liên quan, phân phối thay đổi và kiểm tra cache/clients.
-- Cấp khóa/chứng chỉ mới từ nguồn đáng tin cậy.
-- Kiểm tra các phiên/kết nối/chữ ký trong khoảng có thể bị xâm phạm.
-- Ghi lại những bên nhận chưa cập nhật, không tuyên bố “revoke hoàn tất” chỉ vì thay tệp server.
+- Block usage of the old private key in workloads and KMS/HSM per risk level.
+- Revoke related certificates/trust, distribute updates, and check caches/clients.
+- Issue new keys/certificates from a trusted source.
+- Inspect sessions/connections/signatures within the potential compromise window.
+- Track un-updated consumers; never declare "revocation complete" merely by swapping a server file.
 
-### 11.4. Rollback phải giữ nguyên an toàn
+### 11.4. Rollbacks Must Preserve Security
 
-Khi deploy v2 gây lỗi, rollback có thể làm app quay về keystore v1. Nếu v1 đã **revoked do compromise**, **không được hồi sinh v1** chỉ để hết lỗi. Cần thiết kế khả năng khôi phục qua v2 hoặc khóa mới hợp lệ, không hạ kiểm tra trust.
+When deploying v2 causes issues, rolling back may revert the app to keystore v1. If v1 was **revoked due to compromise**, **never resurrect v1** just to restore service. Design recovery via v2 or a newly issued valid key without weakening trust checks.
 
-## 12. Backup, DR và bí mật tồn tại trong nhiều bản sao
+## 12. Backup, DR, and Secrets Existing Across Multiple Copies
 
-Một file PKCS#12 có thể được copy vào:
+A PKCS#12 file can be copied into:
 
-- Database backup hoặc VM snapshot.
-- Container image layer, CI/CD artifact và file phát hành.
-- Máy laptop quản trị, thư mục upload, file share hoặc ticket.
-- Region khác, ổ lưu trữ DR và hệ thống backup offline.
-- Bộ nhớ JVM, heap/core dump, file swap hoặc bản cache của secret sidecar.
+- Database backups or VM snapshots.
+- Container image layers, CI/CD artifacts, and release packages.
+- Admin laptops, upload folders, file shares, or support tickets.
+- Other regions, DR storage volumes, and offline backup systems.
+- JVM memory, heap/core dumps, swap files, or secret sidecar caches.
 
-**Hủy hoặc thay mật khẩu file trên máy hiện tại không xóa những bản sao trước đó.** Inventory phải mô tả **đường phân phối, nơi backup, chủ thể được phép khôi phục và retention**.
+**Deleting or changing the password on the current machine does not delete earlier copies.** Inventory must document **distribution paths, backup locations, authorized restore principals, and retention**.
 
-### 12.1. Chính sách phục hồi phụ thuộc loại khóa
+### 12.1. Recovery Policy Depends on Key Type
 
-| Loại khóa trong keystore/HSM | Nhu cầu khôi phục | Điều phải tránh |
+| Key Type in Keystore/HSM | Recovery Need | What to Avoid |
 | --- | --- | --- |
-| **TLS private signing key** | Có thể tạo key/cert mới; một số hệ thống cần continuity có kiểm soát | Phân phối file private key tràn lan chỉ để dễ DR |
-| **Private decryption key** | Có thể cần giải mã DEK/ciphertext cũ | Hủy key khi còn bản mã không có đường migration |
-| **MAC key** | Cần điều phối bên phát/bên nhận trong thời gian chuyển đổi | Giữ secret cũ mãi hoặc tái sử dụng giữa môi trường |
-| **DEK trong file keystore** | Còn ciphertext phụ thuộc cho đến migration/retention | Sao chép file mất kiểm soát hoặc xóa quá sớm |
-| **Public trust anchors** | Phải được khôi phục từ nguồn đúng với trạng thái thu hồi mới nhất | Restore truststore cũ làm sống lại CA/key đã ngừng tin |
+| **TLS private signing key** | Can generate new key/cert; some systems need controlled continuity | Spreading private key files widely just for easy DR |
+| **Private decryption key** | May be needed to decrypt legacy DEKs/ciphertexts | Destroying key while ciphertexts lack migration paths |
+| **MAC key** | Must coordinate issuers/receivers during transitions | Keeping old secrets forever or reusing across environments |
+| **DEK in a file keystore** | Needed while dependent ciphertexts remain unmigrated/within retention | Uncontrolled file copying or premature deletion |
+| **Public trust anchors** | Must restore from trusted source with latest revocation state | Restoring old truststores that revive distrusted CAs/keys |
 
-### 12.2. HSM cluster và KMS replication không giống copy file
+### 12.2. HSM Clusters and KMS Replication Differ from Copying Files
 
-HSM có thể quản lý backup bằng **domain/quorum/secure wrapping** riêng. Managed KMS có thể có tính năng **multi-region keys, replication hoặc recovery** theo mô hình nhà cung cấp. Không tự kết luận private key có thể xuất file P12 để “backup HSM”; điều đó có thể vi phạm chính sách non-exportable.
+HSMs may manage backups via dedicated **domains/quorums/secure wrapping**. Managed KMS services offer **multi-region keys, replication, or recovery** per provider model. Never assume private keys can be exported to `.p12` files to "back up an HSM"; that violates non-exportability policies.
 
-Hãy xác minh:
+Verify:
 
-1. Các khóa có thể phục hồi ở region/cluster nào?
-2. DR workload được cấp quyền trong điều kiện nào? Có cần phê duyệt break-glass?
-3. Key ID/ARN, alias, version và certificate chain được đồng bộ thế nào?
-4. Backup HSM có chứa material mà chính sách destruction cần xử lý hay không?
-5. Hủy/suspend key ở production có được phản ánh ở DR hay không?
+1. In which regions/clusters can keys be recovered?
+2. Under what conditions are DR workloads granted access? Is break-glass approval required?
+3. How are key IDs/ARNs, aliases, versions, and certificate chains synchronized?
+4. Do HSM backups hold material subject to destruction policies?
+5. Are production key deletions/suspensions reflected in DR?
 
-### 12.3. Restore có thể hồi sinh trạng thái bị thu hồi
+### 12.3. Restoring Can Resurrect Revoked State
 
-Nếu một snapshot cũ chứa keystore và truststore trước khi key bị revoked, restore có thể khiến:
+If an old snapshot holds keystores and truststores from before a key was revoked, restoring it can cause:
 
-- Server dùng private key cũ.
-- Client tiếp tục tin certificate/CA cũ.
-- IAM grants hoặc cấu hình alias quay lại giá trị trước sự cố.
-- Ứng dụng đọc các secret từ backup không đúng môi trường.
+- Servers using the old private key.
+- Clients continuing to trust old certificates/CAs.
+- IAM grants or alias configs reverting to pre-incident values.
+- Applications reading secrets from backups meant for a different environment.
 
-Cần lưu **revocation record, key version và tombstone** ở control plane đáng tin cậy, đối soát sau restore và kiểm thử **negative cases**. Việc có file restore thành công **không chứng minh hệ thống phục hồi an toàn**.
+Store **revocation records, key versions, and tombstones** in a trusted control plane, reconcile after restores, and run **negative tests**. A file restoring cleanly **does not prove the system recovered securely**.
 
-### 12.4. Crypto-shredding và file keystore
+### 12.4. Crypto-Shredding and File Keystores
 
-Nếu DEK duy nhất mở được một tập ciphertext được lưu trong keystore, **hủy DEK cùng mọi bản sao có khả năng khôi phục** có thể góp phần thực hiện **cryptographic erasure**. Tuy nhiên:
+If the sole DEK unlocking a set of ciphertexts lives in a keystore, **destroying that DEK along with all recoverable copies** can contribute to **cryptographic erasure**. However:
 
-- Nếu backup vẫn giữ DEK hoặc wrapped DEK có thể giải bọc, mục tiêu erasure chưa đạt hoàn toàn.
-- Nếu có plaintext copy, xóa key không xóa bản plaintext đó.
-- Nếu attacker đã lấy key+ciphertext trước khi hủy, hủy key ở hệ thống không thu hồi được dữ liệu từ attacker.
-- Nếu dữ liệu vẫn phải giữ, hủy khóa có thể gây mất dữ liệu không thể phục hồi.
+- If backups still hold the DEK or an unwrappable wrapped DEK, erasure is incomplete.
+- If plaintext copies exist, deleting the key does not delete those plaintext copies.
+- If an attacker already stole the key+ciphertext before destruction, deleting the key locally does not take data away from the attacker.
+- If data must still be retained, destroying the key causes unrecoverable data loss.
 
-**Crypto-shredding phải được đánh giá theo mô hình đe dọa, tập bản sao và retention**, không chỉ dựa vào lệnh xóa file.
+**Crypto-shredding must be evaluated against the threat model, copy inventory, and retention**, never based solely on a file-delete command.
 
-## 13. KMS/HSM, key inventory và envelope encryption: nơi nào cần keystore?
+## 13. KMS/HSM, Key Inventory, and Envelope Encryption: Where Are Keystores Needed?
 
-Một hệ thống dữ liệu quy mô lớn có thể có:
+A large-scale data platform might combine:
 
-- **TLS identity keystore** của từng service (cặp private key và certificate).
-- **Truststore** để xác minh CA/service identity.
-- **KMS/HSM KEK** để bảo vệ DEK trong lưu trữ dữ liệu.
-- **Wrapped DEK + ciphertext** trong database hoặc object storage.
-- **Key inventory** để biết key ID/version, owner, purpose, environment và quan hệ phụ thuộc.
+- Per-service **TLS identity keystores** (private key and certificate pairs).
+- **Truststores** to verify CAs/service identities.
+- **KMS/HSM KEKs** protecting DEKs in data storage.
+- **Wrapped DEKs + ciphertexts** in databases or object storage.
+- **Key inventory** tracking key IDs/versions, owners, purposes, environments, and dependencies.
 
-Không bắt buộc cất **mọi khóa** vào cùng một file. Một private signing key trong HSM có thể được dùng qua **key handle**, trong khi database chỉ giữ **wrapped DEK**. Việc áp dụng cùng một định dạng lưu trữ cho mọi loại vật liệu thường làm khó phân quyền và rotation.
+You do not have to cram **every key** into one file. A private signing key inside an HSM can operate via a **key handle**, while the database stores only **wrapped DEKs**. Forcing one storage format onto every key type complicates authorization and rotation.
 
 ~~~mermaid
 flowchart TD
     AO["Application owner + security policy"] --> INV["Key inventory<br/>key ID, version, owner, purpose"]
     APP["Java application"] --> TLS["TLS identity keystore<br/>private key/certificate"]
     APP --> TRUST["Truststore<br/>approved CA/certificates"]
-    APP --> KMS["KMS/HSM KEK hoặc signing key"]
+    APP --> KMS["KMS/HSM KEK or signing key"]
     APP --> DATA["Encrypted data store<br/>wrapped DEK + IV + tag + ciphertext"]
     INV --> TLS
     INV --> TRUST
@@ -679,123 +679,123 @@ flowchart TD
     APP -->|"AEAD operations"| DATA
 ~~~
 
-### 13.1. Vì sao không đặt tất cả DEK trong PKCS#12?
+### 13.1. Why Not Put All DEKs in PKCS#12?
 
-Giả sử mỗi tenant có hàng triệu bản mã và cần **rotation, crypto-erasure, vùng DR, định danh version và IAM riêng**. Một file PKCS#12 duy nhất chứa tất cả DEK có thể tạo ra:
+Suppose each tenant has millions of ciphertexts requiring independent **rotation, crypto-erasure, DR regions, version tracking, and IAM**. Storing every DEK inside one PKCS#12 file creates:
 
-- Điểm tập trung lớn khi file/password lộ.
-- Khó tách quyền theo tenant: process mở file có thể thấy nhiều keys.
-- Backup, cập nhật file và đồng bộ giữa nhiều instance khó quản lý.
-- Khó xác định DEK nào đã được dùng trong bản mã nào nếu thiếu metadata ngoài.
+- A massive blast radius if the file or password leaks.
+- Difficulty isolating tenant permissions: any process opening the file may access many keys.
+- Complex backups, file updates, and synchronization across instances.
+- Difficulty identifying which DEK encrypted which ciphertext without external metadata.
 
-Thiết kế thường tốt hơn là **DEK bảo vệ dữ liệu theo miền**, DEK được wrap và lưu có tham chiếu cùng ciphertext, **KEK trong KMS/HSM**. Nhưng chọn hạt độ DEK phải xét mức độ rủi ro, hiệu năng và khả năng của nhà cung cấp.
+A better design uses **domain-scoped DEKs**, wrapped and stored alongside ciphertexts with references, and **KEKs inside KMS/HSM**. Choose DEK granularity based on risk, performance, and provider capabilities.
 
-### 13.2. Keystore không thay Authorization
+### 13.2. Keystores Do Not Replace Authorization
 
-Một service có quyền mở file PKCS#12 chứa private key để ký **không có nghĩa mọi user được phép yêu cầu service ký mọi hóa đơn**. Một service được KMS cho phép Unwrap DEK **không có nghĩa người gọi được xem mọi dữ liệu tenant**.
+A service authorized to open a PKCS#12 file containing a signing private key **does not mean every user may ask the service to sign every invoice**. A service permitted by KMS to unwrap DEKs **does not mean callers may view every tenant's data**.
 
-Đặt **authorization nghiệp vụ** trước thao tác nhạy cảm. Khi cần, AEAD **AAD/encryption context** ràng buộc record ID, tenant và purpose qua metadata đáng tin cậy; không tin các trường client tự khai báo là quyết định cuối.
+Place **business authorization** ahead of sensitive operations. Where appropriate, AEAD **AAD/encryption context** binds record IDs, tenants, and purposes using trusted metadata; never treat client-supplied fields as final authority.
 
-## 14. Keystore bị lộ hoặc bị tráo đổi: ứng phó ra sao?
+## 14. Keystore Exposed or Tampered With: How to Respond?
 
-**Incident response** phải bắt đầu bằng câu hỏi **thành phần nào đã bị xâm phạm**. Không phải mọi sự cố liên quan keystore đều có cùng hậu quả:
+**Incident response** begins by asking **which component was compromised**. Not every keystore incident carries the same impact:
 
-| Sự cố | Rủi ro chính | Hành động đầu tiên nên cân nhắc |
+| Incident | Primary Risk | First Actions to Consider |
 | --- | --- | --- |
-| **File PKCS#12 bị sao chép, password chưa rõ có bị lộ** | Attacker có thể thử phá password offline | Cô lập file và password, xác định độ mạnh/thuật toán, đánh giá có cần thay private key |
-| **File và password cùng bị lộ** | Private/secret key có thể bị khôi phục | Xem là key material exposure, chặn dùng cũ, thay keys và xử lý dữ liệu/trust phụ thuộc |
-| **Private signing key bị lộ rõ** | Chữ ký giả, mạo danh TLS, JWT hoặc tài liệu | Chặn Sign, thay key/cert, thu hồi trust, điều tra chữ ký |
-| **Kẻ tấn công sửa truststore** | Ứng dụng có thể tin CA hoặc endpoint giả | Khôi phục truststore từ nguồn tin cậy, kiểm tra kết nối/giao dịch trong khoảng |
-| **HSM Sign API bị lạm dụng** | Có chữ ký giả dù private key không được xuất | Revoke principal/grant, chặn Sign, kiểm toán kết quả ký |
-| **Private decryption key bị lộ** | Ciphertext/DEK gửi đến public key đó có thể bị giải mã | Thay key pair, rewrap DEK khi phù hợp, đánh giá bản mã đã sao chép |
-| **Password keystore lộ nhưng file vẫn trong vùng được kiểm soát** | Tăng rủi ro nếu attacker lấy được bản file về sau | Thay password, kiểm tra quyền và đánh giá có bản file nào đã bị lấy |
-| **Backup cũ khôi phục trust đã revoked** | Client/server tiếp tục tin khóa bị thu hồi | Đồng bộ revocation/tombstone, đối soát và negative tests |
+| **PKCS#12 file copied, password exposure unclear** | Attacker can attempt offline password cracking | Isolate file and password, check strength/algorithms, assess replacing private key |
+| **File and password both exposed** | Private/secret keys can be recovered | Treat as key material exposure, block old use, replace keys, handle dependent data/trust |
+| **Private signing key exposed in plaintext** | Forged signatures, TLS/JWT/document impersonation | Block `Sign`, replace key/cert, revoke trust, investigate signatures |
+| **Attacker modified truststore** | App may trust rogue CAs or endpoints | Restore truststore from trusted source, inspect connections/transactions in window |
+| **HSM Sign API abused** | Forged signatures exist despite non-exportable key | Revoke principal/grant, block `Sign`, audit signing outputs |
+| **Private decryption key exposed** | Ciphertexts/DEKs encrypted to that public key can be decrypted | Replace key pair, rewrap DEKs as appropriate, assess stolen ciphertexts |
+| **Keystore password exposed while file remained controlled** | Heightened risk if attacker later acquires file | Change password, audit permissions, check whether any file copies leaked |
+| **Old backup restored revoked trust** | Clients/servers resume trusting revoked keys | Sync revocations/tombstones, reconcile, and run negative tests |
 
-### 14.1. Các bước phản ứng
+### 14.1. Response Steps
 
-1. **Triage:** Xác định file/resource ID, alias, key ID/version, owner, environment, host và thời điểm có thể xâm phạm.
-2. **Containment:** Thu hồi credential, giới hạn principal, chặn Sign/Decrypt/Unwrap nguy hiểm, bảo toàn audit.
-3. **Scope:** Tìm bản sao file/password, private key, chứng chỉ, hệ thống dùng keystore/truststore, ciphertext và chữ ký.
-4. **Replace:** Sinh private/secret key mới khi cần, phát hành cert mới hoặc khôi phục trust source; không chỉ đổi alias.
-5. **Migrate:** Rewrap/re-encrypt các DEK/ciphertext có liên quan, cập nhật public trust/JWKS, xử lý phiên/token còn hiệu lực.
-6. **Verify:** Thử từ chối key/cert cũ ở nơi policy yêu cầu, xác minh dữ liệu cần giữ vẫn giải mã được, test DR.
-7. **Retire/destroy:** Hủy key material/bản sao còn kiểm soát được theo retention và bằng chứng.
-8. **Review:** Điều tra nguyên nhân (CI artifact, quyền file, password lộ, truststore bị sửa, HSM API abuse) và giảm rủi ro tồn dư.
+1. **Triage:** identify file/resource IDs, aliases, key IDs/versions, owners, environments, hosts, and potential compromise windows.
+2. **Containment:** revoke credentials, restrict principals, block dangerous `Sign`/`Decrypt`/`Unwrap` operations, and preserve audit logs.
+3. **Scope:** find copies of files/passwords, private keys, certificates, systems using the keystore/truststore, ciphertexts, and signatures.
+4. **Replace:** generate new private/secret keys as needed, issue new certificates, or restore trust sources; never merely rename aliases.
+5. **Migrate:** rewrap/re-encrypt impacted DEKs/ciphertexts, update public trust/JWKS, and handle active sessions/tokens.
+6. **Verify:** confirm old keys/certs are rejected where policy requires, verify retained data decrypts properly, and test DR.
+7. **Retire/destroy:** destroy controllable key material/copies per retention and with evidence.
+8. **Review:** investigate root causes (CI artifacts, file permissions, leaked passwords, tampered truststores, HSM API abuse) and reduce residual risk.
 
-**Không vội xóa toàn bộ keystore trước khi biết còn private decryption key cần đọc dữ liệu hợp lệ hay không.** Có thể cần tạm vô hiệu hóa rồi chuyển dữ liệu qua đường migration được phê duyệt. Ngược lại, không kéo dài việc sử dụng một private signing key rõ ràng đã compromised chỉ để tránh cập nhật client.
+**Do not rush to delete the entire keystore before verifying whether a private decryption key is still needed to read legitimate data.** Temporary disabling followed by approved data migration may be required. Conversely, never prolong use of a clearly compromised private signing key merely to avoid updating clients.
 
-### 14.2. Thu hồi chứng chỉ không đồng nghĩa thu hồi key bytes
+### 14.2. Revoking a Certificate Does Not Revoke Key Bytes
 
-Nếu một certificate bị thu hồi qua CA, các client có thể ngừng tin nó **theo chính sách và khả năng cập nhật revocation information**, nhưng attacker vẫn giữ private key đã lấy. Một bên xác minh cũ hoặc offline có thể tiếp tục chấp nhận.
+If a certificate is revoked via a CA, clients can stop trusting it **depending on policies and revocation-update freshness**, yet the attacker still retains the stolen private key. Offline or legacy verifiers may keep accepting it.
 
-Tương tự, **đổi password PKCS#12 không khôi phục bí mật của private key đã xuất**. Quy trình sự cố phải xử lý cả **vật liệu khóa, các bên tin cậy và tác động nghiệp vụ**.
+Similarly, **changing a PKCS#12 password does not restore secrecy to an already-exported private key**. Incident workflows must address **key material, relying parties, and business impact**.
 
-## 15. Tình huống thực tế: một Java Payments Service dùng mTLS và KMS
+## 15. Practical Scenario: A Java Payments Service Using mTLS and KMS
 
-Một nền tảng có:
+A platform includes:
 
-- **Payments Service** chạy nhiều instance Java trong production.
-- **Identity keystore PKCS#12** chứa private key TLS của Payments và certificate chain.
-- **Truststore** chỉ chứa trust anchors được phép để xác minh những dịch vụ liên quan.
-- **KMS** giữ KEK production, ứng dụng dùng **AES-GCM DEK** qua envelope encryption cho dữ liệu thanh toán.
-- **Security/IAM** quản lý chính sách, certificate provisioning và workload identities.
-- **SRE** phụ trách deployment, backup, monitoring và DR.
+- **Payments Service** running multiple Java instances in production.
+- **PKCS#12 identity keystore** holding Payments' TLS private key and certificate chain.
+- **Truststore** holding only approved trust anchors to verify peer services.
+- **KMS** holding the production KEK; the app uses **AES-GCM DEKs** via envelope encryption for payment records.
+- **Security/IAM** managing policies, certificate provisioning, and workload identities.
+- **SRE** managing deployments, backups, monitoring, and DR.
 
-### 15.1. Thiết kế lưu trữ
+### 15.1. Storage Design
 
-| Thành phần | Lựa chọn triển khai minh họa | Mục tiêu |
+| Component | Illustrative Implementation Choice | Objective |
 | --- | --- | --- |
-| TLS identity | Keystore P12 cấp phát qua secret/deployment mechanism an toàn | Chỉ Payments workload đọc được; cert đúng tên dịch vụ |
-| Truststore | PKCS#12 hoặc cơ chế trust do runtime quản lý | Chỉ tin CA/đối tác được phê duyệt, bảo vệ integrity |
-| Password của identity P12 | Secret manager + workload IAM | Không hardcode, không dùng chung với test |
-| KMS KEK | KMS key resource riêng của production theo scope | Không phát raw KEK cho Payments process |
-| DEK | Sinh/unwrap qua KMS theo policy, dùng tạm trong ứng dụng | AEAD cho dữ liệu; hạn chế thời gian tồn tại |
-| Database envelope | Ciphertext + wrapped DEK + IV/tag + key reference | Cho phép đọc đúng version và lập dependency inventory |
-| Inventory | Key IDs, versions, owner, tenant, purpose, usage state | Rotation, incident, destruction có cơ sở |
+| TLS identity | P12 keystore provisioned via secure secret/deployment mechanism | Readable only by Payments workloads; cert matches service identity |
+| Truststore | PKCS#12 or runtime-managed trust mechanism | Trust only approved CAs/peers; protect integrity |
+| Identity P12 password | Secret manager + workload IAM | Never hardcoded; never shared with test environments |
+| KMS KEK | Dedicated production KMS key resource per scope | Never release raw KEK to Payments processes |
+| DEK | Generated/unwrapped via KMS per policy, used briefly in app | AEAD for data; limit memory lifetime |
+| Database envelope | Ciphertext + wrapped DEK + IV/tag + key reference | Enables versioned reads and dependency inventory |
+| Inventory | Key IDs, versions, owner, tenant, purpose, usage state | Basis for rotation, incident handling, and destruction |
 
-**Không copy raw KEK vào PKCS#12 identity keystore** chỉ để gom hết secrets vào một chỗ. **TLS identity private key** và **DEK/KEK bảo vệ dữ liệu at rest** có mục tiêu, quyền sử dụng và vòng đời khác nhau.
+**Never copy the raw KEK into the PKCS#12 identity keystore** just to consolidate secrets in one place. **TLS identity private keys** and **DEKs/KEKs protecting data at rest** have distinct purposes, usage permissions, and lifecycles.
 
-### 15.2. Khi certificate Payments sắp hết hạn
+### 15.2. When the Payments Certificate Nears Expiration
 
-1. Application owner và Security tạo yêu cầu thay certificate; xác định có cần sinh **private key mới** theo chính sách không.
-2. PKI/CA phát hành certificate chain mới; kiểm tra SAN và identity của Payments.
-3. Chuẩn bị trust cho phía đối tác/client nếu họ pin leaf/public key hoặc cần CA/truststore mới.
-4. Phát hành file/handle v2 và password tương ứng qua kênh có quyền và audit.
-5. Triển khai từng instance, **reload/recreate SSLContext** hoặc restart theo framework, kiểm thử handshake và mTLS.
-6. Giám sát những instance còn chứng chỉ v1 và lỗi kết nối; xử lý DR/trust cache.
-7. Retire v1 sau khi không còn phụ thuộc hợp lệ; giữ bản ghi inventory và audit.
+1. Application owner and Security request certificate replacement; determine whether policy requires generating a **new private key**.
+2. PKI/CA issues the new certificate chain; verify SANs and Payments' identity.
+3. Prepare trust on partner/client sides if they pin leaf/public keys or need new CA/truststores.
+4. Publish file/handle v2 and its password through authorized, audited channels.
+5. Roll out across instances, **reload/recreate `SSLContext`** or restart per framework, and test handshakes and mTLS.
+6. Monitor instances still using v1 certificates and connection errors; handle DR/trust caches.
+7. Retire v1 once no valid dependencies remain; keep inventory and audit records.
 
-### 15.3. Khi file P12 bị lộ trong CI artifact
+### 15.3. When the P12 File Leaks in a CI Artifact
 
-1. Dừng phân phối artifact, giới hạn truy cập, bảo toàn bản ghi ai đã đọc.
-2. Xác minh file có chứa **private key production** không, password có khả năng bị lộ không và phạm vi bản sao.
-3. Nếu có căn cứ private key compromised, **sinh key pair và certificate mới**, chặn dùng/tin v1 theo quy trình.
-4. Cập nhật Payments, đối tác mTLS, truststore/JWKS liên quan nếu có, và kiểm tra cache cũ.
-5. Đối soát KMS IAM: việc lộ TLS private key **không tự chứng minh KEK bị lộ**, nhưng attacker có thể đã dùng danh tính bị chiếm để gọi API khác; cần điều tra log.
-6. Sửa CI/CD: secrets không đưa vào artifact công khai, secret scanning, mount runtime, access scope và retention.
+1. Stop artifact distribution, restrict access, and preserve records of who read it.
+2. Verify whether the file holds a **production private key**, whether the password could be exposed, and the copy scope.
+3. If private key compromise is substantiated, **generate a new key pair and certificate**, blocking usage/trust of v1 per workflow.
+4. Update Payments, mTLS partners, and related truststores/JWKS if applicable, and check stale caches.
+5. Reconcile KMS IAM: leaking a TLS private key **does not prove KEK compromise**, yet an attacker might have used a compromised identity to invoke other APIs; inspect logs.
+6. Fix CI/CD: keep secrets out of public artifacts, enforce secret scanning, runtime mounts, access scopes, and retention.
 
-### 15.4. Những bài test cần chạy
+### 15.4. Tests to Run
 
-| Test case | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Client kết nối đúng hostname/cert | TLS handshake thành công theo trust policy |
-| Client đổi hostname sang tên không có trong cert | Endpoint identification thất bại |
-| Truststore bị thêm CA không được duyệt | Integrity/deployment review phát hiện và chặn |
-| Identity P12 được mở bằng password sai | Load/KeyManager khởi tạo thất bại, không fallback secret khác |
-| Test workload cố lấy production keystore | Bị IAM/ACL/secret manager policy từ chối |
-| Service signer bị cấm Sign sau revoke | KMS/HSM chặn thao tác; có audit |
-| Thay certificate nhưng process chưa reload | Giám sát phát hiện vẫn đang dùng cert/SSLContext cũ |
-| KMS KEK không khả dụng | Không dùng hardcoded DEK hay bỏ mã hóa; xử lý outage có kiểm soát |
-| Đổi KEK bình thường | Wrapped DEK được migrate đúng; ciphertext vẫn đọc được |
-| Khôi phục DR từ snapshot trước revocation | Không làm sống lại trust/key state đã bị thu hồi |
-| Destroy private decryption key khi còn wrapped DEK | Dependency preflight chặn hoặc yêu cầu migration |
+| Client connects with matching hostname/cert | TLS handshake succeeds per trust policy |
+| Client switches hostname to a name absent from cert | Endpoint identification fails |
+| Unapproved CA added to truststore | Integrity/deployment review catches and blocks it |
+| Identity P12 opened with wrong password | Load/`KeyManager` init fails without falling back to another secret |
+| Test workload tries fetching production keystore | Denied by IAM/ACL/secret manager policy |
+| Signer service blocked from `Sign` after revocation | KMS/HSM rejects operation; audited |
+| Certificate swapped without process reload | Monitoring detects old cert/`SSLContext` still in use |
+| KMS KEK unavailable | Never uses hardcoded DEK or skips encryption; controlled outage handling |
+| Routine KEK rotation | Wrapped DEKs migrate cleanly; ciphertexts stay readable |
+| DR restore from snapshot predating revocation | Does not resurrect revoked trust/key state |
+| Destroy private decryption key while wrapped DEKs remain | Dependency preflight blocks or mandates migration |
 
-## 16. Kiểm soát audit và inventory cho keystore
+## 16. Audit and Inventory Controls for Keystores
 
-Một keystore được vận hành tốt cần có **owner và dữ liệu truy vết**, không chỉ tên file. Mẫu metadata minh họa:
+A well-operated keystore needs an **owner and traceability data**, not merely a filename. Illustrative metadata sample:
 
 ~~~yaml
-# Registry metadata minh họa, không chứa raw key/password.
+# Illustrative registry metadata; contains NO raw keys or passwords.
 keystoreId: payments-identity-prod
 environment: production
 owner: payments-platform
@@ -819,96 +819,91 @@ controls:
   requireBackupReview: true
 ~~~
 
-**Đây chỉ là mô hình inventory**, không phải cấu hình tự động được PKCS#12 hay mọi HSM hiểu. Trường **prohibitPrivateKeyExport** là yêu cầu chính sách; nếu private key ở file P12, không được tự tuyên bố có cùng bảo đảm **non-exportable của HSM**.
+**This is solely an inventory model**, not a configuration automatically understood by PKCS#12 or every HSM. Field `prohibitPrivateKeyExport` states a policy requirement; if the private key sits in a `.p12` file, never claim the same **HSM non-exportability guarantee**.
 
-### 16.1. Nên audit những sự kiện nào?
+### 16.1. Which Events Should Be Audited?
 
-- Sinh/import/export keystore hoặc key material theo quyền.
-- Thay alias/entry/certificate chain hoặc trust anchors.
-- Đổi password, file permissions, secret manager grants hoặc KMS policy.
-- Load keystore vào workload mới, restart/reload identity sau certificate rotation.
-- API Sign/Decrypt/Unwrap từ HSM/KMS, nếu nền tảng hỗ trợ log ở mức cần thiết.
-- Thất bại xác minh chứng chỉ, revocation check, mTLS handshake hoặc key version mismatch.
-- Đặt keystore/key thành retired, revoked, disabled hoặc pending destruction.
-- Restore DR, thay đổi principal/tenant/environment và hoạt động khẩn cấp.
+- Authorized generation/import/export of keystores or key material.
+- Changes to aliases, entries, certificate chains, or trust anchors.
+- Changes to passwords, file permissions, secret manager grants, or KMS policies.
+- Loading keystores into new workloads, and identity restarts/reloads after certificate rotation.
+- HSM/KMS `Sign`/`Decrypt`/`Unwrap` API calls, where supported at appropriate granularity.
+- Failures in certificate verification, revocation checks, mTLS handshakes, or key version mismatches.
+- Setting keystores/keys to retired, revoked, disabled, or pending destruction.
+- DR restores, principal/tenant/environment changes, and emergency operations.
 
-**Không audit bằng cách ghi raw private key, AES DEK hoặc keystore password.** Ghi key ID/version, resource, actor, action, result, thời điểm và correlation/incident ID là cơ sở chính.
+**Never audit by logging raw private keys, AES DEKs, or keystore passwords.** Logging key IDs/versions, resources, actors, actions, outcomes, timestamps, and correlation/incident IDs forms the baseline.
 
-### 16.2. Khác biệt giữa audit tại file và audit tại KMS
+### 16.2. Difference Between File Auditing and KMS Auditing
 
-Với **file P12**, provider Java không mặc nhiên gửi mọi lần **PrivateKeyEntry.getPrivateKey()** hoặc sử dụng key bytes đến một dịch vụ audit tập trung. Ứng dụng phải bổ sung **application/deployment/filesystem audit** phù hợp, nhưng không thể chứng minh một file đã bị copy hay đọc ở ngoài vùng kiểm soát chỉ bằng application log.
+With a **P12 file**, Java providers do not automatically forward every `PrivateKeyEntry.getPrivateKey()` call or key-byte usage to a central audit service. Applications must add appropriate **application/deployment/filesystem audits**, though application logs alone cannot prove a file was never copied or read outside controlled boundaries.
 
-Với **HSM/KMS**, nhà cung cấp có thể log những API **Sign/Decrypt/Unwrap** và admin events theo khả năng; cần cấu hình, bảo vệ log và đối chiếu với **quyền nghiệp vụ**. Một lệnh Sign hợp lệ về mặt HSM vẫn có thể ký nội dung bị kẻ tấn công yêu cầu.
+With an **HSM/KMS**, providers can log **`Sign`/`Decrypt`/`Unwrap`** APIs and admin events per capability; configure, protect, and correlate those logs with **business authorization**. An HSM-valid `Sign` call can still sign attacker-supplied content.
 
-## 17. Những hiểu nhầm và lỗi triển khai thường gặp
+## 17. Common Misconceptions and Implementation Mistakes
 
-| Sai lầm | Hậu quả | Biện pháp đúng |
+| Mistake | Consequence | Correct Control |
 | --- | --- | --- |
-| “Đã dùng keystore nên private key chắc chắn an toàn.” | File, password hoặc process memory vẫn có thể bị xâm phạm | Xác định format, provider, ACL, storage boundary và threat model |
-| “PKCS#12 nghĩa là HSM non-exportable.” | File P12 có thể bị copy và mở khi có password | Dùng HSM/KMS để sinh và giữ key khi policy yêu cầu non-exportable |
-| Ghi store password trong mã nguồn hoặc CLI args | Password rơi vào Git, process list, shell history hoặc log | Cấp qua secret manager/console/workload identity, hạn chế scope |
-| Lưu file P12 trong container image | Secret bị sao chép qua registry, image layers, CI cache | Runtime secret provisioning/mount và quyền chặt |
-| Dùng cùng password cho dev/test/prod | Lộ môi trường thấp có thể tăng nguy cơ ở prod | Tách secrets, identities, keystores và key material |
-| Chỉ đổi password sau khi private key đã lộ | Key bytes đã bị sao chép vẫn dùng được | Sinh/thay khóa, thu hồi trust, đánh giá dữ liệu |
-| Lấy alias đầu tiên trong kho làm identity | Dùng nhầm certificate hoặc private key | Chọn theo key reference/identity đã được cấu hình và review |
-| Tự tin certificate đúng vì được import vào truststore | Trust anchor bị thêm sai hoặc hostname mismatch | Kiểm tra nguồn trust, chain, identity và KU/EKU |
-| Dùng TrustManager accept-all để sửa lỗi TLS | Mất xác thực đối tác, dễ MITM | Sửa cấu hình CA/SAN/chain/revocation đúng |
-| Thay file keystore mà không reload TLS | JVM tiếp tục dùng SSLContext hoặc identity cũ | Reload/recreate context, rolling deploy và handshake tests |
-| Chỉ gia hạn certificate mà nghĩ đã thay private key | Private key cũ tồn tại và còn rủi ro | Kiểm tra key pair/version theo rotation policy |
-| Coi JKS/JCEKS legacy là bảo mật tương đương P12 mới | Thuật toán bảo vệ và interoperability có thể không đáp ứng | Đánh giá provider, migration PKCS12/HSM và test |
-| Ép HSM xuất key để import vào file P12 | Phá bảo đảm non-exportable và mở rộng phạm vi | Dùng provider/handle/SDK đã được duyệt |
-| Xem public key trong P12 là đúng chủ thể nhận | Public key parse được nhưng có thể bị thay | Chứng chỉ/PKI hoặc trusted public-key registry |
-| Dùng PKCS#12 làm database giữ tất cả DEK | Khó multi-tenant isolation, rotation và crypto-erasure | DEK dạng wrapped gắn với ciphertext, KEK ở KMS/HSM |
-| Dùng một private key cho nhiều purpose tùy tiện | Khó IAM, Key Usage, audit và xử lý sự cố | Tách signing/encryption/derivation keys theo policy |
-| Cho phép mọi workload có quyền đọc truststore sửa file | Có thể chèn CA giả | Mount read-only, protected deployment và integrity checks |
-| Coi copy file keystore backup không có rủi ro | Tạo thêm bản sao private keys có thể truy xuất | Bảo vệ backup, inventory, access/retention |
-| Xóa P12 ngay sau rotation | Có thể mất khả năng đọc dữ liệu hoặc verify lịch sử | Kiểm kê dependency, retention và recovery trước destruction |
-| Restore snapshot cũ không kiểm tra key state | Hồi sinh revoked key/trust/grants | Revocation epoch, tombstone và reconciliation |
-| Có mTLS nên bỏ authorization | Service đúng danh tính nhưng user vẫn vượt quyền | Kiểm tra user, tenant, resource và operation |
-| Log private key/password để debug load failure | Tự gây sự cố lộ khóa | Log mã lỗi, alias, key ID, provider và correlation ID |
-| API KMS gọi thành công là ứng dụng được phép đọc dữ liệu | KMS IAM khác application authorization | Kiểm tra nghiệp vụ trước hoặc cùng quy trình bảo vệ dữ liệu |
+| "We used a keystore, so the private key is definitely safe." | Files, passwords, or process memory can still be compromised | Verify format, provider, ACLs, storage boundary, and threat model |
+| "PKCS#12 means HSM non-exportable." | P12 files can be copied and opened given the password | Use HSM/KMS to generate and hold keys when policy requires non-exportability |
+| Hardcoding store password in source or CLI args | Passwords leak into Git, process lists, shell history, or logs | Deliver via secret manager/console/workload identity; limit scope |
+| Storing P12 files inside container images | Secrets get copied across registries, image layers, CI caches | Runtime secret provisioning/mounts and strict permissions |
+| Reusing passwords across dev/test/prod | Lower-environment exposure escalates risk to prod | Separate secrets, identities, keystores, and key material |
+| Only changing the password after a private key leaks | Previously copied key bytes remain usable | Generate/replace keys, revoke trust, assess data |
+| Picking the first alias in the store as identity | Uses the wrong certificate or private key | Select by configured and reviewed key reference/identity |
+| Assuming a cert is valid because it is in a truststore | Wrong trust anchor added or hostname mismatch | Verify trust source, chain, identity, and KU/EKU |
+| Using an accept-all `TrustManager` to fix TLS errors | Disables peer authentication, enabling MITM | Fix CA/SAN/chain/revocation configuration properly |
+| Replacing keystore file without reloading TLS | JVM keeps using old `SSLContext` or identity | Reload/recreate context, rolling deploy, handshake tests |
+| Renewing only the certificate and assuming the key rotated | Old private key persists with ongoing risk | Verify key pair/version per rotation policy |
+| Treating legacy JKS/JCEKS as equal to modern P12 | Protection algorithms and interoperability may fall short | Evaluate provider, migrate to PKCS12/HSM, and test |
+| Forcing HSM export to import into a P12 file | Breaks non-exportability and widens exposure | Use approved providers/handles/SDKs |
+| Treating a public key in P12 as proven identity | Public key parses cleanly yet could be substituted | Use certificates/PKI or trusted public-key registries |
+| Using PKCS#12 as a database for all DEKs | Hinders multi-tenant isolation, rotation, and crypto-erasure | Store wrapped DEKs with ciphertext; keep KEKs in KMS/HSM |
+| Sharing one private key arbitrarily across purposes | Complicates IAM, Key Usage, auditing, and incident response | Separate signing/encryption/derivation keys per policy |
+| Letting workloads with truststore read access also write it | Attackers can inject rogue CAs | Mount read-only, protect deployment, verify integrity |
+| Treating keystore backup file copies as risk-free | Creates extra extractable copies of private keys | Protect backups, inventory, access, and retention |
+| Deleting P12 immediately after rotation | Can lose ability to decrypt data or verify historical records | Inventory dependencies, retention, and recovery before destruction |
+| Restoring old snapshots without checking key states | Resurrects revoked keys/trust/grants | Maintain revocation epochs, tombstones, and reconciliation |
+| Skipping authorization because mTLS is enabled | Service is authenticated, yet users can still exceed privileges | Check user, tenant, resource, and operation |
+| Logging private keys/passwords to debug load failures | Causes self-inflicted key compromise | Log error codes, aliases, key IDs, providers, and correlation IDs |
+| Assuming KMS API success authorizes the app to read data | KMS IAM differs from application authorization | Enforce business checks before or alongside data protection |
 
-## 18. Checklist review keystore cho ứng dụng Java
+## 18. Java Application Keystore Review Checklist
 
-Khi đánh giá một ứng dụng chuẩn bị lên production hoặc thực hiện security review, hãy trả lời:
+When preparing an application for production or conducting a security review, answer:
 
-1. **Mục đích:** Keystore giữ private signing key, decryption key, symmetric key hay trust certificates? Có đang trộn mục đích không?
-2. **Định dạng:** Dùng PKCS#12, JKS legacy, PKCS#11/HSM hoặc KMS SDK? Provider và runtime có hỗ trợ đúng loại entry/thuật toán?
-3. **Ranh giới:** Vật liệu private key sinh ở đâu, có từng nằm ngoài HSM không, có khả năng export hay không?
-4. **Tham số mật mã:** Thuật toán, key size/curve, signature padding, Key Usage/EKU và certificate chain đáp ứng chính sách?
-5. **Mật khẩu:** Store/key passwords có được quản lý riêng từ source và deployment artifact, với scope/quyền/rotation phù hợp?
-6. **File access:** OS ACL, service account, backup permissions, container mounts và quyền ghi truststore/identity file đã được kiểm soát?
-7. **Khóa nội bộ:** PrivateKeyEntry/SecretKeyEntry/TrustedCertificateEntry có đúng alias và được provider hỗ trợ? Có tránh fallback format không được duyệt?
-8. **Identity:** Public certificate/SPKI có liên kết tới đúng hostname/issuer/workload, và trust source có được bảo vệ?
-9. **Truststore:** Có phân biệt CA root, intermediate và leaf; không bật trust-all hoặc bỏ hostname verification?
-10. **mTLS:** Client/server có đúng key identity, trust anchors và chính sách yêu cầu xác thực hai chiều?
-11. **Authorization:** Ai có quyền mở kho, Sign/Decrypt/Unwrap và ai có quyền yêu cầu nghiệp vụ? Có tách quyền này?
-12. **Môi trường:** Dev/test/staging/prod/DR có material, password, role và trust domain riêng theo thiết kế?
-13. **Inventory:** Có key ID/version, owner, environment, purpose, certificate serial/fingerprint, trạng thái và các tài sản phụ thuộc?
-14. **Rotation:** Có quy trình cấp key/cert mới, cập nhật verifier, reload SSLContext, connection drain và kiểm tra client cache?
-15. **Emergency revoke:** Khi private key lộ, có chặn API, thu hồi cert/trust, thay key, điều tra log và thử negative tests?
-16. **DEK/KEK:** Có phân biệt identity keystore với KMS envelope encryption, không lưu tràn lan raw DEK/KEK?
-17. **Backup/DR:** Đã xác định bản sao của file/secret/key, restore strategy và khả năng không hồi sinh revoked trust?
-18. **Destruction:** Có kiểm kê ciphertext/chữ ký/retention trước xóa, phân biệt scheduled/pending với executed?
-19. **Audit:** Có ghi người gọi, key ID/version, operation, kết quả, thay đổi policy/cert mà không log secret bytes?
-20. **Failure modes:** Sai password, hết hạn certificate, trust mismatch, KMS outage và provider lỗi có fail closed và cảnh báo?
-21. **Migration:** Khi đổi từ JKS sang P12/HSM, có xác minh key entries, certificate chains, TLS handshake, data restore và rollback?
-22. **Review:** Có chu kỳ rà soát orphaned keys, grants dư, certificate sắp hết hạn và key/cert được sử dụng ngoài environment?
+1. **Purpose:** does the keystore hold private signing keys, decryption keys, symmetric keys, or trust certificates? Are purposes mixed?
+2. **Format:** are you using PKCS#12, legacy JKS, PKCS#11/HSM, or a KMS SDK? Do provider and runtime support the entry types and algorithms?
+3. **Boundary:** where was private key material generated, has it ever left the HSM, and is it exportable?
+4. **Cryptographic parameters:** do algorithms, key sizes/curves, signature padding, Key Usage/EKU, and certificate chains meet policy?
+5. **Passwords:** are store/key passwords managed separately from source and deployment artifacts with proper scope/permissions/rotation?
+6. **File access:** are OS ACLs, service accounts, backup permissions, container mounts, and write restrictions on truststores/identity files enforced?
+7. **Internal entries:** do `PrivateKeyEntry`/`SecretKeyEntry`/`TrustedCertificateEntry` match exact aliases and provider support without unapproved format fallbacks?
+8. **Identity:** are public certificates/SPKIs bound to the right hostname/issuer/workload, and is the trust source protected?
+9. **Truststore:** are root CAs, intermediates, and leaves distinguished, with no trust-all or disabled hostname verification?
+10. **mTLS:** do client/server enforce proper key identities, trust anchors, and mutual authentication policies?
+11. **Authorization:** who can open the store, call `Sign`/`Decrypt`/`Unwrap`, and submit business requests? Are those privileges separated?
+12. **Environments:** do dev/test/staging/prod/DR maintain separate material, passwords, roles, and trust domains by design?
+13. **Inventory:** are key IDs/versions, owners, environments, purposes, certificate serials/fingerprints, states, and dependent assets tracked?
+14. **Rotation:** is there a workflow for issuing new keys/certs, updating verifiers, reloading `SSLContext`, draining connections, and checking client caches?
+15. **Emergency revocation:** if a private key leaks, can you block APIs, revoke certs/trust, replace keys, inspect logs, and run negative tests?
+16. **DEK/KEK:** are identity keystores kept separate from KMS envelope encryption without sprawling raw DEKs/KEKs?
+17. **Backup/DR:** are file/secret/key copies accounted for, with restore strategies that never resurrect revoked trust?
+18. **Destruction:** are ciphertexts/signatures/retention checked prior to deletion, distinguishing scheduled/pending from executed?
+19. **Auditing:** are callers, key IDs/versions, operations, outcomes, and policy/cert changes logged without raw secret bytes?
+20. **Failure modes:** do wrong passwords, expired certificates, trust mismatches, KMS outages, and provider errors fail closed and alert?
+21. **Migration:** when moving from JKS to P12/HSM, are key entries, certificate chains, TLS handshakes, data restores, and rollbacks verified?
+22. **Reviews:** are there periodic reviews for orphaned keys, excess grants, expiring certificates, and cross-environment key/cert usage?
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- **Keystore** là phương tiện quản lý key/certificate; với Java, **KeyStore API là abstraction** có thể dùng nhiều provider/backend. Không đồng nhất file PKCS#12 với HSM/KMS.
-- **PKCS#12** thường phù hợp lưu/trao đổi identity key và certificates có bảo vệ; **JKS/JCEKS** là lựa chọn legacy cần xem xét; **PKCS#11** thường là giao diện tới token/HSM chứ không đơn thuần là định dạng file.
-- **PrivateKeyEntry, SecretKeyEntry và TrustedCertificateEntry** có cách dùng khác nhau. Không phải mọi kiểu/provider hỗ trợ mọi loại entry.
-- **Identity keystore khác truststore về mục đích**, dù đều có thể dùng java.security.KeyStore. Truststore cần bảo vệ **toàn vẹn**, còn identity keystore cần bảo vệ **bí mật private key và quyền sử dụng**.
-- **Password không thay IAM, ACL hoặc ứng dụng authorization**. Process bị chiếm có thể lạm dụng key đã load; HSM non-exportable vẫn cần hạn chế API Sign/Decrypt.
-- **Java KeyStore và JSSE** có thể tải identity/trust, nhưng ứng dụng phải cấu hình endpoint identity, TLS policy, mTLS khi cần, reload sau rotation và kiểm tra quyền nghiệp vụ.
-- **KMS/HSM và envelope encryption** thường phù hợp bảo vệ KEK/private signing key, trong khi DEK được bọc theo dữ liệu. Không gom tất cả secrets vào một file chỉ vì thuận tiện.
-- **Vòng đời đầy đủ** gồm generation, provisioning, storage, usage, rotation, revocation, destruction, backup/DR và audit. Đổi password, đổi alias, đổi certificate và thay key material là những hành động khác nhau.
+- A **keystore** is a mechanism for managing keys/certificates; in Java, the **`KeyStore` API is an abstraction** supporting multiple providers/backends. Never equate a PKCS#12 file with an HSM/KMS.
+- **PKCS#12** is generally suited for storing/exchanging identity keys and certificates with protection; **JKS/JCEKS** are legacy options needing careful evaluation; **PKCS#11** is typically an interface to tokens/HSMs rather than a simple file format.
+- **`PrivateKeyEntry`, `SecretKeyEntry`, and `TrustedCertificateEntry`** serve distinct uses. Not every type or provider supports every entry kind.
+- **Identity keystores differ from truststores in purpose**, even when both use `java.security.KeyStore`. Truststores require **integrity** protection, whereas identity keystores require **private-key confidentiality and usage control**.
+- **Passwords do not replace IAM, ACLs, or application authorization.** Compromised processes can abuse loaded keys; non-exportable HSM keys still require `Sign`/`Decrypt` API restrictions.
+- **Java `KeyStore` and JSSE** can load identities and trust, yet the application must configure endpoint identification, TLS policies, mTLS where required, post-rotation reloads, and business authorization.
+- **KMS/HSM and envelope encryption** are generally appropriate for protecting KEKs and private signing keys while DEKs are wrapped alongside data. Do not dump all secrets into one file purely for convenience.
+- **The full lifecycle** covers generation, provisioning, storage, usage, rotation, revocation, destruction, backup/DR, and auditing. Changing a password, changing an alias, renewing a certificate, and replacing key material are distinct actions.
 
-Trước khi kết luận **“khóa đã được lưu an toàn trong keystore”**, hãy hỏi: **“Vật liệu khóa thực sự nằm ở đâu và ai có thể đọc hoặc sử dụng nó?”, “Public key/chứng chỉ và trust anchors có được xác thực đúng nguồn không?”, “Nếu file, mật khẩu hoặc quyền HSM bị xâm phạm, chúng ta có thể ngừng tin, thay khóa và phục hồi dữ liệu hợp lệ ra sao?”** Trả lời được bằng kiến trúc, chính sách và bằng chứng kiểm thử mới cho thấy keystore là một phần đáng tin cậy của hệ thống quản lý khóa.
-
-
-
-
-
+Before concluding **"the key is securely stored in a keystore,"** ask: **"Where does the key material actually reside and who can read or use it?", "Are public keys/certificates and trust anchors verified from the right source?", and "If the file, password, or HSM permissions are compromised, how do we stop trusting it, replace the key, and recover valid data?"** Only when answered with architecture, policy, and test evidence does a keystore become a trustworthy part of key management.

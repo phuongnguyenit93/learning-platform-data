@@ -1,69 +1,69 @@
-# Availability của IAM
+# IAM Availability
 
-## 1. Tại sao độ sẵn sàng của IAM là vấn đề đặc biệt?
+## 1. Why Is IAM Availability a Special Problem?
 
-**Identity and Access Management (IAM)** quản lý danh tính và quyền truy cập trong suốt vòng đời **Joiner – Mover – Leaver**: một người hoặc workload gia nhập hệ thống, thay đổi vai trò, rồi rời khỏi hệ thống. IAM thường kết nối hệ thống nhân sự (HR), kho danh tính, **Identity Provider (IdP)**, **Single Sign-On (SSO)**, giao thức **SCIM** và các ứng dụng thực thi quyền theo **RBAC/ABAC**.
+**Identity and Access Management (IAM)** manages identities and access rights throughout the **Joiner – Mover – Leaver** lifecycle: a person or workload joins the system, changes roles, and then leaves the system. IAM typically connects human resources (HR) systems, identity directories, **Identity Providers (IdPs)**, **Single Sign-On (SSO)**, the **SCIM** protocol, and applications that enforce permissions via **RBAC/ABAC**.
 
-Nếu IAM không sẵn sàng, tác động không dừng ở màn hình đăng nhập:
+If IAM is unavailable, the impact does not stop at the login screen:
 
-- Nhân viên mới có thể không nhận được tài khoản hay quyền cần thiết để bắt đầu làm việc (**Joiner**).
-- Người chuyển bộ phận có thể không được cấp quyền mới hoặc còn giữ quyền cũ quá lâu (**Mover**).
-- Tài khoản của người nghỉ việc có thể chưa bị vô hiệu hóa ở các hệ thống đích (**Leaver**).
-- Người dùng hiện hữu có thể tiếp tục làm việc hoặc bị gián đoạn tùy cách ứng dụng quản lý phiên, xác thực access token và lấy chính sách.
-- Ứng dụng và tài khoản dịch vụ có thể không lấy được token mới, dẫn đến lỗi hàng loạt giữa các dịch vụ.
-- Người vận hành có thể mất đường truy cập để xử lý chính sự cố IAM.
+- New employees may fail to receive the accounts or permissions needed to start working (**Joiner**).
+- Employees transferring departments may not receive new permissions or may retain old permissions for too long (**Mover**).
+- Departing employees' accounts may remain enabled in target systems (**Leaver**).
+- Existing users may continue working or experience disruptions depending on how applications manage sessions, validate access tokens, and retrieve policies.
+- Applications and service accounts may fail to obtain new tokens, leading to cascading failures across services.
+- Operators may lose the access path needed to remediate the IAM incident itself.
 
-**Availability của IAM** là khả năng những chức năng danh tính và kiểm soát truy cập thiết yếu đáp ứng đúng yêu cầu trong thời gian cam kết, kể cả khi thành phần phụ thuộc bị lỗi. Chữ *đúng* rất quan trọng: một hệ thống cho phép tất cả truy cập khi IdP gặp sự cố có thể trông như vẫn hoạt động, nhưng đã đánh mất bảo mật.
+**IAM availability** is the ability of essential identity and access control functions to respond correctly as required within committed timeframes, even when dependencies fail. The word *correctly* is critical: a system that allows all access when the IdP fails may appear to keep running, but it has lost security.
 
-Mục tiêu là **duy trì tính sẵn sàng trong giới hạn chính sách an toàn**. Không nên đánh đổi việc xác minh danh tính hoặc thu hồi quyền bằng một cơ chế bỏ qua kiểm tra không kiểm soát.
+The goal is **maintaining availability within safe policy boundaries**. Identity verification or access revocation should never be traded off for an uncontrolled check-bypass mechanism.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Phân biệt availability của đăng nhập, xác thực API, quản lý phiên, cấp quyền và thu hồi quyền.
-2. Chỉ ra điểm lỗi đơn trong chuỗi HR → IAM → IdP/SSO → SCIM → ứng dụng.
-3. Thiết kế dự phòng, giám sát, khôi phục và vận hành IAM theo SLO, RTO, RPO.
-4. Giải thích khi nào dùng cache, xác thực token cục bộ, hàng đợi và *break-glass* mà vẫn giới hạn rủi ro.
-5. Xây dựng kịch bản kiểm thử sự cố và đánh giá quyền truy cập tồn dư sau khôi phục.
+1. Distinguish availability across login, API validation, session management, provisioning, and revocation.
+2. Identify single points of failure in the chain HR → IAM → IdP/SSO → SCIM → applications.
+3. Design redundancy, monitoring, recovery, and IAM operations aligned with SLO, RTO, and RPO.
+4. Explain when to use caching, local token validation, queues, and *break-glass* while limiting risk.
+5. Build incident test scenarios and evaluate residual access after recovery.
 
-## 2. Phân tách các mặt phẳng và chức năng IAM
+## 2. Separating IAM Planes and Functions
 
-Không nên gộp mọi hoạt động IAM thành một chỉ số “IdP đang sống”. Các luồng có điều kiện sẵn sàng khác nhau:
+All IAM operations should not be lumped into a single "IdP is alive" metric. Different flows have different availability conditions:
 
-| Chức năng | Ví dụ thao tác | Phụ thuộc phổ biến | Khi gián đoạn |
+| Function | Example Operations | Common Dependencies | When Disrupted |
 |---|---|---|---|
-| **Đăng nhập tương tác** | SSO qua OIDC/SAML, MFA, passwordless | DNS, IdP, directory, MFA, HSM/KMS, trình duyệt | Người dùng mới không tạo được phiên |
-| **Làm mới phiên/token** | OAuth 2.0 refresh token, session renewal | Authorization Server, kho phiên/token | Phiên hiện có có thể hết hạn và không gia hạn được |
-| **Xác thực request API** | Kiểm tra chữ ký JWT, issuer, audience, expiry | API gateway/resource server, JWKS được cache hoặc introspection | JWT đã biết khóa có thể còn xác minh được; token cần introspection có thể lỗi |
-| **Quyết định cấp quyền** | RBAC role, ABAC attribute/policy | Policy Engine, dữ liệu vai trò/thuộc tính | Quyết định mới có thể không thực hiện được hoặc dựa trên dữ liệu cũ |
-| **Provisioning** | SCIM tạo/sửa/khóa người dùng, cấp nhóm | HR, event bus, SCIM client/server | Thay đổi danh tính bị trì hoãn |
-| **Vô hiệu hóa/thu hồi** | Disable account, xóa nhóm, revoke token/session | IdP, directory, ứng dụng đích, cơ chế revocation | Có nguy cơ **quyền truy cập tồn dư** |
-| **Danh tính máy** | Workload identity, service account, lấy credential | Token issuer, KMS/HSM, nền tảng workload | Dịch vụ không thể thiết lập phiên hoặc xoay vòng credential |
-| **Kiểm toán và ứng cứu** | Ghi audit log, truy cập quản trị khẩn cấp | Log pipeline, SIEM, PAM, kênh vận hành | Khó phát hiện hoặc xử lý hành vi bất thường |
+| **Interactive login** | SSO via OIDC/SAML, MFA, passwordless | DNS, IdP, directory, MFA, HSM/KMS, browser | New users cannot establish sessions |
+| **Session/token renewal** | OAuth 2.0 refresh token, session renewal | Authorization Server, session/token store | Existing sessions may expire and fail to renew |
+| **API request validation** | Verify JWT signature, issuer, audience, expiry | API gateway/resource server, cached JWKS or introspection | JWTs with known keys may still verify; tokens requiring introspection may fail |
+| **Authorization decisions** | RBAC role, ABAC attribute/policy | Policy Engine, role/attribute data | New decisions may fail or rely on stale data |
+| **Provisioning** | SCIM create/update/disable user, group assignment | HR, event bus, SCIM client/server | Identity changes are delayed |
+| **Deactivation/revocation** | Disable account, remove groups, revoke token/session | IdP, directory, target applications, revocation mechanism | Risk of **residual access** |
+| **Machine identities** | Workload identity, service account, credential retrieval | Token issuer, KMS/HSM, workload platform | Services cannot establish sessions or rotate credentials |
+| **Auditing and response** | Write audit logs, emergency administrative access | Log pipeline, SIEM, PAM, operational channels | Difficult to detect or respond to anomalous behavior |
 
-Một thiết kế có thể đạt availability cao cho **request API đã đăng nhập** nhưng availability thấp cho **đăng nhập mới**. Cần đo riêng từng luồng thay vì dùng một health check chung.
+A design can achieve high availability for **already-authenticated API requests** while having low availability for **new logins**. Each flow must be measured separately instead of relying on a single generic health check.
 
-### 2.1 Control plane và data plane
+### 2.1 Control Plane and Data Plane
 
-Có thể hình dung IAM thành hai phần:
+IAM can be conceptualized in two parts:
 
-- **Control plane**: quản lý tài khoản, xác lập vai trò và chính sách, phát hành hoặc thu hồi token, cung cấp khóa công khai, điều phối provisioning.
-- **Data plane**: gateway, ứng dụng và dịch vụ thực thi kiểm tra token, phiên và quyền truy cập trên từng request.
+- **Control plane**: managing accounts, establishing roles and policies, issuing or revoking tokens, serving public keys, orchestrating provisioning.
+- **Data plane**: gateways, applications, and services enforcing token, session, and access checks on each request.
 
-Một resource server xác minh chữ ký JWT bằng khóa công khai đã cache có thể xử lý request trong khi IdP tạm ngừng hoạt động. Tuy nhiên, điều này **không** bảo đảm đăng nhập mới, làm mới token hoặc thu hồi token tức thời vẫn hoạt động. Khi policy hoặc attribute cần truy vấn trực tuyến, data plane có thể tiếp tục phụ thuộc control plane.
+A resource server verifying JWT signatures with cached public keys can process requests while the IdP is temporarily unavailable. However, this does **not** guarantee that new logins, token refreshes, or immediate token revocations still work. When policies or attributes require online queries, the data plane may continue to depend on the control plane.
 
-### 2.2 Mô hình phụ thuộc
+### 2.2 Dependency Model
 
 ```mermaid
 flowchart LR
-    HR["HR / nguồn danh tính"] --> ORCH["Điều phối JML"]
+    HR["HR / identity source"] --> ORCH["JML Orchestration"]
     ORCH --> DIR["Directory / IAM"]
-    ORCH --> SCIM["SCIM + hàng đợi"]
-    SCIM --> APP["Ứng dụng đích"]
+    ORCH --> SCIM["SCIM + queue"]
+    SCIM --> APP["Target applications"]
     DIR --> IDP["IdP / SSO / MFA"]
-    IDP --> USER["Phiên người dùng"]
-    IDP --> JWKS["JWKS / khóa công khai"]
+    IDP --> USER["User session"]
+    IDP --> JWKS["JWKS / public keys"]
     USER --> API["API Gateway / Resource Server"]
-    JWKS -. "cache khóa" .-> API
+    JWKS -. "key cache" .-> API
     POLICY["RBAC / ABAC policy"] --> API
     API --> APP
     ORCH --> AUDIT["Audit log"]
@@ -71,112 +71,112 @@ flowchart LR
     API --> AUDIT
 ```
 
-Sơ đồ mô tả luồng logic, không quy định mọi thành phần phải là một dịch vụ riêng. Đường nét đứt cho biết việc dùng khóa công khai được cache có thể giảm phụ thuộc trực tiếp vào IdP trên từng API request.
+The diagram depicts logical flows and does not prescribe that every component must be a separate service. The dashed line indicates that using cached public keys can reduce direct dependency on the IdP per API request.
 
-## 3. Những sự cố thực tế cần phân biệt
+## 3. Real-World Incidents to Distinguish
 
-### 3.1 IdP ngừng đáp ứng
+### 3.1 Unresponsive IdP
 
-Người dùng đang mở phiên ứng dụng **có thể** tiếp tục truy cập cho đến khi session hoặc access token hết hạn, tùy kiến trúc. Người dùng chưa đăng nhập thường không thể khởi tạo luồng SSO; làm mới token cũng có thể thất bại.
+Users with open application sessions **may** continue accessing resources until the session or access token expires, depending on the architecture. Users who have not logged in usually cannot initiate SSO flows; token refreshes may also fail.
 
-Không thể kết luận “IdP down thì mọi API down” hoặc “IdP down nhưng API luôn sống”. Câu trả lời phụ thuộc vào:
+One cannot conclude either "if the IdP is down, all APIs are down" or "if the IdP is down, APIs always stay up." The answer depends on:
 
-- API xác thực JWT **cục bộ** hay gọi **introspection** cho mỗi token?
-- Khóa công khai phù hợp đã có trong cache hay request gặp `kid` chưa biết?
-- Gateway có phải truy vấn policy engine hoặc session store trực tuyến không?
-- Access token, phiên ứng dụng và cache hết hạn lúc nào?
-- Hệ thống có cần kiểm tra trạng thái tài khoản vừa bị khóa hoặc sự kiện thu hồi không?
+- Does the API validate JWTs **locally** or call **introspection** on every token?
+- Is the matching public key already cached, or does a request encounter an unknown `kid`?
+- Does the gateway have to query a policy engine or session store online?
+- When do the access token, application session, and cache expire?
+- Does the system need to check for recently locked accounts or revocation events?
 
-### 3.2 Một vùng hạ tầng hoặc database lỗi
+### 3.2 Infrastructure Zone or Database Failure
 
-Nhiều replica của IdP trong cùng một availability zone, cùng một database, cùng một Redis hoặc cùng một KMS **vẫn có thể là một điểm lỗi chung**. Phải vẽ đầy đủ dependency chain, bao gồm DNS, certificate, time synchronization, mail/SMS/push MFA và thành phần chống bot.
+Multiple IdP replicas in the same availability zone, sharing the same database, the same Redis, or the same KMS **can still constitute a shared single point of failure**. The full dependency chain must be mapped, including DNS, certificates, time synchronization, mail/SMS/push MFA, and anti-bot components.
 
-### 3.3 Đồng bộ vai trò và SCIM bị chậm
+### 3.3 Delayed Role Synchronization and SCIM
 
-SCIM hoặc event bus gặp lỗi có thể làm ứng dụng đích giữ nhóm/quyền cũ, dù IdP đã cập nhật. Với **Leaver**, đây là lỗi bảo mật có thời hạn ảnh hưởng; với **Joiner**, chủ yếu là lỗi khả dụng; với **Mover**, có thể xảy ra cả hai.
+Failures in SCIM or the event bus can leave target applications holding stale groups/permissions even after the IdP has been updated. For **Leavers**, this is a security failure with a bounded impact window; for **Joiners**, it is primarily an availability failure; for **Movers**, both can occur.
 
-### 3.4 Kênh kiểm toán hoặc vận hành mất kết nối
+### 3.4 Disconnected Audit or Operational Channels
 
-Ứng dụng vẫn phục vụ request nhưng không ghi nhận được sự kiện có thể khiến cuộc điều tra sau đó không đầy đủ. Với thao tác nhạy cảm, cần xác định trước chính sách khi audit sink lỗi: chặn thao tác, ghi vào bộ đệm bền vững có giới hạn, hay chuyển sang kênh ghi thay thế. Không nên lặng lẽ bỏ audit.
+Applications continuing to serve requests without recording events can leave subsequent investigations incomplete. For sensitive operations, the policy when the audit sink fails must be predetermined: block the operation, write to a bounded durable buffer, or fail over to an alternate logging channel. Audits must never be silently dropped.
 
-## 4. Đo availability đúng với hành vi người dùng
+## 4. Measuring Availability Aligned with User Behavior
 
-### 4.1 Định nghĩa SLI và SLO theo luồng
+### 4.1 Defining Per-Flow SLIs and SLOs
 
-**SLI (Service Level Indicator)** là số đo quan sát được. **SLO (Service Level Objective)** là mục tiêu cho số đo đó trong một khoảng thời gian.
+An **SLI (Service Level Indicator)** is an observable measurement. An **SLO (Service Level Objective)** is the target for that measurement over a time window.
 
-Ví dụ cho 30 ngày:
+Examples for 30 days:
 
-| Luồng | SLI gợi ý | SLO minh họa |
+| Flow | Suggested SLI | Illustrative SLO |
 |---|---|---|
-| Đăng nhập SSO | Tỷ lệ giao dịch đăng nhập hợp lệ hoàn tất trong ngưỡng thời gian đặt ra | ≥ 99,95% |
-| Xác thực API | Tỷ lệ request có token hợp lệ được xử lý trong ngưỡng độ trễ | ≥ 99,99% |
-| Provisioning Joiner | Tỷ lệ sự kiện hợp lệ được đồng bộ đến hệ thống đích trong 5 phút | ≥ 99,9% |
-| Thu hồi quyền Leaver | Tỷ lệ yêu cầu hợp lệ được thực thi tại các điểm kiểm soát trong hạn bảo mật quy định | Mục tiêu riêng, nghiêm ngặt |
-| Audit | Tỷ lệ sự kiện bảo mật quan trọng được lưu bền vững, kiểm tra được | Mục tiêu riêng |
+| SSO login | Percentage of valid login transactions completed within the defined latency threshold | ≥ 99.95% |
+| API validation | Percentage of requests with valid tokens processed within the latency threshold | ≥ 99.99% |
+| Joiner provisioning | Percentage of valid events synchronized to target systems within 5 minutes | ≥ 99.9% |
+| Leaver revocation | Percentage of valid requests enforced at control points within the mandated security deadline | Dedicated, strict target |
+| Audit | Percentage of critical security events durably stored and auditable | Dedicated target |
 
-Các số trên chỉ là **ví dụ để thiết kế**, không phải chuẩn bắt buộc. SLO phải dựa trên mức độ quan trọng, trải nghiệm người dùng, năng lực hệ thống và nghĩa vụ pháp lý của tổ chức.
+These numbers are **design examples only**, not mandatory standards. SLOs must be based on criticality, user experience, system capability, and the organization's legal obligations.
 
-Khi tính SLI đăng nhập, hãy phân loại rõ:
+When computing the login SLI, classify clearly:
 
-- Sai mật khẩu, người dùng bị khóa hợp lệ hoặc từ chối MFA đúng chính sách: **không phải lỗi availability của dịch vụ**.
-- IdP trả 5xx, timeout, vòng redirect không kết thúc, MFA provider mất kết nối: thường là **lỗi availability**.
-- Đăng nhập bị chặn vì chính sách bảo mật có hiệu lực: cần báo cáo riêng là quyết định an ninh, không gộp vô điều kiện vào lỗi hệ thống.
+- Wrong password, legitimately locked user, or policy-compliant MFA denial: **not a service availability failure**.
+- IdP returning 5xx, timeouts, infinite redirect loops, MFA provider unreachable: typically **availability failures**.
+- Login blocked due to an active security policy: must be reported separately as a security decision, not unconditionally lumped into system errors.
 
-Một phép đo cơ bản:
+A basic calculation:
 
 \[
-\text{Availability SLI} = \frac{\text{số giao dịch hợp lệ thành công}}{\text{tổng giao dịch hợp lệ được đo}} \times 100\%
+\text{Availability SLI} = \frac{\text{successful valid transactions}}{\text{total measured valid transactions}} \times 100\%
 \]
 
-Ví dụ, SLO **99,95% trong tháng 30 ngày** tương đương một *error budget* khoảng **21,6 phút**, nếu đo theo thời gian và giả sử phân bổ đồng đều. Với SLI dựa trên số request, error budget được tính theo số giao dịch; không thể tự động đổi sang phút khi lưu lượng biến động mạnh.
+For example, a **99.95% SLO over a 30-day month** corresponds to an *error budget* of roughly **21.6 minutes**, if measured by time and assuming uniform distribution. For request-based SLIs, the error budget is calculated in number of transactions; it cannot automatically be converted into minutes when traffic fluctuates heavily.
 
-### 4.2 Đo cả độ trễ và tính đúng đắn
+### 4.2 Measuring Both Latency and Correctness
 
-Các số đo nên có: tỷ lệ thành công của login/token issuance/refresh, p95–p99 latency, token validation failure theo nguyên nhân, tỷ lệ lỗi JWKS fetch, SCIM queue lag, số event retry/dead-letter, thời gian disable account đến khi ứng dụng đích hết quyền, số phiên vẫn còn hợp lệ sau leaver, độ trễ audit pipeline và tỷ lệ break-glass activation.
+Metrics to include: success rates for login/token issuance/refresh, p95–p99 latency, token validation failures by reason, JWKS fetch error rate, SCIM queue lag, retry/dead-letter event counts, time from account disablement until target applications revoke access, number of sessions remaining valid after a leaver event, audit pipeline latency, and break-glass activation rate.
 
-Sự cố IAM có thể không gây lỗi HTTP 5xx ngay lập tức. Ví dụ, hàng đợi SCIM tăng từ 20 lên 20.000 sự kiện, trong khi ứng dụng hiện hữu vẫn trả HTTP 200. Vì vậy cần cảnh báo theo **backlog và độ tuổi sự kiện**, đặc biệt với thao tác thu hồi.
+IAM incidents may not immediately cause HTTP 5xx errors. For instance, the SCIM queue can grow from 20 to 20,000 events while existing applications still return HTTP 200. Therefore, alerting on **backlog and event age** is essential, especially for revocation operations.
 
-### 4.3 RTO, RPO và giới hạn nhất quán
+### 4.3 RTO, RPO, and Consistency Limits
 
-- **RTO (Recovery Time Objective)**: thời gian tối đa mục tiêu để khôi phục một chức năng sau sự cố.
-- **RPO (Recovery Point Objective)**: mức mất dữ liệu tối đa có thể chấp nhận, tính theo thời gian dữ liệu.
-- **MTTD / MTTR**: thời gian phát hiện và thời gian khôi phục trung bình, dùng để đánh giá năng lực vận hành.
+- **RTO (Recovery Time Objective)**: maximum target time to restore a function after an incident.
+- **RPO (Recovery Point Objective)**: maximum acceptable data loss, measured in data time.
+- **MTTD / MTTR**: mean time to detect and mean time to recover, used to evaluate operational capability.
 
-Không thể chỉ tuyên bố “RPO = 0” nhờ có hai region. Phải xác minh cách nhân bản dữ liệu tài khoản, khóa, phiên, policy và nhật ký; độ trễ replication, xung đột ghi và failover có thể làm mất hoặc làm lùi trạng thái thu hồi quyền.
+One cannot simply claim "RPO = 0" by having two regions. One must verify how account data, keys, sessions, policies, and logs are replicated; replication lag, write conflicts, and failover can lose or revert revocation states.
 
-## 5. Các nguyên tắc thiết kế tăng độ sẵn sàng
+## 5. Design Principles for Higher Availability
 
-### 5.1 Loại bỏ điểm lỗi đơn theo chuỗi phụ thuộc
+### 5.1 Eliminating Single Points of Failure Across the Dependency Chain
 
-Thiết kế thường bao gồm:
+Typical design elements include:
 
-1. IdP chạy nhiều instance trên nhiều failure domain; load balancer loại bỏ instance không khỏe.
-2. Database/directory có replication, backup và quy trình failover đã kiểm thử.
-3. DNS, certificate, key service, MFA và network path có phương án dự phòng phù hợp.
-4. Trạng thái quan trọng như khóa ký, client registration, policy và cấu hình realm/tenant được quản lý nhất quán.
-5. Capacity headroom và rate limiting để chịu được login surge khi hệ thống phục hồi hoặc nhân viên đồng loạt phải đăng nhập lại.
+1. Running multiple IdP instances across multiple failure domains; load balancers remove unhealthy instances.
+2. Databases/directories with replication, backups, and tested failover procedures.
+3. Appropriate redundancy for DNS, certificates, key services, MFA, and network paths.
+4. Consistent management of critical state such as signing keys, client registrations, policies, and realm/tenant configurations.
+5. Capacity headroom and rate limiting to absorb login surges when the system recovers or employees must re-authenticate simultaneously.
 
-**Multi-region** có thể vận hành *active-passive* hoặc *active-active*. Active-active đòi hỏi giải quyết nghiêm túc consistency, routing, xung đột ghi, phiên và vòng đời khóa. Với một hệ thống chưa đáp ứng các điều kiện đó, active-passive có diễn tập thường xuyên có thể ít rủi ro hơn.
+**Multi-region** deployments can operate *active-passive* or *active-active*. Active-active requires rigorously solving consistency, routing, write conflicts, sessions, and key lifecycles. For systems that do not yet meet those requirements, regularly drilled active-passive may carry lower risk.
 
-Khi failover IdP, cần bảo đảm issuer/metadata, redirect URI, state/nonce của OIDC, SAML metadata, cấu hình client, chứng thư, khóa và endpoint JWKS vẫn nhất quán với hợp đồng mà ứng dụng đang tin cậy. Không tùy tiện đổi `iss` hoặc chấp nhận thêm một issuer chưa được phê duyệt chỉ để vượt qua sự cố.
+During IdP failover, ensure that issuer/metadata, redirect URIs, OIDC state/nonce, SAML metadata, client configurations, certificates, keys, and JWKS endpoints remain consistent with the contract applications trust. Never arbitrarily change `iss` or accept an unapproved additional issuer just to bypass an incident.
 
-### 5.2 Không gọi IdP trên mọi API request nếu kiến trúc cho phép
+### 5.2 Avoiding Calling the IdP on Every API Request When Architecture Allows
 
-Với **JWT access token** có chữ ký hợp lệ, resource server thường có thể xác thực cục bộ:
+With properly signed **JWT access tokens**, resource servers can often validate locally:
 
-- Kiểm tra chữ ký qua JWKS đáng tin cậy.
-- Kiểm tra `iss`, `aud`, `exp`, `nbf` cùng clock skew hữu hạn.
-- Kiểm tra scope, role hoặc policy cần thiết cho endpoint.
-- Xử lý `kid` chưa biết bằng cơ chế tải lại khóa có giới hạn, không bỏ qua kiểm tra chữ ký.
+- Verify the signature against trusted JWKS.
+- Check `iss`, `aud`, `exp`, and `nbf` with bounded clock skew.
+- Verify required scopes, roles, or policies for the endpoint.
+- Handle unknown `kid` values via a bounded key-reload mechanism without skipping signature verification.
 
-Điều này giúp request API không phụ thuộc vào một round trip đến IdP, nhưng có đánh đổi: token đã cấp có thể vẫn hợp lệ đến lúc hết hạn nếu không có cơ chế revocation đủ nhanh. Đặc biệt với Leaver, cần cân nhắc access token ngắn hạn, thu hồi phiên, denylist/revocation events hoặc cơ chế kiểm tra trạng thái tài khoản theo mức độ rủi ro.
+This removes per-request round-trip dependency on the IdP for API calls, at a trade-off: issued tokens may remain valid until expiration unless a sufficiently fast revocation mechanism exists. Especially for Leavers, consider short-lived access tokens, session revocation, denylists/revocation events, or risk-based account status checks.
 
-Nếu dùng **opaque token** và introspection, hãy thiết kế tính sẵn sàng cho endpoint introspection và chính sách cache có thời hạn hữu hạn. Không cache vô hạn kết quả “active”.
+If using **opaque tokens** and introspection, design high availability for the introspection endpoint and a caching policy with bounded lifetime. Never cache "active" results indefinitely.
 
-### 5.3 Tách phụ thuộc khởi động khỏi xác thực thời gian chạy
+### 5.3 Decoupling Startup Dependencies from Runtime Validation
 
-Ví dụ tham khảo với **Spring Security OAuth2 Resource Server**:
+Reference example with **Spring Security OAuth2 Resource Server**:
 
 ```yaml
 spring:
@@ -188,65 +188,65 @@ spring:
           jwk-set-uri: https://id.example.com/realms/engineering/protocol/openid-connect/certs
 ```
 
-Với cấu hình phù hợp trong Spring Security, cung cấp cả `issuer-uri` và `jwk-set-uri` cho phép xác định trực tiếp nơi lấy khóa và tránh việc phải khám phá metadata IdP để khởi động. `issuer-uri` vẫn là ràng buộc xác minh issuer. Ví dụ URL chỉ là minh họa, phải thay bằng IdP thực tế.
+With appropriate Spring Security configuration, providing both `issuer-uri` and `jwk-set-uri` explicitly specifies where to fetch keys and avoids needing IdP metadata discovery at startup. `issuer-uri` remains an issuer verification constraint. Example URLs are illustrative only and must be replaced with the real IdP.
 
-**Giới hạn:** Một process mới chưa có khóa trong cache vẫn cần lấy JWKS; IdP hoặc endpoint khóa mất kết nối có thể khiến nó không thể xác thực token. Key rotation, TTL và hành vi cache phụ thuộc phiên bản/thành phần triển khai. Muốn vượt qua sự cố kéo dài, cần giải pháp phân phối JWKS khả dụng và được kiểm soát, kiểm thử đúng implementation đang chạy. Không hardcode khóa hoặc tắt xác thực chữ ký.
+**Limitation:** A newly started process with an empty key cache still needs to fetch JWKS; an unreachable IdP or key endpoint can prevent it from validating tokens. Key rotation, TTL, and caching behavior depend on the library version and runtime component. To survive prolonged outages, an available, controlled JWKS distribution mechanism tested against the exact running implementation is required. Never hardcode keys or disable signature verification.
 
-### 5.4 Tính sẵn sàng không được phá vỡ ranh giới bảo mật
+### 5.4 Availability Must Not Break Security Boundaries
 
-Khi hệ thống kiểm tra quyền gặp lỗi, nên phân biệt hai khái niệm:
+When authorization checks fail, distinguish two concepts:
 
-- **Fail closed**: từ chối hành động nếu không thể xác minh điều kiện bảo mật bắt buộc; ưu tiên cho thay đổi quyền nhạy cảm và các quyết định chưa đủ dữ kiện.
-- **Degraded mode có kiểm soát**: tiếp tục một tập hợp thao tác đã xác thực, đã được phê duyệt trước, giới hạn thời gian và quyền, dựa trên dữ liệu cache còn hiệu lực.
+- **Fail closed**: deny the action if mandatory security conditions cannot be verified; preferred for sensitive permission changes and decisions lacking sufficient evidence.
+- **Controlled degraded mode**: continue a pre-approved, authenticated subset of operations, bounded in time and permissions, based on still-valid cached data.
 
-Không dùng “fail open” nghĩa là tự động cấp quyền quản trị, bỏ qua MFA, cho phép token hết hạn hoặc chấp nhận mọi scope. Hệ thống có thể hiển thị trạng thái chỉ đọc, trì hoãn thao tác nhạy cảm hoặc hướng dẫn đăng nhập lại khi IdP phục hồi.
+Do not use "fail open" to mean automatically granting admin rights, skipping MFA, allowing expired tokens, or accepting arbitrary scopes. Systems can present read-only states, defer sensitive operations, or instruct users to re-authenticate once the IdP recovers.
 
-## 6. Availability theo Joiner – Mover – Leaver
+## 6. Availability Across Joiner – Mover – Leaver
 
-### 6.1 Joiner: tạo tài khoản có thể thử lại an toàn
+### 6.1 Joiner: Safely Retryable Account Creation
 
-Luồng ví dụ: HR phát sự kiện nhận việc → IAM xác minh thuộc tính và định danh → tạo tài khoản IdP → áp dụng nhóm/role mặc định → SCIM provision đến ứng dụng.
+Example flow: HR emits hire event → IAM validates attributes and identity → creates IdP account → applies default groups/roles → SCIM provisions to applications.
 
-Để bảo đảm availability:
+To ensure availability:
 
-- Mỗi sự kiện mang định danh ổn định, có **idempotency key** để retry không tạo trùng người dùng.
-- Tách tiếp nhận event khỏi từng hệ thống đích bằng hàng đợi bền vững; lỗi một ứng dụng không làm mất toàn bộ yêu cầu.
-- Phân loại lỗi có thể retry (timeout, 429, 503) và lỗi cần xử lý thủ công (mapping sai, thiếu thuộc tính bắt buộc).
-- Theo dõi trạng thái từng đích: pending, succeeded, retrying, failed; đối soát đến khi hoàn tất.
-- Chỉ công bố “đã cấp đầy đủ quyền” khi đã xác minh trạng thái tại các hệ thống đích cần thiết.
+- Each event carries a stable identifier and an **idempotency key** so retries do not create duplicate users.
+- Decouple event ingestion from each target system using durable queues; failure of one application must not lose the entire request.
+- Separate retryable errors (timeouts, 429, 503) from errors requiring manual intervention (bad mapping, missing required attributes).
+- Track per-target status: pending, succeeded, retrying, failed; reconcile until complete.
+- Report "fully provisioned" only after verifying state at the required target systems.
 
-### 6.2 Mover: tránh tích lũy quyền khi một bước lỗi
+### 6.2 Mover: Avoiding Privilege Accumulation When One Step Fails
 
-Người chuyển từ bộ phận Tài chính sang Vận hành cần bỏ role cũ và nhận role mới. Nếu thực hiện “cấp mới thành công, thu hồi cũ thất bại”, người đó có thể giữ cả hai bộ quyền.
+An employee transferring from Finance to Operations needs old roles removed and new roles granted. If "new grant succeeds, old revocation fails," the person may retain both sets of permissions.
 
-Thiết kế nên coi thay đổi quyền là một **workflow có kiểm soát**: ghi lại trạng thái mong muốn, ưu tiên các thao tác giảm đặc quyền theo chính sách, retry và đối soát đến khi tất cả hệ thống đích hội tụ. Nếu không thể thay đổi atomically trên nhiều ứng dụng, phải có bước phát hiện và xử lý trạng thái chuyển tiếp.
+The design should treat permission changes as a **controlled workflow**: persist the desired state, prioritize privilege-reducing actions per policy, retry, and reconcile until all target systems converge. If atomic changes across multiple applications are not possible, detect and remediate transitional states.
 
-### 6.3 Leaver: tiêu chí bảo mật thường chặt hơn tiêu chí tiện dụng
+### 6.3 Leaver: Security Criteria Are Typically Stricter Than Convenience Criteria
 
-Khi người dùng rời tổ chức, mục tiêu là vô hiệu hóa khả năng đăng nhập mới, ngăn làm mới token, hủy phiên khi được hỗ trợ, thu hồi nhóm/role và quyền ở các ứng dụng liên quan, xử lý credential do người dùng quản lý và xác minh không còn access tồn dư.
+When a user leaves the organization, the goal is to disable new logins, prevent token refreshes, terminate sessions where supported, revoke groups/roles and permissions across connected applications, handle user-managed credentials, and verify no residual access remains.
 
-Một thứ tự xử lý có thể là:
+A possible processing order:
 
-1. Ghi sự kiện nghỉ việc vào kho có độ bền cao và đánh dấu cần xử lý khẩn.
-2. Disable danh tính trung tâm và chặn đường lấy session/token mới.
-3. Phát lệnh revoke session/token và thu hồi quyền xuống từng ứng dụng/SCIM target.
-4. Đối soát kết quả theo từng đích; retry, alert và escalation khi vượt ngưỡng.
-5. Kiểm tra token và session tồn dư theo cơ chế từng ứng dụng; lưu bằng chứng kiểm toán.
+1. Persist the termination event to durable storage and flag it for urgent processing.
+2. Disable the central identity and block paths for obtaining new sessions/tokens.
+3. Issue session/token revocation and permission removal commands to each application/SCIM target.
+4. Reconcile outcomes per target; retry, alert, and escalate when thresholds are exceeded.
+5. Check residual tokens and sessions according to each application's mechanisms; store audit evidence.
 
-**Disable account ở IdP không nhất thiết hủy ngay JWT đã phát hành**. Nếu API chỉ kiểm chữ ký và hạn token, JWT có thể tiếp tục được chấp nhận đến `exp`. Thiết kế phải xác định và kiểm chứng *maximum residual access window* theo rủi ro của tài nguyên.
+**Disabling an account in the IdP does not necessarily immediately invalidate already-issued JWTs.** If APIs only check signatures and token expiration, JWTs may continue to be accepted until `exp`. The design must define and verify the *maximum residual access window* according to resource risk.
 
-### 6.4 Tài khoản dịch vụ và workload identity
+### 6.4 Service Accounts and Workload Identity
 
-Service account cũng có vòng đời: tạo, thay đổi scope, xoay credential và thu hồi. Một secret hết hạn khi KMS hoặc token endpoint đang lỗi có thể khiến nhiều service ngừng giao tiếp. Dùng credential ngắn hạn hoặc workload identity với đường phát hành dự phòng và điều kiện gia hạn được kiểm thử; tránh chia sẻ tài khoản dịch vụ giữa nhiều ứng dụng. Khi tài khoản dịch vụ bị compromise, khả năng thu hồi nhanh vẫn phải ưu tiên hơn duy trì các kết nối không đáng tin cậy.
+Service accounts also have a lifecycle: creation, scope changes, credential rotation, and revocation. A secret expiring while the KMS or token endpoint is down can break inter-service communication. Use short-lived credentials or workload identity with redundant issuance paths and tested renewal conditions; avoid sharing service accounts across applications. When a service account is compromised, rapid revocation must still take priority over keeping untrusted connections alive.
 
-## 7. Mẫu kiến trúc cho IAM chịu lỗi
+## 7. Architectural Patterns for Fault-Tolerant IAM
 
-### 7.1 Tách luồng đồng bộ và bất đồng bộ
+### 7.1 Separating Synchronous and Asynchronous Flows
 
-- **Đồng bộ khi cần kết quả ngay**: login, token issuance, quyết định cho phép truy cập tài nguyên nhạy cảm.
-- **Bất đồng bộ khi chấp nhận được độ trễ có giới hạn**: SCIM provisioning, cập nhật nhóm, đối soát, gửi thông báo, xuất báo cáo.
+- **Synchronous when immediate results are required**: login, token issuance, authorization decisions for sensitive resources.
+- **Asynchronous when bounded delay is acceptable**: SCIM provisioning, group updates, reconciliation, notifications, report exports.
 
-Luồng bất đồng bộ cần **at-least-once delivery**, consumer idempotent, retry với exponential backoff và jitter, dead-letter queue, replay có kiểm soát, bảng trạng thái đích và cơ chế reconcile định kỳ. Hàng đợi bền vững tăng độ chịu lỗi, nhưng không bảo đảm mọi thay đổi được áp dụng tức thời.
+Asynchronous flows require **at-least-once delivery**, idempotent consumers, retries with exponential backoff and jitter, dead-letter queues, controlled replay, target state tables, and periodic reconciliation. Durable queues increase fault tolerance, but do not guarantee every change applies instantaneously.
 
 ```mermaid
 sequenceDiagram
@@ -271,153 +271,153 @@ sequenceDiagram
     R->>I: Confirm or repair drift
 ```
 
-Đối với Leaver, đường disable trung tâm nên ưu tiên thực hiện ngay; queue dùng để lan truyền và đối soát ở các đích. Nếu hệ thống đích vẫn chấp nhận credential đã cấp riêng, việc vô hiệu hóa tại IdP không thay thế được thao tác thu hồi tại chính hệ thống đó.
+For Leavers, the central disable path should be prioritized for immediate execution; the queue handles propagation and reconciliation at targets. If a target system still accepts separately issued credentials, disabling at the IdP does not substitute for revoking them at that target system itself.
 
-### 7.2 Bảo vệ các phụ thuộc yếu
+### 7.2 Protecting Weak Dependencies
 
-Áp dụng timeout hợp lý, circuit breaker, giới hạn số lần retry và bulkhead cho những cuộc gọi ra IdP, directory, SCIM và policy engine. Không retry vô hạn một request login đang chờ; việc nhân bản retry có thể làm IdP đang quá tải sụp nhanh hơn.
+Apply reasonable timeouts, circuit breakers, bounded retries, and bulkheads to outbound calls to IdPs, directories, SCIM endpoints, and policy engines. Never retry a pending login request indefinitely; multiplying retries can crash an overloaded IdP faster.
 
-Khi downstream trả `429 Too Many Requests`, tuân thủ `Retry-After` nếu có và dùng backoff. Với các lệnh thay đổi quyền, chỉ retry tự động nếu đảm bảo idempotency hoặc có thể kiểm tra trạng thái sau lỗi không rõ kết quả.
+When downstream returns `429 Too Many Requests`, honor `Retry-After` if present and apply backoff. For permission-modifying commands, retry automatically only when idempotency is guaranteed or state can be verified after an ambiguous failure.
 
-### 7.3 Khóa ký, certificate và clock
+### 7.3 Signing Keys, Certificates, and Clocks
 
-Khóa ký token và certificate SAML/OIDC ảnh hưởng trực tiếp đến availability. Cần:
+Token signing keys and SAML/OIDC certificates directly affect availability. You should:
 
-- Công bố khóa mới trước khi dùng để ký nếu hợp đồng và sản phẩm IdP hỗ trợ; giữ khóa cũ trong thời gian chấp nhận token cũ, rồi rút đúng kế hoạch.
-- Theo dõi thời hạn certificate, `kid` lạ, tỷ lệ lỗi signature và độ trễ phân phối JWKS.
-- Giữ đồng bộ thời gian đáng tin cậy; clock skew quá lớn làm token bị từ chối hoặc mở rộng cửa sổ chấp nhận sai.
-- Bảo vệ private key trong cơ chế quản lý khóa phù hợp, có backup/recovery được xác minh mà không làm lộ khóa.
+- Publish new keys before using them to sign if supported by the contract and IdP product; retain old keys for the acceptance window of existing tokens, then retire them on schedule.
+- Monitor certificate expiration, unknown `kid` occurrences, signature error rates, and JWKS distribution latency.
+- Maintain reliable time synchronization; excessive clock skew causes valid tokens to be rejected or widens acceptance windows improperly.
+- Protect private keys in an appropriate key management mechanism with verified backup/recovery that does not expose keys.
 
-Không phát hành token có hạn dài chỉ để giảm phụ thuộc vào IdP. Cần cân bằng thời hạn token, khả năng refresh và tốc độ thu hồi.
+Do not issue long-lived tokens merely to reduce IdP dependency. Balance token lifetime, refresh capability, and revocation speed.
 
-## 8. Break-glass và khôi phục truy cập quản trị
+## 8. Break-Glass and Administrative Access Recovery
 
-**Break-glass access** là đường truy cập khẩn cấp đã phê duyệt, dùng khi IAM/PAM/SSO chính gặp sự cố. Đây là một biện pháp khôi phục có rủi ro cao, nên có:
+**Break-glass access** is an approved emergency access path used when primary IAM/PAM/SSO fails. This is a high-risk recovery measure and should have:
 
-1. Số lượng tài khoản khẩn cấp tối thiểu và quyền được xác định rõ.
-2. Xác thực mạnh độc lập với thành phần đang cần cứu; credential lưu an toàn và kiểm tra được khả năng sử dụng.
-3. Cơ chế kích hoạt có người phê duyệt/phân vai khi tình huống cho phép, thời gian sử dụng ngắn và quy trình bàn giao.
-4. Log, cảnh báo khi sử dụng, giám sát phiên/quản trị và rà soát sau sự cố.
-5. Xoay credential, thu hồi phiên và kiểm tra thay đổi ngay sau khi đóng tình huống.
+1. A minimal number of emergency accounts with clearly defined permissions.
+2. Strong authentication independent of the component being rescued; credentials stored securely and tested for usability.
+3. An activation mechanism with approver/role separation when circumstances allow, short usage windows, and handover procedures.
+4. Logging, alerting upon use, session/admin monitoring, and post-incident review.
+5. Credential rotation, session revocation, and change verification immediately after closing the situation.
 
-Đường break-glass phải được **diễn tập**. Nếu xác thực khẩn cấp vẫn phụ thuộc cùng IdP, directory hoặc thiết bị MFA đang lỗi thì nó chưa giải quyết được bài toán availability. Không dùng một tài khoản admin chia sẻ vĩnh viễn không kiểm toán như phương án dự phòng.
+Break-glass paths must be **drilled**. If emergency authentication still depends on the same failing IdP, directory, or MFA device, it does not solve availability. Never use an unaudited, permanently shared admin account as a fallback plan.
 
-## 9. Ví dụ thiết kế: hệ thống nhân sự và API nội bộ
+## 9. Design Example: HR System and Internal APIs
 
-Giả sử một tổ chức có:
+Suppose an organization has:
 
-- Nhân viên đăng nhập qua OIDC SSO với MFA.
-- API nội bộ nhận **access token dạng JWT** và xác thực tại gateway.
-- IAM nhận sự kiện Joiner–Mover–Leaver từ HR, đẩy thay đổi đến các SaaS qua SCIM.
-- Một số API nhạy cảm yêu cầu policy/attribute mới nhất.
+- Employees logging in via OIDC SSO with MFA.
+- Internal APIs receiving **JWT access tokens** and validating them at the gateway.
+- IAM receiving Joiner–Mover–Leaver events from HR and pushing changes to SaaS apps via SCIM.
+- Certain sensitive APIs requiring up-to-date policies/attributes.
 
-### 9.1 Chia cấp độ phục vụ khi sự cố xảy ra
+### 9.1 Tiering Service Levels During Incidents
 
-| Trạng thái | Đăng nhập mới | API đã có token hợp lệ | Thay đổi quyền / Leaver | Thao tác đặc quyền |
+| State | New Login | APIs with Valid Tokens | Permission Changes / Leaver | Privileged Operations |
 |---|---|---|---|---|
-| Bình thường | Hoạt động | Hoạt động | Xử lý + đối soát | Qua policy và MFA |
-| IdP tạm gián đoạn | Có thể thất bại | Có thể tiếp tục nếu tự kiểm JWT, khóa còn hợp lệ và không phụ thuộc kiểm tra online | Nhận sự kiện bền vững; thực hiện những bước khả dụng, cảnh báo điểm chưa hoàn tất | Từ chối nếu thiếu kiểm tra bắt buộc; dùng break-glass đúng quy trình khi cần |
-| SCIM target gián đoạn | Không nhất thiết ảnh hưởng | Không nhất thiết ảnh hưởng | Queue/retry/reconcile; cảnh báo vượt deadline, nhất là Leaver | Không tự mở rộng quyền |
-| Policy engine không khả dụng | Có thể vẫn login | Chỉ cho phép theo chính sách degraded đã được phê duyệt, nếu có | Trì hoãn thao tác không thể xác minh | Fail closed |
-| Khóa JWKS cần refresh nhưng endpoint lỗi | Có thể thất bại | Token có `kid` chưa biết không được xác minh | Tiếp tục lưu yêu cầu thay đổi và escalation | Không bypass signature |
+| Normal | Operational | Operational | Processed + reconciled | Via policy and MFA |
+| Temporary IdP disruption | May fail | May continue if self-verifying JWT, valid keys, and no online check dependency | Persist events; execute available steps, alert on incomplete targets | Deny if mandatory checks are missing; use break-glass per procedure when needed |
+| SCIM target disruption | Not necessarily affected | Not necessarily affected | Queue/retry/reconcile; alert on deadline breach, especially Leaver | Do not automatically expand permissions |
+| Policy engine unavailable | Login may still work | Allow only under pre-approved degraded policy, if any | Defer unverifiable operations | Fail closed |
+| JWKS keys need refresh while endpoint fails | May fail | Tokens with unknown `kid` cannot be verified | Continue persisting change requests and escalate | Do not bypass signature |
 
-Ở đây **“có thể tiếp tục”** là khả năng kỹ thuật theo kiến trúc đã thử nghiệm, không phải cam kết mặc định của mọi IdP hoặc thư viện.
+Here **"may continue"** refers to technical capability under a tested architecture, not a default guarantee of every IdP or library.
 
-### 9.2 Đặt hợp đồng phục hồi rõ ràng
+### 9.2 Establishing Clear Recovery Contracts
 
-Ví dụ hợp đồng nội bộ:
+Example internal contract:
 
-- Login SLO: 99,95% theo 30 ngày; RTO sau mất một region: 30 phút.
-- API request với access token hợp lệ: SLO 99,99%; gateway không gọi IdP mỗi request.
-- SCIM Joiner: 95% hoàn tất trong 5 phút, số còn lại có cảnh báo và owner xử lý.
-- Leaver: mỗi hệ thống đích có deadline thu hồi riêng; các đích chưa xác minh phải hiển thị trên dashboard, có escalation bắt buộc.
-- Break-glass: diễn tập theo chu kỳ, cảnh báo đến đội an ninh ngay khi kích hoạt.
+- Login SLO: 99.95% over 30 days; RTO after single-region loss: 30 minutes.
+- API requests with valid access tokens: 99.99% SLO; gateway does not call IdP per request.
+- SCIM Joiner: 95% completed within 5 minutes, remainder alerted with assigned owner.
+- Leaver: each target system has its own revocation deadline; unverified targets appear on the dashboard with mandatory escalation.
+- Break-glass: drilled periodically, immediate alert to security team on activation.
 
-Từng mục tiêu cần kiểm tra tính khả thi bằng kiến trúc và dữ liệu đo thực tế; không lấy những con số minh họa này áp vào production một cách máy móc.
+Each target must be validated for feasibility against the architecture and actual measurements; never copy these illustrative numbers blindly into production.
 
-## 10. Quan sát, cảnh báo và runbook
+## 10. Observability, Alerting, and Runbooks
 
-### 10.1 Dashboard tối thiểu
+### 10.1 Minimum Dashboard
 
-Theo dõi đồng thời:
+Monitor simultaneously:
 
-- Tỷ lệ thành công và p95/p99 thời gian của OIDC authorization/token endpoint; tỷ lệ lỗi MFA và refresh token.
-- Tỷ lệ lỗi xác minh token, chia theo `expired`, `invalid_signature`, `unknown_kid`, `issuer_mismatch`, lỗi fetch JWKS.
-- Sức khỏe IdP, database, directory, KMS/HSM, DNS, certificate và đường kết nối liên vùng.
-- Hàng đợi provisioning: số lượng, **oldest event age**, retries, dead-letter, số Leaver quá hạn và drift giữa desired/actual state.
-- Tỷ lệ thay đổi role/attribute thành công, độ trễ policy distribution và quyền tồn dư được phát hiện.
-- Sự kiện break-glass, thao tác admin, độ trễ/độ bền audit log.
+- Success rate and p95/p99 latency of OIDC authorization/token endpoints; MFA and refresh token error rates.
+- Token validation error rates broken down by `expired`, `invalid_signature`, `unknown_kid`, `issuer_mismatch`, and JWKS fetch errors.
+- Health of IdP, database, directory, KMS/HSM, DNS, certificates, and cross-region links.
+- Provisioning queue: depth, **oldest event age**, retries, dead-letter count, overdue Leavers, and drift between desired/actual state.
+- Role/attribute change success rates, policy distribution lag, and detected residual access.
+- Break-glass events, admin actions, and audit log latency/durability.
 
-Giữ correlation ID và event ID xuyên suốt HR → IAM → SCIM → ứng dụng, nhưng không ghi access token, mật khẩu, secret, private key hoặc thông tin nhạy cảm không cần thiết vào log.
+Propagate correlation IDs and event IDs end-to-end across HR → IAM → SCIM → applications, without logging access tokens, passwords, secrets, private keys, or unnecessary sensitive information.
 
-### 10.2 Runbook mẫu cho outage của IdP
+### 10.2 Sample Runbook for an IdP Outage
 
-1. **Xác minh phạm vi**: login mới, refresh, token validation, policy evaluation và provisioning bị ảnh hưởng ở đâu? Đối chiếu synthetic checks và request thực.
-2. **Khoanh vùng lỗi**: kiểm tra DNS/TLS, IdP, directory, MFA, database, JWKS, key service, network, sự thay đổi cấu hình gần nhất.
-3. **Ổn định hệ thống**: ngăn retry storm, giảm tải có kiểm soát, dùng replica/region dự phòng sau khi xác nhận trạng thái đồng bộ.
-4. **Bảo vệ ranh giới**: không cho qua token không xác minh được; xác định deadline Leaver và quyền nhạy cảm có thể bị ảnh hưởng.
-5. **Khôi phục**: failover hoặc rollback theo runbook, xác nhận issuer, khóa, session và policy còn đúng; kiểm tra khả năng login mới và API đang hoạt động.
-6. **Đối soát sau sự cố**: replay queue, rà soát failed provisioning, event Leaver, revocation, audit gap và mọi thao tác break-glass.
-7. **Ghi nhận**: đo MTTD/MTTR, cập nhật SLO và kiểm thử lại kịch bản gây lỗi.
+1. **Verify scope**: where are new logins, refreshes, token validation, policy evaluation, and provisioning affected? Compare synthetic checks with live traffic.
+2. **Isolate the fault**: check DNS/TLS, IdP, directory, MFA, database, JWKS, key service, network, and recent configuration changes.
+3. **Stabilize the system**: prevent retry storms, shed load in a controlled manner, fail over to standby replicas/regions after confirming sync state.
+4. **Protect boundaries**: do not pass unverifiable tokens; identify affected Leaver deadlines and sensitive permissions.
+5. **Recover**: fail over or roll back per runbook, confirm issuer, keys, sessions, and policies remain accurate; verify new logins and ongoing API traffic.
+6. **Post-incident reconciliation**: replay queues, review failed provisioning, Leaver events, revocations, audit gaps, and all break-glass actions.
+7. **Record**: measure MTTD/MTTR, update SLOs, and re-test the failure scenario.
 
-Việc IdP đã trả HTTP 200 trở lại **không** có nghĩa sự cố kết thúc: các sự kiện offboarding bị kẹt, policy cũ và log bị thiếu vẫn cần xử lý.
+The IdP returning HTTP 200 again does **not** mean the incident is over: stuck offboarding events, stale policies, and missing logs still require remediation.
 
-## 11. Kiểm thử khả năng chịu lỗi trước khi có sự cố
+## 11. Testing Fault Tolerance Before Incidents Occur
 
-Nên tổ chức game day hoặc chaos test trong môi trường phù hợp, với dữ liệu và quyền thử nghiệm an toàn:
+Game days or chaos tests should be conducted in appropriate environments using safe test data and permissions:
 
-| Tình huống | Hành vi mong đợi | Bằng chứng cần thu |
+| Scenario | Expected Behavior | Evidence to Collect |
 |---|---|---|
-| Dừng một instance IdP | Load balancer chuyển lưu lượng, login tiếp tục trong SLO | Login success rate, latency, failover time |
-| Mất cả region IdP | Chuyển vùng theo RTO, metadata/keys/issuer nhất quán | Sự kiện failover, RTO thực tế, giao dịch E2E |
-| JWKS endpoint lỗi | Token có khóa cache hợp lệ được xử lý theo chính sách; token không xác minh được bị từ chối | `kid`, cache age, validation errors |
-| SCIM target trả 503/429 | Event vào retry, không mất event, không tạo user/role trùng | Event ID, retry, DLQ, reconciliation |
-| Leaver khi SCIM đang lỗi | Disable trung tâm được thực hiện nếu khả dụng; target lỗi bị đánh dấu và escalation | Thời gian tồn dư, trạng thái từng target |
-| Xoay khóa ký token | Token mới xác minh được, token cũ được xử lý theo vòng đời khóa đã thiết kế | `kid` trước/sau, JWKS, tỉ lệ signature failure |
-| Policy engine hoặc directory lỗi | Quyết định quyền theo degraded policy đã phê duyệt; đặc quyền chưa xác minh bị từ chối | Quyết định allow/deny, audit trail |
-| Mất kênh audit | Hành vi đúng theo chính sách hệ thống và không mất dấu sự kiện quan trọng không chấp nhận được | Log buffer, sink recovery, event count |
-| Đăng nhập quản trị SSO lỗi | Break-glass được kích hoạt bằng đường độc lập và được kiểm toán | Ai kích hoạt, thời gian, lệnh đã chạy, revocation sau đó |
+| Stop one IdP instance | Load balancer shifts traffic, logins remain within SLO | Login success rate, latency, failover time |
+| Loss of entire IdP region | Regional failover within RTO, consistent metadata/keys/issuer | Failover events, actual RTO, E2E transactions |
+| JWKS endpoint failure | Tokens with valid cached keys handled per policy; unverifiable tokens rejected | `kid`, cache age, validation errors |
+| SCIM target returns 503/429 | Events enter retry, zero lost events, no duplicate users/roles | Event ID, retries, DLQ, reconciliation |
+| Leaver during SCIM outage | Central disable runs if available; failed targets flagged and escalated | Residual duration, per-target status |
+| Signing key rotation | New tokens verify, old tokens handled per designed key lifecycle | `kid` before/after, JWKS, signature failure rate |
+| Policy engine or directory failure | Decisions follow approved degraded policy; unverified privileges denied | Allow/deny decisions, audit trail |
+| Audit channel loss | Behavior conforms to system policy without unacceptable loss of critical events | Log buffer, sink recovery, event counts |
+| SSO admin login failure | Break-glass activated via independent path and audited | Who activated, timestamps, commands run, post-incident revocation |
 
-Từ mỗi thử nghiệm, đo **cả availability lẫn security correctness**. Một bài test “thành công” vì mọi request đều trả 200 nhưng policy bị bỏ qua là thất bại.
+From each test, measure **both availability and security correctness**. A test that "passes" because every request returned 200 while policies were bypassed is a failure.
 
-## 12. Sai lầm phổ biến
+## 12. Common Mistakes
 
-**“Có hai IdP instance là high availability.”** Nếu cả hai dùng chung một database, một zone, một key service hoặc một DNS lỗi thì vẫn có single point of failure. Cần kiểm kê theo từng failure domain.
+**"Having two IdP instances is high availability."** If both share the same database, zone, key service, or broken DNS, a single point of failure remains. Inventory by failure domain.
 
-**“JWT offline validation giải quyết hoàn toàn IdP outage.”** Nó chỉ giảm phụ thuộc khi xác thực các token có khóa và dữ liệu phù hợp. Login mới, refresh, revocation và policy động vẫn có thể ảnh hưởng.
+**"Offline JWT validation completely solves IdP outages."** It only reduces dependency when validating tokens with matching keys and data. New logins, refreshes, revocations, and dynamic policies can still be affected.
 
-**“Cache quyền càng lâu càng tốt.”** Cache dài tăng availability ngắn hạn nhưng kéo dài khả năng dùng quyền cũ, đặc biệt khi Mover hoặc Leaver. Cần TTL rõ ràng, invalidation/revocation và phân loại tài nguyên.
+**"Longer permission caching is always better."** Long caches boost short-term availability but extend the window for using stale permissions, especially during Movers or Leavers. Clear TTLs, invalidation/revocation, and resource classification are required.
 
-**“SCIM trả 202/200 là hoàn tất vòng đời.”** Phản hồi API không thay thế kiểm tra trạng thái thực tế ở hệ thống đích, nhất là khi workflow gồm nhiều bước.
+**"SCIM returning 202/200 means the lifecycle step is done."** An API response does not replace verifying actual state in target systems, especially in multi-step workflows.
 
-**“Cho phép truy cập tạm thời khi không kiểm tra được.”** Với thao tác nhạy cảm, điều này có thể thành lỗ hổng truy cập. Degraded mode chỉ hợp lệ khi được thiết kế trước và có ranh giới cụ thể.
+**"Allow temporary access when checks cannot run."** For sensitive operations, this can become an access vulnerability. Degraded mode is valid only when pre-designed with explicit boundaries.
 
-**“Failover thành công là xong.”** Cần đối soát queue, trạng thái tài khoản, phiên, role, log và quyền tồn dư sau phục hồi.
+**"Successful failover means we're done."** Queues, account states, sessions, roles, logs, and residual access must be reconciled after recovery.
 
-## 13. Checklist thiết kế và câu hỏi ôn tập
+## 13. Design Checklist and Review Questions
 
 ### Checklist
 
-- [ ] Đã phân biệt SLO đăng nhập mới, refresh, xác thực API, provisioning, revocation và audit?
-- [ ] Đã liệt kê mọi phụ thuộc, đặc biệt database, directory, MFA, JWKS/KMS, DNS và policy engine?
-- [ ] Đã kiểm thử mất instance/zone/region và xác nhận RTO/RPO bằng kết quả thực?
-- [ ] Đã thiết kế cache token/policy có TTL và chiến lược xử lý quyền bị thu hồi?
-- [ ] Đã có retry idempotent, dead-letter queue, đối soát và cảnh báo độ tuổi event?
-- [ ] Đã đặt deadline thu hồi theo từng target và đo residual access của Leaver?
-- [ ] Đã có đường break-glass độc lập, ít quyền, được kiểm toán và diễn tập?
-- [ ] Đã xác minh cơ chế rotation khóa, certificate, backup và khôi phục dữ liệu?
-- [ ] Đã rà soát event tồn đọng và quyền sai sau mọi lần failover?
+- [ ] Have separate SLOs been defined for new logins, refreshes, API validation, provisioning, revocation, and auditing?
+- [ ] Have all dependencies been inventoried, especially databases, directories, MFA, JWKS/KMS, DNS, and policy engines?
+- [ ] Have instance/zone/region failures been tested and RTO/RPO verified with real results?
+- [ ] Have token/policy caches been designed with TTLs and strategies for revoked permissions?
+- [ ] Are idempotent retries, dead-letter queues, reconciliation, and event-age alerts in place?
+- [ ] Have per-target revocation deadlines been set and Leaver residual access measured?
+- [ ] Is an independent, least-privilege, audited, and drilled break-glass path available?
+- [ ] Have key rotation, certificates, backups, and data recovery mechanisms been verified?
+- [ ] Are backlogged events and incorrect permissions reviewed after every failover?
 
-### Bài tập tình huống
+### Scenario Exercises
 
-**Tình huống A.** IdP ngừng hoạt động 12 phút. API vẫn chấp nhận JWT đã phát hành trong 15 phút; nhân viên nghỉ việc từ phút thứ 2. Hãy xác định những cách người đó có thể còn truy cập sau khi tài khoản IdP bị disable, và đề xuất biện pháp giảm cửa sổ tồn dư mà không phụ thuộc vào việc gọi IdP cho mọi request.
+**Scenario A.** The IdP is down for 12 minutes. APIs still accept issued JWTs for 15 minutes; an employee leaves at minute 2. Identify the ways that person could still retain access after the IdP account is disabled, and propose measures to shrink the residual window without calling the IdP on every request.
 
-*Gợi ý:* Xem xét thời hạn access token, refresh token, ứng dụng dùng opaque token, session ứng dụng, sự kiện thu hồi, API nhạy cảm và thời gian hội tụ của policy.
+*Hint:* Consider access token lifetime, refresh tokens, applications using opaque tokens, application sessions, revocation events, sensitive APIs, and policy convergence time.
 
-**Tình huống B.** HR gửi cùng một sự kiện Joiner ba lần vì mất ACK, đồng thời SaaS target đang trả 429. Hãy thiết kế event ID, idempotency, retry/backoff, trạng thái từng đích và reconciliation để người dùng chỉ được tạo một lần mà cuối cùng vẫn nhận đủ quyền.
+**Scenario B.** HR sends the same Joiner event three times due to a lost ACK while the SaaS target is returning 429. Design the event ID, idempotency, retry/backoff, per-target state tracking, and reconciliation so the user is created only once yet eventually receives full permissions.
 
-**Tình huống C.** Hai region IdP đang chạy active-active; sau sự cố replication, region A nhận disable account, region B tiếp tục cho login. Hãy nêu invariant cần giữ, lựa chọn consistency/failover có thể chấp nhận và cách kiểm chứng sau khôi phục.
+**Scenario C.** Two IdP regions run active-active; after a replication failure, region A receives an account disable while region B continues allowing logins. State the invariant to preserve, acceptable consistency/failover choices, and post-recovery verification steps.
 
-### Điều cần ghi nhớ
+### Key Takeaways
 
-Availability của IAM là năng lực duy trì **đúng chức năng danh tính và kiểm soát quyền** khi phụ thuộc gặp lỗi. Thiết kế tốt không dừng ở multi-replica IdP: nó bao gồm kiểm soát token và phiên, sự nhất quán của policy, độ bền của Joiner–Mover–Leaver, revocation có thể xác minh, vận hành break-glass và kiểm thử phục hồi xuyên suốt hệ thống.
+IAM availability is the capability to sustain **correct identity and access control functions** when dependencies fail. Good design does not stop at multi-replica IdPs: it encompasses token and session controls, policy consistency, Joiner–Mover–Leaver durability, verifiable revocation, break-glass operations, and end-to-end recovery testing.

@@ -1,33 +1,33 @@
-# Test expired token
+# Testing Expired Tokens
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa của thời điểm hết hạn trong JWT, opaque access token và refresh token.
-- Thiết kế kiểm thử cho các trường hợp token còn hạn, vừa chạm thời điểm hết hạn, đã hết hạn và được chấp nhận trong khoảng clock skew.
-- Kiểm tra cách resource server, API gateway và authorization server phản hồi khi nhận token hết hạn.
-- Tạo test xác định bằng đồng hồ giả lập, tránh phụ thuộc vào `Thread.sleep()` hoặc thời gian chạy thực tế.
-- Phát hiện lỗi cấu hình thường gặp như sai đơn vị thời gian, cache vượt quá thời hạn token hoặc bỏ qua kiểm tra expiration.
+- Explain the meaning of expiration timestamps in JWTs, opaque access tokens, and refresh tokens.
+- Design tests for tokens that are valid, right at the expiration boundary, expired, and accepted within a clock skew window.
+- Verify how resource servers, API gateways, and authorization servers respond when receiving an expired token.
+- Write deterministic tests using a simulated clock, avoiding reliance on `Thread.sleep()` or real wall-clock time.
+- Detect common misconfigurations such as wrong time units, caching beyond token lifetime, or skipping expiration checks.
 
-## 1. Vì sao phải kiểm thử token hết hạn?
+## 1. Why Test Expired Tokens?
 
-Token là thông tin xác thực hoặc ủy quyền có thời hạn. Khi token hết hạn, hệ thống phải ngừng chấp nhận nó theo chính sách đã công bố. Nếu resource server vẫn cho phép token hết hạn truy cập tài nguyên, kẻ tấn công có thể tiếp tục sử dụng bearer token đã bị lộ sau khoảng thời gian mà hệ thống dự kiến bảo vệ.
+A token is a time-bounded authentication or authorization credential. Once a token expires, the system must stop accepting it according to its declared policy. If a resource server continues allowing expired tokens to access resources, an attacker can keep using a leaked bearer token past the window the system intended to protect.
 
-Ngược lại, nếu hệ thống từ chối token còn hạn do tính thời gian sai, người dùng và dịch vụ hợp lệ sẽ gặp lỗi xác thực ngẫu nhiên. Lỗi này thường xuất hiện ở ranh giới thời gian, khi các máy chủ lệch đồng hồ, khi cache giữ kết quả xác thực quá lâu hoặc khi một thành phần dùng giây còn thành phần khác dùng mili giây.
+Conversely, if the system rejects valid tokens due to incorrect time calculations, legitimate users and services will experience sporadic authentication failures. These bugs often appear at time boundaries, when servers have clock drift, when caches retain validation results too long, or when one component uses seconds while another uses milliseconds.
 
-Kiểm thử expiration cần xác minh cả hai điều:
+Expiration testing must verify both aspects:
 
-1. **Đúng thời điểm:** token chỉ được chấp nhận trong khoảng thời gian mà chính sách cho phép.
-2. **Đúng hành vi:** khi token hết hạn, hệ thống từ chối truy cập, không thực hiện nghiệp vụ được bảo vệ và trả phản hồi phù hợp.
+1. **Right timing:** the token is only accepted within the time window permitted by policy.
+2. **Right behavior:** when a token is expired, the system denies access, executes no protected business logic, and returns an appropriate response.
 
-## 2. Hiểu đúng các mốc thời gian của token
+## 2. Understanding Token Timestamps
 
-### 2.1 JWT và claim exp
+### 2.1 JWT and the exp Claim
 
-Trong JWT, claim **exp** (Expiration Time) biểu diễn thời điểm hết hạn dưới dạng **NumericDate**: số giây tính từ Unix Epoch `1970-01-01T00:00:00Z`, có thể biểu diễn phần lẻ của giây. Theo RFC 7519, một JWT không được chấp nhận để xử lý tại hoặc sau thời điểm `exp`; thời điểm hiện tại phải đứng trước `exp`. Thư viện có thể hỗ trợ một khoảng dung sai nhỏ để xử lý sai lệch đồng hồ.
+In a JWT, the **exp** (Expiration Time) claim represents the expiration instant as a **NumericDate**: the number of seconds since the Unix Epoch `1970-01-01T00:00:00Z`, optionally including fractional seconds. Under RFC 7519, a JWT must not be accepted for processing on or after the `exp` time; the current time must be strictly before `exp`. Libraries may support a small leeway to handle clock skew.
 
-Ví dụ payload:
+Example payload:
 
 ~~~json
 {
@@ -41,65 +41,65 @@ Ví dụ payload:
 }
 ~~~
 
-Trong ví dụ, `exp` là một mốc thời gian tuyệt đối. Nó không phải số giây token được phép sống kể từ lúc resource server nhận request. Khi kiểm tra, verifier so sánh thời gian hiện tại với giá trị đã giải mã từ token sau khi xác minh chữ ký và các điều kiện tin cậy khác.
+In this example, `exp` is an absolute timestamp. It is not the number of seconds the token is allowed to live from the moment the resource server receives a request. During validation, the verifier compares the current time against the decoded value after verifying the signature and other trust conditions.
 
-JWT nói chung không bắt buộc mọi loại token đều phải có `exp` trong mọi ngữ cảnh. Tuy nhiên, hồ sơ bảo mật của hệ thống có thể và thường nên yêu cầu access token phải có expiration. Với OpenID Connect ID Token, claim `exp` là bắt buộc. Bài kiểm thử phải xác minh đúng yêu cầu của loại token và profile mà hệ thống sử dụng; nếu policy yêu cầu `exp` mà claim bị thiếu, token phải bị từ chối.
+JWT in general does not mandate `exp` for every token type in every context. However, a system's security profile can and usually should require access tokens to have an expiration. For OpenID Connect ID Tokens, the `exp` claim is mandatory. Tests must verify the exact requirements of the token type and profile the system uses; if the policy requires `exp` and the claim is missing, the token must be rejected.
 
-### 2.2 Access token, refresh token và ID Token
+### 2.2 Access Tokens, Refresh Tokens, and ID Tokens
 
-Các loại token có mục đích và vòng đời khác nhau:
+Different token types have different purposes and lifecycles:
 
-| Loại token | Dùng để làm gì? | Điều cần kiểm thử |
+| Token Type | What Is It Used For? | What to Test |
 | --- | --- | --- |
-| Access token | Truy cập resource server | Không truy cập API sau expiration; kiểm tra `exp` hoặc trạng thái active |
-| Refresh token | Xin access token mới | Refresh token hết hạn hoặc bị thu hồi không được dùng để cấp token mới |
-| ID Token | Mang thông tin xác thực người dùng cho client OIDC | Client xác minh issuer, audience, chữ ký và `exp` theo OIDC |
-| Token exchange output | Đại diện quyền truy cập tới audience đích | Token mới phải có thời hạn hợp lệ theo policy; không kéo dài quyền từ token đầu vào trái phép |
+| Access token | Accessing resource servers | No API access after expiration; check `exp` or active state |
+| Refresh token | Obtaining a new access token | Expired or revoked refresh tokens cannot be used to issue new tokens |
+| ID Token | Carrying user authentication info for OIDC clients | Client verifies issuer, audience, signature, and `exp` per OIDC |
+| Token exchange output | Representing access rights to a target audience | New token must have a valid lifetime per policy; do not extend rights from an unauthorized input token |
 
-Không suy ra thời hạn refresh token từ thời hạn access token. Một hệ thống có thể cấp access token sống ngắn và refresh token sống lâu hơn, nhưng refresh token vẫn có thể hết hạn, bị thu hồi hoặc bị vô hiệu hóa khi rotation phát hiện tái sử dụng. Kiểm thử phải dùng đúng policy của authorization server.
+Do not infer refresh token lifetime from access token lifetime. A system may issue short-lived access tokens and longer-lived refresh tokens, yet refresh tokens can still expire, be revoked, or be invalidated when rotation detects reuse. Tests must follow the authorization server's exact policy.
 
-### 2.3 Opaque token
+### 2.3 Opaque Tokens
 
-Opaque token không để resource server tự đọc claim `exp` từ nội dung token. Resource server thường xác minh trạng thái qua introspection endpoint hoặc cơ chế tra cứu tin cậy khác. Theo RFC 7662, phản hồi introspection có trường `active`; token hết hạn phải được xem là không active. Trường `exp` có thể được trả về để client/resource server biết thời hạn, tùy phản hồi và profile triển khai.
+Opaque tokens do not let the resource server read an `exp` claim directly from token contents. Resource servers typically verify status via an introspection endpoint or another trusted lookup mechanism. Under RFC 7662, an introspection response includes an `active` field; an expired token must be considered inactive. An `exp` field may also be returned so the client/resource server knows the expiration, depending on the response and deployment profile.
 
-Do đó, bộ test opaque token cần kiểm tra cả phản hồi introspection và cache kết quả. Nếu cache giữ trạng thái `active=true` lâu hơn expiration, resource server có thể chấp nhận token đã hết hạn dù authorization server đã trả trạng thái mới là inactive.
+Therefore, an opaque token test suite must test both introspection responses and result caching. If a cache keeps `active=true` longer than expiration, the resource server may accept an expired token even though the authorization server would already return inactive.
 
-## 3. Xác định chính xác ranh giới expiration
+## 3. Defining Exact Expiration Boundaries
 
-Giả sử token có thời điểm hết hạn `T` và hệ thống không cấu hình clock skew:
+Suppose a token has expiration `T` and the system configures no clock skew:
 
-| Thời điểm kiểm tra | Kỳ vọng |
+| Evaluation Time | Expectation |
 | --- | --- |
-| `T - 1 giây` | Còn hạn |
-| Ngay trước `T` | Còn hạn |
-| Đúng `T` | Hết hạn |
-| `T + 1 giây` | Hết hạn |
+| `T - 1 second` | Valid |
+| Just before `T` | Valid |
+| Exactly `T` | Expired |
+| `T + 1 second` | Expired |
 
-Điều kiện cốt lõi của JWT là `now < exp`. Vì vậy, phép so sánh phải giữ đúng ranh giới: `now == exp` không còn hợp lệ nếu không có dung sai.
+The core JWT condition is `now < exp`. Therefore, the comparison must preserve the exact boundary: `now == exp` is no longer valid when there is no leeway.
 
-### Clock skew là gì?
+### What Is Clock Skew?
 
-Các máy chủ có thể lệch nhau một khoảng thời gian nhỏ do đồng bộ đồng hồ. Một số JWT verifier cho phép cấu hình **clock skew/leeway** để tránh từ chối nhầm token vì chênh lệch này. Nếu policy cho phép dung sai `L`, verifier có thể chấp nhận token tới trước `exp + L`. Cách áp dụng cụ thể phụ thuộc thư viện và cấu hình; phải kiểm thử theo đúng semantics của verifier đang dùng.
+Servers can drift slightly apart despite clock synchronization. Some JWT verifiers allow configuring **clock skew/leeway** to avoid falsely rejecting tokens due to small differences. If policy permits leeway `L`, the verifier may accept tokens until before `exp + L`. Exact behavior depends on the library and configuration; tests must match the exact semantics of the verifier in use.
 
-Clock skew cần nhỏ, có chủ đích và thống nhất giữa các thành phần. Không tăng dung sai lớn để che giấu máy chủ không đồng bộ thời gian. Nếu dung sai là 60 giây, token có thể được chấp nhận thêm gần 60 giây sau `exp`, nên đây cũng là một phần của cửa sổ rủi ro.
+Clock skew should be small, intentional, and consistent across components. Do not configure a large leeway to mask unsynchronized server clocks. If leeway is 60 seconds, a token can be accepted for nearly 60 seconds past `exp`, making that window part of the risk exposure.
 
-### Phân biệt exp, nbf và iat
+### Distinguishing exp, nbf, and iat
 
-| Claim | Ý nghĩa | Lỗi cần kiểm thử |
+| Claim | Meaning | Bug to Test For |
 | --- | --- | --- |
-| `exp` | Token không còn được chấp nhận từ thời điểm hết hạn trở đi | Token hết hạn vẫn được chấp nhận |
-| `nbf` | Token chưa được chấp nhận trước thời điểm bắt đầu hiệu lực | Token được dùng quá sớm |
-| `iat` | Thời điểm token được phát hành | Dùng sai để thay thế kiểm tra expiration |
+| `exp` | Token must no longer be accepted from expiration onward | Expired token is still accepted |
+| `nbf` | Token must not be accepted before its start-of-validity time | Token is used too early |
+| `iat` | Timestamp when the token was issued | Misused as a substitute for expiration checks |
 
-`iat` không thay thế `exp`. Một token có `iat` cũ không nhất thiết đã hết hạn nếu vẫn còn trong lifetime được policy cho phép; ngược lại, `iat` mới không làm token hợp lệ nếu `exp` đã qua hoặc chữ ký không hợp lệ.
+`iat` does not replace `exp`. A token with an older `iat` is not necessarily expired if it is still within its policy-allowed lifetime; conversely, a recent `iat` does not make a token valid if `exp` has passed or the signature is invalid.
 
-## 4. Kiểm thử theo từng lớp hệ thống
+## 4. Testing Across System Layers
 
-### 4.1 Unit test cho logic thời gian
+### 4.1 Unit Tests for Time Logic
 
-Đưa nguồn thời gian vào qua `Clock` giúp test kiểm soát được thời điểm hiện tại. Test có thể đặt đồng hồ đúng trước, tại hoặc sau `exp`, chạy ngay lập tức và luôn cho kết quả lặp lại.
+Injecting the time source via `Clock` lets tests control the current instant. Tests can set the clock right before, at, or after `exp`, run instantaneously, and always yield deterministic results.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 import java.time.Clock;
@@ -118,7 +118,7 @@ final class TokenExpirationPolicy {
         this.clockSkew = clockSkew;
     }
 
-    // Policy của ví dụ yêu cầu mọi access token phải có exp.
+    // Example policy requires every access token to carry exp.
     boolean isValid(Instant expiresAt) {
         if (expiresAt == null) {
             return false;
@@ -129,7 +129,7 @@ final class TokenExpirationPolicy {
 }
 ~~~
 
-Test với JUnit 5:
+Test with JUnit 5:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -190,52 +190,52 @@ class TokenExpirationPolicyTest {
 }
 ~~~
 
-Đây là ví dụ cho **policy thời gian** để minh họa cách kiểm thử ranh giới. Trong ứng dụng thật, nên để thư viện JWT đã được kiểm chứng thực hiện xác minh chữ ký, thuật toán, issuer, audience và claims; cấu hình clock/skew qua API của thư viện nếu có. Không coi riêng class trên là JWT verifier hoàn chỉnh.
+This is an example of a **time policy** to illustrate boundary testing. In a real application, rely on a vetted JWT library to perform signature, algorithm, issuer, audience, and claims verification, configuring clock/skew through the library's API if provided. Do not treat the class above by itself as a complete JWT verifier.
 
-### 4.2 Integration test với JWT
+### 4.2 Integration Tests with JWTs
 
-Tạo token bằng khóa kiểm thử và thời gian cố định. Không dùng token production hoặc bí mật thật trong test. Bộ test cần xác minh:
+Generate tokens with test keys and fixed timestamps. Do not use production tokens or real secrets in tests. The suite should verify:
 
-1. Token có chữ ký hợp lệ, đúng issuer/audience và `exp` còn hạn được chấp nhận.
-2. Token có chữ ký hợp lệ nhưng `exp` đã qua bị từ chối.
-3. Token có `exp` đúng bằng thời gian hiện tại bị từ chối khi skew bằng 0.
-4. Token thiếu `exp` bị từ chối nếu profile access token yêu cầu claim này.
-5. Token có `exp` bị sửa sau khi ký không được chấp nhận; thay đổi payload mà không ký lại phải làm chữ ký thất bại.
-6. Token có `nbf` ở tương lai bị từ chối theo policy, dù `exp` còn ở tương lai.
-7. Token hết hạn không kích hoạt nghiệp vụ được bảo vệ, ví dụ không tạo đơn hàng hoặc không cập nhật dữ liệu.
+1. A token with a valid signature, correct issuer/audience, and unexpired `exp` is accepted.
+2. A token with a valid signature but past `exp` is rejected.
+3. A token whose `exp` equals the current time is rejected when skew is zero.
+4. A token missing `exp` is rejected if the access token profile requires that claim.
+5. A token whose `exp` is modified after signing is not accepted; changing the payload without re-signing must fail signature verification.
+6. A token with `nbf` in the future is rejected per policy, even if `exp` is still in the future.
+7. An expired token does not trigger protected business logic, such as creating an order or updating data.
 
-Để tách nguyên nhân lỗi, nên có test riêng cho token hết hạn, chữ ký sai, issuer sai, audience sai, token bị thu hồi và scope không đủ. Nếu gộp mọi trường hợp vào một test, kết quả fail không chỉ ra được expiration validator có hoạt động đúng hay không.
+To isolate failure causes, create separate tests for expired tokens, invalid signatures, wrong issuers, wrong audiences, revoked tokens, and insufficient scopes. Combining everything into one test means a failure does not show whether the expiration validator is working properly.
 
-### 4.3 Integration test với opaque token
+### 4.3 Integration Tests with Opaque Tokens
 
-Thiết lập introspection server giả lập hoặc test authorization server:
+Set up a mock introspection server or test authorization server:
 
-- Trước thời hạn: trả `active: true` và thông tin token theo contract.
-- Sau thời hạn: trả `active: false`.
-- Resource server nhận `active: false`: từ chối request được bảo vệ.
-- Introspection timeout hoặc lỗi kết nối: xử lý theo chính sách fail-closed phù hợp với dữ liệu nhạy cảm; không tự suy diễn token vẫn active.
-- Cache: thời gian cache dương không được vượt quá thời gian còn lại của token, cộng/trừ theo chính sách được xác định rõ. Sau expiration, cache không được tiếp tục trả `active: true`.
+- Before expiration: return `active: true` and token metadata per contract.
+- After expiration: return `active: false`.
+- Resource server receives `active: false`: rejects the protected request.
+- Introspection timeout or connection error: handle according to a fail-closed policy appropriate for sensitive data; do not assume the token is still active.
+- Cache: positive cache TTL must not exceed the token's remaining lifetime, adjusted per a clearly defined policy. After expiration, the cache must not continue returning `active: true`.
 
-Ví dụ kiểm tra cache: token còn 10 giây nhưng cache được cấu hình TTL 60 giây. Nếu hệ thống giữ kết quả active đủ 60 giây, có thể có 50 giây truy cập vượt hạn. Test phải bắt được lỗi này.
+Example cache test: a token has 10 seconds left, while the cache is configured with a 60-second TTL. If the system keeps the active result for the full 60 seconds, there can be 50 seconds of access past expiration. The test must catch this bug.
 
-### 4.4 Kiểm thử refresh token hết hạn
+### 4.4 Testing Expired Refresh Tokens
 
-Gọi token endpoint với refresh token đã hết hạn hoặc đã bị vô hiệu hóa. Authorization server không được cấp access token mới. Theo OAuth 2.0, yêu cầu refresh không hợp lệ có thể nhận lỗi `invalid_grant`; response không nên tiết lộ chi tiết nhạy cảm về trạng thái tài khoản hoặc token.
+Call the token endpoint with an expired or invalidated refresh token. The authorization server must not issue a new access token. Under OAuth 2.0, an invalid refresh request may receive `invalid_grant`; the response should not leak sensitive details about account or token state.
 
-Nếu hệ thống có refresh token rotation, cần kiểm thử riêng:
+If the system implements refresh token rotation, test separately:
 
-- Refresh token cũ đã được dùng và bị thay thế không thể tiếp tục dùng theo policy rotation.
-- Refresh token hết hạn không được kéo dài bằng cách gửi lại yêu cầu refresh.
-- Refresh token bị thu hồi không được đổi thành access token mới.
-- Refresh token hợp lệ tạo access token mới theo scope/resource đã được cho phép.
+- An old refresh token that has already been used and replaced cannot continue to be used per rotation policy.
+- An expired refresh token cannot be extended by re-submitting a refresh request.
+- A revoked refresh token cannot be exchanged for a new access token.
+- A valid refresh token mints a new access token within the previously granted scope/resources.
 
-Không áp dụng thời hạn access token lên refresh token hoặc ngược lại. Mỗi loại phải được kiểm tra theo trạng thái và policy của authorization server.
+Do not apply access token lifetimes to refresh tokens or vice versa. Each must be validated against the authorization server's state and policy.
 
-## 5. Kiểm tra phản hồi HTTP khi access token hết hạn
+## 5. Checking HTTP Responses for Expired Access Tokens
 
-Với Bearer access token, resource server thường trả `401 Unauthorized` khi token hết hạn hoặc không hợp lệ. Theo RFC 6750, header `WWW-Authenticate` có thể chỉ ra lỗi `invalid_token`.
+With Bearer access tokens, a resource server typically returns `401 Unauthorized` when a token is expired or invalid. Under RFC 6750, the `WWW-Authenticate` header may indicate `invalid_token`.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -247,83 +247,83 @@ Content-Type: application/json
 }
 ~~~
 
-Không trả `403 insufficient_scope` cho một token hết hạn. `insufficient_scope` mô tả trường hợp token hợp lệ nhưng quyền/scope không đủ; token hết hạn là vấn đề xác thực tính hợp lệ của credential.
+Do not return `403 insufficient_scope` for an expired token. `insufficient_scope` describes a valid token lacking required permissions/scopes; an expired token is a credential validity (authentication) issue.
 
-Trong integration test, đừng chỉ assert status code. Hãy xác minh:
+In integration tests, do not assert only the status code. Verify:
 
-- Header xác thực phù hợp với contract.
-- Response không chứa token, chữ ký, claims nhạy cảm hoặc thông tin nội bộ.
-- Controller/service không thực hiện side effect.
-- Log/metric có thể phân loại lỗi expiration nhưng không ghi raw bearer token.
-- Client không lặp request vô hạn với cùng token đã hết hạn; luồng refresh/re-authentication tuân theo thiết kế client.
+- The authentication header matches the contract.
+- The response contains no tokens, signatures, sensitive claims, or internal details.
+- Controllers/services perform no side effects.
+- Logs/metrics can categorize expiration errors without recording the raw bearer token.
+- The client does not retry infinitely with the same expired token; the refresh/re-authentication flow follows client design.
 
-## 6. Các lỗi thời gian và cấu hình cần chủ động tìm
+## 6. Time and Configuration Bugs to Proactively Hunt
 
-| Lỗi | Biểu hiện | Cách kiểm thử/phát hiện |
+| Bug | Symptom | How to Test/Detect |
 | --- | --- | --- |
-| Nhầm giây và mili giây | Token bị coi là hết hạn ngay hoặc sống lâu bất thường | Kiểm tra NumericDate được chuyển bằng giây, ví dụ `Instant.ofEpochSecond(exp)` |
-| So sánh sai biên | Token vẫn hợp lệ đúng tại `exp` khi không có skew | Test `now == exp` |
-| Clock skew quá lớn | Token đã hết hạn lâu vẫn được chấp nhận | Kiểm thử đúng cuối cửa sổ skew và xác minh cấu hình production |
-| Máy chủ lệch giờ | Một node chấp nhận, node khác từ chối cùng token | Integration test nhiều node với clock lệch có kiểm soát |
-| Cache quá hạn | Token hết hạn nhưng gateway vẫn dùng kết quả xác thực cũ | Test cache TTL so với thời gian còn lại |
-| Chỉ kiểm tra lúc đăng nhập | Session/API tiếp tục dùng token sau expiration | Gọi API sau khi đồng hồ tiến qua `exp` |
-| Tin claim chưa xác minh | Client tự sửa `exp` để kéo dài token | Sửa payload mà không ký lại và xác minh bị từ chối |
-| Bỏ qua claim thiếu | Token không có `exp` vẫn được chấp nhận dù profile yêu cầu | Test missing claim |
-| Dùng `iat` thay cho `exp` | Token cũ bị xử lý sai hoặc token không có giới hạn tuổi | Test độc lập từng claim |
-| Retry không giới hạn | Client gửi lặp token đã hết hạn gây tải lớn | Kiểm thử client retry và quan sát request count |
+| Mixing seconds and milliseconds | Token appears immediately expired or lives abnormally long | Check that NumericDate is converted in seconds, e.g., `Instant.ofEpochSecond(exp)` |
+| Wrong boundary comparison | Token remains valid at exact `exp` with zero skew | Test `now == exp` |
+| Excessive clock skew | Long-expired tokens are still accepted | Test right at the end of the skew window and verify production config |
+| Server clock drift | One node accepts and another rejects the same token | Multi-node integration test with controlled clock offsets |
+| Overly long cache TTL | Token expired, yet gateway reuses stale validation result | Test cache TTL against remaining token lifetime |
+| Checking only at login | Session/API continues using token after expiration | Call API after advancing clock past `exp` |
+| Trusting unverified claims | Client modifies `exp` to extend token | Modify payload without re-signing and verify rejection |
+| Ignoring missing claim | Token without `exp` is accepted despite profile requiring it | Test missing claim |
+| Using `iat` instead of `exp` | Old tokens mishandled or tokens have no age limit | Test each claim independently |
+| Unlimited retries | Client repeatedly sends expired token causing heavy load | Test client retry logic and observe request counts |
 
-Để kiểm thử lệch giờ, có thể cấu hình hai `Clock` trong môi trường test: issuer nhanh hơn resource server 30 giây và issuer chậm hơn resource server 30 giây. Kiểm tra kết quả theo clock skew được thống nhất. Trong production, đồng bộ thời gian giữa máy chủ bằng hạ tầng thời gian đáng tin cậy và cảnh báo khi độ lệch vượt ngưỡng.
+To test clock drift, you can configure two `Clock` instances in the test environment: an issuer 30 seconds ahead of the resource server and an issuer 30 seconds behind. Verify results against the agreed clock skew. In production, synchronize server clocks using reliable time infrastructure and alert when drift exceeds thresholds.
 
-## 7. Quy trình xây dựng test suite
+## 7. Process for Building the Test Suite
 
-Một test suite thực tế có thể triển khai theo thứ tự:
+A practical test suite can be implemented in the following order:
 
-1. **Xác định contract:** loại token, issuer, audience, claim bắt buộc, TTL, clock skew và cách xử lý refresh/revocation.
-2. **Tạo fixture thời gian:** một thời điểm cố định UTC; tạo token trước hạn, tại hạn và sau hạn.
-3. **Unit test:** kiểm tra policy expiration và các ranh giới bằng đồng hồ giả lập.
-4. **JWT integration test:** ký token bằng test key, gửi tới resource server thật trong môi trường test.
-5. **Opaque integration test:** giả lập hoặc chạy introspection server, kiểm tra `active` và cache.
-6. **Refresh flow test:** xác minh refresh token hết hạn/thu hồi không thể cấp access token mới.
-7. **HTTP behavior test:** xác minh 401, challenge header, không có side effect và không lộ dữ liệu.
-8. **Regression test:** giữ lại test cho lỗi từng gặp như sai đơn vị thời gian, lệch đồng hồ và cache quá hạn.
+1. **Define the contract:** token type, issuer, audience, required claims, TTL, clock skew, and refresh/revocation handling.
+2. **Create time fixtures:** a fixed UTC instant; generate before-expiry, at-expiry, and after-expiry tokens.
+3. **Unit tests:** test expiration policy and boundaries using a simulated clock.
+4. **JWT integration tests:** sign tokens with test keys and send them to a real resource server in the test environment.
+5. **Opaque integration tests:** mock or run an introspection server and test `active` and caching.
+6. **Refresh flow tests:** verify expired/revoked refresh tokens cannot mint new access tokens.
+7. **HTTP behavior tests:** verify 401, challenge headers, no side effects, and no data leaks.
+8. **Regression tests:** keep tests for previously encountered bugs such as wrong time units, clock drift, and stale cache entries.
 
-Không cần chờ token hết hạn bằng `Thread.sleep()`. Hãy tiêm `Clock`, dùng test fixture có thời gian xác định hoặc điều khiển thời gian trong test server. Sleep làm test chậm, dễ flaky và không kiểm tra chính xác được ranh giới `exp`.
+There is no need to wait for a token to expire using `Thread.sleep()`. Inject a `Clock`, use deterministic time fixtures, or control time in the test server. Sleeping makes tests slow, prone to flakiness, and unable to test exact `exp` boundaries accurately.
 
-## 8. Ví dụ tình huống thực tế
+## 8. Real-World Scenario Example
 
-Một API Gateway xác thực JWT rồi cache kết quả xác minh trong 5 phút. Access token chỉ sống 2 phút. Người dùng gửi request tại giây thứ 30 sau khi token được phát hành; gateway xác minh thành công và cache kết quả trong 5 phút. Đến phút thứ 3, cùng token vẫn có thể được chấp nhận nếu gateway chỉ đọc cache và không kiểm tra expiration tại mỗi request.
+An API Gateway validates a JWT and caches the validation result for 5 minutes. The access token only lives for 2 minutes. A user sends a request 30 seconds after the token is issued; the gateway validates it and caches the result for 5 minutes. At minute 3, the same token could still be accepted if the gateway only reads the cache without checking expiration on every request.
 
-Test hồi quy nên:
+A regression test should:
 
-- Đặt `exp` tại `T + 120 giây`.
-- Gửi request tại `T + 30 giây`, xác minh request được chấp nhận.
-- Tiến clock tới `T + 121 giây` nhưng vẫn trong thời gian cache ban đầu.
-- Gửi lại cùng token và xác minh gateway trả 401.
-- Xác minh nghiệp vụ không chạy ở request thứ hai.
+- Set `exp` at `T + 120 seconds`.
+- Send a request at `T + 30 seconds` and verify it is accepted.
+- Advance the clock to `T + 121 seconds`, still within the initial cache window.
+- Resend the same token and verify the gateway returns 401.
+- Verify business logic does not execute on the second request.
 
-Giải pháp có thể là giới hạn TTL cache theo thời gian còn lại của token, kiểm tra expiration ở mỗi lần dùng token hoặc kết hợp cả hai. Cache không được biến một quyết định xác thực đúng tại thời điểm trước thành quyền truy cập kéo dài sau expiration.
+The fix can be capping the cache TTL to the token's remaining lifetime, validating expiration on every token use, or both. Caching must never turn a previously valid authentication decision into extended access past expiration.
 
-## 9. Checklist trước khi phát hành
+## 9. Pre-Release Checklist
 
-- [ ] Đã xác định `exp` có bắt buộc với loại access token đang dùng hay không.
-- [ ] Đã kiểm thử token trước hạn, đúng hạn và sau hạn.
-- [ ] Đã kiểm thử clock skew ở cả hai phía của ranh giới.
-- [ ] Đã xác minh NumericDate dùng đơn vị giây và UTC.
-- [ ] Đã kiểm thử token thiếu `exp`, sai chữ ký, sai issuer và sai audience độc lập.
-- [ ] Đã kiểm thử opaque token qua introspection và cache.
-- [ ] Đã kiểm thử refresh token hết hạn/thu hồi không thể cấp token mới.
-- [ ] API từ chối token hết hạn bằng phản hồi phù hợp và không thực hiện side effect.
-- [ ] Client không retry vô hạn với token hết hạn.
-- [ ] Log và metric hỗ trợ điều tra nhưng không chứa raw token hoặc bí mật.
+- [ ] Determined whether `exp` is mandatory for the access token type in use.
+- [ ] Tested tokens before expiration, at exact expiration, and after expiration.
+- [ ] Tested clock skew on both sides of the boundary.
+- [ ] Verified NumericDate uses seconds and UTC.
+- [ ] Independently tested tokens missing `exp`, with invalid signatures, wrong issuer, and wrong audience.
+- [ ] Tested opaque tokens via introspection and caching.
+- [ ] Tested that expired/revoked refresh tokens cannot issue new tokens.
+- [ ] Verified the API rejects expired tokens with the appropriate response and performs no side effects.
+- [ ] Verified clients do not retry infinitely with expired tokens.
+- [ ] Verified logs and metrics aid investigation without containing raw tokens or secrets.
 
-## Ghi nhớ
+## Key Takeaways
 
-Expiration là một điều kiện an ninh được kiểm tra tại **thời điểm sử dụng token**. Với JWT, verifier so sánh thời gian hiện tại với `exp` đã được xác minh; với opaque token, resource server dựa trên trạng thái tin cậy như introspection. Kiểm thử tốt phải bao phủ ranh giới thời gian, clock skew, cache, refresh flow và phản hồi HTTP. Dùng đồng hồ giả lập giúp test nhanh, chính xác và ổn định.
+Expiration is a security condition evaluated at **token usage time**. For JWTs, the verifier compares the current time against the verified `exp`; for opaque tokens, the resource server relies on trusted state such as introspection. Thorough testing must cover time boundaries, clock skew, caching, refresh flows, and HTTP responses. Using a simulated clock keeps tests fast, accurate, and deterministic.
 
-### Tài liệu tham khảo
+### References
 
-- IETF RFC 7519 — *JSON Web Token (JWT)*, đặc biệt các mục NumericDate và `exp`: https://www.rfc-editor.org/rfc/rfc7519
-- IETF RFC 6749 — *The OAuth 2.0 Authorization Framework*, refresh token và lỗi token endpoint: https://www.rfc-editor.org/rfc/rfc6749
-- IETF RFC 6750 — *The OAuth 2.0 Authorization Framework: Bearer Token Usage*, `invalid_token` và `insufficient_scope`: https://www.rfc-editor.org/rfc/rfc6750
-- IETF RFC 7662 — *OAuth 2.0 Token Introspection*, trường `active`: https://www.rfc-editor.org/rfc/rfc7662
-- OpenID Connect Core 1.0 — ID Token validation và claim `exp`: https://openid.net/specs/openid-connect-core-1_0.html
+- IETF RFC 7519 — *JSON Web Token (JWT)*, especially the NumericDate and `exp` sections: https://www.rfc-editor.org/rfc/rfc7519
+- IETF RFC 6749 — *The OAuth 2.0 Authorization Framework*, refresh tokens and token endpoint errors: https://www.rfc-editor.org/rfc/rfc6749
+- IETF RFC 6750 — *The OAuth 2.0 Authorization Framework: Bearer Token Usage*, `invalid_token` and `insufficient_scope`: https://www.rfc-editor.org/rfc/rfc6750
+- IETF RFC 7662 — *OAuth 2.0 Token Introspection*, the `active` field: https://www.rfc-editor.org/rfc/rfc7662
+- OpenID Connect Core 1.0 — ID Token validation and the `exp` claim: https://openid.net/specs/openid-connect-core-1_0.html

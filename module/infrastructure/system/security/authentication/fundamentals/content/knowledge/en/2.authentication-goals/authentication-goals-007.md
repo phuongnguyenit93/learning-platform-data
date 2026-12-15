@@ -1,221 +1,221 @@
-# Đáp ứng yêu cầu kinh doanh
+# Meeting Business Requirements
 
-Xác thực danh tính không chỉ trả lời câu hỏi “người đang truy cập là ai?”. Trong một sản phẩm thực tế, cơ chế xác thực còn phải giúp khách hàng hoàn thành công việc, bảo vệ tài sản của doanh nghiệp, giảm gian lận, hỗ trợ vận hành và đáp ứng các cam kết với đối tác. Một hệ thống đăng nhập rất chặt chẽ nhưng thường xuyên chặn nhầm người dùng hợp lệ có thể gây thiệt hại kinh doanh; một luồng đăng nhập tiện lợi nhưng dễ bị chiếm đoạt tài khoản cũng vậy.
+Identity authentication does more than answer “who is accessing the system?”. In a real product, authentication mechanisms must also help customers complete their tasks, protect company assets, reduce fraud, support operations, and fulfill partner commitments. A strict login system that frequently blocks legitimate users can hurt business; so can a convenient login flow prone to account takeover.
 
-Bài học thuộc chương **Mục tiêu xác thực** của học phần **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Trọng tâm là chuyển nhu cầu kinh doanh thành yêu cầu xác thực có thể triển khai và kiểm chứng, trong phạm vi từ credential, mật khẩu, MFA, passkey, chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Các quyết định cần xét đến ranh giới tin cậy và các nguy cơ như phishing, replay hay lạm dụng đăng nhập.
+This lesson belongs to the **Authentication Goals** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** course. The focus is translating business needs into implementable and verifiable authentication requirements, spanning credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Decisions must consider trust boundaries and threats such as phishing, replay, or login abuse.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **mục tiêu kinh doanh**, **yêu cầu xác thực** và **biện pháp kỹ thuật**; không nhảy thẳng từ một mục tiêu mơ hồ sang lựa chọn công nghệ.
-- Mô hình hóa các hành trình có xác thực, tài sản cần bảo vệ, nhóm người dùng và hậu quả khi định danh sai.
-- Chọn mức bảo đảm xác thực tương xứng với rủi ro của từng hành động, đồng thời cân nhắc trải nghiệm, khả năng tiếp cận và chi phí hỗ trợ.
-- Viết tiêu chí chấp nhận, cách đo và tình huống kiểm thử cho đăng nhập, xác thực tăng cường, phiên, liên kết danh tính và khôi phục tài khoản.
+- Distinguish **business goals**, **authentication requirements**, and **technical controls**; avoiding jumping straight from a vague goal to a technology choice.
+- Model authenticated user journeys, assets needing protection, user groups, and consequences of misidentification.
+- Choose authentication assurance levels commensurate with each action's risk while weighing user experience, accessibility, and support costs.
+- Write acceptance criteria, metrics, and test cases for login, step-up authentication, sessions, identity linking, and account recovery.
 
-## 2. Vì sao yêu cầu kinh doanh quyết định thiết kế xác thực?
+## 2. Why Business Requirements Drive Authentication Design
 
-Ba câu hỏi thường xuất hiện cùng nhau nhưng giải quyết các vấn đề khác nhau:
+Three questions often appear together yet solve different problems:
 
-1. **Định danh:** hệ thống đang nói đến tài khoản hoặc chủ thể nào?
-2. **Xác thực:** có đủ bằng chứng rằng bên đang tương tác kiểm soát các yếu tố xác thực gắn với chủ thể đó không?
-3. **Phân quyền:** chủ thể đã xác thực có được thực hiện thao tác cụ thể trên tài nguyên cụ thể không?
+1. **Identification:** which account or subject is the system talking about?
+2. **Authentication:** is there sufficient evidence that the interacting party controls the authentication factors bound to that subject?
+3. **Authorization:** is the authenticated subject allowed to perform a specific action on a specific resource?
 
-Ví dụ, một nhân viên đã đăng nhập thành công bằng passkey vẫn không mặc nhiên có quyền xem bảng lương. Xác thực là đầu vào cho quyết định truy cập; quyền truy cập vẫn phải được kiểm tra ở phía dịch vụ theo ngữ cảnh nghiệp vụ.
+For instance, an employee who logs in successfully with a passkey does not implicitly gain permission to view payroll. Authentication is an input to access decisions; access permissions must still be enforced by the service according to business context.
 
-Yêu cầu kinh doanh thường hình thành từ nhiều lợi ích phải cân bằng:
+Business requirements typically emerge from balancing competing interests:
 
-| Mục tiêu kinh doanh | Câu hỏi cần chuyển thành yêu cầu xác thực | Ví dụ tiêu chí kiểm chứng |
+| Business goal | Questions to translate into authentication requirements | Example verification criteria |
 | --- | --- | --- |
-| Tăng tỷ lệ khách hàng hoàn tất mua hàng | Những bước nào cần tài khoản? Khi nào có thể giữ phiên hợp lệ thay vì đăng nhập lại? | Đo tỷ lệ hoàn thành đăng nhập và tỷ lệ bỏ giỏ hàng tại bước xác thực theo từng nhóm thiết bị. |
-| Giảm thất thoát do chiếm đoạt tài khoản | Hành động nào có thể chuyển tiền, đổi thông tin nhận tiền hoặc làm lộ dữ liệu nhạy cảm? | Thao tác rủi ro cao yêu cầu bằng chứng xác thực đủ mới; kịch bản chiếm phiên không được tự ý thay đổi tài khoản nhận tiền. |
-| Phục vụ khách hàng doanh nghiệp | Có cần đăng nhập liên kết với nhà cung cấp danh tính của khách hàng, quản lý vòng đời nhân sự và thu hồi truy cập không? | Tài khoản bị vô hiệu hóa theo quy trình đã thống nhất không thể tiếp tục truy cập bằng phiên hoặc token còn hiệu lực ngoài giới hạn cho phép. |
-| Giảm chi phí hỗ trợ | Người dùng mất thiết bị hoặc quên mật khẩu có thể khôi phục tài khoản bằng quy trình nào? | Luồng khôi phục hoàn thành được với bằng chứng phù hợp, có chống lạm dụng và ghi nhận sự kiện nhạy cảm. |
-| Duy trì độ tin cậy của dịch vụ | Điều gì xảy ra nếu nhà cung cấp danh tính, mạng di động hoặc thiết bị của người dùng gặp sự cố? | Có chính sách gián đoạn, giám sát và phương án vận hành đã kiểm thử cho từng nhóm người dùng. |
+| Increase customer checkout completion | Which steps require an account? When can a valid session be kept instead of re-logging in? | Measure login completion rate and cart abandonment at authentication steps across device groups. |
+| Reduce losses from account takeover | Which actions can transfer funds, change payout details, or expose sensitive data? | High-risk operations require sufficiently fresh authentication evidence; hijacked sessions cannot unilaterally alter payout accounts. |
+| Serve enterprise customers | Is federated login with the customer's identity provider, staff lifecycle management, and access revocation needed? | Accounts disabled per agreed processes cannot continue accessing via valid sessions or tokens beyond allowed limits. |
+| Reduce support costs | What workflow allows users who lost a device or forgot a password to recover their account? | Recovery flow completes with appropriate evidence, abuse defenses, and logging of sensitive events. |
+| Maintain service reliability | What happens if an identity provider, mobile network, or user device experiences an outage? | Outage policies, monitoring, and tested operational procedures exist for each user group. |
 
-**Điểm cốt lõi:** “phải có MFA” là một phương án kiểm soát, chưa phải phát biểu đầy đủ về yêu cầu kinh doanh. Yêu cầu tốt phải nêu được **ai**, **đang làm gì**, **tài sản nào có rủi ro**, **điều kiện nào kích hoạt kiểm soát** và **kết quả nào được chấp nhận**.
+**Core point:** “must have MFA” is a control option, not a complete business requirement statement. Good requirements specify **who**, **doing what**, **which assets are at risk**, **what triggers the control**, and **what outcome is acceptable**.
 
-## 3. Chuyển mục tiêu thành yêu cầu có thể thực thi
+## 3. Turning Goals into Actionable Requirements
 
-Một quy trình thực dụng gồm sáu bước.
+A pragmatic six-step workflow.
 
-### Bước 1 — Xác định hành trình và tác nhân
+### Step 1 — Identify journeys and actors
 
-Liệt kê các hành trình như đăng ký, đăng nhập lần đầu, đăng nhập thường xuyên, thêm thiết bị, thay đổi email, thanh toán, quản trị, đăng nhập liên kết và lấy lại tài khoản. Cùng một sản phẩm có thể có khách hàng cá nhân, nhân viên hỗ trợ, quản trị viên doanh nghiệp, đối tác tích hợp và dịch vụ máy với máy. Không nên áp dụng một chính sách xác thực giống hệt cho tất cả.
+List journeys such as registration, first-time login, returning login, adding devices, changing email, checkout/payment, administration, federated login, and account recovery. One product may have individual consumers, support staff, enterprise admins, integration partners, and machine-to-machine services. Do not apply an identical authentication policy to all of them.
 
-Hãy xét cả người dùng có thiết bị đời cũ, kết nối yếu, hạn chế về khả năng tiếp cận, không dùng điện thoại thông minh hoặc thường xuyên di chuyển. Nếu phương thức dự phòng bị bỏ qua trong thiết kế ban đầu, chính quy trình hỗ trợ thủ công sau này có thể trở thành điểm yếu bảo mật.
+Account for users on older devices, weak connectivity, accessibility constraints, without smartphones, or traveling frequently. If fallbacks are omitted in initial design, manual support workflows later can become security weak points.
 
-### Bước 2 — Xác định tài sản và tác động
+### Step 2 — Identify assets and impact
 
-Phân loại tác động nếu xác thực thất bại hoặc kẻ tấn công chiếm được tài khoản:
+Classify impact if authentication fails or an attacker takes over an account:
 
-- **Tài chính:** thanh toán sai, thay đổi tài khoản nhận tiền, hoàn tiền gian lận.
-- **Dữ liệu và riêng tư:** lộ hồ sơ khách hàng, thông tin nhân sự hoặc dữ liệu đối tác.
-- **Vận hành:** quản trị viên bị chiếm quyền, ngừng dịch vụ, phá hủy cấu hình.
-- **Uy tín và pháp lý:** mất niềm tin, vi phạm cam kết hợp đồng hoặc nghĩa vụ áp dụng tại thị trường phục vụ.
+- **Financial:** unauthorized payments, changed payout accounts, fraudulent refunds.
+- **Data and privacy:** leaked customer profiles, HR information, or partner data.
+- **Operational:** compromised administrators, service outages, destroyed configurations.
+- **Reputation and legal:** loss of trust, contractual breaches, or regulatory obligations in served markets.
 
-Đánh giá cả xác suất và hậu quả, có tính đến các biện pháp kiểm soát hiện có. Mức rủi ro không chỉ phụ thuộc vào vai trò “admin” hay “user”: một người dùng thường thay đổi thông tin nhận tiền có thể tạo ra tác động lớn hơn việc một quản trị viên xem trang cấu hình công khai.
+Assess both likelihood and impact, factoring in existing controls. Risk does not depend only on an “admin” vs. “user” label: a regular user changing payout details may cause greater impact than an administrator viewing a public configuration page.
 
-### Bước 3 — Xác định ranh giới tin cậy
+### Step 3 — Define trust boundaries
 
-Nêu rõ hệ thống nào phát hành bằng chứng, hệ thống nào xác minh và hệ thống nào quyết định cho phép hành động. Chẳng hạn:
+Specify which system issues evidence, which verifies it, and which authorizes actions. For example:
 
-- Thiết bị và trình duyệt có thể bị mất, nhiễm mã độc hoặc bị lừa truy cập trang giả; chỉ nhìn thấy trạng thái giao diện “đã đăng nhập” không đủ để dịch vụ tin cậy.
-- Dịch vụ xác thực hoặc nhà cung cấp danh tính phát hành kết quả đăng nhập theo giao thức đã chọn; ứng dụng phải kiểm tra và ràng buộc đúng kết quả đó với phiên của mình.
-- API kiểm tra token và quyền ở phía máy chủ; không tin vào định danh, vai trò hoặc trạng thái xác thực do ứng dụng khách tự gửi.
-- Đổi email, liên kết tài khoản và khôi phục tài khoản là các hành động vượt ranh giới tin cậy, vì có thể thay đổi ai kiểm soát danh tính.
+- Devices and browsers can be lost, malware-infected, or tricked into visiting fake sites; seeing a “logged in” UI state is insufficient for a service to trust.
+- An authentication service or identity provider issues login results per the chosen protocol; the application must verify and bind that exact result to its own session.
+- APIs verify tokens and permissions server-side; never trust identifiers, roles, or authentication states self-reported by client apps.
+- Changing email, linking accounts, and account recovery are actions crossing trust boundaries, because they can alter who controls the identity.
 
-Trong hệ thống liên kết danh tính, ứng dụng cần kiểm tra đúng **issuer**, **audience**, chữ ký, thời hạn và các ràng buộc luồng đăng nhập liên quan; với OIDC, cần xử lý đúng `state`, `nonce` khi áp dụng và PKCE cho luồng authorization code phù hợp. Không dùng một ID token dành cho ứng dụng khác như bằng chứng truy cập API của mình.
+In federated identity systems, the application must verify **issuer**, **audience**, signature, expiration, and relevant login flow bindings; for OIDC, handle `state`, `nonce` where applicable, and PKCE properly for authorization code flows. Never use an ID token meant for another app as access proof for your API.
 
-### Bước 4 — Quy định mức xác thực theo rủi ro
+### Step 4 — Specify authentication levels by risk
 
-Không phải mọi thao tác đều cần độ ma sát như nhau. Có thể dùng ma trận chính sách sau như điểm xuất phát, rồi điều chỉnh theo mô hình đe dọa thực tế:
+Not every operation needs the same friction. Use the following policy matrix as a starting point, then tailor it to your real threat model:
 
-| Tình huống | Định hướng xác thực | Lý do |
+| Scenario | Authentication direction | Rationale |
 | --- | --- | --- |
-| Xem nội dung công khai | Không buộc đăng nhập nếu nghiệp vụ không cần định danh | Giảm ma sát và tránh thu thập danh tính không cần thiết. |
-| Xem dữ liệu riêng tư thông thường | Phiên đã xác thực hợp lệ, có giới hạn thời gian và ràng buộc phù hợp | Cân bằng sử dụng liên tục với nguy cơ bị đánh cắp phiên. |
-| Đăng nhập từ ngữ cảnh rủi ro hoặc bổ sung thiết bị mới | Có thể yêu cầu xác minh bổ sung, thông báo và giám sát | Giảm cơ hội lợi dụng credential bị lộ; tránh phụ thuộc duy nhất vào tín hiệu rủi ro dễ giả mạo. |
-| Đổi mật khẩu, yếu tố MFA, email khôi phục hoặc thông tin nhận tiền | Xác thực lại hoặc **step-up** bằng phương thức đủ mạnh và đủ gần thời điểm thao tác | Một phiên cũ hay phiên bị chiếm đoạt không nên tự thay đổi phương tiện kiểm soát tài khoản. |
-| Truy cập đặc quyền và vận hành nhạy cảm | Phương thức chống phishing, phân quyền tối thiểu, nhật ký kiểm toán và khả năng thu hồi | Hậu quả khi bị chiếm quyền cao; cần bảo vệ cả người và phiên quản trị. |
-| Dịch vụ máy với máy | Danh tính khối lượng công việc, chứng chỉ/khóa hoặc cơ chế phù hợp, token có phạm vi hẹp | Máy không thể dùng các luồng tương tác như người dùng; phải quản lý vòng đời bí mật và quyền. |
+| Viewing public content | Do not force login if business logic needs no identification | Reduces friction and avoids unnecessary identity collection. |
+| Viewing standard private data | Valid authenticated session with time limits and proper bindings | Balances seamless use with session theft risk. |
+| Logging in from risky context or adding a new device | May require extra verification, alerts, and monitoring | Reduces abuse of leaked credentials; avoid relying solely on spoofable risk signals. |
+| Changing password, MFA factors, recovery email, or payout details | Re-authentication or **step-up** using a method strong and fresh relative to operation time | Old or hijacked sessions should not unilaterally alter account control mechanisms. |
+| Privileged access and sensitive operations | Phishing-resistant methods, least privilege, audit logging, and revocation capability | High impact if compromised; protect both admin users and admin sessions. |
+| Machine-to-machine services | Workload identities, certificates/keys or suitable mechanisms, narrowly scoped tokens | Machines cannot use interactive user flows; secret and permission lifecycles must be managed. |
 
-MFA giúp giảm rủi ro lộ mật khẩu nhưng **không phải mọi MFA chống phishing như nhau**. Mã OTP có thể bị trang giả mạo đánh cắp theo thời gian thực; SMS còn phụ thuộc vào bảo mật số điện thoại. Passkey dựa trên FIDO/WebAuthn ràng buộc xác thực với nguồn gốc dịch vụ, hỗ trợ chống phishing tốt hơn, song mức bảo đảm còn phụ thuộc cách tạo, lưu trữ, đồng bộ, xác minh người dùng và chính sách thiết bị. Chứng chỉ có thể phù hợp trong môi trường quản lý thiết bị hoặc hệ thống máy với máy, nhưng kéo theo quy trình cấp phát, xoay vòng và thu hồi.
+MFA reduces leaked-password risk, yet **not all MFA resists phishing equally**. OTP codes can be stolen in real time by spoofed sites; SMS also depends on phone number security. FIDO/WebAuthn passkeys bind authentication to the service origin, providing better phishing resistance, though overall assurance still depends on creation, storage, syncing, user verification, and device policies. Certificates fit managed-device or machine-to-machine environments, but bring provisioning, rotation, and revocation processes.
 
-### Bước 5 — Ghi yêu cầu dưới dạng quan sát được
+### Step 5 — Write requirements in observable form
 
-Một yêu cầu có thể kiểm thử nên chứa:
+A testable requirement should state:
 
-> **Khi** [tác nhân] thực hiện [hành động] trên [tài sản] trong [điều kiện], **hệ thống phải** [kiểm tra/bằng chứng/xử lý]; **đạt khi** [kết quả và cách kiểm chứng].
+> **When** [actor] performs [action] on [asset] under [conditions], **the system must** [check/evidence/handling]; **accepted when** [outcome and verification method].
 
-Ví dụ: “Khi người dùng đã đăng nhập muốn đổi tài khoản nhận tiền, hệ thống phải yêu cầu xác thực đủ mới bằng phương thức đã đăng ký và xác nhận rõ thông tin sẽ thay đổi; nếu thử thách thất bại hoặc hết hạn, thông tin nhận tiền không được cập nhật.” Đây là yêu cầu nghiệp vụ có điều kiện, biện pháp, trạng thái thất bại và tiêu chí kiểm thử.
+Example: “When a logged-in user wants to change a payout bank account, the system must require sufficiently recent authentication using a registered method and explicit confirmation of the details being changed; if the challenge fails or expires, payout details must not be updated.” This states a business requirement with conditions, controls, failure states, and test criteria.
 
-### Bước 6 — Xác định chủ sở hữu, phương án dự phòng và cách đo
+### Step 6 — Define owners, fallbacks, and metrics
 
-Gán người chịu trách nhiệm cho chính sách rủi ro, trải nghiệm, bộ phận hỗ trợ, an ninh và vận hành. Xác định trước việc làm gì khi thiếu yếu tố xác thực, nhà cung cấp danh tính gián đoạn hoặc phát hiện sự cố. Các trường hợp ngoại lệ cần có bằng chứng, giới hạn thời gian, phê duyệt phù hợp và nhật ký; một kênh hỗ trợ có thể bỏ qua mọi kiểm tra sẽ phá vỡ chính sách chính.
+Assign ownership across risk policy, user experience, support, security, and operations. Define beforehand what happens when factors are unavailable, an identity provider has an outage, or an incident is detected. Exceptions need evidence, time limits, appropriate approvals, and logging; a support channel able to bypass all checks undermines the primary policy.
 
-## 4. Trải nghiệm đăng nhập là một phần của yêu cầu
+## 4. Login Experience Is Part of the Requirement
 
-Mục tiêu kinh doanh không chỉ được đo bằng số lần từ chối tấn công. Người dùng hợp lệ phải hoàn thành công việc trong thời gian và công sức hợp lý. Thiết kế cần xét:
+Business goals are not measured solely by attack rejections. Legitimate users must finish tasks within reasonable time and effort. Design must consider:
 
-- **Tỷ lệ hoàn thành:** chỉ yêu cầu định danh khi có ích; hỗ trợ trình quản lý mật khẩu, tự động điền phù hợp và passkey khi điều kiện cho phép.
-- **Khả năng tiếp cận:** cung cấp hướng dẫn rõ ràng, thông báo lỗi không làm lộ tài khoản, khả năng điều hướng bằng bàn phím và lựa chọn thay thế phù hợp cho người không dùng được một yếu tố cụ thể.
-- **Tính liên tục:** quản lý thời hạn phiên theo độ nhạy; chỉ yêu cầu step-up tại hành động quan trọng hoặc khi rủi ro tăng, thay vì buộc đăng nhập lại cho từng lần chuyển trang.
-- **Tính minh bạch:** giải thích lý do yêu cầu xác thực lại ở mức hữu ích, cho xem và thu hồi thiết bị/phiên đã đăng nhập, thông báo thay đổi bảo mật quan trọng.
-- **Khả năng khôi phục:** chuẩn bị luồng mất thiết bị, mất khóa, thay số điện thoại và quên mật khẩu; không biến khôi phục thành đường vòng dễ bị thao túng xã hội.
+- **Completion rate:** require identification only when useful; support password managers, proper autofill, and passkeys where feasible.
+- **Accessibility:** provide clear instructions, error messages that avoid account enumeration, keyboard navigation, and suitable alternatives for users unable to use a specific factor.
+- **Continuity:** manage session lifetimes by sensitivity; require step-up only at critical actions or elevated risk, rather than forcing re-login on every page transition.
+- **Transparency:** explain why re-authentication is requested at a helpful level, let users view and revoke logged-in devices/sessions, and notify on critical security changes.
+- **Recoverability:** prepare flows for lost devices, lost keys, changed phone numbers, and forgotten passwords; do not turn recovery into an easily socially engineered bypass.
 
-Một quyết định “ít bước hơn” cũng có thể làm tăng chi phí gian lận và hỗ trợ. Ngược lại, tăng thêm thử thách ở mọi nơi có thể làm sụt tỷ lệ chuyển đổi và tạo nhu cầu bypass qua nhân viên hỗ trợ. Nên đưa ra quyết định bằng dữ liệu theo nhóm người dùng và **tác động của từng hành động**, không chỉ số lần nhập mật khẩu trung bình.
+Choosing “fewer steps” can raise fraud and support costs. Conversely, adding challenges everywhere can drop conversion and drive users toward bypassing via support staff. Make decisions using per-segment data and **action impact**, not just average password entries.
 
-## 5. Xét toàn bộ vòng đời tài khoản, token và phiên
+## 5. Considering the Full Lifecycle of Accounts, Tokens, and Sessions
 
-Một yêu cầu kinh doanh thường kéo dài vượt xa màn hình đăng nhập:
+Business requirements typically extend far beyond the login screen:
 
-| Giai đoạn | Câu hỏi nghiệp vụ | Kiểm soát xác thực cần thiết |
+| Phase | Business question | Required authentication controls |
 | --- | --- | --- |
-| Đăng ký và thiết lập ban đầu | Ai được tạo tài khoản? Cần chứng minh quyền kiểm soát email, số điện thoại hay danh tính tổ chức ở mức nào? | Kiểm tra dữ liệu đầu vào, chống tự động hóa, xác minh kênh sở hữu nếu cần; không nhầm xác minh email với xác minh danh tính pháp lý. |
-| Gắn và thay credential | Ai được thêm passkey, thay mật khẩu hoặc hủy phương thức cũ? | Xác thực đủ mới, thông báo thay đổi, quy trình thu hồi và chống chiếm đoạt lúc gắn yếu tố mới. |
-| Đăng nhập và tạo phiên | Khi nào kết quả xác thực đủ để tạo phiên? | Chống đoán mật khẩu/credential stuffing, xử lý an toàn callback, cấp phiên mới sau đăng nhập và thiết lập chính sách hết hạn. |
-| Duy trì phiên và token | Tài nguyên nào được phép truy cập, trong bao lâu? | Token có đối tượng nhận và phạm vi phù hợp, kiểm tra hạn và chữ ký; cookie phiên có `Secure`, `HttpOnly`, `SameSite` phù hợp, bảo vệ CSRF khi cần. |
-| Thao tác nhạy cảm | Bằng chứng đăng nhập trước đó còn đủ mới không? | Step-up hoặc xác thực lại; kiểm tra quyền trên máy chủ và ràng buộc với hành động cần bảo vệ. |
-| Liên kết danh tính/SSO | Khi nào hai tài khoản được xem là cùng chủ sở hữu? | Liên kết có chủ ý, xác thực cả hai phía hoặc bằng chứng tương đương; không tự động gộp tài khoản chỉ vì trùng địa chỉ email. |
-| Khôi phục và khóa tài khoản | Làm sao trả quyền truy cập cho chủ tài khoản thật? | Bằng chứng độc lập và đủ mạnh, chống dò đoán, giới hạn và giám sát; thu hồi phiên/credential bị nghi lộ theo chính sách. |
-| Nghỉ việc, chấm dứt hợp đồng, xóa tài khoản | Khi nào quyền truy cập phải dừng? | Vô hiệu hóa danh tính, thu hồi phiên/token hoặc giới hạn tồn tại của token theo cam kết; ghi nhận và kiểm chứng việc ngừng truy cập. |
+| Registration and initial setup | Who can create an account? To what level must email, phone, or organizational identity control be proved? | Input validation, anti-automation, channel ownership verification if needed; never confuse email verification with legal identity verification. |
+| Attaching and changing credentials | Who can add passkeys, change passwords, or remove old methods? | Sufficiently recent authentication, change alerts, revocation workflows, and anti-hijack protections when attaching new factors. |
+| Login and session creation | When is authentication sufficient to create a session? | Defend against password guessing/credential stuffing, handle callbacks safely, issue fresh sessions post-login, and enforce expiration policies. |
+| Maintaining sessions and tokens | Which resources may be accessed, and for how long? | Tokens with proper audience and scope, signature and expiry checks; session cookies with appropriate `Secure`, `HttpOnly`, `SameSite`, and CSRF defenses where needed. |
+| Sensitive operations | Is prior login evidence still fresh enough? | Step-up or re-authentication; server-side permission checks and binding to the protected action. |
+| Identity linking/SSO | When are two accounts considered the same owner? | Intentional linking, verifying both sides or equivalent proof; never auto-merge accounts solely because email addresses match. |
+| Recovery and account locking | How is access restored to the true owner? | Independent, strong evidence, anti-guessing, rate limits, and monitoring; revoke potentially compromised sessions/credentials per policy. |
+| Offboarding, contract end, account deletion | When must access cease? | Disable identity, revoke sessions/tokens, or bound token lifetimes per commitments; record and verify access termination. |
 
-Các token truy cập ngắn hạn có thể tiếp tục có hiệu lực đến khi hết hạn nếu hệ thống không có cơ chế thu hồi tức thời. Vì vậy, yêu cầu “nhân viên nghỉ việc phải mất quyền ngay” cần được chuyển thành một thiết kế khả thi, ví dụ kiểm tra trạng thái tập trung cho thao tác nhạy cảm, cơ chế thu hồi hoặc thời hạn token phù hợp. Không thể chỉ ghi “đã disable user trong giao diện quản trị” rồi coi mọi API đã an toàn.
+Short-lived access tokens may remain valid until expiration if the system lacks immediate revocation. Thus, a requirement like “offboarded employees must lose access immediately” must translate into a feasible design—such as centralized status checks for sensitive operations, revocation mechanisms, or suitably short token lifetimes. Simply clicking “disable user in admin UI” does not guarantee every API is secure.
 
-Một luồng quyết định đơn giản cho hành động nhạy cảm:
+A simple decision flow for sensitive actions:
 
 ```mermaid
 flowchart TD
-    A[Người dùng yêu cầu hành động] --> B{Phiên và token hợp lệ?}
-    B -- Không --> C[Đăng nhập lại]
-    B -- Có --> D{Có quyền thực hiện?}
-    D -- Không --> E[Từ chối và ghi nhận]
-    D -- Có --> F{Rủi ro cao hoặc xác thực chưa đủ mới?}
-    F -- Không --> G[Thực hiện hành động]
-    F -- Có --> H[Step-up và xác nhận ngữ cảnh]
-    H --> I{Xác thực và kiểm tra thành công?}
-    I -- Không --> E
-    I -- Có --> G
+    A[User requests action] --> B{Session and token valid?}
+    B -- No --> C[Re-authenticate]
+    B -- Yes --> D{Authorized to perform?}
+    D -- No --> E[Deny and log]
+    D -- Yes --> F{High risk or auth not fresh enough?}
+    F -- No --> G[Execute action]
+    F -- Yes --> H[Step-up and confirm context]
+    H --> I{Auth and checks succeed?}
+    I -- No --> E
+    I -- Yes --> G
 ```
 
-Sơ đồ chỉ mô tả quyết định nghiệp vụ. Trong triển khai, từng bước cần được kiểm tra tại máy chủ; thao tác phải bảo vệ trước tình trạng thay đổi dữ liệu giữa lúc xác nhận và lúc thực thi, và không được lặp tác vụ tài chính chỉ vì người dùng gửi lại yêu cầu.
+The diagram only describes business decisions. In implementation, each step must be verified on the server; operations must guard against data changes between confirmation and execution, and financial tasks must not repeat merely because a user resends a request.
 
-## 6. Gắn mục tiêu kinh doanh với mối đe dọa cụ thể
+## 6. Mapping Business Goals to Specific Threats
 
-Mỗi rủi ro cần có kiểm soát tương ứng và cách đánh giá hiệu quả:
+Every risk needs corresponding controls and effectiveness evaluation:
 
-| Rủi ro | Tác động kinh doanh | Hướng kiểm soát |
+| Risk | Business impact | Control direction |
 | --- | --- | --- |
-| Credential stuffing và thử mật khẩu hàng loạt | Tài khoản bị chiếm, tăng tải dịch vụ, tăng chi phí hỗ trợ | Giới hạn tốc độ theo tín hiệu đa chiều, phát hiện bất thường, mật khẩu an toàn, MFA hoặc passkey, tránh khóa diện rộng gây từ chối dịch vụ. |
-| Phishing và trang đăng nhập giả | Mất credential/OTP, bị chiếm tài khoản hoặc phiên | Ưu tiên phương thức chống phishing, xác thực đúng nguồn gốc, giáo dục người dùng, bảo vệ luồng liên kết danh tính. |
-| Replay thông điệp, mã hoặc token | Hành động hoặc truy cập được lặp lại ngoài ý muốn | Token/mã có thời hạn, nonce hoặc thử thách dùng một lần ở nơi cần thiết, kiểm tra audience và ngữ cảnh, ngăn dùng lại mã khôi phục. |
-| Chiếm phiên | Truy cập kéo dài dù kẻ tấn công không có mật khẩu | Cookie an toàn, xoay định danh phiên, quản lý hết hạn và thu hồi, kiểm tra step-up cho hành động quan trọng. |
-| Lạm dụng khôi phục tài khoản và hỗ trợ | Bypass MFA, thay yếu tố sở hữu tài khoản | Quy trình bằng chứng độc lập, hạn chế thử, giám sát hỗ trợ, thông báo thay đổi và thời gian chờ theo rủi ro khi phù hợp. |
-| Liên kết sai danh tính | Truy cập chéo dữ liệu giữa người dùng/đơn vị | Kiểm tra định danh từ nguồn đáng tin, xác nhận liên kết và phân tách quyền theo tổ chức. |
+| Credential stuffing and bulk password guessing | Compromised accounts, higher service load, higher support costs | Multi-dimensional rate limiting, anomaly detection, secure passwords, MFA or passkeys, avoiding broad lockouts causing DoS. |
+| Phishing and fake login pages | Lost credentials/OTPs, account or session takeover | Prefer phishing-resistant methods, verify exact origins, educate users, protect identity-linking flows. |
+| Replay of messages, codes, or tokens | Unintended repeated actions or access | Expiring tokens/codes, nonces or single-use challenges where needed, audience and context checks, preventing recovery code reuse. |
+| Session hijacking | Prolonged access even without knowing the password | Secure cookies, rotate session identifiers, manage expiry and revocation, step-up checks for critical actions. |
+| Account recovery and support abuse | Bypassing MFA, altering account ownership factors | Independent evidence workflows, attempt limits, support monitoring, change alerts, and risk-based delays where appropriate. |
+| Improper identity linking | Cross-access of data across users/units | Verify identifiers from trusted sources, confirm links, and isolate permissions per organization. |
 
-Không biện pháp đơn lẻ nào loại bỏ mọi rủi ro. Ví dụ, giới hạn số lần đăng nhập chống brute force nhưng nếu khóa tài khoản thiếu kiểm soát, kẻ xấu có thể chủ động khóa người dùng thật. Chính sách cần cân nhắc cả thất thoát do gian lận lẫn tổn thất do từ chối nhầm.
+No single measure eliminates every risk. For instance, login attempt limits deter brute force, yet uncontrolled account lockouts let attackers deliberately lock out legitimate users. Policies must balance fraud loss against false-denial loss.
 
-## 7. Tình huống thực hành: Nền tảng quản lý hóa đơn B2B
+## 7. Practical Scenario: B2B Invoicing Platform
 
-Giả sử một nền tảng SaaS phục vụ các doanh nghiệp phát hành hóa đơn, duyệt thanh toán và quản lý thông tin nhận tiền. Ba nhóm tác nhân là kế toán, người phê duyệt thanh toán và quản trị viên doanh nghiệp. Khách hàng lớn muốn dùng đăng nhập một lần qua nhà cung cấp danh tính của họ; khách hàng nhỏ dùng tài khoản trực tiếp của nền tảng.
+Suppose a SaaS platform serves businesses issuing invoices, approving payments, and managing payout details. Three actor groups exist: accountants, payment approvers, and company administrators. Large enterprises want single sign-on via their own identity providers; small businesses use direct platform accounts.
 
-### 7.1. Từ yêu cầu đầu bài đến chính sách
+### 7.1. From initial needs to policy
 
-**Nhu cầu 1: Kế toán đăng nhập hằng ngày dễ dàng.** Hệ thống hỗ trợ passkey và phương thức thay thế có chính sách rõ ràng; với phiên hợp lệ, người dùng có thể xem và tạo bản nháp hóa đơn mà không bị hỏi lại liên tục. Mục tiêu đo là tỷ lệ hoàn thành đăng nhập, thời gian đến tác vụ đầu tiên và số yêu cầu hỗ trợ.
+**Need 1: Accountants log in easily every day.** The system supports passkeys and clear fallback methods; with a valid session, users can view and draft invoices without repeated prompts. Target metrics are login completion rate, time to first task, and support ticket count.
 
-**Nhu cầu 2: Việc đổi tài khoản nhận tiền cần độ tin cậy cao.** Ngoài quyền nghiệp vụ, dịch vụ yêu cầu bằng chứng xác thực đủ mới, hiển thị thông tin tài khoản mới để người dùng xác nhận và ghi sự kiện kiểm toán. Một token truy cập hợp lệ nhưng thiếu bằng chứng tăng cường không tự đủ để đổi thông tin. Nếu chính sách kinh doanh đòi hai người duyệt, đó là **kiểm soát phân quyền/quy trình phê duyệt** bổ sung, không phải MFA.
+**Need 2: Changing payout bank accounts requires high trust.** Beyond business permissions, the service requires sufficiently fresh authentication evidence, displays the new bank details for confirmation, and logs an audit event. A valid access token lacking elevated evidence is insufficient by itself to alter details. If business policy requires two approvers, that is an additional **authorization/approval workflow control**, not MFA.
 
-**Nhu cầu 3: Nhân viên nghỉ việc không được tiếp tục truy cập dữ liệu.** Khi khách hàng dùng SSO, cần hợp đồng kỹ thuật về đồng bộ/thu hồi danh tính, phiên và giới hạn hiệu lực token. Với tài khoản nội bộ, quản trị viên có luồng vô hiệu hóa và thu hồi phiên, kèm kiểm thử API thực tế.
+**Need 3: Offboarded employees must not keep accessing data.** When customers use SSO, establish technical contracts on identity sync/revocation, sessions, and token lifetime limits. For internal accounts, administrators have disable and session revocation flows backed by real API tests.
 
-**Nhu cầu 4: Người dùng làm mất thiết bị vẫn phải khôi phục được tài khoản.** Luồng khôi phục dùng bằng chứng phù hợp với rủi ro và kiểm tra độc lập với yếu tố đã mất; sau thay đổi credential nhạy cảm có thông báo và xử lý phiên cũ. Nhân viên hỗ trợ không được tùy ý xóa MFA chỉ vì người gọi biết tên, email hoặc số hóa đơn.
+**Need 4: Users who lose a device must still recover accounts.** Recovery flows use evidence commensurate with risk and verify independently of the lost factor; sensitive credential changes trigger alerts and handle old sessions. Support staff must not arbitrarily remove MFA merely because a caller knows a name, email, or invoice number.
 
-**Nhu cầu 5: Không trộn dữ liệu giữa hai doanh nghiệp.** Dù cùng một người có tài khoản ở nhiều tổ chức, ứng dụng phải giữ đúng ngữ cảnh tenant, xác thực danh tính liên kết có chủ ý và kiểm tra quyền trên từng tài nguyên. Trùng email giữa các nhà cung cấp danh tính không tự chứng minh hai danh tính là một.
+**Need 5: Never mix data between two companies.** Even if the same person holds accounts across multiple organizations, the app must preserve tenant context, authenticate linked identities intentionally, and check per-resource permissions. Matching emails across identity providers do not prove two identities are the same.
 
-### 7.2. Viết tiêu chí chấp nhận
+### 7.2. Writing acceptance criteria
 
-Các ví dụ sau mô tả kết quả cần quan sát được; đội phát triển sẽ bổ sung ngưỡng, thời gian và phương thức cụ thể theo quyết định sản phẩm.
+The following examples describe observable outcomes; engineering teams will supply specific thresholds, durations, and methods per product decisions.
 
-1. **Đăng nhập hợp lệ:** Với tài khoản đang hoạt động, khi người dùng hoàn tất đúng phương thức được hỗ trợ, ứng dụng tạo một phiên được ràng buộc với danh tính và tổ chức chính xác; lần truy cập vào dữ liệu của tổ chức khác vẫn bị kiểm tra quyền riêng.
-2. **Bảo vệ hành động nhạy cảm:** Với người dùng đã đăng nhập nhưng chưa có xác thực đủ mới, khi yêu cầu đổi thông tin nhận tiền, API chưa lưu thay đổi và trả về yêu cầu step-up; chỉ lưu sau khi xác thực, xác nhận nội dung và kiểm tra quyền thành công.
-3. **Từ chối replay:** Với mã thử thách hoặc mã khôi phục đã dùng, khi gửi lại mã đó, hệ thống từ chối và không tạo thêm phiên hay thay đổi credential.
-4. **Thu hồi truy cập:** Với tài khoản đã bị vô hiệu hóa, các yêu cầu mới không được tạo phiên; các phiên/token đang tồn tại bị chặn hoặc hết hiệu lực trong giới hạn thời gian mà doanh nghiệp đã cam kết và đã kiểm thử.
-5. **Khôi phục an toàn:** Với người dùng mất thiết bị, quy trình khôi phục cho phép người sở hữu hợp lệ lấy lại quyền truy cập bằng bằng chứng thích hợp; yêu cầu không đủ bằng chứng không được thêm credential mới dù có liên hệ qua hỗ trợ.
-6. **Không liên kết nhầm:** Với hai danh tính liên kết cùng email nhưng chưa xác nhận mối liên kết, hệ thống không tự gộp tài khoản hoặc cấp quyền truy cập dữ liệu của nhau.
+1. **Valid login:** For an active account, when a user completes a supported method correctly, the app creates a session bound to the exact identity and organization; attempts to access another organization's data still undergo separate permission checks.
+2. **Protecting sensitive actions:** For a logged-in user lacking sufficiently fresh authentication, when requesting a payout change, the API does not save the change and returns a step-up requirement; it saves only after authentication, content confirmation, and permission checks succeed.
+3. **Rejecting replay:** When an already-used challenge or recovery code is resubmitted, the system rejects it and neither creates an extra session nor alters credentials.
+4. **Access revocation:** For a disabled account, new requests cannot create sessions; existing sessions/tokens are blocked or expire within the timeframe committed by the business and verified by testing.
+5. **Secure recovery:** For a user who lost a device, the recovery flow lets the rightful owner regain access with appropriate evidence; requests lacking sufficient evidence cannot add new credentials even via support contact.
+6. **Preventing mislinking:** For two federated identities sharing an email without confirmed linking, the system does not auto-merge accounts or grant access to each other's data.
 
-### 7.3. Đo xem chính sách có phục vụ kinh doanh không
+### 7.3. Measuring whether policy serves the business
 
-Một bảng đo cần có cả chỉ số trải nghiệm lẫn chỉ số rủi ro:
+A scorecard must include both experience metrics and risk metrics:
 
-| Nhóm | Chỉ số gợi ý | Lưu ý khi đo |
+| Group | Suggested metrics | Measurement notes |
 | --- | --- | --- |
-| Trải nghiệm | Tỷ lệ đăng nhập hoàn thành; thời gian hoàn thành ở p50/p95; tỷ lệ bỏ dở step-up | Phân đoạn theo thiết bị, phương thức, nhóm khách hàng và tình trạng kết nối; tránh tính bot như người dùng thật. |
-| Bảo mật | Số vụ chiếm đoạt đã xác nhận; tỷ lệ thử thách rủi ro cao bị từ chối; số lần dùng lại token/mã thất bại | Phân biệt tấn công bị chặn với người dùng hợp lệ bị từ chối; số cảnh báo tăng không tự chứng minh tình hình xấu hơn. |
-| Hỗ trợ | Số ticket khôi phục trên mỗi 1.000 tài khoản hoạt động; thời gian khôi phục; số lần phải can thiệp thủ công | Theo dõi trường hợp khó và lạm dụng kênh hỗ trợ, không chỉ số ticket đóng được. |
-| Vận hành | Độ sẵn sàng và độ trễ của dịch vụ xác thực; lỗi tích hợp SSO; thời gian thu hồi truy cập | Định nghĩa cách đo, khoảng thời gian và xử lý khi nhà cung cấp ngoài gặp sự cố. |
-| Kinh doanh | Tỷ lệ hoàn thành hành trình chính sau đăng nhập; gian lận gây tổn thất; chi phí hỗ trợ | Phân tích cùng nhau để thấy tác dụng phụ khi tăng hoặc giảm ma sát. |
+| Experience | Login completion rate; p50/p95 completion time; step-up abandonment rate | Segment by device, method, customer tier, and network status; avoid counting bots as real users. |
+| Security | Confirmed account takeovers; high-risk challenge rejection rate; failed token/code replay attempts | Distinguish blocked attacks from wrongly rejected legitimate users; rising alert counts alone do not prove worsening posture. |
+| Support | Recovery tickets per 1,000 active accounts; recovery duration; manual intervention count | Track edge cases and support channel abuse, not just closed ticket counts. |
+| Operations | Auth service availability and latency; SSO integration errors; access revocation time | Define measurement methods, intervals, and fallback handling when external providers experience outages. |
+| Business | Completion rate of main post-login journeys; fraud losses; support cost | Analyze together to see side effects when increasing or reducing friction. |
 
-Chẳng hạn nhóm sản phẩm có thể **đề xuất** “95% người dùng hợp lệ hoàn tất đăng nhập trong 45 giây” rồi kiểm tra dữ liệu thực tế trước khi chốt mục tiêu. Đây chỉ là con số minh họa, không phải chuẩn chung cho mọi hệ thống. Tương tự, yêu cầu về độ sẵn sàng, thời gian thu hồi hoặc phương thức xác thực phải được thống nhất với chủ sở hữu nghiệp vụ, an ninh và khách hàng liên quan.
+For example, the product team might **propose** “95% of legitimate users complete login within 45 seconds” and validate against real data before finalizing targets. This is purely illustrative, not a universal standard. Likewise, availability, revocation times, or authentication methods must be agreed upon with business owners, security, and relevant customers.
 
-## 8. Những sai lầm thường gặp khi chuyển yêu cầu
+## 8. Common Mistakes When Translating Requirements
 
-- **“Có MFA là an toàn.”** MFA có nhiều mức chống phishing; yếu tố khôi phục, phiên và quy trình hỗ trợ có thể làm yếu toàn bộ hệ thống.
-- **“Đã đăng nhập thì được phép thao tác.”** Đăng nhập không thay thế kiểm tra quyền, ngữ cảnh tenant hay xác nhận cho hành động nhạy cảm.
-- **“Dùng SSO là xong trách nhiệm xác thực.”** Ứng dụng vẫn phải kiểm chứng assertion/token, bảo vệ phiên, xử lý liên kết danh tính và thu hồi.
-- **“Email đã xác minh là biết chắc người đó là ai.”** Xác minh email chủ yếu chứng minh quyền kiểm soát một hộp thư tại một thời điểm, không tự xác minh danh tính pháp lý hoặc thẩm quyền doanh nghiệp.
-- **“Người dùng mất yếu tố thì hỗ trợ tắt MFA.”** Nếu không có bằng chứng tương đương và kiểm soát, đó là con đường tấn công thuận lợi nhất.
-- **“Tăng bảo mật bằng cách hỏi lại mật khẩu ở mọi màn hình.”** Cách này có thể gây mệt mỏi, tăng khả năng phishing và làm giảm chuyển đổi; hãy gắn kiểm tra tăng cường với rủi ro và độ mới của xác thực.
-- **“Chỉ theo dõi số lượt đăng nhập thành công.”** Con số đó không cho biết có bao nhiêu người thật bị chặn nhầm, bao nhiêu phiên bị chiếm hay bao nhiêu giao dịch bị lạm dụng.
+- **“Having MFA means we're safe.”** MFA varies in phishing resistance; recovery factors, sessions, and support workflows can weaken the entire system.
+- **“Logged in means allowed to act.”** Login does not replace permission checks, tenant context, or confirmation on sensitive actions.
+- **“Using SSO finishes our authentication responsibility.”** The app must still verify assertions/tokens, protect sessions, handle identity linking, and manage revocation.
+- **“Verified email proves who the person is.”** Email verification primarily proves control of a mailbox at a point in time, not legal identity or corporate authority.
+- **“If a user loses a factor, support turns off MFA.”** Without equivalent evidence and controls, this is the easiest attack path.
+- **“Increase security by prompting for passwords on every screen.”** This causes fatigue, increases phishing exposure, and hurts conversion; tie enhanced checks to risk and authentication freshness.
+- **“Only track successful logins.”** That metric hides how many real users were wrongly blocked, how many sessions were hijacked, or how many transactions were abused.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercise
 
-Một ứng dụng đặt lịch khám cho phép người dùng xem lịch hẹn, tải tài liệu cá nhân và đổi số điện thoại dùng để khôi phục tài khoản. Doanh nghiệp muốn giảm tỷ lệ bỏ dở đăng nhập nhưng không để kẻ tấn công lợi dụng một phiên bị đánh cắp để đổi phương thức khôi phục.
+A medical appointment booking app allows users to view appointments, download personal documents, and change the phone number used for account recovery. The business wants to cut login drop-off without letting an attacker abuse a stolen session to change recovery methods.
 
-Hãy tự trả lời:
+Answer for yourself:
 
-1. Những hành động nào có thể dùng phiên hiện tại, hành động nào cần xác thực đủ mới? Vì sao?
-2. Ranh giới tin cậy nằm ở đâu khi thiết bị yêu cầu đổi số điện thoại, và máy chủ phải kiểm tra những gì?
-3. Nếu người dùng mất cả thiết bị và số điện thoại, quy trình hỗ trợ cần những bảo đảm nào để vừa khôi phục được tài khoản vừa chống mạo danh?
-4. Chọn ít nhất hai chỉ số trải nghiệm và hai chỉ số an ninh để kiểm tra xem chính sách mới có đạt mục tiêu kinh doanh hay không.
+1. Which actions can rely on the current session, and which require sufficiently fresh authentication? Why?
+2. Where is the trust boundary when a device requests changing the phone number, and what must the server check?
+3. If a user loses both device and phone number, what safeguards does the support workflow need to both recover the account and prevent impersonation?
+4. Choose at least two experience metrics and two security metrics to verify whether the new policy achieves business goals.
 
-**Gợi ý đánh giá:** lời giải tốt phải nói rõ tác nhân, tài sản, rủi ro, phương thức xác thực, trạng thái thất bại, tiêu chí kiểm thử và ảnh hưởng đến trải nghiệm. Không có một công nghệ duy nhất phù hợp với mọi sản phẩm; chính sách đúng là chính sách phù hợp với hành động cần bảo vệ và có thể đo được hiệu quả thực tế.
+**Evaluation hint:** a good solution clearly states actors, assets, risks, authentication methods, failure states, test criteria, and impact on user experience. No single technology fits every product; the right policy is one suited to the protected action and measurable in real-world effectiveness.

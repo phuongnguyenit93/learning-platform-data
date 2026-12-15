@@ -1,79 +1,79 @@
 # Allowlist validation
 
-## 1. Từ “lọc dữ liệu nguy hiểm” đến định nghĩa dữ liệu được chấp nhận
+## 1. From "filtering dangerous data" to defining accepted data
 
-Allowlist validation là cách kiểm tra đầu vào bằng cách mô tả rõ miền giá trị được phép, sau đó từ chối giá trị nằm ngoài miền đó. Miền hợp lệ có thể là một tập hữu hạn như `CSV`, `JSON`; một cấu trúc có quy tắc như mã đơn hàng; hoặc một tập điều kiện kết hợp về kiểu, độ dài, khoảng giá trị và quan hệ nghiệp vụ.
+Allowlist validation is an approach to checking input by explicitly describing the allowed value domain and rejecting values outside that domain. The valid domain can be a finite set such as `CSV`, `JSON`; a structured format such as an order ID; or a combined set of conditions on type, length, value range, and business relationships.
 
-Trong thiết kế yêu cầu bảo mật, mục tiêu không chỉ là chọn một biểu thức chính quy. Cần chuyển rủi ro tại biên tin cậy thành một hợp đồng có thể triển khai và kiểm chứng: hệ thống nhận dữ liệu nào, hiểu dữ liệu đó theo cách nào, ai được quyết định các giá trị hợp lệ và điều gì xảy ra khi đầu vào không đạt yêu cầu.
+In security requirements design, the goal is not merely choosing a regular expression. Risks at a trust boundary must be translated into an implementable and verifiable contract: which data the system accepts, how it interprets that data, who decides the valid values, and what happens when input fails requirements.
 
-Ví dụ, câu “kiểm tra định dạng xuất báo cáo” chưa đủ rõ. Một đặc tả tốt hơn là:
+For example, "check the report export format" is not clear enough. A better specification is:
 
-> API xuất báo cáo chỉ chấp nhận trường `format` có kiểu JSON string, với giá trị chính xác là `CSV` hoặc `JSON`. Trường này bắt buộc, phân biệt chữ hoa và chữ thường; không tự cắt khoảng trắng hay chuyển đổi kiểu. Giá trị khác làm request bị từ chối trước khi tạo job xuất báo cáo.
+> The report export API accepts only the `format` field of JSON string type, with the exact value `CSV` or `JSON`. This field is required and case-sensitive; do not auto-trim whitespace or coerce types. Any other value causes the request to be rejected before creating an export job.
 
-Đặc tả này tạo ra được cả nhánh xử lý và bằng chứng kiểm thử. `CSV` được chấp nhận, còn `csv`, ` CSV`, `null`, số `1` và chuỗi rỗng đều có kết quả xác định.
+This specification produces both processing branches and test evidence. `CSV` is accepted, while `csv`, ` CSV`, `null`, number `1`, and empty string each have a deterministic outcome.
 
-Sau bài học, người học cần có thể xác định miền hợp lệ của một đầu vào, phân biệt các lớp kiểm tra, viết yêu cầu allowlist đo được và chỉ ra giới hạn của cơ chế này trong kiến trúc bảo mật.
+After this lesson, learners should be able to define an input's valid domain, distinguish validation layers, write measurable allowlist requirements, and identify the limits of this mechanism in security architecture.
 
-## 2. Allowlist thực sự kiểm tra điều gì?
+## 2. What does an allowlist actually check?
 
-### 2.1. Mô hình miền hợp lệ
+### 2.1. Valid domain model
 
-Gọi `x` là giá trị đã được parser chuyển thành biểu diễn nội bộ và `c` là ngữ cảnh xử lý. Quy tắc chấp nhận có thể được diễn đạt như sau:
+Let `x` be the value parsed into an internal representation and `c` be the processing context. The acceptance rule can be expressed as:
 
 ```text
 Accept(x, c) =
-    đúng kiểu
-    AND đúng cấu trúc
-    AND nằm trong giới hạn tài nguyên
-    AND đúng cú pháp
-    AND đúng ngữ nghĩa của trường
-    AND thỏa quan hệ giữa các trường
-    AND phù hợp chính sách áp dụng cho ngữ cảnh c
+    correct type
+    AND valid structure
+    AND within resource limits
+    AND valid syntax
+    AND valid field semantics
+    AND satisfies cross-field relationships
+    AND complies with policy applicable to context c
 ```
 
-Không phải trường nào cũng cần mọi điều kiện. Với `format`, tập hai giá trị là đủ cho quy tắc của trường. Với khoảng thời gian báo cáo, từng ngày phải hợp lệ và quan hệ giữa hai ngày cũng phải hợp lệ.
+Not every field needs every condition. For `format`, a set of two values suffices for the field rule. For a report date range, each date must be valid and the relationship between the two dates must also be valid.
 
-Ngữ cảnh `c` phải đến từ nguồn đáng tin cậy. Nếu allowlist phụ thuộc tenant, hệ thống phải lấy tenant từ danh tính đã xác thực và dữ liệu phân quyền phía máy chủ, thay vì tin vào `tenantId` do request tự khai báo.
+Context `c` must come from a trusted source. If an allowlist depends on the tenant, the system must obtain the tenant from authenticated identity and server-side authorization data rather than trusting a self-declared `tenantId` in the request.
 
-### 2.2. Tập hữu hạn và miền có cấu trúc
+### 2.2. Finite sets and structured domains
 
-| Loại đầu vào | Cách mô tả allowlist | Ví dụ yêu cầu |
+| Input type | How to describe the allowlist | Example requirement |
 | --- | --- | --- |
-| Lựa chọn hữu hạn | Danh sách giá trị chính xác | `sortDirection` chỉ nhận `ASC` hoặc `DESC` |
-| Mã định danh do hệ thống quy định | Bảng chữ cái, độ dài, cấu trúc | Mã kho gồm 3 chữ ASCII hoa, dấu `-` và 4 chữ số ASCII |
-| Số lượng | Kiểu số và khoảng cho phép | `pageSize` là số nguyên từ 1 đến 100 |
-| Ngày tháng | Cú pháp và parser lịch | Ngày theo `yyyy-MM-dd`, phải tồn tại trong lịch |
-| Danh sách | Kiểu phần tử, miền giá trị, giới hạn và quan hệ | Tối đa 10 cột, không trùng, mỗi cột thuộc tập cột của báo cáo |
-| Văn bản tự do | Miền văn bản cùng các ràng buộc phù hợp | Nội dung phản hồi có giới hạn kích thước, chính sách Unicode và quy tắc lưu trữ rõ ràng |
+| Finite choice | Exact list of values | `sortDirection` accepts only `ASC` or `DESC` |
+| System-defined identifier | Alphabet, length, structure | Warehouse code consists of 3 uppercase ASCII letters, `-`, and 4 ASCII digits |
+| Quantity | Numeric type and allowed range | `pageSize` is an integer from 1 to 100 |
+| Date | Syntax and calendar parser | Date in `yyyy-MM-dd`, must exist in the calendar |
+| List | Element type, value domain, limits, and relationships | At most 10 columns, no duplicates, each column in the report's column set |
+| Free-form text | Text domain with appropriate constraints | Feedback content has explicit size limits, Unicode policy, and storage rules |
 
-“Allowlist” không đồng nghĩa với “chỉ cho chữ và số”. Chính sách cho một mã máy có thể rất hẹp, trong khi chính sách cho tên người phải hỗ trợ dấu, khoảng trắng và nhiều hệ chữ theo nhu cầu sản phẩm.
+"Allowlist" is not synonymous with "alphanumeric only." A machine code policy can be very narrow, whereas a person-name policy must support accents, spaces, and multiple scripts according to product needs.
 
-### 2.3. Quan hệ với denylist
+### 2.3. Relationship with denylist
 
-Denylist liệt kê các giá trị hoặc mẫu cần từ chối. Allowlist mô tả các giá trị được chấp nhận. Khi miền hợp lệ nhỏ và rõ, allowlist thường giúp đặc tả dễ kiểm chứng hơn vì giá trị chưa biết mặc định không được nhận.
+A denylist enumerates values or patterns to reject. An allowlist describes values that are accepted. When the valid domain is small and clear, an allowlist typically makes specifications easier to verify because unknown values are not accepted by default.
 
-Ví dụ, chỉ chặn dấu `;` trong `sortBy` không định nghĩa được một trường sắp xếp hợp lệ. Yêu cầu “chỉ nhận `createdAt`, `amount`, `status`” xác định được đầy đủ lựa chọn mà API hỗ trợ.
+For example, merely blocking `;` in `sortBy` does not define a valid sort field. Requiring "accept only `createdAt`, `amount`, `status`" defines the complete set of options supported by the API.
 
-Denylist vẫn có vai trò bổ sung, chẳng hạn chặn một tài khoản đã xác định là bị lạm dụng. Nó không thay thế cho hợp đồng dữ liệu đầu vào, cũng như allowlist cú pháp không thay thế cho kiểm soát lạm dụng.
+Denylists still have a complementary role, such as blocking an account confirmed to be abused. It does not replace the input data contract, just as a syntactic allowlist does not replace abuse controls.
 
-## 3. Đặt kiểm tra tại đúng biên tin cậy
+## 3. Placing checks at the right trust boundary
 
-Đầu vào không chỉ đến từ biểu mẫu trình duyệt. Một dịch vụ có thể nhận dữ liệu qua API, message broker, webhook, file import, command-line, tác vụ định kỳ hoặc cơ sở dữ liệu đã chứa dữ liệu do bên khác tạo.
+Input does not come solely from browser forms. A service can receive data via APIs, message brokers, webhooks, file imports, command-line, scheduled jobs, or databases already holding data created by another party.
 
-Yêu cầu cần chỉ rõ biên mà tại đó dữ liệu bắt đầu được coi là dữ liệu ứng dụng đã hợp lệ. Kiểm tra ở giao diện giúp người dùng sửa lỗi nhanh, nhưng phía máy chủ phải tự thực thi hợp đồng. Client, script hoặc dịch vụ tích hợp đều có thể bỏ qua giao diện.
+Requirements must clearly identify the boundary at which data begins to be treated as validated application data. UI checks help users fix mistakes quickly, but the server side must enforce the contract itself. Clients, scripts, or integrated services can bypass the UI.
 
-Một luồng xử lý điển hình là:
+A typical processing flow is:
 
 ```mermaid
 flowchart TD
-    A[Nhận dữ liệu ngoài biên tin cậy] --> B[Giới hạn kích thước và chi phí đọc]
-    B --> C[Parse theo giao thức đã công bố]
-    C --> D[Kiểm tra cấu trúc và kiểu]
-    D --> E[Chuẩn hóa theo chính sách nếu có]
-    E --> F[Kiểm tra allowlist và quan hệ trường]
-    F --> G[Kiểm tra quyền theo tài nguyên và ngữ cảnh]
-    G --> H[Thực thi nghiệp vụ]
-    B --> X[Từ chối và trả lỗi có kiểm soát]
+    A[Receive data outside trust boundary] --> B[Enforce size and read cost limits]
+    B --> C[Parse per published protocol]
+    C --> D[Check structure and types]
+    D --> E[Normalize per policy if applicable]
+    E --> F[Check allowlist and field relationships]
+    F --> G[Check permissions by resource and context]
+    G --> H[Execute business logic]
+    B --> X[Reject and return controlled error]
     C --> X
     D --> X
     E --> X
@@ -81,110 +81,110 @@ flowchart TD
     G --> X
 ```
 
-Sơ đồ thể hiện các trách nhiệm, không bắt buộc mọi hệ thống có đúng thứ tự vật lý này. Chẳng hạn, xác thực và giới hạn tần suất có thể diễn ra trước khi đọc toàn bộ body; quyền truy cập sơ bộ có thể được kiểm tra trước khi parse nghiệp vụ. Điều phải bảo đảm là dữ liệu không đạt hợp đồng không được dùng để gây tác động nghiệp vụ.
+The diagram illustrates responsibilities, not a mandate for every system to have this exact physical order. For example, authentication and rate limiting may occur before reading the entire body; preliminary access checks may occur before business parsing. What must be guaranteed is that non-compliant data is never used to produce business effects.
 
-Nếu có giải nén hoặc xử lý file, giới hạn phải áp dụng cả cho dữ liệu sau giải nén và các giai đoạn xử lý tốn tài nguyên. Chỉ giới hạn độ dài chuỗi sau khi đã đọc, giải nén và parse toàn bộ request là quá muộn để bảo vệ các bước đó.
+If decompression or file processing is involved, limits must also apply to decompressed data and resource-intensive stages. Limiting string length only after reading, decompressing, and parsing the entire request is too late to protect those steps.
 
-## 4. Viết yêu cầu allowlist có thể kiểm chứng
+## 4. Writing verifiable allowlist requirements
 
-Một yêu cầu cho từng trường nên trả lời đủ các câu hỏi sau:
+A requirement for each field should answer the following questions:
 
-1. Trường xuất hiện ở đâu: path, query, header, body, file hay message?
-2. Kiểu dữ liệu chính xác là gì? Có cho phép ép kiểu không?
-3. Trường bắt buộc hay tùy chọn? Phân biệt thiếu, `null` và rỗng như thế nào?
-4. Miền giá trị gồm những gì? Có phân biệt hoa thường, khoảng trắng và Unicode không?
-5. Giới hạn kích thước tính bằng byte, code point hay đơn vị khác?
-6. Có bước chuẩn hóa nào trước khi so sánh? Biểu diễn nào được lưu và sử dụng tiếp?
-7. Có quan hệ với trường khác, tài nguyên, tenant hoặc trạng thái nghiệp vụ không?
-8. Khi lỗi, hệ thống trả mã gì, ghi nhận gì và bảo đảm chưa tạo tác động nào?
+1. Where does the field appear: path, query, header, body, file, or message?
+2. What is the exact data type? Is type coercion permitted?
+3. Is the field required or optional? How are missing, `null`, and empty distinguished?
+4. What is the value domain? Is it case-, whitespace-, and Unicode-sensitive?
+5. Are size limits measured in bytes, code points, or another unit?
+6. Is there any normalization step before comparison? Which representation is stored and used downstream?
+7. Are there relationships with other fields, resources, tenants, or business states?
+8. On failure, what code does the system return, what does it record, and what guarantees ensure no side effects occurred?
 
-Ví dụ một yêu cầu hoàn chỉnh cho trường sắp xếp:
+Example of a complete requirement for a sort field:
 
 ```text
 ID: SEC-VAL-SORT-01
-Nguồn: query parameter sortBy của API danh sách giao dịch.
-Kiểu: đúng một giá trị chuỗi; lặp tham số bị từ chối.
-Miền hợp lệ: createdAt, amount, status; so sánh chính xác.
-Giá trị thiếu: sử dụng createdAt theo hợp đồng API.
-Giá trị rỗng hoặc null biểu diễn bằng chuỗi: bị từ chối.
-Chuẩn hóa: không trim, không đổi hoa thường, không decode lần hai.
-Thực thi: ánh xạ khóa hợp lệ sang biểu thức truy vấn do máy chủ định nghĩa.
-Lỗi: trả mã INVALID_SORT_FIELD; không gửi truy vấn danh sách xuống kho dữ liệu.
-Bằng chứng: kiểm thử từng giá trị hợp lệ và các trường hợp ngoài miền.
+Source: query parameter sortBy of the transaction list API.
+Type: single string value; duplicate parameters are rejected.
+Valid domain: createdAt, amount, status; exact match.
+Missing value: use createdAt per API contract.
+Empty value or string "null": rejected.
+Normalization: no trimming, no case folding, no second decoding.
+Execution: map the valid key to a server-defined query expression.
+Error: return code INVALID_SORT_FIELD; do not send list query to data store.
+Evidence: test each valid value and out-of-domain cases.
 ```
 
-Phần ánh xạ là một quyết định kiến trúc quan trọng. Sau khi nhận `createdAt`, hệ thống chọn một biểu thức sắp xếp được định nghĩa sẵn. Nó không biến việc kiểm tra chuỗi thành lý do để nối nguyên chuỗi người dùng vào câu lệnh tùy ý.
+The mapping step is an important architectural decision. After receiving `createdAt`, the system selects a predefined sort expression. It does not turn checking the string into an excuse to concatenate raw user strings into an arbitrary statement.
 
-Giá trị mặc định chỉ áp dụng cho trường hợp được đặc tả, ví dụ thiếu trường. Đầu vào sai không nên âm thầm biến thành lựa chọn mặc định vì cách đó che giấu lỗi tích hợp và có thể khiến hệ thống thực hiện thao tác khác với ý định của người gọi.
+Default values apply only to specified cases, such as a missing field. Invalid input should not silently turn into a default option because that hides integration bugs and can cause the system to perform an action different from the caller's intent.
 
-## 5. Các lớp kiểm tra thường bị bỏ sót
+## 5. Validation layers frequently overlooked
 
-### 5.1. Cấu trúc request
+### 5.1. Request structure
 
-Allowlist có thể áp dụng cho cả tên thuộc tính. Một API tạo yêu cầu xuất báo cáo có thể chỉ cho phép năm field đã công bố. Các field như `isAdmin`, `ownerId`, `approved` hoặc `tenantId` không được tự động gán vào entity chỉ vì bộ chuyển đổi có setter tương ứng.
+Allowlists can also apply to property names. A report export request API may allow only the five published fields. Fields like `isAdmin`, `ownerId`, `approved`, or `tenantId` must not be bound automatically onto an entity just because a mapper finds matching setters.
 
-Đặc tả phải quyết định rõ xử lý field không biết: từ chối, hoặc bỏ qua theo một hợp đồng tương thích đã được đánh giá. Với endpoint có tác động nhạy cảm, từ chối field ngoài schema thường làm lỗi tích hợp và ý đồ gửi thừa thuộc tính dễ phát hiện hơn.
+The specification must decide explicitly how unknown fields are handled: rejected, or ignored under an evaluated compatibility contract. On endpoints with sensitive effects, rejecting out-of-schema fields generally makes integration errors and attempts to inject extra properties easier to detect.
 
-Nếu chính sách từ chối JSON key trùng, nó phải được thực thi khi parse. Sau khi JSON đã bị chuyển thành một map giữ một giá trị cho mỗi key, thông tin về key trùng có thể đã mất. Tương tự, chính sách cho query parameter lặp phải nhất quán giữa gateway, framework và ứng dụng.
+If the policy rejects duplicate JSON keys, it must be enforced during parsing. Once JSON has been converted into a map keeping one value per key, information about duplicate keys may already be lost. Likewise, the policy for duplicate query parameters must be consistent across gateway, framework, and application.
 
-### 5.2. Kiểu dữ liệu
+### 5.2. Data types
 
-Các biểu diễn `1`, `"1"`, `1.0`, `true`, `null` không mặc nhiên tương đương. Framework có thể tự ép kiểu nếu được cấu hình rộng. Yêu cầu bảo mật phải chỉ rõ có cho phép các chuyển đổi đó hay không và kiểm tra tại nơi còn giữ được kiểu của dữ liệu nguồn.
+Representations `1`, `"1"`, `1.0`, `true`, `null` are not implicitly equivalent. Frameworks may coerce types automatically if configured permissively. Security requirements must state whether those conversions are permitted and check where the source data type is still preserved.
 
-Với trường số nguyên, cần xác định miền giá trị và cách xử lý tràn số. Không chuyển một số quá lớn sang kiểu nhỏ rồi mới kiểm tra khoảng. Với số tiền, phải xác định đơn vị, số chữ số thập phân và quy tắc làm tròn theo nghiệp vụ; một regex ký tự đơn thuần không thể thay thế cho đặc tả đó.
+For integer fields, define the value domain and overflow handling. Do not cast an oversized number to a narrower type before checking the range. For monetary amounts, specify currency unit, decimal places, and business rounding rules; a simple character regex cannot replace that specification.
 
-### 5.3. Cú pháp và ngữ nghĩa
+### 5.3. Syntax and semantics
 
-Chuỗi `2026-02-31` có thể khớp mẫu bốn chữ số, dấu gạch ngang, hai chữ số, dấu gạch ngang, hai chữ số. Nó vẫn không phải một ngày hợp lệ.
+The string `2026-02-31` may match a pattern of four digits, hyphen, two digits, hyphen, two digits. It is still not a valid date.
 
-Tương tự, hai ngày đều hợp lệ riêng lẻ nhưng khoảng `[from, to)` có thể âm, rỗng hoặc vượt quá thời gian truy vấn cho phép. Cần kiểm tra cấu trúc bằng công cụ phù hợp và kiểm tra quan hệ bằng quy tắc nghiệp vụ rõ ràng.
+Similarly, two dates may be individually valid while the range `[from, to)` is negative, empty, or exceeds the allowed query span. Structure should be checked with appropriate tools and relationships with explicit business rules.
 
-### 5.4. Quyền và trạng thái tài nguyên
+### 5.4. Authorization and resource state
 
-Một ID có hình thức hợp lệ không chứng minh người gọi được phép truy cập tài nguyên mang ID đó. Allowlist cột báo cáo cũng không chứng minh người dùng được xuất dữ liệu của mọi tenant.
+A well-formed ID does not prove the caller is allowed to access the resource with that ID. A report column allowlist also does not prove the user may export every tenant's data.
 
-Nếu yêu cầu phụ thuộc trạng thái có thể thay đổi, như mã khuyến mại đang hoạt động hoặc danh sách đích được phép, cần quy định thời điểm kiểm tra và sự nhất quán khi sử dụng. Một job chạy sau vài giờ có thể cần kiểm tra lại quyền và chính sách nhạy cảm trước khi đọc dữ liệu, thay vì dựa hoàn toàn vào kết quả lúc tạo job.
+If a requirement depends on mutable state, such as an active promo code or an allowed destination list, specify check timing and consistency at time of use. A job running several hours later may need to re-check permissions and sensitive policies before reading data, rather than relying solely on the result at job creation time.
 
-## 6. Chuẩn hóa, Unicode và đơn vị độ dài
+## 6. Normalization, Unicode, and length units
 
-### 6.1. Chuẩn hóa phải có mục đích cụ thể
+### 6.1. Normalization must serve a specific purpose
 
-Trim khoảng trắng, chuyển hoa thường và chuẩn hóa Unicode đều làm thay đổi cách hệ thống nhận diện giá trị. Có thể cho phép chúng, nhưng phải ghi rõ trong hợp đồng.
+Trimming whitespace, changing case, and Unicode normalization all alter how the system identifies values. They can be permitted, but must be stated explicitly in the contract.
 
-Ví dụ, nếu mã trạng thái chỉ nhận token ASCII chính xác, `CSV`, `csv` và `ＣＳＶ` là ba chuỗi khác nhau. Việc tự chuyển đổi token có thể mở rộng miền hợp lệ ngoài điều mà nhà thiết kế dự định.
+For example, if a status code accepts exact ASCII tokens only, `CSV`, `csv`, and `ＣＳＶ` are three different strings. Automatically transforming tokens can widen the accepted domain beyond what the designer intended.
 
-Với tên hiển thị tiếng Việt, chính sách Unicode khác là hợp lý. Một ký tự có dấu có thể được biểu diễn bằng một code point hoặc bằng nhiều code point kết hợp. Nếu sản phẩm chọn chuẩn hóa NFC, cần chỉ rõ bước chuẩn hóa, giới hạn trước và sau chuẩn hóa, cũng như biểu diễn nào được lưu, so sánh và dùng để kiểm tra trùng.
+For Vietnamese display names, a different Unicode policy makes sense. An accented character can be represented by a precomposed code point or by multiple combining code points. If the product chooses NFC normalization, specify the normalization step, pre- and post-normalization limits, and which representation is stored, compared, and checked for duplicates.
 
-Không có một chính sách chuẩn hóa đúng cho mọi field. Mật khẩu, token ký số, mã xác thực và dữ liệu định danh có thể có yêu cầu bảo toàn khác hẳn tên hiển thị. Không áp dụng một hàm “làm sạch chung” cho toàn bộ request.
+No single normalization policy is right for every field. Passwords, signed tokens, verification codes, and identity data can have preservation requirements quite different from display names. Do not apply a single "generic sanitizer" across the entire request.
 
-### 6.2. Không kiểm tra một biểu diễn rồi dùng biểu diễn khác
+### 6.2. Do not validate one representation and use another
 
-Một lỗi thiết kế là kiểm tra chuỗi ban đầu, sau đó tiếp tục decode hoặc biến đổi và dùng kết quả mới trong thao tác nhạy cảm. Giá trị đã được chấp nhận lúc đầu không bảo đảm giá trị sau biến đổi vẫn thuộc miền hợp lệ.
+A common design flaw is validating an initial string, then continuing to decode or transform it and using the new result in a sensitive operation. A value accepted initially does not guarantee the transformed value remains within the valid domain.
 
-Đối với từng giao thức, cần quy định thành phần nào decode, decode bao nhiêu lần và thành phần nào chịu trách nhiệm xác định biểu diễn cuối cùng. Không tự URL-decode lần nữa một giá trị mà framework đã decode chỉ vì trong chuỗi còn có ký tự `%`.
+For each protocol, define which component decodes, how many times it decodes, and which component determines the final representation. Do not URL-decode a value a second time after the framework has already decoded it merely because `%` still appears in the string.
 
-Nguyên tắc thực thi là: kiểm tra biểu diễn mà nghiệp vụ sẽ sử dụng, đồng thời chặn chi phí và kích thước từ các giai đoạn trước. Nếu nghiệp vụ tiếp tục chuyển đổi sang một cấu trúc khác, cấu trúc đó cần hợp đồng phù hợp riêng.
+The enforcement principle is: validate the representation the business logic will use, while capping costs and sizes at earlier stages. If the business logic transforms it further into another structure, that structure needs its own appropriate contract.
 
-### 6.3. “Tối đa 100 ký tự” chưa đủ rõ
+### 6.3. "Maximum 100 characters" is not clear enough
 
-Trong Java, `String.length()` đếm UTF-16 code unit. Nó không luôn bằng số Unicode code point, số byte UTF-8 hoặc số ký tự mà người dùng nhìn thấy.
+In Java, `String.length()` counts UTF-16 code units. It does not always equal the number of Unicode code points, UTF-8 bytes, or user-perceived characters.
 
-Một đặc tả có thể tách các giới hạn:
+A specification can separate the limits:
 
-- Body truyền vào tối đa một số byte được quy định ở tầng HTTP.
-- Tên hiển thị sau chuẩn hóa tối đa một số code point theo chính sách sản phẩm.
-- Mã máy chỉ dùng ASCII nên số byte UTF-8 và số code unit trùng nhau trong miền hợp lệ.
-- Cột lưu trữ phải hỗ trợ biểu diễn được chấp nhận và có giới hạn tương thích.
+- Incoming body at most a specified number of bytes at the HTTP layer.
+- Post-normalization display name at most a specified number of code points per product policy.
+- Machine codes use ASCII only, so UTF-8 bytes and code units coincide within the valid domain.
+- Storage columns must support the accepted representation and have compatible limits.
 
-Các con số phải đến từ yêu cầu thực tế. Không chọn giới hạn quá hẹp cho tên người chỉ vì nó thuận tiện để viết regex, cũng không coi giới hạn cột dữ liệu là thay thế cho giới hạn tài nguyên đầu vào.
+Numbers must come from real requirements. Do not pick an overly narrow limit for personal names just to make writing a regex convenient, nor treat a database column limit as a substitute for input resource bounds.
 
-## 7. Ví dụ đặc tả: API yêu cầu xuất báo cáo
+## 7. Specification example: report export request API
 
-Giả sử dịch vụ cho phép người dùng yêu cầu báo cáo hoạt động tài khoản hoặc tổng hợp thanh toán. Rủi ro gồm gửi lựa chọn chưa hỗ trợ, yêu cầu khoảng dữ liệu quá lớn, chọn cột không thuộc loại báo cáo và cố gán thuộc tính máy chủ quản lý.
+Suppose a service lets users request account activity or payment summary reports. Risks include sending unsupported options, requesting oversized data spans, selecting columns belonging to another report type, and attempting to assign server-managed attributes.
 
-Các giá trị trong ví dụ dưới đây là quyết định minh họa của sản phẩm, không phải giới hạn áp dụng chung cho mọi hệ thống.
+Values in the example below are illustrative product decisions, not universal limits applicable to every system.
 
-### 7.1. Hợp đồng đầu vào
+### 7.1. Input contract
 
 ```json
 {
@@ -196,40 +196,40 @@ Các giá trị trong ví dụ dưới đây là quyết định minh họa củ
 }
 ```
 
-| Thành phần | Miền hợp lệ và chính sách |
+| Component | Valid domain and policy |
 | --- | --- |
-| Body | JSON object; đúng năm thuộc tính trên; không có key trùng |
-| `reportType` | String chính xác: `ACCOUNT_ACTIVITY` hoặc `PAYMENT_SUMMARY` |
-| `from`, `to` | String ASCII đúng `yyyy-MM-dd`, ngày lịch hợp lệ; chỉ nhận năm bốn chữ số từ `0001` đến `9999` |
-| Khoảng thời gian | `[from, to)` theo ngày UTC, có từ 1 đến 31 ngày |
-| `format` | String chính xác: `CSV` hoặc `JSON` |
-| `columns` | JSON array từ 1 đến 10 phần tử string; không trùng |
-| Cột cho `ACCOUNT_ACTIVITY` | `EVENT_TIME`, `ACTION`, `ACTOR_ID` |
-| Cột cho `PAYMENT_SUMMARY` | `PAYMENT_DATE`, `CURRENCY`, `TOTAL_AMOUNT` |
-| Trường bắt buộc | Cả năm trường; không nhận `null` |
-| Chuẩn hóa token | Không trim, không đổi hoa thường, không ép kiểu |
-| Thuộc tính máy chủ quản lý | Chủ sở hữu, tenant và trạng thái job được lấy từ ngữ cảnh tin cậy hoặc tạo phía máy chủ |
+| Body | JSON object; exactly the five properties above; no duplicate keys |
+| `reportType` | Exact string: `ACCOUNT_ACTIVITY` or `PAYMENT_SUMMARY` |
+| `from`, `to` | ASCII string matching `yyyy-MM-dd`, valid calendar date; four-digit year from `0001` to `9999` only |
+| Time range | `[from, to)` in UTC days, containing 1 to 31 days |
+| `format` | Exact string: `CSV` or `JSON` |
+| `columns` | JSON array of 1 to 10 string elements; no duplicates |
+| Columns for `ACCOUNT_ACTIVITY` | `EVENT_TIME`, `ACTION`, `ACTOR_ID` |
+| Columns for `PAYMENT_SUMMARY` | `PAYMENT_DATE`, `CURRENCY`, `TOTAL_AMOUNT` |
+| Required fields | All five fields; `null` rejected |
+| Token normalization | No trim, no case folding, no type coercion |
+| Server-managed attributes | Owner, tenant, and job status derived from trusted context or generated server-side |
 
-Quy tắc khoảng ngày UTC cần được triển khai thống nhất khi chuyển sang thời điểm truy vấn. Hai mốc ngày tương ứng các thời điểm bắt đầu ngày UTC; mốc `to` không nằm trong kết quả. Nếu sản phẩm cần múi giờ nghiệp vụ khác, phải sửa hợp đồng và cách chuyển đổi đồng thời.
+The UTC date range rule must be implemented consistently when converting to query timestamps. The two dates correspond to the starts of UTC days; the `to` boundary is excluded from results. If the product requires a different business timezone, the contract and conversion must be updated together.
 
-### 7.2. Yêu cầu bảo mật dẫn xuất từ rủi ro
+### 7.2. Risk-derived security requirements
 
 ```text
-SEC-EXP-01: Backend thực thi schema và allowlist trước khi tạo job.
-SEC-EXP-02: Không gán trực tiếp request vào entity lưu trữ.
-SEC-EXP-03: Loại báo cáo, định dạng và cột ngoài miền đều bị từ chối.
-SEC-EXP-04: Khoảng báo cáo phải có 1..31 ngày theo khoảng nửa mở đã đặc tả.
-SEC-EXP-05: Cột hợp lệ phải thuộc chính loại báo cáo đang được yêu cầu.
-SEC-EXP-06: Tenant và chủ sở hữu không được lấy từ thuộc tính client tự khai báo.
-SEC-EXP-07: Request lỗi không tạo job, không phát message yêu cầu xuất dữ liệu.
-SEC-EXP-08: Dữ liệu đầu vào lỗi không được phản chiếu nguyên vẹn vào lỗi công khai.
+SEC-EXP-01: Backend enforces schema and allowlist before creating a job.
+SEC-EXP-02: Do not bind request data directly onto persistence entities.
+SEC-EXP-03: Report types, formats, and columns outside the domain are rejected.
+SEC-EXP-04: Report span must be 1..31 days under the specified half-open interval.
+SEC-EXP-05: Valid columns must belong to the specific report type being requested.
+SEC-EXP-06: Tenant and owner must not be taken from client-declared attributes.
+SEC-EXP-07: Failed requests create no job and emit no data export request messages.
+SEC-EXP-08: Invalid input data must not be echoed verbatim in public errors.
 ```
 
-Các yêu cầu này cần được liên kết với thành phần chịu trách nhiệm: HTTP adapter kiểm soát body và parser, validator kiểm tra miền nghiệp vụ, authorization service kiểm tra quyền, application service điều phối tạo job. Một annotation trên DTO không tự bao phủ toàn bộ các trách nhiệm đó.
+These requirements must be linked to responsible components: the HTTP adapter controls body and parser, the validator checks business domains, the authorization service checks permissions, and the application service orchestrates job creation. An annotation on a DTO does not automatically cover all those responsibilities.
 
-## 8. Minh họa Java: chuyển dữ liệu thô thành command hợp lệ
+## 8. Java illustration: turning raw data into a valid command
 
-Ví dụ sau minh họa phần kiểm tra giá trị sau khi JSON adapter đã thực thi kiểu dữ liệu nguồn, tên thuộc tính, key trùng và giới hạn body. Record thô không giữ được tất cả thông tin của JSON ban đầu; do đó không thể dùng riêng đoạn mã này để chứng minh các yêu cầu ở tầng parser đã được đáp ứng.
+The following example illustrates value checks after the JSON adapter has enforced source data types, property names, duplicate keys, and body limits. The raw record does not preserve all information from the original JSON; therefore, this snippet alone cannot prove that parser-layer requirements are satisfied.
 
 ```java
 import java.time.LocalDate;
@@ -374,108 +374,108 @@ public final class ExportRequestValidator {
 }
 ```
 
-Các quyết định bảo mật trong ví dụ nằm ở những điểm cụ thể:
+Security decisions in this example lie in specific details:
 
-- Dùng lựa chọn chính xác cho token, không nhận tùy ý mọi tên enum xuất hiện về sau.
-- Dùng `matches()` để kiểm tra toàn bộ chuỗi ngày, rồi dùng parser lịch để kiểm tra ngày tồn tại.
-- Chặn độ dài ngày trước khi chạy pattern; pattern cố định và đơn giản.
-- Chọn allowlist cột theo loại báo cáo, thay vì dùng hợp của mọi cột trong hệ thống.
-- Từ chối phần tử trùng thay vì âm thầm xóa trùng.
-- Sao chép danh sách để command không chia sẻ danh sách khả biến với request.
-- Dùng mã lỗi ổn định và không nhét nguyên giá trị lỗi vào exception.
+- Use exact selection for tokens rather than accepting arbitrary future enum constants.
+- Use `matches()` to validate the entire date string, then a calendar parser to verify the date exists.
+- Bound date length before running the pattern; the pattern is fixed and simple.
+- Select the column allowlist by report type rather than using the union of all columns in the system.
+- Reject duplicate elements rather than silently deduplicating.
+- Copy the list so the command does not share a mutable list with the request.
+- Use stable error codes and do not put raw invalid values into the exception.
 
-`ExportCommand` là biểu diễn tiện cho luồng ứng dụng, không phải một bằng chứng phân quyền. Constructor public cũng không tự ngăn một đường gọi nội bộ tạo command bỏ qua validator. Kiến trúc phải kiểm soát các đường vào application service và thực thi các bất biến tại lớp phù hợp, kể cả đối với consumer và batch job.
+`ExportCommand` is a convenient representation for the application flow, not proof of authorization. Its public constructor also does not prevent an internal call path from constructing a command bypassing the validator. The architecture must control entry paths into the application service and enforce invariants at the appropriate layer, including for consumers and batch jobs.
 
-Nếu danh sách cột do HTTP adapter tạo có thể bị sửa đồng thời, cần có chính sách snapshot hoặc ownership rõ ràng tại adapter. Đoạn minh họa giả định dữ liệu request thuộc một luồng xử lý trong thời gian validation.
+If the column list built by the HTTP adapter could be mutated concurrently, clear snapshot or ownership rules are needed at the adapter. The illustration assumes request data belongs to a single processing thread during validation.
 
-## 9. Allowlist không thay thế các kiểm soát ở điểm sử dụng
+## 9. Allowlists do not replace controls at the point of use
 
-Đầu vào hợp lệ trong miền nghiệp vụ vẫn có thể cần xử lý an toàn khi đi vào một ngữ cảnh kỹ thuật khác.
+Input valid in the business domain may still need safe handling when entering another technical context.
 
-| Điểm sử dụng | Kiểm soát cần giữ |
+| Point of use | Control to maintain |
 | --- | --- |
-| Truy vấn cơ sở dữ liệu | Bind tham số cho giá trị; ánh xạ lựa chọn động như cột sắp xếp sang biểu thức định nghĩa sẵn |
-| Hiển thị HTML | Encode đầu ra theo ngữ cảnh; nếu hỗ trợ HTML chủ động thì cần chính sách sanitization phù hợp |
-| Tạo file CSV | Quy tắc serialization và xử lý dữ liệu có thể bị bảng tính diễn giải thành công thức |
-| Truy cập file | Kiểm soát vùng lưu trữ, ánh xạ ID sang tài nguyên, quyền và hành vi của filesystem |
-| Gọi URL từ máy chủ | Chính sách đích, DNS/IP, redirect, kết nối và kiểm soát mạng phù hợp |
-| Truy cập tài nguyên theo ID | Xác thực và kiểm tra quyền trên tài nguyên cụ thể |
+| Database queries | Bind parameters for values; map dynamic choices like sort columns to predefined expressions |
+| HTML rendering | Context-appropriate output encoding; if active HTML is supported, an appropriate sanitization policy is required |
+| CSV generation | Serialization rules and handling for data that spreadsheets might interpret as formulas |
+| File access | Storage path containment, ID-to-resource mapping, permissions, and filesystem behavior controls |
+| Server-side URL calls | Destination policy, DNS/IP checks, redirects, connection, and network controls |
+| Resource access by ID | Authentication and authorization checks on the specific resource |
 
-Ví dụ, tên khách hàng hợp lệ có thể chứa dấu nháy đơn. Không cần cấm tên đó để tránh SQL injection nếu lớp truy vấn dùng bind parameter đúng cách. Tương tự, cho phép một hostname về mặt cú pháp chưa đủ để chứng minh mọi kết nối phát sinh từ hostname đó đều phù hợp chính sách mạng.
+For example, a valid customer name may contain a single quote. There is no need to ban that name to avoid SQL injection if the query layer uses bind parameters properly. Likewise, permitting a hostname syntactically is not enough to prove every connection to that hostname meets network policy.
 
-Điểm cần đặc tả là trách nhiệm của từng lớp. Allowlist giới hạn dữ liệu ứng dụng chấp nhận; các kiểm soát tại điểm sử dụng bảo đảm dữ liệu không bị diễn giải thành chỉ thị ngoài ý muốn.
+What must be specified is each layer's responsibility. Allowlists bound the data the application accepts; controls at the point of use ensure data is not interpreted as unintended instructions.
 
-## 10. Thiết kế tiêu chí kiểm thử từ hợp đồng
+## 10. Designing test criteria from the contract
 
-Phần này mô tả bằng chứng mà yêu cầu cần có, không thay cho việc triển khai và thực thi bộ kiểm thử của dự án.
+This section describes the evidence the requirement needs; it does not substitute for implementing and running the project's test suite.
 
-### 10.1. Kiểm thử miền hợp lệ và các biên
+### 10.1. Valid domain and boundary testing
 
-| Tình huống của API báo cáo | Kết quả mong đợi |
+| Report API scenario | Expected outcome |
 | --- | --- |
-| Loại `ACCOUNT_ACTIVITY`, cột `EVENT_TIME`, khoảng 7 ngày | Đạt validation giá trị; tiếp tục kiểm tra quyền |
-| `format = "csv"` hoặc `"CSV "` | Từ chối với `INVALID_FORMAT` |
-| `format` là số thay vì string | Từ chối ở tầng schema/parser; không ép thành string |
-| `from = "2026-02-31"` | Từ chối với `INVALID_DATE` |
-| `from = "0000-01-01"` | Từ chối vì ngoài miền năm đã đặc tả |
-| `from = to` | Từ chối với `INVALID_DATE_RANGE` |
-| Khoảng đúng 31 ngày | Đạt quy tắc độ dài khoảng |
-| Khoảng 32 ngày | Từ chối với `INVALID_DATE_RANGE` |
-| Danh sách cột rỗng hoặc có `null` | Từ chối với `INVALID_COLUMNS` |
-| Cùng cột xuất hiện hai lần | Từ chối với `INVALID_COLUMNS` |
-| Cột `TOTAL_AMOUNT` cho `ACCOUNT_ACTIVITY` | Từ chối dù cột tồn tại ở loại báo cáo khác |
-| Body có thêm `tenantId` hoặc `approved` | Từ chối do ngoài schema của endpoint |
-| Body lặp hai key `format` | Từ chối tại parser theo chính sách key trùng |
-| Request hợp lệ của tenant A yêu cầu tài nguyên tenant B | Từ chối ở kiểm soát quyền; validation cú pháp không quyết định quyền |
+| Type `ACCOUNT_ACTIVITY`, column `EVENT_TIME`, 7-day span | Passes value validation; proceeds to authorization check |
+| `format = "csv"` or `"CSV "` | Rejected with `INVALID_FORMAT` |
+| `format` is a number instead of a string | Rejected at schema/parser layer; not coerced to string |
+| `from = "2026-02-31"` | Rejected with `INVALID_DATE` |
+| `from = "0000-01-01"` | Rejected because outside specified year domain |
+| `from = to` | Rejected with `INVALID_DATE_RANGE` |
+| Span of exactly 31 days | Passes span-length rule |
+| Span of 32 days | Rejected with `INVALID_DATE_RANGE` |
+| Empty column list or containing `null` | Rejected with `INVALID_COLUMNS` |
+| Same column appearing twice | Rejected with `INVALID_COLUMNS` |
+| Column `TOTAL_AMOUNT` for `ACCOUNT_ACTIVITY` | Rejected even though column exists on another report type |
+| Body with extra `tenantId` or `approved` | Rejected as outside endpoint schema |
+| Body with duplicate `format` keys | Rejected at parser per duplicate-key policy |
+| Valid request from tenant A requesting tenant B resource | Rejected at authorization control; syntactic validation does not decide permissions |
 
-Với allowlist hữu hạn, có thể bao phủ từng giá trị được phép. Với miền lớn, chọn các lớp tương đương và biên: ngay dưới, đúng và ngay trên giới hạn; ký tự khác hệ chữ; biểu diễn Unicode khác; trường thiếu, rỗng và `null`; tổ hợp trường hợp lệ riêng lẻ nhưng sai quan hệ.
+For finite allowlists, every allowed value can be covered. For large domains, select equivalence classes and boundaries: just below, at, and just above limits; characters from other scripts; different Unicode representations; missing, empty, and `null` fields; and combinations that are individually valid but violate relationships.
 
-Trong ví dụ, mỗi loại báo cáo chỉ có ba cột hợp lệ và không cho trùng, nên danh sách bốn cột đã không thể hợp lệ. Giới hạn 10 phần tử vẫn là trần bảo vệ và một phần hợp đồng dùng chung, nhưng không tạo ra thêm bảy cột có thể dùng. Kiểm thử cần phản ánh cả giới hạn cấu trúc và miền giá trị thực tế.
+In the example, each report type has only three valid columns and duplicates are disallowed, so a list of four columns is already invalid. The 10-element limit remains a defensive cap and part of the shared contract, though it does not create seven more usable columns. Tests should reflect both structural bounds and actual value domains.
 
-### 10.2. Kiểm thử các đường đi và tác động
+### 10.2. Testing paths and side effects
 
-Đừng chỉ kiểm tra hàm validator trả exception. Cần chứng minh cùng chính sách được thực thi qua từng đường vào thực tế và request bị từ chối không để lại tác động ngoài hợp đồng.
+Do not only test that the validator method throws an exception. Prove the same policy is enforced across every real entry path and that rejected requests leave no out-of-contract side effects.
 
-Đối với ví dụ báo cáo, tiêu chí tích hợp có thể là: không có job mới, không có message được phát, không có truy vấn xuất dữ liệu được thực hiện. Nếu endpoint có lưu sự kiện từ chối phục vụ quan sát, đó là tác động được phép và phải được đặc tả riêng.
+For the report example, integration criteria might be: no new job created, no message emitted, and no export query executed. If the endpoint logs a rejection event for observability, that is an allowed effect and must be specified separately.
 
-Đối với giới hạn tài nguyên, bằng chứng phải đặt ở nơi kiểm soát thực sự hoạt động. Một kiểm thử validator với chuỗi dài không chứng minh reverse proxy, HTTP server hay parser đã giới hạn kích thước body và độ sâu JSON.
+For resource limits, evidence must be gathered where the control actually operates. A validator test with a long string does not prove the reverse proxy, HTTP server, or parser limits body size and JSON depth.
 
-### 10.3. Tính chất có thể kiểm chứng tự động
+### 10.3. Automatically verifiable properties
 
-Với tập token đóng, một tính chất hữu ích là mọi giá trị được chấp nhận đều thuộc đúng tập đã công bố. Với khoảng ngày, mọi command được tạo ra phải có số ngày trong `[1, 31]`. Với danh sách cột, tập cột phải là tập con của allowlist ứng với loại báo cáo và không có phần tử trùng.
+For closed token sets, a useful property is that every accepted value belongs strictly to the published set. For date ranges, every generated command must have a day count in `[1, 31]`. For column lists, the column set must be a subset of the allowlist matching the report type and contain no duplicate elements.
 
-Kiểm thử sinh dữ liệu có thể hỗ trợ tìm trường hợp ngoài dự kiến, nhưng vẫn cần các ví dụ hợp lệ, giá trị biên và trường hợp hồi quy cụ thể để bảo vệ hợp đồng sản phẩm.
+Property-based testing can help uncover unexpected cases, yet concrete valid examples, boundary values, and regression cases remain necessary to protect the product contract.
 
-## 11. Quản trị thay đổi allowlist và xử lý lỗi
+## 11. Governing allowlist changes and error handling
 
-### 11.1. Ai được mở rộng miền hợp lệ?
+### 11.1. Who can expand the valid domain?
 
-Thêm một giá trị không luôn là thay đổi thuần dữ liệu. Thêm loại báo cáo có thể mở đường tới dữ liệu nhạy cảm hơn; thêm cột có thể thay đổi phạm vi tiết lộ; thêm đích tích hợp có thể mở một đường kết nối mới.
+Adding a value is not always a pure data change. Adding a report type can open access to more sensitive data; adding a column can change disclosure scope; adding an integration target can open a new network path.
 
-Nếu allowlist nằm trong cấu hình, cần xác định chủ sở hữu, quyền sửa, kiểm tra cấu hình trước khi kích hoạt và cách theo dõi phiên bản. Không cho phép request tự cung cấp tập giá trị được phép rồi dùng chính tập đó để xác minh request.
+If an allowlist lives in configuration, define the owner, edit permissions, pre-activation config validation, and version tracking. Never allow a request to supply its own allowed-value set and then use that set to validate the request.
 
-Nếu nguồn chính sách không tải được, hành vi lỗi phải được xác định. Với thao tác nhạy cảm, hệ thống không được mặc định chấp nhận mọi giá trị. Có thể từ chối, hoặc dùng một bản chính sách đã xác minh còn hiệu lực nếu kiến trúc đã quy định rõ thời hạn và phạm vi sử dụng.
+If the policy source fails to load, failure behavior must be defined. For sensitive operations, the system must not accept all values by default. It can reject requests, or use a verified still-valid policy copy if the architecture explicitly defines its validity window and scope of use.
 
-### 11.2. Tương thích giữa các thành phần
+### 11.2. Compatibility across components
 
-Allowlist tại client, gateway và backend có thể khác phiên bản trong lúc triển khai. Backend vẫn là nơi thực thi hợp đồng của chính nó; client chỉ công bố lựa chọn mà backend hỗ trợ. Giá trị mới cần được triển khai theo một kế hoạch tương thích, thay vì đổi validator thành “nhận mọi token tương lai”.
+Allowlists at the client, gateway, and backend can differ in version during rollout. The backend remains the enforcer of its own contract; the client only advertises options supported by the backend. New values should roll out under a compatibility plan rather than changing the validator to "accept any future token."
 
-Nếu message có version, miền giá trị phải gắn với version tương ứng. Không tự động chấp nhận token chưa biết chỉ để consumer không phát sinh lỗi, vì consumer có thể không hiểu ý nghĩa nghiệp vụ của token đó.
+If messages are versioned, value domains must be tied to the corresponding version. Do not automatically accept unknown tokens merely to avoid consumer errors, because the consumer may not understand the business meaning of that token.
 
-### 11.3. Lỗi và quan sát
+### 11.3. Errors and observability
 
-Phản hồi lỗi nên có mã ổn định, trường liên quan nếu phù hợp và thông tin đủ để người gọi sửa request. Không trả stack trace hoặc phản chiếu toàn bộ dữ liệu nguồn, đặc biệt với token, thông tin cá nhân hoặc chuỗi rất dài.
+Error responses should contain a stable code, relevant field if appropriate, and enough information for callers to fix the request. Do not return stack traces or echo raw source data, especially tokens, personal data, or very long strings.
 
-Sự kiện quan sát có thể ghi route, mã quy tắc, mã lỗi, correlation ID và các thông tin đã được phép thu thập. Cần giới hạn kích thước, tránh dữ liệu điều khiển làm sai cấu trúc log và quản lý số lượng sự kiện để request lỗi không trở thành một cách làm đầy hệ thống logging.
+Observability events may record route, rule ID, error code, correlation ID, and approved metadata. Bound sizes, prevent control characters from corrupting log structure, and manage event volume so failed requests do not become a way to flood logging systems.
 
-Tỷ lệ bị từ chối tăng đột biến có thể đến từ tấn công, lỗi client hoặc một lần thay đổi hợp đồng. Mã quy tắc và phiên bản chính sách giúp phân biệt các nguyên nhân mà không cần lưu nguyên văn mọi đầu vào.
+A sudden spike in rejection rates may indicate an attack, a client bug, or a contract change. Rule IDs and policy versions help distinguish these causes without storing every raw input verbatim.
 
-## 12. Những sai lầm cần nhận diện khi đọc yêu cầu
+## 12. Mistakes to spot when reviewing requirements
 
-“Chỉ nhận ký tự an toàn” không xác định được bảng chữ cái, Unicode, độ dài hay ngữ cảnh sử dụng. “Chặn ký tự đặc biệt” có thể phá dữ liệu hợp lệ mà vẫn không giải quyết được việc diễn giải dữ liệu tại điểm sử dụng.
+"Accept safe characters only" fails to define the alphabet, Unicode, length, or usage context. "Block special characters" can break valid data without addressing how data is interpreted at the point of use.
 
-“Frontend đã có dropdown” bỏ qua các client khác. “DTO chỉ có các field cần thiết” chưa chứng minh parser từ chối field lạ hoặc key trùng. “Regex đã đúng” chưa chứng minh ngày tồn tại, quyền tài nguyên hợp lệ hoặc chi phí xử lý đã được chặn.
+"The frontend has a dropdown" ignores other clients. "The DTO only has the required fields" does not prove the parser rejects unknown fields or duplicate keys. "The regex is right" does not prove dates exist, resource permissions hold, or processing costs are bounded.
 
-“Dữ liệu đã nằm trong database” cũng không chứng minh dữ liệu còn phù hợp chính sách hiện hành. Nguồn lưu trữ có thể chứa dữ liệu từ phiên bản cũ hoặc từ một đường nhập khác. Cần xác định lại hợp đồng tại nơi dữ liệu đi vào một ngữ cảnh tin cậy mới.
+"The data is already in the database" also does not prove it meets current policy. Storage may contain data from an old version or another import path. Re-establish the contract wherever data enters a new trust context.
 
-Một đặc tả allowlist tốt thể hiện rõ miền hợp lệ, biểu diễn được so sánh, nơi thực thi, hành vi khi lỗi và bằng chứng cần thu được. Khi các phần này được nối với rủi ro và luồng xử lý cụ thể, yêu cầu bảo mật mới có thể đi xuyên suốt từ thiết kế đến triển khai và kiểm thử.
+A good allowlist specification clearly states the valid domain, the representation compared, the enforcement point, failure behavior, and required evidence. When these parts are tied to specific risks and processing flows, security requirements can travel intact from design through implementation and testing.

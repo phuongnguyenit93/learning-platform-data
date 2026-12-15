@@ -1,54 +1,54 @@
-# Cross-tenant request — Ngăn yêu cầu truy cập vượt ranh giới tenant
+# Cross-tenant request — Preventing requests that cross tenant boundaries
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **cross-tenant request** trong ứng dụng đa khách hàng (*multi-tenant*), phân biệt yêu cầu trái phép xuyên tenant với việc một user **chuyển tenant hợp lệ**.
-2. Nhận diện rủi ro **cross-tenant data exposure**, **BOLA/IDOR**, sai phạm vi role, cache nhầm tenant và việc tin `tenantId` do client tự khai.
-3. Xây dựng chính sách authorization dựa trên **subject – action – resource – context** với membership, role/permission, tenant của resource, owner/relationship và trạng thái nghiệp vụ.
-4. Enforce tenant isolation tại server qua **PEP/PDP/PIP**, truy vấn có điều kiện, khóa ngoại ghép theo tenant và các lớp phòng vệ như Row-Level Security (RLS) khi thích hợp.
-5. Kiểm thử các đường REST, GraphQL, bulk, search, export, file, job nền, service-to-service và ủy quyền ngoại lệ, đồng thời kiểm tra **không có side effect** khi một request không được Permit.
+1. Explain **cross-tenant requests** in *multi-tenant* applications, distinguishing unauthorized cross-tenant access from a user **legitimately switching tenants**.
+2. Identify risks of **cross-tenant data exposure**, **BOLA/IDOR**, wrong role scope, cross-tenant cache mixing, and trusting self-declared `tenantId` values from clients.
+3. Build authorization policies based on **subject – action – resource – context** with memberships, roles/permissions, resource tenant, owner/relationships, and business state.
+4. Enforce tenant isolation on the server via **PEP/PDP/PIP**, conditional queries, tenant-scoped composite foreign keys, and defense layers such as Row-Level Security (RLS) where appropriate.
+5. Test REST, GraphQL, bulk, search, export, file, background job, service-to-service, and exception-delegation paths while verifying **zero side effects** when a request does not receive Permit.
 
-## 1. Cross-tenant request là gì?
+## 1. What is a cross-tenant request?
 
-**Tenant** là ranh giới tổ chức/khách hàng được hệ thống dùng để phân vùng dữ liệu và quyền. Trong SaaS quản lý chứng từ, tenant `T-A` thuộc doanh nghiệp A, tenant `T-B` thuộc doanh nghiệp B. Người dùng và tài liệu có thể cùng nằm trong một hạ tầng ứng dụng hoặc database, nhưng không vì thế được truy cập dữ liệu lẫn nhau.
+A **tenant** is the organization/customer boundary a system uses to partition data and permissions. In a document management SaaS, tenant `T-A` belongs to company A and tenant `T-B` belongs to company B. Users and documents may reside in the same application infrastructure or database, yet must not access each other's data.
 
-Một **cross-tenant request** là request có liên quan tới tenant khác với phạm vi mà actor đang được cho phép sử dụng trong ngữ cảnh request. Ví dụ user của `T-A` gửi một ID document thuộc `T-B`.
+A **cross-tenant request** is a request involving a tenant different from the scope the actor is authorized to use in the request's context. For example, a `T-A` user sends a document ID belonging to `T-B`.
 
 ~~~text
 Actor: user-minh
-Membership active: (Minh, T-A, editor)
+Active membership: (Minh, T-A, editor)
 Requested action: document.update
 Target resource: D-B7 (tenant = T-B)
 Current authorized context: T-A
 
-=> Không có membership/permission hợp lệ tại T-B.
-=> Không được thực thi update D-B7.
+=> No valid membership/permission in T-B.
+=> Must not execute update on D-B7.
 ~~~
 
-**Một request tới tenant khác không phải lúc nào cũng là tấn công.** Một consultant có thể là thành viên hợp lệ của cả `T-A` và `T-B`, nhưng mỗi role và quyền chỉ có hiệu lực **trong tenant được gán**. Nếu ứng dụng hỗ trợ chuyển tenant, cần xác minh lựa chọn tenant, membership và target resource ở **mỗi request** theo hợp đồng.
+**A request targeting another tenant is not always an attack.** A consultant can be a valid member of both `T-A` and `T-B`, yet each role and permission is effective **only within its assigned tenant**. If the application supports tenant switching, tenant selection, membership, and target resources must be verified on **every request** per contract.
 
-### Phân biệt ba tình huống
+### Distinguishing three situations
 
-| Tình huống | Ví dụ | Quy tắc |
+| Situation | Example | Rule |
 | --- | --- | --- |
-| **Xuyên tenant trái quyền** | Minh chỉ có editor tại `T-A` nhưng gọi update tài liệu `T-B` | Không Permit |
-| **Chuyển tenant hợp lệ** | Lan có membership active ở cả `T-A` và `T-B`, chuyển ngữ cảnh sang `T-B` rồi đọc tài liệu được phép | Có thể Permit sau khi kiểm đủ role/resource tại `T-B` |
-| **Chia sẻ xuyên tenant có kiểm soát** | Tenant `T-A` xuất bản một tài nguyên cho đối tác `T-B` qua grant cụ thể | Chỉ Permit theo policy chia sẻ riêng, không mở toàn bộ dữ liệu |
+| **Unauthorized cross-tenant** | Minh only has editor in `T-A` yet calls update on a `T-B` document | Do not Permit |
+| **Legitimate tenant switch** | Lan has active membership in both `T-A` and `T-B`, switches context to `T-B`, then reads permitted documents | May Permit after verifying roles/resources in `T-B` |
+| **Controlled cross-tenant sharing** | Tenant `T-A` publishes a resource to partner `T-B` via a specific grant | Permit only per dedicated sharing policy, never exposing all data |
 
-**Không được kết luận** “user đã đăng nhập” hoặc “user có role editor ở đâu đó” là đủ. Tenant isolation là một phần của authorization, không phải hiệu ứng mặc định của authentication.
+**Never conclude** that "user is logged in" or "user has the editor role somewhere" is enough. Tenant isolation is part of authorization, not a side effect of authentication.
 
-## 2. Ranh giới tenant nằm ở đâu trong mô hình quyền?
+## 2. Where do tenant boundaries sit in the permission model?
 
-Trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, quyết định cấp quyền phụ thuộc:
+In the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, authorization decisions depend on:
 
-- **Subject:** ai thực sự gọi; session/credential đã xác thực; actor có membership nào?
+- **Subject:** who is actually calling; verified session/credentials; which memberships does the actor hold?
 - **Action:** `document.read`, `document.update`, `membership.invite`, `report.export`...?
-- **Resource:** document/attachment/project/job nào; nó thuộc tenant nào?
-- **Context:** tenant đang hoạt động đã được xác minh, trạng thái object, owner, thời gian, thiết bị, ủy quyền...
+- **Resource:** which document/attachment/project/job; which tenant does it belong to?
+- **Context:** verified active tenant, object state, owner, time, device, delegation...
 
-Ví dụ:
+Example:
 
 ~~~text
 PERMIT document.update
@@ -60,39 +60,39 @@ PERMIT document.update
        OR validProjectEditGrant(actor, document))
   AND document.status == draft
 
-ELSE: không thực thi.
+ELSE: do not execute.
 ~~~
 
-Trong policy minh họa, tất cả điều kiện được nối bằng **AND**: tài liệu cùng tenant nhưng khác owner vẫn có thể bị Deny; cùng role nhưng tài liệu đã approved cũng bị Deny.
+In this illustrative policy, all conditions are joined by **AND**: a document in the same tenant owned by someone else can still be Denied; with the same role, an already approved document is also Denied.
 
-### Những thuộc tính không thay thế nhau
+### Attributes that cannot substitute for one another
 
-| Khái niệm | Chức năng | Sai lầm điển hình |
+| Concept | Function | Typical mistake |
 | --- | --- | --- |
-| `subject.id` | Danh tính đã xác thực | Tin `userId` từ JSON body |
-| `membership.tenantId` | Tenant mà subject là thành viên | Gộp role của mọi tenant thành một danh sách |
-| `activeTenantId` | Tenant đang được chọn trong ngữ cảnh request | Dùng header client như bằng chứng có quyền |
-| `resource.tenantId` | Tenant sở hữu tài nguyên theo nguồn dữ liệu | Suy từ URL mà không đối chiếu DB |
-| `permission` | Action nghiệp vụ mà role được phép yêu cầu | Coi `editor` tại `T-A` là editor toàn hệ thống |
-| `ownerId` / `projectGrant` | Quyền trên đối tượng cụ thể | Coi cùng tenant là đọc/sửa mọi tài liệu |
-| `actorId` / `effectiveSubjectId` | Actor thực và chủ thể được đại diện | Cho service/impersonation vượt tenant không audit |
+| `subject.id` | Authenticated identity | Trusting `userId` from JSON body |
+| `membership.tenantId` | Tenant where the subject is a member | Merging roles across all tenants into one list |
+| `activeTenantId` | Currently selected tenant in the request context | Treating client header as proof of permission |
+| `resource.tenantId` | Tenant owning the resource per data source | Inferring from URL without checking the DB |
+| `permission` | Business action the role may request | Treating `editor` in `T-A` as system-wide editor |
+| `ownerId` / `projectGrant` | Permission on the specific object | Treating same tenant as read/edit all documents |
+| `actorId` / `effectiveSubjectId` | Real actor and represented subject | Allowing service/impersonation to cross tenants without audit |
 
-**Tenant scope không làm object-level policy trở nên thừa.** Tenant isolation giới hạn “khách hàng nào”; BOLA/IDOR còn đòi hỏi “đối tượng nào trong khách hàng đó”.
+**Tenant scope does not make object-level policy redundant.** Tenant isolation limits "which customer"; BOLA/IDOR further requires "which object within that customer."
 
-## 3. Các kịch bản tấn công cross-tenant phổ biến
+## 3. Common cross-tenant attack scenarios
 
-### 3.1. Thay ID đối tượng trong URL
+### 3.1. Swapping object ID in the URL
 
 ~~~text
-GET /api/documents/D-A1  (document thuộc T-A)
-GET /api/documents/D-B7  (document thuộc T-B)
+GET /api/documents/D-A1  (document belongs to T-A)
+GET /api/documents/D-B7  (document belongs to T-B)
 ~~~
 
-Nếu handler chỉ chạy `db.findById(id)` và trả JSON cho mọi user đã login, user có thể truy cập `D-B7`. Đây là **Broken Object Level Authorization (BOLA)**; cách dùng ID trực tiếp còn được gọi là **IDOR** trong nhiều tình huống.
+If the handler merely runs `db.findById(id)` and returns JSON to any logged-in user, the user can access `D-B7`. This is **Broken Object Level Authorization (BOLA)**; directly manipulating IDs is also known as **IDOR** in many situations.
 
-**Không thể khắc phục bằng UUID khó đoán**: ID vẫn có thể rò từ URL, email, log, notification, file export hoặc liên kết chia sẻ.
+**Cannot be fixed with hard-to-guess UUIDs**: IDs can still leak through URLs, emails, logs, notifications, export files, or share links.
 
-### 3.2. Sửa tenant header hoặc tham số body
+### 3.2. Modifying tenant headers or body parameters
 
 ~~~http
 GET /api/documents/D-B7
@@ -100,9 +100,9 @@ Authorization: Bearer <token>
 X-Tenant-ID: T-B
 ~~~
 
-`X-Tenant-ID`, `?tenantId=T-B` và body `{"tenantId":"T-B"}` có thể là **yêu cầu chọn tenant**, nhưng bản thân chúng **không chứng minh** caller thuộc `T-B`. Server phải xác minh membership tại tenant đó và đối chiếu tenant thật của resource.
+`X-Tenant-ID`, `?tenantId=T-B`, and body `{"tenantId":"T-B"}` can be **requests to select a tenant**, yet by themselves they **do not prove** the caller belongs to `T-B`. The server must verify membership in that tenant and match the resource's real tenant.
 
-### 3.3. Token/session chứa role không gắn tenant
+### 3.3. Token/session containing tenant-unscoped roles
 
 ~~~json
 {
@@ -112,74 +112,74 @@ X-Tenant-ID: T-B
 }
 ~~~
 
-Một token được ký hợp lệ nhưng middleware chỉ đọc `roles=["editor"]` rồi bỏ qua `tenantId` có thể cấp quyền editor trên object của `T-B`. Nếu token có nhiều tenant/role assignment, engine phải bảo toàn **cặp (tenant, role)**; không hợp nhất mọi role thành `["viewer", "editor", "admin"]` toàn hệ thống.
+With a validly signed token, if middleware reads only `roles=["editor"]` and ignores `tenantId`, it can grant editor rights on `T-B`'s objects. If a token contains multiple tenant/role assignments, the engine must preserve **(tenant, role) pairs**; never collapse all roles into a system-wide `["viewer", "editor", "admin"]`.
 
-### 3.4. Chọn sai tenant của resource cha
+### 3.4. Selecting the wrong tenant for a parent resource
 
 ~~~text
 POST /projects/P-A1/documents/D-B7/attach
 ~~~
 
-Nếu `P-A1` thuộc `T-A` còn `D-B7` thuộc `T-B`, handler phải kiểm tra quan hệ thật của cả project và document. Dùng tenant của parent để gán ngầm cho child hoặc tin `projectId` gửi lên là cách tạo liên kết xuyên tenant trái phép.
+If `P-A1` belongs to `T-A` while `D-B7` belongs to `T-B`, the handler must check the real relationships of both project and document. Using the parent's tenant to implicitly cover the child or trusting a submitted `projectId` creates unauthorized cross-tenant links.
 
-### 3.5. Cache hoặc file object storage dùng key thiếu tenant
+### 3.5. Caches or object storage files using tenant-less keys
 
-Cache key `document:D-101` có thể trả dữ liệu sai nếu ID không duy nhất toàn hệ thống hoặc cache response bị dùng lại cho actor khác tenant. Một pre-signed URL dài hạn cũng có thể tiếp tục cho tải file sau khi permission/tenant đã đổi.
+A cache key `document:D-101` can return wrong data if IDs are not globally unique or cached responses are reused across actors in different tenants. A long-lived pre-signed URL can also continue serving files after permissions or tenants change.
 
-### 3.6. Background worker dùng service account quá rộng
+### 3.6. Background workers using overly broad service accounts
 
-API có thể kiểm tenant khi tạo export, nhưng worker chạy `SELECT * FROM documents` bằng service credential toàn DB và tạo file bao gồm cả `T-B`. Đây là rủi ro **confused deputy**: quyền kỹ thuật của service bị dùng thay cho quyền nghiệp vụ của actor.
+The API may check tenant when creating an export, yet the worker runs `SELECT * FROM documents` using a DB-wide service credential and generates a file including `T-B`. This is a **confused deputy** risk: the service's technical privileges are exercised in place of the actor's business permissions.
 
-## 4. Cách xác định tenant đáng tin ở từng request
+## 4. How to establish a trusted tenant per request
 
-Một quy trình nhiều tenant thường có **hai thông tin khác nhau**:
+A multi-tenant workflow typically has **two distinct pieces of information**:
 
-1. **Tenant requested/selected:** client hoặc session cho biết user muốn làm việc với tenant nào.
-2. **Tenant thực của target resource:** xác định từ database, graph/ACL hoặc nguồn có thẩm quyền.
+1. **Requested/selected tenant:** the client or session indicates which tenant the user wants to work with.
+2. **Actual tenant of the target resource:** determined from the database, graph/ACL, or authoritative source.
 
-Request được phép không phải vì hai chuỗi `tenantId` trong header và body trùng nhau; phải có **liên kết có thể xác minh** giữa actor, tenant và resource.
+A request is allowed not because two `tenantId` strings in the header and body match; there must be a **verifiable link** among actor, tenant, and resource.
 
-### Ba bước cốt lõi
+### Three core steps
 
 ~~~mermaid
 flowchart TD
-    A["Actor đã xác thực"] --> B["Tenant muốn sử dụng: candidate"]
-    B --> C["Xác minh membership active của actor tại tenant đó"]
-    C --> D["Resolve resource thật: tenant, owner, status"]
+    A["Authenticated actor"] --> B["Desired tenant: candidate"]
+    B --> C["Verify actor's active membership in that tenant"]
+    C --> D["Resolve real resource: tenant, owner, status"]
     D --> E{"Candidate tenant == resource.tenantId?"}
-    E -->|Không| X["Không thực thi"]
-    E -->|Có| F["Đánh giá role/permission + object/context"]
+    E -->|No| X["Do not execute"]
+    E -->|Yes| F["Evaluate role/permission + object/context"]
     F --> G{"Final Permit?"}
-    G -->|Có| H["PEP thực thi action có ràng buộc"]
-    G -->|Không| X
+    G -->|Yes| H["PEP executes constrained action"]
+    G -->|No| X
 ~~~
 
-### Khác nhau giữa selected tenant và tenant claim trong token
+### Difference between selected tenant and tenant claim in a token
 
-- Nếu **session chỉ đại diện một tenant**, tenant có thể được cố định trong session đã xác minh. Mọi request tới resource khác tenant phải bị chặn hoặc yêu cầu chuyển tenant bằng luồng được ủy quyền.
-- Nếu **user có nhiều membership**, client có thể chọn `T-B` làm tenant mục tiêu, nhưng server phải kiểm membership active tại `T-B` và xác định role **riêng của `T-B`**. Không tái dùng role từ `T-A`.
-- Nếu token chỉ mang `tenantId=T-A`, request trực tiếp tới `T-B` không được tự hợp lệ bằng cách đổi header. Cần đổi ngữ cảnh/credential hoặc cơ chế multi-tenant được thiết kế và xác minh rõ.
-- Nếu ID tenant có trong hostname/path như `tenant-a.example.test` hoặc `/tenants/T-A/...`, đó vẫn là **định tuyến/yêu cầu phạm vi**, không phải bằng chứng authorization.
+- If a **session represents only one tenant**, the tenant can be pinned in the verified session. Any request to a resource in another tenant must be blocked or require switching tenants via an authorized flow.
+- If a **user has multiple memberships**, the client may pick `T-B` as the target tenant, yet the server must verify active membership in `T-B` and determine roles **specific to `T-B`**. Never reuse roles from `T-A`.
+- If a token carries only `tenantId=T-A`, direct requests to `T-B` must not become valid simply by changing a header. Switch context/credentials or use a clearly designed and verified multi-tenant mechanism.
+- If the tenant ID appears in a hostname/path such as `tenant-a.example.test` or `/tenants/T-A/...`, it remains **routing/scope request data**, not proof of authorization.
 
-### Ma trận nguồn tin cậy
+### Trust source matrix
 
-| Giá trị | Nguồn nên dùng | Không nên tin tuyệt đối |
+| Value | Source to use | Never trust blindly |
 | --- | --- | --- |
-| `actor.id` | Authentication đã xác minh session/token | `actorId` do body khai |
-| `activeTenantId` | Session context hoặc candidate đã qua xác minh membership | Header `X-Tenant-ID` chưa kiểm |
-| `membership` | Tenant directory/DB/PIP tại đúng tenant | Role list do client tự gửi |
-| `document.tenantId` | Resource repository đã xác minh | `tenantId` từ URL làm nguồn sự thật |
-| `project.tenantId` | Project repository | Client nói project thuộc tenant nào |
-| `grant` | Kho quan hệ/quyền chia sẻ đã kiểm | `sharedWith` trong JSON do caller gửi |
-| `now` / `policyVersion` | Server/PDP/PAP đáng tin | Timestamp/phiên bản tùy ý từ browser |
+| `actor.id` | Authentication-verified session/token | Body-declared `actorId` |
+| `activeTenantId` | Session context or membership-verified candidate | Unchecked `X-Tenant-ID` header |
+| `membership` | Tenant directory/DB/PIP for exact tenant | Client-sent role list |
+| `document.tenantId` | Verified resource repository | URL `tenantId` as source of truth |
+| `project.tenantId` | Project repository | Client claiming which tenant project belongs to |
+| `grant` | Verified relationship/sharing store | `sharedWith` in caller-sent JSON |
+| `now` / `policyVersion` | Trusted server/PDP/PAP | Arbitrary timestamp/version from browser |
 
-Nếu không tải được dữ liệu quan trọng từ PIP vì timeout, **không tự suy ra tenant** từ ID hay claim chưa kiểm; với action đang yêu cầu Permit, cần fail closed.
+If critical data cannot be loaded from the PIP due to timeout, **do not infer the tenant** from an ID or unchecked claim; for actions requiring Permit, fail closed.
 
-## 5. Authentication không thay thế tenant authorization
+## 5. Authentication does not replace tenant authorization
 
-Ứng dụng phải xác thực chữ ký, issuer, audience, expiry, token type và các ràng buộc khác theo thiết kế trước khi lấy claim; nhưng **token hợp lệ không tự cấp mọi quyền**.
+Applications must verify signature, issuer, audience, expiry, token type, and other constraints per design before reading claims; however, **a valid token does not automatically grant all permissions**.
 
-### Role nên đi cùng tenant
+### Roles should travel with their tenant
 
 ~~~json
 {
@@ -197,32 +197,32 @@ Nếu không tải được dữ liệu quan trọng từ PIP vì timeout, **kh�
 }
 ~~~
 
-Khi Lan truy cập `T-B`, quyền `document.update` của role `editor` tại `T-A` **không được áp dụng**. Một token nhiều membership có thể là snapshot bị cũ; hệ thống vẫn cần chính sách freshness/revocation phù hợp với hành động.
+When Lan accesses `T-B`, the `document.update` permission from the `editor` role in `T-A` **must not apply**. A multi-membership token may be a stale snapshot; the system still needs freshness/revocation policies appropriate to the action.
 
-**Đừng trao quyền theo điều kiện** `actor.roles.includes("editor")` **nếu roles đã bị gộp từ nhiều tenant**. Kiểm tra phải là kiểu `hasPermission(actor, tenantOfResource, action)` và bảo đảm assignment active.
+**Never grant permissions using** `actor.roles.includes("editor")` **if roles were merged from multiple tenants.** Checks must follow `hasPermission(actor, tenantOfResource, action)` and ensure the assignment is active.
 
-### Đổi tenant hợp lệ
+### Legitimate tenant switching
 
-Một UX cho chọn tổ chức có thể:
+An organization-selector UX can work as follows:
 
-1. User đăng nhập bằng danh tính cá nhân.
-2. UI liệt kê những tenant họ có membership active, từ server.
-3. User chọn `T-B`.
-4. Server xác minh membership, tạo/ngữ cảnh hóa tenant mới bằng cơ chế session/credential đáng tin.
-5. Mọi API request tiếp theo so context tenant với resource tenant và role assignment.
-6. Khi chuyển sang `T-A`, context được thay mới; response/cache của `T-B` không dùng lại cho `T-A`.
+1. User signs in with personal identity.
+2. UI lists tenants where the user holds active membership, fetched from the server.
+3. User chooses `T-B`.
+4. Server verifies membership and creates/contextualizes the new tenant via a trusted session/credential mechanism.
+5. Every subsequent API request compares the tenant context against the resource tenant and role assignments.
+6. When switching to `T-A`, context is replaced; `T-B` responses/caches are not reused for `T-A`.
 
-Việc user có cả hai membership chỉ làm **có thể** chuyển tenant; nó không cho API tự trộn dữ liệu của hai tổ chức trong một response không có chính sách cross-tenant riêng.
+Having both memberships only makes switching tenants **possible**; it does not let an API mix data from both organizations into one response without a dedicated cross-tenant policy.
 
-## 6. Policy tenant isolation kết hợp RBAC, ABAC và object-level
+## 6. Tenant isolation policy combining RBAC, ABAC, and object-level rules
 
-Xét ứng dụng tài liệu có:
+Consider a document application with:
 
-- `viewer`: permission `document.read`.
-- `editor`: permission `document.read` và `document.update`.
-- `approver`: permission `document.read` và `document.approve`.
+- `viewer`: `document.read` permission.
+- `editor`: `document.read` and `document.update` permissions.
+- `approver`: `document.read` and `document.approve` permissions.
 
-Policy minh họa:
+Illustrative policy:
 
 ~~~text
 PERMIT document.read IF
@@ -249,29 +249,29 @@ PERMIT document.approve IF
   AND document.status == pending
   AND document.createdBy != actor.id
 
-ELSE: không thực thi.
+ELSE: do not execute.
 ~~~
 
-**Tenant guard là điều kiện chung**, phải áp trước những nhánh quyền theo owner, project grant hoặc role. Không viết:
+**The tenant guard is a common condition** that must apply before owner, project grant, or role branches. Do not write:
 
 ~~~text
-SAI:
+WRONG:
   hasRole(actor, editor)
   OR document.ownerId == actor.id
   OR document.tenantId == selectedTenant
 ~~~
 
-Biểu thức trên có thể cho phép chỉ bằng **một** điều kiện, bỏ qua các điều kiện còn lại. Tenant isolation, authentication và các ràng buộc bắt buộc cần được kết hợp theo policy cuối cùng.
+That expression can allow access on **any single condition**, bypassing the remaining checks. Tenant isolation, authentication, and mandatory constraints must be combined in the final policy.
 
-### Owner không thay thế tenant
+### Owner does not override tenant
 
-Một document cũ có `ownerId=Minh` nhưng đã chuyển hợp lệ sang `T-B` trong khi Minh không còn membership ở `T-B`. Policy vẫn phải từ chối. Việc ownerId khớp không tự cấp quyền tenant.
+Suppose an older document has `ownerId=Minh`, yet was validly transferred to `T-B` while Minh no longer holds membership in `T-B`. The policy must still deny. Matching `ownerId` does not automatically grant tenant rights.
 
-### Tenant admin không phải superadmin
+### Tenant admin is not superadmin
 
-Role `tenant_admin` chỉ có ý nghĩa **trong tenant được gán**. Nó không tự cho đọc hồ sơ restricted của khách hàng khác, không tự được dùng để tạo/sửa tenant toàn hệ thống, và không thể cấp role vượt tập quyền ủy quyền trong tenant.
+The `tenant_admin` role is meaningful **only within its assigned tenant**. It does not grant reads on another customer's restricted records, cannot create/modify system-wide tenants, and cannot assign roles exceeding delegated tenant privileges.
 
-## 7. Quy trình PEP – PDP – PIP cho request chéo tenant
+## 7. PEP – PDP – PIP flow for a cross-tenant request
 
 ~~~mermaid
 sequenceDiagram
@@ -281,29 +281,29 @@ sequenceDiagram
     participant R as Resource DB
     participant D as PDP
     U->>E: PATCH /documents/D-B7 (tenant candidate T-A)
-    E->>E: Authenticate actor, xác định action chuẩn
-    E->>I: Verify active tenant context và membership
-    I-->>E: Actor active tại T-A, role editor
+    E->>E: Authenticate actor, determine canonical action
+    E->>I: Verify active tenant context and membership
+    I-->>E: Actor active in T-A, role editor
     E->>R: Resolve D-B7
-    R-->>E: D-B7 thuộc T-B, owner khác actor
+    R-->>E: D-B7 belongs to T-B, different owner
     E->>D: subject/action/resource/context
-    D-->>E: Deny vì tenant mismatch
-    E-->>U: Không thực thi, lỗi an toàn
+    D-->>E: Deny due to tenant mismatch
+    E-->>U: Do not execute, safe error
 ~~~
 
-**Một số hệ thống nên lọc resource theo tenant ngay từ lần query đầu**, thay vì resolve ID không scope rồi mới so sánh; cách đó hạn chế cả dữ liệu bị lộ trong log/trace. Nếu cần kiểm tenant sau khi resolve để có policy phức tạp, tuyệt đối không serialize hoặc đưa dữ liệu ra side effect trước Permit.
+**Some systems should filter resources by tenant on the very first query**, instead of resolving an unscoped ID and comparing afterward; that also limits data exposure in logs/traces. If checking tenant after resolution for complex policies, never serialize or send data to side effects before Permit.
 
-### PEP và PDP phải thống nhất phạm vi
+### PEP and PDP must agree on scope
 
-Kết quả `Permit` chỉ có hiệu lực cho **actor, action, resource, tenant và context** mà PDP đã đánh giá. PEP không được dùng Permit của `document.read` với resource `D-A1` để cập nhật `D-B7` hoặc để xuất cả tenant `T-B`.
+A `Permit` result applies only to the **actor, action, resource, tenant, and context** evaluated by the PDP. The PEP must never take a `Permit` for `document.read` on `D-A1` to update `D-B7` or export all of `T-B`.
 
-PDP trả `Deny`, `NotApplicable`, `Indeterminate` hay lỗi mạng đều không phải căn cứ thực thi. Nếu có obligations như audit, masking, step-up hoặc duyệt độc lập, PEP phải đáp ứng trước khi chạy action.
+If the PDP returns `Deny`, `NotApplicable`, `Indeterminate`, or a network error, there is no basis for execution. If obligations exist such as auditing, masking, step-up, or independent approval, the PEP must fulfill them before running the action.
 
-## 8. SQL: thiết kế schema có tenant boundary
+## 8. SQL: designing schemas with tenant boundaries
 
-Tầng application phải enforce, nhưng schema có thể bổ sung rào chắn chống liên kết sai tenant.
+The application layer must enforce authorization, yet the schema can add barriers preventing cross-tenant links.
 
-Ví dụ lược đồ PostgreSQL đơn giản:
+Simple PostgreSQL schema example:
 
 ~~~sql
 CREATE TABLE tenant_memberships (
@@ -344,16 +344,16 @@ CREATE TABLE project_documents (
 );
 ~~~
 
-**Khóa chính ghép (tenant_id, id)** giúp duy trì tính nhất quán khi ID tài nguyên có thể trùng giữa các tenant. **Khóa ngoại ghép** trên `project_documents` ngăn liên kết một project `T-A` với document `T-B` qua cùng một row tenant.
+**Composite primary keys `(tenant_id, id)`** maintain consistency when resource IDs can overlap across tenants. **Composite foreign keys** on `project_documents` prevent linking a `T-A` project to a `T-B` document through a single tenant row.
 
-Điểm cần lưu ý:
+Points to note:
 
-- Foreign key tới membership **không bảo đảm** membership đang `active`; vẫn cần policy runtime.
-- `owner_id` có thể là user đã bị suspended hoặc rời tổ chức; cần quy trình đổi owner hợp lệ, không xóa mọi dữ liệu theo cascade một cách vô ý.
-- Tenant ID có thể được thiết kế immutable đối với update thông thường; chuyển tenant hợp lệ cần một **migration workflow riêng**, không cho client PATCH `tenantId`.
-- Một số tài nguyên là **global/shared** theo nghiệp vụ: phải có model sở hữu và grant riêng, không gán tùy tiện `tenant_id=NULL` rồi bỏ check.
+- A foreign key to memberships **does not ensure** membership is `active`; runtime policy checks are still needed.
+- `owner_id` may belong to a suspended user or someone who left the organization; a valid owner-change workflow is needed instead of unintentionally cascading deletes on all data.
+- Tenant ID can be designed as immutable for ordinary updates; legitimate tenant transfers require a **dedicated migration workflow**, disallowing client PATCHes to `tenantId`.
+- Some resources are **global/shared** by business design: they need explicit ownership and grant models rather than arbitrarily setting `tenant_id=NULL` and skipping checks.
 
-### Query đúng: ID và tenant cùng nằm trong WHERE
+### Correct query: both ID and tenant in WHERE
 
 ~~~sql
 SELECT d.id, d.tenant_id, d.owner_id, d.status
@@ -366,30 +366,30 @@ WHERE d.id = :document_id
   AND d.tenant_id = :verified_active_tenant_id;
 ~~~
 
-Không tìm thấy hàng có thể do không tồn tại, khác tenant hoặc thiếu membership; client không nhất thiết cần biết lý do nào.
+Returning zero rows may mean non-existent, different tenant, or missing membership; the client does not necessarily need to know which reason applied.
 
-**Query trên mới kiểm ranh giới tenant và membership**, chưa chứng minh actor có permission `document.read` hoặc object-level access. PEP/PDP vẫn phải áp rule cho action và resource.
+**This query checks only tenant boundary and membership**; it does not prove the actor has `document.read` permission or object-level access. The PEP/PDP must still apply action and resource rules.
 
-### Query sai điển hình
+### Typical flawed queries
 
 ~~~sql
--- SAI: chỉ tìm ID, bỏ qua tenant của resource.
+-- WRONG: searches only by ID, ignoring resource tenant.
 SELECT * FROM documents
 WHERE id = :document_id;
 
--- SAI: chỉ tìm user có role editor ở bất kỳ tenant nào.
+-- WRONG: checks whether user has editor role in any tenant.
 SELECT 1 FROM tenant_role_assignments
 WHERE user_id = :authenticated_actor_id
   AND role_id = 'editor';
 
--- SAI: lọc theo tenant do client gửi mà chưa xác minh.
+-- WRONG: filters by unverified client-supplied tenant.
 SELECT * FROM documents
 WHERE tenant_id = :unverified_client_tenant_id;
 ~~~
 
-Với composite primary key, query thiếu tenant còn có thể trả **nhiều dòng trùng ID**, khiến code lấy nhầm bản ghi của tenant khác. Đừng dựa vào `LIMIT 1` để che lỗi thiết kế scope.
+With composite primary keys, a tenant-less query can even return **multiple rows with colliding IDs**, causing code to pick another tenant's record by mistake. Never use `LIMIT 1` to hide scope design bugs.
 
-## 9. Tenant-scoped role và permission trong SQL
+## 9. Tenant-scoped roles and permissions in SQL
 
 ~~~sql
 CREATE TABLE roles (
@@ -414,7 +414,7 @@ CREATE TABLE tenant_role_assignments (
 );
 ~~~
 
-Để kiểm role/permission của actor tại **tenant resource**, có thể dùng:
+To check an actor's role/permission in the **resource's tenant**:
 
 ~~~sql
 SELECT 1
@@ -432,20 +432,20 @@ WHERE m.user_id = :authenticated_actor_id
 LIMIT 1;
 ~~~
 
-Ở đây, `:verified_resource_tenant_id` phải đến từ dữ liệu đã resolve của resource/target chứ không phải một trường tự khai. Query vẫn chưa kiểm owner, trạng thái hay các obligation khác.
+Here, `:verified_resource_tenant_id` must come from resolved resource/target data, not a self-declared field. This query still does not verify owner, status, or other obligations.
 
-## 10. Thực thi có điều kiện để chống TOCTOU
+## 10. Conditional enforcement to prevent TOCTOU
 
-Một race có thể xảy ra ngay cả khi PDP trả Permit đúng tại T1:
+A race can occur even when the PDP correctly returns Permit at T1:
 
 ~~~text
-T1: Minh là editor active tại T-A, owner D-A1, status draft.
-T2: Membership Minh bị suspended hoặc document chuyển owner.
-T3: Handler chạy UPDATE theo quyết định Permit cũ tại T1.
-=> Nếu UPDATE không có guard, dữ liệu có thể bị sửa trái quyền.
+T1: Minh is active editor in T-A, owner of D-A1, status draft.
+T2: Minh's membership is suspended or document ownership transfers.
+T3: Handler runs UPDATE based on the stale Permit decision from T1.
+=> Without guards on UPDATE, data may be modified without authorization.
 ~~~
 
-Một conditional update điển hình:
+A typical conditional update:
 
 ~~~sql
 UPDATE documents AS d
@@ -473,28 +473,28 @@ WHERE d.id = :document_id
 RETURNING d.tenant_id, d.id, d.version;
 ~~~
 
-Đây là action minh họa **`document.markReviewed`**; nếu ứng dụng không có action này, cần định nghĩa permission và rule trước khi triển khai. Không sử dụng lệnh SQL này như thay thế mọi kiểm tra tại PEP: vẫn cần quyết định action, context, audit và những ràng buộc nghiệp vụ khác.
+This uses the illustrative action **`document.markReviewed`**; if an application lacks this action, define the permission and rules before implementing. Never use this SQL statement to replace all PEP checks: action decisions, context, audit logs, and other business constraints are still required.
 
-**Nếu 0 row được cập nhật, không báo thành công.** Một câu SQL kiểm điều kiện không tự giải quyết mọi race khi role/tenant mapping thay đổi trong transaction khác. Cần thiết kế isolation level, locking, optimistic version hoặc cơ chế nhất quán phù hợp với yêu cầu thu hồi quyền.
+**If 0 rows are updated, never report success.** A conditional SQL statement alone does not resolve every race if role/tenant mappings change in another database or transaction. Design appropriate isolation levels, locking, optimistic versions, or consistency mechanisms matching permission-revocation requirements.
 
-### Không cho PATCH tenant hoặc owner qua endpoint chung
+### Disallow PATCHing tenant or owner via generic endpoints
 
 ~~~json
 {
-  "title": "Tài liệu mới",
+  "title": "New document",
   "tenantId": "T-B",
   "ownerId": "user-attacker",
   "status": "approved"
 }
 ~~~
 
-Nếu backend dùng `db.update({ data: request.body })`, actor có thể vượt tenant bằng **mass assignment**. Endpoint sửa nội dung chỉ nên nhận **allowlist field**, còn chuyển owner, trạng thái hoặc tenant phải dùng action riêng có policy, approval và audit tương ứng.
+If the backend executes `db.update({ data: request.body })`, the actor can cross tenants via **mass assignment**. Content-editing endpoints must accept only **allowlisted fields**, while transferring ownership, status, or tenant requires dedicated actions with corresponding policies, approvals, and audits.
 
-## 11. Row-Level Security (RLS): phòng vệ tầng database
+## 11. Row-Level Security (RLS): database-layer defense
 
-Với PostgreSQL, **RLS** có thể hỗ trợ giới hạn hàng theo tenant. Đây là **defense in depth**, không thay thế authorization nghiệp vụ tại API.
+With PostgreSQL, **RLS** can help restrict rows by tenant. This is **defense in depth**, not a replacement for business authorization in the API.
 
-Mẫu minh họa:
+Illustrative pattern:
 
 ~~~sql
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
@@ -514,20 +514,20 @@ WITH CHECK (
 );
 ~~~
 
-Đối với policy áp dụng mọi command, `USING` giới hạn row được thấy/đổi/xóa; `WITH CHECK` liên quan tới row mới được tạo hoặc giá trị sau update tùy command/policy. **Phải kiểm tra hiệu ứng kết hợp của nhiều policy permissive/restrictive**, vì chúng có thể tạo tập được phép rộng hơn dự kiến.
+For policies applying across commands, `USING` restricts which rows can be seen/modified/deleted; `WITH CHECK` governs newly created rows or post-update values depending on the command/policy. **Check the combined effect of multiple permissive/restrictive policies**, as they can produce a broader permitted set than intended.
 
-### Bốn cảnh báo quan trọng về RLS
+### Four critical warnings about RLS
 
-1. `app.tenant_id` phải được thiết lập từ **verified tenant context** bởi mã server đáng tin **trong transaction/connection hiện hành**, không lấy thẳng header client rồi `SET` mà không kiểm membership.
-2. Dùng `SET LOCAL` hoặc cơ chế transaction-scoped tương đương giúp giảm nguy cơ **tenant context rò giữa hai request qua connection pool**. Transaction và pooler cần được cấu hình tương thích.
-3. Database role siêu quyền, owner của bảng hoặc role có `BYPASSRLS` có thể bỏ qua chính sách tùy cấu hình; `FORCE ROW LEVEL SECURITY` có ý nghĩa đối với table owner nhưng **không buộc superuser/BYPASSRLS** chịu RLS. Hãy dùng ứng dụng role tối thiểu.
-4. RLS theo tenant **không tự kiểm owner/role/permission/action**. Một user cùng tenant vẫn có thể không được đọc hoặc sửa mọi row.
+1. `app.tenant_id` must be set from a **verified tenant context** by trusted server code **within the current transaction/connection**; never take a raw client header and `SET` it without verifying membership.
+2. Using `SET LOCAL` or an equivalent transaction-scoped mechanism reduces the risk of **tenant context leaking between two requests via a connection pool**. Transactions and poolers must be configured compatibly.
+3. Privileged DB roles, table owners, or roles with `BYPASSRLS` may bypass policies depending on configuration; `FORCE ROW LEVEL SECURITY` affects table owners, yet **does not force superuser/`BYPASSRLS`** to obey RLS. Use a least-privilege application role.
+4. Tenant RLS **does not check owner/role/permission/action**. A user in the same tenant may still not be allowed to read or edit every row.
 
-Nếu cấu hình tenant bị thiếu hoặc giá trị không hợp lệ, policy nên **không khớp row nào** thay vì mở toàn bộ bảng. Kiểm thử phải có trường hợp transaction **không đặt tenant**, tenant bị đổi, pool reuse và role bypass.
+If the tenant setting is missing or invalid, the policy should **match zero rows** rather than opening the entire table. Tests must cover transactions **with unset tenant**, altered tenant, pool reuse, and bypass roles.
 
-## 12. TypeScript: policy tenant-scoped minh họa
+## 12. TypeScript: illustrative tenant-scoped policy
 
-Ví dụ này dùng role assignment gắn tenant và resource được nạp từ server. Hàm quyết định được viết thành mã không phụ thuộc framework để dễ test.
+This example uses tenant-bound role assignments and server-loaded resources. The decision function is written framework-agnostically for easy testing.
 
 ~~~ts
 type Action = "document.read" | "document.update";
@@ -617,19 +617,19 @@ function decideDocumentRequest(input: {
 }
 ~~~
 
-**Điều kiện tiên quyết:** `VerifiedContext` phải được tạo sau khi server xác minh tenant đang được chọn, session và membership. TypeScript không tự chứng minh đối tượng có đúng nguồn tin cậy. Nếu một bên có thể gọi hàm với `activeTenantId="T-B"` do browser tự chọn mà middleware chưa kiểm membership, kiến trúc đã sai ở ranh giới trước hàm.
+**Prerequisite:** `VerifiedContext` must be constructed only after the server verifies the selected tenant, session, and membership. TypeScript cannot prove an object came from a trusted source. If a caller can invoke this function with `activeTenantId="T-B"` picked by the browser without middleware verifying membership, the architecture is already broken at the boundary before the function.
 
-Role permission trong code là ví dụ tĩnh. Hệ thống production có thể đọc catalog/role mappings từ policy service, nhưng vẫn phải bảo đảm **role của tenant này không dùng cho tenant khác**.
+Role permissions in code are static examples. Production systems may read catalogs/role mappings from a policy service, while still ensuring **one tenant's roles are never used in another tenant**.
 
-## 13. Handler server-side: resolve tài nguyên trong tenant
+## 13. Server-side handler: resolving resources within a tenant
 
 ~~~ts
 async function updateDocument(request: Request, documentId: string) {
-  // auth, membershipService, db, audit, response là API minh họa.
+  // auth, membershipService, db, audit, response are illustrative APIs.
   const actor = await requireAuthenticatedActor(request);
 
-  // Server xác minh context đã chọn: có thể từ session hoặc
-  // candidate tenant đã kiểm tra membership, không tin header thô.
+  // Server verifies selected context: from session or membership-checked
+  // candidate tenant, never trusting raw headers.
   const activeTenantId = await resolveVerifiedActiveTenant({
     actorId: actor.id,
     request
@@ -638,7 +638,7 @@ async function updateDocument(request: Request, documentId: string) {
   let document: Document | null;
   let membership: Membership | null;
   try {
-    // Tenant-scoped lookup: ID cùng tenant mới có thể được resolve.
+    // Tenant-scoped lookup: only IDs within the tenant can be resolved.
     document = await db.findDocumentInTenant({
       id: documentId,
       tenantId: activeTenantId
@@ -655,7 +655,7 @@ async function updateDocument(request: Request, documentId: string) {
 
   const decision = decideDocumentRequest({
     actor: { id: actor.id, authenticated: true },
-    action: "document.update", // Action từ route/command tại server.
+    action: "document.update", // Action from server-side route/command.
     resource: document,
     membership,
     context: { activeTenantId }
@@ -671,7 +671,7 @@ async function updateDocument(request: Request, documentId: string) {
 
   if (decision.effect !== "Permit") return forbidden();
 
-  // Allowlist trường nội dung; không cho đổi tenant/owner/status.
+  // Content field allowlist; disallow changing tenant/owner/status.
   const changes = validateEditableContentFields(await request.json());
   const updated = await db.updateOwnedDraftConditionally({
     id: document.id,
@@ -686,21 +686,21 @@ async function updateDocument(request: Request, documentId: string) {
 }
 ~~~
 
-Handler là **pseudocode TypeScript**, không phải bộ SDK thực thi có sẵn. Trong production:
+This handler is **TypeScript pseudocode**, not a drop-in runtime SDK. In production:
 
-- Nếu `resolveVerifiedActiveTenant` hoặc authentication thất bại, không tiếp tục. Mọi lỗi PIP/PDP phải fail closed.
-- `findDocumentInTenant` phải thực sự dùng `WHERE tenant_id = verifiedTenantId`, không chỉ so trong code sau khi lấy mọi tenant.
-- `updateOwnedDraftConditionally` phải giữ tenant, owner, status, version và permission còn hiệu lực tại điểm ghi theo cơ chế nhất quán.
-- `toAuthorizedDocumentView` phải áp field-level policy và không trả dữ liệu mật ngoài quyền.
-- Nếu audit là nghĩa vụ bắt buộc, lỗi audit phải chặn hành động hoặc được xử lý bằng transaction/outbox an toàn.
+- If `resolveVerifiedActiveTenant` or authentication fails, stop immediately. All PIP/PDP errors must fail closed.
+- `findDocumentInTenant` must actually execute `WHERE tenant_id = verifiedTenantId`, not compare in application code after fetching across tenants.
+- `updateOwnedDraftConditionally` must hold tenant, owner, status, version, and still-valid permissions at the point of write under a consistency mechanism.
+- `toAuthorizedDocumentView` must enforce field-level policies and omit unauthorized confidential data.
+- If auditing is a mandatory obligation, audit failures must block the action or be handled via a safe transaction/outbox.
 
-Khi user không được thấy tài liệu của `T-B`, trả `404` cho scoped lookup có thể là lựa chọn để tránh tiết lộ sự tồn tại. Không nên gửi thông báo cụ thể “D-B7 thuộc doanh nghiệp khác” cho caller không được quyền biết.
+When a user is not permitted to see `T-B`'s documents, returning `404` on a scoped lookup can help avoid disclosing existence. Never send specific messages like "D-B7 belongs to another organization" to an unauthorized caller.
 
-## 14. Phân trang, search, report, aggregate và export
+## 14. Pagination, search, reports, aggregates, and exports
 
-Tenant isolation phải áp ngay **trên tập row**, không chỉ sau khi lấy dữ liệu về rồi lọc ở frontend.
+Tenant isolation must apply directly **to the row set**, not after fetching data and filtering on the frontend.
 
-### Truy vấn danh sách tenant-scoped
+### Tenant-scoped list query
 
 ~~~sql
 SELECT d.id, d.status, d.classification
@@ -715,48 +715,48 @@ ORDER BY d.id
 LIMIT :page_size OFFSET :offset;
 ~~~
 
-Query này cho một policy đọc `normal` minh họa, **chưa kiểm tra permission `document.read`**, owner hoặc quy tắc field khác. Với hệ thống có sharing, phải áp điều kiện object tương đương policy cuối cùng trong query.
+This query illustrates a `normal` read policy; it **does not yet check `document.read` permission**, ownership, or other field rules. In systems with sharing, apply object predicates equivalent to the final policy inside the query.
 
-### Đừng đếm trước khi lọc tenant
+### Never count before filtering by tenant
 
 ~~~text
-SAI:
+WRONG:
   countAllDocuments()
   listAllDocuments()
   filterByTenantAndRoleInBrowser()
 
-ĐÚNG:
-  xác minh actor/tenant/permission;
-  query có tenant/object scope;
-  count, sort, pagination và response trên tập được phép.
+RIGHT:
+  verify actor/tenant/permission;
+  query with tenant/object scope;
+  compute count, sort, pagination, and response over permitted set.
 ~~~
 
-Nếu một endpoint `/search` có filter toàn database hoặc autocomplete trả tên project `T-B`, user `T-A` có thể suy luận dữ liệu dù không tải document trực tiếp. Vì thế **filter, sort, facets, count, snippets và aggregate** cũng phải tenant-scoped trước khi trả kết quả.
+If a `/search` endpoint filters across the whole database or autocomplete suggests `T-B` project names, a `T-A` user can infer data without loading documents directly. Therefore **filters, sorts, facets, counts, snippets, and aggregates** must all be tenant-scoped before returning results.
 
-### Export là một function riêng
+### Export is a separate function
 
-Permission `document.read` không nhất thiết cho phép `report.export`. Một file CSV/PDF có thể chứa lượng lớn dữ liệu hoặc trường nhạy cảm:
+The `document.read` permission does not necessarily grant `report.export`. A CSV/PDF file can hold bulk data or sensitive fields:
 
-1. Kiểm `report.export` trong tenant được xác minh.
-2. Ràng buộc tập row theo tenant/object scope, không dùng truy vấn toàn DB.
-3. Áp field-level policy cho từng cột.
-4. Ghi actor, tenant, scope, thời hạn và policy version trong job.
-5. Xác minh quyền tải kết quả ở endpoint download.
+1. Check `report.export` within the verified tenant.
+2. Constrain row sets by tenant/object scope; never run DB-wide queries.
+3. Apply field-level policy to each column.
+4. Record actor, tenant, scope, expiration, and policy version in the job.
+5. Verify permission to download the output at the download endpoint.
 
-Không để tên file, error, metadata, preview hoặc cache công khai làm lộ dữ liệu tenant khác.
+Do not let filenames, errors, metadata, previews, or public caches leak another tenant's data.
 
-## 15. Parent–child, foreign key và quan hệ liên tenant
+## 15. Parent–child, foreign keys, and cross-tenant relationships
 
-Request có thể mang nhiều ID:
+A request may carry multiple IDs:
 
 ~~~text
 POST /tenants/T-A/projects/P-11/documents
 Body: { "documentId": "D-B7" }
 ~~~
 
-Nếu project `P-11` thuộc `T-A` còn `D-B7` thuộc `T-B`, server phải **resolve và so tenant của cả hai**. Không được gán child vào parent chỉ vì user có quyền trên parent.
+If project `P-11` belongs to `T-A` and `D-B7` belongs to `T-B`, the server must **resolve and compare the tenants of both**. Never attach a child to a parent merely because the user has permission on the parent.
 
-### Composite key và join đúng
+### Composite keys and proper joins
 
 ~~~sql
 SELECT d.id, p.id AS project_id
@@ -772,44 +772,44 @@ WHERE d.tenant_id = :verified_active_tenant_id
   AND p.id = :project_id;
 ~~~
 
-Nếu join chỉ theo `id` mà bỏ `tenant_id`, hai hàng có ID trùng ở các tenant khác nhau có thể bị ghép nhầm. Đây là lỗi phổ biến trong hệ thống sử dụng ID chỉ duy nhất **bên trong từng tenant**.
+Joining solely on `id` without `tenant_id` can accidentally pair two rows with colliding IDs from different tenants. This is a common bug when IDs are unique only **within each tenant**.
 
-### Attachment và object storage
+### Attachments and object storage
 
-Một attachment có thể được định danh riêng với document:
+An attachment may have an identifier separate from its document:
 
-- Kiểm attachment thuộc **document thật** nào.
-- Kiểm document thuộc tenant nào và policy của subject trên document/attachment.
-- Không tin `documentId` do client gửi kèm `attachmentId` nếu chưa xác minh quan hệ.
-- Object storage key có thể chứa tiền tố tenant, nhưng **prefix/path không phải authorization policy**.
-- Signed URL cần thời hạn và scope phù hợp; phải có chính sách khi quyền bị thu hồi sau khi URL được phát.
+- Verify which **real document** the attachment belongs to.
+- Check which tenant the document belongs to and the subject's policy on the document/attachment.
+- Never trust a client-sent `documentId` paired with `attachmentId` without verifying the link.
+- Object storage keys may carry a tenant prefix, yet **prefixes/paths are not authorization policies**.
+- Signed URLs need appropriate expiration and scope; a policy is needed for when permissions are revoked after a URL is issued.
 
-## 16. Cache, search index và queue: tenant context phải được truyền đúng
+## 16. Cache, search index, and queue: tenant context must propagate accurately
 
 ### Cache partitioning
 
-Một cache key như `document:D-101` có thể thiếu thông tin:
+A cache key like `document:D-101` lacks required context:
 
 ~~~text
-Không đủ:
+Insufficient:
   document:D-101
   roles:user-minh
   response:/api/dashboard
 
-Ví dụ có scope hơn:
+Better scoped examples:
   tenant:T-A:document:D-101
   tenant:T-A:user:user-minh:action:document.read:policy:v4
 ~~~
 
-Ngay cả cache key có tenant, response còn có thể phụ thuộc **owner, field visibility, role, context và policy version**. Không cache full response đã có sensitive field rồi dùng lại cho viewer hoặc tenant khác. Các quyết định nhạy cảm cần TTL/invalidation phù hợp, nhất là sau revoke.
+Even with a tenant-scoped cache key, responses may still depend on **owner, field visibility, role, context, and policy version**. Never cache full responses containing sensitive fields and reuse them for another viewer or tenant. Sensitive decisions need appropriate TTL/invalidation, especially after revocation.
 
 ### Search index
 
-Nếu indexer đưa documents của mọi tenant vào chung index, query bắt buộc lọc tenant và object policy đáng tin. Không phụ thuộc vào filter do browser tự gửi; adapter search tại server phải áp filter được xác minh, kể cả autocomplete/facets/highlight.
+If an indexer places all tenants' documents into a shared index, queries must filter by trusted tenant and object policies. Never rely on filters sent by the browser; the server-side search adapter must enforce verified filters, including autocomplete, facets, and highlights.
 
-### Queue và worker
+### Queues and workers
 
-Một payload job nên chứa dữ liệu đã validate để làm **ngữ cảnh truy xuất**, không thay thế quyền:
+A job payload should hold validated data as **execution lookup context**, never replacing authorization:
 
 ~~~json
 {
@@ -825,21 +825,21 @@ Một payload job nên chứa dữ liệu đã validate để làm **ngữ cản
 }
 ~~~
 
-Worker phải bảo vệ integrity của job source/queue, tenant scope, permission và resource set; chính sách sẽ quyết định **khi nào tái đánh giá** nếu actor đổi role hoặc bị thu hồi membership. Một job do client tự đẩy vào queue với `verifiedTenantId` giả cũng không được tin.
+The worker must protect the integrity of the job source/queue, tenant scope, permissions, and resource set; policy determines **when to re-evaluate** if the actor changes roles or has membership revoked. A job pushed directly onto a queue by a client with a forged `verifiedTenantId` must never be trusted.
 
-**Service credential có thể có quyền kỹ thuật để chạy batch, nhưng không phải quyền thay mặt mọi tenant.** Nếu job thực hiện tác vụ quản trị xuyên tenant hợp lệ, phải có identity, scope và policy riêng cho hệ thống đó.
+**Service credentials may have technical rights to run batches, not authority to act on behalf of all tenants.** If a job performs legitimate cross-tenant administrative work, it requires its own identity, scope, and policy.
 
-## 17. Chia sẻ tài nguyên xuyên tenant có kiểm soát
+## 17. Controlled cross-tenant resource sharing
 
-Đôi khi doanh nghiệp muốn cho đối tác xem một tài liệu từ tenant khác. Không nên giải quyết bằng cách:
+Sometimes businesses want a partner in another tenant to view a document. Never implement this as:
 
 ~~~text
 if (document.shared) {
-  return Permit; // SAI: không có subject/tenant/action/expiry.
+  return Permit; // WRONG: missing subject/tenant/action/expiry.
 }
 ~~~
 
-Thay vào đó, cần một **cross-tenant sharing grant** hoặc mô hình resource chia sẻ với quy tắc rõ ràng:
+Instead, use a **cross-tenant sharing grant** or shared resource model with explicit rules:
 
 ~~~json
 {
@@ -855,70 +855,70 @@ Thay vào đó, cần một **cross-tenant sharing grant** hoặc mô hình reso
 }
 ~~~
 
-Một policy cho share cần kiểm:
+A sharing policy must check:
 
-1. Grant được tạo bởi actor có `document.share` tại tenant nguồn và được phê duyệt theo quy trình.
-2. Resource vẫn thuộc **sourceTenant** đã khai, tồn tại và cho phép chia sẻ.
-3. Người nhận thuộc **recipientTenant** đúng và có định danh/credential hợp lệ.
-4. **Action**, field, scope, thời hạn và tình trạng thu hồi đều còn hiệu lực.
-5. Không truy cập hoặc suy luận tài liệu khác của tenant nguồn.
-6. Việc đọc/xuất bị audit theo actor thực, tenant nguồn và tenant nhận.
+1. The grant was created by an actor with `document.share` in the source tenant and approved per process.
+2. The resource still belongs to the declared **sourceTenant**, exists, and allows sharing.
+3. The recipient belongs to the right **recipientTenant** and holds valid identity/credentials.
+4. **Action**, fields, scope, expiration, and revocation status are all valid.
+5. No other documents of the source tenant can be accessed or inferred.
+6. Reads/exports are audited with the real actor, source tenant, and recipient tenant.
 
-**Không dùng membership thông thường ở tenant nhận như bằng chứng được vào toàn bộ tenant nguồn.** Đây là **policy ngoại lệ được định nghĩa riêng**, không thay đổi mặc định tenant isolation.
+**Never treat normal membership in the recipient tenant as proof of access to the entire source tenant.** This is an **explicitly defined exception policy**; it does not change default tenant isolation.
 
-### Rủi ro khi sao chép dữ liệu sang tenant nhận
+### Risks when copying data to the recipient tenant
 
-Chia sẻ bằng **grant tới resource nguồn** khác với **copy dữ liệu**:
+Sharing via a **grant to the source resource** differs from **copying data**:
 
-- Grant có thể được thu hồi tương đối trực tiếp tại nguồn (nhưng phải quản lý cache/signed URL).
-- Bản copy đã nằm trong tenant nhận có vòng đời, retention, quyền và cơ chế thu hồi khác.
-- Phải quyết định dữ liệu nhạy cảm nào được sao chép và ai chịu trách nhiệm xóa/hạn chế bản copy.
+- A grant can be revoked relatively directly at the source (though caches/signed URLs must be managed).
+- A copy living inside the recipient tenant has its own lifecycle, retention, permissions, and revocation mechanism.
+- Decide which sensitive data may be copied and who is responsible for deleting/restricting copies.
 
-Không gọi cả hai cách là “share” mà không mô tả quyền sở hữu và mô hình audit.
+Never label both approaches "sharing" without specifying ownership and audit models.
 
-## 18. Service-to-service, impersonation và break-glass
+## 18. Service-to-service, impersonation, and break-glass
 
-### Internal API vẫn cần tenant authorization
+### Internal APIs still need tenant authorization
 
-Một service nội bộ có mTLS hoặc service token hợp lệ nhưng gọi:
+An internal service may have valid mTLS or a service token yet call:
 
 ~~~text
 GET /internal/tenants/T-B/documents/D-B7
 ~~~
 
-Authentication của service chỉ chứng minh **service nào** đang gọi. Service còn phải được ủy quyền để truy xuất tenant `T-B` và action/resource tương ứng. Khi hành động thay mặt user, cần giữ **actor/service principal** và **effective subject** rõ ràng; không được biến role service toàn hệ thống thành quyền dữ liệu của user.
+Service authentication only proves **which service** is calling. The service must also be authorized to access tenant `T-B` and the corresponding action/resource. When acting on behalf of a user, keep **actor/service principal** and **effective subject** distinct; never turn a system-wide service role into user data permissions.
 
-### Impersonation và hỗ trợ khách hàng
+### Impersonation and customer support
 
-Nhân viên hỗ trợ có thể cần xem một vấn đề của tenant khách hàng. Quyền này phải có policy riêng, ví dụ:
+Support staff may need to inspect an issue in a customer's tenant. That permission needs a dedicated policy, such as:
 
-- Đúng ticket support đã được phê duyệt.
-- Phạm vi tenant/resource/action tối thiểu.
-- Thời hạn rõ và step-up nếu cần.
-- Audit nhân viên hỗ trợ thực, subject được đại diện và ticket.
-- Ngăn tải/export dữ liệu sensitive nếu không có grant tương ứng.
+- Valid, approved support ticket.
+- Least-privilege tenant/resource/action scope.
+- Clear expiration and step-up authentication if needed.
+- Auditing of the real support staff member, represented subject, and ticket.
+- Blocking sensitive data downloads/exports unless specifically granted.
 
-Không cho user đổi `X-Impersonate-User` hoặc `X-Tenant-ID` để trở thành admin của tenant khác.
+Never let users modify `X-Impersonate-User` or `X-Tenant-ID` to become admin of another tenant.
 
-### Break-glass không phải bỏ mọi guard
+### Break-glass does not mean dropping all guards
 
-Quyền khẩn cấp có thể cần để khôi phục sự cố, nhưng phải có **căn cứ cấp quyền tường minh**, TTL, reason, logging/approval, giám sát và giới hạn hành động. Một flag `isSuperAdmin` kiểm tra bằng chuỗi không đủ.
+Emergency access may be needed for incident recovery, yet requires **explicit authorization grounds**, TTL, reason, logging/approval, monitoring, and action limits. A string-checked `isSuperAdmin` flag is not enough.
 
-## 19. HTTP response, thông tin bị lộ và audit
+## 19. HTTP responses, information disclosure, and auditing
 
-### Có nên trả 403 hay 404?
+### Should you return 403 or 404?
 
-| Trường hợp | Phản hồi thường gặp | Cần bảo vệ điều gì? |
+| Case | Typical response | What needs protection? |
 | --- | --- | --- |
-| Chưa xác thực | `401` | Không đọc/ghi resource |
-| Đã xác thực, không thuộc tenant | `403` hoặc `404` | Không tiết lộ document/owner/tenant không được phép |
-| Resource không tồn tại | `404` | Không phơi bày thông tin khác |
-| Membership/PDP/PIP lỗi | `503` hoặc mã phù hợp | Không cho phép action khi không có Permit |
-| Permit nhưng resource/version đổi | `409` hoặc đáp ứng an toàn | Không ghi trái điều kiện |
+| Unauthenticated | `401` | Do not read/write resource |
+| Authenticated, not in tenant | `403` or `404` | Do not disclose unauthorized document/owner/tenant |
+| Resource does not exist | `404` | Do not expose other information |
+| Membership/PDP/PIP error | `503` or appropriate code | Do not allow action without Permit |
+| Permit yet resource/version changed | `409` or safe response | Do not write violating conditions |
 
-Một ứng dụng có thể **trả 404 cho resource bị Deny** nhằm tránh phân biệt “không tồn tại” và “tồn tại ở tenant khác”. Cần thực hiện nhất quán, không vô tình lộ qua response time, count, thông báo, mã lỗi riêng hoặc audit endpoint công khai.
+An application may **return 404 for Denied resources** to avoid distinguishing "does not exist" from "exists in another tenant." Apply this consistently, without accidentally leaking via response times, counts, messages, custom error codes, or public audit endpoints.
 
-### Audit một cross-tenant attempt
+### Auditing a cross-tenant attempt
 
 ~~~json
 {
@@ -936,54 +936,54 @@ Một ứng dụng có thể **trả 404 cho resource bị Deny** nhằm tránh 
 }
 ~~~
 
-Trong log nội bộ, có thể ghi tenant resource sau khi xác minh theo mức truy cập của auditor; **không gửi thông tin tenant khác ra response cho caller không có quyền**. Không ghi token, cookie, khóa bí mật hoặc toàn bộ nội dung document vào log.
+In internal logs, the verified resource tenant may be recorded according to auditor access levels; **never send another tenant's details in responses to unauthorized callers**. Do not log tokens, cookies, secret keys, or full document contents.
 
-### Metrics hữu ích
+### Useful metrics
 
-- Deny do tenant mismatch theo endpoint/action, ở mức tổng hợp tránh lộ dữ liệu.
-- Số response/query không có tenant filter trong test hoặc instrumentation.
-- Số lần dùng stale membership, cache chéo tenant hoặc context sai.
-- Tỷ lệ lỗi PDP/PIP và mức độ bị ảnh hưởng theo tenant.
-- Tỷ lệ job/export vượt scope được phát hiện trước khi commit.
-- **Không có update, file, queue event hoặc dữ liệu trả ra khi không có Permit hợp lệ.**
+- Denies due to tenant mismatch by endpoint/action, aggregated to avoid data leaks.
+- Number of responses/queries lacking tenant filters caught in tests or instrumentation.
+- Counts of stale membership usage, cross-tenant cache hits, or wrong context.
+- PDP/PIP error rate and affected tenants.
+- Rate of out-of-scope jobs/exports caught before commit.
+- **Zero updates, files, queue events, or returned data without a valid Permit.**
 
-## 20. Ma trận kiểm thử cross-tenant request
+## 20. Cross-tenant request test matrix
 
-### Bộ dữ liệu
+### Dataset
 
-- Minh: membership `editor` active tại `T-A`, không có membership `T-B`.
-- Lan: `editor` active tại `T-A` và `viewer` active tại `T-B`.
-- Hoa: `editor` active tại `T-B`.
-- Bình: `tenant_admin` active tại `T-B`, không thuộc `T-A`.
+- Minh: active `editor` membership in `T-A`, no membership in `T-B`.
+- Lan: active `editor` in `T-A` and active `viewer` in `T-B`.
+- Hoa: active `editor` in `T-B`.
+- Binh: active `tenant_admin` in `T-B`, not in `T-A`.
 - `D-A1`: tenant `T-A`, owner Minh, `draft`, `normal`.
 - `D-A2`: tenant `T-A`, owner Lan, `draft`, `restricted`.
 - `D-B1`: tenant `T-B`, owner Hoa, `draft`, `normal`.
 - `D-B2`: tenant `T-B`, owner Lan, `approved`, `normal`.
-- Không có grant chia sẻ xuyên tenant nào, trừ khi test nêu cụ thể.
+- No cross-tenant sharing grants, unless explicitly specified by a test.
 
-| Request | Kỳ vọng | Giải thích |
+| Request | Expected | Explanation |
 | --- | --- | --- |
-| Minh đọc `D-A1` khi active tenant `T-A` | **Permit** | Role/tenant/object đúng theo policy ví dụ |
-| Minh sửa `D-A1` | **Permit** | Editor/owner/draft tại `T-A` |
-| Minh sửa `D-B1` | **Deny** | Không có membership `T-B` |
-| Minh gửi `X-Tenant-ID=T-B` rồi sửa `D-B1` | **Deny** | Header không cấp membership |
-| Minh gửi body `tenantId=T-A` với ID `D-B1` | **Deny** | Tenant của resource thật không khớp |
-| Lan đọc `D-B2` sau khi chuyển tenant hợp lệ sang `T-B` | **Permit** | Viewer active tại `T-B`, normal |
-| Lan sửa `D-B2` khi active tenant `T-B` | **Deny** | Viewer `T-B` không có permission update; document approved |
-| Lan dùng role editor `T-A` để sửa `D-B2` | **Deny** | Không được gộp role các tenant |
-| Lan đọc `D-A2` khi active tenant `T-B` | **Deny** | Tenant context mismatch, dù Lan có membership ở `T-A` |
-| Lan chuyển ngữ cảnh hợp lệ sang `T-A` rồi đọc `D-A2` | **Permit** theo rule restricted owner | Active `T-A`, owner Lan |
-| Bình là tenant admin `T-B` đọc `D-A1` | **Deny** | Admin không vượt tenant |
-| Hoa cố thêm document `D-A1` vào project `T-B` | **Deny** | Parent–child cross-tenant |
-| Viewer gọi export khi chỉ có quyền read | **Deny** | Export là action riêng |
-| PDP/PIP timeout | **Không thực thi** | Fail closed |
-| Actor đang làm việc ở `T-A` nhận cached response `T-B` | **Không được lộ** | Cache partition/binding |
-| Queue job có `verifiedTenantId=T-B` giả | **Không được tin** | Job source/integrity phải xác minh |
-| Resource đổi tenant/owner sau Permit | **Không commit trái quyền** | Transaction/conditional update |
+| Minh reads `D-A1` with active tenant `T-A` | **Permit** | Role/tenant/object match example policy |
+| Minh edits `D-A1` | **Permit** | Editor/owner/draft in `T-A` |
+| Minh edits `D-B1` | **Deny** | No membership in `T-B` |
+| Minh sends `X-Tenant-ID=T-B` and edits `D-B1` | **Deny** | Header does not grant membership |
+| Minh sends body `tenantId=T-A` with ID `D-B1` | **Deny** | Actual resource tenant mismatches |
+| Lan reads `D-B2` after legitimate switch to `T-B` | **Permit** | Active viewer in `T-B`, normal |
+| Lan edits `D-B2` with active tenant `T-B` | **Deny** | Viewer `T-B` lacks update permission; document approved |
+| Lan uses `T-A` editor role to edit `D-B2` | **Deny** | Must not merge roles across tenants |
+| Lan reads `D-A2` with active tenant `T-B` | **Deny** | Tenant context mismatch, despite Lan's `T-A` membership |
+| Lan legitimately switches context to `T-A` then reads `D-A2` | **Permit** per restricted owner rule | Active `T-A`, owner Lan |
+| Binh, `T-B` tenant admin, reads `D-A1` | **Deny** | Admin does not cross tenants |
+| Hoa attempts to add `D-A1` to a `T-B` project | **Deny** | Cross-tenant parent–child |
+| Viewer calls export with only read permission | **Deny** | Export is a separate action |
+| PDP/PIP timeout | **Do not execute** | Fail closed |
+| Actor working in `T-A` receives cached `T-B` response | **Must not leak** | Cache partitioning/binding |
+| Queue job has forged `verifiedTenantId=T-B` | **Must not trust** | Job source/integrity must be verified |
+| Resource changes tenant/owner after Permit | **No unauthorized commit** | Transaction/conditional update |
 
-### Unit test TypeScript với `node:test`
+### TypeScript unit tests with `node:test`
 
-Giả định `decideDocumentRequest` và các kiểu ở mục 12 đã có trong project:
+Assume `decideDocumentRequest` and types from Section 12 exist in the project:
 
 ~~~ts
 import test from "node:test";
@@ -1028,29 +1028,29 @@ function effect(input: {
   }).effect;
 }
 
-test("editor/owner active đúng tenant được phép update draft", () => {
+test("active editor/owner in right tenant can update draft", () => {
   assert.equal(effect(), "Permit");
 });
 
-test("ID resource thuộc tenant khác luôn bị từ chối", () => {
+test("resource ID belonging to another tenant is always denied", () => {
   assert.equal(effect({ resource: docB }), "Deny");
 });
 
-test("đổi selected tenant mà không đổi membership không tạo quyền", () => {
+test("changing selected tenant without changing membership grants no permission", () => {
   assert.equal(effect({
     resource: docB,
     activeTenantId: "T-B"
   }), "Deny");
 });
 
-test("role editor của tenant A không có hiệu lực tại tenant B", () => {
+test("editor role of tenant A has no effect in tenant B", () => {
   assert.equal(effect({
     resource: { ...docB, ownerId: "minh" },
     activeTenantId: "T-B"
   }), "Deny");
 });
 
-test("viewer hợp lệ ở tenant B được đọc nhưng không sửa", () => {
+test("valid viewer in tenant B can read but not edit", () => {
   const actor: Actor = { id: "lan", authenticated: true };
   const viewerB: Membership = {
     userId: "lan", tenantId: "T-B",
@@ -1070,7 +1070,7 @@ test("viewer hợp lệ ở tenant B được đọc nhưng không sửa", () =>
   }), "Deny");
 });
 
-test("membership suspended, sai user hoặc action chưa định nghĩa", () => {
+test("suspended membership, wrong user, or undefined action", () => {
   assert.equal(effect({
     membership: { ...editorA, active: false }
   }), "Deny");
@@ -1080,125 +1080,125 @@ test("membership suspended, sai user hoặc action chưa định nghĩa", () => 
   assert.equal(effect({ action: "document.export" }), "Deny");
 });
 
-test("đúng role/tenant nhưng không owner không được update", () => {
+test("right role/tenant yet not owner cannot update", () => {
   assert.equal(effect({
     resource: { ...docA, ownerId: "lan" }
   }), "Deny");
 });
 ~~~
 
-Những unit test chỉ đánh giá **policy**, không chứng minh API thật tải đúng tenant từ DB. Cần integration/e2e test để kiểm dữ liệu và side effect.
+Unit tests evaluate only **policy**; they do not prove the real API loads the right tenant from the DB. Integration/e2e tests are required to verify data and side effects.
 
-## 21. Integration test và fault injection
+## 21. Integration tests and fault injection
 
-### Checklist test các đường xuyên tenant
+### Checklist for testing cross-tenant paths
 
-1. **REST ID tampering:** đổi `documentId` từ `T-A` sang `T-B`, không nhận dữ liệu.
-2. **Chọn tenant bằng URL/header/body:** xác minh candidate không thay membership hoặc active session một cách tùy ý.
-3. **Multi-membership:** user có role khác nhau ở hai tenant; đổi tenant hợp lệ và kiểm role đúng từng tenant.
-4. **List/search/count:** bảo đảm tất cả row/filter/facet được scoped trước pagination/aggregate.
-5. **Nested resource:** project `T-A` không liên kết attachment/document `T-B`; kiểm composite foreign key và service guard.
-6. **GraphQL/gRPC:** resolver hoặc service method không bypass PEP của REST.
-7. **Database RLS:** không tenant context, tenant sai, connection pool reuse, owner/BYPASSRLS và nhiều policy kết hợp.
-8. **Cache:** cùng ID ở hai tenant; viewer và editor nhận field khác nhau; policy version thay đổi.
-9. **Export/background job:** worker không thể xuất row từ tenant khác hoặc thêm cột chưa được phép.
-10. **Signed URL:** file `T-B` không thể tải từ request `T-A`; URL hết hạn và có chính sách revoke.
-11. **Role revocation:** membership bị suspended sau Permit, conditional write không cập nhật trái quyền.
-12. **Policy/PIP fault:** timeout, malformed decision, tenant mismatch, response stale; không side effect.
-13. **Impersonation/servicing:** chỉ permit đúng ticket/grant đã duyệt, lưu actor thực và target tenant.
-14. **Bulk:** một ID ngoài tenant không được cập nhật chỉ vì phần tử đầu batch đúng tenant.
-15. **Mass assignment:** body chứa `tenantId`, `ownerId` và `status` trái phép không được ghi.
+1. **REST ID tampering:** swap `documentId` from `T-A` to `T-B`; receive no data.
+2. **Tenant selection via URL/header/body:** verify candidate does not arbitrarily replace membership or active session.
+3. **Multi-membership:** user holds different roles in two tenants; switch legitimately and verify roles per tenant.
+4. **List/search/count:** ensure all rows/filters/facets are scoped before pagination/aggregation.
+5. **Nested resources:** `T-A` project cannot attach `T-B` attachment/document; verify composite foreign keys and service guards.
+6. **GraphQL/gRPC:** resolvers or service methods do not bypass REST PEPs.
+7. **Database RLS:** unset tenant context, wrong tenant, connection pool reuse, owner/`BYPASSRLS`, and combined policies.
+8. **Cache:** same ID in two tenants; viewer and editor receive different fields; policy version changes.
+9. **Export/background jobs:** worker cannot export rows from another tenant or include unauthorized columns.
+10. **Signed URL:** `T-B` file cannot be downloaded from a `T-A` request; URLs expire and have a revocation policy.
+11. **Role revocation:** membership suspended after Permit; conditional write performs no unauthorized update.
+12. **Policy/PIP faults:** timeouts, malformed decisions, tenant mismatches, stale responses; zero side effects.
+13. **Impersonation/servicing:** permit only approved tickets/grants; record real actor and target tenant.
+14. **Bulk:** an out-of-tenant ID is not updated just because the first batch element belongs to the right tenant.
+15. **Mass assignment:** body containing unauthorized `tenantId`, `ownerId`, and `status` is not written.
 
-### Kiểm kết quả thực thay vì chỉ nhìn HTTP
+### Verify actual outcomes instead of checking only HTTP
 
-Với một request bị Deny, kiểm:
-
-~~~text
-HTTP response: không có body/metadata của tenant khác
-Database:     0 row trái quyền bị cập nhật/xóa
-Object store: không phát URL và không sinh file trái quyền
-Queue:        không phát side-effect job/event
-Cache:        không lưu hoặc trả response vượt tenant
-Audit:        có decision Deny và execution NotExecuted
-~~~
-
-Trường hợp Permit nhưng không commit do conflict cần audit **authorization=Permit, execution=Conflict/NotExecuted**, không ghi sai “đã cập nhật”.
-
-### Một ví dụ test race condition
+For a Denied request, verify:
 
 ~~~text
-1. Tạo document D-A1 ở T-A, owner Minh, version 7.
-2. Cho request R1 của Minh đánh giá policy -> Permit.
-3. Chặn R1 trước thao tác UPDATE bằng barrier test.
-4. Giao dịch R2 chuyển owner của D-A1 sang Lan hoặc revoke role.
-5. Tiếp tục R1.
-6. Xác minh R1 không sửa document theo quyền cũ.
-7. Xác minh audit/response phản ánh conflict, không thành công.
+HTTP response: no body/metadata from another tenant
+Database:      0 unauthorized rows updated/deleted
+Object store:  no URLs issued and no unauthorized files created
+Queue:         no side-effect jobs/events emitted
+Cache:         does not store or serve cross-tenant responses
+Audit:         records decision Deny and execution NotExecuted
 ~~~
 
-Đây là cách kiểm **TOCTOU** có kiểm soát, không cần đoán request sẽ chạy nhanh hay chậm.
+When Permit was granted yet did not commit due to conflict, audit **authorization=Permit, execution=Conflict/NotExecuted**, never falsely recording "updated."
 
-## 22. Bài tập thiết kế: cổng cộng tác nhiều doanh nghiệp
+### Race condition test example
 
-Một hệ thống có ba tenant:
+~~~text
+1. Create document D-A1 in T-A, owner Minh, version 7.
+2. Have Minh's request R1 evaluate policy -> Permit.
+3. Pause R1 before UPDATE using a test barrier.
+4. Transaction R2 transfers D-A1's owner to Lan or revokes role.
+5. Resume R1.
+6. Verify R1 does not edit the document under stale permissions.
+7. Verify audit/response reflects conflict, not success.
+~~~
 
-- `T-A`: công ty A, Minh là editor.
-- `T-B`: công ty B, Hoa là approver.
-- `T-C`: đối tác C, Lan là viewer.
+This is a controlled way to test **TOCTOU** without guessing whether a request runs fast or slow.
 
-Yêu cầu:
+## 22. Design exercise: multi-company collaboration portal
 
-1. Mỗi tenant sở hữu các project/document riêng.
-2. User có thể có membership ở nhiều tenant với role khác nhau.
-3. Một tenant có thể chia sẻ **một tài liệu** cho một đối tác khác trong thời hạn ngắn, chỉ được đọc `title` và `summary`.
-4. Tenant admin chỉ quản lý thành viên của tenant mình.
-5. Worker tạo báo cáo chỉ được lấy những document mà actor được xuất.
-6. Không được sửa `tenantId` qua PATCH thông thường.
+A system has three tenants:
 
-### Câu hỏi
+- `T-A`: company A, Minh is editor.
+- `T-B`: company B, Hoa is approver.
+- `T-C`: partner C, Lan is viewer.
 
-1. Cần lưu **những trường nào** để xác minh membership và tenant thực của document?
-2. Điều gì xảy ra nếu Minh biết `documentId` của tenant `T-B`?
-3. User có role editor tại `T-A` và viewer tại `T-B` thì khi truy cập `T-B` được thực hiện những action nào?
-4. Nếu một URL `/tenants/T-A/documents/D-B7` chứa tenant path `T-A` nhưng document thuộc `T-B` thì quyết định nào đúng?
-5. Định nghĩa một cross-tenant read grant hợp lệ cho đối tác `T-C`, gồm field/action/expiry.
-6. Vì sao object storage prefix `tenants/T-A/...` hoặc token có role `admin` không đủ thay thế authorization?
-7. Cách ngăn worker export trả dữ liệu nhiều tenant khi chỉ được yêu cầu xuất `T-A`?
-8. Hãy viết ít nhất tám negative test bao gồm cache sai tenant, chuyển tenant không hợp lệ và lỗi PDP.
+Requirements:
 
-### Gợi ý trả lời
+1. Each tenant owns its own projects/documents.
+2. Users can hold memberships in multiple tenants with different roles.
+3. A tenant may share **a single document** with another partner for a short duration, readable only for `title` and `summary`.
+4. Tenant admins manage only members of their own tenant.
+5. Report-generation workers may fetch only documents the actor is permitted to export.
+6. `tenantId` must not be modified through ordinary PATCHes.
 
-1. Có `membership(userId,tenantId,status,roles)`, `document(id,tenantId,ownerId,status,version)`, project relationship và policy/grant phù hợp.
-2. **Deny** nếu Minh không có membership/grant hợp lệ ở `T-B`; biết ID không phải quyền.
-3. Chỉ các permission được cấp qua role `viewer` tại `T-B` và các rule object/context tương ứng; không lấy editor ở `T-A` để update `T-B`.
-4. **Không thực thi** vì tenant candidate không khớp tenant thật của target; API có thể trả 404 để che sự tồn tại.
-5. Grant xác định resource `D-A9` thuộc `T-A`, recipient cụ thể trong `T-C`, action `document.read`, field `title/summary`, thời hạn và trạng thái active, cùng quy trình revoke/audit.
-6. Prefix/token chỉ là định tuyến hoặc chứng thực một số claim; PEP vẫn phải xác minh actor, action, resource, tenant và grant.
-7. Tạo export job từ scope được xác minh, lọc row theo tenant và object, giới hạn cột, tái đánh giá theo chính sách và kiểm download.
-8. Test các ID ngoài tenant, role sai tenant, thiếu membership, forged header/body, cross-tenant parent/child, cache collision, RLS unset tenant, service account bypass, PDP timeout và role revoked.
+### Questions
 
-## 23. Checklist triển khai cross-tenant request an toàn
+1. **Which fields** must be stored to verify membership and a document's real tenant?
+2. What happens if Minh knows a `documentId` belonging to tenant `T-B`?
+3. If a user holds the `editor` role in `T-A` and `viewer` in `T-B`, which actions may they perform when accessing `T-B`?
+4. If a URL `/tenants/T-A/documents/D-B7` has path tenant `T-A` while the document belongs to `T-B`, what is the right decision?
+5. Define a valid cross-tenant read grant for partner `T-C`, including fields/action/expiry.
+6. Why are object storage prefix `tenants/T-A/...` or a token carrying the `admin` role insufficient to replace authorization?
+7. How do you prevent an export worker from returning multi-tenant data when asked to export only `T-A`?
+8. Write at least eight negative tests including mis-tenant cache, invalid tenant switch, and PDP faults.
 
-- [ ] Actor được xác thực; tenant request là candidate cần xác minh, không phải quyền tự động.
-- [ ] Membership và role/permission luôn gắn đúng tenant; không gộp role từ mọi tenant.
-- [ ] Tenant của target resource được resolve từ nguồn đáng tin; không suy duy nhất từ URL/body/header.
-- [ ] Verified active tenant và tenant của resource phải khớp, trừ policy cross-tenant grant tường minh.
-- [ ] Cùng tenant chưa đủ: object ownership, action, field visibility, trạng thái và context vẫn cần kiểm.
-- [ ] PEP tại server kiểm Permit cuối cùng đúng actor/action/resource/tenant/context.
-- [ ] Deny, NotApplicable, Indeterminate, timeout hay PIP lỗi đều **không được thực thi**.
-- [ ] SQL/ORM dùng tenant-scoped query; không sử dụng ID-only query cho tài nguyên tenant.
-- [ ] Schema dùng khóa và quan hệ tenant-consistent; parent/child không ghép nhầm tenant.
-- [ ] Conditional write/transaction kiểm lại tenant, owner, permission, status, version để chống TOCTOU.
-- [ ] DB RLS (nếu dùng) lấy context đã xác minh, transaction-scoped và kiểm role bypass/connection pool.
-- [ ] Không cho mass assignment sửa `tenantId`, `ownerId` hay role qua PATCH chung.
-- [ ] List, search, count, sort, aggregate, export, nested resolver và bulk đều giữ tenant scope.
-- [ ] Cache response/decision/search index và object storage key không gây rò chéo tenant.
-- [ ] Job nền và service account không dùng quyền kỹ thuật thay permission nghiệp vụ.
-- [ ] Cross-tenant sharing/delegation/impersonation chỉ qua grant có subject, resource, action, tenant, TTL, audit.
-- [ ] Role revocation, tenant switch, move/copy resource và policy rollout có freshness/invalidation.
-- [ ] Audit tách effect và execution outcome, tránh trả chi tiết tenant/resource bị Deny cho caller.
-- [ ] Negative test kiểm cả response, database, file, event, cache và log; không chỉ HTTP status.
+### Suggested answers
 
-## 24. Ghi nhớ
+1. Store `membership(userId,tenantId,status,roles)`, `document(id,tenantId,ownerId,status,version)`, project relationships, and appropriate policies/grants.
+2. **Deny** if Minh lacks valid membership/grant in `T-B`; knowing an ID is not permission.
+3. Only permissions granted via the `viewer` role in `T-B` and matching object/context rules; never borrow `editor` from `T-A` to update `T-B`.
+4. **Do not execute** because the candidate tenant does not match the target's real tenant; the API may return 404 to conceal existence.
+5. A grant specifying resource `D-A9` in `T-A`, specific recipient in `T-C`, action `document.read`, fields `title/summary`, expiration, and active status, plus revocation/audit processes.
+6. Prefixes/tokens are merely routing hints or assertions of certain claims; the PEP must still verify actor, action, resource, tenant, and grant.
+7. Create export jobs from verified scope, filter rows by tenant and object, restrict columns, re-evaluate per policy, and verify download permissions.
+8. Test out-of-tenant IDs, wrong-tenant roles, missing membership, forged headers/bodies, cross-tenant parent/child, cache collisions, unset RLS tenant, service account bypass, PDP timeouts, and revoked roles.
 
-**Cross-tenant request phải được xét bằng ranh giới tenant của chủ thể và của tài nguyên thực, không bằng sự trùng khớp của những chuỗi do client khai.** Trong ứng dụng đa khách hàng, authentication chỉ xác định người gọi; một role chỉ có hiệu lực **trong tenant mà nó được gán**. Muốn Permit, PEP/PDP phải kết hợp **subject – action – resource – context**, membership active, permission tại tenant của resource, object-level authorization và điều kiện nghiệp vụ. Truy vấn tenant-scoped, khóa ngoại ghép, conditional update và RLS là những lớp phòng vệ bổ sung; không lớp nào tự thay thế quyết định cuối cùng ở server. Những ngoại lệ chia sẻ xuyên tenant phải có grant cụ thể, giới hạn action/field/resource/thời hạn và audit. Khi thiếu Permit đáng tin hoặc dữ liệu xác minh bị lỗi, hệ thống phải **deny by default / fail closed**, bảo đảm không có dữ liệu hoặc side effect nào vượt qua tenant boundary.
+## 23. Safe cross-tenant request implementation checklist
+
+- [ ] Actor is authenticated; requested tenant is a candidate to verify, not automatic permission.
+- [ ] Membership and roles/permissions always bind to the right tenant; roles are never merged across tenants.
+- [ ] Target resource's tenant is resolved from a trusted source; never inferred solely from URL/body/header.
+- [ ] Verified active tenant and resource tenant must match, barring explicit cross-tenant grant policies.
+- [ ] Same tenant is not enough: object ownership, action, field visibility, state, and context still require checks.
+- [ ] Server-side PEP enforces the final Permit for the exact actor/action/resource/tenant/context.
+- [ ] Deny, NotApplicable, Indeterminate, timeouts, or PIP errors **must not execute**.
+- [ ] SQL/ORM uses tenant-scoped queries; no ID-only queries for tenant resources.
+- [ ] Schema uses tenant-consistent keys and relationships; parent/child cannot link across tenants.
+- [ ] Conditional writes/transactions re-verify tenant, owner, permission, status, and version to prevent TOCTOU.
+- [ ] DB RLS (if used) reads verified, transaction-scoped context, checking bypass roles and connection pools.
+- [ ] Mass assignment cannot alter `tenantId`, `ownerId`, or roles via generic PATCH.
+- [ ] Lists, searches, counts, sorts, aggregates, exports, nested resolvers, and bulk operations preserve tenant scope.
+- [ ] Response/decision caches, search indices, and object storage keys do not cause cross-tenant leaks.
+- [ ] Background jobs and service accounts do not use technical privileges in place of business permissions.
+- [ ] Cross-tenant sharing/delegation/impersonation occurs only via grants with subject, resource, action, tenant, TTL, and audit.
+- [ ] Role revocation, tenant switches, resource moves/copies, and policy rollouts have freshness/invalidation.
+- [ ] Audit separates effect and execution outcome, avoiding returning Denied tenant/resource details to callers.
+- [ ] Negative tests verify response, database, files, events, cache, and logs; not just HTTP status.
+
+## 24. Key takeaway
+
+**Cross-tenant requests must be evaluated against the tenant boundaries of the subject and the real resource, not by matching client-declared strings.** In multi-tenant applications, authentication only identifies the caller; a role is effective **only within the tenant to which it is assigned**. To Permit, the PEP/PDP must combine **subject – action – resource – context**, active membership, permissions in the resource's tenant, object-level authorization, and business conditions. Tenant-scoped queries, composite foreign keys, conditional updates, and RLS are complementary defense layers; none replaces the final server-side decision. Cross-tenant sharing exceptions require specific grants constraining action, fields, resource, duration, and auditing. Without a trusted Permit or when verification data fails, the system must **deny by default / fail closed**, ensuring no data or side effect crosses the tenant boundary.

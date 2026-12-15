@@ -1,150 +1,150 @@
-# Thiết kế thông điệp gửi lại tên đăng nhập
+# Designing username delivery messages
 
-## 1. Gửi tên đăng nhập là một hành động tiết lộ thông tin
+## 1. Sending a username is an information disclosure action
 
-Trong chương **Username Recovery**, sau khi xác định được một tuyến khôi phục phù hợp, hệ thống cần chuyển tên đăng nhập tới người dùng. **Username delivery message** là thông điệp thực hiện việc đó: nội dung thư, tin nhắn hoặc hướng dẫn mở một trang xem thông tin có kiểm soát.
+In the **Username Recovery** chapter, after determining an eligible recovery route, the system needs to deliver the username to the user. A **username delivery message** is the message that does this: email content, text message, or instructions to open a controlled viewing page.
 
-Tên đăng nhập không phải mật khẩu, nhưng việc gắn nó với email, số điện thoại, tổ chức hoặc một dịch vụ cụ thể vẫn có thể là thông tin nhạy cảm. Gửi sai người có thể làm lộ sự tồn tại của tài khoản, danh tính hoặc quan hệ thành viên, đồng thời hỗ trợ các bước tấn công tiếp theo.
+A username is not a password, yet linking it to an email, phone number, organization, or specific service can still be sensitive information. Sending it to the wrong person can expose account existence, identity, or membership, while aiding subsequent attack steps.
 
-Trong phạm vi `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, thông điệp phải giúp người dùng lấy lại định danh khi cần khôi phục quyền truy cập, đồng thời phối hợp với xác minh, chống lạm dụng và kiểm soát phiên. Nó không được âm thầm trở thành liên kết đăng nhập, token đặt lại mật khẩu hoặc quyền bỏ MFA và passkey.
+Within `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, the message must help users retrieve their identifier when regaining access, while coordinating with verification, abuse prevention, and session control. It must never silently become a sign-in link, password reset token, or bypass for MFA and passkeys.
 
-Ví dụ, Thảo quên tên đăng nhập và nhập email vào biểu mẫu khôi phục. Trình duyệt của người gửi chưa chứng minh quyền kiểm soát hộp thư. Hệ thống có thể gửi thông tin qua một kênh đã được phép, nhưng không nên hiển thị tên đăng nhập ngay trên màn hình công khai chỉ vì đã tìm thấy tài khoản tương ứng.
+For example, Thao forgot her username and entered her email into the recovery form. The submitter's browser has not yet proven control over the mailbox. The system may send information through a permitted channel, but should not display the username directly on the public screen merely because a matching account was found.
 
-Một thông điệp tốt cần trả lời rõ:
+A good message clearly answers:
 
-- Thông tin nào được phép tiết lộ, cho chủ thể nào và qua kênh nào?
-- Tiêu đề, nội dung xem trước và phần thân có tiết lộ nhiều hơn cần thiết không?
-- Người dùng cần thực hiện hành động gì, và hành động đó thực sự cấp quyền gì?
-- Nếu người nhận không yêu cầu hoặc liên kết không còn dùng được, họ nên làm gì?
-- Nếu tên đăng nhập hoặc địa chỉ nhận thay đổi trong lúc chờ gửi, thông điệp có còn đúng không?
+- What information is permitted for disclosure, to which subject, and over which channel?
+- Do the subject, preview text, and body disclose more than necessary?
+- What action does the user need to take, and what permission does that action actually grant?
+- If the recipient did not request it or the link is no longer usable, what should they do?
+- If the username or destination address changes while queued for delivery, is the message still accurate?
 
-## 2. Tách phản hồi công khai khỏi thông điệp gửi riêng
+## 2. Separating the public response from the private delivery message
 
-### 2.1. Biểu mẫu công khai chỉ xác nhận việc tiếp nhận
+### 2.1. The public form only confirms intake
 
-Một phản hồi minh họa cho yêu cầu hợp lệ về định dạng:
+An illustrative response for a format-valid request:
 
-> Nếu có thông tin khôi phục phù hợp, hướng dẫn sẽ được gửi qua kênh đã đăng ký.
+> If matching recovery information exists, instructions will be sent through the registered channel.
 
-Phản hồi này không xác nhận email có tài khoản, không nói có bao nhiêu tên đăng nhập, không tiết lộ tổ chức và không trả về tên đăng nhập đã che một phần.
+This response does not confirm the email has an account, does not state how many usernames exist, does not expose organizations, and does not return a partially masked username.
 
-Ngay cả thông tin che bớt như `th***89` cũng có thể giúp người ngoài xác nhận một tài khoản. Che ký tự không tự biến dữ liệu thành thông tin được phép công khai.
+Even partially masked data like `th***89` can help outsiders confirm an account. Masking characters does not automatically make data safe for public disclosure.
 
-### 2.2. Thư gửi tới kênh được phép có một mục tiêu khác
+### 2.2. Messages sent to an authorized channel have a different goal
 
-Thông điệp riêng có thể tiết lộ tên đăng nhập vì chính đó là mục đích khôi phục, nhưng chỉ trong phạm vi chính sách cho phép đối với kênh nhận. Đây là một sự tiết lộ có chủ đích cho người kiểm soát kênh, không phải bảo đảm rằng mọi người có thể đọc thư đều là chủ tài khoản duy nhất.
+The private message may disclose the username since that is the goal of recovery, but only within what policy permits for the receiving channel. This is a deliberate disclosure to whoever controls the channel, not a guarantee that everyone able to read the message is the sole account owner.
 
-Hộp thư dùng chung, thiết bị bị mở khóa hoặc tài khoản email bị chiếm đều ảnh hưởng tới mức bảo vệ. Nếu quan hệ tài khoản có độ nhạy cảm cao, cần một phương thức tiết lộ phù hợp hơn, có thể yêu cầu thêm bằng chứng trên trang xem thông tin.
+Shared mailboxes, unlocked devices, or compromised email accounts all affect the level of protection. If the account relationship is highly sensitive, a more suitable disclosure mechanism is needed—potentially requiring additional proof on a viewing page.
 
-### 2.3. Không coi việc biết địa chỉ nhận là bằng chứng
+### 2.3. Knowing a destination address is not proof
 
-Máy chủ phải chọn một kênh đã đăng ký và được phép dùng để khôi phục. Không để người gửi cung cấp `deliveryTo` bất kỳ rồi nhận tên đăng nhập của một người khác.
+The server must pick a registered channel authorized for recovery. Do not let submitters supply an arbitrary `deliveryTo` and receive someone else's username.
 
-Nếu người dùng không còn truy cập kênh cũ, cần quy trình xác minh để thay hoặc khôi phục kênh. Không giải quyết bằng một ô “Gửi tới email mới” không có bằng chứng độc lập.
+If the user can no longer access the old channel, a verification workflow is needed to replace or recover the channel. Do not solve this with an "Enter a new email to send to" field lacking independent proof.
 
-## 3. Chọn hình thức tiết lộ trước khi viết nội dung
+## 3. Choose the disclosure format before writing content
 
-Có hai hình thức phổ biến, với những đặc tính khác nhau:
+There are two common formats, with distinct characteristics:
 
-| Hình thức | Cách hoạt động | Lợi ích | Giới hạn |
+| Format | How it works | Benefits | Limits |
 |---|---|---|---|
-| Gửi tên đăng nhập trực tiếp | Tên đăng nhập nằm trong phần thân thông điệp | Ít thao tác, không cần mở một liên kết bí mật | Thông tin tồn tại trong hộp thư, bản sao và nội dung xem trước tùy thiết bị |
-| Gửi liên kết tới trang xem | Thông điệp chỉ chứa hướng dẫn và quyền xem có hạn | Có thể kiểm tra lại trạng thái trước khi tiết lộ, giới hạn thời gian và phạm vi | Liên kết là một bí mật có thể bị chuyển tiếp; cần thiết kế chống lộ và dùng lại |
+| Send username directly | The username appears in the message body | Fewer steps, no need to open a secret link | Information persists in inbox, backups, and device previews |
+| Send link to a viewing page | Message holds only instructions and scoped view authorization | Can re-check status before disclosure, bound time and scope | The link is a forwardable secret; needs anti-leak and anti-reuse design |
 
-Chuyển từ tên đăng nhập trực tiếp sang một liên kết gửi trong cùng hộp thư **không tự tạo thêm một yếu tố xác thực độc lập**. Nếu người khác kiểm soát hộp thư, họ có thể đọc hoặc sử dụng liên kết, trừ khi trang đích còn yêu cầu bằng chứng khác theo chính sách.
+Switching from a direct username to a link sent to the same mailbox **does not by itself create an independent authentication factor**. Anyone controlling the mailbox can read or use the link, unless the landing page requires further proof per policy.
 
-Ngược lại, hình thức liên kết có giá trị khi cần kiểm tra lại việc tài khoản còn tồn tại, tên đăng nhập còn hiện hành hoặc kênh nhận chưa bị thu hồi. Thư chứa tên đăng nhập trực tiếp đã gửi đi thì không thể bảo đảm thu hồi mọi bản sao.
+Conversely, the link format is valuable when you need to re-verify that the account still exists, the username is still current, or the receiving channel has not been revoked. Once a direct-username email is sent, recalling every copy cannot be guaranteed.
 
-Hình thức nào cũng phải có phạm vi rõ. “Xem tên đăng nhập” không mặc nhiên bao gồm “đăng nhập”, “đặt lại mật khẩu”, “thêm passkey” hoặc “tắt MFA”.
+Either format must have a clear scope. "View username" does not implicitly include "sign in," "reset password," "add passkey," or "disable MFA."
 
-## 4. Các thành phần cần có trong thông điệp
+## 4. Required components of the message
 
-| Thành phần | Nội dung phù hợp | Điều cần tránh |
+| Component | Appropriate content | What to avoid |
 |---|---|---|
-| Người gửi | Tên sản phẩm và miền gửi được cấu hình tin cậy | Lấy tên hoặc địa chỉ gửi từ dữ liệu request không đáng tin |
-| Tiêu đề | Thông báo ngắn về thông tin người nhận đã yêu cầu | Đặt tên đăng nhập, email đầy đủ, tổ chức nhạy cảm hoặc token trong tiêu đề |
-| Phần mở đầu | Nêu mục đích khôi phục tên đăng nhập | Khẳng định người nhận chắc chắn đã yêu cầu |
-| Thông tin chính | Tên đăng nhập được phép tiết lộ hoặc liên kết xem có phạm vi | Mật khẩu, mã MFA, mã dự phòng, dữ liệu tài khoản khác |
-| Hướng dẫn | Cách vào đúng ứng dụng hoặc trang đăng nhập | Đường dẫn tùy ý do người gửi cung cấp, liên kết rút gọn khó kiểm tra |
-| Thời hạn nếu có | Hạn dùng thật của quyền xem, có múi giờ rõ | Hứa thời hạn không khớp dữ liệu phía máy chủ |
-| Xử lý yêu cầu ngoài ý muốn | Có thể bỏ qua; hướng dẫn vào ứng dụng khi thấy dấu hiệu đáng ngờ | Gây hoảng sợ hoặc yêu cầu trả lời thư bằng bí mật |
-| Giới hạn tác động | Nêu đúng việc yêu cầu này không thay thông tin xác thực | Hứa an toàn tuyệt đối khi chỉ mới gửi một thông điệp |
+| Sender | Product name and trusted configured sending domain | Taking sender name or address from untrusted request data |
+| Subject | Short notice about information the recipient requested | Putting username, full email, sensitive organization, or tokens in the subject |
+| Opening | State the username recovery purpose | Asserting the recipient definitely made the request |
+| Primary information | Permitted username or scoped view link | Passwords, MFA codes, backup codes, other account data |
+| Instructions | How to reach the right app or sign-in page | Arbitrary URLs supplied by submitters, hard-to-inspect short links |
+| Expiration if any | Real lifetime of the view permission, with clear timezone | Promising an expiration that disagrees with server data |
+| Handling unwanted requests | Can ignore; guide to open the app if suspicious signs appear | Causing panic or asking to reply with secrets |
+| Impact boundary | Accurately state the request does not change credentials | Promising absolute safety solely from sending a message |
 
-Tiêu đề và nội dung xem trước có thể xuất hiện trên màn hình khóa. Không đưa bí mật hoặc định danh cần bảo vệ lên những vị trí đó. Ngay cả tên sản phẩm trong người gửi cũng có thể cho biết quan hệ sử dụng dịch vụ; cần cân nhắc theo mức nhạy cảm của sản phẩm, không chỉ phần thân thư.
+Subjects and preview snippets can appear on lock screens. Do not put secrets or protected identifiers in those places. Even the product name in the sender field can indicate service usage; weigh this against product sensitivity, not just the message body.
 
-Không cần chèn họ tên, ảnh đại diện, mã khách hàng, vai trò quản trị hoặc địa chỉ IP đầy đủ để làm một thư khôi phục tên đăng nhập có vẻ cá nhân hóa. Mỗi trường thêm vào đều làm tăng thông tin bị lộ nếu thư tới sai người.
+Do not insert full name, avatar, customer ID, administrative role, or full IP address just to make a username recovery email feel personalized. Every added field increases exposed information if the message reaches the wrong person.
 
-## 5. Mẫu thư gửi tên đăng nhập trực tiếp
+## 5. Template for sending a username directly
 
-Mẫu dưới đây chỉ phù hợp khi chính sách cho phép tiết lộ trực tiếp qua kênh nhận đã được kiểm tra. Các biến là placeholder để minh họa, không phải dữ liệu thật.
+The template below is suitable only when policy permits direct disclosure over an evaluated receiving channel. Variables are placeholders for illustration, not real data.
 
 ```text
-Tiêu đề: Thông tin bạn đã yêu cầu
+Subject: Information you requested
 
-Xin chào,
+Hello,
 
-Một yêu cầu tìm lại tên đăng nhập tại {{product_name}} đã được tiếp nhận.
+A request to find your username on {{product_name}} was received.
 
-Tên đăng nhập:
+Username:
 {{username}}
 
-Để đăng nhập, bạn có thể tự mở ứng dụng {{product_name}}
-hoặc truy cập trang chính thức:
+To sign in, you can open the {{product_name}} app directly
+or visit the official page:
 {{official_login_url}}
 
-Yêu cầu này không thay đổi mật khẩu, MFA, passkey hoặc phiên đăng nhập.
-Nếu bạn không gửi yêu cầu, bạn có thể bỏ qua thông điệp này.
+This request does not change your password, MFA, passkeys, or sign-in sessions.
+If you did not send this request, you can ignore this message.
 
-Nếu thông điệp lặp lại nhiều lần hoặc bạn nhận thấy hoạt động bất thường,
-hãy mở ứng dụng hoặc trang chính thức để xem hướng dẫn bảo mật.
+If these messages repeat frequently or you notice unusual activity,
+open the app or official site to review security guidance.
 
-Không gửi mật khẩu, mã xác thực hoặc mã dự phòng khi trả lời thư.
+Do not send passwords, verification codes, or backup codes when replying to this message.
 {{product_name}}
 ```
 
-Các câu về tác động chỉ đúng nếu luồng gửi tên đăng nhập thực sự không thay đổi thông tin xác thực hoặc phiên. Không sao chép mẫu rồi gắn vào một luồng có hành vi khác mà giữ nguyên lời hứa.
+Statements about impact are accurate only if the username delivery flow truly makes no changes to credentials or sessions. Never copy the template onto a flow with different behavior while keeping the same promises.
 
-`official_login_url` phải được tạo từ cấu hình tin cậy. Một địa chỉ minh họa có thể là `https://accounts.example.com/login`; sản phẩm thực tế dùng miền chính thức đã cấu hình của mình. Không lấy `Host`, `returnUrl` hoặc tên miền do người gửi tùy ý nhập để ghép đường dẫn trong thư.
+`official_login_url` must come from trusted configuration. An illustrative address could be `https://accounts.example.com/login`; real products use their own configured official domain. Do not use `Host`, `returnUrl`, or arbitrary submitter-supplied domains to construct links in the message.
 
-Tên đăng nhập cần được hiển thị chính xác, phân biệt với tên hiển thị hoặc email liên hệ. Không tự bỏ dấu, đổi chữ hoa, thay khoảng trắng hoặc thêm ký tự nhằm làm đẹp nếu việc đó khiến người dùng sao chép một định danh khác.
+The username must be shown accurately, distinguished from display names or contact emails. Do not strip diacritics, change case, replace spaces, or add decorative characters if doing so could cause the user to copy a different identifier.
 
-Nếu hệ thống hỗ trợ nhiều định danh đăng nhập, chỉ gửi loại mà người dùng có thể sử dụng trong ngữ cảnh hiện tại. Một định danh SSO nội bộ không nhất thiết là chuỗi nên nhập vào biểu mẫu mật khẩu cục bộ.
+If the system supports multiple login identifiers, send only the type the user can use in the current context. An internal SSO identifier is not necessarily a string to type into a local password form.
 
-## 6. Mẫu thư dẫn tới trang xem tên đăng nhập
+## 6. Template leading to a username viewing page
 
-### 6.1. Nội dung thư
+### 6.1. Message body
 
 ```text
-Tiêu đề: Hướng dẫn tìm lại tên đăng nhập
+Subject: Instructions to recover your username
 
-Xin chào,
+Hello,
 
-Một yêu cầu tìm lại tên đăng nhập tại {{product_name}} đã được tiếp nhận.
+A request to find your username on {{product_name}} was received.
 
-Bạn có thể mở trang sau để tiếp tục:
+You can open the following page to continue:
 {{username_recovery_url}}
 
-Quyền xem có hiệu lực đến {{expires_at_with_timezone}}.
-Liên kết này chỉ dùng cho việc xem tên đăng nhập và không thay đổi
-mật khẩu, MFA hoặc passkey.
+View access is valid until {{expires_at_with_timezone}}.
+This link is only for viewing your username and does not change
+your password, MFA, or passkeys.
 
-Không chuyển tiếp liên kết cho người khác.
-Nếu bạn không gửi yêu cầu, bạn có thể bỏ qua thông điệp này.
+Do not forward this link to others.
+If you did not send this request, you can ignore this message.
 
-Bạn cũng có thể tự mở ứng dụng hoặc trang chính thức của {{product_name}}
-để bắt đầu lại việc khôi phục.
+You can also open the {{product_name}} app or official website directly
+to start recovery again.
 
-Không gửi mật khẩu hoặc mã xác thực khi trả lời thư.
+Do not send passwords or verification codes when replying to this message.
 {{product_name}}
 ```
 
-Thời gian hiển thị phải được dựng từ hạn dùng phía máy chủ với múi giờ rõ ràng. Không hứa “dùng một lần” nếu máy chủ không thực thi, hoặc ghi một thời hạn khác với thời hạn thực của token.
+Displayed times must be built from the server-side expiration with an explicit timezone. Do not promise "single-use" if the server does not enforce it, or print a deadline different from the token's actual expiration.
 
-Nếu trang xem cần thêm bằng chứng, thư nên nói rõ người dùng có thể được yêu cầu hoàn thành bước xác minh. Không hứa rằng nhấp vào liên kết chắc chắn hiển thị tên đăng nhập trong mọi tình huống.
+If the viewing page requires additional proof, the message should state clearly that the user may be asked to complete a verification step. Do not promise that clicking the link will unconditionally display the username in every case.
 
-### 6.2. Quyền xem phải tách khỏi quyền đăng nhập
+### 6.2. View permission must be separated from sign-in permission
 
-Một mô hình thử thách có thể gồm:
+A challenge model might include:
 
 ```text
 username_disclosure_challenge:
@@ -160,162 +160,162 @@ username_disclosure_challenge:
   consumed_at
 ```
 
-Token cần được sinh khó đoán và kiểm chứng phía máy chủ. Nó gắn với định danh tài khoản bền vững, không chỉ một chuỗi username có thể đổi hoặc được cấp lại cho tài khoản khác.
+Tokens must be generated unguessably and verified server-side. They bind to a stable account identifier, not merely a mutable username string that could be reassigned to another account.
 
-Ở bước tiết lộ, máy chủ kiểm tra mục đích, hạn dùng, tính dùng một lần, trạng thái tài khoản và các phiên bản liên quan. Không cho máy khách thay `account_id` hoặc `tenant_id` để dùng quyền xem cho người khác.
+At disclosure time, the server checks purpose, expiration, single-use status, account state, and relevant versions. Do not let the client alter `account_id` or `tenant_id` to use the view permission for someone else.
 
-Token này không được chấp nhận tại endpoint đăng nhập, reset mật khẩu, hủy MFA hoặc đăng ký passkey. Một ngữ cảnh xem tên đăng nhập cũng không nên được biến thành phiên tài khoản có quyền đầy đủ.
+This token must not be accepted at sign-in, password reset, MFA removal, or passkey registration endpoints. A username-viewing context must also never be promoted into a full-privilege account session.
 
-### 6.3. Cân nhắc trình quét liên kết
+### 6.3. Link scanner considerations
 
-Hệ thống thư có thể mở liên kết trước người dùng. Một cách thiết kế là để yêu cầu `GET` chỉ hiển thị trang trung gian, không tiết lộ ngay thông tin và không tiêu thụ quyền xem cuối cùng. Người dùng chủ động tiếp tục bằng một thao tác thay đổi trạng thái được bảo vệ phù hợp; khi đó mới kiểm tra lại và sử dụng quyền xem.
+Mail systems may open links ahead of the user. One design approach is having the `GET` request render only an intermediate page, without immediately disclosing data or consuming the final view permission. The user actively continues via an appropriately protected state-changing action, at which point view permission is re-verified and consumed.
 
-Điều này giảm tác động của những trình quét chỉ truy cập liên kết thông thường. Nó không chứng minh người bấm nút là chủ tài khoản, không ngăn mọi công cụ tự động và không thay thế bằng chứng bổ sung khi chính sách yêu cầu.
+This reduces the impact of scanners that simply fetch links normally. It does not prove the button clicker is the account owner, does not stop all automated tools, and does not replace extra proof when policy requires it.
 
-Trang chứa quyền xem hoặc tên đăng nhập cần có chính sách cache phù hợp, chẳng hạn `Cache-Control: no-store`, và kiểm soát referrer thích hợp. Tránh tài nguyên theo dõi hoặc nội dung bên thứ ba có thể nhận URL hay dữ liệu khôi phục. Token trong URL phải được loại khỏi log ở các tầng có thể ghi URL, không chỉ log của mã ứng dụng.
+Pages carrying view permissions or usernames need appropriate cache headers, such as `Cache-Control: no-store`, and proper referrer controls. Avoid tracking assets or third-party content that could receive the recovery URL or data. Tokens in URLs must be stripped from logs across all layers that can log URLs, not just application code logs.
 
-## 7. Dựng thông điệp an toàn và dễ sử dụng
+## 7. Building safe and usable messages
 
-### 7.1. Tách dữ liệu khỏi cấu trúc thư
+### 7.1. Separating data from message structure
 
-Tên đăng nhập, tên sản phẩm và các dữ liệu hiển thị cần được xử lý như dữ liệu. Với HTML, dùng cơ chế tự escape theo đúng ngữ cảnh của template; không đánh dấu một giá trị người dùng có thể ảnh hưởng là HTML an toàn.
+Usernames, product names, and display values must be treated strictly as data. For HTML, use the template engine's context-appropriate auto-escaping; never mark a user-influenced value as trusted raw HTML.
 
-Ví dụ cấu trúc hiển thị, giả sử template engine tự escape nội dung biến:
+Example display structure, assuming the template engine auto-escapes variables:
 
 ```html
-<p>Tên đăng nhập của bạn:</p>
+<p>Your username:</p>
 <p><bdi>{{ username }}</bdi></p>
-<p>Hãy mở ứng dụng hoặc trang đăng nhập chính thức để tiếp tục.</p>
+<p>Open the app or official sign-in page to continue.</p>
 ```
 
-Phần tử hiển thị không phải lớp xác thực. Giá trị username vẫn phải được lấy từ dữ liệu có thẩm quyền và được escape. Đường dẫn trong thuộc tính HTML còn cần được tạo từ miền được phép, không chỉ escape một URL do máy khách đưa vào.
+Display elements are not an authorization layer. The username value must still come from authoritative data and be escaped. Links inside HTML attributes must also be constructed from allowed domains, rather than merely escaping a client-provided URL.
 
-Các header như người gửi, người nhận và tiêu đề cần được tạo bằng thư viện phù hợp, không nối chuỗi thô có thể chứa xuống dòng hoặc cấu trúc header do người gửi kiểm soát.
+Headers such as sender, recipient, and subject must be constructed with proper libraries, not raw string concatenation that could allow newlines or submitter-controlled header structure.
 
-### 7.2. Giữ bản văn bản thuần đầy đủ ý nghĩa
+### 7.2. Keeping the plain-text version complete and meaningful
 
-Không chỉ đặt tên đăng nhập trong một ảnh hoặc một nút có nhãn mơ hồ. Người đọc bằng công cụ hỗ trợ, người tắt tải ảnh hoặc người dùng trình đọc thư đơn giản vẫn phải hiểu được nội dung cần thiết.
+Do not put the username only inside an image or an ambiguously labeled button. People using assistive tools, disabling image loading, or using simple mail clients must still understand the essential content.
 
-Nếu có cả HTML và văn bản thuần, hai bản phải thống nhất về tên đăng nhập, miền đích, thời hạn và phạm vi hành động. Không để bản HTML nói “xem tên đăng nhập” nhưng bản văn bản chứa một liên kết đăng nhập tự động.
+If both HTML and plain text exist, both versions must agree on username, target domain, expiration, and action scope. Do not let the HTML say "view username" while the plain-text version contains an automatic sign-in link.
 
-Tránh hình thức khiến người dùng sao chép kèm dấu câu trang trí vào tên đăng nhập. Với định danh có Unicode, cần kiểm tra cách hiển thị và hướng văn bản phù hợp; không tự sửa định danh trong nội dung thư để che một vấn đề của chính sách đặt tên.
+Avoid formatting that causes users to accidentally copy decorative punctuation along with the username. For identifiers containing Unicode, verify rendering and bidirectional text handling; do not alter the identifier inside the message to mask a naming-policy issue.
 
-### 7.3. Ngôn ngữ và thương hiệu từ nguồn tin cậy
+### 7.3. Locale and branding from trusted sources
 
-Chọn bản dịch từ cấu hình hoặc lựa chọn ngôn ngữ đã được kiểm tra. Nếu chưa có bản dịch, dùng một bản dự phòng rõ ràng. Không chèn nguyên văn nội dung tự do do người gửi đưa vào thành lời nhắn của hệ thống.
+Select translations from vetted configurations or language choices. If a translation is missing, use a clear fallback. Never insert verbatim free-form text from the submitter as a system message.
 
-Trong môi trường nhiều tenant, tên và thương hiệu tenant phải lấy từ cấu hình được quản lý. Cần giới hạn nội dung tùy biến để tránh thư khôi phục bị biến thành công cụ gửi thông điệp giả mạo.
+In multi-tenant environments, tenant names and branding must come from managed configuration. Customizations must be constrained so recovery emails cannot be turned into vehicles for spoofed messaging.
 
-## 8. Chọn đúng người nhận khi dữ liệu thay đổi
+## 8. Choosing the right recipient when data changes
 
-### 8.1. Địa chỉ được dùng phải là kênh được phép
+### 8.1. The address used must be an authorized channel
 
-Một kênh đã xác minh từ trước vẫn cần được đánh giá theo chính sách hiện tại. Số điện thoại có thể được cấp lại, hộp thư có thể trở thành hộp thư dùng chung hoặc địa chỉ có thể đã được thay trong tài khoản.
+A previously verified channel still needs evaluation against current policy. Phone numbers can be reassigned, mailboxes can become shared, or addresses may have changed on the account.
 
-Không coi trường email không rỗng là đủ điều kiện nhận thông tin. Không tự áp dụng các quy tắc như xóa dấu chấm hoặc bỏ phần sau dấu cộng để gộp địa chỉ của mọi nhà cung cấp. Cần dùng ánh xạ và quy tắc nhận diện đã được thiết kế khi đăng ký kênh.
+Do not treat a non-empty email field as sufficient eligibility to receive information. Do not automatically apply rules like deleting dots or stripping `+` suffixes to merge addresses across all providers. Use mappings and recognition rules designed when the channel was registered.
 
-### 8.2. Hàng đợi phải ràng buộc đúng tài khoản và phiên bản kênh
+### 8.2. Queues must bind the right account and channel version
 
-Một công việc gửi nên tham chiếu tới tài khoản và kênh bằng định danh ổn định, đồng thời lưu phiên bản dự kiến. Khi lấy công việc ra, worker kiểm tra lại tài khoản còn đủ điều kiện, kênh còn được phép và phiên bản có còn khớp không.
+A delivery job should reference the account and channel by stable identifiers while recording expected versions. When dequeuing the job, the worker re-checks that the account remains eligible, the channel remains permitted, and the versions still match.
 
-Nếu kênh đã đổi, không tự gửi sang kênh mới chỉ bằng cách đọc trường email mới nhất. Quyền gửi từ yêu cầu ban đầu có thể không bao phủ địa chỉ mới. Chính sách cần hủy công việc lỗi thời hoặc đánh giá lại để tạo một công việc được cấp quyền mới.
+If the channel changed, do not silently redirect to the new channel simply by reading the latest email field. Authority from the initial request may not cover the new address. Policy should cancel the stale job or re-evaluate to create a newly authorized job.
 
-Tên đăng nhập cũng có thể đổi trong lúc chờ. Không gửi một username đã được cấp cho tài khoản khác. Một chính sách đơn giản là hủy khi phiên bản định danh thay đổi và yêu cầu bắt đầu lại; một chính sách khác có thể đánh giá lại rồi dựng thông điệp với định danh hiện hành. Phải chọn rõ, không vô tình trộn username cũ với tài khoản mới.
+The username can also change while queued. Never send a username that has since been granted to another account. One simple policy is canceling when the identity version changes and asking to restart; another is re-evaluating and building the message with the current identifier. Choose explicitly, rather than accidentally mixing an old username with a new account.
 
-### 8.3. Kiểm tra trước gửi không làm thư trở thành có thể thu hồi
+### 8.3. Pre-send checks do not make sent messages recallable
 
-Kiểm tra ngay trước khi gửi giảm rủi ro dữ liệu cũ, nhưng vẫn có khoảng thời gian giữa kiểm tra, nhà cung cấp chấp nhận và người nhận đọc. Không có một giao dịch cơ sở dữ liệu thông thường nào có thể bảo đảm thu hồi mọi bản sao của một email trực tiếp đã gửi.
+Checking immediately before sending reduces stale-data risk, yet a window still exists between check, provider acceptance, and recipient reading. No ordinary database transaction can guarantee recalling all copies of a direct email once sent.
 
-Nếu cần kiểm soát hiệu lực tới thời điểm xem, hình thức liên kết cho phép kiểm tra lại và vô hiệu hóa quyền theo phiên bản kênh hoặc định danh. Tuy nhiên, khi người nhận đã xem hoặc sao chép thông tin, cơ chế đó cũng không thu hồi được hiểu biết đã được tiết lộ.
+If validity control right up to viewing time is required, the link format allows re-checking and invalidating permissions based on channel or identity version. However, once a recipient has viewed or copied the info, that mechanism cannot revoke knowledge already disclosed.
 
-## 9. Nhiều tài khoản, nhiều tenant và kênh liên hệ dùng chung
+## 9. Multiple accounts, multiple tenants, and shared contact channels
 
-Một email có thể liên quan tới nhiều tài khoản, hoặc cùng một người có nhiều tên đăng nhập theo tổ chức. Không mặc định rằng mọi tài khoản dùng cùng chuỗi email đều được phép liệt kê trong một thông điệp.
+One email may relate to multiple accounts, or one person may have multiple usernames across organizations. Do not assume every account sharing an email string may be listed in a single message.
 
-Cần xác định:
+Determine:
 
-- Kênh đó đã được xác minh và được phép khôi phục cho từng tài khoản nào?
-- Ngữ cảnh tổ chức hiện tại có được xác định một cách đáng tin cậy không?
-- Việc tiết lộ tên tổ chức hoặc số lượng tài khoản có được phép không?
-- Hộp thư là của một cá nhân, một nhóm hay một vai trò dùng chung?
+- Which accounts have that channel verified and authorized for recovery?
+- Is the current organizational context reliably established?
+- Is disclosing organization names or account counts permitted?
+- Does the mailbox belong to an individual, a group, or a shared role?
 
-Nếu chỉ được phép khôi phục tài khoản trong một tenant, nội dung không được kéo thêm danh sách từ những tenant khác. Nếu chính sách cho phép nhiều định danh trong cùng thông điệp, cần gắn nhãn đủ để người nhận dùng đúng, nhưng không bổ sung vai trò, quyền hoặc thông tin tổ chức vượt nhu cầu.
+If recovery is authorized only within a single tenant, the content must not pull in lists from other tenants. If policy permits multiple identifiers in one message, label them enough for the recipient to use them correctly, without adding roles, permissions, or organizational details beyond necessity.
 
-Không gửi câu như “Bạn còn ba tài khoản ở các tổ chức khác” chỉ để gợi ý thêm. Đó là một tiết lộ khác, cần một quyết định quyền riêng biệt.
+Do not send phrases like "You also have three accounts in other organizations" just as an extra tip. That is a separate disclosure requiring a separate authorization decision.
 
-Trong tài khoản liên kết SSO, thông điệp có thể hướng tới trang đăng nhập tổ chức thay vì đưa một username không sử dụng được tại biểu mẫu cục bộ. Hướng dẫn phải đúng mô hình xác thực, không vô tình khuyến khích người dùng mở luồng reset mật khẩu sai nơi.
+For SSO-linked accounts, the message can direct users to the organization's sign-in page instead of giving a username unusable on a local form. Instructions must match the authentication model rather than inadvertently encouraging users to start password reset in the wrong place.
 
-## 10. Email, SMS và thông báo trong ứng dụng
+## 10. Email, SMS, and in-app notifications
 
 ### 10.1. Email
 
-Email phù hợp với nội dung có hướng dẫn, nhưng phần thân có thể bị chuyển tiếp, sao lưu và đồng bộ trên nhiều thiết bị. Cần chọn người gửi và cấu hình xác thực miền gửi phù hợp với hạ tầng thư, đồng thời giữ đường dẫn nhất quán với miền chính thức.
+Email suits instructional content, though bodies can be forwarded, backed up, and synced across devices. Choose sender addresses and sending-domain authentication suited to the mail infrastructure while keeping links consistent with official domains.
 
-Không thêm pixel theo dõi hoặc liên kết phân tích bên thứ ba vào thông điệp chỉ để biết người dùng đã đọc. Những thành phần đó có thể tạo thêm dữ liệu liên kết người nhận và làm phức tạp đường dẫn khôi phục.
+Do not add tracking pixels or third-party analytics links to messages merely to see whether the user opened them. Those elements can generate extra recipient correlation data and complicate the recovery path.
 
 ### 10.2. SMS
 
-SMS có không gian trình bày hạn chế, có thể hiển thị ngay trên màn hình khóa và chịu rủi ro của kênh số điện thoại. Không rút gọn đến mức mất tên sản phẩm, mục đích hoặc hướng dẫn nhận biết liên kết chính thức.
+SMS has limited display space, can appear directly on lock screens, and carries phone-number channel risks. Do not shorten messages to the point of losing the product name, purpose, or cues for recognizing official links.
 
-Ví dụ nếu chính sách cho phép gửi trực tiếp:
+Example if policy permits direct delivery:
 
 ```text
-{{product_name}}: Tên đăng nhập bạn yêu cầu là {{username}}.
-Yêu cầu này không đổi mật khẩu. Nếu không yêu cầu, bạn có thể bỏ qua.
+{{product_name}}: Your requested username is {{username}}.
+This request does not change your password. If not requested, ignore.
 ```
 
-Đây chỉ là mẫu nội dung. Cần kiểm tra độ dài và mã hóa thực tế, nhất là với tiếng Việt và username dài. Không cắt bớt tên đăng nhập để vừa một giới hạn rồi gửi một định danh sai. Khi nội dung không phù hợp, dùng một hình thức được phép khác thay vì chia bí mật tùy tiện giữa nhiều thông điệp.
+This is only a content sample. Test actual length and encoding, especially with Vietnamese diacritics and long usernames. Never truncate a username to fit a limit and send a wrong identifier. When content does not fit, use another permitted format instead of arbitrarily splitting secrets across messages.
 
-Không dùng liên kết rút gọn khó kiểm tra chỉ để tiết kiệm ký tự. Nếu chọn liên kết xem, người dùng vẫn cần nhận biết được miền chính thức và mục đích thao tác.
+Do not use hard-to-verify shortened URLs just to save characters. If choosing a view link, users still need to recognize the official domain and operation purpose.
 
-### 10.3. Thông báo trong ứng dụng hoặc push
+### 10.3. In-app or push notifications
 
-Một thiết bị đã đăng ký có thể cung cấp đường nhận khác, nhưng thông báo push không đồng nghĩa người cầm thiết bị là chủ tài khoản đã được xác thực gần đây. Có thể chỉ thông báo có hướng dẫn và yêu cầu mở ứng dụng trước khi xem định danh.
+A registered device can offer another delivery path, yet push notifications do not mean the person holding the device is a recently authenticated owner. You can notify only that instructions exist and require opening the app before viewing the identifier.
 
-Không đẩy username đầy đủ lên màn hình khóa nếu chính sách không cho phép. Không chọn một token thiết bị cũ hoặc thiết bị đã bị thu hồi chỉ vì nó còn tồn tại trong cơ sở dữ liệu.
+Do not push the full username onto lock screens unless policy permits. Do not select an old device token or a revoked device simply because it still exists in the database.
 
-## 11. Chống spam, gửi lại và lỗi chuyển phát
+## 11. Anti-spam, resends, and delivery failures
 
-### 11.1. Gửi yêu cầu không được trở thành công cụ quấy rối
+### 11.1. Request submission must not become a harassment tool
 
-Người ngoài có thể nhập địa chỉ của nạn nhân nhiều lần. Hệ thống cần giới hạn theo tài khoản, đích nhận, nguồn truy cập và thời gian phù hợp. Không chỉ dựa vào IP và không cho một lượng yêu cầu công khai làm chủ tài khoản mất khả năng khôi phục vĩnh viễn.
+Outsiders can enter a victim's address repeatedly. The system needs appropriate limits by account, destination, access source, and time window. Do not rely on IP alone and do not let public requests permanently deprive the real owner of recovery ability.
 
-Có thể gộp hoặc bỏ qua các yêu cầu lặp trong một khoảng thời gian theo chính sách. Phản hồi công khai vẫn cần trung tính, không cho biết một email có nhận thông điệp hay đang bị giới hạn riêng theo tài khoản.
+Repeated requests within a window can be coalesced or ignored per policy. The public response must stay neutral, never revealing whether an email received a message or is currently throttled per account.
 
-Một yêu cầu tìm tên đăng nhập tự nó không nên đổi mật khẩu, đăng xuất người dùng hoặc hủy các phương thức xác thực. Những tác động đó vừa vượt mục đích vừa có thể bị lợi dụng để gây từ chối dịch vụ.
+A username recovery request itself should never change passwords, log users out, or revoke authentication methods. Those side effects exceed the purpose and can be abused for denial of service.
 
-### 11.2. Gửi lại không đồng nghĩa thu hồi mọi quyền xem trước đó
+### 11.2. Resending does not mean revoking all prior view permissions
 
-Nếu mỗi yêu cầu mới lập tức làm liên kết trước vô hiệu, người ngoài có thể liên tục yêu cầu để người dùng không mở được thư vừa nhận. Cần thiết kế số quyền xem đang hoạt động, thời hạn và chính sách gửi lại sao cho không tạo đường gây gián đoạn đơn giản.
+If every new request immediately invalidates prior links, an outsider can continuously request to prevent the legitimate user from opening the email they just received. Design active view counts, lifetimes, and resend policies so they do not create a trivial disruption path.
 
-Mặt khác, không cấp liên kết vô hạn. Một giới hạn hữu hạn, cơ chế gộp yêu cầu và trạng thái thử thách rõ ràng giúp cân bằng khả năng sử dụng với chống lạm dụng.
+On the other hand, do not issue unlimited links. Finite limits, request coalescing, and clear challenge states balance usability with abuse prevention.
 
-Nếu chỉ lưu verifier của token, hệ thống không thể tính lại token rõ để dựng lại cùng liên kết. Muốn gửi lại chính xác thông điệp bí mật ban đầu, cần một cơ chế giữ nội dung được bảo vệ trong thời gian cần thiết, chẳng hạn payload mã hóa ngắn hạn của hệ thống chuyển phát. Khi đó phải quản lý quyền đọc, khóa và thời hạn xóa; không mô tả nó như thể chỉ còn dữ liệu một chiều.
+If only a token verifier is stored, the system cannot recompute the plaintext token to reconstruct the exact same link. Resending the exact original secret message requires a mechanism holding protected content for the needed period, such as a short-lived encrypted delivery payload. In that case, manage read permissions, keys, and deletion timelines; do not describe it as if only one-way data existed.
 
-Một lựa chọn khác là cấp quyền xem mới theo chính sách đã định nghĩa. Việc đó cần xem xét hiệu lực của quyền cũ và nguy cơ người ngoài gây gián đoạn, không chỉ sinh token mới ở mỗi lần bấm.
+Another option is issuing a new view permission under a defined policy. That requires weighing the validity of older permissions and external disruption risks, rather than blindly minting a new token on every click.
 
-### 11.3. Không hứa gửi đúng một lần khi hạ tầng không bảo đảm
+### 11.3. Do not promise exactly-once delivery when infrastructure cannot guarantee it
 
-Nếu nhà cung cấp đã nhận thư nhưng phản hồi bị mất, worker có thể không biết thư đã được chấp nhận. Khi thử lại có thể xảy ra bản sao. Cần dùng định danh thao tác, trạng thái gửi và khả năng khử trùng lặp của nhà cung cấp nếu có, đồng thời thiết kế nội dung chịu được việc nhận trùng.
+If the provider accepted a message yet the response was lost, the worker might not know it was accepted. Retrying can produce duplicates. Use operation identifiers, delivery states, and provider deduplication where available, while designing content to tolerate duplicate receipt.
 
-Không để mỗi lần thử lại việc gửi tạo thêm tài khoản, thay thông tin xác thực hoặc cấp quyền rộng hơn. Với liên kết đã dùng hoặc hết hạn, trang đích cần đưa ra hướng xử lý phù hợp mà không tiết lộ dữ liệu chỉ từ một mã không còn quyền.
+Do not let delivery retries create extra accounts, alter credentials, or grant broader access. For used or expired links, the landing page should offer appropriate next steps without leaking data solely from an unauthorized code.
 
-### 11.4. Bounce và lỗi nhà cung cấp là dữ liệu vận hành
+### 11.4. Bounces and provider errors are operational data
 
-Không trả nguyên lỗi chuyển phát cho người chưa xác minh vì lỗi có thể tiết lộ sự tồn tại hoặc trạng thái của địa chỉ. Callback từ nhà cung cấp phải được xác minh theo cơ chế tích hợp trước khi cập nhật trạng thái nội bộ.
+Do not return raw delivery errors to unverified callers, as errors can disclose address existence or status. Provider callbacks must be authenticated via the integration mechanism before updating internal state.
 
-Một lần gửi thất bại không cho phép tự đổi địa chỉ nhận, chuyển sang kênh chưa được phép hoặc khẳng định tài khoản không tồn tại. Cần tách lỗi chuyển phát khỏi quyết định định danh và quyền khôi phục.
+A delivery failure does not authorize changing the destination address, switching to an unpermitted channel, or asserting the account does not exist. Separate delivery errors from identity decisions and recovery authorization.
 
-## 12. Mã giả điều phối thông điệp
+## 12. Message orchestration pseudocode
 
-Ví dụ dưới đây chọn chính sách hủy công việc nếu phiên bản định danh hoặc kênh đã thay đổi. Đây là một lựa chọn minh họa, không phải bắt buộc cho mọi hệ thống.
+The example below chooses a policy that cancels the job if identity or channel versions changed. This is an illustrative choice, not mandatory for every system.
 
 ```text
 acceptUsernameRecoveryRequest(request):
     enforcePublicRequestLimits(request)
     normalizedIdentifier = normalizeUsingRegisteredIdentifierRules(request)
 
-    # Kết quả tra cứu và quyết định không được đưa vào phản hồi công khai.
+    # Lookup results and decisions must not enter the public response.
     decision = evaluateUsernameDisclosureRoute(normalizedIdentifier)
     if decision permits delivery:
         transaction:
@@ -333,7 +333,7 @@ acceptUsernameRecoveryRequest(request):
     return genericAcknowledgement()
 ```
 
-Việc đọc và ghi ở bước cấp công việc cần bảo đảm ràng buộc được kiểm tra theo cơ chế nhất quán của hệ thống. Worker vẫn đánh giá lại trước chuyển phát:
+Reads and writes when scheduling the job must ensure constraints are checked under the system's consistency model. The worker still re-evaluates before delivery:
 
 ```text
 deliverUsernameRecoveryMessage(job):
@@ -363,54 +363,54 @@ deliverUsernameRecoveryMessage(job):
     recordDeliveryOutcomeWithoutMessageBody(job, result)
 ```
 
-Các hàm trong ví dụ biểu diễn trách nhiệm, không phải một thư viện hoàn chỉnh. Việc cấp token, lưu verifier và giữ payload chuyển phát nếu cần phải có ranh giới rõ ràng. Không ghi body hoặc liên kết bí mật vào log để phục vụ thử lại.
+Functions in the example represent responsibilities, not a complete library. Token issuance, verifier storage, and holding delivery payloads if needed must have clear boundaries. Do not log message bodies or secret links to support retries.
 
-Khóa một hàng cơ sở dữ liệu không làm giao dịch của nhà cung cấp thư trở thành nguyên tử với cơ sở dữ liệu. Cần thừa nhận cửa sổ gửi trùng và cửa sổ thay đổi trạng thái, chọn chính sách phù hợp và kiểm tra lại khi tiết lộ qua trang có kiểm soát.
+Locking a database row does not make a mail provider transaction atomic with the database. Acknowledge the duplicate-delivery window and state-change window, choose an appropriate policy, and re-verify upon disclosure via a controlled page.
 
-## 13. Tình huống xuyên suốt: đổi email khi thông điệp còn trong hàng đợi
+## 13. End-to-end scenario: changing email while message is queued
 
-Vy yêu cầu tìm tên đăng nhập khi tài khoản có kênh email phiên bản 7 và định danh phiên bản 12. Công việc gửi được tạo với các phiên bản đó nhưng chưa chuyển phát.
+Vy requests username recovery when her account has email channel version 7 and identity version 12. A delivery job is created with those versions, not yet dispatched.
 
-1. Trước khi worker xử lý, Vy hoàn tất một luồng hợp lệ để đổi email. Kênh cũ bị thu hồi và trạng thái hiện tại chuyển sang phiên bản mới.
-2. Worker đọc lại dữ liệu, thấy phiên bản kênh không khớp và hủy công việc lỗi thời theo chính sách của ví dụ.
-3. Worker không gửi tới email cũ và cũng không tự chuyển công việc sang email mới. Một yêu cầu mới có thể được mở theo điều kiện hiện tại.
-4. Nếu một liên kết xem đã được gửi trước lúc thu hồi, bước tiết lộ cần kiểm tra phiên bản kênh; liên kết đó không tiếp tục cho xem chỉ vì còn hạn thời gian.
-5. Nếu thư đã chứa tên đăng nhập trực tiếp và đã được nhận, hệ thống không thể bảo đảm thu hồi bản sao. Đây là giới hạn cần được cân nhắc khi chọn hình thức tiết lộ ban đầu.
+1. Before the worker runs, Vy completes a valid flow to change her email. The old channel is revoked and current state advances to a new version.
+2. The worker re-reads data, sees the channel version mismatch, and cancels the stale job per the example's policy.
+3. The worker neither sends to the old email nor silently redirects the job to the new email. A new request can be initiated under current conditions.
+4. If a viewing link had already been sent before revocation, the disclosure step must check the channel version; that link does not keep granting views merely because its time window has not expired.
+5. If an email containing the username directly was already sent and received, the system cannot guarantee recalling copies. This limitation must be weighed when choosing the initial disclosure format.
 
-Trong một biến thể khác, username cũ của Vy đã đổi và được cấp cho người khác. Vì công việc gắn với tài khoản bền vững cùng phiên bản định danh, nó không được tra ngược username cũ rồi gửi thông tin của chủ mới.
+In another variant, Vy's old username changed and was assigned to someone else. Because the job binds to the stable account along with the identity version, it does not look up the old username in reverse and send the new owner's details.
 
-Không bước nào trong tình huống này tự đổi mật khẩu, tắt MFA, đăng ký passkey hoặc tạo phiên đăng nhập. Người dùng lấy lại tên đăng nhập rồi tiếp tục xác thực hoặc khôi phục những yếu tố còn thiếu qua các luồng tương ứng.
+No step in this scenario automatically changes passwords, disables MFA, registers passkeys, or creates sign-in sessions. The user recovers the username and proceeds to authenticate or recover any missing factors through the respective flows.
 
-## 14. Các tình huống kiểm chứng và dấu vết vận hành
+## 14. Verification scenarios and operational traces
 
-### 14.1. Tiêu chí hành vi
+### 14.1. Behavioral criteria
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Định danh không tồn tại hoặc không có tuyến gửi phù hợp | Phản hồi công khai không xác nhận kết quả tra cứu |
-| Tài khoản có username nhưng người gửi chưa có bằng chứng trên trình duyệt | Không hiển thị username ngay trong phản hồi công khai |
-| Người gửi chỉ định một địa chỉ nhận mới | Không gửi thông tin tài khoản nếu chưa qua luồng xác minh tương ứng |
-| Tiêu đề hoặc nội dung xem trước được hiển thị trên màn hình khóa | Không có username hoặc token tại vị trí không được phép |
-| Username có ký tự đặc biệt | Được hiển thị đúng, không trở thành HTML hoặc cấu trúc thư |
-| URL đích được gửi từ tham số không đáng tin | Không được dùng để dựng liên kết khôi phục |
-| Một email liên quan tới nhiều tenant | Không tự liệt kê quan hệ ngoài phạm vi được phép |
-| Kênh nhận thay đổi sau khi tạo công việc | Công việc được hủy hoặc đánh giá lại theo chính sách rõ ràng, không tự chuyển đích |
-| Username đổi hoặc được cấp lại | Tham chiếu vẫn gắn đúng tài khoản bền vững; không tiết lộ dữ liệu chủ mới |
-| Trình quét thư mở liên kết | Không tự cấp phiên, thay thông tin xác thực hoặc tiêu thụ bước tiết lộ cuối theo thiết kế trung gian |
-| Token dùng cho endpoint reset mật khẩu hoặc đăng nhập | Bị từ chối vì sai mục đích |
-| Kênh bị thu hồi trước lúc người dùng xem | Quyền xem được kiểm tra lại, không chỉ kiểm tra hạn dùng |
-| Gửi lại khi chỉ lưu verifier token | Không giả định có thể tái tạo token rõ từ verifier |
-| Nhà cung cấp nhận thư nhưng phản hồi mất | Cơ chế thử lại không mở rộng quyền; nội dung và trạng thái xử lý được việc trùng |
-| Lỗi bounce hoặc lỗi nội bộ | Không được công khai nguyên chi tiết cho người chưa xác minh |
-| Yêu cầu tìm tên đăng nhập bị gửi liên tục | Được giới hạn mà không tự thay mật khẩu hay khóa vĩnh viễn chủ tài khoản |
-| Người dùng biết username nhưng mất MFA hoặc passkey | Chuyển sang luồng khôi phục yếu tố phù hợp, không coi thông điệp là bằng chứng đầy đủ |
+| Identifier does not exist or no eligible route | Public response does not confirm lookup results |
+| Account has a username, caller lacks browser proof | Username is not displayed in the public response |
+| Caller specifies a new destination address | Account details are not sent without the corresponding verification flow |
+| Subject or preview appears on lock screen | No username or token in disallowed locations |
+| Username has special characters | Displayed accurately, does not become HTML or mail structure |
+| Target URL comes from untrusted parameter | Not used to construct recovery links |
+| One email links to multiple tenants | Associations outside permitted scope are not listed |
+| Receiving channel changes after job creation | Job is canceled or re-evaluated per explicit policy, never silently redirected |
+| Username changes or is reassigned | Reference stays bound to stable account; new owner's data is not leaked |
+| Mail scanner opens link | Does not grant sessions, alter credentials, or consume final disclosure under intermediate design |
+| Token used on password reset or sign-in endpoint | Rejected for wrong purpose |
+| Channel revoked before user views | View permission is re-checked, not just expiration |
+| Resending when only token verifier is stored | Does not assume plaintext token can be reconstructed from verifier |
+| Provider accepts mail but response is lost | Retry mechanism does not expand permissions; content and state tolerate duplicates |
+| Bounce or internal failure | Raw details are not exposed publicly to unverified callers |
+| Username recovery requests sent repeatedly | Throttled without altering passwords or permanently locking out owner |
+| User knows username but lost MFA or passkey | Transitions to appropriate factor recovery flow, without treating message as sufficient proof |
 
-Đây là các tiêu chí để người triển khai kiểm chứng thiết kế, không phải kết quả thử nghiệm của một hệ thống cụ thể.
+These are criteria for implementers to verify designs, not test results of a specific system.
 
-### 14.2. Ghi sự kiện thay vì sao chép toàn bộ thông điệp
+### 14.2. Recording events instead of copying full messages
 
-Audit có thể giữ định danh thao tác, tham chiếu tài khoản và kênh nội bộ, loại thông điệp, phiên bản template, phiên bản định danh, quyết định gửi hoặc hủy, kết quả chuyển phát và thời gian. Quyền đọc và thời gian lưu cần phù hợp vì các tham chiếu này vẫn có thể cho biết hoạt động tài khoản.
+Audits can retain operation IDs, internal account and channel references, message types, template versions, identity versions, send/cancel decisions, delivery outcomes, and timestamps. Read access and retention periods need appropriate controls because these references can still indicate account activity.
 
-Không ghi username nếu không cần cho mục tiêu vận hành, địa chỉ nhận đầy đủ trong nhãn chỉ số, toàn bộ body, URL chứa token hoặc bằng chứng khôi phục. Nội dung thử nghiệm nên dùng dữ liệu giả lập; không sao chép thư thật vào hệ thống theo dõi lỗi chỉ để kiểm tra giao diện.
+Do not log usernames unless required for operational goals, full recipient addresses in metric labels, entire bodies, URLs containing tokens, or recovery proofs. Test messages should use synthetic data; do not copy real emails into issue trackers just to inspect UI rendering.
 
-Một thông điệp gửi lại tên đăng nhập chỉ hoàn thành mục đích khi đúng thông tin được chuyển qua đúng kênh, trong phạm vi được phép và với hướng dẫn đúng về hành động tiếp theo. Khả năng đọc được tên đăng nhập giúp người dùng tiếp tục quá trình truy cập; nó không tự chứng minh quyền thay mật khẩu, MFA, passkey hoặc phiên đăng nhập của tài khoản.
+A username delivery message fulfills its purpose only when the right information travels through the right channel, within permitted scope, and with accurate guidance for the next action. Being able to read a username helps users resume access; it does not by itself prove authority to change passwords, MFA, passkeys, or account sessions.

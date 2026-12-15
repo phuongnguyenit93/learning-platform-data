@@ -1,248 +1,248 @@
-# Evidence validation: kiểm tra tính hợp lệ của bằng chứng danh tính
+# Evidence Validation: Checking the Validity of Identity Evidence
 
-## 1. Bằng chứng được nộp chưa phải bằng chứng đáng tin
+## 1. Submitted Evidence Is Not Yet Trustworthy Evidence
 
-Trong quy trình kiểm chứng danh tính, một người có thể cung cấp ảnh giấy tờ, chứng thư điện tử, xác nhận của tổ chức hoặc dữ liệu được lấy từ một nguồn khác. Hệ thống không nên mặc nhiên tin những dữ liệu này chỉ vì chúng có đầy đủ họ tên, ảnh và số định danh.
+In an identity verification workflow, a person may provide a document photo, an electronic certificate, an organizational attestation, or data retrieved from another source. The system should not implicitly trust such data merely because it contains a full name, a photo, and an ID number.
 
-**Evidence validation** là quá trình đánh giá xem bằng chứng danh tính có đáp ứng chính sách chấp nhận hay không: bằng chứng có nguồn phát hành đáng tin, có dấu hiệu xác thực phù hợp, không bị thay đổi ngoài quy trình được phép, còn giá trị trong bối cảnh sử dụng và chứa thông tin có thể được kiểm tra ở mức cần thiết.
+**Evidence validation** is the process of evaluating whether identity evidence satisfies the acceptance policy: whether the evidence has a trustworthy issuing source, appropriate authenticity indicators, has not been altered outside permitted workflows, remains valid in the usage context, and contains information that can be verified to the required extent.
 
-Ví dụ, một ảnh giấy tờ hiển thị tên “Nguyễn An” có thể rõ nét nhưng đã bị sửa. Một giấy tờ thật có thể đã hết thời hạn mà chính sách cho phép sử dụng. Một bản ghi chính xác cũng có thể thuộc về người khác. Ba trường hợp này đòi hỏi những kiểm tra khác nhau.
+For example, a document photo showing the name "Nguyễn An" may be crisp yet altered. A genuine document may have passed the validity window allowed by policy. An accurate record might also belong to someone else. These three cases require different checks.
 
-Trong nền tảng IAM, validation giúp tạo đầu vào đáng tin cho việc gắn danh tính với tài khoản. Kết quả này sau đó có thể phục vụ cấp phát tài khoản, liên kết danh tính hoặc khôi phục truy cập. Nó không tự cấp quyền RBAC/ABAC, không thay thế MFA và không chứng minh người đang nộp bằng chứng chính là chủ thể của bằng chứng.
+In an IAM platform, validation helps produce trustworthy inputs for binding an identity to an account. This result can subsequently serve account provisioning, identity federation, or access recovery. It does not by itself grant RBAC/ABAC permissions, replace MFA, or prove that the person submitting the evidence is the subject of the evidence.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt validation với việc tìm bản ghi danh tính, xác minh người nộp và xác thực đăng nhập.
-- Xác định nguồn tin cậy và phạm vi mà từng bằng chứng có thể chứng minh.
-- Thiết kế luồng kiểm tra có kết quả rõ ràng, kể cả khi không đủ dữ liệu.
-- Lưu dấu vết quyết định mà không phát tán giấy tờ và thông tin nhạy cảm.
-- Chuyển kết quả validation sang các bước tiếp theo của IAM một cách có kiểm soát.
+- Distinguish validation from locating an identity record, verifying the submitter, and sign-in authentication.
+- Identify trusted sources and the scope that each piece of evidence can prove.
+- Design verification flows with clear outcomes, even when data is insufficient.
+- Record decision trails without spreading documents and sensitive information.
+- Transfer validation results to subsequent IAM steps in a controlled manner.
 
-## 2. Validation nằm ở đâu trong identity proofing?
+## 2. Where Does Validation Sit in Identity Proofing?
 
-Một quy trình identity proofing có thể tách thành các trách nhiệm sau. Các hệ thống có thể sắp xếp hoặc kết hợp thao tác khác nhau, nhưng nên giữ ranh giới khái niệm rõ ràng.
+An identity proofing workflow can be separated into the following responsibilities. Systems may arrange or combine operations differently, but conceptual boundaries should remain clear.
 
-| Trách nhiệm | Câu hỏi chính | Ví dụ |
+| Responsibility | Primary Question | Example |
 |---|---|---|
-| Thu thập bằng chứng | Đã nhận được tài liệu và thuộc tính nào? | Nhận ảnh giấy tờ qua kênh tải lên được bảo vệ |
-| Identity resolution | Có thể phân biệt danh tính được khai với các danh tính khác trong phạm vi cần thiết không? | Tìm bản ghi tương ứng, kiểm tra khả năng trùng hoặc nhập nhầm danh tính |
-| Evidence validation | Bằng chứng và thông tin liên quan có hợp lệ theo chính sách không? | Kiểm tra nguồn phát hành, tính toàn vẹn, trạng thái và đối chiếu thuộc tính |
-| Identity verification | Người đang tham gia quy trình có gắn với danh tính đã được kiểm tra không? | Thực hiện phương pháp xác minh chủ thể phù hợp với chính sách |
-| Enrollment và binding | Danh tính được chấp nhận gắn với tài khoản và phương thức xác thực nào? | Tạo liên kết được kiểm soát giữa hồ sơ danh tính, tài khoản và yếu tố xác thực |
-| Authentication | Lần truy cập hiện tại có chứng minh được quyền kiểm soát phương thức xác thực không? | Xác thực bằng passkey hoặc phương thức được hệ thống chấp nhận |
-| Authorization | Chủ thể được thực hiện hành động nào? | Chỉ cho phép xem hồ sơ thuộc phạm vi công việc được giao |
+| Evidence collection | Which documents and attributes have been received? | Receiving a document photo through a protected upload channel |
+| Identity resolution | Can the claimed identity be distinguished from other identities within the required scope? | Locating the corresponding record; checking for potential duplicates or identity mix-ups |
+| Evidence validation | Are the evidence and related information valid under policy? | Checking issuing source, integrity, status, and cross-checking attributes |
+| Identity verification | Does the person participating in the workflow bind to the checked identity? | Performing a subject verification method suited to policy |
+| Enrollment and binding | Which account and authentication method is the accepted identity bound to? | Creating a controlled link between the identity record, account, and authentication factor |
+| Authentication | Does the current access attempt prove control over the authentication method? | Authenticating with a passkey or system-accepted method |
+| Authorization | Which actions is the subject allowed to perform? | Allowing access only to records within assigned job scope |
 
-Hai hệ quả cần ghi nhớ:
+Two consequences to remember:
 
-1. **Bằng chứng hợp lệ không đồng nghĩa người nộp là chủ thể hợp lệ.** Một giấy tờ thật vẫn có thể bị người khác sử dụng.
-2. **Xác thực tài khoản thành công không tự chứng minh danh tính ngoài đời đã được kiểm chứng.** Người dùng kiểm soát một tài khoản không có nghĩa mọi thông tin họ khai trong hồ sơ đều chính xác.
+1. **Valid evidence does not mean the submitter is the valid subject.** A genuine document can still be used by someone else.
+2. **Successful account authentication does not automatically prove real-world identity was verified.** A user controlling an account does not mean all information they declared in the profile is accurate.
 
-Do đó, trạng thái `VALIDATION_PASSED` nên có nghĩa “đủ điều kiện chuyển sang bước tiếp theo theo chính sách”, không có nghĩa “đã hoàn tất toàn bộ identity proofing”.
+Therefore, a `VALIDATION_PASSED` status should mean "eligible to proceed to the next step per policy", not "entire identity proofing completed".
 
-## 3. Kiểm tra những thuộc tính nào của bằng chứng?
+## 3. Which Properties of Evidence Should Be Checked?
 
-### 3.1. Nguồn phát hành và thẩm quyền
+### 3.1. Issuing Source and Authority
 
-Hệ thống cần biết ai phát hành bằng chứng, bằng cơ chế nào và bên đó có thẩm quyền chứng thực thuộc tính đang được yêu cầu hay không.
+The system needs to know who issued the evidence, through what mechanism, and whether that party has authority to attest to the attributes being requested.
 
-Ví dụ, bộ phận nhân sự có thể là nguồn được tổ chức tin cậy để xác nhận tình trạng làm việc của nhân viên. Điều đó không tự làm bộ phận này trở thành nguồn có thẩm quyền xác nhận mọi thuộc tính cá nhân ngoài phạm vi quản lý của họ.
+For example, the HR department may be the organization-trusted source to confirm an employee's employment status. That does not automatically make that department an authoritative source for confirming all personal attributes outside its management scope.
 
-Một nguồn có thẩm quyền cũng chỉ hữu ích khi hệ thống thực sự truy cập đúng nguồn. Logo, tên miền hiển thị trên ảnh hoặc đường dẫn do người nộp tự cung cấp chưa đủ để xác lập sự tin cậy.
+An authoritative source is also useful only when the system actually reaches the right source. Logos, domain names displayed on an image, or links self-supplied by the submitter are insufficient to establish trust.
 
-### 3.2. Tính xác thực của bằng chứng
+### 3.2. Authenticity of Evidence
 
-Đây là câu hỏi bằng chứng có thực sự được phát hành theo cơ chế mà nó tuyên bố hay không. Tùy loại bằng chứng, việc kiểm tra có thể dựa trên đặc điểm tài liệu, dữ liệu phát hành, chữ ký số hoặc phản hồi từ một nguồn đã được xác định là đáng tin.
+This is the question of whether the evidence was genuinely issued via the mechanism it claims. Depending on the evidence type, checking may rely on document features, issuance data, digital signatures, or responses from a source determined to be trustworthy.
 
-Không thể áp cùng một cách kiểm tra cho mọi loại tài liệu. Một bản chụp giấy tờ không cung cấp toàn bộ khả năng kiểm tra mà việc đọc trực tiếp một bằng chứng điện tử có thể cung cấp; một tài liệu có dấu hoặc chữ ký hiển thị cũng chưa chắc có chữ ký số có thể xác minh.
+The same checking method cannot be applied to every document type. A document photograph does not provide the full checking capabilities that directly reading electronic evidence can provide; a document bearing a visible stamp or signature also does not necessarily carry a verifiable digital signature.
 
-### 3.3. Tính toàn vẹn
+### 3.3. Integrity
 
-Nội dung có bị chỉnh sửa, thay thế hoặc cắt ghép theo cách làm sai thông tin không? Với bằng chứng điện tử có chữ ký, cần xác minh chữ ký trên đúng dữ liệu được sử dụng. Với ảnh tài liệu, có thể kiểm tra dấu hiệu bất thường nhưng phải nhận thức giới hạn của phương pháp.
+Has the content been edited, replaced, or spliced in a way that falsifies information? For digitally signed electronic evidence, verify the signature over the exact data being used. For document photos, anomaly checks can be performed while keeping in mind the method's limitations.
 
-Lưu một giá trị băm giúp phát hiện thay đổi đối với tập byte đã ghi nhận. Giá trị băm đó không chứng minh tài liệu ban đầu là thật hoặc được phát hành bởi đúng cơ quan.
+Storing a hash value helps detect alterations to the recorded byte set. That hash value does not prove the original document is genuine or was issued by the proper authority.
 
-### 3.4. Độ chính xác và sự nhất quán của thuộc tính
+### 3.4. Accuracy and Consistency of Attributes
 
-Các thông tin cần thiết phải được đối chiếu trong phạm vi nguồn cho phép: tên, ngày sinh, loại giấy tờ, ngày phát hành, hoặc thuộc tính khác mà chính sách thực sự cần.
+Required information must be cross-checked within the scope permitted by sources: name, date of birth, document type, issue date, or other attributes genuinely required by policy.
 
-Sự nhất quán nội bộ là tín hiệu hữu ích nhưng chưa đủ. Một tài liệu giả có thể chứa các trường khớp nhau hoàn toàn. Tương tự, việc một chuỗi định danh vượt qua kiểm tra định dạng hoặc chữ số kiểm tra chỉ chứng minh chuỗi đáp ứng quy tắc cấu trúc tương ứng.
+Internal consistency is a useful signal but insufficient. A forged document can contain completely matching fields. Similarly, an identifier string passing format validation or a check-digit algorithm proves only that the string meets the corresponding structural rules.
 
-### 3.5. Trạng thái và thời điểm áp dụng
+### 3.5. Status and Applicability Window
 
-Bằng chứng có thể đã hết hạn, bị thu hồi, bị thay thế hoặc không còn chứng minh đúng một thuộc tính có thể thay đổi. Chính sách phải xác định cách xử lý cho từng loại và mục đích sử dụng.
+Evidence may be expired, revoked, superseded, or no longer accurately attest to a mutable attribute. Policy must define handling for each type and usage purpose.
 
-Ví dụ, một xác nhận quan hệ lao động từ nhiều tháng trước không đủ để tự suy ra người đó vẫn đang là nhân viên hôm nay. Một tài liệu hết hạn có thể có hoặc không có giá trị hỗ trợ tùy chính sách; không nên áp một quy tắc chung cho mọi bằng chứng và mọi mục đích.
+For instance, an employment attestation from several months ago is not enough to infer on its own that the person is still an employee today. An expired document may or may not hold supporting value depending on policy; one universal rule should not be applied to all evidence and all purposes.
 
-Kết quả validation cần gắn với thời điểm kiểm tra. “Đã hợp lệ khi kiểm tra” không có nghĩa “mãi mãi hợp lệ”.
+Validation results must be tied to the check timestamp. "Valid at check time" does not mean "valid forever".
 
-### 3.6. Sự phù hợp với yêu cầu bảo đảm
+### 3.6. Suitability for Assurance Requirements
 
-Một bằng chứng có thể xác thực nhưng vẫn không đủ cho quy trình đang thực hiện. Xác nhận đã kiểm soát một hộp thư có thể phù hợp để xác minh kênh liên lạc; nó không tự chứng minh tên pháp lý, ngày sinh hoặc quan hệ lao động.
+Evidence can be authentic yet still insufficient for the workflow being executed. Confirming control of a mailbox may suffice to verify a contact channel; it does not automatically prove legal name, date of birth, or employment relationship.
 
-Mức bảo đảm cao hơn có thể cần loại bằng chứng khác, nguồn kiểm tra khác hoặc kiểm soát bổ sung. Nộp nhiều tài liệu yếu không tự tạo thành một tập bằng chứng mạnh, nhất là khi chúng cùng sao chép dữ liệu từ một nguồn ban đầu.
+Higher assurance levels may require different evidence types, different validation sources, or additional controls. Submitting multiple weak documents does not automatically form a strong evidence set, especially when they copy data from the same original source.
 
-## 4. Chính sách chấp nhận phải có trước khi nhận hồ sơ
+## 4. Acceptance Policy Must Exist Before Receiving Applications
 
-Nếu chỉ đưa tài liệu vào một dịch vụ rồi nhận “điểm tin cậy”, tổ chức khó giải thích vì sao đã chấp nhận hoặc từ chối hồ sơ. Trước khi triển khai, cần định nghĩa chính sách cho từng loại yêu cầu.
+If documents are simply fed into a service to receive a "confidence score", the organization struggles to explain why an application was accepted or rejected. Before deployment, a policy must be defined for each request type.
 
-| Nội dung chính sách | Câu hỏi cần trả lời |
+| Policy Element | Question to Answer |
 |---|---|
-| Mục đích | Cần chứng minh danh tính hoặc thuộc tính nào để làm gì? |
-| Loại bằng chứng | Chấp nhận loại nào, từ nguồn phát hành nào, trong điều kiện nào? |
-| Kiểm tra bắt buộc | Cần xác minh tính xác thực, đối chiếu nguồn, trạng thái hay chữ ký ở mức nào? |
-| Độ mới | Bằng chứng và dữ liệu trạng thái được phép cũ đến đâu? |
-| Đối chiếu thuộc tính | Trường nào cần khớp, trường nào có thể có biến thể, khi nào phải xét thủ công? |
-| Kết quả chưa rõ | Khi ảnh kém, nguồn lỗi hoặc dữ liệu mâu thuẫn, hồ sơ được chuyển đi đâu? |
-| Dữ liệu | Thu thập những trường nào, ai được xem, lưu trong bao lâu và xóa bằng cách nào? |
-| Ngoại lệ | Ai được quyết định, cần căn cứ gì và phải ghi nhận những gì? |
+| Purpose | Which identity or attributes need to be proven, and for what? |
+| Evidence types | Which types are accepted, from which issuing sources, under which conditions? |
+| Mandatory checks | To what extent must authenticity, source cross-check, status, or signatures be verified? |
+| Freshness | How old are evidence and status data allowed to be? |
+| Attribute cross-check | Which fields must match, which allow variants, when is manual review required? |
+| Inconclusive results | When image quality is poor, sources fail, or data conflicts, where does the application go? |
+| Data | Which fields are collected, who may view them, how long are they kept, and how are they deleted? |
+| Exceptions | Who may decide, what basis is required, and what must be recorded? |
 
-Ví dụ về phạm vi chứng minh:
+Examples of proof scope:
 
-| Bằng chứng hoặc nguồn | Có thể hỗ trợ điều gì khi được kiểm tra phù hợp? | Không nên tự suy ra điều gì? |
+| Evidence or Source | What Can It Support When Properly Checked? | What Should Not Be Automatically Inferred? |
 |---|---|---|
-| Giấy tờ nhận dạng thuộc loại được chấp nhận | Những thuộc tính mà loại giấy tờ và nguồn phát hành đó chứng thực | Người tải ảnh lên chắc chắn là người trên giấy tờ |
-| Bằng chứng điện tử có chữ ký đã xác minh | Nội dung được bên ký đáng tin chứng thực trong phạm vi chữ ký và chính sách | Mọi dữ liệu nằm ngoài phần được ký đều đáng tin |
-| Nguồn nhân sự được tổ chức quản lý | Mã nhân sự, đơn vị và trạng thái làm việc trong phạm vi nguồn quản lý | Người đang thao tác chắc chắn là nhân viên được ghi trong bản ghi |
-| Kiểm tra quyền kiểm soát email hoặc số điện thoại | Khả năng nhận thử thách ở kênh đó tại thời điểm kiểm tra | Kênh đó tự chứng minh đầy đủ danh tính ngoài đời |
-| Hóa đơn hoặc xác nhận địa chỉ được chấp nhận | Một quan hệ với địa chỉ theo loại bằng chứng và chính sách | Mọi người có cùng địa chỉ là cùng một danh tính |
+| Identity document of an accepted type | Attributes that the document type and issuing source attest to | That the person uploading the image is definitely the person on the document |
+| Digitally signed electronic evidence | Content attested by the trusted signer within signature and policy scope | That any data outside the signed portion is trustworthy |
+| Organization-managed HR source | Employee ID, department, and employment status within source scope | That the person operating the session is definitely the employee in the record |
+| Email or phone control check | Ability to receive a challenge on that channel at check time | That the channel automatically proves full real-world identity |
+| Accepted utility bill or address confirmation | A relationship to an address per evidence type and policy | That everyone sharing that address is the same identity |
 
-Chính sách cần xem xét cả rủi ro gian lận và khả năng tiếp cận của người dùng hợp lệ. Người không có một loại giấy tờ hoặc không thể dùng kênh tự động cần một phương án thay thế được kiểm soát, không phải một đường bỏ qua mọi yêu cầu.
+Policy must consider both fraud risk and legitimate user accessibility. People lacking a specific document type or unable to use automated channels need a controlled alternative, not a path that bypasses all requirements.
 
-## 5. Luồng validation từ đầu vào đến quyết định
+## 5. Validation Flow from Input to Decision
 
 ```mermaid
 flowchart TD
-    A[Nhận bằng chứng qua kênh được bảo vệ] --> B[Kiểm tra an toàn tệp và chất lượng đầu vào]
-    B --> C{Đủ dữ liệu để xử lý?}
-    C -- Không --> D[Yêu cầu bổ sung hoặc chuyển xử lý]
-    C -- Có --> E[Phân loại bằng chứng và chọn chính sách]
-    E --> F[Kiểm tra nguồn, tính xác thực và tính toàn vẹn]
-    F --> G[Kiểm tra thuộc tính, trạng thái và thời điểm]
-    G --> H{Các kiểm tra bắt buộc có kết luận?}
-    H -- Chưa --> I[INCONCLUSIVE: chờ nguồn hoặc xem xét]
-    H -- Có --> J{Đáp ứng chính sách?}
-    J -- Không --> K[FAILED: ghi lý do và hướng xử lý]
-    J -- Có --> L[PASSED: chuyển sang xác minh chủ thể]
+    A[Receive evidence via protected channel] --> B[Check file safety and input quality]
+    B --> C{Sufficient data to process?}
+    C -- No --> D[Request supplement or route for handling]
+    C -- Yes --> E[Classify evidence and select policy]
+    E --> F[Check source, authenticity, and integrity]
+    F --> G[Check attributes, status, and timestamp]
+    G --> H{Are mandatory checks conclusive?}
+    H -- Not yet --> I[INCONCLUSIVE: await source or review]
+    H -- Yes --> J{Meets policy?}
+    J -- No --> K[FAILED: record reason and next steps]
+    J -- Yes --> L[PASSED: proceed to subject verification]
 ```
 
-### Bước 1: tiếp nhận an toàn
+### Step 1: Secure Intake
 
-Mỗi lần nộp cần được liên kết với đúng yêu cầu kiểm chứng, tài khoản đang chờ xử lý và phiên giao dịch. Liên kết này giúp tránh nhầm tài liệu giữa hai hồ sơ, nhưng bản thân nó chưa chứng minh người nộp là chủ thể của tài liệu.
+Each submission must be linked to the right verification request, pending account, and transaction session. This linkage avoids mixing documents between two applications, though by itself it does not prove the submitter is the subject of the document.
 
-Tệp tải lên phải được xem là dữ liệu không tin cậy: giới hạn loại tệp, kích thước, số lượng, độ phức tạp xử lý và quyền truy cập. Nên xử lý trong môi trường được cô lập phù hợp, không để trình phân tích tự thực thi nội dung hoặc tự truy cập tài nguyên ngoài ý muốn.
+Uploaded files must be treated as untrusted data: restrict file types, size, count, processing complexity, and access permissions. Processing should run in a properly isolated environment so parsers cannot execute content or access unintended external resources.
 
-Không đưa đường dẫn tải trực tiếp vào nhật ký công khai hoặc để ảnh giấy tờ xuất hiện trong URL có thể chia sẻ tự do. Dữ liệu chuyển giữa các thành phần phải được bảo vệ, và dịch vụ chỉ có quyền cần thiết để xử lý phần việc của mình.
+Do not place direct download paths into public logs or expose document photos via freely shareable URLs. Data transferred between components must be protected, and services should hold only the permissions needed to perform their job.
 
-### Bước 2: kiểm tra chất lượng và phân loại
+### Step 2: Quality Check and Classification
 
-Ảnh mờ, mất góc, lóa hoặc bị cắt có thể không đủ để thực hiện kiểm tra. Khi đó, kết quả phù hợp thường là yêu cầu chụp lại hoặc chuyển sang kênh khác, thay vì kết luận tài liệu giả.
+Blurry, cropped, glared, or truncated images may be insufficient for running checks. In such cases, the appropriate outcome is usually requesting a recapture or switching channels, rather than concluding the document is forged.
 
-Phân loại sai tài liệu cũng có thể khiến bộ kiểm tra áp nhầm mẫu, nhầm quy tắc ngày hoặc nhầm trường định danh. Cần phát hiện trường hợp không xác định được loại tài liệu thay vì buộc mọi đầu vào vào một mẫu gần giống.
+Misclassifying a document can also cause the checker to apply the wrong template, wrong date rule, or wrong identifier field. Cases where the document type cannot be determined must be detected instead of forcing every input into the nearest template.
 
-### Bước 3: trích xuất thuộc tính
+### Step 3: Attribute Extraction
 
-OCR giúp chuyển ảnh thành văn bản, không xác nhận văn bản đó là thật. Kết quả trích xuất nên giữ nguồn gốc của từng trường, mức chắc chắn phù hợp và khả năng xem lại khi máy đọc sai.
+OCR converts images into text; it does not confirm that text is genuine. Extraction results should preserve the provenance of each field, appropriate certainty levels, and the ability to review when machine reading errs.
 
-Nếu hệ thống tạo ảnh đã xoay, cắt hoặc tăng độ tương phản để đọc, cần phân biệt bản gốc tiếp nhận với bản dẫn xuất. Khi có yêu cầu lưu giữ bằng chứng, phải biết quyết định được đưa ra trên phiên bản nào, theo chính sách dữ liệu đã chọn.
+If the imaging system rotated, cropped, or boosted contrast to read it, distinguish the received original from derived versions. When evidence retention is required, it must be clear which version the decision was made on, under the chosen data policy.
 
-### Bước 4: kiểm tra bằng phương pháp phù hợp
+### Step 4: Check Using Appropriate Methods
 
-Thực hiện các kiểm tra đã xác định cho loại bằng chứng: nguồn phát hành, dấu hiệu xác thực, chữ ký, đối chiếu nguồn đáng tin, trạng thái hoặc sự nhất quán của trường dữ liệu. Không nên coi một kiểm tra thuận lợi là đủ để bỏ qua kiểm tra bắt buộc khác.
+Run the checks defined for the evidence type: issuing source, authenticity markers, signatures, trusted source cross-checking, status, or field consistency. Do not treat one favorable check as sufficient to skip other mandatory checks.
 
-### Bước 5: kết luận và ghi nhận
+### Step 5: Conclude and Record
 
-Kết quả cần chỉ rõ đã kiểm tra được gì, chưa kiểm tra được gì, bằng chính sách phiên bản nào và tại thời điểm nào. Sau đó hồ sơ mới được chuyển đến bước xác minh chủ thể hoặc xử lý ngoại lệ thích hợp.
+The result must specify what was checked, what could not be checked, under which policy version, and at what timestamp. Only then can the application proceed to subject verification or appropriate exception handling.
 
-## 6. Kiểm tra ảnh giấy tờ và bản sao
+## 6. Checking Document Photos and Copies
 
-Với tài liệu vật lý được chụp hoặc quét, hệ thống có thể xem xét bố cục, định dạng trường, chất lượng ảnh và dấu hiệu thay đổi. Một số triển khai sử dụng công cụ tự động hoặc người được đào tạo để kiểm tra thêm đặc điểm phù hợp với loại tài liệu.
+For photographed or scanned physical documents, the system can inspect layout, field formats, image quality, and signs of alteration. Some deployments use automated tools or trained staff to inspect additional features suited to the document type.
 
-Cần giữ ba giới hạn rõ ràng:
+Three clear boundaries must be kept:
 
-- Một ảnh chụp không cho phép kiểm tra đầy đủ mọi đặc tính của bản gốc vật lý.
-- Không phát hiện dấu hiệu chỉnh sửa không có nghĩa đã chứng minh tài liệu xác thực.
-- Có dấu hiệu bất thường không tự chứng minh người nộp cố tình gian lận; nguyên nhân có thể là chất lượng chụp, bản sao hoặc máy trích xuất.
+- A photograph does not permit inspecting every property of the physical original.
+- Detecting no signs of alteration does not mean the document's authenticity is proven.
+- Anomaly indicators do not automatically prove the submitter intends fraud; causes may be capture quality, a copy, or the extraction engine.
 
-Ví dụ, trường ngày sinh không khớp có thể do OCR đọc sai một ký tự, do người khai nhập sai, do tài liệu thuộc về người khác hoặc do tài liệu bị sửa. Luồng xử lý phải phân biệt được nhu cầu chụp lại, yêu cầu giải trình và trường hợp cần từ chối bằng chứng.
+For example, a date of birth mismatch could come from OCR misreading a character, user input error, a document belonging to someone else, or an altered document. The handling flow must distinguish recapture needs, clarification requests, and cases requiring evidence rejection.
 
-### Mã QR, mã vạch và chip không phải dấu bảo đảm tự động
+### QR Codes, Barcodes, and Chips Are Not Automatic Guarantees
 
-Giải mã được QR hoặc mã vạch chỉ chứng minh bộ giải mã đã đọc được nội dung theo định dạng. Nếu dữ liệu có chữ ký hoặc cần đối chiếu nguồn, vẫn phải thực hiện bước xác minh tương ứng.
+Decoding a QR code or barcode only proves the decoder read content conforming to a format. If the data carries a signature or needs source cross-checking, the corresponding verification step must still run.
 
-Không tự mở mọi URL đọc được từ tài liệu rồi xem trang đích là nguồn có thẩm quyền. Nếu quy trình cần truy cập một dịch vụ từ nội dung tài liệu, phải xác định trước điểm tin cậy, cách xác thực dịch vụ và giới hạn mạng mà thành phần xử lý được phép truy cập.
+Do not automatically open every URL read from a document and treat the destination page as an authoritative source. If a workflow must access a service from document content, trust anchors, service authentication, and network access boundaries for the processing component must be predefined.
 
-Tương tự, đọc được dữ liệu từ chip chưa đủ để kết luận toàn bộ quy trình đã đạt yêu cầu. Cần biết cơ chế xác thực dữ liệu hoặc chip đang được sử dụng chứng minh điều gì; việc gắn người đang tham gia với danh tính đó vẫn là trách nhiệm riêng.
+Similarly, reading data from a chip is not enough to conclude the whole process passed requirements. You must know what the data or chip authentication mechanism actually proves; binding the participant to that identity remains a separate responsibility.
 
-## 7. Kiểm tra bằng chứng điện tử và chữ ký số
+## 7. Checking Electronic Evidence and Digital Signatures
 
-Một bằng chứng điện tử có thể mang dữ liệu có cấu trúc, chữ ký số hoặc xác nhận từ một bên phát hành. Ưu điểm là có thể kiểm tra tính toàn vẹn và nguồn xác nhận bằng cơ chế kỹ thuật, nhưng chỉ khi chuỗi tin cậy được thiết kế đúng.
+Electronic evidence may carry structured data, digital signatures, or attestations from an issuing party. Its advantage is allowing technical verification of integrity and attesting source, but only when the trust chain is designed correctly.
 
-Các câu hỏi cần trả lời gồm:
+Questions to answer include:
 
-1. **Đúng định dạng và đúng loại bằng chứng không?** Bộ xử lý chỉ nên chấp nhận các định dạng và thuật toán được cấu hình cho mục đích này.
-2. **Chữ ký bao phủ dữ liệu nào?** Quyết định phải dựa trên nội dung đã được xác minh; không dùng phần hiển thị khác nhưng có thể bị thay thế.
-3. **Bên ký có nằm trong tập nguồn tin cậy không?** Chữ ký kiểm tra thành công với một khóa bất kỳ chưa chứng minh bên ký có thẩm quyền.
-4. **Khóa hoặc chứng thư có phù hợp với việc ký loại dữ liệu đó không?** Cần kiểm tra theo mô hình tin cậy và chính sách áp dụng.
-5. **Thời điểm và trạng thái được đánh giá thế nào?** Phải phân biệt thời điểm ký, thời điểm kiểm tra, trạng thái chứng thư và trạng thái của chính bằng chứng.
-6. **Bằng chứng có dành cho đúng bối cảnh không?** Khi giao thức có audience, nonce, thời hạn hoặc ràng buộc với yêu cầu, cần kiểm tra chúng để tránh chấp nhận kết quả cho sai bên hoặc sai lần giao dịch.
+1. **Correct format and evidence type?** The processor should accept only formats and algorithms configured for this purpose.
+2. **Which data does the signature cover?** Decisions must rely on verified content; do not use a separate display portion that could be substituted.
+3. **Is the signer in the trusted source set?** A signature verifying against an arbitrary key does not prove the signer has authority.
+4. **Is the key or certificate suited for signing that data type?** Must be checked per the trust model and applicable policy.
+5. **How are timestamps and status evaluated?** Distinguish signing time, check time, certificate status, and the status of the evidence itself.
+6. **Is the evidence intended for the right context?** When the protocol includes audience, nonce, expiration, or request binding, verify them to avoid accepting results for the wrong party or wrong transaction.
 
-Với hệ thống sử dụng chứng thư, cách xử lý thời hạn, dấu thời gian và thông tin thu hồi phụ thuộc chính sách kiểm tra chữ ký. Không nên áp một phép so sánh ngày đơn giản cho mọi loại chữ ký lịch sử. Đồng thời, chữ ký hợp lệ của tài liệu không có nghĩa trạng thái nghiệp vụ trong tài liệu vẫn còn đúng hôm nay.
+For certificate-based systems, handling of validity windows, timestamps, and revocation info depends on the signature verification policy. A simple date comparison should not be applied uniformly to all historical signature types. Likewise, a valid document signature does not mean the business status inside the document remains true today.
 
-Ví dụ, một xác nhận số được ký hợp lệ có thể chứng minh tổ chức đã xác nhận quan hệ lao động tại thời điểm phát hành. Nếu thao tác hiện tại cần biết người đó còn đang làm việc hay không, hệ thống có thể cần một nguồn trạng thái mới hơn.
+For example, a validly signed digital attestation may prove the organization confirmed an employment relationship at issuance time. If the current operation needs to know whether the person is still employed, the system may need a fresher status source.
 
-Một nhà cung cấp trung gian có thể thực hiện các kiểm tra này giúp tổ chức. Tuy vậy, tổ chức vẫn phải hiểu kết quả nào đã được nhà cung cấp kiểm tra, kết quả nào chỉ được trích xuất, và lý do từ chối hoặc chưa thể kết luận.
+An intermediary provider can perform these checks for the organization. Nevertheless, the organization must still understand which results the provider checked, which were merely extracted, and the reasons for rejection or inconclusive outcomes.
 
-## 8. Đối chiếu nguồn và xử lý thuộc tính không khớp
+## 8. Cross-Checking Sources and Handling Attribute Mismatches
 
-### 8.1. Nguồn đáng tin cần có phạm vi và nguồn gốc rõ ràng
+### 8.1. Trusted Sources Need Clear Scope and Provenance
 
-Khi đối chiếu một thuộc tính, cần xác định nguồn đang xác nhận thuộc tính đó từ đâu. Một dịch vụ tổng hợp dữ liệu không tự trở thành nguồn phát hành gốc. Hai dịch vụ có thể cùng lấy dữ liệu từ một nguồn, nên kết quả giống nhau không nhất thiết là hai xác nhận độc lập.
+When cross-checking an attribute, determine where the source is confirming that attribute from. A data aggregator service does not automatically become an original issuing source. Two services may pull data from the same source, so identical results are not necessarily two independent confirmations.
 
-Không dùng dữ liệu công khai, dữ liệu mua được hoặc dữ liệu đã bị lộ như một sự thay thế mặc định cho bằng chứng được chấp nhận. Việc một người biết địa chỉ hoặc mã định danh của người khác không chứng minh họ là người đó.
+Do not use public data, purchased data, or breached data as a default substitute for accepted evidence. Someone knowing another person's address or ID number does not prove they are that person.
 
-Kết nối nguồn phải được xác thực và sử dụng theo phạm vi được cho phép. Hệ thống cần biết phản hồi thuộc về yêu cầu nào và được lấy lúc nào, thay vì tin một ảnh chụp phản hồi hoặc một chuỗi `verified=true` do client gửi lên.
+Source connections must be authenticated and used within permitted scope. The system needs to know which request a response belongs to and when it was retrieved, rather than trusting a screenshot of a response or a client-sent `verified=true` string.
 
-### 8.2. Đối chiếu tên và ngày cần quy tắc cụ thể
+### 8.2. Name and Date Cross-Checking Needs Explicit Rules
 
-Những sai lệch hợp lệ thường gặp gồm:
+Common legitimate discrepancies include:
 
-- Thứ tự họ tên khác nhau giữa các hệ thống.
-- Tên có dấu và dạng chuyển tự không dấu.
-- Khoảng trắng, ký tự Unicode hoặc cách viết tắt khác nhau.
-- Tên đã thay đổi nhưng một nguồn chưa cập nhật.
-- Ngày theo thứ tự ngày/tháng hoặc tháng/ngày khác nhau.
+- Different name component ordering across systems.
+- Accented names versus unaccented transliterations.
+- Differences in whitespace, Unicode characters, or abbreviations.
+- Name changes not yet updated in one source.
+- Dates in day/month versus month/day order.
 
-Có thể chuẩn hóa dữ liệu để so sánh nhưng cần giữ giá trị nguồn và quy tắc đã dùng. Loại bỏ dấu hoặc so khớp gần đúng có thể tăng số ứng viên, nhưng cũng có thể làm hai người khác nhau trông giống nhau. Không nên coi “tên gần giống” là kết luận danh tính đã khớp.
+Data can be normalized for comparison, while keeping source values and the rules applied. Stripping diacritics or fuzzy matching can increase candidate matches, yet can also make two different people look identical. "Similar-looking name" should not be treated as a conclusion that identities match.
 
-Các giá trị ngày cần được phân tích theo định dạng đã biết; trường hợp mơ hồ nên yêu cầu làm rõ. Trường bị thiếu không được tự biến thành giá trị mặc định rồi xem là khớp.
+Date values must be parsed per known formats; ambiguous cases should ask for clarification. Missing fields must not be silently turned into default values and treated as matches.
 
-### 8.3. Không tìm thấy bản ghi không đồng nghĩa tài liệu giả
+### 8.3. Record Not Found Does Not Mean Forged Document
 
-Nguồn có thể chưa cập nhật, chỉ bao phủ một nhóm đối tượng, trả về lỗi hoặc dùng quy tắc tìm kiếm khác. Cần tách các kết quả:
+A source may be out of date, cover only a subset of subjects, return an error, or use different search rules. Outcomes must be separated:
 
-| Kết quả đối chiếu | Ý nghĩa có thể kết luận | Hướng xử lý minh họa |
+| Cross-Check Result | Conclusion That Can Be Drawn | Illustrative Handling |
 |---|---|---|
-| Khớp theo quy tắc và nguồn còn phù hợp | Kiểm tra thuộc tính tương ứng đã đạt | Tiếp tục các kiểm tra bắt buộc khác |
-| Nguồn xác nhận trạng thái không được chấp nhận | Bằng chứng không đáp ứng điều kiện trạng thái đã định | Từ chối bằng chứng hoặc yêu cầu bằng chứng khác theo chính sách |
-| Không tìm thấy | Chưa đối chiếu được bản ghi; cần hiểu độ bao phủ của nguồn | Làm rõ đầu vào, dùng nguồn phù hợp khác hoặc xem xét thủ công |
-| Nguồn không khả dụng | Chưa thực hiện xong kiểm tra | Chờ, thử lại có giới hạn hoặc chuyển luồng được kiểm soát |
-| Mâu thuẫn thuộc tính | Có khác biệt cần xác định nguyên nhân | Kiểm tra lỗi trích xuất, yêu cầu bổ sung hoặc chuyển người xem xét |
+| Match per rules and source still valid | Corresponding attribute check passed | Continue remaining mandatory checks |
+| Source confirms unacceptable status | Evidence does not meet defined status conditions | Reject evidence or request alternative evidence per policy |
+| Not found | Record not matched yet; need to understand source coverage | Clarify input, use another suitable source, or review manually |
+| Source unavailable | Check not finished | Wait, bounded retry, or route to controlled workflow |
+| Attribute conflict | Discrepancy requiring root-cause check | Check extraction errors, request supplement, or route to reviewer |
 
-Không nên gọi lại nguồn vô hạn hoặc tạo hàng loạt yêu cầu trùng nhau. Cần giới hạn thử lại, theo dõi độ trễ và chống việc một phiên tải lại nhiều lần tạo ra nhiều quyết định không nhất quán.
+Do not retry sources indefinitely or generate floods of duplicate requests. Retry limits, latency tracking, and protection against a repeatedly reloaded session producing inconsistent decisions are required.
 
-## 9. Mô hình kết quả và dấu vết quyết định
+## 9. Result Models and Decision Trails
 
-Một mô hình tối thiểu có thể có ba kết quả cho validation:
+A minimal model can have three outcomes for validation:
 
-- **PASSED:** mọi kiểm tra bắt buộc cho bằng chứng này đã đạt theo chính sách đã chọn.
-- **FAILED:** có kết luận bằng chứng không đáp ứng ít nhất một điều kiện bắt buộc.
-- **INCONCLUSIVE:** còn kiểm tra bắt buộc chưa thể kết luận, chẳng hạn nguồn không khả dụng hoặc chất lượng ảnh không đủ.
+- **PASSED:** every mandatory check for this evidence passed under the chosen policy.
+- **FAILED:** concluded that the evidence fails at least one mandatory condition.
+- **INCONCLUSIVE:** a mandatory check remains undetermined, such as an unavailable source or insufficient image quality.
 
-Đây là tên trạng thái minh họa. Triển khai có thể thêm trạng thái đang xử lý, chờ bổ sung hoặc chờ xem xét, nhưng không được gộp “chưa kiểm tra được” thành “đã đạt”.
+These are illustrative state names. Implementations may add states for in-progress, awaiting supplement, or awaiting review, but must not collapse "not yet checked" into "passed".
 
-Không nên biến `FAILED` của một tài liệu thành nhãn “người này gian lận” nếu chưa có căn cứ tương ứng. Hệ thống cần phân biệt từ chối bằng chứng, từ chối hồ sơ, đình chỉ tài khoản và xác nhận sự kiện gian lận.
+Do not turn a document's `FAILED` into a label saying "this person is committing fraud" without corresponding grounds. Systems must distinguish rejecting evidence, rejecting an application, suspending an account, and confirming a fraud event.
 
-Ví dụ kết quả đã tối giản, dùng các mã giả để minh họa:
+Simplified result example using dummy IDs for illustration:
 
 ```json
 {
@@ -263,9 +263,9 @@ Ví dụ kết quả đã tối giản, dùng các mã giả để minh họa:
 }
 ```
 
-Bản ghi vận hành thực tế cần bổ sung thời điểm, nguồn kiểm tra và tham chiếu giao dịch theo yêu cầu của hệ thống. Những dữ liệu này phải gắn với đúng phiên bản bằng chứng và đúng hồ sơ. Không cần sao chép toàn bộ ảnh giấy tờ hoặc mọi thuộc tính cá nhân vào mỗi bản ghi quyết định.
+Real operational records need to add timestamps, check sources, and transaction references per system requirements. This data must bind to the exact evidence version and exact application. There is no need to copy full document images or every personal attribute into every decision record.
 
-Giả mã sau mô tả cách tổng hợp kết quả, không phải thuật toán phát hiện tài liệu giả:
+The pseudocode below illustrates result aggregation, not a forgery detection algorithm:
 
 ```text
 validate_evidence(request, evidence, policy):
@@ -293,150 +293,150 @@ validate_evidence(request, evidence, policy):
     )
 ```
 
-Trong triển khai thật, các kiểm tra an toàn đầu vào phải diễn ra trước mọi bước phân tích có thể gây rủi ro. Việc xác định loại hoặc nguồn phát hành ban đầu cũng chỉ là phân loại từ đầu vào chưa đáng tin, cho đến khi được kiểm tra bằng phương pháp phù hợp.
+In real implementations, input safety checks must run before any potentially risky parsing step. Identifying the initial type or issuing source is also merely classification from untrusted input until checked by an appropriate method.
 
-Nếu sử dụng điểm từ mô hình hoặc nhà cung cấp, cần định nghĩa ý nghĩa, ngưỡng và cách xử lý vùng không chắc chắn. Điểm 0,9 không tự có nghĩa “90% chắc chắn danh tính đúng”. Một điểm tổng cao cũng không được làm mất hiệu lực của kết quả thu hồi đã được xác nhận hoặc một chữ ký không hợp lệ trong kiểm tra bắt buộc.
+If using scores from models or providers, define their meaning, thresholds, and handling for uncertainty zones. A score of 0.9 does not automatically mean "90% certainty the identity is real". A high overall score must also never override a confirmed revocation result or an invalid signature on a mandatory check.
 
-## 10. Ví dụ xuyên suốt: cấp tài khoản cho đối tác
+## 10. End-to-End Example: Provisioning an Account for a Partner
 
-Giả sử một công ty cấp tài khoản truy cập cổng dự án cho nhân sự của đối tác. Chính sách yêu cầu kiểm chứng danh tính cá nhân phù hợp và xác nhận người đó còn thuộc đối tác ở thời điểm cấp tài khoản. Quyền truy cập chỉ được cấp sau khi hoàn tất cả việc xác minh chủ thể và phê duyệt nghiệp vụ.
+Suppose a company provisions project portal access accounts for partner personnel. Policy requires appropriate personal identity verification and confirmation that the person still belongs to the partner at account provisioning time. Access is granted only after completing both subject verification and business approval.
 
-Người đăng ký là Nguyễn An. Mọi tên và mã trong tình huống này chỉ dùng để minh họa, không phải hồ sơ thật.
+The registrant is Nguyễn An. All names and IDs in this scenario are illustrative only, not real records.
 
-### Giai đoạn 1: nhận bằng chứng
+### Stage 1: Receive Evidence
 
-An gửi bằng chứng nhận dạng thuộc loại được công ty chấp nhận. Hệ thống tạo yêu cầu kiểm chứng, lưu tham chiếu bằng chứng trong vùng truy cập hạn chế và kiểm tra an toàn tệp.
+An submits identity evidence of a type accepted by the company. The system creates a verification request, stores the evidence reference in a restricted-access zone, and runs file safety checks.
 
-Ảnh đầu tiên bị lóa tại trường cần đối chiếu. Hệ thống trả về yêu cầu chụp lại, không đánh dấu An là gian lận. Ảnh thay thế được lưu như một phiên bản khác để tránh nhầm quyết định cũ với tài liệu mới.
+The first photo has glare over the field needing cross-checking. The system returns a recapture request without flagging An as fraudulent. The replacement photo is stored as a separate version to avoid confusing old decisions with new documents.
 
-### Giai đoạn 2: kiểm tra tính hợp lệ
+### Stage 2: Check Validity
 
-Hệ thống kiểm tra loại bằng chứng, nguồn phát hành và các thuộc tính cần thiết bằng phương pháp đã quy định. Tên trích xuất từ ảnh bị OCR thiếu một dấu; bộ xử lý giữ dữ liệu nguồn, ghi nhận khác biệt và áp dụng quy tắc so sánh đã định thay vì âm thầm thay tên.
+The system checks evidence type, issuing source, and required attributes using prescribed methods. The name extracted from the photo is missing a diacritic due to OCR; the processor preserves source data, records the discrepancy, and applies defined comparison rules instead of silently altering the name.
 
-Nếu kiểm tra bắt buộc còn chưa có kết luận, hồ sơ giữ trạng thái chờ. Không được xem ảnh rõ và tên gần giống là đủ để bỏ qua bước này.
+If a mandatory check remains inconclusive, the application stays in a pending state. A clear photo and similar name must not be treated as enough to skip this step.
 
-### Giai đoạn 3: xác nhận thuộc tính tổ chức
+### Stage 3: Confirm Organizational Attributes
 
-Nguồn quản lý nhân sự được đối tác và công ty thống nhất xác nhận An đang được phân công vào dự án. Đây là bằng chứng về quan hệ công việc trong phạm vi nguồn đó, không thay thế việc kiểm tra bằng chứng nhận dạng cá nhân.
+The HR management source agreed upon by the partner and company confirms An is currently assigned to the project. This is evidence of the work relationship within that source's scope; it does not replace checking personal identity evidence.
 
-Một email từ địa chỉ bất kỳ nói “An là nhân viên của chúng tôi” không được tự động coi là xác nhận hợp lệ. Nếu chính sách chấp nhận xác nhận thủ công, người xác nhận và kênh xác nhận phải được kiểm tra theo quy trình đã định.
+An email from an arbitrary address saying "An is our employee" is not automatically treated as valid confirmation. If policy accepts manual confirmation, the confirmer and confirmation channel must be verified per defined procedures.
 
-### Giai đoạn 4: xác minh chủ thể và gắn tài khoản
+### Stage 4: Verify Subject and Bind Account
 
-Sau khi validation đạt, hệ thống thực hiện phương pháp xác minh An là chủ thể phù hợp với danh tính đã kiểm tra. Chỉ khi toàn bộ quy trình đạt và phê duyệt nghiệp vụ hoàn tất, hệ thống mới gắn danh tính với tài khoản, đăng ký phương thức xác thực và cấp quyền đúng dự án.
+After validation passes, the system executes the method verifying An is the subject corresponding to the checked identity. Only when the entire process passes and business approval completes does the system bind the identity to the account, register authentication methods, and grant permissions for the exact project.
 
-MFA bảo vệ các lần đăng nhập sau. RBAC/ABAC giới hạn dữ liệu theo công việc. Validation không làm tài khoản được phép xem toàn bộ dự án của công ty.
+MFA protects subsequent logins. RBAC/ABAC restricts data by job duties. Validation does not grant the account permission to view all company projects.
 
-### Giai đoạn 5: theo dõi vòng đời
+### Stage 5: Monitor Lifecycle
 
-Khi An hết phân công, công ty cần thu hồi quyền dự án dựa trên vòng đời quan hệ công việc. Không cần giả định rằng việc bằng chứng nhận dạng cá nhân vẫn hợp lệ có nghĩa quyền dự án phải tiếp tục tồn tại.
+When An's assignment ends, the company must revoke project permissions based on the work relationship lifecycle. One must not assume that because personal identity evidence remains valid, project permissions should continue existing.
 
-Nếu sau này phát hiện một nguồn xác nhận đã bị xâm phạm, tổ chức cần xác định hồ sơ nào đã dựa vào nguồn đó, đánh giá lại mức tác động và xử lý liên kết tài khoản hoặc quyền theo chính sách. Dấu vết nguồn giúp giới hạn đúng phạm vi cần xem xét.
+If a confirmation source is later discovered compromised, the organization needs to identify which applications relied on that source, re-evaluate impact, and handle account links or permissions per policy. Source trails help bound the exact scope needing review.
 
-## 11. Tích hợp với SSO, khôi phục và danh tính workload
+## 11. Integrating with SSO, Recovery, and Workload Identities
 
-### 11.1. SSO truyền kết quả theo một quan hệ tin cậy
+### 11.1. SSO Transfers Results Under a Trust Relationship
 
-Đăng nhập qua SSO không tự cho biết IdP đã thực hiện identity proofing đến đâu. Ứng dụng cần có thỏa thuận rõ về thuộc tính nào được cung cấp, nguồn nào đã được kiểm tra, ý nghĩa của kết quả và thời điểm kiểm tra.
+Signing in via SSO does not automatically indicate how far the IdP performed identity proofing. Applications need clear agreements on which attributes are provided, which sources were checked, what results mean, and when checks occurred.
 
-Một claim có chữ ký chỉ đáng tin trong phạm vi issuer được chấp nhận và ngữ nghĩa đã thống nhất, sau khi phản hồi được kiểm tra theo giao thức. Claim `email_verified` hoặc thông tin về phương thức xác thực không nên bị suy diễn thành “đã validation giấy tờ đầy đủ”.
+A signed claim is trustworthy only within the scope of an accepted issuer and agreed semantics, after the response is validated per protocol. An `email_verified` claim or login authentication method info should not be extrapolated to "full document validation completed".
 
-Không nên đưa ảnh giấy tờ, số định danh đầy đủ hoặc toàn bộ hồ sơ vào token gửi tới nhiều ứng dụng. Nếu ứng dụng chỉ cần biết một điều kiện đã đạt, nên truyền thông tin kết quả tối thiểu phù hợp, có giới hạn về đối tượng nhận và cách sử dụng.
+Document photos, full ID numbers, or entire dossiers should not be placed into tokens sent to many applications. If an application only needs to know a condition was met, transmit minimal appropriate result info with audience and usage restrictions.
 
-### 11.2. Khôi phục tài khoản phải bảo vệ liên kết đã tạo
+### 11.2. Account Recovery Must Protect Established Links
 
-Người đang có ảnh giấy tờ hoặc biết một số thuộc tính của chủ tài khoản chưa chắc là chủ tài khoản. Luồng khôi phục không nên dùng riêng những dữ liệu dễ bị biết hoặc sao chép để cấp lại quyền kiểm soát.
+Someone holding a document photo or knowing some attributes of the account owner is not necessarily the account owner. Recovery flows should not rely solely on easily known or copied data to restore control.
 
-Nếu phải kiểm chứng lại danh tính, cần thực hiện cả validation và bước gắn người yêu cầu với danh tính, cùng kiểm soát rủi ro khôi phục phù hợp. Việc đổi email hoặc đăng ký yếu tố xác thực mới cũng phải được gắn với đúng hồ sơ và quyết định có thẩm quyền.
+If identity re-verification is needed, perform both validation and the step binding the requester to the identity, alongside appropriate recovery risk controls. Changing email addresses or registering new authentication factors must also bind to the right record and an authorized decision.
 
-### 11.3. Workload cần mô hình bằng chứng riêng
+### 11.3. Workloads Need Their Own Evidence Model
 
-Workload thường được chứng minh bằng danh tính nền tảng, chứng thư, thông tin xác thực triển khai hoặc xác nhận từ môi trường chạy đáng tin. Không nên dùng ảnh giấy tờ của nhân viên vận hành như bằng chứng trực tiếp rằng một tiến trình đang chạy là workload hợp lệ.
+Workloads are typically proven via platform identity, certificates, deployment credentials, or attestations from a trusted runtime environment. An operator's document photo should not be used as direct evidence that a running process is a valid workload.
 
-Người có thẩm quyền có thể phê duyệt việc tạo workload. Danh tính của workload sau đó vẫn phải được ràng buộc với nguồn phát hành, môi trường, phạm vi quyền và vòng đời riêng. Kiểm tra chữ ký hoặc chứng thư của workload cũng cần đúng mục đích và nguồn tin cậy tương ứng.
+An authorized person may approve creating a workload. That workload's identity must still bind to its issuing source, environment, permission scope, and separate lifecycle. Checking workload signatures or certificates must also match the intended purpose and corresponding trust anchors.
 
-## 12. Xem xét thủ công, ngoại lệ và khả năng tiếp cận
+## 12. Manual Review, Exceptions, and Accessibility
 
-Xem xét thủ công là một bước kiểm soát có quy trình. Nó không có nghĩa nhân viên hỗ trợ được tự quyết định bỏ qua yêu cầu bắt buộc chỉ vì hồ sơ có vẻ hợp lý.
+Manual review is a controlled process step. It does not mean support staff can arbitrarily waive mandatory requirements simply because an application looks plausible.
 
-Người xem xét cần có:
+Reviewers need:
 
-- Danh sách kiểm tra và tiêu chí cho loại bằng chứng đang xử lý.
-- Phạm vi quyền truy cập vừa đủ; không mặc nhiên xem được mọi hồ sơ.
-- Thông tin về kiểm tra đã chạy, kiểm tra thất bại và phần chưa thể kết luận.
-- Cơ chế chuyển chuyên viên hoặc phê duyệt độc lập khi mức tác động yêu cầu.
-- Mã lý do, căn cứ và dấu vết cho quyết định cuối cùng.
+- Checklists and criteria for the evidence type being handled.
+- Just-enough access scope; not default visibility into every application.
+- Visibility into checks run, failed checks, and inconclusive parts.
+- Escalation mechanisms to specialists or independent approval when impact requires.
+- Reason codes, bases, and audit trails for final decisions.
 
-Đường thay thế cần hỗ trợ người dùng có thiết bị hạn chế, giấy tờ khác mẫu hoặc nhu cầu tiếp cận đặc biệt. Mục tiêu là đạt yêu cầu bằng một phương pháp phù hợp khác, không phải bỏ điều kiện chỉ vì công cụ tự động không xử lý được.
+Alternative paths need to support users with limited devices, non-standard document formats, or special accessibility needs. The goal is satisfying requirements through another appropriate method, not dropping conditions merely because automated tools failed to parse them.
 
-Nếu có khiếu nại, tổ chức cần xem xét nguyên nhân từ chối và cho phép sửa lỗi hợp lệ. Không yêu cầu người dùng gửi giấy tờ qua một kênh hỗ trợ không được thiết kế để bảo vệ dữ liệu đó.
+If there is an appeal, the organization must review rejection causes and allow correcting valid errors. Do not instruct users to send documents through a support channel not designed to protect that data.
 
-Thông báo nên giúp người dùng biết bước tiếp theo, chẳng hạn “Ảnh chưa đủ rõ để kiểm tra trường thông tin cần thiết”. Các chi tiết phát hiện giả mạo nhạy cảm được cung cấp cho đúng vai trò vận hành, đồng thời vẫn giữ khả năng giải trình nội bộ.
+Notifications should tell users the next step, such as "Image is not clear enough to verify required information fields." Sensitive forgery-detection details are provided to appropriate operational roles while preserving internal accountability.
 
-## 13. Bảo vệ dữ liệu và vận hành hệ thống validation
+## 13. Data Protection and Operating Validation Systems
 
-### 13.1. Thu thập và lưu giữ tối thiểu
+### 13.1. Minimal Collection and Retention
 
-Giấy tờ và thuộc tính danh tính có thể gây tác động lớn nếu bị lộ. Hệ thống cần xác định rõ mục đích thu thập, trường thực sự cần dùng và thời hạn lưu phù hợp với yêu cầu áp dụng.
+Documents and identity attributes can cause significant impact if exposed. Systems must clearly define collection purposes, genuinely needed fields, and retention periods matching applicable requirements.
 
-Các biện pháp thiết kế gồm:
+Design measures include:
 
-- Bảo vệ dữ liệu khi truyền và khi lưu; quản lý khóa tách khỏi quyền truy cập thông thường.
-- Tách vùng lưu bằng chứng khỏi nhật ký ứng dụng và kho dữ liệu phân tích phổ thông.
-- Dùng tham chiếu hồ sơ trong log thay vì ảnh giấy tờ, toàn bộ số định danh hoặc phản hồi nguồn đầy đủ.
-- Giới hạn quyền của người xem xét và ghi nhận truy cập bằng chứng.
-- Kiểm soát liên kết tải xuống, khả năng xuất hàng loạt và dữ liệu gửi tới nhà cung cấp.
-- Xác định việc xóa hoặc hạn chế dữ liệu trong bản sao, môi trường thử nghiệm và các hệ thống nhận dữ liệu liên quan.
+- Protecting data in transit and at rest; separating key management from routine access permissions.
+- Separating evidence storage from application logs and general analytics data stores.
+- Using application references in logs instead of document photos, full ID numbers, or full source responses.
+- Restricting reviewer permissions and logging access to evidence.
+- Controlling download links, bulk export capabilities, and data sent to providers.
+- Defining data deletion or restriction in replicas, test environments, and related downstream systems.
 
-Không mặc nhiên dùng bằng chứng đã thu thập để huấn luyện mô hình, thử tính năng hoặc phân tích mục đích khác. Các cách sử dụng bổ sung phải được xem xét theo mục đích, quyền truy cập và yêu cầu dữ liệu tương ứng.
+Do not default to using collected evidence for model training, feature testing, or unrelated analytics. Additional uses must be evaluated under corresponding purposes, access permissions, and data requirements.
 
-### 13.2. Lỗi dịch vụ không được biến thành kết quả đạt
+### 13.2. Service Errors Must Not Turn into Passing Results
 
-Nếu nguồn trạng thái không phản hồi, chữ ký không kiểm tra được hoặc nhà cung cấp validation gặp sự cố, cần giữ kết quả phù hợp như đang chờ hoặc `INCONCLUSIVE`. Một phương án thay thế chỉ được dùng nếu chính sách đã xác định nó đáp ứng yêu cầu.
+If a status source fails to respond, a signature cannot be verified, or a validation provider suffers an outage, maintain an appropriate outcome such as pending or `INCONCLUSIVE`. An alternative method may be used only if policy has defined that it meets requirements.
 
-Việc cho người dùng tiếp tục điền thông tin trong lúc chờ không có nghĩa được cấp các quyền chỉ dành cho danh tính đã hoàn tất kiểm chứng. Trạng thái hồ sơ và trạng thái quyền truy cập cần được thực thi độc lập tại máy chủ.
+Allowing users to continue filling out info while waiting does not mean granting permissions reserved for fully verified identities. Application status and access permission status must be enforced independently on the server.
 
-Với kết quả lưu đệm, cần biết nó thuộc bằng chứng nào, nguồn nào, chính sách nào và còn mới trong bao lâu. Sự kiện thu hồi đã biết phải được xử lý theo thiết kế, không để bản ghi cũ tiếp tục ghi đè trạng thái mới.
+For cached results, you must know which evidence, source, and policy they belong to, and how long they remain fresh. Known revocation events must be handled by design, preventing stale records from overwriting newer states.
 
-### 13.3. Đo chất lượng thay vì chỉ đo tốc độ chấp nhận
+### 13.3. Measure Quality Rather Than Only Acceptance Speed
 
-Các chỉ số hữu ích gồm tỷ lệ phải nộp lại ảnh, tỷ lệ chưa thể kết luận, thời gian xử lý, mức sẵn sàng của nguồn, tỷ lệ chuyển thủ công và số quyết định thay đổi sau khiếu nại.
+Useful metrics include image resubmission rate, inconclusive rate, processing time, source availability, manual escalation rate, and number of decisions reversed upon appeal.
 
-Cần xem xét cả bằng chứng không hợp lệ đã bị chấp nhận và bằng chứng hợp lệ đã bị từ chối khi có dữ liệu xác minh phù hợp. Nếu chưa có nhãn đáng tin, phải thừa nhận giới hạn đo lường thay vì coi mọi quyết định tự động là đúng.
+Both invalid evidence erroneously accepted and valid evidence erroneously rejected should be reviewed when suitable verification data exists. When reliable ground-truth labels are lacking, acknowledge measurement limits instead of treating every automated decision as correct.
 
-Một tỷ lệ chấp nhận cao có thể phản ánh luồng thuận tiện, hoặc quy tắc đang quá yếu. Một tỷ lệ từ chối cao có thể phản ánh gian lận, hoặc ảnh đầu vào và bộ nhận dạng đang có vấn đề. Muốn kết luận phải phân tích nguyên nhân và kết quả thực tế.
+A high acceptance rate may reflect a smooth flow, or rules that are too weak. A high rejection rate may reflect fraud, or issues with input images and recognizers. Reaching conclusions requires analyzing root causes and actual outcomes.
 
-## 14. Những lỗi thường gặp và tình huống tự kiểm tra
+## 14. Common Mistakes and Self-Check Scenarios
 
-| Lỗi thiết kế | Hậu quả | Hướng xử lý |
+| Design Mistake | Consequence | Handling Direction |
 |---|---|---|
-| Coi OCR thành công là validation thành công | Tin nội dung chưa được xác minh nguồn hoặc tính xác thực | Tách trích xuất dữ liệu khỏi kiểm tra bằng chứng |
-| Coi QR đọc được hoặc chuỗi đúng định dạng là bằng chứng thật | Chấp nhận dữ liệu chỉ mới đạt kiểm tra cấu trúc | Kiểm tra chữ ký, nguồn hoặc trạng thái theo chính sách |
-| Tin khóa ký do chính tài liệu tự cung cấp mà không có điểm tin cậy | Không xác định được bên phát hành có thẩm quyền | Xác lập nguồn tin cậy độc lập và kiểm tra đúng phạm vi |
-| Coi validation đạt là đã xác minh người nộp | Có thể gắn giấy tờ thật của người khác vào tài khoản | Thực hiện bước xác minh chủ thể và binding phù hợp |
-| Thiếu phản hồi nguồn được coi là khớp | Sự cố vận hành làm giảm bảo đảm | Giữ trạng thái chưa kết luận và dùng luồng thay thế được kiểm soát |
-| Nhiều bản sao cùng dữ liệu được coi là nhiều nguồn độc lập | Đánh giá quá cao sức mạnh của tập bằng chứng | Theo dõi nguồn gốc và sự phụ thuộc giữa các nguồn |
-| Kết quả validation tồn tại vô thời hạn | Tiếp tục dựa vào thuộc tính hoặc bằng chứng đã thay đổi | Gắn thời điểm, độ mới và sự kiện cập nhật với kết quả |
-| Lưu giấy tờ trong log hoặc gửi rộng cho các ứng dụng | Tăng phạm vi lộ dữ liệu danh tính | Lưu tập trung có kiểm soát và truyền kết quả tối thiểu cần thiết |
+| Treating OCR success as validation success | Trusting content without verified source or authenticity | Separate data extraction from evidence checking |
+| Treating readable QR or well-formatted string as genuine evidence | Accepting data that only passed structural checks | Verify signatures, sources, or statuses per policy |
+| Trusting signing keys supplied by the document itself without a trust anchor | Failing to verify an authoritative issuer | Establish independent trust anchors and verify within scope |
+| Treating passed validation as submitter verified | Risk of binding another person's genuine document to an account | Execute appropriate subject verification and binding steps |
+| Treating missing source response as a match | Operational outages degrade assurance | Keep inconclusive status and use controlled fallback flows |
+| Treating multiple copies of the same data as independent sources | Overestimating strength of the evidence set | Track provenance and dependencies across sources |
+| Validation results persisting indefinitely | Continuing to rely on changed attributes or evidence | Attach timestamps, freshness, and update events to results |
+| Logging documents or broadcasting them to apps | Expanding exposure scope of identity data | Store centrally under controls and transmit minimal needed results |
 
-**Tình huống 1: ảnh rất rõ, mọi trường đều đọc được.** Có thể kết luận tài liệu hợp lệ không?
+**Scenario 1: very crisp photo, all fields readable.** Can we conclude the document is valid?
 
-Chưa. Chất lượng ảnh và khả năng trích xuất chỉ giúp thực hiện các kiểm tra tiếp theo. Vẫn cần kiểm tra bằng chứng theo chính sách, chẳng hạn nguồn, tính xác thực, toàn vẹn và trạng thái cần thiết.
+Not yet. Image quality and extraction capability only enable running subsequent checks. Evidence must still be checked per policy, such as source, authenticity, integrity, and required status.
 
-**Tình huống 2: giấy tờ được xác nhận hợp lệ nhưng người khác đang sử dụng.** Validation có thất bại không?
+**Scenario 2: document confirmed valid yet someone else is using it.** Did validation fail?
 
-Không nhất thiết. Đây cho thấy ranh giới giữa kiểm tra bằng chứng và xác minh chủ thể. Quy trình phải có bước đủ để gắn người tham gia với danh tính đã kiểm tra trước khi hoàn tất enrollment hoặc khôi phục.
+Not necessarily. This illustrates the boundary between evidence checking and subject verification. The process must have an adequate step binding the participant to the checked identity before completing enrollment or recovery.
 
-**Tình huống 3: nguồn trả về “không tìm thấy”.** Có nên gắn cờ người nộp là gian lận không?
+**Scenario 3: source returns "not found".** Should the submitter be flagged as fraudulent?
 
-Không chỉ từ kết quả đó. Cần kiểm tra phạm vi nguồn, dữ liệu đầu vào và nguyên nhân khác. Có thể cần bằng chứng khác hoặc xem xét thủ công; việc kết luận gian lận đòi hỏi căn cứ riêng.
+Not from that result alone. Check source coverage, input data, and other causes. Other evidence or manual review may be needed; concluding fraud requires separate grounds.
 
-**Tình huống 4: nhà cung cấp trả điểm cao nhưng một kiểm tra trạng thái bắt buộc báo bằng chứng đã bị thu hồi.** Có được chấp nhận dựa trên điểm không?
+**Scenario 4: provider returns a high score, yet a mandatory status check reports the evidence was revoked.** May we accept based on the score?
 
-Không được dùng điểm tổng để bỏ qua điều kiện trạng thái bắt buộc. Cần xử lý bằng chứng theo kết quả đã xác nhận và chính sách áp dụng, rồi hướng dẫn bước tiếp theo phù hợp.
+Do not use aggregate scores to bypass mandatory status conditions. Handle the evidence according to the confirmed result and applicable policy, then guide appropriate next steps.
 
-**Tình huống 5: người dùng đã được proofing và đăng nhập MFA, nhưng yêu cầu xem dữ liệu ngoài dự án.** Có được cho phép vì danh tính đáng tin không?
+**Scenario 5: user passed proofing and signed in with MFA, yet requests viewing data outside the project.** Should it be allowed because the identity is trusted?
 
-Không. Evidence validation và các bước xác minh giúp xây dựng niềm tin về danh tính; quyền truy cập vẫn phải tuân theo RBAC/ABAC, phạm vi công việc và nguyên tắc ít quyền nhất.
+No. Evidence validation and verification steps build trust in identity; access permissions must still follow RBAC/ABAC, job scope, and the principle of least privilege.
 
-Một thiết kế evidence validation tốt luôn chỉ ra được bằng chứng nào đã được kiểm tra, kiểm tra bằng nguồn và phương pháp nào, kết luận có hiệu lực trong phạm vi nào, và còn bước gì trước khi tài khoản được cấp quyền. Ranh giới đó giúp tránh biến một dữ liệu “trông hợp lý” thành một danh tính được tin cậy quá mức.
+A sound evidence validation design always shows which evidence was checked, by which source and method, within what scope the conclusion holds, and what steps remain before the account is granted permissions. That boundary prevents turning "plausible-looking" data into an overly trusted identity.

@@ -1,225 +1,225 @@
-# Control objective: Mục tiêu kiểm soát trong các tiêu chuẩn bảo mật
+# Control Objective: Control Objectives in Security Standards
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Định nghĩa **control objective** (mục tiêu kiểm soát) và phân biệt nó với *security objective*, *security requirement*, *security control*, thủ tục kiểm thử và bằng chứng.
-2. Hiểu cách các tiêu chuẩn/khung bảo mật giúp xác định và kiểm tra mục tiêu kiểm soát, đồng thời tránh nhầm việc “có chứng chỉ/đã tick checklist” với hiệu quả bảo mật thực tế.
-3. Viết mục tiêu kiểm soát có **phạm vi, đối tượng, kết quả mong đợi, điều kiện đánh giá và chủ sở hữu rõ ràng**, dựa trên rủi ro và mục tiêu nghiệp vụ.
-4. Chuyển mục tiêu kiểm soát thành thiết kế controls, trách nhiệm thực thi và tiêu chí kiểm chứng có thể thu thập bằng chứng.
-5. Đánh giá **tính phù hợp của thiết kế** (*design effectiveness*) và **hiệu quả hoạt động** (*operating effectiveness*) của controls; nhận biết bằng chứng thiếu, lỗi thời hoặc không đại diện.
-6. Xây dựng bảng truy vết giữa tài sản, rủi ro, mục tiêu kiểm soát, các security controls, phương pháp kiểm thử, phát hiện và rủi ro còn lại.
-7. Áp dụng cách làm vào hệ thống Java/Spring Boot, sau đó duy trì mục tiêu kiểm soát xuyên suốt phát triển, phát hành và vận hành.
+1. Define a **control objective** and distinguish it from *security objective*, *security requirement*, *security control*, test procedures, and evidence.
+2. Understand how security standards and frameworks help identify and verify control objectives, while avoiding confusing "having a certificate / ticking a checklist" with actual security effectiveness.
+3. Write control objectives with clear **scope, subject, expected outcome, assessment conditions, and owner**, based on risks and business objectives.
+4. Translate control objectives into control designs, enforcement responsibilities, and verifiable criteria capable of gathering evidence.
+5. Assess **design effectiveness** and **operating effectiveness** of controls; recognize missing, stale, or non-representative evidence.
+6. Build a traceability matrix linking assets, risks, control objectives, security controls, test methods, findings, and residual risk.
+7. Apply this approach to Java/Spring Boot systems, then maintain control objectives across development, release, and operations.
 
-Bài thuộc chương **Security standard** của module **SECURITY_SECURITY_ASSURANCE**. Module hướng tới việc **đánh giá có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật: từ phân tích rủi ro, yêu cầu và security controls tới kiểm thử, audit, khắc phục phát hiện và chương trình assurance liên tục. Trong chuỗi này, **control objective** là cầu nối giữa **điều tổ chức cần đạt** và **điều có thể chứng minh bằng việc kiểm tra controls cụ thể**.
+This lesson belongs to the **Security standard** chapter of the **SECURITY_SECURITY_ASSURANCE** module. The module aims at **evidence-based assessment** that a system meets security objectives: from risk analysis, requirements, and security controls to testing, auditing, finding remediation, and continuous assurance programs. In this chain, the **control objective** bridges **what the organization needs to achieve** and **what can be proven by inspecting specific controls**.
 
-## 2. Control objective là gì?
+## 2. What is a control objective?
 
-**Control objective** mô tả **kết quả kiểm soát mong muốn** mà tổ chức muốn đạt được để quản lý một hoặc nhiều rủi ro. Nó trả lời câu hỏi:
+A **control objective** describes the **desired control outcome** an organization wants to achieve to manage one or more risks. It answers the question:
 
-> Khi các biện pháp kiểm soát hoạt động đúng, trạng thái bảo vệ hoặc mức độ kiểm soát nào cần được bảo đảm trong phạm vi đã xác định?
+> When controls operate properly, what protective state or level of control must be assured within the defined scope?
 
-Ví dụ:
+Examples:
 
-- “Chỉ các chủ thể được ủy quyền mới có thể truy cập hoặc sửa dữ liệu tài khoản khách hàng theo quyền nghiệp vụ được phê duyệt.”
-- “Các thay đổi code và cấu hình có ảnh hưởng bảo mật trước khi vào production phải được kiểm tra, phê duyệt đúng thẩm quyền và có khả năng truy vết.”
-- “Các sự kiện bảo mật trọng yếu phải được ghi nhận và có thể được phát hiện, điều tra trong thời gian đáp ứng mục tiêu vận hành.”
-- “Dịch vụ giao dịch có thể khôi phục dữ liệu và hoạt động theo các mục tiêu khôi phục được nghiệp vụ phê duyệt.”
+- "Only authorized subjects may access or modify customer account data according to approved business permissions."
+- "Security-impacting code and configuration changes prior to production must be reviewed, properly approved, and traceable."
+- "Significant security events must be recorded and capable of being detected and investigated within operational response targets."
+- "Transaction services can recover data and operations according to business-approved recovery objectives."
 
-Mỗi phát biểu nói về **kết quả cần đạt**, không khóa tổ chức vào một sản phẩm hoặc công nghệ duy nhất. Ví dụ, “dùng sản phẩm X để quản lý quyền” là một **lựa chọn triển khai**, còn “chỉ người được ủy quyền mới thao tác” là **mục tiêu kiểm soát**.
+Each statement speaks to the **outcome to be achieved**, without locking the organization into a single product or technology. For example, "use product X to manage permissions" is an **implementation choice**, whereas "only authorized personnel perform operations" is a **control objective**.
 
-Control objective có thể xuất phát từ rủi ro, nghĩa vụ phải tuân thủ, mục tiêu nghiệp vụ, chính sách nội bộ hoặc yêu cầu của khách hàng. Việc định nghĩa mục tiêu không tự chứng minh mục tiêu đã đạt; cần chọn controls phù hợp và kiểm tra hiệu lực.
+A control objective may originate from risks, compliance obligations, business objectives, internal policies, or customer requirements. Defining an objective does not by itself prove the objective is met; appropriate controls must be selected and their effectiveness verified.
 
-### 2.1. Phân biệt các khái niệm gần nhau
+### 2.1. Distinguishing closely related concepts
 
-| Khái niệm | Câu hỏi chính | Ví dụ với API chuyển tiền |
+| Concept | Core question | Example with a funds transfer API |
 | --- | --- | --- |
-| **Business objective** | Nghiệp vụ muốn đạt điều gì? | Chuyển tiền đúng, nhanh và có khả năng phục hồi |
-| **Security objective** | Thuộc tính bảo mật nào phải được bảo vệ? | Không có giao dịch trái quyền, bảo vệ thông tin khách hàng |
-| **Risk scenario** | Điều gì có thể khiến mục tiêu thất bại? | Người dùng B sửa lịch chuyển của tài khoản A |
-| **Control objective** | Kết quả kiểm soát nào phải đạt để quản lý rủi ro? | Chỉ chủ thể được ủy quyền mới có thể sửa lịch trong tất cả luồng có hiệu lực |
-| **Security requirement** | Điều kiện hệ thống/quy trình phải thực hiện hoặc thỏa mãn là gì? | Backend kiểm tra quyền trên schedule và account trước khi cập nhật |
-| **Security control** | Cơ chế cụ thể nào giảm rủi ro? | Object-level authorization ở service layer, deny by default |
-| **Control activity/procedure** | Ai thực thi control, khi nào và bằng cách nào? | API gọi policy service với caller, tài nguyên và hành động |
-| **Control evidence** | Dựa vào đâu chứng minh control có hoạt động? | Negative integration tests, IAM review, log và báo cáo theo build |
-| **Assurance conclusion** | Bằng chứng hỗ trợ kết luận nào, còn giới hạn gì? | Đạt trong phạm vi các endpoint, role và release đã kiểm chứng |
+| **Business objective** | What does the business want to achieve? | Accurate, fast, and resilient funds transfers |
+| **Security objective** | Which security property must be protected? | No unauthorized transactions, protection of customer information |
+| **Risk scenario** | What could cause the objective to fail? | User B modifies transfer schedule of account A |
+| **Control objective** | What control outcome must be met to manage the risk? | Only authorized subjects can modify schedules across all active flows |
+| **Security requirement** | What condition must the system/process implement or satisfy? | Backend checks permissions on schedule and account before updating |
+| **Security control** | Which specific mechanism reduces risk? | Service-layer object-level authorization, deny by default |
+| **Control activity/procedure** | Who executes the control, when, and how? | API calls policy service with caller, resource, and action |
+| **Control evidence** | What proves the control is operating? | Negative integration tests, IAM reviews, logs, and build-linked reports |
+| **Assurance conclusion** | What conclusion does the evidence support, and what limits remain? | Passed within the scope of verified endpoints, roles, and release |
 
-Những khái niệm liên quan nhưng **không thay thế cho nhau**. Một test thành công có thể hỗ trợ một yêu cầu cụ thể; để kết luận control objective rộng hơn đã đạt, cần kiểm tra liệu tất cả đường đi và tình huống quan trọng trong phạm vi objective đã được bao phủ hay chưa.
+These concepts are related but **not interchangeable**. A passing test may support a specific requirement; to conclude a broader control objective is met, one must verify whether all critical paths and scenarios within the objective's scope have been covered.
 
-## 3. Vị trí của control objective trong chuỗi quản lý rủi ro
+## 3. Position of control objectives in the risk management chain
 
-Một chương trình assurance cần chuyển mục tiêu cấp cao thành những điều có thể triển khai và xác minh:
+An assurance program needs to translate high-level goals into implementable and verifiable items:
 
 ```mermaid
 flowchart LR
-    B["Mục tiêu nghiệp vụ và bảo mật"] --> A["Tài sản quan trọng"]
-    A --> R["Kịch bản và mức rủi ro"]
-    R --> O["Control objective: kết quả cần đạt"]
+    B["Business and security objectives"] --> A["Critical assets"]
+    A --> R["Risk scenarios and levels"]
+    R --> O["Control objective: target outcome"]
     O --> Q["Security requirements"]
-    Q --> C["Control design và hoạt động"]
+    Q --> C["Control design and operation"]
     C --> V["Verification / testing / audit"]
-    V --> E["Evidence có nguồn gốc và phạm vi"]
+    V --> E["Evidence with provenance and scope"]
     E --> J["Assurance conclusion / residual risk"]
-    J --> D["Quyết định và khắc phục"]
+    J --> D["Decisions and remediation"]
     D --> R
 ```
 
-Ví dụ xuyên suốt:
+End-to-end example:
 
-1. **Mục tiêu nghiệp vụ:** chuyển tiền đúng cho chủ thể được phép.
-2. **Tài sản:** tính toàn vẹn lệnh chuyển và số dư tài khoản.
-3. **Rủi ro:** người dùng có token hợp lệ nhưng thao tác tài khoản không thuộc quyền.
-4. **Control objective:** mọi thao tác chuyển tiền phải được ủy quyền theo chủ thể, tài nguyên và ngữ cảnh nghiệp vụ.
-5. **Requirement:** kiểm tra quyền tại backend trước khi tạo hoặc cập nhật giao dịch; từ chối khi không xác minh được quyền.
-6. **Controls:** identity verification, policy evaluation, object-level authorization, kiểm soát quyền của service account.
-7. **Verification:** test người dùng đúng/sai quyền, tenant khác, token thiếu quyền, đường background job.
-8. **Evidence:** kết quả test trên release candidate, review entry points và policy cấu hình mục tiêu.
-9. **Kết luận:** mức hỗ trợ objective trong phạm vi đã thử; các đường chưa thử phải được nêu rõ.
-10. **Quyết định:** sửa finding, mở rộng test, chặn release hoặc trình risk owner theo chính sách.
+1. **Business objective:** execute transfers accurately for authorized subjects.
+2. **Asset:** integrity of transfer orders and account balances.
+3. **Risk:** a user with a valid token operates on an account they do not own.
+4. **Control objective:** every transfer operation must be authorized by subject, resource, and business context.
+5. **Requirement:** check permissions at the backend before creating or updating transactions; deny when permissions cannot be verified.
+6. **Controls:** identity verification, policy evaluation, object-level authorization, service account permission restrictions.
+7. **Verification:** test authorized/unauthorized users, cross-tenant access, under-privileged tokens, background job paths.
+8. **Evidence:** test results on the release candidate, entry point reviews, and target policy configurations.
+9. **Conclusion:** level of support for the objective within tested scope; untested paths must be stated explicitly.
+10. **Decision:** fix findings, expand tests, block release, or escalate to risk owner per policy.
 
-Nếu thiếu bước 4, nhóm có thể “có JWT, có gateway” nhưng không thể giải thích liệu những controls ấy có thực sự đạt kết quả **không chuyển tiền trái quyền** hay không.
+Without step 4, a team might "have JWTs and an API gateway" yet fail to explain whether those controls actually achieve the outcome of **preventing unauthorized transfers**.
 
-## 4. Vai trò của tiêu chuẩn bảo mật trong xác định control objective
+## 4. Role of security standards in defining control objectives
 
-**Security standard** có thể cung cấp các mục tiêu, nguyên tắc, yêu cầu, danh mục controls hoặc hướng dẫn đánh giá. Không phải tiêu chuẩn nào cũng dùng đúng thuật ngữ *control objective* hoặc có cấu trúc giống nhau.
+**Security standards** can provide objectives, principles, requirements, control catalogs, or assessment guidance. Not every standard uses the exact term *control objective* or shares the same structure.
 
-| Khung/tiêu chuẩn | Cách sử dụng để xây mục tiêu kiểm soát | Điều cần chú ý |
+| Framework/standard | How it helps build control objectives | Points of attention |
 | --- | --- | --- |
-| **ISO/IEC 27001** | Xác lập yêu cầu hệ thống quản lý an toàn thông tin và lựa chọn controls dựa trên rủi ro, trong đó có việc xác định mục tiêu và đánh giá hiệu quả | Chỉ kiểm soát theo phiên bản/phạm vi áp dụng; chứng nhận ISMS không tự chứng minh mọi ứng dụng không có lỗi |
-| **ISO/IEC 27002** | Tham khảo hướng dẫn triển khai và mục đích của các controls về tổ chức, con người, vật lý và công nghệ | Cần điều chỉnh theo rủi ro, cách triển khai và trách nhiệm của tổ chức |
-| **NIST CSF** | Sử dụng các kết quả an ninh mạng mong muốn (*outcomes*) để xác định khoảng cách giữa trạng thái hiện tại và mục tiêu | CSF không mặc nhiên là danh sách kiểm thử kỹ thuật hay chứng nhận một ứng dụng |
-| **NIST SP 800-53** | Tham khảo danh mục các controls và hướng dẫn liên quan nhằm xây kế hoạch bảo vệ và kiểm tra theo hệ thống | Phải chọn/baseline/tailor phù hợp; không mặc định tất cả controls đều áp dụng cho mọi hệ thống |
-| **CIS Controls** | Tham khảo các biện pháp thực hành được ưu tiên để giảm các nhóm rủi ro phổ biến | Biện pháp triển khai cần gắn với kết quả bảo vệ và bằng chứng vận hành |
-| **PCI DSS** | Khi phạm vi thanh toán thẻ thuộc điều chỉnh, sử dụng các yêu cầu liên quan và quy trình kiểm chứng theo phiên bản có hiệu lực | Nghĩa vụ áp dụng phụ thuộc hệ thống, dữ liệu và phạm vi; không đồng nhất với bảo mật toàn doanh nghiệp |
-| **OWASP ASVS** | Tham khảo các yêu cầu kiểm chứng bảo mật ứng dụng để cụ thể hóa objectives như AuthN, AuthZ, session, data protection | Cần xác định mức/phiên bản yêu cầu và phạm vi ứng dụng khi đánh giá |
+| **ISO/IEC 27001** | Establishes requirements for an ISMS and risk-based control selection, including defining objectives and evaluating effectiveness | Controls only apply per version/scope; ISMS certification does not automatically prove every app is bug-free |
+| **ISO/IEC 27002** | Reference for implementation guidance and purposes of organizational, people, physical, and technological controls | Must be tailored to the organization's risks, implementations, and responsibilities |
+| **NIST CSF** | Uses desired cybersecurity *outcomes* to identify gaps between current and target states | CSF is not inherently a technical test checklist or an application certification |
+| **NIST SP 800-53** | Reference control catalog and related guidance for building system protection and assessment plans | Must select/baseline/tailor appropriately; do not assume all controls apply to every system |
+| **CIS Controls** | Reference prioritized safeguards to reduce common risk groups | Safeguards must tie to protective outcomes and operational evidence |
+| **PCI DSS** | When card payment scope applies, use relevant requirements and verification procedures per effective version | Applicability depends on systems, data, and scope; not synonymous with enterprise-wide security |
+| **OWASP ASVS** | Reference application security verification requirements to concretize objectives like AuthN, AuthZ, session, data protection | Must determine requirement level/version and application scope during evaluation |
 
-**Không có phép ánh xạ “một control ở chuẩn A = một control ở chuẩn B” luôn đúng.** Hai mục có thể cùng hướng đến bảo vệ quyền truy cập nhưng khác phạm vi, mức chi tiết, đối tượng, tiêu chí và bằng chứng. Khi lập bảng mapping, cần kiểm tra **ý nghĩa thực chất** thay vì chỉ tương đồng tên gọi.
+**There is no universal "one control in standard A = one control in standard B" mapping.** Two items may share the goal of access protection yet differ in scope, granularity, subjects, criteria, and evidence. When creating mapping tables, examine **substantive meaning** rather than mere title similarity.
 
-Vì các phiên bản tiêu chuẩn và nghĩa vụ áp dụng có thể thay đổi, một hồ sơ kiểm soát thực phải ghi **tên chuẩn, phiên bản/ấn bản đang dùng, điều khoản/control tham chiếu và căn cứ áp dụng**. Bài này không áp đặt một bộ tiêu chuẩn hoặc các điều khoản chi tiết cho tất cả tổ chức.
+Because standard versions and applicable obligations can change, a real control record must document the **standard name, active version/edition, referenced clause/control, and basis of applicability**. This lesson does not impose one specific standard or detailed clause set on all organizations.
 
-### 4.1. “Theo chuẩn” không tự động là “đã kiểm chứng”
+### 4.1. "Standard-aligned" does not automatically mean "verified"
 
-Một tổ chức có thể có chính sách quản lý quyền phù hợp với mục tiêu của một tiêu chuẩn, nhưng API mới lại bỏ qua kiểm tra quyền ở một endpoint. Khi đó:
+An organization may have an access management policy aligned with a standard's objective, yet a new API misses a permission check on an endpoint. In that situation:
 
-- **Chính sách tồn tại:** là bằng chứng về sự thiết lập định hướng.
-- **Control thiết kế:** mô tả cách phân quyền dự kiến.
-- **Control triển khai:** thể hiện trong code, IAM và cấu hình.
-- **Control vận hành hiệu quả:** đòi hỏi bằng chứng thực tế trong phạm vi được đánh giá.
+- **Policy exists:** evidence of established direction.
+- **Control design:** describes intended authorization logic.
+- **Control implementation:** reflected in code, IAM, and configuration.
+- **Control operating effectively:** requires actual evidence within the evaluated scope.
 
-Báo cáo assurance phải phân biệt bốn mức này. Việc chỉ trích dẫn tên chuẩn không thay thế test hoặc audit phù hợp.
+Assurance reports must distinguish these four levels. Citing a standard's name does not replace proper testing or auditing.
 
-## 5. Viết một control objective tốt
+## 5. Writing a good control objective
 
-Một mục tiêu kiểm soát nên **rõ kết quả, phạm vi và khả năng đánh giá** nhưng không quy định cứng giải pháp nếu không cần thiết.
+A control objective should be **clear on outcome, scope, and assessability**, without rigidly prescribing a solution unless necessary.
 
-Có thể dùng cấu trúc:
+A useful structure:
 
-> Trong **[phạm vi/tài sản/quy trình]**, **[đối tượng/hoạt động]** phải đáp ứng **[kết quả kiểm soát]** để giảm **[rủi ro/hậu quả]**, với **[điều kiện và cách đánh giá]** được xác định bởi tổ chức.
+> Within **[scope/asset/process]**, **[subject/activity]** must satisfy **[control outcome]** to mitigate **[risk/consequence]**, under **[conditions and assessment method]** defined by the organization.
 
-Ví dụ:
+Example:
 
-> Đối với mọi thao tác tạo, sửa, hủy lịch chuyển tiền trong dịch vụ thanh toán, hệ thống phải bảo đảm chỉ chủ thể được ủy quyền theo tài khoản và quyền nghiệp vụ mới thay đổi trạng thái; các trường hợp không có quyền hoặc không thể xác minh quyền phải bị từ chối trước khi thực hiện tác động, và hiệu lực được kiểm tra bằng các kịch bản quyền dương tính/âm tính trên bản phát hành mục tiêu.
+> For all create, update, and cancel operations on transfer schedules in the payment service, the system must ensure only authorized subjects based on account and business permissions can modify state; unauthorized cases or cases where permissions cannot be verified must be denied prior to causing side effects, and effectiveness is verified via positive and negative authorization scenarios on the target release.
 
-Mục tiêu trên cho biết **ai**, **điều gì**, **ở đâu**, **để làm gì** và **cách xác minh ở mức khái quát**.
+This objective tells us **who**, **what**, **where**, **why**, and **how it is verified at a high level**.
 
-### 5.1. Sáu tiêu chí đánh giá chất lượng objective
+### 5.1. Six quality criteria for an objective
 
-| Tiêu chí | Câu hỏi kiểm tra | Sai lầm cần tránh |
+| Criterion | Check question | Mistake to avoid |
 | --- | --- | --- |
-| **Liên quan rủi ro** | Objective giảm rủi ro hay bảo vệ tài sản nào? | Ghi mục tiêu vì công cụ có sẵn |
-| **Kết quả rõ** | Trạng thái đạt được là gì? | “Tăng cường bảo mật” nhưng không nói kết quả |
-| **Phạm vi cụ thể** | Gồm những hệ thống, data flows, actor, môi trường nào? | Chỉ nói “mọi truy cập” mà không có ranh giới |
-| **Có thể kiểm chứng** | Bằng chứng nào có thể ủng hộ hoặc bác bỏ? | Chỉ dùng lời cam kết của nhóm |
-| **Có owner và thẩm quyền** | Ai chịu trách nhiệm control, ai đánh giá và ai quyết định rủi ro? | Không ai sở hữu việc kiểm chứng |
-| **Có vòng đời** | Khi thay đổi nào cần xem lại mục tiêu/controls? | Objective “đạt một lần” rồi bỏ quên |
+| **Risk-linked** | Which risk does the objective mitigate or which asset does it protect? | Writing an objective just because a tool is available |
+| **Clear outcome** | What is the achieved target state? | Saying "enhance security" without stating the result |
+| **Specific scope** | Which systems, data flows, actors, and environments are included? | Saying "all access" with no boundaries |
+| **Verifiable** | What evidence can support or refute it? | Relying solely on a team's verbal assurance |
+| **Owner and authority** | Who owns the control, who assesses it, and who decides on risk? | Nobody owns verification |
+| **Lifecycle** | Which changes require revisiting the objective/controls? | "Achieved once" and forgotten |
 
-Mục tiêu không cần chứa mọi chi tiết kỹ thuật. Các ngưỡng đo, test cases, thời hạn và ngoại lệ có thể nằm ở **security requirement, control specification và assurance plan** liên kết với objective.
+An objective does not need every technical detail. Measurement thresholds, test cases, deadlines, and exceptions can live in **security requirements, control specifications, and assurance plans** linked to the objective.
 
-### 5.2. Từ mục tiêu mơ hồ sang mục tiêu có thể đánh giá
+### 5.2. Moving from vague goals to assessable objectives
 
-| Phát biểu yếu | Control objective rõ hơn | Gợi ý bằng chứng |
+| Weak statement | Clearer control objective | Suggested evidence |
 | --- | --- | --- |
-| “Ứng dụng phải bảo mật” | Các thao tác tài nguyên nhạy cảm chỉ được thực hiện bởi chủ thể được ủy quyền và có khả năng truy vết | AuthZ tests, review access paths, audit logs |
-| “Phải mã hóa mọi thứ” | Dữ liệu thuộc lớp phân loại đã xác định được bảo vệ trước truy cập/tiết lộ trái phép khi truyền và lưu, theo chính sách dữ liệu | Data-flow map, TLS/config review, key/IAM review |
-| “Phải ghi log đầy đủ” | Hành động đặc quyền và sự kiện có tác động bảo mật phải có dấu vết đủ để điều tra trong phạm vi retention được phê duyệt | Event tests, correlation, retention/access review |
-| “Backup phải chạy” | Dịch vụ trọng yếu khôi phục được dữ liệu và hoạt động theo các mục tiêu phục hồi đã phê duyệt | Restore drills, recovery reports, integrity checks |
-| “Không có lỗ hổng” | Các rủi ro kỹ thuật và nghiệp vụ trọng yếu được nhận diện, xử lý hoặc chấp nhận đúng thẩm quyền trước mốc quyết định | Risk register, test/pentest results, approval records |
-| “Có kiểm tra nhà cung cấp” | Phụ thuộc bên ngoài trọng yếu được đánh giá rủi ro và các trách nhiệm/controls cần thiết có bằng chứng phù hợp | Vendor assessment, contracts, assurance artifacts |
+| "The application must be secure" | Operations on sensitive resources are performed only by authorized subjects and are traceable | AuthZ tests, access path reviews, audit logs |
+| "Encrypt everything" | Data in defined classification tiers is protected against unauthorized access/disclosure in transit and at rest per data policy | Data-flow maps, TLS/config reviews, key/IAM reviews |
+| "Log everything thoroughly" | Privileged actions and security-impacting events leave sufficient trails for investigation within approved retention scope | Event tests, correlation, retention/access reviews |
+| "Backups must run" | Critical services can recover data and operations within approved recovery objectives | Restore drills, recovery reports, integrity checks |
+| "Zero vulnerabilities" | Critical technical and business risks are identified, treated, or accepted under proper authority prior to decision gates | Risk register, test/pentest results, approval records |
+| "Assess vendors" | Critical external dependencies undergo risk assessment and required responsibilities/controls have appropriate evidence | Vendor assessments, contracts, assurance artifacts |
 
-Tránh đặt mục tiêu tuyệt đối không thể xác minh trong điều kiện thực tế, ví dụ “hệ thống không bao giờ bị tấn công”. Có thể đặt những **kết quả kiểm soát cụ thể** và đánh giá chất lượng bằng chứng cùng rủi ro còn lại.
+Avoid setting absolute goals unverifiable in practice, such as "the system will never be attacked." Set **concrete control outcomes** and evaluate evidence quality alongside residual risk.
 
-## 6. Mục tiêu kiểm soát và mức chấp nhận rủi ro
+## 6. Control objectives and risk tolerance
 
-Control objective cần tương thích với **risk appetite/tolerance**, giá trị tài sản và yêu cầu của tổ chức.
+Control objectives must align with **risk appetite/tolerance**, asset value, and organizational requirements.
 
-Ví dụ cùng là lưu log:
+For example, regarding logging:
 
-- Với dịch vụ ít nhạy cảm, cần sự kiện vận hành cơ bản để điều tra lỗi.
-- Với dịch vụ chuyển tiền, những sự kiện như tạo lệnh, thay đổi quyền, từ chối giao dịch, phê duyệt đặc quyền và kết quả xử lý cần khả năng truy vết tốt hơn.
-- Với môi trường đòi hỏi nghĩa vụ lưu hồ sơ cụ thể, retention, tính toàn vẹn và quyền truy xuất phải đáp ứng các điều kiện áp dụng của tổ chức.
+- For a low-sensitivity service, basic operational events suffice to investigate errors.
+- For a funds transfer service, events like order creation, permission changes, transaction denials, privileged approvals, and execution outcomes require stronger traceability.
+- For environments with strict recordkeeping obligations, retention, integrity, and retrieval permissions must meet the organization's applicable conditions.
 
-Không nên tự đặt một ngưỡng như “mọi log phải giữ 365 ngày” hoặc “mỗi cảnh báo xử lý trong 5 phút” nếu chưa biết **nghĩa vụ, mức tác động, năng lực vận hành và chính sách được phê duyệt**.
+Do not arbitrarily mandate thresholds like "all logs must be kept 365 days" or "every alert handled in 5 minutes" without knowing **obligations, impact levels, operational capacity, and approved policies**.
 
-Một objective có thể có ngưỡng đo phù hợp từng dịch vụ. Quan trọng là **ngưỡng và phương pháp kiểm chứng phải được xác định trước khi đánh giá**, để tránh nới lỏng tiêu chí chỉ vì kết quả test bất lợi.
+An objective can have service-appropriate thresholds. Crucially, **thresholds and verification methods must be defined before assessment** to avoid relaxing criteria simply because test results are unfavorable.
 
-## 7. Một objective có thể cần nhiều controls
+## 7. One objective may require multiple controls
 
-Control objective diễn tả kết quả; để đạt kết quả đó thường cần các biện pháp ở nhiều lớp.
+A control objective expresses an outcome; achieving that outcome often requires layered measures.
 
-Ví dụ objective **“chỉ người có quyền mới thay đổi tài khoản khách hàng”**:
+Example objective **"only authorized users modify customer accounts"**:
 
-| Lớp | Control | Vai trò trong objective |
+| Layer | Control | Role in objective |
 | --- | --- | --- |
-| Identity | Xác thực người dùng/token theo nguồn tin cậy | Xác định caller |
-| Authorization | Kiểm tra quyền theo tài khoản ở service layer | Ngăn thao tác trái quyền trên đối tượng |
-| Application | Deny by default, kiểm soát mọi đường xử lý | Hạn chế bypass |
-| Data | Ràng buộc tenant/account trong truy vấn và transaction | Ngăn truy cập/ghi sai phạm vi |
-| Platform | Least privilege cho service account | Giới hạn thiệt hại khi workload bị chiếm |
-| Monitoring | Log các thao tác nhạy cảm và truy cập bị từ chối | Phát hiện/điều tra lạm dụng |
-| Governance | Review quyền, cấp/thu hồi truy cập, xử lý ngoại lệ | Duy trì hiệu lực theo thời gian |
+| Identity | User/token authentication from a trusted source | Identifies caller |
+| Authorization | Account-level permission checks in the service layer | Prevents unauthorized object operations |
+| Application | Deny by default, control all processing paths | Limits bypasses |
+| Data | Tenant/account constraints in queries and transactions | Prevents out-of-scope read/write |
+| Platform | Least privilege for service accounts | Limits blast radius if workload is compromised |
+| Monitoring | Log sensitive operations and denied accesses | Detects/investigates abuse |
+| Governance | Access reviews, provisioning/revocation, exception handling | Maintains effectiveness over time |
 
-Có thể một control phục vụ **nhiều objectives**. Chẳng hạn centralized security logging hỗ trợ truy vết, phát hiện, ứng phó và audit. Vì vậy mô hình mapping thường là **nhiều–nhiều** (*many-to-many*), không phải mỗi objective chỉ có một control.
+One control can serve **multiple objectives**. For instance, centralized security logging supports traceability, detection, response, and audit. Thus the mapping model is typically **many-to-many**, not one control per objective.
 
-### 7.1. Phân biệt loại control
+### 7.1. Distinguishing control types
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 | --- | --- | --- |
-| **Preventive — phòng ngừa** | Giảm khả năng xảy ra hành vi trái phép | Authorization, input validation, IAM, network policy |
-| **Detective — phát hiện** | Phát hiện hành vi hoặc điều kiện bất thường | Security logs, alerts, monitoring, integrity checks |
-| **Corrective — khắc phục** | Xử lý sau khi phát hiện điều kiện sai | Vá lỗ hổng, rotate credential, sửa dữ liệu qua quy trình |
-| **Recovery — phục hồi** | Khôi phục hoạt động/dữ liệu sau sự cố | Restore, failover, recovery runbooks |
-| **Compensating — bù trừ** | Giảm rủi ro khi control dự kiến chưa triển khai/không phù hợp | Giảm phạm vi chức năng, approval bổ sung, giám sát tăng cường |
+| **Preventive** | Reduces likelihood of unauthorized actions occurring | Authorization, input validation, IAM, network policy |
+| **Detective** | Detects anomalous behaviors or conditions | Security logs, alerts, monitoring, integrity checks |
+| **Corrective** | Acts after detecting an improper condition | Patching vulnerabilities, rotating credentials, fixing data via process |
+| **Recovery** | Restores operations/data after an incident | Restore, failover, recovery runbooks |
+| **Compensating** | Reduces risk when the intended control is not yet implemented or unsuitable | Narrowing feature scope, extra approvals, enhanced monitoring |
 
-Phân loại chỉ hỗ trợ tư duy; không thay thế đánh giá hiệu quả. Một control vừa có thể phòng ngừa vừa tạo dữ liệu phát hiện. Objective cần nêu kết quả tổng thể và **cách các lớp kiểm soát phối hợp**.
+Categorization only aids reasoning; it does not replace effectiveness evaluation. A single control can be both preventive and generate detective data. The objective must state the overall outcome and **how control layers work together**.
 
-## 8. Từ objective sang security requirements có thể kiểm thử
+## 8. From objectives to testable security requirements
 
-Control objective và security requirement gần nhau nhưng nên giữ vai trò khác nhau:
+Control objectives and security requirements are close but should retain distinct roles:
 
-- **Objective:** kết quả được mong muốn trên phạm vi nghiệp vụ/hệ thống.
-- **Requirement:** hành vi hoặc điều kiện cụ thể mà thành phần/hoạt động phải đáp ứng.
-- **Acceptance criterion:** tình huống, kết quả mong đợi và tiêu chí đánh giá rõ ràng.
+- **Objective:** desired outcome over a business/system scope.
+- **Requirement:** specific behavior or condition a component/activity must meet.
+- **Acceptance criterion:** clear scenario, expected result, and evaluation condition.
 
-Ví dụ objective `CO-AUTHZ-01`:
+Example objective `CO-AUTHZ-01`:
 
-> Mọi thay đổi giao dịch phải đến từ chủ thể có quyền với tài khoản nguồn và bị từ chối nếu không xác minh được quyền.
+> All transaction modifications must come from subjects authorized on the source account and be denied if authorization cannot be verified.
 
-Các requirements:
+Requirements:
 
 | ID | Requirement | Acceptance criterion |
 | --- | --- | --- |
-| REQ-AUTHZ-01 | API xác minh danh tính và quyền theo tài khoản nguồn trước khi tạo lệnh | Caller không có quyền bị từ chối, không ghi DB, không gửi event |
-| REQ-AUTHZ-02 | Mọi API tạo, sửa, hủy lịch đều kiểm tra quyền trên tài nguyên | Negative tests bao phủ các endpoint và đối tượng liên quan |
-| REQ-AUTHZ-03 | Worker chỉ xử lý lịch được tạo hợp lệ theo thiết kế được duyệt | Review đường phát event, kiểm thử event sai hoặc không hợp lệ |
-| REQ-AUTHZ-04 | Service account chỉ có quyền cần thiết | Review IAM thực tế và test những quyền không được phép |
-| REQ-AUTHZ-05 | Truy cập bị từ chối được ghi nhận theo chính sách | Có sự kiện phù hợp và không lộ secret hoặc thông tin nhạy cảm |
+| REQ-AUTHZ-01 | API verifies identity and source account permission before creating an order | Unauthorized caller is rejected, no DB write, no event emitted |
+| REQ-AUTHZ-02 | All create, update, and cancel schedule APIs verify resource permissions | Negative tests cover relevant endpoints and objects |
+| REQ-AUTHZ-03 | Worker only processes schedules validly created under approved design | Review event emission path, test malformed or invalid events |
+| REQ-AUTHZ-04 | Service accounts hold only necessary permissions | Review actual IAM and test disallowed permissions |
+| REQ-AUTHZ-05 | Denied accesses are recorded per policy | Appropriate event exists without leaking secrets or sensitive info |
 
-Một yêu cầu chỉ có mô tả “backend sẽ kiểm tra quyền” mà không nói **trước tác động nào, ở tất cả đường đi nào, từ chối như thế nào** vẫn dễ triển khai thiếu.
+A requirement that only says "backend will check permissions" without stating **before which side effect, on all paths, and how to deny** remains prone to incomplete implementation.
 
-### 8.1. Gherkin giúp định nghĩa hành vi cần chứng minh
+### 8.1. Gherkin helps define behaviors to prove
 
-Ví dụ kịch bản nghiệp vụ:
+Example business scenario:
 
 ```gherkin
 Feature: Authorization when editing a transfer schedule
@@ -246,68 +246,68 @@ Feature: Authorization when editing a transfer schedule
     And the system does not commit the protected state change
 ```
 
-Đây là đặc tả **hành vi kỳ vọng**, không phải bằng chứng test đã chạy. Bằng chứng cần là kết quả thực thi test trên bản build và môi trường phù hợp.
+This is a specification of **expected behavior**, not evidence that tests were executed. Evidence requires test execution results on the target build and environment.
 
-## 9. Phạm vi áp dụng và lựa chọn objectives
+## 9. Scope of applicability and selecting objectives
 
-Không phải mọi control objective đều cần áp dụng với mức độ giống nhau cho mọi tài sản. Việc lựa chọn nên dựa trên **risk assessment và obligations**.
+Not every control objective needs to apply equally to every asset. Selection should be based on **risk assessment and obligations**.
 
-Một quy trình lựa chọn:
+A selection process:
 
-1. Xác định dịch vụ, nghiệp vụ, tài sản, dữ liệu và mức quan trọng.
-2. Đặt mục tiêu bảo mật và phân tích những kịch bản có thể làm thất bại mục tiêu.
-3. Xác định các yêu cầu pháp lý/hợp đồng, chính sách và chuẩn được tổ chức lựa chọn.
-4. Chọn objectives có khả năng giảm rủi ro hoặc đáp ứng nghĩa vụ.
-5. Ánh xạ tới những controls hiện có và những controls cần bổ sung.
-6. Ghi lý do áp dụng, phần không áp dụng, trách nhiệm và giới hạn.
-7. Đặt test/audit/evidence và cơ chế giám sát phù hợp.
-8. Đánh giá lại khi hệ thống, dữ liệu hoặc đe dọa thay đổi.
+1. Identify services, business functions, assets, data, and criticality.
+2. Set security objectives and analyze scenarios that could cause objectives to fail.
+3. Identify legal/contractual requirements, policies, and standards chosen by the organization.
+4. Select objectives capable of reducing risk or satisfying obligations.
+5. Map to existing controls and controls that need to be added.
+6. Document rationale for applicability, non-applicability, responsibilities, and limitations.
+7. Establish appropriate testing/auditing/evidence and monitoring mechanisms.
+8. Reassess when systems, data, or threats change.
 
-Trong ISMS áp dụng ISO/IEC 27001, **Statement of Applicability (SoA)** là một hiện vật quan trọng giải thích các controls cần thiết, quyết định bao gồm/loại trừ theo yêu cầu áp dụng và trạng thái triển khai. Không nên coi SoA là danh sách “tick đạt” hoặc làm giả lý do loại trừ. Control objective của hệ thống có thể được ánh xạ tới SoA hoặc các hồ sơ tương đương theo mô hình tổ chức, nhưng nội dung phải được xây trên **risk treatment thực tế**.
+In an ISMS applying ISO/IEC 27001, the **Statement of Applicability (SoA)** is a key artifact explaining required controls, inclusion/exclusion decisions per applicable requirements, and implementation status. Do not treat the SoA as a "tick-pass" checklist or fabricate exclusion justifications. A system's control objectives can be mapped to the SoA or equivalent records depending on the organizational model, but content must be built on **actual risk treatment**.
 
-### 9.1. Khi một objective được tuyên bố “không áp dụng”
+### 9.1. When an objective is declared "not applicable"
 
-Một lý do đúng cần:
+A valid justification requires:
 
-- Nêu phạm vi và tài sản nào không chịu kịch bản rủi ro/điều kiện áp dụng đó.
-- Có dữ kiện hỗ trợ; ví dụ dịch vụ không lưu/truyền loại dữ liệu yêu cầu control cụ thể.
-- Kiểm tra phụ thuộc, các bản sao dữ liệu và nghĩa vụ có liên quan.
-- Được review/phê duyệt theo chính sách, có trigger khi điều kiện đổi.
-- Không mâu thuẫn với nghĩa vụ bắt buộc phải đáp ứng.
+- Stating which scope and assets are not exposed to that risk scenario/applicability condition.
+- Supporting facts; e.g., the service does not store/transmit the data type requiring a specific control.
+- Checking dependencies, data copies, and related obligations.
+- Being reviewed/approved per policy, with triggers when conditions change.
+- Not contradicting mandatory obligations that must be satisfied.
 
-**“Không có thời gian/budget” không tự động là “không áp dụng”.** Nếu objective vẫn cần thiết, đây là **control gap, kế hoạch xử lý hoặc risk exception**, không phải cơ sở hợp lý để xóa yêu cầu.
+**"No time/budget" does not automatically mean "not applicable."** If the objective is still needed, that is a **control gap, remediation plan, or risk exception**, not a valid basis for deleting the requirement.
 
-## 10. Mẫu bản ghi control objective
+## 10. Control objective record template
 
-Một bản ghi hữu ích nên đủ dữ liệu để người xây control và người kiểm chứng hiểu cùng một mục tiêu.
+A useful record should contain enough data for control builders and verifiers to understand the same objective.
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `objective_id` | Định danh ổn định để liên kết risk, control, evidence |
-| Tiêu đề và kết quả | Mô tả outcome rõ ràng, không mơ hồ |
-| Tài sản/phạm vi | Hệ thống, luồng, dữ liệu, actor, môi trường, thời điểm |
-| Rủi ro được quản lý | Kịch bản và mức tác động có liên quan |
-| Nguồn yêu cầu | Chính sách, tiêu chuẩn, nghĩa vụ, khách hàng hoặc risk assessment |
-| Owner | Người chịu trách nhiệm objective và control operation |
-| Control design | Một hoặc nhiều controls, nơi thực thi và failure behavior |
-| Requirements | Tiêu chí kỹ thuật/quy trình có thể kiểm chứng |
-| Testing/evidence | Phương pháp, frequency/trigger, artifact và người đánh giá |
-| Kết quả | Planned/implemented/verified; kết quả và giới hạn |
-| Findings/residual risk | Những vấn đề chưa đạt, kế hoạch xử lý và người sở hữu |
-| Vòng đời | Phiên bản, ngày review, thời điểm và trigger đánh giá lại |
+| `objective_id` | Stable identifier linking risk, control, and evidence |
+| Title and outcome | Unambiguous description of the outcome |
+| Asset/scope | Systems, flows, data, actors, environments, timeframe |
+| Managed risks | Relevant scenarios and impact levels |
+| Requirement source | Policies, standards, obligations, customers, or risk assessments |
+| Owner | Person accountable for the objective and control operation |
+| Control design | One or more controls, enforcement point, and failure behavior |
+| Requirements | Verifiable technical/procedural criteria |
+| Testing/evidence | Methods, frequency/triggers, artifacts, and assessor |
+| Result | Planned/implemented/verified; results and limitations |
+| Findings/residual risk | Unmet issues, remediation plan, and owner |
+| Lifecycle | Version, review date, timing, and reassessment triggers |
 
-### 10.1. Ví dụ YAML cho một objective
+### 10.1. YAML example for an objective
 
-Đây là **mẫu giảng dạy**, không phải định dạng bắt buộc của module hoặc bằng chứng rằng hệ thống đã đạt mục tiêu:
+This is a **teaching template**, not a mandatory module format or proof that a system has met the objective:
 
 ```yaml
 control_objective:
   id: CO-AUTHZ-01
-  title: "Chỉ chủ thể được ủy quyền thay đổi lịch chuyển tiền"
+  title: "Only authorized subjects modify transfer schedules"
   outcome: >
-    Mọi thao tác tạo, sửa hoặc hủy lịch trong phạm vi dịch vụ
-    phải được kiểm tra quyền theo caller, tài khoản nguồn,
-    tài nguyên và ngữ cảnh nghiệp vụ trước khi gây tác động.
+    All schedule creation, update, or cancellation operations within service scope
+    must be authorized by caller, source account,
+    resource, and business context prior to causing side effects.
   scope:
     service: scheduled-transfer-api
     release: "<target-build>"
@@ -345,338 +345,338 @@ control_objective:
     updated_at: "<UTC-date>"
     next_due_at: "<date-based-on-risk>"
     triggers:
-      - "Thay đổi AuthN/AuthZ, role hoặc tenant model"
-      - "Thêm đường thực thi lịch hoặc service identity"
-      - "Có phát hiện mới hay control thất bại"
+      - "Changes to AuthN/AuthZ, roles, or tenant model"
+      - "Addition of schedule execution paths or service identities"
+      - "New finding or control failure"
 ```
 
-Không điền `current_result: verified` nếu chỉ mới viết requirement hoặc merge code. Cần kết quả kiểm tra đúng phạm vi để đánh giá trạng thái.
+Do not set `current_result: verified` if requirements were merely written or code merged. In-scope verification results are required to assess status.
 
-## 11. Mapping giữa standard, objective, control và bằng chứng
+## 11. Mapping across standards, objectives, controls, and evidence
 
-Trong môi trường có nhiều chuẩn hoặc nghĩa vụ, việc tạo **control library thống nhất** giúp giảm trùng lặp, nhưng phải giữ được nguồn và sự khác biệt trong yêu cầu.
+In environments with multiple standards or obligations, creating a **unified control library** reduces duplication, yet must preserve sources and differences in requirements.
 
-Ví dụ:
+Example:
 
-| Control objective nội bộ | Nguồn tham chiếu có thể liên quan | Controls nội bộ | Evidence đề xuất |
+| Internal control objective | Potentially related reference sources | Internal controls | Suggested evidence |
 | --- | --- | --- | --- |
-| CO-ACCESS: truy cập có quyền | Chính sách IAM; chủ đề access control trong ISO/IEC 27002, NIST hoặc ASVS tùy phạm vi | AuthN, object-level AuthZ, IAM least privilege | User/role negative tests, IAM review |
-| CO-CHANGE: thay đổi production được kiểm soát | Chủ đề change management và secure development | Protected branches, review, deploy permissions | Change records, PR approval, pipeline logs |
-| CO-LOG: hoạt động nhạy cảm được truy vết | Chủ đề logging/monitoring trong các khung liên quan | Event schema, central logs, alerting, access policy | Event/alert tests, log integrity review |
-| CO-DATA: dữ liệu được bảo vệ | Chính sách dữ liệu; các mục data protection phù hợp | Data classification, encryption, KMS, masking | Data-flow review, config/IAM tests |
-| CO-RESILIENCE: dịch vụ phục hồi theo mục tiêu | Yêu cầu continuity và recovery phù hợp | Backup, restore runbook, failover, idempotency | Restore exercise, failure tests |
-| CO-SUPPLIER: phụ thuộc được quản lý | Yêu cầu supplier/cloud risk của tổ chức | Risk review, shared-responsibility mapping, exit plan | Hợp đồng, vendor evidence, integration tests |
+| CO-ACCESS: authorized access | IAM policy; access control topics in ISO/IEC 27002, NIST, or ASVS per scope | AuthN, object-level AuthZ, IAM least privilege | User/role negative tests, IAM reviews |
+| CO-CHANGE: controlled production changes | Change management and secure development topics | Protected branches, reviews, deploy permissions | Change records, PR approvals, pipeline logs |
+| CO-LOG: sensitive activities traced | Logging/monitoring topics in relevant frameworks | Event schema, central logs, alerting, access policy | Event/alert tests, log integrity reviews |
+| CO-DATA: data protected | Data policy; appropriate data protection items | Data classification, encryption, KMS, masking | Data-flow reviews, config/IAM tests |
+| CO-RESILIENCE: services recover to target | Continuity and recovery requirements as applicable | Backup, restore runbooks, failover, idempotency | Restore exercises, failure tests |
+| CO-SUPPLIER: dependencies managed | Organizational supplier/cloud risk requirements | Risk reviews, shared-responsibility mapping, exit plans | Contracts, vendor evidence, integration tests |
 
-Cột “nguồn tham chiếu” trong bảng chỉ mô tả **các chủ đề có thể tương ứng**, không tuyên bố mapping chính thức hay tương đương điều khoản. Khi làm việc thực, cần điền mã điều khoản/control cụ thể của **phiên bản chuẩn đang áp dụng** và kiểm tra nội dung từng yêu cầu.
+The "potentially related reference sources" column only describes **topics that may correspond**, not an official mapping or clause equivalence claim. In actual practice, populate specific clause/control IDs of the **active standard version** and examine each requirement's substance.
 
-### 11.1. Một objective có thể nhận nhiều nguồn
+### 11.1. One objective may stem from multiple sources
 
-Ví dụ “hạn chế quyền truy cập dữ liệu cá nhân” có thể được thúc đẩy bởi:
+For example, "restrict access to personal data" may be driven by:
 
-- Rủi ro nghiệp vụ lộ dữ liệu.
-- Chính sách phân loại và quyền truy cập nội bộ.
-- Yêu cầu từ tiêu chuẩn quản lý an toàn thông tin.
-- Nghĩa vụ pháp lý hoặc hợp đồng tùy ngữ cảnh.
+- Business risk of data leakage.
+- Internal classification and access control policies.
+- Information security management standard requirements.
+- Legal or contractual obligations depending on context.
 
-Các nguồn không làm objective “mạnh hơn” chỉ bởi số lượng. Cần kiểm tra **phạm vi, điều kiện, mức bảo vệ và tiêu chí kiểm chứng** của từng nguồn, tránh suy luận rằng một test ngắn đủ đáp ứng mọi nghĩa vụ.
+Multiple sources do not make an objective "stronger" purely by count. One must check **scope, conditions, protection level, and verification criteria** of each source, avoiding the inference that one brief test satisfies every obligation.
 
-## 12. Control objective và thiết kế assurance case
+## 12. Control objectives and assurance case design
 
-Một **assurance case** là lập luận có cấu trúc liên kết một khẳng định bảo mật với cơ sở lập luận và bằng chứng. Control objective cung cấp kết quả mà ta muốn chứng minh.
+An **assurance case** is a structured argument linking a security claim to reasoning and evidence. The control objective provides the outcome we seek to prove.
 
-Ví dụ:
+Example:
 
-- **Claim:** Các thao tác thay đổi lịch chuyển tiền chỉ có thể được thực hiện bởi chủ thể có quyền trong phạm vi release X.
-- **Argument:** Mọi entry point được xác định; caller được xác thực; authorization được kiểm tra theo tài nguyên; các đường worker chỉ thực thi các lịch đã được phép; các controls ngăn bypass.
-- **Evidence:** Sơ đồ luồng, code/IAM review, tests dương tính và âm tính, cấu hình deployment, kết quả kiểm chứng đường background.
-- **Assumptions:** Mô hình quyền với tài khoản đầy đủ và nhất quán; deployment dùng đúng policy và artifact đã kiểm tra.
-- **Limits:** Những vai trò/luồng/môi trường chưa thử hoặc sự phụ thuộc mà bằng chứng chưa đủ.
-- **Conclusion:** Objective được hỗ trợ đến mức nào, rủi ro còn lại và cần bổ sung việc gì.
+- **Claim:** Operations modifying transfer schedules can only be performed by authorized subjects within the scope of release X.
+- **Argument:** All entry points are identified; callers are authenticated; authorization is checked per resource; worker paths only execute permitted schedules; controls prevent bypasses.
+- **Evidence:** Flow diagrams, code/IAM reviews, positive and negative tests, deployment configs, background path verification results.
+- **Assumptions:** Account permission model is complete and consistent; deployment uses the tested policies and artifacts.
+- **Limits:** Untested roles/flows/environments or dependencies lacking sufficient evidence.
+- **Conclusion:** Degree to which the objective is supported, residual risk, and required follow-up actions.
 
 ```mermaid
 flowchart TD
-    O["CO-AUTHZ-01: chỉ người có quyền sửa lịch"] --> A["Lập luận: tất cả entry points có kiểm tra quyền"]
+    O["CO-AUTHZ-01: only authorized users edit schedules"] --> A["Argument: all entry points enforce permission checks"]
     A --> E1["Evidence: route/service review"]
     A --> E2["Evidence: positive & negative AuthZ tests"]
-    A --> E3["Evidence: workload IAM và deployment config"]
-    E1 --> J["Kết luận trong phạm vi build/môi trường"]
+    A --> E3["Evidence: workload IAM and deployment config"]
+    E1 --> J["Conclusion within build/environment scope"]
     E2 --> J
     E3 --> J
-    J --> R{"Bằng chứng đủ và controls đạt?"}
-    R -- "Không" --> F["Finding, owner, remediation, retest"]
-    R -- "Có theo tiêu chí" --> D["Đánh giá rủi ro còn lại và quyết định"]
+    J --> R{"Sufficient evidence and controls pass?"}
+    R -- "No" --> F["Finding, owner, remediation, retest"]
+    R -- "Yes per criteria" --> D["Residual risk assessment and decision"]
 ```
 
-Phần quan trọng nhất: **claim có phạm vi rộng hơn evidence thì không được đánh dấu đạt đầy đủ**. Có thể kết luận “đạt trên các luồng đã thử, cần kiểm tra worker” thay vì tuyên bố toàn bộ objective đã được chứng minh.
+Most importantly: **a claim broader in scope than its evidence must not be marked fully met**. One may conclude "passed on tested flows; worker verification pending" rather than declaring the entire objective proven.
 
-## 13. Design effectiveness và operating effectiveness
+## 13. Design effectiveness and operating effectiveness
 
-Đánh giá control objective không chỉ xem nó có được mô tả trong tài liệu hay không.
+Evaluating a control objective is not just checking whether it is documented.
 
-### 13.1. Design effectiveness — tính phù hợp của thiết kế
+### 13.1. Design effectiveness
 
-Câu hỏi: **Nếu triển khai và vận hành đúng như thiết kế, controls có đủ để đạt objective trong kịch bản rủi ro được xét không?**
+Question: **If implemented and operated as designed, are the controls sufficient to achieve the objective under the examined risk scenarios?**
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Threat model, asset/data-flow diagrams, trust boundaries.
-- Security requirements, ADR, control specifications và failure behavior.
-- Review phân quyền, phân lớp bảo vệ, dependencies và điều kiện bypass.
-- Phương pháp kiểm chứng được đề xuất đủ để phân biệt pass/fail.
+- Threat models, asset/data-flow diagrams, trust boundaries.
+- Security requirements, ADRs, control specifications, and failure behaviors.
+- Reviews of authorization, defense layering, dependencies, and bypass conditions.
+- Proposed verification methods sufficient to distinguish pass/fail.
 
-Ví dụ, một thiết kế phân quyền chỉ ở API Gateway có thể **thiếu ngữ cảnh quyền trên từng tài khoản**. Khi đó design review có thể phát hiện objective chưa được đáp ứng **ngay cả trước khi test code**.
+For example, an authorization design placed only at the API Gateway may **lack per-account permission context**. In that case, design review can detect that the objective is unmet **even before testing code**.
 
-### 13.2. Operating effectiveness — hiệu quả hoạt động
+### 13.2. Operating effectiveness
 
-Câu hỏi: **Trong hệ thống và kỳ đánh giá thực tế, controls có hoạt động như đã thiết kế không?**
+Question: **In the actual system and assessment period, do the controls operate as designed?**
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Integration tests trên build mục tiêu, bao phủ tình huống dương tính/âm tính.
-- Runtime configuration/IAM snapshots và review quyền.
-- Audit logs, alert simulation, control health và kiểm tra vận hành.
-- Retest sau khắc phục và bằng chứng trên deployment phù hợp.
-- Mẫu hồ sơ thay đổi/cấp quyền trong kỳ đánh giá, nếu control vận hành theo quy trình.
+- Integration tests on the target build covering positive/negative scenarios.
+- Runtime configuration/IAM snapshots and access reviews.
+- Audit logs, alert simulations, control health, and operational checks.
+- Post-remediation retests and evidence on the target deployment.
+- Samples of change/access-grant records during the assessment period, if process-operated.
 
-### 13.3. So sánh hai cấp độ
+### 13.3. Comparing the two levels
 
-| Objective | Bằng chứng thiết kế | Bằng chứng vận hành |
+| Objective | Design evidence | Operating evidence |
 | --- | --- | --- |
-| Chỉ người có quyền truy cập dữ liệu | Access control model và threat model | IAM configuration, authorization tests, access review |
-| Chỉ artifact đã kiểm soát được deploy | Secure CI/CD design và policy | Pipeline runs, approvals, artifact provenance, deploy audit |
-| Sự kiện quan trọng được phát hiện | Logging schema và detection rules thiết kế | Alert simulation, monitoring records, triage logs |
-| Khôi phục dữ liệu đúng mục tiêu | Backup architecture, RTO/RPO plan | Restore exercise và kiểm tra integrity theo phạm vi |
-| Nhà cung cấp được đánh giá | Supplier risk assessment process | Hồ sơ đánh giá, hợp đồng, kiểm tra định kỳ và follow-up |
+| Only authorized users access data | Access control model and threat model | IAM configuration, authorization tests, access reviews |
+| Only controlled artifacts are deployed | Secure CI/CD design and policy | Pipeline runs, approvals, artifact provenance, deploy audits |
+| Significant events are detected | Logging schema and designed detection rules | Alert simulations, monitoring records, triage logs |
+| Data recovered per targets | Backup architecture, RTO/RPO plan | Restore exercises and scoped integrity checks |
+| Vendors are assessed | Supplier risk assessment process | Assessment records, contracts, periodic checks, follow-ups |
 
-Một control có thể **đúng thiết kế nhưng sai vận hành**, ví dụ policy quy định log không được xóa bởi app admin nhưng IAM thực tế vẫn cho phép họ xóa. Ngược lại, vài test hoạt động có thể pass dù thiết kế thiếu đường xử lý quan trọng. Cần đánh giá cả hai khi mức rủi ro yêu cầu.
+A control can be **sound in design but flawed in operation**, e.g., a policy forbids app admins from deleting logs, yet actual IAM still allows them to delete logs. Conversely, a few operational tests might pass even though the design omits a major processing path. Both must be assessed when risk requires.
 
-## 14. Chọn test và bằng chứng phù hợp với objective
+## 14. Selecting tests and evidence suited to the objective
 
-Bằng chứng cần bám **điều kiện đạt**, không bám vào công cụ quen thuộc.
+Evidence must follow **pass criteria**, not familiar tools.
 
-| Control objective | Test hoặc review phù hợp | Giới hạn cần lưu |
+| Control objective | Suitable test or review | Limitations to record |
 | --- | --- | --- |
-| Ngăn truy cập trái quyền | Role/tenant/object-level authorization tests, code/path review | Chưa thử mọi đường batch hoặc sản phẩm phụ |
-| Tránh xử lý thanh toán hai lần | Duplicate event, concurrency, retry, failure tests, đối soát | Provider không cho phép thử mọi trạng thái lỗi |
-| Ngăn lộ secret | Secret scan, runtime access tests, IAM review, rotation evidence | Scan repository không thấy secret không chứng minh runtime không lộ |
-| Bảo vệ dữ liệu khi truyền/lưu | TLS/config review, encryption/key/IAM checks | Cấu hình staging có thể khác production |
-| Phát hiện hành vi nhạy cảm | Tạo sự kiện thử, kiểm tra log/alert và thời gian phát hiện | Một lần simulation không đại diện mọi sự cố |
-| Khôi phục dịch vụ | Restore/failover drill, data integrity checks | Chưa mô phỏng mọi hỏng hóc đồng thời |
-| Thay đổi có phê duyệt | Review mẫu PR/change records, pipeline/IAM controls | Mẫu không đại diện nếu kỳ đánh giá hoặc quy trình khác |
-| Thu hồi quyền kịp thời | Kiểm tra quy trình offboarding, role update, token/session behavior | Cần ghi thời gian, scope và đặc tính loại token |
+| Prevent unauthorized access | Role/tenant/object-level authorization tests, code/path review | Not all batch paths or secondary products tested |
+| Avoid duplicate payment processing | Duplicate event, concurrency, retry, failure tests, reconciliation | Provider may not allow testing all error states |
+| Prevent secret exposure | Secret scans, runtime access tests, IAM reviews, rotation evidence | Clean repository scan does not prove runtime non-exposure |
+| Protect data in transit/at rest | TLS/config reviews, encryption/key/IAM checks | Staging configuration may differ from production |
+| Detect sensitive behavior | Trigger test events, verify logs/alerts and detection latency | One simulation does not represent every incident |
+| Recover service | Restore/failover drills, data integrity checks | Not all simultaneous failures simulated |
+| Approved changes | Sample PR/change record reviews, pipeline/IAM controls | Sample is unrepresentative if period or process differs |
+| Timely access revocation | Check offboarding, role updates, token/session behavior | Must record timing, scope, and token-type traits |
 
-Không dùng một kết quả quét CVE để chứng minh objective liên quan **logic nghiệp vụ**, và cũng không dùng một test HTTP 403 để kết luận mọi object-level authorization đều đúng.
+Do not use a CVE scan result to prove a **business-logic** objective, nor use one HTTP 403 test to conclude all object-level authorization is correct.
 
-### 14.1. Đọc một kết quả test đúng cách
+### 14.1. Reading a test result properly
 
-Ví dụ test cho Bob sửa lịch của Alice trả `403 Forbidden`. Để đánh giá objective, phải hỏi:
+Suppose a test where Bob edits Alice's schedule returns `403 Forbidden`. To evaluate the objective, ask:
 
-1. Bob đã được **xác thực hợp lệ** chưa, hay request bị từ chối vì token sai/hết hạn?
-2. Lịch thực sự thuộc Alice và Bob **không có quyền** theo nguồn dữ liệu đáng tin chưa?
-3. Phản hồi 403 xảy ra **trước khi trạng thái bị thay đổi** và trước khi event phát đi chưa?
-4. Có đường đi khác như bulk API, scheduled job, admin API hoặc event consumer có thể bypass không?
-5. Test dùng bản build và chính sách của môi trường nào?
-6. Đã có trường hợp người có quyền được phép thực hiện để phân biệt lỗi hệ thống với kiểm soát đúng chưa?
+1. Was Bob **validly authenticated**, or was the request rejected due to an invalid/expired token?
+2. Does the schedule truly belong to Alice and does Bob **lack permission** according to the authoritative data source?
+3. Did the 403 response occur **before state changed** and before an event was emitted?
+4. Are there alternate paths like bulk APIs, scheduled jobs, admin APIs, or event consumers that could bypass it?
+5. Which build and environment policy did the test use?
+6. Was an authorized-user case tested to distinguish a system error from proper control enforcement?
 
-Một evidence tốt cho objective có thể là **bộ bằng chứng nhiều nguồn**, không chỉ một HTTP response.
+Good evidence for an objective is often a **multi-source evidence package**, not a single HTTP response.
 
-## 15. Độ phủ, tần suất và phương pháp lấy mẫu
+## 15. Coverage, frequency, and sampling methods
 
-Không phải objective nào cũng cần kiểm thử 100% các giao dịch thực tế. Cần chọn **kiểm tra liên tục, kiểm thử theo sự kiện, lấy mẫu hay đánh giá định kỳ** dựa trên rủi ro.
+Not every objective requires testing 100% of live transactions. Choose **continuous checks, event-driven testing, sampling, or periodic assessment** based on risk.
 
-Ví dụ:
+Examples:
 
-- **Mỗi build:** chạy security regression và kiểm tra cấu hình/secret/dependency phù hợp.
-- **Mỗi thay đổi quyền hoặc trust boundary:** review kiến trúc và kiểm chứng các role/entry points ảnh hưởng.
-- **Mỗi release:** xác định controls trọng yếu, bằng chứng theo bản build, exception và release gate.
-- **Định kỳ:** review quyền, kiểm tra hoạt động log, diễn tập phục hồi và đánh giá evidence freshness.
-- **Sau sự cố hoặc phát hiện mới:** xem lại thiết kế, kịch bản đe dọa, control và các yêu cầu liên quan.
+- **Every build:** run security regressions and appropriate config/secret/dependency checks.
+- **Every permission or trust-boundary change:** architecture review and verification of affected roles/entry points.
+- **Every release:** verify critical controls, build-linked evidence, exceptions, and release gates.
+- **Periodic:** access reviews, log operational checks, recovery drills, and evidence freshness reviews.
+- **Post-incident or new finding:** revisit design, threat scenarios, controls, and related requirements.
 
-Với controls thủ công, lấy mẫu hồ sơ theo kỳ có thể phù hợp. Báo cáo phải ghi **cách chọn mẫu, kỳ được đánh giá, số mẫu, tiêu chí và giới hạn suy luận**; không thể kết luận “control hoạt động suốt năm” chỉ từ vài mẫu không đại diện mà không có lý do.
+For manual controls, periodic record sampling may be appropriate. Reports must document **sampling method, assessment period, sample size, criteria, and inference limits**; one cannot conclude "control operated all year" from a few unrepresentative samples without justification.
 
-Một công thức độ phủ đơn giản chỉ để quản lý phạm vi:
+A simple coverage formula solely for scope management:
 
 \[
-Coverage = \frac{\text{số objective trọng yếu có bằng chứng hợp lệ}}{\text{tổng objective trọng yếu trong phạm vi}}
+Coverage = \frac{\text{number of critical objectives with valid evidence}}{\text{total critical objectives in scope}}
 \]
 
-Chỉ số này có ý nghĩa nếu các mục tiêu đã được nhận diện đầy đủ, cách định nghĩa “bằng chứng hợp lệ” nhất quán và không coi coverage là thước đo trực tiếp “độ an toàn”. Objective có một test yếu không nên được xem như bảo đảm hoàn chỉnh.
+This metric is meaningful only if objectives were comprehensively identified, "valid evidence" is consistently defined, and coverage is not treated as a direct measure of "security." An objective backed by a weak test should not be treated as complete assurance.
 
-## 16. Phân định trách nhiệm và ba tuyến kiểm tra
+## 16. Responsibility assignment and three lines of verification
 
-Control objective thường yêu cầu **nhiều nhóm phối hợp**.
+Control objectives often require **cross-team coordination**.
 
-| Vai trò | Trách nhiệm gợi ý |
+| Role | Suggested responsibilities |
 | --- | --- |
-| Business/Service Owner | Xác định mục tiêu nghiệp vụ, tác động và yêu cầu bảo vệ của dịch vụ |
-| Risk Owner | Sở hữu rủi ro, lựa chọn treatment và chấp nhận residual risk trong quyền hạn |
-| Security Architect | Định nghĩa objective và requirements theo rủi ro, đánh giá control design và trust boundaries |
-| CISO/Security Leadership | Cung cấp chính sách, chuẩn nội bộ, chương trình assurance và giám sát rủi ro trọng yếu |
-| Engineering | Thiết kế/triển khai code và security controls trong hệ thống |
-| Platform/SRE/Operations | Triển khai và duy trì IAM, network, runtime config, logging, backup và control health |
-| QA/AppSec/Assessor | Thiết kế verification, thu evidence, kết luận phạm vi và giới hạn; có thể cần đánh giá độc lập |
-| Audit | Đánh giá độc lập hiệu lực quản trị/quy trình/controls theo phạm vi được giao |
-| Compliance/Legal | Làm rõ nghĩa vụ áp dụng và bằng chứng cần giữ theo yêu cầu cụ thể |
+| Business/Service Owner | Define business objectives, impact, and protection needs for the service |
+| Risk Owner | Own risk, select treatment, and accept residual risk within authority |
+| Security Architect | Define objectives and requirements by risk; evaluate control design and trust boundaries |
+| CISO/Security Leadership | Provide policies, internal standards, assurance program, and oversight of critical risks |
+| Engineering | Design/implement code and security controls within systems |
+| Platform/SRE/Operations | Implement and maintain IAM, network, runtime config, logging, backup, and control health |
+| QA/AppSec/Assessor | Design verification, collect evidence, conclude scope and limits; may require independent assessment |
+| Audit | Independently assess governance/process/control effectiveness per assigned scope |
+| Compliance/Legal | Clarify applicable obligations and records required under specific requirements |
 
-**Một người có thể giữ nhiều vai trò trong tổ chức nhỏ**, nhưng khi rủi ro cao cần bù đắp xung đột lợi ích bằng review chéo hoặc độc lập phù hợp. Người xây control không mặc nhiên là người duy nhất kết luận objective đạt và chấp nhận mọi rủi ro còn lại.
+**One person may hold multiple roles in a small organization**, but high-risk areas require compensating for conflicts of interest via cross-review or appropriate independence. The person building the control is not by default the sole person concluding the objective is met and accepting all residual risk.
 
-### 16.1. Ma trận RACI minh họa
+### 16.1. Illustrative RACI matrix
 
-**R**: Responsible (thực hiện); **A**: Accountable (chịu trách nhiệm cuối); **C**: Consulted (tham vấn); **I**: Informed (được biết).
+**R**: Responsible (executes); **A**: Accountable (ultimately accountable); **C**: Consulted; **I**: Informed.
 
-| Hoạt động | Service/Risk Owner | Security Architect | Engineering/Platform | Assessor/AppSec |
+| Activity | Service/Risk Owner | Security Architect | Engineering/Platform | Assessor/AppSec |
 | --- | --- | --- | --- | --- |
-| Xác lập objective và phạm vi theo rủi ro | **A** | **R** | C | C |
-| Chuyển objective thành requirements/controls | **A** | **R** | C | C |
-| Triển khai các controls | I | C | **A/R** | C |
-| Kiểm tra hiệu quả trên bản mục tiêu | I | C | C | **A/R** |
-| Xử lý phát hiện và bằng chứng retest | **A** | C | **R** | **R** (phần kiểm chứng) |
-| Chấp nhận rủi ro còn lại | **A/R** nếu được phân quyền | C | C | C |
-| Cập nhật objective khi thay đổi trọng yếu | **A** | **R** | C | C |
+| Establish risk-based objectives and scope | **A** | **R** | C | C |
+| Translate objectives into requirements/controls | **A** | **R** | C | C |
+| Implement controls | I | C | **A/R** | C |
+| Verify effectiveness on target release | I | C | C | **A/R** |
+| Remediate findings and provide retest evidence | **A** | C | **R** | **R** (verification part) |
+| Accept residual risk | **A/R** if delegated | C | C | C |
+| Update objectives upon major changes | **A** | **R** | C | C |
 
-Trong thực tế, quyền chấp nhận rủi ro, phê duyệt release và yêu cầu đánh giá độc lập phải tuân theo **chính sách/thẩm quyền của tổ chức**; bảng chỉ hỗ trợ phân định công việc.
+In practice, risk acceptance authority, release approvals, and independent assessment rules must follow **organizational policy/authority**; the table only aids task allocation.
 
-## 17. Mối quan hệ giữa objective, control gap và finding
+## 17. Relationship between objectives, control gaps, and findings
 
-Một control objective có thể chưa được đáp ứng vì:
+A control objective may remain unmet because of:
 
-1. **Thiếu thiết kế:** chưa có control phù hợp với rủi ro.
-2. **Thiết kế yếu:** control tồn tại nhưng không bao phủ một entry point hoặc failure mode.
-3. **Triển khai sai:** code/IAM/config lệch so với thiết kế được duyệt.
-4. **Vận hành không hiệu quả:** logging không gửi cảnh báo, backup không restore, quyền không được thu hồi.
-5. **Thiếu bằng chứng:** control có thể hoạt động nhưng không có cách kiểm chứng đủ tin cậy.
-6. **Thay đổi điều kiện:** threat model, dữ liệu, nhà cung cấp hoặc architecture đổi làm kết luận cũ hết hiệu lực.
+1. **Missing design:** no control suited to the risk exists.
+2. **Weak design:** a control exists but misses an entry point or failure mode.
+3. **Incorrect implementation:** code/IAM/config diverges from the approved design.
+4. **Ineffective operation:** logging sends no alerts, backups fail to restore, permissions go unrevoked.
+5. **Missing evidence:** the control may work, yet no sufficiently reliable verification exists.
+6. **Changed conditions:** threat model, data, vendor, or architecture changes invalidate prior conclusions.
 
-Cần phân biệt:
+Distinguish:
 
-- **Objective gap:** kết quả mục tiêu chưa được đáp ứng hoặc chưa thể chứng minh theo tiêu chí.
-- **Finding:** quan sát cụ thể trái với yêu cầu hoặc tiêu chí, có bằng chứng và phạm vi.
-- **Risk scenario:** sự kiện/hậu quả mà gap hoặc finding có thể gây ra.
-- **Remediation:** hành động có owner và hạn để cải thiện control hoặc bổ sung evidence.
-- **Exception/risk acceptance:** quyết định có điều kiện và thẩm quyền, không đồng nghĩa objective đã đạt.
+- **Objective gap:** target outcome is unmet or cannot be proven against criteria.
+- **Finding:** concrete observation contradicting a requirement or criterion, with evidence and scope.
+- **Risk scenario:** event/consequence a gap or finding could cause.
+- **Remediation:** action with owner and deadline to improve a control or supply evidence.
+- **Exception/risk acceptance:** conditional, authorized decision; does not mean the objective was met.
 
-Ví dụ: “Không tìm thấy test khôi phục backup” là **evidence gap**; chưa thể kết luận backup không dùng được, nhưng cũng không thể khẳng định objective khôi phục đã đạt. Phải tổ chức diễn tập phù hợp hoặc báo cáo giới hạn và rủi ro chưa được chứng minh.
+Example: "No backup restore test found" is an **evidence gap**; one cannot yet conclude backups are unusable, nor assert the recovery objective is met. An appropriate drill must be conducted, or limitations and unproven risks reported.
 
-### 17.1. Quy trình xử lý gap
+### 17.1. Gap handling workflow
 
 ```mermaid
 flowchart TD
-    A["Objective không đạt / chưa đủ evidence"] --> B["Xác minh finding, scope, mức rủi ro"]
-    B --> C["Giao control owner và risk owner"]
-    C --> D{"Biện pháp xử lý?"}
-    D -- "Sửa design/implementation" --> E["Triển khai control, cập nhật requirements"]
-    D -- "Bổ sung chứng minh" --> F["Thực hiện test/review/audit hợp lệ"]
-    D -- "Ngoại lệ" --> G["Trình đúng thẩm quyền; giới hạn và thời hạn"]
-    E --> H["Retest trên version và scope liên quan"]
+    A["Objective unmet / insufficient evidence"] --> B["Verify finding, scope, risk level"]
+    B --> C["Assign control owner and risk owner"]
+    C --> D{"Treatment option?"}
+    D -- "Fix design/implementation" --> E["Implement control, update requirements"]
+    D -- "Supply proof" --> F["Execute valid test/review/audit"]
+    D -- "Exception" --> G["Escalate to proper authority; limits and expiry"]
+    E --> H["Retest on target version and scope"]
     F --> H
-    G --> I["Giám sát controls bù trừ, expiry, risk còn lại"]
-    H --> J["Đánh giá objective và residual risk"]
+    G --> I["Monitor compensating controls, expiry, remaining risk"]
+    H --> J["Assess objective and residual risk"]
     I --> J
-    J --> K["Cập nhật claim, risk register, decision record"]
-    K --> L["Tiếp tục giám sát và tái đánh giá"]
+    J --> K["Update claim, risk register, decision record"]
+    K --> L["Continue monitoring and reassessment"]
 ```
 
-Chỉ đóng objective gap “đã đạt” khi evidence đủ hỗ trợ theo tiêu chí đã chốt. Với ngoại lệ hợp lệ, có thể báo **chấp nhận rủi ro còn lại** nhưng phải giữ nguyên sự thật rằng objective/control chưa được chứng minh hoàn toàn.
+Only mark an objective gap "met" when sufficient evidence supports it against finalized criteria. With a valid exception, one may report **accepted residual risk** while preserving the fact that the objective/control is not fully proven.
 
-## 18. Bằng chứng đáng tin và vòng đời evidence
+## 18. Trustworthy evidence and evidence lifecycle
 
-Một control objective có thể tồn tại nhiều năm; **bằng chứng về hiệu lực của nó chỉ có ý nghĩa trong phạm vi và thời điểm phù hợp**.
+A control objective may exist for years; **evidence of its effectiveness only holds meaning within appropriate scope and timeframe**.
 
-### 18.1. Những thông tin evidence tối thiểu
+### 18.1. Minimum evidence metadata
 
-| Metadata | Ví dụ |
+| Metadata | Example |
 | --- | --- |
 | Evidence ID | EV-AUTHZ-2026-EXAMPLE |
 | Objective/control/requirement | CO-AUTHZ-01 / CTRL-OBJECT-AUTHZ-01 / REQ-AUTHZ-02 |
-| Đối tượng | API, endpoint, worker, IAM hoặc quy trình được kiểm tra |
-| Phiên bản | Commit, build, image digest, deployment ID hoặc policy revision |
-| Môi trường | Staging/production, cloud account, tenant và cấu hình liên quan |
-| Phương pháp | Integration test, IAM review, manual audit, alert simulation |
-| Người/công cụ thực hiện | Người đánh giá và nguồn kiểm chứng |
-| Thời gian | Khi nào thu thập và thời hạn/mốc cập nhật |
-| Kết quả | Pass, fail, partial, not tested; chi tiết phát hiện |
-| Giới hạn | Vai trò, luồng, tình huống lỗi và điều kiện chưa thử |
-| Tính toàn vẹn | Nơi lưu artifact, phân quyền, lịch sử thay đổi, có thể kiểm tra lại |
+| Subject | Tested API, endpoint, worker, IAM, or process |
+| Version | Commit, build, image digest, deployment ID, or policy revision |
+| Environment | Staging/production, cloud account, tenant, and related configuration |
+| Method | Integration test, IAM review, manual audit, alert simulation |
+| Performer/tool | Assessor and verification source |
+| Timestamp | When collected and validity/refresh deadline |
+| Result | Pass, fail, partial, not tested; finding details |
+| Limitations | Untested roles, flows, error cases, and conditions |
+| Integrity | Artifact storage location, access controls, change history, reproducibility |
 
-Đánh giá **độ tin cậy** dựa trên mức liên quan, độ phủ, khả năng tái lập, tính nguyên vẹn và độ mới của bằng chứng. Một kết quả quét từ nhiều tháng trước có thể vẫn hữu ích về lịch sử nhưng không tự chứng minh bản release hiện tại.
+Assess **reliability** based on relevance, coverage, reproducibility, integrity, and freshness of evidence. A scan result from months ago may remain useful historically yet does not prove the current release.
 
-### 18.2. Phân biệt “không có lỗi” và “không có bằng chứng”
+### 18.2. Distinguishing "no bugs found" from "no evidence"
 
-| Trạng thái | Nên báo cáo |
+| Status | How to report |
 | --- | --- |
-| Kiểm thử đầy đủ theo phạm vi, không tìm thấy vấn đề | “Không phát hiện vi phạm trong các kịch bản đã thử” kèm giới hạn |
-| Một kịch bản kiểm thử thất bại | “Control không đạt trong điều kiện đã kiểm tra”; mở finding |
-| Chưa chạy kiểm thử | “Chưa kiểm chứng”; không ghi pass |
-| Chạy kiểm thử ở bản/môi trường cũ | “Bằng chứng có giới hạn hiệu lực”; cần so sánh thay đổi hoặc retest |
-| Công cụ không hỗ trợ kiểm tra logic nghiệp vụ | “Không bao phủ objective nghiệp vụ”; bổ sung phương pháp |
-| Kết quả các nguồn mâu thuẫn | Ghi cả hai nguồn, giải thích khác biệt, yêu cầu xác minh bổ sung |
+| Fully tested per scope, no issues found | "No violations detected in tested scenarios" with limitations |
+| A test scenario failed | "Control failed under tested conditions"; open finding |
+| Tests not yet executed | "Not yet verified"; do not mark pass |
+| Tests run on old version/environment | "Evidence has limited validity"; compare changes or retest |
+| Tool does not support checking business logic | "Does not cover business objective"; add other methods |
+| Conflicting sources | Record both sources, explain discrepancy, require further verification |
 
-Chương trình assurance tốt khuyến khích **phát hiện và báo cáo thiếu sót sớm**, không thưởng cho việc ẩn findings để có tỷ lệ “pass” đẹp.
+A good assurance program encourages **early discovery and reporting of gaps**, rather than rewarding hiding findings for a clean "pass" rate.
 
-## 19. Control objective và CI/CD liên tục
+## 19. Control objectives and continuous CI/CD
 
-Security assurance không nên chỉ xuất hiện khi có cuộc audit định kỳ. Các mục tiêu kiểm soát quan trọng có thể gắn với những cổng tự động và review theo thay đổi.
+Security assurance should not appear only during periodic audits. Key control objectives can be tied to automated gates and change-based reviews.
 
-Ví dụ:
+Examples:
 
-| Thời điểm | Objective được xem xét | Cơ chế/bằng chứng |
+| Stage | Objective examined | Mechanism/evidence |
 | --- | --- | --- |
-| Phân tích yêu cầu | Định nghĩa quyền, dữ liệu, giao dịch, khả năng khôi phục cần bảo vệ | Risk assessment, requirements, threat model |
-| Design review | Các controls được chọn có đủ bao phủ objective không? | ADR, design review, threat/control mapping |
-| Pull request | Thay đổi có tạo đường bypass hoặc cấu hình yếu? | Code review, SAST/SCA/IaC/secret checks, security tests |
-| CI integration tests | Những hành vi trọng yếu vẫn đúng? | AuthZ negative tests, retry, concurrency và failure tests |
-| Pre-release gate | Có evidence gắn đúng build và config? | Coverage matrix, open findings, approvals |
-| Production monitoring | Controls tiếp tục vận hành như kỳ vọng? | Telemetry, alerts, IAM drift, control health |
-| Audit/reassessment | Objective còn phù hợp với rủi ro và nghĩa vụ? | Review records, sampled evidence, exception tracking |
+| Requirements analysis | Define permissions, data, transactions, and recovery needing protection | Risk assessment, requirements, threat model |
+| Design review | Do selected controls adequately cover the objective? | ADR, design review, threat/control mapping |
+| Pull request | Does the change create bypass paths or weak configs? | Code review, SAST/SCA/IaC/secret checks, security tests |
+| CI integration tests | Do critical behaviors still hold? | AuthZ negative tests, retry, concurrency, and failure tests |
+| Pre-release gate | Does evidence tie to exact build and config? | Coverage matrix, open findings, approvals |
+| Production monitoring | Do controls continue operating as expected? | Telemetry, alerts, IAM drift, control health |
+| Audit/reassessment | Do objectives still fit risks and obligations? | Review records, sampled evidence, exception tracking |
 
-Một pipeline có tất cả nút màu xanh **không tự chứng minh mọi objective đã đạt**. Security checks tự động chỉ bao phủ những điều được cấu hình và test. Những mục tiêu như *phân quyền nghiệp vụ*, *đối soát giao dịch*, *khả năng điều tra* và *khôi phục* thường cần nhiều phương pháp.
+A pipeline with all green buttons **does not automatically prove all objectives are met**. Automated security checks only cover what is configured and tested. Objectives such as *business authorization*, *transaction reconciliation*, *investigatability*, and *recovery* often require multiple methods.
 
-### 19.1. Tiêu chí release gate
+### 19.1. Release gate criteria
 
-Một release gate có thể xem:
+A release gate may check:
 
-1. Những objectives bắt buộc trong phạm vi đã được xác định và gắn owner?
-2. Các controls trọng yếu đã được triển khai và kiểm chứng tương ứng với release candidate?
-3. Có finding nào khiến objective không đạt hoặc rủi ro vượt ngưỡng?
-4. Bằng chứng có giới hạn/thay đổi production parity nào ảnh hưởng kết luận?
-5. Residual risk có được đánh giá theo phương pháp và người có thẩm quyền?
-6. Nếu có ngoại lệ, biện pháp bù trừ, thời hạn và trigger đánh giá lại có đủ?
+1. Are mandatory in-scope objectives identified and assigned owners?
+2. Are critical controls implemented and verified for the release candidate?
+3. Are there findings causing an objective to fail or risk to exceed thresholds?
+4. Are there evidence limitations or production-parity differences affecting the conclusion?
+5. Has residual risk been evaluated per methodology and by an authorized person?
+6. If exceptions exist, are compensating controls, expirations, and reassessment triggers sufficient?
 
-Quyết định cuối có thể là **cho phép**, **cho phép có điều kiện hợp lệ** hoặc **chặn**; người kiểm thử đưa ra kết luận chuyên môn nhưng không mặc nhiên có quyền chấp nhận mọi rủi ro kinh doanh.
+The final decision may be **approve**, **conditionally approve**, or **block**; testers provide expert conclusions, yet do not automatically hold authority to accept all business risks.
 
-## 20. Case study: Control objectives cho dịch vụ chuyển tiền Java/Spring Boot
+## 20. Case study: Control objectives for a Java/Spring Boot funds transfer service
 
-### 20.1. Bối cảnh
+### 20.1. Context
 
-Một nền tảng chuyển tiền sử dụng:
+A funds transfer platform uses:
 
-- API Gateway và backend Java/Spring Boot.
-- Identity Provider phát hành token cho người dùng.
-- Database giao dịch và lịch chuyển định kỳ.
-- Message broker và worker thực thi lịch.
-- Payment provider bên ngoài.
-- Secret/KMS, CI/CD, logging và hệ thống giám sát.
+- API Gateway and Java/Spring Boot backend.
+- Identity Provider issuing user tokens.
+- Transaction database and recurring transfer schedules.
+- Message broker and schedule-execution workers.
+- External payment provider.
+- Secrets/KMS, CI/CD, logging, and monitoring systems.
 
-Hệ thống phải **bảo vệ tiền, dữ liệu khách hàng và khả năng phục hồi**, không chỉ đáp ứng việc chạy thành công một endpoint.
+The system must **protect funds, customer data, and resilience**, not merely pass a single endpoint run.
 
-### 20.2. Các mục tiêu kiểm soát chính
+### 20.2. Key control objectives
 
-| Objective ID | Kết quả mong muốn | Rủi ro cần quản lý |
+| Objective ID | Desired outcome | Risks managed |
 | --- | --- | --- |
-| CO-01 — Authorization | Chỉ người có quyền được tạo/sửa/hủy và thực thi lệnh theo nghiệp vụ | BOLA/IDOR, truy cập xuyên tài khoản |
-| CO-02 — Transaction integrity | Retry hoặc xử lý đồng thời không tạo tác động tài chính trùng | Duplicate event, race condition, sai số dư |
-| CO-03 — Secrets | Credential/khóa được bảo vệ và cấp quyền tối thiểu | Lộ token, service account quá quyền |
-| CO-04 — Auditability | Giao dịch và thay đổi nhạy cảm có thể điều tra xuyên thành phần | Thiếu log, mất correlation hoặc log bị sửa |
-| CO-05 — Resilience | Có khả năng xử lý lỗi phụ thuộc và khôi phục theo mục tiêu | Provider timeout, broker backlog, mất database |
-| CO-06 — Controlled changes | Chỉ thay đổi đã kiểm soát được triển khai production | CI/CD credential bị chiếm hoặc code không được review |
+| CO-01 — Authorization | Only authorized users create/edit/cancel and execute orders per business rules | BOLA/IDOR, cross-account access |
+| CO-02 — Transaction integrity | Retries or concurrent processing do not create duplicate financial effects | Duplicate events, race conditions, wrong balances |
+| CO-03 — Secrets | Credentials/keys are protected and least-privileged | Token leakage, over-privileged service accounts |
+| CO-04 — Auditability | Transactions and sensitive changes are investigable across components | Missing logs, lost correlation, or tampered logs |
+| CO-05 — Resilience | Capable of handling dependency errors and recovering per targets | Provider timeouts, broker backlog, database loss |
+| CO-06 — Controlled changes | Only controlled changes are deployed to production | Compromised CI/CD credentials or unreviewed code |
 
-### 20.3. Tập trung CO-01: Chỉ chủ thể có quyền sửa lịch
+### 20.3. Focus on CO-01: Only authorized subjects edit schedules
 
-**Kịch bản rủi ro:** Alice sở hữu tài khoản A và lịch S. Bob là người dùng hợp lệ nhưng không được ủy quyền với A. Nếu backend chỉ kiểm tra token hợp lệ, Bob có thể đoán scheduleId và sửa S.
+**Risk scenario:** Alice owns account A and schedule S. Bob is a valid user without authorization on A. If the backend only checks token validity, Bob could guess `scheduleId` and edit S.
 
-**Kết quả mong muốn:** Người không được ủy quyền không thể làm thay đổi lịch hoặc phát lệnh liên quan, bất kể đường vào.
+**Desired outcome:** Unauthorized persons cannot alter schedules or trigger related orders, regardless of entry path.
 
-Mẫu pseudocode Java để minh họa điểm kiểm tra control:
+Java pseudocode sample illustrating a control checkpoint:
 
 ```java
 public ScheduleResult updateSchedule(
@@ -685,7 +685,7 @@ public ScheduleResult updateSchedule(
 
     Schedule schedule = scheduleRepository.getRequired(command.scheduleId());
 
-    // Không tin userId hoặc role tự khai báo từ request body.
+    // Do not trust userId or role self-asserted in the request body.
     if (!authorizationService.canModifySchedule(
             principal.subjectId(),
             schedule.accountId(),
@@ -699,202 +699,202 @@ public ScheduleResult updateSchedule(
 }
 ```
 
-Đoạn mã là **minh họa**, không phải cấu hình Spring Security hoàn chỉnh hoặc bằng chứng đã đạt kiểm soát. Trong hệ thống thật còn phải xem authorization với người được ủy quyền, thay đổi quyền đồng thời, worker, transaction boundary và các đường thao tác khác.
+This snippet is **illustrative**, not a complete Spring Security configuration or proof that the control is met. Real systems must also consider delegated authorization, concurrent permission changes, workers, transaction boundaries, and other operation paths.
 
-**Bằng chứng cần có:**
+**Required evidence:**
 
-- Test Alice sửa lịch của Alice thành công.
-- Test Bob có token hợp lệ nhưng không có quyền sửa lịch của Alice bị từ chối.
-- Xác minh database không thay đổi và event không được phát sau yêu cầu trái quyền.
-- Kiểm tra tất cả entry points: REST, bulk, admin, worker hoặc batch theo thiết kế.
-- Review IAM/service identities và data source xác định quyền.
-- Liên kết test tới build/deployment cùng policy được sử dụng.
+- Test Alice successfully edits Alice's schedule.
+- Test Bob with a valid token but no permission is denied editing Alice's schedule.
+- Verify database remains unchanged and no event is emitted after unauthorized request.
+- Check all entry points: REST, bulk, admin, worker, or batch per design.
+- Review IAM/service identities and authorization data sources.
+- Link tests to the build/deployment and active policies.
 
-Nếu chỉ test HTTP `403` mà không kiểm tra tác động dữ liệu hoặc điều kiện token, có thể chưa đủ cho objective.
+Testing only HTTP `403` without checking data impact or token preconditions may be insufficient for the objective.
 
-### 20.4. CO-02: Không có tác động tài chính trùng
+### 20.4. CO-02: No duplicate financial effects
 
-Một event từ broker có thể được gửi lại khi worker bị lỗi hoặc khi không nhận được acknowledgement. Hai worker có thể xử lý đồng thời cùng một lệnh.
+An event from a broker can be redelivered when a worker fails or acknowledgement is lost. Two workers may concurrently process the same command.
 
-Mục tiêu **không phải** “broker chỉ phát một lần” vì không thể giả định mọi hạ tầng bảo đảm ngữ nghĩa chính xác tuyệt đối với side effect bên ngoài. Kết quả cần là **mỗi business operation không gây tác động tài chính trùng ngoài ý định** trong phạm vi được kiểm chứng.
+The objective is **not** "the broker delivers only once," because infrastructure cannot universally guarantee exact-once semantics across external side effects. The needed outcome is **each business operation causes no unintended duplicate financial effect** within the verified scope.
 
-Các biện pháp có thể gồm: định danh idempotency theo nghiệp vụ, xử lý state transition atomically, duplicate suppression, reconciliation, phân tích trạng thái không xác định khi provider timeout và kiểm soát retry.
+Measures may include: business-level idempotency keys, atomic state transitions, duplicate suppression, reconciliation, unknown-state resolution on provider timeouts, and retry controls.
 
-Ví dụ ma trận assurance:
+Example assurance matrix:
 
-| Trường hợp | Hành vi mong đợi | Evidence |
+| Case | Expected behavior | Evidence |
 | --- | --- | --- |
-| Một event hợp lệ | Xử lý một lần theo quy trình | Integration test |
-| Event gửi lại | Không thêm tác động tài chính | Duplicate delivery test |
-| Hai worker xử lý đồng thời | Không tạo tác động trùng | Concurrency/race test |
-| Provider timeout sau khi đã nhận lệnh | Không tự tạo lệnh thứ hai khi trạng thái chưa rõ | Failure test, integration contract và đối soát |
-| Khôi phục sau sự cố | Không chạy lại lệnh đã hoàn tất một cách sai lệch | Restore/failover test và reconciliation |
+| Single valid event | Processed once per workflow | Integration test |
+| Redelivered event | No extra financial effect | Duplicate delivery test |
+| Two workers concurrently | No duplicate effect created | Concurrency/race test |
+| Provider timeout after receiving command | Do not auto-issue second order while state is unknown | Failure test, integration contract, and reconciliation |
+| Post-incident recovery | Do not erroneously replay completed orders | Restore/failover tests and reconciliation |
 
-Nếu hệ thống chỉ pass trường hợp một event hợp lệ, **control objective vẫn chưa được chứng minh** đối với các kịch bản rủi ro chính.
+If the system only passes the single valid event case, the **control objective remains unproven** for major risk scenarios.
 
-### 20.5. CO-04: Có khả năng điều tra
+### 20.5. CO-04: Investigatability
 
-Để đạt mục tiêu truy vết, API, broker, worker và provider integration cần có liên kết giao dịch và security events phù hợp. Lưu `correlationId` đơn lẻ trong request HTTP chưa chắc đủ khi worker xử lý sau nhiều giờ.
+To achieve traceability, API, broker, worker, and provider integrations need linked transactions and security events. Logging `correlationId` solely in an HTTP request is insufficient when workers process hours later.
 
-Thiết kế có thể dùng event schema, correlation và operation IDs, kiểm soát quyền trên log, retention, kiểm soát dữ liệu nhạy cảm và alert theo kịch bản. Bằng chứng gồm **diễn tập một giao dịch**: từ người dùng tạo lịch tới worker chạy lệnh, kết quả và báo cáo điều tra; xác nhận các sự kiện cần thiết xuất hiện và không lộ dữ liệu không được phép.
+Designs may use event schemas, correlation and operation IDs, log access controls, retention, sensitive-data controls, and scenario-based alerts. Evidence includes **walking through a transaction end-to-end**: from user schedule creation to worker execution, results, and investigation report; confirming required events appear without exposing unauthorized data.
 
-### 20.6. Finding và cách cập nhật assurance
+### 20.6. Findings and updating assurance
 
-Giả sử kiểm thử đồng thời phát hiện hai worker cùng gọi provider với một lệnh. Báo cáo phải ghi:
+Suppose concurrency testing reveals two workers calling the provider for the same order. The report must record:
 
-- **Objective:** CO-02 không đạt trong kịch bản thử.
-- **Finding:** ID, build, môi trường, bước tái hiện, bằng chứng và hậu quả.
-- **Risk:** khả năng thanh toán lặp, tác động tới tính toàn vẹn và khách hàng.
-- **Treatment:** Engineering thiết kế và triển khai biện pháp idempotency/đối soát phù hợp.
-- **Verification:** QA/AppSec kiểm tra lại retry, race và lỗi provider trên bản sửa.
-- **Decision:** Risk owner và người có thẩm quyền xem residual risk và release gate.
-- **Limitations:** phần điều kiện phía provider chưa thử hoặc bằng chứng chưa đầy đủ.
+- **Objective:** CO-02 failed in the tested scenario.
+- **Finding:** ID, build, environment, reproduction steps, evidence, and impact.
+- **Risk:** potential duplicate payment, impacting integrity and customers.
+- **Treatment:** Engineering designs and implements appropriate idempotency/reconciliation measures.
+- **Verification:** QA/AppSec retests retries, races, and provider errors on the fixed build.
+- **Decision:** Risk owner and authorized authority review residual risk and release gate.
+- **Limitations:** provider-side error conditions not yet tested or incomplete evidence.
 
-Không đánh dấu objective “verified” khi mới merge thay đổi. Chỉ sau khi có **bằng chứng retest và phạm vi phù hợp**, mới đánh giá lại trạng thái và rủi ro còn lại.
+Do not mark an objective "verified" upon merging a fix. Only after **retest evidence within proper scope** is obtained can status and residual risk be re-evaluated.
 
-## 21. Objectives với nhà cung cấp và shared responsibility
+## 21. Objectives with vendors and shared responsibility
 
-Một objective có thể trải qua **nhiều ranh giới sở hữu**. Ví dụ “bảo vệ dữ liệu khách hàng khi lưu” có thể cần:
+An objective can span **multiple ownership boundaries**. For instance, "protect customer data at rest" may require:
 
-- Nhà cung cấp cloud bảo vệ hạ tầng theo mô hình dịch vụ.
-- Platform team cấu hình quyền, network, key management và backup.
-- Application team kiểm tra authorization, masking và truy vấn.
-- Data owner quy định phân loại, retention, quyền chia sẻ.
-- Security/assessor xác minh evidence hoặc làm rõ giới hạn của tài liệu nhà cung cấp.
+- Cloud provider protecting infrastructure per service model.
+- Platform team configuring permissions, network, key management, and backups.
+- Application team enforcing authorization, masking, and queries.
+- Data owner defining classification, retention, and sharing rights.
+- Security/assessor verifying evidence or clarifying vendor report limitations.
 
-Không nên viết objective “đã đạt vì dùng managed database”. Cần phân tích chính xác controls phía nhà cung cấp và controls thuộc trách nhiệm của khách hàng.
+Do not write "objective met because we use a managed database." Precisely analyze provider-side controls versus customer-responsibility controls.
 
-### 21.1. Ma trận trách nhiệm minh họa
+### 21.1. Illustrative responsibility matrix
 
-| Control objective | Đơn vị chịu trách nhiệm một phần | Evidence cần xem |
+| Control objective | Partially responsible parties | Evidence to review |
 | --- | --- | --- |
-| Chỉ workload được phép truy cập DB | Cloud/provider + Platform + Application | Shared-responsibility model, IAM config, application/AuthZ tests |
-| Dữ liệu nhạy cảm được bảo vệ | Data owner + Platform + provider | Classification, encryption configuration, key/role review |
-| Có thể khôi phục dịch vụ | Provider + SRE + Service Owner | SLA liên quan, backup design, restore exercise |
-| Đối tác không gây giao dịch trùng ngoài ý định | Payment provider + integration team | Contract/integration spec, retry/reconciliation tests |
-| Sự cố được thông báo và điều tra | Provider + Security Operations + Service Owner | Incident terms, alert tests, escalation runbook |
+| Only permitted workloads access DB | Cloud/provider + Platform + Application | Shared-responsibility model, IAM config, application/AuthZ tests |
+| Sensitive data is protected | Data owner + Platform + provider | Classification, encryption configuration, key/role reviews |
+| Service can be recovered | Provider + SRE + Service Owner | Relevant SLAs, backup design, restore exercises |
+| Partner causes no unintended duplicate transactions | Payment provider + integration team | Contract/integration spec, retry/reconciliation tests |
+| Incidents are notified and investigated | Provider + Security Operations + Service Owner | Incident terms, alert tests, escalation runbooks |
 
-Báo cáo kiểm toán/chứng nhận của provider có thể hỗ trợ một phần evidence, nhưng cần xem **đúng kỳ, phạm vi hệ thống, ngoại lệ và các controls phía khách hàng còn phải thực hiện**.
+Provider audit reports/certifications can supply part of the evidence, yet one must check **the period, system scope, exceptions, and customer-side controls still required**.
 
-## 22. Khi nào phải cập nhật hoặc ngừng sử dụng objective?
+## 22. When must an objective be updated or retired?
 
-Control objectives không nên giữ nguyên khi điều kiện thực tế thay đổi. Các triggers:
+Control objectives must not remain static when real conditions change. Triggers include:
 
-- Tài sản hoặc mục tiêu nghiệp vụ thay đổi tính trọng yếu.
-- Thêm dữ liệu nhạy cảm, tenant mới, actor mới hoặc luồng dữ liệu mới.
-- Đổi AuthN/AuthZ, cơ chế mã hóa/khóa, cloud, API, broker, worker hay provider.
-- Xuất hiện lỗ hổng/kỹ thuật tấn công làm control hiện tại không còn đủ.
-- Test, audit, incident hoặc telemetry cho thấy thiết kế/triển khai thất bại.
-- Nghĩa vụ áp dụng, hợp đồng hoặc phiên bản tiêu chuẩn được tổ chức lựa chọn thay đổi.
-- Service chuyển quyền sở hữu, đưa lên production mới hoặc ngừng vận hành.
-- Bằng chứng cũ không còn đại diện cho bản build hoặc cấu hình mục tiêu.
+- Assets or business objectives change in criticality.
+- Adding sensitive data, new tenants, new actors, or new data flows.
+- Changing AuthN/AuthZ, encryption/key mechanisms, cloud, API, broker, worker, or provider.
+- Emergence of vulnerabilities/attack techniques rendering current controls insufficient.
+- Tests, audits, incidents, or telemetry revealing design/implementation failures.
+- Changes in applicable obligations, contracts, or chosen standard versions.
+- Service changes ownership, enters new production environments, or is decommissioned.
+- Prior evidence no longer represents the target build or configuration.
 
-### 22.1. Ví dụ thay đổi objective CO-01
+### 22.1. Example of updating objective CO-01
 
-Ban đầu mọi thao tác chuyển tiền đi qua REST API và được kiểm tra quyền theo tài khoản.
+Initially all transfer operations went through a REST API and checked account permissions.
 
-Sau đó nhóm thêm worker chạy lịch qua broker. Việc cập nhật phải:
+Later, the team added a worker executing schedules via a broker. Updating must:
 
-1. Xác nhận objective vẫn bao quát **mọi thao tác gây tác động**, không chỉ REST.
-2. Cập nhật phạm vi: scheduler, producer/consumer identities, transaction state và quyền worker.
-3. Thêm yêu cầu và controls cho các entry points mới.
-4. Bổ sung tests/evidence về event validity, quyền workload và đường xử lý nền.
-5. Đánh giá lại những claim/evidence cũ có còn phù hợp.
-6. Xem xét findings và residual risk cho phiên bản mới.
+1. Confirm the objective still covers **all state-changing operations**, not just REST.
+2. Update scope: scheduler, producer/consumer identities, transaction states, and worker permissions.
+3. Add requirements and controls for the new entry points.
+4. Add tests/evidence on event validity, workload permissions, and background paths.
+5. Re-evaluate whether old claims/evidence remain valid.
+6. Review findings and residual risk for the new version.
 
-Nếu một objective không còn áp dụng vì chức năng đã ngừng, cần **ghi rationale và bằng chứng ngừng hoạt động/thu hồi quyền**, giữ lịch sử thay vì xóa không dấu vết.
+If an objective no longer applies because a feature was retired, **record the rationale and evidence of decommissioning/permission revocation**, keeping history rather than deleting without trace.
 
-## 23. Báo cáo mức đáp ứng control objective
+## 23. Reporting control objective fulfillment
 
-Một báo cáo dành cho người ra quyết định nên có **tình trạng và độ tin cậy**, không chỉ cột Yes/No.
+A report for decision-makers should show **status and confidence**, not merely a Yes/No column.
 
-| Objective | Thiết kế | Triển khai | Kiểm chứng | Khoảng trống và hành động |
+| Objective | Design | Implementation | Verification | Gaps and actions |
 | --- | --- | --- | --- | --- |
-| CO-01: quyền trên lịch chuyển | Reviewed | Implemented | Một số đường đã verified | Chờ negative test trên worker/admin path |
-| CO-02: không chuyển trùng | Revised | Fix in progress | Failed concurrency test trước sửa | Owner sửa, retest, release decision |
-| CO-03: bí mật/quyền workload | Reviewed | Implemented | IAM review pending | Chưa đủ evidence runtime |
-| CO-04: auditability | Reviewed | Partial | Log correlation test fail | Bổ sung event mapping, retest |
-| CO-05: khôi phục | Designed | Implemented | Restore drill pending | Cần bằng chứng RTO/RPO theo nghiệp vụ |
-| CO-06: thay đổi được kiểm soát | Reviewed | Implemented | Pipeline approvals reviewed | Kiểm tra drift và break-glass access |
+| CO-01: schedule permissions | Reviewed | Implemented | Some paths verified | Awaiting negative tests on worker/admin paths |
+| CO-02: no duplicate transfers | Revised | Fix in progress | Failed pre-fix concurrency test | Owner fixing, retest, release decision |
+| CO-03: secrets/workload rights | Reviewed | Implemented | IAM review pending | Insufficient runtime evidence |
+| CO-04: auditability | Reviewed | Partial | Log correlation test failed | Add event mapping, retest |
+| CO-05: recovery | Designed | Implemented | Restore drill pending | Need business-aligned RTO/RPO evidence |
+| CO-06: controlled changes | Reviewed | Implemented | Pipeline approvals reviewed | Check drift and break-glass access |
 
-Mọi dòng trên là **tình huống giả định của bài học**. Trạng thái “reviewed”, “implemented” hay “verified” phải có **định nghĩa, người xác nhận và bằng chứng** trong tổ chức thật.
+All rows above are **hypothetical lesson scenarios**. Statuses like "reviewed", "implemented", or "verified" must have **definitions, confirmer, and evidence** in a real organization.
 
-### 23.1. Câu hỏi dành cho lãnh đạo
+### 23.1. Questions for leadership
 
-- Mục tiêu kiểm soát nào quan trọng nhất đối với tài sản và rủi ro của chúng ta?
-- Mục tiêu nào chưa có owner, control đủ mạnh hoặc evidence có thể tin cậy?
-- Những vấn đề chưa đạt có vượt ngưỡng chấp nhận rủi ro không?
-- Có controls bị trùng lặp kém hiệu quả hay một control chung tạo single point of failure?
-- Ngoại lệ nào đang quá hạn hoặc biện pháp bù trừ chưa được kiểm chứng?
-- Bằng chứng và tiêu chí hôm nay có còn đúng với production và đe dọa ngày mai không?
+- Which control objectives matter most for our assets and risks?
+- Which objectives lack an owner, sufficiently strong controls, or trustworthy evidence?
+- Do unmet items exceed risk tolerance thresholds?
+- Are there redundant ineffective controls, or a single shared control creating a single point of failure?
+- Which exceptions are overdue, or have unverified compensating measures?
+- Do today's evidence and criteria still hold for production and tomorrow's threats?
 
-Control objective hiệu quả phải hỗ trợ **hành động và giám sát**, chứ không chỉ giúp tổ chức hoàn thành bảng kiểm.
+Effective control objectives must drive **action and oversight**, not merely help an organization complete a checklist.
 
-## 24. Sai lầm thường gặp
+## 24. Common mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Nhầm objective với công cụ (“phải mua X”) | Khóa phương án triển khai, không chứng minh được kết quả | Viết outcome theo rủi ro, chọn technology sau |
-| Objective quá rộng: “luôn an toàn” | Không thể xác định pass/fail | Giới hạn tài sản, luồng, điều kiện và tiêu chí |
-| Sao chép nguyên controls từ tiêu chuẩn không xét phạm vi | Thừa hoặc thiếu kiểm soát phù hợp | Risk-based selection và hồ sơ áp dụng |
-| Coi các tiêu chuẩn khác nhau là tương đương tự động | Mapping sai và thiếu nghĩa vụ cụ thể | Đọc yêu cầu/phiên bản, so sánh phạm vi và evidence |
-| Có policy là đánh dấu objective đạt | Thiết kế và runtime có thể khác nhau | Tách design/implementation/operating evidence |
-| Chỉ có một test pass cho objective rộng | Bỏ sót nhiều actor, route hoặc failure case | Coverage matrix và negative tests theo scope |
-| Dùng scanner để kết luận logic nghiệp vụ đạt | Bỏ qua BOLA, giao dịch trùng, sai trạng thái | Threat model, integration và failure tests |
-| Không gắn owner và quyết định rủi ro | Findings không được xử lý hoặc bị chấp nhận sai quyền | RACI, risk owner, escalation |
-| Hạ objective khi test thất bại | Kết luận assurance bị bóp méo | Giữ tiêu chí, xử lý gap hoặc ngoại lệ hợp lệ |
-| Ghi “không áp dụng” vì thiếu ngân sách | Ẩn rủi ro chưa xử lý | Ghi gap/treatment và quyết định đúng thẩm quyền |
-| Không nêu version/environment | Dùng bằng chứng cũ cho release mới | Versioned evidence và reassessment triggers |
-| Không kiểm tra responsibilities của nhà cung cấp | Bỏ qua controls phía khách hàng | Shared-responsibility mapping |
-| Chỉ đánh giá một lần khi audit | Controls mất hiệu lực trong vận hành | CI/CD, monitoring, periodic/event-driven reviews |
-| Xóa lịch sử objective/exception | Không thể audit quyết định cũ | Giữ version, rationale, approvals và retest records |
+| Confusing an objective with a tool ("must buy X") | Locks implementation, fails to prove outcomes | Write risk-based outcomes; pick technology afterward |
+| Overly broad objective: "always secure" | Impossible to determine pass/fail | Bound assets, flows, conditions, and criteria |
+| Copying controls verbatim from standards without scoping | Excessive or missing suitable controls | Risk-based selection and applicability records |
+| Treating different standards as automatically equivalent | Wrong mappings and missed obligations | Read requirements/editions, compare scope and evidence |
+| Marking an objective met just because a policy exists | Design and runtime can diverge | Separate design/implementation/operating evidence |
+| One passing test for a broad objective | Misses actors, routes, or failure cases | Scoped coverage matrix and negative tests |
+| Using a scanner to conclude business logic passes | Misses BOLA, duplicate transactions, bad state | Threat model, integration and failure tests |
+| No owner or risk decision attached | Findings go unaddressed or wrongly accepted | RACI, risk owner, escalation |
+| Lowering the objective when tests fail | Distorts assurance conclusions | Keep criteria; resolve gap or valid exception |
+| Marking "not applicable" due to budget | Hides untreated risks | Record gap/treatment and proper authority decision |
+| Omitting version/environment | Using stale evidence for new releases | Versioned evidence and reassessment triggers |
+| Ignoring vendor responsibilities | Misses customer-side controls | Shared-responsibility mapping |
+| Assessing only once during an audit | Controls degrade in operations | CI/CD, monitoring, periodic/event-driven reviews |
+| Deleting objective/exception history | Unable to audit past decisions | Preserve versions, rationale, approvals, and retest records |
 
-## 25. Checklist thực hành
+## 25. Practical checklist
 
-Trước khi xác nhận một control objective đã được định nghĩa và đưa vào chương trình assurance:
+Before confirming a control objective is defined and placed into an assurance program:
 
-- [ ] Objective diễn tả **kết quả bảo vệ mong muốn**, không chỉ tên công cụ hoặc hoạt động?
-- [ ] Có liên kết mục tiêu nghiệp vụ, tài sản, rủi ro và nghĩa vụ áp dụng?
-- [ ] Có ghi phạm vi: hệ thống, dữ liệu, actor, trust boundaries, môi trường và phiên bản?
-- [ ] Có tiêu chí có thể kiểm chứng, được chốt trước khi đánh giá?
-- [ ] Có người sở hữu objective, controls và rủi ro còn lại?
-- [ ] Đã chọn controls dựa trên rủi ro, xem xét preventive/detective/corrective/recovery khi cần?
-- [ ] Các yêu cầu triển khai và hành vi khi lỗi đã được xác định?
-- [ ] Đã đánh giá design effectiveness và thực tế operating effectiveness?
-- [ ] Mỗi claim quan trọng có plan kiểm chứng, người đánh giá và bằng chứng tương ứng?
-- [ ] Có negative tests, các đường phụ, background, admin và failure cases khi có liên quan?
-- [ ] Evidence có scope, build/config, môi trường, thời điểm, nguồn gốc và giới hạn?
-- [ ] Có phân biệt planned, implemented, verified, failed và insufficient evidence?
-- [ ] Findings có owner, hướng khắc phục, hạn và acceptance criteria/điều kiện retest?
-- [ ] Những risk exceptions được phê duyệt đúng quyền và có mốc tái đánh giá?
-- [ ] Có mapping standards theo đúng **ấn bản và phạm vi** chứ không giả định tương đương?
-- [ ] Có trigger cập nhật objective khi hệ thống, vendor hoặc môi trường đe dọa thay đổi?
-- [ ] Báo cáo assurance nói rõ **điều đã được chứng minh và phần chưa được chứng minh**?
+- [ ] Does the objective express a **desired protective outcome**, not just a tool or activity name?
+- [ ] Is it linked to business objectives, assets, risks, and applicable obligations?
+- [ ] Is scope documented: systems, data, actors, trust boundaries, environments, and versions?
+- [ ] Are there verifiable criteria finalized prior to assessment?
+- [ ] Are owners assigned for the objective, controls, and residual risk?
+- [ ] Were controls chosen based on risk, considering preventive/detective/corrective/recovery as needed?
+- [ ] Are implementation requirements and failure behaviors defined?
+- [ ] Have both design effectiveness and actual operating effectiveness been evaluated?
+- [ ] Does every critical claim have a verification plan, assessor, and matching evidence?
+- [ ] Are negative tests, secondary paths, background, admin, and failure cases included where relevant?
+- [ ] Does evidence include scope, build/config, environment, timestamp, provenance, and limitations?
+- [ ] Are planned, implemented, verified, failed, and insufficient evidence distinguished?
+- [ ] Do findings have owners, remediation plans, deadlines, and acceptance/retest criteria?
+- [ ] Are risk exceptions approved under proper authority with reassessment milestones?
+- [ ] Are standards mapped by exact **edition and scope** rather than assumed equivalence?
+- [ ] Are there triggers to update the objective when systems, vendors, or threat environments change?
+- [ ] Does the assurance report clearly state **what was proven and what remains unproven**?
 
-Checklist là công cụ hỗ trợ; nó không thay thế nội dung điều khoản chính thức của các tiêu chuẩn hoặc đánh giá chuyên môn khi áp dụng cho một hệ thống thật.
+A checklist is a supporting tool; it does not replace official standard clause texts or expert judgment when applied to a real system.
 
-## 26. Bài tập vận dụng
+## 26. Practice exercises
 
-**Bài 1 — Phân biệt objective/control/evidence.** Cho các phát biểu: “Chỉ người có quyền mới xem dữ liệu khách hàng”, “Sử dụng Spring Security ở service layer”, “Integration test truy cập chéo tenant pass”, “Tạo risk ticket để sửa lỗi”. Hãy phân loại từng phát biểu và chỉ ra cái nào chưa đủ làm assurance conclusion.
+**Exercise 1 — Distinguish objective/control/evidence.** Given the statements: "Only authorized users view customer data", "Use Spring Security in the service layer", "Cross-tenant access integration test passed", "Create a risk ticket to fix the bug". Classify each statement and identify which are insufficient as an assurance conclusion.
 
-**Bài 2 — Viết objective.** Một dịch vụ lưu hồ sơ khách hàng có API, export CSV, object storage và background sync. Hãy viết một control objective bảo vệ tính bí mật có scope, kết quả kỳ vọng, rủi ro và phương pháp xác minh; sau đó chọn ba controls khác nhau để đáp ứng.
+**Exercise 2 — Write an objective.** A service storing customer profiles has an API, CSV export, object storage, and background sync. Write a confidentiality control objective with scope, expected outcome, risk, and verification method; then select three distinct controls to fulfill it.
 
-**Bài 3 — Mapping chuẩn.** Tổ chức lựa chọn một tiêu chuẩn bảo mật và một bộ yêu cầu ứng dụng. Hãy mô tả cách xây bảng mapping nguồn → objective → requirement → control → evidence, nêu vì sao các mục cùng chủ đề chưa chắc tương đương.
+**Exercise 3 — Standard mapping.** An organization selects a security standard and a set of application requirements. Describe how to build a mapping table of source → objective → requirement → control → evidence, explaining why items under the same topic may not be equivalent.
 
-**Bài 4 — Thiết kế hay vận hành?** Có tài liệu quy định quyền tối thiểu nhưng một service account production vẫn có quyền đọc mọi secret. Hãy đánh giá trạng thái design effectiveness, operating effectiveness, finding, residual risk và phương án khắc phục.
+**Exercise 4 — Design or operation?** A document specifies least privilege, yet a production service account still has read access to every secret. Assess design effectiveness, operating effectiveness, finding, residual risk, and remediation options.
 
-**Bài 5 — Evidence chưa đủ.** Một API trả 403 khi Bob gọi endpoint của Alice, nhưng token của Bob hết hạn. Hãy nêu vì sao bằng chứng chưa hỗ trợ CO-AUTHZ-01 và thiết kế test bổ sung để xác minh đúng quyền nghiệp vụ.
+**Exercise 5 — Insufficient evidence.** An API returns 403 when Bob calls Alice's endpoint, but Bob's token was expired. Explain why this evidence does not support CO-AUTHZ-01 and design an additional test to properly verify business permissions.
 
-**Bài 6 — Giao dịch trùng.** Một worker xử lý queue theo cơ chế retry. Hãy tạo control objective, requirements, controls, tests và evidence nhằm chứng minh một lệnh kinh doanh không bị thực thi trùng trong kịch bản đồng thời và provider timeout.
+**Exercise 6 — Duplicate transactions.** A worker processes a queue using retries. Create a control objective, requirements, controls, tests, and evidence to prove a business order is not executed twice under concurrency and provider timeout scenarios.
 
-**Bài 7 — SoA và ngoại lệ.** Một team loại trừ yêu cầu kiểm chứng backup/restore vì “dự án không đủ thời gian”. Hãy giải thích khi nào có thể nói “không áp dụng” và khi nào phải ghi control gap, đánh giá rủi ro, kế hoạch/ngoại lệ theo thẩm quyền.
+**Exercise 7 — SoA and exceptions.** A team excludes backup/restore verification because "the project lacks time." Explain when "not applicable" can be stated versus when to record a control gap, risk assessment, and authorized plan/exception.
 
-**Bài 8 — Báo cáo lãnh đạo.** Tạo bảng năm objectives của dịch vụ thanh toán với owner, risk, status thiết kế/triển khai/kiểm chứng, confidence, open findings và quyết định cần trình. Chỉ rõ trường hợp nào chưa thể kết luận.
+**Exercise 8 — Leadership reporting.** Create a table of five objectives for a payment service with owner, risk, design/implementation/verification status, confidence, open findings, and decisions to escalate. Explicitly indicate which cases cannot yet be concluded.
 
-**Bài 9 — Continuous assurance.** Sau release, cloud team đổi IAM policy và provider đổi retry behavior. Hãy chỉ ra objectives nào cần reassess, evidence nào có thể không còn hiệu lực, trigger nào phải hoạt động và ai cần phê duyệt residual risk.
+**Exercise 9 — Continuous assurance.** Post-release, the cloud team changes an IAM policy and the provider changes retry behavior. Identify which objectives require reassessment, which evidence may become invalid, which triggers must fire, and who must approve residual risk.
 
-## 27. Kết luận
+## 27. Conclusion
 
-**Control objective** là phát biểu về **kết quả kiểm soát cần đạt** để quản lý rủi ro và bảo vệ tài sản trong một phạm vi cụ thể. Tiêu chuẩn và khung bảo mật giúp định hướng các kết quả này, nhưng cần được lựa chọn, giải thích và áp dụng phù hợp với bối cảnh, phiên bản và nghĩa vụ của tổ chức.
+A **control objective** is a statement of the **control outcome to be achieved** to manage risks and protect assets within a defined scope. Security standards and frameworks help guide these outcomes, but they must be selected, interpreted, and applied appropriately to the organization's context, editions, and obligations.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, mục tiêu kiểm soát chỉ mang lại assurance khi có thể nối được **mục tiêu bảo mật → rủi ro → control objective → requirements → controls → kiểm thử/audit → bằng chứng → kết luận và rủi ro còn lại**. Chất lượng của chuỗi này không nằm ở số lượng checklist được đánh dấu, mà ở khả năng **chứng minh controls phù hợp và vận hành hiệu quả, công bố giới hạn trung thực và duy trì việc đánh giá khi hệ thống thay đổi**.
+In **SECURITY_SECURITY_ASSURANCE**, control objectives only deliver assurance when they connect **security objectives → risks → control objectives → requirements → controls → testing/auditing → evidence → conclusions and residual risk**. The quality of this chain lies not in the number of checked boxes, but in the ability to **prove controls are suitable and operate effectively, transparently disclose limitations, and maintain assessment as the system evolves**.

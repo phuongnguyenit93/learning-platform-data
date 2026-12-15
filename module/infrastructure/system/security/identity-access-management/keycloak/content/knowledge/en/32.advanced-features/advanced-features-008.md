@@ -1,115 +1,115 @@
-# Tích hợp MCP hoặc giao thức mới theo tài liệu phiên bản
+# Integrating MCP or New Protocols Based on Versioned Documentation
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Model Context Protocol (MCP) cho phép ứng dụng AI truy cập công cụ và nguồn dữ liệu qua một giao thức chung. Khi một MCP server có thể đọc hồ sơ khách hàng, tra cứu đơn hàng hoặc thực hiện hoàn tiền, việc kết nối thành công mới là bước đầu. Hệ thống còn phải xác định ai cấp quyền, token dành cho dịch vụ nào, người dùng được gọi công cụ nào và quyền đó hết hiệu lực khi nào.
+Model Context Protocol (MCP) enables AI applications to access tools and data sources over a common protocol. Once an MCP server can read customer records, look up orders, or issue refunds, establishing connectivity is only the first step. The system must also determine who grants permissions, which service a token is intended for, which tools a user may invoke, and when those permissions expire.
 
-Trong kiến trúc này, Keycloak cung cấp nền tảng danh tính tập trung: realm, người dùng, group, role, đăng nhập, MFA và phiên. Bài học tập trung vào cách đặt nền tảng đó vào luồng ủy quyền của MCP qua HTTP, đồng thời xây dựng phương pháp đánh giá những giao thức mới theo đúng phiên bản. Các ví dụ dùng HTTP, JSON và mã giả, áp dụng độc lập với ngôn ngữ hay framework của ứng dụng.
+In this architecture, Keycloak provides the centralized identity foundation: realms, users, groups, roles, login, MFA, and sessions. This lesson focuses on placing that foundation into MCP's authorization flow over HTTP while building a methodology to evaluate emerging protocols accurately by version. Examples use HTTP, JSON, and pseudocode, independent of application language or framework.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân chia trách nhiệm giữa MCP client, MCP server và Keycloak.
-- Đọc ma trận tương thích, phân biệt hỗ trợ chính thức với tính năng thử nghiệm.
-- Thiết kế discovery, Authorization Code với PKCE, audience và scope cho một MCP server.
-- Chọn đăng ký client trước, Client ID Metadata Documents hoặc Dynamic Client Registration phù hợp.
-- Xây dựng kiểm thử liên thông và phương án vận hành trước khi mở quyền cho công cụ thực tế.
+- Divide responsibilities among the MCP client, MCP server, and Keycloak.
+- Read compatibility matrices, distinguishing official support from experimental features.
+- Design discovery, Authorization Code with PKCE, audience, and scopes for an MCP server.
+- Choose appropriately among pre-registered clients, Client ID Metadata Documents, or Dynamic Client Registration.
+- Build interoperability tests and operational plans before exposing real tools.
 
-**Mốc tài liệu:** bài đối chiếu tài liệu chính thức ngày 30/11/2026; trang release notes đang có Keycloak 26.8.0. Ví dụ chọn MCP `2026-07-28`. Đây là mốc của bài, không phải cam kết rằng mọi bản Keycloak 26.x hay mọi MCP client đều có cùng khả năng. Khi triển khai, ghi lại chính xác phiên bản Keycloak, SDK, client và feature flags đã kiểm chứng. [Release notes Keycloak](https://www.keycloak.org/docs/latest/release_notes/index.html)
+**Documentation baseline:** This lesson references official documentation as of 2026-11-30; release notes currently list Keycloak 26.8.0. Examples target MCP `2026-07-28`. This is the lesson's reference point, not a promise that every Keycloak 26.x release or every MCP client shares identical capabilities. In deployment, record the exact verified Keycloak version, SDKs, clients, and feature flags. [Keycloak Release Notes](https://www.keycloak.org/docs/latest/release_notes/index.html)
 
-## 2. Phân định đúng các vai trò
+## 2. Clearly Defining Roles
 
-| Thành phần | Trách nhiệm trong ví dụ | Không nên suy diễn |
-| --- | --- | --- |
-| Người dùng | Đăng nhập và cho phép ứng dụng thực hiện tác vụ trong phạm vi được cấp | Đăng nhập thành công không đồng nghĩa có mọi quyền nghiệp vụ |
-| MCP client | Khám phá cơ chế ủy quyền, khởi tạo luồng OAuth, giữ token và gọi MCP server | Ứng dụng desktop không giữ được một client secret dùng chung một cách đáng tin cậy |
-| Keycloak | Xác thực danh tính, áp dụng chính sách đăng nhập, cấp token | Bật một feature flag không tạo ra endpoint công cụ nghiệp vụ |
-| MCP server | Cung cấp công cụ, xác minh token, kiểm tra quyền và quyền sở hữu dữ liệu | Nhận một JWT có chữ ký hợp lệ chưa đủ để cho phép hành động |
-| API phía sau | Bảo vệ dữ liệu và hành động thuộc miền nghiệp vụ | Không mặc nhiên chấp nhận token vốn chỉ dành cho MCP server |
+| Component | Responsibility in example | Do not infer |
+|---|---|---|
+| User | Logs in and authorizes the app to act within granted scope | Successful login does not imply all business permissions |
+| MCP client | Discovers authorization mechanisms, initiates OAuth flows, holds tokens, calls MCP server | Desktop apps cannot reliably protect a shared client secret |
+| Keycloak | Authenticates identities, enforces login policies, issues tokens | Enabling a feature flag does not create business tool endpoints |
+| MCP server | Exposes tools, verifies tokens, enforces permissions and data ownership | Receiving a validly signed JWT is not enough to permit action |
+| Backend APIs | Protect business-domain data and actions | Must not blindly accept tokens meant only for the MCP server |
 
-MCP server được bảo vệ đóng vai trò OAuth resource server; MCP client là OAuth client; Keycloak đảm nhiệm authorization server. Phần authorization của MCP áp dụng cho HTTP. Với `stdio`, mô hình cấp credentials thuộc môi trường chạy cục bộ và không được bê nguyên sơ đồ OAuth qua HTTP sang áp dụng. [Vai trò và phạm vi MCP Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
+A protected MCP server acts as an OAuth resource server; the MCP client is an OAuth client; Keycloak serves as the authorization server. MCP's authorization specification applies to HTTP. For `stdio`, credential provisioning belongs to the local execution environment and the HTTP OAuth diagram must not be copied verbatim onto it. [MCP Authorization Roles and Scope](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as MCP client
     participant M as MCP server
     participant K as Keycloak
-    C->>M: Yêu cầu được bảo vệ, chưa có token
-    M-->>C: 401 + địa chỉ metadata của resource
-    C->>M: Đọc Protected Resource Metadata
+    C->>M: Protected request without token
+    M-->>C: 401 + resource metadata location
+    C->>M: Fetch Protected Resource Metadata
     M-->>C: Resource URI + authorization_servers
-    C->>K: Đọc metadata của authorization server
-    K-->>C: Issuer, endpoints và khả năng OAuth
+    C->>K: Fetch authorization server metadata
+    K-->>C: Issuer, endpoints, and OAuth capabilities
     C->>K: Authorization Code + PKCE + resource + scope
-    K->>U: Đăng nhập, MFA và chấp thuận theo cấu hình
-    K-->>C: Authorization code qua redirect đã đăng ký
-    C->>K: Đổi code với code_verifier và resource
+    K->>U: Login, MFA, and consent per config
+    K-->>C: Authorization code via registered redirect
+    C->>K: Exchange code with code_verifier and resource
     K-->>C: Access token
-    C->>M: Yêu cầu MCP + Bearer access token
-    M->>M: Kiểm tra token và quyền nghiệp vụ
-    M-->>C: Kết quả trong phạm vi được phép
+    C->>M: MCP request + Bearer access token
+    M->>M: Verify token and business permissions
+    M-->>C: Result within permitted scope
 ```
 
-Sơ đồ đã lược bớt các thông điệp khởi tạo MCP để làm rõ ủy quyền. Khi hiện thực, SDK vẫn phải thực hiện lifecycle và transport đúng phiên bản MCP đã chọn.
+The diagram omits MCP initialization messages to highlight authorization. In implementation, SDKs must still run lifecycle and transport exchanges matching the selected MCP version.
 
-## 3. Đọc ma trận phiên bản trước khi cấu hình
+## 3. Reading the Version Matrix Before Configuring
 
-Một câu như “Keycloak hỗ trợ MCP” chưa đủ cho quyết định triển khai. Cần hỏi: phiên bản MCP nào, yêu cầu bắt buộc nào, khả năng nào của Keycloak đang bật và client thực tế có dùng được chúng hay không?
+A statement like "Keycloak supports MCP" is insufficient for deployment decisions. Ask: which MCP version, which mandatory requirements, which Keycloak capabilities are enabled, and can the real client actually use them?
 
-Tại mốc tài liệu của bài, hướng dẫn Keycloak phân loại:
+At this lesson's documentation baseline, the Keycloak guide classifies:
 
-| Phiên bản MCP | Mức tương thích được hướng dẫn Keycloak công bố |
-| --- | --- |
+| MCP version | Compatibility level published by Keycloak guide |
+|---|---|
 | `2025-03-26` | Supported |
 | `2025-06-18` | Experimental |
 | `2025-11-25` | Experimental |
 | `2026-07-28` | Experimental |
 
-`resource-indicators` và `cimd` được hướng dẫn MCP của Keycloak đánh dấu experimental. RFC 9728 thuộc trách nhiệm MCP server. [Ma trận tương thích Keycloak–MCP](https://www.keycloak.org/securing-apps/mcp-authz-server)
+`resource-indicators` and `cimd` are marked experimental in Keycloak's MCP guide. RFC 9728 is the MCP server's responsibility. [Keycloak–MCP Compatibility Matrix](https://www.keycloak.org/securing-apps/mcp-authz-server)
 
-Đọc các từ khóa chuẩn một cách chính xác:
+Read normative keywords accurately:
 
-- **MUST**: yêu cầu bắt buộc của phiên bản giao thức.
-- **SHOULD**: kỳ vọng mạnh; cần hiểu lý do và hệ quả trước khi chọn ngoại lệ.
-- **MAY**: khả năng tùy chọn; không thể giả định hai sản phẩm đều triển khai.
+- **MUST**: mandatory requirement of that protocol version.
+- **SHOULD**: strong expectation; understand reasons and consequences before choosing an exception.
+- **MAY**: optional capability; cannot assume both products implement it.
 
-Một thử nghiệm chỉ chứng minh người dùng đăng nhập và gọi được công cụ chưa chứng minh toàn bộ yêu cầu của giao thức đã được đáp ứng. Ngược lại, việc một khả năng đang experimental cũng không có nghĩa luồng thử nghiệm chắc chắn thất bại. Nó làm thay đổi mức bảo đảm và cách quản lý thay đổi của hệ thống.
+A test proving a user can sign in and invoke a tool does not prove all protocol requirements are satisfied. Conversely, an experimental capability does not mean a test flow is doomed to fail; it changes assurance levels and change-management practices.
 
-Khi dùng feature flags, chỉ bật tính năng cần thiết và lưu cấu hình cùng bản triển khai. Keycloak cho phép chọn tên feature có phiên bản; tên không gắn phiên bản có thể được ánh xạ khác sau khi nâng cấp. Không dùng việc bật hàng loạt tính năng preview như một cách xử lý thiếu khả năng chưa xác định. [Cơ chế feature và versioning](https://www.keycloak.org/server/features)
+When using feature flags, enable only required features and store configuration alongside the deployment. Keycloak allows specifying versioned feature names; unversioned names may map differently after upgrades. Never bulk-enable preview features as a workaround for an unidentified missing capability. [Feature Mechanism and Versioning](https://www.keycloak.org/server/features)
 
-## 4. Bài toán mẫu: trợ lý tra cứu đơn hàng
+## 4. Sample Scenario: Order Lookup Assistant
 
-Doanh nghiệp muốn một ứng dụng trợ lý tra cứu đơn hàng của nhân viên hỗ trợ. Một số nhân viên có thêm quyền hoàn tiền. Nhóm hạ tầng giữ Keycloak làm nơi quản lý danh tính, còn nhóm nghiệp vụ vận hành MCP server.
+An enterprise wants an assistant application for support agents to look up orders. Some agents also have refund authority. Infrastructure runs Keycloak for identity, while the business team operates the MCP server.
 
-Các định danh giả định của bài:
+Hypothetical identifiers for the lesson:
 
-| Thuộc tính | Giá trị mẫu | Ý nghĩa |
-| --- | --- | --- |
-| Realm | `workforce` | Miền danh tính của nhân viên |
-| Issuer | `https://sso.example.com/realms/workforce` | Nơi phát hành token được tin cậy |
-| MCP resource URI | `https://orders-tools.example.com/mcp` | Tài nguyên mà client xin quyền truy cập |
-| Client đại diện resource server | `orders-mcp-resource` | Đối tượng cấu hình trong Keycloak |
-| MCP client đăng ký trước | `support-assistant` | Ứng dụng khởi tạo OAuth |
-| Redirect URI | `https://assistant.example.com/oauth/callback` | Nơi nhận authorization code |
-| Scope đọc | `orders:read` | Quyền yêu cầu đọc dữ liệu |
-| Scope hoàn tiền | `orders:refund` | Quyền yêu cầu thao tác hoàn tiền |
+| Property | Sample value | Meaning |
+|---|---|---|
+| Realm | `workforce` | Employee identity domain |
+| Issuer | `https://sso.example.com/realms/workforce` | Trusted token issuer |
+| MCP resource URI | `https://orders-tools.example.com/mcp` | Resource the client requests access to |
+| Client representing resource server | `orders-mcp-resource` | Configuration object in Keycloak |
+| Pre-registered MCP client | `support-assistant` | Application initiating OAuth |
+| Redirect URI | `https://assistant.example.com/oauth/callback` | Destination receiving authorization code |
+| Read scope | `orders:read` | Scope requesting data reads |
+| Refund scope | `orders:refund` | Scope requesting refund operations |
 
-Đây là tên do hệ thống mẫu tự thiết kế, không phải scope chuẩn bắt buộc của MCP. Tên client trong Keycloak, URL tài nguyên và audience là những khái niệm khác nhau dù có thể được cấu hình liên hệ với nhau.
+These are names designed for the sample system, not mandatory standard MCP scopes. Keycloak client names, resource URLs, and audiences are distinct concepts even though they can be linked through configuration.
 
-Thiết kế phân quyền ban đầu:
+Initial authorization design:
 
-| Hành động | Điều kiện tối thiểu trong ví dụ |
-| --- | --- |
-| `get_order` | Token dành cho MCP server, có `orders:read`, người dùng được phép xem đơn hàng thuộc tenant tương ứng |
-| `refund_order` | Các điều kiện nhận diện hợp lệ, có `orders:refund`, role nghiệp vụ cho phép hoàn tiền, đơn hàng đáp ứng quy tắc tài chính |
+| Action | Minimum condition in example |
+|---|---|
+| `get_order` | Token intended for the MCP server, carries `orders:read`, user allowed to view orders in the corresponding tenant |
+| `refund_order` | Valid identity checks, carries `orders:refund`, business role allows refunds, order meets financial rules |
 
-Group giúp quản trị tập hợp nhân viên; role thể hiện một số quyền nghiệp vụ; scope thể hiện phạm vi cấp cho lần truy cập của ứng dụng. Không dùng chúng thay thế hoàn toàn cho nhau. Một scope có mặt trong token không tự chứng minh người dùng được hoàn tiền mọi đơn hàng.
+Groups help administer sets of employees; roles represent business permissions; scopes express the grant requested for an application session. Do not treat them as completely interchangeable. A scope present in a token does not by itself prove the user may refund any order.
 
-## 5. Discovery gồm hai loại metadata
+## 5. Discovery Involves Two Types of Metadata
 
-### 5.1. Metadata của tài nguyên tại MCP server
+### 5.1. Resource Metadata at the MCP Server
 
-Ví dụ tài liệu Protected Resource Metadata do MCP server hoặc lớp bảo vệ phía trước nó phục vụ:
+Example Protected Resource Metadata document served by the MCP server or a protective layer in front of it:
 
 ```http
 GET /.well-known/oauth-protected-resource HTTP/1.1
@@ -130,9 +130,9 @@ Host: orders-tools.example.com
 }
 ```
 
-Các URL trong tài liệu này là ví dụ thiết kế. `resource` phải nhất quán với tài nguyên được bảo vệ; `authorization_servers` chứa issuer được chấp nhận, không phải token endpoint hay trang đăng nhập. Metadata công khai mô tả cách xin quyền; nó không chứa credentials và không cấp quyền truy cập dữ liệu. [OAuth Protected Resource Metadata, RFC 9728](https://datatracker.ietf.org/doc/html/rfc9728)
+URLs in this document are design examples. `resource` must match the protected resource consistently; `authorization_servers` holds accepted issuers, not token endpoints or login pages. Public metadata describes how to request authorization; it contains no credentials and grants no data access. [OAuth Protected Resource Metadata, RFC 9728](https://datatracker.ietf.org/doc/html/rfc9728)
 
-Một challenge giúp client tìm metadata:
+A challenge helping the client locate metadata:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -140,51 +140,51 @@ WWW-Authenticate: Bearer resource_metadata="https://orders-tools.example.com/.we
 Cache-Control: no-store
 ```
 
-Với tài nguyên có path, không tự nối `/.well-known` vào cuối URL. Discovery phải theo quy tắc của phiên bản MCP và RFC tương ứng. MCP hiện mô tả cả cách tìm từ header lẫn well-known URI; client cần xử lý chúng theo thứ tự quy định. [Authorization Server Discovery của MCP](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/authorization-server-discovery)
+For resources with paths, do not naively append `/.well-known` to the end of the URL. Discovery must follow the rules of the MCP version and corresponding RFC. MCP currently describes discovery via both headers and well-known URIs; clients must process them in the specified order. [MCP Authorization Server Discovery](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/authorization-server-discovery)
 
-### 5.2. Metadata của máy chủ ủy quyền tại Keycloak
+### 5.2. Authorization Server Metadata at Keycloak
 
-Keycloak có OIDC Discovery theo realm:
+Keycloak provides per-realm OIDC Discovery:
 
 ```text
 https://sso.example.com/realms/workforce/.well-known/openid-configuration
 ```
 
-Client đọc các trường như `issuer`, `authorization_endpoint`, `token_endpoint`, `jwks_uri`, các phương thức xác thực token endpoint và phương thức PKCE được công bố. Tránh cố định các endpoint bằng cách suy đoán từ URL nội bộ, nhất là khi có reverse proxy hoặc một path gốc được cấu hình riêng. [Các endpoint OIDC của Keycloak](https://www.keycloak.org/securing-apps/oidc-layers)
+The client reads fields such as `issuer`, `authorization_endpoint`, `token_endpoint`, `jwks_uri`, supported token endpoint authentication methods, and advertised PKCE methods. Avoid hardcoding endpoints by guessing from internal URLs, especially behind reverse proxies or custom root paths. [Keycloak OIDC Endpoints](https://www.keycloak.org/securing-apps/oidc-layers)
 
-Authorization Server Metadata theo RFC 8414 mô tả endpoint và khả năng của authorization server. Khi issuer có path, vị trí well-known của RFC 8414 có quy tắc riêng; không mặc định nó giống vị trí well-known của OIDC. [OAuth Authorization Server Metadata, RFC 8414](https://datatracker.ietf.org/doc/html/rfc8414)
+Authorization Server Metadata per RFC 8414 describes authorization server endpoints and capabilities. When an issuer includes a path, RFC 8414 well-known placement follows its own rules; do not assume it matches the OIDC well-known path. [OAuth Authorization Server Metadata, RFC 8414](https://datatracker.ietf.org/doc/html/rfc8414)
 
-Đối với triển khai mẫu, nhóm cần kiểm chứng ba điều riêng biệt:
+For the sample deployment, verify three things separately:
 
-1. Tài liệu resource trỏ đúng issuer công khai.
-2. Tài liệu của issuer trả đúng `issuer` và những endpoint truy cập được từ vị trí MCP client.
-3. MCP client hỗ trợ cơ chế discovery mà phiên bản giao thức yêu cầu.
+1. The resource document points to the right public issuer.
+2. The issuer document returns the expected `issuer` and endpoints reachable from the MCP client's location.
+3. The MCP client supports the discovery mechanism required by the protocol version.
 
-Discovery thành công không biến issuer vừa đọc thành issuer được tin cậy cho mọi hệ thống. Trust policy của môi trường vẫn phải giới hạn các máy chủ và tài nguyên được phép kết nối.
+Successful discovery does not make a newly read issuer trusted across all systems. The environment's trust policy must still restrict which servers and resources may be contacted.
 
-## 6. Cấu hình mẫu với client đăng ký trước
+## 6. Sample Configuration with a Pre-Registered Client
 
-Cách đăng ký trước phù hợp với thử nghiệm nội bộ có một ứng dụng đã biết. Nó giúp tách lỗi discovery, token và phân quyền khỏi lỗi đăng ký client động.
+Pre-registration fits internal pilots with a known application. It isolates discovery, token, and authorization bugs from dynamic client registration failures.
 
-### 6.1. Chuẩn bị realm và ứng dụng
+### 6.1. Preparing the Realm and Application
 
-Trong realm `workforce`, tạo một OIDC client `support-assistant` dùng Authorization Code. Đăng ký chính xác redirect URI mẫu; yêu cầu PKCE `S256`. Nếu đó là ứng dụng có backend giữ bí mật, cấu hình client authentication phù hợp và giữ credentials ở backend. Nếu là ứng dụng desktop hoặc mã chạy hoàn toàn trên máy người dùng, chọn mô hình public client tương ứng.
+In realm `workforce`, create an OIDC client `support-assistant` using Authorization Code. Register the exact sample redirect URI; require PKCE `S256`. If the app has a confidential backend, configure appropriate client authentication and keep credentials on the backend. If it is a desktop app or runs entirely on the user's device, choose the corresponding public client model.
 
-Tạo các client scope cần thiết, liên kết với client và kiểm tra phạm vi xuất hiện trong access token. Với scope tùy chọn, client phải yêu cầu scope đó. Chỉ đưa scope cần thiết vào lần truy cập; tách luồng đọc thông thường khỏi quyền hoàn tiền nếu trải nghiệm ứng dụng cho phép.
+Create the needed client scopes, attach them to the client, and inspect what appears in the access token. For optional scopes, the client must request them. Request only necessary scopes per access; separate routine reads from refund authority if app UX allows.
 
-Client scopes và protocol mappers của Keycloak quyết định dữ liệu phát hành trong token. Audience mapper có thể thêm audience của dịch vụ; resource server vẫn phải tự kiểm tra audience nhận được. Có thể dùng chức năng Evaluate để quan sát token dự kiến của một tổ hợp user, client và scope. [Client scopes và audience của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html#_client_scopes)
+Keycloak's client scopes and protocol mappers control data emitted in tokens. An Audience mapper can add the service audience; the resource server must still validate the received audience itself. You can use the Evaluate tool to preview the expected token for a user, client, and scope combination. [Keycloak Client Scopes and Audience](https://www.keycloak.org/docs/latest/server_admin/index.html#_client_scopes)
 
-### 6.2. Xử lý `resource` theo hướng dẫn phiên bản
+### 6.2. Handling `resource` per Version Guide
 
-Ví dụ sau chỉ bổ sung feature cho môi trường đã có cấu hình database, hostname và TLS phù hợp:
+The example below only adds the feature to an environment that already has appropriate database, hostname, and TLS configuration:
 
 ```text
 bin/kc.sh start --features=resource-indicators
 ```
 
-Trên Windows dùng `bin\kc.bat` tương ứng. Đây là cấu hình thử nghiệm theo mốc tài liệu, không phải lệnh dựng một hệ thống production hoàn chỉnh.
+On Windows, use `bin\kc.bat` accordingly. This is a test configuration per documentation baseline, not a command to stand up a full production system.
 
-Trong cấu hình client đại diện MCP server, thuộc tính cần đối chiếu là:
+In the client configuration representing the MCP server, the attribute to verify is:
 
 ```json
 {
@@ -196,40 +196,40 @@ Trong cấu hình client đại diện MCP server, thuộc tính cần đối ch
 }
 ```
 
-Đây là một mảnh ClientRepresentation để giải thích cấu hình, không phải file realm import đầy đủ. Với client đăng ký trước, cấu hình Audience mapper của client gọi trỏ tới resource-server client. Khi xử lý `resource`, Keycloak kiểm tra URI đã cấu hình; URI không hợp lệ dẫn tới `invalid_target`. `resource` ở token request phải khớp authorization request. [Thiết lập Resource Indicators trong Keycloak](https://www.keycloak.org/securing-apps/mcp-authz-server)
+This is a ClientRepresentation snippet illustrating configuration, not a complete realm import file. With pre-registered clients, configure an Audience mapper on the calling client pointing to the resource-server client. When processing `resource`, Keycloak checks the configured URI; an invalid URI yields `invalid_target`. `resource` in the token request must match the authorization request. [Configuring Resource Indicators in Keycloak](https://www.keycloak.org/securing-apps/mcp-authz-server)
 
-Không suy rằng bật flag sẽ tự cấu hình mọi quan hệ audience, scope hoặc bắt buộc mọi request phải có `resource`. Nhóm triển khai phải xem request thực tế và token thực tế.
+Do not assume enabling the flag automatically configures all audience/scope relationships or mandates `resource` on every request. The team must inspect actual requests and actual tokens.
 
-### 6.3. Nếu phiên bản chưa xử lý Resource Indicators
+### 6.3. If the Version Does Not Yet Handle Resource Indicators
 
-Có thể thiết kế client scope với audience cố định để token chỉ dùng được ở MCP server đã chọn. Đây là một biện pháp giới hạn token hữu ích, nhưng phải ghi rõ giới hạn: ánh xạ scope sang audience không chứng minh authorization server đã thực thi RFC 8707.
+You can design a client scope with a fixed audience so tokens work only at the chosen MCP server. This is a useful token-restriction measure, though note its limitation: mapping a scope to an audience does not prove the authorization server enforces RFC 8707.
 
-Nếu phiên bản MCP đang dùng yêu cầu client gửi `resource`, không bỏ tham số này ở client để làm cho bản tích hợp cũ chạy được. Cũng không bỏ kiểm tra `aud` tại MCP server. Các lựa chọn có thể xem xét là nâng cấp, dùng một lớp authorization broker thực sự triển khai phần còn thiếu, hoặc giới hạn hệ thống ở môi trường thử nghiệm với ngoại lệ được mô tả rõ. Broker thêm một ranh giới tin cậy và công việc vận hành; nó cần được đánh giá như một thành phần danh tính.
+If the MCP version in use requires clients to send `resource`, do not strip the parameter on the client just to make an older integration work. Nor should you skip `aud` verification at the MCP server. Options to consider include upgrading, introducing an authorization broker layer that genuinely implements the missing piece, or restricting the system to a test environment with a documented exception. A broker adds a trust boundary and operational work; evaluate it as an identity component.
 
-## 7. Quan sát luồng Authorization Code với PKCE
+## 7. Observing the Authorization Code Flow with PKCE
 
-### 7.1. Authorization request
+### 7.1. Authorization Request
 
-Ví dụ các tham số trước khi URL-encode:
+Example parameters before URL encoding:
 
 ```text
 response_type=code
 client_id=support-assistant
 redirect_uri=https://assistant.example.com/oauth/callback
 scope=openid orders:read
-state=<giá-trị-ngẫu-nhiên-gắn-với-lần-khởi-tạo>
-code_challenge=<BASE64URL-SHA256-của-code_verifier>
+state=<random-value-bound-to-initiation>
+code_challenge=<BASE64URL-SHA256-of-code_verifier>
 code_challenge_method=S256
 resource=https://orders-tools.example.com/mcp
 ```
 
-`openid` được thêm vì ứng dụng mẫu cũng cần đăng nhập OIDC. Truy cập MCP được bảo vệ dùng access token; ID token phục vụ ứng dụng đăng nhập và không được thay vào chỗ access token của resource server.
+`openid` is included because the sample app also needs OIDC login. Protected MCP access uses the access token; the ID token serves application login and must never substitute for the resource server's access token.
 
-Với PKCE, client tạo `code_verifier` riêng cho giao dịch, gửi giá trị biến đổi ở bước authorization và chứng minh sở hữu verifier khi đổi code. PKCE giảm rủi ro kẻ khác lấy authorization code rồi đổi lấy token. Nó không thay thế kiểm tra callback, quản lý giao dịch đăng nhập hoặc bảo vệ token sau khi được cấp. [PKCE, RFC 7636](https://datatracker.ietf.org/doc/html/rfc7636)
+With PKCE, the client generates a per-transaction `code_verifier`, sends the transformed challenge during authorization, and proves possession of the verifier when exchanging the code. PKCE reduces the risk of another party intercepting an authorization code and exchanging it for tokens. It does not replace callback checks, login transaction state management, or post-issuance token protection. [PKCE, RFC 7636](https://datatracker.ietf.org/doc/html/rfc7636)
 
-### 7.2. Token request
+### 7.2. Token Request
 
-Mẫu HTTP đã lược bỏ dữ liệu động và rút gọn bằng cách xuống dòng phần form cho dễ đọc; request thực tế phải dùng form URL-encoded đúng chuẩn:
+The HTTP sample omits dynamic data and wraps form lines for readability; real requests must be properly form URL-encoded:
 
 ```http
 POST /realms/workforce/protocol/openid-connect/token HTTP/1.1
@@ -240,17 +240,17 @@ Content-Type: application/x-www-form-urlencoded
  &client_id=support-assistant
  &code=<authorization-code>
  &redirect_uri=https%3A%2F%2Fassistant.example.com%2Foauth%2Fcallback
- &code_verifier=<verifier-của-cùng-giao-dịch>
+ &code_verifier=<verifier-for-same-transaction>
  &resource=https%3A%2F%2Forders-tools.example.com%2Fmcp
 ```
 
-Mẫu minh họa public client; confidential client phải bổ sung cơ chế xác thực token endpoint đã đăng ký. Không sao chép client secret vào MCP config được phân phối cho người dùng.
+The example illustrates a public client; a confidential client must include its registered token endpoint authentication mechanism. Never copy a client secret into user-distributed MCP configs.
 
-`resource` trả lời câu hỏi token nhằm truy cập tài nguyên nào; `scope` mô tả phạm vi truy cập yêu cầu. Đây là hai trục khác nhau. Một giá trị `resource` đúng không tự cấp quyền hoàn tiền, và `orders:read` không tự chỉ định dịch vụ nhận token. [Resource Indicators, RFC 8707](https://datatracker.ietf.org/doc/html/rfc8707)
+`resource` answers which resource the token intends to access; `scope` describes the requested access scope. These are two orthogonal axes. A valid `resource` does not grant refund rights, and `orders:read` does not specify which service receives the token. [Resource Indicators, RFC 8707](https://datatracker.ietf.org/doc/html/rfc8707)
 
-### 7.3. Access token mong đợi
+### 7.3. Expected Access Token
 
-Payload sau là dữ liệu minh họa sau khi xác minh JWT, không phải token có thể sử dụng:
+The payload below is illustrative data after JWT verification, not a usable token:
 
 ```json
 {
@@ -262,57 +262,57 @@ Payload sau là dữ liệu minh họa sau khi xác minh JWT, không phải toke
 }
 ```
 
-Token thật còn có thời hạn, chữ ký và các claim theo cấu hình. `tenant_id` là claim do hệ thống mẫu thiết kế; cần một nguồn dữ liệu đáng tin cậy và mapper được quản trị. Không cho client tự gửi tenant rồi biến nó thành claim tin cậy mà không đối chiếu quyền thành viên.
+A real token also contains expiration, signature, and configured claims. `tenant_id` is a claim designed for the sample system; it requires a trusted data source and a governed mapper. Never let a client self-submit a tenant and turn it into a trusted claim without checking membership rights.
 
-Không đánh giá bảo mật bằng việc decode payload rồi thấy các trường có vẻ đúng. Việc decode chỉ giúp quan sát; xác minh là một bước xử lý khác.
+Do not assess security merely by decoding the payload and seeing fields that look right. Decoding only inspects; verification is a separate step.
 
-## 8. MCP server phải kiểm tra cả token lẫn hành động
+## 8. The MCP Server Must Verify Both Token and Action
 
-Có thể tổ chức xử lý thành hai bước rõ ràng:
+Processing can be structured into two clear steps:
 
 ```text
 verify_access_token(request):
-    lấy Bearer token từ Authorization header
-    xác minh bằng thư viện OAuth/JWT đã được duy trì
-    chỉ dùng issuer và nguồn khóa nằm trong cấu hình tin cậy
-    kiểm tra thuật toán được cho phép, chữ ký, exp và nbf nếu có
-    kiểm tra iss bằng issuer được cấu hình
-    kiểm tra aud chứa đúng resource URI của MCP server
-    trả về ngữ cảnh danh tính đã được xác minh
+    extract Bearer token from Authorization header
+    verify with a maintained OAuth/JWT library
+    use only trusted issuer and key sources from configuration
+    check allowed algorithm, signature, exp, and nbf if present
+    verify iss equals configured issuer
+    verify aud contains the exact resource URI of the MCP server
+    return verified identity context
 
 authorize_tool(identity, tool_name, arguments):
-    tìm chính sách cho tool_name từ cấu hình phía server
-    kiểm tra scope đã được cấp và role nghiệp vụ cần thiết
-    xác định tenant và quyền đối với đối tượng từ dữ liệu tin cậy
-    kiểm tra trạng thái nghiệp vụ của thao tác
-    chỉ thực thi khi tất cả điều kiện đều đạt
+    look up policy for tool_name from server-side config
+    check granted scopes and required business roles
+    determine tenant and object permissions from trusted data
+    verify business state of the operation
+    execute only if all conditions pass
 ```
 
-Đây là mã giả kiến trúc, không phải hướng dẫn tự viết bộ xác minh mật mã. Cache JWKS cần hỗ trợ việc xoay khóa và giới hạn truy xuất lại; không lấy URL khóa tùy ý từ một token chưa xác minh. Đồng hồ và độ lệch thời gian cho phép phải được kiểm soát.
+This is architectural pseudocode, not instructions to hand-roll cryptographic verification. JWKS caching must handle key rotation and rate-limit refreshes; never fetch keys from an arbitrary URL inside an unverified token. Clocks and clock skew tolerance must be controlled.
 
-Một số quyết định quan trọng của hệ thống mẫu:
+Key decisions in the sample system:
 
-- `aud` có thể là một chuỗi hoặc mảng; thư viện phải kiểm tra đúng tập giá trị theo hợp đồng. `azp` hoặc `client_id` không thay thế audience.
-- Tên tool và scope cần thiết do server ánh xạ; đối số `required_scope` do client cung cấp không được quyết định quyền.
-- Yêu cầu `get_order(order_id=...)` phải kiểm tra quyền trên đơn hàng cụ thể, kể cả khi đã có `orders:read`.
-- MCP session identifier giúp quản lý phiên transport; nó không thay cho access token.
-- Token phải được kiểm tra trên các HTTP request được bảo vệ, không chỉ ở lần thiết lập kết nối đầu tiên.
+- `aud` can be a string or an array; the library must verify the expected values per contract. `azp` or `client_id` does not replace audience.
+- Tool names and required scopes are mapped by the server; a client-supplied `required_scope` argument must not decide authorization.
+- A call to `get_order(order_id=...)` must check authorization on the specific order, even when `orders:read` is present.
+- An MCP session identifier manages transport state; it does not replace an access token.
+- Tokens must be verified on protected HTTP requests, not only when establishing the initial connection.
 
-Không có token hoặc token không hợp lệ thường dẫn tới `401`; có danh tính hợp lệ nhưng thiếu scope có thể dẫn tới `403` và Bearer challenge thích hợp. Với lỗi phát sinh ở cấp tool, dùng hình thức phản hồi mà phiên bản MCP và SDK hỗ trợ. Client không nên tự lặp đăng nhập vô hạn khi nguyên nhân là quyền nghiệp vụ bị từ chối. [Token usage và xử lý lỗi của MCP](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
+Missing or invalid tokens typically yield `401`; a valid identity lacking scope can yield `403` with an appropriate Bearer challenge. For tool-level errors, use response formats supported by the MCP version and SDK. Clients should not loop logins infinitely when the cause is denied business permission. [MCP Token Usage and Error Handling](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
 
-OAuth chỉ giúp giới hạn điều ứng dụng được phép yêu cầu. Nó không bảo đảm mô hình AI diễn giải đúng ý người dùng. Với hành động như hoàn tiền, quy tắc hạn mức, kiểm tra dữ liệu và xác nhận nghiệp vụ phải tồn tại ở lớp ứng dụng theo mức rủi ro của sản phẩm.
+OAuth only bounds what an application is permitted to request. It does not guarantee an AI model interprets user intent accurately. For actions such as refunds, transaction limits, input validation, and business confirmations must exist at the application layer commensurate with product risk.
 
-## 9. Chọn cơ chế nhận diện và đăng ký MCP client
+## 9. Choosing an MCP Client Identification and Registration Mechanism
 
-### 9.1. Đăng ký trước
+### 9.1. Pre-Registration
 
-Phù hợp khi tổ chức kiểm soát ứng dụng và đã biết redirect URI, cách xác thực client, phạm vi truy cập. Đổi lại, mỗi ứng dụng mới cần được đưa vào quy trình quản trị. Đây thường là cách dễ quan sát cho thử nghiệm tích hợp đầu tiên.
+Suitable when the organization controls the application and already knows redirect URIs, client authentication method, and access scopes. In exchange, each new app enters an administrative onboarding flow. This is usually the easiest approach to observe during initial integration testing.
 
 ### 9.2. Client ID Metadata Documents — CIMD
 
-Với CIMD, `client_id` là URL HTTPS của một tài liệu metadata. Authorization server dùng tài liệu đó để tìm cấu hình client thay vì đòi hỏi trước một client ID dạng tên nội bộ. URL này không phải access token và bản thân tài liệu công khai không chứng minh ứng dụng được cấp mọi quyền. [Client Registration của MCP](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration)
+With CIMD, `client_id` is an HTTPS URL of a metadata document. The authorization server uses that document to obtain client configuration instead of requiring a pre-created internal client ID name. This URL is not an access token, and a public document alone does not prove the app is granted any permissions. [MCP Client Registration](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration)
 
-Ví dụ tài liệu do một ứng dụng mẫu công bố:
+Example document published by a sample application:
 
 ```json
 {
@@ -327,126 +327,126 @@ Ví dụ tài liệu do một ứng dụng mẫu công bố:
 }
 ```
 
-Đây là ví dụ public client, chỉ phù hợp khi ứng dụng và authorization server đều hỗ trợ đúng hợp đồng CIMD đã chọn. Cần kiểm tra các trường bắt buộc của draft và chính sách phía server tại phiên bản triển khai.
+This is a public client example, appropriate only when both the app and authorization server support the exact chosen CIMD contract. Verify mandatory draft fields and server-side policy on the deployed version.
 
-Trong Keycloak, đường tích hợp CIMD cần feature `cimd` và client policy/profile tương ứng; tên executor là `client-id-metadata-document`. Với Resource Indicators, cấu hình danh sách resource URI được phép trong executor. [Cấu hình CIMD trong hướng dẫn Keycloak](https://www.keycloak.org/securing-apps/mcp-authz-server)
+In Keycloak, the CIMD integration path requires the `cimd` feature and a matching client policy/profile; the executor name is `client-id-metadata-document`. With Resource Indicators, configure the permitted resource URI list in the executor. [CIMD Configuration in the Keycloak Guide](https://www.keycloak.org/securing-apps/mcp-authz-server)
 
-Nhóm triển khai nên ghi lại riêng:
+The deployment team should document separately:
 
-| Chính sách | Câu hỏi cần trả lời |
-| --- | --- |
-| URL được tin cậy | Tổ chức chấp nhận tài liệu metadata từ nhà phát hành nào? |
-| Redirect URI | Callback có khớp metadata và mô hình ứng dụng không? |
-| Truy xuất metadata | Có ngăn kết nối tới mạng nội bộ, địa chỉ nhạy cảm và redirect ngoài chính sách không? |
-| Cache | Khi metadata hoặc redirect thay đổi, bao lâu cấu hình mới được nhìn thấy? |
-| Resource | Client chỉ được xin token cho MCP server nào? |
-| Scope | Quyền nào ứng dụng được yêu cầu, và người dùng nào thực sự được cấp? |
+| Policy | Question to answer |
+|---|---|
+| Trusted URLs | From which publishers does the organization accept metadata documents? |
+| Redirect URIs | Do callbacks match metadata and the application model? |
+| Metadata fetching | Are connections to internal networks, sensitive addresses, and out-of-policy redirects blocked? |
+| Caching | When metadata or redirects change, how quickly is new configuration visible? |
+| Resources | For which MCP servers may the client request tokens? |
+| Scopes | Which permissions may the app request, and which users actually receive them? |
 
-Với ứng dụng desktop có callback loopback, hostname của callback có thể khác hostname tài liệu metadata. Phải đọc hướng dẫn riêng của client và kiểm tra cơ chế callback; không mở rộng toàn bộ danh sách URL tin cậy để xử lý một lỗi redirect chưa rõ nguyên nhân.
+For desktop apps with loopback callbacks, the callback hostname may differ from the metadata document hostname. Read client-specific guidance and verify callback mechanics; never open the entire trusted URL allowlist to fix an unexplained redirect error.
 
 ### 9.3. Dynamic Client Registration — DCR
 
-DCR gửi yêu cầu đăng ký tới registration endpoint để nhận cấu hình client. Cơ chế này khác CIMD. MCP `2026-07-28` giữ DCR cho tương thích ngược và đã đánh dấu deprecated. Không tự động chọn DCR chỉ vì một SDK cũ làm như vậy. [Các lựa chọn đăng ký MCP client](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration)
+DCR sends a registration request to the registration endpoint to receive client configuration. This differs from CIMD. MCP `2026-07-28` retains DCR for backward compatibility and marks it deprecated. Do not automatically choose DCR simply because an older SDK does. [MCP Client Registration Options](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration)
 
-Nếu vẫn cần DCR, phải xác định ai được đăng ký, những scope nào được phép, giới hạn số client và cách dọn client không còn sử dụng. Việc sửa CORS có thể cho trình duyệt gửi request được, nhưng không thay thế chính sách cho phép đăng ký. Quan sát riêng lỗi trình duyệt, lỗi chính sách registration và lỗi authorization để tránh giải quyết nhầm lớp.
+If DCR is still needed, define who may register, which scopes are permitted, client count limits, and cleanup of unused clients. Fixing CORS can let browsers send requests, yet does not replace registration authorization policy. Observe browser errors, registration policy errors, and authorization errors separately to avoid fixing the wrong layer.
 
-## 10. Kết nối tới API phía sau và nhiều tenant
+## 10. Connecting to Downstream APIs and Multiple Tenants
 
-### 10.1. Không chuyển nguyên token sang mọi dịch vụ
+### 10.1. Do Not Forward the Same Token to Every Service
 
-Giả sử token chỉ có audience `https://orders-tools.example.com/mcp`. MCP server không được coi token đó là quyền gọi một API thanh toán có audience khác. API thanh toán cũng phải từ chối token không dành cho nó.
+Suppose a token only carries audience `https://orders-tools.example.com/mcp`. The MCP server must not treat that token as authority to call a payment API with a different audience. The payment API must likewise reject tokens not intended for it.
 
-Một kiến trúc có thể dùng token exchange hoặc cơ chế ủy quyền phía sau đã được thiết kế riêng để lấy token dành cho API đích. Trước khi chọn, kiểm tra phiên bản Keycloak, loại exchange, client được phép, scope và cách bảo toàn danh tính người dùng. Nếu dùng service account, cần hiểu quyền thực thi lúc này có thể là quyền của dịch vụ và phải ràng buộc riêng với người dùng gốc.
+An architecture can use token exchange or a dedicated downstream authorization mechanism to obtain tokens intended for the target API. Before choosing, check Keycloak version, exchange type, permitted clients, scopes, and how user identity is preserved. If using a service account, recognize that effective permissions may be the service's own and must be explicitly constrained against the originating user.
 
-Không biến một credential quản trị mạnh thành công cụ giải quyết mọi lỗi token ở MCP server. Ranh giới giữa công cụ đọc đơn hàng và quản trị realm phải được giữ rõ trong thiết kế.
+Never turn a powerful admin credential into a catch-all fix for token errors in an MCP server. The boundary between an order-lookup tool and realm administration must stay clear in design.
 
-Token passthrough và confused deputy là các rủi ro MCP đã được tài liệu chính thức phân tích. Một MCP server nhận yêu cầu từ client cần kiểm soát quyền của chính client và người dùng trước khi dùng quyền của mình ở hệ thống khác. [MCP Security Best Practices](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices)
+Token passthrough and confused deputy are MCP risks analyzed in official documentation. An MCP server receiving client requests must enforce both client and user permissions before exercising its own privileges on another system. [MCP Security Best Practices](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices)
 
-### 10.2. Chọn ranh giới tenant
+### 10.2. Choosing Tenant Boundaries
 
-Nếu nhiều tenant dùng chung realm, cần một cách xác định tenant có nguồn đáng tin cậy và kiểm tra quyền thành viên cho từng hành động. Không coi `tenant_id` trong đối số tool là tenant đã được xác thực.
+If multiple tenants share one realm, determine the tenant from a trusted source and check membership per action. Never treat a `tenant_id` tool argument as an authenticated tenant.
 
-Nếu mỗi tenant có realm riêng, mỗi realm có issuer riêng. MCP server cần ánh xạ issuer được cho phép tới chính sách và nguồn khóa đúng. Không đọc `iss` tùy ý trong token rồi tự tải discovery từ bất kỳ URL nào xuất hiện ở đó.
+If each tenant has its own realm, each realm has its own issuer. The MCP server must map allowed issuers to the right policy and key source. Never read an arbitrary `iss` from a token and auto-fetch discovery from whatever URL appears there.
 
-Bài toán nâng cao nằm ở sự thống nhất của ba lớp:
+The advanced challenge lies in aligning three layers:
 
 ```text
-issuer được tin cậy
-    -> danh tính và tenant được xác minh
-        -> quyền trên tài nguyên nghiệp vụ cụ thể
+trusted issuer
+    -> verified identity and tenant
+        -> permission on the specific business resource
 ```
 
-Tách hai issuer nhưng dùng chung một bảng dữ liệu không tự tạo ra cách ly tenant. Ngược lại, một realm chung vẫn có thể cung cấp cách ly nghiệp vụ nếu chính sách và việc kiểm tra đối tượng được thiết kế, thực thi và kiểm thử đầy đủ.
+Separating two issuers while sharing one data table does not automatically isolate tenants. Conversely, a shared realm can still provide business isolation when policies and object-level checks are thoroughly designed, enforced, and tested.
 
-## 11. Kiểm thử liên thông theo các bất biến
+## 11. Interoperability Testing Against Invariants
 
-Không chỉ thử luồng thành công. Hãy dùng một tenant thử nghiệm và dữ liệu tổng hợp để kiểm tra các điều kiện mà hệ thống phải luôn duy trì.
+Do not test only the happy path. Use a test tenant and synthetic data to verify invariants the system must always uphold.
 
-| Tình huống | Kết quả cần quan sát |
-| --- | --- |
-| Thiếu Bearer token | Request được bảo vệ bị từ chối, client tìm được metadata từ challenge |
-| Chữ ký sai hoặc token hết hạn | Bị từ chối trước khi tool chạy |
-| Issuer của realm khác | Bị từ chối nếu issuer đó không nằm trong chính sách của resource |
-| Token của MCP server A gửi sang server B | B bị từ chối do audience không phù hợp |
-| `resource` không được cấu hình | Đường Resource Indicators đang bật trả lỗi phù hợp, không cấp token cho URL tùy ý |
-| Authorization request và token request khác `resource` | Không hoàn tất đổi code theo hợp đồng cấu hình |
-| Client bỏ `resource` | Đánh dấu không đạt yêu cầu client của profile MCP đã chọn; không chỉ nhìn việc đăng nhập có chạy hay không |
-| Thiếu `orders:refund` | Công cụ hoàn tiền bị chặn |
-| Đủ scope nhưng đơn hàng thuộc tenant khác | Bị chặn tại chính sách dữ liệu |
-| Code đã dùng hoặc PKCE verifier sai | Không đổi code lấy token được |
-| Redirect URI ngoài đăng ký/metadata được chấp nhận | Không phát code về địa chỉ đó |
-| URL metadata client ngoài chính sách | Không được dùng để mở rộng phạm vi tin cậy |
-| Khóa ký được xoay | Token hợp lệ tiếp tục xác minh theo thời gian và chính sách chuyển khóa đã định |
-| Người dùng bị thu hồi quyền | Đo thời gian hệ thống còn chấp nhận quyền cũ theo thiết kế token và phiên |
+| Scenario | Outcome to observe |
+|---|---|
+| Missing Bearer token | Protected request rejected; client discovers metadata from challenge |
+| Bad signature or expired token | Rejected before any tool executes |
+| Issuer from another realm | Rejected if that issuer is not in the resource's policy |
+| Token for MCP server A sent to server B | Rejected by B due to audience mismatch |
+| Unconfigured `resource` | Active Resource Indicators path returns appropriate error; no token issued for arbitrary URL |
+| Authorization request and token request differ on `resource` | Code exchange fails per configured contract |
+| Client omits `resource` | Flagged as non-compliant with chosen MCP profile; do not look only at whether login runs |
+| Missing `orders:refund` | Refund tool is blocked |
+| Valid scope but order belongs to another tenant | Blocked by data policy |
+| Reused code or wrong PKCE verifier | Cannot exchange code for token |
+| Redirect URI outside registration/metadata | No authorization code issued to that address |
+| Out-of-policy client metadata URL | Cannot be used to expand trust scope |
+| Signing key rotation | Valid tokens continue verifying within defined rotation window and policy |
+| User permissions revoked | Measure how long old permissions remain accepted per token and session design |
 
-Hàng cuối đặc biệt dễ bị hiểu sai. Access token JWT được xác minh cục bộ có thể tiếp tục được chấp nhận tới khi hết hạn. Đăng xuất hoặc sửa role không tự thông báo cho mọi resource server rằng phải xóa mọi JWT đã phát hành. Nếu sản phẩm cần thu hồi nhanh hơn, phải thiết kế thời hạn token, kiểm tra trạng thái hoặc cơ chế thu hồi phù hợp và đo hành vi thực tế.
+The last row is especially easy to misunderstand. Locally verified JWT access tokens can continue being accepted until expiration. Logging out or editing roles does not automatically notify every resource server to purge all issued JWTs. If the product requires faster revocation, design token lifetimes, status checks, or appropriate revocation mechanisms and measure real behavior.
 
-Lưu chứng cứ thử nghiệm bằng mã lỗi, phiên bản, cấu hình liên quan và correlation ID. Không đưa access token, refresh token, authorization code, client secret hoặc toàn bộ dữ liệu khách hàng vào log hay báo cáo.
+Record test evidence using error codes, versions, relevant configuration, and correlation IDs. Never include access tokens, refresh tokens, authorization codes, client secrets, or full customer records in logs or reports.
 
-## 12. Vận hành và chẩn đoán
+## 12. Operations and Diagnostics
 
-| Hiện tượng | Hướng kiểm tra đầu tiên |
-| --- | --- |
-| Client liên tục báo cần đăng nhập | Discovery, challenge, callback và cache token của client |
-| Đăng nhập xong nhưng MCP trả `401` | Issuer, audience, thời hạn, nguồn khóa và loại token |
-| Trả `invalid_target` | URI `resource`, cấu hình resource server và sự nhất quán giữa hai request OAuth |
-| Đọc được nhưng thao tác nhạy cảm bị chặn | Scope đã cấp, role, quyền đối tượng và quy tắc nghiệp vụ |
-| Chỉ trình duyệt gặp lỗi | CORS tại đúng endpoint và origin thực tế; không suy thành lỗi JWT |
-| CIMD không được chấp nhận | Feature, policy/profile, URL metadata và điều kiện tin cậy |
-| Chỉ lỗi sau nâng cấp | Feature flags, thay đổi mặc định, version SDK và dữ liệu metadata đang cache |
-| Chỉ lỗi ở một node | Đồng hồ, cấu hình issuer/hostname, khóa và đường mạng của node đó |
+| Symptom | First area to inspect |
+|---|---|
+| Client repeatedly prompts to sign in | Discovery, challenge, callback, and client token cache |
+| Login succeeds but MCP returns `401` | Issuer, audience, lifetime, key source, and token type |
+| Returns `invalid_target` | `resource` URI, resource server config, and consistency between the two OAuth requests |
+| Reads work but sensitive actions are blocked | Issued scopes, roles, object permissions, and business rules |
+| Fails only in browsers | CORS at exact endpoints and real origin; do not misdiagnose as JWT failure |
+| CIMD rejected | Feature, policy/profile, metadata URL, and trust conditions |
+| Fails only after upgrade | Feature flags, changed defaults, SDK versions, and cached metadata |
+| Fails only on one node | Clock sync, issuer/hostname config, keys, and network path on that node |
 
-Giám sát nên trả lời được “lỗi ở bước nào” mà không lộ credentials: discovery, authorization, đổi code, xác minh token hay kiểm tra quyền tool. Đối với tool ghi dữ liệu, ghi lại danh tính đã xác minh, client, tenant, tên thao tác, đối tượng và kết quả theo chính sách lưu trữ của tổ chức.
+Monitoring should answer "which step failed" without exposing credentials: discovery, authorization, code exchange, token verification, or tool authorization. For state-modifying tools, log verified identity, client, tenant, operation name, target object, and outcome per organizational retention policy.
 
-MFA thuộc luồng xác thực do Keycloak thực thi. MCP server chỉ được dựa vào mức xác thực khi đã có hợp đồng claim và chính sách rõ ràng; không suy người dùng đã MFA chỉ vì token được Keycloak cấp. Khi cần nâng mức xác thực cho thao tác nhạy cảm, xác định ứng dụng khởi tạo lại luồng như thế nào và server kiểm chứng kết quả bằng gì.
+MFA belongs to the authentication flow enforced by Keycloak. The MCP server may rely on authentication assurance only when an explicit claim contract and policy exist; never assume MFA happened merely because Keycloak issued the token. When step-up authentication is needed for sensitive actions, define how the application re-initiates the flow and what the server verifies.
 
-Trước khi nâng cấp một môi trường có tính năng experimental, dựng lại ma trận tương thích, chạy bộ kiểm thử bất biến và thử đường quay lui. Sao lưu hay export cấu hình cần theo đúng khả năng phiên bản đang dùng; đừng coi export một phần client là bản sao lưu hoàn chỉnh của hệ thống danh tính.
+Before upgrading an environment with experimental features, rebuild the compatibility matrix, run the invariant test suite, and test rollback paths. Backups or configuration exports must match the running version's capabilities; never treat a partial client export as a full identity system backup.
 
-## 13. Áp dụng phương pháp cho giao thức mới khác
+## 13. Applying the Method to Other Emerging Protocols
 
-MCP là một ví dụ của nguyên tắc tích hợp theo bằng chứng phiên bản. Có thể dùng quy trình sau khi Keycloak bổ sung một tiêu chuẩn mới:
+MCP is one example of version-evidenced integration. Follow this sequence whenever Keycloak adds a new standard:
 
-1. **Xác định vai trò.** Keycloak là issuer, broker, resource server hay bên cung cấp quyết định? Thành phần nào thực thi chính sách cuối cùng?
-2. **Chọn bản đặc tả.** Ghi số RFC, phiên bản spec hoặc draft; trích các yêu cầu bắt buộc ảnh hưởng tới hệ thống.
-3. **Kiểm tra triển khai.** Đọc hướng dẫn và release notes cùng phiên bản Keycloak; ghi trạng thái supported, preview, experimental hoặc deprecated.
-4. **Đối chiếu các bên.** Kiểm tra khả năng của client, SDK, gateway và dịch vụ đích. Một bên hỗ trợ chưa tạo ra liên thông.
-5. **Dựng thử nghiệm tối thiểu.** Một issuer, một client, một resource và một hành động đọc; quan sát request thực tế.
-6. **Kiểm tra từ chối.** Thử sai audience, sai issuer, thiếu quyền, metadata không tin cậy và các trường hợp đặc thù của giao thức.
-7. **Đưa vào vận hành có kiểm soát.** Ghi cấu hình, giới hạn quyền, theo dõi lỗi, quản lý nâng cấp và định nghĩa rõ tiêu chí quay lui.
+1. **Define roles.** Is Keycloak issuer, broker, resource server, or decision provider? Which component enforces final policy?
+2. **Pin the specification.** Record RFC number, spec version, or draft; extract mandatory requirements affecting the system.
+3. **Verify implementation.** Read documentation and release notes for the exact Keycloak version; record supported, preview, experimental, or deprecated status.
+4. **Cross-check participants.** Check capabilities of clients, SDKs, gateways, and target services. One party supporting it does not create interoperability.
+5. **Build a minimal test.** One issuer, one client, one resource, and one read action; observe actual requests.
+6. **Test rejections.** Test wrong audience, wrong issuer, missing permissions, untrusted metadata, and protocol-specific edge cases.
+7. **Operate under control.** Document configuration, bound privileges, monitor errors, manage upgrades, and define clear rollback criteria.
 
-Ví dụ, một giao thức cấp chứng thực số cần xem xét cả vòng đời chứng thực; một giao thức quyết định phân quyền cần xem bên nào cung cấp dữ liệu cho quyết định; giao thức cấp phát tài khoản cần xem quyền quản trị và đồng bộ. Không ép tất cả thành cùng một luồng “đăng nhập OIDC rồi gọi API”.
+For example, a credential issuance protocol requires examining credential lifecycles; an authorization decision protocol requires examining who supplies decision inputs; a provisioning protocol requires examining admin permissions and synchronization. Do not force every protocol into a single "OIDC login then call API" template.
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-Thiết kế thử nghiệm cho trợ lý tra cứu đơn hàng đã mô tả, chưa dùng dữ liệu sản xuất:
+Design a pilot test for the described order-lookup assistant without using production data:
 
-1. Viết một bảng gồm issuer, resource URI, client, redirect URI, scope và tenant.
-2. Tạo hoặc mô phỏng Protected Resource Metadata và challenge của MCP server.
-3. Chọn client đăng ký trước cho lần thử đầu; ghi lý do chọn public hoặc confidential client.
-4. Lập danh sách cấu hình Keycloak cần có theo phiên bản thật, bao gồm các khả năng experimental nếu sử dụng.
-5. Quan sát một luồng Authorization Code với PKCE; đối chiếu `resource` ở authorization request, token request và audience được cấp.
-6. Cho phép `get_order` với dữ liệu đúng tenant; từ chối một đơn hàng tenant khác và một yêu cầu `refund_order` thiếu quyền.
-7. Nếu mở rộng CIMD, bổ sung trust policy cho URL metadata và chứng minh URL ngoài chính sách bị chặn.
-8. Viết kết quả kiểm thử bằng dữ liệu đã loại bỏ credentials, nêu rõ những khả năng chưa được kiểm chứng.
+1. Build a table listing issuer, resource URI, client, redirect URI, scopes, and tenant.
+2. Create or mock the MCP server's Protected Resource Metadata and challenge.
+3. Choose a pre-registered client for the first run; explain why public or confidential client was selected.
+4. List required Keycloak configurations for your real version, including experimental capabilities if used.
+5. Trace an Authorization Code flow with PKCE; match `resource` across authorization request, token request, and issued audience.
+6. Allow `get_order` on matching-tenant data; reject an order from another tenant and an unauthorized `refund_order` request.
+7. If extending to CIMD, add a trust policy for metadata URLs and demonstrate out-of-policy URLs are blocked.
+8. Write test results with credentials redacted, explicitly noting any capabilities not yet verified.
 
-Một thiết kế đạt yêu cầu phải giải thích được vì sao token chỉ dùng ở resource dự kiến, vì sao người dùng chỉ thực hiện được hành động được phép, và phiên bản nào của từng thành phần đã chứng minh điều đó. Đây là cơ sở để mở rộng tích hợp mà vẫn giữ Keycloak là nền tảng quản lý danh tính có ranh giới rõ ràng.
+A satisfactory design must explain why tokens work only at the intended resource, why users can perform only authorized actions, and which exact component versions proved it. That foundation enables expanding integrations while keeping Keycloak as an identity platform with clear boundaries.

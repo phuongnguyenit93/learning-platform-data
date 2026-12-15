@@ -1,52 +1,52 @@
 # File download
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định endpoint, luồng nghiệp vụ và thành phần hạ tầng cung cấp file download.
-- Lập bản đồ từ danh tính người yêu cầu tới tài nguyên, storage key, file stream và browser.
-- Thiết kế authorization theo user, tenant, object và hành động tải xuống.
-- Phân biệt file ID, filename, filesystem path, object key và signed URL.
-- Cấu hình HTTP response, MIME type, Content-Disposition, cache và range request phù hợp.
-- Nhận diện rủi ro IDOR, path traversal, lộ file nhạy cảm, active content, cache leakage và lạm dụng tài nguyên.
-- Quản lý quyền truy cập tạm thời, thu hồi, audit và vòng đời file.
-- Kiểm thử chức năng tải file trong phạm vi được phê duyệt và ghi nhận bằng chứng an toàn.
+- Identify endpoints, business flows, and infrastructure components that provide file downloads.
+- Map from the requester's identity to the resource, storage key, file stream, and browser.
+- Design authorization by user, tenant, object, and download action.
+- Distinguish between file ID, filename, filesystem path, object key, and signed URL.
+- Configure HTTP responses, MIME types, `Content-Disposition`, caching, and range requests appropriately.
+- Recognize risks of IDOR, path traversal, sensitive file exposure, active content, cache leakage, and resource abuse.
+- Manage temporary access, revocation, auditing, and file lifecycle.
+- Test file download functionality within approved scope and record security evidence.
 
-## 1. File download là gì?
+## 1. What is file download?
 
-**File download (tải tệp xuống)** là chức năng cho phép người dùng hoặc hệ thống lấy nội dung của một file từ ứng dụng, API, máy chủ hoặc object storage. File có thể là tài liệu, ảnh, video, báo cáo, bản export, bản sao lưu, log, gói cài đặt hoặc file đính kèm.
+**File download** is functionality that allows users or systems to retrieve the contents of a file from an application, API, server, or object storage. Files may be documents, images, videos, reports, exports, backups, logs, installation packages, or attachments.
 
-Một luồng download điển hình gồm:
+A typical download flow includes:
 
-1. Người dùng chọn tài nguyên hoặc mở liên kết tải.
-2. Client gửi request tới ứng dụng hoặc storage endpoint.
-3. Hệ thống xác thực danh tính và kiểm tra quyền truy cập.
-4. Backend tra cứu metadata và vị trí lưu trữ.
-5. Storage service mở file hoặc tạo luồng dữ liệu.
-6. HTTP layer trả body cùng các response header.
-7. Browser hoặc ứng dụng nhận, lưu hoặc hiển thị file.
+1. A user selects a resource or opens a download link.
+2. The client sends a request to the application or storage endpoint.
+3. The system authenticates identity and checks access permissions.
+4. The backend looks up metadata and storage location.
+5. The storage service opens the file or creates a data stream.
+6. The HTTP layer returns the body along with response headers.
+7. The browser or application receives, saves, or displays the file.
 
-File download là một phần của output và file-resource attack surface. Chỉ cần một bước kiểm tra quyền hoặc cấu hình response sai, hệ thống có thể làm lộ dữ liệu, cung cấp nội dung chủ động nguy hiểm hoặc gây quá tải tài nguyên.
+File download is part of the output and file-resource attack surface. A single misconfigured permission check or response header can cause the system to leak data, deliver dangerous active content, or suffer resource overload.
 
-Một file được lưu an toàn không có nghĩa là đường tải file cũng an toàn. Mỗi lần tải cần được kiểm tra danh tính, quyền, phạm vi tài nguyên và cách nội dung được gửi tới client.
+A securely stored file does not mean the download path is also secure. Every download must verify identity, permissions, resource scope, and how content is delivered to the client.
 
-## 2. Bề mặt tấn công của chức năng download
+## 2. Attack surface of download functionality
 
-Điểm vào có thể nằm ở:
+Entry points may exist at:
 
-- Link tải trên web hoặc mobile app.
-- API download theo file ID hoặc document ID.
-- Endpoint export báo cáo.
-- URL chia sẻ file.
-- Signed URL do object storage hoặc CDN phát hành.
-- Download link trong email hoặc notification.
-- Chức năng tải hàng loạt hoặc tạo archive.
-- Endpoint preview hoặc thumbnail.
-- API nội bộ phục vụ service-to-service.
-- Tác vụ nền tạo file rồi cung cấp kết quả.
+- Download links in web or mobile apps.
+- Download APIs by file ID or document ID.
+- Report export endpoints.
+- File sharing URLs.
+- Signed URLs issued by object storage or CDN.
+- Download links in emails or notifications.
+- Batch download or archive creation features.
+- Preview or thumbnail endpoints.
+- Internal APIs serving service-to-service traffic.
+- Background tasks generating files and serving results.
 
-Các thành phần tham gia có thể gồm identity provider, API gateway, authorization service, database metadata, object storage, CDN, reverse proxy, antivirus scanner, export worker và browser.
+Participating components may include identity providers, API gateways, authorization services, metadata databases, object storage, CDNs, reverse proxies, antivirus scanners, export workers, and browsers.
 
 ~~~mermaid
 flowchart TD
@@ -63,136 +63,136 @@ flowchart TD
     F --> L[CDN or signed URL, if approved]
 ~~~
 
-Sơ đồ mô tả một kiến trúc tham khảo. Hệ thống thực tế có thể để CDN hoặc object storage phục vụ trực tiếp sau khi backend cấp quyền tạm thời. Khi đó, cần kiểm soát cả bước cấp URL lẫn bước storage xác minh URL.
+The diagram depicts a reference architecture. Real systems may let a CDN or object storage serve directly after the backend grants temporary access. In that case, both the URL issuance step and the storage URL verification step must be controlled.
 
-### 2.1. Câu hỏi lập bản đồ
+### 2.1. Mapping questions
 
-- Ai có thể yêu cầu tải file?
-- File thuộc user, tenant, project hay nhóm nào?
-- Quyền được kiểm tra ở endpoint, storage hay cả hai?
-- Client gửi file ID, filename hay đường dẫn?
-- File được lấy từ local filesystem, object storage hay CDN?
-- File có thể được chia sẻ bằng URL dài hạn không?
-- Response được browser tải xuống hay render trực tiếp?
-- Cache, proxy và log có thể lưu URL hoặc nội dung không?
-- File có thể bị thu hồi, xóa hoặc thay đổi trong khi link còn hiệu lực không?
-- Có audit được người tải, thời điểm và tài nguyên không?
+- Who can request a file download?
+- Which user, tenant, project, or group does the file belong to?
+- Are permissions checked at the endpoint, storage, or both?
+- Does the client send a file ID, filename, or path?
+- Is the file retrieved from local filesystem, object storage, or CDN?
+- Can the file be shared via long-lived URLs?
+- Is the response downloaded by the browser or rendered inline?
+- Can caches, proxies, and logs store the URL or content?
+- Can the file be revoked, deleted, or modified while the link remains valid?
+- Can downloads be audited by downloader, timestamp, and resource?
 
-## 3. Phân biệt định danh file, tên file và vị trí lưu trữ
+## 3. Distinguishing file identifiers, filenames, and storage locations
 
-Các giá trị này có mục đích khác nhau và không nên dùng thay thế cho nhau.
+These values serve different purposes and should not be used interchangeably.
 
-| Giá trị | Ý nghĩa | Cách sử dụng an toàn |
+| Value | Meaning | Safe Usage |
 |---|---|---|
-| File ID / document ID | Định danh logic của tài nguyên | Client gửi ID; server tra cứu và kiểm tra quyền |
-| Filename | Tên hiển thị cho người dùng | Dùng metadata đã xác thực, encode khi đưa vào header hoặc UI |
-| Filesystem path | Đường dẫn trong filesystem | Chỉ do server quản lý và kiểm tra containment |
-| Object key | Khóa định vị object trong storage | Lưu trong metadata server-side, không coi là quyền truy cập |
-| Signed URL | URL mang quyền truy cập tạm thời | Xem như bearer capability, giới hạn và bảo vệ nghiêm ngặt |
-| Storage bucket/container | Vùng lưu trữ vật lý hoặc logic | Quyền truy cập chỉ cấp cho service và principal cần thiết |
+| File ID / document ID | Logical identifier of the resource | Client sends ID; server looks up and checks permissions |
+| Filename | Display name for the user | Use validated metadata; encode when placing into headers or UI |
+| Filesystem path | Path within the filesystem | Managed exclusively by server with containment checks |
+| Object key | Key locating the object in storage | Stored in server-side metadata; never treated as access permission |
+| Signed URL | URL carrying temporary access rights | Treat as a bearer capability; strictly scope and protect |
+| Storage bucket/container | Physical or logical storage area | Access granted only to necessary services and principals |
 
-### 3.1. Client nên gửi định danh logic
+### 3.1. Clients should send logical identifiers
 
-API nên nhận document ID hoặc attachment ID. Backend tra cứu metadata, xác minh quyền rồi lấy storage key do server quản lý.
+APIs should accept a document ID or attachment ID. The backend looks up metadata, verifies permissions, and then retrieves the server-managed storage key.
 
-Không nên cho client chỉ định một đường dẫn filesystem hoặc object key tùy ý rồi mở trực tiếp. Việc biết tên file hoặc object key không chứng minh người gọi được phép tải file.
+Do not allow clients to specify an arbitrary filesystem path or object key and open it directly. Knowing a filename or object key does not prove the caller is authorized to download the file.
 
-### 3.2. Filename chỉ là metadata hiển thị
+### 3.2. Filename is display metadata only
 
-Filename gốc có thể chứa ký tự điều khiển, dấu phân cách hoặc ký tự gây nhầm lẫn. Không dùng filename do client gửi để tạo đường dẫn lưu trữ hoặc ghép trực tiếp vào HTTP header.
+Original filenames can contain control characters, path separators, or misleading characters. Do not use client-sent filenames to construct storage paths or concatenate directly into HTTP headers.
 
-Nếu cần giữ tên gốc, lưu riêng như metadata, áp dụng chính sách ký tự và encode theo đúng ngữ cảnh hiển thị.
+If the original name must be kept, store it separately as metadata, apply character policies, and encode it appropriately for each display context.
 
-### 3.3. Storage key không phải authorization
+### 3.3. Storage keys are not authorization
 
-Object key khó đoán có thể giảm việc dò tìm nhưng không thay thế kiểm tra quyền. Backend và storage policy cần giới hạn principal, bucket, prefix, method và object phù hợp.
+Hard-to-guess object keys may reduce enumeration, but they do not replace permission checks. Backend and storage policies must restrict principals, buckets, prefixes, methods, and objects appropriately.
 
-## 4. Authentication và authorization cho download
+## 4. Authentication and authorization for downloads
 
-### 4.1. Xác thực người gọi
+### 4.1. Authenticating callers
 
-Endpoint cần xác định danh tính người dùng hoặc service bằng session, access token, mutual TLS hoặc cơ chế được hệ thống phê duyệt.
+Endpoints must identify users or services using sessions, access tokens, mutual TLS, or system-approved mechanisms.
 
-Không tin user ID, tenant ID hoặc role do client tự khai báo trong query hay body. Các giá trị này cần được lấy từ danh tính đã xác thực hoặc xác minh với nguồn dữ liệu tin cậy.
+Do not trust self-declared user IDs, tenant IDs, or roles in query parameters or request bodies. These values must come from authenticated identity or be verified against trusted data sources.
 
-### 4.2. Kiểm tra quyền theo tài nguyên
+### 4.2. Resource-level permission checks
 
-Người dùng có quyền đăng nhập hoặc gọi API không có nghĩa họ được tải mọi file. Backend cần kiểm tra:
+Being logged in or able to call an API does not mean a user can download every file. The backend must verify:
 
-- File có tồn tại và đang ở trạng thái được phép tải không?
-- File thuộc user, tenant, project hoặc conversation nào?
-- Người gọi có vai trò hoặc quan hệ cần thiết với tài nguyên không?
-- Hành động download có được phép trong trạng thái hiện tại không?
-- File có bị cách ly, khóa, thu hồi hoặc chờ duyệt không?
+- Does the file exist and is it in a downloadable state?
+- Which user, tenant, project, or conversation does the file belong to?
+- Does the caller have the required role or relationship to the resource?
+- Is the download action permitted in the current state?
+- Is the file quarantined, locked, revoked, or pending approval?
 
-### 4.3. Kiểm tra quyền mỗi lần tải
+### 4.3. Checking permissions on every download
 
-Không chỉ kiểm tra quyền khi tạo link hoặc khi file được upload. Quyền có thể thay đổi sau đó: user bị xóa khỏi project, tenant bị khóa, tài liệu bị thu hồi hoặc chia sẻ bị hủy.
+Do not check permissions only when creating a link or when the file is uploaded. Permissions can change afterward: a user is removed from a project, a tenant is suspended, a document is revoked, or sharing is canceled.
 
-Nếu dùng URL trực tiếp hoặc signed URL, cần xác định rõ quyền được đánh giá tại thời điểm cấp link hay mỗi lần truy cập. Đây là một quyết định kiến trúc có ảnh hưởng tới khả năng thu hồi.
+If direct URLs or signed URLs are used, explicitly define whether permissions are evaluated at link issuance time or on every access. This is an architectural decision that affects revocation capability.
 
 ### 4.4. Tenant isolation
 
-Tìm file theo ID phải luôn ràng buộc với tenant hoặc principal phù hợp. Không dùng truy vấn chỉ theo file ID nếu ID có thể được đoán, lấy từ log hoặc xuất hiện trong tài liệu khác.
+File lookups by ID must always be scoped to the appropriate tenant or principal. Do not query solely by file ID if IDs can be guessed, leaked in logs, or appear in other documents.
 
-### 4.5. Quyền ở cấp trường và phiên bản
+### 4.5. Field- and version-level permissions
 
-Một user có thể được tải bản PDF đã phát hành nhưng không được tải bản nháp, bản nội bộ hoặc file đính kèm quản trị. Authorization cần xét loại file, trạng thái, version và mục đích nghiệp vụ.
+A user may be permitted to download a published PDF but not a draft, internal copy, or administrative attachment. Authorization must consider file type, state, version, and business purpose.
 
-## 5. IDOR và truy cập file trái phép
+## 5. IDOR and unauthorized file access
 
-**Insecure Direct Object Reference (IDOR)** xảy ra khi ứng dụng sử dụng định danh tài nguyên do client cung cấp nhưng không kiểm tra người gọi có quyền truy cập đối tượng đó hay không.
+**Insecure Direct Object Reference (IDOR)** occurs when an application uses a client-provided resource identifier without verifying whether the caller is authorized to access that object.
 
-Ví dụ một API có dạng:
+For example, an API like:
 
 ~~~http
 GET /v1/documents/doc-8472/download
 Authorization: Bearer [redacted]
 ~~~
 
-Việc thay ID tài liệu bằng một ID khác không được phép làm người dùng truy cập file của người khác. Backend phải kiểm tra quyền trên document được tra cứu, không chỉ kiểm tra token hợp lệ.
+Replacing the document ID with another ID must not allow a user to access someone else's file. The backend must check permissions on the retrieved document, not just verify that the token is valid.
 
-Biện pháp:
+Measures:
 
-- Kiểm tra ownership, tenant và quan hệ chia sẻ.
-- Áp dụng policy ở mọi endpoint download, preview và export.
-- Không dựa vào ID khó đoán như biện pháp authorization.
-- Kiểm tra quyền trước khi trả metadata nhạy cảm hoặc nội dung file.
-- Dùng test hai user và hai tenant để xác nhận cách ly dữ liệu.
-- Cân nhắc phản hồi lỗi không tiết lộ file của tenant khác có tồn tại hay không.
+- Verify ownership, tenant, and sharing relationships.
+- Enforce policies across all download, preview, and export endpoints.
+- Do not rely on unguessable IDs as authorization.
+- Check permissions before returning sensitive metadata or file content.
+- Use two-user and two-tenant tests to verify data isolation.
+- Consider error responses that do not disclose whether another tenant's file exists.
 
-Không nên giả định UUID hoặc ID ngẫu nhiên tự loại bỏ IDOR. ID khó đoán chỉ làm giảm khả năng dò tìm; quyền vẫn phải được kiểm tra.
+Do not assume UUIDs or random IDs eliminate IDOR. Unpredictable IDs only reduce guessing; permissions must still be checked.
 
-## 6. File visibility và trạng thái tài nguyên
+## 6. File visibility and resource states
 
-Không phải file nào có trong storage cũng được phép tải.
+Not every file in storage is permitted for download.
 
-Một file có thể ở các trạng thái:
+A file may be in states such as:
 
-- Uploading: chưa hoàn tất ghi file.
-- Quarantined: đang cách ly hoặc chờ quét.
-- Pending review: chờ phê duyệt.
-- Active: được phép truy cập theo policy.
-- Restricted: chỉ một số vai trò được tải.
-- Revoked: quyền chia sẻ hoặc phát hành đã bị thu hồi.
-- Deleted: đã xóa logic hoặc đang chờ xóa vật lý.
-- Expired: hết thời gian lưu hoặc quyền truy cập.
+- `Uploading`: file write not yet complete.
+- `Quarantined`: isolated or awaiting scan.
+- `Pending review`: awaiting approval.
+- `Active`: access permitted per policy.
+- `Restricted`: downloadable only by certain roles.
+- `Revoked`: sharing or publication permissions revoked.
+- `Deleted`: logically deleted or pending physical deletion.
+- `Expired`: retention period or access permission expired.
 
-Backend cần kiểm tra trạng thái trước khi mở file. Không để endpoint download bỏ qua workflow moderation, scanning hoặc approval.
+The backend must verify state before opening the file. Do not let download endpoints bypass moderation, scanning, or approval workflows.
 
-### 6.1. File chưa được kiểm tra
+### 6.1. Unverified files
 
-Không cung cấp file upload chưa hoàn tất hoặc chưa qua quy trình kiểm tra nếu policy yêu cầu cách ly. Có thể lưu file ở bucket hoặc vùng private riêng rồi chỉ chuyển sang vùng phục vụ sau khi xác minh.
+Do not serve incomplete uploads or files that have not passed required inspection processes if policy mandates isolation. Files can be stored in a separate private bucket or zone and moved to the serving zone only after verification.
 
-### 6.2. File bị thu hồi
+### 6.2. Revoked files
 
-Nếu tài liệu bị thu hồi, URL cũ hoặc cache không nên tiếp tục cung cấp nội dung trái với quyết định mới. Cần thiết kế khả năng vô hiệu hóa quyền, purge cache hoặc dùng URL có thời hạn phù hợp.
+If a document is revoked, old URLs or caches must not continue serving content contrary to the new decision. Design capabilities to invalidate permissions, purge caches, or use appropriately short-lived URLs.
 
-## 7. HTTP response headers cho file download
+## 7. HTTP response headers for file downloads
 
-Response header quyết định browser hoặc client xử lý nội dung như thế nào. Header cần được tạo từ metadata tin cậy và phù hợp với loại file.
+Response headers dictate how browsers or clients handle content. Headers must be built from trusted metadata and match the file type.
 
-Ví dụ response tải xuống:
+Example download response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -203,192 +203,192 @@ Cache-Control: private, no-store
 Content-Length: 48210
 ~~~
 
-Đây là ví dụ minh họa. Giá trị thực tế phụ thuộc phân loại dữ liệu, loại file, cache policy và framework.
+This is an illustrative example. Actual values depend on data classification, file type, cache policy, and framework.
 
 ### 7.1. Content-Type
 
-Content-Type cần phản ánh loại nội dung thực tế theo metadata hoặc kết quả kiểm tra tin cậy. Không chỉ dựa vào phần mở rộng filename hoặc Content-Type do client gửi lúc upload.
+`Content-Type` must reflect the actual content type based on trusted metadata or inspection results. Do not rely solely on filename extensions or `Content-Type` sent by the client during upload.
 
-Ví dụ:
+Examples:
 
-- application/pdf cho PDF.
-- image/png cho PNG.
-- text/csv cho CSV.
-- application/octet-stream cho nội dung tải xuống tổng quát khi không xác định hoặc không muốn browser render.
+- `application/pdf` for PDF.
+- `image/png` for PNG.
+- `text/csv` for CSV.
+- `application/octet-stream` for generic downloadable content when unknown or when browser rendering is undesirable.
 
-Không dùng một MIME type tùy tiện để che giấu nội dung. Nếu file không tin cậy, cần quyết định rõ tải xuống, preview trong môi trường cách ly hoặc từ chối.
+Do not use an arbitrary MIME type to disguise content. If a file is untrusted, clearly decide to force download, preview in an isolated environment, or reject.
 
 ### 7.2. Content-Disposition
 
-attachment thường hướng browser tải file thay vì hiển thị inline. inline có thể yêu cầu browser render nội dung nếu định dạng được hỗ trợ.
+`attachment` typically instructs the browser to download the file rather than display it inline. `inline` may prompt the browser to render the content if the format is supported.
 
-Header có thể chứa filename và filename* để hỗ trợ tên Unicode theo chuẩn. Dùng thư viện framework để tạo header đúng chuẩn; không ghép trực tiếp filename không tin cậy vào header.
+The header may include `filename` and `filename*` to support Unicode names per standards. Use framework libraries to build compliant headers; never concatenate untrusted filenames directly into headers.
 
 ### 7.3. X-Content-Type-Options
 
-X-Content-Type-Options: nosniff giúp giảm việc browser tự suy đoán MIME type trong các ngữ cảnh được hỗ trợ. Nó không thay thế MIME type chính xác, Content-Disposition hoặc cách ly nội dung chủ động.
+`X-Content-Type-Options: nosniff` helps reduce browser MIME-type sniffing in supported contexts. It does not replace accurate MIME types, `Content-Disposition`, or active content isolation.
 
 ### 7.4. Content-Length
 
-Nếu biết chính xác kích thước file, Content-Length giúp client hiển thị tiến trình và kiểm tra truyền tải. Không tính hoặc khai báo sai kích thước. Với stream động, framework có thể bỏ header này hoặc dùng cơ chế truyền phù hợp.
+If the exact file size is known, `Content-Length` helps clients show progress and verify transfer. Never calculate or declare an incorrect size. For dynamic streams, frameworks may omit this header or use an appropriate transfer mechanism.
 
-### 7.5. Header khác
+### 7.5. Other headers
 
-Tùy kiến trúc, có thể cần:
+Depending on architecture, you may need:
 
-- Cache-Control để xác định chính sách lưu cache.
-- ETag hoặc Last-Modified cho conditional request.
-- Accept-Ranges khi hỗ trợ tải từng phần.
-- Content-Range trong response 206.
-- Vary khi response thay đổi theo request header hoặc origin.
-- Content-Security-Policy cho nội dung được render trong browser, nếu phù hợp.
+- `Cache-Control` to define caching policy.
+- `ETag` or `Last-Modified` for conditional requests.
+- `Accept-Ranges` when supporting partial downloads.
+- `Content-Range` in `206` responses.
+- `Vary` when responses vary by request headers or origin.
+- `Content-Security-Policy` for browser-rendered content, where appropriate.
 
-## 8. Inline preview và attachment download
+## 8. Inline preview vs. attachment download
 
-### 8.1. Khác biệt hành vi
+### 8.1. Behavioral differences
 
-Content-Disposition: inline cho phép browser thử hiển thị nội dung. Content-Disposition: attachment hướng browser tải nội dung xuống. Hành vi cụ thể còn phụ thuộc MIME type, browser, cài đặt và chính sách thiết bị.
+`Content-Disposition: inline` allows the browser to attempt displaying the content. `Content-Disposition: attachment` instructs the browser to download the content. Exact behavior also depends on MIME type, browser, settings, and device policies.
 
-Không coi attachment là ranh giới bảo mật duy nhất. File có thể được mở sau khi tải, được xem trước bởi hệ điều hành hoặc được chuyển sang ứng dụng khác.
+Do not treat `attachment` as the sole security boundary. A downloaded file can still be opened afterward, previewed by the OS, or passed to another application.
 
-### 8.2. Nội dung chủ động
+### 8.2. Active content
 
-HTML, SVG, XML có stylesheet, PDF có tính năng tương tác và một số định dạng khác có thể mang nội dung được diễn giải. Nếu render trực tiếp trên origin ứng dụng, nội dung không tin cậy có thể tương tác với browser trong một ngữ cảnh có quyền liên quan tới origin đó.
+HTML, SVG, XML with stylesheets, PDFs with interactive features, and certain other formats can carry interpretable content. If rendered directly on the application's origin, untrusted content can interact with the browser in a context holding privileges tied to that origin.
 
-Biện pháp:
+Measures:
 
-- Ưu tiên tải xuống với nội dung không cần preview.
-- Dùng origin riêng cho file do người dùng tải lên hoặc nội dung không tin cậy.
-- Không chia sẻ cookie phiên của ứng dụng chính với origin phục vụ file.
-- Nếu preview cần thiết, dùng sandbox và policy browser phù hợp.
-- Không cho phép file không tin cậy tự nạp script, stylesheet hoặc tài nguyên ngoài không cần thiết.
-- Kiểm thử trên các browser và loại file thực tế được hỗ trợ.
+- Prefer download for content that does not require previewing.
+- Use a separate origin for user-uploaded files or untrusted content.
+- Do not share the main application's session cookies with the file-serving origin.
+- If preview is required, use appropriate sandboxing and browser policies.
+- Do not allow untrusted files to load scripts, stylesheets, or unnecessary external resources.
+- Test across actual supported browsers and file types.
 
 ### 8.3. Preview service
 
-Nếu ứng dụng tạo thumbnail hoặc preview, service cần chạy với quyền tối thiểu, giới hạn tài nguyên, parser được cập nhật và vùng lưu trữ tạm cách ly. Không để preview worker có quyền truy cập toàn bộ filesystem hoặc secret không cần thiết.
+If the application generates thumbnails or previews, the service must run with least privilege, resource limits, updated parsers, and isolated temporary storage. Do not grant preview workers access to the full filesystem or unnecessary secrets.
 
-## 9. Filename và header injection
+## 9. Filenames and header injection
 
-Filename có thể chứa dấu nháy, dấu phân cách, ký tự xuống dòng hoặc ký tự Unicode gây nhầm lẫn. Nếu nối trực tiếp filename vào Content-Disposition hoặc header khác, có thể tạo header không hợp lệ hoặc header injection.
+Filenames may contain quotes, delimiters, newline characters, or confusing Unicode characters. Concatenating a filename directly into `Content-Disposition` or other headers can produce invalid headers or header injection.
 
-Nguyên tắc:
+Principles:
 
-- Lấy filename từ metadata server-side đã kiểm tra.
-- Dùng API/framework xây dựng Content-Disposition.
-- Hỗ trợ filename* theo chuẩn khi cần Unicode.
-- Loại bỏ hoặc xử lý ký tự điều khiển theo chính sách.
-- Không dùng filename làm đường dẫn lưu trữ.
-- Đặt tên fallback an toàn khi filename không hợp lệ.
-- Encode filename riêng cho HTML, URL và HTTP header.
+- Retrieve filenames from validated server-side metadata.
+- Use framework/library APIs to construct `Content-Disposition`.
+- Support `filename*` per standard when Unicode is needed.
+- Strip or sanitize control characters per policy.
+- Never use filenames as storage paths.
+- Set a safe fallback name when a filename is invalid.
+- Encode filenames separately for HTML, URLs, and HTTP headers.
 
-Không nên tự viết hàm escaping header bằng cách thay một vài ký tự. Cần dùng thư viện chuẩn và kiểm thử tên Unicode, dấu nháy, dấu chấm và ký tự biên.
+Do not roll your own header-escaping function by replacing a few characters. Use standard libraries and test with Unicode names, quotes, dots, and boundary characters.
 
-## 10. Cache, CDN và nguy cơ lộ file
+## 10. Caching, CDNs, and file exposure risks
 
-File download có thể được cache ở browser, reverse proxy, CDN hoặc object storage gateway. Nếu cache key và policy không phù hợp, nội dung riêng tư có thể được phục vụ cho người dùng khác.
+File downloads can be cached in browsers, reverse proxies, CDNs, or object storage gateways. If cache keys and policies are misconfigured, private content may be served to other users.
 
-### 10.1. Cache-Control theo phân loại dữ liệu
+### 10.1. Cache-Control by data classification
 
-Với file riêng tư hoặc chứa dữ liệu nhạy cảm, cân nhắc:
+For private files or those containing sensitive data, consider:
 
 ~~~http
 Cache-Control: private, no-store
 ~~~
 
-no-store ngăn cache lưu response theo quy tắc HTTP tương ứng. private giới hạn cache dùng riêng của client. Chính sách thực tế cần dựa trên yêu cầu dữ liệu và hệ thống cache.
+`no-store` prevents caches from storing the response under corresponding HTTP rules. `private` restricts caching to the client's private cache. Actual policy should be based on data requirements and caching systems.
 
-Với file công khai, có thể dùng cache dài hạn nếu URL gắn với phiên bản bất biến và không chứa dữ liệu cá nhân.
+For public files, long-term caching can be used if the URL is bound to an immutable version and contains no personal data.
 
-### 10.2. Shared cache
+### 10.2. Shared caches
 
-Không để CDN cache response theo URL chung trong khi nội dung phụ thuộc user hoặc cookie mà cache key không phân biệt. Nếu CDN cần phục vụ file private, dùng cơ chế xác thực ở edge hoặc signed URL/cookie với policy được thiết kế rõ.
+Do not let a CDN cache responses under a shared URL when content depends on the user or cookie without distinguishing the cache key. If a CDN must serve private files, use edge authentication or signed URLs/cookies with clearly designed policies.
 
-### 10.3. Purge và thu hồi
+### 10.3. Purging and revocation
 
-Khi file bị thu hồi hoặc xóa, cần xem xét cache, replica, preview, thumbnail và URL đã phát hành. Xóa object gốc không đảm bảo bản cache biến mất ngay.
+When a file is revoked or deleted, account for caches, replicas, previews, thumbnails, and issued URLs. Deleting the original object does not guarantee cached copies vanish immediately.
 
-### 10.4. ETag và conditional request
+### 10.4. ETag and conditional requests
 
-ETag hỗ trợ xác định phiên bản nội dung và giảm truyền tải. Tuy nhiên, server vẫn phải kiểm tra quyền trước khi trả 304 Not Modified. Không để conditional request trở thành đường bỏ qua authorization.
+`ETag` helps identify content versions and reduce transfers. However, the server must still check permissions before returning `304 Not Modified`. Do not allow conditional requests to become an authorization bypass path.
 
-## 11. Signed URL và link chia sẻ
+## 11. Signed URLs and share links
 
-Signed URL là URL chứa chữ ký hoặc thông tin xác thực tạm thời để cấp quyền truy cập tới một tài nguyên. Đây là một dạng bearer capability: ai có URL và đáp ứng điều kiện của nó có thể dùng quyền được cấp.
+A signed URL is a URL containing a signature or temporary authentication material granting access to a resource. It is a bearer capability: anyone possessing the URL and meeting its conditions can exercise the granted permissions.
 
-### 11.1. Khi nào nên dùng?
+### 11.1. When to use them?
 
-Signed URL hữu ích khi:
+Signed URLs are useful when:
 
-- File lớn cần tải trực tiếp từ object storage.
-- Backend muốn tránh proxy toàn bộ byte file.
-- Cần chia sẻ file trong thời gian giới hạn.
-- CDN cần xác minh quyền tại edge.
-- Client hoặc đối tác cần tải file theo một quyền cụ thể.
+- Large files need to be downloaded directly from object storage.
+- The backend wants to avoid proxying all file bytes.
+- A file needs to be shared for a limited duration.
+- A CDN needs to verify permissions at the edge.
+- A client or partner needs to download a file under a specific permission.
 
-### 11.2. Giới hạn quyền
+### 11.2. Restricting permissions
 
-Signed URL nên giới hạn:
+Signed URLs should restrict:
 
-- Một object hoặc phạm vi nhỏ.
-- HTTP method cần thiết.
-- Thời gian hiệu lực ngắn theo nhu cầu.
-- Content type hoặc response disposition khi nền tảng hỗ trợ ràng buộc.
-- Kích thước hoặc điều kiện khác nếu nghiệp vụ cần.
-- Số lần sử dụng nếu nền tảng có hỗ trợ và yêu cầu thực tế.
+- A single object or narrow scope.
+- Only the required HTTP method.
+- Short validity duration aligned with need.
+- Content type or response disposition when constraints are supported by the platform.
+- Size or other conditions if business logic requires.
+- Usage count if supported by the platform and practically required.
 
-Không cấp URL có quyền đọc toàn bucket hoặc nhiều file khi client chỉ cần một file.
+Never issue a URL with permission to read an entire bucket or multiple files when the client only needs one file.
 
-### 11.3. Bảo vệ URL
+### 11.3. Protecting URLs
 
-Signed URL có thể bị lộ trong browser history, proxy log, analytics, email, chat, ticket hoặc Referer tùy cách sử dụng. Vì vậy:
+Signed URLs can leak in browser history, proxy logs, analytics, emails, chats, tickets, or `Referer` headers depending on usage. Therefore:
 
-- Không ghi đầy đủ URL vào log.
-- Tránh đặt URL trong trang có tài nguyên bên thứ ba không cần thiết.
-- Giới hạn thời hạn và quyền.
-- Dùng HTTPS.
-- Không dùng URL thay thế cho quản lý danh tính dài hạn.
-- Có cơ chế phát hành lại và xử lý thu hồi phù hợp.
+- Do not log full URLs.
+- Avoid placing URLs on pages with unnecessary third-party resources.
+- Restrict lifetime and permissions.
+- Use HTTPS.
+- Do not use URLs as a substitute for long-term identity management.
+- Implement appropriate re-issuance and revocation mechanisms.
 
-### 11.4. Thu hồi signed URL
+### 11.4. Revoking signed URLs
 
-Nhiều signed URL không thể thu hồi riêng lẻ trước khi hết hạn nếu cơ chế ký không có trạng thái. Khi cần thu hồi nhanh, có thể dùng thời hạn ngắn, thay đổi key/policy theo phạm vi, xóa hoặc khóa object, hoặc đưa xác thực qua gateway có trạng thái.
+Many signed URLs cannot be individually revoked before expiration if the signing mechanism is stateless. When rapid revocation is needed, use short lifetimes, scoped key/policy rotation, object deletion or locking, or route verification through a stateful gateway.
 
-Cần cân nhắc tác động của việc xoay signing key vì có thể vô hiệu hóa nhiều URL đang hoạt động.
+Consider the impact of rotating signing keys, as it can invalidate many active URLs.
 
-## 12. Tải file qua backend và tải trực tiếp từ storage
+## 12. Proxying downloads through backend vs. direct storage download
 
-| Mô hình | Cách hoạt động | Điểm cần kiểm soát |
+| Model | How It Works | Controls Needed |
 |---|---|---|
-| Backend proxy | Backend kiểm tra quyền rồi stream file cho client | Bộ nhớ, băng thông, timeout và quyền storage |
-| Direct object storage | Backend cấp URL tạm; client tải từ storage | Signed URL, expiry, method, object scope và log |
-| CDN edge authorization | CDN xác minh token/cookie rồi phục vụ file | Cache key, policy edge, purge và quyền |
-| Public static file | File công khai qua URL ổn định | Phân loại công khai, integrity và versioning |
+| Backend proxy | Backend checks permissions and streams file to client | Memory, bandwidth, timeouts, and storage permissions |
+| Direct object storage | Backend issues temporary URL; client downloads from storage | Signed URL, expiry, method, object scope, and logs |
+| CDN edge authorization | CDN verifies token/cookie then serves file | Cache key, edge policy, purge, and permissions |
+| Public static file | Public file via stable URL | Public classification, integrity, and versioning |
 
 ### 12.1. Backend proxy
 
-Ưu điểm là backend có thể kiểm tra quyền mỗi lần tải và kiểm soát response. Cần stream theo luồng để tránh nạp toàn bộ file lớn vào memory. Thiết kế timeout, cancellation và xử lý client disconnect.
+The advantage is that the backend can check permissions on every download and control the response. Stream data rather than loading entire large files into memory. Design timeouts, cancellation, and client disconnect handling.
 
 ### 12.2. Direct storage
 
-Backend xác minh quyền trước khi ký URL. Storage policy chỉ cho phép object và hành động cần thiết. URL phải hết hạn phù hợp và không bị phát tán qua log hoặc trang khác.
+The backend verifies permissions before signing the URL. Storage policies must allow only the necessary object and action. URLs must expire appropriately and must not leak via logs or other pages.
 
 ### 12.3. CDN
 
-CDN có thể giảm tải và cải thiện hiệu năng, nhưng cần bảo đảm edge không phục vụ nhầm file private. Kiểm thử cache hit/miss, origin authorization, signed cookie/URL và purge.
+A CDN can offload traffic and improve performance, but ensure the edge does not mistakenly serve private files. Test cache hits/misses, origin authorization, signed cookies/URLs, and purging.
 
-## 13. Range request và tải từng phần
+## 13. Range requests and partial downloads
 
-HTTP Range cho phép client yêu cầu một phần của file. Browser hoặc download manager có thể dùng để tiếp tục tải hoặc lấy một vùng byte.
+HTTP `Range` allows clients to request a portion of a file. Browsers or download managers may use it to resume downloads or fetch a byte range.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v1/documents/doc-8472/download HTTP/1.1
 Range: bytes=0-1023
 ~~~
 
-Server có thể trả:
+The server may return:
 
 ~~~http
 HTTP/1.1 206 Partial Content
@@ -397,245 +397,245 @@ Content-Range: bytes 0-1023/48210
 Content-Length: 1024
 ~~~
 
-### 13.1. Authorization không thay đổi
+### 13.1. Authorization remains unchanged
 
-Mỗi request range vẫn phải áp dụng quyền phù hợp. Không cho phép client lấy các phần của file nếu không có quyền tải toàn bộ tài nguyên theo policy.
+Every range request must still enforce appropriate permissions. Do not allow clients to retrieve parts of a file if they lack permission to download the entire resource per policy.
 
-### 13.2. Kiểm tra range
+### 13.2. Range validation
 
-Xử lý range không hợp lệ, ngoài kích thước, trùng lặp hoặc quá nhiều range theo chuẩn và khả năng của framework. Có thể từ chối nhiều range nếu không cần hỗ trợ.
+Handle invalid, out-of-bounds, overlapping, or excessive ranges according to standards and framework capabilities. You may reject multi-range requests if support is unnecessary.
 
 ### 13.3. Resource exhaustion
 
-Request range phức tạp hoặc lặp nhiều lần có thể tăng tải CPU, I/O và số kết nối. Đặt giới hạn số range, kích thước phản hồi, tần suất và thời gian xử lý.
+Complex or repeated range requests can increase CPU, I/O, and connection load. Set limits on range count, response size, rate, and processing time.
 
-### 13.4. Resume và thay đổi file
+### 13.4. Resume and file changes
 
-Nếu file thay đổi giữa các lần tải, client có thể ghép các phần từ nhiều phiên bản. Dùng ETag hoặc validator phù hợp để xác định phiên bản và xử lý If-Range theo đúng semantics.
+If a file changes between download attempts, a client might assemble parts from different versions. Use `ETag` or an appropriate validator to identify the version and handle `If-Range` with proper semantics.
 
-## 14. Tải file lớn, stream và xử lý lỗi
+## 14. Large files, streaming, and error handling
 
-### 14.1. Stream thay vì nạp toàn bộ file
+### 14.1. Stream instead of loading entire files
 
-Với file lớn, backend nên stream từ storage tới response thay vì đọc toàn bộ vào memory. Điều này giảm memory pressure nhưng vẫn cần giới hạn số stream đồng thời và băng thông.
+For large files, the backend should stream from storage to the response rather than reading the entire file into memory. This reduces memory pressure but still requires limits on concurrent streams and bandwidth.
 
-### 14.2. Timeout và cancellation
+### 14.2. Timeouts and cancellation
 
-Thiết lập timeout phù hợp, xử lý client disconnect và hủy thao tác storage khi không còn cần thiết. Tránh để request bị ngắt nhưng backend tiếp tục đọc file không giới hạn.
+Configure appropriate timeouts, handle client disconnects, and cancel storage operations when no longer needed. Avoid letting disconnected requests cause the backend to keep reading files indefinitely.
 
-### 14.3. Kiểm tra kích thước và trạng thái
+### 14.3. Size and state verification
 
-Xác minh file tồn tại, trạng thái cho phép tải và kích thước nằm trong policy. Nếu file được tạo động, kiểm soát thời gian tạo, dung lượng và cleanup.
+Verify the file exists, its state allows downloading, and its size complies with policy. If generated dynamically, control generation time, size, and cleanup.
 
-### 14.4. Xử lý lỗi nhất quán
+### 14.4. Consistent error handling
 
-Không gửi một phần file rồi đổi response thành trang lỗi HTML trong cùng stream. Khi lỗi xảy ra trước khi bắt đầu response, trả mã lỗi và format nhất quán. Khi stream đã bắt đầu, đóng kết nối an toàn và ghi nhận lỗi nội bộ.
+Do not send part of a file and then switch the response to an HTML error page in the same stream. When an error occurs before the response starts, return consistent error codes and formats. Once streaming has begun, close the connection safely and log the error internally.
 
-### 14.5. Temporary file
+### 14.5. Temporary files
 
-Nếu cần tạo file tạm, dùng tên do server tạo, thư mục riêng, quyền tối thiểu và cleanup có kiểm soát. Không đặt file tạm trong thư mục công khai trước khi hoàn tất và xác minh.
+If temporary files must be created, use server-generated names, dedicated directories, least privilege, and controlled cleanup. Do not place temporary files in public directories before completion and verification.
 
-## 15. Bảo vệ file export và download hàng loạt
+## 15. Protecting file exports and batch downloads
 
-Export thường tổng hợp dữ liệu từ nhiều bản ghi và có thể tạo file CSV, XLSX, PDF, XML hoặc ZIP.
+Exports typically aggregate data from multiple records and may produce CSV, XLSX, PDF, XML, or ZIP files.
 
-Cần kiểm soát:
+Controls needed:
 
-- Quyền trên từng bản ghi được đưa vào export.
-- Phạm vi tenant và bộ lọc phía server.
-- Quyền tạo export và tải kết quả.
-- Kích thước, thời gian và số lượng record.
-- File tạm và thời hạn lưu.
-- Người nhận và link tải.
-- Nội dung nhạy cảm trong báo cáo.
-- Audit về ai tạo, ai tải và dữ liệu thuộc phạm vi nào.
+- Permissions on every individual record included in the export.
+- Server-side tenant scope and filtering.
+- Permissions to create the export and download the result.
+- Size, duration, and record count limits.
+- Temporary files and retention periods.
+- Intended recipients and download links.
+- Sensitive content within reports.
+- Audit records of who created, who downloaded, and what data scope was included.
 
-### 15.1. CSV và spreadsheet formula
+### 15.1. CSV and spreadsheet formulas
 
-CSV hoặc spreadsheet export có thể chứa nội dung bắt đầu bằng ký tự được spreadsheet diễn giải thành công thức. Nếu dữ liệu do người dùng kiểm soát được export, cần có quy tắc xử lý formula injection phù hợp với công cụ mở file và yêu cầu nghiệp vụ.
+CSV or spreadsheet exports may contain content starting with characters interpreted by spreadsheet software as formulas. If user-controlled data is exported, apply formula injection handling rules appropriate to the viewing tools and business requirements.
 
-Không chỉ dựa vào phần mở rộng CSV hoặc XLSX để kết luận file an toàn.
+Do not rely solely on `.csv` or `.xlsx` extensions to conclude a file is safe.
 
-### 15.2. Archive export
+### 15.2. Archive exports
 
-ZIP chứa nhiều file cần kiểm tra quyền của từng file trước khi đóng gói. Tên entry cần được tạo an toàn; không dùng đường dẫn tùy ý do client gửi. Giới hạn số lượng, tổng kích thước và thời gian tạo archive.
+ZIPs containing multiple files must verify permissions on each file before packaging. Entry names must be safely constructed; never use arbitrary client-sent paths. Limit file count, total size, and archive creation time.
 
-### 15.3. Export bất đồng bộ
+### 15.3. Asynchronous exports
 
-Job export cần gắn với user/service identity đã được xác thực. Khi job hoàn tất, kiểm tra quyền tải ở thời điểm người dùng lấy kết quả hoặc áp dụng rõ ràng chính sách quyền tại thời điểm tạo. Không để job ID dễ đoán trở thành quyền truy cập file.
+Export jobs must be bound to an authenticated user/service identity. When a job completes, check download permissions when the user retrieves the result or explicitly enforce permission policy from creation time. Never let a guessable job ID act as access permission for the file.
 
-## 16. Browser, origin và nội dung file không tin cậy
+## 16. Browsers, origins, and untrusted file content
 
 ### 16.1. Same-origin risk
 
-Nếu file HTML hoặc SVG không tin cậy được phục vụ từ cùng origin với ứng dụng, browser có thể xử lý nội dung trong một ngữ cảnh có quyền truy cập liên quan tới origin đó.
+If untrusted HTML or SVG files are served from the same origin as the application, the browser can process the content in a context with access privileges tied to that origin.
 
-### 16.2. Tách origin phục vụ file
+### 16.2. Isolating file-serving origins
 
-Có thể dùng domain hoặc subdomain riêng cho nội dung do người dùng tải lên. Không chia sẻ cookie phiên của ứng dụng chính với origin này. Cấu hình DNS, TLS, cookie domain và CORS để duy trì ranh giới.
+Use a separate domain or subdomain for user-uploaded content. Do not share main application session cookies with this origin. Configure DNS, TLS, cookie domains, and CORS to preserve the boundary.
 
-### 16.3. Sandbox và CSP
+### 16.3. Sandboxing and CSP
 
-Nếu cần preview HTML hoặc nội dung chủ động, dùng sandbox iframe và Content Security Policy phù hợp. Chỉ cấp quyền cần thiết; tránh cho nội dung không tin cậy truy cập top-level navigation, script hoặc tài nguyên ngoài không cần thiết.
+If previewing HTML or active content is required, use sandboxed iframes and an appropriate Content Security Policy. Grant only required permissions; avoid letting untrusted content access top-level navigation, scripts, or unnecessary external resources.
 
-### 16.4. Download không loại bỏ mọi rủi ro
+### 16.4. Downloading does not eliminate all risks
 
-File được tải xuống vẫn có thể được mở bằng browser, Office, PDF reader hoặc ứng dụng khác. Người dùng cần biết nguồn và loại file; hệ thống cần bảo đảm nội dung được kiểm tra theo chính sách trước khi cung cấp.
+Downloaded files can still be opened by browsers, Office, PDF readers, or other applications. Users need clarity on source and file type; the system must ensure content is verified per policy before delivery.
 
-## 17. CORS, CSRF và download link
+## 17. CORS, CSRF, and download links
 
 ### 17.1. CORS
 
-CORS kiểm soát việc JavaScript từ origin khác có thể đọc response hay không. CORS không thay thế authorization và không ngăn mọi cách người dùng tải URL trực tiếp.
+CORS controls whether JavaScript from another origin can read a response. CORS does not replace authorization and does not prevent all ways a user can load a URL directly.
 
-Nếu endpoint dùng cookie credential cross-origin, chỉ cho phép origin cụ thể và cấu hình credentials theo đúng policy.
+If an endpoint uses cross-origin cookie credentials, allow only specific origins and configure credentials strictly per policy.
 
 ### 17.2. CSRF
 
-Nếu download endpoint dùng session cookie, request có thể được gửi tự động trong một số ngữ cảnh browser. Tác động có thể gồm rò rỉ dữ liệu qua các luồng tích hợp hoặc làm lộ thông tin qua response mà attacker có thể quan sát trong điều kiện cụ thể.
+If a download endpoint relies on session cookies, requests may be sent automatically in certain browser contexts. Impacts can include data leakage through integration flows or exposing information via responses observable by an attacker under specific conditions.
 
-Đánh giá CSRF dựa trên cách endpoint xác thực, SameSite cookie, CORS, loại request và khả năng đọc response. Dùng CSRF protection cho các hành động thay đổi trạng thái; với download nhạy cảm, kiểm tra origin và chính sách session phù hợp.
+Evaluate CSRF based on endpoint authentication, `SameSite` cookies, CORS, request type, and response readability. Apply CSRF protection for state-changing actions; for sensitive downloads, enforce appropriate origin checks and session policies.
 
-### 17.3. Link trong email và notification
+### 17.3. Links in emails and notifications
 
-Không đưa signed URL có quyền rộng hoặc thời hạn dài vào nội dung dễ bị chuyển tiếp. Tránh link chứa token trong nơi bị ghi log hoặc thu thập analytics. Nếu email cần link, dùng luồng xác thực và cấp quyền có thời hạn phù hợp.
+Do not embed broadly privileged or long-lived signed URLs in easily forwarded content. Avoid token-bearing links in places that get logged or collected by analytics. If emails require links, use an authenticated flow and appropriately time-limited permissions.
 
-## 18. Malware scanning, quarantine và kiểm soát nội dung
+## 18. Malware scanning, quarantine, and content control
 
-File có thể được lưu từ upload, import hoặc hệ thống bên ngoài trước khi được tải xuống.
+Files may be stored from uploads, imports, or external systems before being downloaded.
 
-Các kiểm soát có thể gồm:
+Controls may include:
 
-- Quarantine trước khi phát hành.
-- Malware scanning theo loại file và rủi ro.
-- Kiểm tra định dạng thực tế.
-- Cập nhật engine và signature.
-- Giới hạn file lớn hoặc định dạng không hỗ trợ.
-- Kiểm tra kết quả scan và thời điểm scan.
-- Cách ly khi scan lỗi hoặc không xác định.
-- Quy trình xử lý file được phát hiện độc hại.
+- Quarantine prior to release.
+- Malware scanning by file type and risk.
+- Verifying actual format.
+- Keeping engines and signatures updated.
+- Limiting large files or unsupported formats.
+- Checking scan results and scan timestamps.
+- Isolating files when scans fail or are indeterminate.
+- Incident workflow for files detected as malicious.
 
-Không coi antivirus là bảo đảm tuyệt đối. File có thể chứa nội dung nguy hiểm chưa được phát hiện hoặc khai thác parser của ứng dụng preview. Kết hợp sandbox, least privilege, cập nhật thư viện và giới hạn xử lý.
+Do not treat antivirus as an absolute guarantee. Files may contain undetected threats or exploit preview application parsers. Combine sandboxing, least privilege, library updates, and processing limits.
 
-## 19. Logging, audit và phát hiện bất thường
+## 19. Logging, auditing, and anomaly detection
 
-Download là một sự kiện truy cập dữ liệu. Audit cần đủ thông tin để trả lời ai đã tải gì, khi nào, từ đâu và kết quả ra sao.
+A download is a data access event. Audits must provide enough information to answer who downloaded what, when, from where, and with what result.
 
-### 19.1. Metadata nên ghi
+### 19.1. Metadata to log
 
-- Request ID và thời điểm.
-- User ID hoặc service identity đã xác thực.
-- Tenant/project và file ID.
-- Loại thao tác: download, preview, export hoặc range.
-- Kết quả authorization.
-- Kích thước file hoặc số byte được truyền nếu phù hợp.
-- Client/application và endpoint.
-- Storage/CDN route hoặc signed URL issuance event.
-- Policy/version và correlation ID.
+- Request ID and timestamp.
+- Authenticated user ID or service identity.
+- Tenant/project and file ID.
+- Operation type: `download`, `preview`, `export`, or `range`.
+- Authorization result.
+- File size or bytes transferred where appropriate.
+- Client/application and endpoint.
+- Storage/CDN route or signed URL issuance event.
+- Policy/version and correlation ID.
 
-Không ghi token, cookie, signed URL đầy đủ hoặc nội dung file vào log. Với signed URL, có thể ghi credential ID hoặc fingerprint an toàn thay vì giá trị URL.
+Do not log tokens, cookies, full signed URLs, or file contents. For signed URLs, log a credential ID or safe fingerprint instead of the URL value.
 
-### 19.2. Tín hiệu cần cảnh báo
+### 19.2. Signals for alerting
 
-- Một tài khoản tải số lượng file lớn bất thường.
-- Một client truy cập nhiều tenant hoặc nhiều loại tài liệu.
-- Nhiều request download bị từ chối liên tiếp.
-- Signed URL được sử dụng sau thời gian hoặc từ ngữ cảnh không mong đợi.
-- File bị thu hồi nhưng vẫn có request truy cập.
-- Export lớn được tạo hoặc tải ngoài quy trình.
-- CDN trả cache hit cho tài nguyên private không đúng policy.
-- Một service tải file ngoài quan hệ phụ thuộc đã biết.
+- An account downloading an unusually large number of files.
+- A client accessing multiple tenants or document types.
+- Consecutive denied download requests.
+- Signed URLs used outside expected time windows or contexts.
+- Access requests to revoked files.
+- Large exports generated or downloaded outside normal workflows.
+- CDN returning cache hits for private resources violating policy.
+- A service downloading files outside known dependencies.
 
-Một lượt tải lớn có thể hợp lệ theo nghiệp vụ. Kết hợp identity, scope, tần suất, dữ liệu, thời điểm và approval trước khi kết luận bất thường.
+A large download volume may be legitimate for business operations. Correlate identity, scope, frequency, data, timing, and approvals before concluding an anomaly.
 
-## 20. Quy trình kiểm thử file download có kiểm soát
+## 20. Controlled file download testing procedure
 
-### Bước 1: Xác nhận phạm vi
+### Step 1: Confirm scope
 
-Ghi ứng dụng, endpoint, môi trường, tenant, tài khoản thử, file fixture và loại thao tác được phép. Không tải file thật của người khác hoặc dữ liệu ngoài phạm vi.
+Record the application, endpoints, environment, tenants, test accounts, fixture files, and permitted operations. Never download real files belonging to others or out-of-scope data.
 
-### Bước 2: Thu thập kiến trúc
+### Step 2: Gather architecture details
 
-Xác định backend proxy hay direct storage, CDN, bucket, metadata store, authorization policy, link issuance và cache.
+Determine whether backend proxy or direct storage is used, along with CDN, buckets, metadata stores, authorization policies, link issuance, and caching.
 
-### Bước 3: Kiểm tra trường hợp hợp lệ
+### Step 3: Test valid cases
 
-Dùng file giả được tạo cho kiểm thử. Xác nhận người có quyền tải đúng file, kích thước và nội dung khớp, response header phù hợp.
+Use dummy files created for testing. Confirm authorized users download the correct file with matching size, content, and appropriate response headers.
 
-### Bước 4: Kiểm tra authorization
+### Step 4: Test authorization
 
-Dùng hai tài khoản và hai tenant fixture. Xác nhận tài khoản A không tải được file của B bằng cách thay ID, URL hoặc reference. Kiểm tra cả download, preview, export và range request.
+Use two test accounts and two test tenants. Verify account A cannot download B's files by altering IDs, URLs, or references. Check download, preview, export, and range requests.
 
-### Bước 5: Kiểm tra trạng thái file
+### Step 5: Test file states
 
-Xác nhận file pending, quarantined, revoked, expired hoặc deleted không được tải theo policy. Kiểm tra link cũ sau khi quyền chia sẻ bị thu hồi.
+Verify pending, quarantined, revoked, expired, or deleted files cannot be downloaded per policy. Test old links after sharing permissions are revoked.
 
-### Bước 6: Kiểm tra HTTP headers
+### Step 6: Test HTTP headers
 
-Xác minh Content-Type, Content-Disposition, filename, nosniff, cache policy, Content-Length và range behavior. Dùng tên file giả có Unicode và ký tự biên để kiểm tra header handling.
+Verify `Content-Type`, `Content-Disposition`, `filename`, `nosniff`, cache policy, `Content-Length`, and range behavior. Use dummy filenames containing Unicode and edge-case characters to verify header handling.
 
-### Bước 7: Kiểm tra browser
+### Step 7: Test browser behavior
 
-Xác nhận file không tin cậy không được render trong origin nhạy cảm. Nếu có preview, kiểm tra origin riêng, sandbox, CSP và nội dung sau transform.
+Verify untrusted files are not rendered in sensitive origins. If previews exist, verify isolated origins, sandboxing, CSP, and transformed content.
 
-### Bước 8: Kiểm tra cache và CDN
+### Step 8: Test caches and CDNs
 
-Kiểm tra cache hit/miss giữa hai user, hai tenant và sau khi thu hồi quyền. Xác nhận purge hoặc expiration theo policy.
+Test cache hits/misses between two users, two tenants, and after permission revocation. Verify purging or expiration per policy.
 
-### Bước 9: Kiểm tra signed URL
+### Step 9: Test signed URLs
 
-Xác nhận URL giới hạn object, method và thời hạn; URL hết hạn bị từ chối; URL không xuất hiện trong log. Thử nghiệm chỉ trên object fixture.
+Verify URLs restrict object, method, and lifetime; expired URLs are rejected; and URLs do not appear in logs. Test only against fixture objects.
 
-### Bước 10: Kiểm tra tải từng phần và file lớn
+### Step 10: Test partial downloads and large files
 
-Dùng file test có kích thước được phê duyệt để kiểm tra range, resume, timeout, cancellation và giới hạn đồng thời. Không tạo tải quá mức trên production.
+Use test files of approved sizes to test ranges, resuming, timeouts, cancellation, and concurrency limits. Do not generate excessive load on production.
 
-### Bước 11: Ghi bằng chứng và hồi quy
+### Step 11: Record evidence and regression
 
-Ghi request ID, file fixture ID, user test, response status, header và kết quả. Không đưa token hoặc nội dung nhạy cảm vào báo cáo.
+Record request ID, fixture file ID, test user, response status, headers, and result. Do not include tokens or sensitive content in reports.
 
-## 21. Ví dụ thực tế: tải hợp đồng từ private object storage
+## 21. Practical example: downloading contracts from private object storage
 
-Một ứng dụng quản lý hợp đồng lưu file trong private object storage. Người dùng mở trang hợp đồng và chọn tải PDF. Backend có thể proxy file hoặc phát hành signed URL ngắn hạn.
+A contract management application stores files in private object storage. A user opens a contract page and chooses to download the PDF. The backend may proxy the file or issue a short-lived signed URL.
 
-Quy trình thiết kế và đánh giá:
+Design and evaluation workflow:
 
-1. **Lập bản đồ:** xác định web app, API, identity provider, database metadata, storage và CDN.
-2. **Xác thực:** xác minh session hoặc access token của người dùng.
-3. **Tra cứu:** lấy document ID, tenant, owner, trạng thái và object key từ database.
-4. **Phân quyền:** kiểm tra người dùng có quyền xem và tải đúng hợp đồng.
-5. **Kiểm tra trạng thái:** chỉ cấp file ở trạng thái active và đã qua quy trình kiểm tra.
-6. **Chọn phương thức:** proxy stream nếu cần kiểm soát từng request; hoặc ký URL giới hạn một object và thời gian ngắn nếu tải trực tiếp phù hợp.
-7. **Tạo response:** đặt application/pdf, Content-Disposition attachment, nosniff và cache policy riêng tư.
-8. **Ghi audit:** lưu user, tenant, document ID, request ID, thời điểm và kết quả; không lưu signed URL.
-9. **Thu hồi:** khi hợp đồng bị thu hồi, vô hiệu hóa quyền cấp link mới và xử lý cache/URL đang tồn tại theo thiết kế.
-10. **Kiểm thử:** dùng hai tenant fixture để xác nhận không thể truy cập chéo và URL hết hạn không còn được chấp nhận.
+1. **Mapping:** identify the web app, API, identity provider, metadata database, storage, and CDN.
+2. **Authentication:** verify the user's session or access token.
+3. **Lookup:** fetch document ID, tenant, owner, status, and object key from the database.
+4. **Authorization:** verify the user has permission to view and download that specific contract.
+5. **State check:** serve only files in `active` status that have passed inspection.
+6. **Delivery method:** proxy stream if per-request control is needed; or sign a URL scoped to one object with a short lifetime if direct download is appropriate.
+7. **Response construction:** set `application/pdf`, `Content-Disposition: attachment`, `nosniff`, and private cache policy.
+8. **Auditing:** record user, tenant, document ID, request ID, timestamp, and outcome; do not store the signed URL.
+9. **Revocation:** when a contract is revoked, disable new link issuance and handle existing caches/URLs as designed.
+10. **Testing:** use two fixture tenants to verify cross-tenant access is blocked and expired URLs are no longer accepted.
 
-Kết quả mong muốn là file chỉ được cấp cho người có quyền, URL không mang quyền rộng hoặc kéo dài không cần thiết, và mọi lần truy cập có thể được truy vết.
+The expected outcome is that files are issued only to authorized recipients, URLs do not carry broad or unnecessarily long-lived permissions, and every access is traceable.
 
-## 22. Mẫu inventory cho file download
+## 22. File download inventory template
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Download ID | Mã định danh luồng tải |
-| Application/endpoint | Ứng dụng và route |
-| File class | Tài liệu, ảnh, export, media hoặc archive |
-| Data classification | Mức nhạy cảm |
-| Identity | User, service hoặc client |
-| Authorization policy | Quyền user, tenant, object và action |
-| Storage backend | Filesystem, object storage hoặc CDN |
-| Storage key source | Metadata server-side |
-| Delivery model | Proxy, signed URL, CDN hoặc public |
-| MIME policy | Cách xác định Content-Type |
-| Disposition | Attachment hoặc inline |
-| Cache policy | Private/no-store hoặc public immutable |
-| Range policy | Có hỗ trợ và giới hạn |
-| URL expiry/revocation | Thời hạn và cách thu hồi |
-| Browser isolation | Origin, sandbox và CSP nếu cần |
-| Audit | Sự kiện và trường log |
-| Owner/review | Nhóm và ngày rà soát |
+| Download ID | Download flow identifier |
+| Application/endpoint | Application and route |
+| File class | Document, image, export, media, or archive |
+| Data classification | Sensitivity level |
+| Identity | User, service, or client |
+| Authorization policy | User, tenant, object, and action permissions |
+| Storage backend | Filesystem, object storage, or CDN |
+| Storage key source | Server-side metadata |
+| Delivery model | Proxy, signed URL, CDN, or public |
+| MIME policy | How `Content-Type` is determined |
+| Disposition | `attachment` or `inline` |
+| Cache policy | `private`/`no-store` or `public` immutable |
+| Range policy | Support status and limits |
+| URL expiry/revocation | Lifetime and revocation mechanism |
+| Browser isolation | Origin, sandbox, and CSP if needed |
+| Audit | Events and log fields |
+| Owner/review | Team and review date |
 
-Ví dụ metadata minh họa:
+Illustrative metadata example:
 
 ~~~yaml
 download_id: CONTRACT-PDF-021
@@ -668,83 +668,82 @@ owner: document-platform
 review_date: "2027-05-01"
 ~~~
 
-Các giá trị chỉ mang tính minh họa. Policy thực tế cần được owner xác nhận theo loại dữ liệu, storage provider và yêu cầu thu hồi.
+Values are illustrative only. Actual policies must be confirmed by the owner based on data type, storage provider, and revocation requirements.
 
-## 23. Những sai lầm thường gặp
+## 23. Common mistakes
 
-**Chỉ kiểm tra người dùng đã đăng nhập:** phải kiểm tra quyền trên từng file, tenant và hành động.
+**Checking only whether the user is logged in:** permissions must be checked per file, tenant, and action.
 
-**Dùng file ID khó đoán thay cho authorization:** ID ngẫu nhiên không ngăn IDOR nếu backend thiếu kiểm tra quyền.
+**Using hard-to-guess file IDs instead of authorization:** random IDs do not stop IDOR if the backend lacks permission checks.
 
-**Dùng filename làm storage path:** filename là metadata hiển thị, không phải đường dẫn hoặc object key đáng tin cậy.
+**Using filenames as storage paths:** filenames are display metadata, not trustworthy paths or object keys.
 
-**Cho rằng signed URL là bí mật tuyệt đối:** URL có thể bị sao chép, ghi log hoặc chuyển tiếp. Hãy giới hạn quyền và thời hạn.
+**Assuming signed URLs are absolute secrets:** URLs can be copied, logged, or forwarded. Restrict permissions and lifetimes.
 
-**Dùng URL dài hạn cho file riêng tư:** quyền có thể thay đổi trước khi URL hết hạn. Cần có kế hoạch thu hồi hoặc xác thực ở mỗi request.
+**Using long-lived URLs for private files:** permissions may change before the URL expires. Plan for revocation or per-request authentication.
 
-**Trả file private qua shared cache:** cache key không đúng có thể làm lộ dữ liệu giữa user hoặc tenant.
+**Serving private files through shared caches:** improper cache keys can leak data across users or tenants.
 
-**Chỉ đặt Content-Disposition attachment:** file vẫn có thể được mở bởi ứng dụng khác; cần phân loại nội dung và kiểm soát browser origin.
+**Setting only `Content-Disposition: attachment`:** files can still be opened by other applications; classify content and control browser origins.
 
-**Tin phần mở rộng file:** MIME type phải dựa trên metadata hoặc kiểm tra tin cậy, không chỉ filename.
+**Trusting file extensions:** MIME types must rely on trusted metadata or detection, not filenames alone.
 
-**Bỏ qua range request:** mỗi request byte range vẫn cần authorization và giới hạn tài nguyên.
+**Ignoring range requests:** each byte-range request still needs authorization and resource limits.
 
-**Không kiểm tra quyền trước 304:** conditional request vẫn phải tuân thủ authorization.
+**Skipping permission checks before `304`:** conditional requests must still obey authorization.
 
-**Ghi signed URL vào log:** URL có thể mang quyền truy cập như bearer credential.
+**Logging signed URLs:** URLs can carry access rights like bearer credentials.
 
-**Xóa file gốc nhưng quên cache:** bản sao trong CDN, preview hoặc replica có thể vẫn tồn tại.
+**Deleting original files but forgetting caches:** copies in CDNs, previews, or replicas may persist.
 
-**Không audit lượt tải:** thiếu bằng chứng khiến việc điều tra rò rỉ dữ liệu khó khăn.
+**Not auditing downloads:** lack of evidence hinders data leak investigations.
 
-## 24. Checklist rà soát file download
+## 24. File download review checklist
 
-- [ ] Đã kiểm kê mọi endpoint, link, export và luồng tải trực tiếp.
-- [ ] Client gửi file ID hoặc document ID thay vì đường dẫn tùy ý.
-- [ ] Filename, filesystem path và object key được tách biệt.
-- [ ] Danh tính người gọi được xác minh.
-- [ ] Authorization kiểm tra user, tenant, object, trạng thái và action.
-- [ ] Quyền được kiểm tra tại thời điểm tải theo policy.
-- [ ] File quarantined, revoked, expired hoặc deleted được xử lý đúng.
-- [ ] Storage bucket và object chỉ cấp quyền cho principal cần thiết.
-- [ ] Content-Type dựa trên metadata hoặc xác định tin cậy.
-- [ ] Content-Disposition và filename được tạo bằng thư viện an toàn.
-- [ ] X-Content-Type-Options được cấu hình phù hợp.
-- [ ] Nội dung chủ động được tải xuống hoặc phục vụ qua origin cách ly.
-- [ ] Preview dùng sandbox/CSP khi cần.
-- [ ] Cache-Control và CDN cache key không làm lộ file private.
-- [ ] Signed URL giới hạn object, method và thời hạn.
-- [ ] Signed URL không bị ghi đầy đủ vào log hoặc analytics.
-- [ ] Cơ chế thu hồi và purge cache được xác định.
-- [ ] Range request và conditional request vẫn kiểm tra quyền.
-- [ ] File lớn được stream với timeout và giới hạn đồng thời.
-- [ ] Export kiểm tra quyền trên từng record và file kết quả.
-- [ ] Malware scan/quarantine có trạng thái rõ ràng.
-- [ ] Audit ghi người tải, tài nguyên, thời điểm và kết quả.
-- [ ] Kiểm thử IDOR, tenant isolation, headers, cache, signed URL và browser.
-- [ ] Owner, bằng chứng và lịch rà soát được ghi nhận.
+- [ ] All endpoints, links, exports, and direct download flows inventoried.
+- [ ] Clients send file IDs or document IDs rather than arbitrary paths.
+- [ ] Filenames, filesystem paths, and object keys separated.
+- [ ] Caller identity verified.
+- [ ] Authorization checks user, tenant, object, state, and action.
+- [ ] Permissions verified at download time per policy.
+- [ ] Quarantined, revoked, expired, or deleted files handled properly.
+- [ ] Storage buckets and objects grant access only to necessary principals.
+- [ ] `Content-Type` based on metadata or reliable detection.
+- [ ] `Content-Disposition` and filenames built using safe libraries.
+- [ ] `X-Content-Type-Options` configured appropriately.
+- [ ] Active content forced to download or served via an isolated origin.
+- [ ] Previews use sandboxing/CSP where required.
+- [ ] `Cache-Control` and CDN cache keys do not leak private files.
+- [ ] Signed URLs restrict object, method, and lifetime.
+- [ ] Full signed URLs not logged or captured in analytics.
+- [ ] Revocation and cache-purge mechanisms defined.
+- [ ] Range requests and conditional requests enforce permission checks.
+- [ ] Large files streamed with timeouts and concurrency limits.
+- [ ] Exports check permissions on every record and output file.
+- [ ] Malware scan/quarantine states clearly defined.
+- [ ] Audits log downloader, resource, timestamp, and outcome.
+- [ ] Tested for IDOR, tenant isolation, headers, caching, signed URLs, and browser behavior.
+- [ ] Owner, evidence, and review schedule recorded.
 
-## 25. Kết luận
+## 25. Conclusion
 
-File download là một đường truy cập dữ liệu có giá trị cao vì nó chuyển nội dung từ vùng lưu trữ tới người dùng hoặc hệ thống khác. Rủi ro không chỉ nằm ở URL mà còn ở authorization, tenant isolation, storage mapping, trạng thái file, signed URL, HTTP headers, browser rendering, cache, range request và audit.
+File download is a high-value data access path because it transfers content from storage to users or external systems. Risk lies not only in the URL but also in authorization, tenant isolation, storage mapping, file state, signed URLs, HTTP headers, browser rendering, caching, range requests, and auditing.
 
-Thiết kế an toàn nên dùng định danh logic, tra cứu storage key phía server, kiểm tra quyền theo tài nguyên ở thời điểm phù hợp, giới hạn signed URL, stream file có kiểm soát và cấu hình response theo loại nội dung. Cần cách ly nội dung chủ động, bảo vệ cache/CDN, xử lý thu hồi và ghi audit mà không làm lộ credential. Kiểm thử bằng fixture và nhiều principal giúp xác nhận file chỉ tới đúng người nhận trong toàn bộ vòng đời.
+Secure design should use logical identifiers, look up storage keys server-side, check resource permissions at the appropriate time, restrict signed URLs, stream files safely, and configure responses based on content type. Isolate active content, protect caches/CDNs, handle revocation, and log audit events without exposing credentials. Testing with fixtures and multiple principals helps verify that files reach only authorized recipients throughout their lifecycle.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-- **File download:** chức năng truyền file từ hệ thống tới client hoặc consumer.
-- **IDOR:** lỗi truy cập đối tượng trực tiếp khi thiếu kiểm tra quyền.
-- **Object key:** định danh vị trí object trong storage.
-- **Signed URL:** URL có chữ ký hoặc token cấp quyền truy cập trong điều kiện giới hạn.
-- **Bearer capability:** giá trị mà người nắm giữ có thể sử dụng để thực hiện quyền được cấp.
-- **Content-Type:** HTTP header khai báo định dạng nội dung.
-- **Content-Disposition:** HTTP header hướng dẫn browser hiển thị inline hoặc tải attachment.
-- **Range request:** request lấy một phần byte của tài nguyên.
-- **ETag:** validator nhận diện phiên bản biểu diễn của tài nguyên.
-- **CDN:** mạng phân phối nội dung qua các điểm phục vụ phân tán.
-- **Cache leakage:** rò rỉ dữ liệu do cache phục vụ response sai người hoặc sai ngữ cảnh.
-- **Tenant isolation:** bảo đảm dữ liệu và tài nguyên của tenant không bị truy cập chéo.
-- **Quarantine:** vùng cách ly file chưa được xác minh hoặc phê duyệt.
-- **Data minimization:** chỉ cung cấp dữ liệu cần thiết cho mục đích và quyền của caller.
-
+- **File download:** functionality transferring a file from a system to a client or consumer.
+- **IDOR:** insecure direct object reference vulnerability caused by missing permission checks.
+- **Object key:** identifier locating an object in storage.
+- **Signed URL:** URL with a signature or token granting access under restricted conditions.
+- **Bearer capability:** a value whose holder can exercise the granted permissions.
+- **Content-Type:** HTTP header declaring content format.
+- **Content-Disposition:** HTTP header instructing the browser to display inline or download as an attachment.
+- **Range request:** request retrieving a byte range of a resource.
+- **ETag:** validator identifying a specific representation version of a resource.
+- **CDN:** content delivery network serving content via distributed edge locations.
+- **Cache leakage:** data exposure caused by a cache serving responses to the wrong user or context.
+- **Tenant isolation:** ensuring tenant data and resources cannot be accessed across boundaries.
+- **Quarantine:** isolation zone for unverified or unapproved files.
+- **Data minimization:** providing only data necessary for the caller's purpose and permissions.

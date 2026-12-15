@@ -1,150 +1,150 @@
-# Possession factor
+# Possession Factor
 
-Khi hệ thống yêu cầu người dùng xác nhận bằng khóa bảo mật, ứng dụng tạo mã hoặc thiết bị chứa khóa riêng, nó đang tìm bằng chứng cho possession factor: yếu tố dựa trên thứ người dùng đang kiểm soát. Ý tưởng quen thuộc là “thứ bạn có”, nhưng trong hệ thống số, máy chủ thường không nhìn thấy vật thể. Máy chủ kiểm tra một bằng chứng được tạo ra từ bí mật hoặc khóa gắn với authenticator đã đăng ký.
+When a system asks a user to confirm with a security key, a code-generating app, or a device holding a private key, it is seeking evidence for a possession factor: a factor based on something the user controls. The familiar idea is "something you have," though in digital systems the server usually cannot see the physical object. The server checks evidence generated from a secret or key associated with a registered authenticator.
 
-Hiểu đúng yếu tố này giúp phân biệt một thiết bị được khai báo với một authenticator thực sự, đánh giá MFA và thiết kế vòng đời credential. Có thêm điện thoại hoặc thêm một mã xác nhận không tự động làm mọi quy trình đăng nhập an toàn như nhau.
+Understanding this factor correctly helps distinguish a declared device from an actual authenticator, evaluate MFA, and design credential lifecycles. Having an extra phone or adding a confirmation code does not automatically make every login flow equally secure.
 
-## 1. Possession factor chứng minh điều gì?
+## 1. What Does a Possession Factor Prove?
 
-Possession factor dựa trên khả năng sử dụng một authenticator mà chủ thể đang nắm quyền kiểm soát. Authenticator có thể là thiết bị chuyên dụng, phần mềm trên điện thoại, thẻ chứa khóa hoặc một cơ chế giữ khóa mật mã trong thiết bị.
+A possession factor relies on the ability to use an authenticator over which the subject holds control. The authenticator can be a dedicated device, software on a phone, a card holding keys, or a mechanism protecting cryptographic keys inside a device.
 
-Ví dụ, người dùng đã đăng ký khóa công khai với dịch vụ. Khi đăng nhập, dịch vụ đưa ra một thử thách mới. Authenticator dùng khóa riêng tương ứng để tạo phản hồi mật mã mà dịch vụ có thể kiểm tra. Biết username hoặc khóa công khai không đủ để tạo phản hồi đó.
+For example, a user has registered a public key with a service. At login, the service issues a fresh challenge. The authenticator uses the corresponding private key to produce a cryptographic response that the service can verify. Knowing the username or the public key is not enough to produce that response.
 
-Bằng chứng này cho biết bên thực hiện có khả năng dùng khóa hoặc bí mật được chấp nhận tại thời điểm xác thực. Nó không tự chứng minh:
+This evidence shows that the acting party was able to use the accepted key or secret at the time of authentication. It does not by itself prove:
 
-- Người thực hiện là chủ sở hữu hợp pháp của thiết bị.
-- Thiết bị chưa bị đánh cắp, điều khiển từ xa hoặc nhiễm mã độc.
-- Khóa hoặc bí mật chưa từng bị sao chép.
-- Người thực hiện có quyền đọc dữ liệu hay thực hiện thao tác quản trị.
-- Mọi yêu cầu sau đăng nhập đều do chính người đó trực tiếp thực hiện.
+- The actor is the legitimate owner of the device.
+- The device has not been stolen, remotely controlled, or infected with malware.
+- The key or secret has never been copied.
+- The actor has permission to read data or perform administrative actions.
+- Every post-login request is directly performed by that same person.
 
-Vì vậy, possession là một phần của xác thực, không phải kết luận đầy đủ về danh tính, trạng thái thiết bị hoặc quyền truy cập. Sau khi xác thực, ứng dụng vẫn cần kiểm tra session, role, scope và điều kiện của từng hành động.
+Therefore, possession is part of authentication, not a complete conclusion about identity, device health, or access rights. After authentication, the application still needs to check session, role, scope, and the conditions of each action.
 
-## 2. Phân biệt vật thể, authenticator và credential
+## 2. Distinguishing Physical Objects, Authenticators, and Credentials
 
-Điện thoại là một vật thể. Ứng dụng hoặc bộ phận giữ khóa trên điện thoại có thể đóng vai trò authenticator. Dữ liệu được đăng ký để liên kết authenticator với tài khoản thuộc về credential hoặc hồ sơ credential của cơ chế tương ứng.
+A phone is a physical object. An app or key-storage component on the phone can act as an authenticator. The data registered to link the authenticator to an account belongs to the credential or credential profile of the respective mechanism.
 
-Ba lớp này không luôn có quan hệ một–một. Một điện thoại có thể chứa credential của nhiều dịch vụ; một tài khoản có thể đăng ký nhiều authenticator. Nếu bí mật của ứng dụng tạo mã được sao chép sang máy khác, cùng một credential có thể được sử dụng từ nhiều nơi.
+These three layers do not always have a one-to-one relationship. One phone can hold credentials for many services; one account can register multiple authenticators. If the secret of a code-generating app is copied to another machine, the same credential can be used from multiple places.
 
-| Thành phần | Ví dụ | Có đủ làm bằng chứng possession không? |
+| Component | Example | Sufficient as Possession Evidence? |
 |---|---|---|
-| Tên thiết bị | “Điện thoại cá nhân của An” | Không; đây là nhãn do người dùng đặt |
-| Device ID gửi trong request | Chuỗi nhận diện cài đặt ứng dụng | Không nếu chỉ là giá trị có thể sao chép hoặc giả mạo |
-| Credential ID | Định danh giúp máy chủ tìm khóa đã đăng ký | Không; nó không phải khóa bí mật |
-| Khóa công khai | Dữ liệu để kiểm tra chữ ký | Không; chủ đích là có thể công khai |
-| Mã OTP hợp lệ | Phản hồi được tạo từ bí mật hoặc nhận qua kênh đã liên kết | Là bằng chứng theo cơ chế đó, với giới hạn tương ứng |
-| Phản hồi mật mã hợp lệ | Chữ ký trên dữ liệu của một lần xác thực | Là bằng chứng kiểm soát khóa khi được kiểm tra đầy đủ |
+| Device name | "An's personal phone" | No; this is a user-assigned label |
+| Device ID sent in request | App installation identifier string | No if it is just a value that can be copied or spoofed |
+| Credential ID | Identifier helping the server find the registered key | No; it is not a secret key |
+| Public key | Data used to verify signatures | No; intended to be public |
+| Valid OTP code | Response generated from a secret or received over a bound channel | Evidence under that mechanism, with its corresponding limitations |
+| Valid cryptographic response | Signature over data of an authentication attempt | Evidence of key control when fully verified |
 
-Không được chuyển trực tiếp từ “request có device ID đã biết” sang “người dùng đã chứng minh possession”. Device ID có thể giúp tra cứu hoặc đánh giá rủi ro, nhưng phải có cơ chế xác minh việc kiểm soát authenticator tương ứng.
+You must not jump directly from "request has a known device ID" to "the user proved possession." A device ID can assist lookup or risk assessment, but there must be a mechanism verifying control of the corresponding authenticator.
 
-## 3. Đặt possession trong mô hình các yếu tố xác thực
+## 3. Placing Possession in the Authentication Factor Model
 
-Ba nhóm quen thuộc là knowledge, possession và inherence:
+The three familiar categories are knowledge, possession, and inherence:
 
-| Nhóm | Câu hỏi khái niệm | Ví dụ |
+| Category | Conceptual Question | Example |
 |---|---|---|
-| Knowledge | Chủ thể biết bí mật gì? | Mật khẩu hoặc PIN được kiểm tra theo cơ chế xác thực |
-| Possession | Chủ thể kiểm soát authenticator nào? | Khóa bảo mật, ứng dụng giữ bí mật OTP, thiết bị chứa khóa riêng |
-| Inherence | Có đặc điểm sinh trắc nào được xác minh? | Vân tay hoặc khuôn mặt trong một cơ chế hỗ trợ |
+| Knowledge | What secret does the subject know? | Password or PIN verified by the authentication mechanism |
+| Possession | Which authenticator does the subject control? | Security key, app holding an OTP secret, device holding a private key |
+| Inherence | What biometric characteristic is verified? | Fingerprint or face in a supported mechanism |
 
-Mật khẩu cộng một câu hỏi bí mật vẫn thuộc cùng nhóm knowledge. Hai mã OTP từ hai ứng dụng không mặc nhiên tạo ra hai nhóm yếu tố khác nhau. Ngược lại, một authenticator có thể yêu cầu PIN hoặc sinh trắc để cho phép sử dụng khóa, kết hợp kiểm soát authenticator với xác minh người dùng tại thiết bị.
+A password plus a secret question still belong to the same knowledge category. Two OTP codes from two apps do not automatically create two different factor categories. Conversely, an authenticator may require a PIN or biometric to permit using a key, combining authenticator control with local user verification on the device.
 
-Muốn kết luận một luồng có nhiều yếu tố, phải xem yếu tố nào thực sự được cơ chế bắt buộc kiểm tra, và máy chủ dựa vào bằng chứng nào để chấp nhận kết quả. Không thể chỉ đếm số màn hình, số ứng dụng hoặc số lần bấm nút.
+To conclude that a flow has multiple factors, you must check which factors are actually enforced by the mechanism and what evidence the server relies on to accept the result. You cannot just count screens, apps, or button taps.
 
-Ví dụ, chạm vào khóa có thể chỉ xác nhận có người hiện diện và đồng ý tương tác. Điều đó khác với authenticator đã kiểm tra PIN hoặc sinh trắc của người dùng. Giao diện hiển thị hình dấu vân tay cũng chưa đủ; dịch vụ phải xác minh kết quả theo khả năng và chính sách của cơ chế sử dụng.
+For example, touching a key may confirm only user presence and consent to interact. That differs from an authenticator that verified the user's PIN or biometric. A UI displaying a fingerprint icon is also insufficient; the service must verify the result according to the capabilities and policy of the mechanism used.
 
-## 4. Các cơ chế possession thường gặp
+## 4. Common Possession Mechanisms
 
-Các cơ chế sau có điểm chung là dựa vào quyền kiểm soát một thứ đã được liên kết với tài khoản, nhưng cách tạo bằng chứng và rủi ro khác nhau:
+The following mechanisms share reliance on control over something bound to an account, though their proof generation and risks differ:
 
-| Cơ chế | Bằng chứng máy chủ nhận | Điểm cần hiểu |
+| Mechanism | Evidence the Server Receives | Key Point to Understand |
 |---|---|---|
-| Token OTP phần cứng | Mã dùng một lần theo bộ đếm hoặc thời gian | Thiết bị giữ bí mật; mã vẫn có thể bị người dùng nhập vào trang giả |
-| Ứng dụng OTP | Mã tạo từ bí mật trong ứng dụng | Sao chép seed có thể tạo một bản sao cũng sinh được mã hợp lệ |
-| Mã qua SMS | Mã gửi tới số điện thoại đã liên kết | Chứng minh khả năng nhận mã qua kênh đó, không trực tiếp chứng minh đang cầm đúng máy vật lý |
-| Phê duyệt qua ứng dụng | Phản hồi cho một yêu cầu xác thực | Cần chống nhầm yêu cầu, phát lại và phê duyệt do bị thúc ép |
-| Thẻ hoặc khóa mật mã | Phản hồi dùng khóa riêng | Cần kiểm tra toàn bộ giao thức và cách bảo vệ khóa |
-| Credential kiểu passkey | Phản hồi mật mã từ authenticator | Có thể gắn một thiết bị hoặc được đồng bộ; thuộc tính bảo vệ phụ thuộc cách triển khai |
+| Hardware OTP token | Counter-based or time-based one-time code | Device holds the secret; codes can still be typed by users into a fake site |
+| OTP app | Code generated from a secret inside the app | Copying the seed can create a clone that also generates valid codes |
+| SMS code | Code sent to a linked phone number | Proves ability to receive codes via that channel, not directly that the user holds the exact physical phone |
+| App push approval | Response to an authentication request | Needs protection against request confusion, replay, and fatigue-driven approval |
+| Cryptographic card or key | Response using a private key | Requires verifying the full protocol and how keys are protected |
+| Passkey-style credential | Cryptographic response from an authenticator | Can be device-bound or synced; protection properties depend on implementation |
 
-Không phải mọi chữ ký bằng khóa riêng đều tự động chống phishing. Khả năng đó còn phụ thuộc việc bằng chứng được ràng buộc với dịch vụ và ngữ cảnh xác thực như thế nào, cùng cách máy chủ kiểm tra ràng buộc ấy.
+Not every signature with a private key is automatically phishing-resistant. That property also depends on how the proof is bound to the service and authentication context, and how the server verifies that binding.
 
-Tương tự, không phải mọi khóa riêng đều nằm trong phần cứng không xuất được. Khóa lưu trong file có thể được sao chép; khóa được bảo vệ trong phần cứng có đặc tính khác; khóa được đồng bộ có thêm ranh giới tin cậy ở hệ thống đồng bộ và khôi phục. Khi đánh giá, cần nêu đúng cơ chế thay vì chỉ ghi “dùng thiết bị”.
+Similarly, not every private key resides in non-exportable hardware. Keys stored in files can be copied; keys protected in hardware have different properties; synced keys introduce additional trust boundaries in the sync and recovery system. When evaluating, state the exact mechanism rather than simply writing "uses a device."
 
-## 5. OTP chứng minh quyền kiểm soát bí mật ra sao?
+## 5. How Does OTP Prove Control Over a Secret?
 
-Với OTP dựa trên bí mật chung, authenticator và bên xác minh có dữ liệu cần thiết để tạo hoặc kiểm tra mã. Hai cách phổ biến dùng bộ đếm hoặc thời gian làm đầu vào thay đổi.
+With shared-secret OTP, the authenticator and the verifying party share the data needed to generate or check codes. Two common approaches use a counter or time as the changing input.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```text
-Authenticator: mã = hàm_mật_mã(bí_mật, đầu_vào_thay_đổi)
-Máy chủ:      kiểm tra mã theo bí mật và trạng thái tương ứng
+Authenticator: code = cryptographic_function(secret, changing_input)
+Server:        verify code against the secret and corresponding state
 ```
 
-Với OTP theo thời gian, đầu vào thay đổi được xác định từ một khoảng thời gian. Máy chủ có thể cho phép độ lệch đồng hồ trong giới hạn. Với OTP theo bộ đếm, máy chủ cần quản lý trạng thái bộ đếm và việc đồng bộ theo thiết kế.
+With time-based OTP, the changing input is derived from a time interval. The server may allow clock skew within limits. With counter-based OTP, the server must manage counter state and synchronization as designed.
 
-Các điều kiện vận hành quan trọng gồm:
+Important operational conditions include:
 
-- Bí mật ban đầu phải được sinh bằng nguồn ngẫu nhiên phù hợp và cấp phát qua luồng được bảo vệ.
-- Bí mật và dữ liệu đăng ký như mã QR không được xuất hiện trong log, ảnh hỗ trợ hoặc công cụ phân tích.
-- Máy chủ phải giới hạn số lần thử, kiểm tra thời hạn và xử lý việc dùng lại mã theo cơ chế.
-- Việc ghi nhận mã đã sử dụng cần chịu được yêu cầu đồng thời; hai request không được cùng vượt qua kiểm tra một lần sử dụng do cập nhật trạng thái quá muộn.
-- Cửa sổ thời gian được chấp nhận không nên mở rộng tùy tiện để che lỗi đồng hồ hoặc lỗi triển khai.
+- The initial secret must be generated with an appropriate random source and provisioned over a protected flow.
+- The secret and enrollment data such as QR codes must not appear in logs, support screenshots, or analytics tools.
+- The server must limit attempts, check expiration, and enforce single-use consumption per mechanism.
+- Recording used codes must withstand concurrent requests; two requests must not both pass the one-time check due to late state updates.
+- Accepted time windows must not be widened arbitrarily to mask clock drift or implementation bugs.
 
-Một mã ngắn có không gian đoán hạn chế. Giới hạn tốc độ, theo dõi thất bại và liên kết mã với đúng tài khoản hoặc giao dịch là thành phần cần thiết, không phải phần bổ sung chỉ dành cho hệ thống lớn.
+A short code has a limited guessing space. Rate limiting, failure tracking, and binding codes to the right account or transaction are required components, not optional add-ons only for large systems.
 
-Bí mật OTP có thể cần được dùng lại để tính giá trị kỳ vọng, nên không thể mặc định lưu giống một hash mật khẩu rồi cho rằng việc xác minh sẽ hoạt động tương tự. Cần cơ chế bảo vệ bí mật tại nơi lưu trữ và nơi sử dụng, giới hạn quyền truy cập, cùng kế hoạch xử lý khi dữ liệu xác minh bị lộ.
+An OTP secret may need to be reused to compute expected values, so you cannot by default store it like a password hash and expect verification to work the same way. You need protection mechanisms for the secret at rest and in use, restricted access rights, and a plan for what happens if verification data is exposed.
 
-Nếu seed được sao chép, người có bản sao có thể tạo mã hợp lệ mà không cần điện thoại ban đầu. Vì vậy bằng chứng là quyền kiểm soát bí mật theo cơ chế, không phải chứng minh duy nhất rằng một vật thể cụ thể đang ở trong tay người dùng.
+If the seed is copied, someone holding the copy can generate valid codes without the original phone. Thus the evidence is control of the secret under the mechanism, not unique proof that a specific physical object is in the user's hand.
 
-## 6. Challenge–response bằng khóa bất đối xứng
+## 6. Asymmetric Key Challenge–Response
 
-Với cơ chế dùng khóa bất đối xứng, authenticator giữ khóa riêng và dịch vụ lưu dữ liệu xác minh, thường bao gồm khóa công khai. Dịch vụ tạo một challenge mới; authenticator tạo phản hồi mật mã; dịch vụ xác minh bằng khóa đã đăng ký.
+In asymmetric key mechanisms, the authenticator holds the private key and the service stores verification data, typically including the public key. The service generates a fresh challenge; the authenticator produces a cryptographic response; the service verifies it using the registered key.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
-1. Dịch vụ tạo challenge mới và gắn với giao dịch xác thực.
-2. Authenticator nhận yêu cầu trong ngữ cảnh của dịch vụ.
-3. Authenticator thực hiện tương tác hoặc xác minh người dùng nếu chính sách yêu cầu.
-4. Authenticator tạo phản hồi mật mã trên dữ liệu của giao thức.
-5. Dịch vụ kiểm tra phản hồi và tiêu thụ challenge đúng một lần.
+1. Service generates a fresh challenge and binds it to the authentication transaction.
+2. Authenticator receives the request within the service's context.
+3. Authenticator performs interaction or user verification if policy requires.
+4. Authenticator produces a cryptographic response over the protocol data.
+5. Service verifies the response and consumes the challenge strictly once.
 ```
 
-Không nên mô tả mọi triển khai như chỉ “ký một chuỗi ngẫu nhiên”. Dữ liệu được ký và được kiểm tra có thể bao gồm thông tin về dịch vụ, nguồn yêu cầu, trạng thái authenticator hoặc các trường khác của giao thức. Bỏ qua một trường bắt buộc có thể làm mất đặc tính bảo mật mà người thiết kế đang dựa vào.
+Do not describe every implementation as simply "signing a random string." The signed and verified data may include information about the service, request origin, authenticator state, or other protocol fields. Skipping a required field can void the security property the designer relies on.
 
-Ở mức kiến trúc, máy chủ cần kiểm tra:
+At the architectural level, the server needs to verify:
 
-- Credential đang hoạt động và thuộc tài khoản hoặc ngữ cảnh định danh phù hợp.
-- Challenge khớp với lần xác thực đang chờ, còn hạn và chưa được dùng thành công.
-- Chữ ký và dữ liệu phản hồi hợp lệ theo giao thức, thuật toán và khóa được chấp nhận.
-- Thông tin ràng buộc dịch vụ hoặc nguồn yêu cầu khớp cấu hình tin cậy khi cơ chế có các ràng buộc đó.
-- Các điều kiện về hiện diện hoặc xác minh người dùng thỏa mãn chính sách.
-- Không có thay đổi trạng thái thu hồi hoặc khóa tài khoản làm lần xác thực không còn được phép.
+- The credential is active and belongs to the appropriate account or identity context.
+- The challenge matches the pending authentication attempt, is unexpired, and has not been successfully used.
+- The signature and response data are valid for the accepted protocol, algorithm, and key.
+- Service-binding or origin information matches trusted configuration when the mechanism enforces such bindings.
+- User presence or user verification conditions satisfy policy.
+- No revocation or account lock state change has made the attempt no longer permitted.
 
-Không lấy địa chỉ dịch vụ kỳ vọng từ một giá trị tùy ý do client gửi rồi dùng chính giá trị đó để xác minh. Giá trị kỳ vọng phải đến từ cấu hình và ngữ cảnh server tin cậy.
+Do not take the expected service address from an arbitrary value sent by the client and use that same value to verify. Expected values must come from trusted server configuration and context.
 
-Việc tiêu thụ challenge cần được thực hiện nguyên tử để ngăn hai request đồng thời dùng cùng một phản hồi thành công. Đồng thời, không nên để một phản hồi không hợp lệ tùy ý hủy mọi challenge hợp lệ của người khác; trạng thái phải gắn với đúng giao dịch và có kiểm soát chống lạm dụng.
+Challenge consumption must be atomic to prevent two concurrent requests from succeeding with the same response. At the same time, an arbitrary invalid response should not cancel someone else's valid challenge; state must be bound to the specific transaction and protected against abuse.
 
-Lợi ích của mô hình bất đối xứng là cơ sở dữ liệu chứa khóa công khai không cung cấp trực tiếp khả năng ký như khóa riêng. Tuy vậy, nếu kẻ tấn công có thể sửa việc liên kết tài khoản với khóa hoặc chiếm luồng đăng ký, họ có thể thêm khóa của mình. Bảo vệ đăng ký credential vẫn là yêu cầu cốt lõi.
+A benefit of the asymmetric model is that a database holding public keys does not directly provide signing capability like private keys. However, if an attacker can alter the account-to-key binding or hijack the registration flow, they can add their own key. Protecting credential registration remains a core requirement.
 
-## 7. Vì sao mã hợp lệ vẫn có thể bị phishing?
+## 7. Why Can Valid Codes Still Be Phished?
 
-Giả sử người dùng mở một trang đăng nhập giả. Trang đó lấy mật khẩu và yêu cầu mã từ ứng dụng OTP. Khi người dùng nhập mã, kẻ tấn công chuyển ngay thông tin sang dịch vụ thật trong lúc mã còn hiệu lực.
+Suppose a user opens a fake login page. That page collects the password and asks for a code from the OTP app. When the user enters the code, the attacker immediately forwards the data to the real service while the code is still valid.
 
-Máy chủ nhận được mã hợp lệ, nhưng người dùng đã tương tác với sai nơi. OTP có thời hạn ngắn giúp hạn chế thời gian sử dụng; nó không tự gắn mã với đúng website mà người dùng đang nhìn thấy. Đây là lý do cần phân biệt khả năng chống phát lại với khả năng chống chuyển tiếp trong thời gian thực.
+The server receives a valid code, yet the user interacted with the wrong site. Short-lived OTPs limit the usage window; they do not bind the code to the exact website the user is looking at. That is why replay resistance must be distinguished from resistance to real-time relaying.
 
-Các cơ chế mật mã có ràng buộc dịch vụ được kiểm tra đầy đủ có thể bảo vệ tốt hơn trước lớp tấn công này. Tuy nhiên, cần xem cả chuỗi đăng ký, đăng nhập, khôi phục và quản lý phiên. Một hệ thống dùng authenticator mạnh nhưng cho phép thay thế nó qua một luồng khôi phục yếu vẫn có đường vòng để chiếm tài khoản.
+Cryptographic mechanisms with fully verified service bindings can protect better against this class of attack. However, the entire chain—registration, login, recovery, and session management—must be examined. A system using a strong authenticator that allows replacing it through a weak recovery flow still leaves a bypass to take over the account.
 
-Với SMS, còn có rủi ro người khác kiểm soát việc nhận tin nhắn do thay SIM, chuyển số, thiết bị bị truy cập hoặc hạ tầng chuyển tiếp. Số điện thoại cũng có thể được cấp lại. Bởi vậy thay đổi số điện thoại cần được coi là thay đổi liên kết authenticator, không chỉ là sửa một trường hồ sơ liên lạc.
+With SMS, there is also the risk of others intercepting message delivery through SIM swapping, number porting, device access, or forwarding infrastructure. Phone numbers can also be recycled. Therefore, changing a phone number must be treated as changing an authenticator binding, not just editing a contact profile field.
 
-## 8. Push approval và sự đồng ý có ngữ cảnh
+## 8. Push Approval and Contextual Consent
 
-Một thông báo “Có phải bạn đang đăng nhập?” có thể khiến người dùng bấm đồng ý theo thói quen. Nếu liên tục nhận yêu cầu, họ có thể chấp nhận để ngừng bị làm phiền. Nếu hiển thị thiếu ngữ cảnh, người dùng cũng có thể nhầm yêu cầu của kẻ tấn công với thao tác mình đang làm.
+A prompt asking "Are you logging in?" can lead users to tap approve out of habit. If bombarded with requests, they may approve just to stop the notifications. If displayed with insufficient context, users may also mistake an attacker's request for their own action.
 
-Thiết kế cần liên kết phê duyệt với một giao dịch cụ thể, có thời hạn và chỉ dùng một lần. Có thể bổ sung bước so khớp thông tin hiển thị giữa hai phía, cùng chi tiết đủ để người dùng nhận biết yêu cầu. Các biện pháp này giúp giảm nhầm lẫn; không nên tự tuyên bố mọi luồng push đã trở thành chống phishing.
+The design needs to bind the approval to a specific, time-limited, single-use transaction. Matching information displayed on both sides can be added, along with enough detail for the user to recognize the request. These measures reduce confusion; you should not declare every push flow phishing-resistant.
 
-Backend phải xác minh phản hồi từ authenticator hoặc kênh được đăng ký, kiểm tra trạng thái giao dịch và từ chối phản hồi sai tài khoản. Không chấp nhận một request kiểu sau như bằng chứng xác thực:
+The backend must verify the response from the registered authenticator or channel, check transaction state, and reject responses for the wrong account. Do not accept a request like the following as authentication proof:
 
 ```json
 {
@@ -154,48 +154,48 @@ Backend phải xác minh phản hồi từ authenticator hoặc kênh được �
 }
 ```
 
-Nếu chỉ cần gửi ba trường trên qua một API không có cơ chế chứng minh phù hợp, bất kỳ client nào biết định danh cũng có thể giả mạo phê duyệt. Việc request đến từ “ứng dụng chính thức” không thay thế kiểm tra mật mã và ngữ cảnh phía server.
+If sending those three fields to an API without proper proof suffices, any client that knows the identifiers can forge an approval. The claim that a request comes from the "official app" does not replace server-side cryptographic and context verification.
 
-## 9. User presence và user verification
+## 9. User Presence and User Verification
 
-User presence thể hiện có một tương tác theo cơ chế của authenticator, chẳng hạn chạm vào thiết bị. User verification thể hiện authenticator đã thực hiện một bước kiểm tra người dùng, chẳng hạn PIN hoặc sinh trắc, theo khả năng của nó.
+User presence indicates an interaction per the authenticator's mechanism, such as touching the device. User verification indicates the authenticator performed a user check, such as a PIN or biometric, according to its capability.
 
-Một người nhặt được khóa và chạm vào nó có thể tạo ra sự hiện diện; điều này không giống chứng minh họ biết PIN đã bảo vệ khóa. Vì vậy hai khái niệm cần được phân biệt trong chính sách và trong dữ liệu xác minh.
+Someone who picks up a key and touches it can produce presence; that is not the same as proving they know the PIN protecting the key. Thus the two concepts must be distinguished in policy and in verification data.
 
-Với một số cơ chế, PIN hoặc sinh trắc được kiểm tra tại authenticator để mở quyền sử dụng khóa, thay vì gửi nguyên bí mật hoặc mẫu sinh trắc tới dịch vụ. Dịch vụ dựa vào kết quả được bảo vệ của giao thức. Không được suy từ mô hình này rằng mọi ứng dụng dùng màn hình khóa đều cung cấp cùng mức bằng chứng cho máy chủ.
+In some mechanisms, the PIN or biometric is checked on the authenticator to unlock key usage rather than sending the raw secret or biometric sample to the service. The service relies on the protocol-protected result. You must not infer from this model that every app using a screen lock provides the same level of evidence to the server.
 
-Đối với thao tác nhạy cảm, dịch vụ cần xác định rõ có yêu cầu xác minh người dùng hay không, kết quả nào phải được kiểm tra và khi nào cần xác thực lại. Không tin một trường `userVerified=true` do phần mềm client tùy ý tự khai báo.
+For sensitive operations, the service must clearly specify whether user verification is required, which result must be checked, and when reauthentication is needed. Do not trust a `userVerified=true` field self-reported by an arbitrary client.
 
-## 10. Thiết bị bị mất, bí mật bị sao chép và khóa được đồng bộ
+## 10. Lost Devices, Copied Secrets, and Synced Keys
 
-Mất thiết bị không phải rủi ro duy nhất của possession factor. Ba tình huống khác nhau dẫn đến cách xử lý khác nhau:
+Losing a device is not the only risk for possession factors. Three different scenarios call for different handling:
 
-| Tình huống | Vấn đề chính | Hướng xử lý ở cấp IAM |
+| Scenario | Primary Issue | IAM-Level Handling |
 |---|---|---|
-| Mất authenticator vật lý | Người khác có thể thử sử dụng thiết bị; chủ tài khoản mất khả năng đăng nhập | Xác minh qua đường dự phòng, thu hồi credential liên quan, đăng ký thay thế an toàn |
-| Bí mật hoặc khóa bị sao chép | Nhiều bên có thể tạo bằng chứng được chấp nhận | Thu hồi liên kết cũ và cấp credential mới theo quy trình phù hợp |
-| Credential được đồng bộ hợp lệ | Có nhiều bản sao trong mô hình đã thiết kế | Hiểu ranh giới đồng bộ, khôi phục và phạm vi của thao tác thu hồi |
+| Lost physical authenticator | Someone else might try to use the device; account owner loses login ability | Verify via backup path, revoke related credential, securely register replacement |
+| Secret or key copied | Multiple parties can produce accepted evidence | Revoke old binding and issue new credential through an appropriate process |
+| Legitimately synced credential | Multiple copies exist within the designed model | Understand sync boundaries, recovery, and the scope of revocation |
 
-Credential được đồng bộ không đồng nghĩa một kẻ tấn công đã sao chép trái phép, nhưng nó làm thay đổi ý nghĩa của “gắn với thiết bị”. Không nên dùng một sự kiện xác thực để khẳng định người dùng đang sử dụng đúng một máy vật lý nếu cơ chế cho phép nhiều bản sao.
+A synced credential is not synonymous with unauthorized copying by an attacker, yet it changes the meaning of "bound to a device." You should not use an authentication event to claim the user is using one specific physical machine if the mechanism allows multiple copies.
 
-Đối với dữ liệu giữ trong phần cứng, tính không xuất khóa và cơ chế chống sử dụng trái phép cần được đánh giá riêng. Sự hiện diện của một chip không tự chứng minh toàn bộ đường đăng ký, ứng dụng, hệ điều hành và khôi phục đều đáng tin cậy.
+For data held in hardware, non-exportability and anti-unauthorized-use mechanisms must be evaluated separately. The presence of a chip does not automatically prove the entire registration path, application, operating system, and recovery flow are trustworthy.
 
-Khi thu hồi, dịch vụ cần làm mất hiệu lực credential trong hồ sơ xác minh của mình. Việc xóa một bản sao trên một thiết bị không chứng minh rằng mọi bản sao khác đã biến mất. Ngược lại, thu hồi credential tại dịch vụ không đồng nghĩa đã xóa bí mật từ mọi thiết bị; nó chặn việc dịch vụ tiếp tục chấp nhận credential đó theo chính sách.
+When revoking, the service must invalidate the credential in its verification records. Deleting one copy on one device does not prove all other copies are gone. Conversely, revoking a credential at the service does not mean the secret was erased from every device; it blocks the service from continuing to accept that credential under its policy.
 
-## 11. Vòng đời đăng ký và thay thế authenticator
+## 11. Authenticator Registration and Replacement Lifecycle
 
-Một thiết kế possession factor chỉ hoàn chỉnh khi có quy trình quản lý credential từ lúc đăng ký đến lúc thu hồi.
+A possession factor design is complete only when there is a process to manage credentials from registration through revocation.
 
-Luồng đăng ký cơ bản gồm:
+A basic registration flow includes:
 
-1. Xác định đúng tài khoản và yêu cầu mức xác thực phù hợp trước khi cho thêm authenticator.
-2. Tạo giao dịch đăng ký có thời hạn, gắn với tài khoản và phiên hiện tại.
-3. Thiết lập hoặc nhận dữ liệu credential theo cơ chế.
-4. Xác minh bằng chứng hoàn tất đăng ký, không kích hoạt chỉ vì client đã gửi một nhãn thiết bị.
-5. Lưu liên kết, trạng thái, thời điểm và thông tin cần thiết cho quản lý.
-6. Thông báo thay đổi qua kênh đã thiết lập phù hợp để người dùng có thể phát hiện việc thêm trái phép.
+1. Identify the right account and require an appropriate authentication level before allowing an authenticator to be added.
+2. Create a time-limited registration transaction bound to the account and current session.
+3. Establish or receive credential data according to the mechanism.
+4. Verify registration completion proof; do not activate merely because the client sent a device label.
+5. Store the binding, state, timestamps, and metadata needed for management.
+6. Notify of the change through an appropriately established channel so the user can detect unauthorized additions.
 
-Một hồ sơ credential khái niệm có thể gồm:
+A conceptual credential record might include:
 
 ```text
 CredentialRecord
@@ -210,51 +210,51 @@ CredentialRecord
   userProvidedLabel
 ```
 
-`verificationMaterialReference` chỉ là ký hiệu thiết kế. Với khóa bất đối xứng, dữ liệu xác minh có thể là khóa công khai và metadata phù hợp; với OTP bí mật chung, cần cơ chế bảo vệ bí mật khác. Không dùng một schema này để kết luận mọi loại credential có cùng yêu cầu lưu trữ.
+`verificationMaterialReference` is merely a design notation. For asymmetric keys, verification data can be the public key and appropriate metadata; for shared-secret OTP, a different secret protection mechanism is needed. Do not use this single schema to conclude that all credential types share the same storage requirements.
 
-Đối với tài khoản có giá trị cao, cần cơ chế dự phòng tránh việc mất một thiết bị khiến người dùng phải đi qua đường khôi phục yếu. Authenticator dự phòng vẫn phải được đăng ký, quản lý và thu hồi theo cùng trách nhiệm, không phải một bí mật bị bỏ quên trong hồ sơ.
+For high-value accounts, backup mechanisms are needed so losing one device does not force the user through a weak recovery path. Backup authenticators must still be registered, managed, and revoked with the same accountability, not treated as forgotten secrets in the profile.
 
-Thêm authenticator, đổi số nhận mã hoặc thay credential đều có thể tạo một đường đăng nhập mới. Các thao tác này thường cần kiểm soát mạnh hơn sửa tên hiển thị, cùng khả năng phát hiện phiên bị chiếm dụng đang cố gắn authenticator của kẻ tấn công.
+Adding an authenticator, changing a code-delivery number, or replacing a credential can all create a new login path. These operations usually require stronger controls than editing a display name, along with the ability to detect a hijacked session trying to attach an attacker's authenticator.
 
-## 12. Khôi phục không được trở thành đường vòng
+## 12. Recovery Must Not Become a Bypass
 
-Nếu đăng nhập yêu cầu authenticator mạnh nhưng tổng đài có thể gỡ nó chỉ từ ngày sinh và địa chỉ email, kẻ tấn công sẽ chọn tổng đài thay vì tấn công authenticator.
+If login requires a strong authenticator but a call center can remove it based solely on date of birth and email address, an attacker will target the call center instead of attacking the authenticator.
 
-Chính sách khôi phục cần làm rõ bằng chứng nào được chấp nhận, ai có quyền hỗ trợ, thời gian chờ nếu có và hành động nào phải bị hạn chế trong quá trình khôi phục. Không để một người vận hành tự ý bỏ qua mọi điều kiện chỉ vì người gọi nói đang gặp việc gấp.
+Recovery policy must clarify what evidence is accepted, who is authorized to assist, any waiting periods, and which actions must be restricted during recovery. Do not let an operator arbitrarily waive all conditions simply because the caller claims an urgent emergency.
 
-Mã khôi phục được lưu để dùng khi mất authenticator cũng là bí mật cần bảo vệ. Phải xác định khả năng dùng một lần, cách lưu an toàn, cách vô hiệu hóa bộ cũ và điều gì xảy ra khi mã bị lộ. Không mặc định rằng mã khôi phục có tất cả đặc tính bảo mật của authenticator chính.
+Recovery codes stored for use when an authenticator is lost are also secrets that need protection. Single-use enforcement, secure storage, invalidation of old sets, and what happens if codes leak must be defined. Do not assume recovery codes have all the security properties of the primary authenticator.
 
-Sau khôi phục, cần xem xét credential cũ, phiên đang hoạt động và thông báo cho chủ tài khoản. Chỉ thêm credential mới mà để authenticator được báo mất tiếp tục hoạt động có thể duy trì khả năng truy cập của người không còn được phép.
+After recovery, old credentials and active sessions must be reviewed, and the account owner notified. Adding a new credential while leaving the reported-lost authenticator active can preserve access for an unauthorized party.
 
-## 13. Sử dụng kết quả possession trong phiên và phân quyền
+## 13. Using Possession Results in Sessions and Authorization
 
-Kết quả xác thực nên ghi nhận phương thức đã thực hiện, thời điểm và các thuộc tính cần cho chính sách. Ứng dụng có thể dùng thông tin này để yêu cầu xác thực lại trước hành động nhạy cảm, nhưng không được tự nâng mức tin cậy chỉ từ tên thiết bị.
+Authentication results should record the method performed, timestamp, and attributes needed for policy. The application can use this information to require reauthentication before sensitive actions, but must not elevate trust solely from a device name.
 
-Ví dụ một quản trị viên đã đăng nhập bằng mật khẩu từ nhiều giờ trước. Khi chuẩn bị đổi role cho người khác, hệ thống yêu cầu xác thực lại bằng authenticator đã đăng ký và kiểm tra quyền quản trị hiện tại. Cả hai kiểm tra đều cần thiết: possession gần đây và permission hợp lệ.
+For example, an administrator logged in with a password several hours ago. When preparing to change another person's role, the system requires reauthentication with a registered authenticator and checks current administrative permissions. Both checks are required: recent possession and valid permission.
 
-Thông tin phương thức xác thực phải đến từ thành phần xác thực đáng tin cậy và được truyền theo cơ chế bảo vệ phù hợp. Một header tùy ý như `X-MFA-Done: true` từ trình duyệt không phải bằng chứng đã hoàn tất MFA.
+Authentication method details must come from a trusted authentication component and be transmitted via an appropriately protected mechanism. An arbitrary header like `X-MFA-Done: true` from a browser is not proof that MFA was completed.
 
-Sau đăng nhập, cookie phiên hoặc bearer token có thể trở thành mục tiêu chiếm đoạt. Nếu kẻ tấn công lấy được một phiên được chấp nhận, họ có thể gửi request mà không cần tạo lại bằng chứng possession trong từng request. Vì vậy bảo vệ phiên, thu hồi, giới hạn thời gian và xác thực lại vẫn có vai trò riêng.
+After login, a session cookie or bearer token can become a hijacking target. If an attacker obtains an accepted session, they can send requests without regenerating possession evidence on every request. Thus session protection, revocation, timeouts, and reauthentication retain distinct roles.
 
-Thu hồi authenticator cũng cần chính sách đối với các phiên đã được tạo trước đó. Hệ thống có thể cần chấm dứt hoặc đánh giá lại các phiên liên quan; không được mặc định thu hồi credential sẽ tự động làm mọi token đang tồn tại mất hiệu lực.
+Authenticator revocation also requires a policy for previously created sessions. The system may need to terminate or re-evaluate related sessions; you must not assume revoking a credential automatically invalidates every existing token.
 
-Danh tính workload cũng có thể chứng minh quyền kiểm soát khóa riêng hoặc secret, nhưng điều đó không tự biến xác thực workload thành MFA của một con người. Phải giữ rõ chủ thể nào đang được xác thực và chính sách nào áp dụng cho chủ thể đó.
+Workload identities can also prove control of a private key or secret, but that does not turn workload authentication into human MFA. You must keep clear which subject is being authenticated and which policy applies to that subject.
 
-## 14. Tình huống áp dụng và tự kiểm tra
+## 14. Application Scenarios and Self-Check
 
-Giả sử An quản trị tài khoản của một tenant. An có mật khẩu, ứng dụng OTP và một khóa mật mã đã đăng ký. Hãy phân tích các tình huống sau:
+Suppose An administers a tenant account. An has a password, an OTP app, and a registered cryptographic key. Analyze the following scenarios:
 
-| Tình huống | Nhận định cần rút ra |
+| Scenario | Takeaway |
 |---|---|
-| An gửi đúng device ID nhưng không có phản hồi xác thực | Chưa chứng minh possession |
-| Người khác có seed OTP được sao chép | Có thể tạo mã hợp lệ dù không có điện thoại của An |
-| An nhập OTP vào website giả và mã được chuyển tiếp ngay | Mã có thời hạn không tự ngăn phishing thời gian thực |
-| Một người chạm vào khóa không yêu cầu PIN | Có thể có user presence, chưa đủ kết luận đã user verification |
-| Khóa đã bị thu hồi nhưng phiên cũ vẫn dùng được | Cần xử lý vòng đời phiên, không chỉ hồ sơ credential |
-| Credential được đồng bộ sang thiết bị thứ hai | Không suy rằng credential chỉ tồn tại trên máy ban đầu |
-| An xác thực mạnh nhưng không có quyền của tenant B | Vẫn phải từ chối truy cập tenant B |
-| An mất thiết bị và yêu cầu hỗ trợ | Dùng quy trình khôi phục đã định nghĩa, có xác minh và quản lý credential cũ |
+| An sends the right device ID but no authentication response | Possession is not yet proven |
+| Someone else has a copied OTP seed | Can generate valid codes even without An's phone |
+| An enters an OTP into a fake website and the code is relayed immediately | Time-limited codes do not prevent real-time phishing |
+| Someone touches a key that does not require a PIN | May provide user presence, not enough to conclude user verification |
+| Key was revoked but old session still works | Must handle session lifecycle, not just the credential record |
+| Credential is synced to a second device | Do not infer the credential exists only on the original machine |
+| An authenticates strongly but lacks permissions in tenant B | Access to tenant B must still be denied |
+| An loses the device and requests support | Use the defined recovery process, with verification and management of old credentials |
 
-Để đánh giá một thiết kế, người học cần trả lời được: authenticator giữ thứ gì, máy chủ kiểm tra bằng chứng nào, credential được gắn với tài khoản ra sao, bằng chứng có chống phát lại hay chuyển tiếp không, và chuyện gì xảy ra khi thiết bị mất hoặc bí mật bị sao chép.
+To evaluate a design, learners should be able to answer: what does the authenticator hold, what evidence does the server check, how is the credential bound to the account, does the evidence resist replay or relaying, and what happens when the device is lost or the secret is copied.
 
-Possession factor có giá trị khi quyền kiểm soát authenticator được chứng minh bằng cơ chế phù hợp và được quản lý suốt vòng đời. Cách nhìn đó giúp tránh đồng nhất “có một thiết bị”, “có một mã” và “có một bằng chứng xác thực đủ mạnh cho hành động đang thực hiện”.
+A possession factor has value when control of the authenticator is proven by an appropriate mechanism and managed throughout its lifecycle. That perspective avoids conflating "having a device," "having a code," and "having authentication evidence strong enough for the action being performed."

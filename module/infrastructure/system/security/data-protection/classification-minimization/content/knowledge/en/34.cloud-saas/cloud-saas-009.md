@@ -1,99 +1,99 @@
-# Provider copy: kiểm soát các bản sao dữ liệu tại nhà cung cấp Cloud và SaaS
+# Provider Copy: Governing Data Copies Held by Cloud and SaaS Providers
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **provider copy** là gì và phân biệt dữ liệu khách hàng gửi cho Cloud/SaaS với bản sao nội bộ do provider, subprocessor hoặc tích hợp bên ngoài tạo ra.
-2. Kiểm kê **primary data, replicas, backups, snapshots, caches, object versions, search indexes, telemetry, support captures, diagnostic dumps, exports, AI/analytics derivatives và disaster-recovery copies** theo mục đích.
-3. Thiết kế **data flow và trust boundary** từ ứng dụng tới provider, region, nhà thầu phụ và người nhận tiếp theo, không suy từ một region setting rằng mọi bản sao đều ở một chỗ.
-4. Áp dụng **classification, purpose limitation, field/row minimization, masking, pseudonymization và recipient allowlist** trước khi đẩy dữ liệu ra bên ngoài.
-5. Phân biệt **quyền truy cập của tenant, provider service, provider support, subprocessor, integration và backup administrator**; xây least-privilege controls cùng audit.
-6. Đọc và lập yêu cầu cho **contract/DPA, subprocessor notices, data location, backup/retention, deletion, incident, export, offboarding và evidence**, không mặc định các điều khoản đều giống nhau ở mọi dịch vụ.
-7. Phân biệt **logical deletion, soft delete, provider purge, version cleanup, backup expiry, crypto-erasure và physical erasure**; nhận diện nơi không có khả năng xác minh từng byte.
-8. Thiết kế **restore reconciliation** để bản snapshot cũ không hồi sinh dữ liệu đã xóa hoặc quyền đã bị thu hồi.
-9. Viết ví dụ **Mermaid, YAML policy, SQL inventory/ledger, Java/Spring Boot pseudocode, API contract, Gherkin** và bài kiểm thử cho provider-held copies.
-10. Đánh giá **residual risk, shared responsibility, vendor change, legal hold, exit portability, provider incident và sự khác biệt giữa công bố chính sách với thực thi có bằng chứng**.
+1. Explain what a **provider copy** is and distinguish customer-submitted data in Cloud/SaaS from internal copies spawned by the provider, subprocessors, or external integrations.
+2. Inventory **primary data, replicas, backups, snapshots, caches, object versions, search indexes, telemetry, support captures, diagnostic dumps, exports, AI/analytics derivatives, and disaster-recovery copies** by purpose.
+3. Design **data flows and trust boundaries** from applications to providers, regions, subprocessors, and onward recipients without assuming one region setting keeps every copy in one place.
+4. Apply **classification, purpose limitation, field/row minimization, masking, pseudonymization, and recipient allowlists** prior to outbound transfers.
+5. Distinguish **access rights of tenants, provider services, provider support, subprocessors, integrations, and backup administrators**, building least-privilege controls with auditing.
+6. Read and specify requirements for **contracts/DPAs, subprocessor notices, data locations, backups/retention, deletion, incidents, exports, offboarding, and evidence**, never assuming identical terms across services.
+7. Distinguish **logical deletion, soft delete, provider purge, version cleanup, backup expiration, crypto-erasure, and physical erasure**, recognizing where byte-level verification is impossible.
+8. Design **restore reconciliation** so older snapshots cannot resurrect deleted records or revoked permissions.
+9. Write **Mermaid diagrams, YAML policies, SQL inventories/ledgers, Java/Spring Boot pseudocode, API contracts, Gherkin scenarios**, and tests for provider-held copies.
+10. Evaluate **residual risk, shared responsibility, vendor changes, legal holds, exit portability, provider incidents, and the gap between stated policy and evidenced execution**.
 
-> **Nguyên tắc:** Dữ liệu đã rời hệ thống và được gửi cho một Cloud/SaaS provider có thể tạo ra nhiều **bản sao có vùng lưu, người xử lý, mục đích và thời điểm xóa khác nhau**. Chỉ biết “dữ liệu nằm trên cloud” hoặc đã bấm “Delete” trong giao diện **không đủ** để kết luận mọi bản sao đã bị xóa. Cần giảm dữ liệu trước egress, xác định trách nhiệm từng đích, thực thi lifecycle và báo cáo đúng phạm vi đã kiểm chứng.
+> **Principle:** Data leaving a system for a Cloud/SaaS provider can spawn many **copies with different storage locations, processors, purposes, and deletion timelines**. Knowing "data sits in the cloud" or clicking "Delete" in the UI is **insufficient** to conclude all copies are gone. Minimize data prior to egress, define per-destination accountability, enforce lifecycles, and report strictly within verified scope.
 
-Bài thuộc chương **Cloud và SaaS** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module tập trung thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm, xác định mục đích sử dụng/phạm vi chia sẻ, masking, hạn chế thu thập, retention và xóa dữ liệu; bảo vệ log, bản sao và dữ liệu kiểm thử xuyên toàn bộ vòng đời.
+This lesson belongs to the **Cloud and SaaS** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, which covers designing data classification and minimization policies from inventory and sensitivity labeling to purpose/sharing boundaries, masking, collection limits, retention, deletion, and lifecycle protection of logs, copies, and test data.
 
-**Giới hạn:** Mọi cấu hình, thời gian, thuật ngữ hợp đồng và ví dụ bên dưới chỉ nhằm minh họa cách thiết kế. Trách nhiệm pháp lý, vai trò controller/processor, yêu cầu chuyển dữ liệu qua biên giới, quyền xóa, yêu cầu backup, legal hold và tiêu chuẩn chứng minh phụ thuộc khu vực, hợp đồng, dịch vụ và tính năng đã mua. Không tự suy một nhà cung cấp cụ thể hỗ trợ một chức năng chỉ vì chức năng đó tồn tại ở dịch vụ khác.
+**Limitations:** All configurations, timeframes, contractual terms, and examples below illustrate design patterns. Legal duties, controller/processor roles, cross-border transfer rules, erasure rights, backup rules, legal holds, and proof standards depend on jurisdiction, contract, service, and purchased features. Never infer that one provider supports a capability just because another service does.
 
-## 1. Provider copy là gì?
+## 1. What Is a Provider Copy?
 
-**Provider copy** là bản dữ liệu hoặc biểu diễn dữ liệu được lưu, truyền, nhân bản hoặc tạo dẫn xuất tại hạ tầng của nhà cung cấp dịch vụ hay một bên xử lý tiếp theo trong quá trình cung cấp Cloud/SaaS.
+A **provider copy** is any copy or representation of data stored, transmitted, replicated, or derived inside a service provider's infrastructure or an onward processor while delivering Cloud/SaaS functionality.
 
-Ví dụ một doanh nghiệp dùng CRM SaaS để quản lý customer tickets. Khi upload ticket, một provider có thể có:
+For example, when an enterprise uploads customer support tickets to a CRM SaaS, the provider may hold:
 
-- Primary ticket record trong tenant database.
-- Replicas phục vụ sẵn sàng cao.
-- Search index chứa một phần nội dung ticket.
-- Cache hoặc precomputed summaries.
-- File attachments/object versions.
-- Backup snapshots cho phục hồi.
-- Diagnostic logs và error traces.
-- Temporary export files.
+- Primary ticket records in a tenant database.
+- High-availability replicas.
+- Search indexes storing portions of ticket text.
+- Caches or precomputed summaries.
+- File attachments and object versions.
+- Backup snapshots for recovery.
+- Diagnostic logs and error traces.
+- Temporary export artifacts.
 - Support troubleshooting artifacts.
-- Các bản sao phục vụ approved analytics hoặc AI features.
-- Bản lưu tại approved subprocessors hay tích hợp.
+- Copies powering approved analytics or AI features.
+- Copies held by approved subprocessors or integrations.
 
-Không khẳng định **mọi provider có tất cả các bản sao trên**. Danh sách này là những nơi phải điều tra trong **data map** theo dịch vụ, cấu hình và hợp đồng thực tế.
+Do not assert **every provider creates every copy listed above**. Use this list as an investigation checklist inside your **data map** grounded in the actual service, config, and contract.
 
-### 1.1. Provider copy không chỉ là cùng file có tên khác
+### 1.1. A Provider Copy Is Not Always the Same File with a Different Name
 
-Một search index, vector embedding, transcript, event audit hay hashed identifier có thể được tạo từ dữ liệu gốc, vẫn có khả năng liên kết subject và cần được đánh giá classification/retention.
+A search index, vector embedding, call transcript, audit event, or hashed identifier derived from source data can remain linkable to individuals and still requires classification and retention assessment.
 
-### 1.2. Copies nội bộ và onward copies
+### 1.2. Internal Copies vs. Onward Copies
 
-Bản sao trong cùng provider account vẫn có thể thuộc vùng/lớp dịch vụ khác nhau. Bản sao tại external subprocessor hoặc tích hợp do khách hàng cấp quyền lại có **đường xử lý và nghĩa vụ riêng**.
+Copies inside one provider account may still span distinct regions or service tiers. Copies inside external subprocessors or customer-authorized integrations introduce **separate processing paths and obligations**.
 
-### 1.3. Vì sao subject deletion khó hơn API delete
+### 1.3. Why Subject Deletion Exceeds API Delete
 
-DELETE trên một primary object có thể gỡ nội dung khỏi active serving path, nhưng không tự xử lý immutable backup, archived diagnostics, message queue, export tải về hoặc recipient đã nhận dữ liệu trước đó.
+Calling `DELETE` on a primary object removes it from active serving paths, yet leaves immutable backups, archived diagnostics, message queues, downloaded exports, and previously notified recipients untouched.
 
-### 1.4. Provider-managed không có nghĩa không có chủ
+### 1.4. Provider-Managed Still Requires Accountability
 
-Nếu khách hàng không trực tiếp điều khiển internal replicas/backup, vẫn cần ghi trong contract/inventory **ai chịu trách nhiệm, điều kiện giữ, chính sách xóa, cách báo cáo và cách restore an toàn**.
+Even when customers cannot manage internal replicas or backups directly, contracts and inventories must establish **who is accountable, retention terms, deletion rules, reporting, and safe restore behavior**.
 
-## 2. Phân biệt những loại bản sao hay bị đánh đồng
+## 2. Distinguishing Commonly Conflated Copy Types
 
-| Loại | Mục đích phổ biến | Đặc tính | Rủi ro chính |
+| Type | Common Purpose | Characteristics | Key Risks |
 |---|---|---|---|
-| **Primary** | Cung cấp chức năng SaaS | Dữ liệu chính đang phục vụ | IAM, tenancy, use beyond purpose |
-| **Replica** | Khả dụng/đọc phân tán | Theo primary, có propagation lag | Stale reads sau revoke/delete |
-| **Backup** | Khôi phục sau lỗi | Point-in-time, nhiều thế hệ | Lưu quá hạn, restore resurrection |
-| **Snapshot** | Chụp trạng thái hệ thống | Có thể gồm raw và config | Clone/rollback vào môi trường mới |
-| **Object version** | Versioning/rollback | Bản cũ còn sau overwrite/delete | Delete marker chưa xóa versions |
-| **Cache** | Latency/throughput | Dễ bị tái nạp | TTL sai, stale data, local nodes |
-| **Search index** | Search/ranking | Text/metadata/chunks | Nhầm index với primary |
-| **Log/trace** | Operability/security | Trường tự do, nhiều sink | Raw payload, token, long retention |
-| **Temp artifact** | ETL/export/process | Có thể chỉ vài phút | Crash/retry tạo orphan files |
-| **Data warehouse** | Reporting/analytics | Derived/copy theo kỳ | Purpose creep, indirect inference |
-| **AI/RAG copy** | Search/summarization/evaluation | Embeddings, prompts, outputs | Retrieval cross-tenant, provider retention |
-| **Support capture** | Debug/escalation | Dump, screenshot, ticket | Người nhận mới và raw PII |
-| **Subprocessor copy** | Phân công chức năng | Ngoài tenant admin boundary | Vị trí, disclosure, deletion assurance |
-| **Customer-created export** | Download/BI/backup | Người tải sở hữu bản mới | Provider delete không thu hồi export |
-| **DR environment** | Failover/recovery | Dữ liệu/config có thể cũ | Hồi sinh quyền và bản ghi đã xóa |
+| **Primary** | Core SaaS delivery | Active serving dataset | IAM, tenancy, use beyond purpose |
+| **Replica** | Availability / read scaling | Mirrors primary with replication lag | Stale reads after revoke/delete |
+| **Backup** | Outage/error recovery | Point-in-time, multi-generation | Over-retention, restore resurrection |
+| **Snapshot** | System state capture | May combine raw data and config | Cloning/rollback into new environments |
+| **Object version** | Versioning / rollback | Old versions persist post-overwrite/delete | Delete markers leave prior versions intact |
+| **Cache** | Latency / throughput | Easily refilled | Wrong TTLs, stale data, edge nodes |
+| **Search index** | Search / ranking | Text, metadata, chunks | Confusing index cleanup with primary delete |
+| **Log / trace** | Operability / security | Free-form fields, many sinks | Raw payloads, tokens, long retention |
+| **Temp artifact** | ETL / export / processing | May live only minutes | Crashes/retries spawn orphan files |
+| **Data warehouse** | Reporting / analytics | Periodic copies/derivatives | Purpose creep, indirect inference |
+| **AI / RAG copy** | Search / summarization / evals | Embeddings, prompts, outputs | Cross-tenant retrieval, vendor retention |
+| **Support capture** | Debugging / escalation | Dumps, screenshots, tickets | New recipients and raw PII |
+| **Subprocessor copy** | Delegated operations | Outside tenant admin UI | Location, onward disclosure, deletion proof |
+| **Customer-created export** | Downloads / BI / backups | Downloader controls new copy | Provider delete never recalls exports |
+| **DR environment** | Failover / recovery | Stale data and legacy config | Resurrects old permissions and deleted records |
 
-### 2.1. Replica không phải backup
+### 2.1. A Replica Is Not a Backup
 
-Replica thường bắt kịp thay đổi của primary, kể cả sai sót/xóa nhầm; backup lưu trạng thái ở thời điểm khác để phục hồi. Cả hai đều có thể là bản sao nhạy cảm nhưng mục đích và xóa khác nhau.
+Replicas track primary mutations closely—including accidental deletes—whereas backups preserve historical states for recovery. Both hold sensitive copies yet serve different purposes and deletion mechanics.
 
-### 2.2. Index/cache không phải nguồn duy nhất
+### 2.2. Indexes and Caches Lag Behind Primary Stores
 
-Một provider có thể xóa primary record nhưng search index, cached preview, AI embedding hoặc object thumbnail cập nhật chậm. Cần hiểu dependency propagation và khả năng ngừng serving dữ liệu trái policy.
+A provider may delete a primary record while search indexes, preview caches, AI embeddings, or thumbnails lag behind. Map propagation dependencies and verify how out-of-policy serving is halted.
 
-### 2.3. Logs không tự trở thành anonymous
+### 2.3. Logs Are Not Automatically Anonymous
 
-Log chỉ chứa requestId có thể vẫn linkable với người dùng qua bảng đối chiếu. Log chứa full URL, headers, emails hoặc exception dump có thể nhạy cảm tương đương nội dung chính.
+Logs carrying `requestId` remain linkable via correlation tables; logs holding full URLs, headers, emails, or stack traces can be just as sensitive as primary records.
 
-### 2.4. Export là một ranh giới quyền mới
+### 2.4. Exports Cross Into a New Control Boundary
 
-Khi user xuất file CSV rồi lưu ở shared drive, đó không còn là bản sao mà provider primary-delete có thể tự quản toàn bộ. Data map và offboarding cần biết **ai tải, lưu ở đâu, cho purpose gì**.
+When a user exports a CSV and drops it into a shared drive, primary deletion inside the SaaS vendor no longer governs that file. Data maps and offboarding need to track **who downloaded it, where it sits, and for what purpose**.
 
-## 3. Provider copy nằm ở đâu trong kiến trúc?
+## 3. Where Do Provider Copies Sit in the Architecture?
 
 ~~~mermaid
 flowchart TD
@@ -118,108 +118,108 @@ flowchart TD
     L --> V["Evidence and restore reconciliation"]
 ~~~
 
-Sơ đồ mô tả các đường có thể có, **không xác nhận** một provider cụ thể thực hiện mọi nhánh. Khi lập data map thực tế, giữ cạnh đã xác minh và ghi UNKNOWN cho đường chưa rõ.
+This diagram shows possible branches, **not confirmation** that any specific vendor runs all of them. In live data maps, record verified edges and mark unclear paths `UNKNOWN`.
 
-### 3.1. Bốn đường dữ liệu
+### 3.1. Four Data Paths
 
-1. **Input path:** Ứng dụng gửi dữ liệu đến provider.
-2. **Serving path:** Provider lưu/đọc để phục vụ người dùng.
-3. **Internal copy path:** Provider sao chép vì vận hành, recovery hoặc tính năng.
-4. **Onward path:** Dữ liệu hoặc kết quả đi tới subprocessors, integrations, admins hoặc exports.
+1. **Input path:** Application transmits data to the provider.
+2. **Serving path:** Provider stores/reads data to serve users.
+3. **Internal copy path:** Provider duplicates data for ops, recovery, or features.
+4. **Onward path:** Data or outputs reach subprocessors, integrations, admins, or exports.
 
-### 3.2. Mỗi đường cần purpose và actor
+### 3.2. Every Path Needs Its Own Purpose and Actor
 
-Một replica phục vụ availability khác một AI assistant phân tích ticket hay support engineer tải diagnostic archive. Chúng không thể tự chia sẻ một quyền “provider can use all data” vô hạn.
+Availability replicas differ fundamentally from AI ticket summarizers or support engineers pulling diagnostic archives. Never group them under a blanket "provider can use all data" rule.
 
-### 3.3. Data can cross boundaries silently
+### 3.3. Data Crosses Boundaries Silently
 
-Một setting “region A” cho primary database không tự mô tả vị trí support access, billing data, control plane logs, CDN edges, subprocessors hay backups. Phải kiểm tra **từng dịch vụ, data category và data plane**.
+Choosing "Region A" for a primary database says nothing about support access locations, billing data, control-plane logs, CDN edges, subprocessors, or backups. Verify **per service, data category, and data plane**.
 
-## 4. Data inventory: không chỉ liệt kê tên nhà cung cấp
+## 4. Data Inventory: More Than Listing Vendor Names
 
-Một provider inventory tối thiểu có thể gồm:
+A minimal provider inventory captures:
 
-| Trường | Câu hỏi |
+| Field | Question Answered |
 |---|---|
-| provider_ref/service/feature | Dịch vụ và tính năng nào xử lý dữ liệu? |
-| customer_owner | Đội nào chịu trách nhiệm quan hệ vendor? |
-| primary_data_categories | Contact, location, financial, documents, secrets...? |
-| derivative_categories | Index, embedding, score, telemetry, output...? |
-| purpose | Vì sao gửi và giữ mỗi loại? |
-| relationship/roles | Khách hàng/provider/subprocessor làm gì? |
-| resource_scope | Tenant, record, subject, department? |
-| allowed_fields | Trường nào thật sự cần? |
-| storage/copy types | Primary, replica, backup, cache, log, export...? |
-| regions/locations | Các location và access zones đã xác minh? |
-| recipients/subprocessors | Ai khác được nhận hoặc truy cập? |
-| provider_support_access | Điều kiện hỗ trợ, role, audit? |
-| encryption/key custody | Bảo vệ at rest/in transit, ai giữ key? |
-| retention_anchor | Khi nào bắt đầu đếm thời hạn? |
-| deletion_trigger | Xóa record, account closure, contract termination? |
-| deletion_semantics | Logical, purge, backup expiry, crypto-erasure...? |
-| hold/exception | Có preservation scope hoặc regulatory obligation? |
-| evidence_source | Config, contract, API response, audit, assurance? |
-| owner_review_due | Khi nào đánh giá lại? |
-| unknowns | Những gì chưa có câu trả lời, cần owner? |
+| `provider_ref/service/feature` | Which service and specific feature handle the data? |
+| `customer_owner` | Which internal team owns the vendor relationship? |
+| `primary_data_categories` | Contact, location, financial, documents, secrets...? |
+| `derivative_categories` | Indexes, embeddings, scores, telemetry, outputs...? |
+| `purpose` | Why is each category sent and retained? |
+| `relationship/roles` | What roles do customer, provider, and subprocessor play? |
+| `resource_scope` | Tenant, record, subject, or department boundaries? |
+| `allowed_fields` | Which exact fields are genuinely required? |
+| `storage/copy types` | Primary, replica, backup, cache, log, export...? |
+| `regions/locations` | Verified processing, storage, and access zones? |
+| `recipients/subprocessors` | Who else receives or can access data? |
+| `provider_support_access` | Support terms, roles, and auditing? |
+| `encryption/key custody` | Transit/at-rest protection and key ownership? |
+| `retention_anchor` | From what event does retention begin counting? |
+| `deletion_trigger` | Record deletion, account closure, contract end? |
+| `deletion_semantics` | Logical, purge, backup expiry, crypto-erasure...? |
+| `hold/exception` | Any preservation scopes or regulatory duties? |
+| `evidence_source` | Config, contract, API status, audit, assurance? |
+| `owner_review_due` | Next scheduled review date? |
+| `unknowns` | Unanswered gaps and assigned owners? |
 
-### 4.1. Inventory theo từng feature
+### 4.1. Inventory by Feature
 
-Cùng một SaaS có thể cung cấp CRM core, BI dashboards, file attachment, AI summary và support diagnostics. Bật thêm feature có thể tạo copies/recipient mới. Ghi theo **feature và data flow**, không chỉ một dòng “SaaS X”.
+A single SaaS suite may bundle core CRM, BI dashboards, file attachments, AI summaries, and support diagnostics. Turning on a new feature spawns new copies and recipients—track **by feature and flow**, not one row saying "SaaS X."
 
-### 4.2. Không coi một URL data-center là bằng chứng toàn bộ vị trí dữ liệu
+### 4.2. An API Hostname Does Not Prove Total Data Locality
 
-Endpoint/API hostname có thể chỉ cho biết entrypoint, không nói rõ replica, backup, support telemetry hoặc external subprocessors ở đâu. Đọc authoritative configuration/contract đúng feature.
+An API endpoint hostname reflects ingress, not where replicas, backups, support logs, or subprocessors live. Verify authoritative configs and contracts per feature.
 
-### 4.3. Unknown copy là trạng thái cần quản lý
+### 4.3. Unverified Copies Must Be Governed Explicitly
 
-Nếu provider không công bố vị trí diagnostic logs hoặc thời hạn residual backups, ghi **UNVERIFIED**, owner, câu hỏi và điều kiện sử dụng/tiếp tục. Không tự ghi “none” vì dashboard không có tab tương ứng.
+If a provider omits diagnostic log regions or residual backup timelines, record `UNVERIFIED` alongside an owner, question, and conditions for ongoing use—never assume "none" just because the UI lacks a settings tab.
 
-## 5. Mục đích xử lý và minimization trước khi gửi
+## 5. Processing Purposes and Pre-Transfer Minimization
 
-### 5.1. Tách approved use cases
+### 5.1. Separate Approved Use Cases
 
-Ví dụ hệ thống commerce dùng provider SaaS cho:
-- Email notification.
+For example, a commerce system uses Cloud/SaaS providers for:
+- Email notifications.
 - Customer support ticketing.
 - Order analytics.
 - Document storage.
 - Fraud signal processing.
 
-Mỗi use case có fields, retention, recipients và risk riêng; không gửi full CustomerEntity đến tất cả.
+Each use case carries distinct fields, retention, recipients, and risk—never ship full `CustomerEntity` payloads everywhere.
 
-### 5.2. Ma trận necessity
+### 5.2. Necessity Matrix
 
-| Data field | Email provider | Support SaaS | Analytics SaaS | Object storage |
+| Data Field | Email Provider | Support SaaS | Analytics SaaS | Object Storage |
 |---|---|---|---|---|
-| customerEmail | Chỉ kênh/địa chỉ cần gửi | Chỉ nếu workflow cần | Không mặc định | Không mặc định |
-| customerPhone | Không | Có thể cần cho case được duyệt | Không | Không mặc định |
-| shippingAddress | Không | Chỉ case giao hàng được phép | Synthetic/generalized nếu cần | Chỉ document purpose |
-| orderStatus | Có thể dùng trong template | Có thể | Aggregate phù hợp | Không mặc định |
-| productGroup | Không bắt buộc | Khi cần | Có thể cần | Không mặc định |
-| paymentSecret | **Không gửi** | **Không gửi** | **Không gửi** | Không dùng làm document chung |
-| opaqueCustomerRef | Khi cần correlation có scope | Có thể | Pseudonym nếu cần | Metadata được review |
-| supportFreeText | Không | Nội dung đã được giảm theo case | Không | Theo document policy |
-| marketingConsent | Chỉ mục đích liên quan | Không mặc định | Chỉ khi approved | Không mặc định |
+| `customerEmail` | Only needed delivery address/channel | Only if workflow requires | Not by default | Not by default |
+| `customerPhone` | No | Conditionally for approved cases | No | Not by default |
+| `shippingAddress` | No | Approved delivery cases only | Generalized/synthetic if needed | Approved document purposes only |
+| `orderStatus` | Allowed in templates | Allowed | Appropriate aggregates | Not by default |
+| `productGroup` | Optional | When needed | When needed | Not by default |
+| `paymentSecret` | **Never send** | **Never send** | **Never send** | Never store as plain doc |
+| `opaqueCustomerRef` | Scoped correlation when needed | Allowed | Pseudonym when needed | Reviewed metadata |
+| `supportFreeText` | No | Minimized per case | No | Per document policy |
+| `marketingConsent` | Related purpose only | Not by default | Approved only | Not by default |
 
-Đây là ví dụ hướng dẫn, không khẳng định bất kỳ field nào luôn được phép chuyển cho provider trong thực tế.
+This matrix is an illustrative guide, never blanket approval to transmit any field in production.
 
-### 5.3. Source-side minimization
+### 5.3. Source-Side Minimization
 
-Một API integration phục vụ email delivery chỉ cần approved recipient và template parameters. Không gửi customerOrderHistory, full shippingAddress hoặc auth token của khách chỉ vì SDK cho truyền arbitrary JSON.
+An email-notification API integration needs only an approved recipient channel and template variables—omit `customerOrderHistory`, full `shippingAddress`, and customer auth tokens even when the vendor SDK accepts arbitrary JSON.
 
-### 5.4. Synthetic thay raw khi thử nghiệm
+### 5.4. Synthetic First When Testing
 
-Khi test một vendor integration, dùng fake recipients/IDs, sandbox API, synthetic attachments và mock response. Một vendor sandbox không mặc định an toàn cho raw production data.
+Test vendor integrations with fake recipients/IDs, sandbox APIs, synthetic attachments, and mock responses. Vendor sandboxes are not safe harbors for raw production PII.
 
-### 5.5. Data sharing là action riêng
+### 5.5. External Sharing Is a Distinct Decision
 
-Một ứng dụng có quyền đọc raw order trong hệ thống nội bộ không tự được phép đẩy raw order sang third-party analytics. Chuyển ra provider là **một trust/recipient boundary**, phải được phê duyệt riêng.
+Internal read access to raw orders does not authorize streaming raw orders to third-party analytics. Crossing into a provider crosses a **trust and recipient boundary** requiring independent approval.
 
-## 6. Classification và propagation của nhãn
+## 6. Classification and Label Propagation
 
-### 6.1. Nhãn đi theo nội dung, không theo tên bucket
+### 6.1. Labels Follow Content, Not Bucket Names
 
-Các loại minh họa:
+Illustrative taxonomy:
 
 ~~~yaml
 field_policy:
@@ -236,91 +236,91 @@ field_policy:
     sensitivity: UNSTRUCTURED_REVIEW
 ~~~
 
-Không suy rằng một field trở nên PUBLIC vì được lưu trong container có tên shared-public hoặc vì provider đã mã hóa.
+Never assume a field turns `PUBLIC` simply because it sits in a container named `shared-public` or because the provider encrypts storage.
 
-### 6.2. Derived data cũng cần review
+### 6.2. Derived Data Still Needs Assessment
 
-Một analytics score, embedding, search snippet hoặc masked identifier có thể liên kết với subject. Sau biến đổi có thể cần phân loại lại output theo rủi ro thực, nhưng không tự miễn tất cả obligations.
+Analytics scores, embeddings, search snippets, and masked IDs remain subject-linkable. Re-evaluate output classification based on actual residual risk rather than exempting derivatives from obligations.
 
-### 6.3. Field label, object label, copy label
+### 6.3. Field, Object, and Copy Labels
 
-Nếu một support ticket gồm status thông thường và attachment chứa dữ liệu highly restricted, nhãn tổng thể, quyền file và nơi backup có thể phải theo phần nhạy cảm nhất hoặc tách representation. Không lấy label thấp nhất.
+If a ticket holds a benign status alongside an attachment containing highly restricted records, overall classification, permissions, and backup placement must match the highest sensitivity component or split representations—never adopt the lowest label.
 
-### 6.4. Provider metadata có thể là dữ liệu cá nhân
+### 6.4. Provider Metadata Can Be Personal Data
 
-Object key, URL, file name, tags, audit fields, user references, billing/support notes có thể lộ thông tin ngay cả khi nội dung file đã mã hóa. Giảm cả **metadata và log fields**.
+Object keys, URLs, filenames, tags, audit columns, user refs, and billing/support notes reveal sensitive facts even when file bytes are encrypted. Minimize **both metadata and logs**.
 
-### 6.5. Unknown/new fields
+### 6.5. Unknown / Newly Added Fields
 
-Khi API schema thay đổi, generic serializer có thể tự gửi field mới. Dùng allowlist và schema drift gate: unknown field bị **reject/review**, không tự xuất sang vendor.
+When source schemas evolve, generic serializers accidentally forward new fields. Enforce explicit allowlists and schema-drift gates: unknown fields are **rejected or held for review**, never shipped automatically.
 
-## 7. Trust boundary và shared responsibility
+## 7. Trust Boundaries and Shared Responsibility
 
-### 7.1. Trách nhiệm có thể được chia theo loại dịch vụ
+### 7.1. Responsibility Varies by Service Model
 
-Trong SaaS, provider thường vận hành nhiều lớp ứng dụng/hạ tầng; khách hàng quản lý cấu hình tenant, người dùng, dữ liệu nhập, integrations và quyền sử dụng. Trong IaaS/PaaS sự phân chia khác. **Ma trận thực tế phải lấy từ hợp đồng/tài liệu đúng dịch vụ**, không áp một sơ đồ trách nhiệm cho mọi provider.
+In SaaS, providers operate application/infra stacks while customers configure tenants, users, data ingestion, integrations, and access rights. IaaS/PaaS split lines differently. Extract the **actual responsibility matrix from service contracts and docs** rather than assuming one generic chart fits all vendors.
 
-### 7.2. Customer controls thường gặp
+### 7.2. Common Customer Controls
 
-- Chỉ gửi dữ liệu được phép.
-- Gắn tenant/resource/purpose và access conditions.
-- Quản lý user/role, OAuth scopes, secrets và API tokens.
-- Cấu hình export, retention, backup/tính năng khi có hỗ trợ.
-- Quy định data subject request và offboarding.
-- Theo dõi user-created integrations, files và client copies.
-- Kiểm tra/audit các quyền admin thuộc tổ chức.
+- Send strictly permitted data.
+- Bind tenant, resource, purpose, and access conditions.
+- Manage users, roles, OAuth scopes, secrets, and API tokens.
+- Configure supported exports, retention, backups, and feature toggles.
+- Execute data subject requests and offboarding workflows.
+- Monitor user-installed integrations, shared files, and client downloads.
+- Audit customer-owned administrative privileges.
 
-### 7.3. Provider controls cần xác minh
+### 7.3. Provider Controls Requiring Verification
 
-- Data center/replication/recovery architecture.
-- Internal access và support procedures.
-- Backup/snapshot policy và restoration.
-- Subprocessor oversight.
-- Encryption/key custody.
-- Incident notification và investigation support.
-- Retention/deletion semantics.
-- Evidence, assurance/audit reports và change notices.
+- Datacenter, replication, and recovery architectures.
+- Internal staff access and support workflows.
+- Backup/snapshot policies and restore mechanics.
+- Subprocessor governance.
+- Encryption and key custody.
+- Incident notice and investigative support.
+- Retention and deletion behavior.
+- Evidence, assurance reports, and change notices.
 
-### 7.4. Không đánh đồng không truy cập được với đã xóa
+### 7.4. Never Equate Invisibility with Erasure
 
-Khi khách hàng không thể trực tiếp query provider internal backups, việc không thấy record không chứng minh bytes biến mất. Cần contract obligations, API/console semantics, assurance và phân biệt những gì **observed** với **provider-attested**.
+When customers cannot inspect internal provider backups directly, failing to see a record in the UI proves nothing about disk bytes. Anchor claims in contracts, API/console semantics, assurance reports, and clear boundaries between **observed** and **provider-attested** states.
 
-## 8. Provider role, hợp đồng và phạm vi nghĩa vụ
+## 8. Provider Roles, Contracts, and Obligation Scopes
 
-### 8.1. Vai trò xử lý phải xét theo activity
+### 8.1. Evaluate Roles Per Processing Activity
 
-Một vendor có thể xử lý customer content để cung cấp dịch vụ, đồng thời xử lý một số account/billing/security metadata theo mục đích riêng. Vai trò và nghĩa vụ có thể khác theo activity/jurisdiction/contract. Không mặc định một nhãn controller/processor áp cho mọi dữ liệu.
+A vendor may process customer records to deliver a service while also processing account, billing, or security metadata for its own operations. Roles and obligations vary by activity, jurisdiction, and contract—never assign one static controller/processor badge to all data flows.
 
-### 8.2. Nội dung hợp đồng cần làm rõ
+### 8.2. Contractual Clauses to Clarify
 
-| Nhóm điều khoản | Câu hỏi |
+| Clause Group | Key Questions |
 |---|---|
-| Purpose/instructions | Provider được dùng dữ liệu để làm gì? |
-| Data categories | Những field/record nào thuộc scope? |
-| Data location/transfers | Primary, backups, support và subprocessor có thể ở đâu? |
-| Subprocessor governance | Ai, khi nào thay đổi, quy trình phản đối/thông báo? |
-| Access and confidentiality | Nhân sự provider nào được truy cập, lý do và kiểm toán? |
-| Security controls | Mã hóa, tenant isolation, incident handling, testing? |
-| Retention | Active, deleted, archived, backup copies được giữ theo rule nào? |
-| Deletion/return | Xóa/trả khi request, termination, legal hold và chứng cứ? |
-| AI/analytics secondary use | Có sử dụng dữ liệu cho training, eval hoặc improvement không, theo điều kiện nào? |
-| Incident | Khi nào thông báo, những dữ kiện/copy/recipient nào được báo? |
-| Audit/assurance | Có tài liệu, chứng nhận hoặc audit support nào? |
-| Exit/portability | Export format, completeness, deadline, residual deletion? |
-| Legal requests | Khi nhận yêu cầu tiếp cận từ cơ quan có thẩm quyền, xử lý/notice thế nào theo luật? |
-| Backups/DR | Recovery copies và restore có áp dụng restrictions không? |
+| Purpose / instructions | What may the provider use customer data for? |
+| Data categories | Which exact fields and records fall inside scope? |
+| Location / transfers | Where may primaries, backups, support, and subprocessors sit? |
+| Subprocessor governance | Who are they, how are changes notified, and what objection rights exist? |
+| Access & confidentiality | Which provider staff may view data, why, and under what audits? |
+| Security controls | Encryption, tenant isolation, incident handling, security testing? |
+| Retention | What rules govern active, soft-deleted, archived, and backup copies? |
+| Deletion / return | How do deletions/returns handle requests, termination, holds, and proof? |
+| AI / secondary use | Can inputs/outputs feed training, evaluation, or product improvement? |
+| Incidents | Notice timelines and what affected copies/recipients are disclosed? |
+| Audit / assurance | What docs, certifications, or audit support apply? |
+| Exit / portability | Export formats, completeness, deadlines, and residual deletion? |
+| Legal requests | How are governmental/authority data demands notified or handled under law? |
+| Backups / DR | What restrictions apply to recovery copies and restores? |
 
-### 8.3. Không “lấy một chứng chỉ” làm bằng chứng cho mọi điểm
+### 8.3. One Certification Does Not Prove Everything
 
-Một chứng nhận/assurance report có thể hữu ích nhưng phải kiểm tra **scope, service, region, period, exceptions**. Không thay bằng chứng rằng feature X không tạo secondary copies, hoặc một deletion request đã hoàn tất.
+Assurance reports help only within their exact **service, region, period, and exceptions**. They never prove Feature X skips creating secondary copies or that a specific deletion finished.
 
-### 8.4. Điều khoản mơ hồ phải thành câu hỏi vận hành
+### 8.4. Convert Vague Clauses into Operational Questions
 
-Câu “data deleted in accordance with policy” không nói policy nào, tính từ thời điểm nào, áp cho backups nào, ngoại lệ nào, phương pháp xác minh nào. Ghi rõ gaps và yêu cầu provider làm sáng tỏ bằng tài liệu có hiệu lực.
+"Data deleted per policy" omits which policy, what clock anchor, which backups, what exceptions, and how deletion is verified. Log concrete gaps and obtain authoritative documentation.
 
-## 9. Subprocessors, onward transfers và integrations
+## 9. Subprocessors, Onward Transfers, and Integrations
 
-### 9.1. Chuỗi recipient
+### 9.1. Recipient Chains
 
 ~~~mermaid
 flowchart LR
@@ -332,458 +332,458 @@ flowchart LR
     I --> E["External recipient/export"]
 ~~~
 
-Các nhánh phải được xác minh theo feature; không suy subprocessor nào có quyền nhận mọi customer data.
+Verify every branch per feature—never assume all customer data flows indiscriminately to every subprocessor.
 
-### 9.2. Subprocessor không đồng nghĩa integration do khách hàng cài
+### 9.2. Subprocessors Differ from Customer-Installed Integrations
 
-Subprocessor có thể do provider dùng để cung cấp dịch vụ. Một app marketplace được admin khách hàng kết nối có thể là **recipient độc lập** do khách hàng lựa chọn, với scope/hợp đồng khác. Data flow inventory nên phân biệt.
+Subprocessors operate under the primary vendor's service delivery chain. A marketplace app installed by a customer admin often acts as an **independent third-party recipient** with separate terms and scopes—distinguish them in your inventory.
 
-### 9.3. Cần giới hạn onward sharing
+### 9.3. Constraining Onward Sharing
 
-- Chỉ subprocessors phục vụ purpose được phê duyệt.
-- Data categories tối thiểu cho từng provider.
-- Điều kiện khu vực/transfer, access và security.
-- Có quy trình thông báo/đánh giá provider change.
-- Có khả năng chấm dứt hoặc đổi cấu hình nếu risk vượt ngưỡng.
-- Xóa/retention nghĩa vụ được chuyển tiếp theo chuỗi đúng phạm vi.
+- Limit subprocessors strictly to approved purposes.
+- Minimize data categories shared per vendor.
+- Enforce location, transfer, access, and security requirements.
+- Maintain change notification and review processes.
+- Preserve rights to reconfigure or terminate when risk exceeds thresholds.
+- Cascade retention and deletion duties down the chain within scope.
 
-### 9.4. Marketplace scopes nguy hiểm
+### 9.4. Over-Scoped Marketplace Apps
 
-Một app xin quyền đọc toàn bộ contacts, files và audit logs để chỉ hiển thị một widget có thể vượt necessity. Cần review OAuth scopes, recipient, token lifetime, actual endpoints và access history.
+A marketplace widget requesting full contacts, files, and audit logs just to show a tiny UI badge violates necessity. Audit OAuth scopes, recipient identity, token TTLs, target endpoints, and access history.
 
-### 9.5. “Provider không bán dữ liệu” không đủ
+### 9.5. "We Do Not Sell Your Data" Is Insufficient
 
-Một cam kết không bán dữ liệu có thể không trả lời việc dữ liệu được dùng cho product improvement, AI features, troubleshooting, support, telemetry hoặc third-party processing theo điều kiện nào. Đánh giá từng mục đích.
+A promise not to sell data rarely settles whether data feeds product improvement, AI features, troubleshooting, support, telemetry, or conditional third-party processing. Verify every specific purpose.
 
-## 10. Data residency, replication và remote access
+## 10. Data Residency, Replication, and Remote Access
 
-### 10.1. Data residency là câu hỏi nhiều chiều
+### 10.1. Residency Has Multiple Dimensions
 
-Phân biệt:
-- **Storage location:** raw bytes nằm ở data centers/regions nào?
-- **Processing location:** workloads xử lý ở đâu?
-- **Access location:** người vận hành/support từ đâu có thể truy cập?
-- **Transfer route:** dữ liệu truyền qua hệ thống/bên nhận nào?
-- **Backup/DR location:** snapshots và recovery regions ở đâu?
-- **Metadata location:** control plane, billing, logs, telemetry được lưu ở đâu?
+Separate:
+- **Storage location:** where do raw bytes rest in datacenters?
+- **Processing location:** where does compute execute?
+- **Access location:** from where do ops/support staff access data?
+- **Transfer route:** which networks/intermediaries carry traffic?
+- **Backup/DR location:** where do snapshots and recovery regions live?
+- **Metadata location:** where do control planes, billing, logs, and telemetry sit?
 
-### 10.2. Region pinning không tự áp cho mọi dữ liệu
+### 10.2. Region Pinning Rarely Covers Everything Automatically
 
-Một tenant có primary database region A nhưng support logs, CDN edge, backup hoặc feature AI có thể có quy tắc khác. Chỉ kết luận từ **service-specific docs/config/contract** đã kiểm chứng.
+A tenant's primary DB may sit pinned in Region A while support logs, CDN edges, backups, or AI features follow other rules. Base conclusions strictly on **verified service-specific docs, configs, and contracts**.
 
-### 10.3. Multi-region HA/DR
+### 10.3. Multi-Region HA and DR
 
-Replication nhằm phục hồi/sẵn sàng; cần biết:
-- Region pair và allowed movement.
-- Replication lag và consistency.
-- Khi failover, actor/access policy có còn hiệu lực?
-- Dữ liệu đã xóa có được replay từ snapshot cũ?
-- Regional backups/restore retention.
-- Dữ liệu vùng đặc biệt cần geo-fencing hay approval riêng?
+Where replication serves recovery/availability, verify:
+- Region pairs and permitted movement.
+- Lag and consistency guarantees.
+- Whether failover preserves access/actor boundaries.
+- Whether old snapshots replay deleted records.
+- Backup and restore retention rules per region.
+- Whether restricted datasets need dedicated geo-fencing or approvals.
 
-### 10.4. Remote support không nhất thiết là physical move
+### 10.4. Remote Support Crossing Regions Without Moving Bytes
 
-Một support engineer truy cập từ vùng khác có thể không chuyển primary storage, nhưng vẫn là một **data access/processing boundary** cần đánh giá theo chính sách áp dụng.
+A support engineer viewing Region A records from abroad may leave primary files stationary yet crosses a **remote access/processing boundary** requiring review under applicable policies.
 
-### 10.5. Egress network path không thể thay bằng một checkbox
+### 10.5. Checkboxes Do Not Capture Egress Paths
 
-Nếu ứng dụng chuyển attachments qua external scanning/transcoding service, dữ liệu có thể được processing ngoài region chính. Xác minh end-to-end path, không chỉ region của object storage gốc.
+If an app routes attachments through an external scanner or transcoder, processing may exit the primary region. Verify the full end-to-end path, not just storage bucket region.
 
-## 11. Feature-specific provider copies: search, preview, cache và index
+## 11. Feature-Specific Provider Copies: Search, Previews, Caches, and Indexes
 
-### 11.1. Một tính năng SaaS có thể làm tăng số representations
+### 11.1. A Single Feature Can Spawn Many Representations
 
-Upload một support document có thể kích hoạt:
-- Thumbnail/preview rendering.
-- Search indexing và snippets.
-- OCR/transcription.
-- Translation hoặc content classification.
-- Data loss prevention scan.
-- Caching cho download/view.
-- Content delivery network.
-- Async processing queue.
-- AI summarization hoặc retrieval.
+Uploading one support file can trigger:
+- Thumbnail and preview generation.
+- Search indexing and text snippets.
+- OCR or audio transcription.
+- Machine translation or classification.
+- DLP scanning.
+- Viewing/download caches.
+- CDN edge distribution.
+- Async worker queues.
+- AI summarization or RAG ingestion.
 
-Mỗi representation cần xác định có được **tạo, giữ, chuyển và xóa** theo scope hay không; không mặc định dịch vụ nào cũng có tất cả.
+Clarify for each representation whether it is **created, retained, transferred, or deleted** within scope—never assume every service generates all of them.
 
-### 11.2. Preview có thể có data nguyên gốc
+### 11.2. Previews Can Leak Unsanitized Originals
 
-Một thumbnail đã mask trên UI không chứng minh source file, PDF text layer, original image EXIF hoặc OCR output đã được sanitize. Xử lý **file content, hidden layers và metadata** nếu provider feature cho phép hoặc có thể xuất.
+A masked UI thumbnail does not guarantee clean underlying PDFs, text layers, EXIF tags, or OCR outputs. Handle **raw contents, hidden layers, and metadata** wherever features process or export files.
 
-### 11.3. Search index là nơi queryable
+### 11.3. Search Indexes Are Queryable Copies
 
-Nếu user xóa một support ticket nhưng search snippet cache vẫn trả dòng chứa customer phone, logical deletion chưa được thực thi ở tất cả serving paths. Cần chỉ rõ **index update lag, crawler/reindex behavior và quyền xem search results**.
+If deleting a support ticket leaves its snippet searchable with a customer phone number, logical deletion failed across serving paths. Track **index update lag, reindexing mechanics, and search ACLs**.
 
-### 11.4. Client-side/CDN caches
+### 11.4. Client and CDN Caches
 
-Provider purge cache trung tâm không thể thu hồi chắc chắn screenshots, downloads, browser offline caches hoặc CDN của một bên khác. Báo rõ distinction between **provider-controlled assets** và **recipient-controlled copies**.
+Purging a provider's central store cannot erase user screenshots, downloads, offline browser caches, or independent CDNs. Separate **provider-managed assets** from **recipient-controlled copies**.
 
-### 11.5. Dẫn xuất cần nhãn theo nội dung
+### 11.5. Derivatives Inherit Content Sensitivity
 
-Translation, OCR hay summary không tự tạo anonymous output. Nếu dịch đoạn hợp đồng riêng tư, văn bản dịch vẫn thuộc mục đích và classification của nội dung cần bảo vệ.
+Translations, OCR extracts, and AI summaries are not anonymous. Translating a confidential contract produces confidential output governed by the same sensitivity and purpose rules.
 
-### 11.6. Feature toggle và copy creation
+### 11.6. Feature Toggles Spawn New Lifecycles
 
-Khi bật indexing, AI assistant hoặc data export, review data flow theo feature. “Tính năng miễn phí trong gói” không có nghĩa không tạo processing purpose hoặc retention mới.
+Turning on search indexing, AI assistants, or exports alters data flows—"included free in your plan" never exempts new processing purposes or retention copies.
 
-## 12. Provider support, diagnostic dumps và incident artifacts
+## 12. Provider Support, Diagnostic Dumps, and Incident Artifacts
 
-### 12.1. Nhân viên hỗ trợ có thể là recipient
+### 12.1. Support Engineers Act as Recipients
 
-Một support workflow có thể cho phép provider staff xem metadata, config, logs hoặc customer content. Cần phân biệt **support access technical capability** với quyền được cấp theo hợp đồng và một support case cụ thể.
+Support tooling can expose metadata, configs, logs, or customer payloads to vendor staff. Separate **technical support access capability** from what contract terms and a specific case authorize.
 
-### 12.2. Support ticket và attachments
+### 12.2. Support Tickets and Attachments
 
-Khách hàng có thể vô tình đính kèm:
-- Production database dump.
-- Error trace có Authorization header.
-- Screenshot có email/phone.
-- Customer ID list.
-- Private keys hoặc token trong config.
-- Sensitive invoice/medical record.
+Users frequently paste risky artifacts into tickets:
+- Production SQL dumps.
+- Error traces carrying `Authorization` headers.
+- Screenshots showing emails or phones.
+- Lists of customer IDs.
+- Private keys or API tokens in config snippets.
+- Invoices or sensitive records.
 
-Tốt nhất giảm dữ liệu ngay trước khi gửi: synthetic reproduction, sanitized screenshot, safe error code, minimal query trace và masked/replaced values phù hợp.
+Minimize upfront: use synthetic repros, scrubbed screenshots, safe error codes, trimmed traces, and masked placeholders.
 
-### 12.3. Diagnostic capture là bản sao có vòng đời riêng
+### 12.3. Diagnostic Captures Have Independent Lifecycles
 
-Nếu provider tạo crash dump hoặc log bundle để xử lý ticket, cần hỏi:
-- Ai được xem?
-- Trong bao lâu?
-- Có quyền export hoặc subprocessor không?
-- Có sao chép vào support CRM/issue tracker không?
-- Ticket đóng có trigger cleanup không?
-- Incident preservation hoặc legal hold có áp không?
+Whenever a provider collects crash dumps or log bundles for a ticket, ask:
+- Who can view them?
+- How long are they kept?
+- Can staff export them or route them to subprocessors?
+- Are they copied into the vendor's support CRM/issue tracker?
+- Does closing the ticket trigger automatic deletion?
+- Could holds or incident preservation alter cleanup?
 
-### 12.4. Break-glass/support access
+### 12.4. Break-Glass and Customer Lockbox Controls
 
-Một số provider hỗ trợ customer approval, just-in-time access hoặc customer lockbox. Không giả định tính năng luôn có; kiểm tra gói dịch vụ và cấu hình. Nếu có, áp **time-bound, case-scoped, logged access**, review sau phiên.
+Some providers offer customer-approved JIT support access or lockbox gates. Verify actual availability by plan tier and configuration; where active, enforce **time-boxed, case-scoped, audited sessions** with post-session reviews.
 
-### 12.5. Screenshot không “an toàn” vì đã che trên giao diện
+### 12.5. Redacting Screenshots Safely
 
-Che bằng hình chữ nhật có thể để lại text layer trong PDF, dữ liệu ở thumbnail, browser console hoặc original file. Cần redaction thật với format-aware verification hoặc tạo dữ liệu synthetic.
+Drawing a black box over an email in a PDF or screenshot may leave text layers, thumbnails, console buffers, or original image layers intact. Use format-verified redaction or synthetic data.
 
-### 12.6. Support case đóng không phải backup deletion
+### 12.6. Closing a Ticket Does Not Purge Backups
 
-Sau khi đóng ticket, data vẫn có thể có retention chính đáng cho support history hoặc incident. Trách nhiệm và hạn phải rõ; không hứa mọi byte được xóa ngay nếu provider không hỗ trợ.
+Closed tickets often remain under legitimate support/incident retention windows. Set explicit accountability and expectations rather than promising instant byte wipe where providers cannot do so.
 
-## 13. Telemetry, logs, audit và operational copies
+## 13. Telemetry, Logs, Audits, and Operational Copies
 
-### 13.1. Ghi log là tạo bản sao mới
+### 13.1. Logging Spawns New Copies
 
-Một provider SaaS có thể thu:
+Cloud/SaaS platforms gather:
 - API access logs.
-- Sign-in/security audit.
+- Sign-in and security audits.
 - Application error logs.
-- Query logs.
-- Tracing spans và attributes.
-- Feature telemetry.
-- Abuse/fraud signals.
+- Database query logs.
+- Tracing spans and attributes.
+- Feature usage telemetry.
+- Abuse/fraud detection signals.
 - Billing/usage metadata.
 - Support diagnostics.
 - Distributed message traces.
 
-Mỗi category có purpose, data fields và retention khác nhau; không gom mọi thứ thành “provider logs”.
+Each carries distinct purposes, fields, and retention—never lump them together as generic "provider logs."
 
-### 13.2. Raw payload là rủi ro lớn
+### 13.2. Raw Payloads in Logs Pose High Risk
 
-Nếu customer SDK gửi full CustomerEntity, collector có thể log request body, lỗi validation có thể in rejectedValue, và retry queue có thể giữ raw JSON. **Giảm payload trước egress**, cấu hình safe logging, không chỉ tin provider index TTL.
+Passing a full `CustomerEntity` into an SDK can cause request-body logging, validation exceptions dumping `rejectedValue`, and retry queues holding raw JSON. **Minimize before egress** and configure safe logging rather than trusting index TTLs.
 
-### 13.3. Data classification của telemetry
+### 13.3. Classifying Telemetry Data
 
-OrderRef, IP address, URL path, search query, user-agent kết hợp, session IDs và billing references có thể linkable; không tự dán INTERNAL_PUBLIC cho toàn usage logs.
+`OrderRef`, IP addresses, URL paths, search terms, User-Agent fingerprints, session IDs, and billing refs remain linkable—never label all usage telemetry `INTERNAL_PUBLIC`.
 
-### 13.4. Provider logs vs customer tenant audit
+### 13.4. Provider Internal Logs vs. Customer Audit Exports
 
-Một SaaS có thể cho khách hàng tải audit events qua API, nhưng internal provider operations logs là kho khác. Việc customer xóa audit event trong tenant không nói gì về internal backups của provider.
+Customer-accessible tenant audit APIs differ from provider-internal operational logs. Deleting tenant events in a dashboard says nothing about internal vendor log backups.
 
-### 13.5. SIEM/observability integrations
+### 13.5. SIEM and Observability Forwarding
 
-Nếu SaaS forward logs sang SIEM do khách hàng hoặc một vendor thứ ba quản lý, đây là **onward copy** với quyền, region, retention và deletion riêng. Stop forwarding không xóa các events đã gửi trước.
+Shipping SaaS logs to a customer SIEM or third-party observability vendor creates an **onward copy** with its own permissions, region, retention, and deletion rules. Halting forwarding never removes historical ingested events.
 
-### 13.6. Retention theo nhãn và purpose
+### 13.6. Retention Driven by Label and Purpose
 
-Diagnostic debug raw thông thường không nên giữ theo cùng mục đích với security evidence tối thiểu. Nếu có legal hold, bảo toàn **scoped evidence**, không tự kéo dài toàn bộ raw log store.
+Verbose debug logs should not share lifecycles with minimal security audit trails. Under legal holds, preserve **scoped evidence** instead of freezing raw debug logs indefinitely.
 
-## 14. Export, webhooks, SDKs và customer-installed integrations
+## 14. Exports, Webhooks, SDKs, and Customer-Installed Integrations
 
-### 14.1. Provider-generated export
+### 14.1. Provider-Generated Exports
 
-Một SaaS có thể sinh CSV, Excel, PDF, JSON snapshot, database backup hoặc download link. Cần theo dõi:
-- Ai yêu cầu và mục đích?
-- Fields/rows/tenants nào?
-- File được lưu trong hệ thống provider bao lâu?
-- Link có quyền tải và hạn sử dụng nào?
-- File có replicas/versions không?
-- Ai đã tải về hoặc chia sẻ tiếp?
-- Có download logs và audit?
+When SaaS generates CSVs, Excel sheets, PDFs, JSON snapshots, DB dumps, or download links, track:
+- Who requested it and why?
+- Which fields, rows, and tenants are inside?
+- How long does the file persist on provider servers?
+- Who can use the download link and when does it expire?
+- Do file replicas or object versions exist?
+- Who downloaded or forwarded it?
+- Are download logs and audits available?
 
-### 14.2. Export không tự giữ nhãn
+### 14.2. Exports Lose Source Labels
 
-CSV có thể mất data classification metadata từ database; một file email list được tải về desktop vẫn nhạy cảm. Cần labels/access tương ứng hoặc giảm dữ liệu trước export.
+CSV exports strip database sensitivity tags; a customer contact file sitting on a laptop stays sensitive. Enforce labeling and access controls or minimize before export.
 
-### 14.3. Webhooks là push copies
+### 14.3. Webhooks Push Persistent Copies
 
-Một provider phát webhook chứa full record có thể đưa data đến endpoint bên nhận; retry queue và DLQ lưu payload. Thiết kế event theo **minimal reference**, không mặc định gửi toàn đối tượng.
+Emitting full records in webhooks transmits extra fields to downstream endpoints, retry queues, and DLQs. Keep event contracts to **minimal references** rather than full entities.
 
-### 14.4. SDK instrumentation
+### 14.4. SDK Auto-Capture Settings
 
-SDK cloud/SaaS có thể thu diagnostics hoặc tự động attach user context. Review default capture settings, body capture, cookies, IP, device IDs, screenshots/session replay và external exporter trước khi bật trên production.
+Cloud/SaaS SDKs frequently attach headers, bodies, cookies, IPs, device IDs, session replays, or screenshots automatically. Inspect and disable unsafe default capture settings prior to production deployment.
 
-### 14.5. OAuth grants và scopes
+### 14.5. OAuth Grants and Scopes
 
-Một integration có quyền read-all-contacts hoặc export-all-orders có thể nhân dữ liệu quá mức. Dùng minimum scopes, time-bounded credentials và approval theo tenant/action. **Provider supportability không thay application authorization**.
+Integrations holding `read-all-contacts` or `export-all-orders` pull far more data than needed. Enforce least-privilege scopes, bounded credential lifetimes, and tenant/action approvals—vendor platform features never replace app-level authorization.
 
-### 14.6. Hủy integration không thu hồi export đã tải
+### 14.6. Disconnecting Integrations Does Not Recall Exports
 
-Revoke OAuth token ngăn truy xuất mới nhưng không chắc xóa bản CSV hoặc cache đã được bên thứ ba tải. Cần data flow/contract và deletion requests cho người nhận trong phạm vi.
+Revoking an OAuth token halts future reads without deleting CSVs or caches already copied by a third-party app. Follow up with contractual/data-flow deletion requests within scope.
 
-## 15. AI features, model providers và derived copies
+## 15. AI Features, Model Providers, and Derived Copies
 
-### 15.1. Khi dùng AI trong SaaS
+### 15.1. Copies Created by SaaS AI Features
 
-Tính năng có thể tạo:
-- Prompts và conversation context.
-- Retrieved documents/chunks.
-- Embeddings/vector indexes.
-- Model completions và summaries.
-- Tool call arguments/responses.
-- Evaluation/feedback artifacts.
-- Caches và telemetry.
-- User-facing generated files.
+AI capabilities can spawn:
+- Prompts and conversation histories.
+- Retrieved RAG documents/chunks.
+- Embeddings and vector indexes.
+- Model completions and summaries.
+- Tool-call arguments and responses.
+- Evaluation and human-feedback artifacts.
+- Response caches and telemetry.
+- Generated user-facing files.
 
-Không khẳng định mặc định nhà cung cấp dùng customer data để training; điều đó phải **xác minh theo sản phẩm, gói, cấu hình và hợp đồng**.
+Never assume a vendor does or does not train on customer data—**verify exact product, plan tier, account settings, and contract terms**.
 
-### 15.2. Provider copy khác model memorization
+### 15.2. Provider Copies vs. Model Memorization
 
-Một stored prompt trong logging/cache là bản sao rõ ràng của dữ liệu. Model memorization là nguy cơ thông tin được biểu diễn trong parameters sau training, với cơ chế và remediation khác. Xóa prompt log không tự chứng minh dữ liệu đã biến mất khỏi model weights nếu đã được dùng để train.
+Logged prompts are explicit data copies; memorization embeds training data into model weights, carrying different mechanics and remediation paths. Deleting prompt logs never proves data vanished from trained weights.
 
-### 15.3. Training/evaluation permission là purpose riêng
+### 15.3. Training and Evaluation Require Separate Purpose Approval
 
-Dữ liệu được upload để trả lời ticket không tự được phép dùng để huấn luyện, benchmark hoặc product improvement. Xác định permissible uses, opt-in/out options có hiệu lực và lineage phù hợp.
+Ticket data submitted for customer support is not automatically cleared for model training, benchmarking, or product improvement. Verify permitted uses, opt-in/out settings, and lineage.
 
-### 15.4. Embeddings không tự anonymous
+### 15.4. Embeddings Are Not Automatically Anonymous
 
-Vector embeddings có thể giữ thông tin ngữ nghĩa hoặc khả năng membership/linkage. Gắn classification theo source/context và yêu cầu deletion/reindex/restore đúng scope.
+Vector embeddings retain semantic meaning and potential inversion/membership risk. Classify embeddings alongside sources and include them in deletion, reindexing, and restore flows.
 
-### 15.5. RAG deletion
+### 15.5. RAG Deletion
 
-Nếu source document bị xóa hoặc restrict, cần xác định:
-- Vector index document/chunks được loại khi nào.
-- Retrieval caches còn chứa gì.
-- Generated summaries/completions đã lưu ở đâu.
-- Provider logs/feedback copies có quan hệ thế nào.
-- User còn được đọc output cũ không.
-- Backup restore có rehydrate chunks cũ không.
+When deleting or restricting a source document, verify:
+- When document chunks leave the vector index.
+- What persists inside retrieval caches.
+- Where generated summaries/completions reside.
+- How provider logs and feedback copies behave.
+- Whether users can still view old generated answers.
+- Whether backup restores rehydrate deleted chunks.
 
-### 15.6. AI output là onward disclosure
+### 15.6. AI Outputs Constitute Onward Disclosure
 
-Ngay cả khi backend giữ dữ liệu đúng, model có thể tạo câu trả lời chứa raw contact, internal file path hay secret. Áp **current actor/record/purpose/output permission** trước trả hoặc gửi tool. Không dựa hoàn toàn vào một prompt “đừng tiết lộ”.
+Even when backends guard data properly, models can emit raw contacts, internal paths, or secrets in answers or tool calls. Enforce **current actor/record/purpose/output checks** prior to rendering or tool execution rather than relying solely on "do not disclose" prompt instructions.
 
-## 16. Analytics, warehouse và data-derived provider copies
+## 16. Analytics, Warehouses, and Derived Provider Copies
 
-### 16.1. BI feature có thể sao chép hơn ta tưởng
+### 16.1. BI Pipelines Duplicate Data Widely
 
-- Scheduled ETL/ELT.
+- Scheduled ETL/ELT jobs.
 - Materialized views.
-- Query result cache.
+- Query result caches.
 - Extracted datasets.
-- Dashboard snapshot/email.
-- User-generated reports.
-- ML feature store/score.
+- Dashboard snapshots and scheduled emails.
+- User-built ad-hoc reports.
+- ML feature stores and scores.
 - Temporary join tables.
-- Third-party data connectors.
+- Third-party BI connectors.
 
-### 16.2. Giảm dữ liệu trước warehouse
+### 16.2. Reduce Data Before the Warehouse
 
-Nếu nhu cầu là đếm đơn theo sản phẩm, cân nhắc aggregate/projection source-side thay vì tải toàn CustomerEntity, shipping address và support notes sang BI.
+If analysts only need product counts, push source-side projections/aggregates to BI instead of syncing full `CustomerEntity` tables, shipping addresses, and support notes.
 
-### 16.3. Aggregate không tự anonymous
+### 16.3. Aggregates Can Still Re-Identify
 
-Một thống kê với một contributor hoặc filtered group nhỏ có thể cho phép inference. Cần disclosure review, contribution bounds, query restrictions và recipient policy, không chỉ “không có cột email”.
+Metrics isolating single contributors or narrow cross-tab filters risk inference. Run disclosure, group-threshold, query-limit, and recipient reviews rather than assuming dropping emails suffices.
 
-### 16.4. Purpose changes
+### 16.4. Purpose Shifts
 
-Dataset ban đầu dành cho sales analytics được dùng lại cho AI training hoặc product behavior profiling là **purpose mới**; phải review/authorization tương ứng, không vì dữ liệu đã có sẵn ở provider mà được dùng tùy ý.
+Reusing a sales analytics warehouse dataset for AI training or individual behavioral profiling is a **new processing purpose** requiring fresh review and approval.
 
-### 16.5. Retention của derived reports
+### 16.5. Retention of Derived Reports
 
-Một dashboard export CSV hoặc PDF có thể tiếp tục tồn tại sau khi source table bị xóa. Phải đánh giá derived content có còn liên kết với subject và cần lifecycle riêng hay không.
+Scheduled CSV or PDF dashboard exports outlive deleted source tables. Assess whether derived reports stay subject-linkable and assign dedicated retention lifecycles.
 
-### 16.6. Materialized state và restore
+### 16.6. Materialized State and Restores
 
-Nếu job khôi phục report từ historical warehouse snapshots, có thể hồi sinh record đã bị xóa. Cần version/tombstone/current restriction reconciliation trong pipeline.
+Rebuilding reports from old warehouse snapshots can resurrect deleted subjects. Build version/tombstone and current-restriction checks into analytics pipelines.
 
-## 17. Encryption at rest, in transit và giới hạn của mã hóa
+## 17. Encryption at Rest, in Transit, and Its Limits
 
-### 17.1. Encryption bảo vệ điều gì?
+### 17.1. What Encryption Actually Protects
 
-- TLS giúp bảo vệ kết nối giữa components theo cấu hình phù hợp.
-- Encryption at rest giúp giảm rủi ro khi storage media/snapshot bị truy cập trái phép.
-- Application/field-level encryption có thể giới hạn người xem plaintext.
-- Envelope encryption/KMS có thể tách quản lý key khỏi data store.
+- TLS guards transport channels between properly verified endpoints.
+- Encryption at rest lowers exposure from raw storage media or snapshot theft.
+- App/field-level encryption restricts plaintext visibility across services.
+- Envelope encryption/KMS separates key management from storage layers.
 
-**Mã hóa không tự giới hạn purpose, retention hoặc quyền dùng plaintext** khi service/provider đã có khả năng giải mã.
+**Encryption never bounds purpose, retention, or misuse** once a service or provider holds decryption rights.
 
-### 17.2. Bản sao trước và sau khi giải mã
+### 17.2. Copies Before and After Decryption
 
-Một encrypted object có thể được giải mã để indexing, thumbnail generation, search, AI hoặc support. Các derived plaintext copies cần kiểm kê/kiểm soát riêng.
+Encrypted assets are routinely decrypted for indexing, thumbnails, search, AI inference, and support. Inventory and govern those **downstream plaintext derivatives**.
 
-### 17.3. Key custody quan trọng
+### 17.3. Key Custody Matters
 
-Một CMK do khách hàng quản lý khác với provider-managed key về phân quyền, thu hồi và audit. Nhưng CMK/BYOK không tự loại bỏ provider copies nếu provider đã xử lý/ghi plaintext hoặc snapshots chứa derived data.
+Customer-managed keys (CMKs) differ from provider-managed keys in permissions, revocation, and audits. Yet CMKs/BYOK cannot eliminate provider copies once plaintext has been ingested into indexes, caches, or derived outputs.
 
-### 17.4. Key rotation và deletion
+### 17.4. Key Rotation and Deletion
 
-Rotate key có thể chỉ đổi key bảo vệ trong tương lai hoặc rewrap; không tự thực hiện record deletion. Crypto-erasure có thể hỗ trợ làm dữ liệu không giải mã được **nếu toàn bộ bản phù hợp được mã hóa dưới keys bị hủy và không còn plaintext/key copies**, cần có evidence.
+Key rotation updates active wrapping keys for future data—it never deletes records. Crypto-erasure only helps render copies unreadable when **every relevant copy sits exclusively under destroyed keys with zero surviving plaintext or key backups**, backed by verifiable evidence.
 
-### 17.5. Encryption không ngăn support misuse khi đã có quyền
+### 17.5. Encryption Never Stops Authorized Support Abuse
 
-Nếu support tool có quyền đọc plaintext hợp lệ, encryption at rest không ngăn hành vi đọc sai purpose. Cần scope, JIT, audit và provider governance.
+If support tools hold valid decryption rights, encryption at rest cannot block out-of-purpose reads. Enforce scoped JIT, audits, and provider governance.
 
-### 17.6. Transport encryption không thay recipient authorization
+### 17.6. Transport Encryption Does Not Validate Recipients
 
-Một TLS connection tới endpoint sai vẫn là truyền dữ liệu bảo mật tới người không có quyền. Kiểm tra allowlisted destination và content minimization.
+A TLS tunnel to the wrong endpoint still sends protected bytes to an unauthorized party. Verify allowlisted destinations and minimize payloads.
 
-## 18. BYOK, CMK, HYOK và key lifecycle
+## 18. BYOK, CMK, HYOK, and Key Lifecycles
 
-### 18.1. Những thuật ngữ có thể gặp
+### 18.1. Common Terminology
 
-- **Provider-managed key:** Provider chịu trách nhiệm quản lý key theo mô hình dịch vụ.
-- **Customer-managed key (CMK):** Khách hàng điều khiển một phần key policy/lifecycle.
-- **Bring your own key (BYOK):** Khách hàng cung cấp key trong phạm vi dịch vụ hỗ trợ.
-- **Hold your own key (HYOK):** Mô hình giữ key bên ngoài một số ranh giới provider, nếu thực sự được dịch vụ hỗ trợ.
+- **Provider-managed key:** provider controls key generation, rotation, and custody.
+- **Customer-managed key (CMK):** customer controls portions of key policies and lifecycles.
+- **Bring your own key (BYOK):** customer supplies key material within vendor-supported bounds.
+- **Hold your own key (HYOK):** keys stay outside selected provider boundaries where genuinely supported.
 
-Các nhãn marketing có thể không phản ánh cùng semantics ở mọi sản phẩm. Phải xem key path và services được áp dụng.
+Marketing terms vary widely across products—verify exact key paths and covered services.
 
-### 18.2. Câu hỏi cần kiểm chứng
+### 18.2. Verification Questions
 
-1. Dữ liệu và copy types nào được mã hóa dưới key nào?
-2. Search, cache, thumbnail, log, analytics, AI outputs có cùng key scope không?
-3. Khi revoke key, những chức năng nào ngừng phục vụ?
-4. Provider internal backups/replicas có thể giải mã bằng key khác không?
-5. Key rotation/recovery có tạo bản key cũ ở đâu?
-6. Ai có quyền change policy, decrypt, grant và re-enable?
-7. Key deletion có waiting period/recovery window không?
-8. Có evidence phục vụ audit mà không lộ key material không?
+1. Which exact datasets and copy types are encrypted under which keys?
+2. Do search indexes, caches, thumbnails, logs, analytics, and AI outputs share that key scope?
+3. Which features stop working if the key is revoked?
+4. Could internal provider backups/replicas decrypt under a fallback key?
+5. Where do old key versions persist after rotation or recovery?
+6. Who can edit key policies, decrypt, grant access, or re-enable keys?
+7. Do key deletions enforce waiting/recovery windows?
+8. What audit evidence exists without exposing raw key material?
 
-### 18.3. Không dùng crypto-shred thay retention policy
+### 18.3. Never Replace Retention Policies with Crypto-Shredding
 
-Hủy key có thể khiến data chính không giải mã được nhưng vẫn còn derived plaintext exports, thumbnails hoặc provider support logs. Cần deletion inventory và kiểm tra từng representation.
+Destroying a key may lock the primary object while plaintext exports, thumbnails, and support logs remain readable. Maintain per-copy deletion inventories.
 
-### 18.4. Tránh tự phá nghĩa vụ preservation
+### 18.4. Avoid Breaking Legal Preservation Duties
 
-Không tự hủy encryption key của evidence đang có legal hold hoặc backup phải bảo toàn; cần approved lifecycle và owner để xử lý conflict.
+Never destroy encryption keys protecting data under active legal holds or required backups—use approved workflows and accountable owners to resolve conflicts.
 
-## 19. IAM, workload identity và privileged provider access
+## 19. IAM, Workload Identities, and Privileged Provider Access
 
-### 19.1. Principal classes
+### 19.1. Principal Categories
 
 - Customer end users.
 - Customer tenant administrators.
-- Customer service accounts/integration workloads.
+- Customer service accounts and integration workloads.
 - Provider application services.
-- Provider operations/support personnel.
+- Provider operations and support staff.
 - Subprocessors.
-- External auditors/investigators theo authority.
-- Customer-installed marketplace applications.
+- Authorized external auditors or investigators.
+- Customer-installed marketplace apps.
 
-Một role ADMIN trong SaaS không tự cho quyền xem raw của mọi tenant hoặc biết provider internal keys, và provider infrastructure role không tự phải có quyền READ_CONTENT.
+A tenant `ADMIN` role must not grant blanket reads across every user's secrets, and provider infrastructure admins should not automatically hold `READ_CONTENT`.
 
-### 19.2. Least privilege
+### 19.2. Least Privilege
 
-Áp theo **actor–resource–action–purpose–environment–duration**:
-- Hạn chế OAuth/API scopes.
-- Role tách VIEW, EXPORT, DELETE, SHARE, SUPPORT_ACCESS.
-- Tenant/department/case scoping khi sản phẩm hỗ trợ.
-- JIT/time-bound support access.
-- Audit of privileged reads/exports.
-- Service identities riêng cho production và test.
+Constrain **actor - resource - action - purpose - environment - duration**:
+- Minimize OAuth/API scopes.
+- Separate `VIEW`, `EXPORT`, `DELETE`, `SHARE`, and `SUPPORT_ACCESS`.
+- Apply tenant/department/case scoping where supported.
+- Enforce JIT, time-boxed support access.
+- Audit privileged reads and exports.
+- Isolate production and test service identities.
 
-### 19.3. Admin console cũng là data path
+### 19.3. Admin Consoles Are Data Export Paths
 
-Khi admin tải hàng nghìn customer records qua console, đó là export copy. Authentication mạnh không thay justification/approval cho bulk disclosure.
+An admin exporting thousands of records via the web console creates a new copy. MFA does not substitute for purpose justification and bulk-disclosure approval.
 
-### 19.4. Support/developer identity separation
+### 19.4. Separate Support and Developer Identities
 
-Không dùng production support token để test ở staging; không gửi active credentials vào support case. Rotation/revoke khi rò và đánh giá tác động trên provider access logs.
+Never test staging using production support tokens, and never paste live keys into support tickets. Rotate/revoke leaked credentials and review blast radius in provider access logs.
 
-### 19.5. Provider internal access: giới hạn khả năng quan sát
+### 19.5. Limits on Observing Provider Internal Access
 
-Customer có thể chỉ xem phần audit mà provider expose. Với internal workforce access, cần **contract/assurance, access governance và incident support**; không giả định khách hàng có full raw audit logs của mọi thao tác nội bộ.
+Customers see only the audit telemetry providers expose. For internal vendor access, pair **contracts, assurance reports, access controls, and incident cooperation** rather than assuming complete customer visibility into every internal admin session.
 
-### 19.6. Khóa account khác xóa dữ liệu
+### 19.6. Account Deactivation Differs from Data Deletion
 
-Disable user và revoke token có thể chặn future reads nhưng không xóa files, exports, backups hoặc provider copies. IAM và data lifecycle là hai control bổ sung.
+Disabling users and revoking tokens halts new reads without deleting files, exports, backups, or provider copies. Combine IAM with data lifecycle governance.
 
-## 20. Tenant isolation và data commingling
+## 20. Tenant Isolation and Data Commingling
 
-### 20.1. Multi-tenant architecture không tự an toàn
+### 20.1. Multi-Tenancy Is Not Automatically Isolated
 
-Một provider có thể chia sẻ hạ tầng giữa nhiều tenants. Isolation có thể dựa trên application ACL, logical partition, encryption contexts hoặc physical separation tùy dịch vụ. Cần xác minh effective controls, không mặc định tất cả dữ liệu tách vật lý.
+Shared provider infrastructure isolates tenants through app ACLs, logical partitions, encryption contexts, or dedicated clusters depending on service. Verify effective isolation rather than assuming physical separation.
 
-### 20.2. Cross-tenant copy risks
+### 20.2. Cross-Tenant Leakage Vectors
 
-- Shared cache key thiếu tenant scope.
-- Search result lẫn tài liệu.
-- Analytics query thiếu tenant filter.
-- Support admin export sai account.
-- Backup restore sai project/tenant.
-- AI retrieval index bỏ filter.
-- Object storage policy sai prefix.
-- Shared monitoring dashboard chứa identifiers khác tenant.
+- Shared cache keys omitting tenant IDs.
+- Search indexes mixing documents.
+- Analytics queries missing tenant filters.
+- Support admins exporting the wrong account.
+- Restoring backups into wrong projects/tenants.
+- AI RAG indexes skipping tenant filters.
+- Misconfigured object-storage prefixes.
+- Shared dashboards leaking cross-tenant identifiers.
 
-### 20.3. Tenant ID từ client không phải bằng chứng
+### 20.3. Client-Supplied Tenant IDs Are Untrusted
 
-Một client tự truyền tenantRef=OTHER_TENANT không tạo quyền. Backend phải bind principal/tenant mapping qua authenticated context và current authorization.
+Passing `tenantRef=OTHER_TENANT` in requests conveys zero authority. Bind principal-to-tenant mappings from authenticated server contexts and active authorization.
 
-### 20.4. Resource existence leakage
+### 20.4. Existence Leakage
 
-Ngay cả khi provider trả 403, một error message có thể lộ document title/owner. Test error/denial, search autocomplete, exports và citations, không chỉ primary read API.
+Even when returning HTTP 403, verbose error messages can leak document titles or owners. Test error paths, search autocomplete, exports, and AI citations alongside read endpoints.
 
-### 20.5. Cross-region và cross-account copies
+### 20.5. Cross-Region and Cross-Account Copies
 
-Cross-account backup sharing hoặc shared analytics project có thể tạo bản sao ngoài boundary của tenant chủ. Governance phải theo **account, project, region, resource, recipient**.
+Cross-account backup shares or shared analytics projects shift data outside the tenant's core boundary. Govern across **account, project, region, resource, and recipient**.
 
-### 20.6. Positive tests
+### 20.6. Positive Testing Matters
 
-Không chỉ kiểm tra tenant A bị chặn tenant B; user hợp lệ thuộc tenant A vẫn phải đọc đúng tối thiểu, tránh policy làm hỏng business workload mà không cải thiện bảo vệ thực.
+Don't test solely that Tenant A gets blocked from Tenant B—verify legitimate Tenant A users still perform authorized minimal workflows without breaking operations.
 
-## 21. Dev/test/staging copies trong Cloud và SaaS
+## 21. Dev, Test, and Staging Copies in Cloud and SaaS
 
-### 21.1. Sandbox không tự khác production về dữ liệu
+### 21.1. Sandboxes Are Not Exempt When Seeded with Real Data
 
-Một tenant sandbox có thể được seed bằng production clone. Dữ liệu vẫn cần classification, purpose, permissions, retention và cleanup. Test có thể có IAM rộng và external integrations vô tình đang bật.
+A sandbox seeded from production still carries classification, purpose, access, retention, and cleanup duties—and often suffers from looser IAM and active external integrations.
 
-### 21.2. Synthetic-first
+### 21.2. Synthetic-First
 
-Với contract/integration/performance tests, ưu tiên synthetic customers/orders/tickets và fake attachments. Nếu cần production-derived sample để tái hiện bug, phải có scope/approval, trusted transformation và isolation.
+Default to synthetic customers, orders, tickets, and fake attachments for tests. If a production sample is strictly required for debugging, obtain approval, apply trusted transformations, and isolate the environment.
 
-### 21.3. Sandbox cần chặn side effects
+### 21.3. Guard Sandboxes Against Side Effects
 
-- Không gửi email/SMS tới khách thật.
-- Không chạy payment/refund live.
-- Không gọi production CRM/webhook.
-- Không bật CDC đẩy data quay lại production.
-- Không cho test accounts reuse production credentials.
-- Không tự mở public files hoặc broad shared links.
+- Never email or SMS real customers.
+- Never trigger live payments or refunds.
+- Never hit production CRMs or webhooks.
+- Never enable CDC back into production.
+- Never reuse production credentials in test accounts.
+- Never leave public buckets or open share links in sandboxes.
 
-### 21.4. Backup của sandbox vẫn là bản sao
+### 21.4. Sandbox Backups Are Real Copies
 
-Nếu import production-derived data vào test provider, provider có thể backup/log/cache nó giống một tenant khác. Cần xem bản copy của môi trường test có lifecycle riêng; không chỉ xóa dataset hiện tại.
+If you load production-derived records into a test SaaS tenant, the provider backs up, logs, and caches them like any tenant. Track test-tenant lifecycles rather than wiping only primary test tables.
 
-### 21.5. Test logs và CI
+### 21.5. Test Logs and CI Artifacts
 
-SDK/CI logs có thể giữ original payloads khi integration test fail. Dùng synthetic markers và hạn chế raw debugging; đừng thử DLP bằng actual customer data.
+Failing integration tests often dump request payloads into CI logs. Use synthetic markers and never test production DLP rules using real customer data.
 
-### 21.6. Khi offboard test tenant
+### 21.6. Offboarding Test Tenants
 
-Xóa resources, secrets, jobs, logs, generated exports và backups theo provider semantics; báo rõ unverified copies nếu provider không hỗ trợ self-service inspection.
+Wipe test resources, secrets, jobs, logs, exports, and backups per provider semantics, marking uninspectable residual backups as unverified.
 
-## 22. Đánh giá rủi ro provider copy theo data class
+## 22. Evaluating Provider Copy Risk by Data Class
 
-### 22.1. Mô hình risk dimensions
+### 22.1. Risk Dimensions
 
-Một đánh giá có thể xét:
+Evaluate across:
 
 ~~~text
 data sensitivity and linkability
@@ -800,81 +800,81 @@ verifiability and contractual assurance
 impact if leaked
 ~~~
 
-Không chọn một risk score tùy ý làm luật; định nghĩa trọng số/thang và owner review dựa trên hệ thống thật.
+Never treat an arbitrary risk number as law; calibrate weights and owner sign-offs to real system context.
 
-### 22.2. High-sensitivity examples
+### 22.2. High-Sensitivity Examples
 
-- Secrets/passwords/payment credentials: thường **không đưa vào vendor payload/log** trừ use case rất chuyên biệt có thẩm quyền và controls nghiêm.
-- Identity/contact/location: gửi tối thiểu theo action/recipient.
-- Employee/customer health information: review chặt purpose và access/retention.
-- Support free-text/uploads: kiểm tra hidden personal information.
-- Aggregates/embeddings: đánh giá inference/linkability, không tự anonymous.
+- **Secrets, passwords, payment credentials:** keep out of vendor payloads/logs absent strict authorized exceptions and strong controls.
+- **Identity, contact, location:** transmit minimum fields per action and recipient.
+- **Health/employee/financial data:** strictly audit purpose, access, and retention.
+- **Support free text and uploads:** scan for hidden personal details.
+- **Aggregates and embeddings:** evaluate inference and linkability before trusting de-identification.
 
-### 22.3. Scope của disclosure event
+### 22.3. Assess Both Copy Persistence and Access Breadth
 
-Đánh giá một vendor có thể có internal backups nhưng ciphertext hợp lệ; risk khác việc support admin có quyền export plaintext. **Bản sao và quyền truy cập** cùng quan trọng.
+Encrypted internal backups carry very different risk from plaintext records readable by broad support admins. Weigh **persistence and access exposure** together.
 
-### 22.4. Risk acceptance cần kết quả cụ thể
+### 22.4. Risk Acceptance Requires Concrete Boundaries
 
-Nếu provider không hỗ trợ record-level purge trong immutable backups, có thể có approved residual retention + restriction + restore reconciliation. Nếu yêu cầu nghiệp vụ không cho phép residual như vậy, cần đổi kiến trúc hoặc vendor, không tự sửa báo cáo thành “deleted”.
+If a vendor cannot delete individual records inside immutable backups, document approved residual retention, access limits, and restore reconciliation—or replace the architecture/vendor if policy forbids it. Never falsify reports to read "deleted."
 
-### 22.5. Review triggers
+### 22.5. Review Triggers
 
-Tái đánh giá khi đổi provider/region, bật AI feature, thêm subprocessor, nâng quyền integration, thay encryption/backup, tăng data category, đổi retention/contract, phát hiện incident hoặc thay processing purpose.
+Reassess upon switching providers/regions, enabling AI features, onboarding subprocessors, expanding OAuth scopes, changing encryption/backups, adding data categories, shifting retention/contracts, suffering incidents, or changing purpose.
 
-## 23. Backups, replicas và recovery copies do provider quản lý
+## 23. Provider-Managed Backups, Replicas, and Recovery Copies
 
-### 23.1. Vì sao phải xét riêng?
+### 23.1. Why Evaluate Them Separately?
 
-Cloud/SaaS provider có thể tạo backup và replicas để đáp ứng availability, disaster recovery, khả năng khôi phục dữ liệu hoặc nghĩa vụ vận hành. Khách hàng không phải luôn có quyền cấu hình/xem từng bản.
+Cloud/SaaS vendors spawn backups and replicas for HA, DR, and operational continuity, often hiding granular controls from customers.
 
-### 23.2. Những câu hỏi tối thiểu
+### 23.2. Essential Questions
 
-1. Primary và backup có cùng region/residency không?
-2. Có bao nhiêu loại snapshot/incremental logs?
-3. Backup có mã hóa, key scope và quyền restore ra sao?
-4. Retention áp theo time, version, contract hay account deletion?
-5. Có granular record delete trong backup không?
-6. Backup immutable/WORM hoặc legal preservation có ảnh hưởng thế nào?
-7. Provider có hỗ trợ xác minh deletion/expiry ở mức nào?
-8. Sau restore, làm sao áp lại current revocations/deletions?
-9. Có shared/third-party DR service nào tiếp tục giữ data?
-10. Khi hợp đồng chấm dứt, còn residual backup window nào?
+1. Do backups share the primary's region and residency?
+2. Which snapshot types and transaction logs exist?
+3. How are backups encrypted, who holds keys, and who can restore?
+4. Does retention anchor on time, version counts, contracts, or tenant deletion?
+5. Is per-record backup purge supported?
+6. How do WORM immutability and legal holds interact?
+7. What deletion/expiry verification does the provider offer?
+8. Post-restore, how are current deletions and revocations reapplied?
+9. Do third-party DR services hold extra copies?
+10. What residual backup window remains post-contract exit?
 
-### 23.3. Replication consistency khác deletion proof
+### 23.3. Replication Consistency Is Not Deletion Proof
 
-Một replica trả ACK sau update có thể tăng độ chắc chắn propagation trong cluster, nhưng không nói backup snapshots đã xóa vật lý. Replica lag có thể tạo stale read sau revoke.
+An `ACK` on replica writes raises cluster consistency confidence—it never proves backups were physically purged. Replication lag can still serve stale deleted data temporarily.
 
-### 23.4. Restore phải qua gate
+### 23.4. Restores Must Pass Through a Gate
 
-Không mở read access trực tiếp từ old snapshot. Snapshot có thể chứa customer record bị xóa, old OAuth token hoặc role trước khi quyền bị thu hồi.
+Never expose a restored snapshot directly to users—it may contain erased customer records, expired OAuth tokens, and revoked roles.
 
-### 23.5. Backup encryption cần hiểu key
+### 23.5. Understand Backup Encryption Keys
 
-Có thể key của backup khác key primary hoặc có recovery key; một hành động revoke customer key không tự đảm bảo backup trở nên không thể giải mã. Hỏi key coverage và restore process thực.
+Backups may use separate recovery keys; revoking one customer key does not automatically lock every backup. Verify exact key coverage and restore dependencies.
 
-### 23.6. Versioning không phải retained forever có quyền
+### 23.6. Versioning Is Not an Excuse for Unbounded Retention
 
-Nếu một object có version history, old version vẫn là data asset. Provider hỗ trợ lifecycle rules có thể quản version expiry; cần xác minh **delete marker, noncurrent versions, replication và legal holds** theo sản phẩm.
+Old object versions remain governed data assets. Enforce lifecycle rules covering **delete markers, noncurrent versions, replication, and holds** per product behavior.
 
-## 24. Temporary copies, export staging và hidden lifecycle
+## 24. Temporary Copies, Export Staging, and Hidden Lifecycles
 
-### 24.1. Bản sao không tồn tại lâu vẫn quan trọng
+### 24.1. Short-Lived Copies Still Matter
 
-Một job export có thể ghi file tạm trong object storage vài phút; nếu job crash, artifact có thể còn. Một media transcoding job có thể tạo thumbnail, OCR output hoặc temporary stream chunks.
+Export jobs write temporary files to buckets; crashes leave orphans. Media pipelines emit thumbnails, OCR text, and intermediate stream chunks.
 
-### 24.2. Những trạng thái thất bại
+### 24.2. Common Failure Modes
 
-- Worker chết sau khi ghi raw temp nhưng trước cleanup.
-- Retry tạo hai bản export.
-- Download URL hết hạn nhưng object chưa xóa.
-- Message vào DLQ còn raw payload.
-- Temp file bị snapshot/backup.
-- Operator chụp screenshot debugging.
-- Test pipeline tải raw về CI artifacts.
-- Old object version không còn trong UI nhưng vẫn lưu.
+- Worker crashes after writing raw temps prior to cleanup.
+- Retries spawn duplicate exports.
+- Download URL expires while backing object lingers.
+- Failed messages persist raw payloads in DLQs.
+- Backup jobs snapshot temporary staging buckets.
+- Operators save debug screenshots locally.
+- CI artifacts retain raw failed-test dumps.
+- Old object versions stay hidden behind UI delete markers.
 
-### 24.3. Quy định cho temp copies
+### 24.3. Rules for Temporary Copies
 
 ~~~text
 copy_asset_reference
@@ -890,74 +890,74 @@ backup_or_versioning_scope
 verification_method
 ~~~
 
-### 24.4. TTL không là tất cả
+### 24.4. TTLs Alone Are Insufficient
 
-Nếu signed URL còn hợp lệ hoặc worker refill file sau expiry, có thể tiếp tục serving. TTL hỗ trợ giới hạn rủi ro nhưng không thay use authorization và job lifecycle.
+If a worker refreshes temp files or signed links outlive TTL assumptions, exposure persists. Pair TTLs with explicit authorization and job lifecycles.
 
-### 24.5. Hidden copy không đồng nghĩa được phép bỏ qua
+### 24.5. Hidden Copies Cannot Simply Be Ignored
 
-Nếu provider không expose internal temp storage, ghi rõ trong inventory/contract assurance và hỏi về automatic cleanup, failed jobs và support handling. Không tự đoán time-to-purge.
+Where vendors hide internal staging, record the gap in inventories and contracts, asking about failed-job cleanup and support practices rather than guessing purge intervals.
 
-### 24.6. Không tạo raw artifacts để debug rủi ro copy
+### 24.6. Do Not Generate Raw Artifacts to Debug Copy Bugs
 
-Dùng synthetic reproduction hoặc minimal sanitized payload. Nếu cần real evidence theo authority, lưu ở protected case store với access/retention cụ thể.
+Reproduce bugs synthetically or with scrubbed payloads. Authorized real forensic artifacts belong in access-controlled case vaults with strict retention.
 
-## 25. Retention anchors cho provider copies
+## 25. Retention Anchors for Provider Copies
 
-### 25.1. “Giữ 30 ngày” bắt đầu từ đâu?
+### 25.1. When Does a "30-Day" Clock Start?
 
-Các mốc khác nhau có thể là:
-- Lúc upload/record creation.
-- Lúc last update.
-- Lúc record được soft delete.
-- Lúc user xóa khỏi recycle bin.
-- Lúc account termination.
-- Lúc provider nhận deletion request.
-- Lúc backup snapshot được tạo.
-- Lúc legal hold được release.
-- Lúc support ticket đóng.
+Possible anchors include:
+- Upload or creation timestamp.
+- Last modification timestamp.
+- Soft-delete timestamp.
+- Recycle-bin purge timestamp.
+- Account termination timestamp.
+- Deletion-request receipt timestamp.
+- Backup snapshot timestamp.
+- Legal hold release timestamp.
+- Support ticket closure timestamp.
 
-Không dùng con số retention khi chưa biết **anchor, scope và exception**.
+Never publish retention rules without specifying **anchor, scope, and exceptions**.
 
-### 25.2. Retention classes theo mục đích
+### 25.2. Illustrative Purpose-Driven Retention Classes
 
-Ví dụ minh họa, không phải lịch giữ pháp lý:
+Examples for design only—not statutory retention schedules:
 
-| Copy category | Time anchor minh họa | Trigger kết thúc | Phải xác minh |
+| Copy Category | Illustrative Time Anchor | Ending Trigger | What to Verify |
 |---|---|---|---|
-| Active SaaS content | Resource lifecycle | Approved delete/termination | Serving + indexes/caches |
-| Soft-deleted record | Deletion request | Recycle window expires | Không còn dùng ngoài quyền |
-| Operational cache | Entry creation/source version | TTL/revoke/update | Stale refill, local copies |
-| Support diagnostic | Support case + approval | Case close/review | Ticket attachments, logging |
-| Security audit | Event time | Approved evidence retention | Scoped holds, IAM |
-| AI prompt/completion | Request/purpose event | Policy deadline/deletion | Provider log/cache, feedback |
-| Export staging file | Export job completion | Download/expiry cleanup | File/object versions |
-| Backup snapshot | Snapshot time | Backup retention policy | Restore reconciliation |
-| Customer-created export | Recipient's processing lifecycle | Separate owner trigger | Outside provider control |
+| Active SaaS content | Resource lifecycle | Approved delete / termination | Active serving, indexes, caches |
+| Soft-deleted record | Deletion request | Recycle window expires | Blocked from unauthorized reuse |
+| Operational cache | Entry creation / source version | TTL / revoke / update | Stale refills and local copies |
+| Support diagnostic | Support case + approval | Ticket closure / review | Attachments and ticket logs |
+| Security audit | Event time | Approved evidence schedule | Scoped holds and IAM |
+| AI prompt/completion | Request / purpose event | Policy deadline / delete | Vendor logs, caches, feedback |
+| Export staging file | Job completion | Download / expiry cleanup | File and object versions |
+| Backup snapshot | Snapshot time | Backup retention schedule | Restore reconciliation |
+| Customer-created export | Recipient lifecycle | Separate owner trigger | Outside provider control |
 
-### 25.3. Một copy có thể có nhiều nghĩa vụ
+### 25.3. One Copy Can Serve Multiple Obligations
 
-Một support ticket có live use kết thúc nhưng một subset của audit metadata vẫn được giữ cho security investigation. Tách **raw content, operational history, minimal audit evidence** thay vì giữ full ticket quá lâu.
+When a support ticket's operational purpose ends, minimal audit metadata may remain for security oversight. Split **raw ticket content, operational history, and minimal audit metadata** rather than keeping full raw tickets too long.
 
-### 25.4. Retention ngắn không hợp thức hóa việc thu thập sai
+### 25.4. Short Retention Never Justifies Improper Collection
 
-Một vendor gửi raw credit card secret vào log trong một giờ vẫn tạo rủi ro. Đối với dữ liệu không cần, **không gửi/không log** thay vì chỉ giảm TTL.
+Logging raw card secrets for "only one hour" still creates critical risk. **Never transmit or log unnecessary data** rather than hiding behind short TTLs.
 
-### 25.5. Retention của mapping/metadata
+### 25.5. Retention of Mappings and Metadata
 
-Một bảng ID mapping hoặc deletion ledger có thể cho liên kết lại subject; nó có retention/Access control riêng. Đừng xóa raw rồi giữ full mapping, email và support notes trong audit mãi.
+ID mapping tables and deletion ledgers stay linkable to subjects and require their own access and retention rules. Never wipe raw records while retaining emails and support notes permanently in audits.
 
-### 25.6. Không tự reset window khi migrate hoặc restore
+### 25.6. Do Not Reset Clocks on Migration or Restore
 
-Nếu một record đã quá hạn nhưng import lại vào vùng mới và ghi new created_at, có thể kéo dài retention trái policy. Giữ approved original lifecycle metadata khi migrate/replay.
+Importing overdue records into a new region with a fresh `created_at` illegally stretches retention. Preserve original lifecycle timestamps across migrations and replays.
 
-## 26. Legal hold, preservation và provider obligations
+## 26. Legal Holds, Preservation, and Provider Obligations
 
-### 26.1. Giữ không đồng nghĩa được dùng
+### 26.1. Preservation Does Not Grant Operational Reuse
 
-Một preservation order hoặc legal hold có thể yêu cầu giữ một bản sao theo scope, nhưng không cho app thường, analyst hoặc support tiếp tục xử lý raw cho mục đích đã kết thúc.
+A legal hold preserves scoped records without granting apps, analysts, or support teams ongoing rights to process raw data for expired purposes.
 
-### 26.2. Các thuộc tính hold
+### 26.2. Hold Attributes
 
 ~~~text
 hold_reference
@@ -971,76 +971,76 @@ release_authority
 conflicting_retention_rule_reference
 ~~~
 
-Thông tin về hold cũng nhạy cảm, cần quyền và vòng đời riêng.
+Hold metadata itself is sensitive and requires restricted access and lifecycle governance.
 
-### 26.3. Provider support for hold là tùy sản phẩm
+### 26.3. Hold Capabilities Depend on the Provider
 
-Một SaaS có thể có eDiscovery/retention hold features, một cloud object store có WORM lock, một dịch vụ khác không có granular hold. Phải xác minh tính năng, giới hạn và compatibility với delete obligations.
+Some SaaS platforms include eDiscovery holds and cloud object stores offer WORM locks, while others lack granular holds. Verify capabilities, constraints, and how holds interact with delete workflows.
 
-### 26.4. Tránh broad over-preservation
+### 26.4. Avoid Blanket Over-Preservation
 
-Không giữ toàn bộ tenant backups vô hạn chỉ vì một legal case liên quan vài events. Nếu không thể granularity theo record, cần documented impact/risk/owner và giải pháp hạn chế ordinary use.
+Never freeze all tenant backups forever over a single narrow case. Where record-level granularity is missing, document impact, risk, owner, and strict locks halting ordinary reuse.
 
-### 26.5. Release of hold
+### 26.5. Releasing Holds
 
-Khi hold được giải tỏa, tái đánh giá các legitimate retention purposes còn hiệu lực, không tự giữ mãi và cũng không xóa trước khi đánh giá other active holds.
+Upon hold release, re-evaluate any remaining active retention obligations—neither retaining indefinitely nor purging prematurely if overlapping holds remain active.
 
-### 26.6. Legal request tới provider
+### 26.6. Authority Demands Sent Directly to Providers
 
-Nếu provider nhận yêu cầu truy cập dữ liệu từ cơ quan có thẩm quyền, các nghĩa vụ notice/challenge/access phụ thuộc luật/hợp đồng. Data governance nên biết provider procedure, không tự giả định khách hàng luôn được thông báo trước.
+Legal notices/access requests served directly on providers follow applicable laws and contract notice/challenge clauses. Understand the provider's playbook—never assume customer advance notice is always guaranteed.
 
-## 27. Logical delete, purge và physical erasure
+## 27. Logical Delete, Purge, and Physical Erasure
 
-### 27.1. Các mức đảm bảo cần phân biệt
+### 27.1. Assurance Tiers to Keep Distinct
 
-| Thuật ngữ | Điều quan sát được | Điều chưa được chứng minh |
+| Term | Observable Fact | What Remains Unproven |
 |---|---|---|
-| UI Delete | Record không còn xuất trong UI thông thường | API/backup/index sạch |
-| Soft delete | Flag/trash state đổi | Raw được loại khỏi storage |
-| API logical delete | Active resource không trả trên API được kiểm | Mọi replicas/caches đã nhất quán |
-| Scoped index/cache purge | Selected serving copies bị invalidate | Backup/temp/export copies đã xử lý |
-| Provider purge acknowledgment | Provider báo theo contract/API | Media overwrites ngoài scope |
-| Backup expiration | Một nhóm snapshots qua lifecycle | Recipient khác đã xóa |
-| Crypto-erasure | Key pathway không còn giải mã theo evidence | Plaintext copies vẫn có |
-| Physical erasure | Media-level sanitization theo quy trình | Downstream recipients đã xử lý |
-| Verified-with-scope | Đã kiểm chứng đích/hành vi cụ thể | Toàn bộ thế giới đều sạch |
+| UI delete | Record hidden in regular UI | Clean APIs, backups, or indexes |
+| Soft delete | Flag or trash status flipped | Bytes removed from storage |
+| API logical delete | Probed APIs stop returning record | All replicas and caches converged |
+| Scoped index/cache purge | Selected serving layers invalidated | Backups, temps, and exports cleared |
+| Provider purge acknowledgment | Provider confirms per API/contract | Underlying media overwrites out of view |
+| Backup expiration | Snapshot generation aged out | External recipients deleted copies |
+| Crypto-erasure | Key paths verified un-decryptable | Surviving plaintext copies |
+| Physical erasure | Formal media sanitization | Downstream recipients handled copies |
+| Verified-with-scope | Tested concrete target and behavior | Worldwide complete absence |
 
-### 27.2. Provider delete API có thể trả ACCEPTED
+### 27.2. Provider Delete APIs Often Return ACCEPTED
 
-Một số API xử lý xóa bất đồng bộ; response 202/accepted khác completion. Cần job ID, trạng thái, retry/error và deadline theo vendor semantics.
+Asynchronous delete endpoints return `202 Accepted`, not completion. Track job IDs, polling statuses, retries, errors, and deadlines per vendor semantics.
 
-### 27.3. Provider retention có ngoại lệ
+### 27.3. Legitimate Provider Retention Exceptions
 
-Một provider có thể giữ residual backups hoặc operational records theo approved obligations. Khi báo khách hàng, nêu **bản gì còn, mục đích/điều kiện, giới hạn serving và cách xử lý khi hết hạn**, không biến “delete primary” thành “zero bytes”.
+Providers may keep residual backups or logs under contractually permitted obligations. Report **what persists, under what authority, how active serving is blocked, and when expiry occurs**—never exaggerate primary deletes into "zero bytes left."
 
-### 27.4. Deleted resource vẫn có derivatives
+### 27.4. Deleted Records Leave Derivatives Behind
 
-Xóa CRM contact không tự xóa campaign analytics, customer segmentation, exported report, ticket note, search snippet hoặc AI summary. Phải có data lineage/derivative review.
+Deleting a CRM contact does not erase campaign analytics, segments, CSV exports, ticket notes, search snippets, or AI summaries. Run full lineage/derivative checks.
 
-### 27.5. Dữ liệu bị lộ qua recipient là ngoài khả năng thu hồi tức thì
+### 27.5. External Recipient Copies Resist Immediate Recall
 
-Một file đã tải bởi third party hoặc người dùng không nhất thiết có remote deletion. Có thể revoke links/cấp quyền, gửi request cho recipient theo thỏa thuận và báo giới hạn, không hứa xóa mọi bản copy ngay.
+Files downloaded by partners or users lack remote wipe buttons. Revoke links/access, issue contractual deletion notices, and report limits honestly rather than promising universal deletion.
 
-### 27.6. Tách unavailable và erased
+### 27.6. Separate "Unavailable" from "Erased"
 
-Data unavailable do IAM/key revoke có thể là control tốt để ngừng sử dụng trước khi xử lý backup; nó không đồng nghĩa file bytes đã bị xóa vật lý.
+Blocking access via IAM/key revocation immediately stops unauthorized reads prior to backup expiration—but does not erase disk bytes.
 
-## 28. Delete request: nguồn, tenant, provider và downstream copies
+## 28. Deletion Requests: Source, Tenant, Provider, and Downstream Copies
 
-### 28.1. Thao tác xóa cần authority và scope
+### 28.1. Every Deletion Request Needs Authority and Scope
 
-Input của deletion workflow nên có:
-- Request reference và verified origin.
-- Tenant/subject/resource.
-- Data categories/fields.
+Required inputs:
+- Request reference and verified origin.
+- Tenant, subject, and resource scope.
+- Data categories and fields.
 - Purpose/reason.
-- Effective restriction time/generation.
-- Provider, service, feature, region.
+- Effective restriction timestamp/generation.
+- Provider, service, feature, and region.
 - Known derivative copies.
-- Holds/retention exceptions.
-- Deadline và evidence expectations.
+- Active holds and retention exceptions.
+- Deadlines and required evidence tiers.
 
-### 28.2. Luồng minh họa
+### 28.2. Illustrative Flow
 
 ~~~mermaid
 flowchart TD
@@ -1059,35 +1059,35 @@ flowchart TD
     J --> K["Backup/restore reconciliation"]
 ~~~
 
-### 28.3. Nên chặn use trước khi physical cleanup hoàn tất
+### 28.3. Block Active Use Before Physical Cleanup Finishes
 
-Nếu record đã bị revoke nhưng provider backup chưa hết hạn, application có thể chặn serving/permissions và dùng deletion tombstone để tránh tái sinh. Điều này giảm exposure nhưng không thay backup cleanup.
+While backups await natural expiration, block serving paths and maintain deletion tombstones so active workflows stop immediately without pretending backups are already wiped.
 
 ### 28.4. Idempotency
 
-Một yêu cầu lặp phải không tạo lại record, không xóa nhầm tenant hoặc reset restrictions. Các provider có thể có semantics khác khi DELETE object đã không tồn tại; **NOT_FOUND** cần xét đúng scope.
+Repeated deletion triggers must never recreate records, touch other tenants, or clear restrictions. Handle `NOT_FOUND` carefully per tenant/resource scope and provider semantics.
 
-### 28.5. Không dùng email làm deletion ID tràn lan
+### 28.5. Never Scatter Raw Emails as Deletion Keys
 
-Email có thể bị ghi ở API logs, queue, metrics và vendor tickets. Nên dùng opaque authorized reference và chỉ truyền định danh gốc tới nơi thực sự cần, có bảo vệ.
+Raw emails leak across API logs, queues, metrics, and support tickets. Route workflows using opaque authorized references, revealing real identifiers strictly where adapters require them under protection.
 
-### 28.6. Partial completion phải được báo đúng
+### 28.6. Report Partial Outcomes Candidly
 
-Provider A đã xử lý primary nhưng provider B chưa xác nhận backup là PARTIAL/ACKNOWLEDGED. Không báo completed-global khi có đích quan trọng chưa đủ evidence.
+If Provider A purged primary records while Provider B's backup status stays pending, report `PARTIAL`/`ACKNOWLEDGED`—never "globally completed."
 
-## 29. Restore resurrection: dữ liệu đã xóa quay trở lại
+## 29. Restore Resurrection: Deleted Records Returning
 
-### 29.1. Kịch bản
+### 29.1. Scenario
 
 ~~~text
-T1: Provider tạo snapshot chứa contact A và role READ_ALL.
-T2: Contact A được xóa theo yêu cầu hợp lệ.
-T3: Quyền READ_ALL bị thu hồi.
-T4: Sự cố hệ thống; restore snapshot T1.
-T5: Nếu mở serving ngay, contact A và quyền cũ có thể xuất hiện.
+T1: Provider takes snapshot containing Contact A and role READ_ALL.
+T2: Contact A is legitimately deleted on request.
+T3: Role READ_ALL is revoked.
+T4: System outage; snapshot T1 is restored.
+T5: Opening traffic immediately resurrects Contact A and old READ_ALL access.
 ~~~
 
-### 29.2. Restore gate
+### 29.2. Restore Gate
 
 ~~~mermaid
 flowchart TD
@@ -1100,82 +1100,82 @@ flowchart TD
     V --> S["Open controlled serving after approval"]
 ~~~
 
-### 29.3. Tombstone/generation
+### 29.3. Tombstones and Generations
 
-Có thể dùng monotonic deletion generation hoặc tombstone để ngăn old source/CDC/replay job tái nạp. Tuy nhiên tombstone cũng có thể linkable; cần lifetime đủ cho restore/replay horizon nhưng không giữ vô hạn ngoài nhu cầu.
+Monotonic deletion generations and tombstones prevent legacy replays/CDC jobs from re-importing erased rows. Because tombstones can remain subject-linkable, bound their TTL to actual replay/restore windows rather than keeping them forever.
 
-### 29.4. Provider restore và customer-ledger
+### 29.4. Provider Restores vs. Customer Ledgers
 
-Một SaaS không phải lúc nào cũng cho customer kiểm soát restoration internals. Khi không có control trực tiếp, cần vendor attestation, restore test/cases, API verification và contractual requirement để data đã xóa không tiếp tục serving.
+Where SaaS hides internal restoration pipelines, combine vendor attestations, scheduled restore tests, API verifications, and contractual commitments ensuring erased data stays suppressed.
 
-### 29.5. Không bỏ qua session/token state
+### 29.5. Reconcile Sessions and Tokens Too
 
-Snapshot có thể chứa old API tokens, roles, access grants và integrations. Revoke/reprovision theo current IAM trước serving; chỉ xóa contact record chưa đủ.
+Snapshots carry old API tokens, roles, grants, and integrations. Reconcile against current IAM before reopening—removing contact rows alone misses credential resurrection.
 
-### 29.6. Test restore thật là rủi ro
+### 29.6. Isolate Restore Tests
 
-Không khôi phục live customer data vào sandbox mở quyền để test. Sử dụng isolated restore với authorized staff hoặc synthetic snapshots và kiểm tra policy ở boundary phù hợp.
+Never restore live customer snapshots into open sandboxes. Use authorized isolated enclaves or synthetic snapshots tested at proper boundaries.
 
-## 30. Account termination và SaaS offboarding
+## 30. Account Termination and SaaS Offboarding
 
-### 30.1. Termination không tự xóa mọi thứ ngay
+### 30.1. Termination Does Not Immediately Erase Data
 
-Sau khi subscription kết thúc:
-- Account có thể disable nhưng dữ liệu còn trong grace/recovery window.
-- Provider có thể cho export trong thời gian nhất định.
-- Backups/snapshots vẫn theo retention.
-- Billing/security metadata có lifecycle khác.
-- Marketplace integrations vẫn giữ exports.
-- User devices và shared links có copies riêng.
+After ending a subscription:
+- Accounts may disable while data remains in grace/recovery windows.
+- Providers may offer limited-time export windows.
+- Backups/snapshots persist per retention schedules.
+- Billing/security metadata follows separate lifecycles.
+- Marketplace integrations keep prior exports.
+- User devices and share links hold independent copies.
 
-### 30.2. Exit runbook nên có hai đường
+### 30.2. Offboarding Needs Two Parallel Tracks
 
-**Portability/return:** Export đúng dữ liệu, format, integrity, identifiers, attachments và metadata được phép cần để chuyển hệ thống.
+**Portability/return:** export strictly authorized datasets, formats, attachments, and metadata with integrity checks for migration.
 
-**Deletion/restriction:** Thu hồi access, ngừng ingestion, xóa eligible copies tại provider/recipients, quản backups và xác minh residual.
+**Deletion/restriction:** cut off access, halt ingestion, erase eligible copies at providers/recipients, govern backups, and verify residuals.
 
-Không xóa dữ liệu cần migration trước khi kiểm tra export đủ/đúng, cũng không để extraction kéo dài vô hạn vì “có thể cần”.
+Never erase data needed for migration before validating export completeness, yet never leave raw extraction copies sitting forever "just in case."
 
-### 30.3. Những bước tối thiểu
+### 30.3. Minimal Offboarding Steps
 
-1. Xác định sponsor, inventory và mục đích termination.
+1. Confirm sponsor, inventory, and termination scope.
 2. Freeze creation of new unnecessary copies.
-3. Chọn approved export data fields/rows/files.
-4. Chuyển và verify data integrity vào đích mới.
-5. Hủy integrations, tokens, webhooks và background sync.
-6. Revoke user/support/vendor access theo policy.
-7. Delete/close tenant theo provider documented workflow.
-8. Yêu cầu vendor deletion/return attestation theo contract.
-9. Đối soát backups, logs, subprocessor residual windows.
-10. Lưu minimal audit evidence và unknown/exception status.
+3. Select approved export fields, rows, and files.
+4. Transfer and verify data integrity in the new destination.
+5. Disable integrations, tokens, webhooks, and background syncs.
+6. Revoke user, support, and vendor privileges per policy.
+7. Trigger tenant closure/deletion via documented provider workflows.
+8. Obtain contractual vendor deletion/return attestations.
+9. Reconcile backups, logs, and subprocessor residual windows.
+10. Store minimal audit evidence and open unknowns/exceptions.
 
-### 30.4. Portability không bằng giữ full raw dump
+### 30.4. Portability Does Not Require Copying Raw Junk
 
-Nếu mục đích migration chỉ cần active customer records và case history, không mặc định export archived secrets, disabled accounts hoặc unrelated data. Minimization áp cả khi offboard.
+If migration requires active customers and cases, omit stale secrets, disabled accounts, and unneeded junk—minimization governs offboarding too.
 
-### 30.5. Vendor lock-in liên quan data protection
+### 30.5. Evaluate Lock-In Early
 
-Nếu SaaS không hỗ trợ export dữ liệu có cấu trúc/định dạng hợp lý hoặc tách derived copies, doanh nghiệp có thể khó đáp ứng deletion/portability. Đánh giá từ onboarding, không đợi khi sắp chấm dứt.
+A SaaS lacking clean structured exports or derivative separation creates severe portability and deletion hurdles. Assess exit mechanics during onboarding, not at contract end.
 
-### 30.6. Evidence sau termination
+### 30.6. Honest Post-Exit Evidence
 
-Một provider có thể có policy-backed residual deletion thay vì individual backup erase proofs. Báo rõ scope và thời điểm theo nguồn, không tạo “certificate of complete physical destruction” giả.
+Providers often offer policy-driven backup aging rather than per-backup wipe certificates. Report exact scopes, dates, and evidence sources—never fabricate "complete physical destruction" certificates.
 
-## 31. Provider deletion assurances và cấp độ bằng chứng
+## 31. Provider Deletion Assurances and Evidence Tiers
 
-### 31.1. Các nguồn thông tin
+### 31.1. Evidence Sources
 
-- Contract/DPA và service-specific data lifecycle terms.
-- Cấu hình tenant/API/console được ghi nhận.
-- Provider deletion job status/audit response.
-- Assurance reports có scope phù hợp.
-- Subprocessor documentation/change notifications.
-- Data flow diagrams và region/backup architecture được công bố.
-- Test quan sát read path đã revoke.
-- Customer-side export/recipient cleanup evidence.
-- Incident hoặc exception reports.
+- Contracts/DPAs and service-specific lifecycle addenda.
+- Captured tenant, API, and console settings.
+- Provider deletion job statuses and audit APIs.
+- Properly scoped assurance reports.
+- Subprocessor documentation and change notices.
+- Published data flows and region/backup architecture docs.
+- Live read-path negative probes post-revocation.
+- Customer-side export and recipient cleanup records.
+- Incident and exception logs.
 
-### 31.2. Evidence ladder
+### 31.2. Evidence Ladder
 
 ~~~text
 DECLARED: policy says a copy should expire.
@@ -1188,66 +1188,66 @@ VERIFIED_PHYSICAL: supported evidence of media-level sanitization.
 UNVERIFIED: not enough evidence for target and level claimed.
 ~~~
 
-Các mức có thể bổ sung cho nhau, không phải thang thứ bậc tuyệt đối: observed user API denial không thay attestation về immutable backup; physical media erase không thay deletion của third-party export.
+These tiers complement rather than strictly outrank one another: an `OBSERVED` API denial does not replace backup attestation, and physical disk wiping does not clear third-party exports.
 
-### 31.3. Provider statement có phạm vi
+### 31.3. Provider Statements Carry Scope
 
-Một email “your data is deleted” phải được diễn giải theo service/tenant, data categories, active copies, residual backups, exception và effective timing nếu nội dung nêu rõ. Nếu không rõ, yêu cầu làm sáng tỏ.
+Interpret "your data is deleted" strictly across the stated service, tenant, data classes, active stores, residual backups, exceptions, and effective dates—request clarification whenever vague.
 
-### 31.4. Không upload raw hồ sơ làm proof
+### 31.4. Never Upload Raw Records as Proof
 
-Khi yêu cầu provider hỗ trợ, dùng ticket ID, opaque record references và safe metadata; tránh gửi full raw dataset để “chứng minh đã xóa”.
+Supply ticket IDs, opaque record refs, and safe metadata in vendor support cases—never send raw dumps to "prove what should be deleted."
 
-### 31.5. Customer-side negative tests
+### 31.5. Customer-Side Negative Probes
 
-Một test authenticated query không còn trả resource sau deletion là bằng chứng cho **API/path đó**. Kiểm thêm search, export, cached links, AI retrieval nếu có quyền quan sát. Không suy internal disk blocks.
+An authenticated API query returning not-found proves deletion **for that serving path**. Extend checks to search, exports, share links, and AI retrieval where observable without making claims about raw storage blocks.
 
-### 31.6. Exceptions cần owner
+### 31.6. Exceptions Need Owners
 
-Nếu vendor thiếu khả năng granular deletion, ghi risk/compensating controls, exception owner, date review, alternatives và business decision. Không kéo dài exception vì quy trình review không chạy.
+Whenever vendors lack granular deletion, document compensating controls, exception owner, review due date, alternatives, and business risk sign-off—never let expired exceptions linger silently.
 
-## 32. Vendor questionnaire: từ câu hỏi chung đến yêu cầu kiểm chứng
+## 32. Vendor Questionnaire: Moving from Yes/No to Verifiable Requirements
 
-Một bảng kiểm hỏi provider cần nêu **dịch vụ/feature/region/account** để tránh trả lời chung chung.
+Anchor every questionnaire item to a specific **service, feature, region, and account** to prevent vague answers.
 
-| Nhóm | Câu hỏi với provider |
+| Topic | Question for Provider |
 |---|---|
-| Inventory | Những copies/derivatives nào phát sinh khi bật feature X? |
-| Data fields | Có thu raw request, headers, free text, files, device data không? |
-| Purpose | Dữ liệu được dùng ngoài cung cấp feature khi nào? |
-| AI/model use | Training/evaluation/feedback theo cấu hình/hợp đồng nào? |
-| Replication | Replica zones, propagation lag, backup interaction? |
-| Backup | Snapshot types, retention anchors, expiry/restore behavior? |
-| Search/cache | Khi xóa record, index/cache invalidation thế nào? |
-| Logs/telemetry | Nội dung ghi log, retention, providers, masking? |
-| Support | Ai được truy cập, phê duyệt, case access/audit? |
-| Subprocessors | Danh sách, mục đích, categories, region, changes? |
-| Transfers | Customer-controlled residency bao phủ copy classes nào? |
-| IAM | Tenant isolation, admin roles, customer-managed access? |
-| Encryption | Key custodian, BYOK scope, backup keys, plaintext derivatives? |
-| Deletion | API semantics, asynchronous jobs, user/tenant/subprocessor copies? |
-| Exit | Export completeness, deletion/return process, residual windows? |
-| Legal hold | Scoping, exception, release và audit? |
-| Incidents | Notice triggers, scope/evidence, root cause/support process? |
-| Assurance | Evidence/report hiện có áp cho service/version nào? |
-| Testing | Có thể thử synthetic deletion/restore mà không dùng raw data không? |
-| Unknowns | Điểm nào provider không thể cam kết trực tiếp? |
+| Inventory | Which copies and derivatives spawn when enabling Feature X? |
+| Data fields | Are raw requests, headers, free text, files, or device IDs captured? |
+| Purpose | When is data used beyond delivering the core feature? |
+| AI / model use | What config/contract governs training, evals, and human feedback? |
+| Replication | Replica regions, lag, and interactions with backups? |
+| Backups | Snapshot types, retention anchors, expiry, and restore behavior? |
+| Search / caches | How do deletes invalidate indexes and caches? |
+| Logs / telemetry | What fields get logged, retention, processors, and masking? |
+| Support | Who accesses data, under what approvals and case audits? |
+| Subprocessors | List, purpose, categories, regions, and change notices? |
+| Transfers | Which copy classes does customer-selected residency actually cover? |
+| IAM | Tenant isolation mechanics, admin roles, customer lockbox? |
+| Encryption | Key custody, BYOK scope, backup keys, plaintext derivatives? |
+| Deletion | API semantics, async jobs, user/tenant/subprocessor propagation? |
+| Exit | Export completeness, return/delete process, residual windows? |
+| Legal holds | Scoping, exceptions, release, and audit trails? |
+| Incidents | Notification triggers, scope/copy disclosure, root-cause support? |
+| Assurance | Which services and versions do current audit reports actually cover? |
+| Testing | Can synthetic deletion/restore drills run without production PII? |
+| Unknowns | Which aspects cannot be contractually guaranteed or inspected? |
 
-### 32.1. Hỏi “làm sao kiểm tra” sau “có không”
+### 32.1. Follow "Yes/No" with "How Do We Verify?"
 
-Ví dụ thay “Do you delete backups?” bằng “Backup retention tính từ thời điểm nào, account deletion ảnh hưởng gì, hỗ trợ record-level purge không, có restore reconciliation và cách xác nhận completion nào?” để có câu trả lời vận hành.
+Instead of "Do you delete backups?", ask: "From what event does backup retention count, how does tenant deletion affect backups, is record-level purge supported, how is restore reconciliation handled, and what completion evidence do we receive?"
 
-### 32.2. Hợp đồng không thay test runtime
+### 32.2. Contracts Do Not Replace Runtime Tests
 
-Cần kiểm tra effective IAM, forwarding/export settings và feature toggles thật. Một contract đúng không tự chặn admin bật sharing public hoặc đưa secrets vào log.
+Test live IAM, forwarding/export toggles, and feature flags—contracts never stop an admin from opening public shares or logging secrets.
 
-### 32.3. Không cần đòi dữ liệu bí mật nội bộ provider
+### 32.3. Avoid Demanding Provider Internal Secrets
 
-Có thể dùng assurance reports, architectural summaries và contractual attestation; không cần provider tiết lộ private signing keys hay toàn infrastructure logs để kiểm tra data protection.
+Rely on assurance reports, architecture briefs, and contractual attestations—you do not need a vendor's private signing keys or raw infra logs to govern data protection.
 
-## 33. Data flow approval gate trước khi gửi sang Cloud/SaaS
+## 33. Pre-Transfer Approval Gate for Cloud and SaaS
 
-### 33.1. Các bước quyết định
+### 33.1. Decision Workflow
 
 ~~~mermaid
 flowchart TD
@@ -1266,25 +1266,25 @@ flowchart TD
     K --> L["Controlled rollout with owner"]
 ~~~
 
-### 33.2. Gate phải đánh giá feature, không chỉ vendor
+### 33.2. Evaluate Features, Not Just Vendors
 
-Một vendor đã được phê duyệt cho storage không mặc nhiên được dùng làm AI training/evaluation, live customer support screen capture hoặc data enrichment. Mỗi purpose/feature cần scope.
+Approving a vendor for file storage never approves turning on AI training, live screen capture, or data enrichment. Review and authorize each feature/purpose independently.
 
-### 33.3. Gate không cho raw secrets “vì nhà cung cấp đáng tin”
+### 33.3. Never Send Raw Secrets Because a Provider Looks Trusted
 
-Nếu dịch vụ chỉ cần order status, raw session tokens/payment credentials không nên đi. DPA/certification không thay field minimization.
+If a service needs order status, omit session tokens and payment credentials—DPAs and certifications never excuse skipping field minimization.
 
-### 33.4. Gate xử lý UNKNOWN
+### 33.4. Handle UNKNOWNs Explicitly
 
-Nếu chưa rõ subprocessor location hoặc backup retention cho highly sensitive data, không tự ghi PASS; có thể defer, giảm loại dữ liệu, dùng alternate vendor/feature hoặc cần risk acceptance phù hợp.
+If subprocessor locations or backup retention for sensitive records remain unknown, never stamp `PASS`—defer launch, reduce fields, pick another vendor, or execute formal risk acceptance.
 
-### 33.5. Rà lại sau change
+### 33.5. Re-Check After Changes
 
-Một provider update làm bật AI summary hoặc chuyển diagnostic service có thể thay copy graph. Theo dõi change notices, configuration drift, newly granted OAuth scopes và audit.
+Vendor updates auto-enabling AI summaries or shifting diagnostic pipelines alter the copy graph. Track vendor notices, config drift, OAuth scope changes, and audits.
 
-## 34. Manifest và bản đồ copies có thể đọc được bằng máy
+## 34. Machine-Readable Copy Manifests and Maps
 
-### 34.1. Manifest minh họa
+### 34.1. Illustrative Manifest
 
 ~~~json
 {
@@ -1313,32 +1313,32 @@ Một provider update làm bật AI summary hoặc chuyển diagnostic service c
 }
 ~~~
 
-Các giá trị là **synthetic**, không có vendor hoặc vùng địa lý thực nào được xác minh. Tên provider là placeholder.
+All values are **synthetic**, verifying no real vendor or region. Provider names are placeholders.
 
-### 34.2. Copy graph có owner riêng
+### 34.2. Every Node/Edge Requires Ownership
 
-Mỗi node hoặc edge nên có: source, destination, region, data categories, purpose, retention, access, processor/subprocessor, deletion mechanism và evidence state.
+Record source, destination, region, data categories, purpose, retention, access, processor/subprocessor, deletion mechanics, and evidence state per edge/node.
 
-### 34.3. Không nhét raw identifiers vào manifest
+### 34.3. Keep Raw Identifiers Out of Manifests
 
-Một manifest dùng customerEmail làm copy ID có thể bị đồng bộ sang CMDB, ticket và audit. Chỉ dùng safe references, giảm linkability và giới hạn người truy cập.
+Using `customerEmail` as a `copy_id` leaks PII into CMDBs, tickets, and audits. Use opaque references, minimize linkability, and restrict access.
 
-### 34.4. Graph update triggers
+### 34.4. Graph Update Triggers
 
-Bật exporter, thêm AI, đổi backup/region, support ticket raw, new subprocessor, consent/purpose change và termination đều có thể thay graph.
+Enabling exporters, adding AI, shifting backups/regions, attaching raw support files, adding subprocessors, changing consent/purpose, and terminating contracts all require updating the graph.
 
-### 34.5. Nguồn dữ liệu cho inventory
+### 34.5. Evidence Sources for Inventory
 
-Config hiện hành, approved service architecture, IAM/export logs, provider statements, contracts và test observations. Khi có mâu thuẫn, ghi **CONFLICT/UNVERIFIED**, không chọn dữ liệu thuận tiện nhất.
+Draw from live configs, approved architecture docs, IAM/export logs, provider statements, contracts, and test probes. When sources conflict, mark **`CONFLICT`/`UNVERIFIED`** rather than picking whichever source looks easiest.
 
-## 35. YAML policy-as-code cho provider copy
+## 35. YAML Policy-as-Code for Provider Copies
 
-Mẫu sau thể hiện **các quyết định cần có**, không phải cấu hình native của một nhà cung cấp hay engine hoàn chỉnh.
+This template captures **required governance decisions**, not native syntax for a provider or complete enforcement engine.
 
 ~~~yaml
 policy_id: CLOUD_SAAS_PROVIDER_COPY_V1
 module: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
-chapter: Cloud và SaaS
+chapter: Cloud and SaaS
 lesson: Provider copy
 approval_state: NEEDS_REVIEW
 policy_owner: data_protection_owner
@@ -1428,25 +1428,25 @@ review_triggers:
   - INCIDENT_OR_OFFBOARDING
 ~~~
 
-### 35.1. NEEDS_REVIEW không tạo quyền xuất dữ liệu
+### 35.1. NEEDS_REVIEW Grants Zero Export Authority
 
-Policy file là một yêu cầu thiết kế; các references cần owner, approval, implementation, code/config enforcement và test. Không coi YAML đã được lưu là provider có nghĩa vụ tương ứng.
+A policy YAML states design requirements; refs need owners, approvals, implementations, runtime enforcement, and tests. Writing YAML does not bind any provider.
 
-### 35.2. Tách policy với provider capability
+### 35.2. Separate Policy Intent from Provider Capabilities
 
-Nếu provider không hỗ trợ granular backup purge, policy không được tự đánh dấu đã xóa. Quản lý exception và báo residual; nếu không đáp ứng acceptance criteria, chọn phương án khác.
+If a provider cannot purge individual records from backups, never let policy logic emit "deleted." Manage an exception, document residuals, or switch approaches if acceptance criteria fail.
 
-### 35.3. Runtime evidence
+### 35.3. Pair Customer Enforcement with Provider Assurance
 
-Một API gateway có thể kiểm tra payload fields nhưng không thấy provider internal snapshots. Kết hợp **customer-side enforcement/observations** với **provider-specific assurance**.
+API gateways check outbound payloads yet stay blind to internal vendor snapshots. Combine **customer-side controls/probes** with **service-specific vendor assurances**.
 
-### 35.4. Rule version và migration
+### 35.4. Policy Updates Must Address Existing Copies
 
-Thay rule về data category, region hoặc retention phải đánh giá những bản copies **đã tồn tại**. Config chỉ áp cho future uploads có thể không giảm legacy exposure.
+Tightening data categories, regions, or retention rules requires checking **already-stored copies**, not only blocking future uploads.
 
-## 36. SQL: provider inventory, copy lineage và deletion outcomes
+## 36. SQL: Provider Inventory, Copy Lineage, and Deletion Outcomes
 
-### 36.1. Registry của dịch vụ/provider
+### 36.1. Service / Provider Registry
 
 ~~~sql
 -- PostgreSQL-like illustration; not a complete production model.
@@ -1461,7 +1461,7 @@ CREATE TABLE cloud_provider_asset (
 );
 ~~~
 
-### 36.2. Copy nodes
+### 36.2. Copy Nodes
 
 ~~~sql
 CREATE TABLE provider_copy_asset (
@@ -1479,9 +1479,9 @@ CREATE TABLE provider_copy_asset (
 );
 ~~~
 
-Trong production phải xem ràng buộc graph/FK parent, tenant isolation, validity of region references, missing copy handling và restricted IAM.
+Production schemas require graph/parent FKs, tenant isolation, valid region constraints, uninventoried-copy tracking, and tight IAM.
 
-### 36.3. Trạng thái deletion theo từng đích
+### 36.3. Per-Target Deletion State
 
 ~~~sql
 CREATE TABLE provider_copy_deletion (
@@ -1498,11 +1498,11 @@ CREATE TABLE provider_copy_deletion (
 );
 ~~~
 
-### 36.4. Không giữ raw identifiers ở ledger
+### 36.4. Exclude Raw Identifiers from Ledgers
 
-Các refs có thể vẫn linkable nên cần purpose, IAM và retention. Không thêm customerEmail, supportBody, API token hay full export file vào bảng evidence chỉ để tiện kiểm tra.
+References stay linkable and require purpose, IAM, and retention controls—never store `customerEmail`, `supportBody`, API tokens, or raw export files inside evidence tables for convenience.
 
-### 36.5. Dùng SQL để tìm thiếu owner/evidence
+### 36.5. Finding Missing Evidence or Unreviewed Nodes
 
 ~~~sql
 SELECT
@@ -1514,28 +1514,28 @@ FROM provider_copy_asset
 WHERE evidence_state IN ('UNKNOWN', 'UNVERIFIED', 'REVIEW_REQUIRED');
 ~~~
 
-Truy vấn này chỉ phát hiện **entries đã biết trong registry**, không chứng minh hệ thống không có copies ngoài inventory.
+This surfaces **registered entries needing evidence**, never proving zero uninventoried copies exist.
 
-### 36.6. Không dùng COUNT(delete outcomes) làm total success
+### 36.6. Never Count Known Outcomes as Global Success
 
-Một request có thể có 4 đích known và 1 đích unknown chưa registered. Báo coverage numerator/denominator theo inventory có version, xem nguồn outside scope.
+A job with 4 verified deletes and 1 unregistered target is not 100% done. Track numerator/denominator against versioned inventories and account for out-of-scope sources.
 
-### 36.7. Giới hạn của ví dụ
+### 36.7. Limits of Illustrative Schemas
 
-Các schema minh họa chưa triển khai multi-tenant row-level security, idempotency/version coordination, events/outbox, immutable evidence, active holds, full lineage graph hay retention jobs. Khi code production cần bổ sung tests và quyền.
+These tables omit multi-tenant RLS, idempotency/version coordination, outbox events, immutable evidence logs, active holds, full lineage graphs, and scheduled retention jobs—build and test those in production.
 
-## 37. Spring Boot: kiểm soát payload trước gọi Cloud/SaaS
+## 37. Spring Boot: Guarding Payloads Before Calling Cloud/SaaS
 
-### 37.1. Sai lầm: gửi nguyên entity
+### 37.1. Anti-Pattern: Shipping Whole Entities
 
 ~~~java
 // Anti-pattern: sends fields beyond the vendor feature's need.
 providerClient.sendNotification(customerEntity);
 ~~~
 
-Entity có thể tăng fields theo thời gian, dẫn đến production secrets/PII vô tình đi ra vendor.
+Entities grow new fields over time, silently leaking secrets and PII to external vendors.
 
-### 37.2. Typed minimal DTO
+### 37.2. Typed Minimal DTO
 
 ~~~java
 record ApprovedNotificationPayload(
@@ -1545,9 +1545,9 @@ record ApprovedNotificationPayload(
 ) {}
 ~~~
 
-Không cho generic map với arbitrary properties từ model/client nếu chưa có schema/field policy.
+Reject generic maps carrying arbitrary caller/model keys without an explicit schema/field policy.
 
-### 37.3. Purpose-bound API service
+### 37.3. Purpose-Bound API Service
 
 ~~~java
 // Spring Boot-style pseudocode. Actual authorization, provider SDK,
@@ -1580,27 +1580,27 @@ public ProviderSendResult notifyCustomer(
 }
 ~~~
 
-**Chú ý:** Các class/method của policyGate, resolver và gateway là khái niệm, không compile độc lập. Cần bind actor/tenant từ trusted context, không tin owner ID do client/model gửi.
+**Note:** `policyGate`, `channelResolver`, and `providerGateway` are conceptual stubs, not standalone compilable code. Derive actor/tenant strictly from trusted contexts, ignoring client/model owner IDs.
 
-### 37.4. Provider API key phải theo purpose
+### 37.4. Scope Provider API Keys by Purpose
 
-Credentials nên hạn chế theo vendor/account/environment/action nếu provider hỗ trợ. Không reuse production key trong test, không để logs/exception chứa bearer token.
+Restrict keys by vendor, account, environment, and action wherever supported. Keep production keys out of tests and keep bearer tokens out of logs and stack traces.
 
-### 37.5. Outbound logging
+### 37.5. Outbound Logging
 
-Ghi requestRef, providerFeature, policyVersion, fieldSetRef, outcome và safe errorCode, **không dump full payload/response**. Khi SDK ném exception, kiểm tra message/stack có lộ credentials/PII.
+Record `requestRef`, `providerFeature`, `policyVersion`, `fieldSetRef`, `outcome`, and safe `errorCode`—**never dump full payloads or responses**. Inspect SDK exception messages to ensure credentials and PII do not leak on errors.
 
-### 37.6. Consent/purpose update
+### 37.6. Consent and Purpose Changes
 
-Nếu user withdraws consent hoặc purpose đóng, future sends phải kiểm tra current eligibility. Một message đã vào provider queue có thể cần cancellation/revocation theo provider capability; không chỉ chặn new sends.
+When a user revokes consent or a purpose expires, check current eligibility before future sends—and cancel queued provider messages where supported rather than blocking only new API calls.
 
-### 37.7. Positive case
+### 37.7. Preserve Positive Workflows
 
-Một policy quá nghiêm chỉ trả DENY cho mọi request sẽ làm hỏng workflow. Test cả notifications hợp lệ được gửi qua sandbox với payload đúng trường và không có side effects production.
+Policies that deny every request prevent leaks while breaking the business. Test approved notifications in sandboxes to verify minimal fields reach test sinks cleanly without production side effects.
 
-## 38. Webhook, asynchronous sends, retries và deduplication
+## 38. Webhooks, Async Delivery, Retries, and Deduplication
 
-### 38.1. Webhook gửi raw full object là rủi ro
+### 38.1. Shipping Full Objects in Webhooks Is Risky
 
 ~~~json
 {
@@ -1611,31 +1611,31 @@ Một policy quá nghiêm chỉ trả DENY cho mọi request sẽ làm hỏng wo
 }
 ~~~
 
-Payload trên là **synthetic/minimal example**. Một payload không nên chứa full customer address/card data nếu bên nhận chỉ cần status.
+This is a **synthetic/minimal example**. Omit customer addresses and card details whenever recipients only track status.
 
-### 38.2. At-least-once có thể tạo nhiều bản sao
+### 38.2. At-Least-Once Delivery Multiplies Copies
 
-Retries có thể gửi lại payload, lưu vào DLQ, provider receipts và remote audit logs. Deduplication giúp giảm duplicate side effects nhưng không tự xóa persisted copies của failed events.
+Retries retransmit payloads into DLQs, provider receipts, and remote audit logs. Deduplication curbs duplicate side effects without deleting persisted failure copies automatically.
 
-### 38.3. Event schema versioning
+### 38.3. Version Webhook Schemas
 
-Khi thêm field vào webhook, cần necessity/classification và recipient review. Tránh serializer tự include new fields từ source object.
+Require necessity, classification, and recipient reviews whenever adding webhook fields; configure serializers to reject unapproved new source columns.
 
-### 38.4. Egress allowlist và endpoint verification
+### 38.4. Egress Allowlists and Endpoint Verification
 
-HTTPS tới một URL không đủ; phải biết recipient, domain/control owner, purpose, region và account. DNS/proxy/redirect có thể ảnh hưởng path, cần controls phù hợp threat model.
+HTTPS alone is insufficient—verify recipient identity, domain/account control, purpose, and region, hardening DNS/proxy/redirect handling per threat model.
 
-### 38.5. Stop/close integration
+### 38.5. Shutting Down Integrations Cleanly
 
-Sau khi revoke workflow, disable future publisher, drain/cancel queues theo policy, rotate keys và xử lý remote copies; không chỉ xóa webhook URL khỏi config.
+When revoking a webhook, disable publishers, drain/cancel pending queues per policy, rotate signing keys, and clean up downstream copies rather than merely erasing a URL string.
 
-### 38.6. Replay sau deletion
+### 38.6. Replay After Deletion
 
-Một old event đã queued có thể tái tạo record/notification sau deletion. Consumer phải kiểm current restriction/version trước side effects khi yêu cầu quyền phụ thuộc state, không tin payload cũ là authority.
+Stale queued events can resurrect records or trigger outdated alerts post-deletion. Recheck current restriction state and versions prior to state-dependent side effects rather than trusting old payloads.
 
-## 39. Provider deletion adapter: trạng thái bất đồng bộ và idempotency
+## 39. Provider Deletion Adapter: Async States and Idempotency
 
-### 39.1. Contract cho adapter
+### 39.1. Adapter Contract
 
 ~~~text
 ProviderDeletionAdapter:
@@ -1647,25 +1647,25 @@ ProviderDeletionAdapter:
   recordResidualCopyTypes() -> list
 ~~~
 
-Các hàm này là interface khái niệm. Một provider có thể không expose poll/verify cho từng bản; khi đó outcome phải phản ánh giới hạn thay vì giả lập response.
+These methods form a conceptual contract. Where providers omit status polling or path checks per copy type, reflect that limitation honestly rather than faking outcomes.
 
-### 39.2. Những outcome nên phân biệt
+### 39.2. States to Distinguish
 
-| State | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| REQUESTED | Đã chấp nhận yêu cầu nội bộ |
-| PENDING_PROVIDER | Đã gửi tới vendor, chưa có kết quả |
-| ACKNOWLEDGED | Provider báo xử lý theo semantics |
-| LOGICALLY_UNAVAILABLE_VERIFIED | Read path đã kiểm tra không phục vụ data |
-| RETAINED_UNDER_HOLD | Giữ theo approved preservation |
-| RESIDUAL_BACKUP_WINDOW | Backup còn theo policy, ordinary use bị hạn chế |
-| PARTIAL | Một số đích xong, số khác chưa |
-| UNKNOWN | Không đủ bằng chứng hoặc API timeout |
-| FAILED_RETRYABLE | Có thể retry |
-| FAILED_PERMANENT | Cần escalated owner/action |
-| VERIFIED_WITH_SCOPE | Đạt mức nghiệm thu được định nghĩa cho scope |
+| `REQUESTED` | Request accepted internally |
+| `PENDING_PROVIDER` | Dispatched to vendor, awaiting response |
+| `ACKNOWLEDGED` | Provider confirms action under its semantics |
+| `LOGICALLY_UNAVAILABLE_VERIFIED` | Verified read paths stop returning data |
+| `RETAINED_UNDER_HOLD` | Preserved under approved legal hold |
+| `RESIDUAL_BACKUP_WINDOW` | Backups age out per policy; ordinary use blocked |
+| `PARTIAL` | Some targets completed; others remain open |
+| `UNKNOWN` | Insufficient evidence or API timeout |
+| `FAILED_RETRYABLE` | Safe for bounded retry |
+| `FAILED_PERMANENT` | Requires owner escalation |
+| `VERIFIED_WITH_SCOPE` | Met acceptance checks within defined scope |
 
-### 39.3. State machine
+### 39.3. State Machine
 
 ~~~mermaid
 flowchart TD
@@ -1681,65 +1681,65 @@ flowchart TD
     G --> H["Scoped evidence + restore reconciliation"]
 ~~~
 
-### 39.4. Timeout không chứng minh delete fail hoặc success
+### 39.4. Timeouts Prove Neither Success Nor Failure
 
-Khi provider endpoint timeout, request có thể đã xử lý. Dùng idempotency keys/correlation IDs khi được hỗ trợ, kiểm tra status, không tạo uncontrolled repeated delete/export requests.
+Timed-out requests may still execute on vendor servers. Use idempotency keys and correlation IDs where supported to poll safely without firing unbounded duplicate deletes.
 
-### 39.5. Không xóa dữ liệu khác do broad purge
+### 39.5. Never Wipe Broad Scopes Due to Missing Key Mappings
 
-Một DELETE tenant-level có thể ảnh hưởng nhiều subjects/jobs. Chỉ dùng khi có authorization tương ứng và đánh giá blast radius; không gọi global-delete vì không biết mapping individual keys.
+Tenant-wide deletes destroy unrelated subjects and records. Gate broad deletes strictly under tight authority and blast-radius checks—never call blanket wipes just to avoid proper ID mapping.
 
-### 39.6. Không report VERIFIED ngay khi HTTP 202
+### 39.6. Never Mark VERIFIED Immediately on HTTP 202
 
-Một provider có thể xử lý async hoặc delayed replica propagation. Phải chờ/kiểm theo policy và nêu state đúng.
+Providers execute deletions asynchronously and converge replicas over time. Track status until verified per policy.
 
-## 40. Evidence, coverage metrics và SLA/SLO theo copy type
+## 40. Evidence, Coverage Metrics, and Per-Copy-Type SLOs
 
-### 40.1. Các chỉ số hữu ích
+### 40.1. Useful Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Provider assets inventoried | Những services/features đã được kiểm kê |
-| Copy types per provider | Mỗi vendor tạo những representations nào |
-| Unverified copy paths | Chỗ thiếu contract/technical evidence |
-| New subprocessor changes | Onward recipient có thay đổi không |
-| Sensitive fields transferred | Volume/categories thực gửi ra |
-| Over-broad OAuth grants | Quyền tích hợp vượt necessity |
-| Provider support accesses | JIT/case/audit coverage |
-| Export volume by purpose | Có purpose creep/bulk export không |
-| Residual backup windows | Bản còn chờ hết lifecycle |
-| Deletion propagation lag | Từ restrict tới provider ACK/observation |
-| Provider delete failures | Lỗi theo adapter/service |
-| Restore reconciliation findings | Có old data/roles được phục vụ lại không |
-| Contract review coverage | DPA/feature/location/retention được review |
-| Region residency mismatches | Config/behavior khác approved scope |
-| Cache/index stale-serving cases | Primary deleted nhưng derivative còn |
-| AI/analytics secondary-use exceptions | Feature mới chưa approved |
-| Credential exposure findings | Keys/tokens trong logs/copies |
-| Portability test success | Export được đúng, đủ và có thể import |
-| Offboarding residual copies | Những đích còn ngoài khả năng xác minh |
+| Provider assets inventoried | Track covered services and features |
+| Copy types per provider | Track representations spawned per vendor |
+| Unverified copy paths | Surface missing contract/technical evidence |
+| New subprocessor changes | Track shifts in onward recipients |
+| Sensitive fields transferred | Measure actual outbound field categories/volumes |
+| Overbroad OAuth grants | Flag excessive integration privileges |
+| Provider support accesses | Track JIT, case-scoping, and audit coverage |
+| Export volume by purpose | Spot purpose creep or bulk exfiltration |
+| Residual backup windows | Monitor copies awaiting lifecycle expiry |
+| Deletion propagation lag | Track delay from restriction to ACK/observation |
+| Provider delete failures | Surface failing adapters and services |
+| Restore reconciliation findings | Catch stale data or revoked roles post-DR |
+| Contract review coverage | Verify DPAs, features, locations, and retention |
+| Region residency mismatches | Spot live config drifting from approved scope |
+| Cache/index stale-serving cases | Catch lingering derivatives post-primary delete |
+| AI/analytics secondary-use exceptions | Spot unapproved feature toggles |
+| Credential exposure findings | Catch keys/tokens inside logs or copies |
+| Portability test success | Confirm complete, clean, re-importable exports |
+| Offboarding residual copies | Track unverified targets post-exit |
 
-### 40.2. Định nghĩa denominator
+### 40.2. Define Honest Denominators
 
-Tuyên bố “100% providers có policy” cần biết total providers theo **services/features và recipients**; “100% deletion done” cần biết total known copies, provider attestations, backups/third-party exports. Không lấy số records ở primary DB làm mẫu số cho mọi copy.
+Claiming "100% of providers covered" demands counting all **services, features, and recipients**; "100% deletion complete" must count **all known copies, vendor attestations, backups, and external exports**—never just primary DB row counts.
 
-### 40.3. Dữ liệu metric cũng có thể nhạy cảm
+### 40.3. Minimize Metrics Data Too
 
-Không đặt full customerEmail hoặc record title trong metric labels/logs. Tách protected audit references khỏi aggregated monitoring để tránh tạo kho PII mới.
+Keep `customerEmail` and document titles out of metric labels and logs. Isolate protected audit refs from general dashboards so monitoring never creates a shadow PII store.
 
-### 40.4. SLO nhiều cấp
+### 40.4. Multi-Tier SLOs
 
-Có thể cần riêng:
-- Thời điểm **data no longer served** cho người không còn quyền.
+Separate targets for:
+- Time until **data stops being served** to unauthorized actors.
 - Provider logical delete request/ACK lag.
-- Replica/cache/index convergence.
-- Backup snapshot expiration schedule.
-- Offboarding return/export window.
-- Incident response/escalation time.
+- Replica, cache, and search-index convergence.
+- Backup snapshot expiration schedules.
+- Offboarding export/return windows.
+- Incident response and escalation timelines.
 
-Không gộp chúng thành lời cam kết “mọi bytes biến mất sau N giây”.
+Never collapse these into "all bytes vanish in N seconds."
 
-### 40.5. Bằng chứng minh họa
+### 40.5. Illustrative Evidence Record
 
 ~~~json
 {
@@ -1756,102 +1756,102 @@ Không gộp chúng thành lời cam kết “mọi bytes biến mất sau N gi�
 }
 ~~~
 
-Báo cáo này **không tuyên bố** backup hoặc external download đã xóa vật lý. Chỉ thể hiện outcome và gaps được ghi nhận.
+This record **makes no claim** that backups or downloaded files were physically wiped—it strictly records verified outcomes and explicit gaps.
 
-## 41. Ma trận kiểm thử: Provider copy và dữ liệu ngoài boundary
+## 41. Test Matrix: Provider Copies and Cross-Boundary Data
 
-Các ca dưới đây dùng **provider test account hoặc mock/synthetic fixtures**, không yêu cầu tải dữ liệu khách thật vào vendor để chứng minh kiểm soát.
+Execute tests against **vendor sandboxes or mock/synthetic fixtures**—never upload live customer records just to validate controls.
 
-| ID | Tình huống | Expected |
+| ID | Scenario | Expected Outcome |
 |---|---|---|
-| P01 | Notification service chỉ cần order status | Payload không có full CustomerEntity |
-| P02 | Developer thêm customerSecret vào DTO | Schema allowlist fail/review |
-| P03 | Tenant A gọi API với resource tenant B | Provider integration chặn sai quyền |
-| P04 | App gửi raw password để test logs | Không gửi; synthetic marker only |
-| P05 | Provider SDK capture Authorization header | Field blocked/redacted trước exporter |
-| P06 | Vendor webhook gửi full order JSON | Contract test phát hiện field thừa |
-| P07 | Webhook retry sau delete | Current lifecycle gate chặn hồi sinh |
-| P08 | OAuth integration xin read-all scopes | Approval không tự cho quyền rộng |
-| P09 | User revoke OAuth grant | Future access chặn; past copies review |
-| P10 | SaaS export CSV có raw contact | Export contract chặn ngoài approved purpose |
-| P11 | Export URL hết hạn nhưng object còn | Lifecycle test phân biệt access và erase |
-| P12 | User tải file trước deletion | Report outside-provider residual copy |
-| P13 | Search index trả snippet record deleted | Invalidation/reconciliation expected |
-| P14 | Cache stale sau revoke | Không phục vụ raw trái policy |
-| P15 | Preview PDF có hidden text | Format-aware redaction test |
-| P16 | Thumbnail/image có EXIF GPS | Metadata minimization test |
-| P17 | SaaS AI feature mới bật | New recipient/purpose assessment |
-| P18 | Embedding từ restricted document | Derived copy lineage và ACL |
-| P19 | Model prompt không chứa PII nhưng logs có | Secondary copy detection |
-| P20 | AI provider training term chưa xác minh | UNKNOWN, không tự khẳng định |
-| P21 | Support ticket đính raw database dump | Reject/sanitize trước gửi |
-| P22 | Provider support JIT hết hạn | Session/permissions được hạn chế |
-| P23 | Provider support audit không exposed | Ghi assurance limitation |
-| P24 | SaaS region setting chỉ áp primary | Data location matrix phải tách backup/log |
-| P25 | DR replica ở ngoài approved region | Risk/approval gate không PASS |
-| P26 | Subprocessor thay đổi | Trigger reevaluation/notice workflow |
-| P27 | Marketplace integration được cài | Separate receiver approval |
-| P28 | Provider gửi dữ liệu tới subprocessor ngoài scope | Contract/data map deviation |
-| P29 | Encryption at rest enabled | Không coi đây là permission control |
-| P30 | CMK bị revoke | Kiểm tra key scope và plaintext derivatives |
-| P31 | Crypto-erasure được yêu cầu | Không overclaim media erase nếu còn copies |
-| P32 | API DELETE trả HTTP 202 | Status PENDING_PROVIDER, không VERIFIED |
-| P33 | DELETE timeout | UNKNOWN/retry idempotent |
-| P34 | DELETE object đã không còn | Idempotent nhưng scope phải đúng |
-| P35 | Primary record deleted | Search/cache/export paths review |
-| P36 | Backup immutable giữ old record | Report residual window theo policy |
-| P37 | Backup restore trước deletion | Current ledger reconcile trước serving |
-| P38 | Old snapshot có revoked API key | Token/role refresh trước reopening |
-| P39 | Provider metadata logs giữ email ở URL | Review logging field/data label |
-| P40 | Support diagnostic raw memory dump | Scope/retention/reviewer controls |
-| P41 | Temp export job crash | Orphan temp artifact cleanup |
-| P42 | Retry job sinh duplicate export | Idempotent/orphan copy detection |
-| P43 | Mixed retention record trong một archive | Không drop nhầm valid hold |
-| P44 | Hold release | Reevaluate ordinary retention |
-| P45 | Account terminated | Không nói backup physical erase nếu chưa có |
-| P46 | User disabled nhưng files vẫn tồn tại | Tách IAM revoke với delete |
-| P47 | Data migration export thiếu attachments | Portability fidelity test |
-| P48 | Data migration export chứa secrets thừa | Export minimization test |
-| P49 | SaaS shared link đã revoked | Source/access tests + downloaded copies gap |
-| P50 | Audit evidence chứa full original payload | Audit-minimization FAIL |
-| P51 | Inventory thiếu new feature | Drift detection/owner |
-| P52 | Data map ghi UNKNOWN copy là none | Validation FAIL |
-| P53 | Provider assurance report khác service scope | Không dùng làm proof cho feature |
-| P54 | Client console không thấy deleted record | Không kết luận backup purge |
-| P55 | API test không có seeded record | Sink activation check FAIL |
-| P56 | DPA có thời hạn không rõ anchor | Contract review flag |
-| P57 | Restore test dùng production raw ở sandbox | Synthetic/enclave approval required |
-| P58 | SaaS dev/test có live SMTP key | Isolation/credential check FAIL |
-| P59 | Analytics export nhóm một subject | Disclosure review |
-| P60 | Provider outage, fallback chuyển sang vendor khác | New recipient policy check |
-| P61 | Provider feature disabled | Historical copies vẫn theo lifecycle |
-| P62 | File deletion ở object primary | Noncurrent versions/snapshots review |
-| P63 | One copy adapter fails | PARTIAL with retry/escalation |
-| P64 | Customer-specific request có broad tenant purge | Reject nếu vượt authority |
-| P65 | Retention job run nhưng không quét remote exports | Coverage gap được báo |
-| P66 | Legal hold chỉ case A | Không giữ tất cả case B tự động |
-| P67 | Data classification tăng từ INTERNAL lên RESTRICTED | Legacy copies/retrieval review |
-| P68 | Vendor mở support access ngoài case | Audit/escalation according to scope |
-| P69 | Approved positive notification use case | Minimal payload vẫn deliver tới test sink |
-| P70 | SaaS exit có residual legal copies | Report hold/contract restrictions rõ |
+| P01 | Notification service needs order status only | Payload omits `CustomerEntity` |
+| P02 | Developer adds `customerSecret` to DTO | Schema allowlist rejects/flags |
+| P03 | Tenant A calls API referencing Tenant B resource | Integration blocks wrong tenant |
+| P04 | App sends raw password to test logs | Blocked; synthetic markers only |
+| P05 | Provider SDK captures `Authorization` header | Scrubbed/blocked pre-export |
+| P06 | Vendor webhook sends full order JSON | Contract test catches excess fields |
+| P07 | Webhook retries post-deletion | Lifecycle gate blocks resurrection |
+| P08 | OAuth app requests read-all scopes | Approval blocks overbroad access |
+| P09 | User revokes OAuth grant | Future reads blocked; past copies reviewed |
+| P10 | SaaS CSV export exposes raw contacts | Export contract blocks out-of-purpose transfer |
+| P11 | Signed export URL expires while object stays | Lifecycle check separates access vs. purge |
+| P12 | User downloaded file prior to deletion | External copy tracked separately |
+| P13 | Search index returns snippet of deleted record | Invalidation/reconciliation required |
+| P14 | Stale cache serves data post-revocation | Out-of-policy reads blocked |
+| P15 | PDF preview preserves hidden text layer | Format-aware redaction test catches |
+| P16 | Thumbnail/image keeps EXIF GPS | Metadata minimization test catches |
+| P17 | SaaS AI feature newly enabled | Triggers recipient/purpose review |
+| P18 | Embeddings derived from restricted doc | Lineage and ACLs enforced |
+| P19 | Model prompt omits PII while logs keep it | Secondary copy check catches |
+| P20 | AI training terms unverified | Marked `UNKNOWN`, never guessed |
+| P21 | Support ticket attaches raw DB dump | Rejected/sanitized pre-upload |
+| P22 | Provider support JIT expires | Session and access revoked |
+| P23 | Provider support audit logs unexposed | Assurance limitation recorded |
+| P24 | SaaS region setting covers primary only | Data location matrix separates backups/logs |
+| P25 | DR replica sits outside approved region | Approval gate fails closed |
+| P26 | Subprocessor changes | Triggers re-evaluation and notice flow |
+| P27 | Customer installs marketplace app | Undergoes separate recipient approval |
+| P28 | Provider forwards data to unapproved subprocessor | Flagged as contract/map deviation |
+| P29 | Encryption at rest active | Not treated as access authorization |
+| P30 | CMK revoked | Key scope and plaintext derivatives checked |
+| P31 | Crypto-erasure invoked | Never claims media wipe while copies survive |
+| P32 | Delete API returns HTTP 202 | Status stays `PENDING_PROVIDER`, not `VERIFIED` |
+| P33 | Delete request times out | Marked `UNKNOWN`; idempotent retry |
+| P34 | Object missing on retry | Idempotent, yet tenant-scoped |
+| P35 | Primary deleted | Search, caches, and exports audited |
+| P36 | Immutable backup keeps old row | Residual window reported per policy |
+| P37 | Pre-deletion backup restored | Ledger reconciliation runs pre-serve |
+| P38 | Old snapshot restores revoked API key | Credentials/roles refreshed pre-reopen |
+| P39 | Provider metadata logs keep email in URL | Logging fields/labels remediated |
+| P40 | Support collects raw memory dump | Scope, retention, and review enforced |
+| P41 | Temp export worker crashes | Orphan cleanup reclaims file |
+| P42 | Retry job creates duplicate export | Idempotency/orphan detector catches |
+| P43 | Mixed retention records inside one archive | Valid legal hold preserved safely |
+| P44 | Legal hold released | Ordinary retention re-evaluated |
+| P45 | Account terminated | Never claims physical backup purge unverified |
+| P46 | User disabled while files persist | IAM revocation kept distinct from erasure |
+| P47 | Migration export omits attachments | Portability fidelity check fails |
+| P48 | Migration export leaks extra secrets | Export minimization test fails |
+| P49 | SaaS share link revoked | Source checks + external download gap noted |
+| P50 | Audit evidence embeds raw payload | Audit minimization fails |
+| P51 | Inventory misses new feature | Config drift triggers owner review |
+| P52 | Map records `UNKNOWN` copy as none | Validation fails |
+| P53 | Provider audit report covers wrong service | Rejected as proof for this feature |
+| P54 | Deleted row gone from admin UI | Never equated with backup purge |
+| P55 | API test omits seeded canary check | Sink activation check fails |
+| P56 | DPA omits retention clock anchor | Flagged in contract review |
+| P57 | Restore drill uses raw prod in sandbox | Enclave/synthetic approval required |
+| P58 | Test SaaS tenant holds live SMTP key | Isolation/credential check fails |
+| P59 | Analytics export isolates single subject | Disclosure review catches |
+| P60 | Outage failover switches to backup vendor | New recipient policy review runs |
+| P61 | Provider feature turned off | Existing historical copies follow lifecycle |
+| P62 | Primary object deleted | Noncurrent versions and snapshots audited |
+| P63 | One copy adapter fails | Marked `PARTIAL` with retry/escalation |
+| P64 | Single-customer request sends tenant-wide wipe | Rejected as excessive blast radius |
+| P65 | Retention sweep skips remote exports | Coverage gap reported explicitly |
+| P66 | Legal hold scoped to Case A | Does not blindly freeze Case B |
+| P67 | Data upgraded from INTERNAL to RESTRICTED | Legacy copies and retrieval re-reviewed |
+| P68 | Vendor accesses support out of case scope | Audited and escalated per policy |
+| P69 | Approved positive notification test | Minimal payload reaches test sink cleanly |
+| P70 | Offboarded SaaS keeps legal-hold copies | Contractual/hold constraints documented clearly |
 
-### 41.1. Test matrices là specification, không phải execution
+### 41.1. Specifications Are Not Executions
 
-Bảng liệt kê risk cases, không có nghĩa 70 case đã được chạy. Phải nối test steps tới actual provider API/config/role/region/copy types trong môi trường có authority, và lưu **checked boundary + evidence state**.
+A test matrix defines risk scenarios—not proof that 70 tests ran. Wire steps to real APIs, configs, roles, regions, and copy paths in authorized test sandboxes, recording **checked boundaries and evidence states**.
 
-### 41.2. Positive tests
+### 41.2. Test Positive Paths Too
 
-Một hệ thống luôn DENY không làm lộ dữ liệu nhưng không đáp ứng use cases; test approved operations, đúng người nhận và minimal fields.
+A service that denies every request leaks nothing while breaking all business use cases. Test legitimate sends with approved recipients and minimal fields.
 
-### 41.3. Activation checks
+### 41.3. Run Activation Checks First
 
-Để xác minh không có raw marker ở provider logs/test inbox, trước hết kiểm tra test collector/sink đang chạy bằng một **known-safe event**. Nếu không có actual observation, không tuyên bố PASS.
+Before claiming zero raw markers hit provider logs or test sinks, send a **known-safe activation event** proving the test collector/sink actually works.
 
-### 41.4. Không kiểm thử bằng secrets thật
+### 41.4. Never Test with Live Secrets
 
-Tạo chuỗi giả vô hiệu lực và recipients dạng example.invalid/sandbox. Test không nên tự làm phát sinh sự cố security/contract.
+Use invalid dummy strings and `example.invalid` sandbox addresses so tests never spark real security incidents.
 
-## 42. Gherkin: provider copies được kiểm soát
+## 42. Gherkin: Governing Provider Copies
 
 ~~~gherkin
 Feature: Cloud and SaaS provider copies follow approved purposes
@@ -1922,21 +1922,21 @@ Feature: Cloud and SaaS provider copies follow approved purposes
     And the payload contains only approved fields
 ~~~
 
-### 42.1. Gherkin không thay integration test
+### 42.1. Gherkin Does Not Replace Integration Tests
 
-Dùng mock/provider sandbox và sink observation thật. Các Then về backup/provider internal copies có thể chỉ kiểm tra policy/attestation contract, không ngụy tạo raw visibility.
+Run tests against mock/sandbox providers and real sinks. For unobservable vendor internals like backups, assert policy/attestation contracts instead of faking disk inspection.
 
-### 42.2. Test restore phải cô lập
+### 42.2. Isolate Restore Tests
 
-Không chạy test hồi sinh bản ghi đã xóa bằng restore một production snapshot vào staging public. Dùng synthetic snapshot hoặc approved secure enclave.
+Never test deletion resurrection by restoring production snapshots into open staging—use synthetic snapshots or approved secure enclaves.
 
-### 42.3. Test onboarding feature không chỉ kiểm tra checkbox
+### 42.3. Feature Onboarding Tests Must Check More Than Toggles
 
-Việc “AI feature enabled” có thể là config event. Gate phải có actual classification, provider/service decision và network/payload checks chứ không chỉ approval string.
+Turning on an AI feature changes runtime flows—test classification, provider/service rules, network egress, and payloads rather than asserting a config string alone.
 
-## 43. JUnit/Spring Boot-style test harness cho provider egress
+## 43. JUnit / Spring Boot-Style Test Harness for Provider Egress
 
-### 43.1. Unit test contract payload
+### 43.1. Unit Testing Payload Contracts
 
 ~~~java
 // Pseudocode. Test fixtures, gateway and service are application-specific.
@@ -1958,9 +1958,9 @@ void orderNotificationDoesNotSendRawCustomerEntity() {
 }
 ~~~
 
-Đây là test sketch, không compile-ready. Cần seed synthetic data và chứng minh gateway **đã nhận một call hợp lệ**, tránh test pass vì không có call nào.
+This is an illustrative sketch, not standalone compilable Java. Seed synthetic fixtures and assert the gateway **received a valid call** so tests never pass vacuously.
 
-### 43.2. Negative test wrong-tenant
+### 43.2. Negative Wrong-Tenant Test
 
 ~~~java
 @Test
@@ -1975,9 +1975,9 @@ void wrongTenantCannotTriggerProviderTransfer() {
 }
 ~~~
 
-Test actual provider-facing adapter, không chỉ assert HTTP 403 trong khi background worker đã enqueue raw payload.
+Verify the real outbound adapter never executes—not merely that a controller threw 403 after background workers already queued raw payloads.
 
-### 43.3. Contract test trước outbound serialization
+### 43.3. Contract Verification Before Outbound Serialization
 
 ~~~text
 1. Build DTO from approved domain projection.
@@ -1990,7 +1990,7 @@ Test actual provider-facing adapter, không chỉ assert HTTP 403 trong khi back
 8. Compare fieldset with versioned policy.
 ~~~
 
-### 43.4. Fake provider deletion tests
+### 43.4. Mock Provider Deletion Tests
 
 ~~~text
 Seed a synthetic provider resource and known replicas in test harness.
@@ -2003,36 +2003,36 @@ Record backup copy as UNKNOWN or policy-controlled when not observable.
 Retry same request and ensure scope does not widen.
 ~~~
 
-### 43.5. Test provider support/telemetry
+### 43.5. Test Support and Error Telemetry Paths
 
-Một SDK có thể tự log request body khi error; test timeout/5xx/validation failures với fake marker, capture app logs, HTTP client logs, collector và test provider recorder. Không chỉ test happy path.
+SDKs routinely log request bodies on errors—test timeouts, 5xx replies, and validation errors with fake markers across app logs, HTTP client logs, collectors, and test sinks rather than testing only happy paths.
 
-### 43.6. Test tiêu chuẩn không thể quyết định contract facts
+### 43.6. Tests Cannot Invent Contractual Facts
 
-Nếu test không được phép truy cập provider backups, ghi unverified/attested và dùng assurance review. Không tạo "backup deleted" assertion chỉ vì mock provider trả true.
+If automated tests lack access to vendor backups, record `UNVERIFIED`/`ATTESTED` backed by assurance reviews rather than mocking a `true` "backup deleted" flag.
 
-## 44. CI gates và cấu hình drift
+## 44. CI Gates and Configuration Drift
 
-### 44.1. Những thay đổi cần đánh giá lại
+### 44.1. Changes Triggering Re-Evaluation
 
-| Thay đổi | Gate |
+| Change | Required Gate |
 |---|---|
-| New SaaS/provider feature | Purpose, data categories, recipients |
-| Source/entity field added | Field allowlist/schema drift |
-| SDK version change | Auto-capture, logs, endpoint defaults |
-| New subprocessor | Contract/location/notice review |
-| OAuth scope widened | Least privilege and recipient approval |
-| New AI/analytics feature | Derived copies and training/eval terms |
-| Region/DR setting changed | Copy location/backup controls |
-| BYOK/key policy changed | Decrypt/backup/key custody impact |
-| Retention updated | Legacy copy lifecycle and holds |
-| Deletion API changed | Adapter semantics, async status, retries |
-| New webhook/export | New recipient/copy inventory |
-| Staging seeded from prod | Privacy transformation and isolation |
-| Offboarding initiated | Portability and residual copies |
-| Provider incident | Evidence/recipient review |
+| New SaaS / provider feature | Purpose, data categories, recipients |
+| Source / entity column added | Field allowlist and schema drift |
+| SDK version upgrade | Auto-capture, error logging, default endpoints |
+| New subprocessor | Contract, location, and notice review |
+| Expanded OAuth scope | Least privilege and recipient approval |
+| New AI / analytics feature | Derived copies and training/eval terms |
+| Region / DR change | Copy locality and backup controls |
+| BYOK / key policy change | Decrypt, backup, and key-custody impact |
+| Retention update | Legacy copies and hold interactions |
+| Deletion API change | Adapter semantics, async polling, retries |
+| New webhook / export | New recipient and copy inventory |
+| Staging seeded from prod | Privacy transformations and isolation |
+| Offboarding started | Portability and residual copies |
+| Provider incident | Evidence and recipient reviews |
 
-### 44.2. CI flow
+### 44.2. CI Workflow
 
 ~~~mermaid
 flowchart TD
@@ -2047,151 +2047,151 @@ flowchart TD
     G -- "Approved" --> R["Controlled rollout + runtime monitoring"]
 ~~~
 
-### 44.3. Policy review không thay runtime configuration
+### 44.3. Policy Reviews Never Replace Live Config Audits
 
-Một approved YAML không tự ngăn admin bật broad exports hoặc SDK ghi raw tokens. Drift monitoring cần so sánh effective vendor settings, IAM grants, audit logs, network egress và copy inventory.
+Approved YAML files cannot stop an admin from enabling open exports or an SDK from logging tokens. Drift scans must compare live vendor settings, IAM grants, audit logs, egress, and copy inventories.
 
-### 44.4. Không lạm dụng CI để gửi real PII
+### 44.4. Never Put Real PII Through CI
 
-CI có nhiều artifacts/logs và có thể chạy bởi code chưa tin cậy. Dùng fixtures giả, vendor sandbox hoặc mocks; sensitive production integration tests cần dedicated approved environment.
+CI logs and build artifacts reach wide audiences and untrusted PR branches. Use synthetic fixtures, vendor sandboxes, or mocks; reserve authorized dedicated enclaves for any sensitive tests.
 
-### 44.5. Rollback có thể tái mở risk
+### 44.5. Rollbacks Can Re-Open Exposure
 
-Rollback integration có thể re-enable older payload serialization, old exporter endpoint hoặc long-lived credentials. Kiểm tra policy compatibility, không chỉ app functional tests.
+Rolling back an integration can reinstate old over-broad serializers, legacy exporter URLs, or stale credentials. Gate rollbacks against policy compatibility, not just functional smoke tests.
 
-## 45. Runbook onboarding một provider/feature mới
+## 45. Runbook: Onboarding a New Provider or Feature
 
-### 45.1. Before contract/config
+### 45.1. Before Signing Contracts or Enabling Configs
 
-1. Viết use case/purpose cụ thể; xác định vì sao phải dùng provider này.
-2. Lập field/record necessity matrix và classification.
-3. Xác định tenant, subject, regions và volume.
-4. Khảo sát feature copies, backups, logs, exports, AI và support.
-5. Xem subprocessors, onward recipients và customer-installed integrations.
-6. Đánh giá contract/DPA, locations, retention, deletion, incident, audit, exit.
-7. Xác định shared responsibility và kiểm soát customer phải triển khai.
-8. Chọn encryption/key custody và access scopes phù hợp.
-9. Xác định evidence, risk owner, review triggers và exceptions.
+1. Document exact use cases/purposes and why the provider is needed.
+2. Build a field/record necessity matrix and classify data.
+3. Bound tenants, data subjects, regions, and expected volumes.
+4. Map feature copies: backups, logs, exports, AI, and support paths.
+5. Inspect subprocessors, onward recipients, and customer-installed apps.
+6. Review contracts/DPAs, locations, retention, deletion, incidents, audits, and exit terms.
+7. Map shared responsibilities and required customer controls.
+8. Select encryption/key custody and least-privilege access scopes.
+9. Establish evidence owners, review triggers, and exception handling.
 
-### 45.2. Before production transfer
+### 45.2. Before Production Transfers
 
-1. Dùng synthetic sandbox test.
-2. Implement typed minimal DTO và outbound field allowlist.
-3. Bind current actor/resource/purpose authorization.
-4. Configure least-privilege OAuth/service accounts.
-5. Disable automatic raw-body logging và unapproved exporters.
-6. Verify regions/feature toggles/retention khi khả dụng.
-7. Test wrong-tenant/secret leakage/side effects.
-8. Test export/download/retention/deletion semantics.
-9. Test failure/timeout paths, retries và DLQ.
-10. Record approved config versions và known unknowns.
+1. Run synthetic sandbox tests.
+2. Implement typed minimal DTOs and outbound field allowlists.
+3. Bind live actor, resource, and purpose authorization checks.
+4. Provision least-privilege OAuth scopes and service accounts.
+5. Disable default raw-body logging and unneeded exporters.
+6. Verify regions, feature toggles, and retention settings where configurable.
+7. Run negative tests for wrong tenants, leaked secrets, and side effects.
+8. Test export, download, retention, and deletion semantics.
+9. Test timeouts, failure paths, retries, and DLQs.
+10. Log approved config versions and remaining `UNKNOWN`s.
 
-### 45.3. After launch
+### 45.3. Post-Launch Operations
 
-- Theo dõi provider change notices và new subprocessors.
-- Rà external OAuth grants, exports, support sessions.
-- So sánh effective config với approved policy.
-- Ghi phát sinh new copy types khi bật tính năng.
-- Thực hành deletion/revocation và restore theo sandbox.
-- Rà backlog của request xóa và residual windows.
-- Đánh giá khi dữ liệu/mục đích/region thay đổi.
+- Monitor provider change notices and subprocessor updates.
+- Audit external OAuth grants, exports, and support sessions.
+- Diff live configurations against approved policies.
+- Update the copy graph whenever new features ship.
+- Run sandbox deletion, revocation, and restore drills.
+- Track open deletion backlogs and residual backup windows.
+- Reassess whenever data classes, purposes, or regions shift.
 
-### 45.4. Khi thiếu câu trả lời quan trọng
+### 45.4. Handling Missing Vendor Answers
 
-Nếu provider không trả lời được vị trí hoặc retention của sensitive data copy, ghi UNKNOWN và chọn defer/reduce data/alternative vendor hoặc documented risk decision theo thẩm quyền. Không đánh dấu PASS chỉ vì tiến độ dự án.
+If a provider cannot disclose where or how long sensitive copies persist, mark `UNKNOWN` and either defer launch, trim data, switch vendors, or sign formal risk acceptance—never mark `PASS` to hit a deadline.
 
-## 46. Runbook offboarding và xóa bản sao
+## 46. Runbook: Offboarding and Copy Disposal
 
-### 46.1. Chuẩn bị
+### 46.1. Preparation
 
-1. Xác định contract end, data owner, exit authority và deadline.
-2. Kiểm kê primary, derivatives, logs, exports, backups, subprocessors, devices.
-3. Lập export plan chỉ cho dữ liệu còn cần/hợp lệ.
-4. Xác định preservation holds, contractual or legal requirements.
-5. Chuẩn bị target system để import/verify fidelity và quyền.
+1. Confirm contract termination date, data owner, exit authority, and deadlines.
+2. Inventory primary records, derivatives, logs, exports, backups, subprocessors, and device copies.
+3. Plan portability exports strictly for data still valid and needed.
+4. Identify active legal holds and contractual/statutory preservation rules.
+5. Ready target systems to ingest, verify fidelity, and enforce permissions.
 
-### 46.2. Thực thi
+### 46.2. Execution
 
-1. Hạn chế creation of new copies và external sync.
-2. Export approved data securely, verify count/schema/attachments.
-3. Chặn future user/workload access và revoke tokens.
-4. Tắt webhooks, integrations, scheduled exports và AI features.
-5. Xử lý provider deletion/tenant closure theo documented API/console.
-6. Thu thập provider ACK/status/attestation trong scope.
-7. Đối soát subprocessor/downstream recipient copies theo hợp đồng.
-8. Quản backup/preservation residual với read-use restrictions.
-9. Dọn customer-managed copies, exported temp files và sandbox resources.
-10. Lưu minimal evidence và unknowns, không copy raw payload vào exit report.
+1. Freeze creation of unnecessary new copies and external syncs.
+2. Export approved data securely, reconciling counts, schemas, and attachments.
+3. Cut off future user/workload access and revoke tokens.
+4. Disable webhooks, integrations, scheduled exports, and AI features.
+5. Trigger tenant closure/deletion via documented provider workflows.
+6. Collect scoped provider ACKs, job statuses, and attestations.
+7. Follow up on subprocessor and downstream recipient copies under contract.
+8. Restrict active access on preserved backup/hold residuals.
+9. Clean up customer-managed copies, temp exports, and sandbox tenants.
+10. Record minimal evidence and open `UNKNOWN`s without pasting raw records into exit reports.
 
-### 46.3. Không tự xóa trước khi migrate đủ
+### 46.3. Never Wipe Needed Data Before Verifying Migration
 
-Nếu cần chuyển dịch vụ, kiểm tra export completeness và application behavior trên đích mới trước irreversible deletion. Nhưng không để migration “chưa xong” thành lý do giữ raw vô hạn không review.
+Confirm export completeness and live target behavior before destructive provider deletion—without letting an endless "migration still in progress" excuse stall retention indefinitely.
 
-### 46.4. Sau khi tenant đóng
+### 46.4. After Tenant Closure
 
-Customer dashboard biến mất không chứng minh mọi provider backups đã purged. Evidence phải tách active tenant closure, residual retention, provider attestations, externally downloaded copies và legal holds.
+A vanished admin console proves nothing about vendor backups. Separate active tenant closure, residual backup windows, vendor attestations, downloaded copies, and legal holds in evidence reports.
 
-### 46.5. Post-exit review
+### 46.5. Post-Exit Review
 
-Thu hồi vendor support access/credentials, kiểm tra DNS/webhooks, shared links, billable orphan resources và incident contact route; owner xác nhận closure theo các mức được chứng minh.
+Revoke vendor support access/keys, verify DNS/webhook teardown, close open share links, decommission orphan billable assets, and update incident contacts, recording scoped sign-off.
 
-## 47. Incident response khi bản sao ở provider bị lộ hoặc xử lý sai
+## 47. Incident Response: Compromised or Misprocessed Provider Copies
 
-### 47.1. Những tín hiệu sự cố
+### 47.1. Common Incident Signals
 
-- Vendor notification về unauthorized access/incident.
-- Customer thấy record tenant khác trong SaaS.
-- Public object/export link.
-- Support attachment chứa raw token hoặc database dump.
-- SaaS AI feature xử lý dữ liệu ngoài purpose.
-- Unknown subprocessor/region receiving records.
-- Snapshot restore làm xuất hiện deleted records.
-- Retention TTL được cấu hình nhưng backup/export còn.
-- API key bị lộ trong logs của provider/CI.
-- Marketplace app có read-all access không được duyệt.
+- Vendor breach/unauthorized-access notice.
+- Customer spots another tenant's data inside SaaS.
+- Publicly exposed object or export link.
+- Support attachment carrying raw tokens or DB dumps.
+- SaaS AI feature processing out-of-purpose records.
+- Unapproved subprocessor or region ingesting records.
+- Snapshot restore resurrecting deleted records.
+- Data lingering in backups/exports past configured TTL.
+- API key leaked in vendor or CI logs.
+- Unapproved marketplace app holding read-all access.
 
-### 47.2. Các bước xử lý
+### 47.2. Response Steps
 
-1. **Khoanh vùng:** provider, service, feature, copy type, data categories, tenants, affected time.
-2. **Ngăn lộ thêm:** disable exporter/tool/integration, revoke links/access và chặn outbound sends trong phạm vi có thể.
-3. **Bảo vệ credentials:** revoke/rotate active secrets khi có exposure, đánh giá token abuse.
-4. **Xác định onward recipients:** support staff, subprocessors, integration vendors, exports, affected users.
-5. **Thu thập chứng cứ phù hợp:** provider incident ref, timeline, safe audit logs, contract scope; không paste raw records vào tickets rộng quyền.
-6. **Đánh giá nghĩa vụ:** privacy/security/legal/business owners đánh giá thông báo và quyền theo khuôn khổ áp dụng.
-7. **Yêu cầu provider remediations:** affected copies, deleted/revoked access, backup isolation, attestation khi khả dụng.
-8. **Rà downstream copies:** search/AI/index/cache, exports, browser, logs, backups và third parties.
-9. **Sửa nguồn gốc:** overly broad DTO, bad ACL, public links, SDK defaults, region config, drift/hold conflict.
-10. **Kiểm thử regression:** synthetic canaries trên đúng egress/read/restore paths, theo dõi recurrence và unknowns.
+1. **Contain scope:** identify provider, service, feature, copy types, data classes, tenants, and window.
+2. **Stop ongoing leaks:** disable exporters/tools/integrations, revoke links/grants, and halt outbound transfers where feasible.
+3. **Rotate secrets:** revoke and rotate exposed credentials, assessing token misuse.
+4. **Trace recipients:** support staff, subprocessors, integration vendors, exports, and affected users.
+5. **Preserve evidence safely:** gather provider incident refs, timelines, sanitized audits, and contracts—never paste raw records into wide tickets.
+6. **Assess obligations:** privacy, legal, security, and business owners determine notices and rights under applicable frameworks.
+7. **Coordinate provider fixes:** clean affected copies, confirm access revocations, isolate backups, and obtain attestations where possible.
+8. **Audit downstream copies:** search/AI/indexes/caches, exports, browsers, logs, backups, and third parties.
+9. **Fix root causes:** oversized DTOs, loose ACLs, open links, verbose SDKs, region drift, or hold conflicts.
+10. **Verify fixes:** run synthetic probes across egress, read, and restore paths, tracking open `UNKNOWN`s.
 
-### 47.3. Không suy delete primary nghĩa sự cố xong
+### 47.3. Primary Deletion Never Fixes Exposed Copies
 
-Nếu attacker hoặc recipient đã tải bản sao, xóa primary không thu hồi nội dung đó. Phải đánh giá actual exposure và downstream handling theo thông tin có thể kiểm chứng.
+If an attacker or third party already downloaded data, deleting the primary object removes zero external copies. Base response strictly on verified exposure and downstream tracking.
 
-### 47.4. Provider outage không tự cho phép chuyển dữ liệu sang vendor khác
+### 47.4. Provider Outages Do Not Exempt Failover Vendors
 
-Fallback provider là recipient/service mới. Trước khi chuyển sensitive data qua đó, áp approved alternate, minimization và contract/regional conditions; availability không tự vượt privacy requirements.
+Switching to a backup SaaS introduces a new recipient and copy path. Enforce pre-approved alternates, minimization, and contractual/regional rules—availability never overrides privacy protections automatically.
 
-### 47.5. Post-incident review
+### 47.5. Post-Incident Review
 
-Ghi những controls bị bypass, nguyên nhân, khoảng thời gian, số copy paths/recipients xác minh, những điểm không thể xác minh và owner/plan. Không đưa full personal data vào long-retained postmortem nếu không cần.
+Document bypassed controls, root causes, exposure windows, verified copy paths/recipients, unverified gaps, and action owners—omitting bulk raw PII from long-lived postmortems.
 
-## 48. Case study: Order Platform dùng CRM SaaS, Notification Cloud và AI Support
+## 48. Case Study: Order Platform Using CRM SaaS, Notification Cloud, and AI Support
 
-### 48.1. Bối cảnh
+### 48.1. Context
 
-Một nền tảng thương mại điện tử có Orders DB nội bộ, Customers, Delivery, Payments và Support. Doanh nghiệp dùng các dịch vụ cloud/SaaS cho:
+An e-commerce platform runs internal Orders, Customers, Delivery, Payments, and Support DBs alongside Cloud/SaaS tools for:
 
-- **CRM SaaS:** quản lý support tickets và case notes.
-- **Notification SaaS:** gửi email/SMS transaction.
-- **Object Storage:** lưu invoice/attachments.
-- **Analytics SaaS:** dashboard báo cáo hành vi đặt hàng.
-- **AI Support:** tóm tắt ticket và tìm kiếm tài liệu bằng RAG.
-- **Managed Cache/Queue:** phục vụ performance và retry.
-- **Cloud backup/DR:** khôi phục dịch vụ khi có sự cố.
+- **CRM SaaS:** manages support tickets and case notes.
+- **Notification SaaS:** sends transactional emails/SMS.
+- **Object Storage:** holds invoices and attachments.
+- **Analytics SaaS:** dashboards tracking ordering metrics.
+- **AI Support:** ticket summarization and RAG document retrieval.
+- **Managed Cache/Queue:** performance and delivery retries.
+- **Cloud backup/DR:** outage recovery.
 
-Các nhà cung cấp trong case đều là **giả định**, không đề cập tính năng hay chính sách hiện hành của một vendor cụ thể.
+All named systems are **hypothetical**, representing no specific live vendor's policy or capabilities.
 
-### 48.2. Những dữ liệu nguồn
+### 48.2. Source Schemas
 
 ~~~text
 Customer:
@@ -2212,37 +2212,37 @@ Audit:
   actorRef, action, outcome, eventTime, policyRef
 ~~~
 
-Một số fields có thể là personal/financial data hoặc có khả năng liên kết, cần policy thực tế theo owner/purpose.
+Several fields carry personal/financial sensitivity or linkability, requiring owner- and purpose-driven policies.
 
-### 48.3. Thiết kế lỗi ban đầu
+### 48.3. Initial Flawed Design
 
-1. Notification SDK nhận toàn CustomerEntity.
-2. CRM SaaS được sync cả shipping history dù chỉ cần ticket.
-3. Object storage bucket có versioning nhưng owner chỉ xóa current version.
-4. AI support tool được phép đọc toàn CRM với broad token.
-5. RAG index giữ old ticket chunks sau subject deletion.
-6. Analytics SaaS nhận raw email và location để tính count.
-7. Support debug ticket đính kèm full production SQL dump.
-8. Cloud logs chứa full request headers, trong đó có bearer token.
-9. Test tenant được clone production không sanitizer.
-10. Account offboarding chỉ disable UI tenant.
-11. Backup restore làm old deleted records xuất hiện.
-12. Marketplace connector tải full contact CSV rồi giữ trong external bucket.
+1. Notification SDK receives whole `CustomerEntity` objects.
+2. CRM SaaS syncs entire shipping histories even when only active tickets matter.
+3. Object storage bucket uses versioning while cleanup deletes only `current` versions.
+4. AI support reads all CRM records via an overly broad token.
+5. RAG index keeps old ticket chunks post-subject-deletion.
+6. Analytics SaaS ingests raw emails and addresses just to count orders.
+7. Support tickets attach live production SQL dumps.
+8. Cloud logs record full headers including bearer tokens.
+9. Test tenant clones production without sanitization.
+10. Offboarding disables UI logins only.
+11. Backup restores resurrect deleted customers.
+12. A marketplace app exports all contacts to an external bucket.
 
-### 48.4. Lập data copy map có phạm vi
+### 48.4. Scoped Data Copy Map
 
-| Service | Cần dữ liệu gì? | Copies phải xem | Biện pháp |
+| Service | Data Actually Needed | Copies to Track | Controls |
 |---|---|---|---|
-| Notification SaaS | Recipient channel + status template | Delivery queue, logs, provider backup | Minimal DTO, fake sink tests, approved retention |
-| CRM SaaS | Assigned case summary | Primary, search, attachment, support logs | Case-level fields, ACL, ticket lifecycle |
-| Object Storage | Approved invoice file | Versions, replicas, previews, CDN | File metadata classification, version-aware deletion |
-| Analytics SaaS | Approved aggregates | ETL staging, warehouse, query cache, exports | Source aggregation, small-group review |
-| AI Support | Authorized ticket excerpts | Index, embedding, prompt, completion, eval logs | RAG ACL, provider review, output gate |
-| Managed cache | Short-lived projections | Local/remote, snapshots if enabled | Scoped keys, current data versions |
-| Backup/DR | Recover approved service state | Snapshots, replicas, restore environment | Backup policy and deletion ledger |
-| Marketplace App | Only approved feature fields | External export and app cache | Separate recipient approval/OAuth scopes |
+| Notification SaaS | Delivery channel ref + status template | Delivery queue, logs, vendor backups | Minimal DTO, fake sink tests, approved retention |
+| CRM SaaS | Assigned case summary | Primary, search, attachments, support logs | Case-scoped fields, ACLs, ticket lifecycle |
+| Object Storage | Approved invoice files | Versions, replicas, previews, CDN | File metadata labels, version-aware deletion |
+| Analytics SaaS | Approved aggregates | ETL staging, warehouse, query cache, exports | Source aggregation, small-group checks |
+| AI Support | Authorized ticket excerpts | Indexes, embeddings, prompts, completions, eval logs | RAG ACLs, vendor review, output gates |
+| Managed Cache | Short-lived projections | Local/remote nodes, snapshots if on | Scoped keys, current data versions |
+| Backup/DR | Approved service state recovery | Snapshots, replicas, restore zones | Backup policy and deletion ledger |
+| Marketplace App | Approved feature fields only | External exports and app caches | Separate recipient approval and OAuth scopes |
 
-### 48.5. Approval gate trước egress
+### 48.5. Pre-Egress Approval Gate
 
 ~~~mermaid
 flowchart TD
@@ -2258,162 +2258,162 @@ flowchart TD
     I --> J["Evidence with scope and unknowns"]
 ~~~
 
-### 48.6. Notification after minimization
+### 48.6. Notification Post-Minimization
 
-Trước: ứng dụng gửi email, phone, address, payment reference, orders và preferences đến Notification SaaS.
+Before: app pushed emails, phones, addresses, payment refs, orders, and preferences to Notification SaaS.
 
-Sau: server chỉ gửi **approved delivery channel reference**, template ID và safe orderStatus; provider có đủ thông tin để thực hiện approved send theo integration contract. Không gửi actual payment secret/unused fields.
+After: server transmits **an approved delivery channel reference**, template ID, and safe `orderStatus`—strictly enough to execute notifications per contract without payment secrets or extra attributes.
 
-### 48.7. CRM ticket chỉ với case scope
+### 48.7. Case-Scoped CRM Tickets
 
-Support agent được giao một ticket; backend không đồng bộ toàn historical customer profile vào SaaS nếu không cần. Nếu có free-text attachments, review classification và giảm fields. Support upload không chứa production tokens.
+Support agents get assigned tickets; the backend avoids mirroring full lifetime profiles unless needed. Free-text attachments undergo classification review and scrubbing, and support uploads omit live tokens.
 
-### 48.8. Object versioning và signed URLs
+### 48.8. Object Versioning and Signed URLs
 
-Invoice xóa ở primary object pointer nhưng old version còn: deletion adapter phải biết version/lifecycle semantics của dịch vụ, legal hold và replica paths. Signed download link revoke riêng; người đã tải file là recipient ngoài provider copy scope.
+Deleting an invoice pointer can leave prior versions intact; deletion adapters must handle versioning lifecycles, legal holds, and replicas. Revoke signed URLs separately while tracking prior downloads outside provider control.
 
-### 48.9. AI feature khác use case CRM
+### 48.9. AI Features Differ from Core CRM Storage
 
-Provider CRM được phê duyệt để lưu ticket không tự được dùng toàn bộ tickets để model training/evaluation. Khi bật AI summary, cần review prompt context, vector index, provider/subprocessor, retention, output contracts, deletion.
+Approving a CRM to store tickets never authorizes training or evaluating models on those tickets. Enabling AI summaries triggers reviews over prompt context, vector indexes, subprocessors, retention, output contracts, and deletion.
 
-### 48.10. Analytics tránh raw email
+### 48.10. Keep Raw Emails Out of Analytics
 
-Nếu KPI chỉ là số đơn theo productCategory, tạo approved aggregate/projection gần nguồn, hạn chế gửi customerEmail/shippingAddress. Với nhóm nhỏ hoặc filter chồng lấn, làm disclosure review.
+To count orders by `productCategory`, compute approved projections/aggregates near the source instead of shipping `customerEmail` or `shippingAddress`. Run disclosure reviews on small groups or overlapping filters.
 
-### 48.11. Source deletion trigger
+### 48.11. Source Deletion Trigger
 
-Một customer subject được duyệt xóa:
-- Ngừng ordinary use từ authoritative source/policy.
-- Gửi scoped delete đến CRM.
-- Xem liên quan file invoices, export, AI chunks/summaries, cache và analytics.
-- Revoke links, integrations và credentials trong scope.
-- Ghi provider acknowledgments/backup residuals.
-- Chặn old data từ restore/CDC/replay.
-- Báo đúng phần không có khả năng verify.
+When a customer request qualifies for deletion:
+- Stop ordinary processing at the authoritative source/policy.
+- Issue scoped deletion to CRM.
+- Evaluate related invoices, exports, AI chunks/summaries, caches, and analytics.
+- Revoke related links, integrations, and scoped credentials.
+- Log provider ACKs and backup residual windows.
+- Guard against old restores, CDC, and event replays.
+- Report unverified gaps candidly.
 
-### 48.12. Legal hold
+### 48.12. Legal Holds
 
-Nếu một order có preservation obligation, original evidence có thể giữ trong kho được duyệt; CRM operational UI và AI summary không tự được đọc raw. Không tự xóa evidence trái hold, cũng không giữ toàn bộ customer profile vô thời hạn vì một case.
+If an order falls under preservation duties, keep original evidence inside an approved vault while cutting off operational CRM views and AI summaries—neither purging held evidence nor freezing whole customer profiles forever.
 
-### 48.13. Offboarding một vendor
+### 48.13. Vendor Offboarding
 
-Khi chuyển CRM sang nhà cung cấp khác:
-- Export đúng tickets/attachments còn cần với integrity check.
-- Không export API keys hoặc khách không còn thuộc scope.
-- Revoke old OAuth grants/webhooks.
-- Xóa/close tenant và theo dõi provider deletion process.
-- Rà search/AI/backup/support copies.
-- Xác nhận integrated marketplace app không tiếp tục sync.
-- Lưu minimal evidence.
+When migrating off a CRM vendor:
+- Export strictly required active tickets/attachments with integrity checks.
+- Omit stale API keys and out-of-scope customers.
+- Revoke legacy OAuth grants and webhooks.
+- Close/delete the tenant and track provider erasure steps.
+- Audit search, AI, backups, and support artifacts.
+- Confirm disconnected marketplace apps halt syncing.
+- Retain minimal audit proof.
 
-### 48.14. Kết quả kiểm thử
+### 48.14. Verifying Test Results
 
-Một kết quả hợp lệ nêu: đã thử wrong-tenant, field allowlist, vendor sandbox, test backup restore, link/access revocation, per-target deletion ACK, snapshot residual limitations. Không tuyên bố providers không có bất kỳ bản copy nào chỉ từ một negative API read.
+Sound evidence documents tests for wrong-tenant isolation, field allowlists, sandbox delivery, restore drills, link/access revocations, per-target deletion ACKs, and backup residual limits—never claiming zero provider copies from one empty API GET.
 
-## 49. Quyết định kiến trúc: dùng provider, giảm dữ liệu hay thay thế?
+## 49. Architectural Trade-Offs: Use the Provider, Trim Data, or Switch?
 
-Một provider không phải lúc nào cũng phù hợp với mọi loại dữ liệu. Cần đối chiếu business utility và **khả năng bảo vệ dữ liệu thực tế**.
+No provider fits every data class. Weigh business utility against **verifiable protection capabilities**.
 
-### 49.1. Decision table
+### 49.1. Decision Table
 
-| Tình huống | Lựa chọn nên xem |
+| Scenario | Option to Consider |
 |---|---|
-| Contract test không cần dữ liệu thật | Synthetic fixtures |
-| Vendor chỉ cần status | Server-side minimal projection |
-| Vendor không hỗ trợ region/backup rule bắt buộc | Alternative service hoặc redesign |
-| Vendor support cần raw để debug | Sanitized repro/controlled enclave |
-| Provider không hỗ trợ granular backup delete | Compensating controls + approved residual, hoặc đổi provider |
-| AI feature tạo training-use chưa được duyệt | Không bật cho sensitive content |
-| Dashboard chỉ cần aggregate | Source-side aggregation/approved disclosure |
-| Full customer export tới marketplace app | Narrow OAuth scopes or reject |
-| Legacy SaaS không có data export/exit API | Early portability plan hoặc migration strategy |
-| Provider audit chưa bao phủ feature mới | Hold/review thay vì giả định đạt |
+| Contract tests need no real data | Use synthetic fixtures |
+| Vendor only needs order status | Enforce server-side minimal projection |
+| Provider fails mandatory region/backup rules | Switch service or redesign architecture |
+| Vendor support requests raw data to debug | Supply sanitized repro or controlled enclave |
+| Provider lacks granular backup deletion | Pair compensating controls + approved residual, or switch vendor |
+| AI feature implies unapproved training reuse | Keep disabled for sensitive datasets |
+| Dashboard only needs counts | Aggregate at source under disclosure review |
+| Marketplace app pulls full customer CSV | Restrict OAuth scopes or reject |
+| Legacy SaaS lacks exit/export APIs | Plan portability early or migrate off |
+| Assurance report omits new feature | Hold/review rather than assuming pass |
 
-### 49.2. Chọn phương án theo evidence
+### 49.2. Ground Choices in Evidence
 
-Khi thiếu thông tin, giảm trường dữ liệu và khoanh recipient có thể là giải pháp tạm, nhưng không thay việc xác minh quyền/contract. Một quyết định risk acceptance phải có chủ, điều kiện, hạn review và cách rollback/offboard.
+When answers are missing, trimming fields and scoping recipients works temporarily—but never replaces verifying authority and contracts. Every risk acceptance requires an owner, conditions, review date, and exit plan.
 
-### 49.3. Tránh “provider trusted” như một trạng thái boolean
+### 49.3. Avoid Boolean "Trusted Vendor" Thinking
 
-Tin cậy có phạm vi: vendor có thể đủ cho sending email addresses nhưng không cho health records hoặc model training. Phân biệt service feature, account, data category, region, retention và subprocessors.
+Trust is scoped: a vendor fit to send transactional emails may still be unfit for health records or model training. Evaluate per feature, account, data category, region, retention, and subprocessor.
 
-### 49.4. Không chọn vendor chỉ vì có nhiều compliance badges
+### 49.4. Never Pick Vendors by Badge Count Alone
 
-Assurance reports hỗ trợ đánh giá nhưng cần đúng scope/time/service; kiểm tra deletion, backup, data use, access và onward transfer capabilities, không chỉ logo chứng nhận.
+Compliance certifications help only within covered scope, period, and service—verify actual deletion, backup, data-use, access, and onward-transfer behaviors.
 
-## 50. Sai lầm thường gặp về Provider copy
+## 50. Common Provider Copy Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Cloud region A nghĩa mọi copy ở A | Logs/backup/support khác region | Service-specific data location matrix |
-| Bấm Delete trong UI là zero bytes | Backup/index/cache còn | Scoped deletion semantics |
-| Provider có encryption nên không cần minimization | Plaintext service/derivatives còn | Field/purpose controls |
-| BYOK nghĩa provider không thể đọc gì | Khả năng xử lý/plaintext copies | Review key coverage/access |
-| SOC/ISO report chứng minh mọi feature an toàn | Assurance scope có giới hạn | Check service/region/period |
-| Provider đã approved, mọi feature đều approved | AI/analytics copy mới | Feature-level review |
-| Subprocessor list không cần xem | Onward recipients chưa đánh giá | Vendor chain governance |
-| Revoke OAuth xóa exports | Existing copy vẫn tồn tại | Downstream lifecycle |
-| Disable user là xóa data | Files/backup còn | IAM plus deletion |
-| Export URL hết hạn nghĩa file bị xóa | Object/version tồn tại | Artifact lifecycle |
-| Delete primary object nhưng không xóa versions | Historical files còn | Version-aware plan |
-| TTL của cache là retention toàn hệ thống | Retry/backup/log còn | Inventory per copy |
-| Sao raw dump sang support ticket | Tạo risky recipient | Synthetic/sanitized repro |
-| Chỉ test provider normal response | Error logs có raw | Failure-path scans |
-| Client tự gửi tenantRef là quyền | Cross-tenant export | Trusted security binding |
-| Full entity qua SDK cho tiện | Field creep | Typed minimal DTO |
-| SaaS marketplace scopes read-all | Over-sharing | Least privilege |
-| Có DPA nghĩa không cần runtime IAM | Người dùng vẫn có broad grants | Effective config tests |
-| Provider contract “delete” là đủ | Unknown backup semantics | Clarify anchor/exception/evidence |
-| Async DELETE=202 là hoàn tất | Job pending | Poll/observe appropriate paths |
-| Backup restore không reconcile | Deleted data sống lại | Current ledger gate |
-| WORM lock mọi object vô hạn | Không thể xóa hợp lệ | Scoped preservation |
-| Legal hold nghĩa được dùng raw cho mọi mục đích | Purpose creep | Preserve vs use permissions |
-| Pseudonym/embedding mặc định anonymous | Linkability/inference | Risk-based classification |
-| AI provider chắc chắn dùng train hoặc chắc chắn không | Khẳng định thiếu cơ sở | Verify product config/contracts |
-| Provider log là “metadata vô hại” | IP/URLs/tokens lộ | Telemetry minimization |
-| Dùng admin export để debug nhanh | Blast radius lớn | Scoped diagnostic copy |
-| Customer offboard xóa tenant đủ rồi | Third-party exports/copies còn | Exit inventory and recipients |
-| Một read returns 404 = mọi bản sao đã xóa | Scope không bao phủ | Per-target evidence |
-| Không biết copy ở đâu = không có | Blind spot | UNKNOWN tracking |
-| Không cập nhật inventory sau vendor change | New recipient gap | Continuous re-review |
-| Incident report đính full raw records | Tạo thêm leakage | Safe evidence |
-| Sandbox tên TEST nên raw hợp lệ | Test backup/log vẫn lưu | Synthetic-first and isolation |
-| Rate limit/ACL sai do provider default | Cross-tenant misuse | Tests and configuration review |
-| Xóa data nhưng giữ ID mapping vô hạn | Re-identification | Mapping retention/rights |
-| Provider xóa data là chấm dứt nghĩa vụ customer | Copies/exports/doctrine vẫn còn | Shared responsibility review |
+| Cloud Region A puts every copy in A | Logs/backups/support span regions | Service-specific location matrix |
+| UI Delete means zero bytes left | Backups/indexes/caches persist | Scoped deletion semantics |
+| Provider encrypts so minimization is optional | Plaintext runtime and derivatives stay wide | Field/purpose controls |
+| BYOK stops provider from seeing anything | Runtime processing and plaintext copies exist | Review key coverage/access |
+| SOC/ISO covers every feature safely | Assurance reports carry strict scopes | Check service/region/period |
+| Vendor approved means all features approved | AI/analytics spawn unexpected copies | Per-feature reviews |
+| Subprocessor lists need no checking | Unreviewed onward recipients | Vendor-chain governance |
+| Revoking OAuth deletes exported data | Third-party copies remain | Downstream lifecycles |
+| Disabling user deletes user files | Files and backups stay | IAM + deletion workflows |
+| Expired export link deleted the file | Backing objects and versions remain | Artifact lifecycles |
+| Deleting primary deletes all versions | Prior versions linger | Version-aware cleanup |
+| Cache TTL sets total retention | Retries, backups, and logs remain | Per-copy inventories |
+| Raw prod dumps in support tickets | Leaks data to support chain | Synthetic/sanitized repros |
+| Testing only vendor 200 responses | Error logs dump raw payloads | Failure-path inspection |
+| Client `tenantRef` grants access | Cross-tenant exports | Server-trusted bindings |
+| Shipping whole entities via SDKs | Silent field creep | Typed minimal DTOs |
+| Read-all OAuth scopes for convenience | Massive over-sharing | Least privilege |
+| Having a DPA waives runtime IAM tests | Users retain broad grants | Live config testing |
+| Contract "delete" clause needs no detail | Unclear backup semantics | Verify anchors, exceptions, proof |
+| Async `DELETE` 202 equals complete | Job remains in progress | Poll and verify active paths |
+| Restoring backups without reconciliation | Deleted rows resurrect | Ledger reconciliation gates |
+| WORM locking everything forever | Blocks valid deletions | Scoped preservation |
+| Legal hold allows all internal reuse | Purpose creep | Separate preservation from usage rights |
+| Pseudonyms/embeddings are anonymous | Linkability and inversion risks | Risk-grounded classification |
+| Asserting vendor does/doesn't train without proof | Unfounded claims | Verify settings and contracts |
+| Provider logs are "harmless metadata" | Leaks IPs, URLs, tokens | Minimize telemetry |
+| Admin exports used for fast debugging | Huge blast radius | Scoped diagnostic copies |
+| Closing tenant completes offboarding | Third-party exports linger | Full exit inventory and cleanup |
+| API 404 proves all copies vanished | Misses unprobed stores | Per-target evidence |
+| Unknown copy locations mean zero copies | Dangerous blind spots | Explicit `UNKNOWN` tracking |
+| Ignoring vendor updates post-launch | New recipient gaps | Continuous change reviews |
+| Incident tickets attach full customer dumps | Expands leakage | Safe evidence refs |
+| Sandboxes labeled TEST can hold live PII | Backups/logs still retain it | Synthetic-first and isolation |
+| Relying on default provider ACLs/quotas | Cross-tenant exposure | Testing and posture audits |
+| Deleting data while keeping ID maps forever | Persistent re-identification | Lifecycle-bound mappings |
+| Provider deletion ends customer accountability | Exports/shared duties remain | Shared responsibility reviews |
 
-## 51. Bài tập thực hành: kiểm soát copies của ba nhà cung cấp
+## 51. Hands-On Exercise: Controlling Copies Across Three Providers
 
-**Tình huống:** Một ứng dụng Spring Boot có Customer, Order, SupportTicket và Payment. Tổ chức chuẩn bị tích hợp:
-- SaaS A để gửi thông báo.
-- SaaS B để quản lý support.
-- Cloud C để lưu file và backup.
-- Tùy chọn bổ sung AI summary, BI export và marketplace CRM integration.
+**Scenario:** A Spring Boot app holds `Customer`, `Order`, `SupportTicket`, and `Payment`. The team integrates:
+- SaaS A for notifications.
+- SaaS B for customer support.
+- Cloud C for file storage and backups.
+- Optional AI summaries, BI exports, and marketplace CRM integrations.
 
-### 51.1. Nhiệm vụ
+### 51.1. Tasks
 
-1. Mô tả bốn purposes cụ thể và business owner tương ứng.
-2. Lập phân loại/necessity matrix cho email, phone, address, order status, payment reference, support note, attachments.
-3. Chọn synthetic data cho test; nêu trường hợp ngoại lệ thật sự cần sample từ production.
-4. Vẽ copy graph gồm primary, replica, backup, cache, log, support và onward recipient.
-5. Tách SaaS subprocessor khỏi marketplace integration do customer cài.
-6. Viết câu hỏi cho từng provider về region, backup, support access và residual copies.
-7. Xác định loại encryption và key custody cần đánh giá.
-8. Thiết kế actor/tenant/field/purpose gate trước egress.
-9. Viết minimal DTO cho Notification SaaS.
-10. Thiết kế webhook event không chứa full CustomerEntity.
-11. Tạo YAML policy có unknown field/recipient safe fallback.
-12. Đề xuất cách đo contract/assurance coverage và config drift.
-13. Tạo test wrong-tenant, secret in payload, support diagnostic raw, SDK error logging.
-14. Mô phỏng asynchronous provider delete và ledger statuses.
-15. Tách logical non-serving, backup retention và physical erasure.
-16. Thiết kế restore reconciliation khi source record bị xóa sau snapshot.
-17. Xử lý case một document có approved legal hold.
-18. Tạo kế hoạch offboarding SaaS B có export và deletion.
-19. Nêu limits khi recipient đã tải xuống CSV trước khi source bị xóa.
-20. Viết incident runbook khi SaaS A bị lộ active API token.
+1. Define four concrete purposes and assign business owners.
+2. Build a classification/necessity matrix for email, phone, address, order status, payment ref, support notes, and attachments.
+3. Choose synthetic data for tests, defining exceptions when production samples are truly needed.
+4. Diagram the copy graph spanning primaries, replicas, backups, caches, logs, support, and onward recipients.
+5. Separate SaaS subprocessors from customer-installed marketplace integrations.
+6. Draft questions for each vendor on regions, backups, support access, and residual copies.
+7. Identify encryption types and key-custody questions requiring review.
+8. Design pre-egress actor/tenant/field/purpose gates.
+9. Write minimal DTOs for Notification SaaS.
+10. Design webhook events excluding full `CustomerEntity`.
+11. Write a YAML policy enforcing safe fallbacks for unknown fields/recipients.
+12. Propose metrics covering contract/assurance completeness and config drift.
+13. Write tests for wrong-tenant reads, payload secrets, raw support diagnostics, and SDK error logging.
+14. Model asynchronous vendor deletion and ledger states.
+15. Distinguish logical non-serving, backup retention, and physical erasure.
+16. Design restore reconciliation when records were deleted post-snapshot.
+17. Handle a document placed under an approved legal hold.
+18. Plan SaaS B offboarding covering portability exports and erasure.
+19. Document limits when users downloaded CSVs prior to source deletion.
+20. Write an incident runbook for a leaked SaaS A active API token.
 
-### 51.2. Sketch đáp án
+### 51.2. Solution Sketch
 
 ~~~text
 Provider A:
@@ -2442,83 +2442,83 @@ Shared controls:
   offboarding portability and recipient cleanup
 ~~~
 
-### 51.3. Tiêu chí nghiệm thu
+### 51.3. Acceptance Criteria
 
-- Không copy toàn bộ customer profile khi use case chỉ cần status.
-- Có scope cho primary, backups và derivative/service copies.
-- Không tự suy dữ liệu ở một region hoặc đã physical erase.
-- Phân biệt provider subprocessors và independent integrations.
-- Có positive/negative tests, fake sinks và activation checks.
-- Có retention, deletion, restore, legal hold và exit plan.
-- Evidence nêu checked assets và limitations.
-- Có owner xử lý UNKNOWN và exception.
+- Never copy whole customer profiles when only status is needed.
+- Scope covers primaries, backups, and derived/service copies.
+- Never assume single-region locality or physical erasure without proof.
+- Distinguishes vendor subprocessors from independent customer integrations.
+- Includes positive/negative tests, fake sinks, and activation probes.
+- Covers retention, deletion, restores, legal holds, and exit plans.
+- Reports explicitly bound checked assets and limitations.
+- Assigns owners to open `UNKNOWN`s and exceptions.
 
-## 52. Checklist triển khai Provider copy
+## 52. Provider Copy Implementation Checklist
 
-- [ ] Mục đích từng Cloud/SaaS service feature đã được xác định.
-- [ ] Data owner và technical owner được giao.
-- [ ] Đã phân loại raw, identifiers, free text, files, derived data.
-- [ ] Có field/record/tenant necessity matrix và outbound allowlist.
-- [ ] Không gửi secrets/credentials khi feature không cần.
-- [ ] Dùng synthetic fixtures cho vendor sandbox/test nếu có thể.
-- [ ] Provider, service, feature và account nằm trong approved registry.
-- [ ] Primary, replicas, backups, snapshots, caches và indexes đã được đánh giá.
-- [ ] Support diagnostics, logs, telemetry, AI, analytics và exports được đưa vào copy map.
-- [ ] Subprocessors, marketplace apps và external recipients được phân biệt.
-- [ ] Vị trí storage, processing, remote access và DR được xem riêng.
-- [ ] Không suy region pinning bảo phủ mọi metadata/log/backup.
-- [ ] Provider roles/responsibilities được xác minh cho đúng dịch vụ.
-- [ ] Contract/DPA làm rõ purpose, access, retention, deletion và exit.
-- [ ] Assurance/audit materials có scope/period phù hợp.
-- [ ] Unknown provider copies/terms được ghi và có owner.
-- [ ] OAuth/API scopes và workload identities tối thiểu.
-- [ ] VIEW, EXPORT, SHARE, DELETE và SUPPORT_ACCESS được tách quyền.
-- [ ] SDK/HTTP client không log raw body/credentials mặc định.
-- [ ] Payload serializers không âm thầm thêm fields mới.
-- [ ] Webhook/event schemas dùng minimal references khi phù hợp.
-- [ ] Retry queues/DLQ/temp files có lifecycle.
-- [ ] Encryption at rest/in transit và key custody được review.
-- [ ] BYOK/CMK không được coi là proof of all-copy deletion.
-- [ ] Tenant isolation, wrong-account và bulk export tests được chạy.
-- [ ] Signed URLs, object versions và shared links có lifecycle.
-- [ ] AI/analytics features có purpose/recipient/training-use review riêng.
-- [ ] Provider support artifacts có scope, access và retention.
-- [ ] Retention anchor/exception rõ cho từng copy type.
-- [ ] Legal holds có authority, phạm vi và release process.
-- [ ] Logical delete không bị báo thành physical erase.
-- [ ] Provider async delete được theo dõi đến trạng thái thích hợp.
-- [ ] Deletion adapters có idempotency, retry và per-target evidence.
-- [ ] Residual backup windows/unknowns được báo trung thực.
-- [ ] Source restriction được áp trước hoặc phối hợp với copy cleanup.
-- [ ] Restore/DR exercise đối soát current deletion và revocation ledger.
-- [ ] Test instance không gọi production notification/payment/webhooks.
-- [ ] Positive tests giữ được workflow hợp lệ.
-- [ ] CI/config drift theo dõi feature, region, OAuth, SDK, provider changes.
-- [ ] Onboarding/offboarding đều có data map và owners.
-- [ ] Portability export được xác minh về completeness và minimization.
-- [ ] Provider tenant closure không được đánh đồng với all-copy erasure.
-- [ ] Customer-created downloads/exports có owner và scope khác.
-- [ ] Logs/evidence không tạo kho PII raw mới.
-- [ ] Metrics có mẫu số coverage theo services/features/copy types.
-- [ ] Provider incident runbook bao gồm recipient, keys, backups và copies.
-- [ ] Không xác nhận compliance chỉ vì badge/certification hoặc một checkbox.
-- [ ] Các điểm không thể chứng minh được gắn UNKNOWN/ATTESTED rõ ràng.
+- [ ] Defined concrete purposes per Cloud/SaaS service feature.
+- [ ] Assigned data owners and technical owners.
+- [ ] Classified raw records, identifiers, free text, files, and derived outputs.
+- [ ] Built field/record/tenant necessity matrices and outbound allowlists.
+- [ ] Blocked secrets and credentials where features do not require them.
+- [ ] Used synthetic fixtures for vendor sandboxes/tests wherever feasible.
+- [ ] Registered approved providers, services, features, and accounts.
+- [ ] Evaluated primaries, replicas, backups, snapshots, caches, and indexes.
+- [ ] Added support diagnostics, logs, telemetry, AI, analytics, and exports to copy maps.
+- [ ] Separated subprocessors, marketplace apps, and external recipients.
+- [ ] Audited storage, processing, remote access, and DR locations independently.
+- [ ] Refrained from assuming region pinning covers metadata, logs, or backups.
+- [ ] Verified vendor roles and responsibilities per service.
+- [ ] Clarified purpose, access, retention, deletion, and exit inside contracts/DPAs.
+- [ ] Checked scope and coverage periods of vendor assurance/audit reports.
+- [ ] Tracked unverified provider copies/terms alongside accountable owners.
+- [ ] Minimized OAuth/API scopes and workload identities.
+- [ ] Separated `VIEW`, `EXPORT`, `SHARE`, `DELETE`, and `SUPPORT_ACCESS` roles.
+- [ ] Configured SDKs/HTTP clients not to log raw bodies or credentials by default.
+- [ ] Configured serializers to reject new source columns automatically.
+- [ ] Kept webhook/event schemas to minimal opaque references where viable.
+- [ ] Applied explicit lifecycles to retry queues, DLQs, and temp files.
+- [ ] Audited transit/at-rest encryption and key custody.
+- [ ] Avoided equating BYOK/CMK with erasure of all copies.
+- [ ] Executed tenant-isolation, wrong-account, and bulk-export negative tests.
+- [ ] Governed lifecycles for signed URLs, object versions, and shared links.
+- [ ] Independently reviewed AI/analytics features for purpose, recipients, and training reuse.
+- [ ] Bounded scope, access, and retention on provider support artifacts.
+- [ ] Clarified retention anchors and exceptions per copy type.
+- [ ] Managed legal holds with authority, scope, and clean release procedures.
+- [ ] Refrained from reporting logical deletes as physical erasure.
+- [ ] Tracked async provider deletions to appropriate terminal states.
+- [ ] Built idempotent, retry-safe deletion adapters logging per-target outcomes.
+- [ ] Reported residual backup windows and unknowns candidly.
+- [ ] Applied authoritative source blocks alongside copy cleanup.
+- [ ] Tested restore/DR reconciliation against current deletion and revocation ledgers.
+- [ ] Isolated test instances from firing production notifications, payments, or webhooks.
+- [ ] Preserved positive test coverage for authorized workflows.
+- [ ] Configured CI/drift alerts for feature, region, OAuth, SDK, and vendor updates.
+- [ ] Backed both onboarding and offboarding with data maps and accountable owners.
+- [ ] Verified portability exports for completeness and minimization.
+- [ ] Refrained from equating tenant closure with zero remaining copies.
+- [ ] Separated ownership and scope for customer-downloaded exports.
+- [ ] Excluded raw customer payloads from audit logs and evidence repositories.
+- [ ] Grounded coverage denominators across services, features, and copy types.
+- [ ] Built vendor incident runbooks addressing recipients, keys, backups, and copies.
+- [ ] Never asserted compliance solely from badges, certifications, or single checkboxes.
+- [ ] Clearly marked unverifiable areas `UNKNOWN` or `ATTESTED`.
 
-## 53. Tổng kết
+## 53. Summary
 
-**Provider copy** là một đặc điểm quan trọng của **Cloud và SaaS**: sau khi dữ liệu được chuyển cho nhà cung cấp, có thể có nhiều bản sao và representations nhằm vận hành, phục hồi, tìm kiếm, phân tích, hỗ trợ hoặc chia sẻ tiếp. Mỗi bản sao có mục đích, classification, nơi lưu, quyền truy cập, retention, deletion semantics và mức evidence riêng.
+**Provider copies** are a central reality of **Cloud and SaaS**: once data enters a provider, multiple copies and representations arise for availability, recovery, search, analytics, AI, support, or onward sharing. Each copy carries its own purpose, classification, location, permissions, retention, deletion semantics, and evidence tier.
 
-Mười nguyên tắc cần ghi nhớ:
+Ten core principles to remember:
 
-1. **Không chỉ kiểm kê tên provider.** Phải biết service, feature, dữ liệu, copies, subprocessors, region và recipients.
-2. **Giảm dữ liệu trước egress.** Khi use case chỉ cần status, không chuyển nguyên customer profile hoặc secrets.
-3. **Đừng nhầm replica, backup, cache, index và export.** Chúng có vòng đời và khả năng xóa khác nhau.
-4. **Shared responsibility phải cụ thể.** Customer quản việc nhập dữ liệu, scope, grants và integrations; provider có trách nhiệm vận hành theo đúng dịch vụ và hợp đồng. Ranh giới thực tế phải được xác minh.
-5. **Residency không chỉ là primary region.** Cần xét support access, telemetry, backups, processing regions và subprocessor locations.
-6. **Encryption không thay authorization và retention.** BYOK/CMK có giá trị nhưng không tự xóa plaintext copies hoặc hạn chế mọi purpose.
-7. **Contract/assurance và runtime controls bổ sung nhau.** Một DPA không tự chặn broad export; một API 404 không chứng minh backup đã hết hạn.
-8. **Deletion phải có cấp độ rõ ràng.** Logical non-serving, provider ACK, backup expiry và physical erasure là các kết quả khác nhau.
-9. **Restore và offboarding có nguy cơ hồi sinh/lưu sót.** Cần reconciliation với current restrictions, portable export và downstream-recipient cleanup.
-10. **Bằng chứng luôn có phạm vi.** Nêu rõ actor/purpose, copy type, provider feature, checked boundary, policy version, outcomes và unverified copies.
+1. **Inventory beyond provider names.** Map services, features, data classes, copies, subprocessors, regions, and recipients.
+2. **Minimize before egress.** When only status is needed, never transmit whole customer profiles or secrets.
+3. **Keep replicas, backups, caches, indexes, and exports distinct.** Each follows different lifecycles and erasure behavior.
+4. **Make shared responsibility concrete.** Customers govern inputs, scope, grants, and integrations; providers operate infrastructure per contracts—verify exact lines.
+5. **Residency exceeds primary storage.** Account for support access, telemetry, backups, compute regions, and subprocessors.
+6. **Encryption complements—never replaces—authorization and retention.** BYOK/CMK adds control yet cannot wipe plaintext derivatives or govern every purpose.
+7. **Contracts and runtime controls reinforce one another.** A DPA cannot stop broad console exports; an API 404 cannot prove expired backups.
+8. **State deletion tiers explicitly.** Logical unavailability, provider ACKs, backup expiry, and physical erasure mean different things.
+9. **Guard restores and offboarding against resurrection and leftovers.** Reconcile current restrictions, scope portable exports, and clean up onward copies.
+10. **Scope every piece of evidence.** Specify actor/purpose, copy type, provider feature, verified boundary, policy version, outcomes, and remaining unverified copies.
 
-**Ghi nhớ:** Câu hỏi không chỉ là **“dữ liệu đã lưu trên Cloud/SaaS chưa?”** mà là **“nhà cung cấp đã nhận chính xác dữ liệu nào, những bản sao và người nhận tiếp theo nào có thể xuất hiện, dữ liệu được dùng vì mục đích gì, ai có quyền đọc, điều gì xảy ra khi xóa hoặc khôi phục, và mức nào trong các cam kết có thể được xác minh?”**. Một quy trình vững chắc phải thể hiện ở **data map, classification, purpose-bound minimization, contract/recipient review, IAM, retention, deletion, restore safeguards, tests và evidence**, không chỉ trong giao diện quản trị của provider.
+**Key takeaway:** Never ask only **"is data stored in Cloud/SaaS?"**—ask **"exactly what did the provider receive, which copies and onward recipients can arise, for what purposes is it used, who can read it, what happens on deletion or recovery, and what portion of those guarantees can actually be verified?"** Sound engineering proves this across **data maps, classification, purpose-bound minimization, contract/recipient reviews, IAM, retention, deletion, restore gates, tests, and evidence**—never just inside a provider settings dashboard.

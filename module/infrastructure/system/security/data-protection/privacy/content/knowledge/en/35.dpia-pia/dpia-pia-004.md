@@ -1,350 +1,350 @@
-# Đánh giá tính cần thiết và tương xứng
+# Assessing Necessity and Proportionality
 
-> **Chương:** DPIA và PIA  
-> **Phạm vi:** Bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, thông báo minh bạch, Privacy by Design đến quản lý chia sẻ, lưu giữ, xóa dữ liệu và thực hiện quyền của chủ thể dữ liệu.
+> **Chapter:** DPIA and PIA  
+> **Scope:** Protecting privacy throughout the entire personal data lifecycle, from purpose specification, collection minimization, transparent notice, and Privacy by Design to managing sharing, retention, deletion, and fulfilling data subject rights.
 
-## 1. Vì sao DPIA/PIA phải đánh giá tính cần thiết và tương xứng?
+## 1. Why Must a DPIA/PIA Assess Necessity and Proportionality?
 
-Khi thiết kế một tính năng mới, đội sản phẩm thường biết mình **có thể** thu thập những dữ liệu nào: GPS, lịch sử tương tác, ảnh, giọng nói, thông tin liên hệ, thiết bị, hành vi học tập hoặc dữ liệu do mô hình AI suy luận. Nhưng khả năng thu thập về mặt kỹ thuật không có nghĩa những dữ liệu đó **cần thiết** để cung cấp chức năng; và một mục đích hữu ích cũng không tự động biện minh cho mọi cách theo dõi.
+When designing a new feature, product teams usually know what data they **can** collect: GPS, interaction history, photos, voice, contacts, device info, learning behavior, or AI-inferred data. Yet technical ability to collect does not mean that data is **necessary** to deliver the feature; and a useful purpose does not automatically justify every form of tracking.
 
-**Đánh giá tính cần thiết và tương xứng** là bước quan trọng trong đánh giá tác động bảo vệ dữ liệu (Data Protection Impact Assessment – **DPIA**) hoặc đánh giá tác động quyền riêng tư (Privacy Impact Assessment – **PIA**). Bước này buộc nhóm triển khai chứng minh ba điều:
+**Assessing necessity and proportionality** is a critical step in a Data Protection Impact Assessment (**DPIA**) or Privacy Impact Assessment (**PIA**). This step requires the implementation team to prove three things:
 
-1. **Mục đích cụ thể và phù hợp:** Ta muốn giải quyết nhu cầu gì, cho ai, trên cơ sở xử lý nào và trong giới hạn nào?
-2. **Tính cần thiết (necessity):** Vì sao hoạt động xử lý và các trường dữ liệu đề xuất thực sự cần để đạt mục đích đó? Có phương án ít sử dụng dữ liệu hơn mà vẫn đạt mục tiêu hợp lý không?
-3. **Tính tương xứng (proportionality):** Ngay cả khi có lý do cần xử lý, phạm vi, mức độ chi tiết, thời lượng, số người có quyền truy cập, việc chia sẻ và tác động đến quyền riêng tư có cân xứng với lợi ích hợp lệ mong đạt được không?
+1. **Specific and appropriate purpose:** What need are we solving, for whom, on what processing basis, and within what limits?
+2. **Necessity:** Why are the proposed processing activity and data fields genuinely needed to achieve that purpose? Is there an option using less data that still reasonably achieves the goal?
+3. **Proportionality:** Even when a valid processing reason exists, are the scope, granularity, duration, number of people with access, sharing, and privacy impact balanced against the legitimate benefit sought?
 
-Ví dụ, một ứng dụng dự báo thời tiết muốn hiển thị thời tiết khu vực người dùng. Mục tiêu này không nhất thiết đòi hỏi ghi lại tọa độ GPS chính xác mỗi 30 giây và giữ lịch sử nhiều năm. Nếu chỉ cần tên thành phố hoặc vị trí gần đúng một lần, việc thu thập liên tục có thể không vượt qua phép thử về tính cần thiết và tương xứng.
+For example, a weather forecast app wants to display weather for the user's area. That goal does not necessarily require recording exact GPS coordinates every 30 seconds and keeping multi-year history. If only a city name or one-time approximate location is needed, continuous collection may fail the necessity and proportionality test.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **hợp pháp/có cơ sở xử lý**, **cần thiết**, **tương xứng** và **rủi ro còn lại**.
-- Đặt câu hỏi kiểm tra cho mỗi trường dữ liệu, luồng xử lý, bên nhận và thời hạn lưu.
-- So sánh phương án hiện tại với các giải pháp ít xâm lấn hơn, kể cả giải pháp không thu dữ liệu.
-- Đánh giá lợi ích, mức độ can thiệp vào quyền của cá nhân và hiệu quả của biện pháp bảo vệ.
-- Ghi nhận lập luận, bằng chứng, quyết định và kế hoạch đánh giá lại theo một mẫu có thể kiểm chứng.
-- Áp dụng quy trình với vị trí, analytics, dữ liệu trẻ em, dữ liệu nhạy cảm và hoạt động xử lý tự động.
+- Distinguish **lawful / having a processing basis**, **necessary**, **proportionate**, and **residual risk**.
+- Formulate verification questions for each data field, processing flow, recipient, and retention period.
+- Compare the current option against less intrusive solutions, including no-data-collection options.
+- Evaluate benefits, degree of intrusion on individual rights, and effectiveness of safeguards.
+- Document rationale, evidence, decisions, and re-assessment plans using a verifiable template.
+- Apply the process to location, analytics, children's data, sensitive data, and automated processing activities.
 
-## 2. Hiểu đúng các khái niệm nền tảng
+## 2. Understanding the Foundational Concepts Properly
 
-| Khái niệm | Câu hỏi trọng tâm | Ví dụ |
+| Concept | Core Question | Example |
 | --- | --- | --- |
-| **Mục đích xử lý** | Vì sao tổ chức xử lý dữ liệu và kết quả hợp lệ muốn đạt được là gì? | Gợi ý cửa hàng gần vị trí người dùng. |
-| **Cơ sở xử lý hợp lệ** | Hoạt động có đáp ứng điều kiện pháp luật áp dụng để được xử lý không? | Cần xác định cơ sở phù hợp với hoạt động và nơi áp dụng; không đoán từ tên tính năng. |
-| **Tính cần thiết** | Có thật sự cần dữ liệu, mức chi tiết và hoạt động này để đạt mục đích? | Chỉ cần thành phố hay cần tọa độ chính xác? |
-| **Tính tương xứng** | Mức can thiệp có vừa đủ và được cân nhắc với quyền, lợi ích của người liên quan không? | Theo dõi GPS liên tục khi chỉ cần chọn một địa chỉ có thể không tương xứng. |
-| **Data minimization** | Dữ liệu được thu và xử lý có giới hạn ở những gì cần cho mục đích không? | Chỉ lấy địa chỉ nhận hàng, không lấy toàn bộ danh bạ. |
-| **Purpose limitation** | Dữ liệu có được dùng đúng mục đích đã xác định và thông báo không? | Vị trí phục vụ giao hàng không tự được dùng để nhắm quảng cáo. |
-| **Storage limitation** | Dữ liệu có được giữ trong thời gian thực sự cần và theo nghĩa vụ áp dụng không? | Xóa tọa độ tạm sau khi hoàn thành việc xác định điểm giao nếu không cần giữ. |
-| **Rủi ro còn lại (residual risk)** | Sau các kiểm soát, nguy cơ đối với cá nhân vẫn ở mức nào? | Báo cáo tổng hợp có thể vẫn làm lộ thành viên trong nhóm rất nhỏ. |
+| **Processing purpose** | Why does the organization process data and what valid outcome does it seek? | Suggest stores near the user's location. |
+| **Valid processing basis** | Does the activity meet applicable legal conditions for processing? | Must identify the basis suited to the activity and jurisdiction; do not guess from feature name. |
+| **Necessity** | Are this data, granularity, and operation genuinely needed to achieve the purpose? | Is city enough or are exact coordinates needed? |
+| **Proportionality** | Is the intrusion measured and weighed against the rights and interests of involved people? | Continuous GPS tracking when only selecting an address may be disproportionate. |
+| **Data minimization** | Is data collected and processed limited to what is needed for the purpose? | Take only delivery address, not the entire contacts list. |
+| **Purpose limitation** | Is data used strictly for the specified and notified purposes? | Location for delivery cannot automatically be used for ad targeting. |
+| **Storage limitation** | Is data retained only as long as truly needed and per applicable duties? | Delete temporary coordinates once the drop-off point is set if retention is unneeded. |
+| **Residual risk** | After controls, what risk to individuals remains? | Aggregated reports may still expose members in very small cohorts. |
 
-**Cần thiết không đồng nghĩa “hữu ích”, “thuận tiện” hoặc “có thể dùng trong tương lai”.** Một trường có thể giúp đội sản phẩm nghiên cứu hành vi nhưng không nhất thiết cần cho mục đích đã công bố. Ngược lại, có những hoạt động xử lý cần thiết cho chức năng chính song vẫn phải **giảm phạm vi và bổ sung biện pháp bảo vệ** để đạt tính tương xứng.
+**Necessary does not mean "useful," "convenient," or "might be usable in the future."** A field might help the product team study behavior yet not be needed for the stated purpose. Conversely, some processing activities are necessary for the core function yet still must **reduce scope and add safeguards** to achieve proportionality.
 
-### 2.1. Phân biệt với việc đánh giá cơ sở pháp lý
+### 2.1. Distinguishing from Legal Basis Assessment
 
-Tổ chức có thể cần xác định cơ sở xử lý theo pháp luật, điều kiện đồng ý, các giới hạn đối với dữ liệu nhạy cảm hoặc nghĩa vụ chuyên ngành. **Bài kiểm tra về tính cần thiết và tương xứng không thay thế việc xác định cơ sở xử lý hợp lệ**. Việc người dùng bấm đồng ý không tự làm cho một hoạt động quá rộng, thiếu minh bạch hoặc không cần thiết trở nên phù hợp. Cũng không được mặc định rằng mọi hoạt động có ích cho kinh doanh đều là “cần thiết để thực hiện hợp đồng”.
+Organizations may need to identify a legal processing basis, consent conditions, limits on sensitive data, or sectoral duties. **The necessity and proportionality test does not replace identifying a valid processing basis.** A user clicking agree does not automatically make an overly broad, non-transparent, or unnecessary activity appropriate. Nor should one assume every business-helpful activity is "necessary for contract performance."
 
-Đối với một số cơ sở xử lý, việc chứng minh “cần thiết” là một điều kiện pháp lý có ý nghĩa cụ thể. Ngoài ra, một phép cân nhắc lợi ích (nếu pháp luật áp dụng yêu cầu) có thể là hoạt động riêng với tiêu chí riêng. Khi triển khai trong sản phẩm thực tế, cần ghi rõ **khu vực pháp lý, cơ sở xử lý và quy định áp dụng**, có người phụ trách privacy/pháp lý xác nhận.
+For certain processing bases, proving "necessity" is a legal condition with specific meaning. Additionally, a balancing test of interests (if required by applicable law) may be a separate exercise with its own criteria. When deploying in real products, record the **jurisdiction, processing basis, and applicable rules**, confirmed by privacy/legal leads.
 
-### 2.2. DPIA và PIA có thể khác về khuôn khổ
+### 2.2. DPIA and PIA May Differ by Framework
 
-DPIA thường được dùng để chỉ đánh giá tác động theo các quy định bảo vệ dữ liệu có yêu cầu cụ thể; PIA có thể là tên gọi rộng hơn cho đánh giá quyền riêng tư trong thiết kế. Thành phần, điều kiện bắt buộc, biểu mẫu, quyền tham vấn và thủ tục phê duyệt có thể khác tùy hệ thống pháp luật và chính sách tổ chức. Bài này trình bày **phương pháp đánh giá thực hành**, không định nghĩa một mẫu pháp lý áp dụng đồng loạt ở mọi nơi.
+DPIA is typically used for impact assessments under data protection laws with specific requirements; PIA can be a broader term for privacy assessments in design. Components, mandatory conditions, forms, consultation rights, and approval procedures can vary across legal systems and organizational policies. This lesson presents a **practical assessment methodology**, not a legal template applied uniformly everywhere.
 
-## 3. Chuẩn bị: biết chính xác hệ thống xử lý gì
+## 3. Preparation: Know Exactly What the System Processes
 
-Không thể kết luận “cần thiết” nếu chưa biết dữ liệu nào được thu và đi đâu. Trước khi đánh giá, nhóm triển khai cần có **bản đồ hoạt động xử lý**:
+One cannot conclude "necessary" without knowing what data is collected and where it goes. Prior to assessment, the implementation team needs a **processing activity map**:
 
-| Thành phần cần mô tả | Ví dụ trong một ứng dụng giao hàng |
+| Component to Describe | Example in a Delivery App |
 | --- | --- |
-| **Chủ thể dữ liệu** | Người đặt hàng, người nhận, nhân viên giao hàng, người xuất hiện trong ảnh giao hàng. |
-| **Mục đích cụ thể** | Gợi ý địa chỉ nhận hàng, điều phối đơn, xác nhận đã giao. |
-| **Nguồn dữ liệu** | Biểu mẫu địa chỉ, GPS khi người dùng yêu cầu, hệ thống đối tác. |
-| **Trường dữ liệu** | Tọa độ, địa chỉ, tên người nhận, số điện thoại, thời điểm giao. |
-| **Thao tác xử lý** | Thu thập, xác thực, tính khoảng cách, hiển thị, lưu, truy vấn, chia sẻ, xóa. |
-| **Nơi lưu** | Thiết bị, API, cơ sở dữ liệu, cache, bản sao lưu, nền tảng analytics. |
-| **Bên nhận** | Đội vận hành có quyền phù hợp, đơn vị giao hàng, dịch vụ bản đồ. |
-| **Mức chi tiết/tần suất** | Vị trí gần đúng hoặc chính xác; một lần hay cập nhật liên tục. |
-| **Thời hạn lưu** | Theo mục đích từng trường; phải xác định thay vì mặc định vô hạn. |
-| **Quyền và lựa chọn** | Nhập địa chỉ thủ công, từ chối GPS, truy cập/sửa/xóa khi có quyền. |
-| **Biện pháp bảo vệ** | TLS, phân quyền, mã hóa, tách mục đích, không ghi dữ liệu thô vào log. |
+| **Data subjects** | Orderer, recipient, delivery driver, people appearing in delivery photos. |
+| **Specific purpose** | Suggest delivery address, dispatch orders, confirm delivery. |
+| **Data source** | Address form, GPS on user request, partner systems. |
+| **Data fields** | Coordinates, address, recipient name, phone number, delivery timestamp. |
+| **Processing operations** | Collect, validate, compute distance, display, store, query, share, delete. |
+| **Storage locations** | Device, API, database, cache, backups, analytics platforms. |
+| **Recipients** | Authorized ops team, delivery carrier, map service. |
+| **Granularity/frequency** | Approximate or exact location; one-time or continuous updates. |
+| **Retention duration** | By purpose of each field; must be defined instead of indefinite default. |
+| **Rights and choices** | Manual address entry, deny GPS, access/rectify/delete where entitled. |
+| **Safeguards** | TLS, authorization, encryption, purpose separation, no raw data in logs. |
 
-Ngoài database chính, phải xem cả **SDK**, cookie, event analytics, log/tracing, bản export, queue, crash report, backup và dữ liệu phát sinh từ AI. Một chức năng tưởng chỉ dùng GPS để xác định địa chỉ có thể đang gửi tọa độ cùng định danh thiết bị đến bên thứ ba qua SDK; khi đó bản đồ dữ liệu ban đầu chưa hoàn chỉnh và kết luận về tính cần thiết sẽ sai.
+Beyond the primary database, examine **SDKs**, cookies, analytics events, logs/tracing, exports, queues, crash reports, backups, and AI-generated data. A feature seeming to use GPS only to set an address might be sending coordinates plus device IDs to a third party via an SDK; in that case the initial data map is incomplete and necessity conclusions will be wrong.
 
-### 3.1. Xác định “đơn vị đánh giá” đủ nhỏ
+### 3.1. Defining a Small Enough "Unit of Assessment"
 
-Không nên đánh giá cả dự án bằng một câu “Ứng dụng cần dữ liệu khách hàng”. Hãy tách **mục đích → hoạt động xử lý → trường dữ liệu → người nhận → thời hạn lưu**. Ví dụ:
+Do not assess an entire project with one sentence: "The app needs customer data." Split **purpose → processing activity → data fields → recipients → retention duration**. For example:
 
-- Mục đích A: Gợi ý điểm nhận → vị trí gần đúng khi người dùng bấm nút → xử lý tạm → không lưu lịch sử.
-- Mục đích B: Theo dõi trạng thái giao hàng → trạng thái đơn và thời gian → lưu theo chính sách vận hành.
-- Mục đích C: Đo quảng cáo → mã định danh và sự kiện chuyển đổi → cần đánh giá riêng về mục đích, lựa chọn và chia sẻ.
+- Purpose A: Suggest pickup point → approximate location on button tap → transient processing → no history stored.
+- Purpose B: Track delivery status → order status and timestamps → retained per operational policy.
+- Purpose C: Measure ads → identifiers and conversion events → requires separate assessment of purpose, choice, and sharing.
 
-Nếu một trường phục vụ nhiều mục đích, mỗi mục đích cần có **lý do riêng và giới hạn thực thi riêng**. Không thể mượn tính cần thiết của giao hàng để biện minh cho phân tích quảng cáo.
+If one field serves multiple purposes, each purpose needs its **own justification and enforced limits**. One cannot borrow delivery necessity to justify advertising analytics.
 
-## 4. Phương pháp đánh giá tổng thể
+## 4. Overall Assessment Methodology
 
-Quy trình có thể được tổ chức thành bảy bước liên kết:
+The process can be structured into seven connected steps:
 
 ```mermaid
 flowchart TD
-    A[Xác định mục đích và cơ sở xử lý] --> B[Lập bản đồ dữ liệu và luồng sử dụng]
-    B --> C[Đánh giá tính cần thiết của từng hoạt động]
-    C --> D[So sánh phương án ít xâm lấn hơn]
-    D --> E[Đánh giá tính tương xứng và tác động]
-    E --> F[Đề xuất kiểm soát và đo rủi ro còn lại]
-    F --> G{Có thể chấp thuận trong khuôn khổ áp dụng?}
-    G -->|Có, đủ bằng chứng| H[Ghi quyết định, điều kiện triển khai và theo dõi]
-    G -->|Chưa đủ| I[Đổi thiết kế, giảm dữ liệu hoặc dừng hoạt động]
+    A[Define purpose and processing basis] --> B[Map data and usage flows]
+    B --> C[Assess necessity of each activity]
+    C --> D[Compare less intrusive options]
+    D --> E[Assess proportionality and impact]
+    E --> F[Propose controls and measure residual risk]
+    F --> G{Acceptable within applicable framework?}
+    G -->|Yes, sufficient evidence| H[Record decision, launch conditions, and monitoring]
+    G -->|Insufficient| I[Change design, reduce data, or stop activity]
     I --> C
-    H --> J[Đánh giá lại khi có thay đổi hoặc chứng cứ mới]
+    H --> J[Re-assess upon changes or new evidence]
     J --> B
 ```
 
-Kết quả không nhất thiết là “chấp nhận” hoặc “từ chối” cho cả dự án. Có thể chấp nhận tính năng gợi ý cửa hàng bằng vị trí gần đúng, yêu cầu chỉnh lại cơ chế ghi log, và không chấp thuận theo dõi liên tục để quảng cáo trong cùng một sản phẩm.
+The outcome does not have to be "accept" or "reject" for the whole project. It is possible to approve address suggestion using approximate location, require revising logging mechanisms, and reject continuous tracking for ads within the same product.
 
-### 4.1. Ba loại đầu ra cần giữ tách biệt
+### 4.1. Three Output Categories to Keep Separate
 
-1. **Kết luận cần thiết:** Có cần hoạt động và loại dữ liệu ở phạm vi hiện tại không?
-2. **Kết luận tương xứng:** Các tác động dự kiến có chấp nhận được sau khi đã cân nhắc quyền của người liên quan và biện pháp giảm thiểu không?
-3. **Đánh giá rủi ro còn lại:** Nguy cơ nào vẫn có thể xảy ra, mức độ thế nào, ai chịu trách nhiệm và cần xử lý gì?
+1. **Necessity conclusion:** Are the activity and data types needed at the current scope?
+2. **Proportionality conclusion:** Are the expected impacts acceptable after weighing individuals' rights and mitigation measures?
+3. **Residual risk assessment:** Which risks remain plausible, at what level, who is accountable, and what action is needed?
 
-Một hoạt động có thể có mục đích rõ và cần thiết nhưng vẫn cần thay đổi đáng kể để tương xứng. Ngược lại, một hoạt động không cần thiết không nên được “hợp thức hóa” chỉ bằng mã hóa, phân quyền hoặc đồng ý hình thức.
+An activity can have a clear purpose and be necessary yet still require major changes to become proportionate. Conversely, an unnecessary activity should not be "legitimized" merely via encryption, access controls, or nominal consent.
 
-## 5. Kiểm tra tính cần thiết: có thực sự phải xử lý dữ liệu này?
+## 5. Testing Necessity: Must This Data Really Be Processed?
 
-### 5.1. Bắt đầu từ mục tiêu đo được
+### 5.1. Start with Measurable Goals
 
-Hãy diễn đạt mục tiêu đủ cụ thể để biết khi nào đã đạt:
+Phrase the goal specifically enough to know when it has been met:
 
-| Mục tiêu mơ hồ | Mục tiêu cụ thể, có thể đánh giá |
+| Vague Goal | Specific, Evaluable Goal |
 | --- | --- |
-| “Nâng cao trải nghiệm” | “Hiển thị ba cửa hàng gần khu vực người dùng chọn.” |
-| “Tăng an toàn” | “Phát hiện số lần thử đăng nhập sai trong một khoảng thời gian hợp lý.” |
-| “Phân tích người dùng” | “Đo tỷ lệ hoàn thành bước thanh toán theo phiên bản giao diện.” |
-| “Cá nhân hóa học tập” | “Đề xuất bài tiếp theo dựa trên những câu đã làm sai trong khóa hiện tại.” |
-| “Lưu để phòng khi cần” | Chưa phải một mục đích đủ rõ; phải xác định yêu cầu nghiệp vụ cụ thể hoặc loại bỏ. |
+| "Improve experience" | "Display three stores near the user-selected area." |
+| "Increase security" | "Detect failed login attempts within a reasonable time window." |
+| "User analytics" | "Measure checkout completion rate by UI version." |
+| "Personalize learning" | "Recommend the next lesson based on missed questions in the current course." |
+| "Save just in case" | Not yet a clear enough purpose; must specify a business need or drop. |
 
-Mục tiêu càng mơ hồ càng dễ dẫn đến thu thập quá rộng, tái sử dụng khó kiểm soát và không thể xác định thời hạn xóa.
+The vaguer the goal, the easier it leads to over-collection, uncontrolled reuse, and inability to set deletion timelines.
 
-### 5.2. Áp dụng bộ câu hỏi “tại sao?”
+### 5.2. Apply the "Why?" Question Set
 
-Đối với **mỗi trường**, hãy lần lượt hỏi:
+For **each field**, ask in turn:
 
-1. **Vì sao cần?** Trường này đóng góp trực tiếp cho kết quả nào?
-2. **Nếu bỏ đi thì sao?** Chức năng có ngừng hoạt động, giảm đáng kể hiệu quả hay vẫn đạt mục tiêu hợp lý?
-3. **Có thể lấy ít hơn không?** Dùng nhóm tuổi thay ngày sinh, thành phố thay tọa độ GPS, trạng thái thay nội dung riêng tư?
-4. **Có thể thu muộn hơn không?** Chỉ đọc camera khi bấm quét, chỉ xin vị trí khi bấm tìm gần tôi?
-5. **Có thể xử lý tại thiết bị hoặc tổng hợp không?** Tránh gửi dữ liệu thô lên máy chủ?
-6. **Có cần liên kết định danh không?** Có thể dùng request ID, thống kê ẩn danh đã đánh giá hoặc dữ liệu giả danh không?
-7. **Có cần lưu lại không?** Dữ liệu có thể xử lý trong bộ nhớ rồi bỏ, hoặc chỉ lưu kết quả?
-8. **Có cần chia sẻ cho bên thứ ba không?** Có phương án nội bộ hoặc bên nhận chỉ cần kết quả đã giảm chi tiết?
+1. **Why needed?** Which outcome does this field directly contribute to?
+2. **What if omitted?** Does the function stop working, degrade significantly, or still reasonably meet the goal?
+3. **Can less be taken?** Use age bracket instead of birth date, city instead of GPS coordinates, status instead of private content?
+4. **Can it be collected later?** Read camera only when clicking scan, request location only when clicking near me?
+5. **Can it be processed on-device or aggregated?** Avoid sending raw data to servers?
+6. **Is identity linkage needed?** Can request IDs, evaluated anonymous statistics, or pseudonymous data be used?
+7. **Does it need to be stored?** Can data be processed in memory and discarded, or only results saved?
+8. **Does it need to be shared with third parties?** Is there an internal option or does the recipient need only reduced-detail results?
 
-Để kết luận cần thiết, nhóm triển khai phải có **lập luận và bằng chứng**: yêu cầu chức năng, phép thử kỹ thuật, đánh giá phương án thay thế hoặc nghĩa vụ được xác minh. “Đội marketing muốn có nhiều dữ liệu hơn” là nhu cầu nghiệp vụ, chưa tự chứng minh dữ liệu chi tiết cần thiết.
+To conclude necessity, the team must have **reasoning and evidence**: functional specs, technical tests, alternative evaluations, or verified obligations. "Marketing wants more data" is a business wish, not proof that granular data is necessary.
 
-### 5.3. Đánh giá tính cần thiết ở từng chiều
+### 5.3. Assessing Necessity Across Dimensions
 
-| Chiều xem xét | Cách kiểm tra | Ví dụ thay đổi |
+| Dimension | How to Test | Example Change |
 | --- | --- | --- |
-| **Loại dữ liệu** | Cần thông tin gì để đạt mục tiêu? | Không cần ngày sinh khi chỉ cần xác định đủ tuổi sử dụng chức năng. |
-| **Độ chi tiết** | Cần mức chính xác nào? | Dùng vị trí khu vực thay GPS chính xác cho dự báo thời tiết. |
-| **Tần suất** | Cần thu liên tục hay theo sự kiện? | Gửi số lần lỗi theo giờ thay log mọi thao tác người dùng. |
-| **Thời điểm** | Có thể thu đúng khi người dùng bắt đầu tính năng? | Chỉ mở micro khi người dùng chủ động ghi âm. |
-| **Quy mô chủ thể** | Có cần xử lý mọi người dùng không? | Thử nghiệm có kiểm soát với mẫu nhỏ và dữ liệu tối thiểu. |
-| **Khả năng liên kết** | Có cần ID cố định xuyên phiên/thiết bị? | Đo độ trễ bằng request ID ngắn hạn. |
-| **Thời hạn lưu** | Cần giữ bao lâu để hoàn thành mục đích? | Xóa vị trí tạm sau khi gợi ý địa chỉ. |
-| **Bên nhận** | Ai thực sự cần dữ liệu thô? | Gửi kết quả tổng hợp cho dashboard thay bảng dữ liệu từng người. |
+| **Data type** | What info is needed to reach the goal? | No birth date needed when only checking age eligibility. |
+| **Granularity** | What precision level is needed? | Use regional location instead of exact GPS for weather forecasts. |
+| **Frequency** | Needed continuously or event-driven? | Send hourly error counts instead of logging every user action. |
+| **Timing** | Can capture wait until user starts the feature? | Open mic only when user actively records audio. |
+| **Subject scope** | Need to process every user? | Run controlled tests with small samples and minimal data. |
+| **Linkability** | Need persistent IDs across sessions/devices? | Measure latency using short-lived request IDs. |
+| **Retention** | How long needed to fulfill purpose? | Delete temporary location after suggesting an address. |
+| **Recipients** | Who genuinely needs raw data? | Send aggregated results to dashboards instead of per-person tables. |
 
-### 5.4. Đánh giá phương án thay thế: không chỉ hỏi “có cách khác không?”
+### 5.4. Assessing Alternatives: Not Just Asking "Is There Another Way?"
 
-Cần so sánh **hiệu quả đạt mục đích, mức xâm lấn, chi phí vận hành hợp lý, tính khả thi và rủi ro còn lại**. Không phải mọi phương án thay thế đều tương đương, nhưng nhóm phát triển phải giải thích được vì sao phương án ít dữ liệu không đủ.
+Compare **effectiveness in achieving the goal, intrusiveness, reasonable operational cost, feasibility, and residual risk**. Not all alternatives are equal, yet developers must explain why a lower-data option falls short.
 
-Ví dụ: đo lỗi tìm kiếm bằng log chứa toàn bộ từ khóa người dùng sẽ giúp tái hiện một số lỗi, nhưng từ khóa có thể tiết lộ sức khỏe, tài chính hoặc vấn đề gia đình. Có thể thử trước với mã lỗi, thời gian, loại truy vấn, request ID, dữ liệu kiểm thử và khả năng tái hiện bằng môi trường nội bộ. Chỉ khi có nhu cầu được xác định, mới cân nhắc thêm dữ liệu ở phạm vi rất hạn chế cùng cơ chế bảo vệ chặt hơn.
+Example: measuring search bugs with logs holding full user search queries helps reproduce some bugs, but queries can reveal health, financial, or family issues. One can try error codes, timestamps, query types, request IDs, test data, and reproduction in internal environments first. Only when a defined need exists should adding data in a strictly limited scope with tighter protections be considered.
 
-## 6. Kiểm tra tính tương xứng: phạm vi can thiệp có cân bằng?
+## 6. Testing Proportionality: Is the Scope of Intrusion Balanced?
 
-Giả sử xác định GPS cần cho tính năng dẫn đường. Điều đó **không mặc nhiên cho phép** thu vị trí nền khi người dùng không điều hướng, lưu lộ trình nhiều năm hoặc chia sẻ cho mạng quảng cáo. Tính tương xứng đòi hỏi cân nhắc mức độ tác động tới cá nhân so với lợi ích và mục đích hợp lệ thực sự đạt được.
+Suppose GPS is deemed necessary for navigation. That **does not automatically allow** capturing background location when the user is not navigating, keeping routes for years, or sharing with ad networks. Proportionality requires weighing the level of impact on individuals against the actual legitimate benefits and purposes achieved.
 
-### 6.1. Những yếu tố phải cân nhắc
+### 6.1. Factors Requiring Consideration
 
-| Yếu tố | Câu hỏi kiểm tra |
+| Factor | Check Question |
 | --- | --- |
-| **Lợi ích và tính quan trọng của mục đích** | Dữ liệu giúp cung cấp dịch vụ thiết yếu, bảo vệ an toàn hay chỉ tối ưu chi tiết nhỏ? Ai thực sự được lợi? |
-| **Mức xâm lấn** | Dữ liệu có tiết lộ đời sống riêng tư, sức khỏe, quan hệ, vị trí hay hành vi chi tiết không? |
-| **Kỳ vọng hợp lý của người dùng** | Người dùng có thể dự đoán dữ liệu nào sẽ được thu, trong tình huống nào, để phục vụ điều gì? |
-| **Quyền tự quyết và lựa chọn** | Có thể từ chối, thay đổi, dùng phương án khác hoặc rút lại lựa chọn khi áp dụng không? |
-| **Chủ thể dễ bị tổn thương** | Có trẻ em, bệnh nhân hoặc người có nguy cơ bị theo dõi, kỳ thị hay phụ thuộc không? |
-| **Mức độ tự động hóa** | Dữ liệu có dùng để lập hồ sơ, phân loại, suy luận hoặc quyết định ảnh hưởng quyền lợi không? |
-| **Quy mô và tính liên tục** | Thu một lần hay liên tục trong nhiều năm? Có liên kết nhiều nguồn/thiết bị không? |
-| **Bên nhận và khả năng kiểm soát** | Dữ liệu có sang nhà cung cấp quảng cáo, đối tác ngoài nước hoặc nhiều bộ phận nội bộ không? |
-| **Hậu quả nếu sai/lộ** | Có gây lừa đảo, kỳ thị, tổn thất tài chính, nguy hiểm thể chất hay tổn hại lâu dài không? |
-| **Biện pháp giảm thiểu** | Mã hóa, phân quyền, masking, giới hạn retention, giảm độ chi tiết có thật sự giảm rủi ro không? |
-| **Khả năng giải trình** | Có thể chứng minh quyết định và xem lại khi công nghệ hoặc mục đích đổi không? |
+| **Benefit and importance of purpose** | Does the data deliver an essential service, protect safety, or only tweak a minor detail? Who genuinely benefits? |
+| **Degree of intrusion** | Does the data reveal private life, health, relationships, location, or detailed behavior? |
+| **Reasonable user expectations** | Can users predict which data is collected, under what circumstances, and for what? |
+| **Autonomy and choice** | Can users refuse, change, use another option, or withdraw choice where applicable? |
+| **Vulnerable subjects** | Are children, patients, or people at risk of surveillance, stigma, or dependency involved? |
+| **Degree of automation** | Is data used to profile, classify, infer, or make decisions affecting entitlements? |
+| **Scale and continuity** | Collected once or continuously over years? Linked across sources/devices? |
+| **Recipients and control** | Does data flow to ad vendors, foreign partners, or many internal departments? |
+| **Consequences if wrong/leaked** | Could it cause fraud, stigma, financial loss, physical danger, or lasting harm? |
+| **Mitigation measures** | Do encryption, access control, masking, retention limits, and reduced precision genuinely reduce risk? |
+| **Accountability** | Can decisions be proven and revisited when tech or purposes change? |
 
-Không nên coi “giá trị kinh doanh cao” tự động thắng quyền riêng tư của người dùng. Một sản phẩm có thể cần đổi thiết kế hoặc từ bỏ một số cách xử lý dù chúng có tiềm năng tăng doanh thu.
+Do not assume "high business value" automatically overrides user privacy rights. A product may need to redesign or drop certain processing methods even if they carry revenue potential.
 
-### 6.2. Ba câu hỏi thực hành cho tính tương xứng
+### 6.2. Three Practical Questions for Proportionality
 
-**Câu hỏi A — Có giới hạn đúng phạm vi?** Nếu chỉ cần vị trí khi khách mở bản đồ, quyền nền 24/7 thường là phạm vi rộng hơn cần thiết. Nếu chỉ cần một ảnh đơn thuốc, quyền đọc toàn bộ thư viện ảnh gây ra can thiệp không tương ứng.
+**Question A — Properly scoped?** If location is needed only when the customer opens a map, 24/7 background permission is usually broader than necessary. If one prescription photo is needed, permission to read the entire photo library causes disproportionate intrusion.
 
-**Câu hỏi B — Có bảo đảm và lựa chọn phù hợp?** Một công cụ phân tích thu dữ liệu chi tiết của trẻ em và gửi đến nhiều bên nhận sẽ khó bảo vệ hơn nếu thiếu giới hạn truy cập, thông báo phù hợp lứa tuổi và biện pháp giảm dữ liệu.
+**Question B — Appropriate safeguards and choices?** An analytics tool collecting detailed children's data and sending it to multiple recipients is harder to defend if it lacks access limits, age-appropriate notices, and data-minimization measures.
 
-**Câu hỏi C — Có còn hậu quả lớn dù áp dụng biện pháp bảo vệ?** Một thuật toán mã hóa mạnh giảm nguy cơ lộ bản lưu, nhưng không ngăn người có quyền giải mã sử dụng dữ liệu sai mục đích. Nếu nguy cơ lập hồ sơ, kỳ thị hoặc quyết định sai vẫn còn lớn, cần đánh giá lại chính hoạt động xử lý.
+**Question C — Major consequences remain despite safeguards?** Strong encryption lowers storage-breach risk, yet does not stop authorized decryptors from misusing data beyond purpose. If risks of profiling, stigma, or erroneous decisions remain large, reassess the processing activity itself.
 
-### 6.3. Tương xứng không có nghĩa phải đánh đổi quyền bằng một điểm số
+### 6.3. Proportionality Does Not Mean Trading Away Rights via a Score
 
-Có thể dùng ma trận để nhất quán giữa các nhóm, nhưng không nên tạo công thức “lợi ích 8 điểm trừ rủi ro 7 điểm = hợp lệ”. Những yêu cầu pháp lý bắt buộc, giới hạn mục đích, quyền của trẻ em và nguy cơ tổn hại nghiêm trọng không thể tự động được vượt qua bằng một phép cộng trừ. Quyết định cần lập luận định tính, dẫn chứng và người có thẩm quyền phê duyệt theo quy trình áp dụng.
+Matrices can keep teams consistent, but do not invent formulas like "benefit 8 minus risk 7 = valid." Mandatory legal requirements, purpose limits, children's rights, and severe harm risks cannot be automatically overridden by addition and subtraction. Decisions need qualitative reasoning, citations, and authorized approval per applicable workflows.
 
-## 7. Áp dụng theo vòng đời dữ liệu cá nhân
+## 7. Applying Across the Personal Data Lifecycle
 
-Tính cần thiết và tương xứng không chỉ được kiểm tra ở biểu mẫu thu thập. Một trường có thể cần khi xử lý đơn hàng nhưng **không cần tồn tại trong log, bản export, hệ thống phân tích và bản sao lưu lâu dài**.
+Necessity and proportionality are not checked solely on the collection form. A field may be needed when processing an order yet **does not need to exist in logs, exports, analytics systems, and long-term backups**.
 
-| Giai đoạn | Kiểm tra tính cần thiết | Kiểm tra tính tương xứng và biện pháp |
+| Stage | Necessity Check | Proportionality and Safeguard Check |
 | --- | --- | --- |
-| **Xác định mục đích** | Mục đích có cụ thể, phù hợp và tách khỏi mục đích khác? | Lợi ích của mục đích có biện minh được cho mức xử lý dự kiến? |
-| **Thu thập** | Cần những trường nào, độ chi tiết và tần suất ra sao? | Xin đúng thời điểm; có phương án nhập tay, tắt chức năng tùy chọn hoặc dùng dữ liệu ít nhạy cảm? |
-| **Truy cập/sử dụng** | Vai trò nào cần dữ liệu thô? | Phân quyền theo nhiệm vụ, kiểm soát truy xuất hàng loạt, ghi audit tối thiểu. |
-| **Phân tích và suy luận** | Có cần liên kết dữ liệu từng cá nhân hay chỉ cần kết quả tổng hợp? | Tránh hồ sơ hành vi quá chi tiết, đánh giá nguy cơ tái định danh và hậu quả suy luận. |
-| **Chia sẻ** | Bên nhận có thật sự cần từng trường? | Bảo vệ bằng hợp đồng, phân quyền, kênh an toàn, kiểm tra mục đích sử dụng và khả năng chia sẻ tiếp. |
-| **Lưu giữ** | Cần dữ liệu thô trong bao lâu? | Retention theo mục đích, không giữ vô hạn; quản lý cache, backup và log. |
-| **Quyền của chủ thể** | Cần liên kết dữ liệu thế nào để hỗ trợ yêu cầu hợp lệ? | Hỗ trợ truy cập, sửa, hạn chế, xóa, thay đổi lựa chọn theo luật áp dụng mà không thu thêm quá nhiều dữ liệu xác minh. |
-| **Kết thúc xử lý** | Có còn lý do giữ dữ liệu hay cần xóa/ẩn danh? | Xóa có kiểm soát, xử lý bản sao và bên nhận; không làm mất dữ liệu phải giữ vì nghĩa vụ hợp lệ. |
+| **Purpose definition** | Is purpose specific, appropriate, and separated from other purposes? | Does the purpose's benefit justify the planned processing level? |
+| **Collection** | Which fields are needed, at what precision and frequency? | Request at the right moment; offer manual entry, disable optional features, or use less sensitive data? |
+| **Access/use** | Which roles need raw data? | Role/task authorization, bulk-access control, minimal audit logs. |
+| **Analysis and inference** | Need individual-level linkage or only aggregated outputs? | Avoid overly detailed behavioral profiles, assess re-identification risk and inference consequences. |
+| **Sharing** | Does the recipient truly need each field? | Protect via contracts, access control, secure channels, check usage purpose and onward sharing. |
+| **Retention** | How long is raw data needed? | Purpose-based retention, no indefinite storage; manage caches, backups, and logs. |
+| **Subject rights** | How must data be linked to support valid requests? | Support access, rectification, restriction, deletion, choice changes per applicable law without over-collecting verification data. |
+| **End of processing** | Any remaining reason to keep or need deletion/anonymization? | Controlled deletion, handle copies and recipients; do not lose data required for valid obligations. |
 
-### 7.1. Khi quyết định lưu giữ
+### 7.1. When Deciding Retention
 
-“Có khả năng có ích cho phân tích trong tương lai” không phải cách xác định thời hạn lưu. Cần phân biệt các phần: dữ liệu phục vụ giao dịch đang diễn ra, dữ liệu cần cho bảo hành/hỗ trợ khi có cơ sở, dữ liệu cần cho nghĩa vụ lưu giữ cụ thể và dữ liệu tùy chọn cho phân tích. Mỗi phần có thể có hạn lưu và mức truy cập khác nhau.
+"Might be useful for future analytics" is not a way to set retention periods. Separate parts: data serving active transactions, data needed for warranty/support on a valid basis, data needed for specific retention obligations, and optional analytics data. Each part may have different retention limits and access levels.
 
-Đối với backup, cần thiết kế lịch xóa/ghi đè và quy trình khôi phục sao cho dữ liệu đã hết hạn không được âm thầm đưa trở lại môi trường hoạt động. Cần ghi nhận các giới hạn kỹ thuật và pháp lý về xóa với minh bạch phù hợp.
+For backups, design deletion/overwrite schedules and restore procedures so expired data is not silently reintroduced into live environments. Record technical and legal deletion limits with appropriate transparency.
 
-### 7.2. Khi quyết định chia sẻ
+### 7.2. When Deciding Sharing
 
-Ví dụ đối tác giao hàng cần tên người nhận, điểm giao và phương thức liên hệ; họ thường không cần toàn bộ lịch sử mua sắm hoặc phân tích hành vi của người đặt. Việc dữ liệu được chuyển qua HTTPS không tự làm cho **số trường chia sẻ** trở nên cần thiết. Đánh giá phải xem cả cách đối tác sử dụng, lưu giữ và chia sẻ tiếp.
+For instance, a delivery partner needs the recipient's name, drop-off point, and contact method; they typically do not need the orderer's entire purchase history or behavioral analytics. Transmitting over HTTPS does not make the **number of shared fields** necessary. Assessments must examine how partners use, retain, and onward-share data.
 
-## 8. Phân tích phương án thay thế một cách có cấu trúc
+## 8. Structured Alternative Analysis
 
-Để tránh lập luận cảm tính, lập bảng cho **ít nhất hai hoặc ba phương án**, trong đó có phương án ít xâm lấn hơn và phương án không xử lý dữ liệu khi thực tế khả thi.
+To avoid gut-feel arguments, tabulate **at least two or three options**, including a less intrusive option and a no-data-processing option where practically feasible.
 
-### 8.1. Mẫu bảng so sánh
+### 8.1. Comparison Table Template
 
-| Tiêu chí | A — Không thu dữ liệu mới | B — Thu tối thiểu | C — Thu dữ liệu chi tiết |
+| Criterion | A — No New Data Collected | B — Minimal Collection | C — Detailed Collection |
 | --- | --- | --- | --- |
-| Mục tiêu đạt được | Kết quả có thể giảm, cần mô tả cụ thể | Đạt phần lớn mục tiêu hợp lý | Có thể tăng độ chính xác/chức năng |
-| Dữ liệu xử lý | Dữ liệu sẵn có hoặc đầu vào thủ công | Nhóm dữ liệu, sự kiện có chọn lọc, dữ liệu theo phiên | Dữ liệu thô, lịch sử chi tiết, định danh ổn định |
-| Khả năng nhận diện | Thường thấp hơn nếu không phát sinh liên kết mới | Phụ thuộc cách thiết kế mã tham chiếu và mức tổng hợp | Thường tăng nếu gắn ID xuyên phiên |
-| Bên nhận | Hạn chế | Chỉ thành phần cần thiết | Có thể cần thêm nền tảng phân tích/bên thứ ba |
-| Tác động riêng tư | Cần đánh giá nhưng thường ít hoạt động xử lý hơn | Có thể cân bằng mục tiêu và quyền riêng tư | Cần biện minh cao và kiểm soát mạnh hơn |
-| Chi phí/khả thi | Có thể phải cải tiến UX | Có thêm công việc thiết kế và kiểm thử | Có thể thuận tiện cho analytics nhưng tăng trách nhiệm và rủi ro |
-| Quyết định | Chấp nhận nếu đủ đáp ứng mục đích | Ưu tiên khi đủ đáp ứng mục đích | Chỉ xem xét nếu phần tăng thêm thực sự cần, hợp lệ và tương xứng |
+| Goal achieved | Outcome may be reduced, must specify concretely | Meets most reasonable objectives | May increase accuracy/functionality |
+| Data processed | Existing data or manual input | Data categories, selective events, session-scoped data | Raw data, detailed history, persistent identifiers |
+| Identifiability | Usually lower if no new linkage arises | Depends on reference ID design and aggregation level | Usually increases if attaching cross-session IDs |
+| Recipients | Limited | Necessary components only | May require extra analytics platforms/third parties |
+| Privacy impact | Needs assessment but usually fewer processing acts | Can balance goals and privacy | Requires high justification and stronger controls |
+| Cost/feasibility | May require UX improvements | Extra design and testing work | Convenient for analytics yet raises duties and risks |
+| Decision | Accept if sufficient for goal | Prefer when sufficient for goal | Consider only if increment is truly needed, valid, and proportionate |
 
-Kết luận cần giải thích **vì sao phương án ít xâm lấn hơn không đáp ứng**, nếu nhóm chọn cách xử lý nhiều dữ liệu hơn. Không thể chỉ viết “phương án C chính xác hơn” mà không cho biết chính xác hơn bao nhiêu, có ý nghĩa gì và ảnh hưởng quyền riêng tư tăng như thế nào.
+The conclusion must explain **why less intrusive options fall short** if the team picks an approach processing more data. Do not just write "Option C is more accurate" without showing how much more accurate, why it matters, and how privacy impacts increase.
 
-### 8.2. Cách thu thập bằng chứng
+### 8.2. How to Gather Evidence
 
-- **Thử nghiệm chức năng với dữ liệu giả hoặc dữ liệu đã được phép sử dụng:** Đo phương án ít dữ liệu có đáp ứng mục tiêu thực tế không.
-- **Ngưỡng chất lượng từ yêu cầu sản phẩm:** Xác định trước mức độ chính xác/tốc độ tối thiểu cần thiết, tránh đặt ngưỡng sau khi đã chọn giải pháp nhiều dữ liệu.
-- **Đo phạm vi dữ liệu:** Bao nhiêu trường, bao nhiêu phiên, bao nhiêu ngày, có định danh trực tiếp không.
-- **Đánh giá rủi ro:** Xem kịch bản lộ, truy cập sai, tái định danh, sử dụng sai mục đích, kết quả dự đoán sai.
-- **Khả năng hỗ trợ quyền:** Có thể tìm, xuất, sửa, xóa theo yêu cầu hợp lệ và xử lý dữ liệu bên thứ ba không.
-- **Ý kiến người liên quan:** Khi phù hợp, tham vấn đại diện người dùng, nhóm bị ảnh hưởng, nhân sự quản trị dữ liệu và người chuyên trách quyền riêng tư.
+- **Functional testing with synthetic or authorized data:** Measure whether low-data options meet real-world goals.
+- **Quality thresholds from product requirements:** Set minimum needed accuracy/speed upfront, avoiding setting thresholds after picking a heavy-data solution.
+- **Measure data scope:** How many fields, sessions, days, any direct identifiers.
+- **Risk assessment:** Check scenarios of breach, wrong access, re-identification, misuse, inaccurate predictions.
+- **Rights support capability:** Can data be found, exported, corrected, deleted upon valid requests, and handled at third parties?
+- **Stakeholder input:** Where appropriate, consult user representatives, affected groups, data governance staff, and privacy specialists.
 
-## 9. Ví dụ chi tiết: ứng dụng giao hàng xin quyền vị trí
+## 9. Detailed Example: Delivery App Requesting Location Permission
 
-Giả sử ứng dụng muốn giúp người mua chọn nhanh địa chỉ nhận hàng. Phương án ban đầu là xin quyền GPS chính xác và chạy nền từ lúc mở app, giữ lịch sử vị trí 12 tháng để “cải thiện đề xuất”.
+Suppose an app wants to help buyers quickly choose a delivery address. The initial proposal requests precise GPS running in the background from app launch, keeping 12-month location history to "improve suggestions."
 
-### 9.1. Tách mục đích
+### 9.1. Separating Purposes
 
-| Thành phần | Mục đích được đề xuất | Nhận định ban đầu |
+| Component | Proposed Purpose | Initial Finding |
 | --- | --- | --- |
-| Gợi ý địa chỉ hiện tại | Điền gần đúng địa chỉ trên biểu mẫu | Có thể có nhu cầu xử lý vị trí, nhưng không nhất thiết cần GPS nền. |
-| Theo dõi tài xế giao hàng | Cập nhật trạng thái giao đơn | Đây là luồng khác, chủ thể và phạm vi quyền khác; cần đánh giá riêng. |
-| Phân tích cửa hàng phù hợp | Tổng hợp nhu cầu theo khu vực | Có thể xử lý dữ liệu theo vùng thay vì theo dõi cá nhân liên tục. |
-| Gợi ý quảng cáo dựa trên hành trình | Lập hồ sơ vị trí | Là mục đích riêng; không được mượn lý do “giao hàng” để biện minh. |
+| Suggest current address | Pre-fill approximate address on form | May justify location processing, but does not necessarily need background GPS. |
+| Track delivery driver | Update order delivery status | Separate flow, different subjects and permission scope; needs separate assessment. |
+| Analyze suitable stores | Aggregate demand by area | Can process regional data rather than tracking individuals continuously. |
+| Ad suggestions based on route | Build location profiles | Distinct purpose; cannot borrow "delivery" rationale to justify. |
 
-### 9.2. So sánh ba phương án
+### 9.2. Comparing Three Options
 
-| Phương án | Khả năng đạt mục tiêu gợi ý địa chỉ | Dữ liệu và tác động | Quyết định sơ bộ |
+| Option | Ability to Suggest Address | Data and Impact | Preliminary Decision |
 | --- | --- | --- | --- |
-| **A. Nhập địa chỉ thủ công** | Đạt chức năng đặt hàng, nhưng có thể tốn thao tác | Không yêu cầu GPS; người dùng chủ động cung cấp địa chỉ cần giao | Cần giữ làm lựa chọn cơ bản. |
-| **B. Vị trí khi người dùng bấm “Dùng vị trí hiện tại”** | Hỗ trợ điền nhanh, có thể cần người dùng xác nhận | Chỉ truy cập tại thời điểm cần; không cần tự lưu lịch sử liên tục | Có cơ sở để xem xét chấp thuận khi các điều kiện khác được đáp ứng. |
-| **C. GPS chính xác luôn bật ở nền, lưu 12 tháng** | Không chứng minh được lợi ích bổ sung đáng kể cho việc điền địa chỉ | Lộ lịch trình dài hạn; tăng rủi ro theo dõi và tái sử dụng | Không vượt qua đánh giá cần thiết/tương xứng cho mục đích này theo dữ kiện giả định. |
+| **A. Manual address entry** | Achieves ordering function, though may take extra taps | No GPS required; user actively supplies delivery address | Must keep as baseline choice. |
+| **B. Location when user taps "Use current location"** | Speeds up entry, may require user confirmation | Accessed only when needed; no need to store continuous history | Basis exists to consider approval when other conditions are met. |
+| **C. Always-on background precise GPS, 12-month retention** | Fails to prove notable added benefit for filling addresses | Exposes long-term movements; heightens tracking and reuse risks | Fails necessity/proportionality assessment for this purpose under hypothetical facts. |
 
-### 9.3. Thiết kế thay thế
+### 9.3. Alternative Design
 
-1. Mặc định hiển thị **nhập địa chỉ** và chọn trên bản đồ, không yêu cầu GPS khi mở ứng dụng.
-2. Khi người dùng bấm **Dùng vị trí hiện tại**, giải thích ngắn, xin phạm vi quyền phù hợp với tính năng và kiểm tra lựa chọn đã cấp.
-3. Ưu tiên mức độ chính xác đủ dùng; nếu cần tọa độ chính xác cho điểm đón cụ thể thì giải thích tại thời điểm cần.
-4. Hiển thị địa chỉ gợi ý để người dùng sửa hoặc xác nhận.
-5. Không kích hoạt thu vị trí nền chỉ để điền biểu mẫu.
-6. Không đưa tọa độ chính xác vào log, SDK marketing, ticket hỗ trợ hoặc kho phân tích theo mặc định.
-7. Chỉ lưu phần địa chỉ cần cho đơn hàng và xóa dữ liệu vị trí tạm khi không còn mục đích.
+1. By default display **address entry** and map picker, without requesting GPS at app launch.
+2. When user taps **Use current location**, briefly explain, request permission scope suited to the feature, and check granted choice.
+3. Prefer sufficient precision; if exact coordinates are needed for a specific pickup point, explain at the moment needed.
+4. Display suggested address for user edit or confirmation.
+5. Do not activate background location capture just to fill a form.
+6. Exclude exact coordinates from logs, marketing SDKs, support tickets, or analytics stores by default.
+7. Retain only the address portion needed for the order and delete temporary location data once purpose ends.
 
-**Kết luận mẫu:** “Cần xử lý vị trí trong phiên khi người dùng chủ động yêu cầu để gợi ý địa chỉ; không có bằng chứng tính cần thiết của GPS nền và lưu lịch sử 12 tháng cho mục đích này. Chọn phương án B cùng lựa chọn nhập tay A, giới hạn phạm vi, truy cập, bên nhận và retention.” Đây là kết luận dựa trên giả định ví dụ, không thay thế kiểm tra luật hoặc ứng dụng thực tế.
+**Sample conclusion:** "Session location processing on active user request is needed to suggest addresses; no evidence of necessity for background GPS and 12-month history for this purpose. Select Option B alongside manual entry Option A, limiting scope, access, recipients, and retention." This conclusion rests on example assumptions and does not replace legal review or real-app checks.
 
-## 10. Ví dụ dữ liệu trẻ em và dữ liệu nhạy cảm
+## 10. Examples with Children's Data and Sensitive Data
 
-### 10.1. Phân tích hiệu quả học tập
+### 10.1. Learning Effectiveness Analytics
 
-Một nền tảng học dành cho học sinh muốn đo xem bài nào khó để giáo viên hỗ trợ. Phương án ban đầu ghi **mọi thao tác chuột, thời điểm mở trang, nội dung chat, vị trí và định danh ổn định**, rồi lưu vô thời hạn.
+A student learning platform wants to measure which lessons are hard so teachers can assist. The initial proposal records **every mouse click, page open timestamp, chat contents, location, and persistent ID**, storing them indefinitely.
 
-**Kiểm tra cần thiết:** Để xác định bài khó, có thể chỉ cần số lần thử và kết quả theo câu hỏi, tổng hợp theo lớp hoặc nhóm đủ lớn. Không thấy lý do cần GPS, nội dung chat riêng tư hoặc liên kết lịch sử duyệt từ nhiều dịch vụ. Khi cần hỗ trợ một học sinh cụ thể, giáo viên được phân quyền có thể xem tiến độ theo mục đích, không cần kho tracking toàn bộ hành vi.
+**Necessity check:** To spot hard lessons, attempt counts and per-question scores aggregated by class or sufficiently large cohorts may suffice. No reason appears for GPS, private chat contents, or linking browsing history across services. When a specific student needs help, authorized teachers can view progress per purpose without a full behavioral tracking warehouse.
 
-**Kiểm tra tương xứng:** Trẻ em có thể chịu tác động lâu dài từ việc lập hồ sơ, xếp nhãn năng lực hoặc dự đoán sức khỏe tâm lý. Cần xem kỳ vọng của trẻ/người đại diện, tính minh bạch phù hợp độ tuổi, quyền người học, nguy cơ lộ hồ sơ và quyền xem của giáo viên/đối tác. Không nên đưa dữ liệu trẻ em vào quảng cáo chỉ vì SDK analytics đang có sẵn.
+**Proportionality check:** Children may suffer lasting impacts from profiling, ability labeling, or mental health predictions. Consider expectations of children/representatives, age-appropriate transparency, learner rights, record exposure risks, and teacher/partner viewing rights. Do not feed children's data into ads just because an analytics SDK is already present.
 
-**Thiết kế có thể chấp nhận để đánh giá tiếp:** Thu kết quả học tập thật sự cần, dùng mã tham chiếu trong xử lý kỹ thuật, tổng hợp cho dashboard cấp lớp, phân quyền giáo viên theo lớp, hạn chế thời gian lưu sự kiện chi tiết, kiểm thử tái định danh ở nhóm nhỏ và thiết lập quy trình xử lý quyền của trẻ/người đại diện theo pháp luật.
+**Acceptable design for further assessment:** Collect genuinely needed learning outcomes, use reference codes in technical processing, aggregate for class-level dashboards, scope teacher access by class, limit retention of granular events, test small-group re-identification, and establish rights workflows for children/representatives per law.
 
-### 10.2. Ứng dụng sức khỏe: dữ liệu chỉ cần ở phạm vi nào?
+### 10.2. Health App: How Narrow Should Data Scope Be?
 
-Giả sử ứng dụng nhắc lịch uống thuốc muốn xin toàn bộ bệnh án để gửi nhắc nhở. Cần hỏi: liệu chỉ **tên thuốc, lịch uống và thông báo do người dùng tự thiết lập** có đủ không? Nếu đủ, thu toàn bộ chẩn đoán, lịch xét nghiệm, danh bạ người thân là vượt nhu cầu. Ngay cả với dữ liệu thuốc cần thiết, việc đưa nguyên tên bệnh vào thông báo trên màn hình khóa có thể làm lộ thông tin riêng tư.
+Suppose a medication-reminder app wants the entire medical record to send reminders. Ask: are **medication name, schedule, and user-set alerts** enough? If so, collecting full diagnoses, lab schedules, and relative contacts exceeds need. Even with needed medication data, putting the full disease name in lock-screen notifications can expose private information.
 
-Biện pháp tương xứng có thể gồm xử lý lịch cục bộ, thông báo chung không hiện chi tiết nhạy cảm, bảo vệ bản lưu, giới hạn quyền truy cập và cơ chế xóa. Khi có nhu cầu kết nối hồ sơ y tế, cần đánh giá riêng cơ sở xử lý, người nhận và rủi ro với từng loại thông tin.
+Proportionate measures may include local schedule processing, generic alerts hiding sensitive details, storage protection, access restriction, and deletion mechanisms. When linking health records is needed, separately assess processing basis, recipients, and risks per information type.
 
-## 11. Đánh giá tác động đến quyền và lợi ích của cá nhân
+## 11. Assessing Impact on Individuals' Rights and Interests
 
-DPIA/PIA không nên dừng ở rủi ro “server có thể bị hack”. Cần xem **hậu quả đến người thật** nếu dữ liệu bị lộ, sai lệch, sử dụng ngoài mục đích hoặc nếu hệ thống đưa ra kết luận không chính xác.
+A DPIA/PIA must not stop at "the server could get hacked." Examine **real-world consequences to people** if data is exposed, inaccurate, used out of purpose, or if the system produces erroneous conclusions.
 
-| Loại tác động | Tình huống minh họa | Điều cần xem xét |
+| Impact Type | Illustrative Scenario | Points to Examine |
 | --- | --- | --- |
-| **Mất bí mật đời tư** | Lộ địa chỉ, kết quả khám, lịch sử tìm kiếm | Ai có thể biết điều gì, đối tượng có nhận diện được không? |
-| **Theo dõi và mất quyền tự quyết** | GPS hoặc hành vi truy cập liên tục được liên kết | Người dùng có lựa chọn thực chất, biết về theo dõi và giới hạn được phạm vi không? |
-| **Thiệt hại tài chính và gian lận** | Lộ giấy tờ định danh, thông tin tài chính | Dữ liệu có thể được dùng để mạo danh, chiếm đoạt hay lừa đảo không? |
-| **Kỳ thị hoặc ảnh hưởng cơ hội** | Hồ sơ sức khỏe, dự đoán kết quả học tập, xếp hạng cá nhân | Có quyết định ảnh hưởng đến việc làm, giáo dục, dịch vụ hoặc đối xử công bằng không? |
-| **An toàn thể chất** | Công khai địa chỉ nơi trú ẩn hoặc vị trí chi tiết | Có nguy cơ bị tìm kiếm, quấy rối hoặc bạo lực không? |
-| **Tác động với trẻ em/người yếu thế** | Lưu hồ sơ học tập, hành vi, vị trí dài hạn | Tổn hại có thể kéo dài và khó khắc phục; ai có quyền đại diện và hỗ trợ? |
-| **Mất tính chính xác/toàn vẹn** | Sai hồ sơ y tế, dữ liệu bị gắn nhầm người | Có dẫn tới quyết định hoặc hành động sai ảnh hưởng người liên quan không? |
-| **Không thực hiện được quyền** | Dữ liệu nằm ở nhiều nhà cung cấp không thể xác định | Có tìm, truy xuất, sửa, hạn chế hoặc xóa theo quy định được không? |
+| **Loss of privacy confidentiality** | Exposure of address, exam results, search history | Who can learn what, can subjects be identified? |
+| **Tracking and loss of autonomy** | Continuous GPS or access behavior linked | Do users have real choice, know of tracking, and limit scope? |
+| **Financial harm and fraud** | Exposure of ID documents, financial info | Can data be used for impersonation, takeover, or scams? |
+| **Stigma or opportunity loss** | Health profiles, learning predictions, personal rankings | Do decisions affect jobs, education, services, or fair treatment? |
+| **Physical safety** | Publishing shelter addresses or exact location | Is there risk of stalking, harassment, or violence? |
+| **Impact on children/vulnerable people** | Long-term learning, behavior, location profiling | Harm can persist and be hard to undo; who represents and assists? |
+| **Loss of accuracy/integrity** | Wrong medical record, data attached to wrong person | Can it cause erroneous decisions or actions affecting people? |
+| **Inability to exercise rights** | Data sits across unidentifiable vendors | Can data be found, retrieved, fixed, restricted, or deleted per rules? |
 
-Đánh giá nên ghi cả **mức độ nghiêm trọng** và **khả năng xảy ra** theo phương pháp nhất quán; đối với rủi ro hiếm nhưng gây hại cực kỳ lớn, vẫn cần xem xét và kiểm soát phù hợp. Đừng dùng số lượng lớn người bị ảnh hưởng như tiêu chí duy nhất: dữ liệu của một người có thể gây hậu quả nghiêm trọng.
+Assessments should record both **severity** and **likelihood** consistently; for rare yet extremely harmful risks, appropriate scrutiny and controls remain required. Never use large headcount as the sole criterion: one person's data can cause severe consequences.
 
-## 12. Rủi ro ban đầu, biện pháp kiểm soát và rủi ro còn lại
+## 12. Initial Risk, Safeguards, and Residual Risk
 
-Đánh giá tính tương xứng có thể thay đổi khi có những biện pháp giảm thiểu thực chất. Nhưng **không được dùng biện pháp bảo vệ để bỏ qua câu hỏi tính cần thiết**.
+Proportionality assessments can change when substantive mitigations exist. However, **never use safeguards to skip the necessity question**.
 
-| Rủi ro được nhận diện | Biện pháp giảm thiểu | Giới hạn cần thừa nhận |
+| Identified Risk | Mitigation Measure | Limit to Acknowledge |
 | --- | --- | --- |
-| GPS chính xác liên tục tiết lộ hành trình | Chỉ truy cập khi dùng chức năng, giảm độ chính xác, không lưu lịch sử | Vị trí gần đúng qua nhiều ngày vẫn có thể cho thấy thói quen. |
-| Truy cập quá rộng dữ liệu sức khỏe | Phân quyền theo vai trò/mục đích, mã hóa trường, audit | Người có quyền hợp lệ vẫn có thể lạm dụng; cần giám sát và quy trình xử lý. |
-| Analytics liên kết người dùng lâu dài | Dùng dữ liệu tổng hợp, giảm định danh, giới hạn retention | Nhóm nhỏ hoặc nhiều nguồn có thể khiến dữ liệu tái định danh. |
-| Dữ liệu trẻ em bị chia sẻ ngoài mục đích | Không gửi SDK quảng cáo, kiểm soát API, giới hạn đối tác | Có thể còn rủi ro từ log, backup, quyền người dùng khác. |
-| Bản xuất CSV chứa dữ liệu cá nhân | Chặn xuất hàng loạt mặc định, phê duyệt quyền, thời hạn hết hiệu lực | File đã tải có thể bị sao chép; cần chính sách sử dụng và giám sát. |
-| Yêu cầu xóa bỏ sót bản sao | Data lineage, retention, quy trình xử lý backup/đối tác | Một số bản lưu có thể còn thời hạn nghĩa vụ hợp lệ; cần ghi nhận rõ. |
+| Continuous exact GPS reveals routes | Access only during feature use, reduce precision, do not store history | Approximate location over many days can still reveal habits. |
+| Overly broad access to health data | Role/purpose access control, field encryption, audit | Authorized users can still misuse; needs monitoring and workflows. |
+| Analytics links users long-term | Use aggregated data, reduce identifiers, limit retention | Small cohorts or multiple sources can re-identify data. |
+| Children's data shared beyond purpose | Do not send to ad SDKs, control APIs, limit partners | Risks may remain in logs, backups, other users' permissions. |
+| CSV exports contain personal data | Block bulk export by default, permission approvals, expiry | Downloaded files can be copied; needs usage policy and monitoring. |
+| Deletion requests miss copies | Data lineage, retention, backup/partner workflows | Some copies may retain valid legal hold windows; document clearly. |
 
-### 12.1. Phân biệt ba trạng thái quyết định
+### 12.1. Distinguishing Three Decision States
 
-- **Phải thay đổi/loại bỏ:** Dữ liệu hoặc hoạt động không cần thiết, không có cơ sở xử lý phù hợp, mục đích quá mơ hồ hoặc xâm lấn vượt mức có thể biện minh.
-- **Có thể triển khai kèm điều kiện:** Hoạt động cần thiết, phạm vi được giảm, kiểm soát đã định nghĩa, rủi ro còn lại có thể được chấp nhận trong khuôn khổ áp dụng và điều kiện được kiểm chứng trước go-live.
-- **Chưa thể quyết định:** Thiếu bản đồ dữ liệu, bằng chứng phương án thay thế, thông tin SDK, đánh giá pháp lý hoặc chưa biết rủi ro có thể giảm đến đâu.
+- **Must modify/eliminate:** Data or activity is unnecessary, lacks a suitable processing basis, purpose is too vague, or intrusion exceeds defensible bounds.
+- **Deployable with conditions:** Activity is necessary, scope reduced, controls defined, residual risk acceptable within applicable framework, and conditions verified pre-launch.
+- **Unable to decide yet:** Missing data map, alternative evidence, SDK details, legal review, or unknown extent of risk reduction.
 
-Quyết định “chấp nhận rủi ro” về mặt nội bộ **không cho phép vượt qua yêu cầu pháp luật bắt buộc**. Nếu mức rủi ro còn lại cao hoặc quy định yêu cầu thủ tục đặc biệt, cần chuyển cấp, tham vấn hoặc thực hiện bước tiếp theo theo khuôn khổ áp dụng trước khi triển khai.
+An internal "risk acceptance" decision **never permits overriding mandatory legal requirements**. If residual risk remains high or rules require special procedures, escalate, consult, or perform next steps under the applicable framework before launch.
 
-## 13. Mẫu ghi nhận đánh giá có thể áp dụng trong dự án
+## 13. Assessment Recording Template for Projects
 
-Một kết luận kiểu “đã review DPIA” không đủ để người khác kiểm tra. Nên có bản ghi cho từng mục đích/hoạt động quan trọng, lưu cùng tài liệu thiết kế và người có thẩm quyền phê duyệt.
+A note saying "DPIA reviewed" is insufficient for others to verify. Maintain a record for each major purpose/activity alongside design docs and authorized approvers.
 
-### 13.1. Ví dụ YAML minh họa
+### 13.1. Illustrative YAML Example
 
 ```yaml
 assessment_id: DPIA-DEMO-004
 feature: suggest_delivery_address
-purpose: goi_y_dia_chi_theo_yeu_cau_nguoi_dung
+purpose: suggest_address_on_user_request
 legal_basis_review:
   status: needs_jurisdiction_specific_confirmation
 data_subjects: [customers]
@@ -381,23 +381,23 @@ approval: pending
 reassessment_trigger: new_tracking_purpose_or_data_recipient
 ```
 
-**Đây là dữ liệu giả để học tập.** Các giá trị như `approved`, `conditionally_acceptable` hay thời hạn lưu là quyết định nội bộ minh họa, không tự bảo đảm tuân thủ pháp luật. Việc thiếu cơ sở xử lý đã xác nhận phải được xử lý trước khi đưa hoạt động tương ứng vào vận hành.
+**This is synthetic data for learning.** Values like `approved`, `conditionally_acceptable`, or retention periods are illustrative internal decisions and do not automatically ensure legal compliance. Missing confirmed processing bases must be resolved prior to operating the corresponding activity.
 
-### 13.2. Bằng chứng cần liên kết vào bản ghi
+### 13.2. Evidence to Link to the Record
 
-- Sơ đồ luồng dữ liệu và danh mục trường theo từng mục đích.
-- Tài liệu yêu cầu tính năng và lý do không thể bỏ trường dữ liệu.
-- Kết quả so sánh phương án thay thế; thước đo hiệu quả đã thống nhất.
-- Cấu hình SDK, quyền truy cập, chính sách log, retention, hợp đồng hoặc thông tin bên nhận.
-- Rủi ro và hậu quả với chủ thể, gồm cả người dễ bị tổn thương khi liên quan.
-- Danh sách biện pháp cần hoàn thành trước triển khai và kết quả kiểm thử.
-- Ý kiến đầu mối privacy/pháp lý, quyết định của người có thẩm quyền và ngày cần rà soát lại.
+- Data flow diagram and field inventory per purpose.
+- Feature requirements doc and rationale why fields cannot be omitted.
+- Alternative comparison results; agreed effectiveness metrics.
+- SDK configs, access permissions, log policies, retention, contracts, or recipient details.
+- Risks and consequences to subjects, including vulnerable groups where relevant.
+- List of pre-launch required measures and test results.
+- Privacy/legal opinions, authorized approver decision, and next review date.
 
-**Không đưa dữ liệu cá nhân thật vào bản đánh giá** nếu chỉ cần mô tả schema, số lượng ước tính và một vài ví dụ giả. Bản DPIA/PIA cũng có thể chứa thông tin nhạy cảm về hệ thống và rủi ro, cần phân quyền truy cập và quản lý phiên bản.
+**Do not include real personal data in assessments** when schema descriptions, estimated counts, and a few synthetic examples suffice. DPIA/PIA records may also contain sensitive system and risk info, requiring access controls and versioning.
 
-## 14. Ví dụ kiểm soát tự động ở quy trình phát triển
+## 14. Automated Check Example in Development Workflows
 
-Kiểm tra bằng con người là thiết yếu, nhưng có thể dùng công cụ hỗ trợ phát hiện các trường mới chưa được đánh giá. Ví dụ dưới đây là **pseudocode TypeScript** để gợi ý yêu cầu rà soát, không phải bộ máy quyết định hợp pháp hay tương xứng:
+Human review is essential, yet tooling can help flag new unassessed fields. Below is **TypeScript pseudocode** to suggest review triggers, not a legality or proportionality decision engine:
 
 ```ts
 type ReviewResult = "review_required" | "ready_for_human_review";
@@ -436,101 +436,101 @@ function checkDpiaEvidence(change: ProcessingChange): ReviewResult {
 }
 ```
 
-Kết quả `ready_for_human_review` nghĩa là có các phần tài liệu tối thiểu để người có thẩm quyền xem xét, **không phải đã đạt yêu cầu**. Các cờ phải xuất phát từ nguồn đáng tin cậy trong quy trình thay đổi thiết kế. Trường hợp tăng rủi ro có thể nằm ngoài danh sách này, nên code review và rà soát quyền riêng tư vẫn cần thiết.
+`ready_for_human_review` means minimum doc parts exist for authorized human review, **not that requirements are passed**. Flags must originate from trusted sources in the design-change workflow. Risk-increasing cases can fall outside this list, so code reviews and privacy reviews remain necessary.
 
-### 14.1. Các điểm chặn trong vòng đời phát triển
+### 14.1. Checkpoints in the Development Lifecycle
 
-1. **Khi xác định yêu cầu:** Mỗi mục đích xử lý mới phải có chủ sở hữu và bảng trường dữ liệu.
-2. **Khi review thiết kế:** So sánh phương án ít xâm lấn; rà soát tính cần thiết và phạm vi truy cập/chia sẻ.
-3. **Khi sửa schema hoặc API:** Kiểm tra trường mới, nguồn dữ liệu mới, thay đổi đối tượng nhận, SDK và retention.
-4. **Trước phát hành:** Xác minh biện pháp giảm thiểu bằng test chức năng, quyền truy cập, network và dữ liệu trong log.
-5. **Sau phát hành:** Theo dõi rủi ro thực tế, phát hiện thu thập ngoài dự tính, phản hồi yêu cầu người dùng và đánh giá lại khi thay đổi.
+1. **At requirements definition:** Every new processing purpose must have an owner and field table.
+2. **At design review:** Compare less intrusive options; review necessity and access/sharing scope.
+3. **When editing schemas or APIs:** Check new fields, data sources, recipient changes, SDKs, and retention.
+4. **Before release:** Verify mitigations via functional, authorization, network, and log-data tests.
+5. **Post-release:** Monitor real risks, detect unintended capture, respond to user requests, and re-assess on changes.
 
-## 15. Vai trò và trách nhiệm trong đánh giá
+## 15. Roles and Responsibilities in Assessment
 
-Tính cần thiết và tương xứng không nên do một nhóm tự tuyên bố. Các bên nhìn thấy những khía cạnh khác nhau:
+Necessity and proportionality should not be declared unilaterally by one team. Stakeholders see different angles:
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical Responsibilities |
 | --- | --- |
-| **Product owner** | Xác định mục đích, lợi ích hợp lệ, yêu cầu chức năng và tiêu chí thành công. |
-| **Kỹ thuật/kiến trúc** | Vẽ luồng dữ liệu, đưa phương án ít xâm lấn, đánh giá khả thi và triển khai kiểm soát. |
-| **Data/analytics** | Chứng minh mức chi tiết, độ chính xác, khả năng tổng hợp thực sự cần để trả lời câu hỏi phân tích. |
-| **Security** | Đánh giá truy cập, truyền/lưu, lạm dụng quyền, rò rỉ, kiểm soát và nguy cơ còn lại. |
-| **Privacy/DPO hoặc đầu mối bảo vệ dữ liệu** | Rà soát tác động đến quyền của cá nhân, tính cần thiết/tương xứng, mục đích và biện pháp bảo vệ. |
-| **Pháp lý/tuân thủ** | Xác định cơ sở xử lý, yêu cầu với dữ liệu nhạy cảm/trẻ em, nghĩa vụ đặc thù và thủ tục áp dụng. |
-| **Bên vận hành/nhà cung cấp** | Xác nhận cấu hình xử lý thực tế, trường nhận, retention, quyền truy cập và khả năng xóa. |
-| **Người phê duyệt có thẩm quyền** | Ra quyết định có điều kiện dựa trên hồ sơ, chấp nhận hoặc yêu cầu xử lý rủi ro trong phạm vi pháp luật. |
+| **Product owner** | Define purpose, legitimate benefit, functional needs, and success criteria. |
+| **Engineering/architecture** | Map data flows, propose less intrusive options, assess feasibility, and implement controls. |
+| **Data/analytics** | Prove granularity, accuracy, and aggregation level actually needed to answer analytical questions. |
+| **Security** | Assess access, transit/storage, privilege abuse, leakage, controls, and remaining hazards. |
+| **Privacy/DPO or data protection lead** | Review impacts on individual rights, necessity/proportionality, purpose, and safeguards. |
+| **Legal/compliance** | Determine processing basis, rules for sensitive/children's data, special duties, and applicable procedures. |
+| **Operations/vendors** | Confirm real processing configurations, received fields, retention, access rights, and deletability. |
+| **Authorized approver** | Make conditional decisions based on dossiers, accept or require risk treatment within legal bounds. |
 
-Nếu thành phần dữ liệu hoặc luồng xử lý chưa được mô tả đủ, nhóm privacy không thể đánh giá chỉ dựa trên tên tính năng. Ngược lại, đội kỹ thuật cần nhận được quyết định cụ thể như **bỏ trường GPS nền**, **tắt capture body trong APM**, **giảm retention**, thay vì nhận xét chung “cần bảo mật tốt hơn”.
+If data components or flows are under-described, privacy cannot assess from a feature name alone. Conversely, engineering needs concrete decisions like **drop background GPS**, **disable APM body capture**, or **cut retention**, instead of vague comments like "need better security."
 
-## 16. Những lỗi thường gặp khi đánh giá
+## 16. Common Assessment Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Cần để cải thiện sản phẩm” là toàn bộ lý do | Mục đích mơ hồ, khó xác định giới hạn | Viết mục tiêu cụ thể và chỉ số thực sự cần. |
-| Nhầm “hữu ích” với “cần thiết” | Thu thêm trường/dữ liệu lâu dài không phục vụ chức năng | Thử bỏ trường hoặc thay bằng dữ liệu tổng hợp. |
-| Chỉ so sánh giữa hai biến thể cùng xâm lấn | Bỏ sót giải pháp không thu hoặc xử lý cục bộ | Đưa phương án ít dữ liệu và phương án không xử lý vào bảng so sánh. |
-| Có sự đồng ý nên mặc định được thu mọi thứ | Bỏ qua giới hạn mục đích, sự cần thiết và các điều kiện pháp lý khác | Đánh giá từng mục đích và loại dữ liệu độc lập. |
-| Mã hóa mạnh được xem là đủ tương xứng | Vẫn có lạm dụng quyền, profiling, chia sẻ sai mục đích | Xem toàn bộ can thiệp đến quyền, không chỉ an ninh lưu trữ. |
-| Đánh giá “ứng dụng” thay vì từng hoạt động | Gộp giao hàng, marketing, analytics và đo lường vào một lý do | Chia nhỏ theo mục đích và người nhận. |
-| Chỉ tính dữ liệu database chính | Bỏ sót SDK, log, cache, export, queue và backup | Lập bản đồ dữ liệu đầy đủ trước kết luận. |
-| Quyết định retention “càng lâu càng tốt” | Gia tăng nguy cơ và khó thực hiện xóa | Xác định thời hạn từ mục đích, nghĩa vụ và cơ chế xóa. |
-| Đánh giá rủi ro chỉ cho tổ chức | Bỏ qua tác động kỳ thị, theo dõi, mất an toàn với cá nhân | Dùng bảng hậu quả cho chủ thể dữ liệu. |
-| Sử dụng một tổng điểm để tự phê duyệt | Bỏ sót điều kiện bắt buộc, rủi ro hiếm nhưng nghiêm trọng | Giữ lập luận định tính và đường chuyển cấp có thẩm quyền. |
-| Không xem xét lại khi thêm SDK/mục đích | Quyết định cũ không còn phản ánh xử lý thực tế | Gắn trigger đánh giá lại vào thay đổi sản phẩm. |
-| “Không thể xóa ở nhà cung cấp” nhưng vẫn chia sẻ | Mất khả năng kiểm soát vòng đời dữ liệu và thực hiện quyền | Đánh giá lại nhà cung cấp, hợp đồng và kiến trúc chia sẻ. |
+| "Needed to improve the product" as entire rationale | Vague purpose, hard to define boundaries | Write specific goals and genuinely needed metrics. |
+| Confusing "useful" with "necessary" | Over-collecting fields/history serving no core function | Try dropping fields or replacing with aggregates. |
+| Comparing only two equally intrusive variants | Misses zero-collection or local-processing solutions | Include low-data and no-processing options in comparison table. |
+| Assuming consent permits collecting everything | Ignores purpose limits, necessity, and other legal duties | Assess each purpose and data category independently. |
+| Treating strong encryption as sufficient proportionality | Privilege abuse, profiling, and purpose creep remain | Review total interference with rights, not just storage security. |
+| Assessing "the app" instead of each activity | Lumps delivery, marketing, analytics, and telemetry into one excuse | Break down by purpose and recipient. |
+| Counting only primary DB data | Misses SDKs, logs, caches, exports, queues, and backups | Map data completely before concluding. |
+| Setting retention "as long as possible" | Raises risk and hampers deletion execution | Derive durations from purpose, duties, and deletion mechanics. |
+| Assessing risk only for the organization | Misses stigma, surveillance, safety loss for individuals | Use consequence table for data subjects. |
+| Using a total score to self-approve | Misses mandatory rules and rare yet severe risks | Maintain qualitative reasoning and authorized escalation paths. |
+| Failing to revisit when adding SDKs/purposes | Old decision no longer reflects actual processing | Tie re-assessment triggers to product changes. |
+| "Cannot delete at vendor" yet still sharing | Loses control over data lifecycle and rights fulfillment | Re-evaluate vendor, contract, and sharing architecture. |
 
-## 17. Bài tập tình huống: đo mức độ gắn bó trong ứng dụng học tập
+## 17. Case Study Exercise: Measuring Engagement in a Learning App
 
-Một nền tảng học ngoại ngữ phục vụ cả người lớn và học sinh muốn tăng tỷ lệ hoàn thành khóa học. Nhóm sản phẩm đề xuất:
+A language-learning platform serving both adults and students wants to increase course completion rates. The product team proposes:
 
-- Theo dõi mọi lần chạm, thời điểm mở ứng dụng và toàn bộ nội dung nhập vào bài tập.
-- Gửi sự kiện gắn email, mã thiết bị và vị trí GPS chính xác đến một SDK analytics bên ngoài.
-- Giữ dữ liệu thô trong năm năm để có thể huấn luyện mô hình dự đoán.
-- Tạo nhãn “nguy cơ bỏ học” để giáo viên và nhân viên chăm sóc khách hàng xem.
-- Hiển thị màn hình “Đồng ý cải thiện trải nghiệm” trước khi sử dụng, không có lựa chọn theo mục đích.
+- Tracking every tap, app open timestamp, and all text entered into exercises.
+- Sending events tagged with email, device ID, and precise GPS to an external analytics SDK.
+- Keeping raw data for five years to potentially train predictive models.
+- Generating a "dropout risk" label visible to teachers and customer support staff.
+- Displaying an "Agree to improve experience" screen before use, with no per-purpose choice.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết lại mục đích thành một hoặc hai câu cụ thể, có thể đo được.
-2. Xác định trường/hoạt động nào chưa được chứng minh là cần thiết.
-3. Đề xuất ít nhất hai phương án ít xâm lấn hơn nhưng vẫn hỗ trợ mục đích.
-4. Chỉ ra những yếu tố ảnh hưởng tính tương xứng, nhất là với dữ liệu trẻ em và nhãn suy luận.
-5. Nêu biện pháp giảm thiểu, rủi ro còn lại và điều kiện trước khi triển khai.
+1. Rewrite the purpose into one or two specific, measurable sentences.
+2. Identify which fields/activities have not been proven necessary.
+3. Propose at least two less intrusive alternatives that still support the goal.
+4. Point out factors affecting proportionality, especially with children's data and inferred labels.
+5. State mitigation measures, residual risks, and pre-deployment conditions.
 
-### Hướng giải tham khảo
+### Reference Solution Approach
 
-**(1) Mục đích:** “Đo tỷ lệ học viên hoàn thành từng bài và nhận diện dạng bài thường bị bỏ dở để cải thiện nội dung”, hoặc “Gợi ý bài ôn tập từ kết quả trả lời trong khóa đang học”. Đây là những mục đích có thể xem xét riêng; không gộp quảng cáo và theo dõi vị trí.
+**(1) Purpose:** "Measure student completion rates per lesson and identify exercise types frequently abandoned to improve content," or "Recommend review exercises from quiz answers within the active course." These are separable purposes; exclude ads and location tracking.
 
-**(2) Tính cần thiết:** GPS chính xác, định danh thiết bị xuyên ứng dụng, toàn bộ thao tác và nội dung tự do, lưu dữ liệu thô năm năm chưa có bằng chứng cần cho việc tính tỷ lệ hoàn thành. Việc huấn luyện mô hình trong tương lai là mục đích khác phải được xác định và đánh giá riêng. Email có thể chỉ cần để quản lý tài khoản, không nhất thiết xuất hiện trong mọi sự kiện phân tích.
+**(2) Necessity:** Precise GPS, cross-app device IDs, all clicks and free-form text, and five-year raw data retention lack proof of necessity for calculating completion rates. Future model training is a separate purpose requiring independent definition and assessment. Email may only be needed for account management, not in every analytics event.
 
-**(3) Phương án thay thế:** (A) Đo số lượt bắt đầu/hoàn thành bài theo phiên bản nội dung và nhóm đủ lớn, không dùng định danh trực tiếp. (B) Với chức năng gợi ý cá nhân, chỉ xử lý kết quả câu hỏi cần thiết trong khóa học, theo phạm vi tài khoản và thời hạn xác định; xem xét xử lý tại thiết bị hoặc dữ liệu được giảm chi tiết.
+**(3) Alternatives:** (A) Measure lesson start/completion counts by content version and sufficiently large cohorts without direct identifiers. (B) For personalized recommendations, process only needed quiz outcomes within the course, scoped to account and defined retention; consider on-device processing or detail-reduced data.
 
-**(4) Tính tương xứng:** Có trẻ em, khả năng lập hồ sơ dài hạn, dữ liệu nhập tự do có thể chứa nội dung nhạy cảm, suy luận “nguy cơ bỏ học” có thể sai và ảnh hưởng cách giáo viên đối xử, nhà cung cấp analytics có thể liên kết định danh với nguồn khác. Giao diện đồng ý chung không tự chứng minh phạm vi xử lý tương xứng.
+**(4) Proportionality:** Children are involved, long-term profiling risk, free-text inputs may contain sensitive details, "dropout risk" inferences may err and bias teacher treatment, and analytics vendor might link IDs with external sources. A blanket consent screen does not prove processing scope is proportionate.
 
-**(5) Biện pháp và kết luận:** Tách mục đích, giảm trường và tần suất, bỏ GPS, giới hạn người xem nhãn dự đoán, đánh giá sai lệch, tổng hợp báo cáo, xác định retention ngắn theo chức năng và rà soát nhà cung cấp. Dữ liệu cá nhân trẻ em phải được xem xét theo nghĩa vụ và quyền phù hợp. **Chưa chấp thuận phương án ban đầu**; chỉ xem xét triển khai biến thể ít xâm lấn sau khi xác định cơ sở xử lý, chứng minh tính cần thiết, kiểm thử kiểm soát và xử lý rủi ro còn lại.
+**(5) Safeguards and conclusion:** Separate purposes, cut fields and frequency, remove GPS, restrict viewers of predictive labels, evaluate bias, aggregate reports, define short functional retention, and review the vendor. Children's personal data must be examined under appropriate obligations and rights. **Initial proposal not approved**; consider deploying a less intrusive variant only after confirming processing basis, proving necessity, testing controls, and addressing residual risks.
 
-## 18. Checklist đánh giá tính cần thiết và tương xứng
+## 18. Necessity and Proportionality Assessment Checklist
 
-- [ ] Mục đích đã được mô tả cụ thể, có kết quả đo được và không gộp các mục đích độc lập.
-- [ ] Đã xác định cơ sở xử lý, giới hạn pháp luật và thủ tục riêng khi liên quan dữ liệu nhạy cảm hoặc trẻ em.
-- [ ] Đã xác định đúng chủ thể dữ liệu, nhóm dễ bị tổn thương và người khác có thể bị ảnh hưởng.
-- [ ] Có bản đồ dữ liệu từ nguồn đến API, SDK, log, phân tích, bên thứ ba, lưu giữ và xóa.
-- [ ] Mỗi loại dữ liệu có lý do cần thiết rõ ràng; không thu chỉ vì thuận tiện hoặc “dùng sau”.
-- [ ] Đã kiểm tra khả năng giảm độ chi tiết, tần suất, thời điểm, liên kết định danh và thời gian giữ.
-- [ ] Đã so sánh phương án không thu hoặc thu tối thiểu với phương án xử lý nhiều dữ liệu hơn.
-- [ ] Đã nêu bằng chứng vì sao phương án ít xâm lấn không đủ nếu chọn phương án rộng hơn.
-- [ ] Đã đánh giá mức can thiệp, kỳ vọng người dùng, quyền từ chối/rút lại và hậu quả đối với con người.
-- [ ] Đã phân tích dữ liệu trẻ em, dữ liệu sức khỏe, vị trí, sinh trắc, suy luận và nguy cơ tái định danh khi liên quan.
-- [ ] Đã giới hạn vai trò truy cập, đối tác nhận dữ liệu và việc sử dụng dữ liệu cho mục đích khác.
-- [ ] Có kiểm soát kỹ thuật phù hợp: mã hóa, masking/giả danh, xử lý cục bộ, log tối thiểu và kiểm toán.
-- [ ] Có thời hạn lưu rõ cho dữ liệu thô, bản tổng hợp, log, cache, backup và bản xuất.
-- [ ] Có quy trình hỗ trợ quyền của chủ thể, bao gồm truy cập, sửa, hạn chế hoặc xóa khi áp dụng.
-- [ ] Rủi ro ban đầu, kiểm soát, rủi ro còn lại và điều kiện triển khai được ghi riêng.
-- [ ] Có chủ sở hữu, người rà soát privacy/pháp lý, bằng chứng, phiên bản và phê duyệt có thẩm quyền.
-- [ ] Có điều kiện đánh giá lại khi bổ sung mục đích, trường dữ liệu, đối tác, thuật toán hoặc thời hạn lưu.
-- [ ] Có kiểm thử thực tế để xác minh dữ liệu được thu và chia sẻ đúng như tài liệu DPIA/PIA.
+- [ ] Purposes described specifically, with measurable outcomes and without bundling independent purposes.
+- [ ] Processing basis, legal limits, and special procedures identified when involving sensitive or children's data.
+- [ ] Data subjects, vulnerable groups, and others potentially affected accurately identified.
+- [ ] Data mapped from source to API, SDK, logs, analytics, third parties, retention, and deletion.
+- [ ] Each data category has a clear necessity rationale; none collected merely for convenience or "later use."
+- [ ] Checked options to reduce granularity, frequency, timing, identifier linkage, and retention duration.
+- [ ] Compared zero-collection or minimal-collection options against heavier-processing options.
+- [ ] Evidenced why less intrusive options are insufficient if a broader option is chosen.
+- [ ] Assessed intrusiveness, user expectations, refusal/withdrawal rights, and consequences for people.
+- [ ] Analyzed children's data, health data, location, biometrics, inferences, and re-identification risks where relevant.
+- [ ] Restricted access roles, receiving partners, and secondary-purpose usage.
+- [ ] Appropriate technical controls in place: encryption, masking/pseudonymization, local processing, minimal logs, and auditing.
+- [ ] Clear retention periods for raw data, aggregates, logs, caches, backups, and exports.
+- [ ] Workflows supporting subject rights, including access, rectification, restriction, or deletion where applicable.
+- [ ] Initial risk, controls, residual risk, and launch conditions recorded separately.
+- [ ] Accountable owner, privacy/legal reviewers, evidence, versioning, and authorized approval present.
+- [ ] Re-assessment triggers set for adding purposes, fields, partners, algorithms, or retention.
+- [ ] Practical testing performed to verify data is collected and shared strictly as documented in DPIA/PIA.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-**Đánh giá tính cần thiết và tương xứng là quá trình chứng minh hoạt động xử lý dữ liệu được giới hạn đúng với mục đích và quyền của người liên quan.** Tính cần thiết hỏi liệu có phải xử lý dữ liệu này, ở mức chi tiết và thời gian đó, để đạt mục tiêu hợp lệ hay không; tính tương xứng hỏi cách xử lý đã hạn chế can thiệp đến quyền riêng tư đến mức hợp lý và được bảo vệ đủ chưa. Cả hai đòi hỏi so sánh phương án thay thế, bằng chứng, đánh giá hậu quả cho con người và quyết định có thể giải trình. Mã hóa, phân quyền và sự đồng ý không tự biện minh cho việc thu thập thừa hoặc sử dụng ngoài mục đích. Phương pháp này là một phần thiết yếu của **Privacy by Design**, giúp tổ chức bảo vệ dữ liệu cá nhân từ khi xác định nhu cầu, thiết kế thu thập, chia sẻ đến lúc xóa và xử lý yêu cầu của chủ thể dữ liệu.
+**Assessing necessity and proportionality is the process of proving data processing is bounded strictly to the purpose and the rights of involved individuals.** Necessity asks whether this data, at that granularity and duration, must be processed to achieve a valid goal; proportionality asks whether processing limits privacy intrusion reasonably and provides sufficient safeguards. Both require comparing alternatives, evidence, assessing human consequences, and accountable decisions. Encryption, authorization, and consent do not justify over-collection or off-purpose use. This method is an essential part of **Privacy by Design**, helping organizations protect personal data from needs definition, collection design, and sharing through deletion and handling data subject requests.

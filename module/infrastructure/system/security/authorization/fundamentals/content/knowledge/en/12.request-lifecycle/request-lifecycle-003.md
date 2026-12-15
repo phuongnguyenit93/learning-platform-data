@@ -1,49 +1,49 @@
-# Xác định resource trong request lifecycle: Quyết định quyền trên đúng đối tượng
+# Resource Resolution in the Request Lifecycle: Deciding Permissions on the Right Object
 
-Một yêu cầu API thường chứa đường dẫn như `GET /api/reports/R42`. Tuy nhiên, chuỗi `R42` trong URL chỉ là **một định danh do client đưa ra**. Trước khi cấp quyền, server phải xác định `R42` thực sự biểu diễn đối tượng nào, thuộc tenant nào, có chủ sở hữu và trạng thái gì, và hành động đang yêu cầu tác động đến đối tượng đó ra sao.
+An API request often contains a path like `GET /api/reports/R42`. However, the string `R42` in the URL is merely **an identifier supplied by the client**. Before granting access, the server must determine which object `R42` actually represents, which tenant it belongs to, what its owner and state are, and how the requested action affects that object.
 
-Trong chu trình xử lý request (**request lifecycle**), bước **xác định resource** biến định danh/đường dẫn đầu vào thành **ngữ cảnh tài nguyên có nguồn gốc đáng tin cậy** cho quyết định cấp quyền. Nếu làm sai bước này, một policy RBAC/ABAC được viết đúng vẫn có thể bị vượt qua bằng cách thay ID, nhầm tenant hoặc kiểm tra một đối tượng rồi thao tác trên đối tượng khác.
+In the **request lifecycle**, the **resource resolution** step turns an incoming identifier or path into a **resource context with a trusted origin** for the authorization decision. If this step goes wrong, even a properly written RBAC/ABAC policy can be bypassed by swapping IDs, mixing tenants, or checking one object while operating on another.
 
-Bài học thuộc chương **Request lifecycle** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Chúng ta kết hợp subject, action, resource, context với RBAC, ABAC, quyền cấp đối tượng và tenant, nhấn mạnh thực thi ở server, kiểm toán và kiểm thử những lỗ hổng như IDOR/BOLA.
+This lesson belongs to the **Request lifecycle** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. We combine subject, action, resource, and context with RBAC, ABAC, object-level permissions, and tenants, emphasizing server-side enforcement, auditing, and testing for vulnerabilities such as IDOR/BOLA.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **resource identifier** (định danh được yêu cầu) với **resolved resource** (đối tượng và metadata được server xác minh).
-2. Xác định resource cho các yêu cầu đọc, sửa, xóa, tạo mới, truy vấn tập hợp, truy cập lồng nhau và thao tác hàng loạt.
-3. Lấy `tenantId`, `ownerId`, trạng thái, phân loại và version từ nguồn có thẩm quyền; không tin các trường phân quyền do client tự khai.
-4. Thiết kế trình tự xác thực → ánh xạ action → giải quyết resource → đánh giá quyền → thực thi, có xử lý lỗi và hạn chế lộ sự tồn tại đối tượng.
-5. Ngăn truy cập vượt tenant/đối tượng và lỗi **time-of-check to time-of-use (TOCTOU)**.
-6. Kiểm thử API bằng cách thay ID, trộn tenant, thao tác resource lồng nhau và thay trạng thái giữa kiểm tra với thực thi.
+1. Distinguish a **resource identifier** (the requested ID) from a **resolved resource** (the server-verified object and metadata).
+2. Resolve resources for read, update, delete, create, collection query, nested access, and bulk operations.
+3. Retrieve `tenantId`, `ownerId`, state, classification, and version from authoritative sources; never trust self-asserted authorization fields from the client.
+4. Design the sequence authentication → action mapping → resource resolution → permission evaluation → execution, with proper error handling and minimal disclosure of object existence.
+5. Prevent cross-tenant/cross-object access and **time-of-check to time-of-use (TOCTOU)** bugs.
+6. Test APIs by swapping IDs, mixing tenants, manipulating nested resources, and changing state between check and execution.
 
-## 2. Resource là gì, và tại sao ID chưa đủ?
+## 2. What Is a Resource, and Why Is an ID Not Enough?
 
-**Resource** là đối tượng hoặc phạm vi nghiệp vụ mà policy bảo vệ. Trong API quản lý báo cáo, đó có thể là một báo cáo cụ thể, một tập báo cáo của tenant, một comment thuộc báo cáo, hoặc một tệp xuất dữ liệu.
+A **resource** is an object or business scope protected by policy. In a report-management API, it might be a specific report, a tenant's collection of reports, a comment on a report, or an exported data file.
 
-| Khái niệm | Ví dụ | Ý nghĩa đối với authorization |
+| Concept | Example | Significance for authorization |
 |---|---|---|
-| Resource type | `report`, `comment`, `export` | Chọn tập policy phù hợp |
-| Resource identifier | `R42` lấy từ path | Chỉ là khóa tra cứu, cần kiểm chứng |
-| Canonical resource identity | `report:R42` trong tenant `alpha` | Xác định đối tượng thật để kiểm tra và audit |
-| Resource attributes | `ownerId`, `tenantId`, `classification`, `status` | Dùng trong ABAC, ownership, tenant boundary |
-| Resource relationship | `comment:C7` thuộc `report:R42` | Kiểm tra quyền theo cây quan hệ/đối tượng cha |
-| Resource scope | Tập báo cáo được xem trong tenant `alpha` | Áp dụng cho list, search, aggregate và export |
-| Resource version | `version=18` | Phát hiện thay đổi sau khi quyết định quyền |
+| Resource type | `report`, `comment`, `export` | Selects the applicable policy set |
+| Resource identifier | `R42` taken from path | Lookup key only; must be verified |
+| Canonical resource identity | `report:R42` in tenant `alpha` | Identifies the real object for evaluation and auditing |
+| Resource attributes | `ownerId`, `tenantId`, `classification`, `status` | Used in ABAC, ownership, and tenant boundaries |
+| Resource relationship | `comment:C7` belonging to `report:R42` | Evaluates permissions along hierarchy/parent relationships |
+| Resource scope | Set of reports visible within tenant `alpha` | Applies to list, search, aggregate, and export |
+| Resource version | `version=18` | Detects changes after the authorization decision |
 
-Ví dụ request:
+Example request:
 
 ```http
 PATCH /api/reports/R42
 Authorization: Bearer <access-token>
 Content-Type: application/json
 
-{"title":"Tình hình Q4","tenantId":"beta","ownerId":"u-admin"}
+{"title":"Q4 Outlook","tenantId":"beta","ownerId":"u-admin"}
 ```
 
-Server có thể lấy `R42` làm ứng viên để truy vấn. Nhưng `tenantId=beta` và `ownerId=u-admin` trong body là dữ liệu **không đáng tin** để kiểm tra quyền; nếu client được chọn chủ sở hữu hoặc tenant theo ý mình, nó có thể thao túng quyết định.
+The server may take `R42` as a lookup candidate. However, `tenantId=beta` and `ownerId=u-admin` in the body are **untrusted** for permission checks; if clients could pick the owner or tenant arbitrarily, they could manipulate the decision.
 
-Đối tượng thật có thể là:
+The real object may be:
 
 ```json
 {
@@ -57,11 +57,11 @@ Server có thể lấy `R42` làm ứng viên để truy vấn. Nhưng `tenantId
 }
 ```
 
-Các trường trên phải được lấy từ database/resource service hoặc PIP (Policy Information Point) có thẩm quyền. Từ đó, PDP (Policy Decision Point) mới có dữ kiện để đánh giá: subject có thuộc `alpha` không, có quyền `report:update` không, có phải owner không, và tài liệu có được sửa khi ở trạng thái `draft` không?
+These fields must be fetched from the authoritative database/resource service or PIP (Policy Information Point). Only then does the PDP (Policy Decision Point) have the facts to evaluate: does the subject belong to `alpha`, hold `report:update`, own the report, and is the document editable while in `draft` state?
 
-## 3. Vị trí của bước xác định resource trong chu trình request
+## 3. Where Resource Resolution Sits in the Request Lifecycle
 
-Luồng điển hình của API đọc hoặc sửa một resource đã tồn tại:
+Typical flow for an API reading or updating an existing resource:
 
 ```mermaid
 sequenceDiagram
@@ -74,72 +74,72 @@ sequenceDiagram
     participant DB as Storage
 
     C->>E: PATCH /reports/R42
-    E->>S: Xác minh token/session, lấy subject và tenant hiện hoạt
+    E->>S: Verify token/session, obtain subject and active tenant
     S-->>E: Verified identity
-    E->>E: Ánh xạ route thành report:update, kiểm tra ID
-    E->>R: Resolve report:R42 trong phạm vi tenant tin cậy
-    R->>DB: Tra metadata/tình trạng resource
-    DB-->>R: Record hoặc NotFound
-    R-->>E: Resource attributes đã xác minh
+    E->>E: Map route to report:update, validate ID
+    E->>R: Resolve report:R42 within trusted tenant scope
+    R->>DB: Look up resource metadata/state
+    DB-->>R: Record or NotFound
+    R-->>E: Verified resource attributes
     E->>D: Authorize(subject, report:update, resource, context)
     D-->>E: Permit / Deny / Indeterminate
     alt Permit
-        E->>DB: Ghi có điều kiện tenant, status và version
-        DB-->>E: Kết quả thực thi
-        E-->>C: Phản hồi được phép
-    else Deny / lỗi / resource không hợp lệ
-        E-->>C: Từ chối, không thực hiện nghiệp vụ
+        E->>DB: Write conditioned on tenant, status, and version
+        DB-->>E: Execution result
+        E-->>C: Allowed response
+    else Deny / error / invalid resource
+        E-->>C: Reject, do not execute business logic
     end
 ```
 
-**PEP (Policy Enforcement Point)** đặt ở API/server là nơi chặn hành động; **PDP** quyết định cấp quyền; **PIP** có thể cung cấp role, membership và metadata resource; **PAP (Policy Administration Point)** quản lý các policy được PDP sử dụng. Tùy kiến trúc, PDP có thể trực tiếp gọi PIP để tải resource thay vì PEP tải trước. Điểm bắt buộc là **thông tin cấp quyền có nguồn tin cậy và được kiểm tra trước khi thực thi**.
+The **PEP (Policy Enforcement Point)** on the API/server blocks unauthorized actions; the **PDP** decides permissions; the **PIP** can provide roles, memberships, and resource metadata; the **PAP (Policy Administration Point)** manages the policies used by the PDP. Depending on the architecture, the PDP may call the PIP directly to load the resource instead of the PEP loading it upfront. What is mandatory is that **authorization data comes from trusted sources and is checked before execution**.
 
-### Thứ tự không phải lúc nào cũng giống hệt
+### The Order Is Not Always Identical
 
-- **Xác thực chủ thể** thường diễn ra trước khi đọc resource; request vô danh không cần được phép dò sự tồn tại tài liệu nhạy cảm.
-- **Kiểm tra quyền thô** như “token có thể gọi `report:update` không?” có thể thực hiện trước khi tải đối tượng để giảm tải.
-- **Kiểm tra quyền cấp đối tượng** cần tài nguyên đã giải quyết, bao gồm tenant, owner, classification và trạng thái.
-- **Thực thi/ghi** cần bảo vệ điều kiện tại thời điểm sử dụng, không mặc nhiên coi metadata đã tải là bất biến.
+- **Subject authentication** typically runs before reading resources; anonymous requests should not be allowed to probe for sensitive documents.
+- **Coarse permission checks** such as "can this token call `report:update`?" can run before loading the object to reduce load.
+- **Object-level permission checks** require the resolved resource, including tenant, owner, classification, and state.
+- **Execution/writes** must guard conditions at time of use rather than assuming loaded metadata stays immutable.
 
-Đã xác thực thành công là điều kiện của danh tính, không phải chứng minh quyền trên `R42`.
+Successful authentication establishes identity—it is not proof of permission on `R42`.
 
-## 4. Ánh xạ request thành action và loại resource
+## 4. Mapping Requests to Actions and Resource Types
 
-Trước khi tìm bản ghi, server cần biết request thực sự muốn thao tác **loại resource nào** và **hành động nghiệp vụ nào**. Không nên suy quyền chỉ từ HTTP method; nhiều hành động dùng cùng `POST` nhưng rủi ro khác nhau.
+Before looking up a record, the server must know **which resource type** and **which business action** the request actually intends. Permissions should not be inferred solely from the HTTP method; many actions share `POST` yet carry very different risks.
 
-| Request | Action do server xác định | Resource/target cần xác định |
+| Request | Server-determined action | Resource/target to resolve |
 |---|---|---|
-| `GET /reports/R42` | `report:read` | Báo cáo `R42` hiện có |
-| `PATCH /reports/R42` | `report:update` | Báo cáo `R42` hiện có |
-| `DELETE /reports/R42` | `report:delete` | Báo cáo `R42` hiện có |
-| `POST /reports` | `report:create` | Collection báo cáo trong tenant đích đã xác minh |
-| `GET /reports` | `report:list` | Tập báo cáo được phép thấy trong tenant |
-| `POST /reports/R42/approve` | `report:approve` | Báo cáo `R42` và trạng thái phê duyệt |
-| `GET /reports/R42/comments/C7` | `comment:read` | Comment `C7`, quan hệ với report `R42` |
-| `POST /reports/R42/comments` | `comment:create` | Báo cáo `R42` là resource cha/đích tạo |
-| `POST /reports/export` | `report:export` | Tập bản ghi và từng trường được phép xuất |
-| `POST /reports/bulk-delete` | `report:delete` trên từng bản ghi | Từng ID trong batch, không chỉ collection |
+| `GET /reports/R42` | `report:read` | Existing report `R42` |
+| `PATCH /reports/R42` | `report:update` | Existing report `R42` |
+| `DELETE /reports/R42` | `report:delete` | Existing report `R42` |
+| `POST /reports` | `report:create` | Report collection in verified target tenant |
+| `GET /reports` | `report:list` | Set of reports permitted to view in tenant |
+| `POST /reports/R42/approve` | `report:approve` | Report `R42` and approval state |
+| `GET /reports/R42/comments/C7` | `comment:read` | Comment `C7` and relationship to report `R42` |
+| `POST /reports/R42/comments` | `comment:create` | Report `R42` as parent/creation target |
+| `POST /reports/export` | `report:export` | Record set and fields allowed for export |
+| `POST /reports/bulk-delete` | `report:delete` per record | Each ID in the batch, not just the collection |
 
-**Action** phải được định nghĩa tại handler/route hoặc policy registry được kiểm soát. Không nhận `action` do client tự khai như `{"action":"report:read"}` để bỏ qua chức năng đang thực thi `approve`.
+**Action** must be defined by the handler/route or a controlled policy registry. Do not accept a client-asserted `action` like `{"action":"report:read"}` to bypass an `approve` function.
 
-### Một request có thể có nhiều resource liên quan
+### A Request May Involve Multiple Related Resources
 
-Ví dụ `POST /reports/R42/comments` tạo comment mới. Comment **chưa có ID** nên resource cần kiểm tra lúc này là **report cha `R42`** và khả năng `comment:create` trong phạm vi nó. Sau khi tạo, comment mới cần mang `reportId` và `tenantId` từ nguồn đã xác minh. Nếu ứng dụng có chính sách “không cho comment vào report đã khóa”, cần kiểm tra `report.status` trước lúc ghi.
+For example, `POST /reports/R42/comments` creates a new comment. The comment **does not have an ID yet**, so the resource to check here is the **parent report `R42`** and the ability to perform `comment:create` within its scope. Once created, the new comment must carry `reportId` and `tenantId` from verified sources. If the application enforces "no commenting on locked reports," `report.status` must be checked before writing.
 
-Với `POST /reports`, policy cho **tập report trong tenant A** quyết định được phép tạo hay không. Chính sách cho việc đọc/sửa report mới sau khi tạo là các quyết định khác, dựa trên metadata của report thực tế.
+For `POST /reports`, policy on the **report collection in tenant A** decides whether creation is allowed. Policy for reading/editing the newly created report afterward is a separate decision based on the actual report's metadata.
 
-## 5. Giải quyết ID từ nguồn tin cậy và giữ đúng tenant
+## 5. Resolving IDs from Trusted Sources and Keeping the Right Tenant
 
-Khi nhận `reportId` từ URL, server nên thực hiện một chuỗi kiểm tra:
+When receiving `reportId` from the URL, the server should run a sequence of checks:
 
-1. **Validate dạng ID:** giới hạn độ dài và định dạng ID, loại bỏ giá trị không hợp lệ trước khi truy vấn. Nếu ID là UUID, ULID hay slug, dùng parser phù hợp; không tùy tiện chuyển giữa các dạng khi chưa có quy tắc.
-2. **Xác định tenant hiện hoạt:** lấy từ phiên đã xác thực và xác minh membership. Không tin tenant trong header/path chỉ vì client gửi.
-3. **Truy vấn resource thật:** dùng repository/PIP có thẩm quyền để lấy metadata; ràng buộc theo tenant khi thích hợp.
-4. **Xác minh identity của đối tượng:** ID tìm được phải đúng type, parent và tenant như yêu cầu; kiểm tra các alias/canonical ID nếu hệ thống có cơ chế định danh thay thế.
-5. **Đánh giá quyền trên record thật:** role, owner, ACL, classification, status, context được kết hợp tại PDP.
-6. **Thực thi cùng resource đã kiểm tra:** tránh bỏ qua tenant/ID hoặc dùng một ID khác trong câu truy vấn cuối cùng.
+1. **Validate ID format:** enforce length and format limits, rejecting invalid values before querying. If IDs are UUIDs, ULIDs, or slugs, use an appropriate parser; never convert arbitrarily between formats without rules.
+2. **Determine active tenant:** obtain from the authenticated session and verify membership. Do not trust a tenant in headers/path merely because the client sent it.
+3. **Query the real resource:** use an authoritative repository/PIP to fetch metadata; constrain by tenant where appropriate.
+4. **Verify object identity:** the retrieved ID must match the requested type, parent, and tenant; verify aliases/canonical IDs if the system uses alternative identifiers.
+5. **Evaluate permissions on the real record:** roles, owner, ACL, classification, status, and context are combined at the PDP.
+6. **Execute on the exact resolved resource:** avoid dropping the tenant/ID filter or using a different ID in the final query.
 
-### Ví dụ: truy vấn có ràng buộc tenant
+### Example: Tenant-Scoped Query
 
 ```sql
 SELECT id, tenant_id, owner_id, classification, status, version
@@ -148,20 +148,20 @@ WHERE id = :reportId
   AND tenant_id = :verifiedActiveTenantId;
 ```
 
-Trong mô hình này, một ID của tenant B thường trả “không tìm thấy” khi đang ở tenant A. Truy vấn phải dùng **tham số bind**, không ghép chuỗi SQL từ path. Kiểm tra membership/role vẫn cần thực hiện: tìm thấy report cùng tenant chưa chứng minh user có quyền đọc/sửa report đó.
+In this model, an ID belonging to tenant B typically returns "not found" while operating in tenant A. Queries must use **bound parameters**, never string concatenation from path inputs. Membership/role checks are still required: finding a report in the same tenant does not prove the user is allowed to read or edit it.
 
-Nếu database lưu ID chỉ duy nhất **trong từng tenant**, khóa định danh thực có thể là cặp `(tenantId, reportId)`. Cần dùng đủ cả hai thành phần trong truy vấn và cache; nếu chỉ cache theo `reportId`, ID trùng giữa các tenant có thể dẫn đến quyết định hoặc dữ liệu nhầm.
+If the database generates IDs that are unique only **within each tenant**, the true identifier key may be the pair `(tenantId, reportId)`. Both components must be included in queries and caches; caching by `reportId` alone when IDs overlap across tenants can lead to wrong decisions or data leaks.
 
-### Hai cách xử lý resource không tồn tại và không được phép
+### Two Approaches to Non-Existent vs. Unauthorized Resources
 
-- **Tenant-scoped lookup:** truy vấn theo tenant đã xác minh ngay từ đầu; đối tượng tenant khác và ID không tồn tại đều có thể trả `404`, giúp hạn chế lộ sự tồn tại đối tượng ngoài phạm vi.
-- **Lookup metadata nội bộ trước, rồi PDP quyết định:** trong một số kiến trúc PDP cần dữ kiện để đánh giá toàn bộ; phải bảo đảm metadata này không được tiết lộ cho client trước khi có quyền.
+- **Tenant-scoped lookup:** query by the verified tenant upfront; objects in other tenants and non-existent IDs can both return `404`, minimizing out-of-scope existence leaks.
+- **Internal metadata lookup first, then PDP decision:** in some architectures the PDP needs facts to evaluate comprehensively; ensure this metadata is never disclosed to the client prior to authorization.
 
-Mã `403` hoặc `404` là lựa chọn theo hợp đồng API, được áp dụng nhất quán để giảm khả năng dò ID. Không được trả tên owner, tenant hay classification của tài nguyên trái quyền trong thông báo lỗi.
+Choosing `403` or `404` is an API contract decision that should be applied consistently to hinder ID enumeration. Never return the owner's name, tenant, or classification of an unauthorized resource in error messages.
 
-## 6. Ví dụ TypeScript: resolve resource trước khi authorize
+## 6. TypeScript Example: Resolving the Resource Before Authorization
 
-Ví dụ sau xây dựng resource descriptor từ database và session đã xác minh. Nó tập trung vào *bước xác định resource*; policy minh họa nhằm cho thấy dữ liệu được dùng đúng cách. Trong ứng dụng thật, PIP/repository phải validate schema JSON ở runtime, timeout và xử lý lỗi rõ ràng.
+The following example builds a resource descriptor from the database and verified session. It focuses on the *resource resolution step*; the policy is illustrative to show proper data usage. In a real application, the PIP/repository must enforce runtime JSON schema validation, timeouts, and explicit error handling.
 
 ```ts
 type Action = "report:read" | "report:update";
@@ -170,15 +170,15 @@ type Role = "viewer" | "editor";
 type VerifiedSubject = {
   id: string;
   active: boolean;
-  activeTenantId: string;     // từ session đã xác minh
-  memberTenantIds: string[];  // từ membership service
+  activeTenantId: string;     // from verified session
+  memberTenantIds: string[];  // from membership service
   rolesByTenant: Record<string, Role[]>;
   clearance: "standard" | "restricted";
 };
 
 type Report = {
   id: string;
-  tenantId: string; // từ DB, không từ request body
+  tenantId: string; // from DB, never from request body
   ownerId: string;
   classification: "public" | "restricted";
   status: "draft" | "locked";
@@ -195,7 +195,7 @@ interface ReportRepository {
   findInTenant(reportId: string, tenantId: string): Promise<Report | null>;
 }
 
-const REPORT_ID = /^R[0-9]{1,12}$/; // định dạng ví dụ của ứng dụng
+const REPORT_ID = /^R[0-9]{1,12}$/; // illustrative application format
 
 async function resolveReport(
   candidateId: string,
@@ -208,7 +208,7 @@ async function resolveReport(
     const report = await repo.findInTenant(candidateId, tenantId);
     if (!report) return { kind: "not_found" };
 
-    // Defense in depth: xác minh chính kết quả của repository.
+    // Defense in depth: verify the repository's own return value.
     if (report.id !== candidateId || report.tenantId !== tenantId)
       return { kind: "unavailable" };
 
@@ -220,7 +220,7 @@ async function resolveReport(
     if (!validMetadata) return { kind: "unavailable" };
     return { kind: "found", resource: report };
   } catch {
-    // Lỗi truy vấn/kiểm chứng không được biến thành resource công khai.
+    // Query/verification errors must never turn into a public resource.
     return { kind: "unavailable" };
   }
 }
@@ -257,12 +257,12 @@ function decide(
 }
 ```
 
-`resolveReport` không cho phép một ID từ URL tự quyết định `tenantId` hay owner. Cả trường hợp repository lỗi và metadata không hợp lệ đều làm PEP **không thể tiếp tục bằng một quyết định cho phép**. Trong hệ thống policy engine đầy đủ, lỗi này có thể biểu diễn là `Indeterminate`; PEP phải từ chối theo nguyên tắc fail closed.
+`resolveReport` never allows a URL ID to dictate `tenantId` or owner. Both repository errors and invalid metadata prevent the PEP from **proceeding with an allow decision**. In a full policy engine, such failures can be represented as `Indeterminate`; the PEP must reject following fail-closed principles.
 
-### Handler minh họa liên kết đúng resource đã kiểm tra
+### Illustrative Handler Binding the Exact Checked Resource
 
 ```ts
-// Pseudocode tích hợp API: các helper phụ thuộc framework và database cụ thể.
+// API integration pseudocode: helpers depend on specific framework and database.
 async function patchReport(req: HttpRequest, repo: ReportRepository) {
   const subject: VerifiedSubject = await requireVerifiedSubject(req);
   const candidateId = req.params.reportId;
@@ -285,7 +285,7 @@ async function patchReport(req: HttpRequest, repo: ReportRepository) {
   });
   if (decision.effect !== "Permit") return forbiddenResponse();
 
-  // Chỉ title là trường client được sửa trong ví dụ.
+  // Only title is editable by the client in this example.
   const title = validateTitle(req.body.title);
   const result = await updateDraftReportConditionally({
     reportId: resource.id,
@@ -298,34 +298,34 @@ async function patchReport(req: HttpRequest, repo: ReportRepository) {
 }
 ```
 
-`HttpRequest`, các hàm response, audit và database trong handler là giao diện minh họa. Quyền `report:update` phải do route chọn; `req.body.tenantId` hoặc `req.body.ownerId` không được dùng để cấp quyền hay chuyển chủ/tenant. Cần thêm kiểm tra quyền đối với mọi đường nghiệp vụ thực tế, không chỉ một handler này.
+`HttpRequest`, response helpers, audit, and database calls in the handler are illustrative interfaces. The `report:update` permission must be determined by the route; `req.body.tenantId` or `req.body.ownerId` must never grant permission or transfer ownership/tenant. Authorization checks must cover every real business path, not just this single handler.
 
-## 7. Bảo vệ liên kết giữa resource đã kiểm tra và hành động thực thi
+## 7. Protecting the Link Between Checked Resource and Executed Action
 
-Một sai lầm nguy hiểm là **kiểm tra trên resource A nhưng ghi lên resource B**:
+A dangerous mistake is **checking resource A while writing to resource B**:
 
 ```ts
-// Sai: kiểm tra report từ path nhưng cập nhật report do body chọn.
+// Wrong: checks report from path but updates report chosen by body.
 const checked = await loadReport(req.params.reportId);
 if (canUpdate(user, checked)) {
-  await db.updateReport(req.body.reportId, req.body); // ID có thể đã đổi!
+  await db.updateReport(req.body.reportId, req.body); // ID may have changed!
 }
 ```
 
-Để tránh, truy vấn ghi phải dùng **ID và tenant của resource đã resolve**; hạn chế body bằng allowlist. Chỉ dùng request body để cung cấp trường nghiệp vụ thực sự cho phép sửa.
+To prevent this, the write query must use the **ID and tenant of the resolved resource**; restrict the body using an allowlist. Use the request body strictly for business fields actually permitted to change.
 
-### Kiểm tra lại khi ghi để chống TOCTOU
+### Re-Checking at Write Time to Prevent TOCTOU
 
-Nếu report còn `draft` ở thời điểm PDP đánh giá nhưng bị khóa ngay trước khi ghi, quyết định cũ đã lỗi thời:
+If a report is still `draft` when the PDP evaluates it, yet gets locked just before the write, the old decision is stale:
 
 ```text
 T1: Resolve report R42, tenant A, version 18, status draft.
-T2: PDP trả Permit report:update.
-T3: Một request khác khóa report, version tăng thành 19.
-T4: Request đầu cố cập nhật dựa trên version 18.
+T2: PDP returns Permit report:update.
+T3: Another request locks the report, incrementing version to 19.
+T4: First request attempts to update based on version 18.
 ```
 
-Có thể dùng optimistic locking/conditional update:
+Optimistic locking/conditional updates can be used:
 
 ```sql
 UPDATE reports
@@ -337,15 +337,15 @@ WHERE id = :resolvedReportId
   AND version = :resolvedVersion;
 ```
 
-Nếu số dòng bị ảnh hưởng bằng `0`, thao tác **không thành công** và phải trả lỗi phù hợp/đánh giá lại. Với policy phụ thuộc dữ liệu từ dịch vụ quyền khác, cần chiến lược nhất quán/kiểm tra lại thích hợp; câu SQL này chỉ bảo vệ những ràng buộc nằm trong bảng dữ liệu được ghi, không bảo đảm mọi hệ thống phân tán đồng bộ tuyệt đối.
+If the affected row count is `0`, the operation **failed** and must return an appropriate error or re-evaluate. When policies depend on data from another permission service, adopt an appropriate consistency/re-verification strategy; this SQL statement protects only constraints residing in the updated table and does not guarantee absolute synchronization across distributed systems.
 
-## 8. Xác định resource trong những API phức tạp
+## 8. Resource Resolution in Complex APIs
 
-### 8.1. Resource lồng nhau
+### 8.1. Nested Resources
 
-Request `GET /tenants/alpha/reports/R42/comments/C7` mang **ba ứng viên định danh**: tenant, report và comment. Chỉ kiểm tra quyền `comment:read` trên `C7` mà không chứng minh comment thuộc `R42` và cả hai thuộc tenant hợp lệ sẽ mở lỗ hổng truy cập.
+The request `GET /tenants/alpha/reports/R42/comments/C7` carries **three identifier candidates**: tenant, report, and comment. Checking `comment:read` on `C7` alone without proving that the comment belongs to `R42` and both belong to a valid tenant opens an access vulnerability.
 
-Truy vấn nên gắn toàn bộ quan hệ:
+The query should bind the entire relationship:
 
 ```sql
 SELECT c.id, c.report_id, c.tenant_id, c.author_id,
@@ -357,17 +357,17 @@ WHERE c.id = :commentId
   AND c.tenant_id = :verifiedTenantId;
 ```
 
-Nếu `C7` tồn tại nhưng nằm dưới `R99`, request gắn nó dưới `R42` phải bị chặn. Không tin path `/tenants/alpha` như bằng chứng membership trong `alpha`; tenant hiện hoạt và quan hệ thành viên phải được xác minh từ identity/membership service.
+If `C7` exists under `R99`, a request referencing it under `R42` must be blocked. Do not trust the `/tenants/alpha` path as proof of membership in `alpha`; active tenant and membership must be verified via the identity/membership service.
 
-### 8.2. Tạo mới: resource đích là collection hoặc parent
+### 8.2. Creation: Target Resource Is the Collection or Parent
 
-Khi `POST /reports`, chưa có report ID để tra. Server xác định **tenant/collection đích** từ session, rồi kiểm tra `report:create` trên phạm vi đó; nếu cho phép, khởi tạo `tenantId`, `ownerId` và `visibility` theo chính sách. Client có thể nhập title/nội dung nhưng không tự chọn thuộc tính phân quyền nhạy cảm.
+On `POST /reports`, there is no report ID to look up yet. The server determines the **target tenant/collection** from the session, then checks `report:create` on that scope; if permitted, it initializes `tenantId`, `ownerId`, and `visibility` per policy. The client may supply title/content, but cannot arbitrarily pick sensitive authorization attributes.
 
-Nếu tạo comment dưới `/reports/R42/comments`, resource đích để đánh giá `comment:create` là **report cha** và ngữ cảnh hiện hành. Sau khi tạo, comment phải tham chiếu đúng report đã kiểm tra và cùng tenant. Với request tạo tài nguyên có quan hệ, cần kiểm tra cả quyền trên parent và các liên kết đầu vào mà client chỉ định.
+When creating a comment under `/reports/R42/comments`, the target resource for evaluating `comment:create` is the **parent report** and current context. Once created, the comment must reference the exact checked report and the same tenant. For requests creating relational resources, check permissions on both the parent and any client-specified input links.
 
-### 8.3. List, search và export: resource là tập hợp có phạm vi
+### 8.3. List, Search, and Export: Resource Is a Scoped Collection
 
-Với `GET /reports`, không có một `reportId` duy nhất. Phải xác định tập báo cáo mà subject được phép nhìn thấy rồi **đưa ranh giới vào truy vấn**:
+For `GET /reports`, there is no single `reportId`. The server must determine the set of reports the subject is allowed to see and **push the boundary into the query**:
 
 ```sql
 SELECT id, title, status
@@ -381,55 +381,55 @@ ORDER BY created_at DESC
 LIMIT :limit OFFSET :offset;
 ```
 
-Đây là ví dụ nếu policy cấp quyền đọc cho owner hoặc tài liệu chia sẻ trong tenant. Vẫn phải kiểm tra role/scope và các điều kiện ABAC (như clearance với dữ liệu `restricted`); thêm các điều kiện đó vào query hoặc lọc bằng cơ chế đúng trước khi trả response. Quy tắc tương tự phải áp dụng cho `count`, pagination, search, thống kê, export và cache kết quả. Không đọc toàn bộ dữ liệu rồi chỉ ẩn ở frontend.
+This is an example assuming policy grants read access to the owner or tenant-shared documents. Roles/scopes and ABAC conditions (such as clearance for `restricted` data) must still be checked; include those conditions in the query or filter via a sound mechanism before returning the response. The same rule applies to `count`, pagination, search, analytics, exports, and cached results. Never fetch all records and hide unauthorized ones on the frontend.
 
-### 8.4. Batch, GraphQL và tác vụ nền
+### 8.4. Batch, GraphQL, and Background Tasks
 
-- **Bulk update/delete:** client gửi nhiều ID. Server phải resolve và quyết định quyền cho **từng đối tượng**, hoặc dùng một chính sách tập hợp đã chứng minh bao phủ từng bản ghi. Chọn rõ cơ chế all-or-nothing hay partial success; một mục ngoài tenant không được sửa chỉ vì 9 mục còn lại hợp lệ.
-- **GraphQL:** resolver cấp trường/danh sách có thể truy cập một đối tượng không đi qua REST handler. Mỗi resolver cần nhận diện resource và áp dụng quy tắc phù hợp, tránh chỉ cấp quyền ở root query.
-- **Background job:** resource được chỉ định lúc tạo job có thể đổi owner/tenant/trạng thái trước lúc worker chạy. Worker cần dùng danh tính, phạm vi ủy quyền và cách đánh giá lại phù hợp thời điểm thực thi, không mặc nhiên sử dụng quyền đã hết hiệu lực.
-- **Alias/slug/redirect:** nếu tài nguyên có nhiều tên (slug cũ, short ID, ID ngoài hệ thống), resolve về một **canonical ID** ở server trước quyết định và audit. Mọi alias phải dẫn tới cùng đối tượng và tenant; không để alias vượt kiểm tra.
+- **Bulk update/delete:** client sends multiple IDs. The server must resolve and decide permissions for **each object**, or use a collection policy proven to cover every record. Explicitly choose all-or-nothing vs. partial success; an out-of-tenant item must never be modified simply because 9 other items are valid.
+- **GraphQL:** field-level or list resolvers can reach objects without passing through a REST handler. Every resolver must identify the resource and apply appropriate rules rather than checking permissions only on the root query.
+- **Background jobs:** a resource specified at job creation may change owner/tenant/status before the worker runs. Workers must use identity, delegation scope, and re-evaluation suited to execution time rather than blindly honoring expired permissions.
+- **Alias/slug/redirect:** if a resource has multiple names (legacy slug, short ID, external ID), resolve to a single **canonical ID** on the server before decision and audit. All aliases must map to the same object and tenant; never let an alias bypass checks.
 
-## 9. Những lỗi bảo mật thường bắt nguồn từ bước xác định resource
+## 9. Security Bugs Originating from Resource Resolution
 
-| Lỗi | Mẫu gây lỗi | Cách phòng ngừa |
+| Bug | Failure pattern | Prevention |
 |---|---|---|
-| **IDOR/BOLA** | Đổi `R42` thành `R43` để xem báo cáo của người khác | Resolve record thật, check owner/ACL/tenant trên từng ID |
-| **Vượt tenant** | Dùng role `editor` tenant A để sửa resource tenant B | Xác minh membership + `resource.tenantId` |
-| **Mass assignment** | Gửi `{"ownerId":"me","tenantId":"A"}` để giành quyền | Allowlist trường được sửa, metadata quyền lấy từ server |
-| **Parent-child mismatch** | Dùng comment `C7` dưới report khác trong path | Join/check `comment.reportId` với parent thực |
-| **Nhầm type** | Cùng ID nhưng route report truy ra dataset | Resource type là một phần của identity/policy key |
-| **Cache nhầm khóa** | Cache decision theo `resourceId` mà thiếu tenant/action | Khóa theo subject, action, resource, tenant, version và thuộc tính liên quan |
-| **Lỗi tồn tại/không tồn tại** | `403` tiết lộ owner/tenant của ID người khác | 403/404 nhất quán, không tiết lộ metadata |
-| **TOCTOU** | Check `draft`, ghi sau khi bị `locked` | Conditional update/transaction và version |
-| **Đường truy cập phụ** | Export hoặc job nền bỏ qua resolve resource | Bảo vệ toàn bộ đường truy cập server |
+| **IDOR/BOLA** | Changing `R42` to `R43` to view someone else's report | Resolve real record, check owner/ACL/tenant per ID |
+| **Cross-tenant access** | Using tenant A `editor` role to modify tenant B resource | Verify membership + `resource.tenantId` |
+| **Mass assignment** | Sending `{"ownerId":"me","tenantId":"A"}` to seize ownership | Allowlist editable fields, take authorization metadata from server |
+| **Parent-child mismatch** | Placing comment `C7` under another report in the path | Join/check `comment.reportId` against real parent |
+| **Type confusion** | Same ID on report route resolves a dataset | Resource type is part of identity/policy key |
+| **Wrong cache key** | Caching decisions by `resourceId` without tenant/action | Key by subject, action, resource, tenant, version, and relevant attributes |
+| **Existence leak** | `403` reveals owner/tenant of someone else's ID | Consistent 403/404 without leaking metadata |
+| **TOCTOU** | Checked `draft`, wrote after it became `locked` | Conditional update/transaction and version |
+| **Secondary access path** | Export or background job skips resource resolution | Protect every server-side access path |
 
-**ID khó đoán không phải là cơ chế cấp quyền**. UUID/ULID giảm khả năng đoán ID, nhưng người dùng vẫn có thể nhận được URL của người khác qua log, email hoặc liên kết; API phải xác minh quyền với ID bất kỳ được yêu cầu.
+**Unpredictable IDs are not an authorization mechanism.** UUIDs/ULIDs reduce ID guessing, yet users can still obtain others' URLs via logs, emails, or links; the API must verify permissions for every requested ID.
 
-## 10. Ma trận kiểm thử xác định resource
+## 10. Resource Resolution Test Matrix
 
-Để kiểm thử, chuẩn bị hai tenant `alpha` và `beta`. Alice là `editor` của `alpha`, có quyền sửa báo cáo do mình sở hữu. `R42` do Alice sở hữu thuộc `alpha`, `draft`, `public`; `R43` thuộc `beta`; `R44` thuộc `alpha` nhưng do Bob sở hữu. Cài các ca sau:
+For testing, set up two tenants `alpha` and `beta`. Alice is an `editor` in `alpha`, allowed to edit reports she owns. `R42` is owned by Alice in `alpha`, `draft`, `public`; `R43` belongs to `beta`; `R44` belongs to `alpha` but is owned by Bob. Configure these cases:
 
-| Ca | Request / điều kiện | Kỳ vọng |
+| Case | Request / condition | Expectation |
 |---|---|---|
-| R01 | Alice sửa `R42` với ID hợp lệ, version còn đúng | `Permit` và chỉ `R42` thay đổi |
-| R02 | Alice sửa `R43` của tenant `beta` | Từ chối/`404`; không thay đổi `R43` |
-| R03 | Alice sửa `R44` cùng tenant nhưng khác owner | `Deny`; không ghi |
-| R04 | ID không đúng định dạng | `400` hoặc lỗi đầu vào đã quy định; không lookup |
-| R05 | ID đúng định dạng nhưng không tồn tại | `404`; không tạo mới ngầm |
-| R06 | Body gửi `ownerId`/`tenantId` trái với DB | Không thay đổi metadata quyền; không nâng quyền |
-| R07 | `resource.tenantId` từ PIP thiếu/không hợp lệ | Chặn an toàn, không coi như tenant nào cũng được |
-| R08 | Resource bị đổi `draft` → `locked` giữa kiểm tra và ghi | Không ghi; trả conflict/lỗi phù hợp |
-| R09 | Path comment `C7` gắn với report không phải cha | Từ chối; không lộ nội dung comment |
-| R10 | Hai tenant có ID báo cáo cục bộ trùng nhau | Không trộn dữ liệu/cache quyết định giữa tenant |
-| R11 | `GET /reports` có report private và cross-tenant | Chỉ trả bản ghi/trường trong phạm vi quyền |
-| R12 | Batch gồm 2 ID hợp lệ và 1 ID ngoài tenant | Không thao tác ID trái quyền |
-| R13 | Route mới hoặc resolver khác truy cập report | Vẫn đi qua PEP và resolve đúng resource |
-| R14 | Repository/PIP timeout | Không có `Permit` tự động, không trả metadata nhạy cảm |
+| R01 | Alice edits `R42` with valid ID, matching version | `Permit` and only `R42` changes |
+| R02 | Alice edits `R43` belonging to tenant `beta` | Reject/`404`; `R43` unchanged |
+| R03 | Alice edits `R44` in same tenant but different owner | `Deny`; no write |
+| R04 | Malformed ID | `400` or defined input error; no lookup |
+| R05 | Well-formed ID that does not exist | `404`; no implicit creation |
+| R06 | Body submits `ownerId`/`tenantId` conflicting with DB | Permission metadata unchanged; no privilege escalation |
+| R07 | `resource.tenantId` from PIP missing/invalid | Block safely, never treat as any tenant |
+| R08 | Resource flips `draft` → `locked` between check and write | No write; return appropriate conflict/error |
+| R09 | Path attaches comment `C7` to non-parent report | Reject; do not leak comment content |
+| R10 | Two tenants have colliding local report IDs | Do not mix data or decision caches across tenants |
+| R11 | `GET /reports` with private and cross-tenant reports | Return only records/fields within permission scope |
+| R12 | Batch with 2 valid IDs and 1 out-of-tenant ID | Do not touch unauthorized ID |
+| R13 | New route or alternate resolver accesses report | Still passes through PEP and resolves exact resource |
+| R14 | Repository/PIP timeout | No automatic `Permit`, no sensitive metadata leaked |
 
-Ngoài mã phản hồi, kiểm tra **database trước/sau**, phiên bản bản ghi, response body, event queue và audit. Test có một trường hợp `Permit` hợp lệ để tránh “đạt” chỉ vì hệ thống luôn từ chối.
+Beyond status codes, inspect **before/after database state**, record versions, response bodies, event queues, and audits. Include a valid `Permit` case to avoid "passing" solely because the system denies everything.
 
-Ví dụ unit test cho `resolveReport` (Jest/Vitest; helper nhỏ ở đây có thể sử dụng với hàm `resolveReport` mục 6):
+Unit test example for `resolveReport` (Jest/Vitest; small helpers here can work directly with `resolveReport` from Section 6):
 
 ```ts
 const goodReport: Report = {
@@ -452,36 +452,36 @@ expect((await resolveReport("R42", "alpha", brokenRepo)).kind)
   .toBe("unavailable");
 ```
 
-Đây chỉ là test đơn vị của lớp giải quyết resource. Integration test phải xác nhận repository query đúng tenant, handler **dùng chính ID vừa resolve**, PDP áp dụng owner/role/ABAC và transaction không sửa resource đã đổi trạng thái.
+These are only unit tests for the resource resolution layer. Integration tests must confirm the repository queries the right tenant, the handler **uses the exact resolved ID**, the PDP enforces owner/role/ABAC rules, and the transaction does not modify a resource whose state has changed.
 
-## 11. Kiểm toán và vận hành
+## 11. Auditing and Operations
 
-Bản ghi audit quyết định quyền nên chứa:
+Authorization decision audit records should include:
 
-- `requestId`, thời điểm, subject ID đã xác minh, active tenant, action.
-- Resource type và **canonical resource ID**; parent ID nếu có, tránh nhầm với ID client tự nhập.
-- Mã quyết định (`Permit`/`Deny`/`Indeterminate`), reason code, policy version.
-- Metadata tối thiểu phục vụ điều tra như resource version và nguồn attribute khi cần.
-- Kết quả thực thi thực tế (đọc/ghi thành công, không tìm thấy, version conflict), tách khỏi kết quả cấp quyền.
+- `requestId`, timestamp, verified subject ID, active tenant, action.
+- Resource type and **canonical resource ID**; parent ID if applicable, avoiding confusion with client-input IDs.
+- Decision code (`Permit`/`Deny`/`Indeterminate`), reason code, policy version.
+- Minimal investigative metadata such as resource version and attribute source where needed.
+- Actual execution outcome (read/write succeeded, not found, version conflict), separated from the authorization decision.
 
-Không log token, toàn bộ tài liệu, dữ liệu nhạy cảm hoặc trường chưa được phép đọc. Nếu resource không được tìm thấy, không tự ghi giả metadata owner/tenant. Với API nhạy cảm, cần đối chiếu log PEP/PDP với database và dấu vết nghiệp vụ thông qua correlation ID.
+Do not log tokens, entire documents, sensitive data, or fields the caller is unauthorized to read. If the resource is not found, never fabricate owner/tenant metadata. For sensitive APIs, correlate PEP/PDP logs with database and business traces using the correlation ID.
 
-Theo dõi các mẫu bất thường như nhiều lần thử ID ngoài tenant, tỷ lệ `not_found` cao, ID format lỗi, parent-child mismatch, quyết định thiếu attribute và version conflict. Đây là tín hiệu hữu ích cho phát hiện dò ID, lỗi tích hợp hoặc ranh giới quyền chưa nhất quán.
+Monitor anomalous patterns such as repeated cross-tenant ID attempts, high `not_found` rates, invalid ID formats, parent-child mismatches, missing-attribute decisions, and version conflicts. These signals help detect ID enumeration, integration bugs, or inconsistent permission boundaries.
 
-## 12. Bài tập tình huống
+## 12. Scenario Exercise
 
-Một ứng dụng có hai tenant `north` và `south`. Mai là `editor` trong `north`, sở hữu report `R100`. Report này ở trạng thái `draft`. `R200` thuộc `south`, và comment `C9` thuộc report `R200`. Mai gửi:
+An application has two tenants `north` and `south`. Mai is an `editor` in `north` and owns report `R100`, which is in `draft` state. `R200` belongs to `south`, and comment `C9` belongs to report `R200`. Mai sends:
 
-1. `PATCH /reports/R100` với body gồm `{"title":"Q4","ownerId":"mai","tenantId":"south"}`.
-2. `PATCH /reports/R200`, dù path chứa ID hợp lệ.
-3. `GET /reports/R100/comments/C9`, dù comment tồn tại.
-4. `POST /reports` với tenant đích trong JSON là `south`.
-5. `PATCH /reports/R100` sau khi report vừa bị chuyển sang `locked`.
+1. `PATCH /reports/R100` with body `{"title":"Q4","ownerId":"mai","tenantId":"south"}`.
+2. `PATCH /reports/R200`, even though the path has a valid ID.
+3. `GET /reports/R100/comments/C9`, even though the comment exists.
+4. `POST /reports` with target tenant `south` in the JSON.
+5. `PATCH /reports/R100` right after the report transitions to `locked`.
 
-**Câu hỏi:** Resource nào phải được xác định ở mỗi yêu cầu? Thuộc tính nào cần lấy từ nguồn tin cậy? Phải chặn trường hợp nào trước PDP hoặc tại PDP? Làm sao bảo đảm request (5) không ghi dựa trên dữ liệu cũ?
+**Questions:** Which resource must be resolved for each request? Which attributes must come from trusted sources? Which cases must be blocked before or at the PDP? How do you ensure request (5) does not write based on stale data?
 
-**Gợi ý:** Với (1), server dùng `R100` thực, chỉ sửa trường hợp lệ; không nhận owner/tenant trong body. (2) bị chặn bởi tenant boundary. (3) phải chứng minh quan hệ `C9.reportId = R100`, nên không được trả comment của `R200`. (4) kiểm tra `report:create` trong tenant đã được xác minh; client không tự chuyển tenant. (5) phải kiểm tra trạng thái/version trong cùng thao tác ghi có điều kiện hoặc cơ chế nhất quán tương đương.
+**Hints:** For (1), the server uses the real `R100` and updates only allowed fields; never accept owner/tenant from the body. (2) is blocked by the tenant boundary. (3) must verify `C9.reportId = R100`, so it must not return `R200`'s comment. (4) checks `report:create` in the verified tenant; clients cannot switch tenants themselves. (5) must check status/version within the same conditional write or equivalent consistency mechanism.
 
-## 13. Ghi nhớ
+## 13. Key Takeaway
 
-**Xác định resource** là bước chuyển từ **ID và đường dẫn do client đưa ra** thành **đối tượng, phạm vi và thuộc tính thật đã được server xác minh**. Resource cần có type, canonical ID, tenant, owner, trạng thái, quan hệ cha/con và phiên bản khi liên quan tới policy. Với thao tác tạo mới, resource để cấp quyền thường là collection hoặc parent; với list, export và batch, phải kiểm tra cả tập hoặc từng đối tượng. PEP/PDP áp dụng chính sách trên đúng subject, action, resource và context, sau đó lớp dữ liệu giữ nguyên ranh giới ấy khi thực thi. Điều này ngăn truy cập vượt đối tượng, vượt tenant và các sai lệch giữa lúc kiểm tra quyền với lúc dùng quyền.
+**Resource resolution** is the step of converting **client-supplied IDs and paths** into **server-verified objects, scopes, and attributes**. A resource needs a type, canonical ID, tenant, owner, state, parent/child relationships, and version when relevant to policy. For creation operations, the authorization resource is typically the collection or parent; for list, export, and batch operations, the entire collection or each individual object must be checked. The PEP/PDP applies policy on the right subject, action, resource, and context, and the data layer preserves those exact boundaries during execution. This prevents cross-object access, cross-tenant leaks, and mismatches between check time and use time.

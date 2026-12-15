@@ -1,95 +1,95 @@
-# Bằng chứng bảo mật
+# Security Evidence
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích bằng chứng bảo mật (security evidence) là gì, vì sao một tuyên bố “hệ thống an toàn” chưa đủ để kết luận hệ thống đáp ứng mục tiêu bảo mật.
-- Phân biệt mục tiêu, yêu cầu, biện pháp kiểm soát (security control), hoạt động đánh giá và bằng chứng thu được.
-- Đánh giá tính phù hợp, độ tin cậy, phạm vi, thời điểm và giới hạn của một bằng chứng.
-- Tạo hồ sơ bằng chứng có thể truy vết từ rủi ro đến kết quả kiểm thử, audit và khắc phục.
-- Tổ chức thu thập, xem xét và cập nhật bằng chứng liên tục trong phát triển, triển khai và vận hành.
+- Explain what security evidence is, and why a statement like "the system is secure" is insufficient to conclude that the system meets its security objectives.
+- Distinguish objectives, requirements, security controls, assessment activities, and the resulting evidence.
+- Evaluate the relevance, reliability, scope, timing, and limitations of a piece of evidence.
+- Create an evidence record traceable from risks to test results, audits, and remediation.
+- Organize continuous evidence collection, review, and updates across development, deployment, and operations.
 
-## 1. Bằng chứng bảo mật là gì?
+## 1. What Is Security Evidence?
 
-**Bằng chứng bảo mật** là thông tin có thể kiểm tra, gắn với một hệ thống, phạm vi và thời điểm xác định, được dùng để đánh giá một khẳng định về bảo mật. Bằng chứng có thể là kết quả kiểm thử, cấu hình đang chạy, bản ghi kiểm toán, mã nguồn gắn với phiên bản phát hành, kết quả rà soát quyền truy cập hoặc tài liệu phê duyệt có người chịu trách nhiệm.
+**Security evidence** is verifiable information, tied to a specific system, scope, and point in time, used to evaluate a security claim. Evidence can be test results, running configurations, audit records, source code tied to a release version, access review outcomes, or approval documents with accountable owners.
 
-Trong **security assurance**, câu hỏi không dừng ở “đã có biện pháp bảo mật chưa?” mà đi tiếp tới “dựa vào đâu để tin rằng biện pháp đó được thiết kế đúng, triển khai đúng và thực sự hoạt động?”. Quá trình này liên kết **phân tích rủi ro → mục tiêu bảo mật → yêu cầu → security controls → hoạt động đánh giá → bằng chứng → phát hiện → khắc phục và xác minh lại**.
+In **security assurance**, the question does not stop at "do we have security measures?"—it continues to "on what basis can we trust that those measures are designed properly, implemented correctly, and actually working?". This process connects **risk analysis → security objectives → requirements → security controls → assessment activities → evidence → findings → remediation and re-verification**.
 
-Ba thành phần cần phân biệt:
+Three components to distinguish:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 | --- | --- | --- |
-| **Khẳng định (claim)** | Hệ thống cần đáp ứng điều gì? | “Người dùng chỉ xem được tài liệu họ có quyền truy cập.” |
-| **Lập luận đánh giá (argument)** | Vì sao các bằng chứng hỗ trợ khẳng định? | “API kiểm tra quyền trên từng tài liệu; các trường hợp truy cập hợp lệ và trái phép đều được thử nghiệm.” |
-| **Bằng chứng (evidence)** | Hiện vật hoặc kết quả nào có thể kiểm tra? | Mã kiểm tra quyền tại một commit, báo cáo integration test, cấu hình triển khai, bản ghi truy cập đã được ẩn dữ liệu nhạy cảm. |
+| **Claim** | What must the system satisfy? | "Users can view only documents they have permission to access." |
+| **Argument** | Why does the evidence support the claim? | "The API checks permissions per document; both authorized and unauthorized access cases have been tested." |
+| **Evidence** | Which artifact or result can be verified? | Authorization-check code at a specific commit, integration test report, deployment configuration, redacted access records. |
 
-**Có bằng chứng không có nghĩa là an toàn tuyệt đối.** Một lần quét lỗ hổng không phát hiện vấn đề chỉ cho biết công cụ, cấu hình và phạm vi quét tại thời điểm đó không tìm thấy vấn đề tương ứng. Một bộ kiểm thử đạt cũng không tự chứng minh rằng đúng phiên bản mã và cấu hình ấy đang chạy trên production.
+**Having evidence does not mean absolute security.** A vulnerability scan finding no issues only tells you that the tool, configuration, and scan scope at that time did not detect corresponding issues. A passing test suite also does not automatically prove that the exact same code version and configuration are running in production.
 
-## 2. Từ rủi ro đến bằng chứng có thể truy vết
+## 2. From Risk to Traceable Evidence
 
-Xét dịch vụ quản lý tài liệu lưu thông tin cá nhân. Rủi ro chính là người dùng A thay đổi ID trong URL để đọc tài liệu của người dùng B (broken object-level authorization).
+Consider a document management service storing personal data. The primary risk is User A modifying an ID in the URL to read User B's document (broken object-level authorization).
 
 ```mermaid
 flowchart TD
-    R["Rủi ro: đọc trái phép tài liệu"] --> O["Mục tiêu: bảo vệ tính bí mật"]
-    O --> Q["Yêu cầu: kiểm tra quyền trên từng tài liệu"]
-    Q --> C["Control: phân quyền cấp đối tượng"]
-    C --> T["Đánh giá: review mã, kiểm thử 401/403/200"]
-    T --> E["Bằng chứng: commit, kết quả test, cấu hình"]
-    E --> D{"Đủ căn cứ chấp nhận?"}
-    D -->|Có| A["Ghi nhận kết luận và phạm vi"]
-    D -->|Không| F["Phát hiện, khắc phục, kiểm thử lại"]
+    R["Risk: unauthorized document read"] --> O["Objective: protect confidentiality"]
+    O --> Q["Requirement: check permissions per document"]
+    Q --> C["Control: object-level authorization"]
+    C --> T["Assessment: code review, 401/403/200 tests"]
+    T --> E["Evidence: commit, test results, config"]
+    E --> D{"Sufficient basis to accept?"}
+    D -->|Yes| A["Record conclusion and scope"]
+    D -->|No| F["Finding, remediation, retest"]
     F --> T
 ```
 
-Một hồ sơ truy vết tối thiểu có thể gồm:
+A minimal traceability record may contain:
 
-| Mã | Thành phần | Nội dung minh họa |
+| ID | Component | Illustrative Content |
 | --- | --- | --- |
-| RISK-01 | Rủi ro | Lộ tài liệu qua thay đổi ID trên API. |
-| OBJ-01 | Mục tiêu | Chỉ chủ sở hữu hoặc người được ủy quyền mới đọc được tài liệu. |
-| REQ-01 | Yêu cầu có thể đánh giá | Mọi request đọc tài liệu đều được kiểm tra quyền theo danh tính và tài liệu đích. |
-| CTRL-01 | Biện pháp kiểm soát | Kiểm tra phân quyền cấp đối tượng ở lớp xử lý request, áp dụng nhất quán cho mọi đường truy cập. |
-| TEST-01 | Hoạt động đánh giá | Kiểm thử truy cập không đăng nhập, truy cập tài liệu của người khác và truy cập hợp lệ. |
-| EV-01 | Bằng chứng | Kết quả kiểm thử gắn với commit và pipeline cụ thể; review logic phân quyền. |
-| FIND-01 | Phát hiện (nếu có) | Một endpoint bỏ sót kiểm tra quyền; phải sửa và kiểm thử hồi quy. |
+| RISK-01 | Risk | Document exposure via API ID manipulation. |
+| OBJ-01 | Objective | Only the owner or authorized users can read a document. |
+| REQ-01 | Assessable requirement | Every document read request is checked for permissions against the identity and target document. |
+| CTRL-01 | Security control | Object-level authorization check in the request-handling layer, applied consistently across all access paths. |
+| TEST-01 | Assessment activity | Tests for unauthenticated access, reading another user's document, and valid access. |
+| EV-01 | Evidence | Test results tied to a specific commit and pipeline; review of authorization logic. |
+| FIND-01 | Finding (if any) | One endpoint omitted the permission check; must be fixed and regression-tested. |
 
-Điểm quan trọng là **mỗi bằng chứng phải trả lời một câu hỏi đánh giá cụ thể**. Bản chụp màn hình “Build succeeded” không đủ để kết luận REQ-01 đạt; cần biết pipeline đã chạy bài kiểm thử nào, trên phiên bản và môi trường nào, kết quả gì, và cách đối chiếu lại hiện vật gốc.
+The key point is that **each piece of evidence must answer a specific assessment question**. A "Build succeeded" screenshot is insufficient to conclude REQ-01 passes; you need to know which tests the pipeline ran, on which version and environment, with what results, and how to reconcile against the original artifacts.
 
-## 3. Những dạng bằng chứng thường dùng
+## 3. Commonly Used Forms of Evidence
 
-| Nhóm bằng chứng | Ví dụ | Có thể hỗ trợ kết luận | Giới hạn cần nêu rõ |
+| Evidence Category | Examples | Can Support Concluding That | Limitations to Explicitly State |
 | --- | --- | --- | --- |
-| **Thiết kế và quản trị** | Threat model, yêu cầu bảo mật, sơ đồ luồng dữ liệu, chính sách | Rủi ro và phương án kiểm soát đã được nhận diện, xem xét | Tài liệu được phê duyệt không chứng minh hệ thống đang thực thi đúng |
-| **Triển khai** | Mã nguồn, cấu hình IaC, rule phân quyền, pull request được review | Control đã được cài đặt trong phiên bản xác định | Mã trong repository có thể khác bản đang chạy |
-| **Kiểm thử và đánh giá kỹ thuật** | Unit/integration test, SAST, DAST, kiểm thử xâm nhập, kiểm thử cấu hình | Hành vi hoặc điểm yếu trong tập ca kiểm tra có thể lặp lại | Phụ thuộc phạm vi, chất lượng test, công cụ và thời điểm |
-| **Trạng thái vận hành** | Cấu hình thực tế, phiên bản triển khai, tình trạng mã hóa, danh sách quyền hiện hành | Kiểm soát được bật trên môi trường hoặc tài sản xác định | Snapshot không chứng minh trạng thái liên tục trong quá khứ |
-| **Hoạt động thực tế** | Audit log, nhật ký phát hiện và xử lý cảnh báo, ticket sự cố | Hệ thống ghi nhận và xử lý những sự kiện quan sát được | Thiếu log, sai thời gian, lọc sự kiện hoặc thời gian lưu ngắn có thể làm mất ngữ cảnh |
-| **Đánh giá độc lập và khắc phục** | Biên bản audit, kết quả review quyền, phát hiện, pull request sửa lỗi, retest | Có hoạt động giám sát, xác nhận và xử lý vấn đề | “Đã đóng ticket” không thay thế kết quả xác minh biện pháp sửa lỗi |
+| **Design and governance** | Threat models, security requirements, data flow diagrams, policies | Risks and control approaches have been identified and reviewed | Approved documents do not prove the system enforces them correctly |
+| **Implementation** | Source code, IaC configs, authorization rules, reviewed pull requests | Controls were built into a specific version | Repository code may differ from what is actually running |
+| **Technical testing and assessment** | Unit/integration tests, SAST, DAST, penetration testing, config testing | Behavior or weaknesses across a repeatable set of test cases | Depends on scope, test quality, tools, and timing |
+| **Operational state** | Live configurations, deployed version, encryption status, current permission lists | Controls are enabled on a specific environment or asset | A snapshot does not prove continuous state in the past |
+| **Live operations** | Audit logs, alert detection and handling logs, incident tickets | The system recorded and handled observed events | Missing logs, clock drift, event filtering, or short retention can lose context |
+| **Independent assessment and remediation** | Audit minutes, access review results, findings, fix pull requests, retests | Oversight, verification, and issue handling occurred | "Ticket closed" does not replace verification results for the fix |
 
-Bằng chứng **trực tiếp** quan sát hành vi hoặc trạng thái cần đánh giá, chẳng hạn bài kiểm thử truy cập trái phép nhận HTTP 403. Bằng chứng **gián tiếp** hỗ trợ niềm tin nhưng cần kết hợp thêm, chẳng hạn chính sách quy định việc kiểm soát truy cập. Một kết luận có sức thuyết phục thường sử dụng nhiều nguồn bổ sung cho nhau: thiết kế, mã, kết quả kiểm thử và trạng thái vận hành.
+**Direct** evidence observes the behavior or state under assessment, such as an unauthorized access test receiving HTTP 403. **Indirect** evidence supports confidence but needs supplementation, such as a policy mandating access control. A persuasive conclusion typically combines multiple complementary sources: design, code, test results, and operational state.
 
-## 4. Khi nào bằng chứng được xem là đủ tốt?
+## 4. When Is Evidence Considered Good Enough?
 
-Chất lượng bằng chứng phụ thuộc vào rủi ro và khẳng định cần chứng minh. Người đánh giá nên xem xét:
+Evidence quality depends on the risk and the claim to be proven. Assessors should evaluate:
 
-1. **Liên quan:** Bằng chứng có trực tiếp trả lời yêu cầu bảo mật không? Báo cáo quét dependency không thay thế kiểm thử phân quyền cấp đối tượng.
-2. **Đúng phạm vi:** Có nêu hệ thống, phiên bản, endpoint, tài sản, môi trường, tenant, vai trò người dùng và khoảng thời gian được bao phủ không?
-3. **Đầy đủ và có cả trường hợp thất bại:** Kiểm thử cả đường hợp lệ lẫn đường bị từ chối, trường hợp biên và các tuyến truy cập tương đương; nhận diện phần chưa kiểm tra.
-4. **Nguồn gốc có thể xác minh:** Ai hoặc hệ thống nào tạo ra kết quả, bằng cách nào, từ input nào, gắn với commit/build/deployment nào?
-5. **Toàn vẹn:** Hiện vật được lưu tại nơi có kiểm soát sửa đổi, có lịch sử truy cập hoặc checksum nếu cần. Chỉ riêng checksum không chứng minh nguồn gốc đáng tin nếu không có hệ thống lưu giữ tin cậy.
-6. **Còn hiệu lực:** Thời điểm tạo bằng chứng có phù hợp với phiên bản và môi trường hiện tại không? Thay đổi mã, quyền, cấu hình hoặc hạ tầng có thể khiến bằng chứng cũ hết giá trị.
-7. **Có thể tái kiểm tra:** Phương pháp đánh giá, bộ dữ liệu kiểm thử an toàn, điều kiện chạy và tiêu chí pass/fail đủ rõ để lặp lại.
-8. **Có người chịu trách nhiệm xem xét:** Đã xác định người tạo, chủ sở hữu control, người review và cách xử lý bất đồng hoặc bằng chứng mâu thuẫn.
+1. **Relevance:** Does the evidence directly answer the security requirement? A dependency scan report cannot substitute for object-level authorization testing.
+2. **Proper scope:** Does it state the system, version, endpoints, assets, environment, tenants, user roles, and time period covered?
+3. **Completeness including failure cases:** Tests both allowed and denied paths, boundary cases, and equivalent access routes; identifies untested areas.
+4. **Verifiable provenance:** Who or which system produced the result, how, from what inputs, and tied to which commit/build/deployment?
+5. **Integrity:** Artifacts are stored in a tamper-controlled location with access history or checksums if needed. A checksum alone does not prove trustworthy provenance without a trusted storage system.
+6. **Freshness (validity):** Does the timestamp of evidence creation match the current version and environment? Changes to code, permissions, configuration, or infrastructure can invalidate old evidence.
+7. **Re-verifiability:** Assessment methodology, safe test datasets, execution conditions, and pass/fail criteria are clear enough to repeat.
+8. **Accountable review:** The creator, control owner, reviewer, and process for resolving disagreements or conflicting evidence are identified.
 
-Ví dụ: một bài test integration chạy trên staging chứng minh hành vi của build trên staging với dữ liệu test. Để kết luận control có hiệu lực ở production, cần thêm căn cứ về **đúng phiên bản được phát hành**, cấu hình thực tế, chính sách phân quyền và/hoặc giám sát hoạt động production. Không cần thử truy cập trái phép vào dữ liệu thật để tạo bằng chứng; có thể dùng tài khoản, tài liệu và môi trường kiểm thử được kiểm soát.
+Example: an integration test running on staging proves the behavior of that build on staging with test data. To conclude the control is effective in production, additional grounds are needed regarding the **exact released version**, live configuration, authorization policies, and/or production operational monitoring. You do not need to attempt unauthorized access to real data to generate evidence; controlled test accounts, documents, and environments can be used.
 
-## 5. Ví dụ thực hành: chứng minh API đã kiểm tra quyền truy cập
+## 5. Practical Example: Proving an API Checks Access Permissions
 
-Giả sử hệ thống Java/Spring Boot cung cấp `GET /api/documents/{id}`. **Khẳng định cần đánh giá:** tài khoản không có quyền với tài liệu sẽ không đọc được nội dung của tài liệu đó.
+Suppose a Java/Spring Boot system exposes `GET /api/documents/{id}`. **Claim to evaluate:** an account without permission for a document will not be able to read that document's contents.
 
-Một cách triển khai kiểm soát là kiểm tra quyền **trên từng tài liệu**, bên cạnh xác thực người dùng:
+One way to implement the control is per-document authorization checks alongside user authentication:
 
 ```java
 @RestController
@@ -109,9 +109,9 @@ class DocumentController {
 }
 ```
 
-Ở ví dụ trên, `documentPermissions.canRead(...)` là logic do ứng dụng tự triển khai để kiểm tra danh tính, chủ sở hữu, quyền được chia sẻ và chính sách liên quan. Chỉ kiểm tra “đã đăng nhập” hoặc “có role USER” **không đủ** cho yêu cầu này. Phương thức `@PreAuthorize` cũng phải được kích hoạt và áp dụng thực tế trong cấu hình method security.
+In this example, `documentPermissions.canRead(...)` is application-implemented logic checking identity, ownership, shared permissions, and related policies. Checking only "logged in" or "has role USER" is **insufficient** for this requirement. `@PreAuthorize` must also be enabled and actively enforced in the method security configuration.
 
-Với một fixture gồm tài liệu thuộc Alice và Bob, một kiểm thử phân quyền có thể viết:
+With a fixture containing documents owned by Alice and Bob, an authorization test can be written as:
 
 ```java
 @Test
@@ -122,20 +122,20 @@ void cannotReadAnotherUsersDocument() throws Exception {
 }
 ```
 
-Để bằng chứng đủ mạnh hơn, bộ kiểm thử cần ít nhất các tình huống sau:
+For stronger evidence, the test suite needs at least the following scenarios:
 
-| Tình huống | Kết quả kỳ vọng theo chính sách ví dụ |
+| Scenario | Expected Result Under Example Policy |
 | --- | --- |
-| Không đăng nhập, gọi API yêu cầu xác thực | HTTP 401 |
-| Alice đọc tài liệu Bob mà không được cấp quyền | HTTP 403 |
-| Alice đọc tài liệu của mình | HTTP 200, nội dung đúng |
-| Người được chia sẻ quyền đọc hợp lệ | HTTP 200 theo phạm vi được cấp |
-| Người đã bị thu hồi quyền thử đọc lại | HTTP 403 |
-| Truy cập qua endpoint hoặc phương thức thay thế | Vẫn áp dụng cùng chính sách quyền |
+| Unauthenticated, calling an API requiring authentication | HTTP 401 |
+| Alice reads Bob's document without granted permission | HTTP 403 |
+| Alice reads her own document | HTTP 200, correct content |
+| User granted valid read share | HTTP 200 within granted scope |
+| User whose access was revoked tries reading again | HTTP 403 |
+| Access via alternative endpoint or method | Same permission policy still applies |
 
-Mã nguồn và bài kiểm thử mới là **thiết kế và cơ chế đánh giá**. Để thành hồ sơ bằng chứng, cần lưu kết quả chạy thực tế, đầu vào/phiên bản tương ứng và người review. Nếu chính sách cố ý trả 404 thay vì 403 để tránh tiết lộ sự tồn tại của tài liệu, sửa tiêu chí mong đợi và lập luận đánh giá cho đúng; điều cốt lõi là không trả nội dung trái phép.
+Source code and tests are only **design and verification mechanisms**. To form an evidence record, you must save actual execution results, corresponding inputs/versions, and reviewer sign-off. If policy intentionally returns 404 instead of 403 to avoid disclosing document existence, adjust the expected criteria and assessment argument accordingly; the core point is not returning unauthorized content.
 
-Ví dụ một **bản ghi hồ sơ bằng chứng** (tất cả giá trị trong dấu `<...>` là chỗ điền, không phải kết quả thật):
+Example of an **evidence record** (all values in `<...>` are placeholders, not real results):
 
 ```yaml
 evidence_id: EV-ACCESS-001
@@ -156,101 +156,101 @@ scope: "GET /api/documents/{id}; anonymous, owner, non-owner"
 result: "<PASSED_OR_FAILED>"
 owner: "<CONTROL_OWNER>"
 reviewer: "<EVIDENCE_REVIEWER>"
-limitations: "Chưa tự chứng minh cấu hình và phiên bản production"
+limitations: "Does not by itself prove production configuration and version"
 ```
 
-Một **gói bằng chứng** cho yêu cầu REQ-01 có thể gồm kết quả test trong CI, commit của mã và các test, trạng thái review, ID bản build/deployment, xác nhận policy trên môi trường đích và bản ghi đánh giá. Gói này trả lời được: **đã đánh giá điều gì, bằng phương pháp nào, trên cái gì, kết quả ra sao và còn giới hạn gì**.
+An **evidence package** for requirement REQ-01 can include CI test results, code and test commits, review status, build/deployment ID, policy confirmation in the target environment, and the assessment record. This package answers: **what was assessed, by what method, on what target, with what outcome, and with what remaining limitations**.
 
-## 6. Đánh giá bằng chứng và xử lý phát hiện
+## 6. Evaluating Evidence and Handling Findings
 
-Không nên đồng nhất “có file bằng chứng” với “control đạt”. Một quy trình đánh giá rõ ràng có thể phân loại từng yêu cầu:
+"Having an evidence file" should not be equated with "the control passes." A clear assessment process can classify each requirement:
 
-| Kết luận | Ý nghĩa | Hành động |
+| Conclusion | Meaning | Action |
 | --- | --- | --- |
-| **Đạt, có căn cứ** | Bằng chứng phù hợp, đủ phạm vi yêu cầu và đã được review | Ghi nhận kết luận, phiên bản, ngày đánh giá, ngày/điều kiện cần đánh giá lại |
-| **Chưa đủ bằng chứng** | Chưa thể kết luận vì thiếu hiện vật, thiếu phạm vi hoặc dữ liệu đã cũ | Thu thập thêm hoặc thực hiện đánh giá bổ sung |
-| **Không đạt** | Bằng chứng cho thấy control hoặc yêu cầu bị vi phạm | Tạo finding, đánh giá mức độ ảnh hưởng, phân công và khắc phục |
-| **Ngoại lệ được chấp nhận** | Có thiếu hụt/rủi ro còn tồn tại nhưng cấp có thẩm quyền đã phê duyệt chấp nhận trong phạm vi và thời hạn cụ thể | Lưu quyết định, lý do, biện pháp bù trừ, người phê duyệt và ngày hết hạn; vẫn ghi nhận thiếu hụt |
+| **Pass, justified** | Evidence is relevant, covers requirement scope, and has been reviewed | Record conclusion, version, assessment date, and date/conditions for reassessment |
+| **Insufficient evidence** | Cannot conclude due to missing artifacts, missing scope, or stale data | Collect more evidence or perform supplementary assessment |
+| **Fail** | Evidence shows the control or requirement is violated | Create finding, assess impact severity, assign and remediate |
+| **Approved exception** | A gap/residual risk exists, but authorized leadership approved accepting it within specific scope and duration | Record decision, rationale, compensating controls, approver, and expiration date; still document the gap |
 
-**Ngoại lệ không biến control thất bại thành control đạt.** Nó là quyết định quản trị rủi ro cần được theo dõi riêng.
+**An exception does not turn a failed control into a passing control.** It is a risk governance decision that must be tracked separately.
 
-Ví dụ chu trình xử lý finding:
+Example finding-handling lifecycle:
 
-1. **Phát hiện:** `FIND-01` cho thấy `GET /api/documents/export/{id}` bỏ qua kiểm tra quyền. Đính kèm request đã làm sạch thông tin nhạy cảm, build bị ảnh hưởng và cách tái hiện.
-2. **Phân tích:** xác định tài liệu, người dùng, môi trường và thời gian có thể bị ảnh hưởng; đánh giá mức độ rủi ro và mức ưu tiên khắc phục.
-3. **Sửa lỗi:** bổ sung kiểm tra quyền cho luồng export; review các endpoint tương tự và cập nhật test để tái hiện lỗi cũ.
-4. **Xác minh lại:** chạy test thất bại trước sửa, đạt sau sửa, kiểm tra các ca hồi quy; ghi lại commit, CI run và deployment chứa bản sửa.
-5. **Đóng phát hiện:** reviewer kiểm tra bằng chứng retest và kết quả triển khai rồi mới chuyển trạng thái; nếu còn rủi ro tồn dư, ghi ngoại lệ và người chấp nhận.
+1. **Finding:** `FIND-01` shows `GET /api/documents/export/{id}` bypasses permission checks. Attach a sanitized request, affected build, and reproduction steps.
+2. **Analysis:** identify potentially affected documents, users, environments, and timeframe; assess risk level and remediation priority.
+3. **Fix:** add permission checks to the export flow; review similar endpoints and update tests to reproduce the old bug.
+4. **Re-verify:** run the test that failed before the fix and passes after the fix, plus regression cases; record the commit, CI run, and deployment containing the fix.
+5. **Close finding:** the reviewer checks retest evidence and deployment confirmation before changing status; if residual risk remains, record an exception and risk acceptor.
 
-Ticket có nhãn “Done” chỉ thể hiện tiến độ công việc. **Bằng chứng khắc phục** phải cho thấy hành vi hoặc cấu hình sai đã thay đổi theo tiêu chí chấp nhận, và thay đổi đó đã đến đúng môi trường.
+A ticket labeled "Done" reflects only task progress. **Remediation evidence** must show that the erroneous behavior or configuration changed in accordance with acceptance criteria, and that the change reached the right environment.
 
-## 7. Quản lý vòng đời bằng chứng trong chương trình security assurance
+## 7. Managing the Evidence Lifecycle in a Security Assurance Program
 
-Bằng chứng có giá trị nhất khi được tích hợp vào quy trình hằng ngày thay vì chỉ thu gom trước kỳ audit.
+Evidence is most valuable when integrated into daily workflows rather than gathered right before an audit.
 
 ```text
-Xác định claim và tiêu chí chấp nhận
-    -> Xây dựng control và phương pháp kiểm chứng
-    -> Thu thập hiện vật theo phiên bản/môi trường/thời gian
-    -> Kiểm tra nguồn gốc, tính toàn vẹn và phạm vi
-    -> Review, kết luận và ghi nhận khoảng trống
-    -> Khắc phục / chấp nhận rủi ro có thời hạn
-    -> Giám sát thay đổi và đánh giá lại
+Define claim and acceptance criteria
+    -> Build control and verification method
+    -> Collect artifacts by version/environment/time
+    -> Verify provenance, integrity, and scope
+    -> Review, conclude, and record gaps
+    -> Remediate / time-bound risk acceptance
+    -> Monitor changes and reassess
 ```
 
-| Giai đoạn | Bằng chứng nên có | Tác nhân chịu trách nhiệm điển hình | Khi nào cần cập nhật |
+| Stage | Evidence That Should Exist | Typical Accountable Party | When to Update |
 | --- | --- | --- | --- |
-| Phân tích và thiết kế | Threat model, ma trận rủi ro, yêu cầu, tiêu chí đánh giá | Kiến trúc sư, chủ sản phẩm, security | Khi thay đổi tài sản, luồng dữ liệu, giả định tin cậy |
-| Pull request / CI | Review, kiểm tra policy, SAST/SCA, kết quả test bảo mật, build ID | Nhóm phát triển, AppSec, CI | Mỗi thay đổi ảnh hưởng control hoặc mỗi build liên quan |
-| Trước phát hành | Bản kiểm kê finding, phê duyệt ngoại lệ, đối chiếu build và kết quả test | Người phê duyệt release, security | Mỗi bản phát hành hoặc thay đổi rủi ro cao |
-| Triển khai và vận hành | Cấu hình thực tế, deployment ID, log audit, cảnh báo, rà soát quyền | SRE/Ops, IAM, SOC, control owner | Theo lịch đánh giá và khi có thay đổi/sự cố |
-| Audit và cải tiến | Bộ chứng cứ đã review, finding, kế hoạch sửa lỗi, retest | Assessor, audit, chủ sở hữu control | Theo kỳ audit, sau phát hiện và khi rủi ro thay đổi |
+| Analysis and design | Threat model, risk matrix, requirements, evaluation criteria | Architects, product owners, security | When assets, data flows, or trust assumptions change |
+| Pull request / CI | Reviews, policy checks, SAST/SCA, security test results, build ID | Dev teams, AppSec, CI | Every change affecting controls or every relevant build |
+| Pre-release | Finding inventory, exception approvals, build-to-test reconciliation | Release approvers, security | Every release or high-risk change |
+| Deployment and operations | Live configuration, deployment ID, audit logs, alerts, access reviews | SRE/Ops, IAM, SOC, control owners | On assessment schedule and upon changes/incidents |
+| Audit and improvement | Reviewed evidence set, findings, remediation plans, retests | Assessors, audit, control owners | Per audit cycle, post-finding, and when risks shift |
 
-Nên dùng một **evidence register** hoặc hệ thống quản lý có khả năng truy vết để giữ các trường tối thiểu: ID bằng chứng; ID claim/risk/control; hệ thống/tài sản; phiên bản và môi trường; thời điểm; phương pháp; nguồn hiện vật; kết quả; chủ sở hữu; người review; mức độ bao phủ; giới hạn; thời điểm hoặc sự kiện cần đánh giá lại; liên kết finding và retest.
+An **evidence register** or traceable management system should retain minimal fields: evidence ID; claim/risk/control IDs; system/asset; version and environment; timestamp; method; artifact source; result; owner; reviewer; coverage level; limitations; reassessment trigger or date; links to findings and retests.
 
-Một số cách làm thực tế:
+Practical practices:
 
-- **Tự động hóa thu thập** từ CI/CD, công cụ kiểm tra cấu hình, quản lý định danh và hệ thống giám sát; tránh phụ thuộc vào ảnh chụp màn hình thủ công.
-- **Gắn bằng chứng với thay đổi:** lưu commit, build ID, deployment ID và revision cấu hình để tìm ra bằng chứng nào hết hiệu lực sau một release.
-- **Thiết lập trigger đánh giá lại:** sửa logic authorization, thay đổi quyền IAM, cấu hình mạng, nhà cung cấp hoặc phát hiện sự cố đều có thể yêu cầu cập nhật đánh giá ngay, kể cả chưa đến kỳ audit.
-- **Giữ khả năng truy xuất có kiểm soát:** phân quyền người tạo/người đọc, ghi lịch sử thay đổi, có lịch lưu giữ phù hợp chính sách và yêu cầu áp dụng.
-- **Bảo vệ nội dung bằng chứng:** log, request, token, dữ liệu khách hàng và cấu hình có thể chứa bí mật; dùng dữ liệu thử, ẩn danh hoặc che thông tin nhạy cảm trước khi chia sẻ. Không đẩy secret thô vào ticket, báo cáo hoặc artifact CI.
+- **Automate collection** from CI/CD, configuration assessment tools, identity management, and monitoring systems; avoid relying on manual screenshots.
+- **Tie evidence to changes:** store commit, build ID, deployment ID, and configuration revisions to identify which evidence becomes stale after a release.
+- **Establish reassessment triggers:** editing authorization logic, changing IAM permissions, network configs, vendors, or detecting incidents may require immediate reassessment even outside audit cycles.
+- **Keep controlled traceability:** enforce creator/reader permissions, log edit history, and follow retention schedules aligned with policy and applicable requirements.
+- **Protect evidence contents:** logs, requests, tokens, customer data, and configurations can contain secrets; use test data, anonymize, or redact sensitive details before sharing. Never push raw secrets into tickets, reports, or CI artifacts.
 
-Thời hạn hiệu lực và lưu giữ **không có một con số chung cho mọi loại bằng chứng**; chúng phụ thuộc quy định áp dụng, độ biến động của control, mức rủi ro và mục tiêu đánh giá. Bằng chứng cần được đánh dấu hết hiệu lực khi thay đổi nền tảng khiến lập luận ban đầu không còn đúng.
+Validity and retention periods **have no single universal number for every evidence type**; they depend on applicable regulations, control volatility, risk level, and assessment goals. Evidence must be marked invalid when underlying changes render the original argument untrue.
 
-## 8. Các lỗi diễn giải phổ biến
+## 8. Common Interpretation Errors
 
-| Cách kết luận thiếu cơ sở | Vấn đề | Cách cải thiện |
+| Unfounded Conclusion | Problem | How to Improve |
 | --- | --- | --- |
-| “Có chính sách nên hệ thống đã tuân thủ.” | Chính sách mô tả ý định, chưa chứng minh thực thi | Kèm bằng chứng triển khai và hiệu quả vận hành |
-| “CI xanh nên release an toàn.” | Không rõ job, phạm vi test hoặc bản deploy | Truy vết test suite, commit, build và production deployment |
-| “Không có cảnh báo nghĩa là không có tấn công.” | Giám sát có thể thiếu nguồn log hoặc quy tắc phát hiện | Đánh giá độ bao phủ telemetry, thử tình huống phát hiện và xác minh pipeline |
-| “Một ảnh chụp cấu hình đủ cho cả năm.” | Cấu hình có thể thay đổi | Thu thập snapshot có timestamp, theo dõi drift và thay đổi |
-| “Đã sửa ticket nên lỗ hổng hết.” | Không có retest hoặc chưa triển khai bản sửa | Gắn kết quả kiểm chứng với build và môi trường đã sửa |
-| “Kết quả audit đạt bao phủ mọi rủi ro.” | Audit có phạm vi, thời điểm và tiêu chí riêng | Đọc giới hạn báo cáo, đối chiếu với hệ thống và rủi ro đang xét |
+| "We have a policy, so the system is compliant." | A policy describes intent, not enforcement | Attach implementation and operating effectiveness evidence |
+| "CI is green, so the release is safe." | Unclear which jobs, test scope, or deployed build | Trace test suite, commit, build, and production deployment |
+| "No alerts means no attacks." | Monitoring may lack log sources or detection rules | Assess telemetry coverage, test detection scenarios, and verify pipeline |
+| "One config snapshot suffices for the whole year." | Configurations can change | Collect timestamped snapshots, monitor drift and changes |
+| "The ticket was fixed, so the bug is gone." | No retest or fix not yet deployed | Tie verification results to the fixed build and environment |
+| "Passing an audit covers every risk." | Audits have specific scope, timing, and criteria | Read report limitations; reconcile against target system and risks |
 
-Các tiêu chuẩn và framework như **NIST SP 800-53A** (phương pháp đánh giá control), **OWASP ASVS** (yêu cầu kiểm chứng bảo mật ứng dụng), hay **ISO/IEC 27001** (hệ thống quản lý an toàn thông tin) có thể giúp tổ chức xác định tiêu chí và cấu trúc đánh giá. Tuy nhiên, việc viện dẫn tiêu chuẩn hoặc có chứng nhận không thay cho bằng chứng cụ thể của hệ thống, phiên bản và mục tiêu đang được xem xét.
+Standards and frameworks such as **NIST SP 800-53A** (control assessment methodology), **OWASP ASVS** (application security verification requirements), or **ISO/IEC 27001** (information security management system) can help an organization define criteria and assessment structure. However, citing a standard or holding a certificate does not replace concrete evidence for the specific system, version, and objectives under review.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercise
 
-**Tình huống:** API tải xuống tệp từ object storage được đội phát triển mô tả là “an toàn vì bucket đã bật mã hóa và các URL có thời hạn 10 phút”. Hãy xác định các khẳng định cần kiểm chứng, bằng chứng nên yêu cầu, và điều chưa thể kết luận từ mô tả ban đầu.
+**Scenario:** A file-download API from object storage is described by the dev team as "secure because the bucket has encryption enabled and URLs expire after 10 minutes." Identify the claims needing verification, evidence to request, and what cannot yet be concluded from the initial description.
 
-Gợi ý trả lời:
+Suggested answer:
 
-| Khẳng định cần đánh giá | Bằng chứng phù hợp | Điều cần làm rõ |
+| Claim Needing Assessment | Appropriate Evidence | What Needs Clarification |
 | --- | --- | --- |
-| Object được mã hóa khi lưu | Cấu hình mã hóa thực tế trên bucket/object, quyền quản lý khóa, kết quả kiểm tra cấu hình có timestamp | Cơ chế và phạm vi mã hóa; khả năng đọc dữ liệu của người có quyền |
-| Chỉ người có quyền mới nhận được URL tải xuống | Mã và integration test kiểm tra quyền sở hữu/chia sẻ trên từng object, gồm ca truy cập chéo người dùng | API tạo URL có kiểm tra quyền mỗi lần không? |
-| URL hết hạn theo chính sách | Test URL trước/sau hết hạn; cấu hình giới hạn TTL tại dịch vụ phát hành URL | URL có bị log, rò rỉ hoặc có thể tái sử dụng trước hạn không? |
-| Không thể tải object bằng đường công khai khác | Cấu hình bucket public access, policy, kết quả kiểm tra truy cập trực tiếp | Có CDN, endpoint hoặc bucket phụ bỏ qua kiểm soát không? |
-| Control đang có hiệu lực ở production | Build/deployment, cấu hình cloud hiện hành, kiểm tra drift và đánh giá quyền liên quan | Kết quả staging có tương ứng production không? |
+| Objects are encrypted at rest | Live encryption configuration on bucket/objects, key management permissions, timestamped config check results | Encryption mechanism and scope; who has permission to decrypt and read data |
+| Only authorized users receive download URLs | Code and integration tests checking per-object ownership/sharing, including cross-user access cases | Does the URL-generating API check permissions on every call? |
+| URLs expire per policy | Tests of URL before/after expiration; TTL limit configuration on the URL-issuing service | Could URLs be logged, leaked, or reused before expiration? |
+| Objects cannot be downloaded via other public paths | Bucket public access settings, policies, direct-access test results | Are there CDNs, endpoints, or secondary buckets bypassing controls? |
+| Controls are effective in production | Build/deployment records, current cloud configuration, drift checks, and related permission reviews | Does staging match production? |
 
-**Kết luận từ tình huống:** “Có mã hóa” và “URL hết hạn sau 10 phút” là hai đặc điểm cần xác minh, nhưng chưa đủ để kết luận quyền tải xuống được kiểm soát. Một chương trình security assurance tốt diễn đạt rõ claim, tập hợp bằng chứng đủ phạm vi, nêu giới hạn, và cập nhật kết luận khi hệ thống thay đổi.
+**Conclusion from scenario:** "Encryption enabled" and "10-minute URL expiration" are two properties to verify, yet they are insufficient to conclude that download access is controlled. A strong security assurance program states clear claims, gathers properly scoped evidence, states limitations, and updates conclusions when the system changes.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Bằng chứng phải **gắn với một khẳng định bảo mật có thể kiểm chứng**, cùng phạm vi, phiên bản, thời điểm và nguồn gốc.
-- Kết luận đáng tin dựa trên **chuỗi truy vết từ rủi ro đến control và kết quả đánh giá**, không dựa trên tên công cụ hoặc nhãn “Pass” đơn lẻ.
-- **Thiết kế đúng, triển khai đúng và vận hành hiệu quả** là những khẳng định khác nhau; cần những bằng chứng phù hợp cho từng khẳng định.
-- Một phát hiện chỉ thực sự được khắc phục khi có **bằng chứng kiểm chứng lại**; ngoại lệ chấp nhận rủi ro phải được theo dõi riêng.
-- Thu thập và rà soát bằng chứng là **hoạt động liên tục** xuyên suốt phát triển, triển khai, vận hành và audit.
+- Evidence must be **tied to a verifiable security claim**, along with scope, version, timestamp, and provenance.
+- Trustworthy conclusions rest on a **traceability chain from risks to controls and assessment results**, not on tool names or a standalone "Pass" label.
+- **Proper design, proper implementation, and effective operation** are distinct claims; each requires appropriate evidence.
+- A finding is truly remediated only when **re-verification evidence** exists; risk-acceptance exceptions must be tracked separately.
+- Collecting and reviewing evidence is a **continuous activity** across development, deployment, operations, and audits.

@@ -1,75 +1,75 @@
-# Context trong Assurance case: Xác định phạm vi và điều kiện để một lập luận bảo đảm có ý nghĩa
+# Context in an Assurance Case: Defining Scope and Conditions for Meaningful Assurance Arguments
 
-## 1. Mục tiêu học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **Context** trong **assurance case** (hồ sơ lập luận bảo đảm), đặc biệt theo cách thể hiện của **Goal Structuring Notation (GSN)**: làm rõ ý nghĩa, phạm vi, định nghĩa và điều kiện áp dụng của claim hoặc strategy.
-- Phân biệt **Context** với **Goal/Claim**, **Strategy/Argument**, **Assumption**, **Justification** và **Solution/Evidence**, tránh dùng sơ đồ hoặc tuyên bố bối cảnh như thể chúng đã chứng minh một yêu cầu.
-- Xác định bối cảnh từ **hệ thống đang xét, chức năng nghiệp vụ, tài sản, dữ liệu, kiến trúc, ranh giới tin cậy, môi trường vận hành, threat model, security objectives, control baseline** và kỳ đánh giá.
-- Viết các Context nodes và bản ghi context có ID, nguồn, phiên bản, phạm vi, người sở hữu, độ tin cậy, liên kết claim và điều kiện cập nhật.
-- Phát hiện các claim bị diễn giải quá rộng do thiếu context: “mọi dữ liệu”, “luôn an toàn”, “đã đáp ứng” khi chỉ kiểm một tenant, một môi trường hoặc một thời điểm.
-- Liên kết context với **test plan, bằng chứng security assurance, giới hạn kết luận, risk acceptance** và quy trình thay đổi; xác định khi nào cần đánh giá lại assurance case.
-- Thực hành xây dựng context cho tình huống **tenant isolation**, **khôi phục sau thảm họa** và **dịch vụ do nhà cung cấp vận hành**.
+- Explain **Context** in an **assurance case**, particularly as expressed in **Goal Structuring Notation (GSN)**: clarifying meaning, scope, definitions, and applicability conditions of a claim or strategy.
+- Distinguish **Context** from **Goal/Claim**, **Strategy/Argument**, **Assumption**, **Justification**, and **Solution/Evidence**, avoiding treating contextual diagrams or statements as proof of a requirement.
+- Derive context from the **system under evaluation, business capability, assets, data, architecture, trust boundaries, operating environment, threat model, security objectives, control baseline**, and assessment period.
+- Author Context nodes and context records with IDs, sources, versions, scopes, owners, confidence levels, claim links, and update triggers.
+- Spot claims over-generalized due to missing context: "all data," "always secure," or "compliant" when only one tenant, environment, or point in time was checked.
+- Link context to **test plans, security assurance evidence, conclusion boundaries, risk acceptances**, and change workflows; determine when to re-evaluate an assurance case.
+- Practice constructing context for **tenant isolation**, **disaster recovery**, and **vendor-operated services**.
 
-Bài thuộc chương **Assurance case** của dịch vụ `SECURITY_SECURITY_ASSURANCE`. Dịch vụ hướng tới đánh giá **có bằng chứng** rằng hệ thống đáp ứng các mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit và khắc phục phát hiện; công việc này được thực hiện liên tục trong phát triển và vận hành. Trong chuỗi đó, **Context** quyết định **bằng chứng nào liên quan đến claim nào, trong điều kiện nào**, nhờ vậy giúp tránh các kết luận assurance vượt quá dữ liệu thực tế.
+This lesson belongs to the **Assurance case** chapter of the `SECURITY_SECURITY_ASSURANCE` service. The service aims at **evidence-based evaluation** confirming systems meet security objectives—from risk analysis, requirements, and security controls to testing, audits, and finding remediation—performed continuously across development and operations. In that chain, **Context** governs **which evidence relates to which claim under which conditions**, preventing assurance conclusions from overreaching actual data.
 
-## 2. Context là gì?
+## 2. What Is Context?
 
-Một **assurance case** trình bày có cấu trúc **điều muốn khẳng định (claim)**, **lập luận vì sao claim được hỗ trợ (argument)** và **bằng chứng dùng để kiểm chứng (evidence)**. **Context** là thông tin làm rõ ý nghĩa và điều kiện của claim hoặc lập luận: hệ thống nào đang xét, thuật ngữ nào được sử dụng, môi trường nào là đối tượng, tiêu chí nào đang được áp dụng và giới hạn nào phải giữ nguyên khi diễn giải.
+An **assurance case** presents in structured form **what is claimed (claim)**, **why the claim is supported (argument)**, and **what proves it (evidence)**. **Context** is information clarifying the meaning and boundaries of a claim or argument: which system is examined, how terms are defined, which environment is targeted, which criteria apply, and which limits must hold when interpreting the conclusion.
 
-Ví dụ, claim:
+For example, the claim:
 
-> “API bảo vệ truy cập dữ liệu khách hàng.”
+> "The API protects customer data access."
 
-là quá rộng. Cần context để biết:
+is far too broad. Context is required to know:
 
-- API nào, phiên bản build nào, trên môi trường nào?
-- Khách hàng là **người dùng cuối**, **tenant** hay **tài khoản tổ chức**?
-- “Bảo vệ truy cập” nghĩa là authentication, authorization theo tenant, không lộ dữ liệu qua cache hay bao gồm cả người vận hành?
-- Dữ liệu nào được bao phủ: dữ liệu trả từ API, backup, export jobs, logs hay dữ liệu bên thứ ba?
-- Lúc nào và trong điều kiện nào claim được đánh giá?
-- Những thành phần hoặc quyền truy cập nào nằm **ngoài** phạm vi và vì sao?
+- Which API, which build version, and in which environment?
+- Does "customer" mean **end user**, **tenant**, or **organizational account**?
+- Does "protect access" cover authentication, tenant authorization, cache isolation, or operator access?
+- Which data is covered: API responses, backups, export jobs, logs, or third-party data?
+- When and under what conditions was the claim assessed?
+- Which components or access paths sit **outside** scope and why?
 
-Một phát biểu có context tốt hơn:
+A claim with better context:
 
-> “Với `orders-api` phiên bản đã triển khai trên cụm production `cluster-prod-a` trong phạm vi các tenant được quản lý, yêu cầu đọc đơn hàng qua endpoint `GET /orders/{id}` phải chỉ trả về đơn thuộc tenant của danh tính đang được ủy quyền, theo policy `AUTHZ-TENANT-01` được phê duyệt cho kỳ đánh giá này.”
+> "For `orders-api` deployed on production cluster `cluster-prod-a` across managed tenants, order read requests via `GET /orders/{id}` must return only orders belonging to the authorized identity's tenant, per policy `AUTHZ-TENANT-01` approved for this assessment period."
 
-Context ở đây chưa chứng minh API đã hoạt động đúng; nó giúp định nghĩa **đối tượng và điều kiện** để thiết kế phép kiểm và đánh giá evidence.
+Context here does not prove the API works properly; it defines **the target and conditions** needed to design tests and evaluate evidence.
 
-### 2.1. Câu hỏi cốt lõi
+### 2.1. Core Question
 
-> **“Phát biểu này đúng theo nghĩa nào, đối với hệ thống nào, trong phạm vi nào, vào thời điểm nào và dựa trên định nghĩa/baseline nào?”**
+> **"In what exact sense is this assertion true, for which system, within which scope, at what time, and against which definitions/baseline?"**
 
-Nếu không trả lời được câu hỏi này, ngay cả bằng chứng có vẻ tốt cũng có thể dẫn tới kết luận sai phạm vi.
+Without answers to this question, even seemingly strong evidence can yield out-of-scope conclusions.
 
-### 2.2. Context là thành phần của lập luận, không phải nhãn trang trí
+### 2.2. Context Is Part of the Argument, Not Decorative Labeling
 
-Một kiến trúc được gắn vào assurance case chỉ có giá trị khi chỉ rõ **claim hoặc strategy nào cần dựa vào nó để được diễn giải**. Một file sơ đồ không có phiên bản, môi trường, owner hoặc thời điểm xác nhận có thể khiến người đánh giá tưởng nó mô tả production trong khi thực tế chỉ là thiết kế cũ.
+An architecture diagram attached to an assurance case has value only when tied explicitly to **which claim or strategy relies on it for interpretation**. A diagram lacking version, environment, owner, or verification date can mislead assessors into thinking it depicts production when it is merely an outdated design sketch.
 
-Cũng không nên biến Context thành một kho tài liệu khổng lồ chứa mọi thứ về dự án. Context tốt **đủ cụ thể để làm rõ hoặc giới hạn phát biểu cần đánh giá**, có khả năng được tra cứu và duy trì.
+Nor should Context become a bloated repository dumping every project document. Good context is **specific enough to clarify or bound the evaluated assertion**, searchable, and maintainable.
 
-## 3. Context đứng ở đâu trong cấu trúc Claim–Argument–Evidence?
+## 3. Where Does Context Sit in Claim–Argument–Evidence?
 
-Một assurance case thường có ít nhất ba ý tưởng:
+An assurance case generally revolves around three core ideas:
 
-1. **Claim/Goal:** điều cần được chứng minh hoặc bảo đảm.
-2. **Argument/Strategy:** cách phân rã và nối các lý do, điều kiện hoặc subclaims để hỗ trợ claim.
-3. **Evidence/Solution:** dữ liệu, kết quả kiểm thử, review hoặc quan sát hỗ trợ các subclaims.
+1. **Claim/Goal:** what needs to be demonstrated or assured.
+2. **Argument/Strategy:** how reasons, conditions, or subclaims decompose and connect to support the claim.
+3. **Evidence/Solution:** data, test results, reviews, or observations supporting subclaims.
 
-Context **không nằm ở cuối chuỗi như một loại test**. Nó đi **cùng claim hoặc strategy** để mô tả ý nghĩa, miền áp dụng, định nghĩa và môi trường cần hiểu khi đánh giá.
+Context **does not sit at the end of the chain like a test artifact**. It accompanies **a claim or strategy** to specify the meaning, applicability domain, definitions, and environment needed during evaluation.
 
-### 3.1. Minh họa lập luận có context
+### 3.1. Illustrating an Argument with Context
 
 ```mermaid
 flowchart TB
-    G["G1 — Claim: Truy cập đơn hàng được giới hạn đúng tenant"]
+    G["G1 — Claim: Order access is restricted to the right tenant"]
     C1["C1 — Context: Orders API, production, API surface"]
-    C2["C2 — Context: Tenant và phạm vi dữ liệu"]
-    S["S1 — Strategy: Phân rã theo identity, data access và kiểm chứng runtime"]
-    G2["G2 — Claim: Identity / tenant binding đúng"]
-    G3["G3 — Claim: Data access enforcement đúng"]
-    G4["G4 — Claim: Luồng truy cập được kiểm và giám sát"]
+    C2["C2 — Context: Tenant and data scope"]
+    S["S1 — Strategy: Split across identity, data access, and runtime checks"]
+    G2["G2 — Claim: Identity / tenant binding is accurate"]
+    G3["G3 — Claim: Data access enforcement is accurate"]
+    G4["G4 — Claim: Access flows are checked and monitored"]
     E2["Sn2 — Evidence: Token-binding tests"]
     E3["Sn3 — Evidence: Cross-tenant negative tests"]
     E4["Sn4 — Evidence: Audit coverage + monitoring checks"]
@@ -84,172 +84,172 @@ flowchart TB
     G4 --> E4
 ```
 
-Đây là **sơ đồ Mermaid để giảng giải**, không phải bản vẽ GSN đúng toàn bộ quy tắc đồ họa. Đường nét đứt mô tả quan hệ “in context of”; các nhánh hỗ trợ claim dùng liên kết lập luận/bằng chứng. Để đánh giá chặt chẽ, phải bổ sung assumptions, justification, trạng thái từng claim và sự đầy đủ của các phép thử.
+This is an **instructional Mermaid diagram**, not a full graphical GSN rendering. Dashed lines represent "in context of" links; claim-supporting branches use argumentative/evidence links. Rigorous evaluation still requires adding assumptions, justifications, node statuses, and test sufficiency.
 
-### 3.2. Vai trò của Context đối với chất lượng suy luận
+### 3.2. How Context Shapes Reasoning Quality
 
-Nếu G1 không định nghĩa “truy cập dữ liệu”, reviewer có thể xem một phép thử `GET /orders` và kết luận hệ thống an toàn. Nhưng còn đường đọc qua:
+If G1 fails to define "data access," a reviewer might examine a `GET /orders` test and declare the system safe. Yet read paths also exist via:
 
-- Endpoint export/report.
-- Database access của nhân viên vận hành.
-- Background jobs hoặc message consumers.
-- Cache, search index hoặc object storage.
-- Logging/tracing chứa dữ liệu phản hồi.
-- Backup hoặc hệ thống của third party.
+- Export/report endpoints.
+- Direct database access by operations staff.
+- Background jobs or message consumers.
+- Caches, search indexes, or object storage.
+- Logs/traces capturing response payloads.
+- Backups or third-party systems.
 
-Context giúp quyết định các luồng trên **nằm trong claim, được bao phủ bởi claim khác hay được đưa thành giới hạn rõ ràng**. Không thể chỉ bỏ chúng đi mà vẫn tuyên bố “mọi truy cập dữ liệu đã an toàn”.
+Context helps decide whether those flows are **inside the claim, covered by another claim, or explicitly documented as limitations**. You cannot simply omit them while asserting "all data access is secure."
 
-## 4. Phân biệt Context với các phần tử lập luận khác
+## 4. Distinguishing Context from Other Argument Elements
 
-Trong GSN, Context, Assumption và Justification thường xuất hiện gần Goal hoặc Strategy nên dễ bị nhầm.
+In GSN, Context, Assumption, and Justification often appear beside Goals or Strategies and are easily confused.
 
-| Thành phần | Công dụng | Ví dụ cho tenant isolation | Lỗi phổ biến |
+| Element | Purpose | Tenant-isolation example | Common error |
 |---|---|---|---|
-| **Goal / Claim** | Điều muốn bảo đảm, cần lập luận và bằng chứng | “Truy cập đơn hàng qua API bị giới hạn đúng tenant” | Dùng lời khẳng định tuyệt đối không định nghĩa phạm vi |
-| **Strategy** | Cách phân rã hoặc lập luận hỗ trợ claim | “Đánh giá theo identity, authorization và data access” | Chỉ liệt kê hoạt động, không chỉ ra vì sao đủ |
-| **Context** | Làm rõ định nghĩa, ranh giới và điều kiện áp dụng | “Tenant là legal customer account; API v2 production” | Coi sơ đồ kiến trúc là chứng minh isolation |
-| **Assumption** | Tiền đề cần giả định để lập luận áp dụng, chưa được chứng minh đầy đủ trong nhánh đang xét | “IdP phát hành claim `tenant_id` đúng với danh tính đã xác thực” | Giấu assumption trong context để tránh kiểm chứng |
-| **Justification** | Lý do lựa chọn strategy hoặc cách phân rã | “Tách theo các điểm kiểm authorization vì tất cả đường API bắt buộc đi qua lớp đó, theo kiến trúc đã xác minh” | Dùng câu “best practice” chung chung thay rationale |
-| **Solution / Evidence** | Bằng chứng hỗ trợ claim | Negative test giữa hai tenants trên runtime, kiểm effective policy | Dùng tài liệu thiết kế thay cho test hiệu lực |
-| **Undeveloped/Unresolved** | Phần chưa được hỗ trợ đầy đủ trong một mô hình/biểu diễn nhất định | “Đường export chưa được test” | Vẽ như đã chứng minh hoặc im lặng bỏ qua |
+| **Goal / Claim** | What is to be assured, requiring argument and evidence | "API order access is restricted to the correct tenant" | Absolute claims without defined scope |
+| **Strategy** | How a claim decomposes or argues support | "Assess across identity, authorization, and data access" | Listing activities without explaining sufficiency |
+| **Context** | Clarifies definitions, boundaries, and applicability | "Tenant means legal customer account; production API v2" | Treating an architecture diagram as isolation proof |
+| **Assumption** | Premise assumed for the argument to apply, unproven inside this branch | "IdP issues `tenant_id` claims matching authenticated identity" | Hiding assumptions inside context to skip verification |
+| **Justification** | Rationale for choosing a strategy or split | "Split at authorization checkpoints because all verified API paths traverse that layer" | Citing generic "best practice" instead of rationale |
+| **Solution / Evidence** | Proof supporting a claim | Runtime cross-tenant negative tests, effective policy checks | Using design docs instead of effectiveness tests |
+| **Undeveloped/Unresolved** | Portion not yet fully supported in a given model/view | "Export path not yet tested" | Depicting as proven or silently omitting |
 
-### 4.1. Một số ví dụ phân biệt
+### 4.1. Examples of Distinctions
 
-**Phát biểu:** “Ứng dụng chạy trên Kubernetes managed cluster.”
+**Statement:** "The application runs on a managed Kubernetes cluster."
 
-- Có thể là **Context** nếu chỉ xác định kiến trúc và phạm vi.
-- **Không phải bằng chứng** rằng security controls hoặc tenant isolation đang đạt.
-- Cần được đối chiếu với runtime asset inventory nếu kiến trúc là điều kiện quan trọng.
+- Can be **Context** if merely defining architecture and scope.
+- **Not evidence** that security controls or tenant isolation pass.
+- Must be reconciled with runtime asset inventory if architecture is a critical condition.
 
-**Phát biểu:** “Không attacker nào có quyền root trên node.”
+**Statement:** "No attacker holds root privileges on nodes."
 
-- Không nên lặng lẽ viết thành context nếu đây là một tiền đề chưa kiểm.
-- Có thể là **Assumption** với chủ sở hữu, rủi ro, điều kiện giám sát và biện pháp giảm thiểu.
-- Nếu claim bắt buộc chịu được node compromise, phải có chiến lược và bằng chứng tương ứng; không thể loại trừ tình huống chỉ bằng một câu giả định.
+- Never bury quietly in context if it is an unverified premise.
+- Can be an **Assumption** with an owner, risk rating, monitoring conditions, and mitigations.
+- If the claim must withstand node compromise, provide a corresponding strategy and evidence—do not wish away the scenario with an assumption.
 
-**Phát biểu:** “Bài test request từ tenant A không đọc được đơn của tenant B.”
+**Statement:** "Test request from tenant A failed to read tenant B's order."
 
-- Là **Evidence** cho một assertion cụ thể nếu có test metadata và kết quả.
-- Chưa chứng minh toàn bộ tenants, endpoints và kỳ vận hành đều an toàn; cần context về mẫu, thời điểm, build và cách mở rộng kết luận.
+- Is **Evidence** for a specific assertion when accompanied by test metadata and results.
+- Does not prove all tenants, endpoints, and operating periods are safe; needs context on sample, time, build, and generalization limits.
 
-### 4.2. Khi một thông tin vừa là context vừa cần evidence xác nhận
+### 4.2. When One Piece of Information Serves as Context and Needs Confirming Evidence
 
-Một sơ đồ kiến trúc có thể đóng vai trò **Context** để người đọc hiểu ranh giới hệ thống. Đồng thời claim “đúng toàn bộ traffic đi qua API Gateway” có thể cần **bằng chứng độc lập** như ingress/runtime inventory hoặc network policy tests.
+An architecture diagram can serve as **Context** so readers grasp system boundaries. Meanwhile, the claim "all traffic traverses the API Gateway" may require **independent evidence** such as ingress/runtime inventories or network policy tests.
 
-Không có mâu thuẫn: **tài liệu sơ đồ cung cấp ngữ cảnh**, còn phép kiểm đối chiếu với thực tế cung cấp **bằng chứng về tính đúng của sơ đồ hoặc một claim khác**. Cần thể hiện hai quan hệ riêng, tránh đánh đồng một artifact với mọi mục đích.
+There is no conflict: **the diagram provides context**, while reconciliation against reality supplies **evidence confirming diagram accuracy or another claim**. Keep those two relationships distinct rather than treating one artifact as universal proof.
 
-## 5. Context bắt đầu bằng System of Interest (SoI)
+## 5. Context Begins with the System of Interest (SoI)
 
-**System of Interest** là hệ thống hoặc tập hợp năng lực được chọn làm đối tượng đánh giá trong assurance case. SoI phải có danh tính và biên rõ ràng.
+The **System of Interest** is the system or capability set chosen for evaluation in the assurance case. The SoI must carry clear identity and boundaries.
 
-### 5.1. Những thông tin tối thiểu
+### 5.1. Minimum Information
 
-- **Tên và ID ổn định:** dịch vụ, account, cluster, application, platform.
-- **Business capability:** chức năng nghiệp vụ được bảo vệ.
-- **Môi trường:** production, staging, DR, customer-hosted hoặc vendor-operated.
-- **Triển khai:** build version, image digest, IaC commit, vùng và tenant liên quan.
-- **Cấu phần bên trong:** endpoints, workers, database, cache, queue, secrets, policy engine.
-- **Interfaces:** API, event bus, admin plane, user interfaces và external integrations.
-- **Các nhóm actor:** người dùng, administrator, service identities, vendor support.
-- **Dữ liệu:** loại dữ liệu, mức nhạy cảm, nơi lưu và đường truy cập.
-- **Owners:** business, technical, security và assessor.
-- **Thời kỳ:** snapshot hoặc assessment window mà kết luận có hiệu lực.
+- **Name and stable ID:** service, account, cluster, application, platform.
+- **Business capability:** protected business function.
+- **Environment:** production, staging, DR, customer-hosted, or vendor-operated.
+- **Deployment:** build version, image digest, IaC commit, regions, and involved tenants.
+- **Internal components:** endpoints, workers, databases, caches, queues, secrets, policy engines.
+- **Interfaces:** APIs, event buses, admin planes, user interfaces, and external integrations.
+- **Actor groups:** end users, administrators, service identities, vendor support.
+- **Data:** data classes, sensitivity, storage locations, and access paths.
+- **Owners:** business, technical, security, and assessor.
+- **Timeframe:** snapshot or assessment window during which conclusions hold.
 
-Một architecture diagram chỉ liệt kê service names không thay thế danh mục assets và phiên bản cấu hình.
+An architecture diagram listing service names alone cannot replace an asset inventory and configuration versions.
 
-### 5.2. Phân biệt SoI với môi trường ngoài
+### 5.2. Separating SoI from External Environment
 
-Ví dụ `orders-api` là SoI, còn IdP, payment gateway hoặc cloud KMS có thể là **external dependencies**. Tuy nhiên, external không nghĩa là **không liên quan đến assurance**. Nếu claim phụ thuộc vào IdP phát hành token đúng, phải mô tả cách yêu cầu đó được bảo đảm: subclaim, contract assurance, kiểm chứng tích hợp hoặc assumption có quản trị.
+For instance, `orders-api` is the SoI, while the IdP, payment gateway, or cloud KMS may be **external dependencies**. However, external does not mean **irrelevant to assurance**. If the claim depends on the IdP issuing accurate tokens, explain how that expectation is assured: subclaims, contract assurance, integration verification, or governed assumptions.
 
-Nếu toàn bộ dữ liệu và quyền của bên thứ ba nằm ngoài quyền quan sát của tổ chức, kết luận phải ghi rõ **giới hạn bằng chứng** và phần trách nhiệm của các bên.
+If third-party data and privileges sit entirely outside organizational visibility, the conclusion must explicitly note **evidence boundaries** and shared responsibilities.
 
-## 6. Scope, boundaries và exclusions
+## 6. Scope, Boundaries, and Exclusions
 
-Một claim có thể bị sai chỉ vì dùng từ “toàn bộ”, “luôn”, “không bao giờ” mà không xác định phạm vi. Context phải thể hiện ranh giới rõ ràng.
+A claim can fail solely from words like "all," "always," or "never" used without bounding scope. Context must establish crisp boundaries.
 
-### 6.1. Những chiều scope quan trọng
+### 6.1. Key Scope Dimensions
 
-| Chiều | Ví dụ | Vì sao quan trọng |
+| Dimension | Example | Why it matters |
 |---|---|---|
-| Business | Đọc đơn hàng, tạo đơn, thanh toán, hoàn tiền | Một control không nhất thiết bao phủ mọi user journey |
-| Assets | `orders-api`, DB, message workers, object storage | Thiếu thành phần có thể tạo blind spot |
-| Tenancy | Tenant A/B/C, multi-tenant SaaS, internal admins | Cần phân tích cross-tenant access |
-| Environment | Production region-a và region-b | Test staging không chứng minh production |
-| Identity | End user, support staff, service account | Đường quyền có semantics khác nhau |
-| Interfaces | REST, GraphQL, admin UI, batch, export API | Một endpoint test không đại diện tất cả |
-| Data | Order metadata, PII, attachments, logs, backup | “Dữ liệu khách hàng” có nhiều bản sao |
-| Time | Kỳ 01–30/11 hoặc thời điểm deployment | Cấu hình thay đổi làm mất hiệu lực kết luận |
-| Threats | Credential theft, privilege escalation, insider misuse | Claim cần xét các attacker capabilities liên quan |
-| Suppliers | Cloud provider, IdP, payment gateway | Mức bảo đảm có phần phụ thuộc ngoài |
-| Controls | Policy và security baseline có version | Không có baseline thì “đáp ứng” mơ hồ |
+| Business | Read orders, create orders, payments, refunds | One control rarely spans all user journeys |
+| Assets | `orders-api`, DB, message workers, object storage | Missing components create blind spots |
+| Tenancy | Tenants A/B/C, multi-tenant SaaS, internal admins | Cross-tenant access must be analyzed |
+| Environment | Production region-a and region-b | Staging tests do not prove production |
+| Identity | End user, support staff, service account | Privilege paths carry distinct semantics |
+| Interfaces | REST, GraphQL, admin UI, batch, export API | Testing one endpoint does not cover all |
+| Data | Order metadata, PII, attachments, logs, backups | "Customer data" exists in multiple copies |
+| Time | Period Nov 1–30 or deployment instant | Config drift invalidates conclusions |
+| Threats | Credential theft, privilege escalation, insider misuse | Claims must match relevant attacker capabilities |
+| Suppliers | Cloud provider, IdP, payment gateway | Assurance partly depends externally |
+| Controls | Versioned policy and security baseline | Without a baseline, "compliant" is ambiguous |
 
-### 6.2. Exclusion phải giải thích được
+### 6.2. Exclusions Must Be Justified
 
-Ví dụ:
+Example:
 
-- **Đã bao phủ:** các đường đọc qua public REST endpoints của API v2 production.
-- **Chưa bao phủ:** export jobs, backup readers và truy cập trực tiếp của đội vận hành.
-- **Lý do:** đang được phân tích trong các assurance cases bổ sung, chưa có đủ bằng chứng.
-- **Hành động:** gắn người chịu trách nhiệm, hạn xử lý và nguy cơ còn lại.
-- **Kết luận:** không được dùng case này để khẳng định “toàn bộ khả năng đọc dữ liệu của doanh nghiệp đều đã an toàn”.
+- **Covered:** read paths through public REST endpoints of production API v2.
+- **Uncovered:** export jobs, backup readers, and direct operations access.
+- **Rationale:** under analysis in separate assurance cases; insufficient evidence today.
+- **Action:** assigned owners, target dates, and tracked residual risk.
+- **Conclusion:** this case cannot assert "all corporate data-read capabilities are secure."
 
-Một exclusion có căn cứ có thể giúp kết luận **trung thực**, nhưng không tự miễn trách nhiệm nếu nguy cơ ngoài phạm vi có tác động nghiêm trọng đến mục tiêu bảo mật đang được thẩm định.
+A justified exclusion keeps conclusions **honest**, yet does not absolve responsibility if out-of-scope threats severely undermine the overarching security objective.
 
-### 6.3. Phạm vi được đánh giá và phạm vi được bảo vệ
+### 6.3. Assessed Scope vs. Intended Protection Scope
 
-Hai khái niệm thường khác nhau:
+Two concepts often diverge:
 
-- **Intended protection scope:** các tài sản, luồng, danh tính mà tổ chức cần bảo vệ theo mục tiêu.
-- **Assessed scope:** phần thực tế đã thu evidence và chạy test.
+- **Intended protection scope:** assets, flows, and identities the organization needs to protect per objectives.
+- **Assessed scope:** the portion where evidence was actually collected and tests executed.
 
-Nếu intended scope là 20 accounts nhưng assessed scope mới 15 accounts, phải ghi **coverage gap 5 accounts**. Không thu hẹp intended scope ngầm chỉ để tạo kết luận PASS.
+If intended scope is 20 accounts yet assessed scope covers 15, record a **5-account coverage gap**. Never silently shrink intended scope just to yield a PASS.
 
-## 7. Context về môi trường vận hành và assumptions
+## 7. Context on Operating Modes and Assumptions
 
-Hệ thống có thể đạt mục tiêu an ninh trong điều kiện thường nhưng không đạt khi failover hoặc control plane bị lỗi. Context nên thể hiện chế độ vận hành.
+A system may meet security goals in steady state yet fail during failover or control-plane faults. Context should state operating modes.
 
-### 7.1. Các chế độ có thể thay đổi lập luận
+### 7.1. Modes That Can Alter the Argument
 
-- **Steady state:** hệ thống đang phục vụ bình thường.
-- **Deployment/rollout:** nhiều phiên bản, rolling upgrade và migration đồng thời tồn tại.
-- **Maintenance:** admin bypass có kiểm soát, bảo trì dữ liệu, chuyển khóa.
-- **Degraded mode:** IdP, cache, logging hoặc third party không khả dụng.
-- **Failover/DR:** chuyển vùng, restore backup, break-glass và fencing.
-- **Incident response:** cô lập, thu hồi credential, điều tra nguồn tin cậy bị mất.
-- **Bootstrap/cold start:** tạo node, lấy image từ registry, truy secret manager.
-- **Decommission:** dữ liệu bị xóa/chuyển đi và quyền còn tồn tại tạm thời.
+- **Steady state:** normal serving conditions.
+- **Deployment/rollout:** coexisting versions, rolling upgrades, and live migrations.
+- **Maintenance:** controlled admin bypasses, data maintenance, key rotations.
+- **Degraded mode:** IdP, cache, logging, or third party unavailable.
+- **Failover/DR:** region switchover, backup restore, break-glass, and fencing.
+- **Incident response:** containment, credential revocation, investigating compromised trust sources.
+- **Bootstrap/cold start:** node provisioning, image registry pulls, secret manager access.
+- **Decommission:** deleted/migrated data and lingering permissions.
 
-Một Context có thể nói “case đánh giá đường login mới trong steady state”; nếu session refresh trong IdP outage chưa được thử, đó là giới hạn phải nêu, không được ngầm coi đã bao phủ.
+A Context might state "case evaluates new login flow in steady state"; if session refresh during IdP outage was not tested, state that limitation rather than assuming coverage.
 
-### 7.2. Khi nào phải dùng Assumption?
+### 7.2. When Must an Assumption Be Used?
 
-Giả sử một case về kiểm soát truy cập dựa trên tiền đề “tất cả khách hàng được gán đúng tenant ID bởi quy trình onboarding”. Đây là **assumption** hoặc một **subclaim cần bằng chứng**, tùy cách phân rã assurance case. Việc thêm câu đó vào Context như một “thực tế hiển nhiên” có thể che giấu điểm yếu quan trọng.
+Suppose an access-control case relies on "all customers receive accurate tenant IDs during onboarding." Depending on decomposition, this is an **assumption** or a **subclaim needing evidence**. Tucking it into Context as an "obvious fact" can mask major flaws.
 
-Có thể quản lý assumptions bằng:
+Manage assumptions using:
 
-| Thuộc tính | Nội dung |
+| Attribute | Content |
 |---|---|
-| `assumption_id` | ID ổn định |
-| `statement` | Phát biểu được giả định đúng |
-| `why_needed` | Claim/strategy phụ thuộc vào nó thế nào |
-| `validity_conditions` | Phạm vi, thời gian, điều kiện còn hiệu lực |
-| `owner` | Người chịu trách nhiệm xác minh/giảm thiểu |
-| `risk_if_false` | Tác động nếu tiền đề sai |
-| `monitoring_ref` | Phép kiểm định kỳ hoặc nguồn cảnh báo |
-| `closure_path` | Test hoặc subclaim để thay assumption bằng chứng cứ |
+| `assumption_id` | Stable ID |
+| `statement` | Statement assumed true |
+| `why_needed` | How claims/strategies depend on it |
+| `validity_conditions` | Scope, timeframe, active conditions |
+| `owner` | Person responsible for verification/mitigation |
+| `risk_if_false` | Impact if premise fails |
+| `monitoring_ref` | Periodic checks or alert sources |
+| `closure_path` | Tests or subclaims to replace assumption with evidence |
 
-**Quy tắc:** Context nói rõ cách hiểu; Assumption làm rõ một tiền đề chưa được chứng minh. Cả hai đều có thể cần quản trị nguồn và thay đổi, nhưng không được tráo đổi vai trò.
+**Rule:** Context defines interpretation; Assumption surfaces an unproven premise. Both need source and change governance, yet their roles are never interchangeable.
 
-## 8. Architecture Context: Ranh giới tin cậy và luồng dữ liệu
+## 8. Architecture Context: Trust Boundaries and Data Flows
 
-Trong security assurance, context về kiến trúc thường quan trọng vì control nằm ở các **trust boundaries**.
+In security assurance, architecture context is vital because controls sit at **trust boundaries**.
 
-### 8.1. Ví dụ kiến trúc multi-tenant
+### 8.1. Multi-Tenant Architecture Example
 
 ```mermaid
 flowchart LR
-    UA["User tenant A"] --> GW["API Gateway"]
-    UB["User tenant B"] --> GW
+    UA["Tenant A user"] --> GW["API Gateway"]
+    UB["Tenant B user"] --> GW
     GW --> API["Orders API"]
     API --> AUTH["IdP / Token validation"]
     API --> DB["Orders DB"]
@@ -261,218 +261,218 @@ flowchart LR
     API --> SEC["Secret manager / KMS"]
 ```
 
-Để assurance case có nghĩa, người đọc cần biết:
+For an assurance case to mean anything, readers must know:
 
-1. `GW` có phải đường vào bắt buộc cho mọi request hay API còn private/admin ingress khác?
-2. `tenant_id` được rút từ token đã xác minh, từ đường dẫn request hay từ tham số client có thể sửa?
-3. DB có policy cưỡng chế tenant isolation, hay hoàn toàn dựa vào filter trong application?
-4. Cache keys có mang tenant ID và kiểm quyền trên cache hit hay không?
-5. Background jobs và export có được gắn identity/tenant scope đúng không?
-6. Operator và support accounts có bypass và được audit như thế nào?
-7. Token validation phụ thuộc vào IdP và cache key/certificate ra sao?
-8. Khi log hoặc secret manager bị lỗi, API fail closed hay vẫn hoạt động?
-9. Kết quả về user-facing API có được suy rộng sang data copies và backup không?
+1. Is `GW` a mandatory ingress for every request, or does the API expose private/admin ingress?
+2. Is `tenant_id` extracted from a verified token, request path, or client-editable parameter?
+3. Does the DB enforce tenant-isolation policies, or rely purely on application-layer filtering?
+4. Do cache keys embed tenant ID and verify permissions on cache hits?
+5. Are background jobs and exports securely bound to identity/tenant scope?
+6. What bypasses do operator/support accounts hold and how are they audited?
+7. How does token validation depend on the IdP and key/certificate caches?
+8. When logging or secret manager fails, does the API fail closed or continue running?
+9. Do user-facing API findings generalize to data copies and backups?
 
-Sơ đồ chỉ là **mô hình bối cảnh**. Những khẳng định về hành vi thực phải được hỗ trợ bằng test hoặc runtime evidence tương ứng.
+The diagram is only a **contextual model**. Assertions about actual behavior must be backed by matching tests or runtime evidence.
 
-### 8.2. Ranh giới điều khiển và ranh giới dữ liệu
+### 8.2. Control Boundary vs. Data Boundary
 
-- **Data plane:** nơi request và dữ liệu được xử lý, đọc, ghi, truyền.
-- **Control plane:** nơi triển khai cấu hình, IAM policy, routing, keys, version và audit settings.
-- **Management plane:** thao tác của operator, support hoặc nhà cung cấp.
+- **Data plane:** where requests and data are processed, read, written, and transmitted.
+- **Control plane:** where configurations, IAM policies, routing, keys, versions, and audit settings are deployed.
+- **Management plane:** operator, support, or vendor actions.
 
-Một claim “user A không đọc được dữ liệu tenant B” qua public API chưa đủ để kết luận operator hoặc cloud admin không truy cập dữ liệu tenant B. Đó là **claim khác**, hoặc phạm vi khác cần được chỉ rõ.
+A claim that "user A cannot read tenant B data" via public APIs does not prove operators or cloud admins cannot access tenant B data. That requires a **separate claim** or explicit scope clarification.
 
-### 8.3. Shared infrastructure và shared responsibility
+### 8.3. Shared Infrastructure and Shared Responsibility
 
-Một managed cloud service có thể cung cấp isolation ở tầng hạ tầng, nhưng customer vẫn chịu trách nhiệm cấu hình IAM, tenant mapping, query authorization hoặc key access. Context nên mô tả rõ **điều gì do provider đảm bảo theo phạm vi nào** và **điều gì phía tổ chức phải tự kiểm**.
+A managed cloud service may provide infrastructure-layer isolation, yet customers remain responsible for IAM config, tenant mapping, query authorization, or key access. Context should distinguish **what the provider assures within what scope** from **what the organization must verify itself**.
 
-## 9. Context về mục tiêu bảo mật và threat model
+## 9. Context on Security Objectives and Threat Model
 
-Một assurance case security phải gắn claim vào **security objectives** và các nguy cơ liên quan, thay vì chỉ khẳng định “secure”.
+A security assurance case must tie claims to **security objectives** and relevant threats, rather than asserting "secure."
 
-### 9.1. Các lớp cần xác định
+### 9.1. Layers to Define
 
-| Lớp | Nội dung | Ví dụ |
+| Layer | Content | Example |
 |---|---|---|
-| Business objective | Vì sao phải bảo vệ hệ thống? | Tránh lộ đơn hàng giữa các khách hàng |
-| Security objective | Tính chất cần đạt | Confidentiality và authorization theo tenant |
-| Asset/value | Dữ liệu hoặc năng lực có giá trị | Order records, customer PII |
-| Threat scenario | Hành vi có thể vi phạm objective | Người dùng sửa order ID để đọc đơn tenant khác |
-| Trust boundary | Nơi cần kiểm hành vi | Request → API → DB |
-| Control requirement | Điều hệ thống phải bảo đảm | Mọi object read được kiểm quyền theo tenant |
-| Assurance claim | Phát biểu kiểm chứng được | API v2 enforce tenant authorization trong scope |
-| Evidence plan | Cách xác minh | Cross-tenant tests, code review, policy/runtime checks |
+| Business objective | Why protect the system? | Prevent cross-customer order leakage |
+| Security objective | Desired property | Tenant confidentiality and authorization |
+| Asset/value | Valuable data or capability | Order records, customer PII |
+| Threat scenario | Behavior that could violate objective | User modifies order ID to read another tenant's order |
+| Trust boundary | Where behavior must be checked | Request → API → DB |
+| Control requirement | What the system must ensure | Every object read is authorized per tenant |
+| Assurance claim | Testable assertion | API v2 enforces tenant authorization in scope |
+| Evidence plan | How to verify | Cross-tenant tests, code reviews, policy/runtime checks |
 
-### 9.2. Threat context không phải danh sách IOC
+### 9.2. Threat Context Is Not an IOC List
 
-Một threat model hữu ích nêu **attacker capabilities và điều kiện**: attacker có tài khoản hợp lệ? Có thể đoán object IDs? Có thể gửi request qua public API? Có kiểm soát một service account? Có quyền node hay DB?
+A useful threat model states **attacker capabilities and conditions**: does the attacker hold a valid account? Can they guess object IDs? Send public API requests? Control a service account? Hold node or DB access?
 
-Nếu chỉ thử attacker không đăng nhập, không thể suy ra hệ thống chống được **user đã đăng nhập của tenant A** cố đọc tài nguyên tenant B.
+Testing only unauthenticated attackers cannot prove resistance against an **authenticated tenant A user** attempting to read tenant B resources.
 
-Cũng không nên nhầm một mapping tới MITRE ATT&CK hay STRIDE là bằng chứng đã chống toàn bộ biến thể tấn công. Các nhãn giúp phân loại; phải có **assurance claims và tests** thích hợp.
+Likewise, never mistake mapping to MITRE ATT&CK or STRIDE for proof against every attack variant. Tags aid classification; you still need **assurance claims and tests**.
 
-### 9.3. Rủi ro thay đổi theo bối cảnh
+### 9.3. Risk Varies by Context
 
-Một endpoint mở công khai trong production có mức độ lộ diện khác với endpoint chỉ dùng trong staging. Một service account chỉ đọc một dataset khác với danh tính có quyền thay IAM của toàn tenant. Context về **impact, likelihood assumptions, control posture và deployment topology** giúp quyết định mức bảo đảm cần đạt.
+A public production endpoint carries different exposure than a staging-only endpoint. A single-dataset read-only service account differs from a tenant-wide IAM-admin identity. Context on **impact, likelihood assumptions, control posture, and deployment topology** determines required assurance depth.
 
-Không đưa đánh giá “risk low” vào Context mà không có nguồn và kỳ đánh giá. Mức rủi ro là **kết quả phân tích có thẩm quyền**, cần được cập nhật khi threat landscape hoặc tác động thay đổi.
+Never insert "risk low" into Context without source and assessment date. Risk rating is **the output of competent analysis**, updated as threat landscape or impact shifts.
 
-## 10. Context về policy, control baseline và tiêu chí nghiệm thu
+## 10. Context on Policy, Control Baseline, and Acceptance Criteria
 
-Một claim như “IAM đã đáp ứng yêu cầu” cần một **baseline được định danh**.
+A claim like "IAM meets requirements" requires an **identified baseline**.
 
-### 10.1. Gắn baseline bằng ID và phiên bản
+### 10.1. Tagging Baselines with IDs and Versions
 
-Ví dụ:
+Example:
 
-| Thành phần | ID giả lập | Ý nghĩa |
+| Element | Hypothetical ID | Meaning |
 |---|---|---|
-| Security objective | `OBJ-DATA-ISOLATION-01` | Không lộ dữ liệu qua ranh giới tenant |
-| Requirement | `REQ-AUTHZ-01` | Quyền đọc đối tượng phải được kiểm theo tenant |
-| Control | `AUTHZ-TENANT-01` | Enforce authorization trước data access |
-| Baseline | `POLICY-API-SEC-v3` | Bộ quy tắc áp dụng cho API production |
-| Test suite | `TST-TENANT-ISOLATION-v2` | Kiểm positive/negative object access |
-| Runtime release | `orders-api@sha256:<digest>` | Artifact đang chạy, digest giả lập |
-| Assessment window | `2026-11` | Kỳ đánh giá được xác định |
+| Security objective | `OBJ-DATA-ISOLATION-01` | No data leakage across tenant boundaries |
+| Requirement | `REQ-AUTHZ-01` | Object read rights checked per tenant |
+| Control | `AUTHZ-TENANT-01` | Enforce authorization prior to data access |
+| Baseline | `POLICY-API-SEC-v3` | Rule set applied to production APIs |
+| Test suite | `TST-TENANT-ISOLATION-v2` | Verify positive/negative object access |
+| Runtime release | `orders-api@sha256:<digest>` | Running artifact; placeholder digest |
+| Assessment window | `2026-11` | Defined evaluation period |
 
-`<digest>` là ký hiệu thay thế, không phải một giá trị triển khai thật.
+`<digest>` is a placeholder, not an actual deployment value.
 
-### 10.2. Khi baseline không rõ, điều gì xảy ra?
+### 10.2. What Happens When the Baseline Is Unclear?
 
-Không thể quyết định endpoint “đã đủ bảo vệ” nếu policy chưa nói:
+You cannot decide whether an endpoint is "adequately protected" if policy omits:
 
-- Khi nào phải yêu cầu authentication?
-- Có cho phép support/admin bypass và điều kiện kiểm soát không?
-- Sự kiện nào bắt buộc phải audit?
-- Phải xử lý thế nào khi authorization service không sẵn sàng?
-- Có yêu cầu kiểm thử đối với export/report/background jobs không?
-- Có ngưỡng coverage và tần suất test không?
+- When authentication is mandatory?
+- Whether support/admin bypass is permitted and under what controls?
+- Which events must be audited?
+- How to handle authorization-service unavailability?
+- Whether testing is required for exports/reports/background jobs?
+- Required coverage thresholds and test cadence?
 
-Trong assurance case, baseline vừa là **nguồn định nghĩa tiêu chí** vừa có thể gắn với **requirement traceability**; bằng chứng runtime phải được đối chiếu với đúng phiên bản baseline.
+In an assurance case, the baseline acts as both **criteria definition source** and **requirement traceability anchor**; runtime evidence must compare against the exact baseline version.
 
-### 10.3. Context không làm chính sách trở nên đúng
+### 10.3. Context Does Not Make a Weak Policy Right
 
-Nếu một chính sách được viết chưa đầy đủ, lập luận dựa trên policy đó có thể đạt theo nghĩa hẹp nhưng **không giải quyết đủ rủi ro**. Cần đánh giá sự phù hợp giữa **security objective**, threat/risk và control baseline; không dừng ở “đã comply với policy” mà bỏ tác động thực tế.
+If a policy itself is poorly written, an argument grounded in it might pass narrowly while **failing to address actual risk**. Evaluate alignment across **security objective**, threats/risks, and control baseline; do not stop at "policy compliant" while ignoring real-world impact.
 
-## 11. Context về data classification, identity và privacy
+## 11. Context on Data Classification, Identity, and Privacy
 
-Dữ liệu và danh tính là những chiều dễ bị thiếu khi viết Context.
+Data and identity are frequently under-specified when writing Context.
 
-### 11.1. Phân loại dữ liệu
+### 11.1. Data Classification
 
-Cần mô tả dữ liệu nào là:
+Specify which data is:
 
-- Public / internal / confidential / restricted theo phân loại tổ chức.
-- Dữ liệu cá nhân hoặc dữ liệu có nghĩa vụ xử lý riêng.
+- Public / internal / confidential / restricted per organizational classification.
+- Personal data or data carrying specific handling obligations.
 - Secrets, tokens, cryptographic keys.
-- Dữ liệu giao dịch mà tính toàn vẹn đặc biệt quan trọng.
-- Bản sao dẫn xuất: cache, search index, log, object export, backup.
-- Dữ liệu do vendor/subprocessor xử lý thay cho tổ chức.
+- Transactional data where integrity is paramount.
+- Derived copies: caches, search indexes, logs, object exports, backups.
+- Data processed on the organization's behalf by vendors/subprocessors.
 
-Một claim về **encrypted database** chưa đủ khẳng định dữ liệu được bảo vệ trên network, trong logs hoặc khi được export. Context phải mô tả asset/data scope chính xác.
+An **encrypted database** claim does not confirm data protection on the network, in logs, or during exports. Context must state exact asset/data scope.
 
-### 11.2. Identity model
+### 11.2. Identity Model
 
-Một số chi tiết cần nêu:
+Key details to document:
 
-- Principal ID có ổn định khi người dùng đổi email/tên không?
-- Tenant membership được duy trì ở đâu?
-- User/service/admin identities được phân biệt thế nào?
-- Có quyền kế thừa qua group, external federation, trust policy hay không?
-- Tokens có expiry, revocation và refresh semantics ra sao?
-- Có API operations được chạy không gắn user request, ví dụ batch jobs?
-- Khi danh tính bị xâm nhập, claim vẫn áp dụng theo mức attacker capability nào?
+- Is Principal ID immutable when users change email/name?
+- Where is tenant membership maintained?
+- How are user/service/admin identities distinguished?
+- Does privilege inheritance occur via groups, external federation, or trust policies?
+- What expiry, revocation, and refresh semantics apply to tokens?
+- Do API operations run outside user requests, e.g., batch jobs?
+- If an identity is compromised, under what attacker capabilities does the claim still hold?
 
-Những thông tin này giúp người đánh giá hiểu **authorization tests nào có ý nghĩa**, không dùng kết quả của một loại principal để chứng minh toàn bộ danh tính.
+These details tell assessors **which authorization tests are meaningful**, avoiding generalizing one principal type's test across all identities.
 
-### 11.3. Privacy-specific context
+### 11.3. Privacy-Specific Context
 
-Trong các claim về quyền riêng tư, cần xác định **vai trò xử lý dữ liệu, nguồn nghĩa vụ, loại dữ liệu, mục đích xử lý, luồng dữ liệu, đối tác, thời kỳ và quy tắc được phê duyệt**. Không tự động kết luận tuân thủ pháp lý chỉ vì có encryption hoặc access control; đó là controls hỗ trợ, không thay thế đánh giá applicability và nghĩa vụ chuyên biệt.
+For privacy claims, identify **data-processing roles, obligation sources, data categories, processing purposes, data flows, partners, retention periods, and approved rules**. Never auto-conclude legal compliance merely because encryption or access controls exist; they are supporting controls, not substitutes for applicability and specialized legal assessment.
 
-## 12. Context theo thời gian: Phiên bản và hiệu lực kết luận
+## 12. Temporal Context: Versioning and Conclusion Validity
 
-Security assurance không phải một phép chứng minh “một lần là mãi mãi”. Context cần có **time dimension** rõ ràng.
+Security assurance is never a "once and forever" proof. Context needs an explicit **time dimension**.
 
-### 12.1. Những mốc không được gộp
+### 12.1. Milestones Not to Conflate
 
-- Ngày thiết kế/baseline được phê duyệt.
-- Thời điểm version ứng dụng được build và deploy.
-- Thời điểm config snapshot được thu.
-- Thời kỳ log hoặc tập giao dịch được đánh giá.
-- Thời điểm test được chạy.
-- Thời điểm reviewer chấp thuận kết luận.
-- Thời điểm một thay đổi sau đó có thể làm vô hiệu kết luận.
+- Date design/baseline was approved.
+- Time application version was built and deployed.
+- Time config snapshot was captured.
+- Period of logs or transactions evaluated.
+- Time tests executed.
+- Time reviewer endorsed conclusion.
+- Time a subsequent change may invalidate the conclusion.
 
-Ví dụ test ngày 10/11 trên `orders-api v2.8` không tự chứng minh build v2.9 deploy ngày 20/11 an toàn, nhất là nếu v2.9 thay đổi authorization middleware. Context cần liên kết kết luận với release/runtime version và trigger revalidation.
+For example, tests on Nov 10 for `orders-api v2.8` do not prove `v2.9` deployed on Nov 20 is secure—especially if `v2.9` touches authorization middleware. Context must tie conclusions to release/runtime versions and revalidation triggers.
 
-### 12.2. Temporal validity
+### 12.2. Temporal Validity
 
-Có thể dùng các thuộc tính:
+Useful attributes:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `valid_from` | Mốc bắt đầu context/baseline áp dụng |
-| `valid_until` | Mốc giới hạn dự kiến, nếu có |
-| `observed_at` | Khi một điều kiện được xác minh |
-| `assessment_period` | Kỳ cho phép kết luận |
-| `last_reviewed_at` | Thời điểm được owner rà soát |
-| `review_due_at` | Hạn rà soát theo rủi ro |
-| `invalidating_events` | Thay đổi khiến kết luận phải đánh giá lại |
-| `superseded_by` | Phiên bản context mới thay thế |
+| `valid_from` | Start timestamp when context/baseline applies |
+| `valid_until` | Expected boundary limit, if any |
+| `observed_at` | When a condition was verified |
+| `assessment_period` | Window authorized for the conclusion |
+| `last_reviewed_at` | When owner last reviewed |
+| `review_due_at` | Risk-based review deadline |
+| `invalidating_events` | Changes forcing conclusion re-evaluation |
+| `superseded_by` | Newer context version replacing this one |
 
-Một bản ghi có `valid_until` tương lai **không đảm bảo đúng đến ngày đó** nếu đã có thay đổi quan trọng. Đây là mốc quản trị, không phải “giấy bảo hành an toàn”.
+A record carrying a future `valid_until` **never guarantees truth until that date** if material changes intervene. It is a governance checkpoint, not a "safety warranty."
 
-### 12.3. Stable IDs và versioning
+### 12.3. Stable IDs and Versioning
 
-Không lưu Context duy nhất dưới dạng “sơ đồ kiến trúc mới nhất”. Cần một phiên bản được ghim trong assurance case, đồng thời có liên kết tới phiên bản hiện hành và nguồn thay đổi. Việc giữ lịch sử giúp giải thích vì sao kết luận cũ đúng theo context cũ nhưng cần xem xét lại với cấu hình mới.
+Never store Context solely as "latest architecture diagram." Pin a version inside the assurance case while linking to current versions and change sources. Preserving history explains why an older conclusion held under its prior context yet demands review under new configurations.
 
-## 13. Chất lượng và nguồn gốc của Context
+## 13. Context Quality and Provenance
 
-Context thường là **thông tin nền cần tin cậy**. Vì vậy không chỉ cần nội dung mà còn phải ghi **nguồn, mức độ chắc chắn và người xác minh**.
+Context is **foundational background relied upon for trust**. Thus, beyond content, record **source, certainty level, and verifier**.
 
-### 13.1. Những nguồn thường gặp
+### 13.1. Common Sources
 
-| Nguồn | Cung cấp tốt | Giới hạn |
+| Source | Good for | Limitations |
 |---|---|---|
-| Business/service owner | Mục tiêu nghiệp vụ, quy trình, tác động | Có thể không biết mọi đường technical access |
-| Architecture review | Cấu trúc dự kiến, trust boundaries | Sơ đồ có thể cũ hoặc chưa tương ứng runtime |
-| IaC, manifests, CI/CD | Desired configuration, artifact và release IDs | Có thể thiếu drift thủ công ở production |
-| Cloud/K8s inventory | Tài sản và cấu hình quan sát được | Không nhất thiết chứng minh control hoạt động theo hành vi |
-| Runtime tracing/flow logs | Quan hệ request thực trong khoảng đo | Không thấy batch, DR hoặc đường ít được gọi |
-| IAM/effective permissions | Principal và quyền hiệu lực ở thời điểm truy vấn | Có thể bỏ token cache và third-party paths |
-| Threat model/risk register | Attacker capabilities, risk assumptions | Cần cập nhật khi hệ thống/threat thay đổi |
-| Policy/control registry | Yêu cầu, baseline, owner và phiên bản | Policy existence chưa chứng minh implementation |
-| Vendor reports/contracts | Shared responsibility, dịch vụ, thời kỳ | Scope hạn chế, không mô tả toàn bộ tenant của mình |
-| Audit/test records | Phạm vi, kết quả đo, known gaps | Một bài test có thể không đại diện mọi môi trường |
+| Business/service owner | Business objectives, workflows, impact | May not know all technical access paths |
+| Architecture review | Intended structure, trust boundaries | Diagrams may be stale or mismatched with runtime |
+| IaC, manifests, CI/CD | Desired configuration, artifact and release IDs | May miss manual production drift |
+| Cloud/K8s inventory | Observable assets and configs | Does not necessarily prove behavioral control effectiveness |
+| Runtime tracing/flow logs | Actual request relationships in measurement window | Misses batch, DR, or infrequently called paths |
+| IAM/effective permissions | Principals and effective rights at query time | May miss token caches and third-party paths |
+| Threat model/risk register | Attacker capabilities, risk assumptions | Must update when systems/threats shift |
+| Policy/control registry | Requirements, baselines, owners, and versions | Policy existence does not prove implementation |
+| Vendor reports/contracts | Shared responsibility, services, periods | Scoped tightly; does not describe your entire tenant |
+| Audit/test records | Scope, measurements, known gaps | Single test may not represent all environments |
 
-### 13.2. Mức độ tin cậy của Context
+### 13.2. Context Confidence Levels
 
-Có thể phân biệt:
+Distinguish:
 
-- `CONFIRMED`: có nguồn phù hợp và phương pháp đối soát đủ trong phạm vi.
-- `INFERRED`: suy ra có cơ sở nhưng chưa xác nhận đầy đủ.
-- `DECLARED`: do owner/vendor tuyên bố, chưa có đối soát độc lập.
-- `UNKNOWN`: chưa đủ thông tin.
-- `STALE`: nguồn hoặc thời gian không còn phù hợp.
-- `CONFLICTING`: các nguồn cho kết quả mâu thuẫn.
+- `CONFIRMED`: backed by authoritative source and adequate reconciliation within scope.
+- `INFERRED`: reasonably deduced without full confirmation.
+- `DECLARED`: asserted by owner/vendor without independent verification.
+- `UNKNOWN`: insufficient information.
+- `STALE`: source or timeframe no longer fits.
+- `CONFLICTING`: sources disagree.
 
-Mức độ tin cậy **không phải severity**. Một Context chưa xác minh về asset ít rủi ro có thể ít ảnh hưởng hơn một Context chưa xác minh về quyền quản trị toàn tenant. Cần kết hợp **mức độ cần thiết cho claim** và **tác động nếu sai**.
+Confidence level **is not severity**. Unverified context for a low-risk asset matters less than unverified context for tenant-wide admin privileges. Combine **criticality to the claim** with **impact if wrong**.
 
-### 13.3. Khi hai nguồn mâu thuẫn
+### 13.3. When Two Sources Conflict
 
-Ví dụ architecture diagram nói mọi request đi qua gateway, nhưng cloud load balancer inventory cho thấy có một endpoint private trực tiếp tới API. Không nên chọn sơ đồ để tiện kết luận. Cần:
+Suppose an architecture diagram shows all traffic flowing through the gateway, while cloud load-balancer inventory reveals a direct private endpoint to the API. Do not pick the diagram out of convenience. Instead:
 
-1. Ghi sự mâu thuẫn và nguồn.
-2. Đánh dấu Context `CONFLICTING` hoặc claim bị giới hạn.
-3. Phân tích đường private có thuộc SoI không.
-4. Cập nhật kiến trúc hoặc xác nhận ngoại lệ có owner.
-5. Bổ sung tests/controls cho đường truy cập mới.
-6. Đánh giá lại claim và evidence plan.
+1. Record the conflict and both sources.
+2. Mark Context `CONFLICTING` or restrict the claim.
+3. Determine whether the private path belongs to the SoI.
+4. Update the architecture or confirm an owned exception.
+5. Add tests/controls for the newly identified path.
+6. Reassess the claim and evidence plan.
 
-## 14. Bản ghi Context có cấu trúc
+## 14. Structured Context Record
 
-Trong một hệ thống quản lý assurance cases, Context có thể được lưu bằng YAML/JSON hoặc mô hình GSN. Đây là **schema minh họa**, không phải định dạng tiêu chuẩn GSN bắt buộc.
+In an assurance case management system, Context can be stored in YAML/JSON or a GSN model. This is an **illustrative schema**, not a mandatory GSN standard format.
 
 ```yaml
 assurance_case_id: AC-ORDER-ISOLATION-01
@@ -480,15 +480,15 @@ assurance_case_version: "1.2.0"
 goal:
   id: G1
   statement: >
-    Trong phạm vi API v2 production, user chỉ đọc được
-    order thuộc tenant đã được ủy quyền.
+    Within production API v2, users can only read
+    orders belonging to an authorized tenant.
   security_objective_ref: OBJ-DATA-ISOLATION-01
 
 contexts:
   - id: C1
     title: "System of Interest"
     context_type: system_scope
-    statement: "Orders API v2 tại production cluster-a"
+    statement: "Orders API v2 in production cluster-a"
     applies_to: [G1]
     scope:
       environment: production
@@ -505,8 +505,8 @@ contexts:
     title: "Tenant definition"
     context_type: terminology
     statement: >
-      Tenant là khách hàng tổ chức theo định danh
-      tenant_id từ identity policy đã được phê duyệt.
+      A tenant is an organizational customer identified by
+      tenant_id per approved identity policy.
     applies_to: [G1]
     source_refs: ["policy://auth/tenant-definition-v3"]
     confidence: CONFIRMED
@@ -516,7 +516,7 @@ contexts:
   - id: C3
     title: "Claimed API operations"
     context_type: coverage_boundary
-    statement: "Chỉ bao phủ read-by-ID REST endpoint; export là case khác"
+    statement: "Covers read-by-ID REST endpoint only; export is a separate case"
     applies_to: [G1]
     included_operations: ["GET /orders/{id}"]
     excluded_operations: ["POST /orders/export"]
@@ -529,7 +529,7 @@ contexts:
   - id: C4
     title: "Assessment period and release"
     context_type: temporal_scope
-    statement: "Đánh giá cho bản triển khai và kỳ được định danh"
+    statement: "Assessed for the identified deployment and period"
     applies_to: [G1]
     assessment_period: "2026-11"
     runtime_release_ref: "release://orders-api/v2.8"
@@ -540,7 +540,7 @@ contexts:
 
 assumptions:
   - id: A1
-    statement: "IdP gắn tenant_id chính xác vào token đã xác thực"
+    statement: "IdP attaches accurate tenant_id to authenticated tokens"
     used_by: [G1]
     owner: identity-platform
     validation_status: PENDING_VALIDATION
@@ -548,260 +548,260 @@ assumptions:
 review:
   status: DRAFT
   findings:
-    - "C1 chưa được đối soát đầy đủ với runtime"
-    - "C4 chưa có release evidence"
-    - "A1 chưa được chứng minh"
+    - "C1 not yet fully reconciled against runtime"
+    - "C4 lacks release evidence"
+    - "A1 remains unproven"
   reviewer: security-assurance
 ```
 
-Các đường `architecture://`, `inventory://`, `policy://` và `release://` là **tham chiếu minh họa**. Dữ liệu không phải một assurance case đã được phê duyệt. Context C3 giới hạn claim; không chứng minh export API an toàn. C4 ở `UNKNOWN` làm kết luận về release chưa đủ căn cứ.
+URIs like `architecture://`, `inventory://`, `policy://`, and `release://` are **illustrative references**. This data does not depict an approved assurance case. Context C3 bounds the claim; it does not prove the export API is safe. C4 being `UNKNOWN` leaves release conclusions ungrounded.
 
-### 14.1. Vì sao tách Context và Assumption trong YAML?
+### 14.1. Why Separate Context and Assumption in YAML?
 
-- C2 định nghĩa thuật ngữ “tenant” theo policy, giúp người đọc hiểu claim.
-- A1 giả định IdP phát hành tenant ID đúng trong thực tế; đây là **tiền đề vận hành** phải được xác minh hoặc quản trị.
-- C4 mô tả kỳ và phiên bản cần xét; nếu chưa có runtime release evidence, không thể suy từ C4 tới PASS.
+- C2 defines the term "tenant" per policy, clarifying claim interpretation.
+- A1 assumes the IdP emits accurate tenant IDs in practice; that is an **operational premise** requiring verification or governance.
+- C4 specifies the evaluated period and version; without runtime release evidence, C4 cannot carry a conclusion to PASS.
 
-Một chuỗi dữ liệu có cấu trúc tốt **không tự tạo ra evidence**. Chỉ khi các references và assertions được kiểm tra theo test plan mới có cơ sở kết luận.
+Well-structured data **never generates evidence on its own**. Only verifying references and assertions against a test plan builds grounds for conclusion.
 
-## 15. Từ Context đến một claim có thể kiểm chứng
+## 15. From Context to a Testable Claim
 
-Một câu claim tốt nên **rõ đối tượng, thuộc tính an ninh và phạm vi**. Context giúp chọn phép kiểm và giới hạn cách dùng kết quả.
+A strong claim clearly specifies **subject, security property, and scope**. Context guides test selection and limits how results can be used.
 
-### 15.1. Ví dụ claim mơ hồ
+### 15.1. Vague Claim Example
 
-> “Hệ thống được mã hóa và an toàn.”
+> "The system is encrypted and secure."
 
-Thiếu: hệ thống nào, data at rest hay in transit, keys ai quản lý, tiêu chuẩn nào, endpoint nào, phiên bản nào, bảo vệ trước attacker nào.
+Missing: which system, data at rest or in transit, who manages keys, which standard, which endpoints, which version, against which attacker.
 
-### 15.2. Ví dụ claim đủ rõ hơn
+### 15.2. Better-Defined Claim Example
 
-> “Trong phạm vi database `orders-db` tại production region-a, dữ liệu order lưu trên storage được mã hóa bằng cấu hình KMS do tổ chức quản lý; quyền sử dụng key được giới hạn theo baseline `KEY-ACC-03` tại thời điểm đánh giá.”
+> "Within the scope of database `orders-db` in production region-a, stored order data is encrypted using organization-managed KMS settings; key-usage privileges are restricted under baseline `KEY-ACC-03` as of assessment time."
 
-Bây giờ có thể xác định:
+Now you can define:
 
-- **Design/implementation evidence:** encryption settings, key policy, access roles.
-- **Runtime/effective evidence:** permissions tests, storage state, key access audit.
-- **Negative tests:** principal không được phép không thể dùng key.
-- **Limitation:** chưa bao phủ dữ liệu in transit, exports, logs, DR region, backup nếu không nêu.
-- **Time:** config và quyền có thể thay đổi sau khi đánh giá.
+- **Design/implementation evidence:** encryption settings, key policies, access roles.
+- **Runtime/effective evidence:** permission tests, storage state, key-access audits.
+- **Negative tests:** unauthorized principals cannot use the key.
+- **Limitations:** excludes data in transit, exports, logs, DR regions, and backups unless stated.
+- **Time:** configs and permissions may change post-assessment.
 
-### 15.3. Claim refinement không được thay đổi yêu cầu một cách tùy tiện
+### 15.3. Claim Refinement Must Not Arbitrarily Dilute Requirements
 
-Nếu mục tiêu ban đầu là “mọi dữ liệu khách hàng phải được bảo vệ”, không thể tự thu hẹp thành “chỉ storage encryption tại một DB” và tuyên bố đã đáp ứng mục tiêu ban đầu. Có thể viết **subclaim hẹp** với Context, nhưng top-level assurance case vẫn phải xử lý các nhánh khác hoặc ghi gap rõ.
+If the original objective is "all customer data must be protected," you cannot quietly shrink it to "only storage encryption on one DB" and claim the original goal is met. You may craft a **narrow subclaim** with Context, yet the top-level assurance case must still address remaining branches or log explicit gaps.
 
-Context giúp **nói đúng giới hạn của kết luận**, không phải công cụ né một yêu cầu khó.
+Context ensures **honest conclusion boundaries**, not an escape hatch from hard requirements.
 
-## 16. End-to-end case study: Context cho tenant isolation
+## 16. End-to-End Case Study: Context for Tenant Isolation
 
-### 16.1. Bối cảnh giả định
+### 16.1. Hypothetical Context
 
-Một nền tảng SaaS có 200 tenants, chạy `orders-api` trong Kubernetes managed cluster. Mỗi request user mang access token. Dữ liệu đơn hàng được lưu trên database dùng chung; chính sách yêu cầu không cho phép một tenant đọc dữ liệu của tenant khác.
+A SaaS platform serves 200 tenants, running `orders-api` in a managed Kubernetes cluster. User requests carry access tokens. Order data resides in a shared database; policy forbids any tenant from reading another tenant's data.
 
-Phần triển khai có:
+The implementation includes:
 
-- API Gateway và authorization middleware.
-- Tenant-aware query layer và data access library.
-- Background export jobs, cache và object storage.
-- Cloud IAM và Kubernetes ServiceAccounts.
-- Quyền support để chẩn đoán sự cố.
-- CI/CD và audit sink.
+- API Gateway and authorization middleware.
+- Tenant-aware query layer and data access library.
+- Background export jobs, cache, and object storage.
+- Cloud IAM and Kubernetes ServiceAccounts.
+- Support permissions for incident diagnostics.
+- CI/CD and an audit sink.
 
-Assurance goal ban đầu:
+Initial assurance goal:
 
-> “Tenant data của hệ thống được bảo vệ khỏi truy cập chéo.”
+> "System tenant data is protected from cross-tenant access."
 
-Đây là goal tổng quan. Nó cần context và các subclaims riêng cho từng đường truy cập hoặc lập luận hợp lý vì sao các đường đó đều được bao phủ bởi một cơ chế cưỡng chế chung.
+This is a broad goal. It needs context and dedicated subclaims per access path—or sound reasoning why all paths pass through a shared enforcement mechanism.
 
-### 16.2. Bộ Context đề xuất
+### 16.2. Proposed Context Set
 
-| Context | Phát biểu | Nguồn và trạng thái |
+| Context | Statement | Source and status |
 |---|---|---|
-| `C-SYS` | SoI là `orders-api` v2 production trong các clusters đã liệt kê | Architecture + runtime inventory, cần đối soát |
-| `C-TENANT` | Tenant là tổ chức có `tenant_id` ổn định theo IdP policy | Identity policy có version |
-| `C-DATA` | Order records và customer contact được phân loại confidential | Data catalog + owner |
-| `C-BOUNDARY` | Public API, export jobs, cache và support access là các đường liên quan | DFD + threat model; coverage cần review |
-| `C-THREAT` | User hợp lệ tenant A có thể đoán order ID của tenant B | Threat scenario, risk owner |
-| `C-BASELINE` | `AUTHZ-TENANT-01` yêu cầu kiểm quyền trước mỗi object read | Policy/control registry |
-| `C-TIME` | Kỳ đánh giá và build/digest production cụ thể | Release record + runtime query |
-| `C-EXCL` | Legacy export endpoint chưa đạt kiểm thử, được mở finding | Finding + owner, **không** coi PASS |
+| `C-SYS` | SoI is production `orders-api` v2 in listed clusters | Architecture + runtime inventory, needs reconciliation |
+| `C-TENANT` | Tenant is an organization with stable `tenant_id` per IdP policy | Versioned identity policy |
+| `C-DATA` | Order records and customer contacts are classified confidential | Data catalog + owner |
+| `C-BOUNDARY` | Public API, export jobs, cache, and support access are relevant paths | DFD + threat model; coverage needs review |
+| `C-THREAT` | Valid tenant A user may guess tenant B order IDs | Threat scenario, risk owner |
+| `C-BASELINE` | `AUTHZ-TENANT-01` requires permission check before every object read | Policy/control registry |
+| `C-TIME` | Specific assessment period and production build/digest | Release record + runtime query |
+| `C-EXCL` | Legacy export endpoint failed testing; open finding logged | Finding + owner; **not** PASS |
 
-### 16.3. Phân rã assurance argument
+### 16.3. Decomposing the Assurance Argument
 
-Có thể chọn:
+One viable structure:
 
-- **G1:** Truy cập order data qua các luồng đã xác định không vi phạm tenant boundary.
-  - **G1.1:** Token và tenant identity binding đáng tin trong các luồng user.
-  - **G1.2:** API object-level authorization được cưỡng chế.
-  - **G1.3:** Cache/search paths không trả dữ liệu cross-tenant.
-  - **G1.4:** Export/background operations bảo toàn tenant scope.
-  - **G1.5:** Quyền admin/support được giới hạn và audit phù hợp.
-  - **G1.6:** Đường dữ liệu, control drift và các thay đổi được giám sát.
+- **G1:** Order-data access across identified flows does not breach tenant boundaries.
+  - **G1.1:** Token and tenant identity binding is trustworthy in user flows.
+  - **G1.2:** API object-level authorization is enforced.
+  - **G1.3:** Cache/search paths do not return cross-tenant data.
+  - **G1.4:** Export/background operations preserve tenant scope.
+  - **G1.5:** Admin/support access is restricted and properly audited.
+  - **G1.6:** Data paths, control drift, and changes are monitored.
 
-Context trên giải thích hệ thống và phạm vi của từng goal. Nếu G1.4 chưa có evidence, G1 không nên được tuyên bố đầy đủ chỉ vì G1.2 có test đạt.
+The Context above clarifies the system and scope of each goal. If G1.4 lacks evidence, G1 must not be declared fully supported simply because G1.2 passes tests.
 
-### 16.4. Test matrix xuất phát từ Context
+### 16.4. Context-Driven Test Matrix
 
-| Test ID | Assertion | Phạm vi/test data | Kỳ vọng |
+| Test ID | Assertion | Scope/test data | Expectation |
 |---|---|---|---|
-| `T01` | Token tenant A không đọc được order tenant B | User tokens A/B, API read-by-ID | 403/404 theo contract; không có data leak |
-| `T02` | Token không hợp lệ không truy cập được order | Invalid/expired tokens | Bị từ chối và audit phù hợp |
-| `T03` | Cache key không làm lộ response khác tenant | Cùng logical key giữa A/B | Không nhận dữ liệu sai tenant |
-| `T04` | Export job chỉ lấy dữ liệu tenant đã duyệt | Scheduled/background identity | Dataset đúng tenant và quyền |
-| `T05` | Support bypass phải có quyền và dấu vết | Authorized/unauthorized support actor | Quyền hẹp và audit truy vết |
-| `T06` | Direct DB access không vượt policy | Workload IAM và support roles | Effective privileges phù hợp baseline |
-| `T07` | Kết quả áp dụng cho release đang chạy | Runtime image digest, config fingerprint | Khớp release được kiểm |
-| `T08` | Logging của các đường nhạy cảm đủ coverage | API/export/audit pipeline | Event có identity, target, outcome và đến sink |
-| `T09` | Đường lỗi/failover không bỏ authz | IdP unavailable/degraded, approved test setup | Không fail open trái policy |
-| `T10` | Tài sản ngoài inventory được phát hiện | Asset discovery/reconciliation | Scope gap được mở finding |
+| `T01` | Tenant A token cannot read tenant B order | User tokens A/B, read-by-ID API | 403/404 per contract; zero data leak |
+| `T02` | Invalid token cannot access order | Invalid/expired tokens | Denied and appropriately audited |
+| `T03` | Cache key never leaks cross-tenant response | Same logical key across A/B | Never receives wrong tenant's data |
+| `T04` | Export job retrieves only authorized tenant data | Scheduled/background identity | Dataset matches tenant and privileges |
+| `T05` | Support bypass requires authorization and audit trail | Authorized/unauthorized support actor | Narrow rights and traceable audit |
+| `T06` | Direct DB access stays within policy | Workload IAM and support roles | Effective privileges match baseline |
+| `T07` | Results apply to running release | Runtime image digest, config fingerprint | Matches tested release |
+| `T08` | Sensitive-path logging achieves coverage | API/export/audit pipeline | Events hold identity, target, outcome and reach sink |
+| `T09` | Error/failover paths do not drop authz | IdP unavailable/degraded, approved test setup | Does not fail open against policy |
+| `T10` | Assets outside inventory are detected | Asset discovery/reconciliation | Scope gap opens finding |
 
-### 16.5. Diễn giải bằng chứng đúng phạm vi
+### 16.5. Scoped Interpretation of Evidence
 
-Giả sử T01–T03 PASS trên staging, nhưng export T04 chưa có data lineage, support T05 thiếu audit và production T07 chưa đối chiếu digest.
+Suppose T01–T03 PASS in staging, yet export T04 lacks data lineage, support T05 lacks auditing, and production T07 lacks digest reconciliation.
 
-Kết luận **không phù hợp**:
+**Inappropriate conclusion:**
 
-> “Tenant isolation đã được chứng minh hoàn toàn.”
+> "Tenant isolation is completely proven."
 
-Kết luận **phù hợp hơn**:
+**More appropriate conclusion:**
 
-> “Các ca kiểm thử object access và cache trên staging release đã xác định cho kết quả phù hợp với policy; chưa có bằng chứng đủ cho export, support access và runtime release production. Assurance claim tổng thể còn **PARTIALLY_SUPPORTED/UNKNOWN** theo các nhánh liên quan. Cần bổ sung kiểm thử và đối soát trước khi xác nhận đủ phạm vi.”
+> "Object-access and cache test cases on the identified staging release produced policy-compliant results; sufficient evidence is lacking for exports, support access, and production runtime release. Overall assurance claim remains **PARTIALLY_SUPPORTED/UNKNOWN** across relevant branches. Additional testing and reconciliation are required before confirming full scope."
 
-Mức kết luận thực tế phụ thuộc vào quy tắc lập luận và ngưỡng đánh giá đã phê duyệt; không có một nhãn thống nhất áp dụng mọi hệ thống.
+Exact conclusion tiers depend on approved reasoning rules and evaluation thresholds; no universal label set applies to every system.
 
-## 17. Context về evidence và mức độ suy rộng kết luận
+## 17. Evidence Context and Conclusion Generalization Bounds
 
-Một phép kiểm có thể đúng nhưng không hỗ trợ claim vì Context không tương thích.
+A check can pass yet fail to support a claim due to Context mismatch.
 
-### 17.1. Các cặp không tương thích thường gặp
+### 17.1. Common Mismatched Pairs
 
-| Claim context | Evidence được đề xuất | Vì sao chưa đủ |
+| Claim context | Proposed evidence | Why insufficient |
 |---|---|---|
-| Production release hiện hành | Screenshot cấu hình staging | Sai môi trường |
-| Mọi cloud accounts | IAM export của một account | Sai phạm vi tài sản |
-| Toàn bộ kỳ kiểm toán | Snapshot tại một thời điểm | Không chứng minh operating effectiveness trong kỳ |
-| Dữ liệu được restore đạt RPO | Backup job success | Không chứng minh restore/data loss |
-| Log mọi admin action | Một audit event thành công | Không chứng minh data-source coverage |
-| Không có truy cập cross-tenant | Chỉ thử chưa đăng nhập | Thiếu authenticated attacker case |
-| Quyền của vendor support đã bị thu hồi | Ticket ghi “revoked” | Thiếu effective permission/session check |
-| Tenant isolation bao gồm export | Test chỉ `GET /orders/{id}` | Thiếu đường dữ liệu export |
+| Current production release | Staging config screenshot | Wrong environment |
+| All cloud accounts | IAM export of one account | Wrong asset scope |
+| Full audit period | Point-in-time snapshot | Does not prove operating effectiveness over period |
+| Data restores within RPO | Backup job success | Does not prove restore or bounded data loss |
+| All admin actions logged | One successful audit event | Does not prove data-source coverage |
+| No cross-tenant access | Unauthenticated tests only | Missing authenticated attacker cases |
+| Vendor support access revoked | Ticket marked "revoked" | Missing effective permission/session check |
+| Tenant isolation includes exports | Tests covering only `GET /orders/{id}` | Missing export data path |
 
-### 17.2. Context của một evidence record
+### 17.2. Context of an Evidence Record
 
-Một evidence record đủ dùng nên có:
+A usable evidence record should include:
 
 - `evidence_id`, `source_system`, `collected_at`.
 - `asset_id`, `environment`, `tenant_scope`.
-- `control_version`, `test_id`, `tool_version` khi liên quan.
-- `event_time_range` hoặc assessment period.
-- `expected` và `observed`.
-- `quality/coverage`, hạn chế và dữ liệu thiếu.
-- `integrity/provenance` và nơi lưu có quyền.
-- `reviewer`, `checked_at` và kết luận scoped.
+- `control_version`, `test_id`, `tool_version` where relevant.
+- `event_time_range` or assessment period.
+- `expected` and `observed`.
+- `quality/coverage`, limitations, and missing data.
+- `integrity/provenance` and access-controlled storage location.
+- `reviewer`, `checked_at`, and scoped conclusion.
 
-**Thời gian và phạm vi của evidence phải giao với Context**. Một bản test đã hết hiệu lực hoặc khác loại hệ thống không thể tự động “nối” để hỗ trợ claim.
+**Evidence timeframe and scope must intersect Context.** Expired tests or mismatched system types cannot automatically "chain" to support a claim.
 
-### 17.3. Context alignment là bài toán kiểm chứng riêng
+### 17.3. Context Alignment Is a Verification Step of Its Own
 
-Cần đánh giá **claim–context–evidence alignment**:
+Assess **claim–context–evidence alignment**:
 
-1. Evidence có đúng loại assertion?
-2. Cùng system/release/environment?
-3. Cùng tập tài sản và đường truy cập?
-4. Cùng kỳ đánh giá?
-5. Cùng policy/control baseline?
-6. Không có deployment/config drift sau test?
-7. Những unknowns và exclusions đã được giữ khi tổng hợp?
+1. Does evidence match the assertion type?
+2. Same system/release/environment?
+3. Same asset set and access paths?
+4. Same assessment period?
+5. Same policy/control baseline?
+6. No deployment/config drift post-test?
+7. Are unknowns and exclusions preserved during rollup?
 
-Nếu không cùng điều kiện, có thể yêu cầu **re-test** hoặc justification riêng về khả năng áp dụng, không được tự suy rộng.
+When conditions misalign, require a **re-test** or dedicated applicability justification—never generalize blindly.
 
-## 18. Context của một assurance case về Disaster Recovery
+## 18. Context in a Disaster Recovery Assurance Case
 
-Chủ đề Context không chỉ áp dụng cho authorization. Với **disaster recovery**, một claim có thể là:
+Context applies well beyond authorization. For **disaster recovery**, a claim might be:
 
-> “Dịch vụ checkout có thể khôi phục chức năng tiếp nhận đơn hàng trong RTO đã phê duyệt và mất dữ liệu không vượt RPO.”
+> "The checkout service can restore order-intake functionality within approved RTO with data loss not exceeding RPO."
 
-Để hiểu claim phải có:
+Understanding this claim requires:
 
-| Context | Nội dung |
+| Context | Content |
 |---|---|
-| Business function | “Tiếp nhận đơn hàng” có cần thanh toán hoàn tất không? |
-| BIA version | RTO/RPO mục tiêu và minimum service level được phê duyệt |
-| Failure scenario | Mất zone, mất region, dữ liệu bị hỏng hay compromise |
+| Business function | Does "order intake" require completed payment? |
+| BIA version | Approved RTO/RPO targets and minimum service level |
+| Failure scenario | Zone loss, region loss, data corruption, or compromise |
 | System scope | Primary, recovery region, DB, queue, identity, DNS, KMS |
-| Data definition | Thế nào là một đơn “được xác nhận” và mốc commit |
+| Data definition | What counts as a "confirmed" order and commit point |
 | Recovery strategy | Failover, restore, data reconciliation, traffic routing |
-| Temporal conditions | Lúc tải đỉnh, kết nối bên thứ ba, retention/backups |
-| Trust assumptions | Primary đã được fencing, backup không nhiễm và IAM dùng được |
+| Temporal conditions | Peak load, third-party connections, backup retention |
+| Trust assumptions | Primary fenced, backups uninfected, IAM usable |
 | Security gates | Encryption, identity, network, audit, artifact provenance |
-| Validation scope | Bài diễn tập ở staging hay production, lượng traffic thử |
+| Validation scope | Staging vs. production drill, tested traffic volume |
 
-### 18.1. Bằng chứng không thể tự vượt Context
+### 18.1. Evidence Cannot Outrun Context
 
-Giả sử bài drill khởi động VM dự phòng trong 12 phút. Nếu Context của top-level claim là **business service được phục hồi đầy đủ trong 60 phút**, thì kết quả 12 phút chỉ hỗ trợ một phần. Cần tính thời gian **DR declaration, access, restore, failover, data integrity, business journey và security gates** theo phương pháp đã phê duyệt.
+Suppose a drill boots standby VMs in 12 minutes. If top-claim Context specifies **full business service restored in 60 minutes**, the 12-minute result supports only one piece. You must measure **DR declaration, access, restore, failover, data integrity, business journeys, and security gates** under the approved method.
 
-Tương tự, replication lag 2 phút chưa chứng minh RPO nếu mất giao dịch đã acknowledged hoặc trạng thái payment bên ngoài không được đối soát.
+Similarly, a 2-minute replication lag does not prove RPO if acknowledged transactions are lost or external payment states go unreconciled.
 
-### 18.2. Một thay đổi Context có thể đảo kết luận
+### 18.2. A Context Change Can Flip the Conclusion
 
-Nếu BIA thay RTO từ 4 giờ xuống 45 phút, bài diễn tập 90 phút từng được xem là đạt **không còn phù hợp** với tiêu chí mới. Không phải hệ thống bỗng lỗi mới; **điều kiện đánh giá đã đổi**. Phải version claim/context, cập nhật test plan và kết luận.
+If the BIA tightens RTO from 4 hours to 45 minutes, a 90-minute drill previously marked passing **no longer meets** the new criterion. The system did not suddenly break; **evaluation conditions shifted**. Version the claim/context, update test plans, and revise the conclusion.
 
-## 19. Context với Third-party, compliance và shared responsibility
+## 19. Context for Third Parties, Compliance, and Shared Responsibility
 
-Các assurance cases hiện đại thường dựa vào dịch vụ và báo cáo bên ngoài.
+Modern assurance cases routinely depend on external services and reports.
 
-### 19.1. Ví dụ: Managed database
+### 19.1. Example: Managed Database
 
-Claim: “Dữ liệu trên managed database được bảo vệ phù hợp security objective của tổ chức.”
+Claim: "Data in the managed database is protected per organizational security objectives."
 
-Context cần nêu:
+Context must state:
 
-- Dữ liệu, database instance, region, tenant, môi trường.
-- Mức service được provider vận hành và trách nhiệm do customer cấu hình.
-- Phương thức encryption/key management.
-- Cloud IAM, network policy, backup, tenant database users và audit.
-- Kỳ/phiên bản báo cáo vendor và phần complementary customer controls.
-- Các kiểm thử do tổ chức thực hiện và phần chỉ có thể dựa trên vendor evidence.
+- Data, database instance, region, tenant, environment.
+- Provider-operated service tier vs. customer-configured responsibilities.
+- Encryption/key management scheme.
+- Cloud IAM, network policies, backups, tenant database users, and auditing.
+- Vendor report period/version and complementary customer controls.
+- Organization-executed tests vs. items relying solely on vendor evidence.
 
-Một báo cáo độc lập của provider chỉ hỗ trợ các controls và thời kỳ **nằm trong scope báo cáo**. Nó không mặc nhiên chứng minh customer đã cấu hình database users, keys, logging hay retention đúng.
+A provider's independent report supports only controls and periods **within the report's scope**. It does not prove the customer configured database users, keys, logging, or retention properly.
 
-### 19.2. Context về compliance
+### 19.2. Compliance Context
 
-Với một claim “hệ thống đáp ứng yêu cầu tuân thủ”, Context phải ghi:
+For a claim "the system meets compliance requirements," Context must capture:
 
-- Nguồn yêu cầu và **phiên bản hiệu lực**.
-- Pháp nhân, loại dữ liệu, hệ thống và jurisdiction được xác định là áp dụng.
-- Phạm vi đánh giá, thời kỳ và kỳ báo cáo.
-- Cách diễn giải applicability do legal/compliance owner phê duyệt.
-- Những exclusions có cơ sở.
-- Control mappings, tests và tiêu chí đánh giá.
+- Requirement source and **effective version**.
+- Legal entity, data types, systems, and jurisdictions determined applicable.
+- Assessment scope, timeframe, and reporting period.
+- Applicability interpretations approved by legal/compliance owners.
+- Justified exclusions.
+- Control mappings, tests, and evaluation criteria.
 
-**Một framework mapping không phải bằng chứng tuân thủ pháp lý**. Nếu nghĩa vụ có điều kiện chuyên biệt, chỉ chủ có thẩm quyền mới quyết định cách diễn giải; người viết assurance case không nên biến một câu context ngắn thành kết luận pháp lý.
+**A framework mapping is not legal compliance evidence.** When obligations carry specialized conditions, only competent authorities decide applicability interpretation; assurance case authors must not turn a brief context bullet into a legal conclusion.
 
-### 19.3. Shared responsibility là context hay claim?
+### 19.3. Is Shared Responsibility Context or Claim?
 
-Bảng phân trách nhiệm từ nhà cung cấp có thể là **Context** để định nghĩa “bên nào phải chứng minh điều gì”. Nhưng khẳng định rằng customer control **đã hoạt động** vẫn cần evidence của customer; khẳng định provider control **đã được kiểm** cần bằng chứng hợp lệ trong scope của provider.
+A provider's shared-responsibility matrix can serve as **Context** defining "who must prove what." Yet asserting customer controls **operated** still requires customer evidence, and asserting provider controls **were verified** requires valid evidence within provider scope.
 
-## 20. Quản lý Context drift và invalidating changes
+## 20. Managing Context Drift and Invalidating Changes
 
-Một assurance case có thể trở nên lỗi thời khi context thay đổi dù tài liệu claim và evidence không đổi.
+An assurance case can grow obsolete when context shifts even if claim text and evidence files never change.
 
-### 20.1. Các thay đổi thường làm mất hiệu lực
+### 20.1. Common Invalidating Changes
 
-- Thêm endpoint, API version, data export hoặc background job.
-- Chuyển từ single-tenant sang multi-tenant hoặc thay tenant mapping.
-- Bổ sung cloud account, region, cluster, third-party processor.
-- Thay IdP/federation, IAM policy, KMS, secret manager, RBAC.
-- Thay database access layer, cache, search, queue hoặc data lineage.
-- Thay security objective, threat model hoặc risk acceptance.
-- Thay luật/hợp đồng/framework version trong phạm vi áp dụng.
-- Thay loại dữ liệu xử lý hoặc nhóm người dùng/admin.
-- Có incident cho thấy trust boundary hoặc assumption trước đây sai.
-- Thay release/config sau khi đã chạy test.
-- Backup/DR architecture và recovery dependencies đổi.
-- Bằng chứng cũ hết hạn hoặc collector/monitoring mất coverage.
+- Adding endpoints, API versions, data exports, or background jobs.
+- Shifting from single-tenant to multi-tenant or altering tenant mapping.
+- Adding cloud accounts, regions, clusters, or third-party processors.
+- Changing IdP/federation, IAM policies, KMS, secret managers, or RBAC.
+- Modifying database access layers, caches, search, queues, or data lineage.
+- Altering security objectives, threat models, or risk acceptances.
+- Changes in applicable laws, contracts, or framework versions.
+- Changes in processed data types or user/admin groups.
+- Incidents revealing flaws in prior trust boundaries or assumptions.
+- Release/config changes after tests ran.
+- Backup/DR architecture and recovery dependency shifts.
+- Evidence expiration or collector/monitoring coverage loss.
 
-### 20.2. Change impact analysis
+### 20.2. Change Impact Analysis
 
 ```mermaid
 flowchart TD
@@ -816,69 +816,69 @@ flowchart TD
     H --> I
 ```
 
-Điều quan trọng là **truy vết ngược từ Context tới các claims phụ thuộc**. Nếu một context node C1 được dùng bởi 12 claims, thay đổi C1 có thể yêu cầu 12 đánh giá lại, không chỉ cập nhật một sơ đồ.
+Critically, **trace backward from Context to dependent claims**. If context node C1 underpins 12 claims, modifying C1 may trigger 12 reassessments rather than one diagram edit.
 
-### 20.3. Theo dõi drift có bằng chứng
+### 20.3. Evidence-Backed Drift Tracking
 
-Một quy trình continuous assurance có thể:
+A continuous assurance workflow can:
 
-1. Thu architecture/IaC/runtime inventory và baseline versions.
-2. Chuẩn hóa IDs, environment và asset relationships.
-3. So sánh với Context register đang được phê duyệt.
-4. Phát hiện node/edge mới, scope thay đổi hoặc source stale.
-5. Gắn owner và đánh giá impact tới claims/tests.
-6. Quyết định revalidate, revise, restrict conclusion hoặc chấp nhận rủi ro.
-7. Lưu evidence, kết quả review và phiên bản assurance case mới.
+1. Ingest architecture/IaC/runtime inventories and baseline versions.
+2. Normalize IDs, environments, and asset relationships.
+3. Compare against the approved Context register.
+4. Detect new nodes/edges, scope shifts, or stale sources.
+5. Assign owners and assess impact on claims/tests.
+6. Decide whether to revalidate, revise, restrict conclusions, or accept risk.
+7. Save evidence, review outcomes, and a new assurance case version.
 
-Không xóa một dependency chỉ vì không thấy network traffic trong một lần trace; đó có thể là đường batch, startup hoặc DR.
+Never delete a dependency merely because zero network traffic appeared during one trace; it might be a batch, startup, or DR path.
 
-## 21. Mẫu review Context và tiêu chí đánh giá chất lượng
+## 21. Context Review Template and Quality Criteria
 
-Có thể dùng bảng sau trước khi chấp thuận một assurance case.
+Use the table below before endorsing an assurance case.
 
-| Tiêu chí | Câu hỏi review | Hành động khi chưa đạt |
+| Criterion | Review question | Action when unmet |
 |---|---|---|
-| **Clarity** | Thuật ngữ chính đã được định nghĩa chưa? | Thêm glossary/context ID |
-| **Scope precision** | Tài sản, môi trường, dữ liệu, actor, operation, kỳ đã rõ? | Giới hạn claim hoặc mở rộng đánh giá |
-| **Architecture accuracy** | Sơ đồ và inventory có phản ánh runtime không? | Đối soát IaC, cloud/K8s, tracing |
-| **Trust boundaries** | Các đường dữ liệu/quyền có được thể hiện? | Bổ sung DFD/threat analysis |
-| **Threat relevance** | Threat model có đủ những hành vi quan trọng trong scope? | Bổ sung threat scenario và subclaims |
-| **Baseline validity** | Có policy/control version và chủ phê duyệt? | Ghim baseline, review applicability |
-| **Responsibility** | Owner và bên thứ ba có rõ trách nhiệm? | Bổ sung RACI/shared responsibility |
-| **Evidence alignment** | Test/evidence có đúng Context và version không? | Re-test hoặc ghi giới hạn |
-| **Assumptions visible** | Tiền đề chưa kiểm được tách khỏi Context? | Viết Assumption node và risk tracking |
-| **Time validity** | Bằng chứng và kết luận có còn mới? | Revalidate/đánh dấu stale |
-| **Exceptions** | Phần loại trừ có lý do, owner, follow-up? | Mở finding hoặc claim khác |
-| **Integrity/provenance** | Context có nguồn, tác giả, thời điểm và lịch sử? | Bổ sung source refs và kiểm access |
-| **Reviewability** | Người độc lập có tái lập lý do mapping không? | Thêm rationale, version, evidence links |
+| **Clarity** | Are key terms defined? | Add glossary/context ID |
+| **Scope precision** | Are assets, environment, data, actors, operations, and period clear? | Narrow claim or expand assessment |
+| **Architecture accuracy** | Do diagrams and inventories reflect runtime? | Reconcile IaC, cloud/K8s, tracing |
+| **Trust boundaries** | Are data/privilege paths mapped? | Add DFD/threat analysis |
+| **Threat relevance** | Does threat model cover major in-scope behaviors? | Add threat scenarios and subclaims |
+| **Baseline validity** | Are policy/control versions and approvers pinned? | Pin baseline, review applicability |
+| **Responsibility** | Are owner and third-party duties clear? | Add RACI/shared responsibility |
+| **Evidence alignment** | Do tests/evidence match Context and version? | Re-test or state limits |
+| **Assumptions visible** | Are unverified premises separated from Context? | Create Assumption nodes and risk tracking |
+| **Time validity** | Are evidence and conclusions still fresh? | Revalidate/mark stale |
+| **Exceptions** | Do exclusions carry rationale, owner, and follow-up? | Open finding or separate claim |
+| **Integrity/provenance** | Does Context cite source, author, timestamp, and history? | Add source refs and check access |
+| **Reviewability** | Can an independent person reproduce mapping logic? | Add rationale, versions, evidence links |
 
-### 21.1. Trạng thái Context và kết luận nên tách riêng
+### 21.1. Separate Context Status from Conclusion Status
 
-Context có thể là `CONFIRMED`, `DECLARED`, `INFERRED`, `UNKNOWN`, `STALE`. Một Goal/Claim có thể là `SUPPORTED_IN_SCOPE`, `PARTIALLY_SUPPORTED`, `UNSUPPORTED`, `UNKNOWN`, `REQUIRES_REVIEW`. Hai bộ trạng thái **không đồng nhất**:
+Context may be `CONFIRMED`, `DECLARED`, `INFERRED`, `UNKNOWN`, or `STALE`. A Goal/Claim may be `SUPPORTED_IN_SCOPE`, `PARTIALLY_SUPPORTED`, `UNSUPPORTED`, `UNKNOWN`, or `REQUIRES_REVIEW`. These two status sets **are not identical**:
 
-- Context CONFIRMED chưa chứng minh Goal SUPPORTED.
-- Context UNKNOWN trọng yếu có thể làm kết luận Goal UNKNOWN hoặc bị giới hạn.
-- Context STALE có thể bắt buộc chạy lại test đã từng PASS.
+- Context CONFIRMED does not prove Goal SUPPORTED.
+- Material Context UNKNOWN can render Goal UNKNOWN or restricted.
+- Context STALE may force re-running previously PASSING tests.
 
-Tên trạng thái do tổ chức định nghĩa, cần giữ ngữ nghĩa ổn định trong báo cáo và metric.
+Organizations define their own status labels, keeping semantics consistent across reports and metrics.
 
-## 22. Tự động hóa kiểm tra Context: Những gì có thể và không thể
+## 22. Automating Context Checks: What Is Possible and What Is Not
 
-Có thể tự động kiểm sự nhất quán cấu trúc, phiên bản và scope để giảm lỗi thủ công.
+Structural consistency, versions, and scope can be automated to reduce manual errors.
 
-### 22.1. Các kiểm tra phù hợp với automation
+### 22.1. Checks Well Suited to Automation
 
-- Context IDs duy nhất và không có liên kết đến Goal không tồn tại.
-- Mọi top-level claim đều có system/asset scope và assessment period.
-- Mọi context trọng yếu có owner và source reference hoặc trạng thái UNKNOWN.
-- Không có context đã hết hạn được dùng để tạo một kết luận current PASS.
-- Evidence scope phải phù hợp môi trường, tài sản và release được mô tả.
-- Các external dependencies trọng yếu có trách nhiệm và phương án xác minh.
-- Khi asset inventory thay đổi, phát hiện Context chưa review.
-- Khi policy version đổi, nhắc revalidate claims bị tác động.
-- Các exclusions chưa có owner/follow-up không được “ẩn” dưới trạng thái PASS.
+- Unique Context IDs with no dangling links to nonexistent Goals.
+- Every top-level claim links to system/asset scope and assessment period.
+- Every material context carries an owner and source reference or `UNKNOWN` status.
+- No expired context may produce a current PASS conclusion.
+- Evidence scope matches described environment, assets, and release.
+- Critical external dependencies have assigned responsibility and verification plans.
+- Asset inventory changes flag unreviewed Contexts.
+- Policy version changes trigger revalidation alerts on impacted claims.
+- Exclusions lacking owner/follow-up cannot hide beneath PASS.
 
-### 22.2. Pseudocode kiểm coverage và freshness
+### 22.2. Coverage and Freshness Check Pseudocode
 
 ```text
 INPUT:
@@ -908,139 +908,139 @@ report flags and owners
 do not automatically conclude "secure" or "compliant"
 ```
 
-Đây là **pseudocode khái niệm**, không phải công cụ thực thi. Thực tế cần thiết kế so khớp version, window và phạm vi phức tạp; reviewer phải xác nhận ý nghĩa của một sự thay đổi.
+This is **conceptual pseudocode**, not an executable tool. Production implementations require intricate version, time-window, and scope matching; reviewers must interpret the security meaning of each change.
 
-### 22.3. Giới hạn automation
+### 22.3. Limits of Automation
 
-Không thể chỉ nhìn YAML rồi xác định:
+Inspecting YAML alone cannot determine:
 
-- Threat model đã đầy đủ mọi rủi ro chưa?
-- Một exclusion có chính đáng với nghĩa vụ pháp lý không?
-- Một lập luận strategy đủ mạnh để từ các subclaims suy ra Goal không?
-- Một vendor assurance report có thẩm quyền và phạm vi phù hợp không?
-- Bằng chứng có bị thiên lệch do chọn mẫu hoặc nguồn thiếu không?
+- Does the threat model cover all major risks?
+- Is an exclusion defensible against legal obligations?
+- Is a strategy argument strong enough for subclaims to entail the Goal?
+- Does a vendor assurance report have sufficient authority and scope?
+- Is evidence biased by sampling or incomplete sources?
 
-Automation giúp **phát hiện điều kiện phải kiểm tra** và **giữ traceability**, không thay thế phân tích chuyên môn và quyết định rủi ro.
+Automation helps **surface conditions needing scrutiny** and **maintain traceability**, without replacing expert judgment and risk decisions.
 
-## 23. Case study: Context mâu thuẫn làm sai kết luận assurance
+## 23. Case Study: Conflicting Context Corrupts an Assurance Conclusion
 
-**Bối cảnh giả định:** đội phát triển trình một assurance case “mọi truy cập customer profile đều được kiểm quyền”. Tài liệu Context đính kèm là sơ đồ `customer-profile-api v3` chạy qua API Gateway, dùng authorization middleware chung. Test suite có 200 ca positive/negative đều PASS.
+**Hypothetical scenario:** a development team submits an assurance case claiming "all customer profile access is authorized." Attached Context shows `customer-profile-api v3` behind an API Gateway using shared authorization middleware. A 200-case positive/negative test suite PASSES.
 
-Sau review độc lập:
+Independent review reveals:
 
-- Một batch export job có quyền đọc database trực tiếp và không đi qua API Gateway.
-- Một legacy admin endpoint còn chạy trên subdomain nội bộ.
-- Tenant ID được client gửi qua một header ở một nhánh API cũ, không được lấy từ token đã xác minh.
-- Bài test chỉ chạy trên staging trong khi production có config override.
-- Evidence không ghi image digest và ngày thu; một số control logs thiếu.
-- Threat model chưa xét service account có quyền export toàn bộ tenant.
-- Scope statement ghi “all access paths” dù test chỉ bao phủ public REST APIs.
+- A batch export job reads the database directly, bypassing the API Gateway.
+- A legacy admin endpoint still runs on an internal subdomain.
+- One legacy API branch trusts a client-sent tenant-ID header rather than extracting it from a verified token.
+- Tests ran only in staging while production carries config overrides.
+- Evidence omits image digests and collection dates; several control logs are missing.
+- The threat model omitted service accounts holding cross-tenant export rights.
+- The scope statement claims "all access paths" despite testing only public REST APIs.
 
-### 23.1. Vì sao đây là lỗi Context nghiêm trọng?
+### 23.1. Why Are These Severe Context Failures?
 
-| Phát hiện | Context bị ảnh hưởng | Tác động lập luận |
+| Finding | Affected context | Argument impact |
 |---|---|---|
-| Batch export đọc DB trực tiếp | System boundary / data flow | Goal “all access paths” không được bao phủ |
-| Legacy admin endpoint | API surface / identity | Cần subclaim và test admin paths |
-| Client-controlled tenant header | Identity semantics | Assumption về tenant binding có thể sai |
-| Staging ≠ production | Environment / deployment | Không thể suy rộng kết quả |
-| Thiếu digest/time | Temporal/provenance | Evidence khó gắn với release |
-| Thiếu service-account threat | Threat context | Argument decomposition có thể chưa đủ |
-| Scope “all” | Claim boundary | Kết luận vượt quá phép kiểm |
+| Batch export reads DB directly | System boundary / data flow | Goal "all access paths" is uncovered |
+| Legacy admin endpoint | API surface / identity | Requires admin-path subclaims and tests |
+| Client-controlled tenant header | Identity semantics | Tenant-binding assumption fails |
+| Staging ≠ production | Environment / deployment | Results cannot generalize |
+| Missing digest/time | Temporal/provenance | Evidence cannot bind to release |
+| Missing service-account threat | Threat context | Argument decomposition likely incomplete |
+| Scope "all" | Claim boundary | Conclusion overreaches checks |
 
-### 23.2. Cách sửa assurance case
+### 23.2. Fixing the Assurance Case
 
-1. **Tạm giới hạn kết luận** vào API paths thực sự đã kiểm trong môi trường/phiên bản đã xác nhận.
-2. Bổ sung Context về export, admin endpoint, service identity và production release.
-3. Chuyển tiền đề về tenant ID thành subclaim/test hoặc Assumption được quản trị, không che trong Context.
-4. Cập nhật threat model và bổ sung negative tests cho đường truy cập mới.
-5. Đối soát runtime inventory/IaC và xác định các đường bypass.
-6. Gắn evidence đúng source, timestamp, build digest, account/cluster và assessor.
-7. Tạo findings cho các chỗ thiếu hoặc hành vi sai, có owner và recheck.
-8. Chỉ sau khi các nhánh bắt buộc được hỗ trợ đủ mới review lại top-level claim.
+1. **Temporarily restrict the conclusion** to actually tested API paths in the verified environment/version.
+2. Add Context covering exports, admin endpoints, service identities, and production releases.
+3. Convert the tenant-ID premise into a tested subclaim or governed Assumption instead of burying it in Context.
+4. Update the threat model and add negative tests for newly surfaced paths.
+5. Reconcile runtime inventories/IaC and identify bypass routes.
+6. Tag evidence with exact source, timestamp, build digest, account/cluster, and assessor.
+7. Open findings for gaps or broken behavior with owners and rechecks.
+8. Re-review the top-level claim only after mandatory branches have sufficient support.
 
-### 23.3. Kết luận đúng trong khi chưa sửa xong
+### 23.3. Honest Interim Conclusion
 
-> “Bộ kiểm thử hiện có hỗ trợ một phần claim kiểm soát truy cập trên các public REST endpoints trong môi trường staging đã xác định. Context ban đầu thiếu batch export, legacy admin path, identity semantics và sự khác biệt cấu hình production. Vì vậy assurance goal ‘mọi đường truy cập customer profile đều được kiểm quyền’ hiện **chưa được chứng minh**. Các gaps đã được ghi thành findings và yêu cầu bổ sung test/bằng chứng.”
+> "Existing tests partially support access-control claims on public REST endpoints in the defined staging environment. Initial Context omitted batch exports, legacy admin paths, identity semantics, and production configuration differences. Accordingly, the assurance goal 'all customer profile access paths are authorized' is currently **unproven**. Gaps have been logged as findings requiring additional tests and evidence."
 
-Đây là kết luận có phạm vi và trung thực. **200 tests PASS** không sửa được một **claim được định nghĩa sai hoặc thiếu context**.
+This conclusion is scoped and truthful. **200 PASSING tests** cannot rescue a **poorly defined or under-contextualized claim**.
 
-## 24. Các sai lầm thường gặp
+## 24. Common Pitfalls
 
-1. **Viết Context như phần giới thiệu chung chung:** không giúp giải thích Goal/Strategy cụ thể.
-2. **Nhầm Context với Evidence:** sơ đồ thiết kế không chứng minh control hoạt động.
-3. **Giấu tiền đề không được kiểm trong Context:** assumption trở thành “sự thật” trên giấy.
-4. **Không ghi System of Interest:** người đọc không biết đánh giá hệ thống nào.
-5. **Không giới hạn thời gian:** dùng chứng cứ của release cũ cho production hiện tại.
-6. **Không định nghĩa thuật ngữ:** “user”, “tenant”, “sensitive”, “secure” mang nhiều nghĩa.
-7. **Chỉ nêu ứng dụng, bỏ data copies:** cache, export, backup và logs bị quên.
-8. **Bỏ luồng admin và service accounts:** chỉ test end-user public API.
-9. **Coi các môi trường giống nhau:** staging và production có policies hoặc resources khác.
-10. **Coi nhà cung cấp chịu mọi trách nhiệm:** quên tenant configuration và shared responsibility.
-11. **Gắn threat tags mà không có capability/attack path:** threat context không dẫn tới test.
-12. **Đổi phạm vi để làm đẹp kết quả:** intended security objective bị thu hẹp mà không có phê duyệt.
-13. **Context không có nguồn/owner:** không biết ai xác nhận hay khi nào cần cập nhật.
-14. **Không xử lý nguồn mâu thuẫn:** chọn architecture slide thay runtime evidence.
-15. **Dùng một evidence cho mọi claim:** bỏ khác biệt scope, thời gian và mục tiêu.
-16. **Không nêu exclusions:** top-level claim bị hiểu bao phủ toàn tổ chức.
-17. **Không đánh dấu unknowns:** thiếu telemetry được diễn giải là không có vi phạm.
-18. **Không có trigger cập nhật:** API, IdP, topology và policy thay đổi nhưng case không thay.
-19. **Gộp trạng thái context và claim:** Context CONFIRMED bị tính thành Goal SUPPORTED.
-20. **Không review tính đầy đủ lập luận:** có Context và tests nhưng không chứng minh các subclaims đủ để hỗ trợ Goal.
+1. **Writing Context like generic prose:** fails to clarify specific Goals or Strategies.
+2. **Confusing Context with Evidence:** design diagrams do not prove controls work.
+3. **Hiding unchecked premises inside Context:** turns assumptions into paper "facts."
+4. **Omitting the System of Interest:** readers cannot tell which system was evaluated.
+5. **Omitting time bounds:** using old-release evidence for current production.
+6. **Leaving terms undefined:** "user," "tenant," "sensitive," and "secure" carry ambiguity.
+7. **Covering apps while ignoring data copies:** caches, exports, backups, and logs get forgotten.
+8. **Omitting admin and service-account flows:** testing only end-user public APIs.
+9. **Assuming environments match:** staging and production differ in policies or resources.
+10. **Assuming vendors own everything:** overlooking tenant configs and shared responsibility.
+11. **Attaching threat tags without capabilities/attack paths:** threat context never informs tests.
+12. **Shrinking scope to polish scores:** narrowing intended security objectives without approval.
+13. **Context without source/owner:** nobody knows who verifies or when updates are needed.
+14. **Ignoring conflicting sources:** trusting architecture slides over runtime evidence.
+15. **Reusing one piece of evidence across all claims:** ignoring differences in scope, time, and objectives.
+16. **Omitting exclusions:** top-level claims get misread as organization-wide guarantees.
+17. **Failing to mark unknowns:** missing telemetry gets interpreted as zero violations.
+18. **Lacking update triggers:** APIs, IdP, topology, and policies change while the case stays frozen.
+19. **Conflating context and claim statuses:** counting Context CONFIRMED as Goal SUPPORTED.
+20. **Skipping argument sufficiency reviews:** having Context and tests without proving subclaims entail the Goal.
 
-## 25. Bài tập thực hành: Thiết kế Context cho một assurance case
+## 25. Practice Exercise: Designing Context for an Assurance Case
 
-**Tình huống:** một nền tảng thương mại điện tử nhiều tenant vận hành trên cloud và Kubernetes, sử dụng managed database, IdP, payment gateway và hệ thống audit. Nhóm security đưa ra top-level claim:
+**Scenario:** a multi-tenant e-commerce platform runs on cloud and Kubernetes, using a managed database, IdP, payment gateway, and auditing system. The security team proposes the top-level claim:
 
-> “Nền tảng bảo đảm rằng dữ liệu khách hàng không bị truy cập trái phép và có thể phục hồi an toàn sau sự cố.”
+> "The platform assures customer data cannot be accessed unauthorizedly and recovers safely from incidents."
 
-Thông tin ban đầu:
+Initial observations:
 
-| Mã | Quan sát |
+| Code | Observation |
 |---|---|
-| A | API production chạy ở hai regions nhưng không rõ image digest được test |
-| B | REST API có kiểm tenant authorization, còn export jobs dùng service account chung |
-| C | Một số dữ liệu PII được cache trong Redis và ghi vào logs |
-| D | IdP phát hành tenant ID; chưa có test xác minh mapping tại middleware |
-| E | DB backup có mã hóa, nhưng recovery region chưa được thử quyền KMS |
-| F | Vendor payment có assurance report kỳ trước, chưa thử failover end-to-end |
-| G | Một cluster mới chưa có audit collector đầy đủ |
-| H | Security policy vừa thay đổi yêu cầu review quyền admin theo chu kỳ mới |
-| I | DR exercise đo VM readiness, chưa đo business RTO/RPO |
-| J | Một endpoint hỗ trợ nội bộ được phép truy cập dữ liệu liên tenant theo quy trình break-glass |
+| A | Production API runs in two regions, yet tested image digest is unclear |
+| B | REST API checks tenant authorization, while export jobs use a shared service account |
+| C | Some PII is cached in Redis and written into logs |
+| D | IdP issues tenant IDs; no tests verify middleware mapping yet |
+| E | DB backups are encrypted, yet KMS permissions were never tested in the recovery region |
+| F | Payment vendor supplied last period's assurance report; end-to-end failover untested |
+| G | A new cluster lacks full audit collector coverage |
+| H | Security policy recently changed admin access-review cadence |
+| I | DR drill measured VM readiness, not business RTO/RPO |
+| J | An internal support endpoint allows cross-tenant access under break-glass procedures |
 
-### 25.1. Yêu cầu
+### 25.1. Requirements
 
-1. Xác định **System of Interest** và tối thiểu ba subclaims cần thiết để tránh top-level claim quá rộng.
-2. Viết ít nhất **10 Context nodes** có ID, nội dung, claim liên quan, source và scope, trong đó có architecture, identity, data, threat, policy và time.
-3. Tách ít nhất **ba Assumptions** khỏi Context; giải thích vì sao từng giả định cần được kiểm chứng hoặc quản trị.
-4. Viết một **Justification** cho chiến lược phân rã claim theo các đường truy cập dữ liệu và theo recovery.
-5. Vẽ đồ thị Goal–Strategy–Context–Evidence với các quan hệ “in context of” thể hiện rõ.
-6. Với B, C, J, lập bản đồ trust boundaries và chỉ ra các đường dữ liệu/đặc quyền ngoài public REST API.
-7. Với A, G, H, xác định **temporal/context drift** và tests/evidence cần cập nhật.
-8. Với D, đưa ra phép kiểm token→tenant binding ở negative và positive cases.
-9. Với E, I, mô tả context để kiểm **RTO/RPO, backup integrity, KMS, data reconciliation và security gates**.
-10. Với F, phân biệt Context về vendor responsibility và Evidence của từng bên.
-11. Viết matrix **Goal → Context → Test → Evidence → Status → Gap** cho ít nhất sáu assertions.
-12. Viết kết luận assurance 150–250 từ nêu rõ **đã chứng minh gì, chưa chứng minh gì, trong phạm vi và thời gian nào, chủ sở hữu của các gaps**.
+1. Define the **System of Interest** and at least three subclaims to keep the top-level claim from being overly broad.
+2. Author at least **10 Context nodes** with ID, content, linked claims, source, and scope covering architecture, identity, data, threat, policy, and time.
+3. Separate at least **three Assumptions** from Context; explain why each needs verification or governance.
+4. Write a **Justification** for decomposing claims across data-access paths and recovery.
+5. Draw a Goal–Strategy–Context–Evidence graph clearly depicting "in context of" relationships.
+6. For B, C, and J, map trust boundaries and highlight data/privilege paths beyond the public REST API.
+7. For A, G, and H, identify **temporal/context drift** and tests/evidence needing updates.
+8. For D, design negative and positive tests checking token-to-tenant binding.
+9. For E and I, specify context to test **RTO/RPO, backup integrity, KMS, data reconciliation, and security gates**.
+10. For F, separate Context on vendor responsibility from each party's Evidence.
+11. Build a **Goal → Context → Test → Evidence → Status → Gap** matrix for at least six assertions.
+12. Write a 150–250-word assurance conclusion stating **what is proven, what is unproven, within which scope and timeframe, and who owns the gaps**.
 
-### 25.2. Gợi ý tự đánh giá
+### 25.2. Self-Assessment Hints
 
-- **A:** phải liên kết runtime release/digest với test environment; nếu không, scope evidence chưa khớp.
-- **B:** một public API test không bao phủ service account và đường export.
-- **C:** data context gồm cache/logs, không chỉ DB.
-- **D:** lời tuyên bố IdP “phát hành đúng” là assumption hoặc subclaim cần kiểm theo kiến trúc.
-- **E:** backup encrypted không bảo đảm khôi phục được nếu key/permissions không sẵn.
-- **F:** report vendor hỗ trợ đúng scope và kỳ báo cáo, không tự chứng minh customer controls.
-- **G:** thiếu audit là evidence/coverage gap, không thể coi như không có sự kiện.
-- **H:** baseline thay đổi có thể làm mất hiệu lực một kết luận cũ.
-- **I:** VM readiness không phải business recovery; phải đo dịch vụ và data integrity.
-- **J:** đường break-glass phải có claim, quyền có giới hạn, approval và audit, không được âm thầm loại khỏi phạm vi.
+- **A:** bind runtime release/digest to test environments; otherwise evidence scope mismatches.
+- **B:** public API tests never cover service accounts and export paths.
+- **C:** data context includes caches/logs, not just DBs.
+- **D:** stating the IdP "issues accurately" is an architectural assumption or subclaim needing testing.
+- **E:** encrypted backups cannot assure recovery if keys/permissions are unavailable.
+- **F:** vendor reports support only their scope and reporting period, never customer controls.
+- **G:** missing auditing is an evidence/coverage gap, never proof of zero events.
+- **H:** baseline shifts can invalidate prior conclusions.
+- **I:** VM readiness is not business recovery; measure service function and data integrity.
+- **J:** break-glass paths need claims, scoped privileges, approvals, and audits—never silent exclusion.
 
-Một bài làm tốt nối được **Claim → Context/Assumptions/Justification → Strategy → Evidence → Scoped conclusion**, phát hiện những điều còn UNKNOWN và chỉ định người chịu trách nhiệm kiểm lại.
+A strong solution connects **Claim → Context/Assumptions/Justification → Strategy → Evidence → Scoped conclusion**, surfaces `UNKNOWN` areas, and assigns re-verification owners.
 
-## 26. Tổng kết
+## 26. Summary
 
-**Context** làm cho một assurance claim **có thể hiểu đúng và có thể đánh giá đúng**. Nó mô tả **hệ thống, phạm vi, thuật ngữ, kiến trúc, dữ liệu, danh tính, threat environment, security baseline và thời gian**; giúp lập luận không vượt quá đối tượng hoặc điều kiện đã được xác định. Context **không phải bằng chứng hoàn thành control**, cũng không phải chỗ giấu những tiền đề chưa được kiểm chứng.
+**Context** makes an assurance claim **unambiguously understood and accurately assessed**. It describes **system, scope, terminology, architecture, data, identity, threat environment, security baseline, and timeframe**, keeping arguments bounded to defined subjects and conditions. Context **is neither proof of control completion nor a hiding spot for unverified premises**.
 
-Trong `SECURITY_SECURITY_ASSURANCE`, Context cần được quản trị như một phần **sống** của assurance case: có ID, owner, nguồn, phiên bản, liên kết claim/evidence, cơ chế nhận biết thay đổi và kết quả review. Một lập luận bảo đảm có trách nhiệm chỉ kết luận **đúng trong phạm vi được xác minh, tại thời điểm được xác minh, theo yêu cầu và các giả định được công bố**. Khi Context thay đổi, câu hỏi đầu tiên không phải “giữ nhãn PASS như cũ được không?” mà là **claim nào bị tác động, bằng chứng nào còn phù hợp, những phép kiểm nào phải làm lại và ai chịu trách nhiệm đối với phần chưa được chứng minh**.
+In `SECURITY_SECURITY_ASSURANCE`, Context must be governed as a **living** element of the assurance case: carrying IDs, owners, sources, versions, claim/evidence links, change-detection triggers, and review records. An accountable assurance argument concludes **only within verified scope, at verified times, against declared requirements and assumptions**. Whenever Context changes, the first question is not "Can we keep the PASS badge?" but **which claims are impacted, which evidence remains valid, which checks must rerun, and who owns the unproven parts**.

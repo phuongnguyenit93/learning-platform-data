@@ -1,218 +1,218 @@
-# Break-glass deployment
+# Break-Glass Deployment
 
-## 1. Break-glass deployment giải quyết vấn đề nào?
+## 1. What Problem Does Break-Glass Deployment Solve?
 
-Trong vận hành CI/CD, có những thời điểm quy trình triển khai bình thường không thể đáp ứng tình huống khẩn cấp: cổng phê duyệt bị lỗi, dịch vụ nhận diện danh tính không hoạt động, nền tảng CI bị xâm nhập hoặc phiên bản đang chạy gây gián đoạn nghiêm trọng. Doanh nghiệp vẫn phải khôi phục dịch vụ, nhưng một tài khoản quản trị dùng chung có thể biến sự cố vận hành thành sự cố an ninh lớn hơn.
+In CI/CD operations, there are moments when normal deployment processes cannot meet emergency needs: the approval gate fails, the identity service goes down, the CI platform is compromised, or a running release causes severe outages. The business still must restore service, yet a shared administrative account can turn an operational incident into a larger security incident.
 
-**Break-glass deployment** là đường triển khai khẩn cấp được thiết kế và kiểm thử trước, cho phép một chủ thể xác định thực hiện một hành động đặc biệt trong phạm vi và thời gian giới hạn. Quyền được cấp gắn với sự cố, mục tiêu khôi phục, hiện vật triển khai và bằng chứng có thể kiểm tra lại.
+**Break-glass deployment** is a pre-designed and pre-tested emergency deployment path enabling an identified principal to execute a specific action within a bounded scope and timeframe. Granted privileges bind to the incident, recovery objective, deployment artifact, and auditable evidence.
 
-Trong module quản lý truy cập đặc quyền (Privileged Access Management — PAM), trọng tâm không chỉ là đưa một phiên bản lên production. Trọng tâm là quản lý toàn bộ vòng đời quyền khẩn cấp:
+Within the Privileged Access Management (PAM) module, the focus is not merely pushing a version to production. The focus is governing the entire emergency privilege lifecycle:
 
-1. Ai được yêu cầu và ai có thể chấp thuận?
-2. Quyền đó thực sự cho phép làm gì trên tài nguyên nào?
-3. Hệ thống xác minh người và workload như thế nào?
-4. Khi nào quyền hết hiệu lực, và ai kiểm tra việc thu hồi?
-5. Làm sao chứng minh hành động thực tế khớp với quyết định đã phê duyệt?
+1. Who may request and who may approve?
+2. What does that privilege actually allow on which resources?
+3. How does the system verify people and workloads?
+4. When do privileges expire, and who verifies revocation?
+5. How do we prove actual actions match the approved decision?
 
-Một cơ chế break-glass tốt vẫn cần hoạt động khi một số thành phần bình thường bị hỏng. Tuy nhiên, nó không thể mặc định rằng cứ có sự cố là được bỏ mọi kiểm soát.
+A solid break-glass mechanism still needs to work when certain normal components fail. However, it cannot assume by default that having an incident waives all controls.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt triển khai khẩn cấp với quyền quản trị thường trực.
-- Thiết kế yêu cầu quyền JIT/JEA cho một lần triển khai.
-- Xác định ranh giới ngoại lệ và kiểm soát phải giữ.
-- Phân tích phụ thuộc khi CI, IAM, PAM hoặc vault gặp sự cố.
-- Xây dựng trình tự thực thi, thu hồi và lưu bằng chứng.
-- Kiểm thử đường khẩn cấp mà không đưa credential production vào pipeline thông thường.
+- Distinguish emergency deployments from standing administrative privileges.
+- Design JIT/JEA privilege requirements for a single deployment.
+- Define exception boundaries and mandatory preserved controls.
+- Analyze dependencies when CI, IAM, PAM, or vault experiences an outage.
+- Build an execution, revocation, and evidence-retention sequence.
+- Test the emergency path without placing production credentials in routine pipelines.
 
-## 2. Phân biệt các đường triển khai
+## 2. Distinguishing Deployment Paths
 
-| Đường triển khai | Tình huống | Quyền và quy trình |
+| Deployment Path | Situation | Privileges and Process |
 | --- | --- | --- |
-| Deployment thông thường | Phát hành theo kế hoạch | Pipeline tiêu chuẩn, kiểm thử và phê duyệt theo chính sách thông thường |
-| Emergency change | Thay đổi cần làm sớm để xử lý sự cố | Quy trình thay đổi được rút ngắn nhưng có thể vẫn dùng hoàn toàn đường triển khai chuẩn |
-| Break-glass deployment | Đường chuẩn không khả dụng hoặc không thể đáp ứng mục tiêu khẩn cấp đã xác định | Đường đặc biệt có quyền hạn chế, điều kiện kích hoạt rõ, bằng chứng và thu hồi riêng |
-| Quản trị đặc quyền tương tác | Chẩn đoán hoặc sửa hạ tầng bằng phiên quản trị | Phạm vi khác với triển khai; có thể cần assignment và phê duyệt riêng |
+| Standard deployment | Planned release | Standard pipeline, testing, and approvals per normal policy |
+| Emergency change | Change needed urgently to handle an incident | Shortened change process, yet may still fully use the standard deployment path |
+| Break-glass deployment | Standard path unavailable or unable to meet defined emergency goal | Special path with restricted privileges, clear activation criteria, separate evidence and revocation |
+| Interactive privileged admin | Diagnosing or fixing infrastructure via admin session | Different scope from deployment; may require separate assignment and approval |
 
-Không phải mọi emergency change đều cần break-glass. Nếu pipeline bình thường vẫn an toàn và đủ nhanh, hãy dùng pipeline đó theo cơ chế xử lý khẩn cấp đã được tổ chức phê duyệt.
+Not every emergency change requires break-glass. If the normal pipeline remains secure and fast enough, use that pipeline under the organization's approved emergency change procedure.
 
-Tương tự, quyền triển khai lại một ứng dụng không tự bao gồm quyền sửa firewall, mở tài khoản quản trị, đọc dữ liệu khách hàng hay tắt hệ thống giám sát. Mỗi hành động vượt phạm vi triển khai cần được đánh giá riêng.
+Similarly, permission to redeploy an application does not automatically include permission to edit firewalls, create admin accounts, read customer data, or disable monitoring systems. Every action beyond deployment scope requires separate evaluation.
 
-### Ví dụ về mục tiêu đủ cụ thể
+### Example of a Sufficiently Specific Objective
 
-Một yêu cầu có thể là:
+A request might be:
 
-> Trong sự cố INC-EXAMPLE-042, triển khai lại bản đã được xác minh của dịch vụ checkout vào production để khôi phục khả năng thanh toán. Chỉ cho phép một lần khởi chạy trong cửa sổ 15 phút; theo dõi sức khỏe sau triển khai và đóng quyền khi hoàn tất.
+> During incident INC-EXAMPLE-042, redeploy the verified version of the checkout service to production to restore payment processing. Allow only one launch within a 15-minute window; monitor health post-deployment and close privileges upon completion.
 
-Các giá trị thời gian trong bài chỉ là ví dụ thiết kế. Tổ chức phải chọn giới hạn phù hợp với độ rủi ro, thời gian thực thi và khả năng thu hồi của mình.
+Time values in this lesson are design examples only. Organizations must choose limits suited to their risk, execution duration, and revocation capabilities.
 
-Yêu cầu “cho đội trực quyền admin đến khi hệ thống ổn định” không đủ xác định: không rõ thao tác, tài nguyên, thời điểm kết thúc hay điều kiện thành công.
+A request to "give the on-call team admin rights until the system stabilizes" is insufficiently defined: operations, resources, end time, and success criteria are unclear.
 
-## 3. Điều kiện kích hoạt và ranh giới ngoại lệ
+## 3. Activation Criteria and Exception Boundaries
 
-Break-glass phải có tiêu chí kích hoạt để tránh trở thành đường tắt của công việc hằng ngày.
+Break-glass must have activation criteria to avoid becoming a shortcut for daily work.
 
-Một bộ tiêu chí có thể yêu cầu đồng thời:
+A criteria set might require simultaneously:
 
-- Có sự cố đang hoạt động với mức ảnh hưởng phù hợp chính sách.
-- Có mục tiêu phục hồi hoặc ngăn thiệt hại cụ thể.
-- Đường triển khai chuẩn không khả dụng, không đáng tin cậy hoặc không đáp ứng được thời gian xử lý.
-- Có người chịu trách nhiệm ra quyết định.
-- Có đường thực thi khẩn cấp đã chuẩn bị, cùng cách ghi nhận bằng chứng.
-- Có cách kết thúc quyền và kiểm tra kết quả.
+- An active incident with severity matching policy.
+- A concrete recovery or damage-prevention objective.
+- The standard deployment path being unavailable, untrusted, or unable to meet recovery timelines.
+- An accountable decision-maker.
+- A prepared emergency execution path along with evidence capture.
+- A method to terminate privileges and verify outcomes.
 
-Độ nghiêm trọng cao không tự chứng minh rằng quyền yêu cầu là cần thiết. Một sự cố rất nghiêm trọng vẫn có thể chỉ cần quyền triển khai một dịch vụ, không cần quyền quản trị toàn bộ hạ tầng.
+High severity does not by itself prove the requested privilege is necessary. A critical incident might still require only permission to deploy one service, not administrative access across the entire infrastructure.
 
-### Kiểm soát nào được thay đổi?
+### Which Controls Are Modified?
 
-Cần ghi rõ ngoại lệ trước khi cấp quyền. Không dùng một cờ chung như `emergency=true` để làm mất hiệu lực mọi policy.
+Exceptions must be documented explicitly prior to granting privileges. Never use a blanket flag like `emergency=true` to disable all policies.
 
-| Kiểm soát | Cách xử lý trong đường khẩn cấp |
+| Control | Handling in the Emergency Path |
 | --- | --- |
-| Lịch phát hành | Có thể cho phép ngoài lịch nếu sự cố đủ điều kiện |
-| Số cấp phê duyệt của thay đổi chuẩn | Có thể thay bằng cơ chế phê duyệt khẩn cấp đã được định nghĩa |
-| Một bài kiểm thử không liên quan trực tiếp đến bản rollback đã xác minh | Chỉ được miễn theo chính sách cụ thể, có lý do và đánh giá tác động |
-| Nhận diện chủ thể thực thi | Phải duy trì hoặc dùng phương thức khẩn cấp đã được chuẩn bị và xác minh |
-| Phạm vi đích triển khai | Phải giới hạn; không tự mở rộng sang mọi môi trường |
-| Bảo vệ credential và dữ liệu nhạy cảm | Phải duy trì |
-| Xác minh tính toàn vẹn, nguồn gốc hiện vật | Cần đường xác minh đáng tin; ngoại lệ riêng, nếu chính sách cho phép, phải có kiểm soát thay thế cụ thể |
-| Ghi nhận quyết định và hành động | Phải có bằng chứng tin cậy, kể cả khi nơi tập trung log đang lỗi |
-| Thu hồi hoặc vô hiệu hóa quyền | Phải có cơ chế và người kiểm tra |
+| Release schedule | May permit off-schedule execution if incident qualifies |
+| Standard change approval tiers | May substitute defined emergency approval mechanism |
+| Tests unrelated directly to a verified rollback version | Waived only per specific policy, with justification and impact review |
+| Identifying executing principal | Must maintain or use pre-prepared and verified emergency method |
+| Deployment target scope | Must remain constrained; do not auto-expand to all environments |
+| Protecting credentials and sensitive data | Must be maintained |
+| Artifact integrity and provenance verification | Needs a reliable verification path; specific exceptions, if policy permits, require concrete compensating controls |
+| Recording decisions and actions | Must produce trusted evidence, even if central logging fails |
+| Privilege revocation or invalidation | Must have a mechanism and verifier |
 
-Không có một danh sách ngoại lệ áp dụng giống nhau cho mọi tổ chức. Điều cần thiết là biết chính xác kiểm soát nào thay đổi, ai có thẩm quyền thay đổi và điều kiện bù đắp là gì.
+No single exception list applies uniformly across every organization. What matters is knowing exactly which controls change, who holds authority to alter them, and what compensating conditions apply.
 
-Nếu không còn cách xác minh chủ thể hoặc không thể biết hiện vật nào sắp chạy, đường khẩn cấp đó chưa đủ điều kiện để thực thi an toàn. Người chỉ huy sự cố cần chọn phương án phục hồi khác hoặc kích hoạt phương án dự phòng đã được phê duyệt, thay vì tự tạo một đường admin mới ngay trong sự cố.
+If no way remains to verify the principal or know which artifact is about to run, that emergency path does not yet meet safe execution conditions. The incident commander should select another recovery option or activate an approved fallback rather than inventing a new admin path mid-incident.
 
-## 4. Mô hình quyền: kết hợp JIT, JEA và một lần thực thi
+## 4. Privilege Model: Combining JIT, JEA, and Single Execution
 
-**Just-in-Time (JIT)** giới hạn thời điểm có quyền. **Just Enough Administration (JEA)** giới hạn những việc chủ thể được làm. Break-glass deployment cần cả hai.
+**Just-in-Time (JIT)** limits when privilege exists. **Just Enough Administration (JEA)** limits what the principal can do. Break-glass deployment requires both.
 
-Một quyền tồn tại 10 phút nhưng có thể tạo tài khoản quản trị vĩnh viễn vẫn có thể gây hậu quả lâu dài. Ngược lại, một quyền rất hẹp nhưng được giữ mãi vẫn tạo ra bề mặt truy cập thường trực không cần thiết.
+A privilege lasting 10 minutes that can create permanent admin accounts can still cause lasting consequences. Conversely, a very narrow privilege kept permanently still creates unnecessary standing access surface.
 
-### 4.1. Ràng buộc quyền vào giao dịch triển khai
+### 4.1. Binding Privilege to the Deployment Transaction
 
-Một assignment nên gắn với ít nhất:
+An assignment should bind to at minimum:
 
-- Mã sự cố và mã yêu cầu khẩn cấp.
-- Người yêu cầu, người quyết định, người vận hành.
-- Danh tính workload hoặc executor thực thi.
-- Dịch vụ, môi trường và tập tài nguyên đích.
-- Hành động được phép, chẳng hạn triển khai hoặc rollback một release xác định.
-- Digest của hiện vật và, khi cần, digest của manifest/cấu hình triển khai.
-- Thời điểm bắt đầu, hạn khởi chạy và giới hạn thực thi.
-- Số lần được sử dụng.
-- Điều kiện dừng, thu hồi và kết quả cần quan sát.
+- Incident ID and emergency request ID.
+- Requester, decision-maker, and operator.
+- Executing workload or executor identity.
+- Service, environment, and target resource set.
+- Permitted actions, such as deploying or rolling back a defined release.
+- Artifact digest and, when relevant, deployment manifest/configuration digest.
+- Start time, launch deadline, and execution limit.
+- Allowed usage count.
+- Stop, revocation, and observable outcome criteria.
 
-Cần phân biệt **hạn được phép khởi chạy** với **thời gian tiến trình còn được chạy**. Một job bắt đầu trước hạn có thể vẫn hoạt động sau khi token ban đầu hết hạn. Phải có policy riêng cho thời lượng job, gia hạn, dừng tiến trình và hành vi của hệ thống đích.
+Distinguish **allowed launch window** from **remaining execution duration**. A job starting before the deadline may continue running after the initial token expires. Separate policies must govern job duration, renewal, process termination, and target-system behavior.
 
-### 4.2. Phân tách các vai trò
+### 4.2. Role Separation
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary Responsibility |
 | --- | --- |
-| Người yêu cầu | Mô tả tác động, mục tiêu và phạm vi cần quyền |
-| Người có thẩm quyền khẩn cấp | Chấp thuận rủi ro và ngoại lệ đúng phạm vi được ủy quyền |
-| Người vận hành | Khởi chạy thao tác đã được phép và theo dõi kết quả |
-| Executor | Thực hiện deployment bằng danh tính workload giới hạn |
-| Người kiểm tra sau sự cố | Đối chiếu quyết định, hành động, thu hồi và bằng chứng |
+| Requester | Describe impact, objective, and required privilege scope |
+| Emergency authority | Accept risk and exceptions within delegated authority |
+| Operator | Trigger the permitted operation and monitor outcomes |
+| Executor | Perform deployment using bounded workload identity |
+| Post-incident reviewer | Reconcile decision, actions, revocation, and evidence |
 
-Ở tình huống thiếu nhân sự, chính sách có thể cho phép một người đảm nhiệm nhiều vai trò. Điều này phải được định nghĩa và ghi nhận, không được che giấu bằng cách dùng chung tài khoản.
+In staffing-constrained situations, policy may permit one person to hold multiple roles. This must be defined and recorded, never hidden via shared accounts.
 
-Một số tổ chức cho phép kích hoạt trước khi có người thứ hai trong trường hợp tối khẩn cấp. Khi đó cần điều kiện rất cụ thể, cảnh báo độc lập ngay khi sử dụng và hậu kiểm có thời hạn. Hậu kiểm không biến một hành vi tự cấp quyền ngoài chính sách thành hợp lệ.
+Some organizations permit activation before a second person joins during extreme emergencies. That requires highly specific criteria, immediate independent alerting upon use, and time-bound post-incident review. Post-incident review does not convert an out-of-policy self-grant into valid authorization.
 
-### 4.3. Quyền logic phải được thực thi bằng cơ chế phù hợp
+### 4.3. Logical Privileges Must Be Enforced by Appropriate Mechanisms
 
-Một phiếu yêu cầu ghi “chỉ deploy checkout” không đủ nếu credential phía dưới vẫn là cluster-admin hoặc administrator của toàn tài khoản.
+A ticket stating "deploy checkout only" is insufficient if the underlying credential remains `cluster-admin` or account-wide administrator.
 
-Các ràng buộc phải được ánh xạ vào nơi có thể thực thi chúng:
+Constraints must map to components capable of enforcing them:
 
-- Identity và policy engine xác minh người, workload, thời gian và phê duyệt.
-- Deployment controller giới hạn hành động và số lần chạy.
-- Hệ thống đích giới hạn tài nguyên và thao tác API.
-- Cơ chế admission hoặc kiểm tra tương đương xác minh hiện vật và thuộc tính deployment.
-- Audit ghi lại chủ thể, assignment và thay đổi thực tế.
+- Identity and policy engines verify people, workloads, timing, and approvals.
+- Deployment controller restricts actions and run counts.
+- Target system restricts resources and API operations.
+- Admission mechanisms or equivalent checks verify artifacts and deployment attributes.
+- Audit records principal, assignment, and actual changes.
 
-Không phải hệ thống phân quyền nào cũng biểu diễn được giới hạn theo image digest hoặc số lần triển khai. Ví dụ, quyền sửa một deployment ở tầng API chưa tự bảo đảm rằng chỉ được dùng một image cụ thể. Khi nền tảng thiếu ràng buộc cần thiết, phải bổ sung một lớp thực thi phù hợp hoặc thu hẹp giao diện thao tác; không được mô tả quyền là “hẹp” chỉ vì phiếu yêu cầu viết như vậy.
+Not every authorization system can express limits by image digest or deployment count. For example, API-level permission to update a deployment does not itself guarantee only one specific image can be used. When the platform lacks needed constraints, add an appropriate enforcement layer or narrow the operation interface; never describe a privilege as "narrow" merely because the request ticket says so.
 
-## 5. Kiến trúc đường khẩn cấp
+## 5. Emergency Path Architecture
 
-Một thiết kế có thể tách các thành phần sau:
+A design can separate these components:
 
 ```text
-Người vận hành đã xác minh
+Verified Operator
           |
           v
-Yêu cầu khẩn cấp + quyết định + phạm vi
+Emergency Request + Decision + Scope
           |
           v
-Bộ cấp quyền PAM/JIT hoặc cơ chế dự phòng đã chuẩn bị
+PAM/JIT Granter or Prepared Fallback Mechanism
           |
           v
-Executor khẩn cấp được kiểm soát
+Controlled Emergency Executor
           |
-          +----> Kho hiện vật và bằng chứng nguồn gốc
+          +----> Artifact Store & Provenance Evidence
           |
-          +----> Hệ thống đích: triển khai trong phạm vi đã cấp
+          +----> Target System: Deploy Within Granted Scope
           |
-          +----> Audit độc lập / hàng đợi bằng chứng dự phòng
+          +----> Independent Audit / Backup Evidence Queue
 ```
 
-Sơ đồ thể hiện trách nhiệm logic. Các thành phần có thể nằm trong những sản phẩm khác nhau hoặc được kết hợp, nhưng các ranh giới tin cậy cần được giữ rõ.
+The diagram depicts logical responsibilities. Components may live across different products or be combined, yet trust boundaries must remain clear.
 
-### 5.1. Không phụ thuộc hoàn toàn vào thành phần đang hỏng
+### 5.1. Do Not Depend Wholly on Failing Components
 
-Nếu pipeline thường xuyên và pipeline khẩn cấp cùng phụ thuộc một runner, một danh tính quản trị, một vault và một kênh audit, chúng có thể hỏng cùng lúc.
+If normal pipelines and emergency pipelines depend on the exact same runner, admin identity, vault, and audit channel, they can fail simultaneously.
 
-Tuy nhiên, “độc lập” không đồng nghĩa sao chép mọi credential production sang một máy dự phòng. Việc thiết kế nên bắt đầu từ các kịch bản hỏng:
+However, "independent" does not mean copying every production credential onto a backup machine. Design should start from failure scenarios:
 
-| Thành phần gặp sự cố | Câu hỏi cần trả lời |
+| Failing Component | Question to Answer |
 | --- | --- |
-| CI controller | Có executor khẩn cấp được chuẩn bị sẵn, không cần controller đó khởi tạo không? |
-| Identity provider | Có cách xác thực khẩn cấp đã cấp phát và kiểm thử trước không? |
-| Vault/PAM | Có cơ chế dự phòng được quản lý với phạm vi, người giữ và cách kiểm kê rõ không? |
-| Artifact registry | Có bản hiện vật tin cậy ở vùng dự phòng và có thể kiểm tra lại tính toàn vẹn không? |
-| Hệ thống audit tập trung | Có thể ghi bằng chứng cục bộ được bảo vệ hoặc sang nơi nhận độc lập không? |
-| Mạng quản trị | Có đường truy cập thay thế được phê duyệt và hạn chế đích không? |
-| Đồng hồ hoặc nguồn thời gian | Có thể đánh giá độ lệch và hiệu lực credential một cách đáng tin không? |
+| CI controller | Is a pre-prepared emergency executor available without needing that controller to launch it? |
+| Identity provider | Is there a pre-provisioned and pre-tested emergency authentication method? |
+| Vault/PAM | Is there a managed fallback mechanism with clear scope, custodians, and inventory? |
+| Artifact registry | Are trusted artifacts replicated in a backup region with verifiable integrity? |
+| Central audit system | Can protected local evidence or an independent sink record events? |
+| Management network | Is there an approved, target-restricted alternative access path? |
+| Clock or time source | Can drift and credential validity still be evaluated reliably? |
 
-Một đường dự phòng vẫn có thể còn phụ thuộc chung. Phải xác định phụ thuộc đó và chấp nhận có ý thức, không giả định rằng đổi tên pipeline là đã có khả năng phục hồi.
+A fallback path may still retain shared dependencies. Identify those dependencies and accept them consciously, rather than assuming renaming a pipeline provides resilience.
 
-### 5.2. Nếu CI bị xâm nhập
+### 5.2. If CI Is Compromised
 
-Đường khẩn cấp không nên lấy runner bị nghi xâm nhập làm nơi giữ credential đặc quyền hoặc kiểm tra bằng chứng duy nhất.
+The emergency path should not rely on a runner suspected of compromise as its credential store or sole evidence verifier.
 
-Một phương án được chuẩn bị trước có thể sử dụng:
+A pre-prepared option may use:
 
-- Máy quản trị hoặc runner khẩn cấp với baseline được xác minh.
-- Danh tính executor riêng, không dùng credential của runner thường.
-- Bản hiện vật lấy từ nguồn đã xác minh độc lập.
-- Kênh phê duyệt và audit không do chính runner đó kiểm soát.
-- Credential cũ được xem xét thu hồi theo phạm vi sự cố.
+- An administrative workstation or emergency runner with a verified baseline.
+- A dedicated executor identity, avoiding standard runner credentials.
+- Artifacts retrieved from an independently verified source.
+- Approval and audit channels not controlled by that runner.
+- Review and revocation of legacy credentials per incident scope.
 
-Một pipeline khác nhưng vẫn chạy trên cùng host bị xâm nhập chưa tạo ra ranh giới tin cậy mới.
+A different pipeline still running on the same compromised host creates no new trust boundary.
 
-### 5.3. Credential dự phòng cần quản lý riêng
+### 5.3. Fallback Credentials Require Separate Governance
 
-Nếu tổ chức phải giữ credential khẩn cấp dài hạn do giới hạn nền tảng, credential đó cần được bảo quản, kiểm kê và kiểm thử theo chính sách break-glass riêng. Có thể áp dụng phân tách người giữ, thiết bị xác thực chuyên dụng, giám sát mọi lần sử dụng và rotation sau truy cập.
+If the organization must retain long-lived emergency credentials due to platform limits, those credentials require storage, inventory, and testing under dedicated break-glass policy. Apply split custodianship, dedicated authentication devices, alerting on every use, and post-access rotation.
 
-Không để credential này thành một biến bí mật luôn sẵn trong mọi job CI. Việc che giá trị trên giao diện không ngăn được một job có quyền sử dụng nó để gửi dữ liệu ra ngoài.
+Never leave these credentials as secret variables permanently available in routine CI jobs. Hiding values in the UI does not prevent a job holding access from exfiltrating data externally.
 
-## 6. Hợp đồng triển khai khẩn cấp minh họa
+## 6. Illustrative Emergency Deployment Contract
 
-Ví dụ dưới đây là **mô hình dữ liệu thiết kế**, không phải cấu hình chạy được của một sản phẩm cụ thể. Những tên trường như `maxStarts` chỉ có hiệu lực nếu hệ thống triển khai thực sự kiểm tra và cập nhật chúng an toàn.
+The example below is a **design data model**, not executable configuration for a specific product. Field names like `maxStarts` take effect only if the deployment system actually checks and updates them safely.
 
 ```yaml
 requestId: BG-EXAMPLE-017
 incidentId: INC-EXAMPLE-042
-purpose: Khoi phuc checkout sau release loi
+purpose: Restore checkout after faulty release
 requester: operator-a
 decision:
   authority: incident-commander-b
   mode: emergency-approved
   exception:
     control: normal-release-window
-    reason: Su co production dang dien ra
+    reason: Ongoing production incident
 scope:
   environment: production
   service: checkout
@@ -220,8 +220,8 @@ scope:
     - workload-checkout-primary
   action: deploy-approved-release
 artifact:
-  digest: "<DIGEST_CUA_HIEN_VAT_DA_XAC_MINH>"
-  deploymentSpecDigest: "<DIGEST_CUA_MANIFEST_DA_DUYET>"
+  digest: "<VERIFIED_ARTIFACT_DIGEST>"
+  deploymentSpecDigest: "<APPROVED_MANIFEST_DIGEST>"
   provenanceReference: evidence/release-record
 execution:
   executorIdentity: emergency-checkout-deployer
@@ -243,324 +243,324 @@ closure:
   credentialRotation: based-on-credential-type-and-exposure
 ```
 
-Các placeholder phải được điền bằng dữ liệu đã xác minh trước khi chạy. Một mã sự cố hoặc một digest do người vận hành tự nhập không phải bằng chứng rằng nó đã được chấp thuận.
+Placeholders must be populated with verified data before execution. An incident ID or digest manually typed by an operator is not proof it was approved.
 
-### 6.1. Chấp thuận phải gắn với nội dung
+### 6.1. Approval Must Bind to Content
 
-Quyết định chấp thuận cần ràng buộc vào các trường quan trọng của yêu cầu: môi trường, tài nguyên đích, hành động, hiện vật, manifest và ngoại lệ.
+Approval decisions must bind to key request fields: environment, target resources, action, artifact, manifest, and exceptions.
 
-Nếu người vận hành đổi image digest sau khi phê duyệt mà quyết định vẫn được dùng lại, cơ chế phê duyệt đã mất ý nghĩa.
+If an operator changes the image digest after approval while the decision remains reusable, the approval mechanism loses its meaning.
 
-Một cách triển khai là chuẩn hóa nội dung yêu cầu, tính fingerprint của phần bất biến và đưa fingerprint vào quyết định hoặc token cấp quyền. Hệ thống thực thi kiểm tra fingerprint tại thời điểm khởi chạy. Cách chuẩn hóa, khóa xác minh và chống sửa đổi phải được thiết kế cụ thể theo nền tảng.
+One implementation approach canonicalizes request content, hashes the immutable portion, and embeds that fingerprint into the decision or grant token. The enforcement system checks the fingerprint at launch time. Canonicalization, verification keys, and anti-tampering must be designed specifically for the platform.
 
-### 6.2. Một lần sử dụng cần cơ chế nguyên tử
+### 6.2. Single Use Requires Atomic Mechanisms
 
-Kiểm tra `maxStarts: 1` bằng cách đọc một biến rồi cập nhật sau khi job chạy có thể cho phép hai request đồng thời cùng vượt qua.
+Checking `maxStarts: 1` by reading a variable and updating it after the job starts can let two concurrent requests pass together.
 
-Bộ điều khiển cần chuyển trạng thái assignment một cách nguyên tử, chẳng hạn từ `AUTHORIZED` sang `STARTING`, trước khi tạo execution. Một idempotency key liên kết yêu cầu với execution giúp retry không tạo thêm lần triển khai.
+The controller must transition assignment state atomically, such as from `AUTHORIZED` to `STARTING`, before creating execution. An idempotency key linking request to execution prevents retries from spawning extra deployments.
 
-Nếu nhận request lặp nhưng chưa rõ lần trước đã tạo job hay chưa, phải tra cứu trạng thái thực tế. Không tự tạo job mới chỉ vì client timeout.
+If duplicate requests arrive when it is unclear whether the previous one created a job, query actual state. Never automatically spawn a new job simply because the client timed out.
 
-## 7. Quy trình thực thi từ yêu cầu đến đóng quyền
+## 7. Execution Workflow from Request to Privilege Closure
 
-### Bước 1: Xác nhận sự cố và lựa chọn hành động
+### Step 1: Confirm Incident and Select Action
 
-Người chỉ huy và người vận hành thống nhất tác động hiện tại, kết quả mong muốn và vì sao cần đường khẩn cấp.
+The commander and operator agree on current impact, desired outcome, and why the emergency path is needed.
 
-So sánh ít nhất các phương án phù hợp với tình huống:
+Compare at least the options suited to the situation:
 
-- Triển khai lại phiên bản đã biết.
-- Rollback.
-- Vô hiệu hóa một tính năng bằng cơ chế đã quản lý.
-- Chuyển lưu lượng sang vùng khỏe.
-- Giữ trạng thái hiện tại và cô lập vùng lỗi.
+- Redeploy a known-good version.
+- Roll back.
+- Disable a feature via a managed mechanism.
+- Shift traffic to healthy regions.
+- Hold current state and isolate faulty regions.
 
-Không mặc định rollback luôn an toàn. Schema dữ liệu, giao thức, cấu hình hoặc migration không tương thích có thể khiến rollback mã nguồn làm hệ thống lỗi nặng hơn.
+Do not assume rollback is always safe. Incompatible data schemas, protocols, configurations, or migrations can make source/image rollback worsen system failures.
 
-### Bước 2: Xác định phạm vi và người có thẩm quyền
+### Step 2: Define Scope and Authorized Approver
 
-Lập yêu cầu với dịch vụ, môi trường, hiện vật, manifest, đích triển khai, thời gian và điều kiện dừng. Ghi rõ những quyền không cần cấp.
+Create a request specifying service, environment, artifact, manifest, deployment target, duration, and stop conditions. Explicitly note privileges that do not need granting.
 
-Người phê duyệt phải có thẩm quyền cho môi trường và loại ngoại lệ đó. Một người quản lý release thông thường chưa chắc có thẩm quyền phê duyệt bỏ qua một kiểm soát an ninh đặc biệt.
+The approver must hold authority for that environment and exception type. A routine release manager might lack authority to waive a dedicated security control.
 
-### Bước 3: Kiểm tra trạng thái đường khẩn cấp
+### Step 3: Verify Emergency Path Readiness
 
-Trước khi cấp quyền:
+Before granting privilege:
 
-- Xác minh môi trường executor và danh tính thực thi.
-- Kiểm tra nguồn hiện vật và cấu hình.
-- Xác nhận nơi ghi bằng chứng chính hoặc dự phòng.
-- Kiểm tra tài nguyên đích và trạng thái triển khai hiện tại.
-- Xác nhận cơ chế thu hồi thực sự khả dụng.
-- Kiểm tra hành động có phụ thuộc vào thành phần đang bị nghi xâm nhập không.
+- Verify executor environment and execution identity.
+- Check artifact source and configuration.
+- Confirm primary or backup evidence sink.
+- Check target resources and current deployment state.
+- Confirm revocation mechanisms are actually available.
+- Verify the action does not depend on components suspected of compromise.
 
-Nếu một điều kiện không đạt, cần xử lý điều kiện đó hoặc chọn đường dự phòng đã được phê duyệt. Không tự bỏ điều kiện chỉ để tiếp tục tiến trình.
+If a precondition fails, resolve that condition or select an approved fallback path. Never unilaterally waive preconditions just to keep moving.
 
-### Bước 4: Cấp quyền JIT và tạo execution
+### Step 4: Grant JIT Privilege and Create Execution
 
-PAM hoặc thành phần cấp quyền tạo assignment phù hợp phạm vi. Executor nhận credential theo cơ chế nền tảng hỗ trợ: danh tính workload, certificate ngắn hạn hoặc token có hạn.
+PAM or the granting component creates an assignment matching scope. The executor receives credentials via platform-supported mechanisms: workload identity, short-lived certificates, or time-bounded tokens.
 
-Ưu tiên để credential được cấp trực tiếp cho executor đủ điều kiện. Người vận hành chỉ kích hoạt execution, không cần sao chép secret ra máy cá nhân.
+Prefer issuing credentials directly to an eligible executor. Operators only trigger execution without copying secrets onto personal machines.
 
-Credential không được ghi vào tham số dòng lệnh, log debug, artifact, ticket hoặc chat. Nếu công cụ đích yêu cầu file credential, dùng vùng lưu tạm được hạn chế quyền truy cập và có cơ chế dọn phù hợp; phải tính đến tiến trình con, cache và crash dump.
+Credentials must never appear in CLI arguments, debug logs, artifacts, tickets, or chat. If the target tool requires a credential file, use temporary storage with restricted permissions and proper cleanup; account for child processes, caches, and crash dumps.
 
-### Bước 5: Thực thi với kiểm tra cuối cùng
+### Step 5: Execute with Final Verification
 
-Ngay trước thao tác thay đổi, executor kiểm tra lại:
+Immediately prior to mutation, the executor re-checks:
 
-- Assignment còn hiệu lực và chưa bị thu hồi.
-- Người/workload/đích khớp yêu cầu.
-- Digest hiện vật và deployment spec khớp nội dung đã được duyệt.
-- Chính sách giới hạn quyền vẫn đang được áp dụng.
-- Execution chưa tồn tại hoặc đang được tiếp tục theo cơ chế idempotency hợp lệ.
-- Có thể ghi bằng chứng theo đường đã chọn.
+- Assignment remains valid and unrevoked.
+- Requester/workload/target match request.
+- Artifact digest and deployment spec match approved contents.
+- Privilege-constraining policies remain active.
+- Execution does not already exist or is resuming under valid idempotency.
+- Evidence can be written along the chosen path.
 
-Kiểm tra lúc submit không thay cho kiểm tra lúc chạy. Một job chờ hàng đợi quá lâu có thể bắt đầu sau hạn hoặc sau khi sự cố đã đóng.
+Submission-time checks do not replace run-time checks. A job queued too long may start past deadline or after the incident has closed.
 
-### Bước 6: Quan sát và quyết định dừng
+### Step 6: Observe and Decide Whether to Halt
 
-Theo dõi chỉ số phục hồi, thay đổi tài nguyên và dấu hiệu vượt phạm vi. Điều kiện thành công nên gắn với dịch vụ, không chỉ với exit code của công cụ deploy.
+Monitor recovery metrics, resource changes, and out-of-scope indicators. Success criteria should bind to service health, not merely deployment tool exit codes.
 
-Ví dụ: công cụ trả mã thành công nhưng tỷ lệ thanh toán thành công vẫn không tăng, hoặc workload mới không đạt readiness, thì chưa thể coi sự cố đã được xử lý.
+For example: if the tool exits 0 yet payment success rate stays flat, or new workloads fail readiness, the incident cannot be considered resolved.
 
-Nếu chạm điều kiện dừng, ngừng tạo thao tác mới, đánh giá trạng thái thực tế và thực hiện phương án phục hồi đã xác định. Một deployment bị dừng có thể để lại trạng thái một phần; cần đối chiếu hệ thống đích trước khi retry hoặc rollback.
+If stop conditions trigger, halt issuing new operations, evaluate actual state, and execute the defined recovery plan. A halted deployment may leave partial state; reconcile target systems before retrying or rolling back.
 
-### Bước 7: Thu hồi và đóng
+### Step 7: Revoke and Close
 
-Khi hoàn tất hoặc hủy:
+Upon completion or cancellation:
 
-1. Đóng khả năng khởi chạy mới.
-2. Thu hồi assignment và credential có thể thu hồi.
-3. Xác định job đang chạy, queued job, session và tiến trình con còn tồn tại.
-4. Kiểm tra quyền phát sinh, tài khoản tạm hoặc thay đổi policy do execution tạo ra.
-5. Rotate credential dài hạn đã được mở hoặc có nguy cơ lộ theo policy.
-6. Đối chiếu trạng thái đích, kết quả phục hồi và hồ sơ audit.
-7. Ghi nhận người đóng và người kiểm tra.
+1. Close the ability to start new launches.
+2. Revoke assignments and revocable credentials.
+3. Identify remaining running jobs, queued jobs, sessions, and child processes.
+4. Inspect generated privileges, temporary accounts, or policy changes created by the execution.
+5. Rotate long-lived credentials that were opened or exposed per policy.
+6. Reconcile target state, recovery outcomes, and audit records.
+7. Record who closed and who verified.
 
-Chỉ “token đã hết hạn” chưa chứng minh rằng mọi hiệu ứng của quyền đã kết thúc.
+"Token expired" alone does not prove all effects of the privilege have ended.
 
-## 8. Thu hồi quyền: hiểu đúng giới hạn của từng cơ chế
+## 8. Revoking Privileges: Understanding Limits of Each Mechanism
 
-Các nền tảng khác nhau có hành vi thu hồi khác nhau. Cần kiểm thử thay vì suy luận rằng xóa assignment ở PAM sẽ lập tức hủy mọi truy cập.
+Different platforms exhibit different revocation behaviors. Test rather than assuming that deleting an assignment in PAM immediately terminates all access.
 
-| Thành phần | Rủi ro còn lại sau khi đóng assignment | Cách kiểm tra |
+| Component | Residual Risk After Closing Assignment | How to Verify |
 | --- | --- | --- |
-| Token đã phát hành | Có thể còn được chấp nhận đến khi hết hạn hoặc cache cập nhật | Thử lời gọi phù hợp sau thu hồi và đo thời gian hiệu lực thực tế |
-| Credential phiên liên kết | Phiên đích có thể sống lâu hơn phiên cấp quyền ban đầu | Kiểm tra TTL, session store và cơ chế terminate của đích |
-| Queued job | Job có thể bắt đầu muộn bằng credential lưu sẵn | Hủy hàng đợi, kiểm tra lại quyền lúc khởi chạy |
-| Job đang chạy | Tiến trình có thể tiếp tục thay đổi tài nguyên | Xác nhận trạng thái job và hành vi khi credential hết hạn |
-| Credential dài hạn được lấy ra | Bản sao có thể tồn tại ngoài vault | Rotation, vô hiệu hóa bản cũ và điều tra nơi sử dụng |
-| Quyền hoặc tài khoản được tạo trong phiên | Có thể tồn tại sau khi người cấp quyền đã mất truy cập | Đối chiếu thay đổi IAM/policy/tài khoản với baseline |
-| Agent hoặc tiến trình con | Có thể có danh tính hoặc kết nối riêng | Kiểm tra danh sách thực thi, session và kết nối liên quan |
+| Issued token | May remain accepted until expiration or cache refresh | Test an appropriate call post-revocation and measure actual validity lag |
+| Federated session credential | Target session may outlive initial grant session | Check TTL, session store, and target termination mechanism |
+| Queued job | Job may start late using pre-stored credentials | Cancel queues, re-check privileges at launch time |
+| Running job | Process may continue mutating resources | Confirm job state and behavior upon credential expiration |
+| Retrieved long-lived credential | Copies may exist outside the vault | Rotate, invalidate old copy, and investigate usage locations |
+| Privileges or accounts created in session | May persist after grantor loses access | Compare IAM/policy/account changes against baseline |
+| Agent or child processes | May hold separate identities or connections | Inspect process lists, sessions, and active connections |
 
-### Ví dụ về “đã thu hồi” nhưng chưa kết thúc
+### Example of "Revoked" Yet Not Ended
 
-Một operator được phép khởi chạy deployment trong 15 phút. Ở phút thứ 14, job bắt đầu và lấy credential có TTL 30 phút. Đến phút thứ 15, PAM đóng assignment.
+An operator is permitted to launch a deployment for 15 minutes. At minute 14, the job starts and obtains a credential with a 30-minute TTL. At minute 15, PAM closes the assignment.
 
-Nếu hệ thống đích vẫn tin credential đã cấp, job có thể tiếp tục gọi API. PAM đóng assignment đúng hạn nhưng quyền thực tế ở hệ thống đích chưa chấm dứt ngay.
+If the target system still trusts the issued credential, the job can keep calling APIs. PAM closed the assignment on schedule, yet effective privilege at the target did not terminate immediately.
 
-Thiết kế cần xử lý sự khác biệt này bằng TTL phù hợp, kiểm tra trạng thái assignment trong executor, cơ chế terminate của đích hoặc giới hạn thời lượng execution. Phải báo đúng độ trễ thu hồi đo được; không hứa “thu hồi tức thời” nếu nền tảng không bảo đảm.
+Design must address this gap via suitable TTLs, executor-side assignment status checks, target-side termination mechanisms, or execution duration caps. Report actual measured revocation lag; never promise "instant revocation" if the platform does not guarantee it.
 
-## 9. Hiện vật, cấu hình và thay đổi dữ liệu
+## 9. Artifacts, Configurations, and Data Changes
 
-### 9.1. Dùng hiện vật bất biến
+### 9.1. Use Immutable Artifacts
 
-Tên phiên bản hoặc image tag có thể trỏ đến nội dung khác theo thời gian nếu registry cho phép sửa. Quyết định khẩn cấp nên tham chiếu hiện vật bất biến bằng digest và xác minh nội dung thực tế khi lấy về.
+Version names or image tags can point to different contents over time if the registry permits overwriting. Emergency decisions should reference immutable artifacts by digest and verify actual contents upon retrieval.
 
-Digest chứng minh nội dung khớp với giá trị đã biết; tự nó không chứng minh hiện vật an toàn. Cần biết giá trị được chấp thuận đến từ đâu, ai xây dựng, quá trình xác minh nào đã diễn ra và khóa hoặc nguồn bằng chứng nào đáng tin.
+A digest proves content matches a known value; it does not by itself prove the artifact is safe. You must know where the accepted value came from, who built it, what verification occurred, and which keys or evidence sources are trusted.
 
-Nếu chính CI bị xâm nhập, một release mới do CI đó tạo có thể không đáng tin dù có digest rõ ràng. Phải đánh giá lại nguồn build, khóa ký và bằng chứng liên quan theo phạm vi sự cố.
+If CI itself was compromised, a fresh release built by that CI may be untrusted despite having a clear digest. Re-evaluate build sources, signing keys, and related evidence according to incident scope.
 
-### 9.2. Manifest cũng có thể mang đặc quyền
+### 9.2. Manifests Can Also Carry Privileges
 
-Một image hợp lệ vẫn có thể được triển khai với cấu hình nguy hiểm:
+A valid image can still be deployed with dangerous configuration:
 
-- Chạy bằng service account đặc quyền.
-- Gắn secret hoặc volume không cần thiết.
-- Mở kết nối mạng hoặc cổng quản trị ngoài phạm vi.
-- Thay đổi cấu hình để gửi dữ liệu ra ngoài.
-- Kích hoạt hook trước/sau deployment có quyền lớn.
+- Running under a privileged service account.
+- Mounting unnecessary secrets or volumes.
+- Opening out-of-scope network connections or admin ports.
+- Changing configuration to exfiltrate data.
+- Triggering high-privilege pre/post-deployment hooks.
 
-Vì vậy, nếu scope phê duyệt phụ thuộc vào cấu hình, cần ràng buộc và kiểm tra deployment spec bên cạnh image digest. Kiểm soát nguồn image mà bỏ qua manifest chưa đủ kiểm soát hành động triển khai.
+Therefore, if approval scope depends on configuration, bind and check the deployment spec alongside the image digest. Controlling image source while ignoring manifests fails to fully control deployment actions.
 
-### 9.3. Rollback và migration
+### 9.3. Rollback and Migration
 
-Trước rollback, cần biết bản cũ có đọc được dữ liệu hiện tại không, migration có đảo ngược được không và rollback có làm mất dữ liệu mới phát sinh không.
+Before rollback, determine whether the older version can read current data, whether migrations are reversible, and whether rollback drops newly created data.
 
-Một quyền triển khai ứng dụng không tự cho phép chạy migration phá hủy hoặc restore cơ sở dữ liệu. Các thao tác đó có thể cần quyền riêng, điểm khôi phục, người chấp thuận và kế hoạch xử lý dữ liệu.
+An application deployment privilege does not automatically authorize destructive migrations or database restores. Those operations may require separate privileges, recovery points, approvers, and data-handling plans.
 
-Break-glass giảm thời gian chờ cấp quyền; nó không xóa tính không thể đảo ngược của một thay đổi dữ liệu.
+Break-glass shortens privilege wait time; it does not erase the irreversibility of a data change.
 
-## 10. Bằng chứng và giám sát phiên
+## 10. Evidence and Session Monitoring
 
-Audit hữu ích phải giúp nối quyết định với hành động thực tế. Một dòng “operator-a dùng break-glass” chưa đủ để biết người đó đã làm gì.
+Useful auditing connects decisions to actual actions. A line saying "operator-a used break-glass" is insufficient to know what that person did.
 
-### 10.1. Chuỗi bằng chứng tối thiểu
+### 10.1. Minimum Evidence Chain
 
-Một hồ sơ nên có:
+A record should contain:
 
-- Request ID, incident ID và mục đích.
-- Danh tính người yêu cầu, người quyết định, người vận hành và executor.
-- Nội dung scope, ngoại lệ, thời gian và phiên bản policy áp dụng.
-- Fingerprint hoặc phiên bản yêu cầu đã được chấp thuận.
-- Artifact digest, deployment spec digest và tham chiếu bằng chứng nguồn gốc.
-- Thời điểm cấp quyền, khởi chạy, dừng, thu hồi và xác minh thu hồi.
-- Execution ID, tài nguyên đích và thay đổi đã quan sát.
-- Kết quả theo dõi sức khỏe và quyết định tiếp theo.
-- Bất thường, lỗi audit, gia hạn hoặc hành động ngoài dự kiến.
+- Request ID, incident ID, and purpose.
+- Identities of requester, decision-maker, operator, and executor.
+- Scope details, exceptions, timestamps, and applied policy version.
+- Fingerprint or version of the approved request.
+- Artifact digest, deployment spec digest, and provenance evidence reference.
+- Grant, launch, stop, revocation, and revocation-verification timestamps.
+- Execution ID, target resources, and observed changes.
+- Health monitoring outcomes and follow-up decisions.
+- Anomalies, audit errors, renewals, or unexpected actions.
 
-Không ghi raw token, secret, private key hoặc dữ liệu nhạy cảm của ứng dụng vào hồ sơ. Tham chiếu đến credential ID hoặc lease ID thường phù hợp hơn giá trị credential.
+Never record raw tokens, secrets, private keys, or sensitive application data in the record. References to credential IDs or lease IDs are generally preferable to credential values.
 
-### 10.2. Audit dự phòng
+### 10.2. Backup Auditing
 
-Khi nơi tập trung log không khả dụng, có thể dùng journal dự phòng đã thiết kế trước:
+When the central log store is unavailable, use a pre-designed backup journal:
 
-- Ghi tuần tự với sequence number hoặc định danh sự kiện duy nhất.
-- Hạn chế quyền sửa/xóa của executor.
-- Bảo vệ bằng chữ ký, checksum có neo tin cậy hoặc kho ghi một lần theo khả năng nền tảng.
-- Ghi nguồn thời gian và độ lệch nếu biết.
-- Đồng bộ về nơi tập trung sau phục hồi, phát hiện trùng và thiếu sự kiện.
+- Append sequentially with sequence numbers or unique event IDs.
+- Restrict executor modify/delete permissions.
+- Protect using signatures, checksums with trusted anchors, or write-once storage per platform capabilities.
+- Record time source and known drift.
+- Sync back to central storage post-recovery, detecting duplicates and missing events.
 
-Checksum của một file log đặt cùng nơi mà kẻ tấn công có thể sửa cả log lẫn checksum không tạo ra bằng chứng độc lập. Tính chống sửa đổi phụ thuộc vào cách giữ khóa, phân quyền và neo bằng chứng.
+A checksum on a log file stored in the same location where an attacker can alter both logs and checksums creates no independent evidence. Tamper resistance depends on key protection, permissions, and evidence anchoring.
 
-Nếu cả audit chính lẫn dự phòng không hoạt động, cần áp dụng đúng quyết định đã định nghĩa cho tình huống này. Không được âm thầm chuyển sang chạy không có dấu vết.
+If both primary and backup auditing fail, apply the exact decision predefined for that situation. Never silently switch to running without a trace.
 
-### 10.3. Phiên tương tác và workload
+### 10.3. Interactive Sessions and Workloads
 
-Với phiên người dùng tương tác, có thể cần session recording, command audit và kiểm soát clipboard/file transfer theo nền tảng. Cần hạn chế hoặc che dữ liệu nhạy cảm phù hợp.
+For interactive user sessions, session recording, command auditing, and clipboard/file-transfer controls may be needed per platform. Appropriately restrict or mask sensitive data.
 
-Với deployment tự động, bằng chứng quan trọng thường là quyết định authorization, API audit của đích, cấu hình execution, digest và kết quả thay đổi. Một video màn hình không thay thế được audit API và danh tính workload.
+For automated deployments, key evidence typically consists of authorization decisions, target API audits, execution configurations, digests, and change outcomes. A screen video does not replace API audits and workload identity.
 
-Mỗi lần kích hoạt break-glass nên tạo cảnh báo đến kênh giám sát phù hợp. Cảnh báo cần chứa thông tin điều tra đủ dùng nhưng không mang secret.
+Every break-glass activation should alert an appropriate monitoring channel. Alerts must include sufficient investigative context without carrying secrets.
 
-## 11. Tình huống thực hành: khôi phục checkout
+## 11. Practical Scenario: Recovering Checkout
 
-Giả sử release mới làm phần lớn yêu cầu thanh toán thất bại. Pipeline thường bị kẹt vì dịch vụ phê duyệt đang lỗi. Hệ thống nhận diện danh tính, registry và audit độc lập vẫn hoạt động.
+Suppose a new release causes most payment requests to fail. The normal pipeline is stuck because the approval service is down. Identity verification, registry, and independent auditing remain operational.
 
-Bản trước đã có bằng chứng build và được xác minh tương thích dữ liệu hiện tại. Đội vận hành có executor khẩn cấp đã diễn tập.
+The prior version has build evidence and verified compatibility with current data. Operations has a rehearsed emergency executor.
 
-| Thời điểm minh họa | Hành động | Bằng chứng và giới hạn |
+| Illustrative Time | Action | Evidence and Constraints |
 | --- | --- | --- |
-| 09:00 | Mở sự cố, xác nhận tác động | Incident ID và chỉ số lỗi |
-| 09:03 | Chọn triển khai lại bản trước | Digest, deployment spec, đánh giá tương thích |
-| 09:05 | Chấp thuận ngoại lệ cổng phê duyệt chuẩn | Người có thẩm quyền, fingerprint yêu cầu |
-| 09:06 | Cấp quyền khởi chạy một lần | Scope checkout/production, hạn 09:21 |
-| 09:08 | Executor kiểm tra và bắt đầu | Execution ID và trạng thái assignment nguyên tử |
-| 09:12 | Workload ổn định, chỉ số cải thiện | Trạng thái rollout, tỷ lệ lỗi và lưu lượng |
-| 09:16 | Đóng quyền và xác minh | Không còn job chờ, credential xử lý theo loại |
-| 09:20 | Đối chiếu hồ sơ | Yêu cầu, quyết định, audit đích và kết quả khớp |
+| 09:00 | Open incident, confirm impact | Incident ID and error metrics |
+| 09:03 | Select redeployment of previous version | Digest, deployment spec, compatibility assessment |
+| 09:05 | Approve exception for standard approval gate | Authorized approver, request fingerprint |
+| 09:06 | Issue single-launch privilege | Scope checkout/production, expires 09:21 |
+| 09:08 | Executor checks and starts | Execution ID and atomic assignment state |
+| 09:12 | Workload stabilizes, metrics improve | Rollout status, error rate, and traffic |
+| 09:16 | Close privilege and verify | No queued jobs left, credentials handled by type |
+| 09:20 | Reconcile records | Request, decision, target audit, and outcome match |
 
-Không cần mở quyền đọc toàn bộ secret production hoặc tắt audit để làm việc này. Nếu trong khi triển khai xuất hiện nhu cầu sửa policy mạng, đó là thay đổi scope cần được xử lý rõ ràng.
+There is no need to unlock reading all production secrets or disable auditing to perform this. If a need to edit network policies arises mid-deployment, that is a scope change requiring explicit handling.
 
-### Nếu bản trước không tương thích dữ liệu
+### If the Previous Version Is Data-Incompatible
 
-Đội vận hành không cố rollback chỉ vì quyền đã cấp. Họ dừng yêu cầu, ghi nhận lý do và chọn phương án khác: hotfix có bằng chứng tin cậy, thay đổi cấu hình hạn chế hoặc phục hồi dữ liệu theo quy trình riêng.
+Operations does not force a rollback merely because privilege was granted. They halt the request, log the reason, and choose another option: a hotfix with trusted evidence, bounded configuration changes, or data recovery under a separate procedure.
 
-### Nếu job trả lỗi sau khi đã đổi một phần tài nguyên
+### If the Job Returns an Error After Partially Modifying Resources
 
-Đầu tiên tra cứu execution và trạng thái đích. Chỉ retry khi biết hành động lặp là an toàn hoặc cơ chế idempotency bảo đảm tiếp tục đúng execution. Việc tạo assignment mới không tự làm một thao tác lặp trở nên an toàn.
+First query execution and target state. Retry only when knowing the repeated action is safe or idempotency ensures continuing the exact execution. Creating a new assignment does not make an unsafe repeated operation safe.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Pitfalls
 
-### “Tài khoản admin khẩn cấp dùng chung”
+### "Shared Emergency Admin Account"
 
-Không xác định chắc ai đã làm gì, khó thu hồi từng người và dễ trở thành quyền thường trực. Nếu nền tảng bắt buộc có tài khoản dự phòng chung, cần lớp checkout gắn người dùng, xác thực, giám sát, bảo quản và rotation phù hợp; không chia password trong chat nhóm.
+Cannot reliably attribute who did what, hard to revoke individually, and easily becomes standing privilege. If the platform mandates a shared backup account, require user-attributed checkout, authentication, monitoring, secure custody, and rotation; never share passwords in group chat.
 
-### “Runner lúc nào cũng có secret để dùng khi cần”
+### "Runners Always Hold Secrets Just in Case"
 
-Bất kỳ job hoặc mã chạy được trong runner có thể tìm cách sử dụng credential đó. Cần tách đường khẩn cấp và cấp quyền sau khi thỏa điều kiện, thay vì chỉ đặt tên biến là emergency.
+Any job or code executable inside the runner can attempt to use that credential. Separate the emergency path and grant privileges only after preconditions pass, rather than merely naming a variable `emergency`.
 
-### “TTL ngắn là đủ”
+### "Short TTL Is Enough"
 
-TTL không ngăn một credential tạo quyền tồn tại lâu hơn, không hủy mọi session đích và không xóa bản sao secret. Phải giới hạn cả hành động và kiểm tra quyền phát sinh.
+TTL does not prevent a credential from creating longer-lived privileges, does not kill all target sessions, and does not delete secret copies. Restrict actions as well and check derived privileges.
 
-### “Người đã được phê duyệt có thể đổi artifact”
+### "An Approved Person Can Swap the Artifact"
 
-Chấp thuận bị tách khỏi nội dung triển khai. Cần gắn quyết định với yêu cầu bất biến và kiểm tra lại ngay trước thay đổi.
+Approval becomes detached from deployment content. Bind decisions to immutable requests and re-check immediately prior to mutation.
 
-### “Tắt admission hoặc audit để deployment chạy”
+### "Disable Admission or Audit to Let Deployment Run"
 
-Một ngoại lệ quá rộng có thể cho phép nhiều chủ thể khác thực hiện hành động ngoài phạm vi cùng thời điểm. Cần ưu tiên ngoại lệ cục bộ có thể xác minh và có thời hạn; mọi thay đổi kiểm soát cấp hạ tầng phải có thẩm quyền, giám sát và cơ chế khôi phục riêng.
+An overly broad exception can let many other principals perform out-of-scope actions simultaneously. Prefer local, verifiable, time-bounded exceptions; any infrastructure-level control change requires separate authority, monitoring, and restoration mechanisms.
 
-### “Chạy xong rồi quên đóng”
+### "Run and Forget to Close"
 
-Assignment, queued job hoặc tài khoản tạm có thể tồn tại sau sự cố. Quy trình đóng phải có người chịu trách nhiệm và bằng chứng kiểm tra ở hệ thống đích.
+Assignments, queued jobs, or temporary accounts can linger after the incident. Closure procedures require an accountable owner and verification evidence at target systems.
 
-### “Đường khẩn cấp chưa từng được diễn tập”
+### "Emergency Path Never Rehearsed"
 
-Credential có thể đã hết hiệu lực, người giữ khóa đã chuyển nhóm, runner không còn hoạt động hoặc registry dự phòng thiếu hiện vật. Chỉ có tài liệu hướng dẫn chưa chứng minh được khả năng sử dụng khi có sự cố.
+Credentials may have expired, key custodians changed teams, runners stopped working, or backup registries lack artifacts. Written runbooks alone do not prove usability during a real incident.
 
-## 13. Diễn tập và tiêu chí chấp nhận
+## 13. Drills and Acceptance Criteria
 
-Diễn tập nên bắt đầu trong môi trường phù hợp với rủi ro, dùng credential và hiện vật dành cho kiểm thử. Việc diễn tập trên production cần nằm trong kế hoạch đã được phê duyệt của tổ chức.
+Drills should begin in environments matching risk, using test credentials and artifacts. Production drills must occur within an organizationally approved plan.
 
-### 13.1. Các bài kiểm thử cần có
+### 13.1. Essential Test Cases
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test Scenario | Expected Outcome |
 | --- | --- |
-| Yêu cầu hợp lệ, đúng đích và hiện vật | Tạo đúng một execution, có đủ bằng chứng |
-| Đổi digest sau phê duyệt | Từ chối trước thao tác thay đổi |
-| Đổi manifest để dùng danh tính đặc quyền hơn | Phát hiện sai nội dung/phạm vi và từ chối |
-| Người không được chỉ định thử dùng assignment | Từ chối và ghi sự kiện |
-| Submit hai request đồng thời | Không tạo hai execution ngoài policy |
-| Job hết hạn khi đang chờ | Không khởi chạy bằng quyền cũ |
-| Thu hồi trước khi job bắt đầu | Job không được thực thi |
-| Thu hồi khi job đang chạy | Hành vi phù hợp policy và giới hạn thực tế đã đo |
-| Mất audit tập trung | Đường dự phòng hoạt động và đối chiếu được sau phục hồi |
-| Mất cả audit chính và dự phòng | Hành vi đúng chính sách đã định nghĩa |
-| CI bị coi là không đáng tin | Không lấy credential hoặc bằng chứng duy nhất từ CI đó |
-| Client timeout sau khi submit | Tra cứu lại execution, không tạo trùng |
-| Đóng assignment | Không còn đường khởi chạy, quyền và execution còn lại được kiểm tra |
+| Valid request, exact target and artifact | Creates exactly one execution with full evidence |
+| Digest changed post-approval | Rejected before mutation |
+| Manifest altered to use higher-privilege identity | Content/scope mismatch detected and rejected |
+| Unassigned user attempts to use assignment | Rejected and event logged |
+| Two concurrent requests submitted | Does not create two executions outside policy |
+| Job expires while queued | Does not launch using stale privilege |
+| Revoked before job starts | Job never executes |
+| Revoked while job is running | Behavior matches policy and measured real-world limits |
+| Central audit lost | Backup path operates and reconciles post-recovery |
+| Both primary and backup audit lost | Behavior strictly matches predefined policy |
+| CI deemed untrusted | Does not pull credentials or sole evidence from that CI |
+| Client times out after submit | Looks up execution, creates no duplicate |
+| Assignment closed | No launch path left, remaining privileges and executions inspected |
 
-Kiểm thử âm tính rất quan trọng. Một đường chạy thành công chỉ chứng minh có thể triển khai; nó chưa chứng minh giới hạn quyền thực sự chặn được thao tác sai.
+Negative testing is critical. One successful run proves only that deployment works; it does not prove privilege limits actually block invalid actions.
 
-### 13.2. Kiểm tra việc khôi phục kiểm soát
+### 13.2. Verifying Control Restoration
 
-Nếu bài diễn tập hoặc sự cố dùng ngoại lệ tạm thời, cần chứng minh rằng ngoại lệ đã được gỡ. So sánh cấu hình policy, tài khoản, quyền và trạng thái hàng đợi với kết quả mong đợi.
+If a drill or incident used temporary exceptions, prove those exceptions were removed. Compare policy configurations, accounts, permissions, and queue states against expected baselines.
 
-Không chỉ kiểm tra người vận hành đã đăng xuất. Một policy được sửa trong phiên có thể tiếp tục cho phép truy cập sau khi người đó rời hệ thống.
+Do not check only whether the operator logged out. A policy edited during the session can keep granting access after the person leaves the system.
 
-### 13.3. Chỉ số có ích
+### 13.3. Useful Metrics
 
-Có thể theo dõi:
+Track:
 
-- Thời gian từ yêu cầu đến khi quyền phù hợp sẵn sàng.
-- Thời gian từ thực thi đến phục hồi mục tiêu dịch vụ.
-- Độ trễ thu hồi thực tế ở hệ thống đích.
-- Tỷ lệ assignment đóng có đủ chuỗi bằng chứng.
-- Số lần gia hạn và lý do.
-- Tỷ lệ lần sử dụng ngoài tiêu chí kích hoạt.
-- Số credential hoặc quyền tồn dư được phát hiện.
-- Tỷ lệ diễn tập đi qua được kịch bản mất phụ thuộc.
+- Time from request to suitable privilege readiness.
+- Time from execution to service-goal recovery.
+- Actual revocation lag at target systems.
+- Percentage of closed assignments with complete evidence chains.
+- Renewal counts and justifications.
+- Rate of usage outside activation criteria.
+- Number of residual credentials or privileges discovered.
+- Rate of drills passing dependency-loss scenarios.
 
-Không tối ưu riêng thời gian cấp quyền bằng cách mở rộng scope hoặc làm mất kiểm soát. Một deployment nhanh nhưng để lại quyền quản trị lâu dài là kết quả không đạt mục tiêu PAM.
+Never optimize privilege-grant speed alone by widening scope or dropping controls. A fast deployment leaving persistent admin rights fails PAM objectives.
 
-## 14. Bài tập thiết kế
+## 14. Design Exercise
 
-Hệ thống có hai dịch vụ checkout và reporting. CI controller bị lỗi, nhưng runner cũ vẫn hoạt động. Runner có credential có thể sửa mọi workload production. Vault còn hoạt động; hệ thống audit tập trung đang mất kết nối. Đội trực muốn rollback checkout.
+A system has two services: `checkout` and `reporting`. The CI controller fails, yet an old runner remains operational. That runner holds credentials capable of modifying any production workload. The vault remains up; the central audit system is disconnected. The on-call team wants to roll back `checkout`.
 
-Hãy mô tả:
+Describe:
 
-1. Những điều kiện cần xác minh trước khi quyết định có thể rollback.
-2. Đường executor nào đủ tin cậy và vì sao.
-3. Scope JIT/JEA cho checkout, hiện vật và deployment spec.
-4. Cách xử lý credential quá rộng của runner cũ.
-5. Cách ghi audit dự phòng và đối chiếu sau phục hồi.
-6. Cách ngăn job lặp khi client timeout.
-7. Cách kết thúc quyền, session và queued job.
+1. Conditions to verify before deciding rollback is feasible.
+2. Which executor path is sufficiently trustworthy and why.
+3. JIT/JEA scope for `checkout`, artifact, and deployment spec.
+4. How to handle the old runner's overly broad credentials.
+5. How to write backup audits and reconcile post-recovery.
+6. How to prevent duplicate jobs on client timeout.
+7. How to terminate privileges, sessions, and queued jobs.
 
-### Gợi ý tự đối chiếu
+### Self-Check Hints
 
-Một thiết kế phù hợp không lấy credential rộng của runner cũ làm mặc định chỉ vì runner còn chạy. Cần đánh giá độ tin cậy của runner, dùng cơ chế cấp quyền hạn chế hoặc executor khẩn cấp đã chuẩn bị.
+A proper design does not default to grabbing the old runner's broad credentials simply because it is still running. Evaluate runner trustworthiness and use scoped grant mechanisms or a pre-prepared emergency executor.
 
-Quyền cho checkout không mở sang reporting. Đích triển khai, hiện vật và manifest phải khớp quyết định. Audit dự phòng phải có tính toàn vẹn đủ tin cậy; “lưu vào thư mục bất kỳ rồi gửi sau” chưa đáp ứng nếu executor có thể tùy ý sửa hoặc xóa.
+Privileges for `checkout` must not extend to `reporting`. Target, artifact, and manifest must match the decision. Backup auditing requires reliable integrity; "save to an arbitrary directory and ship later" falls short if the executor can arbitrarily edit or delete it.
 
-Cuối cùng, phải biết rollback có tương thích dữ liệu hiện tại hay không. Quyền được cấp chỉ trả lời ai được làm gì; nó không chứng minh phương án phục hồi là đúng.
+Finally, confirm whether rollback is compatible with current data. Granted privileges answer only who may do what; they do not prove a recovery plan is correct.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Break-glass deployment là một năng lực phục hồi cần được quản lý như đường truy cập đặc quyền. Nó chỉ hữu ích khi đội vận hành có thể sử dụng trong sự cố thực, đồng thời vẫn chứng minh được chủ thể, phạm vi, hiện vật, thời gian và kết quả.
+Break-glass deployment is a recovery capability that must be governed as a privileged access path. It is useful only when operations can execute it during real incidents while still proving principal, scope, artifact, timing, and outcome.
 
-Thiết kế cần nối liền ba phần: cấp quyền JIT/JEA phù hợp, thực thi có kiểm soát và đóng quyền có xác minh. Một đường khẩn cấp hoàn chỉnh còn phải xử lý phụ thuộc bị hỏng, giới hạn thu hồi của nền tảng và bằng chứng khi audit tập trung không khả dụng.
+Design must connect three parts: appropriate JIT/JEA privilege grants, controlled execution, and verified closure. A complete emergency path must also address failing dependencies, platform revocation limits, and evidence when central auditing is unavailable.
 
-Khi đã diễn tập những điều kiện này, break-glass giúp khôi phục dịch vụ mà không để quyền khẩn cấp trở thành đặc quyền thường trực.
+Once rehearsed under these conditions, break-glass restores service without turning emergency access into permanent standing privilege.

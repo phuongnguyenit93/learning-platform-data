@@ -1,650 +1,650 @@
-# Đưa privacy vào giai đoạn yêu cầu
+# Embedding Privacy into the Requirements Phase
 
-Trong chương **Privacy by Design** của học phần **SECURITY_DATA_PROTECTION_PRIVACY**, bảo vệ quyền riêng tư không nên là việc “bổ sung màn hình xin đồng ý” sau khi sản phẩm đã phát triển xong. Nếu đội dự án chờ tới lúc API, cơ sở dữ liệu, SDK đo lường và đối tác đã tích hợp đầy đủ mới hỏi dữ liệu có thật sự cần không, việc thay đổi sẽ tốn kém và dễ để lại bản sao hoặc luồng xử lý khó kiểm soát.
+In the **Privacy by Design** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, privacy protection should not be "adding a consent screen" after the product has finished development. If the project team waits until APIs, databases, telemetry SDKs, and partners are fully integrated before asking whether data is genuinely necessary, changes become expensive and tend to leave behind copies or hard-to-control processing flows.
 
-**Đưa privacy vào giai đoạn yêu cầu** nghĩa là biến những câu hỏi về quyền riêng tư thành **quyết định sản phẩm, tiêu chí chức năng, ràng buộc kỹ thuật và điều kiện nghiệm thu có thể kiểm chứng ngay khi hình thành ý tưởng**. Trước khi thiết kế cơ sở dữ liệu hoặc viết mã, nhóm cần xác định: mục đích nào được phép theo đuổi, ai bị ảnh hưởng, dữ liệu nào thực sự cần, lấy từ đâu, tạo ra kết quả gì, được dùng và chia sẻ ra sao, giữ bao lâu, những quyền hoặc lựa chọn nào phải hỗ trợ và rủi ro nào cần giải quyết.
+**Embedding privacy into the requirements phase** means turning privacy questions into **verifiable product decisions, functional criteria, technical constraints, and acceptance conditions right when an idea forms**. Before designing databases or writing code, the team needs to define: which purpose may be pursued, who is affected, what data is truly needed, where it comes from, what outputs are produced, how it is used and shared, how long it is kept, which rights or choices must be supported, and which risks must be resolved.
 
-Ví dụ, yêu cầu “xây tính năng gợi ý bài học thông minh” chưa nói hệ thống có phải thu chuyển động chuột, lưu từng giây học, dùng điểm thi, phân tích dữ liệu trẻ em hay chia sẻ lịch sử học tập với nhà cung cấp AI hay không. Một bản yêu cầu tốt phải xác định **ranh giới xử lý dữ liệu trước khi kiến trúc bị khóa**.
+For example, a requirement to "build a smart lesson recommendation feature" does not state whether the system must capture mouse movements, store study timestamps by the second, use exam scores, analyze children's data, or share learning history with an AI vendor. A good requirements specification must establish **data processing boundaries before the architecture is locked in**.
 
-Bài học sử dụng một nền tảng học tập làm tình huống xuyên suốt, phù hợp phạm vi module: bảo vệ quyền riêng tư từ xác định mục đích, tối thiểu hóa dữ liệu, thông báo minh bạch và consent/lựa chọn đến quyền của chủ thể dữ liệu, quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư. **Các yêu cầu minh họa không tự động là yêu cầu pháp lý của một quốc gia**; tổ chức phải xác định quy định và điều kiện xử lý áp dụng theo bối cảnh.
+This lesson uses a learning platform as a running case study aligned with the module scope: protecting privacy from purpose specification, data minimization, transparent notice, and consent/choice through data subject rights, sharing governance, retention, deletion, and privacy impact assessment. **Illustrative requirements are not automatically legal requirements of any particular country**; the organization must determine applicable regulations and processing conditions based on context.
 
-> **Thông điệp:** Privacy by Design ở giai đoạn yêu cầu không phải một ô “đã kiểm tra pháp lý” trong checklist. Đó là việc đưa giới hạn mục đích, nhu cầu dữ liệu, quyền chủ thể và biện pháp giảm rủi ro vào **định nghĩa sản phẩm sẽ xây gì, không xây gì và thế nào là hoàn thành**.
+> **Key message:** Privacy by Design in the requirements phase is not a "legal checked" box in a checklist. It means building purpose limits, data necessity, subject rights, and risk mitigations into **the definition of what the product will build, will not build, and what "done" means**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **yêu cầu quyền riêng tư**, **yêu cầu an toàn thông tin**, **nghĩa vụ pháp lý** và **quyết định thiết kế** có liên quan nhưng không đồng nhất.
-2. Tổ chức một buổi **discovery/requirements review** để xác định chủ thể dữ liệu, mục đích, căn cứ/điều kiện, loại dữ liệu, nơi nhận và tác động dự kiến.
-3. Chuyển các nguyên tắc như **giới hạn mục đích**, **tối thiểu hóa**, **privacy by default**, **minh bạch**, **quản lý chia sẻ**, **giới hạn lưu giữ** và **hỗ trợ quyền** thành yêu cầu đo và kiểm thử được.
-4. Viết user story, điều kiện chấp nhận (acceptance criteria), yêu cầu phi chức năng và các trường hợp lỗi/ngoại lệ về privacy.
-5. Nhận diện các **privacy assumptions** chưa được kiểm chứng và thiết lập điều kiện chặn triển khai trước khi chúng trở thành rủi ro thực tế.
-6. Dùng sơ đồ luồng dữ liệu, bảng danh mục trường, ma trận truy vết và mẫu hồ sơ yêu cầu để làm việc giữa Product, Engineering, Security, Privacy/Legal, Operations và các bộ phận khác.
-7. Biết khi nào cần nâng mức đánh giá, thực hiện PIA/DPIA hoặc xem xét lại mục đích; không biến PIA thành thủ tục cuối dự án.
-8. Thiết kế đường kiểm chứng từ **mục đích → yêu cầu → thiết kế → kiểm thử → vận hành** và thực hiện change control khi dữ liệu/mục đích thay đổi.
+1. Distinguish **privacy requirements**, **information security requirements**, **legal obligations**, and **design decisions** that are related yet distinct.
+2. Run a **discovery/requirements review** to identify data subjects, purposes, legal bases/conditions, data categories, recipients, and expected impacts.
+3. Translate principles such as **purpose limitation**, **data minimization**, **privacy by default**, **transparency**, **sharing governance**, **storage limitation**, and **rights support** into measurable, testable requirements.
+4. Write user stories, acceptance criteria, non-functional requirements, and privacy error/exception cases.
+5. Identify unverified **privacy assumptions** and establish release-blocking gates before they become real-world risks.
+6. Use data flow diagrams, field inventory tables, traceability matrices, and requirement record templates across Product, Engineering, Security, Privacy/Legal, Operations, and other teams.
+7. Recognize when to escalate assessment, conduct a PIA/DPIA, or revisit the purpose — without turning PIA into an end-of-project formality.
+8. Design a verification trail from **purpose → requirement → design → test → operations** and enforce change control when data or purposes change.
 
-## 2. Privacy ở giai đoạn yêu cầu là gì?
+## 2. What Is Privacy in the Requirements Phase?
 
-**Giai đoạn yêu cầu (requirements phase)** là lúc nhóm xác định vấn đề cần giải quyết, người dùng, phạm vi, kết quả mong muốn, giới hạn và tiêu chí chấp nhận. Trong Agile, nội dung này có thể xuất hiện liên tục qua discovery, epic refinement, user story và sprint planning; không nhất thiết là một giai đoạn waterfall độc lập.
+The **requirements phase** is when the team defines the problem to solve, users, scope, desired outcomes, constraints, and acceptance criteria. In Agile, this may happen continuously through discovery, epic refinement, user stories, and sprint planning rather than a standalone waterfall phase.
 
-**Privacy by Design** yêu cầu xem xét và giảm rủi ro đối với quyền riêng tư **từ đầu và xuyên suốt vòng đời**, chứ không chỉ bảo vệ dữ liệu sau khi thu hoặc sửa thông báo sau khi tính năng chạy.
+**Privacy by Design** requires assessing and reducing privacy risks **from the beginning and throughout the lifecycle**, rather than merely securing data after collection or patching notices after a feature launches.
 
-Ở giai đoạn yêu cầu, nhóm cần ra quyết định về:
+During requirements, the team must make decisions on:
 
-- **Mục đích:** hoạt động xử lý phục vụ kết quả gì và có nằm trong phạm vi được xác định không?
-- **Chủ thể:** dữ liệu liên quan đến ai, có trẻ em hoặc nhóm cần bảo vệ đặc biệt không?
-- **Dữ liệu:** loại nào, độ chi tiết, tần suất và phạm vi có thật sự cần không?
-- **Nguồn:** người dùng nhập, ghi tự động, nhận từ đối tác hay dữ liệu suy diễn?
-- **Cơ sở/điều kiện:** hoạt động dự kiến có điều kiện xử lý nào theo luật áp dụng?
-- **Đường đi:** dữ liệu đến những hệ thống, nhân viên, nhóm người nhận hoặc quốc gia nào?
-- **Thời hạn:** giữ đến khi nào và có cách xóa/hạn chế phù hợp không?
-- **Quyền/lựa chọn:** người liên quan được thông báo, quyết định và thực hiện các quyền nào?
-- **Rủi ro:** sai lệch, theo dõi quá mức, tiết lộ, tái nhận diện, sử dụng ngoài mục đích có thể xảy ra ra sao?
-- **Bằng chứng:** ai phê duyệt và phép kiểm tra nào cho thấy các điều kiện đã được triển khai?
+- **Purpose:** what outcome does the processing serve, and is it within the defined scope?
+- **Subjects:** whose data is involved, and are children or groups needing special protection affected?
+- **Data:** which categories, granularity, frequency, and scope are genuinely required?
+- **Sources:** user-provided, automatically logged, received from partners, or inferred data?
+- **Basis/conditions:** which processing conditions apply to the proposed activity under applicable law?
+- **Pathways:** which systems, staff, recipient groups, or countries does the data reach?
+- **Retention:** until when is it kept, and are deletion/restriction mechanisms suitable?
+- **Rights/choices:** what information, decisions, and rights can affected individuals exercise?
+- **Risks:** how could bias, excessive tracking, disclosure, re-identification, or out-of-purpose use happen?
+- **Evidence:** who approves, and what checks show those conditions have been implemented?
 
-### 2.1. Phân biệt yêu cầu với lời hứa
+### 2.1. Distinguishing Requirements from Promises
 
-“Chúng tôi tôn trọng quyền riêng tư” là một **tuyên bố giá trị**, chưa phải yêu cầu có thể nghiệm thu.
+"We respect privacy" is a **value statement**, not an acceptable requirement.
 
-“Dịch vụ chỉ ghi mã bài học, định danh học viên nội bộ và trạng thái hoàn thành khi một bài kết thúc; không ghi tọa độ GPS hoặc nội dung di chuyển chuột cho chức năng hiển thị tiến độ” là một **yêu cầu thiết kế cụ thể**, có thể kiểm tra bằng schema, payload và thử nghiệm.
+"The service records only lesson ID, internal learner identifier, and completion status when a lesson ends; it does not record GPS coordinates or mouse movement traces for the progress display feature" is a **concrete design requirement**, testable via schema, payloads, and tests.
 
-“Người dùng có thể xóa dữ liệu” cũng chưa đủ: cần xác định **loại dữ liệu, cách gửi yêu cầu, nơi nhận, ngoại lệ giữ, điểm đồng bộ, cách xác minh và trạng thái hoàn thành** theo pháp luật và nghiệp vụ được phê duyệt.
+"Users can delete their data" is also insufficient: it is necessary to specify **data categories, submission channel, recipients, retention exceptions, sync points, verification method, and completion states** under approved law and business rules.
 
-### 2.2. Privacy không đồng nghĩa security
+### 2.2. Privacy Does Not Equal Security
 
-| Câu hỏi | Security thường tập trung | Privacy bổ sung điều gì? |
+| Question | What security typically focuses on | What does privacy add? |
 | --- | --- | --- |
-| Ai đọc dữ liệu? | Danh tính, quyền, mã hóa và truy cập trái phép. | Người đó **có cần dữ liệu cho mục đích hợp lệ không**? |
-| Dữ liệu nào lưu? | Bảo mật và toàn vẹn dữ liệu đang có. | Có **cần thu, giữ hoặc tạo** dữ liệu đó không? |
-| Dữ liệu dùng cho AI? | Bảo vệ pipeline và mô hình. | Mục đích, tính cần thiết, suy diễn, kỳ vọng, tác động và quyền của cá nhân. |
-| Dữ liệu gửi đối tác? | Mã hóa kênh, xác thực bên nhận. | Đối tác được nhận **trường nào, nhằm mục đích gì, trong bao lâu**? |
-| Dữ liệu xóa? | Xóa an toàn và kiểm soát lưu trữ. | Khi nào **nên hoặc phải xóa**, quyền nào áp dụng, ngoại lệ nào cần giữ? |
+| Who reads data? | Identity, permissions, encryption, and unauthorized access. | Does that person **need the data for a valid purpose**? |
+| Which data is stored? | Confidentiality and integrity of data held. | Is it **necessary to collect, retain, or generate** that data at all? |
+| Data used for AI? | Protecting pipelines and models. | Purpose, necessity, inferences, expectations, impact, and individual rights. |
+| Data sent to partners? | Channel encryption, recipient authentication. | Which **fields, for what purpose, and for how long** may the partner receive? |
+| Data deletion? | Secure erasure and storage sanitization. | When **should or must it be deleted**, which rights apply, and which exceptions require retention? |
 
-Một cơ sở dữ liệu được mã hóa tốt vẫn có thể chứa thông tin **không cần thiết hoặc được sử dụng sai mục đích**. Vì vậy security là cần thiết nhưng không tự đủ cho privacy.
+A well-encrypted database can still hold information that is **unnecessary or used for an improper purpose**. Security is therefore necessary but not sufficient for privacy.
 
-## 3. Vì sao giai đoạn yêu cầu là điểm can thiệp tốt nhất?
+## 3. Why Is the Requirements Phase the Best Intervention Point?
 
-Một trường dữ liệu có thể xuất hiện rất sớm trong câu chuyện sản phẩm: “Thu luôn thông tin thiết bị để sau này phân tích”. Nếu nhóm chấp nhận mà không đánh giá, trường đó có thể đi qua form, API, dữ liệu sự kiện, log, data warehouse, dashboard, bản xuất và tích hợp bên thứ ba. Khi quyết định bỏ trường, nhóm phải sửa nhiều hệ thống.
+A data field can appear very early in a product story: "Collect device info too for future analytics." If the team accepts it without evaluation, that field can flow through forms, APIs, event streams, logs, data warehouses, dashboards, exports, and third-party integrations. Removing it later requires modifying many systems.
 
-So sánh hai cách triển khai:
+Comparing two approaches:
 
-| Quyết định | Privacy chỉ kiểm tra sát phát hành | Privacy được đưa vào yêu cầu |
+| Decision | Privacy checked right before release | Privacy embedded into requirements |
 | --- | --- | --- |
-| Mục đích mới | Phát hiện khi pipeline đã xong. | Được giải thích và đánh giá trước khi chốt phạm vi. |
-| Dữ liệu dư thừa | Phải sửa SDK, database và ETL đã chạy thử. | Không có trong contract ngay từ đầu. |
-| Người dùng từ chối | Phải gắn thêm công tắc sau khi SDK đã mặc định thu. | Thiết kế trạng thái và cổng kiểm soát trước điểm phát sinh dữ liệu. |
-| Người nhận | Đối tác đã được tích hợp rồi mới rà soát hợp đồng. | Điều kiện và phạm vi bên nhận thành yêu cầu triển khai. |
-| Lưu giữ/xóa | Không rõ dữ liệu phái sinh và cache ở đâu. | Lịch giữ và đường xóa có chủ sở hữu trong data design. |
-| Quyền truy cập/đính chính | Phải xây tính năng xuất dữ liệu sau. | Data lineage và điểm thực hiện quyền được xem xét khi định nghĩa API. |
-| PIA/DPIA | Báo cáo hậu kiểm, khó sửa tác động lớn. | Dùng để đặt ràng buộc và lựa chọn thiết kế từ đầu khi cần. |
+| New purpose | Discovered once pipelines are already built. | Explained and assessed before locking scope. |
+| Excess data | Must fix SDKs, databases, and running ETL jobs. | Excluded from contracts from the beginning. |
+| User declines | Must retrofit toggles after SDK already collected by default. | States and enforcement gates designed before data generation. |
+| Recipients | Partner already integrated before contract review. | Recipient conditions and scope become implementation requirements. |
+| Retention/deletion | Unclear where derived data and caches live. | Retention schedules and deletion paths assigned owners in data design. |
+| Access/rectification rights | Must build export features afterward. | Data lineage and rights touchpoints considered when defining APIs. |
+| PIA/DPIA | Post-hoc report; hard to fix major impacts. | Used early to set constraints and design choices when needed. |
 
-**Lợi ích** là giảm rủi ro và chi phí sửa muộn, nhưng không đồng nghĩa rằng mọi quyết định có thể đóng băng ngay. Privacy by Design đòi hỏi **rà soát lại khi thông tin thực tế hoặc phạm vi sản phẩm đổi**.
+The **benefit** is reducing risk and late-stage rework, though not every decision can be frozen on day one. Privacy by Design requires **re-reviewing whenever real-world info or product scope changes**.
 
-## 4. Ai tham gia làm rõ yêu cầu?
+## 4. Who Participates in Clarifying Requirements?
 
-Privacy cần trở thành trách nhiệm phối hợp, không phải “chuyển tài liệu sang phòng pháp lý rồi chờ”.
+Privacy must be a shared responsibility, not "handing a doc to Legal and waiting."
 
-| Vai trò | Cần đóng góp gì? |
+| Role | Needed contribution |
 | --- | --- |
-| **Product owner/Business** | Vấn đề cần giải quyết, mục đích, người dùng, giá trị và trường hợp sử dụng; lựa chọn giảm dữ liệu. |
-| **UX/Research** | Trải nghiệm minh bạch, ngôn ngữ thông báo, quyền và lựa chọn có thể hiểu, khả năng tiếp cận. |
-| **Engineering/Architecture** | Dữ liệu có sẵn, luồng API, event, storage, bên phụ thuộc, kiểm soát khả thi, kịch bản lỗi. |
-| **Data/Analytics/AI** | Thu thập sự kiện, feature engineering, dữ liệu suy diễn, mô hình, người tiêu thụ kết quả, cách giảm chi tiết. |
-| **Security** | Phân quyền, định danh, mã hóa, ghi log, phát hiện sự cố, rủi ro đe dọa. |
-| **Privacy/Legal/Compliance** | Khung pháp lý, điều kiện/căn cứ xử lý, quyền, thông báo, nghĩa vụ lưu giữ/chia sẻ và đánh giá tác động. |
-| **Operations/Support/DSAR** | Khả năng tra cứu, thực hiện quyền, xử lý sự cố, trách nhiệm xóa hoặc chỉnh sửa. |
-| **Procurement/Vendor management** | Nhà cung cấp, hợp đồng, bên xử lý tiếp theo, khu vực xử lý, cách xóa/đối soát. |
-| **Business sponsor/Approver** | Phê duyệt phạm vi và rủi ro còn lại trong thẩm quyền đã được xác định. |
+| **Product owner/Business** | Problem to solve, purpose, users, value, and use cases; data-reduction choices. |
+| **UX/Research** | Transparent experience, notice wording, understandable rights and choices, accessibility. |
+| **Engineering/Architecture** | Available data, API/event/storage flows, dependencies, feasible controls, failure scenarios. |
+| **Data/Analytics/AI** | Event collection, feature engineering, inferred data, models, result consumers, granularity reduction. |
+| **Security** | Authorization, identity, encryption, logging, incident detection, threat risks. |
+| **Privacy/Legal/Compliance** | Legal frameworks, processing bases/conditions, rights, notices, retention/sharing duties, and impact assessments. |
+| **Operations/Support/DSAR** | Lookup capabilities, rights execution, incident handling, deletion or correction duties. |
+| **Procurement/Vendor management** | Vendors, contracts, subprocessors, processing regions, deletion/reconciliation methods. |
+| **Business sponsor/Approver** | Approving scope and residual risks within defined authority. |
 
-Một dự án nhỏ có thể có ít người kiêm nhiều vai trò, nhưng phải vẫn xác định **ai quyết định và ai xác minh**. Không nên để một lập trình viên tự kết luận đầy đủ về căn cứ pháp lý chỉ vì triển khai thuận tiện.
+A small project may have fewer people wearing multiple hats, yet must still clarify **who decides and who verifies**. A single developer should not be left to decide legal bases just for implementation convenience.
 
-### 4.1. Những câu hỏi cần mang vào buổi refinement
+### 4.1. Questions to Bring into Refinement
 
-- Tính năng giải quyết vấn đề nào; thành công được đo bằng kết quả **ít xâm lấn nhất** nào?
-- Người nào bị tác động nhưng **không phải người trực tiếp bấm nút**?
-- Có thể hoạt động mà không thu dữ liệu cá nhân không?
-- Trường nào **bắt buộc**, trường nào chỉ có điều kiện?
-- Dữ liệu mới được tạo hoặc suy diễn có thể gây bất lợi không?
-- Nếu người dùng không chọn tính năng tùy chọn, chức năng cốt lõi còn hoạt động không?
-- Người dùng có được thông tin trước khi phát sinh xử lý cần thông báo/lựa chọn không?
-- Dữ liệu có đi tới nhân viên, lớp học khác hoặc nhà cung cấp không?
-- Có cách kiểm tra mọi bản sao và xóa theo mục đích không?
-- Đã có hoạt động tương tự được phê duyệt hay đây là **mục đích mới**?
+- What problem does the feature solve, and how is success measured with the **least intrusive** outcome?
+- Who is impacted despite **not directly clicking a button**?
+- Can it work without collecting personal data?
+- Which fields are **mandatory**, and which are merely conditional?
+- Could newly generated or inferred data create disadvantage or harm?
+- If a user opts out of optional features, does the core function still work?
+- Is the user informed before processing that requires notice/choice occurs?
+- Does data flow to staff, other classes, or vendors?
+- Is there a way to audit all copies and delete per purpose?
+- Was a similar activity already approved, or is this a **new purpose**?
 
-## 5. Đầu vào cần có khi bắt đầu discovery
+## 5. Inputs Needed to Start Discovery
 
-Không nên yêu cầu “cung cấp tất cả tài liệu” rồi bắt đầu muộn. Có thể dùng **bộ đầu vào tối thiểu** để mở thảo luận và làm rõ khoảng trống.
+Do not demand "deliver every document first" and start too late. Use a **minimal input kit** to open discussion and surface gaps.
 
-### 5.1. Product brief
+### 5.1. Product Brief
 
-- Tên tính năng và vấn đề người dùng.
-- Kết quả, phạm vi, hành vi chính và chỉ số thành công.
-- Nhóm người dùng, nhóm chủ thể dữ liệu liên quan.
-- Giới hạn tính năng: những hành vi **sẽ không thực hiện**.
-- Hệ thống hiện có, dữ liệu cần tái sử dụng và đối tác dự kiến.
-- Mốc thiết kế/phát hành nội bộ.
-- Chủ sở hữu quyết định.
+- Feature name and user problem.
+- Outcomes, scope, main behaviors, and success metrics.
+- User groups and affected data subject groups.
+- Feature boundaries: behaviors **that will not be performed**.
+- Existing systems, data to reuse, and planned partners.
+- Internal design/release milestones.
+- Decision owner.
 
-### 5.2. Data inventory hiện có
+### 5.2. Existing Data Inventory
 
-Danh mục có thể cho biết dữ liệu đã được thu ở đâu, mục đích và thời hạn được ghi nhận, quyền truy cập và lịch sử thay đổi. **Không được tự coi một dữ liệu đã tồn tại là có thể tái sử dụng cho mục đích mới.** Nếu hồ sơ chưa rõ hoặc lỗi thời, ghi “cần xác minh”.
+An inventory shows where data is already collected, recorded purposes and retention periods, access permissions, and change history. **Existing data must never be assumed free to reuse for a new purpose.** If records are unclear or stale, mark "verification required."
 
-### 5.3. Các ràng buộc đã biết
+### 5.3. Known Constraints
 
-Bao gồm nghĩa vụ pháp lý được đánh giá, yêu cầu hợp đồng, tiêu chuẩn nội bộ, giới hạn dịch vụ, những yêu cầu bảo mật, yêu cầu người dùng và kết quả PIA/DPIA trước đây nếu chúng áp dụng trực tiếp.
+Includes assessed legal obligations, contractual requirements, internal standards, service limits, security requirements, user requirements, and prior PIA/DPIA findings if directly applicable.
 
-Các ràng buộc có thể mâu thuẫn. Ví dụ, nhóm phân tích muốn giữ sự kiện thô rất lâu còn nhóm quyền riêng tư yêu cầu lịch giữ có giới hạn; điều này là **một quyết định kiến trúc/nghiệp vụ cần giải quyết**, không phải chỗ trống để tự điền sau.
+Constraints can conflict. For instance, analytics wants raw events kept long-term while privacy requires bounded retention; this is **an architectural/business decision to resolve**, not a blank to fill in later.
 
-## 6. Bắt đầu bằng mục đích, không bắt đầu bằng danh sách trường
+## 6. Start with Purpose, Not a Field List
 
-Một cách tiếp cận có hệ thống là viết mục đích dưới dạng:
+A systematic approach is writing purpose in the form:
 
-**Để [đạt kết quả cụ thể cho ai], hệ thống cần [hoạt động xử lý có giới hạn] đối với [dữ liệu tối thiểu] trong [bối cảnh/thời hạn], và không sử dụng cho [mục đích ngoài phạm vi].**
+**To [achieve a specific outcome for whom], the system needs [bounded processing activity] on [minimal data] within [context/timeframe], and must not use it for [out-of-scope purposes].**
 
-Ví dụ:
+Example:
 
-> “Để học viên theo dõi bài đã hoàn thành trong khóa đang tham gia, hệ thống ghi nhận mã học viên nội bộ, mã bài và trạng thái hoàn thành khi sự kiện hoàn thành hợp lệ xảy ra. Dữ liệu không được dùng để lập hồ sơ quảng cáo cho bên thứ ba chỉ vì đã được lưu trong dịch vụ tiến độ.”
+> "To let learners track completed lessons in their enrolled course, the system records internal learner ID, lesson ID, and completion status when a valid completion event occurs. Data must not be used for third-party advertising profiling merely because it is stored in the progress service."
 
-Đây là **mô tả ý định sản phẩm minh họa**, không phải khẳng định căn cứ xử lý đã được phê duyệt.
+This is an **illustrative statement of product intent**, not confirmation that a legal basis has been approved.
 
-### 6.1. Mục đích cụ thể giúp giới hạn thiết kế
+### 6.1. Specific Purposes Constrain Design
 
-| Đề xuất mơ hồ | Mục đích cần làm rõ | Vì sao quan trọng? |
+| Vague proposal | Purpose requiring clarification | Why does it matter? |
 | --- | --- | --- |
-| “Cải thiện trải nghiệm” | Đề xuất bài tiếp theo từ những bài đã hoàn thành. | Giúp xác định trường và thuật toán tối thiểu. |
-| “Phân tích người dùng” | Đo tỷ lệ hoàn thành theo khóa bằng dữ liệu tổng hợp phù hợp. | Không mặc định cần theo dõi từng thao tác. |
-| “Giữ dữ liệu cho tương lai” | Xác định nhu cầu, giai đoạn và căn cứ giữ cụ thể. | Tránh giữ vô hạn cho mục đích chưa rõ. |
-| “Chia sẻ để hợp tác” | Chia sẻ tiến độ thuộc lớp X với người hướng dẫn được phân quyền. | Xác định đối tượng, tài nguyên và quyền truy cập. |
-| “An toàn hệ thống” | Phát hiện đăng nhập đáng ngờ từ dấu hiệu cần thiết. | Không mặc định ghi toàn bộ payload và nội dung học tập vào log. |
+| "Improve experience" | Recommend the next lesson from completed lessons. | Helps identify minimal fields and algorithm. |
+| "Analyze users" | Measure course completion rates using appropriate aggregate data. | Does not assume tracking every interaction. |
+| "Keep data for the future" | Define concrete need, phase, and retention basis. | Avoids indefinite storage for unclear purposes. |
+| "Share for collaboration" | Share class X progress with authorized instructors. | Defines subjects, resources, and access permissions. |
+| "System security" | Detect suspicious logins from necessary signals. | Does not default to logging full payloads and study content. |
 
-### 6.2. Phải xác định cả mục đích không cho phép
+### 6.2. Forbidden Purposes Must Also Be Specified
 
-Ví dụ, yêu cầu về dashboard tiến độ có thể ghi rõ:
+For example, a progress dashboard requirement can explicitly state:
 
-- Không đưa dữ liệu cá nhân của người khác vào kết quả của học viên.
-- Không gửi dữ liệu tiến độ sang SDK quảng cáo.
-- Không dùng trạng thái hoàn thành để suy ra tình trạng sức khỏe hoặc đánh giá nhân sự.
-- Không tăng thời hạn giữ vì mục tiêu “có thể dùng sau” nếu chưa được đánh giá.
-- Không ghi nội dung bài làm vào log kỹ thuật nếu không thực sự cần.
+- Do not include other people's personal data in a learner's results.
+- Do not send progress data to advertising SDKs.
+- Do not use completion status to infer health conditions or evaluate staff performance.
+- Do not extend retention for "potential future use" without assessment.
+- Do not write exercise content into technical logs unless genuinely necessary.
 
-**Yêu cầu phủ định** giúp QA và kiến trúc phát hiện đường xử lý không mong muốn.
+**Negative requirements** help QA and architecture catch unintended processing paths.
 
-## 7. Lập bản đồ chủ thể dữ liệu và ngữ cảnh
+## 7. Mapping Data Subjects and Contexts
 
-Một sản phẩm có thể phục vụ nhiều nhóm, mỗi nhóm có quyền và bối cảnh sử dụng khác nhau:
+A product may serve multiple groups, each with different rights and usage contexts:
 
-- Học viên trưởng thành tự tạo tài khoản.
-- Học sinh chưa thành niên được trường hoặc phụ huynh đăng ký.
-- Giảng viên có quyền xem một phần tiến độ lớp.
-- Phụ huynh/người giám hộ hoặc người đại diện trong phạm vi hợp lệ.
-- Nhân viên hỗ trợ có quyền tra cứu theo yêu cầu.
-- Khách truy cập chưa tạo tài khoản.
-- Người được nhắc đến trong nội dung hỗ trợ hoặc bài tập dù không trực tiếp dùng dịch vụ.
+- Adult learners creating their own accounts.
+- Minor students enrolled by a school or parent.
+- Instructors permitted to view partial class progress.
+- Parents/guardians or representatives within valid scope.
+- Support staff authorized to look up records per request.
+- Visitors who have not created an account.
+- People mentioned in support content or assignments even if they do not directly use the service.
 
-### 7.1. Vì sao persona sản phẩm chưa đủ?
+### 7.1. Why Product Personas Are Not Enough
 
-Persona “người học” thường mô tả nhu cầu UX, nhưng **chủ thể dữ liệu** có thể gồm người bị ảnh hưởng gián tiếp. Ví dụ, người học tải bài làm có nhắc đến người khác; hệ thống AI phân tích nội dung đó có thể xử lý thông tin liên quan bên thứ ba.
+A "learner" persona usually describes UX needs, whereas **data subjects** may include indirectly affected people. For instance, a learner uploads an assignment mentioning someone else; an AI system analyzing that content could process third-party personal information.
 
-Một yêu cầu tốt cần nêu **người trực tiếp tương tác** và **người có dữ liệu bị xử lý**.
+A good requirement must identify both **direct interactors** and **individuals whose data is processed**.
 
-### 7.2. Những ngoại lệ cần nêu từ đầu
+### 7.2. Exceptions to Surface Early
 
-- Trẻ em và người có quyền đại diện: xem điều kiện theo luật và bối cảnh, không suy ngưỡng tuổi chung.
-- Dữ liệu nhạy cảm: đánh giá việc thật sự cần, tính phù hợp của trường nhập tự do và điều kiện bổ sung.
-- Người dùng không có thiết bị hoặc cần hỗ trợ khả năng tiếp cận.
-- Người dùng đang thu hồi consent, phản đối hoặc có yêu cầu xóa/hạn chế.
-- Các chủ thể có dữ liệu được nhập từ trường, đối tác hoặc nguồn khác.
+- Children and legal representatives: check conditions under applicable law and context rather than assuming a universal age threshold.
+- Sensitive data: assess genuine necessity, suitability of free-text inputs, and supplementary conditions.
+- Users lacking devices or needing accessibility support.
+- Users withdrawing consent, objecting, or submitting deletion/restriction requests.
+- Subjects whose data is imported from schools, partners, or other sources.
 
-Đừng để những tình huống này xuất hiện lần đầu trong biên bản lỗi sau khi phát hành.
+Do not let these scenarios appear for the first time in a post-release bug report.
 
-## 8. Tối thiểu hóa dữ liệu ngay trong bảng yêu cầu
+## 8. Minimizing Data Directly in the Requirements Table
 
-Với mỗi trường dự kiến thu hoặc tạo, cần ghi **lý do cần thiết**, độ chi tiết, nguồn, thời điểm và phương án thay thế ít dữ liệu hơn.
+For every field planned for collection or generation, document **necessity rationale**, granularity, source, timing, and lower-data alternatives.
 
-### 8.1. Mẫu bảng cấp trường
+### 8.1. Field-Level Table Template
 
-| Trường/nhóm dữ liệu | Mục đích | Có thực sự cần? | Mức chi tiết tối thiểu | Nguồn | Quyết định |
+| Field / data group | Purpose | Genuinely needed? | Minimal granularity | Source | Decision |
 | --- | --- | --- | --- | --- | --- |
-| Mã học viên nội bộ | Liên kết tiến độ đúng người. | Cần nếu không có phương án phù hợp khác. | ID nội bộ không dùng cho bên ngoài tùy tiện. | Hệ thống tài khoản. | Giữ trong phạm vi cần thiết. |
-| Mã bài học | Xác định bài hoàn thành. | Cần. | Mã bài. | Event hoàn thành. | Giữ. |
-| Trạng thái hoàn thành | Hiển thị tiến độ. | Cần. | Trạng thái xác định. | Dịch vụ học tập. | Giữ. |
-| Thời điểm hoàn thành | Đối soát hoặc thời hạn khóa. | Phụ thuộc nghiệp vụ. | Độ chính xác đủ dùng. | Dịch vụ học tập. | Xác minh trước khi yêu cầu. |
-| Tọa độ GPS | Hiển thị tiến độ. | Chưa có lý do. | Không cần. | SDK thiết bị. | Loại khỏi phạm vi. |
-| Di chuyển chuột từng mili giây | Hiển thị tiến độ. | Chưa có lý do. | Không cần. | Analytics SDK. | Loại khỏi phạm vi. |
-| Email | Đăng nhập hoặc liên lạc theo chức năng. | Phụ thuộc thiết kế tài khoản. | Địa chỉ phù hợp. | Người dùng hoặc nguồn được xác minh. | Không đưa vào event tiến độ nếu chỉ cần ID nội bộ. |
-| Điểm dự đoán “cần hỗ trợ” | Gợi ý học liệu nếu được đánh giá. | Mục đích mới. | Kết quả phù hợp, độ mới và giới hạn rõ. | Pipeline suy diễn. | Chưa được đưa vào yêu cầu đã phê duyệt. |
+| Internal learner ID | Link progress to the right person. | Needed if no other suitable option exists. | Internal ID not exposed externally arbitrarily. | Account system. | Keep within necessary scope. |
+| Lesson ID | Identify completed lesson. | Needed. | Lesson ID. | Completion event. | Keep. |
+| Completion status | Display progress. | Needed. | Defined status. | Learning service. | Keep. |
+| Completion timestamp | Reconciliation or course deadline. | Depends on business rules. | Sufficient precision. | Learning service. | Verify before requiring. |
+| GPS coordinates | Display progress. | Unjustified. | Not needed. | Device SDK. | Exclude from scope. |
+| Millisecond mouse movement | Display progress. | Unjustified. | Not needed. | Analytics SDK. | Exclude from scope. |
+| Email | Login or functional contact. | Depends on account design. | Valid address. | User or verified source. | Omit from progress events if internal ID suffices. |
+| Predicted "needs support" score | Recommend materials if assessed. | New purpose. | Appropriate output, freshness, and clear limits. | Inference pipeline. | Not yet included in approved requirements. |
 
-Bảng minh họa **không phải danh sách trường bắt buộc**. Trong sản phẩm thật, phải xem nhu cầu, điều kiện xử lý, nghĩa vụ giữ, phụ thuộc và khả năng thay thế.
+This illustrative table is **not a mandatory field list**. In real products, assess necessity, processing conditions, retention duties, dependencies, and alternatives.
 
-### 8.2. Sáu chiều tối thiểu hóa
+### 8.2. Six Dimensions of Minimization
 
-- **Loại dữ liệu:** trường nào có thể bỏ?
-- **Độ chi tiết:** cần vị trí chính xác hay chỉ vùng? cần timestamp mili giây hay ngày?
-- **Tần suất:** cần từng click hay chỉ sự kiện hoàn thành?
-- **Số chủ thể:** cần toàn bộ học viên hay chỉ người dùng tính năng?
-- **Người nhận và bản sao:** bên nào thật sự cần trường đó?
-- **Thời gian:** cần giữ thô đến khi nào và có thể tổng hợp sớm hơn không?
+- **Data categories:** which fields can be dropped?
+- **Granularity:** is exact location needed or just region? millisecond timestamp or date?
+- **Frequency:** is every click needed or only completion events?
+- **Subject count:** all learners or only feature users?
+- **Recipients and copies:** which parties actually need the field?
+- **Duration:** how long must raw data stay, and can it be aggregated earlier?
 
-Định nghĩa “tối thiểu” phải **so với mục đích và điều kiện thực tế**, không phải một con số giống nhau cho mọi sản phẩm.
+The definition of "minimal" must be **judged against the actual purpose and conditions**, not a single uniform number across all products.
 
-### 8.3. Thu được không có nghĩa cần thu
+### 8.3. Collectible Does Not Mean Necessary
 
-SDK có thể cung cấp hàng trăm trường; nhà cung cấp AI có thể nhận toàn bộ bài làm; API có thể xuất toàn bộ hồ sơ. **Khả năng kỹ thuật là đầu vào cần đánh giá, không phải lý do sử dụng.**
+An SDK can provide hundreds of fields; an AI vendor can accept entire assignments; an API can export entire profiles. **Technical capability is an input to evaluate, not a justification for use.**
 
-Từ giai đoạn yêu cầu nên có nguyên tắc: dữ liệu mới chỉ xuất hiện khi có **mục đích và người chịu trách nhiệm được xác minh**, không tự động thu theo mặc định.
+Establish a rule from requirements onward: new data enters only with a **verified purpose and accountable owner**, never collected automatically by default.
 
-## 9. Xác định dữ liệu phát sinh, suy diễn và AI
+## 9. Identifying Generated, Inferred, and AI Data
 
-Privacy requirements phải xét **đầu ra dữ liệu mới**, không chỉ dữ liệu đi vào.
+Privacy requirements must examine **new data outputs**, not only incoming data.
 
-Một mô hình có thể dùng tiến độ, điểm số hoặc thời gian truy cập để tạo ra nhãn “nguy cơ bỏ học”. Nhãn này có thể liên quan đến một cá nhân, sai lệch và ảnh hưởng cách được đối xử, dù người dùng không trực tiếp cung cấp.
+A model might use progress, scores, or access times to generate a "dropout risk" label. This label can relate to an individual, be inaccurate, and affect how they are treated, even though the user never supplied it directly.
 
-### 9.1. Yêu cầu đối với dữ liệu suy diễn
+### 9.1. Requirements for Inferred Data
 
-- Mục đích cụ thể và người dùng/bộ phận được phép xem kết quả.
-- Loại dữ liệu đầu vào và lý do cần thiết.
-- Tính không chắc chắn, kiểm thử chất lượng và các giới hạn sử dụng.
-- Hệ quả của nhãn: chỉ gợi ý tự chọn hay ảnh hưởng đến quyết định quan trọng?
-- Chu kỳ cập nhật, thời hạn giữ và cách xử lý kết quả lỗi thời.
-- Khả năng giải thích kết quả và thực hiện quyền liên quan khi áp dụng.
-- Rà soát về dữ liệu nhạy cảm được suy ra ngoài dự kiến.
-- Cơ chế ngăn việc tái sử dụng kết quả cho quảng cáo hoặc quyết định ngoài phạm vi.
+- Specific purpose and users/teams permitted to view outputs.
+- Input data types and necessity rationale.
+- Uncertainty, quality testing, and usage limitations.
+- Consequence of the label: optional suggestion only, or influencing significant decisions?
+- Refresh cadence, retention period, and handling of stale results.
+- Explainability of outputs and exercising related rights where applicable.
+- Review for unexpectedly inferred sensitive attributes.
+- Mechanisms preventing reuse of outputs for advertising or out-of-scope decisions.
 
-### 9.2. Phương án ít xâm lấn
+### 9.2. Less Intrusive Alternatives
 
-Trước khi yêu cầu model dự đoán chi tiết từng người, thử các phương án:
+Before demanding a model that predicts every person in detail, evaluate alternatives:
 
-- Gợi ý theo bài học đang xem, không lưu lịch sử dài hạn.
-- Dùng tiến độ tổng hợp thay vì ghi hành vi vi mô.
-- Cho người học tự chọn chủ đề quan tâm.
-- Chạy phép tính khi cần và không giữ điểm suy diễn lâu hơn cần thiết.
-- Dùng thống kê nhóm phù hợp nếu mục tiêu chỉ là nâng cấp chương trình học.
-- Cho người dùng quyền kiểm soát tính năng tùy chọn khi điều kiện áp dụng.
+- Recommend based on the currently viewed lesson without storing long-term history.
+- Use aggregated progress instead of logging micro-behaviors.
+- Let learners pick topics of interest themselves.
+- Compute on demand without persisting inferred scores longer than needed.
+- Use group-level statistics if the goal is merely improving curriculum.
+- Give users control over optional features where conditions apply.
 
-Không nên đưa một yêu cầu “AI phải tự động dự đoán mọi người” vào backlog khi chưa có bằng chứng nhu cầu và đánh giá tác động.
+Do not put "AI must automatically predict everyone" into the backlog without evidence of need and impact assessment.
 
-## 10. Từ nguyên tắc đến yêu cầu chức năng và phi chức năng
+## 10. From Principles to Functional and Non-Functional Requirements
 
-### 10.1. Yêu cầu chức năng (functional requirements)
+### 10.1. Functional Requirements
 
-Là hành vi hệ thống cần thực hiện, ví dụ:
+Behaviors the system must execute, for example:
 
-- Chỉ phát event hoàn thành khi bài được xác nhận hoàn thành.
-- Không khởi tạo SDK tùy chọn trước khi kiểm tra điều kiện xử lý.
-- Chỉ gửi báo cáo tiến độ đúng học viên hoặc người hướng dẫn được phân quyền.
-- Cho phép người dùng truy cập kênh yêu cầu dữ liệu theo quy trình.
-- Khi cập nhật dữ liệu nguồn, kích hoạt rà soát hoặc cập nhật chỉ số phái sinh liên quan.
-- Thực thi hết hạn hoặc xóa theo lịch và ngoại lệ giữ đã được phê duyệt.
+- Emit completion events only when a lesson is confirmed complete.
+- Do not initialize optional SDKs before checking processing conditions.
+- Deliver progress reports only to the relevant learner or authorized instructors.
+- Allow users to reach the data request channel per workflow.
+- When source data is updated, trigger review or refresh of dependent derived metrics.
+- Execute expiry or deletion per schedule and approved retention exceptions.
 
-### 10.2. Yêu cầu phi chức năng (non-functional requirements)
+### 10.2. Non-Functional Requirements
 
-Là ràng buộc chất lượng và kiểm soát:
+Quality constraints and controls:
 
-- Khả năng truy vết mục đích và dữ liệu từ nguồn tới kho phụ thuộc.
-- Giới hạn mặc định về quyền xem, độ chi tiết và thời hạn.
-- Tính toàn vẹn và cập nhật của trạng thái lựa chọn.
-- Thông tin quyền riêng tư dễ truy cập, phù hợp ngôn ngữ và thiết bị.
-- Log không chứa payload cá nhân thừa.
-- Có cách phát hiện trường hoặc người nhận ngoài schema được duyệt.
-- Các thao tác xóa/hạn chế có thể được xác minh trên phạm vi được phép.
+- Traceability of purposes and data from source to downstream stores.
+- Default limits on visibility, granularity, and retention.
+- Integrity and freshness of choice states.
+- Privacy notices accessible, language-appropriate, and device-friendly.
+- Logs free of excess personal payloads.
+- Ability to detect fields or recipients outside approved schemas.
+- Deletion/restriction actions verifiable within permitted scope.
 
-**Yêu cầu phi chức năng vẫn cần tiêu chí đo/kiểm thử.** “Phải bảo vệ tốt” không đủ để nghiệm thu.
+**Non-functional requirements still need measurable/testable criteria.** "Must protect well" is insufficient for acceptance.
 
-### 10.3. Ma trận chuyển đổi nguyên tắc
+### 10.3. Principle-to-Requirement Conversion Matrix
 
-| Nguyên tắc | Yêu cầu có thể triển khai | Cách nghiệm thu |
+| Principle | Implementable requirement | Acceptance method |
 | --- | --- | --- |
-| **Giới hạn mục đích** | Mỗi trường/event gắn với purpose_id và danh sách consumer được duyệt. | Đối chiếu schema và cấu hình; chặn mục đích chưa có review. |
-| **Tối thiểu hóa** | Không thu trường GPS/click vi mô cho tiến độ. | Kiểm thử payload, cấu hình SDK, log và luồng phụ thuộc. |
-| **Privacy by default** | Tính năng phân tích tùy chọn ở trạng thái phù hợp trước khi có lựa chọn hợp lệ. | Test người dùng mới, từ chối, thay đổi, mất kết nối. |
-| **Minh bạch** | Thông tin về mục đích và dữ liệu hiển thị đúng điểm yêu cầu. | Kiểm thử UX và so khớp với data flow map. |
-| **Consent/lựa chọn** | Nếu mục đích dựa trên consent, chỉ xử lý khi trạng thái phù hợp; hỗ trợ rút lại. | Test cả UI, API, SDK, job và bên nhận. |
-| **Giới hạn chia sẻ** | Chỉ trả dữ liệu theo lớp/khóa và vai trò hợp lệ. | Test truy cập chéo lớp, quyền bị thu hồi và xuất dữ liệu. |
-| **Giữ có hạn** | Mỗi tập có lịch giữ hoặc tiêu chí, owner, cơ chế dọn và ngoại lệ. | Kiểm tra TTL, batch job, nơi nhận, phục hồi. |
-| **Quyền chủ thể** | Có đường tiếp nhận, xác minh, tìm dữ liệu và phản hồi phù hợp. | Test yêu cầu truy cập/sửa/xóa trong phạm vi và ngoại lệ. |
-| **Trách nhiệm giải trình** | Quyết định, phiên bản và bằng chứng kiểm thử liên kết với yêu cầu. | Kiểm tra ma trận truy vết trước release. |
+| **Purpose limitation** | Each field/event maps to a `purpose_id` and approved consumer list. | Cross-check schemas and configs; block unreviewed purposes. |
+| **Minimization** | Do not collect GPS/micro-clicks for progress. | Test payloads, SDK configs, logs, and downstream flows. |
+| **Privacy by default** | Optional analytics stays in an appropriate state prior to valid choice. | Test new users, declines, changes, and offline/disconnections. |
+| **Transparency** | Purpose and data info shown at required touchpoints. | UX testing and matching against data flow map. |
+| **Consent/choice** | If purpose relies on consent, process only with valid state; support withdrawal. | Test UI, APIs, SDKs, jobs, and recipients. |
+| **Sharing limits** | Return data scoped to valid class/course and role. | Test cross-class access, revoked access, and exports. |
+| **Storage limitation** | Each dataset has a retention schedule/criteria, owner, cleanup, and exceptions. | Inspect TTLs, batch jobs, recipients, and restores. |
+| **Subject rights** | Channels for intake, verification, lookup, and appropriate response. | Test access/rectify/delete across scope and exceptions. |
+| **Accountability** | Decisions, versions, and test evidence linked to requirements. | Audit traceability matrix prior to release. |
 
-**Không được hiểu rằng purpose_id hay một cờ được lưu trong schema tự động đáp ứng nghĩa vụ pháp lý.** Đó là cơ chế kỹ thuật hỗ trợ một đánh giá có người chịu trách nhiệm.
+**Do not assume a `purpose_id` or a schema flag automatically satisfies legal duties.** Those are technical mechanisms supporting an accountable human assessment.
 
-## 11. Viết user story privacy theo đúng vai trò và mục tiêu
+## 11. Writing Privacy User Stories by Role and Goal
 
-User story giúp đưa privacy vào backlog thay vì chỉ nằm ở một phụ lục pháp lý.
+User stories put privacy into the backlog instead of leaving it in a legal appendix.
 
-### 11.1. Mẫu viết
+### 11.1. Writing Template
 
-**Là [vai trò/chủ thể], tôi muốn [quyền hoặc hành vi kiểm soát], để [mục tiêu và lợi ích]**, kèm acceptance criteria nêu rõ tình huống bình thường, từ chối, lỗi và ngoại lệ.
+**As a [role/subject], I want [control or protective behavior], so that [goal and benefit]**, accompanied by acceptance criteria specifying normal, declined, error, and exception scenarios.
 
-Ví dụ:
+Example:
 
-> **Là học viên**, tôi muốn chỉ người hướng dẫn thuộc khóa mà tôi đang tham gia được xem dữ liệu tiến độ cần thiết của mình, để dữ liệu học tập không bị truy cập bởi người ngoài phạm vi.
+> **As a learner**, I want only instructors assigned to my enrolled course to view my necessary progress data, so that learning data is not accessed by people outside scope.
 
-Yêu cầu này còn cần kiểm tra: học viên học nhiều khóa, người hướng dẫn đổi lớp, tài khoản bị khóa, export CSV, API báo cáo và cache có tiếp tục giữ quyền cũ không?
+This requirement also needs checks for: learners taking multiple courses, instructors switching classes, suspended accounts, CSV exports, reporting APIs, and whether caches retain stale permissions.
 
-### 11.2. Các user story minh họa
+### 11.2. Illustrative User Stories
 
-**Story A — Thu thập tối thiểu:** Là chủ sở hữu dịch vụ tiến độ, tôi muốn contract sự kiện chỉ chứa những trường đã được duyệt cho mục đích ghi tiến độ, để không tự động nhận dữ liệu định vị hoặc hành vi không cần thiết từ SDK.
+**Story A — Minimal collection:** As the progress service owner, I want the event contract to contain only fields approved for progress recording, so that we do not automatically ingest unnecessary location or behavioral data from SDKs.
 
-**Story B — Minh bạch:** Là người học, tôi muốn nhìn thấy mô tả dễ hiểu về dữ liệu được ghi khi hoàn thành bài trước khi dùng tính năng có liên quan, để hiểu phạm vi xử lý và tìm được kênh thực hiện quyền.
+**Story B — Transparency:** As a learner, I want to see a clear description of what data is recorded when completing a lesson before using the related feature, so that I understand the processing scope and can find the rights channel.
 
-**Story C — Chia sẻ đúng phạm vi:** Là người học, tôi muốn báo cáo lớp chỉ hiển thị dữ liệu được phép cho giảng viên của khóa đó, để giáo viên ở lớp khác không xem tiến độ của tôi.
+**Story C — Scoped sharing:** As a learner, I want class reports to expose authorized data only to that course's instructor, so that teachers in other classes cannot view my progress.
 
-**Story D — Rút lại lựa chọn:** Là người đã bật phân tích tùy chọn (trong tình huống hoạt động dựa vào consent), tôi muốn thay đổi lựa chọn và hệ thống không tiếp tục thu sự kiện cho mục đích đã rút lại theo điều kiện áp dụng.
+**Story D — Withdrawing choice:** As someone who enabled optional analytics (where processing relies on consent), I want to change my choice and have the system stop collecting events for the withdrawn purpose under applicable conditions.
 
-**Story E — Lưu giữ:** Là chủ sở hữu dữ liệu, tôi muốn mỗi kho sự kiện có thời hạn đã phê duyệt và đường xử lý hết hạn, để không tích lũy dữ liệu thô không cần thiết.
+**Story E — Retention:** As a data owner, I want each event store to have an approved retention limit and expiry workflow, so that unnecessary raw data does not accumulate.
 
-**Story F — Hỗ trợ quyền:** Là người học, tôi muốn gửi yêu cầu xem hoặc sửa dữ liệu tiến độ qua kênh có kiểm soát, để không phải cung cấp giấy tờ nhiều hơn cần thiết hoặc gửi dữ liệu tới nhầm người.
+**Story F — Rights support:** As a learner, I want to submit requests to view or correct progress data via a controlled channel, so that I do not have to provide more ID documents than necessary or risk sending data to the wrong person.
 
-### 11.3. Không nhất thiết mọi yêu cầu đều là story người dùng
+### 11.3. Not Every Requirement Must Be a User Story
 
-Một số kiểm soát là **system constraints** hoặc **design requirements**:
+Some controls are **system constraints** or **design requirements**:
 
-- Không chấp nhận trường payload ngoài allowlist đã đánh giá.
-- Có khả năng tra nguồn dữ liệu phái sinh.
-- Mã hóa hoặc phân quyền các kho phù hợp với rủi ro.
-- Không lưu bí mật xác thực trong log.
-- Có cách xử lý các bản sao khi xóa hoặc khôi phục.
+- Reject payload fields outside the evaluated allowlist.
+- Support tracing lineage of derived data.
+- Encrypt or restrict stores commensurate with risk.
+- Never store authentication secrets in logs.
+- Handle copies appropriately during deletion or recovery.
 
-Chúng vẫn cần được đưa vào backlog và nghiệm thu, không được bỏ sót chỉ vì không có nhân vật sử dụng giao diện trực tiếp.
+These still belong in the backlog and acceptance criteria, never omitted just because no UI persona clicks them directly.
 
-## 12. Acceptance criteria: điều kiện chấp nhận phải kiểm tra được
+## 12. Acceptance Criteria: Verifiable Conditions
 
-Một điều kiện chấp nhận tốt trả lời: **cho đầu vào và trạng thái cụ thể, hệ thống phải làm gì và không được làm gì?**
+Good acceptance criteria answer: **given specific inputs and state, what must the system do and not do?**
 
-### 12.1. Mẫu Given–When–Then
+### 12.1. Given–When–Then Template
 
 ~~~gherkin
-Feature: Thu thập sự kiện hoàn thành bài tối thiểu
+Feature: Minimal lesson completion event collection
 
-  Scenario: Hoàn thành bài bình thường
-    Given học viên đã đăng nhập và đang học một bài hợp lệ
-    When hệ thống xác nhận bài đã hoàn thành
-    Then sự kiện tiến độ chỉ chứa các trường được duyệt trong hợp đồng
-    And sự kiện không chứa GPS, nội dung rê chuột hoặc định danh quảng cáo
-    And các hệ thống nhận chỉ tiếp cận trường cần cho mục đích được phê duyệt
+  Scenario: Normal lesson completion
+    Given the learner is logged in and studying a valid lesson
+    When the system confirms the lesson is completed
+    Then the progress event contains only fields approved in the contract
+    And the event contains no GPS, mouse-hover traces, or advertising identifiers
+    And receiving systems access only fields needed for approved purposes
 
-  Scenario: Client gửi trường ngoài hợp đồng
-    Given một client gửi sự kiện có trường không được duyệt
-    When API kiểm tra schema của sự kiện
-    Then trường đó không được lưu hay chuyển tiếp ngoài phạm vi
-    And hệ thống xử lý lỗi theo hợp đồng và ghi log không chứa giá trị riêng tư
+  Scenario: Client sends out-of-contract fields
+    Given a client sends an event containing an unapproved field
+    When the API validates the event schema
+    Then that field is neither stored nor forwarded out of scope
+    And the system handles errors per contract and logs without private values
 
-  Scenario: Người hướng dẫn yêu cầu dữ liệu ngoài lớp
-    Given người hướng dẫn chỉ có quyền đối với khóa A
-    When người đó yêu cầu báo cáo của khóa B
-    Then API từ chối truy cập dữ liệu của khóa B
-    And không đưa nội dung cá nhân vào phản hồi lỗi hoặc log
+  Scenario: Instructor requests out-of-class data
+    Given an instructor holds permissions only for course A
+    When they request reports for course B
+    Then the API denies access to course B data
+    And includes no personal content in error responses or logs
 ~~~
 
-Đây là ví dụ cách viết test, không phải bộ tính năng đã được phê duyệt. Trong thực tế, các trường bắt buộc, điều kiện xử lý và phương án xử lý payload lỗi phải được xác định chính thức.
+This illustrates how to write tests, not an approved feature set. In practice, required fields, processing conditions, and invalid-payload handling must be formally specified.
 
-### 12.2. Tiêu chí không được mơ hồ
+### 12.2. Criteria Must Not Be Vague
 
-| Tiêu chí chưa đạt | Vấn đề | Tiêu chí tốt hơn |
+| Unacceptable criterion | Problem | Better criterion |
 | --- | --- | --- |
-| “Phải tuân thủ privacy.” | Không biết kiểm thử gì. | “Không có trường ngoài schema cho mục đích tiến độ ở API và event.” |
-| “Có màn hình đồng ý.” | Không rõ căn cứ, phạm vi, tác động. | “Nếu mục đích dựa vào consent, kiểm tra trạng thái trước điểm xử lý và ngừng theo trạng thái rút lại.” |
-| “Dữ liệu được xóa thường xuyên.” | Không có lịch/nguồn để xác minh. | “Dữ liệu vượt lịch giữ được duyệt phải được nhận diện và xử lý theo job/ngoại lệ được xác định.” |
-| “Chỉ nhân viên có quyền được xem.” | Không rõ quyền gì và tập nào. | “Đường truy vấn và xuất chỉ trả dữ liệu lớp/khóa mà tài khoản có quyền tại thời điểm truy cập.” |
-| “Người dùng có thể thực hiện quyền.” | Không rõ thao tác và đầu mối. | “Có kênh nhận yêu cầu, phân loại, xác minh tương xứng, tra cứu nguồn và phản hồi đúng người.” |
-| “Thông báo minh bạch.” | Không có chứng cứ về nội dung và thời điểm. | “Thông báo thể hiện dữ liệu/mục đích/bên nhận đúng như inventory và hiển thị tại điểm phù hợp.” |
+| "Must comply with privacy." | Unclear what to test. | "No out-of-schema fields for the progress purpose appear in APIs or events." |
+| "Has a consent screen." | Unclear basis, scope, and effect. | "Where purpose relies on consent, verify state prior to processing and halt upon withdrawal." |
+| "Data is deleted regularly." | No schedule or source to verify. | "Data past its approved retention schedule is identified and handled by defined jobs/exceptions." |
+| "Only authorized staff can view." | Unclear which permissions and dataset. | "Query and export paths return only classes/courses the account is authorized for at access time." |
+| "Users can exercise rights." | Unclear actions and contacts. | "Intake channel, triage, proportionate verification, source lookup, and response to the right person exist." |
+| "Transparent notice." | No evidence of content and timing. | "Notice reflects data/purposes/recipients matching inventory and renders at appropriate touchpoints." |
 
-### 12.3. Kịch bản tiêu cực bắt buộc cần xem
+### 12.3. Mandatory Negative Scenarios to Examine
 
-- Người dùng **chưa đăng nhập hoặc chưa có lựa chọn**.
-- Người dùng đã **từ chối/rút lại** một mục đích tùy chọn có điều kiện consent.
-- Client gửi **thêm trường không được duyệt**.
-- Người dùng đã **hết quyền trong một lớp học**.
-- Nhà cung cấp SDK mặc định **khởi tạo trước kiểm tra điều kiện**.
-- Dữ liệu đã **hết lịch giữ** nhưng còn ở job, cache hoặc warehouse.
-- Hệ thống **khôi phục từ backup** và có thể làm tái xuất hiện dữ liệu đã xử lý xóa/hạn chế.
-- Người đại diện yêu cầu **ngoài phạm vi thẩm quyền**.
-- Dữ liệu nguồn bị **đính chính** trong khi kết quả suy diễn chưa cập nhật.
-- Hệ thống **mất kết nối tới nguồn trạng thái consent/quyền**.
+- User **not logged in or has made no choice**.
+- User has **declined/withdrawn** an optional consent-conditioned purpose.
+- Client sends **extra unapproved fields**.
+- User's **class permissions have expired**.
+- Vendor SDK defaults to **initializing before condition checks**.
+- Data has **passed retention limit** yet lingers in jobs, caches, or warehouses.
+- System **restores from backup** and could resurface deleted/restricted data.
+- Representative requests **beyond authority scope**.
+- Source data is **rectified** while inferred results remain stale.
+- System **loses connection to consent/permission state sources**.
 
-Kiểm thử chỉ “happy path” thường bỏ qua chính các rủi ro quyền riêng tư quan trọng nhất.
+Testing only the "happy path" misses the most critical privacy risks.
 
-## 13. Privacy by default ở mức yêu cầu
+## 13. Privacy by Default at the Requirements Level
 
-**Privacy by default** nghĩa là trạng thái mặc định của sản phẩm phải phù hợp với phạm vi xử lý cần thiết và điều kiện đã được xác định, không tự mở các hoạt động dư thừa chỉ vì chưa ai thay đổi cài đặt.
+**Privacy by default** means the product's default state aligns with necessary processing scope and verified conditions, without turning on extraneous activities simply because nobody changed settings yet.
 
-### 13.1. Ví dụ lựa chọn thiết kế
+### 13.1. Example Design Choices
 
-| Tính năng | Mặc định cần xem xét | Tình huống cần kiểm thử |
+| Feature | Default to examine | Scenarios to test |
 | --- | --- | --- |
-| Hồ sơ học viên | Chỉ người liên quan được xem trong phạm vi phù hợp. | Người khác truy cập URL có ID đoán được. |
-| Báo cáo lớp | Không hiển thị dữ liệu ngoài lớp/phân quyền. | Giảng viên đổi lớp; xuất CSV; cache. |
-| Theo dõi tùy chọn | Không bắt đầu xử lý khi thiếu điều kiện hợp lệ. | Mở trang lần đầu, từ chối, mất kết nối. |
-| Tệp hỗ trợ | Không công khai cho mọi thành viên nhóm. | Link chuyển tiếp, search index, attachment preview. |
-| Xuất dữ liệu | Chỉ loại dữ liệu và người nhận được phép. | Địa chỉ mới, token hết hạn, trường của người thứ ba. |
-| Lưu trữ sự kiện | Không giữ không thời hạn theo mặc định. | Bản sao và log sau thời hạn. |
-| Gợi ý AI | Không mặc định suy diễn dữ liệu nhạy cảm ngoài mục đích. | Đầu vào tự do, nhãn mới, người nhận kết quả. |
+| Learner profile | Visible only to relevant parties within appropriate scope. | Others accessing URLs with guessable IDs. |
+| Class reports | Do not display data outside class/permissions. | Instructor switching classes; CSV export; caching. |
+| Optional tracking | Do not start processing without valid conditions. | First page load, declining, disconnection. |
+| Support files | Not public to all team members. | Forwarded links, search index, attachment previews. |
+| Data export | Only permitted data categories and recipients. | New addresses, expired tokens, third-party fields. |
+| Event storage | Not kept indefinitely by default. | Copies and logs after expiry. |
+| AI suggestions | Do not default to inferring sensitive attributes out of purpose. | Free-text inputs, new labels, output recipients. |
 
-Không thể chỉ yêu cầu “mặc định tắt mọi thứ” mà không xem xét chức năng cốt lõi, cơ sở và nghĩa vụ áp dụng. Mục tiêu là **chỉ xử lý những gì cần và được phép trong trạng thái xuất phát**.
+You cannot simply mandate "turn everything off by default" without considering core functionality, legal basis, and applicable obligations. The goal is **processing only what is necessary and permitted in the initial state**.
 
-### 13.2. Privacy by default phải ở phía hệ thống
+### 13.2. Privacy by Default Must Live Server-Side
 
-Một công tắc trên UI không có giá trị nếu SDK vẫn gửi sự kiện hoặc job vẫn chạy. Yêu cầu phải chỉ rõ **điểm enforcement**: API gateway, event producer, ETL, service permission, data export, job scheduler, bên nhận và khôi phục.
+A UI toggle is worthless if SDKs keep firing events or background jobs keep running. Requirements must specify **enforcement points**: API gateway, event producer, ETL, service permissions, data exports, job schedulers, recipients, and recovery.
 
-## 14. Yêu cầu minh bạch và lựa chọn tại thời điểm thiết kế
+## 14. Transparency and Choice Requirements at Design Time
 
-Ở giai đoạn yêu cầu, nhóm phải biết **người dùng cần được cung cấp thông tin gì và khi nào**, không đợi UX viết một link footer.
+During requirements, the team must know **what information users need and when**, rather than waiting for UX to drop a footer link.
 
-### 14.1. Thông báo đúng ngữ cảnh
+### 14.1. Contextual Notice
 
-Nếu một tính năng dùng dữ liệu bài học để tạo gợi ý, cần đặt yêu cầu:
+If a feature uses lesson data to generate suggestions, require:
 
-- Có lời giải thích ngắn về dữ liệu và mục đích ở bối cảnh phù hợp.
-- Có đường tới thông tin đầy đủ về đơn vị xử lý, dữ liệu, nguồn, người nhận, lưu giữ và quyền theo yêu cầu áp dụng.
-- Nội dung phù hợp với nhóm người học, ngôn ngữ và khả năng tiếp cận.
-- Hệ thống ghi nhận phiên bản thông báo hoặc nội dung lựa chọn khi cần chứng minh.
-- Có cơ chế cập nhật khi dữ liệu, bên nhận, mục đích hoặc điều kiện xử lý thay đổi.
+- A concise explanation of data and purpose in the appropriate context.
+- A link to full details on the controller/processor, data, sources, recipients, retention, and rights per applicable requirements.
+- Content suited to the learner group, language, and accessibility.
+- System recording of notice versions or choice text where proof is needed.
+- Update mechanisms when data, recipients, purposes, or processing conditions change.
 
-### 14.2. Consent chỉ khi phù hợp
+### 14.2. Consent Only When Appropriate
 
-Consent là **một trong những căn cứ/điều kiện có thể liên quan**, không phải công tắc bắt buộc cho mọi hoạt động theo mọi luật. Trước khi viết user story “thêm consent modal”, nhóm phải xác định:
+Consent is **one of several possible legal bases/conditions**, not a mandatory switch for every activity under every law. Before writing a user story to "add a consent modal," the team must establish:
 
-1. Mục đích xử lý cụ thể.
-2. Căn cứ và điều kiện phù hợp theo khung pháp lý áp dụng.
-3. Người có quyền đưa ra lựa chọn và phạm vi.
-4. Cách trình bày dễ hiểu, không gây ép buộc.
-5. Cách lưu và thực thi lựa chọn, thay đổi/rút lại khi quyền áp dụng.
-6. Điều xảy ra với xử lý mới, dữ liệu cũ và các hệ thống bên nhận.
+1. Specific processing purpose.
+2. Applicable legal basis and conditions under the governing legal framework.
+3. Who has authority to make the choice and its scope.
+4. Understandable, non-coercive presentation.
+5. How choices are stored, enforced, changed, and withdrawn where rights apply.
+6. What happens to new processing, legacy data, and recipient systems.
 
-**Không suy “người dùng đã mở notice” là “đã đồng ý”.** Không tự ý đổi căn cứ xử lý sau khi người dùng rút consent nhằm bỏ qua lựa chọn họ đã thực hiện.
+**Do not infer "user opened the notice" means "consented."** Do not arbitrarily switch legal bases after a user withdraws consent just to bypass their choice.
 
-## 15. Yêu cầu lưu giữ, xóa và vòng đời dữ liệu
+## 15. Retention, Deletion, and Data Lifecycle Requirements
 
-Chính sách retention không nên xuất hiện đầu tiên sau khi cơ sở dữ liệu đã chạy ổn định.
+Retention policies should not first appear after the database is already running steadily.
 
-### 15.1. Mỗi loại dữ liệu nên có câu trả lời
+### 15.1. Questions Every Data Category Should Answer
 
-- Dữ liệu được giữ vì mục đích nào và trong trạng thái nào?
-- Có nghĩa vụ hoặc ngoại lệ lưu giữ được đánh giá không?
-- Thời hạn cụ thể hoặc tiêu chí xác định thời hạn là gì?
-- Đồng hồ lưu giữ bắt đầu từ sự kiện nào: tạo, hoàn thành khóa, đóng tài khoản hay xử lý xong vụ việc?
-- Ai có thể phê duyệt ngoại lệ và khi nào được kết thúc?
-- Dữ liệu đi vào những bản sao, cache, index, warehouse, log, bản xuất hoặc nhà cung cấp nào?
-- Có cách xử lý khi hết thời hạn và cách xác minh không?
-- Khôi phục từ backup có đưa dữ liệu đã xóa hoặc bị hạn chế trở lại không?
+- For what purpose and in what state is data kept?
+- Are there assessed retention obligations or exceptions?
+- What is the specific retention period or determining criterion?
+- Which event starts the retention clock: creation, course completion, account closure, or case resolution?
+- Who can approve exceptions, and when do they end?
+- Which copies, caches, indexes, warehouses, logs, exports, or vendors receive the data?
+- How is end-of-life disposal executed and verified?
+- Could backup restores bring deleted or restricted data back?
 
-Không tự đưa ra con số 30/90/365 ngày chỉ vì dễ lập lịch; thời hạn phải dựa trên nghiệp vụ, rủi ro và quy định áp dụng.
+Do not invent 30/90/365-day numbers just because they are easy to schedule; periods must rest on business needs, risk, and applicable rules.
 
-### 15.2. Yêu cầu nghiệm thu minh họa
+### 15.2. Illustrative Acceptance Requirement
 
-> “Mỗi luồng tạo dữ liệu sự kiện có retention_policy_ref được phê duyệt trước release. Job dọn dữ liệu phải nhận diện được bản ghi đủ điều kiện, tách ngoại lệ giữ hợp lệ, kiểm tra dữ liệu ở kho phụ thuộc và ghi bằng chứng thực thi tối thiểu. Khi phục hồi từ backup, hệ thống có cơ chế tái áp dụng trạng thái xóa/hạn chế theo thiết kế được duyệt.”
+> "Every event-producing flow has an approved `retention_policy_ref` before release. Cleanup jobs must identify eligible records, exclude valid retention exceptions, check dependent stores, and write minimal execution evidence. Upon backup restore, the system has a mechanism to reapply deletion/restriction states per the approved design."
 
-Yêu cầu này cần được cụ thể hóa theo kiến trúc thật; không nên hứa xóa ngay mọi byte trong sao lưu nếu chưa xác minh khả năng và nghĩa vụ giữ.
+This requirement must be tailored to real architecture; never promise immediate erasure of every byte in backups without verifying feasibility and retention duties.
 
-## 16. Yêu cầu quản lý chia sẻ, bên nhận và môi trường phụ thuộc
+## 16. Sharing Governance, Recipients, and Dependent Environments
 
-### 16.1. Phân quyền theo nhu cầu
+### 16.1. Need-Based Access Control
 
-Một yêu cầu “giảng viên được xem báo cáo” chưa đủ. Cần xác định:
+A requirement stating "instructors can view reports" is incomplete. Specify:
 
-- Giảng viên được xem **lớp/khóa nào**.
-- Loại trường hoặc kết quả nào cần.
-- Quyền thay đổi khi vai trò, lớp hoặc nhiệm vụ đổi.
-- Export CSV và API có áp dụng **cùng giới hạn** không.
-- Người dùng có thể bị lộ qua cache, tìm kiếm hoặc URL đoán được không.
-- Việc chia sẻ có điều kiện thông báo hoặc quyền theo luật áp dụng không.
+- **Which classes/courses** the instructor may view.
+- Which fields or outcomes are needed.
+- How access changes when roles, classes, or duties change.
+- Whether CSV exports and APIs enforce the **same limits**.
+- Whether user data could leak via caches, search, or guessable URLs.
+- Whether sharing carries notice or rights conditions under applicable law.
 
-### 16.2. Bên thứ ba
+### 16.2. Third Parties
 
-Trước khi tích hợp nhà cung cấp phân tích, email, AI hay hỗ trợ:
+Before integrating analytics, email, AI, or support vendors:
 
-- Xác định loại dữ liệu và mục đích bên nhận.
-- Xem vai trò và trách nhiệm giữa các tổ chức theo hoạt động.
-- Kiểm tra điều kiện hợp đồng, quyền truy cập, bên xử lý phụ trợ, khu vực xử lý.
-- Xác định chính sách giữ, xóa và trợ giúp thực hiện quyền.
-- Kiểm tra SDK/SDK default có thu ngoài danh sách dự kiến không.
-- Có phương án kỹ thuật lọc tại nguồn trước khi gửi.
-- Xem xét chuyển giao dữ liệu theo pháp luật áp dụng.
+- Identify data categories and recipient purposes.
+- Examine roles and responsibilities between organizations per activity.
+- Verify contractual terms, access rights, subprocessors, and processing regions.
+- Define retention, deletion, and rights-fulfillment assistance policies.
+- Check whether SDK/default configs collect beyond the planned list.
+- Establish technical filtering at the source before transmission.
+- Assess data transfers under applicable law.
 
-**Một hợp đồng bảo mật chung hoặc việc nhà cung cấp tự gọi là “privacy-friendly” không thay thế đánh giá luồng dữ liệu thực tế.**
+**A generic security agreement or a vendor calling themselves "privacy-friendly" does not replace checking actual data flows.**
 
-### 16.3. Môi trường thử nghiệm và vận hành
+### 16.3. Testing and Operational Environments
 
-Yêu cầu sản phẩm cần cân nhắc môi trường phát triển, thử nghiệm, staging, log và backup. Không mặc định clone dữ liệu thật sang mọi môi trường để thuận tiện. Ưu tiên dữ liệu giả hoặc dữ liệu đã giảm khả năng nhận diện khi phù hợp, cùng kiểm soát vòng đời dữ liệu thử nghiệm.
+Product requirements must address dev, test, staging, logs, and backups. Do not default to cloning production data into every environment for convenience. Prefer synthetic or de-identified data where appropriate, with lifecycle controls over test data.
 
-## 17. Nhận diện rủi ro quyền riêng tư ngay tại discovery
+## 17. Identifying Privacy Risks Early in Discovery
 
-Cần phân biệt **privacy risk** với danh sách lỗ hổng kỹ thuật thuần túy. Rủi ro quyền riêng tư mô tả khả năng và hậu quả **một cá nhân bị ảnh hưởng tiêu cực bởi việc xử lý dữ liệu**, kể cả khi hệ thống không bị tấn công.
+Distinguish **privacy risk** from a pure technical vulnerability list. Privacy risk describes the likelihood and consequence of **an individual being negatively impacted by data processing**, even when no system attack occurs.
 
-### 17.1. Một số mẫu rủi ro
+### 17.1. Sample Risk Patterns
 
-| Nguy cơ | Ví dụ ở nền tảng học tập | Biện pháp xem xét ở giai đoạn yêu cầu |
+| Risk | Learning platform example | Measure to consider in requirements |
 | --- | --- | --- |
-| **Thu quá mức** | SDK ghi vị trí và từng click dù chỉ cần trạng thái hoàn thành. | Giảm contract và tắt trường/SDK không cần. |
-| **Mục đích bị mở rộng** | Tiến độ dùng để quảng cáo hoặc chấm điểm nhân sự. | Giới hạn consumer; review mục đích mới. |
-| **Theo dõi quá chi tiết** | Ghi liên tục thời gian mở từng trang. | Giảm tần suất, độ chính xác, giữ ngắn hơn. |
-| **Suy diễn sai** | Nhãn “nguy cơ bỏ học” bị coi là đánh giá chắc chắn. | Đánh giá chất lượng, quyền, hậu quả và giới hạn sử dụng. |
-| **Tiết lộ qua người có quyền quá rộng** | Giảng viên lớp A xem được lớp B. | Phân quyền theo tài nguyên, test truy cập chéo. |
-| **Tái nhận diện** | Dashboard nhóm rất nhỏ làm lộ cá nhân. | Thiết kế mức tổng hợp và ngưỡng công bố phù hợp. |
-| **Lưu quá hạn** | Sự kiện thô tồn tại vô hạn trong warehouse. | Yêu cầu lịch giữ, chủ sở hữu và cách xóa. |
-| **Mất quyền thực tế** | Công tắc từ chối không chặn job nền. | Kiểm soát enforcement và kiểm thử end-to-end. |
-| **Bên nhận không rõ** | SDK gửi định danh sang đối tác ngoài phạm vi. | Rà soát tích hợp và danh sách trường trước release. |
-| **Thiếu minh bạch** | Notice chỉ nói “cải thiện trải nghiệm”. | Yêu cầu mô tả loại dữ liệu, mục đích, người nhận và hệ quả. |
+| **Over-collection** | SDK logs location and every click despite needing only completion status. | Trim contract and disable unneeded fields/SDKs. |
+| **Purpose creep** | Progress used for ads or employee performance scoring. | Restrict consumers; require review for new purposes. |
+| **Overly granular tracking** | Continuous logging of time spent on every page. | Reduce frequency, precision, and retention window. |
+| **Inaccurate inference** | "Dropout risk" label treated as certain fact. | Assess quality, rights, consequences, and usage limits. |
+| **Over-broad insider access** | Instructor of class A views class B. | Resource-level authorization and cross-access testing. |
+| **Re-identification** | Very small group dashboard exposes individuals. | Design suitable aggregation levels and publication thresholds. |
+| **Over-retention** | Raw events persist indefinitely in warehouse. | Require retention schedule, owner, and deletion mechanism. |
+| **Illusory user rights** | Opt-out toggle fails to stop background jobs. | Enforce controls end to end and test across pipelines. |
+| **Unclear recipients** | SDK sends identifiers to out-of-scope partners. | Review integrations and field lists before release. |
+| **Lack of transparency** | Notice says only "improve experience." | Require clear categories, purposes, recipients, and consequences. |
 
-### 17.2. Rủi ro không phải chỉ số byte
+### 17.2. Risk Is Not Measured Solely in Bytes
 
-Một trường dữ liệu cực nhạy cảm, nếu bị chia sẻ cho nhóm người rộng, có thể gây tác động nghiêm trọng hơn rất nhiều GB sự kiện không nhạy cảm được xử lý đúng phạm vi. Đánh giá cần xét **khả năng nhận diện, độ nhạy cảm, hệ quả, người bị ảnh hưởng, tần suất, bên nhận và tính không thể đảo ngược**.
+One highly sensitive field shared with a wide audience can cause far greater harm than gigabytes of non-sensitive events processed strictly within scope. Assessments must consider **identifiability, sensitivity, consequences, affected people, frequency, recipients, and irreversibility**.
 
-### 17.3. Phương án giảm rủi ro theo thứ tự
+### 17.3. Risk Reduction Hierarchy
 
-Ưu tiên hỏi:
+Ask in order:
 
-1. Có **tránh hoàn toàn hoạt động xử lý** không?
-2. Có thể **giảm trường, độ chi tiết, tần suất hoặc thời gian** không?
-3. Có thể **giữ dữ liệu cục bộ, dùng dữ liệu tổng hợp hoặc chỉ tính khi cần** không?
-4. Có thể **giới hạn người nhận, phân quyền và mục đích** không?
-5. Có thể bổ sung bảo vệ, giám sát và thực hiện quyền không?
-6. Rủi ro còn lại có thể chấp nhận theo cơ chế phê duyệt đã xác định không?
+1. Can we **avoid the processing activity entirely**?
+2. Can we **reduce fields, granularity, frequency, or duration**?
+3. Can we **keep data local, aggregate it, or compute only on demand**?
+4. Can we **limit recipients, permissions, and purposes**?
+5. Can we add safeguards, monitoring, and rights fulfillment?
+6. Is residual risk acceptable under a defined approval mechanism?
 
-Đừng xem “mã hóa dữ liệu” là lời giải duy nhất nếu chính hoạt động thu thập hoặc suy diễn không cần thiết.
+Never treat "encrypt the data" as the sole answer if the collection or inference itself is unnecessary.
 
-## 18. Khi nào cần PIA/DPIA trong giai đoạn yêu cầu?
+## 18. When Is a PIA/DPIA Needed in the Requirements Phase?
 
-**Privacy Impact Assessment (PIA)** hoặc **Data Protection Impact Assessment (DPIA)**, tùy khung quản trị và quy định áp dụng, là phương tiện đánh giá tác động và biện pháp giảm thiểu trước khi rủi ro bị cố định vào thiết kế.
+A **Privacy Impact Assessment (PIA)** or **Data Protection Impact Assessment (DPIA)**, depending on the governance framework and applicable regulations, assesses impacts and mitigations before risks harden into design.
 
-Những đặc điểm có thể làm tăng nhu cầu xem xét gồm:
+Characteristics that can increase the need for review include:
 
-- Theo dõi hành vi ở quy mô lớn hoặc liên tục.
-- Dữ liệu nhạy cảm, dữ liệu trẻ em và các nhóm dễ chịu tổn hại.
-- Kết hợp nhiều nguồn hoặc tạo hồ sơ suy diễn.
-- Quyết định tự động với hậu quả đáng kể.
-- Công nghệ hoặc mục đích mới chưa có đánh giá phù hợp.
-- Chia sẻ nhiều bên, chuyển giao phức tạp hoặc khả năng tái nhận diện.
-- Không thể thực hiện quyền hoặc khó xóa sau khi dữ liệu phân tán.
+- Large-scale or continuous behavioral monitoring.
+- Sensitive data, children's data, and vulnerable groups.
+- Combining multiple sources or building inferred profiles.
+- Automated decisions with significant consequences.
+- New technologies or purposes not yet adequately assessed.
+- Multi-party sharing, complex transfers, or re-identification potential.
+- Inability to exercise rights or hard-to-delete distributed data.
 
-**Có bắt buộc PIA/DPIA hay không, ngưỡng và quy trình cụ thể nào phải áp dụng là câu hỏi pháp lý theo bối cảnh**. Không được suy từ bảng ví dụ rằng mọi tính năng gợi ý đều cần cùng một tài liệu hoặc mọi tính năng không thuộc danh sách đều miễn đánh giá.
+**Whether a PIA/DPIA is mandatory, and which thresholds and procedures apply, are contextual legal questions.** Do not infer from example tables that every recommendation feature needs the same paperwork or that anything off-list is exempt.
 
-### 18.1. PIA tác động ngược lại yêu cầu thế nào?
+### 18.1. How Should a PIA Shape Requirements?
 
-Kết quả rà soát có thể dẫn tới:
+Review findings may result in:
 
-- Bỏ thu một loại dữ liệu.
-- Chuyển từ theo dõi chi tiết sang tính toán ở thiết bị/ngữ cảnh.
-- Giảm số người nhận hoặc không gửi cho đối tác.
-- Thêm lựa chọn/kiểm soát phù hợp, nhưng không coi đó là thay thế mọi biện pháp.
-- Rút ngắn hoặc xác định lại lịch giữ.
-- Thêm yêu cầu giải thích, kiểm chứng kết quả suy diễn hoặc quyền khiếu nại.
-- Hoãn phát hành để hoàn tất điều kiện chưa có.
-- Hủy tính năng nếu mục đích hoặc rủi ro không thể giải quyết phù hợp.
+- Dropping collection of a data category.
+- Shifting from detailed tracking to on-device or contextual computation.
+- Reducing recipients or withholding partner transfers.
+- Adding appropriate choices/controls without treating them as a substitute for other safeguards.
+- Shortening or redefining retention schedules.
+- Adding requirements for explainability, validating inferences, or contestation rights.
+- Delaying release until missing conditions are met.
+- Canceling the feature if purpose or risk cannot be adequately resolved.
 
-PIA **không nên là biểu mẫu ký cuối** khi mọi thiết kế đã cố định. Nó phải **thay đổi được yêu cầu**.
+A PIA **must not be a final sign-off form** once design is frozen. It must be able to **change requirements**.
 
-## 19. Ví dụ xuyên suốt: tính năng gợi ý học liệu
+## 19. End-to-End Example: Learning Material Recommendation Feature
 
-Giả sử product đề xuất: “Sau mỗi bài học, hệ thống gợi ý nội dung tiếp theo để người học không bỏ sót kiến thức.”
+Suppose Product proposes: "After each lesson, suggest the next piece of content so learners do not miss knowledge."
 
-Nhóm ban đầu dự định dùng mọi sự kiện click, địa chỉ IP, vị trí GPS, nhật ký học tập ba năm và một nhà cung cấp mô hình bên ngoài.
+Initially the team plans to use all click events, IP addresses, GPS locations, three years of study logs, and an external model vendor.
 
-### 19.1. Bước A — Làm rõ mục tiêu
+### 19.1. Step A — Clarify the Objective
 
-Kết quả mong muốn: người học nhìn thấy **hai hoặc ba nội dung phù hợp để tiếp tục học**. Chỉ số thành công có thể là tỷ lệ người học mở gợi ý hoặc đánh giá hữu ích, theo cách đo không thu thập quá mức.
+Desired outcome: learners see **two or three relevant items to continue learning**. Success metrics could be suggestion click-through or helpfulness ratings, measured without excessive collection.
 
-Câu hỏi: Có thật cần GPS, click vi mô và toàn bộ lịch sử nhiều năm để đạt kết quả này không? Có thể dùng **môn học, bài vừa hoàn thành và tiến độ trong khóa** hay không?
+Question: Do we really need GPS, micro-clicks, and multi-year history to achieve this? Can we use **subject area, just-completed lesson, and in-course progress** instead?
 
-### 19.2. Bước B — So sánh phương án
+### 19.2. Step B — Compare Options
 
-| Phương án | Dữ liệu | Tác động cần đánh giá | Nhận xét |
+| Option | Data | Impacts to assess | Notes |
 | --- | --- | --- | --- |
-| **Quy tắc theo bài vừa học** | Mã bài, chủ đề, trạng thái hoàn thành cần thiết. | Ít dữ liệu hơn, ít suy diễn cá nhân hơn. | Có thể phù hợp nếu chất lượng đủ. |
-| **Cá nhân hóa theo tiến độ hiện tại** | Dữ liệu tiến độ trong khóa, chỉ số phù hợp. | Cần giải thích, giới hạn người nhận và lưu giữ. | Cần đánh giá trước khi triển khai. |
-| **Hồ sơ hành vi dài hạn** | Sự kiện chi tiết qua nhiều năm và định danh. | Theo dõi rộng, liên kết lâu dài, khả năng suy diễn. | Phải chứng minh tính cần thiết và biện pháp. |
-| **Gửi hồ sơ đầy đủ ra AI vendor** | Nhiều trường, nội dung và điểm số. | Bên nhận, hợp đồng, vùng xử lý, quyền và lưu giữ. | Không nên là mặc định nếu có cách ít dữ liệu hơn. |
+| **Rules based on recent lesson** | Lesson ID, topic, needed completion status. | Less data, less personal inference. | May fit if quality is sufficient. |
+| **Personalization on current progress** | In-course progress data, relevance metrics. | Needs explanation, recipient limits, and retention. | Requires assessment before deployment. |
+| **Long-term behavioral profile** | Detailed multi-year events and identifiers. | Broad tracking, long-term linkage, inference capability. | Must prove necessity and safeguards. |
+| **Send full profile to AI vendor** | Many fields, content, and scores. | Recipients, contracts, processing region, rights, retention. | Should not be default if lower-data options exist. |
 
-Không kết luận phương án A luôn là phương án được chọn; cần đối chiếu mục đích, khả năng hoạt động, pháp luật và chất lượng. Tuy nhiên, **tính năng “thông minh” không tự chứng minh nhu cầu thu nhiều dữ liệu**.
+Option A is not always chosen automatically; compare purpose, feasibility, law, and quality. Still, **"smart" features do not by themselves justify collecting more data**.
 
-### 19.3. Bước C — Chốt phạm vi yêu cầu minh họa
+### 19.3. Step C — Lock In Illustrative Requirement Scope
 
-Giả sử sau đánh giá, nhóm chọn gợi ý dựa trên **tiến độ khóa hiện tại và chủ đề bài học**, tính kết quả khi người dùng mở chức năng. Không cần vị trí, email hay định danh quảng cáo trong payload mô hình.
+Suppose after assessment, the team chooses recommendations based on **current course progress and lesson topics**, computed when the user opens the feature. No location, email, or ad ID is needed in the model payload.
 
-**Những yêu cầu cần đưa vào backlog:**
+**Requirements for the backlog:**
 
-- **PRIV-01:** Không có GPS hoặc raw mouse events trong luồng gợi ý.
-- **PRIV-02:** Chỉ dùng dữ liệu tiến độ thuộc khóa và trường cần thiết được phê duyệt.
-- **PRIV-03:** Mỗi người dùng chỉ xem gợi ý của tài khoản hợp lệ và không lộ kết quả của người khác.
-- **PRIV-04:** Không chia sẻ dữ liệu cá nhân cho đối tác chưa được đánh giá/phê duyệt; nếu có vendor, lọc trường tại nguồn.
-- **PRIV-05:** Có thông tin minh bạch và lựa chọn khi điều kiện xử lý áp dụng.
-- **PRIV-06:** Định nghĩa dữ liệu kết quả, mức chính xác, thời gian tồn tại và cơ chế cập nhật.
-- **PRIV-07:** Có đường xử lý khi tiến độ được sửa hoặc có yêu cầu xóa/hạn chế hợp lệ.
-- **PRIV-08:** Log không ghi payload học tập chi tiết ngoài nhu cầu.
-- **PRIV-09:** Thay đổi sang hồ sơ hành vi dài hạn là **trigger bắt buộc để review lại mục đích/PIA khi cần**, không tự động được bao phủ bởi phạm vi đã duyệt.
+- **PRIV-01:** No GPS or raw mouse events in the recommendation flow.
+- **PRIV-02:** Use only course progress data and approved necessary fields.
+- **PRIV-03:** Each user views only suggestions for their authenticated account without exposing others' results.
+- **PRIV-04:** Do not share personal data with unassessed/unapproved partners; if a vendor is used, filter fields at the source.
+- **PRIV-05:** Provide transparency info and choices where processing conditions apply.
+- **PRIV-06:** Define output data, accuracy bounds, lifetime, and refresh mechanisms.
+- **PRIV-07:** Support workflows when progress is corrected or valid deletion/restriction requests arrive.
+- **PRIV-08:** Logs exclude detailed learning payloads beyond need.
+- **PRIV-09:** Shifting to long-term behavioral profiling is a **mandatory trigger to re-review purpose/PIA as needed**, never covered automatically by existing approval.
 
-Các mã là **ví dụ quản lý**, không phải yêu cầu bắt buộc cho mọi sản phẩm.
+These IDs are **management examples**, not mandatory requirements for all products.
 
-### 19.4. Bước D — Tiêu chí chấp nhận cho tính năng
+### 19.4. Step D — Feature Acceptance Criteria
 
 ~~~gherkin
-Feature: Gợi ý học liệu trong phạm vi được duyệt
+Feature: Scoped learning recommendations within approved bounds
 
-  Scenario: Gợi ý từ tiến độ hiện tại
-    Given người học có quyền truy cập khóa đang tham gia
-    And chức năng gợi ý đã đáp ứng điều kiện xử lý áp dụng
-    When người học mở khu vực gợi ý
-    Then hệ thống chỉ lấy dữ liệu tiến độ và chủ đề cần thiết của khóa đó
-    And không thu vị trí chính xác hoặc hoạt động chuột vi mô
-    And chỉ trả về gợi ý dành cho chủ thể được xác thực
+  Scenario: Recommendations from current progress
+    Given the learner has access to the enrolled course
+    And the recommendation feature satisfies applicable processing conditions
+    When the learner opens the recommendations area
+    Then the system fetches only needed progress and topic data for that course
+    And collects no precise location or micro-mouse activity
+    And returns recommendations solely for the authenticated subject
 
-  Scenario: Một client cố gửi dữ liệu ngoài phạm vi
-    Given API nhận payload gợi ý có định danh quảng cáo ngoài contract
-    When API xác thực schema
-    Then dữ liệu ngoài phạm vi không được lưu/chuyển tiếp
-    And sự cố hợp đồng được ghi nhận bằng metadata tối thiểu
+  Scenario: Client attempts to send out-of-scope data
+    Given the API receives a recommendation payload with an out-of-contract advertising ID
+    When the API validates the schema
+    Then out-of-scope data is neither stored nor forwarded
+    And the contract violation is recorded with minimal metadata
 
-  Scenario: Dữ liệu nguồn được đính chính
-    Given kết quả gợi ý đang phụ thuộc một trạng thái tiến độ sai
-    When yêu cầu sửa dữ liệu nguồn được xử lý hợp lệ
-    Then hệ thống xử lý kết quả gợi ý phụ thuộc theo chính sách được duyệt
-    And không tiếp tục hiển thị kết quả lỗi thời ngoài phạm vi đã xác định
+  Scenario: Source data is rectified
+    Given recommendations depend on an inaccurate progress status
+    When a source data correction request is validly processed
+    Then the system handles dependent recommendations per approved policy
+    And stops displaying stale results outside defined scope
 ~~~
 
-Những điều kiện trên phải được chuyển thành test phù hợp kiến trúc và chính sách thật. Nếu tính năng xử lý dữ liệu trẻ em hoặc có tác động quan trọng, cần bổ sung các kịch bản thích hợp.
+These criteria must be translated into tests matching real architecture and policies. If the feature handles children's data or carries significant impact, add appropriate scenarios.
 
-## 20. Hợp đồng dữ liệu theo mục đích
+## 20. Purpose-Driven Data Contracts
 
-Có thể xây một bản mô tả data contract kèm yêu cầu để kỹ thuật và QA cùng hiểu phạm vi.
+A data contract specification can accompany requirements so engineering and QA share the exact scope.
 
 ~~~yaml
 privacy_requirement:
@@ -693,152 +693,152 @@ privacy_requirement:
     - extended_retention
 ~~~
 
-Mẫu cố ý giữ các giá trị **pending/required** để minh họa rằng chưa đủ điều kiện. Không được đưa trực tiếp vào production hoặc coi tên biến “authorized” là sự phê duyệt thực tế.
+This template intentionally leaves **pending/required** values to illustrate unmet prerequisites. Never deploy it straight to production or treat variable names like "authorized" as real approval.
 
-## 21. Ma trận truy vết yêu cầu (requirements traceability matrix)
+## 21. Requirements Traceability Matrix
 
-Một Privacy Requirement Traceability Matrix (PRTM) giúp nối từng yêu cầu với **mục đích, rủi ro, người chịu trách nhiệm, thiết kế, kiểm thử và bằng chứng**.
+A Privacy Requirement Traceability Matrix (PRTM) links every requirement to **purpose, risk, accountable owner, design, tests, and evidence**.
 
-| ID | Nguồn/động lực | Yêu cầu cụ thể | Owner | Cách chứng minh |
+| ID | Source / driver | Specific requirement | Owner | Verification method |
 | --- | --- | --- | --- | --- |
-| **PRIV-01** | Tối thiểu hóa dữ liệu tiến độ. | Không ghi GPS/click vi mô ở luồng gợi ý. | Engineering/Data. | Schema test, payload scan phù hợp, review SDK. |
-| **PRIV-02** | Giới hạn mục đích và truy cập. | Chỉ dùng tiến độ khóa hiện tại. | Product/Engineering. | Contract và test truy cập dữ liệu ngoài khóa. |
-| **PRIV-03** | Bảo vệ cá nhân. | Người học không xem kết quả người khác. | Security/Engineering. | Kiểm thử quyền theo chủ thể/tài nguyên. |
-| **PRIV-04** | Quản lý chia sẻ. | Chặn vendor chưa được đánh giá; lọc trường gửi. | Vendor owner/Engineering. | Danh mục bên nhận, cấu hình và kiểm thử luồng. |
-| **PRIV-05** | Minh bạch và lựa chọn. | Thông tin/điều kiện trước xử lý mới phù hợp. | UX/Privacy/Product. | UX test, bản thông báo, test trạng thái. |
-| **PRIV-06** | Quản lý dữ liệu suy diễn. | Kết quả có giới hạn, độ mới và lịch giữ. | Data/AI. | Pipeline review, expiry/recompute test. |
-| **PRIV-07** | Hỗ trợ quyền chủ thể. | Sửa/xóa nguồn có đường xử lý kết quả phụ thuộc. | Data/Operations. | Data lineage và DSAR test. |
-| **PRIV-08** | Giảm log và bảo mật. | Log không chứa dữ liệu học tập thô ngoài nhu cầu. | SRE/Security. | Kiểm tra cấu hình và log thử nghiệm. |
-| **PRIV-09** | Quản lý thay đổi. | Mở rộng mục đích/dữ liệu phải review lại. | Product/Privacy. | Change-control gate và hồ sơ quyết định. |
+| **PRIV-01** | Progress data minimization. | Do not log GPS/micro-clicks in recommendation flow. | Engineering/Data. | Schema tests, suitable payload scans, SDK review. |
+| **PRIV-02** | Purpose and access limits. | Use only current course progress. | Product/Engineering. | Contract and out-of-course access tests. |
+| **PRIV-03** | Individual protection. | Learners cannot view others' results. | Security/Engineering. | Subject/resource authorization tests. |
+| **PRIV-04** | Sharing governance. | Block unassessed vendors; filter outgoing fields. | Vendor owner/Engineering. | Recipient list, configs, and flow testing. |
+| **PRIV-05** | Transparency and choice. | Info/conditions before relevant new processing. | UX/Privacy/Product. | UX tests, notice text, state tests. |
+| **PRIV-06** | Inferred data governance. | Outputs have bounds, freshness, and retention. | Data/AI. | Pipeline review, expiry/recompute tests. |
+| **PRIV-07** | Subject rights support. | Source edits/deletions handle dependent outputs. | Data/Operations. | Data lineage and DSAR tests. |
+| **PRIV-08** | Log reduction and security. | Logs omit raw learning data beyond need. | SRE/Security. | Config audit and test log inspection. |
+| **PRIV-09** | Change management. | Expanding purpose/data triggers re-review. | Product/Privacy. | Change-control gates and decision records. |
 
-Bảng minh họa chưa có tất cả cột, nhưng trong sản phẩm thật nên có **mã phiên bản, trạng thái, mức ưu tiên, phụ thuộc, loại kiểm thử, kết quả, bằng chứng và người phê duyệt**. Những yêu cầu chưa được xác minh không được đánh dấu “Pass” chỉ vì mã đã được merge.
+This sample omits some columns; real products should track **version ID, status, priority, dependencies, test type, results, evidence, and approver**. Unverified requirements must not be marked "Pass" merely because code merged.
 
-### 21.1. Traceability là hai chiều
+### 21.1. Traceability Is Bidirectional
 
-- Từ **mục đích/rủi ro** tìm được yêu cầu và test nào đang kiểm soát.
-- Từ **một trường/SDK/API mới** tìm được yêu cầu và quyết định cho phép nguồn dữ liệu đó.
-- Từ **một thất bại kiểm thử** xác định được rủi ro và owner phải xử lý.
-- Từ **một thay đổi pháp luật hoặc mục đích** tìm được những story và điểm xử lý cần cập nhật.
+- From a **purpose/risk**, locate controlling requirements and tests.
+- From a **new field/SDK/API**, locate the requirement and decision permitting that source.
+- From a **test failure**, identify the risk and owner responsible for remediation.
+- From a **change in law or purpose**, identify affected stories and processing points to update.
 
-Nếu chỉ lưu checklist trên một tài liệu nhưng không liên kết tới backlog và kiểm thử, nguy cơ yêu cầu bị quên trong phát triển vẫn cao.
+Keeping a checklist in a standalone doc unlinked to the backlog and tests leaves high risk of requirements being forgotten during implementation.
 
-## 22. Định nghĩa “Ready” và “Done” có điều kiện privacy
+## 22. Privacy-Conditioned Definitions of "Ready" and "Done"
 
 ### 22.1. Definition of Ready (DoR)
 
-Một story có xử lý dữ liệu cá nhân nên được xem là **sẵn sàng để phát triển** khi các thông tin cần thiết sau đã rõ ở mức phù hợp:
+A story handling personal data is **ready for development** when appropriate clarity exists on:
 
-- Mục đích và phạm vi nghiệp vụ đã được mô tả cụ thể.
-- Chủ thể dữ liệu, nguồn và các nhóm trường dự kiến đã được xác định.
-- Điều kiện/căn cứ xử lý đã được đánh giá hoặc có kết luận rằng cần phê duyệt trước khi thực hiện.
-- Có phương án giảm dữ liệu và giải thích vì sao cần những trường được chọn.
-- Luồng dữ liệu, người nhận và kết quả suy diễn dự kiến đã được phác họa.
-- Có rủi ro và phương án xử lý, PIA/DPIA nếu điều kiện áp dụng yêu cầu.
-- Có những acceptance criteria bảo vệ privacy và chủ sở hữu các phần còn thiếu.
-- Những mục **chưa rõ** được ghi là blocker/decision, không bị hiểu là đã đạt.
+- Specific purpose and business scope.
+- Data subjects, sources, and expected field categories.
+- Processing conditions/legal bases assessed or explicitly flagged for approval before activation.
+- Data reduction alternatives and rationale for chosen fields.
+- Sketched data flow, recipients, and expected inferred outputs.
+- Identified risks and mitigations, plus PIA/DPIA if applicable conditions require.
+- Privacy-protective acceptance criteria and owners for remaining gaps.
+- Unresolved items recorded as blockers/decisions, never assumed satisfied.
 
-Không phải story hiển thị văn bản công khai cũng cần cùng hồ sơ như một tính năng AI xử lý dữ liệu trẻ em; mức công việc phải **tương xứng với rủi ro**.
+A story displaying public text does not need the same dossier as an AI feature processing children's data; effort must be **proportionate to risk**.
 
 ### 22.2. Definition of Done (DoD)
 
-Một story có dữ liệu cá nhân không nên coi hoàn tất chỉ vì UI hoạt động. Có thể yêu cầu:
+A story with personal data is not complete just because the UI works. Require:
 
-- Schema/API/event khớp trường được duyệt, không thu thừa.
-- Quyền truy cập, người nhận và mặc định được test.
-- Thông báo/lựa chọn, nếu liên quan, khớp với hoạt động xử lý thật.
-- Log, job nền và vendor không bỏ qua điều kiện xử lý.
-- Retention và đường xóa/hạn chế được thiết kế hoặc có phụ thuộc rõ ràng chưa được bỏ qua.
-- Dữ liệu suy diễn có chính sách cập nhật và giới hạn sử dụng.
-- Tài liệu data flow và owner được cập nhật.
-- Bằng chứng kiểm thử gắn với yêu cầu.
-- Những chênh lệch được phê duyệt hoặc giữ trạng thái ngăn release khi cần.
+- Schemas/APIs/events match approved fields without over-collecting.
+- Access permissions, recipients, and defaults tested.
+- Notices/choices, where relevant, match actual processing behavior.
+- Logs, background jobs, and vendors do not bypass processing conditions.
+- Retention and deletion/restriction paths designed or tracked as explicit non-ignored dependencies.
+- Inferred data has update policies and usage bounds.
+- Data flow docs and owners updated.
+- Test evidence linked to requirements.
+- Deviations approved or held at a release-blocking state as needed.
 
-**DoD không chứng minh đầy đủ mọi nghĩa vụ pháp lý**; nó là điểm kiểm soát dự án giúp các quyết định đã được đánh giá thực sự xuất hiện trong hệ thống.
+**DoD does not prove full legal compliance**; it is a project checkpoint ensuring assessed decisions actually manifest in the system.
 
-## 23. Ưu tiên và quản lý phụ thuộc
+## 23. Prioritization and Dependency Management
 
-Nhóm dự án có thể dùng MoSCoW, mức rủi ro hoặc các nhãn release blocker, nhưng không nên **biến nghĩa vụ bảo vệ dữ liệu thành “tính năng nice-to-have” vì không trực tiếp tạo doanh thu**.
+Teams can use MoSCoW, risk levels, or release-blocker tags, but must never **demote data protection obligations to "nice-to-have" features just because they do not directly generate revenue**.
 
-### 23.1. Phân nhóm tham khảo
+### 23.1. Reference Buckets
 
-| Nhóm | Ví dụ |
+| Bucket | Example |
 | --- | --- |
-| **Điều kiện chặn trước xử lý** | Mục đích và cơ sở chưa được đánh giá, vendor chưa đủ điều kiện, luồng đang thu dữ liệu ngoài phạm vi. |
-| **Điều kiện kiểm thử trước release** | Phân quyền theo tài nguyên, không ghi payload thừa, SDK không tự thu trước điều kiện. |
-| **Cần hoàn thành trong phạm vi tính năng** | Kênh minh bạch, lịch giữ, đường quyền, data inventory và hệ thống phụ thuộc. |
-| **Cải thiện liên tục** | Cải thiện ngôn ngữ, dashboard theo dõi, tự động kiểm tra drift; không được dùng nhãn này để trì hoãn việc sửa vi phạm có rủi ro cao. |
+| **Pre-processing blockers** | Unassessed purpose/basis, unvetted vendor, flow collecting out-of-scope data. |
+| **Pre-release test gates** | Resource-level authorization, no excess payload logging, SDK blocked until conditions met. |
+| **Must complete within feature scope** | Transparency channels, retention schedules, rights paths, data inventory, and dependent systems. |
+| **Continuous improvement** | Copy refinement, monitoring dashboards, automated drift checks — never use this tag to defer fixing high-risk violations. |
 
-Các nhãn phải dựa trên **mức rủi ro, nghĩa vụ và phụ thuộc**, không phải số giờ thực hiện.
+Labels must reflect **risk, obligations, and dependencies**, not engineering hours.
 
-### 23.2. Có thể xây song song nhưng không kích hoạt sớm
+### 23.2. Build in Parallel Without Early Activation
 
-Một phần mã có thể được phát triển trong khi điều kiện xử lý còn đang đánh giá; nhưng **không được khẳng định dữ liệu có thể bắt đầu được thu/chia sẻ** cho tới khi đủ điều kiện và kiểm soát liên quan. Nên dùng feature flag, test data và các điểm chặn triển khai phù hợp để tránh kích hoạt luồng thật ngoài ý muốn.
+Code can be developed while processing conditions remain under review, provided **data collection/sharing is never claimed or allowed to start** until conditions and controls are satisfied. Use feature flags, test data, and deployment gates to prevent unintended live activation.
 
-## 24. Change control: privacy requirements không bất biến
+## 24. Change Control: Privacy Requirements Are Not Static
 
-Requirements thay đổi theo trải nghiệm người dùng, nhà cung cấp, công nghệ hoặc luật. Khi có thay đổi, cần đánh giá lại những quyết định đã có.
+Requirements evolve with UX, vendors, technology, or law. When changes happen, revisit existing decisions.
 
-### 24.1. Những trigger thường gặp
+### 24.1. Common Triggers
 
-- Thêm trường dữ liệu hoặc tăng độ chi tiết/tần suất.
-- Thêm SDK, công cụ phân tích, AI model hoặc nhà cung cấp.
-- Thêm người nhận hoặc chuyển dữ liệu tới khu vực khác.
-- Dùng lại dữ liệu cho mục đích mới.
-- Tạo nhãn suy diễn, profiling hoặc quyết định tự động mới.
-- Mở rộng nhóm chủ thể, đặc biệt trẻ em.
-- Kéo dài retention hoặc thay đổi cách xóa/backup.
-- Thay quyền/consent hoặc cơ chế minh bạch.
-- Phát hiện hệ thống thực tế thu dữ liệu khác PRD.
-- Kết quả PIA/đánh giá quyền riêng tư hoặc pháp luật thay đổi.
+- Adding data fields or increasing precision/frequency.
+- Adding SDKs, analytics tools, AI models, or vendors.
+- Adding recipients or transferring data to new regions.
+- Reusing data for a new purpose.
+- Creating new inferred labels, profiling, or automated decisions.
+- Expanding subject groups, especially children.
+- Extending retention or changing deletion/backup practices.
+- Altering rights/consent or transparency mechanisms.
+- Discovering live systems collect data differing from the PRD.
+- Changes in PIA/privacy assessments or applicable laws.
 
-### 24.2. Quy trình thay đổi
+### 24.2. Change Process
 
-1. Người đề xuất ghi sự khác biệt giữa phạm vi cũ và mới.
-2. Truy vết tới mục đích, danh mục trường, hệ thống và người nhận.
-3. Đánh giá rủi ro, căn cứ/điều kiện và biện pháp giảm dữ liệu.
-4. Xác định những yêu cầu và acceptance criteria phải sửa.
-5. Cập nhật notice, lựa chọn, retention, DSAR và PIA khi cần.
-6. Kiểm thử trước triển khai, kể cả dữ liệu đã phát sinh theo phiên bản trước.
-7. Phê duyệt và lưu quyết định, phiên bản, bằng chứng phù hợp.
-8. Theo dõi drift sau release.
+1. Proposer documents diffs between old and new scope.
+2. Trace back to purpose, field inventory, systems, and recipients.
+3. Assess risks, legal basis/conditions, and data-reduction options.
+4. Identify requirements and acceptance criteria needing updates.
+5. Update notices, choices, retention, DSAR, and PIA where needed.
+6. Test before deployment, including data generated under prior versions.
+7. Approve and record decisions, versions, and appropriate evidence.
+8. Monitor for post-release drift.
 
-**Không mặc định rằng feature flag tắt ở UI nghĩa là SDK không chạy**, hoặc một trường chỉ được thêm để debug nên không cần rà soát.
+**Never assume a UI-off feature flag keeps SDKs from running**, or that a field added "just for debugging" skips review.
 
 ~~~mermaid
 flowchart TD
-    A["Product đề xuất tính năng/thay đổi"] --> B["Xác định mục đích, chủ thể và dữ liệu"]
-    B --> C["Phác họa data flow và consumer"]
-    C --> D["Đánh giá nhu cầu, điều kiện, rủi ro"]
-    D --> E{"Đủ thông tin và điều kiện?"}
-    E -- "Chưa" --> F["Giảm phạm vi, làm rõ, đánh giá thêm hoặc dừng"]
+    A["Product proposes feature/change"] --> B["Identify purpose, subjects, and data"]
+    B --> C["Sketch data flow and consumers"]
+    C --> D["Assess necessity, conditions, and risks"]
+    D --> E{"Sufficient info and conditions met?"}
+    E -- "Not yet" --> F["Reduce scope, clarify, assess further, or stop"]
     F --> B
-    E -- "Có" --> G["Viết privacy requirements và acceptance criteria"]
-    G --> H["Gắn owner, traceability và test"]
-    H --> I["Thiết kế/triển khai với privacy by default"]
-    I --> J["Kiểm tra cả tình huống lỗi và phụ thuộc"]
-    J --> K{"Đạt điều kiện release?"}
-    K -- "Chưa" --> L["Khắc phục, không kích hoạt luồng chưa đủ điều kiện"]
+    E -- "Yes" --> G["Write privacy requirements and acceptance criteria"]
+    G --> H["Assign owner, traceability, and tests"]
+    H --> I["Design/implement with privacy by default"]
+    I --> J["Test failure cases and dependencies"]
+    J --> K{"Meets release conditions?"}
+    K -- "Not yet" --> L["Remediate; do not activate unmet flows"]
     L --> I
-    K -- "Đạt" --> M["Phát hành đúng phạm vi"]
-    M --> N["Giám sát và rà soát lại khi thay đổi"]
+    K -- "Yes" --> M["Release within approved scope"]
+    M --> N["Monitor and re-review on change"]
 ~~~
 
-## 25. Mẫu hồ sơ yêu cầu quyền riêng tư
+## 25. Privacy Requirements Record Template
 
-Một tài liệu ngắn nhưng đầy đủ trường cốt lõi có thể hỗ trợ nhóm review từ đầu.
+A compact yet complete template helps teams review from day one.
 
 ~~~yaml
 privacy_requirements_review:
   feature_id: learning_recommendations_v1
   feature_owner: assigned_product_owner
   status: discovery
-  problem_statement: "Gợi ý tài liệu sau bài học"
-  intended_outcome: "Giúp học viên tiếp tục học nội dung phù hợp"
+  problem_statement: "Suggest materials after a lesson"
+  intended_outcome: "Help learners continue studying relevant content"
   data_subjects:
     - learner
   purpose:
     id: scoped_course_recommendations
-    description: "Đề xuất học liệu cho khóa hiện tại"
+    description: "Recommend learning materials for the current course"
     prohibited_secondary_uses:
       - external_advertising
       - employment_scoring
@@ -887,201 +887,201 @@ privacy_requirements_review:
       - transparency
 ~~~
 
-**Đây là cấu trúc minh họa**, không phải quyết định phê duyệt hay cấu hình được triển khai. Cần thay các giá trị pending/required bằng kết quả có căn cứ, hoặc giữ hạng mục chưa đủ điều kiện ở trạng thái chưa được kích hoạt.
+**This is an illustrative structure**, not an approval decision or deployable config. Replace `pending`/`required` values with substantiated conclusions, or keep unconditioned items disabled.
 
-## 26. Đo mức độ privacy được đưa vào yêu cầu
+## 26. Measuring How Well Privacy Is Embedded in Requirements
 
-Các chỉ số tốt không chỉ đếm số buổi họp hoặc số checklist đã ký.
+Good metrics do not merely count meetings held or checklists signed.
 
-| Chỉ số | Cách đo | Cảnh báo diễn giải |
+| Metric | How to measure | Interpretation caveat |
 | --- | --- | --- |
-| **Tỷ lệ story xử lý dữ liệu có mục đích được xác minh** | Story đã có mục đích được review / story xử lý dữ liệu trong phạm vi. | Mẫu số phải bao gồm cả SDK/job nền, không chỉ UI. |
-| **Tỷ lệ trường có lý do cần thiết** | Trường đã được đánh giá / tổng trường đã nhận diện. | “Chưa đánh giá” không bằng “cần thiết”. |
-| **Số thay đổi bị phát hiện muộn** | Mục đích/trường/người nhận mới xuất hiện sau development gate. | Có thể tăng khi khả năng kiểm tra tốt hơn. |
-| **Tỷ lệ story có negative-path acceptance criteria** | Story được test tình huống từ chối/lỗi/ngoại lệ / story liên quan. | Không đánh giá bằng số lượng test nếu test sai vấn đề. |
-| **Tỷ lệ luồng có retention và owner** | Luồng có lịch giữ được đánh giá và người phụ trách / tổng luồng. | Cần xét dữ liệu phái sinh và bản sao. |
-| **Số sai lệch PRD–data flow sau phát hành** | Trường, mục đích hoặc người nhận thực tế khác yêu cầu. | Đây là dấu hiệu cần điều tra, không chỉ cập nhật tài liệu. |
-| **Tỷ lệ yêu cầu có traceability** | Yêu cầu gắn quyết định/test/bằng chứng / yêu cầu trong phạm vi. | Đừng coi link tới issue đóng là bằng chứng test đạt. |
-| **Tỷ lệ change review trước bật tính năng** | Thay đổi liên quan privacy được review trước xử lý thật / tổng thay đổi liên quan. | Không tự coi thay đổi chưa kiểm kê là không có rủi ro. |
+| **% of data-handling stories with verified purpose** | Stories with reviewed purpose / in-scope data-handling stories. | Denominator must include SDKs and background jobs, not just UI. |
+| **% of fields with necessity rationale** | Assessed fields / total identified fields. | "Unassessed" does not equal "necessary." |
+| **Late-discovered changes** | New purposes/fields/recipients surfaced after development gate. | May initially rise as detection improves. |
+| **% of stories with negative-path acceptance criteria** | Stories tested for refusal/error/exception paths / relevant stories. | Test count means nothing if tests target the wrong risk. |
+| **% of flows with retention and owner** | Flows with assessed schedule and owner / total flows. | Must include derived data and copies. |
+| **Post-release PRD–data flow drift count** | Live fields, purposes, or recipients diverging from requirements. | Signals investigation needed, not merely updating docs. |
+| **% of traceable requirements** | Requirements linked to decisions/tests/evidence / in-scope requirements. | Do not treat a link to a closed issue as passing test evidence. |
+| **% of change reviews before activation** | Privacy-relevant changes reviewed before live processing / total relevant changes. | Uninventoried changes cannot be assumed risk-free. |
 
-Mục tiêu “100% checkbox được tick” có thể trở thành hình thức. Cần đánh giá **chất lượng lý do, tính đúng của hệ thống và việc xử lý các khoảng trống**.
+A goal of "100% checkboxes ticked" can turn performative. Evaluate **rationale quality, system accuracy, and gap resolution**.
 
-## 27. Những sai lầm thường gặp
+## 27. Common Mistakes
 
-| Sai lầm | Vì sao có vấn đề | Cách tốt hơn |
+| Mistake | Why it is problematic | Better approach |
 | --- | --- | --- |
-| “Privacy là việc của Legal trước khi publish.” | Phát hiện muộn khi API và kho đã cố định. | Rà soát từ discovery/refinement và ở mỗi thay đổi đáng kể. |
-| “Có consent modal là xong.” | Consent không phải căn cứ duy nhất, không thay thế tối thiểu hóa và quyền. | Xác định mục đích, cơ sở, thông tin và enforcement. |
-| “Dữ liệu có sẵn nên dùng lại được.” | Mục đích mới có thể không thuộc phạm vi ban đầu. | Review mục đích và điều kiện tái sử dụng. |
-| “Mã hóa tốt nên không có vấn đề quyền riêng tư.” | Vẫn có thể thu/giữ/chia sẻ quá mức. | Đánh giá nhu cầu và tác động lên cá nhân. |
-| “Thu càng nhiều càng giúp AI chính xác.” | Tăng theo dõi, suy diễn và dữ liệu phụ thuộc mà chưa chứng minh lợi ích. | So sánh phương án ít dữ liệu và đánh giá chất lượng/độ cần thiết. |
-| “Trường tùy chọn có thể để trống nên không cần review.” | Khi được điền vẫn là xử lý dữ liệu, có thể nhạy cảm. | Xác định mục đích, thông tin, nguồn, quyền và retention. |
-| “Privacy requirement là 'phải tuân thủ luật'.” | Không thể viết test hoặc phân công owner. | Chuyển thành hành vi, điều kiện và bằng chứng cụ thể. |
-| “Chỉ cần kiểm tra happy path.” | Bỏ qua từ chối, lỗi đồng bộ, user khác, backup. | Viết negative-path acceptance criteria. |
-| “Xóa ở DB chính là xong.” | Warehouse, log, cache, backup và bên nhận có thể còn. | Xác định lineage và đường xử lý phụ thuộc từ requirements. |
-| “Đổi SDK không cần sửa PRD.” | SDK có thể tăng trường, người nhận, phạm vi. | Dùng trigger change review trước tích hợp. |
-| “Chỉ người dùng đăng nhập là chủ thể dữ liệu.” | Dữ liệu từ trường và người khác có thể được xử lý. | Kiểm kê cả nguồn gián tiếp, trẻ em và đối tượng thứ ba. |
-| “PIA làm sau sẽ ít cản trở.” | Thiết kế đã khó sửa, rủi ro còn lớn. | Sàng lọc và đánh giá đúng giai đoạn khi cần. |
-| “Một tài liệu được phê duyệt là hệ thống đã đạt.” | Nội dung có thể không khớp triển khai. | Traceability và kiểm thử end-to-end. |
-| “Rủi ro còn lại có thể bỏ qua vì mục tiêu kinh doanh.” | Không giải quyết nghĩa vụ hoặc tác động thực tế. | Xử lý và phê duyệt theo thẩm quyền/điều kiện; dừng nếu không đủ. |
+| "Privacy is Legal's job right before launch." | Caught late when APIs and stores are already fixed. | Review from discovery/refinement and at every major change. |
+| "Adding a consent modal solves it." | Consent is not the sole basis and does not replace minimization or rights. | Define purpose, basis, notice, and enforcement. |
+| "The data already exists so we can reuse it." | New purposes may fall outside original scope. | Review purpose and reuse conditions. |
+| "Strong encryption means no privacy issues." | Data can still be over-collected, kept, or shared. | Assess necessity and individual impact. |
+| "More data always improves AI accuracy." | Increases tracking, inference, and dependent data without proven benefit. | Compare lower-data options and evaluate quality vs. necessity. |
+| "Optional fields can be left blank so no review needed." | Once filled, they are processed data and potentially sensitive. | Define purpose, notice, source, rights, and retention. |
+| "Privacy requirement = 'must comply with law'." | Cannot write tests or assign owners. | Translate into concrete behaviors, conditions, and evidence. |
+| "Only happy-path testing is needed." | Misses declines, sync failures, cross-user access, backups. | Write negative-path acceptance criteria. |
+| "Deleting from primary DB is enough." | Warehouses, logs, caches, backups, and recipients may retain data. | Define lineage and downstream handling in requirements. |
+| "Swapping SDKs doesn't need PRD edits." | SDKs can add fields, recipients, and scope. | Trigger change reviews prior to integration. |
+| "Only logged-in users are data subjects." | Data from schools and third parties may be processed. | Inventory indirect sources, children, and third parties. |
+| "Doing PIA later causes less friction." | Design is hard to fix and risks stay high. | Screen and assess at the right stage when needed. |
+| "An approved doc means the system passes." | Docs may not match implementation. | Enforce traceability and end-to-end testing. |
+| "Residual risk can be ignored for business goals." | Does not resolve legal duties or real impact. | Mitigate and approve within authority/conditions; stop if insufficient. |
 
-## 28. Tình huống luyện tập
+## 28. Practice Scenarios
 
-### Tình huống A — Biểu mẫu đăng ký thêm ngày sinh
+### Scenario A — Registration Form Adds Date of Birth
 
-Product muốn thu ngày sinh để “cá nhân hóa trải nghiệm”, dù tính năng trước mắt chỉ cần gửi email đăng nhập.
+Product wants date of birth to "personalize experience," though immediate functionality only needs a login email.
 
-**Câu hỏi:** Ở giai đoạn yêu cầu, nhóm nên làm gì?
+**Question:** In the requirements phase, what should the team do?
 
-**Gợi ý:** Yêu cầu mục đích cụ thể, mức tuổi/độ chính xác có thật cần không, phương án không thu hoặc thu có điều kiện, nhóm chủ thể (có trẻ em không), người nhận, retention, minh bạch và căn cứ/điều kiện. Không tự thêm trường chỉ vì “sau này có thể dùng”.
+**Hint:** Demand a specific purpose, whether exact age/precision is actually needed, options to omit or collect conditionally, subject groups (any children?), recipients, retention, transparency, and basis/conditions. Do not add fields just because "we might use it later."
 
-### Tình huống B — Analytics SDK mặc định gửi mọi sự kiện
+### Scenario B — Analytics SDK Sends All Events by Default
 
-Nhóm kỹ thuật nói “SDK chỉ thu metadata, chúng ta có thể lọc ở warehouse sau”.
+Engineering says: "The SDK only grabs metadata; we can filter in the warehouse later."
 
-**Câu hỏi:** Cách đó đã thể hiện tối thiểu hóa từ đầu chưa?
+**Question:** Does this demonstrate minimization by design?
 
-**Gợi ý:** Cần xem điểm thu, trường cụ thể và nhà cung cấp. **Lọc sau khi đã gửi/thu** có thể không giải quyết việc xử lý ngoài phạm vi. Đưa yêu cầu lọc/chặn tại nguồn, schema, cấu hình SDK và kiểm thử điều kiện trước thu.
+**Hint:** Check the collection point, specific fields, and vendor. **Filtering after transmission/collection** may fail to prevent out-of-scope processing. Specify source filtering/blocking, schemas, SDK configs, and pre-collection condition tests.
 
-### Tình huống C — Người hướng dẫn cần xem tiến độ
+### Scenario C — Instructors Need to View Progress
 
-PRD ghi “tất cả giáo viên được xem tiến độ của học viên để hỗ trợ học tập”.
+The PRD states: "All teachers can view learners' progress to support learning."
 
-**Câu hỏi:** Thiếu gì?
+**Question:** What is missing?
 
-**Gợi ý:** Cần mô tả **lớp/khóa nào, trường nào, mục đích gì, lúc nào, người đại diện hoặc người hướng dẫn được phân quyền ra sao**, quyền khi đổi lớp, export, cache và quyền của người học. “Giáo viên” không phải phạm vi truy cập đủ cụ thể.
+**Hint:** Specify **which class/course, which fields, for what purpose, when, and how representatives or assigned instructors are authorized**, plus permissions upon class change, exports, caches, and learner rights. "Teachers" is not a concrete access scope.
 
-### Tình huống D — Mục đích mới trên dữ liệu cũ
+### Scenario D — New Purpose on Legacy Data
 
-Tổ chức muốn dùng dữ liệu tiến độ cũ để đánh giá khả năng được tuyển dụng.
+The organization wants to use historical progress data to score employability.
 
-**Câu hỏi:** Chỉ thêm một user story và dòng notice mới có đủ không?
+**Question:** Is adding a user story and a new line in the notice enough?
 
-**Gợi ý:** Không. Cần xem lại mục đích, điều kiện xử lý, sự phù hợp và kỳ vọng người dùng, tính cần thiết, bên nhận, hệ quả, dữ liệu suy diễn, quyền và PIA/DPIA khi cần. Một số thiết kế có thể phải dừng hoặc thay hoàn toàn.
+**Hint:** No. Reassess purpose, processing conditions, compatibility and user expectations, necessity, recipients, consequences, inferred data, rights, and PIA/DPIA where needed. Some designs may have to stop or change completely.
 
-### Tình huống E — Giữ event thô ba năm vì tiện
+### Scenario E — Keeping Raw Events for Three Years for Convenience
 
-Data team yêu cầu giữ mọi click ba năm để thử nghiệm mô hình chưa được thiết kế.
+The Data team requests keeping every click for three years to experiment with an undesigned model.
 
-**Câu hỏi:** Yêu cầu retention cần viết như thế nào?
+**Question:** How should the retention requirement be written?
 
-**Gợi ý:** Xác định mục đích, nhu cầu và lựa chọn ít dữ liệu hơn; xem thời hạn từ kết quả đánh giá, phân biệt dữ liệu thô/tổng hợp, có owner, lịch dọn, hệ thống phụ thuộc và trigger review cho mục đích mới. Không tự cho phép giữ dài chỉ vì “có thể có ích”.
+**Hint:** Define purpose, necessity, and lower-data alternatives; base retention on assessment outcomes, separate raw vs. aggregated data, assign an owner, cleanup schedule, dependent systems, and review triggers for new purposes. Never authorize long retention just because "it might be useful."
 
-### Tình huống F — Tắt phân tích nhưng job vẫn chạy
+### Scenario F — Analytics Turned Off Yet Jobs Keep Running
 
-UX đã thiết kế công tắc lựa chọn cho phân tích tùy chọn, nhưng job ETL không biết trạng thái người dùng.
+UX designed an opt-out toggle for optional analytics, but the ETL job has no awareness of user state.
 
-**Câu hỏi:** Requirements thiếu gì?
+**Question:** What is missing from requirements?
 
-**Gợi ý:** Thiếu **cơ chế enforcement** theo từng điểm xử lý và tiêu chí kiểm thử trạng thái từ chối/rút lại, offline, mất kết nối, job xếp hàng và bên nhận. UI một mình không đủ.
+**Hint:** Missing **enforcement mechanisms** at each processing point and test criteria for declined/withdrawn states, offline, disconnects, queued jobs, and recipients. UI alone is insufficient.
 
-### Tình huống G — Sửa dữ liệu nguồn nhưng kết quả AI không đổi
+### Scenario G — Source Data Corrected Yet AI Output Unchanged
 
-Học viên đính chính thời điểm hoàn thành bài, nhưng nhãn “chậm tiến độ” được tạo từ dữ liệu cũ vẫn nằm trong dashboard cố vấn.
+A learner corrects a lesson completion timestamp, yet the "falling behind" label built from stale data remains on the advisor dashboard.
 
-**Câu hỏi:** Cần bổ sung yêu cầu nào?
+**Question:** Which requirements need to be added?
 
-**Gợi ý:** Data lineage, cơ chế vô hiệu/tính lại kết quả phụ thuộc, độ mới, phạm vi quyền, đường xử lý đính chính và kiểm thử kết quả cũ.
+**Hint:** Data lineage, mechanisms to invalidate/recompute dependent outputs, freshness rules, access scope, rectification propagation paths, and stale-output testing.
 
-### Tình huống H — Lấy dữ liệu thật cho môi trường test
+### Scenario H — Pulling Real Data into Test Environments
 
-Nhóm phát triển nói họ cần sao chép toàn bộ hồ sơ người học sang staging để dễ test mọi trường hợp.
+Developers say they need a full copy of learner profiles in staging to easily test edge cases.
 
-**Câu hỏi:** Những phương án và kiểm soát nào cần đặt từ requirements?
+**Question:** Which alternatives and controls should be set in requirements?
 
-**Gợi ý:** Dữ liệu giả, tập thử nghiệm có phạm vi, giảm nhận diện khi phù hợp, kiểm soát quyền/vùng xử lý, lịch xóa, bản sao và yêu cầu kiểm thử không cần dữ liệu thật. Nếu thực sự phải dùng dữ liệu cá nhân, cần đánh giá mục đích, điều kiện và rủi ro.
+**Hint:** Synthetic data, scoped test fixtures, reduced identifiability where appropriate, access/region controls, deletion schedules, copies, and requirements to test without real data. If real personal data is genuinely unavoidable, assess purpose, conditions, and risks.
 
-### Tình huống I — Tính năng cho trẻ em
+### Scenario I — Feature for Children
 
-Nhóm sản phẩm muốn công cụ gợi ý học liệu dùng camera để “ước lượng mức tập trung” của học sinh.
+Product wants a study recommender using the camera to "estimate student attention levels."
 
-**Câu hỏi:** Rà soát privacy ở yêu cầu cần chú trọng gì?
+**Question:** What should privacy requirements review focus on?
 
-**Gợi ý:** Xác định mức cần thiết và giải pháp không dùng camera, dữ liệu nhạy cảm/suy diễn có thể phát sinh, tính chính xác và tác động, độ tuổi, đại diện, minh bạch, quyền/lựa chọn, lưu giữ, người nhận, rủi ro và sàng lọc PIA/DPIA. Không mặc định một checkbox giải quyết mọi vấn đề.
+**Hint:** Assess necessity and camera-free alternatives, sensitive/inferred data generated, accuracy and impact, age rules, representation, transparency, rights/choices, retention, recipients, risks, and PIA/DPIA screening. Never assume a checkbox solves everything.
 
-### Tình huống J — Thay vendor trước ngày phát hành
+### Scenario J — Changing Vendors Right Before Release
 
-Một tuần trước release, nhà cung cấp AI đổi vùng lưu trữ và bổ sung dịch vụ phụ trợ nhận dữ liệu.
+One week before release, the AI vendor changes storage region and adds a subprocessor receiving data.
 
-**Câu hỏi:** Có cần mở lại privacy requirements?
+**Question:** Must privacy requirements be reopened?
 
-**Gợi ý:** Có kích hoạt review vì nơi xử lý và người nhận thay đổi. Kiểm tra hợp đồng, nhóm dữ liệu, điều kiện chuyển giao, quyền, lịch giữ, thông báo, PIA và những chặn release cần thiết. Không giả định tên API không đổi nghĩa là rủi ro không đổi.
+**Hint:** Yes — processing location and recipients changed, triggering review. Check contracts, data categories, transfer conditions, rights, retention, notices, PIA, and necessary release blockers. Never assume unchanged API names mean unchanged risk.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-**Câu 1.** Vì sao “tuân thủ quyền riêng tư” chưa phải acceptance criterion tốt?
+**Q1.** Why is "comply with privacy" not a good acceptance criterion?
 
-*Gợi ý:* Không có trạng thái, hành vi, phạm vi hoặc phép thử có thể xác minh; cần chuyển thành điều kiện kỹ thuật/nghiệp vụ cụ thể dựa trên kết quả đánh giá.
+*Hint:* It lacks verifiable state, behavior, scope, or test method; translate it into specific technical/business conditions grounded in assessment results.
 
-**Câu 2.** Có thể coi một trường dữ liệu đã tồn tại là được tự do dùng cho mục đích mới không?
+**Q2.** Can an existing database field be freely reused for a new purpose?
 
-*Gợi ý:* Không. Cần xem giới hạn mục đích, sự tương thích, cơ sở/điều kiện, minh bạch và quyền trước khi tái sử dụng.
+*Hint:* No. Evaluate purpose limitation, compatibility, basis/conditions, transparency, and rights before reuse.
 
-**Câu 3.** Vì sao quyền riêng tư phải được đánh giá cả ở dữ liệu phái sinh?
+**Q3.** Why must privacy also be assessed on derived data?
 
-*Gợi ý:* Kết quả tính toán/suy diễn vẫn có thể là dữ liệu cá nhân và tác động tới cách người học được đối xử.
+*Hint:* Computed/inferred outputs can still be personal data and affect how learners are treated.
 
-**Câu 4.** Chức năng có công tắc từ chối nhưng vẫn gửi event trước khi kiểm tra lựa chọn. Đã đạt privacy by default chưa?
+**Q4.** A feature has an opt-out toggle yet fires events before checking choices. Does it satisfy privacy by default?
 
-*Gợi ý:* Chưa, nếu hoạt động yêu cầu điều kiện trước xử lý mà hệ thống vẫn thu/gửi. Cần kiểm soát tại điểm phát sinh và bên nhận.
+*Hint:* Not if the activity requires prior conditions while the system still collects/sends. Enforce at the origin and recipients.
 
-**Câu 5.** Vì sao một story về phân quyền cần test cả export CSV và cache?
+**Q5.** Why must an access-control story also test CSV exports and caches?
 
-*Gợi ý:* Dữ liệu có thể được tiết lộ qua đường khác ngoài giao diện chính; quyền phải được thực thi xuyên suốt.
+*Hint:* Data can leak through paths outside the main UI; permissions must be enforced consistently across all channels.
 
-**Câu 6.** Privacy và security khác nhau ở câu hỏi nào?
+**Q6.** How do privacy and security differ in the questions they ask?
 
-*Gợi ý:* Security hỏi bảo vệ dữ liệu như thế nào; privacy còn hỏi dữ liệu có nên thu/tạo/dùng/chia sẻ/giữ cho mục đích đó hay không.
+*Hint:* Security asks how to protect data; privacy also asks whether data should be collected/created/used/shared/kept for that purpose at all.
 
-**Câu 7.** Khi nào nên xem xét PIA/DPIA?
+**Q7.** When should PIA/DPIA be considered?
 
-*Gợi ý:* Khi luật, quy mô, loại dữ liệu, công nghệ, hoạt động suy diễn/quyết định hoặc mức rủi ro đòi hỏi; sàng lọc từ yêu cầu để có thể thay đổi thiết kế.
+*Hint:* When law, scale, data type, technology, inference/decision-making, or risk level demands it; screen during requirements so design can still change.
 
-**Câu 8.** Có phải tất cả yêu cầu mới đều cần consent?
+**Q8.** Do all new requirements need consent?
 
-*Gợi ý:* Không. Cần xác định căn cứ và điều kiện xử lý theo pháp luật áp dụng; consent không tự là căn cứ duy nhất hoặc luôn phù hợp.
+*Hint:* No. Identify the legal basis and processing conditions under applicable law; consent is neither the sole basis nor always appropriate.
 
-**Câu 9.** Thế nào là yêu cầu privacy có thể truy vết?
+**Q9.** What makes a privacy requirement traceable?
 
-*Gợi ý:* Liên kết với mục đích/rủi ro đã xác định, owner, thiết kế, acceptance criteria, test và kết quả/bằng chứng tương ứng.
+*Hint:* Linked to identified purposes/risks, owner, design, acceptance criteria, tests, and corresponding evidence.
 
-**Câu 10.** Vì sao phải xem retention và quyền chủ thể ở giai đoạn requirements?
+**Q10.** Why consider retention and subject rights during the requirements phase?
 
-*Gợi ý:* Sau khi dữ liệu phân tán vào warehouse, log, cache, backup hoặc bên nhận, khả năng xác định nơi lưu và thực hiện quyền có thể rất khó bổ sung.
+*Hint:* Once data scatters across warehouses, logs, caches, backups, or recipients, locating storage and fulfilling rights can become very hard to retrofit.
 
-## 30. Checklist dùng cho buổi refinement hoặc phê duyệt yêu cầu
+## 30. Checklist for Refinement or Requirements Approval
 
-- [ ] Vấn đề sản phẩm, người dùng và **mục đích cụ thể** đã được ghi nhận, không dùng mô tả chung như “cải thiện trải nghiệm”.
-- [ ] Đã xác định nhóm chủ thể dữ liệu, bao gồm người bị ảnh hưởng gián tiếp và người cần bảo vệ đặc biệt nếu có.
-- [ ] Đã đối chiếu phạm vi xử lý mới với mục đích và dữ liệu hiện có; không mặc định quyền tái sử dụng.
-- [ ] Căn cứ/điều kiện xử lý theo luật áp dụng đã được người có trách nhiệm đánh giá hoặc đánh dấu chờ phê duyệt rõ ràng.
-- [ ] Đã lập danh sách trường cần thu/nhận/tạo với mục đích, nguồn, độ chi tiết và lý do cần thiết.
-- [ ] Có phương án loại bỏ/giảm dữ liệu, tần suất, số bản sao và thời gian lưu trước khi chốt kiến trúc.
-- [ ] Đã xem dữ liệu suy diễn, profiling, AI và hậu quả có thể có cho cá nhân.
-- [ ] Có data flow map sơ bộ gồm API, SDK, ETL, warehouse, log, cache, backup, bản xuất và bên nhận liên quan.
-- [ ] Người dùng và nhân viên chỉ được truy cập dữ liệu cần thiết theo mục đích, vai trò và tài nguyên.
-- [ ] Nhà cung cấp, bên nhận, phạm vi dữ liệu và vùng xử lý đã được đánh giá trước tích hợp thực tế.
-- [ ] Có yêu cầu privacy by default ở điểm thu và điểm thực thi, không chỉ trên UI.
-- [ ] Thông báo minh bạch, kênh quyền và lựa chọn/consent được xác định theo điều kiện áp dụng.
-- [ ] Trường hợp từ chối/rút lại lựa chọn có đường chặn API, SDK, job và bên nhận khi liên quan.
-- [ ] Có retention/expiry hoặc tiêu chí giữ, chủ sở hữu, ngoại lệ và kế hoạch xử lý bản sao.
-- [ ] Có đường hỗ trợ các quyền chủ thể dữ liệu trong phạm vi áp dụng, bao gồm dữ liệu phái sinh và nguồn liên quan.
-- [ ] Kịch bản người dùng khác, quyền hết hạn, lỗi mạng, job nền, cache và phục hồi từ backup được xem xét.
-- [ ] Rủi ro quyền riêng tư đã được nhận diện, mức tác động và biện pháp giảm thiểu có người chịu trách nhiệm.
-- [ ] Đã sàng lọc PIA/DPIA hoặc đánh giá bổ sung khi tính chất hoạt động yêu cầu.
-- [ ] Mỗi requirement có ID, owner, mức ưu tiên, trạng thái, acceptance criteria và phương thức kiểm thử.
-- [ ] Những giả định chưa có căn cứ được ghi rõ, không biến thành tuyên bố đã phê duyệt.
-- [ ] Có Definition of Ready/Done và điều kiện chặn xử lý thật nếu thiếu điều kiện quan trọng.
-- [ ] Quy trình change control bao phủ trường mới, mục đích, vendor, người nhận, AI, retention và quyền.
-- [ ] Có cách kiểm tra triển khai thực tế đúng với PRD, thông báo và mục đích đã đánh giá.
-- [ ] Có kế hoạch theo dõi drift sau phát hành và cập nhật tài liệu/kiểm soát khi hoạt động đổi.
+- [ ] Product problem, users, and **specific purpose** documented without generic labels like "improve experience."
+- [ ] Data subject groups identified, including indirectly affected people and groups needing special protection if any.
+- [ ] New processing scope checked against existing purposes and data; reuse never assumed automatically.
+- [ ] Legal basis/processing conditions under applicable law assessed by accountable roles or clearly flagged pending approval.
+- [ ] List of fields to collect/receive/generate compiled with purpose, source, granularity, and necessity rationale.
+- [ ] Options examined to drop/reduce data, frequency, copies, and retention before locking architecture.
+- [ ] Inferred data, profiling, AI, and potential consequences for individuals reviewed.
+- [ ] Preliminary data flow map covers APIs, SDKs, ETL, warehouses, logs, caches, backups, exports, and relevant recipients.
+- [ ] Users and staff access only data needed per purpose, role, and resource.
+- [ ] Vendors, recipients, data scope, and processing regions assessed prior to actual integration.
+- [ ] Privacy by default specified at collection and enforcement points, not just in UI.
+- [ ] Transparency notices, rights channels, and choices/consent defined per applicable conditions.
+- [ ] Declined/withdrawn choices have blocking paths across APIs, SDKs, jobs, and recipients where relevant.
+- [ ] Retention/expiry or keeping criteria, owners, exceptions, and copy handling plans defined.
+- [ ] Workflows support data subject rights within applicable scope, including derived data and related sources.
+- [ ] Scenarios for other users, expired access, network failures, background jobs, caches, and backup restores considered.
+- [ ] Privacy risks identified with impact levels, mitigations, and accountable owners.
+- [ ] Screened for PIA/DPIA or additional assessments when activity nature requires.
+- [ ] Every requirement has an ID, owner, priority, status, acceptance criteria, and test method.
+- [ ] Unverified assumptions documented explicitly, never treated as approved claims.
+- [ ] Definition of Ready/Done and genuine processing blockers defined if critical conditions are missing.
+- [ ] Change control covers new fields, purposes, vendors, recipients, AI, retention, and rights.
+- [ ] Mechanisms exist to verify live implementation matches PRD, notices, and assessed purposes.
+- [ ] Plan exists to monitor post-release drift and update docs/controls when operations change.
 
-## 31. Tổng kết
+## 31. Summary
 
-**Đưa privacy vào giai đoạn yêu cầu** là chuyển các nguyên tắc bảo vệ dữ liệu thành **quyết định sản phẩm rõ ràng, yêu cầu chức năng/phi chức năng cụ thể, acceptance criteria kiểm thử được và điều kiện phê duyệt có thể truy vết**. Việc này bắt đầu từ mục đích, nhóm chủ thể, loại dữ liệu và các phương án giảm dữ liệu, rồi mở rộng sang quyền truy cập, người nhận, minh bạch, lựa chọn, lưu giữ, xóa và rủi ro của kết quả suy diễn.
+**Embedding privacy into the requirements phase** means turning data protection principles into **clear product decisions, concrete functional/non-functional requirements, testable acceptance criteria, and traceable approval conditions**. It starts from purpose, subject groups, data categories, and minimization alternatives, then extends to access control, recipients, transparency, choices, retention, deletion, and inference risks.
 
-Một yêu cầu privacy hiệu quả không chỉ nói **“phải bảo vệ người dùng”** mà xác định **hệ thống sẽ không thu gì, sẽ xử lý dữ liệu nào trong phạm vi nào, ai có quyền, khi nào dừng và bằng chứng nào chứng minh điều đó**. Khi mục đích hoặc luồng dữ liệu thay đổi, yêu cầu, thiết kế, thông báo và kiểm thử phải được xem xét lại.
+An effective privacy requirement does not merely say **"protect users"**, but defines **what the system will not collect, which data it will process within what boundaries, who has access, when it stops, and what evidence proves it**. When purposes or data flows change, requirements, design, notices, and tests must be revisited.
 
-Trong **SECURITY_DATA_PROTECTION_PRIVACY**, đây là cách hiện thực hóa **Privacy by Design** xuyên suốt vòng đời dữ liệu: **nghĩ đúng trước khi thu, giới hạn trước khi chia sẻ, thiết kế quyền trước khi dữ liệu phân tán và có phương án xóa trước khi dữ liệu tích lũy**.
+Within **SECURITY_DATA_PROTECTION_PRIVACY**, this is how **Privacy by Design** is operationalized across the data lifecycle: **think right before collecting, bound before sharing, design rights before data scatters, and plan deletion before data accumulates**.
 
-**Thước đo quan trọng không phải số lượng checkbox privacy trong PRD, mà là liệu sản phẩm được xây và vận hành có thật sự xử lý ít dữ liệu cần thiết hơn, đúng mục đích hơn, có thể giải thích và kiểm chứng được hay không.**
+**The key measure is not how many privacy checkboxes sit in the PRD, but whether the product built and operated genuinely processes less unnecessary data, stays truer to its purpose, and remains explainable and verifiable.**

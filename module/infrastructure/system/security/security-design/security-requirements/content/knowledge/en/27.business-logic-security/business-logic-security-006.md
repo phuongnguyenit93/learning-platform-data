@@ -1,27 +1,27 @@
 # Race condition
 
-## 1. Khi yêu cầu hợp lệ riêng lẻ tạo ra kết quả sai khi chạy cùng nhau
+## 1. When Individually Valid Requests Produce Wrong Outcomes Together
 
-Trong chương **Business logic security**, race condition là tình huống kết quả phụ thuộc vào thứ tự xen kẽ hoặc thời điểm thực hiện của các thao tác đồng thời. Trong bảo mật logic nghiệp vụ, điều đáng quan tâm là việc xen kẽ đó làm vi phạm quy tắc mà từng request riêng lẻ dường như vẫn tuân thủ.
+In the **Business logic security** chapter, a race condition is a situation where the outcome depends on the interleaving order or timing of concurrent operations. In business logic security, the concern is that such interleaving violates rules that each individual request appears to follow.
 
-Ví dụ, một sản phẩm còn một đơn vị. Hai request đều đọc thấy còn hàng, đều vượt qua kiểm tra và đều tạo đơn thành công. Người dùng có thể đã đăng nhập đúng, có quyền mua hàng và gửi dữ liệu hợp lệ; lỗi nằm ở cách hệ thống phối hợp các thao tác trên cùng tài nguyên.
+For example, a product has one unit remaining. Two requests both read that it is in stock, both pass validation, and both successfully create orders. The users may have authenticated properly, hold purchasing permissions, and submit valid data; the flaw lies in how the system coordinates operations on the shared resource.
 
-Mục tiêu của bài là chuyển câu “cần chống race condition” thành yêu cầu có thể kiểm chứng:
+The goal of this lesson is to turn "prevent race conditions" into verifiable requirements:
 
-**Tài nguyên dùng chung → bất biến nghiệp vụ → thao tác cạnh tranh → ranh giới nguyên tử → kết quả cho phép → bằng chứng kiểm thử.**
+**Shared resource → business invariant → competing operations → atomic boundary → allowed outcomes → test evidence.**
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Nhận diện khoảng cách giữa kiểm tra điều kiện và thay đổi trạng thái.
-- Viết bất biến và quy tắc chuyển trạng thái khi có request đồng thời.
-- Chọn yêu cầu về giao dịch, cập nhật có điều kiện, khóa, version và idempotency phù hợp.
-- Kiểm chứng kết quả nghiệp vụ, kể cả khi có nhiều replica, retry hoặc tiến trình bị dừng.
+- Identify gaps between condition checks and state mutations.
+- Write invariants and state transition rules under concurrent requests.
+- Select appropriate requirements for transactions, conditional updates, locks, versioning, and idempotency.
+- Verify business outcomes, including across multiple replicas, retries, or stopped processes.
 
-Các ngưỡng và luồng trong bài là ví dụ thiết kế. Cơ chế cụ thể phải được xác nhận theo mô hình dữ liệu, công nghệ lưu trữ và hợp đồng nghiệp vụ thực tế.
+Thresholds and flows in this lesson are design examples. Specific mechanisms must be confirmed against the actual data model, storage technology, and business contract.
 
-## 2. Mô hình đơn giản của lỗi kiểm tra rồi sử dụng
+## 2. Simple Model of a Check-Then-Use Flaw
 
-Giả sử mã xử lý có logic:
+Suppose the processing code has the following logic:
 
 ```text
 if read_available_stock(sku) >= quantity:
@@ -30,89 +30,89 @@ if read_available_stock(sku) >= quantity:
     return success
 ```
 
-Với tồn kho ban đầu bằng 1 và hai request mỗi request mua 1:
+With initial stock of 1 and two requests each purchasing 1:
 
-| Bước | Request A | Request B | Trạng thái hoặc quan sát |
+| Step | Request A | Request B | State or Observation |
 |---|---|---|---|
-| 1 | Đọc tồn kho = 1 | | A cho rằng có thể mua |
-| 2 | | Đọc tồn kho = 1 | B cũng cho rằng có thể mua |
-| 3 | Tạo đơn A | | Một đơn đã được chấp nhận |
-| 4 | | Tạo đơn B | Hai đơn đã được chấp nhận |
-| 5 | Ghi tồn kho = 0 | | |
-| 6 | | Ghi tồn kho = 0 | Tồn cuối vẫn là 0 nhưng đã bán 2 đơn vị |
+| 1 | Read stock = 1 | | A assumes purchase is possible |
+| 2 | | Read stock = 1 | B also assumes purchase is possible |
+| 3 | Create order A | | One order accepted |
+| 4 | | Create order B | Two orders accepted |
+| 5 | Write stock = 0 | | |
+| 6 | | Write stock = 0 | Final stock is still 0, yet 2 units were sold |
 
-Đây vừa có lỗi kiểm tra và sử dụng không cùng một quyết định, vừa có hiện tượng ghi đè dựa trên giá trị cũ. Chỉ kiểm tra tồn cuối không âm sẽ bỏ sót việc hệ thống đã bán vượt.
+This exhibits both checking and using outside a single decision, and overwriting based on a stale value. Checking only that final stock is non-negative misses that the system oversold.
 
-Nếu thay bước ghi bằng phép trừ nhưng không có điều kiện và ranh giới nguyên tử phù hợp, hai lần trừ có thể đưa tồn kho xuống âm. Cần bảo vệ cả quyết định nhận đơn và các thay đổi liên quan.
+Replacing the write step with a subtraction without appropriate conditions and atomic boundaries could let two subtractions drive stock negative. Both order acceptance and related mutations must be protected.
 
 ### 2.1. TOCTOU
 
-TOCTOU là viết tắt của **time of check to time of use**: trạng thái được kiểm tra ở một thời điểm nhưng đến lúc sử dụng đã thay đổi.
+TOCTOU stands for **time of check to time of use**: state is checked at one point, but by the time it is used, it has changed.
 
-Ví dụ:
+Examples:
 
-- Kiểm tra mã giảm giá chưa dùng rồi mới đánh dấu đã dùng.
-- Kiểm tra tổng số chỗ còn trống rồi mới tạo lượt đăng ký.
-- Kiểm tra đơn đang chờ rồi mới hủy hoặc xác nhận.
-- Kiểm tra quyền trên đối tượng rồi thay đổi đối tượng sau khi quyền hoặc chủ sở hữu đã đổi.
+- Checking a promo code is unused before marking it used.
+- Checking remaining seats before creating a registration.
+- Checking an order is pending before cancelling or confirming it.
+- Checking permissions on an object and modifying the object after permissions or ownership changed.
 
-Giảm thời gian giữa hai bước có thể làm lỗi khó xuất hiện hơn, nhưng không biến hai bước thành một quyết định nguyên tử.
+Shortening the gap between the two steps may make the bug harder to trigger, but does not turn two steps into one atomic decision.
 
-### 2.2. Race condition khác data race
+### 2.2. Race Condition vs. Data Race
 
-Data race thường nói tới các truy cập bộ nhớ đồng thời không được đồng bộ theo mô hình của ngôn ngữ hoặc nền tảng. Race condition nghiệp vụ có thể tồn tại ngay cả khi mọi truy cập bộ nhớ trong từng process đều an toàn.
+Data races typically refer to concurrent unsynchronized memory accesses under a language or platform memory model. A business race condition can exist even when all memory accesses within every process are completely safe.
 
-Hai service khác nhau cùng đọc và ghi database, hoặc một job hết hạn chạy cùng request xác nhận, có thể tạo lỗi nghiệp vụ mà không có data race trong bộ nhớ ứng dụng.
+Two different services reading and writing the same database, or an expiration job running concurrently with a confirmation request, can cause business flaws without any data race in application memory.
 
-## 3. Bắt đầu từ bất biến thay vì tên công cụ
+## 3. Starting from Invariants Instead of Tool Names
 
-Bất biến là điều kiện phải luôn được bảo toàn ở các trạng thái nghiệp vụ có thể quan sát theo hợp đồng. Không nên chỉ yêu cầu “dùng lock” mà không nói lock bảo vệ điều gì.
+An invariant is a condition that must always be preserved across observable business states per contract. Do not merely require "use a lock" without stating what the lock protects.
 
-| Luồng | Bất biến cần đặc tả | Thao tác có thể cạnh tranh |
+| Flow | Invariant to Specify | Operations That May Compete |
 |---|---|---|
-| Giữ hàng | Tổng lượng đã cấp quyền sở hữu không vượt lượng có thể bán | Tạo nhiều lượt giữ, xác nhận, hết hạn |
-| Dùng mã giảm giá một lần | Một chủ thể đủ điều kiện có nhiều nhất một lần sử dụng đã được chấp nhận | Nhiều request dùng cùng mã |
-| Đăng ký sự kiện | Số chỗ được xác nhận không vượt sức chứa | Đăng ký, hủy, danh sách chờ |
-| Hoàn tác một thao tác | Một kết quả nghiệp vụ không bị đảo ngược nhiều lần | Retry, webhook trùng, tác vụ định kỳ |
-| Thay đổi trạng thái | Chỉ chuyển từ trạng thái nguồn hợp lệ tới đích được cho phép | Hủy và xác nhận cùng lúc |
-| Chỉnh sửa đối tượng | Không âm thầm ghi đè một thay đổi chưa được caller chấp nhận | Hai người cập nhật cùng phiên bản |
+| Inventory reservation | Total granted ownership does not exceed sellable quantity | Creating multiple holds, confirmation, expiration |
+| Single-use promo code | An eligible subject has at most one accepted usage | Multiple requests using the same code |
+| Event registration | Confirmed seats do not exceed capacity | Registration, cancellation, waitlist |
+| Reversing an operation | A business outcome is not reversed multiple times | Retries, duplicate webhooks, periodic jobs |
+| State transition | Transitions only from a valid source state to an allowed target | Concurrent cancellation and confirmation |
+| Object editing | Does not silently overwrite changes unacknowledged by caller | Two users updating the same version |
 
-Một bất biến cần có phạm vi: theo tenant, tài khoản, đối tượng, sản phẩm hay toàn bộ hệ thống. Cũng cần định nghĩa “đã chấp nhận” là gì: ghi commit, đã phát hành quyền sử dụng hay mới nhận request để xử lý.
+An invariant must define its scope: per tenant, account, object, product, or system-wide. Also define what "accepted" means: committed, usage rights issued, or merely request queued for processing.
 
-Ví dụ yêu cầu rõ hơn:
+Example of a clearer requirement:
 
-> Với cùng một sản phẩm trong một tenant, tổng số lượng thuộc các lượt giữ còn hiệu lực và các lượt bán đã xác nhận không được vượt lượng hàng thuộc phạm vi kiểm soát. Mọi đường cấp hàng phải bảo toàn điều kiện này, kể cả khi request đến đồng thời qua nhiều replica.
+> For the same product within a tenant, the total quantity across active holds and confirmed sales must not exceed the controlled stock quantity. Every stock-allocating path must preserve this condition, including when requests arrive concurrently across multiple replicas.
 
-### 3.1. Trạng thái trung gian và điểm quyết định
+### 3.1. Intermediate States and Decision Points
 
-Một transaction có thể có trạng thái trung gian chưa được công bố. Bất biến phải được giữ ở ranh giới commit và các điểm mà tác dụng phụ hoặc quyền nghiệp vụ trở nên quan sát được.
+A transaction may have unpublished intermediate states. Invariants must hold at commit boundaries and at points where side effects or business rights become observable.
 
-Nếu email xác nhận, sự kiện xuất hàng hoặc response thành công được phát trước khi transaction hoàn tất, bên ngoài có thể quan sát một quyền lợi mà database sau đó rollback. Vì vậy phải xác định thứ tự giữa commit và tác dụng phụ.
+If a confirmation email, fulfillment event, or success response is emitted before the transaction finishes, external parties may observe a right that the database subsequently rolls back. Therefore, the ordering between commit and side effects must be specified.
 
-Điểm quyết định, đôi khi gọi là điểm tuyến tính hóa trong một thiết kế yêu cầu tính chất này, là thời điểm thao tác được xem như có hiệu lực trong thứ tự các thao tác cạnh tranh. Không phải mọi quy trình phân tán đều có một điểm duy nhất cho toàn bộ hệ thống; đặc tả phải chỉ rõ phạm vi mà mình cam kết.
+A decision point, sometimes called a linearization point in designs requiring that property, is the logical point at which an operation takes effect in the ordering of competing operations. Not every distributed workflow has a single global point for the entire system; the specification must clearly state the scope it commits to.
 
-## 4. Mô hình đe dọa và các đường vào cần kiểm soát
+## 4. Threat Model and Entry Points to Control
 
-Tác nhân có thể là người dùng hợp lệ gửi nhiều request song song, client tự retry sau timeout, webhook bị phát lại hoặc hai tác vụ nội bộ chạy trùng lịch. Không cần có một kỹ thuật vượt xác thực để khai thác lỗi này.
+Actors may be legitimate users sending parallel requests, clients auto-retrying after timeout, replayed webhooks, or two internal jobs running on overlapping schedules. Exploiting this flaw requires no authentication bypass technique.
 
-Hãy liệt kê:
+List the following:
 
-1. Tài nguyên dùng chung và giới hạn nghiệp vụ của nó.
-2. Mọi đường thay đổi tài nguyên: API, phiên bản cũ, giao diện quản trị, consumer, job hết hạn và công cụ vận hành.
-3. Những thao tác phải loại trừ nhau hoặc chỉ được có một kết quả.
-4. Khả năng caller lặp request, đổi idempotency key hoặc dùng nhiều tài khoản.
-5. Thời điểm thất bại: trước commit, sau commit nhưng trước response, trong lúc lease hết hạn hoặc khi message được gửi lại.
-6. Ranh giới tin cậy của tenant, chủ sở hữu, số lượng, trạng thái và phiên bản dữ liệu.
+1. Shared resources and their business limits.
+2. Every path modifying the resource: APIs, legacy versions, admin UIs, consumers, expiration jobs, and operational tools.
+3. Operations that must be mutually exclusive or produce only one outcome.
+4. Ability of callers to repeat requests, swap idempotency keys, or use multiple accounts.
+5. Failure timings: before commit, after commit but before response, during lease expiration, or on message redelivery.
+6. Trust boundaries for tenant, owner, quantity, state, and data version.
 
-Giới hạn tốc độ có thể giảm tải hoặc giảm số lần thử khai thác, nhưng không chứng minh tính đúng dưới đồng thời. Chỉ hai request cũng đủ vi phạm bất biến.
+Rate limiting can reduce load or limit exploitation attempts, but does not prove correctness under concurrency. Just two requests suffice to violate an invariant.
 
-Một khóa chỉ dùng ở endpoint công khai cũng chưa đủ nếu job nền hoặc đường quản trị cập nhật cùng dữ liệu theo cách khác. Mọi thành phần có quyền ghi phải tuân theo cơ chế bảo toàn bất biến tương ứng.
+A lock used only on a public endpoint is insufficient if background jobs or admin paths update the same data differently. Every component with write access must obey the corresponding invariant-preserving mechanism.
 
-## 5. Các cơ chế bảo toàn bất biến và giới hạn của chúng
+## 5. Mechanisms to Preserve Invariants and Their Limits
 
-### 5.1. Cập nhật có điều kiện
+### 5.1. Conditional Updates
 
-Với tồn kho lưu ở một bản ghi, một quyết định trừ hàng có thể được biểu diễn bằng cập nhật có điều kiện:
+For stock stored in a single record, a deduction decision can be expressed as a conditional update:
 
 ```sql
 UPDATE inventory
@@ -122,39 +122,39 @@ WHERE tenant_id = :tenant_id
   AND available >= :quantity;
 ```
 
-Điều kiện tiên quyết là server đã kiểm tra `quantity` là số nguyên dương trong giới hạn cho phép, kiểu số không bị tràn và caller có quyền trên tenant, sản phẩm tương ứng. Không tin trực tiếp tenant hoặc số lượng do client khai.
+Prerequisites are that the server has validated `quantity` as a positive integer within allowed bounds, numbers cannot overflow, and the caller is authorized for that tenant and product. Do not directly trust client-declared tenant or quantity.
 
-Yêu cầu quan trọng là phép kiểm tra và phép trừ được thực hiện như một thao tác nguyên tử theo ngữ nghĩa của kho dữ liệu. Kết quả:
+The key requirement is that the check and subtraction execute as an atomic operation under the data store's semantics. Outcomes:
 
-- Đúng một bản ghi được cập nhật: thao tác trừ đã thành công trong transaction đang xét.
-- Không có bản ghi được cập nhật: không được tạo kết quả cấp hàng thành công dựa trên lần đọc trước đó.
-- Kết quả không xác định do lỗi: cần đối soát transaction hoặc thao tác, không tự suy là chưa trừ.
+- Exactly one record updated: the deduction succeeded in the transaction under consideration.
+- Zero records updated: must not produce a successful allocation based on an earlier read.
+- Undetermined outcome due to error: reconcile the transaction or operation; do not assume no deduction occurred.
 
-Câu lệnh trên chỉ bảo vệ phần cập nhật tồn kho. Nếu còn phải tạo reservation, lưu idempotency và ghi sự kiện, các phần đó cần ranh giới giao dịch hoặc giao thức phối hợp phù hợp.
+The statement above protects only the inventory update. If creating a reservation, storing idempotency, and recording events are also required, those parts need an appropriate transaction boundary or coordination protocol.
 
-Có thể bổ sung ràng buộc `available >= 0` ở kho dữ liệu nếu nền tảng hỗ trợ. Ràng buộc này là lớp bảo vệ bổ sung, không thay thế kiểm tra số lượng dương, tính đúng của tổng phân bổ hoặc quy tắc tạo đơn.
+A constraint `available >= 0` may be added in the data store if supported. This constraint is an additional defense layer, not a replacement for validating positive quantities, correctness of allocation totals, or order creation rules.
 
-### 5.2. Ràng buộc duy nhất
+### 5.2. Unique Constraints
 
-Một ràng buộc duy nhất phù hợp với yêu cầu “nhiều nhất một bản ghi cho cùng một khóa nghiệp vụ”, chẳng hạn:
+A unique constraint fits requirements of "at most one record for the same business key," such as:
 
 ```text
-một lần dùng mã:
+single-use code redemption:
     (tenant_id, promotion_id, eligible_subject_id)
 
-một thao tác idempotent:
+idempotent operation:
     (tenant_id, caller_scope, operation_type, idempotency_key)
 ```
 
-Khóa phải phản ánh đúng phạm vi nghiệp vụ và cách chuẩn hóa danh tính. Cần xác định bản ghi bị hủy hoặc xóa có làm được phép sử dụng lại hay không.
+Keys must reflect the exact business scope and identity canonicalization rules. Define whether cancelled or deleted records allow reuse.
 
-Kiểm tra “chưa có bản ghi” rồi insert ở tầng ứng dụng không thay thế ràng buộc duy nhất khi có nhiều writer. Hai transaction có thể cùng nhìn thấy trạng thái chưa tồn tại.
+Checking "record does not exist" then inserting at the application layer does not replace a unique constraint when multiple writers exist. Two transactions can both observe the non-existent state.
 
-Ràng buộc duy nhất không tự bảo vệ một giới hạn tổng như “tối đa 100 người”. Mỗi người có thể là duy nhất nhưng tổng vẫn vượt 100 nếu việc cấp chỗ không được điều phối.
+A unique constraint does not automatically enforce an aggregate limit such as "at most 100 people." Each person can be unique while the total still exceeds 100 if seat allocation is uncoordinated.
 
-### 5.3. Kiểm soát lạc quan bằng phiên bản
+### 5.3. Optimistic Concurrency with Versioning
 
-Một cập nhật có thể yêu cầu phiên bản hiện tại vẫn bằng phiên bản mà caller đã đọc:
+An update may require the current version to equal the version the caller read:
 
 ```sql
 UPDATE business_object
@@ -166,67 +166,67 @@ WHERE tenant_id = :tenant_id
   AND state = :allowed_source_state;
 ```
 
-Nếu không cập nhật được, caller phải xử lý xung đột theo hợp đồng: đọc lại, yêu cầu người dùng xác nhận lại hoặc thử lại có giới hạn khi an toàn.
+If no update occurs, the caller must handle the conflict per contract: re-read, ask the user to re-confirm, or perform bounded retries when safe.
 
-Không được âm thầm bỏ điều kiện version rồi ghi đè. Mọi writer liên quan phải cập nhật version theo cùng quy tắc; một job nền bỏ qua version có thể làm mất hiệu lực cơ chế này.
+Never silently omit the version condition and overwrite. All relevant writers must update the version under the same rule; a background job ignoring versions can defeat this mechanism.
 
-Phiên bản giúp tránh ghi đè và bảo vệ chuyển trạng thái ở phạm vi bản ghi, nhưng không tự duy trì mọi bất biến liên quan nhiều đối tượng.
+Versioning prevents lost updates and guards record-level state transitions, but does not automatically maintain invariants spanning multiple objects.
 
-### 5.4. Giao dịch và khóa
+### 5.4. Transactions and Locks
 
-Nếu nhiều thay đổi phải cùng thành công hoặc cùng thất bại, có thể cần transaction trong cùng miền dữ liệu. Với khóa bi quan, các thao tác cạnh tranh phải khóa cùng tài nguyên và giữ khóa tới khi quyết định được hoàn tất.
+If multiple changes must succeed or fail together, a transaction within the same data domain may be needed. With pessimistic locking, competing operations must lock the same resource and hold the lock until the decision is finalized.
 
-Các yêu cầu cần nêu:
+Requirements must state:
 
-- Khóa bảo vệ hàng, đối tượng hay tập dữ liệu nào.
-- Thứ tự lấy nhiều khóa để hạn chế deadlock.
-- Thời hạn chờ và kết quả khi không lấy được khóa.
-- Phạm vi rollback và điều kiện retry sau xung đột.
-- Giới hạn thời gian transaction giữ tài nguyên.
+- Which rows, objects, or data sets the lock protects.
+- Acquisition order across multiple locks to limit deadlocks.
+- Wait timeout and outcome when the lock cannot be acquired.
+- Rollback scope and retry conditions after conflict.
+- Limits on how long a transaction holds resources.
 
-Không gọi một dependency chậm hoặc chờ thao tác của người dùng khi đang giữ khóa dài nếu thiết kế không có lý do và cận rõ ràng.
+Do not call a slow dependency or wait for user input while holding long-lived locks unless the design has clear justification and tight bounds.
 
-Chỉ viết “dùng transaction” chưa đủ. Ở một số mức cô lập, hai transaction vẫn có thể cùng đọc một điều kiện tổng rồi tạo dữ liệu khiến điều kiện đó sai. Cần chọn cơ chế phù hợp với bất biến, ví dụ một bộ đếm được cập nhật có điều kiện, khóa phạm vi phù hợp hoặc mức cô lập có tính chất cần thiết.
+Merely writing "use a transaction" is insufficient. Under certain isolation levels, two transactions can still both read an aggregate condition and insert records that falsify it. Choose a mechanism suited to the invariant, such as a conditionally updated counter, appropriate range locking, or an isolation level with the necessary properties.
 
-Nếu dùng serializable, phải xử lý transaction bị hủy do xung đột và bảo đảm retry không lặp tác dụng phụ đã phát ra ngoài. Tính chất đó chỉ áp dụng trong phạm vi mà kho dữ liệu và giao dịch thực sự kiểm soát, không mở rộng tự động sang dịch vụ bên ngoài.
+If using serializable isolation, handle transactions aborted due to conflict and ensure retries do not repeat externally emitted side effects. That property applies only within the scope actually controlled by the data store and transaction, not automatically extending to external services.
 
-### 5.5. Khóa trong process, distributed lock và single writer
+### 5.5. In-Process Locks, Distributed Locks, and Single Writer
 
-`synchronized`, mutex hoặc khóa trong bộ nhớ có thể bảo vệ các thread dùng chung khóa trong một process. Chúng không tự bảo vệ một bản ghi được cập nhật từ nhiều replica hoặc job khác.
+`synchronized`, mutexes, or in-memory locks can protect threads sharing the lock within one process. They do not protect records updated from multiple replicas or other jobs.
 
-Distributed lock có thêm các tình huống:
+Distributed locks introduce additional scenarios:
 
-- Lease hết hạn trong lúc writer cũ vẫn chạy.
-- Writer tạm dừng rồi tiếp tục với giả định mình còn quyền.
-- Kết nối mất làm kết quả lấy hoặc gia hạn khóa không xác định.
-- Thành phần ghi dữ liệu không kiểm tra quyền sở hữu khóa hiện tại.
+- Lease expires while the old writer is still running.
+- Writer pauses and resumes assuming it still holds authority.
+- Lost connection leaves lock acquisition or renewal outcome uncertain.
+- Data-writing component fails to check current lock ownership.
 
-Fencing token có thể giúp nếu tài nguyên đích kiểm tra thứ tự hoặc thế hệ quyền ghi và từ chối writer cũ **cùng với thao tác cập nhật**. Chỉ ghi token vào log hoặc kiểm tra riêng trước khi ghi vẫn có khoảng TOCTOU.
+Fencing tokens can help if the target resource checks owner sequence or generation and rejects stale writers **atomically with the update operation**. Merely logging the token or checking it separately before writing still leaves a TOCTOU window.
 
-Một mô hình single writer hoặc queue theo khóa tài nguyên cũng có thể điều phối. Tuy nhiên, phải kiểm soát mọi đường ghi, xử lý message lặp, writer cũ sau failover và ranh giới commit. Queue có thứ tự không tự biến tác dụng phụ bên ngoài thành thực hiện đúng một lần.
+A single-writer model or queue partitioned by resource key can also coordinate. However, all write paths must be controlled, handling duplicate messages, old writers after failover, and commit boundaries. An ordered queue does not automatically make external side effects execute exactly once.
 
-## 6. Idempotency và chuyển trạng thái: hai loại yêu cầu khác nhau
+## 6. Idempotency and State Transitions: Two Distinct Requirements
 
-### 6.1. Idempotency giải quyết lặp lại cùng thao tác
+### 6.1. Idempotency Solves Repeating the Same Operation
 
-Với cùng một khóa idempotency hợp lệ và cùng nội dung trong thời hạn bảo vệ, hệ thống cần trả kết quả theo cùng một thao tác logic, không tạo thêm tài nguyên hoặc tác dụng phụ trái hợp đồng.
+With the same valid idempotency key and same payload within the protection window, the system must return outcomes consistent with a single logical operation, without creating extra resources or side effects contrary to contract.
 
-Cần đặc tả:
+Specify:
 
-- Phạm vi khóa theo tenant, caller và loại thao tác.
-- Cách so sánh nội dung yêu cầu bằng biểu diễn chuẩn hóa phía server.
-- Kết quả khi cùng khóa nhưng khác nội dung.
-- Hành vi khi thao tác đầu còn đang thực hiện.
-- Thời hạn lưu kết quả và quy tắc sau thời hạn đó.
-- Cách xử lý commit thành công nhưng caller không nhận response.
+- Key scope by tenant, caller, and operation type.
+- How request payloads are compared using a server-side canonical representation.
+- Outcome when the same key is sent with a different payload.
+- Behavior while the initial operation is still in progress.
+- Outcome retention window and rules after expiration.
+- Handling when commit succeeds but caller does not receive the response.
 
-Không trả dữ liệu kết quả chỉ vì client biết một key; caller vẫn phải có quyền với thao tác và tài nguyên tương ứng.
+Do not return outcome data merely because the client knows a key; the caller must still be authorized for the corresponding operation and resource.
 
-Idempotency không tự ngăn hai thao tác khác nhau tranh cùng một đơn vị hàng. Người dùng có thể dùng hai key mới hoặc hai người khác nhau có thể mua cùng lúc. Bất biến tài nguyên vẫn phải được bảo vệ riêng.
+Idempotency does not prevent two distinct operations from competing for the same unit of stock. A user can supply two new keys or two different users can purchase simultaneously. Resource invariants must still be protected independently.
 
-### 6.2. Chuyển trạng thái phải kiểm tra và cập nhật cùng nhau
+### 6.2. State Transitions Must Check and Update Together
 
-Ví dụ một lượt giữ hàng có các trạng thái:
+Example of a stock hold with states:
 
 ```text
 HELD -> CONFIRMED
@@ -234,34 +234,34 @@ HELD -> RELEASED
 HELD -> EXPIRED
 
 CONFIRMED, RELEASED, EXPIRED:
-    không có chuyển tiếp trong phạm vi luồng minh họa này
+    no further transitions within this illustrative flow
 ```
 
-Yêu cầu cần bảo đảm chỉ một nhánh rời `HELD` được chấp nhận. Nếu xác nhận và hết hạn chạy đồng thời, không được vừa bán hàng vừa hoàn lại cùng lượng hàng.
+Requirements must guarantee only one branch leaving `HELD` is accepted. If confirmation and expiration run concurrently, the system must not both sell the goods and return the same quantity to stock.
 
-Đối với nhánh trả hàng về kho:
+For branches returning stock to inventory:
 
-1. Chỉ thao tác thắng quyền chuyển từ `HELD` sang trạng thái trả hàng mới được cộng lại tồn.
-2. Chuyển trạng thái và cộng tồn phải cùng transaction hoặc cùng giao thức có khả năng phục hồi.
-3. Retry hay job chạy lặp không được cộng lại lần nữa.
+1. Only the operation winning the transition from `HELD` to a return state may add stock back.
+2. State transition and stock increment must share a transaction or a recoverable protocol.
+3. Retries or repeated job runs must not add stock back again.
 
-Thời hạn phải được quyết định bằng nguồn thời gian và quy tắc phía server đã định nghĩa. Không lấy timestamp client làm bằng chứng còn hiệu lực.
+Expiration must be determined by defined server-side time sources and rules. Do not treat client timestamps as proof of validity.
 
-Nếu quy tắc yêu cầu kiểm tra hết hạn tại lúc ra quyết định, không dùng một mốc được chụp quá sớm trước khi chờ khóa rồi mặc nhiên xem nó còn đúng. Cần nêu rõ điểm đo thời gian và cách xử lý tại đúng biên hết hạn.
+If rules require checking expiration at decision time, do not take an early timestamp before waiting on a lock and treat it as still valid. State the time measurement point and exact boundary handling.
 
-## 7. Ví dụ đặc tả yêu cầu: giữ và xác nhận hàng
+## 7. Example Requirement Specification: Reserving and Confirming Stock
 
-### 7.1. Phạm vi và bất biến
+### 7.1. Scope and Invariants
 
-Hệ thống giả định có một mặt hàng với 10 đơn vị trong phạm vi một tenant. Mỗi request giữ từ 1 tới 5 đơn vị. Lượt giữ có thời hạn 10 phút; các con số chỉ phục vụ ví dụ.
+A hypothetical system has one item with 10 units within one tenant. Each request reserves 1 to 5 units. A reservation expires in 10 minutes; numbers are illustrative only.
 
-Trong luồng này chưa xét nhập thêm, hoàn hàng sau bán hoặc chuyển kho. Đặt:
+This flow excludes restocking, post-sale returns, or warehouse transfers. Define:
 
-- `A`: số lượng còn có thể cấp.
-- `H`: tổng số lượng của các lượt giữ ở trạng thái `HELD`.
-- `C`: tổng số lượng đã `CONFIRMED`.
+- `A`: quantity still available to allocate.
+- `H`: total quantity across reservations in `HELD` state.
+- `C`: total quantity in `CONFIRMED` state.
 
-Các bất biến:
+Invariants:
 
 ```text
 A >= 0
@@ -269,38 +269,38 @@ H >= 0
 C >= 0
 A + H + C = 10
 
-Mỗi reservation có nhiều nhất một kết quả rời trạng thái HELD.
-Mỗi thao tác idempotent đã commit có một kết quả nhất quán.
+Each reservation has at most one outcome leaving HELD state.
+Each committed idempotent operation has one consistent outcome.
 ```
 
-Tạo lượt giữ chuyển lượng từ `A` sang `H`. Xác nhận chuyển từ `H` sang `C`. Hủy hoặc hết hạn chuyển từ `H` về `A`.
+Creating a hold moves quantity from `A` to `H`. Confirming moves from `H` to `C`. Cancelling or expiring moves from `H` to `A`.
 
-Việc quá thời hạn không tự làm dữ liệu trong database đổi trạng thái. Thiết kế phải định nghĩa ai thực hiện chuyển `EXPIRED`, khi nào xác nhận bị từ chối và cách xử lý lượng vẫn đang ở `HELD` trước khi tác vụ giải phóng hoàn tất. Chậm giải phóng có thể làm giảm lượng khả dụng tạm thời; không được vì muốn tăng khả dụng mà cấp trùng.
+Passing the deadline does not automatically change data in the database. The design must define who executes the `EXPIRED` transition, when confirmation is rejected, and how quantities still in `HELD` are treated before the release job finishes. Delayed release may temporarily reduce available quantity; never double-allocate merely to increase availability.
 
-Rủi ro `R-BL-RACE-01` là nhiều thao tác cạnh tranh làm cấp vượt hàng, trả hàng nhiều lần hoặc tạo hai kết quả cho một lượt giữ.
+Risk `R-BL-RACE-01` is multiple competing operations over-allocating stock, returning stock multiple times, or producing two outcomes for one reservation.
 
-### 7.2. Tập yêu cầu có thể kiểm chứng
+### 7.2. Verifiable Requirements Set
 
-| ID | Yêu cầu |
+| ID | Requirement |
 |---|---|
-| SEC-RACE-01 | Mọi thao tác tạo, xác nhận, hủy và hết hạn phải bảo toàn các bất biến trong phạm vi tenant và mặt hàng đã định nghĩa. |
-| SEC-RACE-02 | Server chỉ chấp nhận số lượng nguyên từ 1 tới 5, gắn tài nguyên với tenant đã kiểm tra quyền và không tin trạng thái hoặc tồn kho do client gửi. |
-| SEC-RACE-03 | Kiểm tra đủ hàng và cấp lượng giữ phải là một quyết định nguyên tử. Tạo reservation, cập nhật tồn, lưu kết quả idempotency và ghi outbox phải cùng commit trong thiết kế một kho giao dịch của ví dụ. |
-| SEC-RACE-04 | Với tồn đầu 10, không có giải phóng hoặc nhập thêm, tổng số lượng được cấp qua mọi replica không vượt 10. Đổi idempotency key không tạo thêm quyền vượt giới hạn này. |
-| SEC-RACE-05 | Cùng khóa idempotency trong phạm vi tenant, caller và thao tác, cùng nội dung chuẩn hóa, trong 24 giờ kể từ kết quả commit phải ánh xạ tới cùng thao tác. Khác nội dung bị từ chối theo mã xung đột ổn định. |
-| SEC-RACE-06 | Khi một thao tác cùng key chưa hoàn tất, request cạnh tranh phải chờ có cận hoặc nhận trạng thái chưa xác định theo hợp đồng; không tự tạo reservation thứ hai. |
-| SEC-RACE-07 | Chỉ một chuyển tiếp từ `HELD` được chấp nhận. Xác nhận chỉ được thực hiện nếu chưa hết hạn tại điểm quyết định phía server; các nhánh hủy hoặc hết hạn chỉ hoàn lượng về kho một lần. |
-| SEC-RACE-08 | Cập nhật không tác động bản ghi do điều kiện không còn đúng không được báo như một thay đổi mới thành công. Retry của kết quả đã commit phải được phân biệt với việc thắng một chuyển trạng thái mới. |
-| SEC-RACE-09 | Không trả thành công hoặc phát tác dụng phụ xác nhận ra ngoài trước commit. Message phát lại sau commit không được làm lặp tác dụng phụ trái hợp đồng. |
-| SEC-RACE-10 | Mọi writer gồm API, consumer, job hết hạn và công cụ quản trị phải tuân theo cơ chế bảo toàn bất biến. Khóa chỉ trong một process không được dùng làm bằng chứng cho cam kết nhiều replica. |
-| SEC-RACE-11 | Khi timeout hoặc process dừng quanh thời điểm commit, hệ thống phải có cách tra cứu kết quả theo định danh thao tác; không mặc định thất bại rồi tạo lại với key mới. |
-| SEC-RACE-12 | Ghi nhận được xung đột, chuyển trạng thái thắng, replay idempotency và kết quả đối soát; không ghi secret hoặc payload nhạy cảm dư thừa vào log. |
+| SEC-RACE-01 | Every create, confirm, cancel, and expire operation must preserve the invariants within the defined tenant and item scope. |
+| SEC-RACE-02 | The server accepts only integer quantities from 1 to 5, binds resources to the authorized tenant, and distrusts client-sent state or stock. |
+| SEC-RACE-03 | Checking sufficient stock and allocating the hold must be an atomic decision. Creating the reservation, updating stock, saving the idempotency result, and writing the outbox must commit together in the example's single-store design. |
+| SEC-RACE-04 | With initial stock 10, no releases or restocks, total allocated quantity across all replicas must not exceed 10. Changing idempotency keys must not grant rights beyond this limit. |
+| SEC-RACE-05 | Same idempotency key within tenant, caller, and operation scope, with the same canonical payload, within 24 hours of commit outcome must map to the same operation. Different payload is rejected with a stable conflict code. |
+| SEC-RACE-06 | While an operation with the same key is incomplete, competing requests must wait with a bound or receive an undetermined/pending status per contract; never create a second reservation. |
+| SEC-RACE-07 | Only one transition out of `HELD` is accepted. Confirmation succeeds only if unexpired at the server decision point; cancellation or expiration branches return quantity to stock only once. |
+| SEC-RACE-08 | Updates affecting zero rows because conditions no longer hold must not be reported as a newly succeeded change. Retries of committed results must be distinguished from winning a new state transition. |
+| SEC-RACE-09 | Do not return success or emit external confirmation side effects prior to commit. Messages redelivered after commit must not duplicate side effects contrary to contract. |
+| SEC-RACE-10 | All writers including APIs, consumers, expiration jobs, and admin tools must obey the invariant-preserving mechanism. In-process locks alone must not be used as evidence for multi-replica commits. |
+| SEC-RACE-11 | When timeouts or process stops occur around commit time, the system must provide result lookup by operation identifier; do not assume failure and recreate with a new key. |
+| SEC-RACE-12 | Record conflicts, winning transitions, idempotency replays, and reconciliation outcomes; do not log secrets or unnecessary sensitive payloads. |
 
-Thời hạn 24 giờ là phạm vi bảo vệ idempotency của ví dụ, không có nghĩa reservation còn hiệu lực 24 giờ. Trả lại kết quả tạo lượt giữ cũ không được gia hạn hoặc hồi sinh lượt giữ đã hết hạn. Trạng thái hiện tại phải có cách truy vấn riêng hoặc được trình bày theo hợp đồng rõ ràng.
+The 24-hour window is the example's idempotency protection window, not a 24-hour validity for the reservation. Returning an old reservation creation result must not extend or resurrect an expired reservation. Current state must be separately queryable or clearly presented per contract.
 
-Sau thời hạn bảo vệ, client không được mặc định key cũ còn ngăn thao tác mới. Hệ thống phải nêu quy tắc lưu giữ, tái sử dụng key và đối soát các request đến muộn.
+After the protection window, clients must not assume old keys still block new operations. The system must state retention rules, key reuse, and reconciliation for late requests.
 
-### 7.3. Mã giả của thao tác tạo lượt giữ
+### 7.3. Pseudocode for Creating a Reservation
 
 ```text
 reserve(authenticated_context, request):
@@ -332,119 +332,119 @@ reserve(authenticated_context, request):
     return the committed reservation result
 ```
 
-Đây là mã giả mô tả ngữ nghĩa, không phải cú pháp giao dịch chạy nguyên trạng. Việc tranh key cần tuân theo ngữ nghĩa chờ, rollback và quan sát dữ liệu đã commit của kho được chọn. Không đọc kết quả dở dang rồi xem đó là thành công.
+This pseudocode describes semantics, not directly runnable transaction syntax. Key contention must follow the waiting, rollback, and committed-read semantics of the chosen store. Do not read dirty/uncommitted results and treat them as success.
 
-Trong nhánh không đủ hàng của ví dụ, transaction được rollback và không lưu kết quả từ chối bền vững cho key. Nếu sản phẩm muốn replay cả kết quả thất bại, phải bổ sung chính sách lưu và định nghĩa liệu thao tác sau này còn được thử lại khi có hàng hay không.
+In the insufficient-stock branch of the example, the transaction rolls back and does not persist a durable rejection result for the key. If a product wants to replay failure outcomes as well, it must add a retention policy and define whether the operation can be retried later when stock arrives.
 
-Giao dịch một kho trong ví dụ không bao gồm việc gửi email hoặc gọi dịch vụ bên ngoài. Outbox chỉ tạo bản ghi cần phát cùng commit; việc xử lý tác dụng phụ nằm ở bước sau.
+The single-store transaction in the example does not include sending emails or calling external services. The outbox only creates the record to emit upon commit; side-effect processing happens in a later step.
 
-## 8. Ranh giới giao dịch, phân quyền và xử lý lỗi
+## 8. Transaction Boundaries, Authorization, and Error Handling
 
-### 8.1. Không có một transaction mặc định bao phủ mọi dịch vụ
+### 8.1. No Default Transaction Spans All Services
 
-Nếu trừ hàng ở database A rồi tạo đơn ở service B, lỗi giữa hai bước có thể để lại trạng thái treo. Một local transaction ở A không rollback được một kết quả đã được B chấp nhận.
+If stock is deducted in database A and an order is created in service B, a failure between the two steps can leave a dangling state. A local transaction in A cannot roll back an outcome already accepted by B.
 
-Thiết kế có thể dùng suất giữ với vòng đời rõ ràng, outbox, xử lý idempotent, bù trừ và đối soát. Khi đó cần nêu:
+Designs can use reservations with clear lifecycles, outboxes, idempotent processing, compensation, and reconciliation. When doing so, specify:
 
-- Trạng thái trung gian được phép tồn tại.
-- Ai sở hữu việc tiếp tục, hủy hoặc giải phóng.
-- Khi nào có thể báo thành công cho caller.
-- Bất biến an toàn nào vẫn phải giữ ngay cả khi chưa hoàn tất.
-- Cận thời gian tồn đọng và cách xử lý khi không tự phục hồi.
+- Permitted intermediate states.
+- Who owns continuation, cancellation, or release.
+- When success may be reported to the caller.
+- Which safety invariants must still hold even when incomplete.
+- Backlog age bounds and handling when self-recovery fails.
 
-Bù trừ không đồng nghĩa với chưa từng có tác dụng phụ. Một thông báo đã gửi hoặc quyền đã được sử dụng không thể mặc nhiên bị xóa khỏi thực tế bằng rollback.
+Compensation does not mean side effects never happened. A sent notification or already-consumed right cannot simply be erased from reality by a rollback.
 
-Với outbox phát ít nhất một lần, consumer phải nhận diện sự kiện trùng và thực hiện tác dụng phụ phù hợp. Nếu cập nhật dữ liệu consumer và ghi nhận đã xử lý ở cùng một database, cần bảo vệ chúng bằng cùng ranh giới nguyên tử. Nếu tác dụng phụ ở hệ thống ngoài, phải dựa vào hợp đồng idempotency hoặc đối soát tương ứng, không chỉ một cờ trong bộ nhớ.
+With at-least-once outbox delivery, consumers must recognize duplicate events and execute side effects appropriately. If consumer data updates and processed-markers share a database, protect them within the same atomic boundary. If side effects are in external systems, rely on corresponding idempotency or reconciliation contracts, not merely an in-memory flag.
 
-### 8.2. Quyền có thể thay đổi giữa kiểm tra và cập nhật
+### 8.2. Permissions Can Change Between Check and Update
 
-Một request có thể kiểm tra người dùng là chủ sở hữu, rồi đối tượng được chuyển sang chủ khác trước khi request ghi. Cần xác định quyền phải đúng ở thời điểm nào và trên phiên bản nào.
+A request may check that a user is the owner, and then the object is transferred to another owner before the request writes. Specify when permissions must hold and on which version.
 
-Nếu yêu cầu quyền phải còn đúng tại quyết định cập nhật, điều kiện quyền hoặc phiên bản liên quan cần được kiểm tra trong cùng ranh giới có hiệu lực với thay đổi. Tương tự, tenant và đối tượng phải được ràng buộc trong truy vấn cập nhật, không chỉ lấy một `object_id` rồi bỏ ngữ cảnh.
+If permissions must remain valid at the update decision, the relevant permission condition or version must be checked within the same boundary effective with the mutation. Similarly, tenant and object must be bound in the update query, rather than fetching by `object_id` alone and dropping context.
 
-Nếu quyền nằm ở dịch vụ khác hoặc có cache, cam kết “thu hồi có hiệu lực ngay lập tức ở mọi nơi” cần cơ chế nhất quán và bằng chứng riêng. Có thể có một khoảng hiệu lực theo hợp đồng, nhưng phải nêu rõ; không suy tính nguyên tử xuyên hệ thống từ một lần kiểm tra token.
+If permissions live in another service or are cached, a promise of "immediate global revocation" requires dedicated consistency mechanisms and evidence. A bounded validity window may exist per contract, but must be stated explicitly; do not infer cross-system atomicity from a single token check.
 
-### 8.3. Timeout không chứng minh rollback
+### 8.3. Timeout Does Not Prove Rollback
 
-Ba tình huống cần phân biệt:
+Distinguish three scenarios:
 
-| Điểm xảy ra lỗi | Điều có thể biết | Cách xử lý cần đặc tả |
+| Failure Point | What Can Be Known | Handling to Specify |
 |---|---|---|
-| Trước khi bắt đầu transaction | Chưa có quyết định thay đổi từ transaction đó | Có thể thử theo hợp đồng, vẫn kiểm tra idempotency |
-| Sau khi transaction rollback xác định | Thay đổi trong transaction không commit | Retry có giới hạn nếu điều kiện lỗi cho phép |
-| Sau commit nhưng trước response, hoặc kết quả commit chưa rõ | Có thể đã có reservation và sự kiện | Tra cứu theo thao tác, không cấp lại mù quáng |
+| Before transaction starts | No mutation decision occurred from that transaction | Can retry per contract, still checking idempotency |
+| After confirmed transaction rollback | Changes in transaction did not commit | Bounded retry if error conditions allow |
+| After commit but before response, or commit outcome unknown | Reservation and event may already exist | Lookup by operation, do not blindly re-allocate |
 
-Retry sau deadlock hoặc xung đột phải khởi động lại phần đọc và quyết định phù hợp trên dữ liệu hiện tại. Không tái dùng kết quả “còn hàng” đã đọc trước transaction bị hủy.
+Retries after deadlocks or conflicts must restart reading and decision evaluation on current data. Do not reuse an "in stock" conclusion read before an aborted transaction.
 
-## 9. Kiểm thử đồng thời và tiêu chí chấp nhận
+## 9. Concurrency Testing and Acceptance Criteria
 
-### 9.1. Điều khiển lịch xen kẽ thay vì chỉ tăng số request
+### 9.1. Control Interleavings Rather Than Only Increasing Request Counts
 
-Một bài kiểm thử hữu ích cần chủ động tạo các điểm tranh chấp:
+Useful tests actively create contention points:
 
-1. Chuẩn bị trạng thái dữ liệu và đồng hồ kiểm thử.
-2. Dùng barrier hoặc điểm đồng bộ trong môi trường thử để các thao tác cùng đến trước quyết định cạnh tranh.
-3. Cho chúng tiếp tục theo các thứ tự cần kiểm chứng.
-4. Đợi mọi transaction và tác vụ liên quan hoàn tất hoặc hết hạn thử.
-5. Đối chiếu kết quả với bất biến ở database và các điểm phát tác dụng phụ.
+1. Prepare data state and test clock.
+2. Use barriers or synchronization points in the test environment so operations arrive together right before the competing decision.
+3. Let them proceed in the orders to be verified.
+4. Wait for all related transactions and jobs to finish or time out.
+5. Reconcile outcomes against invariants in the database and at side-effect emission points.
 
-Chỉ thêm một khoảng sleep hoặc chạy tải lớn rồi hy vọng lỗi xuất hiện sẽ làm kiểm thử khó tái lập. Điểm đồng bộ và cơ chế gây lỗi chỉ thuộc môi trường kiểm thử, không được tạo đường điều khiển tùy ý trong sản phẩm.
+Simply adding a sleep or running high load hoping bugs appear makes tests hard to reproduce. Synchronization points and fault-injection hooks belong only in test environments, never creating arbitrary control paths in production.
 
-Cần chạy qua nhiều replica khi yêu cầu có phạm vi nhiều replica. Một bài kiểm thử chỉ gọi hàm trong một process không chứng minh cơ chế khóa hoặc transaction hoạt động trên toàn bộ đường ghi.
+Tests must run across multiple replicas when requirements cover multiple replicas. A test calling functions within a single process does not prove locking or transactions work across all write paths.
 
-### 9.2. Ma trận kiểm chứng cho ví dụ
+### 9.2. Verification Matrix for the Example
 
-| Ca kiểm thử | Thiết lập và kích thích | Kết quả mong đợi |
+| Test Case | Setup and Stimulus | Expected Outcome |
 |---|---|---|
-| T01 — Tranh lượng hàng | Tồn đầu 10; 100 request hợp lệ, key khác nhau, mỗi request giữ 1; không hết hạn, không lỗi hạ tầng và không có giới hạn khác chặn trước | Đúng 10 reservation mới được chấp nhận; tổng lượng giữ 10, khả dụng 0 |
-| T02 — Cùng idempotency key | Nhiều request cùng tenant, caller, key và nội dung khi đủ hàng | Chỉ một reservation được tạo và chỉ trừ một lần; các response tuân theo quy tắc replay hoặc pending |
-| T03 — Key khác nội dung | Hai request cùng phạm vi key nhưng khác số lượng | Có nhiều nhất một nội dung thắng quyền sở hữu; request xung đột không tạo thêm reservation |
-| T04 — Xác nhận và hủy | Hai thao tác hợp lệ cạnh tranh trên một reservation `HELD` chưa hết hạn | Chỉ một nhánh rời `HELD` thắng; không vừa cộng tồn vừa xác nhận bán |
-| T05 — Xác nhận và hết hạn | Điều khiển đồng hồ quanh hạn, cho job và request cùng tranh trạng thái | Không xác nhận sau điểm hết hạn theo quy tắc; job chỉ hết hạn khi đã đến hạn; không có hai kết quả |
-| T06 — Giải phóng lặp | Job hoặc request hủy được gửi lại nhiều lần | Tồn chỉ được cộng lại một lần cho lượng giữ đó |
-| T07 — Lỗi trước commit | Dừng xử lý sau khi trừ hàng nhưng trước khi transaction commit | Transaction không để lại reservation hoặc trừ tồn riêng lẻ sau rollback |
-| T08 — Mất response | Commit thành công rồi làm mất phản hồi; client gửi lại cùng key | Trả hoặc tra được kết quả cũ; không tạo reservation mới |
-| T09 — Nhiều writer | API, consumer và job trên các replica cùng tác động tài nguyên | Các bất biến vẫn đúng; không có đường ghi bỏ qua cơ chế chung |
-| T10 — Version cũ | Hai cập nhật cùng dựa vào một phiên bản | Không âm thầm ghi đè; nhánh thua xử lý xung đột theo hợp đồng |
-| T11 — Message trùng | Phát lại cùng sự kiện sau commit | Không tạo tác dụng phụ trùng trái hợp đồng; có bằng chứng nhận diện sự kiện |
-| T12 — Lease cũ | Với thiết kế dùng lease, cho writer cũ tiếp tục sau khi quyền đã chuyển | Writer cũ không được làm thay đổi dữ liệu dựa trên quyền đã hết hiệu lực |
-| T13 — Ranh giới tenant và quyền | Đổi tenant tự khai hoặc làm quyền/chủ sở hữu thay đổi trước quyết định | Không thay đổi tài nguyên ngoài quyền theo ngữ nghĩa đã cam kết |
-| T14 — Số lượng bất hợp lệ | Gửi 0, số âm, vượt mức hoặc giá trị ngoài miền biểu diễn | Bị từ chối trước thay đổi; không làm tăng tồn bằng phép trừ số âm |
+| T01 — Contending for stock | Initial stock 10; 100 valid requests, distinct keys, each reserving 1; no expirations, no infra errors, no earlier limits blocking | Exactly 10 new reservations accepted; total held 10, available 0 |
+| T02 — Same idempotency key | Multiple requests with same tenant, caller, key, and payload when stock suffices | Only one reservation created and deducted once; responses follow replay or pending rules |
+| T03 — Key with different payload | Two requests sharing key scope with different quantities | At most one payload wins ownership; conflicting request creates no extra reservation |
+| T04 — Confirm and cancel | Two valid operations race on one unexpired `HELD` reservation | Only one branch leaving `HELD` wins; never both return stock and confirm sale |
+| T05 — Confirm and expire | Control clock around deadline, race expiration job and request | No confirmation past expiry per rule; job only expires when due; never two outcomes |
+| T06 — Repeated release | Job or cancel request sent multiple times | Stock returned at most once for that held quantity |
+| T07 — Pre-commit fault | Stop execution after deducting stock but before transaction commits | Transaction leaves no orphaned reservation or isolated stock deduction after rollback |
+| T08 — Lost response | Commit succeeds then response drops; client retries same key | Returns or looks up old outcome; no new reservation created |
+| T09 — Multiple writers | API, consumer, and job across replicas mutate resource concurrently | Invariants hold; no write path bypasses shared mechanism |
+| T10 — Stale version | Two updates rely on the same version | No silent overwrite; losing branch handles conflict per contract |
+| T11 — Duplicate message | Replay same event after commit | Creates no duplicate side effects contrary to contract; evidence of event recognition |
+| T12 — Stale lease | For lease-based designs, let old writer continue after ownership shifted | Old writer cannot mutate data based on expired authority |
+| T13 — Tenant and permission boundaries | Spoof declared tenant or change permissions/ownership before decision | No out-of-scope resource changes per committed semantics |
+| T14 — Invalid quantities | Send 0, negative, over-limit, or out-of-range values | Rejected before mutation; never increases stock via subtracting negative numbers |
 
-T01 phải đếm **reservation mới và lượng được cấp**, không chỉ số response thành công. T02 có thể có nhiều response replay thành công nhưng vẫn chỉ một reservation; đây là hành vi đúng.
+T01 must count **new reservations and allocated quantities**, not only successful HTTP responses. T02 may have multiple successful replay responses yet still only one reservation; that is correct behavior.
 
-Sau mỗi ca, kiểm tra cả dữ liệu tồn, tập reservation, trạng thái idempotency và outbox. Nếu thông báo đã phát hoặc consumer đã tạo kết quả, phải đối chiếu các tác dụng phụ đó.
+After each case, check inventory data, reservation set, idempotency state, and outbox. If notifications were emitted or consumers produced results, reconcile those side effects.
 
-### 9.3. Bằng chứng và giới hạn của kiểm thử
+### 9.3. Evidence and Limits of Testing
 
-Báo cáo nên ghi số replica, mức cô lập, trạng thái đầu, số request, lịch xen kẽ, điểm gây lỗi, clock và kết quả cuối. Với lỗi timing, cần lưu trace đủ để tái hiện thứ tự quyết định mà không ghi secret.
+Reports should document replica count, isolation level, initial state, request count, interleaving schedule, fault-injection points, clock, and final state. For timing bugs, retain traces sufficient to reproduce decision ordering without logging secrets.
 
-Một lần chạy không phát hiện vi phạm chưa chứng minh mọi lịch xen kẽ đều an toàn. Bằng chứng cần kết hợp thiết kế bất biến, ràng buộc thực thi và các ca cạnh tranh có chủ đích.
+One run finding no violations does not prove every interleaving is safe. Evidence must combine invariant design, execution constraints, and targeted concurrency cases.
 
-Khi có xung đột hợp lệ, cũng cần đo thời gian chờ, deadlock, số retry và tỷ lệ hoàn thành. Thiết kế đúng về an toàn nhưng giữ khóa vô hạn có thể làm hệ thống mất khả năng phục vụ. Cận chờ và hành vi lỗi phải có trong hợp đồng vận hành.
+Under valid contention, also measure wait times, deadlocks, retry counts, and completion rates. A design that is safe but holds locks indefinitely can cause denial of service. Wait bounds and failure behaviors must be in the operational contract.
 
-## 10. Liên kết yêu cầu với rủi ro và kiến trúc
+## 10. Linking Requirements to Risks and Architecture
 
-| Rủi ro hoặc mục tiêu | Yêu cầu | Quyết định kiến trúc | Bằng chứng |
+| Risk or Goal | Requirement | Architectural Decision | Evidence |
 |---|---|---|---|
-| R-BL-RACE-01: Cấp vượt hàng | SEC-RACE-01, 03, 04 | Cấp hàng có điều kiện trong transaction | T01, T09 và phương trình bảo toàn lượng |
-| Tạo hai reservation do retry | SEC-RACE-05, 06, 11 | Khóa nghiệp vụ duy nhất, lưu kết quả và đối soát | T02, T03, T08 |
-| Xác nhận và hoàn hàng cùng thắng | SEC-RACE-07, 08 | Chuyển trạng thái có điều kiện cùng cập nhật lượng | T04, T05, T06 |
-| Phát xác nhận cho transaction rollback | SEC-RACE-03, 09 | Outbox cùng commit, consumer có xử lý trùng | T07, T11 |
-| Khóa cục bộ bỏ sót writer khác | SEC-RACE-10 | Cơ chế dùng chung và kiểm soát mọi đường ghi | T09, T12 |
-| Dùng dữ liệu client để vượt phạm vi | SEC-RACE-02 | Ràng buộc tenant, quyền, số lượng ở server | T13, T14 |
+| R-BL-RACE-01: Over-allocation | SEC-RACE-01, 03, 04 | Conditional allocation within transaction | T01, T09 and conservation equation |
+| Creating two reservations on retry | SEC-RACE-05, 06, 11 | Unique business key, result persistence, and reconciliation | T02, T03, T08 |
+| Confirm and return stock both win | SEC-RACE-07, 08 | Conditional state transition with quantity update | T04, T05, T06 |
+| Emitting confirmation for rolled-back transaction | SEC-RACE-03, 09 | Outbox committed together, deduplicating consumer | T07, T11 |
+| Local lock misses other writers | SEC-RACE-10 | Shared mechanism and control over all write paths | T09, T12 |
+| Using client data to bypass scope | SEC-RACE-02 | Server-side tenant, permission, and quantity binding | T13, T14 |
 
-Trong vòng đời phát triển, thay đổi schema, thêm job hoặc thêm một endpoint cũng có thể mở đường ghi mới. Cần xem lại ranh giới nguyên tử và các ca kiểm thử tương ứng, không chỉ kiểm tra request mới có xác thực hay không.
+During the development lifecycle, schema changes, adding jobs, or adding an endpoint can open a new write path. Re-examine atomic boundaries and corresponding tests, rather than checking only whether the new request authenticates.
 
-## 11. Logging và xử lý vận hành
+## 11. Logging and Operational Handling
 
-Thông tin hữu ích để điều tra gồm:
+Useful information for investigation includes:
 
 ```text
 request_id, operation_reference
-resource_reference trong phạm vi được phép ghi log
+resource_reference within loggable scope
 operation_type
-expected_version, observed_version nếu phù hợp
+expected_version, observed_version if applicable
 transition_from, transition_to
 decision = committed | replayed | rejected | pending | uncertain
 reason = insufficient_stock | state_conflict | version_conflict | ...
@@ -452,45 +452,45 @@ transaction_or_event_reference
 lock_wait_duration, retry_count
 ```
 
-Không cần đưa raw idempotency key, credential hoặc toàn bộ payload vào log. Nếu cần định danh để tương quan, dùng biểu diễn nội bộ được bảo vệ và chính sách lưu giữ phù hợp.
+There is no need to put raw idempotency keys, credentials, or full payloads into logs. If correlation identifiers are needed, use protected internal representations with appropriate retention policies.
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-- Số xung đột version, trạng thái và idempotency.
-- Thời gian chờ khóa, transaction timeout, deadlock và retry.
-- Số thao tác chưa xác định kết quả hoặc chờ đối soát.
-- Số reservation hết hạn chưa được giải phóng và tuổi tồn đọng.
-- Sai lệch giữa tồn kho, lượng giữ, lượng bán và các sự kiện liên quan.
-- Tác dụng phụ trùng hoặc sự kiện bị phát hiện lặp.
+- Version, state, and idempotency conflict counts.
+- Lock wait time, transaction timeouts, deadlocks, and retries.
+- Count of operations with undetermined outcomes or pending reconciliation.
+- Unreleased expired reservations and backlog age.
+- Discrepancies between inventory, held quantities, sold quantities, and related events.
+- Duplicate side effects or detected duplicate events.
 
-Không gắn mọi request ID hay user ID thành nhãn metric không giới hạn. Tỷ lệ xung đột tăng có thể do tải hợp lệ, lỗi client hoặc lạm dụng; cần kết hợp dữ liệu nghiệp vụ và tình trạng hệ thống.
+Do not attach arbitrary request IDs or user IDs as unbounded metric labels. Rising conflict rates may stem from legitimate load, client bugs, or abuse; combine business data with system health.
 
-Công cụ sửa dữ liệu cũng phải giữ bất biến và có audit. Một lệnh quản trị cộng tồn để “sửa nhanh” có thể che sai lệch hoặc làm lượng được cấp vượt nguồn hàng. Khi phát hiện vi phạm, cần cô lập đường gây lỗi, đối soát thao tác và sửa theo quy trình có thể kiểm chứng.
+Data-repair tools must also preserve invariants and produce audit trails. An admin command adding stock as a "quick fix" can hide discrepancies or push allocated units past source supply. When a violation is detected, isolate the faulty path, reconcile operations, and remediate through a verifiable process.
 
-## 12. Các lỗi đặc tả thường gặp
+## 12. Common Specification Errors
 
-| Phát biểu | Điểm thiếu | Cách viết rõ hơn |
+| Statement | Missing Element | How to Write Clearer |
 |---|---|---|
-| “Dùng lock để chống race” | Chưa có phạm vi, writer và bất biến | Nêu tài nguyên được bảo vệ, điểm quyết định và mọi đường ghi |
-| “Có transaction là đủ” | Chưa xét mức cô lập và dữ liệu ngoài transaction | Chỉ ra cơ chế bảo vệ điều kiện cạnh tranh và giới hạn ranh giới |
-| “Có idempotency nên không bán vượt” | Hai thao tác khác nhau vẫn tranh cùng lượng hàng | Giữ riêng yêu cầu chống lặp và bất biến tài nguyên |
-| “Tồn cuối không âm là đạt” | Có thể mất cập nhật nhưng đã cấp vượt | Đối chiếu tổng lượng cấp và phương trình bảo toàn |
-| “Timeout thì làm lại từ đầu” | Có thể đã commit | Đối soát theo thao tác và giữ nguyên danh tính retry |
-| “Job chỉ chạy một lần theo lịch” | Có thể trùng lịch, restart hoặc redelivery | Thiết kế chuyển trạng thái và tác dụng phụ chịu được lặp |
-| “Lease còn hạn lúc bắt đầu là an toàn” | Writer cũ có thể tiếp tục sau khi mất quyền | Kiểm soát quyền ghi tại tài nguyên đích và ngăn writer cũ |
-| “Giảm tốc độ request sẽ hết lỗi” | Hai request vẫn có thể đụng nhau | Bảo vệ tính nguyên tử; dùng rate limit để kiểm soát tải |
-| “Cập nhật 0 bản ghi vẫn trả thành công” | Nhầm không thắng điều kiện với đã thực hiện thay đổi | Phân biệt replay, trạng thái hiện tại và chuyển trạng thái mới |
+| "Use locks to prevent races" | Missing scope, writers, and invariants | State protected resource, decision point, and all write paths |
+| "Transactions are enough" | Ignores isolation level and external data | Specify mechanism guarding competing conditions and boundary limits |
+| "Idempotency prevents overselling" | Two distinct operations still compete for the same stock | Keep deduplication requirements and resource invariants separate |
+| "Non-negative final stock passes" | Updates may be lost while overselling occurred | Reconcile total allocated quantity and conservation equation |
+| "On timeout, start over" | May have already committed | Reconcile by operation and preserve retry identity |
+| "Scheduled job runs only once" | Overlapping schedules, restarts, or redeliveries can occur | Design state transitions and side effects to tolerate repetition |
+| "Lease valid at start is safe" | Old writer can continue after losing authority | Control write authority at target resource and block stale writers |
+| "Throttling requests fixes the bug" | Two requests can still collide | Protect atomicity; use rate limits to control load |
+| "Updating 0 rows still returns success" | Confuses losing condition with executing mutation | Distinguish replay, current state, and new state transition |
 
-## 13. Bài tập áp dụng
+## 13. Practice Exercise
 
-Bạn thiết kế hệ thống đăng ký sự kiện có 100 chỗ, hỗ trợ giữ chỗ 5 phút, xác nhận và hủy. Hãy viết một tập yêu cầu gồm:
+You are designing an event registration system with 100 seats supporting 5-minute holds, confirmation, and cancellation. Write a requirement set covering:
 
-1. Các bất biến về lượng chỗ và chuyển trạng thái.
-2. Phạm vi tenant, người đăng ký, idempotency key và thời hạn bảo vệ.
-3. Ranh giới nguyên tử cho giữ chỗ, xác nhận, hủy và hết hạn.
-4. Cách xử lý hai request khác key nhưng cùng tranh chỗ cuối.
-5. Hành vi khi commit thành công nhưng mất response, job chạy lặp hoặc writer cũ quay lại.
-6. Ca kiểm thử có barrier, một ca chuyển trạng thái cạnh tranh và một ca tác dụng phụ trùng.
-7. Chuỗi truy vết từ rủi ro tới yêu cầu, quyết định kiến trúc và bằng chứng.
+1. Invariants on seat counts and state transitions.
+2. Scope of tenant, registrant, idempotency key, and protection window.
+3. Atomic boundaries for holding, confirming, cancelling, and expiring.
+4. Handling two requests with different keys competing for the last seat.
+5. Behavior when commit succeeds but response is lost, jobs run repeatedly, or an old writer returns.
+6. A test case with barriers, a competing state-transition case, and a duplicate side-effect case.
+7. Traceability chain from risk to requirement, architectural decision, and evidence.
 
-Tự kiểm tra: **Nếu đảo thứ tự hai thao tác hợp lệ, hệ thống có thể cho kết quả nào, và trong mọi kết quả được phép thì bất biến nào vẫn phải đúng?** Nếu tài liệu chỉ mô tả từng request độc lập, cần bổ sung hành vi khi chúng cùng tranh một tài nguyên.
+Self-check: **If you swap the order of two valid operations, which outcomes can the system produce, and in every permitted outcome which invariants must still hold?** If documentation describes only each request in isolation, add behavior for when they compete for the same resource.

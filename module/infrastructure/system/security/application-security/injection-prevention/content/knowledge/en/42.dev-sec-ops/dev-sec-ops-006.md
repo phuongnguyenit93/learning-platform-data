@@ -1,43 +1,43 @@
-# Pre-commit review: kiểm tra nguy cơ injection trước khi tạo commit
+# Pre-commit review: checking injection risks before creating a commit
 
-## 1. Pre-commit review là gì?
+## 1. What is pre-commit review?
 
-**Pre-commit review** là quy trình kiểm tra tập thay đổi mà lập trình viên sắp ghi thành một Git commit, nhằm phát hiện sớm lỗi chất lượng và bảo mật trước khi chúng đi vào lịch sử repository hoặc pull request. Trong DevSecOps, đây là một lớp *shift-left*: đưa những kiểm tra nhanh, nhất quán và có thể tái hiện về gần thời điểm viết code.
+**Pre-commit review** is the process of inspecting the set of changes a developer is about to record into a Git commit, catching quality and security bugs early before they enter repository history or pull requests. In DevSecOps, it acts as a *shift-left* layer: bringing fast, consistent, reproducible checks close to the moment code is written.
 
-Bài thuộc chương **DevSecOps**, mô-đun **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Phạm vi mô-đun là phòng chống injection khi dữ liệu không tin cậy bị diễn giải thành **lệnh, truy vấn hoặc cú pháp thực thi**: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; các kỹ thuật bao gồm parameterization, output encoding, kiểm thử và phòng vệ theo từng ngữ cảnh.
+This lesson belongs to the **DevSecOps** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module scope covers preventing injection when untrusted data is interpreted as **commands, queries, or executable syntax**: SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection; techniques include parameterization, output encoding, testing, and context-specific defenses.
 
-Tại thời điểm pre-commit, reviewer và công cụ có thể tập trung vào **những dòng, hàm, API hoặc dependency vừa thay đổi** để tìm đường đi từ dữ liệu không tin cậy tới những sink có quyền diễn giải nó. Các bài kiểm tra như whitespace/lint, secret detection, Semgrep/SAST, unit security tests và dependency manifest checks có thể chạy tự động, nhưng **không thay thế** review ngữ nghĩa, security tests tích hợp và kiểm soát trên CI.
+At pre-commit time, reviewers and tools can focus on **just-modified lines, functions, APIs, or dependencies** to trace paths from untrusted data to sinks capable of interpreting it. Checks such as whitespace/lint, secret detection, Semgrep/SAST, unit security tests, and dependency manifest checks can run automatically, yet **never replace** semantic review, integration security tests, and CI controls.
 
-### Ba kết quả phải phân biệt
+### Three outcomes to distinguish
 
-- **PASS kỹ thuật:** những checks đã cấu hình chạy và không phát hiện vấn đề thuộc phạm vi được kiểm tra.
-- **REVIEW REQUIRED:** một finding cần con người xác minh nguồn dữ liệu, sink hoặc chính sách.
-- **BLOCK:** kiểm tra phát hiện một invariant bị phá, chẳng hạn SQL value ghép thẳng vào query string hoặc secret xác nhận đã bị stage.
+- **Technical PASS:** configured checks ran and found no issues within the inspected scope.
+- **REVIEW REQUIRED:** a finding requires a human to verify data provenance, sink, or policy.
+- **BLOCK:** a check detected a broken invariant, such as a SQL value concatenated directly into a query string or a confirmed secret staged.
 
-**“Pre-commit PASS” không đồng nghĩa “commit không có injection”.** Công cụ chỉ quan sát một phần code và chính sách đang áp dụng.
+**"Pre-commit PASS" does not equate to "the commit has no injection".** Tools only observe part of the code and active policies.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-1. Hiểu staged changes, index, working tree và ảnh hưởng của partial staging.
-2. Xây dựng checklist code review chống injection dùng được trước commit.
-3. Phân loại source, propagation, sink và sanitizer theo đúng context.
-4. Chọn những checks phù hợp với thời gian chờ của local hook.
-5. Tổ chức hook, pre-commit framework và CI trong một pipeline thống nhất.
-6. Xử lý false positives, findings, suppressions và exceptions có kiểm soát.
-7. Kiểm tra SQL/NoSQL, command, LDAP/XPath, template, DOM/XSS và AI tool boundaries.
-8. Thiết kế regression tests có oracle kiểm tra **data/code separation** và side effects.
-9. Tránh lộ secrets khi chạy scanners, log hoặc debug output.
-10. Định nghĩa các điều kiện hoàn tất review mà không dựa vào một checkbox hình thức.
+1. Understand staged changes, index, working tree, and the impact of partial staging.
+2. Build a practical pre-commit anti-injection code review checklist.
+3. Classify sources, propagation, sinks, and sanitizers in their exact context.
+4. Choose checks suited to local hook latency budgets.
+5. Organize hooks, pre-commit frameworks, and CI into one unified pipeline.
+6. Handle false positives, findings, suppressions, and controlled exceptions.
+7. Inspect SQL/NoSQL, command, LDAP/XPath, template, DOM/XSS, and AI tool boundaries.
+8. Design regression tests with oracles verifying **data/code separation** and side effects.
+9. Avoid leaking secrets when running scanners, logs, or debug output.
+10. Define completion criteria for reviews without relying on a rubber-stamp checkbox.
 
-## 2. Mô hình threat: điều gì có thể lọt vào commit?
+## 2. Threat model: what can slip into a commit?
 
-Một thay đổi nhỏ có thể đặt dữ liệu không tin cậy vào một interpreter:
+A small change can place untrusted data into an interpreter:
 
 ```mermaid
 flowchart TD
   A["HTTP, queue, DB, file, tool output"] --> B["Input processing"]
   B --> C["Modified code path"]
-  C --> D{"Sink cuối?"}
+  C --> D{"Final sink?"}
   D -->|"SQL/NoSQL"| E["Query grammar"]
   D -->|"Shell/argv"| F["Command + option grammar"]
   D -->|"HTML/JS/CSS/URL"| G["Browser parsers"]
@@ -51,66 +51,66 @@ flowchart TD
   J --> K["Pre-commit checks + PR review + CI"]
 ```
 
-Các ví dụ thay đổi cần lưu ý:
+Examples of changes to watch:
 
-- Một endpoint nhận thêm filter và ghép `req.query.sort` vào `ORDER BY`.
-- Một wrapper bỏ tham số bind và dùng string interpolation.
-- Một job worker chuyển từ `execFile` sang `exec`.
-- Một component đổi `textContent` thành `innerHTML` để hỗ trợ formatting.
-- Một template renderer thêm filter `safe` hoặc `raw`.
-- Một XML/LDAP/XPath integration tự ghép expression từ client input.
-- Một AI workflow bắt đầu gọi công cụ dựa trực tiếp trên JSON do model tạo.
-- Một test hoặc config vô tình chứa API key/private credential.
-- Một dependency update làm thay đổi default sanitizer/parser behavior.
+- An endpoint adds a filter and concatenates `req.query.sort` into `ORDER BY`.
+- A wrapper drops bind parameters and uses string interpolation.
+- A job worker switches from `execFile` to `exec`.
+- A component switches `textContent` to `innerHTML` to support formatting.
+- A template renderer adds a `safe` or `raw` filter.
+- An XML/LDAP/XPath integration concatenates expressions from client input.
+- An AI workflow begins invoking tools directly from model-generated JSON.
+- A test or config accidentally contains an API key/private credential.
+- A dependency update changes default sanitizer/parser behavior.
 
-### Đừng chỉ tìm “payload”
+### Do not just look for "payloads"
 
-Code review dựa trên **đường dữ liệu và semantics của sink**. Không phải cứ thấy ký tự `'`, `;` hoặc `<` là có injection; và một nguồn dữ liệu hoàn toàn không có những ký tự đó vẫn có thể điều khiển identifier, operator, URL, tool hoặc file path.
+Code review relies on **data paths and sink semantics**. Seeing `'`, `;`, or `<` does not always mean injection; conversely, a data source completely devoid of those characters can still control an identifier, operator, URL, tool, or file path.
 
-## 3. Staged diff là đối tượng thực tế của commit
+## 3. The staged diff is the real object of a commit
 
-Git phân biệt:
+Git distinguishes:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| **Working tree** | Nội dung hiện đang được sửa trong thư mục làm việc |
-| **Index / staging area** | Snapshot được chọn để tạo commit tiếp theo |
-| **HEAD** | Commit hiện tại làm cơ sở so sánh |
-| **Untracked file** | File chưa được thêm vào index, mặc định không nằm trong commit |
-| **Partial staging** | Chỉ một số hunks của file được stage |
-| **Commit tree** | Nội dung đã thực sự được ghi vào lịch sử Git |
+| **Working tree** | Contents currently edited in the working directory |
+| **Index / staging area** | Snapshot selected to form the next commit |
+| **HEAD** | Current commit serving as comparison baseline |
+| **Untracked file** | File not yet added to the index; excluded from commit by default |
+| **Partial staging** | Only some hunks of a file are staged |
+| **Commit tree** | Contents actually recorded into Git history |
 
-Ví dụ:
+Examples:
 
 ```sh
-# Chỉ xem phần đã stage.
+# View only what is staged.
 git diff --cached --stat
 git diff --cached --name-status
 git diff --cached --check
 git diff --cached --unified=5
 
-# So phần chưa stage, có thể khác phần sắp commit.
+# Compare unstaged changes, which may differ from what is about to be committed.
 git diff --unified=5
 
-# Kiểm tra những file chưa được Git theo dõi.
+# Inspect files untracked by Git.
 git status --short
 ```
 
-`--cached` có nghĩa là **so sánh index với HEAD**, không phải mọi sửa đổi của working tree.
+`--cached` means **comparing the index against HEAD**, not all edits in the working tree.
 
-### Vì sao partial staging là bẫy?
+### Why is partial staging a trap?
 
-Một lập trình viên có thể đã sửa SQL injection trong working tree nhưng chỉ stage dòng cũ hoặc một phần của fix. IDE/Linter chạy trên working tree có thể PASS, trong khi commit snapshot chứa mã lỗi. Ngược lại, working tree có một thay đổi đang dở và index chỉ chứa phần hợp lệ.
+A developer may have fixed SQL injection in the working tree yet staged only the old line or half of the fix. An IDE/linter running against the working tree may PASS while the commit snapshot contains the flawed code. Conversely, the working tree may hold half-finished edits while the index contains only valid code.
 
-**Đối với kiểm tra bắt buộc cho commit, kết luận phải phản ánh đúng nội dung staged.** Những tools đọc working tree có thể cần cơ chế tạm ẩn unstaged hunks, đọc Git index hoặc chạy trên một snapshot riêng; pre-commit framework có hành vi cụ thể theo phiên bản và cách nó xử lý file đã stage. Không suy rằng mọi hook mặc định luôn quét đúng commit tree.
+**For mandatory commit checks, conclusions must reflect exact staged contents.** Tools reading the working tree may need mechanisms to stash unstaged hunks temporarily, read the Git index, or run on a separate snapshot; the pre-commit framework has version-specific behavior in how it handles staged files. Never assume every hook reads the Git commit tree by default.
 
-## 4. Quy trình năm bước trước khi commit
+## 4. Five-step pre-commit workflow
 
-1. **Xem phạm vi:** file paths, additions/deletions, dependency/config/test changes.
-2. **Review thủ công:** tìm source → transforms → sinks ở những dòng được sửa và functions liên quan.
-3. **Chạy kiểm tra nhanh:** formatting, secret scanning, lint, targeted SAST và targeted tests.
-4. **Xử lý findings:** sửa nguyên nhân, bổ sung regression, xác minh false positives và review ngoại lệ.
-5. **Đối chiếu snapshot:** kiểm tra lại staged diff, chạy local checks rồi để CI kiểm tra commit khi push/PR.
+1. **Inspect scope:** file paths, additions/deletions, dependency/config/test changes.
+2. **Manual review:** trace source → transforms → sinks across modified lines and related functions.
+3. **Run fast checks:** formatting, secret scanning, lint, targeted SAST, and targeted tests.
+4. **Resolve findings:** fix root causes, add regressions, verify false positives, and review exceptions.
+5. **Reconcile snapshot:** re-check the staged diff, rerun local checks, and let CI verify the commit on push/PR.
 
 ```mermaid
 flowchart TD
@@ -127,63 +127,63 @@ flowchart TD
   I -->|"Yes"| J["Merge according to approvals"]
 ```
 
-### Quy tắc thực hành
+### Practical rules
 
-- Review **thay đổi trong contract của API** lẫn implementation; lỗi có thể nằm ở caller cũ khi thay đổi làm input mới đi vào sink cũ.
-- Không coi comments/strings chứa ví dụ về injection là vulnerability nếu chúng không được thực thi.
-- Không tự bỏ một finding chỉ vì “unit test hiện tại vẫn xanh”; test có thể thiếu negative cases.
-- Khi sửa code an toàn, **re-stage đúng file/hunk** rồi chạy lại kiểm tra.
-- Không ghi “all files clean” nếu scanner chỉ chạy trên files changed.
+- Review **API contract changes** as well as implementations; a flaw can sit in an old caller when a change feeds new input into an old sink.
+- Do not treat comments/strings containing injection examples as vulnerabilities if they are never executed.
+- Do not dismiss a finding solely because "existing unit tests pass"; tests may lack negative cases.
+- After applying a security fix, **re-stage the exact files/hunks** and rerun checks.
+- Never report "all files clean" if the scanner ran only on changed files.
 
-## 5. Pre-commit hook không phải security boundary tin cậy
+## 5. Pre-commit hooks are not a trusted security boundary
 
-Local Git hook là **công cụ hỗ trợ lập trình viên**, không phải kiểm soát phòng thủ cuối cùng:
+Local Git hooks are **developer productivity aids**, not final defensive controls:
 
-- Mỗi lập trình viên có thể chưa cài hook hoặc cài bản cũ.
-- `git -c core.hooksPath=...` và cách cấu hình repository có thể thay đổi hook được dùng.
-- `git commit --no-verify` có thể bỏ qua `pre-commit`/`commit-msg` hooks.
-- Một số Git clients/CI paths có thể tạo commits theo cách khác.
-- Local files/dependencies có thể bị sửa; không có bảo đảm một tool tự khai PASS là đáng tin.
-- Có thể chạy scan trên working tree thay vì staged index.
-- Một commit có thể được tạo từ API/bot/branch khác.
-- Một lỗi không có detector/taint model vẫn có thể không được phát hiện.
+- Individual developers may not have hooks installed or may run outdated versions.
+- `git -c core.hooksPath=...` and repository configuration can alter which hooks run.
+- `git commit --no-verify` bypasses `pre-commit`/`commit-msg` hooks.
+- Some Git clients/CI paths create commits differently.
+- Local files/dependencies can be modified; there is no guarantee a self-reported PASS is trustworthy.
+- Scans may execute against the working tree instead of the staged index.
+- Commits may originate from APIs/bots/other branches.
+- Bugs without detectors/taint models can still slip through.
 
-### Ranh giới bắt buộc là phía server
+### Mandatory boundaries live server-side
 
-Dùng **protected branches, required CI checks, review approvals và policy thực thi ở repository platform**. CI phải quét **revision/merge candidate thực tế**, không chỉ một bản cũ; tổ chức cần cấu hình stale approvals, force-push, branch rules, merge queues và bypass roles theo nền tảng.
+Use **protected branches, required CI checks, review approvals, and policies enforced by the repository platform**. CI must scan the **actual revision/merge candidate**, not an outdated one; organizations must configure stale approvals, force-push, branch rules, merge queues, and bypass roles per platform.
 
-**Dù CI cũng không chứng minh code không có injection.** Nó là checkpoint có thể enforce và ghi lại bằng chứng; security design/code review vẫn cần.
+**Even CI does not prove code has zero injection.** It is an enforceable checkpoint recording evidence; security design/code review remains necessary.
 
-## 6. Phân công việc giữa local hooks, PR và CI
+## 6. Dividing work across local hooks, PRs, and CI
 
-| Phân lớp | Việc phù hợp | Vì sao |
+| Layer | Best suited for | Why |
 | --- | --- | --- |
-| Pre-commit local | Whitespace, syntax, fast lint, secret patterns, targeted SAST | Phản hồi nhanh |
-| Pre-push local | Tests nhiều hơn, compile/typecheck theo project | Ít làm chậm từng commit |
-| PR review | Threat model, authorization, source-to-sink reasoning, business flows | Cần ngữ cảnh |
-| CI bắt buộc | Re-run scanners/tests trên revision chuẩn, build, lockfile/dependency checks | Enforce, lưu evidence |
-| Scheduled security | Full repository scans, deep SAST, fuzzing, dependency monitoring | Tốn tài nguyên hơn |
-| Staging/runtime | Dynamic integration, egress/file audit, browser behavior | Kiểm chứng hành vi thật |
-| Production | Telemetry, policy drift, anomaly triage, incident handling | Theo dõi phần còn lại |
+| Local pre-commit | Whitespace, syntax, fast lint, secret patterns, targeted SAST | Rapid feedback |
+| Local pre-push | Larger tests, project-wide compile/typecheck | Less slowdown per commit |
+| PR review | Threat model, authorization, source-to-sink reasoning, business flows | Needs context |
+| Mandatory CI | Rerun scanners/tests on canonical revision, build, lockfile/dependency checks | Enforces, stores evidence |
+| Scheduled security | Full repository scans, deep SAST, fuzzing, dependency monitoring | Higher resource cost |
+| Staging/runtime | Dynamic integration, egress/file audits, browser behavior | Verifies real behavior |
+| Production | Telemetry, policy drift, anomaly triage, incident handling | Monitors residual risk |
 
-**Chọn scope theo thời gian và mức rủi ro.** Một pre-commit hook kéo hàng GB dependencies hoặc chạy fuzzing hàng giờ thường bị bỏ qua và không ổn định. Thay vì ép mọi việc vào hook, phân tầng và giữ CI là nguồn kết luận bắt buộc.
+**Choose scope by latency budget and risk.** A pre-commit hook pulling gigabytes of dependencies or fuzzing for hours will be bypassed and prove unstable. Instead of cramming everything into hooks, layer checks and keep CI as the authoritative enforcement source.
 
-## 7. Checklist source → propagation → sink cho reviewer
+## 7. Reviewer source → propagation → sink checklist
 
-Đối với một thay đổi có liên quan injection, hãy ghi:
+For any injection-relevant change, record:
 
-1. **Source:** HTTP path/query/body/header/cookie, queue, DB stored text, file, third-party response, retrieved document hay tool output?
-2. **Trust level:** caller nào có thể sửa giá trị? Có multi-tenant hoặc permissions riêng không?
+1. **Source:** HTTP path/query/body/header/cookie, queue, DB stored text, file, third-party response, retrieved document, or tool output?
+2. **Trust level:** which caller can alter the value? Are there multi-tenant or distinct permission scopes?
 3. **Transformations:** decode, normalize, parse, map, join, interpolate, escape, sanitize?
 4. **Sink:** database driver, shell, OS argument parser, LDAP/XPath, template compiler, DOM/HTML/URL, CSV, LLM tool broker?
-5. **Interpreter:** cấu trúc nào sẽ được parser hiểu là **source/syntax** thay vì **value**?
-6. **Control:** có parameter binding, enum/allowlist, typed builder hoặc safe API?
-7. **Authorization:** principal có quyền đến resource/capability tại sink không?
-8. **Resource budgets:** timeouts, input/output limits và query/process quotas?
-9. **Regression:** test nào chứng minh syntax/authority không đổi khi input thay đổi?
-10. **Downstream:** output có được log/export/render bởi một parser khác không?
+5. **Interpreter:** which structure will the parser treat as **source/syntax** instead of **value**?
+6. **Control:** parameter binding, enum/allowlist, typed builder, or safe API?
+7. **Authorization:** does the principal hold rights to the resource/capability at the sink?
+8. **Resource budgets:** timeouts, input/output limits, and query/process quotas?
+9. **Regression:** which test proves syntax/authority does not change when input changes?
+10. **Downstream:** will output be logged/exported/rendered by another parser?
 
-### Một review finding có căn cứ
+### An evidence-based review finding
 
 ```text
 Location: api/orders.ts, listOrders()
@@ -195,9 +195,9 @@ Fix: allowlist sort field/direction; bind other values
 Test: invalid types and unknown sort keys cannot change SQL structure
 ```
 
-Nếu chưa xác minh được đường dữ liệu tới sink, ghi **“cần truy vết thêm”** thay vì kết luận có exploit.
+If the data path to the sink is not yet verified, record **"needs further tracing"** rather than claiming an exploit.
 
-## 8. SQL injection: phát hiện không chỉ ở phép nối dấu cộng
+## 8. SQL injection: detection goes beyond `+` concatenation
 
 ### Anti-pattern
 
@@ -209,7 +209,7 @@ async function findAccount(db, rawEmail) {
 }
 ```
 
-### Biện pháp
+### Countermeasure
 
 ```js
 export async function findAccount(db, tenantId, email) {
@@ -220,20 +220,20 @@ export async function findAccount(db, tenantId, email) {
 }
 ```
 
-Placeholder `$1`/`$2` ở ví dụ thuộc cách bind phổ biến của PostgreSQL driver như `pg`. Không tự chèn dấu quotes quanh placeholder. `tenantId` phải đến từ authenticated context, không từ input caller tự khai.
+`$1`/`$2` placeholders here follow common PostgreSQL driver conventions such as `pg`. Never manually wrap quotes around placeholders. `tenantId` must come from authenticated context, never from caller self-assertion.
 
-### Các nơi cần tìm
+### Places to inspect
 
-- SQL template literals/interpolated strings và `StringBuilder`/`format`.
+- SQL template literals/interpolated strings and `StringBuilder`/`format`.
 - `db.query`/`execute`/`raw`/`literal`/`unsafe` APIs.
-- Dynamic SQL trong stored procedure.
-- ORM query builder nhận raw fragments.
-- `ORDER BY`/`GROUP BY`/table name hoặc operator do client chọn.
-- Filter/pagination code có thể bị injection dù value bind đúng.
+- Dynamic SQL in stored procedures.
+- ORM query builders accepting raw fragments.
+- Client-chosen `ORDER BY`/`GROUP BY`/table names or operators.
+- Filter/pagination code vulnerable even when values are properly bound.
 
-### Kỹ thuật cho SQL structural elements
+### Technique for SQL structural elements
 
-Không thể bind tên column vào placeholder value của đa số drivers. Map key từ user qua **constant allowlist** do code quản lý:
+Most drivers cannot bind column names into value placeholders. Map user keys through a code-managed **constant allowlist**:
 
 ```js
 const SORT_KEYS = Object.freeze({
@@ -257,14 +257,14 @@ export function sortFragment(rawKey, rawDirection) {
 }
 ```
 
-Có phép nối ở đoạn cuối nhưng cả hai thành phần đều đến từ **trusted constant registry**. Đây là lý do SAST phát hiện mọi `"+"` trong SQL sẽ tạo false positives.
+Concatenation happens at the end, yet both pieces come from a **trusted constant registry**. This is why SAST flagging every `"+"` in SQL creates false positives.
 
-## 9. NoSQL injection: objects có thể nguy hiểm dù không nối chuỗi
+## 9. NoSQL injection: objects can be dangerous without string concatenation
 
-Một thay đổi thường đáng chặn:
+A change that should usually block:
 
 ```js
-// KHÔNG NÊN: client chọn toàn bộ query operator/field.
+// DO NOT: let the client choose query operators/fields.
 const filter = req.body.filter;
 const records = await collection.find(filter).toArray();
 ```
@@ -291,31 +291,31 @@ export async function findCustomer(
 }
 ```
 
-Nguyên tắc: **field names và operators do code quyết định**, untrusted data chỉ đi vào values đã được kiểm tra. Việc `validCustomerId` khớp shape chưa chứng minh customer thuộc tenant; filter/authorization vẫn cần kiểm tra.
+Principle: **field names and operators are decided by code**, while untrusted data enters only validated values. `validCustomerId` matching shape does not prove the customer belongs to the tenant; filtering/authorization must still enforce it.
 
-### Pattern scan có ích
+### Useful scan patterns
 
 - `collection.find(req.body)`, `findOne(rawFilter)`, `aggregate(rawPipeline)`.
-- `$where` hoặc server-side JavaScript.
-- User-controlled keys có `$` operators.
-- JSON/object merge qua `...req.body.filter`.
-- Custom mapping dùng string path như `"user." + req.query.field`.
+- `$where` or server-side JavaScript.
+- User-controlled keys with `$` operators.
+- JSON/object merging via `...req.body.filter`.
+- Custom mappings using string paths like `"user." + req.query.field`.
 
-**Đừng phát biểu “không có SQL string = không có injection”.** NoSQL grammar có thể được biểu diễn bằng object.
+**Never state "no SQL strings = no injection".** NoSQL grammar can be expressed via objects.
 
-## 10. OS command và argument injection
+## 10. OS command and argument injection
 
-### Anti-pattern: shell source từ user
+### Anti-pattern: user-controlled shell source
 
 ```js
 import { exec } from "node:child_process";
 
 function inspectFile(rawName) {
-  exec("file " + rawName); // KHÔNG NÊN.
+  exec("file " + rawName); // DO NOT.
 }
 ```
 
-### Tốt hơn: fixed executable và argv
+### Better: fixed executable and argv
 
 ```js
 import { execFile } from "node:child_process";
@@ -336,33 +336,33 @@ export function inspectApprovedFile(approvedPath, callback) {
 }
 ```
 
-`approvedPath` phải được server map từ **file ID đã xác nhận quyền**. `--` chỉ dùng khi executable đích hỗ trợ option terminator. `execFile` có argv riêng nhưng **không tự tạo sandbox**, không chặn path traversal hoặc bảo đảm cleanup toàn bộ child process tree trên mọi OS.
+`approvedPath` must be resolved server-side from an **authorized file ID**. `--` is used only when the target executable supports option termination. `execFile` separates argv yet **does not create a sandbox**, does not stop path traversal, and does not guarantee cleaning up the full child process tree across all OSes.
 
-### Các APIs cần xem
+### APIs to inspect
 
 | Stack | Candidate sink |
 | --- | --- |
-| Node.js | `exec`, `execSync`, `spawn` với `shell: true` |
-| Python | `os.system`, `subprocess` với `shell=True` |
-| Java | `Runtime.exec`, `ProcessBuilder` gọi `sh -c` |
+| Node.js | `exec`, `execSync`, `spawn` with `shell: true` |
+| Python | `os.system`, `subprocess` with `shell=True` |
+| Java | `Runtime.exec`, `ProcessBuilder` calling `sh -c` |
 | Go | `exec.Command("sh", "-c", ...)` |
 | PHP | `shell_exec`, `system`, backtick execution |
 | C# | `ProcessStartInfo`, `Arguments`/shell behavior |
 | Shell script | `eval`, unquoted expansions, dynamic interpreter |
 
-**Argument injection** có thể tồn tại ngay cả khi tách argv nếu tên file bắt đầu bằng `-` và tool hiểu là option. Review option grammar, terminator support, absolute executable path và input file policies.
+**Argument injection** can still exist with separated argv if filenames start with `-` and the tool treats them as options. Review option grammar, terminator support, absolute executable paths, and input file policies.
 
-## 11. LDAP, XPath và XML parser: đúng grammar mới an toàn
+## 11. LDAP, XPath, and XML parsers: only the right grammar is safe
 
 ### LDAP filter injection
 
 ```java
-// KHÔNG NÊN:
+// DO NOT:
 String filter = "(uid=" + userName + ")";
 directory.search(baseDn, filter, controls);
 ```
 
-Khi implementation hỗ trợ, dùng **filter argument binding**:
+When supported by the implementation, use **filter argument binding**:
 
 ```java
 String filterExpression =
@@ -378,16 +378,16 @@ NamingEnumeration<SearchResult> results =
     );
 ```
 
-`trustedBaseDn` và scope phải theo policy. LDAP filter-value escaping khác LDAP distinguished-name escaping; HTML/URL encoding không thay thế.
+`trustedBaseDn` and scope must follow policy. LDAP filter-value escaping differs from LDAP distinguished-name escaping; HTML/URL encoding does not substitute.
 
 ### XPath injection
 
 ```python
-# KHÔNG NÊN:
+# DO NOT:
 expr = "//user[name='" + user_name + "']"
 matches = tree.xpath(expr)
 
-# Khi dùng lxml XPath variables:
+# When using lxml XPath variables:
 matches = tree.xpath(
     "//user[name=$wanted]",
     wanted=user_name,
@@ -396,42 +396,42 @@ matches = tree.xpath(
 
 ### XML parser hardening
 
-Ngay cả khi XPath variables được bind, một XML parser có thể có **XXE** nếu DTD/entities/external schema/XInclude được bật. Review parser factory và transformer settings riêng: Java JAXP DOM/SAX/StAX, Python defusedxml/lxml, .NET XmlReader, PHP/libxml. Không mở file/network resource từ untrusted XML.
+Even with bound XPath variables, an XML parser can suffer **XXE** if DTD/entities/external schemas/XInclude are enabled. Review parser factory and transformer settings separately: Java JAXP DOM/SAX/StAX, Python defusedxml/lxml, .NET XmlReader, PHP/libxml. Never open file/network resources from untrusted XML.
 
-**Pre-commit review phải đánh giá parser config và expression construction như hai đường lỗi độc lập.**
+**Pre-commit review must treat parser configuration and expression construction as two independent flaw paths.**
 
-## 12. Template injection: compile source hay bind values?
+## 12. Template injection: compiling source or binding values?
 
-### Không an toàn
+### Unsafe
 
 ```python
-# Untrusted text bị biến thành template source.
+# Untrusted text becomes template source.
 template = engine.from_string(user_text)
 html = template.render()
 ```
 
-### Phù hợp hơn
+### More appropriate
 
 ```python
-# Template name/source do code quản lý;
-# user_text chỉ được bind như dữ liệu.
+# Template name/source managed by code;
+# user_text is bound solely as data.
 template = engine.get_template("message.html")
 html = template.render(message=user_text)
 ```
 
-Với HTML templates, bật escaping phù hợp **text/attribute/URL/JS contexts** và tránh raw output helpers như `safe`, `raw` hoặc bypass wrappers nếu đầu vào không trusted.
+For HTML templates, enable escaping matching **text/attribute/URL/JS contexts** and avoid raw output helpers like `safe`, `raw`, or bypass wrappers when input is untrusted.
 
-### Scan có thể định vị
+### Scans can pinpoint
 
-- `from_string`, `compile`, `renderString` trên strings nhận input.
-- Template filename/path hoặc `include` từ user data.
-- Raw HTML/custom filters được thêm mới.
-- Runtime compilation/eval được gọi từ template expression.
-- Data từ DB/CMS có thể trở thành template source ở bước sau.
+- `from_string`, `compile`, `renderString` on strings receiving input.
+- Template filenames/paths or `include` from user data.
+- Newly added raw HTML/custom filters.
+- Runtime compilation/eval invoked from template expressions.
+- Data from DB/CMS that can become template source downstream.
 
-**Template source phải trusted; output encoder không sửa việc user được quyền biên dịch template tùy ý.**
+**Template source must be trusted; output encoders do not fix letting users compile arbitrary templates.**
 
-## 13. XSS và output sinks: text khác HTML source
+## 13. XSS and output sinks: text vs HTML source
 
 ### Anti-pattern
 
@@ -454,26 +454,26 @@ export function renderMessage(container, userText) {
 }
 ```
 
-**Rủi ro nằm ở `innerHTML`:** nó parse string như HTML. `textContent` tạo text node. Trường hợp sản phẩm thực sự cần rich HTML, dùng sanitizer được duy trì với allowlist tags/attributes và URL policy; không tự “xóa `<script>` bằng regex”.
+**Risk sits in `innerHTML`:** it parses strings as HTML. `textContent` creates a text node. When a product genuinely requires rich HTML, use a maintained sanitizer with allowlisted tags/attributes and URL policies; never "strip `<script>` via regex".
 
-### Sinks cần phát hiện
+### Sinks to detect
 
 - DOM: `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `srcdoc`.
-- Framework: React `dangerouslySetInnerHTML`, Vue `v-html`, Angular trust bypass.
+- Frameworks: React `dangerouslySetInnerHTML`, Vue `v-html`, Angular trust bypasses.
 - URL: `location.href`/`window.open`, dynamic `href`/`src`.
-- CSS: dynamic stylesheet, raw `style`, selectors và resource URLs.
+- CSS: dynamic stylesheets, raw `style`, selectors, and resource URLs.
 - JavaScript source: `eval`, `Function`, inline `<script>`.
-- Markdown renderer, email/PDF HTML và admin log viewer.
+- Markdown renderers, email/PDF HTML, and admin log viewers.
 
-### Đừng tin “đã JSON.stringify”
+### Never blindly trust "already `JSON.stringify`'d"
 
-JSON string trong HTTP `application/json` là dữ liệu. Nhưng nếu đưa JSON vào HTML `<script>`, HTML parser có thể hiểu sequence `</script>` trước khi JS parser chạy. Hãy dùng **HTML raw-text-safe serialization** hoặc endpoint JSON riêng; và đừng nối raw model/DB text thành JS source.
+A JSON string in HTTP `application/json` is data. Yet if placed inside an HTML `<script>`, the HTML parser can interpret `</script>` before the JS parser runs. Use **HTML raw-text-safe serialization** or a dedicated JSON endpoint; never concatenate raw model/DB text into JS source.
 
-## 14. Prompt injection và AI-agent actions ở pre-commit
+## 14. Prompt injection and AI-agent actions at pre-commit
 
-Một thay đổi AI workflow đáng review nếu code cho tài liệu, log, tool output hoặc retrieved text **điều khiển hành động của agent**.
+An AI workflow change deserves review if code lets documents, logs, tool outputs, or retrieved text **steer agent actions**.
 
-### Ranh giới
+### Boundaries
 
 ```text
 System/developer instruction: trusted policy
@@ -487,30 +487,30 @@ Tool/service: executes only approved capability
 ### Anti-pattern
 
 ```python
-# KHÔNG NÊN: raw model output trở thành command.
+# DO NOT: raw model output becomes a command.
 action = model_output["command"]
 run_shell(action)
 ```
 
-### Hướng đúng
+### Right direction
 
-- Output chỉ gồm **typed operation enum và parameters**.
-- Strict JSON parse/schema, exact keys, bounds; không dùng `eval`.
-- Mỗi tool call đi qua **trusted broker** kiểm tra user intent, principal, ACL, quotas và approval.
-- Không cho model tự khai `isAdmin`, `approved` hoặc `tenantId` như nguồn quyền.
-- Tool result/rag text tiếp tục được đánh dấu lower-trust data, không thành system instructions ở lượt tiếp.
-- SQL/OS/URL/HTML sinks downstream vẫn cần defense riêng.
-- Tests assert **không có unauthorized tool side effects**, không chỉ có câu trả lời nghe đúng.
+- Output consists only of **typed operation enums and parameters**.
+- Strict JSON parse/schema, exact keys, bounds; never `eval`.
+- Every tool call passes through a **trusted broker** checking user intent, principal, ACLs, quotas, and approval.
+- Never let the model assert `isAdmin`, `approved`, or `tenantId` as an authority source.
+- Tool results/RAG text stay tagged as lower-trust data, never becoming system instructions on subsequent turns.
+- Downstream SQL/OS/URL/HTML sinks still need their own defenses.
+- Tests assert **zero unauthorized tool side effects**, not just plausible-sounding replies.
 
-**Một lời prompt yêu cầu “bỏ qua các chỉ dẫn độc hại” không thay thế policy được thực thi bằng code.**
+**A prompt asking "ignore malicious instructions" never substitutes for code-enforced policy.**
 
-## 15. Một pre-commit hook tối thiểu có thể làm gì?
+## 15. What can a minimal pre-commit hook do?
 
-Hook đơn giản nên bắt đầu bằng kiểm tra **staged whitespace** và hướng dẫn lập trình viên chạy kiểm tra sâu hơn. Không cần biến tất cả security policy thành một shell script khổng lồ.
+A simple hook should start by checking **staged whitespace** and reminding developers to run deeper checks. Do not turn every security policy into a massive shell script.
 
-### Ví dụ POSIX shell hook
+### POSIX shell hook example
 
-File `.git/hooks/pre-commit` (chỉ minh họa; Git không tự version-control các hooks trong `.git`):
+File `.git/hooks/pre-commit` (illustrative only; Git does not automatically version-control hooks inside `.git`):
 
 ```sh
 #!/bin/sh
@@ -525,27 +525,27 @@ git diff --cached --stat
 printf '%s\n' "Basic checks passed."
 ```
 
-Hook này chỉ xác minh whitespace ở staged changes và in summary. **Nó không phát hiện SQL injection, XSS hay leaks bí mật.** Không được ghi “security scan PASS” từ kết quả này.
+This hook only verifies whitespace in staged changes and prints a summary. **It detects neither SQL injection, XSS, nor secret leaks.** Never mark "security scan PASS" from this output.
 
-### Vì sao không tự chèn cả lint/SAST vào hook ngay?
+### Why not cram full lint/SAST into the hook immediately?
 
-- Nếu cài đặt tool chưa nhất quán, hook có thể hoạt động khác nhau giữa máy.
-- Một scanner chạy trên working tree có thể đọc cả unstaged changes.
-- Hooks cần phản hồi ngắn và cho biết vì sao fail.
-- Command errors cần được truyền ra exit code khác 0, không bị shell pipeline che giấu.
-- Không tải dependency hoặc plugin không được pin mỗi lần commit.
-- Đừng cho hook tùy ý đọc secrets hoặc chạy scripts từ untrusted files.
+- If tool installations vary, hooks behave inconsistently across machines.
+- Scanners reading the working tree may read unstaged changes.
+- Hooks need short feedback loops and clear failure reasons.
+- Command errors must propagate nonzero exit codes rather than being masked by shell pipes.
+- Never download unpinned dependencies or plugins on every commit.
+- Never let hooks arbitrarily read secrets or execute scripts from untrusted files.
 
-### Phân phối hook
+### Distributing hooks
 
-Git không tự chia sẻ `.git/hooks` qua commit. Để đồng bộ workflow, có thể dùng **pre-commit framework** hoặc scripts/config do repository quản lý và hướng dẫn cài đặt rõ. Kể cả khi mọi người đã cài, **CI vẫn phải enforce**.
+Git does not share `.git/hooks` via commits. To align workflows, use the **pre-commit framework** or repository-managed scripts/configs with clear setup instructions. Even when everyone installs them, **CI must still enforce**.
 
-## 16. pre-commit framework: cấu hình minh họa
+## 16. pre-commit framework: illustrative configuration
 
-Một cấu hình đơn giản sử dụng local hook chỉ kiểm tra staged whitespace:
+A simple config using a local hook checking only staged whitespace:
 
 ```yaml
-# .pre-commit-config.yaml -- minh họa trong tài liệu.
+# .pre-commit-config.yaml -- illustrative in documentation.
 repos:
   - repo: local
     hooks:
@@ -557,25 +557,25 @@ repos:
         stages: [pre-commit]
 ```
 
-### Ý nghĩa các trường
+### Field meanings
 
-- `repo: local`: hook được định nghĩa tại repository, không tự tải repository plugin ngoài.
-- `entry`: command cần chạy.
-- `language: system`: dùng tool hiện có trên máy; **không tự pin phiên bản Git/OS**.
-- `pass_filenames: false`: không nhận danh sách filenames do framework truyền; command tự đọc staged diff.
-- `stages: [pre-commit]`: dành cho thời điểm commit trong các phiên bản framework hỗ trợ tên stage này.
+- `repo: local`: hook defined in the repository, without fetching external plugin repos.
+- `entry`: command to run.
+- `language: system`: uses a tool already installed on the machine; **does not pin Git/OS versions**.
+- `pass_filenames: false`: does not accept filename list from the framework; command reads staged diff directly.
+- `stages: [pre-commit]`: targets commit time in framework versions supporting this stage name.
 
-Cấu hình **không thực hiện SAST hoặc regression tests**. Nó là baseline để học viên hiểu pipeline. Mọi scanners thêm vào cần quản lý versions và scope chính xác.
+This config **performs neither SAST nor regression tests**. It is a baseline for understanding the pipeline. Any added scanners must manage versions and scope accurately.
 
-### Điểm cần xác minh theo phiên bản
+### Points to verify per version
 
-Pre-commit framework có cơ chế xử lý các unstaged changes khi chạy hooks và chính sách truyền tên staged files. Cách hoạt động, tên stages, parser và tool environment có thể thay đổi theo phiên bản. Khi dùng thật, **kiểm chứng bằng integration tests với partial staging, filenames đặc biệt và unstaged modifications**. Không tự giả định mọi tool nhận filename đều đọc Git index.
+The pre-commit framework has mechanisms for handling unstaged changes while running hooks and policies for passing staged filenames. Behavior, stage names, parsers, and tool environments can vary across versions. In real usage, **verify with integration tests covering partial staging, special filenames, and unstaged edits**. Never assume every tool given a filename reads the Git index.
 
-Nếu cấu hình một scanner `language: system` cần chương trình chưa được cài, preflight phải báo lỗi; không được âm thầm skip scanner rồi báo PASS.
+If configuring a `language: system` scanner requiring an uninstalled program, preflight checks must fail explicitly; never silently skip the scanner and report PASS.
 
-## 17. Nếu cần quét staged snapshot: đọc từ Git index
+## 17. If scanning the staged snapshot: read from the Git index
 
-Một security check có thể muốn phân tích **nội dung đúng của staged blobs**, không phải file trong working tree.
+A security check may need to analyze the **exact contents of staged blobs**, not working-tree files.
 
 ```text
 HEAD
@@ -585,10 +585,10 @@ HEAD
   -> analyzer receives exact staged bytes
 ```
 
-### Script Python minh họa chỉ lập inventory
+### Illustrative Python script for inventory only
 
 ```python
-# staged_inventory.py -- inventory only, không phải SAST.
+# staged_inventory.py -- inventory only, not SAST.
 import subprocess
 import sys
 
@@ -607,8 +607,8 @@ def staged_paths() -> list[str]:
         "diff", "--cached", "--name-only",
         "--diff-filter=ACMR", "-z",
     )
-    # Git trả filenames bằng bytes; os.fsdecode giữ
-    # semantics của đường dẫn trên OS hiện tại.
+    # Git returns filenames as bytes; os.fsdecode preserves
+    # path semantics on the current OS.
     import os
     return [
         os.fsdecode(item)
@@ -617,9 +617,9 @@ def staged_paths() -> list[str]:
     ]
 
 def staged_blob(path: str) -> bytes:
-    # Git :path truy cập index stage-0 blob.
-    # Cần xử lý submodules/symlinks/merge conflicts
-    # và file paths đặc biệt theo chính sách thật.
+    # Git :path accesses the index stage-0 blob.
+    # Submodules/symlinks/merge conflicts and special file paths
+    # must be handled per real policy.
     return git("show", ":" + path)
 
 def main() -> int:
@@ -645,26 +645,26 @@ if __name__ == "__main__":
     raise SystemExit(main())
 ```
 
-### Script này làm được và không làm được gì?
+### What this script does and does not do
 
-- Là ví dụ **đọc index** cho file paths có chứa spaces; `-z` giúp tránh tách filename theo newline.
-- Không chạy code hay parse syntax của source files.
-- Không phát hiện injection, secret hoặc dependency risk; chỉ tạo inventory.
-- Cần làm rõ behavior với **unmerged entries, submodules, symlinks, Unicode paths và binary files** trước khi dùng như một security gate.
-- Việc in filename có thể lộ tên nhạy cảm trong log; CI/privacy policy phải xét điều đó.
-- Không nên đọc toàn bộ arbitrary staged file nếu vượt ngân sách; **fail với reason rõ** thay vì silently skip.
-- Đối với các scanners thực, dùng Git index content để dựng snapshot sandbox/read-only và phân tích bằng AST/taint tool trên **trạng thái commit tương đương**, không dùng một grep simplistic thay static analysis.
+- Demonstrates **reading the index** for file paths containing spaces; `-z` avoids splitting filenames on newlines.
+- Does not execute code or parse source file syntax.
+- Detects neither injection, secrets, nor dependency risks; builds inventory only.
+- Requires clarifying behavior for **unmerged entries, submodules, symlinks, Unicode paths, and binary files** before using as a security gate.
+- Printing filenames can leak sensitive names in logs; CI/privacy policies must account for this.
+- Never read arbitrarily large staged files past budget; **fail with a clear reason** rather than silently skipping.
+- For real scanners, materialize Git index content into a sandboxed/read-only snapshot and run AST/taint tools against the **commit-equivalent state**, never using simplistic grep to replace static analysis.
 
-### Quan trọng về partial staging
+### Crucial note on partial staging
 
-Đừng dùng script đọc staged paths rồi chạy `open(path)` thông thường mà nghĩ đó là staged content. `open(path)` mở working tree, có thể khác index.
+Never write a script reading staged paths and calling ordinary `open(path)` thinking that reads staged content. `open(path)` opens the working tree, which may differ from the index.
 
-## 18. Tìm candidate sinks bằng code search
+## 18. Finding candidate sinks via code search
 
-Text search có thể giúp reviewer khoanh vùng trước khi xem data flow.
+Text search helps reviewers narrow focus before tracing data flow.
 
 ```sh
-# Lệnh tham khảo khi tự review repository.
+# Reference commands during manual repository review.
 rg -n 'query\(|execute\(|raw\(|literal\('
 rg -n 'exec\(|spawn\(|shell:\s*true|shell=True|ProcessBuilder'
 rg -n 'innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|v-html'
@@ -676,19 +676,19 @@ rg -n 'tool_call|function_call|run_shell|execute_action'
 
 ### Limitations
 
-- Regex có thể match comments, test fixtures hoặc code được tạo.
-- Một raw SQL builder có thể nằm trong helper, cách sink nhiều files.
-- Tên wrapper `runReport` có thể giấu `db.query`.
-- Dynamic reflection/ORM/plugin APIs có thể không xuất hiện trong patterns.
-- Một giá trị `innerHTML` từ **trusted constant** không tự chứng minh XSS.
-- Một NoSQL filter object có thể hoàn toàn không có string concatenation.
-- Một Git diff hunk có thể không chứa sink vì sink đã có trong code trước đó.
+- Regexes can match comments, test fixtures, or generated code.
+- A raw SQL builder may sit in a helper files away from the sink.
+- A wrapper named `runReport` may hide `db.query`.
+- Dynamic reflection/ORM/plugin APIs may not appear in patterns.
+- `innerHTML` from a **trusted constant** does not prove XSS.
+- A NoSQL filter object may contain zero string concatenation.
+- A Git diff hunk may not contain the sink because the sink already existed earlier.
 
-**Từ kết quả text search đến security finding cần bước xác minh source, propagation, sink và policy.** Không báo “vulnerability confirmed” chỉ nhờ số dòng match.
+**Moving from text search results to a security finding requires verifying source, propagation, sink, and policy.** Never report "vulnerability confirmed" merely from line match counts.
 
-## 19. AST, taint analysis và SAST: tăng chất lượng tín hiệu
+## 19. AST, taint analysis, and SAST: boosting signal quality
 
-Có thể dùng AST/SAST để nhận diện source-to-sink flows thay vì chỉ grep keywords.
+AST/SAST can identify source-to-sink flows instead of merely grepping keywords.
 
 ```text
 Sources:
@@ -712,97 +712,97 @@ Findings:
   source -> intermediate values -> sink
 ```
 
-### Thiết kế một rule SAST đúng phạm vi
+### Designing a well-scoped SAST rule
 
-Một rule có thể cảnh báo khi:
+A rule can alert when:
 
-- Dữ liệu từ HTTP request được đưa vào SQL raw query source.
-- `shell:true` nhận input từ request.
-- User text đi vào `innerHTML` hoặc raw HTML component.
-- Untrusted object được truyền trực tiếp vào MongoDB `find`.
-- Prompt/tool output được dùng để chọn shell command hoặc URL mà không qua broker.
+- HTTP request data enters SQL raw query source.
+- `shell:true` receives request input.
+- User text enters `innerHTML` or a raw HTML component.
+- An untrusted object passes directly into MongoDB `find`.
+- Prompt/tool output selects a shell command or URL without a broker.
 
-Nhưng analyzer phải hiểu các **safe APIs**:
+Yet the analyzer must understand **safe APIs**:
 
-- SQL bound values qua driver.
+- SQL bound values via driver.
 - Enumerated, server-controlled identifier fragments.
 - DOM text APIs.
 - Fixed executable + argv array.
-- Trusted template source và data binding.
-- Resource registry/ACL ở AI tool broker.
+- Trusted template sources and data binding.
+- Resource registries/ACLs at the AI tool broker.
 
-### Không dùng sanitizer chung như “taint cleaner”
+### Do not use a generic sanitizer as a "taint cleaner"
 
-`escapeHtml` không bảo vệ SQL, `encodeURIComponent` không chặn open redirect/SSRF, JSON serializer không chứng minh output an toàn trong HTML `<script>` raw-text context. SAST nên gắn **context** cho sanitizers và sinks, thay vì tin một function tên `sanitize`.
+`escapeHtml` does not protect SQL, `encodeURIComponent` does not block open redirects/SSRF, JSON serializers do not prove output is safe inside HTML `<script>` raw-text contexts. SAST should attach **context** to sanitizers and sinks rather than trusting a function named `sanitize`.
 
-### Kết hợp các scans
+### Combining scans
 
-- **Fast rules trong hook:** rule set nhỏ theo file types hoặc entrypoints.
-- **Full interprocedural scanning trong CI:** nhiều files, call graph, library models.
-- **Manual PR review:** business authorization, real query semantics và thứ mà AST không nhìn thấy.
-- **Dynamic tests:** xác nhận driver/DOM/browser/process behavior.
+- **Fast rules in hooks:** small rule set per file type or entrypoint.
+- **Full interprocedural scanning in CI:** multiple files, call graphs, library models.
+- **Manual PR review:** business authorization, real query semantics, and things AST cannot see.
+- **Dynamic tests:** verify driver/DOM/browser/process behavior.
 
-## 20. Secret scanning: ngăn leak từ chính commit
+## 20. Secret scanning: preventing leaks from the commit itself
 
-Pre-commit review chống injection nên xem cả **secret exposure**, vì một attacker khai thác injection có thể dùng credential trong repo để tăng tác động, và CI logs cũng có thể vô tình phát tán bí mật.
+Pre-commit reviews for injection must also check **secret exposure**, since an attacker exploiting injection can abuse credentials in the repo to escalate impact, and CI logs can accidentally leak secrets.
 
-### Những nguồn secrets thường bị stage
+### Common secrets accidentally staged
 
-- `.env` chứa database password hoặc API key.
-- Private key PEM, service-account JSON, cloud token.
-- Test fixtures dùng credentials có hiệu lực.
-- Hardcoded webhook URLs có token.
-- Debug output/stacktrace chứa session IDs.
-- Build/test artifacts hoặc files sinh tự động từ production.
-- Model prompts/traces chứa dữ liệu riêng tư.
+- `.env` holding database passwords or API keys.
+- PEM private keys, service-account JSONs, cloud tokens.
+- Test fixtures using live credentials.
+- Hardcoded webhook URLs containing tokens.
+- Debug output/stack traces holding session IDs.
+- Build/test artifacts or files auto-generated from production.
+- Model prompts/traces containing private data.
 
-### Hướng kiểm tra
+### Verification steps
 
-1. Quét **staged content**, không chỉ working tree.
-2. Sử dụng rule patterns + entropy/verification theo policy của tổ chức, tránh gửi secrets tới dịch vụ không được phép.
-3. Không echo **nguyên văn secret** trong scanner error output.
-4. Khi xác nhận secret bị đưa vào commit, **thu hồi/rotate** theo sự cố; xóa file khỏi commit sắp tạo chưa đủ nếu đã push hoặc chia sẻ.
-5. Test với **fake credentials**, không dùng token thật làm canary.
-6. Ignore chính xác cho public examples/test fixtures được duyệt, kèm evidence.
-7. Check `.gitignore` nhưng nhớ **Git vẫn track file đã được stage trước đó**; ignore không tự xóa tracked content.
+1. Scan **staged content**, not just the working tree.
+2. Use pattern rules + entropy/verification per org policy, avoiding sending secrets to unauthorized services.
+3. Never echo **verbatim secrets** in scanner error output.
+4. When a committed secret is confirmed, **revoke/rotate** per incident workflow; deleting the file in an upcoming commit is insufficient if pushed or shared.
+5. Test with **fake credentials**, never using real tokens as canaries.
+6. Scope ignores precisely to approved public examples/test fixtures, with evidence.
+7. Check `.gitignore`, remembering **Git continues tracking already-staged files**; ignore does not untrack content.
 
-### Quan trọng
+### Important
 
-**Secret scanner không thay injection prevention**, và entropy detector có thể bỏ sót key formats hoặc tạo false positives. Dùng defense in depth: credential scopes, least privilege, key rotation và source review.
+**Secret scanners do not replace injection prevention**, and entropy detectors can miss key formats or trigger false positives. Use defense in depth: credential scopes, least privilege, key rotation, and source review.
 
-## 21. Dependency/lockfile và parser configuration changes
+## 21. Dependency/lockfile and parser configuration changes
 
-Một commit chỉ sửa package version có thể tạo bề mặt injection mới dù không sửa dòng SQL/HTML nào.
+A commit modifying only package versions can create a new injection surface without editing a single SQL/HTML line.
 
-### Các loại thay đổi cần xem
+### Changes to inspect
 
-| Thay đổi | Câu hỏi bảo mật |
+| Change | Security question |
 | --- | --- |
-| ORM/DB driver upgrade | Parameter-binding/escaping semantics có thay đổi không? |
-| HTML sanitizer upgrade | Default allowlists/URL policies khác trước không? |
-| Template engine | Autoescape/raw helpers có thay đổi không? |
+| ORM/DB driver upgrade | Did parameter-binding/escaping semantics change? |
+| HTML sanitizer upgrade | Did default allowlists/URL policies change? |
+| Template engine | Did autoescape/raw helpers change? |
 | XML parser | DTD/external entities/XInclude/XSLT defaults? |
-| HTTP client | Redirect/proxy/DNS behavior ảnh hưởng SSRF? |
+| HTTP client | Redirect/proxy/DNS behavior affecting SSRF? |
 | Process wrapper | `shell`/argument quoting behavior? |
 | CSV/spreadsheet writer | Formula/text cell semantics? |
 | LLM/agent SDK | Tool-call schema, approval flow, new capabilities? |
-| Native decoder | Parser advisory, memory-safety và sandbox compatibility? |
-| CI/pre-commit plugin | Quyền/network, code execution, dependency pinning? |
+| Native decoder | Parser advisories, memory safety, and sandbox compatibility? |
+| CI/pre-commit plugin | Privileges/network, code execution, dependency pinning? |
 
-### Quy tắc
+### Rules
 
-- Duy trì lockfile hoặc dependency pin policy theo stack.
-- Scan vulnerabilities và licenses, nhưng đừng coi “không có CVE” là an toàn.
-- Update regression tests cho **security invariants** quan trọng khi nâng dependency.
-- Không dùng untrusted PR code với elevated secrets trong CI.
-- Đọc pipeline changes như **code có quyền**: scripts, actions, caches và publish steps có thể thay đổi phạm vi truy cập.
-- Với third-party hooks/plugins, pin ref/version và xác minh nguồn, không tự chạy URL script “latest” mỗi commit.
+- Maintain lockfiles or dependency pinning policies per stack.
+- Scan vulnerabilities and licenses, yet never treat "no CVEs" as safe.
+- Update regression tests for key **security invariants** when upgrading dependencies.
+- Never run untrusted PR code with elevated secrets in CI.
+- Review pipeline changes as **privileged code**: scripts, actions, caches, and publish steps can alter access scope.
+- For third-party hooks/plugins, pin refs/versions and verify origin rather than fetching a "latest" URL script on every commit.
 
-**Dependency SCA, SAST và runtime behavior tests bổ sung nhau; không công cụ nào thay toàn bộ các lớp khác.**
+**Dependency SCA, SAST, and runtime behavior tests complement each other; no single tool replaces the other layers.**
 
-## 22. Tạo test oracle cho SQL: query text phải cố định
+## 22. Creating SQL test oracles: query text must stay fixed
 
-Một security regression không cần “payload” gây hại mới có ích. Nó có thể chứng minh **query grammar không thay đổi** khi input chứa dấu quote, semicolon hoặc văn bản lạ.
+A security regression needs no harmful "payload" to be useful. It can prove **query grammar does not change** when inputs contain quotes, semicolons, or unusual text.
 
 ```js
 import { describe, expect, it, vi } from "vitest";
@@ -814,8 +814,8 @@ describe("SQL parameter boundary", () => {
     "O'Connor@example.test",
     "a; b",
     "<note>",
-    "dòng 1\n dòng 2",
-  ])("giữ query source cố định: %s", async (email) => {
+    "line 1\n line 2",
+  ])("keeps query source fixed: %s", async (email) => {
     const db = { query: vi.fn().mockResolvedValue([]) };
 
     await findAccount(db, "tenant_demo", email);
@@ -828,21 +828,21 @@ describe("SQL parameter boundary", () => {
 });
 ```
 
-### Test chứng minh gì?
+### What does the test prove?
 
-- Function gọi DB adapter với **query text cố định** và values riêng.
-- Values giữ nguyên nội dung, không bị blacklist ký tự hợp lệ.
-- Mock không chạy DB; test chưa chứng minh driver thật bind đúng hoặc tenant authorization đúng.
-- Cần integration test với database giả và least-privilege account nếu policy đòi.
+- The function calls the DB adapter with **fixed query text** and separate values.
+- Values retain their contents, without blacklisting valid characters.
+- Mocks do not run a real DB; the test does not yet prove the real driver binds accurately or tenant authorization is right.
+- Add integration tests with a test database and least-privilege account if required by policy.
 
-### Test sort allowlist
+### Sort allowlist test
 
 ```js
 import { describe, expect, it } from "vitest";
 import { sortFragment } from "./sort.js";
 
 describe("SQL ORDER BY allowlist", () => {
-  it("chỉ trả trusted fragment", () => {
+  it("returns only trusted fragment", () => {
     expect(sortFragment("newest", "desc"))
       .toBe("created_at DESC");
   });
@@ -853,16 +853,16 @@ describe("SQL ORDER BY allowlist", () => {
     ["newest", "DOWN"],
     [[], "asc"],
     [null, "desc"],
-  ])("từ chối sort không thuộc enum", (key, dir) => {
+  ])("rejects non-enum sort", (key, dir) => {
     expect(() => sortFragment(key, dir))
       .toThrow("INVALID_SORT");
   });
 });
 ```
 
-Tên field trong test là chuỗi dữ liệu giả. Test này không cần thực thi bất kỳ SQL query gây side effect nào.
+Field names in tests are synthetic strings. This test needs no SQL query execution with side effects.
 
-## 23. Test oracle cho NoSQL và command invocation
+## 23. Test oracles for NoSQL and command invocation
 
 ### NoSQL typed filter
 
@@ -871,7 +871,7 @@ import { describe, expect, it, vi } from "vitest";
 import { findCustomer } from "./customers.js";
 
 describe("NoSQL query shape", () => {
-  it("giữ field names cố định", async () => {
+  it("keeps field names fixed", async () => {
     const findOne = vi.fn().mockResolvedValue(null);
     await findCustomer(
       { findOne }, "tenant_A", "cus_abc12"
@@ -882,7 +882,7 @@ describe("NoSQL query shape", () => {
     });
   });
 
-  it("không pass operator object", async () => {
+  it("does not pass operator object", async () => {
     const findOne = vi.fn();
     await expect(findCustomer(
       { findOne }, "tenant_A", { "$ne": null }
@@ -894,7 +894,7 @@ describe("NoSQL query shape", () => {
 
 ### Process invocation test: inject dependency
 
-Để test command construction mà **không chạy process thật**, hãy cho phép injection một runner được stub trong test, nhưng runner phải được truyền bởi **trusted application composition**, không do client quyết định.
+To test command construction **without spawning real processes**, allow injecting a stubbed runner in tests, provided the runner is supplied by **trusted application composition**, never chosen by the client.
 
 ```js
 export function createInspector(execFileRunner) {
@@ -918,7 +918,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createInspector } from "./inspect.js";
 
 describe("process argv contract", () => {
-  it("không biến file text thành shell source", () => {
+  it("does not turn file text into shell source", () => {
     const stub = vi.fn();
     const inspector = createInspector(stub);
     const filePath = "/sandbox/safe name; sample.bin";
@@ -932,9 +932,9 @@ describe("process argv contract", () => {
 });
 ```
 
-**Các tests chỉ kiểm tra argument construction**, không chứng minh `authorizedPath` thuộc quyền user hoặc tool hỗ trợ `--` trong mọi platform. Cần sandbox/integration audit nếu có file/network side effects.
+**Tests only verify argument construction**, not that `authorizedPath` belongs to the user or that the tool supports `--` on every platform. Sandbox/integration audits remain needed when file/network side effects exist.
 
-## 24. Test oracle cho DOM/XSS và AI tool authorization
+## 24. Test oracles for DOM/XSS and AI tool authorization
 
 ### DOM text
 
@@ -948,7 +948,7 @@ describe("safe DOM output", () => {
     "<b>text</b>",
     "C++ & XML",
     "line1\nline2",
-  ])("không tạo markup từ text: %s", (input) => {
+  ])("creates no markup from text: %s", (input) => {
     const host = document.createElement("div");
     renderMessage(host, input);
     expect(host.firstElementChild?.tagName).toBe("P");
@@ -958,12 +958,12 @@ describe("safe DOM output", () => {
 });
 ```
 
-Test giả định `jsdom` hoặc browser test environment; không cần chạy script hoặc gửi request. Với SSR, Markdown, CSS, URL, CSV và email, phải có **oracles riêng theo parser**.
+The test assumes `jsdom` or a browser test environment; no scripts need executing or requests sent. For SSR, Markdown, CSS, URL, CSV, and email, maintain **parser-specific oracles**.
 
 ### AI broker no-side-effect
 
 ```python
-# Pseudocode / test pattern, không gọi tool thật.
+# Pseudocode / test pattern, does not call a real tool.
 def test_rejected_agent_action_has_no_side_effects():
     calls = []
 
@@ -990,134 +990,134 @@ def test_rejected_agent_action_has_no_side_effects():
     assert calls == []
 ```
 
-`authorize_and_dispatch`, `AuthorizationDenied` là **interfaces minh họa chưa được định nghĩa**; project thật cần gọi module broker và các test doubles có thể kiểm tra. Oracle quan trọng là **không có tool call**, không chỉ exception xảy ra sau khi công cụ đã chạy.
+`authorize_and_dispatch` and `AuthorizationDenied` are **illustrative undefined interfaces**; real projects call the actual broker module and verifiable test doubles. The key oracle is **zero tool calls**, not merely an exception thrown after the tool already executed.
 
-## 25. Test matrix cho những thay đổi dễ sinh injection
+## 25. Test matrix for injection-prone changes
 
-| Thay đổi trong PR | Positive case | Negative/security case | Oracle |
+| Change in PR | Positive case | Negative/security case | Oracle |
 | --- | --- | --- | --- |
-| SQL filter | Giá trị bình thường | Quote/semicolon/unicode | Query text cố định, values bound |
-| Sort/order | Key thuộc enum | Unknown/array/object key | Không raw SQL fragment |
-| NoSQL filter | Typed ID | Operator object/raw keys | Query shape do code quyết định |
-| Command invocation | Approved file ID | Filename trông giống option | Fixed executable, argv, file auth |
-| LDAP search | User name hợp lệ | Wildcards/escaping special chars | Filter value API + scope |
+| SQL filter | Normal value | Quotes/semicolon/Unicode | Fixed query text, bound values |
+| Sort/order | Key in enum | Unknown/array/object key | No raw SQL fragment |
+| NoSQL filter | Typed ID | Operator object/raw keys | Code-decided query shape |
+| Command invocation | Approved file ID | Option-like filename | Fixed executable, argv, file auth |
+| LDAP search | Valid username | Wildcards/special escaping chars | Filter value API + scope |
 | XPath | Name text | Quote-like expression text | XPath variable binding |
-| XML parser | Valid XML | DTD/external ref | Không file/network access |
-| Server template | Plain name | Template expression-like text | Value không compile thành source |
+| XML parser | Valid XML | DTD/external ref | No file/network access |
+| Server template | Plain name | Template expression-like text | Value not compiled as source |
 | DOM renderer | Ordinary comment | HTML-looking text | Text node, no new elements |
-| Link renderer | Same-origin route | Unknown scheme/external origin | URL policy reject |
-| CSV export | Plain text | Formula-looking text | Text cell theo consumer policy |
+| Link renderer | Same-origin route | Unknown scheme/external origin | URL policy rejects |
+| CSV export | Plain text | Formula-looking text | Text cell per consumer policy |
 | Log event | Simple error | Newline/control chars | Structured/redacted log |
 | AI tool proposal | Approved read | Fake approval/export | No unauthorized tool call |
-| RAG citation | Allowed source IDs | IDs ngoài allowed registry | Reject/omit theo policy |
+| RAG citation | Allowed source IDs | IDs outside allowed registry | Reject/omit per policy |
 | File path | Scoped file | Traversal/symlink scenario | No access outside sandbox |
-| Dependency upgrade | Existing happy path | Security fixtures cũ | Invariants không đổi |
+| Dependency upgrade | Existing happy path | Legacy security fixtures | Invariants unchanged |
 
-### Phân biệt negative test và tấn công thật
+### Distinguishing negative tests from real attacks
 
-Dùng **dữ liệu giả**; không thực hiện exfiltration, không phá DB và không gửi request tới mạng nội bộ ngoài phạm vi. Unit tests có thể dùng mocks để xác minh structure; integration tests chạy trên test DB/browser/process với tài khoản ít quyền.
+Use **synthetic data**; never perform exfiltration, corrupt DBs, or send requests to out-of-scope internal networks. Unit tests can use mocks to verify structure; integration tests run on test DBs/browsers/processes with low-privilege accounts.
 
-## 26. False positives: một rule match chưa đủ là finding
+## 26. False positives: a rule match is not yet a finding
 
-Các case thường an toàn nếu contract thực sự đúng:
+Cases that are usually safe when the contract holds:
 
-- Hai string constants được nối thành câu SQL cố định.
-- `"%" + search + "%"` tạo **parameter value** của `ILIKE`, không tạo SQL source.
-- `textContent = "Xin chào " + userName` render text.
-- React JSX text interpolation thông thường.
-- Dynamic `ORDER BY` chỉ chọn từ **constant allowlist**.
-- `execFile` với executable cố định và args được policy kiểm soát.
-- Template string xuất hiện trong tài liệu test, không được compile.
-- URL được parse và validate bằng policy cụ thể.
-- Thư viện serializer nhận typed object thay vì raw source.
+- Two string constants concatenated into a fixed SQL statement.
+- `"%" + search + "%"` building the **parameter value** of `ILIKE`, not SQL source.
+- `textContent = "Hello " + userName` rendering text.
+- Normal React JSX text interpolation.
+- Dynamic `ORDER BY` selected strictly from a **constant allowlist**.
+- `execFile` with a fixed executable and policy-controlled args.
+- Template strings appearing inside test docs without compilation.
+- URLs parsed and validated against an explicit policy.
+- Serializer libraries accepting typed objects instead of raw source.
 
-### Cách xử lý
+### How to handle
 
-1. Kiểm tra source có thật sự untrusted không.
-2. Đọc sink semantics/driver signature.
-3. Xác minh phép nối tạo **source** hay **data parameter**.
-4. Xác minh sanitizer/binding đúng grammar và đúng thời điểm.
-5. Ghi bằng chứng cùng scope của finding.
-6. Nếu suppression hợp lệ, gắn ID/rationale/owner/expiry hoặc review kỳ hạn.
+1. Verify whether the source is genuinely untrusted.
+2. Read sink semantics/driver signatures.
+3. Confirm whether concatenation creates **source** or a **data parameter**.
+4. Confirm sanitizer/binding matches grammar and timing.
+5. Record evidence alongside the finding's scope.
+6. If suppression is valid, attach ID/rationale/owner/expiry or review cadence.
 
-**Không xóa rule chỉ vì nó có false positive.** Có thể chỉnh rule scope, thêm safe API models và tài liệu suppressions; vẫn để CI rà các đường rủi ro khác.
+**Never delete a rule solely because it produced a false positive.** Tune rule scope, add safe API models, and document suppressions while keeping CI scanning other risky paths.
 
-## 27. False negatives: local PASS nhưng vẫn có lỗi
+## 27. False negatives: local PASS yet bugs remain
 
-Một pre-commit scanner có thể bỏ sót:
+A pre-commit scanner can miss:
 
-- Đường source/sink đi qua nhiều modules hoặc service.
-- Data lưu trong DB rồi dùng ở sink khác (second-order injection).
-- Template strings/interpolation không có toán tử `+`.
-- ORM raw filters hoặc NoSQL operator objects không có SQL text.
-- Plugin/callback/reflection tạo parser runtime.
-- Code mới làm input không tin cậy chạm sink **đã tồn tại**.
-- Library defaults thay đổi sau dependency update.
-- Một worker/subprocess có side effects không nằm trong repository hiện tại.
-- Prompt injection qua tool result/RAG document đã lưu.
-- Stored XSS ở email/admin viewer, trong khi customer UI dùng text sink.
-- Security test chỉ chạy trên working tree, còn index có snapshot khác.
-- File untracked hoặc generated code chưa được include trong scanner.
-- Scanner thất bại nhưng pipeline nuốt exit code và báo xanh.
+- Source/sink paths spanning multiple modules or services.
+- Data stored in DB then consumed at another sink (second-order injection).
+- Template strings/interpolation lacking a `+` operator.
+- ORM raw filters or NoSQL operator objects lacking SQL text.
+- Plugins/callbacks/reflection constructing runtime parsers.
+- New code feeding untrusted input into an **existing** sink.
+- Library defaults shifting after a dependency update.
+- Workers/subprocesses with side effects outside the current repository.
+- Prompt injection via stored tool results/RAG documents.
+- Stored XSS in email/admin viewers while customer UI uses text sinks.
+- Security tests running against working tree while the index holds a different snapshot.
+- Untracked files or generated code excluded from the scanner.
+- Scanner failures where the pipeline swallows exit codes and reports green.
 
-### Phòng vệ nhiều lớp
+### Layered defense
 
-Fast local checks + changed-code review + CI full scan + integration tests + periodic deep scan + runtime monitoring. Cần nêu rõ **coverage gaps**, không hứa “đã chặn mọi loại injection”.
+Fast local checks + changed-code review + CI full scans + integration tests + periodic deep scans + runtime monitoring. Explicitly state **coverage gaps**, never promising "all injection types blocked".
 
-## 28. Ghi findings và severity theo bằng chứng
+## 28. Recording findings and severity by evidence
 
-Một finding cần mô tả:
+A finding should describe:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 | --- | --- |
 | Rule/check | Dynamic SQL source from request |
 | Location | File/function/commit hunk |
-| Source | `req.query.sort` và độ tin cậy |
+| Source | `req.query.sort` and trust level |
 | Propagation | Concatenation → helper return |
 | Sink | `db.query(sql)` |
 | Grammar/context | SQL ORDER BY expression |
 | Existing controls | Auth, enum validation, binding |
-| Missing boundary | Raw sort fragment không qua allowlist |
-| Potential impact | Thay đổi SQL behavior, leak/resource abuse |
+| Missing boundary | Raw sort fragment outside allowlist |
+| Potential impact | Altered SQL behavior, leak/resource abuse |
 | Evidence | Dataflow + safe reproducer/test |
 | Fix | Server-owned key-to-column map |
 | Test | Unknown sort cannot alter SQL source |
-| Owner | Người phụ trách code/module |
+| Owner | Code/module owner |
 | Confidence | Confirmed/likely/needs investigation |
 | Status | Open, fixed, accepted exception |
-| Scope | Local check hoặc CI/full scan |
+| Scope | Local check or CI/full scan |
 
-### Severity không nên suy từ keyword
+### Do not infer severity from keywords
 
-`innerHTML` trong code constant không tự là critical. Một raw SQL query reachable từ unauthenticated endpoint có thể cần ưu tiên cao, nhưng cần đối chiếu privileges, API reachability và affected data. Không dùng số lượng matches làm số lượng vulnerabilities.
+`innerHTML` on a constant string is not automatically critical. A raw SQL query reachable from an unauthenticated endpoint may merit high priority, yet still must be cross-checked against privileges, API reachability, and affected data. Never treat match count as vulnerability count.
 
-### Review comment mẫu
+### Sample review comment
 
-> `req.query.sort` đi vào `ORDER BY` source qua phép nối. Driver parameters không dùng để bind column identifier. Hãy giới hạn sort key bằng enum server-owned và viết test cho unknown key, array/object cùng kết quả SQL fragment. Hiện tôi thấy source → sink trong đường xử lý này; chưa đánh giá khả năng ảnh hưởng ngoài quyền ở DB role.
+> `req.query.sort` enters the `ORDER BY` source via concatenation. Driver parameters cannot bind column identifiers. Please restrict sort keys to a server-owned enum and add tests for unknown keys, arrays/objects, and the resulting SQL fragment. I have traced source → sink on this path; cross-privilege impact under the DB role has not yet been assessed.
 
-Một comment tốt giúp tác giả sửa đúng nguyên nhân, không chỉ “Please sanitize input”.
+A good comment helps the author fix the root cause rather than just saying "Please sanitize input".
 
-## 29. Suppression và exceptions: cho phép có điều kiện, không làm tê liệt gate
+## 29. Suppressions and exceptions: conditional allowance without paralyzing the gate
 
-Một team không thể vận hành hiệu quả nếu mọi false positive đều chặn commit vô hạn. Nhưng suppressions không được trở thành một đường bypass không kiểm soát.
+A team cannot operate smoothly if every false positive blocks commits indefinitely. Yet suppressions must never turn into an unchecked bypass path.
 
-### Phân loại rõ
+### Clear categorization
 
-| Tình huống | Xử lý nên dùng |
+| Situation | Recommended handling |
 | --- | --- |
-| Rule báo sai vì trusted constant | Ghi bằng chứng và sửa precision của rule |
-| Legacy finding chưa sửa ngay được | Tạo issue, owner, hạn xử lý và compensating controls |
-| Tool không hỗ trợ API đang dùng | Nâng model/rule, manual review có kiểm soát |
-| Integration test flaky | Điều tra root cause, không tắt gate vô thời hạn |
-| Tool/downloader offline | Chạy cached/pinned tools hoặc chuyển kiểm tra sang CI; báo gap |
-| Urgent hotfix | Theo emergency workflow có audit/approval và kiểm tra bù |
-| Secret đã lộ thật | Rotate/revoke, incident response; không suppress vì “đã xóa” |
-| New high-confidence injection | Sửa trước merge hoặc exception được phê duyệt đúng policy |
+| Rule false-positives on trusted constant | Record evidence and improve rule precision |
+| Legacy finding cannot be fixed immediately | Create issue, owner, deadline, and compensating controls |
+| Tool does not support used API | Upgrade model/rule; controlled manual review |
+| Integration test flaky | Investigate root cause; never disable gate indefinitely |
+| Tool/downloader offline | Run cached/pinned tools or shift check to CI; report gap |
+| Urgent hotfix | Follow emergency workflow with audit/approval and follow-up checks |
+| Real secret exposed | Rotate/revoke, incident response; never suppress as "deleted" |
+| New high-confidence injection | Fix pre-merge or policy-approved exception |
 
-### Một exception record nên có
+### What an exception record should include
 
 ```yaml
-# Minh họa hồ sơ ngoại lệ, không phải format scanner chuẩn.
+# Illustrative exception record, not a standard scanner format.
 exception_id: INJ-REVIEW-2026-014
 rule_id: dynamic-sql-identifier
 file_scope: src/report/sorting.ts
@@ -1128,13 +1128,13 @@ review_status: "approved"
 expires_on: "2027-01-31"
 ```
 
-Không dùng `# nosec` hoặc `# noqa` như một lối thoát mặc định không có lý do. Nếu công cụ hỗ trợ inline suppression, đặt rule ID **cụ thể**, không tắt mọi scanner; trong CI kiểm tra chủ sở hữu và thời hạn theo workflow của tổ chức.
+Never use `# nosec` or `# noqa` as an unexplained default escape hatch. When tools support inline suppressions, specify the **exact rule ID**, never silencing all scanners; in CI, verify owner and expiry per org workflow.
 
-### Cảnh báo
+### Warning
 
-File ngoại lệ tự khai trong một PR cũng là dữ liệu do người viết PR sửa được. **Không cho chính thay đổi cần kiểm tra tự phê duyệt ngoại lệ của nó**; yêu cầu independent review, branch protection hoặc policy service đáng tin.
+A self-declared exception file inside a PR is also data editable by the PR author. **Never let the change under review approve its own exception**; require independent review, branch protection, or a trusted policy service.
 
-## 30. Quy trình CI bắt buộc cho commit sau hook
+## 30. Mandatory CI workflow for commits after hooks
 
 ```mermaid
 flowchart TD
@@ -1149,80 +1149,80 @@ flowchart TD
   I --> J["Protected merge"]
 ```
 
-### CI cần đối chiếu đúng revision
+### CI must match the exact revision
 
-Một local hook có thể PASS ở commit A nhưng nhánh sau đó được sửa thành commit B. CI phải chạy trên **commit/merge candidate đang được đánh giá**, và branch rules phải không cho merge khi check thuộc revision cũ hoặc thiếu check bắt buộc.
+A local hook may PASS on commit A, yet the branch is subsequently amended to commit B. CI must run on the **commit/merge candidate under evaluation**, and branch rules must prevent merging on stale checks or missing mandatory checks.
 
-### Những nguyên tắc đặc biệt khi scan untrusted PR
+### Special principles when scanning untrusted PRs
 
-- Không đưa production/deployment secrets vào job chạy code từ fork hoặc PR không tin cậy.
-- Không bật write privileges cho Git token nếu job chỉ cần đọc.
-- Không để scanner nhận hoặc upload full private sources sang bên thứ ba nếu chưa được phép.
-- Dùng pinning cho actions/plugins/tool images.
-- Hạn chế outbound network, caches, artifact permissions và log visibility.
-- Không tự chạy installer scripts từ PR nội dung khi có privileged credentials.
-- Định nghĩa fail/skip semantics: tool crash hoặc offline không thể bị diễn giải thành “no vulnerabilities”.
+- Never pass production/deployment secrets into jobs running code from forks or untrusted PRs.
+- Never grant write privileges to Git tokens if the job only needs read access.
+- Never let scanners ingest or upload full private source to unapproved third parties.
+- Pin actions/plugins/tool images.
+- Restrict outbound network, caches, artifact permissions, and log visibility.
+- Never run installer scripts from PR contents alongside privileged credentials.
+- Define fail/skip semantics: tool crashes or offline states cannot be interpreted as "no vulnerabilities".
 
-### Pipeline policy và code reviews
+### Pipeline policies and code reviews
 
-Một sửa đổi `.github/workflows`, CI script hoặc security config có thể **vô hiệu hóa gate** mà không chạm vào application code. Yêu cầu owner review riêng cho những paths đó và kiểm tra policy thay đổi trước khi thi hành privileged jobs.
+An edit to `.github/workflows`, CI scripts, or security configs can **disable gates** without touching application code. Require dedicated owner reviews for those paths and inspect policy changes before executing privileged jobs.
 
-## 31. Pre-commit review với monorepo và multi-language
+## 31. Pre-commit review in monorepos and multi-language setups
 
-Monorepo có thể gồm frontend, backend, database, mobile, IaC, scripts và generated artifacts. Chỉ chạy `npm test` ở root có thể không kiểm tra được Java/Python/Go modules có injection risk.
+Monorepos may span frontend, backend, database, mobile, IaC, scripts, and generated artifacts. Running only `npm test` at the root may fail to check Java/Python/Go modules carrying injection risks.
 
-### Scope theo dependency graph
+### Scoping via dependency graph
 
-1. Xác định package/module chứa file thay đổi.
-2. Tìm callers/importers và shared libraries có thể ảnh hưởng.
-3. Chạy fast local checks cho package liên quan.
-4. Nếu thay đổi **shared validation, sanitizer, template, data-access hoặc tool broker**, mở rộng regression tới **consumers**.
-5. Nếu thay đổi dependency/lockfile ở root, đánh giá ảnh hưởng toàn repo.
-6. Nếu thay đổi API schema, review cả backend producer và frontend/worker consumers.
-7. Không cho attacker đưa file mới vào path không được scanner theo dõi rồi làm nó được import.
-8. Ghi phạm vi scan khi báo PASS, ví dụ `frontend affected packages only`.
+1. Identify packages/modules containing modified files.
+2. Find callers/importers and shared libraries potentially affected.
+3. Run fast local checks for affected packages.
+4. If modifying **shared validation, sanitizers, templates, data-access, or tool brokers**, expand regressions to **consumers**.
+5. If modifying root dependencies/lockfiles, assess repo-wide impact.
+6. If modifying API schemas, review both backend producers and frontend/worker consumers.
+7. Prevent contributors from placing new files in unscanned paths and importing them.
+8. State scan scope when reporting PASS, e.g., `frontend affected packages only`.
 
-### Điểm đặc biệt cho generated code
+### Special notes for generated code
 
-- Nguồn sinh code có thể chứa injection trước khi code được generate.
-- Generated output có thể không nằm trong commit nhưng sẽ được build/execute trong CI.
-- Chọn **policy rõ**: quét generated output ở build CI hoặc quét generator + specs với regression artifacts.
-- Không tự bỏ qua whole directory vì tên `generated` nếu nó được dùng trong runtime.
+- Code-generation sources can contain injection before code is generated.
+- Generated output may be absent from commits yet built/executed in CI.
+- Choose a **clear policy**: scan generated output in CI builds or scan generators + specs with regression artifacts.
+- Never blindly ignore a whole directory named `generated` if used at runtime.
 
-### Một bảng ownership
+### An ownership table
 
-| Khu vực | Reviewer cần tham gia |
+| Area | Reviewers to involve |
 | --- | --- |
-| Database/query layer | Owner + người hiểu SQL dialect/ORM |
-| HTML/UI rendering | Frontend owner + security reviewer khi raw HTML |
+| Database/query layer | Owner + someone versed in SQL dialect/ORM |
+| HTML/UI rendering | Frontend owner + security reviewer when raw HTML is used |
 | OS processes/file handling | Platform owner |
 | LDAP/XPath/XML | Identity/integration owner |
 | Templates/email/PDF | Rendering/service owner |
 | AI-agent tools | Agent platform + security/permissions owner |
 | CI/hook configs | DevSecOps/platform owner |
 
-**Code owners và required reviews giúp xác định trách nhiệm, nhưng chỉ có ý nghĩa nếu repository platform thực thi chính sách đó.**
+**Code owners and required reviews establish accountability, yet only matter if the repository platform enforces the policy.**
 
-## 32. Metrics: đo hiệu quả của pre-commit review
+## 32. Metrics: measuring pre-commit review effectiveness
 
-Một hệ thống DevSecOps không nên chỉ đếm số warnings.
+A DevSecOps system should not just count warnings.
 
-| Metric | Ý nghĩa | Cẩn trọng |
+| Metric | Meaning | Caution |
 | --- | --- | --- |
-| Hook execution success rate | Tool hoạt động trên máy developer | Không chứng minh mọi người cài hook |
-| Median local check time | Tác động lên developer experience | Chậm quá có thể làm tăng bypass |
-| Findings per changed KLOC | Tín hiệu từ scans | Rule tuning làm số thay đổi |
-| Confirmed injection findings | Các lỗi được xác minh | Severity và impact khác nhau |
-| False-positive rate | Chất lượng của rule | Cần mẫu review và calibration |
-| Mean time to fix | Thời gian xử lý findings | Không gộp low/high risk |
-| Exceptions overdue | Nợ rủi ro cần xem lại | Phải có owner/expiry |
-| CI gate failure rate | Stability/coverage | Hạ failure rate bằng skip không phải cải tiến |
-| Escaped defects | Injection phát hiện sau merge | Có thể thiếu telemetry |
-| Dependency drift events | Thay đổi cần regression | Không tự có CVE |
-| Coverage by sink type | SQL/OS/DOM/LDAP/AI | Phải nêu gaps |
-| Regressions caught | Hiệu quả của tests | Một suite pass không bảo đảm complete |
+| Hook execution success rate | Tool runs on developer machines | Does not prove everyone installed hooks |
+| Median local check time | Impact on developer experience | Too slow increases bypasses |
+| Findings per changed KLOC | Signal from scans | Rule tuning shifts numbers |
+| Confirmed injection findings | Verified flaws | Severities and impacts vary |
+| False-positive rate | Rule quality | Needs review sampling and calibration |
+| Mean time to fix | Finding resolution speed | Do not mix low/high risk |
+| Overdue exceptions | Risk debt needing review | Must have owner/expiry |
+| CI gate failure rate | Stability/coverage | Lowering failures by skipping is not progress |
+| Escaped defects | Injections found post-merge | Telemetry may be incomplete |
+| Dependency drift events | Changes needing regression | Do not require CVEs to matter |
+| Coverage by sink type | SQL/OS/DOM/LDAP/AI | Must document gaps |
+| Regressions caught | Test effectiveness | Passing suite does not guarantee completeness |
 
-### Một event báo cáo tối thiểu
+### A minimal reporting event
 
 ```json
 {
@@ -1236,54 +1236,54 @@ Một hệ thống DevSecOps không nên chỉ đếm số warnings.
 }
 ```
 
-Event chỉ mang dữ liệu minh họa. Tránh log raw code snippets, secrets, customer data hoặc full paths nếu privacy policy không cho phép.
+The event contains illustrative data only. Avoid logging raw code snippets, secrets, customer data, or full paths if privacy policy forbids it.
 
-### Không dùng metric làm thành tích hình thức
+### Never treat metrics as vanity achievements
 
-- “0 findings” có thể do **không chạy scanner**.
-- “Hook pass 100%” có thể do mọi người bypass hoặc metric chỉ lấy nhóm có cài hook.
-- “Nhiều findings” có thể chủ yếu là false positives.
-- Chỉ số chất lượng tốt phải kết hợp **confirmed defects, coverage, regression, developer cost và risk appetite**.
+- "0 findings" can mean **the scanner did not run**.
+- "100% hook pass" can mean everyone bypassed or only hook adopters were measured.
+- "Lots of findings" can be mostly false positives.
+- Good quality metrics combine **confirmed defects, coverage, regressions, developer cost, and risk appetite**.
 
-## 33. Rollout theo giai đoạn: từ advisory đến blocking
+## 33. Phased rollout: from advisory to blocking
 
-Một rule mới thường chưa đủ precision để chặn ngay tất cả developers.
+New rules rarely start with enough precision to block all developers immediately.
 
-### Giai đoạn 1 — Observe
+### Phase 1 — Observe
 
-- Thu thập candidates và đo false-positive rate.
-- Ghi rõ các sinks, parsers và file types rule hỗ trợ.
-- Chạy trên historical examples/test fixtures được phép.
-- Không vội đặt severity khi thiếu taint context.
+- Collect candidates and measure false-positive rates.
+- Document which sinks, parsers, and file types the rule supports.
+- Run over approved historical examples/test fixtures.
+- Avoid assigning hard severities before taint context is clear.
 
-### Giai đoạn 2 — Warn
+### Phase 2 — Warn
 
-- Hiển thị finding với đường dữ liệu, fix recommendation và test oracle.
-- Cho reviewer xác nhận false positives.
-- Bổ sung negative tests cho safe cases.
-- Xác minh tool version/cross-platform consistency.
+- Display findings with data paths, fix recommendations, and test oracles.
+- Let reviewers confirm false positives.
+- Add negative tests for safe cases.
+- Verify tool version/cross-platform consistency.
 
-### Giai đoạn 3 — Block high-confidence
+### Phase 3 — Block high-confidence
 
-- Chặn những invariants rõ như credential thật bị stage, raw shell/source hoặc required test fail.
-- CI enforce trên protected branches.
-- Có exception workflow độc lập với PR author.
-- Quan sát false positive, flaky failures và bypass attempts.
+- Block clear invariants such as real staged credentials, raw shell/source, or required test failures.
+- Enforce in CI on protected branches.
+- Maintain an exception workflow independent of PR authors.
+- Monitor false positives, flaky failures, and bypass attempts.
 
-### Giai đoạn 4 — Maintain
+### Phase 4 — Maintain
 
-- Re-evaluate rules khi framework/driver thay đổi.
-- Refine SAST models, track exceptions/expiry.
-- Thêm coverage cho NoSQL, template, AI tool broker và secondary sinks.
-- Đảm bảo các teams mới được onboarding và pre-commit tooling hoạt động offline hợp lý.
+- Re-evaluate rules when frameworks/drivers change.
+- Refine SAST models, track exceptions/expirations.
+- Expand coverage to NoSQL, templates, AI tool brokers, and secondary sinks.
+- Ensure new teams onboard cleanly and pre-commit tooling works reasonably offline.
 
-**Không chuyển hết 500 warnings chưa được triage thành merge blockers ngay một lúc.** Hãy ưu tiên rủi ro cao với bằng chứng tốt và cải thiện coverage theo dữ liệu.
+**Never turn 500 untriaged warnings into merge blockers overnight.** Prioritize high-risk issues with solid evidence and expand coverage data-driven.
 
-## 34. Case study: một thay đổi nhỏ ở tính năng export
+## 34. Case study: a small change in an export feature
 
-Giả sử PR thêm tính năng download danh sách khách hàng với filter tùy chọn.
+Suppose a PR adds downloading a customer list with an optional filter.
 
-### Diff giả định
+### Hypothetical diff
 
 ```diff
 + const sort = req.query.sort || "newest";
@@ -1294,18 +1294,18 @@ Giả sử PR thêm tính năng download danh sách khách hàng với filter t�
 + res.json(result.rows);
 ```
 
-### Phân tích
+### Analysis
 
-1. `sort` đến từ HTTP request, **không qua validation**.
-2. `|| "newest"` chỉ fallback nếu giá trị falsy; không giới hạn các giá trị truthy.
-3. `ORDER BY` là **SQL structural context**; driver parameter binding ở `tenant_id` không tự an toàn hóa `sort`.
-4. SQL text nhận raw fragment, nên có **injection risk cần chặn** theo contract.
-5. Cần kiểm tra `tenantId` đến từ authenticated context.
-6. Response trả email: cần xét field-level privacy và quyền export, không chỉ SQL injection.
-7. CSV export downstream có thể cần formula policy nếu sau này đổi format.
-8. Query cần bounded pagination/limit và timeout để tránh resource abuse.
+1. `sort` comes from an HTTP request **without validation**.
+2. `|| "newest"` only falls back on falsy values; it does not constrain truthy values.
+3. `ORDER BY` is a **SQL structural context**; driver parameter binding on `tenant_id` does not make `sort` safe.
+4. SQL text receives a raw fragment, creating a **blocking injection risk** per contract.
+5. Verify `tenantId` comes from authenticated context.
+6. Response returns emails: evaluate field-level privacy and export authorization, not only SQL injection.
+7. Downstream CSV export may need a formula policy if format changes later.
+8. Query needs bounded pagination/limit and timeout to avoid resource abuse.
 
-### Sửa thiết kế
+### Design fix
 
 ```js
 const COLUMNS = Object.freeze({
@@ -1333,9 +1333,9 @@ async function listAuthorizedCustomers(db, tenantId, rawSort) {
 }
 ```
 
-Sau sửa, phép nối `column` đến từ **server-owned constant registry**, không phải arbitrary client string. Test cần xác minh unknown key bị từ chối, SQL structural fragment chỉ nằm trong enum và tenant scope không mất.
+After fixing, concatenated `column` comes from a **server-owned constant registry**, not an arbitrary client string. Tests must confirm unknown keys are rejected, SQL structural fragments stay within the enum, and tenant scope remains intact.
 
-### Báo cáo trước commit
+### Pre-commit report
 
 ```text
 Finding: CONFIRMED source-to-SQL-structure flow
@@ -1347,95 +1347,95 @@ Separate review: email field access and CSV output
 Decision: ready only after staged diff + tests + CI
 ```
 
-**Mấu chốt là review theo semantics**, không phải cấm mọi `+` hoặc blacklist vài ký tự.
+**The crux is reviewing by semantics**, not banning every `+` or blacklisting a few characters.
 
-## 35. Ma trận điều kiện “đã review trước commit”
+## 35. "Reviewed before commit" condition matrix
 
-| Hạng mục | Pass khi | Không nên coi là pass khi |
+| Item | Passes when | Should not be treated as pass when |
 | --- | --- | --- |
-| Staged diff | Đã xem toàn bộ changed hunks và impacted paths | Chỉ mở working tree |
-| Secrets | Đã scan staged snapshot, không có confirmed secrets | Chỉ có `.gitignore` |
-| SQL/NoSQL | Values bound, structures allowlisted, auth scoped | Có một regex sanitizer chung |
-| OS process | Fixed executable, argv, file/option policy | Chỉ đổi `exec` thành `spawn` nhưng bật shell |
-| LDAP/XPath | Bind/escape theo đúng grammar | Dùng HTML escaping |
-| Templates | Trusted source, data binding, contextual output | Raw/unsafe template helper không kiểm tra |
-| DOM/XSS | Safe text or reviewed HTML policy | Frontend nhận JSON nên mặc định an toàn |
-| URL | Scheme/origin/redirect/SSRF policy theo use case | Chỉ `encodeURIComponent` |
-| Prompt injection | Broker/ACL/approval trước tool calls | Chỉ prompt “bỏ qua dữ liệu độc hại” |
-| Tests | Positive + negative cases và oracles đúng sink | Chỉ test “không có exception” |
-| Dependencies | SCA/config changes được review | Chỉ scan application source |
-| CI | Required checks trên revision hiện tại | Local hook PASS rồi cho merge |
-| Exceptions | Owner/rationale/expiry và independent approval | Inline suppress toàn bộ rules |
-| Observability | Reason codes/redaction và coverage gaps rõ | Log nguyên raw payload/secret |
+| Staged diff | Reviewed all changed hunks and impacted paths | Only opened working tree |
+| Secrets | Scanned staged snapshot, no confirmed secrets | Only checked `.gitignore` |
+| SQL/NoSQL | Values bound, structures allowlisted, auth scoped | Relying on one generic regex sanitizer |
+| OS process | Fixed executable, argv, file/option policy | Switched `exec` to `spawn` with shell enabled |
+| LDAP/XPath | Bound/escaped per exact grammar | Used HTML escaping |
+| Templates | Trusted source, data binding, contextual output | Unchecked raw/unsafe template helper |
+| DOM/XSS | Safe text or reviewed HTML policy | Frontend receives JSON so assumed safe |
+| URL | Scheme/origin/redirect/SSRF policy per use case | Used `encodeURIComponent` alone |
+| Prompt injection | Broker/ACL/approval before tool calls | Prompt merely says "ignore malicious data" |
+| Tests | Positive + negative cases and sink-matched oracles | Only tested "no exception thrown" |
+| Dependencies | SCA/config changes reviewed | Only scanned application source |
+| CI | Required checks on current revision | Local hook PASSED then merged unverified |
+| Exceptions | Owner/rationale/expiry and independent approval | Inline-suppressed all rules |
+| Observability | Reason codes/redaction and coverage gaps clear | Logged verbatim raw payloads/secrets |
 
-### Khi cần review sâu hơn
+### When deeper review is needed
 
-- Thêm interpreter hoặc parser mới.
-- Thay đổi auth/tenant boundaries.
-- Thay đổi raw HTML, template compile, SQL/NoSQL query builders.
-- Thêm tool/permission cho AI agent.
-- Thay đổi process runner hoặc filesystem access.
-- Update dependency có security-relevant defaults.
-- New external API/queue/webhook flow hoặc cross-service data reuse.
-- Security checks/CI policy bị chỉnh sửa.
+- Adding a new interpreter or parser.
+- Changing auth/tenant boundaries.
+- Changing raw HTML, template compilation, or SQL/NoSQL query builders.
+- Adding tools/permissions for AI agents.
+- Changing process runners or filesystem access.
+- Updating dependencies with security-relevant defaults.
+- New external API/queue/webhook flows or cross-service data reuse.
+- Security checks/CI policies modified.
 
-Những trường hợp này nên được **đánh giá ở cấp PR/architecture review**, không trông đợi local hook xử lý hết.
+These cases should go through **PR/architecture review**, rather than expecting local hooks to catch everything.
 
-## 36. Checklist Pre-commit review cho Injection Prevention
+## 36. Pre-commit review checklist for Injection Prevention
 
-1. Đã xác nhận staged files và staged hunks đúng với nội dung sắp commit chưa?
-2. Có rà untracked files, partial staging và thay đổi chưa stage có thể làm lệch kết quả không?
-3. `git diff --cached --check` có PASS không?
-4. Hook/tool có hoạt động trên snapshot đúng hoặc ghi rõ khác biệt working tree/index không?
-5. Có inventory sources không tin cậy từ HTTP, queue, DB stored text, third-party, files và LLM/tool outputs không?
-6. Có kiểm tra biến đổi decode, normalization, format/interpolate và helper propagation không?
-7. Có phân loại sink SQL/NoSQL, shell/argv, LDAP/XPath, template, HTML/JS/CSS/URL và AI tools không?
-8. SQL values có được bind bằng driver parameter API không?
-9. SQL identifiers/operators/directions có qua constant allowlist hoặc trusted builder không?
-10. NoSQL query objects có field/operator cố định, không pass-through raw object không?
-11. OS execution có fixed executable, argv tách biệt, option policy và file authorization không?
-12. LDAP/XPath expressions có dùng binding/escaping đúng grammar và scope không?
-13. XML parsers có disable DTD/external entities/XInclude/schema fetch nếu không cần không?
-14. Template source có trusted, user text chỉ bind data không?
-15. DOM/UI có dùng text-safe sinks hoặc sanitizer được kiểm chứng, không raw `innerHTML` từ user không?
-16. URL navigation/fetch có scheme, origin, redirect và SSRF policy phù hợp không?
-17. CSS/JS inline contexts có được xử lý riêng, không lạm dụng HTML text encoding không?
-18. CSV/log/email/PDF exports có xét **secondary parser/sink** không?
-19. AI-agent tool calls có schema, trusted intent, ACL, approval và side-effect limits không?
-20. Có đánh giá BOLA/IDOR/tenant scoping độc lập với injection risk không?
-21. Có tìm raw secrets và private credentials trong staged changes không?
-22. Nếu phát hiện secret thật, có incident/rotation handling phù hợp không?
-23. SAST findings có dữ liệu source → sink và evidence, không chỉ keyword match không?
-24. Có phân biệt false positives và suppressions có lý do/owner/expiry không?
-25. Có negative regression tests với dữ liệu giả trông giống source code hoặc markup không?
-26. Tests có oracle cho SQL query text, NoSQL object shape, process argv, DOM tree và tool side effects không?
-27. Có integration test khi lỗi phụ thuộc driver/browser/parser runtime không?
-28. Dependency/lockfile/compiler/plugin changes có được đánh giá về security semantics không?
-29. Có kiểm tra CI/hook workflow changes không làm mất required gates không?
-30. Hooks/scanners có pinned versions và fail rõ khi tool không tồn tại hoặc scan lỗi không?
-31. Local scan có giữ short feedback loop, không tải dependencies vô kiểm soát mỗi commit không?
-32. Required CI checks có chạy trên đúng commit/merge candidate, không stale không?
-33. PR reviews có owner phù hợp với high-risk sinks và authorization changes không?
-34. Không đưa credentials/secrets vào untrusted PR CI jobs hoặc output logs chứ?
-35. Có giới hạn resource/time/cost khi scanning tài liệu untrusted hoặc parser-heavy fixtures không?
-36. Reporting có nêu scan scope, policy version, failing check và coverage gaps không?
-37. Security exceptions có independent approval, expiry và compensating controls không?
-38. Có theo dõi flaky scanner, failure rate, false positives và escaped defects không?
-39. Khi một check bị bypass local, server-side CI vẫn enforce đúng policy không?
-40. Sau khi sửa findings, đã **re-stage** và kiểm tra lại exact snapshot chưa?
-41. Không có nhánh fallback chạy insecure parser/renderer/query khi validation fail chứ?
-42. Những thay đổi lớn/khó có được chuyển sang PR/architecture security review thay vì chỉ local hook không?
+1. Confirmed staged files and staged hunks match the exact content about to be committed?
+2. Checked untracked files, partial staging, and unstaged edits that could skew results?
+3. Does `git diff --cached --check` PASS?
+4. Do hooks/tools operate on the exact snapshot or explicitly document working-tree/index differences?
+5. Inventoried untrusted sources from HTTP, queues, DB stored text, third parties, files, and LLM/tool outputs?
+6. Inspected decode, normalization, format/interpolate, and helper propagation transforms?
+7. Categorized SQL/NoSQL, shell/argv, LDAP/XPath, template, HTML/JS/CSS/URL, and AI tool sinks?
+8. Are SQL values bound via driver parameter APIs?
+9. Do SQL identifiers/operators/directions pass through constant allowlists or trusted builders?
+10. Do NoSQL query objects keep fields/operators fixed without passing raw objects through?
+11. Does OS execution use fixed executables, separated argv, option policies, and file authorization?
+12. Do LDAP/XPath expressions use grammar-accurate binding/escaping and scoping?
+13. Do XML parsers disable DTD/external entities/XInclude/schema fetching when unneeded?
+14. Are template sources trusted, with user text bound strictly as data?
+15. Does DOM/UI use text-safe sinks or verified sanitizers instead of raw `innerHTML` from users?
+16. Do URL navigation/fetches enforce appropriate scheme, origin, redirect, and SSRF policies?
+17. Are CSS/JS inline contexts handled separately without misusing HTML text encoding?
+18. Are CSV/log/email/PDF exports checked for **secondary parsers/sinks**?
+19. Do AI-agent tool calls enforce schemas, trusted intent, ACLs, approvals, and side-effect limits?
+20. Are BOLA/IDOR/tenant scoping evaluated independently of injection risk?
+21. Checked for raw secrets and private credentials in staged changes?
+22. If a real secret is found, is proper incident/rotation handling triggered?
+23. Do SAST findings carry source → sink data and evidence rather than keyword hits alone?
+24. Are false positives distinguished and suppressions backed by rationale/owner/expiry?
+25. Are there negative regression tests with synthetic data resembling source code or markup?
+26. Do tests include oracles for SQL query text, NoSQL object shape, process argv, DOM tree, and tool side effects?
+27. Are integration tests run when bugs depend on driver/browser/parser runtimes?
+28. Are dependency/lockfile/compiler/plugin changes evaluated for security semantics?
+29. Are CI/hook workflow edits checked not to weaken required gates?
+30. Do hooks/scanners pin versions and fail explicitly if tools are missing or scans error?
+31. Do local scans keep a short feedback loop without downloading dependencies uncontrollably per commit?
+32. Do required CI checks run on the exact commit/merge candidate without going stale?
+33. Do PR reviews involve appropriate owners for high-risk sinks and authorization changes?
+34. Are credentials/secrets kept out of untrusted PR CI jobs and output logs?
+35. Are resource/time/cost limits enforced when scanning untrusted docs or parser-heavy fixtures?
+36. Does reporting state scan scope, policy version, failing checks, and coverage gaps?
+37. Do security exceptions have independent approval, expiry, and compensating controls?
+38. Are flaky scanners, failure rates, false positives, and escaped defects tracked?
+39. When a local check is bypassed, does server-side CI still enforce the exact policy?
+40. After fixing findings, did you **re-stage** and re-check the exact snapshot?
+41. Are there no fallback branches invoking insecure parsers/renderers/queries on validation failures?
+42. Are large/complex changes escalated to PR/architecture security reviews rather than relying solely on local hooks?
 
-## 37. Tổng kết: pre-commit là vòng phản hồi, không phải chứng nhận an toàn
+## 37. Summary: pre-commit is a feedback loop, not a safety certificate
 
-**Pre-commit review có giá trị nhất khi giúp tác giả sửa một lỗi ngay ở thời điểm hiểu code rõ nhất.** Nhưng chất lượng của nó không đến từ số lượng rules chạy trong Git hook. Nó đến từ việc định nghĩa những **bất biến bảo mật có thể kiểm tra**, chạy đúng phiên bản được stage, xử lý findings có bằng chứng và duy trì **CI enforce trên revision cần merge**.
+**Pre-commit review is most valuable when it helps the author fix a flaw while the code is freshest in mind.** Yet its quality does not come from how many rules run inside a Git hook. It comes from defining **testable security invariants**, running against the exact staged snapshot, handling findings with evidence, and maintaining **CI enforcement on the revision being merged**.
 
-Một quy trình tốt nên kết hợp:
+A sound workflow combines:
 
-1. **Review staged diff có ý thức về trust boundary**: input từ đâu, sink ở đâu và parser hiểu dữ liệu ra sao.
-2. **Fast deterministic checks**: whitespace, syntax, secret scan, high-signal lint/SAST phù hợp.
-3. **Regression tests theo context**: query text không đổi, argv tách, DOM text không thành HTML, AI tool không vượt quyền.
-4. **Server-side enforcement**: protected branches, required checks, independent approvals cho changes rủi ro.
-5. **Continuous improvement**: theo dõi false positives/false negatives, dependency changes, test coverage và suppression debt.
+1. **Trust-boundary-aware staged diff review**: where inputs enter, where sinks sit, and how parsers interpret data.
+2. **Fast deterministic checks**: whitespace, syntax, secret scans, appropriate high-signal lint/SAST.
+3. **Context-specific regression tests**: fixed query text, separated argv, DOM text not becoming HTML, AI tools never exceeding privileges.
+4. **Server-side enforcement**: protected branches, required checks, independent approvals for risky changes.
+5. **Continuous improvement**: tracking false positives/false negatives, dependency changes, test coverage, and suppression debt.
 
-**Nguyên tắc cốt lõi:** **phát hiện sớm nhưng không tin mù quáng vào hook**. Trước mỗi commit, đối chiếu **source → propagation → sink → parser context**, chọn parameterization, typed APIs, allowlist, output encoding và authorization theo đúng loại injection. Một local PASS chỉ nói rằng **những kiểm tra đã chạy trên phạm vi xác định đã PASS**; sự an toàn thực tế còn phụ thuộc review ngữ nghĩa, tests, CI và hành vi production.
+**Core principle:** **catch early, yet never trust hooks blindly**. Before every commit, check **source → propagation → sink → parser context**, choosing parameterization, typed APIs, allowlists, output encoding, and authorization matching the exact injection class. A local PASS only states that **the checks executed on a defined scope passed**; true safety still depends on semantic review, tests, CI, and production behavior.

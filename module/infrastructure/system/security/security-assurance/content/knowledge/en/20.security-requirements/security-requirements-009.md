@@ -1,198 +1,198 @@
-# Traceability requirement
+# Requirement Traceability
 
-Một hệ thống quản lý hồ sơ khách hàng có yêu cầu: “Người dùng của tổ chức B không được đọc hồ sơ thuộc tổ chức A”. Nhóm phát triển đã bổ sung kiểm tra `tenant_id` trong API, viết một vài bài kiểm thử và đánh dấu ticket hoàn tất. Ba tháng sau, nhóm bổ sung API xuất dữ liệu theo lô. API mới chạy qua một worker bất đồng bộ và có đường truy cập dữ liệu riêng. Khi kiểm toán hỏi “yêu cầu phân quyền ban đầu đã được kiểm tra cho API xuất dữ liệu chưa?”, không ai chỉ ra được phép kiểm thử nào, phiên bản nào hay bằng chứng nào trả lời câu hỏi đó.
+A customer-records system has a requirement: "Users of organization B must not read records belonging to organization A." The development team added a `tenant_id` check in the API, wrote a few tests, and marked the ticket complete. Three months later, the team adds a batch data-export API. The new API runs via an asynchronous worker and uses a separate data-access path. When an audit asks "was the original authorization requirement verified for the export API?", nobody can point to which tests, versions, or evidence answer that question.
 
-Vấn đề ở đây là **thiếu truy vết yêu cầu** (*requirement traceability*): khả năng đi từ một yêu cầu đến nguồn gốc, thiết kế, control, triển khai, phép kiểm chứng, phát hiện và quyết định liên quan, đồng thời đi ngược từ một kết quả kiểm tra hoặc thay đổi về đúng yêu cầu đã thúc đẩy nó.
+The issue here is a **lack of requirement traceability**: the ability to navigate from a requirement to its origins, designs, controls, implementations, verifications, findings, and related decisions—and conversely back from a test result or change to the exact requirement that motivated it.
 
-Trong **security assurance**, truy vết yêu cầu giúp tổ chức xây dựng niềm tin có căn cứ rằng hệ thống đáp ứng mục tiêu bảo mật. Niềm tin ấy cần nối được **phân tích rủi ro → security requirements → security controls → kiểm thử/audit → bằng chứng → khắc phục và quyết định rủi ro**. Việc có nhiều tài liệu hoặc kết quả CI riêng lẻ không tạo ra kết luận đáng tin nếu các mắt xích không xác định được.
+In **security assurance**, requirement traceability helps an organization build justified confidence that the system meets security objectives. That confidence must connect **risk analysis → security requirements → security controls → testing/auditing → evidence → remediation and risk decisions**. Having scattered documents or isolated CI results does not create a trustworthy conclusion if the links between them cannot be established.
 
-## 1. Requirement traceability là gì?
+## 1. What is requirement traceability?
 
-**Requirement traceability** là khả năng duy trì những quan hệ rõ ràng, có thể kiểm tra giữa một yêu cầu với các hiện vật có liên quan trong suốt vòng đời hệ thống. Hiện vật (*artifact*) có thể là risk register, threat model, bản thiết kế, mã nguồn, cấu hình, test case, test execution, build, báo cáo audit, finding hoặc biên bản phê duyệt.
+**Requirement traceability** is the ability to maintain clear, verifiable relationships between a requirement and related artifacts throughout the system lifecycle. Artifacts may include risk registers, threat models, design documents, source code, configurations, test cases, test executions, builds, audit reports, findings, or approval records.
 
-Hãy xét một security requirement:
+Consider a security requirement:
 
-> **SR-AUTH-017** — Trong bản phát hành được đánh giá, mọi thao tác đọc, tải xuống và xuất tài liệu phải kiểm tra quyền của người yêu cầu trên chính tài liệu đó; quyền và tenant của người yêu cầu phải đến từ danh tính được xác thực.
+> **SR-AUTH-017** — In the evaluated release, all read, download, and export operations on documents must check the requester's permission on that specific document; requester permissions and tenant must come from an authenticated identity.
 
-Một hồ sơ truy vết có giá trị phải trả lời được:
+A valuable traceability record must answer:
 
-- **Vì sao yêu cầu tồn tại?** Nó giải quyết nguy cơ người dùng truy cập chéo tenant, được ghi trong risk register và threat model nào?
-- **Điều gì đáp ứng yêu cầu?** Control nào được thiết kế; lớp API, service, database hoặc object storage nào thực thi?
-- **Bằng cách nào biết control hoạt động?** Có test cho truy cập hợp lệ, không có quyền, chéo tenant, token hết hạn, export và download không?
-- **Bằng chứng thuộc phiên bản nào?** Test run gắn với commit, artifact, policy và môi trường nào?
-- **Còn gì chưa đạt?** Có finding, ngoại lệ, giới hạn phạm vi hoặc giả định nào?
-- **Thay đổi ảnh hưởng tới yêu cầu ra sao?** Khi xuất hiện endpoint mới, ai biết phải cập nhật test, review và assurance case?
+- **Why does the requirement exist?** Which cross-tenant access risk does it address, in which risk register and threat model?
+- **What satisfies the requirement?** Which controls are designed; which API, service, database, or object storage layers enforce it?
+- **How do we know controls work?** Are there tests for authorized access, unauthorized access, cross-tenant, expired tokens, exports, and downloads?
+- **Which version does evidence belong to?** Which commit, artifact, policy, and environment is the test run tied to?
+- **What remains unmet?** What findings, exceptions, scope limits, or assumptions exist?
+- **How do changes affect the requirement?** When a new endpoint appears, how does anyone know which tests, reviews, and assurance cases must be updated?
 
-Truy vết không yêu cầu mỗi yêu cầu chỉ liên kết một control hoặc một bài test. Trong hệ thống thực tế, các quan hệ thường là **nhiều-nhiều**: một control hỗ trợ nhiều yêu cầu; một yêu cầu có nhiều control; mỗi control được kiểm chứng bằng nhiều phương pháp.
+Traceability does not mandate linking each requirement to only one control or one test. In real systems, relationships are typically **many-to-many**: one control supports multiple requirements; one requirement spans multiple controls; each control is verified via multiple methods.
 
-### 1.1. Phân biệt mục tiêu, yêu cầu, control và bằng chứng
+### 1.1. Distinguishing objectives, requirements, controls, and evidence
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Security objective** | Kết quả cần bảo vệ | Không lộ dữ liệu giữa các tổ chức |
-| **Risk / threat** | Kịch bản cần phòng ngừa hoặc giảm tác động | Người dùng thay `documentId` để đọc hồ sơ tổ chức khác |
-| **Security requirement** | Điều kiện hệ thống phải thỏa, đủ rõ để kiểm chứng | Mọi đường đọc tài liệu kiểm tra quyền theo người dùng, đối tượng và tenant |
-| **Security control** | Cơ chế thực hiện yêu cầu | Authorization phía server, tenant-scoped query, policy object storage |
-| **Implementation artifact** | Thành phần triển khai control | Service method, IAM policy, network policy, migration |
-| **Verification method** | Cách đánh giá control và requirement | Code review, unit/integration test, pentest, policy check |
-| **Evidence** | Kết quả có thể kiểm tra của lần xác minh | CI run có commit, kết quả test, review record, cấu hình kiểm tra |
-| **Assurance claim / decision** | Kết luận có phạm vi, lập luận và rủi ro còn lại | Claim được hỗ trợ cho release X; export API còn thiếu bằng chứng |
+| **Security objective** | Protection goal | Prevent data disclosure across organizations |
+| **Risk / threat** | Scenario to prevent or mitigate | User alters `documentId` to read another organization's record |
+| **Security requirement** | Condition the system must satisfy, clear enough to verify | All document read paths check permissions by user, object, and tenant |
+| **Security control** | Mechanism fulfilling the requirement | Server-side authorization, tenant-scoped queries, object storage policies |
+| **Implementation artifact** | Component enforcing the control | Service methods, IAM policies, network policies, migrations |
+| **Verification method** | How controls and requirements are evaluated | Code reviews, unit/integration tests, pentests, policy checks |
+| **Evidence** | Verifiable outcome of a verification run | CI runs with commits, test results, review records, inspected configs |
+| **Assurance claim / decision** | Scoped conclusion, argument, and residual risk | Claim supported for release X; export API lacks evidence |
 
-Một requirement đã có ID, link tới mã nguồn và test chưa chắc đã được đáp ứng. **Traceability cho biết mối liên hệ và trạng thái bằng chứng; verification cho biết điều kiện đã được kiểm tra thế nào; assurance đánh giá mức tin cậy có thể rút ra.**
+A requirement having an ID and links to source code and tests is not automatically satisfied. **Traceability shows relationships and evidence status; verification shows how conditions were tested; assurance evaluates what confidence can be drawn.**
 
-### 1.2. Traceability khác với “liệt kê tài liệu liên quan”
+### 1.2. Traceability differs from "listing related files"
 
-Một thư mục chứa 200 file PDF không phải là RTM (*Requirements Traceability Matrix*) hữu ích nếu người đánh giá không biết tệp nào chứng minh requirement nào. Ngược lại, một bảng nhỏ với mã yêu cầu, quan hệ có ngữ nghĩa, kết quả và nguồn bằng chứng đúng release có thể rất giá trị.
+A folder holding 200 PDF files is not a useful RTM (*Requirements Traceability Matrix*) if assessors cannot tell which file proves which requirement. Conversely, a small table with requirement IDs, typed semantic links, outcomes, and release-matched evidence sources can be highly valuable.
 
-Một liên kết cần rõ **loại quan hệ**. “Liên quan đến” thường quá mơ hồ. Nên diễn đạt cụ thể: risk **dẫn tới** requirement, control **đáp ứng** requirement, test **xác minh** requirement, finding **vi phạm** requirement, evidence **hỗ trợ** claim.
+Links need clear **relationship types**. "Relates to" is usually too vague. Express specifically: risks **give rise to** requirements, controls **satisfy** requirements, tests **verify** requirements, findings **violate** requirements, and evidence **supports** claims.
 
-## 2. Lợi ích của truy vết đối với security assurance
+## 2. Benefits of traceability for security assurance
 
-### 2.1. Chứng minh độ bao phủ các mục tiêu bảo mật
+### 2.1. Demonstrating coverage of security objectives
 
-Nếu hệ thống có 40 yêu cầu bảo mật quan trọng, nhóm phải biết yêu cầu nào có control, yêu cầu nào đã được kiểm chứng, yêu cầu nào có kết quả không đạt và yêu cầu nào chưa có bằng chứng. Đây là nền tảng để xác định khoảng trống bảo vệ.
+If a system has 40 critical security requirements, the team must know which have controls, which are verified, which failed, and which lack evidence. This forms the basis for identifying protection gaps.
 
-Một tỷ lệ bao phủ chỉ có ý nghĩa khi biết **mẫu số** là những yêu cầu nào, mức quan trọng ra sao và quy tắc xác định “đã được kiểm chứng”. Một bài test bất kỳ gắn với requirement không chứng minh toàn bộ hành vi của nó đã được bao phủ.
+Coverage percentages are meaningful only when knowing **which requirements compose the denominator**, their criticality, and rules for "verified". Attaching an arbitrary test to a requirement does not prove full behavioral coverage.
 
-### 2.2. Phân tích tác động khi thay đổi
+### 2.2. Impact analysis upon changes
 
-Thay đổi API, schema, credential, dependency, policy hoặc trust boundary có thể làm yêu cầu hoặc bằng chứng cũ không còn phù hợp. Quan hệ truy vết giúp hỏi:
+Changes to APIs, schemas, credentials, dependencies, policies, or trust boundaries can invalidate old requirements or evidence. Traceability enables asking:
 
-> Nếu thay `ExportWorker`, những requirement nào, test nào, finding nào, evidence nào và approval nào phải xét lại?
+> If `ExportWorker` changes, which requirements, tests, findings, evidence, and approvals must be re-examined?
 
-Truy vết tốt không chỉ giúp biết “đã làm gì” mà còn giúp biết **điều gì cần kiểm chứng lại trước khi phát hành**.
+Good traceability shows not just "what was done" but also **what must be re-verified prior to release**.
 
-### 2.3. Tăng tính minh bạch của audit và quyết định rủi ro
+### 2.3. Increasing transparency for audits and risk decisions
 
-Auditor, security reviewer hoặc người chấp nhận rủi ro không cần tin vào một ô trạng thái “Done”. Họ có thể đi từ yêu cầu đến chứng cứ trên bản phát hành thực tế, nhìn thấy phần chưa đánh giá, quyết định ngoại lệ và người chịu trách nhiệm.
+Auditors, security reviewers, or risk acceptors do not have to trust a "Done" status box. They can follow a requirement down to evidence on the actual release, spot unassessed portions, review exceptions, and identify accountable owners.
 
-### 2.4. Hỗ trợ khắc phục đúng nguyên nhân
+### 2.4. Supporting root-cause remediation
 
-Khi pentest phát hiện thiếu authorization, hệ thống truy vết chỉ ra requirement và control liên quan, giúp nhận diện các endpoint cùng sử dụng một cơ chế lỗi. Khi vá xong, nhóm kiểm chứng lại yêu cầu ở phạm vi rộng hơn một ticket đơn lẻ.
+When a pentest reveals missing authorization, traceability points to the associated requirement and control, uncovering sibling endpoints sharing the same flawed mechanism. After patching, the team re-verifies the requirement broadly rather than closing one isolated ticket.
 
-### 2.5. Duy trì bảo đảm trong vận hành
+### 2.5. Sustaining operational assurance
 
-Một yêu cầu về logging, thu hồi quyền hoặc phục hồi không kết thúc khi unit test pass. Nó còn liên quan tới cấu hình production, alert, diễn tập và bằng chứng mới khi môi trường thay đổi. Traceability làm rõ vòng đời và hạn hiệu lực của các kết luận đó.
+Requirements for logging, permission revocation, or recovery do not finish when unit tests pass. They involve production configs, alerts, drills, and fresh evidence as environments evolve. Traceability clarifies lifecycles and validity windows of those conclusions.
 
-## 3. Truy vết xuôi, ngược và hai chiều
+## 3. Forward, backward, and bidirectional traceability
 
-Ba cách nhìn giúp phát hiện những loại thiếu sót khác nhau.
+Three perspectives uncover different types of omissions.
 
-| Hướng | Câu hỏi | Phát hiện điển hình |
+| Direction | Question | Typical finding |
 | --- | --- | --- |
-| **Forward traceability** (truy vết xuôi) | Từ risk/requirement, đã có control, triển khai, test và evidence tương ứng chưa? | Yêu cầu quan trọng chưa có test |
-| **Backward traceability** (truy vết ngược) | Từ code change, control, test hoặc finding, nó phục vụ requirement/risk nào? | Security control không có nhu cầu rõ hoặc test không gắn mục tiêu |
-| **Bidirectional traceability** (hai chiều) | Có thể đi qua lại giữa các mắt xích và phân tích ảnh hưởng cả hai chiều không? | Một thay đổi làm hỏng kết luận assurance cũ nhưng không ai nhận biết |
+| **Forward traceability** | From risks/requirements, do matching controls, implementations, tests, and evidence exist? | Critical requirement lacks tests |
+| **Backward traceability** | From code changes, controls, tests, or findings, which requirement/risk do they serve? | Orphaned security control lacking clear need, or test unlinked to objectives |
+| **Bidirectional traceability** | Can we traverse links in both directions for two-way impact analysis? | A change breaks an old assurance conclusion yet nobody notices |
 
-**Truy vết hai chiều** không phải tạo hai bản ghi thủ công cho cùng một quan hệ. Chỉ cần lưu một quan hệ chuẩn hóa, hệ thống truy vấn có thể đi theo hai hướng, ví dụ `T-AUTH-017 verifies SR-AUTH-017` và truy vấn ngược `SR-AUTH-017 is verified by T-AUTH-017`.
+**Bidirectional traceability** does not require maintaining two manual records for one link. Storing one normalized link allows querying both ways: e.g., `T-AUTH-017 verifies SR-AUTH-017` and querying back `SR-AUTH-017 is verified by T-AUTH-017`.
 
 ```mermaid
 flowchart LR
-    O["OBJ-01: bí mật dữ liệu tenant"] --> R["R-01: truy cập chéo tenant"]
-    R --> S["SR-AUTH-017: quyền theo đối tượng"]
+    O["OBJ-01: tenant data confidentiality"] --> R["R-01: cross-tenant access"]
+    R --> S["SR-AUTH-017: object-level authorization"]
     S --> C["CTRL-AUTH-03: server-side authorization"]
     C --> I["DocumentService / ExportWorker"]
-    S --> T["T-AUTH-017: test chéo tenant"]
+    S --> T["T-AUTH-017: cross-tenant test"]
     I --> T
-    T --> E["EV-017: CI run, commit, môi trường"]
+    T --> E["EV-017: CI run, commit, environment"]
     E --> A["CLM-01: assurance assessment"]
-    F["FIND-21: đường export thiếu check"] --> S
+    F["FIND-21: export path missing check"] --> S
     F --> I
     F --> T
 ```
 
-Sơ đồ mô tả quan hệ logic. Khi làm thật, mã `EV-017` phải trỏ tới kết quả chạy cụ thể, có thời điểm và phiên bản; bản thân tên file hoặc link không xác nhận phép thử đã pass.
+This diagram shows logical relationships. In practice, `EV-017` must point to a concrete run with timestamp and version; a filename or URL alone does not confirm the check passed.
 
-### 3.1. Truy vết dọc và truy vết ngang
+### 3.1. Vertical and horizontal traceability
 
-Ngoài hướng xuôi/ngược, có thể phân biệt:
+Beyond forward/backward, distinguish:
 
-- **Truy vết dọc (vertical):** nối các tầng mức trừu tượng khác nhau, như objective → risk → requirement → design → implementation → test → release.
-- **Truy vết ngang (horizontal):** nối các hiện vật cùng hoặc gần tầng, như requirement A phụ thuộc requirement B, test regression liên quan test negative, hoặc thay đổi cùng tác động tới hai service.
+- **Vertical traceability:** links across abstraction layers, e.g., objective → risk → requirement → design → implementation → test → release.
+- **Horizontal traceability:** links across peer artifacts at similar layers, e.g., requirement A depends on requirement B, regression tests relate to negative tests, or a change affects two services together.
 
-Một requirement có thể cần cả hai. Ví dụ, yêu cầu bảo vệ đường export phụ thuộc yêu cầu kiểm soát session và yêu cầu phân quyền theo đối tượng; các phụ thuộc ngang này giúp phân tích tác động khi một control chung thay đổi.
+One requirement may require both. For instance, protecting export paths depends on session controls and object-level authorization; horizontal dependencies enable impact analysis when a shared control changes.
 
-## 4. Xác định phạm vi và mức chi tiết của truy vết
+## 4. Determining traceability scope and granularity
 
-Không nên tạo link tới từng dòng code cho mọi requirement nếu chi phí duy trì vượt giá trị. Cần chọn mức chi tiết đủ để hỗ trợ quyết định và kiểm chứng.
+Do not link every single line of code to every requirement if maintenance cost outweighs value. Pick granularity sufficient to support decisions and verification.
 
-**Đơn vị truy vết thường dùng:**
+**Common traceability units:**
 
-- Một **risk scenario** cụ thể với tài sản và hậu quả.
-- Một **security requirement** có hành vi và tiêu chí chấp nhận rõ.
-- Một **control** hoặc tập control có chủ sở hữu.
-- Một **implementation component** đủ ổn định, như service, endpoint, IAM policy hoặc module.
-- Một **test case** có mục đích xác minh một hoặc nhiều tiêu chí.
-- Một **test execution/evidence record** gắn với release.
-- Một **finding/exception/decision** liên quan tới yêu cầu.
+- Concrete **risk scenarios** with assets and consequences.
+- **Security requirements** with clear behaviors and acceptance criteria.
+- **Controls** or control groups with assigned owners.
+- **Implementation components** at stable boundaries, such as services, endpoints, IAM policies, or modules.
+- **Test cases** targeting one or more criteria.
+- **Test execution/evidence records** tied to releases.
+- **Findings/exceptions/decisions** linked to requirements.
 
-Nếu requirement quá rộng, ví dụ “Hệ thống bảo mật tốt”, khó xác định test nào xác minh đủ. Nếu requirement quá vụn, ví dụ “Mỗi dòng code phải dùng tên biến X”, ma trận sẽ nhiều liên kết nhưng ít giá trị assurance.
+If requirements are too broad, e.g., "System has good security", it is unclear which tests suffice. If overly granular, e.g., "Every line must use variable name X", the matrix accumulates noisy links with minimal assurance value.
 
-### 4.1. Viết requirement dễ truy vết
+### 4.1. Writing traceable requirements
 
-Một yêu cầu tốt nên:
+Good requirements should have:
 
-1. **Có mã ổn định**, ví dụ `SR-AUTH-017`, không dùng số thứ tự hàng làm định danh.
-2. **Độc lập về nội dung cốt lõi:** chứa đúng một nghĩa vụ chính hoặc nhóm hành vi gắn chặt với nhau.
-3. **Rõ chủ thể và phạm vi:** người dùng, workload, dữ liệu, endpoint hoặc môi trường.
-4. **Có tiêu chí xác minh:** biết quan sát thế nào để kết luận đạt/chưa đạt.
-5. **Truy được nguồn gốc:** liên kết risk, threat, chính sách hoặc nghĩa vụ.
-6. **Có người sở hữu và vòng đời:** draft, approved, implemented, verified, retired, v.v.
-7. **Có phiên bản/baseline:** biết requirement nào có hiệu lực với release nào.
+1. **Stable IDs**, e.g., `SR-AUTH-017`, never row numbers as identifiers.
+2. **Cohesive core content:** one primary obligation or tightly coupled behaviors.
+3. **Clear subject and scope:** users, workloads, data, endpoints, or environments.
+4. **Verification criteria:** knowing what to observe to conclude pass/fail.
+5. **Traceable origins:** linked to risks, threats, policies, or obligations.
+6. **Owners and lifecycles:** draft, approved, implemented, verified, retired, etc.
+7. **Versions/baselines:** knowing which requirement applied to which release.
 
-Ví dụ:
+For example:
 
-**Chưa đủ:** “API phải có xác thực an toàn.”
+**Insufficient:** "The API must have secure authentication."
 
-**Cụ thể hơn:** “`SR-IDENT-004`: API trả hồ sơ nhạy cảm chỉ chấp nhận principal đã được xác thực; mọi yêu cầu không có hoặc có credential không hợp lệ phải bị từ chối trước khi dữ liệu được truy xuất.”
+**Concrete:** "`SR-IDENT-004`: APIs returning sensitive records accept only authenticated principals; any request missing or carrying invalid credentials must be rejected before data retrieval."
 
-**Acceptance criteria:** phép thử không có token, token sai chữ ký, hết hạn và token hợp lệ trả hành vi phù hợp; không tiết lộ dữ liệu trong phản hồi lỗi.
+**Acceptance criteria:** tests with missing tokens, bad signatures, expired tokens, and valid tokens behave appropriately; error responses leak no data.
 
-Yêu cầu không nên mô tả chi tiết công nghệ triển khai nếu mục tiêu có thể thực hiện bằng nhiều control, trừ khi chính sách hoặc thiết kế bắt buộc một công nghệ cụ thể.
+Requirements should avoid prescribing specific implementation technologies when multiple controls can meet the goal, unless policy or architecture mandates a specific technology.
 
-## 5. Thiết kế ID, quan hệ và trạng thái
+## 5. Designing IDs, relationships, and statuses
 
-Một hồ sơ traceability cần đủ đơn giản để được duy trì thường xuyên nhưng đủ nghiêm ngặt để auditor không phải suy đoán.
+A traceability record must be simple enough to maintain routinely yet rigorous enough that auditors never have to guess.
 
-### 5.1. Sơ đồ ID minh họa
+### 5.1. Illustrative ID scheme
 
-| Loại | ID ví dụ | Ý nghĩa |
+| Type | Example ID | Meaning |
 | --- | --- | --- |
-| Mục tiêu | `OBJ-SEC-01` | Bảo đảm bí mật dữ liệu giữa các tenant |
-| Rủi ro | `RISK-0042` | Đọc trái quyền qua direct object reference |
-| Yêu cầu | `SR-AUTH-017` | Server xác minh quyền theo tài liệu/tenant |
-| Control | `CTRL-AUTH-03` | Kiểm tra quyền và giới hạn truy vấn |
-| Implementation | `IMP-DOC-READ` | Service API đọc tài liệu |
-| Test case | `TC-AUTH-017-B` | Tài khoản B đọc tài liệu A bị từ chối |
-| Test run | `TR-2026-0815` | Một lần kiểm thử trên build xác định |
-| Evidence | `EV-RELEASE-42-01` | Kết quả có liên kết đến artifact và test |
-| Finding | `FIND-0231` | Phát hiện bỏ qua kiểm tra tại export |
-| Decision | `DEC-RELEASE-42` | Quyết định chấp nhận hay chặn phát hành |
+| Objective | `OBJ-SEC-01` | Ensure cross-tenant data confidentiality |
+| Risk | `RISK-0042` | Unauthorized read via direct object reference |
+| Requirement | `SR-AUTH-017` | Server verifies permissions per document/tenant |
+| Control | `CTRL-AUTH-03` | Permission checks and query scoping |
+| Implementation | `IMP-DOC-READ` | Document read service API |
+| Test case | `TC-AUTH-017-B` | Account B reading document A is denied |
+| Test run | `TR-2026-0815` | Specific test execution on a defined build |
+| Evidence | `EV-RELEASE-42-01` | Results linked to artifacts and tests |
+| Finding | `FIND-0231` | Missing check discovered in exports |
+| Decision | `DEC-RELEASE-42` | Decision approving or blocking release |
 
-Các ID là ví dụ; không bắt buộc mã giống vậy. **Tính ổn định và duy nhất trong phạm vi quản lý** quan trọng hơn định dạng. Đổi tên file hoặc chuyển repository không được làm đứt chuỗi truy vết.
+IDs are illustrative; identical formatting is optional. **Stability and uniqueness within management scope** matter far more than syntax. Renaming files or moving repositories must not break the traceability chain.
 
-### 5.2. Quan hệ nên có ngữ nghĩa rõ
+### 5.2. Relationships need clear semantics
 
-| Quan hệ | Diễn giải | Ví dụ |
+| Relation | Interpretation | Example |
 | --- | --- | --- |
-| `originates_from` | Yêu cầu bắt nguồn từ rủi ro, chính sách hoặc nghĩa vụ | `SR-AUTH-017` → `RISK-0042` |
-| `refines` | Yêu cầu chi tiết hóa mục tiêu hoặc yêu cầu cấp cao | `SR-DATA-02` → `OBJ-SEC-01` |
-| `satisfied_by` | Control hoặc design đáp ứng yêu cầu | `SR-AUTH-017` → `CTRL-AUTH-03` |
-| `implemented_by` | Control được thực thi bởi thành phần | `CTRL-AUTH-03` → `IMP-DOC-READ` |
-| `verified_by` | Yêu cầu được kiểm tra bởi test hoặc review | `SR-AUTH-017` → `TC-AUTH-017-B` |
-| `executed_as` | Test case có lần chạy xác định | `TC-AUTH-017-B` → `TR-2026-0815` |
-| `supported_by` | Kết luận hoặc test result có bằng chứng cụ thể | `CLM-01` → `EV-RELEASE-42-01` |
-| `violated_by` | Finding cho thấy điều kiện không đạt | `SR-AUTH-017` → `FIND-0231` |
-| `depends_on` | Yêu cầu hoặc control phụ thuộc điều kiện khác | `SR-EXPORT-01` → `SR-AUTH-017` |
-| `affected_by` | Thay đổi tác động tới yêu cầu, control hoặc evidence | `SR-AUTH-017` → `CHG-0102` |
+| `originates_from` | Requirement stems from risk, policy, or obligation | `SR-AUTH-017` → `RISK-0042` |
+| `refines` | Requirement details a higher-level objective or requirement | `SR-DATA-02` → `OBJ-SEC-01` |
+| `satisfied_by` | Control or design satisfies the requirement | `SR-AUTH-017` → `CTRL-AUTH-03` |
+| `implemented_by` | Control is enforced by component | `CTRL-AUTH-03` → `IMP-DOC-READ` |
+| `verified_by` | Requirement is checked by test or review | `SR-AUTH-017` → `TC-AUTH-017-B` |
+| `executed_as` | Test case has a specific run | `TC-AUTH-017-B` → `TR-2026-0815` |
+| `supported_by` | Conclusion or test result backed by concrete evidence | `CLM-01` → `EV-RELEASE-42-01` |
+| `violated_by` | Finding shows condition unmet | `SR-AUTH-017` → `FIND-0231` |
+| `depends_on` | Requirement or control relies on another condition | `SR-EXPORT-01` → `SR-AUTH-017` |
+| `affected_by` | Change impacts requirement, control, or evidence | `SR-AUTH-017` → `CHG-0102` |
 
-Một số công cụ chỉ hỗ trợ link generic. Nếu vậy, nên thống nhất cú pháp hoặc trường bổ sung để phân biệt ý nghĩa; link chỉ ghi “relates to” thường không đủ cho truy vấn assurance.
+Some tools only offer generic links. If so, standardize conventions or extra fields to clarify meaning; links saying only "relates to" rarely suffice for assurance queries.
 
-### 5.3. Tách trạng thái vòng đời và kết quả xác minh
+### 5.3. Separate lifecycle status from verification outcomes
 
-Một lỗi phổ biến là dùng một trường `status: done` đại diện cho mọi thông tin.
+A common mistake is using one `status: done` field to represent everything.
 
-Cần phân biệt:
+Distinguish:
 
 - **Requirement lifecycle:** `DRAFT`, `APPROVED`, `DEPRECATED`, `RETIRED`.
 - **Implementation status:** `NOT_STARTED`, `IN_PROGRESS`, `IMPLEMENTED`.
@@ -200,87 +200,87 @@ Cần phân biệt:
 - **Risk decision:** `PENDING`, `ACCEPTED_WITH_CONDITIONS`, `REJECTED`.
 - **Evidence status:** `AVAILABLE`, `MISSING`, `EXPIRED`, `INVALID`.
 
-Requirement có thể đã `APPROVED` và `IMPLEMENTED` nhưng verification còn `FAIL`. Đó là thông tin quan trọng cho release gate. Không nên dùng “đã code xong” để suy ra “đã kiểm chứng đạt”.
+A requirement may be `APPROVED` and `IMPLEMENTED` while verification remains `FAIL`. That distinction is vital for release gates. Never infer "verified passing" from "coding done".
 
 ## 6. Requirements Traceability Matrix (RTM)
 
-**RTM** là cách thể hiện các quan hệ truy vết dưới dạng bảng, phục vụ review, audit và phân tích khoảng trống. RTM có thể nằm trong spreadsheet, công cụ quản lý yêu cầu, issue tracker hoặc được tạo từ dữ liệu có cấu trúc. Bảng là một **view** của các quan hệ; không nhất thiết là nguồn dữ liệu gốc duy nhất.
+An **RTM** presents traceability relationships in tabular form for reviews, audits, and gap analysis. An RTM can live in spreadsheets, requirements tools, issue trackers, or be generated from structured data. The table is a **view** of relationships, not necessarily the single raw source of truth.
 
-### 6.1. Ma trận mẫu cho ứng dụng nhiều tenant
+### 6.1. Sample matrix for a multi-tenant application
 
-| Requirement | Nguồn | Control / triển khai | Verification | Evidence phiên bản | Vấn đề còn mở |
+| Requirement | Source | Control / implementation | Verification | Versioned evidence | Open issues |
 | --- | --- | --- | --- | --- | --- |
-| `SR-AUTH-017`: kiểm tra quyền đọc tài liệu | `RISK-0042` | `CTRL-AUTH-03`; DocumentService | `TC-AUTH-017-A/B/C` | `EV-REL42-01` | Chưa đánh giá download URL |
-| `SR-EXP-006`: export tôn trọng phân quyền | `RISK-0042`, `RISK-0050` | `CTRL-EXP-02`; ExportWorker | `TC-EXP-006-A/B` | `EV-REL42-02` | `FIND-0231` đang mở |
-| `SR-LOG-003`: ghi audit khi xuất dữ liệu | `RISK-0061` | `CTRL-AUD-01`; EventPublisher | `TC-LOG-003`, review log | `EV-REL42-03` | Cần test alert production |
-| `SR-KEY-002`: khóa không xuất hiện trong mã nguồn/artifact | `RISK-0020` | Secret manager, CI policy | Secret scan, review IAM | `EV-REL42-04` | Không có phát hiện đã biết |
+| `SR-AUTH-017`: verify document read rights | `RISK-0042` | `CTRL-AUTH-03`; DocumentService | `TC-AUTH-017-A/B/C` | `EV-REL42-01` | Download URL unassessed |
+| `SR-EXP-006`: exports obey permissions | `RISK-0042`, `RISK-0050` | `CTRL-EXP-02`; ExportWorker | `TC-EXP-006-A/B` | `EV-REL42-02` | `FIND-0231` open |
+| `SR-LOG-003`: audit data exports | `RISK-0061` | `CTRL-AUD-01`; EventPublisher | `TC-LOG-003`, log review | `EV-REL42-03` | Needs production alert test |
+| `SR-KEY-002`: keys absent from source/artifacts | `RISK-0020` | Secret manager, CI policy | Secret scan, IAM review | `EV-REL42-04` | No known findings |
 
-Các giá trị và trạng thái trong bảng **chỉ là ví dụ**. Với release thật, cần có đường dẫn và kết quả chính xác; nếu một finding quan trọng vẫn mở, không được báo requirement đã đạt toàn phạm vi.
+Values and statuses in the table are **examples only**. Real releases require exact paths and outcomes; if a major finding remains open, never report the requirement passing across full scope.
 
-### 6.2. RTM tối thiểu nên có gì?
+### 6.2. Minimum contents of an RTM
 
-Tùy rủi ro, một bản ghi có thể gồm:
+Depending on risk, a record can include:
 
-- `requirement_id`, phiên bản, nội dung, mức quan trọng, trạng thái và owner;
-- nguồn gốc: objective, risk, threat hoặc chính sách;
-- control, design và implementation liên quan;
-- các test case và review method;
-- lần chạy gần nhất áp dụng cho release, outcome, thời điểm;
-- evidence reference và bối cảnh artifact/môi trường;
-- finding, exception, giả định và phần chưa kiểm chứng;
-- quyết định, approver và trigger đánh giá lại.
+- `requirement_id`, version, statement, criticality, status, and owner;
+- origin: objective, risk, threat, or policy;
+- related controls, designs, and implementations;
+- test cases and review methods;
+- latest run applicable to the release, outcome, timestamp;
+- evidence reference and artifact/environment context;
+- findings, exceptions, assumptions, and unverified portions;
+- decisions, approvers, and reassessment triggers.
 
-Nên lưu **test case** và **test run** tách biệt: test case mô tả phương pháp; test run chứng minh phương pháp đó đã thực thi trên phiên bản cụ thể. Link requirement → test case mà không có lần chạy không đủ để khẳng định điều kiện đã đạt.
+Store **test cases** and **test runs** separately: test cases describe methods; test runs prove execution on specific versions. Linking requirement → test case without an execution run never proves conditions are met.
 
-### 6.3. Chất lượng quan hệ quan trọng hơn số lượng link
+### 6.3. Link quality outweighs link quantity
 
-Một requirement có 30 link nhưng tất cả trỏ đến một test không có assertion phân quyền có thể kém đáng tin hơn requirement có 3 link chất lượng gồm code review, negative test và kiểm tra cấu hình thực tế.
+A requirement carrying 30 links all pointing to tests lacking authorization assertions can be less credible than one carrying 3 quality links: code review, negative tests, and actual config inspection.
 
-RTM phải giúp người đọc xác định **lý do một bằng chứng hỗ trợ yêu cầu**; số lượng link chỉ là tín hiệu quản lý.
+An RTM must let readers see **why evidence supports a requirement**; raw link counts are merely management signals.
 
-## 7. Ví dụ xuyên suốt: truy vết yêu cầu phân quyền
+## 7. End-to-end example: tracing an authorization requirement
 
-Giả sử nền tảng SaaS cung cấp:
+Suppose a SaaS platform exposes:
 
-- `GET /api/documents/{id}` để đọc metadata;
-- `GET /api/documents/{id}/download` để tải nội dung;
-- `POST /api/documents/export` để xuất theo lô qua worker;
-- kho dữ liệu gắn mỗi tài liệu với `tenant_id`.
+- `GET /api/documents/{id}` to read metadata;
+- `GET /api/documents/{id}/download` to fetch content;
+- `POST /api/documents/export` to batch export via workers;
+- a data store tagging every document with `tenant_id`.
 
-Tài khoản thử nghiệm `user-b` thuộc tenant B; tài liệu `doc-a` thuộc tenant A.
+Test account `user-b` belongs to tenant B; document `doc-a` belongs to tenant A.
 
-### 7.1. Nguồn gốc và yêu cầu
+### 7.1. Origin and requirement
 
-**Risk `RISK-0042`:** Kẻ tấn công sử dụng tài khoản hợp lệ của tenant B để thay ID tài liệu và đọc dữ liệu tenant A. Tác động: lộ thông tin và vi phạm giới hạn xử lý dữ liệu.
+**Risk `RISK-0042`:** An attacker uses a valid tenant B account to swap document IDs and read tenant A data. Impact: information disclosure and processing boundary breach.
 
 **Requirement `SR-AUTH-017`:**
 
-> Mọi đường đọc, tải và xuất tài liệu trong phạm vi phải kiểm tra quyền của principal được xác thực đối với tài liệu và tenant; các yêu cầu ngoài quyền không được nhận nội dung hoặc metadata bị bảo vệ.
+> All in-scope document read, download, and export paths must verify the authenticated principal's permission for the document and tenant; out-of-scope requests must not receive protected content or metadata.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-1. User hợp lệ đọc/tải dữ liệu được cấp quyền thành công.
-2. User không xác thực bị từ chối theo hợp đồng API.
-3. User thuộc tenant khác bị từ chối, không lộ nội dung.
-4. Các đường export, URL tải và cache phải tôn trọng chính sách.
-5. Khi quyền bị thu hồi, hành vi phản ánh thời hạn thu hồi đã quy định.
-6. Các ngoại lệ quản trị hoặc chia sẻ liên tenant, nếu có, được yêu cầu và kiểm chứng riêng.
+1. Valid users read/download authorized data successfully.
+2. Unauthenticated users are rejected per API contract.
+3. Users from other tenants are denied without content disclosure.
+4. Export paths, download URLs, and caches honor policy.
+5. When permissions are revoked, behavior honors defined revocation bounds.
+6. Administrative or cross-tenant sharing exceptions, if any, are separately specified and verified.
 
-### 7.2. Phân rã thành control và implementation
+### 7.2. Decomposition into controls and implementations
 
-| ID | Control | Thành phần | Cách xác minh |
+| ID | Control | Component | Verification method |
 | --- | --- | --- | --- |
-| `CTRL-AUTH-03` | Xác thực principal và kiểm tra quyền theo đối tượng | Auth context, DocumentService | Review nguồn tenant/role; negative test |
-| `CTRL-DATA-05` | Giới hạn truy vấn theo tenant và tài liệu | Repository | Integration test, review truy vấn |
-| `CTRL-EXPORT-02` | Kiểm tra quyền trong export worker, không tin toàn bộ dữ liệu job | ExportWorker | Job test chéo tenant |
-| `CTRL-DOWN-01` | Kiểm soát URL tải và object storage | Download service, bucket policy | Test URL bị đánh cắp/hết hạn, policy review |
-| `CTRL-AUD-01` | Ghi nhận truy cập nhạy cảm và bất thường | Audit pipeline | Event-to-log/alert verification |
+| `CTRL-AUTH-03` | Authenticate principal and check object permissions | Auth context, DocumentService | Review tenant/role sources; negative tests |
+| `CTRL-DATA-05` | Scope queries by tenant and document | Repository | Integration tests, query review |
+| `CTRL-EXPORT-02` | Check permissions in export worker, untrusting raw job payloads | ExportWorker | Cross-tenant job tests |
+| `CTRL-DOWN-01` | Control download URLs and object storage | Download service, bucket policy | Stolen/expired URL tests, policy review |
+| `CTRL-AUD-01` | Record sensitive and anomalous accesses | Audit pipeline | Event-to-log/alert verification |
 
-Một control có thể đáp ứng nhiều requirement. Ví dụ, `CTRL-AUD-01` còn hỗ trợ requirement về accountability; cần ghi quan hệ tới cả hai yêu cầu có liên quan, không tạo bản sao control thiếu nhất quán.
+One control can serve multiple requirements. For example, `CTRL-AUD-01` also supports accountability requirements; link both related requirements rather than duplicating inconsistent control entries.
 
-### 7.3. Ví dụ code Java có gắn requirement
+### 7.3. Java code example tagged with requirement IDs
 
-Một phương án triển khai API đọc tài liệu có thể lấy tenant từ principal đã xác thực:
+A document read API implementation can source tenant from the authenticated principal:
 
 ```java
 /**
@@ -301,9 +301,9 @@ public DocumentView readDocument(UUID id, AuthenticatedPrincipal principal) {
 }
 ```
 
-Comment chứa ID giúp truy vết, nhưng không nên coi comment là nguồn chân lý duy nhất: code có thể đổi trong khi comment vẫn cũ. Nên có liên kết từ requirement tới component, pull request/review và test; xác minh rằng code và control thực tế còn phù hợp.
+ID comments aid traceability yet must never serve as the single source of truth: code changes while comments rot. Link requirements to components, pull requests/reviews, and tests; verify code and actual controls remain aligned.
 
-### 7.4. Thiết kế test case và lần chạy riêng biệt
+### 7.4. Separating test case design from execution runs
 
 ```java
 // TC-AUTH-017-B verifies SR-AUTH-017.
@@ -317,15 +317,15 @@ void tenantBCannotReadTenantADocument() throws Exception {
 }
 ```
 
-Kết quả `404` trong ví dụ chỉ phù hợp nếu ứng dụng chọn trả `404` cho tài liệu không được truy cập; một hệ thống khác có thể dùng `403`. Test này phải chạy với fixture có `doc-a` thuộc tenant A, security filter được bật và repository thực thi logic cần đánh giá. Nếu `doc-a` không tồn tại hoặc mock luôn trả `404`, test có thể pass sai mục đích.
+Returning `404` fits only if the app chooses `404` for inaccessible documents; another system may return `403`. Tests must run against fixtures where `doc-a` exists in tenant A, security filters are active, and repositories run real evaluated logic. If `doc-a` does not exist or mocks always return `404`, tests can falsely pass.
 
-Một bản ghi **test run** cần bổ sung:
+A **test run** record must add:
 
 ```yaml
 test_case_id: TC-AUTH-017-B
 requirement_id: SR-AUTH-017
 execution_id: TR-REL42-017B
-result: PASS # Ví dụ dữ liệu, không phải kết quả thực tế
+result: PASS # Sample data, not actual results
 source_commit: "<commit-sha>"
 artifact_digest: "sha256:<digest>"
 environment: "<test-environment>"
@@ -334,34 +334,34 @@ run_at: "<timestamp>"
 report_ref: "<test-report-location>"
 ```
 
-Test case có thể tái sử dụng qua nhiều release; mỗi lần chạy có ID và evidence khác. Khi code hoặc cấu hình liên quan thay đổi, phải xác định liệu bằng chứng cũ vẫn áp dụng được hay cần chạy lại.
+Test cases are reusable across releases; each run carries a distinct ID and evidence. When code or related configs change, determine whether old evidence still holds or re-execution is needed.
 
-### 7.5. Từ kết quả test đến security claim
+### 7.5. From test results to security claims
 
-Một assurance claim có thể là:
+An assurance claim might state:
 
-> **CLM-DATA-01:** Bản phát hành `document-api` được đánh giá ngăn người dùng tenant B đọc hoặc xuất dữ liệu của tenant A qua các luồng đã xác định trong phạm vi.
+> **CLM-DATA-01:** The assessed `document-api` release prevents tenant B users from reading or exporting tenant A data across in-scope defined flows.
 
-Để hỗ trợ claim, không thể chỉ dẫn một test `TC-AUTH-017-B`. Cần giải thích:
+To support the claim, citing `TC-AUTH-017-B` alone is insufficient. Explain:
 
-- Các endpoint và worker nào đã được liệt kê;
-- Control nào bảo vệ từng đường;
-- Test nào xác minh positive và negative cases;
-- Cấu hình object storage và export có được kiểm tra không;
-- Có finding nào còn mở hoặc điều kiện nào chưa thử;
-- Evidence gắn với đúng release, artifact và môi trường hay không.
+- Which endpoints and workers were enumerated;
+- Which controls protect each path;
+- Which tests verify positive and negative cases;
+- Whether object storage and export configs were inspected;
+- Whether any findings remain open or conditions untested;
+- Whether evidence matches the exact release, artifact, and environment.
 
-Giả sử review phát hiện worker export dùng credential toàn quyền và không kiểm tra tenant: `FIND-0231` phải liên kết tới `SR-AUTH-017`, `CTRL-EXPORT-02` và các test cần chạy lại. Khi đó claim không được đánh dấu “đạt toàn phạm vi” cho đến khi khắc phục và xác minh lại hoặc phạm vi phát hành được giới hạn hợp lệ.
+Suppose review reveals the export worker uses a super-privileged credential without tenant checks: `FIND-0231` must link to `SR-AUTH-017`, `CTRL-EXPORT-02`, and tests requiring re-execution. The claim cannot be marked "passed full scope" until remediated and re-verified or release scope is validly narrowed.
 
-## 8. Biểu diễn traceability bằng dữ liệu có cấu trúc
+## 8. Representing traceability in structured data
 
-Đối với nhóm phát triển, dữ liệu có cấu trúc giúp review và tự động kiểm tra các quan hệ quan trọng. Ví dụ YAML sau là **mẫu mô hình**, không phải schema được một công cụ cụ thể hỗ trợ sẵn:
+For engineering teams, structured data enables reviews and automated checks of key relationships. This YAML is a **modeling example**, not a schema built into any specific tool:
 
 ```yaml
 requirements:
   - id: SR-AUTH-017
     version: 3
-    title: "Phân quyền theo đối tượng và tenant"
+    title: "Object- and tenant-level authorization"
     status: APPROVED
     priority: critical
     owner: "document-platform-team"
@@ -369,8 +369,8 @@ requirements:
       - type: risk
         id: RISK-0042
     acceptance_criteria:
-      - "Không đọc chéo tenant qua API metadata, download, export"
-      - "Các đường truy cập đều kiểm tra principal đã xác thực"
+      - "No cross-tenant reads via metadata API, download, or export"
+      - "All access paths validate authenticated principals"
     controls:
       - CTRL-AUTH-03
       - CTRL-DATA-05
@@ -395,27 +395,27 @@ requirements:
           - "<review-record>"
         outcome: "INCOMPLETE"
         limitations:
-          - "ExportWorker chưa được xác minh khắc phục"
+          - "ExportWorker remediation not yet verified"
         assessed_at: "<timestamp>"
 ```
 
-Tính nhất quán cần được kiểm tra: các ID tham chiếu có tồn tại không, loại quan hệ đúng không, test case có thuộc phạm vi áp dụng không, evidence có đúng phiên bản không và trạng thái có mâu thuẫn với finding đang mở không.
+Consistency must be checked: do referenced IDs exist, are link types valid, do test cases match applicable scope, does evidence match exact versions, and do statuses conflict with open findings?
 
-### 8.1. Một mô hình dữ liệu tối thiểu
+### 8.1. A minimal data model
 
-Có thể dùng bảng quan hệ hoặc graph database. Một cách trừu tượng gồm:
+Relational tables or a graph database can be used. Abstractly:
 
-- `Artifacts(id, type, version, owner, status, location)`: lưu thực thể có ID.
-- `Links(source_id, relation_type, target_id, valid_from, valid_to)`: lưu quan hệ có thời hạn/phiên bản nếu cần.
-- `Executions(run_id, test_id, release_id, artifact_digest, environment, result, executed_at)`: lưu lần xác minh.
-- `Assessments(claim_id, release_id, decision, evidence_refs, assessed_by, assessed_at)`: lưu kết luận và cơ sở.
-- `Findings(id, affected_requirement, severity, status, resolution_evidence)`: lưu phát hiện và quá trình khắc phục.
+- `Artifacts(id, type, version, owner, status, location)`: stores identified entities.
+- `Links(source_id, relation_type, target_id, valid_from, valid_to)`: stores relationships with validity windows/versions if needed.
+- `Executions(run_id, test_id, release_id, artifact_digest, environment, result, executed_at)`: stores verification runs.
+- `Assessments(claim_id, release_id, decision, evidence_refs, assessed_by, assessed_at)`: stores conclusions and bases.
+- `Findings(id, affected_requirement, severity, status, resolution_evidence)`: stores findings and remediation progress.
 
-Đây là mô hình logic, chưa phải thiết kế database hoàn chỉnh. Cần bảo vệ tính toàn vẹn của ID, nguồn dữ liệu, phân quyền và audit trail khi sửa/xóa quan hệ.
+This is a logical model, not a complete database schema. Protect ID integrity, data sources, permissions, and audit trails when links are edited/deleted.
 
-### 8.2. Ví dụ các phép kiểm tra tự động
+### 8.2. Examples of automated checks
 
-Pseudo-code minh họa các điều kiện để phát hiện khoảng trống:
+Pseudocode illustrating checks to catch gaps:
 
 ```text
 for each security_requirement that applies to target_release:
@@ -430,84 +430,84 @@ for each security_requirement that applies to target_release:
         flag requirement as INCOMPLETE or FAILED for review
 ```
 
-Trong môi trường thực, không nên bắt buộc **mọi** requirement phải có test tự động: một số yêu cầu được kiểm chứng bằng architecture review, audit, cấu hình runtime hoặc diễn tập khôi phục. Điều quan trọng là **phương pháp xác minh phù hợp với loại yêu cầu**, và có bằng chứng thực thi phương pháp đó.
+In real environments, never mandate that **every** requirement use automated tests: some require architecture reviews, audits, runtime configuration checks, or recovery drills. What matters is **matching verification methods to requirement types** with execution evidence.
 
-## 9. Phân tích tác động khi một yêu cầu hoặc hệ thống thay đổi
+## 9. Impact analysis when requirements or systems change
 
-Traceability có giá trị rõ nhất khi thay đổi xảy ra. Giả sử nhóm thêm API `POST /api/documents/bulk-download`.
+Traceability shines most when changes occur. Suppose the team adds `POST /api/documents/bulk-download`.
 
-Nhóm không nên chỉ tìm xem file source nào bị sửa. Cần kiểm tra các quan hệ:
+Do not search only for modified source files. Inspect relationships:
 
-1. API mới có truy cập tài liệu không? Nếu có, nó nằm trong phạm vi `SR-AUTH-017`.
-2. Nó tái sử dụng `CTRL-AUTH-03` hay có đường riêng?
-3. Có export worker, presigned URL hoặc cache dẫn tới control mới không?
-4. Threat model có xuất hiện trust boundary mới không?
-5. Test case hiện có có bao phủ bulk download không?
-6. Bằng chứng và claim của release trước còn được áp dụng ở mức nào?
-7. Rủi ro mới có cần yêu cầu bảo mật hoặc control bổ sung không?
+1. Does the new API access documents? If so, it falls within `SR-AUTH-017`.
+2. Does it reuse `CTRL-AUTH-03` or introduce a separate path?
+3. Are there export workers, presigned URLs, or caches requiring new controls?
+4. Does the threat model reveal new trust boundaries?
+5. Do existing test cases cover bulk downloads?
+6. To what extent do previous release evidence and claims still apply?
+7. Do new risks require additional security requirements or controls?
 
 ```mermaid
 flowchart TD
-    CH["Change: API bulk-download"] --> L["Tìm implementation và các link liên quan"]
-    L --> R["Requirement / risk bị ảnh hưởng"]
-    R --> T["Test, review, evidence cần cập nhật"]
-    T --> V{"Đã kiểm chứng lại?"}
-    V -->|Có| E["Evidence mới gắn với release"]
-    V -->|Chưa| G["Đánh dấu missing / stale"]
-    G --> B["Giữ quyết định hoặc xem xét rủi ro"]
-    E --> A["Đánh giá lại claim và release gate"]
+    CH["Change: bulk-download API"] --> L["Find implementation and related links"]
+    L --> R["Affected requirements / risks"]
+    R --> T["Tests, reviews, evidence needing updates"]
+    T --> V{"Re-verified?"}
+    V -->|Yes| E["New evidence bound to release"]
+    V -->|No| G["Flag missing / stale"]
+    G --> B["Hold decision or review risk"]
+    E --> A["Re-evaluate claims and release gate"]
     B --> A
 ```
 
-### 9.1. Các trigger đánh giá lại
+### 9.1. Reassessment triggers
 
-Một trigger có thể là:
+Triggers may include:
 
-- Endpoint hoặc workflow mới chạm dữ liệu nhạy cảm.
-- Thay đổi logic authorization, caching, token hoặc policy IAM.
-- Thêm thành phần bên ngoài, storage mới hoặc thay đổi luồng dữ liệu.
-- Sửa thư viện xác thực, mã hóa, quản lý secret hoặc network policy.
-- Cập nhật tiêu chuẩn hoặc nghĩa vụ hợp đồng ảnh hưởng yêu cầu.
-- Có finding, incident hoặc exploit mới làm thay đổi giả định.
-- Thay đổi cách test chạy, test fixture, build pipeline hoặc deployment configuration.
+- New endpoints or workflows touching sensitive data.
+- Changes to authorization logic, caching, tokens, or IAM policies.
+- Adding external components, new storage, or altering data flows.
+- Modifying auth, crypto, secret-management libraries, or network policies.
+- Updated standards or contractual obligations affecting requirements.
+- New findings, incidents, or exploits invalidating assumptions.
+- Changing test execution, test fixtures, build pipelines, or deployment configs.
 
-Mỗi trigger nên có owner, quy tắc xác định yêu cầu liên quan và cách đánh dấu evidence cần xem xét lại.
+Each trigger needs an owner, rules identifying affected requirements, and flagging of evidence needing review.
 
-### 9.2. Baseline và phiên bản hóa requirement
+### 9.2. Baselines and requirement versioning
 
-Requirement `SR-AUTH-017` có thể ở version 2 cho release A, version 3 cho release B. Không nên âm thầm thay đổi nội dung version 2 rồi giữ nguyên kết luận cũ. Cần biết **bản requirement nào được áp dụng khi đánh giá release nào**.
+Requirement `SR-AUTH-017` may be version 2 for release A and version 3 for release B. Never silently edit version 2 text while keeping old conclusions. Know **which requirement version governed which release**.
 
-Một số cách quản lý:
+Management practices:
 
-- Snapshot baseline requirement cùng release;
-- Version control với review/approval cho thay đổi requirement;
-- Link test và evidence tới requirement version;
-- Ghi migration từ requirement cũ sang requirement mới khi tách/gộp.
+- Snapshot requirement baselines alongside releases;
+- Version-control requirement edits with reviews/approvals;
+- Link tests and evidence to requirement versions;
+- Record migrations when splitting or merging old requirements into new ones.
 
-Nếu một requirement được tách thành hai, cần đánh dấu bản cũ là superseded, liên kết sang hai bản mới và điều chỉnh các test/evidence tương ứng. Không xóa lịch sử vì cần giữ khả năng kiểm toán các release trước.
+If one requirement splits into two, mark the old one superseded, link to both new ones, and adjust corresponding tests/evidence. Never erase history, as auditability of prior releases must remain intact.
 
-## 10. Chất lượng và hiệu lực của liên kết truy vết
+## 10. Quality and validity of traceability links
 
-Một RTM đầy đủ về số lượng vẫn có thể đưa ra cảm giác an toàn sai nếu các link bị sai hoặc evidence không đủ tin cậy.
+An RTM packed with links can still instill false confidence if links are inaccurate or evidence untrustworthy.
 
-### 10.1. Những liên kết cần kiểm tra đặc biệt
+### 10.1. Links requiring special scrutiny
 
-| Dấu hiệu | Tại sao đáng lo | Cách xác minh |
+| Sign | Why concerning | How to verify |
 | --- | --- | --- |
-| Requirement không có nguồn | Không rõ tại sao cần yêu cầu hoặc ai phê duyệt | Review nguồn rủi ro, chính sách, nghĩa vụ |
-| Requirement không có control | Yêu cầu có thể chưa được triển khai | Design review, tìm implementation owner |
-| Control không có requirement | Có thể là control thừa hoặc nhu cầu chưa được ghi | Review kiến trúc và rủi ro tương ứng |
-| Requirement không có verification | Không biết cách chứng minh đạt | Thiết kế test/review/operational verification |
-| Test có link nhưng không có execution | Có phương pháp nhưng chưa có bằng chứng chạy | Kiểm tra CI hoặc biên bản test |
-| Execution pass trên commit khác | Kết quả có thể không áp dụng cho release | Đối chiếu commit, digest, cấu hình |
-| Finding mở nhưng requirement hiển thị PASS | Có thể che lấp một thiếu sót | Review finding, giới hạn phạm vi và approval |
-| ID bị đổi hoặc link bị hỏng | Mất lịch sử và khó phân tích thay đổi | Kiểm tra tham chiếu, redirect/migration |
-| Bằng chứng quá cũ | Claim có thể mất hiệu lực sau thay đổi | Đánh giá dependency và trigger review |
-| Link chỉ là “related” | Không rõ bằng chứng chứng minh điều gì | Ghi quan hệ cụ thể, review ngữ nghĩa |
+| Requirement lacks source | Unclear rationale or approver | Review risk, policy, obligation origins |
+| Requirement lacks control | Requirement may be unimplemented | Design review, find implementation owner |
+| Control lacks requirement | May be redundant control or undocumented need | Architecture and corresponding risk review |
+| Requirement lacks verification | Unknown how conformance is proven | Design tests/reviews/operational checks |
+| Test linked yet lacks execution | Method exists without execution proof | Check CI or test records |
+| Execution passed on a different commit | Result may not apply to release | Reconcile commits, digests, configs |
+| Open finding while requirement shows PASS | May mask a real flaw | Review finding, narrow scope, and approvals |
+| Changed IDs or broken links | Loses history and hinders change analysis | Verify references, redirects/migrations |
+| Stale evidence | Claims may be invalidated by changes | Check dependencies and review triggers |
+| Links merely say "related" | Unclear what the evidence proves | Use specific relation types, semantic reviews |
 
-### 10.2. Bằng chứng đáng tin phải gắn với ngữ cảnh
+### 10.2. Trustworthy evidence must carry context
 
-Ví dụ một báo cáo test có:
+Example test report metadata:
 
 ```yaml
 evidence_id: EV-REL42-01
@@ -525,51 +525,51 @@ report_ref: "<immutable-report-reference>"
 limitations: ["<documented-exclusions-if-any>"]
 ```
 
-Thông tin này giúp người đánh giá phân biệt một test có dữ liệu thật, có kiểm soát security filter với một test mock thiếu ngữ cảnh. Không phải mọi kết quả cần cùng định dạng YAML; dữ liệu có thể được lưu trong CI, hệ thống quản lý kiểm thử hoặc kho evidence. Nhưng các trường thiết yếu phải truy được.
+These fields let assessors distinguish a realistic test with active security filters from a context-free mock test. Not all results require identical YAML formatting; records may live in CI, test management systems, or evidence vaults. Yet essential fields must be traceable.
 
-### 10.3. Tránh tuyên bố quá mức
+### 10.3. Avoid overclaiming
 
-Nếu test `TC-AUTH-017-B` xác minh một endpoint `GET /api/documents/{id}`, kết quả pass không chứng minh `POST /api/documents/export` cũng an toàn. Khi phạm vi test hẹp hơn requirement, nhóm phải:
+If `TC-AUTH-017-B` checks `GET /api/documents/{id}`, passing does not prove `POST /api/documents/export` is secure. When test scope is narrower than the requirement, teams must:
 
-- bổ sung test, review hoặc phương pháp đánh giá khác;
-- chia requirement thành các điều kiện nhỏ có thể xác minh;
-- hoặc ghi giới hạn và giữ kết luận chưa hoàn chỉnh cho phạm vi còn lại.
+- add tests, reviews, or alternative evaluation methods;
+- split requirements into smaller verifiable conditions;
+- or document limitations and keep conclusions incomplete for the remaining scope.
 
-**Không biến một ô màu xanh trong RTM thành khẳng định “hệ thống an toàn”**.
+**Never turn a green cell in an RTM into a blanket claim that "the system is secure"**.
 
-## 11. Tích hợp truy vết vào công cụ và CI/CD
+## 11. Integrating traceability into tooling and CI/CD
 
-Một giải pháp thực tế có thể phối hợp issue tracker, repository, test management, CI, vulnerability scanner và evidence store. Không bắt buộc mua một nền tảng lớn để bắt đầu; điều quan trọng là định nghĩa ID, quan hệ và điểm kiểm tra thống nhất.
+Practical setups combine issue trackers, repositories, test management, CI, vulnerability scanners, and evidence stores. Buying an expensive platform is unnecessary to start; agreeing on consistent IDs, relations, and checkpoints is what matters.
 
-### 11.1. Quy trình tích hợp tối thiểu
+### 11.1. Minimal integration workflow
 
-1. **Issue tracker:** tạo requirement có ID, nguồn, owner, risk và acceptance criteria.
-2. **Repository:** pull request liên kết requirement và mô tả control được thay đổi.
-3. **Test management/code:** test case ghi requirement ID hoặc dùng mapping được review.
-4. **CI/CD:** test run báo outcome, commit và artifact digest; lưu báo cáo phù hợp.
-5. **Finding register:** scanner/pentest/incident tạo finding liên kết requirement hoặc control.
-6. **Release manifest:** hợp nhất version requirement, test execution, evidence và finding.
-7. **Release gate:** đọc trạng thái truy vết và chính sách rủi ro để quyết định.
-8. **Operations:** cập nhật bằng chứng sau deploy và khi xảy ra thay đổi/sự cố.
+1. **Issue tracker:** author requirements with IDs, sources, owners, risks, and acceptance criteria.
+2. **Repository:** pull requests link requirements and describe modified controls.
+3. **Test management/code:** test cases cite requirement IDs or use reviewed mappings.
+4. **CI/CD:** test runs report outcomes, commits, and artifact digests; store reports safely.
+5. **Finding register:** scanners/pentests/incidents log findings linked to requirements or controls.
+6. **Release manifest:** aggregates requirement versions, test executions, evidence, and findings.
+7. **Release gate:** reads traceability state and risk policy to make decisions.
+8. **Operations:** updates evidence post-deploy and upon changes/incidents.
 
-### 11.2. Tự động kiểm tra việc thiếu liên kết
+### 11.2. Automated checks for missing links
 
-Một pipeline có thể báo lỗi hoặc cảnh báo khi:
+Pipelines can fail or warn when:
 
-- Requirement quan trọng không có ID/owner.
-- Pull request thay đổi một control nhạy cảm nhưng không liên kết requirement.
-- Test mapping chứa ID không tồn tại hoặc đã bị retired.
-- Bằng chứng test áp dụng cho release cũ.
-- Security claim có requirement chưa được xác minh.
-- Finding vượt ngưỡng vẫn mở và không có quyết định rủi ro hợp lệ.
-- Requirement version thay đổi nhưng acceptance criteria/test không được review.
-- Artifact được deploy khác digest đã được kiểm chứng.
+- Critical requirements lack IDs/owners.
+- Pull requests modify sensitive controls without linking requirements.
+- Test mappings reference nonexistent or retired IDs.
+- Test evidence targets an older release.
+- Security claims include unverified requirements.
+- Threshold-breaching findings remain open without valid risk decisions.
+- Requirement versions changed without reviewing acceptance criteria/tests.
+- Deployed artifacts differ in digest from verified ones.
 
-Tuy nhiên, tự động hóa chỉ kiểm tra được các quan hệ hoặc tiêu chí đã được mô hình hóa. Nó có thể phát hiện “có link hay không”, nhưng không luôn đánh giá được link **có đúng ngữ nghĩa hay đủ sức hỗ trợ claim**. Vì vậy cần review chọn mẫu và review chuyên môn ở các điểm rủi ro cao.
+However, automation checks only modeled links and criteria. It detects "is a link present" rather than always judging whether links **carry right semantics or genuinely support claims**. Sampled reviews and expert reviews at high-risk points remain essential.
 
-### 11.3. Gợi ý quy tắc cho pull request
+### 11.3. Suggested pull request template
 
-Một mẫu mô tả PR ngắn có thể là:
+A concise PR description template:
 
 ```text
 Security requirement IDs: SR-AUTH-017, SR-EXP-006
@@ -582,181 +582,181 @@ Unverified scenarios: <none-or-list>
 Open findings / exception: <IDs>
 ```
 
-Người review cần xác minh các mã này có tồn tại, phạm vi phù hợp và không bị người tạo PR tự khai sai. Một trường PR được điền đầy đủ không tự động xác minh control đã được thực thi.
+Reviewers must verify IDs exist, scopes align, and PR authors did not self-assert invalid scopes. Completely filled PR fields do not automatically confirm controls were enforced.
 
-## 12. Vai trò và quản trị truy vết
+## 12. Roles and traceability governance
 
-Traceability là một hoạt động quản trị liên tục, không chỉ là công việc nhập bảng cho auditor.
+Traceability is an ongoing governance activity, not a spreadsheet task crammed right before audits.
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibilities |
 | --- | --- |
-| **Risk owner / business owner** | Xác định tác động, mức ưu tiên và nguồn yêu cầu từ rủi ro/nghĩa vụ |
-| **Security architect / champion** | Dẫn giải yêu cầu, review liên kết risk-control và phương pháp xác minh |
-| **Product / requirements owner** | Quản lý nội dung requirement, baseline, acceptance criteria và thay đổi |
-| **Developer / technical lead** | Gắn control và implementation với requirement, cập nhật khi sửa code |
-| **QA / test engineer** | Duy trì test mapping, test execution và bằng chứng, đặc biệt negative case |
-| **DevOps / platform / SRE** | Bảo đảm evidence build/deploy/runtime gắn artifact và cấu hình đúng |
-| **Security assurance / audit** | Đánh giá tính đầy đủ, độ tin cậy của liên kết và rủi ro còn lại |
-| **Approver** | Quyết định khi có ngoại lệ hoặc bằng chứng chưa đủ theo thẩm quyền |
+| **Risk owner / business owner** | Define impact, priorities, and requirement origins from risks/obligations |
+| **Security architect / champion** | Interpret requirements, review risk–control links and verification methods |
+| **Product / requirements owner** | Manage requirement text, baselines, acceptance criteria, and changes |
+| **Developer / technical lead** | Link controls and implementations to requirements, update on code changes |
+| **QA / test engineer** | Maintain test mappings, executions, and evidence, especially negative cases |
+| **DevOps / platform / SRE** | Ensure build/deploy/runtime evidence ties accurately to artifacts and configs |
+| **Security assurance / audit** | Evaluate completeness, link trustworthiness, and residual risk |
+| **Approver** | Decide on exceptions or insufficient evidence within authority |
 
-Một người có thể kiêm vai trò trong nhóm nhỏ. Với rủi ro cao, nên có người kiểm tra hoặc nguồn chứng cứ độc lập thích hợp để tránh việc cùng một người vừa tuyên bố control đạt vừa là người duy nhất xác nhận.
+In small teams one person may hold multiple roles. For high risks, enforce appropriate independent reviewers or evidence sources so the same individual never both declares controls compliant and acts as sole verifier.
 
-### 12.1. Quy tắc quản trị quan trọng
+### 12.1. Key governance rules
 
-- ID không được tái sử dụng cho nội dung hoàn toàn khác.
-- Mọi thay đổi requirement quan trọng phải có review và lịch sử.
-- Quan hệ truy vết cần owner và quy tắc xác minh định kỳ.
-- Bằng chứng nhạy cảm phải được phân quyền, bảo vệ tính toàn vẹn và lưu giữ theo quy định.
-- Không xóa finding hoặc evidence bất lợi để làm báo cáo trông đẹp.
-- Khi control hoặc requirement ngừng dùng, ghi trạng thái và quan hệ thay thế.
-- Những khoảng trống có tác động đến release gate phải được xử lý hoặc có quyết định rủi ro hợp lệ.
+- Never reuse IDs for completely different requirements.
+- Major requirement changes require reviews and history.
+- Traceability links need owners and periodic verification rules.
+- Sensitive evidence requires access controls, integrity protection, and policy-compliant retention.
+- Never delete unfavorable findings or evidence to polish reports.
+- When retiring controls or requirements, record statuses and replacement mappings.
+- Gaps affecting release gates must be resolved or backed by valid risk decisions.
 
-## 13. Đo lường chất lượng traceability
+## 13. Measuring traceability quality
 
-Chỉ số có ích cần cho biết hệ thống có khả năng trả lời câu hỏi assurance tốt hơn không. Một số chỉ số:
+Useful metrics indicate whether the system answers assurance questions better:
 
-| Chỉ số | Cách tính minh họa | Giới hạn |
+| Metric | Illustrative calculation | Limitation |
 | --- | --- | --- |
-| **Source coverage** | Số requirement áp dụng có nguồn risk/policy rõ / tổng requirement áp dụng | Không chứng minh nguồn đánh giá đầy đủ |
-| **Control mapping coverage** | Số requirement quan trọng có control áp dụng / tổng requirement quan trọng | Không chứng minh control hoạt động |
-| **Verification linkage** | Số requirement có phương pháp xác minh phù hợp / tổng requirement | Link test sai ngữ nghĩa có thể gây ảo tưởng |
-| **Evidence-backed coverage** | Số requirement có bằng chứng hợp lệ cho release / tổng requirement áp dụng | Cần xem chất lượng và kết quả evidence |
-| **Stale evidence ratio** | Số requirement có bằng chứng hết hiệu lực / tổng requirement cần xác minh | Phụ thuộc quy tắc phát hiện thay đổi |
-| **Orphan artifacts** | Số control/test/finding thiếu liên kết cần thiết | Một số artifact hợp lệ có thể không cần link |
-| **Change impact timeliness** | Thời gian từ change đến khi xác định và cập nhật quan hệ ảnh hưởng | Chỉ đo tốc độ, không đo đúng đắn |
-| **Trace correction rate** | Số liên kết sai được phát hiện qua review / số liên kết được kiểm tra | Cần review mẫu đại diện |
+| **Source coverage** | Applicable requirements with clear risk/policy origins / total applicable requirements | Does not prove source assessment was thorough |
+| **Control mapping coverage** | Critical requirements with applicable controls / total critical requirements | Does not prove controls work |
+| **Verification linkage** | Requirements with suitable verification methods / total requirements | Semantically wrong test links give false comfort |
+| **Evidence-backed coverage** | Requirements with valid release evidence / total applicable requirements | Must inspect evidence quality and results |
+| **Stale evidence ratio** | Requirements with expired evidence / total requirements needing verification | Depends on change-detection rules |
+| **Orphan artifacts** | Controls/tests/findings lacking required links | Some valid artifacts may not require links |
+| **Change impact timeliness** | Time from change to identifying and updating impacted links | Measures speed, not accuracy |
+| **Trace correction rate** | Incorrect links caught in reviews / total reviewed links | Requires representative sampling |
 
-Ví dụ: 18/20 requirement quan trọng có test mapping = 90% **link coverage**, không đồng nghĩa “hệ thống an toàn 90%”. Hai requirement thiếu có thể chính là mục tiêu bí mật dữ liệu quan trọng nhất.
+Example: 18/20 critical requirements have test mappings = 90% **link coverage**, not "the system is 90% secure". The two missing requirements might represent the most vital confidentiality goals.
 
-### 13.1. Không chấm điểm bằng số lượng link thuần túy
+### 13.1. Do not score purely by link counts
 
-Tối đa hóa link có thể khuyến khích gắn ID cho đủ chỉ tiêu. Thay vào đó, lấy mẫu các requirement rủi ro cao, yêu cầu reviewer đi từ risk tới code/test/evidence và đi ngược từ finding tới requirement. Nếu chuỗi không tái hiện được trên release cụ thể, cần cải thiện chất lượng quan hệ.
+Maximizing link counts encourages ID-stuffing just to hit quotas. Instead, sample high-risk requirements, ask reviewers to walk from risk to code/tests/evidence and back from findings to requirements. If chains cannot be reproduced on concrete releases, improve link quality.
 
-## 14. Mối quan hệ với release gate và quyết định assurance
+## 14. Relationship to release gates and assurance decisions
 
-Một release gate có thể dùng RTM để đánh giá:
+A release gate can query the RTM to assess:
 
-1. Những requirement nào **áp dụng cho bản phát hành**?
-2. Những requirement nào được coi là **hard gate** theo chính sách?
-3. Các phương pháp xác minh bắt buộc đã chạy trên đúng artifact/config chưa?
-4. Kết quả có `FAIL`, `UNKNOWN` hoặc `STALE` không?
-5. Finding nào làm một requirement chưa đạt hoặc không còn đủ bằng chứng?
-6. Ngoại lệ nào được chấp nhận theo thẩm quyền, phạm vi và thời hạn?
-7. Claim và quyết định cuối cùng có giới hạn nào cần công bố?
+1. Which requirements **apply to the release**?
+2. Which requirements act as **hard gates** per policy?
+3. Did mandatory verification methods execute on the exact artifact/config?
+4. Are there `FAIL`, `UNKNOWN`, or `STALE` outcomes?
+5. Do open findings invalidate requirements or evidence?
+6. Which exceptions are approved within authority, scope, and expiry?
+7. What limitations must accompany claims and final decisions?
 
 ```mermaid
 flowchart LR
     R["Requirement baseline"] --> G["Release gate"]
     C["Control / implementation mapping"] --> G
-    V["Test execution và evidence"] --> G
+    V["Test execution and evidence"] --> G
     F["Finding / exception"] --> G
-    A["Artifact và runtime config"] --> G
-    G --> D{"Quyết định"}
-    D -->|Đạt| P["Cho phép phát hành"]
-    D -->|Không đủ| B["Giữ để bổ sung / sửa"]
-    D -->|Theo chính sách| E["Chấp thuận có điều kiện"]
-    P --> H["Giám sát và đánh giá lại"]
+    A["Artifact and runtime config"] --> G
+    G --> D{"Decision"}
+    D -->|Pass| P["Approve release"]
+    D -->|Insufficient| B["Hold for additions / fixes"]
+    D -->|Per policy| E["Conditional approval"]
+    P --> H["Monitor and reassess"]
     E --> H
 ```
 
-Nếu `SR-AUTH-017` là yêu cầu bắt buộc và export chưa được kiểm chứng, gate không nên suy ra đạt nhờ kết quả của API đọc metadata. Kết luận phù hợp là **chưa đủ bằng chứng cho toàn phạm vi**, cần kiểm tra bổ sung, sửa lỗi hoặc giới hạn phạm vi phát hành theo quyết định hợp lệ.
+If `SR-AUTH-017` is mandatory and exports remain unverified, the gate must not infer passing from metadata-read API results. The right conclusion is **insufficient evidence across full scope**, demanding extra checks, fixes, or validly scoped release restrictions.
 
-**Assurance case** có thể dùng RTM làm bản đồ dẫn đến evidence. RTM không thay thế lập luận về vì sao các control, test và giả định đủ hỗ trợ claim; đó vẫn là công việc đánh giá chuyên môn.
+**Assurance cases** can use the RTM as a map pointing to evidence. An RTM does not replace expert reasoning explaining why controls, tests, and assumptions support claims.
 
-## 15. Các sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 | --- | --- | --- |
-| Chỉ gắn một requirement ID vào ticket | Không biết control, test hoặc evidence nào thực sự áp dụng | Dùng các quan hệ có ngữ nghĩa |
-| Requirement quá chung chung | Không có tiêu chí để xác minh đầy đủ | Chia thành điều kiện cụ thể, đo được |
-| Không phân biệt test case và test run | “Có test” bị hiểu thành “đã chạy và đạt” | Lưu riêng execution, outcome và bối cảnh |
-| Chỉ truy vết xuôi | Khi thay đổi code khó biết requirement nào bị ảnh hưởng | Hỗ trợ truy vấn ngược và impact analysis |
-| Link tới file không có version | Bằng chứng cũ được dùng cho release mới | Baseline requirement, commit, digest, môi trường |
-| Mọi link đều là “related” | Không rõ quan hệ đáp ứng hay xác minh | Chuẩn hóa loại quan hệ |
-| Requirement có finding mở vẫn ghi PASS | Che lấp rủi ro và tình trạng khắc phục | Tách lifecycle, verification và risk decision |
-| Copy bảng RTM thủ công không đồng bộ | Link và trạng thái nhanh lỗi thời | Có nguồn dữ liệu chuẩn và sinh view tự động |
-| Chỉ theo dõi số link | Nhiều link nhưng không có giá trị chứng minh | Review chất lượng link, coverage theo rủi ro |
-| Đổi ID hoặc xóa lịch sử khi refactor | Mất truy vết release cũ và audit trail | Version hóa, mapping superseded |
-| Chỉ duy trì RTM trước audit | Thay đổi hằng ngày làm bằng chứng hết hiệu lực | Gắn cập nhật traceability vào PR, CI và release |
-| Lưu evidence nhạy cảm không kiểm soát | Log, report có thể lộ dữ liệu và secret | Phân quyền, phân loại, che dữ liệu và retention |
+| Putting only a requirement ID on a ticket | Unclear which controls, tests, or evidence actually apply | Use typed semantic relationships |
+| Overly generic requirements | No criteria for thorough verification | Break into specific, measurable conditions |
+| Confusing test cases with test runs | "Test exists" misread as "ran and passed" | Store executions, outcomes, and context separately |
+| Forward-only traceability | Code changes hide which requirements are affected | Support backward queries and impact analysis |
+| Linking unversioned files | Stale evidence reused for new releases | Track requirement baselines, commits, digests, environments |
+| Labeling every link "related" | Unclear whether satisfying or verifying | Standardize relationship types |
+| Marking PASS despite open findings | Masks flaws and remediation status | Separate lifecycle, verification, and risk decisions |
+| Manually copying stale RTM tables | Links and statuses quickly rot | Use canonical data sources and generate views automatically |
+| Tracking only link counts | Many links lacking evidentiary value | Review link quality and risk-weighted coverage |
+| Changing IDs or deleting history on refactor | Breaks prior-release traceability and audit trails | Version IDs and map superseded items |
+| Updating RTM only pre-audit | Daily changes invalidate evidence | Embed traceability updates into PR, CI, and release |
+| Storing sensitive evidence uncontrolled | Logs/reports expose data and secrets | Access control, classification, redaction, and retention |
 
-## 16. Quy trình triển khai traceability từ mức tối thiểu
+## 16. Process for implementing traceability from minimal foundations
 
-### Bước 1: Chọn những requirement quan trọng
+### Step 1: Select critical requirements
 
-Bắt đầu với các yêu cầu có tác động lớn như phân quyền theo đối tượng, bảo vệ secret, mã hóa dữ liệu nhạy cảm, audit log và phục hồi. Không cần lập tức theo dõi từng dòng code của toàn bộ hệ thống.
+Start with high-impact obligations such as object-level authorization, secret protection, sensitive data encryption, audit logging, and recovery. No need to trace every line of code immediately.
 
-### Bước 2: Đặt ID và chuẩn hóa nội dung
+### Step 2: Assign IDs and standardize content
 
-Mỗi requirement có ID ổn định, nguồn rủi ro, owner, tiêu chí chấp nhận và phạm vi áp dụng. Review với developer, QA và security để tránh định nghĩa không thể kiểm chứng.
+Every requirement gets a stable ID, risk origin, owner, acceptance criteria, and applicability scope. Review with developers, QA, and security to avoid unverifiable definitions.
 
-### Bước 3: Ánh xạ control và implementation
+### Step 3: Map controls and implementations
 
-Nêu rõ control nào thực hiện requirement và thành phần nào chịu trách nhiệm. Nếu nhiều đường truy cập, cần rà soát từng đường, bao gồm API nội bộ, batch job, export, cache, database và storage.
+Specify which controls fulfill each requirement and which components enforce them. Across multiple access paths, inspect each one: internal APIs, batch jobs, exports, caches, databases, and storage.
 
-### Bước 4: Liên kết phương pháp và bằng chứng xác minh
+### Step 4: Link verification methods and evidence
 
-Dùng test IDs, review IDs và execution IDs. Ghi phạm vi, phương pháp, kết quả, commit/artifact và môi trường. Với yêu cầu liên tục như logging hay phục hồi, bổ sung kiểm chứng vận hành.
+Use test IDs, review IDs, and execution IDs. Record scope, methods, outcomes, commits/artifacts, and environments. For continuous controls like logging or recovery, add operational checks.
 
-### Bước 5: Liên kết findings và quyết định
+### Step 5: Link findings and decisions
 
-Finding phải trỏ đến requirement/control chịu ảnh hưởng, trạng thái xử lý và retest evidence. Nếu chấp nhận rủi ro còn lại, ghi approver, hạn và điều kiện đánh giá lại.
+Findings must point to affected requirements/controls, remediation status, and retest evidence. When accepting residual risks, record approvers, expiries, and reassessment triggers.
 
-### Bước 6: Tự động kiểm tra tính nhất quán
+### Step 6: Automate consistency checks
 
-Bắt đầu bằng orphan ID, missing links và stale evidence, sau đó bổ sung những quy tắc release gate theo rủi ro. Tránh chặn mọi thay đổi bởi một policy chưa được kiểm thử hoặc tạo quá nhiều false positives.
+Start with orphan IDs, missing links, and stale evidence, then add risk-based release gate rules. Avoid blocking all changes via untested policies or noisy false positives.
 
-### Bước 7: Đưa traceability vào thay đổi hằng ngày
+### Step 7: Embed traceability into daily changes
 
-Trong PR, yêu cầu người tạo thay đổi xác định requirement và control bị ảnh hưởng. Trong release, kiểm tra evidence theo artifact. Sau incident, cập nhật risk/requirement/test và kiểm tra lại các đường cùng nguyên nhân.
+In PRs, require authors to identify impacted requirements and controls. At release, verify evidence against exact artifacts. Post-incident, update risks/requirements/tests and check sibling paths sharing the root cause.
 
-### Bước 8: Đánh giá chất lượng theo mẫu
+### Step 8: Sample and audit link quality
 
-Chọn một vài requirement quan trọng, thử đi từ threat tới release evidence và quay ngược từ một finding về yêu cầu. Hỏi người khác trong nhóm có thể tự tái dựng kết luận không; nếu không, bổ sung quan hệ hoặc làm rõ ngữ nghĩa.
+Pick a few critical requirements, walk from threat to release evidence and back from a finding to the requirement. Ask another team member whether they can independently reconstruct the conclusion; if not, refine relationships or clarify semantics.
 
-## 17. Checklist tự đánh giá
+## 17. Self-assessment checklist
 
-- [ ] Mỗi security requirement quan trọng có ID duy nhất, owner và phiên bản/baseline.
-- [ ] Mỗi requirement có nguồn từ mục tiêu, rủi ro, chính sách hoặc nghĩa vụ phù hợp.
-- [ ] Requirement có điều kiện và acceptance criteria có thể kiểm chứng.
-- [ ] Control và implementation liên quan được xác định với phạm vi rõ ràng.
-- [ ] Có thể truy vấn xuôi từ risk tới evidence và ngược từ test/finding về requirement.
-- [ ] Test case và test execution được phân biệt, có kết quả thực tế.
-- [ ] Evidence được liên kết với đúng commit, artifact, môi trường, thời gian và phạm vi.
-- [ ] Trạng thái implementation, verification, finding và quyết định rủi ro không bị gộp thành một ô “Done”.
-- [ ] Các ngoại lệ, giả định và phần chưa kiểm chứng được hiển thị rõ.
-- [ ] Việc thêm endpoint, thay đổi kiến trúc, policy hoặc dependency kích hoạt impact analysis.
-- [ ] Có cơ chế phát hiện missing link, orphan artifact và stale evidence.
-- [ ] RTM hoặc traceability view giúp người khác tái dựng kết luận assurance và quyết định release.
-- [ ] Evidence và dữ liệu truy vết nhạy cảm được bảo vệ theo quyền và thời hạn lưu giữ.
-- [ ] Các liên kết quan trọng được review về **ý nghĩa và độ tin cậy**, không chỉ về số lượng.
+- [ ] Every critical security requirement has a unique ID, owner, and version/baseline.
+- [ ] Every requirement links to a valid objective, risk, policy, or obligation origin.
+- [ ] Requirements have verifiable conditions and acceptance criteria.
+- [ ] Related controls and implementations are identified with clear scope.
+- [ ] Queries work forward from risks to evidence and backward from tests/findings to requirements.
+- [ ] Test cases and test executions are separated, recording actual outcomes.
+- [ ] Evidence links to the exact commit, artifact, environment, timestamp, and scope.
+- [ ] Implementation, verification, findings, and risk decisions are not collapsed into one "Done" box.
+- [ ] Exceptions, assumptions, and unverified portions remain visibly disclosed.
+- [ ] Adding endpoints, changing architectures, policies, or dependencies triggers impact analysis.
+- [ ] Mechanisms catch missing links, orphan artifacts, and stale evidence.
+- [ ] RTMs or traceability views allow others to reconstruct assurance conclusions and release decisions.
+- [ ] Sensitive evidence and traceability data are protected per permissions and retention policies.
+- [ ] Key links are reviewed for **meaning and reliability**, not merely count.
 
-## 18. Câu hỏi tình huống để vận dụng
+## 18. Scenario questions for application
 
-**Tình huống A.** Requirement `SR-AUTH-017` đã liên kết với ba unit test, tất cả đều pass. Có thể xác nhận mọi đường đọc và xuất tài liệu đã an toàn chưa?
+**Scenario A.** Requirement `SR-AUTH-017` links to three unit tests, all passing. Can we confirm all document read and export paths are secure?
 
-Chưa. Cần đối chiếu phạm vi requirement và test; unit test có thể chỉ kiểm tra một service method hoặc dùng mock bỏ qua authorization. Cần xác minh các đường download/export/cache, cấu hình và test execution trên release.
+Not yet. Reconcile requirement scope against test scope; unit tests may test only one service method or mock away authorization. Verify download/export/cache paths, configs, and release test runs.
 
-**Tình huống B.** Developer đổi tên module `DocumentService` thành `ContentService` nhưng không thay đổi logic. Có phải tạo requirement mới không?
+**Scenario B.** A developer renames `DocumentService` to `ContentService` without changing logic. Must a new requirement be created?
 
-Không nhất thiết. Giữ ID requirement ổn định; cập nhật liên kết implementation và bảo đảm các kiểm chứng còn hợp lệ. Nếu refactor ảnh hưởng logic, quyền hoặc luồng dữ liệu, cần impact analysis và kiểm thử lại.
+Not necessarily. Keep the requirement ID stable; update the implementation link and verify existing checks still apply. If refactoring alters logic, permissions, or data flows, perform impact analysis and retest.
 
-**Tình huống C.** Một pentest phát hiện thiếu kiểm tra tenant ở export worker. RTM phải thay đổi gì?
+**Scenario C.** A pentest discovers missing tenant checks in the export worker. How must the RTM update?
 
-Gắn finding với requirement/control/implementation; cập nhật verification status và phạm vi assurance claim; bổ sung hoặc sửa test; sau khắc phục lưu kết quả retest trên bản phát hành liên quan và cập nhật quyết định rủi ro.
+Link the finding to the requirement/control/implementation; update verification status and assurance claim scope; add or fix tests; post-fix, store retest outcomes on the relevant release and update risk decisions.
 
-**Tình huống D.** Test case được link với requirement nhưng chưa chạy kể từ khi thư viện xác thực được nâng cấp. Release gate có thể dùng link đó để cho qua không?
+**Scenario D.** A test case links to a requirement yet has not executed since the auth library was upgraded. Can the release gate pass it?
 
-Không. Link test case chứng minh có phương pháp dự kiến, chưa chứng minh kết quả đang hiệu lực. Cần xác định tác động nâng cấp và chạy lại hoặc có căn cứ xác minh thay thế theo chính sách.
+No. A linked test case proves only an intended method, not valid current results. Assess upgrade impact and rerun, or obtain alternative policy-compliant verification.
 
-**Tình huống E.** Một nhóm báo cáo “100% requirements có links”, nhưng không có ai xem các links có đúng không. Chỉ số này thể hiện điều gì?
+**Scenario E.** A team reports "100% of requirements have links", yet nobody checked whether links are accurate. What does this metric show?
 
-Nó thể hiện mức độ điền quan hệ theo công cụ, chưa thể hiện chất lượng bằng chứng hay mức đáp ứng mục tiêu bảo mật. Cần review mẫu theo rủi ro, kiểm tra tính đúng đắn và khả năng tái dựng kết luận cho release thực tế.
+It measures tool field completion, not evidence quality or security conformance. Risk-sample links to verify accuracy and reproducibility for real releases.
 
-## 19. Kết luận
+## 19. Conclusion
 
-**Traceability requirement** biến yêu cầu bảo mật từ một câu trong tài liệu thành một chuỗi có thể kiểm tra: nguồn rủi ro, security objective, requirement có ID, control, implementation, phương pháp xác minh, evidence theo release, finding, khắc phục và quyết định rủi ro. Truy vết hai chiều giúp phát hiện yêu cầu thiếu kiểm chứng, các hiện vật mất nguồn gốc và tác động của thay đổi.
+**Requirement traceability** transforms a security requirement from a line in a document into an inspectable chain: risk origin, security objective, identified requirement, control, implementation, verification method, release-bound evidence, findings, remediation, and risk decisions. Bidirectional traceability exposes unverified requirements, orphaned artifacts, and change impacts.
 
-Trong **security assurance**, mục đích của traceability không phải tạo một bảng càng nhiều ô xanh càng tốt. Mục đích là để một người đánh giá độc lập có thể đi từ mục tiêu bảo mật tới bằng chứng hiện hành, hiểu phần nào được xác minh, phần nào còn thiếu và vì sao quyết định phát hành hoặc chấp nhận rủi ro là có cơ sở.
+In **security assurance**, traceability does not exist to paint dashboards green. It exists so an independent assessor can navigate from security objectives to current evidence, understand what is verified, what remains missing, and why release or risk-acceptance decisions stand on solid ground.
 
-**Một yêu cầu được truy vết tốt vẫn có thể chưa đạt. Giá trị của traceability là làm trạng thái thật và căn cứ của kết luận trở nên rõ ràng, đồng thời giữ được sự rõ ràng đó khi hệ thống thay đổi.**
+**A well-traced requirement can still fail. Traceability's true value is making real status and evidentiary grounding crystal clear—and keeping them clear as the system evolves.**

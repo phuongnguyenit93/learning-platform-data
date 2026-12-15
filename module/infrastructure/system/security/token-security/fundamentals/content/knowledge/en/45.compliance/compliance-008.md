@@ -1,100 +1,100 @@
-# Regulatory evidence: thu thập và bảo vệ bằng chứng tuân thủ bảo mật token
+# Regulatory Evidence: Collecting and Protecting Token Security Compliance Evidence
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một tổ chức có thể đã cấu hình JWT validator, giới hạn scope, đặt thời hạn access token ngắn, xoay vòng client secret và thu hồi refresh token đúng quy trình. Khi kiểm toán nội bộ, khách hàng hoặc cơ quan đánh giá yêu cầu chứng minh các kiểm soát đó đang hoạt động, câu trả lời không thể chỉ là “hệ thống đã được cấu hình an toàn”. Tổ chức cần **regulatory evidence**: bằng chứng có nguồn gốc, phạm vi, thời điểm và tính toàn vẹn đủ để người đánh giá kiểm tra độc lập.
+An organization may have configured JWT validators, restricted scopes, set short access token lifetimes, rotated client secrets, and revoked refresh tokens properly. When internal auditors, customers, or assessors ask for proof that those controls work, the answer cannot merely be "the system is configured securely." The organization needs **regulatory evidence**: artifacts with sufficient provenance, scope, timestamps, and integrity for an assessor to verify independently.
 
-Trong bảo mật token, bằng chứng có thể gồm chính sách phát hành token, cấu hình issuer/resource server, danh mục OAuth client, log xác thực và cấp token, sự kiện thu hồi, kết quả kiểm thử, lịch sử review quyền, hồ sơ xử lý ngoại lệ và bằng chứng khắc phục sự cố. Các tài liệu này phải thể hiện được cả **thiết kế kiểm soát** lẫn **hoạt động thực tế** trong khoảng thời gian được đánh giá.
+In token security, evidence can include token issuance policies, issuer/resource server configurations, OAuth client inventories, authentication and token issuance logs, revocation events, test results, permission review histories, exception records, and incident remediation evidence. These artifacts must demonstrate both **control design** and **operating effectiveness** over the assessed period.
 
-Bài học thuộc chương **Compliance** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung gắn với mô hình tin cậy và vòng đời token bảo mật, phân biệt JWT, opaque token, access token và refresh token; xác thực, phân quyền OAuth 2.0/OIDC; issuer, claims, scope, audience; lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Compliance** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Its contents connect to trust models and secure token lifecycles, distinguishing JWTs, opaque tokens, access tokens, and refresh tokens; OAuth 2.0/OIDC authentication and authorization; issuers, claims, scopes, audiences; storage, revocation, and protection against token theft or replay.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt yêu cầu tuân thủ, kiểm soát nội bộ và bằng chứng chứng minh kiểm soát.
-2. Xây dựng ma trận mapping giữa mục tiêu kiểm soát token và tài liệu cần thu thập.
-3. Thu thập bằng chứng cho phát hành, xác minh, sử dụng, refresh, rotation và revocation.
-4. Bảo vệ tính toàn vẹn, nguồn gốc, thời gian và quyền truy cập của evidence.
-5. Giảm thiểu dữ liệu nhạy cảm trong log và audit package.
-6. Chuẩn bị evidence package có thể truy vết, lấy mẫu và tái kiểm tra.
+1. Distinguish compliance requirements, internal controls, and evidence proving controls.
+2. Build a mapping matrix between token control objectives and artifacts to collect.
+3. Collect evidence for token issuance, verification, usage, refresh, rotation, and revocation.
+4. Protect the integrity, provenance, timestamps, and access controls of evidence.
+5. Minimize sensitive data inside logs and audit packages.
+6. Prepare evidence packages that are traceable, samplable, and re-verifiable.
 
-## 2. Regulatory evidence là gì?
+## 2. What Is Regulatory Evidence?
 
-**Evidence** là thông tin hoặc hiện vật được dùng để hỗ trợ một kết luận về kiểm soát. Ví dụ, một chính sách quy định access token phải có audience cụ thể là bằng chứng về **thiết kế**. Cấu hình validator đang chạy cho thấy chính sách đó được triển khai. Log và kết quả test trong kỳ đánh giá cho thấy kiểm soát đã **vận hành**. Một ảnh chụp màn hình đơn lẻ thường không chứng minh được cả ba khía cạnh.
+**Evidence** is information or an artifact used to support a conclusion about a control. For example, a policy stating that access tokens must have specific audiences is **design** evidence. Running validator configuration shows that the policy is **implemented**. Decision logs and test results during the assessment period show the control **operated**. A single screenshot rarely proves all three dimensions.
 
-Nên tách bốn khái niệm:
+Separate four concepts:
 
-| Khái niệm | Câu hỏi | Ví dụ trong token security |
+| Concept | Question | Example in Token Security |
 | --- | --- | --- |
-| Requirement / obligation | Tổ chức cần đáp ứng điều gì? | Hạn chế truy cập, bảo vệ thông tin xác thực, lưu audit log theo yêu cầu áp dụng. |
-| Control objective | Kết quả bảo mật mong muốn là gì? | Chỉ resource server đúng audience mới chấp nhận access token. |
-| Control activity | Hệ thống/con người thực hiện điều gì? | JWT validator kiểm issuer, signature, audience, expiry và scope. |
-| Evidence | Có thể kiểm tra bằng chứng nào? | Cấu hình validator, log quyết định, test case và kết quả chạy trong kỳ. |
+| Requirement / obligation | What must the organization satisfy? | Restrict access, protect authentication info, keep audit logs per applicable requirements. |
+| Control objective | What is the desired security outcome? | Only resource servers matching the audience accept access tokens. |
+| Control activity | What do systems/people execute? | The JWT validator checks issuer, signature, audience, expiry, and scope. |
+| Evidence | Which artifacts can be inspected? | Validator config, decision logs, test cases, and execution results within the period. |
 
-Evidence không tự làm cho một tổ chức tuân thủ. Nó giúp chứng minh một kiểm soát cụ thể được thiết kế, triển khai và vận hành. Nếu kiểm soát không tồn tại hoặc không hiệu quả, việc tạo nhiều báo cáo không khắc phục được khoảng trống đó.
+Evidence alone does not make an organization compliant. It helps prove that a specific control is designed, implemented, and operating. If the control does not exist or is ineffective, generating more reports cannot close that gap.
 
-### 2.1. Design evidence và operating evidence
+### 2.1. Design Evidence and Operating Evidence
 
-- **Design evidence:** chính sách, kiến trúc, threat model, standard cấu hình, phân công owner, tiêu chí cấp quyền và runbook.
-- **Implementation evidence:** cấu hình thực tế, client registration, policy version, deployment record, secret manager policy và trust configuration.
-- **Operating evidence:** log, metrics, review, approval, ticket, kết quả kiểm thử, sự kiện rotation/revocation và bằng chứng xử lý cảnh báo.
-- **Exception/remediation evidence:** ngoại lệ được phê duyệt, lý do, phạm vi, thời hạn, biện pháp bù trừ, owner và bằng chứng đóng ngoại lệ.
+- **Design evidence:** policies, architecture, threat models, configuration standards, owner assignments, authorization criteria, and runbooks.
+- **Implementation evidence:** actual configuration, client registrations, policy versions, deployment records, secret manager policies, and trust configurations.
+- **Operating evidence:** logs, metrics, reviews, approvals, tickets, test results, rotation/revocation events, and alert-handling records.
+- **Exception/remediation evidence:** approved exceptions, justification, scope, expiration date, compensating controls, owner, and exception closure evidence.
 
-Một control có thể có design evidence tốt nhưng operating evidence thiếu. Ví dụ policy yêu cầu review OAuth client mỗi quý, nhưng không có danh sách client đã review, người thực hiện, thời điểm và quyết định xử lý. Trong trường hợp đó, không thể kết luận control review quyền đã vận hành chỉ dựa vào policy.
+A control may have strong design evidence yet lack operating evidence. For instance, a policy may require reviewing OAuth clients quarterly, without any list of reviewed clients, reviewers, dates, or decisions. In that case, you cannot conclude the access review control operated based on the policy alone.
 
-## 3. Xác định phạm vi và tiêu chí đánh giá
+## 3. Defining Assessment Scope and Criteria
 
-Trước khi thu thập, phải xác định chính xác hệ thống, environment, dịch vụ, loại token, khoảng thời gian và control objective nằm trong phạm vi. Nếu không, evidence dễ bị lấy từ môi trường test trong khi kết luận áp dụng cho production, hoặc từ một issuer nhưng bỏ sót issuer khác.
+Before collecting evidence, pinpoint the exact systems, environments, services, token types, time period, and control objectives in scope. Otherwise, evidence is easily pulled from test environments while conclusions apply to production, or pulled from one issuer while omitting another.
 
-### 3.1. Phạm vi token security
+### 3.1. Token Security Scope
 
-Danh mục phạm vi thường cần làm rõ:
+Scope inventories commonly clarify:
 
-- Authorization server/identity provider và các issuer được tin cậy.
-- OAuth/OIDC client, service account, workload identity và confidential client.
-- Resource server/API gateway chấp nhận access token.
-- JWT và opaque token; access token, refresh token, ID token và client assertion.
-- Token exchange, delegation, service-to-service và asynchronous job.
-- Secret manager, KMS/HSM, JWKS endpoint, certificate authority và trust store.
-- Log pipeline, SIEM, audit store, monitoring, backup và quy trình incident response.
-- Môi trường production, staging, development và các region liên quan.
+- Authorization servers / identity providers and trusted issuers.
+- OAuth/OIDC clients, service accounts, workload identities, and confidential clients.
+- Resource servers / API gateways accepting access tokens.
+- JWTs and opaque tokens; access tokens, refresh tokens, ID tokens, and client assertions.
+- Token exchange, delegation, service-to-service calls, and asynchronous jobs.
+- Secret managers, KMS/HSM, JWKS endpoints, certificate authorities, and trust stores.
+- Log pipelines, SIEM, audit stores, monitoring, backups, and incident response processes.
+- Production, staging, development environments, and relevant regions.
 
-### 3.2. Kỳ đánh giá và cách lấy mẫu
+### 3.2. Assessment Period and Sampling
 
-Kỳ đánh giá có thể là một tháng, một quý, một năm hoặc khoảng thời gian được hợp đồng/khung kiểm soát yêu cầu. Evidence phải thể hiện đúng kỳ đó. Cấu hình hiện tại không chứng minh cấu hình đã tồn tại suốt cả kỳ; cần lịch sử thay đổi hoặc snapshot theo thời điểm.
+An assessment period may be a month, quarter, year, or range specified by contract or control framework. Evidence must represent that exact period. Current configuration does not prove that configuration existed throughout the entire period; change history or point-in-time snapshots are required.
 
-Khi lấy mẫu, ghi rõ:
+When sampling, document:
 
-1. Tổng thể cần lấy mẫu (population), ví dụ tất cả OAuth client production.
-2. Nguồn tạo tổng thể và thời điểm trích xuất.
-3. Phương pháp chọn mẫu và tiêu chí chọn.
-4. Số lượng mẫu, các trường hợp ngoại lệ và lý do.
-5. Người thực hiện, người review và thời điểm hoàn tất.
+1. The population to sample from—for example, all production OAuth clients.
+2. Source generating the population and extraction timestamp.
+3. Sampling methodology and selection criteria.
+4. Sample count, exceptions, and rationale.
+5. Performer, reviewer, and completion timestamp.
 
-Không tự tuyên bố mẫu đại diện thống kê nếu chưa có phương pháp lấy mẫu phù hợp. Nếu dùng mẫu rủi ro cao (admin client, client có scope nhạy cảm, credential sắp hết hạn), ghi rõ đó là mẫu theo rủi ro.
+Never claim a sample is statistically representative without an appropriate sampling method. If using risk-based sampling (admin clients, sensitive-scope clients, expiring credentials), explicitly document it as risk-based sampling.
 
-## 4. Mapping mục tiêu kiểm soát với evidence
+## 4. Mapping Control Objectives to Evidence
 
-Một **control evidence matrix** giúp liên kết yêu cầu, hoạt động và tài liệu chứng minh. Ví dụ dưới đây là mẫu thiết kế; mỗi tổ chức cần điều chỉnh theo phạm vi pháp lý, hợp đồng và kiến trúc thực tế.
+A **control evidence matrix** links requirements, activities, and supporting artifacts. The example below is a design template; each organization must tailor it to its applicable legal, contractual, and architectural context.
 
-| Mục tiêu kiểm soát | Hoạt động token security | Evidence có thể thu thập | Owner |
+| Control Objective | Token Security Activity | Collectible Evidence | Owner |
 | --- | --- | --- | --- |
-| Chỉ client/workload được phê duyệt mới xin token | Client registration, client authentication, approval | Client inventory, registration export, approval record, auth method config | IAM / Platform |
-| Token chỉ dùng đúng API | Audience/resource validation | Validator config, API policy, positive/negative test report | API owner |
-| Token chỉ cấp quyền cần thiết | Scope/role mapping và least privilege | Scope catalog, client grants, access review, authorization test | IAM / Application owner |
-| Token có vòng đời giới hạn | TTL, exp, nbf, refresh policy | Issuer policy, sample claims đã redact, expiry test, configuration history | IAM |
-| Token bị thu hồi không tiếp tục refresh | Revocation và refresh-token rotation | Revocation event, negative refresh test, token-family state theo policy | IAM / Security |
-| Secret và private key được bảo vệ | Secret manager, KMS/HSM, access control | IAM policy, secret access audit, key inventory, rotation records | Platform / Security |
-| Quyết định xác thực có thể truy vết | Security logging và monitoring | Event schema, log sample đã redact, SIEM query, alert/ticket | SOC / Platform |
-| Ngoại lệ được kiểm soát | Risk acceptance và compensating control | Exception register, approval, expiry date, remediation evidence | Risk owner |
-| Quyền được review định kỳ | Access/client review | Review population, reviewer, decisions, removal tickets | IAM / System owner |
+| Only approved clients/workloads obtain tokens | Client registration, client authentication, approval | Client inventory, registration export, approval records, auth method config | IAM / Platform |
+| Tokens used only on intended APIs | Audience/resource validation | Validator config, API policy, positive/negative test reports | API owner |
+| Tokens grant only required permissions | Scope/role mapping and least privilege | Scope catalog, client grants, access reviews, authorization tests | IAM / Application owner |
+| Tokens have bounded lifetimes | TTL, `exp`, `nbf`, refresh policy | Issuer policy, redacted claim samples, expiry tests, configuration history | IAM |
+| Revoked tokens cannot keep refreshing | Revocation and refresh-token rotation | Revocation events, negative refresh tests, token-family state per policy | IAM / Security |
+| Secrets and private keys are protected | Secret manager, KMS/HSM, access control | IAM policies, secret access audits, key inventory, rotation records | Platform / Security |
+| Authentication decisions are traceable | Security logging and monitoring | Event schemas, redacted log samples, SIEM queries, alerts/tickets | SOC / Platform |
+| Exceptions are governed | Risk acceptance and compensating controls | Exception register, approvals, expiry dates, remediation evidence | Risk owner |
+| Permissions are reviewed periodically | Access/client reviews | Review population, reviewers, decisions, removal tickets | IAM / System owner |
 
-### 4.1. Mẫu control record
+### 4.1. Example Control Record
 
-Mỗi control nên có mã ổn định và mô tả rõ:
+Each control should have a stable ID and clear description:
 
 ~~~yaml
 control_id: TOKEN-AUTH-004
-objective: Resource server chỉ chấp nhận access token có issuer và audience được tin cậy
+objective: Resource server accepts only access tokens with trusted issuer and audience
 scope:
   environments:
     - production
@@ -118,159 +118,159 @@ evidence_refs:
 reviewed_at: 2026-11-20T08:00:00Z
 ~~~
 
-Đây là metadata minh họa, không phải schema chuẩn của một framework kiểm toán. Không đưa raw token, client secret, private key hoặc dữ liệu cá nhân vào control record. Evidence reference nên trỏ tới kho lưu trữ có kiểm soát truy cập.
+This is illustrative metadata, not a standard schema for a specific audit framework. Never put raw tokens, client secrets, private keys, or personal data into control records. Evidence references should point to an access-controlled repository.
 
-## 5. Evidence cho phát hành và xác thực token
+## 5. Evidence for Token Issuance and Verification
 
-### 5.1. Authorization server và issuer
+### 5.1. Authorization Server and Issuer
 
-Để chứng minh issuer chỉ phát hành token theo policy:
+To prove an issuer only mints tokens per policy:
 
-- Tài liệu kiến trúc xác định issuer, authorization server, resource owner, client và resource server.
-- Cấu hình grant type được phép cho từng client.
-- Cấu hình client authentication method và policy cấp quyền.
-- Cấu hình TTL, signing algorithm, key management và rotation.
-- Scope/resource/audience catalog và mapping tới API.
-- Approval record cho client mới, client nhạy cảm hoặc thay đổi quyền.
-- Lịch sử thay đổi cấu hình và deployment trong kỳ đánh giá.
+- Architecture documentation identifying issuers, authorization servers, resource owners, clients, and resource servers.
+- Permitted grant types configured per client.
+- Client authentication methods and grant-issuance policies.
+- TTL, signing algorithm, key management, and rotation configurations.
+- Scope/resource/audience catalog and API mappings.
+- Approval records for new clients, sensitive clients, or permission changes.
+- Configuration change and deployment history across the assessment period.
 
-Không chỉ export cấu hình hiện tại. Cần chứng minh cấu hình đó thuộc đúng environment và thời điểm được đánh giá; nếu policy thay đổi giữa kỳ, lưu version và approval tương ứng.
+Do not export current configuration alone. Prove that the configuration belonged to the right environment and evaluation timeframe; if policy changed mid-period, retain corresponding versions and approvals.
 
-### 5.2. JWT validation
+### 5.2. JWT Validation
 
-Evidence của resource server xác minh JWT có thể gồm:
+Evidence for a resource server verifying JWTs may include:
 
-1. Cấu hình issuer allowlist và JWKS/key source.
-2. Cấu hình thuật toán được phép; không tin thuật toán chỉ vì token header tự khai báo.
-3. Cấu hình kiểm tra signature, iss, aud, exp, nbf, token type/profile và claim bắt buộc.
-4. Kiểm tra scope/role cùng quyền nghiệp vụ trên resource.
-5. Kết quả test với token đúng và token sai chữ ký, sai issuer, sai audience, hết hạn hoặc thiếu scope.
-6. Lịch sử thay đổi validator và kết quả deployment.
+1. Issuer allowlist and JWKS/key source configuration.
+2. Allowed signing algorithms configuration; never trust an algorithm merely because a token header declares it.
+3. Configuration checking signature, `iss`, `aud`, `exp`, `nbf`, token type/profile, and required claims.
+4. Scope/role checks alongside business permissions on resources.
+5. Test results with valid tokens and invalid signatures, wrong issuers, wrong audiences, expired tokens, or insufficient scopes.
+6. Validator change history and deployment records.
 
-JWT payload đã decode không phải bằng chứng token hợp lệ. Nếu đưa sample token vào audit package, chỉ dùng token giả lập hoặc payload đã được redact, kèm mô tả nguồn và cách xác minh; không lưu bearer token có thể sử dụng.
+A decoded JWT payload is not evidence of a valid token. If including sample tokens in an audit package, use only synthetic tokens or redacted payloads alongside source and verification descriptions; never store usable bearer tokens.
 
-### 5.3. Opaque token và introspection
+### 5.3. Opaque Tokens and Introspection
 
-Với opaque access token, evidence thường tập trung vào:
+For opaque access tokens, evidence usually focuses on:
 
-- Introspection endpoint và client authentication giữa resource server với authorization server.
-- Policy xử lý active, scope, aud, exp và các thuộc tính trả về.
-- Timeout, cache TTL, fail-closed behavior và xử lý lỗi.
-- Test với token active, inactive, expired, revoked và introspection service unavailable.
-- Metrics về lỗi introspection, cache age và độ trễ propagation.
+- Introspection endpoint and client authentication between resource servers and the authorization server.
+- Policy handling `active`, `scope`, `aud`, `exp`, and returned attributes.
+- Timeouts, cache TTLs, fail-closed behavior, and error handling.
+- Tests with active, inactive, expired, revoked tokens, and introspection service unavailability.
+- Metrics on introspection errors, cache age, and propagation lag.
 
-Không lưu raw opaque token trong log hoặc report. Một chuỗi opaque không thể được kiểm chứng bằng cách parse; phải dựa vào introspection contract và hành vi resource server.
+Never store raw opaque tokens in logs or reports. An opaque string cannot be verified by parsing; rely on the introspection contract and resource server behavior.
 
-## 6. Evidence cho access, refresh và ID token
+## 6. Evidence for Access, Refresh, and ID Tokens
 
-Các token có mục đích khác nhau, do đó evidence cũng khác:
+Different tokens serve different purposes, so their evidence differs:
 
-| Token | Evidence cần quan tâm | Sai lầm cần tránh |
+| Token | Key Evidence Needed | Mistakes to Avoid |
 | --- | --- | --- |
-| Access token | Audience, scope, TTL, validator, resource-server decision | Dùng sample access token còn hiệu lực trong hồ sơ audit. |
-| Refresh token | Client binding, storage, rotation, reuse detection, revocation | Coi refresh token như access token hoặc secret dùng chung. |
-| ID token | OIDC client, iss, aud, nonce, signature và authentication context theo flow | Dùng ID token để gọi API nghiệp vụ. |
-| Client assertion | Client authentication method, signing key, iss, sub, aud, exp, jti theo profile | Ghi assertion raw hoặc dùng lại assertion cũ. |
-| Delegation/exchanged token | Subject, actor, target audience, scope và policy của STS | Chỉ kiểm token hợp lệ mà không kiểm actor được phép hành động thay subject. |
+| Access token | Audience, scope, TTL, validator, resource-server decisions | Including still-valid sample access tokens in audit files. |
+| Refresh token | Client binding, storage, rotation, reuse detection, revocation | Treating refresh tokens like access tokens or shared secrets. |
+| ID token | OIDC client, `iss`, `aud`, `nonce`, signature, and flow authentication context | Using ID tokens to call business APIs. |
+| Client assertion | Client auth method, signing key, `iss`, `sub`, `aud`, `exp`, `jti` per profile | Logging raw assertions or reusing old assertions. |
+| Delegation/exchanged token | Subject, actor, target audience, scope, and STS policy | Checking only token validity without verifying actor is allowed to act for subject. |
 
-Evidence có thể gồm policy, cấu hình, audit event và test report. Không cần lưu credential thực để chứng minh vòng đời; thường chỉ cần ID tham chiếu, trạng thái, thời gian, owner và kết quả kiểm thử.
+Evidence can include policies, configurations, audit events, and test reports. Real credentials do not need to be retained to prove lifecycles; reference IDs, states, timestamps, owners, and test outcomes usually suffice.
 
-## 7. Evidence cho secret, key và certificate lifecycle
+## 7. Evidence for Secret, Key, and Certificate Lifecycles
 
-Token security phụ thuộc vào signing key và credential của OAuth client. Hồ sơ cần cho thấy ai có quyền tạo, đọc, dùng, xoay vòng và thu hồi credential.
+Token security depends on signing keys and OAuth client credentials. Records must show who can create, read, use, rotate, and revoke credentials.
 
-### 7.1. Client secret
-
-Evidence:
-
-- Danh sách client, owner và secret reference/version.
-- Secret manager policy giới hạn quyền đọc theo workload/role.
-- Audit log về việc tạo, đọc, cập nhật và disable secret.
-- Rotation schedule, change approval và deployment record.
-- Test xác nhận secret cũ bị từ chối sau khi revoke.
-- Bằng chứng secret không nằm trong repository, image, log hoặc CI artifact theo kiểm tra đã thực hiện.
-
-Không export giá trị secret. Secret reference/version và trạng thái thường đủ để đối chiếu.
-
-### 7.2. Signing key/JWKS
+### 7.1. Client Secrets
 
 Evidence:
 
-- Key inventory gồm key ID (kid), thuật toán, mục đích, owner, trạng thái và thời hạn.
-- KMS/HSM access policy và audit.
-- Quy trình tạo key, đăng ký public key, overlap, rollover và retire key cũ.
-- JWKS snapshot đã xác định thời điểm, không kèm private key.
-- Test xác minh token mới bằng key mới và cách hệ thống xử lý key cũ trong overlap.
-- Alert khi key sắp hết hạn hoặc có thay đổi ngoài lịch.
+- Client list, owners, and secret references/versions.
+- Secret manager policies restricting read access by workload/role.
+- Audit logs for secret creation, reading, updating, and disabling.
+- Rotation schedules, change approvals, and deployment records.
+- Tests confirming old secrets are rejected after revocation.
+- Proof that secrets are absent from repositories, images, logs, or CI artifacts per executed scans.
 
-Không đưa private key, seed hoặc HSM export vào evidence package. Public JWKS không phải secret, nhưng cần giữ nguồn và thời điểm để chứng minh nó đến từ issuer tin cậy.
+Do not export secret values. Secret references/versions and states are typically sufficient for reconciliation.
 
-### 7.3. mTLS certificate
+### 7.2. Signing Keys / JWKS
 
 Evidence:
 
-- Certificate inventory: serial number, issuer, subject/SAN, EKU, validity và owner.
-- CA/trust store configuration.
-- Quy trình phát hành, phân phối, renewal và revocation.
-- Kết quả TLS/client-auth test.
-- CRL/OCSP hoặc trust-store update evidence nếu được sử dụng.
-- Kiểm tra certificate-bound access token khi kiến trúc áp dụng RFC 8705.
+- Key inventory with key ID (`kid`), algorithm, purpose, owner, status, and expiration.
+- KMS/HSM access policies and audits.
+- Procedures for key creation, public key publication, overlap, rollover, and retiring old keys.
+- Point-in-time JWKS snapshots without private keys.
+- Tests verifying new tokens with new keys and handling of old keys during overlap.
+- Alerts when keys near expiration or undergo unscheduled changes.
 
-Không lưu private key trong report. Certificate fingerprint và serial thường phù hợp hơn để liên kết sự kiện.
+Never put private keys, seeds, or HSM exports into evidence packages. Public JWKS is not secret, yet provenance and timestamps must be preserved to prove it originated from the trusted issuer.
 
-## 8. Evidence cho revocation và incident response
+### 7.3. mTLS Certificates
 
-Thu hồi token là kiểm soát quan trọng khi user logout, consent bị rút, client bị xâm nhập hoặc credential bị lộ. Evidence nên cho thấy yêu cầu thu hồi được tiếp nhận, trạng thái được cập nhật và các thành phần liên quan phản ứng theo thời gian cam kết.
+Evidence:
 
-### 8.1. Refresh token revocation
+- Certificate inventory: serial number, issuer, subject/SAN, EKU, validity, and owner.
+- CA/trust store configurations.
+- Issuance, distribution, renewal, and revocation workflows.
+- TLS/client-auth test results.
+- CRL/OCSP or trust-store update evidence if used.
+- Checks for certificate-bound access tokens where the architecture applies RFC 8705.
 
-Thu thập:
+Never store private keys in reports. Certificate fingerprints and serial numbers are usually better suited for event correlation.
 
-1. Policy về refresh token lifetime, rotation, client binding và reuse detection.
-2. Audit event khi client gọi revocation endpoint.
-3. Kết quả endpoint theo RFC 7009 (không chứa token raw).
-4. Negative test chứng minh refresh token đã thu hồi không cấp access token mới.
-5. Token-family/session state hoặc reference nếu issuer cung cấp.
-6. Bằng chứng propagation giữa các node nếu hệ thống phân tán.
+## 8. Evidence for Revocation and Incident Response
 
-HTTP 200 từ RFC 7009 không chứng minh token đầu vào từng hợp lệ, vì endpoint được thiết kế tránh tiết lộ trạng thái token. Vì vậy, evidence cần kết hợp test sử dụng token sau revocation.
+Token revocation is a critical control when users logout, consent is withdrawn, clients are compromised, or credentials leak. Evidence must show that revocation requests are accepted, state updates, and relevant components respond within committed timeframes.
 
-### 8.2. Access token đã phát hành
+### 8.1. Refresh Token Revocation
 
-Phân biệt việc thu hồi refresh token với trạng thái access token đang tồn tại. JWT được xác minh offline có thể còn được chấp nhận tới exp nếu không có denylist, grant/session check hoặc cơ chế thu hồi bổ sung. Opaque token qua introspection có thể phản ánh active=false, nhưng cache có thể tạo độ trễ.
+Collect:
 
-Evidence phải mô tả chính xác cơ chế của hệ thống:
+1. Policies for refresh token lifetime, rotation, client binding, and reuse detection.
+2. Audit events when clients call the revocation endpoint.
+3. Endpoint outcomes per RFC 7009 (without raw tokens).
+4. Negative tests proving revoked refresh tokens cannot mint new access tokens.
+5. Token-family/session state or references if provided by the issuer.
+6. Evidence of propagation across nodes in distributed systems.
 
-- Token nào được revoke (refresh token, access token, grant, session hay client credential).
-- Resource server kiểm tra trạng thái bằng cách nào.
-- Thời gian propagation/caching được cam kết.
-- Test đo thời điểm resource server bắt đầu từ chối.
-- Những trường hợp token cũ còn hợp lệ tới hết hạn đã được chấp nhận theo risk decision nào.
+HTTP 200 from RFC 7009 does not prove the submitted token was ever valid, as the endpoint is designed to avoid disclosing token state. Therefore, evidence must combine revocation calls with post-revocation usage tests.
 
-Không ghi kết luận “logout lập tức vô hiệu mọi token” nếu kiến trúc không chứng minh được điều đó.
+### 8.2. Issued Access Tokens
 
-### 8.3. Incident evidence
+Distinguish refresh token revocation from the state of existing access tokens. Offline-verified JWTs may still be accepted until `exp` without denylists, grant/session checks, or supplementary revocation mechanisms. Opaque tokens via introspection can reflect `active=false`, though caching can introduce delay.
 
-Khi token hoặc secret bị lộ, evidence có thể gồm timeline sự cố, alert, client/issuer liên quan, credential version, token issuance bất thường, revoke event, containment, remediation và post-incident review. Dùng subject reference hoặc ID đã pseudonymize khi có thể. Không đính kèm bearer token, refresh token hoặc private key vào ticket sự cố.
+Evidence must describe the system's mechanism accurately:
 
-## 9. Audit logging và schema sự kiện
+- Which token is revoked (refresh token, access token, grant, session, or client credential).
+- How resource servers check status.
+- Committed propagation/caching timeframes.
+- Tests measuring when resource servers begin rejecting.
+- Risk decisions under which old tokens remain accepted until expiration.
 
-Audit log cần trả lời được: **ai hoặc workload nào thực hiện hành động, hành động gì, trên resource nào, khi nào, kết quả ra sao và quyết định dựa trên policy nào?** Log phải đủ để điều tra nhưng không được trở thành nơi lưu credential.
+Never state "logout immediately invalidates all tokens" if the architecture does not prove that behavior.
 
-### 9.1. Các sự kiện hữu ích
+### 8.3. Incident Evidence
 
-| Event | Trường có thể ghi |
+When tokens or secrets leak, evidence may include the incident timeline, alerts, affected clients/issuers, credential versions, anomalous token issuance, revocation events, containment, remediation, and post-incident review. Use pseudonymized subject references or IDs where possible. Never attach bearer tokens, refresh tokens, or private keys to incident tickets.
+
+## 9. Audit Logging and Event Schemas
+
+Audit logs must answer: **who or which workload performed the action, what action, on which resource, when, with what outcome, and under which policy?** Logs must suffice for investigation without becoming a credential store.
+
+### 9.1. Useful Events
+
+| Event | Fields to Record |
 | --- | --- |
-| client.authentication | client ID, auth method, credential/key reference, result, reason code, timestamp |
-| token.issued | issuer ID, client ID, grant type, audience/resource, granted scope, expiry, token reference |
-| token.validation | resource server, issuer, audience check, scope decision, result, reason code |
-| token.introspection | resource server client ID, active result, latency, cache hit/miss |
-| token.exchanged | subject reference, actor/client ID, target audience, scope, policy decision |
-| token.revoked | token type, grant/session reference, revocation result, propagation state |
-| client.credential.rotated | client ID, credential version, auth method, change ID, actor, timestamp |
-| access.review.completed | population reference, reviewer, review period, decisions and remediation references |
+| `client.authentication` | client ID, auth method, credential/key reference, result, reason code, timestamp |
+| `token.issued` | issuer ID, client ID, grant type, audience/resource, granted scope, expiry, token reference |
+| `token.validation` | resource server, issuer, audience check, scope decision, result, reason code |
+| `token.introspection` | resource server client ID, active result, latency, cache hit/miss |
+| `token.exchanged` | subject reference, actor/client ID, target audience, scope, policy decision |
+| `token.revoked` | token type, grant/session reference, revocation result, propagation state |
+| `client.credential.rotated` | client ID, credential version, auth method, change ID, actor, timestamp |
+| `access.review.completed` | population reference, reviewer, review period, decisions, and remediation references |
 
-### 9.2. Ví dụ audit event đã tối thiểu hóa
+### 9.2. Minimized Audit Event Example
 
 ~~~json
 {
@@ -290,136 +290,136 @@ Audit log cần trả lời được: **ai hoặc workload nào thực hiện h�
 }
 ~~~
 
-Đây là schema minh họa. subject_ref và token_reference phải được tạo bằng cơ chế bảo vệ phù hợp, tránh dùng hash đơn giản trên ID có thể đoán. Không đưa Authorization, raw JWT, refresh token, client secret, private key, DPoP proof hoặc toàn bộ claims vào event.
+This is an illustrative schema. `subject_ref` and `token_reference` must be generated via appropriate protective mechanisms, avoiding plain hashes over guessable IDs. Never include `Authorization`, raw JWTs, refresh tokens, client secrets, private keys, DPoP proofs, or full claims in events.
 
-### 9.3. Đồng bộ thời gian và thứ tự sự kiện
+### 9.3. Time Synchronization and Event Ordering
 
-Audit event nên có timestamp UTC, nguồn tạo, event ID duy nhất và correlation ID. Đồng bộ thời gian hệ thống giúp dựng timeline; nếu nhiều node có clock skew, cần ghi nhận offset hoặc metadata nguồn thời gian khi có thể. Không suy ra thứ tự nhân quả chỉ từ timestamp nếu event bus có thể giao trễ; dùng sequence/trace/correlation metadata để liên kết.
+Audit events should carry UTC timestamps, originating producer, unique event ID, and correlation ID. System time synchronization helps construct timelines; if nodes have clock skew, record offsets or time-source metadata where possible. Do not infer causal order solely from timestamps when event buses can delay delivery; use sequence/trace/correlation metadata to link events.
 
-## 10. Tính toàn vẹn, nguồn gốc và chain of custody
+## 10. Integrity, Provenance, and Chain of Custody
 
-Evidence có giá trị khi người đánh giá có thể xác định nó đến từ đâu, được thu thập khi nào, ai đã truy cập/chỉnh sửa và liệu nó có bị thay đổi sau khi tạo hay không.
+Evidence has value when assessors can verify where it came from, when it was collected, who accessed/edited it, and whether it was altered after creation.
 
-### 10.1. Các thuộc tính chất lượng evidence
+### 10.1. Evidence Quality Attributes
 
-| Thuộc tính | Cách chứng minh |
+| Attribute | How to Demonstrate |
 | --- | --- |
-| Authenticity | Nguồn hệ thống xác định, collector identity, export metadata và approval. |
-| Integrity | Hash/checksum, chữ ký hoặc storage immutability; kiểm tra lại khi nhận và khi review. |
-| Completeness | Query scope, population count, time range, pagination/retention status và số record. |
-| Accuracy | Đối chiếu với nguồn gốc, cấu hình triển khai và test độc lập. |
-| Timeliness | Timestamp UTC, thời điểm trích xuất, kỳ đánh giá và độ trễ log ingestion. |
-| Reproducibility | Query/script/version, filter, tham số và bước tạo evidence được lưu. |
-| Confidentiality | RBAC, encryption, redaction, retention và audit truy cập evidence. |
+| Authenticity | Defined source system, collector identity, export metadata, and approvals. |
+| Integrity | Hashes/checksums, signatures, or storage immutability; re-verified upon receipt and review. |
+| Completeness | Query scope, population count, time range, pagination/retention status, and record count. |
+| Accuracy | Cross-checked against authoritative sources, deployed configs, and independent tests. |
+| Timeliness | UTC timestamps, extraction time, assessment period, and log ingestion lag. |
+| Reproducibility | Queries/scripts/versions, filters, parameters, and generation steps preserved. |
+| Confidentiality | RBAC, encryption, redaction, retention, and evidence-access audits. |
 
-### 10.2. Hash và lưu trữ bất biến
+### 10.2. Hashing and Immutable Storage
 
-Có thể tính SHA-256 cho file evidence sau khi export và lưu hash trong manifest hoặc hệ thống quản lý evidence. Kho lưu trữ có versioning, retention lock/WORM hoặc chữ ký số có thể giúp phát hiện thay đổi. Tuy nhiên:
+SHA-256 digests can be computed for exported evidence files and recorded in manifests or evidence management systems. Storage with versioning, retention locks/WORM, or digital signatures helps detect tampering. However:
 
-- Hash chỉ chứng minh file hiện tại khớp với hash đã ghi; nó không tự chứng minh nguồn tạo file đáng tin.
-- Hash không chứng minh dữ liệu nguồn đầy đủ hoặc query không bị lọc sai.
-- Người tạo hash và người review nên được phân tách khi mức rủi ro yêu cầu.
-- Manifest/hash cũng cần được bảo vệ và lưu audit.
+- A hash only proves the current file matches the recorded hash; it does not prove the originating source is trustworthy.
+- A hash does not prove the source data is complete or that queries were not mis-filtered.
+- Hash creators and reviewers should be separated when risk levels warrant.
+- Manifests/hashes themselves require protection and access auditing.
 
-### 10.3. Chain of custody
+### 10.3. Chain of Custody
 
-Ghi nhận tối thiểu:
+Record at minimum:
 
-1. Evidence ID và tên artifact.
-2. Hệ thống nguồn, environment và tài khoản collector.
-3. Query/filter hoặc phương pháp trích xuất.
-4. Thời gian bắt đầu/kết thúc và thời gian export.
-5. Hash, kích thước và định dạng file.
-6. Người tạo, người review, lần chuyển giao và quyền truy cập.
-7. Redaction/transformation đã thực hiện.
-8. Vị trí lưu, retention class và ngày hết hạn.
+1. Evidence ID and artifact name.
+2. Source system, environment, and collector account.
+3. Query/filter or extraction method.
+4. Start/end timestamps and export timestamp.
+5. File hash, size, and format.
+6. Creator, reviewer, handoffs, and access permissions.
+7. Redactions/transformations applied.
+8. Storage location, retention class, and expiration date.
 
-Nếu evidence được chuyển cho auditor hoặc bên thứ ba, ghi nhận ai nhận, khi nào, mục đích và phạm vi truy cập. Chỉ chia sẻ artifact cần thiết; không gửi toàn bộ log chứa thông tin cá nhân nếu một trích xuất đã redact đủ trả lời control objective.
+When sharing evidence with auditors or third parties, record who received it, when, purpose, and access scope. Share only necessary artifacts; do not send full logs containing personal data if a redacted extract satisfies the control objective.
 
-## 11. Bảo vệ dữ liệu cá nhân và bí mật trong evidence
+## 11. Protecting Personal Data and Secrets in Evidence
 
-Audit evidence có thể chứa subject ID, IP, client ID, tenant, email, device ID, correlation ID và dữ liệu hoạt động. Việc thu thập phục vụ compliance không đồng nghĩa được phép lưu mọi dữ liệu vô thời hạn.
+Audit evidence can contain subject IDs, IPs, client IDs, tenants, emails, device IDs, correlation IDs, and activity records. Collecting for compliance does not authorize keeping all data indefinitely.
 
-### 11.1. Nguyên tắc tối thiểu hóa
+### 11.1. Minimization Principles
 
-- Không lưu raw access token, refresh token, ID token hoặc client assertion.
-- Không lưu client secret, private key, HSM material hoặc DPoP proof.
-- Chỉ lưu claim cần thiết để chứng minh quyết định; pseudonymize subject khi có thể.
-- Không ghi toàn bộ request/response body nếu chỉ cần event metadata.
-- Redact authorization headers tại application, proxy, APM, SIEM và support tooling.
-- Giới hạn truy cập evidence theo role và mục đích; bật audit access.
-- Mã hóa khi truyền và khi lưu; quản lý khóa tách biệt.
-- Định nghĩa retention, legal hold và quy trình xóa theo nghĩa vụ áp dụng.
+- Never store raw access tokens, refresh tokens, ID tokens, or client assertions.
+- Never store client secrets, private keys, HSM material, or DPoP proofs.
+- Store only claims needed to prove decisions; pseudonymize subjects where possible.
+- Never log full request/response bodies if only event metadata is required.
+- Redact authorization headers across applications, proxies, APMs, SIEMs, and support tooling.
+- Restrict evidence access by role and purpose; enable access auditing.
+- Encrypt in transit and at rest; manage keys separately.
+- Define retention, legal holds, and deletion processes per applicable obligations.
 
-### 11.2. Retention và deletion
+### 11.2. Retention and Deletion
 
-Không có một thời hạn retention duy nhất phù hợp mọi loại evidence. Thời hạn phụ thuộc quy định áp dụng, hợp đồng, ngành nghề, kỳ kiểm toán, yêu cầu điều tra, privacy notice và chính sách nội bộ. Tạo retention schedule theo loại dữ liệu:
+No single retention period fits every evidence type. Durations depend on applicable regulations, contracts, industry, audit cycles, investigative requirements, privacy notices, and internal policies. Create retention schedules by data type:
 
-| Loại evidence | Câu hỏi retention |
+| Evidence Type | Retention Questions |
 | --- | --- |
-| Security event logs | Có yêu cầu lưu bao lâu, cần searchable online bao lâu và archive bao lâu? |
-| Token/secret lifecycle records | Cần lưu metadata bao lâu để chứng minh rotation/revocation? |
-| Access review records | Cần giữ qua bao nhiêu kỳ review/audit? |
-| Test reports | Cần lưu phiên bản code/config, kỳ chạy và remediation đến khi nào? |
-| Incident records | Có legal hold hoặc yêu cầu điều tra/khách hàng không? |
-| Evidence có dữ liệu cá nhân | Có thể pseudonymize, aggregate hoặc xóa khi hết mục đích không? |
+| Security event logs | How long must they be kept, how long searchable online, and how long archived? |
+| Token/secret lifecycle records | How long must metadata remain to prove rotation/revocation? |
+| Access review records | Across how many review/audit cycles must they be kept? |
+| Test reports | Until when must code/config versions, test runs, and remediation remain recorded? |
+| Incident records | Are there legal holds or investigative/customer mandates? |
+| Evidence containing personal data | Can it be pseudonymized, aggregated, or deleted once its purpose ends? |
 
-Khi hết retention, xóa an toàn theo quy trình và lưu bằng chứng deletion phù hợp. Không giữ token raw trong kho audit với lý do “phòng khi cần đối chiếu”.
+When retention expires, securely delete per workflow and keep appropriate deletion proof. Never keep raw tokens in audit stores "just in case reconciliation is needed."
 
-## 12. Mapping tham khảo với các khung và quy định
+## 12. Reference Mapping to Frameworks and Regulations
 
-Các khung dưới đây có thể giúp định hướng control mapping. Đây là **mapping tham khảo**, không phải kết luận pháp lý hoặc tuyên bố rằng một tập evidence bất kỳ tự động đáp ứng toàn bộ framework. Phiên bản, phạm vi áp dụng, ngành nghề, hợp đồng và kết quả đánh giá phải được xác nhận bởi compliance/legal owner.
+The frameworks below help guide control mapping. This is a **reference mapping**, not a legal conclusion or claim that any evidence set automatically satisfies an entire framework. Applicable versions, scope, industry, contracts, and assessment outcomes must be confirmed by compliance/legal owners.
 
-| Framework / regulation | Chủ đề có thể liên quan đến token security | Evidence thường hữu ích |
+| Framework / Regulation | Topics Potentially Related to Token Security | Commonly Useful Evidence |
 | --- | --- | --- |
-| ISO/IEC 27001:2022 | Identity management, access control, authentication information, access rights, logging, monitoring, cryptography | Policy, IAM inventory, approval/review, validator config, key lifecycle, logs, monitoring và test records |
-| SOC 2 Trust Services Criteria | Logical access, authentication, authorization, logging, change management, monitoring và incident response | Control description, population/sample, approvals, access review, change tickets, audit logs, incident/test evidence |
-| NIST SP 800-53 Rev. 5 | Access Control (AC), Identification and Authentication (IA), Audit and Accountability (AU), System and Communications Protection (SC) | Control implementation statement, configuration, access logs, key management, test results và assessment findings |
-| PCI DSS v4.0.1 | Access control, authentication, account management, logging/monitoring và cryptographic protection trong phạm vi cardholder data environment | Account/client inventory, authentication config, privileged access review, log retention, key management và test records |
-| GDPR | Accountability, data protection by design, integrity/confidentiality và security of processing khi log/evidence có dữ liệu cá nhân | Processing purpose, data minimization, access controls, retention schedule, incident records và security measures |
-| HIPAA Security Rule | Access control, audit controls, integrity, person/entity authentication và transmission security khi áp dụng cho ePHI | Unique identity, access/audit logs, authentication config, integrity controls, TLS evidence và review records |
+| ISO/IEC 27001:2022 | Identity management, access control, authentication info, access rights, logging, monitoring, cryptography | Policies, IAM inventories, approvals/reviews, validator configs, key lifecycles, logs, monitoring, and test records |
+| SOC 2 Trust Services Criteria | Logical access, authentication, authorization, logging, change management, monitoring, and incident response | Control descriptions, populations/samples, approvals, access reviews, change tickets, audit logs, incident/test evidence |
+| NIST SP 800-53 Rev. 5 | Access Control (AC), Identification and Authentication (IA), Audit and Accountability (AU), System and Communications Protection (SC) | Control implementation statements, configs, access logs, key management, test results, and assessment findings |
+| PCI DSS v4.0.1 | Access control, authentication, account management, logging/monitoring, and cryptographic protection within cardholder data environments | Account/client inventories, auth configs, privileged access reviews, log retention, key management, and test records |
+| GDPR | Accountability, data protection by design, integrity/confidentiality, and security of processing where logs/evidence include personal data | Processing purposes, data minimization, access controls, retention schedules, incident records, and security measures |
+| HIPAA Security Rule | Access control, audit controls, integrity, person/entity authentication, and transmission security where applicable to ePHI | Unique identities, access/audit logs, auth configs, integrity controls, TLS evidence, and review records |
 
-### 12.1. Ví dụ mapping chi tiết ở mức mục tiêu
+### 12.1. Example Objective-Level Mapping
 
-- **Identity and access:** chứng minh OAuth client có owner, được phê duyệt, quyền đúng mục đích và được review định kỳ.
-- **Authentication information:** chứng minh secret/private key/certificate được lưu, phân quyền, xoay vòng và thu hồi.
-- **Secure authentication:** chứng minh resource server xác minh token đúng issuer, audience, signature, thời hạn và token profile.
-- **Audit and monitoring:** chứng minh sự kiện cấp, xác minh, exchange, revoke và thất bại được ghi nhận, cảnh báo và review.
-- **Cryptographic protection:** chứng minh signing key và TLS certificate được quản lý theo lifecycle, thuật toán và trust policy.
-- **Privacy/accountability:** chứng minh log/evidence được tối thiểu hóa, giới hạn truy cập và lưu/xóa theo mục đích.
+- **Identity and access:** prove OAuth clients have owners, approvals, purpose-matched permissions, and periodic reviews.
+- **Authentication information:** prove secrets/private keys/certificates are stored securely, access-controlled, rotated, and revoked.
+- **Secure authentication:** prove resource servers validate tokens for issuer, audience, signature, expiration, and token profile.
+- **Audit and monitoring:** prove issuance, verification, exchange, revocation, and failure events are logged, alerted, and reviewed.
+- **Cryptographic protection:** prove signing keys and TLS certificates are governed under lifecycle, algorithm, and trust policies.
+- **Privacy/accountability:** prove logs/evidence are minimized, access-restricted, and retained/deleted by purpose.
 
-Để gắn một control vào điều khoản cụ thể, phải đối chiếu văn bản framework chính thức và phạm vi áp dụng. Không gán số điều khoản chỉ dựa trên tên chủ đề hoặc một bảng mapping mẫu.
+To map a control to a specific clause, cross-check the official framework text and applicable scope. Never assign clause numbers based solely on topic names or sample mapping tables.
 
-## 13. Quy trình tạo evidence package
+## 13. Process for Building an Evidence Package
 
-Một quy trình lặp lại được có thể chia thành các bước:
+A repeatable process can be broken into these steps:
 
-1. **Scope:** chốt hệ thống, environment, issuer, resource server, kỳ đánh giá và control objective.
-2. **Map:** lập control evidence matrix, owner, nguồn dữ liệu, tần suất và retention.
-3. **Collect:** trích xuất từ nguồn gốc bằng tài khoản collector được cấp quyền tối thiểu.
-4. **Validate:** kiểm tra số lượng record, thời gian, filter, môi trường và tính đầy đủ.
-5. **Redact:** loại bỏ token/secret/PII không cần thiết, ghi nhận phép biến đổi.
-6. **Integrity:** tạo hash/manifest và lưu vào kho được kiểm soát.
-7. **Review:** người độc lập kiểm tra sample, query, kết quả và exception.
-8. **Remediate:** mở finding/ticket cho khoảng trống, gắn owner và deadline.
-9. **Deliver:** cung cấp đúng artifact cần thiết cho auditor, theo dõi truy cập và thu hồi quyền sau kỳ đánh giá.
+1. **Scope:** lock down systems, environments, issuers, resource servers, assessment period, and control objectives.
+2. **Map:** build the control evidence matrix, owners, data sources, frequencies, and retention.
+3. **Collect:** extract from authoritative sources using a least-privilege collector account.
+4. **Validate:** check record counts, time ranges, filters, environments, and completeness.
+5. **Redact:** remove unnecessary tokens/secrets/PII and log transformations applied.
+6. **Integrity:** generate hashes/manifests and store in a controlled vault.
+7. **Review:** an independent reviewer checks samples, queries, outcomes, and exceptions.
+8. **Remediate:** open findings/tickets for gaps with assigned owners and deadlines.
+9. **Deliver:** provide only necessary artifacts to auditors, track access, and revoke access after the assessment period.
 
 ~~~mermaid
 flowchart TD
-    A[Scope và control objective] --> B[Evidence matrix]
-    B --> C[Collect từ nguồn gốc]
-    C --> D[Validate completeness và time range]
-    D --> E[Redact dữ liệu nhạy cảm]
-    E --> F[Hash và lưu immutable]
+    A[Scope and control objectives] --> B[Evidence matrix]
+    B --> C[Collect from authoritative sources]
+    C --> D[Validate completeness and time range]
+    D --> E[Redact sensitive data]
+    E --> F[Hash and store immutably]
     F --> G[Independent review]
-    G --> H{Đạt yêu cầu?}
-    H -->|Không| I[Finding và remediation]
+    G --> H{Meets requirements?}
+    H -->|No| I[Findings and remediation]
     I --> C
-    H -->|Có| J[Evidence package]
-    J --> K[Auditor review và access tracking]
+    H -->|Yes| J[Evidence package]
+    J --> K[Auditor review and access tracking]
 ~~~
 
-### 13.1. Cấu trúc package gợi ý
+### 13.1. Suggested Package Structure
 
 ~~~text
 evidence-package/
@@ -451,9 +451,9 @@ evidence-package/
     collection-log.json
 ~~~
 
-Tên thư mục và định dạng chỉ là gợi ý. Không export nhiều dữ liệu hơn mức auditor cần. Có thể dùng liên kết tới evidence vault thay vì sao chép artifact nếu cơ chế truy cập và retention được kiểm soát.
+Folder names and formats are suggestions only. Never export more data than auditors need. Links to an evidence vault can replace copying artifacts if access controls and retention are enforced.
 
-### 13.2. Evidence manifest mẫu
+### 13.2. Sample Evidence Manifest
 
 ~~~json
 {
@@ -478,11 +478,11 @@ Tên thư mục và định dạng chỉ là gợi ý. Không export nhiều d�
 }
 ~~~
 
-Manifest không nên chứa credential. Hash được tính trên đúng artifact đã lưu trong package; nếu redact sau khi tính hash thì phải tạo hash mới cho bản đã redact và giữ record về phép biến đổi theo quy trình.
+Manifests should not contain credentials. Hashes must be computed on the exact artifact saved in the package; if redacted after hashing, compute a new hash for the redacted version and retain a record of the transformation per process.
 
-## 14. Ví dụ thu thập evidence và truy vấn audit
+## 14. Examples of Collecting Evidence and Audit Queries
 
-Một truy vấn SIEM có thể lọc sự kiện theo client ID, loại event, khoảng thời gian và kết quả. Cú pháp thực tế phụ thuộc nền tảng; ví dụ dưới đây chỉ thể hiện logic:
+A SIEM query can filter events by client ID, event type, time range, and result. Actual syntax depends on the platform; the example below shows only the logic:
 
 ~~~text
 event_type IN (
@@ -497,128 +497,128 @@ AND occurred_at <  "2027-01-01T00:00:00Z"
 AND client_id IN approved_client_population
 ~~~
 
-Khi export, ghi kèm:
+When exporting, attach:
 
-- Query text/version và nguồn dữ liệu.
-- Time range, timezone và ingestion delay.
-- Tổng số record, số trang và trạng thái pagination.
-- Filter đã áp dụng và danh sách client population.
-- Thời điểm export, collector identity và hash file.
-- Các field đã redact hoặc chuyển đổi.
+- Query text/version and data source.
+- Time range, timezone, and ingestion lag.
+- Total record count, page count, and pagination status.
+- Applied filters and the client population list.
+- Export timestamp, collector identity, and file hash.
+- Fields redacted or transformed.
 
-Nếu query trả 0 record, không tự kết luận không có hoạt động. Kiểm tra pipeline có ingest event không, filter có đúng schema không, client population có được lấy đúng không và retention có bao phủ kỳ đánh giá không.
+If a query returns 0 records, do not automatically conclude there was no activity. Check whether the pipeline ingested events, whether filters match the schema, whether the client population was pulled accurately, and whether retention covers the assessment period.
 
-### 14.1. Đối chiếu độc lập
+### 14.1. Independent Reconciliation
 
-Để tăng độ tin cậy, đối chiếu một số nguồn:
+To strengthen assurance, cross-check multiple sources:
 
-- Client inventory từ authorization server với danh sách client trong deployment/configuration management.
-- Secret version trong secret manager với version metadata ở workload.
-- Token issuance event với client authentication event và workload deployment.
-- Revocation event với negative refresh test và introspection/resource-server behavior.
-- Access review decision với ticket thu hồi scope/role và trạng thái client sau thay đổi.
+- Client inventory from the authorization server against client lists in deployment/configuration management.
+- Secret versions in the secret manager against version metadata in workloads.
+- Token issuance events against client authentication events and workload deployments.
+- Revocation events against negative refresh tests and introspection/resource-server behavior.
+- Access review decisions against scope/role removal tickets and post-change client states.
 
-Đối chiếu không có nghĩa phải lưu tất cả dữ liệu thô. Có thể dùng reference ID, event ID và kết quả đối chiếu đã ký/review.
+Reconciliation does not require storing all raw data. Reference IDs, event IDs, and signed/reviewed reconciliation outcomes can be used.
 
-## 15. Ngoại lệ, finding và remediation
+## 15. Exceptions, Findings, and Remediation
 
-Không phải mọi kiểm soát đều hoàn hảo trong mọi thời điểm. Nếu phát hiện client không có owner, scope quá rộng, log thiếu event, secret quá hạn hoặc revocation propagation vượt SLO, cần ghi nhận finding thay vì chỉnh sửa evidence để che khoảng trống.
+Not every control is perfect at all times. If an unowned client, overly broad scope, missing log events, overdue secret, or out-of-SLO revocation propagation is found, record a finding rather than editing evidence to hide gaps.
 
-Một exception record nên có:
+An exception record should include:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Exception ID | Mã duy nhất. |
-| Control ID | Kiểm soát bị ảnh hưởng. |
-| System/environment | Phạm vi cụ thể. |
-| Risk statement | Tình huống và tác động có thể xảy ra. |
-| Root cause | Nguyên nhân đã xác minh hoặc trạng thái điều tra. |
-| Compensating controls | Biện pháp bù trừ đang áp dụng. |
-| Owner/approver | Người chịu trách nhiệm và người phê duyệt. |
-| Expiry/review date | Ngày hết hạn hoặc ngày review tiếp theo. |
-| Remediation ticket | Tham chiếu công việc khắc phục. |
-| Closure evidence | Kết quả test/config/log chứng minh đã đóng. |
+| Exception ID | Unique identifier. |
+| Control ID | Affected control. |
+| System/environment | Specific scope. |
+| Risk statement | Scenario and potential impact. |
+| Root cause | Verified cause or investigation status. |
+| Compensating controls | Active mitigating controls. |
+| Owner/approver | Accountable owner and approver. |
+| Expiry/review date | Expiration date or next review date. |
+| Remediation ticket | Reference to remediation work. |
+| Closure evidence | Test/config/log results proving closure. |
 
-Ngoại lệ không được tồn tại vô thời hạn. Biện pháp bù trừ phải có hiệu lực đo được và được review. Nếu credential đang bị lộ hoặc có dấu hiệu bị lạm dụng, quy trình incident response và containment có thể cần ưu tiên hơn thời hạn remediation thông thường.
+Exceptions must not exist indefinitely. Compensating controls must have measurable effectiveness and be reviewed. If credentials are exposed or show signs of abuse, incident response and containment may take precedence over standard remediation timelines.
 
-## 16. Kiểm thử chất lượng evidence
+## 16. Testing Evidence Quality
 
-Evidence package cũng cần được kiểm thử. Có thể dùng test matrix sau:
+Evidence packages themselves must be tested. Use this test matrix:
 
-| ID | Kiểm thử | Kết quả mong đợi |
+| ID | Test | Expected Result |
 | --- | --- | --- |
-| EV-001 | Phạm vi environment | Artifact chỉ ra rõ production/test và không trộn lẫn. |
-| EV-002 | Kỳ đánh giá | Tất cả log/config snapshot có time range phù hợp. |
-| EV-003 | Nguồn gốc | Mỗi artifact có source system, collector và thời điểm thu thập. |
-| EV-004 | Completeness | Population count, pagination và query filter được ghi nhận. |
-| EV-005 | Integrity | Hash kiểm tra lại khớp với artifact đã lưu. |
-| EV-006 | Access control | Chỉ reviewer/owner được phép truy cập evidence nhạy cảm. |
-| EV-007 | Secret redaction | Không có raw access/refresh token, client secret hoặc private key. |
-| EV-008 | PII minimization | Subject/email/IP chỉ xuất hiện khi có mục đích và quyền truy cập phù hợp. |
-| EV-009 | JWT validation | Có cấu hình và test signature/issuer/audience/expiry/scope. |
-| EV-010 | Opaque introspection | Có evidence active/inactive, cache và timeout behavior. |
-| EV-011 | Revocation | Có revoke event và negative test sau revoke. |
-| EV-012 | Key lifecycle | Có key inventory, approval, rotation và retirement evidence. |
-| EV-013 | Client review | Population, reviewer, decision và remediation được liên kết. |
-| EV-014 | Change traceability | Config change liên kết với approval, deployment và test. |
-| EV-015 | Exception expiry | Exception có owner, approver và expiry/review date. |
-| EV-016 | Reproducibility | Query/script/version và hướng dẫn tái tạo artifact có sẵn. |
-| EV-017 | Retention | Artifact có retention class và ngày xóa/renewal phù hợp. |
-| EV-018 | Chain of custody | Lịch sử transfer, access và review có thể truy vết. |
-| EV-019 | Cross-source consistency | Inventory, log, secret version và deployment khớp nhau. |
-| EV-020 | Auditor handoff | Người nhận chỉ được truy cập artifact cần thiết trong thời gian cần thiết. |
+| EV-001 | Environment scope | Artifacts clearly indicate production/test without mixing them. |
+| EV-002 | Assessment period | All logs/config snapshots match the target time range. |
+| EV-003 | Provenance | Every artifact lists source system, collector, and collection timestamp. |
+| EV-004 | Completeness | Population counts, pagination, and query filters are documented. |
+| EV-005 | Integrity | Recomputed hashes match stored artifacts. |
+| EV-006 | Access control | Only authorized reviewers/owners can access sensitive evidence. |
+| EV-007 | Secret redaction | No raw access/refresh tokens, client secrets, or private keys present. |
+| EV-008 | PII minimization | Subjects/emails/IPs appear only with clear purpose and proper access control. |
+| EV-009 | JWT validation | Includes config and signature/issuer/audience/expiry/scope tests. |
+| EV-010 | Opaque introspection | Includes evidence of active/inactive, cache, and timeout behavior. |
+| EV-011 | Revocation | Includes revocation events and negative post-revocation tests. |
+| EV-012 | Key lifecycle | Includes key inventory, approvals, rotation, and retirement evidence. |
+| EV-013 | Client review | Populations, reviewers, decisions, and remediation are linked. |
+| EV-014 | Change traceability | Config changes link to approvals, deployments, and tests. |
+| EV-015 | Exception expiry | Exceptions include owners, approvers, and expiry/review dates. |
+| EV-016 | Reproducibility | Queries/scripts/versions and reproduction steps are available. |
+| EV-017 | Retention | Artifacts carry retention classes and appropriate deletion/renewal dates. |
+| EV-018 | Chain of custody | Transfer, access, and review history are traceable. |
+| EV-019 | Cross-source consistency | Inventories, logs, secret versions, and deployments match. |
+| EV-020 | Auditor handoff | Recipients access only necessary artifacts for the necessary duration. |
 
-## 17. Các sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Vì sao không đạt | Cách khắc phục |
+| Mistake | Why It Fails | Remediation |
 | --- | --- | --- |
-| Chỉ đưa policy mà không có operating evidence | Không chứng minh kiểm soát đã chạy trong kỳ | Bổ sung log, test, review và change record. |
-| Dùng screenshot làm bằng chứng duy nhất | Khó chứng minh nguồn, phạm vi, tính đầy đủ và thời điểm | Export từ nguồn gốc, lưu query, metadata và hash. |
-| Dùng cấu hình hiện tại để chứng minh cả năm | Không thể hiện lịch sử thay đổi | Lưu versioned config/deployment evidence theo thời điểm. |
-| Đưa raw token vào audit package | Biến evidence store thành nơi chứa bearer credential | Redact; dùng token reference không thể tái sử dụng. |
-| Hash file rồi kết luận evidence đáng tin | Hash không chứng minh nguồn hoặc completeness | Ghi source, collector, query, scope và independent review. |
-| Không ghi query/filter | Auditor không thể tái tạo hoặc đánh giá sample | Lưu query version, time range, population và số record. |
-| Trộn test với production | Kết quả không chứng minh control production | Gắn environment rõ và tách package. |
-| Chỉ kiểm tra revoke endpoint HTTP 200 | Không chứng minh token không dùng lại được | Thực hiện negative refresh test và kiểm tra downstream theo policy. |
-| Không ghi exception | Khoảng trống bị che khuất, không có owner/remediation | Duy trì exception register có expiry và closure evidence. |
-| Lưu log vô thời hạn | Tăng rủi ro privacy và data exposure | Retention schedule, legal hold và deletion evidence. |
-| Gửi toàn bộ log cho auditor | Chia sẻ quá mức dữ liệu nhạy cảm | Cung cấp extract tối thiểu, redacted và access-controlled. |
-| Không đối chiếu nguồn | Evidence có thể không khớp trạng thái triển khai | Cross-check inventory, config, deployment và event records. |
+| Providing only policies without operating evidence | Fails to prove controls operated during the period | Add logs, tests, reviews, and change records. |
+| Using screenshots as sole evidence | Hard to prove provenance, scope, completeness, and timing | Export from authoritative sources with queries, metadata, and hashes. |
+| Using current config to prove a full year | Fails to demonstrate change history | Retain versioned point-in-time config/deployment evidence. |
+| Putting raw tokens in audit packages | Turns evidence stores into bearer credential caches | Redact; use non-reusable token references. |
+| Hashing files and assuming evidence is trustworthy | Hashing does not prove source or completeness | Record source, collector, query, scope, and independent review. |
+| Omitting queries/filters | Auditors cannot reproduce or evaluate samples | Save query versions, time ranges, populations, and record counts. |
+| Mixing test and production | Results do not prove production controls | Label environments clearly and separate packages. |
+| Checking only revocation endpoint HTTP 200 | Fails to prove tokens cannot be reused | Run negative refresh tests and verify downstream behavior per policy. |
+| Not recording exceptions | Gaps are hidden without owners/remediation | Maintain an exception register with expirations and closure evidence. |
+| Retaining logs indefinitely | Increases privacy and data exposure risks | Apply retention schedules, legal holds, and deletion evidence. |
+| Sending raw full logs to auditors | Over-shares sensitive data | Provide minimal, redacted, access-controlled extracts. |
+| Skipping cross-source reconciliation | Evidence may conflict with deployed state | Cross-check inventories, configs, deployments, and event records. |
 
-## 18. Checklist chuẩn bị regulatory evidence
+## 18. Checklist for Preparing Regulatory Evidence
 
-- [ ] Xác định framework, phiên bản, phạm vi và kỳ đánh giá áp dụng.
-- [ ] Liệt kê issuer, OAuth client, resource server, token type và environment trong scope.
-- [ ] Mapping mỗi control objective tới owner, activity, evidence source và tần suất.
-- [ ] Có evidence thiết kế, triển khai và vận hành; lưu lịch sử thay đổi.
-- [ ] Chứng minh kiểm tra signature, issuer, audience, expiry, scope và quyền nghiệp vụ.
-- [ ] Chứng minh vòng đời refresh token, rotation, revocation và reuse detection theo policy.
-- [ ] Chứng minh secret, signing key và certificate được bảo vệ và xoay vòng.
-- [ ] Thu thập log đủ truy vết nhưng không chứa raw token/secret/private key.
-- [ ] Ghi query, population, sample method, time range và completeness.
-- [ ] Redact/pseudonymize dữ liệu cá nhân và giới hạn quyền truy cập.
-- [ ] Tạo manifest, hash, chain of custody và lưu trong evidence vault được kiểm soát.
-- [ ] Duy trì exception register, remediation owner và closure evidence.
-- [ ] Review độc lập trước khi gửi auditor hoặc khách hàng.
-- [ ] Áp dụng retention, legal hold và deletion theo yêu cầu đã xác định.
+- [ ] Identify applicable frameworks, versions, scope, and assessment period.
+- [ ] List in-scope issuers, OAuth clients, resource servers, token types, and environments.
+- [ ] Map each control objective to owner, activity, evidence source, and frequency.
+- [ ] Collect design, implementation, and operating evidence; retain change history.
+- [ ] Prove checks for signature, issuer, audience, expiry, scope, and business permissions.
+- [ ] Prove refresh token lifecycles, rotation, revocation, and reuse detection per policy.
+- [ ] Prove secrets, signing keys, and certificates are protected and rotated.
+- [ ] Collect traceable logs containing no raw tokens, secrets, or private keys.
+- [ ] Document queries, populations, sampling methods, time ranges, and completeness.
+- [ ] Redact/pseudonymize personal data and restrict access.
+- [ ] Generate manifests, hashes, and chains of custody, and store in controlled evidence vaults.
+- [ ] Maintain an exception register, remediation owners, and closure evidence.
+- [ ] Conduct independent review before delivering to auditors or customers.
+- [ ] Apply retention, legal holds, and deletion per defined requirements.
 
-## 19. Kết luận và tài liệu tham khảo
+## 19. Conclusion and References
 
-Regulatory evidence cho token security cần chứng minh kiểm soát được **thiết kế đúng, triển khai đúng và vận hành trong đúng kỳ đánh giá**. Evidence đáng tin phải có nguồn gốc, phạm vi, thời gian, tính đầy đủ, tính toàn vẹn và quyền truy cập phù hợp. Hồ sơ nên bao phủ toàn bộ vòng đời: client registration, xác thực client, phát hành token, kiểm tra claims/scope/audience, lưu trữ, refresh, rotation, exchange, revocation, logging và incident response.
+Regulatory evidence for token security must prove controls are **properly designed, properly implemented, and operating across the right assessment period**. Reliable evidence requires provenance, scope, timestamps, completeness, integrity, and appropriate access controls. Records should cover the full lifecycle: client registration, client authentication, token issuance, claim/scope/audience validation, storage, refresh, rotation, exchange, revocation, logging, and incident response.
 
-Không lưu raw credential để chứng minh rằng credential được bảo vệ. Thay vào đó, dùng policy, config đã redact, audit event, reference ID, test report, approval, hash và chain of custody. Mapping điều khoản phải dựa trên framework/phiên bản thực sự áp dụng và được compliance/legal owner xác nhận; một evidence package tốt hỗ trợ đánh giá nhưng không tự tạo ra chứng nhận tuân thủ.
+Never store raw credentials to prove credentials are protected. Instead, rely on policies, redacted configs, audit events, reference IDs, test reports, approvals, hashes, and chains of custody. Clause mappings must follow actually applicable frameworks/versions and be confirmed by compliance/legal owners; a strong evidence package supports assessments without creating compliance certification by itself.
 
-Tài liệu tham khảo nên đối chiếu:
+References to consult:
 
-- **ISO/IEC 27001:2022 và ISO/IEC 27002:2022:** hệ thống quản lý an toàn thông tin và hướng dẫn kiểm soát identity, access, authentication, logging, monitoring, cryptography.
-- **AICPA Trust Services Criteria:** tiêu chí đánh giá kiểm soát liên quan security, availability, processing integrity, confidentiality và privacy trong SOC 2.
-- **NIST SP 800-53 Rev. 5:** catalog kiểm soát bảo mật và quyền riêng tư, gồm access control, identity/authentication và audit.
-- **PCI DSS v4.0.1:** yêu cầu bảo vệ account, authentication, access và logging trong phạm vi áp dụng.
-- **GDPR:** nguyên tắc accountability, data minimization, storage limitation và security of processing khi evidence có dữ liệu cá nhân.
-- **HIPAA Security Rule:** administrative, physical và technical safeguards khi hệ thống thuộc phạm vi ePHI.
-- **RFC 6749 — OAuth 2.0 Authorization Framework:** vai trò client, authorization server, access token và refresh token.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** endpoint thu hồi token.
-- **RFC 7519 — JSON Web Token:** cấu trúc JWT và claims.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** kiểm tra trạng thái opaque token.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** trao đổi token và delegation.
-- **OWASP Logging Cheat Sheet và Secrets Management Cheat Sheet:** thiết kế log an toàn, giảm thiểu dữ liệu nhạy cảm và quản lý secret lifecycle.
+- **ISO/IEC 27001:2022 and ISO/IEC 27002:2022:** information security management systems and control guidance for identity, access, authentication, logging, monitoring, and cryptography.
+- **AICPA Trust Services Criteria:** control evaluation criteria for security, availability, processing integrity, confidentiality, and privacy in SOC 2.
+- **NIST SP 800-53 Rev. 5:** security and privacy control catalog, including access control, identification/authentication, and auditing.
+- **PCI DSS v4.0.1:** requirements protecting accounts, authentication, access, and logging within applicable scope.
+- **GDPR:** principles of accountability, data minimization, storage limitation, and security of processing when evidence contains personal data.
+- **HIPAA Security Rule:** administrative, physical, and technical safeguards when systems fall under ePHI scope.
+- **RFC 6749 — OAuth 2.0 Authorization Framework:** roles of clients, authorization servers, access tokens, and refresh tokens.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** token revocation endpoint.
+- **RFC 7519 — JSON Web Token:** JWT structure and claims.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** opaque token status inspection.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** token exchange and delegation.
+- **OWASP Logging Cheat Sheet and Secrets Management Cheat Sheet:** secure log design, sensitive data minimization, and secret lifecycle management.

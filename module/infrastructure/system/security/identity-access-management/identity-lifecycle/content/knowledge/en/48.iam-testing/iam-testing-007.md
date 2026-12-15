@@ -1,35 +1,35 @@
-# Test authentication policy trong vòng đời danh tính IAM
+# Testing Authentication Policy in IAM Identity Lifecycle
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-**Authentication policy** là tập quy tắc xác định **ai được xác thực, bằng phương thức nào, trong điều kiện gì và khi nào cần tăng mức xác minh**. Những quy tắc này thường do Identity Provider (IdP), hệ thống Single Sign-On (SSO), cổng VPN, ứng dụng hoặc một tầng điều khiển truy cập thực thi. Kiểm thử authentication policy phải chứng minh người dùng hợp lệ đăng nhập được với cơ chế cần thiết và các trường hợp không đáp ứng chính sách bị chặn.
+An **authentication policy** is the rule set determining **who may authenticate, by which methods, under what conditions, and when higher assurance verification is required**. These rules are typically enforced by the Identity Provider (IdP), Single Sign-On (SSO) system, VPN gateway, applications, or an access control layer. Authentication policy testing must prove legitimate users can sign in with required mechanisms while cases failing policy are blocked.
 
-Trong module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`, vòng đời Joiner–Mover–Leaver làm thay đổi điều kiện đăng nhập: Joiner chỉ được kích hoạt sau xác minh và ngày hiệu lực; Mover có thể cần MFA mạnh hơn hoặc hạn chế truy cập theo vai trò mới; Leaver phải bị chặn đăng nhập và xử lý phiên cũ. Kiểm thử phải liên kết trạng thái HRIS/IAM với IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ và dấu vết kiểm toán để giảm quyền truy cập tồn dư.
+In the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` module, the Joiner–Mover–Leaver lifecycle alters sign-in eligibility: Joiners activate only after verification and effective date; Movers may require stronger MFA or restricted access under new roles; Leavers must be blocked from signing in and have existing sessions handled. Testing must link HRIS/IAM states to the IdP, SSO, SCIM, RBAC/ABAC, service accounts, and audit trails to reduce residual access.
 
-**Phân biệt hai lớp kiểm soát:**
+**Distinguish two control layers:**
 
-- **Authentication (AuthN):** chứng minh chủ thể là ai, ví dụ mật khẩu kết hợp MFA, passkey hoặc xác thực chứng chỉ.
-- **Authorization (AuthZ):** sau khi xác thực, quyết định chủ thể có quyền thực hiện thao tác trên tài nguyên hay không.
+- **Authentication (AuthN):** proves who the principal is, e.g., password combined with MFA, passkey, or certificate authentication.
+- **Authorization (AuthZ):** after authentication, decides whether the principal is permitted to perform an action on a resource.
 
-Đăng nhập SSO thành công không đồng nghĩa có quyền xem dữ liệu nhạy cảm. Ngược lại, một tài khoản đã bị khóa không thể được đánh giá chỉ bằng cách xem nhóm RBAC; cần thử đăng nhập mới và đường truy cập đang tồn tại.
+Successful SSO login does not mean permission to view sensitive data. Conversely, a locked account cannot be evaluated merely by inspecting RBAC groups; new sign-ins and existing access paths must both be tested.
 
-## 2. Chuyển quy tắc thành oracle kiểm thử
+## 2. Translating Rules into a Test Oracle
 
-Để xây dựng testcase, nhóm IAM phải có **policy baseline** được phê duyệt và thông số triển khai thực tế: nhóm người dùng, loại thiết bị, vị trí truy cập, phương thức xác thực, mức rủi ro, ngày hiệu lực, chính sách phiên và xử lý ngoại lệ.
+To construct test cases, the IAM team must obtain an approved **policy baseline** and actual deployment parameters: user groups, device types, access locations, authentication methods, risk levels, effective dates, session policies, and exception handling.
 
-Ví dụ chính sách giả định:
+Example hypothetical policy:
 
-| Ngữ cảnh | Yêu cầu AuthN | Kết quả khi không đáp ứng |
+| Context | AuthN Requirement | Outcome When Unmet |
 |---|---|---|
-| Nhân viên active, ứng dụng nội bộ thông thường | SSO và MFA theo policy hiện hành | Chặn hoặc yêu cầu thêm yếu tố |
-| Truy cập chức năng quản trị | MFA chống phishing hoặc cơ chế mạnh được phê duyệt | Không cấp phiên quản trị |
-| Thiết bị không được quản lý | Điều kiện trust thiết bị trước truy cập nhạy cảm | Chặn hoặc giới hạn theo policy |
-| Rủi ro đăng nhập cao | Step-up, xác minh bổ sung hoặc chặn | Không cho vượt kiểm soát |
-| Nhân viên chưa tới ngày hiệu lực | Không cấp truy cập sử dụng | Từ chối ngay cả khi account được provision sớm |
-| Tài khoản bị suspend/terminated | Chặn đăng nhập mới | Không phát hành phiên mới |
-| Service principal | Workload identity, certificate hoặc key được kiểm soát | Không dùng luồng MFA tương tác của người |
+| Active employee, standard internal app | SSO and MFA per current policy | Block or require additional factor |
+| Accessing administrative functions | Phishing-resistant MFA or approved strong mechanism | Do not issue admin session |
+| Unmanaged device | Device trust condition prior to sensitive access | Block or restrict per policy |
+| High sign-in risk | Step-up, additional verification, or block | Prevent bypassing controls |
+| Employee prior to effective date | No operational access granted | Deny even if account is pre-provisioned |
+| Suspended/terminated account | Block new sign-ins | Do not issue new sessions |
+| Service principal | Workload identity, certificate, or controlled key | Never use human interactive MFA flows |
 
-Các ví dụ chỉ thể hiện **cách lập oracle**, không quy định bắt buộc mọi tổ chức phải áp dụng cùng một phương thức MFA. Với mỗi testcase, ghi policy ID/version và nguyên nhân kỳ vọng ALLOW, CHALLENGE hoặc DENY. Không gán hành vi cố định cho mọi loại ứng dụng khi kiến trúc hỗ trợ session, token và chính sách khác nhau.
+Examples illustrate only **how to build an oracle**, without mandating every organization use identical MFA methods. For each test case, record policy ID/version and the expected cause for ALLOW, CHALLENGE, or DENY. Never hardcode uniform behavior across all applications when architectures differ in session, token, and policy support.
 
 ~~~text
 if identity.status not in allowedIdentityStates:
@@ -43,161 +43,161 @@ elif not satisfies(deviceAndRiskConditions):
 else:
     decision = ALLOW_AUTHENTICATION
 
-# Quyết định tài nguyên được thực hiện riêng bằng authorization policy.
+# Resource decisions are evaluated separately by authorization policy.
 ~~~
 
-Các trạng thái, mức assurance và nhánh xử lý thách thức cần ánh xạ sang IdP đang sử dụng. Nếu thiếu thuộc tính bắt buộc, test cần kiểm tra xử lý an toàn theo baseline, thường là không cho truy cập nhạy cảm khi chưa xác định được điều kiện.
+States, assurance levels, and challenge branches must map to the active IdP. When mandatory attributes are missing, tests must verify safe handling against the baseline—typically denying sensitive access when conditions cannot be evaluated.
 
-## 3. Luồng kiểm thử end-to-end
+## 3. End-to-End Testing Flow
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng / workload] --> R[Yêu cầu đăng nhập]
-    R --> I[IdP: xác định identity và trạng thái]
-    I --> C[Đánh giá context: risk, device, location, app]
-    C --> P[Authentication policy]
-    P -->|Từ chối| D[DENY + audit]
-    P -->|Cần tăng mức| M[MFA / step-up]
-    M -->|Không đạt| D
-    M -->|Đạt| S[Phát hành phiên / token]
-    P -->|Đủ điều kiện| S
-    S --> A[Ứng dụng xác thực token/session]
-    A --> Z[Authorization theo RBAC / ABAC]
-    Z --> T[Kiểm tra hành động ALLOW / DENY]
-    T --> L[Audit, readback, đo SLA]
+    U[User / Workload] --> R[Sign-in Request]
+    R --> I[IdP: Resolve Identity and Status]
+    I --> C[Evaluate Context: Risk, Device, Location, App]
+    C --> P[Authentication Policy]
+    P -->|Reject| D[DENY + Audit]
+    P -->|Step-up Required| M[MFA / Step-up]
+    M -->|Failed| D
+    M -->|Passed| S[Issue Session / Token]
+    P -->|Eligible| S
+    S --> A[Application Validates Token/Session]
+    A --> Z[Authorization via RBAC / ABAC]
+    Z --> T[Test Action ALLOW / DENY]
+    T --> L[Audit, Readback, Measure SLA]
 ~~~
 
-Quan sát ở bốn điểm: **nguồn danh tính** (HRIS/IAM status), **quyết định IdP** (policy đánh giá ra sao), **trạng thái phiên/token** (có thực sự được phát hành hay không) và **điểm thực thi ứng dụng** (request có được chấp nhận không). Nếu điều kiện áp dụng chính sách thay đổi ở Mover/Leaver, kiểm tra cả phiên đã tồn tại.
+Observe four checkpoints: **identity source** (HRIS/IAM status), **IdP decision** (how policy evaluates), **session/token state** (whether actually issued), and **application enforcement point** (whether requests are accepted). When policy conditions change during Mover/Leaver, test existing sessions too.
 
-## 4. Test fixture và môi trường
+## 4. Test Fixtures and Environment
 
-Tạo danh tính giả cho các nhóm: Joiner chưa đến ngày bắt đầu, nhân viên active, quản trị viên đặc quyền, người dùng đổi phòng ban, contractor hết hạn, suspended, Leaver, người có ngoại lệ tạm thời và workload identity. Chuẩn bị ít nhất một tài nguyên thông thường và một tài nguyên nhạy cảm để đo tác động của chính sách.
+Create synthetic identities for categories: Joiner before start date, active employee, privileged administrator, transferring employee, expired contractor, suspended, Leaver, user with temporary exception, and workload identity. Prepare at least one standard resource and one sensitive resource to measure policy impact.
 
-Với thiết bị/ngữ cảnh, chuẩn bị các trạng thái được quản lý, không quản lý, compliant, non-compliant, risk thấp/cao và nhiều nguồn mạng theo khả năng của test tenant. Điều kiện rủi ro địa lý hoặc thiết bị chỉ nên mô phỏng bằng chức năng test được hỗ trợ; không cần sử dụng mạng hay tài khoản sản xuất.
+For devices/context, prepare managed, unmanaged, compliant, non-compliant, low/high risk, and varied network origins as supported by the test tenant. Geographic risk or device posture conditions should be simulated solely via supported test hooks; production networks or accounts should never be used.
 
-Mỗi testcase có:
+Each test case includes:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `caseId`, `identityId` | Truy vết testcase và danh tính giả |
-| `policyId`, `policyVersion` | Ràng buộc kết quả với phiên bản chính sách |
-| `lifecycleState`, `effectiveAt` | Tình trạng Joiner/Mover/Leaver |
-| `appId`, `resource` | Đích được bảo vệ |
-| `authMethod`, `mfaContext` | Cách xác thực và bằng chứng assurance |
-| `deviceContext`, `riskContext` | Thuộc tính thiết bị và rủi ro |
-| `expectedDecision` | ALLOW, CHALLENGE hoặc DENY |
-| `actualDecision`, `observedAt` | Kết quả và thời điểm |
-| `evidence`, `correlationId` | Log và chứng cứ kiểm tra |
+| `caseId`, `identityId` | Trace test case and synthetic identity |
+| `policyId`, `policyVersion` | Bind outcome to policy version |
+| `lifecycleState`, `effectiveAt` | Joiner/Mover/Leaver status |
+| `appId`, `resource` | Protected target |
+| `authMethod`, `mfaContext` | Authentication method and assurance evidence |
+| `deviceContext`, `riskContext` | Device and risk attributes |
+| `expectedDecision` | ALLOW, CHALLENGE, or DENY |
+| `actualDecision`, `observedAt` | Observed outcome and timestamp |
+| `evidence`, `correlationId` | Verification logs and evidence |
 
-Không đưa mật khẩu, OTP, private key, refresh token hoặc access token nguyên văn vào báo cáo. Nếu phải dùng credentials thử nghiệm, lưu trong secret manager và dùng tài khoản có phạm vi cô lập.
+Never include plaintext passwords, OTPs, private keys, refresh tokens, or access tokens in reports. If test credentials are needed, store them in a secret manager and use tightly scoped accounts.
 
-## 5. Kiểm thử chính sách theo vòng đời JML
+## 5. Policy Testing Across the JML Lifecycle
 
 ### Joiner
 
-Người mới có thể được provision account trước ngày bắt đầu để chuẩn bị công cụ làm việc. Test phải kiểm tra tính **tách biệt giữa account tồn tại và khả năng đăng nhập**. Trước `effectiveAt`, đăng nhập bị chặn theo chính sách. Sau khi HR xác minh, đến ngày hiệu lực và hoàn tất các điều kiện bắt buộc, người dùng mới được bắt đầu phiên phù hợp.
+New hires may have accounts provisioned before their start date to prepare work tools. Tests must verify **separation between account existence and sign-in capability**. Before `effectiveAt`, login is blocked per policy. Only after HR verification, reaching the effective date, and completing mandatory prerequisites may the user start an appropriate session.
 
-Thử thiếu xác minh, không có phê duyệt, lời mời kích hoạt đã hết hạn, tài khoản chưa thiết lập MFA và email trùng. Không được bỏ qua bước xác minh chỉ vì SCIM đã tạo user thành công.
+Test missing verification, missing approval, expired activation invites, accounts lacking MFA enrollment, and duplicate emails. Never skip verification merely because SCIM created the user successfully.
 
 ### Mover
 
-Khi chuyển từ vai trò thường sang quản trị, authentication strength có thể phải tăng. Test xác nhận **step-up** thực sự diễn ra trước hành động nhạy cảm, kể cả khi người dùng đã có session SSO ở mức assurance thấp. Khi giảm quyền, kiểm tra session có claim cũ không tiếp tục cho phép hành động vượt phạm vi.
+When transferring from a standard role to an administrative role, authentication strength may need to increase. Tests confirm **step-up** genuinely occurs before sensitive actions, even if the user already holds a low-assurance SSO session. When losing privileges, verify sessions holding stale claims no longer permit out-of-scope actions.
 
-Thay đổi `department`, `region`, `deviceTrust` hoặc nhóm chính sách có thể làm thay đổi yêu cầu đăng nhập. Kiểm tra sự kiện ngoài thứ tự không làm phục hồi policy cũ sau khi trạng thái mới được áp dụng.
+Changes to `department`, `region`, `deviceTrust`, or policy groups can alter login requirements. Verify out-of-order events do not restore legacy policy after newer states apply.
 
 ### Leaver
 
-Sau sự kiện Leaver hợp lệ và đúng thời điểm, mọi đăng nhập tương tác mới bị từ chối. Test riêng với mật khẩu, passkey, MFA và SSO từ ứng dụng đang liên kết. Thử dùng session, refresh token và access token đã cấp trước Leaver; xác minh chúng được xử lý theo kiến trúc thu hồi và SLA, không giả định disable IdP tức thời vô hiệu mọi JWT.
+After a valid, effective Leaver event, all new interactive logins are denied. Test separately with password, passkey, MFA, and SSO from linked applications. Attempt using sessions, refresh tokens, and access tokens issued before Leaver; verify they are handled per revocation architecture and SLA, without assuming IdP disablement instantly invalidates every JWT.
 
-Nếu Leaver xảy ra trước khi một event Joiner/Mover cũ được xử lý, hệ thống không được cấp lại quyền hoặc phát hành session cho danh tính đã chấm dứt.
+If a Leaver occurs before an outdated Joiner/Mover event is processed, the system must not re-grant permissions or issue sessions for the terminated identity.
 
-## 6. Kiểm thử phương thức xác thực và MFA
+## 6. Testing Authentication Methods and MFA
 
-Các nhóm kiểm thử cần đánh giá chính xác thứ tự yêu cầu yếu tố và kết quả khi thất bại:
+Test suites must evaluate factor ordering and failure outcomes accurately:
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected |
 |---|---|---|
-| A01 | Đăng nhập với phương thức được cho phép | ALLOW khi mọi điều kiện được đáp ứng |
-| A02 | Sai mật khẩu hoặc bằng chứng xác thực | DENY, không tạo session |
-| A03 | Cần MFA nhưng chưa đăng ký | Chặn hoặc hướng dẫn đăng ký an toàn theo policy |
-| A04 | MFA sai, hết hạn, thử lại nhiều lần | Không cấp token; giới hạn thử theo policy |
-| A05 | MFA thành công nhưng risk/device không đạt | Không bỏ qua điều kiện khác |
-| A06 | Quản trị viên dùng phương thức assurance thấp | Yêu cầu step-up hoặc DENY |
-| A07 | MFA ngoại lệ tạm thời hết hạn | Không tiếp tục sử dụng ngoại lệ |
-| A08 | Recovery/reset MFA | Bảo đảm xác minh chủ thể và audit tương ứng |
-| A09 | MFA đã đạt trong session cũ | Step-up nếu tài nguyên yêu cầu assurance cao hơn |
-| A10 | Tài khoản bị suspended sau khi đăng nhập | Phiên bị giới hạn hoặc thu hồi trong SLA |
+| A01 | Sign in with permitted method | ALLOW when all conditions are met |
+| A02 | Wrong password or auth proof | DENY, no session created |
+| A03 | MFA required but unenrolled | Block or guide safe enrollment per policy |
+| A04 | Wrong, expired, or repeated failed MFA | No token issued; attempts throttled per policy |
+| A05 | MFA passes but risk/device fails | Other conditions not bypassed |
+| A06 | Admin uses low-assurance method | Require step-up or DENY |
+| A07 | Temporary MFA exception expired | Exception no longer usable |
+| A08 | MFA recovery/reset | Ensure subject verification and matching audit |
+| A09 | MFA satisfied in older session | Step-up if resource requires higher assurance |
+| A10 | Account suspended post-login | Session restricted or revoked within SLA |
 
-**Chống phishing** và **MFA thông thường** là những mức bảo vệ khác nhau. Nếu chính sách yêu cầu phương thức mạnh như khóa bảo mật hoặc passkey phù hợp, OTP qua SMS không được mặc nhiên được coi tương đương. Thực thi cụ thể phụ thuộc IdP và bộ chính sách được phê duyệt.
+**Phishing-resistant** and **standard MFA** represent distinct assurance levels. If policy mandates strong methods like security keys or compliant passkeys, SMS OTP must not be treated as equivalent by default. Specific enforcement depends on the IdP and approved policy set.
 
-Trong kiểm thử recovery, tránh tiết lộ danh tính có hay không bằng thông báo lỗi quá chi tiết; đánh giá cả rate limiting, khóa tạm và audit. Không viết test tự động làm khóa hàng loạt tài khoản thật.
+In recovery testing, avoid exposing identity existence via overly detailed error messages; also assess rate limiting, temporary lockouts, and auditing. Never write automated tests that lock out real accounts en masse.
 
-## 7. Conditional access: thiết bị, mạng và rủi ro
+## 7. Conditional Access: Device, Network, and Risk
 
-Conditional access thường kết hợp trạng thái danh tính, thiết bị, nguồn mạng, ứng dụng, loại tài nguyên và tín hiệu rủi ro. Xây dựng bảng quyết định để kiểm tra từng điều kiện và các tổ hợp:
+Conditional access commonly combines identity state, device posture, network origin, application, resource type, and risk signals. Build a decision table to test individual conditions and combinations:
 
-| Identity | Thiết bị | Risk | Ứng dụng | Kỳ vọng minh họa |
+| Identity | Device | Risk | Application | Illustrative Expectation |
 |---|---|---|---|---|
-| Active | Compliant | Low | App thường | ALLOW khi AuthN đủ |
-| Active | Unmanaged | Low | App nhạy cảm | DENY hoặc truy cập hạn chế |
-| Active | Compliant | High | App nhạy cảm | Step-up hoặc DENY |
-| Admin | Compliant | Low | Admin console | Yêu cầu assurance mạnh |
-| Suspended | Compliant | Low | Bất kỳ | DENY |
-| Terminated | Compliant | Low | Bất kỳ | DENY |
+| Active | Compliant | Low | Standard app | ALLOW with sufficient AuthN |
+| Active | Unmanaged | Low | Sensitive app | DENY or restricted access |
+| Active | Compliant | High | Sensitive app | Step-up or DENY |
+| Admin | Compliant | Low | Admin console | Strong assurance required |
+| Suspended | Compliant | Low | Any | DENY |
+| Terminated | Compliant | Low | Any | DENY |
 
-Đây là ma trận ví dụ để kiểm thử policy, không phải quy tắc chung của mọi tổ chức. Với dữ liệu rủi ro thiếu hoặc thay đổi giữa luồng đăng nhập, kiểm tra IdP xử lý nhất quán và không vô tình fail-open cho tài nguyên nhạy cảm.
+This is an example matrix for policy testing, not a universal rule across organizations. When risk data is missing or changes mid-login, verify the IdP handles it consistently without accidentally failing open for sensitive resources.
 
-Thử cả phiên SSO đã được tạo trước khi thiết bị trở thành non-compliant. Nếu kiến trúc chỉ tái đánh giá tại thời điểm tạo session hoặc khi refresh, kiểm chứng deadline hội tụ và các biện pháp hạn chế bổ sung theo policy.
+Also test SSO sessions created before a device became non-compliant. If the architecture re-evaluates only at session creation or refresh, verify convergence deadlines and supplemental restrictions per policy.
 
-## 8. SSO, token và session policy
+## 8. SSO, Token, and Session Policies
 
-Đối với SSO, kiểm thử ID token/access token hoặc assertion theo đúng giao thức ứng dụng sử dụng. Với OIDC, các kiểm tra cơ bản ở resource/client phù hợp bao gồm issuer, audience, chữ ký, thời hạn `exp`, thời điểm `nbf` nếu có, nonce/state ở luồng liên quan và claim chính sách. Với SAML, cần kiểm tra điều kiện chữ ký, audience, recipient, thời gian và replay protection theo profile sử dụng.
+For SSO, test ID tokens/access tokens or assertions according to the protocol used by the application. For OIDC, baseline checks at appropriate resources/clients include issuer, audience, signature, `exp` lifetime, `nbf` timestamp if present, nonce/state in applicable flows, and policy claims. For SAML, verify signature, audience, recipient, time windows, and replay protection per the active profile.
 
-Các test quan trọng:
+Key tests:
 
-1. Token hợp lệ từ đúng issuer/audience được chấp nhận trong thời hạn.
-2. Token hết hạn, chưa có hiệu lực, sai audience hoặc issuer bị từ chối.
-3. Session bị giới hạn bởi idle timeout và absolute timeout theo policy.
-4. Refresh token rotation/revocation không cho phép kéo dài phiên trái quy định.
-5. Logout và back-channel/front-channel logout (nếu hỗ trợ) làm mất quyền sử dụng phiên tương ứng.
-6. Sau thay đổi trạng thái JML, phiên/token cũ bị hạn chế theo SLA; cần dùng token thật tại API để kiểm tra.
-7. Khi IdP gián đoạn, failover không được bỏ qua điều kiện bảo mật quan trọng.
+1. Valid tokens from the right issuer/audience are accepted within their validity window.
+2. Expired, not-yet-valid, wrong-audience, or wrong-issuer tokens are rejected.
+3. Sessions are bounded by idle timeouts and absolute timeouts per policy.
+4. Refresh token rotation/revocation prevents unauthorized session extension.
+5. Logout and back-channel/front-channel logout (if supported) invalidate corresponding session usability.
+6. After JML state transitions, old sessions/tokens are restricted within SLA; use real tokens against APIs to verify.
+7. During IdP outages, failover must never bypass critical security conditions.
 
-**Cảnh báo kỹ thuật:** JWT tự chứa vẫn có thể được resource server chấp nhận tới hết hạn khi server chỉ kiểm chữ ký và claim. Nếu cần thu hồi sớm, kiến trúc phải hỗ trợ cách kiểm tra trạng thái hiện hành hoặc TTL phù hợp. Test phải phản ánh đặc điểm đó, không kết luận chỉ dựa trên `account.disabled=true`.
+**Technical warning:** Self-contained JWTs may still be accepted by resource servers until expiry when servers validate only signatures and claims. If early revocation is required, the architecture must support live state checks or appropriate TTLs. Tests must reflect this characteristic rather than drawing conclusions solely from `account.disabled=true`.
 
-## 9. Kiểm thử đối tượng đặc biệt và tài khoản dịch vụ
+## 9. Testing Special Subjects and Service Accounts
 
-Service account, workload identity và machine-to-machine flow thường **không có tương tác MFA như người dùng**. Kiểm thử authentication policy của chúng qua chứng chỉ, client credentials, workload federation, quyền sử dụng khóa, thời hạn token và secret rotation.
+Service accounts, workload identities, and machine-to-machine flows generally **lack human interactive MFA**. Test their authentication policies via certificates, client credentials, workload federation, key usage rights, token lifetimes, and secret rotation.
 
-Các trường hợp cần có: secret hết hạn, certificate sai hoặc revoked, workload sai audience, yêu cầu từ môi trường không được tin cậy, service principal thiếu owner hoặc quyền gọi bị thu hồi. Khi owner là nhân sự Mover/Leaver, test phải xác minh quyền quản trị secret của người đó bị gỡ và owner mới được phê duyệt; không tự động tắt ứng dụng đang vận hành nếu chưa có kế hoạch.
+Cases to include: expired secrets, invalid or revoked certificates, wrong workload audience, requests from untrusted environments, ownerless service principals, or revoked invocation rights. When an owner undergoes Mover/Leaver, tests must verify that person's secret management access is removed and a new owner is approved; never shut down live applications blindly without a plan.
 
-Với break-glass account, kiểm tra policy ngoại lệ theo thiết kế đã duyệt: ghi log, giám sát, yêu cầu thủ tục khôi phục và phạm vi sử dụng. Không coi ngoại lệ là cách bỏ qua toàn bộ authentication policy.
+For break-glass accounts, verify exception policies per approved design: logging, monitoring, recovery procedures, and scope of use. Never treat exceptions as a way to bypass the entire authentication policy.
 
-## 10. Ma trận kiểm thử tổng hợp
+## 10. Comprehensive Test Matrix
 
-| Case | Biến cố | Kỳ vọng | Độ ưu tiên |
+| Case | Event / Condition | Expected | Priority |
 |---|---|---|---|
-| T01 | Joiner chưa tới ngày hiệu lực | Không đăng nhập được | Rất cao |
-| T02 | Joiner đủ điều kiện, thiết lập MFA đúng | Được cấp session phù hợp | Cao |
-| T03 | Mover thành admin, session assurance thấp | Step-up trước quyền nhạy cảm | Rất cao |
-| T04 | Mover giảm role, token chứa claim cũ | Không có hành động vượt quyền sau SLA | Rất cao |
-| T05 | Leaver: mật khẩu và SSO mới | Không phát hành session mới | Rất cao |
-| T06 | Leaver: refresh/access token cũ | Không truy cập quá deadline đã phê duyệt | Rất cao |
-| T07 | Tài khoản suspended | AuthN bị chặn theo policy | Rất cao |
-| T08 | MFA thất bại/hết hạn | Không phát session/token | Cao |
-| T09 | Yêu cầu phishing-resistant MFA | Phương thức yếu không đạt yêu cầu | Rất cao |
-| T10 | Thiết bị không compliant | Quyết định theo conditional policy | Cao |
-| T11 | Rủi ro cao và thuộc tính thiếu | Không fail-open vượt baseline | Rất cao |
-| T12 | Event Mover cũ sau Leaver | Không kích hoạt lại tài khoản | Rất cao |
-| T13 | Break-glass theo ngoại lệ duyệt | Đúng phạm vi, audit đầy đủ | Cao |
-| T14 | Workload credential sai/hết hạn | Không cấp token M2M | Cao |
-| T15 | IdP policy thay đổi khi session còn sống | Enforcement và timeout đúng SLA | Cao |
+| T01 | Joiner before effective date | Cannot sign in | Very High |
+| T02 | Eligible Joiner, valid MFA setup | Appropriate session issued | High |
+| T03 | Mover to admin, low-assurance session | Step-up before sensitive privileges | Very High |
+| T04 | Mover demoted, token holds stale claims | No out-of-scope actions past SLA | Very High |
+| T05 | Leaver: password and new SSO | No new session issued | Very High |
+| T06 | Leaver: old refresh/access tokens | No access past approved deadline | Very High |
+| T07 | Suspended account | AuthN blocked per policy | Very High |
+| T08 | MFA failed/expired | No session/token issued | High |
+| T09 | Phishing-resistant MFA required | Weak method fails requirement | Very High |
+| T10 | Non-compliant device | Decided per conditional policy | High |
+| T11 | High risk and missing attributes | Never fail-open past baseline | Very High |
+| T12 | Stale Mover event after Leaver | Account not reactivated | Very High |
+| T13 | Break-glass per approved exception | Scoped properly, full audit | High |
+| T14 | Wrong/expired workload credential | No M2M token issued | High |
+| T15 | IdP policy changes mid-session | Enforced and timed out within SLA | High |
 
-Mỗi test lưu kết quả thực tế cùng policy ID/version và correlation ID; phải phân biệt lỗi AuthN với DENY do AuthZ để xác định lớp cần sửa.
+Each test records actual outcomes alongside policy ID/version and correlation ID; distinguish AuthN failures from AuthZ DENY outcomes to pinpoint the layer needing remediation.
 
-## 11. Ví dụ tự động hóa kiểm thử
+## 11. Test Automation Example
 
-Ví dụ mã giả Python cho các testcase trạng thái JML và MFA. Các client, time controller và `eventually` do test harness hiện thực:
+Python pseudocode example for JML state and MFA test cases. Clients, time controller, and `eventually` are implemented by the test harness:
 
 ~~~python
 def test_authentication_policy_jml(hris, idp, app, policy):
@@ -205,18 +205,18 @@ def test_authentication_policy_jml(hris, idp, app, policy):
     hris.set_status(user_id, "ACTIVE")
     idp.set_test_context(user_id, device="COMPLIANT", risk="LOW")
 
-    # Đăng nhập đủ MFA được cho phép.
+    # Sign-in with sufficient MFA is permitted.
     session = idp.test_sign_in(user_id, auth_method="APPROVED_MFA")
     assert session.allowed
     assert app.call_with_session(session, "profile.read").allowed
 
-    # Step-up cho tác vụ nhạy cảm.
+    # Step-up for sensitive actions.
     admin_attempt = idp.test_sign_in(
         user_id, auth_method="PASSWORD_ONLY", resource="admin.console"
     )
     assert admin_attempt.challenge_required or admin_attempt.denied
 
-    # Chấm dứt quan hệ: đăng nhập mới bị chặn.
+    # Relationship terminated: new sign-ins blocked.
     hris.publish({
         "eventId": "leave-808-v9", "version": 9,
         "personId": user_id, "type": "LEAVER",
@@ -233,26 +233,26 @@ def test_authentication_policy_jml(hris, idp, app, policy):
     )
 ~~~
 
-Đây là pseudocode; test harness phải bảo đảm đã đến thời điểm `effectiveAt`, tuân thủ policy, không dựa hoàn toàn vào mock và dùng dữ liệu giả. Khi step-up yêu cầu chọn phương thức cụ thể, assertion phải khớp response của IdP trong tổ chức thay vì dùng chung mọi trạng thái.
+This is pseudocode; the test harness must ensure `effectiveAt` has elapsed, honor policy, avoid relying purely on mocks, and use synthetic data. When step-up requires selecting a specific method, assertions must match the organization's IdP responses rather than using generic statuses.
 
-## 12. Audit, vận hành và tiêu chí PASS
+## 12. Auditing, Operations, and PASS Criteria
 
-Một testcase authentication policy có thể được xem là đạt khi **quyết định AuthN đúng rule**, bằng chứng MFA/assurance đúng, session/token phát hành hoặc bị từ chối phù hợp, kết quả tại ứng dụng phản ánh chính sách, và sự thay đổi JML được áp dụng trong SLA.
+An authentication policy test case passes when **the AuthN decision matches the rule**, MFA/assurance proof is valid, sessions/tokens are issued or rejected properly, application outcomes reflect policy, and JML changes take effect within SLA.
 
-Nhật ký nên chứa: subject ID giả, policy ID/version, correlation ID, thời điểm, phương thức (không ghi bí mật), risk/device context cần thiết, kết quả allow/challenge/deny, nguồn sự kiện lifecycle và lỗi liên quan. Hạn chế ghi thông tin cá nhân hoặc tín hiệu thiết bị quá chi tiết không cần thiết.
+Logs should include: synthetic subject ID, policy ID/version, correlation ID, timestamp, method (without secrets), essential risk/device context, allow/challenge/deny decision, lifecycle event source, and related errors. Avoid logging personal data or overly granular device signals unnecessarily.
 
-Khi policy engine trả DENY nhưng ứng dụng vẫn chấp nhận session cũ, báo lỗi **enforcement** hoặc **session revocation** thay vì kết luận toàn bộ authentication policy đã đạt. Khi sự kiện HRIS đã cập nhật mà IdP vẫn coi account active, báo lỗi đồng bộ lifecycle. Reconciliation, retry và alert phải giúp khoanh vùng sự khác biệt giữa policy mong muốn và trạng thái quan sát.
+When the policy engine returns DENY yet the application still accepts an old session, report an **enforcement** or **session revocation** failure rather than declaring the entire authentication policy passed. When an HRIS event updates while the IdP still treats the account as active, report a lifecycle sync failure. Reconciliation, retries, and alerts must pinpoint gaps between desired policy and observed state.
 
-## 13. Bài thực hành
+## 13. Hands-on Exercise
 
-Giả lập nhân viên `test-person-808` có account trên IdP, dùng SSO vào một ứng dụng thông thường và cổng quản trị. Ban đầu là nhân viên active với MFA đã đăng ký; sau đó chuyển sang vai trò quản trị và cuối cùng nghỉ việc.
+Simulate employee `test-person-808` holding an IdP account, accessing a standard app and an admin console via SSO. Initially an active employee with enrolled MFA; later promoted to an administrative role, and finally offboarded.
 
-1. Thiết kế policy cho app thường, admin console, thiết bị compliant/non-compliant và mức risk cao/thấp.
-2. Thử đăng nhập bằng phương thức được duyệt và phương thức assurance thấp; xác minh yêu cầu step-up tại admin console.
-3. Chuyển người dùng sang vai trò quản trị; thử sử dụng session mức thấp được tạo trước Mover.
-4. Đánh dấu thiết bị non-compliant khi session đang hoạt động và đo thời điểm điều kiện policy được thực thi.
-5. Phát hành session/token thử trước Leaver; sau Leaver kiểm tra đăng nhập mới, refresh token, session hiện hữu trong SLA.
-6. Gửi một event Mover cũ sau Leaver; chứng minh không phát hành session cho danh tính đã chấm dứt.
-7. Tổng hợp `caseId, policyVersion, identityState, authContext, expected, actual, observedAt, deadline, evidence, outcome`.
+1. Design policies for the standard app, admin console, compliant/non-compliant devices, and high/low risk levels.
+2. Attempt sign-in with an approved method and a low-assurance method; verify step-up prompts at the admin console.
+3. Promote the user to an admin role; try using a low-assurance session created prior to the Mover event.
+4. Mark the device non-compliant while a session is active and measure when policy conditions take effect.
+5. Issue a test session/token before Leaver; post-Leaver, check new sign-ins, refresh tokens, and existing sessions against SLA.
+6. Send an old Mover event after Leaver; prove no session is issued for the terminated identity.
+7. Summarize `caseId, policyVersion, identityState, authContext, expected, actual, observedAt, deadline, evidence, outcome`.
 
-Phân biệt trong báo cáo lỗi ở HRIS/IAM, quyết định policy của IdP, phát hành token và enforcement tại ứng dụng. Kiểm thử authentication policy đạt mục tiêu khi đúng danh tính được xác thực với mức bảo đảm phù hợp ở đúng thời điểm, còn danh tính hoặc ngữ cảnh không hợp lệ bị chặn một cách có thể chứng minh và kiểm toán.
+Separate failures across HRIS/IAM, IdP policy decisions, token issuance, and application enforcement in the report. Authentication policy testing succeeds when the right identity authenticates at the right assurance level at the right time, while invalid identities or contexts are provably and auditably blocked.

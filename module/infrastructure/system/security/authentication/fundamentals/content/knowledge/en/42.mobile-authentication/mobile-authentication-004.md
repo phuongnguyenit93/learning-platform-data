@@ -1,60 +1,60 @@
-# Deep link — Thiết kế liên kết sâu an toàn cho xác thực mobile
+# Deep links — Designing secure deep links for mobile authentication
 
-> **Chương:** Authentication trong mobile  
-> **Chủ đề:** Deep link  
-> **Phạm vi:** Security Authentication Fundamentals — hiểu cách hệ điều hành chuyển URL tới ứng dụng mobile, phân biệt custom scheme với verified app/universal links, bảo vệ OAuth/OIDC callback, magic link và recovery link khỏi chiếm handler, open redirect, token leakage, replay và nhầm lẫn danh tính.
+> **Chapter:** Mobile authentication  
+> **Topic:** Deep links  
+> **Scope:** Security Authentication Fundamentals — understanding how the OS routes URLs to mobile apps, distinguishing custom schemes from verified app/universal links, and protecting OAuth/OIDC callbacks, magic links, and recovery links against handler hijacking, open redirects, token leakage, replay, and identity confusion.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích deep link và phân biệt điều hướng nội bộ với callback mang dữ liệu xác thực.
-2. So sánh custom URL scheme, Android App Links và iOS Universal Links.
-3. Thiết lập domain association để hệ điều hành xác minh ứng dụng được phép xử lý HTTPS link.
-4. Thiết kế OAuth/OIDC redirect cho native app bằng external user-agent, exact redirect matching, state và PKCE.
-5. Ngăn app khác chiếm custom scheme, giả mạo callback hoặc chuyển code tới client không hợp lệ.
-6. Bảo vệ magic link, email verification và account recovery link khỏi leakage, prefetch và replay.
-7. Xác thực, canonicalize và route URI an toàn; tránh open redirect, parameter pollution và confusion giữa tenant/account.
-8. Quản lý token, session và transaction state trong mobile app an toàn.
-9. Xây dựng fallback khi app chưa cài, link không được xác minh hoặc callback bị gián đoạn.
-10. Kiểm thử deep link trên Android/iOS, browser, email client, app link association và các tình huống tấn công.
+1. Explain deep links and distinguish internal navigation from callbacks carrying authentication data.
+2. Compare custom URL schemes, Android App Links, and iOS Universal Links.
+3. Configure domain association so the OS verifies which app is allowed to handle HTTPS links.
+4. Design OAuth/OIDC redirects for native apps using an external user-agent, exact redirect matching, `state`, and PKCE.
+5. Prevent other apps from hijacking custom schemes, spoofing callbacks, or forwarding codes to unauthorized clients.
+6. Protect magic links, email verification links, and account recovery links from leakage, prefetching, and replay.
+7. Validate, canonicalize, and route URIs safely; avoid open redirects, parameter pollution, and tenant/account confusion.
+8. Safely manage token, session, and transaction state in mobile apps.
+9. Build fallbacks when the app is not installed, a link is unverified, or a callback is interrupted.
+10. Test deep links across Android/iOS, browsers, email clients, app link associations, and attack scenarios.
 
-## 1. Deep link là gì?
+## 1. What is a deep link?
 
-**Deep link** là URL hoặc URI đưa người dùng tới một màn hình, nội dung hoặc hành động cụ thể bên trong ứng dụng. Thay vì chỉ mở trang chủ, một liên kết có thể mở thẳng trang đơn hàng, màn hình hồ sơ, bước xác minh email hoặc callback của một luồng đăng nhập.
+A **deep link** is a URL or URI that takes a user to a specific screen, content item, or action inside an app. Rather than merely opening the home screen, a link can jump straight to an order page, profile screen, email verification step, or login flow callback.
 
-Ví dụ:
+Examples:
 
-- Mở trang chi tiết đơn hàng trong app;
-- Mở màn hình đặt lại mật khẩu;
-- Xác nhận địa chỉ email;
-- Quay lại ứng dụng sau khi người dùng đăng nhập tại identity provider;
-- Mở màn hình MFA hoặc consent;
-- Mời người dùng tham gia workspace.
+- Opening an order detail screen inside the app;
+- Opening a password reset screen;
+- Confirming an email address;
+- Returning to the app after the user signs in at an identity provider;
+- Opening an MFA or consent screen;
+- Inviting a user to join a workspace.
 
-Deep link có thể chỉ chứa dữ liệu định tuyến vô hại, nhưng cũng có thể mang authorization code, state, token hoặc một secret dùng một lần. Mức bảo vệ phải dựa trên dữ liệu và hành động mà link kích hoạt.
+Deep links may carry benign routing parameters, or they may carry authorization codes, `state`, tokens, or single-use secrets. Protection levels must match the data and action the link triggers.
 
-### Hai nhóm cần phân biệt
+### Two categories to distinguish
 
-| Nhóm | Ví dụ | Yêu cầu bảo mật |
+| Category | Examples | Security requirements |
 | --- | --- | --- |
-| Navigation link | Mở màn hình đơn hàng hoặc bài viết | Xác thực URI, resource authorization và không tin dữ liệu route từ caller |
-| Authentication/action link | OAuth callback, magic link, email verification, password reset | Binding với transaction/account, expiry, single-use, chống replay và leakage |
+| Navigation link | Open order or article screen | URI validation, resource authorization, and not trusting route data from callers |
+| Authentication/action link | OAuth callback, magic link, email verification, password reset | Binding to transaction/account, expiry, single-use, anti-replay, and anti-leakage |
 
-Một URL mở được app không chứng minh người mở có quyền xem resource. App vẫn phải xác thực session và kiểm tra authorization ở server.
+A URL that successfully opens the app does not prove the opener is authorized to view the resource. The app must still authenticate the session and check authorization on the server.
 
-## 2. Deep link là một ranh giới tin cậy
+## 2. Deep links are a trust boundary
 
-Khi người dùng nhấn một link, dữ liệu đi qua nhiều thành phần:
+When a user taps a link, data passes through multiple components:
 
-1. Email client, browser, chat app hoặc ứng dụng nguồn;
-2. Hệ điều hành phân giải URI và chọn handler;
-3. Ứng dụng nhận URL qua intent/activity hoặc universal-link callback;
-4. Router trong app phân tích path và query;
-5. Authentication client xử lý state, code hoặc token;
-6. Backend xác minh transaction và cấp session/quyền.
+1. Email client, browser, chat app, or source application;
+2. OS URI resolver selecting a handler;
+3. App receiving the URL via intent/activity or universal-link callback;
+4. In-app router parsing path and query;
+5. Authentication client processing `state`, `code`, or tokens;
+6. Backend verifying the transaction and issuing session/permissions.
 
-Mỗi bước có thể bị giả mạo, thay đổi, ghi log hoặc chuyển tiếp. Vì vậy, không được xem URL là dữ liệu tin cậy chỉ vì hệ điều hành đã mở ứng dụng.
+Every step can be spoofed, altered, logged, or forwarded. Never treat a URL as trusted input simply because the OS launched the application.
 
 ### Trust boundary
 
@@ -70,41 +70,41 @@ flowchart TD
     G -- "Yes" --> I["Complete flow and establish session"]
 `````````
 
-OS association chỉ giúp chọn app handler đáng tin cậy cho domain. Nó không xác minh user, không xác minh quyền truy cập resource và không bảo đảm query parameter chưa bị attacker thay đổi.
+OS association only helps pick a trusted app handler for a domain. It does not authenticate the user, verify resource authorization, or guarantee query parameters were not tampered with by an attacker.
 
-## 3. Các loại deep link trên mobile
+## 3. Types of deep links on mobile
 
 ### Custom URL scheme
 
-Ví dụ minh họa:
+Illustrative example:
 
 `````````text
 acmeapp://auth/callback?code=...&state=...
 `````````
 
-Ứng dụng đăng ký một scheme riêng với hệ điều hành. Khi URL được mở, OS tìm app đã khai báo scheme đó.
+The app registers a custom scheme with the OS. When the URL is opened, the OS looks up apps declaring that scheme.
 
-Ưu điểm:
+Pros:
 
-- Dễ tích hợp với ứng dụng cũ;
-- Có thể dùng khi không kiểm soát domain HTTPS;
-- URI ngắn và có thể định tuyến trực tiếp.
+- Easy to integrate with legacy apps;
+- Usable when an HTTPS domain is not controlled;
+- Short URI capable of direct routing.
 
-Rủi ro:
+Risks:
 
-- App khác có thể đăng ký cùng scheme;
-- OS có thể hiển thị chooser hoặc chọn handler không mong đợi;
-- Không có xác minh domain-to-app mặc định;
-- Callback có thể bị app khác nhận trước hoặc quan sát;
-- Scheme collision và app impersonation.
+- Other apps can register the same scheme;
+- The OS may show a chooser or pick an unexpected handler;
+- No default domain-to-app verification;
+- Callbacks may be intercepted or observed by another app first;
+- Scheme collision and app impersonation.
 
-Không dùng custom scheme làm bằng chứng duy nhất rằng callback đến đúng ứng dụng. Nếu buộc phải dùng, cần PKCE, state, exact redirect URI, transaction binding và không gửi access token trực tiếp trong URL.
+Never rely on a custom scheme as the sole proof that a callback reached the right app. If forced to use one, enforce PKCE, `state`, exact redirect URI, transaction binding, and never pass access tokens directly in the URL.
 
 ### Android App Links
 
-Android App Links dùng HTTPS URL thuộc domain mà ứng dụng được xác minh liên kết. Domain công bố association file tại đường dẫn well-known; Android kiểm tra mối liên hệ giữa website và package/signing certificate của ứng dụng.
+Android App Links use HTTPS URLs on a domain verified to link with the app. The domain publishes an association file at a well-known path; Android checks the relationship between the website and the app's package/signing certificate.
 
-Ví dụ domain association file:
+Example domain association file:
 
 `````````json
 {
@@ -121,13 +121,13 @@ Ví dụ domain association file:
 }
 `````````
 
-File trên là ví dụ cấu trúc rút gọn; production cần tuân theo định dạng Digital Asset Links đầy đủ và fingerprint đúng với signing certificate thực tế, kể cả cấu hình Play App Signing.
+This file is an abbreviated structural example; production deployments must follow the full Digital Asset Links format and supply fingerprints matching actual signing certificates, including Play App Signing configurations.
 
 ### iOS Universal Links
 
-iOS Universal Links dùng HTTPS URL và file apple-app-site-association (AASA) trên domain để khai báo app identifier/team và các path được phép mở trong app.
+iOS Universal Links use HTTPS URLs and an `apple-app-site-association` (AASA) file on the domain to declare app identifiers/teams and allowed paths that open in the app.
 
-Ví dụ minh họa:
+Illustrative example:
 
 `````````json
 {
@@ -145,118 +145,118 @@ Ví dụ minh họa:
 }
 `````````
 
-Đây là ví dụ rút gọn. File AASA cần đúng schema theo phiên bản iOS được hỗ trợ, được phục vụ qua HTTPS và đặt tại vị trí Apple yêu cầu. App entitlement Associated Domains phải khai báo đúng domain.
+This is an abbreviated example. The AASA file must match the schema for supported iOS versions, be served over HTTPS, and sit at Apple's required path. The app's Associated Domains entitlement must declare the exact domain.
 
-### So sánh
+### Comparison
 
-| Cơ chế | Xác minh domain/app | Dạng URI | Gợi ý |
+| Mechanism | Domain/app verification | URI format | Recommendation |
 | --- | --- | --- | --- |
-| Custom scheme | Không có domain association mặc định | appname:// | Chỉ dùng khi cần tương thích và có bảo vệ bổ sung |
-| Android App Links | Digital Asset Links + package/signing fingerprint | https:// | Ưu tiên cho link domain do tổ chức kiểm soát |
-| iOS Universal Links | AASA + Associated Domains entitlement | https:// | Ưu tiên cho link domain do tổ chức kiểm soát |
+| Custom scheme | No default domain association | `appname://` | Use only for compatibility and with added safeguards |
+| Android App Links | Digital Asset Links + package/signing fingerprint | `https://` | Preferred for organization-controlled domains |
+| iOS Universal Links | AASA + Associated Domains entitlement | `https://` | Preferred for organization-controlled domains |
 
-Verified app/universal links giảm nguy cơ app khác chiếm handler, nhưng không thay thế kiểm tra transaction và authorization trong app/backend.
+Verified app/universal links reduce handler hijacking by other apps, but do not replace transaction verification and authorization in the app/backend.
 
-## 4. Cấu hình domain association an toàn
+## 4. Configuring domain association securely
 
-Domain association là bằng chứng rằng website cho phép một ứng dụng cụ thể xử lý một tập URL. Cấu hình sai có thể khiến link mở sai app, không mở app hoặc mở path ngoài ý muốn.
+Domain association proves that a website authorizes a specific app to handle a set of URLs. Misconfiguration can cause links to open the wrong app, fail to open the app, or open unintended paths.
 
 ### Android App Links
 
-- Khai báo intent filter cho HTTPS scheme, host và path cần thiết;
-- Bật auto verification theo cấu hình Android phù hợp;
-- Phục vụ assetlinks.json qua HTTPS tại well-known path;
-- Khai báo package name chính xác;
-- Dùng SHA-256 fingerprint của signing certificate đúng môi trường;
-- Kiểm tra cả debug, staging và production certificate;
-- Chỉ khai báo path app thực sự cần xử lý;
-- Kiểm tra trạng thái domain verification trên các phiên bản Android mục tiêu.
+- Declare intent filters for required HTTPS scheme, host, and path;
+- Enable `autoVerify` per Android configuration;
+- Serve `assetlinks.json` over HTTPS at the well-known path;
+- Specify the exact package name;
+- Use SHA-256 fingerprints of the signing certificates for each environment;
+- Verify debug, staging, and production certificates;
+- Declare only paths the app actually needs to handle;
+- Test domain verification status across target Android versions.
 
 ### iOS Universal Links
 
-- Bật Associated Domains entitlement;
-- Khai báo applinks domain chính xác;
-- Phục vụ AASA qua HTTPS với content type và vị trí hợp lệ;
-- Khai báo đúng Team ID/Bundle ID;
-- Chỉ cho phép path cần thiết;
-- Kiểm tra redirect, CDN và cache của AASA;
-- Kiểm thử sau khi thay app signing hoặc domain configuration.
+- Enable the Associated Domains entitlement;
+- Declare exact `applinks` domains;
+- Serve AASA over HTTPS with valid content type and path;
+- Specify accurate Team ID/Bundle ID;
+- Allow only necessary paths;
+- Check redirects, CDNs, and caching of AASA;
+- Re-test after changing app signing or domain configuration.
 
-### Quản lý domain
+### Domain management
 
-- Dùng domain HTTPS do tổ chức kiểm soát;
-- Không dùng domain shortener hoặc redirector không kiểm soát cho callback xác thực;
-- Bảo vệ DNS, TLS certificate và hosting của association file;
-- Theo dõi thay đổi AASA/assetlinks;
-- Tránh wildcard path rộng hơn nhu cầu;
-- Tách domain production và non-production khi phù hợp.
+- Use organization-controlled HTTPS domains;
+- Never use URL shorteners or uncontrolled redirectors for auth callbacks;
+- Protect DNS, TLS certificates, and association file hosting;
+- Monitor changes to AASA/`assetlinks`;
+- Avoid overly broad wildcard paths;
+- Separate production and non-production domains where appropriate.
 
-Nếu attacker chiếm quyền domain hoặc sửa association file, trust relationship có thể bị thay đổi. Domain ownership và file hosting cần được bảo vệ như một phần của authentication infrastructure.
+If an attacker takes over the domain or modifies the association file, the trust relationship can be altered. Domain ownership and file hosting must be protected as part of authentication infrastructure.
 
-## 5. Thiết kế URI và route an toàn
+## 5. Designing safe URIs and routes
 
-Deep-link router phải coi URI là input không tin cậy. Link có thể do user, website khác, QR code, notification, app khác hoặc attacker tạo.
+The deep-link router must treat URIs as untrusted input. Links can be created by users, other websites, QR codes, notifications, other apps, or attackers.
 
-### Kiểm tra cấu trúc
+### Structural validation
 
-- Chỉ chấp nhận scheme mong đợi;
-- Kiểm tra host chính xác;
-- Chuẩn hóa path và xử lý encoding nhất quán;
-- Từ chối userinfo, port hoặc authority bất thường nếu không thuộc contract;
-- Kiểm tra query parameter bắt buộc và từ chối duplicate parameter nhạy cảm;
-- Giới hạn độ dài URI và số lượng parameter;
-- Không chấp nhận fragment làm nguồn credential nếu flow không định nghĩa;
-- Không parse một lần ở gateway rồi parse khác ở app.
+- Accept only expected schemes;
+- Validate exact host;
+- Normalize paths and handle encoding consistently;
+- Reject `userinfo`, unexpected ports, or anomalous authority components if outside contract;
+- Validate required query parameters and reject sensitive duplicate parameters;
+- Enforce URI length and parameter count limits;
+- Never accept fragments as credential sources unless defined by the flow;
+- Avoid parsing one way at a gateway and a different way in the app.
 
 ### Canonicalization
 
-Các biểu diễn URI khác nhau có thể trỏ tới cùng resource hoặc bypass allowlist nếu hệ thống canonicalize không nhất quán. Cần xác định quy tắc cho:
+Different URI representations can map to the same resource or bypass allowlists if canonicalization is inconsistent. Define rules for:
 
 - Percent encoding;
-- Unicode/IDN hostname;
-- Dấu chấm và slash lặp;
-- Path traversal segment;
-- Case sensitivity của host/path theo routing contract;
-- Query parameter trùng lặp;
-- Redirect URL được encode nhiều lần.
+- Unicode/IDN hostnames;
+- Dot segments and repeated slashes;
+- Path traversal segments;
+- Host/path case sensitivity per routing contract;
+- Duplicate query parameters;
+- Multiply encoded redirect URLs.
 
-Không tự viết URI parser bằng split chuỗi đơn giản. Dùng thư viện chuẩn của nền tảng, sau đó so sánh scheme/host/path theo policy.
+Do not roll a custom URI parser with simple string splitting. Use the platform's standard parser, then match scheme/host/path against policy.
 
-### Route không cấp quyền
+### Routes do not grant permissions
 
-Ví dụ link:
+Example link:
 
 `````````text
 https://links.example.com/orders/ORD-1042
 `````````
 
-App có thể mở màn hình order ORD-1042, nhưng backend vẫn phải xác minh session và kiểm tra caller có quyền xem order đó. Không dùng ID trong URL như một authorization decision.
+The app can open order screen `ORD-1042`, but the backend must still verify the session and check whether the caller is authorized to view that order. Never treat an ID in a URL as an authorization decision.
 
-## 6. Deep link và OAuth/OIDC trên native app
+## 6. Deep links and OAuth/OIDC on native apps
 
-Native app thường là public client: binary được cài trên thiết bị người dùng và không thể giữ client secret như một confidential server. Không nhúng client secret vào app để coi đó là bí mật.
+Native apps are typically public clients: binaries installed on user devices cannot protect client secrets like confidential servers. Never embed a client secret in an app expecting it to stay secret.
 
 ### External user-agent
 
-Best practice cho native app là dùng browser/system authentication session làm external user-agent để người dùng đăng nhập trực tiếp tại identity provider. Tránh thu thập password IdP trong embedded WebView do app kiểm soát.
+Best practice for native apps is using the browser/system authentication session as an external user-agent so users sign in directly at the identity provider. Avoid collecting IdP passwords inside an app-controlled embedded WebView.
 
-Trên iOS, có thể dùng ASWebAuthenticationSession hoặc cơ chế hệ thống tương đương. Trên Android, có thể dùng browser qua Custom Tabs hoặc cơ chế external user-agent phù hợp.
+On iOS, `ASWebAuthenticationSession` or an equivalent system mechanism can be used. On Android, the browser via Custom Tabs or an appropriate external user-agent mechanism can be used.
 
 ### Authorization Code Flow + PKCE
 
-Luồng điển hình:
+Typical flow:
 
-1. App tạo state ngẫu nhiên và code_verifier ngẫu nhiên;
-2. App tạo code_challenge từ verifier theo PKCE;
-3. App mở authorization endpoint trong external user-agent;
-4. IdP xác thực người dùng và trả authorization code tới redirect URI;
-5. OS chuyển HTTPS app link hoặc custom scheme callback tới app;
-6. App kiểm tra state khớp transaction đang chờ;
-7. App gửi code cùng code_verifier tới token endpoint;
-8. Authorization server xác minh PKCE và cấp token;
-9. App xác minh token theo thư viện/protocol profile và lưu token an toàn.
+1. App generates random `state` and random `code_verifier`;
+2. App derives `code_challenge` from the verifier per PKCE;
+3. App opens the authorization endpoint in the external user-agent;
+4. IdP authenticates the user and returns an authorization code to the redirect URI;
+5. OS delivers the HTTPS app link or custom scheme callback to the app;
+6. App verifies `state` matches a pending transaction;
+7. App sends `code` and `code_verifier` to the token endpoint;
+8. Authorization server verifies PKCE and issues tokens;
+9. App validates tokens per library/protocol profile and stores them securely.
 
-### Sơ đồ sequence
+### Sequence diagram
 
 `````````mermaid
 sequenceDiagram
@@ -275,66 +275,66 @@ sequenceDiagram
     IdP-->>App: Tokens
 `````````
 
-### Kiểm tra callback
+### Callback checks
 
-- Redirect URI phải khớp chính xác với URI đã đăng ký;
-- State phải tồn tại, chưa dùng, chưa hết hạn và thuộc đúng login transaction;
-- Authorization code chỉ được đổi một lần;
-- PKCE verifier phải được giữ riêng cho transaction;
-- Kiểm tra issuer/authorization server nếu client hỗ trợ nhiều IdP;
-- Xác minh ID token theo OIDC: signature, issuer, audience, expiry, nonce nếu đã gửi;
-- Không tạo session chỉ vì nhận được một code parameter;
-- Xóa transaction tạm sau thành công hoặc thất bại.
+- Redirect URI must exactly match a registered URI;
+- `state` must exist, be unused, unexpired, and belong to the right login transaction;
+- Authorization code may be exchanged only once;
+- PKCE verifier must remain private to the transaction;
+- Verify `issuer`/authorization server if the client supports multiple IdPs;
+- Validate OIDC ID tokens: signature, issuer, audience, expiry, and `nonce` if sent;
+- Never establish a session solely upon receiving a `code` parameter;
+- Clear transient transaction state after success or failure.
 
-State chống callback injection/CSRF và liên kết response với request; PKCE bảo vệ code khỏi bị dùng bởi app khác lấy được code. Hai cơ chế bổ sung nhau, không thay thế nhau.
+`state` prevents callback injection/CSRF and binds the response to the request; PKCE protects the code from being exchanged by another app that obtains it. Both complement each other and neither replaces the other.
 
-## 7. Redirect URI và nguy cơ app khác chiếm callback
+## 7. Redirect URIs and the risk of callback hijacking
 
 ### Custom scheme collision
 
-Nếu hai ứng dụng đăng ký cùng custom scheme, hệ điều hành có thể không đảm bảo callback được chuyển tới app mong muốn. Attacker có thể tạo app giả đăng ký scheme giống app thật để nhận authorization code.
+If two apps register the same custom scheme, the OS may not guarantee the callback goes to the intended app. An attacker can publish a spoofed app registering the same scheme to receive authorization codes.
 
-### Bảo vệ
+### Defenses
 
-- Ưu tiên claimed HTTPS redirect như App Links/Universal Links khi hỗ trợ;
-- Dùng Authorization Code + PKCE;
-- Không gửi access token trực tiếp trong redirect URI;
-- Đăng ký exact redirect URI, không dùng wildcard host/path;
-- Validate state và transaction;
-- Kiểm tra issuer khi có nhiều authorization server;
-- Không chấp nhận callback không có transaction đang chờ;
-- Không log callback URL nguyên vẹn.
+- Prefer claimed HTTPS redirects such as App Links/Universal Links where supported;
+- Use Authorization Code + PKCE;
+- Never pass access tokens directly in redirect URIs;
+- Register exact redirect URIs without host/path wildcards;
+- Validate `state` and transaction;
+- Verify `issuer` when multiple authorization servers exist;
+- Reject callbacks without a pending transaction;
+- Never log raw callback URLs.
 
-### Custom scheme khi bắt buộc
+### Custom schemes when mandatory
 
-Nếu hệ sinh thái hoặc IdP yêu cầu custom scheme:
+If an ecosystem or IdP requires a custom scheme:
 
-- Dùng scheme có namespace do ứng dụng sở hữu;
-- Hạn chế path callback và kiểm tra đầy đủ;
-- Dùng PKCE S256;
-- State ngẫu nhiên, one-time;
-- Authorization code ngắn hạn và single-use;
-- Xác minh redirect URI ở authorization server;
-- Không dựa vào package name do callback tự khai báo;
-- Kiểm thử với một app khác cố đăng ký cùng scheme.
+- Use a reverse-domain namespaced scheme owned by the app;
+- Restrict callback paths and validate thoroughly;
+- Use PKCE S256;
+- Use random, single-use `state`;
+- Use short-lived, single-use authorization codes;
+- Validate redirect URIs at the authorization server;
+- Never trust self-reported package names in callbacks;
+- Test against another app attempting to register the same scheme.
 
-Custom scheme không có domain verification tương đương App Links/Universal Links. PKCE giảm tác động code interception nhưng không tự xác minh app nhận callback là app chính chủ trong mọi tình huống.
+Custom schemes lack domain verification comparable to App Links/Universal Links. PKCE reduces code interception impact, but does not by itself verify that the receiving app is authentic in all scenarios.
 
-## 8. State, nonce và transaction binding
+## 8. State, nonce, and transaction binding
 
-Deep link xác thực cần liên kết callback với một transaction do app khởi tạo. Không được xử lý callback như một request độc lập.
+Authentication deep links must bind the callback to an app-initiated transaction. Never process a callback as an isolated request.
 
 ### State
 
-State là giá trị ngẫu nhiên để liên kết authorization response với transaction khởi tạo. App cần lưu state ở vùng nhớ an toàn cho transaction, gắn với redirect/issuer và đánh dấu đã consume.
+`state` is a random value binding the authorization response to the initiating transaction. The app stores `state` in protected transaction storage, bound to redirect/issuer, and marks it consumed.
 
 ### Nonce
 
-Trong OIDC, nonce được gửi trong authentication request để liên kết ID token với request đó. Client kiểm tra nonce claim trong ID token nếu đã gửi nonce. State và nonce có mục đích khác nhau.
+In OIDC, `nonce` is sent in the authentication request to bind the ID token to that request. The client validates the `nonce` claim in the ID token if a `nonce` was sent. `state` and `nonce` serve distinct purposes.
 
 ### Transaction record
 
-Có thể lưu tạm:
+Transient storage example:
 
 `````````json
 {
@@ -350,80 +350,80 @@ Có thể lưu tạm:
 }
 `````````
 
-Đây là ví dụ schema khái niệm. Không ghi code_verifier hoặc token vào log. Secret cần lưu trong vùng bảo vệ của app và chỉ tồn tại đủ lâu cho transaction.
+This is a conceptual schema example. Never log `code_verifier` or tokens. Secrets must reside in protected app storage and persist only as long as the transaction needs.
 
-### Chống callback lặp
+### Preventing duplicate callbacks
 
-- State chỉ được chấp nhận một lần;
-- Transaction hết hạn bị từ chối;
-- Callback sai issuer/redirect/tenant bị từ chối;
-- Hai callback đồng thời không được cùng hoàn tất transaction;
-- Callback đã hoàn tất không được tạo session thứ hai;
-- Dữ liệu tạm được xóa theo policy sau success/failure.
+- `state` is accepted only once;
+- Expired transactions are rejected;
+- Callbacks with wrong issuer/redirect/tenant are rejected;
+- Two concurrent callbacks must not both complete the transaction;
+- Completed callbacks must not create a second session;
+- Transient data is deleted per policy upon success/failure.
 
-## 9. Magic link, email verification và recovery link
+## 9. Magic links, email verification, and recovery links
 
-Magic link cho phép người dùng nhấn link trong email để đăng nhập hoặc hoàn thành một hành động. Nó tiện lợi nhưng URL trở thành một bearer secret nếu chứa token dùng để xác thực.
+Magic links let users tap an email link to sign in or finish an action. Convenience aside, the URL becomes a bearer secret if it embeds an authentication token.
 
-### Rủi ro
+### Risks
 
-- Email bị forward hoặc mailbox bị compromise;
-- Link bị ghi vào browser history, proxy log hoặc analytics;
-- Email security scanner tự động mở link trước người dùng;
-- Link bị copy sang thiết bị/app khác;
-- Token bị replay trong thời hạn;
-- Universal link association bị cấu hình sai;
-- App hiển thị nội dung account trước khi backend xác minh token.
+- Emails forwarded or mailboxes compromised;
+- Links recorded in browser history, proxy logs, or analytics;
+- Email security scanners automatically opening links ahead of the user;
+- Links copied to another device/app;
+- Tokens replayed within their validity window;
+- Misconfigured Universal Link associations;
+- App displaying account data before the backend verifies the token.
 
-### Thiết kế token
+### Token design
 
-- Token ngẫu nhiên có entropy cao;
-- Lưu hash/verifier ở server thay vì plaintext khi phù hợp;
-- Gắn token với account, purpose và transaction;
-- Expiry ngắn theo risk;
-- Single-use với atomic consumption;
-- Không dùng cùng token cho login, email verification và password reset;
-- Rate limit việc yêu cầu gửi link;
-- Thông báo khi link được dùng hoặc thay đổi credential nhạy cảm.
+- Random high-entropy tokens;
+- Store hash/verifier on the server instead of plaintext where appropriate;
+- Bind token to account, purpose, and transaction;
+- Short expiry scaled to risk;
+- Single-use with atomic consumption;
+- Never reuse the same token across login, email verification, and password reset;
+- Rate-limit link requests;
+- Notify users when links are used or sensitive credentials change.
 
-### Email scanner và GET side effect
+### Email scanners and GET side effects
 
-Nhiều hệ thống email/security tự động truy cập URL để kiểm tra phishing. Nếu một GET request lập tức tiêu thụ token và thay đổi trạng thái account, scanner có thể làm link mất hiệu lực trước khi người dùng nhấn.
+Many email/security systems automatically fetch URLs to check for phishing. If a GET request immediately consumes the token and alters account state, the scanner can invalidate the link before the user clicks it.
 
-Với hành động nhạy cảm, không nên để một GET đơn thuần hoàn tất side effect. Có thể dùng trang xác nhận trung gian: GET chỉ hiển thị transaction, sau đó user action rõ ràng gửi POST để xác minh/consume token; hoặc thiết kế handoff an toàn khác có khả năng chịu prefetch. Phải cân nhắc token exposure và không để trang trung gian trở thành open redirect.
+For sensitive actions, a plain GET should not complete side effects. Use an intermediate confirmation page where GET renders the transaction and an explicit user action sends a POST to verify/consume the token; or design another prefetch-resilient handoff. Evaluate token exposure and ensure the intermediate page cannot become an open redirect.
 
-### Không đưa access token vào deep link
+### Never put access tokens in deep links
 
-Không gửi bearer access token hoặc refresh token qua URL callback. URL có thể được ghi vào browser/app logs và chuyển tới app khác. Với OAuth native app, dùng authorization code + PKCE rồi đổi code qua token endpoint.
+Never send bearer access tokens or refresh tokens in callback URLs. URLs can enter browser/app logs and be routed to other apps. For native OAuth, use authorization code + PKCE and exchange the code at the token endpoint.
 
-## 10. App chưa cài, fallback và deferred deep link
+## 10. App not installed, fallbacks, and deferred deep links
 
-Khi người dùng mở link nhưng app chưa được cài, domain có thể mở trang web fallback. Fallback cần có hành vi rõ ràng và không làm rò rỉ token.
+When a user opens a link without the app installed, the domain can render a web fallback. Fallbacks must behave predictably and avoid leaking tokens.
 
-### Fallback an toàn
+### Safe fallbacks
 
-- Trang web HTTPS thuộc domain kiểm soát;
-- Chỉ hiển thị nội dung được phép trước khi xác thực;
-- Có nút cài app từ store chính thức;
-- Không chuyển token/secret vào query parameter của store URL;
-- Không redirect tới domain tùy ý;
-- Sau khi cài, nếu hỗ trợ deferred deep link, server phải xác minh transaction và expiry lại.
+- An HTTPS webpage on a controlled domain;
+- Display only content permitted prior to authentication;
+- Provide an official app-store install button;
+- Never pass tokens/secrets into store URL query parameters;
+- Never redirect to arbitrary domains;
+- After install, if deferred deep linking is supported, the server must re-verify transaction and expiry.
 
-### Deferred deep link
+### Deferred deep links
 
-Deferred deep link cố gắng đưa người dùng tới đúng nội dung sau khi cài app. Không nên dựa vào việc lưu nguyên authorization code hoặc bearer token trong clipboard, install referrer hoặc attribution parameter. Hãy lưu một opaque transaction reference, sau đó yêu cầu server xác minh trạng thái, account binding, expiry và user intent khi app khởi động.
+Deferred deep linking attempts to bring users to the right content after installing the app. Never store raw authorization codes or bearer tokens in the clipboard, install referrer, or attribution parameters. Store an opaque transaction reference, then have the server verify status, account binding, expiry, and user intent when the app launches.
 
-### Fallback không được nâng quyền
+### Fallbacks must not elevate privileges
 
-Nếu app không mở được, browser fallback không được tự coi người dùng đã xác thực. Mọi action cần tiếp tục qua authentication flow an toàn trên web hoặc app.
+If the app fails to open, the browser fallback must not assume the user is authenticated. Every action must proceed through a secure web or app authentication flow.
 
-## 11. Xử lý callback trong Android
+## 11. Handling callbacks on Android
 
-Android nhận deep link qua intent filter và có thể chuyển URL vào Activity. Ứng dụng phải xác minh URI trước khi route.
+Android receives deep links via intent filters and passes URLs to an Activity. Apps must validate URIs before routing.
 
 ### Intent filter
 
-Ví dụ minh họa:
+Illustrative example:
 
 `````````xml
 <activity
@@ -441,333 +441,333 @@ Ví dụ minh họa:
 </activity>
 `````````
 
-Đây là cấu hình minh họa. Cần kiểm tra exported, intent filter, host/path, app signing và verified link state theo Android version. Nếu Activity exported, mọi app có thể thử gửi intent trực tiếp; do đó callback phải được xác minh ở app và server, không dựa vào nguồn intent.
+This is an illustrative configuration. Verify `exported`, intent filters, host/path, app signing, and verified link state per Android version. If an Activity is exported, any app can send intents directly to it; callbacks must therefore be verified in both the app and server without trusting the intent source.
 
-### Kiểm tra intent
+### Intent checks
 
-- Chỉ xử lý action VIEW và data URI đúng contract;
-- Parse bằng Uri API;
-- Kiểm tra scheme/host/path chính xác;
-- Từ chối duplicate code/state hoặc parameter bất thường;
-- Không tin extras tùy ý từ caller;
-- Không tự động route tới WebView hoặc URL bất kỳ;
-- Chống xử lý lặp khi Activity được tái tạo hoặc nhận onNewIntent;
-- Xác minh transaction state trước khi gọi token endpoint.
+- Process only `ACTION_VIEW` with a data URI matching contract;
+- Parse using the `Uri` API;
+- Check exact scheme/host/path;
+- Reject duplicate `code`/`state` or anomalous parameters;
+- Never trust arbitrary `extras` from callers;
+- Never auto-route to a WebView or arbitrary URL;
+- Prevent duplicate processing upon Activity recreation or `onNewIntent`;
+- Verify transaction state before calling the token endpoint.
 
 ### Android App Links
 
-Đảm bảo assetlinks.json được phục vụ đúng và package/fingerprint khớp bản phát hành. Kiểm thử app link verification sau khi đổi signing key, app ID hoặc domain. Không giả định intent filter tự chứng minh domain đã được verify.
+Ensure `assetlinks.json` is served accurately and package/fingerprint match the release build. Test app link verification after changing signing keys, app IDs, or domains. Never assume an intent filter proves the domain was verified.
 
-## 12. Xử lý callback trong iOS
+## 12. Handling callbacks on iOS
 
-iOS Universal Links được chuyển tới app qua lifecycle callback phù hợp, thường là scene delegate hoặc app delegate tùy kiến trúc.
+iOS Universal Links are delivered to the app through the appropriate lifecycle callback, typically scene delegate or app delegate depending on architecture.
 
 ### Universal Links
 
-- Cấu hình Associated Domains entitlement;
-- Phục vụ AASA đúng domain;
-- Xử lý continuation user activity;
-- Kiểm tra URL host/path theo allowlist;
-- Xác minh state/transaction trước khi đổi authorization code;
-- Xử lý trường hợp app không được mở và browser hiển thị website.
+- Configure the Associated Domains entitlement;
+- Serve AASA on the exact domain;
+- Handle user activity continuation;
+- Validate URL host/path against allowlist;
+- Verify `state`/transaction before exchanging the authorization code;
+- Handle cases where the app does not open and the browser renders the website.
 
-### Custom URL scheme
+### Custom URL schemes
 
-Custom scheme có thể được nhận qua URL handling callback. Vì scheme có thể bị app khác đăng ký, cần xem nó là input không tin cậy và áp dụng PKCE/state/exact redirect matching.
+Custom schemes arrive through the URL handling callback. Because other apps can register the same scheme, treat them as untrusted input and enforce PKCE/`state`/exact redirect matching.
 
-### Không tin callback chỉ vì iOS gọi app
+### Do not trust a callback just because iOS invoked the app
 
-OS routing không chứng minh callback thuộc transaction đang chờ. App cần kiểm tra transaction ID/state, issuer, expiry, redirect URI và one-time semantics ở server.
+OS routing does not prove a callback belongs to a pending transaction. The app must validate transaction ID/`state`, issuer, expiry, redirect URI, and server-side single-use semantics.
 
-## 13. Open redirect và link wrapping
+## 13. Open redirects and link wrapping
 
-Một số dịch vụ email hoặc marketing bọc link qua redirector để đo click. Nếu redirector không được kiểm soát, nó có thể làm rò token hoặc tạo đường open redirect.
+Some email or marketing providers wrap links through a redirector to measure clicks. If the redirector is uncontrolled, it can leak tokens or create open redirect paths.
 
-### Open redirect
+### Open redirects
 
-Nếu app/web chấp nhận URL đích tùy ý từ query parameter, attacker có thể tạo link trông như thuộc domain tin cậy nhưng cuối cùng chuyển người dùng tới website giả.
+If an app/web endpoint accepts arbitrary destination URLs from query parameters, an attacker can craft a link that looks hosted on a trusted domain but redirects users to a spoofed website.
 
-Kiểm soát:
+Controls:
 
-- Không dùng redirect target tùy ý;
-- Dùng allowlist origin/path;
-- Ưu tiên opaque route ID thay URL đầy đủ;
-- Canonicalize trước khi so sánh;
-- Chặn scheme không phải HTTPS nếu không được định nghĩa;
-- Không redirect kèm authorization code/token tới host khác;
-- Giữ nguyên state và transaction binding qua các bước hợp lệ.
+- Reject arbitrary redirect targets;
+- Use an origin/path allowlist;
+- Prefer opaque route IDs over full URLs;
+- Canonicalize before comparing;
+- Block non-HTTPS schemes unless defined;
+- Never redirect with authorization codes/tokens to other hosts;
+- Preserve `state` and transaction binding across legitimate steps.
 
 ### Link wrapping
 
-Nếu email provider bọc URL, callback xác thực cần đi qua domain redirector được đánh giá và cấu hình rõ. Tốt hơn là dùng domain first-party cho magic link/OAuth callback. Không cho redirector log query chứa secret.
+If an email provider wraps URLs, authentication callbacks must traverse only an evaluated, explicitly configured redirector domain. Better yet, use a first-party domain for magic links/OAuth callbacks. Never allow redirectors to log query strings containing secrets.
 
-### Referrer và browser leakage
+### Referrer and browser leakage
 
-Trang landing có token trong URL nên dùng Referrer-Policy phù hợp, tránh tải third-party resource, không gửi URL đầy đủ tới analytics và chuyển secret khỏi URL sớm nhất có thể. Header không thể xóa những bản đã bị ghi ở hệ thống trung gian; thiết kế token cần giới hạn tác động nếu bị lộ.
+Landing pages receiving tokens in URLs should set an appropriate `Referrer-Policy`, avoid loading third-party resources, avoid sending full URLs to analytics, and strip secrets from URLs as early as possible. Headers cannot erase copies already logged by intermediaries; token design must limit impact upon exposure.
 
-## 14. URI parameter pollution và parser confusion
+## 14. URI parameter pollution and parser confusion
 
-Attacker có thể thêm parameter trùng hoặc tạo cách encode khác nhau để app và backend hiểu URI khác nhau.
+Attackers can append duplicate parameters or vary encodings so the app and backend interpret the URI differently.
 
-Ví dụ:
+Examples:
 
 `````````text
 https://links.example.com/auth/callback?state=expected&state=attacker
 https://links.example.com/auth/callback?code=one&code=two
 `````````
 
-### Quy tắc
+### Rules
 
-- Với parameter nhạy cảm như code, state, issuer, tenant, chỉ chấp nhận đúng số lượng theo protocol;
-- Từ chối duplicate parameter nếu semantics không cho phép;
-- Dùng cùng một parser/canonicalization policy xuyên suốt;
-- Không trộn query và fragment như hai nguồn credential;
-- Từ chối URI quá dài hoặc encoding lỗi;
-- Không dùng substring matching cho host;
-- Không coi suffix domain là bằng chứng domain thuộc tổ chức.
+- For sensitive parameters such as `code`, `state`, `issuer`, and `tenant`, accept only the exact multiplicity defined by the protocol;
+- Reject duplicate parameters where semantics forbid them;
+- Apply the same parser/canonicalization policy end-to-end;
+- Never mix query and fragment as dual credential sources;
+- Reject oversized URIs or malformed encodings;
+- Never use substring matching for host validation;
+- Never treat a domain suffix as proof of organizational ownership.
 
-Kiểm tra host phải là so sánh hostname đã parse và canonicalize, không phải kiểm tra chuỗi có chứa links.example.com. Ví dụ attacker.example.com?next=links.example.com không thuộc domain tin cậy.
+Host validation must compare the parsed, canonicalized hostname—not check whether the string contains `links.example.com`. For example, `attacker.example.com?next=links.example.com` is not a trusted domain.
 
-## 15. Token storage và app lifecycle
+## 15. Token storage and app lifecycle
 
-Sau khi deep link hoàn tất authentication, app cần lưu token/session phù hợp với nền tảng và threat model.
+Once a deep link completes authentication, the app must store tokens/sessions appropriately for the platform and threat model.
 
-### Lưu token
+### Token storage
 
-- Ưu tiên Keychain trên iOS và Android Keystore-backed storage;
-- Không lưu token trong log, clipboard, URL hoặc analytics;
-- Tránh lưu bearer token trong plain SharedPreferences/UserDefaults;
-- Dùng access token có lifetime phù hợp;
-- Bảo vệ refresh token và rotation/reuse detection;
-- Thu hồi token khi logout, account recovery hoặc compromise;
-- Không backup secret sang cloud backup không kiểm soát.
+- Prefer Keychain on iOS and Android Keystore-backed storage;
+- Never store tokens in logs, clipboards, URLs, or analytics;
+- Avoid storing bearer tokens in plaintext `SharedPreferences`/`UserDefaults`;
+- Use access tokens with appropriate lifetimes;
+- Protect refresh tokens with rotation/reuse detection;
+- Revoke tokens on logout, account recovery, or compromise;
+- Exclude secrets from uncontrolled cloud backups.
 
 ### App lifecycle
 
-- Không giữ authorization code trong global variable lâu hơn cần thiết;
-- Xóa state/PKCE verifier sau khi exchange hoặc khi transaction hết hạn;
-- Xử lý app bị kill giữa chừng và callback đến sau khi app khởi động lại;
-- Không hoàn tất transaction hai lần sau process recreation;
-- Khóa màn hình nhạy cảm khi app ở background theo risk;
-- Không hiển thị nội dung riêng tư từ notification/deep link trước khi session được xác minh.
+- Never keep authorization codes in global variables longer than necessary;
+- Clear `state`/PKCE verifiers after exchange or transaction expiry;
+- Handle the app being killed mid-flow and callbacks arriving after relaunch;
+- Never complete a transaction twice after process recreation;
+- Lock sensitive screens when backgrounded per risk;
+- Never display private content from notifications/deep links before session verification.
 
 ### Device binding
 
-Nếu cần sender-constrained token hoặc key-based proof, khóa nên được tạo và giữ trong platform keystore khi có thể. Device binding cần threat model riêng: root/jailbreak hoặc malware có thể thay đổi assurance, và không nên tuyên bố thiết bị an toàn chỉ dựa trên một tín hiệu đơn lẻ.
+If sender-constrained tokens or key-based proofs are needed, generate and store keys in the platform keystore where feasible. Device binding carries its own threat model: root/jailbreak or malware can alter assurance, and a device must not be declared trusted based on a single signal.
 
-## 16. Multi-account, tenant và account linking
+## 16. Multi-account, tenants, and account linking
 
-Một app có thể đăng nhập nhiều account hoặc nhiều tenant. Deep link cần chỉ rõ transaction thuộc account/tenant nào mà không cho caller tự đổi binding.
+An app may support multiple signed-in accounts or tenants. Deep links must specify which account/tenant a transaction belongs to without letting callers alter the binding.
 
-### Rủi ro
+### Risks
 
-- Callback của account A được xử lý trong context account B;
-- Tenant ID trong URL bị sửa;
-- Magic link gửi cho email A nhưng app đang đăng nhập email B;
-- Link invitation được dùng để nâng quyền account khác;
-- App tự liên kết account theo email không được xác minh.
+- Account A's callback processed inside account B's context;
+- Tenant ID tampered in the URL;
+- Magic link sent for email A opened while signed into email B;
+- Invitation link used to escalate privileges on another account;
+- App auto-linking accounts based on unverified email addresses.
 
-### Kiểm soát
+### Controls
 
-- Gắn transaction với subject/tenant hoặc trạng thái chưa xác định rõ;
-- Xác minh issuer và audience;
-- So sánh account context sau khi token exchange;
-- Với account linking, yêu cầu xác thực/consent phù hợp cho cả hai danh tính;
-- Không dùng email claim làm khóa liên kết duy nhất nếu issuer/verified semantics chưa đủ tin cậy;
-- Ghi audit cho link, unlink và tenant switch;
-- Không cho link mời tự cấp role vượt policy.
+- Bind transactions to subject/tenant or explicitly unassigned state;
+- Verify `issuer` and `audience`;
+- Reconcile account context after token exchange;
+- For account linking, require authentication/consent for both identities;
+- Never use an `email` claim as the sole linking key if issuer/verification semantics are insufficiently trusted;
+- Audit link, unlink, and tenant switch events;
+- Prevent invite links from granting roles above policy.
 
-Nếu magic link được dùng để đăng nhập, server phải xác định account từ token record đã phát hành. Không tin account ID hoặc email do URI caller truyền vào.
+If a magic link is used to sign in, the server must determine the account from the issued token record. Never trust an account ID or email passed by the URI caller.
 
-## 17. Logging, monitoring và privacy
+## 17. Logging, monitoring, and privacy
 
-Deep link có thể chứa code, state, token hoặc thông tin nhận diện. Logging URL đầy đủ là một nguồn rò rỉ phổ biến.
+Deep links can carry codes, `state`, tokens, or identifiers. Logging full URLs is a common source of leakage.
 
-### Không log
+### Do not log
 
-- Authorization code;
-- Access/refresh/ID token;
-- Magic-link hoặc password-reset token;
-- PKCE verifier;
-- CSRF/state/nonce raw value;
-- Session cookie;
-- URL query/fragment nguyên vẹn nếu có secret;
-- Private key hoặc raw assertion.
+- Authorization codes;
+- Access/refresh/ID tokens;
+- Magic-link or password-reset tokens;
+- PKCE verifiers;
+- Raw CSRF/`state`/`nonce` values;
+- Session cookies;
+- Raw URL query/fragment if secrets may be present;
+- Private keys or raw assertions.
 
-### Event nên ghi
+### Events to log
 
-| Event | Trường gợi ý |
+| Event | Suggested fields |
 | --- | --- |
-| mobile.deeplink.received | App version, route class, source context đã làm sạch |
-| mobile.deeplink.rejected | Reason code, scheme/host class, request ID |
-| mobile.deeplink.association_failed | Platform, domain, association status |
-| mobile.auth.callback.started | Transaction reference, issuer reference |
-| mobile.auth.callback.state_failed | Transaction reference, reason code |
-| mobile.auth.callback.completed | Transaction reference, result |
-| mobile.magic_link.consumed | Token reference, purpose, result |
-| mobile.magic_link.replay_rejected | Token reference, time and source context |
-| mobile.session.created | Subject reference, auth method, session reference |
+| `mobile.deeplink.received` | App version, route class, sanitized source context |
+| `mobile.deeplink.rejected` | Reason code, scheme/host class, request ID |
+| `mobile.deeplink.association_failed` | Platform, domain, association status |
+| `mobile.auth.callback.started` | Transaction reference, issuer reference |
+| `mobile.auth.callback.state_failed` | Transaction reference, reason code |
+| `mobile.auth.callback.completed` | Transaction reference, result |
+| `mobile.magic_link.consumed` | Token reference, purpose, result |
+| `mobile.magic_link.replay_rejected` | Token reference, time and source context |
+| `mobile.session.created` | Subject reference, auth method, session reference |
 
 ### Monitoring
 
-- Tỷ lệ app link association failure;
-- Callback state mismatch;
-- Authorization code exchange failure;
-- Duplicate/replayed callback;
-- Magic link expired/reused;
-- Redirect tới host ngoài allowlist;
-- App version hoặc signing fingerprint bất thường;
-- Tỷ lệ fallback browser/app;
-- Token issuance từ callback bất thường;
-- Deep link mở resource không có quyền.
+- App link association failure rates;
+- Callback `state` mismatches;
+- Authorization code exchange failures;
+- Duplicate/replayed callbacks;
+- Expired/reused magic links;
+- Redirects to hosts outside allowlists;
+- Unusual app versions or signing fingerprints;
+- Browser/app fallback rates;
+- Token issuance from anomalous callbacks;
+- Deep links opening unauthorized resources.
 
-Log cần có correlation ID để điều tra nhưng không lưu URI chứa secret. Dùng route template, host class và token reference thay vì raw query.
+Logs need correlation IDs for investigation without recording URLs containing secrets. Log route templates, host classes, and token references instead of raw queries.
 
-## 18. Threat model: tấn công deep link
+## 18. Threat model: deep link attacks
 
-| Rủi ro | Cách xảy ra | Kiểm soát |
+| Risk | How it occurs | Control |
 | --- | --- | --- |
-| **Custom scheme hijacking** | App khác đăng ký cùng scheme để nhận callback | Verified HTTPS links, PKCE, state, exact redirect |
-| **App impersonation** | App giả mạo handler hoặc UI | Domain association, app signing, transaction verification |
-| **Open redirect** | Link chuyển tới host do attacker kiểm soát | Allowlist, canonicalization, không nhận URL tùy ý |
-| **Authorization code interception** | Code bị app khác đọc qua callback | PKCE S256, short-lived single-use code |
-| **Callback injection** | Gửi callback không có transaction | State/nonce binding, transaction pending check |
-| **Callback replay** | Gửi lại callback đã hoàn tất | Atomic consume và one-time code |
-| **Magic link leakage** | Token lộ trong email/log/history | Opaque single-use token, no-store, redaction, short expiry |
-| **Email scanner prefetch** | Scanner mở link trước user | GET không thực hiện side effect, explicit confirmation |
-| **Parameter pollution** | Duplicate state/code/tenant làm parser khác nhau | Strict parser và reject duplicates |
-| **Host confusion** | Kiểm tra substring thay vì parsed hostname | Exact host validation |
-| **Cross-account confusion** | Link account A dùng trong session B | Subject/tenant transaction binding |
-| **Deferred link abuse** | Install referrer chứa token cũ | Opaque reference, server-side expiry and verification |
-| **Token in fragment/query** | Token bị log hoặc chuyển tiếp | Không đặt bearer token trong URL |
-| **Universal link misconfiguration** | Association file cho path/app quá rộng | Least privilege cho domain/path và monitoring |
-| **AASA/assetlinks takeover** | Domain hosting hoặc DNS bị chiếm | Domain security, TLS, change review |
-| **WebView credential capture** | App thu password IdP trong embedded WebView | External user-agent |
-| **Session fixation** | Callback nâng quyền session cũ | Rotate session ID sau authentication |
-| **Intent spoofing** | App khác gửi intent trực tiếp | Xem intent là untrusted input, verify transaction server-side |
+| **Custom scheme hijacking** | Another app registers the same scheme to receive callbacks | Verified HTTPS links, PKCE, `state`, exact redirect |
+| **App impersonation** | Malicious app spoofs handler or UI | Domain association, app signing, transaction verification |
+| **Open redirect** | Link redirects to attacker-controlled host | Allowlists, canonicalization, reject arbitrary URLs |
+| **Authorization code interception** | Code read by another app via callback | PKCE S256, short-lived single-use codes |
+| **Callback injection** | Sending a callback with no transaction | `state`/`nonce` binding, pending transaction check |
+| **Callback replay** | Resubmitting a completed callback | Atomic consume and single-use codes |
+| **Magic link leakage** | Token exposed in email/logs/history | Opaque single-use tokens, `no-store`, redaction, short expiry |
+| **Email scanner prefetch** | Scanner opens link before user | GET performs no side effects, explicit confirmation |
+| **Parameter pollution** | Duplicate `state`/code/tenant causes parser divergence | Strict parser and reject duplicates |
+| **Host confusion** | Substring check instead of parsed hostname | Exact host validation |
+| **Cross-account confusion** | Account A link used inside session B | Subject/tenant transaction binding |
+| **Deferred link abuse** | Install referrer holds stale token | Opaque reference, server-side expiry and verification |
+| **Token in fragment/query** | Token logged or forwarded | Never place bearer tokens in URLs |
+| **Universal link misconfiguration** | Association file permits overly broad paths/apps | Least privilege for domains/paths and monitoring |
+| **AASA/assetlinks takeover** | Domain hosting or DNS compromised | Domain security, TLS, change review |
+| **WebView credential capture** | App collects IdP password in embedded WebView | External user-agent |
+| **Session fixation** | Callback elevates an old session | Rotate session ID after authentication |
+| **Intent spoofing** | Another app sends intents directly | Treat intents as untrusted input, verify transaction server-side |
 
-## 19. Tình huống thiết kế: đăng nhập app từ email magic link
+## 19. Design scenario: logging into an app from an email magic link
 
-Một ứng dụng bán hàng gửi email chứa link dạng HTTPS. Khi người dùng nhấn, link mở app và tự động đăng nhập. Hệ thống hiện lưu token dạng plaintext trong database, token hết hạn sau một ngày và GET request lập tức consume token. App cũng nhận callback qua custom scheme để hỗ trợ thiết bị cũ.
+A retail app sends emails containing HTTPS links. When tapped, the link opens the app and signs the user in automatically. Currently, the system stores tokens in plaintext in the database, tokens expire after one day, and the GET request consumes the token immediately. The app also accepts custom scheme callbacks for older devices.
 
-### Thiết kế ban đầu có vấn đề
+### Flaws in the initial design
 
-1. Email scanner có thể mở link trước người dùng và làm token mất hiệu lực;
-2. Token có thời hạn dài và được lưu plaintext;
-3. Link có thể bị ghi vào proxy/email/browser log;
-4. Custom scheme có thể bị app khác đăng ký;
-5. Callback không có state hoặc transaction binding;
-6. App có thể đăng nhập account A trong context đang chọn account B;
-7. Token có thể được dùng lại nếu hai request đồng thời cùng đọc trạng thái pending;
-8. Error response tiết lộ email có account hay không.
+1. Email scanners can open the link ahead of the user and invalidate the token;
+2. Tokens have a long lifetime and are stored in plaintext;
+3. Links may be logged in proxy/email/browser logs;
+4. Custom schemes can be registered by other apps;
+5. Callbacks lack `state` or transaction binding;
+6. The app could sign in account A inside a context currently set to account B;
+7. A token could be reused if two concurrent requests read `pending` state simultaneously;
+8. Error responses reveal whether an email has an account.
 
-### Thiết kế lại
+### Redesign
 
-1. Tạo token ngẫu nhiên entropy cao; lưu verifier/hash và token reference ở server.
-2. Gắn token với account, purpose=login, transaction và expiry ngắn theo risk.
-3. Dùng HTTPS Universal Link/App Link đã xác minh domain làm đường chính.
-4. Link GET chỉ tải trang/transaction confirmation; thao tác consume nhạy cảm yêu cầu user action rõ và POST.
-5. Nếu mở app, app gửi opaque token reference/transaction proof tới backend qua TLS để xác minh.
-6. Server consume token bằng thao tác atomic; request thứ hai bị từ chối.
-7. App xác nhận subject/tenant với session context trước khi hoàn tất login.
-8. Với OAuth federation, dùng external user-agent, authorization code + PKCE và state/nonce.
-9. Không đưa access/refresh token vào URI; không log query hoặc fragment.
-10. Nếu fallback custom scheme, vẫn dùng PKCE/state và chỉ chấp nhận callback có transaction đang chờ.
-11. Sau thành công, tạo session mới, revoke session cũ theo policy và thông báo qua kênh phù hợp.
-12. Response công khai không tiết lộ account existence; audit nội bộ giữ reason code.
+1. Generate high-entropy random tokens; store verifiers/hashes and token references server-side.
+2. Bind tokens to account, `purpose=login`, transaction, and short risk-aligned expiry.
+3. Use domain-verified HTTPS Universal Links/App Links as the primary path.
+4. GET loads only the page/transaction confirmation; sensitive consumption requires explicit user action and POST.
+5. When opening the app, the app sends the opaque token reference/transaction proof to the backend over TLS for verification.
+6. The server consumes the token atomically; the second request is rejected.
+7. The app reconciles subject/tenant against session context before finalizing login.
+8. For OAuth federation, use an external user-agent, authorization code + PKCE, and `state`/`nonce`.
+9. Never place access/refresh tokens in URIs; never log queries or fragments.
+10. If falling back to a custom scheme, still enforce PKCE/`state` and accept callbacks only for pending transactions.
+11. Upon success, create a new session, revoke old sessions per policy, and notify via an appropriate channel.
+12. Public responses avoid account enumeration; internal audit logs retain reason codes.
 
-### Kết quả mong đợi
+### Expected outcomes
 
-- Email scanner không tự hoàn tất login;
-- Token bị lộ có thời hạn và phạm vi sử dụng hạn chế;
-- App khác không thể tự hoàn tất callback chỉ bằng cách nhận URL;
-- Link không thể đổi account/tenant tùy ý;
-- Replay đồng thời chỉ có một request thành công;
-- Có thể fallback sang web an toàn nếu app không được cài.
+- Email scanners cannot auto-complete login;
+- Exposed tokens have limited lifetime and scope;
+- Other apps cannot complete callbacks merely by intercepting the URL;
+- Links cannot arbitrarily switch accounts/tenants;
+- Under concurrent replay, only one request succeeds;
+- Safe web fallback works if the app is not installed.
 
-## 20. Bộ kiểm thử chấp nhận
+## 20. Acceptance test suite
 
-| Trường hợp | Cách thử | Kết quả kỳ vọng |
+| Case | How to test | Expected result |
 | --- | --- | --- |
-| Verified Android App Link | Mở HTTPS link trên thiết bị có app đã verify | Mở đúng app/path |
-| Android unverified domain | Mở link khi association không hợp lệ | Không giả định app là handler tin cậy |
-| Android wrong fingerprint | Dùng assetlinks fingerprint sai | Domain verification thất bại |
-| iOS Universal Link | Mở link với AASA/entitlement đúng | Mở đúng app |
-| iOS AASA mismatch | Sai Team ID/Bundle ID/path | Link không được app xử lý như verified |
-| Custom scheme collision | Cài app thử đăng ký cùng scheme | Flow vẫn được bảo vệ bởi PKCE/state; không cấp token cho app không hợp lệ |
-| Wrong scheme | Gửi URI scheme ngoài allowlist | Từ chối |
-| Wrong host | Gửi host gần giống domain tin cậy | Từ chối |
-| Wrong path | Gửi path ngoài callback allowlist | Từ chối hoặc route an toàn |
-| Duplicate state | Gửi state hai lần trong query | Từ chối |
-| Duplicate code | Gửi hai authorization code | Từ chối |
-| Missing transaction | Gửi callback không có login đang chờ | Từ chối |
-| State mismatch | Gửi state khác transaction | Từ chối |
-| State replay | Gửi lại callback đã hoàn tất | Không tạo session mới |
-| Expired transaction | Gửi callback sau TTL | Từ chối |
-| PKCE mismatch | Dùng verifier không khớp challenge | Token endpoint từ chối |
-| Redirect URI mismatch | Dùng URI không khớp registration | Authorization/token flow từ chối |
-| Wrong issuer | Gửi callback từ issuer khác | Từ chối |
-| OIDC nonce mismatch | ID token có nonce sai | Client từ chối |
-| Authorization code replay | Đổi code lần thứ hai | Token endpoint từ chối |
-| Access token in URL | Kiểm tra link/callback | Không có bearer token trong URI |
-| Magic link scanner | GET link tự động như email scanner | Không hoàn tất action nhạy cảm |
-| Magic link consume | User xác nhận link hợp lệ | Token consume đúng một lần |
-| Magic link race | Gửi hai POST đồng thời cùng token | Chỉ một request thành công |
-| Magic link expiry | Dùng link sau expiry | Từ chối |
-| Wrong account context | Dùng link account A khi app đang ở account B | Yêu cầu xác nhận/switch theo policy; không silently link |
-| Open redirect | Đặt return URL tới domain ngoài | Bị từ chối |
-| Host confusion | Dùng attacker.example?next=links.example.com | Bị từ chối |
-| Percent encoding | Thử path/host encoding bất thường | Canonicalization nhất quán, reject ambiguity |
-| Oversized URI | Gửi URI/query quá dài | Từ chối an toàn |
-| Intent spoofing | App khác gửi intent trực tiếp tới exported activity | Không hoàn tất nếu thiếu transaction/proof |
-| App lifecycle replay | Gửi callback sau process recreation | Transaction chỉ được xử lý một lần |
-| App not installed | Mở link trên thiết bị không có app | HTTPS fallback an toàn |
-| Deferred deep link | Cài app sau khi mở link | Server xác minh lại reference/expiry/user intent |
-| Token storage | Kiểm tra storage/log/backup | Token được bảo vệ, không có plaintext log |
-| Referrer leakage | Mở trang landing có token context | Không gửi secret tới third-party resource |
-| Account enumeration | Yêu cầu magic link với email tồn tại/không tồn tại | Response công khai nhất quán |
-| Audit redaction | Kiểm tra event/log | Không có code, token, state hoặc verifier raw |
+| Verified Android App Link | Open HTTPS link on device with verified app | Opens exact app/path |
+| Android unverified domain | Open link when association is invalid | App is not assumed to be a trusted handler |
+| Android wrong fingerprint | Use mismatched `assetlinks` fingerprint | Domain verification fails |
+| iOS Universal Link | Open link with valid AASA/entitlement | Opens exact app |
+| iOS AASA mismatch | Wrong Team ID/Bundle ID/path | Link is not handled by app as verified |
+| Custom scheme collision | Install test app registering same scheme | Flow remains protected by PKCE/`state`; no tokens issued to rogue app |
+| Wrong scheme | Send URI scheme outside allowlist | Reject |
+| Wrong host | Send host resembling trusted domain | Reject |
+| Wrong path | Send path outside callback allowlist | Reject or route safely |
+| Duplicate `state` | Send `state` twice in query | Reject |
+| Duplicate `code` | Send two authorization codes | Reject |
+| Missing transaction | Send callback with no pending login | Reject |
+| `state` mismatch | Send `state` differing from transaction | Reject |
+| `state` replay | Resubmit completed callback | Do not create new session |
+| Expired transaction | Send callback past TTL | Reject |
+| PKCE mismatch | Supply verifier not matching challenge | Token endpoint rejects |
+| Redirect URI mismatch | Use URI not matching registration | Authorization/token flow rejects |
+| Wrong issuer | Send callback from different issuer | Reject |
+| OIDC `nonce` mismatch | ID token contains wrong nonce | Client rejects |
+| Authorization code replay | Exchange code a second time | Token endpoint rejects |
+| Access token in URL | Inspect links/callbacks | No bearer tokens in URIs |
+| Magic link scanner | Automated GET mimicking email scanner | Sensitive action not completed |
+| Magic link consume | User confirms valid link | Token consumed exactly once |
+| Magic link race | Send two concurrent POSTs with same token | Only one request succeeds |
+| Magic link expiry | Use link past expiry | Reject |
+| Wrong account context | Use account A link while app is in account B | Prompt confirmation/switch per policy; never silently link |
+| Open redirect | Set return URL to external domain | Rejected |
+| Host confusion | Use `attacker.example?next=links.example.com` | Rejected |
+| Percent encoding | Try anomalous path/host encodings | Consistent canonicalization, reject ambiguity |
+| Oversized URI | Send overly long URI/query | Safe rejection |
+| Intent spoofing | Another app sends intent directly to exported activity | Does not complete without transaction/proof |
+| App lifecycle replay | Deliver callback after process recreation | Transaction processed at most once |
+| App not installed | Open link on device without app | Safe HTTPS fallback |
+| Deferred deep link | Install app after opening link | Server re-verifies reference/expiry/user intent |
+| Token storage | Inspect storage/logs/backups | Tokens protected, no plaintext logs |
+| Referrer leakage | Open landing page with token context | Secrets not leaked to third-party resources |
+| Account enumeration | Request magic link for existing/non-existing email | Consistent public responses |
+| Audit redaction | Inspect events/logs | No raw codes, tokens, `state`, or verifiers |
 
-Kiểm thử phải chạy trên thiết bị Android/iOS thật, nhiều phiên bản OS, browser, email client và môi trường app chưa cài. Unit test parser không chứng minh domain association, OS routing hoặc callback lifecycle an toàn.
+Testing must run on physical Android/iOS devices across multiple OS versions, browsers, email clients, and uninstalled-app states. Parser unit tests alone do not prove domain association, OS routing, or callback lifecycle safety.
 
-## 21. Checklist triển khai Deep link
+## 21. Deep link implementation checklist
 
-- **Purpose:** Link chỉ điều hướng hay có thể thay đổi trạng thái/xác thực?
-- **Scheme/domain:** Ưu tiên Android App Links/iOS Universal Links cho domain do tổ chức kiểm soát?
-- **Association:** assetlinks/AASA, package/bundle ID, signing fingerprint và path chính xác?
-- **Domain security:** DNS, TLS và hosting association file được bảo vệ?
-- **URI validation:** Scheme, host, path, encoding, duplicate parameter và length được kiểm tra?
-- **Routing:** Deep link không tự cấp quyền; backend xác minh resource authorization?
-- **OAuth:** External user-agent, authorization code, PKCE S256, state, nonce và exact redirect URI?
-- **Callback:** Chỉ chấp nhận transaction pending, đúng issuer/audience và chưa consume?
-- **Custom scheme:** Có collision risk và fallback control phù hợp?
-- **Magic link:** Token entropy cao, purpose-bound, short-lived, single-use và lưu verifier?
-- **Scanner:** GET không thực hiện side effect nhạy cảm; có user confirmation phù hợp?
-- **Token leakage:** Không đặt bearer/refresh token hoặc verifier trong URL/log/analytics?
-- **Open redirect:** Return URL allowlist/canonicalization?
-- **Account context:** Subject/tenant được binding; không tin account ID từ URI?
-- **App lifecycle:** Callback lặp, process restart và concurrent delivery được xử lý?
-- **Storage:** Token/secret lưu trong platform-protected storage và có revocation?
-- **Fallback:** Browser/install/deferred link không tự nâng quyền?
-- **Monitoring:** Có metric cho association failure, callback mismatch, replay và old link usage?
-- **Privacy:** URL query/fragment được redaction; không có third-party script đọc secret?
-- **Testing:** Đã thử hijack, spoof intent, replay, scanner, open redirect, parser ambiguity và OS routing?
+- **Purpose:** Is the link navigation-only or can it alter state/authentication?
+- **Scheme/domain:** Are Android App Links/iOS Universal Links preferred for organization-controlled domains?
+- **Association:** Are `assetlinks`/AASA, package/bundle ID, signing fingerprints, and paths accurate?
+- **Domain security:** Are DNS, TLS, and association file hosting protected?
+- **URI validation:** Are scheme, host, path, encoding, duplicate parameters, and length checked?
+- **Routing:** Deep links never grant permissions; does the backend check resource authorization?
+- **OAuth:** External user-agent, authorization code, PKCE S256, `state`, `nonce`, and exact redirect URI?
+- **Callback:** Accept only pending transactions matching issuer/audience and not yet consumed?
+- **Custom schemes:** Are collision risks and fallback controls addressed?
+- **Magic links:** High-entropy tokens, purpose-bound, short-lived, single-use, verifier stored?
+- **Scanners:** GET executes no sensitive side effects; proper user confirmation exists?
+- **Token leakage:** No bearer/refresh tokens or verifiers in URLs/logs/analytics?
+- **Open redirects:** Return URL allowlisting/canonicalization?
+- **Account context:** Subject/tenant bound; never trust caller-supplied account IDs in URIs?
+- **App lifecycle:** Duplicate callbacks, process restarts, and concurrent deliveries handled?
+- **Storage:** Tokens/secrets kept in platform-protected storage with revocation?
+- **Fallbacks:** Browser/install/deferred links never auto-elevate privileges?
+- **Monitoring:** Metrics for association failures, callback mismatches, replays, and stale link usage?
+- **Privacy:** URL queries/fragments redacted; no third-party scripts reading secrets?
+- **Testing:** Tested hijacking, intent spoofing, replay, scanners, open redirects, parser ambiguity, and OS routing?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Deep link điều hướng khác authentication callback thế nào?
-2. Vì sao custom URL scheme có nguy cơ bị app khác chiếm?
-3. Android App Links và iOS Universal Links xác minh quan hệ app/domain bằng cách nào?
-4. Verified app link có chứng minh người dùng được phép xem resource không?
-5. Vì sao native app không thể giữ client secret như confidential server?
-6. PKCE và state giải quyết hai rủi ro khác nhau nào?
-7. OIDC nonce có vai trò gì trong callback?
-8. Vì sao không nên đặt access token trong URL?
-9. Email scanner có thể làm hỏng magic link nếu GET thực hiện side effect như thế nào?
-10. Vì sao one-time token phải được consume atomically?
-11. Deep-link router cần xử lý duplicate parameter và host confusion ra sao?
-12. Khi app chưa cài, fallback/deferred link cần xác minh lại điều gì?
+1. How do navigation deep links differ from authentication callbacks?
+2. Why are custom URL schemes vulnerable to hijacking by other apps?
+3. How do Android App Links and iOS Universal Links verify the app/domain relationship?
+4. Does a verified app link prove the user is authorized to view a resource?
+5. Why can native apps not hold client secrets like confidential servers?
+6. What two distinct risks do PKCE and `state` solve?
+7. What role does OIDC `nonce` play in callbacks?
+8. Why should access tokens not be placed in URLs?
+9. How can email scanners break magic links if GET executes side effects?
+10. Why must single-use tokens be consumed atomically?
+11. How should a deep-link router handle duplicate parameters and host confusion?
+12. When the app is not installed, what must fallback/deferred links re-verify?
 
-## Kết luận
+## Conclusion
 
-**Deep link là input đến từ bên ngoài ứng dụng và phải được xem là không tin cậy cho tới khi được xác minh theo đúng transaction.** Với link điều hướng, app cần parse URI an toàn và backend vẫn phải kiểm tra authorization. Với authentication callback, ưu tiên Android App Links/iOS Universal Links đã xác minh domain; dùng external user-agent, exact redirect URI, authorization code + PKCE, state/nonce và one-time transaction. Magic link/recovery link cần token entropy cao, gắn purpose/account, expiry ngắn, single-use và không thực hiện side effect chỉ vì một GET bị email scanner mở. Không đưa bearer token vào URL, không cho redirect tùy ý và không tin account/tenant do caller truyền. Rotation/revocation, app lifecycle, fallback, audit và kiểm thử trên thiết bị thật hoàn thiện ranh giới bảo vệ giữa browser, hệ điều hành, mobile app và backend.
+**Deep links arrive from outside the application and must be treated as untrusted input until verified against the exact transaction.** For navigation links, apps must parse URIs safely and the backend must still verify authorization. For authentication callbacks, prefer domain-verified Android App Links/iOS Universal Links; use an external user-agent, exact redirect URIs, authorization code + PKCE, `state`/`nonce`, and single-use transactions. Magic/recovery links require high-entropy tokens, purpose/account binding, short expiry, single-use semantics, and no side effects on GET requests opened by email scanners. Never place bearer tokens in URLs, disallow arbitrary redirects, and never trust caller-passed accounts/tenants. Rotation/revocation, app lifecycle handling, fallbacks, auditing, and testing on physical devices complete the defense boundary across the browser, operating system, mobile app, and backend.

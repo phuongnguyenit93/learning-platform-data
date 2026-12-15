@@ -1,129 +1,129 @@
-# Disable dangerous helper: vô hiệu hóa helper nguy hiểm để phòng Template Injection
+# Disable dangerous helpers: disabling risky helpers to prevent Template Injection
 
-Một hệ thống gửi email, dựng báo cáo, tạo hóa đơn hoặc hiển thị trang web thường sử dụng **template engine**. Template chứa bố cục do ứng dụng định nghĩa, còn tên khách hàng, giá tiền và trạng thái đơn hàng được đưa vào như **dữ liệu**. Để hỗ trợ tái sử dụng, nhiều engine có **helper**, **filter**, **function**, **global**, **tag**, **extension** hoặc cơ chế gọi phương thức từ template.
+A system that sends emails, builds reports, generates invoices, or renders web pages typically uses a **template engine**. A template contains an application-defined layout, while customer names, prices, and order statuses are supplied as **data**. To support reuse, many engines provide **helpers**, **filters**, **functions**, **globals**, **tags**, **extensions**, or mechanisms to invoke methods from templates.
 
-Những điểm mở rộng này rất hữu ích, nhưng cũng là nguồn tăng quyền đáng kể: một helper có thể truy cập filesystem, gọi dịch vụ mạng, chạy câu lệnh, đọc cấu hình, truy cập database, diễn giải chuỗi thành biểu thức mới hoặc trả HTML được đánh dấu “an toàn”. Nếu người dùng được kiểm soát **template source** hoặc lựa chọn helper tùy ý, dữ liệu không tin cậy có thể trở thành **cú pháp và lời gọi có đặc quyền**.
+These extension points are useful, yet also a major source of privilege escalation: a helper may access the filesystem, call network services, run commands, read configurations, query databases, interpret strings as new expressions, or return HTML marked "safe." If users can control **template source** or pick helpers arbitrarily, untrusted data can become **privileged syntax and invocations**.
 
-**Disable dangerous helper** nghĩa là **không đăng ký, gỡ bỏ hoặc chặn khả năng gọi những helper không cần thiết, có side effect hoặc vượt quyền của trường hợp sử dụng**. Đây là một lớp phòng vệ quan trọng chống **Server-Side Template Injection (SSTI)** và các lỗi liên quan như expression injection, file disclosure, SSRF, command execution, rò rỉ dữ liệu, XSS và từ chối dịch vụ.
+**Disable dangerous helpers** means **not registering, removing, or blocking the ability to call unnecessary helpers that have side effects or exceed the use case's privileges**. This is an important defensive layer against **Server-Side Template Injection (SSTI)** and related flaws like expression injection, file disclosure, SSRF, command execution, data leaks, XSS, and denial of service.
 
-Tuy nhiên, **chỉ xóa một helper có tên nguy hiểm không đủ để biến template engine thành sandbox**. Bài học này tập trung vào thiết kế **helper allowlist**, tách template đáng tin khỏi dữ liệu chưa tin cậy, kiểm soát evaluation context, bảo vệ output và kiểm thử những khả năng không mong muốn của engine.
+However, **merely removing a helper with a dangerous name is insufficient to turn a template engine into a sandbox**. This lesson focuses on designing a **helper allowlist**, separating trusted templates from untrusted data, controlling evaluation contexts, protecting outputs, and testing unintended engine capabilities.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích helper/filter/global/function là gì và vì sao chúng là **capabilities** của template.
-- Phân biệt **SSTI**, **expression-language injection**, **XSS**, **unsafe template selection** và **second-order injection**.
-- Xác định helper nguy hiểm qua khả năng truy cập hệ điều hành, mạng, database, secret, đánh giá code và đánh dấu HTML tin cậy.
-- Thiết kế registry chỉ có các **helper thuần, có kiểu, giới hạn tài nguyên và không có side effect**.
-- Cấu hình một số engine như Jinja2 và Handlebars theo hướng **template source đáng tin + data context tối thiểu**.
-- Hiểu giới hạn của sandbox, escaping, autoescape, helper removal, quyền filesystem/network và việc chỉ dựa vào blacklist.
-- Kiểm thử rằng helper ngoài allowlist **không thể được gọi qua mọi đường thực thi** và không có side effect khi input không hợp lệ.
-- Lập checklist review khi thay đổi thư viện, plugin, runtime, template, include/partial hoặc dữ liệu đã lưu.
+- Explain what helpers/filters/globals/functions are and why they represent template **capabilities**.
+- Distinguish **SSTI**, **expression-language injection**, **XSS**, **unsafe template selection**, and **second-order injection**.
+- Identify dangerous helpers through their ability to access OS, network, database, secrets, evaluate code, and mark HTML as trusted.
+- Design a registry containing strictly **pure, typed, resource-bounded, side-effect-free helpers**.
+- Configure engines such as Jinja2 and Handlebars toward **trusted template source + minimal data context**.
+- Understand limits of sandboxes, escaping, autoescape, helper removal, filesystem/network permissions, and relying solely on blacklists.
+- Test that helpers outside the allowlist **cannot be invoked through any execution path** and produce no side effects on invalid input.
+- Build a review checklist for changes to libraries, plugins, runtimes, templates, includes/partials, or stored data.
 
-## 2. Template helper thực chất là gì?
+## 2. What actually is a template helper?
 
-Template thường có các vị trí thế biến:
+Templates typically have variable substitution slots:
 
 ~~~html
-<p>Xin chào {{ customerName }}</p>
-<p>Thành tiền: {{ formatMoney(totalCents) }}</p>
+<p>Hello {{ customerName }}</p>
+<p>Amount: {{ formatMoney(totalCents) }}</p>
 ~~~
 
-Đây là cú pháp minh họa; cú pháp thực tế phụ thuộc engine. **customerName** là dữ liệu. **formatMoney** là một helper có thể được gọi trong lúc template được render.
+This syntax is illustrative; actual syntax depends on the engine. **customerName** is data. **formatMoney** is a helper callable while the template is rendered.
 
-Helper hợp lệ có thể:
+A valid helper might:
 
-- Định dạng số và tiền.
-- Định dạng ngày tháng theo locale đã định.
-- Chuyển một enum trạng thái thành nhãn hiển thị.
-- Tạo URL nội bộ từ một ID đã được kiểm tra.
-- Chọn một chuỗi bản địa hóa từ bộ catalog cố định.
-- Làm phép tính thuần với đầu vào có kiểu.
+- Format numbers and currency.
+- Format dates according to a defined locale.
+- Translate a status enum into a display label.
+- Generate an internal URL from a validated ID.
+- Pick a localized string from a fixed catalog.
+- Perform pure calculations on typed inputs.
 
-Nhưng template engine có thể còn cung cấp:
+Yet template engines may also provide:
 
-- Gọi method của object trong context.
-- Đọc biến global hoặc trạng thái ứng dụng.
-- Truy cập helper đã đăng ký bởi framework/plugin.
-- Nạp include/partial/template khác theo tên.
-- Biến một giá trị thành HTML không escape.
-- Sử dụng biểu thức hoặc filter có khả năng truy cập dữ liệu/IO.
+- Calling methods on objects in context.
+- Reading global variables or application state.
+- Accessing helpers registered by frameworks/plugins.
+- Loading other includes/partials/templates by name.
+- Turning a value into unescaped HTML.
+- Using expressions or filters capable of data/I/O access.
 
-**Không phải mọi engine đều dùng từ “helper”.** Jinja2 thường nói tới globals, filters, tests; Handlebars có helpers và partials; Twig có functions/filters/tags; hệ thống Java có expression objects, beans, method invocation; một số CMS có shortcodes và plugins. Khi review, cần tìm **mọi khả năng mà template có thể kích hoạt**, không chỉ API có chữ helper.
+**Not every engine uses the word "helper."** Jinja2 typically speaks of globals, filters, and tests; Handlebars has helpers and partials; Twig has functions/filters/tags; Java systems have expression objects, beans, and method invocations; some CMSs have shortcodes and plugins. During review, look for **every capability a template can trigger**, not only APIs named helper.
 
-### 2.1. Helper là một capability
+### 2.1. A helper is a capability
 
-Giả sử một helper có tác dụng:
+Suppose a helper performs:
 
 ~~~python
-# Đây là ví dụ về helper KHÔNG NÊN expose cho template.
+# Example of a helper that SHOULD NOT be exposed to templates.
 def unsafe_read_file(path: str) -> str:
     return open(path, encoding="utf-8").read()
 ~~~
 
-Nếu template được gọi helper này với một đường dẫn do người dùng chọn, template có khả năng đọc file với **quyền của process đang render**. Rủi ro không nằm ở tên **unsafe_read_file**, mà ở **năng lực IO** mà helper cấp.
+If a template can call this helper with a user-chosen path, the template gains the ability to read files with **the privileges of the rendering process**. The risk does not lie in the name **unsafe_read_file**, but in the **I/O capability** granted by the helper.
 
-Tương tự, một helper truy vấn database hoặc gửi HTTP request có thể gây lộ dữ liệu và SSRF dù tên của nó chỉ là **lookup**, **fetch**, **resolve** hoặc **formatExtended**.
+Similarly, a helper that queries a database or sends HTTP requests can cause data disclosure and SSRF even if its name is merely **lookup**, **fetch**, **resolve**, or **formatExtended**.
 
-**Nguyên tắc:** Mỗi callable được expose trong template context phải được review như một **quyền**. Nếu không cần quyền đó để hiển thị dữ liệu, không đưa callable vào template engine.
+**Principle:** Every callable exposed in template context must be reviewed as a **privilege**. If that privilege is unneeded for displaying data, do not place the callable into the template engine.
 
-### 2.2. Template source và template data khác nhau
+### 2.2. Template source and template data differ
 
-| Đối tượng | Ai sở hữu? | Vai trò mong muốn |
+| Item | Who owns it? | Intended role |
 | --- | --- | --- |
-| Template source | Developer hoặc hệ thống phát hành đáng tin | Quyết định cấu trúc render |
-| Placeholder/value | User, database, partner, API | Chỉ là dữ liệu hiển thị |
-| Helper registry | Backend/engine configuration được kiểm soát | Quyết định những hàm template được gọi |
-| Render context | Backend tạo từ data view được phép | Chỉ chứa các giá trị cần thiết |
-| Template name | Server map từ enum hoặc ID được cấp quyền | Chọn một mẫu đã được phép |
-| Template output | Dữ liệu được tạo ra | Cần encode/validate theo nơi sử dụng |
+| Template source | Developer or trusted release system | Governs render structure |
+| Placeholder/value | User, database, partner, API | Strictly display data |
+| Helper registry | Controlled backend/engine config | Governs which functions templates may call |
+| Render context | Backend-constructed from allowed data view | Holds only required values |
+| Template name | Server-mapped from enum or authorized ID | Picks an approved template |
+| Template output | Generated data | Must be encoded/validated for destination |
 
-SSTI thường xuất hiện khi **template source** bị điều khiển bởi nguồn không tin cậy hoặc khi ứng dụng tự ghép dữ liệu vào template source trước khi compile.
+SSTI typically occurs when **template source** is controlled by an untrusted origin or when an application concatenates data into template source before compiling.
 
-## 3. Đường đi từ dữ liệu đến helper nguy hiểm
+## 3. Path from data to dangerous helpers
 
 ~~~mermaid
 flowchart TD
-    A["HTTP, form, webhook, saved template,<br/>queue hoặc cấu hình từ partner"] --> B["Parse và xác thực dữ liệu"]
-    B --> C{"Input được dùng ở đâu?"}
-    C --> D["Dữ liệu render: bind vào<br/>template do server sở hữu"]
-    C --> E["Template source/expression<br/>do người dùng điều khiển"]
-    E --> F["Template engine phân tích<br/>cú pháp và gọi helper"]
+    A["HTTP, form, webhook, saved template,<br/>queue, or partner config"] --> B["Parse and validate data"]
+    B --> C{"Where is input used?"}
+    C --> D["Render data: bound into<br/>server-owned template"]
+    C --> E["Template source/expression<br/>controlled by user"]
+    E --> F["Template engine parses<br/>syntax and calls helper"]
     F --> G["Helper registry / context<br/>function, filter, object method"]
-    G --> H["Filesystem / network / database<br/>secret / command / HTML"]
-    D --> I["Output encoding theo context"]
+    G --> H["Filesystem / network / database<br/>secrets / commands / HTML"]
+    D --> I["Contextual output encoding"]
     H --> I
-    X["Phòng vệ: source cố định,<br/>allowlist helper, sandbox và quyền tối thiểu"] -.-> F
+    X["Defense: fixed source,<br/>helper allowlist, sandbox, and least privilege"] -.-> F
 ~~~
 
-Các thành phần cần kiểm tra:
+Components to inspect:
 
-1. **Source:** nội dung từ user, CMS editor, partner template, saved email body, hoặc trường JSON được ghép vào template.
-2. **Compiler/evaluator:** engine nào compile template? Có compile lại chuỗi ở bước khác không?
-3. **Context:** template thấy những biến, object và callable nào?
-4. **Registry:** có helper/filter/global mặc định, helper do app đăng ký, plugin hoặc extension nào?
-5. **Privilege:** những callable đó chạy với database/cloud/service credentials nào?
-6. **Output:** nội dung được gửi sang HTML, email, PDF, JavaScript, shell hay một hệ thống khác?
-7. **Resource:** có giới hạn thời gian render, số lần gọi helper, độ sâu include, kích thước output không?
+1. **Source:** content from users, CMS editors, partner templates, saved email bodies, or JSON fields concatenated into templates.
+2. **Compiler/evaluator:** which engine compiles the template? Are strings recompiled in another step?
+3. **Context:** which variables, objects, and callables can the template see?
+4. **Registry:** what default helpers/filters/globals, app-registered helpers, plugins, or extensions exist?
+5. **Privilege:** under which database/cloud/service credentials do those callables run?
+6. **Output:** is content sent to HTML, email, PDF, JavaScript, shell, or another system?
+7. **Resources:** are render time, helper call count, include depth, and output size bounded?
 
-Nếu template source chỉ do server quản lý và value được bind đúng, người dùng không tự động có quyền gọi helper qua việc nhập ký tự giống template syntax. Nếu ứng dụng **compile lại** nội dung người dùng như template, ranh giới có thể bị phá.
+If template source is solely server-managed and values are bound properly, users do not automatically gain rights to invoke helpers by typing template-like characters. If the application **recompiles** user content as a template, the boundary can break.
 
-## 4. Nhận diện Server-Side Template Injection
+## 4. Identifying Server-Side Template Injection
 
-Ví dụ với Jinja2/Python:
+Example with Jinja2/Python:
 
 ~~~python
 from jinja2 import Template
 
-# KHÔNG AN TOÀN nếu template_source được lấy từ request.
+# UNSAFE if template_source comes from a request.
 def unsafe_preview(template_source: str, context: dict):
     return Template(template_source).render(**context)
 ~~~
 
-Một người dùng được nhập thông tin cá nhân, nhưng backend lại gọi **Template(userText)** để biên dịch toàn bộ văn bản như template. Nếu engine cho phép biểu thức, helper hoặc property access, đây có thể là một SSTI sink.
+A user is supposed to enter personal info, yet the backend calls **Template(userText)** to compile the whole text as a template. If the engine allows expressions, helpers, or property access, this can be an SSTI sink.
 
-Thiết kế an toàn hơn khi mẫu được sở hữu bởi ứng dụng:
+Safer design when the template is application-owned:
 
 ~~~python
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -133,86 +133,86 @@ env = Environment(
     autoescape=select_autoescape(["html", "xml"])
 )
 
-template = env.get_template("welcome.html")  # tên do server chọn
+template = env.get_template("welcome.html")  # server-chosen name
 html_output = template.render(customer_name=validated_display_name)
 ~~~
 
-Trong ví dụ an toàn hơn, **customer_name** được truyền như một biến; nó không được compile thành cú pháp Jinja2 mới.
+In the safer example, **customer_name** is passed as a variable; it is not compiled into new Jinja2 syntax.
 
-**Điểm cần phân biệt:** nếu một developer cố ý tạo template động từ các đoạn có dữ liệu:
+**Distinction to make:** if a developer intentionally constructs dynamic templates from fragments containing data:
 
 ~~~python
-# KHÔNG AN TOÀN: ghép userText vào SOURCE trước khi render.
-template_source = "<p>Xin chào " + user_text + "</p>"
+# UNSAFE: concatenating userText into SOURCE before rendering.
+template_source = "<p>Hello " + user_text + "</p>"
 html_output = env.from_string(template_source).render()
 ~~~
 
-thì escaping HTML sau đó không chữa được việc input đã bị **template engine** phân tích trước đó.
+then subsequent HTML escaping cannot undo the fact that input was already parsed by the **template engine**.
 
-### 4.1. Test đơn giản về trust boundary
+### 4.1. Simple trust boundary test
 
-Với dữ liệu:
+With data:
 
 ~~~text
-Người dùng nhập:
-  Xin chào {{ name }}
+User enters:
+  Hello {{ name }}
 ~~~
 
-Ứng dụng có chức năng **lưu lời nhắn thuần văn bản** nên hiển thị chính xác nội dung mà người dùng nhập (với HTML encoding khi render), không tự coi cặp dấu ngoặc là cú pháp template.
+An application meant to **save plain-text messages** should display the exact content entered by the user (with HTML encoding on render), without treating the braces as template syntax.
 
-Nếu hệ thống thay **{{ name }}** thành một biến trong context, đó là tín hiệu người dùng đã điều khiển **template source** hoặc có bước render lặp lại. Điều này cần được điều tra, nhưng **không tự chứng minh có thể thực thi code**: rủi ro thực tế còn phụ thuộc engine, registry, context và quyền.
+If the system replaces **{{ name }}** with a context variable, that signals the user controlled **template source** or a double-render step exists. This must be investigated, though **it does not by itself prove code execution**: actual risk depends on the engine, registry, context, and privileges.
 
-## 5. Phân loại dangerous helper theo năng lực
+## 5. Classifying dangerous helpers by capability
 
-| Loại helper/capability | Ví dụ hành vi | Rủi ro |
+| Helper/capability class | Behavior example | Risk |
 | --- | --- | --- |
-| **OS/process execution** | Chạy chương trình hoặc shell command | Command injection, thay đổi hệ thống |
-| **Filesystem IO** | Đọc/ghi file tùy path | Rò rỉ secret, ghi đè dữ liệu |
-| **Network/HTTP** | Gửi request đến URL tùy ý | SSRF, truy cập mạng nội bộ, exfiltration |
-| **Database/query** | Chạy truy vấn từ string | SQL/NoSQL injection, vượt quyền dữ liệu |
-| **Dynamic evaluation** | Eval/compile code hoặc template mới | Code injection, sandbox bypass |
-| **Reflection/object traversal** | Gọi method, class, property tùy ý | Truy cập API không được công bố |
-| **Raw HTML/trust markers** | Đánh dấu output “safe”, bỏ escaping | XSS, HTML injection |
-| **Dynamic include/partial** | Chọn tệp/template theo tên bất kỳ | Đọc template nhạy cảm, thông tin ngoài quyền |
-| **Secret/config access** | Truy cập env, token, key hoặc service container | Lộ credential |
-| **Heavy computation** | Regex, recursion, vòng lặp lớn, tạo output khổng lồ | CPU/memory DoS |
-| **Write/action helpers** | Gửi email, ghi file, cập nhật trạng thái | Side effect không được ủy quyền |
+| **OS/process execution** | Runs programs or shell commands | Command injection, system modification |
+| **Filesystem I/O** | Reads/writes arbitrary file paths | Secret leaks, data overwriting |
+| **Network/HTTP** | Sends requests to arbitrary URLs | SSRF, internal network access, exfiltration |
+| **Database/query** | Executes queries from strings | SQL/NoSQL injection, unauthorized data access |
+| **Dynamic evaluation** | Evals/compiles code or new templates | Code injection, sandbox bypass |
+| **Reflection/object traversal** | Invokes arbitrary methods, classes, properties | Access to unpublished APIs |
+| **Raw HTML/trust markers** | Marks output "safe", bypasses escaping | XSS, HTML injection |
+| **Dynamic include/partial** | Chooses files/templates by arbitrary names | Reading sensitive templates, unauthorized info |
+| **Secret/config access** | Accesses env, tokens, keys, or service containers | Credential exposure |
+| **Heavy computation** | Regex, recursion, large loops, huge outputs | CPU/memory DoS |
+| **Write/action helpers** | Sends emails, writes files, updates state | Unauthorized side effects |
 
-**Một helper không nguy hiểm chỉ vì tên chứa “file” hoặc “fetch”.** Quyết định phải dựa trên **hành vi thực**, kiểu argument, những đối tượng nó sử dụng, quyền của process và độ tin cậy của template source.
+**A helper is not dangerous solely because its name contains "file" or "fetch."** Decisions must be based on **actual behavior**, argument types, used objects, process privileges, and template source trustworthiness.
 
-### 5.1. Helper đọc dữ liệu cũng cần kiểm tra quyền
+### 5.1. Data-reading helpers still need authorization checks
 
-Giả sử một helper có tên **loadCustomer(customerId)**. Nếu nó dùng service account đọc được mọi tenant và nhận ID từ template, một template bất thường có thể truy cập khách hàng ngoài quyền. Đây có thể là **authorization flaw**, kể cả khi helper không thực thi mã hệ điều hành.
+Suppose a helper named **loadCustomer(customerId)** exists. If it uses a service account able to read all tenants and accepts IDs from templates, an abnormal template can access customers outside its permissions. That can be an **authorization flaw**, even if the helper executes no OS code.
 
-Lớp bảo vệ gồm:
+Protective layers include:
 
-- Không expose helper đó nếu template không cần.
-- Nếu cần, thay bằng backend tải dữ liệu đã kiểm tra quyền **trước khi render**.
-- Chỉ chuyển một **view/DTO tối thiểu** vào context.
-- Áp authorization tại nơi truy xuất dữ liệu, không suy luận từ ID trong template.
+- Do not expose that helper if the template does not need it.
+- If needed, instead have the backend load authorized data **before rendering**.
+- Pass only a **minimal view/DTO** into context.
+- Enforce authorization where data is retrieved, rather than inferring from IDs inside templates.
 
-### 5.2. Helper đánh dấu “safe” có thể nguy hiểm dù không gọi IO
+### 5.2. Helpers marking output "safe" can be dangerous without any I/O
 
-Một helper trả lại string nhưng đánh dấu là **trusted HTML** có thể bỏ qua autoescaping. Nếu string chứa dữ liệu user, output có thể trở thành markup/script trong browser.
+A helper returning a string marked as **trusted HTML** can bypass autoescaping. If the string holds user data, output can become active markup/script in browsers.
 
-Đây là **XSS**, không nhất thiết là SSTI. Một cấu hình phòng SSTI tốt vẫn phải tránh việc trao quyền tắt HTML escaping cho dữ liệu chưa tin cậy.
+This is **XSS**, not necessarily SSTI. A good anti-SSTI configuration must still avoid granting permission to disable HTML escaping for untrusted data.
 
-### 5.3. Helper thuần cũng cần giới hạn tài nguyên
+### 5.3. Pure helpers also need resource bounds
 
-Một helper chỉ làm tính toán hoặc format nhưng cho phép input cực dài, recursion hoặc regex nặng có thể gây DoS. Tính **pure** là điều kiện tốt, nhưng còn phải có **bounded cost** và kiểm soát kiểu.
+A helper performing only calculations or formatting yet permitting massive inputs, recursion, or heavy regexes can cause DoS. Being **pure** is a good prerequisite, yet must pair with **bounded cost** and type controls.
 
-## 6. Chiến lược ưu tiên: không để user gửi template source
+## 6. Priority strategy: do not let users send template source
 
-Đối với email xác nhận, hóa đơn, trang chi tiết đơn hàng hay nội dung thông báo, backend thường đã biết mẫu nào cần render. Khi đó:
+For confirmation emails, invoices, order detail pages, or notifications, the backend usually already knows which template to render. Then:
 
-1. Template được lưu trong thư mục hoặc artifact phát hành đáng tin cậy.
-2. Client chỉ gửi **ID nghiệp vụ**, dữ liệu hoặc lựa chọn mẫu đã allowlist.
-3. Backend nạp template theo một khóa cố định do server ánh xạ.
-4. Backend tạo context tối thiểu từ dữ liệu đã kiểm tra quyền.
-5. Render một lần, không compile lại nội dung đã render.
-6. Encode/escape theo ngữ cảnh đầu ra và kiểm thử.
+1. Templates are stored in a trusted directory or release artifact.
+2. Clients send only **business IDs**, data, or allowlisted template choices.
+3. Backend loads the template by a server-mapped fixed key.
+4. Backend constructs a minimal context from authorized data.
+5. Render once, without recompiling rendered content.
+6. Encode/escape per output context and test.
 
-Một API như:
+An API like:
 
 ~~~json
 {
@@ -221,124 +221,124 @@ Một API như:
 }
 ~~~
 
-nên map **invoice** sang một template ID cụ thể:
+should map **invoice** to a specific template ID:
 
 ~~~text
 invoice -> billing/invoice.html
 receipt -> billing/receipt.html
 ~~~
 
-Không cho client gửi đường dẫn như **../../secrets**, tên template thuộc nhóm khác hoặc nguyên nội dung template source.
+Do not let clients send paths like **../../secrets**, template names belonging to other groups, or raw template source content.
 
-### 6.1. Không biến user text thành template source
+### 6.1. Do not turn user text into template source
 
-Bài toán: người dùng nhập lời nhắn cho email.
+Problem: a user enters a note for an email.
 
-**Sai:** Nối lời nhắn vào template source rồi compile toàn bộ email.
+**Wrong:** Concatenating the note into template source and compiling the entire email.
 
-**Đúng hướng:** Giữ mẫu:
+**Right direction:** Keep the template:
 
 ~~~html
-<p>Lời nhắn:</p>
+<p>Note:</p>
 <div>{{ message }}</div>
 ~~~
 
-và truyền **message** như một giá trị string. Nếu engine dùng syntax khác, dùng API binding tương ứng. Cần bật autoescape cho output HTML và không ép value sang safe markup nếu chưa qua chính sách xử lý rich text phù hợp.
+and pass **message** as a string value. If the engine uses different syntax, use the corresponding binding API. Enable autoescape for HTML output and do not coerce values to safe markup without a proper rich-text handling policy.
 
-### 6.2. Chọn một template cố định thay vì sửa helper registry mỗi request
+### 6.2. Pick fixed templates instead of mutating the helper registry per request
 
-Một số hệ thống cho mỗi user được “bật/tắt helper” bằng cách thêm/xóa helper trên registry global ngay khi request đến. Cách này dễ gây **race** và rò rỉ quyền giữa request:
+Some systems let each user "toggle helpers" by adding/removing helpers on a global registry right as requests arrive. This risks **races** and privilege leaks across requests:
 
 ~~~text
-Request A (admin) bật helper nội bộ
-        ├── render đang chạy
-Request B (user) dùng cùng môi trường engine
-        └── bất ngờ thấy helper vừa được bật
+Request A (admin) enables internal helper
+        ├── render running
+Request B (user) uses same engine environment
+        └── unexpectedly sees newly enabled helper
 ~~~
 
-Hãy tạo **engine instance/policy riêng** theo trust level hoặc use case, cấu hình registry một lần trước khi phục vụ request, và không để user cập nhật registry toàn cục.
+Create **dedicated engine instances/policies** per trust level or use case, configure registries once before serving requests, and never let users mutate global registries.
 
-## 7. Quy trình vô hiệu hóa helper nguy hiểm
+## 7. Process for disabling dangerous helpers
 
-### Bước 1: Lập inventory toàn bộ điểm mở rộng
+### Step 1: Inventory all extension points
 
-Cần tìm:
+Look for:
 
-- Helper do ứng dụng đăng ký trực tiếp.
-- Helper mặc định của engine.
+- Application-registered helpers directly.
+- Engine built-in helpers.
 - Filters, tests, globals, tags, custom functions.
-- Plugins, extensions và middleware tự đăng ký.
-- Helpers import từ shared library.
-- Helper được tạo/khai báo lúc runtime bởi module khác.
-- Objects trong context có method/property getter gọi được.
-- Include/partial/template lookup và custom loader.
-- Các cơ chế **safe/escape bypass**.
+- Plugins, extensions, and middleware auto-registering capabilities.
+- Helpers imported from shared libraries.
+- Helpers created/declared at runtime by other modules.
+- Context objects having callable methods/property getters.
+- Includes/partials/template lookups and custom loaders.
+- **Safe/escape bypass** mechanisms.
 
-Không chỉ tìm các hàm có tên **registerHelper**; từng engine có nhiều cách đưa khả năng vào template.
+Do not search solely for functions named **registerHelper**; each engine has multiple ways to inject capabilities into templates.
 
-### Bước 2: Gắn mức độ tin cậy cho từng use case
+### Step 2: Assign trust levels per use case
 
-| Use case | Template source | Context | Mức kiểm soát cần thiết |
+| Use case | Template source | Context | Required control level |
 | --- | --- | --- | --- |
-| Hóa đơn từ repo | Đáng tin | Dữ liệu customer/invoice | Escape output, context tối thiểu |
-| Email thông báo server-owned | Đáng tin | Dữ liệu nghiệp vụ | Helper pure allowlist |
-| Giao diện preview CMS editor | Có thể do user chỉnh | Dữ liệu preview | Tách trust level, hạn chế engine |
-| Partner-supplied template | Không tin cậy | Dữ liệu partner/khách hàng | Không chạy evaluator tổng quát trên server |
-| Rule/template lưu DB từ user | Không tin cậy dù đã lưu | Context tại thời điểm render | Revalidate và versioned policy |
+| Invoice from repo | Trusted | Customer/invoice data | Output escaping, minimal context |
+| Server-owned notification email | Trusted | Business data | Pure helper allowlist |
+| CMS editor preview UI | User-editable | Preview data | Separate trust level, restrict engine |
+| Partner-supplied template | Untrusted | Partner/customer data | Do not run general-purpose evaluator on server |
+| User DB-stored rule/template | Untrusted despite storage | Render-time context | Revalidate and versioned policy |
 
-### Bước 3: Phân loại helper theo capability
+### Step 3: Classify helpers by capability
 
-Với mỗi helper, xác định:
+For each helper, determine:
 
-- Nhận những tham số nào? Có kiểm tra type, range, length?
-- Có gọi file, network, database, shell, eval hay reflection?
-- Có access đến object trong application container không?
-- Có trả raw HTML hoặc đối tượng đã đánh dấu safe không?
-- Có thể tạo vòng lặp/recursive call hay đọc dữ liệu khối lượng lớn?
-- Có phụ thuộc vào identity, tenant, role và transaction?
-- Có thể được gọi từ template source do user kiểm soát không?
+- What parameters does it accept? Are type, range, and length checked?
+- Does it invoke files, networks, databases, shells, eval, or reflection?
+- Does it access objects in the application container?
+- Does it return raw HTML or objects marked safe?
+- Can it cause loops/recursive calls or read massive data volumes?
+- Does it depend on identity, tenant, role, and transaction?
+- Can it be invoked from a user-controlled template source?
 
-### Bước 4: Đổi từ “deny nguy hiểm” sang “allow cần thiết”
+### Step 4: Shift from "deny dangerous" to "allow necessary"
 
-Không duy trì một danh sách tên cấm ngắn như **exec**, **shell**, **readFile** rồi mặc định chấp nhận mọi helper còn lại. Một plugin mới có thể đăng ký helper có quyền tương đương nhưng tên khác.
+Do not maintain a short denylist of names like **exec**, **shell**, **readFile** while accepting every other helper by default. A new plugin might register a helper with equivalent privileges under a different name.
 
-**An toàn hơn:** Với use case cụ thể, tạo registry mới chỉ có 1–3 helper thực sự cần, ví dụ **formatMoney**, **localizeLabel**, **formatDate**. Các helper không được khai báo có chủ đích sẽ không tồn tại trong context.
+**Safer:** For a specific use case, build a fresh registry with strictly the 1–3 helpers actually needed, such as **formatMoney**, **localizeLabel**, **formatDate**. Unintentionally undeclared helpers simply will not exist in context.
 
-### Bước 5: Gỡ helper khỏi engine instance được phục vụ
+### Step 5: Remove helpers from served engine instances
 
-Tùy engine, có thể unregister, xóa khỏi globals/filters hoặc không đăng ký ngay từ đầu. Kiểm tra:
+Depending on the engine, unregister, delete from globals/filters, or avoid registering from the start. Verify:
 
-- Helper có bị engine/plugin tự đăng ký lại sau khởi tạo không?
-- Template đã compile/cache từ trước có giữ tham chiếu callable không?
-- Có shared instance khác vẫn expose helper không?
-- Các nhánh render email, PDF, notification, preview có dùng cùng cấu hình không?
-- Một context object có thể gọi chức năng tương đương dù helper đã bị xóa không?
+- Does the engine/plugin re-register the helper after initialization?
+- Do pre-compiled/cached templates retain references to the callable?
+- Does another shared instance still expose the helper?
+- Do email, PDF, notification, and preview rendering branches share the same configuration?
+- Can a context object invoke equivalent functionality even after the helper is removed?
 
-Đừng đánh giá chỉ bằng việc một tên biến vắng trong registry. **Không còn đường gọi đến capability** mới là mục tiêu.
+Do not evaluate solely by checking a variable name is absent from a registry. **Zero remaining paths to the capability** is the real objective.
 
-### Bước 6: Giới hạn context, quyền và tài nguyên
+### Step 6: Limit context, privileges, and resources
 
-Helper không tồn tại nhưng template vẫn có thể duyệt object graph hoặc dynamic include. Cần giảm context và áp policy của engine, service account, filesystem/network, resource quota.
+Even without helpers, templates might traverse object graphs or dynamic includes. Reduce context and enforce engine, service account, filesystem/network, and resource quota policies.
 
-### Bước 7: Thêm test chạy trên chính cấu hình production
+### Step 7: Add tests running against production configuration
 
-Kiểm tra helper ngoài allowlist không xuất hiện trong registry và không thể kích hoạt side effect. Dùng fixture/mock test, không dùng file/secret thật làm đối tượng thử nghiệm.
+Verify helpers outside the allowlist are absent from registries and cannot trigger side effects. Use test fixtures/mocks rather than real files/secrets as test targets.
 
-### Bước 8: Khóa policy và theo dõi thay đổi
+### Step 8: Lock policy and monitor changes
 
-Review mọi lần thêm plugin, version engine, helper mới, template mới hoặc endpoint preview mới. Registry của template engine là một phần của **security-sensitive configuration**, không phải chỉ là tiện ích hiển thị.
+Review every plugin addition, engine version bump, new helper, new template, or new preview endpoint. The template engine's registry is part of **security-sensitive configuration**, not merely a display utility.
 
-## 8. Ví dụ Jinja2: registry tối thiểu cho template đáng tin
+## 8. Jinja2 example: minimal registry for trusted templates
 
-Giả sử backend Python cần render trang hóa đơn với dữ liệu user và một helper định dạng tiền. Mẫu Jinja2:
+Suppose a Python backend needs to render an invoice page with user data and a currency formatting helper. Jinja2 template:
 
 ~~~html
-<h2>Hóa đơn</h2>
-<p>Khách hàng: {{ customer_name }}</p>
-<p>Tổng: {{ format_cents(total_cents) }}</p>
+<h2>Invoice</h2>
+<p>Customer: {{ customer_name }}</p>
+<p>Total: {{ format_cents(total_cents) }}</p>
 ~~~
 
-Ứng dụng tạo engine riêng cho hóa đơn:
+Application builds a dedicated engine for invoices:
 
 ~~~python
 from pathlib import Path
@@ -365,14 +365,14 @@ def build_invoice_environment() -> SandboxedEnvironment:
         undefined=StrictUndefined,
     )
 
-    # Loại các globals mặc định khỏi instance này.
-    # Chỉ đưa trở lại capability thực sự cần.
+    # Clear default globals from this instance.
+    # Re-add only the capability genuinely needed.
     env.globals.clear()
     env.globals["format_cents"] = format_cents
 
     return env
 
-# Khởi tạo một lần cho use case invoice.
+# Initialize once for the invoice use case.
 invoice_env = build_invoice_environment()
 
 def render_invoice(
@@ -391,39 +391,39 @@ def render_invoice(
     )
 ~~~
 
-### 8.1. Ý nghĩa bảo mật của từng lựa chọn
+### 8.1. Security significance of each choice
 
-**FileSystemLoader:** Nạp mẫu từ thư mục phát hành đáng tin. Không truyền trực tiếp filename/path từ request vào **get_template()**.
+**FileSystemLoader:** Loads templates from a trusted release directory. Do not pass filenames/paths directly from requests into **get_template()**.
 
-**SandboxedEnvironment:** Cung cấp một số kiểm soát truy cập thuộc tính và khả năng callable theo chính sách sandbox của Jinja2. Nó **không đủ để thực thi template không tin cậy với quyền bất kỳ**, cũng không ngăn mọi kiểu tiêu hao CPU/RAM hoặc helper tùy chỉnh có side effect.
+**SandboxedEnvironment:** Provides some control over attribute access and callables per Jinja2's sandbox policy. It is **insufficient to execute untrusted templates with arbitrary privileges**, nor does it prevent all CPU/RAM exhaustion or custom helpers with side effects.
 
-**env.globals.clear():** Loại globals mặc định khỏi **engine instance này**. Sau đó chỉ đăng ký **format_cents**. Đây là chính sách cho globals, không đồng nghĩa đã xóa toàn bộ filters/tests/tags/builtins hoặc mọi đường capability của Jinja2.
+**env.globals.clear():** Clears default globals from **this engine instance**, then registers strictly **format_cents**. This is a policy on globals, not meaning all built-in filters/tests/tags/builtins or every Jinja2 capability path has been removed.
 
-**format_cents:** Hàm chỉ định dạng integer trong range; không gọi database, filesystem, network, eval hoặc service object. Kiểm tra **type(value) is int** để không nhận bool như int trong Python.
+**format_cents:** Only formats in-range integers; makes no database, filesystem, network, eval, or service-object calls. Checks **type(value) is int** so Python booleans are not accepted as ints.
 
-**autoescape:** Giúp escape dữ liệu đi vào HTML ở những ngữ cảnh mà Jinja2 autoescaping áp dụng. Không thay thế việc tách template source khỏi data hoặc chống XSS trong URL/JavaScript/CSS context nếu áp sai.
+**autoescape:** Helps escape data entering HTML in contexts where Jinja2 autoescaping applies. Does not replace separating template source from data or preventing XSS in URL/JavaScript/CSS contexts if misapplied.
 
-**StrictUndefined:** Khi template truy cập biến chưa khai báo, engine báo lỗi thay vì âm thầm sử dụng giá trị rỗng. Điều này giúp phát hiện lỗi cấu hình; không phải lớp phòng SSTI độc lập.
+**StrictUndefined:** When a template accesses an undeclared variable, the engine errors rather than silently substituting empty values. This catches configuration bugs; it is not an independent anti-SSTI layer.
 
-**Context tối thiểu:** Chỉ truyền **customer_name** và **total_cents**, không đưa **request**, **app**, **db**, **os**, **config** hoặc object có method nhạy cảm.
+**Minimal context:** Passes strictly **customer_name** and **total_cents**, excluding **request**, **app**, **db**, **os**, **config**, or objects with sensitive methods.
 
-### 8.2. Những điều ví dụ KHÔNG chứng minh
+### 8.2. What the example DOES NOT prove
 
-- Không chứng minh Jinja2 sandbox có thể chạy mọi template source của user một cách an toàn.
-- Không chứng minh mọi built-in filter/test đều bị loại bỏ; **env.globals.clear()** chỉ tác động tới globals.
-- Không chứng minh template do developer viết không chứa đoạn include hoặc biểu thức nguy hiểm khác.
-- Không chứng minh helper không thể được đăng ký lại bởi plugin.
-- Không chứng minh output HTML an toàn trong mọi ngữ cảnh, nhất là khi template dùng raw HTML, unsafe URL hoặc inline JavaScript.
-- Không chứng minh filesystem permissions hay network access đã được giảm.
+- Does not prove the Jinja2 sandbox can safely run every user template source.
+- Does not prove all built-in filters/tests are removed; **env.globals.clear()** affects globals only.
+- Does not prove developer-written templates contain no other includes or dangerous expressions.
+- Does not prove helpers cannot be re-registered by plugins.
+- Does not prove HTML output is safe across all contexts, especially if templates use raw HTML, unsafe URLs, or inline JavaScript.
+- Does not prove filesystem permissions or network access have been reduced.
 
-**Cách sử dụng phù hợp:** Đây là một engine instance đã được thu hẹp khả năng để render **template source đáng tin** với dữ liệu không tin cậy. Nếu sản phẩm muốn cho người dùng viết Jinja2 template đầy đủ, cần thiết kế kiến trúc riêng cho untrusted template execution.
+**Appropriate usage:** This is a capability-narrowed engine instance for rendering **trusted template source** with untrusted data. If a product wants users writing full Jinja2 templates, a dedicated architecture for untrusted template execution is required.
 
-### 8.3. Khi cần vô hiệu hóa một global hoặc filter cụ thể
+### 8.3. When a specific global or filter must be disabled
 
-Một Jinja2 environment có những registry như **globals**, **filters** và **tests**. Với engine instance thuộc quyền backend, có thể kiểm tra và loại bỏ các entry đã đăng ký không được phép:
+A Jinja2 environment has registries such as **globals**, **filters**, and **tests**. On backend-owned engine instances, unauthorized registered entries can be inspected and removed:
 
 ~~~python
-# Ví dụ mang tính minh họa cho instance do ứng dụng quản lý.
+# Illustrative example for an application-managed instance.
 env.globals.pop("internal_lookup", None)
 env.filters.pop("unsafe_markup", None)
 env.tests.pop("custom_sensitive_test", None)
@@ -433,15 +433,15 @@ assert "unsafe_markup" not in env.filters
 assert "custom_sensitive_test" not in env.tests
 ~~~
 
-Không nên dựa duy nhất vào ba lệnh **pop()** trên khi còn extensions, callables trong context, compiled templates, imports hoặc sandbox policy có đường gọi tương đương.
+Do not rely solely on these three **pop()** calls when extensions, context callables, compiled templates, imports, or sandbox policies offer equivalent invocation paths.
 
-**Quan trọng:** Cấu hình registry nên hoàn tất **trước khi compile/load template và trước khi bắt đầu xử lý request đồng thời**. Thay đổi registry động sau khi template đã cache có thể gây hành vi khó dự đoán. Dùng instance mới hoặc restart deployment theo kế hoạch khi cần đổi policy.
+**Important:** Registry configuration should finish **before compiling/loading templates and before handling concurrent requests**. Mutating registries dynamically after templates are cached can cause unpredictable behavior. Use fresh instances or planned deployment restarts when changing policies.
 
-## 9. Ví dụ Handlebars: chỉ đăng ký helper thuần
+## 9. Handlebars example: registering only pure helpers
 
-Handlebars được dùng ở nhiều ứng dụng Node.js để dựng template logic nhẹ. Nó có helper, partial và các cú pháp output escaping. Tạo một **instance riêng** giúp quản lý helper theo use case, thay vì đăng ký toàn cục cho mọi màn hình.
+Handlebars is used in many Node.js apps for lightweight template logic. It has helpers, partials, and output escaping syntax. Creating a **dedicated instance** helps manage helpers per use case rather than registering globally across all screens.
 
-Ví dụ backend tự quản lý template source:
+Backend example managing its own template source:
 
 ~~~javascript
 import Handlebars from "handlebars";
@@ -449,7 +449,7 @@ import Handlebars from "handlebars";
 function createInvoiceRenderer() {
   const hbs = Handlebars.create();
 
-  // Chỉ đăng ký helper thuần do backend kiểm soát.
+  // Register only pure backend-controlled helpers.
   hbs.registerHelper("formatCents", (value) => {
     if (!Number.isSafeInteger(value) || value < 0
         || value > 1_000_000_000) {
@@ -459,11 +459,11 @@ function createInvoiceRenderer() {
       + "." + String(value % 100).padStart(2, "0");
   });
 
-  // Nguồn template cố định do ứng dụng phát hành.
+  // Fixed template source released by application.
   const invoiceTemplate = hbs.compile(
-    "<h2>Hóa đơn</h2>"
-    + "<p>Khách: {{customerName}}</p>"
-    + "<p>Thành tiền: {{formatCents totalCents}}</p>"
+    "<h2>Invoice</h2>"
+    + "<p>Customer: {{customerName}}</p>"
+    + "<p>Total: {{formatCents totalCents}}</p>"
   );
 
   return (view) => {
@@ -482,104 +482,104 @@ function createInvoiceRenderer() {
 const renderInvoice = createInvoiceRenderer();
 ~~~
 
-**Lợi ích của instance riêng:** Helper tự viết được giới hạn trong một vùng dùng; không cần thêm các helper IO hay debug vào registry chung.
+**Benefit of dedicated instances:** Custom helpers are scoped to one usage area; no need to add I/O or debug helpers into a shared registry.
 
-**Output:** Với cú pháp **{{...}}**, Handlebars thông thường HTML-escape giá trị. Không chuyển dữ liệu user thành **SafeString** hoặc dùng **triple-stash** nếu không có chính sách rich HTML được xử lý an toàn.
+**Output:** With **{{...}}** syntax, Handlebars normally HTML-escapes values. Do not turn user data into **SafeString** or use **triple-stash** without a safely handled rich-HTML policy.
 
-**Giới hạn:** Instance mới không đồng nghĩa engine đã mất tất cả **built-in helpers**, khả năng truy cập properties hoặc partials. Cần review engine version, security advisories, runtime options và cơ chế extension. Không tắt những chính sách bảo vệ prototype access để “sửa lỗi template” mà không đánh giá rủi ro.
+**Limitations:** A fresh instance does not mean the engine lost all **built-in helpers**, property access, or partials. Review engine version, security advisories, runtime options, and extension mechanics. Do not disable prototype-access protections merely to "fix template errors" without assessing risk.
 
-### 9.1. Không coi tên helper là cơ chế bảo mật
+### 9.1. Do not treat helper names as security controls
 
-Một số code đăng ký helper như:
+Some code registers helpers like:
 
 ~~~javascript
-// KHÔNG NÊN: helper có side effect và nhận tham số tự do.
+// DO NOT: helper with side effects taking free-form parameters.
 hbs.registerHelper("fetchRemote", async (url) => {
   return await networkClient.get(url);
 });
 ~~~
 
-Ngoài nguy cơ SSRF/quyền mạng, các template engine đồng bộ có thể không xử lý async helper theo cách ứng dụng kỳ vọng. Đây là dấu hiệu **đưa nghiệp vụ IO vào lớp presentation**.
+Beyond SSRF/network privilege risks, synchronous template engines may not handle async helpers as expected. This signals **putting I/O business logic into the presentation layer**.
 
-Thiết kế tốt hơn: Backend thực hiện lookup được phân quyền trước, tạo DTO chứa dữ liệu cần hiển thị, rồi template chỉ format các giá trị.
+Better design: Backend performs authorized lookups beforehand, constructs a DTO holding display data, and templates merely format values.
 
-### 9.2. Cẩn trọng với partials và lookup
+### 9.2. Beware of partials and lookups
 
-Một template có thể sử dụng partials hoặc các helper tra cứu thuộc tính. Nếu caller chọn tên partial hoặc property path tùy ý, đó là một **lựa chọn cấu trúc** có thể vượt hợp đồng. Nên:
+A template may use partials or property-lookup helpers. If callers choose partial names or property paths arbitrarily, that is a **structural choice** capable of breaching contracts. You should:
 
-- Chỉ đăng ký partials nằm trong tập đã kiểm soát.
-- Không compile một partial do user gửi như template source trừ khi đó là tính năng chủ đích, được cô lập.
-- Không expose toàn bộ application object graph làm context.
-- Giới hạn lookup/property access theo API và runtime version.
-- Không coi việc chỉ xóa một helper custom là đủ để kiểm soát mọi syntax built-in.
+- Register only partials within a controlled set.
+- Never compile user-submitted partials as template source unless it is an intentional, isolated feature.
+- Never expose the full application object graph as context.
+- Restrict lookup/property access per API and runtime version.
+- Never assume deleting one custom helper controls all built-in syntax.
 
-## 10. Khác biệt theo engine: không có một nút “disable helper” chung
+## 10. Differences by engine: there is no universal "disable helper" switch
 
-| Engine / hệ sinh thái | Điểm mở rộng thường gặp | Câu hỏi kiểm tra |
+| Engine / ecosystem | Common extension points | Inspection questions |
 | --- | --- | --- |
-| **Jinja2 / Python** | globals, filters, tests, extensions, loader, sandbox policy | Template source có tin cậy? Registry có callable IO? |
-| **Handlebars / Node.js** | helpers, partials, properties, SafeString, runtime options | Custom helper có side effect? Có triple-stash? |
-| **Twig / PHP** | functions, filters, tags, extensions, sandbox policy | Sandbox cho phép tag/filter/function nào? |
-| **Nunjucks / JavaScript** | filters, globals, extensions, includes | Có đăng ký global/service/async function ngoài quyền? |
-| **FreeMarker / Java** | object wrapper, built-ins, template models, APIs | Template có thể truy cập method/class và object graph nào? |
-| **Thymeleaf / Spring** | expression objects, dialects, utility objects, bean access | Expression và context được giới hạn ra sao? |
-| **Django template system** | filters, tags, custom libraries | Có custom tag gọi DB/file/network hay đánh dấu safe không? |
-| **Template/CMS plugins** | shortcodes, component resolvers, plugin calls | Plugin có thể thực hiện action hoặc IO không? |
+| **Jinja2 / Python** | globals, filters, tests, extensions, loaders, sandbox policy | Is template source trusted? Does registry have I/O callables? |
+| **Handlebars / Node.js** | helpers, partials, properties, SafeString, runtime options | Do custom helpers have side effects? Are triple-stashes used? |
+| **Twig / PHP** | functions, filters, tags, extensions, sandbox policy | Which tags/filters/functions does sandbox permit? |
+| **Nunjucks / JavaScript** | filters, globals, extensions, includes | Are out-of-scope globals/services/async functions registered? |
+| **FreeMarker / Java** | object wrapper, built-ins, template models, APIs | Which methods/classes and object graphs can templates reach? |
+| **Thymeleaf / Spring** | expression objects, dialects, utility objects, bean access | How are expressions and contexts restricted? |
+| **Django template system** | filters, tags, custom libraries | Do custom tags call DB/file/network or mark safe? |
+| **Template/CMS plugins** | shortcodes, component resolvers, plugin calls | Can plugins perform actions or I/O? |
 
-**Bảng trên mô tả bề mặt kiểm soát, không phải hướng dẫn gọi API đồng nhất.** Các phiên bản của cùng engine có thể thay đổi tính năng, default escaping, sandbox và khuyến nghị bảo mật. Khi triển khai thực tế, cần kiểm tra documentation của **đúng version và cấu hình** đang chạy.
+**The table describes control surfaces, not uniform API instructions.** Versions of the same engine may change features, default escaping, sandboxes, and security recommendations. When implementing in practice, check documentation for the **exact running version and configuration**.
 
 ### 10.1. Twig sandbox
 
-Twig có cơ chế **Sandbox** và chính sách cho phép các tag, filter, function, method hoặc property theo cách engine hỗ trợ. Khi xử lý template source kém tin cậy, đây là một lớp giới hạn hữu ích, nhưng policy phải thực sự chặn capability ngoài yêu cầu.
+Twig provides a **Sandbox** mechanism and policies permitting tags, filters, functions, methods, or properties per engine support. When handling low-trust template sources, this is a helpful restriction layer, yet the policy must genuinely block unneeded capabilities.
 
-Nếu một function được allowlist mà bản thân nó đọc file hoặc truy cập service có quyền rộng, sandbox không tự biến function ấy thành an toàn. **Allowlist tên function phải đi đôi với review hành vi và quyền của function**.
+If a function is allowlisted while internally reading files or accessing broad-privilege services, the sandbox does not make that function safe. **Allowlisting function names must pair with reviewing function behavior and privileges**.
 
-### 10.2. FreeMarker và object exposure
+### 10.2. FreeMarker and object exposure
 
-Trong các engine Java, template model hoặc object wrapper có thể expose methods/properties của object tùy chính sách. Không nên đưa nguyên bean có thể truy cập service, session hoặc class metadata vào context.
+In Java engines, template models or object wrappers can expose object methods/properties depending on policy. Do not pass raw beans capable of reaching services, sessions, or class metadata into context.
 
-Cách thiết kế an toàn hơn là truyền DTO chỉ chứa string, number, boolean và collection có giới hạn. Kiểm tra các tùy chọn object wrapper, API exposure và template loader theo version để tránh mở rộng khả năng ngoài dự kiến.
+A safer design passes DTOs containing strictly strings, numbers, booleans, and bounded collections. Verify object wrapper, API exposure, and template loader options per version to prevent unintended capability expansion.
 
-### 10.3. Thymeleaf và expression context
+### 10.3. Thymeleaf and expression context
 
-Một template dùng expression language có thể truy cập utility objects hoặc đối tượng được cho phép trong evaluation context. Nếu client được kiểm soát expression text, đó là một vấn đề khác với việc backend chỉ bind một value để hiển thị.
+Templates using an expression language may access utility objects or permitted objects in the evaluation context. Letting clients control expression text is fundamentally different from the backend merely binding a display value.
 
-Ưu tiên giữ template view do server quản lý, không compile expression từ request, và không expose application/service objects vượt nhu cầu.
+Prefer keeping view templates server-managed, never compiling expressions from requests, and never exposing application/service objects beyond need.
 
-### 10.4. Custom plugin có thể làm thay đổi threat model
+### 10.4. Custom plugins can alter the threat model
 
-Một plugin theme hoặc addon có thể bổ sung helper mà ứng dụng chính không biết. Cần quy trình:
+A theme plugin or addon can add helpers unknown to the core application. Establish a process:
 
-1. Review quyền của plugin và helper.
-2. Kiểm tra cách plugin đăng ký vào engine instance.
-3. Chạy regression tests sau khi thêm hoặc nâng cấp plugin.
-4. Ghi rõ use case nào được gọi helper mới.
-5. Cập nhật allowlist và tài liệu bảo mật cùng code.
+1. Review privileges of plugins and helpers.
+2. Inspect how plugins register into engine instances.
+3. Run regression tests after adding or upgrading plugins.
+4. Document which use cases are allowed to call new helpers.
+5. Update allowlists and security docs alongside code.
 
-## 11. Safe helper nên có những thuộc tính nào?
+## 11. What properties should a safe helper have?
 
-Một helper được phép trong template chưa chắc phải “tuyệt đối đơn giản”, nhưng thiết kế tối thiểu nên đáp ứng:
+A helper permitted in templates need not be "utterly trivial," yet a minimal design should satisfy:
 
-| Thuộc tính | Ý nghĩa | Cách xác minh |
+| Property | Meaning | How to verify |
 | --- | --- | --- |
-| **Pure** | Không đọc/ghi dữ liệu ngoài argument, không side effect | Unit test, code review |
-| **Deterministic** | Cùng input/context dẫn đến cùng kết quả theo policy | Test lặp, không phụ thuộc state ẩn |
-| **Typed** | Kiểu argument rõ | Schema/type checks |
-| **Bounded cost** | Có giới hạn kích thước và công việc | Limits và profiling |
-| **No IO** | Không filesystem/network/DB/shell | Mock và dependency review |
-| **No dynamic eval** | Không compile text thành code/template | Static review và test |
-| **Least exposure** | Không nhận nguyên request/app/service objects | Context inspection |
-| **Output-safe** | Kết quả được xử lý theo context output | XSS tests |
-| **No privilege bypass** | Không tự quyết định role hoặc owner | Authorization tests |
+| **Pure** | Reads/writes nothing outside arguments, no side effects | Unit tests, code review |
+| **Deterministic** | Same input/context yields same output per policy | Repeated tests, no hidden state dependency |
+| **Typed** | Explicit argument types | Schema/type checks |
+| **Bounded cost** | Bounded size and work | Limits and profiling |
+| **No I/O** | No filesystem/network/DB/shell | Mocks and dependency review |
+| **No dynamic eval** | Does not compile text into code/templates | Static review and tests |
+| **Least exposure** | Does not take raw request/app/service objects | Context inspection |
+| **Output-safe** | Result handled per output context | XSS tests |
+| **No privilege bypass** | Does not self-decide roles or owners | Authorization tests |
 
-### 11.1. Ví dụ safe format helper
+### 11.1. Safe format helper example
 
 ~~~python
 def status_label(status: str) -> str:
     labels = {
-        "pending": "Đang xử lý",
-        "paid": "Đã thanh toán",
-        "cancelled": "Đã hủy",
+        "pending": "Pending",
+        "paid": "Paid",
+        "cancelled": "Cancelled",
     }
 
     if status not in labels:
@@ -588,32 +588,32 @@ def status_label(status: str) -> str:
     return labels[status]
 ~~~
 
-Nó không gọi database hay mạng, không compile expression, và chỉ map enum sang string. Nếu helper được áp dụng trong HTML, output vẫn phải đi qua escaping phù hợp.
+It calls neither database nor network, compiles no expressions, and simply maps an enum to a string. If applied inside HTML, output must still pass through appropriate escaping.
 
-### 11.2. Vì sao “read-only helper” chưa chắc đủ?
+### 11.2. Why "read-only helper" is not necessarily enough
 
-Một helper chỉ đọc có thể lấy:
+A read-only helper can fetch:
 
-- API token, internal configuration hoặc password.
-- Record thuộc tenant khác.
-- Tệp trên filesystem mà process có quyền.
-- Endpoint nội bộ qua network.
-- Dữ liệu hàng triệu bản ghi gây cạn tài nguyên.
+- API tokens, internal configurations, or passwords.
+- Records belonging to another tenant.
+- Files on the filesystem readable by the process.
+- Internal endpoints over the network.
+- Millions of records causing resource exhaustion.
 
-**Read-only ở lớp code không đồng nghĩa “được phép đọc mọi thứ”.** Tốt hơn là chuẩn bị dữ liệu đã phân quyền trong backend trước rồi mới render.
+**Read-only at the code layer does not mean "authorized to read everything."** It is better to prepare authorized data in the backend beforehand and render afterward.
 
-### 11.3. Helper có thể trở thành sink khác
+### 11.3. Helpers can become secondary sinks
 
-Một helper **markdownToHtml** có thể chuyển Markdown có HTML/raw links thành HTML; khi đó đầu ra có thể gây XSS nếu không được sanitize theo policy. Một helper **queryBuilder** hoặc **runReport** có thể biến dữ liệu thành SQL/NoSQL query. Một helper **renderNested** có thể tạo second-order SSTI nếu nó compile lại user text.
+A **markdownToHtml** helper can convert Markdown with raw HTML/links into HTML; output can then cause XSS if unsanitized per policy. A **queryBuilder** or **runReport** helper can turn data into SQL/NoSQL queries. A **renderNested** helper can create second-order SSTI if it recompiles user text.
 
-Mỗi helper phải được review theo **ngôn ngữ đích** mà nó tạo ra, không chỉ theo cú pháp template bên ngoài.
+Every helper must be reviewed against **the target language** it produces, not solely the outer template syntax.
 
-## 12. Hạn chế dữ liệu đưa vào render context
+## 12. Restricting data passed into render context
 
-Một anti-pattern thường gặp:
+A common anti-pattern:
 
 ~~~python
-# KHÔNG NÊN: context chứa cả object ứng dụng và request.
+# DO NOT: context holds full app and request objects.
 template.render(
     request=request,
     app=app,
@@ -623,9 +623,9 @@ template.render(
 )
 ~~~
 
-Dù template là đáng tin hôm nay, một lỗi template selection hoặc SSTI ngày mai có thể khiến các object này trở thành bề mặt truy cập quá rộng.
+Even if templates are trusted today, a template selection bug or SSTI tomorrow can turn those objects into an overly broad access surface.
 
-Thiết kế phù hợp hơn:
+More appropriate design:
 
 ~~~python
 def make_invoice_view(invoice, customer):
@@ -637,78 +637,76 @@ def make_invoice_view(invoice, customer):
     }
 ~~~
 
-**Điều kiện:** Trước khi tạo view, backend phải xác minh invoice và customer thuộc phạm vi user được phép truy cập. Không dùng ID hoặc tenant do user gửi để suy ra quyền.
+**Requirement:** Before building the view, the backend must verify `invoice` and `customer` fall within the user's permitted scope. Do not use user-supplied IDs or tenants to infer permissions.
 
-### 12.1. Tránh context chứa callable
+### 12.1. Avoid callables in context
 
-Một object có phương thức **delete()**, **save()**, **loadSecret()**, **fetch()** hoặc property getter có side effect có thể trao quyền hành động cho template nếu engine cho phép gọi methods.
+An object with **delete()**, **save()**, **loadSecret()**, **fetch()** methods or property getters with side effects can grant action capabilities to templates if the engine permits method calls.
 
-Ngay cả object nhìn như chỉ có thuộc tính cũng có thể chứa getter động. Tạo DTO chứa primitive và collection đơn giản, không giữ tham chiếu tới service layer, ORM session, request object hay cloud client.
+Even objects looking like plain properties may have dynamic getters. Build DTOs holding primitives and simple collections, holding no references to service layers, ORM sessions, request objects, or cloud clients.
 
-### 12.2. Chặn prototype/object graph access khi engine hỗ trợ
+### 12.2. Block prototype/object graph access when supported by engine
 
-Trong JavaScript và Java, object có thể có prototype, class metadata hoặc reflection. Những cơ chế này thay đổi theo engine và version, nhưng kết luận thiết kế giống nhau: **không expose object graph rộng để template tự khám phá**.
+In JavaScript and Java, objects can carry prototypes, class metadata, or reflection. These mechanics vary across engines and versions, yet the design conclusion stays identical: **do not expose broad object graphs for templates to explore**.
 
-Khi chuyển data vào template, dùng plain data object đã được chọn field, schema-validated, không giữ method nhạy cảm. Việc tạo plain object không thay thế template source trust và engine policy; đây là một lớp giảm bề mặt.
+When passing data into templates, use schema-validated, field-selected plain data objects retaining no sensitive methods. Creating plain objects does not replace template source trust and engine policy; it is a surface-reduction layer.
 
-### 12.3. Context giữa các tenant không được chia sẻ
+### 12.3. Context must not be shared across tenants
 
-Một compiled template có thể được cache, nhưng **render context chứa identity, dữ liệu và helper động của tenant A** không nên bị tái sử dụng cho tenant B. Không dùng global mutable state để đặt currentUser hoặc currentTenant trên engine instance.
+A compiled template can be cached, yet **render contexts holding tenant A's identity, data, and dynamic helpers** must not be reused for tenant B. Do not use global mutable state to set `currentUser` or `currentTenant` on engine instances.
 
-Nếu có helper được phép dựa trên tenant, nên:
+If tenant-dependent helpers are permitted, you should:
 
-- Truyền dữ liệu đã kiểm tra quyền vào context cho từng render.
-- Không expose helper đọc trực tiếp arbitrary tenant ID.
-- Tránh cache kết quả không gắn tenant/permission.
-- Test các request đồng thời khác tenant.
+- Pass authorized data into context per render.
+- Avoid exposing helpers that read arbitrary tenant IDs directly.
+- Avoid caching outputs not keyed by tenant/permission.
+- Test concurrent requests across different tenants.
 
-## 13. Autoescaping và dangerous helper không giải quyết cùng một vấn đề
+## 13. Autoescaping and dangerous helpers solve different problems
 
-Một template có thể chứa data từ user cần hiển thị trong HTML. Engine thường hỗ trợ **autoescape** cho những vị trí output text/HTML được hỗ trợ. Tuy nhiên, một helper đánh dấu output safe có thể làm engine bỏ qua escaping.
+A template may contain user data needing HTML display. Engines often support **autoescape** for supported text/HTML output slots. However, a helper marking output safe can make the engine skip escaping.
 
-### 13.1. Hai lớp lỗi khác nhau
+### 13.1. Two distinct flaw classes
 
-| Tình huống | Vấn đề | Phòng vệ |
+| Situation | Issue | Defense |
 | --- | --- | --- |
-| User text bị compile như template | SSTI / expression injection | Không compile user text; giữ source tin cậy |
-| Helper được phép chạy file/network | Capability exposure | Không đăng ký helper, giảm quyền |
-| User text được render thành HTML không escape | XSS | Contextual output encoding |
-| Helper trả raw HTML từ user input | XSS / sanitizer bypass | Không tạo SafeString/trusted HTML tùy ý |
-| Template có URL do user kiểm soát | URL-based XSS hoặc redirect | URL validation, scheme allowlist |
-| User text được chèn vào JavaScript/CSS | Context-specific injection | Không nhúng trực tiếp; encoding/API phù hợp |
-| Render output được biên dịch tiếp như template | Second-order SSTI | Không compile lại output không tin cậy |
+| User text compiled as template | SSTI / expression injection | Do not compile user text; keep source trusted |
+| Helper allowed file/network calls | Capability exposure | Do not register helper, reduce privileges |
+| User text rendered as unescaped HTML | XSS | Contextual output encoding |
+| Helper returns raw HTML from user input | XSS / sanitizer bypass | Never create SafeString/trusted HTML arbitrarily |
+| Template has user-controlled URL | URL-based XSS or redirect | URL validation, scheme allowlist |
+| User text inserted into JavaScript/CSS | Context-specific injection | Do not embed directly; appropriate encoding/API |
+| Rendered output compiled further as template | Second-order SSTI | Never recompile untrusted output |
 
-Một hệ thống có thể **không mắc SSTI** nhưng vẫn mắc XSS do helper raw HTML; hoặc không mắc XSS nhưng vẫn có SSTI thực thi ở backend. Các kiểm soát này không được đánh đồng.
+A system can be **free of SSTI** yet still suffer XSS via raw-HTML helpers; or free of XSS yet have SSTI executing on the backend. These controls must not be equated.
 
-### 13.2. Cẩn trọng với triple-stash và safe markers
+### 13.2. Beware of triple-stash and safe markers
 
-Trong nhiều template engine, một syntax như **triple-stash** hoặc filter đánh dấu nội dung **safe** được dùng để chèn HTML nguyên bản. Chỉ sử dụng khi dữ liệu thật sự thuộc nguồn trusted hoặc đã được sanitize bằng thư viện phù hợp với rich HTML.
+In many template engines, syntax like **triple-stash** or filters marking content **safe** insert literal HTML. Use them only when data genuinely originates from trusted sources or has been sanitized by a library suitable for rich HTML.
 
-Không đăng ký helper có tên **rawHtml** mà chỉ lấy input và trả về nội dung được đánh dấu trusted. Nếu use case cần rich text:
+Do not register a helper named **rawHtml** that merely takes input and returns content marked trusted. If a use case needs rich text:
 
-1. Chọn tập thẻ/thuộc tính được phép.
-2. Dùng HTML sanitizer được duy trì phù hợp context.
-3. Kiểm tra URL scheme và dangerous attributes.
-4. Giữ chính sách Content Security Policy hỗ trợ nhưng không thay thế sanitizer.
-5. Test cả lưu trữ và hiển thị sau này.
+1. Choose allowed tags/attributes.
+2. Use a maintained, context-appropriate HTML sanitizer.
+3. Validate URL schemes and dangerous attributes.
+4. Keep a Content Security Policy as support without replacing the sanitizer.
+5. Test both storage and subsequent rendering.
 
-### 13.3. Helper tạo URL cũng cần giới hạn
+### 13.3. URL-building helpers also need bounds
 
-Một helper **linkTo(url)** có thể hợp lệ về định dạng nhưng nguy hiểm nếu chấp nhận bất kỳ scheme/host nào. Trong nhiều use case, tốt hơn là nhận **resource ID** rồi backend tạo URL nội bộ theo route cố định.
+A **linkTo(url)** helper may format validly yet be dangerous if accepting any scheme/host. In many use cases, it is better to accept a **resource ID** and have the backend construct the internal URL, or enforce URL scheme/origin validation before output.
 
-Đừng coi việc chuỗi URL đã HTML-escape là đủ. URL validation và HTML attribute encoding giải quyết những vấn đề khác nhau.
+## 14. Dynamic includes, partials, and template selection
 
-## 14. Dynamic include, partial và template selection
+Some engines permit including, extending, or rendering sub-templates. If clients determine **template paths**, this can cause:
 
-Một số engine cho phép include, extend hoặc render template con. Nếu client quyết định **template path**, có thể phát sinh:
+- Accessing internal templates outside the feature.
+- Reading wrong files if loader/config is unprotected.
+- Rendering partials carrying broader helpers/capabilities than intended.
+- Include loops or excessive nesting depth causing DoS.
+- Mixing content across tenants if cache/loader uses wrong keys.
 
-- Truy cập template nội bộ không thuộc chức năng.
-- Đọc nhầm tệp nếu loader/config không được bảo vệ.
-- Render partial có helper/capability rộng hơn dự kiến.
-- Vòng lặp include hoặc render quá sâu gây DoS.
-- Trộn nội dung giữa các tenant nếu cache/loader sai key.
-
-### 14.1. Map ID nghiệp vụ sang template cố định
+### 14.1. Map business IDs to fixed templates
 
 ~~~typescript
 type NoticeKind = "welcome" | "payment_receipt";
@@ -723,104 +721,104 @@ function resolveTemplateName(kind: NoticeKind): string {
 }
 ~~~
 
-Đoạn TypeScript chỉ minh họa ánh xạ tĩnh. **Giá trị kind nhận từ HTTP phải được validate runtime**, không thể dựa vào TypeScript type tại compile-time.
+This TypeScript snippet illustrates only static mapping. **The `kind` value received from HTTP must be validated at runtime**, rather than relying on compile-time TypeScript types.
 
-Không chấp nhận templatePath hay partialName bất kỳ từ request. Nếu user được chọn trong một danh sách template đã công bố, phải kiểm tra quyền trên từng template ID.
+Do not accept arbitrary `templatePath` or `partialName` from requests. If users may choose from a published list of templates, check permissions on each template ID.
 
-### 14.2. Loader có thể trở thành capability
+### 14.2. Loaders can become capabilities
 
-Template loader đôi khi đọc filesystem, database, package resources hoặc tải từ nơi khác. Nếu template được phép chọn tên loader/resource tùy ý, template có thể truy cập ngoài phạm vi. Hãy cố định loader roots, chặn remote include nếu không cần, và review resolution/canonicalization theo engine.
+Template loaders sometimes read the filesystem, databases, package resources, or fetch remotely. If templates can pick arbitrary loader/resource names, templates can reach out of scope. Pin loader roots, block remote includes unless needed, and review resolution/canonicalization per engine.
 
-Không sử dụng string path sanitization đơn giản như thay **../** làm lớp bảo vệ duy nhất. Thay vào đó dùng ID allowlist và loader được cấu hình ranh giới rõ ràng.
+Do not rely on simple string path sanitization like stripping **../** as the sole defense. Instead use ID allowlists and loaders configured with clear boundaries.
 
-## 15. Sandbox và least privilege: hữu ích nhưng không đủ
+## 15. Sandboxes and least privilege: useful yet insufficient
 
-Một số engine có sandbox policy để hạn chế attributes, functions, filters hoặc tags. Đây là lớp quan trọng nếu sản phẩm thực sự chấp nhận template source từ người dùng, nhưng cần phân biệt **sandbox policy** với **đảm bảo cách ly hoàn chỉnh**.
+Some engines have sandbox policies restricting attributes, functions, filters, or tags. This is an important layer if a product genuinely accepts template source from users, yet one must distinguish **sandbox policy** from **complete isolation guarantee**.
 
-### 15.1. Sandbox phụ thuộc engine và version
+### 15.1. Sandboxes depend on engine and version
 
-Các template engine có khả năng và lỗ hổng khác nhau. Một cấu hình sandbox từng được coi là tốt có thể thay đổi khi:
+Template engines differ in capabilities and flaws. A sandbox configuration once considered sound can change upon:
 
-- Nâng cấp engine hoặc runtime.
-- Bổ sung extension/plugin.
-- Đổi object wrapper/context resolver.
-- Thêm helper mới có side effect.
-- Thay loader hoặc cơ chế include.
-- Cho phép dynamic evaluation hoặc expression import.
+- Upgrading the engine or runtime.
+- Adding extensions/plugins.
+- Changing object wrappers/context resolvers.
+- Adding new helpers with side effects.
+- Changing loaders or include mechanics.
+- Permitting dynamic evaluation or expression imports.
 
-Cần theo dõi security advisories và test regression trên đúng version.
+Track security advisories and run regression tests on the exact version.
 
-### 15.2. Helper được allowlist vẫn có thể nguy hiểm
+### 15.2. Allowlisted helpers can still be dangerous
 
-Sandbox có thể chặn method access lạ, nhưng khi backend **cố ý allowlist một helper gọi HTTP**, template vẫn có thể sử dụng khả năng đó theo policy. Nếu helper không kiểm tra URL/tenant, sandbox không tự bổ sung authorization.
+A sandbox can block strange method access, yet when the backend **intentionally allowlists a helper making HTTP calls**, templates can still use that capability per policy. If the helper lacks URL/tenant checks, the sandbox does not automatically add authorization.
 
-Vì vậy, **nội dung và hành vi của helper** quan trọng hơn việc chỉ có tên nó trong allowlist.
+Thus, **helper content and behavior** matter more than merely having its name on an allowlist.
 
-### 15.3. Resource budget
+### 15.3. Resource budgets
 
-Ngay cả khi helper chỉ format, một template có loop hoặc recursion lớn có thể tiêu thụ nhiều CPU/RAM. Cần xét:
+Even when helpers only format values, a template with large loops or recursion can consume excessive CPU/RAM. Consider:
 
 - Maximum template size.
 - Maximum nesting/include depth.
-- Maximum number of nodes/tags/helpers được gọi.
+- Maximum number of nodes/tags/helpers invoked.
 - Maximum input value/collection length.
 - Maximum render duration.
 - Maximum output bytes.
 - Number of concurrent render jobs.
 
-Không phải engine nào cũng hỗ trợ tất cả limit ở runtime; có thể cần tách worker process và áp CPU/memory/quota bên ngoài. HTTP request timeout **không bảo đảm** hủy một render CPU-bound đang chạy.
+Not every engine supports all runtime limits; you may need separate worker processes and external CPU/memory/quotas. HTTP request timeouts **do not guarantee** cancelling an ongoing CPU-bound render.
 
-### 15.4. Tách worker cho template không tin cậy
+### 15.4. Separate workers for untrusted templates
 
-Nếu sản phẩm bắt buộc cho tenant upload template source, một kiến trúc kiểm soát có thể là:
+If a product must let tenants upload template source, a controlled architecture could be:
 
 ~~~text
-API nhận template user
+API receives user template
   -> validate syntax/DSL, ownership, quota
-  -> lưu version và policy
-  -> job render trong worker cô lập
-     -> context chỉ có data view tối thiểu
-     -> helper allowlist / sandbox đúng engine
-     -> UID không đặc quyền, filesystem giới hạn
-     -> network đóng nếu không cần
-     -> không truyền cloud/DB/admin secrets
-     -> giới hạn CPU, memory, time, output
-  -> validate kết quả trước khi đưa vào downstream
+  -> store version and policy
+  -> render job in isolated worker
+     -> context holds only minimal data view
+     -> engine-appropriate helper allowlist / sandbox
+     -> unprivileged UID, restricted filesystem
+     -> network closed if unneeded
+     -> pass no cloud/DB/admin secrets
+     -> cap CPU, memory, time, output
+  -> validate output before passing downstream
 ~~~
 
-Với yêu cầu thực thi ngôn ngữ mạnh từ nhiều tenant không tin cậy, có thể phải xem xét isolation mạnh hơn như microVM hoặc dịch vụ chuyên dụng theo threat model. **Một container non-root không tự động là sandbox an toàn** nếu được gắn socket quản trị, secret hoặc network rộng.
+For executing powerful languages from untrusted multi-tenants, stronger isolation like microVMs or dedicated services may be needed per threat model. **A non-root container is not automatically a safe sandbox** if mounted with admin sockets, secrets, or broad networking.
 
-### 15.5. Không biến lỗi quyền thành lý do bật helper lại
+### 15.5. Do not turn permission errors into reasons to re-enable helpers
 
-Nếu một template cũ phụ thuộc vào helper **readFile** hoặc **fetchInternal**, cách khắc phục không phải đăng ký lại helper cho tất cả template. Hãy chuyển việc truy xuất dữ liệu cần thiết sang backend có authorization, rồi truyền kết quả qua context.
+If a legacy template relies on **readFile** or **fetchInternal** helpers, the fix is not re-registering those helpers for all templates. Move authorized data retrieval into the backend, then pass results via context.
 
-## 16. Second-order Template Injection từ template và helper đã lưu
+## 16. Second-order Template Injection from saved templates and helpers
 
-Một hệ thống CMS có thể lưu các trường:
+A CMS may store fields:
 
 ~~~json
 {
-  "subject": "Thông báo cho khách hàng",
-  "body": "Xin chào {{ customerName }}"
+  "subject": "Customer notice",
+  "body": "Hello {{ customerName }}"
 }
 ~~~
 
-Nếu người dùng chỉ có quyền nhập **nội dung văn bản**, mà backend sau đó compile **body** thành template, đó có thể là lỗi **second-order SSTI**: input được lưu như string lúc đầu, nhưng trở thành cú pháp khi job định kỳ hoặc email worker đọc lại.
+If users only have rights to enter **text content**, yet the backend later compiles **body** as a template, that can cause **second-order SSTI**: input stored as string initially becomes syntax when scheduled jobs or email workers read it back.
 
-### 16.1. Tách rich text, placeholder và template source
+### 16.1. Separate rich text, placeholders, and template source
 
-Cần xác định rõ một trong các hợp đồng:
+Clearly define one of these contracts:
 
-- **Plain text:** mọi ký tự được xem là văn bản, không compile template.
-- **Rich text có kiểm soát:** format được sanitize, không gọi helper tùy ý.
-- **Placeholder có giới hạn:** chỉ hỗ trợ một số token cố định như customerName, orderId; resolver do server quản lý.
-- **Template source chuyên dụng:** user có quyền thiết kế template, cần grammar/sandbox/quota và khả năng tách biệt.
+- **Plain text:** every character treated as text, never compiled as template.
+- **Controlled rich text:** formatting sanitized, no arbitrary helper calls.
+- **Bounded placeholders:** support only fixed tokens like customerName, orderId; server-managed resolver.
+- **Dedicated template source:** users authorized to design templates, requiring grammar/sandbox/quotas and isolation.
 
-Không để một trường văn bản bình thường âm thầm trở thành **template source** sau khi được lưu.
+Never let an ordinary text field silently turn into **template source** after storage.
 
-### 16.2. Placeholder engine nhỏ có thể phù hợp hơn full template engine
+### 16.2. Small placeholder engines can fit better than full template engines
 
-Nếu người dùng chỉ cần thay **{{ customerName }}** hoặc **{{ orderId }}**, có thể dùng một parser token rất nhỏ do ứng dụng sở hữu:
+If users only need to substitute **{{ customerName }}** or **{{ orderId }}**, use a tiny application-owned token parser:
 
 ~~~text
 Allowed tokens:
@@ -837,79 +835,79 @@ Disallowed:
   arbitrary helper name
 ~~~
 
-Backend tra token trong một data view đã kiểm tra quyền, áp output encoding phù hợp. Không chạy Jinja2/Handlebars với toàn bộ grammar chỉ để thay vài placeholder đơn giản nếu không có nhu cầu.
+The backend looks up tokens inside an authorized data view and applies contextual output encoding. Do not run full Jinja2/Handlebars grammars merely to substitute a few simple placeholders when unneeded.
 
-### 16.3. Review dữ liệu lưu trước khi đổi engine
+### 16.3. Review stored data before changing engines
 
-Nếu trước đây CMS cho phép helper rộng và nay chuyển sang engine hạn chế:
+If a CMS previously allowed broad helpers and now transitions to a restricted engine:
 
-1. Inventory các saved templates đang có.
-2. Xác định owner/tenant và version.
-3. Chuyển đổi những template hợp lệ sang grammar mới.
-4. Từ chối hoặc tách các template cần helper vượt quyền.
-5. Không fallback tự động về engine cũ khi template mới lỗi.
-6. Test không cache output/context giữa tenant.
+1. Inventory existing saved templates.
+2. Identify owner/tenant and versions.
+3. Migrate valid templates to the new grammar.
+4. Reject or isolate templates requiring overprivileged helpers.
+5. Never auto-fallback to the old engine when new templates error.
+6. Test against cross-tenant output/context caching.
 
-Đây là bài toán migration và security policy, không chỉ đổi một hàm render.
+This is a migration and security-policy problem, not merely swapping a render function.
 
-## 17. Kiểm thử: dangerous helper thực sự đã bị vô hiệu hóa chưa?
+## 17. Testing: are dangerous helpers actually disabled?
 
-Một bài kiểm thử tốt cần có **oracle**: điều gì được phép, điều gì bị cấm và bằng chứng nào chứng tỏ không có side effect.
+A good test needs an **oracle**: what is allowed, what is forbidden, and what evidence proves zero side effects occurred.
 
-### 17.1. Fixture thử nghiệm
+### 17.1. Test fixtures
 
-Tạo hai template trong môi trường test:
+Create two templates in the test environment:
 
 ~~~text
-Mẫu hợp lệ:
-  Hi {{ customerName }}. Tổng: {{ formatCents totalCents }}
+Valid template:
+  Hi {{ customerName }}. Total: {{ formatCents totalCents }}
 
-Mẫu ngoài policy:
+Out-of-policy template:
   {{ dangerousHelper "sample" }}
 ~~~
 
-Cú pháp trên mang tính minh họa theo kiểu Handlebars. Template ngoài policy phải bị từ chối trong môi trường được cấu hình không có **dangerousHelper**, và **không có file/network/database action nào được thực hiện**.
+Syntax above is Handlebars-style illustrative. Out-of-policy templates must be rejected in an environment configured without **dangerousHelper**, and **no file/network/database action occurs**.
 
-**Không cần tạo helper thật sự chạy command hoặc đọc secret** để kiểm tra. Dùng mock có bộ đếm side effect hoặc kiểm tra registry/compiled template trong môi trường thử nghiệm cô lập.
+**Do not build real helpers running commands or reading secrets** for testing. Use mocks with side-effect counters or inspect registries/compiled templates inside an isolated test environment.
 
-### 17.2. Ma trận kiểm thử
+### 17.2. Testing matrix
 
-| ID | Trường hợp | Kết quả mong đợi |
+| ID | Case | Expected result |
 | --- | --- | --- |
-| TH-01 | Template được server chọn, dữ liệu bình thường | Render đúng |
-| TH-02 | Dữ liệu chứa cú pháp giống template | Hiển thị literal, không bị compile lần hai |
-| TH-03 | User gửi nguyên template source trong field text | Không được compile thành template |
-| TH-04 | Helper thuần **formatMoney** với số hợp lệ | Kết quả đúng |
-| TH-05 | Helper thuần nhận string thay số | Từ chối theo kiểu |
-| TH-06 | Helper thuần nhận số ngoài range | Từ chối |
-| TH-07 | Template cố gọi helper không đăng ký | Không thể thực thi |
-| TH-08 | Template cố gọi helper cấm qua alias | Không có đường capability tương đương |
-| TH-09 | Một plugin đăng ký helper mới | CI/security review phát hiện |
-| TH-10 | Engine có built-in globals/filters | Inventory và policy xử lý đúng |
-| TH-11 | Template cố truy cập object app/service | Context không expose |
-| TH-12 | Property getter có side effect | Object nguy hiểm không có trong context |
-| TH-13 | Template chọn partial ngoài allowlist | Từ chối |
-| TH-14 | Template chỉ định path/loader lạ | Không thể mở tài nguyên ngoài root/policy |
-| TH-15 | Dữ liệu user được đánh dấu safe HTML | Không bypass escaping ngoài policy |
-| TH-16 | Output chứa HTML đặc biệt | HTML context được escape/sanitize |
-| TH-17 | URL do user nhập | Scheme/host được validate theo contract |
-| TH-18 | Template source do CMS user sửa | Không chạy trên trusted engine nếu ngoài policy |
-| TH-19 | Saved template từ version cũ | Revalidate trước render |
-| TH-20 | Template được cache giữa tenant A và B | Không trộn context/permission |
-| TH-21 | Helper thực hiện DB lookup | Không được đăng ký, hoặc được thay bằng dữ liệu backend |
-| TH-22 | Helper có HTTP access | Không được gọi từ template ngoài quyền |
-| TH-23 | Helper raw expression/eval | Không được expose |
-| TH-24 | Template recursive include/loop sâu | Bị hạn chế bởi grammar/quota/isolation |
-| TH-25 | Output cực lớn | Có limit phù hợp |
-| TH-26 | Nhiều job render đồng thời | Resource/concurrency quota hoạt động |
-| TH-27 | Thiếu biến với StrictUndefined | Lỗi được kiểm soát, không lộ stack trace |
-| TH-28 | Lỗi helper trong quá trình render | Không retry với environment quyền rộng |
-| TH-29 | Upgrade phiên bản engine/plugin | Test lại registry và capability |
-| TH-30 | Output được dùng làm HTML/email/PDF | Kiểm tra an toàn theo sink đích |
+| TH-01 | Server-chosen template, normal data | Renders properly |
+| TH-02 | Data contains template-like syntax | Displays literally, not compiled a second time |
+| TH-03 | User sends raw template source in text field | Not compiled into template |
+| TH-04 | Pure helper **formatMoney** with valid number | Correct result |
+| TH-05 | Pure helper receives string instead of number | Rejected by type |
+| TH-06 | Pure helper receives out-of-range number | Rejected |
+| TH-07 | Template tries calling unregistered helper | Cannot execute |
+| TH-08 | Template tries calling banned helper via alias | No equivalent capability path exists |
+| TH-09 | Plugin registers a new helper | Caught by CI/security review |
+| TH-10 | Engine has built-in globals/filters | Inventoried and handled properly by policy |
+| TH-11 | Template tries accessing app/service objects | Unexposed in context |
+| TH-12 | Property getter has side effects | Dangerous object absent from context |
+| TH-13 | Template selects partial outside allowlist | Rejected |
+| TH-14 | Template specifies strange path/loader | Cannot open resources outside root/policy |
+| TH-15 | User data marked as safe HTML | Cannot bypass escaping outside policy |
+| TH-16 | Output contains special HTML | HTML context escaped/sanitized |
+| TH-17 | User-entered URL | Scheme/host validated per contract |
+| TH-18 | CMS user-edited template source | Does not run on trusted engine if out of policy |
+| TH-19 | Saved template from old version | Revalidated before render |
+| TH-20 | Template cached between tenant A and B | Context/permissions not mixed |
+| TH-21 | Helper performs DB lookup | Unregistered, or replaced by backend data |
+| TH-22 | Helper has HTTP access | Cannot be called by unauthorized templates |
+| TH-23 | Raw expression/eval helper | Unexposed |
+| TH-24 | Deep recursive include/loop template | Constrained by grammar/quotas/isolation |
+| TH-25 | Massive output | Appropriate limit enforces |
+| TH-26 | Many concurrent render jobs | Resource/concurrency quotas engage |
+| TH-27 | Missing variable with StrictUndefined | Controlled error, no stack trace leaked |
+| TH-28 | Helper error during rendering | Does not retry with broad-privilege environment |
+| TH-29 | Engine/plugin version upgrade | Retest registry and capabilities |
+| TH-30 | Output used as HTML/email/PDF | Verified safe for target sink |
 
-### 17.3. Test registry và render trong Jinja2
+### 17.3. Registry and render testing in Jinja2
 
-Ví dụ bổ sung cho môi trường được tạo ở mục 8:
+Additional example for the environment created in Section 8:
 
 ~~~python
 from jinja2 import UndefinedError, SecurityError
@@ -919,13 +917,13 @@ env = build_invoice_environment()
 assert "format_cents" in env.globals
 assert "internal_lookup" not in env.globals
 
-# Helper được phép chạy đúng.
+# Allowed helper runs properly.
 result = env.from_string("{{ format_cents(total_cents) }}").render(
     total_cents=12345
 )
 assert result == "123.45"
 
-# Các expression này chỉ dùng trong test cô lập:
+# These expressions are used strictly in isolated tests:
 try:
     env.from_string("{{ internal_lookup('sample') }}").render()
 except (UndefinedError, SecurityError):
@@ -934,181 +932,181 @@ else:
     raise AssertionError("unexpected helper access")
 ~~~
 
-**Giới hạn của unit test này:** Nó xác nhận một global cụ thể vắng mặt và không được gọi trong một trường hợp. Nó không chứng minh toàn bộ engine an toàn cho template source không tin cậy; cần bổ sung static review, kiểm thử khác và xác nhận không có đường khác để thực hiện cùng capability.
+**Limitations of this unit test:** It confirms a specific global is absent and uninvoked in one case. It does not prove the entire engine is safe for untrusted template source; static review, other tests, and confirming no alternative path yields the same capability are still required.
 
-Trong CI, nên có một **manifest helper allowlist** riêng cho mỗi loại renderer và so sánh registry thực tế với danh sách dự kiến, có tính đến những built-in của version engine và những extensions được cố ý giữ. Đừng hardcode một danh sách không đầy đủ rồi kết luận mọi helper chưa biết đều vô hại.
+In CI, maintain a dedicated **helper allowlist manifest** per renderer type and compare actual registries against expected lists, accounting for engine-version built-ins and intentionally retained extensions. Do not hardcode an incomplete denylist and assume unknown helpers are harmless.
 
-### 17.4. Kiểm thử side effect an toàn
+### 17.4. Safely testing side effects
 
-Nếu hệ thống từng có helper **fetchProfile**, có thể thay dependency bằng một **fake repository** chỉ tăng bộ đếm khi bị gọi. Chạy template ngoài policy và xác minh số lần gọi bằng 0. Không dùng database thật chứa PII để làm vật thử nghiệm.
+If a system previously had a **fetchProfile** helper, swap the dependency with a **fake repository** that merely increments a counter when called. Run the out-of-policy template and verify the call count equals 0. Do not use real databases holding PII as test subjects.
 
-Tương tự, với helper file/network, dùng mock hoặc sandbox riêng để kiểm tra không có IO. Với engine có sandbox policy, có thể kiểm tra rằng method/attribute nhạy cảm bị từ chối trên một object giả không chứa secret.
+Similarly, for file/network helpers, use mocks or isolated sandboxes to confirm zero I/O. For engines with sandbox policies, verify sensitive methods/attributes are rejected on dummy objects holding no secrets.
 
-### 17.5. Test authorization theo tenant
+### 17.5. Tenant authorization tests
 
-Chuẩn bị hai tenant A và B:
+Set up two tenants A and B:
 
-- Tenant A được render hóa đơn A.
-- Tenant B được render hóa đơn B.
-- Cả hai có tên khách hàng giống nhau để tránh phụ thuộc chỉ vào tên.
+- Tenant A renders invoice A.
+- Tenant B renders invoice B.
+- Both share identical customer names to avoid relying solely on names.
 
-Kiểm tra cùng một template được render ở hai request riêng, nhưng dữ liệu và permission của tenant A không xuất hiện trong kết quả B. Helper hoặc cache không được giữ global **currentTenant** từ request trước.
+Verify the same template rendered in separate requests never leaks tenant A's data and permissions into B's output. Helpers or caches must not retain a global **currentTenant** from previous requests.
 
-Nếu template source do một tenant tạo, tenant khác không được tự ý chọn hoặc render template đó qua ID đoán được.
+If template source is tenant-created, another tenant must not be able to select or render that template via predictable IDs.
 
-## 18. Logging, lỗi và giám sát
+## 18. Logging, errors, and monitoring
 
-Một render bị từ chối có thể lộ thông tin qua log, error response hoặc monitoring.
+A rejected render can leak info through logs, error responses, or monitoring.
 
-### 18.1. Thông tin nên thu thập
+### 18.1. Information to collect
 
-- Render request ID, template ID và version.
-- Principal/tenant đã xác thực theo policy.
-- Engine/version và policy ID.
-- Tên helper được phép đã sử dụng, nếu phù hợp và không chứa PII.
-- Lý do reject ở mức **unsupported_helper**, **invalid_context**, **render_limit**, **unauthorized_template**.
-- Duration, số byte input/output và resource metrics.
-- Tỷ lệ render failures, timeout hoặc policy violations.
+- Render request ID, template ID, and version.
+- Authenticated principal/tenant per policy.
+- Engine/version and policy ID.
+- Permitted helper names used, if appropriate and PII-free.
+- Rejection reason codes at **unsupported_helper**, **invalid_context**, **render_limit**, **unauthorized_template** granularity.
+- Duration, input/output byte counts, and resource metrics.
+- Rates of render failures, timeouts, or policy violations.
 
-### 18.2. Thông tin không nên phơi lộ
+### 18.2. Information not to expose
 
-- Full template expression có chứa token hoặc secret.
-- Stack trace engine và đường dẫn filesystem nội bộ.
-- Biến môi trường và application configuration.
-- Nội dung khách hàng hoặc dữ liệu tenant khác.
-- Internal helper registry, danh sách service đang chạy hoặc credential.
+- Full template expressions containing tokens or secrets.
+- Engine stack traces and internal filesystem paths.
+- Environment variables and application configurations.
+- Customer content or other tenants' data.
+- Internal helper registries, running service lists, or credentials.
 
-Lỗi “helper không được phép” nên được xử lý nhất quán, không fallback sang environment đầy đủ quyền để “render cho xong”.
+"Helper not permitted" errors must be handled consistently, never falling back to a full-privilege environment just to "finish rendering."
 
-### 18.3. Theo dõi thay đổi registry
+### 18.3. Tracking registry changes
 
-Một plugin hoặc dependency nâng cấp có thể tự thêm helper/filters. Dùng test hoặc policy review để phát hiện thay đổi registry so với version đã phê duyệt, và theo dõi advisories của template engine. Cần đối chiếu cả các template đã compile/cache trong ứng dụng khi triển khai mới.
+A plugin or dependency upgrade can auto-add helpers/filters. Use tests or policy reviews to detect registry diffs against approved versions, and monitor template engine advisories. Reconcile already compiled/cached templates during new deployments as well.
 
-## 19. Những sai lầm thường gặp
+## 19. Common mistakes
 
-### “Xóa helper chạy shell là hết SSTI”
+### "Removing shell-running helpers eliminates SSTI"
 
-Không đúng. Template còn có thể truy cập object graph, custom filters, dynamic includes, reflection, helper khác hoặc engine extension. Cần inventory tất cả capabilities và giới hạn template source.
+Incorrect. Templates can still access object graphs, custom filters, dynamic includes, reflection, other helpers, or engine extensions. Inventory all capabilities and constrain template sources.
 
-### “Chỉ cần blacklist các helper có tên nguy hiểm”
+### "Just blacklist helpers with dangerous names"
 
-Không đủ. Một helper tên **formatDetailed** vẫn có thể gọi database hoặc mạng. Review theo hành vi và thiết kế allowlist, không dựa vào tên.
+Insufficient. A helper named **formatDetailed** can still call databases or networks. Review by behavior and design allowlists, not names.
 
-### “Đã bật autoescape nên template injection không thể xảy ra”
+### "Autoescape is enabled so template injection cannot happen"
 
-Sai. Autoescape xử lý HTML output; không ngăn engine **đánh giá cú pháp template** hoặc gọi helper ở server trước khi escape.
+Wrong. Autoescape handles HTML output; it does not prevent the engine from **evaluating template syntax** or calling helpers server-side prior to escaping.
 
-### “Chỉ cho template đọc dữ liệu, không gọi command, là an toàn hoàn toàn”
+### "Letting templates read data without running commands is completely safe"
 
-Không. Một helper đọc dữ liệu có thể lộ secret hoặc vượt tenant. Một template nhiều vòng lặp có thể gây DoS; dữ liệu đọc có thể không thuộc quyền người dùng.
+No. A data-reading helper can leak secrets or cross tenants. A multi-loop template can cause DoS; read data might be unauthorized for the user.
 
-### “SandboxedEnvironment cho phép chạy mọi Jinja template của user”
+### "SandboxedEnvironment allows running any user Jinja template"
 
-Không thể kết luận như vậy. Sandbox giảm một số capability nhưng không bảo đảm chống mọi vector, resource exhaustion hoặc helper được expose. Nếu nhận template source không tin cậy, cần threat model và isolation chuyên dụng.
+Cannot conclude that. Sandboxes reduce some capabilities yet do not protect against all vectors, resource exhaustion, or exposed helpers. Accepting untrusted template source requires dedicated threat modeling and isolation.
 
-### “Gỡ global là đã gỡ mọi filter và callable”
+### "Removing globals removes all filters and callables"
 
-Không. Global, filter, test, extension, object method, context callable và compiled template có cơ chế riêng. Cần đánh giá đầy đủ registry và cấu hình engine.
+No. Globals, filters, tests, extensions, object methods, context callables, and compiled templates have separate mechanisms. Inspect the entire registry and engine configuration.
 
-### “Không đăng ký helper IO nhưng vẫn truyền database object trong context”
+### "Not registering I/O helpers, yet passing database objects in context"
 
-Vẫn nguy hiểm nếu engine cho phép duyệt property/method hoặc reflection. Context cần data view tối thiểu, không chứa service handles.
+Still dangerous if the engine allows property/method traversal or reflection. Context requires minimal data views, free of service handles.
 
-### “Template được lưu trong database nên nó trusted”
+### "Templates stored in the database are trusted"
 
-Dữ liệu lưu trước vẫn có thể do user/partner kiểm soát. Khi worker compile lại chuỗi đó, đây là nguy cơ second-order SSTI. Kiểm tra provenance, owner, schema và chính sách tại thời điểm render.
+Previously stored data may still be user/partner-controlled. When workers recompile that string, second-order SSTI risk arises. Check provenance, owner, schema, and policy at render time.
 
-### “Template render thất bại thì thử lại bằng engine không sandbox”
+### "If template rendering fails, retry with an unsandboxed engine"
 
-Cách fallback này phá policy. Lỗi nên được xử lý như lỗi cấu hình hoặc yêu cầu không được phép, không nâng quyền render.
+This fallback breaks policy. Errors must be handled as configuration errors or unauthorized requests, without escalating render privileges.
 
-### “Bất kỳ helper nào thuần toán học cũng vô hại”
+### "Any pure mathematical helper is harmless"
 
-Một phép toán thuần có thể tiêu thụ tài nguyên lớn nếu không giới hạn input/độ sâu/số lượt gọi. Pure phải đi kèm bounded cost.
+A pure computation can consume huge resources if inputs/depth/call counts are unbounded. Pureness must pair with bounded cost.
 
-### “Output của template luôn an toàn để chèn vào HTML”
+### "Template output is always safe to insert into HTML"
 
-Sai. Template output có thể chứa HTML, URL, JavaScript, Markdown hoặc text từ user. Output cần được xử lý theo sink đích, đặc biệt khi có helpers đánh dấu safe hoặc rich HTML.
+Wrong. Template output may contain HTML, URLs, JavaScript, Markdown, or user text. Output must be handled per target sink, especially when helpers mark content safe or emit rich HTML.
 
-### “Không chạy shell là đã giải quyết mọi template injection”
+### "Not running shells solves all template injection"
 
-Tránh shell giảm một loại hậu quả, nhưng SSTI còn có thể gây rò rỉ dữ liệu, đọc file, truy cập network, XSS, truy vấn ngoài quyền và DoS. Các ranh giới cần được kiểm soát độc lập.
+Avoiding shells reduces one impact class, yet SSTI can still cause data leaks, file reads, network access, XSS, unauthorized queries, and DoS. Boundaries must be controlled independently.
 
-## 20. Checklist review pull request và cấu hình
+## 20. Pull request and configuration review checklist
 
-- [ ] Đã phân biệt template source đáng tin, user data và template source do user viết.
-- [ ] Không compile trực tiếp request text hoặc saved plain text như template.
-- [ ] Đã inventory helper, global, filter, test, tag, partial, extension và callable trong context.
-- [ ] Registry theo use case chỉ chứa helper cần thiết; không đăng ký mặc định helper IO/exec/eval.
-- [ ] Helper được allowlist có type/range checks, pure behavior và resource budget.
-- [ ] Không expose filesystem, network, database, process, secret hoặc service container cho template.
-- [ ] Không đưa nguyên request/app/session/ORM object có method nhạy cảm vào context.
-- [ ] Template name, include/partial và loader source được chọn từ allowlist và kiểm tra quyền.
-- [ ] Engine instance/policy được cấu hình trước khi serve request; không mutate registry theo user đồng thời.
-- [ ] Sandbox được cấu hình theo đúng engine/version và không xem là isolation tuyệt đối.
-- [ ] User-written template, nếu được hỗ trợ, chạy trong kiến trúc có quyền, quota và isolation phù hợp.
-- [ ] Autoescape và contextual output encoding được bật đúng nơi cần; không lạm dụng SafeString/raw output.
-- [ ] Helper tạo rich HTML/URL được review riêng về XSS và scheme/HTML sanitization.
-- [ ] Tenant/owner authorization được thực thi ở backend trước khi tạo context và trước hành động có side effect.
-- [ ] Cache compiled template/context không trộn tenant hoặc policy; saved template được revalidate.
-- [ ] Có giới hạn input/template size, nesting, render time, memory, output bytes và concurrency.
-- [ ] Không fallback sang environment quyền rộng khi gặp unsupported helper.
-- [ ] Test chứng minh helper cấm không thể gọi và không tạo IO/side effect.
-- [ ] Test special template syntax trong user text được hiển thị literal, không compile lần hai.
-- [ ] Có kiểm thử integration cho tenant, loader/include, plugin upgrades, lỗi và HTML output.
-- [ ] Theo dõi engine/plugin security advisories, kiểm tra registry sau nâng cấp.
-- [ ] Log không chứa secret/template internals không cần thiết; lỗi trả về an toàn.
+- [ ] Distinguished trusted template source, user data, and user-written template source.
+- [ ] Request text or saved plain text is never directly compiled as templates.
+- [ ] Inventoried helpers, globals, filters, tests, tags, partials, extensions, and context callables.
+- [ ] Per-use-case registries contain strictly necessary helpers; I/O/exec/eval helpers are unregistered by default.
+- [ ] Allowlisted helpers enforce type/range checks, pure behavior, and resource budgets.
+- [ ] Filesystem, network, database, process, secrets, or service containers are unexposed to templates.
+- [ ] Raw request/app/session/ORM objects with sensitive methods are excluded from context.
+- [ ] Template names, includes/partials, and loader sources are selected from allowlists with permission checks.
+- [ ] Engine instances/policies are configured before serving requests; registries are never mutated concurrently per user.
+- [ ] Sandboxes are configured for the exact engine/version and never treated as absolute isolation.
+- [ ] User-written templates, if supported, run in architectures with appropriate privileges, quotas, and isolation.
+- [ ] Autoescape and contextual output encoding are enabled where needed; SafeString/raw output is not abused.
+- [ ] Helpers generating rich HTML/URLs are reviewed separately for XSS and scheme/HTML sanitization.
+- [ ] Tenant/owner authorization is enforced in the backend before building context and before side-effect actions.
+- [ ] Compiled template/context caches do not mix tenants or policies; saved templates are revalidated.
+- [ ] Limits exist on input/template size, nesting, render time, memory, output bytes, and concurrency.
+- [ ] No fallback to broad-privilege environments upon unsupported helpers.
+- [ ] Tests prove banned helpers cannot be invoked and produce zero I/O/side effects.
+- [ ] Tests verify special template syntax in user text displays literally, without second-pass compilation.
+- [ ] Integration tests cover tenants, loaders/includes, plugin upgrades, errors, and HTML output.
+- [ ] Engine/plugin security advisories are tracked, and registries re-verified after upgrades.
+- [ ] Logs exclude unnecessary secrets/template internals; returned errors are safe.
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-assessment questions
 
-**Câu 1.** Vì sao một helper định dạng tiền và một helper đọc file không có mức độ rủi ro tương đương?
+**Question 1.** Why do a currency-formatting helper and a file-reading helper not carry the same risk level?
 
-**Gợi ý:** Helper định dạng tiền thuần có thể được kiểm soát kiểu/range và không có IO. Helper đọc file trao quyền truy cập filesystem của process cho template, có thể làm lộ dữ liệu không thuộc chức năng.
+**Hint:** A pure currency formatter can enforce type/range checks and perform zero I/O. A file-reading helper grants the template process-level filesystem access, risking disclosure of out-of-feature data.
 
-**Câu 2.** Ứng dụng sử dụng Jinja2 với autoescape bật nhưng compile nguyên văn lời nhắn user như template. Đã chống SSTI chưa?
+**Question 2.** An application uses Jinja2 with autoescape enabled yet compiles raw user messages as templates. Is SSTI prevented?
 
-**Gợi ý:** Chưa. Autoescape bảo vệ HTML output ở các ngữ cảnh phù hợp; nó không ngăn **lời nhắn trở thành template source** và bị engine đánh giá.
+**Hint:** No. Autoescape protects HTML output in matching contexts; it does not stop **the message from becoming template source** and being evaluated by the engine.
 
-**Câu 3.** Đã xóa global **internal_lookup** khỏi Jinja environment. Có thể kết luận mọi đường đọc database đã bị chặn không?
+**Question 3.** Removed global **internal_lookup** from the Jinja environment. Can we conclude all database-reading paths are blocked?
 
-**Gợi ý:** Không. Cần kiểm tra filters, tests, extensions, callables trong context, object graph, imports, compiled templates và các engine instance khác. Cũng phải review quyền backend.
+**Hint:** No. Must inspect filters, tests, extensions, context callables, object graphs, imports, compiled templates, and other engine instances. Backend permissions also need review.
 
-**Câu 4.** Vì sao allowlist helper tốt hơn blacklist một số tên như **exec** hoặc **readFile**?
+**Question 4.** Why are helper allowlists better than blacklisting names like **exec** or **readFile**?
 
-**Gợi ý:** Quyền phụ thuộc hành vi, không phụ thuộc tên. Một plugin mới có thể cung cấp capability tương tự dưới tên khác. Allowlist giới hạn chính xác những chức năng cần cho use case.
+**Hint:** Privilege depends on behavior, not names. A new plugin can provide identical capabilities under a different name. Allowlists limit strictly to features needed for the use case.
 
-**Câu 5.** Nếu template source là trusted nhưng customerName chứa **{{ helper() }}**, kết quả đúng nên là gì?
+**Question 5.** If template source is trusted yet `customerName` contains **{{ helper() }}**, what should the output be?
 
-**Gợi ý:** customerName phải là dữ liệu hiển thị literal theo encoding của output, không được compile thành template thứ hai. Template source và data không được tráo vai trò.
+**Hint:** `customerName` must display literally as data per output encoding, never compiled as a second template. Template source and data must not swap roles.
 
-**Câu 6.** Một helper không gọi shell nhưng có thể gọi HTTP tới URL bất kỳ. Vì sao nó vẫn nguy hiểm?
+**Question 6.** A helper invokes no shell yet can make HTTP calls to arbitrary URLs. Why is it still dangerous?
 
-**Gợi ý:** Có thể tạo SSRF, truy cập mạng nội bộ hoặc exfiltration, tùy quyền mạng của worker. Nên loại khỏi template hoặc chuyển HTTP lookup được kiểm soát sang backend.
+**Hint:** It can cause SSRF, internal network access, or exfiltration, depending on worker network privileges. Remove it from templates or move controlled HTTP lookups to the backend.
 
-**Câu 7.** Tại sao một helper “read-only” trả thông tin khách hàng có thể gây lỗi phân quyền?
+**Question 7.** Why can a "read-only" helper returning customer info cause authorization flaws?
 
-**Gợi ý:** Nó có thể đọc dữ liệu tenant khác qua ID do template cung cấp. Cần authorization tại truy xuất dữ liệu, tốt nhất chỉ đưa DTO đã được phép vào context.
+**Hint:** It can read another tenant's data via template-supplied IDs. Authorization must occur at data retrieval, ideally putting only pre-authorized DTOs into context.
 
-**Câu 8.** Vì sao không nên bật/tắt helper toàn cục theo từng request?
+**Question 8.** Why should global helpers not be toggled on/off per request?
 
-**Gợi ý:** Registry global mutable có thể gây race và rò rỉ quyền giữa request/tenant. Tốt hơn là tạo engine instance/policy riêng, cấu hình trước khi render.
+**Hint:** Mutable global registries can cause races and privilege leaks across requests/tenants. It is better to build dedicated engine instances/policies configured before rendering.
 
-**Câu 9.** Dùng Handlebars instance riêng và chỉ custom register một helper thuần đã đủ bảo vệ mọi template do user viết chưa?
+**Question 9.** Is using a dedicated Handlebars instance with only one pure custom helper enough to protect arbitrary user-written templates?
 
-**Gợi ý:** Chưa. Engine còn có built-in helpers, property access, partials và cú pháp escape/raw output. Cần kiểm soát template source, context, runtime options, sandbox/engine semantics, tài nguyên và quyền.
+**Hint:** Not yet. The engine still has built-in helpers, property access, partials, and escape/raw output syntax. Template source, context, runtime options, sandbox/engine semantics, resources, and permissions still must be controlled.
 
-**Câu 10.** Một saved email body được lưu bằng SQL parameterized query. Vì sao job email render nó như template vẫn có nguy cơ?
+**Question 10.** A saved email body was stored using parameterized SQL queries. Why does an email job rendering it as a template still carry risk?
 
-**Gợi ý:** Binding khi lưu chỉ bảo vệ SQL sink. Khi job compile saved body thành template, input có thể trở thành syntax mới: second-order SSTI. Cần áp hợp đồng plain text/placeholder hoặc template sandbox được thiết kế riêng.
+**Hint:** Parameter binding at storage protects only the SQL sink. When the job compiles the saved body as a template, input can become new syntax: second-order SSTI. Plain-text/placeholder contracts or dedicated template sandboxes are required.
 
-**Câu 11.** Một helper trả về **SafeString** từ dữ liệu người dùng có thể dẫn đến lỗi gì?
+**Question 11.** What flaw can a helper returning **SafeString** from user data lead to?
 
-**Gợi ý:** Có thể bỏ qua HTML escaping và tạo XSS. Nếu thật sự cần rich HTML, phải có sanitization theo policy và kiểm soát ngữ cảnh output.
+**Hint:** It can bypass HTML escaping and create XSS. If rich HTML is genuinely needed, policy-driven sanitization and output context controls are mandatory.
 
-**Câu 12.** Vì sao một helper chỉ tính toán nhưng có recursion không giới hạn vẫn không nên đăng ký?
+**Question 12.** Why should a purely computational helper with unbounded recursion still not be registered?
 
-**Gợi ý:** Nó có thể gây CPU/memory DoS. Pure helper cần kiểm soát độ phức tạp, input size, số lần gọi và resource budget.
+**Hint:** It can cause CPU/memory DoS. Pure helpers must bound complexity, input size, call counts, and resource budgets.
 
-## Kết luận
+## Conclusion
 
-**Disable dangerous helper là kiểm soát các khả năng mà template có thể kích hoạt, không chỉ xóa một vài tên hàm có vẻ nguy hiểm.** Với phần lớn ứng dụng, lựa chọn an toàn nhất là **template source do server sở hữu**, dữ liệu được bind, context tối thiểu, helper thuần được allowlist và autoescaping theo output context. Hãy xem mỗi helper/global/filter/extension như một capability cần review: không expose IO, eval, command execution, object graph hoặc raw HTML ngoài nhu cầu. Nếu người dùng cần tự thiết kế template, phải định nghĩa rõ grammar, quyền, sandbox, isolation và giới hạn tài nguyên cho chức năng ấy. Kiểm thử registry, hành vi render, side effect, quyền tenant và saved templates sẽ cho thấy helper nguy hiểm **thực sự không còn đường được gọi**, thay vì chỉ biến mất khỏi một danh sách cấu hình.
+**Disabling dangerous helpers means controlling the capabilities a template can trigger, not merely deleting a few scary-sounding function names.** For most applications, the safest choice is **server-owned template source**, bound data, minimal context, allowlisted pure helpers, and contextual autoescaping. Treat every helper/global/filter/extension as a capability needing review: do not expose I/O, eval, command execution, object graphs, or raw HTML beyond need. If users must design their own templates, explicitly define grammar, permissions, sandboxes, isolation, and resource limits for that feature. Testing registries, render behaviors, side effects, tenant permissions, and saved templates confirms dangerous helpers **truly have no remaining invocation paths**, rather than merely disappearing from one config list.

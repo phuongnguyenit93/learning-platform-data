@@ -1,232 +1,232 @@
 # Database superuser
 
-Database superuser là danh tính hoặc trạng thái quyền có khả năng quản trị rất rộng trong một hệ quản trị cơ sở dữ liệu. Đây là quyền cần được kiểm kê và kiểm soát riêng trong Privileged Access Management (PAM), vì người sử dụng có thể tác động đồng thời tới dữ liệu, tài khoản, cấu hình và các cơ chế bảo vệ.
+A database superuser is an identity or privilege state with very broad administrative capabilities within a database management system. This is a privilege that must be inventoried and controlled separately in Privileged Access Management (PAM), because the user can simultaneously affect data, accounts, configuration, and protection mechanisms.
 
-Khái niệm này không có một cách triển khai giống nhau trên mọi sản phẩm. Một hệ thống dùng thuộc tính SUPERUSER, hệ thống khác dùng server role quản trị, còn dịch vụ database được quản lý có thể chỉ cung cấp một tập quyền quản trị do nhà cung cấp giới hạn. Cần xác định khả năng thực tế thay vì suy từ tên tài khoản như postgres, root, admin hoặc sa.
+This concept does not have an identical implementation across all products. One system uses a SUPERUSER attribute, another uses an administrative server role, while a managed database service may only provide a provider-limited set of administrative privileges. Actual capabilities must be determined rather than inferred from account names such as postgres, root, admin, or sa.
 
-Bài học dùng PostgreSQL 18 làm ví dụ kỹ thuật chính và đối chiếu ngắn với SQL Server, Amazon RDS for PostgreSQL. Các truy vấn minh họa chỉ phục vụ kiểm kê hoặc xác minh trong môi trường được phép; không thực hiện thao tác cấp quyền, ngắt kết nối hay thay credential trên một hệ thống thật.
+This lesson uses PostgreSQL 18 as the primary technical example and briefly compares it with SQL Server and Amazon RDS for PostgreSQL. The illustrative queries are solely for inventory or verification in an authorized environment; do not perform grant, disconnect, or credential change operations on a real system.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao superuser khác với một role được cấp nhiều quyền thông thường.
-- Phân biệt login, role, object owner, quản trị hệ điều hành và quản trị cloud.
-- Nhận diện đường có thể đạt quyền cao ngoài việc đăng nhập trực tiếp.
-- Tách công việc DBA thường ngày khỏi công việc thực sự cần superuser.
-- Thiết kế luồng JIT, phê duyệt, vault, giám sát phiên và thu hồi.
-- Hiểu giới hạn của RLS, quyền trên bảng và log nội bộ đối với một superuser.
-- Xây dựng bằng chứng, kiểm thử và runbook cho tình huống credential bị lộ.
+- Explain why a superuser differs from a role granted many standard privileges.
+- Distinguish between login, role, object owner, operating system administration, and cloud administration.
+- Identify paths to obtain high privileges beyond direct login.
+- Separate routine DBA tasks from tasks that truly require superuser.
+- Design JIT, approval, vault, session monitoring, and revocation flows.
+- Understand the limitations of RLS, table privileges, and internal logs with respect to a superuser.
+- Build evidence, tests, and runbooks for a compromised credential scenario.
 
-## 2. Superuser là một ranh giới quyền đặc biệt
+## 2. Superuser is a special privilege boundary
 
-### 2.1. Không chỉ là nhiều GRANT hơn
+### 2.1. Not just more GRANTs
 
-Trong PostgreSQL, database superuser bỏ qua các kiểm tra quyền, ngoại trừ quyền đăng nhập. Vì vậy, không thể xem việc thu hồi một quyền trên bảng khỏi superuser là cách buộc danh tính ấy tuân theo cùng giới hạn với người dùng thông thường. [Thuộc tính role trong PostgreSQL 18](https://www.postgresql.org/docs/18/role-attributes.html).
+In PostgreSQL, a database superuser bypasses permission checks, except for the right to log in. Therefore, revoking a table privilege from a superuser cannot be treated as a way to force that identity to obey the same restrictions as an ordinary user. [Role attributes in PostgreSQL 18](https://www.postgresql.org/docs/18/role-attributes.html).
 
-Sự khác biệt có ý nghĩa thiết kế:
+The difference has design implications:
 
 ~~~text
-Role thông thường
-    -> được phép làm việc nhờ quyền và điều kiện được cấp
+Ordinary role
+    -> permitted to work through granted privileges and conditions
 
 Superuser
-    -> có khả năng vượt nhiều ranh giới kiểm tra quyền trong engine
+    -> capable of bypassing many permission check boundaries in the engine
 ~~~
 
-Nếu nhiệm vụ chỉ cần đọc một view, người sử dụng nên được cấp quyền phù hợp với view đó. Không cấp superuser rồi kỳ vọng view tiếp tục là ranh giới bắt buộc đối với họ.
+If a task only requires reading a view, the user should be granted privileges appropriate for that view. Do not grant superuser and expect the view to remain an enforced boundary against them.
 
-### 2.2. Phạm vi có thể lớn hơn một database
+### 2.2. Scope may be larger than one database
 
-Trong PostgreSQL, role được định nghĩa ở cấp database cluster, không chỉ trong một database riêng lẻ. Ở đây cluster là tập database dùng chung một PostgreSQL installation và catalog role, không phải khái niệm Kubernetes cluster. [Lệnh CREATE ROLE](https://www.postgresql.org/docs/18/sql-createrole.html).
+In PostgreSQL, roles are defined at the database cluster level, not merely within a single database. Here, a cluster is the collection of databases sharing one PostgreSQL installation and role catalog, not the Kubernetes cluster concept. [CREATE ROLE command](https://www.postgresql.org/docs/18/sql-createrole.html).
 
-Một người đăng nhập vào database billing không vì thế chỉ có tác động tới billing khi đang giữ trạng thái superuser. Inventory cần xác định đúng instance hoặc cluster và toàn bộ phạm vi có thể bị ảnh hưởng.
+Someone logging into the billing database does not thereby impact only billing while holding superuser status. The inventory must accurately identify the instance or cluster and the entire scope that can be affected.
 
-### 2.3. Superuser không thay thế xác thực
+### 2.3. Superuser does not replace authentication
 
-Có quyền cao bên trong engine không có nghĩa tự vượt qua mọi lớp kết nối:
+Having high privileges inside the engine does not mean automatically bypassing all connection layers:
 
-- Đường mạng vẫn cần cho phép.
-- Client phải đi qua cơ chế xác thực phù hợp.
-- Credential hoặc phương thức xác thực vẫn cần hợp lệ.
-- Điều kiện tại gateway vẫn có thể được áp dụng nếu đường đó bắt buộc.
+- Network paths still need to be permitted.
+- The client must pass through an appropriate authentication mechanism.
+- The credential or authentication method must still be valid.
+- Conditions at a gateway can still be enforced if that path is mandatory.
 
-Trong PostgreSQL, cấu hình client authentication như pg_hba.conf quyết định cách các kết nối được xác thực. Đây là lớp khác với quyền trên đối tượng sau khi đã kết nối. [Cấu hình xác thực kết nối PostgreSQL](https://www.postgresql.org/docs/18/auth-pg-hba-conf.html).
+In PostgreSQL, client authentication configuration such as pg_hba.conf determines how connections are authenticated. This is a different layer from privileges on objects after connecting. [PostgreSQL client authentication configuration](https://www.postgresql.org/docs/18/auth-pg-hba-conf.html).
 
-PAM nên tận dụng các ranh giới độc lập đó, đồng thời xác minh không còn đường kết nối trực tiếp phá vỡ quy trình.
+PAM should leverage those independent boundaries, while verifying that no direct connection path bypasses the workflow.
 
-### 2.4. Quyền cao không đồng nghĩa quyền root của hệ điều hành
+### 2.4. High privilege does not equal operating system root
 
-Database superuser và root của hệ điều hành là hai khái niệm khác nhau. Tuy nhiên, một số năng lực database có thể tác động tới tệp hoặc chương trình trên máy chủ theo quyền của tiến trình database.
+Database superuser and operating system root are two different concepts. However, certain database capabilities can interact with files or programs on the host under the privileges of the database process.
 
-Ví dụ, PostgreSQL phân biệt COPY dùng phía client với thao tác tệp hoặc PROGRAM phía server; thao tác phía server chịu các kiểm tra và quyền hệ điều hành tương ứng. [Lệnh COPY của PostgreSQL](https://www.postgresql.org/docs/18/sql-copy.html).
+For example, PostgreSQL distinguishes client-side COPY from server-side file or PROGRAM operations; server-side operations are subject to the corresponding checks and operating system privileges. [PostgreSQL COPY command](https://www.postgresql.org/docs/18/sql-copy.html).
 
-Khi đánh giá phạm vi ảnh hưởng, cần xét tài khoản dịch vụ database, mount, dữ liệu trên máy chủ, kết nối mạng và giới hạn của dịch vụ được quản lý. Không giả định database superuser luôn là OS root, nhưng cũng không coi ranh giới SQL là ranh giới tác động cuối cùng.
+When assessing blast radius, consider the database service account, mounts, host data, network connections, and managed service limits. Do not assume database superuser is always OS root, but do not treat the SQL boundary as the ultimate impact boundary either.
 
-## 3. Những khái niệm thường bị nhầm
+## 3. Commonly confused concepts
 
-| Khái niệm | Ý nghĩa cần phân biệt |
+| Concept | Meaning to distinguish |
 | --- | --- |
-| Login | Khả năng khởi tạo kết nối bằng một danh tính |
-| Role đặc quyền | Tập năng lực quản trị được engine hoặc nền tảng định nghĩa |
-| Object owner | Chủ sở hữu đối tượng, có khả năng quản trị gắn với đối tượng đó |
-| Database owner | Chủ sở hữu một database theo mô hình của sản phẩm |
-| Database superuser | Trạng thái quyền rất rộng trong phạm vi engine |
-| OS administrator | Quản trị máy chủ và tiến trình bên dưới |
-| Cloud administrator | Quản trị dịch vụ, mạng, backup hoặc credential qua control plane |
-| PAM administrator | Quản trị hệ thống cấp quyền, vault hoặc broker |
+| Login | Ability to initiate a connection using an identity |
+| Privileged role | Set of administrative capabilities defined by the engine or platform |
+| Object owner | Owner of an object, having administrative capabilities tied to that object |
+| Database owner | Owner of a database according to the product's model |
+| Database superuser | Very broad privilege state within the engine scope |
+| OS administrator | Administration of the underlying host and processes |
+| Cloud administrator | Administration of services, networking, backups, or credentials via the control plane |
+| PAM administrator | Administration of the privilege-granting system, vault, or broker |
 
-Các quyền có thể tạo đường tác động chéo. Ví dụ, người quản trị máy chủ có thể kiểm soát tệp hoặc tiến trình database; người quản trị cloud có thể quản lý snapshot hoặc cơ chế đặt lại tài khoản theo quyền của dịch vụ.
+Privileges can create cross-layer impact paths. For example, a host administrator can control database files or processes; a cloud administrator can manage snapshots or account reset mechanisms according to service permissions.
 
-Vì vậy, kiểm kê Database PAM không nên dừng ở danh sách tài khoản SQL.
+Therefore, a Database PAM inventory should not stop at the list of SQL accounts.
 
-### 3.1. Object owner chưa chắc là superuser
+### 3.1. Object owner is not necessarily superuser
 
-Object owner có khả năng quản trị đối tượng của mình theo quy tắc engine. Điều đó có thể đủ để sửa dữ liệu, cấu trúc hoặc policy gắn với đối tượng, nhưng không nên mặc định owner là superuser toàn instance.
+An object owner has administrative capabilities over their own object according to engine rules. That may be enough to modify data, structure, or policies attached to the object, but an owner should not be assumed to be an instance-wide superuser.
 
-Ngược lại, bỏ thuộc tính superuser không bảo đảm danh tính đã ít quyền nếu nó vẫn sở hữu nhiều đối tượng, có quyền quản trị role hoặc có đường chuyển sang principal khác.
+Conversely, removing the superuser attribute does not guarantee an identity has low privileges if it still owns many objects, holds role administration privileges, or has a path to switch to another principal.
 
-### 3.2. Tên tài khoản không phải bằng chứng quyền
+### 3.2. Account name is not proof of privilege
 
-Một tài khoản tên readonly có thể được cấp quyền quản trị. Một tài khoản tên postgres trong dịch vụ được quản lý có thể không có thuộc tính SUPERUSER thật.
+An account named readonly may be granted administrative privileges. An account named postgres in a managed service may not have the true SUPERUSER attribute.
 
-Báo cáo phải dựa trên:
+Reports must be based on:
 
-- Thuộc tính role.
-- Membership và khả năng chuyển role.
-- Quyền trực tiếp.
+- Role attributes.
+- Membership and role-switching capabilities.
+- Direct privileges.
 - Ownership.
-- Khả năng cấp quyền tiếp.
-- Chức năng hoặc cơ chế thực thi được phép.
-- Ranh giới do nhà cung cấp đặt ra.
+- Ability to grant further privileges.
+- Permitted functions or execution mechanisms.
+- Boundaries imposed by the provider.
 
-Không dùng naming convention làm kiểm soát thay cho xác minh.
+Do not use naming conventions as a control in place of verification.
 
-## 4. Khác biệt giữa các nền tảng
+## 4. Differences across platforms
 
-### 4.1. PostgreSQL tự quản lý
+### 4.1. Self-managed PostgreSQL
 
-PostgreSQL biểu diễn quyền superuser bằng thuộc tính role. Các thuộc tính khác như CREATEDB hoặc CREATEROLE là các khả năng riêng, không được đánh đồng với SUPERUSER.
+PostgreSQL represents superuser privilege via a role attribute. Other attributes such as CREATEDB or CREATEROLE are separate capabilities and must not be equated with SUPERUSER.
 
-Trong thiết kế, nên mô tả chính xác “cần tạo database”, “cần xem số liệu giám sát” hoặc “cần quản lý một nhóm role” trước khi chọn quyền. Từ “DBA” chưa đủ để xác định phải cấp superuser.
+In design, specify accurately "needs to create databases", "needs to view monitoring metrics", or "needs to manage a group of roles" before choosing privileges. The word "DBA" is not sufficient to determine that superuser must be granted.
 
 ### 4.2. SQL Server
 
-Trong SQL Server, thành viên của fixed server role sysadmin có thể thực hiện mọi hoạt động trên server và không bị giới hạn bằng DENY theo cách thông thường. Đây là lý do không nên dùng một quyền từ chối trên dữ liệu làm bảo đảm cho người vẫn giữ sysadmin. [Server-level roles trong SQL Server](https://learn.microsoft.com/en-us/sql/relational-databases/security/authentication-access/server-level-roles?view=sql-server-ver17).
+In SQL Server, members of the fixed server role sysadmin can perform any activity on the server and are not restricted by DENY in the normal manner. This is why a data-level DENY permission should not be used as an assurance for someone who still holds sysadmin. [Server-level roles in SQL Server](https://learn.microsoft.com/en-us/sql/relational-databases/security/authentication-access/server-level-roles?view=sql-server-ver17).
 
-Không suy rằng mọi role có chữ admin trong tên đều có cùng phạm vi với sysadmin, hoặc mô hình SQL Server tự quản lý giống mọi dịch vụ Azure SQL.
+Do not infer that every role with "admin" in its name has the same scope as sysadmin, or that the self-managed SQL Server model is identical across all Azure SQL services.
 
 ### 4.3. Amazon RDS for PostgreSQL
 
-RDS for PostgreSQL cung cấp rds_superuser cho các công việc quản trị được dịch vụ hỗ trợ. Tài khoản quản trị của khách hàng không có PostgreSQL SUPERUSER thật và không được truy cập host OS như một PostgreSQL tự quản lý. [Vai trò rds_superuser](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.PostgreSQL.CommonDBATasks.Roles.rds_superuser.html).
+RDS for PostgreSQL provides rds_superuser for service-supported administrative tasks. The customer's administrative account does not have true PostgreSQL SUPERUSER and does not have host OS access as in a self-managed PostgreSQL. [The rds_superuser role](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.PostgreSQL.CommonDBATasks.Roles.rds_superuser.html).
 
-Tuy vậy, quyền quản trị được quản lý vẫn có thể gây tác động lớn tới dữ liệu và tài khoản. Không hạ mức kiểm soát chỉ vì nhà cung cấp giữ lại một phần quyền.
+Even so, managed administrative privileges can still cause major impact to data and accounts. Do not lower control rigor merely because the provider retains part of the privileges.
 
-### 4.4. Ghi phiên bản và mô hình triển khai
+### 4.4. Record version and deployment model
 
-Mỗi bản thiết kế nên chỉ rõ:
+Each design document should specify:
 
-- Engine và phiên bản.
-- Tự quản lý hay dịch vụ được quản lý.
-- Phạm vi instance hoặc cluster.
-- Cơ chế xác thực.
-- Các role quản trị được dùng.
-- Chức năng bị nhà cung cấp giới hạn.
-- Quyền cloud hoặc OS có thể tạo đường thay thế.
+- Engine and version.
+- Self-managed or managed service.
+- Instance or cluster scope.
+- Authentication mechanism.
+- Administrative roles used.
+- Functions restricted by the provider.
+- Cloud or OS privileges that could create alternative paths.
 
-Thông tin này cần được đánh giá lại khi nâng cấp hoặc đổi nền tảng.
+This information must be re-evaluated when upgrading or changing platforms.
 
-## 5. Tác động của một credential superuser bị lộ
+## 5. Impact of a compromised superuser credential
 
-### 5.1. Bảo mật dữ liệu
+### 5.1. Data confidentiality
 
-Một phiên quyền cao có thể tiếp cận dữ liệu vượt phạm vi ứng dụng thông thường, xuất dữ liệu hoặc tạo đường truy cập mới. Phạm vi cụ thể phụ thuộc engine và môi trường.
+A high-privilege session can access data beyond normal application scope, export data, or create new access paths. Specific scope depends on the engine and environment.
 
-Cần đánh giá cả:
+Assess all of the following:
 
-- Dữ liệu nghiệp vụ.
-- Metadata có thể dẫn tới hệ thống khác.
-- Credential hoặc secret được lưu không phù hợp.
-- Backup và bản sao.
-- Dữ liệu trên nhiều database cùng phạm vi quản trị.
+- Business data.
+- Metadata that could lead to other systems.
+- Improperly stored credentials or secrets.
+- Backups and replicas.
+- Data across multiple databases within the same administrative scope.
 
-### 5.2. Toàn vẹn
+### 5.2. Integrity
 
-Các tác động có thể gồm:
+Potential impacts include:
 
-- Sửa hoặc xóa dữ liệu.
-- Đổi cấu trúc.
-- Thay logic thực thi.
-- Thay ownership hoặc policy.
-- Tạo principal mới.
-- Cấp quyền cho một danh tính khác.
-- Thay cấu hình ảnh hưởng xử lý giao dịch.
+- Modifying or deleting data.
+- Changing structure.
+- Altering execution logic.
+- Changing ownership or policies.
+- Creating new principals.
+- Granting privileges to another identity.
+- Changing configuration affecting transaction processing.
 
-Chỉ nhìn sự kiện đăng nhập sẽ không phát hiện đủ các đường duy trì quyền sau đó.
+Looking only at login events will not sufficiently detect subsequent privilege persistence paths.
 
-### 5.3. Tính sẵn sàng
+### 5.3. Availability
 
-Quyền quản trị có thể ảnh hưởng kết nối, workload, cấu hình và tài nguyên. Một thao tác hợp lệ về quyền vẫn có thể gây gián đoạn nghiêm trọng nếu dùng sai phạm vi.
+Administrative privileges can affect connections, workloads, configuration, and resources. An operation valid in terms of privilege can still cause severe disruption if used in the wrong scope.
 
-PAM cần gắn quyền với runbook và mục tiêu công việc, không chỉ xác nhận người vận hành là thành viên nhóm DBA.
+PAM must tie privileges to runbooks and job objectives, not merely verify that the operator is a member of the DBA group.
 
-### 5.4. Khả năng che giấu
+### 5.4. Concealment capability
 
-Nếu cùng principal có thể sửa cấu hình audit, xóa log cục bộ hoặc thay nơi xuất bằng chứng, dữ liệu điều tra có thể bị suy yếu.
+If the same principal can modify audit configuration, delete local logs, or change evidence export destinations, investigative data may be weakened.
 
-Một ranh giới bảo vệ quan trọng là lưu bằng chứng ở nơi người đang sử dụng quyền database không thể tự quản trị trong cùng phạm vi đó. Phải đánh giá cả quyền cao hơn ở OS, cloud và tổ chức để biết ranh giới thực tế tới đâu.
+An important protective boundary is storing evidence where the user currently exercising database privileges cannot self-administer within that same scope. Higher-level OS, cloud, and organizational privileges must also be evaluated to know where the real boundary lies.
 
-## 6. Vì sao RLS và quyền trên bảng không giới hạn được mọi quản trị viên?
+## 6. Why RLS and table privileges cannot restrict every administrator
 
 ### 6.1. PostgreSQL RLS
 
-Trong PostgreSQL, superuser và role có BYPASSRLS bỏ qua row-level security. Chủ bảng thông thường cũng bỏ qua RLS, trừ trường hợp áp dụng FORCE ROW LEVEL SECURITY cho owner. FORCE RLS không biến superuser thành principal bị RLS giới hạn. [Row Security Policies](https://www.postgresql.org/docs/18/ddl-rowsecurity.html).
+In PostgreSQL, superusers and roles with BYPASSRLS bypass row-level security. Regular table owners also bypass RLS, unless FORCE ROW LEVEL SECURITY is applied to the owner. FORCE RLS does not turn a superuser into a principal restricted by RLS. [Row Security Policies](https://www.postgresql.org/docs/18/ddl-rowsecurity.html).
 
-Hệ quả trong thiết kế:
+Design consequences:
 
-- RLS có thể là ranh giới cho role ứng dụng phù hợp.
-- RLS không phải bảo đảm chống truy cập của PostgreSQL superuser.
-- Một yêu cầu “chỉ xem dữ liệu của một tenant” không nên được thực hiện bằng phiên superuser không bị ràng buộc khác.
+- RLS can serve as a boundary for an appropriate application role.
+- RLS is not an assurance against access by a PostgreSQL superuser.
+- A requirement to "only view data of one tenant" should not be implemented using an otherwise unconstrained superuser session.
 
-### 6.2. Masking và mã hóa cần được đặt trong đúng mô hình
+### 6.2. Masking and encryption must be placed in the right model
 
-Một view che dữ liệu hoặc cơ chế masking có thể phục vụ nhóm người dùng nhất định. Cần xác minh quản trị viên có khả năng truy cập nguồn, đổi định nghĩa hoặc đi vòng hay không.
+A data-masking view or masking mechanism can serve a specific group of users. Verify whether an administrator can access the underlying source, change the definition, or bypass it.
 
-Tương tự, mã hóa lưu trữ bảo vệ theo mô hình của lớp lưu trữ; nó không tự ngăn một engine đã được cho phép giải mã dữ liệu trả kết quả cho principal quyền cao.
+Similarly, storage encryption protects according to the storage layer's model; it does not by itself prevent an engine already permitted to decrypt data from returning results to a high-privilege principal.
 
-Nếu mục tiêu là hạn chế ngay cả quản trị viên database tiếp cận plaintext, cần kiến trúc phân tách khóa hoặc dữ liệu tương ứng và đánh giá mọi đường truy cập. Không suy ra bảo đảm ấy chỉ từ việc bật mã hóa ở một lớp.
+If the goal is to restrict even database administrators from accessing plaintext, an appropriate key or data separation architecture is required and all access paths must be evaluated. Do not infer that guarantee merely from enabling encryption at one layer.
 
-### 6.3. “Read-only superuser” là tuyên bố cần kiểm chứng
+### 6.3. "Read-only superuser" is a claim that requires verification
 
-Một người giữ superuser nhưng chỉ được dặn chạy SELECT chưa phải danh tính chỉ đọc. Thiết lập mặc định phiên hoặc quy ước vận hành cũng chưa chắc là ranh giới người ấy không thể thay đổi.
+Someone holding superuser who is merely instructed to run only SELECT is not a read-only identity. Session default settings or operational conventions are also not necessarily boundaries they cannot alter.
 
-Nếu một gateway cung cấp chức năng giới hạn, bảo đảm chỉ tồn tại trong phạm vi mà gateway thật sự thực thi và không thể bị đi vòng. Cần kiểm tra protocol, câu lệnh, chức năng được gọi và đường kết nối trực tiếp.
+If a gateway provides restriction functionality, the assurance exists only to the extent that the gateway genuinely enforces it and cannot be bypassed. Check protocols, statements, invoked functions, and direct connection paths.
 
-Ưu tiên role được engine giới hạn đúng nhu cầu khi điều đó đáp ứng được công việc.
+Prefer an engine-restricted role tailored to the need whenever that satisfies the task.
 
-## 7. Kiểm kê danh tính và đường đạt quyền cao
+## 7. Inventorying identities and privilege escalation paths
 
-### 7.1. Inventory tối thiểu
+### 7.1. Minimum inventory
 
-| Thuộc tính | Ví dụ cần ghi |
+| Attribute | Example to record |
 | --- | --- |
-| Đích | Instance hoặc cluster PostgreSQL cụ thể |
-| Môi trường | Production, staging hoặc recovery |
-| Principal | Login người dùng, automation hoặc tài khoản khẩn cấp |
-| Owner | Người hoặc nhóm chịu trách nhiệm |
-| Nguồn xác thực | Password, certificate, federation hoặc cơ chế khác |
-| Đường sử dụng | Gateway, trực tiếp, local socket, job |
-| Quyền cao | SUPERUSER, membership hoặc cơ chế quản trị tương ứng |
-| Phạm vi | Database, cluster và hệ thống liên quan |
-| Mục đích | Công việc nào thực sự cần |
-| Credential | Nơi quản lý và cơ chế luân chuyển |
-| Phiên | Thời hạn, khả năng refresh và ngắt |
-| Bằng chứng | PAM, database audit, OS hoặc cloud audit |
-| Ngoại lệ | Lý do, owner và thời hạn đánh giá |
+| Target | Specific PostgreSQL instance or cluster |
+| Environment | Production, staging, or recovery |
+| Principal | User login, automation, or emergency account |
+| Owner | Accountable person or group |
+| Authentication source | Password, certificate, federation, or other mechanism |
+| Usage path | Gateway, direct, local socket, job |
+| High privilege | SUPERUSER, membership, or corresponding administrative mechanism |
+| Scope | Database, cluster, and related systems |
+| Purpose | Which task actually requires it |
+| Credential | Storage location and rotation mechanism |
+| Session | Duration, refresh, and termination capability |
+| Evidence | PAM, database audit, OS, or cloud audit |
+| Exception | Justification, owner, and review expiration |
 
-Tài khoản không đăng nhập trực tiếp vẫn cần được xem xét nếu người khác có thể chuyển sang role đó.
+Accounts that do not log in directly still need to be reviewed if others can switch to that role.
 
-### 7.2. Truy vấn role trong PostgreSQL 18
+### 7.2. Querying roles in PostgreSQL 18
 
 ~~~sql
 SELECT
@@ -242,15 +242,15 @@ FROM pg_roles
 ORDER BY rolname;
 ~~~
 
-pg_roles cung cấp thông tin role và che trường password. Những cột trên hỗ trợ kiểm kê thuộc tính; chúng không tự biểu diễn mọi quyền hiệu lực hoặc mọi đường đạt quyền. [View pg_roles](https://www.postgresql.org/docs/18/view-pg-roles.html).
+pg_roles provides role information and masks the password field. These columns assist in attribute inventory; they do not by themselves represent all effective privileges or all escalation paths. [pg_roles view](https://www.postgresql.org/docs/18/view-pg-roles.html).
 
-Không cần xuất password hash để lập danh sách superuser. Bản inventory vẫn có thể chứa metadata nhạy cảm và cần giới hạn quyền đọc.
+There is no need to export password hashes to list superusers. The inventory itself can still contain sensitive metadata and requires restricted read access.
 
-### 7.3. Membership và khả năng chuyển role
+### 7.3. Membership and role-switching capability
 
-Ở PostgreSQL 18, quyền kế thừa và khả năng SET ROLE chịu ảnh hưởng của tùy chọn membership. Các thuộc tính role đặc biệt không tự được kế thừa giống quyền đối tượng; cần phân tích khả năng chuyển sang role tương ứng theo quy tắc của phiên bản. [Role membership](https://www.postgresql.org/docs/18/role-membership.html), [quy tắc thuộc tính và membership của CREATE ROLE](https://www.postgresql.org/docs/18/sql-createrole.html).
+In PostgreSQL 18, inherited privileges and SET ROLE capability are affected by membership options. Special role attributes are not automatically inherited like object privileges; the ability to switch to the corresponding role must be analyzed according to the version's rules. [Role membership](https://www.postgresql.org/docs/18/role-membership.html), [CREATE ROLE attribute and membership rules](https://www.postgresql.org/docs/18/sql-createrole.html).
 
-Ví dụ kiểm kê quan hệ trực tiếp:
+Example inventory of direct relationships:
 
 ~~~sql
 SELECT
@@ -267,128 +267,128 @@ JOIN pg_roles AS member_role
 ORDER BY granted_role.rolname, member_role.rolname;
 ~~~
 
-Các cột phản ánh membership trong catalog PostgreSQL 18. [Catalog pg_auth_members](https://www.postgresql.org/docs/18/catalog-pg-auth-members.html).
+The columns reflect membership in the PostgreSQL 18 catalog. [pg_auth_members catalog](https://www.postgresql.org/docs/18/catalog-pg-auth-members.html).
 
-Truy vấn chỉ hiển thị từng cạnh trực tiếp. Khi đánh giá một principal, phải xử lý đường membership nhiều cấp và các điều kiện liên quan; không coi kết quả này là báo cáo quyền hiệu lực hoàn chỉnh.
+The query shows only direct edges. When evaluating a principal, multi-level membership paths and related conditions must be processed; do not treat this result as a complete effective-privilege report.
 
-### 7.4. Quyền ngoài catalog role
+### 7.4. Privileges outside the role catalog
 
-Cần kiểm kê thêm:
+Additional items to inventory:
 
-- Credential trong vault hoặc tệp cấu hình.
-- Quyền đặt lại password qua control plane.
-- Quyền quản trị máy chủ và tài khoản dịch vụ.
-- Quyền sửa authentication mapping.
-- Quyền đọc backup hoặc snapshot.
-- Quyền tạo môi trường khôi phục từ bản sao.
-- Quyền quản trị broker hoặc connector database.
-- Quyền sửa automation có thể dùng credential cao.
+- Credentials in vaults or configuration files.
+- Password reset permissions via the control plane.
+- Host administration privileges and service accounts.
+- Permissions to modify authentication mappings.
+- Permissions to read backups or snapshots.
+- Permissions to create recovery environments from copies.
+- Administrative permissions on database brokers or connectors.
+- Permissions to modify automation that can use high-privilege credentials.
 
-Một principal không mang cờ rolsuper vẫn có thể kiểm soát một principal khác đang có quyền đó.
+A principal without the rolsuper flag can still control another principal that holds that privilege.
 
-## 8. Tách công việc thường ngày khỏi superuser
+## 8. Separating routine tasks from superuser
 
-### 8.1. Liệt kê nhiệm vụ trước khi cấp quyền
+### 8.1. List tasks before granting privileges
 
-Một nhóm DBA có thể cần:
+A DBA team may need to:
 
-- Theo dõi hiệu năng.
-- Xem số liệu kết nối.
-- Triển khai schema.
-- Quản lý một nhóm object.
-- Hủy truy vấn gây ảnh hưởng.
-- Vận hành backup.
-- Quản lý account theo phạm vi.
-- Khôi phục sự cố.
-- Thực hiện thao tác đặc biệt trên engine.
+- Monitor performance.
+- View connection metrics.
+- Deploy schemas.
+- Manage a group of objects.
+- Cancel disruptive queries.
+- Operate backups.
+- Manage accounts within a scope.
+- Recover from incidents.
+- Perform special operations on the engine.
 
-Các nhiệm vụ không có cùng phạm vi và không phải tất cả đều cần superuser.
+Tasks do not share the same scope, and not all of them require superuser.
 
-### 8.2. Sử dụng quyền chuyên biệt khi phù hợp
+### 8.2. Use specialized privileges where appropriate
 
-PostgreSQL có predefined role cho các năng lực như giám sát và một số công việc quản trị. Chúng vẫn là quyền nhạy cảm, có thể thay đổi theo phiên bản và phải được đánh giá trước khi cấp. [Predefined Roles](https://www.postgresql.org/docs/18/predefined-roles.html).
+PostgreSQL has predefined roles for capabilities such as monitoring and certain administrative tasks. They remain sensitive privileges, can change across versions, and must be evaluated before granting. [Predefined Roles](https://www.postgresql.org/docs/18/predefined-roles.html).
 
-Không cần tự động cấp cả một role rộng chỉ vì nó có tên gần với công việc. Ví dụ, nhu cầu xem một chỉ số không nhất thiết cần mọi quyền giám sát toàn hệ thống.
+Do not automatically grant a broad role simply because its name sounds close to the task. For example, needing to view one metric does not necessarily require all system-wide monitoring privileges.
 
-Một ma trận nhiệm vụ có thể là:
+A task matrix might look like:
 
-| Nhiệm vụ | Hướng phân quyền |
+| Task | Privilege direction |
 | --- | --- |
-| Xem dashboard | Nguồn số liệu hoặc view đã giới hạn |
-| Đọc dữ liệu đối soát | View, bảng hoặc phạm vi tenant cần thiết |
-| Migration schema | Role triển khai có ownership và phạm vi được quản lý |
-| Chẩn đoán kết nối | Quyền giám sát phù hợp và có audit |
-| Vận hành đặc biệt | Quyền chuyên biệt hoặc runbook có kiểm soát |
-| Thao tác thực sự cần superuser | Phiên ngoại lệ có phê duyệt và giám sát |
+| View dashboard | Restricted metric source or view |
+| Read reconciliation data | Required view, table, or tenant scope |
+| Schema migration | Deployment role with managed ownership and scope |
+| Connection diagnostics | Appropriate monitoring privilege with audit |
+| Special operations | Specialized privilege or controlled runbook |
+| Operations truly needing superuser | Approved and monitored exception session |
 
-### 8.3. Ứng dụng không dùng superuser để sửa lỗi thiếu quyền
+### 8.3. Applications do not use superuser to fix permission errors
 
-Nếu ứng dụng bị permission denied, cần xác định đúng hành động, object và role đang sử dụng.
+If an application gets permission denied, identify the exact action, object, and role being used.
 
-Không sửa bằng cách:
+Do not fix by:
 
-- Chuyển application user thành superuser.
-- Dùng credential quản trị để chạy mọi request.
-- Cho migration và runtime dùng chung tài khoản mạnh.
-- Cấp quyền toàn hệ thống để tránh phải theo dõi schema mới.
+- Turning the application user into a superuser.
+- Using administrative credentials to run all requests.
+- Having migration and runtime share a powerful account.
+- Granting system-wide privileges to avoid tracking new schemas.
 
-Application runtime, migration, monitoring và backup nên có danh tính riêng theo nhu cầu. Cách chia cụ thể phụ thuộc engine và công cụ.
+Application runtime, migration, monitoring, and backup should have separate identities based on need. The exact split depends on the engine and tooling.
 
-### 8.4. Automation cũng cần ranh giới
+### 8.4. Automation also needs boundaries
 
-Một job chạy mỗi đêm không ít rủi ro hơn người dùng chỉ vì không có giao diện tương tác.
+A nightly job is no less risky than a human user merely because it has no interactive UI.
 
-Cần owner, phạm vi, thời hạn credential, cơ chế refresh và bằng chứng cho mỗi lần chạy. Nếu automation có thể tự tạo superuser mới hoặc sửa connector để lấy credential khác, phải xem xét cả quyền điều khiển automation đó.
+An owner, scope, credential expiration, refresh mechanism, and evidence are needed for each run. If automation can create new superusers itself or modify a connector to fetch other credentials, the permissions controlling that automation must also be reviewed.
 
-## 9. Workflow cấp quyền superuser có điều kiện
+## 9. Conditional superuser privilege-granting workflow
 
-### 9.1. Trình tự tham khảo
+### 9.1. Reference sequence
 
 ~~~text
-Nhu cầu công việc
+Business need
     |
     v
-Chứng minh quyền hẹp hơn không đáp ứng
+Prove narrower privileges do not suffice
     |
     v
-Xác định đích, runbook, tác động và thời hạn
+Define target, runbook, impact, and duration
     |
     v
-Policy hoặc người có trách nhiệm phê duyệt
+Policy or accountable approver approves
     |
     v
-Tạo grant và cấp đường truy cập được kiểm soát
+Create grant and issue controlled access path
     |
     v
-Xác minh danh tính và quyền hiệu lực
+Verify identity and effective privileges
     |
     v
-Thực hiện, giám sát và lưu bằng chứng
+Execute, monitor, and store evidence
     |
     v
-Chặn cấp tiếp, kết thúc phiên, thu hồi và đối soát
+Block further issuance, end session, revoke, and reconcile
 ~~~
 
-Đây là mô hình PAM đề xuất. Không có nghĩa mọi engine có sẵn đối tượng grant hoặc khả năng hết hạn toàn bộ quyền theo một trường cấu hình.
+This is a proposed PAM model. It does not mean every engine natively provides a grant object or the ability to expire all privileges via one configuration field.
 
-### 9.2. Yêu cầu phải đủ cụ thể
+### 9.2. Requests must be sufficiently specific
 
-Một yêu cầu nên nêu:
+A request should state:
 
-- Instance hoặc cluster đích.
-- Môi trường.
-- Công việc và lý do cần superuser.
-- Runbook hoặc thay đổi dự kiến.
-- Tác động có thể xảy ra.
-- Thời gian dự kiến.
-- Người thực hiện.
-- Phê duyệt và owner.
-- Nhu cầu recording hoặc audit.
-- Phương án phục hồi nếu thao tác thất bại.
+- Target instance or cluster.
+- Environment.
+- Task and justification for needing superuser.
+- Planned runbook or change.
+- Potential impact.
+- Expected timing.
+- Executor.
+- Approver and owner.
+- Recording or audit requirements.
+- Recovery plan if the operation fails.
 
-Nếu cấp true superuser, đừng ghi rằng quyền chỉ hiệu lực trên một bảng khi engine không thực thi giới hạn đó. Phạm vi nhiệm vụ được duyệt và phạm vi kỹ thuật của quyền phải được trình bày riêng.
+If true superuser is granted, do not document that the privilege is effective on only one table when the engine does not enforce that restriction. The approved task scope and the technical scope of the privilege must be stated separately.
 
-### 9.3. Grant nghiệp vụ minh họa
+### 9.3. Illustrative operational grant
 
 ~~~yaml
 grantId: DB-GRANT-2841
@@ -398,7 +398,7 @@ target:
   instanceId: pg-production-01
   environment: production
 requestedCapability: emergency-superuser-session
-purpose: Thuc hien runbook khoi phuc da duoc danh gia
+purpose: Execute reviewed recovery runbook
 runbookReference: DB-RUNBOOK-42
 approvalReference: CHG-2841
 session:
@@ -408,126 +408,126 @@ session:
 state: approved
 ~~~
 
-Đây là schema PAM minh họa, không phải SQL hoặc đối tượng native của PostgreSQL.
+This is an illustrative PAM schema, not SQL or a native PostgreSQL object.
 
-Một thời hạn 900 giây chỉ có giá trị bảo đảm nếu hệ thống thực thi được trên đường cấp mới và có chính sách rõ cho kết nối đã tồn tại.
+A 900-second duration only provides assurance if the system can enforce it on the new issuance path and has a clear policy for already-established connections.
 
-### 9.4. Tách phê duyệt với thực hiện theo mức tác động
+### 9.4. Separate approval from execution based on impact level
 
-Với công việc quyền cao, có thể cần người phê duyệt độc lập với người thực hiện, tùy policy của tổ chức.
+For high-privilege work, an approver independent from the executor may be required depending on organizational policy.
 
-Cần xác định ai có thể sửa:
+Determine who can modify:
 
-- Điều kiện phê duyệt.
-- Danh mục role.
-- Connector.
-- Quy trình cấp credential.
-- Bản runbook được tin cậy.
-- Chính dữ liệu grant.
+- Approval conditions.
+- Role catalog.
+- Connectors.
+- Credential issuance workflow.
+- Trusted runbook versions.
+- The grant data itself.
 
-Không để người xin quyền tự sửa căn cứ rồi dùng căn cứ đó để được cấp quyền.
+Do not let a requester modify the justification or basis and then use that basis to obtain privileges.
 
-## 10. Vault, broker và credential
+## 10. Vault, broker, and credentials
 
-### 10.1. Vault bảo vệ credential, không tự thu hẹp quyền
+### 10.1. Vault protects credentials, does not automatically narrow privileges
 
-Đưa password superuser vào vault giúp quản lý việc lưu và lấy credential theo khả năng hệ thống. Nó không tự thay đổi quyền trong database hoặc tự đóng kết nối đang mở.
+Placing a superuser password in a vault helps manage credential storage and retrieval according to system capabilities. It does not automatically alter privileges inside the database or close open connections.
 
-Cần xác định:
+Determine:
 
-- Ai được lấy secret hoặc yêu cầu kết nối.
-- Secret có lộ cho người dùng không.
-- Có đường kết nối trực tiếp không.
-- Ai luân chuyển credential.
-- Cách xác minh credential mới và cũ.
-- Hành vi khi vault không hoạt động.
-- Cách tránh lộ credential trong log và công cụ client.
+- Who can retrieve secrets or request connections.
+- Whether the secret is exposed to the user.
+- Whether direct connection paths exist.
+- Who rotates credentials.
+- How new and old credentials are verified.
+- Behavior when the vault is unavailable.
+- How to avoid exposing credentials in logs and client tools.
 
-MFA tại cổng vault chỉ bảo vệ đường đó nếu không còn một credential hoặc phương thức khác cho phép đi vòng.
+MFA at the vault gate protects that path only if no other credential or method allows bypassing it.
 
-### 10.2. Hai kiểu cấp truy cập
+### 10.2. Two access issuance patterns
 
-| Kiểu | Ưu điểm có thể có | Điều cần kiểm soát |
+| Pattern | Potential advantages | Controls required |
 | --- | --- | --- |
-| Cấp credential cho client | Phù hợp nhiều công cụ | Khả năng sao chép, cache và dùng ngoài đường giám sát |
-| Broker kết nối thay người dùng | Có thể giảm việc lộ secret và quản lý phiên | Quyền broker, khả năng protocol, đường bypass và bằng chứng danh tính |
+| Issue credential to client | Compatible with many tools | Copying, caching, and use outside monitored paths |
+| Broker connects on user's behalf | Can reduce secret exposure and manage sessions | Broker privileges, protocol capabilities, bypass paths, and identity evidence |
 
-Cần kiểm thử sản phẩm cụ thể. Không mặc định một proxy database hiểu đầy đủ mọi câu lệnh, extension hoặc giao thức liên quan.
+Specific products must be tested. Do not assume a database proxy fully understands every related statement, extension, or protocol.
 
-### 10.3. Tài khoản riêng và tài khoản dùng chung
+### 10.3. Individual accounts and shared accounts
 
-Ưu tiên truy vết tới từng người hoặc lần chạy.
+Prefer attribution to each individual or run.
 
-Nếu bắt buộc dùng một principal database chung qua broker:
+If a shared database principal via a broker is unavoidable:
 
-- Broker phải xác thực người dùng riêng.
-- Có session ID và grant.
-- Liên kết tới backend tương ứng.
-- Kiểm soát truy cập trực tiếp.
-- Lưu bằng chứng ngoài phạm vi người sử dụng database.
-- Quản lý khả năng nhiều người dùng cùng lúc.
+- The broker must authenticate users individually.
+- Have a session ID and grant.
+- Correlate to the corresponding backend.
+- Control direct access.
+- Store evidence outside the scope of the database user.
+- Manage concurrent users.
 
-Một trường client tự đặt như application name hoặc comment SQL không phải bằng chứng danh tính không thể giả mạo.
+A client-supplied field such as application name or SQL comment is not tamper-proof identity evidence.
 
-### 10.4. Luân chuyển credential có kế hoạch
+### 10.4. Planned credential rotation
 
-Luân chuyển cần kiểm tra:
+Rotation must check:
 
-- Nơi dùng credential hiện tại.
-- Tác động tới job, pool và công cụ phục hồi.
-- Cơ chế phân phối credential mới.
-- Khả năng ngăn kết nối mới bằng credential cũ.
-- Kết nối đang tồn tại.
-- Cách khôi phục nếu connector mất truy cập.
+- Where the current credential is used.
+- Impact on jobs, pools, and recovery tools.
+- Distribution mechanism for the new credential.
+- Ability to block new connections with the old credential.
+- Existing connections.
+- Recovery procedure if a connector loses access.
 
-Đổi password không nên được báo như thao tác đã chấm dứt toàn bộ phiên cũ. Trạng thái credential và trạng thái kết nối cần xác minh riêng.
+Changing a password should not be reported as having terminated all old sessions. Credential status and connection status must be verified separately.
 
-## 11. JIT không chỉ là ngày hết hạn password
+## 11. JIT is not just a password expiration date
 
-### 11.1. VALID UNTIL có phạm vi cụ thể
+### 11.1. VALID UNTIL has a specific scope
 
-Trong PostgreSQL, VALID UNTIL đặt hạn cho password, không đặt hạn cho role nói chung và không áp dụng như vậy cho xác thực không dùng password. [Quy tắc VALID UNTIL](https://www.postgresql.org/docs/18/sql-createrole.html).
+In PostgreSQL, VALID UNTIL sets an expiration for a password, not for the role in general, and does not apply in the same way to non-password authentication. [VALID UNTIL rules](https://www.postgresql.org/docs/18/sql-createrole.html).
 
-Vì vậy, không dùng riêng trường này để tuyên bố:
+Therefore, do not use this field alone to claim:
 
-- Mọi phương thức đăng nhập đã hết hạn.
-- Membership đã bị thu hồi.
-- Mọi kết nối cũ đã kết thúc.
-- Mọi tác vụ quyền cao đã dừng.
-- Role tạm đã được dọn.
+- All login methods have expired.
+- Membership has been revoked.
+- All old connections have ended.
+- All high-privilege tasks have stopped.
+- Temporary roles have been cleaned up.
 
-### 11.2. Phân tách các thời hạn
+### 11.2. Separate the expirations
 
-Một thiết kế có thể có:
+A design may have:
 
-- Thời hạn grant PAM.
-- Thời hạn credential.
-- Thời gian được mở kết nối mới.
-- Thời hạn sử dụng role đặc quyền.
-- Thời hạn tối đa của kết nối.
-- Điều kiện gia hạn.
-- Thời điểm cleanup.
+- PAM grant duration.
+- Credential expiration.
+- Window to open new connections.
+- Duration for using a privileged role.
+- Maximum connection lifetime.
+- Renewal conditions.
+- Cleanup timing.
 
-Các giá trị cần liên kết nhưng không nên bị coi là một đối tượng duy nhất. Hệ thống phải biết thành phần nào thực thi mỗi mốc.
+Values must be linked but should not be treated as a single object. The system must know which component enforces each milestone.
 
-### 11.3. Cleanup role tạm cần xem ownership
+### 11.3. Temporary role cleanup must inspect ownership
 
-Một role tạm có thể đã sở hữu object hoặc cấp quyền cho principal khác. Không nên tự động xóa hàng loạt object phụ thuộc chỉ để làm cho cleanup thành công.
+A temporary role may have owned objects or granted privileges to another principal. Do not automatically bulk-delete dependent objects merely to make cleanup succeed.
 
-Cần xác định trước:
+Define beforehand:
 
-- Role được phép tạo gì.
-- Ownership dự kiến.
-- Cách xử lý quyền hoặc object phát sinh.
-- Cách phát hiện cleanup chưa hoàn tất.
-- Owner xử lý ngoại lệ.
-- Bằng chứng xác minh quyền không còn sử dụng được.
+- What the role is allowed to create.
+- Expected ownership.
+- How resulting privileges or objects are handled.
+- How incomplete cleanup is detected.
+- Owner for handling exceptions.
+- Evidence verifying privileges are no longer usable.
 
-Cleanup là công việc quản trị có tác động riêng, không phải bước xóa mù sau khi đóng terminal.
+Cleanup is an administrative task with its own impact, not a blind deletion step after closing the terminal.
 
-## 12. Xác minh danh tính và quyền hiệu lực
+## 12. Verifying identity and effective privileges
 
-### 12.1. Kiểm tra ngữ cảnh phiên PostgreSQL
+### 12.1. Checking PostgreSQL session context
 
 ~~~sql
 SELECT
@@ -537,350 +537,350 @@ SELECT
     pg_backend_pid();
 ~~~
 
-session_user và current_user có ý nghĩa khác nhau. current_user phản ánh ngữ cảnh thực thi dùng để kiểm tra quyền; SET ROLE hoặc chức năng thực thi với ngữ cảnh khác có thể làm nó thay đổi. Superuser còn có khả năng thay session authorization theo quy tắc của PostgreSQL. [Các hàm thông tin phiên](https://www.postgresql.org/docs/18/functions-info.html).
+session_user and current_user have different meanings. current_user reflects the execution context used for privilege checks; SET ROLE or functions executing in a different context can change it. Superusers also have the ability to change session authorization under PostgreSQL rules. [Session information functions](https://www.postgresql.org/docs/18/functions-info.html).
 
-Vì vậy, kết quả truy vấn hỗ trợ kiểm tra ngữ cảnh, nhưng không thay thế bằng chứng xác thực và cấp phiên ngoài engine.
+Therefore, query results support context verification, but do not replace authentication and session issuance evidence outside the engine.
 
-### 12.2. Xác định đúng đích
+### 12.2. Confirm the right target
 
-Trước thao tác đặc biệt, đối chiếu:
+Before special operations, verify:
 
-- Endpoint thật.
-- Instance hoặc cluster.
-- Database hiện tại.
-- Môi trường.
-- Principal đăng nhập.
-- Role hiệu lực.
-- Session ID của PAM và backend liên quan.
-- Tình trạng primary, replica hoặc recovery nếu công việc phụ thuộc.
+- Real endpoint.
+- Instance or cluster.
+- Current database.
+- Environment.
+- Login principal.
+- Effective role.
+- PAM session ID and related backend.
+- Primary, replica, or recovery status if the task depends on it.
 
-Một tên connection profile trong công cụ client không đủ chứng minh đích. Không dựa vào màu giao diện hoặc tên file để phân biệt production với lab.
+A connection profile name in a client tool is not enough to prove the target. Do not rely on UI colors or file names to distinguish production from lab.
 
-### 12.3. Connection pool làm phức tạp truy vết
+### 12.3. Connection pools complicate attribution
 
-Một kết nối database có thể được dùng lại cho nhiều request. Nếu ứng dụng hoặc công cụ dùng pooling:
+A database connection can be reused across multiple requests. If an application or tool uses pooling:
 
-- Phải biết đơn vị nào ánh xạ tới người dùng.
-- Phải hiểu thời điểm đổi và reset ngữ cảnh.
-- Không để quyền đặc biệt rò sang người dùng kế tiếp.
-- Không gán toàn bộ hoạt động của backend cho người đầu tiên đã dùng nó.
+- Know which unit maps to a user.
+- Understand when context is switched and reset.
+- Prevent special privileges from leaking to the next user.
+- Do not attribute all activity on a backend to the first user who used it.
 
-Với phiên quản trị tương tác, có thể cần tách khỏi pool dùng chung hoặc có cơ chế mapping được kiểm thử.
+For interactive administrative sessions, it may be necessary to separate from shared pools or have a tested mapping mechanism.
 
-## 13. Audit độc lập với superuser
+## 13. Audit independent of superuser
 
-### 13.1. Chuỗi bằng chứng
+### 13.1. Chain of evidence
 
 ~~~text
-Danh tính người hoặc workload
+Human or workload identity
         |
         v
-Yêu cầu và quyết định cấp quyền
+Request and privilege-granting decision
         |
         v
-Grant PAM và lần lấy credential / mở kết nối
+PAM grant and credential checkout / connection open
         |
         v
-Login database và backend
+Database login and backend
         |
         v
-Hành động, kết quả và thay đổi trạng thái
+Actions, results, and state changes
         |
         v
-Kết thúc, thu hồi và hậu kiểm
+Termination, revocation, and post-review
 ~~~
 
-Một bản ghi đăng nhập thành công không đủ trả lời đã đọc hay sửa dữ liệu nào. Ngược lại, một câu SQL trong log chưa chắc cho biết người thật nào đứng sau principal dùng chung.
+A successful login record is not enough to answer which data was read or modified. Conversely, an SQL statement in a log does not necessarily identify which real person stood behind a shared principal.
 
-### 13.2. Không mặc định log database ghi toàn bộ hoạt động cần biết
+### 13.2. Do not assume database logs record all activities you need to know
 
-Cấu hình logging quyết định loại thông tin được ghi. Trong PostgreSQL, các lựa chọn ghi statement, thông tin kết nối và đầu ra log có ý nghĩa riêng; logging quá rộng còn có thể ghi dữ liệu nhạy cảm từ câu lệnh. [Logging trong PostgreSQL 18](https://www.postgresql.org/docs/18/runtime-config-logging.html).
+Logging configuration determines what information is recorded. In PostgreSQL, options for logging statements, connection information, and log destination have distinct meanings; overly broad logging can also record sensitive data from statements. [Logging in PostgreSQL 18](https://www.postgresql.org/docs/18/runtime-config-logging.html).
 
-Cần kiểm thử độ bao phủ cho:
+Test coverage for:
 
-- Đăng nhập và lỗi xác thực.
-- Chuyển ngữ cảnh role.
-- Cấp và thu hồi quyền.
-- Tạo principal.
-- Thay cấu hình audit.
-- Truy cập dữ liệu quan trọng.
-- DDL và thao tác quản trị.
-- Kết quả hoặc trạng thái giao dịch khi cần.
+- Logins and authentication failures.
+- Role context switches.
+- Granting and revoking privileges.
+- Principal creation.
+- Audit configuration changes.
+- Important data access.
+- DDL and administrative operations.
+- Transaction results or states when needed.
 
-Audit không tự bảo đảm có toàn bộ result set hay mọi tác động đã hoàn tất. Phải nêu rõ giới hạn quan sát.
+Audit does not guarantee capturing entire result sets or every completed side effect. Observation limitations must be explicitly stated.
 
-### 13.3. Bảo vệ nguồn và đích log
+### 13.3. Protect log sources and destinations
 
-Có thể kết hợp:
+You can combine:
 
-- Log engine.
-- Audit chuyên biệt theo khả năng nền tảng.
-- Log gateway.
-- Recording client hoặc phiên nếu phù hợp.
-- Log OS.
-- Audit cloud.
-- Lịch sử cấu hình và quyền.
+- Engine logs.
+- Platform-specific dedicated audit.
+- Gateway logs.
+- Client or session recording where appropriate.
+- OS logs.
+- Cloud audit.
+- Configuration and privilege history.
 
-Đích lưu bằng chứng cần được phân tách quyền phù hợp. Theo dõi cả việc đổi filter, tắt collector, rút ngắn retention và thay khóa mã hóa.
+Evidence storage destinations need appropriate privilege separation. Monitor filter changes, collector shutdowns, retention shortening, and encryption key changes as well.
 
-Không dùng một bảng audit mà superuser có thể tự sửa trong cùng database làm bằng chứng độc lập duy nhất.
+Do not use an audit table that a superuser can modify inside the same database as the sole independent evidence.
 
-### 13.4. Metadata cần giữ
+### 13.4. Metadata to retain
 
-Một hồ sơ phiên nên có:
+A session record should include:
 
-- Người yêu cầu và principal trực tiếp.
-- Grant, mục đích và phê duyệt.
-- Đích và phiên bản hệ thống.
-- Thời điểm bắt đầu, kết thúc và múi giờ.
-- Session ID và thông tin backend phù hợp.
-- Phạm vi audit thực tế.
-- Hành động quan trọng và kết quả có thể xác minh.
-- Cấu hình quyền trước và sau khi liên quan.
-- Trạng thái thu hồi.
-- Ngoại lệ và dữ liệu còn thiếu.
+- Requester and direct principal.
+- Grant, purpose, and approval.
+- Target and system version.
+- Start time, end time, and time zone.
+- Session ID and relevant backend information.
+- Actual audit scope.
+- Important actions and verifiable outcomes.
+- Relevant privilege configuration before and after.
+- Revocation status.
+- Exceptions and missing data.
 
-Không đưa password, token hoặc dữ liệu nghiệp vụ không cần thiết vào hồ sơ.
+Do not put passwords, tokens, or unnecessary business data into the record.
 
-## 14. Kết thúc phiên và ứng phó sự cố
+## 14. Session termination and incident response
 
-### 14.1. Ba việc khác nhau
+### 14.1. Three different tasks
 
-| Việc | Mục tiêu |
+| Task | Objective |
 | --- | --- |
-| Chặn truy cập mới | Không cấp tiếp hoặc không cho mở kết nối mới |
-| Xử lý kết nối đang tồn tại | Dừng sử dụng quyền trong phiên đã mở theo runbook |
-| Xử lý tác động đã tạo | Đánh giá dữ liệu, quyền, cấu hình và tác vụ phát sinh |
+| Block new access | Prevent further issuance or opening new connections |
+| Handle existing connections | Stop privilege usage in already-open sessions per runbook |
+| Handle created impact | Assess resulting data, privileges, configuration, and tasks |
 
-Không báo cả ba đã hoàn tất chỉ vì đã khóa cổng PAM hoặc đổi password.
+Do not report all three complete merely because the PAM gate was locked or a password was changed.
 
-### 14.2. Xác định phiên trước khi can thiệp
+### 14.2. Identify the session before intervening
 
-Nếu cần hủy truy vấn hoặc kết thúc backend, phải xác minh:
+If a query needs to be canceled or a backend terminated, verify:
 
-- Đúng instance.
-- Đúng principal.
-- Đúng backend và thời điểm bắt đầu.
-- Quan hệ với grant.
-- Tác động tới giao dịch và ứng dụng.
-- Khả năng client tự kết nối lại.
+- Correct instance.
+- Correct principal.
+- Correct backend and start time.
+- Relationship to the grant.
+- Impact on transactions and applications.
+- Ability of the client to automatically reconnect.
 
-PostgreSQL có các hàm quản trị để hủy truy vấn hoặc kết thúc backend với điều kiện quyền tương ứng. Đây là các khả năng khác nhau và cần dùng theo runbook. [Hàm quản trị PostgreSQL](https://www.postgresql.org/docs/18/functions-admin.html).
+PostgreSQL has administrative functions to cancel a query or terminate a backend subject to corresponding privilege conditions. These are distinct capabilities and must be used per runbook. [PostgreSQL administration functions](https://www.postgresql.org/docs/18/functions-admin.html).
 
-Không dùng một bộ lọc rộng trên mọi session để giải quyết một sự cố của một người dùng.
+Do not apply a broad filter across all sessions to resolve a single user's incident.
 
-### 14.3. Đóng kết nối không hoàn tác mọi thứ
+### 14.3. Closing a connection does not undo everything
 
-Một thay đổi đã commit, dữ liệu đã xuất hoặc credential đã sao chép không tự biến mất khi phiên kết thúc.
+A committed change, exported data, or copied credential does not disappear when a session ends.
 
-Cần kiểm tra:
+Check:
 
-- Principal mới được tạo.
-- Membership hoặc quyền mới.
-- Object hoặc logic được thay.
-- Cấu hình xác thực và audit.
-- Job nền.
-- Backup hoặc bản xuất.
-- Hệ thống khác được truy cập bằng credential liên quan.
+- Newly created principals.
+- New memberships or privileges.
+- Modified objects or logic.
+- Authentication and audit configuration.
+- Background jobs.
+- Backups or exports.
+- Other systems accessed using related credentials.
 
-Khôi phục phải dựa trên phạm vi tác động. Không mặc định rollback một transaction có thể xử lý mọi hoạt động quản trị.
+Recovery must be based on the scope of impact. Do not assume rolling back one transaction can address all administrative activities.
 
-### 14.4. Credential bị lộ
+### 14.4. Compromised credential
 
-Trình tự tham khảo:
+Reference sequence:
 
-1. Xác định credential, principal và phạm vi.
-2. Bảo toàn bằng chứng phù hợp.
-3. Chặn cấp hoặc lấy credential tiếp nếu cần.
-4. Ngăn kết nối mới theo cơ chế được phép.
-5. Xử lý kết nối cũ đã xác định.
-6. Luân chuyển credential và xác minh connector.
-7. Đánh giá quyền và thay đổi phát sinh.
-8. Điều tra truy cập dữ liệu với nguồn audit hiện có.
-9. Khôi phục dịch vụ hợp lệ.
-10. Sửa nguồn làm lộ và hậu kiểm.
+1. Identify the credential, principal, and scope.
+2. Preserve appropriate evidence.
+3. Block further credential issuance or retrieval if needed.
+4. Prevent new connections using permitted mechanisms.
+5. Handle identified old connections.
+6. Rotate credentials and verify connectors.
+7. Assess resulting privileges and changes.
+8. Investigate data access using available audit sources.
+9. Restore legitimate service.
+10. Remediate the exposure source and conduct post-review.
 
-Nếu audit thiếu, phải ghi mức độ chưa biết. Không kết luận “không đọc dữ liệu” chỉ vì chỉ tìm thấy log login.
+If audit is incomplete, record the degree of unknown. Do not conclude "no data read" merely because only login logs were found.
 
-## 15. Break-glass và khả năng khôi phục
+## 15. Break-glass and recoverability
 
-### 15.1. Cần tồn tại một đường phục hồi được kiểm soát
+### 15.1. A controlled recovery path must exist
 
-Quá trình giảm quyền không nên khiến hệ thống mất mọi khả năng phục hồi hợp lệ. Trước khi thay đường quản trị chính, cần có phương án khẩn cấp đã được kiểm thử theo mô hình triển khai.
+Privilege reduction should not leave the system without any legitimate recovery capability. Before changing the primary administrative path, an emergency plan tested for the deployment model must exist.
 
-Break-glass nên có:
+Break-glass should have:
 
 - Owner.
-- Điều kiện kích hoạt.
-- Cách truy cập khi hệ thống PAM chính gián đoạn.
-- Giới hạn phạm vi theo khả năng.
-- Bằng chứng độc lập phù hợp.
-- Cơ chế đóng quyền và luân chuyển sau sử dụng.
-- Hậu kiểm.
+- Activation conditions.
+- Access method when the primary PAM system is disrupted.
+- Scope limits where possible.
+- Appropriate independent evidence.
+- Privilege closure and rotation mechanism after use.
+- Post-event review.
 
-Không dùng tài khoản khẩn cấp cho công việc thường ngày chỉ vì nó nhanh hơn quy trình chuẩn.
+Do not use an emergency account for routine work simply because it is faster than the standard workflow.
 
-### 15.2. Backup có thể mang theo quyền cũ
+### 15.2. Backups may carry old privileges
 
-Khôi phục từ bản sao có thể đưa lại dữ liệu, role hoặc cấu hình cũ tùy cách backup và restore.
+Restoring from a copy can reintroduce old data, roles, or configuration depending on the backup and restore method.
 
-Quy trình recovery cần đánh giá:
+The recovery procedure must assess:
 
-- Principal nào xuất hiện sau phục hồi.
-- Credential nào còn dùng được.
-- Quyền và membership có phù hợp không.
-- Authentication và audit có đúng không.
-- Endpoint mới có nằm trong inventory và giám sát không.
-- Dữ liệu nhạy cảm có bị mở ở môi trường kém bảo vệ hơn không.
+- Which principals appear after recovery.
+- Which credentials remain usable.
+- Whether privileges and memberships are appropriate.
+- Whether authentication and audit are correct.
+- Whether the new endpoint is in inventory and monitoring.
+- Whether sensitive data is exposed in a less protected environment.
 
-Không coi môi trường restore tạm là ngoài phạm vi PAM nếu nó chứa dữ liệu production hoặc credential có giá trị.
+Do not treat a temporary restore environment as out of PAM scope if it contains production data or valuable credentials.
 
-### 15.3. Broker cấp superuser cũng cần được kiểm soát
+### 15.3. Brokers that grant superuser also need control
 
-Một connector có khả năng cấp hoặc sử dụng quyền cao là tài sản đặc quyền. Cần quản lý:
+A connector capable of granting or using high privileges is a privileged asset. Manage:
 
-- Credential bootstrap.
-- Phạm vi instance.
-- Quyền sửa template cấp tài khoản.
-- Plugin hoặc script mà connector chạy.
-- Người được quản trị cấu hình.
-- Bằng chứng mỗi lần tạo quyền.
-- Khả năng tự nâng quyền hoặc tạo đường tồn tại lâu dài.
+- Bootstrap credentials.
+- Instance scope.
+- Permissions to edit account-provisioning templates.
+- Plugins or scripts executed by the connector.
+- Who can administer configuration.
+- Evidence for each privilege creation.
+- Possibility of self-escalation or creating persistent paths.
 
-Không để một người dùng tác nghiệp tùy ý gửi SQL cấp quyền cho connector chạy bằng tài khoản quản trị.
+Do not let an operational user arbitrarily submit privilege-granting SQL for a connector to run under an administrative account.
 
-## 16. Bài thực hành: bỏ superuser khỏi ứng dụng Billing
+## 16. Lab exercise: removing superuser from the Billing application
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Billing API dùng một tài khoản PostgreSQL có SUPERUSER vì trước đây migration và runtime dùng chung credential. Credential được nhiều pipeline và người vận hành biết.
+The Billing API uses a PostgreSQL account with SUPERUSER because migration and runtime previously shared a credential. The credential is known to multiple pipelines and operators.
 
-Một báo cáo đề xuất “đưa password vào vault” nhưng giữ nguyên mọi quyền.
+A report proposes "putting the password in a vault" while keeping all privileges unchanged.
 
-### 16.2. Yêu cầu phân tích
+### 16.2. Analysis requirements
 
-Xác định ít nhất bốn loại công việc:
+Identify at least four categories of work:
 
-- Runtime xử lý request.
+- Request-handling runtime.
 - Migration.
 - Monitoring.
-- Quản trị khẩn cấp.
+- Emergency administration.
 
-Với mỗi loại, ghi:
+For each category, document:
 
-- Hành động cần thiết.
-- Object và môi trường.
-- Principal riêng.
-- Cơ chế xác thực.
-- Quyền cần cấp.
-- Thời hạn.
+- Required actions.
+- Objects and environments.
+- Separate principal.
+- Authentication mechanism.
+- Privileges to grant.
+- Duration.
 - Owner.
-- Bằng chứng.
-- Cách thu hồi.
+- Evidence.
+- Revocation method.
 
-### 16.3. Phương án cần tạo
+### 16.3. Plan to produce
 
-1. Inventory tài khoản và mọi nơi đang dùng credential chung.
-2. Danh sách quyền ứng dụng thực sự cần.
-3. Tách principal runtime khỏi migration và công cụ quản trị.
-4. Kế hoạch xử lý ownership và membership.
-5. Luồng superuser ngoại lệ có phê duyệt.
-6. Kế hoạch vault và luân chuyển.
-7. Cách quản lý pool và kết nối cũ.
-8. Kế hoạch audit ngoài phạm vi người vận hành database.
-9. Phương án break-glass và khôi phục.
-10. Kiểm thử cả hành động được phép và bị cấm.
+1. Inventory of accounts and all places currently using the shared credential.
+2. List of privileges the application actually needs.
+3. Separation of the runtime principal from migration and administrative tools.
+4. Plan for handling ownership and membership.
+5. Approved exception superuser workflow.
+6. Vault and rotation plan.
+7. Approach for managing pools and old connections.
+8. Audit plan outside the database operator's scope.
+9. Break-glass and recovery plan.
+10. Testing both permitted and prohibited actions.
 
-Đưa password vào vault là một phần bảo vệ credential. Nó không thay thế việc giảm quyền hay xóa đường chia sẻ cũ.
+Putting the password into a vault is part of credential protection. It does not replace reducing privileges or removing old sharing paths.
 
-### 16.4. Ma trận kiểm thử tham khảo
+### 16.4. Reference test matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Runtime đọc và ghi đúng bảng nghiệp vụ | Hoạt động theo phạm vi được thiết kế |
-| Runtime thử tạo role hoặc đổi quyền | Bị từ chối |
-| Runtime thử đọc dữ liệu ngoài phạm vi | Bị giới hạn bởi quyền hoặc policy phù hợp |
-| Migration chạy thay đổi được duyệt | Đúng principal và có bằng chứng |
-| Monitoring thực hiện chẩn đoán cần thiết | Không cần true superuser nếu thiết kế đáp ứng |
-| Người không có grant yêu cầu phiên quản trị | Bị từ chối |
-| Grant staging dùng cho production | Bị từ chối |
-| Superuser lab truy cập bảng có RLS | Minh chứng đúng giới hạn của RLS, không suy ra nó chặn superuser |
-| Credential cũ sau luân chuyển | Không mở được kết nối mới theo thiết kế |
-| Kết nối đã mở trước luân chuyển | Được xác định và xử lý riêng |
-| Grant hết hạn | Ngăn cấp tiếp và xử lý phiên theo policy |
-| Một principal còn membership mạnh khác | Phát hiện quyền hiệu lực còn tồn tại |
-| Cấu hình audit bị thay | Có tín hiệu ở nguồn bằng chứng độc lập phù hợp |
-| Restore môi trường lab từ bản sao | Rà soát lại role, credential và audit |
+| Runtime reads and writes the right business tables | Operates within designed scope |
+| Runtime attempts to create a role or change privileges | Denied |
+| Runtime attempts to read data out of scope | Restricted by appropriate privilege or policy |
+| Migration runs approved change | Correct principal and evidence present |
+| Monitoring performs required diagnostics | Does not need true superuser if design satisfies need |
+| User without grant requests administrative session | Denied |
+| Staging grant used for production | Denied |
+| Lab superuser accesses table with RLS | Accurately demonstrates RLS limitation, does not infer it blocks superuser |
+| Old credential after rotation | Cannot open new connection per design |
+| Connection opened before rotation | Identified and handled separately |
+| Grant expires | Prevents further issuance and handles session per policy |
+| A principal retains another strong membership | Effective remaining privilege detected |
+| Audit configuration modified | Signal appears in appropriate independent evidence source |
+| Restore lab environment from copy | Re-review roles, credentials, and audit |
 
-Các thử nghiệm quyền cao chỉ dùng dữ liệu và tài nguyên lab được phép. Không thực hiện thay đổi phá hủy production để chứng minh một tài khoản mạnh đến đâu.
+High-privilege tests only use authorized lab data and resources. Do not perform destructive changes on production to prove how powerful an account is.
 
-## 17. Những ngộ nhận cần tránh
+## 17. Misconceptions to avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| DBA nào cũng cần superuser | Cần phân quyền theo nhiệm vụ cụ thể |
-| Tài khoản có tên admin thì chắc là superuser | Xác minh thuộc tính và quyền hiệu lực |
-| Cấp superuser nhưng REVOKE một bảng là đủ hạn chế | Superuser có khả năng bỏ qua kiểm tra quyền tương ứng |
-| FORCE RLS chặn PostgreSQL superuser | Không tạo ranh giới như vậy |
-| Vault biến tài khoản mạnh thành tài khoản ít quyền | Vault quản lý credential, engine vẫn giữ mô hình quyền |
-| VALID UNTIL là TTL cho toàn bộ quyền | Trong PostgreSQL, nó chỉ có phạm vi password |
-| Đổi password sẽ đóng mọi session | Cần xử lý kết nối đang tồn tại riêng |
-| Không có LOGIN nghĩa là không có đường dùng role | Phải kiểm tra membership và khả năng chuyển role |
-| Log nội bộ là bằng chứng độc lập tuyệt đối | Cần xét ai có thể sửa nguồn và đích log |
-| Không thấy SELECT trong log nghĩa là không có truy cập | Phải kiểm tra độ bao phủ và cấu hình audit |
-| Hết phiên là hết mọi tác động | Thay đổi đã commit và quyền phát sinh vẫn cần xử lý |
+| Every DBA needs superuser | Privileges must be assigned by specific task |
+| An account named admin must be superuser | Verify attributes and effective privileges |
+| Granting superuser while revoking one table is enough restriction | Superuser can bypass corresponding permission checks |
+| FORCE RLS blocks PostgreSQL superuser | Does not create such a boundary |
+| Vault turns a powerful account into a least-privilege account | Vault manages credentials; the engine retains its privilege model |
+| VALID UNTIL is a TTL for all privileges | In PostgreSQL, it only scopes the password |
+| Changing password closes all sessions | Existing connections must be handled separately |
+| No LOGIN means no path to use the role | Must check membership and role-switching capability |
+| Internal log is absolute independent evidence | Must consider who can modify log sources and destinations |
+| No SELECT in logs means no access | Must verify coverage and audit configuration |
+| Session end means all impacts end | Committed changes and newly created privileges still need handling |
 
-## 18. Chỉ số duy trì kiểm soát
+## 18. Control maintenance metrics
 
-Các chỉ số có ích:
+Useful metrics:
 
-- Số principal có quyền superuser hoặc tương đương.
-- Tỷ lệ principal quyền cao có owner và mục đích.
-- Số ứng dụng còn dùng quyền quản trị.
-- Số credential quyền cao được dùng chung.
-- Tỷ lệ phiên nối được người hoặc workload với grant và backend.
-- Số quyền tạm chưa cleanup đúng hạn.
-- Thời gian ngăn kết nối mới sau quyết định thu hồi.
-- Tỷ lệ kết nối cũ được xác định và xử lý theo policy.
-- Tỷ lệ công việc thường ngày đã chuyển sang quyền hẹp hơn.
-- Kết quả kiểm thử break-glass và recovery.
-- Số khoảng trống audit chưa có owner xử lý.
-- Số thay đổi quyền không thuộc quy trình đã xác nhận.
+- Number of principals with superuser or equivalent privileges.
+- Percentage of high-privilege principals with an owner and purpose.
+- Number of applications still using administrative privileges.
+- Number of shared high-privilege credentials.
+- Percentage of sessions linked to human or workload, grant, and backend.
+- Number of temporary privileges not cleaned up on time.
+- Time to block new connections after a revocation decision.
+- Percentage of old connections identified and handled per policy.
+- Percentage of routine tasks migrated to narrower privileges.
+- Break-glass and recovery test results.
+- Number of audit gaps without an assigned remediation owner.
+- Number of privilege changes outside confirmed workflows.
 
-Cần nêu engine, instance và phạm vi trong mẫu số. Việc giảm số tài khoản có cờ superuser chưa đủ nếu một tài khoản còn lại được chia sẻ cho mọi ứng dụng và người dùng.
+Specify engine, instance, and scope in the denominator. Reducing the count of accounts with the superuser flag is insufficient if the one remaining account is shared across all applications and users.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**Vì sao superuser khác role được cấp nhiều quyền?**
+**Why is a superuser different from a role granted many privileges?**
 
-Vì trạng thái này có thể bỏ qua các kiểm tra quyền trong engine, thay vì chỉ hoạt động nhờ tập quyền đối tượng đã cấp.
+Because this state can bypass permission checks within the engine, rather than operating solely through the set of granted object privileges.
 
-**Có thể dùng RLS làm ranh giới chống PostgreSQL superuser không?**
+**Can RLS be used as a boundary against a PostgreSQL superuser?**
 
-Không. Superuser và BYPASSRLS có khả năng bỏ qua RLS theo mô hình PostgreSQL.
+No. Superusers and BYPASSRLS can bypass RLS under the PostgreSQL model.
 
-**Một tài khoản không có SUPERUSER đã chắc ít quyền chưa?**
+**Is an account without SUPERUSER guaranteed to have low privileges?**
 
-Chưa. Cần xét membership, ownership, quyền quản trị, cơ chế thực thi và đường OS hoặc cloud liên quan.
+Not yet. You must consider membership, ownership, administrative privileges, execution mechanisms, and related OS or cloud paths.
 
-**Vault có tự thực hiện least privilege không?**
+**Does a vault automatically enforce least privilege?**
 
-Không. Phải thiết kế quyền trong database và kiểm soát đường sử dụng credential.
+No. Privileges inside the database must be designed and credential usage paths controlled.
 
-**VALID UNTIL có đóng kết nối khi đến hạn không?**
+**Does VALID UNTIL close connections when it expires?**
 
-Không nên dùng nó làm bảo đảm vòng đời phiên. Nó đặt hạn cho password trong phạm vi xác thực tương ứng, không phải hạn cho role và mọi kết nối.
+It should not be relied upon as a session lifecycle guarantee. It sets a password expiration within the corresponding authentication scope, not a limit on the role and all connections.
 
-**Vì sao phải lưu bằng chứng ngoài phạm vi superuser đang dùng?**
+**Why must evidence be stored outside the scope of the active superuser?**
 
-Để giảm khả năng một sự cố quyền cao đồng thời ảnh hưởng cả hoạt động lẫn nguồn bằng chứng về hoạt động đó.
+To reduce the possibility that a high-privilege incident compromises both operations and the source of evidence about those operations.
 
-**Thay password có xử lý quyền mới đã được cấp trong phiên cũ không?**
+**Does changing a password address new privileges granted in an old session?**
 
-Không. Principal, membership hoặc thay đổi phát sinh cần được kiểm tra và xử lý riêng.
+No. Principals, memberships, or resulting changes must be inspected and handled separately.
 
-**Managed database có cần PAM cho tài khoản quản trị không?**
+**Does a managed database need PAM for administrative accounts?**
 
-Có. Nhà cung cấp có thể giữ lại một phần quyền, nhưng phần khách hàng được sử dụng vẫn có thể gây tác động lớn.
+Yes. The provider may retain a portion of privileges, but the portion available to the customer can still cause major impact.
 
-Quản lý database superuser hiệu quả bắt đầu bằng việc giảm nhu cầu sử dụng quyền đó trong vận hành thường ngày. Khi thực sự cần, quyền phải gắn với công việc rõ ràng, danh tính có thể truy vết, credential được bảo vệ, phiên được quản lý và bằng chứng đủ độc lập để đối soát sau khi quyền đã kết thúc.
+Effective database superuser management starts with reducing the need to use that privilege in routine operations. When truly needed, the privilege must be tied to a clear task, an attributable identity, protected credentials, managed sessions, and evidence independent enough to reconcile after the privilege has ended.

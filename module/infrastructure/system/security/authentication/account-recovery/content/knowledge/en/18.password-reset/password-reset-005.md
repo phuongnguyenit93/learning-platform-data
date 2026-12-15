@@ -1,93 +1,93 @@
-# Thực thi lịch sử mật khẩu trong luồng đặt lại mật khẩu
+# Password History Enforcement in the Password Reset Flow
 
-## 1. Lịch sử mật khẩu bảo vệ điều gì?
+## 1. What Does Password History Protect?
 
-**Password history enforcement** là việc kiểm tra và ngăn một mật khẩu mới trùng với những mật khẩu còn nằm trong phạm vi lịch sử mà chính sách không cho tái sử dụng. Trong chương **Password Reset**, kiểm tra này phải có mặt ở luồng đặt lại mật khẩu, không chỉ ở màn hình đổi mật khẩu khi đã đăng nhập.
+**Password history enforcement** is checking and preventing a new password from matching passwords that still fall within the historical window where policy prohibits reuse. In the **Password Reset** chapter, this check must be present in the password reset flow, not only on the signed-in change-password screen.
 
-Trong phạm vi `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, người dùng có thể cần khôi phục khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Nếu hệ thống đã cho phép reset bằng bằng chứng phù hợp nhưng lại chấp nhận ngay mật khẩu vừa bị lộ, quá trình khôi phục có thể chưa loại bỏ được bí mật mà đối thủ đã biết.
+Within the scope of `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, users may need recovery when losing a password, MFA, passkey, or authentication device. If the system allows a reset using appropriate proof yet immediately accepts the very password that was recently compromised, the recovery process may fail to eliminate a secret already known to an adversary.
 
-Ví dụ, Huy phát hiện mật khẩu cũ bị lộ và đặt mật khẩu mới. Sau đó Huy quên mật khẩu mới, mở luồng khôi phục và nhập lại mật khẩu đã bị lộ vì dễ nhớ. Nếu luồng reset bỏ qua lịch sử, hệ thống có thể chấp nhận chính bí mật cần tránh quay lại.
+For example, Huy discovers his old password was leaked and sets a new password. Later, Huy forgets the new password, opens the recovery flow, and enters the leaked password again because it is easy to remember. If the reset flow skips history checks, the system could accept the exact secret it needed to keep out.
 
-Lịch sử mật khẩu có phạm vi bảo vệ hữu hạn:
+Password history has a finite protection scope:
 
-- Ngăn tái sử dụng trong số lần thay hoặc khoảng thời gian mà chính sách thực sự giữ được dữ liệu kiểm chứng.
-- Không tự phát hiện mọi mật khẩu bị lộ ở nơi khác.
-- Không ngăn được mọi biến thể gần giống mật khẩu cũ.
-- Không thay thế bằng chứng khôi phục, chính sách chất lượng mật khẩu, chống lạm dụng hoặc thu hồi phiên.
-- Không yêu cầu hệ thống phải ép đổi mật khẩu theo chu kỳ. Chính sách yêu cầu thay mật khẩu và chính sách cấm dùng lại là hai quyết định khác nhau.
+- Prevents reuse across the number of changes or time span for which policy actually retains verification data.
+- Does not automatically detect every password leaked elsewhere.
+- Does not prevent every minor variation similar to an old password.
+- Does not replace recovery proof, password quality policy, abuse prevention, or session revocation.
+- Does not require the system to force periodic password rotation. A policy requiring password change and a policy prohibiting reuse are two distinct decisions.
 
-Thiết kế tốt phải vừa kiểm tra đúng, vừa hạn chế số bí mật kiểm chứng được giữ lại. Lưu lịch sử vô hạn có thể làm tăng hậu quả khi dữ liệu bị lộ mà không đem lại một lợi ích tương xứng đã được xác định.
+A good design must both verify accurately and limit the number of retained verification secrets. Retaining infinite history can amplify harm in a data breach without delivering a clearly defined commensurate benefit.
 
-## 2. Định nghĩa chính xác phạm vi bị cấm dùng lại
+## 2. Defining the Reuse-Prohibited Scope Precisely
 
-### 2.1. “Không dùng lại ba mật khẩu” có thể bị hiểu theo hai cách
+### 2.1. "Do Not Reuse Three Passwords" Can Be Interpreted Two Ways
 
-Một nhóm có thể hiểu là mật khẩu hiện tại cộng hai mật khẩu trước đó. Nhóm khác có thể hiểu là mật khẩu hiện tại cộng ba mật khẩu trước đó. Hai cách hiểu dẫn tới kết quả kiểm tra và số bản ghi lưu khác nhau.
+One team may interpret it as the current password plus two prior passwords. Another team may interpret it as the current password plus three prior passwords. The two interpretations lead to different check outcomes and numbers of stored records.
 
-Trong bài này, quy tắc minh họa được định nghĩa rõ:
+In this lesson, the illustrative rule is defined explicitly:
 
 ```text
-N = số mật khẩu trước đây cần giữ, không tính mật khẩu hiện tại.
+N = number of prior passwords to retain, excluding the current password.
 
-Mật khẩu mới không được khớp với:
-    1. Mật khẩu hiện tại.
-    2. Tối đa N mật khẩu trước đây còn trong phạm vi chính sách.
+The new password must not match:
+    1. The current password.
+    2. Up to N prior passwords still within policy scope.
 ```
 
-`N = 3` chỉ là ví dụ để giải thích, không phải cấu hình khuyến nghị cho mọi sản phẩm. Nếu chính sách đặt `N = 0`, việc không cho reset thành chính mật khẩu hiện tại vẫn là một điều kiện riêng trong thiết kế của bài.
+`N = 3` is only an example for explanation, not a recommended configuration for every product. If policy sets `N = 0`, disallowing resetting to the current password itself remains a separate condition in this lesson's design.
 
-Giả sử các ký hiệu `P1`, `P2`, ... đại diện cho những bí mật khác nhau, không phải chuỗi mật khẩu dùng thật:
+Suppose symbols `P1`, `P2`, ... represent distinct secrets, not actual sample password strings:
 
-| Trạng thái | Mật khẩu hiện tại | Lịch sử giữ lại với N = 3 | Tập bị cấm |
+| State | Current Password | History Retained with N = 3 | Prohibited Set |
 |---|---|---|---|
-| Sau lần đặt P3 | P3 | P2, P1 | P3, P2, P1 |
-| Sau lần đặt P4 | P4 | P3, P2, P1 | P4, P3, P2, P1 |
-| Sau lần đặt P5 | P5 | P4, P3, P2 | P5, P4, P3, P2 |
+| After setting P3 | P3 | P2, P1 | P3, P2, P1 |
+| After setting P4 | P4 | P3, P2, P1 | P4, P3, P2, P1 |
+| After setting P5 | P5 | P4, P3, P2 | P5, P4, P3, P2 |
 
-Ở trạng thái cuối, P1 không còn bị chặn bởi riêng quy tắc đếm này. Nó vẫn có thể bị từ chối bởi một điều kiện khác, chẳng hạn chính sách về mật khẩu đã biết là bị lộ. Không mô tả một cửa sổ hữu hạn như khả năng nhớ mọi mật khẩu người dùng từng có.
+In the final state, `P1` is no longer blocked by this counting rule alone. It may still be rejected by another condition, such as a policy against known-compromised passwords. Never describe a finite window as remembering every password a user has ever had.
 
-### 2.2. Nếu dùng cửa sổ thời gian, phải định nghĩa mốc tính
+### 2.2. If Using a Time Window, Define the Starting Point
 
-Một quy tắc theo thời gian cần nêu rõ tính từ lúc mật khẩu được đặt hay lúc nó thôi là mật khẩu hiện tại. Không dùng thời điểm đăng nhập gần nhất một cách ngẫu nhiên rồi coi đó là thời điểm thay mật khẩu.
+A time-based rule must specify whether it is measured from when the password was set or when it ceased to be the current password. Never arbitrarily use the last sign-in timestamp and treat it as the password-change time.
 
-Nếu kết hợp số lần và thời gian, cần nói rõ phép kết hợp. “Cấm nếu thuộc N lần gần nhất **hoặc** chưa qua W ngày kể từ khi ngừng sử dụng” khác với điều kiện nối bằng **và**. Với phép hoặc, không thể xóa hết các bản ghi ngoài N nếu một số bản ghi vẫn nằm trong cửa sổ W.
+If combining count and time, specify the combining operator explicitly. "Prohibited if within the last N changes **or** within W days since retirement" differs from a condition joined by **and**. Under **or**, records beyond N cannot all be purged if some still lie within the W-day window.
 
-Các thuật toán chính trong bài dùng cửa sổ theo số lần để giữ ví dụ nhất quán. Quy trình dọn dữ liệu của sản phẩm phải theo đúng quy tắc thực tế, không sao chép nguyên giới hạn số bản ghi sang một chính sách thời gian khác.
+The main algorithms in this lesson use a count-based window to keep examples consistent. A product's pruning procedure must match its actual rule, rather than blindly copying a record-count cap onto a different time-based policy.
 
-## 3. Lịch sử không được làm yếu những lớp bảo vệ còn lại
+## 3. History Must Not Weaken Remaining Protection Layers
 
-Đặt lại mật khẩu vẫn là một hành động nhạy cảm. Trước khi kiểm tra lịch sử, máy chủ phải có cơ sở cho phép người yêu cầu đi vào bước này. Không tạo một API công khai cho phép bất kỳ ai hỏi “chuỗi này có từng là mật khẩu của tài khoản kia không?”.
+Resetting a password remains a sensitive action. Before checking history, the server must have grounds to permit the requester into this step. Never create a public API allowing anyone to ask "was this string ever that account's password?".
 
-Cần phân biệt ba câu hỏi:
+Distinguish three questions:
 
-1. Người yêu cầu có đủ quyền đặt lại đúng thông tin xác thực này không?
-2. Mật khẩu mới có đạt những điều kiện áp dụng, bao gồm lịch sử, không?
-3. Khi ghi thay đổi, quyền và kết quả kiểm tra có còn hợp lệ không?
+1. Does the requester have sufficient authority to reset this exact credential?
+2. Does the new password meet applicable conditions, including history?
+3. At write time, are the authority and check results still valid?
 
-Một mật khẩu vượt qua lịch sử chưa chứng minh người nhập là chủ tài khoản. Ngược lại, người có token reset hợp lệ vẫn phải tuân thủ chính sách mật khẩu hiện tại.
+A password passing history does not prove the submitter is the account owner. Conversely, someone holding a valid reset token must still obey current password policy.
 
-Đối với tài khoản chỉ dùng SSO hoặc chỉ dùng passkey, ứng dụng không tự tạo mật khẩu cục bộ chỉ để chạy kiểm tra lịch sử. Phải xác định dịch vụ nào có thẩm quyền quản lý mật khẩu và liệu phương thức đó có được phép tồn tại hay không.
+For SSO-only or passkey-only accounts, the application must not create a local password just to run history checks. Determine which service has authority over passwords and whether that method is allowed to exist at all.
 
-Lịch sử cũng không nên được kiểm tra chéo giữa các tài khoản bằng một kho mật khẩu dùng chung. Phạm vi trong bài là một thông tin xác thực của một chủ thể trong đúng miền quản lý. So khớp bí mật giữa người dùng khác nhau vừa thay đổi mô hình riêng tư, vừa mở thêm nguy cơ liên kết dữ liệu.
+History should also never be cross-checked across accounts using a shared password store. The scope in this lesson is one credential of one principal within its proper management domain. Matching secrets across different users changes the privacy model and opens additional data-linkage risks.
 
-## 4. Mô hình lưu trữ: giữ giá trị kiểm chứng, không giữ mật khẩu rõ
+## 4. Storage Model: Store Verifiers, Never Plaintext Passwords
 
-### 4.1. Mỗi bản ghi phải tự mô tả cách kiểm tra
+### 4.1. Each Record Must Self-Describe How to Verify
 
-Hệ thống cần lưu đủ metadata để kiểm chứng mật khẩu với cách xử lý đã dùng khi tạo bản ghi:
+The system needs to store enough metadata to verify a password using the exact processing applied when the record was created:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `credential_id`, `account_id`, `tenant_id` nếu có | Ràng buộc đúng phạm vi chủ thể |
-| `secret_version` | Phiên bản của bí mật mật khẩu, tăng khi mật khẩu thực sự thay đổi |
-| `encoded_verifier` | Giá trị kiểm chứng chứa hoặc tham chiếu thuật toán, tham số, salt và kết quả dẫn xuất |
-| `input_processing_version` | Xác định quy tắc xử lý đầu vào đã dùng |
-| `pepper_key_id` nếu áp dụng | Xác định khóa bí mật bổ sung cần thiết để kiểm chứng |
-| `password_set_at` | Thời điểm bí mật đó được đặt |
-| `retired_at` trong lịch sử | Thời điểm bí mật thôi là mật khẩu hiện tại |
-| `password_change_id` hoặc khóa tương đương | Chống lưu trùng cùng một sự kiện thay đổi |
+| `credential_id`, `account_id`, `tenant_id` if applicable | Binds to the exact principal scope |
+| `secret_version` | Version of the password secret, incremented when the password actually changes |
+| `encoded_verifier` | Verification value containing or referencing algorithm, parameters, salt, and derived output |
+| `input_processing_version` | Identifies the input-processing rule used |
+| `pepper_key_id` if applicable | Identifies an additional secret key needed for verification |
+| `password_set_at` | Timestamp when that secret was set |
+| `retired_at` in history | Timestamp when the secret ceased to be the current password |
+| `password_change_id` or equivalent key | Prevents duplicate storage of the same change event |
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```text
 password_credential:
@@ -110,21 +110,21 @@ password_history:
   password_change_id
 ```
 
-Mỗi mật khẩu mới được dẫn xuất bằng cơ chế phù hợp cho mật khẩu, với salt và tham số theo cấu hình được quản lý. Không lưu mật khẩu rõ hoặc bản mã có thể giải mã chỉ để sau này so sánh lịch sử.
+Each new password is derived with an appropriate password-hashing mechanism, with a unique salt and managed parameters. Never store plaintext passwords or reversible ciphertext just for future history comparisons.
 
-Khi mật khẩu hiện tại trở thành lịch sử, có thể lưu lại chính giá trị kiểm chứng và metadata hiện có của nó. Không cần biết mật khẩu rõ cũ để làm việc này. Bản ghi lịch sử phải được bảo vệ quyền truy cập như dữ liệu thông tin xác thực, không như nhật ký thông thường.
+When the current password moves into history, its existing verifier and metadata can be archived directly. Knowing the old plaintext password is not needed for this. History records must be access-controlled like credential data, not like ordinary logs.
 
-### 4.2. Phiên bản bí mật khác phiên bản cách lưu
+### 4.2. Secret Version Differs from Storage Version
 
-Nếu người dùng đăng nhập đúng và hệ thống nâng tham số băm của mật khẩu hiện tại, bí mật chưa đổi. Không vì thay salt hoặc nâng chi phí dẫn xuất mà tạo thêm một mục lịch sử.
+If a user signs in successfully and the system upgrades the hashing parameters of the current password, the secret did not change. Never create a new history entry merely for changing the salt or raising derivation cost.
 
-Có thể cần một `storage_revision` hoặc cơ chế tương đương để điều phối cập nhật cách lưu. Nó có vai trò khác `secret_version`. Phân biệt hai loại giúp tránh việc một lần nâng thuật toán vô tình tiêu tốn một vị trí trong lịch sử hoặc làm các quy tắc “thay mật khẩu gần đây” bị sai.
+A `storage_revision` or equivalent mechanism may be needed to coordinate storage upgrades. Its role differs from `secret_version`. Separating the two prevents an algorithm upgrade from accidentally consuming a history slot or skewing "recently changed password" rules.
 
-## 5. Không thể phát hiện tái sử dụng bằng cách so sánh hai hash mới
+## 5. Reuse Cannot Be Detected by Comparing Two Fresh Hashes
 
-### 5.1. Salt làm cùng một mật khẩu có các giá trị lưu khác nhau
+### 5.1. Salts Cause the Same Password to Produce Different Stored Values
 
-Đoạn mã giả sau sai về ý tưởng:
+The following pseudocode is conceptually wrong:
 
 ```text
 newHash = hashWithFreshSalt(candidatePassword)
@@ -133,13 +133,13 @@ if newHash == currentHash or newHash in historicalHashes:
     rejectAsReused()
 ```
 
-Với salt khác nhau, cùng một mật khẩu thường tạo ra những giá trị lưu khác nhau. Việc hai chuỗi hash không bằng nhau không chứng minh hai mật khẩu khác nhau.
+With different salts, the same password normally produces different stored outputs. Two hash strings being unequal does not prove two passwords differ.
 
-Không sửa lỗi bằng cách bỏ salt hoặc dùng một hàm băm nhanh cố định cho mọi mật khẩu. Cách đó làm suy yếu bảo vệ dữ liệu khi bị lộ và có thể cho phép liên kết mật khẩu giữa nhiều bản ghi.
+Never fix this by removing salts or using one fixed fast hash across all passwords. That weakens data protection in a breach and can enable password correlation across records.
 
-### 5.2. Dùng hàm verify cho từng giá trị kiểm chứng
+### 5.2. Run the Verify Function Against Each Verifier
 
-Phương pháp đúng về nguyên tắc là:
+The principled approach is:
 
 ```text
 for record in [currentCredential] + relevantHistory:
@@ -153,87 +153,87 @@ for record in [currentCredential] + relevantHistory:
 acceptHistoryCheckOnlyIfAllResultsAreNO_MATCH()
 ```
 
-Hàm kiểm chứng lấy salt, thuật toán, tham số và các metadata cần thiết từ bản ghi. Không dẫn xuất một giá trị duy nhất rồi dùng nó so sánh bằng với toàn bộ lịch sử có salt và cấu hình khác nhau.
+The verification function reads the salt, algorithm, parameters, and required metadata from each record. Never derive one single value and equality-compare it across a history containing different salts and configurations.
 
-Kết quả `ERROR` phải được phân biệt với `NO_MATCH`. Thiếu khóa pepper, thuật toán không được hỗ trợ hoặc bản ghi hỏng không có nghĩa mật khẩu mới chưa từng được sử dụng.
+An `ERROR` outcome must be distinguished from `NO_MATCH`. A missing pepper key, unsupported algorithm, or corrupted record does not mean the new password was never used.
 
-Thư viện kiểm chứng cần xử lý các phép so sánh nhạy cảm phù hợp. Tuy nhiên, việc một phép so sánh bên trong có thời gian ổn định không có nghĩa toàn bộ endpoint gồm nhiều lần kiểm chứng sẽ tự có thời gian giống nhau.
+Verification libraries should handle sensitive comparisons appropriately. However, an internal comparison being constant-time does not mean an entire endpoint performing multiple verifications will automatically have uniform timing.
 
-### 5.3. Không lưu dấu vân tay nhanh như một lối tắt tùy tiện
+### 5.3. Do Not Store Fast Fingerprints as an Arbitrary Shortcut
 
-Một giá trị băm nhanh không có khóa của mật khẩu có thể trở thành mục tiêu dò ngoại tuyến dễ hơn chính các giá trị kiểm chứng được dẫn xuất chậm. Không thêm nó để tăng tốc tra lịch sử mà không đánh giá hậu quả.
+An unkeyed fast hash of a password can become an easier offline cracking target than the slowly derived verifiers themselves. Never add one just to speed up history lookups without evaluating the consequences.
 
-Ngay cả một dấu vân tay có khóa cũng cần mô hình riêng về phạm vi tài khoản, bảo vệ khóa, khả năng liên kết dữ liệu và đổi khóa. Nó không tự thay thế cơ chế lưu mật khẩu phù hợp. Thiết kế cơ bản trong bài không cần lớp chỉ mục bí mật bổ sung này.
+Even a keyed fingerprint needs its own model for account scoping, key protection, data linkability, and key rotation. It does not replace proper password storage. The baseline design in this lesson does not require this extra secret index layer.
 
-## 6. Xử lý đầu vào và khả năng tương thích với lịch sử cũ
+## 6. Input Processing and Compatibility with Older History
 
-### 6.1. Không biến đổi mật khẩu như một trường văn bản thông thường
+### 6.1. Do Not Transform Passwords Like Ordinary Text Fields
 
-Không tự `trim`, chuyển toàn bộ sang chữ thường, bỏ dấu tiếng Việt hoặc gộp khoảng trắng trong luồng reset nếu đó không phải quy tắc đầu vào được thiết kế và áp dụng nhất quán cho mật khẩu.
+Do not automatically `trim`, lowercase the whole string, strip Vietnamese diacritics, or collapse whitespace in the reset flow unless that is an input rule designed and applied consistently for passwords.
 
-Nếu quy tắc xử lý Unicode được áp dụng, nó cần có định nghĩa và phiên bản rõ ràng ở lúc đặt, đăng nhập và kiểm tra lịch sử. Không để giao diện và máy chủ dùng hai quy tắc khác nhau rồi lưu một giá trị người dùng không thể tái tạo.
+If a Unicode-processing rule is applied, it needs a clear definition and version across setting, signing in, and history checking. Never let the UI and server use two different rules and store a value the user cannot reproduce.
 
-Độ dài ký tự và độ dài byte cũng không giống nhau. Cần hiểu giới hạn của cơ chế xử lý đầu vào và thư viện, không âm thầm cắt chuỗi rồi coi phần còn lại là mật khẩu đầy đủ.
+Character length and byte length are also not the same. Understand input-handling and library limits; never silently truncate strings and treat the remainder as the full password.
 
-### 6.2. Lịch sử phải được kiểm tra theo cách bản ghi từng chấp nhận đầu vào
+### 6.2. History Must Be Checked Using How Each Record Originally Accepted Input
 
-Một hệ thống cũ có thể đã xử lý đầu vào khác hệ thống mới. Nếu chỉ áp dụng cách xử lý mới cho mọi bản ghi cũ, hệ thống có thể bỏ sót một mật khẩu mà bản ghi cũ sẽ chấp nhận.
+An older system may have processed inputs differently from the new system. Applying only the new processing to all old records can miss a password the old record would have accepted.
 
-Ví dụ, nếu cơ chế cũ từng làm mất một phần thông tin đầu vào, nhiều chuỗi có thể được kiểm chứng như cùng một bí mật. Trong trường hợp đó, hệ thống không thể từ hash suy ra chính xác chuỗi gốc người dùng đã nhập. Lịch sử thực tế đang đại diện cho lớp đầu vào được cơ chế cũ chấp nhận, không phải một bản ghi văn bản gốc có thể khôi phục.
+For instance, if an older mechanism discarded part of the input, multiple strings may verify as the same secret. In that case, the system cannot infer from the hash which exact original string the user typed. Actual history represents the equivalence class of inputs accepted by the old mechanism, not a recoverable plaintext record.
 
-Điều này có thể làm một số ứng viên bị từ chối dù người dùng nghĩ chúng khác nhau. Cần có chính sách tương thích và thông báo phù hợp, không giả vờ rằng hệ thống biết chính xác mật khẩu rõ trong quá khứ.
+This may cause some candidates to be rejected even when the user considers them different. A compatibility policy and clear messaging are needed, without pretending the system knows exact historical plaintext passwords.
 
-### 6.3. Không được âm thầm bỏ qua bản ghi không kiểm chứng được
+### 6.3. Never Silently Skip Unverifiable Records
 
-Nếu thiếu khóa cũ hoặc bản ghi bị hỏng, cần dừng thao tác theo hướng an toàn và có đường xử lý sự cố phù hợp. Không tự đổi kết quả lỗi thành “không trùng” để cho reset tiếp.
+If an old key is missing or a record is corrupted, fail safely and route to an appropriate incident workflow. Never turn an error outcome into "no match" to let the reset continue.
 
-Nếu tổ chức quyết định loại bỏ một phần lịch sử do chuyển đổi kỹ thuật, đó là một thay đổi chính sách có phê duyệt và truy vết, kèm giới hạn bảo vệ được ghi nhận. Nó không nên xảy ra chỉ vì một lời gọi thư viện ném exception.
+If the organization decides to retire part of history due to a technical migration, that is an approved, traceable policy change with documented protective limits. It should never happen accidentally because a library call threw an exception.
 
-## 7. Đặt kiểm tra lịch sử đúng chỗ trong luồng khôi phục
+## 7. Placing History Checks Correctly in the Recovery Flow
 
-Một thứ tự hợp lý về mặt trách nhiệm:
+A sensible ordering of responsibilities:
 
-1. Kiểm tra request và áp dụng các giới hạn tài nguyên ban đầu.
-2. Xác minh sơ bộ token hoặc quyền khôi phục và chủ thể đích.
-3. Đánh giá điều kiện reset, phạm vi bằng chứng và các lệnh chặn áp dụng.
-4. Kiểm tra chính sách mật khẩu mới, bao gồm lịch sử có thẩm quyền.
-5. Kiểm tra lại quyền, trạng thái và tính nhất quán ngay trước khi ghi.
-6. Ghi mật khẩu mới, lịch sử, hiệu lực token và thay đổi phiên trong một ranh giới nguyên tử thích hợp.
+1. Validate the request and apply initial resource limits.
+2. Preliminarily verify the token or recovery grant and target principal.
+3. Evaluate reset eligibility, proof scope, and applicable holds.
+4. Check the new password policy, including authoritative history.
+5. Re-check authority, state, and consistency right before writing.
+6. Write the new password, history, token validity, and session changes within an appropriate atomic boundary.
 
-Không kiểm tra hàng loạt hash lịch sử cho người chưa có bằng chứng phù hợp chỉ vì họ biết email. Các phép dẫn xuất tốn tài nguyên và phản hồi có thể làm lộ thông tin về mật khẩu cũ.
+Never batch-check history hashes for someone lacking suitable proof merely because they know an email address. Expensive derivations and responses can leak information about prior passwords.
 
-### 7.1. Phản hồi không được chỉ rõ mật khẩu khớp bản ghi nào
+### 7.1. Responses Must Not Reveal Which Record Matched
 
-Sau khi có quyền vào bước đặt mật khẩu, giao diện có thể thông báo ứng viên không đáp ứng chính sách tái sử dụng. Không cần cho biết nó khớp mật khẩu tháng nào, ở vị trí thứ mấy hoặc trước sự cố nào.
+Once authorized to enter the password-setting step, the UI may inform the user that the candidate does not satisfy the reuse policy. There is no need to disclose which month's password it matched, at what position, or prior to which incident.
 
-Không trả thông tin lịch sử cho bước yêu cầu reset công khai. Không gửi hash hoặc dữ liệu kiểm chứng về trình duyệt để kiểm tra tại máy khách.
+Never return history details during the public reset-request step. Never send hashes or verifier data to the browser for client-side checking.
 
-### 7.2. Từ chối ứng viên và tiêu thụ token là hai quyết định khác nhau
+### 7.2. Rejecting a Candidate and Consuming a Token Are Two Different Decisions
 
-Một lựa chọn giao diện là không tiêu thụ ngay token reset khi người dùng nhập mật khẩu không đạt chính sách, để họ có thể sửa. Nếu chọn cách này, phải giới hạn số lần kiểm tra ứng viên trong phiên khôi phục và theo tài khoản phù hợp.
+One UI choice is not immediately consuming the reset token when a user enters a password failing policy, allowing them to correct it. If choosing this approach, strictly limit candidate-check attempts within the recovery session and per account.
 
-Token còn hạn không nên trở thành quyền kiểm tra không giới hạn những chuỗi có từng là mật khẩu cũ hay không. Các lần bị từ chối vì lịch sử cũng cần nằm trong chính sách chống lạm dụng, không chỉ đếm token sai.
+An unexpired token must not become unlimited permission to probe whether strings were ever old passwords. Rejections due to history must also fall under abuse-prevention limits, not just invalid-token counts.
 
-Ngược lại, tiêu thụ token ở mọi lỗi nhập liệu có thể làm người dùng liên tục phải bắt đầu lại. Chính sách cần được thiết kế rõ, với giới hạn có thể phục hồi, thay vì vô tình chọn một trong hai hành vi do cách viết exception.
+Conversely, consuming the token on every input error can force users to restart repeatedly. Policy must be designed explicitly with recoverable limits, rather than accidentally choosing one behavior via exception handling.
 
-## 8. Kiểm tra và ghi phải nhất quán khi có nhiều yêu cầu
+## 8. Checking and Writing Must Stay Consistent Across Concurrent Requests
 
-### 8.1. Lỗ hổng kiểm tra trước, ghi sau
+### 8.1. Time-of-Check to Time-of-Use Vulnerability
 
-Giả sử yêu cầu A đọc mật khẩu hiện tại và lịch sử rồi kết luận ứng viên hợp lệ. Trong lúc A đang dẫn xuất hash mới, yêu cầu B thay mật khẩu và cập nhật lịch sử. Nếu A vẫn ghi theo kết quả cũ, nó đã quyết định dựa trên tập bí mật không còn là tập cần kiểm tra.
+Suppose request A reads the current password and history and concludes the candidate is valid. While A is deriving the new hash, request B changes the password and updates history. If A still writes based on its stale check, it decided against a secret set that is no longer the one requiring validation.
 
-Khóa hoặc kiểm tra phiên bản phải bao phủ quan hệ giữa kết quả kiểm chứng và dữ liệu được ghi. Chỉ thêm một câu `if` gọi hàm kiểm tra lịch sử ở đầu request là chưa đủ.
+Locks or version checks must cover the relationship between verification results and written data. Adding a single `if` statement calling a history-check function at the start of the request is not enough.
 
-### 8.2. Hai cách tổ chức phổ biến
+### 8.2. Two Common Organization Patterns
 
-| Cách | Điểm mạnh | Điều phải xử lý |
+| Pattern | Strength | What Must Be Handled |
 |---|---|---|
-| Giữ khóa trong lúc đọc và kiểm chứng toàn bộ lịch sử | Dễ nhìn thấy ranh giới nhất quán | Giữ khóa qua nhiều phép dẫn xuất tốn tài nguyên; cần đánh giá độ trễ và quá tải |
-| Kiểm chứng ngoài khóa trên snapshot, rồi kiểm tra phiên bản khi commit | Giảm thời gian giữ khóa | Phải phát hiện mọi thay đổi làm kết quả hết hiệu lực và kiểm chứng lại khi cần |
+| Hold locks while reading and verifying all history | Clear consistency boundary | Holds locks across multiple expensive derivations; must evaluate latency and overload |
+| Verify outside locks on a snapshot, then check versions at commit | Reduces lock duration | Must detect every change invalidating the result and re-verify when needed |
 
-Không có cách nào tự đúng chỉ từ tên gọi. Thuật toán minh họa của bài dùng cách thứ hai.
+Neither pattern is automatically correct by name alone. This lesson's illustrative algorithm uses the second pattern.
 
-Snapshot cần có các giá trị đủ để xác định kết quả còn dùng được, chẳng hạn:
+The snapshot must include values sufficient to determine whether the result remains usable, such as:
 
 ```text
 snapshot:
@@ -246,33 +246,33 @@ snapshot:
   relevant_history_verifiers_and_metadata
 ```
 
-Các thay đổi có thể làm đổi kết luận, như thêm hoặc xóa bản ghi trong phạm vi, đổi quy tắc đầu vào hay đổi chính sách, phải được phản ánh trong cơ chế phiên bản tương ứng. Snapshot nằm trong xử lý tin cậy phía máy chủ, không được gửi ra máy khách rồi tin một cờ “đã kiểm tra”.
+Changes that can alter the conclusion—such as adding or deleting records in scope, changing input rules, or changing policy—must be reflected in the corresponding versioning mechanism. Snapshots stay inside trusted server-side processing; never send them to the client and trust a "checked" flag.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Dịch vụ khôi phục
-    participant D as Kho thông tin xác thực
-    U->>A: Token reset và mật khẩu mới
-    A->>A: Kiểm tra bằng chứng và giới hạn lạm dụng
-    A->>D: Đọc snapshot hiện tại và lịch sử
-    D-->>A: Verifier, metadata và các phiên bản
-    A->>A: Kiểm chứng ứng viên với snapshot
-    A->>A: Dẫn xuất verifier cho mật khẩu mới
-    A->>D: Bắt đầu giao dịch, khóa trạng thái liên quan
-    A->>D: Kiểm tra lại token, điều kiện và phiên bản
-    alt Snapshot còn phù hợp
-        A->>D: Lưu lịch sử cũ, cập nhật mật khẩu, tiêu thụ token
-        A->>D: Cập nhật phiên bản, thu hồi theo chính sách, ghi outbox
+    participant U as User
+    participant A as Recovery Service
+    participant D as Credential Store
+    U->>A: Reset token and new password
+    A->>A: Verify proof and abuse limits
+    A->>D: Read current and history snapshot
+    D-->>A: Verifiers, metadata, and versions
+    A->>A: Verify candidate against snapshot
+    A->>A: Derive verifier for new password
+    A->>D: Begin transaction, lock related state
+    A->>D: Re-verify token, eligibility, and versions
+    alt Snapshot still valid
+        A->>D: Archive old history, update password, consume token
+        A->>D: Update versions, revoke per policy, write outbox
         A->>D: Commit
-        A-->>U: Hoàn tất
-    else Trạng thái đã thay đổi
-        A->>D: Không ghi, kết thúc giao dịch
-        A-->>U: Yêu cầu xử lý lại theo trạng thái hiện hành
+        A-->>U: Completed
+    else State changed
+        A->>D: Do not write, end transaction
+        A-->>U: Request reprocessing against current state
     end
 ```
 
-## 9. Mã giả thực thi bằng snapshot và giao dịch
+## 9. Pseudocode for Enforcement with Snapshots and Transactions
 
 ```text
 resetPasswordWithHistory(request):
@@ -323,149 +323,149 @@ resetPasswordWithHistory(request):
     return RESET_COMPLETED_WITHOUT_AUTOMATIC_LOGIN
 ```
 
-Đây là mã giả để thể hiện trách nhiệm và ranh giới nhất quán. Nó không thay thế một triển khai quản lý token, thư viện mật khẩu hoặc chính sách phiên hoàn chỉnh.
+This pseudocode illustrates responsibilities and consistency boundaries. It does not replace a complete token management, password library, or session policy implementation.
 
-`loadConsistentPasswordAndHistorySnapshot` phải đọc một tập dữ liệu nhất quán. Nếu đọc các phần ở những thời điểm khác nhau mà không kiểm tra phiên bản, snapshot ngay từ đầu có thể đã không đại diện cho trạng thái nào có thật.
+`loadConsistentPasswordAndHistorySnapshot` must read a consistent dataset. Reading parts at different times without version verification can produce a snapshot that never represented any real state.
 
-`requireRelevantVersionsStillMatch` phải so sánh các điều kiện ảnh hưởng tới kết quả lịch sử và quyền reset. Những luồng khác thay thông tin xác thực, lịch sử hoặc chính sách cần tuân thủ cơ chế điều phối tương thích. Một kiểm tra phiên bản không được các luồng ghi khác cập nhật sẽ không bảo vệ được điều gì.
+`requireRelevantVersionsStillMatch` must compare conditions affecting history outcomes and reset authority. Other flows modifying credentials, history, or policies must obey compatible coordination rules. A version check not updated by other write paths protects nothing.
 
-Nếu phiên bản thay đổi, không bỏ qua lỗi để ghi tiếp. Có thể yêu cầu xử lý lại hoặc thực hiện số lần thử lại giới hạn với snapshot mới và đầy đủ kiểm tra. Không tạo vòng lặp dẫn xuất không giới hạn khi tài khoản liên tục có thay đổi.
+If versions changed, never ignore the error and keep writing. Reprocessing can be requested or a bounded retry executed with a fresh snapshot and full checks. Never create an unbounded derivation loop when an account is undergoing continuous changes.
 
-Việc cập nhật mật khẩu, lưu lịch sử, dọn lịch sử, tiêu thụ token và ghi trạng thái thu hồi cần thành công hoặc thất bại theo cùng ranh giới đã thiết kế. Không để mật khẩu mới có hiệu lực trong khi token cũ vẫn được phép thay nó lần nữa.
+Updating the password, archiving history, pruning history, consuming the token, and writing revocation state must succeed or fail within the designed boundary. Never leave the new password active while the old token can still change it again.
 
-## 10. Đồng thời, gửi lại và nâng cấp hash khi đăng nhập
+## 10. Concurrency, Resubmission, and Rehash-on-Login
 
-### 10.1. Hai yêu cầu reset cùng một phiên bản
+### 10.1. Two Reset Requests on the Same Version
 
-Nếu hai token đều được cấp cho cùng `secret_version`, lần reset thành công đầu tiên tăng phiên bản đó. Lần thứ hai phải bị từ chối hoặc đưa về luồng khôi phục thích hợp, không tiếp tục ghi theo snapshot cũ.
+If two tokens were issued for the same `secret_version`, the first successful reset increments that version. The second must be rejected or routed to an appropriate recovery flow, never continuing to write from the stale snapshot.
 
-Điều này bảo vệ cả token và lịch sử. Không dựa chỉ vào việc mỗi token riêng lẻ là dùng một lần, vì hai token khác nhau vẫn có thể cùng nhắm một bí mật.
+This protects both tokens and history. Never rely solely on each token individually being single-use, because two distinct tokens can still target the same secret.
 
-### 10.2. Lưu bản ghi lịch sử theo sự kiện, không theo chuỗi hash
+### 10.2. Store History Records by Event, Not by Hash String
 
-Một ràng buộc duy nhất phù hợp có thể gắn với `credential_id` và phiên bản bí mật trước đó hoặc định danh lần đổi. Không dùng việc hai verifier giống nhau làm điều kiện duy nhất để chống lưu trùng.
+An appropriate uniqueness constraint can bind `credential_id` with the prior secret version or change ID. Never use matching verifier strings as the uniqueness key to prevent duplicates.
 
-Nếu commit thành công nhưng phản hồi mất, lần gửi lại không được thêm một bản lịch sử nữa hoặc thay mật khẩu lần hai. Có thể xử lý bằng trạng thái thao tác không chứa bí mật hoặc báo bằng chứng đã hoàn tất theo hợp đồng API. Không trả mật khẩu rõ trong một “kết quả đã lưu”.
+If a commit succeeds while the response is lost, resubmitting must not append another history record or change the password twice. This can be handled via secret-free operation status or returning completion proof per the API contract. Never return plaintext passwords inside a "saved result."
 
-### 10.3. Rehash không phải thay mật khẩu
+### 10.3. Rehashing Is Not Changing the Password
 
-Khi xác thực thành công, hệ thống có thể nâng cách lưu của mật khẩu hiện tại. Nếu bí mật và ngữ nghĩa đầu vào không thay đổi, không thêm mục lịch sử và không tăng phiên bản bí mật chỉ vì thao tác lưu này.
+Upon successful authentication, the system may upgrade the storage scheme of the current password. If the secret and input semantics did not change, do not add a history entry and do not increment the secret version merely for this storage maintenance.
 
-Nhưng việc nâng hash vẫn cần chống ghi đè đồng thời. Ví dụ, một yêu cầu đăng nhập đã kiểm chứng mật khẩu cũ, sau đó luồng reset ghi mật khẩu mới. Yêu cầu đăng nhập không được lưu lại hash vừa nâng của mật khẩu cũ lên bản ghi hiện tại.
+However, hash upgrades still need protection against concurrent overwrites. For instance, a login request verified the old password, and then a reset flow wrote a new password. The login request must not overwrite the current record with the upgraded hash of the old password.
 
-Cần cập nhật có điều kiện hoặc cơ chế khóa bảo đảm `secret_version` vẫn là phiên bản đã xác thực. Nếu không còn khớp, bỏ cập nhật nâng hash đó. Đây là một ví dụ cho thấy phân biệt phiên bản bí mật và phiên bản cách lưu có tác dụng trực tiếp với an toàn khôi phục.
+Conditional updates or locks are required to ensure `secret_version` is still the verified version. If it no longer matches, discard that rehash update. This shows how separating secret version from storage version directly protects recovery safety.
 
-## 11. Đổi liên tục để đi vòng lịch sử và chính sách thời gian
+## 11. Rapid Cycling to Evade History and Time Policies
 
-### 11.1. Một cửa sổ hữu hạn có thể bị đẩy qua
+### 11.1. A Finite Window Can Be Pushed Out
 
-Với chính sách chỉ giữ N mật khẩu trước đây, nhiều lần thay thành công có thể đẩy một bí mật ra ngoài phạm vi. Người dùng hoặc đối thủ có đủ quyền thay mật khẩu có thể tìm cách quay lại bí mật đó sau khi cửa sổ đã dịch chuyển.
+Under a policy keeping only N prior passwords, multiple successful changes can push a secret out of range. A user or adversary with sufficient password-change access could try cycling back to that secret once the window shifts.
 
-Điều này không phải lỗi của hàm verify. Nó là giới hạn của quy tắc chỉ dựa trên số lần. Chính sách phải đánh giá xem cần giới hạn thao tác, cửa sổ thời gian hoặc kiểm soát khôi phục bổ sung hay không.
+This is not a bug in the verify function. It is a limitation of count-only rules. Policy must assess whether operation rate limits, time windows, or additional recovery controls are needed.
 
-Mỗi lần reset vẫn cần bằng chứng hợp lệ theo phiên bản hiện hành. Không cho phép dùng một token để thực hiện nhiều lần đổi nhằm đẩy lịch sử. Chỉ gửi yêu cầu quên mật khẩu cũng không được làm dịch chuyển lịch sử; chỉ một lần thay bí mật được commit mới tạo sự kiện tương ứng.
+Each reset still requires valid proof against the current version. Never allow one token to perform multiple changes to flush history. Submitting forgot-password requests alone must never shift history; only a committed secret change creates a corresponding event.
 
-### 11.2. Tuổi tối thiểu của mật khẩu có thể xung đột với xử lý sự cố
+### 11.2. Minimum Password Age Can Conflict with Incident Response
 
-Một điều kiện “chưa đủ thời gian từ lần đổi trước” có thể giảm việc đổi liên tiếp, nhưng cũng có thể chặn người vừa phát hiện mật khẩu mới bị lộ. Không áp dụng một khoảng chờ cứng cho mọi tình huống mà không có đường xử lý khẩn cấp.
+A rule requiring "enough elapsed time since the previous change" can curb rapid cycling, yet it can also block someone who just discovered their new password leaked. Never enforce a rigid waiting period across all scenarios without an emergency path.
 
-Nếu có ngoại lệ do sự cố, ngoại lệ cần được cấp theo chính sách và ghi nhận rõ. Không cho máy khách tự gửi `emergency = true` để bỏ qua. Ngoại lệ đối với thời gian chờ cũng không mặc nhiên cho phép quay lại mật khẩu bị cấm bởi lịch sử.
+If incident exceptions exist, they must be granted under policy and logged clearly. Never let the client send `emergency = true` to bypass it. An exception to the waiting period also does not automatically permit returning to a history-prohibited password.
 
-Giới hạn tốc độ reset và tuổi tối thiểu là những công cụ khác nhau. Cần xác định chúng áp dụng ở luồng đổi mật khẩu, luồng reset hay cả hai, với hậu quả cụ thể đối với người dùng đang khôi phục.
+Reset rate limits and minimum password age are different tools. Specify whether they apply to the change-password flow, the reset flow, or both, with concrete consequences for recovering users.
 
-### 11.3. Lịch sử chính xác không phải bộ phát hiện mọi biến thể
+### 11.3. Exact History Does Not Detect Every Variant
 
-Một mật khẩu thay vài ký tự có thể không khớp với hash của mật khẩu trước, dù người dùng coi chúng là gần giống. Không hứa rằng kiểm tra lịch sử chính xác sẽ phát hiện mọi phép biến đổi có ý nghĩa.
+A password differing by a few characters will not match the hash of a prior password, even if users consider them nearly identical. Never promise that exact history checks catch every meaningful variation.
 
-Không giải quyết bằng cách lưu mật khẩu cũ dạng rõ để tính độ giống. Nếu sản phẩm có chính sách bổ sung về chất lượng hoặc mật khẩu bị lộ, cần triển khai và mô tả phạm vi riêng, không gộp chúng vào khả năng của lịch sử.
+Never solve this by storing old passwords in plaintext to measure similarity. If a product has additional quality or compromised-password policies, implement and document their scope separately rather than conflating them with history capabilities.
 
-## 12. Chi phí, lưu giữ và chuyển đổi kỹ thuật
+## 12. Cost, Retention, and Technical Migrations
 
-### 12.1. Nhiều bản ghi nghĩa là nhiều phép kiểm chứng
+### 12.1. More Records Means More Verifications
 
-Với `m` bản ghi cần kiểm tra, chi phí gần đúng là tổng chi phí kiểm chứng từng bản ghi cộng chi phí tạo verifier mới. Khi các bản ghi dùng thuật toán hoặc tham số khác nhau, không thể chỉ lấy một chi phí cố định rồi nhân số lượng mà không đánh giá thực tế.
+With `m` records to check, approximate cost is the sum of verifying each record plus deriving the new verifier. When records use different algorithms or parameters, you cannot simply take one fixed cost and multiply by count without evaluating actual workload.
 
-Điều này ảnh hưởng trực tiếp tới luồng reset:
+This directly impacts the reset flow:
 
-- Giới hạn số bản ghi theo chính sách đã xác định và khả năng vận hành.
-- Chỉ thực hiện kiểm tra tốn tài nguyên sau bằng chứng sơ bộ phù hợp.
-- Có giới hạn đồng thời, tài nguyên và số lần thử ứng viên.
-- Đo độ trễ và lỗi theo loại xử lý, không đưa mật khẩu hoặc verifier vào nhãn chỉ số.
+- Cap record count per defined policy and operational capacity.
+- Run expensive checks only after appropriate preliminary proof.
+- Enforce concurrency, resource, and candidate-attempt limits.
+- Measure latency and errors by processing type without putting passwords or verifiers in metric labels.
 
-Dừng sớm khi gặp bản ghi khớp có thể tạo khác biệt thời gian; chạy tất cả bản ghi lại tốn thêm tài nguyên. Cần đánh giá trong mô hình đe dọa và bảo vệ phản hồi. Không tuyên bố toàn bộ endpoint có thời gian cố định chỉ vì gọi một hàm so sánh an toàn.
+Stopping early on a match can introduce timing differences; checking all records consumes more resources. Evaluate this within the threat model and protect responses. Never claim the entire endpoint is constant-time solely because it calls a constant-time comparison helper.
 
-### 12.2. Các verifier cũ cũng là tài sản nhạy cảm
+### 12.2. Old Verifiers Are Also Sensitive Assets
 
-Nếu một hash cũ dùng cấu hình yếu hơn, đối thủ có thể tập trung dò nó khi dữ liệu bị lộ. Bí mật tìm được có thể vẫn liên quan tới người dùng hoặc nơi khác, dù không còn là mật khẩu hiện tại.
+If an older hash used weaker configuration, an adversary can focus cracking efforts there in a breach. Recovered secrets may still relate to the user or other accounts, even if no longer the current password.
 
-Không thể nâng cấp mọi hash lịch sử theo thuật toán mới khi không có mật khẩu rõ tương ứng. Không giữ mật khẩu rõ để khắc phục giới hạn này. Cần quản lý thời hạn lưu, khả năng hỗ trợ thuật toán cũ và lộ trình chuyển đổi với hậu quả được nêu rõ.
+Historical hashes cannot all be upgraded to newer algorithms without the corresponding plaintext passwords. Never retain plaintext passwords to work around this limitation. Retention windows, legacy algorithm support, and migration paths must be managed with clearly stated consequences.
 
-Tương tự, bỏ một khóa pepper còn cần cho lịch sử có thể làm các bản ghi không kiểm chứng được. Phải có kế hoạch vòng đời khóa và chính sách xử lý trước khi xóa khóa; không để việc này biến thành một ngoại lệ bỏ qua lịch sử trong lúc reset.
+Similarly, retiring a pepper key still needed for history can render records unverifiable. A key-lifecycle plan and handling policy must exist before deleting keys; never let this turn into bypassing history checks during reset.
 
-### 12.3. Tăng độ sâu lịch sử không tạo lại dữ liệu đã xóa
+### 12.3. Increasing History Depth Does Not Recreate Deleted Data
 
-Nếu trước đây chỉ giữ hai mật khẩu và nay tăng lên năm, hệ thống không thể biết lại ba mật khẩu đã bị xóa. Cần ghi nhận phạm vi bao phủ hiện có và để lịch sử đầy dần theo các lần thay tiếp theo.
+If the system previously kept two passwords and now increases to five, it cannot recover the three already deleted passwords. Record current coverage honestly and let history populate over subsequent changes.
 
-Không tạo các bản ghi giả hoặc báo rằng đã kiểm tra đủ năm mật khẩu khi dữ liệu không tồn tại. Với tài khoản mới cũng vậy: số bản ghi ít có thể là trạng thái hợp lệ, khác với lỗi làm mất bản ghi cần có.
+Never synthesize dummy records or claim five passwords were checked when the data does not exist. The same applies to new accounts: having fewer records can be a valid state, distinct from a bug that lost required records.
 
-Giảm độ sâu hoặc rút ngắn thời gian giữ phải phối hợp với chính sách dọn dữ liệu. Audit có thể giữ sự kiện thay đổi theo nhu cầu riêng mà không cần giữ verifier vô hạn; nhật ký sự kiện không thay thế dữ liệu kiểm chứng đã bị xóa.
+Reducing depth or shortening retention must coordinate with data-pruning policies. Audits can keep change events per their own retention needs without keeping verifiers indefinitely; event logs do not replace deleted verification data.
 
-## 13. Kiểm soát phiên và các phương thức khác sau reset
+## 13. Session Controls and Other Methods After Reset
 
-Mật khẩu mới không tự làm cookie hoặc refresh token cũ mất hiệu lực. Nếu chính sách khôi phục yêu cầu thu hồi phiên, trạng thái thu hồi phải được cập nhật và được thực thi ở nơi xác minh phiên.
+A new password does not automatically invalidate old cookies or refresh tokens. If recovery policy requires session revocation, revocation state must be updated and enforced at session verification checkpoints.
 
-Không tự tắt MFA hoặc thu hồi mọi passkey chỉ vì mật khẩu đã đổi. Người mất nhiều yếu tố cần quy trình khôi phục tương ứng; quyền reset mật khẩu không phải quyền thay toàn bộ thông tin xác thực.
+Never automatically disable MFA or revoke all passkeys merely because the password changed. Users who lost multiple factors need the corresponding recovery workflows; password reset permission is not permission to replace every credential.
 
-Luồng minh họa không tự đăng nhập sau reset. Người dùng đăng nhập theo chính sách hiện tại, bao gồm MFA nếu còn được yêu cầu. Nếu sản phẩm cấp một phiên khôi phục hạn chế, cần giữ nguồn gốc bằng chứng và không nâng quyền chỉ vì ứng viên vượt qua kiểm tra lịch sử.
+The illustrative flow does not automatically sign in after reset. Users sign in under current policy, including MFA if still required. If a product grants a restricted recovery session, retain proof provenance and never escalate privileges merely because a candidate passed history checks.
 
-Thông báo bảo mật có thể nói mật khẩu vừa được thay và hướng dẫn xử lý nếu người dùng không thực hiện. Không gửi mật khẩu, hash hoặc danh sách lịch sử trong email. Ghi outbox trong cùng giao dịch giúp chỉ thông báo cho thay đổi đã commit; lỗi gửi sau đó không được làm bí mật cũ sống lại.
+Security notifications can state that the password just changed and explain how to act if the user did not perform it. Never include passwords, hashes, or history lists in emails. Writing to an outbox inside the same transaction ensures notifications fire only for committed changes; subsequent delivery failures must never resurrect the old secret.
 
-## 14. Ví dụ xuyên suốt: reset sau khi mật khẩu bị lộ
+## 14. End-to-End Example: Resetting After Password Compromise
 
-Một tài khoản có mật khẩu hiện tại P4 và ba mục lịch sử P3, P2, P1. Người dùng đã hoàn tất bằng chứng khôi phục phù hợp. Các ký hiệu trong ví dụ chỉ đại diện cho bí mật, không phải mật khẩu mẫu để sử dụng.
+An account has current password `P4` and three history entries `P3`, `P2`, `P1`. The user has completed appropriate recovery proof. Symbols in this example represent secrets only, not sample passwords to use.
 
-1. Người dùng thử P2. Dịch vụ kiểm chứng ứng viên với các verifier và metadata; bản ghi lịch sử tương ứng trả về `MATCH`. Hệ thống từ chối ứng viên mà không tiết lộ vị trí khớp, đồng thời áp dụng giới hạn thử đã định nghĩa.
-2. Người dùng nhập P5. Nó không khớp mật khẩu hiện tại hoặc ba mục lịch sử và đạt những điều kiện mật khẩu khác.
-3. Dịch vụ tạo verifier mới ngoài thời gian giữ khóa. Trước khi ghi, nó khóa trạng thái liên quan, kiểm tra lại token, điều kiện reset và các phiên bản của snapshot.
-4. Không có thay đổi cạnh tranh, nên giao dịch lưu P4 thành lịch sử, đặt P5 làm hiện tại, tăng phiên bản bí mật và lịch sử, loại P1 khỏi cửa sổ đếm, tiêu thụ token và ghi trạng thái thu hồi phiên theo chính sách.
-5. Một token khác được cấp cho phiên bản P4 không còn quyền đặt mật khẩu. Yêu cầu gửi lại không thêm bản ghi P4 lần nữa.
-6. Người dùng đăng nhập lại với P5 và đáp ứng các yếu tố còn lại. Nếu họ cũng mất thiết bị MFA, hệ thống chuyển sang luồng khôi phục yếu tố đó thay vì tự bỏ yêu cầu.
+1. The user tries `P2`. The service verifies the candidate against verifiers and metadata; the corresponding history record returns `MATCH`. The system rejects the candidate without revealing which position matched, while enforcing defined attempt limits.
+2. The user enters `P5`. It matches neither the current password nor the three history entries and satisfies other password conditions.
+3. The service derives the new verifier outside lock duration. Before writing, it locks related state and re-checks the token, reset eligibility, and snapshot versions.
+4. No concurrent change occurred, so the transaction saves `P4` into history, sets `P5` as current, increments secret and history versions, drops `P1` from the counting window, consumes the token, and records session revocation state per policy.
+5. Another token issued for `P4`'s version no longer has authority to set the password. Resubmission does not record `P4` a second time.
+6. The user signs back in with `P5` and satisfies remaining factors. If they also lost their MFA device, the system transitions to that factor's recovery flow rather than dropping the requirement.
 
-Nếu ở bước 3 một yêu cầu khác đã đổi mật khẩu hoặc chính sách lịch sử đã thay đổi, kết quả kiểm chứng cũ không được dùng để ghi. Dịch vụ phải xử lý lại theo trạng thái hiện hành trong giới hạn tài nguyên được phép.
+If at step 3 another request already changed the password or history policy changed, the old verification result must not be used to write. The service must reprocess against current state within allowed resource limits.
 
-Ví dụ cho thấy giá trị của lịch sử không chỉ nằm ở việc tìm một hash khớp. Nó phụ thuộc vào việc kiểm tra đúng tập dữ liệu, giữ đúng phiên bản và ghi thay đổi nhất quán với quyền khôi phục.
+This example illustrates that history's value lies not only in finding a matching hash. It depends on checking the right dataset, preserving accurate versions, and committing changes consistently with recovery authority.
 
-## 15. Các tình huống kiểm chứng và dấu vết vận hành
+## 15. Verification Scenarios and Operational Trail
 
-### 15.1. Tiêu chí hành vi
+### 15.1. Behavioral Criteria
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Mật khẩu mới trùng mật khẩu hiện tại | Bị từ chối theo điều kiện riêng đã định nghĩa |
-| Mật khẩu mới trùng một mục lịch sử còn trong phạm vi | Bị từ chối dù salt và thuật toán lưu khác nhau |
-| Cùng mật khẩu được băm lại với salt mới | Không bị kết luận là mật khẩu khác chỉ vì chuỗi hash khác |
-| Ứng viên khác mọi mục cần kiểm tra | Chỉ vượt qua điều kiện lịch sử; vẫn cần đạt điều kiện reset và chính sách khác |
-| N = 0 theo mô hình của bài | Không kiểm tra mật khẩu trước đây, nhưng vẫn chặn việc đặt lại chính mật khẩu hiện tại |
-| Tài khoản chưa có đủ N lần thay | Kiểm tra dữ liệu hiện có, không tự tạo bản ghi lịch sử giả |
-| Không có quyền reset hợp lệ | Không được sử dụng endpoint làm dịch vụ dò mật khẩu từng dùng |
-| Thử nhiều ứng viên với cùng token | Bị giới hạn theo chính sách, kể cả các lần từ chối do lịch sử |
-| Một verifier hỏng hoặc thiếu khóa cần thiết | Không biến lỗi kiểm chứng thành kết quả không khớp |
-| Bản ghi cũ có quy tắc xử lý đầu vào khác | Dùng metadata tương ứng và ghi nhận giới hạn tương thích |
-| Hai yêu cầu dùng cùng snapshot rồi ghi cạnh tranh | Kết quả lỗi thời không được dùng để commit |
-| Chính sách tăng độ sâu giữa lúc kiểm tra và ghi | Đánh giá lại theo chính sách có hiệu lực và dữ liệu thực sự tồn tại |
-| Đăng nhập nâng hash cùng lúc reset | Không ghi đè mật khẩu mới bằng hash nâng của mật khẩu cũ |
-| Nâng tham số băm nhưng bí mật không đổi | Không thêm một lần thay mật khẩu vào lịch sử |
-| Giao dịch thất bại khi lưu lịch sử hoặc tiêu thụ token | Không để mật khẩu mới có hiệu lực một phần |
-| Phản hồi mất sau commit | Không đổi lần nữa hoặc thêm trùng lịch sử khi gửi lại |
-| Lịch sử theo thời gian kết hợp số lần | Dọn dữ liệu đúng phép kết hợp đã định nghĩa, không chỉ cắt còn N một cách máy móc |
-| Phát hiện mật khẩu vừa đặt bị lộ khi còn thời gian chờ | Có đường xử lý sự cố được kiểm soát, không phụ thuộc vào cờ bỏ qua từ máy khách |
+| New password matches current password | Rejected under separately defined rule |
+| New password matches a history item still in scope | Rejected even if salts and storage algorithms differ |
+| Same password re-hashed with a new salt | Not concluded to be a different password merely because hash strings differ |
+| Candidate differs from all checked entries | Passes history condition only; must still meet reset eligibility and other policies |
+| N = 0 under this lesson's model | Does not check prior passwords, yet still blocks resetting to the current password |
+| Account has fewer than N changes so far | Checks existing records; never synthesizes dummy history records |
+| No valid reset authority | Endpoint cannot be used as an oracle to probe past passwords |
+| Trying many candidates with the same token | Rate-limited per policy, including rejections caused by history |
+| A verifier is corrupted or lacks a required key | Verification error is never converted into a non-match result |
+| Older record used a different input-processing rule | Uses corresponding metadata and documents compatibility bounds |
+| Two requests use the same snapshot and write concurrently | Stale result cannot be used to commit |
+| Policy increases depth between check and write | Re-evaluate under effective policy and actually existing data |
+| Login rehash runs concurrently with reset | Must not overwrite the new password with the rehashed old password |
+| Upgrading hash parameters without changing secret | Does not add a password-change entry to history |
+| Transaction fails while saving history or consuming token | Never leaves the new password partially effective |
+| Response lost after commit | Does not change password twice or insert duplicate history on retry |
+| Time-window combined with count history | Prunes strictly per defined logical operator, not blindly truncating to N |
+| Newly set password found compromised during waiting period | Controlled incident path exists without relying on client-sent bypass flags |
 
-Đây là các tiêu chí cho người triển khai kiểm chứng, không phải kết quả kiểm thử của một hệ thống cụ thể.
+These are verification criteria for implementers, not test results from a specific system.
 
-### 15.2. Ghi nhận đủ để vận hành mà không lưu bí mật
+### 15.2. Recording Enough for Operations Without Storing Secrets
 
-Audit có thể giữ loại thao tác, chủ thể nội bộ, định danh lần thay, phiên bản chính sách, phiên bản bí mật trước và sau, kết quả, mã lý do cùng thời gian. Số bản ghi đã kiểm tra và loại lỗi có thể hỗ trợ vận hành nếu được bảo vệ phù hợp.
+Audits can retain operation type, internal principal, change ID, policy version, prior and new secret versions, outcome, reason code, and timestamp. Number of records checked and error types can aid operations if access-controlled appropriately.
 
-Không ghi mật khẩu mới, mật khẩu cũ, verifier, salt kèm digest, khóa pepper, token reset hoặc toàn bộ request body. Cần chú ý cả exception, đối tượng tự chuyển thành chuỗi và công cụ ghi lại dữ liệu giao diện.
+Never log new passwords, old passwords, verifiers, salts with digests, pepper keys, reset tokens, or full request bodies. Watch out for exceptions, objects with automatic stringification, and UI session-capture tools.
 
-Một hồ sơ chính sách hoàn chỉnh cần trả lời được: lịch sử tính thế nào, phạm vi thuộc thông tin xác thực nào, kiểm chứng bằng cách nào, khi nào dữ liệu được xóa, ai được phép xử lý lỗi và cơ chế nào ngăn kết quả kiểm tra lỗi thời được dùng để ghi. Khi các câu trả lời đó rõ ràng, lịch sử mật khẩu mới trở thành một điều kiện được thực thi nhất quán trong khôi phục tài khoản.
+A complete policy specification must answer: how history is counted, which credential owns the scope, how verification works, when data is pruned, who can handle errors, and what mechanism prevents stale checks from committing writes. Only when those answers are clear does password history become a consistently enforced safeguard in account recovery.

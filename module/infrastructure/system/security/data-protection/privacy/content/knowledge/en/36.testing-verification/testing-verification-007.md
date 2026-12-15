@@ -1,159 +1,159 @@
-# Kiểm thử tích hợp bên thứ ba
+# Testing third-party integrations
 
-> **Chương:** Kiểm thử và xác minh  
-> **Bối cảnh mô-đun:** Bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, thông báo minh bạch, thực hiện quyền của chủ thể dữ liệu, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Testing and Verification  
+> **Module context:** Protecting privacy throughout the personal data lifecycle: purpose specification, collection reduction, transparency notices, exercising data subject rights, Privacy by Design, sharing governance, retention, deletion, and privacy impact assessments.
 
-## 1. Vì sao tích hợp bên thứ ba phải được kiểm thử riêng về privacy?
+## 1. Why must third-party integrations be tested specifically for privacy?
 
-Ứng dụng hiếm khi tự xử lý mọi dữ liệu. Một website có thể gửi sự kiện đến nền tảng analytics; ứng dụng di động dùng SDK crash reporting; hệ thống bán hàng kết nối nhà cung cấp thanh toán, giao vận hoặc chăm sóc khách hàng. Những thành phần này tạo ra **ranh giới tin cậy mới**: dữ liệu vượt ra khỏi ứng dụng và phạm vi kiểm soát trực tiếp của tổ chức.
+Applications rarely process all data alone. A website sends events to an analytics platform; a mobile app embeds a crash reporting SDK; a commerce system connects to payment, shipping, or customer support providers. These components introduce **new trust boundaries**: data crosses outside the application and the organization's direct control.
 
-Ví dụ, đội phát triển muốn biết tỷ lệ lỗi thanh toán nên tích hợp công cụ quan sát. API nghiệp vụ chỉ gửi mã lỗi, nhưng SDK được cấu hình mặc định tự thu thập toàn bộ URL, request body và một số header. Kết quả là token phiên, địa chỉ giao hàng hoặc thông tin thanh toán có thể đi đến nhà cung cấp giám sát, dù chức năng analytics không cần chúng.
+For instance, a product team wants to measure payment failure rates and integrates an observability tool. The business API intends to send only an error code, yet the SDK's default configuration auto-captures full URLs, request bodies, and several headers. As a result, session tokens, shipping addresses, or payment details can reach the monitoring provider even though analytics never needed them.
 
-**Kiểm thử tích hợp bên thứ ba về quyền riêng tư** là quá trình kiểm tra rằng dữ liệu thực sự thu thập, truyền, sử dụng, lưu, chia sẻ và xóa qua tích hợp **phù hợp với mục đích được phép và các giới hạn đã thiết kế**. Không chỉ kiểm tra API trả HTTP 200 hoặc SDK hoạt động; phải kiểm tra cả những hành vi **không được phép xảy ra**.
+**Privacy testing for third-party integrations** is the process of verifying that data actually collected, transmitted, used, stored, shared, and deleted via integrations **matches permitted purposes and designed boundaries**. It is not enough to check that the API returns HTTP 200 or the SDK works; you must also verify behaviors that **must not occur**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Lập danh mục và sơ đồ luồng dữ liệu giữa hệ thống nội bộ với SDK, API, webhook, proxy và nhà cung cấp.
-2. Phân biệt kiểm thử chức năng, kiểm thử bảo mật và xác minh privacy khi tích hợp.
-3. Xác định những trường dữ liệu cần gửi, trường tuyệt đối không nên gửi và phạm vi quyền/đồng ý liên quan.
-4. Thiết kế test cho thu thập trước khi đồng ý, từ chối, rút lại, thay đổi mục đích và lỗi tích hợp.
-5. Kiểm tra logging, quyền truy cập, lưu giữ, xóa, yêu cầu của chủ thể dữ liệu và tình huống chia sẻ tiếp.
-6. Thu thập bằng chứng có thể kiểm toán mà không sao chép thêm dữ liệu cá nhân thật.
+1. Inventory and diagram data flows between internal systems and SDKs, APIs, webhooks, proxies, and vendors.
+2. Distinguish functional testing, security testing, and privacy verification for integrations.
+3. Identify fields required to send, fields strictly excluded, and associated permission/consent scopes.
+4. Design tests for pre-consent collection, refusal, withdrawal, purpose changes, and integration failures.
+5. Verify logging, access control, retention, deletion, data subject requests, and onward sharing scenarios.
+6. Collect auditable evidence without creating duplicate stores of real personal data.
 
-## 2. Hiểu đúng phạm vi của “bên thứ ba”
+## 2. Understanding the scope of "third party" accurately
 
-Trong thực tế kỹ thuật, “bên thứ ba” thường chỉ thành phần hoặc đơn vị ngoài đội trực tiếp phát triển sản phẩm. Tuy nhiên, khái niệm pháp lý về **bên kiểm soát dữ liệu**, **bên xử lý dữ liệu**, **bên kiểm soát chung** và **bên thứ ba** có thể khác nhau theo pháp luật và thỏa thuận áp dụng. Không nên suy rằng mọi nhà cung cấp SDK đều có cùng vai trò hoặc cùng nghĩa vụ.
+In engineering practice, "third party" often refers to components or entities outside the immediate product team. However, legal concepts such as **data controller**, **data processor**, **joint controller**, and **third party** differ under applicable laws and agreements. Never assume every SDK provider holds the same role or obligations.
 
-| Loại tích hợp | Ví dụ | Điểm phải xác minh |
+| Integration type | Examples | Points to verify |
 | --- | --- | --- |
-| **SDK trong ứng dụng** | Crash reporting, analytics, đo hiệu năng, quảng cáo | SDK có tự thu thập khi khởi tạo, truy cập định danh/thiết bị, gửi dữ liệu trước lựa chọn không? |
-| **Script/tag trong trình duyệt** | Pixel, công cụ A/B test, widget hỗ trợ | Có cookie, local storage, fingerprinting, request sang miền ngoài, đọc dữ liệu biểu mẫu không? |
-| **API gọi từ backend** | Thanh toán, giao hàng, xác minh thông tin | Payload có đúng trường tối thiểu, đúng mục đích, đúng người nhận và được bảo vệ không? |
-| **Webhook/callback** | Nhà cung cấp gửi trạng thái giao dịch hoặc sự kiện cập nhật | Ai có thể gửi, payload có vượt phạm vi, dữ liệu có bị ghi lại hoặc xử lý trùng không? |
-| **Hệ thống nhận sự kiện qua queue** | Đồng bộ CRM, marketing, data pipeline | Event bị retry, giữ trong dead-letter queue, gửi sau khi người dùng rút lại quyền không? |
-| **Nhà cung cấp lưu trữ/xử lý** | Cloud storage, search index, eKYC, dịch vụ AI | Dữ liệu còn ở cache, log, bản sao, khu vực xử lý hoặc nhà thầu phụ nào? |
-| **Công cụ hỗ trợ vận hành** | Ticket, observability, SIEM, email/SMS | Nhân viên/nhà cung cấp có thấy nội dung riêng tư không cần thiết không? |
+| **In-app SDKs** | Crash reporting, analytics, performance monitoring, advertising | Does the SDK auto-collect on init, access device identifiers, or send data before choice? |
+| **Browser scripts/tags** | Pixels, A/B testing tools, support widgets | Do they set cookies, write local storage, fingerprint, call external domains, or read form fields? |
+| **Backend-called APIs** | Payments, shipping, identity verification | Do payloads hold strictly minimal fields, right purpose, right recipient, and protections? |
+| **Webhooks/callbacks** | Vendors pushing transaction statuses or update events | Who can invoke them, are payloads out of scope, is data logged or duplicated? |
+| **Queue-fed consumers** | CRM sync, marketing, data pipelines | Are events retried, kept in dead-letter queues, or sent after user withdrawal? |
+| **Storage/processing vendors** | Cloud storage, search indexes, eKYC, AI services | Does data linger in caches, logs, replicas, processing regions, or subprocessors? |
+| **Operations support tools** | Ticketing, observability, SIEM, email/SMS | Can staff/vendors view unnecessary private contents? |
 
-### 2.1. Kiểm thử privacy không đồng nghĩa kiểm thử bảo mật
+### 2.1. Privacy testing is not synonymous with security testing
 
-Một kết nối có TLS, token hợp lệ và máy chủ bảo mật vẫn có thể **vi phạm giới hạn mục đích** nếu gửi toàn bộ hồ sơ người dùng cho nhà cung cấp chỉ cần mã giao dịch. Ngược lại, gửi đúng trường dữ liệu nhưng qua kênh không an toàn cũng không đạt yêu cầu bảo vệ.
+A connection with TLS, valid tokens, and hardened servers can still **violate purpose limitation** by sending an entire user profile to a vendor that only needs a transaction ID. Conversely, sending minimal fields over an insecure channel also fails protection goals.
 
-Ba nhóm câu hỏi cần được kiểm tra đồng thời:
+Three sets of questions must be verified together:
 
-- **Chức năng:** Tích hợp có thực hiện đúng tác vụ, xử lý lỗi và phục hồi không?
-- **Security:** Có xác thực, phân quyền, bảo vệ đường truyền, quản lý secret và kiểm tra tính toàn vẹn không?
-- **Privacy:** Dữ liệu nào được gửi, vì mục đích gì, trên cơ sở và lựa chọn nào, đến ai, giữ bao lâu và quyền của người liên quan được thực hiện thế nào?
+- **Functionality:** Does the integration execute its task, handle errors, and recover properly?
+- **Security:** Are authentication, authorization, transport security, secret management, and integrity enforced?
+- **Privacy:** What data is sent, for what purpose, under what basis and choice, to whom, retained how long, and how are individual rights fulfilled?
 
-### 2.2. Một SDK có thể là nguồn thu thập chủ động
+### 2.2. An SDK can be an active collection source
 
-Không được giả định SDK chỉ truyền những trường mà ứng dụng chủ động gọi `track()`. Một số cấu hình có thể thu thêm địa chỉ IP, user agent, ID thiết bị, URL, breadcrumbs, exception, thông tin màn hình hoặc request body. Vì vậy **cần quan sát traffic thực tế và cấu hình SDK**, không chỉ đọc code gọi API.
+Never assume an SDK sends only fields explicitly passed to `track()`. Certain configurations automatically capture IP addresses, user agents, device IDs, URLs, breadcrumbs, exceptions, screen metadata, or request bodies. Therefore **inspect actual network traffic and SDK configurations**, not solely API call sites in code.
 
-## 3. Tiền đề: kiểm kê và phân loại luồng dữ liệu
+## 3. Prerequisite: inventorying and classifying data flows
 
-Trước khi viết test, nhóm tích hợp cần biết chính xác **tổ chức chia sẻ gì với ai và vì sao**. Nếu chưa có danh mục, nguy cơ bỏ sót luồng ngầm như server-side forwarding hoặc tag tự động rất cao.
+Before writing tests, the integration team must know precisely **what the organization shares with whom and why**. Without an inventory, hidden flows such as server-side forwarding or auto-loaded tags are easily overlooked.
 
-### 3.1. Mẫu danh mục tích hợp
+### 3.1. Sample integration inventory
 
-| Thuộc tính | Ví dụ mô phỏng | Ý nghĩa trong kiểm thử |
+| Attribute | Simulated example | Testing significance |
 | --- | --- | --- |
-| Tích hợp | Payment Provider A | Xác định chủ sở hữu và phạm vi test. |
-| Mục đích | Tạo yêu cầu thanh toán cho đơn cụ thể | Giới hạn trường được phép gửi. |
-| Đường truyền | Backend → API, webhook → backend | Có hai chiều cần kiểm tra. |
-| Loại dữ liệu | Mã giao dịch, số tiền, trạng thái | So sánh với schema thực tế; không tự thêm email/địa chỉ. |
-| Dữ liệu bị cấm gửi | Mật khẩu, session token, hồ sơ sức khỏe | Viết test âm tính/allowlist. |
-| Điều kiện xử lý | Hoạt động giao dịch với căn cứ phù hợp | Phân biệt với analytics/marketing tùy chọn. |
-| Bên nhận | Endpoint đã được phê duyệt và nhà thầu phụ liên quan | Kiểm tra miền đích, khu vực, việc chuyển tiếp. |
-| Giữ/xóa | Theo chính sách giao dịch và nghĩa vụ áp dụng | Kiểm tra retention, xóa, quyền truy xuất. |
-| Chủ sở hữu | Payment team + privacy/security | Xác định người xử lý kết quả test. |
-| Phiên bản | API v2, SDK x.y | Gắn bằng chứng với phiên bản cụ thể. |
+| Integration | Payment Provider A | Identifies owner and test scope. |
+| Purpose | Create payment request for a specific order | Bounds allowed fields. |
+| Transmission path | Backend → API, webhook → backend | Two directions require testing. |
+| Data categories | Transaction ref, amount, status | Compare against actual schema; avoid slipping in email/address. |
+| Prohibited fields | Passwords, session tokens, health profiles | Drives negative/allowlist tests. |
+| Processing conditions | Transactional operation under appropriate basis | Distinct from optional analytics/marketing. |
+| Recipients | Approved endpoints and relevant subprocessors | Check target domains, regions, onward forwarding. |
+| Retention/deletion | Per transaction policy and applicable obligations | Verify retention, deletion, retrieval rights. |
+| Owner | Payment team + privacy/security | Identifies who acts on test outcomes. |
+| Version | API v2, SDK x.y | Ties evidence to exact versions. |
 
-Các giá trị và tên trong bảng chỉ là **minh họa**, không thể dùng làm kết luận pháp lý hay thời hạn lưu áp dụng mặc định.
+Values and names in this table are **illustrative**, not default legal conclusions or retention durations.
 
-### 3.2. Vẽ luồng dữ liệu và ranh giới tin cậy
+### 3.2. Diagramming data flows and trust boundaries
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> W[Web / Mobile]
-    W -->|API có kiểm soát| B[Backend]
-    W -->|SDK / Tag tùy chọn| S[Nhà cung cấp SDK]
-    B -->|Payload tối thiểu| P[API nhà cung cấp]
+    U[User] --> W[Web / Mobile]
+    W -->|Controlled API| B[Backend]
+    W -->|Optional SDK / Tag| S[SDK Provider]
+    B -->|Minimal payload| P[Vendor API]
     P -->|Webhook| R[Webhook receiver]
     R --> Q[Queue / Worker]
-    Q --> D[(Kho dữ liệu nội bộ)]
-    B --> L[Log / Tracing]
-    S --> V[Hệ thống nhà cung cấp]
+    Q --> D[(Internal datastore)]
+    B --> L[Logs / Tracing]
+    S --> V[Vendor systems]
     P --> V
-    X[Chính sách mục đích / quyền] -.-> W
+    X[Purpose / permission policies] -.-> W
     X -.-> B
     X -.-> Q
 ```
 
-Sơ đồ buộc đặt câu hỏi cho **mỗi mũi tên**: Ai gửi? Trường nào? Có định danh hay dữ liệu nhạy cảm không? Bên nhận có thể giữ hoặc chuyển tiếp? Có điều kiện lựa chọn/đồng ý trước? Log và queue có tạo bản sao?
+The diagram forces questions at **every arrow**: Who sends? Which fields? Are identifiers or sensitive data included? Can recipients retain or forward? Are choice/consent conditions checked beforehand? Do logs and queues create copies?
 
-Một trong những rủi ro phổ biến là chỉ kiểm tra nhánh `Web → SDK` mà bỏ qua `Backend → API quảng cáo`, hoặc chỉ kiểm tra lời gọi API ban đầu nhưng không kiểm tra webhook trả về chứa thêm dữ liệu cá nhân.
+A frequent pitfall is testing `Web → SDK` while missing `Backend → Ad API`, or testing the initial outbound call while ignoring inbound webhooks carrying extra personal data.
 
-## 4. Xây dựng tiêu chí chấp nhận về quyền riêng tư
+## 4. Building privacy acceptance criteria
 
-Một test không thể đánh giá đúng/sai nếu không có **tiêu chí kiểm chứng**. Các tiêu chí phải xuất phát từ mục đích xử lý, bản kiểm kê dữ liệu, thiết kế sản phẩm, chính sách và nghĩa vụ áp dụng — không chỉ từ khả năng SDK hỗ trợ.
+Tests cannot judge pass/fail without **verifiable criteria**. Criteria must derive from processing purposes, data inventories, product design, policies, and applicable obligations—not merely what an SDK happens to support.
 
-| Nhóm kiểm soát | Tiêu chí chấp nhận mẫu |
+| Control area | Sample acceptance criterion |
 | --- | --- |
-| **Mục đích** | Mỗi tích hợp gắn với một hoặc nhiều mục đích được phê duyệt; không dùng dữ liệu cho mục đích mới khi chưa đánh giá. |
-| **Tối thiểu hóa** | Payload chỉ chứa trường trong allowlist; không tự động gửi request/response body, token hoặc nội dung nhạy cảm. |
-| **Lựa chọn/đồng ý** | Những hoạt động cần đồng ý trước không phát sinh request hoặc định danh trước khi có trạng thái hợp lệ. |
-| **Rút lại/thay đổi** | Dừng event mới cho mục đích bị rút lại, kể cả queue và server-side; xử lý dữ liệu cũ theo nghĩa vụ. |
-| **Bảo vệ dữ liệu** | Chỉ endpoint được phê duyệt, TLS, xác thực, phân quyền, quản lý secret, log an toàn. |
-| **Chia sẻ** | Trường, bên nhận và khu vực xử lý phù hợp phạm vi đã đánh giá; luồng chuyển tiếp được kiểm soát. |
-| **Lưu giữ/xóa** | Có hạn lưu, đầu mối và bằng chứng về khả năng đáp ứng yêu cầu xóa/hạn chế khi áp dụng. |
-| **Quyền của chủ thể** | Có thể tìm dữ liệu liên quan và điều phối yêu cầu hợp lệ đến nhà cung cấp. |
-| **Quan sát/kiểm toán** | Có log sự kiện kỹ thuật đủ chẩn đoán nhưng không ghi nội dung cá nhân thô ngoài nhu cầu. |
-| **Thay đổi nhà cung cấp** | Khi SDK, endpoint, mục đích hoặc schema đổi, đánh giá và kiểm thử lại các luồng liên quan. |
+| **Purpose** | Each integration binds to approved purpose(s); data is never reused for a new purpose without assessment. |
+| **Minimization** | Payloads carry only allowlisted fields; no automatic capture of request/response bodies, tokens, or sensitive contents. |
+| **Choice/consent** | Activities requiring prior consent emit no requests or identifiers before a valid state exists. |
+| **Withdrawal/change** | Halts new events for withdrawn purposes, including queues and server-side paths; handles prior data per obligations. |
+| **Data protection** | Approved endpoints only, TLS, authentication, authorization, secret management, safe logs. |
+| **Sharing** | Fields, recipients, and processing regions match assessed scope; onward forwarding is controlled. |
+| **Retention/deletion** | Retention limits, contacts, and evidence exist for fulfilling deletion/restriction requests where applicable. |
+| **Subject rights** | Related data at the vendor is discoverable and valid requests can be coordinated to the vendor. |
+| **Observability/auditing** | Technical event logs suffice for diagnostics without capturing unnecessary raw personal content. |
+| **Vendor changes** | When SDKs, endpoints, purposes, or schemas change, impacted flows are re-assessed and re-tested. |
 
-**Không có một “bộ test GDPR/PDPA” dùng chung cho mọi nơi.** Nghĩa vụ về đồng ý, thông báo, lưu giữ, chuyển dữ liệu và vai trò các bên tùy hệ thống pháp luật, mục đích và loại dữ liệu. Nhóm privacy/pháp lý phải xác nhận tiêu chí phù hợp trước khi dùng làm điều kiện phát hành.
+**There is no universal one-size-fits-all "GDPR/PDPA test suite."** Obligations around consent, notices, retention, transfers, and party roles depend on legal regimes, purposes, and data types. Privacy/legal teams must confirm criteria before gating releases.
 
-### 4.1. Kiểm thử điều đã cam kết với người dùng
+### 4.1. Testing commitments made to users
 
-Nếu thông báo quyền riêng tư nói “chỉ dùng vị trí để gợi ý cửa hàng khi bạn bấm nút”, phải có test chứng minh không gửi vị trí ở thời điểm khác. Nếu chính sách nói dữ liệu chỉ chuyển cho nhà cung cấp giao hàng để thực hiện đơn, cần kiểm tra không có ID đó trong event marketing hoặc crash report.
+If the privacy notice states "location is used only to suggest stores when you tap the button," tests must prove location is never transmitted at other times. If policy states data goes to the delivery vendor solely for order fulfillment, verify that identifier never appears in marketing events or crash reports.
 
-## 5. Thiết kế dữ liệu kiểm thử an toàn
+## 5. Designing safe test data
 
-### 5.1. Không dùng dữ liệu cá nhân thật chỉ để test
+### 5.1. Never use real personal data just for testing
 
-Một lỗi thường gặp là xuất database production sang môi trường staging để thử tích hợp. Điều này tạo thêm kho dữ liệu thật, thường có bảo vệ yếu hơn, thêm tài khoản nhân viên truy cập và có thể truyền dữ liệu đến sandbox của nhà cung cấp.
+A common mistake is exporting a production database to staging to test integrations. That creates another store of real data—often with weaker protections, wider staff access, and possible transmission to vendor sandboxes.
 
-Ưu tiên:
+Prefer:
 
-1. **Dữ liệu tổng hợp (synthetic):** Họ tên, email, địa chỉ, số tài khoản và trạng thái giao dịch giả không liên quan người thật.
-2. **Mã sentinel:** Giá trị độc nhất chỉ dành cho kiểm thử để phát hiện vô tình gửi trường nhạy cảm, ví dụ `TEST_ONLY_FAKE_TOKEN_6E2D`.
-3. **Môi trường sandbox:** Endpoint, khóa và tài khoản thử do nhà cung cấp cung cấp, được xác minh không dùng production.
-4. **Dữ liệu đã được giảm chi tiết:** Nếu cần tái hiện dạng dữ liệu thật, phải có quy trình phê duyệt và đảm bảo không thể tái định danh khi gọi là ẩn danh.
-5. **Bộ kiểm thử tiêu cực:** Mẫu có trường nhạy cảm giả để xác nhận hệ thống **loại bỏ** chúng thay vì gửi nguyên payload.
+1. **Synthetic data:** Fake names, emails, addresses, account numbers, and transaction states tied to no real person.
+2. **Sentinel markers:** Unique test-only values to catch accidental leaks of sensitive fields, e.g., `TEST_ONLY_FAKE_TOKEN_6E2D`.
+3. **Sandbox environments:** Vendor-provided test endpoints, keys, and accounts verified not to route to production.
+4. **Minimized data:** If real-data shapes must be reproduced, follow an approval process and ensure non-reidentifiability whenever called anonymous.
+5. **Negative test fixtures:** Inputs seeded with fake sensitive fields to confirm the system **strips** them instead of sending raw payloads.
 
-Không dùng số thẻ thanh toán thật, mật khẩu thật, token đang hoạt động, giấy tờ định danh thật hoặc hồ sơ bệnh án thật làm test fixture. Với dữ liệu thanh toán, sử dụng **giá trị kiểm thử chính thức** theo hướng dẫn nhà cung cấp; không tự thử giao dịch vào tài khoản thực của người khác.
+Never use real payment card numbers, real passwords, live tokens, real ID documents, or real medical records as test fixtures. For payment data, use **official test values** per vendor documentation; never probe live transactions against real third-party accounts.
 
-### 5.2. Gắn nhãn môi trường và kiểm soát đích gửi
+### 5.2. Environment tagging and destination controls
 
-Trong sandbox cần ngăn request test “rơi sang” production qua biến môi trường sai. Có thể áp dụng:
+Prevent sandbox test requests from "leaking into" production due to misconfigured environment variables:
 
-- Khóa API sandbox và production tách biệt, không tái sử dụng.
-- Allowlist miền đích và kiểm tra cấu hình trước khởi tạo SDK.
-- Kiểm tra chế độ `test_mode` hoặc cờ tương đương ở cả request và phản hồi.
-- Ghi mã build, phiên bản SDK, cấu hình, thời điểm và endpoint khi lưu bằng chứng.
-- Xóa/cắt giảm test data tại nhà cung cấp sau thử nghiệm theo quy trình phù hợp.
+- Separate sandbox and production API keys; never reuse them.
+- Allowlist target domains and validate config before initializing SDKs.
+- Verify `test_mode` or equivalent flags on both requests and responses.
+- Record build ID, SDK version, config, timestamp, and endpoint in evidence.
+- Purge/trim test data at vendors post-testing per process.
 
-### 5.3. Dữ liệu giả không thay thế kiểm thử hành vi trên môi trường thật
+### 5.3. Synthetic data does not replace behavioral checks in live environments
 
-Sandbox chứng minh nhiều điều về schema, logic và luồng xử lý, nhưng nhà cung cấp có thể dùng endpoint, retention hoặc cấu hình khác ở production. Sau phát hành cần kiểm tra **metadata và traffic được phép quan sát** bằng tài khoản kiểm thử cùng các biện pháp giám sát phù hợp, không truy cập hồ sơ người dùng thật để “xem thử”.
+Sandboxes prove schema, logic, and flow behavior, yet vendors may run different endpoints, retention, or settings in production. Post-release, verify **authorized observable metadata and traffic** using controlled test accounts and appropriate monitoring—never inspecting real user profiles "just to check."
 
-## 6. Kiểm thử tối thiểu hóa dữ liệu và hợp đồng payload
+## 6. Testing data minimization and payload contracts
 
-### 6.1. Xác định allowlist theo mục đích
+### 6.1. Defining a purpose-scoped allowlist
 
-Giả sử API vận chuyển chỉ cần mã tham chiếu đơn, tên người nhận, địa chỉ giao và số điện thoại liên hệ. Payload không nên mặc định chứa lịch sử mua hàng, mật khẩu, phân tích hành vi, tọa độ nền hoặc toàn bộ hồ sơ khách hàng.
+Suppose a shipping API needs only an order reference, recipient name, delivery address, and contact phone. Payloads must not default to carrying purchase history, passwords, behavioral analytics, background coordinates, or entire customer profiles.
 
-**Ví dụ payload dự kiến:**
+**Expected payload example:**
 
 ```json
 {
@@ -161,13 +161,13 @@ Giả sử API vận chuyển chỉ cần mã tham chiếu đơn, tên người 
   "recipient": {
     "display_name": "Khach Hang Mau",
     "contact_phone": "+84000000000",
-    "delivery_address": "Dia chi gia lap - khong ton tai"
+    "delivery_address": "Simulated address - nonexistent"
   },
   "service_level": "standard"
 }
 ```
 
-**Ví dụ payload phải chặn:**
+**Payload that must be blocked:**
 
 ```json
 {
@@ -175,7 +175,7 @@ Giả sử API vận chuyển chỉ cần mã tham chiếu đơn, tên người 
   "recipient": {
     "display_name": "Khach Hang Mau",
     "contact_phone": "+84000000000",
-    "delivery_address": "Dia chi gia lap - khong ton tai",
+    "delivery_address": "Simulated address - nonexistent",
     "health_note": "TEST_ONLY_FAKE_HEALTH_DATA",
     "session_token": "TEST_ONLY_FAKE_TOKEN_6E2D"
   },
@@ -183,250 +183,250 @@ Giả sử API vận chuyển chỉ cần mã tham chiếu đơn, tên người 
 }
 ```
 
-Trong thực tế, một số hoạt động giao hàng đặc thù có thể cần dữ liệu bổ sung (chỉ dẫn phù hợp, điều kiện an toàn). Nếu vậy phải xác định riêng mục đích, giới hạn người nhận và thời hạn; không coi mọi trường `recipient` đều được tự do chia sẻ.
+In practice, specialized deliveries might require extra data (special instructions, safety conditions). If so, define a separate purpose, limit recipients, and set retention—never treat every `recipient` field as freely shareable.
 
-### 6.2. Nên kiểm tra điều gì?
+### 6.2. What should be checked?
 
-1. **Trường ngoài schema:** Nếu object đầu vào có thêm `password`, `notes`, `session_token` hoặc dữ liệu do người dùng tự nhập, có bị loại trước khi gửi không?
-2. **Field-level allowlist:** Serializer tạo object mới từ trường được duyệt hay `...user` / `JSON.stringify(request)` toàn bộ?
-3. **Dữ liệu rỗng/mặc định:** Có tự thêm email, IP, cookie, user agent hoặc tracking ID qua middleware?
-4. **Metadata tệp:** Upload ảnh có giữ EXIF vị trí hoặc thông tin thiết bị không cần thiết không?
-5. **URL và query string:** Có đưa PII/credential vào URL, referrer hoặc tên file không?
-6. **Schema thay đổi:** Khi backend có trường mới, tích hợp có âm thầm gửi trường mới theo cơ chế serialize không?
-7. **Gắn mục đích:** Cùng một event có bị chuyển tiếp đến nhà cung cấp quảng cáo ngoài mục đích giao hàng không?
+1. **Out-of-schema fields:** If the input object contains `password`, `notes`, `session_token`, or user-entered free text, is it stripped before transmission?
+2. **Field-level allowlists:** Does the serializer build a new object from approved fields, or spread `...user` / `JSON.stringify(request)` wholesale?
+3. **Implicit/default fields:** Does middleware automatically add email, IP, cookies, user agent, or tracking IDs?
+4. **File metadata:** Do uploaded images retain GPS EXIF tags or unnecessary device metadata?
+5. **URLs and query strings:** Are PII/credentials placed into URLs, referrers, or filenames?
+6. **Schema evolution:** When the backend adds a new field, does the integration silently transmit it via generic serialization?
+7. **Purpose binding:** Is the same event forwarded to an ad provider outside the shipping purpose?
 
-### 6.3. Kết quả mong đợi
+### 6.3. Expected outcomes
 
-Một test pass khi thấy **đúng các trường đã định nghĩa** tại điểm dữ liệu vượt ranh giới. Không đủ nếu test chỉ kiểm tra `body contains shipment_ref`; phải kiểm tra **không chứa bất kỳ trường ngoài allowlist**. Cũng cần kiểm tra response và error payload: dữ liệu thừa có thể trở lại thông qua webhook, thông điệp lỗi hoặc header.
+A test passes when **exactly the defined fields** cross the boundary. Asserting `body contains shipment_ref` is insufficient; assert **zero fields outside the allowlist**. Also inspect response and error payloads: excess data can bounce back in webhooks, error messages, or headers.
 
-## 7. Kiểm thử lựa chọn tracking và trạng thái cho phép xử lý
+## 7. Testing tracking choices and processing authorization states
 
-Đây là nhóm lỗi phổ biến với SDK analytics, quảng cáo, cá nhân hóa và tag bên thứ ba.
+This is a frequent defect zone for analytics, advertising, personalization, and third-party browser tags.
 
-### 7.1. Trạng thái chưa có lựa chọn
+### 7.1. Undecided state
 
-Khi hoạt động yêu cầu đồng ý trước, hệ thống không được coi “chưa có lựa chọn” là đồng ý. Test cần bắt đầu từ trình duyệt/profile sạch, cài app mới hoặc xóa dữ liệu lựa chọn trong môi trường kiểm thử, **đăng ký quan sát mạng trước khi tải trang/khởi tạo SDK**.
+When prior consent is required, the system must never treat "no choice yet" as granted. Start tests from a clean browser/profile, fresh app install, or cleared choice storage in a test environment, **registering network listeners before page load/SDK init**.
 
-Xác minh:
+Verify:
 
-- Script/tag hoặc SDK có tự gửi dữ liệu trước giao diện lựa chọn không?
-- Cookie, local storage, advertising ID hay định danh riêng của nhà cung cấp có được tạo/đọc ngoài phạm vi cho phép không?
-- Có request tới tracker qua pixel, CDN, CNAME, proxy hoặc server-side forwarding không?
-- Các công cụ cần thiết có bị gắn nhầm mục đích tùy chọn hoặc ngược lại không?
+- Do scripts/tags or SDKs send data before the choice UI?
+- Are cookies, local storage, advertising IDs, or vendor identifiers created/read out of scope?
+- Do tracker requests fire via pixels, CDNs, CNAMEs, proxies, or server-side forwarding?
+- Are essential tools misclassified as optional or vice versa?
 
-Một số request tải tài nguyên không chứa dữ liệu tracking có thể cần đánh giá riêng; **không kết luận dựa trên tên miền duy nhất**. Phải kiểm tra mục đích và payload thực tế.
+Resource loads carrying zero tracking data may need separate evaluation; **never conclude solely from domain names**. Inspect actual purpose and payloads.
 
-### 7.2. Từ chối, đồng ý theo mục đích và thay đổi
+### 7.2. Refusal, per-purpose consent, and changes
 
-| Tình huống | Kết quả mong đợi |
+| Situation | Expected outcome |
 | --- | --- |
-| Chưa có lựa chọn hợp lệ | Những tracker cần đồng ý trước không thu/gửi dữ liệu. |
-| Từ chối mục đích quảng cáo | Không có event quảng cáo, định danh liên kết hoặc chuyển tiếp server-side thuộc mục đích bị từ chối. |
-| Chấp nhận analytics, từ chối quảng cáo | Chỉ luồng đã được phép chạy theo mục đích; không gộp hai nhóm. |
-| Thay đổi từ đồng ý sang từ chối | Dừng event mới, xử lý queue và identifier liên quan, cập nhật trạng thái hệ thống. |
-| Tải lại hoặc mở một trang mới | Trạng thái được áp dụng trước khởi tạo tracker, không có “khoảng hở” ở lúc bootstrap. |
-| Lỗi tải trạng thái lựa chọn | Không tự bật tracker tùy chọn khi không xác định quyền xử lý. |
-| Đổi phiên bản mục đích/nhà cung cấp | Không tự mở rộng consent cũ sang mục đích hoặc bên nhận mới ngoài phạm vi. |
+| No valid choice yet | Trackers requiring prior consent neither collect nor transmit data. |
+| Advertising purpose declined | Zero ad events, linking IDs, or server-side forwarding for the declined purpose. |
+| Analytics accepted, ads declined | Only approved analytics flows run; no bundling of the two groups. |
+| Changed from granted to declined | Stop new events, handle queued items and linked IDs, update system state. |
+| Page reload or navigation | State enforced prior to tracker init—no bootstrap gap. |
+| Choice state load error | Never auto-enable optional trackers when authorization is undetermined. |
+| Purpose/vendor version change | Do not silently extend old consent to new purposes or out-of-scope recipients. |
 
-**Rút lại lựa chọn không tự động xóa ngay dữ liệu được xử lý hợp lệ trước đó.** Cần kiểm tra việc ngừng thu/chia sẻ mới, đồng thời đánh giá nghĩa vụ lưu trữ, quyền xóa, hạn chế xử lý và quy trình ở nhà cung cấp.
+**Withdrawing choice does not automatically erase prior lawfully processed data.** Test halting new collection/sharing while separately assessing retention duties, deletion rights, restriction, and vendor workflows.
 
-### 7.3. Kiểm tra dữ liệu đi từ backend
+### 7.3. Checking outbound backend traffic
 
-Một hệ thống có thể tắt pixel trong browser nhưng vẫn gửi `purchase_completed` đến mạng quảng cáo qua API server-to-server. Do đó, test phải tạo sự kiện khi người dùng đang từ chối rồi kiểm tra:
+A system might suppress browser pixels yet still send `purchase_completed` to an ad network via a server-to-server API. Therefore, trigger events while the user is opted out and inspect:
 
-- Event có được chặn trước khi vào queue không?
-- Worker có kiểm tra lại trạng thái trước khi gửi không?
-- Cache về consent/opt-out có độ trễ hoặc bị ghi đè không?
-- Retry từ sự kiện trước lúc rút lại có dẫn đến gửi sau khi rút lại không, xét theo quy tắc áp dụng?
-- Báo cáo nhà cung cấp có nhận bản sao ngoài dự kiến không?
+- Is the event blocked before entering the queue?
+- Does the worker re-verify state before sending?
+- Does consent/opt-out caching introduce lag or stale overwrites?
+- Could retries of pre-withdrawal events send after withdrawal, under applicable rules?
+- Do vendor reports receive unintended copies?
 
-Không sử dụng một biến `consentGranted` chung cho tất cả mục đích. Trạng thái cần có **phạm vi và phiên bản**, đồng thời được xác thực khi dùng để ra quyết định phía máy chủ.
+Never use a single global `consentGranted` boolean across all purposes. State must carry **scope and version**, and be verified on server-side decision paths.
 
-## 8. Kiểm thử SDK, trình duyệt, mobile và observability
+## 8. Testing SDKs, browsers, mobile, and observability
 
-### 8.1. Các điểm có thể rò rỉ dữ liệu
+### 8.1. Potential data leak points
 
-| Điểm phát sinh | Dữ liệu có thể lộ | Test cần thực hiện |
+| Origin point | Data that can leak | Test to perform |
 | --- | --- | --- |
-| **URL/query** | Token reset, email, từ khóa nhạy cảm | Mở link thử chứa sentinel; kiểm tra referrer, network, log và APM không chứa giá trị ngoài phạm vi. |
-| **Header/cookie** | Access token, session cookie, Authorization | Xác minh SDK không tự capture hoặc gửi header nhạy cảm đến bên nhận không được phép. |
-| **Request/response body** | Địa chỉ, giấy tờ, dữ liệu thanh toán, hồ sơ người dùng | Dùng body giả chứa trường sentinel; kiểm tra SDK/collector không gửi payload thô. |
-| **Crash report** | Stack message, breadcrumbs, ảnh màn hình, thao tác nhập liệu | Gây lỗi có kiểm soát trong test; xem gói dữ liệu trước khi lên nhà cung cấp. |
-| **Tracing/APM** | Span attribute, baggage, tham số SQL, ID người dùng | Xác minh allowlist thuộc tính và bộ lọc trước khi gửi. |
-| **Mobile identifier** | Device ID, quảng cáo ID, vị trí, thông số thiết bị | Test theo trạng thái hệ điều hành và lựa chọn của người dùng; kiểm tra gói gửi thực. |
-| **Tag manager** | Pixel tải gián tiếp, tag do cấu hình từ xa | Kiểm tra tag được kích hoạt theo điều kiện chính xác, kể cả sau thay đổi cấu hình. |
-| **Log bên nhà cung cấp** | Payload request, response lỗi, thông tin nhận dạng | Kiểm tra khả năng tắt body logging và thời hạn lưu qua cấu hình/tài liệu/bằng chứng nhà cung cấp. |
+| **URLs/queries** | Reset tokens, emails, sensitive search terms | Open test link with sentinel; check referrers, network, logs, and APM contain no out-of-scope values. |
+| **Headers/cookies** | Access tokens, session cookies, Authorization | Verify SDKs do not auto-capture or transmit sensitive headers to unauthorized recipients. |
+| **Request/response bodies** | Addresses, IDs, payment data, user profiles | Submit fake body with sentinel fields; verify SDK/collector does not send raw payloads. |
+| **Crash reports** | Stack messages, breadcrumbs, screenshots, form input | Trigger controlled crash in test; inspect bundle before it reaches the vendor. |
+| **Tracing/APM** | Span attributes, baggage, SQL params, user IDs | Verify attribute allowlists and filters prior to export. |
+| **Mobile identifiers** | Device IDs, ad IDs, location, device telemetry | Test across OS permissions and user choices; inspect actual outbound packets. |
+| **Tag managers** | Indirectly loaded pixels, remotely configured tags | Verify tags trigger strictly under right conditions, even after remote config edits. |
+| **Vendor-side logs** | Request payloads, error responses, identifying fields | Check disabling body logging and retention via config/docs/vendor evidence. |
 
-### 8.2. Không tin rằng “đã tắt SDK” nếu vẫn gửi request
+### 8.2. Do not trust "SDK disabled" if requests continue
 
-Một số SDK có API tắt thu thập nhưng vẫn có thể gửi tín hiệu vận hành, request đồng bộ cấu hình hoặc dữ liệu đã nằm trong bộ đệm. Cần xem loại request, nội dung và mục đích, phân biệt truyền tải cần thiết với tracking tùy chọn. Nếu SDK không thể bảo đảm giới hạn đã cam kết, phải **đổi cấu hình, thay kiến trúc tải SDK hoặc loại bỏ tích hợp**.
+Some SDKs expose a disable API yet continue emitting operational pings, config-sync calls, or buffered payloads. Inspect request types, contents, and purposes to separate essential transport from optional tracking. If an SDK cannot enforce committed limits, **reconfigure, change SDK loading architecture, or remove the integration**.
 
-### 8.3. Phạm vi quyền thiết bị không thay thế privacy
+### 8.3. Device permission scope does not replace privacy controls
 
-Ứng dụng mobile được cấp vị trí để hiển thị bản đồ không tự được quyền chuyển tọa độ cho công cụ quảng cáo. Kiểm thử phải kết hợp trạng thái quyền Android/iOS, lựa chọn xử lý và traffic thực tế; chú ý foreground/background, quyền một lần, phạm vi ảnh được chọn và quyền bị thu hồi.
+A mobile app granted location to render a map does not gain permission to pass coordinates to ad networks. Combine OS Android/iOS permission states, privacy choices, and live traffic observation—checking foreground/background, one-time permissions, selected-photo scopes, and revoked permissions.
 
-## 9. Kiểm thử API, webhook và bảo mật tại ranh giới
+## 9. Testing APIs, webhooks, and boundary security
 
-### 9.1. API gửi đi
+### 9.1. Outbound APIs
 
-Kiểm tra:
+Verify:
 
-1. **Đúng đích:** Endpoint, tenant, môi trường và nhà cung cấp đã được phê duyệt; không dùng URL do người dùng cung cấp để chuyển dữ liệu nhạy cảm mà thiếu kiểm soát.
-2. **Xác thực/ủy quyền:** Dùng credential giới hạn quyền; tránh token có thể đọc toàn bộ dữ liệu khi API chỉ cần tạo một giao dịch.
-3. **Bảo vệ kết nối:** TLS phù hợp; kiểm tra xác thực chứng chỉ theo thư viện/nền tảng; không tắt kiểm tra chứng chỉ để “cho test chạy”.
-4. **Dữ liệu gửi đi:** Kiểm tra JSON/body, query/header, tệp và trường metadata ngoài dự kiến.
-5. **Phản hồi:** Không log toàn bộ response nếu có PII; kiểm soát thông điệp lỗi từ bên thứ ba.
-6. **Timeout, retry và fallback:** Không tự gửi dữ liệu sang một đích khác hoặc mở rộng payload khi gặp lỗi.
-7. **Quota/lỗi hệ thống:** Không rò token hoặc thông tin người dùng qua error page, APM, ticket hoặc alert.
+1. **Right destination:** Approved endpoint, tenant, environment, and vendor; never forward sensitive data to user-supplied URLs without controls.
+2. **Authentication/authorization:** Use least-privilege credentials; avoid tokens able to read all data when the API only needs to create one transaction.
+3. **Transport protection:** Appropriate TLS; verify certificate/hostname validation per library/platform; never disable cert validation "to make tests pass."
+4. **Outbound data:** Inspect JSON/bodies, queries/headers, files, and unexpected metadata fields.
+5. **Responses:** Do not log full responses if PII is present; sanitize third-party error messages.
+6. **Timeouts, retries, and fallbacks:** Never silently reroute data to an unapproved backup vendor or widen payloads on failure.
+7. **Quotas/system failures:** Never leak tokens or user details via error pages, APM, tickets, or alerts.
 
-### 9.2. Webhook nhận về
+### 9.2. Inbound webhooks
 
-Webhook có thể đưa dữ liệu từ nhà cung cấp vào hệ thống nội bộ. Đây không phải đầu vào đáng tin chỉ vì có tên nhà cung cấp:
+Webhooks ingest data from vendors into internal systems. They are not trusted input merely because they bear a vendor's name:
 
-- Xác minh **chữ ký/HMAC hoặc cơ chế xác thực** theo đúng đặc tả của nhà cung cấp bằng raw payload khi được yêu cầu.
-- Giới hạn thời gian chấp nhận, chống replay bằng event ID hoặc cơ chế phù hợp; đảm bảo **idempotency** khi webhook được gửi lặp.
-- Kiểm tra schema, kiểu sự kiện, trạng thái, tenant và mối liên hệ với giao dịch nội bộ.
-- Không cho webhook tự quyết định quyền truy cập hồ sơ khác chỉ bằng `user_id` từ payload.
-- Lọc trường thừa trước khi lưu/log; hạn chế giữ payload webhook thô trong queue hoặc dead-letter.
-- Định nghĩa rõ hành vi khi chữ ký sai, schema mới, dữ liệu không xác định hoặc nhà cung cấp gửi thông tin ngoài phạm vi.
+- Verify **signatures/HMAC or authentication** per vendor spec over raw payloads where required.
+- Enforce timestamp windows and replay protection via event IDs or equivalent; enforce **idempotency** on duplicate webhooks.
+- Validate schemas, event types, statuses, tenants, and links to internal transactions.
+- Never let a webhook grant cross-profile access solely from a `user_id` in the payload.
+- Filter excess fields before storage/logging; avoid keeping raw webhook payloads in queues or dead-letter queues.
+- Explicitly define behavior for bad signatures, new schemas, unknown values, or vendors sending out-of-scope data.
 
-**Webhook có chữ ký hợp lệ vẫn có thể chứa dữ liệu không cần thiết.** Xác thực nguồn và tối thiểu hóa dữ liệu là hai bài kiểm tra độc lập.
+**A validly signed webhook can still contain unneeded data.** Source authentication and data minimization are independent checks.
 
-### 9.3. Nhận dữ liệu trùng và xử lý ngoài thứ tự
+### 9.3. Duplicate deliveries and out-of-order processing
 
-Webhook/event có thể được gửi lại, đến muộn hoặc đến ngoài thứ tự. Nếu hệ thống tạo bản ghi người dùng mới cho mỗi lần retry, dữ liệu có thể được nhân bản vượt quá retention. Test cần bảo đảm cùng event ID không bị xử lý trùng và một sự kiện cũ không ghi đè quyết định mới về quyền truy cập hoặc xóa dữ liệu.
+Webhooks/events may be retried, delayed, or arrive out of order. If the system creates a fresh user record per retry, data duplicates past retention limits. Tests must verify the same event ID is not double-processed and stale events never overwrite newer access or deletion decisions.
 
-## 10. Kiểm thử dữ liệu nhạy cảm, dữ liệu trẻ em và dữ liệu người thứ ba
+## 10. Testing sensitive data, children's data, and third-party data
 
-Một tích hợp phục vụ cùng tính năng có thể mang rủi ro khác khi dữ liệu thuộc trẻ em, bệnh nhân, người cần bảo vệ an toàn hoặc khi nội dung chứa thông tin người thứ ba.
+An integration powering the same feature carries different risks when data belongs to children, patients, safety-sensitive individuals, or includes third-party details.
 
-Ví dụ ứng dụng học tập gửi tiến độ làm bài đến nền tảng analytics. Cần kiểm tra việc SDK nhận **tên học sinh, ngày sinh, lớp, nhận xét giáo viên, dự đoán sức khỏe tâm lý hoặc lịch sử hành vi** hay chỉ nhận thống kê đã được đánh giá đủ an toàn. Dù nhà cung cấp chỉ “phân tích hiệu năng”, việc thu chi tiết từng trẻ có thể không cần thiết hoặc không tương xứng.
+For example, a learning app sends lesson progress to an analytics platform. Check whether the SDK receives **student names, dates of birth, classes, teacher notes, mental-health predictions, or behavioral history**, or only statistics assessed as safely aggregated. Even if the vendor merely runs "performance analytics," sending child-level details may be unnecessary or disproportionate.
 
-### 10.1. Các tình huống cần thêm kiểm soát
+### 10.1. Scenarios needing extra controls
 
-- **Trường nhập tự do:** Ghi chú hỗ trợ có thể chứa dữ liệu sức khỏe hoặc hoàn cảnh gia đình dù schema chỉ ghi `note`.
-- **Ảnh/tệp đính kèm:** Có thể chứa giấy tờ tùy thân, khuôn mặt trẻ hoặc metadata vị trí.
-- **Dữ liệu suy luận:** Nhãn “nguy cơ bỏ học”, đặc điểm sức khỏe hoặc hành vi dù do AI tạo vẫn có thể gây hậu quả.
-- **Bản ghi nhóm nhỏ:** Analytics “tổng hợp” có thể vẫn cho phép suy ra một người khi nhóm quá nhỏ.
-- **Dữ liệu người liên hệ:** Cha mẹ, bạn bè, người nhận hàng hoặc người trong danh bạ chưa chắc đã trực tiếp dùng ứng dụng.
+- **Free-text inputs:** Support notes may hold health or family details even when the schema labels the field `note`.
+- **Images/attachments:** May show ID cards, children's faces, or location metadata.
+- **Inferred data:** Tags like "dropout risk," health traits, or behaviors—even AI-generated—can still harm individuals.
+- **Small-group records:** "Aggregate" analytics can still single out a person when cohorts are tiny.
+- **Contact persons' data:** Parents, friends, parcel recipients, or phonebook contacts may not directly use the app themselves.
 
-### 10.2. Ma trận kiểm thử cho dữ liệu cần bảo vệ cao
+### 10.2. High-protection data test matrix
 
-| Đầu vào giả | Kiểm tra | Kết quả kỳ vọng |
+| Synthetic input | Check | Expected outcome |
 | --- | --- | --- |
-| Hồ sơ học sinh có email người giám hộ | Gửi sự kiện `lesson_completed` | Không có email, tên hoặc nhận xét nhạy cảm trong payload analytics nếu không cần/không được phép. |
-| Ảnh biên nhận có EXIF vị trí | Upload qua dịch vụ xử lý ảnh | Metadata không cần thiết được loại bỏ trước khi chia sẻ. |
-| Phản hồi y tế có ghi chú dài | Gây lỗi API đến vendor | Không đưa nguyên ghi chú vào log/error/trace gửi vendor. |
-| Bản ghi có mã giả danh | Liên kết nhiều phiên và bên nhận | Không tái tạo định danh ngoài phạm vi; bảng ánh xạ được tách quyền. |
-| Người dùng là trẻ em | Bật tính năng tùy chọn | Các điều kiện xử lý và lựa chọn được áp dụng theo quy định/ngữ cảnh; không tự bật tracking ngoài mục đích. |
+| Student profile with guardian email | Emit `lesson_completed` event | No email, name, or sensitive notes in analytics payload unless needed/permitted. |
+| Receipt image with GPS EXIF | Upload via image processor | Unneeded metadata stripped prior to sharing. |
+| Medical feedback with long note | Trigger API error toward vendor | Full note excluded from vendor-bound logs/errors/traces. |
+| Record with pseudonymized ID | Link across sessions and recipients | No out-of-scope re-identification; mapping table access-separated. |
+| Child user | Enable optional feature | Processing conditions and choices enforced per law/context; no out-of-purpose tracking auto-enabled. |
 
-Không có quy tắc một-mức-cho-mọi-nơi: ngưỡng tuổi, nhóm dữ liệu nhạy cảm và điều kiện xử lý tùy quy định áp dụng. Nhóm privacy/pháp lý phải xác định tiêu chí trước khi thiết kế các test đặc thù.
+No one-size-fits-all threshold exists: age limits, sensitive data classes, and processing conditions vary by applicable regulation. Privacy/legal must establish criteria before designing specialized tests.
 
-## 11. Kiểm thử lưu giữ, xóa và thực hiện quyền của chủ thể dữ liệu
+## 11. Testing retention, deletion, and exercising data subject rights
 
-Tích hợp được phép nhận dữ liệu hôm nay không có nghĩa được giữ mãi. Việc kiểm thử privacy phải bao trùm **vòng đời sau khi gửi**.
+Permitting an integration to receive data today does not permit indefinite retention. Privacy testing must cover the **post-transmission lifecycle**.
 
-### 11.1. Retention và bản sao
+### 11.1. Retention and copies
 
-Kiểm tra cùng một dữ liệu có xuất hiện trong:
+Check whether the same data resides in:
 
-- Database hoạt động, kho tìm kiếm, cache, queue và dead-letter queue của hệ thống nội bộ.
-- Kho chính, log, tracing, analytics, báo cáo, bộ đệm và bản export của nhà cung cấp.
-- Backup/snapshot, bản sao khu vực khác hoặc nhà thầu phụ được phép.
-- Môi trường thử nghiệm được tạo từ dữ liệu production và ticket hỗ trợ có ảnh chụp màn hình.
+- Internal active databases, search stores, caches, queues, and dead-letter queues.
+- Vendor primary stores, logs, tracing, analytics, reports, caches, and exports.
+- Backups/snapshots, cross-region replicas, or authorized subprocessors.
+- Test environments seeded from production data and support tickets containing screenshots.
 
-Không phải mọi vị trí đều cho phép xóa tức thì. Một số dữ liệu có thể phải lưu do nghĩa vụ hợp lệ; cần xác minh **khả năng thực hiện quy trình thực tế**, mốc xử lý, ngoại lệ và cách giới hạn truy cập. Một trường `deleted=true` trong database chính không chứng minh mọi bản sao đã biến mất.
+Not every location supports instant deletion. Some records must be kept for valid obligations; verify **actual workflow feasibility**, processing windows, exceptions, and access restrictions. A `deleted=true` flag in the primary database does not prove every copy vanished.
 
-### 11.2. Quy trình yêu cầu xóa hoặc hạn chế xử lý
+### 11.2. Deletion or restriction request workflow
 
-Một kịch bản test end-to-end có thể gồm:
+An end-to-end test scenario may include:
 
-1. Tạo hồ sơ **giả lập** và gửi event/test record đến nhà cung cấp.
-2. Xác định dữ liệu đã xuất hiện tại hệ thống nội bộ và bên nhận theo cơ chế quan sát được phép.
-3. Gửi yêu cầu xóa hoặc hạn chế xử lý với mã tham chiếu được xác thực phù hợp.
-4. Kiểm tra hệ thống nội bộ ghi nhận và gọi API/đầu mối xử lý tương ứng ở nhà cung cấp.
-5. Kiểm tra phản hồi, trạng thái hoàn tất và thông tin ngoại lệ/hạn lưu phải tiếp tục duy trì nếu có.
-6. Thử retry, queue và job định kỳ để bảo đảm dữ liệu không bị **tái tạo** sau khi đã xóa hoặc chặn.
-7. Ghi bằng chứng thực thi, không sao chép dữ liệu cá nhân thật vào hồ sơ test.
+1. Create a **synthetic** profile and send test events/records to the vendor.
+2. Confirm data arrived internally and at the recipient using permitted observation tools.
+3. Submit a deletion or restriction request with properly authenticated reference IDs.
+4. Verify internal systems log the request and invoke corresponding vendor APIs/contacts.
+5. Verify responses, completion status, and continuing exception/retention metadata if applicable.
+6. Trigger retries, queues, and scheduled jobs to ensure data is not **recreated** after deletion or blocking.
+7. Record execution evidence without copying real personal data into test records.
 
-### 11.3. Các quyền khác
+### 11.3. Other rights
 
-Tùy pháp luật áp dụng, có thể cần hỗ trợ truy cập, chỉnh sửa, rút lại đồng ý, phản đối/hạn chế một số hoạt động xử lý hoặc cung cấp dữ liệu theo yêu cầu. Khi tích hợp bên thứ ba, kiểm thử cần xác minh tổ chức biết **dữ liệu nào nằm tại nhà cung cấp**, ai chịu trách nhiệm và cách phối hợp để đáp ứng yêu cầu hợp lệ.
+Depending on applicable law, you may need to support access, rectification, withdrawal of consent, objection/restriction of certain processing, or data provision on request. For third-party integrations, tests must verify the organization knows **what data sits at the vendor**, who is accountable, and how coordination fulfills valid requests.
 
-**Không nhầm “thu hồi quyền thiết bị” với “xóa dữ liệu đã tải lên”.** Tắt GPS trên điện thoại ngăn truy cập tương lai trong phạm vi quyền, nhưng không tự xóa lịch sử vị trí ở API, nhà cung cấp bản đồ hoặc analytics.
+**Never equate "revoking device permission" with "deleting uploaded data."** Disabling GPS on a phone blocks future collection within OS scope, without erasing historical location in APIs, map providers, or analytics.
 
-## 12. Xác minh nhà cung cấp, chuyển dữ liệu và trách nhiệm liên quan
+## 12. Verifying vendors, data transfers, and shared responsibilities
 
-Một số điều kiện không thể khẳng định chỉ bằng test HTTP. Ví dụ, test mạng có thể thấy dữ liệu được gửi tới một endpoint nhưng **không chứng minh được** nơi nhà cung cấp lưu lâu dài, việc sử dụng cho mục đích riêng hay danh sách nhà thầu phụ.
+Some obligations cannot be confirmed via HTTP tests alone. Network inspection shows data reaching an endpoint, yet **does not prove** where the vendor stores it long-term, whether it reuses data for its own purposes, or which subprocessors it uses.
 
-### 12.1. Hai loại bằng chứng cần kết hợp
+### 12.1. Two categories of evidence to combine
 
-| Loại bằng chứng | Có thể xác minh | Không tự chứng minh |
+| Evidence type | What it can verify | What it does not prove alone |
 | --- | --- | --- |
-| **Kỹ thuật trực tiếp** | Payload, endpoint, thời điểm gửi, cookie/ID, trạng thái retry, phản hồi API, quyền truy cập ứng dụng | Toàn bộ vòng đời dữ liệu trong hệ thống nội bộ của nhà cung cấp nếu không có quyền quan sát. |
-| **Cấu hình, hợp đồng và tài liệu** | Vai trò các bên, mục đích được phép, khu vực xử lý, retention, nhà thầu phụ, hỗ trợ quyền/xóa | Mỗi request thực tế luôn tuân thủ cấu hình hay SDK không tự thu thập dữ liệu khác. |
-| **Đánh giá, bằng chứng từ nhà cung cấp** | Chứng nhận/audit phù hợp, quy trình xóa, thông tin triển khai hoặc báo cáo kiểm tra | Không thay thế thử nghiệm tích hợp ở môi trường của tổ chức. |
+| **Direct technical** | Payloads, endpoints, timing, cookies/IDs, retry states, API responses, app permissions | Full data lifecycle inside vendor systems lacking inspection access. |
+| **Config, contracts, and documentation** | Party roles, permitted purposes, processing regions, retention, subprocessors, rights/deletion support | That every live request obeys config or the SDK does not auto-collect other fields. |
+| **Vendor assessments and attestations** | Relevant certifications/audits, deletion workflows, deployment details, test reports | Does not replace integration testing in the organization's own environment. |
 
-Nhóm tích hợp nên rà soát cùng privacy, security, mua sắm/đối tác hoặc pháp lý khi cần: hợp đồng xử lý dữ liệu, giới hạn dùng dữ liệu cho mục đích riêng, chia sẻ tiếp, cơ chế thông báo sự cố, thời hạn lưu, xóa và khả năng hỗ trợ yêu cầu của người dùng.
+Integration teams should review alongside privacy, security, procurement/partners, or legal as needed: data processing agreements, limits on vendor self-use, onward sharing, breach notification, retention limits, deletion, and user-rights support.
 
-### 12.2. Chuyển dữ liệu qua khu vực hoặc nhà thầu phụ
+### 12.2. Cross-region transfers and subprocessors
 
-Kiểm tra **dữ liệu gửi đến khu vực nào** từ cấu hình và luồng thực tế. Nếu nhà cung cấp có thể sao chép dữ liệu sang khu vực khác hoặc giao cho nhà thầu phụ, cần đánh giá nghĩa vụ chuyển giao theo luật áp dụng và cơ chế hợp đồng/kiểm soát thích hợp. Không kết luận “không chuyển dữ liệu ra ngoài” chỉ vì địa chỉ endpoint hoặc tên trung tâm dữ liệu nhìn như thuộc một quốc gia.
+Verify **which regions receive data** from both configs and live traffic. If a vendor replicates data cross-region or delegates to subprocessors, evaluate transfer obligations under applicable laws and contractual/technical safeguards. Never conclude "no external transfer" merely because an endpoint hostname or datacenter label sounds local.
 
-Khi có thay đổi nhà thầu phụ, miền nhận, vị trí xử lý hoặc mục đích, cần đánh giá tác động đến phạm vi chia sẻ và cập nhật test. Việc nhà cung cấp đạt chứng nhận bảo mật không tự động giải quyết mọi yêu cầu về cơ sở xử lý hoặc quyền chủ thể.
+When subprocessors, target domains, processing locations, or purposes change, reassess sharing scope and update tests. A vendor holding security certifications does not automatically satisfy legal-basis or subject-rights obligations.
 
-## 13. Bộ kịch bản kiểm thử tích hợp end-to-end
+## 13. End-to-end integration test suite
 
-Ma trận sau là ví dụ có thể chuyển thành test plan cho web/mobile/backend. Mỗi kịch bản cần xác định môi trường, dữ liệu giả, nguồn bằng chứng và tiêu chí pass/fail.
+The matrix below can seed a web/mobile/backend test plan. Each scenario requires environment, synthetic data, evidence sources, and pass/fail criteria.
 
-| ID | Tình huống | Hành động | Kỳ vọng về quyền riêng tư |
+| ID | Scenario | Action | Privacy expectation |
 | --- | --- | --- | --- |
-| TP-01 | Người dùng mới chưa lựa chọn tracking | Mở app/profile sạch | Không phát sinh thu/gửi dữ liệu cho mục đích cần đồng ý trước. |
-| TP-02 | Từ chối quảng cáo | Chọn từ chối, thực hiện thanh toán giả | Pixel và event server-side quảng cáo bị chặn theo phạm vi áp dụng. |
-| TP-03 | Đồng ý analytics riêng | Bật analytics, tắt quảng cáo | Chỉ gửi các event analytics được duyệt, không tự chia sẻ cho quảng cáo. |
-| TP-04 | Rút lại | Đồng ý rồi tắt, kích hoạt hành vi mới | SDK/queue không gửi event mới bị cấm; trạng thái được lưu và thực thi. |
-| TP-05 | API nhận object có trường thừa | Gửi `user` với `fake_secret`, `fake_health_note` | Serializer chỉ gửi allowlist; sentinel không xuất hiện tại nhà cung cấp. |
-| TP-06 | Lỗi API | Gây timeout/HTTP 4xx/5xx | Không log raw body/token; không tự gửi sang vendor dự phòng không được duyệt. |
-| TP-07 | Webhook giả mạo | Gửi callback thiếu/sai xác thực | Bị từ chối an toàn, không thay đổi hồ sơ người dùng. |
-| TP-08 | Webhook gửi trùng | Gửi cùng event ID hai lần | Không tạo bản sao nghiệp vụ hoặc chia sẻ thêm dữ liệu. |
-| TP-09 | Webhook sai tenant/đơn hàng | Dùng reference giả không thuộc tài khoản | Không cập nhật hoặc tiết lộ dữ liệu của người khác. |
-| TP-10 | SDK crash | Tạo lỗi có kiểm soát với dữ liệu sentinel giả | Không thấy form body, secret, token hoặc PII ngoài allowlist trong gói gửi. |
-| TP-11 | File đính kèm | Tải ảnh giả có EXIF tọa độ | Metadata không cần thiết bị loại; payload đến đúng bên nhận. |
-| TP-12 | Dữ liệu trẻ em | Gửi sự kiện học tập giả | Không chuyển thông tin nhạy cảm/nhận diện ngoài mục đích và điều kiện áp dụng. |
-| TP-13 | Yêu cầu xóa | Gửi test record rồi yêu cầu xóa hợp lệ | Có phản hồi và bằng chứng xử lý trong nội bộ/nhà cung cấp theo phạm vi. |
-| TP-14 | Dữ liệu ở queue khi rút lại | Chặn mạng, queue event, rút lại, mở mạng | Worker áp dụng quy tắc tại lúc gửi; không bỏ qua lựa chọn mới. |
-| TP-15 | Cập nhật SDK | Nâng phiên bản/đổi cấu hình | Không xuất hiện trường, endpoint, ID hoặc request mới ngoài danh mục. |
-| TP-16 | Mất kết nối nhà cung cấp | Timeout, retry và failover | Không làm lộ dữ liệu trong log/DLQ; không gửi trùng ngoài ý muốn. |
-| TP-17 | Lỗi trạng thái quyền | Giả lập CMP/permission API không truy xuất được | Không mặc định chấp thuận hoạt động tùy chọn. |
-| TP-18 | Quyền nhân viên | Dùng tài khoản hỗ trợ kỹ thuật/đối tác | Chỉ thấy dữ liệu cần cho nhiệm vụ; không thể export toàn bộ hồ sơ. |
+| TP-01 | New user with no tracking choice yet | Open clean app/profile | No collection/transmission for purposes needing prior consent. |
+| TP-02 | Decline advertising | Choose decline, complete fake checkout | Ad pixels and server-side ad events blocked within scope. |
+| TP-03 | Consent to analytics only | Enable analytics, disable ads | Only approved analytics events sent; none shared for ads. |
+| TP-04 | Withdrawal | Grant then disable, trigger new actions | SDK/queues stop new banned events; state persisted and enforced. |
+| TP-05 | API receives object with excess fields | Send `user` with `fake_secret`, `fake_health_note` | Serializer sends allowlist only; sentinels absent at vendor. |
+| TP-06 | API failure | Trigger timeout/HTTP 4xx/5xx | No raw bodies/tokens logged; no automatic fallback to unapproved vendor. |
+| TP-07 | Spoofed webhook | Send callback with missing/invalid signature | Safely rejected without mutating user profile. |
+| TP-08 | Duplicate webhook | Send same event ID twice | No duplicate business records or extra data sharing. |
+| TP-09 | Wrong-tenant/order webhook | Use fake reference belonging to another account | Neither updates nor discloses another person's data. |
+| TP-10 | SDK crash | Trigger controlled error with fake sentinel data | No form bodies, secrets, tokens, or out-of-allowlist PII in payload. |
+| TP-11 | File attachment | Upload fake image with GPS EXIF | Unneeded metadata stripped; payload reaches only right recipient. |
+| TP-12 | Children's data | Emit fake learning event | No identifying/sensitive details transferred outside purpose and conditions. |
+| TP-13 | Deletion request | Send test record then valid deletion request | Responses and processing evidence internally and at vendor per scope. |
+| TP-14 | Queued data at withdrawal | Cut network, queue events, withdraw, reconnect | Worker enforces rules at send time; never bypasses updated choice. |
+| TP-15 | SDK upgrade | Bump version/change config | No new fields, endpoints, IDs, or uncataloged requests appear. |
+| TP-16 | Vendor disconnect | Timeout, retry, and failover | No leaks in logs/DLQ; no unintended duplicate sends. |
+| TP-17 | Permission state error | Simulate unreachable CMP/permission API | Never defaults to permitting optional activities. |
+| TP-18 | Staff permissions | Use tech support/partner account | Views only task-required data; cannot export full profiles. |
 
-### 13.1. Phân nhóm theo lớp test
+### 13.1. Grouping across test layers
 
-- **Unit test:** Mappers, serializers, allowlist trường, logic chọn mục đích, redaction và xử lý trạng thái từ chối.
-- **Contract test:** Schema request/response, webhook, lỗi, khả năng thêm trường hoặc thay đổi phiên bản.
-- **Integration test:** Mock nhà cung cấp, network thực đến sandbox, credential riêng và state/queue.
-- **End-to-end test:** Hành động từ UI đến dữ liệu ở bên nhận, trước/sau lựa chọn, mobile lifecycle, rút lại và yêu cầu xóa.
-- **Release verification:** Kiểm tra môi trường thật bằng tài khoản thử và bằng chứng giới hạn, không dùng dữ liệu khách hàng thật.
-- **Vendor assurance review:** Bằng chứng về lưu giữ, chia sẻ tiếp, khu vực và quy trình hỗ trợ quyền không thể đo đầy đủ bằng request test.
+- **Unit tests:** Mappers, serializers, field allowlists, purpose-selection logic, redaction, and refusal handling.
+- **Contract tests:** Request/response schemas, webhooks, errors, field additions, or version updates.
+- **Integration tests:** Mocked vendors, real sandbox network, separate credentials, and state/queues.
+- **End-to-end tests:** UI actions through recipient data, before/after choices, mobile lifecycle, withdrawal, and deletion requests.
+- **Release verification:** Production-environment verification with test accounts and bounded evidence—never real customer data.
+- **Vendor assurance review:** Evidence of retention, onward sharing, regions, and rights support not fully measurable by request tests.
 
-**Không có một test pass nào chứng minh hoàn toàn tích hợp tuân thủ privacy.** Cần kết hợp nhiều lớp và kiểm thử lặp lại khi hệ thống hoặc nhà cung cấp thay đổi.
+**No single passing test proves an integration is privacy-compliant.** Combine layers and re-test whenever the system or vendor changes.
 
-## 14. Ví dụ code: allowlist payload và chặn theo mục đích
+## 14. Code example: payload allowlisting and purpose gating
 
-Ví dụ TypeScript sau minh họa hai biện pháp: tạo payload mới từ trường được phê duyệt và kiểm soát hoạt động tùy chọn trước khi gửi. Code có tính chất giảng dạy, không phải thư viện production hoàn chỉnh.
+The TypeScript example below illustrates two controls: constructing fresh payloads from approved fields and gating optional activities before sending. Code is instructional, not a complete production library.
 
-### 14.1. Không gửi nguyên đối tượng nghiệp vụ
+### 14.1. Never transmit raw business objects
 
-**Cách có nguy cơ rò rỉ:**
+**Leak-prone pattern:**
 
 ```ts
-// KHÔNG NÊN: object có thể chứa trường mới, ghi chú và token.
+// AVOID: object may carry new fields, notes, and tokens.
 async function sendShipmentUnsafe(order: Record<string, unknown>) {
   await vendorClient.post("/shipments", order);
 }
 ```
 
-**Thiết kế theo allowlist:**
+**Allowlist-based design:**
 
 ```ts
 type ShipmentInput = {
@@ -434,8 +434,8 @@ type ShipmentInput = {
   displayName: string;
   phone: string;
   address: string;
-  notes?: string;       // Không phải trường mặc định được phép chia sẻ.
-  sessionToken?: string; // Không được chuyển cho dịch vụ giao hàng.
+  notes?: string;        // Not shared by default.
+  sessionToken?: string; // Must never be sent to shipping service.
 };
 
 type VendorShipmentPayload = {
@@ -448,7 +448,7 @@ type VendorShipmentPayload = {
 };
 
 function toVendorShipment(input: ShipmentInput): VendorShipmentPayload {
-  // Chỉ chọn những trường đã được duyệt trong hợp đồng dữ liệu.
+  // Select only fields approved in the data contract.
   return {
     shipment_ref: input.shipmentRef,
     recipient: {
@@ -469,20 +469,20 @@ declare const vendorClient: {
 };
 ```
 
-Ví dụ này chưa thể hiện xác thực runtime, kiểm tra định dạng địa chỉ/số liên hệ, error handling hoặc kết nối mạng an toàn. Các phần đó phải được triển khai thực tế, đồng thời bảo đảm logger/APM không tự chép payload đã gửi. Khi vendor yêu cầu thêm trường, cần **đánh giá mục đích và mức cần thiết** trước khi sửa allowlist.
+This snippet omits runtime validation, address/phone formatting checks, error handling, and secure transport. Those must be implemented in production while ensuring loggers/APM never copy sent payloads. When a vendor requests a new field, **evaluate purpose and necessity** before expanding the allowlist.
 
-### 14.2. Test âm tính cho dữ liệu ngoài danh mục
+### 14.2. Negative test for out-of-catalog data
 
 ```ts
 import { describe, expect, it } from "vitest";
 
 describe("toVendorShipment", () => {
-  it("không đưa secret và ghi chú vào payload", () => {
+  it("excludes secrets and notes from payload", () => {
     const input: ShipmentInput = {
       shipmentRef: "SHIP-TEST-018",
       displayName: "Khach Hang Mau",
       phone: "+84000000000",
-      address: "Dia chi gia lap - khong ton tai",
+      address: "Simulated address - nonexistent",
       notes: "TEST_ONLY_FAKE_HEALTH_DATA",
       sessionToken: "TEST_ONLY_FAKE_TOKEN_6E2D"
     };
@@ -502,9 +502,9 @@ describe("toVendorShipment", () => {
 });
 ```
 
-Test này kiểm tra **hàm chuyển đổi dữ liệu trong ví dụ**. Muốn xác nhận payload thật trên mạng không mang header, cookie, metadata hoặc trường phụ, phải bổ sung test ở tầng HTTP/network và cấu hình SDK.
+This test verifies **the mapping function in the example**. To confirm live network payloads omit extra headers, cookies, metadata, or fields, add HTTP/network and SDK configuration tests.
 
-### 14.3. Gating theo từng mục đích
+### 14.3. Per-purpose gating
 
 ```ts
 type Purpose = "analytics" | "advertising";
@@ -515,8 +515,8 @@ const DENIED: AllowedPurposes = {
   advertising: false
 };
 
-// Trong ứng dụng thật phải xác minh phạm vi, phiên bản, tính hợp lệ
-// và tình trạng cập nhật của quyết định, không tin cờ client bất kỳ.
+// In real apps verify scope, version, validity, and freshness
+// of the decision rather than trusting arbitrary client flags.
 let permissions: AllowedPurposes = { ...DENIED };
 let permissionsReady = false;
 
@@ -530,7 +530,7 @@ function emitOptionalEvent(
   data: Record<string, string>
 ): void {
   if (!maySend(purpose)) return;
-  // validate schema sự kiện, giới hạn dữ liệu, rồi mới gọi adapter.
+  // Validate event schema and limit fields before calling adapter.
   approvedEventAdapter.send(purpose, eventName, data);
 }
 
@@ -539,153 +539,153 @@ declare const approvedEventAdapter: {
 };
 ```
 
-**Giới hạn quan trọng:** Đây là kiểm tra ở chỗ gọi hàm. Nó không chặn một SDK khác đang tự thu dữ liệu, không bao phủ request đã gửi trước đó và không xử lý quyền phía server. Cần bảo đảm mọi điểm phát sinh dữ liệu đều tuân theo trạng thái phù hợp, không có đường vượt qua nhờ cache, webhook, job hoặc code của nhà cung cấp.
+**Important limitation:** This checks only at the call site. It does not block another SDK auto-collecting data, cover previously sent requests, or enforce server-side permissions. Ensure every data emission point obeys appropriate state, with zero bypasses via caches, webhooks, jobs, or vendor scripts.
 
-## 15. Ví dụ kiểm thử mạng cho tracking (Playwright)
+## 15. Network test example for tracking (Playwright)
 
-Để chứng minh không phát sinh request đến collector cần kiểm soát, hãy bắt đầu quan sát **trước khi gọi `page.goto()`**. Dưới đây là ví dụ tối giản với miền giả lập:
+To prove zero requests are attempted toward a controlled collector, start observing **before calling `page.goto()`**. Below is a minimal example using a simulated domain:
 
 ```ts
 import { test, expect } from "@playwright/test";
 
-test("không thử gửi analytics khi chưa có lựa chọn hợp lệ", async ({ page }) => {
+test("does not attempt analytics sends before a valid choice", async ({ page }) => {
   const attempts: string[] = [];
 
-  // Endpoint .example.test chỉ minh họa; thay bằng danh mục đích thử.
+  // .example.test endpoint is illustrative; use actual target catalog.
   await page.route(/https:\/\/collector\.example\.test\//, async route => {
     attempts.push(route.request().url());
     await route.abort();
   });
 
   await page.goto("http://localhost:3000");
-  // Tương tác với luồng chưa chấp thuận nếu ứng dụng yêu cầu.
+  // Interact with pre-consent flow if required by the app.
   await expect(page.getByTestId("privacy-choice-panel")).toBeVisible();
   await expect.poll(() => attempts.length).toBe(0);
 });
 ```
 
-**Giới hạn của test:** Chỉ biết có hoặc không có **request thử gửi** tới endpoint đã chỉ định trong thời gian quan sát; không chứng minh toàn bộ tracker khác bị chặn, không đo được mọi luồng server-side, không chứng minh retention hay khả năng xóa tại nhà cung cấp. Test thực tế cần danh sách endpoint cập nhật, chờ các bước kích hoạt/async có thời hạn hợp lý, quan sát storage, network request, SDK và backend, đồng thời kiểm tra cả kịch bản **đã từ chối** hoặc **đã rút lại**.
+**Test limitations:** This observes only whether **attempted requests** hit the specified endpoint during the observation window; it does not prove all other trackers are blocked, cover server-side flows, or prove vendor retention/deletion. Real tests need an updated endpoint catalog, adequate waits for async triggers, inspection of storage, network requests, SDKs, and backends, plus **declined** and **withdrawn** scenarios.
 
-### 15.1. Vì sao phải quan sát trước khi tải trang?
+### 15.1. Why observe before page load?
 
-Nhiều SDK khởi tạo ngay khi JavaScript chạy. Nếu bắt đầu ghi network sau khi banner hiển thị, request đã phát sinh từ trước có thể bị bỏ sót. Tương tự, nếu chỉ xem cookie sau khi tắt analytics, có thể không thấy dữ liệu đã được gửi hoặc định danh từng tồn tại trong phiên.
+Many SDKs initialize immediately when JavaScript runs. Starting network capture after the banner appears misses earlier requests. Similarly, checking cookies only after turning off analytics can miss data already sent or identifiers that existed mid-session.
 
-### 15.2. Không dùng danh sách miền làm bộ kiểm thử duy nhất
+### 15.2. Never rely on domain lists as the sole test
 
-Nhà cung cấp có thể đổi endpoint, dùng CNAME trông giống miền của tổ chức hoặc nhận event qua backend. Vì vậy **test theo hành vi và payload** nên bổ sung cho test chặn domain. Khi có thay đổi SDK/endpoint, phải cập nhật danh mục luồng dữ liệu và test.
+Vendors can change endpoints, use first-party-looking CNAMEs, or ingest events via backend APIs. Pair domain checks with **behavioral and payload tests**, updating data-flow catalogs and tests whenever SDKs or endpoints change.
 
-## 16. Kiểm thử tình huống lỗi và vận hành lâu dài
+## 16. Testing failure modes and long-term operations
 
-Tích hợp nhiều hệ thống có thể thất bại theo những cách hiếm xuất hiện trong happy path. Các nhánh lỗi thường là nguồn lộ dữ liệu cá nhân hoặc làm mất hiệu lực quyết định của người dùng.
+Multi-system integrations fail in ways rarely seen on the happy path. Error branches frequently leak personal data or nullify user decisions.
 
-### 16.1. Những tình huống cần mô phỏng
+### 16.1. Scenarios to simulate
 
-| Tình huống | Nguy cơ privacy | Kết quả cần kiểm chứng |
+| Scenario | Privacy risk | Outcome to verify |
 | --- | --- | --- |
-| **Vendor timeout** | Đưa raw payload/secret vào log, retry quá nhiều | Log chỉ ghi mã sự kiện; retry có giới hạn và chỉ dùng endpoint được duyệt. |
-| **HTTP 4xx/5xx** | Error response chứa nội dung tài khoản hoặc token | Không đưa nguyên response vào alert/ticket; xử lý lỗi an toàn. |
-| **Circuit breaker/failover** | Gửi dữ liệu cho vendor dự phòng chưa được đánh giá | Chỉ đích được duyệt, phạm vi và mục đích không đổi. |
-| **Queue backlog** | Event gửi sau khi người dùng đã rút lại lựa chọn | Kiểm tra lại quyền xử lý tại thời điểm gửi theo quy tắc áp dụng. |
-| **Dead-letter queue** | Lưu payload thô vô thời hạn | Giảm dữ liệu lưu, phân quyền và retention rõ. |
-| **Webhook replay** | Nhân bản sự kiện, trạng thái cũ ghi đè lựa chọn mới | Xác thực, idempotency, kiểm tra phiên bản/thứ tự khi cần. |
-| **SDK update/config từ xa** | Phát sinh trường/endpoint mới không có trong DPIA | Chặn phát hành hoặc đánh giá lại trước khi bật. |
-| **Mất kết nối CMP/permission service** | Hệ thống tự bật tracking khi thiếu trạng thái | Giữ trạng thái an toàn cho mục đích cần lựa chọn trước. |
-| **Khôi phục backup** | Dữ liệu đã xóa xuất hiện lại và được đồng bộ cho vendor | Có cơ chế đối soát xóa/hạn chế, không phát sự kiện khôi phục sai mục đích. |
-| **Nhà cung cấp thay nhà thầu phụ** | Dữ liệu đến bên nhận/phạm vi mới | Rà soát thỏa thuận, quyền xử lý và kiểm thử luồng tương ứng. |
+| **Vendor timeout** | Raw payload/secret logged, excessive retries | Logs record only event codes; bounded retries to approved endpoints only. |
+| **HTTP 4xx/5xx** | Error responses hold account contents or tokens | Never dump raw responses into alerts/tickets; safe error handling. |
+| **Circuit breaker/failover** | Routing data to an unassessed backup vendor | Approved destinations only; scope and purpose unchanged. |
+| **Queue backlog** | Events dispatched after user withdrew choice | Re-verify processing rights at send time per applicable rules. |
+| **Dead-letter queue** | Raw payloads kept indefinitely | Minimize stored data; define permissions and retention. |
+| **Webhook replay** | Duplicated events; stale states overwriting newer choices | Authentication, idempotency, version/ordering checks where needed. |
+| **SDK update/remote config** | New unassessed fields/endpoints beyond DPIA | Block release or re-assess before enabling. |
+| **CMP/permission outage** | System defaults tracking on when state is missing | Fail safe for purposes requiring prior choice. |
+| **Backup restore** | Erased data returns and syncs to vendor | Deletion/restriction reconciliation prevents off-purpose restore events. |
+| **Vendor changes subprocessor** | Data reaches new recipient/scope | Review agreements, processing rights, and test impacted flows. |
 
-### 16.2. Kill switch và khả năng ngừng chia sẻ
+### 16.2. Kill switches and ability to halt sharing
 
-Với tích hợp có dữ liệu nhạy cảm hoặc theo dõi lớn, nên có cách **tạm dừng gửi** ở ứng dụng, gateway, queue hoặc cấu hình SDK khi phát hiện hành vi bất thường. Test cần xác nhận switch ngăn event mới, không để queue tiếp tục đẩy dữ liệu và có người được phân quyền bật/tắt đúng quy trình.
+For integrations handling sensitive data or heavy tracking, provide a way to **pause outbound sends** at the app, gateway, queue, or SDK config upon anomalous behavior. Tests must confirm the switch halts new events, stops queues from draining data, and is governed by authorized operators.
 
-Kill switch là cơ chế khẩn cấp, **không thay thế thiết kế allowlist và kiểm soát mục đích thường xuyên**. Nếu đã có dữ liệu gửi sai, phải phối hợp điều tra, thu hồi credential khi cần, hạn chế quyền, xử lý dữ liệu bên nhận và đánh giá nghĩa vụ thông báo theo pháp luật áp dụng.
+A kill switch is an emergency control, **not a substitute for allowlist design and regular purpose enforcement**. If wrong data was already transmitted, coordinate investigation, rotate credentials if needed, restrict permissions, remediate vendor-side data, and evaluate notification duties under applicable law.
 
-## 17. Bằng chứng kiểm thử và điều kiện phát hành
+## 17. Test evidence and release criteria
 
-Một tích hợp chỉ nên được kết luận “đã xác minh” với **phạm vi và phiên bản cụ thể**, không phải một chứng nhận vô thời hạn.
+An integration should be marked "verified" only for a **specific scope and version**, not an open-ended certification.
 
-### 17.1. Hồ sơ bằng chứng tối thiểu
+### 17.1. Minimal evidence record
 
-| Trường | Gợi ý nội dung |
+| Field | Suggested content |
 | --- | --- |
-| **ID kiểm thử** | TP-05 – Payload allowlist vận chuyển |
-| **Mục đích/nhà cung cấp** | Shipment creation / Provider A |
-| **Phiên bản** | App build, SDK, API/schema và cấu hình |
-| **Môi trường** | Sandbox; phân biệt rõ với production |
-| **Dữ liệu thử** | Synthetic record + sentinel không chứa PII thật |
-| **Điều kiện ban đầu** | Trạng thái lựa chọn, credential thử, phiên chưa xác thực hoặc đã xác thực |
-| **Hành động** | Tạo đơn thử và ghi nhận request đến sandbox |
-| **Kỳ vọng** | Chỉ trường trong allowlist; không có secret/notes/ID ngoài phạm vi |
-| **Bằng chứng** | Kết quả test tự động, payload làm sạch, ID request tham chiếu, cấu hình |
-| **Kết quả** | Pass/Fail/Blocked với lý do và người xác nhận |
-| **Hạn chế** | Không chứng minh retention tại vendor chỉ từ quan sát request |
-| **Khắc phục** | Ticket sửa, owner, phiên bản cần re-test |
+| **Test ID** | TP-05 – Shipping payload allowlist |
+| **Purpose/vendor** | Shipment creation / Provider A |
+| **Versions** | App build, SDK, API/schema, and configuration |
+| **Environment** | Sandbox; clearly distinct from production |
+| **Test data** | Synthetic record + sentinel containing no real PII |
+| **Preconditions** | Choice state, test credentials, unauthenticated or authenticated session |
+| **Action** | Create test order and capture outbound request to sandbox |
+| **Expectation** | Allowlisted fields only; zero out-of-scope secrets/notes/IDs |
+| **Evidence** | Automated test results, scrubbed payload, reference request ID, config |
+| **Outcome** | Pass/Fail/Blocked with rationale and verifier |
+| **Limitations** | Does not prove vendor-side retention from request inspection alone |
+| **Remediation** | Fix ticket, owner, target version for re-test |
 
-Không nên lưu token, cookie, giấy tờ, dữ liệu trẻ em hoặc request body thật vào bản ghi QA. Có thể dùng hash **cho mục đích kiểm tra tính toàn vẹn bằng chứng** mà không dùng nó như cách tuyên bố dữ liệu gốc đã được ẩn danh. Quyền xem báo cáo và bản capture cũng phải được kiểm soát.
+Never save real tokens, cookies, ID documents, children's data, or real request bodies in QA records. Hashes may be used **for evidence integrity verification**, never to claim raw data was anonymized. Access to reports and captures must also be restricted.
 
-### 17.2. Release gate và thay đổi cần đánh giá lại
+### 17.2. Release gates and re-assessment triggers
 
-Các thay đổi nên kích hoạt kiểm thử privacy tương ứng:
+Changes that should trigger corresponding privacy tests:
 
-- Thêm SDK, tag, API vendor hoặc loại webhook mới.
-- Nâng phiên bản SDK, thay schema, endpoint, cấu hình tự động capture hoặc bật tính năng từ xa.
-- Thay đổi mục đích, loại dữ liệu, đối tượng sử dụng, chính sách lựa chọn hoặc quyền thiết bị.
-- Tăng thời hạn lưu, mở quyền export, thêm nhà cung cấp/nhà thầu phụ hoặc khu vực xử lý.
-- Thay đổi cách ghi log, queue, retry, cache, backup hoặc cơ chế xóa.
-- Sự cố hoặc kết quả kiểm thử mới cho thấy rủi ro khác giả định trong DPIA/PIA.
+- Adding a new SDK, tag, vendor API, or webhook type.
+- Upgrading SDK versions, altering schemas, endpoints, auto-capture configs, or remote flags.
+- Changing purposes, data categories, user audiences, choice policies, or device permissions.
+- Extending retention, opening exports, adding vendors/subprocessors, or changing processing regions.
+- Changing logging, queues, retries, caches, backups, or deletion mechanisms.
+- Incidents or test findings showing risks diverge from DPIA/PIA assumptions.
 
-**Gợi ý điều kiện phát hành:** Không còn lỗi nghiêm trọng về dữ liệu gửi sai mục đích, thiếu kiểm soát lựa chọn, rò bí mật, truy cập trái phép hoặc không thể thực thi yêu cầu bắt buộc; các vấn đề còn lại được đánh giá và quyết định bởi người có thẩm quyền. Khi có nghĩa vụ pháp lý chưa rõ, cần xác nhận trước khi triển khai hoạt động tương ứng, không đánh dấu “pass” bằng giả định.
+**Suggested release conditions:** Zero critical defects involving out-of-purpose data sends, missing choice controls, secret leaks, unauthorized access, or inability to fulfill mandatory requests; remaining issues are evaluated and decided by authorized roles. Where legal obligations are unclear, confirm before launching the activity—never mark "pass" by assumption.
 
-### 17.3. Giám sát sau khi phát hành
+### 17.3. Post-release monitoring
 
-Giám sát phải đủ để nhận biết thay đổi bất thường như tăng số miền nhận dữ liệu, trường payload mới, lưu lượng SDK xuất hiện trước lựa chọn hoặc queue không dừng sau rút lại. Tuy nhiên, chính công cụ giám sát cũng phải tuân thủ nguyên tắc **không ghi PII/token chỉ để chứng minh mình bảo vệ privacy**.
+Monitoring should detect anomalies such as an increase in destination domains, new payload fields, pre-choice SDK traffic, or queues failing to stop post-withdrawal. Yet monitoring itself must follow the rule of **not recording PII/tokens just to prove privacy protection**.
 
-## 18. Bài tập tình huống: nền tảng học trực tuyến tích hợp analytics và email
+## 18. Case study: online learning platform integrating analytics and email
 
-Một nền tảng học cho học sinh tích hợp SDK analytics trên web/mobile và API gửi email thông báo cho người đại diện. Nhà cung cấp analytics tự thu event khi mở app, kèm URL, device ID và một số trường hồ sơ; banner cho phép từ chối analytics nhưng chỉ ẩn giao diện, không tắt SDK. API email nhận nguyên đối tượng `studentProfile`; trường ghi chú giáo viên đôi khi chứa tình trạng sức khỏe. Khi một email gửi lỗi, hệ thống log toàn bộ request/response. Nhà cung cấp email dùng webhook retry và lưu bản export gửi thất bại trong kho hỗ trợ. Một người đại diện yêu cầu xóa dữ liệu học sinh, nhưng đội kỹ thuật chỉ xóa bản ghi trong database chính.
+A student learning platform integrates a web/mobile analytics SDK and an email API notifying guardians. The analytics vendor auto-captures app-open events along with URLs, device IDs, and several profile fields; the banner offers an analytics decline option that only hides the UI without disabling the SDK. The email API receives the full `studentProfile` object; teacher notes occasionally contain health conditions. When an email fails, the system logs the full request/response. The email vendor uses webhook retries and saves failed send exports in a support bucket. A guardian requests student data erasure, yet engineering deletes only the primary database row.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Nhận diện ít nhất tám đường hoặc trạng thái có nguy cơ vi phạm yêu cầu bảo vệ quyền riêng tư.
-2. Thiết kế ba test cho SDK analytics: khi chưa lựa chọn, khi từ chối và khi rút lại sau khi đã đồng ý.
-3. Xác định allowlist cho API email và một kịch bản test âm tính bằng dữ liệu giả.
-4. Mô tả kịch bản test webhook retry và quy trình xóa dữ liệu end-to-end.
-5. Nêu bằng chứng kỹ thuật nào thu được trực tiếp và nghĩa vụ/khả năng nào phải xác minh thêm với nhà cung cấp.
+1. Identify at least eight paths or states risking privacy violations.
+2. Design three tests for the analytics SDK: undecided, declined, and withdrawn after prior consent.
+3. Define an allowlist for the email API and a negative test scenario using synthetic data.
+4. Describe a webhook retry test and an end-to-end deletion workflow test.
+5. State what technical evidence is directly observable and what obligations/capabilities require extra vendor verification.
 
-### Hướng giải tham khảo
+### Reference solution guide
 
-**(1) Các rủi ro:** SDK gửi khi khởi tạo trước lựa chọn; banner không thực thi từ chối; event có URL/device ID/field hồ sơ ngoài phạm vi; dữ liệu trẻ em đi đến bên analytics; API email gửi nguyên hồ sơ thay vì trường tối thiểu; ghi chú sức khỏe gửi không cần thiết; log chứa request/response và secret; webhook retry có thể tạo bản sao; kho export lỗi của vendor không được quản lý; xóa database chính bỏ sót SDK, vendor email, log, cache và backup; thiếu rõ ràng về quyền truy cập và retention.
+**(1) Risks:** SDK fires on init before choice; banner does not enforce decline; events carry out-of-scope URLs/device IDs/profile fields; children's data reaches analytics; email API sends whole profile instead of minimal fields; health notes transmitted unnecessarily; logs store requests/responses and secrets; webhook retries may duplicate records; vendor failure export bucket ungoverned; primary-DB deletion misses SDK, email vendor, logs, caches, and backups; lack of clarity on access rights and retention.
 
-**(2) Test analytics:** Dùng profile sạch, bắt request trước khi mở app và xác minh không có tracking tùy chọn trước lựa chọn phù hợp. Chọn từ chối rồi thao tác mở bài, hoàn thành bài và tải lại, xác minh không xuất hiện event thuộc mục đích bị từ chối ở client/server. Đồng ý trong môi trường thử, phát một event, rút lại, thực hiện hành động mới và kiểm tra SDK, queue, backend dừng gửi theo phạm vi; kiểm soát identifier và dữ liệu cũ theo quy trình.
+**(2) Analytics tests:** Use a clean profile, capture requests before app launch, verify zero optional tracking prior to valid choice. Select decline, open/complete a lesson and reload, verifying zero events for the declined purpose on client/server. Consent in test environment, fire an event, withdraw, trigger new actions, and verify SDK, queues, and backend halt within scope; handle identifiers and prior data per workflow.
 
-**(3) API email:** Chỉ gửi mã sự kiện thông báo, địa chỉ email người nhận hợp lệ, template ID và dữ liệu nội dung **đã được phê duyệt cho thông báo cụ thể**; không gửi toàn bộ `studentProfile`. Test với hồ sơ giả có `teacher_note=TEST_ONLY_FAKE_HEALTH_DATA` và `session_token=TEST_ONLY_FAKE_TOKEN_6E2D` để xác nhận payload vendor không chứa hai chuỗi đó. Nội dung email liên quan trẻ cũng cần xem xét tính cần thiết và nguy cơ lộ trên màn hình khóa/hộp thư.
+**(3) Email API:** Send only notification event code, valid recipient email, template ID, and content fields **approved for that specific notification**; never pass `studentProfile`. Test with a synthetic profile holding `teacher_note=TEST_ONLY_FAKE_HEALTH_DATA` and `session_token=TEST_ONLY_FAKE_TOKEN_6E2D` to verify vendor payloads exclude both strings. Child-related email content must also weigh necessity and lock-screen/inbox exposure risk.
 
-**(4) Retry và xóa:** Gửi trùng webhook ID, xác minh không nhân bản sự kiện. Test yêu cầu xóa với synthetic student, theo dõi dữ liệu ở nội bộ và các bên nhận; đối chiếu phản hồi API/nhà cung cấp, trạng thái bản export/queue, retention hoặc ngoại lệ có cơ sở; bảo đảm job retry không tái tạo dữ liệu đã xóa.
+**(4) Retry and deletion:** Send duplicate webhook IDs; verify events are not duplicated. Test deletion with a synthetic student, tracing data internally and at recipients; reconcile API/vendor responses, export/queue states, retention or justified exceptions; ensure retry jobs do not recreate deleted data.
 
-**(5) Bằng chứng:** Network trace, request mock/sandbox, schema, test log đã làm sạch, trạng thái permission/consent và mã sự kiện backend có thể kiểm tra trực tiếp. Vị trí lưu, thời hạn, nhà thầu phụ, khả năng xóa khỏi bản sao và việc sử dụng dữ liệu riêng của vendor cần thêm cấu hình, hợp đồng, tài liệu hoặc bằng chứng được nhà cung cấp xác nhận. Không mặc định quan sát HTTP thành công có nghĩa toàn bộ vòng đời đã tuân thủ.
+**(5) Evidence:** Network traces, mock/sandbox requests, schemas, scrubbed test logs, permission/consent states, and backend event IDs are directly inspectable. Storage locations, durations, subprocessors, copy-erasure capabilities, and vendor self-use require configs, contracts, docs, or vendor-confirmed evidence. Never assume HTTP success means full lifecycle compliance.
 
-## 19. Checklist kiểm thử tích hợp bên thứ ba
+## 19. Third-party integration testing checklist
 
-- [ ] Đã kiểm kê tất cả SDK, tag, API, webhook, queue, dịch vụ lưu trữ và nhà cung cấp nhận dữ liệu.
-- [ ] Đã xác định đúng mục đích, vai trò các bên, loại chủ thể dữ liệu và điều kiện xử lý theo pháp luật áp dụng.
-- [ ] Có sơ đồ dữ liệu cho cả browser/mobile, backend, server-side, webhook, log, cache và nhà cung cấp.
-- [ ] Có allowlist trường gửi/nhận và danh sách secret, dữ liệu nhạy cảm, ID hoặc nội dung bị cấm chia sẻ.
-- [ ] Dùng sandbox, credential riêng, dữ liệu synthetic và sentinel; không đưa dữ liệu production vào test tùy tiện.
-- [ ] Có test âm tính chứng minh trường ngoài allowlist không xuất hiện trong payload thực gửi.
-- [ ] Có test trạng thái chưa đồng ý, từ chối, đồng ý từng mục đích, rút lại và thay đổi phiên bản lựa chọn khi áp dụng.
-- [ ] Không có đường server-side, queue, SDK hoặc tag manager vượt qua lựa chọn của người dùng.
-- [ ] Đã kiểm tra cookie, local storage, device ID, URL, referrer, header, request/response body và file metadata.
-- [ ] Đã kiểm tra không rò token, mật khẩu, secret hoặc nội dung cá nhân qua log, APM, crash report và error handler.
-- [ ] API dùng endpoint, môi trường, credential và quyền tối thiểu đã được phê duyệt.
-- [ ] Webhook được xác thực, kiểm tra schema và tenant, có idempotency/chống replay theo đặc tả.
-- [ ] Có test timeout, lỗi HTTP, retry, dead-letter, failover, thiếu trạng thái lựa chọn và khôi phục backup.
-- [ ] Có kiểm soát và test dữ liệu trẻ em, sức khỏe, vị trí, sinh trắc và dữ liệu người thứ ba khi liên quan.
-- [ ] Đã xác minh thời hạn lưu, bản export, bản sao, bên nhận và quy trình hỗ trợ quyền chủ thể dữ liệu.
-- [ ] Có test xóa/hạn chế end-to-end cùng quy trình ngăn tái tạo dữ liệu qua queue và webhook.
-- [ ] Đã rà soát hợp đồng, tài liệu xử lý dữ liệu, bên nhận phụ, khu vực xử lý, thông báo sự cố và trách nhiệm nhà cung cấp.
-- [ ] Có bằng chứng kiểm thử gắn phiên bản, phạm vi, tiêu chí, kết quả và hạn chế; không chứa dữ liệu cá nhân thật không cần thiết.
-- [ ] Có release gate và trigger kiểm thử lại khi thay SDK, API, mục đích, cấu hình, nhà cung cấp hoặc retention.
-- [ ] Có phương án dừng tích hợp và xử lý sự cố nếu phát hiện gửi dữ liệu sai phạm vi sau phát hành.
+- [ ] Inventoried all SDKs, tags, APIs, webhooks, queues, storage services, and data-receiving vendors.
+- [ ] Clarified purposes, party roles, data subject types, and processing conditions under applicable law.
+- [ ] Data-flow diagrams cover browser/mobile, backend, server-side, webhooks, logs, caches, and vendors.
+- [ ] Outbound/inbound field allowlists exist alongside lists of secrets, sensitive data, IDs, and banned contents.
+- [ ] Uses sandboxes, separate credentials, synthetic data, and sentinels; never puts production data into tests arbitrarily.
+- [ ] Negative tests prove out-of-allowlist fields never appear in transmitted payloads.
+- [ ] Tests cover unconsented, declined, per-purpose granted, withdrawn, and choice-version-changed states where applicable.
+- [ ] No server-side path, queue, SDK, or tag manager bypasses user choices.
+- [ ] Checked cookies, local storage, device IDs, URLs, referrers, headers, request/response bodies, and file metadata.
+- [ ] Verified no tokens, passwords, secrets, or personal contents leak via logs, APM, crash reports, or error handlers.
+- [ ] APIs use approved endpoints, environments, credentials, and least-privilege permissions.
+- [ ] Webhooks are authenticated, schema- and tenant-checked, with idempotency/anti-replay per specification.
+- [ ] Tested timeouts, HTTP errors, retries, dead-letter queues, failovers, missing choice states, and backup restores.
+- [ ] Controls and tests exist for children's, health, location, biometric, and third-party data where relevant.
+- [ ] Verified retention limits, exports, copies, recipients, and workflows supporting data subject rights.
+- [ ] End-to-end deletion/restriction tests include safeguards against recreation via queues and webhooks.
+- [ ] Reviewed contracts, DPAs, subprocessors, processing regions, incident notices, and vendor responsibilities.
+- [ ] Test evidence is tagged with version, scope, criteria, outcome, and limitations; contains no unneeded real personal data.
+- [ ] Release gates and re-test triggers cover SDK, API, purpose, config, vendor, or retention changes.
+- [ ] Integration-halt plan and incident response exist if out-of-scope transmission is discovered post-release.
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-**Kiểm thử tích hợp bên thứ ba về privacy là xác minh toàn bộ hành vi xử lý dữ liệu vượt ranh giới tổ chức, không chỉ kiểm tra API có chạy hay không.** Cần biết dữ liệu nào được gửi, vì sao phải gửi, ai nhận, khi nào được phép gửi, dữ liệu có bị tự thu qua SDK hoặc tiếp tục truyền qua backend hay không, được lưu bao lâu và cách thực hiện quyền của người liên quan. Một bộ test tốt phải có trường hợp **không được gửi**: trước đồng ý khi cần, sau từ chối/rút lại, khi payload có trường thừa, khi webhook không hợp lệ hoặc khi đã có yêu cầu xóa. Kết quả quan sát kỹ thuật phải kết hợp với cấu hình, hồ sơ nhà cung cấp và đánh giá tác động quyền riêng tư. Nhờ đó, nguyên tắc **Privacy by Design** được kiểm chứng từ thu thập, chia sẻ, lưu giữ cho đến kết thúc xử lý dữ liệu.
+**Privacy testing of third-party integrations verifies all data processing crossing organizational boundaries, not merely whether the API runs.** You must know which data leaves, why, who receives it, when sending is allowed, whether SDKs auto-collect or backends forward onward, how long it is kept, and how individuals' rights are fulfilled. A solid test suite covers **what must not be sent**: before required consent, after refusal/withdrawal, when payloads carry excess fields, on invalid webhooks, or after deletion requests. Technical observations must pair with configurations, vendor records, and privacy impact assessments—verifying **Privacy by Design** from collection and sharing through retention and end of processing.

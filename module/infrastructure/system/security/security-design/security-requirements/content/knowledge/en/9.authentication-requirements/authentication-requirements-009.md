@@ -1,276 +1,276 @@
 # Login failure handling
 
-## 1. Xử lý đăng nhập thất bại là một yêu cầu bảo mật
+## 1. Login failure handling is a security requirement
 
-**Login failure handling** là tập quy tắc xác định hệ thống phải làm gì khi một lần đăng nhập không thể hoàn tất: phản hồi cho người gọi, cập nhật giới hạn thử, quản lý trạng thái xác thực, ghi nhận sự kiện và cung cấp đường tiếp tục hoặc phục hồi phù hợp.
+**Login failure handling** is the set of rules defining what a system must do when a sign-in attempt cannot complete: responding to callers, updating attempt limits, managing authentication state, recording events, and providing appropriate continuation or recovery paths.
 
-Mục tiêu không chỉ là hiển thị câu “Sai mật khẩu”. Cách xử lý thất bại có thể làm lộ tài khoản đang tồn tại, tạo điều kiện thử mật khẩu hàng loạt, khóa nhầm người dùng hợp lệ hoặc vô tình cấp quyền khi một dịch vụ phụ thuộc gặp lỗi.
+The goal goes beyond displaying "Wrong password." Failure handling can expose existing accounts, enable mass password guessing, lock out legitimate users mistakenly, or inadvertently grant access when a dependent service fails.
 
-Trong thiết kế yêu cầu bảo mật, cần chuyển những rủi ro đó thành điều kiện đo được: trường hợp nào bị từ chối, phản hồi nào được phép khác nhau, bộ đếm tính theo đối tượng nào, thời hạn hạn chế bao lâu, ai được mở khóa và bằng chứng nào chứng minh cơ chế hoạt động.
+In security requirements engineering, convert these risks into measurable conditions: which cases are rejected, which responses may differ, which objects counters track, how long restrictions last, who can unlock, and what evidence proves the mechanism works.
 
-Ví dụ, với một cổng học tập nhiều tổ chức, người dùng nhập tổ chức, tên đăng nhập và mật khẩu. Nếu hệ thống trả “không có tài khoản” cho tên chưa đăng ký nhưng trả “sai mật khẩu” cho tên đã đăng ký, người ngoài có thể xây danh sách tài khoản. Nếu hệ thống khóa vĩnh viễn sau ba lần sai, người ngoài lại có thể cố tình làm người dùng thật mất quyền truy cập. Hai rủi ro này phải được xét đồng thời.
+For example, in a multi-organization learning portal, users enter an organization, username, and password. If the system returns "account not found" for unregistered names yet returns "wrong password" for registered ones, outsiders can build an account list. If it locks accounts permanently after three failures, outsiders can deliberately deny access to real users. Both risks must be addressed together.
 
-## 2. Xác định phạm vi của một lần đăng nhập
+## 2. Defining the scope of a sign-in attempt
 
-### 2.1. Đăng nhập chưa hoàn tất khác với đăng nhập thành công
+### 2.1. Incomplete sign-in differs from successful sign-in
 
-Một luồng có thể gồm nhiều bước: xác định không gian tài khoản, kiểm tra mật khẩu, kiểm tra yếu tố bổ sung, đánh giá trạng thái tài khoản và phát hành phiên. Thành công ở một bước không đồng nghĩa đã được tạo phiên có quyền sử dụng ứng dụng.
+A flow can comprise multiple steps: determining the account namespace, verifying the password, verifying supplemental factors, evaluating account status, and issuing a session. Succeeding at one step does not mean an application-privileged session has been created.
 
-Có thể mô hình hóa trạng thái như sau:
+States can be modeled as follows:
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu đăng nhập] --> B{Yêu cầu hợp lệ và được phép xử lý?}
-    B -- Không --> R[Từ chối theo hợp đồng phản hồi]
-    B -- Có --> C[Phân giải tài khoản và kiểm tra bằng chứng]
-    C --> D{Bước xác thực hiện tại đạt yêu cầu?}
-    D -- Không --> F[Ghi nhận thất bại và áp dụng giới hạn]
+    A[Receive sign-in request] --> B{Request valid and permitted to process?}
+    B -- No --> R[Reject per response contract]
+    B -- Yes --> C[Resolve account and verify evidence]
+    C --> D{Current auth step meets requirements?}
+    D -- No --> F[Record failure and apply limits]
     F --> R
-    D -- Có --> E{Còn bước xác thực bắt buộc?}
-    E -- Có --> P[Trạng thái chờ có quyền hạn giới hạn]
+    D -- Yes --> E{More mandatory auth steps?}
+    E -- Yes --> P[Pending state with restricted privileges]
     P --> C
-    E -- Không --> G{Tài khoản và chính sách cho phép tạo phiên?}
-    G -- Không --> R
-    G -- Có --> S[Hoàn tất xác thực và tạo phiên]
+    E -- No --> G{Account and policy permit session creation?}
+    G -- No --> R
+    G -- Yes --> S[Complete auth and create session]
 ```
 
-Trạng thái chờ MFA chỉ được phép tiếp tục hoặc hủy luồng xác thực theo phạm vi đã thiết kế. Nó không được có quyền đọc dữ liệu nghiệp vụ như một phiên đăng nhập hoàn chỉnh.
+The pending-MFA state may only continue or cancel the authentication flow within its designed scope. It must never hold privileges to read business data like a complete sign-in session.
 
-Nếu người dùng đang có một phiên hợp lệ rồi thử đăng nhập tài khoản khác và thất bại, hệ thống không được âm thầm chuyển danh tính của phiên hiện có. Mọi thay đổi hoặc thu hồi phiên phải tuân theo chính sách riêng, tránh để người ngoài tùy ý gây đăng xuất cho nạn nhân chỉ bằng cách nhập sai mật khẩu của họ.
+If a user already holds a valid session and tries signing into another account and fails, the system must never silently switch the identity of the existing session. Any session changes or revocations must follow dedicated policies to stop outsiders from arbitrarily logging victims out merely by entering wrong passwords for them.
 
-### 2.2. Phân loại nội bộ để xử lý đúng
+### 2.2. Internal classification for accurate handling
 
-| Nhóm kết quả nội bộ | Ví dụ | Ý nghĩa đối với quyết định |
+| Internal outcome category | Example | Meaning for decisions |
 |---|---|---|
-| Dữ liệu đầu vào không hợp lệ | Thiếu trường bắt buộc, độ dài vượt giới hạn | Có thể từ chối trước bước kiểm tra danh tính |
-| Bằng chứng không hợp lệ | Mật khẩu sai, mã xác thực sai | Không hoàn tất xác thực; cập nhật ngân sách thử tương ứng |
-| Không phân giải được tài khoản | Tên không tồn tại trong không gian đăng nhập | Xử lý phản hồi sao cho không tiết lộ sự tồn tại của tài khoản |
-| Trạng thái tài khoản không cho phép | Tài khoản bị vô hiệu hóa hoặc chịu hạn chế | Không tạo phiên; không tự công khai trạng thái cho người chưa được xác minh |
-| Giới hạn thử bị vượt | Một nguồn hoặc một định danh bị hạn chế tạm thời | Từ chối hoặc trì hoãn theo chính sách chống lạm dụng |
-| Luồng xác thực không hợp lệ | Thử thách hết hạn, sai phiên, bị dùng lại | Không chấp nhận bằng chứng cho ngữ cảnh sai |
-| Phụ thuộc gặp lỗi | Kho tài khoản, dịch vụ MFA hoặc bộ đếm không khả dụng | Không diễn giải lỗi kỹ thuật thành xác thực thành công |
+| Invalid input data | Missing required field, length exceeds limit | Can reject prior to identity lookup |
+| Invalid evidence | Wrong password, wrong verification code | Do not complete auth; update corresponding attempt budget |
+| Unresolved account | Name does not exist in sign-in namespace | Handle response without disclosing account existence |
+| Disallowed account status | Account disabled or restricted | Do not create session; do not publicly expose status to unverified callers |
+| Attempt limit exceeded | A source or identifier is temporarily throttled | Reject or delay per anti-abuse policy |
+| Invalid auth flow | Expired challenge, wrong session, replayed | Do not accept evidence for wrong context |
+| Dependency failure | Account store, MFA service, or counter unavailable | Never interpret technical failures as successful authentication |
 
-Mã nguyên nhân nội bộ có thể chi tiết hơn thông báo công khai. Điều này giúp điều tra và vận hành mà không buộc giao diện phải tiết lộ toàn bộ trạng thái tài khoản.
+Internal reason codes can be more granular than public messages. This aids investigation and operations without forcing the UI to reveal full account states.
 
-## 3. Nối đe dọa với điều kiện bảo vệ
+## 3. Connecting threats to protective conditions
 
-| Đe dọa | Biểu hiện | Yêu cầu cần có |
+| Threat | Manifestation | Required controls |
 |---|---|---|
-| Dò tài khoản | So sánh thông báo, mã trạng thái hoặc thời gian phản hồi | Hợp đồng phản hồi nhất quán trong cùng lớp thất bại |
-| Brute force | Thử nhiều mật khẩu vào một tài khoản | Giới hạn theo định danh và theo nguồn, có trạng thái dùng chung |
-| Credential stuffing | Dùng các cặp tên và mật khẩu bị lộ từ nơi khác | Kiểm soát lưu lượng, quan sát chiến dịch và yêu cầu xác thực bổ sung phù hợp |
-| Password spraying | Thử một vài mật khẩu trên nhiều tài khoản | Giám sát tổng hợp theo nguồn và mẫu hành vi, không chỉ từng tài khoản |
-| Tấn công phân tán | Đổi địa chỉ mạng để tiếp tục thử cùng một tài khoản | Không dựa riêng vào địa chỉ IP |
-| Gây khóa tài khoản | Cố tình nhập sai để nạn nhân không thể đăng nhập | Hạn chế có thời hạn và đường phục hồi được bảo vệ; không kéo dài khóa vô hạn vì yêu cầu bị chặn |
-| Cạn tài nguyên xác minh | Gửi lượng lớn yêu cầu làm đầy CPU, bộ nhớ hoặc kho bộ đếm | Kiểm tra kích thước, hạn mức sớm và giới hạn số khóa trạng thái |
-| Bỏ qua MFA khi lỗi | Lợi dụng lỗi dịch vụ yếu tố bổ sung | Không phát hành phiên khi thiếu điều kiện bắt buộc |
-| Dùng lại trạng thái chờ | Phát lại mã thử thách hoặc đổi chủ thể giữa luồng | Ràng buộc thử thách với mục đích, chủ thể, phiên và thời hạn |
+| Account enumeration | Comparing messages, status codes, or response times | Consistent response contract within the same failure class |
+| Brute force | Trying many passwords against one account | Per-identifier and per-source limits with shared state |
+| Credential stuffing | Using name/password pairs leaked elsewhere | Traffic controls, campaign observation, and appropriate supplemental auth |
+| Password spraying | Trying a few passwords across many accounts | Aggregated monitoring per source and behavioral patterns, not per-account only |
+| Distributed attack | Rotating network addresses to keep probing one account | Do not rely solely on IP address |
+| Induced account lockout | Intentionally failing to block victims from signing in | Time-bounded throttling and protected recovery paths; never extend lockouts infinitely on blocked requests |
+| Verification resource exhaustion | Flooding requests to saturate CPU, memory, or counter stores | Size checks, early rate limits, and caps on state keys |
+| MFA bypass on error | Exploiting supplemental factor service outages | Issue no session when mandatory conditions are unmet |
+| Pending-state reuse | Replaying challenges or swapping subjects mid-flow | Bind challenges to purpose, subject, session, and expiry |
 
-Không có một ngưỡng duy nhất giải quyết được mọi đe dọa. Giới hạn quá lỏng để lại nhiều lượt thử; giới hạn quá chặt có thể biến thành công cụ từ chối dịch vụ đối với người dùng thật.
+No single threshold solves every threat. Limits too loose leave too many attempts; limits too tight turn into a denial-of-service tool against real users.
 
-## 4. Thiết kế hợp đồng phản hồi tránh dò tài khoản
+## 4. Designing a response contract to prevent account enumeration
 
-### 4.1. Thống nhất các trường hợp tiết lộ trạng thái danh tính
+### 4.1. Unifying cases that reveal identity status
 
-Với người chưa xác thực, những trường hợp như tên không tồn tại, mật khẩu sai hoặc tài khoản không được phép đăng nhập nên được ánh xạ vào một phản hồi công khai chung theo mô hình rủi ro của hệ thống.
+For unauthenticated callers, cases like non-existent username, wrong password, or disallowed sign-in status should map to a common public response according to the system's risk model.
 
-Ví dụ thông báo:
+Example message:
 
-> Không thể hoàn tất đăng nhập. Hãy kiểm tra thông tin hoặc sử dụng quy trình hỗ trợ truy cập.
+> Unable to complete sign-in. Please verify your details or use the access support process.
 
-Không trả nguyên nhân nội bộ như “Tài khoản này có tồn tại nhưng đã bị khóa”. Cũng không đưa nguyên nhân vào một thuộc tính JSON ít được hiển thị rồi cho rằng giao diện đã che giấu được thông tin.
+Do not return internal reasons like "This account exists but is locked." Also do not hide the reason inside an undisplayed JSON attribute and assume the UI hid the info.
 
-Những bề mặt cần kiểm tra gồm:
+Surfaces to inspect include:
 
-- Nội dung và cấu trúc body, bao gồm mã lỗi máy đọc được.
-- Mã trạng thái, header và độ dài phản hồi có ý nghĩa phân biệt.
-- Cookie được đặt hoặc bị xóa, chuyển hướng và URL tiếp theo.
-- Nội dung trang, thông báo trợ năng và hành vi nút phục hồi.
-- Thời gian phản hồi và số bước mà người gọi quan sát được.
-- Hành vi trên ứng dụng di động, API cũ và các endpoint phụ trợ.
+- Body content and structure, including machine-readable error codes.
+- Status codes, headers, and distinguishing response sizes.
+- Cookies set or cleared, redirects, and next URLs.
+- Page contents, accessibility announcements, and recovery button behaviors.
+- Response times and observable step counts.
+- Behavior on mobile apps, legacy APIs, and auxiliary endpoints.
 
-Tính nhất quán phải được xét theo **cùng một lớp đầu vào và kết quả công khai**. Ví dụ, lỗi thiếu trường bắt buộc có thể mô tả rõ trường cần nhập vì điều đó không phụ thuộc việc tài khoản tồn tại. Một giới hạn chung theo nguồn có thể có phản hồi riêng nếu nó được áp dụng đồng đều, không dùng trạng thái tài khoản làm tín hiệu phân biệt.
+Consistency must be evaluated within **the same input class and public outcome**. For instance, missing-required-field errors can explicitly name the field since that does not depend on account existence. A generic per-source rate limit may carry its own response if applied uniformly without using account status as a signal.
 
-### 4.2. Ví dụ hợp đồng API
+### 4.2. API contract example
 
-Một hệ thống có thể chọn hợp đồng sau:
+A system might choose this contract:
 
-| Điều kiện quan sát công khai | Phản hồi minh họa | Ràng buộc |
+| Publicly observable condition | Illustrative response | Constraints |
 |---|---|---|
-| Yêu cầu sai cấu trúc | `400`, mã `INVALID_LOGIN_REQUEST` | Chỉ phản ánh quy tắc đầu vào, không tiết lộ kết quả tra cứu tài khoản |
-| Yêu cầu hợp lệ nhưng không hoàn tất vì thông tin, trạng thái tài khoản hoặc hạn chế theo định danh | `401`, mã `LOGIN_NOT_COMPLETED` | Cùng cấu trúc và thông báo cho tài khoản có thật lẫn không tồn tại |
-| Vượt hạn mức chung theo nguồn gửi | `429`, mã `LOGIN_RATE_LIMITED` | Áp dụng cho mọi định danh theo cùng quy tắc nguồn |
-| Dịch vụ đăng nhập chung không khả dụng | `503`, mã `LOGIN_TEMPORARILY_UNAVAILABLE` | Không dùng lỗi phụ thuộc chỉ xảy ra sau khi tìm thấy tài khoản để tạo tín hiệu tồn tại |
+| Malformed request | `400`, code `INVALID_LOGIN_REQUEST` | Reflects only input rules; discloses no account lookup result |
+| Valid request incomplete due to credentials, account state, or identifier limit | `401`, code `LOGIN_NOT_COMPLETED` | Identical structure and message for real and non-existent accounts |
+| Exceeded general per-source rate limit | `429`, code `LOGIN_RATE_LIMITED` | Applied across all identifiers by the same source rules |
+| General sign-in service unavailable | `503`, code `LOGIN_TEMPORARILY_UNAVAILABLE` | Never emit dependency errors only after finding an account to signal existence |
 
-Đây là lựa chọn minh họa cho một API; dự án phải thống nhất với giao thức và kiến trúc của mình. Điều cần kiểm chứng là các khác biệt công khai không vô tình mã hóa trạng thái bí mật của danh tính.
+This is an illustrative choice for an API; projects must align with their protocols and architecture. What must be verified is that public differences do not inadvertently encode secret identity state.
 
-Nếu hệ thống chỉ phát hiện lỗi phụ thuộc trên nhánh tài khoản có thật, việc trả `503` cho nhánh đó và `401` cho nhánh không tồn tại có thể làm lộ danh tính. Cần thiết kế chế độ suy giảm hoặc ánh xạ phản hồi phù hợp cho cả lớp yêu cầu, thay vì chỉ thay câu chữ ở giao diện.
+If a system detects a dependency failure only on the real-account branch, returning `503` there and `401` for non-existent accounts can leak identities. Design degraded modes or response mappings consistently across the entire request class rather than changing only UI wording.
 
-### 4.3. Thời gian phản hồi cũng thuộc hợp đồng
+### 4.3. Response timing is also part of the contract
 
-Một nhánh trả ngay khi không tìm thấy tài khoản trong khi nhánh còn lại thực hiện phép kiểm tra mật khẩu tốn tài nguyên có thể tạo khác biệt đo được.
+A branch returning immediately when no account is found while the other executes costly password verification can create measurable differences.
 
-Có thể dùng đường xác minh giả với cấu hình chi phí phù hợp cho trường hợp không tồn tại, kết hợp cách xử lý nhất quán đối với các trạng thái từ chối khác. Không cần dùng mật khẩu thật của một tài khoản khác cho bước này.
+A dummy verification path with matching cost can be used for non-existent accounts, combined with consistent handling for other denial states. No real password from another account is needed for this step.
 
-Thiết kế phải đồng thời giữ được ngân sách tài nguyên: áp dụng giới hạn nguồn và kiểm tra đầu vào trước khi thực hiện công việc xác minh đắt. Đường xác minh giả không được trở thành lý do cho phép lượng công việc không giới hạn.
+The design must simultaneously preserve resource budgets: apply source limits and input checks before costly verification work. Dummy verification paths must never become an excuse for unbounded work.
 
-Không nên tuyên bố mọi phản hồi mạng sẽ có thời gian bằng nhau tuyệt đối. Thêm một khoảng ngủ cố định hoặc nhiễu ngẫu nhiên không tự loại bỏ một chênh lệch có hệ thống. Cần đo nhiều mẫu trong điều kiện kiểm soát và đánh giá cùng những kênh lộ thông tin khác.
+Never claim all network responses will take strictly identical time. Adding a fixed sleep or random noise does not automatically erase systematic bias. Measure multiple samples under controlled conditions alongside other leakage channels.
 
-## 5. Định nghĩa bộ đếm trước khi chọn con số
+## 5. Defining counters before picking numbers
 
-### 5.1. Đếm theo đối tượng nào?
+### 5.1. What entity to count by?
 
-| Khóa giới hạn | Mục tiêu | Hạn chế cần xét |
+| Limit key | Goal | Limitations to consider |
 |---|---|---|
-| Định danh trong không gian đăng nhập | Hạn chế thử vào cùng một đích | Người ngoài có thể cố tình gây hạn chế cho nạn nhân |
-| Nguồn mạng | Giảm lưu lượng và chi phí xử lý | Nhiều người có thể dùng chung mạng; người tấn công có thể đổi nguồn |
-| Luồng hoặc thử thách | Ngăn thử vô hạn một mã MFA hay trạng thái chờ | Tạo luồng mới không được xóa toàn bộ giới hạn tích lũy |
-| Thiết bị hoặc tín hiệu máy khách | Bổ sung ngữ cảnh rủi ro | Dữ liệu máy khách có thể bị thay đổi hoặc thiếu |
-| Toàn dịch vụ hoặc tuyến API | Bảo vệ năng lực hệ thống | Không phân biệt được đầy đủ tấn công với tăng trưởng lưu lượng hợp lệ |
+| Identifier within sign-in namespace | Limit guesses against one target | Outsiders can deliberately trigger throttling on victims |
+| Network source | Curb traffic and processing cost | Multiple people may share a network; attackers rotate sources |
+| Flow or challenge | Prevent unlimited attempts on one MFA code or pending state | Creating new flows must not wipe cumulative limits |
+| Device or client signal | Add risk context | Client data can be tampered with or absent |
+| Entire service or API route | Protect system capacity | Cannot fully separate attacks from legitimate traffic spikes |
 
-Tên đăng nhập phải được đưa vào khóa theo đúng quy tắc chuẩn hóa và không gian danh tính đã đặc tả. Nếu chỉ giới hạn theo chuỗi thô, thay đổi chữ hoa hoặc cách biểu diễn được coi là tương đương có thể tạo thêm ngân sách thử.
+Usernames must enter keys per the exact normalization rules and identity namespace specified. Throttling only on raw strings allows case variants or equivalent representations to gain extra attempt budgets.
 
-Với hệ thống nhiều tenant, cần xác định tenant hoặc thư mục là một phần của khóa hay không. Không tự gộp hai tài khoản trùng tên ở hai miền, cũng không bỏ qua khả năng một chiến dịch thử trên nhiều tenant.
+For multi-tenant systems, decide whether tenant or directory is part of the key. Never silently merge same-named accounts across domains, nor ignore campaigns spanning multiple tenants.
 
-Đối với tên không tồn tại, vẫn cần cơ chế hạn chế và hình dạng phản hồi tương ứng. Việc chỉ tạo bộ đếm khi tìm thấy tài khoản có thể làm chính cơ chế chống dò trở thành một kênh dò tài khoản.
+For non-existent names, still apply throttling mechanics and matching response shapes. Creating counters only when an account is found turns the anti-guessing mechanism itself into an account-enumeration oracle.
 
-Khóa trạng thái có thể được dẫn xuất bằng một hàm có khóa bí mật từ không gian và định danh chuẩn hóa để hạn chế lộ trực tiếp dữ liệu trong kho bộ đếm. Cách này không làm dữ liệu trở thành vô danh và vẫn cần kiểm soát truy cập, vòng đời khóa cùng chính sách lưu.
+State keys can be derived using a keyed function over namespace and normalized identifier to avoid storing plaintext identifiers in counter stores. That does not make data anonymous and still requires access control, key lifecycle, and retention policies.
 
-### 5.2. Khi nào tăng, hết hạn hoặc đặt lại?
+### 5.2. When to increment, expire, or reset?
 
-Đặc tả phải trả lời:
+The specification must answer:
 
-1. Sự kiện nào là một lần sai: bằng chứng sai, yêu cầu bị chặn hay lỗi kỹ thuật?
-2. Cửa sổ là cố định, trượt hay một cơ chế cấp ngân sách khác?
-3. Lượt thử song song được tính bằng thao tác nguyên tử nào?
-4. Khi bị chặn, yêu cầu mới có kéo dài thời gian hạn chế không?
-5. Thành công ở bước nào được phép đặt lại loại bộ đếm nào?
-6. Khi tạo thử thách mới, ngân sách tích lũy có được giữ không?
-7. Khi trạng thái hết hạn hoặc một máy chủ khởi động lại, điều kiện bảo vệ còn được giữ thế nào?
+1. Which event counts as a failure: bad evidence, blocked request, or technical error?
+2. Is the window fixed, sliding, or another budget-granting mechanism?
+3. Which atomic operation counts parallel attempts?
+4. When blocked, do new requests extend the throttling duration?
+5. Which step's success resets which counter types?
+6. When creating a new challenge, is the cumulative budget preserved?
+7. When state expires or a server restarts, how are protections preserved?
 
-Không gộp mọi lỗi kỹ thuật vào “người dùng nhập sai”. Nếu dịch vụ MFA lỗi, tăng sai bộ đếm có thể khóa hàng loạt người dùng hợp lệ. Ngược lại, yêu cầu lỗi kỹ thuật vẫn có thể cần được tính vào hạn mức lưu lượng để bảo vệ tài nguyên.
+Do not lump every technical error into "user entered wrong credentials." If the MFA service fails, incrementing failure counters mistakenly can lock out legitimate users en masse. Conversely, technically failing requests may still count against traffic limits to protect resources.
 
-Một lần xác thực hoàn chỉnh có thể xóa một số hạn chế gắn với tài khoản theo chính sách. Nó không nên tự xóa bằng chứng về chiến dịch lạm dụng từ một nguồn, và thành công ở bước mật khẩu không được tự đặt lại ngân sách thử MFA vô hạn.
+A complete authentication can clear certain per-account limits per policy. It should not erase evidence of an abusive campaign from a source, and password-step success must not reset unlimited MFA attempt budgets.
 
-## 6. Hạn chế tạm thời, khóa tài khoản và chống gây khóa
+## 6. Temporary throttling, account lockout, and anti-lockout abuse
 
-### 6.1. Phân biệt các cơ chế
+### 6.1. Distinguishing the mechanisms
 
-**Rate limiting** giới hạn tốc độ hoặc số yêu cầu được xử lý. **Hạn chế tạm thời** có thể từ chối kiểm tra bằng chứng cho một đích trong một khoảng ngắn. **Khóa tài khoản** là thay đổi trạng thái tài khoản theo chính sách và có thể cần một quy trình mở khóa riêng.
+**Rate limiting** caps the rate or count of processed requests. **Temporary throttling** can refuse evidence checks for a target for a short period. **Account lockout** is a policy-driven account state change that may require a dedicated unlock workflow.
 
-Không dùng ba tên này thay cho nhau trong yêu cầu. “Khóa sau nhiều lần sai” chưa cho biết khóa gì, trong bao lâu, trên thiết bị nào và ai được khôi phục.
+Do not use these three terms interchangeably in requirements. "Lock after multiple failures" leaves unclear what is locked, for how long, on which devices, and who may recover it.
 
-Có thể kết hợp giới hạn nguồn với thời gian chờ tăng dần hoặc yêu cầu bằng chứng bổ sung. Những biện pháp đó phải có mức trần và quy tắc xử lý người dùng hợp lệ. CAPTCHA hoặc tín hiệu thiết bị chỉ là lớp hỗ trợ chống tự động hóa, không tự thay thế xác thực hay kiểm tra giới hạn phía máy chủ.
+Source limits can pair with progressive delays or supplemental evidence requests. Those measures need ceilings and handling rules for legitimate users. CAPTCHAs or device signals are supporting anti-automation layers, not replacements for authentication or server-side limit checks.
 
-### 6.2. Tránh kéo dài hạn chế vô hạn bằng yêu cầu bị chặn
+### 6.2. Avoiding infinite restriction extensions via blocked requests
 
-Giả sử sau một số lần sai hệ thống đặt `blocked_until`. Nếu mỗi yêu cầu bị chặn lại đặt thời điểm đó thành “bây giờ cộng thêm thời gian chờ”, người ngoài có thể duy trì trạng thái không truy cập được chỉ bằng cách gửi yêu cầu liên tục.
+Suppose after several failures the system sets `blocked_until`. If every blocked request updates that timestamp to "now plus wait period," an outsider can sustain denial of access indefinitely simply by sending requests continuously.
 
-Một chính sách có thể quy định yêu cầu bị chặn không kéo dài hạn chế theo định danh; chỉ một lần kiểm tra bằng chứng mới thực sự được chấp nhận xử lý rồi thất bại mới tạo kỳ chờ tiếp theo. Hạn mức nguồn vẫn có thể tính mọi yêu cầu để bảo vệ tài nguyên.
+A policy can specify that blocked requests do not extend identifier throttling; only a newly accepted and executed evidence check that fails triggers the next wait period. Source quotas can still count all requests to protect resources.
 
-Đây là lựa chọn thiết kế cần ghi rõ. Hạn chế có thời hạn vẫn có thể bị lợi dụng để gây gián đoạn, nên cần giám sát và đường tiếp tục dành cho người dùng có bằng chứng phù hợp.
+This is a design choice to document explicitly. Time-limited throttling can still be abused to cause disruption, requiring monitoring and continuation paths for users holding valid evidence.
 
-### 6.3. Đường phục hồi phải có chính sách riêng
+### 6.3. Recovery paths need dedicated policies
 
-Người dùng có thể cần chờ, dùng phương thức đã đăng ký khác, thực hiện phục hồi hoặc liên hệ hỗ trợ. Mỗi đường phải có điều kiện tin cậy, giới hạn thử và khả năng kiểm toán riêng.
+Users may need to wait, use another enrolled method, perform recovery, or contact support. Each path needs its own trust conditions, attempt limits, and auditability.
 
-Không để nhân viên hỗ trợ chỉ dựa vào việc người gọi biết tên đăng nhập để mở khóa hoặc đổi thông tin xác thực. Cũng không biến “quên mật khẩu” thành đường vừa làm lộ tài khoản vừa cho phép bỏ qua yêu cầu MFA bắt buộc.
+Never let support staff unlock or change credentials solely because the caller knows a username. Also never let "forgot password" both leak account existence and bypass mandatory MFA requirements.
 
-Nếu gửi thông báo về nhiều lần thất bại, cần giới hạn tần suất và tránh ghi mật khẩu hay tạo thông báo có thể bị người ngoài dùng để quấy rối nạn nhân. Endpoint yêu cầu gửi thông báo hoặc phục hồi cũng cần hợp đồng phản hồi chống dò tài khoản.
+If sending notifications about multiple failures, rate-limit them and avoid logging passwords or generating alerts outsiders can spam to harass victims. Notification or recovery request endpoints also need an anti-enumeration response contract.
 
-## 7. Trạng thái và tính nhất quán trong hệ thống nhiều máy chủ
+## 7. State and consistency in multi-server systems
 
-### 7.1. Giới hạn bắt buộc phải có hiệu lực xuyên nút
+### 7.1. Mandatory limits must hold across nodes
 
-Nếu mỗi máy chủ ứng dụng giữ một bộ đếm cục bộ, cùng một người gọi có thể nhận thêm ngân sách khi yêu cầu được chuyển sang nút khác. Cần chỉ rõ trạng thái nào là giới hạn bắt buộc dùng chung và trạng thái nào chỉ là bộ lọc hỗ trợ tại từng nút.
+If each application server keeps a local counter, the same caller gains extra budget whenever requests route to another node. Clearly distinguish shared mandatory limit states from per-node supporting filters.
 
-Việc kiểm tra và cập nhật ngân sách phải được thiết kế cho yêu cầu đồng thời. Hai nút cùng đọc “còn một lượt” rồi cùng chấp nhận sẽ làm vượt giới hạn nếu không có cơ chế đặt chỗ hoặc cập nhật nguyên tử phù hợp.
+Budget checks and updates must be designed for concurrent requests. Two nodes both reading "one try left" and both accepting will exceed limits without proper reservation or atomic updates.
 
-Với giới hạn số lần bằng chứng sai, nhiều lần xác minh có thể đang chạy trước khi biết kết quả sai. Nếu yêu cầu là một trần tuyệt đối về số lần được thử, cần giữ chỗ cho lượt đang xử lý hoặc giới hạn đồng thời theo khóa. Nếu thiết kế cho phép một độ vượt nhỏ vì yêu cầu đang chạy, phải định lượng độ vượt đó thay vì mô tả cơ chế là tuyệt đối.
+With limits on bad evidence submissions, multiple verifications may run before failures are known. If the requirement is a hard ceiling on attempts, reserve slots for in-flight checks or cap concurrency per key. If the design tolerates slight overshoot due to in-flight requests, quantify that overshoot rather than calling the limit absolute.
 
-Các quy tắc thời gian, thời hạn lưu và khởi tạo lại bộ đếm phải được thống nhất. Không dùng đồng hồ trình duyệt để quyết định đã hết thời gian chờ, và không coi khởi động lại ứng dụng là một cách mở khóa.
+Time rules, retention lifetimes, and counter resets must be unified. Never rely on browser clocks to decide wait-time expiry, and never treat application restarts as an unlock mechanism.
 
-### 7.2. Bảo vệ chính kho trạng thái chống lạm dụng
+### 7.2. Protecting the state store itself from abuse
 
-Người tấn công có thể gửi tên ngẫu nhiên để tạo hàng triệu khóa. Vì vậy, cần giới hạn kích thước định danh trước khi dẫn xuất khóa, thời gian lưu khóa, số trạng thái có thể tồn tại và tốc độ tạo khóa mới.
+Attackers can send random names to create millions of keys. Therefore, cap identifier size before key derivation, key TTLs, total active state count, and key creation rate.
 
-Quy tắc giới hạn dung lượng không nên dựa vào việc định danh có tồn tại rồi tạo phản hồi phân biệt. Có thể kết hợp hạn mức sớm theo nguồn, dữ liệu có thời hạn và cơ chế bảo vệ tổng thể theo thiết kế dung lượng của dịch vụ.
+Capacity caps should not depend on whether an identifier exists and thereby create distinguishing responses. Combine early per-source quotas, expiring state, and overall capacity protections per service design.
 
-Khi đổi khóa bí mật dùng để dẫn xuất khóa bộ đếm hoặc đổi quy tắc chuẩn hóa, cần kế hoạch chuyển tiếp để không vô tình cấp lại toàn bộ ngân sách thử. Đây là một thay đổi ảnh hưởng tới yêu cầu bảo mật, không chỉ là bảo trì lưu trữ.
+When rotating the secret key used to derive counter keys or changing normalization rules, plan the transition so attempt budgets are not accidentally re-granted in full. This is a security-impacting change, not mere storage maintenance.
 
-### 7.3. Retry và thông điệp bị gửi lại
+### 7.3. Retries and resent messages
 
-Đặc tả phải nêu một yêu cầu được gửi lại có được xem là một lượt mới không. Nếu có cơ chế chống lặp, máy khách không được tự chọn một khóa cố định để gửi nhiều bằng chứng khác nhau nhưng chỉ bị tính một lần.
+Specifications must state whether a resent request counts as a new attempt. If using deduplication, clients must not pick a fixed key to try many different credentials while counting only once.
 
-Đối với mã dùng một lần hoặc thử thách, kiểm tra trạng thái và đánh dấu đã dùng phải chống tranh chấp. Không phát hành nhiều phiên từ một kết quả xác thực chỉ dùng một lần chỉ vì hai phản hồi đến gần nhau.
+For one-time codes or challenges, state checking and marking used must prevent races. Never issue multiple sessions from one single-use authentication result merely because two responses arrive close together.
 
-Khi người gọi không nhận được phản hồi, hệ thống cần hành vi retry rõ ràng. Không để việc “thử lại cho chắc” vô tình bỏ qua giới hạn, dùng lại thử thách hoặc đổi chủ thể của một luồng đang chờ.
+When callers lose responses, systems need clear retry behavior. Never let "retry to be safe" bypass limits, reuse challenges, or swap subjects of a pending flow.
 
-## 8. Xử lý lỗi phụ thuộc và chế độ suy giảm
+## 8. Handling dependency failures and degraded modes
 
-Lỗi hạ tầng không phải bằng chứng danh tính. Khi một điều kiện xác thực bắt buộc chưa được kiểm tra, hệ thống không được phát hành phiên có quyền tương ứng.
+Infrastructure errors are not identity evidence. When a mandatory authentication condition cannot be verified, the system must not issue a session carrying corresponding privileges.
 
-| Thành phần gặp lỗi | Hành vi cần đặc tả | Hành vi phải ngăn |
+| Failing component | Behavior to specify | Behavior to prevent |
 |---|---|---|
-| Kho tài khoản hoặc thông tin xác thực | Không hoàn tất đăng nhập khi không thể xác minh; ánh xạ phản hồi phù hợp | Coi lỗi đọc dữ liệu như mật khẩu đúng hoặc tự tạo tài khoản |
-| Dịch vụ MFA | Giữ hoặc hủy trạng thái chờ theo thời hạn; cung cấp đường thay thế đã được cho phép | Bỏ qua MFA vì timeout hoặc lỗi mạng |
-| Kho giới hạn thử bắt buộc | Dùng chế độ thay thế có ngân sách rõ hoặc dừng tạo phiên mới theo chính sách | Bỏ mọi giới hạn và cho thử vô hạn |
-| Dịch vụ đánh giá rủi ro | Áp dụng chính sách khi thiếu tín hiệu đã được phê duyệt | Tự coi thiếu tín hiệu là rủi ro thấp |
-| Kênh gửi mã hoặc thông báo | Báo trạng thái có thể tiếp tục phù hợp; giới hạn gửi lại | Xem việc gửi mã thất bại như xác minh thành công |
-| Kênh chuyển log | Đệm an toàn theo thiết kế và giữ được bằng chứng bắt buộc | Làm mất sự kiện âm thầm hoặc ghi bí mật vào log dự phòng |
+| Account or credential store | Do not complete sign-in when unverifiable; map responses properly | Treating read errors as valid password or auto-creating accounts |
+| MFA service | Retain or cancel pending state per lifetime; offer permitted alternatives | Bypassing MFA on timeout or network error |
+| Mandatory attempt-limit store | Enter fallback mode with clear budget or halt new sessions per policy | Dropping all limits and allowing unlimited tries |
+| Risk scoring service | Apply pre-approved missing-signal policy | Treating missing signals as low risk |
+| Code/notification delivery channel | Report actionable continuation status; rate-limit resends | Treating failed delivery as successful verification |
+| Log pipeline | Buffer safely per design and preserve mandatory evidence | Silently dropping events or writing secrets to fallback logs |
 
-Cần phân biệt lỗi chuyển log tới hệ thống tập trung với việc không còn khả năng lưu sự kiện bắt buộc. Nếu có hàng đợi bền vững đáp ứng chính sách, việc chuyển log chậm không nhất thiết làm dừng đăng nhập. Nếu không thể lưu bằng chứng mà chính sách bắt buộc phải có trước khi cấp phiên, hành vi từ chối phải được đặc tả rõ.
+Distinguish failures forwarding logs to central systems from losing the ability to persist mandatory events. With a compliant durable queue, slow forwarding need not halt sign-ins. If mandatory pre-session evidence cannot be persisted, clearly specify rejection behavior.
 
-Một chế độ suy giảm dùng bộ đếm cục bộ có thể giúp bảo vệ tài nguyên nhưng không tự tương đương giới hạn toàn hệ thống. Phải xác định ngân sách tổng, số nút, thời gian tồn tại của chế độ đó và điều kiện ngừng sử dụng. Không mô tả một cơ chế thay thế yếu hơn như vẫn đáp ứng đầy đủ yêu cầu ban đầu.
+A degraded mode using local counters helps protect resources yet is not equivalent to global limits. Define aggregate budgets, node counts, mode duration, and exit criteria. Never describe a weaker fallback as still fully satisfying the original requirement.
 
-## 9. Bộ yêu cầu mẫu có thể đo và kiểm chứng
+## 9. Sample measurable and verifiable requirement set
 
-Bối cảnh minh họa: cổng học tập nhiều tổ chức hỗ trợ mật khẩu và MFA. Tài khoản được phân giải trong một không gian đăng nhập đã xác định; chỉ khi hoàn tất mọi bước bắt buộc mới được tạo phiên ứng dụng.
+Illustrative context: a multi-organization learning portal supporting passwords and MFA. Accounts resolve within a defined sign-in namespace; application sessions are created only after completing all mandatory steps.
 
-Các giá trị dưới đây là **tham số của hệ thống giả định**, không phải ngưỡng chuẩn dùng cho mọi sản phẩm. Khi áp dụng thực tế, phải đánh giá lưu lượng hợp lệ, mức rủi ro, khả năng phục hồi và năng lực vận hành.
+Values below are **parameters of a hypothetical system**, not standard baselines for every product. In real applications, evaluate legitimate traffic, risk levels, recovery capability, and operational capacity.
 
-### 9.1. Chính sách giới hạn minh họa
+### 9.1. Illustrative limit policy
 
-- Mỗi nguồn mạng được xử lý tối đa 100 yêu cầu đăng nhập trong cửa sổ trượt 60 giây trên toàn cụm; mọi yêu cầu tới tuyến này đều thuộc hạn mức nguồn.
-- Theo từng cặp không gian và định danh chuẩn hóa, theo dõi số lần mật khẩu sai trong cửa sổ trượt 15 phút; thực hiện cơ chế tương ứng cả khi định danh không tồn tại.
-- Sau lần mật khẩu sai thứ 5 trong cửa sổ đó, từ chối kiểm tra mật khẩu tiếp theo trong 60 giây. Hết thời gian chờ, cho phép thử lại; nếu lần kiểm tra mới thất bại và vẫn thuộc điều kiện giới hạn, bắt đầu một kỳ chờ 60 giây mới.
-- Yêu cầu bị chặn trong kỳ chờ không được tính là một lần mật khẩu sai mới và không kéo dài kỳ chờ. Nó vẫn được tính vào hạn mức nguồn.
-- Mỗi thử thách MFA có thời hạn 5 phút và tối đa 5 lần nộp bằng chứng sai. Khi đạt giới hạn hoặc hết hạn, thử thách bị hủy.
-- Ngoài giới hạn từng thử thách, duy trì giới hạn MFA tích lũy tối đa 10 lần sai trong cửa sổ trượt 15 phút theo chủ thể. Khi đạt ngưỡng, hạn chế xác minh MFA thêm 60 giây; yêu cầu đang bị chặn không kéo dài kỳ chờ. Tạo thử thách mới không đặt lại giới hạn này.
-- Trạng thái bộ đếm được giữ ít nhất đến khi các lần sai liên quan hết cửa sổ và thời gian hạn chế đã kết thúc. Việc xác thực hoàn chỉnh có thể đặt lại bộ đếm theo chủ thể theo chính sách; không đặt lại hạn mức nguồn hoặc xóa sự kiện kiểm toán.
+- Each network source is processed up to 100 sign-in requests in a 60-second sliding window cluster-wide; every request to this route counts toward the source quota.
+- Per pair of namespace and normalized identifier, track password failures in a 15-minute sliding window; execute equivalent mechanics even when the identifier does not exist.
+- After the 5th password failure in that window, reject subsequent password checks for 60 seconds. Once elapsed, allow retrying; if a new check fails while the window still meets the limit condition, start a new 60-second wait.
+- Requests blocked during the wait period do not count as new password failures and do not extend the wait period. They still count toward the source quota.
+- Each MFA challenge has a 5-minute lifetime and at most 5 invalid submissions. Upon reaching the limit or expiring, the challenge is cancelled.
+- Beyond per-challenge limits, maintain a cumulative MFA limit of at most 10 failures in a 15-minute sliding window per subject. When reached, throttle MFA checks for 60 seconds; blocked requests do not extend the wait. Creating new challenges does not reset this limit.
+- Counter state is retained at least until associated failures exit the window and any throttling ends. Complete authentication may reset per-subject counters per policy; never reset source quotas or delete audit events.
 
-Khi nhiều người dùng chung một địa chỉ mạng, ngưỡng theo nguồn có thể ảnh hưởng người hợp lệ. Cần theo dõi tác động này và có thiết kế bổ sung phù hợp; không tự miễn giới hạn chỉ vì máy khách gửi một header khai báo địa chỉ khác.
+When multiple users share one network address, per-source thresholds can affect legitimate users. Monitor this impact and include suitable mitigation designs; never exempt limits solely because a client sends a header declaring another address.
 
-Nguồn mạng phải được xác định tại ranh giới tin cậy đã cấu hình. Nếu có proxy, chỉ tin thông tin chuyển tiếp từ proxy được cho phép, không lấy nguyên giá trị do người gọi Internet tự đặt.
+Network source must be determined at a configured trust boundary. If behind proxies, trust forwarded headers only from permitted proxies, never raw values set by internet callers.
 
-### 9.2. Yêu cầu và bằng chứng chấp nhận
+### 9.2. Requirements and acceptance evidence
 
-| Mã | Yêu cầu | Bằng chứng chấp nhận |
+| ID | Requirement | Acceptance evidence |
 |---|---|---|
-| LF-01 | Với yêu cầu đúng cấu trúc, tên không tồn tại, mật khẩu sai, trạng thái tài khoản bị từ chối và hạn chế theo định danh phải dùng cùng hợp đồng `LOGIN_NOT_COMPLETED` | So sánh body, mã trạng thái, header, cookie và chuyển hướng trong cùng lớp yêu cầu |
-| LF-02 | Mọi endpoint xác minh thông tin đăng nhập phải thực hiện giới hạn phía máy chủ, kể cả API trực tiếp và phiên bản ứng dụng còn được hỗ trợ | Gọi bỏ qua giao diện vẫn chịu cùng chính sách bắt buộc |
-| LF-03 | Hạn mức 100 yêu cầu mỗi 60 giây theo nguồn phải có hiệu lực trên toàn cụm, không nhân lên theo số nút | Phân phối yêu cầu sang nhiều nút không làm tăng ngân sách xử lý |
-| LF-04 | Các biểu diễn tương đương theo hợp đồng định danh phải dùng cùng khóa giới hạn; không gian tài khoản phải được đưa vào khóa theo thiết kế | Đổi hoa–thường hoặc biểu diễn tương đương không tạo ngân sách mới |
-| LF-05 | Giới hạn mật khẩu phải tuân theo cửa sổ, ngưỡng và kỳ chờ ở mục 9.1; yêu cầu bị chặn không kéo dài kỳ chờ | Kiểm thử bằng thời gian máy chủ được điều khiển chứng minh đúng thời điểm bắt đầu và kết thúc |
-| LF-06 | Giới hạn thử thách và giới hạn MFA tích lũy phải cùng được áp dụng; tạo thử thách mới không khôi phục toàn bộ ngân sách | Tạo nhiều thử thách liên tiếp vẫn bị giới hạn khi đạt 10 lần sai tích lũy |
-| LF-07 | Luồng chưa hoàn tất MFA không được nhận phiên hoặc token có quyền truy cập nghiệp vụ | Mật khẩu đúng nhưng MFA sai, thiếu hoặc hết hạn không truy cập được API nghiệp vụ |
-| LF-08 | Thử thách phải gắn với đúng chủ thể, mục đích và ngữ cảnh phiên, có thời hạn và kiểm soát phát lại | Đổi chủ thể, đổi phiên hoặc gửi lại kết quả đã dùng bị từ chối |
-| LF-09 | Khi không thực thi được giới hạn bắt buộc hoặc không xác minh được một bước bắt buộc, hệ thống không được cấp phiên mới theo chính sách mẫu này | Giả lập lỗi kho bộ đếm, kho tài khoản và MFA không tạo phiên ứng dụng |
-| LF-10 | Cập nhật ngân sách phải chống tranh chấp; chính sách mẫu không cho phép vượt ngân sách được cấp vì yêu cầu song song | Kiểm thử đồng thời ở sát ngưỡng cho số lượt được xử lý không vượt trần đã đặc tả |
-| LF-11 | Thành công ở bước mật khẩu không được đặt lại giới hạn MFA; xác thực hoàn chỉnh không được xóa hạn mức nguồn | Lặp mật khẩu đúng rồi MFA sai không tạo chuỗi thử vô hạn |
-| LF-12 | Mọi quyết định thất bại, hạn chế, mở khóa và lỗi phụ thuộc phải tạo sự kiện tương ứng; không ghi bí mật xác thực | Đối chiếu một luồng có đủ mã liên kết và không có mật khẩu, OTP hoặc token sử dụng thật |
-| LF-13 | Mở khóa thủ công phải yêu cầu quyền được chỉ định, lý do và bằng chứng theo quy trình; không mở rộng quyền nghiệp vụ của người dùng | Người không có quyền không mở khóa được; thao tác hợp lệ có dấu vết kiểm toán |
-| LF-14 | Thời gian phản hồi cho các trường hợp ở LF-01 phải được kiểm tra về khả năng phân biệt trong một kịch bản đo đã định trước | Có kế hoạch đo, dữ liệu nhiều mẫu và kết quả so với ngưỡng chấp nhận của dự án |
+| LF-01 | For well-formed requests, non-existent name, wrong password, denied account state, and identifier throttling must share the `LOGIN_NOT_COMPLETED` contract | Compare body, status code, headers, cookies, and redirects within the same request class |
+| LF-02 | All credential-verifying endpoints must enforce server-side limits, including direct APIs and still-supported app versions | Calls bypassing UI still face the exact mandatory policy |
+| LF-03 | The 100-requests-per-60s source quota must hold cluster-wide, never multiplying by node count | Distributing requests across nodes does not increase processing budget |
+| LF-04 | Representations equivalent per identifier contract must share the same limit key; account namespace must enter the key per design | Changing case or equivalent representations yields no fresh budget |
+| LF-05 | Password limits must obey windows, thresholds, and wait periods in section 9.1; blocked requests do not extend wait periods | Controlled server-time tests prove exact start and end times |
+| LF-06 | Per-challenge and cumulative MFA limits must both apply; new challenges do not restore full budgets | Creating consecutive challenges still hits throttling at 10 cumulative failures |
+| LF-07 | Incomplete MFA flows must receive no session or token with business access | Correct password with wrong, missing, or expired MFA cannot reach business APIs |
+| LF-08 | Challenges must bind to exact subject, purpose, and session context, with expiry and replay controls | Swapping subject, swapping session, or replaying used results is rejected |
+| LF-09 | When mandatory limits cannot be enforced or mandatory steps cannot be verified, no new session is issued under this sample policy | Simulating counter-store, account-store, and MFA failures creates no app session |
+| LF-10 | Budget updates must prevent races; sample policy permits no overshoot beyond granted budget from parallel requests | Concurrency tests near threshold show processed attempts stay within specified ceiling |
+| LF-11 | Password-step success must not reset MFA limits; complete authentication must not erase source quotas | Repeating correct password then bad MFA creates no infinite try loop |
+| LF-12 | Every failure decision, throttle, unlock, and dependency failure must emit corresponding events without logging authentication secrets | Trace a flow showing full correlation IDs and zero real passwords, OTPs, or tokens |
+| LF-13 | Manual unlocks must require designated permissions, reason, and procedural evidence; never expand user business privileges | Unauthorized roles fail to unlock; valid operations leave audit trails |
+| LF-14 | Response times for LF-01 cases must be tested for distinguishability under a pre-defined measurement scenario | Measurement plan, multi-sample data, and results against project acceptance thresholds exist |
 
-LF-14 cần một phụ lục đo cụ thể trước nghiệm thu. Ví dụ, trong môi trường tải được kiểm soát, lấy 2.000 mẫu cho mỗi nhóm tên không tồn tại, mật khẩu sai và tài khoản không được phép; trộn ngẫu nhiên thứ tự và kiểm tra chênh lệch phân vị 95 không vượt 20 mili giây theo tiêu chí giả định của dự án. Kiểm tra thêm đường đi và chi phí xác minh để tìm chênh lệch có hệ thống.
+LF-14 needs a concrete measurement annex before acceptance. For example, in a controlled load environment, collect 2,000 samples each for non-existent names, wrong passwords, and disallowed accounts; randomize order and verify the 95th-percentile difference does not exceed 20 milliseconds per hypothetical project criteria. Also inspect code paths and verification costs for systematic bias.
 
-Con số 20 mili giây chỉ minh họa cách biến một điều kiện thành tiêu chí đo. Đạt một phép đo như vậy không chứng minh đã loại bỏ mọi kênh thời gian; độ nhiễu và môi trường thực tế có thể khác. Không dùng khoảng ngủ nhân tạo để thay cho việc xử lý nguyên nhân lộ thông tin.
+The 20-millisecond figure only illustrates turning a condition into a measurable criterion. Passing such a measurement does not prove all timing channels are gone; real-world noise and environments can differ. Never use artificial sleeps instead of fixing information-leakage causes.
 
-## 10. Logging, dữ liệu và quyền riêng tư
+## 10. Logging, data, and privacy
 
-### 10.1. Ghi đủ để giải thích quyết định
+### 10.1. Record enough to explain decisions
 
-Một sự kiện thất bại nên cho phép trả lời: luồng nào xảy ra, tại ranh giới nào, chính sách nào được áp dụng và vì sao quyết định không cho tiếp tục.
+A failure event should answer: which flow occurred, at which boundary, which policy applied, and why continuation was denied.
 
 ```json
 {
@@ -288,70 +288,70 @@ Một sự kiện thất bại nên cho phép trả lời: luồng nào xảy ra
 }
 ```
 
-Các giá trị trên là dữ liệu minh họa. `identity_key_ref` là tham chiếu được bảo vệ theo thiết kế, không phải mật khẩu hoặc mã có thể dùng để đăng nhập. Khi đã phân giải được chủ thể, hệ thống có thể ghi mã chủ thể nội bộ trong phạm vi quyền truy cập log phù hợp.
+Values above are illustrative data. `identity_key_ref` is a reference protected by design, not a password or sign-in token. Once a subject is resolved, the system can log the internal subject ID within appropriate log access scopes.
 
-Không ghi mật khẩu, OTP, mã phục hồi, cookie phiên, bearer token hoặc toàn bộ nội dung yêu cầu đăng nhập. Với địa chỉ mạng, định danh và tín hiệu thiết bị, cần xác định mục đích sử dụng, quyền xem, thời gian lưu và cách bảo vệ.
+Never log passwords, OTPs, recovery codes, session cookies, bearer tokens, or full sign-in request payloads. For network addresses, identifiers, and device signals, define usage purpose, read permissions, retention, and protection.
 
-Dữ liệu do người gọi cung cấp phải được ghi theo cấu trúc an toàn, giới hạn độ dài và xử lý ký tự điều khiển phù hợp. Không để một tên đăng nhập chứa xuống dòng làm giả thêm sự kiện trong log.
+Caller-supplied data must be logged using safe structure, length limits, and control-character handling. Never let a username containing newlines forge extra log events.
 
-### 10.2. Theo dõi cả tấn công và ảnh hưởng tới người hợp lệ
+### 10.2. Monitor both attacks and impact on legitimate users
 
-Có thể theo dõi tỷ lệ thất bại, số định danh bị hạn chế, số nguồn thử trên nhiều định danh, số luồng MFA bị hủy, tỷ lệ phục hồi và lỗi phụ thuộc. Cần tách sai bằng chứng, yêu cầu bị chặn và lỗi hạ tầng để tránh kết luận sai.
+Track failure rates, throttled identifiers, sources probing multiple identifiers, cancelled MFA flows, recovery rates, and dependency errors. Separate bad evidence, blocked requests, and infrastructure errors to avoid false conclusions.
 
-Một đợt password spraying có thể tạo ít lần sai trên mỗi tài khoản nhưng xuất hiện ở nhiều tài khoản. Ngược lại, một nhóm người dùng hợp lệ dùng chung mạng có thể làm ngưỡng theo nguồn bị kích hoạt. Quan sát tổng hợp giúp đánh giá cả hai tình huống.
+A password spraying wave may generate few failures per account while spanning many accounts. Conversely, legitimate users sharing a network can trigger per-source limits. Aggregate observation helps evaluate both situations.
 
-Cảnh báo và thông báo cho người dùng phải có giới hạn tần suất. Không để mỗi lần sai lập tức gửi một email hoặc tin nhắn mà người ngoài có thể tạo vô hạn.
+Alerts and user notifications must be rate-limited. Never immediately fire an email or SMS on every failure that outsiders can trigger endlessly.
 
-## 11. Ma trận kiểm thử chấp nhận
+## 11. Acceptance testing matrix
 
-| Nhóm kiểm thử | Tình huống | Kết quả cần kiểm chứng |
+| Test group | Scenario | What to verify |
 |---|---|---|
-| Chức năng cơ bản | Mật khẩu sai, tên không tồn tại, tài khoản bị vô hiệu hóa | Không tạo phiên; phản hồi tuân hợp đồng chung |
-| Chống dò tài khoản | So sánh các nhánh từ chối trên giao diện, API và ứng dụng khác | Không có trường, cookie hoặc chuyển hướng riêng làm lộ trạng thái |
-| Thời gian phản hồi | Đo nhiều mẫu theo kịch bản LF-14, kiểm tra cấu hình chi phí | Không vượt tiêu chí đo; khác biệt phát hiện được phải có phân tích |
-| Chuẩn hóa định danh | Dùng các biểu diễn được hợp đồng coi là tương đương | Cùng ngân sách thử và cách phân giải |
-| Ranh giới thời gian | Thử trước, tại và sau thời điểm hết chờ hoặc hết cửa sổ | Đúng quy tắc so sánh đã chọn, không dựa vào đồng hồ máy khách |
-| Chống gây khóa kéo dài | Gửi liên tục trong thời gian bị chặn | Không gia hạn kỳ chờ theo định danh trái chính sách |
-| Nhiều nút | Phân phối yêu cầu qua các máy chủ | Giới hạn bắt buộc vẫn là giới hạn toàn cụm |
-| Đồng thời | Nhiều yêu cầu tới khi chỉ còn một lượt xử lý | Không vượt trần của chính sách mẫu |
-| Nguồn giả mạo | Tự đặt header địa chỉ chuyển tiếp | Không đổi được nguồn tin cậy dùng tính hạn mức |
-| Password spraying | Một nguồn thử ít lần trên nhiều định danh | Hạn mức nguồn và tín hiệu tổng hợp hoạt động theo yêu cầu |
-| MFA | Mật khẩu đúng nhưng mã sai, hết hạn hoặc thiếu | Không có quyền nghiệp vụ; ngân sách MFA được giữ đúng |
-| Tạo lại thử thách | Hủy và tạo nhiều luồng MFA | Không vượt giới hạn tích lũy theo chủ thể |
-| Phát lại | Gửi lại thử thách đã dùng hoặc đổi phiên | Không hoàn tất xác thực bằng ngữ cảnh không hợp lệ |
-| Lỗi phụ thuộc | Kho bộ đếm, kho tài khoản, MFA hoặc kênh log lỗi | Đúng chế độ suy giảm; không cấp quyền khi thiếu điều kiện bắt buộc |
-| Phục hồi | Thử mở khóa, đổi mật khẩu hoặc nhờ hỗ trợ | Không bỏ qua chính sách xác minh; có quyền và log phù hợp |
-| Bảo vệ log | Tên dài, ký tự điều khiển, bằng chứng nhạy cảm | Log có cấu trúc, không bị chèn sự kiện và không chứa bí mật |
-| Tính sẵn sàng | Người dùng hợp lệ cùng mạng, nhiều tên ngẫu nhiên, tải tăng | Có số liệu ảnh hưởng và kiểm soát dung lượng đúng thiết kế |
+| Basic function | Wrong password, non-existent name, disabled account | No session created; responses obey common contract |
+| Anti-enumeration | Compare denial branches across UI, API, and other apps | No distinct fields, cookies, or redirects exposing status |
+| Response timing | Sample per LF-14 scenario; inspect cost configs | Within measurement criteria; analyze any detected differences |
+| Identifier normalization | Use representations deemed equivalent by contract | Identical attempt budget and resolution behavior |
+| Time boundaries | Test before, at, and after wait/window expiration | Matches chosen comparison rules; never relies on client clock |
+| Anti-lockout-extension | Send continuously during blocked period | Does not extend identifier wait period against policy |
+| Multi-node | Distribute requests across servers | Mandatory limits remain cluster-wide |
+| Concurrency | Parallel requests arrive with only one slot left | Does not exceed sample policy ceiling |
+| Spoofed source | Self-set forwarded address headers | Does not alter trusted source used for limits |
+| Password spraying | One source tries few times across many identifiers | Source quotas and aggregate signals trigger per requirements |
+| MFA | Password right but code wrong, expired, or missing | Zero business rights; MFA budget properly tracked |
+| Challenge recreation | Cancel and spawn many MFA flows | Does not bypass per-subject cumulative limits |
+| Replay | Resubmit used challenge or swap session | Fails to complete authentication with invalid context |
+| Dependency failure | Counter store, account store, MFA, or log channel fails | Enters right degraded mode; grants no access without mandatory checks |
+| Recovery | Try unlocking, changing password, or contacting support | Does not bypass verification policy; proper permissions and logs |
+| Log protection | Long names, control characters, sensitive evidence | Structured logs, no injected events, zero secrets |
+| Availability | Legitimate users sharing network, random fake names, rising load | Impact metrics recorded and capacity controls match design |
 
-Đo thời gian và tải cần môi trường, dữ liệu và quyền thực hiện phù hợp. Kiểm thử có thể dùng danh tính giả lập và nguồn thời gian được kiểm soát để kiểm tra biên; không cần thử mật khẩu hàng loạt trên tài khoản thật để chứng minh logic giới hạn.
+Timing and load tests need suitable environments, data, and authorization. Tests can use synthetic identities and controlled clocks to verify boundaries; never run mass password guessing against real accounts to prove throttling logic.
 
-## 12. Truy vết yêu cầu trong vòng đời phát triển
+## 12. Requirement traceability across the development lifecycle
 
-Có thể liên kết yêu cầu theo chuỗi sau:
+Requirements can be traced along these chains:
 
 ```text
-Rủi ro: dò danh sách tài khoản
-  → Yêu cầu: LF-01 và LF-14
-  → Thiết kế: ánh xạ lỗi, đường xác minh, hợp đồng API
-  → Dữ liệu: mã nguyên nhân nội bộ và mã phản hồi công khai
-  → Kiểm thử: so sánh bề mặt phản hồi và đo nhiều mẫu
+Risk: account list enumeration
+  → Requirements: LF-01 and LF-14
+  → Design: error mapping, verification paths, API contract
+  → Data: internal reason codes and public response codes
+  → Testing: response-surface comparison and multi-sample measurement
 
-Rủi ro: thử bằng chứng từ nhiều nút
-  → Yêu cầu: LF-03, LF-06 và LF-10
-  → Thiết kế: bộ đếm dùng chung, cập nhật nguyên tử, giữ chỗ lượt thử
-  → Dữ liệu: cửa sổ, ngân sách, trạng thái thử thách và thời hạn
-  → Kiểm thử: phân phối qua nút, sát ngưỡng và đồng thời
+Risk: probing evidence across multiple nodes
+  → Requirements: LF-03, LF-06, and LF-10
+  → Design: shared counters, atomic updates, attempt reservations
+  → Data: windows, budgets, challenge state, and deadlines
+  → Testing: distributed across nodes, near thresholds, and concurrent
 ```
 
-Khi thêm endpoint đăng nhập, đổi nhà cung cấp danh tính, triển khai thêm vùng, thay quy tắc chuẩn hóa hoặc thay cơ chế phục hồi, cần xác định lại những yêu cầu nào bị ảnh hưởng. Đặc biệt, một giới hạn từng hoạt động đúng ở một nút có thể không còn đúng sau khi mở rộng kiến trúc.
+When adding sign-in endpoints, changing identity providers, deploying extra regions, altering normalization rules, or modifying recovery mechanisms, re-identify affected requirements. Notably, a limit that worked on one node may break when scaling out architecture.
 
-Với đăng nhập qua nguồn danh tính ngoài, cần tách lần thất bại tại nguồn ngoài với lần từ chối tạo phiên tại ứng dụng. Ứng dụng phải xác minh kết quả và ngữ cảnh được trả về; một tham số lỗi hoặc thành công do trình duyệt tự gửi không đủ làm căn cứ cấp phiên. Các giới hạn và phản hồi ở hai phía phải được phối hợp trong phạm vi trách nhiệm đã xác định.
+For external identity sign-ins, separate failures at the external source from session-creation denials at the application. The application must verify returned results and context; a browser-sent error or success parameter does not suffice to issue a session. Limits and responses on both sides must coordinate within defined responsibility boundaries.
 
-Đội vận hành cần biết ngưỡng hiện hành, ai được thay ngưỡng, cách áp dụng thay đổi và dấu vết phê duyệt. Tắt giới hạn trong lúc có sự cố cũng là một thay đổi bảo mật và phải có phạm vi, thời hạn cùng cơ chế khôi phục rõ ràng.
+Operations teams need to know current thresholds, who can adjust them, how changes roll out, and approval trails. Turning off limits during an incident is also a security change requiring clear scope, expiration, and restoration mechanisms.
 
-## 13. Mẫu đặc tả áp dụng cho một luồng đăng nhập
+## 13. Specification template for a sign-in flow
 
-> Khi một lần đăng nhập tại **[endpoint và giai đoạn]** không đạt **[điều kiện xác thực]**, hệ thống phải trả **[hợp đồng phản hồi công khai]** và ghi **[nguyên nhân nội bộ]**. Hệ thống cập nhật **[khóa giới hạn]** theo **[sự kiện được tính]**, với **[ngưỡng và cửa sổ]**. Khi vượt ngưỡng, áp dụng **[hành vi, thời hạn và mức trần]**; yêu cầu bị chặn **[có hoặc không kéo dài hạn chế]**. Trạng thái được đồng bộ trong **[phạm vi triển khai]** và xử lý đồng thời theo **[cơ chế hoặc giới hạn độ vượt]**. Khi phụ thuộc lỗi, thực hiện **[chế độ suy giảm]**. Việc tiếp tục hoặc phục hồi yêu cầu **[bằng chứng và quyền]**, được chứng minh bằng **[ca kiểm thử và sự kiện kiểm toán]**.
+> When a sign-in attempt at **[endpoint and stage]** fails **[authentication condition]**, the system must return **[public response contract]** and log **[internal reason]**. The system updates **[limit key]** on **[counted event]**, with **[threshold and window]**. Upon exceeding the threshold, apply **[action, duration, and ceiling]**; blocked requests **[do or do not extend restriction]**. State is synchronized across **[deployment scope]** and concurrency handled via **[mechanism or overshoot bound]**. When dependencies fail, execute **[degraded mode]**. Continuation or recovery requires **[evidence and permissions]**, proved by **[test cases and audit events]**.
 
-Một đặc tả đầy đủ cần liên kết phản hồi, chống lạm dụng, trạng thái phiên, dữ liệu và phục hồi với cùng mô hình đe dọa. Khi các quyết định này được ghi thành điều kiện cụ thể, nhóm phát triển có thể triển khai, nhóm kiểm thử có thể xác minh và nhóm vận hành có thể giải thích hành vi mà không làm lộ thông tin xác thực.
+A complete specification must tie responses, anti-abuse, session states, data, and recovery to the same threat model. Once these decisions are recorded as concrete conditions, developers can implement, testers can verify, and operators can explain behavior without disclosing authentication details.

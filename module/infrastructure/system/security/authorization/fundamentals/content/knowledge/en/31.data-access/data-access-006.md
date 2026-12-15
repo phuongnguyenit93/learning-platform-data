@@ -1,31 +1,31 @@
-# Service authorization trong truy cập dữ liệu
+# Service authorization in data access
 
-## Mục tiêu bài học
+## Learning objectives
 
-Trong chương **Data access** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, bài này tập trung vào việc **một service có được phép thực hiện thao tác trên dữ liệu thông qua service khác hay không**. Đây là một trường hợp cụ thể của phân quyền theo **chủ thể (subject), hành động (action), tài nguyên (resource) và ngữ cảnh (context)**. Học xong, bạn có thể:
+Within the **Data access** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, this lesson focuses on **whether one service is permitted to perform operations on data through another service**. This is a concrete application of authorization across **subject, action, resource, and context**. After completing it, you will be able to:
 
-- Phân biệt việc xác thực danh tính service với quyết định cấp quyền cho service; nhận diện quyền của chính service và quyền được ủy quyền từ người dùng.
-- Thiết kế kiểm tra quyền theo từng hành động, từng đối tượng dữ liệu và tenant, kể cả khi lời gọi đã đi qua API Gateway hoặc service nội bộ.
-- Đặt điểm thực thi phân quyền tại service sở hữu dữ liệu, phối hợp với chính sách truy cập, truy vấn cơ sở dữ liệu và kiểm toán.
-- Nhận diện các lỗi thường gặp như tin tưởng mạng nội bộ, chuyển tiếp token sai đối tượng nhận, *confused deputy*, IDOR/BOLA và quyền truy cập quá rộng.
-- Viết các ca kiểm thử cho đường đi được phép, bị từ chối và các tình huống đổi ngữ cảnh hoặc hết hiệu lực quyền.
+- Distinguish authenticating a service identity from authorizing a service; distinguish the service's own permissions from permissions delegated on behalf of a user.
+- Design permission checks per action, data object, and tenant, even when a call has already passed through an API Gateway or internal network.
+- Place authorization enforcement at the service owning the data, coordinated with access policies, database queries, and auditing.
+- Recognize common vulnerabilities such as trusting the internal network, forwarding tokens with the wrong audience, *confused deputy*, IDOR/BOLA, and overly broad access scopes.
+- Write test cases for allowed paths, denied paths, context switches, and permission expiration/revocation.
 
-## 1. Service authorization là gì?
+## 1. What is service authorization?
 
-Giả sử hệ thống có ba thành phần:
+Suppose a system has three components:
 
-- **Report Service** tạo báo cáo theo yêu cầu của người dùng.
-- **Invoice Service** sở hữu API đọc hóa đơn và dữ liệu hóa đơn.
-- **Cơ sở dữ liệu hóa đơn** chỉ được Invoice Service truy cập theo quyền đã cấp.
+- **Report Service** generates reports upon user requests.
+- **Invoice Service** owns the invoice-reading APIs and invoice data.
+- **Invoice Database** is accessed only by Invoice Service under granted privileges.
 
-Người dùng đăng nhập vào Report Service. Để tạo báo cáo, Report Service gọi Invoice Service lấy một hóa đơn. Có ít nhất **hai câu hỏi phân quyền độc lập**:
+A user signs in to Report Service. To build a report, Report Service calls Invoice Service to fetch an invoice. There are at least **two independent authorization questions**:
 
-1. Report Service có được gọi thao tác đọc hóa đơn của Invoice Service không?
-2. Người dùng mà Report Service đang phục vụ có được xem **hóa đơn cụ thể** thuộc **tenant cụ thể** đó không?
+1. Is Report Service permitted to invoke Invoice Service's invoice-reading operation?
+2. Is the user whom Report Service is serving permitted to view **that specific invoice** belonging to **that specific tenant**?
 
-Một kết nối TLS thành công, token hợp lệ hoặc việc hai service nằm trong cùng mạng nội bộ chỉ cho biết một phần về **danh tính và tính hợp lệ của lời gọi**. Chúng không tự chứng minh lời gọi được phép đọc hóa đơn.
+A successful TLS connection, a valid token, or both services sitting inside the same internal network only tells you part of the **caller's identity and call validity**. They do not prove the call is authorized to read that invoice.
 
-Một cách mô tả quyết định là:
+One way to express the decision is:
 
 ```text
 Decision = authorize(
@@ -36,44 +36,44 @@ Decision = authorize(
 )
 ```
 
-Kết quả phải là **ALLOW** hoặc **DENY** theo chính sách đang có hiệu lực. Khi thiếu dữ liệu đáng tin cậy để quyết định, hệ thống mặc định **DENY** (*fail closed*).
+The outcome must be **ALLOW** or **DENY** under the active policy. When reliable data is missing to make a decision, the system defaults to **DENY** (*fail closed*).
 
-### Xác thực và phân quyền khác nhau ở đâu?
+### Where do authentication and authorization differ?
 
-| Câu hỏi | Ví dụ | Cơ chế liên quan |
+| Question | Example | Relevant mechanism |
 | --- | --- | --- |
-| **Authentication — ai đang gọi?** | Kết nối đến từ workload mang danh tính `report-service`? | mTLS/workload identity, chữ ký và điều kiện hiệu lực token |
-| **Authorization — được làm gì?** | `report-service` có được gọi `invoice:read`? | Scope, permission, chính sách service-to-service |
-| **Data authorization — trên bản ghi nào?** | Người dùng thuộc tenant A có được đọc hóa đơn `INV-42` của tenant A? | Quyền cấp đối tượng, membership, ownership, tenant filter |
-| **Field authorization — thấy trường nào?** | Báo cáo có được trả về tài khoản ngân hàng của khách hàng? | Field-level policy, projection/masking |
+| **Authentication — who is calling?** | Does the connection come from a workload with identity `report-service`? | mTLS / workload identity, token signature and validity checks |
+| **Authorization — what may it do?** | Is `report-service` allowed to call `invoice:read`? | Scopes, permissions, service-to-service policy |
+| **Data authorization — on which records?** | May a user in tenant A read invoice `INV-42` of tenant A? | Object-level permissions, membership, ownership, tenant filters |
+| **Field authorization — which fields are visible?** | May the report return the customer's bank account? | Field-level policy, projection/masking |
 
-Điểm dễ nhầm: **mTLS là cơ chế xác thực hai đầu kết nối**, không phải một chính sách cho phép mọi hành động. Tương tự, một token có chữ ký đúng nhưng sai `audience`, thiếu quyền hoặc trỏ đến tenant khác vẫn không đủ điều kiện truy cập.
+Common confusion: **mTLS is a mutual connection authentication mechanism**, not a blanket policy allowing every action. Likewise, a validly signed token with the wrong `audience`, missing permissions, or pointing to another tenant is still insufficient for access.
 
-## 2. Hai loại quyền cần phân biệt
+## 2. Two kinds of permissions to distinguish
 
-### 2.1. Quyền của service với tư cách chủ thể
+### 2.1. Permissions of the service as a subject
 
-Một tác vụ định kỳ như **Settlement Worker** đối soát giao dịch có thể hoạt động mà không có người dùng tương tác. Chủ thể ở đây là danh tính workload/service, ví dụ `settlement-worker`. Chính sách cần nói rõ workload đó có thể thực hiện hành động nào và trong phạm vi dữ liệu nào.
+A scheduled job such as **Settlement Worker** reconciling transactions may run without an interactive user. Here, the subject is the workload/service identity, e.g., `settlement-worker`. Policy must specify which actions that workload may perform and over what data scope.
 
-Ví dụ:
+Examples:
 
-| Service gọi | Hành động | Phạm vi có thể được cấp | Không được mặc nhiên suy ra |
+| Calling service | Action | Scope that may be granted | Must NOT be implicitly inferred |
 | --- | --- | --- | --- |
-| `report-service` | `invoice:read` | Hóa đơn người dùng có quyền xem | Quyền chỉnh sửa hoặc xóa hóa đơn |
-| `settlement-worker` | `payment:reconcile` | Giao dịch thuộc lô đối soát được giao | Quyền đọc toàn bộ hồ sơ khách hàng |
-| `notification-service` | `invoice:summary:read` | Thông tin tối thiểu để gửi thông báo | Quyền đọc chi tiết thanh toán |
+| `report-service` | `invoice:read` | Invoices the user is permitted to view | Permission to edit or delete invoices |
+| `settlement-worker` | `payment:reconcile` | Transactions belonging to the assigned reconciliation batch | Permission to read all customer profiles |
+| `notification-service` | `invoice:summary:read` | Minimal fields needed to send notifications | Permission to read full payment details |
 
-Không nên có quy tắc kiểu “mọi service nội bộ đều là admin”. Mỗi workload cần quyền tối thiểu, giới hạn theo hành động, đối tượng và mục đích thực hiện.
+Never adopt a rule like "every internal service is an admin." Each workload needs least privilege, bounded by action, object, and purpose.
 
-### 2.2. Quyền được thực hiện thay mặt người dùng (on-behalf-of)
+### 2.2. Permissions exercised on behalf of a user (on-behalf-of)
 
-Khi Report Service xử lý yêu cầu từ người dùng `u-17`, cần phân biệt:
+When Report Service handles a request from user `u-17`, distinguish:
 
-- **Actor/calling service:** Report Service là thành phần thực sự gửi lời gọi tới Invoice Service.
-- **Effective user:** `u-17` là người có quyền đối với hóa đơn.
-- **Tenant:** tổ chức mà yêu cầu đang thao tác.
+- **Actor/calling service:** Report Service is the component actually sending the call to Invoice Service.
+- **Effective user:** `u-17` is the principal holding rights to the invoice.
+- **Tenant:** the organization the request is operating in.
 
-Một mô hình an toàn đòi hỏi **cả quyền của service gọi lẫn quyền của người dùng đối với dữ liệu đều hợp lệ**:
+A secure model requires **both the calling service's permissions and the user's data permissions to be valid**:
 
 ```text
 ALLOW =
@@ -84,73 +84,73 @@ ALLOW =
   AND required_context_conditions_hold
 ```
 
-Không tự tạo danh tính người dùng từ header `X-User-Id` do service gọi gửi lên. Nếu có yêu cầu ủy quyền, thông tin người dùng và mối quan hệ actor phải được bảo vệ bởi cơ chế đáng tin cậy, chẳng hạn token ủy quyền được nhà phát hành tin cậy cấp cho **đúng service nhận**. Cần kiểm tra cả quyền của actor lẫn quyền của effective user tại điểm nhận.
+Never synthesize a user identity from an `X-User-Id` header sent by a calling service. If delegation is required, user identity and actor relationships must be protected by a trustworthy mechanism, such as a delegation token issued by a trusted issuer specifically for **the receiving service**. Check both the actor's permissions and the effective user's permissions at the receiving boundary.
 
-**Lưu ý:** Service xử lý tác vụ nền không có effective user không phải tự động được hưởng quyền của admin. Đó là **một loại chủ thể riêng** với chính sách riêng.
+**Note:** A service running background jobs without an effective user does not automatically inherit admin privileges. It is **its own distinct subject type** with its own policy.
 
-## 3. Ranh giới tin cậy trong chuỗi gọi service
+## 3. Trust boundaries in a service call chain
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant R as Report Service
     participant I as Invoice Service
     participant P as Policy / Membership
     participant D as Invoice DB
-    U->>R: Yêu cầu báo cáo hóa đơn INV-42
-    Note over R: Kiểm tra yêu cầu tại service đầu vào
-    R->>I: GET /invoices/INV-42 + token đúng audience
-    Note over I: Xác thực caller, kiểm tra quyền service
-    I->>P: Kiểm tra user, permission, tenant, resource
-    P-->>I: ALLOW hoặc DENY
+    U->>R: Request report for invoice INV-42
+    Note over R: Validate request at entry service
+    R->>I: GET /invoices/INV-42 + audience-scoped token
+    Note over I: Authenticate caller, check service permissions
+    I->>P: Check user, permission, tenant, resource
+    P-->>I: ALLOW or DENY
     alt ALLOW
-        I->>D: SELECT có điều kiện invoice_id + tenant_id
-        D-->>I: Dữ liệu thuộc phạm vi được phép
-        I-->>R: Chỉ các trường được phép trả về
-        R-->>U: Báo cáo
+        I->>D: Conditional SELECT with invoice_id + tenant_id
+        D-->>I: Authorized scoped data
+        I-->>R: Only allowed fields returned
+        R-->>U: Report
     else DENY
-        I-->>R: 403 / 404 theo chính sách tiết lộ tài nguyên
+        I-->>R: 403 / 404 per resource-disclosure policy
     end
 ```
 
-Ở mỗi ranh giới service, **service nhận** phải tự quyết định quyền cho thao tác mình cung cấp. Việc API Gateway đã xác thực người dùng không cho phép Invoice Service bỏ qua kiểm tra quyền. Điều này đặc biệt quan trọng nếu Invoice Service còn được gọi bởi worker, scheduler, message consumer hoặc các service khác.
+At each service boundary, **the receiving service** must independently decide authorization for the operations it exposes. The fact that an API Gateway authenticated the user does not let Invoice Service skip authorization checks. This is especially critical if Invoice Service can also be called by workers, schedulers, message consumers, or other services.
 
-Một số cơ chế thường dùng để mang và kiểm tra danh tính:
+Common mechanisms for carrying and verifying identity:
 
-| Cơ chế | Có ích cho | Điều phải kiểm tra thêm |
+| Mechanism | Useful for | What else must be checked |
 | --- | --- | --- |
-| mTLS hoặc workload identity | Xác thực service gọi, bảo vệ kênh | Service đó có quyền gọi **hành động** và **tài nguyên** này không |
-| Service access token | Mang danh tính client và scope/permission được cấp | Chữ ký, issuer, audience, thời hạn, loại token, quyền và ngữ cảnh |
-| Token ủy quyền thay mặt người dùng | Mang danh tính người dùng cùng ngữ cảnh ủy quyền | Actor, người dùng, tenant, phạm vi được ủy quyền, hiệu lực của quyền dữ liệu |
-| Policy Decision Point (PDP) | Ra quyết định dựa trên policy tập trung | Enforcement tại service nhận, dữ liệu đầu vào đáng tin cậy, xử lý khi PDP lỗi |
-| DB grants và Row-Level Security (RLS) | Giới hạn thao tác và hàng dữ liệu ở lớp DB | Danh tính/tenant context đúng, không cho ứng dụng tùy ý mở rộng quyền DB |
+| mTLS or workload identity | Authenticating the calling service, protecting the channel | Whether that service is authorized for this **action** and **resource** |
+| Service access token | Carrying client identity and granted scopes/permissions | Signature, issuer, audience, expiry, token type, permissions, and context |
+| User delegation (on-behalf-of) token | Carrying user identity plus delegation context | Actor, user, tenant, delegated scope, live data-access validity |
+| Policy Decision Point (PDP) | Making centralized policy-based decisions | Enforcement at the receiving service, trusted inputs, handling PDP failures |
+| DB grants and Row-Level Security (RLS) | Limiting operations and rows at the DB layer | Accurate identity/tenant context; never letting apps arbitrarily widen DB privileges |
 
-**Audience là ranh giới quan trọng.** Access token cấp cho Report Service không mặc nhiên hợp lệ tại Invoice Service. Nếu dùng cơ chế ủy quyền qua nhiều service, hãy phát hành/trao đổi token để có audience phù hợp với service đích, cùng scope và actor phù hợp. Không chuyển tiếp tùy tiện token nhận được từ client đến mọi service phía sau.
+**Audience is a critical boundary.** An access token issued for Report Service is not automatically valid at Invoice Service. When delegating across services, mint or exchange tokens for the target service's audience with appropriate scopes and actor claims. Never blindly forward client-supplied tokens to every downstream service.
 
-## 4. Xác định quyền theo action, resource và tenant
+## 4. Determining permissions by action, resource, and tenant
 
-Đối với API `GET /tenants/{tenantId}/invoices/{invoiceId}`, quyết định không thể chỉ dựa trên tên endpoint:
+For `GET /tenants/{tenantId}/invoices/{invoiceId}`, the decision cannot rest solely on the endpoint name:
 
-1. **Subject:** Danh tính service gọi đã được xác thực; nếu có ủy quyền, danh tính người dùng và mối quan hệ ủy quyền hợp lệ.
-2. **Action:** `invoice:read`, phân biệt với `invoice:update`, `invoice:export` hoặc `invoice:delete`.
-3. **Resource:** Hóa đơn được xác định bằng `invoiceId`, có chủ sở hữu, trạng thái, tenant và các trường nhạy cảm.
-4. **Context:** Tenant được yêu cầu, quyền membership hiện hành, mục đích sử dụng, điều kiện nghiệp vụ và phiên bản policy.
+1. **Subject:** Verified calling service identity; if delegated, valid user identity and valid delegation relationship.
+2. **Action:** `invoice:read`, distinct from `invoice:update`, `invoice:export`, or `invoice:delete`.
+3. **Resource:** The invoice identified by `invoiceId`, with owner, status, tenant, and sensitive fields.
+4. **Context:** Requested tenant, active membership, purpose, business conditions, and policy version.
 
-Ví dụ cùng một người dùng có quyền đọc hóa đơn do mình tạo, nhưng không có quyền đọc hóa đơn của đồng nghiệp. Service có scope `invoice:read` vẫn phải bị từ chối nếu effective user không có quyền trên hóa đơn được yêu cầu.
+For example, the same user may read invoices they created, yet not read a colleague's invoices. A service holding the `invoice:read` scope must still be denied if the effective user lacks permission on the requested invoice.
 
-### Phân quyền truy cập dữ liệu phải đi vào truy vấn
+### Data-access authorization must enter the query
 
-Một kiểm tra ở đầu controller như “người dùng có role `member`” là chưa đủ. Truy vấn chỉ tìm theo ID có thể vô tình trả dữ liệu của tenant khác:
+A controller-level check like "the user has role `member`" is insufficient. A query filtering only by ID can inadvertently return another tenant's data:
 
 ```sql
--- Thiếu ràng buộc tenant: dễ dẫn tới truy cập sai phạm vi.
+-- Missing tenant binding: easily leads to out-of-scope access.
 SELECT id, tenant_id, owner_id, amount
 FROM invoices
 WHERE id = $1;
 ```
 
-Tối thiểu, truy vấn phải gắn với tenant đã được xác minh:
+At minimum, the query must bind to the verified tenant:
 
 ```sql
 SELECT id, tenant_id, owner_id, amount
@@ -158,11 +158,11 @@ FROM invoices
 WHERE id = $1 AND tenant_id = $2;
 ```
 
-Tham số `$2` phải đến từ **ngữ cảnh tenant đã được xác thực và cho phép**, không lấy trực tiếp từ một header không đáng tin. Sau khi tìm đối tượng, tiếp tục kiểm tra quyền cấp đối tượng và chỉ trả các trường được phép. Một hệ thống có RLS có thể áp dụng thêm quy tắc tại cơ sở dữ liệu, nhưng vẫn phải gán ngữ cảnh tenant an toàn cho từng kết nối/transaction.
+Parameter `$2` must come from **authenticated and authorized tenant context**, never directly from an untrusted header. After fetching the object, continue checking object-level permissions and return only permitted fields. A system with RLS can add database-layer rules, but must still set tenant context safely per connection/transaction.
 
-## 5. Ví dụ thực thi tại service sở hữu dữ liệu
+## 5. Enforcement example at the data-owning service
 
-Đoạn TypeScript sau minh họa handler của **Invoice Service** được Report Service gọi thay mặt người dùng. Hàm `verifyTrustedAccessToken` đại diện cho thư viện/middleware đã thực hiện đầy đủ việc kiểm tra chữ ký, issuer, audience, thời hạn và định dạng token. `scope` được middleware chuẩn hóa thành danh sách `scopes`. Ví dụ tập trung vào **ủy quyền**, không triển khai cơ chế phát hành token.
+The TypeScript snippet below illustrates an **Invoice Service** handler called by Report Service on behalf of a user. `verifyTrustedAccessToken` represents a library/middleware that fully verifies signature, issuer, audience, expiration, and token format, normalizing `scope` into `scopes`. This example focuses on **authorization**, not token issuance.
 
 ```typescript
 type VerifiedCaller = {
@@ -178,18 +178,18 @@ async function readInvoice(request: Request) {
     audience: "invoice-service"
   });
 
-  // Quyền gọi API của workload/actor.
+  // Workload/actor permission to invoke the API.
   if (caller.clientId !== "report-service" ||
       !caller.scopes.includes("invoice:read")) {
     throw new ForbiddenError();
   }
 
-  // Không chấp nhận tenant trong URL khác tenant đã được ủy quyền.
+  // Reject a URL tenant differing from the authorized tenant.
   if (request.params.tenantId !== caller.tenantId) {
     throw new ForbiddenError();
   }
 
-  // Membership và permission lấy từ nguồn có thẩm quyền hiện hành.
+  // Membership and permissions loaded from live authoritative source.
   const membership = await memberships.findActive(
     caller.userId, caller.tenantId
   );
@@ -197,7 +197,7 @@ async function readInvoice(request: Request) {
     throw new ForbiddenError();
   }
 
-  // Ràng buộc tenant ngay tại truy vấn; dùng tham số để tránh SQL injection.
+  // Bind tenant directly in the query; parameterize to avoid SQL injection.
   const invoice = await db.oneOrNone(
     `SELECT id, tenant_id, owner_id, amount, status
      FROM invoices WHERE id = $1 AND tenant_id = $2`,
@@ -207,7 +207,7 @@ async function readInvoice(request: Request) {
     throw new NotFoundError();
   }
 
-  // Quyền đối tượng: đọc mọi hóa đơn hoặc chỉ hóa đơn của chính mình.
+  // Object permission: read any invoice or only own invoices.
   const mayRead = membership.permissions.has("invoice:read:any") ||
     (membership.permissions.has("invoice:read:own") &&
      invoice.owner_id === caller.userId);
@@ -215,7 +215,7 @@ async function readInvoice(request: Request) {
     throw new ForbiddenError();
   }
 
-  // Chỉ chọn những trường policy cho phép client này nhận.
+  // Select only fields policy allows this client to receive.
   return {
     id: invoice.id,
     amount: invoice.amount,
@@ -224,92 +224,92 @@ async function readInvoice(request: Request) {
 }
 ```
 
-Ở đây, kiểm tra **service scope**, **membership**, **ownership** và **tenant** đều cần thiết. Đây là ví dụ cho luồng có người dùng ủy quyền; tác vụ service-only cần handler/chính sách khác với danh tính workload cùng giới hạn phạm vi riêng, thay vì bỏ qua các bước khi `userId` trống.
+Here, checks on **service scope**, **membership**, **ownership**, and **tenant** are all necessary. This illustrates a user-delegated flow; service-only tasks require a separate handler/policy with workload identity and narrow scope limits, rather than skipping steps when `userId` is empty.
 
-Trong hệ thống thực tế, permission có thể do PDP quyết định thay cho đoạn `membership.permissions`. Khi đó Invoice Service vẫn là **Policy Enforcement Point (PEP)**: service nhận tạo yêu cầu quyết định từ danh tính và dữ liệu đáng tin cậy, gọi PDP, chỉ cho phép truy cập khi nhận **ALLOW** hợp lệ, và mặc định từ chối khi không có quyết định.
+In a real system, permissions may be evaluated by a PDP instead of `membership.permissions`. Invoice Service remains the **Policy Enforcement Point (PEP)**: the receiving service builds a decision request from trusted identity and resource facts, calls the PDP, allows access only on a valid **ALLOW**, and denies by default when no decision is obtained.
 
-### Phân tách các điểm kiểm tra
+### Separation of enforcement checkpoints
 
-| Tầng | Trách nhiệm điển hình | Nếu thiếu sẽ xảy ra |
+| Layer | Typical responsibility | What happens if missing |
 | --- | --- | --- |
-| API Gateway / entry service | Xác thực đầu vào, giới hạn route, throttling | Yêu cầu không hợp lệ có thể vào sâu hệ thống |
-| Service sở hữu dữ liệu | Kiểm tra service gọi, action, user, tenant, quyền đối tượng | Caller nội bộ có thể lợi dụng quyền rộng |
-| Data access / repository | Gắn điều kiện tenant, owner, trạng thái vào truy vấn | Rò rỉ dữ liệu dù controller kiểm tra một phần |
-| Database | DB role tối thiểu, RLS khi phù hợp | Lỗi ở service có thể mở rộng phạm vi truy vấn |
-| Audit / observability | Ghi lại actor, effective user, resource, quyết định | Khó điều tra ai đã lấy dữ liệu và vì sao |
+| API Gateway / entry service | Input validation, route restrictions, throttling | Invalid requests penetrate deep into the system |
+| Data-owning service | Verify calling service, action, user, tenant, object permissions | Internal callers can abuse overly broad privileges |
+| Data access / repository | Embed tenant, owner, and status conditions in queries | Data leaks even if the controller checks partially |
+| Database | Least-privilege DB roles, RLS where appropriate | Service bugs can widen query scope |
+| Audit / observability | Record actor, effective user, resource, decision | Hard to investigate who accessed what data and why |
 
-Không cấp cho mọi service thông tin đăng nhập database với quyền toàn cục. Nếu chỉ Invoice Service sở hữu dữ liệu hóa đơn, Report Service nên đi qua API được cấp quyền của Invoice Service, trừ trường hợp có kiến trúc dữ liệu và chính sách truy cập trực tiếp được thiết kế rõ ràng.
+Never give every service global database credentials. If only Invoice Service owns invoice data, Report Service should call Invoice Service's authorized API unless an explicit data architecture and direct-access policy is designed.
 
-## 6. Tình huống dễ bị khai thác
+## 6. Commonly exploited scenarios
 
-### Confused deputy — service bị lợi dụng để dùng quyền của mình
+### Confused deputy — a service tricked into abusing its own privileges
 
-Report Service có quyền đọc nhiều hóa đơn phục vụ chức năng báo cáo. Một người dùng chỉ được xem hóa đơn `INV-42` nhưng sửa URL thành `INV-99` thuộc người khác. Nếu Invoice Service chỉ kiểm tra “caller là Report Service” rồi trả `INV-99`, Report Service trở thành *confused deputy*: nó dùng quyền rộng của mình để phục vụ yêu cầu người dùng không có quyền.
+Report Service holds permission to read many invoices to build reports. A user only allowed to view `INV-42` modifies the URL to `INV-99`, belonging to someone else. If Invoice Service only checks "is the caller Report Service?" and returns `INV-99`, Report Service becomes a *confused deputy*: it uses its broad privilege to serve an unauthorized user's request.
 
-**Cách phòng:** gắn identity và phạm vi ủy quyền của effective user vào yêu cầu đáng tin cậy; tại Invoice Service kiểm tra quyền của user trên **đúng hóa đơn** trước khi đọc/trả dữ liệu. Không tự suy quyền đối tượng từ quyền được phép gọi API.
+**Prevention:** bind the effective user's identity and delegated scope to a trustworthy request; at Invoice Service, verify the user's permission on **that exact invoice** before reading/returning data. Never infer object permission from permission to call the API.
 
 ### Broken Object Level Authorization (BOLA/IDOR)
 
-Khi API nhận `invoiceId` từ URL, thay đổi `invoiceId` là đủ để thử truy cập hóa đơn khác nếu không có kiểm tra resource/tenant. Kiểm thử phải dùng ít nhất hai user và hai tenant, bao gồm trường hợp cùng tenant khác owner.
+When an API takes `invoiceId` from the URL, changing `invoiceId` suffices to probe other invoices unless resource/tenant checks exist. Tests must involve at least two users and two tenants, including same-tenant different-owner cases.
 
-### Token đúng chữ ký nhưng sai mục đích
+### Validly signed token used for the wrong purpose
 
-Một token dành cho `report-service` không nên được Invoice Service chấp nhận nếu audience không chứa `invoice-service`. Token hết hạn, sai issuer, sai token type hoặc thiếu scope cũng phải bị từ chối trước khi đọc dữ liệu. Nếu quyền bị thu hồi nhanh, cần chiến lược token sống ngắn, kiểm tra trạng thái quyền và/hoặc thu hồi token phù hợp với mức rủi ro.
+A token meant for `report-service` must not be accepted by Invoice Service if its audience omits `invoice-service`. Expired tokens, wrong issuers, wrong token types, or missing scopes must also be rejected before reading data. If rapid revocation is required, pair short-lived tokens with live permission checks and/or token revocation commensurate with risk.
 
-### Queue, event và background job
+### Queues, events, and background jobs
 
-Message consumer xử lý sự kiện `GenerateInvoiceReport` cũng là một entry point. Không coi trường `tenantId`, `requestedBy` hoặc `invoiceId` trong payload là bằng chứng được phép truy cập. Cần xác thực nguồn sự kiện theo kiến trúc hệ thống, xác định workload xử lý, và kiểm tra quyền/phạm vi tại thời điểm thực thi. Job có khả năng chạy chậm phải cân nhắc quyền người dùng đã thay đổi giữa lúc enqueue và lúc xử lý; chính sách cần nêu rõ lúc nào quyết định còn hiệu lực.
+A message consumer handling `GenerateInvoiceReport` is also an entry point. Never treat `tenantId`, `requestedBy`, or `invoiceId` in a payload as proof of authorization. Verify event provenance per system architecture, identify the processing workload, and check permissions/scope at execution time. Long-queued jobs must account for user permissions changing between enqueue and execution; policy must define when a decision remains valid.
 
-### Cache và phân quyền theo thời gian
+### Caching and time-varying permissions
 
-Cache kết quả theo mỗi `invoiceId` mà không đưa tenant/quyền người dùng vào khóa cache có thể trả bản ghi cho người không có quyền. Cache quyết định phân quyền quá lâu có thể giữ quyền đã bị thu hồi. Cần đặt thời gian sống, phạm vi cache và cách làm mất hiệu lực phù hợp; các thao tác nhạy cảm nên kiểm tra trạng thái quyền mới nhất theo yêu cầu nghiệp vụ.
+Caching results solely by `invoiceId` without including tenant/user permissions in the cache key can serve records to unauthorized callers. Caching authorization decisions for too long can preserve revoked access. Set appropriate TTLs, cache scoping, and invalidation; sensitive operations should check live permission state as business policy dictates.
 
-## 7. Audit và phản hồi lỗi
+## 7. Auditing and error responses
 
-Với mỗi quyết định quan trọng, nên ghi **thời điểm, request/correlation ID, caller service, effective user (nếu có), tenant, action, resource identifier, quyết định, mã lý do/policy version**. Bảo vệ log theo mức nhạy cảm; tránh ghi access token, secret, dữ liệu hóa đơn đầy đủ hoặc thông tin cá nhân không cần thiết.
+For every significant decision, log **timestamp, request/correlation ID, calling service, effective user (if present), tenant, action, resource identifier, decision, reason code / policy version**. Protect logs according to sensitivity; avoid logging access tokens, secrets, full invoice contents, or unnecessary personal data.
 
-Phản hồi API nên thống nhất:
+API responses should be consistent:
 
-- **401 Unauthorized:** thiếu hoặc không xác thực được credential phù hợp.
-- **403 Forbidden:** đã xác thực được chủ thể nhưng chủ thể không có quyền.
-- **404 Not Found:** có thể dùng khi tài nguyên không tồn tại hoặc chính sách cố ý không tiết lộ sự tồn tại của tài nguyên ngoài phạm vi; cần hành vi nhất quán để tránh rò rỉ.
+- **401 Unauthorized:** missing or unverifiable credentials.
+- **403 Forbidden:** subject authenticated, but lacks permission.
+- **404 Not Found:** may be used when the resource does not exist or policy intentionally hides out-of-scope resource existence; keep behavior consistent to avoid leaks.
 
-Khi service kiểm tra policy hoặc membership gặp lỗi, không tự động chuyển thành ALLOW. Trả lỗi phù hợp với trạng thái hệ thống và ghi quyết định không thể hoàn tất để xử lý vận hành.
+When the policy or membership service fails, never fail open to ALLOW. Return an error appropriate to system state and log the indeterminate decision for operational handling.
 
-## 8. Ma trận kiểm thử tối thiểu
+## 8. Minimum test matrix
 
-Thiết lập hai tenant **A/B**, hai người dùng **Alice/Bob** trong A và một hóa đơn riêng ở B. Kiểm tra cả quyền của service và quyền của người dùng trên dữ liệu:
+Set up two tenants **A/B**, two users **Alice/Bob** in A, and a private invoice in B. Test both service permissions and user data permissions:
 
-| Trường hợp | Kết quả kỳ vọng |
+| Case | Expected outcome |
 | --- | --- |
-| Caller được cấp `invoice:read`, Alice có quyền trên hóa đơn của Alice trong tenant A | ALLOW; chỉ trả trường được phép |
-| Không có credential hoặc token hết hạn/chữ ký sai | 401, không truy vấn/trả dữ liệu |
-| Token có audience dành cho service khác | 401, không chấp nhận token |
-| Caller hợp lệ nhưng không được cấp hành động `invoice:read` | 403 |
-| Caller hợp lệ, scope đúng, nhưng Alice không có quyền trên hóa đơn của Bob cùng tenant A | DENY (403 hoặc 404 theo chính sách) |
-| Caller hợp lệ, scope đúng, nhưng yêu cầu hóa đơn tenant B khi token/user thuộc tenant A | DENY, không tiết lộ dữ liệu tenant B |
-| Người dùng bị thu hồi membership sau khi token được cấp | DENY theo chiến lược cập nhật quyền đã thiết kế |
-| Worker service-only gọi endpoint vốn bắt buộc ủy quyền người dùng | DENY; không tự nâng thành admin |
-| Consumer xử lý message có `tenantId` bị sửa | DENY khi phạm vi không khớp ngữ cảnh đáng tin cậy |
-| PDP không phản hồi hoặc mất nguồn policy | DENY/fail closed; log để điều tra |
-| Truy vấn hoặc cache trả dữ liệu từ tenant khác | Kiểm thử phải thất bại và phát hiện rò rỉ |
+| Caller granted `invoice:read`; Alice has permission on Alice's invoice in tenant A | ALLOW; return only allowed fields |
+| Missing credentials or expired/invalid-signature token | 401; no query or data returned |
+| Token with audience intended for another service | 401; token rejected |
+| Valid caller lacking `invoice:read` action | 403 |
+| Valid caller, right scope, but Alice lacks permission on Bob's invoice in tenant A | DENY (403 or 404 per policy) |
+| Valid caller, right scope, requesting tenant B invoice while token/user is in tenant A | DENY; disclose no tenant B data |
+| User membership revoked after token issuance | DENY per designed permission freshness strategy |
+| Service-only worker calls endpoint requiring user delegation | DENY; do not auto-elevate to admin |
+| Consumer processes message with tampered `tenantId` | DENY when scope mismatches trusted context |
+| PDP unresponsive or policy source unavailable | DENY / fail closed; log for investigation |
+| Query or cache returns data from another tenant | Test must fail and flag leak |
 
-Nên kiểm thử trực tiếp **Invoice Service** (bỏ qua entry service) và các đường truy cập dữ liệu khác như background jobs, GraphQL resolver, bulk export, search và message handler. Thử cả thay đổi ID bản ghi, đổi tenant, quyền bị thu hồi và hành động có mức đặc quyền cao hơn như export hàng loạt.
+Test **Invoice Service** directly (bypassing the entry service) as well as other data paths like background jobs, GraphQL resolvers, bulk exports, search, and message handlers. Test changing record IDs, switching tenants, revoked permissions, and higher-privilege actions like bulk export.
 
-## 9. Cách tự rà soát một thiết kế
+## 9. How to self-review a design
 
-Trước khi đưa API dữ liệu vào vận hành, hãy trả lời được:
+Before taking a data API live, ensure you can answer:
 
-1. **Ai đang gọi?** Danh tính workload nào đã được kiểm chứng? Có người dùng được ủy quyền không? Token có issuer/audience đúng không?
-2. **Gọi để làm gì?** Action cụ thể nào được phép cho service và effective user? Có scope quá rộng không?
-3. **Dữ liệu nào?** Resource thuộc tenant nào, có owner hoặc điều kiện nghiệp vụ gì, cần giới hạn trường nào?
-4. **Ai thực thi?** Service sở hữu dữ liệu có kiểm tra ở mọi đường truy cập, và truy vấn DB có gắn tenant/điều kiện phù hợp không?
-5. **Nếu thất bại?** Quyết định thiếu dữ liệu hoặc không lấy được policy sẽ DENY thế nào; audit có đủ thông tin để điều tra mà không lộ bí mật không?
+1. **Who is calling?** Which workload identity is verified? Is there a delegated user? Does the token match issuer and audience?
+2. **Calling to do what?** Which specific action is permitted for the service and effective user? Are scopes overly broad?
+3. **Which data?** Which tenant owns the resource, what are the ownership or business conditions, and which fields must be restricted?
+4. **Who enforces?** Does the data-owning service check permissions on every path, and do DB queries apply proper tenant/condition bindings?
+5. **What if something fails?** How do missing facts or unavailable policies DENY; does the audit trail capture enough for investigation without leaking secrets?
 
-### Bài tập vận dụng
+### Applied exercise
 
-Hệ thống có `Export Service` tạo file CSV gồm hóa đơn của một tenant. Export Service được phép gọi Invoice Service với scope `invoice:export`. Người dùng Alice chỉ có quyền xem hóa đơn của chính mình nhưng request gửi `tenantId=A` và `all=true`.
+A system has an `Export Service` that creates a CSV of a tenant's invoices. Export Service is permitted to call Invoice Service with scope `invoice:export`. User Alice may only view her own invoices, yet the request specifies `tenantId=A` and `all=true`.
 
-Hãy xác định các kiểm tra tối thiểu trước khi trả dữ liệu CSV: danh tính và quyền của Export Service; danh tính, membership và quyền export của Alice; ràng buộc tenant; phạm vi hóa đơn theo owner; các trường được phép export; giới hạn khối lượng; kiểm toán. Nếu thiếu quyền `invoice:export:any`, không được coi `all=true` là sự cho phép xuất toàn bộ hóa đơn tenant A.
+Identify the minimum checks required before returning CSV data: Export Service's identity and permission; Alice's identity, membership, and export permission; tenant binding; owner-based invoice scope; exportable fields; volume limits; and auditing. Without `invoice:export:any`, never treat `all=true` as authorization to export all invoices in tenant A.
 
-**Ghi nhớ:** Phân quyền service hiệu quả cần đi qua đủ các lớp **service identity → action permission → user delegation (nếu có) → tenant/object/field policy → enforcement tại service sở hữu dữ liệu và truy vấn**. Đó là cách áp dụng RBAC, ABAC và quyền cấp đối tượng một cách nhất quán trong hệ thống nhiều service.
+**Takeaway:** Effective service authorization must pass through **service identity → action permission → user delegation (if any) → tenant/object/field policy → enforcement at the data-owning service and queries**. That is how RBAC, ABAC, and object-level permissions are applied consistently across a multi-service system.

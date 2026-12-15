@@ -1,113 +1,113 @@
-# Recovery usability — Thiết kế trải nghiệm khôi phục tài khoản dễ dùng và an toàn
- 
-> **Chương:** Trải nghiệm người dùng  
-> **Chủ đề:** Recovery usability
+# Recovery usability — Designing usable and secure account recovery experiences
 
-**Recovery usability** là khả năng giúp người dùng khôi phục quyền truy cập vào tài khoản một cách dễ hiểu, có thể hoàn tất, dễ tiếp cận và an toàn khi họ mất thiết bị, quên password, không còn dùng được authenticator hoặc không thể truy cập recovery channel. Một recovery flow tốt giúp người dùng hiểu mình cần làm gì, biết điều gì sẽ xảy ra tiếp theo và hoàn tất đúng quy trình mà không phải đoán, liên hệ hỗ trợ nhiều lần hoặc vô tình làm giảm bảo mật tài khoản.
+> **Chapter:** User Experience  
+> **Topic:** Recovery usability
 
-Khôi phục tài khoản là một trong những trải nghiệm nhạy cảm nhất của sản phẩm. Người dùng thường thực hiện khi đang căng thẳng, mất thiết bị, đổi số điện thoại, chuyển công việc hoặc không còn truy cập email cũ. Nếu giao diện khó hiểu, họ có thể chọn sai account, gửi nhiều yêu cầu, chia sẻ recovery code với người giả danh support hoặc tạo một authenticator mới trên thiết bị của attacker. Nếu flow quá dễ dãi, recovery trở thành đường vòng yếu hơn login bình thường. Vì vậy, usability và security phải được thiết kế cùng nhau.
+**Recovery usability** is the ability to help users restore access to their account in an understandable, completable, accessible, and secure way when they lose a device, forget a password, can no longer use an authenticator, or lose access to a recovery channel. A good recovery flow helps users understand what they must do, know what happens next, and complete the process properly without guessing, contacting support repeatedly, or accidentally weakening account security.
 
-Bài học thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, kết nối credential, password, MFA, passkey, certificate, token, session, identity linking và account recovery. Người học sẽ thiết kế trải nghiệm recovery theo trạng thái và mức rủi ro, giải thích rõ các bước xác minh, hỗ trợ nhiều thiết bị và phương thức, bảo vệ người dùng khỏi phishing/social engineering, đáp ứng accessibility và đo lường cả tỷ lệ hoàn tất lẫn chất lượng bảo mật.
+Account recovery is one of the most sensitive experiences in a product. Users typically go through it while stressed, after losing a device, changing phone numbers, switching jobs, or losing access to an old email. If the interface is confusing, they may pick the wrong account, submit duplicate requests, share recovery codes with someone impersonating support, or enroll a new authenticator on an attacker’s device. If the flow is too permissive, recovery becomes a weaker backdoor than normal login. Therefore, usability and security must be designed together.
 
-## 1. Kết quả học tập
+This lesson belongs to **SECURITY_AUTHENTICATION_FUNDAMENTALS**, connecting credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Learners will design recovery experiences based on state and risk level, explain verification steps clearly, support multiple devices and methods, protect users from phishing/social engineering, meet accessibility standards, and measure both completion rates and security outcomes.
 
-Sau bài học, người học có thể:
+## 1. Learning Outcomes
 
-1. Giải thích recovery usability và phân biệt usability với việc giảm mức bảo đảm xác thực.
-2. Mô hình hóa hành trình người dùng từ lúc mất quyền truy cập đến khi account được khôi phục.
-3. Thiết kế nội dung, trạng thái, điều hướng và thông báo cho từng loại recovery.
-4. Giúp người dùng chọn đúng account và phương thức đã đăng ký mà không tiết lộ thông tin nhạy cảm.
-5. Thiết kế trải nghiệm cho password reset, MFA recovery, passkey replacement và certificate renewal.
-6. Giải thích TTL, one-time code, cooldown, approval và session revocation bằng ngôn ngữ dễ hiểu.
-7. Hỗ trợ người dùng đa thiết bị, đa tenant, người khuyết tật và người có kết nối mạng hạn chế.
-8. Ngăn recovery flow bị lợi dụng qua enumeration, phishing, social engineering và helpdesk abuse.
-9. Xây dựng thông báo, hướng dẫn self-service và escalation tới support an toàn.
-10. Đo completion, abandonment, recovery time, false rejection, support contact và security outcome.
+After this lesson, learners can:
 
-## 2. Recovery usability là gì?
+1. Explain recovery usability and distinguish usability from lowering authentication assurance.
+2. Model the user journey from losing access to having the account restored.
+3. Design copy, states, navigation, and notifications for each recovery type.
+4. Help users choose the right account and registered method without leaking sensitive information.
+5. Design experiences for password reset, MFA recovery, passkey replacement, and certificate renewal.
+6. Explain TTL, one-time codes, cooldowns, approvals, and session revocation in plain language.
+7. Support multi-device users, multi-tenant users, users with disabilities, and users with limited network connectivity.
+8. Prevent recovery flows from being abused via enumeration, phishing, social engineering, and helpdesk abuse.
+9. Build notifications, self-service guidance, and safe escalation to support.
+10. Measure completion, abandonment, recovery time, false rejection, support contacts, and security outcomes.
 
-Recovery usability là mức độ người dùng có thể hoàn thành quy trình khôi phục đúng mục đích với nỗ lực hợp lý, hiểu được yêu cầu và không mắc lỗi có thể tránh. Nó gồm nhiều yếu tố:
+## 2. What is recovery usability?
 
-- **Discoverability:** người dùng tìm thấy đường khôi phục khi login thất bại;
-- **Comprehension:** hiểu mình đang xác minh điều gì và vì sao;
-- **Learnability:** có thể làm theo hướng dẫn mà không cần biết thuật ngữ bảo mật;
-- **Efficiency:** không phải lặp lại bước hoặc nhập thông tin không cần thiết;
-- **Accessibility:** dùng được với công nghệ hỗ trợ và nhiều khả năng khác nhau;
-- **Error recovery:** hiểu cách xử lý khi mã sai, hết hạn hoặc thiết bị không có sẵn;
-- **Trust:** nhận biết trang và thông báo là chính thức;
-- **Security:** không bị dẫn vào đường tắt làm mất bảo vệ tài khoản.
+Recovery usability is the extent to which users can complete the recovery process as intended with reasonable effort, understand the requirements, and avoid preventable errors. It comprises several factors:
 
-### 2.1. Usability không có nghĩa là bỏ bước xác minh
+- **Discoverability:** users can find the recovery path when login fails;
+- **Comprehension:** they understand what they are verifying and why;
+- **Learnability:** they can follow instructions without knowing security jargon;
+- **Efficiency:** they do not have to repeat steps or enter unnecessary information;
+- **Accessibility:** usable with assistive technologies and diverse abilities;
+- **Error recovery:** they understand how to handle wrong codes, expired codes, or unavailable devices;
+- **Trust:** they recognize pages and notifications as official;
+- **Security:** they are not led down shortcuts that compromise account protection.
 
-Một flow có ít bước nhưng cho phép bất kỳ ai biết email cũng đổi password thì không phải trải nghiệm tốt. Nó chuyển rủi ro sang người dùng và tổ chức. Mục tiêu là làm các bước cần thiết rõ ràng, dễ thực hiện và tương xứng với rủi ro.
+### 2.1. Usability does not mean skipping verification steps
 
-### 2.2. Recovery là một hành trình, không chỉ một form
+A flow with fewer steps that allows anyone knowing an email address to change the password is not a good experience. It shifts risk onto users and the organization. The goal is to make required steps clear, straightforward, and commensurate with risk.
 
-Người dùng cần biết:
-1. Bắt đầu recovery ở đâu;
-2. Hệ thống cần xác minh điều gì;
-3. Phương thức nào có thể sử dụng;
-4. Nếu không còn phương thức đó thì làm gì;
-5. Khi nào có kết quả;
-6. Điều gì thay đổi sau khi khôi phục;
-7. Cách báo cáo nếu họ không yêu cầu recovery.
+### 2.2. Recovery is a journey, not just a form
 
-## 3. Các tình huống người dùng cần recovery
+Users need to know:
+1. Where to start recovery;
+2. What the system needs to verify;
+3. Which methods can be used;
+4. What to do if those methods are no longer available;
+5. When results will arrive;
+6. What changes after recovery;
+7. How to report if they did not request recovery.
 
-Không nên giả định mọi người dùng đều gặp cùng một vấn đề.
+## 3. Scenarios where users need recovery
 
-| Tình huống | Nhu cầu người dùng | UX cần hỗ trợ |
+Do not assume every user encounters the same problem.
+
+| Scenario | User need | UX support required |
 | --- | --- | --- |
-| Quên password | Đặt lại password | Hướng dẫn ngắn, xác minh an toàn |
-| Mất điện thoại | Không dùng được TOTP/push/passkey trên thiết bị | Chọn authenticator dự phòng |
-| Mất security key | Không còn thiết bị chính | Dùng key dự phòng hoặc quy trình recovery |
-| Đổi số điện thoại | Không nhận được SMS | Xác minh bằng factor khác trước khi thay số |
-| Mất email cũ | Không truy cập recovery inbox | Recovery có proofing và hỗ trợ |
-| Thiết bị hỏng | Mất platform authenticator | Dùng thiết bị hoặc key khác |
-| Passkey không đồng bộ | Không tìm thấy credential trên thiết bị mới | Giải thích lựa chọn passkey khác |
-| Tài khoản bị khóa | Không thể login do policy | Giải thích bước xử lý và support path |
-| Account bị nghi compromise | Người dùng cần lấy lại quyền kiểm soát | Recovery an toàn, revoke session/credential |
-| Chuyển tổ chức/tenant | Không còn quyền ở tenant cũ | Phân biệt account identity và membership |
-| Certificate hết hạn | Workload/device không xác thực được | Quy trình renewal/rotation |
-| IdP/SSO outage | Không thể đăng nhập qua federation | Thông báo outage và phương án được phê duyệt |
+| Forgotten password | Reset password | Brief guidance, secure verification |
+| Lost phone | Cannot use TOTP/push/passkey on device | Select backup authenticator |
+| Lost security key | Primary hardware key gone | Use backup key or recovery flow |
+| Changed phone number | Cannot receive SMS | Verify with another factor before changing number |
+| Lost old email | No access to recovery inbox | Recovery with proofing and support |
+| Broken device | Lost platform authenticator | Use another device or key |
+| Passkey not synced | Credential missing on new device | Explain other passkey options |
+| Locked account | Cannot sign in due to policy | Explain remediation steps and support path |
+| Suspected compromise | User needs to regain control | Safe recovery, revoke sessions/credentials |
+| Switched organization/tenant | No longer has access in old tenant | Distinguish account identity and membership |
+| Expired certificate | Workload/device cannot authenticate | Renewal/rotation workflow |
+| IdP/SSO outage | Cannot sign in via federation | Outage notice and approved options |
 
-### 3.1. Phân biệt vấn đề của người dùng và outage
+### 3.1. Distinguish user problems from outages
 
-Nếu identity provider đang ngừng hoạt động, không nên hướng người dùng đi qua password reset như thể họ quên password. Thông báo cần nói rõ hệ thống đang gặp gián đoạn, trạng thái account không bị thay đổi và khi nào nên thử lại nếu có thông tin đáng tin cậy.
+If an identity provider is down, do not funnel users through password reset as if they forgot their password. Notifications should state clearly that the service is experiencing an interruption, account state has not changed, and when to retry if reliable estimates exist.
 
-### 3.2. Không buộc người dùng tự chẩn đoán
+### 3.2. Do not force users to self-diagnose
 
-Tránh thông báo kiểu “authentication context invalid” hoặc “credential binding failure”. Hãy mô tả việc người dùng có thể làm tiếp theo: thử thiết bị đã đăng ký, dùng security key dự phòng hoặc liên hệ support chính thức.
+Avoid messages like “authentication context invalid” or “credential binding failure”. Describe what users can do next: try a registered device, use a backup security key, or contact official support.
 
-## 4. Nguyên tắc thiết kế trải nghiệm recovery
+## 4. Principles for designing recovery experiences
 
-### 4.1. Rõ ràng trước khi yêu cầu hành động
+### 4.1. Be clear before requesting action
 
-Nói ngắn gọn mục đích của bước xác minh, dữ liệu nào sẽ được dùng và điều gì sẽ xảy ra sau đó. Không yêu cầu người dùng nhập mã hoặc quét giấy tờ mà không giải thích lý do.
+Briefly state the purpose of a verification step, what data will be used, and what happens afterward. Never ask users to enter codes or scan identity documents without explaining why.
 
-### 4.2. Một bước, một mục đích
+### 4.2. One step, one purpose
 
-Mỗi màn hình nên có một nhiệm vụ chính: xác định account, chọn phương thức, nhập code, xác minh identity, tạo credential mới hoặc hoàn tất. Tránh trộn nhiều quyết định nhạy cảm trên một màn hình.
+Each screen should have one primary task: identify the account, choose a method, enter a code, verify identity, create a new credential, or finish. Avoid mixing multiple sensitive decisions on a single screen.
 
-### 4.3. Giữ ngữ cảnh
+### 4.3. Preserve context
 
-Cho biết người dùng đang khôi phục loại account nào ở mức an toàn, phương thức đã chọn và tiến trình hiện tại. Không hiển thị toàn bộ email, số điện thoại hoặc thông tin account trước khi được xác minh.
+Show which type of account the user is recovering at a safe level of detail, the chosen method, and current progress. Never display full email addresses, phone numbers, or account details before verification.
 
-### 4.4. Có đường quay lại an toàn
+### 4.4. Provide a safe way back
 
-Người dùng cần sửa lựa chọn sai hoặc chọn phương thức khác. Tuy nhiên, nút quay lại không được làm token cũ có thể dùng lại, bỏ qua cooldown hoặc thay đổi subject của transaction đang mở.
+Users need to fix wrong choices or pick another method. However, going back must never allow old tokens to be reused, bypass cooldowns, or switch the subject of an open transaction.
 
-### 4.5. Tránh ép buộc và tạo áp lực
+### 4.5. Avoid coercion and false urgency
 
-Không dùng countdown gây hoảng sợ hoặc ngôn ngữ đe dọa. Nếu có thời gian chờ vì lý do bảo mật, giải thích mục đích, thời gian dự kiến và cách nhận thông báo.
+Do not use panic-inducing countdowns or threatening language. If a waiting period exists for security reasons, explain its purpose, expected duration, and how updates will arrive.
 
-### 4.6. Không hứa điều hệ thống không đảm bảo
+### 4.6. Do not promise what the system cannot guarantee
 
-Không nói “tài khoản đã an toàn” chỉ vì password vừa được reset. Hãy mô tả chính xác: password đã đổi, session cũ đang được thu hồi hoặc một số thiết bị có thể cần đăng nhập lại.
+Do not claim “your account is now secure” simply because a password was reset. Describe accurately: the password was changed, old sessions are being revoked, or certain devices may need to sign in again.
 
-## 5. Recovery journey và state model
+## 5. Recovery journey and state model
 
-Một recovery flow có thể dùng state machine để mọi trạng thái hiển thị tương ứng với trạng thái server.
+A recovery flow can use a state machine so every displayed state corresponds to server state.
 
 ~~~mermaid
 stateDiagram-v2
@@ -127,7 +127,7 @@ stateDiagram-v2
     Completed --> [*]
 ~~~
 
-Các trạng thái có thể gồm:
+Possible states include:
 - Start;
 - Identifier submitted;
 - Request accepted;
@@ -143,473 +143,473 @@ Các trạng thái có thể gồm:
 - Support review;
 - Denied.
 
-### 5.1. UI phải phản ánh state server
+### 5.1. UI must reflect server state
 
-Không để frontend tự đánh dấu completed khi chỉ mới gửi request. Mỗi bước phải nhận kết quả từ server và xử lý retry/idempotency. Khi reload hoặc đổi thiết bị, người dùng cần khôi phục được tiến trình bằng transaction handle an toàn, không phải token bí mật trong URL dễ bị lộ.
+Never let the frontend mark a flow completed merely upon sending a request. Every step must receive server confirmation and handle retries/idempotency. When reloading or switching devices, users should resume progress via a safe transaction handle rather than a secret token exposed in the URL.
 
-### 5.2. Trạng thái không tiết lộ account existence
+### 5.2. States must not leak account existence
 
-Public response của account tồn tại và không tồn tại có thể cần giống nhau. UI có thể nói: “Nếu thông tin này khớp với tài khoản, chúng tôi sẽ gửi hướng dẫn tới kênh đã đăng ký.” Trạng thái chi tiết chỉ được cung cấp sau khi xác minh đủ mức.
+Public responses for existing and nonexistent accounts may need to be identical. The UI can say: “If these details match an account, we will send instructions to the registered channel.” Detailed states should appear only after sufficient verification.
 
-## 6. Bắt đầu recovery và chọn đúng account
+## 6. Starting recovery and selecting the right account
 
 ### 6.1. Identifier input
 
-Cho biết người dùng có thể nhập email, username hoặc mã tổ chức nào. Chuẩn hóa khoảng trắng và định dạng ở server. Hỗ trợ paste và password manager; không tự sửa dữ liệu theo cách thay đổi ý nghĩa.
+Clarify whether users can enter an email, username, or organization ID. Normalize whitespace and formatting on the server. Support paste and password managers; never alter input in ways that change its meaning.
 
 ### 6.2. Multi-account
 
-Một người có thể có account cá nhân và account công việc, hoặc thuộc nhiều tenant. UX cần giúp họ chọn đúng ngữ cảnh bằng thông tin đã được phép hiển thị, ví dụ tên tổ chức công khai hoặc logo tenant, nhưng không tiết lộ membership riêng tư.
+One person may hold personal and work accounts or belong to multiple tenants. UX should help them pick the right context using permitted public info, such as a public organization name or tenant logo, without exposing private memberships.
 
 ### 6.3. Masked destination
 
-Sau khi xác minh phù hợp, có thể hiển thị gợi ý như email đã che một phần hoặc số điện thoại kết thúc bằng vài chữ số. Không hiển thị gợi ý quá chi tiết cho caller chưa xác thực vì nó tạo account enumeration.
+After appropriate verification, hints such as a partially masked email or the last few digits of a phone number can be shown. Never expose detailed hints to unauthenticated callers because that enables account enumeration.
 
-### 6.4. Account không tìm thấy
+### 6.4. Account not found
 
-Dùng nội dung trung lập và đưa ra hướng dẫn có ích:
-- Kiểm tra lỗi chính tả;
-- Thử identifier khác đã dùng để đăng ký;
-- Kiểm tra domain tổ chức nếu dùng SSO;
-- Liên hệ support qua website/app chính thức.
+Use neutral copy and offer helpful guidance:
+- Check for typos;
+- Try another identifier used during registration;
+- Check organization domain if using SSO;
+- Contact support via the official website/app.
 
-Không khẳng định account không tồn tại nếu privacy policy yêu cầu che trạng thái.
+Never confirm that an account does not exist if privacy policy requires hiding status.
 
-## 7. Lựa chọn phương thức recovery
+## 7. Choosing a recovery method
 
-Hiển thị các phương thức người dùng thực sự đã đăng ký và được policy cho phép. Không gợi ý một factor chưa được xác minh như thể nó thuộc account.
+Display only methods the user actually registered and policy permits. Never suggest an unverified factor as if it belonged to the account.
 
-### 7.1. Thứ tự lựa chọn
+### 7.1. Selection order
 
-Có thể ưu tiên:
-1. Passkey/security key khác đã đăng ký;
-2. Authenticator dự phòng độc lập;
-3. Recovery code;
-4. Factor khác phù hợp với assurance policy;
-5. Identity proofing hoặc support có kiểm soát.
+You can prioritize:
+1. Another registered passkey/security key;
+2. An independent backup authenticator;
+3. Recovery codes;
+4. Other factors aligned with assurance policy;
+5. Identity proofing or controlled support.
 
-Thứ tự chính xác phụ thuộc risk và account class. Admin có thể chỉ được phép dùng phishing-resistant authenticator dự phòng hoặc quy trình break-glass đã phê duyệt.
+The exact order depends on risk and account class. Administrators may be restricted to backup phishing-resistant authenticators or approved break-glass procedures.
 
-### 7.2. Giải thích ưu/nhược điểm
+### 7.2. Explaining trade-offs
 
-Không yêu cầu người dùng hiểu thuật ngữ factor. Có thể nói:
-- “Dùng khóa bảo mật dự phòng đã đăng ký”;
-- “Dùng ứng dụng xác thực trên thiết bị khác”;
-- “Nhập một mã khôi phục bạn đã lưu trước đây”.
+Do not require users to understand factor jargon. You can say:
+- “Use a registered backup security key”;
+- “Use an authenticator app on another device”;
+- “Enter a recovery code you saved earlier”.
 
-Tránh mô tả SMS/email OTP là bảo vệ chống phishing. Không làm người dùng nghĩ mọi phương thức đều an toàn tương đương.
+Avoid describing SMS/email OTP as phishing-resistant. Do not lead users to think all methods are equally secure.
 
-### 7.3. Không có phương thức khả dụng
+### 7.3. No available method
 
-Cung cấp next step rõ ràng: quy trình identity proofing, thời gian xử lý dự kiến, tài liệu cần chuẩn bị nếu có và kênh support chính thức. Không yêu cầu người dùng gửi password, OTP hoặc recovery code cho nhân viên.
+Provide clear next steps: identity proofing process, expected processing time, any required documents, and official support channels. Never ask users to send passwords, OTPs, or recovery codes to staff.
 
 ## 8. Password reset usability
 
-### 8.1. Form password mới
+### 8.1. New password form
 
-- Hiển thị rõ yêu cầu password trước khi nhập;
-- Cho phép paste và password manager;
-- Có nút show/hide password;
-- Dùng autocomplete phù hợp;
-- Báo lỗi cụ thể về yêu cầu chưa đạt, không tiết lộ chính sách bí mật;
-- Không ép thay password nhiều lần vô ích;
-- Không xóa nội dung đã nhập khi lỗi không liên quan;
-- Không ghi password vào analytics hoặc telemetry.
+- Display password requirements clearly before input;
+- Allow paste and password managers;
+- Provide a show/hide password button;
+- Use appropriate autocomplete attributes;
+- Report specific unmet requirements without disclosing secret policies;
+- Do not force pointless repeated password changes;
+- Do not wipe entered content on unrelated errors;
+- Never log passwords in analytics or telemetry.
 
-### 8.2. Password policy dễ hiểu
+### 8.2. Understandable password policy
 
-Nếu hệ thống có yêu cầu độ dài tối thiểu, hiển thị trước khi submit. Tránh yêu cầu tổ hợp ký tự khó nhớ nếu policy không cần. Dùng breached-password screening và kiểm tra phía server; không dựa chỉ vào indicator “strength meter” phía client.
+If a minimum length exists, display it before submission. Avoid hard-to-remember character-composition rules unless policy requires them. Apply breached-password screening and server-side checks; do not rely solely on a client-side “strength meter” indicator.
 
-### 8.3. Sau khi reset
+### 8.3. After the reset
 
-Thông báo rõ:
-- Password đã được thay đổi;
-- Có cần đăng nhập lại trên thiết bị khác không;
-- Session cũ có thể bị kết thúc;
-- MFA/passkey có còn được giữ hay cần kiểm tra;
-- Cách báo cáo nếu người dùng không yêu cầu reset.
+Clearly state:
+- The password has been changed;
+- Whether other devices must sign in again;
+- That old sessions may be terminated;
+- Whether MFA/passkeys remain active or need review;
+- How to report if the user did not request the reset.
 
-Không tự động đăng nhập người dùng vào session có assurance cao hơn proof vừa thực hiện.
+Never automatically sign the user into a session carrying higher assurance than the proof just completed.
 
-## 9. Passkey và security key recovery usability
+## 9. Passkey and security key recovery usability
 
-Passkey có thể được đồng bộ giữa thiết bị hoặc gắn với thiết bị/security key cụ thể. UX cần giúp người dùng hiểu sự khác biệt đủ để chọn đúng.
+Passkeys may sync across devices or remain bound to a specific device/security key. UX must help users understand the distinction well enough to choose properly.
 
-### 9.1. Mất một thiết bị
+### 9.1. Losing one device
 
-Nếu người dùng còn thiết bị khác có passkey, hướng dẫn thử thiết bị đó. Nếu dùng security key dự phòng, giải thích cách kết nối USB/NFC/Bluetooth tùy nền tảng mà không yêu cầu cài phần mềm không cần thiết.
+If the user still has another device with a passkey, guide them to try that device. If using a backup security key, explain how to connect via USB/NFC/Bluetooth per platform without requiring unnecessary software installs.
 
-### 9.2. Không tìm thấy passkey
+### 9.2. Passkey not found
 
-Thông báo nên tránh khẳng định passkey đã bị xóa. Có thể credential đang nằm trong profile trình duyệt, tài khoản sync khác hoặc thiết bị khác. Đưa ra các bước kiểm tra:
-- Đúng browser/profile;
-- Đúng account đồng bộ;
-- Thiết bị có hỗ trợ passkey;
-- Bluetooth/nearby device nếu flow cross-device yêu cầu;
-- Security key dự phòng.
+Messages should avoid asserting the passkey was deleted. The credential might reside in another browser profile, a different sync account, or another device. Provide checklist steps:
+- Correct browser/profile;
+- Correct sync account;
+- Device supports passkeys;
+- Bluetooth/nearby device if cross-device flow requires it;
+- Backup security key.
 
-### 9.3. Thêm passkey mới
+### 9.3. Adding a new passkey
 
-Chỉ sau khi recovery proof đạt policy. Màn hình nên:
-- Giải thích passkey sẽ được dùng để đăng nhập;
-- Yêu cầu đặt tên thiết bị dễ nhận biết;
-- Cho biết có thể quản lý/gỡ credential ở đâu;
-- Thông báo khi enrollment hoàn tất;
-- Hướng dẫn lưu phương thức dự phòng.
+Only after recovery proof satisfies policy. The screen should:
+- Explain the passkey will be used to sign in;
+- Ask for a recognizable device name;
+- Show where credentials can be managed/removed;
+- Confirm when enrollment finishes;
+- Prompt saving backup methods.
 
-### 9.4. Thu hồi passkey đã mất
+### 9.4. Revoking a lost passkey
 
-Giải thích rằng hệ thống có thể vô hiệu hóa credential phía server, nhưng không nhất thiết xóa private key khỏi thiết bị đã mất. Người dùng cần biết credential đó sẽ không còn được chấp nhận cho account và cần xem xét bảo mật account đồng bộ nếu passkey được sync.
+Explain that the system can disable the credential server-side, though it cannot necessarily erase the private key from a lost device. Users need to know the credential will no longer be accepted by the account and should review security on their sync account if the passkey was synced.
 
 ## 10. MFA recovery usability
 
 ### 10.1. TOTP
 
-Hướng dẫn kiểm tra đúng account trong authenticator app, đồng hồ thiết bị và mã hiện tại. Không yêu cầu người dùng gửi ảnh QR/secret cho support. Nếu mã hết hạn, cho biết cần dùng mã mới và tránh đếm sai nhiều lần do người dùng bấm submit liên tục.
+Guide users to check the right account in their authenticator app, device clock accuracy, and current code. Never ask users to send QR/secret screenshots to support. If a code expires, instruct them to use a fresh code and avoid counting multiple rapid clicks as repeated failures.
 
 ### 10.2. Push MFA
 
-Nói rõ challenge nào đang được yêu cầu và khuyến khích từ chối nếu người dùng không khởi tạo login. Nếu có number matching, trình bày mã trên màn hình login và yêu cầu chọn đúng số trên thiết bị. Không gửi prompt lặp không giới hạn.
+Clearly state which challenge is pending and encourage denying if the user did not initiate login. If number matching is used, display the number on the sign-in screen and require selecting the matching number on the device. Never send unlimited repeated prompts.
 
-### 10.3. Recovery code
+### 10.3. Recovery codes
 
-- Giải thích đây là mã dùng một lần;
-- Cho phép paste và nhập có/không có dấu phân cách theo format;
-- Không tự lưu mã vào clipboard hoặc telemetry;
-- Cảnh báo không chia sẻ với support;
-- Cho biết code đã dùng không thể dùng lại;
-- Sau recovery, hướng dẫn tạo bộ code mới nếu policy yêu cầu.
+- Explain these are one-time-use codes;
+- Allow pasting and entering with or without formatting separators;
+- Never auto-copy codes to the clipboard or telemetry;
+- Warn against sharing with support;
+- State that used codes cannot be reused;
+- After recovery, prompt generating a fresh set if policy requires.
 
-### 10.4. Thay factor
+### 10.4. Replacing factors
 
-Trước khi gỡ factor cũ, người dùng cần hiểu factor mới đã được kiểm tra và account sẽ còn phương thức truy cập nào. Không cho xóa factor cuối cùng trước khi một phương thức thay thế hợp lệ được xác minh, trừ quy trình recovery được kiểm soát.
+Before removing an old factor, users must see that the new factor was verified and which access methods remain on the account. Never allow removing the last factor before a valid replacement is verified, except under controlled recovery procedures.
 
-## 11. Recovery cho certificate và smart card
+## 11. Recovery for certificates and smart cards
 
-Certificate thường được quản lý bởi tổ chức hoặc PKI, vì vậy trải nghiệm có thể khác password reset.
+Certificates are typically managed by an organization or PKI, so the experience differs from password resets.
 
-Người dùng cần biết:
-- Certificate nào hết hạn hoặc không còn được chấp nhận;
-- Thiết bị/card nào cần thao tác;
-- Có cần liên hệ IT/PKI administrator không;
-- Có thể tiếp tục công việc nào trong lúc chờ;
-- Certificate mới được cấp và cài đặt ở đâu;
-- Certificate cũ bị revoke khi nào.
+Users need to know:
+- Which certificate expired or is no longer accepted;
+- Which device/card requires action;
+- Whether they must contact an IT/PKI administrator;
+- Which work can continue while waiting;
+- Where the new certificate is issued and installed;
+- When the old certificate is revoked.
 
-Không hướng người dùng bỏ qua certificate warning hoặc cài CA không rõ nguồn. Với smart card, hướng dẫn phải hỗ trợ người dùng kiểm tra reader, middleware và PIN lockout mà không tiết lộ PIN.
+Never instruct users to bypass certificate warnings or install untrusted CAs. For smart cards, guidance must help users check readers, middleware, and PIN lockouts without exposing PINs.
 
-## 12. Recovery cho SSO và tài khoản liên kết
+## 12. Recovery for SSO and linked accounts
 
-Người dùng SSO có thể không có password cục bộ trong ứng dụng. UX cần hướng họ tới IdP đúng và phân biệt lỗi ứng dụng với lỗi danh tính tổ chức.
+SSO users may have no local password in the application. UX must route them to the right IdP and distinguish application errors from organizational identity issues.
 
 ### 12.1. SSO discovery
 
-Nếu domain dùng SSO, nói rõ người dùng cần đăng nhập qua identity provider của tổ chức. Không hiển thị issuer hoặc tenant riêng tư cho người không được phép biết.
+If a domain uses SSO, state clearly that users must sign in via their organization’s identity provider. Do not expose private issuers or tenants to unauthorized viewers.
 
 ### 12.2. Account linking
 
-Nếu external identity đã liên kết với account khác, không hướng dẫn người dùng tạo account mới rồi merge tự động. Cần xác minh quyền kiểm soát cả hai identity và chuyển sang support flow nếu mapping có xung đột.
+If an external identity is already linked to another account, never tell users to create a new account and auto-merge. Require verifying control of both identities and route conflicting mappings to a support workflow.
 
-### 12.3. Khi IdP outage
+### 12.3. During an IdP outage
 
-Thông báo trạng thái dịch vụ nếu đã được xác nhận. Tránh yêu cầu reset password cục bộ khi account được quản lý hoàn toàn bởi IdP. Cho biết dữ liệu và account không bị xóa chỉ vì IdP tạm thời không khả dụng.
+Report service status once confirmed. Avoid prompting for a local password reset when the account is fully managed by the IdP. Reassure users that their data and account have not been deleted just because the IdP is temporarily unavailable.
 
-## 13. Recovery cho nhiều tenant và nhiều vai trò
+## 13. Recovery for multiple tenants and multiple roles
 
-Một principal có thể là học viên ở tenant A và giảng viên ở tenant B. Recovery cần khôi phục danh tính gốc và giữ đúng membership/role.
+A principal may be a student in tenant A and an instructor in tenant B. Recovery must restore the root identity while preserving exact memberships/roles.
 
-### 13.1. Tách account identity và tenant membership
+### 13.1. Separate account identity from tenant membership
 
-Không yêu cầu người dùng tạo account mới cho mỗi tenant nếu kiến trúc hỗ trợ một principal nhiều membership. Sau recovery, tenant membership vẫn phải được kiểm tra theo trạng thái hiện tại.
+Do not force users to create separate accounts per tenant if architecture supports one principal with multiple memberships. After recovery, tenant memberships must still be checked against current state.
 
-### 13.2. Hướng dẫn chọn tổ chức
+### 13.2. Guidance for selecting an organization
 
-Nếu người dùng chọn tenant, chỉ hiển thị lựa chọn mà policy cho phép. Không dùng tenant selector làm bằng chứng identity. Khi không tìm thấy tenant, hướng dẫn kiểm tra organization slug hoặc liên hệ admin chính thức.
+If users select a tenant, show only options allowed by policy. Never use a tenant selector as identity proof. When a tenant is not found, guide users to verify the organization slug or contact an official admin.
 
-### 13.3. Support có scope
+### 13.3. Scoped support
 
-Support tenant A không được xem recovery detail của tenant B nếu không có quyền. UI support cần hiển thị tenant context rõ ràng, purpose và approval state để tránh reset nhầm người.
+Support for tenant A must not view recovery details for tenant B without authorization. Support UIs must show explicit tenant context, purpose, and approval state to prevent resetting the wrong person.
 
-## 14. Error handling và hướng dẫn tiếp tục
+## 14. Error handling and continuation guidance
 
-Một thông báo lỗi hữu ích trả lời ba câu hỏi: điều gì vừa xảy ra, người dùng có thể làm gì tiếp theo và có ảnh hưởng gì tới account không.
+A helpful error message answers three questions: what happened, what the user can do next, and whether the account was affected.
 
-| Tình huống | Nội dung UX gợi ý |
+| Situation | Suggested UX copy |
 | --- | --- |
-| Mã sai | “Mã này chưa đúng. Kiểm tra và thử lại bằng mã mới nhất.” |
-| Mã hết hạn | “Mã đã hết hạn. Yêu cầu mã mới để tiếp tục.” |
-| Mã đã dùng | “Mã này đã được sử dụng. Nếu bạn không thực hiện thao tác đó, hãy liên hệ support chính thức.” |
-| Gửi yêu cầu quá nhanh | “Bạn đã gửi nhiều yêu cầu. Chờ một lúc rồi thử lại.” |
-| Provider outage | “Dịch vụ xác minh đang tạm thời gián đoạn. Thử lại sau hoặc xem trạng thái dịch vụ.” |
-| Không có factor phù hợp | “Không dùng được các phương thức hiện có? Bắt đầu quy trình xác minh hỗ trợ.” |
-| Recovery đang chờ | “Yêu cầu đang được xem xét. Chúng tôi sẽ thông báo khi có cập nhật.” |
-| Account bị suspend | “Không thể hoàn tất yêu cầu tự phục vụ. Hãy liên hệ kênh hỗ trợ của tổ chức.” |
+| Wrong code | “That code is incorrect. Check and try again with the latest code.” |
+| Expired code | “The code has expired. Request a new code to continue.” |
+| Already used code | “This code has already been used. If you did not perform that action, contact official support.” |
+| Requests too fast | “You have submitted multiple requests. Wait a moment and try again.” |
+| Provider outage | “The verification service is temporarily unavailable. Try again later or check service status.” |
+| No suitable factor | “Unable to use your existing methods? Start assisted verification.” |
+| Recovery pending | “Your request is under review. We will notify you when there is an update.” |
+| Suspended account | “Unable to complete self-service request. Contact your organization’s support channel.” |
 
-Các câu trên là ví dụ; response công khai cần tuân thủ account enumeration policy. Không tiết lộ account existence, recovery channel hoặc suspension reason cho caller chưa xác thực.
+These phrases are examples; public responses must obey the account enumeration policy. Never leak account existence, recovery channels, or suspension reasons to unauthenticated callers.
 
 ### 14.1. Preserve progress
 
-Nếu mã hết hạn, không bắt người dùng nhập lại identifier và bắt đầu từ đầu nếu transaction vẫn còn hợp lệ. Nếu transaction hết hạn, giải thích rằng cần bắt đầu yêu cầu mới.
+If a code expires, do not force users to re-enter their identifier and restart from the beginning while the transaction remains valid. If the transaction expires, explain that a new request must be started.
 
-### 14.2. Không đổ lỗi cho người dùng
+### 14.2. Do not blame the user
 
-Tránh “Bạn đã làm sai”. Dùng câu mô tả trạng thái và next step. Hạn chế thuật ngữ nội bộ như nonce, RP ID, assertion, token audience trong giao diện thông thường.
+Avoid “You did it wrong”. Describe status and next steps. Minimize internal jargon like `nonce`, `RP ID`, `assertion`, or `token audience` in standard interfaces.
 
-## 15. Notification và xây dựng niềm tin
+## 15. Notifications and building trust
 
-Recovery notification giúp người dùng nhận biết hành động hợp lệ và phát hiện yêu cầu trái phép.
+Recovery notifications help users recognize legitimate actions and spot unauthorized requests.
 
-### 15.1. Nội dung notification
+### 15.1. Notification contents
 
-Thông báo nên nêu:
-- Loại thay đổi: password reset, passkey added, MFA removed;
-- Thời điểm;
-- Thiết bị hoặc vị trí gần đúng nếu policy cho phép;
-- Hành động người dùng có thể làm nếu không yêu cầu;
-- Link tới website/app chính thức được xác minh;
-- Cảnh báo không chia sẻ OTP/recovery code.
+Notifications should state:
+- Type of change: password reset, passkey added, MFA removed;
+- Timestamp;
+- Approximate device or location if policy allows;
+- Action the user can take if they did not request it;
+- Link to the verified official website/app;
+- Warning never to share OTPs/recovery codes.
 
-### 15.2. Không gửi secret trong notification
+### 15.2. Never send secrets in notifications
 
-Không gửi password, OTP hoặc recovery code trong email/chat support. Link recovery cần TTL, one-time use, purpose binding và tránh rò qua analytics/referrer.
+Never send passwords, OTPs, or recovery codes in support emails or chats. Recovery links require TTL, one-time use, purpose binding, and protection against leakage via analytics/referrers.
 
-### 15.3. Kênh notification
+### 15.3. Notification channels
 
-Nếu email chính là kênh bị mất hoặc nghi compromise, không gửi thông báo duy nhất tới đó. Dùng các kênh đã xác minh khác theo policy, chẳng hạn session đang hoạt động, authenticator đã đăng ký hoặc thông báo tới admin/owner.
+If the primary email is lost or suspected compromised, do not send notifications solely to that address. Use other verified channels per policy, such as active sessions, registered authenticators, or alerts to admins/owners.
 
-### 15.4. Chống phishing trong notification
+### 15.4. Phishing defense in notifications
 
-Dùng sender/domain nhất quán, không yêu cầu người dùng trả lời email bằng secret, không yêu cầu gọi số điện thoại không công bố. Link nên dẫn tới domain chính thức; hướng dẫn người dùng tự mở app/site nếu không chắc.
+Use consistent senders/domains, never ask users to reply to emails with secrets, and never instruct them to call unpublished phone numbers. Links should point to the official domain; encourage users to open the app/site themselves if uncertain.
 
-## 16. Helpdesk và assisted recovery usability
+## 16. Helpdesk and assisted recovery usability
 
-Self-service không phải lúc nào cũng đủ. Một số người mất mọi factor hoặc gặp vấn đề accessibility cần support. Assisted recovery phải dễ dùng cho người hợp lệ và khó bị social engineer.
+Self-service is not always enough. Some users lose all factors or encounter accessibility barriers and need support. Assisted recovery must be usable for legitimate users and resistant to social engineering.
 
-### 16.1. Hướng dẫn support
+### 16.1. Support guidance
 
-- Cho biết kênh support chính thức;
-- Nêu thông tin cần chuẩn bị nhưng không yêu cầu secret;
-- Giải thích thời gian xử lý và trạng thái case;
-- Cho phép theo dõi case bằng reference không tiết lộ dữ liệu;
-- Hướng dẫn báo cáo nếu không phải người yêu cầu.
+- State official support channels;
+- List info to prepare without asking for secrets;
+- Explain processing time and case status;
+- Allow tracking cases via references that do not leak data;
+- Instruct how to report unrequested actions.
 
-### 16.2. Những gì support không được yêu cầu
+### 16.2. What support must never request
 
-- Password hiện tại;
+- Current password;
 - OTP/TOTP;
-- Recovery code;
-- Private key;
-- Toàn bộ session cookie hoặc token;
-- Ảnh chụp QR enrollment chứa secret.
+- Recovery codes;
+- Private keys;
+- Full session cookies or tokens;
+- Enrollment QR screenshots containing secrets.
 
-### 16.3. Quy trình support
+### 16.3. Support workflow
 
-Support cần thấy đúng principal, tenant, case và quyền được cấp. High-risk recovery có thể cần approval/dual control, cooldown và notification. UI phải phân biệt requester, verifier và approver; không cho agent vô tình tự phê duyệt yêu cầu của mình.
+Support must see the exact principal, tenant, case, and granted permissions. High-risk recovery may require approval/dual control, cooldowns, and notifications. UI must separate requester, verifier, and approver; never allow agents to accidentally self-approve their own requests.
 
-### 16.4. Không hứa bỏ qua kiểm soát
+### 16.4. Never promise bypassing controls
 
-Nếu recovery cần review hoặc cooldown, giải thích lý do và thời gian dự kiến. Không hứa “support có thể mở ngay” khi policy không cho phép.
+If recovery requires review or cooldown, explain why and the expected timeline. Never promise “support can unlock it right away” when policy prohibits it.
 
-## 17. Accessibility và inclusive recovery
+## 17. Accessibility and inclusive recovery
 
-Recovery thường được thực hiện trong hoàn cảnh bất lợi: thiết bị mất, kết nối yếu, người dùng không thể nghe hoặc nhìn rõ, hoặc cần công nghệ hỗ trợ.
+Recovery often happens under adverse conditions: lost devices, weak connectivity, difficulty hearing or seeing, or reliance on assistive technology.
 
-### 17.1. Keyboard và screen reader
+### 17.1. Keyboard and screen reader
 
-- Tất cả control có label;
-- Focus order hợp lý;
-- Error được liên kết với field;
-- Trạng thái async được thông báo cho assistive technology;
-- Không chỉ dùng màu để biểu thị thành công/thất bại;
-- Focus được chuyển tới lỗi đầu tiên phù hợp;
-- Có thể hoàn thành bằng keyboard.
+- All controls have labels;
+- Logical focus order;
+- Errors bound to fields;
+- Async states announced to assistive technology;
+- Never rely solely on color to signal success/failure;
+- Focus moves appropriately to the first error;
+- Flow completable via keyboard.
 
-### 17.2. Captcha và challenge
+### 17.2. CAPTCHA and challenges
 
-Nếu dùng CAPTCHA, cung cấp phương án thay thế có thể tiếp cận. Không đặt CAPTCHA thành rào cản duy nhất cho người khuyết tật. Risk challenge phải có fallback hỗ trợ và không tạo oracle theo account existence.
+If using CAPTCHA, provide accessible alternatives. Never make CAPTCHA an impassable barrier for people with disabilities. Risk challenges must have supported fallbacks and must not create an account-existence oracle.
 
-### 17.3. Mã xác minh
+### 17.3. Verification codes
 
-- Hỗ trợ paste và autofill;
-- Cho phép đọc mã bằng screen reader;
-- Không bắt buộc nhập từng chữ số nếu điều đó làm giảm khả năng tiếp cận;
-- Không dùng màu hoặc animation làm tín hiệu duy nhất;
-- Cho biết thời gian còn lại bằng text;
-- Cho phép yêu cầu mã mới theo rate limit.
+- Support paste and autofill;
+- Allow codes to be read by screen readers;
+- Do not force digit-by-digit entry if it harms accessibility;
+- Do not use color or animations as the sole cue;
+- State remaining time in text;
+- Allow requesting new codes subject to rate limits.
 
-### 17.4. Ngôn ngữ đơn giản
+### 17.4. Plain language
 
-Dùng câu ngắn, tránh jargon và giải thích từ viết tắt khi cần. Bản dịch cần giữ nguyên ý nghĩa bảo mật, không dịch “recovery code” thành password hoặc “passkey” thành mã OTP.
+Use short sentences, avoid jargon, and explain acronyms when needed. Translations must preserve security meaning—never translate “recovery code” as password or “passkey” as OTP code.
 
-## 18. Mobile, cross-device và offline considerations
+## 18. Mobile, cross-device, and offline considerations
 
 ### 18.1. Mobile
 
-- Hỗ trợ deep link an toàn và app link đã xác minh;
-- Không để token recovery lộ trong analytics hoặc crash report;
-- Giữ trạng thái khi app chuyển background;
-- Không yêu cầu người dùng copy secret giữa các app nếu có cách an toàn hơn;
-- Xử lý app bị đóng hoặc network timeout bằng transaction state.
+- Support secure deep links and verified app links;
+- Never leak recovery tokens in analytics or crash reports;
+- Preserve state when the app moves to background;
+- Avoid forcing users to copy secrets between apps if safer paths exist;
+- Handle app termination or network timeouts via transaction state.
 
-### 18.2. Cross-device passkey
+### 18.2. Cross-device passkeys
 
-Khi dùng điện thoại để xác thực cho laptop, giải thích rõ thiết bị nào đang yêu cầu và người dùng cần xác nhận đúng website. Không chỉ hiển thị QR mà không nói mục đích. Cross-device flow phải kiểm tra RP/origin và challenge phía server.
+When using a phone to authenticate for a laptop, clearly state which device is requesting and which website the user is confirming. Do not display a bare QR code without stating its purpose. Cross-device flows must validate RP/origin and challenges server-side.
 
 ### 18.3. Offline
 
-Một số recovery step cần kết nối server để tiêu thụ token hoặc revoke credential. Nếu offline, UI nên nói rõ thao tác chưa hoàn tất và không tuyên bố account đã được khôi phục. Không cache recovery token hoặc secret lâu dài để “hỗ trợ offline”.
+Some recovery steps require server connectivity to consume tokens or revoke credentials. When offline, the UI should state clearly that the action is incomplete and never claim the account was recovered. Never cache recovery tokens or secrets long-term for “offline support”.
 
-### 18.4. Kết nối yếu
+### 18.4. Weak connections
 
-Cho biết request đang xử lý, tránh gửi lại nhiều lần và dùng idempotency ở server. Nếu timeout, hướng dẫn kiểm tra trạng thái trước khi tạo recovery request mới.
+Indicate when requests are in flight, prevent duplicate submissions, and enforce idempotency on the server. On timeout, instruct checking status before creating a new recovery request.
 
-## 19. Thời gian chờ, cooldown và trạng thái pending
+## 19. Waiting periods, cooldowns, and pending states
 
-Một số recovery có cooldown nhằm giảm nguy cơ takeover. UX phải giải thích rõ để người dùng không nghĩ hệ thống bị treo.
+Some recoveries apply cooldowns to reduce takeover risk. UX must explain this clearly so users do not think the system is frozen.
 
-### 19.1. Cách trình bày cooldown
+### 19.1. Presenting cooldowns
 
-- Lý do bảo mật ở mức phù hợp;
-- Thời điểm có thể tiếp tục;
-- Kênh nhận cập nhật;
-- Điều gì người dùng nên và không nên làm;
-- Cách báo cáo nếu yêu cầu không phải của họ.
+- Security rationale at an appropriate level;
+- When the flow can continue;
+- Channel for receiving updates;
+- What users should and should not do;
+- How to report if the request is not theirs.
 
-Không hiển thị countdown có thể bị dùng để xác định trạng thái account cho caller chưa xác thực.
+Do not display countdowns that reveal account status to unauthenticated callers.
 
-### 19.2. Không tạo cảm giác bị bỏ rơi
+### 19.2. Avoid leaving users feeling abandoned
 
-Nếu yêu cầu cần manual review, cung cấp case reference, trạng thái và SLA dự kiến. Nếu SLA thay đổi, gửi update. Tránh yêu cầu người dùng gửi lại giấy tờ hoặc tạo case mới liên tục.
+If a request requires manual review, provide a case reference, status, and expected SLA. Send updates if the SLA changes. Avoid making users repeatedly re-upload documents or open duplicate cases.
 
-### 19.3. Cancel recovery
+### 19.3. Cancelling recovery
 
-Cho phép người dùng hủy yêu cầu chưa hoàn tất khi phù hợp. Hủy phải revoke transaction/token và ghi audit. Không để một link đã hủy vẫn dùng được.
+Allow users to cancel incomplete requests when appropriate. Cancellation must revoke transactions/tokens and create an audit record. Never leave a cancelled link usable.
 
-## 20. Privacy và account enumeration trong UX
+## 20. Privacy and account enumeration in UX
 
-Một UX tốt không tiết lộ account existence cho người chưa xác minh.
+Good UX never exposes account existence to unverified callers.
 
-### 20.1. Response chung
+### 20.1. Generic responses
 
-Ví dụ: “Nếu thông tin này khớp với tài khoản, chúng tôi sẽ gửi hướng dẫn tới kênh đã đăng ký.” Thông điệp nên nhất quán cho account tồn tại/không tồn tại nếu threat model yêu cầu.
+Example: “If these details match an account, we will send instructions to the registered channel.” Messaging should remain consistent across existing and nonexistent accounts if the threat model requires it.
 
-### 20.2. Masking đúng thời điểm
+### 20.2. Timely masking
 
-Chỉ hiển thị masked email/phone sau khi user đạt bước xác minh phù hợp. Không hiển thị nhiều chữ số hoặc ký tự đủ để đoán danh tính.
+Display masked email/phone only after the user passes an appropriate verification step. Never reveal enough digits or characters to guess the identity.
 
-### 20.3. Side channel
+### 20.3. Side channels
 
-UX cần được kiểm tra cùng API: status code, timing, redirect, response shape, CAPTCHA, rate limit và notification side effect. Giao diện chung nhưng API trả field account_exists vẫn là enumeration.
+UX must be tested alongside APIs: status codes, timing, redirects, response shapes, CAPTCHAs, rate limits, and notification side effects. Generic UI copy backed by an API returning `account_exists` is still enumeration.
 
 ### 20.4. Privacy by design
 
-Không đưa identifier, recovery status, device details hoặc proofing artifact vào analytics event thô. Dùng event code và reference đã giảm thiểu; giới hạn retention và quyền truy cập.
+Never place identifiers, recovery statuses, device details, or proofing artifacts inside raw analytics events. Use minimized event codes and references; restrict retention and access permissions.
 
-## 21. Content design và microcopy
+## 21. Content design and microcopy
 
-Microcopy là một phần của security control vì nó định hướng hành vi người dùng.
+Microcopy is part of security control because it shapes user behavior.
 
-### 21.1. Cấu trúc thông báo
+### 21.1. Message structure
 
-Một thông báo tốt thường gồm:
-1. Trạng thái hiện tại;
-2. Hành động tiếp theo;
-3. Hệ quả hoặc thời gian cần biết;
-4. Kênh trợ giúp chính thức.
+A good message usually contains:
+1. Current state;
+2. Next action;
+3. Consequences or timing to know;
+4. Official help channel.
 
-Ví dụ:
+Example:
 
-**Trạng thái:** “Yêu cầu khôi phục đang được xem xét.”
+**Status:** “Your recovery request is under review.”
 
-**Tiếp theo:** “Bạn không cần gửi thêm yêu cầu. Chúng tôi sẽ cập nhật qua kênh liên hệ đã xác minh.”
+**Next:** “You do not need to submit another request. We will send updates via your verified contact channel.”
 
-**An toàn:** “Nếu bạn không khởi tạo yêu cầu này, hãy mở ứng dụng chính thức và báo cáo hoạt động đáng ngờ. Không chia sẻ mã xác minh với bất kỳ ai.”
+**Safety:** “If you did not initiate this request, open the official app and report suspicious activity. Never share verification codes with anyone.”
 
-### 21.2. Tránh ngôn ngữ gây hoang mang
+### 21.2. Avoid alarming language
 
-Không dùng “Tài khoản của bạn đã bị hack” khi chưa xác nhận. Nói “Chúng tôi phát hiện hoạt động cần xác minh thêm” và cung cấp next step.
+Never say “Your account has been hacked” before confirmation. Say “We detected activity requiring additional verification” and provide the next step.
 
 ### 21.3. Consistency
 
-Tên phương thức, trạng thái và nút hành động phải nhất quán giữa web, mobile, email và helpdesk. Nếu web gọi “security key” nhưng support gọi “USB token” mà không giải thích, người dùng có thể chọn sai.
+Method names, states, and action buttons must match across web, mobile, email, and helpdesk. If web says “security key” while support says “USB token” without explanation, users may pick the wrong option.
 
-## 22. Đo lường recovery usability
+## 22. Measuring recovery usability
 
-Không tối ưu một metric duy nhất như completion rate vì có thể làm flow yếu đi để tăng tỷ lệ hoàn tất.
+Do not optimize a single metric like completion rate, as weakening flows can artificially boost completions.
 
-| Metric | Ý nghĩa | Cần diễn giải cùng |
+| Metric | Meaning | Interpret alongside |
 | --- | --- | --- |
-| Recovery completion rate | Tỷ lệ flow hợp lệ hoàn tất | Assurance và abuse rate |
-| Time to recover | Thời gian từ request tới quyền truy cập trở lại | Loại proof và cooldown |
-| Abandonment rate | Tỷ lệ bỏ dở theo bước | Accessibility và lỗi UX |
-| Retry rate | Số lần người dùng phải thử lại | Error clarity, provider health |
-| Support contact rate | Tỷ lệ cần helpdesk | Self-service quality và risk |
-| False rejection rate | Người hợp lệ bị từ chối | Abuse prevention và proofing |
-| Recovery abuse rate | Request có dấu hiệu lạm dụng | False positive và population |
-| Notification delivery | Tỷ lệ gửi/nhận được xác nhận | Provider reliability |
-| Session revocation latency | Thời gian thu hồi session cũ | Security propagation |
-| Accessibility task success | Tỷ lệ hoàn tất với assistive technology | Loại công nghệ và task |
-| Comprehension score | Người dùng hiểu bước và hậu quả | Ngôn ngữ, nội dung |
-| Repeat recovery | Người dùng phải recovery nhiều lần | Credential lifecycle và UX |
+| Recovery completion rate | Percentage of valid flows completed | Assurance and abuse rate |
+| Time to recover | Time from request to restored access | Proof type and cooldown |
+| Abandonment rate | Drop-off rate per step | Accessibility and UX errors |
+| Retry rate | How often users must retry | Error clarity, provider health |
+| Support contact rate | Rate needing helpdesk | Self-service quality and risk |
+| False rejection rate | Legitimate users denied | Abuse prevention and proofing |
+| Recovery abuse rate | Requests showing abuse signals | False positives and population |
+| Notification delivery | Confirmed send/receive rate | Provider reliability |
+| Session revocation latency | Time to revoke old sessions | Security propagation |
+| Accessibility task success | Completion rate with assistive tech | Tech type and task |
+| Comprehension score | Users understand steps and consequences | Language, content |
+| Repeat recovery | Users needing repeated recovery | Credential lifecycle and UX |
 
-### 22.1. Funnel theo bước
+### 22.1. Step-by-step funnel
 
-Theo dõi:
-- Bắt đầu recovery;
-- Gửi identifier;
-- Chọn phương thức;
-- Bắt đầu proof;
-- Proof thành công;
+Track:
+- Recovery started;
+- Identifier submitted;
+- Method selected;
+- Proof started;
+- Proof succeeded;
 - Approval/cooldown;
 - Credential replacement;
 - Session review;
-- Hoàn tất.
+- Completed.
 
-Funnel cần event tối thiểu hóa và pseudonymous; không ghi secret hoặc raw identifier vào analytics.
+Funnels require minimized, pseudonymous events; never log secrets or raw identifiers in analytics.
 
-### 22.2. Phân đoạn có kiểm soát
+### 22.2. Controlled segmentation
 
-Có thể phân tích theo platform, locale, accessibility mode, recovery method và tenant tier. Tránh phân đoạn nhạy cảm không cần thiết hoặc tạo nhóm nhỏ có thể nhận diện cá nhân.
+Segment by platform, locale, accessibility mode, recovery method, and tenant tier. Avoid unnecessary sensitive segmentation or tiny cohorts that could identify individuals.
 
 ### 22.3. Guardrail metrics
 
-Theo dõi recovery takeover, account lockout, support override, session còn hiệu lực sau recovery và factor enrollment bất thường. Completion tăng nhưng takeover tăng là kết quả xấu.
+Monitor recovery takeovers, account lockouts, support overrides, sessions remaining valid post-recovery, and anomalous factor enrollments. Higher completion alongside higher takeover is a failure.
 
-## 23. User research và usability testing
+## 23. User research and usability testing
 
-### 23.1. Nhiệm vụ kiểm thử
+### 23.1. Test tasks
 
-Cho người tham gia thực hiện các nhiệm vụ giả lập:
-- Quên password;
-- Mất điện thoại có TOTP;
-- Dùng security key dự phòng;
-- Không nhận được email;
-- Không tìm thấy passkey trên thiết bị mới;
-- Hủy yêu cầu recovery;
-- Nhận thông báo recovery không do mình yêu cầu;
-- Liên hệ support qua kênh chính thức.
+Have participants perform simulated tasks:
+- Forgotten password;
+- Lost phone with TOTP;
+- Using a backup security key;
+- Email not received;
+- Passkey missing on a new device;
+- Cancelling a recovery request;
+- Receiving an unrequested recovery alert;
+- Contacting support through official channels.
 
-### 23.2. Quan sát
+### 23.2. Observations
 
-Ghi nhận:
-- Người dùng có tìm được entry point không;
-- Có hiểu sự khác nhau giữa password reset và account recovery không;
-- Có chọn đúng account/tenant không;
-- Có biết code hết hạn và dùng một lần không;
-- Có nhận ra hành vi phishing không;
-- Có hiểu session cũ sẽ bị xử lý thế nào không;
-- Có thể hoàn tất bằng keyboard/screen reader không;
-- Có gửi nhiều request do thiếu feedback không.
+Record whether users:
+- Can locate the entry point;
+- Understand the difference between password reset and account recovery;
+- Pick the right account/tenant;
+- Understand that codes expire and are single-use;
+- Spot phishing attempts;
+- Understand how old sessions will be handled;
+- Can complete flows using keyboard/screen reader;
+- Submit duplicate requests due to lack of feedback.
 
-### 23.3. Không thu thập credential thật
+### 23.3. Never collect real credentials
 
-Dùng account giả lập và code không có giá trị. Không yêu cầu người tham gia cung cấp password, OTP, recovery code hoặc giấy tờ thật. Có consent và quy trình xóa dữ liệu nghiên cứu.
+Use mock accounts and worthless dummy codes. Never ask participants to enter real passwords, OTPs, recovery codes, or identity documents. Obtain consent and follow research data deletion procedures.
 
-### 23.4. Moderated và unmoderated
+### 23.4. Moderated and unmoderated
 
-Moderated testing hữu ích cho flow có nhiều bước hoặc support. Unmoderated test có thể đo completion và comprehension ở quy mô lớn, nhưng không dùng kết quả đó thay security test hoặc accessibility audit.
+Moderated testing works well for multi-step or support-assisted flows. Unmoderated tests measure completion and comprehension at scale, but never substitute for security testing or accessibility audits.
 
-## 24. Pseudocode chọn recovery journey theo policy
+## 24. Pseudocode for policy-driven recovery journey selection
 
 ~~~text
 start_recovery(identifier, requested_problem, context):
@@ -647,111 +647,111 @@ start_recovery(identifier, requested_problem, context):
     )
 ~~~
 
-Pseudocode minh họa tách response công khai khỏi account lookup nội bộ. Chỉ hiển thị method sau khi đạt mức xác minh mà policy cho phép. Không gửi account ID, raw recovery token hoặc secret trong UI state không an toàn.
+This pseudocode illustrates decoupling public responses from internal account lookups. Expose methods only after reaching the verification level permitted by policy. Never pass account IDs, raw recovery tokens, or secrets inside insecure UI state.
 
-## 25. Ví dụ thiết kế: người dùng mất điện thoại
+## 25. Design example: user loses phone
 
-Một học viên dùng passkey trên điện thoại và TOTP trong cùng ứng dụng authenticator. Điện thoại bị mất.
+A student uses a passkey on their phone and TOTP inside the same authenticator app. The phone is lost.
 
-### 25.1. Trải nghiệm không tốt
+### 25.1. Poor experience
 
-- Màn hình chỉ hiện “Không thể xác thực”;
-- Chỉ có lựa chọn gửi SMS tới số cũ;
-- Người dùng không biết có security key dự phòng;
-- Support yêu cầu gửi OTP qua chat;
-- Sau reset, session trên điện thoại bị mất vẫn hoạt động.
+- Screen shows only “Unable to authenticate”;
+- Only offers sending SMS to the old number;
+- User does not realize they have a backup security key;
+- Support asks them to send an OTP via chat;
+- After reset, the session on the lost phone remains active.
 
-### 25.2. Trải nghiệm tốt hơn
+### 25.2. Better experience
 
-1. Ở login, chọn “Tôi không còn thiết bị này”.
-2. Hệ thống hiển thị các phương thức dự phòng đã đăng ký, sau khi xác minh ở mức phù hợp.
-3. Người dùng chọn security key dự phòng.
-4. Hệ thống xác minh challenge, RP ID/origin và user verification.
-5. Người dùng xem danh sách session/thiết bị ở mức thông tin được phép.
-6. Người dùng thu hồi thiết bị đã mất và đăng ký passkey mới trên thiết bị hiện tại.
-7. Hệ thống thông báo thay đổi qua kênh đã xác minh.
-8. Người dùng được hướng dẫn tạo phương thức dự phòng độc lập.
-9. Audit ghi credential references, actor, time và policy result; không lưu private key hoặc OTP.
+1. At sign-in, select “I no longer have this device”.
+2. The system lists registered backup methods after appropriate verification.
+3. The user picks their backup security key.
+4. The system verifies the challenge, RP ID/origin, and user verification.
+5. The user reviews the sessions/devices list at an authorized detail level.
+6. The user revokes the lost device and registers a new passkey on their current device.
+7. The system sends change notifications over verified channels.
+8. The user is prompted to set up an independent backup method.
+9. Audit logs record credential references, actor, time, and policy outcome; no private keys or OTPs are stored.
 
-### 25.3. Điều kiện an toàn
+### 25.3. Safety condition
 
-Nếu người dùng không có security key hoặc factor hợp lệ, chuyển sang recovery proofing. Không tự động cấp quyền tương đương passkey chỉ bằng email hoặc thông tin cá nhân công khai.
+If the user lacks a security key or valid factor, transition to recovery proofing. Never automatically grant passkey-equivalent access based solely on email or public personal information.
 
-## 26. Những lỗi UX và security thường gặp
+## 26. Common UX and security mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ có một đường recovery | Người dùng dễ bị lockout | Nhiều phương thức dự phòng độc lập |
-| Không phân biệt reset và recovery | Người dùng chọn sai flow | Đặt tên và mô tả rõ |
-| Hiển thị recovery channel quá sớm | Account enumeration | Mask sau proof phù hợp |
-| OTP được mô tả là chống phishing | Người dùng đánh giá sai rủi ro | Nói rõ giới hạn phương thức |
-| Hướng dẫn support gửi code | Social engineering | Cấm chia sẻ secret, xác minh qua portal |
-| Mã hết hạn không có next step | Người dùng gửi request lặp | Hướng dẫn lấy mã mới và giữ progress |
-| UI báo complete trước backend | Trạng thái sai | Chỉ báo theo server state |
-| Không giải thích cooldown | Người dùng nghĩ hệ thống lỗi | Hiển thị thời gian/trạng thái và update |
-| Factor cuối bị xóa trước khi thay | Account lockout | Xác minh factor mới trước removal |
-| Recovery không revoke session | Attacker giữ quyền | Session/token review và revocation |
-| Recovery link lộ qua analytics | Token theft | Redaction, no-referrer và TTL |
-| Không hỗ trợ screen reader | Người dùng không thể hoàn tất | Accessible labels, focus và status |
-| Không hỗ trợ paste/autofill | Nhập code khó, tăng lỗi | Cho phép paste/autofill an toàn |
-| Retry tạo nhiều transaction | Spam và state conflict | Idempotency và rate limit |
-| Tenant context không rõ | Recovery nhầm tổ chức | Hiển thị context đã xác minh |
-| Thông báo quá kỹ | Lộ trạng thái account | Generic response và private notification |
-| Copy gây hoảng sợ | Người dùng làm theo attacker | Ngôn ngữ trung lập, next step rõ |
+| Single recovery path | Users easily locked out | Multiple independent backup methods |
+| Not distinguishing reset vs. recovery | Users pick wrong flow | Clear naming and descriptions |
+| Revealing recovery channel too early | Account enumeration | Mask after suitable proof |
+| Describing OTP as phishing-resistant | Users misjudge risk | Clearly state method limitations |
+| Support asking users to send codes | Social engineering | Ban secret sharing, verify via portal |
+| Expired code with no next step | Users send repeated requests | Guide getting a new code and keep progress |
+| UI claims completion before backend | False status | Report strictly from server state |
+| Unexplained cooldown | Users think system is broken | Show timing/status and send updates |
+| Removing last factor before replacement | Account lockout | Verify new factor prior to removal |
+| Recovery fails to revoke sessions | Attackers retain access | Session/token review and revocation |
+| Recovery link leaked via analytics | Token theft | Redaction, no-referrer, and TTL |
+| No screen reader support | Users cannot complete flow | Accessible labels, focus, and status |
+| No paste/autofill support | Error-prone code entry | Allow safe paste and autofill |
+| Retries spawn multiple transactions | Spam and state conflicts | Idempotency and rate limits |
+| Unclear tenant context | Recovery on wrong organization | Show verified context |
+| Overly specific messages | Leaks account state | Generic responses and private alerts |
+| Panic-inducing copy | Users fall for attackers | Neutral language, clear next steps |
 
-## 27. Checklist production
+## 27. Production checklist
 
-1. **Entry point:** Người dùng tìm được recovery từ login và support chính thức?
-2. **Journey:** Các state và next step được giải thích rõ?
-3. **Account selection:** Hỗ trợ account/tenant khác nhau mà không lộ membership?
-4. **Method choice:** Chỉ hiển thị factor đã đăng ký và được policy cho phép?
-5. **Assurance:** Fallback/recovery không hạ assurance cho action nhạy cảm?
-6. **Password reset:** Password manager, paste, show/hide và error handling hoạt động?
-7. **Passkey:** Có hướng dẫn multi-device, synced/device-bound và security key?
-8. **MFA:** TOTP, push, recovery code và factor replacement có UX riêng?
-9. **Certificate/SSO:** Có hướng dẫn đúng owner/IdP/PKI và không bypass validation?
-10. **Token:** TTL, purpose, one-time use và transaction state được phản ánh chính xác?
-11. **Session:** Người dùng hiểu session cũ được revoke/đăng nhập lại?
-12. **Notification:** Có thông báo thay đổi và đường báo cáo không phải mình?
-13. **Support:** Kênh chính thức, case state, proofing và approval rõ?
-14. **Accessibility:** Keyboard, screen reader, contrast, focus và CAPTCHA alternative?
-15. **Mobile:** Deep link, background/resume, offline và network retry an toàn?
-16. **Privacy:** Response chung, masked destination đúng thời điểm và analytics tối thiểu?
-17. **Abuse:** Rate limit, replay, enumeration và helpdesk social engineering được kiểm soát?
-18. **Comprehension:** Người dùng hiểu code dùng một lần, expiry và không chia sẻ secret?
-19. **Metrics:** Completion, abandonment, false rejection, abuse và session revoke latency được đo?
-20. **Research:** Có usability test với account giả lập và assistive technology?
-21. **Recovery state:** UI không báo complete khi backend chưa commit?
-22. **Governance:** Copy, support script và policy được review khi thay đổi?
+1. **Entry point:** Can users locate recovery from sign-in and official support?
+2. **Journey:** Are states and next steps explained clearly?
+3. **Account selection:** Are different accounts/tenants supported without leaking memberships?
+4. **Method choice:** Are only registered, policy-approved factors shown?
+5. **Assurance:** Do fallbacks/recovery avoid lowering assurance for sensitive actions?
+6. **Password reset:** Do password managers, paste, show/hide, and error handling work?
+7. **Passkeys:** Is there guidance for multi-device, synced/device-bound passkeys, and security keys?
+8. **MFA:** Do TOTP, push, recovery codes, and factor replacement have tailored UX?
+9. **Certificates/SSO:** Is there proper routing to owner/IdP/PKI without bypassing validation?
+10. **Tokens:** Are TTL, purpose, one-time use, and transaction state reflected accurately?
+11. **Sessions:** Do users understand old sessions are revoked/re-sign-in required?
+12. **Notifications:** Are change alerts sent with a way to report unauthorized requests?
+13. **Support:** Are official channels, case states, proofing, and approvals clear?
+14. **Accessibility:** Are keyboard, screen reader, contrast, focus, and CAPTCHA alternatives handled?
+15. **Mobile:** Are deep links, background/resume, offline, and safe network retries handled?
+16. **Privacy:** Are generic responses, timely masking, and minimal analytics enforced?
+17. **Abuse:** Are rate limiting, replay, enumeration, and helpdesk social engineering controlled?
+18. **Comprehension:** Do users understand one-time codes, expiration, and not sharing secrets?
+19. **Metrics:** Are completion, abandonment, false rejection, abuse, and session revocation latency measured?
+20. **Research:** Is usability testing performed with mock accounts and assistive technology?
+21. **Recovery state:** Does UI avoid reporting completion before backend commit?
+22. **Governance:** Are copy, support scripts, and policies reviewed upon changes?
 
-## 28. Bài tập tình huống
+## 28. Case study exercise
 
-Một nền tảng học tập yêu cầu passkey cho giảng viên. Khi giảng viên đổi điện thoại, login chỉ hiển thị lỗi “Credential not found”. Trang recovery cho phép gửi OTP tới email nhưng không nói đây là phương thức yếu hơn. Nếu OTP thành công, hệ thống lập tức thêm passkey mới và giữ tất cả session cũ. Helpdesk yêu cầu người dùng đọc OTP qua điện thoại để xác minh. Giao diện không hỗ trợ screen reader và không có trạng thái cho recovery đang chờ phê duyệt.
+A learning platform requires passkeys for instructors. When an instructor switches phones, login only shows “Credential not found”. The recovery page offers sending an email OTP without noting it is a weaker method. If the OTP succeeds, the system immediately adds a new passkey and keeps all old sessions active. Helpdesk asks users to read the OTP over the phone for verification. The interface lacks screen reader support and shows no status for pending recovery approvals.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định ít nhất **tám vấn đề** về usability, accessibility và security.
-2. Thiết kế lại recovery journey cho người đổi điện thoại nhưng còn security key dự phòng.
-3. Thiết kế nhánh khi người dùng mất mọi authenticator và cần assisted recovery.
-4. Viết microcopy cho mã sai, mã hết hạn, cooldown và yêu cầu không do người dùng khởi tạo.
-5. Xác định lúc nào có thể hiển thị masked recovery destination.
-6. Đề xuất cách xử lý session cũ và credential trên thiết bị bị mất.
-7. Thiết kế test với keyboard, screen reader, mobile app và kết nối mạng yếu.
-8. Chọn metric usability và security guardrail để đánh giá sau triển khai.
+1. Identify at least **eight issues** across usability, accessibility, and security.
+2. Redesign the recovery journey for someone switching phones who still has a backup security key.
+3. Design the branch when the user loses all authenticators and needs assisted recovery.
+4. Write microcopy for wrong codes, expired codes, cooldowns, and uninitiated requests.
+5. Determine when a masked recovery destination may be shown.
+6. Propose how to handle old sessions and credentials on the lost device.
+7. Design tests with keyboards, screen readers, mobile apps, and weak network connections.
+8. Select usability metrics and security guardrails for post-launch evaluation.
 
-**Gợi ý đối chiếu:** Hiển thị next step rõ; ưu tiên security key đã đăng ký; email OTP không tương đương passkey; helpdesk không yêu cầu đọc code; proofing/approval cho recovery; revoke session/credential cũ; hỗ trợ accessibility; UI chỉ báo hoàn tất theo server state.
+**Reference hints:** Show clear next steps; prioritize registered security keys; email OTP is not equivalent to a passkey; helpdesk must never ask users to read codes; proofing/approval for recovery; revoke old sessions/credentials; support accessibility; UI reports completion strictly per server state.
 
-## 29. Ghi nhớ
+## 29. Key Takeaways
 
-- **Recovery usability** giúp người dùng khôi phục quyền truy cập dễ hiểu, dễ tiếp cận và an toàn.
-- Recovery là hành trình nhiều trạng thái; UI phải phản ánh state server và không báo thành công sớm.
-- Nhiều phương thức dự phòng độc lập giúp giảm lockout, nhưng chỉ được dùng khi đã đăng ký và đạt policy.
-- Password reset, MFA recovery, passkey replacement, certificate renewal và SSO outage cần hướng dẫn riêng.
-- Không biến email/SMS OTP hoặc helpdesk thành đường bypass yếu hơn cho account nhạy cảm.
-- Giải thích TTL, one-time code, cooldown, approval và session revocation bằng ngôn ngữ rõ ràng.
-- Không yêu cầu người dùng chia sẻ password, OTP, recovery code, private key hoặc session token với support.
-- Account enumeration, notification phishing và recovery link leakage cần được kiểm soát ở cả UI lẫn API.
-- Accessibility, mobile, cross-device, offline và network retry là một phần của recovery design.
-- Đo completion cùng abandonment, false rejection, abuse, support contact và session revocation; không tối ưu usability bằng cách giảm assurance.
+- **Recovery usability** helps users restore access in an understandable, accessible, and secure way.
+- Recovery is a multi-state journey; the UI must mirror server state and never report completion prematurely.
+- Multiple independent backup methods reduce lockouts, but should be offered only when registered and policy-compliant.
+- Password reset, MFA recovery, passkey replacement, certificate renewal, and SSO outages require distinct guidance.
+- Never turn email/SMS OTP or helpdesk into a weaker bypass for sensitive accounts.
+- Explain TTL, one-time codes, cooldowns, approvals, and session revocation in plain language.
+- Never ask users to share passwords, OTPs, recovery codes, private keys, or session tokens with support.
+- Account enumeration, notification phishing, and recovery link leakage must be controlled across both UI and API.
+- Accessibility, mobile, cross-device, offline, and network retries are integral parts of recovery design.
+- Measure completion alongside abandonment, false rejection, abuse, support contact, and session revocation; never optimize usability by reducing assurance.
 
-Recovery usability trưởng thành khi **người dùng luôn biết bước tiếp theo, hiểu vì sao cần xác minh và có thể hoàn tất bằng phương thức phù hợp, trong khi hệ thống vẫn giữ đúng danh tính, assurance, session state và khả năng thu hồi**.
+Recovery usability matures when **users always know the next step, understand why verification is needed, and can finish via an appropriate method, while the system preserves accurate identity, assurance, session state, and revocation capability**.

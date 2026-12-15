@@ -1,77 +1,77 @@
-# Cảnh báo bất thường về kid, issuer và tỷ lệ lỗi
+# Anomaly Alerting for kid, Issuer, and Error Rates
 
-## 1. Vì sao cần theo dõi bất thường khi xác minh JWT?
+## 1. Why Monitor Anomalies During JWT Verification?
 
-Trong hệ thống dùng JWT, phần lớn request hợp lệ có thể đi qua bước xác minh mà không cần can thiệp của vận hành. Tuy nhiên, những thay đổi bất thường về `kid`, `iss`, tỷ lệ chữ ký sai, audience mismatch hoặc lỗi truy cập JWKS có thể báo hiệu:
+In JWT-based systems, most legitimate requests pass verification without operational intervention. However, unusual shifts in `kid`, `iss`, invalid signature rates, audience mismatches, or JWKS access errors can signal:
 
-- Một đợt xoay vòng khóa chưa được phân phối đồng đều.
-- Issuer hoặc cấu hình trust bị thay đổi sai.
-- Client đang gửi nhầm loại token hoặc token dành cho API khác.
-- Một endpoint JWKS, key store hoặc dịch vụ introspection gặp sự cố.
-- Attacker đang thử token giả, dò `kid`, giả mạo issuer hoặc tạo request khiến verifier refresh khóa liên tục.
-- Một signing key bị lộ hoặc token được phát hành ngoài quy trình dự kiến.
+- An unevenly propagated key rotation.
+- A misconfigured issuer or trust configuration.
+- Clients sending the wrong token type or tokens meant for another API.
+- An outage on a JWKS endpoint, key store, or introspection service.
+- Attackers testing forged tokens, probing `kid` values, spoofing issuers, or forcing verifiers into continuous key refreshes.
+- A compromised signing key or tokens issued outside expected workflows.
 
-Nếu chỉ theo dõi tổng số HTTP 401, đội vận hành khó phân biệt token không hợp lệ với sự cố dependency, lỗi triển khai hoặc một cuộc tấn công. Cần quan sát kết quả xác minh theo từng nguyên nhân, issuer đã cấu hình, service, token profile và region.
+Monitoring only total HTTP 401 counts makes it difficult for operators to tell invalid tokens apart from dependency outages, deployment bugs, or attacks. Verification results must be observed by reason code, configured issuer, service, token profile, and region.
 
-**Mục tiêu:** phát hiện sớm thay đổi bất thường, phân biệt lỗi credential với lỗi hạ tầng và cung cấp đủ bằng chứng để điều tra mà không ghi hoặc phát tán raw JWT.
+**Goal:** detect anomalies early, separate credential errors from infrastructure failures, and surface enough evidence for investigation without logging or exposing raw JWTs.
 
-## 2. Hiểu đúng kid và iss trước khi tạo cảnh báo
+## 2. Understanding kid and iss Before Creating Alerts
 
-### kid là gợi ý chọn khóa, không phải bằng chứng tin cậy
+### kid Is a Key-Selection Hint, Not Proof of Trust
 
-`kid` (Key ID) thường xuất hiện trong JOSE header để giúp verifier chọn JWK phù hợp trong một tập khóa đã được cấu hình tin cậy. Nó không tự xác minh chữ ký và không chứng minh token được phát hành bởi issuer đáng tin.
+`kid` (Key ID) commonly appears in the JOSE header to help verifiers pick the matching JWK from a configured, trusted key set. It does not verify the signature by itself and does not prove a trusted issuer issued the token.
 
-Một `kid` có thể không tồn tại, bị lặp trong các issuer khác nhau hoặc do attacker tự đặt trong token giả. Vì vậy:
+A `kid` may be nonexistent, duplicated across different issuers, or forged by an attacker in a fake token. Therefore:
 
-- Phạm vi tra cứu khóa cần gắn với issuer/trust configuration, không chỉ dựa trên chuỗi `kid`.
-- Không dùng `kid` từ token để truy cập URL hoặc key store tùy ý.
-- Không tự động tải JWKS từ một địa chỉ do token cung cấp nếu địa chỉ đó chưa được trust configuration cho phép.
-- Không tạo metric label tự do từ mọi giá trị `kid`; attacker có thể tạo vô số giá trị khác nhau và làm bùng nổ cardinality.
+- Scope key lookups to the issuer/trust configuration, never relying solely on the `kid` string.
+- Never use a token's `kid` to query arbitrary URLs or key stores.
+- Never fetch JWKS automatically from a location supplied inside a token unless permitted by trust configuration.
+- Never generate unbounded metric labels from raw `kid` values; attackers can send endless distinct values and cause cardinality explosions.
 
-Trong telemetry, nên theo dõi `kid` đã biết theo alias hoặc key version đã đăng ký. Với `kid` không nhận diện, dùng nhóm `unknown` và có thể ghi fingerprint đã giới hạn trong log bảo mật nếu thật sự cần điều tra.
+In telemetry, track known `kid` values via registered aliases or key versions. For unrecognized `kid` values, bucket them under `unknown` and optionally log bounded fingerprints in security logs when truly needed for investigation.
 
-### iss là claim phải được xác minh
+### iss Is a Claim That Must Be Verified
 
-`iss` xác định issuer tự khai trong payload. Trước khi token được xác minh, giá trị này vẫn là dữ liệu không tin cậy.
+`iss` asserts the self-declared issuer inside the payload. Prior to verification, this value remains untrusted data.
 
-Một hệ thống có thể dùng giá trị `iss` để chọn một profile trong danh sách issuer được cấu hình sẵn, nhưng phải giới hạn lựa chọn trong allowlist và sau đó xác minh chữ ký cùng issuer theo profile đó. Không dùng `iss` chưa xác minh để tự động discovery hoặc gọi metadata/JWKS tại một host tùy ý.
+A system may use `iss` to select a candidate profile from preconfigured issuers, but selection must stay strictly within an allowlist and then verify both signature and issuer against that profile. Never use an unverified `iss` to perform automatic discovery or fetch metadata/JWKS from an arbitrary host.
 
-Cần phân biệt:
+Distinguish:
 
-- **Unconfigured issuer:** issuer không nằm trong trust configuration.
-- **Issuer mismatch:** chữ ký có thể hợp lệ theo một khóa nhưng claim `iss` không khớp issuer được kỳ vọng.
-- **Issuer dependency unavailable:** nguồn metadata/JWKS của issuer đã tin cậy tạm thời không truy cập được.
-- **Issuer configuration changed:** cấu hình issuer được thay đổi có chủ đích qua quy trình quản trị.
+- **Unconfigured issuer:** issuer absent from trust configuration.
+- **Issuer mismatch:** signature may validate under some key, yet `iss` fails to match the expected issuer.
+- **Issuer dependency unavailable:** metadata/JWKS source of a trusted issuer is temporarily unreachable.
+- **Issuer configuration changed:** issuer config modified intentionally via governance processes.
 
-Các tình huống này có ý nghĩa vận hành khác nhau và không nên gộp vào một cảnh báo “JWT invalid”.
+These cases carry distinct operational meanings and must not collapse into a single "JWT invalid" alert.
 
-## 3. Xây dựng taxonomy kết quả xác minh để quan sát
+## 3. Building a Verification Outcome Taxonomy for Observability
 
-Metrics và cảnh báo chỉ có ý nghĩa khi mọi verifier phân loại lỗi nhất quán. Một taxonomy cơ bản:
+Metrics and alerts are meaningful only when all verifiers classify errors consistently. A baseline taxonomy:
 
-| Outcome / reason | Ý nghĩa | Diễn giải vận hành |
+| Outcome / reason | Meaning | Operational Interpretation |
 | --- | --- | --- |
-| `VALID` | Token đáp ứng profile và xác minh thành công | Request có thể chuyển sang authorization |
-| `TOKEN_MALFORMED` | Compact serialization, Base64url hoặc JSON sai | Client lỗi, token bị cắt hoặc dữ liệu thử nghiệm/tấn công |
-| `ALGORITHM_NOT_ALLOWED` | Thuật toán không nằm trong policy | Token sai profile hoặc hoạt động dò thuật toán |
-| `KEY_NOT_FOUND` | Không có khóa phù hợp sau khi truy vấn nguồn tin cậy thành công | Sai `kid`, rollout khóa chưa đồng bộ hoặc token giả |
-| `JWKS_UNAVAILABLE` | Không thể truy cập nguồn khóa và không có cache đủ để xác minh | Sự cố dependency |
-| `SIGNATURE_INVALID` | Chữ ký/MAC không hợp lệ theo khóa đã chọn | Token bị sửa, ký bằng khóa khác hoặc cấu hình issuer sai |
-| `ISSUER_MISMATCH` | Claim issuer không khớp profile tin cậy | Token bị gửi nhầm hoặc cấu hình sai |
-| `UNTRUSTED_ISSUER` | Issuer không được cấu hình tin cậy | Token ngoài hệ thống hoặc thử giả mạo issuer |
-| `AUDIENCE_MISMATCH` | Token không dành cho resource hiện tại | Gọi nhầm API hoặc token substitution |
-| `TOKEN_EXPIRED` | `exp` đã qua theo clock policy | Client giữ token cũ, clock lệch hoặc replay token cũ |
-| `TOKEN_REVOKED` | Trạng thái token/session cho biết đã bị thu hồi | Logout, incident response hoặc reuse detection |
-| `REVOCATION_UNAVAILABLE` | Không kiểm tra được trạng thái thu hồi bắt buộc | Dependency lỗi; không thể kết luận token còn active |
-| `INTERNAL_FAILURE` | Lỗi cấu hình hoặc runtime của verifier | Lỗi triển khai hoặc thành phần mật mã |
+| `VALID` | Token satisfies profile and verifies cleanly | Request may proceed to authorization |
+| `TOKEN_MALFORMED` | Invalid compact serialization, Base64url, or JSON | Client bug, truncated token, or malformed probe/attack |
+| `ALGORITHM_NOT_ALLOWED` | Algorithm disallowed by policy | Wrong token profile or algorithm probing |
+| `KEY_NOT_FOUND` | No matching key after successfully querying trusted source | Wrong `kid`, unsynced key rollout, or forged token |
+| `JWKS_UNAVAILABLE` | Key source unreachable with insufficient cache to verify | Dependency outage |
+| `SIGNATURE_INVALID` | Signature/MAC invalid under selected key | Tampered token, wrong signing key, or misconfigured issuer |
+| `ISSUER_MISMATCH` | Issuer claim mismatches trusted profile | Misrouted token or misconfiguration |
+| `UNTRUSTED_ISSUER` | Issuer not configured as trusted | External token or issuer spoofing attempt |
+| `AUDIENCE_MISMATCH` | Token not meant for current resource | Wrong API called or token substitution |
+| `TOKEN_EXPIRED` | `exp` elapsed per clock policy | Client holding stale token, clock drift, or stale token replay |
+| `TOKEN_REVOKED` | Token/session status indicates revocation | Logout, incident response, or reuse detection |
+| `REVOCATION_UNAVAILABLE` | Required revocation check could not complete | Dependency failure; cannot assume token active |
+| `INTERNAL_FAILURE` | Verifier configuration or runtime error | Implementation bug or crypto component failure |
 
-`INSUFFICIENT_PERMISSION` và `RESOURCE_ACCESS_DENIED` thuộc authorization sau khi token đã hợp lệ. Theo dõi chúng riêng để tránh làm sai tỷ lệ lỗi xác minh.
+`INSUFFICIENT_PERMISSION` and `RESOURCE_ACCESS_DENIED` belong to authorization after token validation succeeds. Track them separately to avoid skewing verification error rates.
 
-Một request không có credential cũng cần được đếm riêng nếu endpoint yêu cầu xác thực; đừng trộn nó vào tỷ lệ token signature failure.
+Requests missing credentials altogether must also be counted separately when endpoints require auth; never mix them into token signature failure rates.
 
-## 4. Những metric cơ bản cần có
+## 4. Essential Baseline Metrics
 
-Metric nên mô tả số lần xác minh, kết quả, dependency và độ trễ. Ví dụ tên trung lập:
+Metrics should capture verification counts, outcomes, dependencies, and latency. Platform-neutral examples:
 
 ~~~text
 jwt_verification_total{
@@ -102,22 +102,22 @@ jwt_revocation_lookup_total
 jwt_revocation_lookup_duration_seconds
 ~~~
 
-Các label như `issuer_alias`, `service`, `region`, `token_profile`, `outcome` và `reason_code` nên đến từ danh mục được kiểm soát. Không dùng raw token, subject, arbitrary `iss` hoặc mọi `kid` do caller gửi làm label.
+Labels like `issuer_alias`, `service`, `region`, `token_profile`, `outcome`, and `reason_code` should come from governed vocabularies. Never use raw tokens, subjects, arbitrary `iss`, or caller-supplied `kid` values as labels.
 
-### Tách số lượng và tỷ lệ
+### Separating Counts and Ratios
 
-Chỉ nhìn tỷ lệ có thể gây hiểu nhầm khi traffic thấp. Chỉ nhìn số lượng tuyệt đối cũng có thể gây báo động khi lưu lượng tăng theo giờ cao điểm.
+Looking only at ratios misleads during low traffic. Looking only at absolute counts causes false alarms during peak traffic hours.
 
-Theo dõi đồng thời:
+Track simultaneously:
 
-- Tổng số credential được gửi tới verifier.
-- Số và tỷ lệ `VALID`.
-- Số và tỷ lệ `REJECTED` theo reason code.
-- Số `UNAVAILABLE` hoặc `INTERNAL_FAILURE`.
-- Số request không có credential.
-- Tổng request đến endpoint để hiểu mẫu số và lưu lượng.
+- Total credentials sent to the verifier.
+- `VALID` count and rate.
+- `REJECTED` count and rate by reason code.
+- `UNAVAILABLE` or `INTERNAL_FAILURE` counts.
+- Requests missing credentials.
+- Total endpoint requests to establish denominators and traffic volume.
 
-Ví dụ công thức:
+Example formulas:
 
 ~~~text
 invalidTokenRate =
@@ -133,122 +133,122 @@ verificationAvailability =
     (validCount + rejectedCount) / credentialAttemptCount
 ~~~
 
-`verificationAvailability` ở đây đo khả năng verifier đưa ra kết luận, dù kết luận là chấp nhận hay từ chối. Nó không phải tỷ lệ request thành công của API. `UNAVAILABLE` và lỗi nội bộ làm giảm khả năng đưa ra kết luận; token sai vẫn có thể được xử lý bình thường bằng một kết quả `REJECTED`.
+Here `verificationAvailability` measures the verifier's ability to reach a verdict—whether accept or reject—not overall API success rate. `UNAVAILABLE` and internal errors reduce verdict availability; invalid tokens are still processed normally via a `REJECTED` verdict.
 
-Không đưa authorization denied vào tử số `invalidTokenRate`.
+Never include authorization denials in the `invalidTokenRate` numerator.
 
-## 5. Phát hiện bất thường về kid
+## 5. Detecting kid Anomalies
 
-Các tín hiệu hữu ích gồm:
+Useful signals include:
 
-- Tăng đột ngột số token có `kid` không tồn tại.
-- Số lượng `kid` duy nhất tăng nhanh bất thường.
-- Tỷ lệ unknown `kid` tăng ở một issuer hoặc region cụ thể.
-- JWKS refresh được kích hoạt liên tục do unknown `kid`.
-- Một `kid` đã bị thu hồi vẫn xuất hiện trong request.
-- Verifier bắt đầu từ chối `kid` mới ngay sau một đợt key rotation.
-- Các service có cache JWKS khác nhau cho cùng issuer.
+- Sudden surge in tokens with nonexistent `kid`.
+- Abnormally fast growth in unique `kid` values.
+- Rising unknown `kid` rate for a specific issuer or region.
+- Continuous JWKS refreshes triggered by unknown `kid`.
+- A revoked `kid` continuing to appear in requests.
+- Verifiers rejecting a new `kid` immediately after a key rotation.
+- Services holding divergent JWKS caches for the same issuer.
 
-### Phân biệt rotation bình thường với hoạt động bất thường
+### Distinguishing Normal Rotation from Abnormal Activity
 
-Trong rotation có kế hoạch, thường thấy public JWK mới được công bố trước khi issuer bắt đầu ký token bằng khóa mới. Sau cutover, verifier có thể nhận token với `kid` mới; nếu cache đã được cập nhật, xác minh vẫn thành công.
+In a planned rotation, the new public JWK is published before the issuer starts signing with the new key. After cutover, verifiers receive tokens bearing the new `kid`; once caches update, verification succeeds cleanly.
 
-Nếu issuer bắt đầu dùng khóa mới trước khi JWKS lan truyền, `KEY_NOT_FOUND` có thể tăng trong thời gian ngắn. Đây là tín hiệu rollout chưa đồng bộ. Ngược lại, một lượng lớn `kid` ngẫu nhiên khác nhau, đặc biệt khi đi kèm refresh storm, có thể là hoạt động gây tải hoặc dò tìm.
+If an issuer signs with the new key before JWKS propagates, `KEY_NOT_FOUND` may rise briefly. That signals an unsynchronized rollout. Conversely, huge numbers of distinct random `kid` values—especially paired with refresh storms—suggest load generation or probing.
 
-| Quan sát | Khả năng cần điều tra |
+| Observation | Likely Cause to Investigate |
 | --- | --- |
-| Một `kid` mới xuất hiện cùng thời điểm thay đổi key đã lên lịch | Rotation hoặc rollout |
-| Unknown `kid` tăng trên một region nhưng region khác bình thường | Cache/JWKS propagation không đồng đều |
-| Nhiều `kid` duy nhất, phần lớn chỉ xuất hiện một lần | Token giả hoặc hoạt động dò `kid` |
-| Unknown `kid` tăng cùng JWKS timeout | Dependency hoặc mạng có vấn đề |
-| `kid` đã bị revoked vẫn xuất hiện và chữ ký xác minh được bằng cache cũ | Revocation propagation chưa hoàn tất |
-| Một `kid` hợp lệ đột nhiên có signature failure diện rộng | Sai key material, issuer ký sai hoặc dữ liệu token bị thay đổi |
+| One new `kid` appears alongside scheduled key change | Rotation or rollout |
+| Unknown `kid` rises in one region while others stay normal | Uneven cache/JWKS propagation |
+| Many distinct `kid` values, most seen only once | Forged tokens or `kid` probing |
+| Unknown `kid` rises alongside JWKS timeouts | Dependency or network outage |
+| Revoked `kid` keeps appearing and verifying via old cache | Incomplete revocation propagation |
+| Valid `kid` suddenly sees widespread signature failures | Wrong key material, issuer signing error, or tampered tokens |
 
-### Bảo vệ JWKS refresh khỏi request storm
+### Protecting JWKS Refreshes from Request Storms
 
-Nếu mỗi token với `kid` chưa biết đều kích hoạt một lần tải JWKS, attacker có thể tạo nhiều `kid` ngẫu nhiên để ép verifier gọi endpoint khóa liên tục.
+If every token with an unknown `kid` fetches JWKS, attackers can generate random `kid` values to hammer the key endpoint.
 
-Các biện pháp vận hành:
+Operational defenses:
 
-- Gộp các refresh đồng thời cho cùng issuer bằng single-flight/coalescing.
-- Rate limit refresh theo issuer và verifier.
-- Dùng negative cache ngắn cho `kid` không tìm thấy sau khi đã refresh thành công.
-- Đặt timeout, backoff và jitter cho JWKS fetch.
-- Không refresh vô hạn chỉ vì mỗi request gửi một `kid` mới.
-- Giữ cache hợp lệ theo policy khi dependency lỗi; không coi cache stale vô thời hạn là đáng tin.
-- Phân biệt `KEY_NOT_FOUND` sau refresh thành công với `JWKS_UNAVAILABLE`.
+- Coalesce concurrent refreshes per issuer with single-flight.
+- Rate-limit refreshes per issuer and per verifier.
+- Short negative caching for missing `kid` values after a successful refresh.
+- Apply timeouts, backoff, and jitter to JWKS fetches.
+- Never refresh infinitely just because each request sends a new `kid`.
+- Retain valid cached keys per policy during dependency failures; never trust stale caches indefinitely.
+- Distinguish `KEY_NOT_FOUND` after a clean refresh from `JWKS_UNAVAILABLE`.
 
-Negative cache phải ngắn và có giới hạn để không chặn khóa mới vừa được công bố. Khi có rotation khẩn cấp hoặc event invalidation đáng tin cậy, cần cơ chế xóa negative cache.
+Negative caches must stay brief and bounded so newly published keys are not blocked. During emergency rotations or reliable invalidation events, clear negative caches.
 
-## 6. Phát hiện bất thường về issuer
+## 6. Detecting Issuer Anomalies
 
-Các mẫu bất thường có thể gồm:
+Anomalous patterns include:
 
-- Issuer ngoài allowlist tăng đột ngột.
-- Một client vốn chỉ dùng issuer A bắt đầu gửi token khai issuer B.
-- Claim `iss` không khớp issuer được chọn từ trust configuration.
-- Một issuer hợp lệ đột nhiên có nhiều `KEY_NOT_FOUND` hoặc `SIGNATURE_INVALID`.
-- Metadata/JWKS endpoint của một issuer được tin cậy không truy cập được.
-- Request đến sai service nhưng mang token có issuer hợp lệ và audience không phù hợp.
+- Sudden spikes in issuers outside the allowlist.
+- Clients historically using Issuer A suddenly sending tokens claiming Issuer B.
+- `iss` claim mismatching the issuer resolved from trust configuration.
+- A valid issuer suddenly producing surges in `KEY_NOT_FOUND` or `SIGNATURE_INVALID`.
+- Metadata/JWKS endpoint of a trusted issuer becoming unreachable.
+- Requests hitting the wrong service with valid-issuer tokens for a different audience.
 
-### Không tự động tin issuer mới
+### Never Auto-Trust New Issuers
 
-Nếu thấy issuer lạ, không thêm nó vào allowlist chỉ để giảm tỷ lệ lỗi. Cần xác minh nguồn phát hành, môi trường, audience, metadata, JWKS URI và quy trình quản trị trust trước khi thay đổi cấu hình.
+When encountering unfamiliar issuers, never add them to the allowlist just to quiet error rates. Verify origin, environment, audience, metadata, JWKS URI, and trust governance before updating configuration.
 
-Đặc biệt, không xây dựng URL lấy khóa bằng cách nối trực tiếp `iss` chưa xác minh. Điều này có thể biến verifier thành thành phần gửi request đến host do attacker kiểm soát, tạo rủi ro SSRF hoặc trust arbitrary issuer.
+In particular, never build key-retrieval URLs by directly interpolating unverified `iss`. That turns verifiers into SSRF gadgets contacting attacker-controlled hosts or trusting arbitrary issuers.
 
-### Phân nhóm issuer để quan sát
+### Grouping Issuers for Observability
 
-Metrics nên dùng alias nội bộ như `primary-idp`, `partner-idp-a`, `workforce-idp` thay cho URL tùy ý. Issuer không nhận diện được gom vào nhóm `unconfigured`; giá trị gốc chỉ được lưu trong log bảo mật sau khi giới hạn độ dài, escape và redaction phù hợp.
+Metrics should use internal aliases such as `primary-idp`, `partner-idp-a`, and `workforce-idp` rather than arbitrary URLs. Group unrecognized issuers into `unconfigured`; log raw values only in security logs with length bounds, escaping, and appropriate redaction.
 
-Điều này giúp tránh cardinality bùng nổ khi attacker gửi vô số giá trị `iss` khác nhau.
+This avoids cardinality explosions when attackers supply endless distinct `iss` strings.
 
-## 7. Theo dõi tỷ lệ lỗi xác minh đúng cách
+## 7. Tracking Verification Error Rates Properly
 
-Tỷ lệ lỗi cần được chia theo reason code và ngữ cảnh. Một biểu đồ tổng `JWT failures` không cho biết lỗi đến từ credential, key distribution hay dependency.
+Error rates must segment by reason code and context. A single aggregate `JWT failures` chart hides whether errors come from bad credentials, key distribution, or dependencies.
 
-### Các tỷ lệ quan trọng
+### Key Ratios
 
-| Metric/rate | Tử số | Mẫu số | Điều cần phát hiện |
+| Metric/Rate | Numerator | Denominator | Detects |
 | --- | --- | --- | --- |
-| Malformed rate | `TOKEN_MALFORMED` | Credential attempts | Client bug, token truncation hoặc input abuse |
-| Signature failure rate | `SIGNATURE_INVALID` | Attempts cần xác minh chữ ký | Token bị sửa, sai key hoặc issuer misconfiguration |
-| Unknown KID rate | `KEY_NOT_FOUND` | Credential attempts theo issuer | Rotation/cache drift hoặc probing |
-| Untrusted issuer rate | `UNTRUSTED_ISSUER` | Credential attempts | Token từ nguồn không được phép hoặc issuer spoofing |
-| Audience mismatch rate | `AUDIENCE_MISMATCH` | Credential attempts | Routing/token profile sai |
-| Expired rate | `TOKEN_EXPIRED` | Credential attempts | Token cũ, client refresh lỗi hoặc clock skew |
-| JWKS fetch failure rate | JWKS refresh failures | JWKS refresh attempts | Dependency/network failure |
-| Verification unavailable rate | `UNAVAILABLE` | Credential attempts | Verifier không thể đưa ra quyết định |
-| Internal failure rate | `INTERNAL_FAILURE` | Credential attempts | Lỗi cấu hình hoặc runtime |
+| Malformed rate | `TOKEN_MALFORMED` | Credential attempts | Client bugs, token truncation, or input abuse |
+| Signature failure rate | `SIGNATURE_INVALID` | Attempts reaching signature verify | Tampered tokens, wrong keys, or issuer misconfiguration |
+| Unknown KID rate | `KEY_NOT_FOUND` | Credential attempts per issuer | Rotation/cache drift or probing |
+| Untrusted issuer rate | `UNTRUSTED_ISSUER` | Credential attempts | Unauthorized sources or issuer spoofing |
+| Audience mismatch rate | `AUDIENCE_MISMATCH` | Credential attempts | Routing or token-profile errors |
+| Expired rate | `TOKEN_EXPIRED` | Credential attempts | Stale tokens, broken client refresh, or clock skew |
+| JWKS fetch failure rate | JWKS refresh failures | JWKS refresh attempts | Dependency/network failures |
+| Verification unavailable rate | `UNAVAILABLE` | Credential attempts | Verifiers unable to render verdicts |
+| Internal failure rate | `INTERNAL_FAILURE` | Credential attempts | Config or runtime defects |
 
-Mẫu số cần nhất quán. Ví dụ, `signatureFailureRate` chỉ nên dùng các request đã đến bước xác minh chữ ký; không chia cho toàn bộ HTTP request nếu nhiều request không mang JWT.
+Denominators must stay consistent. For instance, `signatureFailureRate` should use only requests that reached signature verification; never divide by total HTTP requests if many carry no JWT.
 
-### Phân tích theo chiều
+### Dimensional Breakdown
 
-Khi có spike, phân nhóm theo:
+During spikes, slice by:
 
-- Service/API nhận token.
-- Issuer alias và token profile.
-- Region, availability zone hoặc verifier pool.
-- Client application đã được nhận diện.
-- Key set version và thời điểm rotation.
-- Phiên bản ứng dụng/verifier và thời điểm deploy.
-- Kết quả JWKS refresh/cache.
-- Loại request hoặc route, ở mức không làm lộ dữ liệu.
+- Receiving service/API.
+- Issuer alias and token profile.
+- Region, availability zone, or verifier pool.
+- Identified client application.
+- Key set version and rotation timestamps.
+- Application/verifier version and deploy timestamps.
+- JWKS refresh/cache outcomes.
+- Request type or route, without exposing sensitive data.
 
-Tránh label có cardinality cao như raw `sub`, raw token, arbitrary `kid`, arbitrary issuer URL hoặc full URL có query string.
+Avoid high-cardinality labels such as raw `sub`, raw tokens, arbitrary `kid`, arbitrary issuer URLs, or full URLs with query strings.
 
-## 8. Thiết kế ngưỡng cảnh báo và baseline
+## 8. Designing Alert Thresholds and Baselines
 
-Không có một ngưỡng phần trăm đúng cho mọi hệ thống. Một API nội bộ có client cố định có thể có tỷ lệ malformed gần bằng không; một public endpoint nhận nhiều token sai có thể có tỷ lệ reject cao theo hoạt động bình thường.
+No single percentage threshold fits every system. Internal APIs with fixed clients may see near-zero malformed rates; public endpoints receiving arbitrary traffic may normally see higher rejection rates.
 
-Nên kết hợp ba kiểu điều kiện:
+Combine three condition types:
 
-1. **Absolute volume:** số lỗi tối thiểu trong cửa sổ quan sát.
-2. **Relative rate:** tỷ lệ lỗi so với tổng credential attempts.
-3. **Baseline deviation:** mức tăng so với hành vi lịch sử cùng service/issuer/region và khung thời gian tương tự.
+1. **Absolute volume:** minimum error floor within the observation window.
+2. **Relative rate:** error ratio against total credential attempts.
+3. **Baseline deviation:** spike relative to historical behavior for the same service/issuer/region and time window.
 
-Ví dụ điều kiện minh họa:
+Illustrative rule:
 
 ~~~text
 alert when:
@@ -257,7 +257,7 @@ and unknownKidRate_5m > configuredRateThreshold
 and rate remains elevated for 2 consecutive windows
 ~~~
 
-Với JWKS dependency:
+For JWKS dependencies:
 
 ~~~text
 alert when:
@@ -265,220 +265,220 @@ alert when:
 or jwksCacheAge > maximumAllowedCacheAge
 ~~~
 
-Các ngưỡng chỉ là ví dụ logic; phải hiệu chỉnh bằng dữ liệu thực tế. Ở lưu lượng thấp, có thể cần absolute count hoặc gom cửa sổ dài hơn. Ở lưu lượng cao, một tỷ lệ nhỏ vẫn có thể tương ứng với số lượng lớn request đáng ngờ.
+Thresholds are illustrative logic; calibrate from real data. Low traffic may require absolute counts or longer windows. High traffic can hide substantial suspicious volume behind small percentages.
 
-### Phân cấp mức độ cảnh báo
+### Alert Severity Tiers
 
-| Mức | Ví dụ tín hiệu | Hành động |
+| Severity | Example Signals | Action |
 | --- | --- | --- |
-| **Info** | Một số ít token malformed, nằm trong baseline | Lưu metric/log, không cần đánh thức on-call |
-| **Warning** | Unknown KID hoặc signature failure tăng tại một client/service | Kiểm tra rollout, client và key cache |
-| **High** | Nhiều issuer lạ, unknown KID tăng diện rộng hoặc JWKS refresh storm | Điều tra security/availability ngay |
-| **Critical** | Khóa bị compromise, revoked KID vẫn được chấp nhận hoặc nhiều vùng không áp dụng emergency revocation | Kích hoạt incident response và containment |
+| **Info** | Minor malformed tokens within baseline | Retain metrics/logs, do not page on-call |
+| **Warning** | Unknown KID or signature failures rise on one client/service | Inspect rollouts, clients, and key caches |
+| **High** | Multiple unknown issuers, widespread unknown KID spikes, or JWKS refresh storms | Immediate security/availability investigation |
+| **Critical** | Key compromised, revoked KID still accepted, or regions failing emergency revocation | Trigger incident response and containment |
 
-Không phát cảnh báo critical chỉ dựa vào một `kid` lạ đơn lẻ. Cần kết hợp tín hiệu, mức độ ảnh hưởng và bằng chứng key status.
+Never fire a critical page on a single unknown `kid`. Combine signals, impact scope, and key-status evidence.
 
-## 9. Kết hợp các tín hiệu để phân biệt nguyên nhân
+## 9. Correlating Signals to Isolate Root Causes
 
-Một tín hiệu đơn lẻ hiếm khi đủ để kết luận. Dùng tương quan giữa verifier outcome, key distribution, deployment và dependency.
+A single signal rarely suffices for root-cause conclusions. Correlate verifier outcomes, key distribution, deployments, and dependencies.
 
-| Mẫu tín hiệu | Nguyên nhân có thể | Hướng xác minh |
+| Signal Pattern | Possible Cause | Verification Path |
 | --- | --- | --- |
-| `KEY_NOT_FOUND` tăng ngay sau key rotation, JWKS fetch thành công | Issuer cutover sớm hoặc cache chưa cập nhật | So sánh key set version, `kid` publish time và issuer signing time |
-| `KEY_NOT_FOUND` tăng cùng JWKS timeout | Endpoint JWKS, DNS, TLS hoặc network lỗi | Kiểm tra dependency health, cache age và region |
-| Nhiều unknown `kid` duy nhất, refresh bị rate limit | Probing hoặc input abuse | Kiểm tra nguồn request, volume và phân bố fingerprint |
-| `SIGNATURE_INVALID` tăng nhưng KID vẫn được tìm thấy | Issuer dùng sai private key, token bị sửa hoặc verifier lấy sai key | Kiểm tra signing deployment, key version và test token |
-| `ISSUER_MISMATCH` tăng trên một service | Token được gửi nhầm môi trường hoặc issuer config drift | Kiểm tra route, client config và trust profile |
-| `UNTRUSTED_ISSUER` tăng nhưng các issuer đã cấu hình vẫn khỏe | Token ngoài hệ thống hoặc probing | Kiểm tra client/source pattern, không tự thêm issuer |
-| `AUDIENCE_MISMATCH` tăng sau thay đổi gateway route | Token dành cho resource khác hoặc route mapping sai | Kiểm tra audience contract và service routing |
-| `TOKEN_EXPIRED` tăng ở một region | Clock drift hoặc client dùng cache token cũ | Kiểm tra time sync, refresh behavior và clock skew |
-| `REVOCATION_UNAVAILABLE` tăng nhưng signature success bình thường | Revocation store/introspection lỗi | Kiểm tra dependency; không bỏ qua revocation |
-| `INTERNAL_FAILURE` tăng sau deploy verifier | Regression hoặc cấu hình không tương thích | Rollback/disable change theo runbook |
+| `KEY_NOT_FOUND` jumps right after rotation, JWKS fetches succeed | Early issuer cutover or stale caches | Compare key set version, `kid` publish time, and signing cutover time |
+| `KEY_NOT_FOUND` rises alongside JWKS timeouts | JWKS endpoint, DNS, TLS, or network failure | Check dependency health, cache age, and region |
+| Many unique unknown `kid`, refreshes rate-limited | Probing or input abuse | Inspect request origin, volume, and fingerprint distribution |
+| `SIGNATURE_INVALID` rises while KID is found | Issuer signing with wrong private key, tampered tokens, or verifier picked wrong key | Check signing deploy, key version, and test tokens |
+| `ISSUER_MISMATCH` spikes on one service | Cross-environment tokens or issuer config drift | Inspect routes, client configs, and trust profiles |
+| `UNTRUSTED_ISSUER` rises while configured issuers stay healthy | External tokens or probing | Inspect client/source patterns; never auto-add issuers |
+| `AUDIENCE_MISMATCH` spikes after gateway route change | Wrong-resource tokens or broken route mapping | Check audience contract and service routing |
+| `TOKEN_EXPIRED` rises in one region | Clock drift or stale client caches | Inspect time sync, refresh flows, and clock skew |
+| `REVOCATION_UNAVAILABLE` rises while signatures succeed | Revocation store/introspection failure | Check dependency; never skip revocation |
+| `INTERNAL_FAILURE` spikes after verifier deploy | Regression or incompatible config | Roll back/disable change per runbook |
 
-Các khả năng trong bảng là giả thuyết điều tra, không phải kết luận tự động.
+Table entries represent investigative hypotheses, not automatic conclusions.
 
-## 10. Dashboard vận hành nên hiển thị gì?
+## 10. What Should Operational Dashboards Display?
 
-Một dashboard hữu ích nên giúp người trực ca trả lời nhanh:
+An effective dashboard lets on-call responders quickly answer:
 
-- Bao nhiêu credential được gửi tới verifier?
-- Tỷ lệ Valid, Rejected, Unavailable và InternalFailure đang thay đổi thế nào?
-- Reason code nào tăng mạnh nhất?
-- Issuer alias hoặc service nào bị ảnh hưởng?
-- Có một `kid` mới do rotation hay hàng loạt `kid` không nhận diện?
-- JWKS cache của từng region đang ở tuổi bao nhiêu?
-- JWKS refresh thành công hay thất bại?
-- Spike bắt đầu cùng thời điểm deploy, key rotation hay incident khác không?
-- Có region nào đưa ra quyết định khác biệt so với các region còn lại?
+- How many credentials reach verifiers?
+- How are Valid, Rejected, Unavailable, and InternalFailure trends shifting?
+- Which reason code spiked fastest?
+- Which issuer aliases or services are affected?
+- Is there one new `kid` from rotation or bursts of unrecognized `kid` values?
+- How old are JWKS caches in each region?
+- Are JWKS refreshes succeeding or failing?
+- Did the spike align with a deploy, key rotation, or another incident?
+- Is any region behaving differently from peers?
 
-Các panel gợi ý:
+Recommended panels:
 
-1. Credential attempts và verification outcomes theo thời gian.
-2. Reject rate theo reason code.
-3. Unknown KID count/rate và số lượng KID duy nhất theo cửa sổ.
-4. JWKS refresh count, failure rate và cache age theo issuer/region.
-5. Issuer allowlist mismatch và audience mismatch theo service.
+1. Credential attempts and verification outcomes over time.
+2. Reject rates by reason code.
+3. Unknown KID counts/rates and unique KID counts per window.
+4. JWKS refresh counts, failure rates, and cache age by issuer/region.
+5. Issuer allowlist mismatches and audience mismatches by service.
 6. Verification latency p50/p95/p99.
-7. Dependency availability của JWKS, introspection và revocation store.
-8. Key rotation timeline, configuration version và deployment markers.
+7. Dependency availability for JWKS, introspection, and revocation stores.
+8. Key rotation timelines, config versions, and deployment markers.
 
-Không hiển thị raw JWT hoặc toàn bộ claims trong dashboard. Dashboard phải tuân theo cùng chính sách phân quyền và retention như log bảo mật.
+Never display raw JWTs or full claims on dashboards. Apply the same access control and retention policies to dashboards as to security logs.
 
-## 11. An toàn dữ liệu trong metrics, logs và traces
+## 11. Data Safety in Metrics, Logs, and Traces
 
-Telemetry có thể trở thành một kho credential nếu cấu hình ghi toàn bộ header hoặc payload.
+Telemetry can turn into a credential store if misconfigured to record full headers or payloads.
 
-Không ghi:
+Never log:
 
-- Raw JWT/JWE hoặc Authorization header.
-- Refresh token, client assertion hoặc DPoP proof.
-- Private key, shared secret hoặc plaintext sau giải mã.
-- Toàn bộ claims, email hoặc subject nếu không có nhu cầu được phê duyệt.
-- URL có token trong query string.
-- Giá trị `iss` hoặc `kid` chưa giới hạn trực tiếp thành metric label.
+- Raw JWT/JWE or `Authorization` headers.
+- Refresh tokens, client assertions, or DPoP proofs.
+- Private keys, shared secrets, or decrypted plaintext.
+- Full claims, emails, or subjects without approved justification.
+- URLs carrying tokens in query strings.
+- Unbounded `iss` or `kid` values directly as metric labels.
 
-Thông tin có thể ghi theo policy:
+Fields permitted per policy:
 
-- Request/correlation ID.
-- Outcome và reason code chuẩn hóa.
-- Issuer alias đã cấu hình.
-- KID đã biết hoặc key version; unknown KID có thể được fingerprint có giới hạn.
-- Service, region, token profile và thời gian xử lý.
-- JWKS cache age và kết quả refresh.
+- Request/correlation IDs.
+- Standardized outcomes and reason codes.
+- Configured issuer aliases.
+- Known KIDs or key versions; unknown KIDs may use bounded fingerprints.
+- Service, region, token profile, and processing duration.
+- JWKS cache age and refresh outcomes.
 
-Dữ liệu từ JOSE header/payload trước khi xác minh phải được coi là untrusted input. Nếu ghi một phần để điều tra, giới hạn độ dài, escape ký tự điều khiển, tránh log injection và đánh dấu rõ dữ liệu chưa xác minh.
+Treat unverified JOSE header/payload data as untrusted input. When logging snippets for debugging, cap length, escape control characters, prevent log injection, and explicitly tag data as unverified.
 
-Metrics labels cần có cardinality hữu hạn. Dùng bucket `unknown` hoặc nhóm theo reason code thay vì tạo một time series cho mỗi `kid`/issuer attacker gửi.
+Metric labels require finite cardinality. Collapse into an `unknown` bucket or reason code instead of creating time series for every attacker-supplied `kid`/issuer.
 
-## 12. Runbook khi cảnh báo bất thường
+## 12. Anomaly Alert Runbook
 
-Một runbook nên hướng dẫn điều tra theo thứ tự, tránh xoay khóa hoặc thay trust configuration vội vàng khi chưa xác định nguyên nhân.
+A runbook should guide orderly investigation without hastily rotating keys or altering trust configs before pinpointing root cause.
 
-### Bước 1 — Xác định phạm vi
+### Step 1 — Determine Scope
 
-- Alert ảnh hưởng một service, một issuer hay toàn hệ thống?
-- Một region hay nhiều region?
-- Chỉ một client hay nhiều client?
-- Spike bắt đầu lúc nào và kéo dài bao lâu?
-- Outcome nào tăng: Rejected, Unavailable hay InternalFailure?
+- Does the alert affect one service, one issuer, or the whole platform?
+- Single region or multiple regions?
+- One client or many clients?
+- When did the spike begin and how long has it lasted?
+- Which outcome rose: Rejected, Unavailable, or InternalFailure?
 
-### Bước 2 — Phân loại reason code
+### Step 2 — Triage by Reason Code
 
-- `KEY_NOT_FOUND`: kiểm tra key rotation, JWKS cache và unknown KID.
-- `SIGNATURE_INVALID`: kiểm tra signing key, issuer deployment và token corruption.
-- `UNTRUSTED_ISSUER`/`ISSUER_MISMATCH`: kiểm tra client/environment và trust configuration.
-- `JWKS_UNAVAILABLE`: kiểm tra endpoint, DNS, TLS, network và cache age.
-- `TOKEN_EXPIRED`: kiểm tra clock, token lifetime và client refresh.
-- `INTERNAL_FAILURE`: kiểm tra deploy, crypto provider và verifier configuration.
+- `KEY_NOT_FOUND`: check key rotation, JWKS cache, and unknown KID.
+- `SIGNATURE_INVALID`: check signing keys, issuer deployments, and token corruption.
+- `UNTRUSTED_ISSUER`/`ISSUER_MISMATCH`: check client/environment routing and trust configs.
+- `JWKS_UNAVAILABLE`: check endpoint, DNS, TLS, network, and cache age.
+- `TOKEN_EXPIRED`: check clocks, token lifetimes, and client refreshes.
+- `INTERNAL_FAILURE`: check deploys, crypto providers, and verifier configs.
 
-### Bước 3 — Tương quan với thay đổi
+### Step 3 — Correlate with Changes
 
-- Có rotation hoặc key revocation gần đây không?
-- Có thay đổi issuer metadata, JWKS URI hoặc trust allowlist không?
-- Có deploy gateway, verifier hoặc client không?
-- Có sự cố DNS, TLS, network, broker hoặc secret store không?
-- Có policy rollout hoặc thay đổi audience không?
+- Was there a recent key rotation or revocation?
+- Did issuer metadata, JWKS URI, or trust allowlists change?
+- Were gateways, verifiers, or clients deployed?
+- Are there DNS, TLS, network, broker, or secret-store incidents?
+- Was there a policy rollout or audience change?
 
-### Bước 4 — Khoanh vùng và containment
+### Step 4 — Contain and Isolate
 
-Nếu có bằng chứng probing hoặc abuse, dùng rate limit/WAF policy và giới hạn JWKS refresh theo runbook. Nếu nghi khóa compromise, dùng quy trình emergency key revocation và xác nhận mọi verifier đã áp dụng trạng thái revoked. Không thêm issuer mới hoặc chấp nhận KID lạ chỉ để làm giảm alert.
+If probing or abuse is evident, apply rate limits/WAF policies and throttle JWKS refreshes per runbook. If key compromise is suspected, follow emergency key revocation and verify every verifier enforces revoked state. Never add unknown issuers or accept strange KIDs just to silence alerts.
 
-### Bước 5 — Xác nhận phục hồi
+### Step 5 — Confirm Recovery
 
-- Tỷ lệ lỗi trở về baseline.
-- JWKS cache và key set version nhất quán theo policy.
-- Không còn refresh storm.
-- Mọi region đã nhận và áp dụng trạng thái khóa/policy mới.
-- Không còn verifier InternalFailure hoặc dependency outage.
-- Lưu incident timeline và nguyên nhân gốc mà không lưu credential.
+- Error rates return to baseline.
+- JWKS caches and key set versions converge per policy.
+- Refresh storms cease.
+- All regions receive and enforce updated key/policy state.
+- Zero verifier `InternalFailure` or dependency outages remain.
+- Document incident timeline and root cause without storing credentials.
 
-## 13. Cảnh báo đa vùng và khác biệt giữa verifier
+## 13. Multi-Region Alerting and Divergence Across Verifiers
 
-Trong multi-region, một issuer có thể được phục vụ bởi nhiều gateway và verifier với cache JWKS riêng. Cần so sánh kết quả giữa vùng:
+In multi-region deployments, one issuer may serve multiple gateways and verifiers with independent JWKS caches. Compare regional outcomes:
 
-- `KEY_NOT_FOUND` chỉ tăng tại một vùng có thể là cache propagation.
-- `SIGNATURE_INVALID` tăng đồng loạt có thể là issuer signing sai hoặc key material sai.
-- `JWKS_UNAVAILABLE` chỉ tại một vùng có thể là DNS, route hoặc TLS issue cục bộ.
-- `TOKEN_EXPIRED` chỉ tại một vùng có thể liên quan clock drift.
-- Revoked KID vẫn được chấp nhận ở một vùng là tín hiệu nghiêm trọng về invalidation.
+- `KEY_NOT_FOUND` rising in one region points to cache propagation.
+- `SIGNATURE_INVALID` spiking everywhere points to issuer signing or key material errors.
+- `JWKS_UNAVAILABLE` in one region points to localized DNS, routing, or TLS failures.
+- `TOKEN_EXPIRED` in one region points to clock drift.
+- A revoked KID still accepted in one region signals a critical invalidation failure.
 
-Dashboard cần hiển thị `last_successful_refresh`, cache age, key set version và thời điểm áp dụng revocation theo region. Khi có emergency revocation, theo dõi **applied state**, không chỉ thời điểm control plane publish sự kiện.
+Dashboards should display `last_successful_refresh`, cache age, key set version, and revocation application timestamps per region. During emergency revocation, monitor **applied state**, not merely control-plane publish timestamps.
 
-Không nên cho region tiếp tục chấp nhận token dùng khóa đã bị xác nhận compromise chỉ để duy trì availability. Failure policy phải theo risk tier và runbook incident.
+Never allow a region to keep accepting compromised keys solely to preserve availability. Failure policies must adhere to risk tiers and incident runbooks.
 
-## 14. Kiểm thử hệ thống cảnh báo
+## 14. Testing the Alerting System
 
-Alert cần được kiểm tra như một phần của hệ thống bảo mật, không chỉ xác nhận dashboard có biểu đồ.
+Test alerts as part of the security system, not merely verifying that dashboard charts render.
 
-| Kịch bản kiểm thử | Tín hiệu mong đợi |
+| Test Scenario | Expected Signal |
 | --- | --- |
-| Rotation bình thường với pre-published key | KID mới xuất hiện nhưng không tạo spike reject kéo dài |
-| Issuer dùng key mới trước khi JWKS lan truyền | `KEY_NOT_FOUND` tăng và alert chỉ ra rollout/cache issue |
-| Gửi nhiều token với KID ngẫu nhiên | Unknown KID tăng; JWKS refresh vẫn bị giới hạn |
-| JWKS endpoint timeout | `JWKS_UNAVAILABLE` và dependency alert tăng, không bị tính nhầm thành signature invalid |
-| Token có issuer ngoài allowlist | `UNTRUSTED_ISSUER` tăng; không phát sinh outbound fetch tới issuer tùy ý |
-| Token sai chữ ký nhưng KID tồn tại | `SIGNATURE_INVALID` tăng |
-| Audience sai sau route change | `AUDIENCE_MISMATCH` tăng ở service liên quan |
-| Clock lệch ở một region | Expiry/not-before anomaly được phát hiện tại region đó |
-| Key compromise và emergency revoke | Revoked KID bị từ chối ở mọi verifier; alert còn mở đến khi applied |
-| Attacker tạo nhiều issuer/KID duy nhất | Cardinality không tăng vô hạn; label vẫn ở nhóm hữu hạn |
-| Traffic tăng theo giờ cao điểm nhưng error ratio ổn định | Không phát cảnh báo giả chỉ vì absolute count tăng |
-| Dependency outage làm verifier unavailable | Alert availability riêng; không gộp vào invalid-token rate |
+| Normal rotation with pre-published key | New KID appears without sustained rejection spikes |
+| Issuer signs with new key before JWKS propagates | `KEY_NOT_FOUND` spikes and alerts indicate rollout/cache lag |
+| Burst of tokens with random KIDs | Unknown KID rises; JWKS refreshes stay bounded |
+| JWKS endpoint timeout | `JWKS_UNAVAILABLE` and dependency alerts fire, not miscounted as signature invalid |
+| Token with non-allowlisted issuer | `UNTRUSTED_ISSUER` rises; zero outbound fetches to arbitrary issuers |
+| Invalid signature with valid KID | `SIGNATURE_INVALID` rises |
+| Wrong audience after route change | `AUDIENCE_MISMATCH` rises on affected service |
+| Clock skew in one region | Expiry/not-before anomalies detected in that region |
+| Key compromise and emergency revoke | Revoked KID rejected across all verifiers; alert stays open until applied |
+| Attacker generates many unique issuers/KIDs | Cardinality stays bounded; labels remain in finite buckets |
+| Peak-hour traffic grows while error ratio holds steady | No false alarms purely from rising absolute counts |
+| Dependency outage renders verifier unavailable | Dedicated availability alert fires; unmixed with invalid-token rates |
 
-Nên kiểm thử cả cảnh báo mở, cập nhật và tự đóng; kiểm tra người trực nhận được thông tin đủ để hành động; kiểm tra suppression không che mất cảnh báo critical.
+Test alert opening, updating, and auto-closing; confirm on-call responders receive actionable context; confirm suppression rules never mask critical alerts.
 
-## 15. Các lỗi thường gặp khi xây dựng alert
+## 15. Common Pitfalls When Building Alerts
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Mitigation |
 | --- | --- | --- |
-| Cảnh báo chỉ dựa vào tổng HTTP 401 | Không phân biệt token sai với lỗi dependency hoặc authorization | Dùng outcome/reason code riêng |
-| Gộp JWKS timeout vào signature failure | Che khuất outage và dẫn tới xử lý sai | Phân biệt `UNAVAILABLE` với `REJECTED` |
-| Dùng raw `kid` hoặc `iss` làm metric label | Cardinality tăng vô hạn và có thể gây DoS telemetry | Dùng alias/nhóm unknown và giới hạn dimension |
-| Tự động fetch JWKS từ issuer trong token | Có thể SSRF hoặc tin issuer tùy ý | Chỉ dùng trust configuration allowlist |
-| Alert mọi unknown KID như critical | False positive trong rotation và test | Kết hợp volume, rate, baseline và change window |
-| Chỉ theo dõi tỷ lệ, bỏ qua số lượng | Traffic thấp tạo spike giả hoặc traffic lớn bị đánh giá thấp | Kết hợp count, ratio và baseline |
-| Chỉ theo dõi số lượng tuyệt đối | Giờ cao điểm tạo alert noise | Chuẩn hóa theo credential attempts |
-| Không phân biệt issuer alias với issuer lạ | Khó phát hiện trust drift và issuer spoofing | Nhóm issuer đã cấu hình và `unconfigured` riêng |
-| Không theo dõi từng region | Một vùng stale có thể bị che bởi trung bình toàn hệ thống | Dashboard và alert theo region |
-| Log raw token để điều tra | Credential bị lộ qua telemetry | Log metadata tối thiểu và redaction trước khi ghi |
-| Tắt alert trong lúc rotation | Có thể bỏ lỡ key compromise hoặc rollout lỗi | Dùng maintenance window có phạm vi và vẫn giữ critical signals |
-| Không có runbook | On-call không biết kiểm tra cache, key hay dependency | Gắn bước điều tra và owner vào alert |
+| Alerting solely on total HTTP 401s | Cannot separate bad tokens from dependency or authorization issues | Track distinct outcomes/reason codes |
+| Counting JWKS timeouts as signature failures | Masks outages and misleads responders | Separate `UNAVAILABLE` from `REJECTED` |
+| Using raw `kid` or `iss` as metric labels | Unbounded cardinality and potential telemetry DoS | Use aliases/`unknown` buckets and bound dimensions |
+| Auto-fetching JWKS from token-supplied issuers | Risks SSRF or trusting arbitrary issuers | Enforce trust-configuration allowlists only |
+| Paging critical on every unknown KID | False positives during rotations and testing | Combine volume, rate, baseline, and change windows |
+| Tracking ratios only, ignoring counts | Low traffic creates noisy spikes or high traffic hides real volume | Pair count, ratio, and baseline |
+| Tracking absolute counts only | Peak traffic triggers alert noise | Normalize against credential attempts |
+| Failing to separate configured aliases from unknown issuers | Obscures trust drift and issuer spoofing | Separate configured issuers from `unconfigured` |
+| Omitting per-region breakdowns | One stale region is hidden by global averages | Segment dashboards and alerts by region |
+| Logging raw tokens for debugging | Telemetry turns into a credential store | Log minimal metadata and redact prior to writing |
+| Silencing alerts during rotations | Risks missing key compromises or broken rollouts | Use scoped maintenance windows preserving critical signals |
+| Missing runbooks | On-call lacks guidance on checking caches, keys, or dependencies | Link investigation steps and owners to every alert |
 
-## 16. Checklist thiết kế cảnh báo
+## 16. Alert Design Checklist
 
 **Telemetry**
 
-- Có outcome và reason code chuẩn hóa ở mọi verifier.
-- Đếm riêng credential attempts, missing credential, rejected, unavailable và internal failure.
-- Theo dõi `KEY_NOT_FOUND`, `SIGNATURE_INVALID`, `UNTRUSTED_ISSUER`, `ISSUER_MISMATCH`, `AUDIENCE_MISMATCH` và `TOKEN_EXPIRED`.
-- Theo dõi JWKS refresh, cache age, timeout và key set version.
-- Theo dõi metrics theo service, issuer alias, token profile và region.
+- Standardized outcomes and reason codes across every verifier.
+- Separate counts for credential attempts, missing credentials, rejected, unavailable, and internal failures.
+- Track `KEY_NOT_FOUND`, `SIGNATURE_INVALID`, `UNTRUSTED_ISSUER`, `ISSUER_MISMATCH`, `AUDIENCE_MISMATCH`, and `TOKEN_EXPIRED`.
+- Track JWKS refreshes, cache age, timeouts, and key set versions.
+- Slice metrics by service, issuer alias, token profile, and region.
 
-**An toàn và cardinality**
+**Safety and Cardinality**
 
-- Không dùng raw JWT, subject, arbitrary issuer hoặc arbitrary KID làm metric label.
-- Nhóm unknown issuer/KID vào dimension hữu hạn.
-- Rate limit và coalesce JWKS refresh khi KID chưa biết.
-- Không tự động lấy khóa từ URL do token cung cấp.
-- Redact token/claims trước khi ghi log, trace hoặc error report.
-- Escape và giới hạn dữ liệu untrusted trong log.
+- Never use raw JWTs, subjects, arbitrary issuers, or arbitrary KIDs as metric labels.
+- Group unknown issuers/KIDs into finite dimensions.
+- Rate-limit and coalesce JWKS refreshes for unknown KIDs.
+- Never fetch keys from token-supplied URLs.
+- Redact tokens/claims before writing logs, traces, or error reports.
+- Escape and length-bound untrusted data in logs.
 
-**Alert và vận hành**
+**Alerts and Operations**
 
-- Kết hợp absolute volume, error ratio và baseline deviation.
-- Đặt ngưỡng riêng theo service/issuer/region và risk tier.
-- Phân biệt credential rejection với dependency outage và internal failure.
-- Tương quan alert với key rotation, deployment và policy changes.
-- Có runbook cho unknown KID spike, issuer anomaly, signature failure và JWKS outage.
-- Xác nhận applied state trên mọi region sau emergency revocation.
-- Kiểm thử alert với rotation bình thường, abuse, outage, clock drift và cardinality attack.
+- Combine absolute volume, error ratios, and baseline deviations.
+- Set thresholds tailored per service/issuer/region and risk tier.
+- Separate credential rejections from dependency outages and internal failures.
+- Correlate alerts with key rotations, deployments, and policy changes.
+- Maintain runbooks for unknown KID spikes, issuer anomalies, signature failures, and JWKS outages.
+- Confirm applied state across all regions after emergency revocations.
+- Test alerts against normal rotations, abuse, outages, clock drift, and cardinality attacks.
 
-**Ghi nhớ:** `kid` và `iss` là dữ liệu đầu vào cần được xử lý theo trust configuration; chúng không phải bằng chứng tin cậy. Theo dõi chúng cùng reason code, JWKS refresh, cache age và tỷ lệ lỗi giúp phân biệt rotation chưa đồng bộ, cấu hình sai, dependency outage và hoạt động dò token. Hãy dùng alias và dimension có cardinality hữu hạn, không log raw JWT, kết hợp count/rate/baseline và duy trì runbook để cảnh báo dẫn đến hành động chính xác.
+**Key takeaway:** `kid` and `iss` are untrusted inputs requiring validation against trust configurations; they are not proof of trust. Tracking them alongside reason codes, JWKS refreshes, cache age, and error rates helps distinguish unsynchronized rotations, misconfigurations, dependency outages, and token probing. Use finite-cardinality aliases and dimensions, never log raw JWTs, combine counts/rates/baselines, and maintain clear runbooks so alerts drive accurate remediation.
 
-### Tài liệu chuẩn để tra cứu
+### Reference Standards
 
-- **RFC 7517 — JSON Web Key (JWK):** thuộc tính JWK, JWKS và ý nghĩa của `kid`.
-- **RFC 7519 — JSON Web Token (JWT):** claim `iss` và các registered claims.
-- **RFC 8725 — JSON Web Token Best Current Practices:** kiểm tra issuer, audience, thuật toán và nguồn khóa tin cậy.
-- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** validation profile cho JWT access token.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** bảo vệ token và giảm rủi ro trong OAuth.
+- **RFC 7517 — JSON Web Key (JWK):** JWK attributes, JWKS, and `kid` semantics.
+- **RFC 7519 — JSON Web Token (JWT):** `iss` claim and registered claims.
+- **RFC 8725 — JSON Web Token Best Current Practices:** validating issuer, audience, algorithms, and trusted key sources.
+- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** validation profile for JWT access tokens.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** protecting tokens and mitigating OAuth risks.

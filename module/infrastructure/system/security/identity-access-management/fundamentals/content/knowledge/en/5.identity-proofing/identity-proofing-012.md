@@ -1,268 +1,268 @@
-# Proofing failure
+# Proofing Failure
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-**Proofing failure** là tình huống quy trình chứng minh danh tính không thiết lập được mức tin cậy cần thiết đối với danh tính đã khai, hoặc không thể hoàn tất các bước cần thiết để đưa ra kết luận đó. Cần xác định rõ lần thử nào thất bại, bước nào gặp vấn đề và kết luận hiện có đủ chắc chắn đến đâu.
+**Proofing failure** is a situation where an identity-proving process fails to establish the required level of confidence in a claimed identity, or cannot complete the steps needed to reach that conclusion. It is necessary to identify exactly which attempt failed, which step encountered an issue, and how certain the current conclusion is.
 
-Một ảnh giấy tờ bị chói, nguồn đối chiếu tạm ngừng hoạt động và một bằng chứng được xác nhận là giả là ba tình huống khác nhau. Cùng hiển thị “xác minh thất bại” có thể khiến người dùng không biết cách tiếp tục, đồng thời làm hệ thống vận hành nhầm lỗi kỹ thuật với gian lận.
+A glared document photo, a temporarily unavailable cross-check source, and evidence confirmed as forged are three different situations. Showing the same "verification failed" message can leave users unsure how to proceed while causing operations to confuse technical glitches with fraud.
 
-Trong chương **Identity proofing** của nền tảng quản lý danh tính và quyền truy cập (IAM), bài này giúp người học:
+Within the **Identity proofing** chapter of an Identity and Access Management (IAM) platform, this lesson helps learners:
 
-- Phân loại thất bại theo giai đoạn, nguyên nhân và khả năng xử lý.
-- Thiết kế thử lại, chuyển phương thức, xử lý ngoại lệ và khiếu nại.
-- Giữ tính đúng đắn của quyết định khi có kết quả bất đồng bộ hoặc nhiều lần thử.
-- Liên hệ kết quả proofing với cấp phát tài khoản, authenticator, phiên và quyền truy cập.
+- Categorize failures by stage, cause, and handling capability.
+- Design retries, method switches, exception handling, and appeals.
+- Preserve decision correctness amid asynchronous results or multiple attempts.
+- Connect proofing outcomes to account provisioning, authenticators, sessions, and access permissions.
 
-Tài liệu tham chiếu là NIST SP 800-63A-4, bản chính thức tháng 7/2025. Các mã lỗi, mô hình dữ liệu và pseudocode trong bài là ví dụ thiết kế, không phải bộ mã hoặc workflow bắt buộc của NIST. [NIST — Identity Proofing and Enrollment](https://csrc.nist.gov/pubs/sp/800/63/A/4/final).
+The reference document is NIST SP 800-63A-4, official July 2025 edition. Error codes, data models, and pseudocode in this lesson are design examples, not mandatory NIST code sets or workflows. [NIST — Identity Proofing and Enrollment](https://csrc.nist.gov/pubs/sp/800/63/A/4/final).
 
-## 1. Thất bại ở bước nào?
+## 1. Which Step Failed?
 
-### 1.1. Nhắc lại ba bước của identity proofing
+### 1.1. Recalling the Three Steps of Identity Proofing
 
-| Bước | Mục đích | Ví dụ chưa đạt hoặc chưa thể kết luận |
+| Step | Purpose | Example of Unmet or Inconclusive Outcome |
 | --- | --- | --- |
-| Resolution — phân giải danh tính | Phân biệt một người trong quần thể mà dịch vụ phục vụ | Hai hồ sơ trùng thông tin nhưng chưa xác định có cùng người không |
-| Validation — kiểm chứng bằng chứng và thuộc tính | Kiểm tra tính xác thực, hợp lệ và chính xác | Bằng chứng không được hỗ trợ hoặc thuộc tính chưa đối chiếu được |
-| Verification — xác minh chủ thể | Liên hệ người đang tham gia với bằng chứng đã kiểm chứng | Chưa xác nhận được người tham gia là chủ thể của bằng chứng |
+| Resolution | Distinguish one person within the population served | Two records share details yet whether they are the same person is unresolved |
+| Validation | Check authenticity, validity, and accuracy of evidence and attributes | Evidence unsupported or attributes not yet cross-checked |
+| Verification | Link participating person to validated evidence | Not yet confirmed the participant is the subject of the evidence |
 
-Hoàn tất proofing thường dẫn tới ghi danh vào dịch vụ danh tính và gắn phương tiện xác thực, gọi là authenticator. Quyết định đủ điều kiện hưởng dịch vụ hoặc được cấp quyền là vấn đề riêng. [NIST — Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/).
+Completing proofing typically leads to enrollment in the identity service and binding authentication factors, called authenticators. Determining eligibility for a service or permissions is a separate matter. [NIST — Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/).
 
-Ví dụ, Hương đăng ký cổng cộng tác viên. Cổng kiểm chứng giấy tờ hợp lệ nhưng chưa xác minh được người đang tham gia là Hương. Hệ thống chưa có căn cứ đánh dấu toàn bộ proofing thành công, dù đã thu thập được nhiều dữ liệu đúng.
+For example, Hương registers for the contractor portal. The portal validates a valid document yet fails to verify the participant is Hương. The system lacks basis to mark the entire proofing succeeded, even after collecting plenty of accurate data.
 
-### 1.2. Phân biệt với lỗi xác thực và lỗi phân quyền
+### 1.2. Distinguishing from Authentication and Authorization Errors
 
-| Tình huống | Loại vấn đề |
+| Situation | Issue Type |
 | --- | --- |
-| Chưa liên hệ được người đăng ký với danh tính đã khai | Proofing |
-| Người đã có tài khoản nhập sai mã xác thực | Authentication |
-| Người đăng nhập đúng nhưng không có quyền mở dự án | Authorization |
-| Kết quả proofing đã đầy đủ nhưng hàng đợi tạo tài khoản bị lỗi | Lỗi vận hành ở bước ghi danh hoặc cấp phát |
+| Registrant not yet linked to claimed identity | Proofing |
+| Existing account holder enters wrong authentication code | Authentication |
+| Logged in properly yet lacks permission to open project | Authorization |
+| Proofing results complete yet account creation queue fails | Operational error at enrollment or provisioning step |
 
-Việc hàng đợi lỗi không tự làm bằng chứng đã kiểm chứng trở thành giả. Ngược lại, tạo được một bản ghi tài khoản cũng không chứng minh quá trình proofing đã đạt.
+A failing queue does not turn validated evidence into forged evidence. Conversely, creating an account record does not prove the proofing process passed.
 
-Trong kiến trúc IAM, cần lưu trạng thái proofing riêng với trạng thái tài khoản, đăng ký authenticator và quyền truy cập. Một trường chung như `status=ERROR` khó cho biết hệ thống đã làm được gì và người dùng cần làm gì tiếp theo.
+In IAM architecture, store proofing status separately from account status, authenticator registration, and access permissions. A generic field like `status=ERROR` struggles to tell what the system completed and what the user needs to do next.
 
-### 1.3. Chưa đạt mục tiêu không có nghĩa đã đạt một mức khác
+### 1.3. Missing the Target Does Not Mean Achieving Another Level
 
-Nếu dịch vụ yêu cầu IAL2, thất bại trong một bước của quy trình không tự chứng minh đã đạt IAL1. Muốn ghi nhận mức thấp hơn, tổ chức phải đánh giá kết quả thực tế theo chính sách tương ứng.
+If a service requires IAL2, failing a step in the workflow does not automatically prove IAL1 was achieved. To record a lower level, the organization must evaluate actual outcomes against the corresponding policy.
 
-Tương tự, việc thêm MFA không sửa được một bằng chứng chưa được kiểm chứng. MFA bảo vệ quá trình xác thực; mức bảo đảm danh tính phải dựa vào quy trình proofing đã thực hiện.
+Similarly, adding MFA does not repair unverified evidence. MFA protects authentication; identity assurance levels must rely on the executed proofing process.
 
-## 2. Phân loại nguyên nhân để chọn cách xử lý
+## 2. Categorizing Causes to Choose Handling Paths
 
-NIST nêu các dạng ngoại lệ như thiếu bằng chứng, dịch vụ tích hợp không khả dụng và khó khăn khi chụp ảnh rõ; CSP cần có quy trình xử lý lỗi và ngoại lệ được lập thành tài liệu. CSP là đơn vị cung cấp dịch vụ chứng thực danh tính. [NIST — Exception and Error Handling](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
+NIST notes exception types such as missing evidence, unavailable integrated services, and difficulty capturing clear photos; CSPs must maintain documented error and exception handling procedures. A CSP is a Credential Service Provider. [NIST — Exception and Error Handling](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
 
-Bảng dưới là cách phân loại triển khai cho cổng cộng tác viên:
+The table below is an implementation classification for the contractor portal:
 
-| Nhóm nguyên nhân | Ví dụ | Hành động phù hợp |
+| Cause Group | Example | Appropriate Action |
 | --- | --- | --- |
-| Chất lượng đầu vào | Ảnh bị chói hoặc cắt mất góc | Hướng dẫn thu thập lại bước bị lỗi |
-| Thiếu hoặc không hỗ trợ bằng chứng | Người đăng ký chưa có loại bằng chứng được chấp nhận trong tuyến hiện tại | Cung cấp lựa chọn hoặc tuyến ngoại lệ đã phê duyệt |
-| Mâu thuẫn thuộc tính | Tên trên nguồn đối chiếu chưa cập nhật | Xem xét căn cứ bổ sung theo quy trình |
-| Không xác minh được chủ thể | So khớp không đạt hoặc kết quả chưa chắc chắn | Thử lại có giới hạn hoặc chuyển phương thức phù hợp |
-| Lỗi phụ thuộc kỹ thuật | API nguồn dữ liệu timeout | Giữ trạng thái chờ hoặc cho tiếp tục sau |
-| Hết hạn hoặc mất tính liên tục | Phiên thu thập hết hạn trước khi hoàn tất | Tạo lần thử hoặc ngữ cảnh tiếp tục hợp lệ |
-| Tín hiệu rủi ro | Nhiều hồ sơ có dấu hiệu liên quan bất thường | Đánh giá thêm hoặc chuyển xử lý nghi vấn |
-| Gian lận được xác nhận | Điều tra xác nhận mạo danh | Thực hiện biện pháp xử lý theo chính sách và phạm vi ảnh hưởng |
-| Người dùng rút khỏi quy trình | Không tiếp tục cung cấp dữ liệu | Ghi nhận rút lui, xử lý dữ liệu theo chính sách |
+| Input quality | Glared photo or clipped corner | Guide recapturing the failed step |
+| Missing or unsupported evidence | Registrant lacks accepted evidence types on current path | Provide approved alternatives or exception paths |
+| Attribute conflict | Name on reference source not yet updated | Review supplemental basis per workflow |
+| Subject unverified | Match failed or result uncertain | Bounded retry or switch to suitable method |
+| Technical dependency error | Data source API timeout | Hold pending status or allow continuing later |
+| Expiration or lost continuity | Capture session expired before completion | Create valid new attempt or continuation context |
+| Risk signals | Multiple applications show unusual linkage indicators | Evaluate further or route to suspicion handling |
+| Confirmed fraud | Investigation confirms impersonation | Execute measures per policy and impact scope |
+| User withdrew from workflow | Stopped providing data | Record withdrawal; handle data per policy |
 
-### 2.1. Dữ liệu không khớp chưa đủ để kết luận gian lận
+### 2.1. Mismatched Data Is Insufficient to Conclude Fraud
 
-Tên khác nhau có thể do đổi tên, thứ tự họ tên, lỗi nguồn hoặc lỗi trích xuất. Một địa chỉ không còn hiện tại có thể do người dùng vừa chuyển nơi ở.
+Differing names can stem from name changes, name order, source errors, or extraction errors. A non-current address may mean the user recently moved.
 
-Hệ thống cần kiểm tra nguyên nhân và nguồn dữ liệu trước khi chọn hướng xử lý. Việc tự sửa thuộc tính để “khớp bằng được” có thể che mất mâu thuẫn cần giải quyết; việc đánh dấu gian lận ngay lập tức có thể gây hại cho người dùng hợp lệ.
+Systems must check causes and data sources before choosing actions. Force-editing attributes to "make them match" can hide discrepancies needing resolution; immediately flagging fraud can harm legitimate users.
 
-Một nguồn không tìm thấy hồ sơ cũng chỉ cho thấy không có kết quả phù hợp trong nguồn đó và với truy vấn đó. Cần xét độ bao phủ, độ mới, quyền truy cập và khả năng lỗi của nguồn.
+A source returning no matching record also shows only that no match existed in that source for that query. Consider source coverage, freshness, access permissions, and potential source errors.
 
-### 2.2. Không đủ kết quả khác với kết quả không đạt
+### 2.2. Insufficient Results Differ from Failed Results
 
-Nên phân biệt kết quả của từng phép kiểm tra:
+Distinguish outcomes of each individual check:
 
-| Kết quả thành phần | Ý nghĩa trong ví dụ |
+| Component Result | Meaning in Example |
 | --- | --- |
-| NOT_EVALUATED | Chưa thực hiện kiểm tra |
-| INCONCLUSIVE | Đã thực hiện nhưng chưa đủ căn cứ kết luận |
-| PASS | Đạt điều kiện của phép kiểm tra |
-| FAIL | Không đạt điều kiện của phép kiểm tra |
+| NOT_EVALUATED | Check not yet executed |
+| INCONCLUSIVE | Executed yet lacks sufficient basis to conclude |
+| PASS | Satisfies check conditions |
+| FAIL | Fails check conditions |
 
-Timeout thường thuộc lỗi thực hiện hoặc INCONCLUSIVE, thay vì một kết quả chứng minh người dùng sai danh tính. Tuy nhiên, thiếu kết quả bắt buộc vẫn không cho phép hoàn tất proofing.
+Timeouts usually belong to execution errors or INCONCLUSIVE, rather than a result proving the user falsified identity. Still, missing a mandatory result prevents completing proofing.
 
-Đây là nguyên tắc cần giữ đồng thời: không cấp mức bảo đảm khi chưa đủ căn cứ, và không biến mọi sự thiếu căn cứ thành cáo buộc người dùng.
+This principle must hold simultaneously: never grant assurance levels without sufficient basis, and never turn every lack of basis into an accusation against the user.
 
-### 2.3. Một phép so khớp có thể sai
+### 2.3. A Matching Check Can Err
 
-Trong so khớp sinh trắc, **false non-match** là trường hợp hai mẫu thuộc cùng người nhưng bị coi là không khớp. Tìm kiếm sinh trắc 1:N còn có thể đưa ra kết quả trùng nhầm với người khác.
+In biometric matching, a **false non-match** occurs when two samples belong to the same person yet are judged non-matching. A 1:N biometric search can also produce false matches against someone else.
 
-NIST yêu cầu rà soát thủ công trước khi từ chối ghi danh dựa trên kết quả tìm kiếm sinh trắc 1:N dùng cho phân giải, chống trùng hoặc phát hiện gian lận, để loại trừ khả năng false positive. [NIST — Requirements for the Use of Biometrics](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
+NIST requires manual review before denying enrollment based on 1:N biometric search results used for resolution, deduplication, or fraud detection, to rule out false positives. [NIST — Requirements for the Use of Biometrics](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
 
-Không nên dùng nhãn “biometric failure” như một kết luận rằng người dùng cố ý giả mạo. Cần xác định đó là chất lượng mẫu, không khớp, tín hiệu tấn công hay lỗi kỹ thuật.
+Do not use a "biometric failure" label as a conclusion that the user intentionally spoofed. Identify whether it was sample quality, non-match, attack signal, or technical error.
 
-## 3. Luồng xử lý thất bại
+## 3. Failure Handling Flow
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```mermaid
 flowchart TD
-    A[Bước proofing gặp vấn đề] --> B[Phân loại nguyên nhân và độ chắc chắn]
-    B --> C{Có thể xử lý trong tuyến hiện tại?}
-    C -->|Có| D[Hướng dẫn thử lại hoặc chờ phụ thuộc]
-    D --> E[Kiểm tra kết quả mới theo cùng chính sách]
-    C -->|Không| F{Có tuyến thay thế phù hợp?}
-    F -->|Có| G[Chuyển tuyến và giữ liên kết hồ sơ]
-    F -->|Không hoặc cần xem xét| H[Xử lý ngoại lệ hoặc khiếu nại]
-    E --> I{Đủ mọi kết quả bắt buộc?}
+    A[Proofing step encounters issue] --> B[Classify cause and certainty]
+    B --> C{Can be handled in current path?}
+    C -->|Yes| D[Guide retry or await dependency]
+    D --> E[Check new result under same policy]
+    C -->|No| F{Suitable alternative path exists?}
+    F -->|Yes| G[Switch path while preserving application link]
+    F -->|No or review needed| H[Handle exception or appeal]
+    E --> I{All mandatory results sufficient?}
     G --> I
     H --> I
-    I -->|Có| J[Ghi quyết định đạt và tiếp tục ghi danh]
-    I -->|Chưa đủ| K[Giữ trạng thái chờ hoặc kết luận chưa đạt]
-    K --> L[Thông báo hướng tiếp theo và quyền yêu cầu xem xét]
+    I -->|Yes| J[Record pass decision and proceed to enrollment]
+    I -->|Insufficient| K[Keep pending or conclude not met]
+    K --> L[Notify next steps and right to request review]
 ```
 
-Sơ đồ không quy định mọi trường hợp đều phải được thử lại. Hồ sơ có dấu hiệu rủi ro đáng kể có thể cần điều tra trước; hồ sơ bị lỗi cảm biến có thể cần phương thức khác thay vì lặp cùng thao tác.
+The diagram does not mandate retrying every case. Applications showing notable risk indicators may need investigation first; applications hitting sensor errors may need a different method rather than repeating the same action.
 
-Các điều kiện quan trọng của thiết kế:
+Critical design invariants:
 
-1. Mỗi kết luận chỉ áp dụng cho hồ sơ và lần thử tương ứng.
-2. Mọi kết quả bắt buộc phải đủ, còn hiệu lực và thuộc đúng bộ bằng chứng.
-3. Chuyển phương thức không làm mất yêu cầu về mức bảo đảm.
-4. Quyết định thủ công phải có thẩm quyền và căn cứ.
-5. Người dùng có cách biết trạng thái và yêu cầu hỗ trợ phù hợp.
+1. Each conclusion applies only to its corresponding application and attempt.
+2. All mandatory results must be complete, valid, and tied to the exact evidence set.
+3. Switching methods does not drop assurance level requirements.
+4. Manual decisions require authority and rationale.
+5. Users have ways to know status and request appropriate support.
 
-## 4. Thử lại mà không làm yếu quy trình
+## 4. Retrying Without Weakening the Process
 
-### 4.1. Chỉ định rõ bước cần làm lại
+### 4.1. Specify Clearly Which Step Must Be Redone
 
-Nếu ảnh giấy tờ bị chói, hệ thống có thể yêu cầu chụp lại giấy tờ. Không nên bắt người dùng lặp cả quy trình khi các bước khác vẫn còn hợp lệ và có thể tái sử dụng theo chính sách.
+If a document photo has glare, the system can request recapturing the document. Do not force users to repeat the whole workflow when other steps remain valid and reusable per policy.
 
-Ngược lại, khi người dùng đổi sang bằng chứng của lần thu thập mới, cần xác định những kết quả phụ thuộc nào đã mất hiệu lực:
+Conversely, when a user switches to evidence from a new capture attempt, identify which dependent results are invalidated:
 
 ```text
-Đổi ảnh giấy tờ:
-    kiểm tra chất lượng ảnh phải thực hiện lại
-    kiểm chứng tính xác thực của ảnh phải thực hiện lại
-    dữ liệu trích xuất từ ảnh phải được cập nhật
-    so khớp với ảnh chân dung trên ảnh cũ có thể không còn sử dụng được
-    quyết định tổng hợp phải được tính lại
+Document photo replaced:
+    image quality check must re-run
+    image authenticity validation must re-run
+    extracted fields from image must update
+    portrait matching against old photo may no longer be usable
+    aggregate decision must be recomputed
 ```
 
-Không nên lấy kết quả validation của ảnh cũ kết hợp với verification của ảnh mới mà không kiểm tra quan hệ giữa chúng.
+Do not combine validation results from an old photo with verification of a new photo without verifying their relationship.
 
-### 4.2. Giới hạn và điều tiết thử lại
+### 4.2. Limiting and Throttling Retries
 
-Một chính sách retry cần xác định:
+A retry policy must define:
 
-- Số lần và thời gian được phép thực hiện lại cho từng loại lỗi.
-- Những điều kiện cần chờ, chuyển phương thức hoặc xem xét thêm.
-- Cách liên hệ nhiều lần thử trong cùng hồ sơ.
-- Cách hạn chế bot và chi phí dịch vụ bên ngoài.
-- Điều kiện hết hạn của bằng chứng, phiên và kết quả đã có.
+- Allowed retry counts and windows per error type.
+- Conditions requiring waiting, switching methods, or further review.
+- How multiple attempts link within the same application.
+- How to limit bots and external service costs.
+- Expiration conditions of evidence, sessions, and existing results.
 
-Các giới hạn phải dựa trên hệ thống thực tế và yêu cầu áp dụng. Không có một số lần thử chung được suy ra chỉ từ thuật ngữ “proofing failure”.
+Limits must reflect real systems and applicable requirements. No universal retry count follows solely from the term "proofing failure".
 
-Thử lại không giới hạn có thể cho phép thử nhiều lần cho tới khi thuật toán nhận nhầm. Giới hạn quá cứng lại có thể loại người dùng hợp lệ đang dùng thiết bị yếu. Vì vậy, khi hết retry tự động cần có hướng tiếp theo rõ ràng.
+Unlimited retries can let attackers try repeatedly until an algorithm falsely accepts. Overly rigid limits can lock out legitimate users on weak devices. Hence, clear next steps are needed when automatic retries run out.
 
-### 4.3. Lỗi hệ thống không nên tiêu hao lượt như lỗi người dùng
+### 4.3. System Errors Should Not Consume Attempts Like User Errors
 
-Giả sử nhà cung cấp đối chiếu gián đoạn trong mười phút. Nếu mỗi timeout làm mất một lượt của Hương, cô có thể bị khóa dù không cung cấp thông tin sai.
+Suppose a cross-check provider goes down for ten minutes. If every timeout costs Hương an attempt, she could be locked out despite supplying accurate information.
 
-Trong ví dụ, backend tách retry kỹ thuật với retry thu thập bằng chứng. Công việc kỹ thuật có thể được chạy lại theo lịch với backoff và cùng khóa idempotency; người dùng được thông báo rằng hồ sơ đang chờ.
+In the example, the backend separates technical retries from evidence-capture retries. Technical jobs can re-run on a schedule with backoff and the same idempotency key; users are notified that the application is pending.
 
-Nếu không thể hoàn tất trong thời hạn, hệ thống đóng hoặc chuyển giao dịch theo chính sách. Nó không tự đổi kết quả bắt buộc thành PASS để tránh làm người dùng chờ.
+If unable to finish within the deadline, the system closes or routes the transaction per policy. It never flips a mandatory check to PASS just to stop keeping the user waiting.
 
-### 4.4. Không tạo cơ chế khóa nhầm người khác
+### 4.4. Do Not Create Mechanisms to Falsely Lock Out Others
 
-Kẻ tấn công có thể gửi nhiều yêu cầu thất bại với thông tin của nạn nhân nhằm ngăn người đó đăng ký.
+An attacker can send multiple failed requests using a victim's information to block that person from registering.
 
-Cần tránh chính sách như “bất kỳ ai nhập số giấy tờ này thất bại nhiều lần thì khóa vĩnh viễn mọi tài khoản có liên quan”. Giới hạn nên gắn với ngữ cảnh, nguồn yêu cầu và tín hiệu phù hợp; biện pháp ảnh hưởng tài khoản đã tồn tại cần đánh giá riêng.
+Avoid policies like "anyone failing this document number multiple times permanently locks all related accounts". Limits should bind to context, request source, and suitable signals; measures affecting existing accounts need separate evaluation.
 
-## 5. Chuyển phương thức, xử lý ngoại lệ và khiếu nại
+## 5. Switching Methods, Handling Exceptions, and Appeals
 
-### 5.1. Chuyển phương thức khác với bỏ kiểm tra
+### 5.1. Method Switching Differs from Skipping Checks
 
-Các lựa chọn có thể gồm sử dụng bằng chứng khác được chấp nhận, chuyển từ tự phục vụ sang phiên có nhân viên hoặc sử dụng quy trình ngoại lệ đã được phê duyệt.
+Options may include using other accepted evidence, moving from self-service to an attended session, or using an approved exception workflow.
 
-Ví dụ, Hương không thể hoàn tất chụp bằng camera hiện có. Nếu tổ chức cung cấp phương thức attended đáp ứng yêu cầu, hồ sơ có thể chuyển sang phương thức đó. Cần ghi lại những bước đã thực hiện và bước còn thiếu.
+For example, Hương cannot complete capturing with her current camera. If the organization offers an attended method meeting requirements, the application can switch to that method. Record steps already executed and remaining steps.
 
-Không nên thay một bước verification bắt buộc bằng câu hỏi về dữ liệu công khai chỉ vì người dùng đang gặp khó khăn. Phương thức mới phải có căn cứ và điều kiện áp dụng riêng.
+Do not replace a mandatory verification step with questions about public data just because the user faces difficulty. The new method needs its own basis and applicability conditions.
 
-### 5.2. Vai trò của trusted referee
+### 5.2. Role of the Trusted Referee
 
-Trusted referee là người được đào tạo để xử lý các trường hợp mà tuyến chuẩn chưa giải quyết được. Người này cần xem xét bằng chứng, hoàn cảnh và quy trình được phép áp dụng; không chỉ bấm nút bỏ qua lỗi.
+A trusted referee is trained to handle cases standard paths cannot resolve. This person must examine evidence, circumstances, and permitted workflows—not merely click a button ignoring errors.
 
-Trong ví dụ Hương đã đổi tên, hồ sơ có thể cần bằng chứng bổ sung về thay đổi thuộc tính. Việc người dùng giải thích hợp lý là đầu vào để xem xét, chưa thay cho việc đánh giá căn cứ theo chính sách.
+In the example where Hương changed her name, the application may need supplemental evidence of the attribute change. A user's plausible explanation is an input for review, not a replacement for evaluating grounds per policy.
 
-Hồ sơ xử lý nên ghi:
+Handling records should capture:
 
-| Nội dung | Mục đích |
+| Item | Purpose |
 | --- | --- |
-| Lý do chuyển tuyến | Biết vì sao quy trình chuẩn chưa hoàn tất |
-| Bước và kết quả đã có | Tránh kiểm tra lặp không cần thiết và tránh bỏ sót |
-| Căn cứ bổ sung | Giải thích quyết định sau xem xét |
-| Người xử lý và thẩm quyền | Xác định trách nhiệm |
-| Quyết định và lý do | Cho phép kiểm toán, theo dõi và giải quyết khiếu nại |
+| Escalation reason | Know why standard flow did not complete |
+| Existing steps and results | Avoid unnecessary duplicate checks and omissions |
+| Supplemental basis | Explain decision after review |
+| Handler and authority | Establish accountability |
+| Decision and rationale | Enable auditing, tracking, and appeal resolution |
 
-### 5.3. Khiếu nại và redress
+### 5.3. Appeals and Redress
 
-**Redress** là cơ chế giúp người dùng giải quyết sai sót, khó khăn hoặc thiệt hại liên quan đến quy trình. Đây không chỉ là một hộp thư tiếp nhận phản hồi.
+**Redress** is a mechanism helping users resolve errors, hardships, or harms related to the workflow. It is not merely a feedback inbox.
 
-Trong cổng cộng tác viên, một quy trình hữu ích có thể gồm:
+In the contractor portal, a helpful workflow may include:
 
-1. Tiếp nhận yêu cầu và cấp mã tham chiếu.
-2. Bảo vệ kênh trao đổi, xác định phạm vi thông tin được phép cung cấp.
-3. Thu thập nội dung cần làm rõ và chuyển đúng người có thẩm quyền.
-4. Xem xét dữ liệu nguồn, quyết định cũ và bằng chứng bổ sung.
-5. Thông báo kết quả, hướng tiếp theo và sửa dữ liệu liên quan khi cần.
-6. Theo dõi xem vấn đề đã được giải quyết hay vẫn còn.
+1. Receiving requests and issuing reference IDs.
+2. Protecting communication channels; defining permitted disclosure scope.
+3. Gathering items needing clarification and routing to the right authorized person.
+4. Reviewing source data, old decisions, and supplemental evidence.
+5. Notifying results, next steps, and fixing related data when needed.
+6. Tracking whether the issue was resolved or remains open.
 
-NIST yêu cầu cơ chế redress dễ tìm, dễ sử dụng và được đánh giá hiệu quả, bao gồm các thất bại và chậm trễ khi proofing. [NIST — Redress Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
+NIST requires easy-to-find, easy-to-use redress mechanisms evaluated for effectiveness, including proofing failures and delays. [NIST — Redress Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
 
-Kênh khiếu nại cũng có thể bị lợi dụng để lấy dữ liệu hoặc chiếm tài khoản. Vì vậy, việc cung cấp thông tin nhạy cảm và thay đổi chủ thể tài khoản vẫn cần kiểm soát riêng.
+Appeal channels can also be abused to extract data or hijack accounts. Therefore, disclosing sensitive info and changing account subjects still require separate controls.
 
-## 6. Thông báo cho người dùng rõ ràng và có giới hạn
+## 6. Clear and Bounded User Notices
 
-### 6.1. Mỗi thông báo cần có hành động tiếp theo
+### 6.1. Every Notice Needs a Next Action
 
-| Tình huống | Thông báo minh họa |
+| Situation | Illustrative Notice |
 | --- | --- |
-| Ảnh thiếu chất lượng | “Ảnh bị chói ở phần thông tin. Hãy chụp lại ở nơi có ánh sáng đều.” |
-| Dịch vụ đối chiếu đang gián đoạn | “Hồ sơ chưa được kiểm tra xong do dịch vụ tạm thời không khả dụng. Bạn có thể quay lại sau.” |
-| Cần bằng chứng bổ sung | “Chúng tôi cần thêm thông tin để hoàn tất kiểm tra. Vui lòng xem các lựa chọn được chấp nhận.” |
-| Cần xem xét | “Hồ sơ cần được xem xét thêm. Bạn có thể theo dõi bằng mã yêu cầu này.” |
-| Chưa đạt quy trình hiện tại | “Chúng tôi chưa thể hoàn tất xác minh theo thông tin đã cung cấp. Bạn có thể yêu cầu xem xét hoặc chọn phương thức khác nếu có.” |
-| Giao dịch đã hết hạn | “Lần xác minh này đã hết hạn. Hãy bắt đầu lần mới theo hướng dẫn.” |
+| Insufficient image quality | "Glare covers the info section. Please retake the photo under even lighting." |
+| Cross-check service outage | "Checks could not finish because a service is temporarily unavailable. You may return later." |
+| Supplemental evidence needed | "We need additional info to finish checks. Please view accepted options." |
+| Review needed | "Your application needs further review. You can track it with this request ID." |
+| Current workflow not met | "We could not complete verification with the provided info. You may request review or choose another method if available." |
+| Transaction expired | "This verification attempt expired. Please start a new attempt per instructions." |
 
-Hệ thống nên giữ thông báo nhất quán với trạng thái thực tế. “Đã nhận ảnh” không phải “đã xác minh xong”; “đang chờ” không phải “đã bị từ chối”.
+Systems should keep notices consistent with actual states. "Photo received" is not "verification complete"; "pending" is not "rejected".
 
-NIST đề cao ngôn ngữ dễ hiểu, hỗ trợ dễ tiếp cận và đánh giá trải nghiệm với người dùng đại diện. [NIST — Customer Experience Considerations](https://pages.nist.gov/800-63-4/sp800-63a/customer/).
+NIST emphasizes plain language, accessible support, and evaluating experiences with representative users. [NIST — Customer Experience Considerations](https://pages.nist.gov/800-63-4/sp800-63a/customer/).
 
-### 6.2. Không biến thông báo lỗi thành công cụ dò danh tính
+### 6.2. Do Not Turn Error Messages into Identity-Probing Tools
 
-Một API công khai không nên trả lời kiểu:
+A public API should not respond like:
 
 ```text
-Số giấy tờ có tồn tại.
-Tên bạn nhập sai hai ký tự.
-Ngày sinh đúng.
-Tài khoản hiện tại thuộc email: huong...
+Document number exists.
+Name you entered is off by two characters.
+Date of birth is correct.
+Current account belongs to email: huong...
 ```
 
-Chuỗi phản hồi đó giúp người khác thử dữ liệu bị đánh cắp và khám phá tài khoản.
+That response sequence lets others test stolen data and discover accounts.
 
-Thiết kế nên tách thông tin giúp người dùng sửa thao tác với dữ liệu đối chiếu nhạy cảm. Có thể hướng dẫn chụp lại ảnh mà không tiết lộ nguồn nào đang lưu hồ sơ hoặc trường nào khớp với dữ liệu của người khác.
+Designs should separate info helping users fix actions from sensitive cross-check data. You can guide retaking a photo without disclosing which source holds the record or which fields match someone else's data.
 
-Thông tin gửi qua email hoặc tin nhắn cũng cần xét mức tin cậy của địa chỉ nhận. Địa chỉ vừa được người đăng ký nhập không tự trở thành nơi an toàn để gửi chi tiết hồ sơ hoặc thông tin tài khoản đã có.
+Info sent via email or SMS must also evaluate recipient-address trust. An address freshly typed by the registrant does not automatically become a safe place to send dossier details or existing account info.
 
-### 6.3. Giữ mã nội bộ tách khỏi nội dung hiển thị
+### 6.3. Keep Internal Codes Separate from Display Copy
 
-Backend có thể lưu mã `ATTRIBUTE_SOURCE_UNAVAILABLE`, trong khi giao diện hiển thị hướng dẫn dễ hiểu. Không nên hiển thị stack trace, tên cơ sở dữ liệu hoặc chi tiết luật chống gian lận cho người dùng.
+The backend can log `ATTRIBUTE_SOURCE_UNAVAILABLE` while the UI displays easy-to-follow instructions. Never expose stack traces, database names, or internal anti-fraud rule details to users.
 
-Mã yêu cầu hỗ trợ giúp tra cứu nhưng không phải bằng chứng xác thực. Biết mã hồ sơ không đồng nghĩa có quyền xem ảnh giấy tờ hoặc thay đổi tài khoản liên quan.
+Support request IDs help look up cases yet are not authentication evidence. Knowing an application ID does not grant permission to view document photos or modify related accounts.
 
-## 7. Mô hình trạng thái và lưu quyết định
+## 7. State Models and Storing Decisions
 
-### 7.1. Tách trạng thái workflow khỏi kết luận rủi ro
+### 7.1. Separate Workflow Status from Risk Conclusions
 
-Một mô hình minh họa:
+An illustrative model:
 
 ```json
 {
@@ -280,69 +280,69 @@ Một mô hình minh họa:
 }
 ```
 
-Trong ví dụ, `target_ial` cho biết mục tiêu. `achieved_ial=null` nghĩa là lần thử chưa xác lập mức đạt; nó không mô tả mọi bằng chứng hoặc lần proofing lịch sử của người dùng.
+In the example, `target_ial` states the goal. `achieved_ial=null` means the attempt has not established an achieved level; it does not describe all historical evidence or proofing runs of the user.
 
-`fraud_disposition` là trường riêng. Người dùng cần xem xét thêm không tự bị ghi nhận là gian lận.
+`fraud_disposition` is a separate field. Users needing further review are not automatically recorded as fraudulent.
 
-### 7.2. Trạng thái của lần thử
+### 7.2. Attempt States
 
-| Trạng thái minh họa | Ý nghĩa | Có đủ điều kiện hoàn tất proofing không? |
+| Illustrative State | Meaning | Eligible to Complete Proofing? |
 | --- | --- | --- |
-| IN_PROGRESS | Còn bước đang xử lý | Chưa |
-| RETRY_REQUIRED | Cần làm lại bước xác định | Chưa |
-| DEPENDENCY_PENDING | Chờ dịch vụ hoặc kết quả bắt buộc | Chưa |
-| REVIEW_REQUIRED | Cần tuyến xem xét được phê duyệt | Chưa |
-| NOT_MET | Lần thử kết thúc mà chưa đáp ứng mục tiêu | Không cho mục tiêu đó |
-| EXPIRED | Lần thử hết hạn | Không |
-| WITHDRAWN | Người dùng rút khỏi lần thử | Không |
-| PROOFED | Đã đủ điều kiện và có quyết định đạt | Có thể chuyển sang ghi danh theo chính sách |
+| IN_PROGRESS | Steps still processing | Not yet |
+| RETRY_REQUIRED | Must redo a specific step | Not yet |
+| DEPENDENCY_PENDING | Waiting on required service or result | Not yet |
+| REVIEW_REQUIRED | Needs approved review path | Not yet |
+| NOT_MET | Attempt ended without meeting goal | No for that goal |
+| EXPIRED | Attempt expired | No |
+| WITHDRAWN | User withdrew from attempt | No |
+| PROOFED | Eligible and passing decision recorded | Can proceed to enrollment per policy |
 
-Đây là mô hình của bài, không phải danh sách enum chuẩn cho mọi sản phẩm.
+This is the lesson's model, not a standard enum list for every product.
 
-Một lần thử đã kết thúc không nên bị callback đến muộn tự mở lại. Nếu người dùng được phép khiếu nại hoặc thử lại, hệ thống tạo lần thử hoặc phiên bản quyết định mới có liên hệ với lịch sử.
+A terminated attempt must not be automatically reopened by late-arriving callbacks. If the user is allowed to appeal or retry, the system creates a new attempt or decision version linked to history.
 
-### 7.3. Giữ lịch sử khi quyết định thay đổi
+### 7.3. Preserve History When Decisions Change
 
-Ví dụ, lần thử đầu không hoàn tất vì nguồn đối chiếu chưa cập nhật tên. Sau xem xét, Hương cung cấp căn cứ hợp lệ và quy trình bổ sung hoàn tất.
+For instance, the first attempt did not complete because the cross-check source had not updated a name. After review, Hương provides valid grounds and the supplemental workflow completes.
 
-Hồ sơ nên cho thấy:
+Records should show:
 
 ```text
 attempt-01:
-    quyết định: NOT_MET
-    lý do: chưa giải quyết mâu thuẫn thuộc tính
+    decision: NOT_MET
+    reason: unresolved attribute conflict
 
 review-01:
-    liên quan: attempt-01
-    căn cứ bổ sung: tham chiếu được bảo vệ
-    người xử lý: định danh nhân viên có thẩm quyền
+    related: attempt-01
+    supplemental basis: protected reference
+    handler: authorized staff identifier
 
 attempt-02:
-    kế thừa kết quả còn hợp lệ theo chính sách
-    thực hiện các kiểm tra bổ sung
-    quyết định mới: PROOFED
+    inherits still-valid results per policy
+    runs supplemental checks
+    new decision: PROOFED
 ```
 
-Không nên xóa lý do thất bại cũ hoặc sửa trực tiếp mọi bản ghi thành thành công. Lịch sử giúp giải thích sự thay đổi và xác định các ứng dụng đã nhận kết quả nào.
+Do not delete old failure reasons or overwrite every historical record to success. History helps explain changes and identify which applications received which results.
 
-Quyết định thay đổi sau bổ sung bằng chứng cũng chưa chắc có nghĩa thuật toán ban đầu sai. Cần phân biệt dữ liệu mới với sửa một quyết định nhầm trên cùng dữ liệu.
+A decision changing after adding evidence also does not mean the initial algorithm erred. Distinguish new data from correcting an erroneous decision on the same data.
 
-## 8. Xử lý kết quả bất đồng bộ an toàn
+## 8. Handling Asynchronous Results Safely
 
-### 8.1. Những lỗi tích hợp cần dự liệu
+### 8.1. Integration Faults to Anticipate
 
-Trong một hệ thống có nhiều nhà cung cấp, các tình huống sau có thể xuất hiện:
+In a multi-provider system, the following can occur:
 
-- Webhook được gửi lặp.
-- Kết quả của lần thử cũ đến sau kết quả mới.
-- Người dùng thay ảnh nhưng nhà cung cấp vẫn trả kết quả cho ảnh trước.
-- Hai tiến trình cùng tổng hợp quyết định.
-- Giao dịch đã hết hạn trong khi công việc bên ngoài vẫn chạy.
-- Bộ kiểm tra mới được triển khai nhưng callback thuộc phiên bản chính sách cũ.
+- Duplicate webhook deliveries.
+- Results from an old attempt arriving after a new one.
+- User replaces a photo yet the provider still returns results for the prior photo.
+- Two processes concurrently aggregating decisions.
+- Transaction expired while external job was still running.
+- New checker deployed while callback belongs to old policy version.
 
-Backend cần kiểm tra đầy đủ quan hệ giữa sự kiện, công việc nhà cung cấp, lần thử và bộ bằng chứng. ID hồ sơ của người dùng là chưa đủ.
+The backend must fully verify relationships among event, provider job, attempt, and evidence set. User application ID alone is insufficient.
 
-### 8.2. Pseudocode minh họa
+### 8.2. Illustrative Pseudocode
 
 ```text
 on_component_result(event):
@@ -396,63 +396,63 @@ on_component_result(event):
     commit_database_transaction()
 ```
 
-Phần `evaluate_all_current_requirements` cần xét cả tập kết quả hiện hành. Một kết quả PASS mới không tự xóa một lỗi bắt buộc ở bước khác.
+`evaluate_all_current_requirements` must inspect the entire active result set. A new PASS result does not automatically erase a mandatory failure at another step.
 
-Các thao tác kiểm tra trạng thái, ghi kết quả và chuyển quyết định được bảo vệ khỏi xử lý đồng thời. Khi có nhiều instance, việc chỉ dùng một biến trong bộ nhớ không đủ để bảo đảm quyết định chỉ được tạo một lần.
+State checking, result recording, and decision transitions are protected from concurrent processing. Across multiple instances, an in-memory variable alone is not enough to guarantee a decision is created only once.
 
-### 8.3. Bảo vệ các hành động của người dùng
+### 8.3. Protecting User Actions
 
-Yêu cầu thử lại, gửi bổ sung hoặc yêu cầu xem xét cũng cần kiểm tra ngữ cảnh và quyền thao tác. Frontend không được tự quyết định `attempt_id` của người khác hoặc gửi `achieved_ial` để backend tin dùng.
+Retry requests, supplemental submissions, or review requests also need context and authorization checks. The frontend must never pick someone else's `attempt_id` or send `achieved_ial` for the backend to trust.
 
-Nếu người dùng làm lại bước thu thập, backend tăng phiên bản bằng chứng và đánh dấu những kết quả phụ thuộc cần tính lại. Kết quả cũ có thể được giữ để kiểm toán, nhưng không được âm thầm gắn sang ảnh mới.
+If the user redoes capture, the backend increments the evidence revision and marks dependent results for recomputation. Old results can be kept for auditing, yet must never silently attach to the new photo.
 
-Các bước tiếp theo như gắn authenticator phải dựa vào quyết định hợp lệ và đúng chủ thể, không chỉ dựa vào việc trình duyệt đã mở trang “hoàn tất”.
+Subsequent steps like binding authenticators must rely on valid decisions and the right subject—not just the browser loading a "complete" page.
 
-## 9. Tác động tới tài khoản, phiên và phân quyền
+## 9. Impact on Accounts, Sessions, and Authorization
 
-### 9.1. Đăng ký mới
+### 9.1. New Registrations
 
-Nếu dịch vụ yêu cầu proofing đạt mức xác định trước khi kích hoạt, hồ sơ chưa đạt không được nhận quyền của người đã hoàn tất.
+If the service requires proofing to a defined level before activation, unpassed applications must not receive permissions of completed users.
 
-Tổ chức có thể cung cấp một vùng chức năng hạn chế theo chính sách, chẳng hạn theo dõi yêu cầu hoặc liên hệ hỗ trợ. Điều này cần được thiết kế rõ; nó không có nghĩa hệ thống đã chứng minh được danh tính ở mức mục tiêu.
+Organizations may offer a policy-defined restricted functional area, such as tracking requests or contacting support. This must be explicitly designed; it does not mean the system proved identity at the target level.
 
-Đăng ký một authenticator cho tài khoản chưa proofing cũng không tự làm tài khoản đó trở thành tài khoản đã được xác minh danh tính. Trạng thái và mức bảo đảm thực tế phải được ghi đúng.
+Registering an authenticator on an unproofed account also does not turn that account into a verified-identity account. Actual status and assurance level must be recorded accurately.
 
-### 9.2. Nâng mức bảo đảm cho tài khoản đang tồn tại
+### 9.2. Assurance Elevation on Existing Accounts
 
-Giả sử Hương đã có tài khoản hợp lệ nhưng được yêu cầu proofing bổ sung trước khi truy cập dữ liệu nhạy cảm. Lần nâng cấp thất bại không tự xác nhận mọi hoạt động trước đó là gian lận.
+Suppose Hương already holds a valid account yet is asked for supplemental proofing before accessing sensitive data. A failed elevation attempt does not confirm all prior activity was fraudulent.
 
-Có thể giữ quyền cũ trong phạm vi được phép và chặn hành động cần mức cao hơn, nếu đánh giá rủi ro và chính sách của tổ chức cho phép. Nếu có dấu hiệu chiếm tài khoản, cần xử lý an ninh với căn cứ và phạm vi tương ứng.
+Existing permissions can remain within permitted scope while blocking actions needing the higher level, if organizational risk assessment and policy allow. If account takeover indicators appear, perform security handling with corresponding grounds and scope.
 
-Cần tránh cho một yêu cầu proofing mới do kẻ khác khởi tạo trở thành cơ chế vô hiệu hóa ngay tài khoản thật của nạn nhân.
+Prevent a new proofing request initiated by someone else from becoming a mechanism to immediately disable a victim's legitimate account.
 
-### 9.3. Proofing lại khi khôi phục tài khoản
+### 9.3. Re-Proofing During Account Recovery
 
-Trong khôi phục, mục tiêu quan trọng là trao lại quyền kiểm soát đúng người. Việc biết tên, số giấy tờ hoặc email từng xuất hiện trong hồ sơ không tự đủ để gắn khóa mới.
+In recovery, the key goal is returning control to the right person. Knowing a name, document number, or email once seen in a record is insufficient on its own to bind a new key.
 
-Nếu lần proofing cần thiết chưa đạt, hệ thống chưa có căn cứ hoàn tất khôi phục theo tuyến đó. Cần chuyển quy trình đã phê duyệt, đồng thời bảo vệ các phiên và authenticator đang có theo chính sách.
+If required proofing fails, the system lacks basis to complete recovery along that path. Route to approved workflows while protecting existing sessions and authenticators per policy.
 
-Không nên để bộ phận hỗ trợ bỏ qua các bước bắt buộc chỉ vì người yêu cầu cung cấp được mã khiếu nại.
+Do not let support skip mandatory steps simply because the requester supplies an appeal ID.
 
-### 9.4. Thông tin bảo đảm truyền qua SSO
+### 9.4. Assurance Info Transferred via SSO
 
-Khi CSP hoặc IdP cung cấp thông tin bảo đảm cho ứng dụng, dữ liệu phải mô tả kết quả đã đạt. Không phát hành thuộc tính cho rằng một mức mục tiêu đã được đáp ứng chỉ vì người dùng đã bắt đầu quy trình.
+When a CSP or IdP provides assurance info to apps, data must describe achieved outcomes. Do not emit attributes claiming a target level was met merely because the user started the workflow.
 
-Nếu phát hiện kết quả proofing trước đây bị sai, cần xác định những relying party đã nhận thông tin, tài khoản và phiên bị ảnh hưởng để thực hiện xử lý tương ứng.
+If a prior proofing result is discovered wrong, identify affected relying parties, accounts, and sessions to execute appropriate handling.
 
-NIST yêu cầu hồ sơ subscriber ghi nhận mức IAL đạt được, phương pháp proofing, ngoại lệ và các authenticator liên kết. Đây là cơ sở để tách lịch sử kiểm tra khỏi một cờ `verified=true` thiếu ngữ cảnh. [NIST — Subscriber Accounts](https://pages.nist.gov/800-63-4/sp800-63a/accounts/).
+NIST requires subscriber records to document achieved IAL, proofing methods, exceptions, and linked authenticators. This grounds separating check history from a context-free `verified=true` flag. [NIST — Subscriber Accounts](https://pages.nist.gov/800-63-4/sp800-63a/accounts/).
 
-### 9.5. Giữ ranh giới với quyền truy cập
+### 9.5. Preserving Boundaries with Access Permissions
 
-Một danh tính được xác minh vẫn cần quyền phù hợp để truy cập tài nguyên. Với RBAC, ABAC và nguyên tắc ít quyền nhất, ứng dụng cần kiểm tra vai trò, quan hệ công việc, tài nguyên và hành động.
+A verified identity still needs appropriate permissions to access resources. With RBAC, ABAC, and the principle of least privilege, applications must check roles, work relationships, resources, and actions.
 
-Một lần proofing thất bại cũng không tự cho phép kết luận về danh tính của mọi workload hoặc service account do người dùng từng tạo. Các danh tính máy và quan hệ quản trị của chúng cần được quản lý theo phạm vi riêng.
+A failed proofing run also does not allow concluding anything about the identities of workloads or service accounts that user previously created. Machine identities and their governance relationships must be managed within their own scope.
 
-## 10. Dữ liệu, kiểm toán và xử lý sự cố
+## 10. Data, Auditing, and Incident Handling
 
-### 10.1. Ghi đủ để giải thích quyết định
+### 10.1. Record Enough to Explain Decisions
 
-Một audit event có thể gồm:
+An audit event can contain:
 
 ```json
 {
@@ -468,91 +468,90 @@ Một audit event có thể gồm:
 }
 ```
 
-Nếu quyết định do người xem xét đưa ra, cần có tham chiếu người xử lý và căn cứ trong hồ sơ được bảo vệ. Nhật ký không cần sao chép ảnh giấy tờ, mẫu khuôn mặt, mã OTP, token hay nội dung hồ sơ của người khác.
+If a reviewer made the decision, include a handler reference and rationale in a protected record. Logs do not need to copy document photos, facial templates, OTP codes, tokens, or another person's record content.
 
-Đối với trường hợp có nghi vấn, nên lưu rõ trạng thái nghi vấn thay vì gắn nhãn gian lận xác nhận trước khi điều tra xong.
+For suspected cases, store explicit suspicion status rather than attaching confirmed-fraud labels before investigation concludes.
 
-### 10.2. Hồ sơ thất bại vẫn chứa dữ liệu nhạy cảm
+### 10.2. Failed Applications Still Contain Sensitive Data
 
-Việc không tạo được tài khoản không có nghĩa dữ liệu đã thu thập không còn trách nhiệm bảo vệ.
+Failing to create an account does not remove protection responsibilities for collected data.
 
-Cần xác định mục đích và thời hạn giữ từng nhóm: media gốc, kết quả kiểm tra, hồ sơ xem xét, log và tài liệu khiếu nại. Các bản sao tại nhà cung cấp hoặc bên xử lý phụ cũng thuộc phạm vi quản lý.
+Define purpose and retention periods for each group: raw media, check results, review records, logs, and appeal materials. Copies at providers or subprocessors fall within management scope too.
 
-NIST nhấn mạnh giảm thiểu dữ liệu, giới hạn mục đích và cơ chế giải quyết vấn đề liên quan đến thông tin cá nhân. Thu thập thêm thật nhiều dữ liệu sau mỗi lỗi có thể tăng rủi ro mà chưa chắc giúp giải quyết nguyên nhân. [NIST — Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63a/privacy/).
+NIST emphasizes data minimization, purpose limitation, and resolution mechanisms for personal information issues. Collecting far more data after every failure can raise risk without necessarily solving root causes. [NIST — Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63a/privacy/).
 
-### 10.3. Khi nhiều người cùng thất bại
+### 10.3. When Many People Fail Together
 
-Một đợt tăng lỗi đột ngột có thể đến từ:
+A sudden error spike can originate from:
 
-- Nhà cung cấp hoặc nguồn đối chiếu gián đoạn.
-- Một bản cập nhật SDK không tương thích.
-- Thay đổi cấu hình hoặc ngưỡng.
-- Loại giấy tờ mới chưa được hỗ trợ.
-- Thay đổi phân bố thiết bị, điều kiện thu thập.
-- Một chiến dịch tấn công.
+- Provider or reference source outage.
+- Incompatible SDK update.
+- Configuration or threshold change.
+- Newly unsupported document type.
+- Shifts in device distribution or capture conditions.
+- An attack campaign.
 
-Nhóm vận hành cần đối chiếu thời điểm, phiên bản và loại lỗi trước khi chọn biện pháp. Nếu nguyên nhân là triển khai sai, có thể cần tạm dừng tuyến lỗi hoặc quay về phiên bản đã đánh giá, đồng thời hỗ trợ hồ sơ bị ảnh hưởng.
+Operations teams must correlate timestamps, versions, and error types before picking remedies. If caused by bad deployment, pausing the failing path or rolling back to an evaluated version while assisting affected applications may be necessary.
 
-Việc giảm ngưỡng để mọi hồ sơ đi qua không phải một biện pháp sửa lỗi kỹ thuật phù hợp.
+Lowering thresholds so every application passes is not an appropriate technical fix.
 
-## 11. Đo thất bại mà không hiểu sai số liệu
+## 11. Measuring Failures Without Misreading Numbers
 
-### 11.1. Chọn đúng đơn vị đo
+### 11.1. Pick the Right Unit of Measurement
 
-| Chỉ số | Cần xác định rõ |
+| Metric | Must Clarify |
 | --- | --- |
-| Tỷ lệ hoàn tất | Tính theo người, hồ sơ hay lần thử? |
-| Lỗi theo giai đoạn | Thu thập, resolution, validation, verification hay enrollment? |
-| Lỗi kỹ thuật | Bao nhiêu hồ sơ bị ảnh hưởng, không chỉ số request lỗi |
-| Thử lại thành công | Thành công sau bao nhiêu lần và trong bao lâu? |
-| Chuyển xem xét | Bao nhiêu hồ sơ, thời gian chờ và kết quả? |
-| Khiếu nại | Có giải quyết được vấn đề và sửa dữ liệu liên quan không? |
-| Từ chối nhầm | Có căn cứ xác nhận người hợp lệ bị từ chối không? |
-| Gian lận xác nhận | Có kết quả điều tra và thời gian quan sát phù hợp không? |
+| Completion rate | Counted per person, application, or attempt? |
+| Errors by stage | Collection, resolution, validation, verification, or enrollment? |
+| Technical errors | How many applications affected, not just failed request counts |
+| Successful retries | Succeeds after how many tries and within what duration? |
+| Escalated to review | How many applications, wait times, and outcomes? |
+| Appeals | Did they resolve issues and fix related data? |
+| False rejections | Is there grounded confirmation legitimate users were rejected? |
+| Confirmed fraud | Are there investigation outcomes and proper observation windows? |
 
-Không thể coi mọi hồ sơ không hoàn tất là false rejection. Một số người rút lui, một số giao dịch hết hạn, một số vẫn đang chờ và một số thực sự không đáp ứng yêu cầu.
+Not every incomplete application can be treated as a false rejection. Some users withdraw, some transactions expire, some remain pending, and some genuinely fail requirements.
 
-Tương tự, tỷ lệ quyết định thay đổi sau xem xét không tự là tỷ lệ thuật toán sai: kết quả có thể thay đổi vì người dùng cung cấp bằng chứng mới.
+Similarly, decision-reversal rates after review do not automatically equal algorithm error rates: outcomes can change because users supplied new evidence.
 
-### 11.2. Ví dụ một nhóm hồ sơ
+### 11.2. Example of an Application Cohort
 
-Số liệu dưới đây là giả định, tính cho 1.000 hồ sơ trong cùng khoảng quan sát:
+Figures below are hypothetical, calculated over 1,000 applications in the same observation window:
 
-| Trạng thái cuối kỳ | Số hồ sơ |
+| End-of-Period Status | Applications |
 | --- | ---: |
-| Đã proofing thành công | 720 |
-| Đang chờ xem xét | 120 |
-| Kết luận chưa đạt | 60 |
-| Hết hạn | 70 |
-| Người dùng rút lui | 30 |
-| Tổng | 1.000 |
+| Successfully proofed | 720 |
+| Pending review | 120 |
+| Concluded not met | 60 |
+| Expired | 70 |
+| User withdrew | 30 |
+| Total | 1,000 |
 
-Tỷ lệ đã hoàn tất thành công tại thời điểm đo là 720/1.000 = 72%.
+Successful completion rate at measurement time is 720/1,000 = 72%.
 
-Nếu chỉ tính 720/(720 + 60), kết quả khoảng 92,3% phản ánh tỷ lệ thành công trong tập hai trạng thái được chọn. Nó không phản ánh trải nghiệm của toàn bộ người bắt đầu.
+Computing only 720/(720 + 60) yields about 92.3%, reflecting success rate across the two selected statuses. It does not reflect the experience of everyone who started.
 
-Muốn so sánh trước và sau thay đổi, cần giữ cách tính nhất quán, xem các hồ sơ đang chờ có đủ thời gian hoàn tất chưa và phân tích theo phương thức, thiết bị, loại bằng chứng hoặc nhóm người dùng khi có cơ sở và điều kiện xử lý dữ liệu phù hợp.
+To compare before and after changes, keep calculations consistent, check whether pending applications had enough time to finish, and segment by method, device, evidence type, or user group when justified and under proper data-handling conditions.
 
-NIST xem xét cả rủi ro mạo danh lẫn rủi ro người dùng hợp lệ không thể hoàn tất quy trình, đồng thời yêu cầu đánh giá và cải tiến cách quản lý rủi ro danh tính. [NIST — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/).
+NIST considers both impersonation risks and risks of legitimate users failing to complete workflows, and requires evaluating and improving identity risk management. [NIST — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/).
 
-## 12. Tình huống kiểm thử thiết kế
+## 12. Design Test Scenarios
 
-Các tình huống sau là đề xuất cho hệ thống minh họa, chưa phải kết quả kiểm thử một triển khai thực tế.
+The scenarios below are recommendations for the illustrative system, not test results from a production deployment.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Nguồn đối chiếu timeout nhưng các bước khác PASS | Giữ trạng thái phù hợp, chưa hoàn tất |
-| Người dùng chụp lại ảnh và callback ảnh cũ tới muộn | Không dùng kết quả cũ cho ảnh mới |
-| Một webhook PASS gửi lặp nhiều lần | Không tạo quyết định hoặc tài khoản trùng |
-| Kết quả PASS đến sau khi lần thử đã NOT_MET | Không tự mở lại quyết định đã kết thúc |
-| Một người gửi kết quả cho attempt của người khác | Từ chối liên kết hoặc truy cập |
-| Hai tiến trình đồng thời tổng hợp kết quả | Chỉ tạo một quyết định có hiệu lực |
-| Tìm kiếm sinh trắc báo có hồ sơ trùng | Thực hiện rà soát cần thiết trước quyết định từ chối |
-| Hết lượt thử vì ảnh chất lượng kém | Có hướng tiếp theo phù hợp thay vì vòng lặp vô hạn |
-| Nhân viên không có quyền sửa quyết định | Không cho phép thao tác |
-| Người dùng khiếu nại bằng chứng mới | Ghi lịch sử xem xét và quyết định mới, giữ quyết định cũ |
-| Nâng mức thất bại trên tài khoản có sẵn | Áp dụng đúng chính sách cho tài khoản và hành động liên quan |
-| API lỗi bị thử để dò dữ liệu | Không tiết lộ thông tin nguồn hoặc hồ sơ người khác |
+| Reference source times out while other steps PASS | Hold appropriate status; do not complete yet |
+| User retakes photo and old photo callback arrives late | Do not apply old result to new photo |
+| One PASS webhook sent repeatedly | Do not create duplicate decisions or accounts |
+| PASS result arrives after attempt became NOT_MET | Do not automatically reopen terminated decision |
+| Someone sends result for another person's attempt | Reject binding or access |
+| Two processes concurrently aggregate results | Create only one effective decision |
+| Biometric search reports duplicate record | Execute required review before rejection decision |
+| Retries exhausted due to poor photo quality | Provide suitable next path instead of infinite loop |
+| Staff without permission edits decision | Disallow action |
+| User appeals with new evidence | Record review history and new decision; keep old decision |
+| Assurance elevation fails on existing account | Apply right policy to account and related actions |
+| Error API probed to enumerate data | Do not leak source info or others' records |
 
-Khi xử lý một proofing failure, thiết kế cần trả lời được bốn câu hỏi: bước nào chưa hoàn tất, nguyên nhân đã chắc chắn đến đâu, người dùng có thể làm gì tiếp theo và hệ thống đang được phép khẳng định điều gì về danh tính. Bốn câu trả lời đó giúp IAM duy trì quyền truy cập đúng chủ thể mà vẫn có đường giải quyết cho người dùng hợp lệ.
-
+When handling a proofing failure, the design must answer four questions: which step remains unfinished, how certain is the cause, what can the user do next, and what is the system currently permitted to assert about the identity? Those four answers help IAM preserve access for the right subject while offering resolution paths to legitimate users.

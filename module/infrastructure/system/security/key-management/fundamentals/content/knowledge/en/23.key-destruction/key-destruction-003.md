@@ -1,99 +1,99 @@
-# Xóa key khỏi memory: Giảm thời gian tồn tại của khóa bí mật trong bộ nhớ
+# Clearing Keys from Memory: Reducing the Lifetime of Secret Keys in Memory
 
-> **Chương:** Key destruction  
-> **Bài học:** Xóa key khỏi memory  
-> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán để thiết kế hệ thống bảo vệ khóa an toàn.
+> **Chapter:** Key destruction  
+> **Lesson:** Clearing keys from memory  
+> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — understanding the cryptographic key lifecycle from generation, distribution, storage, usage, and rotation to revocation and destruction; connecting symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing to design secure key protection systems.
 
-## 1. Tình huống: Đã xóa biến nhưng secret vẫn xuất hiện trong heap dump
+## 1. Scenario: Variable Cleared, Yet Secret Still Appears in Heap Dump
 
-Một Java service nhận DEK từ KMS để giải mã một object. Sau khi xử lý xong, lập trình viên gọi:
+A Java service receives a DEK from KMS to decrypt an object. After finishing processing, the developer calls:
 
 ```java
 key = null;
 ```
 
-và nghĩ rằng key đã được xóa khỏi memory.
+and assumes the key has been erased from memory.
 
-Một tháng sau, heap dump của tiến trình được gửi tới hệ thống hỗ trợ. Trong dump vẫn tìm thấy dữ liệu nhạy cảm liên quan tới key. Điều tra cho thấy:
+One month later, a process heap dump is sent to the support system. Sensitive data related to the key is still found inside the dump. Investigation reveals:
 
-- Raw key từng được chuyển thành `String` để debug.
-- `SecretKeySpec` đã tạo bản sao từ mảng bytes đầu vào.
-- Một helper giữ reference trong `ThreadLocal`.
-- Provider mật mã có thể giữ bản sao nội bộ trong Java hoặc native memory.
-- Crash reporter lưu heap dump ở vùng mà nhiều operator có quyền đọc.
-- Garbage collector chưa thu hồi object cũ; kể cả khi object được thu hồi, ứng dụng không có bảo đảm rằng mọi bản sao vật lý đã được ghi đè.
+- The raw key was once converted to a `String` for debugging.
+- `SecretKeySpec` made a copy from the input byte array.
+- A helper held a reference in a `ThreadLocal`.
+- The cryptographic provider may retain internal copies in Java or native memory.
+- The crash reporter saved the heap dump in a location readable by many operators.
+- The garbage collector had not reclaimed the old object; even when reclaimed, the application has no guarantee all physical copies were overwritten.
 
-Vấn đề không nằm ở việc thiếu một lệnh `null`. Vấn đề là **key material đã đi qua nhiều vùng nhớ và có thời gian tồn tại dài hơn cần thiết**.
+The problem was not a missing `null` assignment. The problem was that **key material passed through multiple memory regions and had a longer lifetime than necessary**.
 
-> **Nguyên tắc:** Xóa reference không đồng nghĩa xóa bytes. Zeroization phải giảm các bản sao mà ứng dụng kiểm soát, rút ngắn thời gian key tồn tại trong memory, hạn chế khả năng dump/đọc memory và ưu tiên thao tác trong KMS/HSM khi không cần export raw key.
+> **Principle:** Clearing a reference does not mean clearing bytes. Zeroization must reduce copies controlled by the application, shorten the time keys reside in memory, restrict memory dumping/reading capabilities, and prefer operating inside KMS/HSM when exporting raw keys is unnecessary.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt xóa reference, giải phóng object, overwrite memory, zeroization, revoke key, destroy key và cryptographic erasure.
-2. Giải thích vì sao key có thể xuất hiện trong heap, native memory, direct buffer, thread-local, register, swap, core dump hoặc snapshot.
-3. Thiết kế vòng đời memory cho DEK, KEK, HMAC secret, private key, derived key và TLS session secret.
-4. Viết Java 17 giảm bản sao secret, dùng `byte[]`, `try/finally` và kiểm tra hỗ trợ `Destroyable` đúng cách.
-5. Hiểu giới hạn của `Arrays.fill`, garbage collector, JIT, provider và JVM khi muốn xóa key vật lý.
-6. Phân biệt xử lý key bytes trong ứng dụng với key handle non-exportable trong HSM/KMS.
-7. Kiểm soát heap dump, core dump, swap/pagefile, hibernation, container snapshot và crash reporting.
-8. Tránh rò rỉ secret qua log, exception, tracing, metrics, debugger và diagnostic endpoint.
-9. Thiết kế concurrency, cache và thread lifecycle để không giữ key quá lâu.
-10. Xây kiểm thử, monitoring và runbook cho sự cố key material xuất hiện trong memory.
+1. Distinguish clearing a reference, reclaiming an object, overwriting memory, zeroization, revoking a key, destroying a key, and cryptographic erasure.
+2. Explain why keys can appear in the heap, native memory, direct buffers, thread-locals, registers, swap, core dumps, or snapshots.
+3. Design memory lifecycles for DEKs, KEKs, HMAC secrets, private keys, derived keys, and TLS session secrets.
+4. Write Java 17 code that minimizes secret copies, uses `byte[]`, `try/finally`, and checks `Destroyable` support properly.
+5. Understand the limits of `Arrays.fill`, the garbage collector, JIT, providers, and the JVM when aiming for physical key erasure.
+6. Distinguish handling key bytes in an application from non-exportable key handles in HSM/KMS.
+7. Control heap dumps, core dumps, swap/pagefile, hibernation, container snapshots, and crash reporting.
+8. Avoid secret leakage via logs, exceptions, tracing, metrics, debuggers, and diagnostic endpoints.
+9. Design concurrency, caches, and thread lifecycles so keys are not retained too long.
+10. Build testing, monitoring, and runbooks for incidents where key material appears in memory.
 
 ---
 
-## 2. “Xóa key khỏi memory” nghĩa là gì?
+## 2. What Does "Clearing Keys from Memory" Mean?
 
-**Memory zeroization** là quá trình ghi đè hoặc làm cho key material không còn khả năng được sử dụng/khôi phục từ vùng nhớ mà hệ thống kiểm soát, theo một cơ chế được thiết kế cho runtime/platform cụ thể.
+**Memory zeroization** is the process of overwriting or rendering key material no longer usable/recoverable from memory regions controlled by the system, using a mechanism designed for the specific runtime/platform.
 
-Trong thực tế, ứng dụng thường có thể kiểm soát một số buffers/arrays của chính nó. Ứng dụng thường **không thể tự chứng minh đã xóa mọi bản sao** do JVM, JIT, crypto provider, native library, kernel, hypervisor hoặc thiết bị lưu trữ tạo ra.
+In practice, applications can usually control certain buffers/arrays of their own. Applications usually **cannot independently prove they erased every copy** created by the JVM, JIT, crypto provider, native library, kernel, hypervisor, or storage device.
 
-### 2.1. Các hành động thường bị nhầm
+### 2.1. Commonly Confused Actions
 
-| Hành động | Điều thực sự xảy ra | Có bảo đảm raw key bytes bị xóa không? |
+| Action | What actually happens | Does it guarantee raw key bytes are erased? |
 |---|---|---|
-| `key = null` | Bỏ một reference từ biến. | Không. |
-| Object unreachable | GC có thể thu hồi object sau này. | Không. |
-| `System.gc()` | Chỉ gợi ý GC chạy. | Không. |
-| `Arrays.fill(bytes, (byte) 0)` | Ghi số 0 vào mảng Java đang nắm. | Chỉ tác động mảng đó; không xóa copies khác. |
-| `ByteBuffer.clear()` | Đặt lại position/limit. | Không ghi đè nội dung. |
-| `ByteBuffer.put(zeros)` | Ghi đè vùng buffer được ghi. | Không bảo đảm xóa copies khác hoặc buffer đã được provider copy. |
-| `Destroyable.destroy()` | Yêu cầu object triển khai cơ chế destroy của nó. | Tùy implementation/provider và semantics. |
-| Logout/close HSM session | Đóng session hoặc xóa trạng thái session theo provider. | Không đồng nghĩa hủy key object trên token. |
-| Revoke KMS grant | Chặn quyền gọi operation theo policy/provider. | Không xóa raw bytes đã export. |
-| Disable/destroy key ở KMS/HSM | Thay trạng thái hoặc hủy key object/material theo provider. | Không xóa bản sao đã exfiltrate ngoài provider. |
-| Crypto-shredding | Làm mất key cần thiết để giải mã dữ liệu theo threat model. | Không xóa plaintext/copies đã lấy trước đó. |
+| `key = null` | Removes one reference from a variable. | No. |
+| Object unreachable | GC may reclaim the object later. | No. |
+| `System.gc()` | Only hints the GC to run. | No. |
+| `Arrays.fill(bytes, (byte) 0)` | Writes zeros into the held Java array. | Affects only that array; does not erase other copies. |
+| `ByteBuffer.clear()` | Resets position/limit. | Does not overwrite contents. |
+| `ByteBuffer.put(zeros)` | Overwrites the written buffer region. | Does not guarantee erasing other copies or buffers copied by providers. |
+| `Destroyable.destroy()` | Requests the object to execute its destroy mechanism. | Depends on implementation/provider and semantics. |
+| Logout/close HSM session | Closes session or clears session state per provider. | Does not mean destroying the key object on the token. |
+| Revoke KMS grant | Blocks permission to invoke operations per policy/provider. | Does not erase already exported raw bytes. |
+| Disable/destroy key in KMS/HSM | Changes state or destroys key object/material per provider. | Does not erase copies already exfiltrated outside the provider. |
+| Crypto-shredding | Eliminates the key required to decrypt data per threat model. | Does not erase previously obtained plaintext/copies. |
 
-### 2.2. Ba mục tiêu cần tách
+### 2.2. Three Goals to Separate
 
-1. **Memory hygiene:** giảm thời gian tồn tại và số bản sao của key trong RAM.
-2. **Access containment:** ngăn actor tiếp tục truy cập hoặc dùng key thông qua identity, session, grant hay API.
-3. **Key destruction/cryptographic erasure:** chấm dứt khả năng dùng key ở các boundary được kiểm soát, theo lifecycle policy.
+1. **Memory hygiene:** reduce the lifetime and number of copies of a key in RAM.
+2. **Access containment:** prevent actors from continuing to access or use the key via identities, sessions, grants, or APIs.
+3. **Key destruction/cryptographic erasure:** terminate key usability at controlled boundaries per lifecycle policy.
 
-Một ứng dụng có thể zeroize buffer mà key vẫn active trong KMS. Ngược lại, KMS key bị disable nhưng raw DEK đã export vẫn có thể nằm trong heap dump.
+An application can zeroize a buffer while the key remains active in KMS. Conversely, a KMS key may be disabled while an already exported raw DEK still sits in a heap dump.
 
-### 2.3. Zeroization là defense in depth
+### 2.3. Zeroization Is Defense in Depth
 
-Zeroization hữu ích khi kết hợp với:
+Zeroization is useful when combined with:
 
-- Không export key nếu có thể dùng HSM/KMS handle.
-- Giới hạn scope và lifetime của secret.
-- Hạn chế heap/core dumps.
-- Mã hóa swap/pagefile và bảo vệ snapshot.
-- Least privilege và process isolation.
+- Not exporting keys when an HSM/KMS handle can be used.
+- Limiting scope and lifetime of secrets.
+- Restricting heap/core dumps.
+- Encrypting swap/pagefile and protecting snapshots.
+- Least privilege and process isolation.
 - Secret-safe logging/telemetry.
-- Rotation/revocation khi có exposure.
-- Kiểm thử và audit memory handling.
+- Rotation/revocation upon exposure.
+- Testing and auditing memory handling.
 
-Không dùng một lệnh overwrite để thay thế các controls còn lại.
+Do not use a single overwrite call to replace the remaining controls.
 
 ---
 
-## 3. Key có thể xuất hiện ở đâu trong memory?
+## 3. Where Can Keys Appear in Memory?
 
-### 3.1. Luồng dữ liệu của một DEK
+### 3.1. Data Flow of a DEK
 
 ```mermaid
 flowchart TD
@@ -107,7 +107,7 @@ flowchart TD
     App --> Dump["Heap dump / crash dump / snapshot"]
 ```
 
-Một thao tác decrypt có thể tạo nhiều representation của cùng key:
+A single decrypt operation can create multiple representations of the same key:
 
 - HTTP response body.
 - JSON/base64 decoded bytes.
@@ -119,68 +119,68 @@ Một thao tác decrypt có thể tạo nhiều representation của cùng key:
 - Debug/test copies.
 - Heap/core dump.
 
-Xóa mảng của ứng dụng không tự xóa những vùng khác.
+Clearing the application's array does not automatically clear those other areas.
 
-### 3.2. Java heap
+### 3.2. Java Heap
 
-Heap có thể chứa:
+The heap may contain:
 
 - `byte[]` key material.
-- `char[]` hoặc `String` nếu secret bị chuyển thành text.
+- `char[]` or `String` if the secret was converted to text.
 - Key spec/provider wrapper objects.
-- Buffers trong object graph.
-- Temporary arrays do `clone`, `copyOf`, serialization hoặc decoder tạo.
-- Lambda captures, futures và task objects.
+- Buffers within the object graph.
+- Temporary arrays created by `clone`, `copyOf`, serialization, or decoders.
+- Lambda captures, futures, and task objects.
 
-Heap dump có thể giữ cả object còn reachable và object đã tồn tại tại thời điểm dump tùy công cụ/cấu hình.
+A heap dump may preserve both reachable objects and objects still present at dump time depending on tooling/configuration.
 
-### 3.3. Native memory và provider
+### 3.3. Native Memory and Providers
 
-Crypto provider có thể dùng:
+Crypto providers may use:
 
-- Native allocation.
-- OpenSSL hoặc thư viện native khác.
+- Native allocations.
+- OpenSSL or other native libraries.
 - Provider-specific key handles.
-- Internal copies trong cipher context.
+- Internal copies inside cipher contexts.
 - Native thread-local storage.
-- Memory mapping.
+- Memory mappings.
 
-Java code không có API portable để tìm và overwrite mọi vùng này. Cần xem provider documentation và security guarantees.
+Java code has no portable API to locate and overwrite all these regions. Consult provider documentation and security guarantees.
 
-### 3.4. Stack, registers và CPU state
+### 3.4. Stack, Registers, and CPU State
 
-Key bytes hoặc derived values có thể tạm xuất hiện trong:
+Key bytes or derived values may temporarily appear in:
 
-- Stack frame.
+- Stack frames.
 - CPU registers.
 - Vector registers.
 - CPU caches.
-- Temporary operands của thuật toán.
+- Temporary algorithm operands.
 
-Ứng dụng thông thường không thể trực tiếp chứng minh mọi bản sao ở các vị trí này đã được xóa. Crypto libraries chuyên dụng có thể có biện pháp riêng; kiểm tra claims của implementation thay vì tự suy đoán.
+Ordinary applications cannot directly prove all copies in these locations have been cleared. Specialized crypto libraries may have specific measures; verify implementation claims instead of guessing.
 
-### 3.5. OS, hypervisor và storage-backed memory
+### 3.5. OS, Hypervisor, and Storage-Backed Memory
 
-RAM có thể được ghi ra hoặc chụp lại qua:
+RAM can be written out or captured via:
 
 - Swap/pagefile.
-- Hibernation image.
-- Core dump.
-- Process dump.
-- VM snapshot.
+- Hibernation images.
+- Core dumps.
+- Process dumps.
+- VM snapshots.
 - Container host diagnostics.
 - Cloud crash collection.
 - Endpoint detection/forensics tooling.
 
-Vì vậy, memory security không dừng ở code Java. Phải quản lý cả host, VM, container runtime, cloud account và diagnostic pipeline.
+Therefore, memory security does not stop at Java code. Host, VM, container runtime, cloud account, and diagnostic pipelines must all be managed.
 
 ---
 
-## 4. Vì sao `null` không xóa key?
+## 4. Why `null` Does Not Erase a Key
 
-### 4.1. Reference và object là hai thứ khác nhau
+### 4.1. References and Objects Are Two Different Things
 
-Ví dụ:
+Example:
 
 ```java
 byte[] key = loadKey();
@@ -189,9 +189,9 @@ byte[] anotherReference = key;
 key = null;
 ```
 
-`anotherReference` vẫn trỏ tới cùng array. Dù không có reference nào, GC chỉ thu hồi khi phù hợp; nó không hứa overwrite nội dung bằng zero trước khi tái sử dụng memory.
+`anotherReference` still points to the same array. Even with zero references, GC only reclaims memory when convenient; it does not promise to overwrite contents with zeros before reusing memory.
 
-### 4.2. Copy làm phát sinh nhiều object độc lập
+### 4.2. Copying Produces Multiple Independent Objects
 
 ```java
 byte[] key = loadKey();
@@ -200,94 +200,94 @@ byte[] copy = key.clone();
 Arrays.fill(key, (byte) 0);
 ```
 
-`copy` vẫn chứa key material. Mọi `clone`, `Arrays.copyOf`, `ByteBuffer.get`, decode base64 hoặc serializer có thể tạo thêm bản sao.
+`copy` still contains the key material. Any `clone`, `Arrays.copyOf`, `ByteBuffer.get`, base64 decoding, or serializer may create additional copies.
 
-### 4.3. String là lựa chọn xấu cho raw key
+### 4.3. `String` Is a Poor Choice for Raw Keys
 
-`String` immutable. Ứng dụng không thể ghi đè nội dung của một String bằng API công khai thông thường.
+`String` is immutable. Applications cannot overwrite the contents of a `String` using normal public APIs.
 
-Không làm:
+Do not do:
 
 ```java
 String keyText = new String(keyBytes);
 ```
 
-Không đưa key vào:
+Never put keys into:
 
-- URL/query parameter.
-- JSON log.
-- Exception message.
-- Debug print.
-- Metrics label.
-- Trace attribute.
+- URL/query parameters.
+- JSON logs.
+- Exception messages.
+- Debug prints.
+- Metrics labels.
+- Trace attributes.
 
-Nếu giao thức trả key dưới dạng base64, decode trực tiếp sang buffer bytes được kiểm soát và tránh giữ text representation.
+If a protocol returns a key as base64, decode directly into a controlled byte buffer and avoid keeping a text representation.
 
-### 4.4. Interning và string pooling
+### 4.4. Interning and String Pooling
 
-String có thể được intern hoặc giữ reference bởi thư viện/logging framework. Không dùng `String.intern()` cho secret. Việc tạo một chuỗi mới rồi set biến về null không xóa các bản sao hoặc reference khác.
+Strings may be interned or have references held by libraries/logging frameworks. Never use `String.intern()` for secrets. Creating a new string and setting the variable to null does not erase copies or other references.
 
-### 4.5. Garbage collector không phải secure memory manager
+### 4.5. The Garbage Collector Is Not a Secure Memory Manager
 
-GC tối ưu quản lý object lifetime và throughput/latency. GC không phải API zeroization:
+GC optimizes object lifetime management and throughput/latency. GC is not a zeroization API:
 
-- Có thể trì hoãn thu hồi.
-- Có thể di chuyển object.
-- Có thể để lại bytes cũ trong vùng heap chưa tái sử dụng.
-- Có thể có copies do runtime/provider.
-- Không bảo đảm mọi page/snapshot đã được xóa.
+- It may delay reclamation.
+- It may relocate objects.
+- It may leave old bytes in un-reused heap regions.
+- Runtime/provider copies may exist.
+- It does not guarantee pages/snapshots were erased.
 
-Không gọi `System.gc()` như một control bảo mật.
+Do not call `System.gc()` as a security control.
 
 ---
 
-## 5. Những representation của key và cách giảm bản sao
+## 5. Key Representations and How to Reduce Copies
 
-| Representation | Ví dụ | Rủi ro/kiểm soát |
+| Representation | Example | Risk/control |
 |---|---|---|
-| Raw bytes | `byte[]` DEK | Dùng scope nhỏ, clear best effort trong `finally`. |
-| Text | `String`, base64 | Tránh chuyển raw secret thành immutable text. |
-| Key specification | `SecretKeySpec` | Constructor có thể copy bytes; không kiểm soát mọi internal copy. |
-| Provider key object | `SecretKey`/`PrivateKey` | Semantics phụ thuộc provider; kiểm tra `Destroyable`. |
-| HSM handle | Token/object reference | Không export raw key; đóng session theo provider. |
-| Direct buffer | `ByteBuffer.allocateDirect` | `clear()` không zeroize; native cleanup phụ thuộc runtime. |
-| Derived key | HKDF output | Xóa output buffers khi xong; master/temporary inputs có lifetime riêng. |
-| Wrapped DEK | Ciphertext của DEK | Không phải plaintext key, nhưng vẫn nhạy cảm metadata và cần access control. |
-| Public key | Public verification material | Không bí mật như private key, nhưng cần integrity/trust protection. |
+| Raw bytes | `byte[]` DEK | Keep scope small, best-effort clear in `finally`. |
+| Text | `String`, base64 | Avoid converting raw secrets into immutable text. |
+| Key specification | `SecretKeySpec` | Constructor may copy bytes; cannot control all internal copies. |
+| Provider key object | `SecretKey`/`PrivateKey` | Semantics depend on provider; check `Destroyable`. |
+| HSM handle | Token/object reference | Do not export raw key; close session per provider. |
+| Direct buffer | `ByteBuffer.allocateDirect` | `clear()` does not zeroize; native cleanup depends on runtime. |
+| Derived key | HKDF output | Clear output buffers when done; master/temporary inputs have separate lifetimes. |
+| Wrapped DEK | Ciphertext of DEK | Not a plaintext key, yet still sensitive metadata requiring access control. |
+| Public key | Public verification material | Not secret like a private key, yet requires integrity/trust protection. |
 
-### 5.1. Giữ key bytes trong `byte[]` khi phải export
+### 5.1. Keep Key Bytes in `byte[]` When Export Is Required
 
-Nếu API bắt buộc trả raw key bytes, `byte[]` cho phép ứng dụng ghi đè buffer của chính nó. Điều đó vẫn chỉ là **best effort**.
+If an API requires returning raw key bytes, `byte[]` lets the application overwrite its own buffer. Even that remains **best effort**.
 
-Không giữ secret trong:
+Never keep secrets in:
 
-- Static field.
-- Singleton dùng chung toàn app.
-- Long-lived cache.
-- ThreadLocal không có cleanup.
-- Session object tồn tại lâu.
-- Request context bị lưu lại.
-- Async task closure sau khi request hoàn tất.
+- Static fields.
+- Application-wide singletons.
+- Long-lived caches.
+- ThreadLocals lacking cleanup.
+- Long-lived session objects.
+- Retained request contexts.
+- Async task closures after a request finishes.
 
-### 5.2. Tránh copy không cần thiết
+### 5.2. Avoid Unnecessary Copies
 
-- Truyền buffer hiện có khi API cho phép.
-- Không clone chỉ để “an toàn” nếu không có lý do.
-- Tránh serialize key material.
-- Tránh convert bytes → String → bytes.
-- Tránh giữ bản copy trong DTO hoặc record.
-- Không dùng immutable collection để chứa raw key.
-- Giới hạn key trong lexical scope nhỏ.
+- Pass existing buffers when APIs permit.
+- Do not clone just to "be safe" without reason.
+- Avoid serializing key material.
+- Avoid converting bytes → String → bytes.
+- Avoid keeping copies inside DTOs or records.
+- Do not use immutable collections to hold raw keys.
+- Confine keys to a small lexical scope.
 
-### 5.3. Không tối ưu bằng cách chia sẻ raw key toàn process
+### 5.3. Do Not Optimize by Sharing Raw Keys Process-Wide
 
-Một global cache giảm KMS calls nhưng kéo dài lifetime và mở rộng blast radius. Nếu caching là yêu cầu hiệu năng, phải có policy rõ: TTL, eviction, concurrency, memory hygiene, audit và response khi revoke.
+A global cache reduces KMS calls but extends lifetime and widens the blast radius. If caching is a performance requirement, enforce clear policies: TTL, eviction, concurrency, memory hygiene, auditing, and response upon revocation.
 
 ---
 
-## 6. Java 17: Zeroize buffer do ứng dụng sở hữu
+## 6. Java 17: Zeroizing Application-Owned Buffers
 
-Ví dụ sau minh họa cách xóa **một số buffers mà ứng dụng sở hữu** sau operation. Nó không chứng minh `SecretKeySpec`, `Cipher`, JCA provider, native library hoặc JVM đã xóa mọi copy.
+The following example illustrates clearing **certain buffers owned by the application** after an operation. It does not prove `SecretKeySpec`, `Cipher`, the JCA provider, native libraries, or the JVM erased every copy.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -368,36 +368,36 @@ public final class BestEffortKeyMemoryDemo {
 }
 ```
 
-### 6.1. Điều code làm được
+### 6.1. What This Code Achieves
 
-- Giới hạn raw key trong một method.
-- Dùng `byte[]` thay vì `String`.
-- Xóa buffer key do caller chuyển quyền sở hữu cho method.
-- Xóa plaintext copy trong `finally`, kể cả khi crypto operation ném exception.
-- Không in key bytes hoặc plaintext.
-- Trả nonce/ciphertext là output không phải raw secret.
+- Confines raw key to a single method.
+- Uses `byte[]` instead of `String`.
+- Clears the key buffer whose ownership the caller passed to the method.
+- Clears the plaintext copy in `finally`, even if the crypto operation throws an exception.
+- Does not print key bytes or plaintext.
+- Returns nonce/ciphertext as outputs that are not raw secrets.
 
-### 6.2. Điều code không làm được
+### 6.2. What This Code Does Not Achieve
 
-- `SecretKeySpec` tạo bản sao key bytes; code không có API portable để overwrite bản sao nội bộ đó.
-- `Cipher` và provider có thể giữ state/copies trong heap hoặc native memory.
-- JVM/GC/JIT không cam kết secure erasure mọi bản sao.
-- `plaintextFromCaller` gốc vẫn tồn tại cho tới khi caller xóa hoặc hết reference.
-- Ciphertext/nonce output cần lifecycle riêng.
-- Không có KMS/HSM, IAM, audit, key rotation hoặc session management thật.
-- `Arrays.fill` chỉ ghi đè array cụ thể, không phải bằng chứng memory-wide zeroization.
+- `SecretKeySpec` makes a copy of key bytes; the code has no portable API to overwrite that internal copy.
+- `Cipher` and the provider may retain state/copies in heap or native memory.
+- JVM/GC/JIT make no commitment to securely erase all copies.
+- The original `plaintextFromCaller` persists until the caller clears it or drops references.
+- Ciphertext/nonce outputs require their own lifecycle.
+- No real KMS/HSM, IAM, auditing, key rotation, or session management exists here.
+- `Arrays.fill` only overwrites a specific array, not proof of memory-wide zeroization.
 
-**Không dùng đoạn code này làm chứng cứ rằng key đã được xóa hoàn toàn khỏi process.** Nó chỉ minh họa cách giảm một số bản sao nằm trong quyền kiểm soát của application code.
+**Do not use this code snippet as evidence that the key was completely erased from the process.** It only illustrates reducing certain copies within the control of application code.
 
 ---
 
-## 7. `Destroyable` và provider-specific key objects
+## 7. `Destroyable` and Provider-Specific Key Objects
 
-### 7.1. `Destroyable` là contract, không phải lời hứa phổ quát
+### 7.1. `Destroyable` Is a Contract, Not a Universal Promise
 
-Java có `javax.security.auth.Destroyable`. Một số key/provider implementations có thể hỗ trợ `destroy()`; implementation khác có thể không hỗ trợ hoặc có thể báo `DestroyFailedException`.
+Java provides `javax.security.auth.Destroyable`. Some key/provider implementations may support `destroy()`; others may not or may throw `DestroyFailedException`.
 
-Có thể kiểm tra capability:
+Capability can be checked:
 
 ```java
 import javax.security.auth.Destroyable;
@@ -413,19 +413,19 @@ static void destroyIfSupported(Key key)
 }
 ```
 
-Nhưng cần đọc semantics của implementation:
+However, read the implementation's semantics:
 
-- Object bị đánh dấu destroyed hay bytes được overwrite?
-- Có bản sao native/provider còn tồn tại không?
-- Destroy có ảnh hưởng token object trong HSM không?
-- Có thể khôi phục/đọc lại object sau đó không?
-- Operation đang chạy có bị ảnh hưởng không?
+- Is the object merely marked destroyed or are bytes overwritten?
+- Do native/provider copies remain?
+- Does `destroy()` affect the token object inside an HSM?
+- Can the object be recovered/read again afterward?
+- Are in-flight operations affected?
 
-### 7.2. Không gọi `destroy()` mù quáng trên HSM handle
+### 7.2. Do Not Blindly Call `destroy()` on an HSM Handle
 
-Một provider có thể ánh xạ thao tác destroy tới việc **xóa key object thật trên token**, chứ không chỉ xóa session memory. Điều này có thể phá dữ liệu vĩnh viễn.
+A provider may map `destroy()` to **deleting the actual key object on the token**, rather than merely clearing session memory. This can permanently destroy data.
 
-Không gọi `Destroyable.destroy()` trên provider key object nếu chưa xác minh contract và authorization. Với HSM, phân biệt:
+Do not call `Destroyable.destroy()` on a provider key object without verifying its contract and authorization. With HSMs, distinguish:
 
 - Logout/close session.
 - Release Java wrapper/handle.
@@ -433,31 +433,31 @@ Không gọi `Destroyable.destroy()` trên provider key object nếu chưa xác 
 - Schedule key deletion.
 - Revoke permission.
 
-Đây là các hành động có hậu quả khác nhau.
+These are actions with different consequences.
 
-### 7.3. Hủy session và đóng resource
+### 7.3. Closing Sessions and Resources
 
-Dùng `try-with-resources` cho resource hỗ trợ `AutoCloseable`, session và stream. Nhưng đóng session không tự đảm bảo key object trong HSM bị destroy; key có thể vẫn được lưu trên token.
+Use `try-with-resources` for `AutoCloseable` resources, sessions, and streams. However, closing a session does not automatically guarantee the key object in the HSM is destroyed; the key may remain stored on the token.
 
-### 7.4. Provider documentation là bắt buộc
+### 7.4. Provider Documentation Is Mandatory
 
-Đối với KMS/HSM provider, xác định:
+For a KMS/HSM provider, determine:
 
-- Key material có exportable không?
-- Operation chạy trong HSM hay được provider đưa bytes ra JVM?
-- Java wrapper giữ handle hay raw bytes?
-- Session close/logout làm gì?
-- `Destroyable` có hỗ trợ không và semantics?
-- Native buffers được clear ra sao?
-- Audit event nào chứng minh operation?
+- Is key material exportable?
+- Do operations execute inside the HSM or does the provider bring bytes into the JVM?
+- Does the Java wrapper hold a handle or raw bytes?
+- What does session close/logout do?
+- Is `Destroyable` supported, and what are its semantics?
+- How are native buffers cleared?
+- Which audit event proves the operation?
 
-Không suy luận từ interface `SecretKey`/`PrivateKey` đơn thuần.
+Never infer behavior solely from the `SecretKey`/`PrivateKey` interface.
 
 ---
 
-## 8. Ưu tiên HSM/KMS handle để tránh đưa raw key vào JVM
+## 8. Preferring HSM/KMS Handles to Keep Raw Keys Out of the JVM
 
-### 8.1. Hai mô hình
+### 8.1. Two Models
 
 **Export raw DEK:**
 
@@ -476,28 +476,28 @@ Application -> HSM/KMS key handle
              -> ciphertext/result returns
 ```
 
-Mô hình thứ hai có thể giảm exposure của raw key trong JVM nếu provider/API thực sự giữ material trong boundary. Tuy nhiên, không phải mọi KMS hỗ trợ mọi operation (ví dụ bulk data encryption) theo cách đó.
+The second model can reduce raw key exposure in the JVM if the provider/API genuinely keeps material inside the boundary. However, not every KMS supports every operation (e.g., bulk data encryption) that way.
 
-### 8.2. Envelope encryption và memory
+### 8.2. Envelope Encryption and Memory
 
-Một ứng dụng thường cần plaintext DEK để mã hóa payload lớn cục bộ. Nếu provider có streaming/crypto service hoặc HSM operation phù hợp, có thể giữ key material trong boundary; nếu không, giảm scope/lifetime và xử lý buffers có kiểm soát.
+An application often needs a plaintext DEK to encrypt large payloads locally. If the provider offers suitable streaming/crypto services or HSM operations, key material can remain inside the boundary; otherwise, minimize scope/lifetime and handle buffers carefully.
 
-Wrapped DEK vẫn là sensitive metadata/ciphertext cần bảo vệ, nhưng không tương đương raw DEK.
+A wrapped DEK is still sensitive metadata/ciphertext needing protection, though not equivalent to a raw DEK.
 
-### 8.3. Non-exportable không loại bỏ key-use risk
+### 8.3. Non-Exportable Does Not Eliminate Key-Use Risk
 
-Một key không thể export vẫn có thể bị lạm dụng qua API:
+A non-exportable key can still be abused via APIs:
 
 - Signing oracle.
 - Decryption oracle.
 - MAC generation oracle.
-- Wrap/unwrap quyền quá rộng.
+- Overly broad wrap/unwrap permissions.
 
-Cần authentication, authorization, tenant/resource binding, key usage policy và audit trước từng operation.
+Authentication, authorization, tenant/resource binding, key usage policies, and auditing are required before each operation.
 
-### 8.4. Java provider handle minh họa
+### 8.4. Illustrative Java Provider Handle
 
-Một service có thể dùng `PrivateKey` handle từ PKCS#11 provider để gọi `Signature`, không gọi `getEncoded()` để lấy private bytes:
+A service can use a `PrivateKey` handle from a PKCS#11 provider to invoke `Signature`, without calling `getEncoded()` to extract private bytes:
 
 ```java
 Signature signer = Signature.getInstance("Ed25519", hsmProvider);
@@ -506,25 +506,25 @@ signer.update(canonicalApprovedMessage);
 byte[] signature = signer.sign();
 ```
 
-Tên algorithm/provider và cách lấy handle phụ thuộc HSM. `getEncoded()` có thể trả `null` với non-exportable key; không tìm cách bypass bằng reflection hoặc memory dump.
+Algorithm/provider names and handle retrieval depend on the HSM. `getEncoded()` may return `null` for non-exportable keys; never attempt to bypass this via reflection or memory dumps.
 
-### 8.5. Handle cũng có lifecycle
+### 8.5. Handles Also Have Lifecycles
 
-- Giới hạn session và handle scope.
-- Đóng/logout session theo provider.
-- Không để key handle trong global mutable state nếu không cần.
-- Thu hồi grant/session khi identity bị compromise.
-- Không nhầm release handle với destroy key object.
+- Limit session and handle scope.
+- Close/logout sessions per provider.
+- Do not leave key handles in global mutable state unnecessarily.
+- Revoke grants/sessions when an identity is compromised.
+- Do not confuse releasing a handle with destroying the key object.
 
 ---
 
-## 9. Java `String`, `char[]` và password-derived key
+## 9. Java `String`, `char[]`, and Password-Derived Keys
 
-### 9.1. Password input
+### 9.1. Password Input
 
-Một số API UI/framework chỉ cung cấp `String`; khi đó secret đã tồn tại dưới dạng immutable object. Nếu có thể, dùng API nhận `char[]` và xóa array sau khi derive/verify.
+Some UI/framework APIs provide only `String`; in that case, the secret already exists as an immutable object. Where possible, use APIs accepting `char[]` and clear the array right after deriving/verifying.
 
-Ví dụ:
+Example:
 
 ```java
 char[] password = obtainPasswordChars();
@@ -537,289 +537,289 @@ try {
 }
 ```
 
-Đây vẫn là best effort: UI toolkit, decoder, KDF provider hoặc framework có thể tạo copies.
+This remains best effort: UI toolkits, decoders, KDF providers, or frameworks may create copies.
 
-### 9.2. Password KDF output
+### 9.2. Password KDF Output
 
-Sau PBKDF2/Argon2/scrypt/HKDF, derived key bytes cũng là secret. Đừng chỉ xóa password input mà giữ output trong cache vô thời hạn.
+After PBKDF2/Argon2/scrypt/HKDF, derived key bytes are also secrets. Do not clear only the password input while caching the output indefinitely.
 
-### 9.3. Salt không phải secret
+### 9.3. Salt Is Not Secret
 
-Salt thường không cần giữ bí mật, nhưng phải được lưu chính xác để derive lại. Phân biệt salt/public context với password/master secret/derived key.
+Salt generally does not need secrecy, yet must be stored accurately for re-derivation. Distinguish salt/public context from passwords, master secrets, and derived keys.
 
-### 9.4. Không chuyển key thành String để serialize
+### 9.4. Do Not Convert Keys to `String` for Serialization
 
-Dùng protected binary format/wrapping API nếu cần lưu key. Base64 chỉ là encoding, không phải encryption. Nếu base64 string chứa raw key, nó vẫn là secret và có thêm một bản sao trong memory.
+Use protected binary formats/wrapping APIs when storing keys is needed. Base64 is only encoding, not encryption. If a base64 string contains a raw key, it remains a secret and creates another copy in memory.
 
 ---
 
-## 10. Off-heap và direct buffers
+## 10. Off-Heap and Direct Buffers
 
 ### 10.1. `ByteBuffer.allocateDirect`
 
-Direct buffer có thể cấp memory ngoài Java heap, nhưng:
+Direct buffers can allocate memory outside the Java heap, yet:
 
-- `clear()` chỉ reset position/limit.
-- `flip()` chỉ đổi view.
-- `compact()` chỉ di chuyển phần còn lại.
-- `ByteBuffer` không có portable secure-zeroization guarantee.
-- Native allocation cleanup phụ thuộc runtime/GC/provider.
-- Một số API có thể copy dữ liệu vào heap/native buffer khác.
+- `clear()` only resets position/limit.
+- `flip()` only changes the view.
+- `compact()` only moves remaining bytes.
+- `ByteBuffer` has no portable secure-zeroization guarantee.
+- Native allocation cleanup depends on runtime/GC/provider.
+- Some APIs may copy data into heap or other native buffers.
 
-### 10.2. Nếu phải dùng direct buffer
+### 10.2. If Direct Buffers Must Be Used
 
-- Giới hạn capacity.
-- Ghi đè toàn bộ vùng chứa secret mà code sở hữu trước khi release.
-- Không dùng slice/duplicate lâu dài.
-- Quản lý lifecycle và ownership rõ.
-- Kiểm provider copies và native cleanup.
-- Không dùng internal `Unsafe`/Cleaner API như một bảo đảm portable.
-- Test trên đúng JDK/vendor/runtime đang triển khai.
+- Cap capacity.
+- Overwrite the entire code-owned region holding the secret before release.
+- Avoid long-lived slices/duplicates.
+- Manage lifecycle and ownership explicitly.
+- Check provider copies and native cleanup.
+- Do not rely on internal `Unsafe`/Cleaner APIs as a portable guarantee.
+- Test on the exact target JDK/vendor/runtime.
 
-### 10.3. Không tự xây allocator secure memory
+### 10.3. Do Not Build Your Own Secure Memory Allocator
 
-Secure allocator cần xử lý alignment, page locking, guard pages, swap, dump, concurrency, compiler behavior và zeroization. Tự viết allocator chỉ để tránh heap có thể tạo thêm lỗi khó kiểm chứng.
+A secure allocator must handle alignment, page locking, guard pages, swap, dumps, concurrency, compiler behavior, and zeroization. Writing a custom allocator merely to avoid the heap can introduce hard-to-verify bugs.
 
-Dùng thư viện/platform đã được đánh giá nếu yêu cầu thực sự cần native secure memory; tài liệu hóa giới hạn.
+Use evaluated libraries/platforms if requirements genuinely demand native secure memory; document limitations.
 
 ---
 
-## 11. Native code: `memset` không luôn là secure zeroization
+## 11. Native Code: `memset` Is Not Always Secure Zeroization
 
-### 11.1. Compiler có thể tối ưu thao tác ghi không quan sát được
+### 11.1. Compilers Can Optimize Away Unobserved Writes
 
-Trong native C/C++, một lệnh:
+In native C/C++, a call like:
 
 ```c
 memset(key, 0, key_len);
 ```
 
-ngay trước khi free có thể bị compiler tối ưu nếu nó chứng minh vùng nhớ không được đọc lại. Vì vậy các platform/library cung cấp primitive chuyên dụng như:
+right before `free` can be optimized away by the compiler if it proves the memory is never read again. Therefore, platforms/libraries provide specialized primitives such as:
 
-- `memset_s` khi implementation hỗ trợ Annex K.
-- `explicit_bzero` trên các hệ hỗ trợ.
-- `sodium_memzero` trong libsodium.
-- Secure-memory APIs của crypto library/provider.
+- `memset_s` when the implementation supports Annex K.
+- `explicit_bzero` on supporting systems.
+- `sodium_memzero` in libsodium.
+- Secure-memory APIs of the crypto library/provider.
 
-Không giả định mọi tên hàm tồn tại trên mọi OS/compiler.
+Do not assume every function name exists across all OSes/compilers.
 
-### 11.2. `volatile` không phải giải pháp chung
+### 11.2. `volatile` Is Not a General Solution
 
-Tự cast pointer thành `volatile` hoặc viết loop thủ công không tự bảo đảm xóa mọi copies, registers, stack spill, cache hay snapshot. Dùng primitive được document cho compiler/platform cụ thể.
+Casting a pointer to `volatile` or writing manual loops does not automatically guarantee clearing all copies, registers, stack spills, caches, or snapshots. Use primitives documented for the specific compiler/platform.
 
-### 11.3. FFI/JNI boundary
+### 11.3. FFI/JNI Boundary
 
-Khi Java gọi JNI/native crypto:
+When Java calls JNI/native crypto:
 
-- Java array có thể được pin hoặc copy tùy JNI API/runtime.
-- `GetByteArrayElements` có thể trả pointer tới copy.
-- `ReleaseByteArrayElements` semantics phụ thuộc mode.
-- Native library có thể tạo internal copy.
-- JNI code phải clear buffer do nó sở hữu trước khi release khi cần.
-- Cần review native source, build flags và implementation.
+- Java arrays may be pinned or copied depending on JNI API/runtime.
+- `GetByteArrayElements` may return a pointer to a copy.
+- `ReleaseByteArrayElements` semantics depend on mode.
+- Native libraries may create internal copies.
+- JNI code must clear buffers it owns before releasing when needed.
+- Review native source, build flags, and implementation.
 
-Không tuyên bố Java array đã clear thì native pointer copy cũng clear.
+Do not claim that clearing the Java array implies the native pointer copy was cleared.
 
 ---
 
-## 12. OS và runtime controls: Ngăn memory bị lưu ra nơi khác
+## 12. OS and Runtime Controls: Preventing Memory from Being Saved Elsewhere
 
-### 12.1. Heap dump và core dump
+### 12.1. Heap Dumps and Core Dumps
 
-Heap/core dump có thể chứa raw key, plaintext và provider state. Kiểm soát:
+Heap/core dumps can contain raw keys, plaintexts, and provider state. Controls:
 
-- Tắt dump khi không cần hoặc hạn chế theo policy.
-- Nếu cần diagnostic dump, yêu cầu approval/incident context.
-- Bảo vệ storage, encryption, access logging và retention.
-- Không tải dump lên SaaS support channel công khai.
-- Xóa/retire dump theo retention policy sau khi giữ đủ forensic evidence.
-- Kiểm soát ai có quyền attach debugger/JMX/diagnostic tools.
+- Disable dumps when unnecessary or restrict per policy.
+- If diagnostic dumps are needed, require approval/incident context.
+- Protect storage, encryption, access logging, and retention.
+- Never upload dumps to public SaaS support channels.
+- Delete/retire dumps per retention policy after preserving needed forensic evidence.
+- Control who can attach debuggers/JMX/diagnostic tools.
 
-### 12.2. Swap/pagefile
+### 12.2. Swap/Pagefile
 
-Nếu RAM pages được swap ra disk, key có thể xuất hiện trong swap/pagefile. Các lựa chọn:
+If RAM pages are swapped to disk, keys can appear in swap/pagefile. Options:
 
-- Mã hóa swap/pagefile với key custody phù hợp.
-- Tắt swap khi workload/threat model cho phép và vận hành chấp nhận.
-- Giới hạn quyền đọc disk/host.
-- Bảo vệ hibernation image.
-- Xem cloud host/managed runtime semantics.
+- Encrypt swap/pagefile with appropriate key custody.
+- Disable swap when workload/threat model permits and operations accept it.
+- Restrict disk/host read permissions.
+- Protect hibernation images.
+- Review cloud host/managed runtime semantics.
 
-Tắt swap không tự giải quyết core dump, VM snapshot hay provider memory.
+Disabling swap alone does not solve core dumps, VM snapshots, or provider memory.
 
-### 12.3. VM snapshot và container
+### 12.3. VM Snapshots and Containers
 
-Container không phải security boundary độc lập khỏi host root. VM snapshots/checkpoints có thể capture memory state. Cần:
+Containers are not an independent security boundary from host root. VM snapshots/checkpoints can capture memory state. Requirements:
 
-- Hạn chế snapshot khi secret đang resident hoặc mã hóa snapshot.
-- Bảo vệ snapshot management plane.
-- Không clone production VM chứa raw key sang môi trường test.
-- Hạn chế container exec/host ptrace.
-- Bảo vệ crash collector và node diagnostics.
-- Xóa test artifacts/ephemeral volumes theo policy.
+- Restrict snapshots while secrets are resident or encrypt snapshots.
+- Protect the snapshot management plane.
+- Never clone production VMs containing raw keys into test environments.
+- Restrict container exec and host ptrace.
+- Protect crash collectors and node diagnostics.
+- Delete test artifacts/ephemeral volumes per policy.
 
-### 12.4. Debugger/JMX/attach API
+### 12.4. Debugger/JMX/Attach API
 
-Quyền attach vào JVM có thể đọc heap và thread state. Quản lý:
+Permission to attach to a JVM can read heap and thread state. Govern:
 
-- `jcmd`, `jmap`, JMX, remote debug.
+- `jcmd`, `jmap`, JMX, remote debugging.
 - Kubernetes exec/ephemeral debug containers.
 - Cloud serial console/instance diagnostics.
 - Host root and ptrace capabilities.
 - Production support access.
 
-### 12.5. Process isolation
+### 12.5. Process Isolation
 
-Một workload xử lý raw DEK nên có:
+A workload handling raw DEKs should have:
 
-- Identity riêng.
+- Dedicated identity.
 - Minimal OS privileges.
-- Không chạy chung process với plugin không tin cậy.
-- Hạn chế file/network access.
-- Không chia sẻ heap với tenant workloads.
-- Resource cleanup và restart strategy phù hợp.
-- HSM/KMS boundary cho key material quan trọng.
+- No co-location in the same process with untrusted plugins.
+- Restricted file/network access.
+- No heap sharing across tenant workloads.
+- Appropriate resource cleanup and restart strategies.
+- HSM/KMS boundaries for critical key material.
 
 ---
 
-## 13. Thread, concurrency, cache và asynchronous tasks
+## 13. Threads, Concurrency, Caches, and Asynchronous Tasks
 
-### 13.1. Một key có thể sống lâu do task giữ reference
+### 13.1. A Key Can Live Longer Due to Task Reference Captures
 
 ```java
 executor.submit(() -> decrypt(keyBytes, ciphertext));
 ```
 
-Lambda có thể capture `keyBytes`; nếu task queue backlog, key tồn tại lâu hơn request. Nếu task bị cancel nhưng không chạy cleanup, reference có thể còn trong queue hoặc future.
+The lambda can capture `keyBytes`; if the task queue backs up, the key lives longer than the request. If a task is canceled without running cleanup, references may linger in queues or futures.
 
-### 13.2. Không dùng ThreadLocal mà thiếu cleanup
+### 13.2. Do Not Use `ThreadLocal` Without Cleanup
 
-Thread pool tái sử dụng thread. Nếu `ThreadLocal<byte[]>` giữ key:
+Thread pools reuse threads. If `ThreadLocal<byte[]>` holds a key:
 
-- Request tiếp theo có thể chạy trên cùng thread.
-- Key cũ có thể tồn tại nhiều giờ.
-- Exception path có thể bỏ quên `remove()`.
-- InheritableThreadLocal có thể lan sang child thread.
+- Subsequent requests may run on the same thread.
+- Old keys can persist for hours.
+- Exception paths may skip `remove()`.
+- `InheritableThreadLocal` can leak to child threads.
 
-Nếu dùng ThreadLocal cho state nhạy cảm, phải có lifecycle và `remove()` trong `finally`; tốt nhất không cache raw keys ở đó.
+If using `ThreadLocal` for sensitive state, enforce a lifecycle and `remove()` inside `finally`; ideally, never cache raw keys there.
 
-### 13.3. Shared mutable key buffers
+### 13.3. Shared Mutable Key Buffers
 
-Nếu hai thread cùng dùng array và một thread wipe trong lúc thread kia encrypt, operation có thể fail hoặc có hành vi không mong muốn. Cần ownership/lifetime rõ ràng; không dùng zeroization như một thay thế cho synchronization.
+If two threads share an array and one thread wipes it while the other encrypts, operations can fail or behave unpredictably. Establish clear ownership/lifetimes; never use zeroization as a substitute for synchronization.
 
-### 13.4. Cancel không bảo đảm cleanup
+### 13.4. Cancellation Does Not Guarantee Cleanup
 
-`Future.cancel(true)` chỉ yêu cầu interrupt; code phải xử lý interruption và chạy `finally`. Không giả định cancel task đã xóa key khỏi stack/heap.
+`Future.cancel(true)` only requests interruption; code must handle interruption and execute `finally`. Do not assume canceling a task erased keys from stack/heap.
 
 ### 13.5. Cache TTL
 
-Nếu cache key là cần thiết:
+If key caching is required:
 
-- TTL ngắn và có policy.
-- Bound size và eviction.
-- Không log value.
-- Không persist raw key trong distributed cache.
-- Invalidate khi revoke/rotate.
-- Ghi audit access ở mức phù hợp.
-- Không trả key qua debug endpoint.
+- Short, policy-governed TTL.
+- Bounded size and eviction.
+- Never log values.
+- Never persist raw keys in distributed caches.
+- Invalidate upon revocation/rotation.
+- Audit access appropriately.
+- Never return keys via debug endpoints.
 
-Eviction khỏi map chỉ xóa reference; buffer thực tế cần được clear theo ownership trước khi drop.
+Eviction from a map only drops the reference; underlying buffers must be cleared per ownership before dropping.
 
 ---
 
-## 14. Key lifecycle theo thuật toán và mục đích
+## 14. Key Lifecycle by Algorithm and Purpose
 
 ### 14.1. Symmetric DEK
 
-DEK có thể được load cho một object, dùng encrypt/decrypt, sau đó buffer của app được clear. Nhưng `Cipher`/provider có thể còn state. Hạn chế cache DEK raw; dùng per-object/per-operation scope nếu thiết kế cho phép.
+A DEK can be loaded for an object, used to encrypt/decrypt, and then the app's buffer cleared. Yet `Cipher`/providers may retain state. Limit caching raw DEKs; use per-object/per-operation scope if design allows.
 
 ### 14.2. KEK
 
-KEK thường nên ở KMS/HSM, không đưa raw material vào JVM. Ứng dụng dùng key ID/handle và operation `Wrap/Unwrap`/provider operation.
+KEKs should generally stay inside KMS/HSM without entering the JVM as raw material. Applications use key IDs/handles and `Wrap/Unwrap` or provider operations.
 
-### 14.3. Asymmetric private key
+### 14.3. Asymmetric Private Key
 
-Private key có thể được giữ dưới dạng provider handle. Tránh `getEncoded()` và PEM/String conversions. Nếu key exportable theo policy, bảo vệ buffer/serialization và xóa best effort sau operation.
+Private keys can be held as provider handles. Avoid `getEncoded()` and PEM/String conversions. If a key is exportable per policy, protect buffers/serialization and best-effort clear after the operation.
 
-### 14.4. Public key
+### 14.4. Public Key
 
-Public key không cần zeroization như private key, nhưng vẫn cần integrity/trust. Có thể để public key cache theo TTL, miễn kiểm issuer/key ID và nguồn tin cậy.
+Public keys do not require zeroization like private keys, yet still need integrity/trust. Public keys may be cached with TTL, provided issuer/key ID and trusted sources are verified.
 
-### 14.5. HMAC secret
+### 14.5. HMAC Secret
 
-HMAC key là secret symmetric. Cả producer và verifier đều có khả năng tạo MAC nếu nắm key. Giảm số service giữ secret và thời gian resident.
+HMAC keys are symmetric secrets. Both producer and verifier can forge MACs if they hold the key. Minimize the number of services holding the secret and its resident time.
 
-### 14.6. Derived key và ephemeral ECDH
+### 14.6. Derived Keys and Ephemeral ECDH
 
-Derived keys/session secrets có thể được tạo liên tục. Cần xóa intermediate outputs khi có thể, không lưu secret vào trace, và dùng provider/library có secret lifecycle được đánh giá.
+Derived keys/session secrets may be generated continuously. Clear intermediate outputs where possible, never log secrets into traces, and use providers/libraries with evaluated secret lifecycles.
 
-### 14.7. Password-derived keys
+### 14.7. Password-Derived Keys
 
-Không giữ password, KDF intermediate và derived key lâu hơn cần thiết. Lưu salt/parameters/version, không lưu password hoặc raw intermediate trong metadata.
+Do not keep passwords, KDF intermediates, or derived keys longer than necessary. Store salts/parameters/versions, never passwords or raw intermediates in metadata.
 
 ---
 
-## 15. Streaming và multipart crypto
+## 15. Streaming and Multipart Crypto
 
-### 15.1. Key không chỉ nằm trong một method
+### 15.1. Keys Span Beyond a Single Method
 
-Một stream encrypt/decrypt có thể sống hàng phút/giờ. Key state trong cipher context tồn tại suốt stream. Cần:
+A streaming encrypt/decrypt operation can live for minutes/hours. Key state in the cipher context persists throughout the stream. Requirements:
 
-- Giới hạn thời lượng và kích thước stream.
-- Đóng stream/cipher resource.
-- Xóa app-owned buffers sau mỗi chunk.
-- Không phát plaintext chưa được xác thực.
-- Có cancellation cleanup.
-- Ghi outcome và key ID, không ghi raw key.
+- Limit stream duration and size.
+- Close stream/cipher resources.
+- Clear app-owned buffers after each chunk.
+- Do not release unauthenticated plaintext.
+- Implement cancellation cleanup.
+- Log outcome and key ID, never raw keys.
 
-### 15.2. Buffer pool
+### 15.2. Buffer Pools
 
-Buffer pool giảm allocation nhưng có thể giữ bytes cũ giữa các request. Nếu pool chứa secret, phải clear trước khi trả buffer về pool và khi evict; không trả buffer có dữ liệu nhạy cảm cho tenant khác.
+Buffer pools reduce allocations but can retain old bytes across requests. If a pool handles secrets, clear buffers before returning them to the pool and on eviction; never hand buffers containing sensitive data to another tenant.
 
 ### 15.3. Backpressure
 
-Backpressure có thể giữ plaintext/key-associated buffers trong queue. Hạn chế queue depth, memory size và timeout. Không giữ DEK raw trong message queue; chỉ gửi opaque reference/handle theo policy.
+Backpressure can keep plaintext/key-associated buffers queued. Cap queue depth, memory size, and timeouts. Never put raw DEKs in message queues; pass only opaque references/handles per policy.
 
-### 15.4. Authenticated decryption
+### 15.4. Authenticated Decryption
 
-Với AEAD, không release plaintext ra consumer trước khi tag verification hoàn tất theo semantics của API/mode. Nếu streaming API chỉ xác minh cuối stream, phải buffer hoặc thiết kế chunked authenticated format.
+With AEAD, do not release plaintext to consumers before tag verification finishes per API/mode semantics. If a streaming API verifies only at stream end, buffer or design a chunked authenticated format.
 
 ---
 
-## 16. Logging, tracing, metrics và exception hygiene
+## 16. Logging, Tracing, Metrics, and Exception Hygiene
 
-### 16.1. Những nơi secret có thể bị ghi
+### 16.1. Places Secrets Can Be Written
 
-- `toString()` của key object hoặc request DTO.
+- `toString()` of key objects or request DTOs.
 - HTTP wire logging.
 - SDK debug logging.
-- Exception cause/stack locals qua debugger.
+- Exception causes/stack locals via debuggers.
 - APM span attributes.
 - Metrics labels.
-- Structured log context/MDC.
-- Audit payload.
-- Crash dump/heap dump.
-- Test assertion failure output.
+- Structured log contexts/MDC.
+- Audit payloads.
+- Crash dumps/heap dumps.
+- Test assertion failure outputs.
 
-### 16.2. Không ghi những gì?
+### 16.2. What Not to Log
 
-Không log:
+Never log:
 
-- Raw DEK/KEK/private key/HMAC secret.
-- Password/passphrase/PIN.
-- Plaintext object.
-- Bearer token hoặc import/export token.
-- Full KMS response có plaintext data key.
-- Key buffer hex/base64.
-- Debug serialization của provider object có secret material.
+- Raw DEK/KEK/private keys/HMAC secrets.
+- Passwords/passphrases/PINs.
+- Plaintext objects.
+- Bearer tokens or import/export tokens.
+- Full KMS responses containing plaintext data keys.
+- Hex/base64 key buffers.
+- Debug serializations of provider objects containing secret material.
 
-### 16.3. Ghi gì thay thế?
+### 16.3. What to Log Instead
 
-Có thể ghi:
+You may log:
 
 ```text
 operationId
-immutableKeyId (nếu policy cho phép)
+immutableKeyId (if policy allows)
 keyVersion
 keyPurpose
 providerRef
@@ -831,86 +831,86 @@ tenantRef
 duration
 ```
 
-Key ID/tenant metadata cũng có thể nhạy cảm; áp dụng access controls và retention.
+Key IDs/tenant metadata can also be sensitive; apply access controls and retention.
 
-### 16.4. Exception message an toàn
+### 16.4. Safe Exception Messages
 
-Không viết:
+Do not write:
 
 ```java
 throw new RuntimeException("Failed with key " + toHex(keyBytes));
 ```
 
-Dùng error code và correlation ID; chi tiết điều tra lưu trong hệ thống được kiểm soát.
+Use error codes and correlation IDs; store investigative details in controlled systems.
 
-### 16.5. Secret scanning
+### 16.5. Secret Scanning
 
-Quét repository, build artifacts, logs, support bundles và test fixtures. Secret scanning chỉ phát hiện một số pattern; không chứng minh không còn secret trong memory hoặc snapshot.
+Scan repositories, build artifacts, logs, support bundles, and test fixtures. Secret scanning detects certain patterns; it does not prove no secrets remain in memory or snapshots.
 
 ---
 
-## 17. Zeroization và các khái niệm vòng đời liên quan
+## 17. Zeroization and Related Lifecycle Concepts
 
-| Khái niệm | Phạm vi | Ví dụ |
+| Concept | Scope | Example |
 |---|---|---|
-| Memory zeroization | Bytes trong vùng nhớ cụ thể. | Overwrite app-owned `byte[]`. |
-| Reference cleanup | Bỏ liên kết object. | `key = null`, `ThreadLocal.remove()`. |
-| Session close/logout | Phiên provider/identity. | HSM logout. |
-| Access revocation | Ngăn principal gọi operation. | Revoke KMS grant. |
-| Key disable | Ngăn dùng key theo provider state. | Disable KMS key. |
-| Key destruction | Hủy key object/material theo provider. | HSM object deletion. |
-| Key replacement | Tạo material mới và chuyển dependencies. | DEK-B thay DEK-A. |
-| Crypto-shredding | Làm mất key cần để giải mã dữ liệu. | Destroy unique DEK và mọi bản sao hợp lệ. |
+| Memory zeroization | Bytes in specific memory regions. | Overwriting app-owned `byte[]`. |
+| Reference cleanup | Dropping object links. | `key = null`, `ThreadLocal.remove()`. |
+| Session close/logout | Provider/identity session. | HSM logout. |
+| Access revocation | Blocking principals from calling operations. | Revoking a KMS grant. |
+| Key disable | Blocking key use per provider state. | Disabling a KMS key. |
+| Key destruction | Destroying key object/material per provider. | HSM object deletion. |
+| Key replacement | Generating new material and migrating dependencies. | DEK-B replacing DEK-A. |
+| Crypto-shredding | Eliminating the key needed to decrypt data. | Destroying a unique DEK and all valid copies. |
 
-### 17.1. Xóa memory không thu hồi key ở KMS
+### 17.1. Clearing Memory Does Not Revoke the Key in KMS
 
-Nếu ứng dụng clear `byte[]` DEK nhưng KMS vẫn có KEK active, dữ liệu vẫn có thể decrypt lại qua một request hợp lệ. Zeroization chỉ giảm exposure trong process.
+If an application clears a DEK `byte[]` while KMS still holds an active KEK, data can still be decrypted again via a valid request. Zeroization only reduces exposure inside the process.
 
-### 17.2. Revoke KMS grant không clear heap
+### 17.2. Revoking a KMS Grant Does Not Clear the Heap
 
-Nếu raw DEK đã được trả về JVM, revoke grant ngăn lần gọi mới nhưng không xóa buffer đang có. Cần memory cleanup, process containment và incident assessment.
+If a raw DEK was already returned to the JVM, revoking a grant blocks new calls but does not erase existing buffers. Memory cleanup, process containment, and incident assessment are needed.
 
-### 17.3. Destroy provider key không xóa bản sao đã export
+### 17.3. Destroying a Provider Key Does Not Erase Exported Copies
 
-Nếu key bytes từng được ghi vào crash dump, xóa key object trên HSM không xóa dump. Cần xử lý artifact copies và credential access.
+If key bytes were ever written into a crash dump, deleting the key object on the HSM does not delete the dump. Handle artifact copies and credential access.
 
-### 17.4. Crypto-shredding không xóa plaintext đã bị lấy
+### 17.4. Crypto-Shredding Does Not Erase Already Obtained Plaintext
 
-Attacker đã có plaintext không bị ảnh hưởng bởi việc xóa key. Không tuyên bố zeroization/crypto-shredding đảo ngược exposure.
+An attacker who already has plaintext is unaffected by key deletion. Never claim zeroization/crypto-shredding reverses prior exposure.
 
 ---
 
-## 18. Memory handling cho KMS/HSM operations
+## 18. Memory Handling for KMS/HSM Operations
 
-### 18.1. Ưu tiên operation không export
+### 18.1. Prefer Non-Exporting Operations
 
-Nếu provider hỗ trợ, dùng key handle và thao tác bên trong protected boundary. Không lấy raw KEK về chỉ để gọi một thư viện AES trong app nếu KMS/HSM có operation phù hợp và threat model yêu cầu giữ key trong module.
+If supported by the provider, use key handles and operate inside the protected boundary. Do not pull a raw KEK just to call an app-side AES library if KMS/HSM offers suitable operations and the threat model requires keeping keys inside the module.
 
-### 18.2. `GenerateDataKey` là điểm raw DEK đi vào app
+### 18.2. `GenerateDataKey` Is Where Raw DEKs Enter the App
 
-Một số API trả cả plaintext DEK và encrypted DEK. Nếu app cần plaintext để mã hóa payload:
+Some APIs return both a plaintext DEK and an encrypted DEK. If the app needs plaintext to encrypt payloads:
 
-- Giới hạn scope và thời gian giữ.
-- Không đưa vào object model lâu dài.
-- Clear app-owned buffers trong `finally`.
-- Kiểm SDK/provider copies.
-- Hạn chế heap dump/crash diagnostics.
-- Không log response object.
-- Xem xét streaming/provider-side encryption.
+- Limit scope and retention duration.
+- Do not place into long-lived object models.
+- Clear app-owned buffers in `finally`.
+- Check SDK/provider copies.
+- Restrict heap dumps/crash diagnostics.
+- Never log response objects.
+- Consider streaming/provider-side encryption.
 
 ### 18.3. Unwrap/Decrypt
 
-Sau unwrap, raw DEK có thể tồn tại trong heap. Kiểm quyền trước call, dùng đúng immutable key ID/context, chỉ trả plaintext tới recipient được phép, và clear buffers theo ownership.
+After unwrapping, raw DEKs may exist in the heap. Check authorization before calling, use exact immutable key IDs/contexts, return plaintext only to authorized recipients, and clear buffers per ownership.
 
-### 18.4. HSM key handles
+### 18.4. HSM Key Handles
 
-Private key non-exportable có thể được sử dụng qua handle. Handle không phải raw key, nhưng có thể là capability nhạy cảm. Bảo vệ access tới handle, session và provider credentials; không chia sẻ cho tenant không tin cậy.
+Non-exportable private keys can be used via handles. A handle is not a raw key, yet can still be a sensitive capability. Protect access to handles, sessions, and provider credentials; never share them with untrusted tenants.
 
-### 18.5. Provider operation lifecycle
+### 18.5. Provider Operation Lifecycle
 
-Đọc contract về:
+Read contracts regarding:
 
-- Session lifetime.
+- Session lifetimes.
 - Handle validity.
 - Provider object destruction.
 - Internal buffer cleanup.
@@ -919,64 +919,64 @@ Private key non-exportable có thể được sử dụng qua handle. Handle kh�
 - Logout semantics.
 - Audit events.
 
-Không suy diễn từ một API JCA rằng provider đã zeroize internal state.
+Do not infer from a JCA API that the provider zeroized internal state.
 
 ---
 
-## 19. OS/process hardening cho secret memory
+## 19. OS/Process Hardening for Secret Memory
 
-### 19.1. Process privileges
+### 19.1. Process Privileges
 
-- Chạy service dưới user riêng, không root nếu không cần.
-- Hạn chế ptrace/attach/debug.
-- Hạn chế đọc `/proc`/process memory theo OS.
-- Không cấp privileged container nếu không cần.
-- Hạn chế host admin và node shell.
-- Tách workload có mức tin cậy khác nhau.
+- Run services under dedicated users, non-root unless required.
+- Restrict ptrace/attach/debug.
+- Restrict reading `/proc`/process memory per OS.
+- Avoid privileged containers unless required.
+- Restrict host admin and node shell access.
+- Isolate workloads of differing trust levels.
 
-### 19.2. Dump và diagnostics
+### 19.2. Dumps and Diagnostics
 
-- Tắt automatic heap dump on OOM nếu không có protected pipeline.
-- Hạn chế core dump.
-- Nếu dump cần cho incident, ghi rõ approval, encryption, retention và access.
-- Xóa diagnostic bundle theo policy sau khi bảo toàn evidence.
-- Kiểm vendor/cloud support data collection.
+- Disable automatic heap dumps on OOM without a protected pipeline.
+- Restrict core dumps.
+- If dumps are required for incidents, document approvals, encryption, retention, and access.
+- Delete diagnostic bundles per policy after preserving evidence.
+- Audit vendor/cloud support data collection.
 
-### 19.3. Swap và hibernation
+### 19.3. Swap and Hibernation
 
-Mã hóa pagefile/swap và hibernation image theo khả năng OS. Nếu tắt swap, kiểm tác động vận hành và vẫn quản lý crash dumps/snapshots.
+Encrypt pagefile/swap and hibernation images as supported by the OS. If disabling swap, verify operational impact and continue managing crash dumps/snapshots.
 
-### 19.4. VM snapshots
+### 19.4. VM Snapshots
 
-Snapshot có thể chứa toàn bộ process memory. Bảo vệ snapshot control plane, encrypt snapshot, giới hạn restore/clone, retention và cross-account access.
+Snapshots can contain full process memory. Protect the snapshot control plane, encrypt snapshots, restrict restores/clones, enforce retention, and limit cross-account access.
 
-### 19.5. Container orchestration
+### 19.5. Container Orchestration
 
-- Hạn chế `kubectl exec`, ephemeral containers, privileged mode.
-- Không mount host `/proc`/debug sockets không cần thiết.
-- Hạn chế core dump volume.
-- Bảo vệ node diagnostics và crash collector.
-- Không snapshot/clone pod memory vào môi trường test.
+- Restrict `kubectl exec`, ephemeral containers, and privileged mode.
+- Avoid mounting host `/proc`/debug sockets unnecessarily.
+- Restrict core dump volumes.
+- Protect node diagnostics and crash collectors.
+- Never snapshot/clone pod memory into test environments.
 
-### 19.6. Host compromise
+### 19.6. Host Compromise
 
-Nếu attacker có root/hypervisor control, application-level zeroization có thể không đủ. Đánh giá trust boundary: host isolation, confidential computing nếu phù hợp, HSM/KMS boundary và incident response.
+If an attacker gains root/hypervisor control, application-level zeroization may be insufficient. Evaluate trust boundaries: host isolation, confidential computing where appropriate, HSM/KMS boundaries, and incident response.
 
 ---
 
-## 20. Kiểm thử zeroization: Kiểm được gì và không kiểm được gì?
+## 20. Testing Zeroization: What Can and Cannot Be Tested?
 
-### 20.1. Unit tests cho buffer ownership
+### 20.1. Unit Tests for Buffer Ownership
 
-Có thể test rằng:
+You can test that:
 
-- Hàm cleanup ghi zero vào `byte[]` mà nó sở hữu.
-- Cleanup chạy khi exception.
-- `ThreadLocal` được remove.
-- Buffer pool không trả lại bytes cũ.
-- Logging không chứa test key fixture.
+- Cleanup functions write zeros into `byte[]` arrays they own.
+- Cleanup runs upon exceptions.
+- `ThreadLocal` is removed.
+- Buffer pools do not return stale bytes.
+- Logs do not contain test key fixtures.
 
-Ví dụ:
+Example:
 
 ```java
 byte[] testSecret = new byte[] { 1, 2, 3, 4 };
@@ -994,385 +994,385 @@ for (byte value : testSecret) {
 }
 ```
 
-Đây chỉ chứng minh **mảng test cụ thể** đã được ghi zero.
+This only proves that **the specific test array** was zeroed.
 
-### 20.2. Không thể chứng minh mọi bản sao JVM đã bị xóa bằng unit test
+### 20.2. Unit Tests Cannot Prove All JVM Copies Were Erased
 
-Một test kiểm tra `byte[]` sau `Arrays.fill` không kiểm tra:
+A test checking a `byte[]` after `Arrays.fill` does not verify:
 
-- SecretKeySpec internal copy.
+- `SecretKeySpec` internal copies.
 - Provider native state.
-- Stack/register/cache.
+- Stack/registers/caches.
 - Heap compaction remnants.
-- Swap/core/VM snapshot.
-- Dump đã được gửi tới hệ thống khác.
+- Swap/core/VM snapshots.
+- Dumps already shipped to other systems.
 
-Không ghi raw test key vào một heap dump để chứng minh không tìm thấy nó rồi tạo thêm artifact nhạy cảm.
+Do not write raw test keys into a heap dump just to prove they aren't found, creating extra sensitive artifacts.
 
-### 20.3. Integration tests
+### 20.3. Integration Tests
 
-- Kiểm provider supports/destroy semantics.
-- Kiểm session close/logout.
-- Kiểm HSM key không exportable theo provider policy.
-- Kiểm KMS raw data key handling.
-- Kiểm heap/core dump configuration trên runtime thật.
-- Kiểm logs/traces không chứa fixture secrets.
-- Kiểm buffer pool/thread-local cleanup.
-- Kiểm revoke giữa request và operation behavior.
+- Check provider supports/destroy semantics.
+- Check session close/logout.
+- Check HSM key non-exportability per provider policy.
+- Check KMS raw data key handling.
+- Check heap/core dump configs on real runtimes.
+- Check logs/traces contain no fixture secrets.
+- Check buffer pool/thread-local cleanup.
+- Check mid-request revocation and operation behavior.
 
-### 20.4. Static analysis/code review
+### 20.4. Static Analysis/Code Review
 
-Tìm:
+Search for:
 
 - `new String(secretBytes)`.
 - `toString()`/hex/base64 logging.
 - Static key fields.
-- `ThreadLocal` không remove.
-- Cache raw key.
-- Unbounded futures/queues giữ secret.
-- Unnecessary `clone`/copy.
-- Dump/debug config.
-- `getEncoded()` trên private keys.
-- Secret trong exception/metrics.
+- Un-removed `ThreadLocal`.
+- Raw key caching.
+- Unbounded futures/queues retaining secrets.
+- Unnecessary `clone`/copies.
+- Dump/debug configs.
+- `getEncoded()` on private keys.
+- Secrets in exceptions/metrics.
 
-### 20.5. Provider/platform claims
+### 20.5. Provider/Platform Claims
 
-Nếu tổ chức tuyên bố “key material is zeroized”, phải chỉ ra:
+If an organization claims "key material is zeroized," it must specify:
 
-- Cụ thể key bytes nào.
-- Boundary nào.
-- API/provider/OS nào.
+- Which exact key bytes.
+- Which boundary.
+- Which API/provider/OS.
 - Implementation version/configuration.
-- Threats nào được bao phủ và loại trừ.
-- Evidence/test/attestation.
-- Ai xác nhận và thời điểm.
+- Which threats are covered and excluded.
+- Evidence/tests/attestations.
+- Who verified it and when.
 
-Dùng từ **best-effort clearing** khi chỉ overwrite buffer do application sở hữu; không nâng thành “securely erased from all memory”.
+Use **best-effort clearing** when only overwriting application-owned buffers; do not inflate it to "securely erased from all memory."
 
 ---
 
-## 21. Incident response khi phát hiện key trong memory dump
+## 21. Incident Response When a Key Is Found in a Memory Dump
 
-### 21.1. Phân loại sự cố
+### 21.1. Triage the Incident
 
-Xác định:
+Determine:
 
-- Dump chứa raw key hay chỉ opaque handle/key ID?
-- Key thuộc tenant/environment nào?
-- Dump có được upload/chia sẻ/backup không?
-- Ai có thể đọc artifact?
-- Dump tồn tại từ khi nào?
-- Key có còn active không?
-- Có ciphertext/other data copy nào bị truy cập không?
-- KMS/HSM audit có unauthorized operation không?
+- Does the dump contain a raw key or only an opaque handle/key ID?
+- Which tenant/environment does the key belong to?
+- Was the dump uploaded/shared/backed up?
+- Who can read the artifact?
+- How long has the dump existed?
+- Is the key still active?
+- Were any ciphertexts/other data copies accessed?
+- Do KMS/HSM audits show unauthorized operations?
 
 ### 21.2. Containment
 
-- Chặn quyền truy cập dump/artifact.
-- Dừng đường tạo dump mới nếu đang tiếp tục lộ.
-- Thu hồi/rotate credential hoặc key theo impact.
-- Hạn chế process/host access.
-- Bảo toàn forensic evidence trong kho được kiểm soát.
-- Không dán raw key vào incident ticket/chat.
+- Block access to dumps/artifacts.
+- Stop new dump generation paths if leaking continues.
+- Revoke/rotate credentials or keys per impact.
+- Restrict process/host access.
+- Preserve forensic evidence in a controlled store.
+- Never paste raw keys into incident tickets/chats.
 
-### 21.3. Nếu raw DEK lộ
+### 21.3. If a Raw DEK Is Exposed
 
-- Xác định object versions được DEK bảo vệ.
-- Đánh giá attacker có ciphertext copy không.
-- Tạo fresh DEK và re-encrypt dữ liệu cần bảo vệ theo policy.
-- Revoke old usage path.
-- Xử lý dump/backup copies.
-- Không tuyên bố attacker đã mất plaintext/ciphertext đã lấy.
+- Identify object versions protected by the DEK.
+- Assess whether the attacker holds ciphertext copies.
+- Generate a fresh DEK and re-encrypt protected data per policy.
+- Revoke old usage paths.
+- Handle dump/backup copies.
+- Do not claim the attacker lost already obtained plaintext/ciphertext.
 
-### 21.4. Nếu private signing key lộ
+### 21.4. If a Private Signing Key Is Exposed
 
-- Revoke old signing capability/trust theo incident policy.
-- Tạo fresh key pair.
-- Kiểm HSM Sign events và artifacts trong exposure window.
-- Invalidate token/session hoặc trust cũ khi cần.
-- Sửa memory/dump leak path.
-- Không chỉ xóa dump rồi coi incident đã khép.
+- Revoke old signing capability/trust per incident policy.
+- Generate a fresh key pair.
+- Inspect HSM Sign events and artifacts during the exposure window.
+- Invalidate old tokens/sessions or trust when needed.
+- Fix the memory/dump leak path.
+- Do not merely delete the dump and consider the incident closed.
 
-### 21.5. Nếu chỉ có unauthorized access tới process
+### 21.5. If Only Unauthorized Process Access Occurred
 
-Có thể chưa chứng minh raw key đã được đọc, nhưng process memory access là khả năng exposure đáng kể. Đánh giá threat model, process privileges, audit gaps và credential/key rotation theo risk; không kết luận “không có lộ” chỉ vì chưa thấy evidence.
+Raw key reading may be unproven, yet process memory access represents significant exposure potential. Assess threat model, process privileges, audit gaps, and credential/key rotation based on risk; do not conclude "no leak" simply due to lack of evidence.
 
 ---
 
-## 22. Runbook production: Xử lý key trong memory
+## 22. Production Runbook: Handling Keys in Memory
 
-### Pha A — Trước khi triển khai
+### Phase A — Before Deployment
 
-- Inventory key material có thể được export vào app.
-- Ghi rõ owner/lifetime của từng buffer.
-- Xác định API/provider có tạo copies.
-- Tắt secret logging và kiểm diagnostics.
-- Hạn chế dump, ptrace, heap inspection và snapshot.
-- Thiết kế cleanup path cho success, failure, timeout và cancellation.
-- Xác định key nào có thể dùng HSM handle thay raw bytes.
+- Inventory key material that may be exported into the app.
+- Document owner/lifetime of each buffer.
+- Identify APIs/providers creating copies.
+- Disable secret logging and review diagnostics.
+- Restrict dumps, ptrace, heap inspection, and snapshots.
+- Design cleanup paths for success, failure, timeout, and cancellation.
+- Identify which keys can use HSM handles instead of raw bytes.
 
-### Pha B — Khi dùng key
+### Phase B — During Key Usage
 
-- Authenticate/authorize trước operation.
-- Resolve immutable key reference.
-- Lấy raw key chỉ khi cần.
-- Đặt key trong scope nhỏ nhất.
-- Tránh String/serialization/copy.
-- Không capture key vào async task không cần thiết.
-- Không cache raw key nếu không có policy.
-- Không expose key qua exception/debug endpoint.
+- Authenticate/authorize before operations.
+- Resolve immutable key references.
+- Retrieve raw keys only when necessary.
+- Place keys in the smallest scope.
+- Avoid Strings/serialization/copies.
+- Do not capture keys into async tasks unnecessarily.
+- Do not cache raw keys without policy.
+- Never expose keys via exceptions/debug endpoints.
 
-### Pha C — Khi kết thúc operation
+### Phase C — Upon Operation Completion
 
-- Đóng stream/cipher/session/resource theo provider.
-- Clear app-owned key/plaintext buffers trong `finally`.
-- Clear temporary derived keys và chunk buffers.
-- Remove ThreadLocal/request context.
-- Return pooled buffers sau khi clear.
-- Revoke temporary grants/credentials nếu workflow yêu cầu.
-- Ghi audit metadata, không ghi secret.
+- Close streams/ciphers/sessions/resources per provider.
+- Clear app-owned key/plaintext buffers in `finally`.
+- Clear temporary derived keys and chunk buffers.
+- Remove ThreadLocal/request contexts.
+- Return pooled buffers after clearing.
+- Revoke temporary grants/credentials if required by workflow.
+- Log audit metadata without secrets.
 
-### Pha D — Khi phát hiện exposure
+### Phase D — Upon Detecting Exposure
 
 - Preserve controlled evidence.
 - Restrict dump/process access.
-- Stop ongoing leak.
+- Stop ongoing leaks.
 - Assess raw material exposure vs unauthorized use.
-- Revoke/replace keys và credentials theo impact.
-- Migrate/re-encrypt affected data khi cần.
-- Review backup, snapshot, crash collector and log copies.
-- Verify fix bằng negative tests và monitoring.
+- Revoke/replace keys and credentials per impact.
+- Migrate/re-encrypt affected data as needed.
+- Review backups, snapshots, crash collectors, and log copies.
+- Verify fixes with negative tests and monitoring.
 
-### Pha E — Closeout
+### Phase E — Closeout
 
-- Evidence cleanup path, provider semantics và platform controls.
-- Ghi giới hạn không thể chứng minh zeroization toàn process.
-- Record old/new key IDs, operation outcomes và residual risks.
+- Document cleanup paths, provider semantics, and platform controls.
+- Note limitations on proving process-wide zeroization.
+- Record old/new key IDs, operation outcomes, and residual risks.
 - Revoke emergency access.
 - Add regression tests/secret scanning.
-- Đưa bài học vào key handling standard.
+- Feed lessons into key handling standards.
 
 ---
 
-## 23. Common mistakes
+## 23. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm? | Cách xử lý |
+| Mistake | Why is it dangerous? | Remediation |
 |---|---|---|
-| `key = null` rồi coi đã xóa | Chỉ bỏ một reference. | Clear buffer ownership + quản lý copies. |
-| Gọi `System.gc()` | GC không bảo đảm overwrite. | Không dựa vào GC cho zeroization. |
-| Chuyển raw key sang `String` | Immutable và khó clear. | Dùng bytes/secret API. |
-| `Arrays.fill` một array rồi báo toàn bộ key đã xóa | Provider/copies vẫn có thể tồn tại. | Ghi rõ scope/boundary của zeroization. |
-| `ByteBuffer.clear()` | Chỉ reset position/limit. | Overwrite content theo capacity/ownership. |
-| Cache raw DEK trong singleton | Lifetime dài và blast radius rộng. | Operation scope hoặc bounded cache policy. |
-| ThreadLocal không remove | Thread pool giữ secret qua requests. | Cleanup trong `finally`. |
-| Log base64 key | Encoding không phải encryption. | Opaque refs và audit metadata. |
-| Dump heap khi debug production tùy tiện | Dump có thể chứa raw key/plaintext. | Approval, protected pipeline, retention. |
-| HSM key handle gọi `destroy()` không hiểu semantics | Có thể xóa token key thật. | Kiểm provider contract; phân biệt close/destroy. |
-| Export private key để test HSM | Phá non-exportability. | Test Sign/Verify qua provider. |
-| Chỉ clear input array sau `SecretKeySpec` | Constructor/provider có thể copy. | Hạn chế export; ghi nhận best-effort boundary. |
-| Xóa DEK khỏi app nhưng để crash dump | Artifact vẫn giữ secret. | Quản lý dump/snapshot/backup. |
-| Clear buffer khi thread khác còn dùng | Race, lỗi hoặc use-after-clear logic. | Ownership/concurrency protocol. |
-| Cancel async task và nghĩ cleanup xong | Interrupt không đảm bảo task kết thúc. | `finally`, cancellation handling và queue cleanup. |
-| Dùng direct memory để mặc định an toàn hơn heap | Native memory vẫn có copies/dumps. | Kiểm API/provider/OS semantics. |
-| `memset` rồi free trong C | Compiler có thể tối ưu overwrite. | Secure zeroization primitive phù hợp platform. |
-| Chỉ tắt swap | Core dump/snapshot vẫn còn. | Defense in depth trên host/runtime. |
-| Revoke KMS grant rồi nghĩ heap đã clear | Raw bytes đã export vẫn tồn tại. | Memory cleanup + artifact response. |
-| Destroy KMS key rồi nghĩ attacker quên plaintext | Không đảo ngược exfiltration. | Incident response và scope assessment. |
-| Gọi `Destroyable.destroy()` trên mọi key object | Semantics provider có thể xóa key object thật. | Check capability/contract/approval. |
-| Dùng zeroization thay rotation/revocation | Không chặn lần dùng tiếp theo. | Phân biệt memory, access và lifecycle controls. |
-| Báo “zeroized everywhere” không có evidence | Overclaim security property. | Claim theo boundary/test được xác nhận. |
+| `key = null` and assuming erased | Only drops one reference. | Clear buffer ownership + manage copies. |
+| Calling `System.gc()` | GC does not guarantee overwriting. | Never rely on GC for zeroization. |
+| Converting raw key to `String` | Immutable and hard to clear. | Use byte arrays/secret APIs. |
+| `Arrays.fill` on one array and claiming full key erased | Provider/copies may still exist. | Explicitly state zeroization scope/boundaries. |
+| `ByteBuffer.clear()` | Only resets position/limit. | Overwrite contents per capacity/ownership. |
+| Caching raw DEK in a singleton | Long lifetime and wide blast radius. | Operation scope or bounded cache policy. |
+| `ThreadLocal` without `remove()` | Thread pools retain secrets across requests. | Cleanup in `finally`. |
+| Logging base64 keys | Encoding is not encryption. | Opaque refs and audit metadata. |
+| Dumping production heap freely for debugging | Dumps may contain raw keys/plaintext. | Approval, protected pipelines, retention. |
+| Calling `destroy()` on HSM handle without understanding semantics | May delete real token key. | Check provider contract; distinguish close/destroy. |
+| Exporting private key to test HSM | Breaks non-exportability. | Test Sign/Verify through the provider. |
+| Clearing only input array after `SecretKeySpec` | Constructor/provider may copy. | Limit exports; document best-effort boundary. |
+| Clearing DEK in app while leaving crash dumps | Artifacts still hold secrets. | Manage dumps/snapshots/backups. |
+| Clearing buffer while another thread uses it | Race conditions, errors, or use-after-clear logic. | Ownership/concurrency protocol. |
+| Canceling async task and assuming cleanup ran | Interrupts do not guarantee task completion. | `finally`, cancellation handling, and queue cleanup. |
+| Assuming direct memory is safer than heap by default | Native memory still has copies/dumps. | Check API/provider/OS semantics. |
+| `memset` before `free` in C | Compiler may optimize away overwrite. | Platform-supported secure zeroization primitive. |
+| Only disabling swap | Core dumps/snapshots still exist. | Defense in depth across host/runtime. |
+| Revoking KMS grant and assuming heap cleared | Already exported raw bytes remain. | Memory cleanup + artifact response. |
+| Destroying KMS key and assuming attacker forgot plaintext | Does not reverse exfiltration. | Incident response and scope assessment. |
+| Calling `Destroyable.destroy()` on all key objects | Provider semantics may destroy real key objects. | Check capability/contract/approval. |
+| Using zeroization instead of rotation/revocation | Does not block subsequent uses. | Separate memory, access, and lifecycle controls. |
+| Claiming "zeroized everywhere" without evidence | Overclaims security properties. | Claim only within verified boundaries/tests. |
 
 ---
 
-## 24. Checklist production: Xóa key khỏi memory
+## 24. Production Checklist: Clearing Keys from Memory
 
-### Thiết kế API và ownership
+### API Design and Ownership
 
-- [ ] Xác định key material nào thực sự phải đi vào process.
-- [ ] Ưu tiên KMS/HSM handles khi provider hỗ trợ operation cần thiết.
-- [ ] Mỗi buffer secret có owner và lifetime rõ.
-- [ ] Không chuyển raw key sang `String`, JSON hoặc URL.
-- [ ] Hạn chế clone/copy và serializer.
-- [ ] Không lưu raw keys trong static fields, singleton hoặc unbounded cache.
-- [ ] Async task/ThreadLocal/request context có cleanup path.
+- [ ] Identified which key material truly must enter the process.
+- [ ] Preferred KMS/HSM handles when the provider supports required operations.
+- [ ] Each secret buffer has a clear owner and lifetime.
+- [ ] No raw keys converted to `String`, JSON, or URLs.
+- [ ] Minimized clones/copies and serializers.
+- [ ] No raw keys stored in static fields, singletons, or unbounded caches.
+- [ ] Async tasks/ThreadLocals/request contexts have cleanup paths.
 
-### Java/JVM/provider
+### Java/JVM/Provider
 
-- [ ] `byte[]` app-owned được clear trong `finally` best effort.
-- [ ] Plaintext/derived-key temporary buffers được xử lý tương tự.
-- [ ] `Destroyable` được dùng chỉ sau khi xác minh semantics.
-- [ ] `SecretKeySpec`/Cipher/provider copies được ghi nhận trong threat model.
-- [ ] HSM private key không gọi `getEncoded()`/export trái policy.
-- [ ] Session close/logout không bị nhầm với token key destruction.
-- [ ] Direct/off-heap buffer lifecycle có documented controls.
-- [ ] Native FFI copies và JNI release semantics được review.
+- [ ] App-owned `byte[]` cleared in `finally` on a best-effort basis.
+- [ ] Temporary plaintext/derived-key buffers handled similarly.
+- [ ] `Destroyable` used only after verifying semantics.
+- [ ] `SecretKeySpec`/Cipher/provider copies documented in the threat model.
+- [ ] HSM private keys never invoke `getEncoded()`/unauthorized exports.
+- [ ] Session close/logout is not confused with token key destruction.
+- [ ] Direct/off-heap buffer lifecycles have documented controls.
+- [ ] Native FFI copies and JNI release semantics reviewed.
 
-### OS và diagnostics
+### OS and Diagnostics
 
-- [ ] Heap dump/core dump policy phù hợp.
-- [ ] Dump storage encryption, access, retention và audit.
-- [ ] Swap/pagefile/hibernation được bảo vệ.
-- [ ] VM snapshots/checkpoints có access/retention controls.
-- [ ] Debugger/JMX/ptrace/attach permissions hạn chế.
-- [ ] Container exec/privileged/debug access được kiểm soát.
-- [ ] Crash reporter/support bundles không tự động thu secret.
-- [ ] Process isolation và host privilege phù hợp.
+- [ ] Appropriate heap dump/core dump policies in place.
+- [ ] Dump storage encryption, access, retention, and auditing configured.
+- [ ] Swap/pagefile/hibernation protected.
+- [ ] VM snapshots/checkpoints have access/retention controls.
+- [ ] Debugger/JMX/ptrace/attach permissions restricted.
+- [ ] Container exec/privileged/debug access controlled.
+- [ ] Crash reporters/support bundles do not automatically collect secrets.
+- [ ] Appropriate process isolation and host privileges applied.
 
-### Logging và kiểm thử
+### Logging and Testing
 
-- [ ] Không raw keys/plaintext/passphrase trong logs/traces/metrics.
-- [ ] Exception messages dùng reason code/correlation ID.
-- [ ] Secret scanning bao phủ source, build artifacts, logs và bundles.
-- [ ] Unit tests kiểm app-owned buffer clearing trên success/failure.
-- [ ] Tests kiểm ThreadLocal/cache/buffer pool cleanup.
-- [ ] Provider integration tests xác minh handle/session semantics.
-- [ ] Negative tests chứng minh DENY trước KMS/HSM operation.
-- [ ] Không tuyên bố zeroization toàn process từ một unit test.
-- [ ] Incident runbook có dump exposure, key rotation và artifact cleanup.
-
----
-
-## 25. Câu hỏi tự kiểm tra
-
-**Câu 1.** Vì sao `key = null` không xóa raw key bytes?
-
-**Gợi ý:** chỉ bỏ một reference; object/copies có thể còn tồn tại.
-
-**Câu 2.** `System.gc()` có bảo đảm overwrite key memory không?
-
-**Gợi ý:** không; chỉ là gợi ý cho GC.
-
-**Câu 3.** Tại sao `String` không phù hợp để giữ raw key?
-
-**Gợi ý:** immutable và không có API public để overwrite nội dung.
-
-**Câu 4.** `Arrays.fill(key, 0)` bảo đảm xóa những gì?
-
-**Gợi ý:** mảng Java cụ thể mà caller nắm; không xóa provider/native copies.
-
-**Câu 5.** `ByteBuffer.clear()` có zeroize buffer không?
-
-**Gợi ý:** không; chỉ reset position/limit.
-
-**Câu 6.** Vì sao `SecretKeySpec` có thể giữ bản sao key sau khi input array đã được clear?
-
-**Gợi ý:** constructor copy bytes; provider còn có thể tạo thêm copies.
-
-**Câu 7.** `Destroyable.destroy()` có semantics giống nhau cho mọi provider key không?
-
-**Gợi ý:** không; phải kiểm implementation/provider contract.
-
-**Câu 8.** Vì sao gọi destroy trên HSM handle có thể nguy hiểm?
-
-**Gợi ý:** có thể xóa token key object thay vì chỉ clear wrapper/session.
-
-**Câu 9.** HSM non-exportable có giúp giảm key trong JVM không?
-
-**Gợi ý:** có nếu operation thực sự chạy trong HSM và private/raw material không export.
-
-**Câu 10.** Non-exportable key có loại bỏ signing oracle không?
-
-**Gợi ý:** không; attacker có thể lạm dụng quyền Sign qua API.
-
-**Câu 11.** Vì sao heap dump là tài sản nhạy cảm?
-
-**Gợi ý:** có thể chứa raw keys, plaintext và provider state.
-
-**Câu 12.** Tắt swap có đủ bảo vệ memory secrets không?
-
-**Gợi ý:** không; còn dump, snapshots, debugger và native memory.
-
-**Câu 13.** Vì sao ThreadLocal có thể giữ key lâu hơn request?
-
-**Gợi ý:** thread pool tái sử dụng thread; thiếu `remove()` giữ reference.
-
-**Câu 14.** `Future.cancel(true)` có đảm bảo finally cleanup đã chạy không?
-
-**Gợi ý:** không; task phải xử lý interruption và hoàn tất cleanup.
-
-**Câu 15.** Tại sao clear input array không đảm bảo `Cipher` đã clear state?
-
-**Gợi ý:** provider có thể giữ copy/internal native state.
-
-**Câu 16.** `memset` trong C có luôn an toàn cho zeroization không?
-
-**Gợi ý:** compiler có thể tối ưu; dùng primitive được platform hỗ trợ.
-
-**Câu 17.** Derived key có cần cleanup như master key không?
-
-**Gợi ý:** có; derived key cũng là secret material.
-
-**Câu 18.** Base64 key có phải không còn là secret?
-
-**Gợi ý:** không; chỉ encoding.
-
-**Câu 19.** Revoke KMS grant có xóa DEK đã export khỏi heap không?
-
-**Gợi ý:** không; revoke ngăn access mới, không clear bytes hiện có.
-
-**Câu 20.** Destroy KMS key có xóa plaintext đã bị attacker tải không?
-
-**Gợi ý:** không; không thể đảo ngược exfiltration.
-
-**Câu 21.** Vì sao buffer pool cần clear trước khi trả buffer?
-
-**Gợi ý:** request/tenant tiếp theo có thể đọc dữ liệu nhạy cảm còn sót.
-
-**Câu 22.** Vì sao không nên log key để debug một lỗi decrypt?
-
-**Gợi ý:** log/trace/SIEM tạo thêm copies và người đọc rộng.
-
-**Câu 23.** Khi nào nên ưu tiên key handle thay raw bytes?
-
-**Gợi ý:** khi KMS/HSM hỗ trợ operation trong protected boundary và policy yêu cầu giảm export.
-
-**Câu 24.** Unit test chứng minh array đã zero có chứng minh toàn JVM zeroized không?
-
-**Gợi ý:** không; chỉ kiểm array đó.
-
-**Câu 25.** Nếu raw DEK xuất hiện trong crash dump, chỉ xóa dump đã đủ chưa?
-
-**Gợi ý:** cần kiểm quyền/copies, xác định data dependencies và rotate/re-encrypt theo impact.
-
-**Câu 26.** Vì sao memory zeroization khác key destruction?
-
-**Gợi ý:** zeroization tác động vùng nhớ; destruction tác động key object/material theo provider lifecycle.
+- [ ] No raw keys/plaintext/passphrases in logs/traces/metrics.
+- [ ] Exception messages use reason codes/correlation IDs.
+- [ ] Secret scanning covers source, build artifacts, logs, and bundles.
+- [ ] Unit tests verify app-owned buffer clearing on success/failure.
+- [ ] Tests verify ThreadLocal/cache/buffer pool cleanup.
+- [ ] Provider integration tests verify handle/session semantics.
+- [ ] Negative tests prove DENY before KMS/HSM operations.
+- [ ] No claims of process-wide zeroization from a single unit test.
+- [ ] Incident runbook covers dump exposure, key rotation, and artifact cleanup.
 
 ---
 
-## 26. Tổng kết: Xóa đúng buffer, giới hạn đúng boundary và không overclaim
+## 25. Self-Check Questions
 
-**Xóa key khỏi memory** là một phần của key lifecycle, nhằm giảm khả năng key material bị lấy từ process, runtime hoặc diagnostic artifacts. Nó không phải một lệnh duy nhất và không thể được khẳng định vượt quá boundary mà ứng dụng thực sự kiểm soát.
+**Q1.** Why does `key = null` not erase raw key bytes?
 
-Những điểm cần nhớ:
+**Hint:** It only drops one reference; objects/copies may still exist.
 
-1. **Bỏ reference không xóa bytes.** `null`, GC và `System.gc()` không phải zeroization.
-2. **`Arrays.fill` chỉ ghi đè array cụ thể.** Các copies trong key spec, provider, native memory hoặc dump có thể còn.
-3. **Tránh `String` cho raw secrets.** Dùng buffer có lifecycle và ownership rõ.
-4. **Giảm số bản sao và thời gian tồn tại.** Scope nhỏ, cleanup trong `finally`, tránh cache/ThreadLocal/async capture không cần thiết.
-5. **Kiểm tra provider semantics.** `Destroyable`, HSM session close và token object destroy là các hành động khác nhau.
-6. **Ưu tiên KMS/HSM handle non-exportable** khi operation được hỗ trợ và phù hợp threat model.
-7. **Bảo vệ OS/runtime diagnostics.** Heap/core dump, swap, snapshots, debugger và crash reporter đều có thể giữ secret.
-8. **Zeroization không thay revoke/rotation/destruction.** Mỗi control xử lý một boundary khác.
-9. **Test đúng phạm vi.** Unit test chứng minh app-owned buffer đã clear, không chứng minh toàn bộ RAM/CPU/provider đã xóa.
-10. **Không thể đảo ngược exfiltration.** Nếu key đã xuất hiện trong dump có người khác đọc, cần incident assessment và replacement theo impact.
-11. **Audit không được chứa key.** Ghi operation ID, key reference, result và reason code.
-12. **Nói chính xác mức bảo đảm.** Dùng “best-effort clearing of application-owned buffers” nếu không có evidence cho claim rộng hơn.
+**Q2.** Does `System.gc()` guarantee overwriting key memory?
 
-Một thiết kế tốt giảm tối đa thời gian raw key nằm trong process, dùng key handle khi có thể, clear những buffer do ứng dụng sở hữu, bảo vệ mọi đường dump/diagnostics và có kế hoạch rotate/revoke khi phát hiện exposure.
+**Hint:** No; it is only a hint to the GC.
 
-### Tài liệu nền
+**Q3.** Why is `String` unsuitable for holding raw keys?
 
-- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — key lifecycle, protection, compromise và destruction.
-- **NIST SP 800-88 Rev. 1**, *Guidelines for Media Sanitization* — xử lý media có thể chứa key material hoặc memory dumps.
-- **NIST SP 800-53 Rev. 5**, *Security and Privacy Controls* — access control, audit, system integrity và contingency controls.
-- **FIPS 140-3**, *Security Requirements for Cryptographic Modules* — key handling, roles/services và module boundary.
-- **PKCS #11 (Cryptoki)** — key object attributes, session và HSM operation semantics.
-- **Java SE 17 API documentation**, `javax.security.auth.Destroyable`, `javax.crypto.SecretKey`, `SecretKeySpec`, `Cipher`, `ByteBuffer`, `Arrays` — lifecycle và giới hạn API.
-- **Java Cryptography Architecture (JCA) Reference Guide** — provider model, key objects và cryptographic operations.
-- **JNI Design Specification** — Java/native array access và release semantics.
-- **libsodium documentation**, `sodium_memzero` — secure memory clearing primitive trong native code.
+**Hint:** It is immutable and has no public API to overwrite its contents.
+
+**Q4.** What does `Arrays.fill(key, 0)` guarantee to erase?
+
+**Hint:** The specific Java array held by the caller; it does not erase provider/native copies.
+
+**Q5.** Does `ByteBuffer.clear()` zeroize the buffer?
+
+**Hint:** No; it only resets position/limit.
+
+**Q6.** Why might `SecretKeySpec` retain a key copy after the input array was cleared?
+
+**Hint:** The constructor copies bytes; the provider may also create additional copies.
+
+**Q7.** Does `Destroyable.destroy()` have identical semantics for every provider key?
+
+**Hint:** No; check the implementation/provider contract.
+
+**Q8.** Why can calling `destroy()` on an HSM handle be dangerous?
+
+**Hint:** It may delete the token key object rather than only clearing the wrapper/session.
+
+**Q9.** Does a non-exportable HSM key reduce keys in the JVM?
+
+**Hint:** Yes, if operations genuinely run inside the HSM and private/raw material is not exported.
+
+**Q10.** Does a non-exportable key eliminate signing oracles?
+
+**Hint:** No; attackers can abuse Sign permissions via the API.
+
+**Q11.** Why are heap dumps sensitive assets?
+
+**Hint:** They may contain raw keys, plaintexts, and provider state.
+
+**Q12.** Is disabling swap sufficient to protect memory secrets?
+
+**Hint:** No; dumps, snapshots, debuggers, and native memory remain.
+
+**Q13.** Why can `ThreadLocal` retain keys longer than a request?
+
+**Hint:** Thread pools reuse threads; missing `remove()` preserves references.
+
+**Q14.** Does `Future.cancel(true)` guarantee `finally` cleanup has run?
+
+**Hint:** No; the task must handle interruption and finish cleanup.
+
+**Q15.** Why does clearing the input array not guarantee `Cipher` cleared its state?
+
+**Hint:** The provider may hold copies/internal native state.
+
+**Q16.** Is `memset` in C always safe for zeroization?
+
+**Hint:** Compilers may optimize it out; use platform-supported primitives.
+
+**Q17.** Do derived keys require cleanup like master keys?
+
+**Hint:** Yes; derived keys are also secret material.
+
+**Q18.** Are base64 keys no longer secrets?
+
+**Hint:** No; base64 is only encoding.
+
+**Q19.** Does revoking a KMS grant clear exported DEKs from the heap?
+
+**Hint:** No; revoking blocks new access, not existing bytes.
+
+**Q20.** Does destroying a KMS key erase plaintext already downloaded by an attacker?
+
+**Hint:** No; exfiltration cannot be reversed.
+
+**Q21.** Why should a buffer pool clear buffers before returning them?
+
+**Hint:** Subsequent requests/tenants might read leftover sensitive data.
+
+**Q22.** Why shouldn't you log keys to debug a decryption error?
+
+**Hint:** Logs/traces/SIEMs create extra copies and broad readership.
+
+**Q23.** When should key handles be preferred over raw bytes?
+
+**Hint:** When KMS/HSM supports operations inside the protected boundary and policy requires minimizing exports.
+
+**Q24.** Does a unit test proving an array is zeroed prove the entire JVM is zeroized?
+
+**Hint:** No; it only checks that array.
+
+**Q25.** If a raw DEK appears in a crash dump, is deleting the dump sufficient?
+
+**Hint:** Check permissions/copies, identify data dependencies, and rotate/re-encrypt per impact.
+
+**Q26.** Why is memory zeroization different from key destruction?
+
+**Hint:** Zeroization acts on memory regions; destruction acts on key objects/material per provider lifecycle.
+
+---
+
+## 26. Summary: Clear the Right Buffers, Bound Claims Correctly, Never Overclaim
+
+**Clearing keys from memory** is part of the key lifecycle aimed at reducing the chance key material is extracted from processes, runtimes, or diagnostic artifacts. It is not a single command and cannot be asserted beyond boundaries the application truly controls.
+
+Key takeaways:
+
+1. **Dropping references does not erase bytes.** `null`, GC, and `System.gc()` are not zeroization.
+2. **`Arrays.fill` only overwrites a specific array.** Copies in key specs, providers, native memory, or dumps may remain.
+3. **Avoid `String` for raw secrets.** Use buffers with clear lifecycles and ownership.
+4. **Minimize copies and lifetimes.** Small scopes, cleanup in `finally`, avoid unnecessary caches/ThreadLocals/async captures.
+5. **Check provider semantics.** `Destroyable`, HSM session close, and token object destruction are distinct actions.
+6. **Prefer non-exportable KMS/HSM handles** when operations are supported and aligned with the threat model.
+7. **Protect OS/runtime diagnostics.** Heap/core dumps, swap, snapshots, debuggers, and crash reporters can all retain secrets.
+8. **Zeroization does not replace revocation/rotation/destruction.** Each control addresses a different boundary.
+9. **Test within accurate scope.** Unit tests prove app-owned buffers cleared, not that all RAM/CPU/providers were cleared.
+10. **Exfiltration cannot be reversed.** If a key appeared in a dump readable by others, incident assessment and impact-based replacement are needed.
+11. **Audits must not contain keys.** Record operation IDs, key references, results, and reason codes.
+12. **State assurance levels accurately.** Use "best-effort clearing of application-owned buffers" unless evidence supports a broader claim.
+
+A sound design minimizes how long raw keys reside in processes, uses key handles where possible, clears application-owned buffers, protects all dump/diagnostic paths, and plans rotation/revocation upon detecting exposure.
+
+### Background References
+
+- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — key lifecycle, protection, compromise, and destruction.
+- **NIST SP 800-88 Rev. 1**, *Guidelines for Media Sanitization* — handling media that may hold key material or memory dumps.
+- **NIST SP 800-53 Rev. 5**, *Security and Privacy Controls* — access control, auditing, system integrity, and contingency controls.
+- **FIPS 140-3**, *Security Requirements for Cryptographic Modules* — key handling, roles/services, and module boundaries.
+- **PKCS #11 (Cryptoki)** — key object attributes, sessions, and HSM operation semantics.
+- **Java SE 17 API documentation**, `javax.security.auth.Destroyable`, `javax.crypto.SecretKey`, `SecretKeySpec`, `Cipher`, `ByteBuffer`, `Arrays` — lifecycles and API limits.
+- **Java Cryptography Architecture (JCA) Reference Guide** — provider model, key objects, and cryptographic operations.
+- **JNI Design Specification** — Java/native array access and release semantics.
+- **libsodium documentation**, `sodium_memzero` — secure memory clearing primitive in native code.
 - **OpenBSD `explicit_bzero(3)` / C `memset_s` documentation** — platform/compiler-specific zeroization APIs.
-- **OWASP Key Management Cheat Sheet** — key storage, lifecycle, access, backup và destruction.
+- **OWASP Key Management Cheat Sheet** — key storage, lifecycle, access, backups, and destruction.
 - **OWASP Secrets Management Cheat Sheet** — secret exposure, rotation, memory/logging hygiene.
-- **OWASP Logging Cheat Sheet** — không ghi secret/key material vào log.
+- **OWASP Logging Cheat Sheet** — keeping secrets/key material out of logs.

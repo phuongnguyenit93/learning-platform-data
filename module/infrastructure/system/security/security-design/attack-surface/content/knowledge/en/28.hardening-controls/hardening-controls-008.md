@@ -1,76 +1,76 @@
-# Authorization at boundary
+# Authorization at Boundary
 
-Authorization at boundary là việc kiểm tra quyền ngay tại ranh giới nơi một chủ thể yêu cầu truy cập tài nguyên hoặc thực hiện hành động. Ranh giới có thể là API gateway, service, handler, message consumer, database, object storage, giao diện quản trị hoặc một hệ thống của đối tác. Mỗi ranh giới cần xác định rõ ai đang yêu cầu, tài nguyên nào bị tác động, hành động gì được thực hiện và điều kiện nào cho phép yêu cầu đó.
+Authorization at boundary is the enforcement of permission checks right at the boundary where a subject requests access to a resource or executes an action. A boundary can be an API gateway, service, handler, message consumer, database, object storage, admin interface, or partner system. Each boundary must clearly determine who is requesting, which resource is affected, what action is performed, and what conditions permit the request.
 
-Xác thực cho biết chủ thể là ai hoặc bằng chứng danh tính có hợp lệ không. Phân quyền quyết định chủ thể đó được làm gì trên tài nguyên cụ thể. Một token hợp lệ, một kết nối mTLS thành công hoặc một người dùng đã đăng nhập không có nghĩa họ được phép đọc mọi bản ghi hay gọi mọi endpoint. Quyền cần được đánh giá tại nơi có thể bảo vệ tài nguyên và thực thi hành động.
+Authentication identifies who the subject is or whether identity proof is valid. Authorization decides what that subject is permitted to do on a specific resource. A valid token, a successful mTLS handshake, or a logged-in user does not mean they are allowed to read every record or invoke every endpoint. Permissions must be evaluated where resources can be protected and actions executed.
 
-Trong thiết kế bề mặt tấn công, ranh giới phân quyền thường bị bỏ sót khi hệ thống giả định rằng gateway đã kiểm tra một lần, mọi dịch vụ trong mạng nội bộ đều đáng tin, hoặc việc ẩn nút giao diện là đủ để ngăn truy cập. Attacker có thể gọi trực tiếp endpoint, thay ID trong request, gửi message giả, dùng lại token ở audience khác hoặc khai thác một service có quyền cao để hành động thay cho caller. Bài học này trình bày cách xác định ranh giới, thiết kế policy, thực thi quyền nhất quán và kiểm thử các đường truy cập hợp lệ lẫn bị từ chối.
+In attack surface design, authorization boundaries are often missed when systems assume the gateway already checked once, all services inside the internal network are trusted, or hiding UI buttons suffices to prevent access. Attackers can call endpoints directly, swap IDs in requests, inject forged messages, reuse tokens across audiences, or exploit a high-privilege service to act on a caller's behalf. This lesson covers identifying boundaries, designing policies, enforcing permissions consistently, and testing both allowed and denied access paths.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt identification, authentication, authorization và accounting.
-- Xác định ranh giới phân quyền trong API, service, queue, database, storage và hệ thống bên thứ ba.
-- Mô hình hóa subject, action, resource, context và policy decision.
-- Thiết kế quyền tối thiểu theo vai trò, thuộc tính và quan hệ.
-- Ngăn các lỗi BOLA/IDOR, function-level authorization, property-level authorization và tenant isolation.
-- Bảo vệ giao tiếp service-to-service, tác vụ nền, webhook và luồng bất đồng bộ.
-- Xác định điểm thực thi policy, cách xử lý lỗi và vòng đời quyền.
-- Xây dựng kiểm thử âm tính, kiểm thử ma trận quyền và giám sát quyết định phân quyền.
+- Distinguish identification, authentication, authorization, and accounting.
+- Identify authorization boundaries in APIs, services, queues, databases, storage, and third-party systems.
+- Model subject, action, resource, context, and policy decisions.
+- Design least privilege using roles, attributes, and relationships.
+- Prevent BOLA/IDOR, broken function-level authorization, property-level authorization flaws, and tenant isolation failures.
+- Protect service-to-service communication, background jobs, webhooks, and asynchronous flows.
+- Determine policy enforcement points, error handling behavior, and permission lifecycles.
+- Build negative tests, permission matrix tests, and monitoring for authorization decisions.
 
-## 1. Authorization tại ranh giới là gì?
+## 1. What Is Authorization at Boundary?
 
-Authorization tại ranh giới là quyết định có cho phép một yêu cầu cụ thể đi qua một điểm kiểm soát hay không. Quyết định cần dựa trên danh tính đã được xác minh, tài nguyên đích, hành động, ngữ cảnh và policy đang có hiệu lực.
+Authorization at boundary is the decision of whether to allow a specific request to cross a control point. Decisions must rely on a verified identity, target resource, action, context, and active policy.
 
-Một quyết định phân quyền đầy đủ cần trả lời:
+A complete authorization decision must answer:
 
-1. **Subject:** Ai hoặc thành phần nào đang yêu cầu?
-2. **Action:** Chủ thể muốn đọc, tạo, sửa, xóa, phê duyệt, xuất hay thực thi điều gì?
-3. **Resource:** Tài nguyên cụ thể nào bị tác động?
-4. **Context:** Yêu cầu đến từ tenant, môi trường, thiết bị, workflow hoặc trạng thái nào?
-5. **Policy:** Quy tắc nào quyết định cho phép hay từ chối?
-6. **Enforcement point:** Thành phần nào thực sự ngăn hoặc cho phép hành động?
-7. **Evidence:** Hệ thống ghi nhận quyết định bằng cách nào để kiểm toán?
+1. **Subject:** Who or what component is making the request?
+2. **Action:** Does the subject want to read, create, modify, delete, approve, export, or execute something?
+3. **Resource:** Which specific resource is affected?
+4. **Context:** From which tenant, environment, device, workflow, or state does the request arrive?
+5. **Policy:** Which rule governs whether to allow or deny?
+6. **Enforcement point:** Which component actually blocks or permits the action?
+7. **Evidence:** How does the system record the decision for auditing?
 
-Ví dụ: một nhân viên đã đăng nhập muốn xem hóa đơn INV-2048. Xác thực xác nhận danh tính nhân viên. Authorization phải kiểm tra người đó có quyền xem hóa đơn này, hóa đơn thuộc đúng tổ chức, trạng thái có cho phép truy cập và dữ liệu nào được phép trả về.
+Example: a logged-in employee wants to view invoice INV-2048. Authentication confirms the employee's identity. Authorization must check whether that person has permission to view this invoice, whether the invoice belongs to the right organization, whether its status allows access, and which fields may be returned.
 
-Nếu chỉ kiểm tra isAuthenticated=true, hệ thống mới xác minh người dùng có phiên hợp lệ. Nó chưa chứng minh người đó được đọc hóa đơn.
+Checking only `isAuthenticated=true` merely confirms the user holds a valid session. It does not prove they are authorized to read the invoice.
 
-## 2. Phân biệt xác thực và phân quyền
+## 2. Distinguishing Authentication and Authorization
 
-Hai cơ chế liên quan nhưng có nhiệm vụ khác nhau.
+The two mechanisms are related but serve distinct responsibilities.
 
-| Cơ chế | Câu hỏi | Ví dụ |
+| Mechanism | Question | Example |
 |---|---|---|
-| Identification | Chủ thể khai danh tính nào? | Request khai user ID hoặc workload ID. |
-| Authentication | Bằng chứng có xác minh danh tính đó không? | Session hợp lệ, chữ ký token đúng hoặc mTLS certificate hợp lệ. |
-| Authorization | Danh tính này được làm gì trên tài nguyên nào? | User chỉ đọc hóa đơn thuộc tenant của mình. |
-| Accounting/Audit | Hành động nào đã xảy ra và bởi ai? | Ghi actor, action, resource, decision và thời điểm. |
+| Identification | Which identity does the subject claim? | Request declares a user ID or workload ID. |
+| Authentication | Does evidence verify that identity? | Valid session, valid token signature, or valid mTLS certificate. |
+| Authorization | What can this identity do on which resource? | User may read only invoices belonging to their tenant. |
+| Accounting/Audit | What action occurred and by whom? | Logs actor, action, resource, decision, and timestamp. |
 
-Authentication có thể được thực hiện ở gateway hoặc identity provider, nhưng authorization vẫn cần được thực thi tại các ranh giới bảo vệ tài nguyên. Một service nhận token đã xác thực vẫn cần kiểm tra audience, scope, tenant, ownership và hành động cụ thể.
+Authentication can occur at a gateway or identity provider, yet authorization must still be enforced at boundaries protecting resources. A service receiving an authenticated token must still verify audience, scope, tenant, ownership, and the specific action.
 
-Không dùng thông tin do client tự khai như role=user, tenantId=trusted-company hoặc isOwner=true làm bằng chứng phân quyền. Client có thể thay đổi payload, header, query parameter hoặc request body. Server phải lấy danh tính từ credential đã xác minh và xác định phạm vi tài nguyên từ nguồn đáng tin cậy.
+Never use client-asserted claims such as `role=user`, `tenantId=trusted-company`, or `isOwner=true` as authorization proof. Clients can alter payloads, headers, query parameters, or request bodies. The server must derive identity from verified credentials and determine resource scope from trusted sources.
 
-## 3. Lập bản đồ ranh giới phân quyền
+## 3. Mapping Authorization Boundaries
 
-Ranh giới phân quyền xuất hiện ở mọi nơi có thể đọc dữ liệu, thay đổi trạng thái, tạo side effect hoặc sử dụng quyền thay mặt chủ thể khác.
+Authorization boundaries exist anywhere data can be read, state modified, side effects triggered, or privileges exercised on another subject's behalf.
 
-Các điểm cần kiểm kê:
+Points to inventory:
 
-- API gateway, reverse proxy và ingress controller.
-- Route, controller, handler và resolver trong ứng dụng.
-- Microservice, internal API và service mesh.
-- Message broker, queue, topic, event consumer và dead-letter queue.
-- Database, view, stored procedure, search index và cache.
-- Object storage, file download, upload và export job.
-- Admin console, support tool, debug endpoint và control plane.
-- Cron job, worker, batch job, scheduler và automation.
-- Webhook, callback, OAuth integration và API đối tác.
-- GraphQL, WebSocket, gRPC và giao thức streaming.
-- CI/CD, deployment API, secret manager và KMS.
+- API gateways, reverse proxies, and ingress controllers.
+- Routes, controllers, handlers, and resolvers inside applications.
+- Microservices, internal APIs, and service meshes.
+- Message brokers, queues, topics, event consumers, and dead-letter queues.
+- Databases, views, stored procedures, search indexes, and caches.
+- Object storage, file downloads, uploads, and export jobs.
+- Admin consoles, support tools, debug endpoints, and control planes.
+- Cron jobs, workers, batch jobs, schedulers, and automation.
+- Webhooks, callbacks, OAuth integrations, and partner APIs.
+- GraphQL, WebSocket, gRPC, and streaming protocols.
+- CI/CD, deployment APIs, secret managers, and KMS.
 
-Sơ đồ minh họa:
+Illustrative diagram:
 
 ~~~mermaid
 flowchart LR
@@ -90,110 +90,110 @@ flowchart LR
     W -.-> X
 ~~~
 
-Mỗi điểm có mũi tên dữ liệu hoặc quyền cần được hỏi: thành phần nào xác minh subject, thành phần nào kiểm tra action/resource, policy lấy từ đâu và điều gì xảy ra khi không thể đánh giá policy?
+At every arrow carrying data or permissions, ask: which component verifies the subject, which checks action/resource, where do policies come from, and what happens when policy cannot be evaluated?
 
-Một sơ đồ chỉ có gateway và service là chưa đủ nếu worker hoặc database có thể truy cập trực tiếp. Hãy bao gồm cả đường vận hành, retry, replay, export, recovery và truy cập hỗ trợ.
+A diagram showing only a gateway and services is incomplete if workers or databases can be accessed directly. Include operational paths, retries, replays, exports, recovery, and support access.
 
-## 4. Mô hình subject, action, resource và context
+## 4. Modeling Subject, Action, Resource, and Context
 
-Một policy tốt mô tả quyết định bằng các thuộc tính rõ ràng.
+A good policy describes decisions using explicit attributes.
 
-- **Subject:** user, service identity, workload, nhóm hoặc principal được ủy quyền.
-- **Action:** hành động nghiệp vụ, ví dụ invoice.read, invoice.approve, user.disable.
-- **Resource:** đối tượng cụ thể, ví dụ invoice, tenant, bucket, record hoặc deployment.
-- **Context:** tenant, môi trường, thời gian, trạng thái workflow, nguồn yêu cầu hoặc mức xác thực.
-- **Effect:** allow hoặc deny.
-- **Obligations:** điều kiện bổ sung khi cho phép, ví dụ che trường dữ liệu, giới hạn số lượng hoặc ghi audit.
+- **Subject:** user, service identity, workload, group, or delegated principal.
+- **Action:** business action, e.g., `invoice.read`, `invoice.approve`, `user.disable`.
+- **Resource:** specific target, e.g., invoice, tenant, bucket, record, or deployment.
+- **Context:** tenant, environment, time, workflow state, request source, or authentication assurance.
+- **Effect:** allow or deny.
+- **Obligations:** additional conditions when permitted, e.g., masking fields, limiting counts, or audit logging.
 
-Ví dụ policy mô tả bằng ngôn ngữ tự nhiên:
+Example policy expressed in natural language:
 
-> Nhân viên có quyền invoice.read chỉ được đọc hóa đơn thuộc tenant đang được cấp; nếu hóa đơn chứa trường tài chính hạn chế, chỉ nhóm Finance mới được xem các trường đó.
+> An employee with `invoice.read` may read only invoices belonging to their assigned tenant; if an invoice contains restricted financial fields, only the Finance group may view those fields.
 
-Policy không nên chỉ ghi role=user hoặc role=admin mà thiếu tài nguyên và hành động. Role có thể là đầu vào của policy, nhưng không phải toàn bộ quyết định.
+Policies should not state merely `role=user` or `role=admin` without resources and actions. Roles can be an input to a policy, not the entire decision.
 
-## 5. Các mô hình kiểm soát truy cập
+## 5. Access Control Models
 
 ### 5.1. RBAC — Role-Based Access Control
 
-RBAC gán quyền cho role, sau đó gán role cho subject. Ví dụ:
+RBAC assigns permissions to roles, then assigns roles to subjects. Examples:
 
-- BillingReader: đọc hóa đơn.
-- BillingApprover: phê duyệt hóa đơn trong phạm vi được giao.
-- SupportAgent: xem thông tin hỗ trợ đã được che.
-- PlatformOperator: vận hành hạ tầng theo phạm vi quản trị.
+- `BillingReader`: read invoices.
+- `BillingApprover`: approve invoices within assigned scope.
+- `SupportAgent`: view masked support information.
+- `PlatformOperator`: operate infrastructure within admin scope.
 
-RBAC dễ quản lý khi tổ chức có nhóm chức năng ổn định. Tuy nhiên, role có thể phình to nếu cần biểu diễn mọi tenant, trạng thái và quan hệ. Không nên tạo hàng nghìn role chỉ để mã hóa từng đối tượng.
+RBAC is easy to manage when organizational functions are stable. However, roles can explode if used to represent every tenant, state, and relationship. Avoid creating thousands of roles solely to encode individual objects.
 
 ### 5.2. ABAC — Attribute-Based Access Control
 
-ABAC đánh giá thuộc tính của subject, resource, action và environment.
+ABAC evaluates attributes of the subject, resource, action, and environment.
 
-Ví dụ điều kiện:
+Example conditions:
 
-- Subject thuộc nhóm Finance.
-- Resource thuộc tenant được giao.
-- Action là invoice.approve.
-- Invoice ở trạng thái pending.
-- Request đến từ môi trường production và có mức xác thực phù hợp.
+- Subject belongs to the Finance group.
+- Resource belongs to the assigned tenant.
+- Action is `invoice.approve`.
+- Invoice is in `pending` state.
+- Request originates from production with appropriate authentication assurance.
 
-ABAC phù hợp khi quyền phụ thuộc nhiều thuộc tính. Cần quản lý nguồn dữ liệu thuộc tính, độ mới, tính toàn vẹn và cách xử lý thuộc tính bị thiếu.
+ABAC fits when permissions depend on multiple attributes. Manage attribute data sources, freshness, integrity, and handling of missing attributes.
 
 ### 5.3. ReBAC — Relationship-Based Access Control
 
-ReBAC dựa trên quan hệ giữa subject và resource, chẳng hạn chủ sở hữu, thành viên workspace, người được chia sẻ hoặc người quản lý.
+ReBAC relies on relationships between subjects and resources, such as owner, workspace member, shared collaborator, or manager.
 
-Ví dụ:
+Examples:
 
-- Người tạo được đọc bản nháp của mình.
-- Thành viên workspace được xem tài liệu trong workspace.
-- Người được chia sẻ quyền editor có thể sửa tài liệu cụ thể.
-- Người quản lý dự án được phê duyệt thay đổi trong dự án đó.
+- The creator can read their own drafts.
+- Workspace members can view documents inside that workspace.
+- Collaborators granted editor rights can edit a specific document.
+- Project managers can approve changes within that project.
 
-Quan hệ cần được lưu và kiểm tra ở nguồn đáng tin cậy. Không suy ra quan hệ từ ID do client gửi.
+Relationships must be stored and checked in trusted sources. Never infer relationships from client-supplied IDs.
 
-### 5.4. Kết hợp mô hình
+### 5.4. Combining models
 
-Hệ thống thực tế thường kết hợp RBAC, ABAC và ReBAC. Role xác định loại chức năng, thuộc tính giới hạn môi trường và tenant, còn relationship xác định quyền với đối tượng cụ thể.
+Real systems often combine RBAC, ABAC, and ReBAC. Roles identify functional category, attributes constrain environment and tenant, and relationships determine access to specific objects.
 
-Không chọn mô hình chỉ vì nó phổ biến. Chọn dựa trên cách quyền phát sinh trong nghiệp vụ, khả năng kiểm toán và khả năng thay đổi policy an toàn.
+Do not pick a model solely for popularity. Choose based on how permissions arise in business logic, auditability, and the ability to update policies safely.
 
-## 6. Nguyên tắc least privilege và default deny
+## 6. Least Privilege and Default Deny Principles
 
-Least privilege yêu cầu mỗi subject chỉ có quyền tối thiểu cần thiết để hoàn thành nhiệm vụ. Default deny nghĩa là yêu cầu không khớp policy cho phép phải bị từ chối.
+Least privilege requires each subject to hold only the minimum permissions needed for its task. Default deny means any request not matching an allow policy must be rejected.
 
-Áp dụng:
+Application:
 
-- Cấp quyền theo hành động nhỏ, không dùng quyền tổng quát nếu không cần.
-- Giới hạn theo resource, tenant, project và environment.
-- Tách quyền đọc, ghi, phê duyệt, export và quản trị.
-- Không cấp quyền production cho workload chỉ phục vụ staging.
-- Tách quyền của người vận hành và người phê duyệt.
-- Rà soát quyền thừa và quyền không còn owner.
-- Đặt thời hạn cho quyền tạm thời.
-- Thu hồi quyền khi nhân sự, service hoặc tích hợp ngừng hoạt động.
+- Grant permissions at fine-grained actions rather than broad permissions when unnecessary.
+- Scope by resource, tenant, project, and environment.
+- Separate read, write, approve, export, and admin permissions.
+- Do not grant production permissions to workloads serving only staging.
+- Separate operator and approver privileges.
+- Review excessive and ownerless permissions.
+- Set expirations on temporary permissions.
+- Revoke permissions when personnel, services, or integrations retire.
 
-Ví dụ ma trận:
+Example matrix:
 
 | Subject | Resource | Allow | Deny |
 |---|---|---|---|
-| BillingReader | Invoice thuộc tenant được giao | Read summary | Approve, delete, export all |
-| BillingApprover | Invoice đang pending trong phạm vi | Approve | Thay đổi payment account |
-| SupportAgent | Hồ sơ hỗ trợ | Read masked fields | Xem secret và dữ liệu thanh toán đầy đủ |
-| NotificationWorker | Notification topic | Consume | Đọc payment topic, quản trị broker |
-| DeploymentAgent | Workload được giao | Deploy version đã duyệt | Đọc customer data, sửa policy toàn cụm |
+| `BillingReader` | Invoices in assigned tenant | Read summary | Approve, delete, export all |
+| `BillingApprover` | Pending invoices in scope | Approve | Change payment account |
+| `SupportAgent` | Support ticket | Read masked fields | View secrets and full payment data |
+| `NotificationWorker` | Notification topic | Consume | Read payment topic, administer broker |
+| `DeploymentAgent` | Assigned workload | Deploy approved versions | Read customer data, modify cluster-wide policies |
 
-Không dùng một role nội bộ chung như trusted-service để cho phép mọi hành động. Mạng nội bộ, service account hoặc mTLS chỉ xác định danh tính và kênh; policy vẫn phải giới hạn hành động.
+Never use a generic internal role like `trusted-service` to allow all actions. Internal networks, service accounts, or mTLS only establish identity and channel; policies must still constrain actions.
 
-## 7. Đặt enforcement point đúng vị trí
+## 7. Placing Enforcement Points Correctly
 
-Enforcement point là thành phần thực thi quyết định phân quyền. Một thiết kế thường có:
+An enforcement point is the component that carries out authorization decisions. A design typically includes:
 
-- **Policy Administration Point (PAP):** nơi quản lý và phê duyệt policy.
-- **Policy Decision Point (PDP):** nơi đánh giá yêu cầu theo policy.
-- **Policy Enforcement Point (PEP):** nơi chặn hoặc cho phép hành động.
-- **Policy Information Point (PIP):** nơi cung cấp thuộc tính và quan hệ cần cho quyết định.
+- **Policy Administration Point (PAP):** where policies are managed and approved.
+- **Policy Decision Point (PDP):** where requests are evaluated against policies.
+- **Policy Enforcement Point (PEP):** where actions are blocked or permitted.
+- **Policy Information Point (PIP):** where attributes and relationships needed for decisions are supplied.
 
-Các thành phần có thể được triển khai tập trung, phân tán hoặc kết hợp. Điều quan trọng là PEP nằm trước hành động có tác động và không thể bị bỏ qua qua một đường khác.
+Components may be centralized, distributed, or hybrid. What matters is that the PEP sits in front of impactful actions and cannot be bypassed via another path.
 
 ~~~mermaid
 sequenceDiagram
@@ -217,43 +217,43 @@ sequenceDiagram
     end
 ~~~
 
-Nếu PEP chỉ tồn tại ở gateway, caller có thể bỏ qua gateway bằng cách gọi service trực tiếp nếu mạng hoặc route cho phép. Nếu PEP chỉ nằm trong giao diện, API vẫn có thể bị gọi trực tiếp. Nếu database cho phép nhiều service truy cập bằng một tài khoản quản trị chung, ứng dụng có thể vô tình bỏ qua phạm vi quyền ở tầng dữ liệu.
+If the PEP exists only at the gateway, callers may bypass the gateway by invoking services directly if network or routes allow. If the PEP exists only in the UI, APIs can still be called directly. If a database lets multiple services connect with one shared admin account, applications may inadvertently bypass data-layer permission boundaries.
 
-## 8. Không tin dữ liệu phân quyền do client cung cấp
+## 8. Never Trust Client-Supplied Authorization Data
 
-Client có thể gửi các trường như:
+Clients can supply fields such as:
 
-- userId, ownerId, tenantId, accountId.
-- role, isAdmin, isApproved.
-- resourcePath, bucket, objectKey.
-- scope, permission, organization.
-- Header nội bộ giả mạo hoặc query parameter thay đổi.
+- `userId`, `ownerId`, `tenantId`, `accountId`.
+- `role`, `isAdmin`, `isApproved`.
+- `resourcePath`, `bucket`, `objectKey`.
+- `scope`, `permission`, `organization`.
+- Spoofed internal headers or altered query parameters.
 
-Các trường này chỉ là dữ liệu đầu vào. Server phải:
+These fields are untrusted inputs only. The server must:
 
-1. Xác minh credential và lấy subject từ nguồn tin cậy.
-2. Xác định tenant và resource từ dữ liệu đã được kiểm soát.
-3. Kiểm tra quan hệ giữa subject và resource.
-4. Kiểm tra action và trạng thái nghiệp vụ.
-5. Chỉ sử dụng các thuộc tính do nguồn được ủy quyền cung cấp.
-6. Ghi nhận quyết định và correlation ID phù hợp.
+1. Verify credentials and extract the subject from a trusted source.
+2. Determine tenant and resource from controlled data.
+3. Verify the relationship between subject and resource.
+4. Check action and business state.
+5. Use only attributes supplied by authorized sources.
+6. Log the decision and appropriate correlation ID.
 
-Không cho phép client tự chọn tenant chỉ bằng cách đổi tenantId. Nếu người dùng được tham gia nhiều tenant, hệ thống phải xác minh membership và quyền của họ trong tenant đang chọn.
+Do not let clients pick tenants simply by changing `tenantId`. If a user belongs to multiple tenants, the system must verify membership and permissions within the selected tenant.
 
-## 9. Object-level authorization: BOLA và IDOR
+## 9. Object-Level Authorization: BOLA and IDOR
 
-Broken Object Level Authorization (BOLA) xảy ra khi ứng dụng xác thực người dùng nhưng không kiểm tra họ có quyền với đối tượng cụ thể hay không. IDOR là một dạng lỗi truy cập đối tượng trực tiếp, thường xuất hiện khi thay ID trong URL hoặc request.
+Broken Object Level Authorization (BOLA) occurs when an application authenticates a user but fails to verify they have permission on a specific object. IDOR is a form of direct object access flaw, commonly appearing when altering an ID in a URL or request.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /api/invoices/2048
 Authorization: Bearer <user-token>
 ~~~
 
-Nếu ứng dụng chỉ kiểm tra token hợp lệ rồi truy vấn invoice 2048, người dùng có thể đổi ID sang hóa đơn của người khác.
+If the application checks only that the token is valid and queries invoice 2048, the user can swap the ID to view someone else's invoice.
 
-Kiểm soát đúng cần ràng buộc truy vấn với subject và tenant:
+Proper enforcement binds the query to subject and tenant:
 
 ~~~sql
 SELECT invoice_id, amount, status
@@ -262,159 +262,159 @@ WHERE invoice_id = :requested_invoice_id
   AND tenant_id = :authorized_tenant_id;
 ~~~
 
-authorized_tenant_id phải đến từ context đã được xác minh và policy, không phải giá trị tùy ý do client gửi. Nếu có quan hệ owner hoặc sharing, truy vấn hoặc lớp domain cần xác minh quan hệ đó.
+`authorized_tenant_id` must originate from a verified context and policy, not an arbitrary value sent by the client. If ownership or sharing relationships exist, the query or domain layer must verify them.
 
-Kiểm thử phải dùng ít nhất hai subject và hai resource thuộc phạm vi khác nhau. Kiểm tra cả read, update, delete, export, attachment, history và nested resource.
+Testing must involve at least two subjects and two resources in different scopes. Test read, update, delete, export, attachments, history, and nested resources alike.
 
-## 10. Function-level authorization
+## 10. Function-Level Authorization
 
-Broken Function Level Authorization xảy ra khi người dùng có thể gọi chức năng vượt quá quyền của mình. Ví dụ user thông thường gọi endpoint quản trị, thay HTTP method hoặc gửi request trực tiếp dù giao diện không hiển thị chức năng.
+Broken Function Level Authorization occurs when users can invoke functions beyond their privileges. For example, a regular user calls an admin endpoint, switches HTTP methods, or sends requests directly even when the UI hides the feature.
 
-Rà soát:
+Review:
 
-- Admin route và endpoint nội bộ.
-- Chức năng approve, refund, disable, delete, export và impersonate.
-- HTTP method khác nhau trên cùng resource.
-- Bulk operation và batch endpoint.
-- API version cũ hoặc route legacy.
-- GraphQL mutation và resolver.
-- Endpoint debug, support và maintenance.
-- Tác vụ được gọi qua queue hoặc job API.
+- Admin routes and internal endpoints.
+- Approve, refund, disable, delete, export, and impersonate functions.
+- Different HTTP methods on the same resource.
+- Bulk operations and batch endpoints.
+- Legacy API versions or routes.
+- GraphQL mutations and resolvers.
+- Debug, support, and maintenance endpoints.
+- Tasks invoked via queues or job APIs.
 
-Mỗi function cần policy riêng theo action và resource. Không dùng một middleware xác thực chung rồi giả định mọi route đều có quyền giống nhau.
+Every function needs its own policy by action and resource. Do not rely on one generic authentication middleware and assume every route shares the same permissions.
 
-Ví dụ một user được xem hóa đơn không đồng nghĩa họ có quyền hoàn tiền. Một support agent có thể xem trạng thái giao dịch nhưng không được thay đổi tài khoản nhận tiền.
+For instance, a user allowed to view an invoice is not allowed to issue a refund. A support agent may view transaction status without being allowed to change payout accounts.
 
-## 11. Property-level authorization và giảm dữ liệu trả về
+## 11. Property-Level Authorization and Response Minimization
 
-Một chủ thể có thể được phép đọc một object nhưng chỉ được xem một số trường. Nếu API trả toàn bộ object rồi dựa vào giao diện để ẩn field, dữ liệu nhạy cảm vẫn đã được gửi tới client.
+A subject may be permitted to read an object while being restricted to only certain fields. If an API returns the entire object and relies on the UI to hide fields, sensitive data has already been sent to the client.
 
-Cần kiểm tra quyền theo thuộc tính:
+Check permissions per property:
 
-- Hồ sơ người dùng: tên hiển thị, email, số điện thoại, giấy tờ.
-- Hóa đơn: tổng tiền, thông tin thanh toán, ghi chú nội bộ.
-- Đơn hàng: địa chỉ, dữ liệu khách hàng, trạng thái nội bộ.
-- Nhân sự: lương, đánh giá, thông tin cá nhân.
-- Tài nguyên cloud: secret reference, policy, owner và audit metadata.
+- User profiles: display name, email, phone number, identity documents.
+- Invoices: totals, payment details, internal notes.
+- Orders: addresses, customer data, internal status.
+- HR records: salary, reviews, personal details.
+- Cloud resources: secret references, policies, owners, and audit metadata.
 
-Dùng response DTO hoặc projection theo quyền. Không serialize trực tiếp entity có nhiều trường nhạy cảm. Với update, chỉ cho phép sửa field được policy và nghiệp vụ cho phép; kiểm tra mass assignment và over-posting.
+Use response DTOs or projections based on permissions. Do not serialize raw entities containing sensitive fields. For updates, allow modifying only fields permitted by policy and business rules; check for mass assignment and over-posting.
 
-Ví dụ: SupportAgent được xem bốn trường trạng thái đơn hàng nhưng không được đọc token thanh toán, địa chỉ đầy đủ hoặc ghi chú nội bộ. API cần tạo response đã lọc tại server.
+Example: `SupportAgent` may view four order status fields but must not read payment tokens, full addresses, or internal notes. The API must construct a server-filtered response.
 
-## 12. Tenant isolation
+## 12. Tenant Isolation
 
-Trong hệ thống multi-tenant, tenant là ranh giới bảo mật quan trọng. Lỗi thường xuất hiện khi tenant context bị lấy từ request không tin cậy, bị mất trong background job hoặc không được truyền qua cache và storage.
+In multi-tenant systems, the tenant is a vital security boundary. Bugs commonly appear when tenant context is pulled from untrusted requests, lost in background jobs, or omitted from caches and storage.
 
-Kiểm soát:
+Controls:
 
-- Xác định tenant từ membership đã xác thực hoặc workload context được cấp.
-- Gắn tenant constraint vào mọi truy vấn dữ liệu thuộc tenant.
-- Kiểm tra tenant khi đọc object storage, cache, search index và file export.
-- Không dùng cache key thiếu tenant khi dữ liệu phụ thuộc tenant.
-- Gắn tenant vào event và kiểm tra lại ở consumer.
-- Không tin tenant ID trong message nếu producer không được xác thực.
-- Kiểm thử cross-tenant read, write, delete, search và export.
-- Rà soát admin/support access xuyên tenant và ghi audit đầy đủ.
+- Determine tenant from verified memberships or issued workload contexts.
+- Attach tenant constraints to all tenant-scoped data queries.
+- Check tenant when reading object storage, caches, search indexes, and file exports.
+- Never use tenant-less cache keys for tenant-dependent data.
+- Attach tenant to events and re-verify at consumers.
+- Never trust `tenant ID` inside a message if the producer is unauthenticated.
+- Test cross-tenant read, write, delete, search, and export.
+- Review cross-tenant admin/support access and log full audits.
 
-Một truy vấn database thiếu tenant predicate có thể làm lộ dữ liệu dù API đã xác thực đúng user. Cần xác định enforcement ở tầng service, data access và database policy phù hợp với kiến trúc.
+A single database query missing a tenant predicate can expose data even when the API properly authenticated the user. Define enforcement across service layers, data access layers, and database policies fitting the architecture.
 
-## 13. Authorization cho service-to-service
+## 13. Service-to-Service Authorization
 
-Mỗi workload cần identity riêng. Bên nhận xác minh caller, audience, issuer và credential trước khi áp dụng policy.
+Each workload needs its own identity. The receiver verifies caller, audience, issuer, and credentials before applying policy.
 
-Cần phân biệt:
+Distinguish:
 
-- Workload identity: service nào đang gọi.
-- User identity: hành động được thực hiện thay mặt người dùng nào.
-- Delegation: workload được ủy quyền thực hiện hành động trong phạm vi nào.
-- Service permission: quyền riêng của workload trên resource.
+- Workload identity: which service is calling.
+- User identity: on behalf of which user the action is performed.
+- Delegation: within what scope the workload is authorized to act.
+- Service permission: the workload's own permissions on resources.
 
-Không chuyển tiếp một token rộng qua mọi service. Nếu cần delegation, token cần audience cụ thể, scope hẹp, thời hạn ngắn và thể hiện actor/subject rõ ràng.
+Do not forward a broad token across every service. If delegation is needed, tokens need a specific audience, narrow scope, short lifetime, and clear actor/subject claims.
 
-Ví dụ: Order Service có quyền tạo payment request nhưng không có quyền đọc private key của Payment Service hoặc sửa cấu hình thanh toán. Payment Service vẫn kiểm tra trạng thái đơn hàng, tenant và giới hạn nghiệp vụ.
+Example: Order Service has permission to create payment requests, not to read Payment Service's private keys or alter payment configurations. Payment Service still verifies order status, tenant, and business limits.
 
-## 14. Authorization cho queue, event và background job
+## 14. Authorization for Queues, Events, and Background Jobs
 
-Luồng bất đồng bộ có thể làm mất context người dùng hoặc chạy sau khi quyền đã bị thu hồi. Không được coi message là đáng tin chỉ vì nó đến từ broker nội bộ.
+Asynchronous flows can lose user context or run after permissions were revoked. Never consider a message trusted solely because it arrived from an internal broker.
 
-Mỗi message hoặc job cần có:
+Each message or job should include:
 
-- Producer identity đã xác minh.
-- Event type và resource reference.
-- Tenant context lấy từ nguồn tin cậy.
-- Actor hoặc initiating subject nếu có hành động thay mặt người dùng.
-- Correlation ID và timestamp phù hợp.
-- Chữ ký/MAC hoặc cơ chế provenance khi threat model yêu cầu.
-- Quy tắc kiểm tra quyền tại consumer.
+- Verified producer identity.
+- Event type and resource reference.
+- Tenant context from a trusted source.
+- Actor or initiating subject if acting on a user's behalf.
+- Correlation ID and appropriate timestamp.
+- Signature/MAC or provenance mechanism when required by the threat model.
+- Consumer-side authorization rules.
 
-Consumer phải xác minh producer và policy trước khi thực hiện side effect. Nếu job kéo dài, quyền có thể đã thay đổi kể từ lúc enqueue; cần xác định quyết định được chốt tại thời điểm enqueue hay đánh giá lại khi thực thi. Với thao tác nhạy cảm, thường cần kiểm tra lại quyền và trạng thái nghiệp vụ ngay trước khi hành động.
+Consumers must verify the producer and policy before causing side effects. For long-running jobs, permissions may have changed since enqueueing; define whether decisions are locked at enqueue time or re-evaluated at execution. For sensitive operations, re-checking permissions and business state immediately before acting is usually required.
 
-Không cấp quyền đọc toàn bộ topic cho một worker chỉ vì worker cần một loại event. Giới hạn topic, subscription, action và resource scope.
+Do not grant a worker read access to an entire topic just because it needs one event type. Scope topics, subscriptions, actions, and resources.
 
-## 15. Authorization cho file, object storage và export
+## 15. Authorization for Files, Object Storage, and Exports
 
-File thường bị bỏ sót vì endpoint download được tạo tự động hoặc sử dụng URL trực tiếp.
+Files are frequently overlooked because download endpoints are auto-generated or direct URLs are used.
 
-Rà soát:
+Review:
 
-- Quyền upload theo tenant và loại tài liệu.
-- Quyền đọc, preview, download, share và delete.
-- Signed URL có thời hạn, scope và resource cụ thể.
-- Khả năng đổi object key hoặc path để đọc file người khác.
-- Quyền truy cập thumbnail, rendition, version và attachment.
-- Export hàng loạt và job tạo archive.
-- Metadata của object và quyền truy cập public ACL.
-- Quyền của support tool và admin console.
+- Upload permissions by tenant and document type.
+- Read, preview, download, share, and delete permissions.
+- Signed URLs with tight expiration, scope, and specific resource targets.
+- Potential to alter object keys or paths to read others' files.
+- Access rights on thumbnails, renditions, versions, and attachments.
+- Bulk exports and archive generation jobs.
+- Object metadata and public ACL access.
+- Permissions of support tools and admin consoles.
 
-Signed URL là bearer capability: ai có URL trong thời hạn có thể dùng theo quyền được gắn. Không để URL có thời hạn quá dài hoặc cho phép truy cập một prefix rộng nếu chỉ cần một object. Không ghi signed URL nguyên vẹn vào log hoặc ticket.
+A signed URL is a bearer capability: anyone holding the URL within its validity window can exercise its attached permissions. Avoid overly long expirations or broad prefix access when only one object is needed. Never log full signed URLs in logs or tickets.
 
-Khi quyền bị thu hồi, cân nhắc cách vô hiệu hóa URL đã phát hành, ví dụ giới hạn TTL ngắn, kiểm tra qua proxy hoặc thay đổi object access policy theo khả năng nền tảng.
+When permissions are revoked, plan how to invalidate already issued URLs—such as short TTLs, proxied checks, or updating object access policies as supported by the platform.
 
-## 16. Authorization trong GraphQL, WebSocket và API phức tạp
+## 16. Authorization in GraphQL, WebSockets, and Complex APIs
 
-GraphQL có thể có một endpoint nhưng nhiều query, mutation và nested resolver. Kiểm tra quyền ở endpoint duy nhất là chưa đủ.
+GraphQL may expose a single endpoint yet serve many queries, mutations, and nested resolvers. Checking permissions at the single endpoint is insufficient.
 
-- Xác minh quyền ở resolver hoặc service layer cho từng object/action.
-- Kiểm tra nested relationship và field-level access.
-- Giới hạn depth, complexity và batch size để giảm lạm dụng.
-- Kiểm tra alias và query batching không vượt rate limit.
-- Không trả field nhạy cảm chỉ vì parent object được phép đọc.
+- Verify permissions inside resolvers or service layers for each object/action.
+- Check nested relationships and field-level access.
+- Limit query depth, complexity, and batch size to mitigate abuse.
+- Ensure aliases and query batching do not bypass rate limits.
+- Never return sensitive fields simply because the parent object is readable.
 
-WebSocket và streaming có kết nối kéo dài. Cần xác minh lúc handshake, kiểm tra quyền với từng subscription/channel và xử lý token expiry, role change hoặc session revoke trong suốt vòng đời kết nối. Không giả định quyền lúc mở socket luôn còn hợp lệ đến khi đóng.
+WebSockets and streaming maintain long-lived connections. Authenticate during the handshake, verify permissions for each subscription/channel, and handle token expiration, role changes, or session revocation throughout the connection lifecycle. Never assume permissions valid at socket open remain valid until close.
 
-Với gRPC, kiểm tra authorization theo method và resource, không chỉ theo service name. Với API version cũ, bảo đảm policy không bị bỏ sót sau khi thêm route mới.
+For gRPC, enforce authorization per method and resource, not just service name. For legacy API versions, ensure policies are not missed when new routes are added.
 
-## 17. Confused deputy và quyền được ủy quyền
+## 17. Confused Deputy and Delegated Permissions
 
-Confused deputy xảy ra khi một thành phần có quyền cao thực hiện yêu cầu thay cho chủ thể có quyền thấp mà không kiểm tra quyền ban đầu. Service trung gian có thể vô tình dùng credential của mình để truy cập dữ liệu hoặc thao tác mà caller không được phép.
+A confused deputy occurs when a high-privilege component executes requests on behalf of a low-privilege subject without verifying original permissions. An intermediate service may inadvertently use its own credentials to access data or perform operations the caller is not permitted to perform.
 
-Ví dụ: một Export Service có quyền đọc toàn bộ dữ liệu để tạo báo cáo. Người dùng gửi yêu cầu export với tenantId do họ tự chọn. Nếu service tin tenant ID và dùng quyền rộng của chính nó, user có thể xuất dữ liệu tenant khác.
+Example: an Export Service has permission to read all data to generate reports. A user submits an export request with a `tenantId` they chose. If the service trusts that tenant ID and uses its own broad privileges, the user can export another tenant's data.
 
-Kiểm soát:
+Controls:
 
-- Gắn actor/subject ban đầu với yêu cầu.
-- Xác minh quyền của caller trước khi dùng quyền service.
-- Ràng buộc resource và tenant theo policy đã xác minh.
-- Giới hạn scope của credential service.
-- Kiểm tra audience và delegation chain.
-- Không nhận arbitrary URL, object key hoặc resource ID mà không xác minh.
-- Ghi audit cả caller ban đầu và workload thực hiện.
+- Bind the original actor/subject to the request.
+- Verify the caller's permissions before exercising service privileges.
+- Constrain resource and tenant using verified policies.
+- Limit the scope of service credentials.
+- Validate audience and delegation chains.
+- Never accept arbitrary URLs, object keys, or resource IDs without verification.
+- Audit both the original caller and the executing workload.
 
-Một service có quyền rộng cần có policy bảo vệ rõ hơn vì nó có thể trở thành đường nâng quyền.
+A service holding broad privileges needs stricter protective policies because it can become a privilege escalation path.
 
-## 18. Policy conflict, deny và xử lý lỗi
+## 18. Policy Conflicts, Denies, and Error Handling
 
-Policy có thể có nhiều rule cùng khớp. Cần quy định cách xử lý xung đột rõ ràng và kiểm thử.
+Multiple rules in a policy may match simultaneously. Define explicit conflict resolution and test it.
 
-Một nguyên tắc phổ biến:
+A common rule set:
 
-- Default deny nếu không có rule allow rõ ràng.
-- Deny ưu tiên khi có rule từ chối bắt buộc.
-- Rule allow chỉ áp dụng khi mọi điều kiện liên quan đều được xác minh.
-- Thuộc tính thiếu, lỗi nguồn dữ liệu hoặc policy không đọc được phải có hành vi an toàn.
-- Không fallback sang quyền mặc định rộng khi PDP lỗi.
+- Default deny if no explicit allow rule matches.
+- Deny takes precedence when mandatory deny rules apply.
+- Allow rules apply only when all relevant conditions are verified.
+- Missing attributes, data source failures, or unreadable policies must fail safely.
+- Never fall back to broad default permissions when the PDP fails.
 
-Ví dụ logic:
+Conceptual logic:
 
 ~~~text
 if subject is not authenticated:
@@ -431,216 +431,215 @@ otherwise:
     deny
 ~~~
 
-Không để exception trong policy engine bị biến thành allow. Với thao tác ít nhạy cảm, hệ thống có thể dùng cache decision đã được kiểm soát trong một khoảng ngắn; với thao tác nhạy cảm hoặc có thể gây thiệt hại lớn, cần xác định rõ khi PDP không sẵn sàng thì yêu cầu bị từ chối.
+Never let an exception in the policy engine turn into an allow. For low-sensitivity operations, the system may use short-lived controlled decision caches; for sensitive or high-impact actions, explicitly enforce denial when the PDP is unavailable.
 
-## 19. Cache, thu hồi quyền và race condition
+## 19. Caching, Revocation, and Race Conditions
 
-Authorization decision có thể được cache để giảm độ trễ, nhưng cache có thể giữ quyền cũ sau khi user bị disable, tenant membership bị thu hồi hoặc resource đổi owner.
+Authorization decisions may be cached to reduce latency, yet caches can retain stale permissions after a user is disabled, tenant membership is revoked, or resource ownership changes.
 
-Cache key cần bao gồm mọi thuộc tính ảnh hưởng đến quyết định, chẳng hạn subject, action, resource, tenant, policy version và context liên quan. TTL phải phù hợp với mức rủi ro. Có cơ chế invalidation hoặc versioning khi policy/relationship thay đổi.
+Cache keys must include every attribute affecting the decision—such as subject, action, resource, tenant, policy version, and relevant context. TTLs must match risk levels. Implement invalidation or versioning when policies or relationships change.
 
-Race condition có thể xảy ra khi quyền được kiểm tra rồi trạng thái resource thay đổi trước khi thao tác hoàn tất (TOCTOU). Với thao tác nhạy cảm:
+Race conditions can occur when permissions are checked and resource state changes before the operation completes (TOCTOU). For sensitive actions:
 
-- Kiểm tra policy và trạng thái trong cùng transaction khi có thể.
-- Dùng optimistic concurrency hoặc row-level lock phù hợp.
-- Xác minh lại state transition trước khi commit.
-- Không dựa vào quyết định cũ nếu resource ownership vừa thay đổi.
-- Đảm bảo retry không biến thao tác bị từ chối thành thao tác được phép.
+- Check policy and state within the same transaction when possible.
+- Use optimistic concurrency or appropriate row-level locks.
+- Re-verify state transitions before committing.
+- Never rely on stale decisions if resource ownership just changed.
+- Ensure retries do not turn a denied operation into an allowed one.
 
-Ví dụ: một hóa đơn được kiểm tra là pending, nhưng một người khác đã phê duyệt trước khi request đầu tiên commit. Hệ thống cần bảo đảm chỉ một transition hợp lệ được thực hiện.
+Example: an invoice is checked as pending, yet someone else approves it before the first request commits. The system must guarantee only one valid transition succeeds.
 
-## 20. Bảo vệ quyền quản trị và truy cập hỗ trợ
+## 20. Protecting Admin Privileges and Support Access
 
-Admin console và support tool thường có quyền rộng, đôi khi truy cập nhiều tenant. Chúng cần được xem là ranh giới có tác động cao.
+Admin consoles and support tools often carry broad privileges, sometimes spanning multiple tenants. Treat them as high-impact boundaries.
 
-Áp dụng:
+Apply:
 
-- MFA và xác thực tăng cường cho thao tác nhạy cảm.
-- Role tách biệt giữa read-only, operator, approver và security administrator.
-- Just-in-time access và quyền có thời hạn.
-- Phê duyệt nhiều bên cho thao tác có tác động lớn.
-- Giới hạn tenant/resource theo ticket hoặc nhiệm vụ.
-- Mask dữ liệu khi support không cần xem giá trị đầy đủ.
-- Ghi audit cho impersonation, export, reset, disable và thay đổi policy.
-- Có quy trình break-glass, thời hạn, owner và hậu kiểm.
+- MFA and step-up authentication for sensitive operations.
+- Role separation across read-only, operator, approver, and security administrator.
+- Just-in-time access and time-bound privileges.
+- Multi-party approval for high-impact actions.
+- Scoping tenant/resource access to tickets or tasks.
+- Data masking when support does not need full values.
+- Auditing for impersonation, exports, resets, disables, and policy changes.
+- Break-glass procedures with expiration, owner, and post-incident review.
 
-Impersonation cần hiển thị rõ actor hỗ trợ và user được đại diện. Không ghi mọi hành động dưới danh tính user bị impersonate mà làm mất danh tính nhân viên thực hiện.
+Impersonation must clearly display both the support actor and the represented user. Never log all actions solely under the impersonated user's identity, hiding which employee executed them.
 
-## 21. Kiểm thử authorization
+## 21. Testing Authorization
 
-Kiểm thử cần xác minh cả allow và deny. Một test chỉ chứng minh user hợp lệ có thể đọc dữ liệu của mình chưa chứng minh họ không thể đọc dữ liệu của người khác.
+Testing must verify both allow and deny cases. A test proving an authorized user can read their own data does not prove they cannot read someone else's.
 
-### 21.1. Ma trận subject-resource-action
+### 21.1. Subject-resource-action matrix
 
-Tạo ma trận cho các vai trò và resource chính:
+Create a matrix covering key roles and resources:
 
-| Subject | Resource | Action | Kết quả mong đợi |
+| Subject | Resource | Action | Expected Result |
 |---|---|---|---|
-| Owner | Resource của mình | Read/update | Allow theo policy |
-| Owner | Resource của người khác | Read/update | Deny |
-| Viewer | Resource được chia sẻ | Read | Allow |
-| Viewer | Resource được chia sẻ | Delete | Deny |
-| Support | Ticket được giao | Read masked data | Allow |
+| Owner | Own resource | Read/update | Allow per policy |
+| Owner | Another user's resource | Read/update | Deny |
+| Viewer | Shared resource | Read | Allow |
+| Viewer | Shared resource | Delete | Deny |
+| Support | Assigned ticket | Read masked data | Allow |
 | Support | Payment credential | Read | Deny |
 | Worker A | Topic A | Consume | Allow |
 | Worker A | Topic B | Consume | Deny |
 | Tenant A user | Tenant B object | Export | Deny |
 | Anonymous | Admin endpoint | Execute | Deny |
 
-### 21.2. Các lớp kiểm thử
+### 21.2. Test categories
 
-- Authentication failure: thiếu, sai, hết hạn hoặc bị thu hồi credential.
-- Object-level: đổi ID, owner, tenant, parent ID hoặc object path.
-- Function-level: gọi method hoặc endpoint ngoài quyền.
-- Property-level: yêu cầu field nhạy cảm hoặc gửi field không được phép sửa.
-- Tenant isolation: truy cập chéo tenant qua API, cache, search và export.
-- Service identity: caller giả, token sai audience hoặc scope quá rộng.
-- Async: message giả, replay, tenant context sai hoặc quyền bị thu hồi trước khi job chạy.
-- Admin/support: impersonation, bulk export và break-glass.
-- Policy error: PDP timeout, attribute missing, policy version mismatch.
-- Concurrency: ownership/state thay đổi giữa kiểm tra và commit.
+- Authentication failure: missing, invalid, expired, or revoked credentials.
+- Object-level: altering ID, owner, tenant, parent ID, or object path.
+- Function-level: invoking methods or endpoints outside privileges.
+- Property-level: requesting sensitive fields or submitting uneditable fields.
+- Tenant isolation: cross-tenant access via API, cache, search, and export.
+- Service identity: spoofed callers, wrong token audience, or overly broad scopes.
+- Async: forged messages, replays, wrong tenant context, or permissions revoked before job execution.
+- Admin/support: impersonation, bulk exports, and break-glass access.
+- Policy errors: PDP timeout, missing attributes, policy version mismatch.
+- Concurrency: ownership/state changing between check and commit.
 
-Dùng test account và dữ liệu giả lập trong môi trường được duyệt. Không thử thay đổi quyền production hoặc truy cập dữ liệu khách hàng thật khi chưa có phạm vi kiểm thử rõ ràng.
+Use test accounts and synthetic data in authorized environments. Never attempt to alter production permissions or access real customer data outside clearly authorized testing scopes.
 
-## 22. Giám sát và audit authorization
+## 22. Monitoring and Auditing Authorization
 
-Log cần giúp trả lời:
+Logs should answer:
 
-- Ai hoặc workload nào đã yêu cầu?
-- Hành động nào được yêu cầu?
-- Tài nguyên và tenant nào bị tác động?
-- Policy version hoặc rule nào được đánh giá?
-- Quyết định allow/deny và lý do phân loại là gì?
-- Hành động thực tế có thành công không?
-- Correlation ID nào nối các service?
+- Who or which workload made the request?
+- Which action was requested?
+- Which resource and tenant were affected?
+- Which policy version or rule was evaluated?
+- What was the allow/deny decision and classification reason?
+- Did the actual action succeed?
+- Which correlation ID links the services?
 
-Theo dõi:
+Monitor:
 
-- Tăng đột biến deny hoặc access denied theo user, service, endpoint.
-- Một subject truy cập nhiều resource hoặc tenant không thuộc baseline.
-- Lần đầu gọi action quản trị hoặc export.
-- Thay đổi role, group, relationship và policy.
-- PDP lỗi, attribute source lỗi hoặc cache decision cũ.
-- Workload gọi endpoint mới hoặc resource ngoài scope.
-- Impersonation và break-glass session.
-- Job chạy sau khi quyền initiating subject đã bị thu hồi.
+- Spikes in denies or access-denied responses by user, service, or endpoint.
+- A subject accessing many out-of-baseline resources or tenants.
+- First-time invocations of admin or export actions.
+- Changes to roles, groups, relationships, and policies.
+- PDP failures, attribute source failures, or stale cache decisions.
+- Workloads calling new endpoints or out-of-scope resources.
+- Impersonation and break-glass sessions.
+- Jobs executing after the initiating subject's permissions were revoked.
 
-Không ghi access token, password, private data hoặc payload đầy đủ vào audit log. Resource identifier cần được xử lý theo chính sách dữ liệu. Log phải có integrity protection, retention và quyền truy cập phù hợp.
+Never log access tokens, passwords, private data, or full payloads in audit logs. Handle resource identifiers per data policies. Logs must have integrity protection, retention, and appropriate access controls.
 
-## 23. Quy trình rà soát Authorization at boundary
+## 23. Authorization at Boundary Review Process
 
-Khi rà soát một dịch vụ hoặc luồng dữ liệu:
+When reviewing a service or data flow:
 
-1. Xác định tài nguyên cần bảo vệ và tác động của từng hành động.
-2. Vẽ mọi ranh giới từ client đến service, queue, database, storage và vendor.
-3. Liệt kê subject, workload identity, role, relationship và tenant context.
-4. Ghi rõ action và resource cho từng API, method, resolver, job và event.
-5. Xác định PDP, PEP, PIP và nguồn policy.
-6. Kiểm tra enforcement ở service sở hữu tài nguyên và các đường truy cập trực tiếp.
-7. Rà soát object-level, function-level, property-level và tenant isolation.
-8. Kiểm tra delegation, confused deputy, service token và audience.
-9. Rà soát cache, revocation, race condition và xử lý PDP lỗi.
-10. Kiểm thử ma trận allow/deny và các đường truy cập thay thế.
-11. Kiểm tra audit, alert và quy trình cấp/thu hồi quyền.
-12. Ghi finding, owner, mức ưu tiên, thời hạn và bằng chứng retest.
-13. Cập nhật sơ đồ và policy khi endpoint, resource hoặc service thay đổi.
+1. Identify protected resources and the impact of each action.
+2. Map all boundaries from clients to services, queues, databases, storage, and vendors.
+3. Inventory subjects, workload identities, roles, relationships, and tenant contexts.
+4. Specify actions and resources for every API, method, resolver, job, and event.
+5. Identify PDP, PEP, PIP, and policy sources.
+6. Verify enforcement at resource-owning services and direct access paths.
+7. Review object-level, function-level, property-level, and tenant isolation controls.
+8. Check delegation, confused deputy risks, service tokens, and audiences.
+9. Review caching, revocation, race conditions, and PDP failure handling.
+10. Test the allow/deny matrix and alternative access paths.
+11. Verify auditing, alerts, and provisioning/revocation workflows.
+12. Record findings, owners, priorities, deadlines, and retest evidence.
+13. Update diagrams and policies whenever endpoints, resources, or services change.
 
-### Bảng bằng chứng
+### Evidence table
 
-| Hạng mục | Câu hỏi | Bằng chứng |
+| Item | Question | Evidence |
 |---|---|---|
-| Boundary inventory | Đã liệt kê mọi điểm thực thi chưa? | Data flow và endpoint inventory. |
-| Identity | Subject được xác minh thế nào? | Token/certificate validation và workload identity. |
-| Policy model | Quyền mô tả theo subject/action/resource/context chưa? | Policy và role/relationship model. |
-| Enforcement | Có thể bỏ qua PEP không? | Route map, network path và direct-call tests. |
-| Object access | Có kiểm tra owner và tenant không? | Query constraints và BOLA tests. |
-| Function access | Mỗi action có policy phù hợp không? | Endpoint matrix và negative tests. |
-| Property access | Field nhạy cảm có được lọc ở server không? | DTO/projection và field-level tests. |
-| Async | Consumer xác minh producer và context không? | Queue ACL, event schema và consumer tests. |
-| Delegation | Actor ban đầu có được giữ lại không? | Delegation claims và audit record. |
-| Failure mode | PDP lỗi có dẫn đến allow không? | Fault injection và deny tests. |
-| Lifecycle | Quyền cũ được thu hồi thế nào? | Access review, revoke record và cache invalidation. |
-| Monitoring | Quyết định truy cập có thể truy vết không? | Audit events, alerts và correlation. |
+| Boundary inventory | Are all enforcement points listed? | Data flow and endpoint inventory. |
+| Identity | How is the subject verified? | Token/certificate validation and workload identity. |
+| Policy model | Are permissions expressed by subject/action/resource/context? | Policies and role/relationship model. |
+| Enforcement | Can the PEP be bypassed? | Route maps, network paths, and direct-call tests. |
+| Object access | Are owner and tenant checked? | Query constraints and BOLA tests. |
+| Function access | Does every action have an appropriate policy? | Endpoint matrix and negative tests. |
+| Property access | Are sensitive fields filtered server-side? | DTOs/projections and field-level tests. |
+| Async | Do consumers verify producers and context? | Queue ACLs, event schemas, and consumer tests. |
+| Delegation | Is the original actor preserved? | Delegation claims and audit records. |
+| Failure mode | Do PDP errors lead to allows? | Fault injection and deny tests. |
+| Lifecycle | How are stale permissions revoked? | Access reviews, revocation records, and cache invalidation. |
+| Monitoring | Are access decisions traceable? | Audit events, alerts, and correlation. |
 
-## 24. Tình huống thực hành
+## 24. Practical Scenario
 
-Một nền tảng quản lý tài liệu phục vụ nhiều tenant. API Gateway xác thực token và chuyển request tới Document Service. Document Service có quyền đọc mọi object trong storage. Endpoint GET /documents/{id} chỉ kiểm tra người dùng đã đăng nhập. Background Export Worker nhận message có tenantId và danh sách document ID từ queue rồi tạo file ZIP.
+A multi-tenant document management platform serves multiple tenants. The API Gateway validates tokens and forwards requests to the Document Service. Document Service has permission to read all objects in storage. The `GET /documents/{id}` endpoint checks only that the user is logged in. A Background Export Worker consumes queue messages containing `tenantId` and a list of document IDs to create a ZIP archive.
 
-Một khách hàng báo rằng họ tải được tài liệu của tenant khác sau khi thay ID trong URL. Nhóm vận hành cũng phát hiện Export Worker có thể tạo archive từ bất kỳ object key nào.
+A customer reports downloading another tenant's documents by changing the ID in the URL. Operations also discovers the Export Worker can build archives from any object key.
 
-Hãy phân tích:
+Analyze:
 
-1. Các ranh giới phân quyền nằm ở gateway, Document Service, database, storage, broker và Export Worker như thế nào?
-2. Vì sao xác thực tại gateway chưa đủ để bảo vệ document object?
-3. Những kiểm tra nào cần có cho object-level và tenant-level authorization?
-4. Document Service nên giới hạn quyền storage của mình ra sao?
-5. Export Worker cần xác minh producer, initiating subject, tenant và từng document như thế nào?
-6. Nếu user bị thu hồi membership sau khi enqueue export, job có được tiếp tục không? Policy cần quyết định ra sao?
-7. Cache key và signed URL có thể làm quyền cũ tồn tại như thế nào?
-8. Cần kiểm thử negative case và ghi audit gì trước khi triển khai sửa lỗi?
+1. Where do authorization boundaries lie across the gateway, Document Service, database, storage, broker, and Export Worker?
+2. Why is gateway authentication insufficient to protect document objects?
+3. What checks are required for object-level and tenant-level authorization?
+4. How should Document Service restrict its storage permissions?
+5. How must Export Worker verify the producer, initiating subject, tenant, and each document?
+6. If a user's membership is revoked after enqueueing an export, should the job proceed? How should policy decide?
+7. How can cache keys and signed URLs keep stale permissions alive?
+8. What negative tests and audit records are needed before deploying fixes?
 
-Một hướng xử lý phù hợp là lấy tenant từ membership đã xác minh, kiểm tra quan hệ của user với từng document ở Document Service, giới hạn query và storage access theo tenant, ràng buộc message với producer identity và actor ban đầu, kiểm tra lại quyền trước khi tạo archive, giới hạn signed URL theo object và TTL, đồng thời ghi audit cả người yêu cầu lẫn workload thực hiện. Các kiểm thử phải chứng minh user tenant A không thể đọc, sửa, xóa hoặc export tài liệu tenant B.
+An appropriate remediation derives tenant from verified membership, checks the user's relationship to each document inside Document Service, scopes queries and storage access by tenant, binds messages to verified producer identity and original actor, re-checks permissions before creating archives, scopes signed URLs by object and short TTL, and audits both requester and executing workload. Tests must prove a tenant A user cannot read, modify, delete, or export tenant B documents.
 
-## 25. Những sai lầm thường gặp
+## 25. Common Mistakes
 
-**Chỉ kiểm tra đăng nhập.** User hợp lệ vẫn có thể truy cập resource không thuộc quyền. Kiểm tra action và resource tại điểm thực thi.
+**Checking only login status.** Valid users can still access resources outside their permissions. Verify action and resource at enforcement points.
 
-**Chỉ ẩn nút trên giao diện.** Endpoint vẫn có thể được gọi trực tiếp. Enforce policy ở server.
+**Only hiding UI buttons.** Endpoints can still be called directly. Enforce policies on the server.
 
-**Tin tenant ID hoặc owner ID từ client.** Client có thể thay đổi giá trị. Xác định context từ nguồn tin cậy và kiểm tra relationship.
+**Trusting client-supplied tenant ID or owner ID.** Clients can alter values. Derive context from trusted sources and check relationships.
 
-**Chỉ phân quyền ở gateway.** Service có thể bị gọi qua route khác hoặc nội bộ. Bảo vệ tại service sở hữu resource.
+**Enforcing authorization only at the gateway.** Services may be reachable via other routes or internally. Protect at the resource-owning service.
 
-**Role quá rộng.** Một role admin hoặc internal-service dễ tạo quyền thừa. Giới hạn theo action, resource, tenant và context.
+**Overly broad roles.** A generic `admin` or `internal-service` role invites excess privileges. Scope by action, resource, tenant, and context.
 
-**Không kiểm tra field-level.** API có thể trả dữ liệu nhạy cảm trong object dù người dùng chỉ cần một phần. Lọc response ở server.
+**Omitting field-level checks.** APIs may return sensitive fields in an object when users only need a subset. Filter responses on the server.
 
-**Tin message trong queue.** Consumer có thể bị lợi dụng qua producer bị xâm phạm hoặc message giả. Xác minh nguồn và policy tại consumer.
+**Trusting queue messages.** Consumers can be abused via compromised producers or forged messages. Verify source and policy at the consumer.
 
-**Dùng service credential thay quyền người dùng.** Service có thể trở thành confused deputy. Giữ actor context và giới hạn delegation.
+**Using service credentials instead of user permissions.** Services can become confused deputies. Preserve actor context and constrain delegation.
 
-**Cache quyền quá lâu.** Quyền đã thu hồi vẫn có thể được chấp nhận. Có TTL, version và invalidation phù hợp.
+**Caching permissions for too long.** Revoked permissions may remain accepted. Use appropriate TTLs, versioning, and invalidation.
 
-**Fail-open khi policy engine lỗi.** Yêu cầu không đánh giá được vẫn được phép. Dùng default deny cho thao tác cần bảo vệ.
+**Failing open on policy engine errors.** Un-evaluated requests get allowed. Enforce default deny on protected operations.
 
-**Không kiểm thử đường phụ.** Export, download, nested resource và background job có thể bỏ qua policy chính. Kiểm thử mọi đường đi có tác động.
+**Ignoring secondary paths.** Exports, downloads, nested resources, and background jobs may bypass primary policies. Test all impactful paths.
 
-## 26. Tiêu chí hoàn thành
+## 26. Completion Criteria
 
-Một hệ thống có authorization tại ranh giới tốt khi có thể chứng minh:
+A system demonstrates solid authorization at boundaries when it can prove:
 
-- Các ranh giới phân quyền từ client đến data store và worker đã được kiểm kê.
-- Subject được xác minh bằng identity đáng tin cậy.
-- Policy mô tả rõ subject, action, resource và context.
-- Mỗi hành động nhạy cảm được bảo vệ tại enforcement point không thể bỏ qua.
-- Quyền tuân thủ least privilege và default deny.
-- Object-level, function-level, property-level và tenant-level access được kiểm soát.
-- Service-to-service, queue, webhook và background job xác minh actor và producer.
-- Delegation không tạo confused deputy hoặc quyền vượt scope.
-- PDP lỗi, thuộc tính thiếu, cache cũ và race condition có hành vi an toàn.
-- Quyền quản trị, support và impersonation được kiểm soát và audit.
-- Kiểm thử bao gồm allow, deny, cross-tenant, direct-call và async path.
-- Log cho phép truy vết quyết định mà không làm lộ credential hoặc dữ liệu nhạy cảm.
-- Có quy trình review, rotation, revoke và cập nhật policy khi hệ thống thay đổi.
+- Authorization boundaries from clients to data stores and workers are inventoried.
+- Subjects are verified via trusted identities.
+- Policies clearly specify subject, action, resource, and context.
+- Every sensitive action is protected at an unbypassable enforcement point.
+- Permissions adhere to least privilege and default deny.
+- Object-level, function-level, property-level, and tenant-level access are controlled.
+- Service-to-service calls, queues, webhooks, and background jobs verify actor and producer.
+- Delegation does not create confused deputies or out-of-scope access.
+- PDP errors, missing attributes, stale caches, and race conditions behave safely.
+- Admin, support, and impersonation access are controlled and audited.
+- Tests cover allow, deny, cross-tenant, direct-call, and async paths.
+- Logs enable decision traceability without exposing credentials or sensitive data.
+- Processes exist to review, rotate, revoke, and update policies as systems change.
 
-Nếu một service không thể giải thích vì sao caller được phép thực hiện một action trên resource cụ thể, hoặc có một đường truy cập khác bỏ qua enforcement point, đó là khoảng trống phân quyền cần được xử lý.
+If a service cannot explain why a caller is permitted to perform an action on a specific resource, or if an alternate path bypasses the enforcement point, that is an authorization gap requiring remediation.
 
-## Thuật ngữ cần nhớ
+## Key Terms
 
-- **Authorization:** quyết định chủ thể có được phép thực hiện hành động trên tài nguyên hay không.
-- **PEP:** điểm thực thi policy, nơi cho phép hoặc từ chối yêu cầu.
-- **PDP:** điểm quyết định policy dựa trên subject, action, resource và context.
-- **PAP:** nơi quản lý và phê duyệt policy.
-- **PIP:** nguồn cung cấp thuộc tính và quan hệ cho quyết định.
-- **RBAC:** kiểm soát truy cập dựa trên role.
-- **ABAC:** kiểm soát truy cập dựa trên thuộc tính.
-- **ReBAC:** kiểm soát truy cập dựa trên quan hệ.
-- **BOLA:** lỗi phân quyền ở cấp đối tượng.
-- **IDOR:** truy cập đối tượng trực tiếp nhưng thiếu kiểm tra quyền.
-- **Tenant isolation:** cô lập dữ liệu và hành động giữa các tenant.
-- **Least privilege:** chỉ cấp quyền tối thiểu cần thiết.
-- **Default deny:** mặc định từ chối khi không có policy cho phép rõ ràng.
-- **Confused deputy:** thành phần có quyền cao bị lợi dụng để thực hiện hành động thay cho caller không đủ quyền.
-- **TOCTOU:** lỗi do trạng thái thay đổi giữa thời điểm kiểm tra và thời điểm sử dụng.
-- **Delegation:** ủy quyền một chủ thể thực hiện hành động trong phạm vi xác định thay mặt chủ thể khác.
-
+- **Authorization:** deciding whether a subject is permitted to perform an action on a resource.
+- **PEP:** Policy Enforcement Point, where requests are allowed or denied.
+- **PDP:** Policy Decision Point, evaluating subject, action, resource, and context.
+- **PAP:** Policy Administration Point, where policies are managed and approved.
+- **PIP:** Policy Information Point, supplying attributes and relationships for decisions.
+- **RBAC:** Role-Based Access Control.
+- **ABAC:** Attribute-Based Access Control.
+- **ReBAC:** Relationship-Based Access Control.
+- **BOLA:** Broken Object Level Authorization.
+- **IDOR:** Insecure Direct Object Reference lacking permission checks.
+- **Tenant isolation:** isolating data and actions across tenants.
+- **Least privilege:** granting only minimum required permissions.
+- **Default deny:** denying by default when no explicit allow policy applies.
+- **Confused deputy:** high-privilege component tricked into acting on behalf of an under-privileged caller.
+- **TOCTOU:** Time-of-Check to Time-of-Use race condition where state changes between verification and execution.
+- **Delegation:** authorizing one subject to act within a defined scope on another's behalf.

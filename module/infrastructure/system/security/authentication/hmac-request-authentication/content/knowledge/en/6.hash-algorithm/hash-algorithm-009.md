@@ -1,75 +1,75 @@
-# Crypto policy cho hash algorithm và xác thực HTTP request bằng HMAC
+# Crypto Policy for Hash Algorithms and HMAC HTTP Request Authentication
 
-Trong chương **Hash algorithm**, **crypto policy** (chính sách mật mã) là tập hợp quy tắc có thể kiểm tra được về **thuật toán nào được dùng, khóa nào được chấp nhận, dữ liệu nào phải được ký, kết quả MAC được biểu diễn ra sao và điều kiện nào khiến một request bị từ chối**. Đối với hệ thống xác thực HTTP request bằng HMAC, crypto policy là một phần của hợp đồng giữa client, server và hệ thống vận hành; chỉ gọi `Mac.getInstance("HmacSHA256")` là chưa đủ để tạo nên một giao thức xác thực an toàn.
+Within the **Hash algorithm** chapter, a **crypto policy** is a verifiable set of rules governing **which algorithms are allowed, which keys are accepted, what data must be signed, how MAC outputs are represented, and under what conditions a request is rejected**. For HMAC HTTP request authentication, crypto policy is part of the contract between client, server, and operations; calling `Mac.getInstance("HmacSHA256")` alone does not create a secure authentication protocol.
 
-Bài này nằm trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`: thiết kế xác thực HTTP request với **shared secret** và **canonical request** bao gồm phương thức HTTP, URI, header hoặc body theo hợp đồng ký; thực hành xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử qua proxy/gateway và phân biệt xác thực với phân quyền. Phạm vi của bài tập trung vào **cách thiết lập, thực thi và kiểm chứng crypto policy** trong các hoạt động đó.
+This lesson belongs to the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module: designing HTTP request authentication with a **shared secret** and **canonical request** covering HTTP method, URI, headers, or body per signing contract; practicing signature verification, timestamp/nonce replay protection, key rotation, proxy/gateway testing, and separating authentication from authorization. This lesson focuses on **how to establish, enforce, and verify crypto policy** across those activities.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt chính sách mật mã ở cấp **giao thức/ứng dụng**, **credential** và **JDK/JCA/provider**.
-2. Đưa ra bộ quy tắc HMAC có phiên bản rõ ràng: thuật toán, kích thước secret, MAC tag, canonical request, key ID, audience và cách mã hóa chữ ký.
-3. Kiểm tra việc chọn thuật toán, provider và cấu hình Java 17; hiểu giới hạn của thiết lập `crypto.policy` trong JDK.
-4. Thực thi chính sách *fail closed*: không chấp nhận hạ cấp thuật toán, secret yếu, khóa hết hạn, tag bị cắt tùy tiện hoặc request sai hợp đồng.
-5. Lập kế hoạch thay đổi chính sách, key rotation, vận hành FIPS/HSM khi cần và kiểm thử đường đi thực tế qua gateway.
+1. Distinguish cryptographic policies at the **protocol/application**, **credential**, and **JDK/JCA/provider** levels.
+2. Specify a clear, versioned HMAC rule set: algorithm, secret size, MAC tag, canonical request, key ID, audience, and signature encoding.
+3. Inspect algorithm selection, providers, and Java 17 configuration; understand the scope limits of the JDK's `crypto.policy` setting.
+4. Enforce a *fail-closed* policy: reject algorithm downgrades, weak secrets, expired keys, arbitrary tag truncation, and out-of-contract requests.
+5. Plan policy changes, key rotation, FIPS/HSM operation where required, and end-to-end testing through gateways.
 
-## 2. Crypto policy có nhiều tầng
+## 2. Crypto Policy Has Multiple Layers
 
-Trong một hệ thống thực, các nhóm quy tắc sau có liên quan nhưng **không thay thế nhau**.
+In a real system, the following rule sets are related yet **do not replace one another**.
 
-| Tầng | Chủ sở hữu | Ví dụ quyết định | Sai lầm phổ biến |
+| Layer | Owner | Example decisions | Common mistake |
 | --- | --- | --- | --- |
-| **Giao thức HTTP HMAC** | Nhóm thiết kế API | Chỉ dùng HMAC-SHA256, signature phiên bản `v1`, canonical request cố định, Base64 chuẩn, tag đầy đủ. | Cho client tự chỉ định thuật toán bất kỳ trong header. |
-| **Credential / vòng đời khóa** | Hệ thống provisioning và bảo mật | 256 bit ngẫu nhiên cho secret mới, khóa riêng mỗi client/môi trường, `keyId` duy nhất, thời hạn và thu hồi. | Dùng chung một secret cho mọi đối tác. |
-| **Freshness và vận hành** | Gateway / verifier | Timestamp ±5 phút, nonce một lần, kho nonce dùng chung, đồng bộ giờ và phản hồi khi hạ tầng lỗi. | Cho qua khi kho nonce không khả dụng. |
-| **JCA/provider của JVM** | Chủ sở hữu Java runtime | Provider nào hỗ trợ `HmacSHA256`, dạng `SecretKey` nào được chấp nhận, chính sách sử dụng HSM/FIPS. | Coi thuật toán có trong JCA là đã đáp ứng mọi chính sách bảo mật. |
-| **Phân quyền nghiệp vụ** | Backend / policy engine | Client A có `orders:create` nhưng không có `orders:cancel`. | Đồng nhất HMAC hợp lệ với đủ quyền thực hiện hành động. |
+| **HTTP HMAC protocol** | API design team | Allow only HMAC-SHA256, signature version `v1`, fixed canonical request, standard Base64, full tag. | Letting clients specify any algorithm in a header. |
+| **Credential / key lifecycle** | Provisioning and security teams | 256 random bits for new secrets, unique key per client/environment, unique `keyId`, expiry and revocation. | Sharing one secret across all partners. |
+| **Freshness and operations** | Gateway / verifier | ±5 minute timestamp, single-use nonce, shared nonce store, time sync, and failure handling. | Allowing requests through when the nonce store is unavailable. |
+| **JVM JCA/provider** | Java runtime owner | Which provider implements `HmacSHA256`, which `SecretKey` types are accepted, HSM/FIPS policy. | Treating JCA availability as satisfying all security policies. |
+| **Business authorization** | Backend / policy engine | Client A holds `orders:create` but not `orders:cancel`. | Equating a valid HMAC with permission to perform any action. |
 
-Một yêu cầu có thể vượt qua tầng này nhưng thất bại ở tầng khác. Ví dụ, `Mac.init` thành công chỉ nói provider đã chấp nhận khóa để thực hiện phép MAC; nó **không** bảo đảm khóa còn hạn, request chưa bị replay hoặc client có quyền hủy đơn hàng.
+A request can pass one layer and fail another. For instance, `Mac.init` succeeding only proves the provider accepted the key for MAC computation; it **does not** guarantee the key is unexpired, the request is un-replayed, or the client is authorized to cancel orders.
 
-**Hai khái niệm cùng tên dễ nhầm:** `crypto.policy` trong tệp cấu hình bảo mật Java là **thuộc tính runtime/JCE**; còn “crypto policy” của API là **quy định bảo mật của chính sản phẩm/giao thức**. Thay đổi thuộc tính JVM không tự động áp dụng quy tắc audience, canonicalization hoặc nonce cho API.
+**Two similarly named concepts easily confused:** `crypto.policy` in Java's security configuration file is a **runtime/JCE property**, whereas an API's "crypto policy" is the **product/protocol security specification**. Changing the JVM property does not automatically enforce audience, canonicalization, or nonce rules for your API.
 
-## 3. Xây dựng một chính sách HMAC-SHA256 cụ thể
+## 3. Defining a Concrete HMAC-SHA256 Policy
 
-Với một API đặt hàng machine-to-machine, nhóm thiết kế có thể thống nhất **HMAC-SHA256-V1** như sau. Đây là **hợp đồng minh họa**, không phải tiêu chuẩn bắt buộc cho mọi hệ thống.
+For a machine-to-machine ordering API, the design team might establish **HMAC-SHA256-V1** as follows. This is an **illustrative contract**, not a mandatory standard for every system.
 
-| Hạng mục | Quy tắc V1 minh họa | Lý do |
+| Item | Illustrative V1 rule | Rationale |
 | --- | --- | --- |
-| Thuật toán | `HmacSHA256` trên Java; tên protocol `HMAC-SHA256-V1`. | Có chuẩn, phổ biến, cho tag 256 bit và dễ kiểm thử nhiều ngôn ngữ. |
-| Secret mới | Sinh ít nhất **32 byte (256 bit)** bằng CSPRNG, riêng cho từng credential. | Đặt yêu cầu entropy mạnh ngay tại provisioning, tránh secret dễ đoán. |
-| Key ID | `X-Key-Id` là mã công khai của một **phiên bản khóa**, không phải secret. | Chọn chính xác secret và danh tính client đã đăng ký. |
-| Audience | Chuỗi cấu hình `orders-api-prod` đưa vào canonical request. | Ràng buộc request với dịch vụ và môi trường được phép. |
-| MAC output | Sử dụng **đầy đủ 32 byte** của HMAC-SHA256; không cắt ngắn. | Tránh nhập nhằng về độ dài tag và giảm khả năng giả mạo. |
-| Signature header | `X-Signature: v1=<Base64 chuẩn có padding>`. | Định dạng wire duy nhất, dễ parse và kiểm tra. |
-| Canonical data | Version, audience, method, raw path/query, header đã chọn, timestamp, nonce và SHA-256 của raw body. | Gắn chữ ký với các thành phần có ảnh hưởng đến request. |
-| Encoding | UTF-8 cho canonical string, nối dòng LF (`\n`), không có LF cuối; digest body dạng hex chữ thường. | Client/server ký đúng cùng chuỗi byte. |
-| Timestamp | Định dạng UTC được thống nhất, lệch tối đa ±300 giây so với server. | Giới hạn tuổi chữ ký được chấp nhận. |
-| Nonce | Ngẫu nhiên ít nhất 128 bit, mã hóa Base64URL không padding, dùng một lần cho mỗi `keyId` trong cửa sổ. | Ngăn gửi lại request đã ký. |
-| Khóa hợp lệ | Registry có `ACTIVE`, chưa hết hạn, đúng audience/môi trường. | Không chấp nhận credential đã bị thu hồi hoặc nằm sai phạm vi. |
-| Thông báo lỗi | Không tiết lộ secret, chi tiết MAC hay trạng thái tồn tại của key ID. | Giảm khả năng dò credential và lộ dữ liệu nhạy cảm. |
+| Algorithm | `HmacSHA256` in Java; protocol name `HMAC-SHA256-V1`. | Standardized, ubiquitous, 256-bit tag, easy multi-language testing. |
+| New secret | Generate at least **32 bytes (256 bits)** via CSPRNG, unique per credential. | Enforces strong entropy at provisioning; prevents guessable secrets. |
+| Key ID | `X-Key-Id` is the public ID of a **key version**, never a secret. | Selects the exact registered secret and client identity. |
+| Audience | Configured string `orders-api-prod` included in the canonical request. | Binds requests to the permitted target service and environment. |
+| MAC output | Use the **full 32 bytes** of HMAC-SHA256; no truncation. | Avoids tag-length ambiguity and reduces forgery odds. |
+| Signature header | `X-Signature: v1=<standard padded Base64>`. | Single wire format, straightforward to parse and validate. |
+| Canonical data | Version, audience, method, raw path/query, selected headers, timestamp, nonce, and SHA-256 of raw body. | Binds the signature to every field affecting request behavior. |
+| Encoding | UTF-8 for canonical string, LF (`\n`) line joins, no trailing LF; lowercase hex body digest. | Ensures client and server sign identical byte sequences. |
+| Timestamp | Agreed UTC format, within ±300 seconds of server time. | Bounds accepted signature lifetime. |
+| Nonce | At least 128 random bits, unpadded Base64URL, single-use per `keyId` within the window. | Blocks replay of signed requests. |
+| Valid key | `ACTIVE` in registry, unexpired, matching audience/environment. | Rejects revoked or out-of-scope credentials. |
+| Error messages | Never expose secrets, MAC details, or whether a key ID exists. | Reduces credential enumeration and sensitive leakage. |
 
-Độ dài secret 32 byte là **yêu cầu chính sách cấp phát cho hệ thống này**, không phải quy tắc “mọi JCA provider đều từ chối khóa ngắn hơn”. Một số vector kiểm thử HMAC dùng khóa ngắn hơn và vẫn đúng về mặt thuật toán. Không nhầm **số byte của secret**, **số bit an toàn của secret** và **độ dài MAC output**: secret 32 byte có entropy thấp nếu được chọn từ mật khẩu dễ đoán; Base64 cũng không tăng entropy.
+The 32-byte secret length is a **provisioning policy requirement for this system**, not a rule that "every JCA provider rejects shorter keys." Some HMAC test vectors use shorter keys and remain algorithmically valid. Do not confuse **secret byte length**, **secret security bits**, and **MAC output length**: a 32-byte secret chosen from a guessable password has low entropy, and Base64 adds zero entropy.
 
-### Lựa chọn họ thuật toán
+### Choosing the Algorithm Family
 
-| Thuật toán | Độ dài MAC output toàn phần | Định hướng chính sách |
+| Algorithm | Full MAC output length | Policy guidance |
 | --- | --- | --- |
-| `HmacSHA256` | 32 byte | Lựa chọn mặc định hợp lý cho API HMAC mới. |
-| `HmacSHA384` | 48 byte | Chỉ dùng khi hợp đồng và các provider/SDK đều hỗ trợ; test vector riêng. |
-| `HmacSHA512` | 64 byte | Cũng có thể dùng; không mặc nhiên cần cho mọi API hoặc khiến khóa yếu trở nên mạnh. |
-| `HmacSHA1` | 20 byte | Tránh chọn cho thiết kế mới; nếu cần tương thích legacy, giới hạn phạm vi và lập kế hoạch loại bỏ. |
-| `HmacMD5` | 16 byte | Không chọn cho giao thức mới do nền tảng hash cũ và yêu cầu tuân thủ hiện đại. |
+| `HmacSHA256` | 32 bytes | Reasonable default for new HMAC APIs. |
+| `HmacSHA384` | 48 bytes | Use only when contracts and all providers/SDKs support it; maintain separate test vectors. |
+| `HmacSHA512` | 64 bytes | Also viable; not automatically necessary for every API nor able to strengthen weak keys. |
+| `HmacSHA1` | 20 bytes | Avoid in new designs; if required for legacy compatibility, restrict scope and plan deprecation. |
+| `HmacMD5` | 16 bytes | Do not pick for new protocols due to legacy hash foundations and modern compliance rules. |
 
-Sự yếu đi của khả năng **kháng va chạm** của SHA-1/MD5 trong chữ ký số thông thường không có nghĩa mọi cấu trúc HMAC tương ứng đều bị phá cùng cách. Tuy nhiên, **policy cho hệ thống mới** nên ưu tiên thuật toán hiện đại với biên an toàn lớn và đáp ứng tiêu chuẩn vận hành của tổ chức.
+Weakened **collision resistance** in SHA-1/MD5 for plain digital signatures does not mean every corresponding HMAC construction is broken in the same way. Still, **new-system policy** should favor modern algorithms with generous safety margins meeting organizational standards.
 
-Không cho client gửi `X-Algorithm: HmacSHA1` để ép server tự chuyển thuật toán. Nếu cần nhiều bộ thuật toán, server phải có **danh sách cho phép** gắn với **phiên bản giao thức và credential**, đồng thời từ chối mọi phiên bản không được đăng ký; không có cơ chế “thử đến khi xác minh thành công”.
+Never let clients send `X-Algorithm: HmacSHA1` to force the server to switch algorithms. If multiple algorithm suites are needed, the server must enforce an **allowlist** tied to **protocol version and credential**, rejecting unregistered versions—with no "retry until verification succeeds."
 
-## 4. Chính sách phải xác định đúng byte được ký
+## 4. Policy Must Pin the Exact Signed Bytes
 
-Thuật toán tốt vẫn không bảo vệ được các trường **nằm ngoài dữ liệu ký**. Vì thế chính sách thuật toán phải đi kèm một **canonicalization contract** cố định.
+A strong algorithm cannot protect fields **outside the signed data**. Therefore, algorithm policy must be paired with a fixed **canonicalization contract**.
 
-Ví dụ client gửi:
+Example client request:
 
 ```http
 POST /v1/orders?currency=VND&channel=partner HTTP/1.1
@@ -83,7 +83,7 @@ X-Signature: v1=<BASE64_OF_FULL_HMAC>
 {"sku":"BK-42","quantity":2}
 ```
 
-Theo V1 minh họa, server và client phải tự dựng cùng canonical request:
+Under the illustrative V1 policy, client and server construct identical canonical requests:
 
 ```text
 HMAC-SHA256-V1
@@ -97,34 +97,34 @@ x-nonce:L9b4CSHGfzq2NWkuUPyTqQ
 sha256:<LOWERCASE_HEX_SHA256_OF_RAW_BODY_BYTES>
 ```
 
-Các chuỗi `<...>` là **placeholder**, không phải giá trị chữ ký/digest có thể sử dụng. Chính sách quy định:
+Strings in `<...>` are **placeholders**, not usable signatures or digests. The policy specifies:
 
-1. Method được viết hoa và phải thuộc tập hành động API cho phép; không tự thay đổi method trong quá trình ký.
-2. URI gồm **raw path và raw query thực nhận**, giữ nguyên cách percent-encode và thứ tự tham số theo hợp đồng; không tự parse rồi nối lại mà thay đổi byte.
-3. Các header ký có **một** giá trị hợp lệ; ví dụ `Content-Type` của endpoint JSON này phải chính xác `application/json`, không tự chuẩn hóa ngoài hợp đồng.
-4. Server **tự tính SHA-256 trên raw body bytes**, kể cả body rỗng; không tin digest do client tự khai và không parse/serialize lại JSON rồi mới hash.
-5. Timestamp, nonce, `keyId` và audience đều nằm trong dữ liệu được ký; thay một trong các trường này làm MAC kỳ vọng thay đổi.
-6. Dòng cuối **không có LF**; chuỗi canonical được chuyển thành UTF-8 trước khi đưa vào HMAC. `X-Signature` không được tự ký vào chính nó.
+1. Method is uppercase and belongs to the permitted API action set; never alter method during signing.
+2. URI consists of **actual received raw path and raw query**, preserving percent-encoding and parameter order per contract; never parse and re-join in a way that alters bytes.
+3. Signed headers carry **one** valid value; e.g., `Content-Type` on this JSON endpoint must equal exact `application/json` without ad-hoc out-of-contract normalization.
+4. The server **computes SHA-256 over the raw body bytes itself**, including empty bodies; never trust a caller-claimed digest and never parse/re-serialize JSON before hashing.
+5. Timestamp, nonce, `keyId`, and audience are all signed; modifying any of them changes the expected MAC.
+6. The final line has **no trailing LF**; the canonical string is UTF-8 encoded before feeding into HMAC. `X-Signature` never signs itself.
 
-Hợp đồng nào cũng cần định nghĩa cách xử lý header trùng, Unicode trong đường dẫn, mã hóa `%2F` / `%2f`, ký tự điều khiển, content encoding và các header được proxy sửa. Quy tắc an toàn cho V1 này là **từ chối giá trị nhập nhằng** thay vì tự đoán ý nghĩa.
+Every contract must define rules for duplicate headers, Unicode in paths, `%2F` vs. `%2f`, control characters, content encoding, and proxy-modified headers. The safe default for this V1 policy is **reject ambiguous inputs** rather than guessing intent.
 
-`SHA-256(body)` là digest **không có khóa**; `HMAC-SHA256(secret, canonicalBytes)` mới là MAC có khóa. Hai output đều 32 byte nhưng có mục đích khác nhau. Đừng gửi digest body rồi gọi đó là chữ ký HMAC.
+`SHA-256(body)` is an **unkeyed** digest; `HMAC-SHA256(secret, canonicalBytes)` is the keyed MAC. Both outputs are 32 bytes yet serve different purposes. Never send a body digest and call it an HMAC signature.
 
-## 5. Java 17: crypto.policy của JDK, JCA provider và thuật toán MAC
+## 5. Java 17: JDK `crypto.policy`, JCA Providers, and MAC Algorithms
 
-Java sử dụng JCA/JCE để tìm và thực thi `Mac`. Trong triển khai JDK hiện đại như Java 17, chính sách “unlimited strength” thường là cấu hình mặc định; tuy vậy phải **kiểm tra đúng runtime/JDK image thực tế**, vì vendor, provider, cấu hình triển khai, module bảo mật hoặc yêu cầu tuân thủ có thể khác nhau.
+Java uses JCA/JCE to locate and execute `Mac`. In modern JDKs like Java 17, "unlimited strength" policy is typically enabled by default; still, **inspect the actual target runtime/JDK image**, since vendors, providers, deployment configs, security modules, or compliance mandates vary.
 
-Java có thuộc tính bảo mật `crypto.policy` trong cấu hình `java.security` (thường là `unlimited` hoặc `limited` ở các runtime hỗ trợ). Thuộc tính này gắn với **quy định hạn chế sức mạnh mật mã của JCE**, ví dụ giới hạn một số cỡ khóa của thuật toán mã hóa. Nó **không** thay thế danh sách thuật toán cho phép của API và cũng không nói chắc HMAC-SHA256 được chấp nhận với mọi loại `SecretKey`.
+Java exposes the `crypto.policy` security property in `java.security` (typically `unlimited` or `limited` on supporting runtimes). This property governs **JCE cryptographic strength restrictions**, such as key-length caps on certain cipher algorithms. It **does not** replace your API's algorithm allowlist, nor does it guarantee HMAC-SHA256 accepts every `SecretKey` type.
 
-Phân biệt ba phép kiểm tra:
+Distinguish three checks:
 
-| Câu hỏi cần trả lời | Cách kiểm tra | Điều không được suy ra |
+| Question to answer | How to check | What must NOT be inferred |
 | --- | --- | --- |
-| Runtime đang báo `crypto.policy` nào? | `Security.getProperty("crypto.policy")` hoặc xem cấu hình bảo mật của Java đang chạy. | Giá trị `unlimited` không có nghĩa mọi thuật toán/provider đều hợp lệ về mặt tổ chức. |
-| JCA có thể lấy `Mac` cho thuật toán đã chọn không? | `Mac.getInstance("HmacSHA256")`. | Lấy được đối tượng `Mac` chưa có nghĩa mọi khóa đều khởi tạo thành công. |
-| Provider có chấp nhận khóa cụ thể? | `mac.init(validatedSecretKey)` rồi kiểm tra provider được sử dụng. | Thành công ở `init` không chứng minh credential ACTIVE hay request được phân quyền. |
+| What `crypto.policy` is the runtime reporting? | `Security.getProperty("crypto.policy")` or inspect active Java security config. | `unlimited` does not mean every algorithm/provider is organizationally approved. |
+| Can JCA obtain a `Mac` for the chosen algorithm? | `Mac.getInstance("HmacSHA256")`. | Obtaining a `Mac` instance does not mean every key initializes cleanly. |
+| Does the provider accept a specific key? | `mac.init(validatedSecretKey)` and inspect the active provider. | Successful `init` does not prove the credential is `ACTIVE` or the request is authorized. |
 
-Ví dụ đoạn Java 17 kiểm tra runtime để chẩn đoán tại **môi trường thử nghiệm**:
+Java 17 diagnostic snippet for a **test environment**:
 
 ```java
 import java.security.Security;
@@ -136,11 +136,11 @@ public class CryptoRuntimeInspection {
         System.out.println("crypto.policy = "
                 + Security.getProperty("crypto.policy"));
 
-        // Định lượng policy đối với AES; đây KHÔNG phải giới hạn khóa HMAC.
+        // Measures JCE policy for AES; this is NOT an HMAC key limit.
         System.out.println("Max permitted AES key bits = "
                 + Cipher.getMaxAllowedKeyLength("AES"));
 
-        // Việc tạo Mac mới kiểm tra availability, không kiểm tra key cụ thể.
+        // Creating a Mac checks availability, not a specific key.
         Mac mac = Mac.getInstance("HmacSHA256");
         System.out.println("HMAC algorithm = " + mac.getAlgorithm());
         System.out.println("Mac output length = " + mac.getMacLength());
@@ -148,20 +148,20 @@ public class CryptoRuntimeInspection {
 }
 ```
 
-**Đọc đúng kết quả:** giá trị max AES là chỉ báo cho hạn chế JCE ở ví dụ AES, không phải “độ dài tối đa của secret HMAC”. HmacSHA256 thường cho MAC output 32 byte, **bất kể secret dài 16 hay 32 byte**; việc secret có được dùng hay không phụ thuộc kiểm tra của ứng dụng, kiểu `Key`, provider và chính sách triển khai. Khi dùng HSM hoặc provider chuyên dụng, cần kiểm tra trực tiếp `mac.init(key)` với loại khóa thực tế.
+**Reading the output accurately:** the AES max-key value reflects JCE cipher restrictions, not a "maximum HMAC secret length." HmacSHA256 outputs 32 bytes **whether the secret is 16 or 32 bytes**; whether a secret is accepted depends on application validation, `Key` type, provider, and deployment policy. With HSMs or specialized providers, test `mac.init(key)` directly with the real key class.
 
-### FIPS, HSM và provider: kiểm tra theo môi trường
+### FIPS, HSM, and Providers: Verify Per Environment
 
-Một hệ thống có yêu cầu vận hành theo FIPS hoặc sử dụng HSM cần chính sách riêng về **thuật toán được phép, provider được cấu hình, cơ chế tạo/lưu/không xuất khóa và chế độ hoạt động của thiết bị**. Chỉ nhìn thấy `HmacSHA256` hoặc `crypto.policy=unlimited` **không đủ** để khẳng định ứng dụng đang vận hành trong chế độ đáp ứng FIPS.
+Systems with FIPS requirements or HSMs need explicit policies for **approved algorithms, configured providers, key generation/storage/non-exportability rules, and device operating modes**. Merely seeing `HmacSHA256` or `crypto.policy=unlimited` **is not enough** to claim FIPS compliance.
 
-- Provider thông thường có thể nhận `SecretKeySpec` từ byte; provider của HSM có thể yêu cầu một `SecretKey` do chính HSM quản lý, với `getEncoded() == null` là hành vi hợp lệ cho khóa không cho xuất.
-- `Mac.getInstance` có thể lấy một triển khai thuật toán, nhưng provider thực sự có thể còn phụ thuộc loại key lúc `init`; cần kiểm tra provider/khóa **sau khi khởi tạo** trong môi trường mục tiêu.
-- Nếu provider từ chối khóa, `Mac.init` có thể ném `InvalidKeyException`. Nếu không có thuật toán, `Mac.getInstance` ném `NoSuchAlgorithmException`. Không chuyển chúng thành “client ký sai” mà không ghi nhận lỗi vận hành.
-- Cấu hình FIPS, HSM và policy tổ chức phải được kiểm thử trên deployment thật; chỉ đổi tên thuật toán, cài provider hoặc bật một property là chưa đủ để chứng minh tuân thủ.
+- Standard software providers accept byte-backed `SecretKeySpec`; HSM providers may require HSM-managed `SecretKey` handles where `getEncoded() == null` is expected for non-exportable keys.
+- `Mac.getInstance` may return a generic wrapper whose actual provider resolves based on key type during `init`; inspect provider/key behavior **post-initialization** in the target runtime.
+- If a provider rejects a key, `Mac.init` throws `InvalidKeyException`. If an algorithm is missing, `Mac.getInstance` throws `NoSuchAlgorithmException`. Never mask these as "client sent a bad signature" without raising operational alerts.
+- FIPS, HSM, and organizational policies must be tested on the real deployment; renaming an algorithm, installing a provider, or toggling one property does not prove compliance.
 
-## 6. Java 17: thực thi chính sách HMAC với một bộ thuật toán cố định
+## 6. Java 17: Enforcing Policy with a Fixed HMAC Algorithm Suite
 
-Ví dụ sau thể hiện lõi ký và xác minh **HMAC-SHA256-V1** theo policy: chỉ chấp nhận tag **đủ 32 byte**, Base64 chuẩn có padding, secret tối thiểu 32 byte cho credential mới, tên thuật toán không đến từ header do client kiểm soát. Nó dùng test vector HMAC-SHA256 công khai để đối chiếu kết quả độc lập.
+The example below implements the core signing and verification logic for **HMAC-SHA256-V1** under policy: requires **full 32-byte** tags, standard padded Base64, at least 32-byte secrets for new credentials, and no algorithm names taken from client-controlled headers. It checks against a public HMAC-SHA256 test vector for independent validation.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -184,14 +184,14 @@ public final class HmacSha256Policy {
 
     private HmacSha256Policy() {}
 
-    // Provisioning: cấp một secret ngẫu nhiên riêng cho mỗi keyId.
+    // Provisioning: generate a dedicated random secret per keyId.
     public static byte[] createSecret() {
         byte[] secret = new byte[REQUIRED_SECRET_BYTES];
         CSPRNG.nextBytes(secret);
         return secret;
     }
 
-    // Policy của ví dụ: credential mới phải có ít nhất 32 byte secret.
+    // Example policy: new credentials must have at least 32 secret bytes.
     private static void requireSecret(byte[] secret) {
         if (secret == null || secret.length < REQUIRED_SECRET_BYTES) {
             throw new IllegalStateException("HMAC credential violates key policy");
@@ -220,8 +220,8 @@ public final class HmacSha256Policy {
                 .encodeToString(calculateMac(activeSecret, canonicalBytes));
     }
 
-    // canonicalBytes do server TỰ dựng từ request nhận được.
-    // Trả false nếu signature sai; lỗi key/provider vẫn được ném ra ngoài.
+    // canonicalBytes is constructed BY THE SERVER from the received request.
+    // Returns false on invalid signature; key/provider errors propagate out.
     public static boolean verify(
             byte[] activeSecret, byte[] canonicalBytes, String receivedHeader)
             throws GeneralSecurityException {
@@ -260,8 +260,8 @@ public final class HmacSha256Policy {
             throw new AssertionError("Changed bytes were accepted");
         }
 
-        // RFC 4231 test case 1 sử dụng key 20 byte công khai, ngắn hơn
-        // chính sách provisioning của API này, nhưng đúng về mặt HMAC.
+        // RFC 4231 test case 1 uses a public 20-byte key, shorter than
+        // this API's provisioning policy, yet valid for raw HMAC.
         byte[] rfcKey = new byte[20];
         Arrays.fill(rfcKey, (byte) 0x0b);
         Mac rawJca = Mac.getInstance("HmacSHA256");
@@ -279,18 +279,18 @@ public final class HmacSha256Policy {
 }
 ```
 
-Trong luồng request, **bên gọi** cần kiểm tra `keyId` có thuộc credential ACTIVE đúng audience/môi trường và `canonicalBytes` có đúng hợp đồng hay không. Ví dụ này cố tình không tự lấy thông tin thuật toán từ request, không tự làm mới secret, không bỏ qua `InvalidKeyException` và không cố “thử khóa khác” để khiến signature trùng. Chức năng chống replay và authorization phải được đặt trong các lớp riêng.
+In the request pipeline, the **caller** must ensure `keyId` belongs to an ACTIVE credential matching audience/environment and `canonicalBytes` conforms to the contract. By design, this example never reads algorithm choices from requests, never regenerates secrets on the fly, never swallows `InvalidKeyException`, and never "tries other keys" to make a signature match. Replay protection and authorization live in separate layers.
 
-**Điểm cần phân biệt:** việc policy bắt buộc secret ≥32 byte là lựa chọn rõ ràng cho **credential mới**. Nếu tổ chức buộc phải chấp nhận credential cũ ngắn hơn trong một giai đoạn chuyển đổi, hãy khai báo **phiên bản/ngoại lệ được kiểm soát riêng** với thời hạn loại bỏ; không sửa ngầm `REQUIRED_SECRET_BYTES` hoặc làm verifier tự giảm chuẩn khi client gặp lỗi.
+**Key distinction:** requiring secrets ≥32 bytes is an explicit policy for **new credentials**. If an organization must tolerate shorter legacy credentials during transition, declare a **dedicated, controlled version/exception** with a retirement date—never silently lower `REQUIRED_SECRET_BYTES` or make the verifier relax standards when clients fail.
 
-## 7. Thiết kế policy từ credential đến request
+## 7. Designing Policy from Credential to Request
 
-Một hệ thống production nên quản lý hai lớp cấu hình:
+A production system should manage two configuration layers:
 
-1. **Policy V1 bất biến theo phiên bản**: thuật toán, định dạng tag, canonical request, timestamp/nonce và quy tắc kiểm tra.
-2. **Credential registry**: `keyId`, `clientId`, secret reference, `policyVersion`, `audience`, trạng thái, thời điểm hiệu lực và quyền được cấp.
+1. **Immutable versioned policy (V1)**: algorithm, tag format, canonical request, timestamp/nonce, and validation rules.
+2. **Credential registry**: `keyId`, `clientId`, secret reference, `policyVersion`, `audience`, status, validity window, and granted permissions.
 
-Ví dụ bản ghi minh họa (không chứa secret thật):
+Illustrative record (containing no real secret):
 
 ```yaml
 keyId: partner-a-202611
@@ -304,150 +304,150 @@ notBefore: "2026-11-01T00:00:00Z"
 expiresAt: "2027-02-01T00:00:00Z"
 ```
 
-`keyId` là định danh công khai. Khi nhận request, server có thể dùng nó để tìm record nhưng **không** được gắn `clientId` vào security context trước khi chữ ký và chính sách xác thực hợp lệ.
+`keyId` is a public identifier. Upon receiving a request, the server uses it to look up the record, yet **must not** attach `clientId` to the security context until both signature and auth policies pass.
 
 ```mermaid
 flowchart TD
-    A["HTTP request + keyId chưa tin cậy"] --> B{"Policy/version hợp lệ?"}
-    B -->|Không| X["Từ chối xác thực"]
-    B -->|Có| C["Tìm credential theo keyId, audience, thời hạn"]
-    C --> D{"ACTIVE + secret đạt policy?"}
-    D -->|Không| X
-    D -->|Có| E["Server dựng canonical bytes từ HTTP thực nhận"]
-    E --> F["HMAC với secret của keyId, so sánh tag 32 byte"]
-    F --> G{"MAC hợp lệ?"}
-    G -->|Không| X
-    G -->|Có| H["Kiểm tra timestamp, claim nonce nguyên tử"]
-    H --> I{"Fresh, nonce chưa dùng?"}
-    I -->|Không| X
-    I -->|Có| J["Tạo principal clientId đã xác thực"]
-    J --> K["Kiểm tra quyền + quy tắc nghiệp vụ"]
+    A["HTTP request + untrusted keyId"] --> B{"Policy/version valid?"}
+    B -->|No| X["Reject authentication"]
+    B -->|Yes| C["Look up credential by keyId, audience, validity"]
+    C --> D{"ACTIVE + secret meets policy?"}
+    D -->|No| X
+    D -->|Yes| E["Server builds canonical bytes from received HTTP"]
+    E --> F["HMAC with keyId's secret, compare 32-byte tag"]
+    F --> G{"MAC valid?"}
+    G -->|No| X
+    G -->|Yes| H["Check timestamp, atomically claim nonce"]
+    H --> I{"Fresh, unused nonce?"}
+    I -->|No| X
+    I -->|Yes| J["Create authenticated clientId principal"]
+    J --> K["Check permissions + business rules"]
 ```
 
-Một ví dụ lỗi cấu hình nghiêm trọng: registry ghi `HmacSHA256` nhưng client gửi `X-Algorithm: HmacSHA1` và server ưu tiên header. Khi đó attacker có thể chủ động chọn một thuật toán không được cho phép. Quyết định thuật toán phải lấy từ **phiên bản/credential đã xác thực về mặt cấu hình**, không phải tùy chọn tự do của request. Nếu có nhiều phiên bản, prefix version có thể giúp tìm đúng policy **được cho phép**; vẫn phải kiểm tra `policyVersion` của credential và cấm fallback.
+A severe misconfiguration example: the registry lists `HmacSHA256`, yet a client sends `X-Algorithm: HmacSHA1` and the server obeys the header. An attacker can then actively select a disallowed algorithm. Algorithm selection must come from the **configuration-verified version/credential**, not freeform request headers. If multiple versions exist, a version prefix can locate the **permitted** policy, while still verifying the credential's `policyVersion` and prohibiting fallbacks.
 
-## 8. Chống replay cũng phải là một phần của crypto policy
+## 8. Replay Protection Must Also Be Part of Crypto Policy
 
-Một MAC hợp lệ có thể được sao chép và gửi lại nguyên vẹn. `HmacSHA256` không tự sinh nonce hay kiểm tra tuổi request. V1 yêu cầu:
+A valid MAC can be copied and replayed verbatim. `HmacSHA256` neither generates nonces nor checks request age. V1 requires:
 
-- **Timestamp được ký**, ở dạng UTC chuẩn mà hai bên thống nhất; ví dụ chỉ chấp nhận sai lệch tối đa ±300 giây so với đồng hồ server. Client và server phải đồng bộ giờ.
-- **Nonce được ký**, sinh mới theo mỗi request, có tối thiểu 128 bit entropy và sử dụng một lần. Server lưu khóa như `(keyId, nonce)` bằng thao tác **insert-if-absent nguyên tử** trong kho dùng chung cho các instance, không dùng bộ nhớ từng pod.
-- Thứ tự kiểm tra: validate cấu trúc và timestamp → tra credential → tính HMAC/so MAC → **claim nonce** → xử lý nghiệp vụ. Không ghi nonce trước khi xác minh HMAC vì request giả có thể chiếm nonce hoặc gây đầy kho.
-- **Thời gian giữ nonce** phải đến khi timestamp hết cửa sổ chấp nhận. Với lệch ±5 phút, timestamp được ký trước 5 phút trong tương lai vẫn có thể hợp lệ tối đa khoảng **10 phút từ thời điểm nhận sớm nhất**, nên TTL chỉ 5 phút từ lúc nhận có thể cho phép replay.
-- **Kho nonce lỗi phải fail closed** với endpoint yêu cầu bảo vệ replay. HMAC đúng nhưng nonce đã tồn tại vẫn phải từ chối.
+- **Signed timestamp**, in an agreed UTC standard format, accepting at most e.g. ±300 seconds skew from server time. Client and server clocks must be synchronized.
+- **Signed nonce**, freshly generated per request with at least 128 bits of entropy, single-use. The server stores keys like `(keyId, nonce)` using an **atomic insert-if-absent** operation in a store shared across instances, never per-pod local memory.
+- Verification order: validate structure and timestamp → look up credential → compute/compare HMAC → **claim nonce** → execute business logic. Never record nonces before verifying the HMAC, as forged requests could pre-occupy nonces or exhaust storage.
+- **Nonce retention period** must last until the timestamp leaves the acceptance window. With ±5 minute skew, a timestamp signed 5 minutes in the future can remain valid up to roughly **10 minutes from earliest receipt**, so a 5-minute TTL from receipt allows replay.
+- **Nonce store outages must fail closed** on endpoints requiring replay protection. Valid HMAC with an already-seen nonce must still be rejected.
 
-Khi client retry một request do lỗi mạng, client phải tạo timestamp/nonce mới và ký lại; nếu retry có thể gây side effect như tạo đơn hàng lần hai, policy nghiệp vụ còn cần `Idempotency-Key`. HMAC với nonce chỉ bảo vệ độ mới của **request đã ký**, không bảo đảm giao dịch không bị tạo trùng.
+When a client retries after a network error, it must generate a fresh timestamp/nonce and re-sign; if retries could cause duplicate side effects such as double order creation, business policy also requires an `Idempotency-Key`. HMAC + nonce protects **signed-request** freshness, not business-level deduplication.
 
-## 9. Key rotation và thay đổi crypto policy
+## 9. Key Rotation and Changing Crypto Policy
 
-Có **hai dạng chuyển đổi** cần phân biệt:
+Distinguish **two kinds of transitions**:
 
-| Thay đổi | Ví dụ | Cách triển khai |
+| Change | Example | Implementation approach |
 | --- | --- | --- |
-| **Đổi khóa, giữ thuật toán** | `partner-a-202611` / secret A → `partner-a-202702` / secret B, cả hai dùng V1. | Mỗi key ID ánh xạ tới **đúng một secret**; overlap có kiểm soát rồi revoke key cũ. |
-| **Đổi phiên bản giao thức/thuật toán** | `HMAC-SHA256-V1` → `HMAC-SHA512-V2` hoặc thay canonicalization. | Tạo policy version mới, test vector mới, SDK và verifier cập nhật; credential/endpoint chỉ cho phép tập version đã duyệt. |
+| **Rotate key, keep algorithm** | `partner-a-202611` / secret A → `partner-a-202702` / secret B, both V1. | Each key ID maps to **exactly one secret**; controlled overlap then revoke old key. |
+| **Change protocol/algorithm version** | `HMAC-SHA256-V1` → `HMAC-SHA512-V2` or altered canonicalization. | Create new policy version and test vectors; update SDKs/verifiers; restrict credentials/endpoints to approved versions. |
 
-Ví dụ chuyển khóa trong V1:
+Example key rotation under V1:
 
-1. Client đang dùng `partner-a-202611` với secret A; server xác thực theo registry.
-2. Provisioning tạo `partner-a-202702` với **secret B độc lập**, cấu hình policy V1 và thời gian hiệu lực; cả hai key ACTIVE trong khoảng chuyển đổi được phê duyệt.
-3. Client bắt đầu gửi key ID mới và tính HMAC bằng secret B; server lấy **chính secret B** theo key ID, không thử A nếu B thất bại.
-4. Sau khi chuyển đủ và hết cửa sổ còn có thể nhận request cũ, server retire/revoke key A; cache registry phải nhận thay đổi nhanh để tránh tiếp tục chấp nhận key đã thu hồi.
+1. Client uses `partner-a-202611` with secret A; server verifies via registry.
+2. Provisioning creates `partner-a-202702` with an **independent secret B**, V1 policy, and validity window; both keys stay ACTIVE during the approved transition window.
+3. Client switches to the new key ID and signs with secret B; the server fetches **specifically secret B** by key ID, never trying A if B fails.
+4. After cutover completes and the stale-request window closes, the server retires/revokes key A; registry caches must propagate revocations promptly so revoked keys are not accepted.
 
-Khi nâng phiên bản policy, cần xác định **chính xác phiên bản nào được phép cho từng key/endpoint**, có ngày dừng phiên bản cũ và theo dõi tỷ lệ client đã chuyển. Không làm downgrade tự động nếu chữ ký V2 sai: thử lại bằng V1 có thể khiến một phiên bản yếu hoặc hợp đồng ký cũ tiếp tục được chấp nhận trái chính sách.
+When upgrading policy versions, specify **exactly which versions are allowed per key/endpoint**, set a retirement date for old versions, and monitor client migration progress. Never auto-downgrade on V2 signature failure: retrying with V1 lets legacy algorithms or weak contracts bypass policy.
 
-Nếu secret bị lộ, thu hồi khóa liên quan, điều tra request và cấp secret mới; **chỉ thay key ID nhưng giữ nguyên secret đã lộ không giải quyết vấn đề**. Secret không được đưa vào Git, log, URL hoặc thông báo lỗi; khi ghi audit, lưu request ID, key ID, principal đã xác thực, mã lỗi đã làm sạch và thời điểm phù hợp.
+If a secret is leaked, revoke the affected key, audit traffic, and issue a new secret; **changing only the key ID while keeping the leaked secret solves nothing**. Never put secrets in Git, logs, URLs, or error messages; audit logs should capture request ID, key ID, authenticated principal, sanitized error code, and timestamp.
 
-## 10. Proxy/gateway và các ngoại lệ của chính sách
+## 10. Proxies/Gateways and Policy Exceptions
 
-Một policy được định nghĩa chính xác trên giấy vẫn có thể thất bại vì tầng mạng làm thay đổi dữ liệu ký.
+A policy sound on paper can still break if network hops alter signed data.
 
-| Hiện tượng trong môi trường thật | Hệ quả với crypto policy |
+| Real-world behavior | Consequence for crypto policy |
 | --- | --- |
-| Gateway rewrite `/external/v1/orders` thành `/v1/orders`. | Nếu client ký URI trước rewrite và backend ký URI sau rewrite, MAC mismatch. |
-| CDN chuẩn hóa `%2f` thành `%2F` hoặc decode thành `/`. | Raw path khác byte, vi phạm hợp đồng ký raw URI. |
-| Proxy đảo query hoặc xử lý tham số lặp theo thứ tự khác. | Canonical request thay đổi; rủi ro nghiêm trọng nếu backend thực thi nghĩa khác so với verifier. |
-| Gateway thay `Content-Type` hoặc gộp header trùng. | Header nằm trong dữ liệu ký có thể khác hoặc trở nên nhập nhằng. |
-| Middleware đọc, giải nén, parse rồi serialize lại JSON. | Hash raw body phía verifier khác hash của client. |
-| Backend nhận header `X-Authenticated-Client` từ Internet. | Có thể bị giả mạo danh tính nếu backend tin header chưa được gateway xác minh. |
+| Gateway rewrites `/external/v1/orders` to `/v1/orders`. | Client signs pre-rewrite URI while backend signs post-rewrite URI → MAC mismatch. |
+| CDN normalizes `%2f` to `%2F` or decodes to `/`. | Raw path bytes diverge, violating raw-URI signing contracts. |
+| Proxy reorders query params or alters duplicate parameter order. | Canonical request changes; severe risk if backend executes a different meaning than verifier checked. |
+| Gateway modifies `Content-Type` or merges duplicate headers. | Signed header value differs or becomes ambiguous. |
+| Middleware reads, decompresses, parses, and re-serializes JSON. | Verifier's raw body hash differs from client's hash. |
+| Backend accepts `X-Authenticated-Client` from the Internet. | Identity spoofing if backend trusts headers unverified by the gateway. |
 
-**Cách tổ chức thực tế:** xác minh HMAC tại điểm đáng tin trước khi rewrite nếu có thể. Nếu backend mới là nơi xác minh, các thành phần trung gian phải bảo toàn hoặc chuyển tiếp raw request theo một cơ chế tin cậy, có kiểm thử xuyên suốt. Không tin `X-Original-URI` hay `X-Forwarded-*` do bên ngoài tự đặt; gateway cần loại bỏ các header principal do client tự gửi rồi chỉ truyền principal đã xác thực tới backend trên kênh nội bộ được bảo vệ.
+**Practical architecture:** verify HMAC at a trusted point before rewrites whenever possible. If the backend verifies, intermediaries must preserve or forward raw requests via a trusted mechanism tested end-to-end. Never trust external `X-Original-URI` or `X-Forwarded-*` headers; the gateway must strip client-supplied principal headers and forward the authenticated principal to the backend over a protected internal channel.
 
-Khi cần tạo ngoại lệ do legacy proxy, đừng ngầm “thử cả URI cũ và URI mới” trên production. Hãy định nghĩa hợp đồng có phiên bản, phạm vi endpoint/credential được phép, thời hạn loại bỏ và test vector riêng; kiểm tra cả việc **request được thực thi** có cùng ý nghĩa với **request được ký**.
+When granting a temporary exception for a legacy proxy, never silently "try both old URI and new URI" in production. Define a versioned contract, scoped endpoints/credentials, an expiration date, and dedicated test vectors—and verify that the **executed request** matches the **signed request** in meaning.
 
-## 11. Xử lý lỗi và kiểm soát thay đổi chính sách
+## 11. Error Handling and Policy Change Control
 
-Phân loại lỗi để vừa bảo vệ dữ liệu, vừa giúp vận hành:
+Classify errors to protect data while supporting operations:
 
-| Tình huống | Phản ứng bảo mật | Phản hồi HTTP thường gặp |
+| Scenario | Security response | Typical HTTP response |
 | --- | --- | --- |
-| Signature thiếu, phiên bản không được phép, tag sai, key ID không tồn tại, key revoke. | Từ chối xác thực; không thử thuật toán/secret khác. | `401` với thông báo chung. |
-| Timestamp ngoài cửa sổ, nonce đã dùng. | Từ chối freshness/replay; không gây side effect. | Phản hồi lỗi xác thực phù hợp theo hợp đồng. |
-| Đã xác thực, nhưng thiếu scope hoặc quyền trên resource. | Từ chối phân quyền. | `403`. |
-| `Mac.getInstance` không có thuật toán cấu hình, `Mac.init` từ chối key ACTIVE hoặc secret manager hỏng. | Fail closed, cảnh báo lỗi hệ thống/credential; không suy thành “client gửi sai chữ ký”. | `5xx` chung khi thích hợp. |
-| Nonce store không sẵn sàng với API bắt buộc chống replay. | Fail closed; không tắt nonce validation. | Thường `5xx`/thông báo dịch vụ tạm thời không sẵn sàng. |
+| Missing signature, disallowed version, wrong tag, unknown key ID, revoked key. | Reject authentication; never try other algorithms/secrets. | `401` with generic message. |
+| Out-of-window timestamp, reused nonce. | Reject freshness/replay; cause no side effects. | Appropriate auth failure response per contract. |
+| Authenticated, yet lacking scope or resource permission. | Reject authorization. | `403`. |
+| `Mac.getInstance` missing configured algorithm, `Mac.init` rejects ACTIVE key, or secret manager failure. | Fail closed, alert on system/credential error; do not misclassify as "client sent bad signature." | Generic `5xx` where appropriate. |
+| Nonce store unavailable on replay-protected API. | Fail closed; never disable nonce validation. | Typically `5xx` / temporary service unavailable. |
 
-**Không lấy HTTP status để thay thế audit.** Với một lỗi client thấy thông điệp chung, phía server vẫn cần metric nguyên nhân (MAC mismatch, stale timestamp, replay, invalid credential, provider error) theo mã nội bộ, được giới hạn quyền truy cập và loại bỏ dữ liệu bí mật.
+**Do not treat HTTP status codes as a substitute for auditing.** While external callers see a generic failure, server telemetry needs internal reason codes (`mac_mismatch`, `stale_timestamp`, `replay`, `invalid_credential`, `provider_error`) with access controls and zero secrets.
 
-Quy trình thay đổi policy nên có: phiên bản và người phê duyệt → đặc tả canonical bytes chính xác → test vector nhiều ngôn ngữ → triển khai staging qua proxy/gateway thật → rollout theo tập client/credential → giám sát tỷ lệ lỗi → ngừng chấp nhận phiên bản cũ. Một test chỉ kiểm tra `Mac.getInstance` thành công không đủ để chứng minh toàn bộ chính sách hoạt động.
+Policy changes should follow: version + approver sign-off → exact canonical byte spec → multi-language test vectors → staging deployment through real proxy/gateway → phased rollout per client/credential → error-rate monitoring → old version retirement. A unit test confirming `Mac.getInstance` succeeds is never sufficient proof that the full policy works.
 
-## 12. Ma trận kiểm thử crypto policy
+## 12. Crypto Policy Test Matrix
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| RFC 4231 test case 1: key `0x0b` × 20, message `Hi There`. | HMAC-SHA256 hex phải là `b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7`. |
-| Khóa 32 byte ngẫu nhiên mới, HmacSHA256, canonical bytes cố định. | Ký/xác minh thành công, tag raw đúng 32 byte. |
-| Credential mới có secret 8 byte dù JCA chấp nhận. | **Policy ứng dụng** từ chối vì không đạt 32 byte. |
-| Thay method, URI/query, selected header hoặc một byte raw body. | Signature cũ không hợp lệ; server không diễn giải lại input để làm khớp. |
-| Đổi thứ tự JSON hoặc thêm newline trong raw body. | Body digest và HMAC thay đổi nếu raw bytes khác. |
-| Dùng Base64URL thiếu padding cho protocol yêu cầu Base64 chuẩn. | Từ chối định dạng theo V1, dù bytes có thể giải mã tương đương. |
-| Gửi tag chỉ 16 byte hoặc tag rỗng. | Từ chối vì V1 yêu cầu full 32-byte MAC. |
-| Gửi `X-Algorithm: HmacSHA1` hoặc prefix version lạ. | Không hạ cấp; từ chối ngoài allowlist/credential policy. |
-| Server mất `HmacSHA256` provider hoặc gặp `InvalidKeyException`. | Fail closed, phân loại lỗi cấu hình/provider, phát cảnh báo. |
-| Credential có key ID đúng nhưng đã REVOKED hoặc sai audience. | Từ chối trước bước xử lý nghiệp vụ. |
-| Đang overlap hai key ID của cùng client. | Mỗi key dùng **đúng secret** của mình, đều ánh xạ về client hợp lệ nếu policy cho phép. |
-| Timestamp ngoài ±5 phút. | Từ chối, kể cả chữ ký đúng. |
-| Phát lại cùng nonce đến hai instance cùng lúc. | Chỉ một lần claim thành công nhờ nonce store nguyên tử dùng chung. |
-| Proxy rewrite path/query/header/body giữa nơi ký và nơi xác minh. | Integration test phát hiện sai khác; điều chỉnh điểm xác minh/hợp đồng. |
-| Header principal giả được gửi từ Internet. | Gateway loại bỏ, backend chỉ tin principal qua kênh nội bộ tin cậy. |
-| HMAC hợp lệ nhưng client thiếu quyền `orders:cancel`. | Authentication có thể thành công; authorization từ chối `403`. |
+| RFC 4231 test case 1: key `0x0b` × 20, message `Hi There`. | HMAC-SHA256 hex equals `b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7`. |
+| New 32-byte random key, HmacSHA256, fixed canonical bytes. | Sign/verify succeeds; raw tag is 32 bytes. |
+| New credential with 8-byte secret even if JCA accepts it. | **Application policy** rejects because it is under 32 bytes. |
+| Modify method, URI/query, selected header, or one raw body byte. | Old signature fails; server never reinterprets input to force a match. |
+| Reorder JSON keys or add trailing newline in raw body. | Body digest and HMAC change when raw bytes differ. |
+| Send unpadded Base64URL for protocol requiring standard Base64. | V1 format validator rejects even if bytes decode equivalently. |
+| Send 16-byte tag or empty tag. | Rejected because V1 mandates full 32-byte MAC. |
+| Send `X-Algorithm: HmacSHA1` or unknown version prefix. | No downgrade; rejected outside allowlist/credential policy. |
+| Server lacks `HmacSHA256` provider or hits `InvalidKeyException`. | Fail closed; classify as config/provider failure and alert. |
+| Credential has valid key ID yet is REVOKED or wrong audience. | Rejected before business logic. |
+| Two key IDs overlapping for same client. | Each key uses **its own secret** and maps to the valid client if policy permits. |
+| Timestamp outside ±5 minutes. | Rejected even with valid signature. |
+| Replay same nonce concurrently to two instances. | At most one claim succeeds via shared atomic nonce store. |
+| Proxy rewrites path/query/headers/body between signing and verifying. | Integration tests catch divergence; align verification boundary/contract. |
+| Spoofed principal header sent from Internet. | Stripped by gateway; backend trusts principal only via protected internal channel. |
+| Valid HMAC yet client lacks `orders:cancel` permission. | Authentication may succeed; authorization denies `403`. |
 
-Để kiểm tra khác biệt giữa Java, Go, JavaScript hoặc SDK khác, duy trì **test vector của chính hợp đồng V1** với các trường: key thử nghiệm, method, raw path/query, header ký, timestamp, nonce, raw body bytes, SHA-256 body, canonical string UTF-8 và kết quả HMAC raw (hex) cùng Base64 wire. Không đưa shared secret production vào bộ test.
+To catch discrepancies across Java, Go, JavaScript, or other SDKs, maintain a **V1 contract test vector** containing test key, method, raw path/query, signed headers, timestamp, nonce, raw body bytes, SHA-256 body digest, UTF-8 canonical string, and raw (hex) + wire Base64 HMAC output. Never put production shared secrets into test suites.
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercises
 
-### Bài tập 1: Kiểm tra một quyết định thuật toán
+### Exercise 1: Reviewing an Algorithm Decision
 
-Nhóm A định cấu hình `HmacSHA256` nhưng cho phép client tự gửi `X-Algorithm` và server thử `HmacSHA1` khi chữ ký SHA-256 không hợp lệ. Điều này đáp ứng crypto policy V1 không?
+Team A configures `HmacSHA256` yet allows clients to send `X-Algorithm` and lets the server try `HmacSHA1` when a SHA-256 signature fails. Does this satisfy crypto policy V1?
 
-**Gợi ý trả lời:** Không. Chính sách V1 pin thuật toán và tag length theo server; fallback như vậy có thể chấp nhận thuật toán cũ trái chính sách. Nếu hỗ trợ nhiều phiên bản, phải định nghĩa allowlist theo key/endpoint, test vector và kế hoạch loại bỏ rõ ràng.
+**Suggested answer:** No. V1 policy pins algorithm and tag length server-side; such fallback allows out-of-policy legacy algorithms. Supporting multiple versions requires per-key/endpoint allowlists, test vectors, and a clear deprecation timeline.
 
-### Bài tập 2: “unlimited” có đủ chưa?
+### Exercise 2: Is `"unlimited"` Enough?
 
-Một container Java 17 có `Security.getProperty("crypto.policy")` là `unlimited` và `Mac.getInstance("HmacSHA256")` thành công. Như vậy có thể bỏ qua kiểm tra độ dài secret, timestamp, nonce và principal không?
+A Java 17 container reports `Security.getProperty("crypto.policy")` as `unlimited` and `Mac.getInstance("HmacSHA256")` succeeds. Can you skip checks on secret length, timestamp, nonce, and principal?
 
-**Gợi ý trả lời:** Không. `crypto.policy` liên quan hạn chế của runtime; `Mac.getInstance` chỉ xác nhận thuật toán khả dụng. Hệ thống vẫn phải thực thi policy credential, canonical request, freshness, chống replay và authorization ở tầng ứng dụng.
+**Suggested answer:** No. `crypto.policy` concerns runtime limits; `Mac.getInstance` only proves algorithm availability. Applications must still enforce credential policy, canonical requests, freshness, replay protection, and authorization.
 
-### Bài tập 3: Tag HMAC và khóa không khớp
+### Exercise 3: HMAC Tag vs. Key Mismatch
 
-Client A dùng secret 12 byte do đối tác tự chọn. Java JCA vẫn tính được HMAC-SHA256 32 byte. Một giao thức yêu cầu secret 32 byte có được chấp nhận request đó vì tag dài đúng 32 byte?
+Client A uses a 12-byte secret chosen by a partner. Java JCA still computes a 32-byte HMAC-SHA256 tag. Should a protocol mandating 32-byte secrets accept the request because the tag is 32 bytes long?
 
-**Gợi ý trả lời:** Không. **Độ dài tag 32 byte khác với yêu cầu key 32 byte**. Credential vi phạm policy cấp phát dù tính được HMAC. Provisioning cần cấp secret mới đạt yêu cầu; nếu chấp nhận legacy tạm thời thì phải có ngoại lệ riêng được phê duyệt.
+**Suggested answer:** No. **A 32-byte tag length is not a 32-byte key policy.** The credential violates provisioning policy even though HMAC computes. Provisioning must issue a compliant secret; any temporary legacy exception requires formal approval.
 
-### Bài tập 4: Timestamp và nonce trong cửa sổ
+### Exercise 4: Timestamp and Nonce Inside the Window
 
-Một request có timestamp nhanh hơn server 5 phút và được server chấp nhận ngay. Nonce store xóa nonce sau đúng 5 phút kể từ lần nhận đầu. Điều gì có thể xảy ra?
+A request carries a timestamp 5 minutes ahead of the server and is accepted immediately. The nonce store deletes the nonce exactly 5 minutes after initial receipt. What can go wrong?
 
-**Gợi ý trả lời:** Timestamp ở tương lai 5 phút có thể còn hợp lệ thêm 5 phút sau mốc server bắt đầu nhận; tổng thời gian có thể tới 10 phút. Nonce bị xóa ở phút thứ 5 có thể cho phép phát lại request còn hợp lệ. TTL phải kéo dài qua thời điểm hết hạn timestamp (cộng biên an toàn) hoặc chọn TTL đủ dài.
+**Suggested answer:** A timestamp 5 minutes in the future can remain valid for another 5 minutes past initial receipt—up to 10 minutes total. Deleting the nonce at minute 5 enables replay while the request is still valid. TTL must extend past the timestamp expiration boundary (plus safety margin) or use a sufficiently long TTL.
 
-### Bài tập 5: Review policy qua gateway
+### Exercise 5: Gateway Policy Review
 
-Client ký `POST /public/v1/orders`, gateway rewrite thành `POST /v1/orders` trước khi backend dựng canonical request. Server tính MAC không trùng. Lỗi này có phải `InvalidKeyException` không và sửa như thế nào?
+Client signs `POST /public/v1/orders`, and the gateway rewrites it to `POST /v1/orders` before the backend constructs the canonical request. The server's MAC mismatches. Is this an `InvalidKeyException`, and how do you fix it?
 
-**Gợi ý trả lời:** Không. Khóa/thuật toán có thể hoàn toàn hợp lệ; dữ liệu ký khác nhau gây MAC mismatch. Xác minh trước rewrite hoặc bảo toàn raw URI theo hợp đồng với nguồn đáng tin; không chấp nhận header do client tự khai là URI gốc.
+**Suggested answer:** No. Key and algorithm may be completely valid; differing signed data causes the MAC mismatch. Verify before rewriting or preserve the raw URI per contract from a trusted source; never accept client-supplied headers claiming to be the original URI.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Crypto policy quyết định thuật toán nào được phép và cách một request HMAC trở thành request hợp lệ.** Với HMAC-SHA256, cần pin thuật toán và wire format theo phiên bản; cấp secret đủ mạnh; yêu cầu full MAC tag; định nghĩa chính xác canonical request; kiểm tra `keyId`, audience và trạng thái khóa; chặn replay bằng timestamp/nonce; duy trì ranh giới giữa xác thực và phân quyền.
+**Crypto policy determines which algorithms are permitted and what makes an HMAC request valid.** For HMAC-SHA256, pin the algorithm and wire format by version; provision high-entropy secrets; mandate full MAC tags; specify canonical requests precisely; validate `keyId`, audience, and key status; stop replay with timestamps/nonces; and preserve the boundary between authentication and authorization.
 
-Java 17 cung cấp JCA/JCE để thực hiện phép HMAC và cấu hình mật mã ở runtime, nhưng **crypto.policy của JDK không thay thế crypto policy của ứng dụng**. Mọi thay đổi thuật toán, secret hoặc canonical contract cần được quản lý theo phiên bản, triển khai có kiểm soát và thử nghiệm thực tế qua client, proxy, gateway và backend.
+Java 17 provides JCA/JCE for HMAC primitives and runtime crypto configuration, yet **the JDK's `crypto.policy` does not replace your application's crypto policy**. Every change to algorithms, secrets, or canonical contracts must be versioned, rolled out safely, and tested end-to-end across client, proxy, gateway, and backend.

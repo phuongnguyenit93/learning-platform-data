@@ -1,176 +1,176 @@
-# Ràng buộc đăng ký yếu tố với tài khoản và phiên hợp lệ
+# Binding Factor Enrollment to Valid Accounts and Sessions
 
-Một người dùng đã đăng nhập muốn thêm passkey, khóa bảo mật, ứng dụng tạo mã hoặc số điện thoại nhận mã vào tài khoản. Nếu hệ thống chỉ hỏi “phương tiện mới có tạo được mã hợp lệ không?”, nó mới kiểm tra **phương tiện** chứ chưa chứng minh **ai được quyền đăng ký phương tiện ấy cho tài khoản nào**.
+A signed-in user wants to add a passkey, security key, authenticator app, or OTP phone number to their account. If the system only asks "can the new authenticator generate a valid code?", it has only checked **the authenticator**—not **who is authorized to enroll that authenticator for which account**.
 
-Đây là điểm then chốt của vòng đời MFA: **đăng ký yếu tố (factor enrollment)** không chỉ là tạo một bí mật hay ghi nhận một thiết bị. Đó là một quyết định cấp quyền đăng nhập trong tương lai. Nếu kẻ tấn công gắn được phương tiện của mình vào tài khoản nạn nhân, các lần đăng nhập sau có thể đi qua giao thức xác thực đúng kỹ thuật nhưng vẫn là chiếm tài khoản.
+This is the crux of the MFA lifecycle: **factor enrollment** is not merely generating a secret or recording a device. It is a decision to grant future sign-in capability. If an attacker manages to bind their own authenticator to a victim's account, subsequent sign-ins can pass the authentication protocol technically while still constituting account takeover.
 
-Bài học thuộc chương **Đăng ký và vòng đời yếu tố** của học phần xác thực đa yếu tố (Multi-Factor Authentication, MFA). Nội dung tập trung vào cách ràng buộc một yêu cầu đăng ký với **đúng danh tính tài khoản, đúng phiên hợp lệ, đúng thao tác được cho phép và đúng phương tiện được kiểm chứng**. Đây là những nguyên tắc bảo mật tổng quát, không phụ thuộc ngôn ngữ lập trình hoặc nền tảng cụ thể.
+This lesson belongs to the **Factor Enrollment and Lifecycle** chapter of the Multi-Factor Authentication (MFA) module. It focuses on binding an enrollment request to **the exact account identity, a valid session, an authorized operation, and a verified authenticator**. These are general security principles, independent of any specific programming language or platform.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-- Hiểu sự khác nhau giữa xác thực tài khoản, chứng minh quyền kiểm soát phương tiện mới và cấp quyền sử dụng phương tiện đó.
-- Xác định yêu cầu tối thiểu của phiên được phép thêm, đổi hoặc xóa yếu tố.
-- Thiết kế một challenge đăng ký được ràng buộc với tài khoản, phiên, mục đích và thời hạn.
-- Phân tích các lỗi gắn nhầm yếu tố, giả mạo yêu cầu, chiếm phiên, phát lại và cạnh tranh đồng thời.
-- So sánh cách xác minh phương tiện mới đối với WebAuthn/passkey, TOTP và số điện thoại.
-- Kiểm tra quy trình đăng ký, cảnh báo, audit, thu hồi và khôi phục thông qua tình huống thực hành.
+- Understand the difference between authenticating an account, proving control of a new authenticator, and granting authority to use that authenticator.
+- Define minimum requirements for a session permitted to add, replace, or remove factors.
+- Design an enrollment challenge bound to account, session, purpose, and expiration.
+- Analyze flaws involving misbound factors, request forgery, session hijacking, replay, and concurrency races.
+- Compare how new authenticators are verified for WebAuthn/passkeys, TOTP, and phone numbers.
+- Validate workflows for enrollment, alerts, auditing, revocation, and recovery through practical scenarios.
 
-## 1. Đăng ký yếu tố là thao tác nhạy cảm
+## 1. Factor Enrollment Is a Sensitive Operation
 
-Hãy xét hai hoạt động:
+Consider two activities:
 
-1. Người dùng truy cập một tài liệu bằng phiên đã đăng nhập.
-2. Người dùng thêm một phương tiện mới có thể dùng để đăng nhập vào tài khoản đó trong tương lai.
+1. A user accesses a document using an authenticated session.
+2. A user adds a new authenticator that can be used to sign into that account in the future.
 
-Hoạt động thứ hai thường có **tác động kéo dài** hơn. Nó thay đổi tập hợp phương tiện mà hệ thống tin tưởng. Vì vậy, phiên đủ quyền xem tài liệu **không nhất thiết** đủ điều kiện để quản lý authenticator.
+The second activity typically has a **longer-lasting impact**. It alters the set of authenticators the system trusts. Therefore, a session sufficient to view documents is **not necessarily** eligible to manage authenticators.
 
-| Hành động | Tác động | Câu hỏi bảo mật chính |
+| Action | Impact | Primary Security Question |
 | --- | --- | --- |
-| Đọc dữ liệu theo quyền hiện có | Truy cập một tài nguyên | Phiên và quyền truy cập hợp lệ không? |
-| Thêm yếu tố MFA | Cấp một đường xác thực mới | Chủ tài khoản có thực sự cho phép gắn phương tiện này không? |
-| Thay yếu tố MFA | Cấp đường mới, có thể thu hồi đường cũ | Có duy trì quyền cho chủ thật và không cho kẻ khác chiếm không? |
-| Xóa yếu tố | Giảm hoặc thay đổi lớp bảo vệ tài khoản | Có cho phép xóa mà không xác thực đủ mạnh không? |
-| Đặt lại MFA khi mất toàn bộ yếu tố | Cấp lại khả năng truy cập qua ngoại lệ | Ai đủ quyền phê duyệt recovery và dựa trên bằng chứng gì? |
+| Reading data under existing permissions | Accesses a resource | Are the session and access permissions valid? |
+| Adding an MFA factor | Grants a new authentication path | Did the account holder genuinely authorize binding this authenticator? |
+| Replacing an MFA factor | Grants a new path, possibly revoking the old | Is access maintained for the real owner without letting someone else seize it? |
+| Removing a factor | Reduces or changes account protection layers | Is removal permitted without sufficiently strong authentication? |
+| Resetting MFA when all factors are lost | Re-grants access via an exception path | Who is authorized to approve recovery and based on what evidence? |
 
-**Nguyên tắc:** đăng ký phương tiện thành công chỉ khi hệ thống chứng minh được **quyền yêu cầu đăng ký** và **quyền kiểm soát phương tiện mới**. Hai việc này là hai điều kiện khác nhau.
+**Principle:** authenticator enrollment succeeds only when the system proves both **the authority to request enrollment** and **control of the new authenticator**. These are two separate conditions.
 
-## 2. Năm đối tượng phải được phân biệt
+## 2. Five Objects That Must Be Distinguished
 
-Một luồng đăng ký có thể liên quan tới năm đối tượng:
+An enrollment flow may involve five distinct objects:
 
-| Đối tượng | Chức năng | Sai lầm thường gặp |
+| Object | Function | Common Mistake |
 | --- | --- | --- |
-| **Account (tài khoản)** | Danh tính mà yếu tố sẽ được gắn vào | Tin `account_id` do client tự gửi mà không kiểm tra quyền |
-| **Authenticated session (phiên đăng nhập)** | Chứng minh chủ thể hiện đang có trạng thái xác thực hợp lệ | Coi mọi phiên còn cookie đều đủ điều kiện quản lý MFA |
-| **Enrollment request/challenge** | Thể hiện một ý định đăng ký cụ thể, có hạn và trạng thái | Dùng một challenge chung cho nhiều tài khoản/phiên |
-| **New authenticator (phương tiện mới)** | Tạo bằng chứng cho việc đăng ký/sử dụng về sau | Đánh dấu ACTIVE trước khi kiểm chứng người dùng kiểm soát nó |
-| **Enrollment policy (chính sách)** | Quy định điều kiện cho hành động thêm/thay/xóa | Chỉ kiểm tra ở giao diện mà không thực thi phía dịch vụ |
+| **Account** | The identity to which the factor will be bound | Trusting a client-submitted `account_id` without checking authorization |
+| **Authenticated session** | Proves the subject currently holds a valid authenticated state | Treating any session with a cookie as eligible to manage MFA |
+| **Enrollment request/challenge** | Represents a specific enrollment intent with expiration and state | Reusing one generic challenge across multiple accounts/sessions |
+| **New authenticator** | Produces evidence for enrollment and future use | Marking ACTIVE before verifying the user controls it |
+| **Enrollment policy** | Defines conditions for add/replace/remove actions | Checking only in the UI without server-side enforcement |
 
-Đặt câu hỏi theo đúng thứ tự:
+Ask questions in the proper order:
 
-- **Ai?** Tài khoản hoặc chủ thể nào đang được xác thực?
-- **Trong phiên nào?** Phiên đó còn hiệu lực, được tạo khi nào và đạt mức bảo đảm nào?
-- **Đang làm gì?** Đăng ký lần đầu, thêm yếu tố, thay yếu tố hay khôi phục?
-- **Đăng ký cái gì?** Credential/secret/kênh mới có thuộc quyền kiểm soát của người đăng ký không?
-- **Ai quyết định?** Thành phần dịch vụ nào xác minh và lưu sự liên kết đó?
+- **Who?** Which account or subject is authenticated?
+- **In which session?** Is that session still valid, when was it created, and what assurance level did it achieve?
+- **Doing what?** Initial enrollment, adding a factor, replacing a factor, or recovery?
+- **Enrolling what?** Is the new credential/secret/channel under the enrollee's control?
+- **Who decides?** Which service component verifies and stores that association?
 
-Không lấy một mã người dùng hoặc email làm bằng chứng để nhảy qua các câu hỏi còn lại.
+Do not treat a user ID or email alone as sufficient to skip the remaining questions.
 
-## 3. “Ràng buộc” nghĩa là những điều kiện nào?
+## 3. What Conditions Does "Binding" Entail?
 
-Một luồng đăng ký được ràng buộc tốt cần đồng thời bảo đảm:
+A well-bound enrollment flow must simultaneously guarantee:
 
-1. **Account binding:** phương tiện chỉ được gắn với tài khoản mà chủ thể đã được phép quản lý.
-2. **Session binding:** challenge đăng ký được tạo và hoàn tất trong một ngữ cảnh phiên đã xác thực, hợp lệ theo chính sách.
-3. **Purpose binding:** bằng chứng dùng cho thao tác đăng ký yếu tố không tự được dùng cho đăng nhập, đặt lại mật khẩu hoặc phê duyệt giao dịch khác.
-4. **Authenticator binding:** dịch vụ kiểm chứng phương tiện cụ thể được đăng ký thực sự đáp ứng yêu cầu của loại authenticator đó.
-5. **Lifecycle binding:** trạng thái từ chờ xác minh đến hoạt động, thu hồi và audit phải nhất quán, không để đường vòng kích hoạt yếu tố chưa được kiểm chứng.
+1. **Account binding:** the authenticator is bound only to an account the subject is authorized to manage.
+2. **Session binding:** the enrollment challenge is created and completed within an authenticated session context valid under policy.
+3. **Purpose binding:** evidence used for factor enrollment cannot be repurposed for sign-in, password reset, or approving other transactions.
+4. **Authenticator binding:** the service verifies that the specific authenticator being enrolled genuinely satisfies the requirements for that authenticator type.
+5. **Lifecycle binding:** states from pending verification to active, revoked, and audited remain consistent, leaving no bypass to activate unverified factors.
 
 ```mermaid
 flowchart TD
-    A["Phiên đã xác thực"] --> B{"Phiên còn hợp lệ và đủ mức bảo đảm?"}
-    B -- "Không" --> X["Yêu cầu xác thực lại / từ chối"]
-    B -- "Có" --> C["Tạo enrollment challenge"]
-    C --> D["Gắn account + session + purpose + expiry"]
-    D --> E["Yêu cầu bằng chứng từ phương tiện mới"]
-    E --> F{"Kiểm chứng đúng challenge và phương tiện?"}
-    F -- "Không" --> Y["Từ chối / giữ trạng thái chưa kích hoạt"]
-    F -- "Có" --> G["Kiểm tra lại phiên, chính sách, trạng thái"]
-    G --> H["Kích hoạt credential bằng cập nhật nguyên tử"]
-    H --> I["Thông báo và ghi audit"]
+    A["Authenticated session"] --> B{"Session still valid and meets assurance level?"}
+    B -- "No" --> X["Require reauthentication / reject"]
+    B -- "Yes" --> C["Create enrollment challenge"]
+    C --> D["Bind account + session + purpose + expiry"]
+    D --> E["Request proof from new authenticator"]
+    E --> F{"Valid challenge and authenticator proof?"}
+    F -- "No" --> Y["Reject / keep inactive state"]
+    F -- "Yes" --> G["Re-check session, policy, state"]
+    G --> H["Activate credential via atomic update"]
+    H --> I["Notify and record audit"]
 ```
 
-Sơ đồ là **mô hình logic**. Tùy phương thức, challenge mật mã có thể khác OTP gửi tới kênh mới. Điểm chung là kết quả phải gắn với **ngữ cảnh đăng ký đã được dịch vụ kiểm chứng**, không phải chỉ với dữ liệu mà client tự khai.
+This diagram is a **logical model**. Depending on the method, a cryptographic challenge may differ from an OTP sent to a new channel. The common requirement is that the outcome is bound to **a service-verified enrollment context**, not merely client-supplied data.
 
-## 4. Hai tình huống không được nhập làm một
+## 4. Two Scenarios That Must Not Be Conflated
 
-### 4.1. Đăng ký yếu tố đầu tiên
+### 4.1. Enrolling the First Factor
 
-Khi người dùng chưa có bất kỳ authenticator nào để xác thực lại, hệ thống phải dựa vào **quy trình khởi tạo tài khoản** đã được bảo vệ: tài khoản được tạo bởi ai, chủ thể được xác minh ra sao, kênh mời/khởi tạo có đáng tin không, token khởi tạo có được ràng buộc và dùng một lần không.
+When the user has no existing authenticator for reauthentication, the system must rely on a protected **account bootstrap flow**: who created the account, how the subject was verified, whether the invitation/bootstrap channel is trustworthy, and whether the bootstrap token is bound and single-use.
 
-Ví dụ tổ chức vừa cấp tài khoản cho nhân viên mới:
+For example, an organization provisions an account for a new employee:
 
-1. Tổ chức tạo một tài khoản nội bộ.
-2. Nhân viên hoàn tất quy trình nhận tài khoản/kiểm tra danh tính theo chính sách.
-3. Dịch vụ cấp một **ngữ cảnh kích hoạt được giới hạn** cho đúng tài khoản.
-4. Nhân viên đăng ký authenticator đầu tiên và chứng minh kiểm soát nó.
-5. Dịch vụ kích hoạt credential rồi kết thúc quyền kích hoạt ban đầu.
+1. The organization creates an internal account.
+2. The employee completes account onboarding/identity checks per policy.
+3. The service issues a **scoped activation context** for that specific account.
+4. The employee enrolls the first authenticator and proves control of it.
+5. The service activates the credential and terminates the initial activation entitlement.
 
-**Không được coi username, mã nhân viên hoặc ngày sinh là bí mật đủ để đăng ký MFA lần đầu.** Kẻ tấn công biết các thông tin ấy có thể tranh quyền đăng ký phương tiện trước chủ thật.
+**Never treat username, employee ID, or date of birth as secrets sufficient for initial MFA enrollment.** An attacker knowing those details could race to enroll their own authenticator before the rightful owner.
 
-### 4.2. Thêm yếu tố vào tài khoản đã dùng
+### 4.2. Adding a Factor to an Active Account
 
-Khi tài khoản đã có một phương tiện tin cậy, thao tác thêm yếu tố mới thường phải được **xác thực lại (reauthentication/step-up)** bằng phương tiện đã được chấp nhận trước đó, theo mức rủi ro.
+Once an account already has a trusted authenticator, adding a new factor usually requires **reauthentication (step-up)** using a previously accepted authenticator, commensurate with risk.
 
-Ví dụ người dùng đã có khóa bảo mật FIDO2 và muốn thêm một passkey khác. Một phiên web đăng nhập từ nhiều giờ trước có thể đủ để đọc trang cá nhân, nhưng **chưa đủ để thêm credential** nếu chính sách yêu cầu xác thực gần đây.
+For instance, a user already has a FIDO2 security key and wants to add another passkey. A web session signed in hours ago may suffice to read a profile page, yet **be insufficient to add a credential** if policy requires recent authentication.
 
-Không thể lấy cơ chế đăng ký ban đầu hoặc mã mời cũ ra làm đường thêm yếu tố không giới hạn trong tương lai.
+Do not repurpose the initial bootstrap mechanism or an old invite code as an unlimited path for adding factors in the future.
 
-### 4.3. Trường hợp mất tất cả phương tiện
+### 4.3. Losing All Authenticators
 
-Khi không còn khả năng sử dụng yếu tố hiện có, không thể đơn giản yêu cầu người dùng xác thực lại bằng chính yếu tố đã mất. Đây là **account recovery** riêng, cần bằng chứng và thủ tục tương xứng mức rủi ro.
+When no existing factor can be used, you cannot simply ask the user to reauthenticate with the lost factor. This is **account recovery**, requiring evidence and procedures proportional to risk.
 
-Một luồng “khôi phục” cho phép chỉ nhập email hoặc thông tin cá nhân dễ biết rồi đăng ký một yếu tố mới có thể biến recovery thành **đường yếu nhất của toàn hệ thống MFA**.
+A "recovery" flow that accepts only an email or easily known personal details before enrolling a new factor can turn recovery into **the weakest link of the entire MFA system**.
 
-## 5. Phiên “hợp lệ” gồm những thuộc tính gì?
+## 5. What Properties Make a Session "Valid"?
 
-Một cookie/session token tồn tại không tự động đủ điều kiện để đăng ký authenticator. Cần đánh giá tối thiểu:
+An existing cookie/session token does not automatically qualify for enrolling authenticators. Evaluate at minimum:
 
-| Điều kiện | Câu hỏi kiểm chứng |
+| Condition | Verification Question |
 | --- | --- |
-| **Đã xác thực** | Phiên có thực sự thuộc chủ thể đã hoàn tất cơ chế xác thực được chấp nhận không? |
-| **Còn hiệu lực** | Có hết hạn, bị đăng xuất, bị thu hồi hoặc khóa bởi chính sách không? |
-| **Đúng tài khoản** | Phiên đại diện cho tài khoản nào? Có khác tài khoản đang định thêm yếu tố không? |
-| **Độ mới xác thực** | Việc xác thực lần gần nhất cách đây bao lâu? |
-| **Mức bảo đảm** | Phương thức vừa dùng có đáp ứng yêu cầu cho thao tác quản lý yếu tố không? |
-| **Trạng thái rủi ro** | Có sự kiện bất thường, mất thiết bị, thay credential hoặc nghi chiếm tài khoản không? |
-| **Quyền thực hiện** | Người này có quyền tự quản lý yếu tố hay phải đi theo quy trình được ủy quyền? |
+| **Authenticated** | Does the session genuinely belong to a subject who completed an accepted authentication mechanism? |
+| **Still valid** | Has it expired, logged out, been revoked, or been locked by policy? |
+| **Right account** | Which account does the session represent? Does it differ from the account about to add a factor? |
+| **Authentication recency** | How long ago did the most recent authentication occur? |
+| **Assurance level** | Does the method just used meet requirements for factor management operations? |
+| **Risk status** | Are there anomalous events, lost devices, credential changes, or suspected account takeover? |
+| **Operation privilege** | Does this person have self-service factor rights, or must they go through an authorized workflow? |
 
-Một phiên có thể hợp lệ cho **đọc dữ liệu** nhưng **không đạt chính sách thao tác nhạy cảm**. Khi đó hành động phù hợp là yêu cầu step-up, không mặc định xóa phiên của người dùng hoặc coi tài khoản gian lận.
+A session can be valid for **reading data** yet **fail sensitive-operation policy**. In that case, prompt for step-up rather than automatically deleting the user's session or treating the account as fraudulent.
 
-### Khi nào nên yêu cầu xác thực lại?
+### When Should Reauthentication Be Required?
 
-Những tín hiệu thường gặp:
+Common signals include:
 
-- Phiên được tạo từ lâu, không có bằng chứng xác thực đủ mới.
-- Người dùng vừa đổi mật khẩu hoặc khôi phục tài khoản.
-- Thiết bị hoặc môi trường truy cập có dấu hiệu bất thường.
-- Sắp thêm một phương tiện có thể đăng nhập không cần yếu tố hiện tại.
-- Người dùng yêu cầu xóa **phương tiện mạnh cuối cùng**.
-- Tài khoản có quyền đặc biệt hoặc đang thực hiện thao tác tài chính nhạy cảm.
+- The session was created long ago without evidence of sufficiently recent authentication.
+- The user recently changed their password or recovered the account.
+- The device or access environment shows anomalous signs.
+- About to add an authenticator capable of signing in without current factors.
+- The user requests removal of **the last strong authenticator**.
+- The account holds elevated privileges or is performing sensitive financial actions.
 
-**Không có một ngưỡng “5 phút” hay “15 phút” phù hợp mọi hệ thống.** Ngưỡng và phương thức step-up cần được lựa chọn theo rủi ro và mức bảo đảm mong muốn.
+**No single "5-minute" or "15-minute" threshold fits all systems.** Thresholds and step-up methods should be selected according to risk and desired assurance.
 
-## 6. Xác thực lại phải thật sự độc lập với phương tiện mới
+## 6. Reauthentication Must Be Truly Independent of the New Authenticator
 
-Ví dụ người dùng khai một số điện thoại mới để nhận OTP:
+Suppose a user enters a new phone number to receive OTPs:
 
-- Gửi mã đến số **mới** giúp kiểm chứng người yêu cầu **nhận được mã trên số mới**.
-- Nó **không chứng minh** người yêu cầu được quyền gắn số đó vào tài khoản hiện có.
+- Sending a code to the **new** number verifies that the requester **receives messages on the new number**.
+- It **does not prove** the requester is authorized to bind that number to the existing account.
 
-Nếu dịch vụ chỉ gửi OTP đến số mới rồi coi mã đúng là đủ để thay số recovery, đối thủ có thể gắn số của mình vào tài khoản có phiên bị chiếm.
+If the service simply sends an OTP to the new number and treats a matching code as sufficient to replace the recovery number, an adversary can attach their own number to a hijacked session.
 
-Cần tách hai bước:
+Separate the two steps:
 
-1. **Quyền thay đổi tài khoản:** xác thực lại/chứng minh quyền quản lý bằng nguồn đã được tin trước.
-2. **Quyền kiểm soát kênh mới:** xác minh số hoặc authenticator mới qua cơ chế tương ứng.
+1. **Authority to modify the account:** reauthenticate/prove management authority via a previously trusted source.
+2. **Control of the new channel:** verify the new number or authenticator through its corresponding mechanism.
 
-Tương tự, quét một QR TOTP mới và nhập mã đúng chứng minh có người đang giữ secret mới. **Nó không tự chứng minh người đó là chủ tài khoản** nếu bước tạo QR đã được cấp cho sai người.
+Similarly, scanning a new TOTP QR code and entering a valid code proves someone holds the new secret. **It does not prove that person is the account owner** if the QR generation step was served to the wrong person.
 
-### Step-up cũng có giới hạn
+### Step-Up Also Has Limits
 
-Yêu cầu một OTP bổ sung có thể không chặn được đối thủ nếu chính họ đã chiếm cả mật khẩu, OTP hoặc thiết bị. Các chính sách cho tài khoản có rủi ro cao nên cân nhắc phương thức **chống phishing** và bảo vệ thiết bị/phiên, cùng giám sát và thông báo.
+Requiring an extra OTP may not stop an adversary who has already compromised the password, OTP, or device. Policies for high-risk accounts should consider **phishing-resistant** methods and device/session protection, alongside monitoring and alerts.
 
-Điểm mấu chốt là **mức bảo đảm của bước thêm phương tiện không được thấp hơn mức mà tài khoản cần duy trì một cách không kiểm soát**.
+The key point is that **the assurance level of adding an authenticator must not be lower than the level the account must maintain without proper checks**.
 
-## 7. Thiết kế một enrollment challenge có ngữ cảnh bất biến
+## 7. Designing an Enrollment Challenge with Immutable Context
 
-Mỗi yêu cầu đăng ký nên có một định danh/challenge đủ khó đoán và được sinh bằng nguồn ngẫu nhiên mật mã phù hợp. Dịch vụ quản lý **trạng thái phía server**, không chỉ gửi thông tin xuống giao diện.
+Each enrollment request should have an unpredictable identifier/challenge generated by a suitable cryptographic random source. The service manages **server-side state**, rather than merely sending details to the UI.
 
-Ví dụ bản ghi logic:
+Example logical record:
 
 ```yaml
-# Minh họa dữ liệu nội bộ, không phải schema chuẩn của sản phẩm.
+# Illustrative internal data, NOT a standard product schema.
 enrollment_ref: "enr-example-2048"
 account_ref: "acct-042"
 session_ref: "sess-017"
@@ -183,181 +183,181 @@ reauthentication_satisfied: true
 proof_verified: false
 ```
 
-Các tham chiếu trong ví dụ **chỉ để mô tả quan hệ**. Trong hệ thống thật, challenge bí mật/ngẫu nhiên phải được tạo an toàn; `enrollment_ref` công khai không nên bị coi là đủ để hoàn tất đăng ký.
+References in this example **only illustrate relationships**. In real systems, the secret/random challenge must be securely generated; a public `enrollment_ref` should not be treated as sufficient to complete enrollment.
 
-Một yêu cầu đăng ký cần được kiểm chứng cùng lúc với:
+An enrollment request must be verified simultaneously against:
 
-- **account_ref:** do dịch vụ xác định từ ngữ cảnh xác thực đáng tin, không mặc định theo trường người dùng gửi.
-- **session_ref:** liên kết với phiên hợp lệ hoặc bằng chứng reauthentication cụ thể.
-- **purpose:** chỉ dùng cho hành động thêm yếu tố được cấp phép; không tái sử dụng cho hành động khác.
-- **factor_type:** loại authenticator dự định đăng ký để chọn giao thức kiểm chứng đúng.
-- **created_at/expires_at:** giới hạn thời gian, không phụ thuộc đồng hồ trên trình duyệt.
-- **status:** trạng thái chưa dùng, đã hoàn tất, hủy hoặc hết hạn.
-- **policy context:** mức xác thực và quyền đã được dịch vụ xác minh.
-- **proof state:** phương tiện mới đã chứng minh kiểm soát đúng cách chưa.
+- **account_ref:** determined by the service from a trusted authentication context, never defaulted from a user-submitted field.
+- **session_ref:** tied to a valid session or specific reauthentication proof.
+- **purpose:** used solely for the authorized factor-addition action; never reused for other actions.
+- **factor_type:** intended authenticator type to select the right verification protocol.
+- **created_at/expires_at:** time-bounded, independent of browser clocks.
+- **status:** unused, completed, cancelled, or expired state.
+- **policy context:** service-verified authentication level and permissions.
+- **proof state:** whether the new authenticator has properly proven control.
 
-Nếu giao diện cho phép chuyển từ tài khoản A sang B giữa lúc đăng ký, dịch vụ phải **hủy hoặc xác minh lại** ngữ cảnh; không đem một challenge của A hoàn tất cho B.
+If the UI permits switching from account A to B mid-enrollment, the service must **cancel or re-verify** the context; never take a challenge from A and complete it for B.
 
-### Không chỉ dựa vào việc có token chống CSRF
+### Do Not Rely Only on Having a CSRF Token
 
-Token chống giả mạo yêu cầu chéo (CSRF) có giá trị quan trọng, nhưng **không thay thế account/session binding, xác thực lại hoặc proof-of-possession**. Một yêu cầu có CSRF token hợp lệ vẫn có thể bị lạm dụng nếu phiên đã bị chiếm hoặc backend tin `account_id` tùy ý.
+Cross-Site Request Forgery (CSRF) tokens are valuable, yet **they do not replace account/session binding, reauthentication, or proof-of-possession**. A request carrying a valid CSRF token can still be abused if the session is hijacked or the backend trusts an arbitrary `account_id`.
 
-Ngược lại, challenge mật mã đúng cũng không tự giải quyết mọi rủi ro CSRF nếu giao diện cho phép bắt đầu/sửa trạng thái tài khoản qua yêu cầu ngoài ý muốn. Hai lớp kiểm soát cần phối hợp.
+Conversely, a valid cryptographic challenge alone does not solve all CSRF risks if the UI allows initiating/altering account state via unintended requests. Both layers of defense must work together.
 
-## 8. Quy trình đăng ký an toàn từng bước
+## 8. Step-by-Step Secure Enrollment Flow
 
-Có thể chia thành **khởi tạo → kiểm chứng → kích hoạt**, không đánh dấu yếu tố hoạt động ngay khi người dùng bấm “Thêm”.
+This can be divided into **initiate -> verify -> activate**, never marking a factor active the moment the user clicks "Add."
 
 ```mermaid
 sequenceDiagram
-    participant U as Chủ tài khoản
-    participant C as Trình duyệt / ứng dụng
-    participant S as Dịch vụ tài khoản
-    participant A as Authenticator mới
-    U->>C: Chọn thêm phương tiện
-    C->>S: Yêu cầu bắt đầu đăng ký
-    S->>S: Kiểm phiên, account, quyền và độ mới
-    alt Cần reauthentication
-        S-->>C: Yêu cầu xác thực lại
-        U->>C: Hoàn tất bằng phương tiện đang được tin
-        C->>S: Bằng chứng xác thực lại
-        S->>S: Kiểm chứng và cập nhật ngữ cảnh
+    participant U as Account Owner
+    participant C as Browser / App
+    participant S as Account Service
+    participant A as New Authenticator
+    U->>C: Select add authenticator
+    C->>S: Request to start enrollment
+    S->>S: Check session, account, permissions, and recency
+    alt Reauthentication needed
+        S-->>C: Prompt for reauthentication
+        U->>C: Complete with currently trusted authenticator
+        C->>S: Reauthentication proof
+        S->>S: Verify and update context
     end
-    S->>S: Tạo challenge gắn account/session/purpose
-    S-->>C: Thông số đăng ký cho đúng ngữ cảnh
-    C->>A: Yêu cầu tạo bằng chứng trên phương tiện mới
-    A-->>C: Bằng chứng đăng ký
-    C->>S: Hoàn tất đăng ký cho challenge
-    S->>S: Kiểm bằng chứng + chính sách + trạng thái
-    S->>S: Kích hoạt credential nguyên tử
-    S-->>C: Xác nhận thành công
-    S-->>U: Thông báo qua kênh tin cậy đã đăng ký
+    S->>S: Create challenge bound to account/session/purpose
+    S-->>C: Registration parameters for exact context
+    C->>A: Request proof creation on new authenticator
+    A-->>C: Registration proof
+    C->>S: Complete enrollment for challenge
+    S->>S: Verify proof + policy + state
+    S->>S: Atomically activate credential
+    S-->>C: Confirm success
+    S-->>U: Notify via pre-registered trusted channel
 ```
 
-### Bước 1 — Bắt đầu trong phiên đáng tin
+### Step 1 — Start in a Trusted Session
 
-Dịch vụ xác định tài khoản từ **phiên đã được xác thực**. Nếu ứng dụng hỗ trợ chuyển tài khoản, mỗi yêu cầu phải chỉ rõ ngữ cảnh hiện tại một cách được server xác minh.
+The service identifies the account from **an authenticated session**. If the application supports account switching, every request must explicitly specify the current context in a server-verified manner.
 
-Nếu nhân viên hỗ trợ được phép đăng ký thay cho người khác, đó là **quy trình quản trị được ủy quyền** với quyền, phê duyệt và audit riêng; không được trộn với thao tác “người dùng tự thêm yếu tố”.
+If support staff are authorized to enroll on behalf of others, that is a **delegated administrative workflow** with distinct permissions, approvals, and auditing; never mix it with "user self-adding a factor."
 
-### Bước 2 — Thực hiện step-up nếu chính sách yêu cầu
+### Step 2 — Perform Step-Up If Policy Requires
 
-Kiểm tra thời điểm và độ mạnh của lần xác thực gần nhất; nếu chưa đủ thì yêu cầu xác thực lại bằng phương thức được tin trước, không tự nâng độ bảo đảm chỉ vì người dùng có session.
+Check the timestamp and strength of the latest authentication; if insufficient, require reauthentication using a previously trusted method instead of inflating assurance solely because the user has a session.
 
-### Bước 3 — Tạo yêu cầu có hạn
+### Step 3 — Create a Time-Limited Request
 
-Dịch vụ phát một challenge mới, không thể đoán, có thời hạn và liên kết với tài khoản/phiên/mục đích. Khi hủy phiên, đổi tài khoản hoặc hết hạn thì yêu cầu phải mất hiệu lực.
+The service issues a fresh, unpredictable, time-bounded challenge linked to the account/session/purpose. Upon session termination, account switch, or expiration, the request must become invalid.
 
-### Bước 4 — Chứng minh quyền kiểm soát phương tiện mới
+### Step 4 — Prove Control of the New Authenticator
 
-Đây là bước riêng theo từng loại: chữ ký/attestation-registration data ở WebAuthn, mã TOTP sinh từ secret mới, hoặc mã xác nhận gửi tới số điện thoại được khai.
+This step varies by type: signature/attestation registration data in WebAuthn, a TOTP code generated from the new secret, or a confirmation code sent to the declared phone number.
 
-### Bước 5 — Kiểm chứng và ghi trạng thái
+### Step 5 — Verify and Write State
 
-Dịch vụ kiểm **lại** phiên, challenge, quyền, trạng thái tài khoản và bằng chứng; chỉ sau đó mới chuyển phương tiện sang `ACTIVE`.
+The service **re-checks** session, challenge, permissions, account state, and proof; only then does it transition the authenticator to `ACTIVE`.
 
-### Bước 6 — Cảnh báo và quản lý vòng đời
+### Step 6 — Alert and Lifecycle Management
 
-Ghi sự kiện audit, thông báo trên kênh đã tin trước và cung cấp khả năng xem/thu hồi phương tiện. Nếu phát hiện đăng ký trái phép, cần đánh giá cả các phiên hiện có.
+Record an audit event, notify on a pre-trusted channel, and provide the ability to view/revoke authenticators. If unauthorized enrollment is detected, existing sessions must also be evaluated.
 
-## 9. Cơ chế kiểm chứng theo từng loại phương tiện
+## 9. Verification Mechanisms by Authenticator Type
 
-Không có một bước “kiểm tra OTP” chung cho mọi authenticator. Mỗi loại cần giao thức và bằng chứng tương ứng.
+There is no single generic "check OTP" step for all authenticators. Each type requires its corresponding protocol and proof.
 
-### 9.1. WebAuthn / passkey / khóa bảo mật
+### 9.1. WebAuthn / Passkey / Security Key
 
-Trong đăng ký WebAuthn, dịch vụ tạo các tùy chọn đăng ký cho **đúng relying party (RP) và tài khoản**. Authenticator tạo credential mới và trả dữ liệu đăng ký; dịch vụ kiểm tra các thuộc tính theo yêu cầu của giao thức và chính sách.
+In WebAuthn registration, the service generates registration options for **the exact relying party (RP) and account**. The authenticator creates a new credential and returns registration data; the service validates properties per protocol and policy requirements.
 
-Những kiểm tra quan trọng có thể bao gồm:
+Important checks may include:
 
-- `clientDataJSON.type` là hành động đăng ký thích hợp (ví dụ `webauthn.create`).
-- Challenge phản hồi trùng challenge do dịch vụ phát hành cho **ngữ cảnh đang chờ**.
-- Origin và RP ID phù hợp cấu hình relying party; giá trị hash/thuộc tính liên quan được kiểm tra đúng.
-- Dữ liệu authenticator/credential và khóa công khai hợp lệ, thuật toán được chấp nhận.
-- User presence/user verification đáp ứng chính sách **khi được yêu cầu**.
-- Attestation/metadata được xử lý theo chính sách, **không mặc định bắt buộc hoặc chứng minh thiết bị thuộc doanh nghiệp**.
-- Credential ID không bị gắn nhầm, trùng lặp ngoài chính sách hoặc thuộc một tài khoản khác mà không có quy trình được thiết kế rõ.
+- `clientDataJSON.type` matches the expected registration ceremony (e.g., `webauthn.create`).
+- Returned challenge matches the challenge issued by the service for the **pending context**.
+- Origin and RP ID match the relying party configuration; related hashes/attributes are properly checked.
+- Authenticator/credential data and public key are valid, using an accepted algorithm.
+- User presence/user verification satisfies policy **when required**.
+- Attestation/metadata is handled per policy, **not assumed mandatory or proof of enterprise device ownership**.
+- Credential ID is not misbound, duplicated outside policy, or owned by another account without an explicitly designed workflow.
 
-**Lưu ý:** tham số `user.id` và tên hiển thị được cung cấp trong tùy chọn đăng ký không thể tự mình là bằng chứng về quyền quản lý tài khoản. **Tài khoản được gắn credential phải do server quyết định từ enrollment context hợp lệ**.
+**Note:** the `user.id` and display name supplied in registration options cannot by themselves serve as proof of account management authority. **The account receiving the credential must be decided by the server from a valid enrollment context.**
 
-Một thông điệp WebAuthn hợp lệ về chữ ký/giao thức chưa chắc chứng minh chủ tài khoản đã **cố ý** thêm phương tiện trong trường hợp phiên bị chiếm. Vì vậy WebAuthn registration vẫn cần xác thực lại và quản trị vòng đời.
+A cryptographically/protocol-valid WebAuthn message does not necessarily prove the account holder **intended** to add the authenticator if a session was hijacked. Hence WebAuthn registration still needs reauthentication and lifecycle governance.
 
-### 9.2. Ứng dụng TOTP
+### 9.2. TOTP Apps
 
-Thông thường dịch vụ sinh một secret mới và cung cấp cho authenticator qua quá trình cấp phát được bảo vệ (có thể ở dạng QR). Sau khi người dùng nhập mã hợp lệ từ ứng dụng:
+Typically, the service generates a new secret and delivers it to the authenticator via a protected provisioning flow (possibly as a QR code). After the user enters a valid code from the app:
 
-1. Dịch vụ xác minh mã bằng **secret đang chờ**.
-2. Đối chiếu challenge và phiên, không dùng secret đang chờ của tài khoản khác.
-3. Bảo đảm lần xác nhận chỉ có hiệu lực cho yêu cầu chưa hết hạn.
-4. Chuyển credential từ `PENDING` sang `ACTIVE`; không kích hoạt từ lúc mới tạo QR.
-5. Không cho dùng lại cùng bằng chứng theo chính sách một lần, đồng thời giới hạn thử.
-6. Xóa/thu hồi secret chưa hoàn tất khi hết hạn hoặc bị hủy.
+1. The service verifies the code against the **pending secret**.
+2. Cross-checks challenge and session; never uses another account's pending secret.
+3. Ensures confirmation is valid only for an unexpired request.
+4. Transitions the credential from `PENDING` to `ACTIVE`; never activates immediately upon QR generation.
+5. Disallows reuse of the same proof per single-use policy while enforcing attempt limits.
+6. Deletes/revokes incomplete secrets upon expiration or cancellation.
 
-**QR TOTP chứa bí mật cấp phát**, không phải một hình ảnh hướng dẫn vô hại. Không lưu ảnh QR/secret trong log, ticket hỗ trợ hoặc telemetry, và không gắn cùng secret cho mọi người dùng.
+**A TOTP QR code contains a provisioning secret**, not a harmless instructional graphic. Never save QR images/secrets in logs, support tickets, or telemetry, and never assign the same secret to multiple users.
 
-### 9.3. Số điện thoại nhận mã
+### 9.3. Phone Numbers Receiving Codes
 
-Người dùng khai một số mới; dịch vụ gửi mã đến số ấy. Khi mã đúng, dịch vụ có bằng chứng rằng người đăng ký **nhận được thông điệp qua số được khai tại thời điểm kiểm tra**, trong giới hạn của kênh.
+The user enters a new number; the service sends a code to it. When the code is right, the service has proof that the enrollee **received a message via the declared number at the time of check**, within the channel's limitations.
 
-Nó **không chứng minh**:
+It **does not prove**:
 
-- Chủ tài khoản hiện tại là người đã yêu cầu thêm số.
-- Số không bị SIM swap hoặc chuyển tiếp.
-- Người nhận tin có danh tính pháp lý như chủ tài khoản.
-- SMS đã trở thành phương thức chống phishing.
+- The current account owner is the one who requested adding the number.
+- The number has not been SIM swapped or forwarded.
+- The recipient has the same legal identity as the account owner.
+- SMS has become a phishing-resistant method.
 
-Vì thế phải kiểm tra quyền quản lý tài khoản **trước và độc lập với** xác nhận số mới. Cần giới hạn thời hạn, lượt thử, gửi lại và bảo vệ thao tác đổi số phục hồi.
+Therefore, account management authority must be checked **before and independently of** confirming the new number. Enforce expiration, attempt limits, resend limits, and protect recovery number changes.
 
-### 9.4. Phương thức push
+### 9.4. Push Methods
 
-Đăng ký ứng dụng push thường phải tạo **liên kết giữa tài khoản và một ứng dụng/thiết bị cụ thể**, sử dụng credential hoặc cơ chế phản hồi được bảo vệ. Chỉ biết push token hoặc nhận được một thông báo không nhất thiết là bằng chứng đủ mạnh về quyền kiểm soát thiết bị.
+Push app enrollment typically must create **a link between an account and a specific app/device**, using a protected credential or response mechanism. Merely knowing a push token or receiving a notification is not necessarily strong proof of device control.
 
-Cần xác minh **phương tiện phản hồi chính là phương tiện đang được đăng ký**, bảo vệ luồng ghép cặp, chống phát lại và kiểm soát rủi ro khi có thiết bị bị mất.
+Verify that **the responding device is the exact device being enrolled**, protect the pairing flow, prevent replay, and control risks when a device is lost.
 
-## 10. Trạng thái của quá trình đăng ký và credential
+## 10. Enrollment Request State vs. Credential State
 
-Nên tách **trạng thái một yêu cầu đăng ký** khỏi **trạng thái một credential**.
+Separate **the state of an enrollment request** from **the state of a credential**.
 
-### Trạng thái yêu cầu đăng ký
+### Enrollment Request States
 
-| Trạng thái | Ý nghĩa | Có thể dùng để đăng nhập không? |
+| State | Meaning | Usable for Sign-In? |
 | --- | --- | --- |
-| `PENDING` | Đã bắt đầu, chờ bằng chứng | Chưa |
-| `PROOF_VERIFIED` | Bằng chứng từ phương tiện mới đạt, chưa hoàn tất mọi điều kiện | Chưa |
-| `COMPLETED` | Đã kiểm tra chính sách và hoàn tất liên kết | Chỉ nếu credential đã ACTIVE |
-| `EXPIRED` | Quá thời hạn | Không |
-| `CANCELLED` | Người dùng/dịch vụ hủy | Không |
-| `REJECTED` | Không đáp ứng điều kiện | Không |
+| `PENDING` | Started, awaiting proof | Not yet |
+| `PROOF_VERIFIED` | Proof from new authenticator passed; other conditions not yet complete | Not yet |
+| `COMPLETED` | Policy checked and binding finalized | Only once credential is ACTIVE |
+| `EXPIRED` | Past time limit | No |
+| `CANCELLED` | Cancelled by user/service | No |
+| `REJECTED` | Failed conditions | No |
 
-### Trạng thái credential
+### Credential States
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `PENDING` | Chưa được phép dùng như authenticator đăng nhập |
-| `ACTIVE` | Được dịch vụ chấp nhận theo chính sách hiện hành |
-| `SUSPENDED` | Bị tạm dừng khi cần xác minh hoặc điều tra |
-| `REVOKED` | Không còn được verifier chấp nhận |
-| `REPLACED` | Đã được thay thế theo quy trình, không tự vẫn còn quyền |
+| `PENDING` | Not yet allowed to serve as a sign-in authenticator |
+| `ACTIVE` | Accepted by the service under current policy |
+| `SUSPENDED` | Paused pending verification or investigation |
+| `REVOKED` | No longer accepted by the verifier |
+| `REPLACED` | Replaced via workflow; no longer retains implicit rights |
 
-Việc tách hai tập trạng thái tránh sai lầm “đã nhận phản hồi đăng ký = authenticator đang hoạt động”. Một yêu cầu có thể xác minh được phương tiện nhưng **thất bại khi tái kiểm tra phiên hoặc quyền**; trong trường hợp đó không được kích hoạt credential.
+Separating these two state sets avoids the mistake "registration response received = authenticator active." A request might verify the authenticator yet **fail when re-checking session or permissions**; in that case, the credential must not be activated.
 
-### Vì sao cần cập nhật nguyên tử?
+### Why Are Atomic Updates Necessary?
 
-Hai yêu cầu hoàn tất đồng thời có thể cùng dùng một challenge, hoặc một request thu hồi chạy đúng lúc request kích hoạt. Hệ thống cần bảo đảm:
+Two concurrent completion requests might target the same challenge, or a revocation request might run right during an activation request. The system must ensure:
 
-- Challenge chỉ được hoàn tất **một lần**.
-- Credential không bị gắn với hai tài khoản ngoài mô hình hỗ trợ rõ ràng.
-- Hành động thu hồi/khóa không bị một request đăng ký cũ vô tình ghi đè.
-- Giao diện chỉ báo thành công sau khi trạng thái quan trọng đã được lưu chắc chắn.
+- A challenge can be completed **only once**.
+- A credential cannot be bound to two accounts outside an explicitly supported model.
+- Revocation/lock actions cannot be accidentally overwritten by a stale enrollment request.
+- The UI reports success only after critical state is durably persisted.
 
-Các kiểm soát này thường đòi hỏi transaction, compare-and-swap hoặc điều kiện cập nhật dữ liệu tương đương ở phía dịch vụ, chứ không chỉ thêm một cờ frontend.
+These controls typically require server-side transactions, compare-and-swap, or equivalent conditional data updates—not just a frontend flag.
 
-## 11. Một chính sách minh họa có thể đọc và kiểm tra
+## 11. An Illustrative Policy That Can Be Read and Tested
 
-Ví dụ mô hình chính sách cho **tự thêm yếu tố vào tài khoản đã tồn tại**:
+Example policy model for **self-adding a factor to an existing account**:
 
 ```yaml
-# Dữ liệu minh họa; KHÔNG phải cú pháp cấu hình chuẩn của nhà cung cấp.
+# Illustrative data; NOT standard vendor configuration syntax.
 operation: add_authenticator
 requester:
   authenticated_session_required: true
@@ -382,16 +382,16 @@ controls:
   audit_enrollment_outcome: true
 ```
 
-**`challenge_lifetime_seconds: 300` chỉ là ví dụ thiết kế**, không phải mức TTL bắt buộc theo chuẩn cho mọi authenticator. Hệ thống thực tế cần chọn hạn và phương thức reauthentication theo rủi ro, giao thức, khả năng tiếp cận và chính sách nội bộ.
+**`challenge_lifetime_seconds: 300` is purely a design example**, not a standard-mandated TTL for all authenticators. Real systems must select lifetimes and reauthentication methods based on risk, protocol, accessibility, and internal policy.
 
-Bảng này cũng **không thể thay thế mã kiểm chứng giao thức**: WebAuthn, TOTP và số điện thoại đều phải được xác minh bằng cơ chế riêng.
+This table also **cannot replace protocol verification code**: WebAuthn, TOTP, and phone numbers must each be verified by their own dedicated mechanisms.
 
-## 12. Pseudocode cho dịch vụ quản lý đăng ký
+## 12. Pseudocode for an Enrollment Management Service
 
-Mục đích của pseudocode là làm rõ thứ tự điều kiện bảo mật, không cung cấp một sản phẩm hoàn chỉnh:
+This pseudocode clarifies the order of security conditions, rather than providing a production implementation:
 
 ```text
-BẮT ĐẦU_ĐĂNG_KÝ(session, requested_factor_type):
+START_ENROLLMENT(session, requested_factor_type):
     context = VERIFY_SESSION_ON_SERVER(session)
     REQUIRE context.authenticated
     REQUIRE context.account.active
@@ -410,7 +410,7 @@ BẮT ĐẦU_ĐĂNG_KÝ(session, requested_factor_type):
     RETURN ONLY_THE_REGISTRATION_OPTIONS_NEEDED(enrollment)
 
 
-HOÀN_TẤT_ĐĂNG_KÝ(session, enrollment_ref, proof):
+COMPLETE_ENROLLMENT(session, enrollment_ref, proof):
     context = VERIFY_SESSION_ON_SERVER(session)
     REQUIRE context.authenticated
 
@@ -433,260 +433,260 @@ HOÀN_TẤT_ĐĂNG_KÝ(session, enrollment_ref, proof):
     RETURN RESULT
 ```
 
-**Không dùng `account_id` trong request body để thay thế `context.account.id`.** Nếu API phục vụ quản trị viên đăng ký thay cho người khác, nó phải có **một nhánh ủy quyền riêng** và kiểm tra người thao tác lẫn tài khoản đích.
+**Never use an `account_id` from the request body to override `context.account.id`.** If an API allows administrators to enroll on someone else's behalf, it must have **a separate authorization branch** verifying both the operator and the target account.
 
-Trong triển khai thật, việc xác minh bằng chứng có thể diễn ra trước transaction, nhưng **phải tái kiểm tra các điều kiện trạng thái liên quan tại thời điểm commit** để ngăn race. Không đưa thao tác mạng lâu dài vào transaction một cách tùy tiện; thiết kế cần phù hợp kho dữ liệu và giao thức.
+In real implementations, proof verification may occur before the database transaction, provided **relevant state conditions are re-checked at commit time** to prevent races. Avoid holding long network calls inside database transactions arbitrarily; design to fit the data store and protocol.
 
-## 13. Những đường tấn công cần kiểm soát
+## 13. Attack Vectors to Control
 
-### 13.1. Gắn nhầm yếu tố giữa hai tài khoản (*account mix-up*)
+### 13.1. Account Mix-Up
 
-Kịch bản:
+Scenario:
 
-1. Người dùng đang đăng nhập tài khoản A và bắt đầu đăng ký.
-2. Trình duyệt chuyển sang tài khoản B, hoặc có hai tab dùng hai tài khoản.
-3. Client hoàn tất challenge của A nhưng gửi `account_id=B`.
-4. Nếu server tin trường B thay vì enrollment context, credential có thể bị gắn nhầm.
+1. The user is signed into account A and starts enrollment.
+2. The browser switches to account B, or two tabs hold two accounts.
+3. The client completes A's challenge but submits `account_id=B`.
+4. If the server trusts field B instead of the enrollment context, the credential can be bound to the wrong account.
 
-**Kiểm soát:** account binding xác lập ở phía server, challenge không dùng chéo tài khoản, xác minh lại phiên lúc hoàn tất và vô hiệu hóa yêu cầu khi ngữ cảnh tài khoản thay đổi.
+**Controls:** establish account binding server-side, disallow cross-account challenges, re-verify the session on completion, and invalidate requests when account context changes.
 
-### 13.2. Chiếm phiên (*session hijacking*)
+### 13.2. Session Hijacking
 
-Một cookie/token phiên bị đánh cắp có thể giúp kẻ tấn công truy cập giao diện quản lý MFA. Chỉ yêu cầu “đã đăng nhập” không đủ nếu hành động thêm yếu tố được bảo vệ ở mức cao hơn.
+A stolen session cookie/token can give an attacker access to the MFA management UI. Requiring only "signed in" is insufficient if adding factors should be protected at a higher bar.
 
-**Kiểm soát:** reauthentication/step-up, bảo vệ session cookie/token, giới hạn rủi ro phiên, cảnh báo độc lập và thu hồi khi phát hiện bất thường.
+**Controls:** reauthentication/step-up, session cookie/token protection, session risk limits, independent alerts, and revocation upon anomaly detection.
 
-**Giới hạn:** step-up không giải quyết triệt để khi đối thủ còn kiểm soát cả authenticator hoặc thiết bị; cần phòng thủ nhiều lớp.
+**Limitation:** step-up does not completely solve cases where the adversary also controls the authenticator or device; defense in depth is required.
 
-### 13.3. Cố định phiên và liên kết sai phiên (*session fixation/binding failure*)
+### 13.3. Session Fixation / Binding Failure
 
-Nếu một định danh phiên không được thay đổi, bảo vệ hoặc quản lý đúng tại mốc đăng nhập/nâng cấp xác thực, kẻ tấn công có thể lợi dụng phiên được biết trước hoặc kết quả step-up bị gắn sai ngữ cảnh.
+If a session identifier is not rotated, protected, or managed properly upon login/authentication elevation, an attacker may exploit a pre-known session or misbound step-up state.
 
-**Kiểm soát:** quản lý vòng đời session an toàn (bao gồm xoay session ID ở mốc nhạy cảm khi phù hợp), ràng buộc thông tin xác thực lại đúng phiên và không để challenge cũ tự áp dụng cho phiên mới.
+**Controls:** secure session lifecycle management (including rotating session IDs at sensitive boundaries when appropriate), binding reauthentication state to the exact session, and preventing old challenges from applying to new sessions.
 
-### 13.4. CSRF và khởi tạo ngoài ý muốn
+### 13.4. CSRF and Unintended Initiation
 
-Một website khác có thể tìm cách khiến trình duyệt của người dùng đã đăng nhập gửi yêu cầu thay đổi thông tin tài khoản.
+Another website might attempt to make a logged-in user's browser send requests altering account settings.
 
-**Kiểm soát:** bảo vệ CSRF phù hợp, cookie attributes, kiểm tra nguồn yêu cầu theo kiến trúc và **step-up cho hành động thêm yếu tố**. CSRF token đơn lẻ không đủ khi phiên hoặc ứng dụng đã bị chiếm.
+**Controls:** appropriate CSRF defenses, cookie attributes, architectural origin checks, and **step-up for factor addition**. A CSRF token alone is insufficient once the session or app is compromised.
 
-### 13.5. Phát lại challenge hoặc phản hồi
+### 13.5. Challenge or Response Replay
 
-Một kết quả đăng ký từng hợp lệ bị gửi lại sau khi challenge đã hoàn tất, hết hạn hoặc hủy.
+A previously valid enrollment response is re-submitted after the challenge has already completed, expired, or been cancelled.
 
-**Kiểm soát:** challenge mới đủ ngẫu nhiên, có hạn, gắn phiên/mục đích, **dùng một lần**, cập nhật trạng thái nhất quán. Với WebAuthn phải kiểm tra challenge/origin/RP đúng giao thức.
+**Controls:** fresh, sufficiently random, expiring, session/purpose-bound, **single-use** challenges with consistent state updates. For WebAuthn, validate challenge/origin/RP strictly per protocol.
 
-### 13.6. Kích hoạt yếu tố chưa chứng minh kiểm soát
+### 13.6. Activating a Factor Without Proving Control
 
-Hệ thống lưu TOTP secret hoặc số điện thoại là `ACTIVE` ngay khi người dùng bấm “Thêm”, chưa nhận mã xác nhận hợp lệ.
+The system stores a TOTP secret or phone number as `ACTIVE` as soon as the user clicks "Add," before receiving a valid verification code.
 
-**Kiểm soát:** tách `PENDING` khỏi `ACTIVE`, buộc kiểm chứng phương tiện mới và tự động dọn bản ghi chờ đã hết hạn.
+**Controls:** separate `PENDING` from `ACTIVE`, enforce proof of the new authenticator, and automatically clean up expired pending records.
 
-### 13.7. Đường khôi phục vượt qua yêu cầu phiên hợp lệ
+### 13.7. Recovery Paths Bypassing Valid Session Requirements
 
-Người gọi hỗ trợ chỉ cung cấp tên, ngày sinh và yêu cầu xóa tất cả MFA rồi thêm phương tiện mới.
+A support caller provides only a name and date of birth and asks to remove all MFA and add a new device.
 
-**Kiểm soát:** quy trình account recovery được ủy quyền, xác minh danh tính phù hợp mức rủi ro, phân quyền nhân viên, phê duyệt bổ sung khi cần, thông báo và audit; không lấy thông tin công khai làm bằng chứng duy nhất.
+**Controls:** authorized account recovery workflow, risk-appropriate identity verification, staff separation of duties, additional approval when needed, notifications, and auditing; never use public information as sole proof.
 
-## 14. Khi có nhiều tab, nhiều thiết bị hoặc nhiều lần gửi yêu cầu
+## 14. Handling Multiple Tabs, Multiple Devices, or Multiple Submissions
 
-Trường hợp thực tế:
+Real-world edge cases:
 
-- Tab 1 bắt đầu đăng ký passkey trên tài khoản A.
-- Tab 2 bắt đầu đăng ký một phương tiện khác.
-- Tab 1 hết hạn hoặc bị hủy sau khi người dùng đổi tài khoản.
-- Một notification hoặc kết quả từ authenticator tới muộn.
-- Người dùng bấm nút hoàn tất nhiều lần vì mạng chậm.
+- Tab 1 starts passkey enrollment on account A.
+- Tab 2 starts enrollment of another method.
+- Tab 1 expires or is cancelled after the user switches accounts.
+- A notification or authenticator response arrives late.
+- The user clicks complete multiple times due to slow networking.
 
-Chính sách nên định nghĩa rõ:
+Policy should explicitly define:
 
-1. Một tài khoản có thể có bao nhiêu yêu cầu đăng ký đang chờ?
-2. Các yêu cầu đồng thời có độc lập hay yêu cầu mới hủy yêu cầu cũ?
-3. Khi nào một phiên đổi tài khoản làm mất hiệu lực challenge?
-4. Retry cùng yêu cầu có **idempotent** không, và trả cùng kết quả an toàn hay từ chối?
-5. Lúc hoàn tất, quyền và trạng thái tài khoản có được kiểm tra lại không?
-6. Nếu cùng credential ID xuất hiện ở hai yêu cầu, dịch vụ xử lý theo chính sách nào?
+1. How many pending enrollment requests can one account have?
+2. Are concurrent requests independent, or does a new request cancel the older one?
+3. When does switching accounts in a session invalidate challenges?
+4. Are retries of the same request **idempotent** (returning a safe consistent response) or rejected?
+5. At completion time, are permissions and account state re-checked?
+6. If the same credential ID appears in two requests, how does policy resolve it?
 
-Không có một con số “tối đa một challenge toàn hệ thống” phù hợp mọi sản phẩm. Nhưng **ngữ cảnh không được mơ hồ**: kết quả từ yêu cầu A không được vô tình kích hoạt yếu tố của yêu cầu B.
+No single "maximum one challenge system-wide" limit fits every product. However, **context must never be ambiguous**: results from request A must never accidentally activate a factor for request B.
 
-### Bảo vệ chống đăng ký nhầm qua mã QR
+### Protecting Against Misbinding via QR Codes
 
-QR TOTP có thể được sao chụp và xem trên nhiều thiết bị. Chỉ người giữ secret mới có thể tạo mã, nhưng dịch vụ phải bảo đảm **đúng yêu cầu chờ** được xác nhận. Sau khi đăng ký xong, QR chứa secret không nên tiếp tục xuất hiện trong lịch sử truy cập hoặc log.
+TOTP QR codes can be screenshotted and viewed on multiple devices. Anyone holding the secret can generate codes, so the service must ensure **the exact pending request** is confirmed. After enrollment finishes, seed-bearing QR codes must not linger in access history or logs.
 
-Đối với WebAuthn, credential được tạo qua nghi thức đăng ký cho RP; vẫn cần kiểm tra **challenge của đúng enrollment** và trạng thái tài khoản ở thời điểm nhận kết quả.
+For WebAuthn, credentials are created via the RP registration ceremony; still verify **the challenge of the right enrollment** and account state when receiving the result.
 
-## 15. Đăng nhập liên kết và nhiều hệ thống tài khoản
+## 15. Federated Login and Multiple Account Systems
 
-Một ứng dụng doanh nghiệp có thể dùng **Identity Provider (IdP)** để xác thực, nhưng lưu cài đặt yếu tố tại dịch vụ riêng. Khi đó cần xác định:
+An enterprise application may rely on an **Identity Provider (IdP)** for authentication while storing factor settings in a dedicated service. In that case, clarify:
 
-- **Ai sở hữu đăng ký authenticator?** IdP, dịch vụ ứng dụng hay một nền tảng IAM tập trung?
-- **Danh tính ổn định là gì?** Sử dụng tham chiếu tài khoản được bảo đảm như subject ID kết hợp issuer phù hợp, không tùy tiện dùng email hiển thị.
-- **Ứng dụng có đủ thông tin về xác thực gần đây không?** Phiên ứng dụng còn hiệu lực không đồng nghĩa IdP vừa xác thực lại.
-- **Yêu cầu thêm yếu tố được khởi tạo và hoàn tất ở đâu?** Không chuyển tiếp một lời khẳng định chưa được kiểm tra thành quyền ghi credential.
-- **Khi tài khoản bị vô hiệu hóa ở IdP**, dịch vụ quản lý yếu tố có ngừng chấp nhận thay đổi không?
-- **Quản trị viên của tenant A** có thể vô tình ghi credential vào tenant B nếu thiếu phạm vi phân quyền không?
+- **Who owns authenticator enrollment?** The IdP, the application service, or a centralized IAM platform?
+- **What is the stable identity?** Use verified account references such as subject ID combined with the appropriate issuer, never arbitrarily relying on display email.
+- **Does the application have sufficient data on recent authentication?** An active application session does not mean the IdP just reauthenticated.
+- **Where are factor-addition requests initiated and completed?** Never forward an unverified assertion into credential write rights.
+- **When an account is disabled at the IdP**, does the factor management service stop accepting changes?
+- Could an **admin of tenant A** accidentally write credentials into tenant B if scoping is missing?
 
-Ví dụ cùng email `user@example.test` có thể xuất hiện trong hai tenant hoặc hai nhà cung cấp danh tính. **Email không đủ để thay thế định danh tài khoản đã được xác minh trong ngữ cảnh federation**.
+For example, the same email `user@example.test` might appear in two tenants or two identity providers. **Email cannot substitute for a verified account identifier in federated contexts.**
 
-Nếu dùng OIDC hoặc giao thức liên kết khác, dịch vụ phải xác minh token/assertion đúng cách theo giao thức: issuer, audience, thời hạn, tính toàn vẹn, và các điều kiện phù hợp. Sau đó vẫn cần **đánh giá chính sách enrollment**, không tự tin rằng “IdP đã đăng nhập” là quyền thêm yếu tố.
+When using OIDC or another federated protocol, the service must properly validate tokens/assertions per protocol: issuer, audience, expiration, integrity, and applicable conditions. Even then, **enrollment policy must still be evaluated**—never assume "IdP signed in" grants factor-addition rights.
 
-## 16. Thông báo, audit và khả năng thu hồi
+## 16. Notifications, Auditing, and Revocability
 
-Một khi credential mới được kích hoạt, người dùng nên có cách kiểm tra **những phương tiện nào đang gắn với tài khoản** và hành động khi có thay đổi không mong đợi.
+Once a new credential is activated, the user should have a way to review **which authenticators are bound to the account** and act when unexpected changes occur.
 
-### Cảnh báo qua kênh đã có từ trước
+### Alerts via Pre-Existing Channels
 
-Có thể thông báo:
+Notifications may include:
 
-- Loại sự kiện: thêm passkey, đăng ký TOTP, thay số phục hồi.
-- Thời điểm và ngữ cảnh vừa đủ để nhận ra hành động.
-- Cách kiểm tra trên ứng dụng/kênh chính thức nếu người dùng **không thực hiện**.
-- Hướng xử lý nhanh để khóa tài khoản hoặc báo cáo phương tiện lạ.
+- Event type: passkey added, TOTP enrolled, recovery number changed.
+- Timestamp and enough context to recognize the action.
+- How to check via the official app/channel if the user **did not perform it**.
+- Quick steps to lock the account or report an unfamiliar authenticator.
 
-**Không chỉ gửi thông báo đến kênh mới vừa thêm**: nếu kênh đó thuộc về đối thủ, chủ tài khoản thật có thể không được biết. Kênh đã tin trước cũng có thể bị chiếm, nên cảnh báo là một **lớp phát hiện**, không phải bằng chứng xác thực duy nhất.
+**Never send alerts solely to the newly added channel**: if that channel belongs to an adversary, the real owner might never find out. Pre-trusted channels can also be compromised, so alerts are a **detection layer**, not sole authentication proof.
 
-### Audit tối thiểu
+### Minimum Audit Logging
 
-| Sự kiện | Dữ liệu cần thiết ở mức tối thiểu |
+| Event | Minimum Required Data |
 | --- | --- |
-| Bắt đầu đăng ký | Account reference, session/challenge reference, loại phương tiện, thời điểm |
-| Reauthentication | Kết quả, độ mới/mức xác thực phù hợp, không lưu secret |
-| Kiểm chứng phương tiện mới | Loại bằng chứng đã kiểm, kết quả, nguyên nhân từ chối ở mức an toàn |
-| Kích hoạt credential | Credential reference, tài khoản đích, thời điểm, nguồn thao tác |
-| Hết hạn/hủy | Lý do trạng thái và challenge reference |
-| Thu hồi/thay thế | Credential reference, người/luồng thực hiện và phê duyệt nếu có |
-| Khôi phục | Kênh/procedure, quyết định, chủ thể phê duyệt và sự kiện liên quan |
+| Enrollment started | Account reference, session/challenge reference, authenticator type, timestamp |
+| Reauthentication | Outcome, recency/assurance level as appropriate, no secrets stored |
+| New authenticator verification | Proof type checked, outcome, safe rejection reason |
+| Credential activation | Credential reference, target account, timestamp, operation source |
+| Expiration/cancellation | Status reason and challenge reference |
+| Revocation/replacement | Credential reference, actor/flow, and approval if applicable |
+| Recovery | Channel/procedure, decision, approving subject, and related events |
 
-**Không lưu** mã OTP còn hiệu lực, TOTP seed, URI/QR có secret, khóa riêng, cookie phiên nguyên văn, recovery code hoặc dữ liệu sinh trắc học thô trong log.
+**Never store** live OTPs, TOTP seeds, secret-bearing URIs/QRs, private keys, raw session cookies, recovery codes, or raw biometric data in logs.
 
-Với WebAuthn, credential ID/khóa công khai có thể cần lưu cho xác minh; đó không phải khóa riêng. Tuy vậy metadata này vẫn liên quan tài khoản và cần kiểm soát quyền truy cập thích hợp.
+For WebAuthn, credential IDs/public keys may need storage for verification; they are not private keys. Still, such metadata ties to the account and requires appropriate access controls.
 
-## 17. Ma trận kiểm thử chức năng và an ninh
+## 17. Functional and Security Test Matrix
 
-Các ca kiểm thử chỉ áp dụng cho **tài khoản và môi trường được phép**, dùng phương tiện thử nghiệm; không thu thập OTP hoặc mã phục hồi của người khác.
+Test cases apply only to **authorized accounts and environments** using test authenticators; never collect other people's OTPs or recovery codes.
 
-| Ca | Tình huống | Kết quả mong đợi |
+| Case | Scenario | Expected Result |
 | --- | --- | --- |
-| T01 | Phiên hợp lệ, vừa xác thực lại, phương tiện mới hợp lệ | Đăng ký thành công cho đúng tài khoản |
-| T02 | Không có phiên đăng nhập | Không được bắt đầu hay hoàn tất self-enrollment |
-| T03 | Phiên hết hạn hoặc bị thu hồi | Không được kích hoạt credential |
-| T04 | Phiên đúng nhưng độ mới xác thực không đạt | Yêu cầu reauthentication/step-up |
-| T05 | Client tự thay `account_id` sang tài khoản khác | Không gắn yếu tố cho tài khoản khác |
-| T06 | Hoàn tất challenge của tài khoản A trong phiên B | Bị từ chối |
-| T07 | Challenge dùng cho thêm yếu tố được gửi vào thao tác khác | Bị từ chối sai mục đích |
-| T08 | Challenge hết hạn | Không còn khả năng kích hoạt |
-| T09 | Phản hồi đăng ký được gửi lại sau khi hoàn tất | Không tạo credential thứ hai hoặc kích hoạt lần nữa |
-| T10 | Hai request hoàn tất đồng thời | Chỉ một lần commit hợp lệ, trạng thái nhất quán |
-| T11 | Đăng ký TOTP nhưng chưa nhập mã xác nhận | Secret ở trạng thái chờ, chưa được phép đăng nhập |
-| T12 | TOTP mã sai nhiều lần | Bị giới hạn thử, không tự bật ACTIVE |
-| T13 | Số điện thoại mới nhận đúng OTP nhưng phiên không có quyền | Không gắn số vào tài khoản |
-| T14 | WebAuthn phản hồi có challenge khác | Từ chối theo giao thức |
-| T15 | WebAuthn phản hồi không đúng RP/origin | Từ chối theo giao thức |
-| T16 | Chính sách yêu cầu UV nhưng phản hồi không đạt | Không chấp nhận đăng ký theo chính sách |
-| T17 | Người dùng đổi tài khoản khi đang đăng ký | Challenge cũ không áp dụng sang tài khoản mới |
-| T18 | Người dùng đăng xuất rồi trình duyệt gửi kết quả muộn | Không kích hoạt credential |
-| T19 | Thêm authenticator thành công | Có audit và thông báo tới kênh tin cậy hiện có |
-| T20 | Thu hồi authenticator đã mất | Verifier không tiếp tục chấp nhận credential đó |
-| T21 | Helpdesk thử reset không đủ quyền/phê duyệt | Từ chối và lưu dấu vết kiểm toán |
-| T22 | Tài khoản bị khóa trong khi đăng ký | Không cho phép commit kích hoạt |
-| T23 | Hai tenant có cùng email hiển thị | Credential được ràng buộc đúng identity/tenant |
-| T24 | Recovery hợp lệ khi mất toàn bộ yếu tố | Chuyển qua thủ tục riêng, không bỏ qua tự phát chính sách |
+| T01 | Valid session, freshly reauthenticated, valid new authenticator | Enrolled successfully for the right account |
+| T02 | No active sign-in session | Cannot initiate or complete self-enrollment |
+| T03 | Expired or revoked session | Credential cannot be activated |
+| T04 | Valid session but insufficient auth recency | Prompts for reauthentication/step-up |
+| T05 | Client tampers with `account_id` to target another account | Factor not bound to the other account |
+| T06 | Completing account A's challenge inside session B | Rejected |
+| T07 | Challenge for adding a factor submitted to another operation | Rejected for wrong purpose |
+| T08 | Expired challenge | Can no longer activate |
+| T09 | Enrollment response replayed after completion | Does not create a second credential or re-activate |
+| T10 | Two concurrent completion requests | At most one valid commit; consistent state |
+| T11 | TOTP enrolled without entering verification code | Secret remains pending; cannot sign in |
+| T12 | Multiple wrong TOTP codes | Attempt-limited; does not auto-enable ACTIVE |
+| T13 | New phone receives valid OTP but session lacks authority | Number not bound to account |
+| T14 | WebAuthn response has mismatched challenge | Rejected per protocol |
+| T15 | WebAuthn response has wrong RP/origin | Rejected per protocol |
+| T16 | Policy requires UV but response lacks it | Enrollment rejected per policy |
+| T17 | User switches accounts mid-enrollment | Old challenge does not apply to new account |
+| T18 | User signs out and browser submits late response | Credential not activated |
+| T19 | Authenticator added successfully | Audited and notified to existing trusted channel |
+| T20 | Lost authenticator revoked | Verifier stops accepting that credential |
+| T21 | Helpdesk attempts reset without sufficient authority/approval | Rejected and audit trail recorded |
+| T22 | Account locked during enrollment | Commit/activation disallowed |
+| T23 | Two tenants share the same display email | Credential bound to the right identity/tenant |
+| T24 | Valid recovery when all factors are lost | Routed through dedicated procedure; no ad-hoc policy bypass |
 
-**Cách kiểm chứng:** đọc trạng thái credential và kết quả dịch vụ xác minh sau thao tác, không chỉ nhìn thông báo “đã thêm” trên giao diện. Cần thử cả các yêu cầu chạy trễ, bị lặp, bị thay đổi ngữ cảnh và trường hợp chưa hoàn tất proof-of-possession.
+**How to verify:** inspect credential state and verification service outcomes after the operation, rather than just looking at an "Added" banner in the UI. Test late arrivals, duplicates, context switches, and incomplete proof-of-possession cases.
 
-## 18. Tình huống thực tế: phát hiện một yếu tố bị gắn trái phép
+## 18. Real-World Scenario: Detecting an Unauthorized Bound Factor
 
-Một nhân viên nhận được thông báo “Passkey mới đã được thêm”, nhưng không đăng ký thiết bị nào.
+An employee receives a "New passkey added" notification, yet never enrolled any device.
 
-**Phân tích sơ bộ:**
+**Preliminary analysis:**
 
-1. Có thật một credential mới `ACTIVE`, hay chỉ là yêu cầu `PENDING`?
-2. Yêu cầu được khởi tạo từ phiên nào và trạng thái phiên hiện nay ra sao?
-3. Bước reauthentication đã được thực hiện bằng phương thức gì, tại thời điểm nào?
-4. Challenge đã được gắn với đúng tài khoản và loại phương tiện chưa?
-5. Có thay đổi đồng thời về email, số điện thoại, mật khẩu hoặc kênh recovery không?
-6. Có session/token khác hoặc hành động nghiệp vụ bất thường sau khi thêm yếu tố không?
+1. Is a new credential actually `ACTIVE`, or is it only a `PENDING` request?
+2. Which session initiated the request and what is that session's current state?
+3. How and when was the reauthentication step performed?
+4. Was the challenge bound to the exact account and authenticator type?
+5. Were there concurrent changes to email, phone number, password, or recovery channels?
+6. Are there other sessions/tokens or unusual business actions after the factor was added?
 
-**Phản ứng theo nguyên tắc:**
+**Principled response:**
 
-- Dùng kênh liên hệ chính thức; không yêu cầu người dùng gửi OTP hay QR chứa secret.
-- Hạn chế truy cập hoặc thao tác rủi ro khi có căn cứ.
-- Thu hồi **credential lạ ở verifier**, không chỉ xóa tên hiển thị.
-- Xem xét thu hồi các phiên/token đang bị nghi chiếm.
-- Kiểm tra kênh recovery và những quyền/tài nguyên đã bị sử dụng.
-- Khôi phục quyền cho chủ tài khoản thật qua quy trình xác minh phù hợp.
-- Giữ bằng chứng audit theo chính sách và sửa đúng lỗ hổng enrollment đã bị khai thác.
+- Use official contact channels; never ask the user to send OTPs or secret-bearing QR codes.
+- Restrict access or high-risk operations when warranted.
+- Revoke the **unfamiliar credential at the verifier**, not just hide its display label.
+- Evaluate revoking suspected compromised sessions/tokens.
+- Inspect recovery channels and any privileges/resources exercised.
+- Restore access to the rightful account owner via an appropriate verification workflow.
+- Preserve audit evidence per policy and fix the exploited enrollment flaw.
 
-**Chỉ đổi mật khẩu có thể không đủ** nếu credential lạ vẫn được hệ thống xác minh chấp nhận.
+**Changing the password alone may be insufficient** if the unfamiliar credential continues to be accepted by the verification system.
 
-## 19. Checklist thiết kế trước khi triển khai
+## 19. Pre-Implementation Design Checklist
 
-- [ ] Định nghĩa rõ ai được **tự đăng ký** và ai được **đăng ký thay** theo quyền được ủy quyền.
-- [ ] Phân biệt rõ **đăng ký đầu tiên, thêm phương tiện và account recovery**.
-- [ ] Dịch vụ xác định account từ ngữ cảnh đáng tin, không từ account ID client tự chọn.
-- [ ] Kiểm phiên còn hiệu lực và mức bảo đảm/độ mới phù hợp hành động.
-- [ ] Có reauthentication/step-up trước khi thêm hoặc thay yếu tố theo rủi ro.
-- [ ] Challenge mới, có hạn, dùng một lần, gắn **account, session, purpose, factor type**.
-- [ ] Chuyển tài khoản, đăng xuất, hủy hoặc hết hạn làm mất hiệu lực ngữ cảnh thích hợp.
-- [ ] Phương tiện mới phải chứng minh quyền kiểm soát bằng **giao thức của chính loại đó**.
-- [ ] Credential luôn `PENDING` cho đến khi cả proof và policy đạt yêu cầu.
-- [ ] Kích hoạt credential và tiêu thụ challenge có kiểm soát đồng thời/nguyên tử.
-- [ ] Có CSRF defense, session lifecycle, giới hạn thử và chống replay.
-- [ ] WebAuthn kiểm challenge, RP/origin, credential và UV theo chính sách.
-- [ ] TOTP seed/QR được bảo vệ, không kích hoạt trước xác nhận và không ghi secret ra log.
-- [ ] Số điện thoại mới được xác minh riêng nhưng **không dùng chính mã gửi tới số mới làm quyền quản lý tài khoản**.
-- [ ] Thông báo tới kênh đã tin trước, có audit và cách thu hồi nhanh khi phát hiện lạ.
-- [ ] Đường recovery/helpdesk không cho phép bỏ qua quy trình self-enrollment.
-- [ ] Test trường hợp cross-account, cross-session, race, hết hạn, replay, logout và đổi tenant.
-- [ ] Khi tài khoản bị vô hiệu hóa, credential bị thu hồi hoặc phiên bị khóa, yêu cầu cũ không tự hồi sinh.
+- [ ] Clearly define who can **self-enroll** and who can **enroll on behalf of others** under delegated authority.
+- [ ] Clearly distinguish **initial enrollment, adding an authenticator, and account recovery**.
+- [ ] Service determines the account from trusted context, not a client-chosen account ID.
+- [ ] Verify session validity and assurance/recency matching the action.
+- [ ] Enforce risk-based reauthentication/step-up before adding or replacing factors.
+- [ ] Fresh, expiring, single-use challenges bound to **account, session, purpose, and factor type**.
+- [ ] Account switching, logout, cancellation, or expiration invalidates the corresponding context.
+- [ ] New authenticator must prove control via **its own protocol**.
+- [ ] Credentials stay `PENDING` until both proof and policy requirements pass.
+- [ ] Credential activation and challenge consumption have concurrency/atomic controls.
+- [ ] Include CSRF defenses, session lifecycle management, attempt throttling, and replay protection.
+- [ ] WebAuthn verifies challenge, RP/origin, credential, and UV per policy.
+- [ ] TOTP seeds/QRs are protected, never activated before confirmation, and never logged.
+- [ ] New phone numbers are verified separately, yet **never use the code sent to the new number as account management authority**.
+- [ ] Notify pre-trusted channels, maintain audit logs, and enable rapid revocation upon anomaly.
+- [ ] Recovery/helpdesk paths cannot bypass self-enrollment controls.
+- [ ] Test cross-account, cross-session, race, expiration, replay, logout, and tenant-switch scenarios.
+- [ ] When an account is disabled, a credential is revoked, or a session is locked, stale requests cannot revive themselves.
 
-## 20. Bài tập áp dụng
+## 20. Applied Exercises
 
-**Bài 1 — Vẽ trust boundary.** Vẽ sơ đồ có người dùng, phiên web, dịch vụ quản lý tài khoản, authenticator mới và kho credential. Đánh dấu nơi client có thể giả mạo dữ liệu và nơi server phải quyết định tài khoản đích.
+**Exercise 1 — Draw the trust boundary.** Draw a diagram with user, web session, account management service, new authenticator, and credential store. Mark where the client could spoof data and where the server must decide the target account.
 
-**Bài 2 — Account mix-up.** Tab A đăng nhập tài khoản cá nhân, tab B đăng nhập tài khoản công việc. Một phản hồi đăng ký của tab A được gửi trong ngữ cảnh tab B. Hãy nêu dữ liệu server cần ràng buộc và kết quả mong đợi.
+**Exercise 2 — Account mix-up.** Tab A is signed into a personal account, Tab B into a work account. An enrollment response from Tab A is sent within Tab B's context. State the data the server must bind and the expected outcome.
 
-**Bài 3 — Session cũ.** Một phiên đã đăng nhập từ lâu vẫn đọc được tài liệu. Người dùng muốn thêm passkey. Hãy mô tả tiêu chí quyết định có cần step-up và vì sao phiên đọc tài liệu không tự đủ quyền thêm authenticator.
+**Exercise 3 — Stale session.** A session signed in long ago can still read documents. The user wants to add a passkey. Describe criteria to decide whether step-up is needed and why a document-reading session does not grant factor-addition rights.
 
-**Bài 4 — TOTP.** Giả sử hệ thống tạo QR TOTP, lập tức đánh dấu yếu tố ACTIVE nhưng người dùng chưa quét QR. Hãy sửa mô hình trạng thái và thiết kế bước chứng minh quyền kiểm soát phương tiện.
+**Exercise 4 — TOTP.** Suppose a system generates a TOTP QR code and immediately marks the factor ACTIVE before the user scans it. Fix the state model and design the step proving control of the authenticator.
 
-**Bài 5 — Thay số điện thoại.** Một người có phiên bị đánh cắp muốn gắn số của mình vào tài khoản. Mã gửi tới số mới hợp lệ. Hãy giải thích vì sao vẫn phải từ chối và đề xuất cách xác minh quyền quản lý tài khoản.
+**Exercise 5 — Changing phone numbers.** Someone holding a stolen session wants to attach their own number to the account. The code sent to the new number validates. Explain why it must still be rejected and propose how to verify account management authority.
 
-**Bài 6 — WebAuthn.** Liệt kê những thuộc tính quan trọng mà dịch vụ kiểm tra khi nhận phản hồi đăng ký; giải thích tại sao `user.id` trong tùy chọn không được dùng để thay thế quyền account binding.
+**Exercise 6 — WebAuthn.** List key properties the service checks upon receiving a registration response; explain why `user.id` inside options cannot substitute for account binding authority.
 
-**Bài 7 — Recovery.** Người dùng mất toàn bộ khóa bảo mật. Thiết kế luồng cấp lại khả năng đăng ký có phê duyệt, giới hạn thời gian, audit và thông báo; không đòi người dùng phải xuất trình chiếc khóa đã mất.
+**Exercise 7 — Recovery.** A user loses all security keys. Design a flow re-granting enrollment capability with approval, time limits, auditing, and notifications—without demanding the user present the lost key.
 
-**Bài 8 — Race condition.** Hai request hoàn tất cùng một challenge đến hai node khác nhau. Nêu cách hệ thống bảo đảm chỉ một lần kích hoạt hợp lệ và trạng thái không bị ghi đè.
+**Exercise 8 — Race condition.** Two requests completing the same challenge hit two different nodes. State how the system ensures only one valid activation and prevents state overwrites.
 
-**Bài 9 — Incident response.** Một authenticator lạ đã ACTIVE. Viết checklist điều tra gồm credential, phiên, kênh recovery, audit và hành động nghiệp vụ xảy ra sau thời điểm đăng ký.
+**Exercise 9 — Incident response.** An unfamiliar authenticator became ACTIVE. Write an investigation checklist covering credentials, sessions, recovery channels, auditing, and business actions occurring after enrollment time.
 
-**Bài 10 — Kiểm thử.** Chọn ít nhất tám ca từ mục 17, ghi điều kiện ban đầu, hành động kiểm thử, trạng thái server mong đợi và loại bằng chứng không nhạy cảm cần lưu.
+**Exercise 10 — Testing.** Pick at least eight cases from Section 17, document preconditions, test actions, expected server state, and non-sensitive evidence to retain.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao thêm yếu tố MFA là thao tác cấp quyền truy cập tương lai?
-2. Quyền kiểm soát phương tiện mới khác quyền quản lý tài khoản ở đâu?
-3. Một phiên còn cookie có tự đủ điều kiện đăng ký authenticator không?
-4. Initial enrollment khác additional enrollment và recovery như thế nào?
-5. Vì sao account ID phải được xác định từ ngữ cảnh đáng tin của server?
-6. Những thuộc tính nào cần gắn với enrollment challenge?
-7. Vì sao challenge có hạn và dùng một lần?
-8. Xác thực lại bằng mã gửi tới chính số điện thoại mới có thể tạo rủi ro gì?
-9. Khi nào TOTP credential được chuyển từ PENDING sang ACTIVE?
-10. Phản hồi WebAuthn đúng challenge nhưng sai RP/origin có được chấp nhận không?
-11. Vì sao user verification của authenticator mới chưa tự chứng minh chủ tài khoản có quyền đăng ký?
-12. CSRF token và account/session binding có thay thế nhau không?
-13. Session bị thu hồi trong lúc đăng ký thì xử lý phản hồi đến trễ ra sao?
-14. Vì sao cập nhật kích hoạt credential cần tính nguyên tử?
-15. Khi phát hiện một credential lạ, chỉ đổi mật khẩu có đủ không?
-16. Vì sao email hiển thị có thể gây gắn nhầm tài khoản trong một hệ thống multi-tenant?
+1. Why is adding an MFA factor an operation granting future access?
+2. How does proving control of a new authenticator differ from authority to manage an account?
+3. Does an existing session cookie automatically qualify for enrolling authenticators?
+4. How does initial enrollment differ from additional enrollment and recovery?
+5. Why must account ID be determined from trusted server-side context?
+6. What attributes must be bound to an enrollment challenge?
+7. Why should challenges be time-limited and single-use?
+8. What risk arises from reauthenticating solely via a code sent to the new phone number itself?
+9. When does a TOTP credential transition from PENDING to ACTIVE?
+10. Should a WebAuthn response with the right challenge but wrong RP/origin be accepted?
+11. Why does user verification on a new authenticator not prove the account holder authorized enrollment?
+12. Are CSRF tokens and account/session binding interchangeable?
+13. If a session is revoked mid-enrollment, how should a late response be handled?
+14. Why must credential activation updates be atomic?
+15. When an unfamiliar credential is found, is changing the password alone sufficient?
+16. Why can display email cause misbinding in a multi-tenant system?
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- **Đăng ký yếu tố không chỉ là kiểm tra thiết bị:** đó là hành động gắn khả năng đăng nhập mới vào một tài khoản đã được xác định đúng.
-- **Hai bằng chứng phải tách biệt:** quyền quản lý tài khoản và quyền kiểm soát phương tiện mới.
-- **Phiên hợp lệ cho thao tác thường ngày chưa chắc đủ điều kiện thêm MFA;** cần kiểm tra độ mới, mức bảo đảm, quyền và rủi ro.
-- **Challenge phải được ràng buộc với account, session, purpose và loại authenticator;** hết hạn, đổi ngữ cảnh hoặc dùng lại phải bị từ chối.
-- **Credential chỉ ACTIVE sau khi proof-of-possession và chính sách đều đạt**, với cập nhật trạng thái bền vững và chống race.
-- **WebAuthn, TOTP và kênh nhận mã có các bước kiểm chứng riêng**; không được dùng một mã từ phương tiện mới thay cho quyền sở hữu tài khoản cũ.
-- **Thông báo, audit, thu hồi và recovery an toàn** là phần không thể thiếu của vòng đời MFA, dù thuật toán xác thực mạnh tới đâu.
+- **Factor enrollment is not just checking a device:** it binds a new sign-in capability to a properly identified account.
+- **Two proofs must stay separate:** authority to manage the account and control of the new authenticator.
+- **A session valid for routine work is not necessarily eligible to add MFA;** check recency, assurance level, permissions, and risk.
+- **Challenges must be bound to account, session, purpose, and authenticator type;** expiration, context changes, or reuse must be rejected.
+- **Credentials become ACTIVE only after both proof-of-possession and policy pass**, using durable, race-safe state updates.
+- **WebAuthn, TOTP, and code-delivery channels have distinct verification steps**; never substitute a code from the new authenticator for authority over the existing account.
+- **Notifications, auditing, revocation, and secure recovery** are indispensable parts of the MFA lifecycle, no matter how strong the authentication algorithm.

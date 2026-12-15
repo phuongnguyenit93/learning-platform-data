@@ -1,120 +1,120 @@
 # Remember device
 
-> **Chương:** Đăng nhập  
+> **Chapter:** Sign-in  
 > **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS  
-> **Trọng tâm:** Ghi nhớ thiết bị hoặc browser đã được xác minh để giảm các lần yêu cầu MFA lặp lại, đồng thời giữ kiểm soát xác thực, thời hạn, thu hồi và quyền riêng tư.
+> **Focus:** Remembering a verified device or browser to reduce repeated MFA prompts while maintaining authentication controls, expiration, revocation, and privacy.
 
-## 1. Remember device là gì?
+## 1. What is remember device?
 
-**Remember device (ghi nhớ thiết bị)** là tính năng cho phép ứng dụng lưu một dấu hiệu có thời hạn để nhận ra browser, ứng dụng hoặc thiết bị đã được người dùng xác minh trước đó. Trong luồng đăng nhập, hệ thống có thể dùng dấu hiệu này như một tín hiệu ngữ cảnh để giảm số lần yêu cầu MFA bổ sung khi rủi ro thấp và chính sách cho phép.
+**Remember device** is a feature allowing an application to store a time-limited token/marker to recognize a browser, application, or device previously verified by the user. During sign-in, the system can use this marker as a contextual signal to reduce extra MFA prompts when risk is low and policy permits.
 
-Ví dụ, một nhân viên đăng nhập bằng mật khẩu và passkey/MFA trên laptop cá nhân. Sau khi xác thực thành công, người dùng chọn “Ghi nhớ thiết bị này”. Lần sau, ứng dụng có thể nhận ra browser đã đăng ký và không yêu cầu thêm một bước MFA cho một số thao tác thông thường. Nếu người dùng đăng nhập từ browser mới, thay đổi recovery method hoặc thực hiện hành động quản trị, hệ thống vẫn có thể yêu cầu xác thực bổ sung.
+For example, an employee signs in with a password and passkey/MFA on a personal laptop. After successful authentication, the user selects “Remember this device”. Next time, the application can recognize the registered browser and skip an extra MFA step for routine operations. If the user signs in from a new browser, changes recovery methods, or performs administrative actions, the system can still require additional verification.
 
-Điểm quan trọng: **remember device không phải một phương thức xác thực độc lập và không chứng minh chắc chắn người đang sử dụng browser là chủ tài khoản**. Cookie ghi nhớ có thể bị xóa, sao chép hoặc đánh cắp. Nó chỉ cung cấp tín hiệu rằng một dấu hiệu đã được cấp sau lần xác thực trước đang xuất hiện lại.
+Crucial point: **remember device is not an independent authentication method and does not prove the current browser user is the account owner**. Remembered cookies can be deleted, copied, or stolen. It merely signals that a marker issued after an earlier authentication is reappearing.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt remember device với remember me, session persistence và device authentication.
-- Thiết kế dấu hiệu thiết bị có entropy cao, thời hạn và khả năng thu hồi.
-- Biết khi nào có thể giảm MFA prompt và khi nào phải yêu cầu step-up.
-- Bảo vệ device marker trong browser và ứng dụng native.
-- Quản lý đăng ký, gia hạn, thu hồi, thiết bị dùng chung và thiết bị bị mất.
-- Nhận diện rủi ro cookie theft, replay, CSRF, XSS, device transfer và theo dõi người dùng.
-- Kiểm thử hành vi remember device cùng các chính sách xác thực và recovery.
+- Distinguish remember device from remember me, session persistence, and device authentication.
+- Design high-entropy device markers with expiration and revocation capabilities.
+- Know when MFA prompts can be reduced and when step-up must be enforced.
+- Protect device markers in browsers and native apps.
+- Manage enrollment, renewal, revocation, shared devices, and lost devices.
+- Identify risks of cookie theft, replay, CSRF, XSS, device transfer, and user tracking.
+- Test remember device behavior alongside authentication and recovery policies.
 
-## 2. Remember device khác gì với các khái niệm gần nhau?
+## 2. How does remember device differ from related concepts?
 
-| Khái niệm | Mục đích | Trạng thái được lưu | Có thay thế xác thực không? |
+| Concept | Purpose | Stored state | Replaces authentication? |
 |---|---|---|---|
-| **Remember device** | Nhận ra browser/thiết bị đã được xác minh để điều chỉnh challenge | Device marker, device record hoặc bằng chứng khóa | Không |
-| **Remember me** | Giữ đăng nhập lâu hơn để người dùng không phải đăng nhập lại thường xuyên | Session cookie hoặc refresh/session token | Không; nó duy trì phiên đã xác thực |
-| **Session persistence** | Duy trì phiên qua lần đóng/mở browser hoặc ứng dụng | Session identifier và trạng thái phiên | Không; server vẫn kiểm tra phiên |
-| **Device authentication/binding** | Chứng minh client kiểm soát khóa hoặc thiết bị đã liên kết | Public key và bằng chứng chữ ký | Có thể là một phần của authentication theo giao thức |
-| **Trusted device trong MDM** | Xác định thiết bị đáp ứng chính sách bảo mật doanh nghiệp | Trạng thái quản lý và posture | Không; vẫn cần xác thực người dùng |
+| **Remember device** | Recognizes a verified browser/device to adjust challenges | Device marker, device record, or key proof | No |
+| **Remember me** | Keeps users signed in longer to avoid frequent re-login | Session cookie or refresh/session token | No; it persists an authenticated session |
+| **Session persistence** | Maintains a session across browser/app restarts | Session identifier and session state | No; the server still validates the session |
+| **Device authentication/binding** | Proves client controls a bound key or device | Public key and signature proof | Can be part of protocol authentication |
+| **Trusted device in MDM** | Identifies devices meeting enterprise security posture | Management state and posture | No; user authentication is still required |
 
-Remember me và remember device đôi khi xuất hiện cạnh nhau trên màn hình đăng nhập, nhưng chúng có ý nghĩa khác. Remember me thường kéo dài phiên. Remember device thường ghi nhận một browser/thiết bị đã hoàn thành một bước xác minh để điều chỉnh những lần challenge tiếp theo.
+Remember me and remember device sometimes appear side by side on sign-in screens, yet they mean different things. Remember me extends the session. Remember device records that a browser/device completed verification so subsequent challenges can be tuned.
 
-Một ứng dụng có thể cung cấp cả hai, nhưng cần giải thích rõ lựa chọn nào lưu trạng thái đăng nhập và lựa chọn nào chỉ ghi nhớ thiết bị.
+An application may offer both, but must explain clearly which option persists login state and which merely remembers the device.
 
-## 3. Mô hình tin cậy của remember device
+## 3. Trust model of remember device
 
-Khi người dùng chọn ghi nhớ, hệ thống thường tạo một device marker ngẫu nhiên và liên kết nó với tài khoản phía server. Ở lần đăng nhập sau, browser gửi marker; server tra cứu trạng thái và quyết định có dùng nó làm tín hiệu giảm challenge hay không.
+When a user opts to remember a device, the system typically generates a random device marker and associates it with the account server-side. On subsequent logins, the browser sends the marker; the server checks its status and decides whether to use it as a challenge-reduction signal.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser
     participant A as Authentication service
     participant D as Device registry
-    U->>B: Đăng nhập và hoàn tất MFA
-    B->>A: Yêu cầu ghi nhớ thiết bị
-    A->>A: Kiểm tra xác thực vừa hoàn tất và chính sách
-    A->>D: Tạo device record + marker verifier
-    D-->>A: Device record đã lưu
-    A-->>B: Set cookie device marker
-    Note over B,D: Lần đăng nhập sau
+    U->>B: Sign in and complete MFA
+    B->>A: Request to remember device
+    A->>A: Verify recent authentication and policy
+    A->>D: Create device record + marker verifier
+    D-->>A: Device record saved
+    A-->>B: Set device marker cookie
+    Note over B,D: Subsequent sign-in
     B->>A: Login request + device cookie
-    A->>D: Tra marker và trạng thái
+    A->>D: Look up marker and status
     D-->>A: Active / expired / revoked
-    A->>A: Đánh giá risk context và chính sách MFA
-    A-->>B: Tiếp tục, step-up hoặc từ chối
+    A->>A: Evaluate risk context and MFA policy
+    A-->>B: Proceed, step-up, or deny
 ~~~
 
-Luồng này không có nghĩa marker tự xác thực người dùng. Người dùng vẫn phải hoàn tất phương thức đăng nhập bắt buộc. Marker chỉ có thể giúp quyết định liệu có cần thêm một challenge hay không, trong phạm vi đã được chính sách cho phép.
+This flow does not mean the marker authenticates the user on its own. The user must still complete the required login method. The marker only helps decide whether an extra challenge is needed within policy bounds.
 
-### Ba thành phần
+### Three components
 
-1. **Device marker ở client:** một giá trị ngẫu nhiên được browser/app giữ và gửi lại.
-2. **Device record ở server:** liên kết marker với tài khoản, thời điểm tạo, hết hạn, trạng thái và thông tin tối thiểu.
-3. **Policy engine:** quyết định có thể giảm challenge hay cần MFA/step-up dựa trên marker cùng các tín hiệu khác.
+1. **Client-side device marker:** a random value held and resubmitted by the browser/app.
+2. **Server-side device record:** associates the marker with the account, creation time, expiry, status, and minimal metadata.
+3. **Policy engine:** decides whether to reduce challenges or enforce MFA/step-up based on the marker and other signals.
 
-Không nên lưu một cờ trusted=true trong localStorage rồi tin cờ đó ở server. Client có thể sửa dữ liệu cục bộ. Trạng thái tin cậy phải được xác minh bằng dữ liệu server-side hoặc bằng chứng mật mã hợp lệ.
+Never store a `trusted=true` flag in `localStorage` and trust it on the server. Clients can modify local data. Trust state must be verified against server-side data or valid cryptographic proof.
 
-## 4. Đăng ký thiết bị sau khi xác thực
+## 4. Registering a device after authentication
 
-Chỉ tạo remember-device marker sau khi người dùng đã hoàn tất xác thực ở mức phù hợp. Không cấp marker chỉ vì họ mở trang đăng nhập, nhập email hoặc vượt qua một bước yếu.
+Issue a remember-device marker only after the user completes authentication at an appropriate strength. Never grant a marker merely for opening the login page, entering an email, or passing a weak step.
 
-Quy trình đăng ký có thể gồm:
+Enrollment steps may include:
 
-1. Người dùng đăng nhập bằng credential được chấp nhận.
-2. Hoàn tất MFA hoặc step-up theo chính sách.
-3. Ứng dụng giải thích thiết bị/browser nào sẽ được ghi nhớ và trong bao lâu.
-4. Người dùng chủ động chọn ghi nhớ, trừ khi tổ chức có chính sách thiết bị được quản lý riêng đã công bố.
-5. Server tạo marker bằng bộ sinh số ngẫu nhiên mật mã.
-6. Server lưu verifier hoặc digest của marker cùng device record.
-7. Server gửi marker qua cookie hoặc vùng lưu trữ bảo vệ phù hợp.
-8. Hệ thống ghi audit và thông báo khi chính sách yêu cầu.
+1. User signs in with accepted credentials.
+2. Completes MFA or step-up per policy.
+3. Application explains which device/browser will be remembered and for how long.
+4. User actively opts in, unless an organization has an explicit published policy for managed devices.
+5. Server generates the marker using a cryptographically secure random number generator.
+6. Server stores a verifier or digest of the marker alongside the device record.
+7. Server returns the marker via cookie or appropriate protected storage.
+8. System records audit logs and notifies if policy requires.
 
-### Không đăng ký trong một luồng chưa được xác minh
+### Never enroll within an unverified flow
 
-Nếu attacker chiếm một phiên yếu và có thể tự đánh dấu thiết bị của họ là trusted, họ có thể giảm các challenge tiếp theo. Vì vậy, thao tác đăng ký hoặc thêm thiết bị cần freshness của xác thực và có thể yêu cầu một yếu tố đã được đăng ký từ trước.
+If an attacker hijacks a weak session and marks their own device as trusted, they can reduce future challenges. Therefore, device enrollment or addition requires authentication freshness and may require a previously registered factor.
 
-### Hiển thị rõ thiết bị
+### Clear device visibility
 
-Nên cho người dùng thấy thông tin dễ hiểu như:
+Users should see understandable details such as:
 
-- Tên thiết bị do người dùng đặt hoặc mô tả browser/OS ở mức cần thiết.
-- Thời điểm được ghi nhớ và lần cuối xuất hiện.
-- Thời hạn còn lại hoặc chính sách hết hạn.
-- Nút thu hồi thiết bị.
+- User-assigned device name or minimal browser/OS description.
+- Time remembered and last seen time.
+- Remaining lifetime or expiration policy.
+- Device revocation button.
 
-Không hiển thị fingerprint chi tiết, địa chỉ IP đầy đủ hoặc dữ liệu nội bộ không cần thiết. Tên thiết bị có thể do người dùng đặt nên không dùng nó làm bằng chứng xác thực.
+Avoid displaying detailed fingerprints, full IP addresses, or unnecessary internal data. Since device names can be user-supplied, never treat them as authentication proof.
 
-## 5. Thiết kế device marker
+## 5. Designing the device marker
 
-Device marker thường là một bearer-like secret: ai lấy được marker có thể làm browser trông giống thiết bị đã ghi nhớ. Vì vậy marker cần khó đoán, được bảo vệ và có thể thu hồi.
+A device marker is generally a bearer-like secret: anyone obtaining it can make a browser look like the remembered device. Thus, markers must be unpredictable, protected, and revocable.
 
-### Sinh marker
+### Generating the marker
 
-- Dùng CSPRNG của nền tảng.
-- Có entropy đủ cao, ví dụ 256 bit ngẫu nhiên.
-- Không nhúng account ID, email, timestamp hoặc dữ liệu có thể đoán vào marker.
-- Không tạo marker từ hash của user-agent, IP hoặc fingerprint.
-- Không dùng một marker chung cho nhiều tài khoản.
+- Use the platform CSPRNG.
+- Use sufficiently high entropy, e.g., 256 random bits.
+- Never embed account IDs, emails, timestamps, or predictable data in the marker.
+- Never derive markers by hashing user-agent, IP, or fingerprints.
+- Never share one marker across multiple accounts.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~typescript
 import { randomBytes, createHash } from "node:crypto";
@@ -126,265 +126,265 @@ function createDeviceMarker() {
 }
 ~~~
 
-Ví dụ dùng API crypto phía server. Không tự viết bộ sinh ngẫu nhiên. Marker thô chỉ được trả về client qua kênh an toàn; server lưu verifier/digest để so sánh khi nhận lại.
+This example uses server-side crypto APIs. Never roll your own random generator. Only send the raw marker to the client over a secure channel; store the verifier/digest on the server for comparison upon return.
 
-### Lưu phía server
+### Server-side storage
 
-Một bản ghi có thể gồm:
+A record can contain:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| device_record_id | ID nội bộ của bản ghi |
-| account_id | Tài khoản liên kết |
-| marker_verifier | Digest/HMAC của marker, không lưu marker thô |
-| created_at | Thời điểm đăng ký |
-| last_seen_at | Lần cuối marker xuất hiện |
-| idle_expires_at | Hạn do không hoạt động, nếu có |
-| absolute_expires_at | Hạn tối đa cố định |
-| revoked_at | Thời điểm thu hồi |
-| label | Tên hiển thị tùy chọn |
-| device_metadata | Metadata tối thiểu, không phải định danh chắc chắn |
+| device_record_id | Internal record ID |
+| account_id | Associated account |
+| marker_verifier | Digest/HMAC of the marker, never raw marker |
+| created_at | Enrollment timestamp |
+| last_seen_at | Last appearance of the marker |
+| idle_expires_at | Inactivity expiration, if used |
+| absolute_expires_at | Fixed maximum expiration |
+| revoked_at | Revocation timestamp |
+| label | Optional display name |
+| device_metadata | Minimal metadata, not authoritative identity |
 
-Nếu dùng HMAC thay digest thuần, bảo vệ khóa HMAC trong secret manager/KMS và có kế hoạch xoay khóa. Cần thiết kế cách tìm record và xác minh marker mà không làm lộ secret trong log.
+If using HMAC instead of a plain digest, protect the HMAC key in a secret manager/KMS and maintain a key rotation plan. Design record lookup and marker verification without leaking secrets into logs.
 
-### Không lưu marker trong URL
+### Never place markers in URLs
 
-Không đặt marker trong query string, fragment được đồng bộ hoặc link email. URL có thể xuất hiện trong history, log proxy, analytics, referrer hoặc ảnh chụp màn hình. Cookie bảo vệ phù hợp thường là lựa chọn tốt hơn cho browser.
+Never place markers in query strings, synced fragments, or email links. URLs appear in browser history, proxy logs, analytics, referers, and screenshots. Properly configured cookies are typically a better choice for browsers.
 
-## 6. Cookie cho remember device trên browser
+## 6. Remember device cookies in browsers
 
-Cookie marker cần có thuộc tính phù hợp:
+Marker cookies need appropriate attributes:
 
 ~~~http
 Set-Cookie: __Host-device_marker=<random-value>; Path=/; Max-Age=2592000; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Đây là ví dụ cookie host-only dùng tiền tố __Host-, Secure, HttpOnly, SameSite và thời hạn 30 ngày. Giá trị, thời hạn, SameSite và phạm vi path phải được chọn theo kiến trúc thực tế. Cookie __Host- yêu cầu Secure, Path=/ và không có thuộc tính Domain.
+This is an example host-only cookie using the `__Host-` prefix, `Secure`, `HttpOnly`, `SameSite`, and a 30-day lifetime. Exact values, lifetimes, `SameSite`, and paths must align with your architecture. The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain` attribute.
 
-### Ý nghĩa thuộc tính
+### Attribute meanings
 
-- **Secure:** browser chỉ gửi cookie qua HTTPS.
-- **HttpOnly:** JavaScript không đọc trực tiếp marker.
-- **SameSite:** giới hạn việc gửi cookie trong một số ngữ cảnh cross-site; lựa chọn Lax/Strict/None phụ thuộc luồng ứng dụng.
-- **Path/Domain:** giới hạn phạm vi gửi cookie; cookie __Host- không có Domain và dùng Path /.
-- **Max-Age/Expires:** giới hạn thời gian lưu ở browser; server vẫn phải kiểm tra expiry của device record.
+- **Secure:** browser sends the cookie only over HTTPS.
+- **HttpOnly:** JavaScript cannot directly read the marker.
+- **SameSite:** restricts cookie transmission in some cross-site contexts; choosing `Lax`/`Strict`/`None` depends on app flows.
+- **Path/Domain:** scopes where the cookie is sent; `__Host-` cookies omit `Domain` and use `Path=/`.
+- **Max-Age/Expires:** caps browser retention; the server must still enforce device record expiration.
 
-HttpOnly giảm khả năng script đọc cookie nhưng không ngăn XSS gửi request cùng origin. SameSite giúp giảm một số rủi ro CSRF nhưng không thay thế CSRF protection cho các thao tác thay đổi trạng thái.
+`HttpOnly` limits script reading of cookies but does not stop XSS from sending same-origin requests. `SameSite` mitigates some CSRF risks without replacing CSRF protection on state-changing operations.
 
-### Browser profile mới hoặc private browsing
+### New browser profiles or private browsing
 
-Cookie có thể bị xóa khi người dùng:
+Cookies are lost when users:
 
-- Xóa dữ liệu trang web.
-- Dùng cửa sổ private/incognito.
-- Tạo browser profile mới.
-- Cài lại browser hoặc hệ điều hành.
-- Dùng thiết bị khác hoặc browser khác.
+- Clear site data.
+- Use private/incognito windows.
+- Create new browser profiles.
+- Reinstall browsers or operating systems.
+- Switch to another device or browser.
 
-Khi đó hệ thống nên coi browser là chưa được ghi nhớ và áp dụng luồng xác thực thông thường. Không nên cố tái nhận diện bằng fingerprint xâm lấn chỉ để tránh một lần MFA.
+In those cases, treat the browser as unremembered and follow the standard authentication flow. Do not resort to invasive fingerprinting just to skip one MFA prompt.
 
-## 7. Lưu trữ trong ứng dụng native
+## 7. Storage in native applications
 
-Ứng dụng di động hoặc desktop có thể lưu marker trong vùng lưu trữ bảo vệ của nền tảng, chẳng hạn Keychain hoặc Keystore. Cần tránh lưu marker dài hạn trong file cấu hình, log, clipboard hoặc vùng backup không được kiểm soát.
+Mobile or desktop apps can store markers in platform-protected storage such as Keychain or Keystore. Avoid storing long-lived markers in config files, logs, clipboards, or uncontrolled backups.
 
-Các điểm cần xem xét:
+Considerations:
 
-- Dùng secure storage theo hướng dẫn của nền tảng.
-- Ràng buộc marker với app/account và thời hạn.
-- Xem xét hành vi backup, restore và đồng bộ thiết bị.
-- Xóa marker khi logout, gỡ tài khoản hoặc thu hồi theo chính sách.
-- Không hardcode marker hoặc khóa dùng chung trong binary.
-- Bảo vệ deep link/callback và không đưa marker vào URL.
+- Use platform-recommended secure storage.
+- Bind markers to the app/account and lifetime.
+- Account for backup, restore, and device sync behaviors.
+- Clear markers on logout, account removal, or policy revocation.
+- Never hardcode markers or shared keys in binaries.
+- Protect deep links/callbacks and keep markers out of URLs.
 
-Secure storage làm tăng bảo vệ khi thiết bị hoạt động bình thường, nhưng không bảo đảm thiết bị không bị root, jailbreak, malware hoặc chiếm quyền. Marker vẫn phải được server kiểm tra và có khả năng thu hồi.
+Secure storage improves protection during normal device operation, yet does not protect against rooted, jailbroken, malware-infected, or compromised devices. Markers must still be server-checked and revocable.
 
-## 8. Remember device và MFA policy
+## 8. Remember device and MFA policy
 
-Mục đích phổ biến của remember device là giảm MFA prompt lặp lại. Tuy nhiên, quyết định bỏ qua challenge phải được giới hạn rõ.
+A common goal of remember device is reducing repeated MFA prompts. However, skipping a challenge must be strictly bounded.
 
-### Có thể giảm challenge khi nào?
+### When can challenges be reduced?
 
-Một chính sách có thể cho phép giảm MFA bổ sung khi:
+A policy may permit reducing additional MFA when:
 
-- Người dùng vừa hoàn tất MFA hoặc phương thức xác thực đủ mạnh.
-- Device marker hợp lệ, còn hạn và chưa bị thu hồi.
-- Không có sự kiện credential/recovery đáng ngờ.
-- Request không thuộc hành động đặc quyền hoặc yêu cầu step-up bắt buộc.
-- Các yêu cầu authentication tối thiểu khác vẫn được đáp ứng.
+- The user recently completed MFA or sufficiently strong authentication.
+- The device marker is valid, unexpired, and unrevoked.
+- No suspicious credential/recovery events have occurred.
+- The request is not a privileged action or mandatory step-up operation.
+- All other baseline authentication requirements are met.
 
-### Không nên bỏ qua MFA khi nào?
+### When must MFA not be skipped?
 
-- Tài khoản quản trị hoặc hành động đặc quyền yêu cầu MFA chống phishing.
-- Người dùng đổi mật khẩu, email/điện thoại khôi phục hoặc yếu tố MFA.
-- Thêm passkey, API key hoặc thiết bị mới có quyền cao.
-- Giao dịch giá trị cao hoặc truy cập dữ liệu nhạy cảm.
-- Có tín hiệu session theft, credential stuffing hoặc thiết bị bị xâm nhập.
-- Marker hết hạn, bị thu hồi, không xác minh được hoặc xuất hiện trong ngữ cảnh bất thường.
+- Administrative accounts or privileged actions requiring phishing-resistant MFA.
+- Changing passwords, recovery email/phone, or MFA factors.
+- Adding a new passkey, API key, or high-privilege device.
+- High-value transactions or sensitive data access.
+- Signals of session theft, credential stuffing, or device compromise.
+- Marker is expired, revoked, unverifiable, or seen in an anomalous context.
 
-Remember device không được hạ thấp assurance bắt buộc của tổ chức hoặc tiêu chuẩn áp dụng. Nếu chính sách yêu cầu MFA cho mỗi lần truy cập hoặc mỗi giao dịch, marker không được dùng để bỏ qua yêu cầu đó.
+Remember device must never lower mandatory organizational or compliance assurance levels. If policy requires MFA per access or per transaction, markers cannot bypass that requirement.
 
-### Ma trận quyết định minh họa
+### Illustrative decision matrix
 
-| Tình huống | Device marker | Hành động |
+| Scenario | Device marker | Action |
 |---|---|---|
-| Đăng nhập thông thường, thiết bị đã ghi nhớ, không có dấu hiệu bất thường | Hợp lệ | Xác minh credential; có thể giảm MFA bổ sung theo chính sách |
-| Browser mới hoặc cookie bị xóa | Không có | Áp dụng MFA/step-up theo luồng chuẩn |
-| Marker hết hạn hoặc revoked | Không hợp lệ | Không giảm challenge; xác thực theo chính sách |
-| Marker hợp lệ nhưng recovery vừa thay đổi | Có | Step-up bằng yếu tố đã đăng ký trước hoặc review |
-| Hành động quản trị nhạy cảm | Có hoặc không | Yêu cầu xác thực mạnh/freshness theo chính sách |
-| Thiết bị báo mất hoặc có bằng chứng compromise | Có | Thu hồi marker và session liên quan |
-| Risk engine không khả dụng | Không rõ | Dùng fallback an toàn; không bỏ qua MFA bắt buộc |
+| Routine login, remembered device, no anomalies | Valid | Verify credentials; may reduce additional MFA per policy |
+| New browser or cleared cookies | Absent | Enforce MFA/step-up per standard flow |
+| Expired or revoked marker | Invalid | Do not reduce challenge; authenticate per policy |
+| Valid marker but recovery recently changed | Present | Step-up with previously registered factor or review |
+| Sensitive administrative action | Present or absent | Require strong/fresh authentication per policy |
+| Device reported lost or compromised | Present | Revoke marker and related sessions |
+| Risk engine unavailable | Unknown | Fail to safe fallback; do not bypass mandatory MFA |
 
-## 9. Hết hạn, gia hạn và thu hồi
+## 9. Expiration, renewal, and revocation
 
-Device marker không nên tồn tại vô thời hạn. Một chính sách thường kết hợp:
+Device markers must not last indefinitely. Policies commonly combine:
 
-- **Absolute expiry:** giới hạn tổng thời gian từ lúc đăng ký.
-- **Idle expiry:** thu hồi hoặc hết hạn nếu marker không xuất hiện trong một khoảng thời gian.
-- **Rotation:** thay marker sau một số sự kiện hoặc theo chu kỳ, nếu hệ thống hỗ trợ an toàn.
-- **Revocation:** vô hiệu hóa ngay khi có sự cố hoặc người dùng yêu cầu.
+- **Absolute expiry:** caps total lifetime from enrollment.
+- **Idle expiry:** revokes or expires if the marker does not appear within a timeframe.
+- **Rotation:** replaces markers after certain events or intervals, if safely supported.
+- **Revocation:** invalidates immediately on incidents or user request.
 
-### Gia hạn có điều kiện
+### Conditional renewal
 
-Không tự động kéo dài absolute expiry mỗi khi cookie xuất hiện. Nếu dùng sliding idle expiry, cần đặt trần absolute expiry và chỉ cập nhật khi request đủ điều kiện. Request tự động nền hoặc polling không nhất thiết chứng minh người dùng đang sử dụng thiết bị.
+Do not automatically extend absolute expiry every time the cookie appears. If using sliding idle expiry, enforce an absolute cap and update only on qualifying requests. Background requests or polling do not necessarily prove the user is actively using the device.
 
-Có thể yêu cầu xác thực lại trước khi gia hạn dài hạn. Việc gia hạn phải kiểm tra record còn active, tài khoản còn hoạt động và không có sự kiện thu hồi.
+Require re-authentication before long-term renewal. Renewal must verify that the record is active, the account is active, and no revocation events exist.
 
-### Thu hồi khi nào?
+### When to revoke?
 
-- Người dùng chọn “Không còn tin cậy thiết bị này”.
-- Thiết bị bị mất, bán, chuyển giao hoặc dùng chung.
-- Phát hiện marker bị sao chép hoặc dùng bất thường.
-- Người dùng đổi credential hoặc recovery method sau sự cố.
-- Tài khoản bị khóa, đình chỉ hoặc offboard.
-- Quản trị viên thu hồi theo chính sách tổ chức.
-- Hệ thống thay đổi khóa/định dạng marker và cần vô hiệu hóa bản cũ.
+- User selects “Stop trusting this device”.
+- Device is lost, sold, transferred, or shared.
+- Marker copying or anomalous usage is detected.
+- User changes credentials or recovery methods after an incident.
+- Account is locked, suspended, or offboarded.
+- Administrator revokes per organizational policy.
+- System rotates marker keys/formats and must invalidate older versions.
 
-### Thu hồi một thiết bị và mọi thiết bị
+### Revoking one device vs. all devices
 
-Giao diện nên hỗ trợ thu hồi từng device record và “đăng xuất/thu hồi mọi thiết bị” khi cần. Thu hồi marker không tự động hủy session cookie hoặc refresh token đã phát hành; cần mapping và chính sách thu hồi riêng cho các tài sản đó.
+UIs should support revoking individual device records and “sign out/revoke all devices” when needed. Revoking a marker does not automatically destroy issued session cookies or refresh tokens; maintain explicit mappings and revocation policies for those assets too.
 
-## 10. Rủi ro và cách phòng vệ
+## 10. Risks and mitigations
 
-| Rủi ro | Cách xảy ra | Kiểm soát |
+| Risk | How it happens | Controls |
 |---|---|---|
-| Marker theft | Malware, backup hoặc log lấy được cookie | Secure, HttpOnly, redaction, expiry và revoke |
-| Marker replay | Attacker gửi lại marker đã sao chép | Marker chỉ là tín hiệu; risk checks, rotation hoặc device binding |
-| Cookie fixation | Attacker cố gắn marker do họ kiểm soát vào phiên nạn nhân | Sinh marker phía server sau xác thực mạnh; không nhận marker do client tự chọn |
-| XSS | Script độc hại thực hiện request dưới origin | CSP, output encoding, dependency hygiene; HttpOnly giảm đọc cookie |
-| CSRF | Browser tự gửi cookie trong request cross-site | SameSite và CSRF token/origin checks cho thao tác thay đổi trạng thái |
-| Device transfer | Người dùng bán hoặc cho mượn thiết bị | Thu hồi, logout, timeout và nhắc người dùng xóa thiết bị |
-| Shared device | Người sau sử dụng marker/phiên người trước | Không ghi nhớ mặc định, profile tách biệt, logout và cleanup |
-| Recovery abuse | Attacker dùng recovery để đăng ký marker mới | Step-up bằng yếu tố cũ, thông báo và thời gian chờ phù hợp |
-| False trust | Hệ thống coi marker là bằng chứng danh tính | Tách marker khỏi authentication và authorization |
-| Tracking | Marker bền vững được dùng theo dõi qua thời gian | Phạm vi first-party, retention ngắn và mục đích rõ |
+| Marker theft | Malware, backups, or logs extract the cookie | Secure, HttpOnly, redaction, expiry, and revocation |
+| Marker replay | Attacker replays a copied marker | Marker is only a signal; risk checks, rotation, or device binding |
+| Cookie fixation | Attacker injects a known marker into victim's session | Generate marker server-side after strong auth; reject client-chosen markers |
+| XSS | Malicious scripts issue requests under same origin | CSP, output encoding, dependency hygiene; HttpOnly mitigates cookie reading |
+| CSRF | Browser auto-sends cookies on cross-site requests | SameSite and CSRF token/origin checks for state changes |
+| Device transfer | User sells or lends device | Revocation, logout, timeouts, and reminders to remove devices |
+| Shared device | Next user inherits previous user's marker/session | Never remember by default, isolated profiles, logout, and cleanup |
+| Recovery abuse | Attacker uses recovery to enroll a new marker | Step-up with old factor, alerts, and appropriate cooling-off |
+| False trust | System treats marker as proof of identity | Separate marker from authentication and authorization |
+| Tracking | Persistent markers used for cross-time tracking | First-party scope, short retention, and clear purpose |
 
-### Marker bị đánh cắp
+### Stolen markers
 
-Nếu marker là cookie bearer, attacker có thể làm request trông như browser đã ghi nhớ. Vì vậy marker không được tự cấp quyền đăng nhập. Khi phát hiện lộ marker:
+If a marker acts as a bearer cookie, attackers can make requests appear from the remembered browser. Hence markers must never grant login by themselves. When marker exposure is detected:
 
-1. Thu hồi device record phía server.
-2. Thu hồi session/token liên quan nếu có thể xác định.
-3. Yêu cầu xác thực lại theo chính sách.
-4. Kiểm tra lịch sử sử dụng và hành động nhạy cảm.
-5. Thông báo cho người dùng qua kênh đã xác minh.
+1. Revoke the server-side device record.
+2. Revoke associated sessions/tokens if identifiable.
+3. Require re-authentication per policy.
+4. Audit usage history and sensitive actions.
+5. Notify the user via verified channels.
 
-### Remember device không chống được XSS
+### Remember device does not stop XSS
 
-HttpOnly ngăn JavaScript đọc trực tiếp cookie nhưng script XSS vẫn có thể gửi request cùng origin trong ngữ cảnh người dùng. Nếu ứng dụng dùng marker để bỏ qua MFA, XSS có thể lợi dụng trạng thái đó để thực hiện request. Cần phòng chống XSS và giữ authorization/step-up cho hành động quan trọng.
+`HttpOnly` stops JavaScript from reading cookies directly, yet XSS scripts can still send same-origin requests within the user's context. If an application uses a marker to skip MFA, XSS can exploit that state to issue requests. Prevent XSS and enforce authorization/step-up for critical actions.
 
-## 11. Device binding mạnh hơn marker như thế nào?
+## 11. How device binding is stronger than markers
 
-Device marker thông thường chứng minh browser đang trình một giá trị đã cấp trước đó. **Device binding** có thể yêu cầu client chứng minh quyền kiểm soát khóa riêng tương ứng với public key đã đăng ký.
+Standard device markers prove the browser presents a previously issued value. **Device binding** can require the client to prove possession of a private key corresponding to a registered public key.
 
-Luồng challenge-response:
+Challenge-response flow:
 
-1. Server gửi nonce ngẫu nhiên, dùng một lần và có thời hạn.
-2. Client ký nonce cùng request context bằng khóa riêng.
-3. Server xác minh chữ ký bằng public key đã lưu.
-4. Server kiểm tra nonce, thời hạn, account/session và mục đích.
-5. Nếu hợp lệ, kết quả có thể tăng độ tin cậy rằng client kiểm soát khóa đã đăng ký.
+1. Server sends a random, single-use, time-limited nonce.
+2. Client signs the nonce plus request context with its private key.
+3. Server verifies the signature using the stored public key.
+4. Server checks nonce, expiry, account/session, and purpose.
+5. If valid, the result increases confidence that the client controls the registered key.
 
-Device binding chống việc chỉ sao chép một marker đơn thuần tốt hơn, nhưng vẫn có giới hạn: malware có thể yêu cầu thiết bị ký, khóa có thể bị lộ, thiết bị có thể bị chiếm quyền và người dùng có thể chuyển thiết bị. Cần chọn cơ chế theo nền tảng và không tự thiết kế giao thức mật mã.
+Device binding defends better against simple marker copying, yet still has limits: malware can invoke device signing, keys can be extracted, devices can be compromised, and users switch devices. Choose platform-appropriate mechanisms and never invent cryptographic protocols.
 
-### Không đồng nhất device binding với passkey
+### Do not equate device binding with passkeys
 
-Passkey là credential xác thực dựa trên public-key và được dùng trong giao thức WebAuthn/FIDO. Một passkey có thể đồng bộ giữa các thiết bị theo hệ sinh thái; nó không nhất thiết là khóa chỉ tồn tại trên một thiết bị vật lý. Remember device là trạng thái ứng dụng dùng để nhận ra ngữ cảnh đã ghi nhớ. Hai cơ chế có thể phối hợp nhưng có mục đích và vòng đời khác nhau.
+Passkeys are public-key authentication credentials used in WebAuthn/FIDO protocols. A passkey may sync across devices within an ecosystem; it is not necessarily bound to a single physical device. Remember device is an application state used to recognize a remembered context. Both mechanisms can work together, yet have distinct purposes and lifecycles.
 
-## 12. Thiết bị dùng chung và thiết bị công cộng
+## 12. Shared and public devices
 
-Không nên chọn “Ghi nhớ thiết bị này” trên:
+Never enable “Remember this device” on:
 
-- Máy tính thư viện hoặc phòng lab.
-- Máy kiosk/quầy dịch vụ.
-- Máy mượn của đồng nghiệp.
-- Thiết bị gia đình dùng chung nếu không có profile người dùng tách biệt.
-- Thiết bị công cộng hoặc không được kiểm soát.
+- Library or lab computers.
+- Kiosks or service terminals.
+- Borrowed colleague machines.
+- Shared family devices without separate user profiles.
+- Public or unmanaged devices.
 
-Ứng dụng nên giải thích rằng việc ghi nhớ chỉ phù hợp với thiết bị cá nhân mà người dùng kiểm soát. Trên thiết bị dùng chung:
+Applications should clarify that remembering is appropriate only for personal devices under user control. On shared devices:
 
-- Không đặt checkbox ghi nhớ ở trạng thái bật sẵn.
-- Dùng session ngắn và logout rõ ràng.
-- Xóa cookie/device marker khi kết thúc tác vụ theo chính sách.
-- Không lưu refresh token hoặc dữ liệu nhạy cảm không cần thiết.
-- Có thể yêu cầu người dùng xác thực riêng cho mỗi phiên.
+- Never pre-check the remember checkbox.
+- Use short sessions and explicit logout.
+- Clear cookies/device markers upon task completion per policy.
+- Avoid storing refresh tokens or unnecessary sensitive data.
+- Consider requiring fresh authentication per session.
 
-Xóa cookie phía browser không xóa record phía server ngay lập tức; server cần expiry/cleanup và cơ chế thu hồi.
+Deleting browser cookies does not immediately clear server-side records; the server needs expiry/cleanup and revocation mechanisms.
 
-## 13. Quyền riêng tư và trải nghiệm người dùng
+## 13. Privacy and user experience
 
-Device marker có thể trở thành định danh ổn định của browser. Nếu được dùng ngoài mục đích bảo mật, nó có thể hỗ trợ theo dõi hành vi. Do đó:
+Device markers can become persistent browser identifiers. If used beyond security purposes, they can enable behavioral tracking. Therefore:
 
-- Chỉ dùng marker cho mục đích xác thực/risk policy đã công bố.
-- Không chia sẻ marker giữa các website hoặc tổ chức không liên quan.
-- Không kết hợp fingerprint chi tiết khi marker ngẫu nhiên đã đủ cho mục đích.
-- Đặt thời hạn và xóa record không còn cần.
-- Giới hạn quyền truy cập device registry và audit.
-- Cho phép người dùng xem, đặt tên và thu hồi thiết bị.
-- Thông báo khi có thiết bị mới được ghi nhớ hoặc khi marker bị thu hồi, nếu phù hợp.
+- Use markers strictly for published authentication/risk policies.
+- Never share markers across unrelated websites or organizations.
+- Avoid combining detailed fingerprinting when a random marker suffices.
+- Enforce expiration and purge unneeded records.
+- Restrict access to the device registry and audits.
+- Let users view, name, and revoke devices.
+- Notify when a new device is remembered or a marker is revoked, where appropriate.
 
-### Cân bằng tiện lợi và an toàn
+### Balancing convenience and security
 
-MFA prompt quá thường xuyên có thể khiến người dùng mệt mỏi và dễ chấp nhận challenge theo thói quen. Remember device có thể giảm ma sát, nhưng nếu thiết kế quá rộng, attacker có thêm cơ hội tận dụng marker bị đánh cắp.
+Excessive MFA prompts cause user fatigue and habitual approvals. Remember device reduces friction, yet overly broad scopes give attackers more value from stolen markers.
 
-Một trải nghiệm tốt nên:
+A good user experience should:
 
-- Nói rõ thiết bị nào sẽ được ghi nhớ.
-- Cho biết khoảng thời gian hoặc chính sách hết hạn.
-- Để người dùng chủ động chọn trên thiết bị cá nhân.
-- Có cách thu hồi dễ tìm.
-- Không hứa “không cần MFA nữa”; nói rõ hành động rủi ro cao vẫn có thể cần xác minh.
+- Clearly state which device is being remembered.
+- Indicate the duration or expiration policy.
+- Require explicit opt-in on personal devices.
+- Provide an easy-to-find revocation control.
+- Never promise “no more MFA”; clarify that high-risk actions may still prompt verification.
 
-## 14. Tình huống thực hành: giảm MFA prompt cho nhân viên
+## 14. Practical scenario: reducing MFA prompts for employees
 
-**Bối cảnh:** Công ty yêu cầu nhân viên xác thực mạnh khi đăng nhập. Nhiều nhân viên thường dùng laptop cá nhân, nhưng một số thao tác như xem lịch hoặc đọc tài liệu không nhạy cảm. Các thao tác quản trị và xuất dữ liệu vẫn cần MFA chống phishing.
+**Context:** A company requires strong employee authentication at sign-in. Many employees use personal laptops, while routine tasks like viewing calendars or reading non-sensitive docs are low risk. Administrative actions and data exports still require phishing-resistant MFA.
 
-### Chính sách
+### Policy
 
-1. Sau lần đăng nhập mạnh thành công, người dùng có thể chọn ghi nhớ browser cá nhân trong 30 ngày.
-2. Server cấp marker ngẫu nhiên, lưu verifier và device record.
-3. Browser nhận cookie Secure, HttpOnly, SameSite phù hợp.
-4. Lần đăng nhập tiếp theo, server xác minh marker và đánh giá risk context.
-5. Với thao tác thông thường, có thể giảm challenge bổ sung nếu các yêu cầu tối thiểu vẫn đạt.
-6. Với quản trị, thay recovery method hoặc export dữ liệu, hệ thống vẫn yêu cầu step-up.
-7. Người dùng có thể xem danh sách thiết bị và thu hồi bất kỳ lúc nào.
+1. After a strong login, users can opt to remember their personal browser for 30 days.
+2. Server issues a random marker and stores the verifier and device record.
+3. Browser receives a Secure, HttpOnly, appropriately SameSite cookie.
+4. On subsequent sign-ins, the server verifies the marker and evaluates risk context.
+5. For routine actions, extra challenges can be reduced if baseline requirements pass.
+6. For administration, changing recovery methods, or exporting data, the system still requires step-up.
+7. Users can view their device list and revoke devices anytime.
 
-### Khi laptop bị mất
+### When a laptop is lost
 
-- Người dùng báo mất qua kênh hỗ trợ đã xác minh.
-- Quản trị viên thu hồi device record và session liên quan.
-- Hệ thống vô hiệu hóa marker phía server.
-- Refresh token và token grant liên quan được xử lý theo chính sách.
-- Người dùng đăng nhập trên thiết bị khác và xác thực lại.
-- Hệ thống kiểm tra các sự kiện sau thời điểm mất.
+- User reports the loss via a verified support channel.
+- Administrator revokes the device record and related sessions.
+- System invalidates the marker server-side.
+- Related refresh tokens and token grants are handled per policy.
+- User signs in on another device and re-authenticates.
+- System audits events occurring after the time of loss.
 
-### Kết quả mong đợi
+### Expected outcome
 
-Remember device giảm prompt trong ngữ cảnh ít rủi ro, trong khi chính sách xác thực mạnh cho hành động quan trọng vẫn được giữ. Nếu marker bị đánh cắp, nó không đủ để tự đăng nhập hoặc cấp quyền; hệ thống có thể thu hồi và yêu cầu step-up.
+Remember device reduces prompts in low-risk contexts while keeping strong authentication intact for critical actions. If a marker is stolen, it cannot log in or grant permissions on its own; the system can revoke it and enforce step-up.
 
-## 15. Ví dụ logic kiểm tra marker
+## 15. Example marker verification logic
 
-Pseudocode phía server:
+Server-side pseudocode:
 
 ~~~typescript
 async function evaluateRememberedDevice(accountId, rawMarker, now) {
@@ -416,9 +416,9 @@ async function evaluateRememberedDevice(accountId, rawMarker, now) {
 }
 ~~~
 
-Đây là pseudocode minh họa. hashDeviceMarker phải dùng cách xử lý secret phù hợp; record lookup cần giới hạn theo account; cập nhật last-seen phải kiểm tra trạng thái active một cách an toàn. Kết quả recognized=true chỉ là một tín hiệu cho policy engine, không phải kết quả xác thực hoặc quyền truy cập.
+This is illustrative pseudocode. `hashDeviceMarker` must use appropriate secret handling; record lookup must be scoped to the account; updating `last_seen` must safely verify active status. A result of `recognized=true` is solely a policy engine signal, never an authentication outcome or access permission.
 
-### Quyết định cuối cùng
+### Final decision
 
 ~~~typescript
 function decideAdditionalChallenge(deviceResult, risk, actionPolicy) {
@@ -435,71 +435,71 @@ function decideAdditionalChallenge(deviceResult, risk, actionPolicy) {
 }
 ~~~
 
-Không được hiểu nhánh cuối là bỏ qua mọi authentication. Nó chỉ nói rằng policy có thể không yêu cầu thêm một challenge MFA trong ngữ cảnh đã xác định; credential đăng nhập, session validation và authorization vẫn bắt buộc.
+Never interpret the final branch as skipping all authentication. It simply means policy may omit an extra MFA challenge in the defined context; login credentials, session validation, and authorization remain mandatory.
 
-## 16. Kiểm thử remember device
+## 16. Testing remember device
 
-Kiểm thử trong môi trường được phép, với tài khoản và browser thử nghiệm:
+Test in authorized environments using test accounts and browsers:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Đăng ký sau khi MFA thành công | Marker được tạo và liên kết đúng tài khoản |
-| Đăng ký trước khi hoàn tất xác thực | Bị từ chối |
-| Marker ngẫu nhiên không tồn tại | Không nhận diện thiết bị |
-| Marker bị sửa một ký tự | Không khớp verifier |
-| Marker hết absolute expiry | Không giảm challenge |
-| Marker quá idle timeout | Không giảm challenge theo chính sách |
-| Marker đã revoked | Bị từ chối dù browser vẫn gửi cookie |
-| Cookie bị xóa | Thiết bị được xem là chưa ghi nhớ |
-| Cookie bị sao chép sang browser khác | Không tự cấp quyền; risk/binding policy được áp dụng |
-| Marker xuất hiện với tài khoản khác | Không nhận diện chéo tài khoản |
-| Thiết bị báo mất | Marker và session liên quan được thu hồi theo chính sách |
-| Recovery method vừa thay đổi | Step-up hoặc giới hạn theo chính sách |
-| Hành động quản trị yêu cầu MFA | Remember device không bỏ qua yêu cầu bắt buộc |
-| XSS chạy cùng origin | HttpOnly ngăn đọc trực tiếp cookie nhưng ứng dụng vẫn phải phòng request trái phép |
-| CSRF cross-site | SameSite và CSRF/origin protection hoạt động đúng |
-| Browser private mode | Không dựa vào marker không được lưu bền |
-| Thiết bị dùng chung | Không ghi nhớ mặc định; logout và cleanup hoạt động |
-| Hai request đồng thời gia hạn | Không làm sống lại record đã revoked hoặc expired |
-| Logout | Session được hủy; marker xử lý theo lựa chọn/chính sách rõ ràng |
-| Tài khoản bị đình chỉ | Marker không giúp vượt qua trạng thái tài khoản |
-| Risk engine không khả dụng | Fallback không bỏ qua MFA bắt buộc |
+| Enroll after successful MFA | Marker created and bound to the right account |
+| Enroll before completing authentication | Rejected |
+| Random non-existent marker | Device not recognized |
+| Marker altered by one character | Verifier mismatch |
+| Marker past absolute expiry | Challenge not reduced |
+| Marker past idle timeout | Challenge not reduced per policy |
+| Revoked marker | Rejected even if browser still sends cookie |
+| Cookie deleted | Device treated as unremembered |
+| Cookie copied to another browser | Does not grant access; risk/binding policy applied |
+| Marker presented with another account | No cross-account recognition |
+| Device reported lost | Marker and related sessions revoked per policy |
+| Recovery method recently changed | Step-up or restrictions per policy |
+| Admin action requiring MFA | Remember device does not bypass mandatory requirement |
+| XSS running same-origin | HttpOnly blocks direct cookie read, yet app still prevents unauthorized requests |
+| Cross-site CSRF | SameSite and CSRF/origin protections work properly |
+| Private browsing mode | Does not rely on unpersisted markers |
+| Shared device | Not remembered by default; logout and cleanup work |
+| Two concurrent renewal requests | Does not resurrect revoked or expired records |
+| Logout | Session destroyed; marker handled per explicit choice/policy |
+| Account suspended | Marker does not bypass account status |
+| Risk engine unavailable | Fallback does not bypass mandatory MFA |
 
-### Chỉ số vận hành
+### Operational metrics
 
-- Tỷ lệ đăng nhập có marker hợp lệ.
-- Tỷ lệ MFA prompt giảm được mà không làm tăng sự cố.
-- Tỷ lệ marker hết hạn, bị thu hồi và bị báo lộ.
-- Tỷ lệ false recognition và thiết bị hợp lệ bị nhận nhầm là mới.
-- Số lượng thiết bị được ghi nhớ trên mỗi tài khoản.
-- Tỷ lệ step-up trên thiết bị đã ghi nhớ.
-- Thời gian từ báo mất thiết bị đến thu hồi marker/session.
-- Tỷ lệ người dùng thu hồi thiết bị và lý do hỗ trợ phổ biến.
+- Share of logins presenting valid markers.
+- Rate of MFA prompts reduced without increasing incidents.
+- Rate of expired, revoked, and reported-compromised markers.
+- False recognition rate and legitimate devices misclassified as new.
+- Number of remembered devices per account.
+- Step-up rate on remembered devices.
+- Time from lost-device report to marker/session revocation.
+- User device revocation rate and common support reasons.
 
-Không tối ưu chỉ theo số MFA prompt được giảm. Cần theo dõi sự cố account takeover, session theft, recovery abuse và trải nghiệm người dùng.
+Never optimize solely for reduced MFA prompts. Monitor account takeover incidents, session theft, recovery abuse, and user experience.
 
-## 17. Checklist thiết kế remember device
+## 17. Remember device design checklist
 
-- [ ] Remember device được mô tả là tín hiệu nhận diện, không phải phương thức xác thực độc lập.
-- [ ] Phân biệt remember device với remember me và session persistence.
-- [ ] Chỉ đăng ký sau khi hoàn tất xác thực đủ mạnh và có consent phù hợp.
-- [ ] Marker được sinh bằng CSPRNG với entropy cao, không chứa dữ liệu đoán được.
-- [ ] Server lưu verifier/digest hoặc HMAC, không lưu marker thô.
-- [ ] Cookie browser dùng Secure, HttpOnly, SameSite và scope phù hợp.
-- [ ] Marker không được đặt trong URL, log hoặc analytics.
-- [ ] Có idle expiry, absolute expiry, rotation khi phù hợp và revocation.
-- [ ] Device marker không tự đăng nhập, không thay thế credential và không cấp authorization.
-- [ ] MFA bắt buộc cho quản trị/hành động nhạy cảm không bị bỏ qua.
-- [ ] Thay đổi credential/recovery, session theft và thiết bị bị mất kích hoạt đánh giá lại.
-- [ ] Có danh sách thiết bị và khả năng thu hồi từng thiết bị hoặc tất cả thiết bị.
-- [ ] Ứng dụng native dùng secure storage và xử lý backup/restore phù hợp.
-- [ ] Thiết bị công cộng/dùng chung không được ghi nhớ mặc định.
-- [ ] Có CSRF/XSS protection và kiểm thử marker replay/cookie theft.
-- [ ] Dữ liệu thiết bị được tối thiểu hóa, giới hạn retention và bảo vệ quyền riêng tư.
-- [ ] Có fallback khi cookie bị xóa, browser không hỗ trợ hoặc risk service lỗi.
+- [ ] Remember device is documented as a recognition signal, not a standalone authentication method.
+- [ ] Remember device is distinguished from remember me and session persistence.
+- [ ] Enrollment occurs only after sufficiently strong authentication and proper consent.
+- [ ] Markers are generated via CSPRNG with high entropy and no predictable data.
+- [ ] Server stores verifier/digest or HMAC, never raw markers.
+- [ ] Browser cookies use Secure, HttpOnly, SameSite, and proper scoping.
+- [ ] Markers never appear in URLs, logs, or analytics.
+- [ ] Idle expiry, absolute expiry, rotation where appropriate, and revocation are enforced.
+- [ ] Device markers cannot log in alone, replace credentials, or grant authorization.
+- [ ] Mandatory MFA for admin/sensitive actions cannot be bypassed.
+- [ ] Credential/recovery changes, session theft, and lost devices trigger re-evaluation.
+- [ ] Device list and ability to revoke individual or all devices are provided.
+- [ ] Native apps use secure storage and handle backup/restore properly.
+- [ ] Public/shared devices are never remembered by default.
+- [ ] CSRF/XSS defenses and marker replay/cookie theft tests are in place.
+- [ ] Device data is minimized with bounded retention and privacy protections.
+- [ ] Fallbacks handle deleted cookies, unsupported browsers, or risk service outages.
 
-## Ghi nhớ
+## Key takeaways
 
-Remember device giúp nhận ra browser hoặc thiết bị đã hoàn tất xác thực trước đó để giảm các challenge lặp lại trong ngữ cảnh rủi ro thấp. Marker thường là một giá trị ngẫu nhiên được lưu trong cookie hoặc secure storage và có record tương ứng phía server.
+Remember device helps recognize a browser or device that completed prior authentication to reduce repeated challenges in low-risk contexts. Markers are usually random values stored in cookies or secure storage alongside server-side records.
 
-Marker có thể bị xóa, sao chép hoặc đánh cắp; nó không chứng minh người đang sử dụng là chủ tài khoản và không được thay thế password, passkey, MFA, session validation hay authorization. Hãy đăng ký sau xác thực mạnh, đặt thời hạn, hỗ trợ thu hồi, yêu cầu step-up cho hành động quan trọng và bảo vệ dữ liệu thiết bị như một tín hiệu nhạy cảm.
+Markers can be deleted, copied, or stolen; they do not prove the current user owns the account and must never replace passwords, passkeys, MFA, session validation, or authorization. Enroll only after strong authentication, enforce lifetimes, support revocation, require step-up for critical actions, and protect device data as a sensitive signal.

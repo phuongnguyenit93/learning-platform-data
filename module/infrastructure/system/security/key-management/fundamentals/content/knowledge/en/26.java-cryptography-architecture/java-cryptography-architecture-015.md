@@ -1,66 +1,66 @@
 # CertificateFactory
 
-Trong Java Cryptography Architecture (JCA), **java.security.cert.CertificateFactory** là API dùng để đọc và chuyển dữ liệu chứng thư hoặc CRL đã được mã hóa thành các đối tượng Java có cấu trúc. Với kiểu **X.509**, ứng dụng có thể phân tích chứng thư số, tập chứng thư, certificate path và danh sách thu hồi chứng thư (CRL).
+In the Java Cryptography Architecture (JCA), **java.security.cert.CertificateFactory** is the API used to read and convert encoded certificate or CRL data into structured Java objects. With the **X.509** type, applications can parse digital certificates, certificate collections, certificate paths, and Certificate Revocation Lists (CRLs).
 
-CertificateFactory giúp ứng dụng truy cập các trường như Subject, Issuer, serial number, thời hạn hiệu lực, Subject Alternative Name, Key Usage và public key. Tuy nhiên, phân tích được một chứng thư không có nghĩa chứng thư đó đáng tin cậy. Ứng dụng vẫn cần kiểm tra đường dẫn chứng thư, trust anchor, mục đích sử dụng, thời hạn, chính sách thu hồi và danh tính mà hệ thống mong đợi.
+CertificateFactory enables applications to access fields such as Subject, Issuer, serial number, validity period, Subject Alternative Name, Key Usage, and public key. However, parsing a certificate does not mean the certificate is trusted. Applications must still validate the certificate path, trust anchor, intended usage, validity period, revocation policy, and expected system identity.
 
-Bài học đặt CertificateFactory trong JCA, hướng dẫn đọc X.509/CRL, xử lý DER và PEM, tạo CertPath, xác minh PKIX, kiểm soát dữ liệu đầu vào và tích hợp với KeyStore hoặc TLS. Các ví dụ dùng Java 17.
+This lesson situates CertificateFactory within JCA and guides reading X.509/CRLs, handling DER and PEM, constructing CertPath, performing PKIX validation, bounding input data, and integrating with KeyStore or TLS. Examples use Java 17.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau bài học, người đọc cần có khả năng:
+After this lesson, you should be able to:
 
-- Giải thích vai trò của CertificateFactory trong JCA và phân biệt nó với KeyStore, Certificate, CertPathValidator và CertPathBuilder.
-- Tạo instance bằng CertificateFactory.getInstance và hiểu cách provider cung cấp implementation.
-- Đọc một X.509 certificate từ DER hoặc PEM đã giải mã.
-- Đọc nhiều certificate và nhận biết thứ tự, tính đầy đủ của certificate chain.
-- Phân tích CRL và hiểu các giới hạn của thao tác parse.
-- Tạo hoặc đọc CertPath từ danh sách chứng thư và các encoding được hỗ trợ.
-- Xác minh certificate path theo PKIX với trust anchor phù hợp.
-- Phân biệt parsing, path validation, hostname verification và revocation checking.
-- Xử lý certificate input không tin cậy với giới hạn kích thước và kiểm soát lỗi.
-- Thiết kế kiểm thử cho chứng thư sai định dạng, sai chain, hết hạn, sai mục đích và CRL không hợp lệ.
+- Explain the role of CertificateFactory in JCA and distinguish it from KeyStore, Certificate, CertPathValidator, and CertPathBuilder.
+- Create instances via CertificateFactory.getInstance and understand how providers supply implementations.
+- Read an X.509 certificate from DER or decoded PEM.
+- Read multiple certificates and recognize ordering and completeness of certificate chains.
+- Parse CRLs and understand the limitations of parsing.
+- Create or read a CertPath from certificate lists and supported encodings.
+- Validate a certificate path under PKIX with an appropriate trust anchor.
+- Distinguish parsing, path validation, hostname verification, and revocation checking.
+- Handle untrusted certificate inputs with size bounds and error controls.
+- Design tests for malformed certificates, broken chains, expired certificates, wrong usage, and invalid CRLs.
 
-Phạm vi chính là API CertificateFactory và các API X.509 liên quan. Bài không hướng dẫn phát hành chứng thư CA, tạo CSR hoặc thiết kế toàn bộ PKI. Những hoạt động đó có API và quy trình riêng.
+The primary scope is the CertificateFactory API and related X.509 APIs. This lesson does not cover issuing CA certificates, generating CSRs, or designing an entire PKI. Those activities have separate APIs and workflows.
 
-## 2. CertificateFactory dùng để làm gì?
+## 2. What Is CertificateFactory Used For?
 
-CertificateFactory chuyển dữ liệu đã mã hóa thành đối tượng đại diện cho cấu trúc chứng thư hoặc CRL. Với X.509, các đối tượng phổ biến gồm:
+CertificateFactory transforms encoded data into objects representing certificate or CRL structures. For X.509, common objects include:
 
-| Đầu vào | API | Đối tượng kết quả |
+| Input | API | Resulting Object |
 |---|---|---|
-| Một certificate | generateCertificate(InputStream) | Certificate, thường là X509Certificate |
-| Một tập certificate | generateCertificates(InputStream) | Collection of Certificate |
-| Một CRL | generateCRL(InputStream) | CRL, thường là X509CRL |
-| Một tập CRL | generateCRLs(InputStream) | Collection of CRL |
-| Certificate path đã mã hóa | generateCertPath(InputStream, encoding) | CertPath |
-| Danh sách certificate trong bộ nhớ | generateCertPath(List) | CertPath |
+| Single certificate | generateCertificate(InputStream) | Certificate, typically X509Certificate |
+| Collection of certificates | generateCertificates(InputStream) | Collection of Certificate |
+| Single CRL | generateCRL(InputStream) | CRL, typically X509CRL |
+| Collection of CRLs | generateCRLs(InputStream) | Collection of CRL |
+| Encoded certificate path | generateCertPath(InputStream, encoding) | CertPath |
+| In-memory certificate list | generateCertPath(List) | CertPath |
 
-CertificateFactory không tạo key pair, không ký chứng thư, không cấp chứng thư và không quyết định trust policy. Nó đọc cấu trúc dữ liệu được cung cấp.
+CertificateFactory does not generate key pairs, sign certificates, issue certificates, or decide trust policy. It reads the supplied data structure.
 
-Ví dụ, khi đọc một certificate, ứng dụng có thể lấy:
+For example, when reading a certificate, an application can extract:
 
-- Subject và Issuer.
+- Subject and Issuer.
 - Serial number.
-- NotBefore và NotAfter.
+- NotBefore and NotAfter.
 - Subject Alternative Name.
-- Key Usage và Extended Key Usage.
+- Key Usage and Extended Key Usage.
 - Public key.
 - Certificate signature algorithm.
-- Extension và critical extension.
+- Extensions and critical extensions.
 
-Các trường này là dữ liệu được chứng thư khai báo. Ứng dụng cần xác minh chữ ký, đường dẫn và chính sách trước khi dùng chúng làm căn cứ tin cậy.
+These fields represent claims stated in the certificate. Applications must validate signatures, paths, and policies before relying on them as a basis for trust.
 
-## 3. CertificateFactory nằm ở đâu trong JCA?
+## 3. Where Does CertificateFactory Fit in JCA?
 
-JCA cung cấp API thống nhất cho nhiều dịch vụ mật mã. Ứng dụng gọi CertificateFactory; provider thực hiện việc phân tích dữ liệu theo loại certificate/CRL và encoding được hỗ trợ.
+JCA provides a unified API for cryptographic services. Applications invoke CertificateFactory; the provider performs data parsing according to supported certificate/CRL types and encodings.
 
 ~~~~mermaid
 flowchart TB
-    APP[Ứng dụng Java]
+    APP[Java Application]
     API[CertificateFactory]
     SPI[CertificateFactorySpi]
-    P[Provider X.509]
+    P[X.509 Provider]
     CERT[X509Certificate]
     CRL[X509CRL]
     PATH[CertPath]
@@ -72,27 +72,27 @@ flowchart TB
     P --> PATH
 ~~~~
 
-Các thành phần liên quan:
+Related components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| CertificateFactory | API facade để parse certificate, CRL và CertPath |
-| CertificateFactorySpi | Hợp đồng triển khai dịch vụ của provider |
-| Provider | Đăng ký thuật toán/loại certificate và implementation |
-| Certificate | Lớp trừu tượng đại diện chứng thư |
-| X509Certificate | API truy cập cấu trúc chứng thư X.509 |
-| CRL | Lớp trừu tượng đại diện danh sách thu hồi |
-| X509CRL | API truy cập CRL X.509 |
-| CertPath | Một đường dẫn gồm các certificate có thứ tự |
-| CertPathValidator | Xác minh đường dẫn theo policy, thường là PKIX |
-| CertPathBuilder | Tìm đường dẫn từ target certificate tới trust anchor |
-| TrustAnchor | Điểm tin cậy gốc do ứng dụng cấu hình |
+| CertificateFactory | Facade API to parse certificates, CRLs, and CertPaths |
+| CertificateFactorySpi | Provider service implementation contract |
+| Provider | Registers certificate types/algorithms and implementations |
+| Certificate | Abstract class representing a certificate |
+| X509Certificate | API for accessing X.509 certificate structures |
+| CRL | Abstract class representing a revocation list |
+| X509CRL | API for accessing X.509 CRLs |
+| CertPath | An ordered chain of certificates |
+| CertPathValidator | Validates a path against policy, typically PKIX |
+| CertPathBuilder | Discovers a path from a target certificate to a trust anchor |
+| TrustAnchor | Root point of trust configured by the application |
 
-CertificateFactory và CertPathValidator giải quyết hai công việc khác nhau. Factory đọc dữ liệu và tạo object. Validator kiểm tra đường dẫn chứng thư dựa trên trust anchor và các tham số PKIX.
+CertificateFactory and CertPathValidator address two distinct jobs. The factory parses data and creates objects. The validator checks the certificate path against trust anchors and PKIX parameters.
 
-## 4. Tạo CertificateFactory
+## 4. Creating a CertificateFactory
 
-Đối với X.509, tên loại phổ biến là **X.509**:
+For X.509, the standard type name is **X.509**:
 
 ~~~~java
 import java.security.cert.CertificateFactory;
@@ -108,11 +108,11 @@ public class CertificateFactorySetup {
 }
 ~~~~
 
-JCA tìm provider hỗ trợ loại certificate được yêu cầu. Nếu cần cố định provider, có thể dùng overload nhận tên hoặc đối tượng Provider, nhưng chỉ nên làm vậy khi hệ thống có yêu cầu triển khai rõ ràng và đã kiểm tra provider đó.
+JCA locates a provider supporting the requested certificate type. To pin a specific provider, use the overload taking a provider name or Provider object, though only when the system has an explicit deployment requirement and that provider has been verified.
 
-Không giả định mọi JDK hoặc môi trường runtime đều có cùng danh sách provider. Provider bên thứ ba, HSM hoặc thư viện bảo mật có thể bổ sung implementation. Kiểm tra provider trong môi trường triển khai thực tế.
+Never assume every JDK or runtime environment has the same provider list. Third-party providers, HSMs, or security libraries may add implementations. Verify providers in the actual deployment environment.
 
-### Liệt kê provider hỗ trợ CertificateFactory
+### Listing Providers Supporting CertificateFactory
 
 ~~~~java
 import java.security.Provider;
@@ -133,11 +133,11 @@ public class CertificateFactoryProviders {
 }
 ~~~~
 
-Đối với X.509, provider phổ biến của JDK thường đăng ký service tên X.509. Nếu service không có, getInstance sẽ ném NoSuchAlgorithmException.
+For X.509, standard JDK providers typically register a service named X.509. If the service is absent, getInstance throws NoSuchAlgorithmException.
 
-## 5. Đọc một X.509 certificate
+## 5. Reading an X.509 Certificate
 
-CertificateFactory nhận InputStream chứa dữ liệu certificate được mã hóa. Ví dụ phổ biến là certificate dạng DER.
+CertificateFactory reads an InputStream containing encoded certificate data. A common example is a DER-encoded certificate.
 
 ~~~~java
 import java.io.InputStream;
@@ -185,17 +185,17 @@ public class ReadX509Certificate {
 }
 ~~~~
 
-Một số lưu ý:
+Key notes:
 
-- Dùng try-with-resources để đóng stream.
-- Kiểm tra kiểu đối tượng trả về nếu code cần X509Certificate.
-- Không coi Subject hoặc Issuer là danh tính đã xác thực trước khi validate path.
-- Không sử dụng public key lấy từ certificate chưa được xác minh để xác thực một thông điệp quan trọng.
-- CertificateFactory chỉ phân tích dữ liệu; nó không kiểm tra certificate còn hạn hoặc có được CA tin cậy ký hay không.
+- Use try-with-resources to close streams.
+- Check the returned object type if code requires X509Certificate.
+- Do not treat Subject or Issuer as authenticated identities prior to path validation.
+- Do not use a public key extracted from an unverified certificate to authenticate a critical message.
+- CertificateFactory only parses data; it does not check whether the certificate is within validity dates or signed by a trusted CA.
 
-### Kiểm tra thời hạn
+### Checking Validity Period
 
-X509Certificate cung cấp checkValidity:
+X509Certificate provides checkValidity:
 
 ~~~~java
 import java.security.cert.X509Certificate;
@@ -210,35 +210,35 @@ public class CertificateValidityCheck {
 }
 ~~~~
 
-checkValidity chỉ kiểm tra ngày hiện tại nằm trong khoảng NotBefore và NotAfter. Nó không xác minh trust chain, hostname, revocation, Key Usage hoặc Extended Key Usage.
+checkValidity only checks that the given date falls between NotBefore and NotAfter. It does not validate trust chains, hostnames, revocation, Key Usage, or Extended Key Usage.
 
-Nếu cần kiểm tra ở một thời điểm lịch sử, truyền Date tương ứng. Việc đánh giá chữ ký lịch sử còn cần timestamp tin cậy và policy xác minh tại thời điểm ký.
+To evaluate at a historical point in time, pass the corresponding Date. Evaluating historical signatures also requires trusted timestamps, certificate status at the relevant time, and long-term verification policies.
 
-## 6. DER và PEM
+## 6. DER and PEM
 
-Certificate X.509 thường được lưu ở hai dạng phổ biến:
+X.509 certificates are commonly stored in two formats:
 
-| Dạng | Mô tả |
+| Format | Description |
 |---|---|
-| DER | Encoding nhị phân ASN.1 Distinguished Encoding Rules |
-| PEM | Văn bản Base64 bao quanh bởi marker BEGIN/END |
+| DER | Binary ASN.1 Distinguished Encoding Rules encoding |
+| PEM | Base64 text wrapped with BEGIN/END markers |
 
-Ví dụ PEM:
+Example PEM:
 
 ~~~~text
 -----BEGIN CERTIFICATE-----
 MIID...
-...phần Base64 của chứng thư...
+...Base64 body of certificate...
 -----END CERTIFICATE-----
 ~~~~
 
-PEM là lớp bao văn bản chứa dữ liệu DER đã Base64. CertificateFactory làm việc với encoding certificate mà provider hỗ trợ. Để có tính liên thông rõ ràng, ứng dụng có thể loại bỏ marker PEM, giải mã Base64 thành DER rồi truyền DER bytes vào factory.
+PEM is a text wrapper around Base64-encoded DER data. CertificateFactory processes encodings supported by the provider. For explicit interoperability, applications can strip PEM markers, Base64-decode into DER, and feed the DER bytes into the factory.
 
-Không giả định mọi provider chấp nhận mọi biến thể PEM, nhiều PEM block, comment hoặc định dạng OpenSSL mở rộng theo cùng một cách. Nếu ứng dụng cần hỗ trợ các định dạng này, hãy định nghĩa grammar đầu vào và xử lý rõ ràng.
+Do not assume every provider accepts all PEM variants, multiple PEM blocks, comments, or extended OpenSSL headers identically. If the application must support such formats, define an explicit input grammar and handle parsing deliberately.
 
-### Giải mã một PEM certificate
+### Decoding a Single PEM Certificate
 
-Ví dụ sau chỉ nhận đúng một PEM certificate, giới hạn kích thước file và giải mã Base64 tường minh:
+The example below accepts strictly one PEM certificate, bounds file size, and Base64-decodes explicitly:
 
 ~~~~java
 import java.io.ByteArrayInputStream;
@@ -285,13 +285,13 @@ public class ReadPemCertificate {
 }
 ~~~~
 
-Ví dụ cố ý chỉ nhận một block và không hỗ trợ PEM có comment hoặc nhiều certificate. Nếu cần đọc bundle, hãy tách từng block theo parser có giới hạn, xác nhận marker đúng cặp, giải mã riêng từng block và xử lý từng certificate.
+This example intentionally accepts only a single block and rejects PEMs with comments or multiple certificates. When reading bundles, split blocks with a bounded parser, confirm matching marker pairs, decode each block independently, and process each certificate.
 
-Không dùng Base64 decoder kiểu MIME như một cách thay thế kiểm tra cấu trúc PEM nếu policy yêu cầu từ chối ký tự không hợp lệ. MIME decoder có thể bỏ qua một số ký tự ngoài bảng Base64; parser cần quy tắc chấp nhận rõ ràng.
+Do not use a MIME Base64 decoder as a substitute for PEM structure validation if policy requires rejecting invalid characters. A MIME decoder may ignore certain non-Base64 characters; parsers need explicit acceptance rules.
 
-## 7. Đọc nhiều certificate
+## 7. Reading Multiple Certificates
 
-Một file bundle có thể chứa nhiều certificate, ví dụ leaf certificate và intermediate CA. Có thể dùng generateCertificates:
+A bundle file may contain multiple certificates, such as a leaf certificate and intermediate CAs. generateCertificates can be used:
 
 ~~~~java
 import java.io.InputStream;
@@ -330,15 +330,15 @@ public class ReadCertificateBundle {
 }
 ~~~~
 
-generateCertificates đọc một collection theo các encoding collection mà provider hỗ trợ. Một số định dạng có thể là PKCS#7 certificate collection; hành vi đối với bundle PEM nối tiếp cần được kiểm tra trên provider thực tế. Nếu cần hỗ trợ một file PEM chứa nhiều block, parser có thể tách từng block và gọi generateCertificate cho từng DER object.
+generateCertificates reads a collection in provider-supported collection encodings. Some formats may be PKCS#7 certificate collections; behavior on concatenated PEM bundles should be tested on the actual provider. If supporting multi-block PEM files, a parser can split blocks and call generateCertificate for each DER object.
 
-**Không coi thứ tự certificate trong một collection là đường dẫn tin cậy.** PKCS#7 certificate set có thể không có thứ tự chain. Ứng dụng cần xây dựng hoặc tìm CertPath bằng issuer/subject, chữ ký và các ràng buộc PKIX, sau đó xác minh với trust anchor.
+**Do not treat certificate order in a collection as a trusted path.** A PKCS#7 certificate set may have no chain ordering. Applications must build or discover a CertPath using issuer/subject, signatures, and PKIX constraints, then validate against a trust anchor.
 
-Không lấy certificate đầu tiên trong bundle làm leaf một cách mù quáng. Xác định target certificate theo metadata hoặc selector, rồi xây dựng path.
+Never blindly pick the first certificate in a bundle as the leaf. Identify the target certificate using metadata or a selector, then build the path.
 
-## 8. Phân tích thông tin X.509
+## 8. Inspecting X.509 Information
 
-Sau khi parse thành X509Certificate, ứng dụng có thể đọc các extension phục vụ policy.
+Once parsed into X509Certificate, the application can inspect extensions for policy enforcement.
 
 ~~~~java
 import java.security.cert.X509Certificate;
@@ -378,21 +378,21 @@ public class InspectX509Certificate {
 }
 ~~~~
 
-Một số điểm cần hiểu:
+Key details to understand:
 
-- getBasicConstraints trả về giá trị âm nếu chứng thư không phải CA; giá trị không âm biểu thị CA và giới hạn path length nếu có.
-- getKeyUsage trả về mảng bit theo thứ tự định nghĩa trong X.509. Không tự diễn giải bằng index tùy ý mà không đối chiếu API/specification.
-- getExtendedKeyUsage có thể trả null nếu extension không tồn tại.
-- getSubjectAlternativeNames có thể trả null nếu không có SAN.
-- Critical extension không được ứng dụng bỏ qua nếu extension đó ảnh hưởng tới policy mà ứng dụng thực thi.
+- getBasicConstraints returns a negative value if the certificate is not a CA; a non-negative value indicates a CA and its path length constraint if present.
+- getKeyUsage returns a bit array in the order defined by X.509. Never interpret indices arbitrarily without consulting the API/specification.
+- getExtendedKeyUsage may return null if the extension is absent.
+- getSubjectAlternativeNames may return null if there is no SAN.
+- Critical extensions must not be ignored by applications if they govern policy enforced by the application.
 
-Không dùng Common Name để thay thế SAN trong các chính sách hostname hiện đại. Hostname verification nên dùng API verifier chuyên dụng theo chuẩn và theo giao thức.
+Never use Common Name in place of SAN under modern hostname policies. Hostname verification should use dedicated standard- and protocol-compliant verifier APIs.
 
-## 9. CertificateFactory và CertPath
+## 9. CertificateFactory and CertPath
 
-CertPath là một chuỗi certificate có thứ tự được dùng để xác minh từ target certificate tới trust anchor. Với đường dẫn PKIX, certificate của target thường đứng đầu danh sách, tiếp theo là issuer certificate; trust anchor không nằm trong CertPath.
+A CertPath is an ordered chain of certificates used for validation from a target certificate up to a trust anchor. In a PKIX path, the target certificate typically comes first, followed by issuer certificates; the trust anchor is not part of the CertPath.
 
-Ví dụ đường dẫn:
+Example path:
 
 ~~~~text
 Leaf certificate
@@ -400,7 +400,7 @@ Leaf certificate
         Issuer: Root CA (trust anchor)
 ~~~~
 
-Một CertPath có thể được tạo từ danh sách certificate đã có:
+A CertPath can be created from an existing list of certificates:
 
 ~~~~java
 import java.security.cert.CertPath;
@@ -419,23 +419,23 @@ public class CreateCertPath {
 }
 ~~~~
 
-Danh sách phải được sắp theo đúng thứ tự path mà validator mong đợi. Không đưa trust anchor vào danh sách certificate path như một certificate trung gian thông thường. Nếu có nhiều candidate issuer hoặc chain không đầy đủ, dùng CertPathBuilder để tìm đường dẫn phù hợp.
+The list must be ordered in the exact path order expected by the validator. Do not include the trust anchor inside the certificate path list as an ordinary intermediate certificate. When multiple candidate issuers exist or chains are incomplete, use CertPathBuilder to discover a valid path.
 
-### CertPath khác certificate collection
+### CertPath vs. Certificate Collection
 
-| Đặc điểm | Certificate collection | CertPath |
+| Characteristic | Certificate Collection | CertPath |
 |---|---|---|
-| Thứ tự | Có thể không mang ý nghĩa chain | Có thứ tự theo đường dẫn |
-| Mục đích | Tập hợp certificate được đóng gói cùng nhau | Đường dẫn cần được validator kiểm tra |
-| Trust anchor | Có thể có mặt như một certificate trong collection | Thường được cấu hình riêng trong PKIXParameters |
+| Ordering | May not reflect chain order | Ordered along the validation path |
+| Purpose | Set of certificates packaged together | Path to be checked by a validator |
+| Trust anchor | May be present as an ordinary certificate in the collection | Typically configured separately in PKIXParameters |
 | API | generateCertificates | generateCertPath |
-| Validation | Không tự xác minh chain | Được truyền cho CertPathValidator |
+| Validation | Does not validate the chain | Passed to CertPathValidator |
 
-Parse được CertPath cũng chưa chứng minh path hợp lệ. Validator vẫn phải kiểm tra chữ ký, thời hạn, constraints, policy và revocation theo cấu hình.
+Parsing a CertPath also does not prove the path is valid. A validator must still check signatures, validity dates, constraints, policies, and revocation per configuration.
 
-## 10. Đọc CertPath từ encoding
+## 10. Reading a CertPath from an Encoding
 
-CertificateFactory có thể đọc CertPath từ encoding được provider hỗ trợ. X.509 thường có các encoding như PkiPath và PKCS7.
+CertificateFactory can read a CertPath from encodings supported by the provider. For X.509, common encodings include PkiPath and PKCS7.
 
 ~~~~java
 import java.io.InputStream;
@@ -468,25 +468,25 @@ public class ReadEncodedCertPath {
 }
 ~~~~
 
-Danh sách encoding được trả về theo provider. Không hard-code encoding nếu hệ thống cần chạy trên nhiều provider mà chưa xác nhận hỗ trợ. Kiểm tra encoding trước khi sử dụng và bắt CertificateException khi dữ liệu không phù hợp.
+Supported encoding names are provider-specific. Do not hardcode an encoding across providers without confirming support. Check supported encodings before use and catch CertificateException on malformed data.
 
-PKCS#7 certificate container có thể chứa một tập certificate, không nhất thiết là một chain đã được sắp thứ tự. PkiPath có cấu trúc đường dẫn; ứng dụng vẫn phải validate path theo trust anchor.
+A PKCS#7 certificate container may hold an unordered set of certificates rather than an ordered chain. PkiPath encodes an ordered path structure; the application must still validate the path against a trust anchor.
 
-## 11. Parsing không phải là validation
+## 11. Parsing Is Not Validation
 
-Đây là ranh giới bảo mật quan trọng nhất khi sử dụng CertificateFactory.
+This is the most critical security boundary when using CertificateFactory.
 
 ~~~~mermaid
 flowchart TD
-    A[Bytes certificate không tin cậy]
+    A[Untrusted certificate bytes]
     B[CertificateFactory parse]
     C[X509Certificate object]
-    D[Kiểm tra certificate path]
-    E[Kiểm tra trust anchor và policy]
+    D[Validate certificate path]
+    E[Verify trust anchor and policy]
     F[Hostname / identity verification]
-    G[Revocation và thời hạn]
-    H[Chấp nhận theo policy]
-    X[Từ chối]
+    G[Revocation and validity dates]
+    H[Accept per policy]
+    X[Reject]
     A --> B --> C --> D
     D --> E
     E --> F
@@ -498,36 +498,36 @@ flowchart TD
     G --> X
 ~~~~
 
-Parsing chỉ kiểm tra dữ liệu có thể được đọc theo cấu trúc certificate mà provider hiểu hay không. Nó không trả lời các câu hỏi:
+Parsing only checks whether the bytes conform to a certificate structure understood by the provider. It does not answer:
 
-- Chứng thư có được CA tin cậy ký không?
-- Issuer certificate có đúng là issuer của certificate hiện tại không?
-- Chứng thư có còn trong thời hạn không?
-- CA có được phép phát hành loại certificate này không?
-- Basic Constraints và path length có hợp lệ không?
-- Key Usage và Extended Key Usage có đúng mục đích không?
-- Certificate có bị thu hồi không?
-- Subject/SAN có đại diện cho danh tính mà ứng dụng mong đợi không?
+- Was the certificate signed by a trusted CA?
+- Is the issuer certificate actually the issuer of the current certificate?
+- Is the certificate within its validity period?
+- Is the CA permitted to issue this certificate type?
+- Are Basic Constraints and path length valid?
+- Do Key Usage and Extended Key Usage match the intended purpose?
+- Has the certificate been revoked?
+- Does Subject/SAN represent the identity expected by the application?
 
-Không đưa certificate chưa validate vào trust store hoặc dùng public key của nó để xác minh chữ ký quan trọng.
+Never place an unvalidated certificate into a trust store or use its public key to verify critical signatures.
 
-## 12. Xác minh certificate path bằng PKIX
+## 12. Validating a Certificate Path with PKIX
 
-Java cung cấp CertPathValidator để xác minh CertPath theo một thuật toán validation. Với X.509, thuật toán phổ biến là PKIX.
+Java provides CertPathValidator to validate a CertPath using a validation algorithm. For X.509, the standard algorithm is PKIX.
 
-Các thành phần chính:
+Key components:
 
-- **CertPath:** đường dẫn certificate cần xác minh.
-- **TrustAnchor:** CA hoặc public key được ứng dụng tin cậy độc lập.
-- **PKIXParameters:** tham số validation, trust anchors, date, policy và revocation.
-- **CertPathValidator:** thực hiện kiểm tra đường dẫn.
-- **PKIXCertPathValidatorResult:** kết quả, gồm trust anchor và policy tree nếu có.
+- **CertPath:** the certificate path to validate.
+- **TrustAnchor:** an independently trusted CA or public key configured by the application.
+- **PKIXParameters:** validation parameters, trust anchors, evaluation date, policies, and revocation settings.
+- **CertPathValidator:** executes path validation checks.
+- **PKIXCertPathValidatorResult:** validation outcome, including matched trust anchor and policy tree if applicable.
 
-Trust anchor là cấu hình tin cậy của ứng dụng. Không tự lấy một root certificate từ bundle do bên gửi cung cấp rồi coi nó là trust anchor. Nếu bên gửi có thể tự chọn root, họ có thể tự tạo một CA và chứng thư hợp lệ theo CA đó.
+The trust anchor is part of the application's trust configuration. Never pull a root certificate out of a sender-supplied bundle and treat it as a trust anchor. If a sender can choose the root, they can generate their own CA and certificates valid under that CA.
 
-### Ví dụ xác minh path
+### Path Validation Example
 
-Ví dụ sau giả định ứng dụng đã có leaf certificate, intermediate certificate và root certificate lấy từ nguồn tin cậy độc lập. Root certificate được dùng làm trust anchor. Certificate path chỉ chứa leaf và intermediate.
+The following example assumes the application obtained the leaf certificate, intermediate certificate, and root certificate from an independent trusted source. The root certificate serves as the trust anchor. The certificate path contains only leaf and intermediate.
 
 ~~~~java
 import java.security.cert.CertPath;
@@ -571,13 +571,13 @@ public class ValidateCertificatePath {
 }
 ~~~~
 
-Ví dụ này minh họa path validation cho chữ ký certificate, thời hạn và các ràng buộc PKIX cơ bản. Nó chủ động tắt revocation checking để không phụ thuộc mạng hoặc nguồn CRL/OCSP trong ví dụ ngắn. Không sao chép thiết lập này cho production nếu policy yêu cầu kiểm tra thu hồi.
+This example demonstrates path validation for certificate signatures, validity dates, and basic PKIX constraints. It intentionally disables revocation checking to avoid network or CRL/OCSP source dependencies in a short snippet. Do not copy this setting into production if policy requires revocation checking.
 
-Sau khi path validation thành công, ứng dụng vẫn cần kiểm tra hostname hoặc service identity theo protocol. PKIX path validation không tự xác minh rằng certificate đại diện cho hostname trong URL.
+After path validation succeeds, the application must still verify hostname or service identity per protocol. PKIX path validation does not verify that a certificate matches a URL's hostname.
 
-### Thời điểm xác minh
+### Evaluation Time
 
-PKIXParameters cho phép đặt thời điểm đánh giá:
+PKIXParameters allows setting the evaluation timestamp:
 
 ~~~~java
 parameters.setDate(java.util.Date.from(
@@ -585,13 +585,13 @@ parameters.setDate(java.util.Date.from(
 ));
 ~~~~
 
-Dùng thời điểm hiện tại cho kết nối mới. Với chữ ký hoặc tài liệu lịch sử, thời điểm đánh giá có thể khác và cần bằng chứng timestamp tin cậy, trạng thái certificate tại thời điểm liên quan và policy lưu trữ dài hạn. Chỉ đặt Date lùi về quá khứ không tạo ra bằng chứng rằng chữ ký đã tồn tại tại thời điểm đó.
+Use the current time for fresh connections. For historical signatures or documents, the evaluation time may differ and requires trusted timestamp evidence, certificate status at the relevant point in time, and long-term archival policies. Simply setting Date to the past does not prove a signature existed at that time.
 
-## 13. Xây dựng CertPath bằng CertPathBuilder
+## 13. Building a CertPath with CertPathBuilder
 
-Khi có nhiều intermediate certificate hoặc nhiều candidate issuer, ứng dụng có thể dùng CertPathBuilder để tìm đường dẫn từ target certificate tới một trust anchor.
+When multiple intermediate certificates or candidate issuers exist, applications can use CertPathBuilder to discover a path from a target certificate to a trust anchor.
 
-CertPathBuilder không tự biến mọi certificate trong bundle thành đáng tin cậy. Nó tìm một đường dẫn đáp ứng trust anchor và các tham số PKIX đã cấu hình.
+CertPathBuilder does not turn arbitrary certificates in a bundle into trusted ones. It searches for a path satisfying the configured trust anchors and PKIX parameters.
 
 ~~~~java
 import java.security.cert.CertPathBuilder;
@@ -633,13 +633,13 @@ public class BuildCertificatePath {
 }
 ~~~~
 
-Trong production, cần cấu hình rõ revocation policy, thời điểm, policy constraints, maximum path length và nguồn certificate store. Nếu builder không tìm được path, kiểm tra candidate issuer, AKI/SKI, chữ ký, CA constraints, name constraints và trust anchor.
+In production, explicitly configure revocation policy, evaluation time, policy constraints, maximum path length, and certificate store sources. If the builder fails to find a path, inspect candidate issuers, AKI/SKI, signatures, CA constraints, name constraints, and trust anchors.
 
-Không chấp nhận certificate chỉ vì Subject của issuer giống Issuer của target. Tên trùng nhau không chứng minh chữ ký hợp lệ hoặc certificate là đúng issuer.
+Never accept a certificate merely because an issuer's Subject matches the target's Issuer. Matching names do not prove a valid signature or that a certificate is the true issuer.
 
-## 14. Đọc CRL bằng CertificateFactory
+## 14. Reading a CRL with CertificateFactory
 
-CRL (Certificate Revocation List) là danh sách certificate bị CA thu hồi. X.509 CRL được đọc qua generateCRL:
+A CRL (Certificate Revocation List) lists certificates revoked by a CA. X.509 CRLs are parsed via generateCRL:
 
 ~~~~java
 import java.io.InputStream;
@@ -672,9 +672,9 @@ public class ReadX509Crl {
 }
 ~~~~
 
-CRL cũng là dữ liệu đầu vào có thể bị giả mạo. Parse thành công không chứng minh CRL do đúng CA phát hành. Cần xác minh chữ ký CRL bằng public key issuer phù hợp, kiểm tra issuer name, thời gian thisUpdate/nextUpdate, scope, CRL number, delta CRL và các extension liên quan.
+A CRL is also untrusted input that can be forged. Parsing succeeding does not prove the CRL was issued by the right CA. Verify the CRL signature with the appropriate issuer public key, and check issuer name, thisUpdate/nextUpdate timestamps, scope, CRL number, delta CRLs, and relevant extensions.
 
-### Đọc nhiều CRL
+### Reading Multiple CRLs
 
 ~~~~java
 import java.io.InputStream;
@@ -697,29 +697,29 @@ public class ReadCrlCollection {
 }
 ~~~~
 
-Không chọn CRL đầu tiên trong collection rồi áp dụng cho mọi certificate. CRL có thể thuộc các issuer hoặc scope khác nhau. Cần xác định issuer, distribution point, issuing distribution point và phạm vi certificate mà CRL bao phủ.
+Do not pick the first CRL in a collection and apply it to every certificate. CRLs may belong to different issuers or scopes. Verify the issuer, distribution point, issuing distribution point, and certificate scope covered by the CRL.
 
-## 15. Các trường quan trọng của CRL
+## 15. Important CRL Fields
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Issuer | CA phát hành CRL |
-| This Update | Thời điểm CRL có hiệu lực cập nhật |
-| Next Update | Thời điểm dự kiến có CRL mới |
-| Revoked Certificates | Các serial number bị thu hồi và metadata liên quan |
-| CRL Number | Số thứ tự CRL |
-| Authority Key Identifier | Gợi ý định danh khóa CA phát hành |
-| Issuing Distribution Point | Xác định phạm vi CRL |
-| Delta CRL Indicator | Cho biết CRL là delta CRL |
-| Signature Algorithm | Thuật toán ký CRL |
+| Issuer | CA that issued the CRL |
+| This Update | Timestamp when this CRL update took effect |
+| Next Update | Timestamp when the next CRL is expected |
+| Revoked Certificates | Revoked serial numbers and associated metadata |
+| CRL Number | Sequential CRL number |
+| Authority Key Identifier | Hint identifying the issuing CA key |
+| Issuing Distribution Point | Defines the CRL's scope |
+| Delta CRL Indicator | Indicates the CRL is a delta CRL |
+| Signature Algorithm | Algorithm used to sign the CRL |
 
-CRL không phải chỉ là một danh sách serial number. Nếu chỉ tìm serial number trong một file CRL bất kỳ mà không kiểm tra issuer và scope, ứng dụng có thể kết luận sai trạng thái thu hồi.
+A CRL is not merely a flat list of serial numbers. Looking up a serial number in an arbitrary CRL file without checking issuer and scope can yield false revocation conclusions.
 
-Một CRL còn có thể không chứa certificate đã bị thu hồi vì CRL đó không bao phủ loại certificate hoặc distribution point tương ứng. Không thấy serial number trong một CRL không đủ để kết luận certificate còn hợp lệ.
+A CRL might also omit a revoked certificate if that CRL does not cover that certificate's type or distribution point. The absence of a serial number from one CRL does not prove the certificate is still valid.
 
-## 16. Revocation checking với PKIXRevocationChecker
+## 16. Revocation Checking with PKIXRevocationChecker
 
-Để kiểm tra thu hồi trong path validation, Java cung cấp PKIXRevocationChecker. Checker có thể sử dụng CRL, OCSP hoặc cấu hình ưu tiên theo provider và môi trường.
+To perform revocation checking during path validation, Java provides PKIXRevocationChecker. The checker can use CRLs, OCSP, or prioritized configuration depending on provider and environment.
 
 ~~~~java
 import java.security.cert.CertPath;
@@ -760,15 +760,15 @@ public class ValidateWithRevocation {
 }
 ~~~~
 
-Ví dụ yêu cầu PKIX thực hiện revocation checking và ưu tiên CRL. Việc lấy CRL/OCSP, cache, network access và fallback phụ thuộc provider, cấu hình hệ thống và dữ liệu certificate. Trong production, cần kiểm thử rõ trường hợp revoked, unknown, stale response, responder unavailable và certificate không có thông tin revocation.
+This example enables PKIX revocation checking and prefers CRLs. CRL/OCSP fetching, caching, network access, and fallback depend on the provider, system configuration, and certificate extensions. In production, thoroughly test revoked, unknown, stale response, responder unavailable, and missing revocation information scenarios.
 
-Không bật SOFT_FAIL chỉ để ứng dụng tiếp tục chạy khi nguồn revocation không truy cập được. Soft fail có thể biến tình trạng không xác định thành chấp nhận; chỉ sử dụng khi threat model và policy cho phép, có audit và giới hạn cụ thể.
+Do not enable SOFT_FAIL merely to keep the application running when revocation sources are unreachable. Soft fail can turn an unknown state into acceptance; use it only when permitted by the threat model and policy, with auditing and explicit bounds.
 
-## 17. CertificateFactory và KeyStore
+## 17. CertificateFactory and KeyStore
 
-KeyStore lưu hoặc tham chiếu private key, secret key và certificate entry tùy loại keystore/provider. CertificateFactory parse certificate bytes. Hai API có thể được dùng cùng nhau nhưng không thay thế nhau.
+KeyStore stores or references private keys, secret keys, and certificate entries depending on keystore/provider type. CertificateFactory parses certificate bytes. The two APIs complement each other without replacing one another.
 
-Ví dụ, có thể parse một certificate từ file rồi thêm vào trust store sau khi xác minh nguồn gốc và quyết định trust:
+For instance, you can parse a certificate from a file and add it to a trust store after verifying provenance and making a trust decision:
 
 ~~~~java
 import java.io.InputStream;
@@ -812,45 +812,45 @@ public class ImportCertificateToTrustStore {
 }
 ~~~~
 
-Đoạn code chỉ minh họa thao tác lưu certificate entry. Nó không chứng minh certificate đáng tin cậy. Không import certificate do người dùng hoặc máy chủ tùy ý cung cấp vào trust store mà không có quy trình xác minh, phê duyệt và quản lý thay đổi.
+This code illustrates only the entry storage operation. It does not prove the certificate is trusted. Never import user-supplied or arbitrary server-supplied certificates into a trust store without verification, approval, and change management.
 
-Trust store chứa trust anchors hoặc certificate được ứng dụng tin cậy theo cấu hình. Một file certificate parse thành công không tự có quyền trở thành trust anchor.
+A trust store holds trust anchors or certificates explicitly trusted by application configuration. A certificate file that parses cleanly does not earn the right to become a trust anchor.
 
-## 18. CertificateFactory trong TLS và hostname verification
+## 18. CertificateFactory in TLS and Hostname Verification
 
-Trong TLS, peer gửi certificate chain để client xác minh. TLS provider thường tự dùng các thành phần X.509/PKIX để parse và validate certificate. Ứng dụng hiếm khi cần tự parse certificate từ socket TLS để quyết định trust.
+In TLS, the peer sends a certificate chain for client verification. TLS providers typically invoke X.509/PKIX components internally to parse and validate certificates. Applications rarely need to parse certificates from a TLS socket manually to make trust decisions.
 
-Luồng xác minh HTTPS thường có các phần:
+An HTTPS verification flow typically includes:
 
-1. TLS provider parse certificate chain.
-2. Xây dựng và validate certificate path tới trust anchor.
-3. Kiểm tra thời hạn, constraints, key usage và policy.
-4. Kiểm tra revocation theo policy.
-5. Kiểm tra hostname/service identity.
-6. Hoàn tất handshake nếu các điều kiện cần thiết đều đạt.
+1. TLS provider parses the certificate chain.
+2. Builds and validates the certificate path to a trust anchor.
+3. Checks validity dates, constraints, key usage, and policies.
+4. Checks revocation per policy.
+5. Verifies hostname/service identity.
+6. Completes the handshake if all required conditions pass.
 
-CertificateFactory có thể hữu ích để đọc certificate ngoài TLS, ví dụ certificate được tải từ endpoint quản trị, registry, file cấu hình hoặc bundle. Nhưng khi ứng dụng tự xây dựng trust logic, cần đảm bảo nó tương đương các kiểm soát mà TLS provider thường thực hiện.
+CertificateFactory is useful for reading certificates outside TLS, such as certificates retrieved from admin portals, registries, configuration files, or bundles. However, whenever an application builds custom trust logic, it must ensure controls equivalent to those performed by a TLS provider.
 
-Hostname verification là một bước riêng. PKIX path hợp lệ không có nghĩa certificate đại diện đúng hostname trong URL. Ngược lại, Subject hoặc SAN đúng hostname không làm certificate trở nên đáng tin cậy nếu chain không hợp lệ.
+Hostname verification is a separate step. A valid PKIX path does not mean the certificate matches the URL's hostname. Conversely, a matching Subject or SAN hostname does not make a certificate trustworthy if the chain is invalid.
 
-## 19. Xử lý certificate input không tin cậy
+## 19. Handling Untrusted Certificate Inputs
 
-Certificate và CRL có thể đến từ file upload, API, message queue, repository hoặc endpoint bên ngoài. Parser xử lý ASN.1 có thể tiêu thụ CPU và bộ nhớ theo kích thước, cấu trúc và độ phức tạp đầu vào.
+Certificates and CRLs may arrive from file uploads, APIs, message queues, repositories, or external endpoints. ASN.1 parsing can consume CPU and memory proportional to input size, structure, and complexity.
 
-Các kiểm soát cần có:
+Required controls:
 
-- Giới hạn kích thước file và tổng kích thước bundle trước khi đọc toàn bộ vào memory.
-- Giới hạn số certificate/CRL trong collection.
-- Đặt timeout và giới hạn tài nguyên cho pipeline xử lý dữ liệu bên ngoài.
-- Không ghi toàn bộ certificate hoặc private metadata nhạy cảm vào log.
-- Bắt và phân loại CertificateException, CRLException, IOException và lỗi validation.
-- Không coi lỗi parse là trạng thái “certificate không bị thu hồi” hoặc “certificate không tồn tại”.
-- Không tự động import certificate chưa xác minh vào trust store.
-- Giữ nguyên bytes gốc hoặc hash để audit khi có yêu cầu điều tra.
+- Bound file size and total bundle size before loading into memory.
+- Bound the number of certificates/CRLs in a collection.
+- Set timeouts and resource caps on pipelines processing external inputs.
+- Never write full certificates or sensitive private metadata into logs.
+- Catch and classify CertificateException, CRLException, IOException, and validation errors.
+- Never treat a parse error as "certificate not revoked" or "certificate absent."
+- Never automatically import unverified certificates into a trust store.
+- Retain original bytes or hashes for forensic audit when needed.
 
-Không parse dữ liệu có kích thước không giới hạn bằng readAllBytes trong request thread. Với file lớn, cần kiểm tra size trước, giới hạn stream và kiểm soát tổng bộ nhớ.
+Never parse unbounded inputs with readAllBytes on a request thread. For large files, check sizes upfront, cap stream reads, and bound total memory.
 
-### Kiểm tra giới hạn trước khi đọc
+### Checking Size Limits Before Reading
 
 ~~~~java
 import java.nio.file.Files;
@@ -871,211 +871,210 @@ public class CertificateInputLimit {
 }
 ~~~~
 
-Giới hạn 1 MiB trong ví dụ là giá trị minh họa, không phải giới hạn phổ quát cho mọi certificate hoặc CRL. Hãy đặt giới hạn theo loại dữ liệu, CA policy và kích thước hợp lệ trong môi trường.
+The 1 MiB limit in the example is illustrative, not a universal bound for all certificates or CRLs. Set bounds according to data type, CA policies, and valid sizes in your environment.
 
-## 20. Lỗi thường gặp và cách chẩn đoán
+## 20. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Troubleshooting |
 |---|---|---|
-| CertificateException khi parse | Bytes sai định dạng, PEM chưa decode hoặc dữ liệu bị cắt | Kiểm tra marker, Base64, DER và nguồn file |
-| NoSuchAlgorithmException | Provider không có X.509 CertificateFactory | Kiểm tra provider và runtime |
-| ClassCastException | Đầu vào không phải X509Certificate như code giả định | Kiểm tra certificate type và provider |
-| generateCertificate chỉ đọc một certificate | Đầu vào là bundle nhiều certificate | Dùng generateCertificates hoặc parse từng PEM block |
-| Chain validation thất bại | Thiếu intermediate, sai issuer hoặc sai thứ tự | Kiểm tra candidate issuer, AKI/SKI và path |
-| PKIX path building failed | Trust anchor sai hoặc không có đường dẫn hợp lệ | Kiểm tra trust store, chain, constraints và thời hạn |
-| CertificateExpiredException | Certificate hết hạn hoặc chưa có hiệu lực | Kiểm tra NotBefore/NotAfter và clock |
-| CertificateRevokedException | Certificate bị thu hồi | Dừng sử dụng certificate theo policy và xử lý rotation |
-| CRLException | CRL encoding không hợp lệ hoặc provider không parse được | Kiểm tra DER/PEM và CRL source |
-| CRL parse thành công nhưng revocation không đúng | CRL sai issuer, stale hoặc không bao phủ certificate | Kiểm tra issuer, scope, update time, CRL number và distribution point |
-| Hostname mismatch dù PKIX pass | SAN không chứa reference hostname | Kiểm tra hostname verification riêng |
-| CertificateFactory đọc được nhưng TLS từ chối | Parse không đồng nghĩa trust validation | So sánh trust store, EKU, revocation, hostname và TLS policy |
+| CertificateException when parsing | Malformed bytes, undecoded PEM, or truncated data | Check markers, Base64, DER, and source file |
+| NoSuchAlgorithmException | Provider lacks X.509 CertificateFactory | Check providers and runtime |
+| ClassCastException | Input is not an X509Certificate as code assumed | Check certificate type and provider |
+| generateCertificate reads only one cert | Input is a multi-certificate bundle | Use generateCertificates or parse each PEM block |
+| Chain validation fails | Missing intermediate, wrong issuer, or wrong order | Inspect candidate issuers, AKI/SKI, and path |
+| PKIX path building failed | Wrong trust anchor or no valid path exists | Inspect trust store, chain, constraints, and validity dates |
+| CertificateExpiredException | Certificate expired or not yet valid | Check NotBefore/NotAfter and system clock |
+| CertificateRevokedException | Certificate has been revoked | Halt certificate usage per policy and trigger rotation |
+| CRLException | Invalid CRL encoding or provider failed to parse | Check DER/PEM and CRL source |
+| CRL parses but revocation fails | Wrong CRL issuer, stale CRL, or wrong scope | Check issuer, scope, update times, CRL number, and distribution point |
+| Hostname mismatch despite PKIX pass | SAN does not include the reference hostname | Inspect hostname verification separately |
+| CertificateFactory reads it but TLS rejects | Parsing does not equal trust validation | Compare trust store, EKU, revocation, hostname, and TLS policy |
 
-### Quy trình điều tra
+### Investigation Workflow
 
-1. Xác định chính xác nguồn và encoding của certificate/CRL.
-2. Ghi nhận kích thước, số lượng block và hash của bytes đầu vào.
-3. Parse bằng CertificateFactory X.509.
-4. Kiểm tra Subject, Issuer, serial, SAN, Basic Constraints, Key Usage và thời hạn.
-5. Xác định issuer candidate và trust anchor từ nguồn tin cậy.
-6. Tạo hoặc xây dựng CertPath.
-7. Validate bằng PKIX với thời điểm và revocation policy phù hợp.
-8. Kiểm tra hostname/service identity ở lớp protocol.
-9. Kiểm tra provider, JDK version và trust store của môi trường thực tế.
-10. Lưu kết quả và nguồn dữ liệu phục vụ audit mà không để lộ bí mật.
+1. Identify the exact provenance and encoding of the certificate/CRL.
+2. Record size, block count, and hash of the raw input bytes.
+3. Parse using X.509 CertificateFactory.
+4. Inspect Subject, Issuer, serial, SAN, Basic Constraints, Key Usage, and validity period.
+5. Identify candidate issuers and trust anchors from trusted sources.
+6. Construct or build the CertPath.
+7. Validate under PKIX with the appropriate evaluation time and revocation policy.
+8. Verify hostname/service identity at the protocol layer.
+9. Check the actual environment's provider, JDK version, and trust store.
+10. Preserve outcomes and input sources for auditing without exposing secrets.
 
-Không sửa lỗi bằng cách thêm certificate lạ vào trust store hoặc tắt revocation/hostname checking. Trước hết phải xác định lỗi nằm ở parsing, chain, trust, revocation hay identity.
+Do not "fix" errors by adding unfamiliar certificates to the trust store or disabling revocation/hostname checks. First determine whether the failure lies in parsing, chain, trust, revocation, or identity.
 
-## 21. Kiểm thử CertificateFactory
+## 21. Testing CertificateFactory
 
-Một bộ test cần bao phủ các trường hợp hợp lệ và không hợp lệ:
+A test suite should cover both valid and invalid inputs:
 
-| Ca kiểm thử | Đầu vào | Kết quả mong đợi |
+| Test Case | Input | Expected Result |
 |---|---|---|
-| DER certificate hợp lệ | Một X.509 certificate DER | Parse thành công |
-| PEM certificate hợp lệ | Một PEM block đúng cấu trúc | Decode và parse thành công |
-| Base64 sai | PEM có ký tự không hợp lệ | Từ chối |
-| DER bị cắt | Bytes thiếu phần cuối | Parse thất bại |
-| Input rỗng | Stream 0 byte | Từ chối |
-| File quá lớn | Vượt giới hạn ứng dụng | Từ chối trước khi parse |
-| Nhiều certificate | Bundle có leaf và intermediate | Parse collection theo policy |
-| Bundle sai block | PEM thiếu END marker | Từ chối |
-| Non-X.509 object | Provider trả loại khác | Từ chối theo type policy |
-| CertPath PkiPath | Encoding được provider hỗ trợ | Parse path |
-| CertPath encoding lạ | Tên encoding không hỗ trợ | Từ chối |
-| CRL DER hợp lệ | CRL đúng định dạng | Parse thành công |
-| CRL sai chữ ký | CRL parse được nhưng chữ ký không đúng | Validation từ chối |
-| Certificate hết hạn | NotAfter ở quá khứ | PKIX validation thất bại |
-| Issuer không tin cậy | Chain không tới trust anchor | PKIX validation thất bại |
-| Revoked certificate | Có trạng thái thu hồi hợp lệ | Revocation checking từ chối |
-| Hostname sai | Path hợp lệ nhưng SAN sai tên | Hostname verification từ chối |
+| Valid DER certificate | Single DER X.509 certificate | Parses successfully |
+| Valid PEM certificate | Well-formed single PEM block | Decodes and parses successfully |
+| Invalid Base64 | PEM containing invalid characters | Reject |
+| Truncated DER | Bytes missing trailing portion | Parsing fails |
+| Empty input | 0-byte stream | Reject |
+| Oversized file | Exceeds application limit | Reject before parsing |
+| Multiple certificates | Bundle with leaf and intermediate | Parses collection per policy |
+| Malformed bundle block | PEM missing END marker | Reject |
+| Non-X.509 object | Provider returns different type | Reject per type policy |
+| CertPath PkiPath | Provider-supported encoding | Parses path |
+| Unknown CertPath encoding | Unsupported encoding name | Reject |
+| Valid DER CRL | Properly formatted CRL | Parses successfully |
+| CRL with invalid signature | CRL parses but signature fails | Validation rejects |
+| Expired certificate | NotAfter in the past | PKIX validation fails |
+| Untrusted issuer | Chain does not reach trust anchor | PKIX validation fails |
+| Revoked certificate | Valid revocation status | Revocation checking rejects |
+| Wrong hostname | Path valid but SAN mismatches name | Hostname verification fails |
 
-### Kiểm thử tích hợp
+### Integration Testing
 
-- Kiểm tra trên JDK và provider production.
-- Kiểm tra certificate chain có nhiều intermediate.
-- Kiểm tra cross-signed CA và nhiều candidate issuer.
-- Kiểm tra CRL/OCSP unavailable, stale, revoked và unknown.
-- Kiểm tra certificate có critical extension không được ứng dụng hỗ trợ.
-- Kiểm tra trust anchor rotation.
-- Kiểm tra certificate bundle chứa duplicate hoặc certificate không liên quan.
-- Kiểm tra dữ liệu đầu vào lớn, nhiều block và ASN.1 bất thường.
-- Kiểm tra hostname verification tách biệt với path validation.
+- Test on the production JDK and provider.
+- Test certificate chains with multiple intermediates.
+- Test cross-signed CAs and multiple candidate issuers.
+- Test CRL/OCSP unavailable, stale, revoked, and unknown states.
+- Test certificates carrying critical extensions unsupported by the application.
+- Test trust anchor rotation.
+- Test certificate bundles containing duplicates or unrelated certificates.
+- Test large inputs, many blocks, and unusual ASN.1 structures.
+- Test hostname verification independently from path validation.
 
-Không dùng certificate test tự ký làm trust anchor trong production. Test trust store phải tách khỏi trust store thực và không được đóng gói nhầm vào artifact phát hành.
+Never use self-signed test certificates as trust anchors in production. Test trust stores must remain isolated from real trust stores and never be packaged into release artifacts.
 
-## 22. Tình huống thực tế
+## 22. Practical Scenarios
 
-### Tình huống A: Đọc certificate của API đối tác
+### Scenario A: Reading a Partner API Certificate
 
-Một hệ thống tích hợp tải certificate từ cổng quản trị của đối tác để hiển thị Subject, Issuer, serial number và thời hạn. CertificateFactory giúp parse certificate để trình bày thông tin.
+An integration system downloads a certificate from a partner's admin portal to display Subject, Issuer, serial number, and validity period. CertificateFactory parses the certificate to present these fields.
 
-Nếu hệ thống muốn dùng public key đó để xác minh webhook, cần kiểm tra nguồn phân phối key, fingerprint hoặc certificate path, purpose và trạng thái thu hồi trước khi tin cậy. Parse được certificate chỉ phục vụ bước đọc cấu trúc.
+If the system wants to use that public key to verify webhooks, it must validate the key's distribution source, fingerprint or certificate path, purpose, and revocation status before trusting it. Parsing the certificate serves only to read its structure.
 
-### Tình huống B: Bundle chứa nhiều intermediate
+### Scenario B: Bundle with Multiple Intermediates
 
-Một server gửi leaf certificate và hai intermediate certificate. Ứng dụng parse collection rồi giả định phần tử đầu tiên là leaf và phần tử thứ hai là issuer.
+A server sends a leaf certificate and two intermediate certificates. The application parses the collection and assumes the first element is the leaf and the second is the issuer.
 
-Nếu bundle không có thứ tự, giả định này có thể tạo chain sai. Hệ thống cần xác định target certificate rõ ràng, dùng CertPathBuilder với trust anchor đã cấu hình và để PKIX xác minh đường dẫn.
+If the bundle is unordered, that assumption constructs the wrong chain. The system must explicitly identify the target certificate, use CertPathBuilder with configured trust anchors, and let PKIX validate the path.
 
-### Tình huống C: CRL cũ vẫn parse được
+### Scenario C: Stale CRL Still Parses
 
-Một file CRL có chữ ký hợp lệ nhưng NextUpdate đã qua. CertificateFactory vẫn có thể parse file thành X509CRL vì cấu trúc ASN.1 không nhất thiết bị lỗi.
+A CRL file has a valid signature, yet NextUpdate has passed. CertificateFactory can still parse the file into an X509CRL because the ASN.1 structure is intact.
 
-Ứng dụng phải kiểm tra freshness và policy. Một CRL cũ không thể được coi là bằng chứng hiện tại rằng certificate chưa bị thu hồi.
+The application must enforce freshness and policy. A stale CRL cannot serve as current proof that a certificate has not been revoked.
 
-### Tình huống D: Certificate hợp lệ nhưng sai hostname
+### Scenario D: Valid Certificate, Wrong Hostname
 
-Certificate có chain tới root CA được tin cậy, còn hạn và đúng EKU serverAuth. Tuy nhiên SAN chỉ chứa **admin.example.com**, trong khi client truy cập **api.example.com**.
+A certificate chains to a trusted root CA, is within validity dates, and carries the serverAuth EKU. However, SAN contains only **admin.example.com**, while the client connects to **api.example.com**.
 
-PKIX path validation có thể thành công nhưng hostname verification phải thất bại. CertificateFactory không tự thực hiện phép so khớp hostname.
+PKIX path validation may pass, yet hostname verification must fail. CertificateFactory does not perform hostname matching itself.
 
-## 23. Các nguyên tắc an toàn cần giữ
+## 23. Security Principles to Uphold
 
-- Dùng CertificateFactory X.509 để parse dữ liệu certificate/CRL.
-- Giới hạn kích thước và số lượng object trước khi xử lý.
-- Phân biệt DER, PEM và các encoding collection.
-- Không giả định bundle certificate đã được sắp thứ tự thành chain.
-- Không coi parse thành công là certificate đáng tin cậy.
-- Chọn trust anchor từ cấu hình hoặc nguồn quản trị độc lập.
-- Dùng CertPathValidator hoặc CertPathBuilder cho PKIX path.
-- Cấu hình revocation policy phù hợp và xử lý stale/unknown rõ ràng.
-- Xác minh hostname/service identity ở lớp protocol.
-- Không import certificate không tin cậy vào trust store.
-- Không tắt revocation hoặc hostname checking để làm mất lỗi.
-- Không bỏ qua critical extension mà ứng dụng không hiểu.
-- Theo dõi provider, JDK version và thay đổi trust store.
-- Lưu audit evidence phù hợp nhưng tránh log dữ liệu nhạy cảm.
-- Duy trì quy trình rotation và loại bỏ trust anchor có kiểm soát.
+- Use X.509 CertificateFactory to parse certificate/CRL data.
+- Bound input sizes and object counts before processing.
+- Distinguish DER, PEM, and collection encodings.
+- Never assume a certificate bundle is already ordered as a chain.
+- Never treat successful parsing as a trustworthy certificate.
+- Source trust anchors from independently governed configuration or stores.
+- Use CertPathValidator or CertPathBuilder for PKIX paths.
+- Configure appropriate revocation policies and handle stale/unknown states explicitly.
+- Verify hostname/service identity at the protocol layer.
+- Never import untrusted certificates into trust stores.
+- Never disable revocation or hostname checks merely to silence errors.
+- Never ignore critical extensions the application does not understand.
+- Monitor providers, JDK versions, and trust store changes.
+- Retain appropriate audit evidence while avoiding logging sensitive data.
+- Maintain controlled procedures for rotating and retiring trust anchors.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**1. CertificateFactory trong JCA dùng để làm gì?**
+**1. What is CertificateFactory in JCA used for?**
 
-Parse dữ liệu certificate, CRL và CertPath đã mã hóa thành các đối tượng Java có cấu trúc.
+Parsing encoded certificates, CRLs, and CertPaths into structured Java objects.
 
-**2. CertificateFactory có cấp hoặc ký certificate không?**
+**2. Does CertificateFactory issue or sign certificates?**
 
-Không. Nó đọc certificate đã được tạo. Phát hành và ký certificate là công việc của CA và quy trình PKI.
+No. It reads existing certificates. Issuing and signing certificates belong to CAs and PKI workflows.
 
-**3. Tên factory phổ biến để đọc X.509 là gì?**
+**3. What is the standard factory name for reading X.509?**
 
 X.509.
 
-**4. generateCertificate và generateCertificates khác nhau như thế nào?**
+**4. How do generateCertificate and generateCertificates differ?**
 
-generateCertificate đọc một certificate; generateCertificates đọc một collection theo encoding mà provider hỗ trợ.
+generateCertificate reads one certificate; generateCertificates reads a collection in provider-supported encodings.
 
-**5. CertificateFactory có xác minh certificate đáng tin cậy không?**
+**5. Does CertificateFactory verify whether a certificate is trusted?**
 
-Không. Nó parse cấu trúc. Cần CertPathValidator và trust policy để xác minh path.
+No. It parses structure. CertPathValidator and trust policies are needed to validate paths.
 
-**6. DER và PEM khác nhau thế nào?**
+**6. How do DER and PEM differ?**
 
-DER là encoding ASN.1 nhị phân; PEM là Base64 có marker BEGIN/END bao quanh dữ liệu DER.
+DER is binary ASN.1 encoding; PEM is Base64 with BEGIN/END markers wrapping DER data.
 
-**7. Có nên giả định mọi provider đều parse được bundle PEM nối tiếp không?**
+**7. Should you assume every provider parses concatenated PEM bundles?**
 
-Không. Cần xác nhận định dạng và provider; có thể tách từng PEM block rồi decode riêng.
+No. Verify format and provider behavior; you can split individual PEM blocks and decode each separately.
 
-**8. Certificate collection có phải CertPath không?**
+**8. Is a certificate collection a CertPath?**
 
-Không. Collection có thể không có thứ tự chain; CertPath biểu diễn đường dẫn certificate có thứ tự.
+No. A collection may lack chain order; CertPath represents an ordered certificate path.
 
-**9. Trust anchor có nằm trong CertPath không?**
+**9. Is the trust anchor included inside CertPath?**
 
-Thông thường không. Trust anchor được cấu hình riêng trong PKIXParameters.
+Usually no. Trust anchors are configured separately in PKIXParameters.
 
-**10. CertPathValidator dùng thuật toán nào phổ biến cho X.509?**
+**10. Which algorithm does CertPathValidator commonly use for X.509?**
 
 PKIX.
 
-**11. CertPathBuilder khác CertPathValidator thế nào?**
+**11. How does CertPathBuilder differ from CertPathValidator?**
 
-Builder tìm đường dẫn từ target tới trust anchor; Validator kiểm tra một đường dẫn đã có.
+Builder discovers a path from a target to a trust anchor; Validator verifies an already-constructed path.
 
-**12. Parse CRL thành công có chứng minh CRL hợp lệ không?**
+**12. Does successfully parsing a CRL prove the CRL is valid?**
 
-Không. Cần xác minh chữ ký, issuer, freshness, scope và các extension liên quan.
+No. You must verify its signature, issuer, freshness, scope, and relevant extensions.
 
-**13. Không tìm thấy serial number trong một CRL có chứng minh certificate chưa bị thu hồi không?**
+**13. Does not finding a serial number in a CRL prove the certificate is unrevoked?**
 
-Không. CRL có thể không bao phủ issuer, scope hoặc loại certificate đó.
+No. The CRL may not cover that issuer, scope, or certificate type.
 
-**14. checkValidity của X509Certificate kiểm tra điều gì?**
+**14. What does X509Certificate.checkValidity check?**
 
-Kiểm tra thời điểm nằm trong khoảng NotBefore và NotAfter; không kiểm tra trust chain hay revocation.
+It checks whether the timestamp lies between NotBefore and NotAfter; it does not check trust chains or revocation.
 
-**15. PKIX path hợp lệ có chứng minh hostname đúng không?**
+**15. Does a valid PKIX path prove the hostname matches?**
 
-Không. Hostname verification là bước identity check riêng.
+No. Hostname verification is a separate identity check step.
 
-**16. Có nên lấy root certificate từ bundle bên gửi và tự thêm làm trust anchor không?**
+**16. Should you take a root certificate from a sender's bundle and add it as a trust anchor?**
 
-Không. Trust anchor phải đến từ nguồn tin cậy được quản trị độc lập.
+No. Trust anchors must come from an independently governed trusted source.
 
-**17. PKIXParameters có tự bật revocation theo mọi cấu hình không?**
+**17. Does PKIXParameters enable revocation automatically in all configurations?**
 
-Ứng dụng cần cấu hình và kiểm thử revocation policy rõ ràng, bao gồm PKIXRevocationChecker, CRL/OCSP và hành vi khi nguồn không sẵn sàng.
+Applications must explicitly configure and test revocation policy, including PKIXRevocationChecker, CRL/OCSP, and unavailable-source behavior.
 
-**18. Vì sao cần giới hạn kích thước certificate input?**
+**18. Why bound certificate input sizes?**
 
-Dữ liệu không tin cậy có thể lớn hoặc được tạo có chủ đích để tiêu thụ bộ nhớ và CPU.
+Untrusted inputs can be oversized or crafted to exhaust memory and CPU.
 
-**19. CertificateFactory có thay thế KeyStore không?**
+**19. Does CertificateFactory replace KeyStore?**
 
-Không. Factory parse certificate; KeyStore lưu hoặc tham chiếu key và certificate entry theo provider/type.
+No. The factory parses certificates; KeyStore stores or references key and certificate entries per provider/type.
 
-**20. Certificate có SAN đúng nhưng chain không tin cậy thì có chấp nhận không?**
+**20. Should a certificate with a matching SAN but an untrusted chain be accepted?**
 
-Không. Identity match không thay thế trust path validation.
+No. Identity matching does not substitute for trust path validation.
 
-## 25. Tài liệu tham khảo
+## 25. References
 
-- Java SE 17 API — java.security.cert.CertificateFactory: API parse certificate, CRL và CertPath.
-- Java SE 17 API — X509Certificate, X509CRL, CertPath, CertPathValidator, CertPathBuilder, PKIXParameters và PKIXRevocationChecker.
-- Java Cryptography Architecture (JCA) Reference Guide: provider và kiến trúc dịch vụ bảo mật.
+- Java SE 17 API — java.security.cert.CertificateFactory: APIs for parsing certificates, CRLs, and CertPaths.
+- Java SE 17 API — X509Certificate, X509CRL, CertPath, CertPathValidator, CertPathBuilder, PKIXParameters, and PKIXRevocationChecker.
+- Java Cryptography Architecture (JCA) Reference Guide: providers and security service architecture.
 - RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile.
 - RFC 7468 — Textual Encodings of PKIX, PKCS, and CMS Structures.
 - RFC 6960 — Online Certificate Status Protocol (OCSP).
-- Tài liệu provider/JDK đang triển khai, đặc biệt về encoding được hỗ trợ, PKIX và revocation behavior.
-
+- Deployed provider/JDK documentation, particularly regarding supported encodings, PKIX, and revocation behavior.

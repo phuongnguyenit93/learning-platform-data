@@ -1,52 +1,52 @@
-# Kiểm thử PKCE khi `code_verifier` không khớp
+# Testing PKCE When `code_verifier` Does Not Match
 
-## 1. Mục tiêu của bài kiểm thử
+## 1. Purpose of the Test
 
-PKCE (Proof Key for Code Exchange, RFC 7636) bổ sung một bằng chứng cho OAuth 2.0 Authorization Code Flow. Client tạo một giá trị bí mật ngẫu nhiên `code_verifier`, tính `code_challenge` rồi gửi challenge trong authorization request. Khi đổi authorization code lấy token, client gửi verifier. Authorization Server tính lại challenge từ verifier và so sánh với challenge đã gắn với authorization code.
+PKCE (Proof Key for Code Exchange, RFC 7636) adds a proof-of-possession check to the OAuth 2.0 Authorization Code Flow. The client generates a high-entropy random secret `code_verifier`, derives `code_challenge`, and sends the challenge in the authorization request. When exchanging the authorization code for tokens, the client submits the verifier. The Authorization Server recomputes the challenge from the verifier and compares it against the challenge bound to the authorization code.
 
-Nếu hai giá trị không khớp, Authorization Server phải từ chối việc đổi code. Bài kiểm thử này xác nhận rằng một người chỉ có authorization code nhưng không có đúng verifier không thể nhận access token. Với OpenID Connect, phản hồi thất bại cũng không được cấp ID token hoặc refresh token.
+If the two values do not match, the Authorization Server must reject the code exchange. This test confirms that someone possessing only the authorization code without the matching verifier cannot obtain an access token. With OpenID Connect, the failed response must also not issue an ID token or refresh token.
 
-Nội dung thuộc phạm vi kiểm thử bảo mật token: xác minh ràng buộc giữa authorization code và client transaction, kiểm tra cách xử lý lỗi, ngăn code bị đổi nhiều lần, và bảo đảm log không làm lộ verifier. Các ví dụ dùng tên miền giả và mã giả; tên helper trong ví dụ không phải API bắt buộc của Spring Security hay một thư viện OAuth cụ thể.
+This topic falls within token security testing: verifying binding between the authorization code and the client transaction, checking error handling, preventing multiple code redemptions, and ensuring logs do not leak the verifier. Examples use fictional domains and pseudocode; helper names in examples are not mandatory APIs of Spring Security or any specific OAuth library.
 
-## 2. Hiểu đúng phép so sánh PKCE
+## 2. Understanding the PKCE Comparison
 
-Một client tạo verifier có độ ngẫu nhiên cao. Theo RFC 7636, `code_verifier` dài từ 43 đến 128 ký tự và chỉ dùng các ký tự unreserved: chữ cái, chữ số, dấu gạch ngang (`-`), dấu chấm (`.`), dấu gạch dưới (`_`) và dấu ngã (`~`). Client tạo challenge theo một trong các phương thức được hỗ trợ.
+A client generates a verifier with high randomness. Per RFC 7636, `code_verifier` is 43 to 128 characters long using only unreserved characters: letters, digits, hyphen (`-`), period (`.`), underscore (`_`), and tilde (`~`). The client computes the challenge using one of the supported methods.
 
-Với phương thức `S256`:
+For the `S256` method:
 
 ```text
 code_challenge = BASE64URL-ENCODE(SHA256(ASCII(code_verifier)))
 ```
 
-`BASE64URL-ENCODE` dùng Base64 URL-safe và bỏ padding `=`. Authorization request mang `code_challenge` cùng `code_challenge_method=S256`. Khi token request đến, Authorization Server lấy challenge và method đã lưu cùng authorization code, tính challenge từ `code_verifier` nhận được rồi so sánh.
+`BASE64URL-ENCODE` uses URL-safe Base64 without `=` padding. The authorization request carries `code_challenge` alongside `code_challenge_method=S256`. When the token request arrives, the Authorization Server retrieves the challenge and method stored with the authorization code, computes the challenge from the received `code_verifier`, and compares them.
 
 ```mermaid
 sequenceDiagram
     participant C as OAuth Client
     participant AS as Authorization Server
     participant RS as Resource Server
-    C->>C: Sinh code_verifier ngẫu nhiên
-    C->>C: Tính code_challenge = BASE64URL(SHA256(verifier))
+    C->>C: Generate random code_verifier
+    C->>C: Compute code_challenge = BASE64URL(SHA256(verifier))
     C->>AS: Authorization request + challenge + S256
-    AS->>AS: Lưu challenge/method cùng authorization code
+    AS->>AS: Store challenge/method with authorization code
     AS-->>C: Authorization code
     C->>AS: Token request + code + code_verifier
-    AS->>AS: Tính lại challenge và so sánh
-    alt Challenge khớp và code hợp lệ
-        AS-->>C: Access token (và token OIDC nếu được yêu cầu)
-        C->>RS: Gọi API bằng access token
-    else Challenge không khớp
-        AS-->>C: invalid_grant, không cấp token
+    AS->>AS: Recompute challenge and compare
+    alt Challenge matches and code is valid
+        AS-->>C: Access token (and OIDC tokens if requested)
+        C->>RS: Call API with access token
+    else Challenge does not match
+        AS-->>C: invalid_grant, issue no tokens
     end
 ```
 
-Verifier phải thuộc đúng authorization transaction đã tạo ra code. Dùng verifier của lần đăng nhập khác, một chuỗi ngẫu nhiên mới hoặc một chuỗi bị sửa dù chỉ một ký tự đều phải thất bại. Authorization Server không được lấy verifier do client gửi để ghi đè challenge đã lưu.
+The verifier must belong to the exact authorization transaction that generated the code. Using a verifier from another login, a newly generated random string, or a string differing by even a single character must fail. The Authorization Server must never let a client-submitted verifier overwrite the stored challenge.
 
-`S256` là phương thức nên dùng trong triển khai hiện đại. `plain` gửi challenge bằng chính verifier nên không bảo vệ trước kẻ quan sát được authorization request; chỉ duy trì khi có yêu cầu tương thích được kiểm soát. Authorization Server cần hỗ trợ S256 và chính sách client nên yêu cầu PKCE, đặc biệt với public client.
+`S256` is the method recommended in modern deployments. `plain` sends the verifier directly as the challenge and offers no protection against an observer of the authorization request; retain it only under controlled compatibility requirements. The Authorization Server must support S256, and client policies should require PKCE, especially for public clients.
 
-## 3. Dữ liệu mẫu để kiểm thử
+## 3. Sample Data for Testing
 
-RFC 7636 cung cấp test vector hữu ích để kiểm tra phép tính S256:
+RFC 7636 provides a useful test vector for checking the S256 computation:
 
 ```text
 code_verifier = dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk
@@ -54,9 +54,9 @@ code_challenge = E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
 code_challenge_method = S256
 ```
 
-Trong kiểm thử tích hợp, có thể dùng vector cố định này để kiểm tra thuật toán, sau đó dùng verifier ngẫu nhiên cho kiểm thử luồng thực tế. Tạo thêm một verifier khác có cùng định dạng hợp lệ nhưng khác giá trị, ví dụ thay một ký tự ở cuối. Không dùng chuỗi sai định dạng làm trường hợp duy nhất, vì server có thể từ chối do cú pháp trước khi thực hiện phép so sánh.
+In integration tests, you can use this fixed vector to verify the algorithm, then use random verifiers for realistic flow tests. Also generate another verifier with the exact same valid format yet a different value, such as changing one trailing character. Never use a malformed string as your only test case, because the server might reject it on syntax before executing the comparison.
 
-Ví dụ authorization request:
+Example authorization request:
 
 ```http
 GET /authorize?
@@ -71,7 +71,7 @@ GET /authorize?
 Host: auth.example.test
 ```
 
-Ví dụ token request hợp lệ dùng verifier đúng:
+Example valid token request using the matching verifier:
 
 ```http
 POST /token HTTP/1.1
@@ -85,19 +85,19 @@ redirect_uri=https%3A%2F%2Fclient.example.test%2Fcallback&
 code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk
 ```
 
-Nếu client là confidential client, token request còn phải xác thực client theo cấu hình (ví dụ `private_key_jwt`, mTLS hoặc phương thức được đăng ký). PKCE không thay thế xác thực confidential client. Để kiểm thử mismatch chính xác, giữ nguyên client authentication, authorization code, redirect URI và các điều kiện khác; chỉ thay verifier.
+If the client is a confidential client, the token request must also authenticate the client per configuration (e.g., `private_key_jwt`, mTLS, or registered method). PKCE does not replace confidential client authentication. To test mismatch accurately, keep client authentication, authorization code, redirect URI, and all other parameters unchanged; vary only the verifier.
 
-## 4. Kịch bản cốt lõi: verifier hợp lệ nhưng không khớp
+## 4. Core Scenario: Validly Formatted Yet Mismatched Verifier
 
-Đây là trường hợp âm quan trọng nhất:
+This is the most critical negative test case:
 
-1. Tạo authorization request với challenge được tính từ `verifier-A` và method `S256`.
-2. Hoàn tất đăng nhập/consent trong môi trường test để nhận authorization code `code-A`.
-3. Gửi token request với đúng `code-A`, đúng client, đúng redirect URI và verifier `verifier-B`.
-4. Bảo đảm `verifier-B` có định dạng hợp lệ nhưng khác `verifier-A`.
-5. Xác minh Authorization Server trả lỗi `invalid_grant` và không phát hành token.
+1. Build an authorization request with a challenge derived from `verifier-A` and method `S256`.
+2. Complete login/consent in the test environment to receive authorization code `code-A`.
+3. Send a token request with `code-A`, the matching client, the matching redirect URI, and `verifier-B`.
+4. Ensure `verifier-B` is syntactically valid yet differs from `verifier-A`.
+5. Verify the Authorization Server returns `invalid_grant` and issues no tokens.
 
-Phản hồi minh họa theo OAuth token endpoint:
+Illustrative OAuth token endpoint error response:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -110,41 +110,41 @@ Pragma: no-cache
 }
 ```
 
-RFC 7636 quy định verifier không hợp lệ phải dẫn tới lỗi `invalid_grant`. Thông báo chi tiết có thể khác nhau theo sản phẩm, nhưng không nên tiết lộ challenge đã lưu, verifier mong đợi, thông tin phiên hoặc lý do nội bộ giúp dò đoán. Client nên xử lý như một lần đổi code thất bại và khởi động lại authorization flow khi cần.
+RFC 7636 specifies that an invalid verifier must result in `invalid_grant`. Detailed messages may vary across products, yet they must not disclose the stored challenge, expected verifier, session details, or internal hints useful for guessing. The client should treat it as a failed code redemption and restart the authorization flow when necessary.
 
-**Điều kiện PASS:** response là lỗi; không có `access_token`, `refresh_token`, `id_token` hay token nào khác; không có side effect cấp quyền; server không ghi verifier vào log. Việc authorization code còn được giữ hay bị vô hiệu sau một lần thử sai phụ thuộc chính sách triển khai; cần xác định rõ chính sách đó và kiểm thử nhất quán, không giả định RFC bắt buộc một hành vi cụ thể cho lần retry sau mismatch.
+**PASS criteria:** the response is an error; no `access_token`, `refresh_token`, `id_token`, or other token is returned; no authorization side effects occur; the server does not log the verifier. Whether the authorization code remains valid or is invalidated after a failed attempt depends on implementation policy; define that policy explicitly and test consistently rather than assuming the RFC mandates one specific retry behavior after a mismatch.
 
-## 5. Ma trận kiểm thử PKCE
+## 5. PKCE Test Matrix
 
-| Trường hợp | Dữ liệu gửi tại token endpoint | Kết quả mong đợi |
+| Case | Data Sent to Token Endpoint | Expected Result |
 | --- | --- | --- |
-| Verifier đúng | Verifier đã tạo ra challenge của code | Đổi code thành công; token gắn đúng client và transaction. |
-| Verifier sai một ký tự | Verifier hợp lệ về cú pháp nhưng khác giá trị | `invalid_grant`; không cấp token. |
-| Verifier của transaction khác | Code A đi cùng verifier B | `invalid_grant`; không dùng chéo phiên. |
-| Thiếu verifier | Code được cấp có PKCE nhưng token request không có `code_verifier` | Từ chối; không bỏ qua PKCE. |
-| Verifier quá ngắn | Ít hơn 43 ký tự | Từ chối theo quy tắc verifier. |
-| Verifier quá dài | Nhiều hơn 128 ký tự | Từ chối theo quy tắc verifier. |
-| Verifier có ký tự ngoài unreserved | Ví dụ có khoảng trắng hoặc ký tự không hợp lệ | Từ chối; không chuẩn hóa theo cách làm thay đổi ý nghĩa. |
-| Sai chữ hoa/chữ thường | Verifier khác casing so với giá trị gốc | Mismatch; so sánh phân biệt hoa thường. |
-| Challenge S256 bị lưu sai | Challenge lưu không tương ứng verifier ban đầu | Không cấp token; sự cố phải được phát hiện qua kiểm thử và log an toàn. |
-| Dùng lại code sau lần đổi thành công | Gửi lại code đã redeem cùng verifier đúng | Từ chối; authorization code chỉ được dùng một lần. |
-| Client khác dùng code | Code của client A được gửi bởi client B | Từ chối; code phải gắn với client đã khởi tạo transaction. |
-| PKCE bị bỏ khỏi authorization request | Client thuộc nhóm bắt buộc PKCE nhưng không gửi challenge | Authorization Server từ chối request hoặc không cấp code có thể đổi thiếu PKCE theo policy. |
+| Matching verifier | Verifier that generated the code's challenge | Code exchange succeeds; tokens bound to right client and transaction. |
+| Off-by-one character | Syntactically valid verifier differing in value | `invalid_grant`; no tokens issued. |
+| Verifier from another transaction | Code A paired with verifier B | `invalid_grant`; no cross-session usage. |
+| Missing verifier | Code issued with PKCE, token request omits `code_verifier` | Reject; do not skip PKCE. |
+| Verifier too short | Fewer than 43 characters | Reject per verifier validation rules. |
+| Verifier too long | More than 128 characters | Reject per verifier validation rules. |
+| Disallowed characters | E.g., spaces or invalid characters | Reject; do not normalize in ways that alter meaning. |
+| Wrong letter casing | Verifier differs in case from original value | Mismatch; comparison is case-sensitive. |
+| Corrupted stored S256 challenge | Stored challenge does not match original verifier | Issue no tokens; incident caught via tests and safe logs. |
+| Code reuse after success | Resend redeemed code with matching verifier | Reject; authorization codes are single-use. |
+| Another client uses the code | Client A's code submitted by client B | Reject; code must bind to the initiating client. |
+| PKCE omitted from auth request | Client required to use PKCE sends no challenge | Authorization Server rejects request or refuses issuing code redeemable without PKCE per policy. |
 
-Các trường hợp sai client, redirect URI, code hết hạn hoặc code đã dùng cũng phải được kiểm thử, nhưng nên đặt thành test riêng. Nếu gộp chúng vào ca mismatch, test có thể PASS do một lỗi khác mà không chứng minh phép so sánh PKCE đang hoạt động.
+Cases involving wrong client, wrong redirect URI, expired code, or already-used code must also be tested, yet placed in separate tests. Combining them into the mismatch test allows the test to pass via another failure without proving PKCE comparison works.
 
-### Phân biệt mismatch với lỗi đầu vào khác
+### Distinguishing Mismatch from Other Input Errors
 
-- **Mismatch:** code và client transaction hợp lệ, verifier hợp lệ về cú pháp nhưng challenge tính lại không bằng challenge đã lưu.
-- **Malformed verifier:** verifier vi phạm độ dài hoặc tập ký tự. Server từ chối do định dạng; đây chưa phải bằng chứng rằng phép so sánh mismatch hoạt động.
-- **Invalid/expired code:** không có code hợp lệ để tra challenge; lỗi này không kiểm chứng PKCE.
-- **Client/redirect mismatch:** ràng buộc OAuth khác không đúng; cần test độc lập.
+- **Mismatch:** code and client transaction are valid, verifier is syntactically valid, yet recomputed challenge differs from stored challenge.
+- **Malformed verifier:** verifier violates length or character set rules. The server rejects on format; this does not prove mismatch comparison works.
+- **Invalid/expired code:** no valid code exists to look up the challenge; this error does not verify PKCE.
+- **Client/redirect mismatch:** another OAuth binding fails; requires independent testing.
 
-Khi thiết kế test, tạo fixture và assertion để chứng minh chỉ có một biến thay đổi. Cách này tránh false positive và giúp định vị lỗi ở parser, transaction store, thuật toán S256 hay bước token validation.
+When designing tests, build fixtures and assertions proving only one variable changed. This avoids false positives and isolates faults across parser, transaction store, S256 calculation, or token validation.
 
-## 6. Kiểm tra thuật toán S256 bằng Java
+## 6. Checking the S256 Algorithm in Java
 
-Đoạn Java dưới đây minh họa cách tạo challenge từ verifier và cách so sánh hai chuỗi challenge. Dùng UTF-8/ASCII cho verifier hợp lệ, SHA-256 và Base64 URL encoder bỏ padding.
+The Java snippet below illustrates deriving a challenge from a verifier and comparing two challenge strings. Use UTF-8/ASCII for valid verifiers, SHA-256, and URL-safe Base64 encoding without padding.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -183,9 +183,9 @@ final class PkceSupport {
 }
 ```
 
-`MessageDigest.isEqual` được dùng để tránh tạo phép so sánh chuỗi dừng ngay tại ký tự đầu tiên khác nhau. Challenge vốn không phải bí mật, nhưng hàm so sánh constant-time là lựa chọn phòng thủ tốt. Server phải kiểm tra `storedChallenge` tồn tại và method đã lưu được hỗ trợ trước khi gọi hàm; không mặc định challenge rỗng là hợp lệ.
+`MessageDigest.isEqual` is used to avoid short-circuiting string comparison on the first differing character. Although a challenge is not itself a secret, constant-time comparison is good defensive practice. The server must verify `storedChallenge` is present and the stored method is supported before calling the comparison; never treat an empty challenge as valid.
 
-Kiểm tra test vector:
+Testing the test vector:
 
 ```java
 @Test
@@ -206,11 +206,11 @@ void rejectsDifferentValidVerifier() {
 }
 ```
 
-Đây là unit test cho phép tính và so sánh. Nó chưa thay thế integration test qua authorization endpoint và token endpoint, vì các lỗi thường gặp còn nằm ở việc lưu challenge sai transaction, không gắn challenge với code, hoặc bỏ qua bước xác minh trong token endpoint.
+These are unit tests for computation and comparison. They do not replace integration tests across the authorization and token endpoints, since common bugs also occur when saving challenges on the wrong transaction, failing to bind challenges to codes, or skipping verification at the token endpoint.
 
-## 7. Ví dụ integration test cho token endpoint
+## 7. Integration Test Example for the Token Endpoint
 
-Mã giả dưới đây mô tả cấu trúc test độc lập framework. `authorizeForTest`, `redeem` và `TokenResponse` là helper do test suite của ứng dụng cung cấp:
+The pseudocode below outlines a framework-agnostic test structure. `authorizeForTest`, `redeem`, and `TokenResponse` are helpers provided by the application's test suite:
 
 ```java
 @Test
@@ -236,63 +236,63 @@ void tokenEndpointRejectsPkceVerifierMismatch() {
 }
 ```
 
-Để test đáng tin cậy:
+To make the test reliable:
 
-1. `verifierA` và `verifierB` phải khác nhau, đồng thời cả hai đều vượt qua kiểm tra độ dài/ký tự.
-2. `challengeA` được tính từ `verifierA`; authorization server hoàn tất việc lưu challenge cùng code trước khi test redeem.
-3. Token request dùng đúng client, redirect URI và code nhận từ transaction vừa tạo.
-4. Assertion xác nhận lỗi `invalid_grant`, không có token và không có dữ liệu nhạy cảm trong response.
-5. Kiểm tra audit/log test không chứa `verifierA`, `verifierB` hoặc request body đầy đủ.
+1. `verifierA` and `verifierB` must differ while both pass length and character validation.
+2. `challengeA` is computed from `verifierA`; the authorization server finishes persisting the challenge with the code before the test redeems it.
+3. The token request uses the exact client, redirect URI, and code obtained from that newly created transaction.
+4. Assertions verify `invalid_grant`, no issued tokens, and no sensitive data in the response.
+5. Check test audits/logs to confirm they do not contain `verifierA`, `verifierB`, or full request bodies.
 
-Không mock chính hàm xác minh PKCE trong integration test. Nếu mock trả về `false`, test chỉ chứng minh mock được gọi, không chứng minh server đang lấy đúng challenge gắn với authorization code và áp dụng đúng thuật toán.
+Never mock the PKCE verification function itself in integration tests. If a mock returns `false`, the test only proves the mock was invoked, not that the server retrieves the right challenge bound to the authorization code and executes the right algorithm.
 
-## 8. Các lỗi triển khai cần chủ động phát hiện
+## 8. Implementation Bugs to Actively Hunt
 
-| Lỗi | Vì sao nguy hiểm | Cách test phát hiện |
+| Bug | Why It Is Dangerous | Test to Catch It |
 | --- | --- | --- |
-| Không lưu `code_challenge` cùng authorization code | Server không có bằng chứng để đối chiếu verifier | Tạo hai transaction song song, thử đổi chéo verifier. |
-| Lưu challenge theo session dùng chung thay vì từng code | Một lần đăng nhập có thể ghi đè transaction khác | Chạy hai authorization flow đồng thời trong cùng browser/session. |
-| Bỏ qua `code_challenge_method` đã lưu | Server có thể tính sai hoặc fallback không an toàn | Gửi request có method S256 rồi kiểm tra server dùng đúng S256. |
-| Dùng Base64 thường thay vì Base64URL | Ký tự `+`, `/` hoặc padding làm challenge sai | Kiểm tra test vector RFC và challenge có ký tự URL-safe. |
-| Giữ padding `=` | Challenge khác giá trị chuẩn | So sánh kết quả với test vector RFC 7636. |
-| Hash UTF-16 hoặc chuỗi đã trim/normalize | Challenge tính ra không còn tương ứng verifier | Dùng vector ASCII và verifier có các ký tự `-`, `_`, `~`, `.`. |
-| So sánh verifier trực tiếp với challenge trong S256 | Bỏ qua bước SHA-256 | Test verifier đúng vẫn phải qua phép tính S256, verifier khác phải thất bại. |
-| Chấp nhận code không có PKCE cho client bắt buộc PKCE | Kẻ tấn công có thể bỏ qua lớp bảo vệ | Gửi authorization request không có challenge và xác nhận bị từ chối theo policy. |
-| Không ràng buộc code với client | Code có thể bị redeem từ client khác | Tạo code cho client A, thử redeem bằng client B. |
-| Log verifier hoặc toàn bộ token request | Bí mật dùng để đổi code bị lộ qua log/APM | Quét log và trace trong test để tìm verifier cố định. |
+| Not storing `code_challenge` with the authorization code | Server has no proof to check against the verifier | Create two parallel transactions and attempt cross-redemption with swapped verifiers. |
+| Storing challenge in a shared session instead of per code | One login can overwrite another transaction | Run two authorization flows concurrently in the same browser/session. |
+| Ignoring stored `code_challenge_method` | Server might compute wrongly or fall back unsafely | Submit S256 request and verify server enforces S256. |
+| Using standard Base64 instead of Base64URL | `+`, `/`, or padding breaks challenges | Test RFC vector and verifiers yielding URL-safe characters. |
+| Keeping `=` padding | Challenge differs from standard value | Compare output against RFC 7636 test vector. |
+| Hashing UTF-16 or trimmed/normalized strings | Derived challenge no longer matches original verifier | Test ASCII vector and verifiers containing `-`, `_`, `~`, `.`. |
+| Comparing verifier directly to challenge under S256 | Skips SHA-256 hashing | Valid verifier must pass S256 calculation; different verifier must fail. |
+| Accepting codes without PKCE for PKCE-required clients | Attackers can bypass the protection layer | Send authorization request omitting challenge and verify rejection per policy. |
+| Failing to bind code to client | Code can be redeemed by another client | Issue code for client A, attempt redemption as client B. |
+| Logging verifier or full token requests | Secret needed for code exchange leaks via logs/APM | Scan logs and traces during tests for a fixed test verifier. |
 
-Authorization Server nên gắn challenge, method, client ID, redirect URI và trạng thái code vào cùng một transaction record có thời hạn. Authorization code cần ngẫu nhiên đủ mạnh, thời gian sống ngắn và chỉ dùng một lần. Khi đổi code thành công, cập nhật trạng thái đã redeem theo thao tác nguyên tử để hai request đồng thời không cùng nhận token.
+The Authorization Server should store the challenge, method, client ID, redirect URI, and code state in a single time-limited transaction record. Authorization codes must be sufficiently random, short-lived, and single-use. Upon successful redemption, update the redeemed status atomically so two concurrent requests cannot both receive tokens.
 
-## 9. Bảo vệ dữ liệu trong test, log và môi trường CI
+## 9. Protecting Data in Tests, Logs, and CI Environments
 
-Verifier là dữ liệu nhạy cảm trong thời gian thực hiện authorization flow. Dù verifier không phải password của người dùng, người có cả authorization code và verifier có thể hoàn tất việc đổi code trong điều kiện phù hợp. Vì vậy:
+The verifier is sensitive during the authorization flow. Even though a verifier is not a user's password, anyone holding both the authorization code and the verifier can complete token exchange under matching conditions. Therefore:
 
-- Không in verifier, authorization code, access token, refresh token hoặc ID token vào log, console CI, screenshot hay report test.
-- Dùng dữ liệu giả, issuer test, client test và callback URL nội bộ; không dùng tài khoản hoặc token production.
-- Khi cần debug, log transaction ID, client ID đã được phép ghi, phương thức PKCE và kết quả `match/mismatch`; không log giá trị challenge/verifier nếu không có nhu cầu kiểm toán đặc biệt.
-- Xóa fixture, secret tạm và dữ liệu phiên sau test; bảo đảm artifact CI không lưu request body nhạy cảm.
-- Nếu test thất bại, báo loại assertion và correlation ID, không đính kèm token hoặc verifier để tiện tái hiện.
+- Never print verifiers, authorization codes, access tokens, refresh tokens, or ID tokens to logs, CI consoles, screenshots, or test reports.
+- Use synthetic data, test issuers, test clients, and internal callback URLs; never use production accounts or tokens.
+- When debugging is needed, log transaction ID, allowed client ID, PKCE method, and `match/mismatch` outcome; avoid logging challenge/verifier values unless an explicit audit requirement demands it.
+- Clean up fixtures, temporary secrets, and session data after tests; ensure CI artifacts do not retain sensitive request bodies.
+- When a test fails, report the assertion type and correlation ID rather than attaching tokens or verifiers for reproduction.
 
-## 10. Tiêu chí nghiệm thu
+## 10. Acceptance Criteria
 
-Một triển khai đạt yêu cầu cho chủ đề này khi các điều kiện sau đều được xác minh:
+An implementation satisfies this topic when all of the following are verified:
 
-- [ ] Test vector RFC 7636 cho S256 cho kết quả challenge chính xác.
-- [ ] Verifier đúng đổi được code hợp lệ trong cùng transaction.
-- [ ] Verifier sai nhưng hợp lệ về cú pháp bị từ chối bằng `invalid_grant`.
-- [ ] Verifier thiếu hoặc sai định dạng không làm server bỏ qua PKCE.
-- [ ] Verifier của transaction khác không thể đổi code hiện tại.
-- [ ] Authorization Server không cấp access token, refresh token hoặc ID token khi mismatch.
-- [ ] Code được gắn với client/redirect URI và không thể dùng lại sau khi redeem thành công.
-- [ ] Client bắt buộc PKCE không thể hoàn tất authorization flow thiếu challenge.
-- [ ] S256 được hỗ trợ và được chọn theo policy; không có downgrade ngoài ý muốn.
-- [ ] Log, trace và artifact CI không chứa verifier hoặc token thô.
-- [ ] Integration test thực sự đi qua authorization endpoint và token endpoint, không mock bỏ qua phần xác minh cần kiểm tra.
+- [ ] RFC 7636 S256 test vector yields the exact expected challenge.
+- [ ] Matching verifier redeems a valid code within the same transaction.
+- [ ] Syntactically valid yet wrong verifier is rejected with `invalid_grant`.
+- [ ] Missing or malformed verifiers do not cause the server to skip PKCE.
+- [ ] A verifier from another transaction cannot redeem the current code.
+- [ ] The Authorization Server issues no access token, refresh token, or ID token on mismatch.
+- [ ] The code is bound to client/redirect URI and cannot be reused after successful redemption.
+- [ ] Clients required to use PKCE cannot complete an authorization flow lacking a challenge.
+- [ ] S256 is supported and selected per policy without unintended downgrades.
+- [ ] Logs, traces, and CI artifacts contain no raw verifiers or tokens.
+- [ ] Integration tests actually traverse the authorization endpoint and token endpoint without mocking away the verification under test.
 
-**Điểm cần nhớ:** Test PKCE mismatch phải chứng minh authorization code chỉ được đổi khi client đưa đúng verifier của chính transaction đã tạo ra code đó. Một phản hồi lỗi đơn lẻ chưa đủ; test cần cô lập biến verifier, xác nhận không có token được cấp và kiểm tra ràng buộc transaction vẫn được thực thi.
+**Key point:** A PKCE mismatch test must prove that an authorization code can only be redeemed when the client presents the matching verifier from the exact transaction that created that code. A single error response is not enough; tests must isolate the verifier variable, confirm no tokens are issued, and verify transaction bindings remain enforced.
 
-## Tài liệu tham khảo
+## References
 
-- IETF, **RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients**: định dạng verifier, phép tính S256 và xử lý mismatch. <https://www.rfc-editor.org/rfc/rfc7636>
-- IETF, **RFC 6749 — The OAuth 2.0 Authorization Framework**: authorization code grant, token endpoint, lỗi `invalid_grant` và quy tắc sử dụng code một lần. <https://www.rfc-editor.org/rfc/rfc6749>
-- IETF, **RFC 9700 — Best Current Practice for OAuth 2.0 Security**: khuyến nghị bảo mật OAuth 2.0 hiện hành, bao gồm sử dụng PKCE. <https://www.rfc-editor.org/rfc/rfc9700>
+- IETF, **RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients**: verifier format, S256 computation, and mismatch handling. <https://www.rfc-editor.org/rfc/rfc7636>
+- IETF, **RFC 6749 — The OAuth 2.0 Authorization Framework**: authorization code grant, token endpoint, `invalid_grant` error, and single-use code rules. <https://www.rfc-editor.org/rfc/rfc6749>
+- IETF, **RFC 9700 — Best Current Practice for OAuth 2.0 Security**: current OAuth 2.0 security recommendations, including PKCE usage. <https://www.rfc-editor.org/rfc/rfc9700>

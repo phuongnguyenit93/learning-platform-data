@@ -1,191 +1,191 @@
-# Partner review: rà soát quan hệ và quyền truy cập đối tác trong IAM
+# Partner Review: Reviewing Partner Relationships and Access in IAM
 
-## 1. Partner review là gì?
+## 1. What is partner review?
 
-**Partner review** trong **Identity and Access Management (IAM)** là quá trình kiểm tra có hệ thống xem **một tổ chức đối tác, những người và workload đại diện cho họ, cùng các quyền được cấp trên tài nguyên của tổ chức** có còn đáp ứng điều kiện kinh doanh và an ninh hay không. Review không chỉ là kiểm tra một doanh nghiệp có còn hợp đồng, mà còn phải xem **ai còn cần quyền gì, đối với tenant/dự án/tài nguyên nào, trong bao lâu**, ai chịu trách nhiệm và quyết định có thực sự được áp dụng trên các hệ thống đích.
+**Partner review** in **Identity and Access Management (IAM)** is the systematic process of verifying whether **a partner organization, the humans and workloads representing it, and permissions granted on organizational resources** still satisfy business and security conditions. Review is not merely checking whether a company still has a contract; it must examine **who still needs what rights, for which tenant/project/resource, for how long**, who is accountable, and whether decisions are actually enforced on target systems.
 
-Ví dụ: Công ty A hợp tác phân phối với công ty B trong một năm. Hàng quý, A rà soát 12 guest accounts của nhân viên B, hai OAuth clients, nhóm truy cập cổng đơn hàng, các quyền chia sẻ tài liệu và một phiên hỗ trợ production. Sau ba tháng, B chỉ còn 8 nhân viên tham gia, dự án P42 hoàn tất và một API client đã ngừng hoạt động. Kết quả review hợp lệ có thể là **giữ quyền của 8 người đúng nhiệm vụ, gỡ 4 người, thu hồi grants P42 và disable client không dùng**, đồng thời cập nhật thời hạn và xác nhận quyền thực tế ở hệ thống đích.
+Example: Company A collaborates on distribution with Company B for one year. Quarterly, A reviews 12 guest accounts of B employees, two OAuth clients, order-portal access groups, document shares, and a production support session. After three months, only 8 B staff remain involved, project P42 finished, and one API client stopped operating. A valid review outcome might **keep rights for the 8 task-assigned people, remove 4 people, revoke P42 grants, and disable the unused client**, while updating expiries and confirming actual permissions on target systems.
 
-Partner review gắn với mô hình **Joiner–Mover–Leaver (JML)** của module SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE:
+Partner review connects to the **Joiner–Mover–Leaver (JML)** model of module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`:
 
-- **Joiner:** xác minh đối tác, người đại diện, nguồn xác thực và cấp quyền ban đầu; review xác nhận hồ sơ tạo quyền có căn cứ.
-- **Mover:** khi nhân sự, hợp đồng, dữ liệu hoặc dự án thay đổi, review giúp xác định quyền cũ cần gỡ và quyền mới cần phê duyệt.
-- **Leaver:** khi người dùng hoặc quan hệ hợp tác kết thúc, review phát hiện quyền dư và theo dõi quá trình thu hồi có kiểm chứng.
+- **Joiner:** verify partner, representatives, auth source, and grant initial access; review confirms provisioning records have grounds.
+- **Mover:** when staff, contracts, data, or projects shift, reviews help pinpoint old rights to strip and new rights to approve.
+- **Leaver:** when users or partnerships end, reviews detect leftover permissions and track verified revocation.
 
-Các cơ chế **IdP, SSO, SCIM, RBAC/ABAC, service account, kiểm toán và access governance** là những đầu vào/công cụ giúp partner review có thể kiểm tra cả quyết định nghiệp vụ lẫn hiệu lực kỹ thuật.
+Mechanisms including **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and access governance** provide inputs/tools letting partner reviews check both business decisions and technical enforcement.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt review cấp tổ chức/hợp đồng, cấp principal, cấp grant và cấp workload.
-2. Thiết kế chiến dịch **access review/recertification** theo mức rủi ro và sự kiện JML.
-3. Phân công sponsor, partner manager, resource owner, IAM và reviewer độc lập đúng trách nhiệm.
-4. Xây dựng một gói bằng chứng quyền hiện có, cách sử dụng và nguồn phê duyệt.
-5. Đánh giá các lựa chọn **keep, reduce, revoke, reassign, suspend, escalate** và kiểm tra sau quyết định.
-6. Phát hiện quyền tồn dư ở guest, group, SaaS ACL, token, API client và service account.
-7. Xây dựng runbook, chỉ số và tiêu chí hoàn tất review có khả năng kiểm toán.
+1. Distinguish organization/contract-level, principal-level, grant-level, and workload-level reviews.
+2. Design **access review/recertification** campaigns aligned to risk and JML events.
+3. Assign sponsors, partner managers, resource owners, IAM, and independent reviewers properly.
+4. Assemble an evidence package of existing permissions, usage, and approval provenance.
+5. Evaluate **keep, reduce, revoke, reassign, suspend, escalate** options and verify post-decision.
+6. Detect residual access across guests, groups, SaaS ACLs, tokens, API clients, and service accounts.
+7. Establish auditable runbooks, KPIs, and review completion criteria.
 
-## 2. Review khác với xác thực, provisioning và offboarding như thế nào?
+## 2. How does review differ from authentication, provisioning, and offboarding?
 
-Review trả lời **quyền này có còn chính đáng và đáp ứng policy hay không?**. Những hệ thống hỗ trợ khác xử lý các câu hỏi riêng:
+Review answers **is this permission still justified and policy-compliant?**. Supporting systems handle separate questions:
 
-| Hoạt động | Câu hỏi chính | Kết quả |
+| Activity | Core question | Output |
 |---|---|---|
-| Identity verification | Chủ thể hoặc đối tác là ai? Có bằng chứng đáng tin không? | Danh tính/quan hệ đã xác minh |
-| Authentication và SSO | Chủ thể đăng nhập qua IdP nào, chứng cứ có hợp lệ không? | Phiên hoặc danh tính đã xác thực |
-| Provisioning (JIT, SCIM) | Bản ghi/người dùng/nhóm nào cần tạo, đổi, vô hiệu hóa? | Trạng thái user/group ở hệ thống đích |
-| Authorization (RBAC/ABAC) | Request cụ thể có được phép không? | Allow/deny theo policy |
-| **Partner review** | Quan hệ, principal và quyền hiện tại có còn cần, đúng phạm vi không? | Quyết định giữ/đổi/gỡ, bằng chứng và nhiệm vụ thực thi |
-| Offboarding/Leaver | Khi nhu cầu kết thúc, phải thu hồi những gì? | Quyền, session/credential và trust phù hợp mất hiệu lực |
-| Reconciliation | Quyền thực tế có khớp với trạng thái IAM mong muốn không? | Sai lệch, remediation và xác minh |
+| Identity verification | Who is the principal or partner? Is there trusted evidence? | Verified identity/relationship |
+| Authentication and SSO | Via which IdP did the principal log in, and is the proof valid? | Authenticated session or identity |
+| Provisioning (JIT, SCIM) | Which records/users/groups need creating, updating, disabling? | User/group state at target system |
+| Authorization (RBAC/ABAC) | Is a specific request allowed? | Allow/deny per policy |
+| **Partner review** | Are the relationship, principal, and current rights still needed and scoped? | Keep/change/remove decisions, evidence, and execution tasks |
+| Offboarding/Leaver | When need ends, what must be revoked? | Applicable rights, sessions/credentials, and trusts invalidated |
+| Reconciliation | Do actual rights match desired IAM state? | Drift, remediation, and verification |
 
-Một người B có thể vẫn đăng nhập thành công qua OIDC nhưng không còn làm việc với dự án A. Review xác định quyền không còn lý do; **quyết định revoke phải được thực thi** bởi IAM/ứng dụng. Việc bấm “Revoke” trên giao diện review **không tự bảo đảm** phiên JWT cũ hoặc quyền chia sẻ trực tiếp đã biến mất.
+A B user may still log in validly via OIDC while no longer working on A's project. Review determines the access lacks justification; **the revoke decision must be executed** by IAM/applications. Clicking "Revoke" in a review UI **does not automatically guarantee** old JWT sessions or direct shares disappeared.
 
-### Access review và recertification
+### Access review and recertification
 
-**Access review** là hoạt động đối chiếu các quyền với nhu cầu. **Recertification** là kết quả xác nhận có trách nhiệm rằng một quyền vẫn được giữ hoặc phải thay đổi/thu hồi. Một chiến dịch review có thể bao gồm nhiều recertification decisions cho từng principal, role, relationship và resource.
+**Access review** is comparing existing rights against needs. **Recertification** is the accountable confirmation that a permission stays or must be altered/revoked. A review campaign may encompass numerous recertification decisions across principals, roles, relationships, and resources.
 
-Không nên nhầm **hoàn tất biểu mẫu review** với **quyền sau review đã được đồng bộ và kiểm chứng ở mọi hệ thống**. Cần quản lý hai trạng thái riêng.
+Do not confuse **completing a review form** with **post-review permissions having synced and been verified across all systems**. Track the two states separately.
 
-## 3. Rà soát ở cấp nào?
+## 3. At what levels do we review?
 
-Một partner có thể có nhiều dự án, hợp đồng và nguồn danh tính. Chỉ duyệt trạng thái “partner-B: active” chưa đủ để khẳng định từng quyền còn hợp lệ.
+One partner may span multiple projects, contracts, and identity sources. Approving `"partner-B: active"` alone is insufficient to assert every individual right remains valid.
 
-### 3.1. Cấp tổ chức và quan hệ hợp đồng
+### 3.1. Organization and contractual relationship level
 
-| Đối tượng | Điều cần kiểm tra |
+| Object | What to verify |
 |---|---|
-| Partner organization | Pháp nhân/đầu mối có còn được xác minh, status active/suspended? |
-| Contract/relationship | Hợp đồng còn hiệu lực, mục đích, dữ liệu, dự án có thay đổi? |
-| Sponsor | Có người nội bộ chịu trách nhiệm, còn đủ điều kiện không? |
-| Resource owner | Ai có quyền duyệt entitlement trên tài nguyên được chia sẻ? |
-| Trust profile | IdP issuer/entityID, federation/broker, SCIM integration có còn được dùng? |
-| Subcontractor | Có nhà thầu phụ mới hoặc người không được duyệt không? |
+| Partner organization | Are legal entity/contacts still verified; status active/suspended? |
+| Contract/relationship | Is the contract valid; have purpose, data, or projects changed? |
+| Sponsor | Is there an accountable internal person still eligible? |
+| Resource owner | Who holds authority to approve entitlements on shared resources? |
+| Trust profile | Are IdP issuer/entityID, federation/broker, SCIM integration still used? |
+| Subcontractor | Are there new subcontractors or unapproved personnel? |
 
-**Một partner có thể còn active nhưng một relationship đã hết hạn.** Review phải xử lý quyền theo nguồn hợp đồng. Nếu B còn hợp đồng P51 nhưng hợp đồng P42 kết thúc, cần thu hồi grants P42 và giữ grants P51 phù hợp, không mặc định khóa hoặc giữ toàn bộ B.
+**A partner may remain active while one relationship expired.** Reviews must evaluate permissions by contract provenance. If B holds contract P51 yet P42 ends, revoke P42 grants and keep appropriate P51 grants—never blindly lock or keep all of B.
 
-### 3.2. Cấp human external user và guest
+### 3.2. Human external user and guest level
 
-Với từng principal:
+For each principal:
 
-- Người đó có còn làm việc cho B và tham gia đúng hạng mục không?
-- Local guest có liên kết với đúng external subject/IdP không?
-- Có sponsor và resource owner hợp lệ không?
-- Membership tenant/project nào còn cần?
-- Group, app roles, direct shares và privileged grants nào còn hiệu lực?
-- Có tài khoản không sử dụng lâu ngày, đã hết hạn hoặc chưa chấp nhận invitation?
-- Có dấu hiệu dùng tài khoản chung, trùng định danh hoặc account linking sai không?
+- Does the person still work for B and join the exact approved work item?
+- Does the local guest link to the right external subject/IdP?
+- Are valid sponsor and resource owner present?
+- Which tenant/project memberships remain needed?
+- Which groups, app roles, direct shares, and privileged grants remain active?
+- Are there long-unused, expired, or unaccepted-invitation accounts?
+- Are there signs of shared accounts, duplicate identities, or flawed account linking?
 
-**Lần đăng nhập gần nhất không đủ làm căn cứ duy nhất.** Một người không đăng nhập sáu tháng có thể vẫn sở hữu grants rủi ro cao, còn người đăng nhập mỗi ngày có thể đang dùng quyền vượt hợp đồng.
+**Last sign-in is insufficient as sole evidence.** Someone inactive for six months may still hold high-risk grants, while someone logging in daily might be using permissions beyond the contract.
 
-### 3.3. Cấp workload và service account
+### 3.3. Workload and service account level
 
-Các OAuth clients, API keys, webhook credentials, service accounts và workload federation subjects thường chạy không có người tương tác. Review phải tìm **technical owner**, **business sponsor** và **relationship tạo ra quyền**.
+OAuth clients, API keys, webhook credentials, service accounts, and workload federation subjects typically run non-interactively. Reviews must identify **technical owner**, **business sponsor**, and **originating relationship**.
 
-| Thuộc tính workload | Câu hỏi review |
+| Workload attribute | Review question |
 |---|---|
-| Client/service principal | Client này còn phục vụ tích hợp nào? |
-| Contract/partner | Quan hệ nào cho phép client truy cập? |
-| API action/scope | Có action nào dư hoặc quá rộng không? |
-| Tenant/resource | Client chỉ thao tác dữ liệu đúng tenant và loại tài nguyên? |
-| Credential/key | Khóa/cert đã được bảo vệ, rotate/review phù hợp và còn cần không? |
-| Last activity | Không dùng có phải dịch vụ đã ngừng? Dùng bất thường có cần điều tra? |
-| Technical owner | Ai chịu trách nhiệm cập nhật, xoay khóa và revoke? |
-| Business owner | Ai chứng minh tích hợp còn nhu cầu nghiệp vụ? |
+| Client/service principal | Which integration does this client still serve? |
+| Contract/partner | Which relationship authorizes this client's access? |
+| API action/scope | Are any actions excess or overly broad? |
+| Tenant/resource | Does the client operate only on data in the right tenant and resource type? |
+| Credential/key | Are keys/certs protected, rotated/reviewed properly, and still needed? |
+| Last activity | Does inactivity mean retired service, or anomalous usage requiring investigation? |
+| Technical owner | Who updates, rotates keys, and revokes? |
+| Business owner | Who attests the integration still has a business need? |
 
-Đánh giá cả máy là phần bắt buộc của review hoàn chỉnh: **human access review không phát hiện được một API client âm thầm tiếp tục lấy dữ liệu sau khi dự án kết thúc**.
+Evaluating machines is mandatory for a complete review: **human access reviews cannot detect an API client quietly continuing to pull data after a project ends**.
 
-### 3.4. Cấp grant, tenant và tài nguyên
+### 3.4. Grant, tenant, and resource level
 
-Một local principal có thể tham gia hai tenant hoặc hai dự án, mỗi grant do sponsor khác nhau chịu trách nhiệm. Review nên được chia đến cấp **membership/grant đủ cụ thể**:
+A local principal may participate in two tenants or two projects, each grant owned by a different sponsor. Reviews should break down to a **sufficiently granular membership/grant level**:
 
-- Partner ID và relationship/contract ID;
-- Principal ID và loại chủ thể;
-- Role, action, resource, tenant, project và môi trường;
-- Nguồn cấp quyền: request, group, inheritance, direct share hoặc delegated administration;
-- Approval, sponsor, resource owner và thời hạn;
-- Trạng thái ở IAM trung tâm và ứng dụng đích.
+- Partner ID and relationship/contract ID;
+- Principal ID and principal type;
+- Role, action, resource, tenant, project, and environment;
+- Permission provenance: request, group, inheritance, direct share, or delegated administration;
+- Approval, sponsor, resource owner, and expiration;
+- Status in central IAM and target applications.
 
-Không thể tái chứng nhận chính xác bằng câu hỏi duy nhất “giữ tài khoản U không?”, bởi U có thể cần quyền P51 nhưng không còn được phép xem P42.
+You cannot recertify accurately by asking only "keep account U?", since U might need P51 rights yet no longer be permitted to view P42.
 
-## 4. Ai có trách nhiệm trong một kỳ partner review?
+## 4. Who is accountable during a partner review?
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibility |
 |---|---|
-| **Partner/vendor manager** | Xác nhận pháp nhân, quan hệ hợp đồng, đầu mối, nhà thầu phụ và trạng thái hợp tác |
-| **Business sponsor A** | Xác nhận người/workload còn nhu cầu và mục đích kinh doanh của từng grant |
-| **Resource/data owner A** | Quyết định role, action, phạm vi dữ liệu và điều kiện cấp quyền trên tài nguyên |
-| **IAM/Identity Governance** | Chuẩn bị inventory, điều phối campaign, thực thi grant change, theo dõi kết quả |
-| **Security/Compliance** | Định nghĩa kiểm soát theo rủi ro, SoD, exception, audit và giám sát bất thường |
-| **App/API owner** | Xuất quyền thực tế, gỡ ACL/role ở hệ thống đích, xác minh remediation |
-| **Technical owner của workload** | Xác nhận service/API client, key, chứng thư, lịch rotation và tích hợp |
-| **Đầu mối IdP phía B** | Xác minh trạng thái nhân sự B, phát tín hiệu thay đổi/Leaver qua kênh tin cậy |
-| **Auditor độc lập** | Kiểm tra bằng chứng, nguyên tắc phân tách nhiệm vụ và tính đầy đủ |
+| **Partner/vendor manager** | Confirm legal entity, contract relationship, contacts, subcontractors, and collaboration state |
+| **Business sponsor A** | Confirm human/workload still has business need and purpose for each grant |
+| **Resource/data owner A** | Decide roles, actions, data scope, and conditions on resources |
+| **IAM/Identity Governance** | Prepare inventory, coordinate campaigns, execute grant changes, track results |
+| **Security/Compliance** | Define risk-based controls, SoD, exceptions, audits, and anomaly monitoring |
+| **App/API owner** | Export actual permissions, strip target ACLs/roles, verify remediation |
+| **Workload technical owner** | Confirm service/API clients, keys, certificates, rotation schedules, and integrations |
+| **IdP contact at B** | Verify B's staff status, emit change/Leaver signals via trusted channels |
+| **Independent auditor** | Inspect evidence, separation of duties, and completeness |
 
-Sponsor **không mặc nhiên được phê duyệt quyền production admin** nếu chính sách yêu cầu resource owner/Security độc lập. Ngược lại, owner ứng dụng không nên tự khẳng định nhu cầu hợp đồng vẫn hợp lệ khi không có sponsor hoặc partner manager xác nhận.
+Sponsors **cannot implicitly approve production admin rights** if policy mandates independent resource owner/Security approval. Conversely, app owners should not self-assert a contract need remains valid without sponsor or partner manager confirmation.
 
-### 4.1. Reviewer có đủ hiểu biết và thẩm quyền?
+### 4.1. Do reviewers have sufficient knowledge and authority?
 
-Một review giả tạo thường chỉ gửi hàng trăm dòng quyền cho người quản lý không hiểu ứng dụng. Reviewer cần biết **quyền này cho phép thao tác gì, trên tài nguyên nào, mức rủi ro ra sao và có căn cứ công việc nào**. Với role kỹ thuật phức tạp, IAM cần bổ sung role description hoặc nhờ app owner tham gia.
+Rubber-stamp reviews dump hundreds of permission rows onto managers who do not understand the application. Reviewers need to know **what action the permission allows, on which resource, at what risk level, and with what work basis**. For complex technical roles, IAM should provide role descriptions or involve app owners.
 
-Nếu quyền thuộc dự án khác, reviewer nên **reassign** cho owner có thẩm quyền thay vì nhấn Keep theo suy đoán. Tránh để người đề nghị đặc quyền tự xác nhận toàn bộ bước phê duyệt khi policy yêu cầu tách nhiệm vụ.
+If access belongs to another project, reviewers should **reassign** to the authorized owner rather than clicking Keep blindly. Prevent privilege requesters from self-confirming every approval step when policy mandates separation of duties.
 
-### 4.2. Sponsor nghỉ việc hoặc không phản hồi
+### 4.2. Sponsor resigns or fails to respond
 
-Hệ thống phải phát hiện sponsor nghỉ việc/đổi công tác, tìm các grants được bảo trợ, chỉ định người nhận theo quy trình và yêu cầu tái xác nhận. Với quyền rủi ro cao hoặc quá hạn, có thể đình chỉ/thu hồi theo chính sách. **Im lặng không có nghĩa là chấp nhận gia hạn vô hạn**.
+Systems must detect when a sponsor resigns/changes jobs, find sponsored grants, designate a recipient per workflow, and demand re-attestation. High-risk or overdue rights can be suspended/revoked per policy. **Silence never means approving indefinite extension**.
 
-## 5. Khi nào kích hoạt partner review?
+## 5. When should partner reviews trigger?
 
-Một chương trình hiệu quả cần cả **review định kỳ dựa trên rủi ro** và **review theo sự kiện**.
+An effective program needs both **risk-based periodic reviews** and **event-driven reviews**.
 
-### 5.1. Review định kỳ theo rủi ro
+### 5.1. Risk-based periodic reviews
 
-| Nhóm truy cập | Đặc điểm | Hướng review |
+| Access group | Characteristics | Review direction |
 |---|---|---|
-| Đọc tài liệu giới hạn, không nhạy cảm | Tác động thấp, scope nhỏ | Theo chu kỳ và hợp đồng phù hợp |
-| Xem dữ liệu cá nhân/khách hàng | Có nghĩa vụ bảo vệ dữ liệu | Thường xuyên hơn, cần data owner và scope rõ |
-| Cloud admin / production support | Đặc quyền, tác động rộng | Review chặt và theo sự kiện, cân nhắc PAM/JIT |
-| API client đồng bộ dữ liệu | Hoạt động liên tục, credential lâu dài | Xét owner, purpose, scopes, logs và rotation |
-| Delegated administration | Đối tác có thể cấp quyền cho người khác | Review trần quyền, danh sách nhóm, audit |
-| Nhà thầu phụ hoặc tài khoản dùng chung | Độ rõ trách nhiệm thấp | Cần xác minh lại chủ thể, thay tài khoản chia sẻ nếu khả thi |
+| Bounded, non-sensitive doc reading | Low impact, small scope | Aligned with cadence and contract |
+| Viewing personal/customer data | Carries data-protection obligations | More frequent, requires data owner and clear scope |
+| Cloud admin / production support | Privileged, broad blast radius | Tight and event-driven reviews, consider PAM/JIT |
+| Data-sync API clients | Continuous operation, long-lived credentials | Check owner, purpose, scopes, logs, and rotation |
+| Delegated administration | Partner can grant permissions to others | Review role ceilings, group rosters, audits |
+| Subcontractors or shared accounts | Low accountability clarity | Re-verify principals, replace shared accounts if feasible |
 
-Không có chu kỳ cố định chung phù hợp mọi tổ chức. Tần suất nên dựa vào **độ nhạy dữ liệu, mức đặc quyền, khả năng thu hồi, điều kiện hợp đồng và chính sách nội bộ**. Nên tránh áp đặt lịch review chỉ theo “mỗi quý” mà bỏ qua những thay đổi xảy ra giữa kỳ.
+No single fixed schedule fits every organization. Frequency should weigh **data sensitivity, privilege level, revocability, contractual terms, and internal policy**. Avoid relying solely on "quarterly" reviews while ignoring mid-cycle changes.
 
-### 5.2. Review do sự kiện kích hoạt
+### 5.2. Event-driven reviews
 
-- **Joiner mới:** partner onboarding, thêm guest, thêm OAuth client hoặc phạm vi dữ liệu mới;
-- **Mover:** đổi nhiệm vụ, chuyển tenant, tăng quyền, thay IdP, đổi nhà thầu phụ, đổi sponsor;
-- **Leaver:** người B nghỉ việc, một dự án/contract kết thúc, client ngừng hoạt động;
-- **Access anomaly:** quyền cross-tenant bị thử lặp lại, admin role xuất hiện bất thường;
-- **Credential event:** secret lộ, certificate rotation, khóa không có owner;
-- **System event:** ứng dụng mới tích hợp IAM, thay đổi cấu trúc role hoặc dữ liệu;
-- **Governance event:** partner bị đình chỉ, audit finding, review quá hạn, SoD conflict;
-- **Operational event:** SCIM lỗi, user inactive nhưng còn grants downstream.
+- **New Joiner:** partner onboarding, adding guests, adding OAuth clients, or new data scopes;
+- **Mover:** duty shifts, tenant moves, privilege increases, IdP changes, subcontractor switches, sponsor changes;
+- **Leaver:** B person resigns, project/contract ends, client retires;
+- **Access anomaly:** repeated cross-tenant attempts, unexpected admin roles appearing;
+- **Credential event:** leaked secret, certificate rotation, ownerless keys;
+- **System event:** new app integrated with IAM, role or data schema changes;
+- **Governance event:** partner suspended, audit finding, overdue review, SoD conflict;
+- **Operational event:** SCIM failure, inactive user retaining downstream grants.
 
-Với một **sự cố đang diễn ra**, không chờ kỳ review: chính sách incident response có thể yêu cầu **chặn quyền ngay**, rồi thực hiện review điều tra và remediation sau.
+For an **active incident**, never wait for a review cycle: incident response policy may mandate **immediate access blocking**, followed by investigative review and remediation.
 
-## 6. Cần thu thập dữ liệu gì trước review?
+## 6. What data must be collected before a review?
 
-### 6.1. Nguồn dữ liệu nghiệp vụ
+### 6.1. Business data sources
 
-- Partner/contract registry: ID, status, ngày hiệu lực và phạm vi quan hệ;
-- Project/service registry: dự án còn hoạt động, tài nguyên và owner;
-- Sponsor/resource-owner directory: ai còn đủ thẩm quyền phê duyệt;
-- Hệ thống ticket/approval: business justification, người duyệt, thời hạn;
-- Phản hồi từ đối tác: ai còn tham gia, nhà thầu phụ nào được phép.
+- Partner/contract registry: IDs, statuses, effective dates, and relationship scopes;
+- Project/service registry: active projects, resources, and owners;
+- Sponsor/resource-owner directory: who remains eligible to approve;
+- Ticket/approval systems: business justification, approvers, durations;
+- Partner confirmations: who remains involved, which subcontractors are authorized.
 
-### 6.2. Nguồn dữ liệu kỹ thuật
+### 6.2. Technical data sources
 
-- IdP/SSO: external subjects, issuer/entityID, guest links và trạng thái xác thực;
-- IAM/grant store: memberships, roles, groups, ABAC attributes, expiry;
-- SCIM/JIT: user/group provisioning state, sync error, nguồn record;
-- Ứng dụng đích: quyền SaaS, ACL, document share, repository, cloud role;
-- API platform: OAuth clients, scopes, audiences, secrets, certificate trust;
-- PAM/ZTNA: quyền đặc biệt, sessions, quyền truy cập hạ tầng;
-- Audit/monitoring: lần sử dụng, thay đổi quyền, lỗi policy, dấu vết revoke.
+- IdP/SSO: external subjects, issuer/entityID, guest links, and authentication status;
+- IAM/grant store: memberships, roles, groups, ABAC attributes, expiries;
+- SCIM/JIT: user/group provisioning states, sync errors, record origins;
+- Target apps: SaaS rights, ACLs, document shares, repositories, cloud roles;
+- API platform: OAuth clients, scopes, audiences, secrets, certificate trusts;
+- PAM/ZTNA: special privileges, sessions, infrastructure access;
+- Audit/monitoring: recent usage, permission shifts, policy denials, revocation trails.
 
-### 6.3. Một bản ghi review đủ thông tin
+### 6.3. A well-informed review record
 
 ~~~json
 {
@@ -210,191 +210,191 @@ Với một **sự cố đang diễn ra**, không chờ kỳ review: chính sác
 }
 ~~~
 
-Đây là **mô hình minh họa**, không phải schema chuẩn của SCIM hay sản phẩm IAM. Có thể bổ sung mức nhạy tài nguyên, dấu vết phiên, nguồn trust, risk rating và kỳ review trước. Hệ thống phải giới hạn truy cập các dữ liệu nhạy cảm trong báo cáo.
+This is an **illustrative model**, not a standard schema for SCIM or IAM products. Resource sensitivity, session trails, trust sources, risk ratings, and prior review cycles can be added. Systems must restrict access to sensitive report fields.
 
-### 6.4. Chất lượng dữ liệu quan trọng hơn số lượng dòng
+### 6.4. Data quality beats row count
 
-Nếu danh sách quyền chỉ có email và role mà không có **tenant, project, resource owner, action hoặc nguồn hợp đồng**, reviewer khó quyết định chính xác. IAM nên gắn từ sớm provenance của grant: được cấp theo yêu cầu nào, quan hệ nào, ai là owner và lúc nào hết hạn.
+If a permission list shows only email and role without **tenant, project, resource owner, action, or contract provenance**, reviewers struggle to decide accurately. IAM should attach grant provenance early: which request, which relationship, who owns it, and when it expires.
 
-**Email không phải khóa định danh đủ mạnh.** Với OIDC, liên kết local principal tới cặp **(issuer, subject)** của ID token đã xác minh. Với SAML, sử dụng định danh ổn định gắn với IdP/issuer đã được cấu hình. Việc B đổi IdP hoặc email cần được review trước khi chuyển grants.
+**Email is not a strong enough identifier key.** With OIDC, bind local principals to the **(issuer, subject)** pair from validated ID tokens. With SAML, use stable identifiers tied to configured IdPs/issuers. Partner IdP or email changes require review before transferring grants.
 
-## 7. Workflow một chiến dịch partner review
+## 7. Workflow of a partner review campaign
 
-Review cần có điểm bắt đầu, danh sách item được xác định tại một thời điểm, người duyệt, hạn, cách xử lý không phản hồi và tiêu chí **đã áp dụng quyết định**.
+Reviews need a start point, a point-in-time item list, reviewers, deadlines, non-response handling, and criteria for **decision enforcement**.
 
-### 7.1. Bước 1 — Chọn scope và tạo snapshot
+### 7.1. Step 1 — Select scope and create snapshot
 
-IAM xác định kỳ review liên quan partner nào, hợp đồng/dự án nào, ứng dụng nào và nhóm rủi ro nào. Một chiến dịch có thể rà soát toàn bộ quan hệ B2B hoặc chỉ một loại quyền đặc biệt. Cần ghi **thời điểm snapshot** và chính sách lọc để biết rõ các item nào đã được đưa vào kỳ review.
+IAM defines which partners, contracts/projects, applications, and risk tiers the campaign covers. A campaign may inspect all B2B relationships or focus on specific privileged rights. Record the **snapshot timestamp** and filter policy to know exactly which items entered the review.
 
-Trong thời gian campaign diễn ra, grants vẫn có thể thay đổi. Hệ thống cần nhận diện một item đã bị revoke từ trước, đã đổi resource owner hoặc có grant mới sau snapshot; không lấy một quyết định Keep cũ để tái kích hoạt quyền đã bị thu hồi.
+Grants may change mid-campaign. Systems must detect items already revoked earlier, changed resource owners, or new grants post-snapshot; never let an old Keep decision resurrect revoked rights.
 
-### 7.2. Bước 2 — Enrich dữ liệu và phân công reviewer
+### 7.2. Step 2 — Enrich data and assign reviewers
 
-Mỗi item cần có business justification, partner/contract status, role/action, resource scope, owner, kỳ review trước, hạn và trạng thái ở hệ thống đích. Reviewer được chọn theo phạm vi:
+Each item needs business justification, partner/contract status, role/action, resource scope, owner, prior review, expiry, and target-system status. Reviewers match scope:
 
-- Sponsor xác nhận nhu cầu hợp tác;
-- Resource owner xác nhận entitlement và loại dữ liệu;
-- Technical owner đánh giá workload/client credential;
-- Security/Compliance review đặc quyền hoặc ngoại lệ;
-- Partner manager xác nhận hợp đồng và đầu mối.
+- Sponsor confirms collaboration need;
+- Resource owner confirms entitlements and data classes;
+- Technical owner evaluates workload/client credentials;
+- Security/Compliance reviews privileges or exceptions;
+- Partner manager confirms contracts and contacts.
 
-Nếu người được phân công đã nghỉ việc hoặc không có thẩm quyền, **reassign** trước khi yêu cầu quyết định. Với quyền đặc biệt, áp dụng separation of duties phù hợp, không để người hưởng quyền tự phê duyệt nếu chính sách cấm.
+If an assignee resigned or lacks authority, **reassign** before demanding decisions. Apply separation of duties to privileges, preventing beneficiaries from self-approving when policy forbids it.
 
-### 7.3. Bước 3 — Yêu cầu quyết định có căn cứ
+### 7.3. Step 3 — Require justified decisions
 
-Reviewer phải chọn quyết định **cho mỗi item hoặc nhóm item có cùng scope rõ ràng**. Không nên cho phép một nút “Approve all” thiếu ngữ cảnh trên hàng nghìn quyền nhạy cảm. Có thể nhóm các grants ít rủi ro để giảm tải, nhưng phải hiển thị rõ tác động và ngoại lệ.
+Reviewers must select decisions **per item or well-scoped item group**. Never allow a context-free "Approve all" button across thousands of sensitive grants. Low-risk grants can be grouped to reduce fatigue, yet impact and exceptions must display clearly.
 
-### 7.4. Bước 4 — Áp dụng và xác minh quyết định
+### 7.4. Step 4 — Apply and verify decisions
 
-Khi reviewer chọn Revoke, IAM tạo tác vụ deprovision vào target. Khi chọn Reduce, hệ thống tính quyền mới và gỡ phần dư; khi chọn Keep có hạn, cập nhật expiry theo đúng approval policy. App owner xác nhận các quyền được áp dụng, rồi IAM **reconcile desired/actual state**.
+When reviewers choose Revoke, IAM dispatches deprovisioning tasks to targets. On Reduce, the system computes new permissions and strips excess; on time-bound Keep, updates expiry per approval policy. App owners confirm changes applied, then IAM **reconciles desired/actual state**.
 
-### 7.5. Bước 5 — Xử lý lỗi và đóng campaign
+### 7.5. Step 5 — Handle errors and close campaign
 
-Campaign chỉ nên được đánh dấu đạt tiêu chí hoàn tất khi:
+A campaign should only be marked complete when:
 
-1. Tất cả items có reviewer hợp lệ hoặc quyết định theo policy rõ ràng;
-2. Các quyết định giảm/thu hồi đã được thực thi hoặc có ngoại lệ được quản lý;
-3. Quyền ở target được kiểm tra trong phạm vi đã cam kết;
-4. Mọi lỗi chưa xử lý có owner, mức rủi ro, deadline và compensating control;
-5. Audit snapshot, phê duyệt, remediation và kết quả được lưu theo retention policy.
+1. All items have valid reviewers or explicit policy-driven outcomes;
+2. Reduce/revoke decisions are executed or covered by managed exceptions;
+3. Target permissions are checked within committed scope;
+4. All unresolved errors have owners, risk ratings, deadlines, and compensating controls;
+5. Audit snapshots, approvals, remediation, and results are archived per retention policy.
 
-### Sơ đồ quy trình
+### Workflow diagram
 
 ~~~mermaid
 flowchart TD
-    T["Trigger định kỳ/sự kiện"] --> S["Chọn partner/relationship, scope, snapshot"]
-    S --> E["Bổ sung quyền thực tế và owner"]
-    E --> A{"Reviewer hợp lệ?"}
-    A -->|"Không"| R["Reassign hoặc escalate"]
+    T["Periodic/event trigger"] --> S["Select partner/relationship, scope, snapshot"]
+    S --> E["Enrich actual permissions and owners"]
+    E --> A{"Valid reviewer?"}
+    A -->|"No"| R["Reassign or escalate"]
     R --> A
-    A -->|"Có"| D{"Quyết định?"}
-    D -->|"Keep"| K["Xác nhận scope/expiry còn hợp lệ"]
-    D -->|"Reduce/Revoke"| P["Tạo tác vụ IAM/app owner"]
-    D -->|"Suspend"| U["Chặn theo policy và điều tra"]
-    D -->|"Escalate"| X["Chuyển Security/resource owner"]
+    A -->|"Yes"| D{"Decision?"}
+    D -->|"Keep"| K["Confirm scope/expiry still valid"]
+    D -->|"Reduce/Revoke"| P["Create IAM/app owner tasks"]
+    D -->|"Suspend"| U["Block per policy and investigate"]
+    D -->|"Escalate"| X["Route to Security/resource owner"]
     X --> D
-    K --> V["Đối soát và lưu bằng chứng"]
+    K --> V["Reconcile and save evidence"]
     P --> V
     U --> V
     V --> Q{"Desired = actual?"}
-    Q -->|"Chưa"| F["Remediation + exception tracking"]
+    Q -->|"No"| F["Remediation + exception tracking"]
     F --> V
-    Q -->|"Đúng"| C["Đóng item/campaign theo policy"]
+    Q -->|"Yes"| C["Close item/campaign per policy"]
 ~~~
 
-Sơ đồ thể hiện logic chung; đường phê duyệt, trạng thái và mức tự động hóa cụ thể phụ thuộc sản phẩm IAM.
+The diagram shows general logic; exact approval paths, states, and automation depend on the IAM product.
 
-## 8. Bộ quyết định review và ý nghĩa kỹ thuật
+## 8. Review decision set and technical meaning
 
-| Quyết định | Khi nào chọn? | Tác động mong muốn |
+| Decision | When chosen? | Intended impact |
 |---|---|---|
-| **Keep** | Còn nhu cầu và grant đáp ứng chính sách | Duy trì đúng scope/hạn, ghi xác nhận |
-| **Reduce** | Chỉ còn cần một phần action/resource | Gỡ role/grant dư, giữ subset hợp lệ |
-| **Revoke** | Không còn nhu cầu, sai đối tác, hết hợp đồng | Thu hồi grant/membership, xử lý quyền phụ thuộc |
-| **Suspend** | Nghi vấn, cần kiểm chứng hoặc rủi ro cấp bách | Tạm chặn truy cập theo phạm vi, giữ bằng chứng |
-| **Reassign** | Reviewer không còn trách nhiệm | Chuyển người có thẩm quyền đánh giá |
-| **Escalate** | Thiếu chứng cứ, conflict, role nhạy cảm | Giao Security, resource owner hoặc partner manager |
-| **Replace/Remediate** | Cấu hình quyền sai hoặc owner không hợp lệ | Tạo thay đổi kỹ thuật và kiểm chứng |
+| **Keep** | Need persists and grant satisfies policy | Maintain exact scope/expiry, record attestation |
+| **Reduce** | Only a subset of actions/resources needed | Strip excess roles/grants, keep valid subset |
+| **Revoke** | Need ended, wrong partner, expired contract | Revoke grants/memberships, handle dependent rights |
+| **Suspend** | Suspicion, verification needed, urgent risk | Temporarily block scoped access, retain evidence |
+| **Reassign** | Reviewer no longer accountable | Transfer to authorized evaluator |
+| **Escalate** | Missing evidence, conflicts, sensitive roles | Hand to Security, resource owner, or partner manager |
+| **Replace/Remediate** | Misconfigured permissions or invalid owner | Create technical change and verify |
 
-### 8.1. Keep phải có hạn rõ ràng
+### 8.1. Keep must have an explicit expiry
 
-Một quyết định Keep không nên mặc nhiên gia hạn vô hạn. Nếu hợp đồng hết hạn ngày 31/12 nhưng reviewer Keep ngày 01/12, grant vẫn phải tuân theo expiry của hợp đồng hoặc các hạn ngắn hơn theo policy. Đổi expiry cần căn cứ, approval phù hợp và audit.
+A Keep decision must not implicitly extend indefinitely. If a contract expires Dec 31 yet the reviewer clicks Keep on Dec 01, the grant must still respect contract expiry or shorter policy limits. Changing expiries needs rationale, proper approval, and auditing.
 
-### 8.2. Reduce khác với xóa toàn bộ tài khoản
+### 8.2. Reduce differs from deleting the entire account
 
-Một kỹ sư B có quyền đọc log staging và quyền production support theo JIT. Khi dự án bảo trì kết thúc nhưng B vẫn được giao kiểm thử staging, reviewer có thể **thu hồi production entitlement** mà vẫn giữ staging viewer nếu có hợp đồng và scope hợp lệ. Xóa toàn bộ guest có thể gây gián đoạn không cần thiết.
+A B engineer holds staging log-read rights and JIT production support rights. When the maintenance project ends while B still handles staging tests, the reviewer can **revoke the production entitlement** while preserving staging viewer if backed by a valid contract and scope. Deleting the entire guest causes needless disruption.
 
-### 8.3. Revoke phải xét quyền phụ thuộc
+### 8.3. Revoke must consider dependent permissions
 
-Nếu role được gán qua group, việc chỉ xóa một direct grant có thể không chặn quyền vì group còn được ánh xạ. Nếu guest U đã được share file riêng, gỡ group không đủ. **Kết quả review phải tính quyền có hiệu lực (effective permissions)** chứ không chỉ một dòng assignment.
+If a role comes via a group, deleting only a direct grant may fail to block access because the group remains mapped. If guest U has a separate file share, removing the group is insufficient. **Review outcomes must calculate effective permissions**, not just single assignment rows.
 
-### 8.4. Khi bằng chứng thiếu
+### 8.4. When evidence is missing
 
-Reviewer không nên chọn Keep chỉ vì không biết role làm gì. Có thể đánh dấu **Need clarification/Escalate**, yêu cầu app owner mô tả role và resource, đặt hạn trả lời. Với quyền nhạy cảm quá hạn, chính sách có thể yêu cầu tạm đình chỉ trong khi xác minh.
+Reviewers should never click Keep just because they do not know what a role does. Flag **Need clarification/Escalate**, ask the app owner to describe the role and resources, and set a response deadline. For overdue sensitive rights, policy may mandate temporary suspension during verification.
 
-## 9. Đánh giá theo rủi ro thay vì nhìn tên role
+## 9. Evaluating risk instead of just role names
 
-Một vai trò cùng tên viewer có thể có tác động khác nhau tùy dữ liệu và phạm vi. Rủi ro review nên xét ít nhất:
+Identically named `viewer` roles can carry vastly different impact depending on data and scope. Review risk should weigh at least:
 
-- **Sensitivity:** tài nguyên chứa thông tin công khai, nội bộ, cá nhân hay tài chính nhạy cảm?
-- **Privilege:** chỉ đọc hay có thể thay đổi cấu hình, xóa, cấp quyền?
-- **Reach:** một object, một tenant, nhiều tenant hay toàn tổ chức?
-- **Persistence:** quyền có thời hạn, đặc quyền JIT theo ticket hay admin thường trực?
-- **Trust assurance:** nguồn danh tính và MFA đủ tin cậy, IdP còn được duyệt?
-- **Lifecycle confidence:** có sponsor, SCIM/Leaver event, ngày hết hạn và kết quả review gần đây?
-- **Usage and anomalies:** có hành vi bất thường hoặc quyền hiếm sử dụng không?
-- **Recovery difficulty:** nếu quyền bị lạm dụng, khó phát hiện/khôi phục tới đâu?
+- **Sensitivity:** does the resource hold public, internal, personal, or sensitive financial data?
+- **Privilege:** read-only or able to alter configs, delete, grant permissions?
+- **Reach:** single object, single tenant, multi-tenant, or org-wide?
+- **Persistence:** time-limited rights, ticket-based JIT privileges, or standing admin?
+- **Trust assurance:** are identity source and MFA trustworthy, and IdP still approved?
+- **Lifecycle confidence:** are sponsor, SCIM/Leaver events, expiry, and recent reviews present?
+- **Usage and anomalies:** any anomalous behavior or rarely used permissions?
+- **Recovery difficulty:** if abused, how hard is detection/recovery?
 
-### Ví dụ phân loại
+### Classification examples
 
-| Quyền | Những yếu tố tăng rủi ro | Cách tiếp cận |
+| Permission | Risk-increasing factors | Approach |
 |---|---|---|
-| Đọc ticket dự án P42 | Scope hẹp, dữ liệu ít nhạy cảm | Review theo hợp đồng và lịch phù hợp |
-| Đọc toàn bộ hóa đơn khách hàng | Dữ liệu nhạy cảm, số lượng lớn | Data owner xác nhận trường dữ liệu và purpose |
-| Tải export nhiều tenant | Phạm vi lớn, dễ rò rỉ | Giảm scope, phê duyệt riêng và audit |
-| Sửa production configuration | Đặc quyền và tác động vận hành | Ưu tiên JIT/PAM, review theo sự kiện |
-| API client dùng key lâu dài | Credential không gắn human session | Review owner, key rotation, scope, activity |
-| Delegated admin đối tác B | Có thể cấp lại quyền cho người khác | Kiểm tra role ceiling, logs và membership |
+| Read project P42 tickets | Narrow scope, low-sensitivity data | Review per contract and suitable cadence |
+| Read all customer invoices | Sensitive data, large volume | Data owner confirms fields and purpose |
+| Multi-tenant bulk export | Broad reach, high leak risk | Narrow scope, separate approval, and audit |
+| Edit production configuration | Privileged with operational impact | Prefer JIT/PAM, event-driven review |
+| API client with long-lived keys | Credentials unbound to human sessions | Review owner, key rotation, scope, activity |
+| Partner B delegated admin | Can grant rights to others | Inspect role ceilings, logs, and memberships |
 
-Không nên xem bảng là xếp hạng chuẩn. **Tổ chức tự thiết lập thang rủi ro và lịch review** phù hợp dữ liệu, kiến trúc, quy định và thỏa thuận.
+Do not treat the table as a universal ranking. **Organizations define their own risk scales and review cadences** matching data, architecture, regulations, and agreements.
 
-### 9.1. Có thể tự động đề xuất, không tự động quyết định mọi thứ
+### 9.1. Auto-recommend where useful, do not auto-decide everything
 
-Các thuật toán có thể phát hiện user không còn sponsor, grant quá hạn hoặc client không hoạt động để gợi ý Revoke. Nhưng **không có activity không chứng minh không còn nhu cầu**, và activity thường xuyên không chứng minh quyền là hợp lệ. Cần policy, reviewer/owner và cơ chế khiếu nại/khôi phục có kiểm soát.
+Algorithms can flag sponsorless users, overdue grants, or inactive clients to recommend Revoke. Yet **inactivity does not prove zero need**, and frequent activity does not prove legitimacy. Policies, reviewers/owners, and controlled appeal/recovery mechanisms remain essential.
 
-### 9.2. Review quyền privileged
+### 9.2. Reviewing privileged rights
 
-Khi partner có role cloud admin, database owner hoặc quyền truy cập production, nên kiểm tra session PAM, ticket, người phê duyệt và lý do quyền đang thường trực. Nếu công việc chỉ phát sinh khi có sự cố, cân nhắc chuyển sang **Just-in-Time elevation** có giới hạn thời gian. Review đặc quyền không thay cho monitor/revoke khẩn cấp khi có sự cố.
+When partners hold cloud admin, database owner, or production access roles, inspect PAM sessions, tickets, approvers, and reasons why rights are standing. If work arises only during incidents, consider switching to time-bounded **Just-in-Time elevation**. Privilege reviews do not replace emergency monitoring/revocation during incidents.
 
-## 10. IdP, SSO và federation trong partner review
+## 10. IdP, SSO, and federation in partner reviews
 
-### 10.1. Trust được duyệt không đồng nghĩa mọi user được duyệt
+### 10.1. Approved trust does not mean every user is approved
 
-**B2B federation** cho phép user B đăng nhập vào A qua **OIDC/SAML**. A phải xác minh đúng token/assertion và tin cậy issuer/entityID. Tuy nhiên, IdP B có thể xác thực hàng nghìn người; **chỉ user được gắn local membership/grant hợp lệ mới được truy cập tài nguyên A**.
+**B2B federation** lets B's users log into A via **OIDC/SAML**. A must verify tokens/assertions and trust issuer/entityID. However, IdP B may authenticate thousands of people; **only users attached to valid local memberships/grants may access A's resources**.
 
-Review cần phân biệt:
+Reviews should separate:
 
-1. **Trust profile review:** issuer/entityID nào còn cần, signing key/certificate nào được quản lý, endpoint/client config có owner và hạn/rotation?
-2. **Identity linking review:** local guest liên kết với đúng external subject, không gắn nhầm email/issuer?
-3. **Entitlement review:** role/tenant/project/resource nào được cấp từ nguồn phê duyệt hợp lệ?
-4. **Session assurance review:** chính sách MFA, phiên, refresh token và xác thực nâng mức có phù hợp rủi ro?
+1. **Trust profile review:** which issuers/entityIDs remain needed, which signing keys/certificates are managed, and do endpoint/client configs have clear owners and expiries/rotations?
+2. **Identity linking review:** are local guests linked to right external subjects without email/issuer mismatches?
+3. **Entitlement review:** which roles/tenants/projects/resources come from valid approved sources?
+4. **Session assurance review:** do MFA, session, refresh token, and step-up policies fit risk?
 
-### 10.2. Những kiểm tra OIDC/SAML đáng lưu ý
+### 10.2. Notable OIDC/SAML checks
 
-| Thành phần | Điều cần kiểm tra trong review |
+| Component | What to check in review |
 |---|---|
-| OIDC issuer / client | Có được đăng ký cho đúng partner và ứng dụng, còn hoạt động không? |
-| JWKS/signing key | Nguồn khóa đáng tin, cách thay/xoay khóa và owner rõ? |
-| ID token validation | Ứng dụng kiểm tra signature, issuer, audience, expiry và nonce khi áp dụng? |
-| SAML entityID / metadata | Có mapping đúng SP, IdP, ACS, certificate không? |
-| SAML response validation | Chữ ký, audience, destination/recipient, time, replay control đúng? |
-| Account linking | Dùng định danh ổn định gắn issuer, không chỉ email? |
-| MFA/authentication context | Claim mức xác thực từ B có được hiểu/được tin cậy có kiểm soát? |
-| Logout/session | Quyền tại A có được đánh giá lại khi B disable user không? |
+| OIDC issuer / client | Registered to exact partner and application, still active? |
+| JWKS/signing keys | Trusted key source, clear rotation method and owner? |
+| ID token validation | Does app validate signature, issuer, audience, expiry, and nonce where applicable? |
+| SAML entityID / metadata | Correct mapping of SP, IdP, ACS, certificates? |
+| SAML response validation | Signature, audience, destination/recipient, time, replay control accurate? |
+| Account linking | Uses stable issuer-bound identifier, not email alone? |
+| MFA/authentication context | Are assurance claims from B understood and trusted controllably? |
+| Logout/sessions | Are permissions at A re-evaluated when B disables a user? |
 
-Partner review không nhất thiết thực hiện pentest toàn bộ giao thức, nhưng phải phát hiện cấu hình trust **không owner**, **issuer cũ không dùng**, **mappings quá rộng** hoặc **đăng nhập được dù relationship đã kết thúc**; chuyển các phát hiện kỹ thuật cho đội IAM/Security phù hợp.
+Partner reviews do not necessarily pentest entire protocols, yet must detect **ownerless** trust configs, **stale unused issuers**, **overbroad mappings**, or **continued logins after relationships end**—routing technical findings to IAM/Security teams.
 
-### 10.3. Khi B đổi IdP hoặc email domain
+### 10.3. When B changes IdP or email domain
 
-Không tự gộp tài khoản cũ và mới theo email. Cần bằng chứng đáng tin để ánh xạ issuer/subject mới với local principal và xác nhận grants còn hợp lệ theo relationship. Nếu hai trust cùng hoạt động trong giai đoạn chuyển đổi, review phải thấy **cửa sổ chuyển tiếp và ngày thu hồi trust cũ**.
+Never auto-merge old and new accounts by email. Require reliable evidence mapping the new issuer/subject to the local principal and confirm grants remain valid per relationship. If both trusts run concurrently during transition, reviews must verify **migration window and old-trust revocation date**.
 
-### 10.4. Review trust dùng chung
+### 10.4. Reviewing shared trust
 
-Một issuer/SSO broker có thể phục vụ nhiều hợp đồng hoặc đối tác. Nếu chỉ hợp đồng P42 kết thúc nhưng P51 còn active, không xóa toàn bộ IdP trust đang cần cho P51. Review theo **reference và dependency graph**, thay vì mặc định một issuer chỉ tương ứng một hợp đồng.
+One issuer/SSO broker may serve multiple contracts or partners. If only P42 ends while P51 stays active, never delete IdP trust needed by P51. Review by **references and dependency graphs**, rather than assuming one issuer maps one-to-one to one contract.
 
-## 11. SCIM, JIT và hiệu lực thực tế của review
+## 11. SCIM, JIT, and practical effectiveness of reviews
 
-### 11.1. SCIM hỗ trợ đồng bộ user/group
+### 11.1. SCIM assists user/group synchronization
 
-**SCIM** là cơ chế quản lý user/group có cấu trúc giữa các hệ thống tích hợp, không phải giao thức cấp quyền toàn cục. Trong review, IAM có thể so sánh:
+**SCIM** is a structured mechanism for managing users/groups across integrated systems, not a global authorization protocol. In reviews, IAM can compare:
 
-- User active theo nguồn provisioning và user active tại A;
-- Group từ B đã được ánh xạ tới role nào trong A;
-- Sự kiện deactivate/remove group đã áp dụng thành công chưa;
-- Retry/error và các record bị thiếu, tạo trùng hoặc đến chậm;
-- User đã bị revoke có bị provisioning cũ tái kích hoạt không.
+- Active users per provisioning source vs. active users at A;
+- Which A roles B's groups map to;
+- Whether `deactivate`/`remove group` events applied successfully;
+- Retries/errors and missing, duplicate, or late records;
+- Whether revoked users were reactivated by stale provisioning.
 
-Ví dụ PATCH SCIM vô hiệu hóa một user:
+Example SCIM PATCH deactivating a user:
 
 ~~~http
 PATCH /scim/v2/Users/guest-1084 HTTP/1.1
@@ -409,46 +409,46 @@ Content-Type: application/scim+json
 }
 ~~~
 
-Ví dụ chỉ mô tả yêu cầu ở một hệ thống hỗ trợ SCIM, không thể hiện toàn bộ quy trình thu hồi. SCIM client cần được xác thực và giới hạn scope, còn target cần kiểm tra kết quả. **Đặt active=false không tự hủy mọi phiên ứng dụng, JWT hoặc direct shares**.
+Example shows a request against a single SCIM-capable system, not the full revocation process. SCIM clients must be authenticated and scoped, and targets checked for results. **Setting `active=false` does not automatically kill all app sessions, JWTs, or direct shares**.
 
-### 11.2. JIT provisioning và lời mời guest
+### 11.2. JIT provisioning and guest invitations
 
-Khi dùng **Just-in-Time user provisioning**, người đăng nhập lần đầu có thể được tạo local principal. Review phải xác nhận JIT rule có **partner eligibility, invitation/sponsor hoặc approval** chứ không cho mọi email từ domain B tự nhận role rộng.
+With **Just-in-Time user provisioning**, first-time signers can receive local principals. Reviews must confirm JIT rules enforce **partner eligibility, invitation/sponsor, or approval** rather than letting any domain-B email claim broad roles.
 
-Khi kết thúc relationship, policy phải chặn JIT và provisioning từ nguồn cũ **tái cấp quyền đã bị thu hồi**. Nếu người cũ quay lại hợp tác, cần phê duyệt mới, không tự khôi phục grants trước đây.
+When ending a relationship, policy must block JIT and old provisioning sources from **re-granting revoked permissions**. Returning former contributors need fresh approvals, not auto-restored past grants.
 
-### 11.3. Desired và actual state
+### 11.3. Desired and actual state
 
-Một item review có thể mang:
+A review item can carry:
 
-- **Approved desired state:** quyền mà sponsor/resource owner chấp nhận sau review.
-- **Provisioned state:** trạng thái IAM/SCIM báo đã đồng bộ.
-- **Actual effective state:** điều backend, SaaS, repository hoặc API đang thực sự cho phép.
+- **Approved desired state:** permissions accepted by sponsor/resource owner post-review.
+- **Provisioned state:** state IAM/SCIM reports synced.
+- **Actual effective state:** what backends, SaaS, repos, or APIs actually allow.
 
-Nếu cả ba không đồng nhất, cần remediation và kiểm tra lại. Không nên đóng chiến dịch chỉ dựa vào màn hình đã chuyển sang approved hoặc revoked.
+If these three diverge, remediate and re-check. Never close a campaign merely because the UI switched to `approved` or `revoked`.
 
-## 12. Review RBAC, ABAC và quyền hiệu lực
+## 12. Reviewing RBAC, ABAC, and effective permissions
 
-### 12.1. RBAC role là điểm bắt đầu, không phải toàn bộ phạm vi
+### 12.1. An RBAC role is a starting point, not full scope
 
-**Role-Based Access Control (RBAC)** gán nhóm quyền theo nhiệm vụ. Nhưng role cùng tên có thể được gán ở phạm vi rộng hơn nhiều so với mục đích công việc. Review phải kiểm tra cả **role và scope**.
+**Role-Based Access Control (RBAC)** assigns permission bundles by duty. Yet identically named roles can be assigned far more broadly than the work requires. Reviews must check both **role and scope**.
 
-| Role minh họa | Hành động | Scope cần xác nhận |
+| Illustrative role | Actions | Scope to confirm |
 |---|---|---|
-| partner_report_viewer | reports.read | Tenant, dự án, loại báo cáo |
-| partner_ticket_operator | tickets.read, tickets.update | Các ticket được giao |
-| partner_order_status_writer | orders.status.update | Order thuộc tenant/hợp đồng đã duyệt |
-| partner_auditor | evidence.read | Dữ liệu kiểm toán được đánh dấu phù hợp |
-| partner_delegated_admin | members.manage | Chỉ nhóm/role được A ủy quyền trong tenant |
-| partner_prod_support_jit | Thao tác quản trị giới hạn | Ticket, host, khoảng thời gian và phê duyệt |
+| `partner_report_viewer` | `reports.read` | Tenant, project, report types |
+| `partner_ticket_operator` | `tickets.read`, `tickets.update` | Assigned tickets |
+| `partner_order_status_writer` | `orders.status.update` | Orders under approved tenant/contract |
+| `partner_auditor` | `evidence.read` | Suitably marked audit data |
+| `partner_delegated_admin` | `members.manage` | Only A-delegated groups/roles in tenant |
+| `partner_prod_support_jit` | Bounded admin actions | Ticket, host, timeframe, and approval |
 
-Không nên giữ role global_viewer chỉ vì người dùng vẫn cần xem một báo cáo ở P42. Reviewer có thể chọn **Reduce** về role hẹp hơn hoặc scope theo object, thay vì giữ quyền toàn tenant.
+Avoid retaining `global_viewer` just because a user still needs to view one report in P42. Reviewers can choose **Reduce** to a narrower role or object-level scope instead of keeping tenant-wide rights.
 
-### 12.2. ABAC giới hạn quyền theo ngữ cảnh
+### 12.2. ABAC restricts permissions by context
 
-**Attribute-Based Access Control (ABAC)** đánh giá các thuộc tính như partner, relationship, principal, tenant, project, resource classification, action, expiry và điều kiện xác thực. Review cần biết nguồn thuộc tính nào đáng tin và cách xử lý thay đổi.
+**Attribute-Based Access Control (ABAC)** evaluates attributes like partner, relationship, principal, tenant, project, resource classification, action, expiry, and authentication criteria. Reviews need to know which attribute sources are trusted and how changes propagate.
 
-Mã giả cho API:
+API pseudocode:
 
 ~~~text
 authorize(principal, action, resourceId, context):
@@ -478,140 +478,140 @@ authorize(principal, action, resourceId, context):
     ALLOW
 ~~~
 
-Đây là **mã giả minh họa**; trong hệ thống thật cần kiểm tra token/phiên đúng giao thức trước đó và xem xét tính nhất quán, policy engine, cache và các explicit deny. Reviewer cần xác định **grant có còn đúng trong mô hình này không**, không tự thay đổi logic backend.
+This is **illustrative pseudocode**; real systems validate tokens/sessions per protocol beforehand and address consistency, policy engines, caching, and explicit denies. Reviewers determine **whether the grant still belongs in this model**, without altering backend logic directly.
 
-### 12.3. Lỗi cross-tenant và quyền theo object
+### 12.3. Cross-tenant flaws and object-level permissions
 
-Giả sử U thuộc B và có role partner_report_viewer cho tenant-B/P42. Nếu URL báo cáo chứa ID, U có thể thử ID của tenant-C. Backend không được chỉ kiểm tra role viewer; phải tải resource ownership từ nguồn đáng tin và đối chiếu tenant/project/membership/grant.
+Suppose U belongs to B and holds `partner_report_viewer` for `tenant-B`/P42. If report URLs contain IDs, U might probe `tenant-C` IDs. The backend must not stop at checking the viewer role; it must load resource ownership from a trusted source and match tenant/project/membership/grant.
 
-Trong review, nên lấy mẫu những API hoặc ứng dụng mà quyền được cấp ở cấp role chung nhưng tài nguyên phân chia theo tenant. Đó là khu vực có nguy cơ lỗi **Broken Object Level Authorization (BOLA/IDOR)** nếu kiểm tra quyền ở backend thiếu scope.
+During reviews, sample APIs or apps where roles are granted broadly while resources partition by tenant. Those areas risk **Broken Object Level Authorization (BOLA/IDOR)** if backend checks omit scope.
 
-### 12.4. Phân tách nhiệm vụ và delegated admin
+### 12.4. Separation of duties and delegated admin
 
-Nếu B được phép tự quản lý thành viên trong tenant của mình, reviewer phải kiểm tra:
+If B is allowed to manage its own tenant members, reviewers must check:
 
-1. Danh sách role B được cấp cho người khác có bị giới hạn không?
-2. Có thể tự gán admin toàn cục hoặc cấp quyền ngoài tenant B không?
-3. Các thay đổi group có audit, owner và thời hạn không?
-4. Người duyệt/tạo/triển khai thay đổi nhạy cảm có bị vi phạm **Separation of Duties (SoD)** không?
-5. Khi quan hệ B kết thúc, delegated admin có bị chặn khả năng tạo lại quyền không?
+1. Is the list of roles B can assign to others restricted?
+2. Can B self-assign global admin or grant rights outside tenant B?
+3. Do group changes carry audits, owners, and expiries?
+4. Do approvers/creators/deployers of sensitive changes violate **Separation of Duties (SoD)**?
+5. When B's relationship ends, are delegated admins blocked from recreating rights?
 
-**Review một role delegated_admin không chỉ đánh giá quyền trực tiếp của một cá nhân, mà cả khả năng cá nhân đó cấp quyền cho nhiều người khác.**
+**Reviewing a `delegated_admin` role evaluates not only one person's direct rights, but also their ability to grant rights to many others.**
 
-## 13. Review workload, token và danh tính máy
+## 13. Reviewing workloads, tokens, and machine identities
 
-### 13.1. Review API client không phải review user
+### 13.1. Reviewing API clients is not reviewing users
 
-Một OAuth client có thể hoạt động 24/7, không có MFA và không gắn sự kiện nghỉ việc của một người. Việc owner kỹ thuật chuyển công tác không đồng nghĩa tích hợp phải dừng, nhưng **phải chỉ định owner mới và xem xét credential đã từng được người cũ biết**.
+An OAuth client may run 24/7, lack MFA, and lack any individual resignation event. A technical owner transferring roles does not mean the integration must stop, yet **a new owner must be designated and credentials previously known to the old owner evaluated**.
 
-| Chủ đề | Câu hỏi reviewer cần trả lời |
+| Topic | Question reviewer must answer |
 |---|---|
-| Business justification | Client có còn xử lý dữ liệu phục vụ hợp đồng hiện tại? |
-| Technical owner | Ai triển khai, rotate, giám sát và disable client? |
-| Client registration | Client có riêng theo đối tác, ứng dụng và môi trường? |
-| OAuth audience/scope | Token dành đúng API và action tối thiểu? |
-| Resource entitlement | API chỉ cho client xem/cập nhật đối tượng đúng tenant? |
-| Credential | Key/cert/secret đang được bảo vệ và có kế hoạch rotation? |
-| Last activity | Không sử dụng là dấu hiệu ngừng tích hợp hay chỉ hoạt động định kỳ? |
-| Endpoint/dependency | Webhook, queue, service account hoặc CI/CD nào còn liên quan? |
-| Revocation readiness | Có thể disable/rotate mà không ảnh hưởng đối tác khác? |
+| Business justification | Does the client still process data for an active contract? |
+| Technical owner | Who deploys, rotates, monitors, and disables the client? |
+| Client registration | Is the client isolated per partner, app, and environment? |
+| OAuth audience/scope | Do tokens target exact APIs and least-privilege actions? |
+| Resource entitlement | Do APIs let the client read/update only exact-tenant objects? |
+| Credentials | Are keys/certs/secrets protected with a rotation plan? |
+| Last activity | Does zero usage signal a stopped integration or periodic runs? |
+| Endpoints/dependencies | Which webhooks, queues, service accounts, or CI/CD depend on it? |
+| Revocation readiness | Can it be disabled/rotated without disrupting other partners? |
 
-### 13.2. OAuth scope không đồng nghĩa quyền nghiệp vụ
+### 13.2. OAuth scope does not equal business authorization
 
-Một access token có scope orders.read vẫn **không** mặc nhiên được đọc mọi order trên mọi tenant. Resource server phải kiểm tra token phù hợp (issuer, audience, signature/introspection, expiry, scope) và quyền nghiệp vụ liên kết với client, partner, relationship, dữ liệu và action cụ thể.
+An access token carrying scope `orders.read` still **cannot** read every order across every tenant. The resource server must validate token properties (issuer, audience, signature/introspection, expiry, scope) alongside business entitlements tied to client, partner, relationship, data, and action.
 
-Nếu client W thuộc B nhưng request order của C, API phải từ chối dù token còn hạn và có scope đọc. Review cần xác nhận cơ chế này bằng policy và test, không chỉ bằng việc nhìn scope string.
+If client W belongs to B yet requests C's order, the API must deny despite an unexpired token and read scope. Reviews must confirm this enforcement via policy and tests, not by reading scope strings alone.
 
-### 13.3. Nhìn cả credential và phiên
+### 13.3. Inspect both credentials and sessions
 
-Các đối tượng cần kiểm tra tùy môi trường:
+Objects to verify depending on environment:
 
-- OAuth client registration và secret/public key;
-- API key, certificate mTLS, workload federation mapping;
-- Service account và quyền trong cloud IAM/SaaS;
-- CI/CD tokens, deploy keys và webhook secrets;
-- Refresh token, access token và quyền giữ phiên;
-- Credential chia sẻ giữa nhiều partner hoặc nhiều môi trường;
-- Khả năng chặn token cũ khi relationship bị revoked.
+- OAuth client registrations and secrets/public keys;
+- API keys, mTLS certificates, workload federation mappings;
+- Service accounts and permissions in cloud IAM/SaaS;
+- CI/CD tokens, deploy keys, and webhook secrets;
+- Refresh tokens, access tokens, and session retention rights;
+- Credentials shared across multiple partners or environments;
+- Ability to block old tokens when a relationship is revoked.
 
-Với OAuth client credentials, access token có thể tiếp tục hoạt động đến expiry nếu API chỉ xác minh token offline mà không kiểm tra trạng thái entitlement. Review phải ghi nhận **revocation capability**, token TTL và giới hạn kỹ thuật của hệ thống.
+With OAuth client credentials, access tokens can keep working until expiry if APIs validate tokens offline without checking entitlement state. Reviews must note **revocation capability**, token TTLs, and technical limits.
 
-### 13.4. Khi workload không còn owner
+### 13.4. When a workload loses its owner
 
-Một client active không có owner là finding có rủi ro đáng kể. Có thể:
+An active ownerless client is a significant risk finding. You can:
 
-1. Xác minh nguồn tích hợp và hợp đồng còn hiệu lực;
-2. Giao technical owner mới và business sponsor nếu nhu cầu vẫn tồn tại;
-3. Rà soát scope/key và rotate credential khi cần;
-4. Nếu không còn nhu cầu hoặc không xác minh được ở mức rủi ro cao, suspend/revoke theo policy;
-5. Kiểm chứng client không còn gọi API, đồng thời các client hợp lệ khác vẫn hoạt động.
+1. Verify integration provenance and active contracts;
+2. Assign a new technical owner and business sponsor if need persists;
+3. Review scopes/keys and rotate credentials as needed;
+4. If unneeded or unverifiable under high risk, suspend/revoke per policy;
+5. Verify the client no longer calls APIs while other valid clients keep running.
 
-Không chuyển một service account thành guest account của người để “có owner”: human identity và workload identity cần vòng đời riêng.
+Never convert a service account into a human guest account just to "have an owner": human identities and workload identities require separate lifecycles.
 
-## 14. Kết nối kết quả review với Joiner–Mover–Leaver
+## 14. Connecting review outcomes with Joiner–Mover–Leaver
 
-### 14.1. Joiner: kiểm tra chất lượng quyền ban đầu
+### 14.1. Joiner: checking initial permission quality
 
-Trước khi tạo local guest hoặc workload mới, IAM cần biết đối tác, sponsor, resource owner, relationship, role/action, tenant, resource scope và thời hạn. Review đầu vào giúp tránh tạo quyền quá rộng ngay lúc onboarding.
+Before creating a local guest or new workload, IAM needs partner, sponsor, resource owner, relationship, role/action, tenant, resource scope, and duration. Intake checks prevent overly broad rights during onboarding.
 
-Trong một kỳ review đầu tiên sau onboarding, có thể phát hiện những tài khoản đã được mời nhưng chưa bao giờ redeem, user bị trùng, sai source IdP, group mapping không khớp hoặc client chưa có owner. Các phát hiện nên kích hoạt sửa provisioning và thu hồi quyền không phù hợp.
+An initial post-onboarding review can catch invited-but-never-redeemed accounts, duplicate users, wrong IdP sources, mismatched group mappings, or ownerless clients. Findings should trigger provisioning fixes and removal of inappropriate rights.
 
-### 14.2. Mover: gỡ quyền cũ khi đổi vai trò
+### 14.2. Mover: removing old rights on role changes
 
-Ví dụ U của B chuyển từ P42 sang P51. Một review theo sự kiện cần so sánh grants trước–sau:
+Example: U of B moves from P42 to P51. An event-driven review compares before–after grants:
 
-| Trước Mover | Sau Mover được duyệt | Hành động |
+| Before Mover | Approved after Mover | Action |
 |---|---|---|
-| reports.read trên P42 | Không còn nhiệm vụ P42 | Revoke grant P42 |
-| Không có quyền trên P51 | tickets.read P51 trong 30 ngày | Phê duyệt và provision P51 |
-| guest account B active | Vẫn đại diện hợp lệ cho B | Giữ principal, thay membership |
-| Quyền admin hỗ trợ P42 theo ticket | Ticket đã đóng | Kết thúc grant/phiên đặc quyền |
+| `reports.read` on P42 | No remaining P42 duty | Revoke P42 grant |
+| No rights on P51 | `tickets.read` P51 for 30 days | Approve and provision P51 |
+| Active guest account B | Still validly represents B | Keep principal, swap memberships |
+| Ticket-based P42 support admin | Ticket closed | End privileged grant/session |
 
-Nếu chỉ cấp thêm P51 mà giữ P42, quyền sẽ tích lũy (**privilege creep**). Review là nơi phát hiện và yêu cầu sửa sai lệch.
+Adding P51 while keeping P42 causes **privilege creep**. Reviews catch and mandate fixing such drift.
 
-### 14.3. Leaver: review phải kích hoạt thu hồi có kiểm chứng
+### 14.3. Leaver: reviews must trigger verified revocation
 
-Leaver có thể là một người B nghỉ việc, một workload dừng, một hợp đồng hết hạn hoặc toàn bộ partner B offboard. Review cần nêu rõ **phạm vi cần thu hồi**, tránh vô tình ảnh hưởng relationship còn hiệu lực.
+Leaver may be one B employee resigning, one workload stopping, one contract expiring, or all of partner B offboarding. Reviews must specify **exact revocation scope**, avoiding accidentally breaking active relationships.
 
 ~~~mermaid
 flowchart TD
-    E["Sự kiện JML hoặc review theo lịch"] --> L{"Quyền còn hợp lệ?"}
-    L -->|"Có"| KEEP["Keep đúng scope và hạn"]
-    L -->|"Chỉ một phần"| RED["Reduce grant và role"]
-    L -->|"Không"| REV["Revoke membership/grant"]
-    L -->|"Không rõ/rủi ro"| SUS["Suspend hoặc escalate"]
-    RED --> DOWN["IAM/app owner thực thi"]
+    E["JML event or scheduled review"] --> L{"Access still valid?"}
+    L -->|"Yes"| KEEP["Keep exact scope and expiry"]
+    L -->|"Partial"| RED["Reduce grants and roles"]
+    L -->|"No"| REV["Revoke membership/grant"]
+    L -->|"Unclear/risk"| SUS["Suspend or escalate"]
+    RED --> DOWN["IAM/app owner executes"]
     REV --> DOWN
     SUS --> DOWN
-    DOWN --> SESS["Đánh giá session/token/credential liên quan"]
-    SESS --> VERIFY["Đối soát actual access"]
-    VERIFY --> DONE["Audit outcome và remediation"]
+    DOWN --> SESS["Evaluate related sessions/tokens/credentials"]
+    SESS --> VERIFY["Reconcile actual access"]
+    VERIFY --> DONE["Audit outcome and remediation"]
     KEEP --> DONE
 ~~~
 
-**Leaver tại IdP B không tự thu hồi mọi quyền ở A.** SCIM inactive cũng không tự hủy tất cả JWT, API client và direct share. Cần kiểm tra ở từng điểm thực thi theo kết quả review.
+**Leaver at IdP B does not automatically revoke all permissions at A.** SCIM inactive also does not automatically kill all JWTs, API clients, and direct shares. Check each enforcement point per review outcome.
 
-### 14.4. Gia hạn hợp đồng không phải gia hạn vô điều kiện
+### 14.4. Contract renewal is not unconditional renewal
 
-Một hợp đồng được gia hạn thêm sáu tháng nhưng phạm vi công việc thu hẹp. Sponsor cần đánh giá từng user, workload và resource. Quyền P42 không còn nhu cầu phải revoke, trong khi quyền P51 còn hợp lệ có thể được gia hạn đúng thời gian và approval.
+A contract renews for six months with narrowed scope. The sponsor must evaluate each user, workload, and resource. Unneeded P42 rights must be revoked, while valid P51 rights can be extended for the exact approved timeframe.
 
-### 14.5. Đổi IdP và chuyển tài khoản
+### 14.5. Changing IdP and migrating accounts
 
-Khi B đổi issuer, review phải xác nhận việc liên kết (issuer cũ, subject cũ) với (issuer mới, subject mới) bằng bằng chứng đáng tin. Không tự nối account theo email để chuyển quyền; các grants cũ có thể được tiếp tục sau approval hoặc bị thu hồi theo scope mới.
+When B changes issuers, reviews must verify binding `(old issuer, old subject)` to `(new issuer, new subject)` with reliable evidence. Never merge accounts by email to carry rights over; old grants can continue post-approval or be revoked per new scope.
 
-## 15. Reconciliation: review có kết quả thật hay chỉ là giấy tờ?
+## 15. Reconciliation: real enforcement or just paperwork?
 
-### 15.1. Ba lớp trạng thái
+### 15.1. Three state layers
 
-| Lớp | Ví dụ | Tại sao cần phân biệt |
+| Layer | Example | Why distinguish |
 |---|---|---|
-| Review decision | U bị Revoke quyền P42 | Ý chí quản trị đã ghi |
-| Provisioning state | IAM/SCIM báo remove group thành công | Thao tác kỹ thuật đã được gửi/thực thi trong phạm vi tích hợp |
-| Actual effective access | U vẫn có direct share P42 ở SaaS | Quyền thực tế có thể khác |
+| Review decision | U marked Revoke for P42 | Governance intent recorded |
+| Provisioning state | IAM/SCIM reports group removal succeeded | Technical command sent/applied within integration scope |
+| Actual effective access | U still holds P42 direct share in SaaS | Real permissions can differ |
 
-Một chiến dịch có thể hoàn tất 100% quyết định nhưng tỷ lệ quyền được thu hồi và **đã kiểm chứng** vẫn thấp. Do đó cần theo dõi hai kết quả riêng.
+A campaign can achieve 100% decision completion while verified revocation rates remain low. Track both outcomes separately.
 
-### 15.2. Phương pháp đối soát
+### 15.2. Reconciliation method
 
 ~~~text
 for each reviewItem in completedDecisions:
@@ -632,46 +632,46 @@ for each reviewItem in completedDecisions:
         verifyAgainAfterChanges()
 ~~~
 
-Mã giả không bảo đảm mọi SaaS/API đều cho phép liệt kê quyền; cần nêu rõ phạm vi không có API và cách xác nhận thay thế. Đối soát nên dùng cùng partner ID, principal ID và grant provenance để tránh xóa nhầm quyền của một relationship khác.
+Pseudocode does not guarantee every SaaS/API supports enumerating rights; note API-less scope and alternative verification methods. Reconciliation should use consistent partner IDs, principal IDs, and grant provenance to avoid stripping permissions from another relationship by mistake.
 
-### 15.3. Kiểm thử sau quyết định
+### 15.3. Post-decision testing
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| U bị Revoke P42 | Request đọc P42 bị DENY |
-| U được giữ P51 | Request đúng scope P51 vẫn ALLOW |
-| Workload W bị disable | W không xin token mới được; API từ chối khi phù hợp |
-| Guest B không còn quan hệ hợp lệ | JIT không tái tạo quyền từ invitation cũ |
-| User có role viewer nhưng object thuộc C | Backend DENY vì sai tenant |
-| Quyền production JIT hết hạn | Phiên/quyền đặc biệt bị kết thúc |
-| Group B bị remove từ SCIM | Direct share và ACL ngoài SCIM cũng được kiểm tra |
+| U revoked from P42 | Request to read P42 returns DENY |
+| U kept on P51 | In-scope P51 request still returns ALLOW |
+| Workload W disabled | W cannot fetch new tokens; API denies appropriately |
+| Guest B no longer has valid relationship | JIT cannot recreate permissions from old invitations |
+| User holds viewer role yet object belongs to C | Backend DENYs due to wrong tenant |
+| JIT production access expired | Privileged session/rights terminated |
+| B group removed via SCIM | Direct shares and non-SCIM ACLs checked too |
 
-Kiểm thử phải dùng fixture/tài nguyên được phép, không truy cập dữ liệu thật ngoài quyền. Với JWT còn hạn, cần xác nhận cơ chế revocation/TTL của hệ thống và ghi rõ giới hạn nếu không thể chặn ngay.
+Tests must use authorized fixtures/resources, never probing unauthorized live data. For unexpired JWTs, verify system revocation/TTL behavior and record limits if immediate blocking is unsupported.
 
-### 15.4. Khi không thể xác minh
+### 15.4. When verification is impossible
 
-Nếu app đích không có API hoặc log phù hợp, review có thể ghi **applied but unverified** với owner và kế hoạch cải thiện, không báo “verified” vô căn cứ. Với quyền nhạy cảm, tổ chức có thể áp dụng chặn tại gateway hoặc kiểm soát bù có thời hạn khi chờ remediation.
+If a target app lacks suitable APIs or logs, reviews may record `applied but unverified` with an owner and improvement plan, never falsely claiming `verified`. For sensitive access, apply gateway blocks or time-bound compensating controls while awaiting remediation.
 
-### 15.5. Chống re-provision sau review
+### 15.5. Preventing re-provisioning post-review
 
-Nếu quyết định revoke đến trước một SCIM sync cũ đang treo, hệ thống có thể xóa quyền rồi vô tình cấp lại. Cần dùng **trạng thái partner/relationship**, version của quyết định, idempotency và kiểm tra policy khi apply. Không cho sự kiện cấp quyền đến trễ vượt qua trạng thái đã revoked.
+If a revoke decision lands ahead of a stuck old SCIM sync, the system could delete rights and then accidentally re-grant them. Use **partner/relationship state**, decision versioning, idempotency, and policy checks at apply time. Prevent late-arriving grant events from overriding revoked status.
 
-## 16. Audit evidence và KPI của chương trình partner review
+## 16. Audit evidence and KPIs of a partner review program
 
-### 16.1. Bằng chứng tối thiểu để giải trình
+### 16.1. Minimum evidence for accountability
 
-Mỗi review item nên truy vết được:
+Each review item should trace:
 
-1. **Đối tượng và scope:** partner/relationship, principal hoặc workload, tenant, resource, action, role và ngày hết hạn;
-2. **Nguồn quyền:** request/ticket, group mapping hoặc direct share; ai là sponsor và resource owner;
-3. **Thông tin tại thời điểm review:** snapshot, trạng thái hợp đồng, quyền đang có, mức rủi ro và dữ liệu sử dụng liên quan;
-4. **Reviewer và thẩm quyền:** ai được phân công, có bị chuyển giao không, có xung đột SoD không;
-5. **Quyết định:** Keep/Reduce/Revoke/Suspend/Reassign/Escalate, lý do, thời gian, điều kiện và hạn mới;
-6. **Thực thi:** task ID, target application, trạng thái applied, lỗi, retries và người xử lý;
-7. **Xác minh:** actual effective access, test allow/deny, evidence reference, sai lệch và exception;
-8. **Đóng:** thời điểm, người chịu trách nhiệm và lưu vết theo retention policy.
+1. **Subject and scope:** partner/relationship, principal or workload, tenant, resource, action, role, and expiry;
+2. **Permission provenance:** request/ticket, group mapping, or direct share; who is sponsor and resource owner;
+3. **Point-in-time context:** snapshot, contract status, existing rights, risk rating, and related usage data;
+4. **Reviewer and authority:** who was assigned, whether reassigned, any SoD conflict;
+5. **Decision:** Keep/Reduce/Revoke/Suspend/Reassign/Escalate, justification, timestamp, conditions, and new expiry;
+6. **Execution:** task ID, target app, applied status, errors, retries, and handler;
+7. **Verification:** actual effective access, allow/deny tests, evidence references, drifts, and exceptions;
+8. **Closure:** timestamp, accountable owner, and retention-compliant storage.
 
-Ví dụ audit event (minh họa):
+Audit event example (illustrative):
 
 ~~~json
 {
@@ -691,140 +691,140 @@ Ví dụ audit event (minh họa):
 }
 ~~~
 
-Đây **không phải** bằng chứng quyền đã được thu hồi: trạng thái vẫn là pending. Sau khi target thực hiện và được đối soát, hệ thống phải ghi event riêng về kết quả, có thể kèm mã target và kiểm chứng. Audit log cần được bảo vệ chống chỉnh sửa trái phép, hạn chế người đọc và tuân thủ retention; **không ghi mật khẩu, private key hoặc access token còn sử dụng được**.
+This is **not** proof permissions were revoked: status is still `pending`. Once targets execute and reconcile, systems must log a separate outcome event, optionally including target IDs and verification references. Audit logs must be tamper-resistant, read-restricted, and retention-compliant; **never log passwords, private keys, or usable access tokens**.
 
-### 16.2. Các KPI nên theo dõi
+### 16.2. KPIs to track
 
-| KPI | Cách diễn giải |
+| KPI | Interpretation |
 |---|---|
-| Review coverage | Phần trăm principal/grant/workload trong phạm vi được đưa vào campaign |
-| Decision completion rate | Phần trăm review items có quyết định hợp lệ |
-| Verified remediation rate | Phần trăm quyết định Reduce/Revoke đã xác minh trên target |
-| Overdue reviews | Số item quá hạn hoặc không có reviewer đủ thẩm quyền |
-| Orphaned partner access | Số grants không có sponsor/owner/relationship hợp lệ |
-| Residual access after revoke | Số quyền còn hiệu lực tại ứng dụng sau quyết định thu hồi |
-| Time to verified revoke | Thời gian từ quyết định/sự kiện Leaver đến xác minh quyền bị chặn |
-| Privileged external grants | Số quyền admin/production còn thường trực hoặc quá hạn |
-| Workload credentials without owner | Số client/key/cert không có technical owner hợp lệ |
-| SCIM/JIT exceptions | Số sai lệch provisioning, tài khoản bị tạo lại hoặc sync error |
-| Cross-tenant policy denies | Tín hiệu kiểm soát hoặc bất thường cần phân tích |
+| Review coverage | Percentage of in-scope principals/grants/workloads included in campaign |
+| Decision completion rate | Percentage of review items with valid decisions |
+| Verified remediation rate | Percentage of Reduce/Revoke decisions verified on targets |
+| Overdue reviews | Items past deadline or lacking an eligible reviewer |
+| Orphaned partner access | Grants lacking valid sponsor/owner/relationship |
+| Residual access after revoke | Permissions still effective in apps post-revocation decision |
+| Time to verified revoke | Elapsed time from decision/Leaver event until access blocked verification |
+| Privileged external grants | Standing or overdue admin/production rights |
+| Workload credentials without owner | Clients/keys/certs lacking valid technical owner |
+| SCIM/JIT exceptions | Provisioning drifts, recreated accounts, or sync errors |
+| Cross-tenant policy denies | Control signal or anomaly needing analysis |
 
-Chỉ số phải kèm **mẫu số, phạm vi và kỳ đo**. Ví dụ 100% decision completion không chứng minh 100% deprovision. Một chiến dịch bao phủ 50% hệ thống không nên công bố là đã review toàn bộ quyền đối tác.
+Metrics must state **denominator, scope, and measurement period**. For instance, 100% decision completion does not prove 100% deprovisioning. A campaign covering 50% of systems cannot be reported as having reviewed all partner rights.
 
-### 16.3. Đừng tối ưu theo tốc độ bấm Approve
+### 16.3. Do not optimize for Approve-click speed
 
-Nếu reviewer được đánh giá chỉ qua số quyết định hoàn tất, họ có thể chọn Keep hàng loạt mà không xem quyền. Tốt hơn là theo dõi **chất lượng dữ liệu**, số quyền dư bị gỡ đúng, thời gian remediation và phát hiện quyền mồ côi/đặc quyền.
+If reviewers are evaluated solely on decision count, they may bulk-click Keep without inspecting permissions. Better to track **data quality**, accurately stripped excess permissions, remediation latency, and orphan/privilege detection.
 
-### 16.4. Chỉ dùng dữ liệu cần thiết
+### 16.4. Use only necessary data
 
-Review có thể cần danh tính cá nhân, hợp đồng và nhật ký hoạt động. Hệ thống nên phân quyền reviewer theo phạm vi, giảm trường không cần thiết, hạn chế xuất báo cáo và giữ theo policy. Thông tin login hoặc activity là dữ liệu hỗ trợ quyết định chứ không tự trở thành mục đích giám sát vượt nhu cầu công việc.
+Reviews may require personal identities, contracts, and activity logs. Scope reviewer visibility, minimize unnecessary fields, restrict report exports, and retain per policy. Login or activity data supports access decisions rather than becoming surveillance exceeding work needs.
 
-## 17. Case study: rà soát đối tác B có hai hợp đồng
+## 17. Case study: reviewing partner B with two contracts
 
-Giả sử công ty A điều hành nền tảng đơn hàng đa tenant. Đối tác B đang có hai hợp đồng:
+Suppose Company A runs a multi-tenant ordering platform. Partner B holds two contracts:
 
-- **CTR-P42:** phân phối đơn hàng tại tenant-B, sắp kết thúc;
-- **CTR-P51:** hỗ trợ kỹ thuật cho ứng dụng staging, còn hiệu lực;
-- Đối tác C có hợp đồng riêng và không liên quan kỳ review.
+- **CTR-P42:** order fulfillment in `tenant-B`, ending soon;
+- **CTR-P51:** technical support for staging application, still active;
+- Partner C has a separate contract unrelated to this review cycle.
 
-B có nhân viên U, V, W; API client ORDER-SYNC để cập nhật trạng thái đơn và client METRICS để gửi số liệu vận hành. Sponsor P42 là S-X, sponsor P51 là S-Y. Tất cả nhân viên B xác thực qua IdP B; A lưu guest/membership riêng.
+B has employees U, V, W; API client `ORDER-SYNC` updating order statuses and client `METRICS` sending operational telemetry. P42 sponsor is S-X; P51 sponsor is S-Y. All B employees authenticate via IdP B; A stores separate guests/memberships.
 
-### 17.1. Snapshot quyền tại thời điểm review
+### 17.1. Permission snapshot at review time
 
-| Item | Trạng thái lúc review | Phát hiện | Đề xuất |
+| Item | State at review | Finding | Recommendation |
 |---|---|---|---|
-| U: reports.read P42 | Active, hợp đồng P42 sắp kết thúc | U sẽ rời dự án | Revoke khi P42 kết thúc |
-| V: ticket.read P51 | Active, sponsor S-Y xác nhận | V còn nhiệm vụ hỗ trợ | Keep có hạn |
-| W: admin trên production | Admin thường trực, ticket đã đóng | Không có nhu cầu admin liên tục | Revoke admin, chỉ dùng PAM/JIT khi được duyệt |
-| ORDER-SYNC | OAuth client active theo P42 | Tích hợp ngừng khi P42 đóng | Disable client, revoke scope/credential |
-| METRICS | Workload active theo P51 | Service còn cần, owner vừa chuyển công tác | Reassign owner, review token/scope |
-| Direct file share của U | SaaS ACL active | Không nằm trong grant store IAM | Revoke nếu phụ thuộc P42 |
+| U: `reports.read` P42 | Active, P42 contract ending soon | U will leave project | Revoke upon P42 completion |
+| V: `ticket.read` P51 | Active, sponsor S-Y confirms | V still has support duty | Time-bound Keep |
+| W: admin in production | Standing admin, ticket closed | No continuous admin need | Revoke admin, use PAM/JIT on approval only |
+| `ORDER-SYNC` | Active OAuth client under P42 | Integration stops when P42 closes | Disable client, revoke scopes/credentials |
+| `METRICS` | Active workload under P51 | Service still needed, owner switched jobs | Reassign owner, review tokens/scopes |
+| U's direct file share | Active SaaS ACL | Missing from IAM grant store | Revoke if P42-dependent |
 
-### 17.2. Kỳ review được triển khai
+### 17.2. Campaign execution
 
-**Ngày bắt đầu:** IAM lấy snapshot, liên kết grants với CTR-P42/CTR-P51, đối chiếu local guest, OAuth clients, group và SaaS sharing. IAM phát hiện một direct share thiếu source request và một quyền admin thường trực không có ticket đang mở.
+**Start day:** IAM takes snapshot, maps grants to CTR-P42/CTR-P51, cross-checks local guests, OAuth clients, groups, and SaaS sharing. IAM uncovers a direct share lacking a source request and a standing production admin permission with no open ticket.
 
-**Reviewer S-X:** xác nhận U không cần P42 khi hợp đồng kết thúc, ORDER-SYNC không còn mục đích, và direct share P42 phải gỡ. Resource owner P42 duyệt revoke đúng các grants liên quan.
+**Reviewer S-X:** confirms U no longer needs P42 on contract end, `ORDER-SYNC` has no remaining purpose, and P42 direct shares must go. P42's resource owner approves revoking exact related grants.
 
-**Reviewer S-Y:** xác nhận V vẫn cần quyền đọc ticket ở P51. Với METRICS, S-Y và platform owner chỉ định technical owner mới, kiểm tra scope đúng API và quay vòng secret theo chính sách nếu người cũ từng nắm giữ.
+**Reviewer S-Y:** confirms V still needs P51 ticket-read rights. For `METRICS`, S-Y and platform owner appoint a new technical owner, check exact API scopes, and rotate secrets per policy if the predecessor held them.
 
-**Security:** xác nhận role production admin của W không nên thường trực; xóa quyền admin và sử dụng approval JIT/PAM theo ticket nếu cần trong tương lai.
+**Security:** confirms W's production admin role should not be standing; removes admin rights and mandates ticket-based PAM/JIT approvals if needed in future.
 
-### 17.3. Quyết định và kết quả áp dụng
+### 17.3. Decisions and applied outcomes
 
-| Item | Quyết định | Điều cần kiểm chứng |
+| Item | Decision | What to verify |
 |---|---|---|
-| U / P42 | Revoke | U không đọc được báo cáo P42 sau cutover |
-| V / P51 | Keep | V vẫn đọc đúng ticket P51, không vượt tenant |
-| W / production | Revoke privileged grant | Không còn quyền admin hoặc phiên đặc quyền tồn dư |
-| ORDER-SYNC | Revoke | Client không lấy token mới và API không còn nhận quyền P42 |
-| METRICS | Reassign + Keep scoped access | Có owner mới; client chỉ đọc dữ liệu P51 |
-| U / direct share | Revoke | URL/file share cũ không còn cho U đọc |
+| U / P42 | Revoke | U cannot read P42 reports post-cutover |
+| V / P51 | Keep | V still reads exact P51 tickets without crossing tenants |
+| W / production | Revoke privileged grant | Zero remaining admin rights or leftover privileged sessions |
+| `ORDER-SYNC` | Revoke | Client gets no new tokens and API denies P42 rights |
+| `METRICS` | Reassign + Keep scoped access | New owner assigned; client reads P51 data only |
+| U / direct share | Revoke | Old share URL/file no longer readable by U |
 
-Sau khi IAM gỡ group P42 của U, ứng dụng tài liệu vẫn giữ direct share. Reconciliation phát hiện sai lệch. App owner thu hồi share và xác minh lại; **chỉ sau đó item mới được xem là revoked_verified**.
+After IAM removed U's P42 group, the document app retained the direct share. Reconciliation caught the drift. The app owner revoked the share and re-verified; **only then was the item marked `revoked_verified`**.
 
-### 17.4. Kiểm thử giữ đúng quyền của quan hệ còn hiệu lực
+### 17.4. Testing retention of active relationships' exact rights
 
-B vẫn có hợp đồng P51; hệ thống phải bảo đảm **V và METRICS tiếp tục hoạt động đúng phạm vi**. Đối tác C cũng phải đăng nhập bình thường. Không xóa IdP trust B chỉ vì CTR-P42 kết thúc, vì P51 vẫn phụ thuộc vào trust đó.
+B retains contract P51; the system must guarantee **V and `METRICS` continue operating within scope**. Partner C must also log in normally. Never delete B's IdP trust just because CTR-P42 ended, since P51 depends on that trust.
 
-### 17.5. Bài học từ case study
+### 17.5. Lessons from the case study
 
-Một campaign review có kết quả tốt không phải là “mọi tài khoản B đều bị khóa”. Kết quả đúng là **cắt bỏ quyền không còn hợp lệ, giữ quyền hợp lệ đã chứng minh, giảm đặc quyền và khép kín các lỗ hổng inventory**. Cần cùng lúc xét con người, workload, trust và ứng dụng đích.
+A good review campaign does not mean "every B account was locked." The right outcome is **trimming invalid access, retaining proven valid access, reducing privileges, and closing inventory gaps**. Humans, workloads, trust, and target apps must all be evaluated together.
 
-## 18. Runbook thực hành: tổ chức một chiến dịch review đối tác
+## 18. Practical runbook: organizing a partner review campaign
 
-### Giai đoạn A — Lập kế hoạch
+### Phase A — Planning
 
-1. Chọn partner, relationship, hệ thống, role và loại danh tính thuộc phạm vi.
-2. Xác định rủi ro, deadline, chính sách khi không phản hồi và người chịu trách nhiệm.
-3. Thu thập nguồn hợp đồng, IdP/SSO, IAM, SCIM, app, API, PAM và audit.
-4. Liệt kê các hệ thống không xuất được quyền hoặc có direct shares ngoài IAM.
-5. Chụp snapshot có version/thời gian và lưu audit chiến dịch.
+1. Select in-scope partners, relationships, systems, roles, and identity types.
+2. Define risk tiers, deadlines, non-response policy, and accountable owners.
+3. Gather contract, IdP/SSO, IAM, SCIM, app, API, PAM, and audit sources.
+4. List systems unable to export permissions or holding direct shares outside IAM.
+5. Capture a versioned/timestamped snapshot and log campaign audit.
 
-**Tiêu chí xong:** có danh sách item đủ dữ liệu tối thiểu, nhận diện được những khoảng trống inventory và reviewer.
+**Done criteria:** item list contains minimum data, with inventory and reviewer gaps identified.
 
-### Giai đoạn B — Chuẩn bị quyết định
+### Phase B — Decision preparation
 
-1. Liên kết mỗi principal/grant với partner và relationship đúng.
-2. Bổ sung sponsor, resource owner, business justification và hạn.
-3. Tính effective rights từ cả group, role và direct shares nếu có thể.
-4. Xác định quyền đặc biệt, SoD conflict, orphaned accounts, stale grants và credential không owner.
-5. Phân công người có thẩm quyền, tạo lịch review theo mức rủi ro.
+1. Bind every principal/grant to the right partner and relationship.
+2. Enrich with sponsor, resource owner, business justification, and expiry.
+3. Compute effective rights from groups, roles, and direct shares where possible.
+4. Flag special privileges, SoD conflicts, orphaned accounts, stale grants, and ownerless credentials.
+5. Assign authorized evaluators and schedule reviews by risk tier.
 
-**Tiêu chí xong:** reviewer có thể trả lời quyền này dùng để làm gì, trên tài nguyên nào và kết thúc khi nào.
+**Done criteria:** reviewers can answer what this right does, on which resource, and when it ends.
 
-### Giai đoạn C — Thu thập quyết định
+### Phase C — Collecting decisions
 
-1. Reviewer xác nhận Keep, Reduce, Revoke, Suspend hoặc Escalate theo scope.
-2. Yêu cầu lý do/hạn mới khi chọn Keep với quyền rủi ro cao.
-3. Kiểm tra approval bổ sung khi quyền nhạy cảm hoặc tăng quyền.
-4. Reassign item nếu reviewer không còn hợp lệ.
-5. Escalate quá hạn; không mặc định im lặng là phê duyệt.
+1. Reviewers attest Keep, Reduce, Revoke, Suspend, or Escalate per scope.
+2. Require justification/new expiry when selecting Keep for high-risk rights.
+3. Verify extra approvals when access is sensitive or elevated.
+4. Reassign items if a reviewer lost eligibility.
+5. Escalate overdue items; never treat silence as approval.
 
-**Tiêu chí xong:** mỗi item có quyết định hợp lệ hoặc ngoại lệ còn được quản lý có người chịu trách nhiệm.
+**Done criteria:** every item has a valid decision or managed exception with an accountable owner.
 
-### Giai đoạn D — Áp dụng và đối soát
+### Phase D — Execution and reconciliation
 
-1. IAM triển khai thay đổi với idempotency/version phù hợp.
-2. App owner gỡ direct shares, ACL, group và role không thuộc provisioning trung tâm.
-3. Với workload: disable client, rotate/revoke credential, kiểm tra API grants.
-4. Xử lý session/token/PAM khi revoke phải chặn truy cập thực tế.
-5. Đối soát desired/actual; kiểm thử allow/deny với dữ liệu được phép.
-6. Tạo remediation task cho target lỗi hoặc chưa kiểm chứng.
+1. IAM deploys changes using appropriate idempotency/versioning.
+2. App owners strip direct shares, ACLs, groups, and roles outside central provisioning.
+3. For workloads: disable clients, rotate/revoke credentials, check API grants.
+4. Handle sessions/tokens/PAM on revoke so actual access stops.
+5. Reconcile desired/actual; run allow/deny tests with authorized data.
+6. Create remediation tasks for failed or unverified targets.
 
-**Tiêu chí xong:** kết quả thực thi đạt phạm vi kiểm chứng yêu cầu, không làm mất quyền hợp lệ khác.
+**Done criteria:** enforcement satisfies required verification scope without breaking other valid access.
 
-### Giai đoạn E — Đóng và cải tiến
+### Phase E — Closure and improvement
 
-1. Lưu snapshot, decisions, approvals, target results, exceptions và owner.
-2. Tổng hợp KPI riêng cho coverage, decision completion và verified remediation.
-3. Đánh giá nguyên nhân phát sinh quyền tồn dư: thiếu HR/SCIM event, grant thủ công, owner rời công ty, scope quá rộng?
-4. Sửa quy trình Joiner/Mover/Leaver, không đợi kỳ review sau để phát hiện cùng lỗi.
-5. Lên lịch review tiếp theo theo policy và theo sự kiện.
+1. Archive snapshots, decisions, approvals, target outcomes, exceptions, and owners.
+2. Compile separate KPIs for coverage, decision completion, and verified remediation.
+3. Analyze root causes of residual access: missing HR/SCIM events, manual grants, owner departures, overbroad scopes?
+4. Fix Joiner/Mover/Leaver workflows rather than waiting for the next review to catch the same mistakes.
+5. Schedule subsequent periodic and event-driven reviews per policy.
 
-**Tiêu chí xong:** audit đủ để tái hiện quyết định, những sai lệch còn lại có kế hoạch giải quyết.
+**Done criteria:** audits suffice to reconstruct decisions, and remaining drifts have resolution plans.
 
-### Minh họa cấu hình chiến dịch
+### Campaign configuration illustration
 
 ~~~yaml
 partner_review:
@@ -859,119 +859,119 @@ partner_review:
     require_remediation_or_approved_exception: true
 ~~~
 
-Đây là YAML giải thích cấu trúc, **không phải cấu hình có thể đưa trực tiếp vào sản phẩm**. Các trường và điều kiện phải được điều chỉnh theo công cụ IAM, mô hình ownership và chính sách của tổ chức.
+This YAML illustrates structure, **not a drop-in production configuration**. Fields and conditions must be tailored to the organization's IAM tools, ownership model, and policies.
 
-## 19. Anti-pattern trong partner review
+## 19. Anti-patterns in partner review
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Review chỉ dựa trên partner.status | Hợp đồng/dự án con hết hạn vẫn giữ quyền | Review tới relationship/grant cụ thể |
-| Chỉ có danh sách email | Ghép nhầm danh tính, không biết scope | Dùng principal ID, issuer/subject, partner mapping |
-| Reviewer bấm Keep hàng loạt | Quyền thừa được tái chứng nhận hình thức | Hiển thị business need, risk và resource scope |
-| Sponsor inactive nhưng không được thay thế | Không có người chịu trách nhiệm | Reassign và recertify, xử lý quá hạn |
-| Review chỉ human users | API client và service account tồn dư | Bao phủ workload, owner, credential, scope |
-| Chỉ nhìn role từ IdP | Quyền tại A có thể được cấp thủ công | Đối soát effective rights ở app đích |
-| Tin group Global-Admin từ IdP B | Partner có thể tự nâng quyền | Mapping/trần quyền do A quản lý |
-| Không kiểm tra tenant/object | User B đọc dữ liệu C | Kiểm tra ABAC/object-level authorization tại backend |
-| Tự Keep khi không có activity | Có thể bỏ quyền nhạy cảm ít dùng hoặc giữ nhầm quyền | Xác nhận mục đích và rủi ro, không suy từ activity đơn lẻ |
-| Quyết định Revoke không được thực thi | Review đẹp trên dashboard nhưng quyền vẫn còn | Theo dõi task/applied/verified và remediation |
-| Không phát hiện direct share | ACL ngoài IAM còn sống | Inventory SaaS/file sharing, reconciliation |
-| SCIM đến muộn tái cấp quyền | Hồi sinh user/grant đã revoked | Trạng thái relationship, idempotency và version |
-| Gia hạn hợp đồng đồng nghĩa Keep mọi grant | Privilege creep | Đánh giá từng principal/action/resource |
-| Thu hồi issuer dùng chung không kiểm tra | Làm gián đoạn đối tác/hợp đồng hợp lệ | Kiểm tra trust references và dependencies |
-| Không giữ snapshot/audit | Không giải trình được ai đã duyệt | Lưu decisions, owner, source và target evidence |
-| Đóng campaign dù còn lỗi trọng yếu | Không biết actual access | Ghi exception/compensating control và theo dõi |
+| Reviewing solely by `partner.status` | Expired contracts/sub-projects keep rights | Review down to specific relationship/grant |
+| Email-only rosters | Mis-linked identities, unknown scope | Use principal ID, issuer/subject, partner mapping |
+| Reviewers bulk-clicking Keep | Rubber-stamped excess permissions | Display business need, risk, and resource scope |
+| Inactive sponsor unreplaced | Nobody accountable | Reassign and recertify, handle overdue |
+| Reviewing human users only | API clients and service accounts linger | Cover workloads, owners, credentials, scopes |
+| Looking only at IdP roles | Rights at A may be granted manually | Reconcile effective rights at target apps |
+| Trusting `Global-Admin` group from IdP B | Partner can self-elevate | A-managed mappings/permission ceilings |
+| Skipping tenant/object checks | User B reads C's data | Enforce backend ABAC/object-level authorization |
+| Auto-Keep when inactive | Misses rarely used sensitive rights or keeps wrong ones | Confirm purpose and risk, never infer from activity alone |
+| Unexecuted Revoke decisions | Looks good on dashboard while access remains | Track task/applied/verified and remediation |
+| Missing direct shares | Non-IAM ACLs stay alive | Inventory SaaS/file sharing, reconcile |
+| Late SCIM re-grants rights | Resurrects revoked users/grants | Relationship state, idempotency, and versioning |
+| Contract renewal equals Keep all grants | Privilege creep | Evaluate per principal/action/resource |
+| Revoking shared issuer unchecked | Breaks valid partners/contracts | Inspect trust references and dependencies |
+| Missing snapshot/audit | Unable to justify who approved | Store decisions, owners, sources, and target evidence |
+| Closing campaign with critical errors open | Unknown actual access | Log exceptions/compensating controls and track |
 
-## 20. Checklist triển khai Partner Review
+## 20. Partner Review implementation checklist
 
-### A. Phạm vi và chủ sở hữu
+### A. Scope and owners
 
-- [ ] Đối tác có partner_id, relationship/contract ID và trạng thái rõ ràng.
-- [ ] Campaign xác định chính xác tenant, dự án, ứng dụng, loại quyền và thời điểm snapshot.
-- [ ] Bao phủ human guest, federated principal, workload/service account và direct shares.
-- [ ] Sponsor, resource owner và technical owner còn hợp lệ, đủ thẩm quyền.
-- [ ] Các hệ thống không cung cấp inventory tự động được liệt kê như giới hạn.
+- [ ] Partner has clear `partner_id`, relationship/contract IDs, and status.
+- [ ] Campaign specifies exact tenants, projects, apps, permission types, and snapshot time.
+- [ ] Covers human guests, federated principals, workloads/service accounts, and direct shares.
+- [ ] Sponsors, resource owners, and technical owners remain valid and authorized.
+- [ ] Systems lacking automated inventory are listed as limitations.
 
-### B. Chất lượng quyết định
+### B. Decision quality
 
-- [ ] Reviewer thấy business purpose, role/action, resource, tenant/project và expiry.
-- [ ] Có nguồn phê duyệt và trạng thái hợp đồng cho mỗi grant.
-- [ ] Có đánh giá mức nhạy dữ liệu, đặc quyền và phạm vi ảnh hưởng.
-- [ ] Phân tách nhiệm vụ được áp dụng cho quyền nhạy cảm.
-- [ ] Cho phép Keep/Reduce/Revoke/Suspend/Escalate có lý do, không tự gia hạn vô hạn.
-- [ ] Item không có reviewer hợp lệ được reassign; quá hạn được escalate.
+- [ ] Reviewers see business purpose, role/action, resource, tenant/project, and expiry.
+- [ ] Approval provenance and contract status exist for every grant.
+- [ ] Data sensitivity, privilege, and blast radius are evaluated.
+- [ ] Separation of duties enforced for sensitive access.
+- [ ] Permits Keep/Reduce/Revoke/Suspend/Escalate with reasons, no indefinite auto-extension.
+- [ ] Items lacking eligible reviewers are reassigned; overdue items escalated.
 
-### C. IAM, SSO và provisioning
+### C. IAM, SSO, and provisioning
 
-- [ ] IdP/SSO trust có owner, issuer/entityID và mapping được kiểm soát.
-- [ ] External principal liên kết bằng định danh ổn định, không ghép chỉ theo email.
-- [ ] Group claims từ đối tác không tự vượt RBAC role ceiling của A.
-- [ ] SCIM/JIT xử lý Mover/Leaver và không tái cấp quyền trái trạng thái.
-- [ ] RBAC/ABAC thực thi tenant/resource/action/expiry ở API/backend.
-- [ ] Service account/OAuth client có owner, scope/audience và credential lifecycle phù hợp.
+- [ ] IdP/SSO trust has owner, controlled issuer/entityID, and mapping.
+- [ ] External principals bind via stable identifiers, never merged by email alone.
+- [ ] Partner group claims cannot exceed A's RBAC role ceilings.
+- [ ] SCIM/JIT handles Mover/Leaver and never re-grants against state.
+- [ ] RBAC/ABAC enforces tenant/resource/action/expiry at API/backend.
+- [ ] Service accounts/OAuth clients have owners, matching scopes/audiences, and credential lifecycles.
 
-### D. Sau review
+### D. Post-review
 
-- [ ] Các quyết định Reduce/Revoke đã được đưa đến đúng hệ thống đích.
-- [ ] Session/refresh token, access token và PAM được đánh giá theo khả năng revocation.
-- [ ] Direct share, ACL, SaaS, repository và cloud grants được kiểm tra khi thuộc phạm vi.
-- [ ] Reconciliation so sánh desired và actual effective rights.
-- [ ] Có kiểm thử quyền bị DENY và quyền hợp lệ khác vẫn ALLOW.
-- [ ] Ngoại lệ có owner, mức rủi ro, deadline, compensating control và kế hoạch xác minh.
-- [ ] Snapshot, approvals, audit và báo cáo KPI được lưu đúng chính sách.
+- [ ] Reduce/Revoke decisions delivered to exact target systems.
+- [ ] Sessions/refresh tokens, access tokens, and PAM evaluated per revocation capability.
+- [ ] Direct shares, ACLs, SaaS, repositories, and cloud grants checked when in scope.
+- [ ] Reconciliation compares desired vs. actual effective rights.
+- [ ] Tests verify denied rights return DENY and other valid rights stay ALLOW.
+- [ ] Exceptions have owners, risk levels, deadlines, compensating controls, and verification plans.
+- [ ] Snapshots, approvals, audits, and KPI reports retained per policy.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check
 
-**Câu 1.** Hợp đồng của B còn active và nhân viên U đăng nhập SSO thành công. U có cần access review không?
+**Question 1.** B's contract stays active and employee U logs in successfully via SSO. Does U still need an access review?
 
-**Trả lời:** Có. IdP xác thực danh tính, nhưng không chứng minh mọi grant còn có mục đích. Review phải xét nhiệm vụ, resource owner, tenant, action, expiry và trạng thái quyền thực tế.
+**Answer:** Yes. The IdP authenticates identity, yet does not prove every grant still has a purpose. Reviews must check duties, resource owners, tenants, actions, expiries, and actual permission states.
 
-**Câu 2.** Một đối tác có hai hợp đồng P42 và P51. Nếu P42 kết thúc, reviewer phải làm gì?
+**Question 2.** A partner holds two contracts P42 and P51. If P42 ends, what must reviewers do?
 
-**Trả lời:** Thu hồi grants phụ thuộc P42 và kiểm chứng downstream; giữ quyền P51 nếu relationship, owner và nhu cầu vẫn hợp lệ. Không mặc định disable toàn bộ partner hoặc IdP dùng chung.
+**Answer:** Revoke P42-dependent grants and verify downstream; keep P51 rights if relationship, owner, and need remain valid. Never automatically disable the entire partner or shared IdP.
 
-**Câu 3.** Sponsor bấm Revoke trên dashboard. Đã hoàn tất access review chưa?
+**Question 3.** The sponsor clicked Revoke on the dashboard. Is the access review complete?
 
-**Trả lời:** Mới ghi quyết định. IAM/app owner phải thực thi revoke, xử lý phiên/token nếu liên quan và kiểm chứng actual access. Lỗi ở ứng dụng đích cần remediation hoặc ngoại lệ rõ ràng.
+**Answer:** Only the decision is recorded. IAM/app owners must execute revocation, handle sessions/tokens if relevant, and verify actual access. Target-app failures require remediation or explicit exceptions.
 
-**Câu 4.** Vì sao review phải bao gồm OAuth clients và service accounts?
+**Question 4.** Why must reviews cover OAuth clients and service accounts?
 
-**Trả lời:** Chúng là danh tính máy, có thể tiếp tục chạy sau khi nhân viên hoặc hợp đồng kết thúc. Cần kiểm tra owner, API scope, tenant, credential, activity, expiry và khả năng thu hồi.
+**Answer:** They are machine identities that can keep running after staff leave or contracts end. Owners, API scopes, tenants, credentials, activity, expiries, and revocability need checking.
 
-**Câu 5.** Guest U không đăng nhập sáu tháng. Có thể tự khẳng định quyền không còn cần?
+**Question 5.** Guest U has not logged in for six months. Can we automatically conclude the access is unneeded?
 
-**Trả lời:** Không. Đây là tín hiệu cần điều tra, không phải chứng cứ duy nhất. Sponsor và resource owner cần đối chiếu công việc, hợp đồng, quyền còn hiệu lực, mức rủi ro và các cách sử dụng khác.
+**Answer:** No. That is an investigative signal, not sole proof. Sponsors and resource owners must verify work items, contracts, active rights, risk levels, and alternate usage.
 
-**Câu 6.** SCIM báo active=false nhưng một SaaS vẫn cho U xem tài liệu. Review phát hiện điều gì?
+**Question 6.** SCIM reports `active=false` yet a SaaS still lets U view documents. What did the review uncover?
 
-**Trả lời:** Desired/provisioned state lệch actual effective access; quyền có thể đến từ direct share hoặc app ngoài phạm vi SCIM. Cần gỡ ACL, kiểm tra session và đối soát lại.
+**Answer:** Desired/provisioned state diverges from actual effective access; rights may stem from direct shares or non-SCIM apps. Strip ACLs, check sessions, and re-reconcile.
 
-**Câu 7.** Vì sao không nên dùng email làm khóa định danh để hợp nhất user từ hai IdP?
+**Question 7.** Why not use email as an identifier key to merge users from two IdPs?
 
-**Trả lời:** Email có thể đổi hoặc tái sử dụng. Cần nguồn issuer và định danh chủ thể ổn định đã được xác minh, cùng quy trình account linking đáng tin để tránh gán quyền sai người.
+**Answer:** Emails can change or be recycled. Verified issuer sources and stable subject identifiers—paired with trustworthy account-linking workflows—are needed to avoid mis-assigning rights.
 
-**Câu 8.** User B có role report_viewer nhưng gọi API lấy báo cáo tenant-C. Phần nào phải chặn?
+**Question 8.** User B has `report_viewer` role yet calls an API to fetch `tenant-C` reports. Which component must block it?
 
-**Trả lời:** Backend/resource server phải kiểm tra resource ownership, tenant/project và membership/grant; role viewer không tự cho phép xem mọi đối tượng.
+**Answer:** The backend/resource server must check resource ownership, tenant/project, and memberships/grants; a viewer role does not implicitly permit viewing all objects.
 
-**Câu 9.** Một OAuth token còn hạn sau quyết định Revoke. Reviewer có thể đánh dấu Verified ngay không?
+**Question 9.** An OAuth token stays unexpired after a Revoke decision. Can the reviewer immediately mark Verified?
 
-**Trả lời:** Chỉ khi cơ chế thực thi đã kiểm chứng request không còn được phép trong phạm vi yêu cầu. Token tự chứa có thể tiếp tục được chấp nhận đến expiry nếu API không kiểm tra trạng thái hiện hành; cần ghi nhận TTL/giới hạn hoặc áp dụng kiểm soát khác.
+**Answer:** Only if enforcement mechanisms verified requests are no longer permitted within requested scope. Self-contained tokens may remain accepted until expiry unless APIs check current state; document TTLs/limits or apply compensating controls.
 
-**Câu 10.** Sponsor nghỉ việc khi review chưa hoàn tất. Hệ thống cần xử lý gì?
+**Question 10.** The sponsor resigns mid-review. What must the system do?
 
-**Trả lời:** Tìm và chuyển quyền review/grants cho người có trách nhiệm mới, tái xác nhận nhu cầu, xử lý quá hạn hoặc tạm khóa theo rủi ro; không xem im lặng là phê duyệt.
+**Answer:** Locate and transfer review items/grants to a newly accountable person, re-verify business needs, handle overdue items or suspend per risk; never treat silence as approval.
 
-**Câu 11.** Cần những loại KPI nào để biết review có hiệu quả?
+**Question 11.** What kinds of KPIs show whether reviews are effective?
 
-**Trả lời:** Ít nhất phải phân biệt coverage, tỷ lệ item có quyết định hợp lệ, tỷ lệ remediation đã được verified, số quyền mồ côi/tồn dư và thời gian tới khi thu hồi thực tế. Chỉ số lượt nhấn Approve không đủ.
+**Answer:** At minimum, distinguish coverage, valid decision completion rate, verified remediation rate, orphaned/residual access counts, and time to actual revocation. Approve-click counts alone are insufficient.
 
-**Câu 12.** Khi B quay lại hợp tác sau khi toàn bộ quyền đã bị revoke, có nên khôi phục roles cũ?
+**Question 12.** When B returns to collaborate after all rights were revoked, should old roles be restored?
 
-**Trả lời:** Không tự động. Cần kiểm tra quan hệ/hợp đồng mới, danh tính và owner, rồi cấp những quyền tối thiểu theo Joiner hoặc Mover mới được phê duyệt. Tránh phục hồi các quyền từng bị thu hồi.
+**Answer:** Not automatically. Verify the new relationship/contract, identities, and owners, then grant least-privilege access via a fresh approved Joiner or Mover. Avoid restoring previously revoked rights.
 
-## Kết luận
+## Conclusion
 
-**Partner review** biến việc “đối tác vẫn có quyền” thành một quyết định có căn cứ, được rà soát định kỳ và khi xuất hiện sự kiện **Joiner–Mover–Leaver**. Review hiệu quả phải xem xét đồng thời **quan hệ đối tác, con người, workload, quyền trên từng tài nguyên, hợp đồng, thời hạn và trách nhiệm phê duyệt**. **IdP/SSO** cung cấp nền tảng xác thực, **SCIM/JIT** hỗ trợ provisioning, **RBAC/ABAC** giới hạn quyền, còn **audit/reconciliation** cho biết quyết định đã thực sự có hiệu lực hay chưa.
+**Partner review** turns "the partner still has access" into a justified decision reviewed periodically and whenever **Joiner–Mover–Leaver** events arise. Effective reviews evaluate **partner relationships, humans, workloads, per-resource permissions, contracts, expiries, and approval accountabilities** together. **IdP/SSO** provides authentication foundations, **SCIM/JIT** aids provisioning, **RBAC/ABAC** constrains access, while **audits/reconciliation** reveal whether decisions truly took effect.
 
-Một chiến dịch được xem là có giá trị không chỉ vì nhiều người đã hoàn tất biểu mẫu, mà vì tổ chức **giữ đúng quyền còn cần, gỡ quyền thừa, xử lý quyền mồ côi, phát hiện sai lệch và kiểm chứng kết quả tại hệ thống đích**. Đây là cách giảm truy cập tồn dư mà không làm gián đoạn những quan hệ B2B vẫn hợp lệ.
+A campaign is valuable not simply because many people filled out forms, but because the organization **keeps valid needed access, strips excess access, resolves orphan rights, catches drift, and verifies results at target systems**. That reduces residual access without disrupting valid B2B relationships.

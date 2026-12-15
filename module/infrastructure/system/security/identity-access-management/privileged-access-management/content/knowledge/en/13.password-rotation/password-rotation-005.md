@@ -1,355 +1,355 @@
-# Rotation domain administrator
+# Domain Administrator Rotation
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Rotation domain administrator là luân chuyển password của một tài khoản có đặc quyền quản trị miền bằng quy trình kiểm soát được. Trong bài này, môi trường tham chiếu là Active Directory Domain Services (AD DS). Những hệ thống quản lý danh tính khác có mô hình tài khoản, quyền và giao thức riêng; không áp dụng nguyên xi quy trình AD DS cho mọi nền tảng.
+Domain administrator rotation is rotating the password of an account with domain administrative privileges through a controlled process. In this lesson, the reference environment is Active Directory Domain Services (AD DS). Other identity management systems have their own account models, privileges, and protocols; do not apply the AD DS process verbatim to every platform.
 
-Trong hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM), rotation cần duy trì tính nhất quán giữa vault, danh tính tại miền và những thành phần được phép sử dụng tài khoản. Với đặc quyền cấp miền, một sai sót có thể ảnh hưởng nhiều máy chủ, cơ chế quản trị và đường khôi phục, nên phạm vi tác động phải được xác định trước.
+In a Privileged Access Management (PAM) system, rotation must maintain consistency across the vault, the domain identity, and components permitted to use the account. With domain-level privileges, one mistake can impact numerous servers, management mechanisms, and recovery paths, so blast radius must be determined beforehand.
 
-Mục tiêu thực tế gồm:
+Practical goals include:
 
-- Giảm thời gian sử dụng một password đã được chia sẻ, biết hoặc nghi ngờ bị lộ.
-- Không phải tiết lộ plaintext cho người thực hiện nếu connector/broker có thể thay mặt thao tác.
-- Bảo đảm đúng tài khoản được đổi và vault giữ credential được miền chấp nhận.
-- Kiểm chứng việc sử dụng hợp lệ qua các đường quản trị cần thiết.
-- Xử lý dependency, quyền tạm, phiên và token liên quan theo policy.
-- Lưu bằng chứng về người đề nghị, phê duyệt, thực thi, kết quả và phần chưa xác minh.
+- Reducing the window during which a shared, known, or suspected-compromised password remains usable.
+- Avoiding exposing plaintext to operators when connectors or brokers can act on their behalf.
+- Ensuring the right account is changed and the vault holds a credential accepted by the domain.
+- Verifying legitimate usage across necessary administrative paths.
+- Handling dependencies, temporary privileges, sessions, and related tokens per policy.
+- Preserving evidence of requester, approver, executor, outcome, and unverified portions.
 
-Đổi password không tự làm một tài khoản đặc quyền trở thành tài khoản ít quyền. Rotation cần đi cùng kiểm kê quyền, least privilege, JIT/JEA khi phù hợp và hạn chế đường truy cập quản trị.
+Changing a password does not automatically turn a privileged account into a low-privilege account. Rotation must accompany permission inventory, least privilege, JIT/JEA where appropriate, and restricted administrative access paths.
 
-## 2. Xác định đúng đối tượng cần rotation
+## 2. Identifying the Exact Target to Rotate
 
-“Domain administrator” có thể được dùng để chỉ tài khoản Administrator tích hợp của miền, một thành viên của nhóm quản trị miền hoặc một tài khoản có quyền mạnh thông qua cơ chế ủy quyền khác. Cần ghi nhận danh tính và quyền hiệu lực, không suy ra chỉ từ tên đăng nhập.
+"Domain administrator" can refer to the domain's built-in Administrator account, a member of domain admin groups, or an account holding strong privileges via other delegation mechanisms. Record actual identity and effective privileges rather than inferring from login names alone.
 
-| Đối tượng | Điểm cần phân biệt |
+| Object | Distinctions to Make |
 |---|---|
-| Tài khoản Administrator tích hợp của miền | Có thể đã được đổi tên; cần định danh ổn định và đúng miền thay vì chỉ tìm chuỗi `Administrator` |
-| Tài khoản cá nhân có quyền quản trị miền | Nên tách khỏi tài khoản làm việc thường ngày và được quy trách nhiệm theo từng người |
-| Tài khoản dùng chung qua PAM | Cần nối từng phiên với danh tính cá nhân, có policy sử dụng và kiểm soát đồng thời |
-| Tài khoản dịch vụ đang có quyền quản trị miền | Cần kiểm kê dependency và xem có thể giảm quyền; rotation không hợp thức hóa đặc quyền quá mức |
-| Tài khoản quản trị cục bộ của máy thành viên | Không phải cùng một đối tượng với tài khoản miền; có vòng đời và cơ chế quản lý riêng |
-| Tài khoản/credential khôi phục đặc biệt | Có mục đích và workflow riêng; không tự gộp vào password của tài khoản quản trị miền |
+| Built-in domain Administrator account | May have been renamed; requires stable identifier and exact domain rather than searching only for `Administrator` |
+| Personal account with domain admin rights | Should be separated from daily work accounts and accountable per individual |
+| Shared account via PAM | Must link each session to an individual identity, with usage policies and concurrency controls |
+| Service account holding domain admin rights | Requires dependency inventory and evaluation for privilege reduction; rotation does not legitimize excessive privilege |
+| Local admin account on member machines | Not the same object as a domain account; has separate lifecycle and management mechanisms |
+| Special recovery accounts/credentials | Have distinct purposes and workflows; do not merge into domain admin account passwords |
 
-Tài khoản directory thuộc miền được sao chép giữa các domain controller theo cơ chế của AD DS. Không nên thiết kế việc đổi password cùng một tài khoản như một tập password độc lập cần đặt lại lần lượt trên từng domain controller.
+Domain directory accounts replicate across domain controllers via AD DS mechanisms. Do not design password changes for the same account as a set of independent passwords to reset sequentially on each domain controller.
 
-Password của tài khoản quản trị miền cũng khác với vật liệu xác thực Kerberos của miền hoặc credential phục hồi riêng của domain controller. Khi xảy ra xâm nhập, cần đánh giá những thành phần thực sự bị ảnh hưởng; chỉ rotation một tài khoản không thể được coi là khôi phục toàn bộ miền.
+A domain admin account password also differs from domain Kerberos authentication material or domain controller recovery credentials. When compromise occurs, assess which components were truly affected; rotating one account cannot be treated as recovering the entire domain.
 
-### Hồ sơ tài khoản cần có
+### Required Account Profile
 
-Hồ sơ quản lý nên chứa ID/SID hoặc định danh ổn định phù hợp, miền, tên đăng nhập hiện tại, chủ sở hữu, nhóm/ủy quyền hiệu lực, secret ID trong vault, connector, đường xác thực, consumer, đường khôi phục và lịch sử tác vụ. Không ghi giá trị password vào hồ sơ hoặc ticket.
+Management records should include SID/ID or appropriate stable identifier, domain, current login name, owner, effective groups/delegations, vault secret ID, connector, authentication paths, consumers, recovery paths, and task history. Do not record password values in profiles or tickets.
 
-## 3. Kiểm kê dependency và đường truy cập
+## 3. Inventorying Dependencies and Access Paths
 
-Trước rotation có kế hoạch, cần biết tài khoản được dùng ở đâu. Một tài khoản được xem là chỉ phục vụ quản trị có thể thực tế đang chạy service, scheduled task, script hoặc pipeline cũ.
+Before planned rotation, know where the account is used. An account thought to be used solely for administration may actually run services, scheduled tasks, scripts, or legacy pipelines.
 
-| Dependency hoặc đường truy cập | Điều cần kiểm tra |
+| Dependency or Access Path | What to Check |
 |---|---|
-| Broker/session proxy | Cách lấy phiên bản credential mới, profile quyền và hành vi với phiên đang mở |
-| Trạm quản trị hoặc công cụ chuyên dụng | Có lưu password, dùng phiên xác thực cũ hoặc cấu hình đăng nhập tự động không |
-| Windows service hoặc tác vụ nền | Có dùng tài khoản này để chạy không; cấu hình đổi bằng cách nào |
-| Scheduled task/job ít chạy | Khi nào xác thực lại, có kiểm tra đại diện và người chịu trách nhiệm không |
-| Script và CI/CD | Credential có nằm ngoài vault hoặc được inject bằng một danh tính quá rộng không |
-| Hệ thống dự phòng/khôi phục | Có giữ cấu hình cũ và có dùng được khi miền hoặc PAM suy giảm không |
-| Công cụ quản trị bên ngoài PAM | Có đường đăng nhập trực tiếp bằng password từng được biết không |
+| Broker/session proxy | How new credential versions are fetched, permission profiles, and behavior with open sessions |
+| Administrative workstations or dedicated tools | Whether passwords are saved, old auth sessions used, or auto-logon configured |
+| Windows services or background tasks | Whether they run under this account; how configuration is updated |
+| Infrequent scheduled tasks/jobs | When they re-authenticate, whether representative checks and owners exist |
+| Scripts and CI/CD | Whether credentials reside outside the vault or are injected by an overly broad identity |
+| Standby/recovery systems | Whether they hold stale configuration and remain usable when domain or PAM degrades |
+| Administrative tools outside PAM | Whether direct login paths exist using previously known passwords |
 
-Cần kết hợp thông tin chủ hệ thống, cấu hình trong phạm vi được phép và dấu vết xác thực. Log của một ngày không đủ chứng minh không có job chỉ chạy hàng tháng hoặc khi phục hồi.
+Combine input from system owners, authorized configuration inspection, and authentication traces. One day of logs does not prove no job runs only monthly or during recovery.
 
-Nếu phát hiện tài khoản quản trị miền chạy một ứng dụng chỉ cần quyền hẹp, ghi nhận đây là vấn đề quyền quá mức. Với thay đổi có kế hoạch, có thể cần tách dependency sang danh tính ít quyền trước hoặc trong một kế hoạch riêng được kiểm soát. Với nghi ngờ lộ lọt, phải cân đối việc cô lập và khôi phục dịch vụ theo quy trình sự cố, không trì hoãn vô thời hạn chỉ vì dependency khó xử lý.
+If a domain admin account is found running an application needing narrow permissions, record this as an excessive-privilege issue. For planned changes, migrate dependencies to a lower-privilege identity beforehand or under a separate controlled plan. On suspected compromise, balance isolation and service recovery under incident procedures without delaying indefinitely because dependencies are hard to handle.
 
-### Không dùng trạng thái “dịch vụ vẫn chạy” làm bằng chứng
+### Do Not Use "Service Still Running" as Evidence
 
-Một service, phiên quản trị hoặc connection pool có thể tiếp tục hoạt động sau đổi password nhờ trạng thái xác thực đã thiết lập. Nó có thể chỉ lỗi khi tạo phiên mới hoặc khởi động lại. Vì vậy, kế hoạch kiểm chứng phải bao gồm đường xác thực mới phù hợp, không chỉ quan sát tiến trình đang sống.
+A service, administrative session, or connection pool may continue operating after a password change thanks to established authentication state. It may fail only when creating a new session or restarting. Therefore, verification plans must include an appropriate fresh authentication path rather than just observing live processes.
 
-## 4. Thiết kế quyền cho connector rotation
+## 4. Designing Permissions for the Rotation Connector
 
-Connector cần một cơ chế được AD DS cho phép để thay password của tài khoản mục tiêu. Cần phân biệt hai dạng thao tác:
+The connector needs an AD DS-permitted mechanism to change the target account's password. Distinguish two forms of operation:
 
-- **Đổi password với credential hiện tại:** dựa vào khả năng xác thực và quyền thay đổi của chính tài khoản theo giao thức được hỗ trợ.
-- **Đặt lại password bằng danh tính được ủy quyền:** sử dụng một quyền riêng, thường quan trọng khi credential hiện tại không còn hợp lệ hoặc cần reconciliation.
+- **Password change with current credential:** relies on the account's own authentication and change permissions under supported protocols.
+- **Password reset by a delegated identity:** uses a separate permission, often critical when the current credential is no longer valid or reconciliation is needed.
 
-Khả năng sử dụng, yêu cầu quyền và ngữ nghĩa lỗi phụ thuộc connector, policy và tài khoản. Không nên cấp Domain Admin cho mọi connector chỉ để tránh xử lý lỗi quyền.
+Usability, permission requirements, and error semantics depend on the connector, policy, and account. Do not grant Domain Admin to every connector merely to avoid dealing with permission errors.
 
-Quyền đặt lại password một tài khoản quản trị miền bản thân nó là đặc quyền rất mạnh: người nắm quyền có thể kiểm soát credential của tài khoản đó. Dù chỉ nhắm một tài khoản, phải bảo vệ danh tính reset tương xứng với tác động của tài khoản mục tiêu.
+Authority to reset the password of a domain admin account is itself a very powerful privilege: whoever holds it can control that account's credential. Even if scoped to one account, protect the reset identity commensurately with the target account's impact.
 
-| Lớp kiểm soát | Yêu cầu cần xác định |
+| Control Layer | Requirements to Define |
 |---|---|
-| Phạm vi tài khoản | Connector chỉ thao tác những tài khoản đã được onboard và được giao |
-| Phạm vi miền/môi trường | Không dùng danh tính development để thay credential production |
-| Kết nối và giao thức | Dùng đường xác thực/thay password được hỗ trợ và được bảo vệ phù hợp; xác minh đúng đích |
-| Policy và phê duyệt | Người gọi không thể tự chọn một tài khoản bất kỳ rồi yêu cầu reset |
-| Cấu hình connector | Hạn chế quyền sửa endpoint, domain mapping, plugin hoặc mã thực thi |
-| Vòng đời danh tính thực thi | Có chủ sở hữu, bảo vệ credential, rotation và cách khôi phục riêng |
+| Account scope | Connector operates only on onboarded and assigned accounts |
+| Domain/environment scope | Do not use development identities to change production credentials |
+| Connection and protocol | Use supported and properly protected auth/password-change paths; verify exact target |
+| Policy and approval | Callers cannot arbitrarily pick any account and request a reset |
+| Connector configuration | Restrict permissions to edit endpoints, domain mappings, plugins, or executable code |
+| Execution identity lifecycle | Has its own owner, credential protection, rotation, and recovery method |
 
-Những cơ chế bảo vệ tài khoản/nhóm quản trị trong AD DS có thể làm việc ủy quyền thông thường không hoạt động như với tài khoản khác. Cần kiểm tra quyền hiệu lực và các cơ chế bảo vệ liên quan; không mở rộng ACL hoặc vô hiệu bảo vệ hàng loạt chỉ để tác vụ rotation chạy được.
+Protection mechanisms on administrative accounts/groups in AD DS can prevent ordinary delegation from working as on standard accounts. Inspect effective permissions and relevant protection mechanisms; do not widen ACLs or disable protections en masse just to make rotation tasks run.
 
-Với tài khoản quản trị mạnh, cần bảo vệ cả máy chạy connector, pipeline triển khai, quyền runtime và những người có thể thay code. Không có quyền đọc password qua API vault chưa có nghĩa không thể quan sát hoặc lạm dụng credential tại thành phần đang sử dụng nó.
+For powerful admin accounts, protect the connector host, deployment pipelines, runtime permissions, and anyone able to modify code. Lacking vault API read access does not preclude observing or abusing credentials inside components actively using them.
 
-## 5. Chọn điều kiện và thời điểm thực hiện
+## 5. Choosing Preconditions and Execution Timing
 
-Rotation có thể xuất phát từ lịch policy, sau sử dụng nhạy cảm, thay đổi nhân sự, quy trình khẩn cấp hoặc nghi ngờ lộ credential. Không có một chu kỳ thời gian chung trong bài này; chu kỳ cần phù hợp mức rủi ro, loại tài khoản và khả năng thực thi của tổ chức.
+Rotation may arise from policy schedules, post-sensitive-use triggers, personnel changes, emergency processes, or suspected credential exposure. This lesson prescribes no universal time cadence; cadences must fit organizational risk, account type, and execution capacity.
 
-Đối với rotation có kế hoạch, cần xác nhận:
+For planned rotation, confirm:
 
-1. Đúng tài khoản, đúng miền, quyền và mapping đã được kiểm chứng.
-2. Có người chịu trách nhiệm nghiệp vụ/hạ tầng và điều kiện phê duyệt theo phạm vi.
-3. Domain controller cần thiết, kết nối và trạng thái directory sẵn sàng cho thay đổi.
-4. Chính sách password áp dụng cho tài khoản và khả năng connector sinh/gửi password tương thích.
-5. Consumer, phiên và job đã được kiểm kê; cửa sổ tác động và cách kiểm chứng rõ ràng.
-6. Không có rotation/reconciliation khác đang thay cùng tài khoản.
-7. Có kế hoạch đối soát, khôi phục và đường khẩn cấp khả thi.
-8. Có nơi lưu bằng chứng, cảnh báo và khả năng theo dõi phần chưa hoàn tất.
+1. Exact account, exact domain, privileges, and verified mapping.
+2. Business/infrastructure owner and approvals within scope.
+3. Needed domain controllers, connectivity, and directory state ready for changes.
+4. Password policies applying to the account and connector compatibility in generating/submitting passwords.
+5. Consumers, sessions, and jobs inventoried; clear impact window and verification method.
+6. No other rotation/reconciliation currently modifying the same account.
+7. Feasible reconciliation, recovery plan, and emergency path.
+8. Evidence storage, alerting, and tracking for incomplete portions.
 
-Password mới cần được sinh bằng cơ chế ngẫu nhiên phù hợp và đáp ứng policy có hiệu lực của tài khoản. Không tự đặt một độ dài hoặc bộ ký tự rồi giả định mọi miền và connector đều chấp nhận. Những ràng buộc về lịch sử, tuổi password, chính sách riêng và giao thức phải được kiểm tra trong thiết kế tích hợp.
+New passwords must be generated by an appropriate random mechanism and satisfy the account's effective policy. Do not pick an arbitrary length or character set and assume every domain and connector accepts it. History, password age, fine-grained policies, and protocol constraints must be verified in integration design.
 
-Nếu password bị nghi lộ, mục tiêu ưu tiên có thể là ngăn sử dụng trái phép và xử lý quyền đang sống. Kế hoạch sự cố cần xác định các bước đó cùng việc bảo toàn bằng chứng; không chỉ chạy rotation theo lịch thông thường rồi báo xong.
+If a password is suspected compromised, priority objectives may be blocking unauthorized use and handling live privileges. Incident plans must define these steps along with evidence preservation; do not simply run routine scheduled rotation and report done.
 
-## 6. Workflow rotation có kiểm soát
+## 6. Controlled Rotation Workflow
 
 ```mermaid
 sequenceDiagram
-    participant O as Người hoặc bộ điều phối
+    participant O as Operator or orchestrator
     participant P as PAM / policy
     participant V as Vault
     participant C as Connector
     participant D as AD DS
     participant U as Broker / consumer
-    O->>P: Yêu cầu rotation đúng tài khoản
-    P->>P: Xác minh quyền, phê duyệt và dependency
-    P->>V: Ghi tác vụ và revision dự kiến
-    P->>C: Thực hiện thay đổi trong phạm vi
-    C->>D: Đổi hoặc reset password theo cơ chế được phép
-    D-->>C: Kết quả hoặc trạng thái chưa xác định
-    C-->>P: Báo cáo tác vụ
-    P->>V: Đồng bộ phiên bản theo workflow hỗ trợ
-    C->>D: Xác minh xác thực mới và trạng thái liên quan
-    P->>U: Cấp phiên bản mới / cập nhật consumer
-    U-->>P: Kết quả kiểm chứng
-    P->>P: Đối soát, xử lý phần cũ và ghi bằng chứng
+    O->>P: Request rotation for exact account
+    P->>P: Verify permissions, approvals, and dependencies
+    P->>V: Record task and expected revision
+    P->>C: Execute change within scope
+    C->>D: Change or reset password per permitted mechanism
+    D-->>C: Outcome or indeterminate state
+    C-->>P: Report task
+    P->>V: Sync version per supported workflow
+    C->>D: Verify fresh authentication and related state
+    P->>U: Issue new version / update consumers
+    U-->>P: Verification outcome
+    P->>P: Reconcile, handle old state, and record evidence
 ```
 
-Đây là luồng logic, không quy định mọi sản phẩm phải ghi vault sau khi đổi ở AD DS. Một số thiết kế có thể lưu phiên bản chờ trước khi thay đổi. Điều bắt buộc là biết credential nào có thể đang có hiệu lực tại mỗi mốc và không cấp một phiên bản chưa được kiểm chứng cho consumer.
+This is a logical flow; it does not require every product to write to the vault after changing AD DS. Some designs store a pending version before making the change. What is mandatory is knowing which credential may be valid at each milestone and never issuing an unverified version to consumers.
 
-### Những cổng thực thi quan trọng
+### Critical Execution Gates
 
-- **Định danh:** dùng ID ổn định và domain mapping đã quản trị; không tin tên hiển thị hoặc hostname tùy ý từ requester.
-- **Điều phối:** định danh tác vụ và kiểm soát xung đột trên cùng tài khoản thực, kể cả khi nhiều secret ID trỏ đến nó.
-- **Thay đổi:** chỉ thực hiện bằng connector được ủy quyền, trên đường được bảo vệ và đúng mục tiêu.
-- **Đồng bộ:** cập nhật vault có kiểm soát revision hoặc cơ chế tương đương để tránh ghi đè tác vụ mới hơn.
-- **Xác minh:** kiểm tra việc xác thực mới tại đúng đích và khả năng vận hành liên quan.
-- **Kết thúc:** không đóng tác vụ khi còn kết quả chưa xác định, consumer chưa được cập nhật hoặc quyền còn phải xử lý.
+- **Identification:** use stable IDs and managed domain mappings; do not trust arbitrary display names or hostnames from requesters.
+- **Coordination:** task identifiers and conflict control on the same real account, even when multiple secret IDs point to it.
+- **Mutation:** execute only via authorized connectors, over protected paths, against the exact target.
+- **Synchronization:** update vault with revision checks or equivalent controls to avoid overwriting newer tasks.
+- **Verification:** check fresh authentication at the right target and relevant operational capability.
+- **Closure:** do not close the task while indeterminate results, un-updated consumers, or privileges remain to be handled.
 
-Không cần trả password cho người phê duyệt hoặc người vận hành để họ biết rotation đã thành công. Connector và broker có thể cung cấp kết quả xác minh cùng tham chiếu bằng chứng mà không xuất plaintext.
+There is no need to return the password to approvers or operators for them to know rotation succeeded. Connectors and brokers can provide verification results and evidence references without outputting plaintext.
 
-## 7. Domain controller và replication
+## 7. Domain Controllers and Replication
 
-Một thay đổi password được tiếp nhận qua domain controller phù hợp rồi được lan truyền theo cơ chế của AD DS. Đây là một yếu tố vận hành phải đưa vào xác minh, đặc biệt khi có nhiều site, kết nối suy giảm hoặc lỗi replication.
+A password change is accepted via an appropriate domain controller and propagated via AD DS mechanisms. This is an operational factor that must enter verification, especially across multiple sites, degraded links, or replication failures.
 
-Cần phân biệt:
+Distinguish:
 
-| Mốc | Điều có thể kết luận |
+| Milestone | What Can Be Concluded |
 |---|---|
-| Một domain controller tiếp nhận thay đổi | Có bằng chứng thao tác được chấp nhận tại điểm đó theo giao thức |
-| Xác thực mới thành công qua một đường kiểm tra | Credential được chấp nhận trên đường đó tại thời điểm kiểm tra |
-| Những đường quản trị/consumer đã được kiểm chứng | Các đường đã thử có thể dùng cơ chế mới theo kết quả ghi nhận |
-| Trạng thái replication và các dependency đạt tiêu chí | Có cơ sở đóng phần kiểm chứng trong phạm vi đã xác định |
+| One domain controller accepts the change | Evidence exists that the operation was accepted at that point per protocol |
+| Fresh authentication succeeds over one test path | Credential is accepted on that path at the time of testing |
+| Administrative/consumer paths verified | Tested paths can use the new credential per recorded results |
+| Replication state and dependencies meet criteria | Basis exists to close verification within defined scope |
 
-Không nên đánh đồng một lần đăng nhập thành công với việc mọi domain controller và mọi consumer đã hội tụ. Cơ chế chọn DC, chuyển tiếp xác thực, cache và replication có thể làm kết quả khác với giả định của người kiểm tra.
+Do not equate a single successful login with convergence across all domain controllers and consumers. DC locator mechanisms, authentication forwarding, caching, and replication can make actual results differ from tester assumptions.
 
-Vai trò PDC emulator có ý nghĩa trong một số hành vi password/xác thực của AD DS, nhưng không phải một bảo đảm rằng toàn bộ miền lập tức có trạng thái giống nhau hoặc rằng mọi kiểm tra chỉ cần thực hiện qua một endpoint. Thiết kế cần dựa vào đường thực tế mà connector và consumer sử dụng.
+The PDC emulator role plays a part in certain AD DS password/authentication behaviors, yet it is not a guarantee that the whole domain instantaneously shares identical state or that every check need only hit one endpoint. Design must rely on actual paths used by connectors and consumers.
 
-Không cố “đồng bộ” bằng cách reset liên tiếp cùng tài khoản trên từng DC như những tài khoản độc lập. Khi có bất thường replication, cần xử lý nguyên nhân hạ tầng theo quy trình, giới hạn retry và giữ trạng thái chưa xác minh ở những phần chưa đủ bằng chứng.
+Do not try to "sync" by resetting the same account sequentially across every DC as if they were independent accounts. When replication anomalies occur, resolve infrastructure causes per procedure, limit retries, and keep unverified status where evidence is lacking.
 
-Với domain controller chỉ đọc hoặc cấu hình cache đặc thù, phải xem chính sách và khả năng của đường xác thực liên quan; không cố phân phối credential quản trị mạnh tới một vị trí chỉ để phép thử thuận tiện hơn.
+For read-only domain controllers or specialized cache configurations, review policies and capabilities of related authentication paths; do not push powerful admin credentials to a location merely to make testing more convenient.
 
-## 8. Verification sau đổi password
+## 8. Post-Change Verification
 
-Verification cần tạo bằng chứng về credential mới mà không dùng một phiên đã xác thực từ trước để kết luận. Cách kiểm tra phải phù hợp policy và giao thức của tài khoản; không vô hiệu hóa cơ chế bảo vệ chỉ để một phương pháp kiểm tra cũ hoạt động.
+Verification must produce evidence of the new credential without relying on a previously authenticated session. Testing methods must align with the account's policy and protocols; do not disable protections just to make an old test method work.
 
-Một kế hoạch verification có thể gồm:
+A verification plan may include:
 
-1. Xác nhận tác vụ thay đổi có kết quả rõ hoặc đã được đối soát qua cơ chế hỗ trợ.
-2. Tạo một ngữ cảnh xác thực mới bằng credential được quản lý trên đúng miền/tài khoản, qua đường được phép.
-3. Ghi endpoint/DC hoặc thông tin đường xác thực có thể quan sát được, thời điểm và kết quả.
-4. Kiểm tra một hành động quản trị tối thiểu, vô hại, trong phạm vi được phép nếu cần chứng minh đường sử dụng; không thực hiện tác vụ phá hủy để thử quyền.
-5. Kiểm chứng broker, công cụ quản trị và những consumer có liên quan sau khi nhận bản mới.
-6. Đánh giá trạng thái replication và các đường quan trọng theo tiêu chí đã chốt.
+1. Confirming the change task has a clear outcome or was reconciled via supported mechanisms.
+2. Establishing a fresh authentication context using the managed credential on the exact domain/account, over an authorized path.
+3. Recording observable endpoint/DC or authentication path details, timestamp, and outcome.
+4. Checking a minimal, harmless administrative action within authorized scope if needed to prove usability; do not run destructive tasks to test permissions.
+5. Verifying brokers, admin tools, and relevant consumers after receiving the new version.
+6. Assessing replication state and critical paths against finalized criteria.
 
-Xác thực thành công chỉ chứng minh được một phần: nó không tự chứng minh mọi quyền quản trị đã đúng, mọi job đã cập nhật hoặc password cũ không còn được chấp nhận ở mọi ngữ cảnh. Báo cáo phải giữ rõ những giới hạn này.
+Successful authentication proves only part of the picture: it does not prove all admin rights are right, all jobs updated, or the old password is no longer accepted in every context. Reports must preserve these boundaries.
 
-### Giới hạn việc thử password cũ
+### Limiting Old-Password Testing
 
-Không lặp thử password cũ trên mọi DC hoặc công cụ để tìm một kết quả từ chối. Những lần thử có thể gây cảnh báo, ảnh hưởng bộ đếm thất bại hoặc khóa tài khoản theo cấu hình, đồng thời làm tăng số nơi xử lý credential.
+Do not repeatedly test the old password across all DCs or tools looking for a rejection. Such attempts can trigger alerts, increment bad-password counters or lock out the account per configuration, and increase the number of places handling the credential.
 
-Nếu policy yêu cầu kiểm chứng bản cũ đã không còn sử dụng được, cần phương pháp, số lần, thời điểm và đường kiểm tra được cho phép. Diễn giải kết quả theo giao thức, replication và hành vi chuyển đổi của hệ thống; không áp đặt một giả định chung rằng mọi nơi phải từ chối đồng thời ngay sau thao tác.
+If policy requires verifying the old value is no longer usable, define permitted methods, attempt limits, timing, and test paths. Interpret results according to protocol, replication, and system transition behavior; do not impose a blanket assumption that everywhere must reject simultaneously immediately after the operation.
 
-### Tránh làm lộ credential trong lúc kiểm tra
+### Avoiding Credential Exposure During Testing
 
-Không đưa password vào ticket, lệnh được ghi lịch sử, tham số tiến trình, URL hoặc log chẩn đoán. Nếu có ghi phiên bảo trì, cần kiểm tra bước xác thực không vô tình đưa credential vào bằng chứng. Người xác nhận kết quả có thể đọc trạng thái và tham chiếu kiểm tra mà không cần thấy password.
+Do not put passwords into tickets, history-logged commands, process arguments, URLs, or diagnostic logs. If recording maintenance sessions, verify authentication steps do not inadvertently capture credentials in evidence. Result reviewers can read status and test references without seeing the password.
 
-## 9. Phiên, Kerberos ticket và quyền còn tồn tại
+## 9. Remaining Sessions, Kerberos Tickets, and Privileges
 
-Rotation password không phải cơ chế thu hồi toàn bộ hoạt động đã xác thực. Trong AD DS, cần quan tâm cả phiên đăng nhập, kết nối quản trị, ngữ cảnh xác thực và Kerberos ticket đã được cấp.
+Password rotation is not a mechanism for revoking all already-authenticated activity. In AD DS, consider login sessions, administrative connections, authentication contexts, and issued Kerberos tickets.
 
-Một tài khoản có thể đã thiết lập phiên trước khi đổi password. Những phiên hoặc ticket đó không nên được coi là đã vô hiệu chỉ vì vault đã chuyển sang phiên bản mới. Hiệu lực còn lại phụ thuộc giao thức, thời hạn, trạng thái phiên và cơ chế của tài nguyên.
+An account may have established sessions before the password changed. Those sessions or tickets should not be considered invalidated merely because the vault switched to a new version. Remaining validity depends on protocol, lifetimes, session state, and resource mechanisms.
 
-| Đối tượng còn tồn tại | Điều cần đánh giá |
+| Persisting Object | What to Evaluate |
 |---|---|
-| Phiên qua PAM proxy | Proxy có thực sự đóng kết nối khi check-in/thu hồi không? |
-| Phiên trực tiếp ngoài PAM | Có được phát hiện, xác định chủ thể và xử lý theo quy trình không? |
-| Kerberos ticket đã cấp | Thời hạn, khả năng tiếp tục sử dụng và biện pháp xử lý trong kịch bản cụ thể |
-| Phiên công cụ hoặc ứng dụng | Có đang giữ trạng thái xác thực cũ hoặc dùng lại kết nối không? |
-| Quyền JIT | Nhóm/role đã gỡ nhưng phiên/token có còn quyền đã nhận trước đó không? |
-| Đường truy cập mới do tài khoản tạo | Có user, key, tác vụ hoặc thay đổi policy ngoài mong muốn không? |
+| Sessions via PAM proxy | Does the proxy actually close connections upon check-in/revocation? |
+| Direct sessions outside PAM | Are they detected, attributed to a subject, and handled per procedure? |
+| Issued Kerberos tickets | Lifetimes, continued usability, and mitigation measures in specific scenarios |
+| Tool or application sessions | Are they holding old auth state or reusing connections? |
+| JIT privileges | Groups/roles removed, yet do sessions/tokens still hold prior privileges? |
+| New access paths created by account | Any unexpected users, keys, scheduled tasks, or policy changes? |
 
-Với rotation định kỳ, policy có thể cho phép một số phiên hợp lệ kết thúc theo kế hoạch. Với nghi ngờ xâm nhập, có thể cần chặn cấp mới, đóng phiên, xử lý endpoint và kiểm tra những thay đổi đã xảy ra. Hành vi phải được xác định trước và thực thi ở nơi có khả năng dừng quyền thật.
+For periodic rotation, policy may allow some legitimate sessions to end as scheduled. On suspected compromise, blocking new issuances, closing sessions, addressing endpoints, and inspecting occurred changes may be needed. Behavior must be predefined and enforced where authority actually exists to stop access.
 
-Không dùng việc rotation một tài khoản quản trị miền để kết luận mọi vật liệu xác thực của miền đã được thay đổi. Nếu sự cố có dấu hiệu ảnh hưởng sâu hơn đến directory, khóa hoặc cơ chế cấp ticket, cần phạm vi điều tra/khôi phục tương ứng theo quy trình sự cố riêng.
+Do not use rotating one domain admin account to conclude all domain authentication material has been changed. If an incident shows deeper impact to the directory, keys, or ticket-issuing mechanisms, scope investigation/recovery under separate incident procedures.
 
-## 10. Timeout, lỗi một phần và reconciliation
+## 10. Timeouts, Partial Failures, and Reconciliation
 
-Rotation đi qua ít nhất vault, connector và AD DS; các phía không tự có giao dịch nguyên tử chung. Tác vụ có thể mất phản hồi sau khi password đã được đổi tại miền.
+Rotation traverses at least the vault, connector, and AD DS; parties do not share an automatic atomic transaction. Tasks can lose response after the password has already changed in the domain.
 
-| Điểm lỗi | Trạng thái có thể xảy ra | Cách xử lý cần thiết kế |
+| Failure Point | Possible State | Handling to Design |
 |---|---|---|
-| Chưa gửi yêu cầu thay đổi | Chưa có bằng chứng credential ở miền bị đổi | Dừng, ghi nguyên nhân và dọn phần chuẩn bị |
-| Miền từ chối thay đổi | Password/policy/quyền hoặc trạng thái có thể không đáp ứng | Phân loại lỗi; không công bố bản chưa được chấp nhận |
-| Timeout sau khi gửi | Miền có thể đã đổi hoặc chưa đổi | Giữ kết quả chưa xác định, đối soát trước khi retry |
-| Miền đã đổi, vault chưa cập nhật | Broker/consumer có thể tiếp tục lấy bản cũ | Khôi phục nhất quán qua workflow được bảo vệ |
-| Vault có revision mới hơn dự kiến | Có tác vụ khác hoặc thay đổi ngoài luồng | Không ghi đè mù quáng; kiểm tra trạng thái và quyền điều phối |
-| Vault và miền khớp, consumer lỗi | Cấu hình/cache/đường xác thực consumer có thể chưa đúng | Giữ hạng mục consumer chưa hoàn tất và khắc phục |
-| Không thể xác minh ở một đường quan trọng | Chưa đủ bằng chứng kết thúc toàn bộ | Báo phạm vi đã xác minh và phần còn chờ |
+| Change request not yet sent | No evidence domain credential changed | Stop, record cause, and clean up staged data |
+| Domain rejects change | Password/policy/privileges or state unmet | Classify error; do not publish unaccepted version |
+| Timeout after sending | Domain may or may not have changed | Keep indeterminate outcome, reconcile before retry |
+| Domain changed, vault not updated | Broker/consumers may continue fetching old value | Restore consistency via protected workflow |
+| Vault has newer revision than expected | Another task or out-of-band change occurred | Do not overwrite blindly; check state and coordination authority |
+| Vault and domain match, consumer fails | Consumer config/cache/auth path may be wrong | Keep consumer item incomplete and remediate |
+| Cannot verify on a critical path | Insufficient evidence to close overall | Report verified scope and pending items |
 
-Retry không được tạo một password khác trong mỗi vòng rồi mất dấu bản đang hiệu lực. Cần task ID, trạng thái và ngữ nghĩa xử lý lặp phù hợp connector. Một distributed lock của bộ điều phối cũng không tự ngăn một runner cũ tiếp tục thao tác ở đích sau khi nó mất lease; giới hạn này phải được xử lý trong thiết kế thực thi.
+Retries must not generate a different password on each loop and lose track of the effective version. Task IDs, state, and retry semantics matching the connector are required. An orchestrator's distributed lock also does not automatically stop a stale runner from operating on the target after losing its lease; this limit must be addressed in execution design.
 
-### Khi cần reconciliation
+### When Reconciliation Is Needed
 
-Nếu credential trong vault không còn dùng được hoặc kết quả thay đổi không thể khôi phục theo đường bình thường, có thể cần reconciliation bằng quyền đặt lại độc lập được ủy quyền. Trước khi reset tiếp, phải loại trừ sai mapping, lỗi mạng, trạng thái khóa và replication chưa đủ rõ.
+If the vault credential no longer works or change outcomes cannot recover via normal paths, reconciliation via an independent authorized reset privilege may be needed. Before resetting further, rule out wrong mapping, network errors, lockout states, and unclear replication.
 
-Reconciliation thường không phải đọc password hiện tại từ AD DS. Nó có thể thiết lập một credential mới rồi đưa vault, miền và consumer về trạng thái nhất quán theo khả năng sản phẩm.
+Reconciliation usually does not mean reading the current password from AD DS. It may establish a new credential and bring vault, domain, and consumers back to consistency per product capabilities.
 
-Quyền reconciliation cho tài khoản quản trị miền phải được bảo vệ như đặc quyền có khả năng kiểm soát tài khoản đó. Không dùng một tài khoản reset toàn quyền không được kiểm kê làm cách sửa nhanh cho mọi lỗi rotation.
+Reconciliation authority for domain admin accounts must be protected like a privilege capable of controlling those accounts. Do not use an uninventoried full-privilege reset account as a quick fix for all rotation failures.
 
-## 11. Kế hoạch khôi phục và đường khẩn cấp
+## 11. Recovery Plans and Emergency Paths
 
-Runbook phải có người quyết định dừng, người thực hiện khôi phục, nguồn quyền hợp lệ và cách xác minh kết quả. Không chờ mất quyền quản trị mới tìm nơi giữ credential khẩn cấp.
+Runbooks must specify who decides to halt, who executes recovery, valid privilege sources, and how to verify results. Do not wait until administrative access is lost to look for where emergency credentials are kept.
 
-Cần phân biệt:
+Distinguish:
 
-1. **Chưa đổi tại miền:** có thể dừng tác vụ và giữ trạng thái cũ nếu vẫn an toàn, hợp lệ và được xác minh.
-2. **Đã đổi tại miền:** quay lại cấu hình vault/consumer cũ chưa chắc khôi phục được xác thực.
-3. **Chưa biết kết quả:** không coi thao tác rollback đã gửi là bằng chứng đã khôi phục.
+1. **Unchanged in domain:** task can stop and retain old state if still safe, valid, and verified.
+2. **Changed in domain:** reverting vault/consumer config may not restore authentication.
+3. **Unknown outcome:** do not treat a submitted rollback action as proof of recovery.
 
-Khôi phục có thể cần đặt một password mới khác và đồng bộ lại, thay vì dùng lại password cũ. Policy lịch sử, tình trạng lộ lọt hoặc cơ chế connector có thể khiến quay lại bản cũ không phù hợp.
+Recovery may require setting a different new password and re-syncing rather than reusing the old password. History policies, exposure status, or connector mechanisms may make reverting to the old value unsuitable.
 
-### Tránh phụ thuộc vòng
+### Avoiding Circular Dependencies
 
-Nếu PAM đăng nhập quản trị bằng chính tài khoản đang rotation, connector dùng credential đó và đường khẩn cấp cũng chỉ truy cập được sau khi xác thực qua cùng miền, một lỗi có thể làm mất cả đường xử lý thông thường lẫn đường phục hồi.
+If PAM performs administrative logins using the very account being rotated, the connector uses that credential, and the emergency path is accessible only after authenticating through the same domain, one failure can break both normal operations and recovery paths.
 
-Cần phân tích những phụ thuộc này và thiết kế đường cứu hộ phù hợp: danh tính được bảo vệ, khả năng truy cập khi thành phần cần thiết lỗi, phạm vi tối thiểu khả thi, điều kiện nhiều bên tham gia khi được quy định và bằng chứng sử dụng.
+Analyze these dependencies and design suitable rescue paths: protected identities, accessibility when required components fail, minimal feasible scope, multi-party conditions where mandated, and usage evidence.
 
-Không giữ một password quản trị miền dùng chung trong tài liệu để “phòng khi cần”. Không tự động chuyển broker/consumer sang tài khoản toàn quyền dự phòng khi rotation lỗi. Đường break-glass phải là một cơ chế được quản trị, có thông báo và đối soát sau sử dụng.
+Do not keep a shared domain admin password in documentation "just in case." Do not automatically fail over brokers/consumers to a full-privilege backup account when rotation fails. Break-glass paths must be governed mechanisms with notifications and post-use reconciliation.
 
-Nếu kịch bản khẩn cấp cho phép người được ủy quyền nhận credential, cần ghi nhận đó là một đường tiết lộ riêng, có quyền và xử lý sau dùng tương ứng. Quyền mở phiên qua broker không mặc nhiên cho phép xem password.
+If an emergency scenario permits authorized personnel to receive the credential, record it as a separate disclosure path with corresponding authorization and post-use handling. Permission to open a broker session does not imply permission to view passwords.
 
-## 12. Bằng chứng, trạng thái nghiệm thu và giám sát
+## 12. Evidence, Acceptance States, and Monitoring
 
-Một sự kiện “password changed” không đủ để chứng minh rotation đã hoàn thành trong phạm vi vận hành. Cần nối quyết định, thao tác miền, phiên bản vault, verification và consumer.
+A "password changed" event alone does not prove rotation completed operationally. Correlate decision, domain operation, vault version, verification, and consumers.
 
-| Nhóm bằng chứng | Nội dung cần cân nhắc |
+| Evidence Group | Content to Consider |
 |---|---|
-| Định danh | Tài khoản/ID ổn định, miền, secret ID, tài nguyên và mapping liên quan |
-| Quyết định | Lý do rotation, chủ thể đề nghị/phê duyệt, policy và cửa sổ thay đổi |
-| Thực thi | Task ID, connector, danh tính thực thi, thời điểm gửi và kết quả/timeout |
-| Đồng bộ | Revision/phiên bản vault, trạng thái chờ hoặc đã công bố, lỗi xung đột |
-| Verification | Đường xác thực/endpoint quan sát được, thời điểm, ngữ cảnh mới và kết quả |
-| Consumer | Thành phần đã cập nhật, phép kiểm chứng chức năng và hạng mục còn mở |
-| Thu hồi/khôi phục | Phiên/quyền xử lý, reconciliation hoặc break-glass và kết quả xác nhận |
+| Identity | Account/stable ID, domain, secret ID, resources, and related mappings |
+| Decision | Rotation reason, requester/approver, policy, and change window |
+| Execution | Task ID, connector, executing identity, send timestamp, and result/timeout |
+| Synchronization | Vault revision/version, pending or published state, conflict errors |
+| Verification | Observable auth path/endpoint, timestamp, fresh context, and outcome |
+| Consumer | Updated components, functional checks, and open items |
+| Revocation/recovery | Session/privilege handling, reconciliation or break-glass, and confirmation results |
 
-Không ghi password cũ/mới, token đầy đủ hoặc credential connector vào log. Metadata, tài khoản quản trị và bản ghi phiên cũng có thể nhạy cảm nên cần quyền đọc, tính toàn vẹn và lưu giữ phù hợp.
+Do not log old/new passwords, full tokens, or connector credentials. Metadata, admin accounts, and session records can also be sensitive and require appropriate read permissions, integrity, and retention.
 
-Có thể tách kết quả thành những mốc rõ:
+Outcomes can be separated into clear milestones:
 
-- Thao tác thay đổi đã được xác nhận tại directory.
-- Credential trong vault đã được kiểm chứng qua đường xác thực mới.
-- Các đường quản trị và consumer trong phạm vi đã được kiểm chứng.
-- Phiên/quyền tồn dư đã được xử lý theo policy hoặc có ngoại lệ rõ.
-- Các hạng mục chưa xác minh, lỗi hoặc điều tra còn mở đã có người chịu trách nhiệm.
+- Change operation confirmed at directory.
+- Vault credential verified via fresh authentication path.
+- In-scope administrative paths and consumers verified.
+- Residual sessions/privileges handled per policy or covered by clear exceptions.
+- Unverified items, errors, or open investigations assigned accountable owners.
 
-Những mốc này là mô hình báo cáo, không phải schema trạng thái bắt buộc. Không báo “hoàn tất toàn bộ” khi một job hoặc đường quản trị quan trọng chưa được kiểm tra.
+These milestones are a reporting model, not a mandatory state schema. Do not report "fully complete" when a critical job or administrative path remains untested.
 
-Giám sát nên phát hiện lỗi xác thực tăng, rotation quá hạn, tác vụ chưa xác định, thay đổi password ngoài PAM, consumer lệch phiên bản và sử dụng tài khoản qua đường không dự kiến. Các dấu hiệu cần được phân loại; tăng lỗi đăng nhập có thể do mạng hoặc policy, không luôn là lý do reset tiếp.
+Monitoring should detect rising authentication errors, overdue rotations, indeterminate tasks, password changes outside PAM, consumer version drift, and account usage over unexpected paths. Signals must be classified; rising logon errors may stem from network or policy, not always a reason to reset again.
 
-## 13. Tình huống minh họa
+## 13. Illustrative Scenario
 
-Một tổ chức dùng tài khoản `adm_ops_prod` có quyền quản trị miền cho các tác vụ được phê duyệt qua broker. Vault đang có revision `rev-27`. Trong kiểm kê, đội vận hành còn phát hiện một scheduled task cũ dùng cùng tài khoản và một công cụ quản trị tại site dự phòng.
+An organization uses account `adm_ops_prod` with domain admin rights for tasks approved via a broker. The vault holds revision `rev-27`. During inventory, operations also discovers a legacy scheduled task using the same account and an admin tool at a standby site.
 
-### Chuẩn bị
+### Preparation
 
-Chủ tài nguyên xác nhận mục đích từng dependency. Scheduled task được đánh giá để chuyển sang danh tính có quyền hẹp hơn theo kế hoạch; nếu chưa chuyển xong, ảnh hưởng và cách cập nhật phải có người chịu trách nhiệm. Connector và danh tính rotation được kiểm tra phạm vi, quyền hiệu lực và đường khôi phục.
+Resource owners confirm the purpose of each dependency. The scheduled task is evaluated for planned migration to a narrower-privilege identity; if not yet migrated, impacts and update methods must have accountable owners. The connector and rotation identity are checked for scope, effective privileges, and recovery paths.
 
-Nhóm thống nhất tiêu chí xác minh: credential mới được chấp nhận qua đường connector, broker mở được ngữ cảnh xác thực mới, công cụ ở site dự phòng được kiểm tra, những dependency còn trong phạm vi được cập nhật và các phiên cần kết thúc được xác nhận.
+The team agrees on verification criteria: new credential accepted via connector path, broker opens a fresh authentication context, standby-site tool checked, in-scope dependencies updated, and sessions requiring closure confirmed.
 
-### Lỗi xảy ra giữa tác vụ
+### Failure Mid-Task
 
-Connector gửi yêu cầu đổi password rồi timeout. Broker chưa nhận phiên bản mới và một lần mở phiên mới thất bại. Một phiên đã chạy trước đó vẫn còn hoạt động.
+The connector sends the password change request and times out. The broker has not received the new version, and an attempt to open a new session fails. A previously running session remains active.
 
-Cách xử lý phù hợp là:
+Appropriate handling is:
 
-1. Ghi kết quả thay đổi chưa xác định, không kết luận miền chưa đổi.
-2. Ngăn một tác vụ khác đổi cùng tài khoản trong phạm vi điều phối.
-3. Kiểm tra mapping, kết nối, trạng thái tài khoản, bằng chứng connector và directory qua cơ chế được hỗ trợ.
-4. Khôi phục trạng thái vault–miền theo workflow sản phẩm; nếu cần, dùng reconciliation được ủy quyền thay vì đoán password.
-5. Xác minh đăng nhập mới và cập nhật broker/dependency theo kế hoạch.
-6. Kiểm tra site dự phòng và trạng thái replication liên quan; giữ phần chưa xác minh nếu kết nối site đang lỗi.
-7. Xử lý phiên còn sống theo policy, lưu bằng chứng và điều tra nguyên nhân timeout.
+1. Record an indeterminate change outcome; do not conclude the domain remained unchanged.
+2. Prevent another task from modifying the same account within coordination scope.
+3. Inspect mappings, connectivity, account state, connector evidence, and directory via supported mechanisms.
+4. Restore vault-domain state via product workflow; if needed, use authorized reconciliation rather than guessing passwords.
+5. Verify fresh login and update broker/dependencies per plan.
+6. Check the standby site and related replication state; keep unverified status if site connectivity is down.
+7. Handle live sessions per policy, preserve evidence, and investigate the timeout root cause.
 
-Phiên cũ vẫn chạy không chứng minh password trong vault còn đúng. Việc broker đã mở được phiên mới ở một đường cũng chưa đủ chứng minh site dự phòng đã sẵn sàng.
+The old session still running does not prove the vault password is still right. The broker successfully opening a new session on one path also does not prove the standby site is ready.
 
-### Báo cáo có thể nghiệm thu
+### Acceptable Report
 
-Một báo cáo chính xác có thể nêu vault–miền đã đồng bộ, broker đã xác thực mới thành công, scheduled task đã được xử lý, nhưng kiểm chứng site dự phòng còn chờ một hạng mục mạng. Chỉ đóng toàn bộ phạm vi khi các tiêu chí đã chốt được đáp ứng hoặc ngoại lệ được ghi nhận rõ theo quy trình.
+An accurate report may state that vault-domain synced, the broker succeeded with fresh authentication, and the scheduled task was handled, while standby-site verification awaits a network item. Close the full scope only when finalized criteria are met or exceptions are clearly recorded per procedure.
 
-## 14. Kiểm tra thiết kế và lỗi thường gặp
+## 14. Design Testing and Common Mistakes
 
-Các tình huống sau dùng để lập kế hoạch kiểm tra trong môi trường và cửa sổ được cho phép. Không cần tác động domain production chỉ để thử một nhánh lỗi.
+The following cases are for planning tests in authorized environments and windows. Do not impact the production domain merely to test a failure branch.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Đúng tài khoản và đủ điều kiện | Thay đổi trong phạm vi, không xuất plaintext cho người không cần |
-| Tên tài khoản trùng ở miền khác | Mapping/ID ngăn thay đổi sai đối tượng |
-| Connector không đủ quyền | Dừng và báo rõ, không tự cấp Domain Admin hoặc sửa ACL rộng |
-| Password không đáp ứng policy | Không công bố bản chưa được chấp nhận, xử lý theo connector |
-| Timeout sau khi gửi | Giữ kết quả chưa xác định, đối soát trước retry |
-| Rotation/reconciliation đồng thời | Không thay đổi xung đột ngoài ngữ nghĩa đã thiết kế |
-| Revision vault thay đổi giữa tác vụ | Không ghi đè mù quáng |
-| Một site/đường xác thực chưa kiểm chứng | Báo phần còn mở, không suy từ một phép thử thành toàn miền |
-| Consumer còn cấu hình cũ | Phát hiện khi tạo xác thực mới, có bước cập nhật/khôi phục |
-| Thu hồi sau nghi ngờ lộ lọt | Xử lý phiên, ticket/token và đường truy cập liên quan theo phạm vi sự cố |
-| Đường khẩn cấp cần dùng | Truy cập được theo kịch bản, có quyền hạn và bằng chứng rõ |
+| Correct account and conditions met | Change within scope, no plaintext exposed to unnecessary parties |
+| Duplicate account name in another domain | Mapping/ID prevents modifying the wrong object |
+| Connector lacks sufficient privileges | Stops and reports clearly; does not grant Domain Admin or widen ACLs |
+| Password fails policy | Does not publish unaccepted version; handled per connector |
+| Timeout after sending | Keeps indeterminate outcome, reconciles before retry |
+| Concurrent rotation/reconciliation | No conflicting changes outside designed semantics |
+| Vault revision changes mid-task | Does not overwrite blindly |
+| One site/auth path unverified | Reports open portion, does not extrapolate one test to whole domain |
+| Consumer retains old configuration | Detected upon fresh authentication, with update/recovery steps |
+| Revocation after suspected exposure | Handles sessions, tickets/tokens, and related access paths per incident scope |
+| Emergency path needed | Accessible per scenario, with clear permissions and evidence |
 
-Những lỗi thường gặp gồm:
+Common mistakes include:
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Chọn tài khoản chỉ bằng tên `Administrator` | Đổi nhầm tài khoản hoặc bỏ sót tài khoản đã đổi tên | Định danh ổn định và đúng miền, xác minh trước thay đổi |
-| Quên service/job đang dùng tài khoản | Gián đoạn khi chúng xác thực lại | Kiểm kê dependency, kiểm chứng job ít chạy và giảm quyền theo kế hoạch |
-| Cấp Domain Admin cho connector để sửa mọi lỗi | Tăng mạnh phạm vi ảnh hưởng | Phân tích quyền cần thiết và bảo vệ danh tính thực thi |
-| Reset cùng tài khoản lần lượt trên mọi DC | Tạo thay đổi chồng chéo, khó đối soát | Thao tác theo cơ chế AD DS và kiểm tra replication/đường sử dụng |
-| Chỉ kiểm tra một phiên đã mở | Không phát hiện credential mới sai | Dùng ngữ cảnh xác thực mới phù hợp |
-| Timeout được coi là chưa đổi | Retry có thể làm mất đồng bộ thêm | Giữ trạng thái chưa xác định và đối soát |
-| Restore vault cũ được coi là rollback password miền | Credential có thể lại không khớp | Khôi phục dựa trên trạng thái thật của các phía |
-| Đổi password được coi là thu hồi toàn bộ đặc quyền | Phiên/ticket hoặc thay đổi tồn dư còn hiệu lực | Quy trình thu hồi và ứng phó riêng theo cơ chế |
-| Chia sẻ password để nhiều người xác minh | Tăng số bản sao và mất kiểm soát | Broker/connector kiểm chứng, người vận hành đọc bằng chứng |
+| Selecting account solely by `Administrator` name | Changes wrong account or misses renamed account | Use stable ID and exact domain, verify before change |
+| Forgetting services/jobs using the account | Disruption when they re-authenticate | Inventory dependencies, verify infrequent jobs, and reduce privileges per plan |
+| Granting Domain Admin to connector to fix all errors | Sharply widens blast radius | Analyze required permissions and protect execution identity |
+| Resetting same account sequentially on all DCs | Creates overlapping changes, hard to reconcile | Operate per AD DS mechanisms and verify replication/usage paths |
+| Checking only an already-open session | Fails to detect wrong new credential | Use appropriate fresh authentication context |
+| Treating timeout as unchanged | Retries can worsen desynchronization | Keep indeterminate state and reconcile |
+| Restoring old vault as domain password rollback | Credentials can become mismatched again | Recover based on real states of all parties |
+| Treating password change as revoking all privileges | Residual sessions/tickets or changes remain active | Separate revocation and response procedures per mechanism |
+| Sharing password so multiple people verify | Increases copies and loses control | Broker/connector verifies, operators read evidence |
 
-Để tự kiểm tra thiết kế, hãy trả lời:
+To self-check a design, answer:
 
-1. Định danh nào bảo đảm connector đổi đúng tài khoản trong đúng miền?
-2. Tài khoản có quyền mạnh vì nhóm, ủy quyền hay cơ chế nào, và có thật sự cần giữ quyền đó không?
-3. Consumer nào chỉ xác thực lại khi khởi động, đến kỳ chạy hoặc chuyển site?
-4. Danh tính rotation/reset có thể tác động đến những tài khoản nào và ai bảo vệ nó?
-5. Nếu timeout sau khi AD DS đã đổi password, cách nào khôi phục vault mà không lộ credential?
-6. Verification chứng minh điều gì ở từng đường xác thực, và phần nào chưa được kiểm chứng?
-7. Những phiên, ticket và quyền nào còn có thể sống sau rotation?
-8. Nếu cả miền hoặc PAM suy giảm, đường khẩn cấp có còn truy cập được đúng kịch bản không?
+1. Which identifier ensures the connector changes the right account in the right domain?
+2. Through which groups, delegations, or mechanisms does the account hold strong privileges, and are they truly needed?
+3. Which consumers re-authenticate only at startup, scheduled run, or site failover?
+4. Which accounts can the rotation/reset identity affect, and who protects it?
+5. If a timeout occurs after AD DS changed the password, how is the vault recovered without exposing the credential?
+6. What does verification prove on each auth path, and what remains unverified?
+7. Which sessions, tickets, and privileges can survive after rotation?
+8. If both the domain and PAM degrade, is the emergency path still accessible per scenario?
 
-Rotation tài khoản quản trị miền cần được vận hành như một thay đổi đặc quyền có phạm vi lớn. Kết quả đáng tin cậy đến từ đúng định danh, quyền connector được kiểm soát, trạng thái vault–directory được đối soát, đường sử dụng được kiểm chứng và phần đặc quyền còn tồn tại được xử lý bằng bằng chứng.
+Domain administrator account rotation must be operated as a high-scope privileged change. Reliable results come from accurate identification, controlled connector permissions, reconciled vault-directory state, verified usage paths, and evidence-backed handling of residual privileges.

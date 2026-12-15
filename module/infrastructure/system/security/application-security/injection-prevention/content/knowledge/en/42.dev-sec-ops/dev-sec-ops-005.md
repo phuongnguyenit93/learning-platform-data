@@ -1,52 +1,52 @@
-# Security lint: phát hiện và ngăn tái xuất hiện injection trong DevSecOps
+# Security lint: detecting and preventing injection recurrence in DevSecOps
 
-## 1. Security lint là gì và giải quyết vấn đề nào?
+## 1. What is security lint and what problem does it solve?
 
-**Security lint** là việc áp dụng các quy tắc phân tích mã, cấu hình và cách sử dụng API nhằm phát hiện sớm **mẫu lập trình có rủi ro bảo mật** trong editor, pre-commit, pull request (PR) và pipeline CI/CD. Nó mở rộng tư duy của lint thông thường — vốn hay kiểm tra style, lỗi cú pháp và những pattern dễ gây bug — sang **rủi ro về trust boundary, sink nguy hiểm và thiếu cơ chế phòng vệ**.
+**Security lint** is the practice of applying rules that analyze code, configuration, and API usage to catch **security-risky coding patterns** early in the editor, pre-commit, pull request (PR), and CI/CD pipeline. It extends traditional linting—which typically checks style, syntax errors, and bug-prone patterns—toward **trust-boundary risks, dangerous sinks, and missing defensive controls**.
 
-Ví dụ, một bộ lint có thể cảnh báo khi lập trình viên viết:
+For example, a lint suite can warn when a developer writes:
 
 ~~~python
-# Không an toàn: input được nối vào cú pháp truy vấn.
+# Unsafe: input is concatenated into query syntax.
 sql = "SELECT id FROM invoices WHERE owner = '" + request.args["owner"] + "'"
 cursor.execute(sql)
 ~~~
 
-Hoặc khi tạo shell command từ input:
+Or when building a shell command from input:
 
 ~~~javascript
-// Không an toàn: giá trị có thể trở thành một phần shell syntax.
+// Unsafe: value can become part of shell syntax.
 exec("report-tool --format " + req.body.format);
 ~~~
 
-Trong hai trường hợp, điểm cần sửa không phải khoảng trắng hay kiểu đặt tên biến. Vấn đề là **dữ liệu chưa tin cậy đi vào cú pháp mà SQL engine hoặc shell sẽ diễn giải**.
+In both cases, the problem to fix is not whitespace or variable naming conventions. The problem is that **untrusted data enters syntax that the SQL engine or shell will interpret**.
 
-Security lint tốt giúp nhóm phát hiện những mẫu như vậy **trước khi merge**, giải thích vì sao đáng lo, đề xuất API an toàn, đồng thời cho phép reviewer xem xét ngữ cảnh và tránh đổ hàng trăm cảnh báo không hữu ích lên nhà phát triển.
+Good security lint helps teams catch such patterns **before merge**, explains why they are concerning, suggests safe APIs, and lets reviewers inspect context while avoiding dumping hundreds of unhelpful alerts onto developers.
 
-Bài **“Security lint”** thuộc chương **“DevSecOps”** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Phạm vi module tập trung vào injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Trong bài này, trọng tâm là **biến kiến thức chống injection thành kiểm tra lặp lại được trong vòng đời phát triển phần mềm**.
+The lesson **"Security lint"** belongs to the **"DevSecOps"** chapter of the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module scope focuses on injection when untrusted data is interpreted as commands, queries, or executable syntax: SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-aware defense. In this lesson, the focus is **turning anti-injection knowledge into repeatable checks across the software development lifecycle**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-1. Giải thích điểm giống và khác giữa security lint, SAST, taint analysis, dependency scan, secret scan, DAST và kiểm thử runtime.
-2. Chọn những rule có tín hiệu tốt cho SQL/NoSQL, shell, template, XSS, path, header và dynamic code execution.
-3. Hiểu **source → transform → sink**, kể cả trường hợp input được lưu vào database/queue rồi mới diễn giải.
-4. Viết một rule kiểm tra ứng dụng hoặc cấu hình theo công cụ phù hợp.
-5. Thiết kế test cases cho rule: positive, negative, tainted, sanitized, safe-by-construction và false positive.
-6. Kết hợp security lint với pull request, code review, CI/CD và nhịp nâng cấp rule/tool.
-7. Phân loại cảnh báo theo reachability, attacker control, sink capability và quyền runtime thay vì tên API đơn lẻ.
-8. Quản lý baseline, suppression, waiver, thời hạn ngoại lệ và người chịu trách nhiệm.
-9. Hiểu giới hạn của static scanning khi gặp reflection, wrapper, stored data, framework dynamic behavior hoặc LLM tool execution.
-10. Đưa ra kế hoạch triển khai thực tế, đo hiệu quả và xây checklist nghiệm thu.
+1. Explain similarities and differences among security lint, SAST, taint analysis, dependency scans, secret scans, DAST, and runtime testing.
+2. Select high-signal rules for SQL/NoSQL, shell, template, XSS, path, header, and dynamic code execution.
+3. Understand **source → transform → sink**, including cases where input is stored in a database/queue before later interpretation.
+4. Author an application or configuration check rule in a suitable tool.
+5. Design rule test cases: positive, negative, tainted, sanitized, safe-by-construction, and false positive.
+6. Integrate security lint with pull requests, code reviews, CI/CD, and rule/tool upgrade cadences.
+7. Triage alerts by reachability, attacker control, sink capability, and runtime privilege rather than API names alone.
+8. Manage baselines, suppressions, waivers, exception expirations, and ownership.
+9. Understand static scanning limits when encountering reflection, wrappers, stored data, dynamic framework behavior, or LLM tool execution.
+10. Lay out a practical rollout plan, measure effectiveness, and build an acceptance checklist.
 
-### Một nguyên tắc quan trọng
+### A key principle
 
-> **Security lint là lớp phát hiện và ngăn tái phát, không phải chứng nhận rằng ứng dụng đã miễn nhiễm injection.** Một rule cần xác định đúng ranh giới data/code; kết luận cuối vẫn phụ thuộc vào các controls, runtime và bằng chứng.
+> **Security lint is a detection and regression-prevention layer, not a certification that the application is immune to injection.** A rule must pinpoint the data/code boundary accurately; final conclusions still depend on controls, runtime, and evidence.
 
-## 2. Đặt security lint trong chuỗi DevSecOps
+## 2. Placing security lint in the DevSecOps chain
 
-Một quy trình phát triển có nhiều thời điểm có thể kiểm lỗi:
+A development workflow has multiple points where checks can run:
 
 ~~~mermaid
 flowchart LR
@@ -61,68 +61,68 @@ flowchart LR
     I -. "Rules + regressions" .-> B
 ~~~
 
-Security lint có giá trị khi nó **rẻ, nhanh và có khả năng sửa được ngay trong PR**. Nhưng những vấn đề cần HTTP parser/proxy thực, live browser, quyền DB hoặc sự phối hợp nhiều services sẽ cần kiểm thử ở tầng khác.
+Security lint is valuable when it is **cheap, fast, and fixable right inside the PR**. However, issues requiring real HTTP parsers/proxies, live browsers, DB privileges, or multi-service coordination require testing at other layers.
 
-### 2.1. Shift left không có nghĩa bỏ security testing về sau
+### 2.1. Shift left does not mean dropping downstream security testing
 
-Phát hiện sớm giảm chi phí sửa. Tuy nhiên static lint không trực tiếp chứng minh:
+Early detection lowers remediation cost. Yet static lint cannot directly prove:
 
-- Query driver thực sự bind tham số đúng.
-- Shell không diễn giải những arguments thành flags nguy hiểm.
-- Browser/renderer có cấu hình output encoding và CSP phù hợp.
-- Reverse proxy và backend thống nhất HTTP framing.
-- Authorization ngăn truy cập cross-tenant.
-- LLM tool executor không chạy một action trái quyền.
-- Deployment sử dụng đúng configs, credentials và phiên bản thư viện.
+- The query driver actually binds parameters properly.
+- The shell does not interpret arguments as dangerous flags.
+- The browser/renderer has appropriate output encoding and CSP configured.
+- The reverse proxy and backend agree on HTTP framing.
+- Authorization prevents cross-tenant access.
+- An LLM tool executor does not run an unauthorized action.
+- Deployment uses the right configs, credentials, and library versions.
 
-Những điều này cần **unit/integration/security tests và runtime policies**.
+These require **unit/integration/security tests and runtime policies**.
 
-### 2.2. Lint nên phản hồi hữu ích ngay ở nơi lập trình viên sửa
+### 2.2. Lint should give helpful feedback right where developers fix code
 
-Một cảnh báo tốt có:
+A good alert includes:
 
-- Vị trí file/function và đoạn code gây rủi ro.
-- Tên ngắn của security rule.
-- Mô tả **input đi vào sink nào**.
-- Cách sửa dùng API an toàn hoặc giới hạn grammar.
-- Liên kết tài liệu nội bộ/triage guidance.
-- Độ chắc chắn (confirmed path/candidate) và severity phù hợp.
+- File/function location and the risky code snippet.
+- Short name of the security rule.
+- Description of **which input enters which sink**.
+- How to fix using safe APIs or grammar constraints.
+- Link to internal docs/triage guidance.
+- Confidence level (confirmed path/candidate) and appropriate severity.
 
-Thông báo “Security violation” không có giải thích sẽ dễ bị tắt hoặc bỏ qua.
+A "Security violation" message without explanation is likely to be disabled or ignored.
 
-## 3. Phân biệt security lint với các kỹ thuật khác
+## 3. Distinguishing security lint from other techniques
 
-| Kỹ thuật | Kiểm cái gì? | Thế mạnh | Giới hạn |
+| Technique | What does it check? | Strengths | Limitations |
 | --- | --- | --- | --- |
-| Lint truyền thống | Style, pattern lỗi phổ biến | Nhanh, chạy editor | Không chuyên trust boundary |
-| Security lint | Anti-pattern/API/config rủi ro | PR feedback sớm | Có thể ít ngữ cảnh |
-| SAST | Static code security analysis | AST/call graph/taint rộng hơn | False positives/negatives, modeling |
-| Taint analysis | Dòng dữ liệu từ source tới sink | Phát hiện injection theo context | Khó với dynamic/stored flows |
-| Secret scanning | Secret/token bị commit | Ngăn credential leak | Không tìm SQLi/XSS trực tiếp |
-| SCA/dependency scan | Lỗ hổng và license dependencies | Giúp quản lý version/rủi ro supply chain | Không xem app dùng API sai |
-| IaC/config scan | Config cloud/container/infra | Phát hiện quyền/cấu hình rủi ro | Không chứng minh dataflow của app |
-| DAST | Behavior của app đang chạy | Thấy lỗi ở exposed endpoints | Coverage hạn chế, môi trường ảnh hưởng |
-| Fuzzing | Input variants/cases bất thường | Bắt parser/runtime bugs | Chi phí, oracle khó, cần sandbox |
-| Code review | Ý định, business policy, context | Đánh giá workflow và trust | Không mở rộng vô hạn |
-| Runtime monitoring | Exploit attempts/effects | Phát hiện ở deployment thật | Có thể quá muộn sau tác động |
+| Traditional lint | Style, common bug-prone patterns | Fast, runs in editor | Not specialized in trust boundaries |
+| Security lint | Risky anti-patterns/APIs/configs | Early PR feedback | Can lack full context |
+| SAST | Static code security analysis | Broader AST/call graph/taint | False positives/negatives, modeling |
+| Taint analysis | Data flow from source to sink | Context-aware injection detection | Hard for dynamic/stored flows |
+| Secret scanning | Committed secrets/tokens | Prevents credential leaks | Does not find SQLi/XSS directly |
+| SCA/dependency scan | Dependency vulnerabilities and licenses | Helps manage versions/supply-chain risk | Does not check app API misuse |
+| IaC/config scan | Cloud/container/infra configs | Catches risky privileges/configs | Does not prove app dataflow |
+| DAST | Behavior of running application | Sees bugs on exposed endpoints | Limited coverage, env effects |
+| Fuzzing | Unusual input variants/cases | Catches parser/runtime bugs | Cost, hard oracles, needs sandbox |
+| Code review | Intent, business policy, context | Evaluates workflows and trust | Does not scale infinitely |
+| Runtime monitoring | Exploit attempts/effects | Detects in real deployments | Can be too late after impact |
 
-Security lint thường là **một nhóm rules chạy trên static representation**. Một số công cụ lint có AST/taint; một số công cụ SAST cũng có thể chạy nhẹ như lint. **Tên gọi không tạo ranh giới cứng**: hãy xem mức phân tích, loại evidence và phạm vi thực sự của tool.
+Security lint is usually **a set of rules running over a static representation**. Some lint tools support AST/taint; some SAST tools can also run lightweight like lint. **Labels do not create rigid boundaries**: examine the actual analysis depth, evidence type, and scope of the tool.
 
-### 3.1. Tránh thuật ngữ “linter tự chứng minh exploitable”
+### 3.1. Avoid phrasing like "the linter proves exploitability"
 
-Một lexical pattern phát hiện `eval` mới là **candidate**. Để kết luận khả năng khai thác, cần xem user control, reachability, guardrails và quyền interpreter.
+A lexical pattern matching `eval` is only a **candidate**. Concluding exploitability requires assessing user control, reachability, guardrails, and interpreter privileges.
 
-### 3.2. Linter có thể chứng minh một invariant rất hẹp
+### 3.2. Linters can prove very narrow invariants
 
-Ví dụ một rule AST hoặc type-aware check có thể chứng minh **trong những file được phân tích** không có lời gọi `eval` trực tiếp. Điều đó không chứng minh không có dynamic code execution qua alias, plugins hoặc external libraries.
+For instance, an AST or type-aware rule can prove **within the analyzed files** there are no direct `eval` calls. That does not prove there is no dynamic code execution via aliases, plugins, or external libraries.
 
-### 3.3. Lớp phát hiện và lớp bảo vệ tách nhau
+### 3.3. Detection layers and protection layers are separate
 
-Rule “cấm concat SQL” giúp tránh bug mới; **prepared statement thực sự** mới là runtime protection. Rule “cấm child_process.exec trên request field” giúp phát hiện; **fixed executable + argv** mới giảm việc shell hiểu dữ liệu như lệnh.
+A "ban SQL concat" rule prevents new bugs; **actual prepared statements** provide runtime protection. A "ban `child_process.exec` on request fields" rule aids detection; **fixed executable + argv** prevents the shell from interpreting data as commands.
 
-## 4. Nguồn, biến đổi, sink và sanitizer
+## 4. Sources, transformations, sinks, and sanitizers
 
-Security lint cần một mô hình dữ liệu tối thiểu:
+Security lint needs a minimal data model:
 
 ~~~mermaid
 flowchart TD
@@ -138,14 +138,14 @@ flowchart TD
     H -. "Validate safety assumptions" .-> C
 ~~~
 
-- **Source:** HTTP body/query/header, webhook, file upload, database record do user kiểm soát, queued event, third-party API, search content hoặc model output.
-- **Transform:** decode, concat, interpolation, cast, JSON parse, mapping, storage, sanitize, replace hoặc render.
-- **Sink:** hàm diễn giải input thành SQL/command/template/HTML/JS/LDAP/XPath/regex hoặc hành động có quyền.
-- **Guard/control:** strict schema, bound parameters, allowlist, safe API, output encoding đúng context, actor authorization, isolation.
+- **Source:** HTTP body/query/header, webhook, file upload, user-controlled database record, queued event, third-party API, search content, or model output.
+- **Transform:** decode, concat, interpolation, cast, JSON parse, mapping, storage, sanitize, replace, or render.
+- **Sink:** function interpreting input as SQL/command/template/HTML/JS/LDAP/XPath/regex or privileged actions.
+- **Guard/control:** strict schema, bound parameters, allowlist, safe API, context-appropriate output encoding, actor authorization, isolation.
 
-### 4.1. Biến đổi không nhất thiết giảm mức untrusted
+### 4.1. Transformations do not necessarily lower untrustedness
 
-Ví dụ:
+Example:
 
 ~~~javascript
 const raw = req.query.username;
@@ -153,94 +153,94 @@ const normalized = raw.trim().toLowerCase();
 const sql = "SELECT * FROM users WHERE name='" + normalized + "'";
 ~~~
 
-`trim` và `toLowerCase` **không tách** data khỏi SQL grammar. Một taint analyzer tốt tiếp tục coi `normalized` là tainted cho mục tiêu SQL.
+`trim` and `toLowerCase` **do not separate** data from SQL grammar. A good taint analyzer continues treating `normalized` as tainted for SQL targets.
 
-### 4.2. Một sanitizer chỉ an toàn với sink được thiết kế
+### 4.2. A sanitizer is only safe for the sink it was designed for
 
-HTML encoding không đúng cho SQL parameterization. SQL escaping không phù hợp shell. Regex escaping không sửa việc user chọn arbitrary file path. Linter cần context-aware modeling hoặc ưu tiên nhận diện **safe APIs có semantics rõ**.
+HTML encoding is wrong for SQL parameterization. SQL escaping is wrong for shells. Regex escaping does not fix users choosing arbitrary file paths. Linters need context-aware modeling or should prioritize recognizing **safe APIs with clear semantics**.
 
 ### 4.3. Stored/second-order taint
 
-Một input có thể được lưu dạng chuỗi trong DB hôm nay rồi chuyển vào template compiler hoặc query builder ngày mai. Rule nội hàm một function có thể không thấy flow xuyên transactions/services. Với các đường này, thêm integration tests và review entrypoint/consumer.
+An input can be stored as a string in DB today and passed to a template compiler or query builder tomorrow. Single-function rules may miss flows crossing transactions/services. For these paths, add integration tests and review entrypoints/consumers.
 
-### 4.4. Phân biệt “được parse thành dữ liệu” và “được thực thi”
+### 4.4. Distinguish "parsed as data" from "executed"
 
-`JSON.parse` thường chỉ parse data, không tự chạy JS. Nhưng nếu object đó được chuyển thẳng vào NoSQL filter hoặc dynamic dispatcher, nguy cơ nằm **ở sink sau parsing**.
+`JSON.parse` normally only parses data without running JS. However, if that object is passed directly into a NoSQL filter or dynamic dispatcher, the risk lies **at the sink after parsing**.
 
-## 5. Chọn scope rule theo rủi ro injection
+## 5. Choosing rule scope by injection risk
 
-Không nên khởi động bằng một rule “cấm mọi thứ nguy hiểm” quá rộng. Bắt đầu từ các sink có tác động rõ và có cách sửa trực tiếp.
+Do not start with an overly broad "ban everything dangerous" rule. Start from sinks with clear impact and direct remediation paths.
 
-| Nhóm | Dấu hiệu đáng tìm | Hướng xử lý |
+| Family | Signals worth finding | Remediation direction |
 | --- | --- | --- |
-| SQL/ORM raw | SQL string concat/template literal chứa input | Placeholder binding/typed query builder |
-| Dynamic SQL structure | User chọn `ORDER BY`/table/column raw | Allowlist map identifier/direction |
-| NoSQL | Request object làm query/operator/filter | Strict schema + code-owned query |
-| OS command | Shell string hoặc `shell=True` | Fixed binary + argv |
-| Argument injection | User-controlled argv bắt đầu bằng `-` | Enum flags, option terminator nếu hỗ trợ |
-| Template/SSTI | User text thành template source | Trusted template + data bindings |
-| XSS/DOM | `innerHTML`/raw HTML từ input | `textContent`, contextual encoding |
-| Header/CRLF | Raw value vào header text | Response APIs + field-specific policy |
-| Path/file | User path vào open/read/write | Resource ID + trusted root/handle |
-| Regex/ReDoS | Arbitrary user regex | Literal search hoặc bounded engine |
+| SQL/ORM raw | SQL string concat/template literal containing input | Placeholder binding/typed query builder |
+| Dynamic SQL structure | User picks raw `ORDER BY`/table/column | Allowlist map for identifier/direction |
+| NoSQL | Request object as query/operator/filter | Strict schema + code-owned query |
+| OS command | Shell string or `shell=True` | Fixed binary + argv |
+| Argument injection | User-controlled argv starting with `-` | Enum flags, option terminator if supported |
+| Template/SSTI | User text becomes template source | Trusted template + data bindings |
+| XSS/DOM | `innerHTML`/raw HTML from input | `textContent`, contextual encoding |
+| Header/CRLF | Raw value into header text | Response APIs + field-specific policy |
+| Path/file | User path into open/read/write | Resource ID + trusted root/handle |
+| Regex/ReDoS | Arbitrary user regex | Literal search or bounded engine |
 | Eval/dynamic code | `eval`/`exec`/`Function`/VM | Remove eval, typed DSL |
-| LDAP/XPath | User fragment vào filter/query syntax | Binding/context escaping |
+| LDAP/XPath | User fragment into filter/query syntax | Binding/context escaping |
 | Unsafe deserialization | Untrusted object stream/unsafe loader | Data-only format + type allowlist |
-| Prompt/tool injection | LLM text thành tool name/command | Fixed registry + auth/approval |
+| Prompt/tool injection | LLM text becomes tool name/command | Fixed registry + auth/approval |
 
-### 5.1. Mức ưu tiên theo product
+### 5.1. Prioritize by product
 
-Một API public nhận user filters có thể cần rules SQL/NoSQL trước; một notification system có templates lại cần SSTI/XSS; một platform tự động hóa cần command/dynamic tool/LLM rules. Hãy **ưu tiên những đường thực sự tồn tại** thay vì scan tất cả ngôn ngữ bất kể codebase.
+A public API accepting user filters may need SQL/NoSQL rules first; a notification system with templates needs SSTI/XSS; an automation platform needs command/dynamic tool/LLM rules. **Prioritize paths that actually exist** rather than scanning every language regardless of the codebase.
 
-### 5.2. Rule có cách sửa rõ ưu tiên hơn rule mơ hồ
+### 5.2. Rules with clear fixes beat vague rules
 
-Ví dụ cảnh báo “Không ghép dữ liệu vào SQL, dùng binding” thường dễ sửa hơn “Possible injection somewhere near execute()” không có dataflow.
+For example, an alert saying "Do not concatenate data into SQL, use binding" is easier to act on than "Possible injection somewhere near execute()" without dataflow.
 
-### 5.3. Không bắt mọi occurrence chỉ vì tên hàm
+### 5.3. Do not match every occurrence solely by function name
 
-Một hàm có tên `execute` có thể là fixed SQL prepared statement, while `processRule` có thể gọi `eval` bên trong. Mô hình symbols, implementation và call sites, không dựa hoàn toàn vào tên.
+A function named `execute` might be a fixed SQL prepared statement, while `processRule` might call `eval` internally. Model symbols, implementations, and call sites rather than relying purely on names.
 
-## 6. Ba cấp độ rules và đánh đổi
+## 6. Three rule levels and trade-offs
 
-### 6.1. Level A — Lexical rule
+### 6.1. Level A — Lexical rules
 
-Tìm text bằng regex hoặc keyword.
+Searching text with regexes or keywords.
 
 ~~~bash
-# Chỉ đọc mã trong repository được phép.
+# Only read code in authorized repositories.
 rg -n --hidden -g '!node_modules' -g '!dist' \
   '\beval\s*\(|\bshell\s*=\s*True|new\s+Function\s*\(' .
 ~~~
 
-**Ưu:** nhanh, dễ tạo. **Nhược:** comments, strings, multiline, aliases, shadowing và call semantics có thể gây false positives/negatives.
+**Pros:** fast, easy to write. **Cons:** comments, strings, multiline code, aliases, shadowing, and call semantics can cause false positives/negatives.
 
-### 6.2. Level B — AST/symbol rule
+### 6.2. Level B — AST/symbol rules
 
-Phân tích cấu trúc cú pháp, phân biệt `CallExpression`, `MemberExpression`, function calls, imports, arguments. Có thể nhận ra API `child_process.exec` khác helper `db.exec`.
+Analyzing syntactic structure, distinguishing `CallExpression`, `MemberExpression`, function calls, imports, arguments. Can recognize `child_process.exec` differs from helper `db.exec`.
 
-**Ưu:** precision tốt hơn lexical. **Nhược:** AST vẫn không tự biết untrusted flow xuyên modules hoặc DB.
+**Pros:** better precision than lexical. **Cons:** AST alone still cannot track untrusted flow across modules or DBs.
 
-### 6.3. Level C — Dataflow/taint rule
+### 6.3. Level C — Dataflow/taint rules
 
-Định nghĩa sources, sinks, propagation và sanitizers. Cố tìm đường `req.body.x → helper → template string → sql.execute`.
+Defining sources, sinks, propagation, and sanitizers. Tries to trace `req.body.x → helper → template string → sql.execute`.
 
-**Ưu:** gần với root cause injection. **Nhược:** cần modeling đúng framework, wrappers, dynamic behavior, sanitizers và thường có chi phí cao hơn.
+**Pros:** close to injection root causes. **Cons:** requires modeling frameworks, wrappers, dynamic behavior, sanitizers accurately, and usually costs more.
 
-### 6.4. Dùng nhiều cấp độ một cách có chủ đích
+### 6.4. Combine levels deliberately
 
-Một linter rule cho **direct `eval`** phù hợp như cảnh báo nhanh; taint analysis giúp nâng độ tin cậy với raw user input; unit/integration security tests khẳng định behavior. Không thay một cấp bằng cấp khác khi cần coverage.
+A linter rule for **direct `eval`** works well as a fast warning; taint analysis raises confidence for raw user input; unit/integration security tests confirm behavior. Do not substitute one level for another when coverage requires both.
 
-## 7. Rule design: contract trước khi viết pattern
+## 7. Rule design: contract before writing patterns
 
-Trước khi viết rule, hãy định nghĩa:
+Before writing a rule, define:
 
 ~~~text
 Rule ID       : INJ-JS-DYNAMIC-EVAL-001
-Goal          : Phát hiện JS source được chạy động
+Goal          : Detect dynamically executed JS source
 Languages     : JavaScript, TypeScript
 Source class  : Request, stored user rules, tool output
 Sink class    : eval / Function constructor / VM
-Trigger       : Direct sink candidate hoặc tainted source-to-sink
+Trigger       : Direct sink candidate or tainted source-to-sink
 Safe example  : Typed operation registry
 Action        : Review/replace code execution
 Severity      : Context-dependent
@@ -249,17 +249,17 @@ Tests         : Positive, negative, aliases, wrapper, role cases
 Exception     : Documented with owner/expiry
 ~~~
 
-### 7.1. Trigger và finding là hai thứ khác nhau
+### 7.1. Trigger and finding are two different things
 
-Một AST match phát hiện `new Function(source)` có thể mở một review bắt buộc. Nhưng report không nên tự viết “attacker có quyền RCE” nếu chưa xác minh source và runtime privileges.
+An AST match detecting `new Function(source)` can open a mandatory review. Yet the report should not claim "attacker has RCE" before verifying source and runtime privileges.
 
-### 7.2. Định nghĩa phạm vi rõ
+### 7.2. Define clear scope
 
-Một rule chỉ chạy ở `src/**/*.ts` không phát hiện code trong jobs/workers/scripts. Nó cũng không bao phủ thư viện native hoặc generated production bundles. Phạm vi lint phải được ghi nhận trong policy.
+A rule running only on `src/**/*.ts` misses code in jobs/workers/scripts. It also does not cover native libraries or generated production bundles. Lint scope must be recorded in policy.
 
-### 7.3. Safe-by-construction cases phải nằm trong test suite
+### 7.3. Safe-by-construction cases must be in the test suite
 
-Nếu rule flag mọi `cursor.execute`, sẽ báo nhầm cả prepared statements. Hãy có ví dụ an toàn:
+If a rule flags every `cursor.execute`, it will falsely warn on prepared statements. Include safe examples:
 
 ~~~python
 cursor.execute(
@@ -268,92 +268,92 @@ cursor.execute(
 )
 ~~~
 
-Mỗi lần cải thiện rule cần kiểm nó **không tăng noise quá mức** ở những mẫu an toàn mà nhóm đang dùng.
+Each rule improvement must verify it **does not create excessive noise** on safe patterns the team uses.
 
-## 8. Severity, confidence và remediation priority
+## 8. Severity, confidence, and remediation priority
 
-Một alert nên có ít nhất ba trục riêng:
+An alert should carry at least three independent axes:
 
-1. **Severity/impact:** nếu flow bị khai thác, hậu quả gì?
-2. **Confidence:** tool có đủ evidence rằng flow này nguy hiểm hay chỉ là candidate?
-3. **Priority:** cần sửa lúc nào theo reachability, exposure, business risk và policy?
+1. **Severity/impact:** if the flow is exploited, what is the consequence?
+2. **Confidence:** does the tool have enough evidence that this flow is dangerous or is it only a candidate?
+3. **Priority:** how urgently should it be fixed based on reachability, exposure, business risk, and policy?
 
-| Ví dụ | Evidence | Cách triage |
+| Example | Evidence | How to triage |
 | --- | --- | --- |
-| Public request → raw SQL concat | Strong source-to-sink | Ưu tiên cao |
-| `new Function` với expression literal nội bộ | Sink candidate | Review, không tự gọi exploitable |
-| `innerHTML` với hardcoded markup | Sink candidate, context | Kiểm fixed/trusted source và browser |
-| Shell command từ file path đã normalize | Incomplete safety | Kiểm flags, executable, actor |
-| User-provided regex rất dài | Potential ReDoS | Kiểm engine, input size và timeouts |
-| `yaml.safe_load` với strict schema | Safe pattern candidate | Không xem như unsafe loader |
-| LLM tool name → fixed registry | Constrained dispatch | Kiểm authorization sau lookup |
+| Public request → raw SQL concat | Strong source-to-sink | High priority |
+| `new Function` with internal expression literal | Sink candidate | Review; do not auto-label exploitable |
+| `innerHTML` with hardcoded markup | Sink candidate, context | Check fixed/trusted source and browser |
+| Shell command from normalized file path | Incomplete safety | Check flags, executable, actor |
+| Very long user-provided regex | Potential ReDoS | Check engine, input size, and timeouts |
+| `yaml.safe_load` with strict schema | Safe pattern candidate | Do not treat as unsafe loader |
+| LLM tool name → fixed registry | Constrained dispatch | Check authorization after lookup |
 
-### 8.1. Không quy mọi injection thành RCE
+### 8.1. Do not equate every injection with RCE
 
-SQLi có thể gây đọc/sửa dữ liệu, XSS ảnh hưởng browser context, ReDoS gây quá tải CPU, prompt injection có thể dẫn tới action sai nếu executor không chặn. Tác động **phụ thuộc quyền và sink**, không tự động giống nhau.
+SQLi can read/modify data, XSS affects browser context, ReDoS overloads CPU, prompt injection can cause wrong actions if executors do not block them. Impact **depends on privileges and the sink**, not automatically identical.
 
-### 8.2. Confidence phải có mô tả
+### 8.2. Confidence must be defined
 
-Ví dụ `HIGH_CONFIDENCE` nếu analyzer theo được `req.query.x` đến `db.execute("..." + x)` mà không có binding. `LOW_CONFIDENCE` nếu chỉ thấy `execute(variable)` không biết origin/driver.
+For example, `HIGH_CONFIDENCE` if the analyzer traces `req.query.x` to `db.execute("..." + x)` with no binding. `LOW_CONFIDENCE` if it only sees `execute(variable)` with unknown origin/driver.
 
-### 8.3. Không dùng một con số máy móc thay threat model
+### 8.3. Do not substitute a mechanical score for a threat model
 
-Một internal-only admin flow có thể vẫn rủi ro nếu user admin chỉ thuộc tenant A trong shared service. Một public feature không chứa secrets/side effects có impact khác. Review có căn cứ về actor/permissions.
+An internal-only admin flow can still be risky if the admin user belongs only to tenant A in a shared service. A public feature holding no secrets/side effects has different impact. Review with grounded knowledge of actors/permissions.
 
-## 9. Phân biệt security lint của ứng dụng với lint cấu hình
+## 9. Distinguishing application security lint from configuration lint
 
-Security lint có thể kiểm cả **application code** lẫn **configuration**:
+Security lint can check both **application code** and **configuration**:
 
-- Rules cho SQL, shell, template, DOM và dynamic code sinks.
-- Rules cho web framework middleware: missing security headers, raw CORS reflection, `trust proxy` thiếu boundary.
-- IaC cho container privileges/network ingress/egress.
-- CI YAML: pull-request workflows có secrets hoặc lệnh không được kiểm.
-- LLM tool registry/config: arbitrary executor exposed, unknown permission policy.
-- Dependency configuration: unsafe parser settings, disabled security checks.
+- Rules for SQL, shell, template, DOM, and dynamic code sinks.
+- Rules for web framework middleware: missing security headers, raw CORS reflection, `trust proxy` missing boundaries.
+- IaC for container privileges/network ingress/egress.
+- CI YAML: pull-request workflows exposing secrets or unchecked commands.
+- LLM tool registries/configs: arbitrary executors exposed, unknown permission policies.
+- Dependency configurations: unsafe parser settings, disabled security checks.
 
-### 9.1. Lỗi cấu hình có thể làm injection nghiêm trọng hơn
+### 9.1. Configuration flaws can worsen injection severity
 
-Một command injection trong process ít quyền không có network khác với process chạy privileged và mount secrets. IaC/config lint có thể phát hiện điều kiện làm tăng blast radius.
+A command injection in a low-privilege process without network differs from a privileged container with mounted secrets. IaC/config lint can detect conditions that expand blast radius.
 
-### 9.2. Tránh “linter config” quá tin cậy
+### 9.2. Avoid over-relying on "config linters"
 
-Một IaC rule phát hiện `privileged: true` không nói app có injection; ngược lại security lint không phát hiện privileged workloads không chứng minh runtime an toàn.
+An IaC rule detecting `privileged: true` does not mean the app has injection; conversely, security lint finding no privileged workloads does not prove runtime safety.
 
-### 9.3. DevSecOps liên kết hai luồng review
+### 9.3. DevSecOps links both review streams
 
-Khi phát hiện unsafe eval/shell, kiểm đồng thời **code path** và **runtime quyền**. Hướng sửa thường gồm thay safe API cộng với least privilege/quotas; không chỉ tắt cảnh báo.
+When detecting unsafe eval/shell, inspect both the **code path** and **runtime privileges**. Fixes typically combine switching to safe APIs with least privilege/quotas—not just silencing the alert.
 
-## 10. Developer experience: feedback sớm và hướng sửa rõ
+## 10. Developer experience: early feedback and clear fixes
 
-Bộ lint không có khả năng duy trì nếu mỗi PR phát ra hàng nghìn cảnh báo chưa triage. Cần tối ưu tín hiệu và cách nhà phát triển nhận phản hồi.
+A lint suite cannot be maintained if every PR emits thousands of untriaged warnings. Optimize signal quality and how developers receive feedback.
 
-### 10.1. Trong IDE/pre-commit
+### 10.1. In IDE/pre-commit
 
-Chạy nhanh những rules có tín hiệu cao như direct `eval`, unsafe deserialization, obvious SQL concatenation hoặc lệnh shell từ raw strings. Không nên ép developer chờ full repository interprocedural analysis cho mỗi lần save.
+Run fast, high-signal rules such as direct `eval`, unsafe deserialization, obvious SQL concatenation, or shell commands from raw strings. Never force developers to wait for whole-repository interprocedural analysis on every save.
 
-### 10.2. Trong PR
+### 10.2. In PRs
 
-Chạy rules theo changed files/paths và một tập full scan có chi phí phù hợp. Đánh dấu **new findings** so với baseline và cung cấp remediation hints.
+Run rules over changed files/paths plus an affordable full scan. Highlight **new findings** against the baseline and provide remediation hints.
 
-### 10.3. Trong scheduled scans
+### 10.3. In scheduled scans
 
-Một full repository scan định kỳ phát hiện vấn đề bị lỡ do change-based scope, nâng rules, dependency behavior hoặc stale waivers.
+Periodic full-repository scans catch issues missed due to change-based scope, rule updates, dependency behavior shifts, or stale waivers.
 
-### 10.4. Chỉ báo chất lượng của rule
+### 10.4. Rule quality indicators
 
-- Bao nhiêu findings được reviewer xác nhận?
-- Bao nhiêu findings được sửa thay vì suppress?
-- Rule có bỏ sót known unsafe fixtures không?
-- Review có mất nhiều thời gian phân tích false positives không?
-- Có regression issue cùng pattern tái diễn không?
-- Rule có áp dụng đúng teams/services hay bị skip?
+- How many findings are confirmed by reviewers?
+- How many findings are fixed rather than suppressed?
+- Does the rule miss known unsafe fixtures?
+- Do reviewers spend excessive time analyzing false positives?
+- Do regression issues with the same pattern keep recurring?
+- Is the rule applied across intended teams/services or skipped?
 
-Một bộ rule ít nhưng đáng tin, có owner, tests và hướng sửa thường hiệu quả hơn tập rule rộng nhưng không ai đọc.
+A small set of trustworthy rules with owners, tests, and clear remediation guidance usually outperforms a broad rule set nobody reads.
 
 
-## 11. Semgrep: phát hiện trực tiếp các eval APIs
+## 11. Semgrep: directly detecting eval APIs
 
-Semgrep là ví dụ về công cụ có thể định nghĩa rules dựa trên cú pháp và trong một số trường hợp theo luồng taint. Quy tắc dưới đây minh họa cách tìm **candidate** cho JavaScript/TypeScript:
+Semgrep is an example tool that defines syntax-based and, in some cases, taint-flow rules. The rule below illustrates finding **candidates** for JavaScript/TypeScript:
 
 ~~~yaml
 rules:
@@ -367,40 +367,40 @@ rules:
       - pattern: Function(...)
 ~~~
 
-Mục tiêu ở đây là nhắc reviewer kiểm những chỗ **source text có thể bị thực thi**. Đây chưa phải bằng chứng attacker điều khiển source.
+The goal here is prompting reviewers to check where **source text may be executed**. This is not yet proof that an attacker controls the source.
 
-### 11.1. Ví dụ input rule nên flag
+### 11.1. Input example the rule should flag
 
 ~~~javascript
-// Candidate rõ: source được biên dịch ở runtime.
+// Clear candidate: source is compiled at runtime.
 const compute = new Function("x", rawExpression);
 const result = compute(3);
 ~~~
 
-### 11.2. Ví dụ có thể báo nhưng chưa đủ kết luận
+### 11.2. Example that may be flagged yet is insufficient to conclude
 
 ~~~javascript
 const internal = eval("2 + 2");
 ~~~
 
-Trên phương diện code quality, có thể thay bằng biểu thức thường. Nhưng để triage bảo mật, `internal` là literal chứ không thể hiện đường input do client điều khiển.
+From a code quality view, it can be replaced with a normal expression. Yet for security triage, `internal` is a literal and does not demonstrate a client-controlled input path.
 
-### 11.3. Ví dụ dễ bị bỏ sót
+### 11.3. Example easily missed
 
 ~~~javascript
 const evaluator = Function;
 const fn = evaluator(untrustedBody);
 ~~~
 
-Rule tìm `new Function(...)` có thể không theo aliases. Để tăng coverage, cần symbol/call graph analysis, rule cho wrappers và review code động.
+A rule matching `new Function(...)` may fail to track aliases. Increasing coverage requires symbol/call-graph analysis, wrapper rules, and reviewing dynamic code.
 
-### 11.4. Đừng coi rule minh họa là cấu hình production đã kiểm chứng
+### 11.4. Do not treat illustrative rules as verified production configs
 
-Cú pháp rule, khả năng giải quyết aliases và engines có thể khác theo phiên bản Semgrep; cần pin tool version, kiểm với fixtures thật và bổ sung framework-specific sources/sinks. **Không nói “đã chống RCE” chỉ nhờ rule này.**
+Rule syntax, alias resolution, and engine capabilities can vary across Semgrep versions; pin tool versions, test with real fixtures, and add framework-specific sources/sinks. **Never claim "RCE is prevented" based on this rule alone.**
 
-## 12. Semgrep: taint rule cho Express → eval
+## 12. Semgrep: taint rule for Express → eval
 
-Taint mode có thể mô hình hóa một source là field request, sink là API thực thi code.
+Taint mode can model a request field as source and a code-execution API as sink.
 
 ~~~yaml
 rules:
@@ -417,7 +417,7 @@ rules:
       - pattern: new Function(...)
 ~~~
 
-### 12.1. Luồng cần bị phát hiện
+### 12.1. Flow that must be detected
 
 ~~~javascript
 app.post("/rules/preview", (req, res) => {
@@ -427,33 +427,33 @@ app.post("/rules/preview", (req, res) => {
 });
 ~~~
 
-Input `req.body.expression` được chuyển đến `eval`; đây là một đường source-to-sink có rủi ro rõ. Dù có thêm length limit, khả năng thực thi JavaScript source vẫn tồn tại.
+Input `req.body.expression` passes into `eval`; this is a clear high-risk source-to-sink path. Even with an added length limit, arbitrary JavaScript source execution remains.
 
-### 12.2. Cách xử lý tốt hơn
+### 12.2. Better handling
 
-Nếu business chỉ cho phép cộng/trừ/nhân, API nên nhận enum và arguments có type. Nếu business cần expression phức tạp, dùng parser/AST evaluator chỉ cho phép grammar đã xác định, giới hạn depth, operations và resource budgets. Không dùng regex cấm vài chữ rồi gọi `eval`.
+If business logic only allows add/subtract/multiply, the API should accept an enum and typed arguments. If complex expressions are required, use a parser/AST evaluator permitting only a defined grammar, bounding depth, operations, and resource budgets. Never ban a few words with regex and still call `eval`.
 
-### 12.3. Vì sao rule này có thể bỏ sót?
+### 12.3. Why might this rule miss flows?
 
-Nó chưa biết:
+It does not yet know about:
 
-- Express request alias/destructuring.
-- Input có đường dẫn `req.body` khác một field trực tiếp.
-- Raw query ở middleware custom.
-- Stored expression từ database.
-- Queue consumer hoặc webhook payload.
-- Call qua wrapper hoặc dynamic property.
-- Context sanitizer/validator nào đã được ứng dụng thật sự triển khai.
+- Express request aliases/destructuring.
+- Input paths on `req.body` beyond a direct field.
+- Raw queries in custom middleware.
+- Stored expressions from a database.
+- Queue consumers or webhook payloads.
+- Calls through wrappers or dynamic properties.
+- Which context sanitizers/validators the application actually implements.
 
-Mọi rule taint là **một mô hình**; hãy liên tục kiểm bằng fixtures và incident patterns của hệ thống.
+Every taint rule is **a model**; continually validate it against fixtures and system incident patterns.
 
-### 12.4. Không chỉ khai báo một function là “sanitizer”
+### 12.4. Do not merely declare a function a "sanitizer"
 
-Một function tên `sanitizeExpression` có thể chỉ làm `replace(";", "")`, không đủ bảo vệ general-purpose interpreter. Trước khi model một function làm taint sanitizer, cần chứng minh **output không thể biểu diễn syntax nguy hiểm đối với sink cụ thể**.
+A function named `sanitizeExpression` might only do `replace(";", "")`, insufficient to protect a general-purpose interpreter. Before modeling a function as a taint sanitizer, prove **its output cannot express dangerous syntax for the exact sink**.
 
-## 13. ESLint: cấm eval-like APIs trong JavaScript
+## 13. ESLint: banning eval-like APIs in JavaScript
 
-ESLint có các rules cơ bản giúp cấm direct code-evaluation patterns. Ví dụ **flat config cho file JavaScript**:
+ESLint has built-in rules to ban direct code-evaluation patterns. Example **flat config for JavaScript files**:
 
 ~~~javascript
 // eslint.config.mjs
@@ -470,43 +470,43 @@ export default [
 ];
 ~~~
 
-### 13.1. Mục tiêu mỗi rule
+### 13.1. Target of each rule
 
-| Rule | Dạng vấn đề nên tìm |
+| Rule | Issue class to catch |
 | --- | --- |
-| `no-eval` | Lời gọi eval trực tiếp |
-| `no-implied-eval` | Các API nhận source string có thể dẫn tới eval-like behavior |
-| `no-new-func` | Function constructor từ source strings |
-| `no-script-url` | Một số JavaScript URL strings |
+| `no-eval` | Direct eval calls |
+| `no-implied-eval` | APIs receiving source strings leading to eval-like behavior |
+| `no-new-func` | Function constructors from source strings |
+| `no-script-url` | Certain JavaScript URL strings |
 
-Các rules này **giảm diện tích bề mặt** nhưng không thay taint analysis. Chúng không chứng minh không có shell/SQL/template injection, dynamic loaders hay unsafe DOM usage.
+These rules **shrink attack surface** but do not replace taint analysis. They do not prove the absence of shell/SQL/template injection, dynamic loaders, or unsafe DOM usage.
 
-### 13.2. TypeScript cần cấu hình parser phù hợp
+### 13.2. TypeScript requires matching parser config
 
-`files` của ví dụ chỉ match JavaScript. Để kiểm TypeScript, cần parser/config của stack tương ứng; không chỉ thêm `*.ts` rồi giả định ESLint hiểu mọi cú pháp. Type-aware rules cũng cần project setup riêng theo tool version.
+The example's `files` only match JavaScript. Checking TypeScript requires the stack's parser/config; do not just add `*.ts` and assume ESLint parses all syntax. Type-aware rules also require project-specific setup per tool version.
 
-### 13.3. Khi codebase có trusted eval use case
+### 13.3. When a codebase has a trusted eval use case
 
-Build tooling hoặc rule engine đặc biệt có thể dùng eval có chủ ý. Ngoại lệ phải scope đúng function/file, có owner, lý do, threat model và tests; tránh tắt rule trên toàn bộ project.
+Build tooling or specialized rule engines may intentionally use eval. Exceptions must be scoped to the exact function/file with owner, rationale, threat model, and tests; avoid disabling the rule project-wide.
 
-### 13.4. Không “sửa linter” bằng đổi tên API
+### 13.4. Do not "fix the linter" by renaming the API
 
-Thay `eval(...)` thành `Function(...)`, dynamic import hoặc shell command để thoát lint **không sửa root cause**. Nếu product không cần code execution, giải pháp là loại khả năng user nhập source tùy ý.
+Swapping `eval(...)` for `Function(...)`, dynamic imports, or shell commands to bypass lint **does not fix the root cause**. If the product does not need code execution, remove the ability for users to supply arbitrary source.
 
-## 14. Python Bandit và các dấu hiệu có giá trị
+## 14. Python Bandit and valuable signals
 
-Bandit là một ví dụ công cụ kiểm anti-pattern bảo mật trong mã Python. Những nhóm kiểm thường hữu ích khi audit injection:
+Bandit is an example tool checking security anti-patterns in Python code. Useful check groups when auditing injection:
 
-- `eval` và một số dynamic execution patterns.
-- `subprocess` với shell involvement.
-- `os.system` và process invocation.
-- Unsafe deserialization hoặc YAML loader configurations.
-- Cách dựng SQL query bằng string interpolation.
-- Một số use case của assert/hardcoded credentials, liên quan các rủi ro khác.
+- `eval` and certain dynamic execution patterns.
+- `subprocess` with shell involvement.
+- `os.system` and process invocation.
+- Unsafe deserialization or YAML loader configurations.
+- Building SQL queries via string interpolation.
+- Certain uses of assert/hardcoded credentials, relating to other risks.
 
-Các ID rule cụ thể và semantics có thể thay đổi theo phiên bản; **xác minh output phiên bản đang dùng**, không lấy danh sách này làm rule contract.
+Specific rule IDs and semantics can vary across versions; **verify the output of the version in use** rather than treating this list as a rule contract.
 
-### 14.1. Ví dụ tìm anti-pattern
+### 14.1. Example catching an anti-pattern
 
 ~~~python
 import subprocess
@@ -520,7 +520,7 @@ def render_report(raw_format: str):
     )
 ~~~
 
-### 14.2. Thay bằng argv và mapping cố định
+### 14.2. Replacing with argv and fixed mapping
 
 ~~~python
 import subprocess
@@ -547,17 +547,17 @@ def render_report(fmt: str, trusted_asset_path: str):
     )
 ~~~
 
-Ví dụ giả định executable hỗ trợ `--` và fixed flags như trên. Reviewer phải kiểm **semantics của command-line tool thực tế**, và path phải được resolve từ authorized server-owned resource thay vì raw user string.
+The example assumes the executable supports `--` and the fixed flags above. Reviewers must verify the **semantics of the real command-line tool**, and the path must resolve from an authorized server-owned resource rather than a raw user string.
 
-### 14.3. Bandit là một nguồn findings, không phải security proof
+### 14.3. Bandit is a finding source, not a security proof
 
-Nó có thể bắt `shell=True` nhưng không hiểu business authorization của `trusted_asset_path`. Cần unit tests và process adapter tests kiểm executable, argv, timeout, file scope và no-side-effects khi invalid input.
+It can catch `shell=True` yet cannot understand business authorization of `trusted_asset_path`. Unit tests and process adapter tests are needed to check executable, argv, timeout, file scope, and no-side-effects on invalid input.
 
-## 15. SQL injection rules: ưu tiên cấu trúc thay vì tìm từ khóa
+## 15. SQL injection rules: prioritize structure over keyword search
 
-Một rule đơn giản có thể tìm code ghép strings gần `execute`. Nhưng một scanner chỉ dựa trên tên method có thể báo nhầm safe prepared statements và bỏ sót query được xây trong helper.
+A naive rule might search for string concatenation near `execute`. Yet a scanner relying solely on method names can falsely flag safe prepared statements and miss queries built inside helpers.
 
-### 15.1. Anti-pattern với Python SQL
+### 15.1. Python SQL anti-pattern
 
 ~~~python
 def find_orders(conn, raw_owner):
@@ -568,7 +568,7 @@ def find_orders(conn, raw_owner):
     return conn.execute(query)
 ~~~
 
-### 15.2. Tham số hóa thực sự
+### 15.2. True parameterization
 
 ~~~python
 def find_orders(cursor, owner_id, tenant_id):
@@ -583,34 +583,34 @@ def find_orders(cursor, owner_id, tenant_id):
     return cursor.fetchall()
 ~~~
 
-Placeholder `%s` là ví dụ cho một số Python DB-API drivers; syntax theo driver. Quan trọng là **cú pháp truy vấn và giá trị truyền tách biệt tới driver**, không nối trước.
+The `%s` placeholder is an example for some Python DB-API drivers; syntax varies by driver. What matters is **keeping query syntax and passed values separate all the way to the driver**, never concatenating beforehand.
 
-### 15.3. Rule cần phân biệt value và structure
+### 15.3. Rules must separate value and structure
 
-Các phần như `ORDER BY` field/direction, table name, column name thường **không dùng placeholder dành cho values**. Khi API cho user chọn sort, dùng map enum sang trusted identifiers/syntax từ code, hoặc query builder xử lý đúng.
+Parts such as `ORDER BY` field/direction, table name, and column name typically **cannot use value placeholders**. When an API lets users choose sorting, map an enum to code-owned trusted identifiers/syntax, or use a properly handling query builder.
 
-### 15.4. ORM không tự miễn nhiễm
+### 15.4. ORMs are not automatically immune
 
-Một ORM có thể bind scalar values an toàn, nhưng raw SQL helpers, HQL/JPQL string construction, raw fragments hoặc unsafe query API vẫn là sinks. Hãy viết rule cho **những API thực sự có trong stack**, không giả định mọi ORM call đều safe/unsafe.
+An ORM can bind scalar values safely, yet raw SQL helpers, HQL/JPQL string construction, raw fragments, or unsafe query APIs remain sinks. Write rules for **the APIs actually present in the stack**, without assuming all ORM calls are safe or unsafe.
 
-### 15.5. Test SQL lint phải kiểm cả trường hợp an toàn
+### 15.5. SQL lint tests must also verify safe cases
 
-Một rule tốt không nên flag ví dụ prepared statement chỉ vì có `cursor.execute`. Dùng negative fixtures cho binding, query builders, enum-to-column mappings và các trường hợp user input chỉ ở values.
+A good rule should not flag the prepared statement example just for calling `cursor.execute`. Use negative fixtures for bindings, query builders, enum-to-column mappings, and cases where user input stays in values.
 
-## 16. NoSQL: từ object input sang query operator
+## 16. NoSQL: from object input to query operators
 
-Với document databases, injection có thể xảy ra khi API nhận object thay vì scalar rồi chuyển object đó vào query.
+With document databases, injection can occur when an API accepts an object instead of a scalar and passes that object into a query.
 
 ~~~javascript
-// Không nên đưa raw request object vào query khi contract chỉ cần username.
+// Do not pass a raw request field into a query when the contract expects a username string.
 const user = await collection.findOne({
   username: req.body.username,
 });
 ~~~
 
-Nếu `username` không được validate thành **string**, attacker có thể gửi cấu trúc object với semantics khác. Security lint có thể flag raw request object đi trực tiếp vào database filter.
+If `username` is not validated as a **string**, an attacker can send an object structure with different semantics. Security lint can flag raw request objects flowing straight into database filters.
 
-### 16.1. Thay bằng strict schema
+### 16.1. Replace with strict schema
 
 ~~~javascript
 const username = UsernameSchema.parse(req.body.username);
@@ -621,29 +621,29 @@ const user = await collection.findOne({
 });
 ~~~
 
-`UsernameSchema` ở đây được giả định là schema kiểm **primitive string, format/size và các ràng buộc nghiệp vụ**; `$eq` là operator literal do code cung cấp, không phải user-selected operator.
+`UsernameSchema` here is assumed to validate **primitive string, format/size, and business constraints**; `$eq` is a code-provided operator literal, not a user-selected operator.
 
-### 16.2. False positive cần xem
+### 16.2. False positives to examine
 
-Một ứng dụng có **typed filter DSL** cho phép user chọn những operators hữu hạn theo role và fields có thể vẫn an toàn. Rule không nên coi mọi object query là injection; cần kiểm validation, operator allowlist, tenant scope và query cost.
+An application with a **typed filter DSL** letting users pick bounded operators by role and fields may still be safe. Rules should not treat every object query as injection; check validation, operator allowlists, tenant scoping, and query cost.
 
-### 16.3. Query safety không thay authorization
+### 16.3. Query safety does not replace authorization
 
-Một filter `username = "alice"` được bind đúng vẫn có thể tìm người dùng của tenant khác nếu query thiếu tenant predicate. Security lint/SAST cho authorization cần đi kèm repository tests.
+A properly bound `username = "alice"` filter can still look up another tenant's user if the query lacks a tenant predicate. Security lint/SAST for authorization must accompany repository tests.
 
 ## 17. Template injection: trusted template source vs untrusted variables
 
-SSTI thường xuất hiện khi user text được đưa vào **template source** thay vì làm variable value.
+SSTI typically appears when user text goes into **template source** instead of variable values.
 
 ~~~python
 from flask import render_template_string
 
 def preview_user_template(raw_template):
-    # ANTI-PATTERN nếu raw_template là user-controlled source.
+    # ANTI-PATTERN if raw_template is user-controlled source.
     return render_template_string(raw_template)
 ~~~
 
-### 17.1. Pattern an toàn hơn cho trường hợp chỉ hiển thị dữ liệu
+### 17.1. Safer pattern when only displaying data
 
 ~~~python
 from flask import render_template
@@ -656,67 +656,67 @@ def show_invoice(title: str, amount: int):
     )
 ~~~
 
-`invoice.html` là template đã được deploy và review. Cần output autoescaping đúng context, especially HTML attributes/JS/URLs, và authorization cho invoice.
+`invoice.html` is a deployed and reviewed template. Ensure context-appropriate output autoescaping, especially in HTML attributes/JS/URLs, and authorization for the invoice.
 
-### 17.2. Những API/libraries cần nghiên cứu
+### 17.2. APIs/libraries to study
 
-- Jinja `Environment.from_string` và render string.
-- Các API compile template source tại runtime.
-- Java FreeMarker/Velocity/SpEL hoặc các expression languages.
-- Runtime template engines trong Node/.NET.
-- Template names được ghép từ user input để load.
+- Jinja `Environment.from_string` and string rendering.
+- APIs compiling template source at runtime.
+- Java FreeMarker/Velocity/SpEL or expression languages.
+- Runtime template engines in Node/.NET.
+- Template names constructed from user input for loading.
 
-### 17.3. Rule không nên tự tuyên bố template an toàn
+### 17.3. Rules should not declare templates safe on their own
 
-Một engine có sandbox nhưng đưa vào globals/functions mạnh vẫn có thể cho quyền rộng. Nếu sản phẩm cho user thiết kế templates, cần **grammar capability model, resource budgets, allowed includes, object graph và isolation**. Lint chỉ phát hiện đường dẫn đáng review.
+A sandboxed engine exposed to powerful globals/functions can still grant wide capabilities. If a product lets users design templates, it needs a **grammar capability model, resource budgets, allowed includes, object graph, and isolation**. Lint only spots paths worth reviewing.
 
-### 17.4. Autoescape khác “không cho user viết template source”
+### 17.4. Autoescape differs from "preventing users from writing template source"
 
-Autoescape thường bảo vệ **output data trong HTML**, không giới hạn toàn bộ template grammar nếu input là source. Một lint rule chỉ kiểm autoescape có thể bỏ sót SSTI.
+Autoescape normally protects **output data in HTML**, without restricting the full template grammar when input is source. A lint rule checking only autoescape can miss SSTI.
 
-## 18. XSS/DOM security lint và output context
+## 18. XSS/DOM security lint and output contexts
 
-Tìm những API chuyển strings thành markup/DOM thay vì text:
+Look for APIs turning strings into markup/DOM instead of text:
 
 ~~~javascript
-// ANTI-PATTERN khi errorMessage là untrusted.
+// ANTI-PATTERN when errorMessage is untrusted.
 errorPanel.innerHTML = errorMessage;
 ~~~
 
-Sửa trường hợp hiển thị plain text:
+Fix when displaying plain text:
 
 ~~~javascript
 errorPanel.textContent = errorMessage;
 ~~~
 
-### 18.1. Các sink nên xem xét theo framework
+### 18.1. Sinks to review per framework
 
 - `innerHTML`, `outerHTML`, `insertAdjacentHTML`.
-- Raw HTML rendering APIs của frontend framework.
+- Frontend framework raw HTML rendering APIs.
 - Inline event handler attributes, script URLs.
-- `document.write` và một số dynamic DOM builders.
-- Template output trong JS/CSS/URL/HTML attribute contexts.
+- `document.write` and certain dynamic DOM builders.
+- Template output in JS/CSS/URL/HTML attribute contexts.
 
-### 18.2. Không cảnh báo mọi `innerHTML` như cùng mức độ
+### 18.2. Do not flag every `innerHTML` at the same severity
 
-Hardcoded trusted markup và user-content markup có trust model khác. Nếu dùng rich-text sanitizer, reviewer phải xem sanitizer config, URL schemes, SVG/MathML behavior, Trusted Types/CSP và browser tests.
+Hardcoded trusted markup and user-content markup have different trust models. When using a rich-text sanitizer, reviewers must inspect sanitizer config, URL schemes, SVG/MathML behavior, Trusted Types/CSP, and browser tests.
 
-### 18.3. Output encoding đúng context
+### 18.3. Context-appropriate output encoding
 
-HTML text escaping khác HTML attribute encoding, JavaScript string encoding, URL encoding, CSS escaping. **Một rule “đã escape HTML” không tự bảo vệ mọi sink**; ưu tiên safe framework APIs và context-specific tests.
+HTML text escaping differs from HTML attribute encoding, JavaScript string encoding, URL encoding, and CSS escaping. **A rule saying "HTML escaped" does not protect every sink**; prefer safe framework APIs and context-specific tests.
 
-### 18.4. XSS không tự là server RCE
+### 18.4. XSS is not automatically server RCE
 
-Severity phải dựa vào origin, session/auth effects, data access và browser permissions. Không đánh đồng DOM sink với OS command execution.
+Severity must reflect origin, session/auth effects, data access, and browser permissions. Do not equate a DOM sink with OS command execution.
 
-## 19. Header/CRLF injection: rule cho response construction
+## 19. Header/CRLF injection: rules for response construction
 
-Linter nên chú ý khi app tự ghép raw HTTP response header lines hoặc phản chiếu input vào `Location`, `Content-Disposition`, `Set-Cookie` và custom diagnostics.
+Linters should watch for apps manually assembling raw HTTP response header lines or reflecting input into `Location`, `Content-Disposition`, `Set-Cookie`, and custom diagnostics.
 
-### 19.1. Một anti-pattern điển hình
+### 19.1. A typical anti-pattern
 
 ~~~python
-# Không nên tự tạo HTTP header text bằng string.
+# Do not construct HTTP header text via string concatenation.
 raw_response = (
     "HTTP/1.1 302 Found\r\n"
     "Location: " + user_next + "\r\n"
@@ -724,72 +724,72 @@ raw_response = (
 )
 ~~~
 
-### 19.2. Hướng sửa
+### 19.2. Fix direction
 
-- Dùng response/header APIs của framework.
-- Header names cố định.
-- Field values được validate theo grammar.
-- Redirect dùng fixed paths/allowlisted verified origin.
-- Cookie dùng cookie builder.
-- Content-Disposition dùng filename serializer.
-- Không phản chiếu raw exception/log/header data.
-- Test proxies/web server thực với error paths.
+- Use framework response/header APIs.
+- Fixed header names.
+- Field values validated against grammar.
+- Redirects use fixed paths/allowlisted verified origins.
+- Cookies use cookie builders.
+- `Content-Disposition` uses filename serializers.
+- Never reflect raw exceptions/logs/header data.
+- Test real proxies/web servers on error paths.
 
-### 19.3. Linter không chứng minh HTTP request-smuggling protection
+### 19.3. Linters do not prove HTTP request-smuggling protection
 
-Lỗi parser disagreement giữa proxy và backend liên quan `Content-Length`, `Transfer-Encoding` và protocol conversion cần **integration tests qua chain**, cập nhật HTTP stack và cấu hình ingress; không thể chỉ grep controllers để chứng minh an toàn.
+Parser disagreements between proxies and backends regarding `Content-Length`, `Transfer-Encoding`, and protocol conversion require **integration tests across the chain**, updated HTTP stacks, and ingress configs; one cannot merely grep controllers to prove safety.
 
-### 19.4. Một header có thể là nguồn của injection khác
+### 19.4. A header can be the source of another injection
 
-`User-Agent` được lưu log rồi hiển thị bằng raw HTML là nguy cơ XSS/log injection; `X-Report-Filter` dùng trong SQL raw query là SQL injection. Security lint cần theo **đường dữ liệu tới sink cuối**, không coi header đã được web server parse là trusted.
+A `User-Agent` saved to logs and displayed as raw HTML poses XSS/log injection risk; an `X-Report-Filter` used in raw SQL queries is SQL injection. Security lint must trace **data paths to final sinks**, never treating headers parsed by the web server as trusted.
 
-## 20. Path, file và argument injection rules
+## 20. Path, file, and argument injection rules
 
-Những pattern đáng tìm:
+Patterns worth finding:
 
-- `open(user_path)` và file upload name được dùng làm path.
-- Path resolve thiếu kiểm root/symlinks hoặc dựa vào raw string prefix.
-- Temporary filename do client chọn thay vì hệ thống tạo an toàn.
-- Shell/process argv cho user flags được chèn tự do.
-- File traversal qua dynamic template path hoặc archive entry.
-- Plugin loader cho client chọn class/module path.
+- `open(user_path)` and uploaded filenames used as paths.
+- Path resolution missing root/symlink checks or relying on raw string prefixes.
+- Temporary filenames chosen by the client instead of safely generated by the system.
+- Shell/process argv letting user flags be inserted freely.
+- File traversal via dynamic template paths or archive entries.
+- Plugin loaders letting clients choose class/module paths.
 
-### 20.1. Đừng viết rule “cấm mọi open()”
+### 20.1. Do not write a rule banning every `open()`
 
-`open("/app/config/fixed.json")` có trust model khác `open(req.query.path)`. Taint/AST rule có thể tập trung vào **untrusted source tới file API**, nhưng vẫn cần kiểm root, symlink behavior, file-handle semantics và tenant authorization.
+`open("/app/config/fixed.json")` has a different trust model than `open(req.query.path)`. Taint/AST rules can focus on **untrusted sources reaching file APIs**, while still verifying root containment, symlink behavior, file-handle semantics, and tenant authorization.
 
-### 20.2. Đừng coi `shell=False` là xong
+### 20.2. Do not treat `shell=False` as sufficient
 
-Tool nhận argv có thể diễn giải `-config` hoặc `--output` là flags. Dùng mapping từ enum sang fixed flags, `--` khi executable hỗ trợ, và kiểm paths/permissions riêng.
+Tools receiving argv can interpret `-config` or `--output` as flags. Map enums to fixed flags, use `--` when supported by the executable, and verify paths/permissions separately.
 
-### 20.3. Trong code review, xem downstream tools
+### 20.3. Inspect downstream tools in code review
 
-Một converter/renderer có thể tự tải external resources hoặc chạy helper process. Rule app-level không thấy được mọi hành vi của binary, cần sandbox/network/file restrictions và integration tests.
+A converter/renderer may fetch external resources or spawn helper processes itself. App-level rules cannot see all binary behavior, requiring sandboxing/network/file restrictions and integration tests.
 
-### 20.4. Giảm quyền runtime
+### 20.4. Reduce runtime privileges
 
-Ngay cả khi lint chưa bắt được path/argument injection, process chỉ được quyền đọc/ghi thư mục cần thiết và không có secrets/egress ngoài phạm vi vẫn giảm thiệt hại. Đây là lớp bảo vệ độc lập, không thay fix input-to-sink.
+Even if lint misses a path/argument injection, a process restricted to reading/writing only needed directories with no extraneous secrets/egress limits damage. This is an independent layer, not a substitute for fixing input-to-sink paths.
 
 
-## 21. LDAP, XPath, regex và những DSL khác
+## 21. LDAP, XPath, regex, and other DSLs
 
-Injection không chỉ xảy ra ở SQL hoặc shell. Linter có thể tìm những nơi user string được đưa vào **ngôn ngữ truy vấn/biểu thức chuyên biệt**.
+Injection is not confined to SQL or shells. Linters can find places where user strings enter **specialized query/expression languages**.
 
-### 21.1. LDAP filter
+### 21.1. LDAP filters
 
 ~~~text
 filter = "(uid=" + raw_username + ")"
 ~~~
 
-Một reviewer cần xác minh cách escape đúng **LDAP filter-value context**, khác với LDAP distinguished-name context. Nếu sản phẩm chỉ cho một username dạng identifier, validate theo contract; nếu field cho ký tự đặc biệt, dùng thư viện encoding/binding phù hợp.
+Reviewers must verify proper escaping for **LDAP filter-value context**, distinct from LDAP distinguished-name context. If the product only permits identifier-style usernames, validate per contract; if fields permit special characters, use an appropriate encoding/binding library.
 
-### 21.2. XPath expression
+### 21.2. XPath expressions
 
 ~~~text
 path = "//user[name='" + raw_name + "']"
 ~~~
 
-Ưu tiên variable binding khi API hỗ trợ; nếu buộc serialize literal, dùng parser/serializer đúng XPath grammar. Linter có thể phát hiện concatenation vào `XPath.evaluate`, nhưng phải xem actual library.
+Prefer variable binding when supported by the API; if forced to serialize literals, use a parser/serializer matching XPath grammar. Linters can detect concatenation into `XPath.evaluate`, yet must inspect the actual library.
 
 ### 21.3. Regex
 
@@ -798,21 +798,21 @@ const pattern = new RegExp(req.body.pattern);
 const result = pattern.test(largeDocument);
 ~~~
 
-Một user-controlled regex có thể gây ReDoS hoặc thay điều kiện tìm kiếm ngoài ý định. Nếu chỉ cần literal search, dùng string operations hoặc escape literal theo runtime. Nếu có tính năng regex editor, cần pattern-size/input-size/time/cost/quota policies.
+A user-controlled regex can cause ReDoS or alter search criteria unexpectedly. If only literal search is needed, use string operations or runtime literal escaping. If a regex editor feature exists, enforce pattern-size/input-size/time/cost/quota policies.
 
-### 21.4. Không nâng severity thành RCE tùy tiện
+### 21.4. Do not escalate severity to RCE arbitrarily
 
-Một regex phức tạp thường tạo nguy cơ resource exhaustion tùy engine; LDAP/XPath đổi query/filter semantics; không mặc định gọi được OS commands. Rủi ro theo **năng lực interpreter**.
+Complex regexes typically pose resource exhaustion risks depending on engine; LDAP/XPath alter query/filter semantics; they do not invoke OS commands by default. Assess risk according to **interpreter capabilities**.
 
-### 21.5. Rule library không thay domain modeling
+### 21.5. Rule libraries do not replace domain modeling
 
-Một rule DSL của business có thể dùng parser và AST riêng, chỉ cho few fields/operators. Cần kiểm code ownership và capability allowlist, không mặc định mọi biểu thức text đều thực thi arbitrary code.
+A business rule DSL may use a custom parser and AST allowing only a few fields/operators. Verify code ownership and capability allowlists rather than assuming every text expression executes arbitrary code.
 
-## 22. Unsafe deserialization và dynamic loading
+## 22. Unsafe deserialization and dynamic loading
 
-Một số format có khả năng dựng lại objects hoặc chạy hooks trong quá trình deserialize. Những sinks đáng cân nhắc trong security lint:
+Some formats can reconstruct objects or run hooks during deserialization. Sinks worth considering in security lint:
 
-| Ngôn ngữ | Candidate | Ranh giới cần kiểm |
+| Language | Candidate | Boundary to check |
 | --- | --- | --- |
 | Python | `pickle.loads`, unsafe `yaml.load` | Input source/loader type |
 | Java | `ObjectInputStream.readObject` | Object stream provenance/filter |
@@ -821,62 +821,62 @@ Một số format có khả năng dựng lại objects hoặc chạy hooks trong
 | Node | Dynamic module loading/`Function` | Module/source provenance |
 | XML | External entities/XSLT imports | File/network resource access |
 
-### 22.1. Không gắn nhãn mọi parser là “unsafe eval”
+### 22.1. Do not label every parser "unsafe eval"
 
-`json.loads`, `JSON.parse` và strict data-only DTO parser không tự thực thi source code. Tuy nhiên dữ liệu sau parse có thể bị chuyển vào query/handler/shell, và parser vẫn có thể bị DoS bởi input lớn.
+`json.loads`, `JSON.parse`, and strict data-only DTO parsers do not execute source code on their own. Yet parsed data can flow into queries/handlers/shells, and parsers can still suffer DoS from oversized inputs.
 
-### 22.2. Validation sau deserialize có thể quá muộn
+### 22.2. Post-deserialization validation can be too late
 
-Nếu parser thực thi một hook **trong quá trình load**, việc parse rồi mới kiểm allowed types không bảo vệ được bước đã xảy ra. Ưu tiên data-only formats hoặc safe loader + schema và resource budgets.
+If a parser runs a hook **during loading**, parsing first and checking allowed types afterward does not stop what already ran. Prefer data-only formats or safe loaders + schemas and resource budgets.
 
-### 22.3. Dynamic class/module names cũng cần rule
+### 22.3. Dynamic class/module names also need rules
 
-Một worker dùng `handler_name` từ queue để import arbitrary class có thể vượt allowlist nghiệp vụ. Thay bằng server-owned registry với strict discriminator, validate args và authorization.
+A worker using `handler_name` from a queue to import arbitrary classes can bypass business allowlists. Replace with a server-owned registry using strict discriminators, argument validation, and authorization.
 
-### 22.4. Phần ngoại lệ cần review đặc biệt
+### 22.4. Exceptions requiring special review
 
-Một service plugin system có thể chủ đích load modules động. Khi đó rủi ro thuộc **supply-chain/trusted-artifact verification và execution sandbox**, không thể chỉ thay bằng regex chặn tên class.
+A plugin service may intentionally load modules dynamically. Then risk shifts to **supply-chain/trusted-artifact verification and execution sandboxing**, which cannot be solved merely with a regex blocking class names.
 
-## 23. Prompt injection và AI-assisted development
+## 23. Prompt injection and AI-assisted development
 
-Một hệ thống có LLM có thể nhận model output rồi gọi APIs, lệnh shell hoặc database operations. Nội dung RAG/web/email và chính model output đều có thể là **untrusted data** đối với tool executor.
+An LLM-enabled system may take model output and invoke APIs, shell commands, or database operations. RAG/web/email content and the model output itself can all be **untrusted data** to a tool executor.
 
-### 23.1. Rule đáng có ở backend agent
+### 23.1. Rules worth having in backend agents
 
-- Không dùng `eval(model_text)` hoặc `exec(model_code)`.
-- Không tạo command string từ model-generated text.
-- Không dynamic import/reflect handler name mà model tự chọn.
-- Không pass raw LLM JSON object vào SQL/NoSQL query.
-- Tool registry phải fixed, có strict per-tool schema.
-- Actor/tenant/resource authorization phải kiểm ở executor.
-- High-impact tool phải có trusted approval/confirmation flow.
-- Không tin `approved=true` nằm trong model/tool text.
+- Never call `eval(model_text)` or `exec(model_code)`.
+- Never construct command strings from model-generated text.
+- Never dynamically import/reflect handler names chosen by the model.
+- Never pass raw LLM JSON objects into SQL/NoSQL queries.
+- Tool registries must be fixed, with strict per-tool schemas.
+- Actor/tenant/resource authorization must run inside the executor.
+- High-impact tools must have trusted approval/confirmation flows.
+- Never trust `approved=true` appearing inside model/tool text.
 
-### 23.2. Hạn chế của security lint đối với prompt injection
+### 23.2. Limitations of security lint for prompt injection
 
-Linter có thể flag một code path `llm_output → eval` hoặc insecure tool dispatcher. Nhưng nó **không trực tiếp kết luận** model sẽ làm theo một câu trong retrieved document. Cần model-in-the-loop evaluations và deterministic tests cho backend authorization.
+A linter can flag an `llm_output → eval` path or insecure tool dispatcher. Yet it **cannot directly conclude** whether a model will follow an instruction inside a retrieved document. Model-in-the-loop evaluations and deterministic tests for backend authorization are required.
 
-### 23.3. Prompt formatting không phải security proof
+### 23.3. Prompt formatting is not a security proof
 
-Các nhãn “untrusted content”, XML delimiters hoặc JSON escaping giúp giữ cấu trúc, nhưng không tạo execution boundary mạnh. Linter nên ưu tiên enforcement **ngoài model** hơn là chỉ check một câu system prompt.
+"Untrusted content" labels, XML delimiters, or JSON escaping help maintain structure, without creating a hard execution boundary. Linters should prioritize **enforcement outside the model** over merely checking a system prompt sentence.
 
-### 23.4. Đảm bảo output rendering an toàn
+### 23.4. Ensure safe output rendering
 
-Nếu chatbot trả Markdown/HTML cho UI, renderer vẫn phải output encode/sanitize theo context và không tự fetch arbitrary URLs từ model. Một prompt injection có thể làm model tạo markup/link ngoài policy; linter nên kiểm sinks phía UI.
+If a chatbot returns Markdown/HTML to the UI, the renderer must still output encode/sanitize for context and avoid auto-fetching arbitrary URLs from the model. Prompt injection can induce a model to emit disallowed markup/links; linters should check UI sinks.
 
-## 24. Viết Semgrep rule test: rule đúng cần có fixtures
+## 24. Writing Semgrep rule tests: sound rules need fixtures
 
-Rule chỉ hữu ích khi nhóm biết nó flag **đúng những code paths nguy hiểm** và không gây noise ở các pattern an toàn. Một quy trình test rules thường gồm:
+A rule is only useful when the team knows it flags **the exact dangerous code paths** without creating noise on safe patterns. A rule-testing workflow typically includes:
 
-1. Xác định goal/scope của rule.
-2. Viết ví dụ xấu chắc chắn phải báo.
-3. Viết ví dụ an toàn không nên báo.
-4. Viết edge cases: alias, wrapper, multiline, nested calls, comments, strings.
-5. Đánh giá output với phiên bản tool được pin.
-6. Điều chỉnh pattern/taint models, không “mở rộng” cho bằng được.
-7. Lưu regression fixtures và review rule diff như code production.
+1. Define the rule's goal/scope.
+2. Write bad examples that must be reported.
+3. Write safe examples that must not be reported.
+4. Write edge cases: aliases, wrappers, multiline, nested calls, comments, strings.
+5. Evaluate output on the pinned tool version.
+6. Refine patterns/taint models rather than stretching matches blindly.
+7. Save regression fixtures and review rule diffs like production code.
 
-### 24.1. Ví dụ positive/negative cases
+### 24.1. Positive/negative examples
 
 ~~~javascript
 // ruleid: injection-review-dynamic-js
@@ -892,9 +892,9 @@ const sum = (a, b) => a + b;
 const value = Number(rawInput);
 ~~~
 
-Các comment `ruleid`/`ok` là một **quy ước ví dụ thường dùng trong test rule**, không làm mã an toàn hơn. Với patterns chỉ dựa trên sink, positive ở đây chứng minh detection, chưa chứng minh attacker control.
+`ruleid`/`ok` comments are a **common convention in rule testing**, and do not make code safer. For sink-only patterns, positives prove detection, not attacker control.
 
-### 24.2. Taint rule test cần nêu source và sink
+### 24.2. Taint rule tests must include source and sink
 
 ~~~javascript
 // ruleid: injection-express-input-to-eval
@@ -911,81 +911,81 @@ function safe(req) {
 }
 ~~~
 
-Ví dụ `safe` chỉ tránh eval, **chưa phải runtime schema/authorization hoàn chỉnh**. Test rule nên kiểm expectation đúng mức độ rule đã định nghĩa.
+The `safe` example merely avoids eval, **and is not complete runtime schema/authorization**. Rule tests should check expectations at the exact level the rule defines.
 
-### 24.3. Đừng viết test bỏ qua trường hợp rule “chạy quá rộng”
+### 24.3. Do not write tests ignoring overly broad rules
 
-Nếu một rule đánh dấu tất cả `cursor.execute`, nó có thể bắt unsafe SQL nhưng phá nhiều prepared queries. Thêm safe fixtures buộc rule phân biệt cấu trúc/params.
+If a rule flags every `cursor.execute`, it may catch unsafe SQL while breaking on many prepared queries. Add safe fixtures forcing the rule to distinguish structure/params.
 
-### 24.4. Negative tests không phải suppressions
+### 24.4. Negative tests are not suppressions
 
-Một safe fixture giúp cải thiện engine/rule. Suppression trên production code chỉ nên dùng khi có **finding cụ thể đã triage**, không thay việc sửa rule rộng quá.
+A safe fixture improves the engine/rule. Production code suppressions should only be used for **specific triaged findings**, never as a substitute for narrowing an overly broad rule.
 
-## 25. Testing rules qua phiên bản và ngôn ngữ
+## 25. Testing rules across versions and languages
 
-Một rule có thể đổi behavior khi linter update parser hoặc khi codebase dùng cú pháp mới.
+A rule can change behavior when a linter updates its parser or the codebase adopts new syntax.
 
 ### 25.1. Language versions
 
-- TypeScript decorators, optional chaining và generics.
+- TypeScript decorators, optional chaining, and generics.
 - Python f-strings, pattern matching, type hints.
-- Java records, text blocks và lambda APIs.
+- Java records, text blocks, and lambda APIs.
 - C# expressions/interpolated strings.
 - Framework macros/ORM generated queries.
 
-Rule cần parse đúng syntax phiên bản đang deploy; một scan chỉ bỏ qua parse failures là **coverage gap**.
+Rules must parse the deployed syntax version; a scan silently ignoring parse failures is a **coverage gap**.
 
 ### 25.2. Rule versions
 
-Ghi version của rule pack, tool binary, config và severity thresholds. Mỗi upgrade rule engine nên chạy unit fixtures và kiểm differences trên codebase.
+Record rule pack versions, tool binaries, configs, and severity thresholds. Each rule-engine upgrade should run unit fixtures and inspect diffs across the codebase.
 
 ### 25.3. Deterministic checks
 
-Với security lint, ưu tiên kết quả lặp lại được: pin versions, lockfile/checksum, deterministic inputs, known changed paths và thống nhất flags giữa local/CI.
+For security lint, prefer repeatable results: pin versions, lockfiles/checksums, deterministic inputs, known changed paths, and matching flags between local/CI.
 
-### 25.4. Khi gặp parse errors
+### 25.4. Handling parse errors
 
-Không mặc định “scan green” nếu linter bỏ qua file không parse được. Log parse failures, đánh dấu coverage gaps và buộc người chịu trách nhiệm xem xét theo policy.
+Never default to "scan green" if the linter skipped unparseable files. Log parse failures, surface coverage gaps, and require owners to inspect per policy.
 
-### 25.5. Không để scan ngốn tài nguyên không kiểm soát
+### 25.5. Prevent scans from consuming unbounded resources
 
-Đặt giới hạn thời gian, memory, max file size, exclusions có lý do và phân luồng quick checks vs full analysis. Exclude generated/vendor code có thể hợp lý nhưng phải ghi rõ **coverage không được hứa**.
+Set time limits, memory caps, max file sizes, justified exclusions, and separate quick checks from full analysis. Excluding generated/vendor code can be reasonable, provided **unclaimed coverage** is clearly documented.
 
-## 26. CodeQL, taint queries và SARIF
+## 26. CodeQL, taint queries, and SARIF
 
-CodeQL là một ví dụ khác về SAST có khả năng truy vấn cấu trúc mã và data flow. Một số hệ thống CI xuất findings ra **SARIF**, định dạng chung dùng để trao đổi kết quả static analysis.
+CodeQL is another SAST example capable of querying code structure and data flow. Some CI systems export findings as **SARIF**, a standard exchange format for static analysis results.
 
-### 26.1. CodeQL khác linter tìm tên API
+### 26.1. CodeQL differs from API-name linters
 
-Với mô hình sources/sinks, một analyzer có thể nối luồng dữ liệu qua functions hoặc modules mà regex đơn giản bỏ lỡ. Nhưng khả năng thực tế phụ thuộc language extractor, framework modeling, library APIs và query packs/version.
+With source/sink models, an analyzer can connect data flows across functions or modules that simple regexes miss. Real capability depends on language extractors, framework modeling, library APIs, and query pack versions.
 
-### 26.2. SARIF giúp tiêu chuẩn hóa reporting
+### 26.2. SARIF standardizes reporting
 
-Một finding có thể mang:
+A finding can carry:
 
 - Rule ID/description.
 - Severity/level.
 - File/line/location.
 - Message.
-- Dataflow path nếu tool hỗ trợ.
-- Fingerprint/identity để theo dõi qua PRs.
-- Metadata về rule pack/tool version.
+- Dataflow path if supported by the tool.
+- Fingerprint/identity for tracking across PRs.
+- Rule pack/tool version metadata.
 
-Những fields này phục vụ triage, nhưng **không biến mọi kết quả thành true positive**.
+These fields aid triage, yet **do not turn every result into a true positive**.
 
-### 26.3. Không tự cho tool kết luận actor authorization
+### 26.3. Do not assume tools determine actor authorization
 
-Taint analysis có thể thấy request field tới query sink; việc user có quyền với tenant/resource còn đòi hỏi kiểm service/repository logic. Một codebase có thể dùng safe SQL bindings nhưng vẫn có broken access control.
+Taint analysis can see a request field reaching a query sink; determining whether the user has tenant/resource permissions still requires checking service/repository logic. A codebase can use safe SQL bindings and still suffer broken access control.
 
-### 26.4. SARIF upload không phải gate
+### 26.4. SARIF upload is not a gate
 
-Việc gửi kết quả lên dashboard chưa chắc chặn merge. CI phải có **policy rõ cho new confirmed/high-severity findings**, và người chịu trách nhiệm quản lý waivers.
+Uploading results to a dashboard does not necessarily block merges. CI needs **clear policies for new confirmed/high-severity findings**, with designated owners managing waivers.
 
-## 27. Bảo vệ CI configuration và runner
+## 27. Securing CI configuration and runners
 
-Một pipeline security lint có thể chính nó trở thành rủi ro nếu chạy scripts từ pull request chưa đáng tin với secrets/quyền write.
+A security lint pipeline can itself become a risk if it executes scripts from untrusted pull requests alongside secrets/write privileges.
 
-### 27.1. Trust boundary trong CI
+### 27.1. Trust boundary in CI
 
 ~~~mermaid
 flowchart TD
@@ -999,25 +999,25 @@ flowchart TD
     A["Protected branch / approvals"] -.-> G
 ~~~
 
-### 27.2. Không cấp secrets cho code chưa được review
+### 27.2. Never expose secrets to unreviewed code
 
-Khi chạy scan trên PR từ forks hoặc nguồn khác, cần xem quyền token, repo write permissions, cách checkout code và nguy cơ chạy postinstall/scripts. Một linter thường chỉ cần **read-only repo**; đừng để việc phân tích code yêu cầu production credentials.
+When scanning PRs from forks or external sources, check token permissions, repo write access, checkout methods, and postinstall/script execution risks. A linter usually needs only a **read-only repo**; never require production credentials to analyze code.
 
-### 27.3. Không chạy package scripts ngầm nếu không cần
+### 27.3. Avoid hidden package scripts unless necessary
 
-Một linter invocation có thể đòi dependency installation, nhưng package lifecycle hooks hoặc build steps từ repository chưa tin có thể thực thi code. Thiết kế runner với lockfile, isolated environment, registry trust, minimized token privileges và kiểm rõ commands sẽ chạy.
+A linter invocation may require dependency installation, yet package lifecycle hooks or build steps from untrusted repos can execute code. Design runners with lockfiles, isolated environments, trusted registries, minimized token privileges, and explicit command control.
 
-### 27.4. Report artifact cũng có dữ liệu nhạy cảm
+### 27.4. Report artifacts also hold sensitive data
 
-SARIF/log có thể chứa paths, source snippets hoặc secret-like strings. Giới hạn permissions/retention, redact sensitive fields và không upload artifact tới public endpoints không được phép.
+SARIF/logs can expose paths, source snippets, or secret-like strings. Restrict permissions/retention, redact sensitive fields, and never upload artifacts to unauthorized public endpoints.
 
-### 27.5. Merge gate khác deploy gate
+### 27.5. Merge gates differ from deploy gates
 
-PR lint hỗ trợ review trước merge. Deployment còn cần build provenance, approval, signing/artifact checks và runtime integration tests. Không dùng “lint passed” thay release security requirements.
+PR lint supports pre-merge review. Deployment also requires build provenance, approvals, signing/artifact checks, and runtime integration tests. Never substitute "lint passed" for release security requirements.
 
-## 28. Ví dụ pipeline CI theo thứ tự an toàn
+## 28. Example CI pipeline in a safe order
 
-Một cấu trúc pipeline có thể tổ chức:
+A pipeline structure can be organized as:
 
 ~~~text
 Stage 1: repo changes + policy metadata
@@ -1026,7 +1026,7 @@ Stage 1: repo changes + policy metadata
   - detect parse/coverage errors
 
 Stage 2: fast security lint
-  - ESLint/Bandit/Semgrep rules theo languages
+  - ESLint/Bandit/Semgrep rules per language
   - show actionable findings in PR
   - fail new high-confidence prohibited patterns
 
@@ -1049,54 +1049,54 @@ Stage 6: release checks
   - staging tests and monitoring
 ~~~
 
-### 28.1. Không trộn error classes
+### 28.1. Do not conflate error classes
 
-“Linter crash”, “rule syntax invalid”, “no files scanned”, “finding detected” và “tests failed” **không phải cùng một trạng thái**. CI nên phân biệt chúng để tránh bỏ sót coverage.
+"Linter crash", "invalid rule syntax", "no files scanned", "finding detected", and "tests failed" **are not the same state**. CI must distinguish them to avoid hiding coverage loss.
 
-### 28.2. Fail closed trên những điều bảo đảm quan trọng
+### 28.2. Fail closed on critical assurances
 
-Nếu policy yêu cầu scan trước merge mà scanner không chạy, không được tự coi đó là PASS. Có thể áp quy tắc tạm thời theo mức độ nghiêm trọng và quy trình break-glass được audit, nhưng không âm thầm cho qua.
+If policy mandates a scan before merge and the scanner fails to run, never default to PASS. Time-bound temporary overrides may apply per severity through an audited break-glass process, never silent bypasses.
 
-### 28.3. Không phải mọi warning đều chặn mọi PR
+### 28.3. Not every warning blocks every PR
 
-Có thể block confirmed high-risk new findings, còn low-confidence candidates được review/baseline để tránh tắc phát triển. Chính sách này phải được công khai, có owner và metric phản hồi.
+Confirmed high-risk new findings can block, while low-confidence candidates route to review/baseline to avoid blocking development unnecessarily. This policy must be public, owned, and have feedback metrics.
 
-### 28.4. Chạy full scan định kỳ vẫn cần thiết
+### 28.4. Periodic full scans remain essential
 
-Scan changed-files có thể bỏ qua unsafe helper không thay đổi nhưng trở nên reachable khi caller mới được thêm. Định kỳ chạy broad scan và có rule/test cho source-to-sink paths liên file.
+Changed-files scans can miss unchanged unsafe helpers that become reachable when a new caller is added. Periodically run broad scans and maintain rules/tests for cross-file source-to-sink paths.
 
-## 29. Baseline: phân biệt nợ cũ và rủi ro mới
+## 29. Baselines: separating legacy debt from new risk
 
-Khi áp security lint lần đầu lên repository lâu năm, thường có nhiều findings. **Baseline** giúp tập trung vào **new findings** mà không bắt buộc dừng toàn bộ công việc ngay ngày đầu.
+When introducing security lint to a mature repository, findings are often numerous. **Baselines** let teams focus on **new findings** without halting all work on day one.
 
-### 29.1. Baseline hợp lý cần có
+### 29.1. A sound baseline includes
 
-- Rule ID và tool/rule-pack version.
-- File/line hoặc fingerprint ổn định.
-- Kết quả triage: confirmed/false positive/needs investigation.
+- Rule ID and tool/rule-pack version.
+- File/line or stable fingerprint.
+- Triage outcome: confirmed/false positive/needs investigation.
 - Owner/service/team.
-- Mức độ ưu tiên và remediation plan.
-- Deadline hoặc expiry.
-- Link tới evidence/test.
-- Điều kiện để mở lại khi code path/threat model thay đổi.
+- Priority level and remediation plan.
+- Deadline or expiry.
+- Link to evidence/tests.
+- Conditions for reopening when code paths/threat models change.
 
-### 29.2. Baseline không biến lỗ hổng thành an toàn
+### 29.2. Baselines do not turn vulnerabilities into safe code
 
-Nếu một flow user-input → shell được baseline, runtime vẫn có thể vulnerable. Cần kế hoạch sửa theo severity, least privilege và monitoring trong thời gian chưa sửa.
+If a user-input → shell flow is baselined, runtime may still be vulnerable. Prioritize remediation by severity, apply least privilege, and monitor until fixed.
 
-### 29.3. Rule mới có thể thay số lượng findings
+### 29.3. New rules can shift finding counts
 
-Nếu nâng linter/rule pack, một finding cũ có thể có fingerprint mới. Đừng auto-dismiss toàn bộ như false positives hoặc cho qua vì “chỉ do upgrade”; cần reconcile baselines và coverage.
+Upgrading a linter/rule pack can give old findings new fingerprints. Do not auto-dismiss them all as false positives or ignore them as "just an upgrade"; reconcile baselines and coverage.
 
-### 29.4. Không chỉ block lines mới
+### 29.4. Do not block only on new lines
 
-Một PR có thể chuyển nguồn chưa tin cậy tới helper cũ chứa sink nguy hiểm. Diff-based gate phải xét **new reachability** hoặc kết hợp full analysis/critical flow tests.
+A PR can feed an untrusted source into an old helper containing a dangerous sink. Diff-based gates must inspect **new reachability** or pair with full analysis/critical flow tests.
 
-## 30. Suppression/waiver: quản lý ngoại lệ có trách nhiệm
+## 30. Suppressions/waivers: managing exceptions responsibly
 
-Một số code có thể dùng API bị cảnh báo vì lý do business hoặc vì analyzer chưa đủ ngữ cảnh. Ngoại lệ phải minh bạch và được review.
+Some code uses flagged APIs for legitimate business reasons or because the analyzer lacks context. Exceptions must be transparent and reviewed.
 
-### 30.1. Mẫu ghi nhận suppression
+### 30.1. Suppression record template
 
 ~~~text
 Rule              : injection-review-dynamic-js
@@ -1112,83 +1112,83 @@ Alternatives      : Refactor to direct arithmetic planned
 Approval          : Security reviewer recorded in PR
 ~~~
 
-### 30.2. Không dùng global disable vì quá nhiều false positives
+### 30.2. Do not globally disable due to excessive false positives
 
-Nếu rule báo quá rộng, sửa pattern/model hoặc giới hạn scope có giải thích. Tắt toàn bộ rule ở project làm mất tín hiệu cho những flow thực sự nguy hiểm.
+If a rule reports too broadly, fix the pattern/model or scope it with explanation. Turning off a rule project-wide loses visibility into truly dangerous flows.
 
-### 30.3. Inline suppression có thể hữu ích nhưng phải có dấu vết
+### 30.3. Inline suppressions can help if traceable
 
-Khi tool hỗ trợ inline ignore comment, yêu cầu reason, issue/owner và expiry theo policy; có review cho suppression mới. Không tạo “ignore all” comment mà không kiểm.
+When tools support inline ignore comments, require rationale, issue/owner, and expiry per policy; review every new suppression. Never allow unchecked "ignore all" comments.
 
-### 30.4. Waiver cần được xem lại khi code đổi
+### 30.4. Waivers must be revisited when code changes
 
-Một build script từng chỉ nhận literal có thể bắt đầu đọc PR-controlled config; lý do suppression cũ sẽ không còn đúng. Khi source/reachability/quyền thay đổi, re-triage thay vì giữ waiver vĩnh viễn.
+A build script that once took only literals might start reading PR-controlled config; the old suppression reason no longer holds. Re-triage whenever sources/reachability/privileges change instead of keeping permanent waivers.
 
-### 30.5. Đừng biến ngoại lệ thành con đường lách quy trình
+### 30.5. Never turn exceptions into a process bypass
 
-Nếu policy cho reviewer override gate, phải có minimum approval/audit và visibility. Một developer không nên tự gắn label “false positive” để tự thông qua finding có ảnh hưởng dữ liệu người khác.
+If policy lets reviewers override gates, require minimum approvals/auditing and visibility. A developer should not unilaterally label a finding affecting other users' data as "false positive" to self-approve.
 
 
-## 31. Triage finding: từ cảnh báo đến kết luận có căn cứ
+## 31. Triaging findings: from alert to reasoned conclusion
 
-Một quy trình triage nhất quán giúp bảo toàn niềm tin của đội phát triển vào security lint.
+A consistent triage process preserves developer trust in security lint.
 
-### 31.1. Bước một: xác minh finding đúng vị trí
+### 31.1. Step one: verify finding accuracy at location
 
-- Rule có match **call thật** hay nằm trong comment/string/test fixture?
-- File thuộc production code, test, generated code hay dependency?
-- Linter có parse đúng language/runtime syntax không?
-- Function symbol có phải API nguy hiểm được nêu không?
-- Có alias/shadowing, monkey-patch, wrapper hoặc method cùng tên?
-- Finding có bị duplicate với rule khác không?
+- Does the rule match a **real call** or sit inside a comment/string/test fixture?
+- Is the file production code, test, generated code, or a dependency?
+- Did the linter parse the language/runtime syntax properly?
+- Is the function symbol actually the dangerous API named?
+- Are there aliases/shadowing, monkey-patching, wrappers, or homonymous methods?
+- Is this finding duplicated by another rule?
 
-### 31.2. Bước hai: xác minh nguồn dữ liệu
+### 31.2. Step two: verify the data source
 
-- Input đến từ HTTP, queue, file, database, webhook hay LLM?
-- Actor nào kiểm soát từng field?
-- Input có được sanitize/validate không? Theo **ngôn ngữ đích** nào?
-- Dữ liệu có bị decode thêm sau khi validate?
-- Có stored/second-order flow chưa được analyzer model?
-- Có user control toàn bộ syntax hay chỉ chọn enum?
+- Does input come from HTTP, queue, file, database, webhook, or LLM?
+- Which actor controls each field?
+- Is input sanitized/validated? For which **target language**?
+- Is data decoded further after validation?
+- Is there an unmodeled stored/second-order flow?
+- Does the user control full syntax or only pick from an enum?
 
-### 31.3. Bước ba: xác minh sink và quyền
+### 31.3. Step three: verify sink and privileges
 
-- Sink diễn giải SQL/NoSQL, shell, template, HTML, regex hay mã chạy?
-- Có parameter binding, fixed argv hoặc typed registry?
-- Process/DB/browser có quyền gì?
-- Có tenant/resource authorization?
-- Có sandbox/quotas/egress controls?
-- Hậu quả tối đa là sai dữ liệu, leak, mutation, DoS hay code execution?
+- Does the sink interpret SQL/NoSQL, shell, template, HTML, regex, or executable code?
+- Is there parameter binding, fixed argv, or a typed registry?
+- What privileges do the process/DB/browser hold?
+- Is tenant/resource authorization enforced?
+- Are sandboxes/quotas/egress controls active?
+- Is the worst-case impact corrupted data, leak, mutation, DoS, or code execution?
 
-### 31.4. Bước bốn: kết luận có cấp độ
+### 31.4. Step four: graded conclusion
 
-| Kết quả | Ý nghĩa | Hành động |
+| Outcome | Meaning | Action |
 | --- | --- | --- |
-| Confirmed unsafe flow | Source-to-sink, control thiếu | Fix + regression |
-| Likely unsafe | Evidence mạnh, thiếu runtime verification | Owner verify trong môi trường an toàn |
-| Needs investigation | Chưa rõ source/sink semantics | Truy wrapper/library/docs |
-| False positive | Rule không phản ánh code path | Cải thiện rule/test |
-| Intentional risk | Tính năng có chủ đích, compensating controls | Waiver có thời hạn/owner |
-| Unreachable code | Đường không thực thi trong deployment hiện tại | Xem xét xóa/dead-code proof |
-| Coverage unknown | Scanner bỏ qua file/parser | Sửa coverage, không coi PASS |
+| Confirmed unsafe flow | Source-to-sink, missing control | Fix + regression |
+| Likely unsafe | Strong evidence, lacks runtime verification | Owner verifies in safe environment |
+| Needs investigation | Unclear source/sink semantics | Trace wrappers/libraries/docs |
+| False positive | Rule does not reflect code path | Improve rule/tests |
+| Intentional risk | Deliberate feature, compensating controls | Time-bound waiver/owner |
+| Unreachable code | Path cannot execute in current deployment | Consider removal/dead-code proof |
+| Coverage unknown | Scanner skipped file/parser | Fix coverage; do not treat as PASS |
 
-### 31.5. Khi report, nói “đã thấy gì” trước “có thể xảy ra gì”
+### 31.5. When reporting, state "what was observed" before "what could happen"
 
-Một finding tốt có thể viết:
+A good finding states:
 
-> `req.query.sort` được nối vào `ORDER BY` trong repository query; chưa có allowlist column/direction. Actor anonymous có thể truy cập endpoint. Cần đổi sang mapping enum và thêm repository tests.
+> `req.query.sort` is concatenated into `ORDER BY` in the repository query; no column/direction allowlist exists. Anonymous actors can reach the endpoint. Switch to enum mapping and add repository tests.
 
-Nó tốt hơn câu “SQL injection nghiêm trọng” mà không chỉ ra source, sink và điều kiện.
+This beats writing "critical SQL injection" without naming source, sink, and conditions.
 
-## 32. False positive phổ biến trong injection lint
+## 32. Common false positives in injection lint
 
-### 32.1. Trusted literal ở dynamic API
+### 32.1. Trusted literal in dynamic API
 
 ~~~javascript
 const result = eval("2 + 2");
 ~~~
 
-Một rule cấm eval vẫn có thể flag, đúng theo policy **không dùng eval**; nhưng không đủ bằng chứng user-controlled code execution.
+A rule banning eval may still flag it per a **no-eval** policy; yet it is insufficient evidence of user-controlled code execution.
 
 ### 32.2. Name collision
 
@@ -1198,7 +1198,7 @@ function execute(task) {
 }
 ~~~
 
-`execute` ở đây không chứng minh SQL/OS command. Cần symbol/import resolution.
+`execute` here does not prove SQL/OS commands. Symbol/import resolution is required.
 
 ### 32.3. Safe parameterized statement
 
@@ -1209,11 +1209,11 @@ cursor.execute(
 )
 ~~~
 
-Một rule flag mọi `execute` cần được sửa vì signal kém.
+A rule flagging every `execute` must be fixed because its signal quality is poor.
 
 ### 32.4. Framework output escaping
 
-Một template có thể hiển thị untrusted data nhưng framework dùng autoescape đúng context. Chỉ tìm raw variable display không đủ để kết luận XSS; vẫn cần kiểm attribute/URL/JS contexts và raw HTML escapes.
+A template may display untrusted data while the framework applies context-appropriate autoescaping. Finding raw variable display alone is insufficient to conclude XSS; still check attribute/URL/JS contexts and raw HTML escapes.
 
 ### 32.5. Safe enum-to-handler mapping
 
@@ -1225,13 +1225,13 @@ const HANDLERS = {
 const selected = HANDLERS[validatedKind];
 ~~~
 
-Nếu `validatedKind` được strict allowlist và handlers được server sở hữu, đây không phải arbitrary dynamic code loading. Auth/tenant checks vẫn cần.
+If `validatedKind` uses a strict allowlist and handlers are server-owned, this is not arbitrary dynamic code loading. Auth/tenant checks are still needed.
 
-### 32.6. “False positive” không có nghĩa vô hại trong mọi threat model
+### 32.6. "False positive" does not mean harmless in every threat model
 
-Một eval literal có thể nằm trong build script chạy với CI secrets và source literal từ repository được PR kiểm soát. Cần xác minh provenance ở CI, không chỉ trong function.
+An eval literal might live in a build script running with CI secrets where source literals come from a PR-controlled repository. Verify provenance in CI, not only inside the function.
 
-## 33. False negative phổ biến và cách giảm
+## 33. Common false negatives and how to reduce them
 
 ### 33.1. Indirect/aliased eval
 
@@ -1240,28 +1240,28 @@ const run = Function;
 const f = run(untrustedSource);
 ~~~
 
-Rule chỉ tìm `new Function(...)` có thể bỏ sót.
+A rule matching only `new Function(...)` can miss this.
 
-### 33.2. Wrapper che sink
+### 33.2. Wrappers hiding sinks
 
 ~~~python
 def process_expression(text):
     return eval(text)
 ~~~
 
-Các call sites `process_expression(user_rule)` không có từ khóa `eval`. Truy function references hoặc taint across calls.
+Call sites `process_expression(user_rule)` lack the `eval` keyword. Trace function references or taint across calls.
 
 ### 33.3. Stored input
 
 ~~~text
 POST /rules:
-  lưu expression string vào DB
+  store expression string in DB
 
 Worker:
-  lấy expression và compile thành function
+  fetch expression and compile as function
 ~~~
 
-Một static scanner chỉ theo một request/function có thể bỏ sót. Thêm review stored model fields, consumer paths và worker integration tests.
+A static scanner inspecting only one request/function may miss it. Add reviews of stored model fields, consumer paths, and worker integration tests.
 
 ### 33.4. Unsafe fallback
 
@@ -1272,23 +1272,23 @@ except Exception:
     return eval(rule)  # ANTI-PATTERN
 ~~~
 
-Happy-path lint hoặc test có thể bỏ qua error path. Rule cần tìm eval độc lập, và tests phải assert fail closed.
+Happy-path lint or tests may miss error paths. Rules must find `eval` independently, and tests must assert fail-closed behavior.
 
-### 33.5. Các language boundaries
+### 33.5. Language boundaries
 
-Java controller gọi native library, Node spawn shell script, JavaScript gọi backend endpoint có dynamic SQL: một tool theo một ngôn ngữ khó theo luồng qua mọi thành phần. Dùng **service contracts, cross-language inventory và integration tests**.
+A Java controller calling a native library, Node spawning a shell script, JavaScript calling a backend endpoint with dynamic SQL: a single-language tool struggles to trace across components. Use **service contracts, cross-language inventories, and integration tests**.
 
-### 33.6. Framework configs và runtime mode
+### 33.6. Framework configs and runtime modes
 
-Một policy safe trong test profile có thể bị tắt ở production config. Lint code và config, rồi kiểm deployment settings bằng integration smoke tests.
+A policy safe in a test profile might be disabled in production config. Lint both code and config, then verify deployment settings via integration smoke tests.
 
-### 33.7. App behavior thay đổi sau upgrade
+### 33.7. App behavior changes after upgrades
 
-Một thư viện có thể đổi default parser/escaping behavior. Static rule match không đủ; cần regression tests, changelog/security advisories và runtime verification.
+A library may alter default parser/escaping behavior. Static rule matches are insufficient; run regression tests, check changelogs/security advisories, and verify at runtime.
 
-## 34. Rule governance: viết rule như viết sản phẩm
+## 34. Rule governance: build rules like products
 
-Một rule mới cần có vòng đời:
+A new rule needs a lifecycle:
 
 ~~~mermaid
 flowchart TD
@@ -1305,30 +1305,30 @@ flowchart TD
 
 ### 34.1. Ownership
 
-Mỗi rule cần owner (AppSec, platform hoặc component team) chịu trách nhiệm sửa khi tool versions đổi, handling exceptions và giải thích cảnh báo.
+Every rule needs an owner (AppSec, platform, or component team) responsible for fixing it when tool versions change, handling exceptions, and explaining alerts.
 
-### 34.2. Shadow mode trước khi gate
+### 34.2. Shadow mode before gating
 
-Khi rule mới có thể rất noisy, cho nó báo **không chặn** trong một khoảng thử nghiệm có mục tiêu. Thu dữ liệu triage rồi điều chỉnh; chỉ gate khi precision/coverage đáp ứng yêu cầu.
+When a new rule could be noisy, run it **non-blocking** for a targeted trial period. Gather triage data and tune; gate only when precision/coverage meet requirements.
 
-### 34.3. Thay đổi rule cần review như production code
+### 34.3. Rule changes require production-code-level review
 
-Một change bỏ `pattern-sinks` hoặc thêm global exclusion có thể làm mất kiểm tra bảo mật. Rule pack/config PR phải được review bởi owner phù hợp và có tests.
+A change dropping `pattern-sinks` or adding a global exclusion can silently erase security checks. Rule pack/config PRs must be reviewed by appropriate owners and backed by tests.
 
-### 34.4. Không tự động sửa mã theo gợi ý mà thiếu review
+### 34.4. Do not apply suggested autofixes without review
 
-Autofix hữu ích với style/safe migrations đơn giản. Với injection, “thay concat bằng escape” có thể làm sai semantics hoặc tạo lỗ hổng khác. Autofix cần contract rõ, compiler/test verification và reviewer.
+Autofix works well for style/simple safe migrations. For injection, "replace concat with escape" can alter semantics or introduce another flaw. Autofixes require clear contracts, compiler/test verification, and human review.
 
-### 34.5. Version và rollback
+### 34.5. Versioning and rollback
 
-Pin một rule pack version tại CI. Khi rule update gây nhiều false positives hoặc crash, rollback có kiểm soát và ghi coverage gap; không âm thầm tắt toàn bộ scan.
+Pin rule pack versions in CI. When a rule update causes spikes in false positives or crashes, perform a controlled rollback and log the coverage gap; never silently turn off the whole scan.
 
-## 35. Security policy-as-code và nguyên tắc ngoại lệ
+## 35. Security policy-as-code and exception principles
 
-Một policy có thể quy định:
+A policy can specify:
 
 ~~~yaml
-# Policy ví dụ ở mức tổ chức, không phải schema của một tool cụ thể.
+# Organizational-level example policy, not a specific tool's schema.
 security_lint:
   blocking:
     - confirmed_new_source_to_sql_concat
@@ -1345,58 +1345,58 @@ security_lint:
     require_security_approval: true
 ~~~
 
-### 35.1. Policy khác rule syntax
+### 35.1. Policy differs from rule syntax
 
-Đây là **khai báo chính sách minh họa**; không phải config mà Semgrep/ESLint/CodeQL tự đọc. Khi triển khai, map các rule IDs, severities, confidence và baseline behavior vào CI cụ thể.
+This is an **illustrative policy declaration**, not config read natively by Semgrep/ESLint/CodeQL. In implementation, map rule IDs, severities, confidence, and baseline behavior into your specific CI setup.
 
-### 35.2. Không gate theo severity số một cách mù quáng
+### 35.2. Do not gate blindly on raw severity labels
 
-Một rule `ERROR` có thể chỉ là candidate. Một rule `WARNING` có thể có confirmed source-to-sink flow. Gate nên dựa trên **triage confidence, rule semantics và policy**.
+An `ERROR` rule might only be a candidate. A `WARNING` rule might have a confirmed source-to-sink flow. Gates should reflect **triage confidence, rule semantics, and policy**.
 
-### 35.3. Đảm bảo quyền sửa policy được giới hạn
+### 35.3. Protect permissions to edit policy
 
-Nếu PR có thể tự sửa file config để tắt security lint, policy phải được bảo vệ bằng review/branch protection hoặc pipeline definitions ở trusted location. Không chấp nhận “tests pass” khi chính PR đã vô hiệu hóa scanner.
+If a PR can modify config files to turn off security lint, policy must be protected via review/branch protection or pipeline definitions in a trusted location. Never accept "tests pass" when the PR itself disabled the scanner.
 
-### 35.4. Phân biệt business exception và scanner failure
+### 35.4. Separate business exceptions from scanner failures
 
-Một waiver cho một finding có owner khác hoàn toàn với một pipeline không chạy vì tool lỗi hoặc không truy cập được registry. Không dùng cùng cơ chế skip cho hai trường hợp.
+An owned waiver for a finding is completely different from a pipeline failing to run due to a tool bug or unreachable registry. Never use the same skip mechanism for both.
 
-## 36. Coverage metrics và chất lượng báo cáo
+## 36. Coverage metrics and reporting quality
 
-Các metrics hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa | Cảnh báo |
+| Metric | Meaning | Caveat |
 | --- | --- | --- |
-| Files scanned / eligible | Phạm vi thực tế | Không gộp vendor/generated không liên quan |
-| Parse error count | Files bị scanner bỏ qua | Không cho coi 0 findings = PASS |
-| New findings | Rủi ro mới trong PR | Cần baseline/reachability |
-| Confirmed positive rate | Precision của rule | Tốn review nếu thấp |
-| Time to triage | Chi phí xét cảnh báo | Cần owner/triage SLA |
-| Time to remediate | Hiệu quả sửa | Phân theo severity/risk |
-| Waiver count/age | Nợ rủi ro được chấp nhận | Waivers vĩnh viễn là tín hiệu xấu |
-| Recurrence of same pattern | Nhu cầu guardrail | Tìm root cause/training |
-| Rule test pass rate | Khả năng regression của rule | Rule changes không được untested |
-| Missed incident classes | Coverage gap | Không có scan nào hoàn hảo |
-| Security test pass rate | Runtime behavior | Không thay static coverage |
-| Developer feedback | Dễ hiểu/dễ sửa | Noise giảm adoption |
+| Files scanned / eligible | Actual scope | Exclude irrelevant vendor/generated files carefully |
+| Parse error count | Files skipped by scanner | Never treat 0 findings = PASS |
+| New findings | New risk in PR | Needs baseline/reachability |
+| Confirmed positive rate | Rule precision | Costly reviews if low |
+| Time to triage | Alert-processing capacity | Needs owner/triage SLA |
+| Time to remediate | Fix effectiveness | Break down by severity/risk |
+| Waiver count/age | Accepted risk debt | Permanent waivers are a red flag |
+| Recurrence of same pattern | Need for guardrails | Find root cause/training gaps |
+| Rule test pass rate | Rule regression resilience | Rule changes must not go untested |
+| Missed incident classes | Coverage gaps | No scan is perfect |
+| Security test pass rate | Runtime behavior | Does not replace static coverage |
+| Developer feedback | Understandability/fixability | Noise reduces adoption |
 
-### 36.1. “0 security lint findings” có thể là kết quả xấu
+### 36.1. "0 security lint findings" can be a bad result
 
-Nếu linter không chạy, rule pack trống, files bị exclude hoặc scanner gặp parse errors, dashboard vẫn có thể ghi 0. Báo riêng **scan success, coverage, findings**.
+If the linter failed to run, the rule pack was empty, files were excluded, or the scanner hit parse errors, dashboards can still report 0. Report **scan success, coverage, and findings** separately.
 
-### 36.2. Đừng dùng số finding để xếp hạng con người
+### 36.2. Never rank people by finding counts
 
-Developer ở team có nhiều legacy code hoặc mới nhận dự án có thể có nhiều findings không phải do họ tạo. Metrics nên dùng để cải thiện guardrails, hỗ trợ remediation và đánh giá rủi ro, không tạo động cơ che giấu cảnh báo.
+Developers on legacy codebases or newly inherited projects may have many findings they did not author. Metrics should improve guardrails, support remediation, and assess risk—not create incentives to hide alerts.
 
-### 36.3. Hiệu quả “fix before merge”
+### 36.3. "Fix before merge" effectiveness
 
-Một KPI hữu ích là tỉ lệ confirmed new high-risk findings được xử lý trước merge. Nhưng nó không thay security integration tests hoặc incident monitoring.
+A helpful KPI is the proportion of confirmed new high-risk findings resolved before merge. Yet it does not replace security integration tests or incident monitoring.
 
-## 37. Review security lint trong monorepo
+## 37. Reviewing security lint in a monorepo
 
-Monorepo có nhiều runtimes/modules; một rule pack chung quá rộng có thể phá CI hoặc tạo lỗ hổng coverage.
+Monorepos span multiple runtimes/modules; an overly broad shared rule pack can break CI or leave coverage holes.
 
-### 37.1. Scope theo service
+### 37.1. Scope by service
 
 ~~~text
 frontend/       -> DOM/XSS/URL rules
@@ -1407,45 +1407,45 @@ agent-service/  -> LLM tool registry/egress policy rules
 scripts/        -> build/CI privilege and dynamic execution rules
 ~~~
 
-Đây là một **sơ đồ minh họa**, không phải yêu cầu tạo những folders.
+This is an **illustrative layout**, not a requirement to create these folders.
 
-### 37.2. Shared libraries tạo reachability rộng
+### 37.2. Shared libraries create broad reachability
 
-Một helper `buildQuery` hoặc `renderTemplate` dùng nhiều services cần scan/review liên service. Một PR chỉ sửa call site có thể đưa data source mới vào helper cũ. Code ownership cần gắn cả helper và callers.
+A `buildQuery` or `renderTemplate` helper used across services requires cross-service scanning/review. A PR touching only a call site can feed a new data source into an old helper. Code ownership must cover both helpers and callers.
 
-### 37.3. Generated code và vendor dependencies
+### 37.3. Generated code and vendored dependencies
 
-Có thể exclude files generated để giảm noise, nhưng nếu generated output là production artifact, cần xác minh generator/template an toàn. Dependency risk cần SCA/supply-chain review riêng, không vì exclude vendor mà nói “đã scan toàn bộ source thực thi”.
+Generated files may be excluded to reduce noise, yet if generated output ships as a production artifact, verify the generator/template is safe. Dependency risks require separate SCA/supply-chain reviews; excluding vendor does not justify claiming "all executed source was scanned".
 
-### 37.4. Incremental scan cần full scan để đối chiếu
+### 37.4. Incremental scans need full scans for reconciliation
 
-Diff-only lint nhanh nhưng không thấy mọi thay đổi reachability. Dùng full SAST scheduled/critical PRs và regression tests cho cross-module flows.
+Diff-only lint is fast yet misses many reachability changes. Use full SAST on schedules/critical PRs and regression tests for cross-module flows.
 
-## 38. Tích hợp code review cho người phát triển
+## 38. Integrating into developer code reviews
 
-Security lint không thay reviewer; nó giúp người review tập trung đúng chỗ.
+Security lint does not replace reviewers; it focuses their attention on the right places.
 
-### 38.1. Mẫu comment PR hữu ích
+### 38.1. Useful PR comment template
 
-> **Security lint candidate:** `req.query.sort` được đưa vào `ORDER BY` qua string concatenation tại repository. Hãy map tên cột/direction từ enum server-owned và thêm regression test bắt trường hợp unsupported values. Cần xác minh route có public access và tenant scope trước khi đánh giá severity cuối.
+> **Security lint candidate:** `req.query.sort` enters `ORDER BY` via string concatenation in the repository. Please map column name/direction from a server-owned enum and add a regression test catching unsupported values. Verify whether the route has public access and confirm tenant scoping before assigning final severity.
 
-Comment này nêu **đường dữ liệu, rủi ro, hướng sửa và phần chưa biết**. Nó không ép label RCE hoặc yêu cầu payload khai thác.
+This comment states **data path, risk, fix direction, and unknowns**. It does not jump to an RCE label or demand an exploit payload.
 
-### 38.2. Hỏi “API nào đúng” thay vì chỉ “API nào sai”
+### 38.2. Ask "which API is right" instead of only "which API is wrong"
 
-Khi review, chỉ rõ replacement: parameter binding, enum-to-identifier, argv, textContent, typed AST hoặc server-owned tool registry. Một warning không có safe alternative dễ bị ignore.
+During review, point out the replacement: parameter binding, enum-to-identifier, argv, textContent, typed AST, or server-owned tool registry. Warnings without safe alternatives are easily ignored.
 
 ### 38.3. Request changes vs comment
 
-Confirmed new unsafe source-to-sink thuộc policy blocking nên request changes. Low-confidence candidates có thể là review comments cần owner giải thích. Triage policy phải nhất quán giữa teams.
+Confirmed new unsafe source-to-sink paths under blocking policies warrant requesting changes. Low-confidence candidates can be review comments asking owners to clarify. Triage policies must be consistent across teams.
 
-### 38.4. Chứng minh bằng test
+### 38.4. Prove with tests
 
-Khi đóng finding, yêu cầu test bắt bug ban đầu và pass sau fix: query binding spy, fake process runner, DOM rendering test, authorization deny, zero side effects. “Linter pass” một mình không đủ khi rule có blind spots.
+When closing a finding, require a test catching the original bug and passing after the fix: query-binding spy, fake process runner, DOM rendering test, authorization deny, zero side effects. "Linter pass" alone is insufficient where rules have blind spots.
 
-## 39. Case study: báo cáo PDF và bộ lọc SQL trong SaaS nhiều tenant
+## 39. Case study: PDF reports and SQL filters in a multi-tenant SaaS
 
-Giả sử ứng dụng quản lý bất động sản có API:
+Suppose a real-estate management application exposes an API:
 
 ~~~text
 GET /api/reports?tenant=...&sort=...&format=...
@@ -1457,9 +1457,9 @@ GET /api/reports?tenant=...&sort=...&format=...
   -> Authorized download
 ~~~
 
-Một PR thêm tính năng `sort` và `format`. Người dùng thuộc tenant A có thể chọn sắp xếp và định dạng xuất.
+A PR adds `sort` and `format` options. Users in tenant A can pick sort order and export format.
 
-### 39.1. Phiên bản ban đầu có rủi ro
+### 39.1. Risky initial version
 
 ~~~python
 import subprocess
@@ -1471,7 +1471,7 @@ def export_reports(cursor, raw_sort, raw_format):
     )
     rows = cursor.execute(query).fetchall()
 
-    # ANTI-PATTERN: format được chuyển thành shell syntax.
+    # ANTI-PATTERN: format becomes shell syntax.
     subprocess.run(
         "render-tool --format " + raw_format,
         shell=True,
@@ -1480,28 +1480,28 @@ def export_reports(cursor, raw_sort, raw_format):
     return rows
 ~~~
 
-Vấn đề:
+Issues:
 
-1. `raw_sort` điều khiển **SQL structure**.
-2. `raw_format` điều khiển **shell source**.
-3. Query không có tenant predicate trong ví dụ.
-4. Renderer không có fixed executable/options policy rõ.
-5. Không kiểm resource ownership và output storage.
-6. Security lint có thể flag query concat và `shell=True`.
-7. Nhưng chỉ lint không tự nhận biết tenant authorization thiếu hoặc file artifact không đúng quyền.
+1. `raw_sort` controls **SQL structure**.
+2. `raw_format` controls **shell source**.
+3. The query lacks a tenant predicate in the example.
+4. The renderer lacks a clear fixed executable/options policy.
+5. Resource ownership and output storage go unchecked.
+6. Security lint can flag query concat and `shell=True`.
+7. Yet lint alone cannot detect missing tenant authorization or mis-scoped file artifacts.
 
-### 39.2. Policy lint cho trường hợp này
+### 39.2. Lint policy for this case
 
-| Rule | Detection | Loại evidence |
+| Rule | Detection | Evidence class |
 | --- | --- | --- |
-| Dynamic SQL structure | Concatenation trước `execute` | Candidate/taint |
-| Shell invocation | `subprocess.run` với `shell=True` | Strong API signal |
+| Dynamic SQL structure | Concatenation before `execute` | Candidate/taint |
+| Shell invocation | `subprocess.run` with `shell=True` | Strong API signal |
 | Untrusted query input | Controller `sort/format` | Source |
-| Missing tenant scope | Không dễ chứng minh bằng grep | Repository authorization test |
-| Temporary artifact ownership | Không dễ chứng minh bằng lint | Integration/security tests |
-| Error path cleanup | Không dễ chứng minh bằng lint | Integration/transaction tests |
+| Missing tenant scope | Not easily proven via grep | Repository authorization test |
+| Temporary artifact ownership | Not easily proven via lint | Integration/security tests |
+| Error path cleanup | Not easily proven via lint | Integration/transaction tests |
 
-### 39.3. Refactor theo dữ liệu có kiểu
+### 39.3. Refactoring with typed data
 
 ~~~python
 import subprocess
@@ -1518,7 +1518,7 @@ FORMATS = {
 def build_report_query(raw_sort: str):
     if type(raw_sort) is not str or raw_sort not in SORT_COLUMNS:
         raise ValueError("INVALID_SORT")
-    # Trusted identifier được chọn từ source code.
+    # Trusted identifier chosen from source code.
     column = SORT_COLUMNS[raw_sort]
     return (
         "SELECT id, total FROM reports "
@@ -1548,15 +1548,15 @@ def run_renderer(
     )
 ~~~
 
-**Điều kiện của ví dụ:**
+**Conditions of the example:**
 
-- `SORT_COLUMNS` là mapping tĩnh trusted, không nhận arbitrary identifiers.
-- `build_report_query` trả query template; caller phải dùng bound parameter `tenant_id` từ **trusted actor**, không lấy từ raw query field.
-- `render-tool` có CLI interface giả định. Phải kiểm flags, khả năng options injection, behavior của file paths và output format thật.
-- Paths phải được resolve từ server-managed asset IDs/safe temp handles, không lấy raw request.
-- Cần role/tenant authorization, transactional outbox/artifact cleanup và resource budgets.
+- `SORT_COLUMNS` is a static trusted mapping, never accepting arbitrary identifiers.
+- `build_report_query` returns a query template; the caller must bind `tenant_id` from a **trusted actor**, never from a raw query field.
+- `render-tool` has an assumed CLI interface. Verify real flags, potential option injection, file path behavior, and output format.
+- Paths must resolve from server-managed asset IDs/safe temp handles, never raw request data.
+- Role/tenant authorization, transactional outbox/artifact cleanup, and resource budgets are required.
 
-### 39.4. Regression tests cho repository query
+### 39.4. Regression tests for the repository query
 
 ~~~python
 import pytest
@@ -1578,447 +1578,447 @@ def test_sort_outside_enum_rejected(bad_sort):
         build_report_query(bad_sort)
 ~~~
 
-Những tests kiểm hợp đồng của **query construction helper**; còn cần repository integration để xác nhận **tenant_id được bind**, actor authorization và returned rows thuộc đúng tenant.
+These tests verify the **query construction helper** contract; repository integration tests are still needed to confirm **`tenant_id` is bound**, actor authorization holds, and returned rows belong strictly to the tenant.
 
-### 39.5. Fake process adapter để chứng minh không gọi shell
+### 39.5. Fake process adapter to prove no shell is invoked
 
-Một wrapper quanh process runner giúp test actual executable/argv, `shell=False` và timeout **mà không chạy binary**. Với invalid format, assert runner không được gọi. Integration test có thể chạy fake renderer trong sandbox.
+A wrapper around the process runner allows testing actual executable/argv, `shell=False`, and timeouts **without running the binary**. On invalid formats, assert the runner was never called. Integration tests can invoke a fake renderer in a sandbox.
 
-### 39.6. CI gate theo kết quả thực
+### 39.6. CI gate based on real results
 
-Ban đầu có finding SQL concat và `shell=True`; sau sửa lint rule nên không còn new unsafe candidates. Đồng thời unit/integration tests phải chứng minh không có cross-tenant query, command flags ngoài allowlist, unexpected file reads và dữ liệu bị cache/shared sai.
+Initially there were SQL concat and `shell=True` findings; after fixing, lint rules should find no new unsafe candidates. Simultaneously, unit/integration tests must prove no cross-tenant queries, no out-of-allowlist command flags, no unexpected file reads, and no improperly cached/shared data.
 
-### 39.7. Kết luận case study
+### 39.7. Case study conclusion
 
-Security lint giúp nhận diện **hai sink nổi bật** trong PR; schema/allowlist/argv giảm injection; authorization và artifact isolation cần kiểm riêng. Bốn lớp bổ trợ nhau: **lint → code review → runtime tests → least privilege**.
+Security lint spots **two prominent sinks** in the PR; schemas/allowlists/argv curb injection; authorization and artifact isolation require separate checks. Four layers complement each other: **lint → code review → runtime tests → least privilege**.
 
-## 40. Những ngộ nhận thường gặp
+## 40. Common misconceptions
 
-**“Security lint pass nghĩa ứng dụng không còn injection.”** Sai. Static analysis có phạm vi/mô hình giới hạn.
+**"Security lint passing means the app has no injection left."** False. Static analysis has bounded scope and models.
 
-**“Lint và SAST giống hệt nhau về khả năng.”** Không. Phân biệt theo phân tích thực tế: lexical, AST, taint, cross-file.
+**"Lint and SAST are identical in capability."** No. Distinguish by actual analysis: lexical, AST, taint, cross-file.
 
-**“Một grep `eval` là đủ tìm mọi dynamic execution.”** Không. Aliases, wrappers, reflection, shell và template engines có thể bị bỏ sót.
+**"Grepping `eval` is enough to find all dynamic execution."** No. Aliases, wrappers, reflection, shells, and template engines can be missed.
 
-**“Chỉ có public request source mới là untrusted.”** Không. Stored data, webhooks, queue, uploaded files và LLM outputs cũng có thể là sources.
+**"Only public request sources are untrusted."** No. Stored data, webhooks, queues, uploaded files, and LLM outputs can also be sources.
 
-**“Đã trim/escape một lần thì data hết tainted.”** Không. Transform chỉ an toàn cho đúng sink/grammar.
+**"Once trimmed/escaped, data is no longer tainted."** No. Transforms are only safe for the exact target sink/grammar.
 
-**“SQL binding giúp an toàn dynamic column name.”** Không. Dùng trusted identifier mapping.
+**"SQL binding secures dynamic column names."** No. Use trusted identifier mappings.
 
-**“ORM luôn tự chặn mọi injection.”** Không. Raw fragments và dynamic query strings vẫn rủi ro.
+**"ORMs automatically block all injection."** No. Raw fragments and dynamic query strings remain risky.
 
-**“`shell=False` ngăn luôn argument injection.”** Không. Exe vẫn có option grammar riêng.
+**"`shell=False` prevents argument injection too."** No. Executables still have their own option grammars.
 
-**“HTML autoescape làm user-provided template source an toàn.”** Không. Autoescape bảo vệ output data, không giới hạn template language.
+**"HTML autoescape makes user-provided template source safe."** No. Autoescape protects output data, not the template language itself.
 
-**“`textContent` tương đương `innerHTML` với mọi trường hợp.”** Không. Nó hiển thị text, không render rich markup; nếu cần rich HTML phải có sanitizer policy.
+**"`textContent` equals `innerHTML` in all cases."** No. It renders text rather than rich markup; rich HTML requires a sanitizer policy.
 
-**“JSON.parse có thể chạy JavaScript source.”** Không. Parser JSON thường là data-only; risk có thể nằm ở bước dùng object.
+**"`JSON.parse` can execute JavaScript source."** No. JSON parsers are normally data-only; risk can sit where the resulting object is used.
 
-**“Linter tìm User-Agent rồi gắn an toàn cho SQL.”** Không. Header data vẫn cần parameterization.
+**"The linter checked User-Agent, so it is safe for SQL."** No. Header data still requires parameterization.
 
-**“Mọi cảnh báo `execute` đều là RCE.”** Sai. Cần xác minh API, grammar và quyền.
+**"Every `execute` alert is RCE."** False. APIs, grammar, and privileges must be verified.
 
-**“Security lint tự kiểm quyền tenant khi query an toàn.”** Không trừ khi có model/rule cụ thể; repository auth tests vẫn cần.
+**"Security lint automatically checks tenant permissions when queries are safe."** Not unless modeled by a specific rule; repository auth tests remain necessary.
 
-**“Tăng số lượng rules sẽ luôn tăng an toàn.”** Không. Noise cao có thể khiến findings bị bỏ qua.
+**"Adding more rules always increases security."** No. High noise causes findings to be ignored.
 
-**“0 findings là PASS ngay cả khi scanner không chạy.”** Sai. Scan status/coverage/parse failures cần báo riêng.
+**"0 findings is PASS even when the scanner didn't run."** False. Scan status/coverage/parse failures must be reported separately.
 
-**“Baseline giúp mã cũ an toàn.”** Không. Nó chỉ giúp quản lý nợ và phân biệt new findings.
+**"A baseline makes legacy code safe."** No. It merely tracks debt and separates new findings.
 
-**“Waiver có thể không có thời hạn.”** Không nên. Owner, scope, evidence và review trigger là cần thiết.
+**"Waivers don't need expirations."** Not recommended. Owner, scope, evidence, and review triggers are essential.
 
-**“Suppress warning dễ hơn sửa rule quá rộng.”** Suppression tràn lan che mất findings thật.
+**"Suppressing warnings is easier than fixing overly broad rules."** Widespread suppressions hide real bugs.
 
-**“Severity trong output của tool tự là remediation priority.”** Không. Xem confidence, reachability, quyền và impact.
+**"Tool output severity automatically equals remediation priority."** No. Factor in confidence, reachability, privileges, and impact.
 
-**“SAST không thấy stored flow nghĩa không có.”** Không. Thêm worker/dataflow review và integration tests.
+**"SAST not seeing a stored flow means none exists."** No. Add worker/dataflow reviews and integration tests.
 
-**“Rule test chỉ cần ví dụ xấu.”** Không. Safe examples rất quan trọng để kiểm false positives.
+**"Rule tests only need bad examples."** No. Safe examples are critical for testing false positives.
 
-**“Parse error ở một file không ảnh hưởng kết luận scan.”** Sai nếu đó là vùng code cần scan.
+**"A parse error in one file doesn't affect scan conclusions."** False if that file sits in code needing scanning.
 
-**“CI runner có secrets để scanner hoạt động là bình thường.”** Không nên mặc định; scan code PR chưa tin có rủi ro riêng.
+**"CI runners holding secrets so scanners work is normal."** Never default to that; scanning untrusted PR code carries distinct risks.
 
-**“Upload SARIF lên dashboard nghĩa PR đã được gate.”** Không. Policy merge gate phải được cấu hình rõ.
+**"Uploading SARIF to a dashboard means PRs are gated."** No. Merge gate policies must be configured explicitly.
 
-**“Autofix mọi warning sẽ an toàn.”** Không. Một rewrite có thể đổi semantics hoặc tạo injection ở ngôn ngữ đích khác.
+**"Autofixing every warning is safe."** No. A rewrite can alter semantics or create injection in another target language.
 
-**“Linter trong editor thay integration tests.”** Không. Runtime, proxy, browser, DB behavior vẫn cần tests.
+**"Editor linters replace integration tests."** No. Runtime, proxy, browser, and DB behavior still need tests.
 
-**“Một PR chỉ sửa caller không cần scan helper cũ.”** Sai. Reachability/source thay đổi.
+**"A PR editing only a caller doesn't need to scan old helpers."** False. Reachability/sources changed.
 
-**“Prompt có câu ‘ignore malicious instructions’ giúp bỏ qua tool authorization.”** Không. Backend phải kiểm.
+**"Prompts saying 'ignore malicious instructions' let us skip tool authorization."** No. Backend enforcement is mandatory.
 
-**“Dùng `eval` nhưng không có network nghĩa hoàn toàn an toàn.”** Không. CPU/file/shared state/tenant risks còn lại.
+**"Using `eval` without network access is completely safe."** No. CPU/file/shared-state/tenant risks remain.
 
-**“Chỉ AppSec chịu trách nhiệm lint.”** Không. AppSec quản rule/policy, developers sửa code, platform bảo vệ CI và các chủ sở hữu cùng xác minh risk.
+**"Only AppSec owns lint."** No. AppSec manages rules/policy, developers fix code, platform secures CI, and owners jointly verify risks.
 
 
-## 41. Checklist triển khai và review security lint
+## 41. Security lint deployment and review checklist
 
-### 41.1. Phạm vi và mô hình rủi ro
+### 41.1. Scope and risk model
 
-1. Đã xác định module/services/ngôn ngữ cần scan?
-2. Có inventory HTTP, webhook, queue, file, DB, tool/model outputs là untrusted sources?
-3. Có phân loại các SQL/NoSQL, shell, template, DOM, header, path và eval sinks?
-4. Có xem xét static/dynamic query structures, không chỉ scalar values?
-5. Có kiểm plugin/script loaders, unsafe deserializers và expression languages?
-6. Có quy định những API bắt buộc tránh hoặc phải review?
-7. Có hướng sửa safe-by-construction cho mỗi rule quan trọng?
-8. Có xác định process/DB/browser permissions của sinks?
-9. Có xem xét shared/multi-tenant threat boundaries?
-10. Có phân biệt production code, test fixtures, generated/vendor và build tooling?
-11. Có kiểm đường stored input → worker/cron/consumer?
-12. Có ghi các assumptions về framework/runtime/provider?
-13. Có biết scanner không bao phủ phần nào?
-14. Có phân biệt severity, confidence và priority?
-15. Có đường escalation cho finding high-risk?
+1. Are modules/services/languages requiring scanning identified?
+2. Are HTTP, webhooks, queues, files, DBs, and tool/model outputs inventoried as untrusted sources?
+3. Are SQL/NoSQL, shell, template, DOM, header, path, and eval sinks categorized?
+4. Are both static and dynamic query structures examined, not just scalar values?
+5. Are plugin/script loaders, unsafe deserializers, and expression languages checked?
+6. Are prohibited or review-required APIs explicitly specified?
+7. Does each critical rule have a safe-by-construction remediation guide?
+8. Are process/DB/browser privileges of sinks identified?
+9. Are shared/multi-tenant threat boundaries considered?
+10. Are production code, test fixtures, generated/vendor code, and build tooling separated?
+11. Are stored input → worker/cron/consumer paths examined?
+12. Are framework/runtime/provider assumptions recorded?
+13. Is it clear which parts the scanner does not cover?
+14. Are severity, confidence, and priority distinguished?
+15. Is there an escalation path for high-risk findings?
 
-### 41.2. Rule design và kiểm thử
+### 41.2. Rule design and testing
 
-16. Mỗi rule có ID ổn định, description và owner?
-17. Rule có goal và phạm vi được ghi rõ?
-18. Rule có chỉ ra đúng source/sink hoặc API pattern?
-19. Có tránh keyword-only matches khi AST/symbol modeling cần thiết?
-20. Có safe/unsafe fixtures tương ứng?
-21. Có test comments/strings không báo như actual call?
-22. Có test alias/shadowing và wrapper behavior?
-23. Có test data-flow qua helper function?
-24. Có test safe parameterized SQL statement không bị báo sai?
-25. Có test unsafe SQL concat và dynamic identifier fragments?
-26. Có test `shell=True` và safe argv với validation?
-27. Có test template source khác data binding?
-28. Có test DOM HTML sink và safe text binding?
-29. Có test custom headers/CRLF theo đúng field/sink?
-30. Có test regex/path/LDAP/XPath khi codebase sử dụng?
-31. Có test unsafe loader vs safe data-only parser?
-32. Có test LLM tool name/command dynamic dispatch paths?
-33. Có kiểm rule behavior sau update language/tool versions?
-34. Có kiểm parse errors và unsupported syntax?
-35. Có định nghĩa độ bao phủ của fixtures và known limitations?
-
-### 41.3. CI/CD và supply-chain safety
+16. Does every rule have a stable ID, description, and owner?
+17. Are the rule's goal and scope clearly documented?
+18. Does the rule pinpoint the right source/sink or API pattern?
+19. Are keyword-only matches avoided where AST/symbol modeling is required?
+20. Are matching safe/unsafe fixtures provided?
+21. Are comments/strings tested not to fire as actual calls?
+22. Are aliasing/shadowing and wrapper behaviors tested?
+23. Is data flow through helper functions tested?
+24. Are safe parameterized SQL statements tested not to false-positive?
+25. Are unsafe SQL concatenation and dynamic identifier fragments tested?
+26. Are `shell=True` and safe validated argv tested?
+27. Is template source tested separately from data binding?
+28. Are DOM HTML sinks and safe text bindings tested?
+29. Are custom headers/CRLF tested per field/sink?
+30. Are regex/path/LDAP/XPath tested where used by the codebase?
+31. Are unsafe loaders vs safe data-only parsers tested?
+32. Are dynamic LLM tool name/command dispatch paths tested?
+33. Is rule behavior verified after updating language/tool versions?
+34. Are parse errors and unsupported syntax checked?
+35. Are fixture coverage and known limitations defined?
+
+### 41.3. CI/CD and supply-chain safety
 
-36. Có chạy security lint sớm trong IDE/pre-commit/PR?
-37. Có pin versions của tools, rules và dependencies?
-38. Có verify rule pack/config trước khi scan?
-39. Có scan bằng quyền read-only tối thiểu?
-40. Có tránh cấp production secrets cho untrusted PR code?
-41. Có sandbox/ACL cho scanner runner?
-42. Có cân nhắc rủi ro package install/lifecycle scripts?
-43. Có giới hạn thời gian/memory của scans?
-44. Có report files scanned/parse errors, không chỉ finding count?
-45. Có policy rõ khi scanner crash/timeout/no files scanned?
-46. Có gate new confirmed high-risk findings?
-47. Có tách report generation và enforcement gate?
-48. Có full scan định kỳ ngoài incremental/diff scan?
-49. Có review thay đổi ở CI config/rule pack bằng owner phù hợp?
-50. Có kiểm code PR không thể tự disable required checks?
-51. Có bảo vệ SARIF/log artifacts khỏi leaks?
-52. Có kiểm deployment/staging behavior sau merge?
-53. Có regression sau upgrade compiler/framework/linter?
-54. Có bảo vệ branch/release approval theo risk policy?
-55. Có kênh hỗ trợ developer khi rule báo sai?
+36. Does security lint run early in IDE/pre-commit/PR?
+37. Are versions of tools, rules, and dependencies pinned?
+38. Are rule packs/configs verified before scanning?
+39. Do scans run with minimal read-only permissions?
+40. Are production secrets kept out of untrusted PR code?
+41. Are scanner runners sandboxed with ACLs?
+42. Are package install/lifecycle script risks accounted for?
+43. Are scan time/memory limits enforced?
+44. Are files scanned/parse errors reported alongside finding counts?
+45. Is there a clear policy for scanner crash/timeout/no files scanned?
+46. Are new confirmed high-risk findings gated?
+47. Are report generation and enforcement gates separated?
+48. Do periodic full scans run alongside incremental/diff scans?
+49. Are CI config/rule pack changes reviewed by appropriate owners?
+50. Is it verified that PR code cannot disable required checks?
+51. Are SARIF/log artifacts protected from leaks?
+52. Is deployment/staging behavior verified post-merge?
+53. Are regressions run after compiler/framework/linter upgrades?
+54. Are branch/release approvals protected per risk policy?
+55. Is there a support channel for developers when rules false-positive?
 
-### 41.4. Triage, exceptions và remediation
+### 41.4. Triage, exceptions, and remediation
 
-56. Reviewer có thấy file/line/source/sink evidence?
-57. Có owner cho triage và fix?
-58. Có hướng dẫn phân loại confirmed/likely/false positive?
-59. Có phân biệt attacker control với trusted literal?
-60. Có kiểm đúng safe API/parameterization/encoding context?
-61. Có kiểm quyền actor/tenant/resource riêng?
-62. Có kiểm runtime process/network/file permissions?
-63. Có ghi confidence và assumptions chưa xác minh?
-64. Có workflow rõ cho waivers/suppressions?
-65. Waiver có reason, owner, evidence và expiry?
-66. Có review suppression mới trong PR?
-67. Có trigger re-triage khi source/sink/quyền thay đổi?
-68. Có kế hoạch sửa baseline findings quan trọng?
-69. Có tránh global rule-disable do noise?
-70. Có link findings tới security regression tests?
+56. Can reviewers inspect file/line/source/sink evidence?
+57. Are owners assigned for triage and fixes?
+58. Are guidelines clear for classifying confirmed/likely/false positive?
+59. Is attacker control distinguished from trusted literals?
+60. Are safe APIs/parameterization/encoding contexts verified?
+61. Are actor/tenant/resource permissions verified separately?
+62. Are runtime process/network/file permissions checked?
+63. Are confidence and unverified assumptions recorded?
+64. Is there a clear workflow for waivers/suppressions?
+65. Do waivers carry reason, owner, evidence, and expiry?
+66. Are new suppressions reviewed in PRs?
+67. Are re-triage triggers defined when sources/sinks/privileges change?
+68. Is there a remediation plan for critical baseline findings?
+69. Is global rule-disabling due to noise avoided?
+70. Are findings linked to security regression tests?
 
-### 41.5. Hiệu quả, vận hành và incident feedback
+### 41.5. Effectiveness, operations, and incident feedback
 
-71. Có đo confirmed positive rate thay vì chỉ tổng warnings?
-72. Có theo dõi thời gian triage/sửa theo severity?
-73. Có đo sự tái diễn của cùng anti-pattern?
-74. Có theo dõi scanner success và coverage thực tế?
-75. Có dùng synthetic fixtures, không secrets thật?
-76. Có integration tests xác minh zero unauthorized side effects?
-77. Có monitor egress/file/DB/queue effects nếu relevant?
-78. Có incident-to-rule feedback loop?
-79. Có runbook cho tool failure, false positive spike và waiver expiry?
-80. Có xác định giới hạn “lint green” trong tài liệu release/security?
+71. Is confirmed positive rate tracked rather than total warnings alone?
+72. Are triage/remediation times tracked by severity?
+73. Is recurrence of the same anti-pattern measured?
+74. Are scanner success and actual coverage monitored?
+75. Do tests use synthetic fixtures without real secrets?
+76. Do integration tests verify zero unauthorized side effects?
+77. Are egress/file/DB/queue effects monitored where relevant?
+78. Is there an incident-to-rule feedback loop?
+79. Are runbooks ready for tool failures, false-positive spikes, and waiver expirations?
+80. Are limitations of "lint green" documented in release/security docs?
 
-**Cách nghiệm thu:** từng mục quan trọng phải được hỗ trợ bằng **rule, test fixture, CI evidence, runtime policy hoặc review record**. Một checklist chỉ có câu “đã chạy scanner” mà không biết scanner kiểm gì **không phải** bằng chứng phòng vệ injection.
+**Acceptance method:** every critical item must be backed by a **rule, test fixture, CI evidence, runtime policy, or review record**. A checklist merely stating "scanner ran" without knowing what the scanner checked **is not** evidence of injection defense.
 
-## 42. Bài tập thực hành
+## 42. Practice exercises
 
-### Bài 1 — Phân biệt security lint và SAST
+### Exercise 1 — Distinguish security lint from SAST
 
-Một nhóm có quy tắc regex tìm `eval(` và một công cụ taint analysis liên module.
+A team has a regex rule finding `eval(` and a cross-module taint analysis tool.
 
-**Yêu cầu:** phân biệt mục tiêu, độ phủ và false negatives của hai công cụ; đưa ra ví dụ chúng cần bổ sung bằng runtime test.
+**Task:** differentiate the goals, coverage, and false negatives of both tools; give an example where they must be supplemented by runtime tests.
 
-### Bài 2 — Dòng dữ liệu SQL
+### Exercise 2 — SQL data flow
 
-API nhận `owner_id` từ request rồi ghép vào `WHERE`.
+An API receives `owner_id` from a request and concatenates it into `WHERE`.
 
-**Yêu cầu:** vẽ source → transform → sink, viết hướng sửa bằng bound parameter và tạo một safe/unsafe rule fixture.
+**Task:** sketch source → transform → sink, write a fix using bound parameters, and author a safe/unsafe rule fixture.
 
-### Bài 3 — SQL dynamic ORDER BY
+### Exercise 3 — SQL dynamic ORDER BY
 
-User chọn `sort_field`, đội lập trình nhận raw value để tạo `ORDER BY`.
+Users select `sort_field`; developers concatenate the raw value to construct `ORDER BY`.
 
-**Yêu cầu:** thiết kế trusted enum-to-column mapping, giải thích vì sao không bind identifier như scalar value.
+**Task:** design a trusted enum-to-column mapping and explain why identifiers cannot be bound like scalar values.
 
-### Bài 4 — ORM raw query
+### Exercise 4 — ORM raw query
 
-Một service dùng ORM an toàn ở phần lớn nơi nhưng có helper `whereRaw`.
+A service uses an ORM safely in most places yet exposes a `whereRaw` helper.
 
-**Yêu cầu:** viết rule candidate, xác định trường hợp false positive và đề xuất repository integration test.
+**Task:** write a candidate rule, identify a false-positive case, and propose a repository integration test.
 
-### Bài 5 — NoSQL object injection
+### Exercise 5 — NoSQL object injection
 
-Contract cho `username` là string, nhưng controller truyền raw object vào `findOne`.
+The contract for `username` is a string, yet the controller passes a raw object into `findOne`.
 
-**Yêu cầu:** tạo strict schema, fixed operators và test invalid object không tới repository.
+**Task:** create a strict schema, fixed operators, and a test confirming invalid objects never reach the repository.
 
-### Bài 6 — Shell command
+### Exercise 6 — Shell command
 
-Python `subprocess.run(command, shell=True)` nhận `format` từ API.
+Python `subprocess.run(command, shell=True)` receives `format` from an API.
 
-**Yêu cầu:** thay bằng fixed executable + argv, kiểm tool option grammar và tests với fake process runner.
+**Task:** replace with fixed executable + argv, check tool option grammar, and write tests with a fake process runner.
 
-### Bài 7 — Argument injection
+### Exercise 7 — Argument injection
 
-Một script dùng `shell=False` nhưng truyền raw filename bắt đầu bằng dấu `-` cho CLI.
+A script uses `shell=False` yet passes a raw filename starting with `-` to a CLI.
 
-**Yêu cầu:** nêu lý do vẫn rủi ro; thiết kế filename/server asset IDs và option terminator nếu CLI hỗ trợ.
+**Task:** explain why risk remains; design server-owned asset IDs/filenames and an option terminator if the CLI supports it.
 
-### Bài 8 — Template compile
+### Exercise 8 — Template compile
 
-Một endpoint nhận `templateSource` rồi gọi Jinja `from_string`.
+An endpoint takes `templateSource` and calls Jinja `from_string`.
 
-**Yêu cầu:** tìm sink, chuyển sang trusted template + bindings và viết rule test không flag safe pattern.
+**Task:** identify the sink, switch to trusted templates + bindings, and write a rule test that does not flag the safe pattern.
 
-### Bài 9 — DOM XSS
+### Exercise 9 — DOM XSS
 
-Frontend dùng `innerHTML` để hiển thị error message từ API.
+The frontend uses `innerHTML` to display an error message from an API.
 
-**Yêu cầu:** thêm ESLint/AST candidate, sửa bằng `textContent`, viết browser regression test và nêu khi nào rich text cần sanitizer.
+**Task:** add an ESLint/AST candidate, fix with `textContent`, write a browser regression test, and state when rich text requires a sanitizer.
 
-### Bài 10 — Header injection
+### Exercise 10 — Header injection
 
-Ứng dụng tự nối `Location:` với query parameter.
+The application concatenates `Location:` directly with a query parameter.
 
-**Yêu cầu:** dùng framework response API và allowlisted redirects, tách CRLF syntax test khỏi open-redirect test.
+**Task:** use framework response APIs and allowlisted redirects, separating CRLF syntax tests from open-redirect tests.
 
-### Bài 11 — User-controlled regex
+### Exercise 11 — User-controlled regex
 
-Một endpoint cung cấp search bằng `new RegExp(request.pattern)`.
+An endpoint provides search via `new RegExp(request.pattern)`.
 
-**Yêu cầu:** phân biệt ReDoS với RCE, đề xuất literal search/bounded regex engine và unit resource tests.
+**Task:** distinguish ReDoS from RCE, propose literal search/bounded regex engines, and add unit resource tests.
 
-### Bài 12 — Unsafe deserialization
+### Exercise 12 — Unsafe deserialization
 
-Một queue consumer đọc Python pickle do producer khác gửi.
+A queue consumer reads Python pickles sent by another producer.
 
-**Yêu cầu:** đề xuất data-only format, typed envelope, schema/version validation và rule candidate; giải thích vì sao validation sau decode có thể quá muộn.
+**Task:** propose a data-only format, typed envelope, schema/version validation, and a candidate rule; explain why post-decode validation can be too late.
 
-### Bài 13 — Alias bypass
+### Exercise 13 — Alias bypass
 
-Một module alias `Function` thành `build` rồi gọi `build(userSource)`.
+A module aliases `Function` to `build` and calls `build(userSource)`.
 
-**Yêu cầu:** tìm vì sao lexical rule bỏ sót; đề xuất AST/call graph/dataflow check.
+**Task:** explain why lexical rules miss it; propose AST/call-graph/dataflow checks.
 
-### Bài 14 — Stored injection
+### Exercise 14 — Stored injection
 
-HTTP lưu expression trong DB; worker compile bằng `eval` sau một ngày.
+HTTP saves an expression in DB; a worker compiles it with `eval` a day later.
 
-**Yêu cầu:** thiết kế source-first audit và worker integration test, không chỉ scan controller.
+**Task:** design a source-first audit and worker integration test rather than scanning only the controller.
 
-### Bài 15 — Semgrep rule test
+### Exercise 15 — Semgrep rule tests
 
-Viết rule tìm JS `eval`/`new Function`, tạo ít nhất ba `ruleid` và ba `ok` fixtures.
+Write a rule detecting JS `eval`/`new Function`, creating at least three `ruleid` and three `ok` fixtures.
 
-**Yêu cầu:** nêu hai false positives và ba false negatives; không nói rule chứng minh RCE.
+**Task:** list two false positives and three false negatives; never claim the rule proves RCE.
 
-### Bài 16 — Python Bandit triage
+### Exercise 16 — Python Bandit triage
 
-Bandit cảnh báo `subprocess` ở một internal build script.
+Bandit flags `subprocess` inside an internal build script.
 
-**Yêu cầu:** kiểm provenance/attacker control/quyền CI trước khi kết luận severity, và viết mẫu waiver nếu code có lý do hợp lệ.
+**Task:** check provenance/attacker control/CI privileges before assigning severity, and draft a waiver template if valid justification exists.
 
-### Bài 17 — LLM tool execution
+### Exercise 17 — LLM tool execution
 
-Model output có `tool="run_shell"` nhưng application chỉ nên cho `export_report`.
+Model output specifies `tool="run_shell"`, whereas the application should only allow `export_report`.
 
-**Yêu cầu:** thêm fixed registry, strict schema, actor/resource authorization và test zero unauthorized tool calls.
+**Task:** add a fixed registry, strict schema, actor/resource authorization, and a test verifying zero unauthorized tool calls.
 
-### Bài 18 — Rule coverage
+### Exercise 18 — Rule coverage
 
-Một scanner báo 0 findings nhưng 20% Python files không parse được.
+A scanner reports 0 findings while 20% of Python files fail to parse.
 
-**Yêu cầu:** thiết kế CI outcome, report coverage và cách sửa parse failures trước khi được coi là PASS.
+**Task:** design the CI outcome, coverage reporting, and how parse failures must be resolved before granting PASS.
 
-### Bài 19 — Rule upgrade
+### Exercise 19 — Rule upgrade
 
-Sau khi update Semgrep, số findings tăng gấp năm.
+After updating Semgrep, findings increase fivefold.
 
-**Yêu cầu:** dùng shadow mode, test fixtures, triage precision, baseline reconciliation và kế hoạch bật PR gate.
+**Task:** use shadow mode, test fixtures, precision triage, baseline reconciliation, and a plan to enable PR gating.
 
-### Bài 20 — Global suppression
+### Exercise 20 — Global suppression
 
-Team muốn tắt rule `no-eval` toàn bộ để sửa lint nhanh.
+A team wants to disable `no-eval` globally to fix lint quickly.
 
-**Yêu cầu:** đề xuất scoped exception với owner/evidence/expiry; giải thích hậu quả của global disable.
+**Task:** propose a scoped exception with owner/evidence/expiry; explain the consequences of global disabling.
 
-### Bài 21 — Monorepo policies
+### Exercise 21 — Monorepo policies
 
-Monorepo có frontend, API, workers và agent-service.
+A monorepo contains frontend, API, workers, and agent-service.
 
-**Yêu cầu:** gán rule packs theo service, xác định shared libraries cần full scan và ưu tiên runtime tests.
+**Task:** assign rule packs per service, identify shared libraries needing full scans, and prioritize runtime tests.
 
-### Bài 22 — CI runner threat model
+### Exercise 22 — CI runner threat model
 
-Pipeline lint PR từ contributor bên ngoài và có deploy token.
+A pipeline lints PRs from external contributors and holds deploy tokens.
 
-**Yêu cầu:** thiết kế read-only runner, không expose secrets, pin dependencies, bảo vệ logs và gate từ trusted config.
+**Task:** design a read-only runner, keep secrets unexposed, pin dependencies, protect logs, and gate from trusted configs.
 
-### Bài 23 — Case study multi-tenant reports
+### Exercise 23 — Multi-tenant reports case study
 
-Sửa SQL dynamic sort và renderer shell invocation trong case study mục 39.
+Fix dynamic SQL sorting and renderer shell invocation in the section 39 case study.
 
-**Yêu cầu:** thiết kế tests cho query binding, cross-tenant scope, argv policy, file authorization và no side effects.
+**Task:** design tests for query binding, cross-tenant scoping, argv policy, file authorization, and no side effects.
 
-### Bài 24 — Finding template
+### Exercise 24 — Finding template
 
-Scanner báo một `execute(rawQuery)` nhưng chưa rõ query đến từ đâu.
+A scanner reports an `execute(rawQuery)` without showing where the query came from.
 
-**Yêu cầu:** viết finding có confidence thấp, giả thuyết và bước kiểm chứng; không mặc định kết luận exploitable.
+**Task:** write a low-confidence finding with hypotheses and verification steps; do not assume exploitability.
 
-### Bài 25 — Incident-to-rule
+### Exercise 25 — Incident-to-rule
 
-Một incident xảy ra do template source được lấy từ webhook content.
+An incident occurred because template source was taken from webhook content.
 
-**Yêu cầu:** viết rule goal/sink/source, unsafe/safe fixtures, regression pipeline và metrics theo dõi tái phát.
+**Task:** write the rule goal/sink/source, unsafe/safe fixtures, regression pipeline, and recurrence-tracking metrics.
 
-### Bài 26 — Plan rollout
+### Exercise 26 — Rollout plan
 
-Bạn cần áp security lint cho codebase lâu năm 500.000 dòng.
+You must deploy security lint across a 500,000-line legacy codebase.
 
-**Yêu cầu:** lập kế hoạch incremental với baseline, quick rules, full scan, owner, waiver expiry, false positive calibration và DevSecOps metrics.
+**Task:** create an incremental plan with baselines, quick rules, full scans, owners, waiver expirations, false-positive calibration, and DevSecOps metrics.
 
-## 43. Lộ trình triển khai security lint theo từng giai đoạn
+## 43. Phased security lint rollout roadmap
 
-Một tổ chức mới áp security lint không cần khởi động bằng hàng trăm rules ngăn mọi PR. Có thể dùng lộ trình:
+An organization adopting security lint need not start with hundreds of rules blocking every PR. Use a phased roadmap:
 
-### Giai đoạn 1 — Inventory và pilot
+### Phase 1 — Inventory and pilot
 
-1. Chọn một hoặc vài services có rủi ro injection cao.
-2. Lập danh sách ngôn ngữ, frameworks, sinks và entrypoints.
-3. Xác định approved safe APIs và patterns không được phép.
-4. Chọn vài rules high-signal: dynamic eval, shell string, SQL concat, unsafe template source.
-5. Viết positive/negative fixtures và chạy thử ở chế độ non-blocking.
-6. Ghi số findings, parse failures và false positives.
-7. Tập huấn một nhóm reviewer để triage nhất quán.
+1. Select one or a few high-injection-risk services.
+2. Inventory languages, frameworks, sinks, and entrypoints.
+3. Define approved safe APIs and prohibited patterns.
+4. Pick a few high-signal rules: dynamic eval, shell strings, SQL concat, unsafe template source.
+5. Write positive/negative fixtures and run non-blocking trials.
+6. Record finding counts, parse failures, and false positives.
+7. Train a reviewer group for consistent triage.
 
-### Giai đoạn 2 — PR feedback và chính sách baseline
+### Phase 2 — PR feedback and baseline policy
 
 1. Pin rule pack/tool versions.
-2. Tích hợp scanner vào PR CI với quyền read-only.
-3. Tạo baseline cho confirmed legacy findings có owner.
-4. Chặn **new confirmed high-risk flows** theo policy.
-5. Gắn remediation guidance gần finding.
-6. Bảo vệ security config/waivers bằng code owners.
-7. Theo dõi time-to-triage và precision để giảm noise.
+2. Integrate the scanner into PR CI with read-only permissions.
+3. Create baselines for confirmed legacy findings with owners.
+4. Block **new confirmed high-risk flows** per policy.
+5. Display remediation guidance near findings.
+6. Protect security configs/waivers with code owners.
+7. Monitor time-to-triage and precision to reduce noise.
 
-### Giai đoạn 3 — Mở rộng taint/dataflow
+### Phase 3 — Expand taint/dataflow
 
-1. Bổ sung framework-specific source models.
-2. Bổ sung dynamic query/template/DOM/NoSQL sinks.
-3. Mô hình hóa approved safe bindings/sanitizers.
-4. Kiểm wrapper và shared libraries.
-5. Thêm stored input/queue/worker integration tests.
-6. Chạy full scans định kỳ.
-7. Reconcile findings khi runtime/dependencies đổi.
+1. Add framework-specific source models.
+2. Add dynamic query/template/DOM/NoSQL sinks.
+3. Model approved safe bindings/sanitizers.
+4. Inspect wrappers and shared libraries.
+5. Add stored input/queue/worker integration tests.
+6. Run periodic full scans.
+7. Reconcile findings when runtimes/dependencies change.
 
-### Giai đoạn 4 — Enforcement và vận hành lâu dài
+### Phase 4 — Long-term enforcement and operations
 
-1. Tách high-confidence policy gates với review-only candidates.
-2. Có documented break-glass/exception process.
-3. Theo dõi waiver expiry và legacy remediation.
-4. Kết nối incident response với rule improvements.
-5. Định kỳ review tool quality và coverage gaps.
-6. Test release/staging controls không phụ thuộc lint.
-7. Báo cáo metrics theo risk/coverage, không chỉ finding count.
+1. Separate high-confidence policy gates from review-only candidates.
+2. Maintain documented break-glass/exception processes.
+3. Track waiver expirations and legacy remediation.
+4. Connect incident response to rule improvements.
+5. Regularly review tool quality and coverage gaps.
+6. Test release/staging controls independently of lint.
+7. Report metrics by risk/coverage rather than finding counts alone.
 
-### 43.1. Không chờ đủ rules mới bắt đầu
+### 43.1. Do not wait for every rule before starting
 
-Một rule bắt chính xác `request → eval` có thể ngăn rủi ro cao ngay. Quan trọng là **đừng tuyên bố coverage vượt năng lực** của rules đang dùng.
+One accurate rule catching `request → eval` can prevent high risk immediately. What matters is **never claiming coverage beyond the rules actually running**.
 
-### 43.2. Đổi chính sách theo rủi ro, không theo cảm tính
+### 43.2. Tailor policy to risk, not guesswork
 
-Các đội có thể khác exposure. Rules cho API public và worker có secrets có thể cần gate mạnh hơn build tooling trusted. Tuy nhiên mọi ngoại lệ phải có reason/owner/evidence.
+Teams vary in exposure. Rules for public APIs and secret-holding workers may need stricter gates than trusted build tooling. Still, every exception requires rationale/owner/evidence.
 
-## 44. Từ incident tới regression rule: vòng phản hồi
+## 44. From incident to regression rule: the feedback loop
 
-Một ví dụ xảy ra:
+An example occurs:
 
 ~~~text
-Nguồn: Webhook payload
-  -> service lưu template string trong database
-  -> worker render như template source
-  -> engine evaluate dynamic template syntax
+Source: Webhook payload
+  -> service stores template string in database
+  -> worker renders as template source
+  -> engine evaluates dynamic template syntax
 ~~~
 
-Sau sự cố, một nhóm có thể chỉ sửa worker hiện tại. Một chương trình DevSecOps tốt còn biến bài học thành **cơ chế ngăn bug mới**:
+After the incident, a team might fix only the immediate worker. A strong DevSecOps program turns the lesson into a **mechanism preventing new bugs**:
 
-### 44.1. Thu thập bằng chứng an toàn
+### 44.1. Gather evidence safely
 
-Ghi code path, source field, parser/template engine, các quyền runtime và impacted services. Dùng synthetic payload thay secrets thật trong tests/training.
+Record code paths, source fields, parser/template engines, runtime privileges, and impacted services. Use synthetic payloads instead of real secrets in tests/training.
 
-### 44.2. Fix root cause
+### 44.2. Fix the root cause
 
-Đổi template source do user điều khiển thành **trusted template ID + data variables**; nếu cần template editor, thiết kế restricted grammar/sandbox/quotas riêng. Không chỉ cấm vài token trong template text.
+Replace user-controlled template source with **trusted template IDs + data variables**; if a template editor is genuinely needed, design a restricted grammar/sandbox/quotas separately. Never merely ban a few tokens in template text.
 
-### 44.3. Viết regression tests
+### 44.3. Write regression tests
 
-- Unit test invalid template selector bị reject.
-- Template renderer dùng trusted source.
-- Worker không compile raw webhook data.
-- Auth/tenant checks trước đọc record.
-- Output escaping đúng HTML/URL/JS contexts.
+- Unit test rejecting invalid template selectors.
+- Template renderer uses trusted sources.
+- Worker never compiles raw webhook data.
+- Auth/tenant checks before reading records.
+- Output escaping matches HTML/URL/JS contexts.
 - Zero unauthorized file/network/process calls.
-- Fallback/error path fail closed.
+- Fallback/error paths fail closed.
 
-### 44.4. Viết security lint rule
+### 44.4. Author the security lint rule
 
-Tìm dynamic template source API tại những packages đang dùng; model webhook/DB fields là candidate sources; flag wrapper/call paths khi có evidence. Thêm safe/unsafe fixtures.
+Target dynamic template source APIs in active packages; model webhook/DB fields as candidate sources; flag wrapper/call paths with evidence. Add safe/unsafe fixtures.
 
-### 44.5. Đưa vào CI và review
+### 44.5. Deploy to CI and review
 
-Chạy shadow, triage false positives, áp new-finding gate, ghi owner/waivers và scan những services dùng chung renderer.
+Run in shadow mode, triage false positives, enforce new-finding gates, record owners/waivers, and scan sibling services sharing the renderer.
 
-### 44.6. Xác minh không bỏ sót đường khác
+### 44.6. Verify no missed paths remain
 
-Tìm email templates, notification previews, report generators và workflows tương tự. Scanner chỉ phát hiện mẫu đã model; security review/DAST/integration tests cần tiếp tục.
+Check email templates, notification previews, report generators, and similar workflows. Scanners only catch modeled patterns; security reviews/DAST/integration tests must continue.
 
-### 44.7. Đo hiệu quả
+### 44.7. Measure effectiveness
 
-Theo dõi số new instances bị ngăn trước merge, time-to-fix, false positives, parse coverage và waiver age. Nếu lỗ hổng cùng class vẫn tái phát, kiểm lý do: rule sai, scope thiếu, CI bị skip hay người dùng chuyển sang một sink mới.
+Track new instances prevented pre-merge, time-to-fix, false positives, parse coverage, and waiver age. If the same vulnerability class recurs, investigate why: flawed rule, missing scope, skipped CI, or migration to a new sink.
 
-## 45. Tổng kết
+## 45. Summary
 
-**Security lint** là cách biến những nguyên tắc chống injection thành **phản hồi sớm, có thể lặp lại và được quản trị** trong quy trình DevSecOps. Nó có thể phát hiện những APIs có khả năng diễn giải dữ liệu như cú pháp: SQL/NoSQL raw query, shell command, dynamic template, DOM HTML, eval, deserialization, LDAP/XPath/regex hoặc LLM tool dispatch. Nhưng **một lời gọi API nguy hiểm chỉ là điểm bắt đầu**: để đánh giá thực tế cần truy nguồn dữ liệu, các transforms, ngôn ngữ đích, reachability và quyền runtime.
+**Security lint** turns anti-injection principles into **early, repeatable, and governed feedback** inside DevSecOps workflows. It can spot APIs capable of interpreting data as syntax: raw SQL/NoSQL queries, shell commands, dynamic templates, DOM HTML, eval, deserialization, LDAP/XPath/regex, or LLM tool dispatch. Yet **a dangerous API call is only the starting point**: real assessment requires tracing data sources, transforms, target languages, reachability, and runtime privileges.
 
-Bộ rules nên có **ID, mục tiêu rõ, scope, safe/unsafe fixtures, owner, version và remediation guidance**. Kết hợp lexical checks với AST/taint/SAST khi cần; chạy IDE/PR quick scans, codebase-wide scans định kỳ và integration tests cho những ranh giới linter không thể xác minh. CI phải báo rõ scanner success, files scanned và parse failures; không coi `0 findings` là bằng chứng an toàn nếu rule pack rỗng hoặc scanner bỏ qua files.
+Rule sets need **IDs, clear goals, scope, safe/unsafe fixtures, owners, versions, and remediation guidance**. Pair lexical checks with AST/taint/SAST as needed; run fast IDE/PR scans, periodic codebase-wide scans, and integration tests for boundaries linters cannot verify. CI must explicitly report scanner success, files scanned, and parse failures; never treat `0 findings` as proof of safety if the rule pack was empty or the scanner skipped files.
 
-Để security lint tồn tại lâu dài, cần **triage phân biệt false positives/negatives, policy-as-code, baseline cho nợ cũ, waivers có bằng chứng và thời hạn, merge gates phù hợp và vòng phản hồi từ incident tới rule regression**. Một cảnh báo phải chỉ được đường sửa cụ thể: parameter binding, allowlisted SQL structure, fixed executable/argv, trusted templates, contextual output encoding, typed DSL hoặc server-owned tool registry cùng authorization. Những phương án này **thu hẹp khả năng user điều khiển cú pháp**, thay vì chỉ làm sạch vài ký tự.
+For security lint to endure, maintain **triage separating false positives/negatives, policy-as-code, baselines for legacy debt, evidenced time-bound waivers, appropriate merge gates, and an incident-to-rule regression loop**. Alerts must point to concrete fixes: parameter binding, allowlisted SQL structure, fixed executables/argv, trusted templates, contextual output encoding, typed DSLs, or server-owned tool registries with authorization. These measures **narrow user control over syntax** rather than merely scrubbing a few characters.
 
-Đối với module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, security lint là công cụ **ngăn tái xuất hiện lỗi code-as-data ở quy mô đội ngũ**, không phải lớp bảo vệ cuối cùng. Runtime parser/API an toàn, authorization, least privilege, browser/proxy/network controls và tests có quan sát side effects vẫn là những ranh giới bảo mật quyết định. Mục tiêu của DevSecOps không phải “không còn cảnh báo”, mà là **giảm những đường dữ liệu chưa tin cậy có thể trở thành lệnh, truy vấn hoặc hành động vượt quyền trước khi chúng đến production**.
+Within the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module, security lint is the tool for **preventing recurrence of code-as-data flaws at team scale**, not the final defense layer. Safe runtime parsers/APIs, authorization, least privilege, browser/proxy/network controls, and side-effect-observing tests remain decisive security boundaries. DevSecOps's goal is not "zero alerts", but **reducing paths where untrusted data can become commands, queries, or unauthorized actions before reaching production**.

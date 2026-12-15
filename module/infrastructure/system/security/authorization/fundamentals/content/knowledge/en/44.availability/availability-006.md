@@ -1,31 +1,31 @@
-# Dependency isolation: cô lập phụ thuộc để hệ thống phân quyền duy trì khả dụng
+# Dependency isolation: isolating dependencies so authorization systems maintain availability
 
-Khi một API cần kiểm tra quyền trước khi đọc, sửa, xóa hoặc xuất dữ liệu, nó thường phụ thuộc nhiều thành phần: xác thực session/token, dịch vụ membership, cơ sở dữ liệu tài nguyên, policy decision point (PDP), policy information point (PIP), kho chính sách và hệ thống audit. Một phụ thuộc chậm hoặc gặp sự cố có thể làm **toàn bộ chuỗi request chờ đợi, tiêu hết connection pool và khiến các tính năng không liên quan cũng bị gián đoạn**.
+When an API must check permissions before reading, editing, deleting, or exporting data, it typically depends on multiple components: session/token authentication, membership services, resource databases, Policy Decision Points (PDPs), Policy Information Points (PIPs), policy stores, and audit systems. One slow or failing dependency can cause **the entire request chain to stall, exhaust connection pools, and disrupt unrelated features**.
 
-**Dependency isolation** là cách thiết kế các ranh giới lỗi, giới hạn sử dụng tài nguyên và quy tắc suy giảm dịch vụ để sự cố của một phụ thuộc không tự động lan thành sự cố toàn hệ thống. Trong authorization, mục tiêu luôn có hai vế: **bảo vệ tính khả dụng** và **không vô tình mở quyền khi thiếu bằng chứng để cho phép**.
+**Dependency isolation** is the practice of engineering fault boundaries, resource limits, and degradation rules so a single dependency failure does not automatically cascade into a system-wide outage. In authorization, the goal always has two halves: **protecting availability** and **never accidentally opening access when evidence to permit is missing**.
 
-Bài thuộc chương **Availability** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Kiến thức được gắn với mô hình **subject – action – resource – context**, phân biệt authentication và authorization, RBAC/ABAC, quyền trên từng đối tượng và tenant, thực thi quyết định tại server, quản trị policy, audit và kiểm thử các lỗ hổng truy cập.
+This lesson belongs to the **Availability** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. Concepts connect to the **subject – action – resource – context** model, distinguishing authentication from authorization, RBAC/ABAC, object-level and tenant-level permissions, server-side enforcement, policy governance, auditing, and testing access control flaws.
 
-Ví dụ xuyên suốt: một SaaS quản lý tài liệu có tenant A và B. Khi dịch vụ PDP hoặc membership của tenant A gặp sự cố, request cập nhật tài liệu của A không được tự chuyển thành `Permit`; đồng thời lỗi hoặc lưu lượng bất thường tại A không nên chiếm hết kết nối và tài nguyên khiến request hợp lệ của tenant B không còn được xử lý.
+Running example: a document-management SaaS hosts tenants A and B. When tenant A's PDP or membership lookups suffer an outage, document update requests for A must never turn into `Permit`; meanwhile, A's errors or abnormal traffic must not exhaust shared connections/resources and starve legitimate requests for tenant B.
 
-## 1. Dependency isolation là gì và không phải là gì?
+## 1. What dependency isolation is—and what it is not
 
-Trong ngữ cảnh hệ thống phân quyền, *dependency* là thành phần mà một thao tác cần sử dụng hoặc nhận kết quả từ đó. *Isolation* nghĩa là đặt giới hạn và kiểm soát giữa các thành phần để một lỗi không vô hạn chiếm CPU, thread, kết nối, bộ nhớ, thời gian chờ hoặc quyền truy cập.
+In authorization systems, a *dependency* is any component an operation calls or relies on for results. *Isolation* means placing boundaries and controls between components so one fault cannot endlessly consume CPU, threads, connections, memory, wait time, or access privileges.
 
-| Mục tiêu | Ví dụ đạt mục tiêu | Điều không được đánh đổi |
+| Objective | Example achieving it | Non-negotiable boundary |
 | --- | --- | --- |
-| Giới hạn vùng ảnh hưởng (*blast radius*) | Tenant A quá tải không chiếm mọi slot gọi PDP | Tenant B không được dùng kết quả quyền của A |
-| Giới hạn thời gian | PDP chậm bị hủy theo deadline của request | Timeout không trở thành `allow` |
-| Giới hạn tài nguyên | Mỗi dependency có pool/concurrency budget | Không loại bỏ kiểm tra resource để tiết kiệm chi phí |
-| Suy giảm có kiểm soát | Tính năng public hoặc dữ liệu không nhạy cảm vẫn hoạt động khi đường kiểm quyền nhạy cảm gặp sự cố | Chỉ cho phép hành vi đã được chính sách thiết kế trước |
-| Khôi phục nhanh | Circuit breaker ngăn request liên tục dồn vào dependency lỗi | Trạng thái breaker `open` không có nghĩa bypass policy |
-| Quan sát và khoanh vùng | Có metric/tracing theo dependency, operation, tenant group | Không tiết lộ token hoặc dữ liệu tenant trong log |
+| Limit blast radius | Tenant A traffic spike cannot exhaust all PDP slots | Tenant B never receives A's permission results |
+| Bound wait time | Slow PDP calls cancel at the request deadline | Timeouts never turn into `allow` |
+| Bound resource usage | Each dependency has its own pool/concurrency budget | Never drop resource checks to save cost |
+| Controlled degradation | Public or non-sensitive features stay up during sensitive-authz failures | Allow only pre-designed, policy-approved behavior |
+| Rapid recovery | Circuit breakers stop hammering failing backends | An `open` breaker never means bypass policy |
+| Observability & containment | Metrics/traces segmented by dependency, operation, tenant group | Never leak tokens or tenant data into logs |
 
-**Isolation không đồng nghĩa với bỏ qua dependency.** Nếu membership service không khả dụng, gọi hàm `return true` để giảm lỗi sẽ tăng availability bằng cách phá vỡ security. Tương tự, tách PDP thành service riêng nhưng để mọi API dùng chung một connection pool không giới hạn cũng chưa tạo được ranh giới lỗi hiệu quả.
+**Isolation never means ignoring dependencies.** If the membership service goes down, returning `true` to hide errors raises availability only by breaking security. Likewise, splitting the PDP into a separate service while letting every API share an unbounded connection pool still fails to isolate faults.
 
-## 2. Nhận diện chuỗi phụ thuộc của một quyết định quyền
+## 2. Mapping the dependency chain of an authorization decision
 
-Một request sửa tài liệu có thể đi theo đường sau:
+A document edit request might traverse:
 
 ```mermaid
 flowchart TD
@@ -45,40 +45,40 @@ flowchart TD
     DB --> O[Audit/outbox and response]
 ```
 
-Trong thực tế, PIP và policy snapshot có thể đã được tích hợp/cached, các lệnh tải dữ liệu có thể chạy song song khi an toàn, và audit có thể đi qua outbox. DFD là cách diễn tả **quan hệ logic** chứ không bắt buộc mọi hệ thống phải có từng microservice riêng.
+In practice, the PIP and policy snapshots may be embedded/cached, safe lookups may run in parallel, and audits may flow through an outbox. Data-flow diagrams express **logical relationships** rather than mandating separate microservices for every box.
 
-Đối với mỗi dependency, cần trả lời:
+For each dependency, answer:
 
-1. Thành phần đó cung cấp dữ liệu gì: danh tính, trạng thái phiên, membership, owner, classification, policy revision hay audit?
-2. Dữ liệu này có **bắt buộc cho quyết định** không?
-3. Có nguồn đã kiểm chứng và còn đủ tươi để sử dụng khi dependency mất kết nối không?
-4. Timeout, retry, circuit breaker và giới hạn concurrency nằm ở đâu?
-5. Sự cố có làm ảnh hưởng các request tenant/hành động không liên quan không?
-6. PEP xử lý `Deny`, `NotApplicable`, `Indeterminate` và lỗi hạ tầng khác nhau thế nào?
-7. Tại thời điểm commit, quyền và trạng thái tài nguyên có thể đã đổi hay không?
+1. What data does it supply: identity, session state, membership, owner, classification, policy revision, or audit?
+2. Is this data **mandatory for the decision**?
+3. Does a verified, sufficiently fresh fallback source exist if the dependency disconnects?
+4. Where are timeouts, retries, circuit breakers, and concurrency limits enforced?
+5. Can its failure impact unrelated tenants or actions?
+6. How does the PEP distinguish `Deny`, `NotApplicable`, `Indeterminate`, and infrastructure errors?
+7. Could permissions or resource state change before commit time?
 
-## 3. Phân loại phụ thuộc theo tính bắt buộc
+## 3. Classifying dependencies by criticality
 
-Không thể áp dụng cùng một chế độ fallback cho mọi phụ thuộc. Phân loại theo **hành động và chính sách an ninh**, không chỉ theo tên dịch vụ.
+Not every dependency can use the same fallback mode. Classify by **action and security policy**, not solely by service name.
 
-| Phụ thuộc | Khi nào là bắt buộc | Khi mất kết nối, cách xử lý an toàn |
+| Dependency | When mandatory | Safe handling when disconnected |
 | --- | --- | --- |
-| Xác thực session/token | Mọi request cần danh tính | Không nhận principal không kiểm chứng; xử lý token offline chỉ khi kiến trúc và yêu cầu thu hồi cho phép |
-| Session/revocation store | Nếu chính sách bắt buộc kiểm trạng thái session hiện hành | Không dùng session bị thu hồi hoặc không thể xác minh; báo lỗi phù hợp |
-| Membership/grant service | Khi quyết định dựa vào role hoặc quyền tenant hiện hành | Không tự giả định role; từ chối thực thi hoặc dùng snapshot đã được quy định rõ mức độ tươi |
-| Resource DB | Khi phải biết tenant, owner, lock hoặc trạng thái đối tượng | Không coi thuộc tính thiếu là giá trị thuận lợi; không ghi dữ liệu |
-| PDP | Khi action bắt buộc quyết định từ policy engine | Không chuyển timeout/`Indeterminate` thành `Permit` |
-| Policy repository/distributor | Khi PDP cần snapshot policy còn hiệu lực | Chỉ dùng bản đã xác minh nếu quy tắc về revision/độ tươi cho phép; không dùng bản bất kỳ |
-| Audit store | Tùy hành động: audit bắt buộc hay quan sát bổ trợ | Với tác vụ bắt buộc audit bền vững, không commit nếu thiếu bảo đảm; với telemetry không bắt buộc, có thể tách bất đồng bộ |
-| Metrics/tracing exporter | Thường không cần để quyết định quyền | Cho phép logic tiếp tục, giảm mẫu/tách hàng đợi, không đợi exporter trước khi trả response |
+| Token/session verification | Every request needing identity | Never accept unverified principals; offline tokens only if architecture and revocation rules allow |
+| Session/revocation store | When policy mandates live session checks | Reject revoked or unverifiable sessions; return appropriate error |
+| Membership/grant service | When decisions depend on live tenant roles/grants | Never assume roles; reject execution or use snapshots meeting explicit freshness rules |
+| Resource DB | When tenant, owner, lock, or object state is needed | Never treat missing attributes as favorable values; never write |
+| PDP | When the action requires a policy-engine decision | Never turn timeouts/`Indeterminate` into `Permit` |
+| Policy repository/distributor | When the PDP needs valid policy snapshots | Use only verified copies if revision/freshness rules allow; never arbitrary snapshots |
+| Audit store | Depends on action: mandatory audit vs. auxiliary telemetry | For mandatory durable audits, abort commit if unassured; auxiliary telemetry may run async |
+| Metrics/tracing exporter | Rarely needed for authorization decisions | Let business logic proceed; downsample/buffer without blocking responses |
 
-**Authentication và authorization không được gộp thành một Boolean.** Một token có chữ ký hợp lệ có thể xác nhận user ID mà không chứng minh user vẫn có role `editor` trong tenant A, hoặc được phép thay đổi `doc-42`.
+**Authentication and authorization must not collapse into one Boolean.** A validly signed token proves user ID—not that the user still holds `editor` in tenant A or may modify `doc-42`.
 
-Cũng không thể kết luận “mọi lỗi IdP đều phải dừng mọi request”: hệ thống xác thực access token tự chứa bằng khóa tin cậy đã có có thể hoạt động trong một khoảng thời gian khi IdP không truy cập được, **nếu** kiểm tra issuer/audience/expiry, revocation và chính sách hiện hành vẫn được đáp ứng. Điều đó khác hẳn việc bỏ qua xác thực.
+Nor does "any IdP error must halt all requests" automatically follow: systems validating self-contained access tokens with existing trusted keys can keep authenticating briefly while the IdP is unreachable, **provided** issuer/audience/expiry, revocation requirements, and active policies still hold. That is fundamentally different from skipping authentication.
 
-## 4. Chuỗi lỗi lan truyền và vì sao cần bulkhead
+## 4. Cascading failure chains and why bulkheads are needed
 
-Xét tình huống PDP mất nhiều giây để trả kết quả. Mỗi API request giữ một connection/thread trong khi chờ. Lưu lượng tăng làm đầy pool, backlog kéo dài, dẫn tới timeout ở gateway, client retry và lại tăng lưu lượng. Cuối cùng ngay cả endpoint không cần PDP cũng có thể chậm vì dùng chung tài nguyên.
+Consider a PDP taking seconds to respond. Every API request holds a connection/thread while waiting. Rising traffic fills pools, backlogs grow, gateways time out, clients retry, and load amplifies further. Soon even endpoints that never call the PDP slow down from shared-resource exhaustion.
 
 ```mermaid
 flowchart LR
@@ -90,153 +90,155 @@ flowchart LR
     C --> F[Unrelated endpoints fail]
 ```
 
-**Bulkhead** lấy cảm hứng từ các khoang kín trên tàu: phân vùng tài nguyên để một khoang hỏng không làm chìm tất cả. Trong thực tế có thể là:
+**Bulkheads** borrow from watertight ship compartments: partition resources so one flooded compartment cannot sink the whole vessel. Practical forms include:
 
-- Connection pool riêng cho PDP và các dịch vụ dữ liệu quan trọng.
-- Giới hạn request đang xử lý đồng thời tại API, PDP hoặc service phụ thuộc.
-- Queue có giới hạn, không cho yêu cầu chờ vô hạn.
-- Worker pool riêng cho thao tác quyền nhạy cảm và tác vụ nền nặng.
-- Quota hoặc fair scheduling theo tenant/nhóm tenant để tránh “noisy neighbor”.
-- Replica, shard hoặc failure domain riêng cho phụ thuộc có yêu cầu cô lập mạnh.
+- Dedicated connection pools for PDPs and critical data services.
+- Concurrency limits at APIs, PDPs, and downstream services.
+- Bounded queues preventing infinite request waiting.
+- Separate worker pools for sensitive authorization operations vs. heavy background tasks.
+- Quotas or fair scheduling per verified tenant/group to prevent "noisy neighbors."
+- Dedicated replicas, shards, or failure domains for dependencies needing strong isolation.
 
-**Bulkhead không làm tăng năng lực xử lý thực của dependency.** Nó giới hạn tổn hại do quá tải và giúp hệ thống phản hồi sớm hơn bằng lỗi có kiểm soát khi không thể xử lý an toàn.
+**Bulkheads do not increase a dependency's raw capacity.** They cap overload damage and enable failing fast with controlled errors when safe capacity is exceeded.
 
-Ví dụ: khi nhóm request xuất báo cáo đã chiếm hết slot cho PDP, không được để chúng chiếm toàn bộ slot của xác thực hoặc đọc tài liệu đã được phép. Tuy vậy, việc phân vùng phải dựa trên độ ưu tiên, ngân sách công suất và chính sách rõ ràng; không dùng một tenant ID chưa được xác minh để chọn pool ưu tiên.
+For example, when report-export requests saturate all PDP export slots, they must not starve authentication or already-permitted document reads. Still, partitioning must follow explicit priorities, capacity budgets, and policies—never trust an unverified `tenantId` to select priority pools.
 
-## 5. Timeout, deadline và ngân sách thời gian
+If preliminary pre-auth quotas are needed against overload, apply edge limits by connection/IP/client credential; these never substitute for verified tenant quotas.
 
-Một request có thể đi qua API → membership → database → PDP → audit. Nếu mỗi bước đều có timeout 5 giây, tổng thời gian chờ tuần tự có thể vượt xa SLO của API. **Request deadline** là giới hạn thời gian dành cho toàn bộ thao tác; các dependency nhận ngân sách còn lại, không tự bắt đầu đồng hồ mới bất kể deadline gốc.
+## 5. Timeouts, deadlines, and time budgets
 
-Ví dụ minh họa với mục tiêu 300 ms, không phải SLO mặc định:
+A request may traverse API → membership → database → PDP → audit. If each hop uses a 5-second timeout, sequential waits far exceed API SLOs. A **request deadline** caps the whole operation; downstream calls receive remaining budget rather than starting fresh timers ignoring the caller's deadline.
 
-| Thành phần | Ngân sách dự kiến |
+Illustrative budget targeting 300 ms (not a universal SLO):
+
+| Component | Allocated budget |
 | --- | ---: |
-| Xác minh danh tính và session | 40 ms |
-| Membership và thuộc tính | 55 ms |
-| Tải tài nguyên đã lọc tenant | 45 ms |
+| Identity and session verification | 40 ms |
+| Membership and attributes | 55 ms |
+| Tenant-scoped resource load | 45 ms |
 | PDP | 90 ms |
-| Ghi/đọc và serialization | 40 ms |
-| Dự phòng và overhead | 30 ms |
-| **Tổng** | **300 ms** |
+| DB read/write and serialization | 40 ms |
+| Reserve and overhead | 30 ms |
+| **Total** | **300 ms** |
 
-Khi membership đã dùng hết 130 ms thay vì 55 ms, không nên cho PDP nguyên 90 ms và còn kéo dài vô hạn ở bước ghi. Thời hạn còn lại phải được chuyển tới downstream. Một request hết ngân sách có thể bị từ chối/đánh dấu timeout mà **không thực thi tác động trái quyền**.
+If membership consumes 130 ms instead of 55 ms, the PDP must not still get 90 ms plus unlimited write time. Propagate remaining deadlines downstream. Requests exceeding their budget must time out/abort **without causing unauthorized side effects**.
 
-Lưu ý kỹ thuật:
+Technical notes:
 
-- Dùng **deadline chung** được truyền theo request và signal/timeout phù hợp cho mỗi lời gọi.
-- Driver HTTP/database phải **hỗ trợ hủy hoặc giới hạn thực sự**. `Promise.race` chỉ làm caller ngừng đợi; nó không tự hủy truy vấn còn chạy.
-- Một lệnh ghi có thể đã được commit trước khi client nhận timeout. Với thao tác thay đổi trạng thái, cần idempotency key, operation status và cách phân biệt “chưa biết kết quả” với “chưa xảy ra”.
-- Khi hết thời gian **trước quyết định Permit**, không có lý do cho phép nghiệp vụ tiếp tục.
+- Propagate a **shared deadline** across requests via cancellation signals/timeouts on every call.
+- HTTP/DB drivers must **genuinely support cancellation or hard limits**. `Promise.race` stops the caller from waiting; it does not cancel running queries underneath.
+- A write may commit before the caller observes a timeout. For state-changing operations, use idempotency keys, operation status tracking, and distinguish "outcome unknown" from "did not occur."
+- When time runs out **before a Permit arrives**, never proceed with business execution.
 
-## 6. Circuit breaker không phải cơ chế cấp quyền
+## 6. Circuit breakers are not authorization mechanisms
 
-Circuit breaker có thể chuyển qua ba trạng thái:
+Circuit breakers transition across three states:
 
-| Trạng thái | Hành vi | Mục tiêu |
+| State | Behavior | Goal |
 | --- | --- | --- |
-| **Closed** | Cho phép gọi dependency, đo lỗi/độ trễ | Vận hành bình thường |
-| **Open** | Từ chối nhanh các lời gọi đến dependency đang lỗi | Không dồn thêm tải và giữ pool |
-| **Half-open** | Cho một số ít lời gọi thử có kiểm soát | Kiểm tra khả năng phục hồi |
+| **Closed** | Forwards dependency calls while measuring errors/latency | Normal operation |
+| **Open** | Fails fast on calls to broken dependency | Stops piling on load and preserves pools |
+| **Half-open** | Permits a small number of probes | Checks recovery readiness |
 
-Dùng circuit breaker cho PDP hoặc membership có thể giảm thời gian API phải chờ khi downstream đang hỏng. Nhưng nếu breaker mở, **PEP vẫn không có quyết định cho phép**. Kết quả phải là lỗi không thể đánh giá quyền, được xử lý theo nguyên tắc fail closed; không được sửa thành `Permit` vì “dịch vụ chính sách tạm thời không hoạt động”.
+Putting circuit breakers around PDPs or membership services spares APIs from stalling on broken downstreams. Yet when a breaker opens, **the PEP still lacks an allow decision**. Treat it as an inability to evaluate permissions and fail closed; never rewrite it into `Permit` because "the policy service is temporarily down."
 
-Nên phân biệt lỗi để điều khiển breaker:
+Classify errors carefully when tripping breakers:
 
-- **Business Deny** là quyết định hợp lệ, **không** nên được tính là lỗi dependency.
-- **Không có membership** là kết quả nghiệp vụ hợp lệ, khác với database mất kết nối.
-- **Timeout, connection reset, malformed response, revision mismatch** là lỗi vận hành/tính toàn vẹn có thể ảnh hưởng breaker.
-- **401 do token không hợp lệ** không có nghĩa PDP đang lỗi.
-- **429/503 do hết công suất** có thể ảnh hưởng backpressure, nhưng cách mở breaker phải dựa trên chính sách chống cascade của hệ thống.
+- **Business Deny** is a valid decision and **must not** count as a dependency failure.
+- **Missing membership** is a valid business outcome, unlike a disconnected database.
+- **Timeouts, connection resets, malformed responses, revision mismatches** are operational/integrity faults that should trip breakers.
+- **401 from invalid tokens** does not mean the PDP is broken.
+- **429/503 from exhaustion** inform backpressure, though breaker thresholds must follow anti-cascade policy.
 
-Nếu đặt breaker theo tenant, cần bảo đảm tenant được xác minh và không để attacker tạo vô hạn key phá bộ nhớ. Nếu đặt chung cho cả cụm, cân nhắc rủi ro một tenant gây mất quyền truy cập cho tenant khác.
+If scoping breakers per tenant, verify tenant identity first and bound cardinality so attackers cannot OOM memory with arbitrary keys. If using cluster-wide breakers, weigh the risk of one tenant tripping access for others.
 
-## 7. Retry, backoff và giới hạn khuếch đại tải
+## 7. Retries, backoff, and limiting load amplification
 
-Retry có ích khi lỗi tạm thời nhưng dễ gây **retry storm** nếu mọi lớp (gateway, service, SDK, worker) đều retry cùng một lời gọi.
+Retries help on transient blips, yet trigger **retry storms** if every layer (gateway, service, SDK, worker) independently retries the same call.
 
-Ví dụ một request đi qua ba lớp và mỗi lớp retry 3 lần: số lần gọi downstream có thể nhân lên đáng kể, phụ thuộc cách phối hợp. Không nên để từng lớp tự retry mà không có ngân sách toàn cục.
+If a request crosses three layers and each retries 3 times, downstream calls multiply dramatically depending on coordination. Never let layers retry independently without a global budget.
 
-Nguyên tắc an toàn:
+Safe practices:
 
-1. Có **retry budget** gắn với deadline gốc, giới hạn tổng số thử và concurrency.
-2. Chỉ retry những lỗi có khả năng tạm thời; không retry `Deny` hoặc credential không hợp lệ.
-3. Dùng exponential backoff với jitter cho retry phù hợp, tôn trọng `Retry-After` nếu giao thức cung cấp và còn trong ngân sách.
-4. Không tự retry thao tác ghi **không idempotent** sau timeout khi chưa biết commit thành công hay chưa. Dùng idempotency key và trạng thái operation để xử lý.
-5. Khi circuit breaker mở, không cho mỗi request liên tục retry vượt breaker.
-6. Với lỗi PDP, retry không được làm thay đổi quy tắc **chỉ thực thi khi nhận Permit hợp lệ**.
+1. Enforce a **retry budget** tied to the original deadline, capping total attempts and retry concurrency.
+2. Retry only transient errors; never retry `Deny` or invalid credentials.
+3. Use exponential backoff with jitter, honoring `Retry-After` if provided and within remaining budget.
+4. Never automatically retry **non-idempotent** writes after timeouts when commit outcome is unknown; use idempotency keys and operation state checks.
+5. While a circuit breaker is open, block per-request retry loops around it.
+6. For PDP errors, retries must never weaken the rule: **execute only upon a valid Permit**.
 
-Một fallback “cho phép tạm thời rồi kiểm tra lại sau” không thích hợp cho hành động cập nhật tài liệu, gán role hoặc xuất dữ liệu nhạy cảm. Nếu business có chế độ hoạt động offline đặc biệt, nó phải là một **chính sách ủy quyền đã thiết kế từ trước** với tài nguyên, thời hạn, khả năng thu hồi và audit rõ ràng.
+"Allow temporarily and reconcile later" is unsafe for document edits, role assignments, or sensitive exports. If a product needs special offline modes, build an **explicitly pre-designed authorization model** with scoped resources, finite lifetimes, revocation rules, and clear auditing.
 
-## 8. Fail closed và availability: chọn degradation theo hành động
+## 8. Fail closed and availability: degrading by action sensitivity
 
-Fail closed là nguyên tắc **không thực hiện hành động được bảo vệ khi thiếu căn cứ Permit hợp lệ**. Nó không bắt buộc luôn trả cùng một HTTP status hay đóng cửa mọi chức năng.
+Fail closed means **refusing to execute protected actions when a valid Permit is missing**. It does not require identical HTTP codes or shutting down every endpoint.
 
-| Tình huống | Hành vi phù hợp | Vì sao |
+| Situation | Appropriate behavior | Why |
 | --- | --- | --- |
-| PDP timeout khi `document:delete` | Từ chối thực thi, trả lỗi phụ thuộc phù hợp | Không có quyết định cho phép |
-| Membership không tải được khi user muốn export | Không xuất, ghi lỗi vận hành | Không xác minh được quyền tenant và scope |
-| Role đã bị thu hồi, cache cũ còn `editor` | Không dùng cache vượt giới hạn freshness đã cam kết | Tránh stale authorization |
-| IdP không truy cập được nhưng JWT đã được kiểm chứng offline đầy đủ | Có thể tiếp tục xác thực trong giới hạn thiết kế | Không nhất thiết cần gọi IdP mỗi request |
-| Audit telemetry phụ bị lỗi | Có thể xử lý tiếp nếu chỉ là quan sát không bắt buộc | Không biến metrics thành điểm lỗi cho logic nghiệp vụ |
-| Audit bền vững là nghĩa vụ bắt buộc cho gán role | Không commit nếu không bảo đảm audit/outbox | Permit có nghĩa vụ cần thỏa |
-| Dữ liệu public đã được công khai theo chính sách | Có thể phục vụ từ bản cache public hợp lệ | Không sử dụng cache private hoặc policy chưa xác minh |
-| Không biết resource thuộc tenant nào | Không trả nội dung hoặc cho ghi | Thiếu dữ kiện cốt lõi |
+| PDP times out on `document:delete` | Refuse execution, return dependency error | No allow decision exists |
+| Membership fails to load on export | Abort export, log operational fault | Cannot verify tenant rights and scope |
+| Role revoked; stale cache says `editor` | Reject cache entries past freshness SLA | Prevents stale authorization |
+| IdP unreachable, JWT verified offline completely | May continue authentication within design bounds | Live IdP call not strictly required per request |
+| Auxiliary telemetry fails | Continue processing if purely non-mandatory | Metrics must not become a business SPOF |
+| Mandatory durable audit fails on role grant | Abort commit unless audit/outbox succeeds | Permit carries binding obligations |
+| Publicly classified data | Serve from valid public cache | Never mixes private caches or unverified policies |
+| Resource tenant unknown | Never disclose content or allow writes | Missing foundational invariant |
 
-**Deny** và **dependency failure** khác nhau: đều chặn side effect trái quyền, nhưng Deny có thể phản hồi 403/404, còn lỗi không đánh giá được cần status 5xx/503 hoặc hợp đồng lỗi tương đương. Phân biệt chúng giúp người dùng và hệ thống vận hành hiểu nguyên nhân, tránh tạo nhầm audit “user thiếu quyền” khi PDP thực tế không khả dụng.
+**Deny** and **dependency failure** both stop unauthorized side effects, yet differ operationally: Deny maps to 403/404, while undecidable faults map to 5xx/503 per error contract. Separating them helps users and responders diagnose outages without mislogging "user lacks permission" when the PDP was down.
 
-Duy trì availability cho phần còn hoạt động bằng cách phân tách **feature theo mức nhạy cảm**, không bằng cách bỏ qua authorization của feature đang lỗi.
+Preserve availability for healthy slices by isolating **features by sensitivity**, never by dropping authorization on failing paths.
 
-## 9. Cache policy, membership và decision khi dependency không sẵn sàng
+## 9. Caching policies, memberships, and decisions when dependencies fail
 
-Cache có thể giảm việc phụ thuộc vào dịch vụ từ xa nhưng là một phần của mô hình an ninh.
+Caching reduces remote coupling, making it an active part of the security boundary.
 
-### 9.1. Cache policy snapshot
+### 9.1. Caching policy snapshots
 
-Bản policy bất biến có thể cache theo `scope/tenant + environment + revision + schemaVersion`. PDP có thể tiếp tục dùng bản đã xác minh nếu chính sách quy định rõ **max staleness** hoặc việc chấp nhận bản hiện hành đã được biết. Khi có cập nhật/thu hồi khẩn cấp, cần cơ chế invalidation hoặc kiểm tra epoch/version.
+Immutable policies can cache by `scope/tenant + environment + revision + schemaVersion`. PDPs may keep using verified copies if policy explicitly permits **max staleness** or confirms active status. Emergency updates/revocations require invalidation or epoch/version checks.
 
-Lưu ý: cached bundle đúng về tính toàn vẹn **không tự chứng minh rằng nó vẫn là revision đang có hiệu lực**.
+Note: a bundle passing integrity checks **does not prove it is still the active revision**.
 
-### 9.2. Cache membership/grant
+### 9.2. Caching memberships/grants
 
-Membership quyết định role nào có hiệu lực trong tenant cụ thể. Một cache theo mỗi `userId` nhưng gộp role của các tenant là sai phạm vi. Khóa cần gắn user–tenant và version, đồng thời có chiến lược thu hồi trong giới hạn được chấp nhận.
+Membership governs which roles apply within a specific tenant. Keying cache solely by `userId` and merging roles across tenants breaks isolation. Keys must include user–tenant and version, paired with SLA-compliant revocation handling.
 
-Nếu quyền `tenant_admin` vừa bị gỡ, việc tiếp tục dùng role cũ vì membership service tạm mất kết nối có thể vi phạm mục tiêu revocation. Với action có rủi ro cao, có thể buộc xác nhận grant hiện hành trước khi tiếp tục.
+If `tenant_admin` was just stripped, continuing to honor old cached roles during a membership disconnect can violate revocation goals. High-risk actions may demand live grant confirmation before proceeding.
 
-### 9.3. Cache quyết định Permit/Deny
+### 9.3. Caching Permit/Deny decisions
 
-Decision cache dễ sai hơn: kết quả phụ thuộc subject, tenant, action, resource, owner/state, policy/grants version, session assurance và điều kiện ngữ cảnh. Không được dùng `Permit(document:read)` để cho `document:export`, hoặc dùng `Permit` trên doc A cho doc B.
+Decision caches are even easier to get wrong: outcomes depend on subject, tenant, action, resource, owner/state, policy/grants versions, session assurance, and context conditions. Never turn `Permit(document:read)` into `document:export`, or doc A's `Permit` into doc B's.
 
-Không có TTL mặc định an toàn cho mọi loại quyền. Hãy đặt giới hạn theo rủi ro và yêu cầu thu hồi. **Cache lỗi hoặc không đủ độ tươi phải dẫn đến đánh giá lại/từ chối, không cho qua**.
+No single cache TTL is universally safe across permissions. Set limits by risk and revocation SLAs. **Cache errors or stale entries must trigger re-evaluation or denial—never pass-through.**
 
-### 9.4. Không tạo cache stampede
+### 9.4. Avoiding cache stampedes
 
-Khi cache đồng loạt hết hạn, nhiều request có thể cùng gọi membership/PDP, làm trầm trọng sự cố. Các kỹ thuật `singleflight`, hạn chế refill đồng thời, TTL có jitter và backpressure có thể giúp giảm tải. Nhưng kết quả refill vẫn phải qua kiểm chứng scope, revision và độ tươi trước khi dùng.
+Synchronized cache expirations can unleash concurrent membership/PDP bursts, worsening outages. Techniques like `singleflight`, bounded concurrent refills, jittered TTLs, and backpressure help smooth load—yet refilled entries must still pass scope, revision, and freshness checks before use.
 
-## 10. Cô lập theo tenant và tránh noisy neighbor
+## 10. Tenant isolation and preventing noisy neighbors
 
-SaaS nhiều tenant có nguy cơ một tenant chạy batch export lớn làm hết pool kiểm quyền của toàn hệ thống.
+In multi-tenant SaaS, one tenant launching massive batch exports can exhaust shared permission-checking pools for everyone.
 
-Các ranh giới có thể áp dụng:
+Controls to apply:
 
-- **Quota/fair scheduling theo tenant xác minh:** giới hạn request, batch size, export job và concurrency theo tenant.
-- **Pool riêng theo class workload:** interactive read, quản trị quyền, xuất dữ liệu, nền/worker có thể có ngân sách tài nguyên khác nhau.
-- **Admission control:** trả 429 hoặc 503 khi vượt quota/công suất, thay vì chấp nhận mọi request rồi giữ thread quá lâu.
-- **Isolation cho job:** queue tách lớp công việc, retry budget và dead-letter handling có kiểm soát.
-- **Tách failure domain:** replica/shard/region phù hợp cho tenant hoặc nhóm tải cao, với dữ liệu/quyền không bị trộn.
-- **Giới hạn policy evaluation:** cap batch items, số rule hoặc thời gian tính toán theo thiết kế để một request không tiêu thụ tài nguyên vô hạn.
+- **Quotas/fair scheduling per verified tenant:** bound requests, batch sizes, export jobs, and concurrency per tenant.
+- **Separate pools by workload class:** interactive reads, privilege administration, data exports, and background workers receive distinct budgets.
+- **Admission control:** return 429 or 503 when exceeding capacity rather than accepting every request and pinning threads.
+- **Job isolation:** separate queues by workload class with bounded retry budgets and dead-letter handling.
+- **Isolated failure domains:** dedicated replicas, shards, or regions for heavy tenants without mixing data/privileges.
+- **Evaluation bounds:** cap batch items, rule complexity, or compute time so one request cannot monopolize evaluation CPU.
 
-Có thể dùng `tenantId` từ request làm **gợi ý chọn tenant cần xác minh**, không phải căn cứ tin cậy để tự cấp quota cao hoặc role admin. Thứ tự đúng là xác thực principal, xác minh membership/tenant, rồi áp dụng quota/priority của phạm vi tương ứng.
+Request `tenantId` may serve as a **lookup hint to verify**, never a trusted basis for high quotas or admin privileges. Correct order: authenticate principal, verify membership/tenant, then apply that tenant's quotas/priorities.
 
-Nếu cần quota sơ bộ trước authentication để chống quá tải, sử dụng giới hạn theo connection/IP/client credential ở lớp edge; đó không thay thế quota tenant đã xác minh.
+If preliminary pre-auth quotas are needed against overload, apply edge limits by connection/IP/client credential; these never substitute for verified tenant quotas.
 
-## 11. Ví dụ TypeScript: authorization chịu lỗi mà không fail open
+## 11. TypeScript example: fault-tolerant authorization without failing open
 
-Ví dụ sau minh họa API đọc tài liệu trong Node.js có hỗ trợ `AbortSignal.timeout` và `AbortSignal.any`. Nó không tự triển khai mã hóa JWT; `RequestContext` được giả định đã hình thành sau bước xác thực đáng tin cậy. Các port phải **hỗ trợ hủy I/O và giới hạn công suất thực sự**; việc chỉ truyền signal vào type không tự tạo bulkhead.
+This Node.js example demonstrates reading documents with `AbortSignal.timeout` and `AbortSignal.any`. It omits JWT cryptography; `RequestContext` assumes prior trusted authentication. Real ports must **implement true I/O cancellation and capacity limits**; adding signal types alone does not create bulkheads.
 
 ```ts
 type RequestContext = Readonly<{
   userId: string;
-  tenantId: string;       // Tenant đã được xác minh với principal
+  tenantId: string;       // Tenant already verified against principal
   requestId: string;
   requestSignal: AbortSignal;
 }>;
@@ -266,7 +268,7 @@ type Decision = Readonly<{
 }>;
 
 type Ports = {
-  // Mỗi client thật phải có deadline, pool/bulkhead và backpressure.
+  // Real clients must enforce deadlines, pools/bulkheads, and backpressure.
   getMembership(
     userId: string, tenantId: string, signal: AbortSignal
   ): Promise<Membership | null>;
@@ -275,8 +277,8 @@ type Ports = {
     documentId: string, tenantId: string, signal: AbortSignal
   ): Promise<Document | null>;
 
-  // Port chỉ trả snapshot policy được xác minh đúng scope,
-  // revision có hiệu lực theo giới hạn freshness và schema hợp lệ.
+  // Port returns only decisions from verified scope-matched snapshots,
+  // valid revisions within freshness bounds, and valid schemas.
   decide(input: {
     userId: string;
     tenantId: string;
@@ -301,8 +303,8 @@ export async function readDocument(
 ): Promise<{ id: string; title: string }> {
   if (!ctx.userId || !ctx.tenantId) throw new Unauthenticated();
 
-  // Một deadline end-to-end cho toàn bộ hoạt động phụ thuộc.
-  // Yêu cầu runtime Node.js hỗ trợ AbortSignal.any/timeout.
+  // Single end-to-end deadline spanning all dependent calls.
+  // Requires Node.js runtime supporting AbortSignal.any/timeout.
   const signal = AbortSignal.any([
     ctx.requestSignal,
     AbortSignal.timeout(300)
@@ -317,7 +319,7 @@ export async function readDocument(
     throw new DependencyUnavailable("MEMBERSHIP_UNAVAILABLE");
   }
 
-  // Không có membership hợp lệ là từ chối quyền, khác lỗi kết nối.
+  // Missing valid membership is a denial, unlike a connection error.
   if (
     !membership ||
     membership.userId !== ctx.userId ||
@@ -329,7 +331,7 @@ export async function readDocument(
 
   let document: Document | null;
   try {
-    // Query phải bao gồm cả document ID và tenant ID.
+    // Query must scope by both document ID and tenant ID.
     document = await ports.findDocumentInTenant(
       documentId, ctx.tenantId, signal
     );
@@ -339,7 +341,7 @@ export async function readDocument(
 
   if (!document) throw new NotFound();
   if (document.tenantId !== ctx.tenantId) {
-    // Phòng thủ thêm nếu repository triển khai sai.
+    // Defense in depth against buggy repository implementations.
     throw new DependencyUnavailable("RESOURCE_SCOPE_MISMATCH");
   }
 
@@ -359,7 +361,7 @@ export async function readDocument(
     throw new DependencyUnavailable("POLICY_UNAVAILABLE");
   }
 
-  // Chống việc trả Permit của request/action/tenant khác.
+  // Prevent accepting a Permit meant for another request/action/tenant.
   const expectedScope = "tenant:" + ctx.tenantId;
   if (
     decision.scopeKey !== expectedScope ||
@@ -375,85 +377,85 @@ export async function readDocument(
   }
   if (decision.effect !== "Permit") throw new Forbidden();
 
-  // Chỉ trả projection đã được policy cho phép.
+  // Return only the policy-permitted projection.
   return { id: document.id, title: document.title };
 }
 ```
 
-Điểm cần chú ý:
+Key takeaways from this snippet:
 
-1. `RequestContext` là kết quả đã xác thực, **không** lấy `userId`/`tenantId` nguyên xi từ header hoặc body của client. Middleware xác thực phải kiểm tra nguồn danh tính và membership/tenant theo chính sách.
-2. Thời gian 300 ms chỉ là **ví dụ ngân sách**, không phải một SLO áp dụng cho mọi hệ thống. Trong thực tế deadline có thể đến từ gateway và được truyền xuyên các service.
-3. `AbortSignal.any/timeout` giúp caller truyền tín hiệu hủy. Các client database/HTTP phải **thật sự nhận và tôn trọng signal**; nếu không, I/O bên dưới vẫn có thể chạy sau khi handler ngừng đợi.
-4. Các port không biến lỗi hạ tầng thành `null` hoặc `Deny` giả. `null` từ membership/resource chỉ dùng cho tình huống đã xác minh **không tồn tại**. Timeout phải đi theo nhánh lỗi.
-5. PDP phải kiểm tra chính sách RBAC/ABAC, object grants, tenant và phiên bản. Đối chiếu `policyRevision` không rỗng chỉ là một lớp kiểm tra; bản có đủ tươi/đúng scope hay không do contract của PDP/distributor và kiểm thử đảm bảo.
-6. API cần ánh xạ `Forbidden` sang 403/404 tùy chính sách, `NotFound` sang 404, `DependencyUnavailable` sang lỗi dịch vụ 5xx/503 đã chuẩn hóa. Không tiết lộ nội dung policy, role hoặc dữ liệu của tenant khác trong response.
-7. Với thao tác **ghi**, phải kiểm lại điều kiện ở commit (hoặc dùng transaction/conditional update), vì role, policy, owner, lock có thể thay đổi sau khi quyết định `Permit` được trả.
+1. `RequestContext` comes from verified authentication, **never** raw client headers or body fields. Auth middleware must verify identity and tenant membership per policy.
+2. 300 ms is an **illustrative budget**, not a universal SLO. Real deadlines often originate at gateways and propagate across services.
+3. `AbortSignal.any/timeout` propagates cancellation intents; underlying HTTP/DB clients must **actively observe and cancel I/O**, otherwise queries keep running after handlers give up.
+4. Ports must never swallow infrastructure errors into `null` or fake `Deny`s. Return `null` only when verified **not to exist**; timeouts must take error branches.
+5. The PDP must enforce RBAC/ABAC, object grants, tenants, and versioning. Checking non-empty `policyRevision` is only one layer; freshness and scope accuracy depend on PDP/distributor contracts and testing.
+6. APIs map `Forbidden` to 403/404 per policy, `NotFound` to 404, and `DependencyUnavailable` to standardized 5xx/503. Never disclose policy internals, roles, or cross-tenant details in responses.
+7. For **writes**, re-verify conditions at commit time (via transactions or conditional updates), because roles, policies, owners, and locks can change after `Permit` is returned.
 
-Mẫu ví dụ cô lập lỗi ở hợp đồng xử lý quyền, nhưng bulkhead/circuit breaker/connection pool/metrics **chưa được triển khai** trong code này. Chúng phải được cấu hình tại client, gateway, service và hạ tầng cùng những bài test tương ứng.
+The snippet isolates failures in the authorization contract, though bulkheads, circuit breakers, connection pools, and metrics **are not implemented inline**—configure and test them across clients, gateways, services, and infrastructure.
 
-## 12. Audit: cô lập quan sát bổ trợ nhưng không bỏ nghĩa vụ bắt buộc
+## 12. Auditing: isolate auxiliary telemetry without dropping mandatory obligations
 
-Một lỗi dễ gặp là gộp mọi log/audit vào một lời gọi đồng bộ bắt buộc, khiến service không trả kết quả nếu hệ thống log bị chậm. Ngược lại, chuyển mọi audit sang “fire-and-forget” có thể làm mất bằng chứng bắt buộc cho thao tác nhạy cảm.
+A common pitfall is making every log/audit call synchronous and blocking, bringing down services whenever log collectors slow down. Conversely, turning all audits into "fire-and-forget" loses required compliance evidence for sensitive actions.
 
-Hãy phân loại:
+Classify logging carefully:
 
-| Loại ghi nhận | Ví dụ | Chiến lược đề xuất |
+| Record type | Examples | Recommended strategy |
 | --- | --- | --- |
-| Metrics/tracing bổ trợ | Latency PDP, cache hit, timeout | Không chặn quyền, exporter có queue/limit riêng, tránh vô hạn bộ nhớ |
-| Audit quyết định thông thường | `document:read denied` | Ghi theo yêu cầu tổ chức, có backpressure; không chứa token |
-| Audit bắt buộc theo chính sách | Gán role, thay policy, xuất dữ liệu nhạy cảm | Bảo đảm bền vững trước hoặc cùng commit bằng transaction/outbox |
-| Audit kết quả hành động | `role.assigned` sau transaction | Chỉ ghi completed khi thực sự commit |
-| Incident event | PDP timeout, revision mismatch, breaker open | Có khả năng tra cứu/giám sát, hạn chế mất dấu trong sự cố |
+| Auxiliary metrics/tracing | PDP latency, cache hits, timeouts | Non-blocking; bounded exporter queues avoiding OOM |
+| Routine decision audits | `document:read denied` | Persist per organizational policy with backpressure; never log tokens |
+| Policy-mandated audits | Role grants, policy edits, sensitive exports | Guarantee durability before or alongside commit via transactions/outbox |
+| Action outcome audits | `role.assigned` post-transaction | Emit completed only after actual commit |
+| Incident events | PDP timeout, revision mismatch, breaker open | Searchable/monitored without losing outage visibility |
 
-**Transactional outbox** là một lựa chọn: ghi thay đổi nghiệp vụ và event vào cùng transaction database, rồi publisher xử lý event bất đồng bộ. Nếu audit là nghĩa vụ bắt buộc mà outbox không ghi được, transaction phải rollback; không được commit thay đổi rồi ghi lại sau bằng best effort.
+**Transactional outbox** is a strong pattern: write business mutations and audit events in the same database transaction, then publish asynchronously. If mandatory auditing fails in the outbox, roll back the transaction; never commit mutations first and log "best effort" later.
 
-Không đưa token, session cookie, secret hoặc toàn bộ dữ liệu nhạy cảm vào log. Với nhiều tenant, log/audit phải có chính sách đọc và retention phù hợp.
+Never log tokens, session cookies, secrets, or full sensitive payloads. Multi-tenant logs/audits also require scoped read permissions and retention rules.
 
-## 13. Công việc nền, queue và phụ thuộc dài hạn
+## 13. Background jobs, queues, and long-lived dependencies
 
-Một request tạo job export có thể được cấp quyền tại thời điểm T1, nhưng worker chỉ chạy tại T2. Khi đó:
+An export job might be authorized at T1 yet executed by a worker at T2. By T2:
 
-- Session/token có thể đã hết hạn hoặc bị thu hồi.
-- Role/membership và policy có thể thay đổi.
-- Tài liệu có thể đổi owner, tenant, trạng thái hoặc classification.
-- Queue hoặc service PDP có thể đang gặp lỗi, dẫn tới retry nhiều lần.
-- File đã tạo có thể bị lộ nếu link tải có scope/thời hạn quá rộng.
+- Sessions/tokens may have expired or been revoked.
+- Roles/memberships and policies may have changed.
+- Documents may have changed owner, tenant, state, or classification.
+- Queues or PDPs may be experiencing outages, causing repeated retries.
+- Generated files may leak if download links have overly broad scope or lifetime.
 
-Thiết kế cần chọn **mô hình ủy quyền theo thời điểm**:
+Choose an explicit **temporal authorization model**:
 
-1. **Revalidate at execution:** worker kiểm tra lại subject, action, tập resource và quyền hiện hành trước khi thực thi. Phù hợp nhiều thao tác nhạy cảm, nhưng phải có nguồn context/identity đáng tin cậy.
-2. **Delegated capability có giới hạn:** tại T1 tạo bằng chứng ủy quyền cụ thể cho hành động, tài nguyên, tenant, thời hạn và điều kiện. Worker xác minh capability đó cùng các ràng buộc không thể bỏ qua theo chính sách; không tự coi `userId` trong queue là bằng chứng.
-3. **Snapshot authorization đã định nghĩa:** nếu nghiệp vụ cho phép quyền ở thời điểm nhận việc tồn tại tới T2, phải ghi chính xác phạm vi, thời hạn, revocation semantics và audit. Không dùng “token còn hạn” làm hợp đồng ngầm.
+1. **Revalidate at execution:** workers re-verify subject, action, resource set, and current permissions before running. Fits most sensitive actions, provided trusted identity/context sources are reachable.
+2. **Bounded delegated capability:** at T1 issue signed/verified authorization proof scoped to exact action, resources, tenant, expiry, and conditions. Workers verify the capability plus non-overridable guardrails rather than trusting a bare `userId` in a queue payload.
+3. **Defined snapshot authorization:** if business rules intentionally preserve enqueue-time rights until T2, document exact scope, duration, revocation semantics, and auditing. Never rely on "token not yet expired" as an implicit contract.
 
-Queue/worker nên có concurrency riêng, retry budget và idempotency key, tránh một job lỗi gây bão retry hoặc chiếm công suất request tương tác. **Hàng đợi giúp tách thời gian xử lý, nhưng không tự động tạo ranh giới quyền.**
+Queues/workers need dedicated concurrency, retry budgets, and idempotency keys so failing jobs cannot trigger retry storms or starve interactive APIs. **Queues decouple execution time; they do not automatically establish authorization boundaries.**
 
-## 14. Kiểm thử lỗi phụ thuộc và bất biến bảo mật
+## 14. Testing dependency failures and security invariants
 
-Một bài test khả dụng tốt không chỉ đo response time; nó phải chứng minh **không có request nào được cấp quyền sai khi dependency lỗi**.
+Good availability tests measure more than response time; they prove **zero requests gain unauthorized access when dependencies fail**.
 
-| Ca thử | Cách mô phỏng trong môi trường test | Kỳ vọng |
+| Test case | Simulation in test environment | Expected outcome |
 | --- | --- | --- |
-| PDP timeout | Delay quá deadline | Không thực thi hành động, lỗi dịch vụ đúng |
-| PDP trả `Indeterminate` | Stub evaluator trả trạng thái chưa xác định | Fail closed, không side effect |
-| PDP trả Permit sai resource | Response trỏ `doc-2` khi request `doc-1` | Reject response không hợp lệ |
-| Membership mất kết nối | Port ném lỗi thay vì `null` | Không giả định role; lỗi dependency |
-| Membership xác nhận user không thuộc tenant | Trả `null` hợp lệ | Deny, không lộ resource |
-| Resource DB lỗi | Giả lập connection reset | Không dùng resource giả hoặc bypass object check |
-| Policy cache hết độ tươi | Cache revision cũ vượt max staleness | Không dùng Permit cũ |
-| Session bị thu hồi | Revoke khi access token chưa hết hạn | Chặn trong mục tiêu revocation |
-| Circuit breaker PDP mở | Tạo lỗi liên tiếp, sau đó gọi nữa | Fail fast, không bypass |
-| Bulkhead PDP đầy | Chạy tải concurrent cao | Reject/queue trong giới hạn, không cạn toàn bộ pool |
-| Tenant A noisy neighbor | Tăng tải A, gửi request hợp lệ B | B vẫn được phục vụ theo isolation/SLO dự kiến |
-| Audit telemetry mất kết nối | Exporter ném lỗi | Không làm thay đổi quyết định quyền |
-| Audit bắt buộc lỗi | Outbox transaction thất bại | Không commit thao tác nhạy cảm |
-| Worker retry sau timeout | Replay cùng operation ID | Không ghi trùng, không vượt scope |
-| Role đổi giữa check và commit | Chặn test ở ranh giới transaction | Không ghi trái policy nhất quán |
-| PDP/policy revision mismatch | Response version sai | Không sử dụng quyết định sai snapshot |
+| PDP timeout | Delay past deadline | Action blocked, proper service error returned |
+| PDP returns `Indeterminate` | Stub evaluator returns indeterminate | Fail closed, zero side effects |
+| PDP returns Permit for wrong resource | Response names `doc-2` for `doc-1` request | Reject invalid response |
+| Membership disconnected | Port throws error instead of returning `null` | Never assume roles; dependency error |
+| Membership confirms user not in tenant | Returns valid `null` | Deny without disclosing resource |
+| Resource DB error | Simulate connection reset | Never fabricate resources or skip object checks |
+| Stale policy cache | Cached revision exceeds max staleness | Reject stale Permit |
+| Session revoked | Revoke while access token remains unexpired | Blocked within revocation target |
+| PDP circuit breaker open | Induce consecutive errors, then send more calls | Fail fast, zero bypass |
+| PDP bulkhead full | Send high concurrent load | Reject/queue within bounds without exhausting all pools |
+| Tenant A noisy neighbor | Spike A's load while sending valid B traffic | B stays within isolation/SLO expectations |
+| Audit telemetry disconnected | Exporter throws errors | Does not alter authorization decisions |
+| Mandatory audit failure | Outbox transaction fails | Sensitive mutation does not commit |
+| Worker retry post-timeout | Replay same operation ID | Zero duplicate writes, stays within scope |
+| Role changes between check and commit | Pause test at transaction boundary | Refuses commit violating consistency |
+| PDP/policy revision mismatch | Response version mismatches | Rejects decision from wrong snapshot |
 
-**Phải kiểm tra hậu điều kiện:** HTTP 503 nhưng DB đã đổi quyền, file export đã được tạo hoặc webhook đã phát đi vẫn là lỗi nghiêm trọng. Với test lỗi phụ thuộc, ghi snapshot trước/sau của DB, file/job, audit event và kiểm tra positive control khi hệ thống phục hồi.
+**Always assert post-conditions:** returning HTTP 503 after mutating the DB, creating an export file, or firing a webhook is still a critical breach. In dependency-fault tests, snapshot DB rows, files/jobs, and audit events before/after, and include positive controls once systems recover.
 
-### Ví dụ kiểm thử lỗi chính sách bằng Vitest
+### Example policy-fault test in Vitest
 
 ```ts
 import { describe, expect, test } from "vitest";
@@ -470,7 +472,7 @@ declare function createIsolatedTestApp(input: {
 
 describe("Authorization dependency isolation", () => {
   test.each(["timeout", "indeterminate"] as const)(
-    "không ghi dữ liệu khi PDP %s",
+    "does not mutate data when PDP is %s",
     async pdpMode => {
       const app = await createIsolatedTestApp({ pdpMode });
       try {
@@ -487,7 +489,7 @@ describe("Authorization dependency isolation", () => {
     }
   );
 
-  test("positive control sau khi PDP phục hồi", async () => {
+  test("positive control after PDP recovers", async () => {
     const app = await createIsolatedTestApp({ pdpMode: "healthy" });
     try {
       const result = await app.updateDocumentAsEditor();
@@ -499,93 +501,93 @@ describe("Authorization dependency isolation", () => {
 });
 ```
 
-Đây là **test harness minh họa**, không phải code có thể chạy độc lập nếu chưa triển khai `createIsolatedTestApp`. Bài test thật nên bao phủ timeout/cancellation thực tế, pool limits, policy revision, membership, tenant và hành vi chịu lỗi của từng transport.
+This is an **illustrative test harness**, not runnable standalone code without implementing `createIsolatedTestApp`. Real tests should cover actual cancellation/timeouts, pool limits, policy revisions, memberships, tenants, and transport fault behavior.
 
-## 15. Giám sát, SLO và cảnh báo
+## 15. Monitoring, SLOs, and alerting
 
-Để biết dependency isolation hoạt động, phải đo cả chất lượng dịch vụ lẫn an toàn quyết định:
+To verify dependency isolation works, track both service quality and decision safety:
 
-| Chỉ số | Giải thích | Giá trị vận hành |
+| Metric | Explanation | Operational value |
 | --- | --- | --- |
-| `p50/p95/p99` latency theo dependency | PDP, membership, resource DB và end-to-end | Phát hiện thành phần kéo dài critical path |
-| Timeout/connection error rate | Theo service, action, dependency | Xác định đứt kết nối hoặc quá tải |
-| Bulkhead saturation/queue depth | Số slot dùng, số request từ chối/đợi | Điều chỉnh giới hạn và admission |
-| Circuit breaker state/change | Open/half-open/closed và lần chuyển | Phát hiện cascading failure và phục hồi |
-| Rate `Permit/Deny/Indeterminate` | Phân biệt từ chối hợp lệ với lỗi quyền | Không tính business Deny là outage |
-| Cache age/refresh failures | Chính sách/quyền có bị stale | Kiểm soát giới hạn revocation |
-| Tenant fairness | Độ trễ/503 theo nhóm tenant được bảo vệ | Phát hiện noisy neighbor |
-| Audit delivery lag/failure | Độ trễ outbox, số event retry | Giữ bằng chứng quản trị nhạy cảm |
-| Time-to-revoke | Từ lúc thu hồi đến lúc quyền bị chặn | Kiểm tra mục tiêu an ninh |
-| Authorization bypass incidents | Số lần phát hiện side effect trái quyền | Guardrail quan trọng nhất |
+| `p50/p95/p99` latency per dependency | PDP, membership, resource DB, and end-to-end | Pinpoints critical-path bottlenecks |
+| Timeout / connection error rate | Segmented by service, action, dependency | Detects disconnects or saturation |
+| Bulkhead saturation / queue depth | Active slots, rejected/queued requests | Tunes limits and admission control |
+| Circuit breaker state/transitions | Open/half-open/closed and flip counts | Spots cascades and recovery |
+| `Permit/Deny/Indeterminate` rates | Distinguishes legitimate denials from authz faults | Keeps business Denies out of outage counts |
+| Cache age / refresh failures | Detects policy/permission staleness | Enforces revocation bounds |
+| Tenant fairness | Latency/503s per protected tenant tier | Exposes noisy neighbors |
+| Audit delivery lag/failures | Outbox lag, retry counts | Protects evidence on sensitive operations |
+| Time-to-revoke | From revocation commit until access stops | Audits security SLAs |
+| Authorization bypass incidents | Detected unauthorized side effects | Most critical safety guardrail |
 
-Tránh đưa `userId`, `resourceId`, `requestId` và token vào nhãn metric có cardinality lớn. Với tenant, có thể đo theo nhóm hoặc nhãn đã được quản trị giới hạn cardinality; dữ liệu điều tra chi tiết nằm trong audit/log có phân quyền.
+Avoid placing high-cardinality `userId`, `resourceId`, `requestId`, or tokens into metric labels. Tenant monitoring can group by tier or cardinality-controlled labels; keep investigative detail in access-controlled audits/logs.
 
-**SLO tính khả dụng không được chỉ đo tỷ lệ HTTP 200.** Một API trả 200 vì đã bỏ qua PDP khi lỗi có thể trông “khả dụng” trong dashboard nhưng không còn an toàn. Cần đo riêng tỷ lệ quyết định được đánh giá hợp lệ, error của dependency và bất biến không có side effect trái phép.
+**Availability SLOs must never measure HTTP 200 rates alone.** An API returning 200 by skipping the PDP on failures looks "available" on dashboards while completely insecure. Measure valid evaluation rates, dependency errors, and zero-unauthorized-side-effect invariants separately.
 
-## 16. Runbook sự cố: PDP mất kết nối
+## 16. Incident runbook: PDP disconnected
 
-Khi hệ thống cảnh báo PDP timeout tăng, một runbook có thể gồm:
+When alerts show rising PDP timeouts, a runbook may include:
 
-1. **Nhận diện vùng ảnh hưởng:** chỉ một tenant, một action, một cụm PDP hay toàn bộ policy infrastructure? Xác định từ metric/tracing.
-2. **Xác minh guardrail:** thử request được thiết kế để bị Deny trong môi trường an toàn; đảm bảo không có đường nào tự `Permit` do timeout.
-3. **Giới hạn cascade:** giảm concurrency, áp dụng bulkhead/circuit breaker và admission control theo ngân sách đã thiết kế; không để retry storm lan rộng.
-4. **Bảo vệ các đường không liên quan:** kiểm tra endpoint public, health check và workload khác có còn công suất không.
-5. **Xem freshness/cache policy:** xác định có snapshot được phép dùng khi dependency lỗi hay không; tuyệt đối không tự nới TTL khi không có quyết định an ninh.
-6. **Kiểm tra membership/session:** nếu nguồn quyền cũng đang lỗi, không đoán role hoặc active tenant.
-7. **Khôi phục có kiểm soát:** half-open canary, giới hạn luồng thử, theo dõi error/latency và điều kiện Permit/Deny.
-8. **Đối soát tác động:** kiểm tra DB, outbox, export jobs, audit và các request thời điểm xảy ra lỗi để tìm side effect trái quyền.
-9. **Hậu kiểm:** lưu mốc thời gian, nguyên nhân, failure domain, hiệu quả bulkhead, retry amplification và các test cần bổ sung.
+1. **Identify blast radius:** single tenant, single action, one PDP cluster, or the entire policy tier? Confirm via metrics/traces.
+2. **Verify guardrails:** test a known-Deny synthetic request in a safe environment; ensure no timeout path auto-emits `Permit`.
+3. **Contain cascades:** enforce concurrency caps, bulkheads, circuit breakers, and admission control per budget; stop retry storms.
+4. **Protect unrelated paths:** confirm public endpoints, health checks, and healthy workloads retain capacity.
+5. **Check freshness/cache policy:** verify whether approved fallback snapshots apply; never extend TTLs ad hoc without security approval.
+6. **Check membership/session stores:** if permission sources are also degraded, never guess roles or active tenants.
+7. **Controlled recovery:** use half-open canaries, throttle probe volume, and monitor errors, latency, and Permit/Deny ratios.
+8. **Reconcile impact:** inspect DBs, outboxes, export jobs, audits, and requests during the outage window for unauthorized side effects.
+9. **Post-incident review:** capture timeline, root cause, failure domains, bulkhead effectiveness, retry amplification, and new tests.
 
-Không cần “mở toàn bộ quyền cho admin tạm thời” để xử lý sự cố. Nếu cần thao tác khẩn cấp (*break-glass*), phải có cơ chế được thiết kế riêng, xác thực mạnh, scope/TTL tối thiểu, phê duyệt/audit và quy trình thu hồi.
+Never "grant everyone temporary admin" to get through an incident. When urgent intervention is truly needed (*break-glass*), follow a pre-engineered path with strong auth, minimal scope/TTL, approvals, auditing, and revocation.
 
-## 17. Các sai lầm phổ biến
+## 17. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `catch (error) { return Permit }` | Policy outage biến thành cấp quyền rộng | Chỉ Permit khi có quyết định hợp lệ |
-| Dùng một pool chung cho mọi dependency | PDP chậm làm kẹt API không liên quan | Bulkhead, pool riêng và admission |
-| Timeout ở mỗi hop không có deadline tổng | Request tích lũy nhiều timeout | Truyền deadline end-to-end |
-| Chỉ dùng `Promise.race` để hủy | Underlying I/O tiếp tục chiếm kết nối | Truyền cancellation signal tới client |
-| Retry ở mọi lớp | Khuếch đại tải khi dependency lỗi | Retry budget, backoff/jitter, circuit breaker |
-| Trộn tenant trong cache/quota | Lộ dữ liệu hoặc tenant khác chịu ảnh hưởng | Tenant đã xác minh và scope đúng |
-| Dùng policy cache quá cũ | Role hoặc policy đã bị thu hồi vẫn cho phép | Revision, invalidation, max staleness |
-| Xem mọi lỗi membership là không có quyền | Khó chẩn đoán, metric Deny sai | Phân biệt `null` nghiệp vụ với lỗi hạ tầng |
-| Cho worker dùng role/token cũ không rõ semantics | Job vượt quyền sau thu hồi | Delegation contract và revalidation |
-| Audit bắt buộc bị tách best-effort | Thao tác nhạy cảm thiếu dấu vết | Transactional outbox hoặc bảo đảm tương đương |
-| Chỉ đo HTTP 200 | Outage bị che bằng fail-open | Đo security correctness cùng availability |
-| Quên kiểm TOCTOU ở commit | Permit cũ thành thay đổi trái quyền | Version/transaction/conditional update |
+| `catch (error) { return Permit }` | Policy outages become broad access bypasses | Permit only on valid positive decisions |
+| One shared pool for all dependencies | Slow PDP stalls unrelated APIs | Bulkheads, separate pools, and admission control |
+| Per-hop timeouts without an overall deadline | Requests accumulate stacked timeouts | Propagate end-to-end deadlines |
+| Canceling only via `Promise.race` | Underlying I/O keeps holding connections | Propagate real cancellation signals to clients |
+| Retrying at every layer | Amplifies load during outages | Retry budgets, backoff/jitter, circuit breakers |
+| Mixing tenants in caches/quotas | Leaks data or spreads noisy-neighbor impact | Verified tenant scoping everywhere |
+| Serving overly stale policy caches | Revoked roles/policies keep allowing access | Revisions, invalidation, max staleness |
+| Treating membership errors as "no permission" | Breaks diagnostics and skews Deny metrics | Separate business `null` from infra errors |
+| Letting workers run on old roles/tokens indefinitely | Jobs bypass revocations | Explicit delegation contracts and revalidation |
+| Best-effort handling of mandatory audits | Sensitive actions lack forensic evidence | Transactional outboxes or equivalent guarantees |
+| Measuring only HTTP 200s | Fail-open hides outages | Measure security correctness alongside availability |
+| Skipping TOCTOU checks at commit | Stale Permits mutate changed objects | Version/transaction/conditional update guards |
 
-## 18. Bài tập thực hành
+## 18. Hands-on exercise
 
-Một nền tảng quản lý hồ sơ có hai tenant A và B. `u1` có role `editor` tại A, `viewer` tại B. API `PATCH /records/:id` gọi membership service, lấy record, gọi PDP rồi cập nhật database. Tại giờ cao điểm, tenant A gửi nhiều yêu cầu export khiến PDP và membership chung chậm. Quản trị viên vừa thu hồi role `editor` của u1 ở A, nhưng access token cũ của u1 còn hạn.
+A records platform hosts tenants A and B. `u1` holds `editor` in A and `viewer` in B. `PATCH /records/:id` calls the membership service, loads the record, calls the PDP, and updates the database. At peak load, tenant A floods export requests, slowing down the shared PDP and membership services. Meanwhile, an admin revokes `u1`'s `editor` role in A, though `u1`'s old access token has not expired yet.
 
-Hãy thiết kế:
+Design the following:
 
-1. Một sơ đồ phụ thuộc gồm session/token, membership, resource DB, PDP/PIP, policy snapshot, audit và worker export; đánh dấu ranh giới tin cậy.
-2. Kế hoạch isolation theo workload và tenant: pool riêng, batch size/concurrency, queue bound, admission control, timeout và circuit breaker.
-3. Quy tắc xử lý khi PDP timeout, membership timeout, cache quyền còn cũ, audit telemetry lỗi và audit bắt buộc lỗi. Phân biệt lỗi nghiệp vụ Deny với lỗi không thể đánh giá quyền.
-4. Một cơ chế quản lý policy/grant revision và mục tiêu time-to-revoke, giải thích việc được/không được phép dùng cached snapshot.
-5. Bốn negative test: editor A cố sửa record B, role bị thu hồi với token cũ, PDP timeout, owner/lock đổi trước commit. Xác nhận DB không đổi trong tất cả trường hợp trái quyền.
-6. Một load test cho tenant A ở mức cao, đồng thời đo p95/p99, saturation và lỗi của tenant B để chứng minh giới hạn vùng ảnh hưởng.
-7. Runbook 8–10 bước phục hồi khi breaker PDP mở; nêu điều tuyệt đối không được làm trong trạng thái suy giảm.
+1. A dependency map covering session/token, membership, resource DB, PDP/PIP, policy snapshots, auditing, and export workers; mark trust boundaries.
+2. An isolation plan by workload and tenant: dedicated pools, batch/concurrency caps, queue bounds, admission control, timeouts, and circuit breakers.
+3. Handling rules when the PDP times out, membership times out, permission caches are stale, auxiliary telemetry fails, and mandatory audits fail. Distinguish business Deny from undecidable errors.
+4. A policy/grant revision mechanism and time-to-revoke target, explaining when cached snapshots are permitted vs. forbidden.
+5. Four negative tests: editor A editing B's record, revoked role with old token, PDP timeout, and owner/lock changing before commit. Assert zero DB mutations in every unauthorized case.
+6. A load test hammering tenant A while measuring tenant B's p95/p99, saturation, and errors to prove blast-radius containment.
+7. An 8–10 step recovery runbook when the PDP breaker opens, explicitly listing what must never be done during degradation.
 
-**Gợi ý:** Sự cô lập chỉ thành công khi request trái quyền vẫn bị chặn **và** lỗi tại một tenant/dependency không tiêu thụ toàn bộ tài nguyên dùng chung. Đừng chọn `allow on error` hoặc kéo dài TTL cache không giới hạn để đạt một tỷ lệ 200 đẹp hơn.
+**Hint:** isolation succeeds only when unauthorized requests remain blocked **and** failures in one tenant/dependency never consume all shared resources. Never choose `allow on error` or extend cache TTLs indefinitely just to display a prettier 200 rate.
 
-## 19. Checklist triển khai dependency isolation
+## 19. Dependency isolation implementation checklist
 
-Trước khi đưa authorization dependency isolation vào production, xác nhận:
+Before shipping authorization dependency isolation to production, verify:
 
-- Có bản đồ dependency và phân loại rõ **bắt buộc cho quyết định quyền** hay chỉ bổ trợ quan sát.
-- Có timeout/cancellation và **deadline chung** xuyên các dependency, không để lệnh chờ vô hạn.
-- Có bulkhead, pool/concurrency limit, queue bound và admission control theo workload/tenant phù hợp.
-- Circuit breaker mở/half-open **không** làm PEP tự cấp Permit.
-- Có retry budget, backoff/jitter, idempotency và bảo vệ chống retry storm.
-- Cache policy/grants/decisions có scope, revision, max staleness và xử lý revocation rõ ràng.
-- Mỗi request vẫn đánh giá **subject – action – resource – context** đáng tin cậy, RBAC/ABAC, object/tenant đúng phạm vi.
-- PEP chỉ thực thi với `Permit` hợp lệ; `Deny/NotApplicable/Indeterminate` hoặc dependency error không tạo side effect trái phép.
-- Có transaction/conditional update bảo vệ khi quyền/tài nguyên đổi giữa lúc check và commit.
-- Audit bắt buộc được bảo đảm bền vững; metrics/tracing bổ trợ không thành nguyên nhân gây sập hệ thống.
-- Có fault injection, load test tenant fairness, kiểm thử timeout và kiểm tra DB/file/job/audit trước-sau.
-- Dashboard và runbook đo cả **khả dụng lẫn tính đúng đắn của phân quyền**, không chỉ tổng số HTTP 200.
+- Dependency maps exist and separate **decision-critical** components from auxiliary observability.
+- Timeouts/cancellation and **shared deadlines** propagate across dependencies with zero unbounded waits.
+- Bulkheads, pool/concurrency limits, queue bounds, and admission control protect workloads and tenants.
+- Open/half-open circuit breakers **never** cause PEPs to emit Permit.
+- Retry budgets, backoff/jitter, idempotency, and retry-storm protections are in place.
+- Policy/grant/decision caches enforce scopes, revisions, max staleness, and revocation rules.
+- Every request evaluates trustworthy **subject – action – resource – context**, RBAC/ABAC, and object/tenant scopes.
+- PEPs execute solely on valid `Permit`; `Deny/NotApplicable/Indeterminate` and dependency errors create zero unauthorized side effects.
+- Transactions/conditional updates guard against permission or resource changes between check and commit.
+- Mandatory audits are durably guaranteed; auxiliary metrics/tracing can never bring down the service.
+- Fault injection, tenant-fairness load tests, timeout tests, and pre/post DB/file/job/audit assertions exist.
+- Dashboards and runbooks measure both **availability and authorization correctness**, not just HTTP 200 counts.
 
-**Điểm cốt lõi:** Dependency isolation giúp hệ thống phân quyền chống hiệu ứng domino khi một dịch vụ chậm, bị quá tải hoặc mất kết nối. Nhưng chỉ có ý nghĩa khi mọi đường còn hoạt động vẫn tuân thủ nguyên tắc **chỉ cho phép khi có bằng chứng quyền hợp lệ**, quyền theo tenant/đối tượng được xác minh và các thao tác trái quyền không phát sinh tác dụng phụ.
+**Core takeaway:** Dependency isolation protects authorization systems against domino effects when services slow down, overload, or disconnect. Yet it only works when every surviving execution path still upholds **granting access solely on valid evidence**, verifies tenant/object boundaries, and prevents unauthorized operations from leaving side effects.

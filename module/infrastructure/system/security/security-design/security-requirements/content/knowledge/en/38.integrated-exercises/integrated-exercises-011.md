@@ -1,440 +1,440 @@
-# Thiết kế backup và recovery requirement
+# Designing Backup and Recovery Requirements
 
-## 1. Mục tiêu bài thực hành
+## 1. Practice Exercise Objectives
 
-“Có backup hằng ngày” mô tả một hoạt động vận hành, chưa phải yêu cầu phục hồi có thể nghiệm thu. Cần biết hệ thống khôi phục được dữ liệu nào, về thời điểm nào, trong bao lâu, dưới loại sự cố nào và ai có quyền quyết định đưa dịch vụ trở lại hoạt động.
+"Having daily backups" describes an operational activity, not an acceptable recovery requirement. You need to know which data the system can recover, to which point in time, within how long, under which failure scenarios, and who has authority to return the service to operation.
 
-Trong bài thực hành tổng hợp này, bạn chuyển mục tiêu an toàn thông tin và mô hình đe dọa thành bộ **yêu cầu sao lưu và phục hồi**. Yêu cầu phải bảo vệ đồng thời khả năng phục vụ, tính toàn vẹn và tính bí mật; một bản sao chứa đầy đủ dữ liệu nhưng bị kẻ tấn công xóa được hoặc không còn khóa giải mã chưa đáp ứng mục đích phục hồi.
+In this integrated practice exercise, you translate information security goals and threat models into a set of **backup and recovery requirements**. Requirements must simultaneously protect availability, integrity, and confidentiality; a backup holding complete data yet deletable by an attacker or missing decryption keys fails recovery objectives.
 
-Sau bài học, bạn cần thực hiện được các việc sau:
+After this lesson, you should be able to:
 
-- Phân loại dữ liệu và phụ thuộc cần khôi phục, bao gồm cấu hình, danh tính, khóa mã hóa và trạng thái xử lý bất đồng bộ.
-- Định nghĩa RPO, RTO, cửa sổ phục hồi và tiêu chí dữ liệu nhất quán bằng mốc thời gian cụ thể.
-- Đặc tả sao lưu độc lập, quyền truy cập, tính bất biến, retention và khả năng phục hồi sau sự cố bảo mật.
-- Liên kết rủi ro với yêu cầu, quyết định kiến trúc, runbook và bằng chứng diễn tập.
-- Thiết kế kiểm thử mất vùng, mã hóa phá hoại, mất khóa, dữ liệu hỏng, phục hồi từng tenant và retry sau khôi phục.
+- Classify data and dependencies requiring recovery, including configs, identities, encryption keys, and asynchronous processing state.
+- Define RPO, RTO, recovery windows, and consistent data criteria using concrete timestamps.
+- Specify independent backups, access permissions, immutability, retention, and recovery capability after security incidents.
+- Link risks to requirements, architectural decisions, runbooks, and drill evidence.
+- Design tests for region loss, destructive encryption, key loss, corrupted data, per-tenant recovery, and post-recovery retries.
 
-Các dung lượng, ngưỡng và thời gian trong bài là giả định thiết kế của tình huống. Chúng phải được đo và được chủ nghiệp vụ chấp nhận trước khi áp dụng cho hệ thống thực tế.
+Capacities, thresholds, and durations in this exercise are scenario design assumptions. They must be measured and accepted by business owners before applying to a real system.
 
-## 2. Tình huống: nền tảng quản lý công việc nhiều doanh nghiệp
+## 2. Scenario: Multi-Enterprise Task Management Platform
 
-Một dịch vụ SaaS quản lý công việc cho nhiều doanh nghiệp. Mỗi doanh nghiệp là một tenant. Người dùng tạo công việc, bình luận, tải tài liệu đính kèm và nhận thông báo. Hệ thống sử dụng cơ sở dữ liệu quan hệ, object storage, hàng đợi và dịch vụ danh tính.
+A SaaS task-management service serves multiple enterprises. Each enterprise is a tenant. Users create tasks, comment, upload attachments, and receive notifications. The system uses a relational database, object storage, queues, and an identity service.
 
-Giả định tại thời điểm thiết kế:
+Assumptions at design time:
 
-| Thành phần | Dữ liệu hoặc vai trò | Quy mô/phạm vi |
+| Component | Data or role | Scale/scope |
 | --- | --- | --- |
-| Cơ sở dữ liệu | Tenant, người dùng, công việc, bình luận, metadata tệp, chính sách quyền, outbox và idempotency | 200 GiB dữ liệu cần khôi phục |
-| Object storage | Nội dung tài liệu đính kèm và các phiên bản cần thiết | 800 GiB cho bộ dữ liệu phục hồi tham chiếu |
-| Log giao dịch | Các thay đổi cần để phục hồi cơ sở dữ liệu tới một điểm cụ thể | Giả định 8 GiB/ngày để lập ngân sách ban đầu |
-| Cấu hình và triển khai | Mã triển khai được phê duyệt, schema, cấu hình mạng, phiên bản ứng dụng, chính sách truy cập | Phải xác định được phiên bản tương thích |
-| Danh tính và khóa | Quyền truy cập, cấu hình mã hóa, phiên bản khóa và quyền giải mã | Không được phụ thuộc hoàn toàn vào tài khoản production đang hỏng |
-| Cache và chỉ mục tìm kiếm | Dữ liệu dẫn xuất | Có thể dựng lại từ nguồn chính |
-| Hàng đợi | Thông báo và tác vụ xử lý nền | Khôi phục từ outbox/trạng thái bền vững, không giả định mọi message còn nguyên |
-| Audit và hồ sơ phục hồi | Dấu vết hành động quan trọng, manifest, kết quả kiểm tra | Lưu riêng theo chính sách kiểm toán của tình huống |
+| Database | Tenants, users, tasks, comments, file metadata, permission policies, outbox, and idempotency | 200 GiB of data requiring recovery |
+| Object storage | Attachment contents and required versions | 800 GiB for the reference recovery dataset |
+| Transaction logs | Changes needed for point-in-time database recovery | Assumed 8 GiB/day for initial budgeting |
+| Configuration and deployment | Approved deployment artifacts, schemas, network config, app versions, access policies | Compatible versions must be identifiable |
+| Identity and keys | Access permissions, encryption config, key versions, and decryption rights | Must not depend wholly on the compromised/broken production account |
+| Caches and search indices | Derived data | Rebuildable from primary sources |
+| Queues | Notifications and background processing jobs | Recovered from outbox/durable state; do not assume all messages survive intact |
+| Audit and recovery records | Trails of critical actions, manifests, check results | Stored separately per scenario audit policy |
 
-### 2.1. Chức năng nghiệp vụ phải trở lại trước
+### 2.1. Business Functions That Must Return First
 
-Tầng cốt lõi gồm đăng nhập, kiểm tra quyền theo tenant, đọc/tạo/cập nhật công việc, đọc bình luận và truy cập tài liệu đính kèm được phép. Tìm kiếm toàn văn, báo cáo tổng hợp và gửi thông báo có thể phục hồi sau.
+The core tier comprises login, tenant-scoped authorization checks, reading/creating/updating tasks, reading comments, and accessing permitted attachments. Full-text search, aggregate reports, and notification delivery may recover later.
 
-“Database đã khởi động” không đồng nghĩa dịch vụ cốt lõi đã phục hồi. Nếu người dùng chưa đăng nhập được, tệp bị thiếu, quyền truy cập sai hoặc API chỉ đọc trong khi nghiệp vụ cần ghi, RTO cốt lõi chưa kết thúc.
+"The database started up" does not mean core service has recovered. If users cannot log in, files are missing, access permissions are wrong, or the API is read-only while the business needs writes, core RTO has not ended.
 
-Bài tập giả định môi trường đích có thể được cấp đủ tài nguyên và mạng theo năng lực đã được kiểm chứng. Nếu kế hoạch phụ thuộc vào việc xin quota, chờ mua hạ tầng hoặc tìm lại tài khoản quản trị khi xảy ra sự cố, các thời gian đó phải nằm trong ngân sách phục hồi.
+The exercise assumes the target environment can receive sufficient resources and network capacity at verified levels. If the plan depends on requesting quotas, waiting to procure infrastructure, or hunting for admin accounts during an incident, those durations must fall within the recovery budget.
 
-### 2.2. Các kịch bản cần đặc tả riêng
+### 2.2. Scenarios Requiring Dedicated Specifications
 
-| Kịch bản | Phạm vi giả định | Mục tiêu của bài tập |
+| Scenario | Assumed scope | Exercise objective |
 | --- | --- | --- |
-| S-01: mất vùng production | Dữ liệu/vùng chính không sử dụng được; vùng, tài khoản backup và khóa phục hồi vẫn khả dụng | RPO không quá 15 phút; RTO cốt lõi không quá 4 giờ |
-| S-02: tài khoản production bị chiếm và dữ liệu bị mã hóa | Bản sao bất biến, quyền quản trị backup và khóa độc lập chưa bị chiếm; xác định được điểm sạch trong 24 giờ trước khi dừng ghi | Mất dữ liệu không quá 24 giờ; phục hồi cốt lõi trong 8 giờ, có điều kiện chứng minh điểm sạch |
-| S-03: lỗi dữ liệu âm thầm được phát hiện muộn | Thời điểm bắt đầu lỗi và mức lan truyền có thể chưa rõ | Không tự cam kết RPO 15 phút; điều tra điểm sạch, công bố khoảng mất dữ liệu và thời gian thực tế |
-| S-04: xóa nhầm dữ liệu một tenant | Tenant còn thuộc phạm vi được phép phục hồi; yêu cầu nằm trong cửa sổ 35 ngày | Phục hồi có chọn lọc trong 4 giờ từ lúc tiếp nhận yêu cầu đã xác minh, không quay lùi tenant khác |
+| S-01: production region loss | Primary data/region unusable; backup region, account, and recovery keys remain available | RPO at most 15 minutes; core RTO at most 4 hours |
+| S-02: production account compromised and data encrypted | Immutable backups, backup admin rights, and independent keys uncompromised; clean point identifiable within 24 hours before stopping writes | Data loss at most 24 hours; core recovery within 8 hours, conditional on proving clean point |
+| S-03: silent data corruption discovered late | Corruption start time and blast radius may be unclear | Do not commit to 15-minute RPO; investigate clean point, report actual loss window and recovery time |
+| S-04: accidental deletion of one tenant's data | Tenant remains within permitted recovery scope; request falls within the 35-day window | Selective recovery within 4 hours from receiving a verified request, without rolling back other tenants |
 
-Thời gian 4 giờ của S-04 là mục tiêu thực hiện một yêu cầu phục hồi chọn lọc, không tự đồng nhất với RTO tính từ thời điểm tenant bắt đầu bị gián đoạn. Hồ sơ phải báo cả thời điểm xóa, thời điểm yêu cầu và thời điểm hoàn thành.
+The 4-hour time for S-04 is the execution target for a selective recovery request, not equivalent to RTO measured from when the tenant's disruption began. Records must report deletion time, request time, and completion time.
 
-Nếu S-02 không có điểm sạch trong 24 giờ hoặc vùng backup cũng bị chiếm, mục tiêu đã nêu không còn được bảo đảm theo giả định này. Đội xử lý phải khai báo vi phạm/ngoài phạm vi và xin quyết định chấp nhận rủi ro; không chọn một bản sao nghi ngờ chỉ để báo đạt RTO.
+In S-02, if no clean point exists within 24 hours or the backup region is also compromised, the stated target is no longer guaranteed under these assumptions. Responders must declare breach/out-of-scope and request risk-acceptance decisions; never choose a suspect backup merely to report hitting RTO.
 
-## 3. Mô hình đe dọa và ranh giới tin cậy
+## 3. Threat Model and Trust Boundaries
 
-Backup cũng là một kho dữ liệu nhạy cảm. Nó có thể chứa lịch sử dữ liệu đã thay đổi, bản sao nhiều tenant, quyền cũ và thông tin có thể giúp kẻ tấn công khôi phục môi trường của hệ thống.
+Backups are also sensitive data stores. They can hold historical changed data, multi-tenant copies, old permissions, and info that could help attackers reconstruct the system environment.
 
-| Mã | Sự cố hoặc hành vi đe dọa | Điều cần bảo vệ |
+| ID | Incident or threat behavior | What needs protection |
 | --- | --- | --- |
-| R-01 | Mất vùng, xóa nhầm database hoặc hỏng storage | Có bộ dữ liệu dùng được ngoài miền lỗi production |
-| R-02 | Người chiếm tài khoản production xóa hoặc ghi đè backup | Các phiên bản đã cam kết không thể bị production phá hủy |
-| R-03 | Kẻ tấn công đọc bản sao hoặc chiếm phiên phục hồi | Bí mật dữ liệu và cách ly tenant trong môi trường phục hồi |
-| R-04 | Mất khóa, quyền giải mã hoặc danh tính khẩn cấp | Giải mã và truy cập được bản sao khi production không còn |
-| R-05 | Backup thành công nhưng dữ liệu không nhất quán hoặc đã bị hỏng | Khả năng phục hồi tới điểm có thể chứng minh hợp lệ |
-| R-06 | Database về thời điểm A, tệp/cấu hình/quyền về thời điểm B | Không có tham chiếu hỏng, schema sai hoặc quyền truy cập ngoài ý muốn |
-| R-07 | Tiến trình phục hồi chậm vì dung lượng, mạng, replay log hoặc thiếu quyền | RTO được kiểm chứng bằng toàn bộ đường phục hồi |
-| R-08 | Hàng đợi/outbox/idempotency bị quay lùi và tác vụ được thực hiện lại | Không gửi lặp hoặc tạo thêm tác dụng nghiệp vụ ngoài ý muốn |
-| R-09 | Restore đưa tài khoản đã thu hồi, dữ liệu đã xóa hoặc mã độc trở lại | Trạng thái bảo mật hiện hành được áp dụng trước khi mở dịch vụ |
-| R-10 | Một quản trị viên tự khôi phục toàn bộ dữ liệu ra môi trường không kiểm soát | Phê duyệt, quyền tối thiểu và dấu vết độc lập |
-| R-11 | Backup ngừng cập nhật nhưng chỉ theo dõi job cuối báo thành công | Độ mới của điểm thực sự phục hồi được được giám sát |
+| R-01 | Region loss, accidental database deletion, or storage corruption | Having a usable dataset outside the production failure domain |
+| R-02 | Attacker compromising production accounts deletes or overwrites backups | Committed versions cannot be destroyed by production |
+| R-03 | Attacker reads backups or hijacks the recovery session | Data confidentiality and tenant isolation in the recovery environment |
+| R-04 | Loss of keys, decryption rights, or emergency identities | Decrypting and accessing backups when production is gone |
+| R-05 | Backup succeeds yet data is inconsistent or already corrupted | Recoverability to a demonstrably valid point |
+| R-06 | Database at time A, files/configs/permissions at time B | No broken references, mismatched schemas, or unintended access rights |
+| R-07 | Slow recovery due to volume, network, log replay, or missing permissions | RTO verified across the entire recovery path |
+| R-08 | Queue/outbox/idempotency rolled back and jobs re-executed | No duplicate sends or unintended extra business side effects |
+| R-09 | Restore brings back revoked accounts, deleted data, or malware | Current security state enforced before reopening service |
+| R-10 | One admin restores full data to an uncontrolled environment | Approvals, least privilege, and independent audit trails |
+| R-11 | Backups stop updating while monitoring checks only last job success | Freshness of the actually recoverable point is monitored |
 
-Không coi replica, snapshot, backup và disaster recovery là các từ thay thế cho nhau. Replica giúp tính sẵn sàng nhưng có thể sao chép cả thao tác xóa hoặc dữ liệu hỏng. Snapshot có thể là thành phần của backup nếu được bảo vệ, giữ phụ thuộc và khôi phục kiểm chứng được. Disaster recovery còn bao gồm danh tính, mạng, ứng dụng, con người và quyết định chuyển lưu lượng.
+Do not treat replicas, snapshots, backups, and disaster recovery as interchangeable terms. Replicas aid availability yet can replicate deletions or corrupted data. Snapshots can form part of backups if protected, dependencies retained, and recovery verified. Disaster recovery also encompasses identities, networking, applications, people, and traffic-cutover decisions.
 
-## 4. Định nghĩa các đại lượng để tránh báo cáo sai
+## 4. Defining Quantities to Avoid Misreporting
 
-### 4.1. RPO và điểm phục hồi nhất quán
+### 4.1. RPO and Consistent Recovery Points
 
-Trong S-01, gọi:
+In S-01, define:
 
-- `t0`: thời điểm chức năng cốt lõi bắt đầu không khả dụng do sự cố.
-- `t_ref`: thời điểm cuối cùng trước khi hệ thống mất khả dụng hoặc bị chặn ghi để phục hồi; lấy mốc có dữ liệu đã được chấp nhận cuối cùng trong kịch bản.
-- `t_c`: thời điểm commit cuối cùng được bảo đảm thuộc một điểm phục hồi nhất quán đã chọn, không có khoảng trống giao dịch trước mốc đó.
+- `t0`: timestamp when core functionality became unavailable due to the incident.
+- `t_ref`: last timestamp before the system lost availability or stopped accepting writes for recovery; take the timestamp of the last accepted data in the scenario.
+- `t_c`: last commit timestamp guaranteed to belong to a chosen consistent recovery point, with no transaction gaps before that mark.
 
-Độ mất dữ liệu theo thời gian được đánh giá bằng:
+Time-based data loss is evaluated by:
 
 ```text
 actual_data_loss_window = max(0, t_ref - t_c)
-S-01 PASS về RPO khi actual_data_loss_window <= 15 phút
+S-01 PASS on RPO when actual_data_loss_window <= 15 minutes
 ```
 
-Nếu vùng mất ngay tại `t0`, thường `t_ref = t0`. Nếu ứng dụng còn nhận ghi sau khi một phần hệ thống hỏng, phải ghi lại mốc dừng ghi thực tế; không bỏ các commit đã báo thành công đó khỏi phép đánh giá.
+If the region fails immediately at `t0`, usually `t_ref = t0`. If the application still accepted writes after partial degradation, record the actual write-stop time; do not exclude those confirmed commits from the evaluation.
 
-Số request/giao dịch đã được ứng dụng xác nhận nhưng không còn sau khôi phục cũng phải được báo cáo. Một khoảng mất dữ liệu 10 phút có thể chứa rất nhiều thay đổi; thỏa ngưỡng thời gian không có nghĩa không gây thiệt hại nghiệp vụ.
+The count of requests/transactions acknowledged by the application yet missing post-recovery must also be reported. A 10-minute data-loss window can contain many changes; meeting the time threshold does not mean zero business impact.
 
-`t_c` không phải giờ bắt đầu backup, giờ tạo file hoặc timestamp của job cuối. Nó là mốc dữ liệu ứng dụng có thể phục hồi được, có đủ database, object version, cấu hình và khóa liên quan.
+`t_c` is not the backup start time, file creation time, or last job timestamp. It is the recoverable application data mark containing database, object versions, configurations, and related keys.
 
-Ví dụ mất vùng lúc `09:00`, không còn nhận ghi sau đó:
+Example region loss at `09:00` with no further writes afterward:
 
-| Điểm phục hồi | Kết quả |
+| Recovery point | Outcome |
 | --- | --- |
-| Bộ nhất quán tới `08:52` | Khoảng mất dữ liệu 8 phút, đạt RPO 15 phút |
-| File backup tạo `08:59` nhưng dữ liệu chỉ tới `08:35` | Khoảng mất dữ liệu 25 phút, không đạt |
-| Database tới `08:58`, tệp chỉ đủ tới `08:40` | Không được công bố `08:58` là điểm phục hồi đầy đủ của dịch vụ |
-| Có log tới `08:59` nhưng thiếu khóa hoặc một đoạn log bắt buộc | Chưa chứng minh được điểm phục hồi tương ứng |
+| Consistent set through `08:52` | 8-minute data-loss window; meets 15-minute RPO |
+| Backup file created `08:59` yet data only through `08:35` | 25-minute data-loss window; fails |
+| Database through `08:58`, files complete only through `08:40` | Cannot declare `08:58` a complete service recovery point |
+| Logs through `08:59` yet missing key or required log segment | Corresponding recovery point unproven |
 
-### 4.2. RTO và thời điểm kết thúc
+### 4.2. RTO and Completion Timestamp
 
-Với S-01/S-02, `t_ready` là thời điểm luồng truy cập thực tế tại môi trường đích vượt qua các kiểm tra chấp nhận cốt lõi và được phép phục vụ người dùng đúng quyền.
+For S-01/S-02, `t_ready` is when real user traffic paths at the target environment pass core acceptance checks and are permitted to serve authorized users.
 
 ```text
 actual_RTO = t_ready - t0
 ```
 
-Phát hiện, điều phối, phê duyệt, dựng môi trường, lấy backup, giải mã, khôi phục, replay, xác minh và chuyển lưu lượng đều nằm trong khoảng này. Không đặt lại đồng hồ khi tuyên bố sự cố hoặc lúc bấm lệnh restore.
+Detection, coordination, approvals, environment provisioning, backup retrieval, decryption, restore, replay, verification, and traffic cutover all fall within this interval. Do not reset the clock when declaring the incident or clicking restore.
 
-Trong S-03, cần tách thời điểm dữ liệu bắt đầu sai, thời điểm phát hiện, thời điểm đóng băng ghi và thời điểm khôi phục an toàn. Nếu không biết điểm bắt đầu tác động, báo phạm vi ước lượng; không gán thời gian thực thi sau phát hiện thành RTO toàn bộ sự cố.
+In S-03, separate when data began corrupting, detection time, write-freeze time, and safe recovery time. If the impact start time is unknown, report an estimated range; do not label post-detection execution time as the whole incident's RTO.
 
-### 4.3. RPO dưới sự cố bảo mật
+### 4.3. RPO Under Security Incidents
 
-Backup gần nhất có thể đã chứa dữ liệu bị sửa hoặc mã độc. Khi chọn điểm sạch cũ hơn, phần thay đổi hợp lệ sau điểm đó cần được đối soát và tái nhập có kiểm soát, nếu có nguồn đáng tin để làm việc này.
+The newest backup may already contain tampered data or malware. When selecting an older clean point, valid changes after that point require reconciliation and controlled re-ingestion if trustworthy sources exist to do so.
 
-Đối với S-02, lấy mốc dừng ghi cuối cùng làm `t_ref` và yêu cầu `t_ref - t_clean <= 24 giờ` trong giả định của kịch bản. Nếu phải quay về ba ngày trước thì không đạt mục tiêu 24 giờ, dù quá trình restore chỉ mất hai giờ. Dữ liệu tái nhập chỉ giảm mất dữ liệu thực tế khi đã được xác minh đầy đủ, không được suy diễn từ việc còn một file log.
+For S-02, take the final write-stop mark as `t_ref` and require `t_ref - t_clean <= 24 hours` under scenario assumptions. Having to roll back three days fails the 24-hour target even if the restore itself takes only two hours. Re-ingested data reduces actual data loss only once fully verified, never inferred merely from having a log file.
 
-RPO tốt trong mất vùng không tự chứng minh RPO tương đương trong ransomware hoặc dữ liệu hỏng âm thầm. Bài đặc tả phải nêu riêng các giới hạn này để chủ nghiệp vụ quyết định.
+Good RPO under region loss does not prove equivalent RPO under ransomware or silent corruption. Specifications must state these limits explicitly for business owners to decide.
 
-## 5. Định nghĩa bộ phục hồi và cửa sổ giữ dữ liệu
+## 5. Defining Recovery Sets and Retention Windows
 
-### 5.1. Recovery set
+### 5.1. Recovery Set
 
-Một **recovery set** là tập các thành phần có thể kết hợp để phục hồi dịch vụ về một điểm nhất quán, không chỉ là một file database.
+A **recovery set** is the collection of components combinable to restore the service to a consistent point, not just a database file.
 
-Manifest của recovery set cần có tối thiểu:
+A recovery set manifest needs at minimum:
 
-- Mã bộ phục hồi, phiên bản định dạng, thời gian UTC và phạm vi tenant/dữ liệu.
-- Mã bản full, chuỗi log/phụ thuộc, vị trí log hoặc checkpoint của database.
-- Điểm `t_c` được cam kết, trạng thái kiểm tra và bằng chứng không có khoảng trống log.
-- Danh mục object/version cần để phục vụ các tham chiếu tồn tại tại điểm database đó.
-- Phiên bản schema, ứng dụng, cấu hình hạ tầng và các chính sách tương thích.
-- Định danh phiên bản khóa cần dùng và đường truy cập phục hồi; không chứa khóa bí mật dạng rõ.
-- Kích thước, checksum của các thành phần và thông tin xác thực manifest bằng cơ chế được bảo vệ độc lập.
-- Vị trí các bản sao, thời gian khóa lưu giữ và những phụ thuộc không được phép xóa trước.
+- Recovery set ID, format version, UTC timestamps, and tenant/data scope.
+- Full backup ID, log/dependency chain, database log position or checkpoint.
+- Committed `t_c` point, check status, and gap-free log evidence.
+- Catalog of object/versions needed to serve references existing at that database point.
+- Compatible schema, application, infrastructure configuration, and policy versions.
+- Key version IDs required and recovery access path; contains no plaintext secret keys.
+- Component sizes, checksums, and manifest authenticity metadata via an independently protected mechanism.
+- Copy locations, retention lock durations, and dependencies prohibited from premature deletion.
 
-Checksum giúp phát hiện sai lệch nội dung so với giá trị tham chiếu. Nếu kẻ tấn công sửa được cả dữ liệu lẫn checksum, checksum đơn thuần chưa chứng minh nguồn gốc; manifest cần cơ chế bảo vệ tính xác thực và quyền ghi tương ứng.
+Checksums detect content deviation relative to reference values. If an attacker can alter both data and checksums, checksums alone do not prove origin; manifests require authenticity protection and corresponding write controls.
 
-### 5.2. Database và tệp phải khớp nhau
+### 5.2. Database and Files Must Match
 
-Đối với một công việc có tệp đính kèm, database chứa ID và version nội dung bất biến. Recovery set chỉ được đánh dấu tới `t_c` khi mọi object version mà database yêu cầu tại mốc đó đã hiện diện trong kho phục hồi và có thể xác minh/giải mã.
+For a task with attachments, the database holds IDs and immutable content versions. A recovery set is marked valid through `t_c` only when every object version required by the database at that mark is present in the recovery store and verifiable/decryptable.
 
-Không lấy timestamp lớn nhất của một thành phần để đại diện cả hệ thống. Một bản database hoàn chỉnh nhưng thiếu tệp có thể cần lùi điểm phục hồi hoặc chọn chế độ suy giảm được chủ nghiệp vụ chấp thuận; không được tự tính đó là đạt tiêu chí cốt lõi của bài tập.
+Never take one component's latest timestamp to represent the whole system. A complete database missing files may require rolling back the recovery point or choosing a business-approved degraded mode; it must not auto-count as passing core exercise criteria.
 
-Tệp đã xóa khỏi production nhưng còn cần cho một điểm phục hồi trong cửa sổ phải được giữ theo version. Quy trình dọn storage phải hiểu phụ thuộc này, thay vì xóa mọi object không còn được database hiện tại tham chiếu.
+Files deleted from production yet still needed by a recovery point within the window must be retained by version. Storage cleanup must understand this dependency instead of deleting every object no longer referenced by the live database.
 
-### 5.3. Cửa sổ phục hồi và retention
+### 5.3. Recovery Window and Retention
 
-Tình huống cung cấp khả năng chọn điểm phục hồi trong **35 ngày gần nhất**, trong phạm vi độ chi tiết mà chuỗi log và recovery set đã chứng minh. Dữ liệu backup được giữ tối thiểu **42 ngày** để có phần dự phòng cho bản full trước đầu cửa sổ và việc tạo bộ phục hồi.
+The scenario supports selecting recovery points within the **most recent 35 days**, at the granularity proven by log chains and recovery sets. Backup data is retained at least **42 days** to provide buffer for the pre-window full backup and recovery set assembly.
 
-Lịch giả định: full database mỗi tuần; log giao dịch được chuyển ra ngoài miền lỗi production ít nhất mỗi 5 phút; object version, manifest và cấu hình được đồng bộ liên tục đủ để đạt độ mới của recovery set. Lịch chạy này là biện pháp thiết kế, không phải bằng chứng tự động đạt RPO.
+Assumed schedule: weekly full database backup; transaction logs shipped outside the production failure domain at least every 5 minutes; object versions, manifests, and configs synced continuously enough to meet recovery set freshness. This schedule is a design measure, not automatic proof of RPO compliance.
 
-Không xóa một bản full, đoạn log, object version hoặc khóa còn là phụ thuộc của một điểm đã cam kết trong cửa sổ 35 ngày, kể cả thành phần đó đã vượt 42 ngày. Tác vụ dọn dẹp phải dựa trên đồ thị phụ thuộc và kiểm tra biên đầu cửa sổ; lỗi job hoặc chậm truyền log có thể làm phần dự phòng cần dài hơn dự kiến.
+Never delete a full backup, log segment, object version, or key that remains a dependency of a committed point in the 35-day window, even if that component passed 42 days. Cleanup jobs must consult the dependency graph and check window boundaries; job failures or slow log shipping can require longer buffers than expected.
 
-Các bản sao bất biến được khóa tối thiểu 42 ngày từ lúc ghi. Khi hết hạn, chỉ dọn nếu không còn phụ thuộc và đáp ứng chính sách vòng đời dữ liệu. Không thay retention bằng một con số dài vô hạn; cần dự toán chi phí, dữ liệu lịch sử và quyền truy cập đi kèm.
+Immutable copies are locked at least 42 days from write time. On expiration, clean up only if zero dependencies remain and data-lifecycle policies allow. Do not replace retention with infinity; budget costs, historical data, and access controls accordingly.
 
-## 6. Kiến trúc bảo vệ bản sao và đường phục hồi
+## 6. Architecture for Protecting Backups and Recovery Paths
 
-### 6.1. Tách miền lỗi và quyền quản trị
+### 6.1. Separating Failure Domains and Administrative Rights
 
-Một phương án đáp ứng giả định S-01/S-02 có ba bản dữ liệu theo vai trò:
+One approach satisfying S-01/S-02 assumptions keeps three data copies by role:
 
-1. Dữ liệu vận hành tại tài khoản production, vùng A.
-2. Bản backup phục vụ khôi phục vận hành, được quản lý trong miền quyền khác production.
-3. Bản recovery set được giữ bất biến tại tài khoản backup độc lập, vùng B, có khóa và đường truy cập phục hồi còn dùng được khi mất vùng A.
+1. Operational data in the production account, region A.
+2. Operational recovery backups managed in an administrative domain separate from production.
+3. Recovery sets held immutably in an independent backup account, region B, with keys and recovery access paths still usable when region A is lost.
 
-Số lượng bản sao chỉ có ý nghĩa nếu chỉ rõ chúng có thể cùng hỏng theo cách nào. Hai bucket khác tên trong cùng tài khoản, cùng quyền xóa và cùng khóa chưa tạo thành hai miền bảo vệ độc lập trước hành vi chiếm tài khoản đó.
+Copy count matters only when clarifying how they could fail together. Two differently named buckets in the same account, sharing deletion permissions and keys, do not form two independent protection domains against compromise of that account.
 
 ```text
-Tài khoản production / vùng A
-  dữ liệu + object version + log giao dịch
+Production account / region A
+  data + object versions + transaction logs
                 |
-                | luồng sao lưu, quyền ghi bị giới hạn
+                | backup stream, restricted write rights
                 v
-Miền quản trị backup độc lập / vùng B
-  recovery set bất biến + manifest được xác thực
-  khóa/phiên bản khóa + audit độc lập
+Independent backup admin domain / region B
+  immutable recovery sets + authenticated manifests
+  keys/key versions + independent audit
                 |
-                | quyền restore tạm thời, có phê duyệt và ghi vết
+                | temporary restore rights, approved and audited
                 v
-Môi trường phục hồi sạch
-  mạng cô lập -> dựng dịch vụ -> kiểm chứng -> chuyển lưu lượng
+Clean recovery environment
+  isolated network -> stand up services -> verify -> switch traffic
 ```
 
-Vai trò ghi backup chỉ được tạo các thành phần theo namespace/phạm vi đã định; không được xóa, sửa các phiên bản đã cam kết hoặc rút ngắn thời gian giữ. Nếu cần đọc nguồn để sao lưu, quyền đọc đó được cấp riêng và giới hạn đúng nguồn.
+Backup-writing roles may only create components within defined namespaces/scopes; they cannot delete or alter committed versions or shorten retention. If source read rights are needed for backup, grant them separately and scope strictly to the source.
 
-Quyền restore được cấp tạm thời theo vụ việc, chỉ đọc bộ backup đã chọn và giải mã trong môi trường được phép. Quyền thay retention, quản trị khóa và xuất toàn bộ dữ liệu phải tách khỏi vai trò production và vai trò vận hành backup hằng ngày.
+Restore permissions are granted temporarily per incident, restricted to reading selected backups and decrypting within permitted environments. Rights to change retention, administer keys, and bulk-export data must be separated from production roles and daily backup-ops roles.
 
-Mô hình này vẫn có rủi ro chung như cùng nhà cung cấp hoặc một cấp quản trị tổ chức có quyền trên cả hai tài khoản. Nếu cần chống những rủi ro đó, phải thêm miền quản trị hoặc bản sao phù hợp và kiểm thử; không tuyên bố “độc lập tuyệt đối” chỉ vì đã khác vùng.
+This model still carries shared risks such as the same provider or an organization-level admin holding rights over both accounts. If guarding against those risks, add suitable admin domains or copies and test them; never claim "absolute independence" solely due to a different region.
 
-### 6.2. Mã hóa và khả năng lấy lại khóa
+### 6.2. Encryption and Key Recoverability
 
-Bản sao được mã hóa khi truyền và khi lưu. Thiết kế nêu rõ khóa nào bảo vệ thành phần nào, ai được giải mã, khóa ở đâu, phụ thuộc vùng/tài khoản nào và các phiên bản cũ được giữ bao lâu.
+Backups are encrypted in transit and at rest. Designs state which keys protect which components, who may decrypt, where keys reside, region/account dependencies, and how long old versions stay retained.
 
-Một backup không thể phục hồi nếu khóa của nó chỉ tồn tại trong tài khoản production đã mất. Đồng thời, đặt khóa dạng rõ cạnh ciphertext làm mất ý nghĩa kiểm soát truy cập độc lập.
+A backup is unrecoverable if its key exists only in the lost production account. Conversely, storing plaintext keys alongside ciphertext defeats independent access control.
 
-Chính sách của bài tập yêu cầu:
+Exercise policy requires:
 
-- Có đường giải mã được phê duyệt, đã thử trong điều kiện không dùng danh tính hoặc dịch vụ khóa của vùng production bị mất.
-- Giữ phiên bản khóa cũ cho tới khi mọi bản sao phụ thuộc đã hết hạn và không còn bị giữ vì diễn tập/điều tra được phép.
-- Khi luân chuyển khóa, thử giải mã cả bản mới và bản cũ còn trong cửa sổ; đổi tên alias không được xem là bằng chứng bản cũ còn đọc được.
-- Việc hủy khóa có kiểm tra phụ thuộc và phê duyệt, ghi vào audit độc lập.
-- Thông tin khôi phục danh tính khẩn cấp được bảo vệ và thử định kỳ; không ghi mật khẩu/khóa bí mật trong runbook hoặc manifest.
+- An approved decryption path tested without using identities or key services of the lost production region.
+- Retaining old key versions until all dependent copies expire and are not held for authorized drills/investigations.
+- During key rotation, testing decryption of both new and still-in-window old backups; renaming an alias is not proof old copies remain readable.
+- Key destruction has dependency checks and approvals, logged to independent audit.
+- Emergency identity recovery info is protected and periodically tested; never write passwords/secret keys inside runbooks or manifests.
 
-Dữ liệu về khóa, quyền truy cập và cơ chế khẩn cấp cũng phải được quản lý vòng đời. Không giải quyết bài toán mất khóa bằng cách sao chép bí mật ra nhiều vị trí không kiểm soát.
+Key data, access rights, and emergency mechanisms must also have lifecycle management. Do not solve key loss by copying secrets to multiple uncontrolled locations.
 
-### 6.3. Môi trường phục hồi là một môi trường có dữ liệu thật
+### 6.3. The Recovery Environment Contains Real Data
 
-Môi trường phục hồi phải dùng danh tính, mạng và image triển khai đã được xác minh. Chặn kết nối ra các đích không cần thiết, đặc biệt dịch vụ email, webhook và tích hợp có tác dụng bên ngoài, trước khi chạy ứng dụng trên dữ liệu vừa restore.
+The recovery environment must use verified identities, networking, and deployment images. Block outbound connections to unnecessary destinations—especially email services, webhooks, and external side-effect integrations—before running the application against restored data.
 
-Không sao chép mù quáng mọi cấu hình, token và phiên đăng nhập cũ từ backup. Sau sự cố bảo mật, phải áp dụng các quyết định thu hồi quyền và xoay bí mật hiện hành; các credential có thể đã bị lộ không được tái sử dụng chỉ vì chúng vẫn hoạt động.
+Do not blindly copy old configs, tokens, and login sessions from backups. After a security incident, apply current permission revocations and secret rotations; potentially compromised credentials must never be reused merely because they still work.
 
-Người thực hiện và người phê duyệt phục hồi có vai trò riêng. Đường phê duyệt khẩn cấp phải có người trực, phương tiện xác thực và quyền cần thiết đã thử, đồng thời được tính trong ngân sách RTO.
+Recovery executors and approvers hold distinct roles. Emergency approval paths need on-call staff, authentication means, and tested required rights, all counted within the RTO budget.
 
-## 7. Bộ yêu cầu bảo mật có mã định danh
+## 7. Security Requirements with Identifiers
 
-Dùng phiên bản chính sách `BRP-TASK-1.0`. Mỗi yêu cầu gồm hành vi bắt buộc, điều kiện áp dụng và bằng chứng nghiệm thu. Lịch chạy backup là một phần triển khai của các yêu cầu, không thay thế phép đo kết quả.
+Use policy version `BRP-TASK-1.0`. Each requirement states mandatory behavior, applicability conditions, and acceptance evidence. Backup schedules are part of implementing requirements, not substitutes for outcome measurements.
 
-### BR-01 — Phạm vi phục hồi đầy đủ
+### BR-01 — Complete Recovery Scope
 
-Hệ thống phải duy trì danh mục nguồn dữ liệu/phụ thuộc theo mục 2 và manifest recovery set theo mục 5. Một bộ chỉ được công bố dùng được khi đủ các phụ thuộc để phục hồi chức năng cốt lõi tới `t_c`.
+The system must maintain the Section 2 catalog of data sources/dependencies and Section 5 recovery set manifests. A set is declared usable only when all dependencies exist to restore core functions to `t_c`.
 
-**Nghiệm thu:** đối chiếu manifest với database, object version, cấu hình, schema và khóa; cố ý bỏ một phụ thuộc để chứng minh hệ thống không đánh dấu bộ đó là phục hồi đầy đủ.
+**Acceptance:** reconcile manifest against database, object versions, configs, schemas, and keys; intentionally omit one dependency to prove the system refuses to mark that set complete.
 
-### BR-02 — Độ mới của điểm phục hồi
+### BR-02 — Recovery Point Freshness
 
-Trong S-01, điểm nhất quán gần nhất có thể phục hồi ngoài vùng production phải cách dữ liệu được chấp nhận cuối cùng không quá 15 phút. Hệ thống phải đánh giá độ mới của recovery set ít nhất mỗi 1 phút; cảnh báo khi độ trễ vượt 10 phút và báo vi phạm khi vượt 15 phút.
+In S-01, the latest consistent point recoverable outside the production region must lag the last accepted data by at most 15 minutes. The system must evaluate recovery set freshness at least every 1 minute; alert when lag exceeds 10 minutes and signal violation past 15 minutes.
 
-**Nghiệm thu:** tạo các giao dịch/phiên bản tệp có sequence kiểm soát, ngắt luồng backup và kiểm tra cảnh báo, mốc `t_c`, tập commit còn/mất sau restore. Job báo thành công không đủ để ghi PASS.
+**Acceptance:** generate sequenced transactions/file versions per minute, sever the backup stream, and verify alerts, `t_c` marks, and committed/lost sets post-restore. A job reporting success does not suffice for PASS.
 
-### BR-03 — Thời gian phục hồi theo kịch bản
+### BR-03 — Scenario-Based Recovery Time
 
-S-01 phải đạt RTO cốt lõi không quá 4 giờ; S-02 không quá 8 giờ khi các giả định và điểm sạch ở mục 2 được đáp ứng. Phép đo phải bắt đầu từ tác động thực tế và kết thúc tại kiểm chứng nghiệp vụ sau chuyển lưu lượng.
+S-01 must achieve core RTO at most 4 hours; S-02 at most 8 hours when Section 2 assumptions and clean-point criteria hold. Measurements must begin at actual impact and end at business verification post traffic cutover.
 
-**Nghiệm thu:** diễn tập toàn tuyến với dung lượng và phụ thuộc đại diện, thu timestamp từng giai đoạn, không loại thời gian phê duyệt, dựng hạ tầng hoặc xác minh ra khỏi tổng.
+**Acceptance:** run end-to-end drills at representative volumes and dependencies, capturing per-phase timestamps without excluding approval, provisioning, or verification times from the total.
 
-### BR-04 — Bản sao ngoài miền phá hủy của production
+### BR-04 — Copies Outside Production's Destruction Domain
 
-Ít nhất một recovery set đạt mục tiêu độ mới phải nằm ngoài vùng production và ngoài quyền sửa/xóa của tài khoản/role production bị giả định mất trong S-02. Việc mất hoàn toàn quyền truy cập vùng A không được chặn lấy bản sao và khóa phục hồi ở vùng B.
+At least one recovery set meeting freshness goals must reside outside the production region and outside modify/delete permissions of production accounts/roles assumed compromised in S-02. Total loss of region A access must not block retrieving backups and recovery keys in region B.
 
-**Nghiệm thu:** dùng danh tính production thử sửa/xóa/đổi retention trong phạm vi diễn tập và xác minh bị từ chối; thực hiện restore khi quyền và kết nối tới vùng A bị chặn.
+**Acceptance:** use production identities to attempt deleting/editing/shortening retention in drill scope and confirm rejection; execute restore while region A permissions and connectivity are severed.
 
-### BR-05 — Bất biến, retention và chuỗi phụ thuộc
+### BR-05 — Immutability, Retention, and Dependency Chains
 
-Các thành phần đã cam kết phải được khóa giữ tối thiểu 42 ngày bằng cơ chế mà quyền production và quản trị backup thường nhật không rút ngắn được. Chính sách dọn dẹp phải giữ đủ phụ thuộc cho mọi điểm phục hồi được công bố trong cửa sổ 35 ngày.
+Committed components must be locked for at least 42 days via a mechanism production and routine backup-admin roles cannot shorten. Cleanup policies must preserve dependencies for all declared recovery points in the 35-day window.
 
-**Nghiệm thu:** thử thao tác xóa/ghi đè/rút ngắn giữ trên bản diễn tập đã khóa; phục hồi gần đầu cửa sổ bằng chuỗi phụ thuộc thật. Không dùng cấu hình retention trên giấy làm bằng chứng duy nhất.
+**Acceptance:** attempt delete/overwrite/retention-shortening on locked drill copies; restore near the start of the window using real dependency chains. Do not use paper retention configs as sole evidence.
 
-### BR-06 — Bí mật dữ liệu và quyền tối thiểu
+### BR-06 — Data Confidentiality and Least Privilege
 
-Bản sao phải được mã hóa khi truyền/lưu, truy cập theo danh tính được xác thực mạnh và vai trò tối thiểu. Restore hoặc xuất dữ liệu thật chỉ được thực hiện trong môi trường và vụ việc đã phê duyệt; có audit độc lập về người, bộ dữ liệu, mục đích, thời gian và kết quả.
+Backups must be encrypted in transit/at rest, accessed via strongly authenticated identities and least privilege. Restores or real data exports run only in approved environments and incidents, with independent audit of actor, dataset, purpose, time, and outcome.
 
-**Nghiệm thu:** kiểm thử vai trò không được phép đọc/giải mã/xuất; xác minh không có truy cập công khai và audit vẫn được ghi khi production không khả dụng. Log không chứa nội dung backup hay bí mật.
+**Acceptance:** test roles unauthorized to read/decrypt/export; verify zero public access and that audit logs still record when production is unavailable. Logs contain no backup contents or secrets.
 
-### BR-07 — Khóa và danh tính khẩn cấp có thể phục hồi
+### BR-07 — Recoverable Keys and Emergency Identities
 
-Mọi recovery set trong cửa sổ phải có đường giải mã và đường quản trị phục hồi được kiểm chứng, không phụ thuộc duy nhất vào danh tính/vùng production. Không hủy phiên bản khóa còn phụ thuộc hợp lệ.
+Every recovery set in the window must have a verified decryption path and recovery-admin path independent of production identities/region alone. Never destroy key versions with valid remaining dependencies.
 
-**Nghiệm thu:** restore bằng danh tính khẩn cấp được kiểm soát, từ bản mã hóa bằng phiên bản khóa cũ sau rotation và khi khóa production không dùng được. Thất bại lấy khóa phải được báo là không phục hồi được.
+**Acceptance:** restore using controlled emergency identities from copies encrypted under older key versions post-rotation and while production keys are unavailable. Key-retrieval failures must be reported as unrecoverable.
 
-### BR-08 — Xác minh tính toàn vẹn và lựa chọn điểm sạch
+### BR-08 — Integrity Verification and Clean-Point Selection
 
-Trước restore phải xác minh tính xác thực manifest, checksum và chuỗi log. Trước mở lại dịch vụ phải chạy bất biến dữ liệu và kiểm tra an toàn của kịch bản; S-02 phải có hồ sơ lý do tin cậy điểm sạch được người phụ trách sự cố chấp thuận.
+Before restore, verify manifest authenticity, checksums, and log chains. Before reopening service, run data invariants and scenario safety checks; S-02 requires a clean-point trust justification approved by the incident commander.
 
-**Nghiệm thu:** sửa một phần backup, cắt một đoạn log và đưa một bộ thuộc khoảng nghi bị xâm nhập vào danh sách ứng viên; hệ thống phải phát hiện/loại theo tiêu chí, không tự chuyển sang dùng dữ liệu nghi ngờ để kịp thời gian.
+**Acceptance:** corrupt a backup segment, drop a log segment, and inject a set from the suspected compromise window as a candidate; the system must detect/reject per criteria rather than picking suspect data to meet time.
 
-### BR-09 — Nhất quán liên thành phần và chống hai bên cùng ghi
+### BR-09 — Cross-Component Consistency and Split-Brain Prevention
 
-Database, object version, schema và cấu hình phải được phục hồi như một bộ tương thích. Trước mở ghi ở đích, phải chặn/fence bên nguồn cũ và chỉ định duy nhất môi trường có quyền nhận ghi.
+Database, object versions, schemas, and configs must restore as a compatible set. Before opening writes at the target, fence/block the old source and designate a single write-receiving environment.
 
-**Nghiệm thu:** đối chiếu toàn bộ tham chiếu tệp theo manifest, kiểm tra số lượng/checksum và thử nguồn cũ quay lại mạng. Nguồn cũ không được nhận ghi hoặc phát tác vụ tạo nhánh dữ liệu thứ hai.
+**Acceptance:** reconcile all file references against the manifest, check counts/checksums, and test the old source rejoining the network. The old source must neither accept writes nor emit jobs creating a second data branch.
 
-### BR-10 — Phục hồi từng tenant và trạng thái bảo mật hiện hành
+### BR-10 — Per-Tenant Recovery and Current Security State
 
-Yêu cầu chọn lọc phải được xác minh đúng tenant, đối tượng, thời điểm, mục đích và quyền yêu cầu. Restore vào staging cô lập rồi trích xuất/đối soát; không quay lùi database dùng chung và không làm sống lại dữ liệu bị chủ động loại trừ theo chính sách hiện hành.
+Selective requests must verify exact tenant, objects, point in time, purpose, and requester authority. Restore into isolated staging then extract/reconcile; never roll back a shared database and never revive data actively excluded under current policies.
 
-**Nghiệm thu:** phục hồi tenant A trong khi tenant B tiếp tục có thay đổi; B không mất dữ liệu, không nhìn thấy dữ liệu A. Tài khoản bị thu hồi quyền và đối tượng đã được đánh dấu không được tái xuất hiện không trở lại phục vụ.
+**Acceptance:** recover tenant A while tenant B continues mutating; B loses no data and sees none of A's data. Revoked accounts and non-reappearable objects do not return to service.
 
-### BR-11 — Xử lý tác vụ lặp sau restore
+### BR-11 — Handling Duplicate Jobs Post-Restore
 
-Trước mở worker, phải đối soát outbox, idempotency và tác dụng bên ngoài bằng định danh nghiệp vụ/sự kiện ổn định. Không giả định hàng đợi hoặc bảng chống lặp sau restore còn ghi nhớ đầy đủ tác vụ đã xảy ra ngoài hệ thống.
+Before enabling workers, reconcile outbox, idempotency, and external side effects using stable business/event IDs. Never assume restored queues or deduplication tables still remember all external actions performed prior to failure.
 
-**Nghiệm thu:** đưa vào fixture một thông báo/webhook đã thực hiện sau `t_c` nhưng trước sự cố; chạy worker sau restore trong chế độ kiểm soát và chứng minh không phát lại tác dụng đó ngoài ý muốn.
+**Acceptance:** seed fixture with a notification/webhook executed after `t_c` yet before the incident; run workers post-restore in controlled mode and prove no unintended replay of that side effect occurs.
 
-### BR-12 — Diễn tập, quan sát và quản lý thay đổi
+### BR-12 — Drills, Observability, and Change Management
 
-Mỗi tuần phải thử restore một mẫu dữ liệu có checksum và quan hệ nghiệp vụ; mỗi tháng phải thử một kịch bản mất phụ thuộc như mất khóa production hoặc mất quyền vùng A; mỗi quý phải thử S-01 với dung lượng đại diện toàn tuyến. Chọn thêm S-02/S-04 theo lịch có chủ sở hữu và thực hiện ít nhất mỗi quý trong tình huống này.
+Weekly, test restoring a data sample with checksums and business relations; monthly, test a dependency-loss scenario such as lost production keys or lost region A access; quarterly, test S-01 end-to-end at representative scale. Schedule S-02/S-04 with owners and run at least quarterly in this scenario.
 
-Thay đổi lớn về engine, schema, khóa, IAM, storage, ingress hoặc dung lượng cần đánh giá tác động và kiểm chứng đường phục hồi trước khi kết luận các mục tiêu cũ vẫn đạt.
+Major changes to engines, schemas, keys, IAM, storage, ingress, or volumes require impact assessment and re-verifying recovery paths before concluding old targets still hold.
 
-**Nghiệm thu:** hồ sơ diễn tập có phiên bản chính sách, dung lượng, timestamp, kết quả, chênh lệch và người xử lý. Một diễn tập thất bại tạo hành động khắc phục có hạn hoàn thành; không đổi ngưỡng để biến thất bại thành PASS.
+**Acceptance:** drill records list policy version, volume, timestamps, outcomes, variances, and remediators. A failed drill creates corrective actions with deadlines; never change thresholds to turn failure into PASS.
 
-## 8. Lập ngân sách RTO và kiểm tra tính khả thi
+## 8. Budgeting RTO and Checking Feasibility
 
-### 8.1. Ngân sách S-01
+### 8.1. S-01 Budget
 
-| Giai đoạn | Ngân sách tối đa | Điều kiện ra khỏi giai đoạn |
+| Phase | Max budget | Phase exit condition |
 | --- | --- | --- |
-| Phát hiện và thông báo | 15 phút | Xác định tác động cốt lõi, ghi `t0`, gọi đúng người trực |
-| Cô lập nguồn và quyết định phục hồi | 30 phút | Nguồn được fence; bộ ứng viên và người phê duyệt rõ ràng |
-| Dựng môi trường đích | 30 phút | Có mạng, danh tính, quota, storage, khóa và phần mềm tương thích |
-| Lấy/giải mã/restore/replay dữ liệu | 105 phút | Database và tệp theo recovery set đã sẵn sàng kiểm tra |
-| Kiểm chứng dữ liệu và an toàn | 45 phút | Đạt bất biến, quyền tenant, kiểm tra nghiệp vụ và tác vụ nền |
-| Chuyển lưu lượng và xác nhận thực tế | 15 phút | Luồng truy cập thực tế dùng được, ghi nhận `t_ready` |
-| **Tổng** | **240 phút** | **4 giờ** |
+| Detection and alerting | 15 minutes | Core impact identified, `t0` recorded, right on-call paged |
+| Source isolation and recovery decision | 30 minutes | Source fenced; candidate set and approver clear |
+| Target environment provisioning | 30 minutes | Network, identities, quotas, storage, keys, and compatible software ready |
+| Retrieve/decrypt/restore/replay data | 105 minutes | Database and files per recovery set ready for verification |
+| Data and security verification | 45 minutes | Invariants, tenant permissions, business checks, and background jobs pass |
+| Traffic cutover and live confirmation | 15 minutes | Real access paths usable; `t_ready` recorded |
+| **Total** | **240 minutes** | **4 hours** |
 
-Đây là ngân sách cho đường găng, không phải lý do cộng trùng tác vụ chạy song song. Những công việc song song phải có chủ sở hữu, điều kiện bắt đầu và phụ thuộc rõ ràng. Nếu một giai đoạn trễ, không được bỏ kiểm chứng để giữ tổng dưới 4 giờ.
+This is a critical-path budget, not permission to double-count parallel tasks. Parallel tasks need clear owners, start triggers, and dependencies. If one phase slips, never skip verification to keep the total under 4 hours.
 
-### 8.2. Tính sơ bộ thời gian chuyển dữ liệu
+### 8.2. Rough Data-Transfer Timing Estimate
 
-Với 200 GiB database và 800 GiB object, tổng dữ liệu cần dựng lại là 1000 GiB. Giả sử tốc độ hiệu dụng đầu cuối đã đo là 250 MiB/giây:
+With 200 GiB database and 800 GiB objects, total data to rebuild is 1000 GiB. Assume measured end-to-end effective throughput is 250 MiB/second:
 
 ```text
-thời gian chuyển/xử lý dữ liệu = 1000 * 1024 / 250
-                              = 4096 giây
-                              ≈ 68,3 phút
+data transfer/processing time = 1000 * 1024 / 250
+                              = 4096 seconds
+                              ≈ 68.3 minutes
 ```
 
-Nếu replay log mất thêm 30 phút thì riêng giai đoạn dữ liệu khoảng 98,3 phút, chỉ còn khoảng 6,7 phút trong ngân sách 105 phút. Cần diễn tập để xác nhận mức dự phòng có đủ trước biến thiên dung lượng và hiệu năng; không xem phép tính này là bằng chứng đạt.
+If log replay takes another 30 minutes, the data phase alone takes ~98.3 minutes, leaving only ~6.7 minutes inside the 105-minute budget. Drills are needed to confirm whether buffer suffices under volume and performance variance; never treat this calculation as passing evidence.
 
-250 MiB/giây ở đây là tốc độ hiệu dụng của toàn tuyến đọc–mạng–giải mã–giải nén–ghi với dữ liệu đại diện, không phải băng thông danh nghĩa của card mạng. Nếu chỉ đạt 100 MiB/giây, phần chuyển dữ liệu đã khoảng 170,7 phút trước replay, nên thiết kế ngân sách hiện tại không khả thi.
+250 MiB/second here is end-to-end effective speed across read–network–decrypt–decompress–write with representative data, not nominal NIC bandwidth. At only 100 MiB/second, data transfer alone takes ~170.7 minutes before replay, making the current budget infeasible.
 
-Các lựa chọn xử lý gồm tăng năng lực đích, song song có kiểm soát, thay định dạng/chu kỳ full để giảm replay hoặc thay kiến trúc phục hồi. Nếu vẫn không đạt, trình bày chi phí và tác động để chủ nghiệp vụ quyết định mục tiêu; không viết RTO 4 giờ chỉ vì đó là con số mong muốn.
+Options include raising target capacity, controlled parallelism, changing full-backup formats/cadence to shrink replay, or altering recovery architecture. If still unachievable, present costs and impacts for business owners to adjust targets; never write a 4-hour RTO merely because it is wished for.
 
-### 8.3. Dự toán dung lượng backup
+### 8.3. Backup Storage Estimation
 
-Ước lượng đơn giản cho một miền lưu bản sao, chưa tính nén/dedup:
+Simple estimate for one backup storage domain, excluding compression/dedup:
 
-| Thành phần | Giả định | Dung lượng ước lượng |
+| Component | Assumption | Estimated capacity |
 | --- | --- | --- |
-| Full database | 7 bản x 200 GiB | 1400 GiB |
-| Log giao dịch | 42 ngày x 8 GiB/ngày | 336 GiB |
-| Object còn cần phục hồi | 800 GiB nền + 42 ngày x 20 GiB thay đổi/ngày | 1640 GiB |
-| Manifest, cấu hình và phần phụ trợ | Giả định của bài tập | 24 GiB |
-| **Tổng cơ sở** | Chưa có dự phòng | **3400 GiB** |
-| **Cộng 30% dự phòng** | Tăng trưởng/biến động | **4420 GiB** |
+| Full database | 7 copies x 200 GiB | 1400 GiB |
+| Transaction logs | 42 days x 8 GiB/day | 336 GiB |
+| Recoverable objects | 800 GiB base + 42 days x 20 GiB changes/day | 1640 GiB |
+| Manifests, configs, and auxiliary parts | Exercise assumption | 24 GiB |
+| **Base total** | Before buffer | **3400 GiB** |
+| **Plus 30% buffer** | Growth/variance | **4420 GiB** |
 
-Bảy bản full chỉ là giả định lịch/cửa sổ; số thật có thể lớn hơn nếu phải giữ phụ thuộc, job chạy lại hoặc có vụ việc giữ dữ liệu riêng. Nếu hai miền backup đều giữ một bộ tương đương, tính dung lượng và chi phí của cả hai; không nhầm 4420 GiB là tổng cho mọi bản sao.
+Seven full copies is a schedule/window assumption; actual counts may be higher when holding dependencies, re-run jobs, or special holds. If two backup domains each hold equivalent sets, budget capacity and cost for both; do not mistake 4420 GiB for the total across all copies.
 
-Chi phí còn gồm đọc/khôi phục, egress, API storage, khóa, tài nguyên staging và diễn tập. Dung lượng lịch sử object phải đo theo tốc độ thay đổi/version thực tế, không chỉ nhìn số byte đang dùng ở production.
+Costs also include reads/restores, egress, storage APIs, keys, staging resources, and drills. Object history size must be measured by actual churn/version rates, not production's current used bytes alone.
 
-## 9. Runbook phục hồi: biến yêu cầu thành quyết định vận hành
+## 9. Recovery Runbook: Turning Requirements into Operational Decisions
 
-Runbook mô tả cách thực hiện; yêu cầu mô tả điều phải đạt. Một câu lệnh restore thành công chỉ chứng minh một bước runbook đã chạy, không tự chứng minh mọi yêu cầu đã đạt.
+Runbooks describe how to execute; requirements describe what must hold. A single restore command succeeding proves one runbook step ran, not that all requirements passed.
 
-| Bước | Công việc và người chịu trách nhiệm | Bằng chứng/điểm quyết định |
+| Step | Tasks and accountable roles | Evidence/decision point |
 | --- | --- | --- |
-| 1. Ghi nhận tác động | Người điều phối ghi `t0`, phạm vi tenant/chức năng, mốc cuối nhận ghi và kịch bản | Timeline từ hệ thống quan sát, không chỉ giờ mở ticket |
-| 2. Cô lập và bảo toàn | Đội ứng cứu chặn ghi/phát tác vụ từ nguồn, giữ dấu vết, thu hồi quyền bị nghi chiếm | Xác nhận fencing; danh mục chứng cứ được bảo vệ |
-| 3. Chọn recovery set | Vận hành và chủ dữ liệu đối chiếu manifest, độ mới, phụ thuộc, điểm sạch | Mã bộ, `t_c`, dữ liệu dự kiến mất, lý do tin cậy |
-| 4. Phê duyệt mục tiêu | Người có thẩm quyền xác nhận điểm phục hồi và ảnh hưởng nghiệp vụ | Phê duyệt gắn vụ việc; dùng đường khẩn cấp đã diễn tập |
-| 5. Dựng môi trường sạch | Đội nền tảng dựng mạng, khóa, danh tính và phần mềm tương thích | Không phụ thuộc vùng hỏng; egress tác dụng bên ngoài còn bị chặn |
-| 6. Restore và replay | Đội dữ liệu xác minh manifest, phục hồi database/object/config theo bộ | Log thực thi, checksum, vị trí replay cuối, lỗi/thử lại |
-| 7. Áp dụng trạng thái hiện hành | Đội bảo mật/chủ dữ liệu áp dụng thu hồi quyền, bí mật mới và danh mục không được tái xuất hiện | Không kích hoạt lại người dùng, session hoặc đối tượng đã bị loại trừ |
-| 8. Kiểm chứng | QA, chủ dữ liệu và bảo mật chạy tiêu chí mục 10 | Kết quả PASS/FAIL cho từng tiêu chí, không bỏ ca lỗi |
-| 9. Chuyển lưu lượng | Nền tảng xác nhận nguồn cũ bị fence, chuyển điểm truy cập, đo luồng thực tế | `t_ready` sau kiểm tra thực tế; RPO/RTO và chênh lệch |
-| 10. Mở tác vụ và hoàn tất | Đối soát async, mở dần worker/tìm kiếm/báo cáo, giám sát và xử lý dữ liệu mất | Danh mục tác vụ chưa chắc chắn, báo cáo tổn thất, việc khắc phục |
+| 1. Record impact | Coordinator records `t0`, affected tenants/functions, last write time, and scenario | Timeline from observability systems, not ticket open time alone |
+| 2. Isolate and preserve | Incident team blocks writes/job emission at source, preserves trails, revokes suspected compromised rights | Fencing confirmation; protected evidence catalog |
+| 3. Select recovery set | Operations and data owner inspect manifests, freshness, dependencies, clean point | Set ID, `t_c`, expected lost data, trust rationale |
+| 4. Approve target | Authorized approver confirms recovery point and business impact | Incident-linked approval; uses drilled emergency path |
+| 5. Stand up clean env | Platform team stands up network, keys, identities, and compatible software | Independent of broken region; external side-effect egress blocked |
+| 6. Restore and replay | Data team verifies manifests, restores DB/objects/configs per set | Execution logs, checksums, final replay position, errors/retries |
+| 7. Apply current state | Security/data owners apply permission revocations, new secrets, and non-reappearable list | No reactivation of excluded users, sessions, or objects |
+| 8. Verify | QA, data owners, and security run Section 10 criteria | PASS/FAIL per criterion, skipping no failing cases |
+| 9. Cut over traffic | Platform confirms old source fenced, switches endpoints, measures real traffic | `t_ready` after live verification; RPO/RTO and variances |
+| 10. Reopen jobs and wrap up | Reconcile async, gradually open workers/search/reports, monitor and handle lost data | List of uncertain jobs, loss report, remediation items |
 
-S-02 cần thêm điều tra phạm vi xâm nhập, xác nhận image/cấu hình sạch, xoay bí mật và lý do chọn dữ liệu không bị ảnh hưởng. Nếu bằng chứng không đủ, người phụ trách an toàn có quyền giữ dịch vụ đóng; hồ sơ báo không đạt thời gian thay vì bỏ bước an toàn.
+S-02 requires added compromise-scope investigation, clean image/config confirmation, secret rotation, and rationale for selecting unimpacted data. If evidence is insufficient, security owners hold authority to keep the service closed; report missed timing rather than skipping safety steps.
 
-Khi một bộ backup hỏng, chỉ chuyển sang bộ dự phòng sau khi xác minh phụ thuộc và tính lại khoảng mất dữ liệu. Thời gian thử bộ lỗi vẫn thuộc thời gian phục hồi thực tế.
+When a backup set fails, switch to a fallback set only after verifying dependencies and recalculating data loss. Time spent trying the failed set remains part of actual recovery time.
 
-Nếu môi trường đích không qua kiểm chứng, giữ trạng thái cô lập hoặc quay về một trạng thái phục vụ được phép theo kế hoạch; không mở ghi đồng thời tại cả nguồn lẫn đích. Kế hoạch quay lại cần có quyết định về dữ liệu mới phát sinh ở đích, không chỉ thao tác đổi DNS.
+If the target environment fails verification, keep it isolated or return to an approved serving state per plan; never open concurrent writes at both source and target. Rollback plans require decisions on new data written at the target, not merely flipping DNS.
 
-## 10. Tiêu chí chấp nhận trước khi mở dịch vụ
+## 10. Acceptance Criteria Before Reopening Service
 
-### 10.1. Toàn vẹn và tính đầy đủ
+### 10.1. Integrity and Completeness
 
-- Database mở được, schema khớp ứng dụng và replay dừng đúng điểm đã chọn, không có đoạn log bị bỏ qua không giải thích được.
-- Bộ dữ liệu ứng dụng không có tham chiếu tệp bắt buộc bị thiếu; manifest object/version được đối chiếu với kho đích.
-- Kiểm tra số lượng theo tenant, khóa ngoại và các bất biến nghiệp vụ đã định nghĩa. So sánh với watermark/checksum đáng tin ở cùng điểm, không so nhầm số lượng hiện tại của nguồn với database đã quay về quá khứ.
-- Tất cả thành phần của recovery set vượt kiểm tra checksum/xác thực; việc lấy mẫu dữ liệu nghiệp vụ bổ sung cho đối chiếu này, không thay thế nó.
-- Các sequence đã được xác nhận trước `t_c` trong fixture không bị thiếu. Những thay đổi sau `t_c` được liệt kê là còn, mất hoặc chưa xác định; không tự coi mọi thứ sau mốc đó đều đã mất nếu thực tế vẫn phục hồi được.
+- Database opens, schema matches application, and replay stops at the exact chosen point with no unexplained skipped log segments.
+- Application dataset has zero missing mandatory file references; object/version manifests reconcile against target store.
+- Check per-tenant counts, foreign keys, and defined business invariants. Compare against trustworthy watermarks/checksums at the same point; never wrongly compare live source counts against a rolled-back database.
+- All recovery set components pass checksum/authenticity checks; business data sampling supplements this check without replacing it.
+- Sequenced transactions confirmed prior to `t_c` in fixtures are intact. Changes after `t_c` are listed as present, lost, or indeterminate; do not assume everything past that mark was lost if actually recoverable.
 
-### 10.2. Xác thực, phân quyền và dữ liệu không được tái xuất hiện
+### 10.2. Authentication, Authorization, and Non-Reappearing Data
 
-Người dùng tenant A không đọc hoặc sửa được dữ liệu tenant B. Quyền quản trị, quyền chia sẻ tệp và các trạng thái thu hồi phải đáp ứng chính sách hiện hành.
+Tenant A users cannot read or alter tenant B data. Admin permissions, file-sharing rights, and revocation states must satisfy current policy.
 
-Để không làm sống lại đối tượng đã bị loại trừ sau điểm backup, tình huống dùng một sổ quyết định hiện hành lưu trong miền bảo vệ độc lập: định danh tenant/đối tượng, quyết định thu hồi/xóa hoặc cấm phục vụ lại, thời điểm có hiệu lực, người phê duyệt và phiên bản tăng dần. Sổ không chứa nguyên nội dung dữ liệu đã xóa và phải được bảo vệ/đối soát như một phụ thuộc phục hồi riêng.
+To prevent reviving objects excluded after the backup point, the scenario uses a current-decisions ledger stored in an independently protected domain: tenant/object ID, revocation/deletion/do-not-re-serve decision, effective timestamp, approver, and monotonically increasing version. The ledger contains no full deleted contents and must be protected/reconciled as a dedicated recovery dependency.
 
-Trước mở dịch vụ, áp dụng những quyết định còn hiệu lực từ sổ lên dữ liệu cũ vừa restore. Nếu không lấy được nguồn quyết định đáng tin, không mặc định mọi quyền/đối tượng cũ được phép trở lại; giữ phạm vi bị ảnh hưởng đóng và yêu cầu đối soát được phê duyệt.
+Before reopening service, apply active ledger decisions onto restored old data. If the trusted decision source is unreachable, do not assume all old permissions/objects may return; keep affected scope closed and require approved reconciliation.
 
-Backup giữ dữ liệu lịch sử phục vụ mục đích đã xác định, không đồng nghĩa được phục vụ lại mọi dữ liệu đó. Chính sách vòng đời phải nêu cách xử lý bản backup khi hết retention, quyền truy cập khi còn giữ và việc kiểm tra lại sau restore; đây là yêu cầu sản phẩm của tình huống, không phải một kết luận về tuân thủ pháp luật cụ thể.
+Backups retain historical data for defined purposes, which does not mean re-serving all that data. Lifecycle policies must state how backups are handled at retention end, read rights while retained, and post-restore re-checks; this is a scenario product requirement, not a specific legal-compliance conclusion.
 
-### 10.3. Nghiệp vụ và khả năng phục vụ
+### 10.3. Business Functionality and Availability
 
-Kiểm thử qua đường truy cập mà người dùng thực tế sẽ dùng: đăng nhập, đọc/tạo/cập nhật công việc, bình luận và lấy tệp đúng quyền. Kiểm tra cả đường ghi và đọc lại sau commit.
+Test across real user access paths: login, read/create/update tasks, comments, and authorized file retrieval. Test both write paths and read-after-commit.
 
-Bài tập chốt tải nghiệm thu cốt lõi 50 request/giây, tỷ lệ đọc/ghi 80/20, duy trì 10 phút sau chuyển lưu lượng. Lỗi kỹ thuật dưới 1%, p95 API đọc không quá 800 ms và p95 API ghi không quá 1500 ms với fixture đại diện; các kiểm thử cố ý từ chối quyền không được tính vào lỗi kỹ thuật. Tệp được kiểm tra riêng về nội dung và quyền, không gộp thời gian tải tệp lớn vào ngưỡng API JSON.
+The exercise sets core acceptance load at 50 requests/second, 80/20 read/write ratio, sustained 10 minutes post traffic cutover. Technical errors under 1%, p95 read API <= 800 ms, and p95 write API <= 1500 ms with representative fixtures; intentional permission denials do not count as technical errors. Files are tested separately for content and permissions rather than mixing large file transfers into JSON API thresholds.
 
-Những ngưỡng này là giả định của bài; bản thiết kế thực phải lấy từ tải nghiệp vụ và SLO hiện hành. Mười phút kiểm tra sau chuyển lưu lượng nằm trong ngân sách 15 phút của bước cuối, và `t_ready` được chốt sau khi đạt kiểm tra, không phải ngay lúc đổi tuyến.
+These thresholds are exercise assumptions; real designs draw from current business load and SLOs. The 10-minute post-cutover verification sits within the final phase's 15-minute budget, and `t_ready` locks after passing checks—not right at routing switch.
 
-Tìm kiếm, báo cáo và thông báo có mục tiêu trở lại đầy đủ trong 24 giờ từ `t0` của S-01. Việc cho chúng phục hồi sau không cho phép trì hoãn đăng nhập, phân quyền hoặc tệp vốn thuộc tầng cốt lõi. Nếu tác vụ async chưa thể đối soát trong 24 giờ, báo vi phạm mục tiêu tương ứng.
+Search, reports, and notifications target full return within 24 hours from S-01's `t0`. Allowing them to recover later does not permit delaying login, authorization, or files in the core tier. If async jobs cannot reconcile within 24 hours, report a violation of that target.
 
-### 10.4. Tác dụng bên ngoài và idempotency
+### 10.4. External Side Effects and Idempotency
 
-Một bảng `processed_events` được restore về quá khứ có thể quên rằng email/webhook đã gửi. Sao lưu bảng này cùng database không tự giải quyết việc bên ngoài đã nhận tác dụng sau `t_c`.
+A `processed_events` table restored to the past can forget an email/webhook already sent. Backing up that table with the database does not solve external systems having received effects after `t_c`.
 
-Các phương án có thể kết hợp:
+Options can combine:
 
-- Dùng định danh sự kiện/nghiệp vụ ổn định và bên nhận có hợp đồng chống lặp còn hiệu lực sau sự cố.
-- Đối soát với sổ kết quả nằm ngoài miền quay lùi hoặc với nguồn bên nhận đáng tin.
-- Đưa sự kiện có trạng thái không chắc chắn vào danh sách chờ xác nhận, giữ worker tương ứng tắt và xử lý theo quy trình nghiệp vụ.
+- Use stable event/business IDs with receivers honoring deduplication contracts surviving incidents.
+- Reconcile against an outcome ledger outside the rollback domain or trustworthy receiver sources.
+- Place uncertain-status events in a confirmation queue, keep matching workers off, and handle via business procedures.
 
-Nếu không chứng minh được trạng thái đã thực hiện, không tự gửi lại mọi sự kiện còn trong outbox. Đồng thời, không xóa toàn bộ outbox để tránh trùng vì sẽ làm mất tác vụ chưa thực hiện. Báo rõ tập đã gửi, chưa gửi và chưa xác định, cùng quyết định cho từng tập.
+If execution cannot be proven, do not automatically resend all remaining outbox events. Likewise, do not wipe the entire outbox to avoid duplicates as that loses unexecuted jobs. Explicitly report sent, unsent, and indeterminate sets along with decisions for each.
 
-Đối với request được client retry, dữ liệu idempotency cũng có thể bị lùi. Khả năng trả kết quả cũ phải được đánh giá cùng các định danh nghiệp vụ và cơ chế đối soát; không hứa chống lặp xuyên sự cố chỉ vì API bình thường có header idempotency.
+For client-retried requests, idempotency data may also roll back. Returning old results must be evaluated alongside business IDs and reconciliation mechanisms; never promise cross-incident deduplication solely because normal APIs accept an idempotency header.
 
-## 11. Quan sát, cảnh báo và hồ sơ bằng chứng
+## 11. Observability, Alerts, and Evidence Records
 
-### 11.1. Những đại lượng cần theo dõi
+### 11.1. Metrics Requiring Tracking
 
-| Đại lượng | Ý nghĩa | Phản ứng cần có |
+| Metric | Meaning | Required response |
 | --- | --- | --- |
-| Tuổi điểm phục hồi nhất quán | Thời điểm hiện tại trừ `t_c` của bộ có thể dùng | Đánh giá mỗi phút; vượt 10 phút cảnh báo, vượt 15 phút báo vi phạm S-01 |
-| Khoảng trống log/phụ thuộc | Có đủ chuỗi để tới điểm đã cam kết không | Hạ trạng thái bộ bị ảnh hưởng, không quảng bá điểm sai |
-| Độ mới bản sao ngoài vùng | Phần dữ liệu đã tới miền backup độc lập | Cảnh báo khi luồng sao chép chậm dù backup nội vùng vẫn xanh |
-| Khả năng giải mã | Khóa/phiên bản/quyền còn dùng được qua đường phục hồi | Cảnh báo lỗi trước khi cần restore thật |
-| Thời gian restore đã đo | Tổng và từng giai đoạn theo dung lượng | So với ngân sách; dự báo tác động tăng trưởng |
-| Thử truy cập/xóa trái phép | Hành vi ngoài vai trò cho phép | Ghi audit độc lập và chuyển xử lý an toàn |
-| Dung lượng và thành phần sắp hết hạn | Nguy cơ hết chỗ hoặc mất phụ thuộc đầu cửa sổ | Chặn dọn sai, bổ sung năng lực hoặc xử lý lệch chính sách |
-| Tuổi lần diễn tập thành công | Bằng chứng còn phù hợp với triển khai hiện tại không | Nhắc chủ sở hữu và ghi nhận quá hạn |
+| Consistent recovery point age | Current time minus `t_c` of usable set | Evaluate every minute; alert past 10 min, signal S-01 breach past 15 min |
+| Log/dependency gaps | Complete chain exists to committed point | Downgrade affected set status; never advertise faulty point |
+| Off-region copy freshness | Data safely arrived in independent backup domain | Alert when replication lags even if local region backup stays green |
+| Decryption capability | Keys/versions/permissions usable via recovery path | Alert failures before an actual restore is needed |
+| Measured restore duration | Total and per-phase against dataset volume | Compare against budget; forecast growth impacts |
+| Unauthorized access/delete attempts | Activity outside allowed roles | Record independent audit and escalate security handling |
+| Capacity and expiring components | Risk of exhaustion or losing window-start dependencies | Block improper cleanup, add capacity, or handle policy drift |
+| Age of last successful drill | Whether evidence still matches current deployment | Remind owner and log overdue status |
 
-Khi nguồn đang có ghi, độ mới phải phản ánh các commit/object đã được xác nhận. Khi nguồn không thay đổi, cơ chế heartbeat/checkpoint đáng tin có thể chứng minh bộ phục hồi đã bao phủ tới mốc gần hiện tại; không sửa timestamp của một bản backup cũ để tạo cảm giác dữ liệu đang mới.
+While the source receives writes, freshness must reflect confirmed commits/objects. When the source is idle, reliable heartbeat/checkpoint mechanisms can prove the recovery set covers near-current time; never alter an old backup's timestamp to make data look fresh.
 
-Cảnh báo phải đi tới người có khả năng hành động và có đường dự phòng khi production mất. Việc cảnh báo xuất hiện trong dashboard nằm cùng vùng bị hỏng chưa đủ cho kịch bản mất vùng.
+Alerts must reach people empowered to act and have fallback paths when production fails. An alert appearing on a dashboard inside the broken region does not suffice for region-loss scenarios.
 
-### 11.2. Hồ sơ của một lần diễn tập
+### 11.2. Record of a Drill
 
 ```yaml
 exercise_id: DR-2026-Q4-01
@@ -455,108 +455,108 @@ rpo_result: PASS
 rto_result: PASS
 ```
 
-Đây là ví dụ cấu trúc bằng chứng, không phải kết quả một cuộc diễn tập đã được thực hiện. Các giá trị phải được lấy từ log/timeline thật, kèm dung lượng, tốc độ, phiên bản triển khai và vị trí bằng chứng kiểm tra.
+This is an example evidence structure, not results from an executed drill. Values must come from real logs/timelines alongside volume, throughput, deployment versions, and inspection evidence locations.
 
-Không lưu nội dung công việc, tài liệu, khóa hay token trong báo cáo kỹ thuật. Dùng mã định danh tham chiếu và kho bằng chứng có kiểm soát quyền. Audit cần ghi được ai đã chọn bộ, ai phê duyệt, ai đọc/giải mã, môi trường đích và kết quả dọn môi trường tạm.
+Never store task contents, documents, keys, or tokens in technical reports. Use reference IDs and access-controlled evidence stores. Audit must capture who picked the set, approved, read/decrypted, target environment, and staging cleanup outcomes.
 
-## 12. Bộ ca kiểm thử nghiệm thu
+## 12. Acceptance Test Suite
 
-Fixture cần có ít nhất hai tenant, thay đổi có sequence mỗi phút, tệp có version/checksum, tài khoản đã thu hồi, đối tượng không được phục vụ lại và tác vụ có kết quả ngoài hệ thống. Đồng hồ các nguồn bằng chứng phải được đồng bộ đủ cho độ chính xác phép đo; dùng UTC trong timeline và ghi sai số nếu có.
+Fixtures need at least two tenants, per-minute sequenced mutations, versioned/checksummed files, revoked accounts, non-re-servable objects, and jobs with external outcomes. Clocks across evidence sources must be synchronized accurately enough for measurements; use UTC in timelines and note any skew.
 
-Dùng môi trường diễn tập được phê duyệt, không phá dữ liệu production để tạo bằng chứng. Những phép thử quyền xóa/khóa cần thực hiện trên tài nguyên thử có cùng cơ chế kiểm soát, không tắt bất biến để dọn cho nhanh.
+Use approved drill environments rather than destroying production data to generate evidence. Delete/lock-permission tests must run on test resources sharing identical control mechanisms—never disable immutability just to clean up faster.
 
-| Mã | Kịch bản thử | Kỳ vọng/bằng chứng | Yêu cầu |
+| ID | Test scenario | Expectation/evidence | Requirement |
 | --- | --- | --- | --- |
-| T-01 | Mất quyền/kết nối hoàn toàn tới vùng A | Phục hồi từ miền B và đường khóa độc lập; RPO <= 15 phút, RTO cốt lõi <= 240 phút | BR-01 đến BR-04, BR-07 |
-| T-02 | Ngắt đồng bộ log/object trong khi nguồn tiếp tục ghi | Cảnh báo đúng độ trễ; không công bố điểm mới hơn phần đầy đủ | BR-01, BR-02 |
-| T-03 | Backup job xanh nhưng thiếu một đoạn log | Recovery set bị đánh dấu không dùng được tới điểm yêu cầu | BR-01, BR-08 |
-| T-04 | Database mới hơn object; xóa một object version cần thiết ở bản thử | Phát hiện tham chiếu thiếu; không PASS tầng cốt lõi | BR-01, BR-09 |
-| T-05 | Role production thử xóa/sửa/rút ngắn retention | Bị từ chối, bản đã cam kết vẫn dùng được, audit ghi độc lập | BR-04, BR-05 |
-| T-06 | Role vận hành backup thường nhật thử phá bản đang khóa | Không vượt cơ chế bất biến bằng quyền thường nhật | BR-05, BR-06 |
-| T-07 | Role không được phép đọc/giải mã/xuất | Bị từ chối và có bằng chứng quyền tối thiểu | BR-06 |
-| T-08 | Production mất dịch vụ khóa/danh tính | Đường khẩn cấp đã phê duyệt vẫn restore được | BR-07 |
-| T-09 | Rotate khóa, restore bộ dùng phiên bản cũ | Giải mã được; kiểm tra phụ thuộc ngăn hủy khóa đang cần | BR-07 |
-| T-10 | Sửa byte backup hoặc manifest ở bộ thử | Phát hiện sai checksum/xác thực; không mở dịch vụ từ bộ đó | BR-08 |
-| T-11 | S-02 với bản mới nằm trong khoảng nghi xâm nhập | Chọn điểm sạch có bằng chứng; đo lại mất dữ liệu/RTO và kiểm tra bí mật mới | BR-03, BR-08 |
-| T-12 | Không tìm được điểm sạch trong 24 giờ của S-02 | Báo không đạt/ngoài giả định, không dùng bản nghi ngờ để đạt thời gian | BR-03, BR-08 |
-| T-13 | Lỗi âm thầm từ nhiều ngày trước mới được phát hiện | Báo timeline và tổn thất thực, không lấy RPO mất vùng làm bằng chứng | BR-02, BR-08 |
-| T-14 | Khôi phục sát đầu cửa sổ 35 ngày | Còn đủ full/log/object/key; job dọn không cắt chuỗi cần thiết | BR-01, BR-05 |
-| T-15 | Nguồn cũ quay lại sau chuyển vùng | Nguồn vẫn bị fence, chỉ một nơi nhận ghi/phát tác vụ | BR-09 |
-| T-16 | Restore tenant A trong khi B tiếp tục ghi | A được đối soát; B không quay lùi và không lộ dữ liệu | BR-10 |
-| T-17 | Restore điểm trước thu hồi quyền/quyết định loại trừ dữ liệu | Áp dụng sổ hiện hành; không tái kích hoạt quyền/đối tượng bị cấm | BR-06, BR-10 |
-| T-18 | Outbox chứa tác vụ đã gửi bên ngoài sau `t_c` | Đối soát/chống lặp; trạng thái chưa chắc chắn không tự phát lại | BR-11 |
-| T-19 | Client retry request có idempotency record bị mất sau restore | Xử lý theo định danh/đối soát đã đặc tả; không tuyên bố chống lặp khi thiếu bằng chứng | BR-11 |
-| T-20 | Dung lượng tăng hoặc throughput giảm còn 100 MiB/giây | Báo nguy cơ/không đạt ngân sách; có hành động thiết kế rõ ràng | BR-03, BR-12 |
-| T-21 | Database đã lên nhưng đăng nhập, tệp hoặc quyền tenant còn lỗi | Chưa chốt `t_ready`, kết quả phục hồi cốt lõi FAIL | BR-03, BR-09, BR-10 |
-| T-22 | Lần restore đầu thất bại rồi chọn bộ dự phòng | Tổng thời gian tính cả lần lỗi, tính lại RPO theo bộ cuối | BR-03, BR-08 |
-| T-23 | Thay engine/schema/IAM hoặc chính sách khóa | Đánh giá và thử lại đường phục hồi liên quan, phiên bản bằng chứng khớp triển khai | BR-07, BR-12 |
-| T-24 | Kết thúc diễn tập, hết quyền tạm và dọn staging | Thu hồi quyền, không còn dữ liệu thử ngoài chính sách, audit vẫn được giữ | BR-06, BR-12 |
+| T-01 | Complete loss of permissions/connectivity to region A | Recover from domain B and independent key path; RPO <= 15 min, core RTO <= 240 min | BR-01 through BR-04, BR-07 |
+| T-02 | Sever log/object sync while source continues writing | Alert within lag bound; never advertise point newer than complete set | BR-01, BR-02 |
+| T-03 | Backup job green yet missing a log segment | Recovery set marked unusable up to requested point | BR-01, BR-08 |
+| T-04 | Database newer than objects; delete a needed object version in test set | Missing reference detected; core tier cannot PASS | BR-01, BR-09 |
+| T-05 | Production role tries deleting/editing/shortening retention | Denied; committed set stays usable; audit recorded independently | BR-04, BR-05 |
+| T-06 | Routine backup-ops role tries breaking locked copy | Cannot bypass immutability with routine rights | BR-05, BR-06 |
+| T-07 | Role unauthorized to read/decrypt/export | Denied with least-privilege evidence | BR-06 |
+| T-08 | Production loses key/identity services | Approved emergency path still restores | BR-07 |
+| T-09 | Rotate keys, restore set using old version | Decrypts cleanly; dependency checks block destroying needed key | BR-07 |
+| T-10 | Alter backup bytes or manifest in test set | Checksum/authenticity mismatch detected; service not opened from it | BR-08 |
+| T-11 | S-02 where newest copy lies inside suspected compromise window | Pick clean point with evidence; re-measure loss/RTO and verify new secrets | BR-03, BR-08 |
+| T-12 | No clean point found within 24 hours in S-02 | Report failure/out-of-assumption; never use suspect copy to meet time | BR-03, BR-08 |
+| T-13 | Silent corruption from days earlier newly discovered | Report real timeline and loss; do not cite region-loss RPO as evidence | BR-02, BR-08 |
+| T-14 | Restore right near start of 35-day window | Complete full/logs/objects/keys present; cleanup did not break chain | BR-01, BR-05 |
+| T-15 | Old source rejoins after region failover | Source remains fenced; only one side accepts writes/emits jobs | BR-09 |
+| T-16 | Restore tenant A while B continues writing | A reconciled; B neither rolls back nor leaks data | BR-10 |
+| T-17 | Restore point prior to permission revocation/data exclusion decision | Current ledger enforced; banned rights/objects never reactivate | BR-06, BR-10 |
+| T-18 | Outbox contains job already sent externally after `t_c` | Reconciled/deduplicated; uncertain status not auto-replayed | BR-11 |
+| T-19 | Client retries request whose idempotency record was lost post-restore | Handled per specified IDs/reconciliation; never claim dedup without basis | BR-11 |
+| T-20 | Volume grows or throughput drops to 100 MiB/s | Flags risk/missed budget with explicit design actions | BR-03, BR-12 |
+| T-21 | Database up yet login, files, or tenant permissions fail | `t_ready` not marked; core recovery result FAIL | BR-03, BR-09, BR-10 |
+| T-22 | First restore fails then fallback set selected | Total time includes failed run; RPO recalculated on final set | BR-03, BR-08 |
+| T-23 | Engine/schema/IAM or key-policy change | Impact assessed and related recovery paths re-tested; evidence matches deployment | BR-07, BR-12 |
+| T-24 | Drill ends, temp rights expire, staging cleaned up | Rights revoked, no leftover test data out of policy, audit retained | BR-06, BR-12 |
 
-Với mỗi ca, ghi rõ PASS/FAIL của mục tiêu dữ liệu, thời gian và an toàn riêng biệt. Một cuộc thử có thể restore dữ liệu đúng nhưng không đạt RTO, hoặc đạt thời gian nhưng sai phân quyền; không gộp thành một nhãn “restore thành công”.
+For each case, record PASS/FAIL separately for data, timing, and security goals. A test may restore data accurately yet miss RTO, or meet timing yet break authorization; never collapse into a single "restore succeeded" label.
 
-Bổ sung thử thiếu người phê duyệt, quota đích không đủ, cảnh báo production không tới được người trực và worker bị mở trước đối soát. Đó là các lỗi đường phục hồi cần đưa vào kế hoạch, không chỉ là lỗi công cụ backup.
+Also test missing approvers, insufficient target quotas, production alerts failing to reach on-call, and workers starting before reconciliation. Those are recovery-path failures to include in plans, not merely backup-tool bugs.
 
-## 13. Ma trận truy vết rủi ro–yêu cầu–bằng chứng
+## 13. Risk–Requirement–Evidence Traceability Matrix
 
-| Rủi ro | Yêu cầu chính | Quyết định thiết kế | Bằng chứng |
+| Risk | Primary requirements | Design decisions | Evidence |
 | --- | --- | --- | --- |
-| R-01 | BR-01, BR-03, BR-04 | Recovery set ngoài vùng, hạ tầng đích dựng lại được | T-01 và timeline toàn tuyến |
-| R-02 | BR-04, BR-05 | Miền quyền độc lập, lưu bất biến | T-05, T-06 và log bị từ chối |
-| R-03 | BR-06 | Mã hóa, quyền tạm, staging cô lập | T-07, T-24 và audit |
-| R-04 | BR-07 | Khóa/phiên bản/danh tính khẩn cấp không chỉ ở production | T-08, T-09 |
-| R-05 | BR-08 | Xác thực manifest, kiểm tra chuỗi log, điểm sạch | T-03, T-10 đến T-13 |
-| R-06 | BR-01, BR-09 | Manifest liên thành phần và version object | T-04, T-14 |
-| R-07 | BR-03, BR-12 | Ngân sách đường găng, dung lượng và throughput thực đo | T-01, T-20 đến T-22 |
-| R-08 | BR-11 | Đối soát tác dụng ngoài, giữ trạng thái chưa chắc chắn | T-18, T-19 |
-| R-09 | BR-08, BR-10 | Môi trường sạch, quyền/loại trừ hiện hành | T-11, T-17 |
-| R-10 | BR-06, BR-10 | Xác minh yêu cầu, phê duyệt, giới hạn xuất dữ liệu | T-07, T-16, T-24 |
-| R-11 | BR-02, BR-12 | Giám sát `t_c`, diễn tập và rà thay đổi | T-02, T-03, T-23 |
+| R-01 | BR-01, BR-03, BR-04 | Off-region recovery set, rebuildable target infra | T-01 and end-to-end timeline |
+| R-02 | BR-04, BR-05 | Independent admin domain, immutable storage | T-05, T-06, and denial logs |
+| R-03 | BR-06 | Encryption, temporary rights, isolated staging | T-07, T-24, and audit |
+| R-04 | BR-07 | Keys/versions/emergency identities not solely in production | T-08, T-09 |
+| R-05 | BR-08 | Manifest authenticity, log-chain checks, clean point | T-03, T-10 through T-13 |
+| R-06 | BR-01, BR-09 | Cross-component manifests and object versions | T-04, T-14 |
+| R-07 | BR-03, BR-12 | Critical-path budget, measured volume and throughput | T-01, T-20 through T-22 |
+| R-08 | BR-11 | External-effect reconciliation, holding uncertain states | T-18, T-19 |
+| R-09 | BR-08, BR-10 | Clean environment, current permissions/exclusions | T-11, T-17 |
+| R-10 | BR-06, BR-10 | Request verification, approvals, data-export limits | T-07, T-16, T-24 |
+| R-11 | BR-02, BR-12 | `t_c` monitoring, drills, and change review | T-02, T-03, T-23 |
 
-Mỗi bằng chứng phải ghi phiên bản chính sách, bản triển khai, recovery set, phạm vi dữ liệu và ngày thử. Bằng chứng phục hồi bộ mẫu nhỏ không tự chứng minh thời gian phục hồi bộ 1000 GiB; cần nêu giới hạn của kết luận.
+Every piece of evidence records policy version, deployment build, recovery set, data scope, and test date. Evidence restoring a small sample set does not prove restore time for 1000 GiB; state conclusion limits explicitly.
 
-## 14. Nhiệm vụ học viên và sản phẩm cần nộp
+## 14. Learner Tasks and Deliverables
 
-### Nhiệm vụ A — Viết chính sách phục hồi
+### Task A — Write the Recovery Policy
 
-Soạn `BRP-TASK-1.0` với phạm vi dữ liệu, kịch bản, giả định, RPO/RTO, cửa sổ phục hồi, retention, mã hóa, quyền và tiêu chí mở dịch vụ. Giữ rõ khác biệt giữa yêu cầu kết quả và lịch/công cụ thực hiện.
+Draft `BRP-TASK-1.0` with data scope, scenarios, assumptions, RPO/RTO, recovery window, retention, encryption, permissions, and reopening criteria. Keep result requirements clearly separated from execution schedules/tools.
 
-Chủ nghiệp vụ xác nhận mức mất dữ liệu/chức năng được phép trì hoãn; bảo mật xác nhận mô hình đe dọa và điều kiện sạch; nền tảng/dữ liệu chịu trách nhiệm khả năng thực hiện; QA kiểm tra bằng chứng; người điều phối sự cố chịu trách nhiệm timeline và quyết định chuyển trạng thái.
+Business owners confirm acceptable data loss and deferrable functions; security confirms threat models and clean-point conditions; platform/data owns feasibility; QA checks evidence; incident commander owns timelines and state transitions.
 
-### Nhiệm vụ B — Vẽ kiến trúc và đồ thị phụ thuộc
+### Task B — Draw Architecture and Dependency Graph
 
-Chỉ ra tài khoản, vùng, role, khóa, kho manifest, đường backup, đường restore và nguồn quyết định hiện hành. Với mỗi phụ thuộc, trả lời: nếu nó mất cùng production, phục hồi bằng cách nào?
+Identify accounts, regions, roles, keys, manifest stores, backup paths, restore paths, and current-decisions sources. For every dependency, answer: if lost alongside production, how is it recovered?
 
-Mô tả cách xác định `t_c` của cả database và tệp, cách bảo vệ đầu cửa sổ 35 ngày và cách chứng minh nguồn cũ không nhận ghi trở lại.
+Describe how `t_c` is determined for both database and files, how the start of the 35-day window is protected, and how the old source is proven blocked from accepting writes again.
 
-### Nhiệm vụ C — Tính ngân sách và bảo vệ tính khả thi
+### Task C — Budget Timing and Defend Feasibility
 
-Lập ngân sách 4 giờ S-01, tính thời gian theo dung lượng/tốc độ hiệu dụng và thêm replay/xác minh. Lập dự toán retention cho các miền lưu, ghi giả định về tốc độ thay đổi và dự phòng.
+Build the 4-hour S-01 budget, calculate times from volume/effective throughput, and add replay/verification. Estimate retention across storage domains, noting churn assumptions and buffers.
 
-Phân tích biến thể khi dung lượng gấp đôi hoặc tốc độ đích chỉ đạt 100 MiB/giây. Đề xuất thay đổi kiến trúc/năng lực hoặc một mục tiêu mới có người chịu trách nhiệm chấp nhận; không bỏ các kiểm tra an toàn ra khỏi phép tính.
+Analyze variants when volume doubles or target throughput hits only 100 MiB/second. Propose architectural/capacity changes or a new owner-accepted target; never drop security checks from the math.
 
-### Nhiệm vụ D — Lập runbook và kế hoạch diễn tập
+### Task D — Write Runbook and Drill Plan
 
-Viết runbook có điều kiện bắt đầu/kết thúc, người thực hiện/phê duyệt, điểm dừng an toàn và bằng chứng. Chọn đủ ca trong mục 12 để phủ mọi yêu cầu; thêm fixture cho dữ liệu bị loại trừ và tác vụ bên ngoài.
+Write a runbook with start/end triggers, executors/approvers, safe stop points, and evidence. Pick enough cases from Section 12 to cover all requirements; add fixtures for excluded data and external jobs.
 
-Nộp một mẫu báo cáo PASS và một mẫu FAIL. Mẫu FAIL phải chỉ rõ mục tiêu nào không đạt, dữ liệu có thể mất, biện pháp hạn chế và việc khắc phục có chủ sở hữu/hạn hoàn thành.
+Submit one PASS report sample and one FAIL report sample. The FAIL sample must identify unmet goals, potential data loss, mitigations, and owned/deadlined remediation items.
 
-### Nhiệm vụ E — Xử lý một quyết định khó
+### Task E — Handle a Tough Decision
 
-Điểm sạch gần nhất của S-02 là 30 giờ trước, nhưng mục tiêu mất dữ liệu là 24 giờ. Một bản mới hơn bị nghi chứa thay đổi của kẻ tấn công. Trình bày các lựa chọn, bằng chứng cần thêm, khả năng tái nhập dữ liệu hợp lệ và ai có quyền chấp nhận tác động.
+The latest clean point in S-02 is 30 hours old, yet the data-loss target is 24 hours. A newer copy is suspected of containing attacker modifications. Present options, needed additional evidence, feasibility of re-ingesting valid data, and who holds authority to accept impacts.
 
-Câu trả lời đạt phải thừa nhận mục tiêu hiện tại chưa được bảo đảm; không tự chọn bản mới chỉ vì timestamp gần hơn, cũng không khẳng định có thể tái dựng toàn bộ dữ liệu khi chưa có nguồn đáng tin.
+A strong answer admits the current target is unachievable under the facts; neither picks the newer copy merely for its closer timestamp nor claims full data reconstruction without trustworthy sources.
 
-## 15. Tiêu chí đánh giá và điều kiện hoàn thành
+## 15. Evaluation Criteria and Completion Conditions
 
-| Tiêu chí | Điểm | Biểu hiện đạt |
+| Criterion | Points | Signs of mastery |
 | --- | --- | --- |
-| Phạm vi, phụ thuộc và mô hình đe dọa | 15 | Bao gồm dữ liệu, tệp, danh tính, khóa và tác dụng ngoài |
-| RPO/RTO và kịch bản | 20 | Mốc đo rõ, giả định riêng, không giấu thời gian phát hiện hoặc dữ liệu mất |
-| Bảo vệ bản sao và khả năng giải mã | 20 | Miền quyền/lỗi độc lập, bất biến, retention theo phụ thuộc, khóa dùng được |
-| Nhất quán và an toàn sau restore | 15 | Không thiếu tệp, không hai nơi cùng ghi, không tái cấp quyền hoặc phát tác vụ mù quáng |
-| Runbook, ngân sách và tính khả thi | 15 | Có đường găng, năng lực thực đo, quyết định mở dịch vụ và điểm dừng |
-| Kiểm thử, truy vết và bằng chứng | 15 | Có ca thất bại, kiểm thử toàn tuyến, phiên bản và giới hạn kết luận |
+| Scope, dependencies, threat model | 15 | Includes data, files, identities, keys, and external effects |
+| RPO/RTO and scenarios | 20 | Clear metrics, explicit assumptions, hides neither detection time nor lost data |
+| Copy protection and decryptability | 20 | Independent admin/failure domains, immutability, dependency retention, usable keys |
+| Post-restore consistency and safety | 15 | Zero missing files, no split-brain writes, no revived rights or blind job replays |
+| Runbook, budgets, feasibility | 15 | Critical path, measured throughput, reopening decisions, and stop points |
+| Testing, traceability, evidence | 15 | Failure cases, end-to-end tests, versioning, and conclusion limits |
 
-Bài chưa hoàn thành nếu chỉ nêu lịch backup, coi replica là bản sao độc lập mà không phân tích quyền xóa, giữ backup nhưng bỏ khóa cũ, tính RTO từ lúc chạy lệnh restore, hoặc mở dịch vụ ngay khi database khởi động.
+A submission remains incomplete if it lists backup schedules only, treats replicas as independent backups without analyzing delete rights, keeps backups yet drops old keys, starts RTO at the restore command, or opens service as soon as the database boots.
 
-Một bộ yêu cầu backup và recovery có thể kiểm chứng phải trả lời được: **khôi phục cái gì, từ bản nào, về mốc nào, trong kịch bản nào, mất bao nhiêu dữ liệu, mất bao lâu, ai được thực hiện và bằng chứng nào cho phép mở lại dịch vụ**. Các câu trả lời đó nối mục tiêu an toàn thông tin với kiến trúc, vận hành và kiểm thử trong vòng đời phát triển.
+A verifiable backup and recovery requirement set must answer: **what is recovered, from which copy, to which mark, under which scenario, how much data is lost, how long it takes, who may execute, and what evidence permits reopening service**. Those answers connect security goals with architecture, operations, and testing across the development lifecycle.

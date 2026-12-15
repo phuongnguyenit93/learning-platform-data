@@ -1,94 +1,94 @@
 # Entry point to asset
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể lần theo mối liên hệ từ một điểm vào (entry point) đến tài sản (asset) mà nó có thể tác động; lập inventory các entry point bên ngoài và bên trong; xác định asset, owner, dữ liệu, quyền và trust boundary trên từng chặng; mô hình hóa đường tấn công từ request hoặc identity ban đầu đến tài sản có giá trị; đánh giá reachability và điều kiện khai thác; đồng thời ưu tiên xử lý theo tác động, khả năng tiếp cận và blast radius. Bạn cũng sẽ biết cách duy trì bản đồ entry point-to-asset khi hệ thống thay đổi và kiểm thử các đường đi trong phạm vi được phê duyệt.
+After this lesson, you will be able to trace the relationship from an entry point to the asset it can impact; build an inventory of external and internal entry points; identify assets, owners, data, permissions, and trust boundaries at each hop; model an attack path from an initial request or identity to a valuable asset; evaluate reachability and exploitation conditions; and prioritize remediation based on impact, reachability, and blast radius. You will also know how to maintain an entry point-to-asset map as the system evolves and test paths within an approved scope.
 
-## 1. Entry point và asset trong attack path
+## 1. Entry points and assets in an attack path
 
-**Entry point** là nơi một actor, request, dữ liệu hoặc luồng điều khiển có thể đi vào một hệ thống hay một miền tin cậy. Entry point có thể công khai trên Internet, chỉ mở trong mạng nội bộ, được cung cấp cho đối tác hoặc chỉ được gọi bởi một workload khác.
+An **entry point** is where an actor, request, data, or control flow can enter a system or trust domain. An entry point may be public on the Internet, open only on an internal network, exposed to a partner, or callable only by another workload.
 
-**Asset** là thứ tổ chức cần bảo vệ hoặc duy trì. Asset có thể là dữ liệu, identity, service, workload, API, database, storage bucket, secret, control plane, pipeline hoặc năng lực vận hành.
+An **asset** is anything an organization needs to protect or maintain. An asset can be data, an identity, a service, a workload, an API, a database, a storage bucket, a secret, a control plane, a pipeline, or a business capability.
 
-Một attack path mô tả các bước và điều kiện cho phép attacker đi từ điểm xuất phát đến một asset hoặc tác động bảo mật. Quan hệ entry point-to-asset giúp trả lời:
+An attack path describes the steps and conditions that allow an attacker to move from a starting point to an asset or security impact. The entry point-to-asset relationship helps answer:
 
-- Attacker có thể bắt đầu ở đâu?
-- Entry point nào nhận dữ liệu hoặc identity từ actor đó?
-- Request đi qua gateway, service, queue hay trust boundary nào?
-- Thành phần nào xử lý hoặc lưu dữ liệu?
-- Asset nào có thể bị đọc, sửa, xóa hoặc dùng làm bước pivot?
-- Điều kiện nào ngăn hoặc cho phép đường đi đó?
-- Ai chịu trách nhiệm kiểm soát từng thành phần?
+- Where can an attacker start?
+- Which entry point receives data or identity from that actor?
+- Which gateways, services, queues, or trust boundaries does the request cross?
+- Which components process or store the data?
+- Which assets can be read, modified, deleted, or used as a pivot step?
+- Which conditions prevent or enable that path?
+- Who is responsible for controlling each component?
 
-Ví dụ, một API upload công khai có thể nhận tệp, lưu vào object storage, phát event sang queue, gọi worker phân tích và ghi kết quả vào database. Entry point ban đầu là API upload; các asset liên quan gồm file gốc, bucket, queue, worker identity, parser và database. Một lỗ hổng parser có thể cho phép đi từ tệp đầu vào đến quyền thực thi trong worker, rồi tiếp cận secret hoặc dữ liệu mà worker được phép đọc.
+For example, a public upload API might accept a file, store it in object storage, emit an event to a queue, invoke an analysis worker, and write results to a database. The initial entry point is the upload API; the related assets include the original file, bucket, queue, worker identity, parser, and database. A parser vulnerability could allow moving from the input file to code execution in the worker, and then accessing secrets or data that the worker is permitted to read.
 
-Không phải mọi kết nối đều là attack path có thể khai thác. Bản đồ cần thể hiện điều kiện, quyền, ranh giới tin cậy và bằng chứng để phân biệt đường đi thực tế với giả thuyết.
+Not every connection is an exploitable attack path. The map must show conditions, permissions, trust boundaries, and evidence to distinguish real paths from hypotheses.
 
-## 2. Vì sao cần nối entry point với asset?
+## 2. Why connect entry points to assets?
 
-Inventory entry point riêng lẻ cho biết nơi hệ thống nhận request nhưng chưa cho biết tài sản nào bị ảnh hưởng. Inventory asset riêng lẻ cho biết thứ cần bảo vệ nhưng chưa chỉ ra attacker có thể tiếp cận nó bằng cách nào.
+An entry point inventory alone shows where the system receives requests, but not which assets are affected. An asset inventory alone shows what needs protection, but not how an attacker could reach it.
 
-Khi nối hai góc nhìn, đội bảo mật và vận hành có thể:
+When connecting both views, security and operations teams can:
 
-- Tìm asset nhạy cảm có đường tiếp cận từ Internet hoặc partner network.
-- Phát hiện một entry point có quyền truy cập quá rộng vào nhiều asset.
-- Nhận diện asset không có owner hoặc không có kiểm soát bảo vệ tương ứng.
-- Ưu tiên lỗ hổng theo asset đích và đường đi có thể thực thi.
-- Đánh giá tác động của thay đổi route, firewall, IAM, deployment hoặc integration.
-- Tìm các điểm pivot từ một service bị xâm nhập sang database, cloud control plane hoặc CI/CD.
-- Xác định nơi cần đặt logging, segmentation, authentication và authorization.
-- Hỗ trợ incident response bằng cách truy ngược các đường có thể bị ảnh hưởng.
+- Find sensitive assets that have a reachability path from the Internet or a partner network.
+- Detect an entry point with overly broad access to multiple assets.
+- Identify assets that lack an owner or lack corresponding protective controls.
+- Prioritize vulnerabilities by target asset and feasible path.
+- Assess the impact of changes to routes, firewalls, IAM, deployments, or integrations.
+- Find pivot points from a compromised service to databases, cloud control planes, or CI/CD.
+- Determine where to place logging, segmentation, authentication, and authorization.
+- Support incident response by tracing back potentially affected paths.
 
-Một entry point public có thể có rủi ro thấp nếu chỉ phục vụ nội dung tĩnh đã tách biệt. Một endpoint nội bộ có thể có rủi ro cao nếu được gọi bởi workload có quyền đọc dữ liệu khách hàng và secret quản trị. Exposure là một thuộc tính quan trọng nhưng không phải yếu tố duy nhất.
+A public entry point may be low risk if it only serves isolated static content. An internal endpoint may be high risk if it is called by a workload with permission to read customer data and administrative secrets. Exposure is an important attribute, but not the only factor.
 
-## 3. Phân biệt entry point, attack surface, attack vector và attack path
+## 3. Distinguishing entry point, attack surface, attack vector, and attack path
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Entry point | Vị trí request, identity hoặc dữ liệu đi vào | API gateway, VPN, webhook, CI trigger |
-| Attack surface | Tập hợp các điểm và thành phần có thể bị tác động | Public API, admin console, cloud IAM, registry |
-| Attack vector | Kỹ thuật hoặc cách thức khai thác | Injection, stolen token, SSRF, phishing |
-| Attack path | Chuỗi bước nối nguồn đến asset/tác động | Web input → worker → metadata service → cloud secret |
-| Asset | Tài sản cần bảo vệ | Customer DB, signing key, source repository |
-| Trust boundary | Ranh giới nơi giả định về actor/dữ liệu/quyền thay đổi | Internet-to-gateway, tenant-to-platform, CI-to-production |
+| Entry point | Location where a request, identity, or data enters | API gateway, VPN, webhook, CI trigger |
+| Attack surface | Set of points and components that can be targeted or impacted | Public API, admin console, cloud IAM, registry |
+| Attack vector | Technique or method of exploitation | Injection, stolen token, SSRF, phishing |
+| Attack path | Sequence of steps connecting a source to an asset/impact | Web input → worker → metadata service → cloud secret |
+| Asset | Resource that needs protection | Customer DB, signing key, source repository |
+| Trust boundary | Boundary where assumptions about actor/data/permissions change | Internet-to-gateway, tenant-to-platform, CI-to-production |
 
-Một vector có thể được dùng ở nhiều entry point; một entry point có thể dẫn đến nhiều attack path; một attack path có thể có nhiều vector thay thế. Cần giữ các khái niệm riêng để tránh đếm một endpoint thành nhiều lỗ hổng hoặc bỏ sót đường đi qua thành phần trung gian.
+One vector can be used across multiple entry points; one entry point can lead to multiple attack paths; one attack path can have multiple alternative vectors. Keep these concepts distinct to avoid counting a single endpoint as multiple vulnerabilities or missing paths through intermediate components.
 
-## 4. Xác định phạm vi và actor
+## 4. Defining scope and actors
 
-Trước khi vẽ đường đi, xác định hệ thống, môi trường, thời điểm và actor được xem xét.
+Before mapping paths, define the system, environment, timeframe, and actors under consideration.
 
-Actor có thể gồm:
+Actors may include:
 
 - Anonymous Internet user.
-- Người dùng đã đăng nhập hoặc tenant member.
-- Tenant administrator hoặc platform operator.
-- Đối tác gọi API/webhook.
-- Service identity hoặc workload trong cluster.
-- Developer, build runner hoặc release automation.
-- Operator có quyền cloud, network hoặc database.
-- Attacker đã chiếm một endpoint hoặc credential.
-- Insider hoặc identity bị cấp quyền sai.
+- Authenticated user or tenant member.
+- Tenant administrator or platform operator.
+- Partner calling an API/webhook.
+- Service identity or workload inside a cluster.
+- Developer, build runner, or release automation.
+- Operator with cloud, network, or database privileges.
+- Attacker who has already compromised an endpoint or credential.
+- Insider or misprovisioned identity.
 
-Định nghĩa attacker starting position cụ thể. Ví dụ “attacker có thể gửi request Internet không xác thực” khác với “attacker đã chiếm một pod trong namespace ứng dụng” hoặc “attacker có quyền contributor trong repository”. Starting position quyết định entry point và quyền ban đầu.
+Define a concrete attacker starting position. For example, "an attacker can send unauthenticated Internet requests" differs from "an attacker has compromised a pod in an application namespace" or "an attacker has contributor access in a repository." The starting position determines the initial entry points and permissions.
 
-Phạm vi cần ghi rõ:
+The scope should clearly state:
 
-- Production, staging, development hoặc lab.
-- Cloud account/subscription/project và region.
-- Network/VPC/VNet, cluster và namespace.
-- Domain, API version và partner integration.
-- Tenant/data classification được xem xét.
-- Khoảng thời gian inventory và nguồn dữ liệu.
-- Thành phần ngoài phạm vi hoặc chưa có bằng chứng.
+- Production, staging, development, or lab.
+- Cloud account/subscription/project and region.
+- Network/VPC/VNet, cluster, and namespace.
+- Domain, API version, and partner integrations.
+- Tenant/data classifications considered.
+- Inventory time window and data sources.
+- Components out of scope or lacking evidence.
 
-Không mở rộng kết luận sang môi trường chưa được kiểm tra. Nếu một asset chỉ được quan sát ở staging, không suy luận rằng production có cùng cấu hình.
+Do not extend conclusions to untested environments. If an asset is only observed in staging, do not infer that production has the same configuration.
 
-## 5. Inventory entry point
+## 5. Entry point inventory
 
-Entry point cần được khám phá từ nhiều nguồn vì một endpoint có thể được expose bởi gateway, ingress, load balancer, service mesh, serverless trigger hoặc cấu hình runtime.
+Entry points must be discovered from multiple sources because an endpoint may be exposed by a gateway, ingress, load balancer, service mesh, serverless trigger, or runtime configuration.
 
-| Nhóm entry point | Ví dụ | Dữ liệu/bằng chứng cần thu thập |
+| Entry point group | Examples | Data/evidence to collect |
 |---|---|---|
 | Web/API | Domain, route, GraphQL, gRPC | Host, method, path, auth, audience, owner |
 | Network | Public IP, port, VPN, peering | Listener, protocol, source range, firewall rule |
@@ -101,81 +101,81 @@ Entry point cần được khám phá từ nhiều nguồn vì một endpoint c�
 | Cloud control plane | Management API, metadata endpoint | Principal, role, network path, resource scope |
 | Device/edge | IoT gateway, agent, management channel | Device identity, enrollment, update channel |
 
-Mỗi entry point cần một định danh ổn định và owner. Không chỉ lưu hostname; ghi route, method, listener, account/project, environment và service đích để có thể nối với asset inventory.
+Each entry point needs a stable identifier and an owner. Do not store only the hostname; record the route, method, listener, account/project, environment, and destination service so it can be linked to the asset inventory.
 
-### 5.1. Nguồn khám phá
+### 5.1. Discovery sources
 
-Kết hợp:
+Combine:
 
-- DNS zone, certificate transparency nội bộ và domain inventory được phép.
-- Cloud asset inventory, load balancer, API gateway và firewall configuration.
-- Kubernetes ingress/service, service mesh và workload manifest.
-- API specification, route registry và application source.
-- Identity provider application, OAuth client và SSO configuration.
-- CI/CD pipeline, repository webhook và package registry.
-- Queue/topic subscription, event schema và integration catalog.
-- Runtime flow log, access log, WAF log và service telemetry.
-- CMDB, architecture diagram, owner catalog và change record.
+- DNS zones, internal certificate transparency, and authorized domain inventories.
+- Cloud asset inventory, load balancer, API gateway, and firewall configurations.
+- Kubernetes ingress/service, service mesh, and workload manifests.
+- API specifications, route registries, and application source code.
+- Identity provider applications, OAuth clients, and SSO configurations.
+- CI/CD pipelines, repository webhooks, and package registries.
+- Queue/topic subscriptions, event schemas, and integration catalogs.
+- Runtime flow logs, access logs, WAF logs, and service telemetry.
+- CMDB, architecture diagrams, owner catalogs, and change records.
 
-Nguồn scan mạng chỉ là một phần. Nó có thể không thấy route yêu cầu xác thực, endpoint serverless, queue consumer hoặc đường đi chỉ xuất hiện khi có một workflow cụ thể.
+Network scanning sources are only part of the picture. They may miss routes requiring authentication, serverless endpoints, queue consumers, or paths that only appear during a specific workflow.
 
-### 5.2. Kiểm tra tính hiện hành
+### 5.2. Checking currency
 
-Ghi timestamp, source và confidence cho mỗi quan sát. DNS record cũ, IP ephemeral hoặc log lịch sử có thể khiến inventory nhầm endpoint đã ngừng hoạt động với endpoint đang chạy. Xác minh trạng thái hiện tại bằng cấu hình authoritative hoặc kiểm tra được phê duyệt.
+Record the timestamp, source, and confidence for every observation. Stale DNS records, ephemeral IPs, or historical logs can cause an inventory to mistake retired endpoints for running ones. Verify current status using authoritative configurations or approved checks.
 
-## 6. Inventory asset và giá trị cần bảo vệ
+## 6. Asset inventory and value to protect
 
-Asset inventory cần phản ánh cả tài sản kỹ thuật và tài sản thông tin.
+An asset inventory should reflect both technical assets and information assets.
 
-Nhóm asset:
+Asset groups:
 
-- **Data:** customer record, PII, payment data, source code, audit log, backup.
-- **Identity:** user account, service account, workload identity, signing key, session.
-- **Application:** web service, API, worker, serverless function, admin console.
-- **Infrastructure:** VM, container, cluster, network, load balancer, DNS.
-- **Storage:** database, object bucket, file share, search index, cache.
-- **Control plane:** cloud IAM, Kubernetes API, secret manager, deployment controller.
-- **Supply chain:** repository, build runner, artifact, registry, dependency mirror.
-- **Business capability:** payment, identity lifecycle, tenant provisioning, production deployment.
+- **Data:** customer records, PII, payment data, source code, audit logs, backups.
+- **Identity:** user accounts, service accounts, workload identities, signing keys, sessions.
+- **Application:** web services, APIs, workers, serverless functions, admin consoles.
+- **Infrastructure:** VMs, containers, clusters, networks, load balancers, DNS.
+- **Storage:** databases, object buckets, file shares, search indexes, caches.
+- **Control plane:** cloud IAM, Kubernetes API, secret managers, deployment controllers.
+- **Supply chain:** repositories, build runners, artifacts, registries, dependency mirrors.
+- **Business capability:** payments, identity lifecycle, tenant provisioning, production deployment.
 
-Một asset record nên có:
+An asset record should include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Asset ID/name | Định danh ổn định |
-| Asset type | Data, identity, service, infrastructure hoặc capability |
+| Asset ID/name | Stable identifier |
+| Asset type | Data, identity, service, infrastructure, or capability |
 | Environment/location | Production, region, account, cluster, namespace |
-| Owner/custodian | Người hoặc team chịu trách nhiệm |
-| Business purpose | Chức năng và dependency chính |
+| Owner/custodian | Responsible person or team |
+| Business purpose | Function and primary dependencies |
 | Data classification | Public, internal, confidential, restricted |
-| Criticality | Tác động khi mất confidentiality, integrity hoặc availability |
-| Identity/permissions | Principal, role, credential và privilege |
+| Criticality | Impact upon loss of confidentiality, integrity, or availability |
+| Identity/permissions | Principal, role, credential, and privileges |
 | Network exposure | Public, private, partner, isolated |
-| Dependencies | Service, queue, database, API và third party |
+| Dependencies | Services, queues, databases, APIs, and third parties |
 | Security controls | Auth, segmentation, encryption, monitoring, backup |
 | Lifecycle | Active, planned, deprecated, retired |
-| Evidence/last verified | Nguồn và thời điểm kiểm tra |
+| Evidence/last verified | Source and verification timestamp |
 
-Không gán criticality chỉ dựa trên tên hệ thống. Xem xét dữ liệu, khả năng ảnh hưởng hoạt động kinh doanh, regulatory obligation và khả năng khôi phục.
+Do not assign criticality solely based on system name. Consider the data, potential impact on business operations, regulatory obligations, and recoverability.
 
-## 7. Xác định owner và trách nhiệm
+## 7. Identifying owners and responsibilities
 
-Một đường đi chỉ hữu ích nếu biết ai có thể xác nhận cấu hình và xử lý rủi ro ở từng chặng.
+A path is only actionable if you know who can verify configurations and remediate risks at each hop.
 
-Phân biệt:
+Distinguish:
 
-- **Business owner:** chịu trách nhiệm về mục đích, dữ liệu và tác động kinh doanh.
-- **Technical owner:** quản lý service, cấu hình và thay đổi.
-- **Data owner/steward:** phân loại dữ liệu và phê duyệt cách sử dụng.
-- **Platform owner:** quản lý gateway, cluster, cloud account hoặc shared service.
-- **Security control owner:** vận hành policy, detection hoặc control cụ thể.
-- **Third-party owner:** quản lý quan hệ và cam kết với vendor/partner.
+- **Business owner:** responsible for purpose, data, and business impact.
+- **Technical owner:** manages the service, configuration, and changes.
+- **Data owner/steward:** classifies data and approves usage.
+- **Platform owner:** manages gateways, clusters, cloud accounts, or shared services.
+- **Security control owner:** operates a specific policy, detection, or control.
+- **Third-party owner:** manages relationships and commitments with vendors/partners.
 
-Một asset có thể có nhiều vai trò owner. Ghi rõ ai chịu trách nhiệm xử lý finding, ai phê duyệt exception và ai xác nhận remediation. Asset không có owner là dấu hiệu governance gap và có thể làm chậm phản ứng khi phát hiện attack path.
+An asset may have multiple owner roles. Clearly record who is responsible for addressing findings, who approves exceptions, and who verifies remediation. An ownerless asset indicates a governance gap and can slow down response when an attack path is discovered.
 
-## 8. Nối entry point với asset
+## 8. Connecting entry points to assets
 
-Quan hệ cơ bản có thể biểu diễn như một đồ thị:
+The basic relationship can be represented as a graph:
 
 ```mermaid
 flowchart LR
@@ -190,27 +190,27 @@ flowchart LR
     K --> Y[Service credential asset]
 ```
 
-Đồ thị có thể dùng node cho actor, entry point, component, identity, trust boundary và asset; edge biểu diễn request, data flow, control flow, authentication, authorization hoặc privilege assumption.
+The graph can use nodes for actors, entry points, components, identities, trust boundaries, and assets; edges represent requests, data flows, control flows, authentication, authorization, or privilege assumptions.
 
-Với mỗi edge, ghi:
+For each edge, record:
 
-- Source và destination.
-- Protocol hoặc cơ chế truyền.
-- Direction và trigger.
+- Source and destination.
+- Protocol or transmission mechanism.
+- Direction and trigger.
 - Principal/caller identity.
-- Credential hoặc trust relationship.
+- Credential or trust relationship.
 - Data type/classification.
-- Permission cần thiết.
-- Security control tại điểm chuyển.
-- Evidence và confidence.
+- Required permissions.
+- Security controls at the transition point.
+- Evidence and confidence.
 
-Không nối hai node chỉ vì chúng cùng một sơ đồ kiến trúc. Cần bằng chứng cấu hình, code, flow log hoặc owner xác nhận để chứng minh quan hệ.
+Do not connect two nodes simply because they appear in the same architecture diagram. Require configuration evidence, code, flow logs, or owner confirmation to prove the relationship.
 
-## 9. Trust boundary trên từng chặng
+## 9. Trust boundaries at each hop
 
-Trust boundary xuất hiện khi request hoặc dữ liệu chuyển giữa hai miền có giả định bảo mật khác nhau.
+A trust boundary appears when a request or data crosses between two domains with different security assumptions.
 
-Ví dụ:
+Examples:
 
 - Internet client → public gateway.
 - Gateway → private application service.
@@ -222,49 +222,49 @@ Ví dụ:
 - Workload identity → cloud control plane.
 - Production service → third-party API.
 
-Tại mỗi boundary, kiểm tra:
+At each boundary, check:
 
-- Caller được xác thực bằng cơ chế nào?
-- Identity được truyền và xác minh ra sao?
-- Request có authorization theo resource/action không?
-- Dữ liệu được validate, normalize và classify chưa?
-- Kênh truyền có integrity/confidentiality phù hợp không?
-- Network policy có giới hạn nguồn và đích không?
-- Secret có được cấp đúng scope và thời hạn không?
-- Logging có đủ điều tra nhưng không lộ credential không?
-- Failure có fail closed hoặc degraded mode được kiểm soát không?
+- By what mechanism is the caller authenticated?
+- How is identity propagated and verified?
+- Does the request have resource/action-level authorization?
+- Is data validated, normalized, and classified?
+- Does the transport channel have appropriate integrity/confidentiality?
+- Do network policies restrict source and destination?
+- Are secrets scoped and time-bounded appropriately?
+- Is logging sufficient for investigation without exposing credentials?
+- Does failure fail closed or enter a controlled degraded mode?
 
-Private network không tự động tạo trust. Một pod nội bộ có thể bị chiếm; một service partner có thể bị cấu hình sai; một runner có thể thực thi code từ pull request không đáng tin.
+A private network does not automatically create trust. An internal pod can be compromised; a partner service can be misconfigured; a runner can execute code from an untrusted pull request.
 
-## 10. Reachability: asset có thực sự tiếp cận được không?
+## 10. Reachability: is the asset actually reachable?
 
-Reachability mô tả khả năng một actor đi đến một asset thông qua các đường mạng, ứng dụng, identity và policy hiện có.
+Reachability describes the ability of an actor to reach an asset through existing network, application, identity, and policy paths.
 
-Đánh giá reachability cần phân biệt:
+Reachability assessment should distinguish:
 
-- **Network reachability:** có route, DNS, port, firewall và listener cho phép kết nối không?
-- **Application reachability:** request có match route và được xử lý không?
-- **Identity reachability:** actor có thể có credential hoặc identity cần thiết không?
-- **Authorization reachability:** principal có quyền cần thiết không?
-- **Data reachability:** thao tác có thể đọc/ghi asset hoặc chỉ truy cập metadata?
-- **Execution reachability:** dữ liệu đầu vào có đến component xử lý nguy hiểm như parser, template engine hoặc command runner không?
+- **Network reachability:** do routes, DNS, ports, firewalls, and listeners allow the connection?
+- **Application reachability:** does the request match a route and get processed?
+- **Identity reachability:** can the actor obtain the required credential or identity?
+- **Authorization reachability:** does the principal have the required permissions?
+- **Data reachability:** can the operation read/write the asset, or only access metadata?
+- **Execution reachability:** does input data reach a dangerous processing component such as a parser, template engine, or command runner?
 
-Một database không public có thể vẫn reachable qua API service có quyền rộng. Một metadata endpoint có thể không mở từ Internet nhưng reachable từ workload bị SSRF. Một secret manager có thể chỉ accessible bằng workload identity; nếu attacker chiếm pod và lấy được identity đó, đường đi có thể xuất hiện.
+A non-public database can still be reachable through an API service with broad permissions. A metadata endpoint may not be exposed to the Internet, but may be reachable from a workload vulnerable to SSRF. A secret manager may only be accessible using a workload identity; if an attacker compromises the pod and obtains that identity, a path may emerge.
 
-Ghi riêng từng điều kiện cần có. Không đánh dấu “unreachable” chỉ vì không có public IP; cũng không đánh dấu “reachable” chỉ vì hai service nằm cùng VPC.
+Record each prerequisite condition separately. Do not mark something "unreachable" just because it lacks a public IP; likewise, do not mark it "reachable" just because two services share the same VPC.
 
-## 11. Từ entry point đến tài sản: xây dựng attack path
+## 11. From entry point to asset: building an attack path
 
-Một attack path thường gồm:
+An attack path typically consists of:
 
-1. Starting position hoặc actor.
-2. Entry point nhận request, credential hoặc dữ liệu.
-3. Vulnerability, misconfiguration hoặc trust assumption có thể bị lạm dụng.
-4. Component trung gian xử lý request hoặc cấp identity.
-5. Privilege/identity chuyển tiếp.
-6. Asset đích hoặc tác động bảo mật.
+1. Starting position or actor.
+2. Entry point receiving the request, credential, or data.
+3. Vulnerability, misconfiguration, or trust assumption that can be abused.
+4. Intermediate component processing the request or issuing an identity.
+5. Transferred privilege/identity.
+6. Target asset or security impact.
 
-Ví dụ tổng quát:
+General example:
 
 ```text
 Anonymous client
@@ -276,243 +276,243 @@ Anonymous client
   -> Confidentiality impact across multiple tenants
 ```
 
-Đây là giả thuyết attack path. Cần xác minh parser exposure, khả năng thực thi, quyền thực tế của worker, phạm vi secret và database policy. Nếu một điều kiện không tồn tại, đường đi phải được sửa hoặc đánh dấu không khả thi.
+This is an attack path hypothesis. You must verify parser exposure, execution capability, actual worker permissions, secret scope, and database policy. If one condition does not exist, the path must be corrected or marked infeasible.
 
-### 11.1. Attack path có điều kiện
+### 11.1. Conditional attack paths
 
-Một số đường cần nhiều điều kiện kết hợp, ví dụ attacker cần account partner hợp lệ, quyền gọi webhook và khả năng kiểm soát payload. Ghi từng điều kiện, nguồn chứng minh và khả năng đạt được. Không gộp các giả định thành một câu “attacker có thể truy cập”.
+Some paths require multiple combined conditions, for example an attacker needing a valid partner account, permission to invoke a webhook, and control over the payload. Document each condition, its evidence source, and its achievability. Do not collapse assumptions into a single phrase like "the attacker can access it."
 
-### 11.2. Alternative path
+### 11.2. Alternative paths
 
-Một asset có thể có nhiều đường vào: API, background worker, admin console, database integration hoặc cloud control plane. Ghi các path riêng và xác định control dùng chung. Nếu nhiều path cùng dựa trên một service identity rộng, identity đó có thể là điểm tập trung rủi ro.
+An asset can have multiple entry paths: API, background worker, admin console, database integration, or cloud control plane. Record separate paths and identify shared controls. If multiple paths rely on the same broad service identity, that identity may be a concentration of risk.
 
-## 12. Các loại entry point và đường đi điển hình
+## 12. Entry point categories and typical paths
 
-### 12.1. Web và API
+### 12.1. Web and API
 
-Đường đi có thể là browser/mobile → CDN/WAF → API gateway → application route → service → database. Kiểm tra route, method, authentication, object authorization, request validation, rate limit và cache behavior.
+The path may be browser/mobile → CDN/WAF → API gateway → application route → service → database. Check routes, methods, authentication, object authorization, request validation, rate limits, and cache behavior.
 
-Các điểm dễ bỏ sót gồm API version cũ, debug route, GraphQL resolver, file upload, WebSocket, health/admin endpoint và direct backend access không qua gateway.
+Easily overlooked points include legacy API versions, debug routes, GraphQL resolvers, file uploads, WebSockets, health/admin endpoints, and direct backend access bypassing the gateway.
 
-### 12.2. Network và remote access
+### 12.2. Network and remote access
 
-Đường đi có thể là Internet/VPN → bastion/remote access gateway → management network → host/cluster control plane. Kiểm tra source range, MFA, device posture, just-in-time access, session recording và quyền sau khi kết nối.
+The path may be Internet/VPN → bastion/remote access gateway → management network → host/cluster control plane. Check source ranges, MFA, device posture, just-in-time access, session recording, and post-connection permissions.
 
-Một firewall rule cho phép kết nối chỉ chứng minh network path; vẫn cần xác định identity và quyền trên host hoặc control plane.
+A firewall rule allowing connectivity only proves a network path; you still need to determine identities and permissions on the host or control plane.
 
-### 12.3. Identity và federation
+### 12.3. Identity and federation
 
-Đường đi có thể là user → IdP login/callback → token issuance → API resource server → privileged operation. Kiểm tra redirect URI, issuer, audience, signing key, MFA, token lifetime, group/role mapping và revocation.
+The path may be user → IdP login/callback → token issuance → API resource server → privileged operation. Check redirect URIs, issuers, audiences, signing keys, MFA, token lifetimes, group/role mappings, and revocation.
 
-### 12.4. File và data import
+### 12.4. File and data import
 
-Đường đi có thể là upload endpoint → object storage → event → parser/worker → database/search. Kiểm tra file type thực tế, decompression, archive traversal, parser version, resource limit, malware scanning, worker identity và quarantine.
+The path may be upload endpoint → object storage → event → parser/worker → database/search. Check actual file types, decompression, archive traversal, parser versions, resource limits, malware scanning, worker identity, and quarantine.
 
-### 12.5. Messaging và webhook
+### 12.5. Messaging and webhooks
 
-Đường đi có thể là partner webhook → signature validation → queue → consumer → business service. Kiểm tra producer authentication, replay protection, schema, tenant context, idempotency, retry và dead-letter handling.
+The path may be partner webhook → signature validation → queue → consumer → business service. Check producer authentication, replay protection, schema, tenant context, idempotency, retries, and dead-letter handling.
 
-### 12.6. CI/CD và software supply chain
+### 12.6. CI/CD and software supply chain
 
-Đường đi có thể là pull request → workflow trigger → runner → secret/token → artifact → registry → deployment identity → production workload. Kiểm tra branch/ref trust, approval, runner isolation, token permission, artifact provenance và deploy gate.
+The path may be pull request → workflow trigger → runner → secret/token → artifact → registry → deployment identity → production workload. Check branch/ref trust, approvals, runner isolation, token permissions, artifact provenance, and deploy gates.
 
 ### 12.7. Cloud control plane
 
-Đường đi có thể là compromised workload → workload identity → cloud API → secret/storage/IAM resource. Kiểm tra role assignment, token audience, metadata access, permission scope, network boundary và audit.
+The path may be compromised workload → workload identity → cloud API → secret/storage/IAM resource. Check role assignments, token audiences, metadata access, permission scopes, network boundaries, and auditing.
 
-## 13. Identity và privilege trên attack path
+## 13. Identity and privilege along the attack path
 
-Attack path không chỉ là kết nối mạng. Identity và privilege thường quyết định attacker có thể làm gì sau khi vào một component.
+An attack path is not just network connectivity. Identity and privilege often determine what an attacker can do after entering a component.
 
-Với mỗi chặng, ghi:
+For each hop, record:
 
-- Principal hiện tại và nguồn cấp identity.
-- Credential loại gì, scope và thời hạn.
-- Có impersonation, delegation hoặc token exchange không?
-- Role/permission nào được sử dụng?
-- Có quyền đọc secret, database, artifact hoặc cloud API không?
-- Quyền có tenant/resource scope hay là wildcard?
-- Identity được rotate/revoke như thế nào?
-- Có audit và detection cho hành động nhạy cảm không?
+- Current principal and identity issuer.
+- Credential type, scope, and lifetime.
+- Is there impersonation, delegation, or token exchange?
+- Which roles/permissions are used?
+- Is there permission to read secrets, databases, artifacts, or cloud APIs?
+- Are permissions tenant/resource-scoped or wildcarded?
+- How is the identity rotated/revoked?
+- Are auditing and detection in place for sensitive actions?
 
-Một service có thể không public nhưng có quyền đọc nhiều bucket và gọi IAM API. Nếu attacker chiếm được service đó, privilege của workload có thể mở rộng attack path đến các asset khác. Vì vậy, cần xem xét quyền của component trung gian, không chỉ quyền của actor ban đầu.
+A service may not be public, yet have permission to read multiple buckets and call IAM APIs. If an attacker compromises that service, the workload's privileges can extend the attack path to other assets. Therefore, consider the privileges of intermediate components, not just those of the initial actor.
 
-## 14. Data flow và mức nhạy cảm của asset
+## 14. Data flow and asset sensitivity
 
-Khi request đi qua hệ thống, dữ liệu có thể được sao chép, biến đổi, lưu tạm hoặc ghi log. Nối entry point với asset cần theo dõi cả luồng dữ liệu.
+As a request moves through the system, data may be copied, transformed, temporarily stored, or logged. Connecting entry points to assets requires tracking the data flow as well.
 
-Ghi nhận:
+Record:
 
-- Dữ liệu đầu vào và nguồn gốc.
-- Validation, parsing, transformation và enrichment.
-- Data classification và tenant ownership.
-- Nơi lưu tạm, cache, queue và backup.
-- Data export, replication và third-party transfer.
-- Encryption in transit/at rest và key ownership.
-- Retention/deletion policy.
-- Logging/redaction và telemetry sink.
+- Input data and origin.
+- Validation, parsing, transformation, and enrichment.
+- Data classification and tenant ownership.
+- Temporary storage, caches, queues, and backups.
+- Data exports, replication, and third-party transfers.
+- Encryption in transit/at rest and key ownership.
+- Retention/deletion policies.
+- Logging/redaction and telemetry sinks.
 
-Một endpoint trả về dữ liệu ít nhạy cảm có thể kích hoạt job export chứa dữ liệu restricted. Asset đích phải được đánh giá theo nội dung cuối cùng và quyền thực tế, không chỉ theo response đầu tiên.
+An endpoint returning low-sensitivity data might trigger an export job containing restricted data. The target asset must be evaluated by its final content and actual permissions, not just the initial response.
 
-## 15. Phân biệt đường đi kỹ thuật và đường đi nghiệp vụ
+## 15. Distinguishing technical paths and business paths
 
-Đường đi kỹ thuật mô tả request, protocol, process, identity và storage. Đường đi nghiệp vụ mô tả chức năng và tác động như thanh toán, cấp quyền, hoàn tiền, export hoặc thay đổi cấu hình.
+A technical path describes requests, protocols, processes, identities, and storage. A business path describes functions and impacts such as payments, provisioning, refunds, exports, or configuration changes.
 
-Hai góc nhìn cần liên kết:
+Both views must be linked:
 
-- API `POST /refund` là entry point kỹ thuật.
-- Quy trình refund là capability nghiệp vụ.
-- Payment ledger và customer balance là asset.
-- Payment service identity và approval workflow là trust/authorization controls.
+- The `POST /refund` API is a technical entry point.
+- The refund workflow is a business capability.
+- The payment ledger and customer balance are assets.
+- The payment service identity and approval workflow are trust/authorization controls.
 
-Một attack path có thể không đọc dữ liệu nhưng thay đổi trạng thái nghiệp vụ. Vì vậy, asset không chỉ là database; business capability và integrity của giao dịch cũng cần được bảo vệ.
+An attack path might not read data, yet still alter business state. Thus, assets are not only databases; business capabilities and transaction integrity must also be protected.
 
-## 16. Attack graph và biểu diễn dữ liệu
+## 16. Attack graphs and data representation
 
-Attack graph giúp mô tả node, edge và điều kiện để đi từ starting point đến asset. Có thể dùng sơ đồ đơn giản, graph database hoặc attack-path management tool.
+An attack graph helps describe nodes, edges, and conditions for moving from a starting point to an asset. You can use simple diagrams, a graph database, or an attack-path management tool.
 
-Một node có thể có các thuộc tính:
+A node may have the following attributes:
 
-- ID, loại node và tên.
+- ID, node type, and name.
 - Environment/account/region.
-- Owner và criticality.
-- Exposure và trust zone.
-- Identity/privilege.
-- Vulnerability/misconfiguration liên quan.
-- Evidence, timestamp và confidence.
+- Owner and criticality.
+- Exposure and trust zone.
+- Identity/privileges.
+- Related vulnerabilities/misconfigurations.
+- Evidence, timestamp, and confidence.
 
-Một edge có thể có:
+An edge may have:
 
-- Source/destination node.
-- Quan hệ: connects-to, invokes, authenticates-to, assumes-role, reads, writes, publishes-to hoặc deploys-to.
+- Source/destination nodes.
+- Relationship: connects-to, invokes, authenticates-to, assumes-role, reads, writes, publishes-to, or deploys-to.
 - Protocol/trigger.
-- Principal và permission.
+- Principal and permissions.
 - Data classification.
-- Guard/control tại boundary.
-- Evidence và điều kiện khai thác.
+- Guard/control at the boundary.
+- Evidence and exploitation conditions.
 
-Không để sơ đồ trở thành danh sách mọi kết nối. Tập trung vào các quan hệ ảnh hưởng đến reachability, privilege, data flow và asset impact.
+Do not let the diagram turn into a list of every connection. Focus on relationships affecting reachability, privilege, data flow, and asset impact.
 
-## 17. Đánh giá exposure và attack path priority
+## 17. Evaluating exposure and attack path priority
 
-Không nên ưu tiên chỉ theo số lượng entry point hoặc CVSS của một component. Cần xem toàn bộ đường đi.
+Do not prioritize solely by entry point count or the CVSS score of a single component. Examine the entire path.
 
-Yếu tố ưu tiên:
+Prioritization factors:
 
-- Exposure của entry point: public, partner, internal, privileged.
-- Mức độ dễ tiếp cận và điều kiện cần để khai thác.
+- Entry point exposure: public, partner, internal, privileged.
+- Ease of reachability and conditions required for exploitation.
 - Authentication/authorization strength.
-- Số trust boundary bị vượt qua.
-- Privilege của component trung gian.
-- Asset criticality và data classification.
-- Confidentiality, integrity và availability impact.
-- Blast radius: số tenant, service, account hoặc workload.
-- Exploit maturity và dấu hiệu khai thác thực tế.
-- Khả năng phát hiện và khôi phục.
-- Owner và thời gian cần để remediation.
+- Number of trust boundaries crossed.
+- Privileges of intermediate components.
+- Asset criticality and data classification.
+- Confidentiality, integrity, and availability impact.
+- Blast radius: number of tenants, services, accounts, or workloads.
+- Exploit maturity and signs of active exploitation.
+- Detection and recovery capabilities.
+- Owner and time needed for remediation.
 
-Một entry point có nhiều CVE nhưng không có đường tới asset quan trọng có thể thấp hơn một đường ngắn từ public API đến secret quản trị. Ngược lại, một đường nhiều bước nhưng phụ thuộc giả định chưa được chứng minh không nên xếp hạng như exploit đã xác nhận.
+An entry point with many CVEs but no path to critical assets may rank lower than a short path from a public API to an administrative secret. Conversely, a multi-step path relying on unproven assumptions should not be ranked like a confirmed exploit.
 
-### 17.1. Chấm điểm có giải thích
+### 17.1. Explainable scoring
 
-Có thể dùng thang điểm nội bộ cho exposure, exploitability, privilege, asset criticality và blast radius. Ghi rõ trọng số và lý do. Không trình bày điểm tổng như sự thật khách quan; nó là công cụ sắp xếp để reviewer hiểu và điều chỉnh.
+An internal scale can be used for exposure, exploitability, privilege, asset criticality, and blast radius. Document weights and rationale clearly. Do not present the aggregate score as objective truth; it is a sorting tool for reviewers to understand and adjust.
 
 ### 17.2. Confidence
 
-Gắn mức confidence cho từng edge/path:
+Assign a confidence level to each edge/path:
 
-- **Confirmed:** được chứng minh bằng config, code, flow hoặc test được phép.
-- **Strongly supported:** nhiều nguồn độc lập hỗ trợ nhưng chưa kiểm chứng runtime đầy đủ.
-- **Hypothesis:** hợp lý về mặt kỹ thuật nhưng còn giả định.
-- **Disproved:** có bằng chứng control hoặc kiến trúc khiến đường đi không khả thi trong scope hiện tại.
+- **Confirmed:** proven by config, code, flow, or authorized testing.
+- **Strongly supported:** supported by multiple independent sources, though full runtime verification is incomplete.
+- **Hypothesis:** technically plausible, but assumptions remain.
+- **Disproved:** evidence of a control or architecture makes the path infeasible in the current scope.
 
-Confidence không thay severity. Một path có tác động rất lớn nhưng confidence thấp cần được xác minh nhanh; một path confirmed có tác động thấp vẫn cần quản lý theo policy.
+Confidence does not replace severity. A path with very high impact but low confidence should be verified quickly; a confirmed path with low impact still needs management according to policy.
 
-## 18. Các mẫu attack path thường gặp
+## 18. Common attack path patterns
 
-| Starting point | Đường đi trung gian | Asset/tác động có thể có |
+| Starting point | Intermediate path | Possible asset/impact |
 |---|---|---|
-| Public upload API | Parser → worker identity | File, secret, database |
+| Public upload API | Parser → worker identity | Files, secrets, database |
 | Public web route | App vulnerability → service role | Customer data, internal API |
 | Stolen user session | Admin route → privilege escalation | IAM, tenant configuration |
 | Compromised pod | Workload identity → cloud API | Secret store, object storage |
 | Malicious pull request | CI workflow → runner token | Source repository, artifact registry |
-| Partner webhook | Queue → privileged consumer | Business record, payment workflow |
-| VPN account | Bastion → management network | Host, cluster control plane |
-| DNS/domain control | Traffic redirection → credential capture | User session, service integration |
+| Partner webhook | Queue → privileged consumer | Business records, payment workflow |
+| VPN account | Bastion → management network | Hosts, cluster control plane |
+| DNS/domain control | Traffic redirection → credential capture | User sessions, service integrations |
 | Exposed search endpoint | Query/aggregation → index | Customer metadata and records |
-| Misconfigured backup share | Storage access → restore credentials | Backup data and recovery system |
+| Misconfigured backup share | Storage access → restore credentials | Backup data and recovery systems |
 
-Các mẫu này là gợi ý khám phá, không khẳng định hệ thống cụ thể có lỗ hổng. Cần xác minh từng component và permission.
+These patterns are discovery prompts, not claims that a specific system is vulnerable. Verify each component and permission.
 
-## 19. Controls để cắt attack path
+## 19. Controls to sever attack paths
 
-Có thể giảm rủi ro bằng cách loại bỏ entry point, giảm quyền, thêm boundary enforcement hoặc giảm giá trị asset có thể tiếp cận.
+Risk can be reduced by removing entry points, reducing privileges, adding boundary enforcement, or lowering the value of reachable assets.
 
-### 19.1. Giảm exposure
+### 19.1. Reducing exposure
 
-- Đóng listener, route hoặc integration không còn cần.
-- Giới hạn source network và protocol.
-- Tách management plane khỏi public application plane.
-- Đặt API sau gateway/WAF phù hợp.
-- Loại bỏ debug/admin endpoint khỏi production public surface.
+- Close listeners, routes, or integrations that are no longer needed.
+- Restrict source networks and protocols.
+- Separate the management plane from the public application plane.
+- Place APIs behind an appropriate gateway/WAF.
+- Remove debug/admin endpoints from the production public surface.
 
-### 19.2. Xác thực và phân quyền
+### 19.2. Authentication and authorization
 
-- Xác thực caller ở mỗi service boundary phù hợp.
-- Dùng workload identity và credential ngắn hạn.
-- Áp dụng least privilege cho service account.
-- Kiểm tra quyền trên từng object, action và tenant.
-- Giới hạn token audience, scope và delegation.
+- Authenticate callers at each appropriate service boundary.
+- Use workload identities and short-lived credentials.
+- Apply least privilege to service accounts.
+- Enforce authorization per object, action, and tenant.
+- Restrict token audience, scope, and delegation.
 
-### 19.3. Segmentation và egress control
+### 19.3. Segmentation and egress control
 
-- Hạn chế east-west traffic theo service dependency.
-- Chặn workload truy cập metadata/control plane không cần thiết.
-- Áp dụng egress allowlist cho third-party integration.
-- Tách build runner, production workload và management network.
-- Giảm đường pivot giữa namespace/account.
+- Restrict east-west traffic according to service dependencies.
+- Block workloads from accessing unnecessary metadata/control plane endpoints.
+- Apply egress allowlists for third-party integrations.
+- Separate build runners, production workloads, and management networks.
+- Reduce pivot paths between namespaces/accounts.
 
-### 19.4. Bảo vệ dữ liệu và secret
+### 19.4. Data and secret protection
 
-- Phân loại dữ liệu và giới hạn export.
-- Mã hóa dữ liệu và quản lý key riêng.
-- Không lưu secret trong image, log hoặc artifact không bảo vệ.
-- Tách bucket/index/cache theo tenant hoặc access scope.
-- Giới hạn backup access và kiểm tra restore path.
+- Classify data and restrict exports.
+- Encrypt data and manage keys separately.
+- Do not store secrets in images, logs, or unprotected artifacts.
+- Isolate buckets/indexes/caches by tenant or access scope.
+- Restrict backup access and verify restore paths.
 
-### 19.5. Detection và recovery
+### 19.5. Detection and recovery
 
-- Ghi audit cho identity, permission và data access.
-- Giám sát flow bất thường và privilege escalation.
-- Đặt alert cho public exposure mới và ownerless asset.
-- Duy trì revoke, isolate, rotate và restore runbook.
-- Retest attack path sau khi remediation.
+- Log audits for identity, permission, and data access.
+- Monitor anomalous flows and privilege escalation.
+- Alert on new public exposure and ownerless assets.
+- Maintain revoke, isolate, rotate, and restore runbooks.
+- Retest the attack path after remediation.
 
-Một control chỉ được coi là cắt path khi nó được enforcement ở đúng edge và có bằng chứng. Ví dụ, thêm WAF rule không cắt đường gọi backend trực tiếp nếu backend vẫn public.
+A control only counts as severing a path when it is enforced on the right edge and backed by evidence. For example, adding a WAF rule does not sever a direct backend call path if the backend remains public.
 
-## 20. Attack path trong cloud và container
+## 20. Attack paths in cloud and containers
 
-Cloud và container có nhiều control plane, identity và dynamic endpoint. Một đường đi có thể bắt đầu từ ứng dụng rồi pivot qua workload identity.
+Cloud and container environments have many control planes, identities, and dynamic endpoints. A path may start in an application and pivot through a workload identity.
 
-Kiểm tra:
+Check:
 
-- Public load balancer, ingress, API gateway và serverless trigger.
-- Security group, firewall, route table và private endpoint.
-- Instance metadata service và workload identity federation.
-- Kubernetes API, service account, RBAC, admission controller và node access.
-- Secret manager, KMS, object storage và database IAM.
-- CI/CD deployment identity và artifact registry.
-- Cross-account role assumption và trust policy.
-- Control-plane audit và network flow log.
+- Public load balancers, ingresses, API gateways, and serverless triggers.
+- Security groups, firewalls, route tables, and private endpoints.
+- Instance metadata services and workload identity federation.
+- Kubernetes API, service accounts, RBAC, admission controllers, and node access.
+- Secret managers, KMS, object storage, and database IAM.
+- CI/CD deployment identities and artifact registries.
+- Cross-account role assumptions and trust policies.
+- Control-plane audit logs and network flow logs.
 
-Đừng chỉ ghi “pod có quyền cloud”. Ghi service account, federated subject, role, audience, permission cụ thể và resource scope. Xác định attacker có thể kiểm soát pod, gọi metadata endpoint hay lấy token theo điều kiện nào.
+Do not simply write "pod has cloud access." Record the service account, federated subject, role, audience, specific permissions, and resource scope. Determine under what conditions an attacker can control the pod, call the metadata endpoint, or obtain the token.
 
-## 21. Attack path qua CI/CD và supply chain
+## 21. Attack paths through CI/CD and supply chain
 
-Pipeline có thể là entry point vào production dù không có public API runtime. Một pull request hoặc package release có thể kích hoạt workflow và tạo artifact được tin cậy.
+A pipeline can be an entry point into production even without a public runtime API. A pull request or package release can trigger a workflow and produce a trusted artifact.
 
-Đường đi mẫu:
+Sample path:
 
 ```text
 Untrusted contribution
@@ -524,214 +524,214 @@ Untrusted contribution
   -> Production workload receives the change
 ```
 
-Kiểm tra:
+Check:
 
-- Ai có thể trigger workflow và từ branch/ref nào?
-- Workflow có chạy code untrusted với secret hoặc write token không?
-- Runner có ephemeral/isolation phù hợp không?
-- Action/dependency có được pin và verify không?
-- Artifact có provenance, signature và digest không?
-- Promotion/deploy có approval và environment protection không?
-- Build identity có quyền vượt quá repository/environment cần thiết không?
+- Who can trigger workflows and from which branches/refs?
+- Do workflows run untrusted code with secrets or write tokens?
+- Do runners have appropriate ephemerality/isolation?
+- Are actions/dependencies pinned and verified?
+- Do artifacts have provenance, signatures, and digests?
+- Does promotion/deployment have approvals and environment protections?
+- Do build identities have permissions beyond the needed repository/environment?
 
-## 22. Attack path qua third party và partner
+## 22. Attack paths through third parties and partners
 
-Partner API, webhook và SaaS connector mở một trust relationship ngoài tổ chức.
+Partner APIs, webhooks, and SaaS connectors open a trust relationship outside the organization.
 
-Ghi nhận:
+Record:
 
-- Partner identity và owner nội bộ.
-- Credential, certificate, webhook signing key và rotation.
-- IP/network dependency nếu có.
-- Scope dữ liệu và operation được phép.
-- Request validation, replay/idempotency và rate limit.
-- Queue/worker consumer và downstream asset.
-- Data residency, retention và deletion obligation.
-- Incident notification và revocation process.
+- Partner identity and internal owner.
+- Credentials, certificates, webhook signing keys, and rotation.
+- IP/network dependencies, if any.
+- Permitted data scope and operations.
+- Request validation, replay/idempotency, and rate limits.
+- Queue/worker consumers and downstream assets.
+- Data residency, retention, and deletion obligations.
+- Incident notification and revocation processes.
 
-Không xem IP allowlist là xác thực đầy đủ; partner network có thể thay đổi hoặc bị chiếm. Xác minh chữ ký, identity và quyền theo từng operation.
+Do not treat an IP allowlist as complete authentication; partner networks can change or be compromised. Verify signatures, identities, and permissions for each operation.
 
-## 23. Asset dependency và blast radius
+## 23. Asset dependencies and blast radius
 
-Một asset có thể được nhiều entry point và service dùng chung. Ví dụ secret manager, identity provider, DNS, package registry hoặc central database có thể nằm trên nhiều attack path.
+An asset may be shared by many entry points and services. For example, a secret manager, identity provider, DNS, package registry, or central database can sit on many attack paths.
 
-Đánh giá blast radius bằng:
+Evaluate blast radius by:
 
-- Số service/workload phụ thuộc asset.
-- Số tenant/customer có dữ liệu tại asset.
-- Số credential hoặc key có thể truy cập từ asset.
-- Số account/region/environment có trust relationship.
-- Mức độ quyền mà asset có thể cấp hoặc đại diện.
-- Khả năng lan truyền từ một component sang các component khác.
+- Number of services/workloads depending on the asset.
+- Number of tenants/customers with data in the asset.
+- Number of credentials or keys accessible from the asset.
+- Number of accounts/regions/environments with trust relationships.
+- Level of privilege the asset can grant or represent.
+- Potential for propagation from one component to others.
 
-Shared service có thể là điểm tập trung rủi ro. Ưu tiên segmentation, scoped identity, per-tenant controls, rate limit và recovery plan cho các asset có nhiều dependency.
+Shared services can be concentrations of risk. Prioritize segmentation, scoped identities, per-tenant controls, rate limits, and recovery plans for assets with high dependency fan-out.
 
-## 24. Bằng chứng và chất lượng dữ liệu
+## 24. Evidence and data quality
 
-Attack path cần bằng chứng có thể truy vết. Mỗi quan hệ nên trỏ tới nguồn, timestamp và người xác nhận.
+Attack paths require traceable evidence. Each relationship should point to a source, timestamp, and verifier.
 
-Ví dụ evidence:
+Examples of evidence:
 
-- Gateway route config chứng minh hostname/method/path.
-- IAM policy chứng minh principal có permission.
-- Firewall/security group chứng minh network path.
-- Service manifest chứng minh workload identity và dependency.
-- Database query/config chứng minh tenant/data scope.
-- Flow log chứng minh kết nối quan sát được trong khoảng thời gian.
-- Access log chứng minh request đã xảy ra.
-- Test report chứng minh một điều kiện được kiểm tra trong scope.
-- Owner confirmation giải thích business dependency.
+- Gateway route config proving hostname/method/path.
+- IAM policy proving a principal has a permission.
+- Firewall/security group proving a network path.
+- Service manifest proving workload identity and dependencies.
+- Database query/config proving tenant/data scope.
+- Flow logs proving observed connections over a time window.
+- Access logs proving requests occurred.
+- Test reports proving a condition was checked in scope.
+- Owner confirmation explaining a business dependency.
 
-Phân biệt cấu hình cho phép với kết nối quan sát được. Không thấy traffic trong log không chứng minh đường đi không tồn tại; có thể traffic chưa phát sinh hoặc logging chưa bao phủ. Tương tự, cấu hình firewall mở không chứng minh ứng dụng có listener hoặc request được authorization.
+Distinguish permissive configuration from observed connectivity. Seeing no traffic in logs does not prove a path does not exist; traffic may not have occurred yet, or logging may lack coverage. Similarly, an open firewall configuration does not prove an application listener exists or that requests are authorized.
 
-Ghi evidence ID hoặc đường dẫn tham chiếu trong hệ thống quản lý phù hợp; không chép secret, token hoặc dữ liệu khách hàng vào sơ đồ.
+Record evidence IDs or reference paths in an appropriate management system; do not copy secrets, tokens, or customer data into diagrams.
 
-## 25. Quy trình xây dựng bản đồ entry point-to-asset
+## 25. Process for building an entry point-to-asset map
 
-1. **Chốt scope:** xác định environment, account, network, application, tenant và actor.
-2. **Thu thập entry point:** lấy route, listener, identity entry, integration, queue trigger và CI trigger từ nguồn authoritative.
-3. **Thu thập asset:** lập inventory data, identity, service, infrastructure, control plane và supply chain.
-4. **Xác nhận owner:** gắn business/technical/data owner cho từng asset và entry point.
-5. **Xác định trust boundary:** đánh dấu mọi nơi identity, network zone hoặc data classification thay đổi.
-6. **Nối dependency:** dùng config, code, API contract, flow log và owner confirmation để tạo edge.
-7. **Gắn identity và permission:** ghi principal, credential, role, scope và privilege trên từng edge.
-8. **Theo dõi data flow:** xác định dữ liệu vào, biến đổi, lưu, export và retention.
-9. **Xây dựng attack path:** chọn starting position và nối đến asset/tác động theo điều kiện rõ ràng.
-10. **Đánh giá reachability:** xác minh network, application, identity, authorization và data reachability.
-11. **Đánh giá confidence:** phân loại confirmed, supported, hypothesis hoặc disproved.
-12. **Ưu tiên:** xem exposure, exploitability, asset criticality, privilege và blast radius.
-13. **Chọn control:** cắt edge, giảm privilege, đóng entry point hoặc tăng detection.
-14. **Gán remediation owner:** đặt thời hạn và bằng chứng hoàn thành.
-15. **Retest và cập nhật:** xác minh path đã bị cắt hoặc rủi ro đã giảm; cập nhật graph/inventory.
+1. **Lock scope:** define environment, accounts, networks, applications, tenants, and actors.
+2. **Collect entry points:** gather routes, listeners, identity entries, integrations, queue triggers, and CI triggers from authoritative sources.
+3. **Collect assets:** inventory data, identities, services, infrastructure, control planes, and supply chain.
+4. **Confirm owners:** assign business/technical/data owners to each asset and entry point.
+5. **Identify trust boundaries:** mark everywhere identity, network zone, or data classification changes.
+6. **Map dependencies:** use configs, code, API contracts, flow logs, and owner confirmations to create edges.
+7. **Attach identity and permissions:** record principals, credentials, roles, scopes, and privileges on each edge.
+8. **Trace data flows:** identify input data, transformations, storage, exports, and retention.
+9. **Construct attack paths:** select a starting position and trace to assets/impacts under explicit conditions.
+10. **Assess reachability:** verify network, application, identity, authorization, and data reachability.
+11. **Assess confidence:** classify as confirmed, supported, hypothesis, or disproved.
+12. **Prioritize:** consider exposure, exploitability, asset criticality, privileges, and blast radius.
+13. **Select controls:** sever edges, reduce privileges, close entry points, or improve detection.
+14. **Assign remediation owners:** set due dates and completion evidence.
+15. **Retest and update:** verify the path is severed or risk is reduced; update the graph/inventory.
 
-## 26. Kiểm thử attack path có kiểm soát
+## 26. Controlled attack path testing
 
-Kiểm thử cần có phạm vi, starting position, asset, identity và side effect được phép. Không tự ý pivot vào production, lấy secret thật hoặc truy cập dữ liệu tenant ngoài phạm vi.
+Testing requires approved scope, starting position, assets, identities, and allowed side effects. Do not arbitrarily pivot into production, extract real secrets, or access out-of-scope tenant data.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Xác nhận entry point, asset đích, environment, owner và thời gian kiểm thử.
-2. Dùng test identity hoặc sandbox phù hợp với starting position.
-3. Xác minh network/application reachability bằng phương pháp được phê duyệt.
-4. Kiểm tra authentication và authorization ở từng boundary.
-5. Dùng synthetic resource/data để xác minh object/tenant isolation.
-6. Kiểm tra quyền của service trung gian qua policy review hoặc test identity.
-7. Kiểm tra queue, worker, storage và downstream call bằng test event.
-8. Không truy xuất secret thật; dùng canary secret hoặc marker không có quyền thực tế.
-9. Ghi lại log, trace và evidence ID.
-10. Xác minh control chặn path hoạt động ở đúng edge.
-11. Đánh giá false positive/false negative của detection.
-12. Dọn test artifact, revoke test credential và xác nhận trạng thái môi trường.
+1. Confirm the entry point, target asset, environment, owner, and testing window.
+2. Use a test identity or sandbox matching the starting position.
+3. Verify network/application reachability using approved methods.
+4. Check authentication and authorization at each boundary.
+5. Use synthetic resources/data to verify object/tenant isolation.
+6. Check intermediate service permissions via policy review or test identities.
+7. Test queues, workers, storage, and downstream calls with test events.
+8. Do not retrieve real secrets; use canary secrets or markers without real privileges.
+9. Record logs, traces, and evidence IDs.
+10. Verify that controls severing the path operate on the right edge.
+11. Evaluate false positives/false negatives in detection.
+12. Clean up test artifacts, revoke test credentials, and confirm environment state.
 
-Nếu một path có thể dẫn đến tác động nghiêm trọng, có thể xác minh từng điều kiện bằng config review hoặc test cô lập thay vì thực hiện toàn bộ exploit chain trên production.
+If a path could lead to severe impact, verify each condition via config review or isolated tests rather than executing the full exploit chain in production.
 
-## 27. Ghi nhận finding và kế hoạch remediation
+## 27. Recording findings and remediation plans
 
-Một finding attack path nên có:
+An attack path finding should include:
 
-- Path ID và tên dễ nhận biết.
+- Path ID and recognizable name.
 - Starting actor/position.
-- Entry point và exposure.
-- Các node/edge theo thứ tự.
-- Asset đích và classification/criticality.
-- Identity/permission tại mỗi chặng.
-- Vulnerability, misconfiguration hoặc trust assumption.
-- Điều kiện khai thác và confidence.
-- Tác động CIA và blast radius.
+- Entry point and exposure.
+- Ordered nodes/edges.
+- Target asset and classification/criticality.
+- Identity/permissions at each hop.
+- Vulnerability, misconfiguration, or trust assumption.
+- Exploitation conditions and confidence.
+- CIA impact and blast radius.
 - Evidence source/timestamp.
-- Control hiện có và khoảng trống.
-- Owner, remediation action và due date.
-- Retest result và trạng thái path.
+- Existing controls and gaps.
+- Owner, remediation action, and due date.
+- Retest result and path status.
 
-| Khoảng trống | Tác động | Hướng xử lý |
+| Gap | Impact | Remediation direction |
 |---|---|---|
-| Entry point không có owner | Không ai chịu trách nhiệm xử lý | Gán owner và lifecycle |
-| Public route đi thẳng backend | Bypass gateway controls | Private backend path và auth tại service |
-| Service identity có quyền wildcard | Pivot tới nhiều asset | Least privilege và scoped role |
-| Queue worker tin tenant từ payload | Cross-tenant side effect | Producer validation và ownership check |
-| Build runner có production secret | PR compromise dẫn tới production | Runner isolation và short-lived identity |
-| Shared cache/storage thiếu tenant scope | Rò rỉ dữ liệu chéo tenant | Tenant-aware key/policy |
-| Không có evidence cho dependency | Đánh giá reachability sai | Thu thập config/flow và owner confirmation |
-| Asset critical không có monitoring | Phát hiện chậm | Audit, alert và response runbook |
+| Ownerless entry point | No one accountable for remediation | Assign owner and lifecycle |
+| Public route goes directly to backend | Bypasses gateway controls | Private backend path and service-level auth |
+| Service identity has wildcard permissions | Pivot to multiple assets | Least privilege and scoped roles |
+| Queue worker trusts tenant from payload | Cross-tenant side effects | Producer validation and ownership checks |
+| Build runner has production secrets | PR compromise leads to production | Runner isolation and short-lived identities |
+| Shared cache/storage lacks tenant scope | Cross-tenant data leakage | Tenant-aware keys/policies |
+| Missing evidence for dependencies | Incorrect reachability assessment | Collect configs/flows and owner confirmation |
+| Critical asset lacks monitoring | Delayed detection | Auditing, alerting, and response runbooks |
 
-Remediation có thể cắt path ở nhiều điểm. Ưu tiên control bền vững và giảm blast radius; không chỉ vá một node nếu các entry point khác vẫn dẫn đến cùng asset.
+Remediation can sever a path at multiple points. Prioritize durable controls that reduce blast radius; do not patch only a single node if other entry points still lead to the same asset.
 
-## 28. Theo dõi thay đổi và attack-path drift
+## 28. Tracking changes and attack-path drift
 
-Bản đồ entry point-to-asset sẽ nhanh lỗi thời nếu không được cập nhật theo thay đổi hệ thống.
+An entry point-to-asset map quickly becomes outdated if not updated alongside system changes.
 
-Theo dõi:
+Monitor:
 
-- Domain, DNS, certificate, public IP và listener mới.
-- API route, method, version và gateway backend thay đổi.
-- Firewall, route table, peering, VPN và ingress policy.
-- IAM role, trust policy, service account và token audience.
-- Database, bucket, cache, search index và data classification.
-- Queue/topic, producer, consumer và event schema.
-- CI trigger, runner, secret scope, artifact và deployment identity.
-- Third-party integration, webhook và partner permission.
-- Asset owner, lifecycle, tenant mapping và business criticality.
-- Vulnerability/advisory và exploit status ảnh hưởng node trên path.
-- Control thay đổi, bị disable hoặc hết hiệu lực.
+- New domains, DNS records, certificates, public IPs, and listeners.
+- Changes to API routes, methods, versions, and gateway backends.
+- Firewalls, route tables, peering, VPNs, and ingress policies.
+- IAM roles, trust policies, service accounts, and token audiences.
+- Databases, buckets, caches, search indexes, and data classifications.
+- Queues/topics, producers, consumers, and event schemas.
+- CI triggers, runners, secret scopes, artifacts, and deployment identities.
+- Third-party integrations, webhooks, and partner permissions.
+- Asset owners, lifecycles, tenant mappings, and business criticality.
+- Vulnerabilities/advisories and exploit status affecting path nodes.
+- Controls modified, disabled, or expired.
 
-Có thể tự động tạo change event khi phát hiện route public mới, IAM wildcard mới hoặc asset chưa có owner. Nhưng cần review để loại false positive và gắn thay đổi với deployment/change ticket.
+Change events can be generated automatically when new public routes, new IAM wildcards, or ownerless assets are detected. However, review them to eliminate false positives and link changes to deployment/change tickets.
 
-Đặt chu kỳ review theo criticality và tốc độ thay đổi. Public-facing service, cloud control plane và CI/CD nên được cập nhật thường xuyên hơn asset ít thay đổi.
+Set review cadences based on criticality and rate of change. Public-facing services, cloud control planes, and CI/CD should be updated more frequently than less volatile assets.
 
-## 29. Chỉ số quản lý
+## 29. Management metrics
 
-Một số chỉ số hữu ích:
+Useful metrics include:
 
-- Tỷ lệ entry point có owner, access class và last-verified date.
-- Tỷ lệ asset critical có owner và classification.
-- Số attack path confirmed tới asset critical.
-- Số path có starting point Internet hoặc partner.
-- Số path phụ thuộc service identity quyền rộng.
-- Số asset critical không có monitoring hoặc recovery owner.
-- Thời gian từ thay đổi exposure đến khi inventory cập nhật.
-- Thời gian từ phát hiện path đến remediation và retest.
-- Tỷ lệ edge có evidence và confidence được ghi nhận.
-- Số path bị cắt bởi remediation đã xác minh.
-- Số exception còn hiệu lực và ngày hết hạn.
+- Percentage of entry points with an owner, access class, and last-verified date.
+- Percentage of critical assets with an owner and classification.
+- Number of confirmed attack paths to critical assets.
+- Number of paths starting from the Internet or partners.
+- Number of paths relying on overly broad service identities.
+- Number of critical assets lacking monitoring or a recovery owner.
+- Time from exposure change to inventory update.
+- Time from path discovery to remediation and retest.
+- Percentage of edges with documented evidence and confidence.
+- Number of paths severed by verified remediation.
+- Number of active exceptions and expiration dates.
 
-Không tối ưu chỉ số bằng cách xóa path khỏi graph hoặc hạ criticality. Metric phải phản ánh trạng thái thật và giữ lịch sử thay đổi.
+Do not game metrics by deleting paths from the graph or downgrading criticality. Metrics must reflect real state and preserve change history.
 
-## 30. Những hiểu lầm thường gặp
+## 30. Common misconceptions
 
-- **“Entry point chỉ là public port.”** Webhook, queue, identity federation, CI trigger và admin tool cũng là entry point.
-- **“Asset chỉ là server/database.”** Identity, secret, data, pipeline và business capability cũng là asset.
-- **“Không có public IP nghĩa là không reachable.”** Có thể đi qua API, worker, VPN hoặc workload identity.
-- **“Có kết nối nghĩa là có quyền.”** Network reachability không chứng minh authorization.
-- **“Không thấy traffic nghĩa là không có path.”** Logging có thể thiếu hoặc workflow chưa chạy.
-- **“Một lỗ hổng tương đương một attack path.”** Path cần starting position, các bước và điều kiện tới asset.
-- **“Sơ đồ kiến trúc là bằng chứng runtime.”** Cần đối chiếu config, code, telemetry và owner.
-- **“WAF chặn mọi đường vào.”** Backend direct access hoặc queue/worker path có thể bypass WAF.
-- **“Internal service đáng tin.”** Workload nội bộ có thể bị chiếm hoặc dùng sai quyền.
-- **“Điểm CVSS cao nhất luôn là ưu tiên cao nhất.”** Asset đích, exposure, privilege và blast radius quyết định bối cảnh.
-- **“Một lần scan đủ cho inventory.”** Endpoint và dependency thay đổi liên tục.
-- **“Đã vá node đầu tiên là path biến mất.”** Có thể còn alternative path tới cùng asset.
+- **"Entry points are only public ports."** Webhooks, queues, identity federation, CI triggers, and admin tools are also entry points.
+- **"Assets are only servers/databases."** Identities, secrets, data, pipelines, and business capabilities are also assets.
+- **"No public IP means unreachable."** Paths may exist through APIs, workers, VPNs, or workload identities.
+- **"Connectivity means permission."** Network reachability does not prove authorization.
+- **"No observed traffic means no path."** Logging may be incomplete or the workflow may not have run yet.
+- **"One vulnerability equals one attack path."** A path requires a starting position, steps, and conditions to reach an asset.
+- **"Architecture diagrams are runtime evidence."** Verify against configs, code, telemetry, and owners.
+- **"WAF blocks every entry path."** Direct backend access or queue/worker paths can bypass the WAF.
+- **"Internal services are trustworthy."** Internal workloads can be compromised or abuse excessive permissions.
+- **"Highest CVSS score is always top priority."** Target asset, exposure, privilege, and blast radius determine context.
+- **"One scan is enough for inventory."** Endpoints and dependencies change continuously.
+- **"Patching the first node eliminates the path."** Alternative paths to the same asset may still exist.
 
-## 31. Checklist entry point-to-asset review
+## 31. Entry point-to-asset review checklist
 
-- [ ] Scope, environment, actor và starting position được xác định rõ chưa?
-- [ ] Đã inventory web/API, network, identity, file, messaging, operations, CI/CD và cloud entry point chưa?
-- [ ] Entry point có ID, owner, exposure, route/listener và last-verified evidence chưa?
-- [ ] Asset inventory bao gồm data, identity, service, infrastructure, control plane và supply chain chưa?
-- [ ] Asset có owner, classification, criticality, lifecycle và dependency không?
-- [ ] External ID, principal, credential và permission được ghi ở từng chặng chưa?
-- [ ] Trust boundary và control tại mỗi boundary đã được đánh dấu chưa?
-- [ ] Network, application, identity, authorization và data reachability được phân biệt chưa?
-- [ ] Attack path có starting point, edge, điều kiện và asset đích rõ ràng chưa?
-- [ ] Các edge có evidence, timestamp và confidence không?
-- [ ] Đã xem xét alternative path và shared dependency chưa?
-- [ ] Asset đích có thể bị đọc, sửa, xóa hoặc dùng làm pivot theo quyền thực tế không?
-- [ ] Ưu tiên đã xét exposure, exploitability, asset criticality và blast radius chưa?
-- [ ] Control remediation cắt đúng edge và không để backend/alternate path bypass chưa?
-- [ ] Kiểm thử dùng identity/dữ liệu giả và nằm trong scope được phê duyệt chưa?
-- [ ] Detection, audit, incident response và recovery được gắn với asset chưa?
-- [ ] Change monitoring cập nhật route, IAM, network, data và owner drift chưa?
-- [ ] Finding có owner, due date, evidence và retest result chưa?
+- [ ] Are scope, environment, actors, and starting positions clearly defined?
+- [ ] Are web/API, network, identity, file, messaging, operations, CI/CD, and cloud entry points inventoried?
+- [ ] Do entry points have IDs, owners, exposure, routes/listeners, and last-verified evidence?
+- [ ] Does the asset inventory cover data, identity, services, infrastructure, control planes, and supply chain?
+- [ ] Do assets have owners, classifications, criticality, lifecycles, and dependencies?
+- [ ] Are external IDs, principals, credentials, and permissions recorded at each hop?
+- [ ] Are trust boundaries and controls at each boundary marked?
+- [ ] Are network, application, identity, authorization, and data reachability distinguished?
+- [ ] Do attack paths have clear starting points, edges, conditions, and target assets?
+- [ ] Do edges have evidence, timestamps, and confidence?
+- [ ] Have alternative paths and shared dependencies been reviewed?
+- [ ] Can target assets be read, modified, deleted, or used as pivots under actual permissions?
+- [ ] Does prioritization consider exposure, exploitability, asset criticality, and blast radius?
+- [ ] Do remediation controls sever the right edge without leaving backend/alternate bypass paths?
+- [ ] Does testing use synthetic identities/data within an approved scope?
+- [ ] Are detection, auditing, incident response, and recovery tied to assets?
+- [ ] Does change monitoring update route, IAM, network, data, and owner drift?
+- [ ] Do findings have owners, due dates, evidence, and retest results?
 
-## Kết luận
+## Conclusion
 
-Nối entry point với asset giúp biến inventory rời rạc thành bản đồ đường đi mà attacker có thể sử dụng. Bản đồ có giá trị khi xác định rõ actor ban đầu, entry point, trust boundary, identity, permission, data flow, component trung gian và asset đích; đồng thời gắn bằng chứng và confidence cho từng quan hệ. Khi ưu tiên theo reachability, asset criticality và blast radius, tổ chức có thể chọn control cắt đúng đường tấn công, giảm quyền của thành phần trung gian và duy trì bản đồ theo thay đổi thực tế.
+Connecting entry points to assets turns fragmented inventories into a map of paths an attacker could use. The map is valuable when it clearly identifies the initial actor, entry point, trust boundaries, identities, permissions, data flows, intermediate components, and target assets, while attaching evidence and confidence to each relationship. By prioritizing based on reachability, asset criticality, and blast radius, organizations can select controls that sever the right attack paths, reduce intermediate component privileges, and keep the map aligned with real changes.

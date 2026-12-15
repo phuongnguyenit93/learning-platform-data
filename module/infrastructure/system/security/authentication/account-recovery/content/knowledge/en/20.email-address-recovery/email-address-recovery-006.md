@@ -1,184 +1,184 @@
-# Xử lý xung đột địa chỉ email trong luồng khôi phục tài khoản
+# Handling email address collisions in account recovery workflows
 
-## 1. Vì sao email trùng là một quyết định bảo mật?
+## 1. Why is an email collision a security decision?
 
-Trong chương **Email Address Recovery**, **Email address collision handling** là cách hệ thống xử lý một địa chỉ email được đề xuất nhưng đang gắn với tài khoản, yêu cầu hoặc ràng buộc định danh khác. Xung đột có thể xuất hiện ngay khi nhập địa chỉ, sau bước xác minh hộp thư hoặc đúng lúc hệ thống hoàn tất thay đổi.
+In the **Email Address Recovery** chapter, **Email address collision handling** is how a system handles a proposed email address that is already bound to another account, request, or identity constraint. Collisions can appear immediately upon entering the address, after mailbox verification, or at the exact moment the system completes the change.
 
-Trong phạm vi `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, người dùng có thể mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Việc thay email lúc này thường thay đổi nơi nhận quyền khôi phục tiếp theo. Một cách xử lý trùng sai có thể chuyển quyền đặt lại mật khẩu sang nhầm tài khoản, liên kết hai người khác nhau hoặc tạo đường dò tìm tài khoản.
+Within the scope of `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, users may lose their password, MFA, passkey, or authentication device. Changing the email at this stage often changes where future recovery authority is sent. Mishandling a collision can transfer password-reset authority to the wrong account, link two different people, or create an account-enumeration vector.
 
-Ví dụ, Lan đang khôi phục tài khoản A và đề xuất `lan.new@example.com`. Hệ thống phát hiện địa chỉ này đã là email khôi phục của tài khoản B. Dù Lan đọc được thư xác minh gửi đến địa chỉ đó, hệ thống chưa thể kết luận A và B có cùng chủ sở hữu. Địa chỉ có thể là hộp thư dùng chung, đã được cấp lại hoặc từng bị một người khác nhập nhầm.
+For example, Lan is recovering account A and proposes `lan.new@example.com`. The system detects that this address is already the recovery email for account B. Even if Lan can read the verification message sent to that address, the system cannot yet conclude that A and B share the same owner. The address could be a shared mailbox, have been reassigned, or have been mistyped by someone else earlier.
 
-Một thiết kế phù hợp phải trả lời đồng thời ba câu hỏi:
+An appropriate design must simultaneously answer three questions:
 
-- Người yêu cầu có đủ quyền khôi phục **tài khoản A** không?
-- Người đó có quyền sử dụng **địa chỉ mới** cho mục đích đang xét không?
-- Việc gắn địa chỉ đó vào A có vi phạm ràng buộc định danh hoặc tác động đến **tài khoản B** không?
+- Does the requester have sufficient authority to recover **account A**?
+- Does that person have authority to use the **new address** for the intended purpose?
+- Does attaching that address to A violate identity constraints or impact **account B**?
 
-Bài học dùng một thiết kế tham khảo có giữ chỗ địa chỉ và giao dịch hoàn tất nguyên tử. Tên trạng thái, mô hình dữ liệu và mã giả trong bài là lựa chọn minh họa; cần điều chỉnh theo chính sách định danh của sản phẩm.
+This lesson uses a reference design featuring time-limited address reservations and atomic completion transactions. State names, data models, and pseudocode in the lesson are illustrative choices; adapt them to the product's identity policy.
 
-## 2. Tách định danh tài khoản khỏi địa chỉ email
+## 2. Separate account identity from the email address
 
-### 2.1. Email là một thuộc tính có thể thay đổi
+### 2.1. Email is a mutable attribute
 
-Tài khoản cần một định danh nội bộ ổn định, chẳng hạn `account_id`. Quyền sở hữu dữ liệu, phiên và phương thức xác thực gắn với định danh này. Email là kênh liên hệ, tên đăng nhập hoặc phương thức khôi phục theo cấu hình, không phải lý do tự động chuyển mọi dữ liệu sang một bản ghi khác.
+Accounts require a stable internal identifier, such as `account_id`. Ownership of data, sessions, and authentication methods binds to this identifier. Email is a contact channel, login name, or recovery method per configuration—not a reason to automatically transfer all data to another record.
 
-Nếu một request khôi phục đã được ràng buộc với A, bước xác minh email mới không được thực hiện lại `findAccountByEmail(newEmail)` rồi chuyển sang xử lý B. Đây là lỗi đổi chủ thể giữa quy trình: bằng chứng ban đầu thuộc A nhưng hành động cuối lại tác động B.
+If a recovery request is already bound to A, the new-email verification step must never re-run `findAccountByEmail(newEmail)` and switch to handling B. That is a mid-workflow principal-switching bug: initial evidence belonged to A, yet the final action impacts B.
 
-Mọi bước sau khi xác định chủ thể phải giữ ràng buộc với `account_id`, phạm vi định danh và giao dịch khôi phục cụ thể. Người dùng đổi email đích không đồng nghĩa được đổi tài khoản đích.
+Every step after identifying the principal must remain bound to `account_id`, identity scope, and the specific recovery transaction. Changing the target email does not mean changing the target account.
 
-### 2.2. Bằng chứng hộp thư có phạm vi hẹp
+### 2.2. Mailbox proof has narrow scope
 
-Việc hoàn tất thử thách gửi tới địa chỉ mới chỉ chứng minh một mức kiểm soát hộp thư tại thời điểm xác minh. Nó không tự chứng minh:
+Completing a challenge sent to the new address proves only a degree of mailbox control at verification time. It does not prove:
 
-- Người yêu cầu là chủ lịch sử của tài khoản đang khôi phục.
-- Người yêu cầu kiểm soát mọi tài khoản từng dùng địa chỉ đó.
-- Hộp thư chỉ có một người đọc hoặc sẽ không bị đổi chủ.
-- Mật khẩu, MFA hoặc passkey của tài khoản khác được phép gỡ bỏ.
+- The requester is the historical owner of the account being recovered.
+- The requester controls every account that has ever used that address.
+- The mailbox has only one reader or will never change hands.
+- Passwords, MFA, or passkeys of another account may be removed.
 
-Nếu người dùng mất toàn bộ yếu tố xác thực đã đăng ký, hệ thống cần một đường xác minh thay thế được chính sách chấp nhận. Gửi được thư tới một email mới không được dùng để bù cho mọi bằng chứng tài khoản còn thiếu.
+If the user lost all registered authentication factors, the system requires an alternative verification path accepted by policy. Being able to receive mail at a new email must never make up for missing account evidence.
 
-## 3. Nhận diện các loại xung đột
+## 3. Identify collision categories
 
-Không nên quy mọi trường hợp về một lỗi duy nhất trong logic nội bộ, dù thông điệp đối ngoại có thể cần trung tính.
+Do not collapse every scenario into a single error inside internal logic, even though external messages may need to stay neutral.
 
-| Trường hợp | Ý nghĩa trong xử lý | Hướng xử lý tham khảo |
+| Case | Processing significance | Reference handling |
 |---|---|---|
-| Địa chỉ đang hoạt động trên tài khoản khác | Có một ràng buộc định danh hiện hành | Không chuyển chủ, không ghi đè; đề nghị địa chỉ khác hoặc quy trình riêng |
-| Địa chỉ đang được một yêu cầu khác giữ chỗ | Có cạnh tranh tạm thời | Kiểm tra chủ yêu cầu, hạn giữ chỗ và chính sách thử lại |
-| Địa chỉ tương đương với email hiện hành của chính tài khoản | Có thể không có thay đổi thực | Không tạo chuyển kênh giả; phân biệt với việc xác minh lại kênh |
-| Cùng tài khoản gửi lại cùng yêu cầu | Có thể là retry | Trả kết quả idempotent nếu cùng ngữ nghĩa và cùng quyền |
-| Cùng tài khoản đề xuất hai địa chỉ khác nhau | Hai giao dịch cạnh tranh về trạng thái tài khoản | Quyết định yêu cầu nào được tiếp tục, vô hiệu hóa yêu cầu cũ phù hợp |
-| Hai chuỗi khác nhau nhưng cùng khóa so sánh | Xung đột sau chuẩn hóa | Áp dụng chính sách so sánh chung, không bỏ qua vì chuỗi hiển thị khác |
-| Địa chỉ chỉ còn trong lịch sử hoặc tài khoản đã xóa mềm | Có thể còn ràng buộc giữ lại | Kiểm tra chính sách tái sử dụng, không coi là rảnh chỉ vì không hiện trên màn hình |
-| Hai tài khoản cũ đã có cùng khóa | Dữ liệu đang mâu thuẫn | Chặn quyết định mơ hồ và chuyển sang xử lý dữ liệu có kiểm soát |
+| Address active on another account | An active identity constraint exists | Do not transfer ownership or overwrite; suggest another address or separate workflow |
+| Address held by another request | Temporary contention exists | Check request owner, reservation expiry, and retry policy |
+| Address equivalent to the same account's active email | May not be an actual change | Do not create a fake channel switch; distinguish from channel re-verification |
+| Same account resends same request | Likely a retry | Return idempotent result if semantics and authority match |
+| Same account proposes two different addresses | Two transactions competing over account state | Decide which request proceeds, invalidate stale request appropriately |
+| Two different strings share the same comparison key | Collision after canonicalization | Apply shared comparison policy; do not ignore because display strings differ |
+| Address exists only in history or soft-deleted account | Retention constraint may still apply | Check reuse policy; do not treat as free merely because it is hidden from UI |
+| Two legacy accounts already share a key | Data is currently inconsistent | Block ambiguous decisions and route to controlled data remediation |
 
-Một xung đột định danh không tự cho thấy người yêu cầu đang tấn công. Người dùng có thể vô tình tạo hai tài khoản qua những cách đăng nhập khác nhau. Tuy vậy, nguyên nhân có vẻ hợp lý không tạo quyền hợp nhất hoặc chuyển giao tài khoản.
+An identity collision does not automatically indicate an attack. A user might accidentally create two accounts through different login methods. Nevertheless, a plausible explanation does not grant permission to merge or transfer accounts.
 
-## 4. Xác định phạm vi duy nhất trước khi kiểm tra trùng
+## 4. Define uniqueness scope before checking duplicates
 
-### 4.1. Duy nhất theo phạm vi nào?
+### 4.1. Unique within which scope?
 
-Một email có thể cần duy nhất toàn hệ thống, theo một miền định danh, theo tenant hoặc theo loại vai trò. Hệ thống phải chọn rõ mô hình trước khi thiết kế truy vấn và ràng buộc lưu trữ.
+An email may need to be unique system-wide, within an identity realm, per tenant, or by role type. The system must choose the model explicitly before designing queries and storage constraints.
 
-| Mô hình sản phẩm | Ví dụ khóa ràng buộc | Điều cần bảo đảm ở các luồng khác |
+| Product model | Example constraint key | What must be ensured across other flows |
 |---|---|---|
-| Một email định danh một tài khoản trên toàn dịch vụ | `(global_realm, identity_namespace, email_key)` | Đăng ký, đăng nhập và khôi phục dùng cùng phạm vi |
-| Các tenant có danh tính độc lập | `(tenant_id, identity_namespace, email_key)` | Tenant được xác định từ ngữ cảnh tin cậy, không tùy ý đổi trong request |
-| Nhiều tài khoản được dùng chung email liên hệ | Không có tính duy nhất cho riêng vai trò liên hệ | Không suy ra tài khoản cần khôi phục chỉ từ email đó |
-| Email dùng đồng thời để đăng nhập và khôi phục | Một không gian định danh dùng chung hoặc quy tắc phối hợp rõ | Không để cùng địa chỉ trỏ tới hai chủ thể qua hai endpoint |
+| One email identifies one account service-wide | `(global_realm, identity_namespace, email_key)` | Registration, login, and recovery use the same scope |
+| Tenants have independent identities | `(tenant_id, identity_namespace, email_key)` | Tenant is determined from trusted context, not arbitrarily swapped in request |
+| Multiple accounts may share a contact email | No uniqueness for contact role alone | Do not infer the account to recover solely from that email |
+| Email used simultaneously for login and recovery | Shared identity namespace or clear coordination rules | Do not let the same address point to two principals across two endpoints |
 
-Nếu giao diện đăng nhập chỉ có một ô email và không có cách xác định tenant, một ràng buộc chỉ duy nhất trong từng tenant có thể làm định tuyến mơ hồ. Ngược lại, nếu sản phẩm cho phép một người tham gia nhiều tenant bằng cùng hộp thư, cấm trùng toàn cục có thể trái với mô hình mong muốn.
+If the login screen has only an email field with no way to determine tenant, a per-tenant-only uniqueness constraint can make routing ambiguous. Conversely, if the product allows one person to join multiple tenants with the same mailbox, forbidding global duplicates may contradict the intended model.
 
-### 4.2. Không tách vai trò để vô tình tạo đường vòng
+### 4.2. Do not split roles in ways that create bypasses
 
-Ví dụ, đăng ký kiểm tra trùng trong bảng `login_emails`, còn khôi phục chỉ kiểm tra trong `recovery_emails`. Địa chỉ E có thể là email đăng nhập của B nhưng được gắn làm email khôi phục cho A. Nếu endpoint reset nhận E mà không phân biệt vai trò, tài khoản đích trở nên không xác định.
+For instance, registration checks duplicates in `login_emails`, while recovery checks only `recovery_emails`. Address E could be B's login email while getting attached as A's recovery email. If a reset endpoint accepts E without distinguishing roles, the target account becomes ambiguous.
 
-Nếu sản phẩm chủ đích cho phép cấu hình này, mọi endpoint phải chọn tài khoản bằng ngữ cảnh và bằng chứng bổ sung đã được xác minh. Nếu sản phẩm yêu cầu một email chỉ xác định một tài khoản, đăng ký và khôi phục phải tranh chấp trên cùng ràng buộc, thay vì mỗi bảng tự bảo đảm một phần.
+If the product intentionally permits this setup, every endpoint must select the account using context and verified supplemental evidence. If the product requires one email to identify one account, registration and recovery must contend on the same constraint rather than each table enforcing only half.
 
-Trong các phần triển khai tiếp theo, bài giả định **mỗi khóa email trong một phạm vi và không gian định danh chỉ có một chủ sử dụng đang hoạt động hoặc một lượt giữ chỗ hợp lệ**. Đây là giả định thiết kế, không phải quy tắc bắt buộc cho mọi sản phẩm.
+In the implementation sections below, this lesson assumes **each email key within a scope and identity namespace has at most one active owner or one valid reservation**. This is a design assumption, not a mandatory rule for all products.
 
-## 5. Chuẩn hóa để so sánh, không suy đoán danh tính
+## 5. Canonicalize for comparison, do not guess identity
 
-### 5.1. Phân biệt dữ liệu gửi thư và khóa phát hiện trùng
+### 5.1. Distinguish mail-delivery data from duplicate-detection keys
 
-Nên phân biệt địa chỉ được chấp nhận để giao tiếp, khóa so sánh theo chính sách và phiên bản chính sách chuẩn hóa. Khóa so sánh không nhất thiết là địa chỉ được đưa vào trường người nhận thư.
+Distinguish the accepted communication address, the policy-defined comparison key, and the canonicalization policy version. The comparison key does not have to be the string placed into the email recipient header.
 
-OWASP khuyến nghị dùng chính sách chuẩn hóa nhất quán giữa các luồng định danh, giữ giá trị gốc và giá trị so sánh, đồng thời tránh áp dụng biến đổi riêng của nhà cung cấp khi không kiểm soát được ngữ nghĩa. [OWASP — Email canonicalization](https://cheatsheetseries.owasp.org/cheatsheets/Email_Validation_and_Verification_Cheat_Sheet.html#email-canonicalization).
+OWASP recommends applying a consistent canonicalization policy across identity flows, storing both original and comparison values, and avoiding provider-specific transformations when semantics are outside your control. [OWASP — Email canonicalization](https://cheatsheetseries.owasp.org/cheatsheets/Email_Validation_and_Verification_Cheat_Sheet.html#email-canonicalization).
 
-Theo SMTP, phần domain không phân biệt hoa thường, còn local-part có thể phân biệt hoa thường và thuộc ngữ nghĩa của hệ thống thư đích. Vì thế, viết thường toàn bộ địa chỉ không phải một phép biến đổi luôn bảo toàn ý nghĩa hộp thư. [RFC 5321 — General syntax principles](https://www.rfc-editor.org/rfc/rfc5321#section-2.4).
+Per SMTP, the domain part is case-insensitive, while the local-part can be case-sensitive and belongs to the semantics of the destination mail system. Thus, lowercasing the entire address is not a transformation guaranteed to preserve mailbox meaning. [RFC 5321 — General syntax principles](https://www.rfc-editor.org/rfc/rfc5321#section-2.4).
 
-### 5.2. Minh họa một chính sách so sánh bảo thủ
+### 5.2. Illustrating a conservative comparison policy
 
-Giả sử sản phẩm hỗ trợ một tập định dạng email đã công bố, chuẩn hóa domain và giữ nguyên local-part. Khi đó:
+Suppose a product supports a published set of email formats, normalizes the domain, and preserves the local-part. Then:
 
-| Hai giá trị | Quyết định trong chính sách minh họa |
+| Pair of values | Decision in the illustrative policy |
 |---|---|
-| `mai@EXAMPLE.COM` và `mai@example.com` | Cùng khóa |
-| `Mai@example.com` và `mai@example.com` | Chưa tự gộp local-part thành một khóa |
-| `mai+work@example.com` và `mai@example.com` | Không tự loại hậu tố `+work` |
-| `m.ai@example.com` và `mai@example.com` | Không tự bỏ dấu chấm |
-| Hai địa chỉ nhìn giống nhau nhưng khác ký tự Unicode | Không tự xem là cùng chủ thể chỉ dựa trên hình thức |
+| `mai@EXAMPLE.COM` and `mai@example.com` | Same key |
+| `Mai@example.com` and `mai@example.com` | Do not auto-fold local-part into one key |
+| `mai+work@example.com` and `mai@example.com` | Do not auto-strip `+work` suffix |
+| `m.ai@example.com` and `mai@example.com` | Do not auto-remove dots |
+| Two visually similar addresses with different Unicode characters | Do not auto-treat as same principal based on appearance |
 
-Bảng này mô tả lựa chọn so sánh của ví dụ, không khẳng định các cặp khác khóa luôn đi tới những hộp thư khác nhau. Nhiều địa chỉ có thể chuyển tiếp tới cùng một nơi, và một hộp thư có thể có nhiều người đọc. Do đó, số lượng email khác nhau không được coi là số lượng bằng chứng danh tính độc lập.
+This table shows an example comparison choice; it does not assert that pairs with different keys always route to different mailboxes. Multiple addresses may forward to the same destination, and one mailbox may have multiple readers. Consequently, a count of distinct emails must not be treated as a count of independent identity proofs.
 
-Nếu kiến trúc chọn so sánh local-part không phân biệt hoa thường, cần áp dụng quyết định đó từ đầu và xử lý dữ liệu cũ theo cùng quy tắc. Không chờ đến khi khôi phục mới thay chính sách để ưu tiên một người đang yêu cầu.
+If an architecture chooses case-insensitive local-part comparison, apply that decision from the start and migrate existing data under the same rule. Do not wait until recovery to change policy in favor of a current requester.
 
-### 5.3. Không dùng chuẩn hóa để sửa tùy ý dữ liệu đầu vào
+### 5.3. Do not use canonicalization to arbitrarily mutate input
 
-Quy tắc bỏ khoảng trắng ngoài cùng, xử lý tên miền quốc tế và hỗ trợ ký tự trong local-part phải được quy định rõ. Chuỗi không hỗ trợ cần được từ chối có giải thích phù hợp, thay vì xóa ký tự bên trong rồi vô tình tạo một địa chỉ khác.
+Rules for trimming outer whitespace, handling internationalized domains, and supported local-part characters must be clearly specified. Unsupported strings should be rejected with appropriate explanations rather than stripping internal characters and accidentally creating a different address.
 
-Thư viện phân tích địa chỉ, cơ sở dữ liệu và dịch vụ định danh phải thống nhất về phép so sánh. Nếu ứng dụng phân biệt hai khóa nhưng collation của cột lại coi chúng bằng nhau, quyết định trong bộ nhớ có thể khác quyết định khi ghi.
+Address parsing libraries, databases, and identity services must agree on comparison semantics. If the application treats two keys as distinct while column collation treats them as equal, in-memory decisions can diverge from write-time behavior.
 
-Khi đổi thuật toán chuẩn hóa, cần tính trước những khóa mới bị đụng nhau, quyết định cách xử lý và chuyển đổi có kiểm soát. Chỉ thêm `normalization_version` vào khóa duy nhất sẽ cho phép cùng một địa chỉ tồn tại dưới hai phiên bản, nên không tự giải quyết được vấn đề.
+When changing canonicalization algorithms, pre-compute newly colliding keys, decide how to resolve them, and migrate in a controlled way. Merely adding `normalization_version` to a unique key allows the same address to exist under two versions, failing to solve the issue.
 
-## 6. Thông báo xung đột mà không tạo công cụ dò tài khoản
+## 6. Report collisions without creating an account-enumeration tool
 
-### 6.1. Phân biệt quyền với A và quyền biết thông tin của B
+### 6.1. Separate authority over A from knowing info about B
 
-Ngay cả khi đã xác minh quyền khôi phục A, người yêu cầu vẫn có thể nhập hàng loạt email để tìm tài khoản B. Được phép quản lý A không đồng nghĩa được biết địa chỉ nào đang được người khác sử dụng.
+Even after proving recovery authority over A, a requester could still enter batches of emails to probe for account B. Permission to manage A does not mean permission to learn which addresses others use.
 
-Ở điểm vào công khai, OWASP khuyến nghị thông điệp và thời gian phản hồi nhất quán giữa tài khoản tồn tại và không tồn tại, cùng cơ chế hạn chế gửi yêu cầu tự động. Đây là cơ sở để thiết kế phản hồi trung tính trong luồng khôi phục. [OWASP — Forgot password request](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
+At public entry points, OWASP recommends consistent response messages and timings between existing and non-existing accounts, paired with automated-request rate limits. This underpins neutral response design in recovery flows. [OWASP — Forgot password request](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
 
-Ví dụ phản hồi khi tiếp nhận:
+Example intake response:
 
-> Nếu yêu cầu đáp ứng điều kiện, chúng tôi sẽ hướng dẫn bước tiếp theo qua kênh phù hợp. Việc tiếp nhận chưa xác nhận thay đổi email.
+> If the request meets conditions, we will send next-step instructions via an appropriate channel. Intake does not confirm an email change.
 
-Trong một phiên khôi phục đã được cấp quyền phù hợp, khi địa chỉ không thể sử dụng:
+Inside an appropriately authorized recovery session, when the address cannot be used:
 
-> Hiện không thể dùng địa chỉ này cho yêu cầu. Bạn có thể chọn một địa chỉ khác hoặc tiếp tục qua kênh hỗ trợ chính thức.
+> This address cannot currently be used for the request. You may choose another address or continue through an official support channel.
 
-Không hiển thị tên, tenant, số điện thoại, cách đăng nhập hoặc trạng thái bảo mật của tài khoản đang xung đột. Một gợi ý như “Email này thuộc tài khoản đăng nhập bằng Google” vẫn tiết lộ thông tin về B.
+Do not display the conflicting account's name, tenant, phone number, login method, or security status. Even a hint like "This email belongs to an account using Google login" leaks information about B.
 
-### 6.2. Nội dung trung tính chưa đủ
+### 6.2. Neutral text alone is insufficient
 
-Nếu các trường hợp có body giống nhau nhưng status code, URL chuyển hướng, mã lỗi công khai, độ dài payload hoặc thời gian phản hồi khác rõ rệt theo việc địa chỉ đã tồn tại, endpoint vẫn có thể tiết lộ kết quả dò tìm.
+If cases share the same response body yet differ noticeably in status code, redirect URL, public error code, payload length, or response latency depending on whether the address exists, the endpoint can still leak enumeration results.
 
-Có thể tách xử lý nặng sang công việc bất đồng bộ và dùng một kết quả tiếp nhận chung. Tuy nhiên, `202 Accepted` chỉ có nghĩa đã tiếp nhận xử lý, không có nghĩa địa chỉ rảnh, thư đã gửi hoặc thay đổi chắc chắn sẽ hoàn tất.
+Heavy processing can be decoupled into asynchronous work with a common intake acknowledgment. However, `202 Accepted` only means accepted for processing—not that the address is free, mail was sent, or the change will definitely finish.
 
-Không biến thông báo “hãy chọn email khác” thành cam kết rằng địa chỉ đầu tiên đang thuộc người khác. Nó cũng có thể không đáp ứng chính sách, đang bị giữ chỗ hoặc không hỗ trợ được tại thời điểm đó. Các lý do chi tiết nên phục vụ vận hành nội bộ trong phạm vi quyền phù hợp.
+Do not turn "choose another email" into a guarantee that the first address belongs to someone else. It might also violate policy, be reserved, or be unsupported at that moment. Detailed reasons should serve internal operations within appropriate permission scopes.
 
-## 7. Luồng xử lý tham khảo từ yêu cầu đến hoàn tất
+## 7. Reference workflow from request to completion
 
-### 7.1. Tách các cổng quyết định
+### 7.1. Separate decision gates
 
-Một luồng có thể tổ chức như sau:
+A workflow can be structured as follows:
 
-1. Xác định tài khoản đích bằng giao dịch khôi phục, không bằng email mới.
-2. Kiểm tra bằng chứng cho phép người yêu cầu thay đổi kênh khôi phục của tài khoản đó.
-3. Kiểm tra định dạng, phạm vi và khóa so sánh của địa chỉ đề xuất.
-4. Chiếm giữ chỗ có giới hạn qua nguồn dữ liệu có thẩm quyền.
-5. Xác minh quyền kiểm soát địa chỉ mới bằng thử thách gắn với giao dịch.
-6. Thực hiện các kiểm tra rủi ro, thời gian chờ hoặc rà soát nếu chính sách yêu cầu.
-7. Kiểm tra lại quyền, giữ chỗ và phiên bản trạng thái khi commit.
-8. Kích hoạt kênh mới, thu hồi quyền cũ theo chính sách và ghi sự kiện trong cùng ranh giới nhất quán.
+1. Identify the target account via the recovery transaction, not via the new email.
+2. Check evidence authorizing the requester to change that account's recovery channel.
+3. Check format, scope, and comparison key of the proposed address.
+4. Acquire a bounded reservation through the authoritative data source.
+5. Verify control of the new address via a challenge bound to the transaction.
+6. Perform risk checks, waiting periods, or reviews if required by policy.
+7. Re-check authority, reservation, and state version at commit time.
+8. Activate the new channel, revoke old authority per policy, and record the event within one consistency boundary.
 
-OWASP mô tả thay email như một hành động cần xác minh lại quyền, lưu thay đổi ở trạng thái chờ, thông báo email hiện tại và xác nhận địa chỉ mới. Trong tình huống mất email hoặc mất yếu tố xác thực, phần bằng chứng thay thế phải được thiết kế riêng thay vì bỏ qua yêu cầu về quyền đối với tài khoản. [OWASP — Changing a user's registered email address](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#changing-a-users-registered-email-address).
+OWASP describes email change as an action requiring re-authentication, storing the change in a pending state, notifying the current email, and confirming the new address. When losing email or authentication factors, alternative evidence must be explicitly designed rather than waiving account-authority requirements. [OWASP — Changing a user's registered email address](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#changing-a-users-registered-email-address).
 
-### 7.2. Sơ đồ quyết định
+### 7.2. Decision flowchart
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu đã gắn với tài khoản đích] --> B{Đủ quyền khôi phục?}
-    B -->|Chưa| C[Tiếp tục xác minh hoặc từ chối theo chính sách]
-    B -->|Có| D[Phân tích địa chỉ và tính khóa so sánh]
-    D --> E{Giữ chỗ nguyên tử được không?}
-    E -->|Không| F[Giữ nguyên tài khoản, trả hướng dẫn phù hợp]
-    E -->|Có| G[Xác minh địa chỉ mới cho đúng giao dịch]
-    G --> H{Điều kiện hiện hành còn hợp lệ?}
-    H -->|Không| I[Hết hạn, hủy hoặc chuyển rà soát]
-    H -->|Có| J[Commit chuyển kênh và ghi sự kiện]
-    J --> K[Thông báo và xử lý phiên theo chính sách]
+    A[Request bound to target account] --> B{Sufficient recovery authority?}
+    B -->|No| C[Continue verification or reject per policy]
+    B -->|Yes| D[Parse address and compute comparison key]
+    D --> E{Atomic reservation succeeded?}
+    E -->|No| F[Leave account unchanged, return appropriate guidance]
+    E -->|Yes| G[Verify new address for exact transaction]
+    G --> H{Current conditions still valid?}
+    H -->|No| I[Expire, cancel, or route to review]
+    H -->|Yes| J[Commit channel switch and record event]
+    J --> K[Notify and handle sessions per policy]
 ```
 
-Xung đột không tạo nhánh chuyển sang tài khoản khác, gỡ MFA hoặc bỏ bước xác minh. Nếu không thể tiếp tục, hệ thống phải giữ một trạng thái giải thích được thay vì cập nhật dở dang email hiện hành.
+Collisions never create a branch that switches to another account, disables MFA, or skips verification. When unable to proceed, the system must leave an explainable state rather than partially updating the active email.
 
-## 8. Giữ chỗ địa chỉ có thời hạn
+## 8. Time-limited address reservations
 
-### 8.1. Giữ chỗ là quyền tạm thời, không phải quyền sở hữu hộp thư
+### 8.1. A reservation is a temporary hold, not mailbox ownership
 
-Giữ chỗ giúp hai giao dịch không đồng thời tiến tới kích hoạt cùng một địa chỉ. Nó chưa cho phép đăng nhập, nhận token reset hoặc đọc dữ liệu tài khoản.
+Reservations prevent two transactions from concurrently advancing to activate the same address. They do not permit logging in, receiving reset tokens, or reading account data.
 
-Trong thiết kế minh họa, một lượt giữ chỗ được gắn với:
+In the illustrative design, a reservation binds to:
 
 ```text
 scope_id + namespace + email_key
@@ -189,41 +189,41 @@ lease_expires_at
 generation
 ```
 
-Chỉ tạo lượt giữ chỗ sau khi yêu cầu đạt ngưỡng bằng chứng và chống lạm dụng phù hợp. Nếu ai cũng có thể giữ hàng nghìn địa chỉ từ form công khai, cơ chế chống trùng sẽ trở thành công cụ chặn người khác khôi phục.
+Create reservations only after the request clears appropriate evidence and anti-abuse thresholds. If anyone could reserve thousands of addresses from a public form, duplicate prevention becomes a tool to block others from recovering.
 
-### 8.2. Hết hạn không đồng nghĩa tự động được cấp lại
+### 8.2. Expiration does not automatically mean safe reassignment
 
-Khi lượt giữ chỗ hết hạn, một giao dịch khác chỉ được nhận địa chỉ sau thao tác có thẩm quyền kiểm tra trạng thái và thay chủ giữ chỗ nguyên tử. Công việc dọn dẹp chạy chậm không được làm địa chỉ bị chặn vô hạn; đồng thời không được có hai luồng cùng xem một lượt hết hạn là của mình.
+When a reservation expires, another transaction may claim the address only after an authoritative operation checks state and atomically switches reservation ownership. Slow cleanup jobs must not keep an address blocked indefinitely; simultaneously, two threads must never both think an expired slot belongs to them.
 
-Khi cấp lại, cần một định danh hoặc thế hệ mới. Token, retry và công việc dọn dẹp của lượt cũ không được tác động lên lượt mới, kể cả khi cùng địa chỉ hoặc cùng tài khoản.
+When reassigning, issue a new identifier or generation. Tokens, retries, and cleanup jobs from the old lease must not affect the new lease, even for the same address or account.
 
-Không tự gia hạn giữ chỗ vô hạn mỗi lần tải trang, gửi lại email hoặc retry do mạng. Chính sách cần giới hạn tổng thời gian, số địa chỉ một tài khoản được giữ và điều kiện gia hạn sau khi đã xác minh hộp thư.
+Do not extend reservations indefinitely on every page reload, email resend, or network retry. Policy must cap total duration, the number of addresses an account can hold, and extension rules after mailbox verification.
 
-### 8.3. Giữ chỗ và thời gian chờ phải khớp nhau
+### 8.3. Reservations and waiting periods must align
 
-Nếu thời gian chờ của giao dịch dài hơn thời hạn giữ chỗ, hệ thống phải có cách gia hạn được cấp quyền hoặc yêu cầu giữ chỗ và xác minh lại khi cần. Không để giao diện hứa sẽ đổi email vào ngày mai trong khi quyền sử dụng địa chỉ có thể hết sau vài phút.
+If a transaction's waiting period exceeds the reservation lifetime, the system must support authorized renewal or require re-reserving and re-verifying when needed. Never let the UI promise the email will switch tomorrow while the reservation expires in a few minutes.
 
-Có thể chọn xác minh hộp thư trước rồi mới giữ chỗ. Lựa chọn này giảm chiếm chỗ bởi người chưa đọc được thư, nhưng cho phép người dùng xác minh xong mới biết không thể hoàn tất. Dù chọn thứ tự nào, kiểm tra nguyên tử lúc kích hoạt vẫn là bắt buộc trong mô hình yêu cầu duy nhất.
+An alternative is verifying the mailbox first and reserving afterward. This reduces address squatting by users who never read mail, yet allows users to finish verifying only to learn completion is blocked. Regardless of order, atomic checking at activation remains mandatory in a uniqueness model.
 
-## 9. Mô hình dữ liệu để địa chỉ hoạt động và giữ chỗ cùng tranh chấp
+## 9. Data model where active addresses and reservations contend together
 
-### 9.1. Một nơi phân xử quyền sử dụng khóa
+### 9.1. A single arbitrator for key usage rights
 
-Chỉ tạo unique constraint cho email đang hoạt động chưa ngăn được hai lượt giữ chỗ. Chỉ tạo unique constraint trong bảng giữ chỗ lại không ngăn một luồng đăng ký chiếm email ngoài bảng đó.
+Putting a unique constraint only on active emails does not prevent two concurrent reservations. Putting a unique constraint only in the reservation table does not prevent a registration flow from claiming the email outside that table.
 
-Một lựa chọn là bảng `email_identity_slot` làm nguồn phân xử chung. Mỗi khóa trong bảng có một trạng thái:
+One option is an `email_identity_slot` table acting as the shared arbitrator. Each key in the table has a state:
 
-- `ACTIVE`: địa chỉ đang có hiệu lực trong không gian định danh.
-- `RESERVED`: một giao dịch đang giữ chỗ có thời hạn.
-- `QUARANTINED`: địa chỉ tạm chưa được tái sử dụng theo một quyết định có lý do và thời hạn thích hợp.
+- `ACTIVE`: address currently active in the identity namespace.
+- `RESERVED`: a transaction holds a time-limited reservation.
+- `QUARANTINED`: address temporarily withheld from reuse per a reasoned, time-bounded decision.
 
-Hồ sơ giao dịch và lịch sử thông báo được lưu riêng, không tạo thêm một quyền hoạt động chỉ vì còn bản ghi lịch sử. Mọi luồng tạo hoặc đổi email phải cập nhật cùng bảng phân xử hoặc dùng một cơ chế nhất quán tương đương.
+Transaction cases and notification history are stored separately, never granting active rights merely because a historical record exists. Every flow creating or changing emails must update the same arbitration table or use an equivalent consistent mechanism.
 
-### 9.2. Ràng buộc duy nhất là lớp bảo vệ cuối
+### 9.2. Unique constraints are the last line of defense
 
-Trong PostgreSQL, unique constraint có thể áp dụng cho một nhóm cột. Các cột khóa cần được thiết kế tránh giá trị null làm lọt trường hợp trùng theo ngữ nghĩa mong muốn. [PostgreSQL 18 — Unique constraints](https://www.postgresql.org/docs/18/ddl-constraints.html#DDL-CONSTRAINTS-UNIQUE-CONSTRAINTS).
+In PostgreSQL, a unique constraint can cover a group of columns. Key columns must be designed to avoid nulls letting duplicate semantics slip through. [PostgreSQL 18 — Unique constraints](https://www.postgresql.org/docs/18/ddl-constraints.html#DDL-CONSTRAINTS-UNIQUE-CONSTRAINTS).
 
-Ví dụ DDL rút gọn cho phần phân xử khóa:
+Abbreviated DDL example for key arbitration:
 
 ```sql
 CREATE TABLE email_identity_slot (
@@ -241,13 +241,13 @@ CREATE TABLE email_identity_slot (
 );
 ```
 
-Đoạn SQL minh họa ràng buộc khóa, chưa phải schema triển khai hoàn chỉnh. Cần bổ sung kiểm tra trạng thái, quan hệ khóa ngoại, điều kiện trường bắt buộc theo trạng thái và kiểm soát quyền ghi. Chẳng hạn `RESERVED` cần giao dịch, lượt giữ chỗ và hạn dùng; `ACTIVE` không được bị thu hồi bởi worker dọn lượt giữ chỗ.
+This SQL snippet illustrates the key constraint, not a complete production schema. Add state checks, foreign-key relationships, state-dependent required-field constraints, and write-access controls. For instance, `RESERVED` needs a transaction, reservation ID, and expiry; `ACTIVE` must never be evicted by a reservation-cleanup worker.
 
-Collation và kiểu dữ liệu của toàn bộ khóa phải phù hợp chính sách so sánh. Ví dụ chọn so sánh xác định cho `email_key`; không dùng cấu hình collation vô tình gộp thêm những chuỗi mà thuật toán của ứng dụng đang coi là khác.
+Collation and data types across the entire key must match the comparison policy. For example, pick deterministic comparison for `email_key`; avoid collation rules that accidentally equate strings the application algorithm treats as distinct.
 
-### 9.3. Không dùng đọc trước rồi ghi làm bảo đảm duy nhất
+### 9.3. Do not use read-before-write as a uniqueness guarantee
 
-Mẫu sau có cuộc đua:
+The following pattern has a race condition:
 
 ```text
 if not emailRepository.exists(key):
@@ -255,13 +255,13 @@ if not emailRepository.exists(key):
     save(account)
 ```
 
-Hai request có thể cùng đọc được kết quả chưa tồn tại. Ràng buộc lưu trữ hoặc thao tác so sánh và ghi nguyên tử phải quyết định request nào thắng. Kết quả kiểm tra trên cache hoặc replica chỉ có thể hỗ trợ trải nghiệm, không cấp quyền hoàn tất.
+Two requests can both read a non-existent result. Storage constraints or atomic compare-and-set operations must decide which request wins. Checks against caches or replicas can aid UX, never grant completion authority.
 
-Khi hệ thống có nhiều shard hoặc vùng, tính duy nhất cục bộ trên mỗi shard không tạo tính duy nhất toàn cục. Cần một nơi phân xử cho phạm vi đã hứa hoặc một giao thức có bảo đảm tương ứng; nếu chưa xác định được kết quả do phân vùng mạng, giữ giao dịch chờ thay vì cho cả hai bên thắng.
+When systems span multiple shards or regions, local uniqueness on each shard does not provide global uniqueness. A single arbitrator for the promised scope—or a protocol with equivalent guarantees—is needed; if network partitioning leaves the outcome undetermined, keep the transaction pending rather than letting both sides win.
 
-## 10. Mã giả: giữ chỗ và hoàn tất an toàn
+## 10. Pseudocode: safe reservation and completion
 
-### 10.1. Giữ chỗ sau khi đã có quyền phù hợp
+### 10.1. Reserve after obtaining appropriate authority
 
 ```text
 reserveEmail(authorizedRecoveryContext, proposedEmail, idempotencyKey):
@@ -294,13 +294,13 @@ reserveEmail(authorizedRecoveryContext, proposedEmail, idempotencyKey):
             enqueueVerificationMessageOnce(request)
 ```
 
-`claimSlotAtomicallyOrInspectConflict` là phần quan trọng cần hiện thực bằng cơ chế của kho dữ liệu. Không thay nó bằng một lần đọc không khóa rồi ghi đè chủ sở hữu. Khi không có hàng để khóa, ràng buộc duy nhất vẫn phải phân xử việc insert cạnh tranh.
+`claimSlotAtomicallyOrInspectConflict` is the critical part to implement using data-store primitives. Never replace it with an unlocked read followed by overwriting the owner. When no row exists to lock, the unique constraint must arbitrate competing inserts.
 
-Trong PostgreSQL, nếu một lệnh gây lỗi ràng buộc trong transaction, việc tiếp tục đọc và ghi phải tuân theo cơ chế xử lý lỗi của transaction, chẳng hạn rollback hoặc savepoint phù hợp. Không viết code giả định rằng bắt exception trong ứng dụng là đủ để transaction tự trở lại bình thường.
+In PostgreSQL, if a statement triggers a constraint error inside a transaction, continuing reads and writes must follow transaction error handling, such as rolling back or using an appropriate savepoint. Never write code assuming catching an application exception alone restores the transaction to normal.
 
-Trường hợp `ACTIVE_FOR_SAME_ACCOUNT` cũng cần kiểm tra đúng vai trò và trạng thái kênh. Email đã có hiệu lực để liên hệ không có nghĩa đã đủ điều kiện làm kênh khôi phục. Việc xác minh lại kênh có thể là một quy trình riêng, không nên tạo ra thông báo đã đổi từ A sang A.
+The `ACTIVE_FOR_SAME_ACCOUNT` case also requires checking the exact role and channel state. An email active for general contact is not necessarily eligible as a recovery channel. Channel re-verification can be a separate workflow and should not generate a notice claiming a switch from A to A.
 
-### 10.2. Ghi nhận xác minh email chưa phải commit
+### 10.2. Recording email verification is not committing
 
 ```text
 confirmNewEmail(verificationToken, confirmationContext):
@@ -313,9 +313,9 @@ confirmNewEmail(verificationToken, confirmationContext):
         recordMailboxProofAndConsumeChallengeAtomically(challenge)
 ```
 
-Sau bước này, giao dịch có bằng chứng hộp thư theo chính sách nhưng có thể vẫn chờ đánh giá rủi ro, thời điểm có hiệu lực hoặc xác minh tài khoản. Không lập tức đặt `account.recoveryEmail` chỉ vì người dùng đã mở liên kết.
+After this step, the transaction has mailbox proof per policy, yet may still await risk evaluation, effective time, or account verification. Never immediately set `account.recoveryEmail` solely because the user opened a link.
 
-### 10.3. Kiểm tra lần cuối trong giao dịch chuyển kênh
+### 10.3. Final check inside the channel-switch transaction
 
 ```text
 commitRecoveredEmail(transitionId, authorizedRecoveryContext):
@@ -339,15 +339,15 @@ commitRecoveredEmail(transitionId, authorizedRecoveryContext):
         appendAuditAndNotificationOutboxOnce(oldChannel, transition)
 ```
 
-Toàn bộ cập nhật có hiệu lực phải cùng thành công hoặc cùng không có hiệu lực trong ranh giới nhất quán đã chọn. Không gỡ email cũ ở một transaction, rồi mới thử gắn email mới trong transaction khác mà không có giao thức bù trừ và trạng thái được thiết kế rõ.
+All active updates must succeed together or have zero effect within the chosen consistency boundary. Do not remove the old email in one transaction and then attempt to attach the new email in another without an explicitly designed compensation protocol and state model.
 
-Nếu chính sách cho rằng email cũ đã bị chiếm và phải tạm ngừng quyền khôi phục ngay, việc đó là quyết định ứng phó sự cố riêng. Nó không được xảy ra vô tình chỉ vì gặp lỗi trùng khi cập nhật địa chỉ mới.
+If policy dictates the old email was compromised and must have recovery authority suspended immediately, that is a separate incident-response decision. It must never occur accidentally just because updating the new address hit a duplicate error.
 
-## 11. Ràng buộc token, idempotency và các yêu cầu cũ
+## 11. Token binding, idempotency, and stale requests
 
-### 11.1. Token không chỉ gắn với chuỗi email
+### 11.1. Tokens bind to more than an email string
 
-Một challenge xác minh địa chỉ mới có thể chứa hoặc tham chiếu tới:
+A new-address verification challenge may contain or reference:
 
 ```text
 purpose = VERIFY_RECOVERY_EMAIL
@@ -362,180 +362,180 @@ expires_at
 consumed_at
 ```
 
-Token cần ngẫu nhiên đủ mạnh, có thời hạn, được lưu và kiểm tra phù hợp, dùng một lần theo mục đích. Đây là những thuộc tính cơ bản của token khôi phục được OWASP khuyến nghị. [OWASP — Forgot password guidance](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#introduction).
+Tokens must be sufficiently random, time-limited, stored and verified safely, and single-use per purpose. These are foundational recovery-token properties recommended by OWASP. [OWASP — Forgot password guidance](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#introduction).
 
-Khi đổi từ địa chỉ B sang C, bằng chứng đã xác minh B không được dùng để kích hoạt C. Khi lượt giữ chỗ cho B hết hạn và được cấp lại, token của lượt cũ cũng không được phép hoàn tất lượt mới.
+When switching from B to C, proof that verified B must not activate C. When a reservation for B expires and gets reassigned, the old lease's token must not complete the new lease.
 
-Một JWT còn chữ ký hợp lệ và chưa hết hạn vẫn có thể tham chiếu giao dịch đã hủy, phiên bản bảo mật cũ hoặc lượt giữ chỗ đã đổi chủ. Hệ thống cần kiểm tra trạng thái có thẩm quyền tương ứng, không chỉ kiểm tra chữ ký và thời gian.
+A JWT with a valid signature and unexpired timestamp can still reference a cancelled transaction, an outdated security version, or a reassigned reservation. The system must verify the corresponding authoritative state, not just signature and timestamp.
 
-### 11.2. Retry không có nghĩa tạo một quyền mới
+### 11.2. Retries do not mean minting a new grant
 
-Khóa idempotency cần ràng buộc với tài khoản, thao tác và nội dung yêu cầu. Cùng khóa nhưng khác địa chỉ hoặc khác tài khoản phải bị từ chối phù hợp, thay vì âm thầm sửa giao dịch đã tạo.
+Idempotency keys must bind to the account, operation, and request payload. Using the same key with a different address or account must be rejected appropriately rather than silently editing the created transaction.
 
-Nếu commit đã thành công nhưng phản hồi tới trình duyệt bị mất, retry có thể trả kết quả đã ghi. Nó không được tạo thêm một chuyển kênh, phát hành lại token còn quyền hoặc kéo dài thời gian giữ chỗ.
+If commit succeeded while the browser response was lost, retries can return the recorded outcome. They must not trigger another channel switch, reissue an active token, or extend reservation lifetime.
 
-Một token đã dùng không được thực hiện lại thay đổi. Nếu giao diện cần hiển thị kết quả cũ cho người được phép, hãy phân biệt việc đọc kết quả giao dịch với việc chấp nhận lại token như một quyền hành động.
+A consumed token must never re-execute a change. If the UI needs to show an authorized user a prior result, distinguish reading the transaction outcome from re-accepting a token as an action grant.
 
-### 11.3. Liên kết mở thư và hành động xác nhận
+### 11.3. Opening mail links and confirmation actions
 
-Trang mở bằng `GET` nên trình bày yêu cầu và bước xác nhận, không tự hoàn tất thay email hay hủy giao dịch. Việc người dùng chủ động xác nhận cần được kiểm tra phía máy chủ và bảo vệ phù hợp với phiên đang dùng.
+Pages opened via `GET` should display the request and confirmation step without automatically completing the email change or cancelling the transaction. Intentional user confirmation must be checked server-side and protected appropriately for the active session.
 
-Không để người đọc một thư xác minh nhầm tài khoản bị tự động đưa vào phiên đầy đủ của tài khoản đang khôi phục. Trang xác nhận nên mô tả đủ ngữ cảnh an toàn để nhận biết yêu cầu, đồng thời không tiết lộ thông tin không cần thiết về tài khoản khác.
+Do not let someone reading a verification email intended for the wrong account automatically enter a full session for the recovering account. Confirmation pages should show enough safe context to identify the request while hiding unnecessary information about other accounts.
 
-## 12. Những cuộc đua phải có kết quả xác định
+## 12. Races that must have deterministic outcomes
 
-| Cuộc đua | Kết quả thiết kế cần bảo đảm |
+| Race | Design outcome to guarantee |
 |---|---|
-| A và B cùng giữ chỗ một khóa đang rảnh | Tối đa một lượt được cấp quyền; bên còn lại nhận kết quả không khả dụng |
-| Đăng ký mới cạnh tranh với khôi phục | Cùng đi qua nơi phân xử, không tạo hai chủ hoạt động |
-| Xác nhận đến đúng lúc giữ chỗ hết hạn | Quyết định dựa trên thời gian và trạng thái có thẩm quyền khi ghi |
-| Worker cấp lại giữ chỗ chạy cùng token cũ | Token cũ không hợp lệ với thế hệ mới |
-| Công việc dọn dẹp cũ chạy sau khi đã cấp lại | Chỉ được xóa hoặc chuyển trạng thái nếu khớp đúng lượt và thế hệ cũ |
-| Một tài khoản có hai giao dịch đổi email | Phiên bản trạng thái hoặc chính sách chỉ định giao dịch hợp lệ; không áp dụng cả hai từ cùng ảnh chụp cũ |
-| Hủy yêu cầu cạnh tranh với commit | Thứ tự commit quyết định nhánh; không vừa báo hủy thành công vừa kích hoạt email |
-| Xung đột xuất hiện sau kiểm tra giao diện | Không vượt qua kiểm tra cuối chỉ vì trước đó giao diện báo có thể dùng |
-| Người dùng báo sự cố sau commit | Đi vào xử lý sự cố hiện hành, không đảo email mù quáng |
+| A and B simultaneously reserve an available key | At most one gets authorized; the other receives unavailable |
+| New registration competes with recovery | Both route through the same arbitrator, never creating two active owners |
+| Confirmation arrives right as reservation expires | Decision rests on authoritative time and state at write time |
+| Re-reservation worker runs alongside old token | Old token is invalid for the new generation |
+| Stale cleanup job runs after reassignment | May delete or transition state only if matching exact old lease and generation |
+| One account has two email-change transactions | State version or policy designates valid transaction; never apply both from same stale snapshot |
+| Request cancellation races with commit | Commit ordering determines branch; never both report cancelled and activate email |
+| Collision appears after UI check | Does not pass final check merely because UI earlier reported available |
+| User reports incident after commit | Enters current incident handling, does not blindly revert email |
 
-Ví dụ với thế hệ giữ chỗ:
+Example with reservation generations:
 
 ```text
-09:00  T1 giữ địa chỉ E, reservation=R1, generation=41.
-09:10  R1 hết hạn theo nguồn thời gian có thẩm quyền.
-09:11  T2 nhận lượt R2, generation=42 qua thao tác nguyên tử.
-09:12  Token cũ của T1 được gửi tới máy chủ.
-       Từ chối: reservation/generation không còn khớp.
-09:13  Worker dọn R1 chạy muộn.
-       Không xóa R2 vì điều kiện nhận diện lượt cũ không khớp.
+09:00  T1 reserves address E, reservation=R1, generation=41.
+09:10  R1 expires per authoritative time source.
+09:11  T2 acquires lease R2, generation=42 via atomic operation.
+09:12  T1's old token arrives at the server.
+       Rejected: reservation/generation no longer match.
+09:13  R1's cleanup worker runs late.
+       Does not delete R2 because old lease matching condition fails.
 ```
 
-Nếu chỉ kiểm tra địa chỉ và hạn token, T1 có thể làm sống lại một yêu cầu đã mất quyền giữ chỗ. Nếu worker chỉ xóa theo email, nó có thể phá lượt hợp lệ của T2. Định danh lượt và thế hệ ngăn việc nhầm một tài nguyên được tái sử dụng với chính lần sử dụng trước.
+Checking only address and token expiry would allow T1 to resurrect a request that lost its reservation. If the cleanup worker deleted solely by email, it could destroy T2's valid lease. Lease IDs and generations prevent confusing a reused resource with its previous use.
 
-Các luồng khóa tài khoản, giao dịch và slot cần tuân theo một thứ tự chung. Khi có deadlock hoặc lỗi tuần tự hóa, retry có giới hạn phải tải lại trạng thái và bằng chứng hiện hành, không gửi lại quyết định dựa trên dữ liệu cũ.
+Flows locking accounts, transactions, and slots must follow a shared ordering. Upon deadlocks or serialization failures, bounded retries must reload current state and evidence rather than replaying a decision based on stale data.
 
-## 13. Các trường hợp không được tự động chuyển hoặc gộp tài khoản
+## 13. Cases where accounts must never be automatically transferred or merged
 
-### 13.1. Địa chỉ đang gắn với tài khoản chưa xác minh
+### 13.1. Address bound to an unverified account
 
-Một người ngoài có thể đăng ký bằng địa chỉ của nạn nhân mà chưa xác minh, tạo tiền đề cho xung đột hoặc chiếm trước định danh. Nhưng cũng không an toàn nếu cứ thấy chưa xác minh là tự xóa bản ghi và chuyển mọi liên kết sang người yêu cầu mới.
+An outsider might register using a victim's address without verifying, setting up a collision or pre-empting the identity. Yet it is equally unsafe to delete any unverified record on sight and transfer all links to a new requester.
 
-Sản phẩm có thể cho đăng ký chưa xác minh giữ chỗ có hạn, tách tài khoản chưa kích hoạt khỏi không gian định danh có hiệu lực và đặt điều kiện thu hồi rõ ràng. Việc thu hồi cần vô hiệu hóa token, phiên hoặc quyền tạm đã cấp cho lần đăng ký cũ theo thiết kế.
+Products can give unverified registrations bounded reservations, keep unactivated accounts separate from the active identity namespace, and set explicit revocation conditions. Revocation should invalidate tokens, sessions, or temporary grants issued for the old registration per design.
 
-Nếu bản ghi đó đã có dữ liệu hoặc được liên kết với một phương thức đăng nhập khác, không tự nhập dữ liệu vào tài khoản đang khôi phục. “Chưa xác minh email” không có nghĩa mọi thuộc tính của bản ghi đều vô chủ.
+If that record already holds data or links to another login method, do not merge data into the recovering account. "Email unverified" does not mean all attributes of the record are ownerless.
 
-### 13.2. Tài khoản cũ, xóa mềm hoặc hộp thư đổi chủ
+### 13.2. Dormant accounts, soft deletes, or reassigned mailboxes
 
-Không đăng nhập lâu ngày không chứng minh tài khoản đã bị bỏ. Xóa mềm cũng có thể vẫn giữ quyền phục hồi dữ liệu hoặc ràng buộc chưa được giải phóng.
+Long inactivity does not prove an account was abandoned. Soft deletion may still preserve data-restoration rights or unreleased constraints.
 
-Kiểm soát hộp thư ở hiện tại không tự chứng minh quyền với dữ liệu lịch sử của một tài khoản dùng hộp thư trước đó. Khi có tranh chấp hoặc dấu hiệu cấp lại địa chỉ, cần bằng chứng tài khoản độc lập và quy trình được quy định cho trường hợp đó.
+Current mailbox control does not prove rights to historical data of an account that previously used the mailbox. When disputes or signs of address reassignment appear, require independent account evidence and a defined workflow for that situation.
 
-Nếu chính sách cho phép tái sử dụng địa chỉ sau khi giải phóng, tài khoản mới vẫn phải có `account_id` và liên kết dữ liệu riêng. Không khôi phục phiên, lịch sử giao dịch hoặc phương thức xác thực của chủ trước chỉ vì email giống nhau.
+If policy permits address reuse after release, the new account must still have its own `account_id` and data links. Never restore sessions, transaction history, or authentication methods of a prior owner solely because the email matches.
 
-### 13.3. Đăng nhập liên kết có cùng email
+### 13.3. Federated logins sharing the same email
 
-OpenID Connect xác định cặp `iss` và `sub` là định danh ổn định được bảo đảm cho chủ thể trong ngữ cảnh giao thức; claim email có thể thay đổi hoặc được tái sử dụng. Vì vậy, claim email không thay thế định danh liên kết này. [OpenID Connect Core — Claim stability and uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+OpenID Connect defines the `iss` and `sub` pair as the guaranteed stable identifier for a subject within the protocol context; the email claim can change or be reused. Therefore, email claims do not replace this federated identifier. [OpenID Connect Core — Claim stability and uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-Nếu tài khoản B đăng nhập qua một nhà cung cấp có cùng email với địa chỉ Lan muốn dùng cho A, không tự liên kết A với danh tính bên ngoài của B. Việc `email_verified` được chấp nhận cũng không tự cấp quyền nhập hai tài khoản nội bộ thành một.
+If account B logs in via a provider sharing the same email Lan wants to use for A, do not automatically link A to B's external identity. Even having `email_verified` accepted does not grant permission to merge two internal accounts into one.
 
-### 13.4. Người dùng khẳng định cả hai tài khoản đều của mình
+### 13.4. User claims both accounts are theirs
 
-Có thể hướng dẫn người dùng quản lý hoặc khôi phục từng tài khoản qua đường chính thức. Nếu sản phẩm hỗ trợ hợp nhất, đó là một quy trình riêng cần xác minh quyền với cả hai bên, giải quyết quyền tổ chức, dữ liệu, thanh toán và khả năng xử lý sai sót.
+Guide users to manage or recover each account through official paths. If the product supports merging, that is a separate workflow requiring ownership verification on both sides and resolving organizational roles, data, billing, and error handling.
 
-Không tự chuyển sang luồng reset tài khoản B chỉ vì quá trình khôi phục A gặp địa chỉ của B. Cũng không yêu cầu người dùng xóa B ngay để nhường email trong lúc bằng chứng sở hữu B chưa rõ.
+Do not automatically switch to resetting account B just because recovering A encountered B's address. Nor should you tell the user to delete B immediately to free up the email while ownership evidence for B remains unclear.
 
-## 14. Tác động lên session, token khôi phục và thông báo
+## 14. Impact on sessions, recovery tokens, and notifications
 
-### 14.1. Gặp xung đột không tự thay đổi quyền hiện hành
+### 14.1. Encountering a collision does not alter current permissions
 
-Một yêu cầu thất bại vì email không khả dụng không nên làm mất passkey, vô hiệu hóa MFA hoặc cấp lại phiên. Những tác động đó cần quyền và lý do bảo mật riêng, không phải hệ quả của việc bắt exception trùng khóa.
+A request failing because an email is unavailable must not drop passkeys, disable MFA, or issue new sessions. Such effects require dedicated authority and security rationale, not catching a duplicate-key exception.
 
-Khi chuyển email thật sự hoàn tất, cần xử lý những token hoặc grant cũ gắn với kênh trước đó. Chẳng hạn, một token reset gửi trước thay đổi có thể vẫn còn hạn nhưng không nên tiếp tục được chấp nhận nếu chính sách đã thu hồi quyền của kênh cũ.
+When an email switch actually completes, handle stale tokens or grants tied to the prior channel. For instance, a reset token sent before the change may remain unexpired yet must not continue working if policy revoked the old channel's authority.
 
-Việc thu hồi phiên, làm mới bằng chứng xác thực và hạn chế hành động nhạy cảm phải theo chính sách khôi phục và mức rủi ro. Không giả định đổi chuỗi email trong cơ sở dữ liệu tự thu hồi các refresh token hoặc cookie đã cấp.
+Session revocation, credential re-verification, and sensitive action restrictions must follow recovery policy and risk tier. Never assume updating an email string in the database automatically revokes issued refresh tokens or cookies.
 
-### 14.2. Phiên phải tiếp tục trỏ đúng tài khoản
+### 14.2. Sessions must keep pointing to the right account
 
-Phiên của A vẫn gắn với A. Thay email không được khiến một thành phần tra cứu lại bằng email và đổi principal sang B. Tương tự, việc hiển thị email trong token không được biến claim đó thành khóa sở hữu tài nguyên.
+A's session stays bound to A. Changing the email must never cause a component to look up by email again and switch the principal to B. Similarly, displaying an email inside a token must not turn that claim into a resource-ownership key.
 
-Khi hệ thống dùng email trong bộ nhớ đệm hoặc sự kiện để định tuyến, cần thiết kế vô hiệu hóa và kiểm tra phiên bản. Không để một cache cũ làm địa chỉ mới vừa trỏ về A ở dịch vụ khôi phục vừa trỏ về B ở dịch vụ đăng nhập.
+When systems use emails in caches or events for routing, design invalidation and version checks explicitly. Never let a stale cache make the new address point to A in the recovery service while pointing to B in the login service.
 
-### 14.3. Gửi đúng sự kiện, đúng người nhận
+### 14.3. Send the right event to the right recipient
 
-Thông báo hoàn tất chỉ được tạo sau khi thay đổi đã commit. Công việc gửi thư nên dùng sự kiện có định danh và ảnh chụp người nhận được bảo vệ, tránh đọc `currentEmail` lúc gửi rồi cảnh báo nhầm kênh.
+Completion notices are generated only after the change commits. Delivery jobs should use event IDs and protected recipient snapshots, avoiding reading `currentEmail` at send time and alerting the wrong channel.
 
-Không gửi cho tài khoản B một thư tiết lộ Lan đang khôi phục A chỉ vì có người nhập địa chỉ của B. Nếu hệ thống có cảnh báo lạm dụng, cần điều kiện và giới hạn riêng để không tạo công cụ quấy rối hoặc lộ quan hệ giữa tài khoản.
+Do not send account B a message revealing Lan is recovering A simply because someone typed B's address. If the system sends abuse alerts, apply separate conditions and limits to avoid creating a harassment tool or leaking relationships between accounts.
 
-Thư xác minh địa chỉ mới phải mô tả rằng đây là xác nhận cho một yêu cầu cụ thể, không phải quyền truy cập mọi tài khoản dùng địa chỉ đó. Cảnh báo email cũ và xác minh email mới có mục đích khác nhau, không dùng chung token cấp quyền.
+New-address verification messages must clarify that this confirms a specific request, not access to every account using that address. Old-email alerts and new-email verifications serve distinct purposes and never share authorization tokens.
 
-## 15. Chống chiếm chỗ, lạm dụng và đường vòng hỗ trợ
+## 15. Preventing squatting, abuse, and support bypasses
 
-### 15.1. Đo giới hạn theo nhiều chiều
+### 15.1. Measure limits across multiple dimensions
 
-Một chính sách chống lạm dụng có thể xét số lần thử trên tài khoản, phiên khôi phục, thiết bị, địa chỉ đích và nguồn mạng, kết hợp giới hạn toàn dịch vụ. Chỉ giới hạn theo IP dễ bị vượt qua bằng nhiều nguồn; chỉ giới hạn theo email có thể khiến người ngoài làm cạn ngân sách của nạn nhân.
+An anti-abuse policy can count attempts across account, recovery session, device, target address, and network source alongside global service caps. IP-only limits are easily bypassed with multiple sources; email-only limits let outsiders exhaust a victim's budget.
 
-Cần tách ngân sách gửi thư, ngân sách giữ chỗ và ngân sách thử bằng chứng. Hết ngân sách gửi thư không nên âm thầm xóa một lượt xác minh hợp lệ; gửi lại thư cũng không tự kéo dài mọi hạn dùng.
+Separate email-sending budgets, reservation budgets, and evidence-attempt budgets. Exhausting the sending budget must not silently erase a valid verification; resending mail must not automatically extend all expirations.
 
-Các giá trị thời hạn và số lần thử phải được chọn theo rủi ro và khả năng vận hành. Không có một số phút hoặc số lần thử phổ quát đủ an toàn cho mọi hệ thống.
+Timeouts and attempt caps must be chosen based on risk and operational capacity. No universal number of minutes or attempts is safe for every system.
 
-### 15.2. Không để ngoại lệ hỗ trợ bỏ qua ràng buộc
+### 15.2. Do not let support exceptions bypass constraints
 
-Nhân viên hỗ trợ không nên xử lý trùng bằng cách sửa trực tiếp email của B, thêm hậu tố giả vào địa chỉ hoặc bỏ unique constraint tạm thời. Những cách này thay đổi ý nghĩa định danh và có thể để lại token hoặc phiên đang trỏ sai.
+Support staff must not resolve collisions by directly editing B's email, adding fake suffixes to addresses, or temporarily dropping unique constraints. Those approaches alter identity semantics and can leave tokens or sessions pointing to the wrong principal.
 
-Quy trình ngoại lệ cần có chủ thể được xác minh, quyền thao tác giới hạn, lý do, dấu vết phê duyệt theo mức rủi ro và cách xử lý dữ liệu liên quan. Tranh chấp không đủ bằng chứng có thể phải kết thúc bằng việc dùng kênh khác hoặc không hoàn tất, thay vì chọn ngẫu nhiên một bên thắng.
+Exception workflows require a verified subject, restricted operational permissions, a rationale, risk-tiered approval trails, and clear handling of related data. Disputes lacking sufficient evidence may have to end by choosing another channel or halting rather than randomly picking a winner.
 
-Nếu phát hiện hai tài khoản đã cùng có một khóa do lỗi dữ liệu cũ, không dùng `findFirst()` để chọn tài khoản cần khôi phục. Cần ngăn định tuyến mơ hồ và giải quyết từng chủ thể bằng quy trình có kiểm soát.
+If legacy data errors left two accounts sharing one key, never use `findFirst()` to pick which account to recover. Block ambiguous routing and resolve each principal via a controlled workflow.
 
-## 16. Quan sát và lưu vết mà không tiết lộ thêm danh tính
+## 16. Observability and audit trails without leaking extra identity
 
-Các mã lý do nội bộ có thể phân biệt `ACTIVE_CONFLICT`, `RESERVATION_CONFLICT`, `SAME_ACCOUNT_NO_CHANGE`, `STALE_GENERATION`, `POLICY_BLOCKED` hoặc `LEGACY_DUPLICATE`. Không đưa nguyên mã nội bộ ra API công khai nếu nó tiết lộ trạng thái của tài khoản khác.
+Internal reason codes can distinguish `ACTIVE_CONFLICT`, `RESERVATION_CONFLICT`, `SAME_ACCOUNT_NO_CHANGE`, `STALE_GENERATION`, `POLICY_BLOCKED`, or `LEGACY_DUPLICATE`. Do not expose internal codes in public APIs if they reveal another account's state.
 
-Bản ghi phục vụ điều tra có thể gồm mã yêu cầu, tài khoản đích nội bộ, phạm vi, phiên bản chính sách, loại xung đột, định danh lượt giữ chỗ, thời điểm và kết quả chuyển trạng thái. Quyền xem thông tin về tài khoản đang giữ địa chỉ cần hạn chế riêng.
+Investigation records may contain request ID, internal target account, scope, policy version, collision type, reservation ID, timestamp, and state-transition result. Permission to view details about the account holding the address must be separately restricted.
 
-Không ghi token rõ, mật khẩu, mã MFA, mã dự phòng hoặc tài liệu xác minh vào log. Địa chỉ email đầy đủ, body thư và dữ liệu đối chiếu danh tính cũng không nên bị sao chép vào mọi hệ thống phân tích chỉ để đếm xung đột.
+Do not log plaintext tokens, passwords, MFA codes, backup codes, or verification documents. Full email addresses, message bodies, and identity-matching data should also not be copied into every analytics system just to count collisions.
 
-Chỉ số hữu ích gồm tỷ lệ yêu cầu không khả dụng, số lần giữ chỗ hết hạn, độ trễ xác minh, retry sau commit và số trường hợp dữ liệu cũ bị trùng. Không dùng email hoặc mã tài khoản làm nhãn metric có độ phân mảnh cao.
+Useful metrics include unavailable-request rate, expired reservations, verification latency, post-commit retries, and legacy duplicate occurrences. Avoid using emails or account IDs as high-cardinality metric labels.
 
-Một tỷ lệ xung đột tăng có thể đến từ lỗi chuẩn hóa, thay đổi chính sách, luồng đăng ký mới hoặc tấn công chiếm chỗ. Chỉ số cần hỗ trợ tìm nguyên nhân, không tự thay thế quyết định danh tính.
+A spike in collision rates may stem from canonicalization bugs, policy changes, new registration flows, or squatting attacks. Metrics should aid root-cause analysis, never replace identity decisions.
 
-## 17. Tình huống xuyên suốt
+## 17. End-to-end scenario
 
-Lan mất hộp thư cũ và điện thoại dùng MFA. Một quy trình khôi phục được phê duyệt cho phép Lan chứng minh quyền với tài khoản A bằng các bằng chứng độc lập còn đáp ứng chính sách.
+Lan lost her old mailbox and the phone used for MFA. An approved recovery workflow lets Lan prove authority over account A using independent evidence still satisfying policy.
 
-1. Lan đề xuất `lan.new@example.com`. Máy chủ vẫn giữ `account_id=A` từ giao dịch khôi phục, không xác định lại tài khoản bằng địa chỉ mới.
-2. Nguồn phân xử cho biết khóa của địa chỉ đang hoạt động trên B. Hệ thống không sửa B, không cấp token của B và không tiết lộ cách đăng nhập của B. A nhận hướng dẫn chọn địa chỉ khác hoặc đi qua kênh chính thức.
-3. Lan nói B cũng là tài khoản của mình. Hệ thống giải thích đường quản lý từng tài khoản hoặc hợp nhất nếu sản phẩm hỗ trợ, nhưng không cho lời khẳng định đó thay thế bằng chứng của B.
-4. Lan chọn một địa chỉ khác E. Sau các kiểm tra chống lạm dụng, giao dịch T1 giữ chỗ E bằng lượt R1. Một người dùng khác đang đăng ký cùng E đi qua chính nơi phân xử nên không thể đồng thời nhận quyền hoạt động.
-5. Thư xác minh của T1 đến muộn. R1 hết hạn và được thu hồi theo chính sách. Một lượt giữ chỗ khác R2 được cấp cho yêu cầu đủ điều kiện; token cũ của T1 bị từ chối vì không khớp lượt hiện hành.
-6. Lan tạo một yêu cầu hợp lệ cho địa chỉ F và hoàn tất xác minh trong hạn. Máy chủ kiểm tra lại bằng chứng tài khoản, phiên bản bảo mật, rủi ro và giữ chỗ trước commit.
-7. Trong cùng ranh giới nhất quán, F trở thành kênh khôi phục của A, quyền qua kênh cũ được xử lý theo chính sách và sự kiện hoàn tất được ghi. Những quyền của B vẫn thuộc B.
-8. Phản hồi tới trình duyệt bị mất. Retry của Lan trả kết quả giao dịch đã hoàn tất, không đổi email thêm lần nữa và không tái phát hành quyền khôi phục.
+1. Lan proposes `lan.new@example.com`. The server keeps `account_id=A` from the recovery transaction, never re-identifying the account from the new address.
+2. The arbitrator reports the address key is active on B. The system does not modify B, issue B's tokens, or disclose B's login method. A receives guidance to pick another address or use an official channel.
+3. Lan claims B is also her account. The system explains how to manage each account or merge if supported, without letting that assertion substitute for B's evidence.
+4. Lan selects another address E. After anti-abuse checks, transaction T1 reserves E with lease R1. Another user registering the same E goes through the same arbitrator and therefore cannot simultaneously obtain active ownership.
+5. T1's verification email arrives late. R1 expires and is revoked per policy. Another lease R2 is granted to an eligible request; T1's old token is rejected because it no longer matches the active lease.
+6. Lan creates a valid request for address F and completes verification before expiry. The server re-checks account evidence, security version, risk, and reservation before commit.
+7. Within one consistency boundary, F becomes A's recovery channel, old-channel authority is handled per policy, and the completion event is persisted. B's authorities remain with B.
+8. The browser response is lost. Lan's retry returns the completed transaction result without changing the email again or re-issuing recovery authority.
 
-Việc đổi email không tự giải quyết phần MFA đã mất. Nếu quy trình còn cần đăng ký lại một yếu tố hoặc kiểm soát phiên sau khôi phục, các bước đó phải được thực hiện theo quyền và điều kiện tương ứng của A.
+Changing the email does not automatically resolve the lost MFA. If the workflow also requires re-enrolling a factor or controlling post-recovery sessions, those steps must execute under A's corresponding authority and conditions.
 
-## 18. Tiêu chí hành vi để người triển khai kiểm chứng
+## 18. Behavioral criteria for implementers to verify
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected behavior |
 |---|---|
-| Địa chỉ đề xuất đang hoạt động trên B | A không nhận quyền của B; B không bị ghi đè |
-| Người yêu cầu đọc được thư tại địa chỉ đang trùng | Chỉ ghi nhận bằng chứng hộp thư theo phạm vi, không tự gộp tài khoản |
-| Khác hoa thường ở domain | Dùng cùng khóa theo chính sách domain |
-| Khác dấu chấm, hậu tố hoặc local-part | Xử lý theo chính sách đã công bố, không tự áp dụng quy tắc nhà cung cấp |
-| Cache báo địa chỉ rảnh nhưng kho chính có chủ | Kho có thẩm quyền từ chối hoặc giữ chờ; không hoàn tất từ cache |
-| Hai yêu cầu tranh một địa chỉ | Không có hai chủ hoạt động trong phạm vi yêu cầu duy nhất |
-| Một luồng đăng ký và một luồng khôi phục cạnh tranh | Không bỏ qua nhau do dùng hai bảng ràng buộc riêng |
-| Token của yêu cầu đã đổi email đích | Không xác minh hoặc kích hoạt địa chỉ mới bằng token cũ |
-| Giữ chỗ được cấp lại | Token và công việc dọn lượt cũ không tác động lượt mới |
-| Hai yêu cầu đổi email của cùng A | Quyết định theo trạng thái và phiên bản hiện hành, không theo thứ tự giao diện |
-| Retry cùng khóa nhưng khác nội dung | Không âm thầm sửa yêu cầu trước |
-| Commit thành công nhưng mất phản hồi | Retry không tạo thêm tác động hoặc kéo dài quyền |
-| Xung đột trên tài khoản chưa xác minh | Không tự nhập dữ liệu hoặc giữ định danh vô hạn ngoài chính sách |
-| Tài khoản xóa mềm vẫn có ràng buộc | Không coi địa chỉ là rảnh nếu chưa giải phóng hợp lệ |
-| Email OIDC trùng với tài khoản khác | Không tự liên kết chỉ từ claim email |
-| Email được phép dùng chung cho liên hệ | Không suy ra duy nhất tài khoản cần reset từ địa chỉ đó |
-| Request công khai thử nhiều email | Không trả dữ liệu tài khoản khác hoặc tạo thư quấy rối không giới hạn |
-| Phát hiện dữ liệu cũ có hai chủ cùng khóa | Không chọn bản ghi đầu tiên để tiếp tục khôi phục |
-| Chuyển email thất bại do trùng | Không vô tình mất MFA, passkey hoặc email hiện hành |
-| Chuyển email đã hoàn tất | Token, phiên, cache và thông báo phản ánh chính sách hiệu lực thực tế |
+| Proposed address is active on B | A gains no authority over B; B is not overwritten |
+| Requester reads mail at colliding address | Records only scoped mailbox proof, does not auto-merge accounts |
+| Domain casing differs | Resolves to same key per domain policy |
+| Dots, suffixes, or local-part differ | Handled per published policy, no arbitrary provider-specific assumptions |
+| Cache reports address free while primary store has owner | Authoritative store rejects or holds; never completes from cache |
+| Two requests contend for one address | Never two active owners within a uniqueness scope |
+| Registration flow and recovery flow race | Do not miss each other due to separate constraint tables |
+| Token for a request whose target email changed | Cannot verify or activate the new address using old token |
+| Reservation reassigned | Tokens and cleanup jobs from old lease do not affect new lease |
+| Two email-change requests for same A | Decided by current state and version, not UI arrival order |
+| Retry with same key but different content | Does not silently alter prior request |
+| Commit succeeded while response lost | Retry produces no extra effects or extended permissions |
+| Collision with unverified account | Does not auto-merge data or hold identity indefinitely outside policy |
+| Soft-deleted account still holds constraint | Address not treated as free until validly released |
+| OIDC email matches another account | Does not auto-link solely from email claim |
+| Shared contact email permitted | Never infers a single account to reset solely from that address |
+| Public requests probe many emails | Returns no other account data and avoids unbounded harassment mail |
+| Legacy data discovered with two owners for one key | Never picks the first record to proceed with recovery |
+| Email switch fails due to collision | Does not accidentally drop MFA, passkeys, or active email |
+| Email switch completes | Tokens, sessions, caches, and notices reflect actual effective policy |
 
-Đây là tiêu chí thiết kế và kiểm chứng cho một hệ thống triển khai sau này, không phải kết quả thử nghiệm của sản phẩm cụ thể.
+These are design and verification criteria for a future implementation, not test results of a specific product.
 
-Một hồ sơ quyết định cho luồng này cần ghi rõ phạm vi duy nhất, quy tắc so sánh, nguồn phân xử, điều kiện giữ và giải phóng địa chỉ, bằng chứng cho phép thay email, quyền của token và cách phản hồi khi có xung đột. Người triển khai phải giải thích được vì sao một địa chỉ được gắn vào đúng tài khoản mà không chuyển nhầm quyền, tiết lộ tài khoản khác hoặc cho yêu cầu cũ sống lại sau khi đã mất hiệu lực.
+A decision record for this flow must document uniqueness scope, comparison rules, arbitration source, reservation and release conditions, evidence authorizing email changes, token permissions, and collision response behavior. Implementers must be able to explain why an address attaches to the exact right account without misdirecting authority, disclosing other accounts, or letting stale requests revive after losing validity.

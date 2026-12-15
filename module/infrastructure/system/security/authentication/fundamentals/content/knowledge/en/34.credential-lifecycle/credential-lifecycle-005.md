@@ -1,330 +1,330 @@
-# Credential suspension — Tạm đình chỉ credential có kiểm soát
+# Credential Suspension — Controlled Temporary Halting of Credentials
 
-## 1. Credential suspension là gì?
+## 1. What Is Credential Suspension?
 
-**Credential suspension** (tạm đình chỉ credential) là thao tác tạm thời ngăn một credential được sử dụng để xác thực hoặc chứng minh quyền truy cập, trong khi vẫn giữ bản ghi và thông tin quản trị cần thiết để điều tra, khôi phục hoặc kích hoạt lại nếu đủ điều kiện. Credential có thể là mật khẩu, passkey, khóa bảo mật, TOTP secret, client certificate, API key hoặc khóa của một thiết bị.
+**Credential suspension** is the action of temporarily preventing a credential from being used to authenticate or prove access, while retaining the record and administrative metadata needed for investigation, recovery, or reactivation if eligible. A credential may be a password, passkey, security key, TOTP secret, client certificate, API key, or device key.
 
-Ví dụ: nhân viên báo mất điện thoại có passkey và ứng dụng TOTP. Hệ thống đánh dấu các credential gắn với thiết bị đó là suspended để chúng không được chấp nhận cho lần đăng nhập mới. Bản ghi vẫn được giữ để điều tra và đối chiếu audit. Nếu thiết bị được tìm lại và tổ chức xác minh không có dấu hiệu bị xâm nhập, policy có thể cho phép khôi phục; nếu nghi private key hoặc secret đã bị sao chép, credential phải bị revoke và thay thế.
+For example, an employee reports losing a phone containing a passkey and a TOTP app. The system marks the credentials bound to that device as suspended so they are rejected for new logins. The records remain intact for investigation and audit correlation. If the device is recovered and the organization verifies there are no signs of compromise, policy may allow restoration; if there is suspicion that the private key or secret was copied, the credential must be revoked and replaced.
 
-Trong chương **Credential lifecycle** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, suspension liên hệ với credential, mật khẩu, MFA, passkey, chứng chỉ, token, session, liên kết danh tính và khôi phục tài khoản. Người học cần hiểu cách tạm ngừng một credential mà không nhầm với khóa toàn bộ tài khoản, thu hồi vĩnh viễn credential hoặc chỉ xóa thiết bị khỏi giao diện; đồng thời mô hình hóa ranh giới tin cậy, chống replay, phishing và lạm dụng đăng nhập.
+Within the **Credential lifecycle** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, suspension connects to credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity federation, and account recovery. Learners need to understand how to pause a single credential without confusing it with locking an entire account, permanently revoking a credential, or merely hiding a device in the UI—while modeling trust boundaries, replay prevention, phishing resistance, and login abuse.
 
-**Suspended credential không được chấp nhận cho xác thực mới.** Việc giữ lại bản ghi không có nghĩa credential vẫn hợp lệ. Verifier phải kiểm tra trạng thái authoritative ở phía server và từ chối credential đã bị đình chỉ, kể cả khi chữ ký hoặc mật khẩu về mặt mật mã vẫn đúng.
+**A suspended credential must not be accepted for new authentication.** Retaining the record does not mean the credential remains valid. Verifiers must check authoritative server-side state and reject suspended credentials, even when the signature or password is cryptographically or literally valid.
 
-## 2. Phân biệt suspend, revoke, expire, disable và delete
+## 2. Distinguishing Suspend, Revoke, Expire, Disable, and Delete
 
-Các thao tác vòng đời credential có tác động khác nhau:
+Credential lifecycle operations have different effects:
 
-| Trạng thái/thao tác | Ý nghĩa | Có thể khôi phục? |
+| State / Action | Meaning | Recoverable? |
 | --- | --- | --- |
-| **Active** | Credential được phép sử dụng theo policy. | Không cần. |
-| **Suspended** | Tạm thời không được dùng; bản ghi được giữ để xem xét hoặc khôi phục. | Có thể, sau khi xác minh và được policy cho phép. |
-| **Revoked** | Credential bị thu hồi và không còn được tin cậy. | Thông thường không; cần đăng ký credential mới. |
-| **Expired** | Credential đã quá thời hạn hợp lệ. | Thường cần gia hạn hoặc cấp mới theo policy. |
-| **Disabled** | Trạng thái vận hành tổng quát; semantics phụ thuộc hệ thống. | Có thể, nhưng phải định nghĩa rõ. |
-| **Deleted** | Bản ghi hoặc material được xóa theo chính sách retention. | Thường không thể khôi phục; có thể làm mất bằng chứng điều tra. |
-| **Replaced** | Credential cũ đã được thay bằng credential mới. | Credential cũ không nên tự hoạt động trở lại. |
+| **Active** | Credential is permitted for use per policy. | Not applicable. |
+| **Suspended** | Temporarily disallowed; record retained for review or restoration. | Possibly, after verification and if policy allows. |
+| **Revoked** | Credential is invalidated and no longer trusted. | Typically no; requires enrolling a new credential. |
+| **Expired** | Credential has passed its valid lifetime. | Typically requires renewal or re-issuance per policy. |
+| **Disabled** | Generic operational state; semantics depend on the system. | Possibly, but must be explicitly defined. |
+| **Deleted** | Record or material purged per retention policy. | Typically unrecoverable; may destroy forensic evidence. |
+| **Replaced** | Old credential has been superseded by a new one. | Old credential should never reactivate automatically. |
 
-**Suspension có tính tạm thời; revocation biểu thị mất niềm tin.** Nếu private key bị lộ, TOTP secret bị sao chép hoặc API key xuất hiện trong repository công khai, chỉ suspend trong thời gian ngắn rồi resume lại chính credential đó có thể đưa bí mật đã lộ trở lại trạng thái hợp lệ. Khi đã có bằng chứng compromise, cần revoke và thay thế.
+**Suspension is temporary; revocation represents a loss of trust.** If a private key leaks, a TOTP secret is copied, or an API key appears in a public repository, briefly suspending and then resuming that same credential would restore a compromised secret to valid status. Once there is evidence of compromise, revoke and replace it.
 
-Từ “disable” thường được dùng không nhất quán. Thiết kế API, database và audit cần quy định rõ disable tương đương suspended hay revoked, ai được thực hiện và điều kiện khôi phục.
+The term "disable" is often used inconsistently. APIs, databases, and audit designs must explicitly define whether disable equates to suspended or revoked, who may perform it, and what restoration requires.
 
-## 3. Khi nào cần tạm đình chỉ credential?
+## 3. When Is Credential Suspension Needed?
 
-Một số tình huống thường yêu cầu suspension:
+Common scenarios requiring suspension:
 
-| Tình huống | Credential có thể bị suspend | Mục đích |
+| Scenario | Credentials Possibly Suspended | Purpose |
 | --- | --- | --- |
-| Người dùng báo mất thiết bị | Passkey, khóa bảo mật, TOTP hoặc device key gắn với thiết bị | Chặn sử dụng trong lúc xác minh thiết bị có bị chiếm hay không. |
-| Phát hiện đăng nhập bất thường | Credential vừa được dùng hoặc credential có liên quan | Tạm giữ để điều tra và yêu cầu xác thực khác. |
-| Nhân viên nghỉ phép dài hạn | Credential truy cập nội bộ theo policy | Tạm ngừng truy cập trong thời gian không làm việc. |
-| Thiết bị doanh nghiệp không còn đạt posture | Device certificate hoặc device-bound key | Không cho thiết bị không đạt policy tiếp tục xác thực. |
-| Thay đổi hệ thống hoặc bảo trì | Client certificate/API key cụ thể | Tạm ngừng một integration trong thời gian chuyển đổi. |
-| Nghi ngờ secret bị chia sẻ | API key, password credential hoặc TOTP secret | Ngăn tiếp tục sử dụng trong lúc đánh giá phạm vi lộ lọt. |
-| Quy trình kiểm soát nội bộ | Credential đặc quyền | Tạm giữ cho tới khi hoàn tất phê duyệt hoặc rà soát. |
+| User reports a lost device | Passkey, security key, TOTP, or device key bound to the device | Block usage while verifying whether the device was compromised. |
+| Anomalous login detected | The credential just used or related credentials | Place on hold for investigation and require another factor. |
+| Employee on extended leave | Internal access credentials per policy | Pause access during prolonged absence. |
+| Corporate device fails posture checks | Device certificate or device-bound key | Prevent non-compliant devices from authenticating. |
+| System change or maintenance | Specific client certificate or API key | Pause an integration during cutover. |
+| Suspected secret sharing | API key, password credential, or TOTP secret | Stop continued use while assessing exposure scope. |
+| Internal control workflow | Privileged credentials | Hold until approval or review completes. |
 
-Không phải mọi tình huống đều nên dùng suspension. Nếu đã xác nhận credential bị xâm nhập, revoke là phù hợp hơn. Nếu chỉ có lỗi dịch vụ, không nên đánh dấu credential của người dùng bị compromise. Cần phân biệt sự cố xác thực, rủi ro credential và lỗi hạ tầng.
+Not every situation calls for suspension. If credential compromise is confirmed, revocation is more appropriate. If there is merely a service outage, do not mark user credentials as compromised. Distinguish authentication outages, credential risk, and infrastructure failures.
 
-## 4. Credential suspension khác account suspension
+## 4. Credential Suspension vs. Account Suspension
 
-Đình chỉ một credential chỉ tác động đến một phương thức xác thực hoặc một binding cụ thể. Đình chỉ tài khoản tác động đến quyền sử dụng tài khoản nói chung.
+Suspending a credential affects only one authentication method or specific binding. Suspending an account affects access to the account as a whole.
 
-Ví dụ, một người dùng có hai passkey, một TOTP authenticator và mật khẩu:
+For instance, a user has two passkeys, a TOTP authenticator, and a password:
 
-- Suspend passkey trên điện thoại bị mất: khóa đó không còn được dùng; passkey dự phòng và các phương thức khác có thể vẫn hoạt động theo policy.
-- Suspend toàn bộ MFA: người dùng có thể còn mật khẩu nhưng không đạt policy yêu cầu MFA.
-- Suspend account: mọi credential của tài khoản bị từ chối hoặc bị giới hạn theo account policy.
+- Suspending the passkey on a lost phone: that key can no longer be used; backup passkeys and other methods may still work per policy.
+- Suspending all MFA: the user may still have a password, yet fails policies requiring MFA.
+- Suspending the account: all credentials for that account are rejected or restricted per account policy.
 
-| Phạm vi | Đối tượng bị tác động | Ví dụ |
+| Scope | Affected Target | Example |
 | --- | --- | --- |
-| Credential-level | Một credential ID, secret hoặc key binding | Một passkey cụ thể. |
-| Authenticator/device-level | Một thiết bị hoặc nhóm credential gắn với thiết bị | Điện thoại bị mất có TOTP và push key. |
-| Account-level | Toàn bộ tài khoản | Nhân viên bị đình chỉ quyền truy cập. |
-| Client/integration-level | Một ứng dụng hoặc workload | API client certificate bị tạm ngừng. |
-| Tenant-level | Một tổ chức hoặc miền quản trị | Tạm dừng toàn bộ integration của tenant khi điều tra. |
+| Credential-level | One credential ID, secret, or key binding | A specific passkey. |
+| Authenticator/device-level | One device or group of device-bound credentials | Lost phone holding TOTP and push key. |
+| Account-level | Entire account | Suspended employee access. |
+| Client/integration-level | One application or workload | Paused API client certificate. |
+| Tenant-level | An organization or administrative domain | Halting all tenant integrations during investigation. |
 
-Không suy ra rằng suspend một passkey đồng nghĩa account bị khóa. Ngược lại, không được để một credential khác tiếp tục cấp quyền nếu policy yêu cầu account-level suspension. Mỗi request phải kiểm tra cả credential state, account state, tenant state và authorization policy.
+Do not assume suspending a passkey locks the account. Conversely, do not allow another credential to continue granting access if policy requires account-level suspension. Every request must evaluate credential state, account state, tenant state, and authorization policy.
 
-## 5. Mô hình ranh giới tin cậy
+## 5. Trust Boundary Model
 
-Suspension cần được thực thi ở verifier hoặc dịch vụ quản lý credential có thẩm quyền:
+Suspension must be enforced at the authoritative verifier or credential management service:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / Admin / Risk engine"]
+    U["User / Admin / Risk engine"]
     C["Client / authenticator"]
     M["Credential management service"]
     R[("Credential registry<br/>status + version")]
     V["Authentication verifier"]
     S[("Session / token service")]
     A[("Audit / notification")]
-    U -->|"Yêu cầu suspend"| M
-    C -->|"Bằng chứng đăng nhập"| V
+    U -->|"Suspend request"| M
+    C -->|"Login proof"| V
     M <--> R
-    V -->|"Tra trạng thái authoritative"| R
-    V -->|"Chỉ xác thực khi active"| S
+    V -->|"Query authoritative status"| R
+    V -->|"Authenticate only if active"| S
     M --> A
     V --> A
 ~~~
 
-Client có thể báo mất thiết bị hoặc gửi yêu cầu suspend, nhưng server quyết định trạng thái cuối cùng. Risk engine hoặc administrator có thể khởi tạo suspension theo quyền được cấp. Verifier phải đọc trạng thái credential từ nguồn authoritative hoặc cache có cơ chế invalidation phù hợp.
+Clients may report a lost device or submit a suspend request, but the server decides the final state. Risk engines or administrators may initiate suspension within their granted permissions. Verifiers must read credential status from the authoritative source or a cache with proper invalidation.
 
-Không tin cờ do client gửi như credential_active=true. Không chỉ ẩn credential khỏi giao diện rồi vẫn để verifier chấp nhận. Nếu nhiều dịch vụ kiểm tra cùng một credential, cần đồng bộ trạng thái và định nghĩa hành vi khi registry không sẵn sàng.
+Never trust client-supplied flags like `credential_active=true`. Never simply hide a credential from the UI while letting verifiers accept it. When multiple services verify the same credential, synchronize state and define behavior when the registry is unreachable.
 
-## 6. Vòng đời trạng thái credential
+## 6. Credential State Lifecycle
 
-Một state machine tham khảo:
+A reference state machine:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Pending: Provision / enrollment
-    Pending --> Active: Verify và activate
-    Pending --> Expired: Hết hạn
-    Active --> Suspended: Tạm đình chỉ
-    Suspended --> Active: Resume được phê duyệt
-    Suspended --> Revoked: Xác nhận compromise / thay thế
-    Active --> Revoked: Thu hồi trực tiếp
-    Active --> Expired: Hết hạn
-    Expired --> Revoked: Đóng vòng đời
-    Active --> Replaced: Credential mới đã thay thế
-    Suspended --> Replaced: Credential mới thay thế
+    Pending --> Active: Verify and activate
+    Pending --> Expired: Expired
+    Active --> Suspended: Suspend
+    Suspended --> Active: Approved resume
+    Suspended --> Revoked: Confirmed compromise / replacement
+    Active --> Revoked: Direct revocation
+    Active --> Expired: Expired
+    Expired --> Revoked: Close lifecycle
+    Active --> Replaced: New credential superseded
+    Suspended --> Replaced: New credential superseded
     Revoked --> [*]
     Replaced --> [*]
 ~~~
 
-Các trạng thái phải có semantics rõ:
+States must have unambiguous semantics:
 
-- **Pending:** đang enrollment hoặc provision; chưa được dùng cho đăng nhập.
-- **Active:** verifier có thể chấp nhận nếu các điều kiện khác đạt.
-- **Suspended:** verifier từ chối; trạng thái có thể được xem xét để resume.
-- **Revoked:** verifier từ chối vĩnh viễn; không được resume.
-- **Expired:** không còn trong thời hạn; cần cấp/gia hạn theo policy.
-- **Replaced:** credential cũ đã được thay; không quay lại active.
+- **Pending:** enrolling or provisioning; cannot be used for login.
+- **Active:** verifiers may accept if other conditions pass.
+- **Suspended:** verifiers reject; state may be reviewed for resumption.
+- **Revoked:** verifiers reject permanently; cannot be resumed.
+- **Expired:** past validity period; requires issuance/renewal per policy.
+- **Replaced:** old credential has been superseded; does not return to active.
 
-Một số hệ thống có thể không lưu trạng thái Replaced riêng mà lưu revoked cùng replacement reference. Điều quan trọng là không có chuyển trạng thái ngầm từ revoked/expired sang active.
+Some systems omit a separate `Replaced` state and instead record `revoked` with a replacement reference. What matters is preventing any implicit transition from revoked/expired back to active.
 
-### Bất biến trạng thái
+### State Invariants
 
-- Mỗi credential có ID duy nhất và thuộc principal/tenant xác định.
-- Chỉ transition được policy cho phép mới có thể commit.
-- Verifier từ chối mọi credential không ở trạng thái active.
-- Resume chỉ áp dụng với suspended credential và phải có bằng chứng/approval phù hợp.
-- Revoked/replaced không thể resume.
-- Mọi transition ghi actor, reason, timestamp và correlation ID.
-- Cache trạng thái phải được invalidated hoặc giới hạn stale time theo risk.
+- Every credential has a unique ID and belongs to a defined principal/tenant.
+- Only policy-permitted transitions may commit.
+- Verifiers reject any credential not in the `active` state.
+- Resumption applies only to `suspended` credentials and requires appropriate evidence/approval.
+- `Revoked`/`replaced` credentials cannot be resumed.
+- Every transition records actor, reason, timestamp, and correlation ID.
+- Status caches must be invalidated or have bounded staleness based on risk.
 
-## 7. Ai có quyền suspend và resume?
+## 7. Who Is Authorized to Suspend and Resume?
 
-Quyền thay đổi credential cần được phân tách:
+Credential modification permissions must be segregated:
 
-| Actor | Quyền có thể được cấp | Kiểm soát |
+| Actor | Permitted Actions | Controls |
 | --- | --- | --- |
-| Chủ tài khoản | Báo mất và yêu cầu suspend credential của mình | Xác thực session còn tin cậy hoặc recovery channel phù hợp; yêu cầu được xử lý ngay theo policy. |
-| Risk engine | Tự động suspend khi đạt ngưỡng rủi ro | Rule có version, audit, giới hạn false positive và quy trình review. |
-| Helpdesk | Khởi tạo hoặc thực hiện thao tác được ủy quyền | Xác minh độc lập, least privilege, dual control cho thay đổi nhạy cảm. |
-| Security administrator | Suspend/revoke theo incident | Phê duyệt, lý do bắt buộc và audit bất biến. |
-| System operator | Vận hành dịch vụ/registry | Không mặc nhiên có quyền impersonate user hoặc đọc secret. |
-| Service owner | Quản lý credential của integration thuộc phạm vi | Chỉ trong tenant/client được giao và có kiểm soát. |
+| Account owner | Report loss and request suspension of own credential | Authenticated trusted session or valid recovery channel; request processed promptly per policy. |
+| Risk engine | Auto-suspend when risk thresholds trigger | Versioned rules, auditing, false-positive limits, and review process. |
+| Helpdesk | Initiate or execute delegated actions | Independent verification, least privilege, dual control for sensitive changes. |
+| Security administrator | Suspend/revoke during incidents | Approval, mandatory reason, and immutable audit trail. |
+| System operator | Operate service/registry | No implicit permission to impersonate users or read secrets. |
+| Service owner | Manage credentials for scoped integrations | Restricted to assigned tenant/client with controls. |
 
-Resume thường rủi ro hơn suspend vì nó mở lại một phương thức xác thực. Không nên để cùng một yêu cầu hỗ trợ yếu có thể vừa suspend vừa resume credential mà không có bước xác minh bổ sung. Với tài khoản đặc quyền hoặc credential đã bị nghi compromise, yêu cầu phê duyệt độc lập hoặc đăng ký credential mới.
+Resumption is typically riskier than suspension because it reopens an authentication path. Do not allow the same weak support request to both suspend and resume a credential without extra verification. For privileged accounts or credentials suspected of compromise, require independent approval or fresh credential enrollment.
 
-## 8. Suspend và resume bằng chứng mật mã
+## 8. Suspending and Resuming Cryptographic Proof Credentials
 
-Với passkey/WebAuthn, private key nằm ở authenticator và server giữ public key cùng credential ID. Server có thể suspend credential bằng cách thay trạng thái ở credential registry; authenticator vẫn giữ private key, nhưng verifier không chấp nhận assertion từ credential đó.
+For passkeys/WebAuthn, the private key lives on the authenticator while the server holds the public key and credential ID. The server suspends the credential by updating its status in the credential registry; the authenticator still retains the private key, yet the verifier rejects assertions from that credential.
 
-Với client certificate, suspension cần được thể hiện qua trạng thái phía PKI/credential registry và cơ chế xác minh mà relying service sử dụng. CRL/OCSP hoặc status service có thể cung cấp trạng thái thu hồi; semantics suspended riêng có thể cần registry/policy bổ sung. Không giả định mọi verifier hiểu trạng thái “suspended” trong cùng một cách.
+For client certificates, suspension must be reflected in PKI/credential registry state and the verification mechanism used by relying services. CRL/OCSP or a status service can communicate revocation status; custom "suspended" semantics may require an additional registry/policy check. Do not assume all verifiers interpret a "suspended" status identically.
 
-Với TOTP, server ngừng xác minh mã bằng secret binding đang suspended. Secret có thể vẫn tồn tại trong kho được bảo vệ, nhưng không được chấp nhận. Nếu nghi secret bị sao chép, nên revoke và provision secret mới thay vì resume.
+For TOTP, the server stops verifying codes against the suspended secret binding. The secret may remain in protected storage, yet codes are rejected. If secret copying is suspected, revoke and provision a new secret instead of resuming.
 
-Với API key, server có thể từ chối key ID cụ thể ở gateway/resource server. Nếu key đã lộ, hãy rotate và revoke key cũ; giữ bản ghi metadata để điều tra.
+For API keys, the server rejects the specific key ID at the gateway/resource server. If the key leaked, rotate and revoke the old key while keeping metadata records for investigation.
 
-## 9. Tạm đình chỉ passkey và security key
+## 9. Suspending Passkeys and Security Keys
 
-Một passkey thường có credential ID, public key và metadata như user handle, RP ID, thời điểm đăng ký, authenticator properties và trạng thái. Khi cần suspend:
+A passkey typically stores a credential ID, public key, and metadata such as user handle, RP ID, registration timestamp, authenticator properties, and state. To suspend:
 
-1. Xác định đúng credential ID thuộc principal và tenant.
-2. Xác minh quyền yêu cầu hoặc căn cứ risk/admin.
-3. Đổi trạng thái credential sang suspended bằng transaction nguyên tử.
-4. Làm mới cache/revocation view ở tất cả verifier liên quan.
-5. Hủy challenge hoặc giao dịch đăng nhập đang chờ sử dụng credential đó nếu policy yêu cầu.
-6. Đánh giá session/token được tạo từ credential đó.
-7. Gửi thông báo an toàn cho chủ tài khoản.
+1. Identify the exact credential ID belonging to the principal and tenant.
+2. Verify requester authorization or risk/admin justification.
+3. Transition the credential state to suspended in an atomic transaction.
+4. Refresh caches/revocation views across all relevant verifiers.
+5. Cancel pending login challenges or transactions using that credential if policy requires.
+6. Evaluate sessions/tokens created using that credential.
+7. Send a secure notification to the account owner.
 
-### Resume passkey
+### Resuming Passkeys
 
-Chỉ resume khi có căn cứ cho thấy thiết bị/credential vẫn do chủ tài khoản kiểm soát và không có dấu hiệu lộ private key. Có thể yêu cầu xác minh bằng passkey khác, identity proofing hoặc helpdesk recovery có phê duyệt.
+Resume only when evidence shows the device/credential remains under the account owner's control with no sign of private key exposure. Require verification via another passkey, identity proofing, or approved helpdesk recovery.
 
-Nếu thiết bị bị mất ngoài môi trường kiểm soát hoặc nghi private key bị sao chép, không resume chỉ vì người dùng tìm lại thiết bị. Revoke credential cũ và đăng ký passkey mới với challenge mới.
+If the device was lost outside controlled environments or private key copying is suspected, do not resume merely because the user found the device. Revoke the old credential and enroll a new passkey with a fresh challenge.
 
-### Credential đồng bộ
+### Synced Credentials
 
-Passkey có thể được đồng bộ giữa các thiết bị thông qua hệ sinh thái của nhà cung cấp. Vì vậy, “mất một thiết bị” không nhất thiết đồng nghĩa private key chỉ tồn tại trên thiết bị đó. Policy cần hiểu loại passkey, trạng thái đồng bộ và mức assurance được chấp nhận; không suy đoán rằng revoke một device record luôn thu hồi mọi bản sao credential.
+Passkeys can sync across devices through provider ecosystems. Therefore, "losing one device" does not necessarily mean the private key exists only on that device. Policies must understand passkey types, sync states, and acceptable assurance levels; never assume revoking one device record invalidates all synced copies of a credential.
 
-## 10. Tạm đình chỉ mật khẩu và TOTP
+## 10. Suspending Passwords and TOTP
 
-### Password credential
+### Password Credentials
 
-Mật khẩu thường là một credential gắn với account, không phải một thiết bị riêng. Suspend password có thể có nghĩa:
+A password is usually an account-level credential rather than device-bound. Suspending a password can mean:
 
-- Tạm thời không cho password authentication, nhưng vẫn cho passkey hoặc federation.
-- Buộc người dùng đi qua password reset trước khi dùng lại.
-- Tạm giữ password login trong lúc điều tra credential stuffing hoặc compromise.
+- Temporarily disallowing password authentication while still allowing passkeys or federation.
+- Forcing a password reset before reusing password login.
+- Pausing password login during a credential-stuffing or compromise investigation.
 
-Không cần xóa password hash chỉ để suspend. Server có thể lưu trạng thái password credential riêng và từ chối password verifier khi trạng thái không active. Nếu password đã bị lộ, nên reset/revoke theo policy, kiểm tra reuse và thu hồi session liên quan.
+Do not delete the password hash just to suspend it. The server can store a separate password credential state and reject the password verifier when not active. If the password leaked, reset/revoke per policy, check for reuse, and revoke associated sessions.
 
-### TOTP authenticator
+### TOTP Authenticators
 
-TOTP binding gắn secret với account và có thể gắn nhãn thiết bị. Khi suspend, verifier không chấp nhận mã từ binding đó, kể cả mã tính đúng. Nếu secret bị lộ, resume không khắc phục được rủi ro; phải revoke binding và enrollment secret mới.
+A TOTP binding ties a secret to an account and optionally a device label. When suspended, verifiers reject codes for that binding, even valid ones. If the secret leaked, resuming will not eliminate the risk; revoke the binding and enroll a new secret.
 
-TOTP cần replay protection theo policy. Một mã hợp lệ đã được tiêu thụ không được chấp nhận lại trong cùng time step nếu hệ thống triển khai chống replay. Suspend/resume không được reset bộ đếm replay theo cách cho phép mã cũ được sử dụng lại.
+TOTP requires replay protection per policy. A valid code already consumed must not be accepted again within the same time step if replay protection is enabled. Suspend/resume must not reset replay tracking in a way that lets old codes be reused.
 
-## 11. Tạm đình chỉ certificate và API key
+## 11. Suspending Certificates and API Keys
 
-### Client certificate
+### Client Certificates
 
-Certificate có thời hạn và trạng thái PKI. Cần phân biệt:
+Certificates have validity windows and PKI status. Distinguish:
 
-- **Suspended trong registry nội bộ:** tổ chức tạm ngừng chấp nhận certificate dù chưa revoke ở CA.
-- **Revoked tại CA:** certificate không còn đáng tin theo cơ chế PKI và relying party phải kiểm tra trạng thái.
-- **Expired:** đã quá NotAfter; không được chấp nhận.
-- **Renewed/replaced:** certificate mới được cấp; certificate cũ cần xử lý theo policy.
+- **Suspended in internal registry:** the organization temporarily rejects the certificate even before CA revocation.
+- **Revoked at CA:** the certificate is no longer trusted under PKI mechanisms and relying parties must check status.
+- **Expired:** past `NotAfter`; rejected.
+- **Renewed/replaced:** a new certificate is issued; handle the old certificate per policy.
 
-Nếu dùng CRL/OCSP, phải hiểu cache, freshness, responder availability và hành vi fail-open/fail-closed của verifier. Với hệ thống có rủi ro cao, không nên chấp nhận certificate chỉ vì chưa có phản hồi trạng thái khi policy yêu cầu kiểm tra revocation. Cần thiết kế availability và cache để không làm suy yếu kiểm tra.
+When using CRL/OCSP, account for caching, freshness, responder availability, and verifier fail-open/fail-closed behavior. For high-risk systems, do not accept certificates simply because status responses are unavailable when policy mandates revocation checking. Design availability and caching so checks are not weakened.
 
-### API key và workload credential
+### API Keys and Workload Credentials
 
-API key thường là bearer secret. Khi tạm đình chỉ:
+API keys are typically bearer secrets. When suspending:
 
-- Đánh dấu key ID suspended ở authoritative registry/gateway.
-- Từ chối request mới sử dụng key đó.
-- Kiểm tra các integration khác có dùng chung key không.
-- Xác định session/job/token được tạo từ key đó.
-- Nếu key bị lộ, tạo key mới, cập nhật consumer rồi revoke key cũ.
-- Không hiển thị secret đầy đủ trong console hoặc log.
+- Mark the key ID suspended in the authoritative registry/gateway.
+- Reject new requests using that key.
+- Check whether other integrations share the same key.
+- Identify sessions, jobs, or tokens derived from that key.
+- If the key leaked, generate a new key, update consumers, and revoke the old key.
+- Never display the full secret in consoles or logs.
 
-Không dùng một API key chung cho nhiều ứng dụng hoặc môi trường nếu cần khả năng suspend/revoke độc lập. Tách credential theo workload và scope để giới hạn blast radius.
+Do not share one API key across multiple applications or environments if independent suspension/revocation is required. Scope credentials per workload to limit the blast radius.
 
-## 12. Suspension có tác động gì tới session và token?
+## 12. How Does Suspension Affect Sessions and Tokens?
 
-Đây là điểm dễ bị bỏ sót. Suspend credential ngăn credential đó được dùng cho xác thực mới, nhưng không tự động làm mọi session hoặc token đã phát hành trước đó mất hiệu lực.
+This is easily overlooked. Suspending a credential blocks future authentication with that credential, yet does not automatically invalidate previously issued sessions or tokens.
 
-| Tài sản | Tác động khi suspend credential |
+| Asset | Impact When Credential Is Suspended |
 | --- | --- |
-| Credential | Verifier từ chối sử dụng mới theo trạng thái suspended. |
-| Pending authentication challenge | Có thể cần hủy nếu challenge được tạo bằng credential bị suspend. |
-| RP/IdP session | Cần policy quyết định giữ, giới hạn hoặc revoke. |
-| Access token | Có thể tiếp tục hợp lệ đến exp nếu resource server chỉ kiểm tra token tự chứa. |
-| Refresh token | Có thể tiếp tục cấp token mới nếu grant/token family chưa bị revoke. |
-| API key-derived session | Cần xác định các session/job/token được tạo từ key đó. |
-| Federation session | Có thể vẫn active ở IdP hoặc RP độc lập với credential cụ thể. |
+| Credential | Verifiers reject new usage based on suspended state. |
+| Pending authentication challenge | May need cancellation if created for the suspended credential. |
+| RP/IdP session | Policy must decide whether to keep, restrict, or revoke. |
+| Access token | May remain valid until `exp` if resource servers validate only self-contained tokens. |
+| Refresh token | May keep minting new access tokens unless the grant/token family is revoked. |
+| API key-derived session | Sessions, jobs, or tokens created from that key must be identified. |
+| Federation session | May remain active at an IdP or RP independently of the specific credential. |
 
-### Liên kết credential với authentication event
+### Linking Credentials to Authentication Events
 
-Để thu hồi chính xác, hệ thống nên ghi credential ID hoặc authentication event reference đã tạo session/token. Khi credential bị suspend vì nghi compromise, policy có thể:
+For precise revocation, systems should record the credential ID or authentication event reference that created a session/token. When a credential is suspended for suspected compromise, policy may:
 
-- Revoke các session được tạo sau thời điểm nghi ngờ.
-- Revoke tất cả session có authentication event dùng credential đó.
-- Thu hồi refresh token family liên quan.
-- Yêu cầu step-up bằng credential khác cho session còn lại.
-- Chỉ giữ phiên có bằng chứng độc lập và rủi ro thấp.
+- Revoke sessions created after the suspected compromise timestamp.
+- Revoke all sessions whose authentication event used that credential.
+- Revoke associated refresh-token families.
+- Require step-up using another credential for remaining sessions.
+- Retain only sessions backed by independent proof and low risk.
 
-Không nhất thiết phải revoke mọi session của người dùng khi một credential không còn dùng được, ví dụ khóa bảo mật hết pin nhưng không có dấu hiệu compromise. Tuy nhiên, nếu credential bị nghi đánh cắp, nên ưu tiên ngăn attacker tiếp tục dùng phiên/token đã có.
+It is not always necessary to revoke every session when a credential becomes unusable—for instance, a security key battery dies with no sign of compromise. However, if theft is suspected, prioritize stopping attackers from reusing existing sessions/tokens.
 
-## 13. Cache và phân phối trạng thái suspension
+## 13. Caching and Propagating Suspension State
 
-Một credential có thể được kiểm tra bởi nhiều verifier, API gateway, IdP node hoặc resource server. Nếu một node vẫn dùng cache trạng thái active sau khi credential bị suspend, attacker có thể tiếp tục đăng nhập qua node đó.
+A credential may be checked by multiple verifiers, API gateways, IdP nodes, or resource servers. If one node serves a stale cached `active` state after suspension, attackers can still authenticate through that node.
 
-Các lựa chọn:
+Options:
 
-- Tra trạng thái trực tiếp từ credential registry cho giao dịch rủi ro cao.
-- Cache có TTL ngắn và invalidation event.
-- Version credential hoặc account security epoch để phát hiện trạng thái cũ.
-- Push revocation/suspension event tới verifier và gateway.
-- Fail closed cho các thao tác nhạy cảm khi không thể xác minh trạng thái.
-- Đặt giới hạn thời gian tối đa mà một verifier có thể dùng trạng thái cũ.
+- Query credential status directly from the credential registry for high-risk transactions.
+- Use short-TTL caches paired with invalidation events.
+- Use credential versions or account security epochs to detect stale states.
+- Push revocation/suspension events to verifiers and gateways.
+- Fail closed for sensitive operations when status cannot be verified.
+- Cap the maximum time a verifier may rely on stale state.
 
-Không có một chiến lược cache phù hợp mọi hệ thống. Cần đo độ trễ lan truyền và xác định rõ khoảng thời gian credential có thể còn được chấp nhận sau suspension. Đây là một phần của security SLA.
+No single caching strategy fits every system. Measure propagation latency and explicitly define how long a credential might still be accepted after suspension. This is part of the security SLA.
 
-## 14. Yêu cầu tính nguyên tử và xử lý đồng thời
+## 14. Atomicity and Concurrency Handling
 
-Suspension có thể cạnh tranh với một lần đăng nhập hoặc token exchange đang diễn ra. Nếu verifier kiểm tra active, rồi credential bị suspend trước khi session được tạo, hệ thống cần định nghĩa request nào được phép hoàn tất.
+Suspension can race against an in-flight login or token exchange. If a verifier checks `active` and the credential is suspended before the session commits, the system must define which request may finish.
 
-Một số biện pháp:
+Mitigations:
 
-- Kiểm tra credential status gần thời điểm commit session/token.
-- Dùng version hoặc security epoch; session lưu version đã xác minh.
-- Transaction state và credential state được cập nhật nhất quán.
-- Hủy pending challenge khi trạng thái chuyển sang suspended/revoked.
-- Idempotency key cho lệnh suspend/resume để retry không tạo tác động khác nhau.
-- Định nghĩa thứ tự giữa suspend, authentication success và token issuance.
+- Recheck credential status close to session/token commit time.
+- Use versions or security epochs; store the verified version in the session.
+- Update transaction state and credential state consistently.
+- Cancel pending challenges on transition to suspended/revoked.
+- Use idempotency keys for suspend/resume commands so retries do not create divergent states.
+- Define ordering between suspension, authentication success, and token issuance.
 
-Với credential bị xác nhận compromise, có thể áp dụng quy tắc: mọi authentication transaction chưa commit tại thời điểm suspension phải bị từ chối. Request đã hoàn tất trước đó được xử lý theo session/token revocation policy.
+For confirmed compromised credentials, enforce the rule: any authentication transaction not yet committed at suspension time must be rejected. Previously completed requests are handled per session/token revocation policy.
 
-## 15. Resume credential có điều kiện
+## 15. Conditional Credential Resumption
 
-Resume là chuyển credential từ suspended sang active. Vì thao tác này mở lại đường xác thực, cần kiểm tra:
+Resuming transitions a credential from `suspended` back to `active`. Because this reopens an authentication path, verify:
 
-1. Credential vẫn thuộc đúng principal/tenant và không bị revoked, expired hoặc replaced.
-2. Lý do suspension đã được giải quyết.
-3. Không có incident evidence cho thấy secret/private key bị lộ.
-4. Người yêu cầu có quyền resume; với trường hợp rủi ro cao cần xác minh độc lập hoặc dual control.
-5. Credential material và metadata vẫn hợp lệ theo policy.
-6. Cache/verifier nhận trạng thái mới trước khi credential được dùng.
-7. Session/token cũ được đánh giá riêng; resume không tự phục hồi session đã revoke.
-8. Ghi audit và thông báo cho chủ tài khoản.
+1. The credential still belongs to the right principal/tenant and is not revoked, expired, or replaced.
+2. The suspension reason has been resolved.
+3. No incident evidence indicates secret/private key exposure.
+4. The requester is authorized to resume; high-risk cases require independent verification or dual control.
+5. Credential material and metadata remain policy-compliant.
+6. Caches/verifiers receive the updated status before the credential is used.
+7. Old sessions/tokens are evaluated separately; resumption does not restore revoked sessions.
+8. Audit the action and notify the account owner.
 
-Nếu có bất kỳ nghi ngờ nào về tính bí mật hoặc quyền kiểm soát, hãy revoke và đăng ký credential mới. Không cho người dùng tự resume một credential đã bị security administrator suspend vì compromise mà không có quy trình review.
+If there is any doubt about secrecy or control, revoke and enroll a new credential. Never let users self-resume a credential suspended by a security administrator for compromise without a review process.
 
-## 16. Tác động tới MFA và assurance
+## 16. Impact on MFA and Assurance
 
-Khi một yếu tố bị suspend, mức assurance có thể giảm:
+When a factor is suspended, overall assurance may drop:
 
-- Nếu policy yêu cầu passkey, tài khoản không thể dùng TOTP yếu hơn để thay thế nếu chưa có mapping cho phép.
-- Nếu một trong hai yếu tố bắt buộc của MFA bị suspend, luồng đăng nhập không đạt MFA.
-- Nếu tài khoản có nhiều authenticator độc lập, một credential bị suspend không nhất thiết làm toàn bộ MFA mất hiệu lực.
-- Nếu credential được dùng để step-up cho hành động đang chờ, ứng dụng phải kiểm tra lại context và có thể yêu cầu phương thức khác.
+- If policy requires a passkey, the account cannot fall back to weaker TOTP unless explicitly allowed by policy mapping.
+- If one of two required MFA factors is suspended, login fails MFA requirements.
+- If the account has multiple independent authenticators, suspending one does not necessarily invalidate all MFA.
+- If the credential was used to step up for a pending action, the application must re-evaluate context and may require another method.
 
-Không tự động downgrade sang SMS/email hoặc mật khẩu đơn lẻ chỉ vì một authenticator bị suspend. Policy cần xác định phương thức thay thế đạt assurance floor. Nếu không có phương thức phù hợp, yêu cầu recovery hoặc trì hoãn hành động nhạy cảm.
+Never silently downgrade to SMS/email or password-only authentication because an authenticator was suspended. Policy must define fallback methods meeting the assurance floor. If none exist, require recovery or defer sensitive actions.
 
-## 17. Tấn công và lỗi vận hành liên quan suspension
+## 17. Attacks and Operational Failures Related to Suspension
 
-| Rủi ro | Kịch bản | Biện pháp |
+| Risk | Scenario | Mitigation |
 | --- | --- | --- |
-| **Credential state spoofing** | Client gửi cờ active hoặc bỏ qua registry. | Verifier tra trạng thái authoritative; không tin metadata client. |
-| **Delayed propagation** | Một node cache trạng thái active sau khi credential đã suspend. | Invalidation, TTL, versioning và đo propagation delay. |
-| **Unauthorized suspension** | Attacker suspend credential của nạn nhân để gây gián đoạn. | Xác minh actor, rate limit, audit, notification và approval theo rủi ro. |
-| **Unauthorized resume** | Attacker resume credential đã bị nghi compromise. | Step-up/dual control, reason resolution và không resume credential đã revoked. |
-| **Account lockout DoS** | Suspend nhiều credential của người dùng qua abuse endpoint. | Throttle, authorization và abuse detection. |
-| **Session persistence** | Credential bị suspend nhưng session/token cũ vẫn hoạt động. | Credential-to-session mapping và revoke policy. |
-| **Token persistence** | Refresh token tiếp tục cấp access token. | Revoke token family/grant hoặc kiểm tra security epoch. |
-| **Race condition** | Login commit đồng thời với suspension. | Atomic state transition và recheck trước commit. |
-| **False positive** | Risk engine suspend nhầm credential hợp lệ. | Review, recovery/resume có kiểm soát và đo false positive. |
-| **Secret compromise treated as temporary** | Key bị lộ nhưng chỉ suspend rồi resume. | Revoke và rotate khi có bằng chứng compromise. |
-| **PKI status gap** | Relying party không kiểm tra CRL/OCSP hoặc dùng dữ liệu stale. | Revocation checking, freshness policy và cache được quản trị. |
-| **Audit tampering** | Actor xóa hoặc sửa lịch sử suspend/resume. | Audit append-only, phân quyền và integrity monitoring. |
+| **Credential state spoofing** | Client submits an active flag or bypasses registry. | Verifiers query authoritative state; distrust client metadata. |
+| **Delayed propagation** | A node caches active state after suspension. | Invalidation, TTLs, versioning, and propagation latency measurement. |
+| **Unauthorized suspension** | Attacker suspends victim's credentials to disrupt access. | Actor verification, rate limits, auditing, notifications, and risk-based approval. |
+| **Unauthorized resume** | Attacker resumes a credential suspected compromised. | Step-up/dual control, reason resolution, and blocking resume on revoked credentials. |
+| **Account lockout DoS** | Suspending many credentials via an abused endpoint. | Throttling, authorization, and abuse detection. |
+| **Session persistence** | Credential suspended while old sessions/tokens remain active. | Credential-to-session mapping and revocation policies. |
+| **Token persistence** | Refresh tokens keep minting access tokens. | Revoke token family/grant or check security epoch. |
+| **Race condition** | Login commits concurrently with suspension. | Atomic state transitions and pre-commit rechecks. |
+| **False positives** | Risk engine erroneously suspends a valid credential. | Review workflow, controlled recovery/resumption, and false-positive tracking. |
+| **Secret compromise treated as temporary** | Key leaked but only suspended and resumed. | Revoke and rotate whenever compromise evidence exists. |
+| **PKI status gap** | Relying party skips CRL/OCSP checks or uses stale data. | Revocation checking, freshness policies, and governed caches. |
+| **Audit tampering** | Actor deletes or alters suspend/resume history. | Append-only audits, RBAC, and integrity monitoring. |
 
-## 18. Mã giả: suspend credential an toàn
+## 18. Pseudocode: Safe Credential Suspension
 
-Mã giả dưới đây minh họa logic khái niệm; không thay thế triển khai database, PKI hoặc credential verifier đã được kiểm thử:
+The pseudocode below illustrates conceptual logic; it does not replace tested database, PKI, or credential verifier implementations:
 
 ~~~text
 suspendCredential(actor, credentialId, reason, requestContext):
@@ -372,123 +372,123 @@ resumeCredential(actor, credentialId, evidence, approval):
     return resumed()
 ~~~
 
-Trong triển khai thật:
+In production implementations:
 
-- Kiểm tra quyền actor và tenant ở phía server.
-- Lệnh suspend phải idempotent; request lặp không tạo nhiều trạng thái mâu thuẫn.
-- Không cho resume nếu credential đã revoked, expired hoặc replaced.
-- Publish event có retry/outbox để verifier nhận thay đổi; không báo hoàn tất lan truyền nếu chưa có xác nhận theo SLA.
-- Session/token policy phải được thực thi riêng và có audit.
-- Không ghi secret, private key, OTP hoặc token vào audit event.
+- Enforce actor permissions and tenant boundaries server-side.
+- Make `suspend` idempotent; repeated requests must not create conflicting states.
+- Disallow resuming if the credential is revoked, expired, or replaced.
+- Publish events with retries/outbox so verifiers receive updates; never report propagation complete before SLA confirmation.
+- Enforce and audit session/token policies separately.
+- Never write secrets, private keys, OTPs, or tokens into audit events.
 
-## 19. Tình huống thực tế: nhân viên báo mất khóa bảo mật
+## 19. Practical Scenario: Employee Reports Lost Security Key/Phone
 
-Một nhân viên có hai passkey: một passkey trên điện thoại và một khóa bảo mật USB. Người dùng báo mất điện thoại trong lúc đi công tác. Tài khoản còn khóa USB dự phòng.
+An employee has two passkeys: one passkey on a phone and one USB security key. The user reports losing the phone during a business trip. The account still has the backup USB key.
 
-### Quyết định
+### Decisions
 
-| Thành phần | Trạng thái | Hành động |
+| Component | Status | Action |
 | --- | --- | --- |
-| Passkey trên điện thoại | Bị báo mất | Suspend ngay theo quy trình self-service đã xác minh; đánh giá compromise. |
-| Khóa bảo mật USB | Active, còn kiểm soát | Có thể dùng để xác minh và tiếp tục đăng nhập theo policy. |
-| TOTP trên điện thoại | Có thể cùng bị mất | Suspend binding gắn với thiết bị. |
-| Session hiện tại | Đang active trên laptop | Đánh giá có cần revoke hay chỉ yêu cầu step-up. |
-| Refresh token | Được tạo trước khi mất máy | Thu hồi nếu có dấu hiệu thiết bị/token bị chiếm. |
-| Credential inventory | Cần cập nhật | Hiển thị trạng thái suspended và hướng dẫn thay thế. |
+| Phone passkey | Reported lost | Suspend immediately via verified self-service flow; assess compromise. |
+| USB security key | Active, still in possession | Can be used to verify identity and continue signing in per policy. |
+| TOTP on phone | Likely lost together | Suspend the device-bound binding. |
+| Current session | Active on laptop | Evaluate whether to revoke or require step-up only. |
+| Refresh tokens | Issued before phone loss | Revoke if device/token compromise is indicated. |
+| Credential inventory | Needs updating | Reflect suspended status and guide replacement. |
 
-### Luồng xử lý
+### Workflow
 
-1. Người dùng báo mất thiết bị qua cổng bảo mật; server xác minh session/recovery evidence phù hợp.
-2. Hệ thống suspend passkey và TOTP binding trên điện thoại, tăng status version và hủy challenge đang chờ.
-3. Verifier nhận sự kiện; mọi đăng nhập mới bằng credential đó bị từ chối.
-4. Người dùng xác thực bằng khóa USB dự phòng để kiểm tra tài khoản.
-5. Hệ thống đánh giá session/token đã phát hành trong khoảng thời gian rủi ro.
-6. Nếu thiết bị được xác nhận đã mất và có khả năng lộ key, revoke credential cũ; người dùng đăng ký passkey mới.
-7. Gửi thông báo và ghi audit về suspend, revoke/replacement.
+1. The user reports the lost device via the security portal; the server validates appropriate session/recovery evidence.
+2. The system suspends the phone's passkey and TOTP binding, increments the status version, and cancels pending challenges.
+3. Verifiers receive the event; any new logins with those credentials are rejected.
+4. The user authenticates with the backup USB key to review account activity.
+5. The system evaluates sessions/tokens issued during the risk window.
+6. If the device is confirmed lost with potential key exposure, revoke old credentials; the user enrolls a new passkey.
+7. Send notifications and record audit events for suspension and revocation/replacement.
 
-Nếu người dùng tìm lại điện thoại, không tự động resume. Cần xác minh thiết bị và rủi ro; nếu có dấu hiệu bị truy cập trái phép, giữ credential cũ ở trạng thái revoked và đăng ký mới.
+If the user finds the phone, do not resume automatically. Verify the device and risk; if unauthorized access is suspected, keep old credentials revoked and enroll new ones.
 
-## 20. Kiểm thử credential suspension
+## 20. Testing Credential Suspension
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Credential active được suspend | Registry chuyển suspended và verifier từ chối lần xác thực mới. |
-| Credential đã suspended nhận request login | Từ chối dù mật khẩu/chữ ký/OTP có vẻ hợp lệ. |
-| Client gửi trạng thái active giả | Verifier bỏ qua; dùng trạng thái authoritative. |
-| Actor không có quyền suspend | Từ chối và ghi sự kiện bảo mật phù hợp. |
-| Suspend request được gửi lặp | Idempotent; không tạo trạng thái hoặc audit mâu thuẫn. |
-| Credential đã revoked yêu cầu resume | Từ chối; cần credential mới. |
-| Credential expired/replaced yêu cầu resume | Từ chối. |
-| Resume không có evidence/approval theo policy | Từ chối. |
-| Credential bị suspend khi challenge đang pending | Challenge bị hủy hoặc không thể commit theo policy. |
-| Login commit đồng thời với suspend | Kết quả tuân theo thứ tự/transaction policy; không tạo session trái phép sau suspension. |
-| Verifier node dùng cache cũ | Invalidation/version/TTL giới hạn khoảng chấp nhận stale. |
-| Refresh token tồn tại sau suspension | Xử lý theo credential-to-token policy; không giả định tự hết hiệu lực. |
-| Certificate bị suspend/revoke | Relying party kiểm tra trạng thái theo PKI/internal registry policy. |
-| API key bị lộ | Suspend/revoke key ID và kiểm tra integration/session liên quan. |
-| Risk engine suspend nhầm | Có quy trình review/resume an toàn và audit. |
-| Account bị suspended | Tất cả credential bị xử lý theo account-level policy, không chỉ một factor. |
-| Credential bị suspend nhưng UI vẫn hiển thị active | Phát hiện consistency bug; UI lấy trạng thái từ nguồn authoritative. |
+| Active credential suspended | Registry transitions to suspended and verifiers reject new authentications. |
+| Login attempted with suspended credential | Rejected even if password/signature/OTP looks valid. |
+| Client sends forged active state | Verifier ignores it; enforces authoritative state. |
+| Unauthorized actor attempts suspension | Rejected and appropriate security event logged. |
+| Duplicate suspend requests | Idempotent; no conflicting state or audit entries. |
+| Resume requested on revoked credential | Rejected; new credential required. |
+| Resume requested on expired/replaced credential | Rejected. |
+| Resume lacking policy-required evidence/approval | Rejected. |
+| Credential suspended while challenge is pending | Challenge cancelled or blocked from committing per policy. |
+| Login commits concurrently with suspend | Outcome follows transaction/ordering policy; no unauthorized session after suspension. |
+| Verifier node holds stale cache | Invalidation/versioning/TTL bounds the stale acceptance window. |
+| Refresh token persists after suspension | Handled per credential-to-token policy; never assumed auto-invalidated. |
+| Certificate suspended/revoked | Relying party checks status per PKI/internal registry policy. |
+| Leaked API key | Key ID suspended/revoked and linked integrations/sessions checked. |
+| False positive by risk engine | Controlled review/resume workflow and auditing exist. |
+| Account suspended | All credentials handled per account-level policy, not just one factor. |
+| Suspended credential still shown active in UI | Consistency bug caught; UI reads state from authoritative source. |
 
-### Kiểm thử vận hành
+### Operational Tests
 
-- Đo thời gian từ commit suspension đến khi mọi verifier từ chối credential.
-- Kiểm tra cache invalidation khi một node mất kết nối.
-- Kiểm tra event delivery retry và outbox consistency.
-- Kiểm tra audit có actor, reason, timestamp, old/new status và status version.
-- Kiểm tra thông báo không chứa credential material.
-- Kiểm tra người dùng vẫn có thể dùng authenticator khác nếu policy cho phép.
-- Kiểm tra recovery/resume không làm credential bị compromise hoạt động trở lại.
+- Measure time from suspension commit until all verifiers reject the credential.
+- Test cache invalidation when a node loses connectivity.
+- Test event delivery retries and outbox consistency.
+- Verify audit entries record actor, reason, timestamp, old/new status, and status version.
+- Verify notifications contain no credential material.
+- Confirm users can still use another authenticator when policy permits.
+- Confirm recovery/resumption cannot reactivate a compromised credential.
 
-## 21. Checklist thiết kế credential suspension
+## 21. Credential Suspension Design Checklist
 
-- [ ] Phân biệt suspended, revoked, expired, replaced và deleted.
-- [ ] Xác định phạm vi credential-level, device-level, account-level, client-level hoặc tenant-level.
-- [ ] Verifier chỉ chấp nhận credential ở trạng thái active.
-- [ ] Trạng thái được lưu ở nguồn authoritative; client không thể tự khai active.
-- [ ] Suspend có actor, reason, timestamp, status version và audit.
-- [ ] Resume yêu cầu lý do suspension được giải quyết và bằng chứng/approval phù hợp.
-- [ ] Không resume credential đã revoked, expired, replaced hoặc có secret/private key bị compromise.
-- [ ] Hủy pending challenge và xử lý login/token exchange đồng thời.
-- [ ] Có cache invalidation, propagation SLA và hành vi khi registry không sẵn sàng.
-- [ ] Đánh giá session, access token, refresh token và workload credential liên quan.
-- [ ] Không tự downgrade MFA khi một factor bị suspend.
-- [ ] Certificate có revocation checking/freshness policy phù hợp.
-- [ ] API key được tách theo workload và scope để giới hạn blast radius.
-- [ ] Có thông báo cho chủ tài khoản qua kênh phù hợp và không lộ secret.
-- [ ] Có quy trình recovery, replacement và điều tra compromise.
-- [ ] Kiểm thử race condition, replay, unauthorized suspend/resume và stale cache.
+- [ ] Distinguish suspended, revoked, expired, replaced, and deleted.
+- [ ] Define scopes: credential-level, device-level, account-level, client-level, or tenant-level.
+- [ ] Verifiers accept credentials only in the `active` state.
+- [ ] State resides in an authoritative store; clients cannot self-declare active.
+- [ ] Suspensions include actor, reason, timestamp, status version, and audit.
+- [ ] Resumption requires resolved suspension reason and valid evidence/approval.
+- [ ] Never resume revoked, expired, replaced, or secret/private-key-compromised credentials.
+- [ ] Cancel pending challenges and handle concurrent logins/token exchanges.
+- [ ] Define cache invalidation, propagation SLA, and behavior when the registry is unreachable.
+- [ ] Evaluate related sessions, access tokens, refresh tokens, and workload credentials.
+- [ ] Never silently downgrade MFA when one factor is suspended.
+- [ ] Certificates have proper revocation checking/freshness policies.
+- [ ] API keys are isolated by workload and scope to bound blast radius.
+- [ ] Notify the account owner over an appropriate channel without exposing secrets.
+- [ ] Maintain procedures for recovery, replacement, and compromise investigation.
+- [ ] Test race conditions, replay, unauthorized suspend/resume, and stale caches.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**Câu 1.** Suspend khác revoke credential như thế nào?
+**Question 1.** How does credential suspension differ from revocation?
 
-**Gợi ý:** Suspend tạm ngừng sử dụng và có thể resume khi lý do được giải quyết; revoke thể hiện credential không còn được tin cậy và cần thay thế.
+**Hint:** Suspension temporarily halts use and can be resumed once resolved; revocation signals the credential is no longer trusted and must be replaced.
 
-**Câu 2.** Vì sao không thể chỉ ẩn passkey khỏi giao diện để suspend?
+**Question 2.** Why can't we suspend a passkey simply by hiding it from the UI?
 
-**Gợi ý:** Verifier vẫn có thể chấp nhận assertion. Trạng thái phải được kiểm tra ở server và lan truyền tới mọi verifier.
+**Hint:** Verifiers may still accept assertions. Status must be enforced server-side and propagated to all verifiers.
 
-**Câu 3.** Nếu một API key bị lộ, có nên suspend rồi resume chính key đó không?
+**Question 3.** If an API key leaks, should we suspend it and then resume that same key?
 
-**Gợi ý:** Không nên. Bí mật đã lộ cần revoke/rotate; resume sẽ làm key bị lộ hợp lệ trở lại.
+**Hint:** No. Exposed secrets must be revoked/rotated; resuming would make a leaked key valid again.
 
-**Câu 4.** Suspend một passkey có tự động thu hồi mọi session/token đã tạo từ nó không?
+**Question 4.** Does suspending a passkey automatically revoke all sessions/tokens created from it?
 
-**Gợi ý:** Không. Credential, session và token có vòng đời riêng; cần mapping và revocation policy.
+**Hint:** No. Credentials, sessions, and tokens have independent lifecycles; mapping and revocation policies are needed.
 
-**Câu 5.** Vì sao resume cần kiểm soát chặt hơn một thao tác hiển thị thông tin?
+**Question 5.** Why must resumption be controlled more tightly than a read-only display action?
 
-**Gợi ý:** Resume mở lại một phương thức xác thực, có thể trao quyền truy cập cho người đang nắm credential.
+**Hint:** Resuming reopens an authentication path and can grant access to whoever holds the credential.
 
-**Câu 6.** Vì sao cache trạng thái credential có thể tạo lỗ hổng sau suspension?
+**Question 6.** Why can credential status caches create vulnerabilities after suspension?
 
-**Gợi ý:** Verifier dùng cache active cũ vẫn chấp nhận credential; cần invalidation, versioning, TTL và propagation SLA.
+**Hint:** Verifiers reading stale `active` caches continue accepting the credential; invalidation, versioning, TTLs, and propagation SLAs are needed.
 
-**Câu 7.** Khi suspend một yếu tố MFA, ứng dụng có thể tự chuyển sang SMS không?
+**Question 7.** When one MFA factor is suspended, can the application automatically switch to SMS?
 
-**Gợi ý:** Chỉ khi policy assurance cho phép. Không được âm thầm hạ mức chống phishing của hành động.
+**Hint:** Only if the assurance policy allows it. Never silently lower the phishing resistance of an action.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-**Credential suspension là biện pháp tạm ngừng một credential khi cần hạn chế rủi ro hoặc chờ xác minh, trong khi vẫn giữ trạng thái và lịch sử quản trị để xử lý tiếp.** Verifier phải từ chối credential suspended ở phía server; resume cần lý do được giải quyết và bằng chứng phù hợp; credential đã compromise nên revoke và thay thế. Suspension không tự động khóa tài khoản hoặc thu hồi mọi session/token, vì vậy hệ thống cần xác định phạm vi tác động, liên kết credential với authentication event, truyền trạng thái tới mọi verifier và áp dụng session/token policy riêng. Thiết kế tốt phân biệt rõ suspend/revoke/expire, kiểm soát actor, chống race/replay và giữ nguyên assurance floor khi một yếu tố không còn khả dụng.
+**Credential suspension is a temporary measure to halt a credential when limiting risk or awaiting verification, while preserving state and administrative history for follow-up.** Verifiers must reject suspended credentials server-side; resumption requires resolving the reason and providing valid evidence; compromised credentials should be revoked and replaced. Suspension does not automatically lock accounts or revoke all sessions/tokens, so systems must scope impact, link credentials to authentication events, propagate state to all verifiers, and enforce separate session/token policies. Strong designs distinguish suspend/revoke/expire, control actors, prevent race/replay issues, and uphold the assurance floor when a factor becomes unavailable.

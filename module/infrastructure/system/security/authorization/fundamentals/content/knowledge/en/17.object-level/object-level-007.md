@@ -1,82 +1,82 @@
-# Object collection filtering: lọc tập tài nguyên theo quyền truy cập
+# Object Collection Filtering: Filtering Resource Collections by Access Permissions
 
-Giả sử Lan có quyền đọc 7 tài liệu trong một workspace chứa 10.000 tài liệu. API `GET /documents` không chỉ cần quyết định Lan có được **mở màn hình danh sách** hay không; nó còn phải bảo đảm từng dòng, tổng số kết quả, thứ tự, gợi ý tìm kiếm và file xuất ra **không tiết lộ những tài liệu Lan không được biết**. Nếu server lấy 10.000 tài liệu, phân trang 20 dòng rồi mới loại các tài liệu không có quyền, người dùng có thể nhận trang rỗng bất thường, tổng số không đúng hoặc metadata bị rò rỉ.
+Suppose Lan is allowed to read 7 documents in a workspace containing 10,000 documents. The `GET /documents` API does not merely need to decide whether Lan may **open the list screen**; it must also ensure every row, total count, ordering, search suggestion, and exported file **never exposes documents Lan is not allowed to know about**. If the server fetches 10,000 documents, paginates 20 rows, and only then removes unauthorized documents, the user can receive abnormally empty pages, incorrect totals, or leaked metadata.
 
-**Object collection filtering** là kỹ thuật xác định và trả về **tập con các object mà principal được phép khám phá/đọc trong ngữ cảnh hiện hành**, đồng thời áp dụng các điều kiện phân quyền *trước* các thao tác hiển thị như phân trang, sắp xếp, tính tổng hoặc export. Đây là một phần quan trọng của **object-level authorization** và bảo vệ chống **Broken Object Level Authorization (BOLA)**, đặc biệt trong hệ thống nhiều tenant.
+**Object collection filtering** is the technique of determining and returning the **subset of objects a principal is permitted to discover/read in the current context**, while applying authorization predicates *before* presentation operations such as pagination, sorting, counting, or export. It is a vital part of **object-level authorization** and defense against **Broken Object Level Authorization (BOLA)**, especially in multi-tenant systems.
 
-Bài thuộc chương **Object-level** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung vận dụng mô hình **subject – action – resource – context**, RBAC/ABAC, quyền trên từng object và tenant, thực thi ở server, quản lý policy, audit cùng kiểm thử các lỗ hổng truy cập.
+This lesson belongs to the **Object-level** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It applies the **subject – action – resource – context** model, RBAC/ABAC, per-object and per-tenant permissions, server-side enforcement, policy management, auditing, and testing for access flaws.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **collection authorization**, **item-level authorization**, **field-level authorization** và quyền riêng cho `list`, `read`, `search`, `export`.
-- Diễn tả tập kết quả được phép bằng phép **giao giữa điều kiện nghiệp vụ và điều kiện quyền**.
-- Thiết kế truy vấn SQL lọc đúng tenant, owner, ACL, role và các thuộc tính ABAC trước khi `LIMIT/OFFSET` hoặc keyset pagination.
-- Tránh lỗi **post-filtering sau phân trang**, lộ số lượng qua `COUNT`, facet, search autocomplete, sort và aggregate.
-- Hiểu cách dùng **PostgreSQL Row-Level Security (RLS)** như defense in depth và những giới hạn của nó.
-- Giữ nhất quán giữa policy của endpoint danh sách và endpoint đọc một object, không coi một permission `document:list` là quyền đọc mọi object.
-- Bảo vệ cache, API batch, GraphQL resolver, export worker và các truy vấn gián tiếp.
-- Kiểm thử BOLA/IDOR, cross-tenant, stale ACL, explicit deny, list/search side channel và TOCTOU ở mức dữ liệu thực tế.
+- Distinguish **collection authorization**, **item-level authorization**, **field-level authorization**, and separate permissions for `list`, `read`, `search`, and `export`.
+- Express the authorized result set as the **intersection of business predicates and permission predicates**.
+- Design SQL queries that accurately filter tenant, owner, ACL, role, and ABAC attributes prior to `LIMIT/OFFSET` or keyset pagination.
+- Avoid **post-filtering after pagination**, count leaks via `COUNT`, facets, search autocomplete, sorting, and aggregations.
+- Understand how to use **PostgreSQL Row-Level Security (RLS)** as defense in depth along with its limitations.
+- Keep list-endpoint policies consistent with single-object read policies, never treating `document:list` as permission to read every object.
+- Protect caches, batch APIs, GraphQL resolvers, export workers, and indirect queries.
+- Test BOLA/IDOR, cross-tenant access, stale ACLs, explicit denies, list/search side channels, and TOCTOU at real data scale.
 
-## 2. Bài toán: cấp quyền cho một object khác với cả collection
+## 2. The Problem: Authorizing One Object Differs from Filtering a Collection
 
-Một endpoint đọc một tài liệu có thể làm:
+A single-document read endpoint may do:
 
 ```text
-1. Xác thực actor.
-2. Resolve tenant principal.
-3. Tải document theo tenant và ID.
-4. Kiểm document:read trên đúng object.
-5. Chỉ khi PERMIT thì trả dữ liệu được phép.
+1. Authenticate actor.
+2. Resolve actor's tenant.
+3. Load document by tenant and ID.
+4. Check document:read on that exact object.
+5. Only on PERMIT, return permitted data.
 ```
 
-Với collection, tập object có thể rất lớn. Không thể giả định user có quyền đọc tất cả vì được phép gọi route:
+For collections, the object set can be huge. You cannot assume a user can read everything simply because they may invoke the route:
 
 ```http
 GET /api/tenants/tenant-A/documents?pageSize=20
 Authorization: Bearer <valid-access-token>
 ```
 
-Trong tenant A có thể tồn tại:
+Tenant A may contain:
 
-| Object | Thuộc tính | Lan được phép thấy? |
+| Object | Attributes | Is Lan allowed to see it? |
 | --- | --- | --- |
-| `doc-1` | Owner Lan, `INTERNAL` | Có, nếu các điều kiện khác thỏa |
-| `doc-2` | Owner Minh, `PRIVATE`, không có ACL cho Lan | Không |
-| `doc-3` | Owner Minh, có ACL `document:read` cho Lan | Có |
-| `doc-4` | Tenant B | Không, dù ID có bị đoán ra |
-| `doc-5` | Tenant A, `RESTRICTED`, clearance của Lan thấp | Không |
-| `doc-6` | Tenant A, `TENANT` visibility, Lan có quyền đọc tenant-wide | Có nếu policy cho phép |
-| `doc-7` | Tenant A, đã bị xóa hoặc legal restriction | Theo policy; thường không hiển thị |
+| `doc-1` | Owner Lan, `INTERNAL` | Yes, if other conditions hold |
+| `doc-2` | Owner Minh, `PRIVATE`, no ACL for Lan | No |
+| `doc-3` | Owner Minh, `document:read` ACL for Lan | Yes |
+| `doc-4` | Tenant B | No, even if ID is guessed |
+| `doc-5` | Tenant A, `RESTRICTED`, Lan's clearance too low | No |
+| `doc-6` | Tenant A, `TENANT` visibility, Lan holds tenant-wide read | Yes if policy allows |
+| `doc-7` | Tenant A, deleted or under legal restriction | Per policy; typically hidden |
 
-Vì thế, **“Lan có `document:list`”** có thể chỉ cho phép truy cập chức năng liệt kê, nhưng tập dòng nào được trả về vẫn phụ thuộc vào **quyền đối với từng object** và các điều kiện hiển thị.
+Thus, **"Lan holds `document:list`"** may only authorize using the list feature, while which rows are returned still depends on **per-object permissions** and visibility rules.
 
-### Thuật ngữ cần phân biệt
+### Concepts to Distinguish
 
-| Khái niệm | Nội dung |
+| Concept | Meaning |
 | --- | --- |
-| **List authorization** | Chủ thể có được sử dụng thao tác liệt kê trong scope này không? |
-| **Collection filtering** | Những object cụ thể nào được phép xuất hiện trong kết quả? |
-| **Object read authorization** | Chủ thể có được mở một object cụ thể và xem nội dung của nó không? |
-| **Field-level authorization** | Trường nào của một object được phép trả về? |
-| **Query/business filtering** | Những object phù hợp với tiêu chí tìm kiếm nghiệp vụ, trạng thái, ngày tháng? |
-| **Aggregation authorization** | Số lượng, thống kê, facet và báo cáo nào có thể tính từ tập được phép? |
+| **List authorization** | May the subject invoke the listing operation in this scope? |
+| **Collection filtering** | Which specific objects are allowed to appear in the results? |
+| **Object read authorization** | May the subject open a specific object and view its contents? |
+| **Field-level authorization** | Which fields of an object may be returned? |
+| **Query/business filtering** | Which objects match business search criteria, status, or dates? |
+| **Aggregation authorization** | Which counts, statistics, facets, and reports may be computed from the permitted set? |
 
-Một hệ thống có thể định nghĩa `list` chỉ cho phép xem một số metadata, còn `read` mới cho phép nội dung chi tiết. Khi đó tập object được phép **khám phá** có thể khác tập object được phép **đọc nội dung**. Hợp đồng API phải làm rõ hai khái niệm, không mặc định chúng giống nhau.
+A system may define `list` as viewing select metadata while `read` grants full content. Then the set of **discoverable** objects can differ from the set of **content-readable** objects. The API contract must make this distinction explicit rather than assuming they are identical.
 
-## 3. Bất biến bảo mật của collection filtering
+## 3. Security Invariants of Collection Filtering
 
-Gọi:
+Let:
 
 ```text
-AllTenantObjects(T) = tập object thuộc tenant T
-BusinessMatch(q, r) = object r khớp bộ lọc nghiệp vụ q
-Discoverable(p, r, c) = policy cho principal p khám phá r trong context c
-Readable(p, r, c) = policy cho p đọc nội dung r trong c
+AllTenantObjects(T) = set of objects belonging to tenant T
+BusinessMatch(q, r) = object r matches business filter q
+Discoverable(p, r, c) = policy permits principal p to discover r in context c
+Readable(p, r, c) = policy permits p to read content of r in c
 ```
 
-Tập kết quả list có thể được định nghĩa:
+The list result set can be defined as:
 
 ```text
 VisibleResults(p, T, q, c) =
@@ -85,9 +85,9 @@ VisibleResults(p, T, q, c) =
       AND Discoverable(p, r, c) }
 ```
 
-Trong ứng dụng dùng cùng policy để list và read, `Discoverable` có thể chính là `Readable`; ở ứng dụng khác, chúng là hai phép kiểm độc lập. Dù chọn cách nào, **không trả một object nếu nó không thuộc tập được phép theo contract**.
+In apps using the same policy for list and read, `Discoverable` may equal `Readable`; in others, they are independent checks. Either way, **never return an object outside the contracted permitted set**.
 
-Quy trình đúng:
+Correct pipeline:
 
 ```text
 tenant scope
@@ -96,24 +96,24 @@ tenant scope
   → authorized set
   → ORDER BY
   → LIMIT / cursor
-  → field projection và response
+  → field projection and response
 ```
 
-Lưu ý thực tế: `WHERE`, `JOIN` và `ORDER BY` được optimizer sắp kế hoạch thực thi lại; mô tả trên là **ngữ nghĩa tập kết quả**: điều kiện bảo mật phải tham gia vào tập được phân trang, không phải chạy một phép lọc ứng dụng tùy tiện sau `LIMIT`.
+Practical note: optimizers rearrange execution plans for `WHERE`, `JOIN`, and `ORDER BY`; the diagram expresses **result-set semantics**: security predicates must shape the paginated set itself, rather than running an ad-hoc application filter after `LIMIT`.
 
-### Bốn bất biến cần kiểm tra
+### Four Invariants to Verify
 
-1. **Không rò object trái quyền:** mọi object trả về phải thuộc đúng tenant và được phép hiển thị.
-2. **Không rò metadata gián tiếp:** `totalCount`, facet, search suggestion, cursor và aggregate không tiết lộ object bị cấm ngoài chính sách.
-3. **Không nâng quyền từ list sang read/export:** item xuất hiện trong list không tự làm mọi trường, attachment hoặc export được phép.
-4. **Không dùng quyết định lỗi làm Permit:** PDP/PIP timeout, policy không match hoặc dữ liệu quyền thiếu đều không được mở tập kết quả.
+1. **No unauthorized object leaks:** every returned object belongs to the exact tenant and is authorized for display.
+2. **No indirect metadata leaks:** `totalCount`, facets, search suggestions, cursors, and aggregates reveal nothing about forbidden objects beyond policy.
+3. **No privilege escalation from list to read/export:** appearing in a list does not automatically authorize all fields, attachments, or exports.
+4. **No error decisions treated as Permit:** PDP/PIP timeouts, unmatched policies, or missing permission facts never widen the result set.
 
-## 4. Vì sao lọc sau khi phân trang là sai?
+## 4. Why Filtering After Pagination Is Wrong
 
-Một cách triển khai hay gặp:
+A common implementation mistake:
 
 ```ts
-// SAI: giới hạn tập ban đầu rồi mới lọc theo quyền từng object.
+// WRONG: limits the initial set first, then filters per object.
 const page = await documents.findMany({
   where: { tenantId },
   take: 20,
@@ -128,45 +128,45 @@ for (const document of page) {
 return { items: result, totalCount: await documents.count({ tenantId }) };
 ```
 
-Giả sử 20 dòng trong `page` chỉ có 2 dòng được phép; có thể có hàng trăm dòng hợp lệ ở phía sau nhưng người dùng nhận một trang 2 item. `totalCount` còn công bố toàn bộ tài liệu tenant chứ không phải số item được phép. Các hậu quả gồm:
+Suppose out of 20 rows in `page`, only 2 are permitted; hundreds of valid rows may sit later in the table, yet the user receives a 2-item page. `totalCount` also reveals the tenant's entire document count instead of permitted items. Consequences include:
 
-- Trang có 0 item dù tài nguyên được phép vẫn tồn tại ở các trang khác.
-- `hasNextPage` và `totalCount` sai hoặc lộ cấu trúc dữ liệu không có quyền.
-- Không thể bảo đảm `pageSize` theo tập được phép.
-- Độ trễ lớn vì hàng nghìn lượt hỏi PDP theo từng object (**N+1 authorization**).
-- Sort/search được thực hiện trên tập chưa lọc, tạo side channel qua thứ tự và số lượng.
+- Pages with 0 items even when authorized resources exist on later pages.
+- Wrong `hasNextPage` and `totalCount`, or leaking unauthorized data volume.
+- Inability to guarantee `pageSize` over the permitted set.
+- High latency from thousands of per-object PDP queries (**N+1 authorization**).
+- Sorting/searching runs over the unfiltered set, creating side channels via ordering and counts.
 
-**Mục tiêu đúng** là đẩy điều kiện quyền vào **truy vấn nguồn dữ liệu**, hoặc dùng một cơ chế Resource Search / predicate đáng tin để thu được tập object được phép trước phân trang.
+**The right goal** is pushing authorization predicates into **the data-source query**, or using a trusted Resource Search / predicate mechanism to compute the authorized set before pagination.
 
-### Có bao giờ lọc ở ứng dụng được không?
+### Is Application-Layer Filtering Ever Acceptable?
 
-Trong một số kiến trúc, policy quá phức tạp để biểu diễn hoàn toàn bằng SQL. Có thể cần batch evaluation hoặc kiểm tra sau truy vấn, nhưng phải:
+In some architectures, policies are too complex to express fully in SQL. Batch evaluation or post-query checks may be necessary, provided you:
 
-- Bảo đảm **không phát object/metadata trước khi kiểm tra**.
-- Không tính count, cursor, facet hoặc page size trên tập chưa lọc rồi đưa ra ngoài.
-- Có chiến lược **scan theo cursor nội bộ** cho tới khi đủ item được phép hoặc hết tập, kèm giới hạn tài nguyên và xử lý partial/timeout đúng.
-- Không gọi đây là pagination toàn tập chính xác nếu không thể bảo đảm.
-- Ưu tiên query predicate/authorized IDs từ policy engine được hỗ trợ khi khả thi.
+- Guarantee **zero objects/metadata are emitted before evaluation**.
+- Never compute counts, cursors, facets, or page sizes over the unfiltered set and expose them.
+- Implement an **internal cursor-scanning** strategy until enough authorized items are collected or the set finishes, with resource caps and proper partial/timeout handling.
+- Avoid claiming exact whole-collection pagination when it cannot be guaranteed.
+- Prefer query predicates / authorized IDs from a supported policy engine when feasible.
 
-Post-filtering chỉ có thể an toàn khi được thiết kế lại toàn bộ ngữ nghĩa collection, không phải thêm `filter()` sau `LIMIT`.
+Post-filtering can only be safe when the entire collection semantics are redesigned around it — never by slapping `.filter()` after `LIMIT`.
 
-## 5. Các nguồn quyền để tạo authorized set
+## 5. Permission Sources for Building the Authorized Set
 
-Collection filtering không nhất thiết chỉ dựa vào một trường `owner_id`. Tùy hệ thống, một object có thể được đọc nhờ nhiều nguồn:
+Collection filtering need not rely on a single `owner_id` column. Depending on the system, an object can be readable through multiple paths:
 
-| Nguồn | Ví dụ | Yêu cầu khi lọc |
+| Source | Example | Filtering requirement |
 | --- | --- | --- |
-| **Tenant membership** | Actor active ở tenant A | Không xem object tenant B |
-| **Ownership** | `document.owner_principal_id = actor` | Owner hiện hành, không dùng owner do client khai |
-| **Object ACL** | `document_acl` cấp `document:read` | Active, chưa hết hạn, đúng object và tenant |
-| **Project membership** | Member project A1 được xem tài liệu project | Kiểm quan hệ project còn hiệu lực |
-| **RBAC permission** | Role `reader` cho `document:read` trong tenant | Role/assignment active, scope đúng |
-| **ABAC** | `classification <= clearance`; state và retention | Thuộc tính từ nguồn tin cậy, đủ mới |
-| **Visibility/sharing** | `visibility=TENANT` | Chỉ trong tenant; không hiểu là public Internet |
-| **Delegation** | User được ủy quyền đọc trong thời hạn | Validate grant, actor, scope, expiry |
-| **Explicit deny / restriction** | Object bị khóa hoặc subject bị chặn | Phối hợp đúng precedence policy |
+| **Tenant membership** | Actor active in tenant A | Never view tenant B objects |
+| **Ownership** | `document.owner_principal_id = actor` | Current owner, never client-asserted owner |
+| **Object ACL** | `document_acl` grants `document:read` | Active, unexpired, matching object and tenant |
+| **Project membership** | Project A1 member reads project docs | Verify active project relationship |
+| **RBAC permission** | Role `reader` gives `document:read` in tenant | Active role/assignment, matching scope |
+| **ABAC** | `classification <= clearance`; state and retention | Attributes from trusted, fresh sources |
+| **Visibility/sharing** | `visibility=TENANT` | Tenant-internal only; never treat as public Internet |
+| **Delegation** | User delegated read access for a time window | Validate grant, actor, scope, expiry |
+| **Explicit deny / restriction** | Locked object or blocked subject | Apply proper policy precedence |
 
-Một quyết định có thể dựa trên **hợp các đường cấp quyền** nhưng vẫn giao với **những điều kiện hạn chế bắt buộc**:
+A decision can combine a **union of granting paths** intersected with **mandatory restrictive conditions**:
 
 ```text
 AllowedObject =
@@ -184,11 +184,11 @@ AllowedObject =
   AND NOT ExplicitDeny
 ```
 
-Đây là **policy minh họa** theo hướng permit khi đủ điều kiện và deny có ưu tiên. Một engine thực tế có thể có semantics kết hợp khác; khi chuyển thành SQL phải **giữ chính xác ngữ nghĩa** rule chính thức. Không tự lấy union của mọi allow rồi bỏ qua deny rule.
+This is an **illustrative policy** using permit-when-satisfied with deny precedence. A real engine may have different combining semantics; translating to SQL must **preserve exact semantics** of the formal rules. Never take a union of allows while dropping deny rules.
 
-## 6. Ví dụ dữ liệu nhiều tenant và ACL
+## 6. Multi-Tenant and ACL Schema Example
 
-Giả sử các bảng:
+Suppose the tables are:
 
 ```text
 tenant_principals(tenant_id, id, account_id, status, clearance_rank)
@@ -201,17 +201,17 @@ role_assignments(tenant_id, principal_id, role_id, status)
 role_permissions(tenant_id, role_id, permission_code)
 ```
 
-Lan có `tenantPrincipal=tp-A-17`, `clearance_rank=2` (ví dụ mức `CONFIDENTIAL`), được gắn quyền đọc và có một số ACL. Minh có tài liệu private trong cùng tenant. Một truy vấn đúng không thể chỉ có:
+Lan has `tenantPrincipal=tp-A-17`, `clearance_rank=2` (e.g., `CONFIDENTIAL`), read permission, and some ACLs. Minh has private documents in the same tenant. A correct query cannot be simply:
 
 ```sql
 SELECT id, title FROM documents WHERE tenant_id = :tenant_id;
 ```
 
-Nó cần biểu diễn **đúng điều kiện object-level**; không phải mọi member đều có quyền xem mọi object trong cùng tenant.
+It must express **exact object-level conditions**; not every member can see every object in the same tenant.
 
-### Schema với composite foreign key
+### Schema with Composite Foreign Keys
 
-Ví dụ PostgreSQL rút gọn:
+Condensed PostgreSQL example:
 
 ```sql
 CREATE TABLE documents (
@@ -252,11 +252,11 @@ CREATE TABLE document_denials (
 );
 ```
 
-Các bảng trên chỉ là **một phần** của mô hình. Production cần foreign key ràng buộc principal/project cùng tenant, index, quy tắc membership, audit, role definition, thời hạn assignment và policy về deny. Composite `(tenant_id, document_id)` giúp ACL không trỏ sang document khác tenant nhưng **không thay kiểm authorization** của người đọc.
+These tables are only **part** of the model. Production requires foreign keys constraining principal/project to the same tenant, indexes, membership rules, auditing, role definitions, assignment expirations, and deny policies. Composite `(tenant_id, document_id)` prevents ACLs from pointing across tenants, yet **does not replace read authorization**.
 
-## 7. SQL lọc trước phân trang với owner, ACL và visibility
+## 7. Pre-Pagination SQL Filtering with Owner, ACL, and Visibility
 
-Đầu vào `:tenant_id`, `:principal_id` và `:clearance_rank` phải đến từ **principal đã xác thực** và nguồn server đáng tin, không lấy trực tiếp từ request body. Giả sử một bước kiểm `document:list` đã thành công, membership/role còn hiệu lực và policy cho phép đọc object nếu owner, có ACL đọc hoặc visibility `TENANT` với grant tenant-wide phù hợp.
+Inputs `:tenant_id`, `:principal_id`, and `:clearance_rank` must come from an **authenticated principal** and trusted server source, never directly from the request body. Assume `document:list` already passed, membership/role are active, and policy permits reading an object if owner, holding a read ACL, or `TENANT` visibility with a matching tenant-wide grant.
 
 ```sql
 SELECT
@@ -296,77 +296,77 @@ ORDER BY d.created_at DESC, d.id DESC
 LIMIT :page_size;
 ```
 
-**Giải thích quan trọng:**
+**Important points:**
 
-- `d.tenant_id = :tenant_id` chặn tài nguyên tenant khác.
-- `classification_rank` lấy từ nguồn bảo mật đáng tin, không do client khai.
-- Các nhánh owner/ACL/visibility mô tả **những con đường được cấp quyền** theo policy minh họa.
-- `NOT EXISTS` thể hiện explicit deny có ưu tiên **nếu policy chính thức định nghĩa như vậy**.
-- `ORDER BY ... LIMIT` chạy trên tập đã có predicate quyền.
-- Chỉ chọn những cột có quyền đưa vào metadata list; `SELECT *` dễ vô tình lộ nội dung nhạy cảm.
-- `:has_tenant_wide_read` phải được tính tại server từ grant/role hợp lệ, không nhận giá trị `true` từ query.
+- `d.tenant_id = :tenant_id` blocks cross-tenant resources.
+- `classification_rank` comes from a trusted security source, never client-asserted.
+- Owner/ACL/visibility branches encode **the authorized paths** under the sample policy.
+- `NOT EXISTS` expresses explicit-deny precedence **if formal policy defines it that way**.
+- `ORDER BY ... LIMIT` executes over the set already constrained by permission predicates.
+- Select only columns permitted in list metadata; `SELECT *` easily leaks sensitive content.
+- `:has_tenant_wide_read` must be computed server-side from valid grants/roles, never read as `true` from the query string.
 
-**Giới hạn của truy vấn:** nó không bao phủ mọi hệ thống có group nesting, quyền kế thừa project, delegated access, deny theo role, legal hold hoặc row-level ABAC phức tạp. Không được xem SQL này là bản sao của một policy engine khác nếu chưa chứng minh semantics tương đương.
+**Limitations of this query:** it does not cover nested groups, project-inherited permissions, delegated access, role-based denies, legal holds, or complex row-level ABAC. Never treat this SQL as equivalent to another policy engine without proving semantic equivalence.
 
-### Tránh tạo duplicate dòng
+### Avoiding Duplicate Rows
 
-`EXISTS` thường hữu ích cho quyền nhiều nguồn vì mỗi document chỉ xuất hiện một lần, bất kể có nhiều ACL phù hợp. Nếu dùng `JOIN` trực tiếp với bảng ACL và một document có nhiều grant, có thể tạo **bản ghi trùng**, sai phân trang và count. Khi phải dùng JOIN, cần bảo đảm uniqueness hoặc `DISTINCT`/grouping với hiểu biết về hiệu năng và sort.
+`EXISTS` is helpful for multi-source permissions because each document appears once regardless of how many ACL grants match. A direct `JOIN` against an ACL table when a document holds multiple grants can create **duplicate rows**, breaking pagination and counts. When `JOIN` is necessary, guarantee uniqueness or use `DISTINCT`/grouping with clear awareness of performance and sorting.
 
-## 8. Quyền list và quyền read có thể khác nhau
+## 8. List Permission and Read Permission Can Differ
 
-Một sản phẩm có thể định nghĩa:
+A product may define:
 
-- `document:list`: được khám phá danh sách metadata trong tenant/project.
-- `document:read`: được đọc nội dung tài liệu cụ thể.
-- `document:download`: được tải tệp đính kèm hoặc bản gốc.
-- `document:export`: được xuất một tập dữ liệu hoặc kết quả tìm kiếm.
+- `document:list`: permitted to discover metadata lists in a tenant/project.
+- `document:read`: permitted to read a specific document's content.
+- `document:download`: permitted to download attachments or originals.
+- `document:export`: permitted to export a dataset or search results.
 
-Ví dụ reviewer có thể biết **một tài liệu đang chờ duyệt** nhưng chưa được đọc dữ liệu nhạy cảm cho tới khi được phân công. Trong trường hợp đó:
+For instance, a reviewer might know **a document awaits review** yet remain barred from reading sensitive data until assigned. In that case:
 
-| Quyền | Metadata có thể thấy | Nội dung có thể thấy |
+| Permission | Visible metadata | Visible content |
 | --- | --- | --- |
-| `document:list` có scope | ID tham chiếu và trạng thái được policy cho phép | Không nhất thiết |
-| `document:read` trên object | Metadata và các field được phép | Có thể có, theo field policy |
-| `document:download` | Metadata cần tạo link | Tệp được phép tải, nếu resource/ACL thỏa |
-| `document:export` | Tập và field đã được cấp | File/export job theo policy riêng |
+| Scoped `document:list` | Reference ID and policy-permitted status | Not necessarily |
+| `document:read` on object | Metadata and permitted fields | Possibly yes, per field policy |
+| `document:download` | Metadata needed to generate link | Permitted file if resource/ACL pass |
+| `document:export` | Granted set and fields | Export file/job per dedicated policy |
 
-**Không được dùng một lần `canList=true` để suy `canRead=true` cho mọi item**, cũng không được tự coi việc được đọc một object là quyền export hàng loạt.
+**Never use `canList=true` to infer `canRead=true` for every item**, nor treat reading one object as bulk export authority.
 
-### Hai lớp kiểm tra
+### Two Layers of Verification
 
 ```text
-Request có được gọi endpoint list không?
-    -> PEP kiểm document:list trong tenant/project.
+May the request invoke the list endpoint?
+    -> PEP checks document:list in tenant/project.
 
-Object X có được xuất hiện trong collection không?
-    -> Policy kiểm discover/read scope của đúng X.
+May object X appear in the collection?
+    -> Policy checks discover/read scope for that exact X.
 
-Field Y của X có được trả về không?
-    -> Projection/redaction theo policy field-level.
+May field Y of X be returned?
+    -> Projection/redaction per field-level policy.
 ```
 
-Nếu ứng dụng thiết kế `list` bao gồm quyền đọc một số metadata, hãy mô tả chính xác **các field ấy** để cả truy vấn lẫn serializer tuân thủ.
+If an application designs `list` to include reading certain metadata fields, document **those exact fields** so both queries and serializers comply.
 
-## 9. Phân trang đúng trên tập được phép
+## 9. Proper Pagination Over the Authorized Set
 
-### OFFSET pagination
+### OFFSET Pagination
 
-Với quyền lọc ngay trong SQL:
+With permissions filtered directly in SQL:
 
 ```sql
 SELECT d.id, d.title
 FROM documents d
 WHERE d.tenant_id = :tenant_id
-  AND /* policy predicate đáng tin ở đây */
+  AND /* trusted policy predicate here */
 ORDER BY d.created_at DESC, d.id DESC
 LIMIT :page_size OFFSET :offset;
 ```
 
-Đoạn `/* policy predicate ... */` chỉ là **placeholder**: không được triển khai query thật khi chưa thay bằng điều kiện quyền. `OFFSET` giúp minh họa tính đúng đắn của việc lọc trước limit, nhưng khi dữ liệu lớn, OFFSET cao có thể tốn kém và dễ gặp thay đổi thứ tự do insert/delete.
+The comment `/* trusted policy predicate ... */` is a **placeholder**: never deploy a real query without replacing it with actual authorization predicates. `OFFSET` demonstrates filtering before limit cleanly, yet on large datasets high offsets are costly and sensitive to ordering shifts from inserts/deletes.
 
-### Keyset pagination
+### Keyset Pagination
 
-Keyset thường thích hợp hơn khi collection lớn. Với sort (`created_at DESC, id DESC`):
+Keyset pagination is generally preferable for large collections. With sort (`created_at DESC, id DESC`):
 
 ```sql
 SELECT d.id, d.title, d.created_at
@@ -374,7 +374,7 @@ FROM documents AS d
 WHERE d.tenant_id = :tenant_id
   AND d.deleted_at IS NULL
   AND d.classification_rank <= :clearance_rank
-  AND /* toàn bộ predicate object-level */
+  AND /* full object-level predicate */
   AND (
     :cursor_created_at IS NULL
     OR (d.created_at, d.id) < (:cursor_created_at, :cursor_id)
@@ -383,13 +383,13 @@ ORDER BY d.created_at DESC, d.id DESC
 LIMIT :limit_plus_one;
 ```
 
-Ở đây policy predicate vẫn phải được thay bằng phép lọc thật. Dấu `<` áp dụng cho sort **giảm dần** trong mẫu. Cursor nên chứa thứ tự sort và giá trị khóa ổn định; server cần validate tenant, principal, filter và giới hạn/sort được phép.
+Here too the policy predicate must be replaced with real filtering. `<` applies to **descending** sort in this sample. Cursors should carry sort order and stable tie-breaker keys; the server must validate tenant, principal, filters, and allowed limits/sorts.
 
-### Không tin cursor do client chế tạo
+### Never Trust Client-Crafted Cursors
 
-Cursor có thể được ký hoặc mã hóa/ánh xạ server-side để giảm khả năng sửa. Tuy vậy, cursor **không phải vé cấp quyền**; mọi trang mới vẫn phải được đánh giá theo tenant/principal và chính sách hiện hành.
+Cursors can be signed or encrypted/mapped server-side to prevent tampering. Even so, a cursor is **not an authorization ticket**; every subsequent page must still evaluate tenant/principal and active policy.
 
-Một cursor có thể bao gồm:
+A cursor might contain:
 
 ```json
 {
@@ -403,52 +403,52 @@ Một cursor có thể bao gồm:
 }
 ```
 
-Đây là **payload minh họa**. Không nên chỉ Base64 JSON mà coi là chống sửa; có thể dùng chữ ký MAC hoặc token opaque phía server, và không đưa dữ liệu nhạy cảm vào cursor nếu client đọc được. Giá trị hết hạn và hash filter cần được kiểm đúng khi xử lý.
+This is an **illustrative payload**. Never rely on plain Base64 JSON for integrity; use MAC signatures or opaque server-side tokens, and avoid placing sensitive data inside client-readable cursors. Expiration and filter hashes must be verified during processing.
 
-## 10. COUNT, hasNextPage, facets và aggregation
+## 10. COUNT, hasNextPage, Facets, and Aggregations
 
-Collection metadata cũng có thể tiết lộ thông tin.
+Collection metadata can also leak information.
 
-### COUNT phải dùng cùng security predicate
+### COUNT Must Use the Same Security Predicate
 
 ```sql
 SELECT COUNT(*)
 FROM documents d
 WHERE d.tenant_id = :tenant_id
-  AND /* cùng authorized-object predicate với list */
-  AND /* cùng business filter của request */;
+  AND /* same authorized-object predicate as list */
+  AND /* same business filters as request */;
 ```
 
-Nếu list chỉ trả 7 tài liệu mà `COUNT(*)` trả 10.000, hệ thống tiết lộ lượng tài liệu nằm ngoài quyền. Nếu không thể tính count chính xác với policy động, có thể **không trả exact count** hoặc cung cấp metadata có quy tắc rõ và không làm lộ ngoài phạm vi.
+If the list returns 7 documents while `COUNT(*)` returns 10,000, the system discloses the volume of unauthorized documents. If exact counts cannot be computed reliably under dynamic policies, **omit exact counts** or provide metadata governed by explicit non-disclosing rules.
 
-### `hasNextPage` cũng phải được tính trên tập được phép
+### `hasNextPage` Must Also Be Computed Over the Permitted Set
 
-Một kỹ thuật là truy vấn `page_size + 1` **trên tập đã lọc**, giữ `page_size` item và dùng item dư để quyết định `hasNextPage`. Không dùng “còn bản ghi sau offset trong toàn tenant” làm bằng chứng có trang tiếp theo cho user.
+One technique is querying `page_size + 1` **over the filtered set**, returning `page_size` items and using the extra row solely to determine `hasNextPage`. Never use "more rows exist after offset in the whole tenant" as proof of a next page for the user.
 
-### Facet, search suggestion và aggregation
+### Facets, Search Suggestions, and Aggregations
 
-Ví dụ UI hiển thị:
+Suppose the UI displays:
 
 ```text
-Tag "M&A": 26 tài liệu
-Owner "CEO": 4 tài liệu
-Classification "RESTRICTED": 13 tài liệu
+Tag "M&A": 26 documents
+Owner "CEO": 4 documents
+Classification "RESTRICTED": 13 documents
 ```
 
-Ngay cả khi user không nhìn thấy nội dung, những con số này có thể tiết lộ tài liệu nhạy cảm. Facet chỉ nên tính từ **authorized set** theo đúng contract. Điều tương tự áp dụng cho:
+Even without seeing document content, those numbers reveal sensitive documents. Compute facets strictly from the **authorized set** per contract. The same applies to:
 
-- Autocomplete tên tài liệu, tên khách hàng, owner.
-- Search ranking và snippet.
-- Dashboard thống kê, histogram, top category.
-- Tổng dung lượng, thời điểm cập nhật mới nhất.
-- GraphQL `totalCount` và `pageInfo`.
-- API trả danh sách ID nhưng không trả nội dung.
+- Autocomplete for document titles, customer names, owners.
+- Search rankings and snippets.
+- Dashboard charts, histograms, top categories.
+- Total storage size, latest modification timestamps.
+- GraphQL `totalCount` and `pageInfo`.
+- APIs returning lists of IDs without content.
 
-**Không chỉ bảo vệ các dòng trả về; cần bảo vệ mọi tín hiệu suy ra từ những dòng bị cấm.**
+**Do not protect only returned rows; protect every signal derived from forbidden rows.**
 
-## 11. Kết hợp ABAC với collection filtering
+## 11. Combining ABAC with Collection Filtering
 
-ABAC dùng thuộc tính của subject/resource/context:
+ABAC uses attributes of subject/resource/context:
 
 ```text
 subject:
@@ -466,69 +466,69 @@ action = document:list
 context = authenticated session, policy version, request scope
 ```
 
-Dù subject thuộc project A1, tài nguyên có classification rank 3 vượt clearance 2 nên không được đưa vào tập list nếu policy yêu cầu kiểm clearance.
+Even though the subject belongs to project A1, the resource has classification rank 3 exceeding clearance 2 and must be excluded from the list if policy requires clearance checks.
 
-Các predicate ABAC thường xuất phát từ:
+Common ABAC predicates come from:
 
-| Điều kiện | Cách thể hiện trong query |
+| Condition | Query expression |
 | --- | --- |
 | Tenant equality | `d.tenant_id = :tenant_id` |
 | Clearance | `d.classification_rank <= :verified_clearance` |
-| Resource state | `d.state IN ('DRAFT', 'PUBLISHED')` theo policy |
+| Resource state | `d.state IN ('DRAFT', 'PUBLISHED')` per policy |
 | Owner | `d.owner_principal_id = :principal_id` |
-| Project member | `EXISTS` từ bảng membership theo tenant/project |
-| ACL active | `EXISTS` grant còn hiệu lực đúng action |
-| Deny | `NOT EXISTS` active deny phù hợp, nếu policy định nghĩa deny override |
-| Retention restriction | Điều kiện `legal_hold` hoặc trạng thái compliance phù hợp |
+| Project member | `EXISTS` against tenant/project membership table |
+| Active ACL | `EXISTS` valid grant for exact action |
+| Deny | `NOT EXISTS` matching active deny if policy defines deny-override |
+| Retention restriction | Appropriate `legal_hold` or compliance state condition |
 
-Không phải rule ABAC nào cũng chuyển thành SQL đơn giản. Ví dụ **time windows**, policy phụ thuộc external attribute hoặc relations nhiều tầng có thể cần bộ dựng predicate đáng tin hoặc một dịch vụ Resource Search.
+Not every ABAC rule translates cleanly to simple SQL. **Time windows**, external attributes, or multi-hop relationships may require a trusted predicate builder or a Resource Search service.
 
-### Sai lệch semantics giữa list và read
+### Semantic Drift Between List and Read
 
-Một lỗi khó phát hiện là:
+A subtle bug:
 
-- API đọc object hỏi PDP và đúng policy.
-- API list có SQL viết tay, **quên deny rule mới** hoặc không xét ACL expiry.
+- The detail read API queries the PDP and enforces current policy.
+- The list API uses handwritten SQL, **forgetting a new deny rule** or ignoring ACL expiration.
 
-Kết quả: list lộ metadata của object mà read đã Deny. Để tránh:
+Result: the list leaks metadata of objects that single-object read Denies. To prevent this:
 
-1. Có **định nghĩa policy chung** hoặc một cách biên dịch/predicate chính thức.
-2. Viết **contract tests**: mọi item được list phải thỏa policy discover/read tương ứng.
-3. Khi thay đổi rule, kiểm cả endpoint list/search/count/export.
-4. Ghi version policy/predicate và theo dõi rollout.
-5. Không dùng bảng quyền “rút gọn” không có chiến lược đồng bộ/invalidation.
+1. Maintain a **shared policy definition** or a formal compiler/predicate generator.
+2. Write **contract tests**: every listed item must satisfy the corresponding discover/read policy.
+3. Whenever rules change, audit list/search/count/export endpoints together.
+4. Version policies/predicates and monitor rollouts.
+5. Never maintain "simplified" permission mirror tables without a sound synchronization/invalidation strategy.
 
-## 12. Dùng PDP hoặc policy engine để lọc tập kết quả
+## 12. Using a PDP or Policy Engine to Filter Results
 
-Về mặt kiến trúc, có ba cách:
+Architecturally, there are three approaches:
 
-| Cách làm | Ưu điểm | Hạn chế cần xử lý |
+| Approach | Advantage | Caveats to address |
 | --- | --- | --- |
-| **SQL predicate thống nhất với policy** | Lọc sớm trong database; hiệu năng và phân trang tốt | Dễ drift nếu viết tay và policy thay đổi |
-| **Resource Search / predicate từ policy engine** | Có thể giữ semantics giữa PDP và query | Chỉ dùng nếu engine/adapter thực sự hỗ trợ; bảo vệ compilation, scoping và query |
-| **Batch evaluation theo object** | Dùng được với policy không chuyển thành SQL | Tốn chi phí, khó count/pagination; cần scan an toàn và giới hạn |
+| **SQL predicates aligned with policy** | Early filtering in DB; strong performance and pagination | Prone to drift if handwritten when policies evolve |
+| **Resource Search / predicates from policy engine** | Can keep semantics aligned between PDP and query | Use only if engine/adapter truly supports it; guard compilation, scoping, and query execution |
+| **Per-object batch evaluation** | Works with policies not expressible in SQL | Higher cost, hard counts/pagination; needs safe scanning and limits |
 
-Một số hệ thống authorization hỗ trợ **resource search**, xác định object có thể truy cập hoặc tạo điều kiện query. Không được giả định mọi PDP, mọi giao thức AuthZEN hoặc mọi phiên bản thư viện đều hỗ trợ cùng kiểu query filtering; hãy dựa vào contract thực của stack.
+Some authorization systems support **resource search**, identifying accessible objects or emitting query predicates. Never assume every PDP, AuthZEN protocol, or library version supports the same query filtering; rely on your stack's verified contract.
 
-### Kiểm tính tương đương policy
+### Verifying Policy Equivalence
 
-Nếu PDP quyết định:
+If the PDP decides:
 
 ```text
-PERMIT document:read khi:
+PERMIT document:read when:
   same_tenant
   AND (owner OR active_acl OR eligible_project_role)
   AND clearance_ok
   AND not_explicitly_denied
 ```
 
-thì bộ lọc collection phải phản ánh **cùng logic** với chính sách cho quyền khám phá. Một SQL chỉ xét `owner OR active_acl` nhưng bỏ `not_explicitly_denied` là chưa đủ. Khi policy có điều kiện ở mức request (MFA, risk score), query cũng cần xét **context đã được xác minh** hoặc chặn list nếu không thể đánh giá.
+then the collection filter must reflect **the exact same logic** as the discovery policy. SQL checking only `owner OR active_acl` while omitting `not_explicitly_denied` is incomplete. When policies include request-level conditions (MFA, risk score), the query must also verify **server-verified context** or block listing if un-evaluable.
 
 ## 13. PostgreSQL Row-Level Security (RLS)
 
-**RLS** là cơ chế PostgreSQL giới hạn những dòng một database role được phép đọc/ghi dựa trên policy ở database. Nó hữu ích như **defense in depth** để giảm nguy cơ quên tenant filter, nhưng **không thay thế toàn bộ PEP/PDP hoặc policy object-level của ứng dụng**.
+**RLS** is a PostgreSQL feature restricting which rows a database role can read/write based on DB policies. It is useful as **defense in depth** to reduce forgetting tenant filters, yet **never replaces the application's PEP/PDP or full object-level policy**.
 
-### Ví dụ chỉ bảo vệ tenant
+### Tenant-Only Protection Example
 
 ```sql
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
@@ -546,42 +546,42 @@ WITH CHECK (
 );
 ```
 
-**Chỉ là tenant isolation.** Nếu app role đã vào tenant A, policy này **chưa kiểm owner, ACL, classification, role, action hoặc field-level permissions**. Không thể cho rằng bật RLS như trên đồng nghĩa đã giải quyết BOLA trong cùng tenant.
+**Tenant isolation only.** Once the app role enters tenant A, this policy **does not check owner, ACL, classification, role, action, or field-level permissions**. Never assume enabling RLS above solves intra-tenant BOLA.
 
-Để dùng session context an toàn với connection pool:
+To use session context safely with connection pools:
 
 ```sql
 BEGIN;
 SELECT set_config('app.tenant_id', :verified_tenant_id, true);
--- SELECT/UPDATE chạy bằng cùng transaction và DB role app_runtime.
+-- SELECT/UPDATE run inside the same transaction under DB role app_runtime.
 COMMIT;
 ```
 
-`true` trong `set_config` đặt giá trị trong phạm vi transaction; thiết kế cần bảo đảm **mọi query bảo vệ đi qua transaction/context đúng** và không dùng session state còn sót từ request trước. Một tenant ID **do client tự gửi** không được đặt vào RLS mà chưa xác thực principal và membership.
+`true` in `set_config` scopes the setting to the transaction; ensure **every protected query runs inside the proper transaction/context** without inheriting leftover session state from an earlier request. Never pass a **client-supplied** tenant ID into RLS without authenticating principal and membership first.
 
-### Cảnh báo khi dùng RLS
+### Caveats When Using RLS
 
-- Database **owner**, superuser và role có `BYPASSRLS` có thể không chịu policy giống app runtime; `FORCE ROW LEVEL SECURITY` xử lý một số trường hợp liên quan owner nhưng không vô hiệu hóa superuser/BYPASSRLS.
-- App runtime phải dùng database role phù hợp, **không có quyền bypass**.
-- Một RLS tenant policy chỉ là tầng phòng vệ; object authorization vẫn phải được kiểm theo cùng quyền và điều kiện.
-- Policy tham chiếu bảng ACL có thể có vấn đề privilege, recursion hoặc hiệu năng; cần thiết kế kỹ thay vì nhét mọi logic vào một biểu thức RLS chưa thử nghiệm.
-- Các bảng liên quan, view, function `SECURITY DEFINER` và đường đọc replica/analytics phải được review riêng.
-- Context do ứng dụng gắn vào session DB phải đến từ authentication và tenant membership đáng tin.
+- Table **owners**, superusers, and roles with `BYPASSRLS` may bypass policies unlike `app_runtime`; `FORCE ROW LEVEL SECURITY` covers table owners in many cases yet never overrides superuser/`BYPASSRLS`.
+- App runtime must use an appropriately restricted DB role **with no bypass privileges**.
+- A tenant RLS policy is one defensive layer; object authorization must still evaluate full permissions and conditions.
+- Policies referencing ACL tables can introduce privilege, recursion, or performance pitfalls; design carefully rather than stuffing untested logic into an RLS expression.
+- Related tables, views, `SECURITY DEFINER` functions, and replica/analytics read paths require separate review.
+- Application-set session context must derive from trusted authentication and tenant membership.
 
-Không dùng RLS làm lý do bỏ kiểm quyền trên `document:export`, thay ACL, share link, field-level redaction hay gọi service bên ngoài.
+Never use RLS as an excuse to omit checks on `document:export`, ACLs, share links, field-level redaction, or external service calls.
 
-## 14. TypeScript: xử lý list với predicate ở repository
+## 14. TypeScript: Handling List Queries with Repository Predicates
 
-Một API dễ kiểm toán nên đặt ranh giới:
+An auditable API should separate responsibilities cleanly:
 
-1. Xác thực actor.
-2. Resolve tenant principal đang hoạt động.
-3. Kiểm `document:list` trên scope được yêu cầu.
-4. Xây truy vấn có **authorized-object predicate** từ dữ liệu server.
-5. Áp dụng filter/sort/cursor đã validate.
-6. Chỉ đọc và serialize field thuộc contract list.
+1. Authenticate actor.
+2. Resolve active tenant principal.
+3. Verify `document:list` on the requested scope.
+4. Build query with an **authorized-object predicate** from server facts.
+5. Apply validated filter/sort/cursor parameters.
+6. Read and serialize only fields belonging to the list contract.
 
-Ví dụ TypeScript theo mô hình repository:
+TypeScript repository-pattern example:
 
 ```ts
 type DocumentListQuery = {
@@ -606,7 +606,7 @@ async function listDocuments(req: Request, res: Response) {
   const allowedToList = await authorization.canListDocuments({
     principal, tenantId, projectId: input.projectId
   });
-  // Hàm trên phải fail closed khi PDP lỗi/không trả PERMIT.
+  // Must fail closed on PDP error or non-PERMIT.
   if (!allowedToList) throw new ForbiddenError();
 
   const cursor = input.cursor
@@ -631,8 +631,8 @@ async function listDocuments(req: Request, res: Response) {
     policyVersion: authorization.currentPolicyVersion
   });
 
-  // findVisiblePage phải lọc quyền trong query TRƯỚC LIMIT/cursor,
-  // và chỉ trả các field được phép có mặt trong list response.
+  // findVisiblePage must filter permissions in the query BEFORE LIMIT/cursor,
+  // and return only fields allowed in list responses.
   return res.json({
     items: result.items.map(toAllowedListProjection),
     nextCursor: result.nextCursor
@@ -640,18 +640,18 @@ async function listDocuments(req: Request, res: Response) {
 }
 ```
 
-**Đây là code minh họa, không phải API thực có sẵn.** Những thuộc tính như `principal.canReadTenantVisibleDocuments` và `clearanceRank` phải được tính bởi backend từ nguồn đã xác thực, có kiểm tra tình trạng membership và phiên bản quyền. `findVisiblePage` **không được** triển khai dưới dạng `findAll → paginate → filter`.
+**This is illustrative code, not a drop-in library API.** Attributes like `principal.canReadTenantVisibleDocuments` and `clearanceRank` must be computed server-side from verified sources with membership status and permission version checks. `findVisiblePage` **must never** be implemented as `findAll → paginate → filter`.
 
-### Không tự nối SQL từ query string
+### Never Concatenate SQL from Query Strings
 
-Sort/filter được client chọn phải dùng **allowlist**; giá trị query được bind parameter. Ví dụ không an toàn:
+Client-chosen sort/filter parameters must use an **allowlist**; data values must use bind parameters. Insecure example:
 
 ```ts
-// SAI: client điều khiển SQL identifier và predicate.
+// WRONG: client controls SQL identifiers and predicates.
 const sql = "SELECT * FROM documents ORDER BY " + req.query.sort;
 ```
 
-Hướng đúng:
+Safe pattern:
 
 ```ts
 const SORT_SQL: Record<"newest" | "oldest", string> = {
@@ -659,15 +659,15 @@ const SORT_SQL: Record<"newest" | "oldest", string> = {
   oldest: "d.created_at ASC, d.id ASC"
 };
 
-// sort đã qua validate enum; data values luôn dùng bind parameters.
+// sort is enum-validated; data values always use bind parameters.
 const orderBy = SORT_SQL[input.sort];
 ```
 
-Không được nhận SQL predicate quyền trực tiếp từ client. Nếu cần dynamic query builder, dùng API tham số hóa và AST/predicate được hệ thống quản trị chính sách tin cậy tạo.
+Never accept raw SQL permission predicates from clients. If dynamic query building is required, use parameterized APIs and ASTs/predicates generated by a trusted policy system.
 
-## 15. GraphQL, DataLoader và nested collections
+## 15. GraphQL, DataLoader, and Nested Collections
 
-GraphQL đặc biệt dễ bỏ sót vì một response có nhiều cấp quan hệ:
+GraphQL is particularly prone to gaps because one response spans multiple relationship levels:
 
 ```graphql
 query {
@@ -687,89 +687,89 @@ query {
 }
 ```
 
-**Không chỉ bảo vệ root resolver.** Mỗi tập lồng nhau cần:
+**Do not protect only the root resolver.** Each nested collection requires:
 
-- Quyền liệt kê project tương ứng.
-- Tenant/project scope cho collection `documents`.
-- Quyền xuất hiện của từng document.
-- Field-level policy với `owner.email` hoặc thông tin nhạy cảm.
-- `totalCount` trên tập document được phép.
-- Cursor/pagination không vượt parent scope.
+- Permission to list the corresponding project.
+- Tenant/project scoping for the `documents` collection.
+- Discoverability permission for each individual document.
+- Field-level policy on `owner.email` or sensitive fields.
+- `totalCount` computed strictly over permitted documents.
+- Cursor/pagination bound within the parent scope.
 
-### DataLoader không làm biến mất authorization
+### DataLoader Does Not Remove Authorization
 
-DataLoader giúp gom nhiều truy vấn giảm N+1, nhưng cache key phải tránh rò giữa user hoặc tenant. Không dùng một loader global có key `documentId` mà không xét tenant/authorization context. Nếu DataLoader trả object chưa kiểm quyền cho resolver khác, mọi resolver vẫn phải thực hiện enforcement đúng.
+DataLoader batches queries to eliminate N+1 problems, yet its cache key must never leak across users or tenants. Never use a global loader keyed only by `documentId` without tenant/authorization context. If a DataLoader passes unverified objects between resolvers, every resolver must still enforce authorization.
 
-Một cách thiết kế là **loader scoped theo request** kết hợp tenant/principal, với repository có điều kiện quyền. Ngoài ra, nếu field sensitivity khác nhau giữa resolver, cần projection/redaction sau khi xác minh quyền field-level.
+A sound design is a **request-scoped loader** bound to tenant/principal using permission-scoped repositories. Furthermore, when field sensitivity differs across resolvers, apply field-level projection/redaction after verifying field permissions.
 
-## 16. Search, index và hệ thống phân tích
+## 16. Search, Indexes, and Analytics Systems
 
-Ứng dụng có thể tìm kiếm qua Elasticsearch/OpenSearch, vector search hoặc một search service riêng. Index thường chứa metadata hoặc snippet:
+Applications may search through Elasticsearch/OpenSearch, vector search, or a dedicated search service. Indexes often store metadata or snippets:
 
 ```text
 searchIndex:
   docId, tenantId, title, owner, tags, classification, bodySnippet
 ```
 
-Nếu chỉ áp quyền **sau khi nhận top 10** từ index:
+If permissions are applied **only after fetching the top 10** from the index:
 
-- Top 10 có thể toàn tài liệu ngoài quyền, còn tài liệu hợp lệ không bao giờ tới UI.
-- Total hits/facet có thể tiết lộ tập index ngoài quyền.
-- Snippet đã lọt ra network/log trước khi được cắt khỏi response.
+- The top 10 may consist entirely of unauthorized documents, hiding valid ones completely.
+- Total hits/facets can reveal out-of-scope index counts.
+- Snippets may cross networks/logs before being stripped from the response.
 
-Giải pháp phải xét độ bảo đảm của search engine:
+Solutions must account for search-engine guarantees:
 
-1. Tích hợp security predicate/tenant filter trong truy vấn index nếu có thể, và đồng bộ ACL/attribute có kiểm soát.
-2. Với policy phức tạp, dùng authorized-ID filter hoặc một lớp truy vấn đáng tin; nếu kết quả có thể stale, xác minh lại item nhạy cảm trước khi phát.
-3. Không trả raw total hits/facet từ tập chưa được lọc quyền.
-4. Có chiến lược khi ACL hoặc classification thay đổi nhưng index chưa đồng bộ.
-5. Không xem index là nguồn có thẩm quyền cho một quyền vừa bị thu hồi nếu SLA yêu cầu hiệu lực ngay.
+1. Embed security predicates/tenant filters into the index query where possible, with controlled ACL/attribute synchronization.
+2. For complex policies, use authorized-ID filters or a trusted query layer; if index state can lag, recheck sensitive items before emission.
+3. Never return raw total hits/facets from an unfiltered set.
+4. Have a strategy when ACLs or classifications change before the index catches up.
+5. Never treat an index as authoritative for newly revoked permissions if SLAs demand immediate enforcement.
 
-### Vector search và RAG
+### Vector Search and RAG
 
-RAG có thể lấy các chunk từ tài liệu rồi đưa vào ngữ cảnh mô hình ngôn ngữ. **Collection filtering phải xảy ra trước khi chunk bị đưa vào prompt, log hoặc response**. Lọc kết quả hiển thị sau khi mô hình đã nhận chunk bí mật là quá muộn. Tenant, ACL, classification và chính sách chia sẻ phải được thực thi trên toàn bộ đường retrieval.
+RAG retrieves document chunks and inserts them into a language model's context. **Collection filtering must occur before chunks enter prompts, logs, or responses.** Filtering displayed results after the model has already processed confidential chunks is too late. Tenant, ACL, classification, and sharing policies must be enforced across the entire retrieval path.
 
-## 17. Export, batch job và báo cáo nền
+## 17. Exports, Batch Jobs, and Background Reports
 
-`document:list` hoặc `document:read` không tự cấp quyền `document:export`. Export còn có rủi ro số lượng lớn và lưu file ngoài đường request:
+`document:list` or `document:read` does not automatically grant `document:export`. Exports also carry high-volume risk and out-of-band file storage:
 
 ```mermaid
 flowchart TD
-    A["User yêu cầu export"] --> B["PEP: authentication + tenant principal"]
-    B --> C{"Có document:export trên scope?"}
-    C -- "Không" --> X["DENY; không tạo job"]
-    C -- "Có" --> D["Tạo job có scope + initiator + policy/version"]
-    D --> E["Worker xác thực service identity và nạp job tin cậy"]
-    E --> F["Kiểm lại quyền hiện hành của initiator/scope"]
+    A["User requests export"] --> B["PEP: authentication + tenant principal"]
+    B --> C{"Has document:export on scope?"}
+    C -- "No" --> X["DENY; create no job"]
+    C -- "Yes" --> D["Create job with scope + initiator + policy/version"]
+    D --> E["Worker authenticates service identity and loads trusted job"]
+    E --> F["Recheck current permissions of initiator/scope"]
     F --> G{"PERMIT?"}
-    G -- "Không" --> X2["Không phát artifact; audit"]
-    G -- "Có" --> H["Truy vấn collection đã lọc theo quyền"]
-    H --> I["Lọc field, tạo file ở private storage"]
-    I --> J["Kiểm soát quyền tải artifact và link hết hạn"]
+    G -- "No" --> X2["Emit no artifact; audit"]
+    G -- "Yes" --> H["Query permission-filtered collection"]
+    H --> I["Filter fields, write file in private storage"]
+    I --> J["Control artifact download permissions and link expiry"]
 ```
 
-Điểm cần nhớ:
+Key reminders:
 
-- **Job creation** phải được phân quyền riêng cho action export.
-- **Worker** có service principal; không được dùng đặc quyền hệ thống để vượt quyền người khởi tạo.
-- Query xuất dữ liệu phải dùng cùng **scope object và field-level policy** thích hợp, không dùng `SELECT * WHERE tenant_id=?`.
-- Nếu quyền bị thu hồi trong lúc chờ job, có thể cần hủy hoặc đánh giá lại theo SLA revocation.
-- Đường **download artifact** cần authentication/authorization, TTL và phạm vi người nhận.
-- Khi worker đã tạo file tạm nhưng xác minh cuối thất bại, không công khai file; xử lý xóa/cách ly và audit.
+- **Job creation** requires separate authorization for the export action.
+- **Workers** have a service principal; never use system privileges to bypass the initiator's permissions.
+- Export queries must enforce the same **object scope and field-level policy** — never `SELECT * WHERE tenant_id=?`.
+- If permissions are revoked while the job waits, cancel or re-evaluate per revocation SLA.
+- **Artifact download** paths require authentication/authorization, TTL, and recipient scoping.
+- If a worker created a temporary file yet final checks fail, never publish it; delete/quarantine and audit.
 
-Batch API cập nhật nhiều object cũng cần lọc/kiểm **từng object** hoặc đánh giá tập rõ ràng. `UPDATE documents SET ... WHERE id IN (...)` chỉ theo ID client gửi là một lỗi BOLA nếu thiếu tenant và predicate quyền.
+Batch APIs updating multiple objects must also filter/verify **each object** or evaluate the set explicitly. `UPDATE documents SET ... WHERE id IN (...)` using only client-supplied IDs is a BOLA flaw when tenant and permission predicates are missing.
 
-## 18. Field-level filtering và projection
+## 18. Field-Level Filtering and Projection
 
-Lọc object đúng **chưa chắc** trả mọi cột an toàn. Một item có thể được phép xuất hiện trong list nhưng không được hiển thị:
+Correct object filtering **does not guarantee** every column is safe to return. An item may be permitted in a list while hiding:
 
-- `owner.email` hoặc thông tin nhân sự.
+- `owner.email` or HR data.
 - `classification`/`confidentiality_notes`.
-- Nội dung tài liệu, attachment URL.
-- Trường `salary` hoặc `personal_id`.
-- ACL và danh sách collaborator.
+- Document content, attachment URLs.
+- `salary` or `personal_id` fields.
+- ACLs and collaborator lists.
 
-### Chọn cột có chủ đích
+### Intentional Column Selection
 
 ```sql
 SELECT d.id, d.title, d.state, d.created_at
@@ -780,37 +780,37 @@ ORDER BY d.created_at DESC, d.id DESC
 LIMIT :page_size;
 ```
 
-Các ví dụ SQL dùng placeholder policy predicate **không phải lệnh được phép chạy nguyên trạng**. Dù truy vấn đã lọc đúng object, phải chọn field theo **list contract** và policy hiện hành. Với field-level ABAC, có thể cần serializer hoặc view riêng áp dụng redaction sau khi xác minh quyền.
+SQL examples using placeholder policy predicates **are not safe to execute verbatim**. Even once the query filters objects properly, select fields matching the **list contract** and active policy. With field-level ABAC, serializers or views may need to apply redaction after verifying field permissions.
 
-### Tránh gửi dữ liệu bí mật rồi để frontend ẩn
+### Never Send Confidential Data for the Frontend to Hide
 
-`res.json(documents.map(d => d))` có thể vô tình phát cả trường internal mà UI không hiển thị. Frontend masking không bảo vệ network response, devtools, cache trung gian hoặc log. Dùng **allowlist projection** và test assertion rằng forbidden fields không có trong JSON.
+`res.json(documents.map(d => d))` can inadvertently leak internal fields that the UI simply hides. Frontend masking does not protect network responses, DevTools, intermediary caches, or logs. Use **allowlist projections** and assert in tests that forbidden fields are absent from JSON.
 
-## 19. Consistency, TOCTOU và quyền thay đổi trong lúc phân trang
+## 19. Consistency, TOCTOU, and Permissions Changing Mid-Pagination
 
-Giả sử:
+Suppose:
 
 ```text
-t1: Lan có ACL read của doc-42.
-t2: Request list bắt đầu; predicate xác định doc-42 được phép.
-t3: Admin thu hồi ACL doc-42.
-t4: Server phân trang và trả doc-42 dựa trên snapshot cũ.
+t1: Lan holds a read ACL on doc-42.
+t2: List request begins; predicate finds doc-42 permitted.
+t3: Admin revokes Lan's ACL on doc-42.
+t4: Server paginates and returns doc-42 from an old snapshot.
 ```
 
-Đây là vấn đề **time-of-check to time-of-use (TOCTOU)** và nhất quán. Tùy hợp đồng revocation:
+This is a **time-of-check to time-of-use (TOCTOU)** and consistency problem. Depending on the revocation contract:
 
-- Với request ngắn chạy trong một snapshot DB nhất quán, có thể chấp nhận trạng thái quyền tại snapshot theo chính sách hệ thống.
-- Nếu yêu cầu thu hồi **có hiệu lực tức thời trước khi phát dữ liệu**, phải có cơ chế kiểm lại/locking/version fencing hoặc enforcement phù hợp với policy.
-- Pagination nhiều request không bảo đảm một snapshot cố định: quyền thay đổi giữa các trang; cursor không phải phép cấp quyền lâu dài.
-- Không dùng cached `PERMIT` của trang trước cho mọi trang sau mà không xét expiry, action, tenant, resource và policy version.
+- For short requests executing within one consistent DB snapshot, snapshot permission state may be acceptable per system policy.
+- If revocation **must take immediate effect before data egress**, implement rechecks/locking/version fencing or enforcement aligned with policy.
+- Multi-request pagination does not preserve a single frozen snapshot: permissions change between pages; a cursor is not a long-lived authorization grant.
+- Never reuse page 1's cached `PERMIT` for subsequent pages without validating expiry, action, tenant, resource, and policy version.
 
-### Transaction snapshot không thay thế quyền
+### Transaction Snapshots Do Not Replace Authorization
 
-Isolation `REPEATABLE READ` có thể cung cấp snapshot ổn định cho **một transaction**, nhưng không bảo đảm tất cả dữ liệu phân quyền ở dịch vụ ngoài đồng bộ, cũng không tự đáp ứng yêu cầu thu hồi tức thời. Không giữ transaction mở xuyên suốt user cuộn nhiều trang; đó là rủi ro hiệu năng và tài nguyên.
+`REPEATABLE READ` isolation provides a stable snapshot for **one transaction**, yet does not keep external authorization services synchronized, nor automatically satisfy immediate-revocation rules. Never hold a database transaction open across user page scrolling; that introduces severe performance and resource risks.
 
-### Đặc thù của quyền theo relationship
+### Specifics of Relationship-Based Permissions
 
-Object có thể chuyển owner, chuyển project hoặc được share/revoke liên tục. Khi một thao tác ghi/batch phụ thuộc trạng thái này, hãy dùng **conditional update**:
+Objects can transfer owners, change projects, or have shares granted/revoked continuously. When a write/batch operation depends on this state, use **conditional updates**:
 
 ```sql
 UPDATE documents AS d
@@ -819,98 +819,98 @@ WHERE d.tenant_id = :tenant_id
   AND d.id = :document_id
   AND d.state = 'PUBLISHED'
   AND d.version = :expected_version
-  AND /* quyền thực thi archive hợp lệ tại điểm commit */
+  AND /* archive permission valid at commit time */
 RETURNING d.id;
 ```
 
-`/* quyền ... */` là placeholder yêu cầu triển khai thật; câu lệnh này nhấn mạnh không được chỉ dựa vào một danh sách ID đã lấy từ request trước. Nếu quyền ở bảng khác, cần transaction, lock hoặc re-evaluation theo thiết kế nhất quán.
+`/* archive permission ... */` is a placeholder requiring real implementation; this statement emphasizes never trusting an ID list fetched in an earlier request. When permissions reside in other tables, use transactions, locks, or re-evaluation under a consistent design.
 
-## 20. Cache kết quả collection và dữ liệu phân quyền
+## 20. Caching Collection Results and Authorization Data
 
-Cache giúp hiệu năng nhưng có thể làm lộ object khi key quá rộng:
+Caching boosts performance yet can leak objects if keys are too coarse:
 
 ```text
-Sai:
+Wrong:
   cacheKey = "documents:tenant-A:page1"
 
-An toàn hơn về hướng thiết kế:
+Safer design direction:
   cacheKey = principal + tenant + action + filter + sort
              + pagination + policyVersion + attributeVersions
 ```
 
-Ví dụ sai: Minh tạo cache danh sách 50 tài liệu; Lan gọi cùng tenant và được dùng response của Minh dù không có ACL tương ứng. Một response đã lọc theo user **không được cache như public tenant response**.
+Wrong example: Minh populates a cache of 50 documents; Lan requests the same tenant and receives Minh's cached response without holding matching ACLs. A user-filtered response **must never be cached as a shared tenant response**.
 
-Để thiết kế:
+Design guidelines:
 
-1. **Khóa cache đầy đủ** gồm actor/principal, tenant, scope, action, filter, sort, cursor, policy/ACL version khi phù hợp.
-2. Cache **field projection** cũng gắn quyền field-level; không chỉ cached object IDs.
-3. Có **invalidation** cho membership, ACL, owner, classification, visibility hoặc policy thay đổi.
-4. TTL ngắn và SLA thu hồi tương ứng; không dùng stale Allow sau hết hiệu lực.
-5. Kiểm `Cache-Control` hoặc cấu hình CDN: tránh public/shared caching của response theo user chứa dữ liệu nhạy cảm.
-6. Nếu cache bị mất hoặc không hợp lệ, đánh giá lại theo nguồn quyền đáng tin; không fallback thành “toàn bộ collection”.
+1. **Complete cache keys** including actor/principal, tenant, scope, action, filter, sort, cursor, and policy/ACL versions as appropriate.
+2. Cache **field projections** bound to field-level permissions; not just cached object IDs.
+3. Implement **invalidation** for membership, ACL, owner, classification, visibility, or policy changes.
+4. Keep TTLs short and aligned with revocation SLAs; never serve stale Allows past validity.
+5. Configure `Cache-Control` and CDN rules carefully: prevent public/shared caching of user-specific responses containing sensitive data.
+6. On cache miss or invalidation, re-evaluate against trusted permission sources; never fall back to "entire collection."
 
-Trong hệ thống phân quyền phức tạp, cache **dữ liệu không nhạy cảm và query plan** thường an toàn hơn cache lâu dài một tập ID đã Permit mà không có cơ chế invalidation rõ.
+In complex authorization systems, caching **non-sensitive data and query plans** is often safer than long-lived caching of permitted ID sets without reliable invalidation.
 
-## 21. Response, lỗi và chống lộ thông tin
+## 21. Responses, Errors, and Non-Disclosure
 
-Một API danh sách có thể trả:
+A list API might return:
 
 ```json
 {
   "items": [
-    {"id": "doc-1", "title": "Bản nháp A", "state": "DRAFT"},
-    {"id": "doc-3", "title": "Tài liệu chia sẻ", "state": "PUBLISHED"}
+    {"id": "doc-1", "title": "Draft A", "state": "DRAFT"},
+    {"id": "doc-3", "title": "Shared Doc", "state": "PUBLISHED"}
   ],
   "nextCursor": null
 }
 ```
 
-Response không cần tiết lộ `deniedCount` hoặc “đã ẩn 9.998 tài liệu”. Nếu có quyền list nhưng không có object nào hợp lệ, kết quả rỗng **có thể là đúng**, miễn không phải do lọc sai sau pagination.
+Responses should not expose `deniedCount` or "9,998 documents hidden." If the caller is allowed to list yet zero objects qualify, an empty result **can be completely valid**, provided it is not caused by filtering after pagination.
 
-| Tình huống | Hành vi phù hợp |
+| Situation | Appropriate behavior |
 | --- | --- |
-| Chưa xác thực để dùng private list | `401` theo hợp đồng authentication |
-| Có identity nhưng thiếu quyền gọi list trong tenant | `403` hoặc `404` phù hợp |
-| Có quyền list, không có object đủ điều kiện | `200` với `items=[]`, metadata không tiết lộ |
-| Filter trên một project ngoài quyền | Không trả project metadata; `403/404` theo policy |
-| PDP/PIP không thể xác minh điều kiện bắt buộc | Fail closed; `5xx` phù hợp, không trả danh sách chưa lọc |
-| Cursor sai chữ ký hoặc không khớp scope | Từ chối cursor, không dùng để vượt quyền |
-| Query quá rộng | Validate giới hạn/filter/rate; không bỏ predicate bảo mật |
+| Unauthenticated on private list | `401` per authentication contract |
+| Authenticated yet lacks list permission in tenant | `403` or `404` appropriately |
+| Permitted to list, zero eligible objects | `200` with `items=[]`, non-disclosing metadata |
+| Filter targets an unauthorized project | Return no project metadata; `403`/`404` per policy |
+| PDP/PIP cannot verify mandatory conditions | Fail closed; appropriate `5xx`, never an unfiltered list |
+| Bad cursor signature or mismatched scope | Reject cursor; never use it to escalate access |
+| Overly broad query | Enforce limits/filters/rate caps; never drop security predicates |
 
-Không trả chi tiết role, ACL hoặc lý do deny liên quan object bí mật trong lỗi bên ngoài. Audit nội bộ có thể chứa reason code thích hợp với quyền truy cập hạn chế.
+Never return role details, ACLs, or deny reasons referencing secret objects in external errors. Internal audits can store reason codes under restricted access.
 
-## 22. Hiệu năng và khả năng mở rộng
+## 22. Performance and Scalability
 
-Một bộ lọc đúng nhưng quá chậm có thể gây timeout và làm ứng dụng không khả dụng. **Tối ưu hiệu năng không được đổi lấy việc nới quyền**.
+A correct filter that runs too slowly can time out and degrade availability. **Performance optimization must never come at the cost of loosening permissions.**
 
-### Kỹ thuật thường dùng
+### Common Techniques
 
-| Kỹ thuật | Lợi ích | Điều kiện |
+| Technique | Benefit | Conditions |
 | --- | --- | --- |
-| Index `(tenant_id, created_at DESC, id DESC)` | Hỗ trợ phạm vi tenant và keyset sort | Phù hợp workload truy vấn thực |
-| Index ACL theo `tenant_id, document_id, principal_id, permission_code` | Tăng tốc `EXISTS` object grant | Cân nhắc active/expiry và số lượng grant |
-| Query `EXISTS` | Tránh duplicate row khi có nhiều grant | Đúng ngữ nghĩa policy |
-| Batch/compiled predicate | Giảm N+1 PDP evaluation | Bộ lọc giữ semantics của policy chính thức |
-| Keyset pagination | Hiệu quả với tập lớn | Thứ tự ổn định và cursor bảo vệ |
-| Denormalized search index | Search nhanh | Đồng bộ ACL/classification, xử lý stale quyền |
-| Materialized authorized set | Có thể hỗ trợ workload đặc thù | Cần version/invalidation/revocation đáng tin |
-| Circuit breaker của PDP/PIP | Giảm bão request khi dependency lỗi | **Fail closed**, không trả toàn bộ collection |
+| Index `(tenant_id, created_at DESC, id DESC)` | Supports tenant scoping and keyset sort | Matches real query workload |
+| ACL index on `(tenant_id, document_id, principal_id, permission_code)` | Accelerates `EXISTS` object grants | Account for active/expiry and grant volume |
+| `EXISTS` queries | Prevents duplicate rows with multiple grants | Preserves policy semantics |
+| Batch/compiled predicates | Eliminates N+1 PDP evaluations | Filter preserves formal policy semantics |
+| Keyset pagination | Efficient at large scale | Stable sort order and protected cursor |
+| Denormalized search index | Fast search | Synchronize ACL/classification, handle stale permissions |
+| Materialized authorized sets | Helps specialized workloads | Requires reliable versioning/invalidation/revocation |
+| PDP/PIP circuit breakers | Stops request storms on dependency failure | **Fail closed**, never return the full collection |
 
-Các chỉ số:
+Metrics to track:
 
-- P95/P99 list latency và query scan size theo tenant.
-- Số dòng nguồn phải quét so với số item hợp lệ trả về.
-- Tỷ lệ timeout PDP/PIP hoặc lỗi biên dịch predicate.
-- Số request bị từ chối do scope/tenant mismatch.
-- Sự sai khác giữa kết quả `canRead` một object và kết quả discover/list của cùng object.
-- Chỉ số cache hit/miss và invalidation lag.
-- Tỷ lệ partial/empty page bất thường, nếu query có bước scan nhiều vòng.
+- P95/P99 list latency and scanned row counts per tenant.
+- Source rows scanned vs. valid items returned.
+- PDP/PIP timeout or predicate compilation error rates.
+- Requests rejected due to scope/tenant mismatches.
+- Discrepancies between single-object `canRead` and discover/list results for the same object.
+- Cache hit/miss ratios and invalidation lag.
+- Abnormal partial/empty page rates if queries scan in multiple rounds.
 
-Không dùng `principalId` hoặc `resourceId` làm metric label cardinality cao; dùng trace/log có kiểm soát để điều tra.
+Avoid using `principalId` or `resourceId` as high-cardinality metric labels; rely on access-controlled traces/logs for investigation.
 
-## 23. Kiểm toán collection filtering
+## 23. Auditing Collection Filtering
 
-Thực thi collection cần audit ở mức **action và scope**, đặc biệt với export và truy vấn lớn.
+Collection enforcement should be audited at the **action and scope** level, especially for exports and large queries.
 
 ```json
 {
@@ -929,115 +929,115 @@ Thực thi collection cần audit ở mức **action và scope**, đặc biệt 
 }
 ```
 
-Đây là **event nội bộ minh họa**. Cần cân nhắc log `resultCount`, filter, query text hoặc title vì chúng có thể là dữ liệu nhạy cảm. Không log raw access token, toàn bộ danh sách object, nội dung document hoặc metadata ngoài quyền.
+This is an **illustrative internal event**. Evaluate whether logging `resultCount`, filters, query text, or titles could expose sensitive data. Never log raw access tokens, entire object lists, document contents, or out-of-scope metadata.
 
-Phân biệt:
+Distinguish:
 
-- **Authorization decision:** được phép gọi action list/export không?
-- **Collection enforcement:** truy vấn đã lọc bằng predicate và scope nào?
-- **Result disclosure:** thực tế đã trả/phát bao nhiêu object/field?
-- **Policy change:** thay đổi role, ACL, owner/classification hoặc policy nào tác động tới filter?
+- **Authorization decision:** was invoking the list/export action allowed?
+- **Collection enforcement:** which predicate and scope filtered the query?
+- **Result disclosure:** how many objects/fields were actually emitted?
+- **Policy changes:** which role, ACL, owner/classification, or policy changes affected filters?
 
-Audit “PERMIT” ở bước list **không chứng minh** mỗi object đã được lọc đúng; phải có kiểm thử và observability tập kết quả.
+Auditing a `PERMIT` at the list step **does not prove** each object was filtered correctly; verify the result set through testing and observability.
 
-## 24. Lỗi triển khai thường gặp
+## 24. Common Implementation Mistakes
 
-**1. Chỉ kiểm role trước khi list.** `editor` ở tenant A được đọc cả object private không có ACL.
+**1. Checking only role before listing.** An `editor` in tenant A reads private objects without ACLs.
 
-**2. Lọc sau `LIMIT/OFFSET`.** Trang ít item, count và nextCursor sai, còn rò metadata.
+**2. Filtering after `LIMIT/OFFSET`.** Sparse pages, wrong counts and `nextCursor`, plus metadata leaks.
 
-**3. `COUNT(*)` trên toàn tenant.** Trả số object bí mật dù item đã được lọc đúng.
+**3. `COUNT(*)` across the entire tenant.** Reveals secret object counts even when items are filtered.
 
-**4. Chỉ lọc tenant, bỏ object ACL.** Member tenant xem dữ liệu riêng của người khác.
+**4. Filtering only tenant, omitting object ACLs.** Tenant members view colleagues' private data.
 
-**5. Bỏ explicit deny/ABAC.** SQL tự viết lệch policy PDP dùng ở endpoint item.
+**5. Omitting explicit deny / ABAC.** Handwritten SQL drifts from the PDP policy used by single-item endpoints.
 
-**6. Ghép permission vào query từ body.** Client gửi `hasTenantRead=true` để xem mọi tài liệu.
+**6. Incorporating permission flags from request body.** Client sends `hasTenantRead=true` to read all documents.
 
-**7. JOIN ACL gây duplicate.** Một object xuất hiện nhiều lần, làm sai phân trang.
+**7. ACL `JOIN` producing duplicates.** One object appears multiple times, corrupting pagination.
 
-**8. Lấy search top-N rồi mới kiểm quyền.** Có kết quả hợp lệ bị bỏ sót, raw facet/snippet có thể lộ.
+**8. Taking search top-N then checking permissions.** Valid items get missed and raw facets/snippets leak.
 
-**9. RLS bị bypass bởi DB owner/superuser.** Ứng dụng tưởng có policy nhưng dùng role không chịu enforcement.
+**9. RLS bypassed by DB owner/superuser.** Application assumes policies hold while running with a privileged role.
 
-**10. RLS context lẫn giữa connection pool.** Tenant A được đặt trong session và bị tái dùng cho request B.
+**10. RLS context bleeding across connection pool.** Tenant A set on a session gets reused by request B.
 
-**11. GraphQL nested resolver không kiểm object.** Root query được bảo vệ nhưng nested collection hoặc owner field lộ dữ liệu.
+**11. GraphQL nested resolvers skipping object checks.** Root query is guarded while nested collections or owner fields leak data.
 
-**12. Cache response của user dưới key tenant chung.** User khác nhận danh sách ngoài quyền.
+**12. Caching user-specific responses under a shared tenant key.** Another user receives out-of-scope results.
 
-**13. Export worker dùng quyền service toàn cục.** API đã lọc nhưng file export lấy toàn bộ tenant.
+**13. Export worker using a global service role.** API filtered properly, yet the export dumps the entire tenant.
 
-**14. Không recheck khi ACL bị thu hồi.** Cursor/job/Permit cũ vẫn phát dữ liệu.
+**14. Failing to recheck after ACL revocation.** Old cursors/jobs/Permits keep serving data.
 
-**15. Projection quá rộng.** Object đúng quyền nhưng `SELECT *` phát field nhạy cảm.
+**15. Overly wide projections.** Permitted objects still leak sensitive columns via `SELECT *`.
 
-**16. Trả thông tin “có 50 mục bị ẩn”.** Chính số mục bị ẩn tiết lộ metadata ngoài phạm vi.
+**16. Returning "50 items hidden."** The hidden count itself leaks out-of-scope existence.
 
-**17. Unknown policy/missing PIP thành mặc định allow.** Lỗi hạ tầng mở collection.
+**17. Unknown policy/missing PIP defaulting to allow.** Infrastructure failures expose the collection.
 
-**18. Batch update chỉ kiểm một object.** Được sửa ID đầu, sau đó cập nhật cả danh sách client gửi.
+**18. Bulk update checking only one object.** First ID passes, then the entire client-supplied list gets updated.
 
-## 25. Ma trận kiểm thử object collection filtering
+## 25. Object Collection Filtering Test Matrix
 
-Dữ liệu mẫu:
+Sample dataset:
 
-- Tenant A có Lan (`editor`, clearance `CONFIDENTIAL`), Minh (`viewer`, clearance `INTERNAL`), Hoa (`auditor`).
-- Tenant B có các document khác và một document dùng ID trùng nếu ID chỉ unique trong tenant.
+- Tenant A has Lan (`editor`, clearance `CONFIDENTIAL`), Minh (`viewer`, clearance `INTERNAL`), Hoa (`auditor`).
+- Tenant B has different documents, plus one sharing a colliding ID if IDs are only tenant-unique.
 - `doc-A-1`: owner Lan, `DRAFT`, `INTERNAL`.
-- `doc-A-2`: owner Minh, `PRIVATE`, không share cho Lan.
-- `doc-A-3`: owner Minh, ACL read cho Lan còn hiệu lực.
-- `doc-A-4`: classification `RESTRICTED`, cao hơn clearance Lan.
-- `doc-A-5`: `TENANT` visibility nhưng Lan không có tenant-wide permission trong một ca test.
-- `doc-A-6`: explicit deny cho Lan dù một grant allow khác còn tồn tại.
-- Có 100 object ngoài quyền được tạo trước các object hợp lệ theo sort.
+- `doc-A-2`: owner Minh, `PRIVATE`, not shared with Lan.
+- `doc-A-3`: owner Minh, active read ACL for Lan.
+- `doc-A-4`: classification `RESTRICTED`, higher than Lan's clearance.
+- `doc-A-5`: `TENANT` visibility yet Lan lacks tenant-wide read in one test case.
+- `doc-A-6`: explicit deny for Lan even though an allow grant also exists.
+- 100 unauthorized objects sort ahead of the permitted objects.
 
-| Ca kiểm thử | Điều kiện | Kỳ vọng |
+| Test case | Condition | Expected |
 | --- | --- | --- |
-| Chủ sở hữu | Lan list tài liệu mình có quyền khám phá | `doc-A-1` xuất hiện |
-| Private object người khác | Lan list `doc-A-2` không có ACL | Không xuất hiện, không lộ metadata |
-| ACL active | Lan list `doc-A-3` có grant read | Xuất hiện nếu các điều kiện khác thỏa |
-| ACL expired | Grant `doc-A-3` đã hết hạn | Không xuất hiện |
-| ACL revoked | Grant bị thu hồi trước request mới | Không xuất hiện theo SLA thu hồi |
-| Explicit deny | `doc-A-6` có allow và deny | Không xuất hiện nếu deny-override là policy |
-| Classification cao | Lan clearance 2, `doc-A-4` rank 3 | Không xuất hiện |
-| Tenant-wide visibility | Object `TENANT` nhưng user không có quyền đọc tenant-wide | Không xuất hiện |
-| Cross-tenant ID | Lan request tenant A với ID object B | Không trả object B |
-| Trùng document ID | A và B có cùng ID | Trả đúng object tenant A |
-| Membership inactive | Lan bị suspend tại A | Không trả collection private |
-| Role thiếu action list | Principal có read một object nhưng không có quyền list theo contract | Route list từ chối, object read có thể vẫn được phép |
-| Role list nhưng không read | Principal chỉ được xem metadata | Chỉ trả projection discover hợp lệ |
-| Read detail ngoài scope | User đoán ID từ URL | Bị chặn bởi object-level policy |
-| Post-filter pagination | 100 object không có quyền đứng trước 7 object hợp lệ | Trang được tính theo authorized set, không rỗng giả |
-| OFFSET pagination | Có đủ object được phép nhiều trang | Page size/offset đúng trên tập được phép |
-| Keyset pagination | Cursor của trang trước | Không trùng, không bỏ sót do lỗi cursor trong snapshot ổn định |
-| Cursor giả | Client sửa tenant/lastId/pageSize trong cursor | Reject hoặc validate đúng, không nới quyền |
-| Cursor khác principal | Minh dùng cursor của Lan | Không lấy dữ liệu theo quyền Lan |
-| COUNT | 7 visible, 10.000 tenant records | Count theo visible set hoặc không trả count |
-| hasNextPage | Còn object ngoài quyền nhưng không còn object hợp lệ | `hasNextPage=false` |
-| Facets | Các tag chỉ tồn tại trên hidden object | Không có thống kê tag ngoài quyền |
-| Search autocomplete | Nhập tên object bí mật | Không trả tên/snippet trái quyền |
-| Search index stale ACL | Index còn grant cũ sau revoke | Không phát dữ liệu trái SLA |
-| Aggregation | Dashboard thống kê theo owner/classification | Chỉ tính từ tập được phép |
-| JOIN nhiều grants | Một doc có 3 ACL active | Không nhân bản item, count đúng |
-| Invalid sort field | Client gửi SQL fragment vào sort | Reject, không SQL injection |
-| Filter phá scope | Client tìm `tenantId=B` trên endpoint A | Không vượt tenant A |
-| GraphQL nested | Query projects → documents → owner.email | Mỗi cấp/field được phân quyền |
-| DataLoader cache | Hai request khác user/tenant chung server | Không rò object qua cache |
-| RLS tenant scope | Query cố tình quên `WHERE tenant_id` | DB role runtime bị RLS chặn ngoài tenant |
-| RLS bypass | Đường query dùng superuser/BYPASSRLS | Test phát hiện, không triển khai sai role |
-| Connection pool | Request A rồi B dùng lại connection | Tenant context không rò giữa requests |
-| Field-level | List object có trường confidential | Chỉ projection được phép |
-| Export | Worker xuất project A1 nhưng user chỉ có 7 object | File không chứa object/field ngoài quyền |
-| Export role thiếu | User có list nhưng không có export | Không tạo job/file |
-| Batch update | Batch có item được phép và item không được phép | Không ghi item trái quyền |
-| Cache stale | Owner/ACL/classification đổi sau cache | Không dùng danh sách quyền cũ ngoài cam kết |
-| PDP timeout | Thiếu quyết định action/scope hợp lệ | Fail closed, không trả collection chưa lọc |
-| PIP timeout | Không thể lấy ACL/classification bắt buộc | Không giả default public/allow |
-| No-match policy | Action list chưa có rule | Deny by default |
-| Audit | List, deny, export, timeout | Actor/tenant/action/scope/outcome đúng, không lộ secret |
+| Owner | Lan lists discoverable documents | `doc-A-1` appears |
+| Others' private object | Lan lists `doc-A-2` with no ACL | Absent, no metadata leaked |
+| Active ACL | Lan lists `doc-A-3` with read grant | Appears if other conditions hold |
+| Expired ACL | `doc-A-3` grant expired | Absent |
+| Revoked ACL | Grant revoked before new request | Absent within revocation SLA |
+| Explicit deny | `doc-A-6` has both allow and deny | Absent if deny-override is policy |
+| High classification | Lan clearance 2, `doc-A-4` rank 3 | Absent |
+| Tenant-wide visibility | `TENANT` object yet user lacks tenant-wide read | Absent |
+| Cross-tenant ID | Lan requests tenant A with tenant B object ID | Never returns object B |
+| Colliding document ID | A and B share identical ID | Returns exact tenant A object |
+| Inactive membership | Lan suspended in A | Returns no private collection |
+| Role lacks list action | Principal can read one object yet lacks list permission per contract | List route denies; single-object read may still work |
+| List role without read | Principal may see metadata only | Returns valid discover projection only |
+| Out-of-scope detail read | User guesses ID in URL | Blocked by object-level policy |
+| Post-filter pagination | 100 unauthorized objects sort before 7 valid ones | Pages computed over authorized set; no false empty page |
+| OFFSET pagination | Enough permitted objects for multiple pages | Page size/offset accurate on authorized set |
+| Keyset pagination | Cursor from prior page | No duplicates or skips within stable snapshot |
+| Spoofed cursor | Client edits tenant/`lastId`/`pageSize` in cursor | Rejected or validated; never widens access |
+| Cross-principal cursor | Minh uses Lan's cursor | Never fetches under Lan's permissions |
+| COUNT | 7 visible, 10,000 tenant records | Count reflects visible set or count omitted |
+| hasNextPage | Unauthorized objects remain, zero permitted remain | `hasNextPage=false` |
+| Facets | Tags exist only on hidden objects | Zero unauthorized tag stats |
+| Search autocomplete | Typing secret object name | Never returns unauthorized titles/snippets |
+| Search index stale ACL | Index holds old grant post-revoke | Never serves data past SLA |
+| Aggregation | Dashboard stats by owner/classification | Computed strictly from permitted set |
+| Multi-grant JOIN | One doc has 3 active ACLs | Item not duplicated, count accurate |
+| Invalid sort field | Client injects SQL fragment in sort | Rejected, zero SQL injection |
+| Scope-breaking filter | Client filters `tenantId=B` on endpoint A | Never crosses tenant A |
+| GraphQL nested | Query `projects → documents → owner.email` | Every level/field authorized |
+| DataLoader cache | Two requests for different users/tenants on same server | Zero cache leaks across objects |
+| RLS tenant scope | Query intentionally omits `WHERE tenant_id` | Runtime DB role blocked outside tenant by RLS |
+| RLS bypass | Query path runs as superuser/`BYPASSRLS` | Test catches misconfigured role |
+| Connection pool | Request A then B reuse connection | Tenant context never leaks across requests |
+| Field-level | Listed object has confidential columns | Returns allowed projection only |
+| Export | Worker exports project A1 yet user sees only 7 objects | File contains no unauthorized objects/fields |
+| Missing export role | User has list yet lacks export | Creates no job/file |
+| Bulk update | Batch mixes permitted and unpermitted items | Unauthorized items unchanged |
+| Stale cache | Owner/ACL/classification change after cache | Never uses stale list past SLA |
+| PDP timeout | Valid action/scope decision unavailable | Fails closed; never returns unfiltered collection |
+| PIP timeout | Cannot load required ACL/classification | Never defaults to public/allow |
+| No-match policy | List action has no rule | Deny by default |
+| Audit | List, deny, export, timeout | Accurate actor/tenant/action/scope/outcome; no secrets |
 
-### Property-based invariants
+### Property-Based Invariants
 
 ```text
 Invariant 1:
@@ -1046,31 +1046,31 @@ Invariant 1:
     AND Discoverable(principal, r, context) == true.
 
 Invariant 2:
-  Pagination, COUNT, facets, nextCursor và aggregates
-  không dùng object ngoài authorized set.
+  Pagination, COUNT, facets, nextCursor, and aggregates
+  never draw from objects outside the authorized set.
 
 Invariant 3:
-  Authorization thiếu hoặc lỗi
-  => không phát object/metadata nhạy cảm.
+  Missing or failing authorization
+  => never emit sensitive objects or metadata.
 
 Invariant 4:
-  Quyền đọc một object cụ thể
-  không tự cấp quyền export/list toàn tenant.
+  Permission to read one specific object
+  never grants tenant-wide export/list authority.
 
 Invariant 5:
-  ACL/role/policy thay đổi
-  => kết quả mới tuân thủ SLA revocation và consistency.
+  When ACL/role/policy changes
+  => new results obey revocation and consistency SLAs.
 
 Invariant 6:
-  REST, GraphQL, search, worker và batch
-  đều thực thi scope quyền tương đương cho cùng hành động.
+  REST, GraphQL, search, workers, and batch
+  all enforce equivalent permission scopes for the same action.
 ```
 
-Kiểm thử nên assert **response body, count, cursor, facet, thứ tự trang, database, artifact export, queue, cache và audit**. Không chỉ nhìn mã HTTP: một response `200` với 7 item hợp lệ nhưng `totalCount=10.000` vẫn có thể vi phạm chính sách bảo mật.
+Tests should assert **response bodies, counts, cursors, facets, page ordering, database state, export artifacts, queues, caches, and audits**. Never look only at HTTP status: a `200` response with 7 valid items yet `totalCount=10,000` can still violate security policy.
 
-## 26. Bài tập tình huống
+## 26. Case Study Exercise
 
-Đội phát triển xây endpoint:
+A development team builds an endpoint:
 
 ```ts
 async function listReports(req, res) {
@@ -1086,41 +1086,41 @@ async function listReports(req, res) {
 }
 ```
 
-Hãy nhận diện tối thiểu sáu vấn đề:
+Identify at least six issues:
 
-1. **Role có thể là role tenant khác**: phải resolve principal/assignment ở tenant được yêu cầu.
-2. **Chỉ role chưa đủ**: cần kiểm action `report:list` và policy khám phá từng report.
-3. **Owner check sau pagination**: có thể tạo trang rỗng giả và kết quả thiếu.
-4. **Count toàn tenant**: lộ số report ngoài quyền.
-5. **Bỏ ACL/project grants**: báo cáo được chia sẻ hợp lệ có thể bị loại sai.
-6. **Tin user/tenant context chưa được mô tả bảo vệ**: `req.user.id` và tenant cần đến từ authentication/membership đáng tin.
-7. **Không xét classification và trạng thái**: có thể lộ tài liệu nhạy cảm dù owner khớp.
-8. **Không validate offset/page size**: nguy cơ lạm dụng tài nguyên hoặc lỗi kiểu dữ liệu.
-9. **Không kiểm field projection**: nếu `page` chứa nội dung nhạy cảm, serializer có thể lộ.
-10. **Không xử lý policy/store failure**: phải fail closed, không fallback thành toàn bộ reports.
+1. **Role may belong to a different tenant**: must resolve principal/assignments in the requested tenant.
+2. **Role alone is insufficient**: must verify `report:list` action and per-report discovery policy.
+3. **Owner check after pagination**: can produce false empty pages and missing results.
+4. **Tenant-wide count**: leaks count of unauthorized reports.
+5. **Ignores ACL/project grants**: validly shared reports get wrongly excluded.
+6. **Unverified user/tenant context assumptions**: `req.user.id` and tenant must come from trusted authentication/membership.
+7. **Ignores classification and status**: can leak sensitive documents even when owner matches.
+8. **Unvalidated offset/page size**: resource abuse or type-handling risks.
+9. **No field projection control**: if `page` loads sensitive columns, the serializer may leak them.
+10. **No policy/store failure handling**: must fail closed, never falling back to all reports.
 
-Hướng sửa: xác định **effective principal trong tenant**, kiểm quyền sử dụng chức năng list, dùng một **authorized-object predicate** thống nhất với policy, lọc tại nguồn trước phân trang/count, allowlist field và sort, kiểm response/cursor, audit và kiểm thử nhiều tenant.
+Fix direction: resolve the **effective principal in the tenant**, verify permission to use the list function, build a single policy-aligned **authorized-object predicate**, filter at the data source before pagination/counting, allowlist fields and sort keys, validate responses/cursors, audit, and test across multiple tenants.
 
-## 27. Checklist triển khai
+## 27. Implementation Checklist
 
-- API đã phân biệt quyền **list**, **read**, **search**, **download**, **export** và field-level projection theo contract chưa?
-- Subject/tenant principal có đến từ authentication và membership đang hoạt động không?
-- Query có ràng buộc tenant, owner/ACL/role/ABAC/deny **trước** pagination và count không?
-- Predicate collection có cùng semantics với chính sách object-level tương ứng không?
-- Có kiểm định kỳ list item so với single-object policy để phát hiện drift không?
-- `COUNT`, facet, search autocomplete, histogram và `hasNextPage` có tính trên tập được phép không?
-- Có dùng keyset/offset pagination đúng và bảo vệ cursor khỏi sửa hoặc tái sử dụng sai scope không?
-- Sort/filter từ client có validate và dùng bind parameters không?
-- Có tránh duplicate row khi JOIN ACL và cân nhắc hiệu năng index không?
-- RLS (nếu dùng) có cấu hình app role, tenant context, connection pool và giới hạn BYPASSRLS đúng không?
-- GraphQL nested resolver, DataLoader, search index và RAG retrieval có giữ object/tenant/field policy không?
-- Export/batch/worker có kiểm quyền tại đúng checkpoint và không dùng service principal quá rộng không?
-- Cache response/predicate có gắn principal/tenant/action/resource scope và cơ chế invalidation không?
-- Khi ACL, owner, classification hoặc membership thay đổi, consistency/revocation có được xử lý theo cam kết không?
-- PDP/PIP lỗi, policy no-match hoặc thiếu attribute bắt buộc có **fail closed** không?
-- Audit có ghi action, scope, policy version, kết quả enforcement mà không lộ credential/object nhạy cảm không?
-- Bộ test có bao phủ BOLA/IDOR, cross-tenant, post-filter pagination, count/facet leak, cursor abuse, stale ACL, RLS bypass và export chưa?
+- Does the API clearly distinguish **list**, **read**, **search**, **download**, **export**, and field-level projection per contract?
+- Do subject and tenant principal derive from authentication and active memberships?
+- Do queries enforce tenant, owner/ACL/role/ABAC/deny predicates **before** pagination and counts?
+- Do collection predicates share identical semantics with single-object policies?
+- Are listed items periodically verified against single-object policies to detect drift?
+- Are `COUNT`, facets, search autocomplete, histograms, and `hasNextPage` computed over the authorized set?
+- Is keyset/offset pagination used properly, with cursors protected against tampering and cross-scope replay?
+- Are client-supplied sort/filter fields allowlisted and values parameterized?
+- Are duplicate rows prevented on ACL `JOIN`s and index performance considered?
+- Is RLS (if used) properly configured with app role, tenant context, connection pool cleanup, and `BYPASSRLS` restrictions?
+- Do GraphQL nested resolvers, DataLoader, search indexes, and RAG retrieval preserve object/tenant/field policies?
+- Do exports/batches/workers enforce checks at the right checkpoints without overly broad service principals?
+- Do response/predicate caches bind to principal/tenant/action/resource scope with invalidation?
+- When ACL, owner, classification, or membership changes, are consistency/revocation SLAs upheld?
+- Do PDP/PIP errors, no-match policies, or missing required attributes **fail closed**?
+- Do audits log action, scope, policy version, and enforcement outcome without exposing credentials or sensitive objects?
+- Does the test suite cover BOLA/IDOR, cross-tenant access, post-filter pagination, count/facet leaks, cursor abuse, stale ACLs, RLS bypass, and exports?
 
-## Tổng kết
+## Summary
 
-**Object collection filtering** là bảo đảm rằng một API trả về **chỉ những object thuộc phạm vi principal được phép khám phá hoặc đọc**, chứ không đơn giản là kiểm tra user có quyền gọi route `list`. Điều kiện **tenant, owner, ACL, RBAC, ABAC, state và deny rule** phải tham gia vào truy vấn hình thành tập kết quả **trước** phân trang, đếm số lượng, tìm kiếm, tổng hợp và xuất dữ liệu. Đồng thời, cần tách quyền **object-level** khỏi quyền **field-level** và các action `download`/`export` nhạy cảm; giữ tính nhất quán giữa PDP và query predicate; bảo vệ cache, GraphQL, RLS, worker và index; xử lý thuộc tính thay đổi theo thời gian. Khi kiểm thử cả những kênh rò rỉ gián tiếp như `COUNT`, facet, cursor và artifact, hệ thống mới thực sự đáp ứng **least privilege, deny by default và tenant isolation** ở quy mô collection.
+**Object collection filtering** guarantees that an API returns **only objects within the scope a principal is permitted to discover or read**, rather than merely checking whether the user can invoke a `list` route. Conditions for **tenant, owner, ACL, RBAC, ABAC, state, and deny rules** must participate in the query forming the result set **before** pagination, counting, searching, aggregation, and exporting. At the same time, separate **object-level** permissions from **field-level** permissions and sensitive `download`/`export` actions; maintain consistency between the PDP and query predicates; protect caches, GraphQL, RLS, workers, and indexes; and handle attributes changing over time. Only by testing indirect leak channels such as `COUNT`, facets, cursors, and artifacts can a system truly satisfy **least privilege, deny by default, and tenant isolation** at collection scale.

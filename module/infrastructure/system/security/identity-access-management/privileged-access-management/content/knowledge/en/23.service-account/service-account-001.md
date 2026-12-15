@@ -1,203 +1,203 @@
 # Service account inventory
 
-Một chương trình Privileged Access Management (PAM) không thể kiểm soát đầy đủ quyền đặc biệt nếu chỉ biết các tài khoản quản trị viên là con người. Nhiều tác vụ quan trọng chạy dưới danh tính của ứng dụng, dịch vụ nền, pipeline triển khai hoặc tác vụ định kỳ. Những danh tính đó có thể đọc dữ liệu nhạy cảm, sửa cấu hình hoặc truy cập nhiều hệ thống trong thời gian dài mà ít khi xuất hiện trong quy trình cấp quyền cho nhân viên.
+A Privileged Access Management (PAM) program cannot adequately control elevated privileges if it only tracks human administrator accounts. Many critical tasks run under the identities of applications, background services, deployment pipelines, or scheduled jobs. Those identities can read sensitive data, modify configurations, or access multiple systems over long periods while rarely appearing in employee provisioning workflows.
 
-**Service account inventory** là danh mục có kiểm chứng về các tài khoản dịch vụ và quan hệ của chúng với workload, chủ sở hữu, quyền truy cập, phương thức xác thực và vòng đời vận hành. Mục tiêu không phải thu thập danh sách tên đăng nhập càng dài càng tốt. Mục tiêu là trả lời được: tài khoản này đại diện cho công việc gì, ai chịu trách nhiệm, đang được sử dụng ở đâu, có thể tác động tới đâu và phải xử lý thế nào khi có sự cố.
+**Service account inventory** is a verifiable catalog of service accounts and their relationships with workloads, owners, access permissions, authentication methods, and operational lifecycles. The goal is not to collect the longest possible list of usernames. The goal is to answer: what work does this account represent, who is accountable for it, where is it used, what can it impact, and how must it be handled during an incident.
 
-Trong phạm vi bài học này, service account là danh tính dùng để một phần mềm hoặc tác vụ thực hiện công việc, thay vì đại diện trực tiếp cho một người đang tương tác. Đây là quy ước kiểm kê; tên đối tượng và cơ chế xác thực cụ thể có thể khác nhau giữa hệ điều hành, cơ sở dữ liệu, nền tảng container và dịch vụ đám mây.
+Within the scope of this lesson, a service account is an identity used by software or a task to perform work, rather than directly representing an interacting human. This is an inventory convention; specific object names and authentication mechanisms may vary across operating systems, databases, container platforms, and cloud services.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt service account với workload, credential, vai trò và người sở hữu.
-- Xác định các nhóm danh tính máy cần kiểm kê trong một chương trình PAM.
-- Thiết kế bản ghi inventory có đủ thông tin để quyết định và vận hành.
-- Hợp nhất dữ liệu từ nhiều nguồn mà không gộp nhầm tài khoản hoặc làm mất quan hệ phụ thuộc.
-- Phát hiện tài khoản chưa rõ chủ sở hữu, quyền quá rộng, credential dùng chung và phạm vi kiểm soát chưa đầy đủ.
-- Dùng inventory làm đầu vào cho least privilege, vault, luân chuyển credential, truy cập ngắn hạn và ứng phó sự cố.
+- Distinguish a service account from a workload, credential, role, and owner.
+- Identify the groups of machine identities that need to be inventoried in a PAM program.
+- Design an inventory record with sufficient information for decision-making and operations.
+- Consolidate data from multiple sources without mistakenly merging accounts or losing dependency relationships.
+- Detect accounts with unclear ownership, overly broad permissions, shared credentials, and incomplete control coverage.
+- Use the inventory as input for least privilege, vaulting, credential rotation, short-lived access, and incident response.
 
-Đầu ra thực hành của bài là một danh mục tài khoản dịch vụ có thể đối soát, kèm danh sách ngoại lệ và hành động ưu tiên. Đây là nền tảng cho các bước kiểm soát tiếp theo, chưa phải bằng chứng rằng mọi tài khoản đã được bảo vệ đầy đủ.
+The practical output of this lesson is a reconcilable service account catalog, accompanied by an exception list and prioritized actions. This is the foundation for subsequent control steps, not yet proof that all accounts are adequately protected.
 
-## 2. Vì sao inventory phải đi trước các biện pháp kiểm soát
+## 2. Why inventory must precede controls
 
-Giả sử tổ chức bật luân chuyển mật khẩu tự động cho tài khoản `svc_payment_batch`. Trong danh mục hiện có, tài khoản này chỉ được gắn với một tác vụ xử lý thanh toán. Thực tế, cùng credential còn nằm trong một dịch vụ đối soát và một lịch chạy báo cáo cũ.
+Suppose an organization enables automatic password rotation for the `svc_payment_batch` account. In the existing catalog, this account is only linked to a payment processing job. In reality, the same credential is also used in a reconciliation service and a legacy report scheduling job.
 
-Sau khi mật khẩu đổi:
+After the password changes:
 
-1. Tác vụ thanh toán lấy được mật khẩu mới từ nơi lưu trữ được quản lý.
-2. Dịch vụ đối soát tiếp tục dùng mật khẩu cũ và bắt đầu lỗi.
-3. Lịch chạy báo cáo chỉ chạy cuối tháng nên lỗi chưa xuất hiện ngay.
-4. Nhóm vận hành khôi phục mật khẩu cũ để cứu dịch vụ, làm mất hiệu lực kiểm soát vừa triển khai.
+1. The payment job retrieves the new password from the managed store.
+2. The reconciliation service continues using the old password and starts failing.
+3. The report schedule only runs at month-end, so its failure does not surface immediately.
+4. Operations restores the old password to rescue the service, invalidating the newly deployed control.
 
-Sai sót gốc không nằm ở thao tác đổi mật khẩu. Sai sót nằm ở việc thiếu quan hệ giữa tài khoản, credential và các consumer đang sử dụng credential đó.
+The root mistake does not lie in the password change operation. The mistake lies in lacking the relationships between the account, its credentials, and the consumers using that credential.
 
-Một inventory đủ tốt giúp trả lời các quyết định cụ thể:
+A sufficiently good inventory helps answer concrete decisions:
 
-| Quyết định | Thông tin inventory cần cung cấp |
+| Decision | Information the inventory must provide |
 | --- | --- |
-| Đưa tài khoản vào vault | Chủ sở hữu, credential nào cần quản lý, consumer nào lấy credential, cách chuyển đổi |
-| Giảm quyền | Công việc thực tế, tài nguyên đích, quyền hiệu lực, bằng chứng nhu cầu |
-| Luân chuyển credential | Tất cả consumer đã biết, cách nạp lại credential, lịch chạy, cửa sổ thay đổi |
-| Chuyển sang danh tính ngắn hạn | Workload có thể lấy danh tính bằng cơ chế nào, bên nào phát hành, giới hạn tin cậy |
-| Xử lý rò rỉ | Phạm vi ảnh hưởng, các đường truy cập, owner liên hệ, cách thu hồi và khôi phục |
-| Ngừng sử dụng | Phụ thuộc đã được kiểm tra, bằng chứng không còn nhu cầu, kế hoạch vô hiệu hóa và theo dõi |
+| Onboard account to vault | Owner, which credentials need management, which consumers fetch credentials, migration approach |
+| Reduce privileges | Actual job/function, target resources, effective permissions, evidence of need |
+| Rotate credentials | All known consumers, credential reload mechanism, run schedule, change window |
+| Migrate to short-lived identity | How the workload can obtain identity, issuer, trust boundaries |
+| Handle exposure/leakage | Blast radius, access paths, owner contact, revocation and recovery procedures |
+| Decommission | Checked dependencies, evidence of no remaining need, disabling and monitoring plan |
 
-Với danh tính máy, cần ghi bằng chứng phù hợp như sự kiện xác thực, sử dụng secret, phát hành token và thao tác quản trị. Không phải mọi tài khoản dịch vụ đều tạo ra một phiên tương tác có thể quay lại màn hình; không nên dùng việc có session recording làm tiêu chí duy nhất để đánh giá độ bao phủ PAM.
+For machine identities, appropriate evidence must be recorded, such as authentication events, secret usage, token issuance, and administrative operations. Not every service account creates an interactive session that can be screen-recorded; session recording availability should not be used as the sole criterion to evaluate PAM coverage.
 
-## 3. Những đối tượng dễ bị nhầm với nhau
+## 3. Entities commonly confused with one another
 
-### 3.1. Danh tính không phải credential
+### 3.1. Identity is not credential
 
-Danh tính là đối tượng mà hệ thống nhận diện và cấp quyền. Credential là phương tiện hoặc bằng chứng được dùng trong quá trình xác thực.
+An identity is the entity a system recognizes and grants permissions to. A credential is the means or proof used during authentication.
 
-Một tài khoản có thể đồng thời có mật khẩu, khóa công khai được đăng ký và nhiều credential còn hiệu lực trong giai đoạn chuyển đổi. Ngược lại, một credential bị sao chép tới nhiều nơi không biến thành nhiều danh tính khác nhau.
+An account can simultaneously have a password, a registered public key, and multiple valid credentials during a transition period. Conversely, a credential copied to multiple places does not become multiple distinct identities.
 
-Ví dụ:
+Example:
 
 ~~~text
-Danh tính:
+Identity:
   directory-prod / object-7f3a
 
-Credential đang biết:
+Known credentials:
   password-ref-01
   public-key-fingerprint-02
 
-Consumer:
+Consumers:
   payment-worker
   reconciliation-job
 ~~~
 
-Inventory phải giữ được các quan hệ này. Nếu chỉ có cột “tên tài khoản” và “mật khẩu đã đổi”, bạn không biết credential nào còn hiệu lực và ai còn sử dụng nó.
+The inventory must preserve these relationships. If you only have columns for “account name” and “password changed”, you do not know which credentials remain valid or who is still using them.
 
-Không lưu mật khẩu, private key, token, mã khôi phục hoặc nội dung secret trong inventory. Chỉ lưu tham chiếu tới kho quản lý được cấp quyền, loại credential và metadata cần thiết. Ngay cả đường dẫn secret hoặc tên workload cũng có thể nhạy cảm; inventory cần được bảo vệ như dữ liệu vận hành quan trọng.
+Do not store passwords, private keys, tokens, recovery codes, or secret values in the inventory. Only store references to an authorized management store, credential types, and necessary metadata. Even secret paths or workload names can be sensitive; the inventory must be protected as critical operational data.
 
-### 3.2. Danh tính không phải workload
+### 3.2. Identity is not workload
 
-Workload là ứng dụng, tiến trình, job hoặc dịch vụ đang thực hiện công việc. Tài khoản là danh tính workload dùng khi truy cập một tài nguyên hoặc chạy trong một miền bảo mật.
+A workload is an application, process, job, or service performing work. An account is the identity the workload uses when accessing a resource or running within a security domain.
 
-Một workload có thể sử dụng nhiều danh tính: danh tính để chạy tiến trình, tài khoản cơ sở dữ liệu và danh tính để gọi một API. Một danh tính cũng có thể bị nhiều workload dùng chung. Vì vậy, quan hệ này thường không phải một-một.
+One workload may use multiple identities: an identity to run the process, a database account, and an identity to call an API. One identity may also be shared by multiple workloads. Therefore, this relationship is often not one-to-one.
 
-Cần kiểm kê cả hai chiều:
+Both directions must be inventoried:
 
-- Từ tài khoản: workload nào đang dùng tài khoản?
-- Từ workload: workload đang dùng những danh tính nào để chạy và truy cập hệ thống khác?
+- From account: which workloads are using the account?
+- From workload: which identities is the workload using to run and access other systems?
 
-Chiều thứ hai giúp phát hiện lỗ hổng mà việc xuất danh sách tài khoản không thể chỉ ra, chẳng hạn một job cấu hình dùng credential cá nhân của kỹ sư.
+The second direction helps uncover gaps that exporting an account list cannot reveal, such as a job configured to use an engineer's personal credential.
 
-### 3.3. Vai trò không phải lúc nào cũng là tài khoản
+### 3.3. A role is not always an account
 
-Một vai trò có thể là tập quyền, hoặc là đối tượng có thể được đảm nhận để nhận quyền tạm thời, tùy nền tảng. Không nên tự động đếm mọi role thành một service account độc lập.
+A role may be a set of permissions, or an entity that can be assumed to receive temporary permissions, depending on the platform. You should not automatically count every role as an independent service account.
 
-Hãy ghi rõ:
+Explicitly record:
 
-- Danh tính gốc nào được phép sử dụng vai trò.
-- Điều kiện hoặc quan hệ tin cậy cho phép sử dụng.
-- Phạm vi tài nguyên mà vai trò có thể tác động.
-- Bằng chứng việc đảm nhận vai trò và việc sử dụng quyền.
+- Which source identities are allowed to use the role.
+- Conditions or trust relationships permitting usage.
+- Scope of resources the role can affect.
+- Evidence of role assumption and permission usage.
 
-Khi một workload dùng token ngắn hạn, inventory thường quản lý danh tính workload, cấu hình tin cậy và quyền được cấp. Không cần tạo một bản ghi tài khoản bền vững cho từng token hay từng lần khởi chạy.
+When a workload uses short-lived tokens, the inventory typically manages the workload identity, trust configuration, and granted permissions. There is no need to create a persistent account record for each token or each execution run.
 
-### 3.4. Owner không phải tài khoản đang sở hữu file
+### 3.4. Owner is not the account that owns a file
 
-“Owner” trong inventory là bên chịu trách nhiệm giải thích nhu cầu, phê duyệt thay đổi và xử lý vòng đời của tài khoản. Đây không phải khái niệm chủ sở hữu file trên hệ điều hành.
+“Owner” in the inventory is the party accountable for justifying the need, approving changes, and handling the account lifecycle. This is not the operating system file owner concept.
 
-Nên phân biệt ít nhất:
+At a minimum, distinguish:
 
-- **Owner nghiệp vụ hoặc dịch vụ:** xác nhận tài khoản phục vụ quy trình nào và còn cần hay không.
-- **Owner kỹ thuật:** biết cấu hình, consumer, triển khai và khôi phục.
-- **Bên vận hành kiểm soát:** quản lý vault, cơ chế luân chuyển hoặc nền tảng danh tính.
+- **Business or service owner:** confirms which process the account serves and whether it is still needed.
+- **Technical owner:** knows the configuration, consumers, deployment, and recovery.
+- **Control operator:** manages the vault, rotation mechanism, or identity platform.
 
-Một nhóm có thể đảm nhiệm nhiều vai trò trong tổ chức nhỏ, nhưng trách nhiệm vẫn cần được ghi rõ. Người tạo tài khoản không tự động trở thành owner lâu dài. Một tên nhóm cũng chưa đủ nếu không có kênh liên hệ và cơ chế nhận trách nhiệm.
+One team may cover multiple roles in a small organization, but responsibilities still need to be clearly documented. The account creator does not automatically become the long-term owner. A team name alone is also insufficient without a contact channel and an accountability mechanism.
 
-## 4. Phạm vi kiểm kê
+## 4. Inventory scope
 
-Phạm vi phải bám vào cách danh tính được sử dụng, không chỉ vào quy ước tên như `svc_`. Tên là tín hiệu khám phá, không phải bằng chứng đầy đủ.
+Scope must follow how identities are used, not just naming conventions like `svc_`. A name is a discovery signal, not complete proof.
 
-Các nhóm thường cần xem xét:
+Groups that typically need to be examined:
 
-| Nhóm | Ví dụ | Câu hỏi kiểm kê |
+| Group | Examples | Inventory questions |
 | --- | --- | --- |
-| Tài khoản dịch vụ trong hệ điều hành hoặc directory | Danh tính chạy dịch vụ nền, tác vụ theo lịch | Chạy trên máy nào, ai triển khai, có đăng nhập tương tác được không? |
-| Tài khoản ứng dụng và cơ sở dữ liệu | Tài khoản kết nối dữ liệu, tài khoản tích hợp | Ứng dụng nào dùng, được thao tác trên schema hoặc dữ liệu nào? |
-| Danh tính workload trên nền tảng | Danh tính cho container, máy ảo, tác vụ xử lý | Workload nào được gắn danh tính, giới hạn cấp quyền nằm ở đâu? |
-| Danh tính tự động hóa | Bot triển khai, job sao lưu, pipeline | Có thể thay đổi môi trường nào, credential được phân phối qua đường nào? |
-| Tài khoản tích hợp dịch vụ ngoài | Bot hoặc client kết nối hệ thống khác | Bên nào sở hữu, phạm vi API nào được phép, thu hồi bằng cách nào? |
-| Tài khoản dùng sai mục đích | Tài khoản cá nhân được nhúng trong một job | Ai chịu trách nhiệm chuyển đổi và tác động khi nhân sự thay đổi? |
+| OS or directory service accounts | Identities running background services, scheduled tasks | Which hosts do they run on, who deploys them, can they log in interactively? |
+| Application and database accounts | Data connection accounts, integration accounts | Which applications use them, which schemas or data can they act on? |
+| Platform workload identities | Identities for containers, VMs, processing tasks | Which workloads have the identity attached, where are the permission boundaries? |
+| Automation identities | Deployment bots, backup jobs, pipelines | Which environments can they modify, through which path are credentials distributed? |
+| External service integration accounts | Bots or clients connecting to other systems | Which party owns them, which API scopes are permitted, how are they revoked? |
+| Misused accounts | Personal accounts embedded in a job | Who is responsible for migrating them and what is the impact when staff change? |
 
-Không phải service account nào cũng có quyền đặc biệt. Tuy nhiên, nên bắt đầu từ quần thể danh tính máy trong phạm vi đã chọn rồi phân loại mức đặc quyền. Nếu chỉ tìm nhóm “Administrators”, bạn có thể bỏ sót tài khoản chỉ có quyền đọc nhưng đọc được dữ liệu rất nhạy cảm, hoặc tài khoản triển khai có thể sửa mã sẽ chạy dưới quyền cao hơn.
+Not every service account has elevated privileges. However, you should start from the machine identity population within the chosen scope and then classify privilege levels. If you only search the “Administrators” group, you may miss read-only accounts that can read highly sensitive data, or deployment accounts that can modify code that will run under higher privileges.
 
-Phạm vi cũng cần ghi giới hạn: những hệ thống nào đã được khảo sát, hệ thống nào chưa có nguồn dữ liệu và loại tài khoản nào đang nằm ngoài đợt kiểm kê. Không biến “chưa quan sát được” thành “không tồn tại”.
+Scope must also document boundaries: which systems have been surveyed, which systems lack data sources, and which account types are currently excluded from the inventory cycle. Do not turn “not yet observed” into “does not exist”.
 
-## 5. Mô hình dữ liệu tối thiểu
+## 5. Minimum data model
 
-Một bảng phẳng có thể phù hợp khi bắt đầu, nhưng nên giữ các thực thể và quan hệ rõ ràng. Khi quy mô tăng, chúng có thể được tách thành nhiều bảng hoặc đối tượng liên kết.
+A flat table may suffice when starting out, but entities and relationships should be kept clear. As scale grows, they can be split into multiple tables or linked objects.
 
 ~~~mermaid
 flowchart LR
-    O["Nhóm chịu trách nhiệm"] -->|quản lý| I["Danh tính dịch vụ"]
-    W["Workload / job"] -->|sử dụng| I
-    I -->|xác thực bằng| C["Tham chiếu credential"]
-    I -->|được cấp| G["Quyền / quan hệ tin cậy"]
-    G -->|tác động tới| R["Tài nguyên đích"]
-    E["Nguồn và bằng chứng"] -->|xác nhận| I
-    E -->|xác nhận| W
-    E -->|xác nhận| G
+    O["Accountable team"] -->|manages| I["Service identity"]
+    W["Workload / job"] -->|uses| I
+    I -->|authenticates with| C["Credential reference"]
+    I -->|is granted| G["Permissions / trust relationship"]
+    G -->|acts on| R["Target resource"]
+    E["Sources and evidence"] -->|confirms| I
+    E -->|confirms| W
+    E -->|confirms| G
 ~~~
 
-### 5.1. Các trường quan trọng
+### 5.1. Key fields
 
-| Nhóm trường | Nội dung nên có | Lý do |
+| Field group | Content to include | Rationale |
 | --- | --- | --- |
-| Định danh | ID nội bộ, nền tảng, miền hoặc tenant, native ID, tên hiển thị | Tránh gộp nhầm tài khoản trùng tên |
-| Mục đích | Mô tả công việc, dịch vụ liên quan, môi trường | Phân biệt nhu cầu hợp lệ với tài khoản không rõ công dụng |
-| Trách nhiệm | Owner dịch vụ, owner kỹ thuật, kênh liên hệ, lần xác nhận gần nhất | Có bên chịu trách nhiệm khi thay đổi hoặc xảy ra sự cố |
-| Consumer | Workload, nơi triển khai, instance hoặc mẫu triển khai, lịch chạy | Xác định phụ thuộc và phạm vi thay đổi |
-| Quyền | Quyền được cấp, quyền hiệu lực đã kiểm tra, tài nguyên, đường nâng quyền | Đánh giá tác động thực tế |
-| Xác thực | Loại credential, nơi quản lý, tham chiếu, hạn hoặc kỳ quản lý nếu có | Chuẩn bị luân chuyển, thu hồi và chuyển đổi |
-| Hoạt động | Lần dùng quan sát được, nguồn log, cửa sổ bao phủ, độ trễ | Diễn giải đúng tín hiệu đang dùng hoặc không thấy dùng |
-| Vòng đời | Ngày tạo nếu biết, trạng thái vận hành, thời điểm rà soát, kế hoạch kết thúc | Ngăn danh tính tồn tại vô thời hạn |
-| Kiểm soát | Vault, giám sát, chính sách ngắn hạn, ngoại lệ có hạn | Phân biệt tài khoản đã biết với tài khoản đã được bảo vệ |
-| Bằng chứng | Nguồn, thời điểm thu thập, phương pháp, độ tin cậy, mâu thuẫn | Cho phép kiểm tra và tái hiện quyết định |
+| Identification | Internal ID, platform, domain or tenant, native ID, display name | Avoid mistakenly merging accounts with duplicate names |
+| Purpose | Job/function description, associated service, environment | Distinguish legitimate need from unclear-purpose accounts |
+| Accountability | Service owner, technical owner, contact channel, last confirmation | Ensure an accountable party exists for changes or incidents |
+| Consumers | Workload, deployment location, instances or deployment patterns, schedule | Identify dependencies and change blast radius |
+| Permissions | Granted permissions, verified effective permissions, resources, privilege escalation paths | Assess actual impact |
+| Authentication | Credential type, management location, reference, expiration or management cycle if any | Prepare rotation, revocation, and migration |
+| Activity | Last observed use, log source, coverage window, latency | Correctly interpret active vs. unobserved usage signals |
+| Lifecycle | Creation date if known, operational state, review due date, retirement plan | Prevent identities from persisting indefinitely |
+| Controls | Vault, monitoring, short-lived policy, time-bound exceptions | Distinguish known accounts from protected accounts |
+| Evidence | Source, collection timestamp, method, confidence, conflicts | Enable auditing and reproducibility of decisions |
 
-Không bắt buộc biết mọi giá trị trong lần nhập đầu tiên. Giá trị chưa biết phải được ghi nhận minh bạch và đi kèm người xử lý, thay vì điền dữ liệu suy đoán để làm đẹp báo cáo.
+It is not mandatory to know every value on initial entry. Unknown values must be recorded transparently and assigned an owner to resolve, rather than filling in speculative data to make reports look complete.
 
-### 5.2. Khóa định danh
+### 5.2. Identifier key
 
-Một khóa thực dụng có thể được xây từ:
+A practical key can be constructed from:
 
 ~~~text
 platform + authority_scope + native_object_id
 ~~~
 
-Trong đó:
+Where:
 
-- `platform` phân biệt nền tảng hoặc hệ thống.
-- `authority_scope` là miền quản lý danh tính, chẳng hạn directory, tenant hoặc máy cục bộ.
-- `native_object_id` là mã đối tượng ổn định mà nguồn cung cấp, nếu có.
+- `platform` distinguishes the platform or system.
+- `authority_scope` is the identity management domain, such as a directory, tenant, or local host.
+- `native_object_id` is the stable object identifier provided by the source, if available.
 
-Ví dụ, hai máy có thể cùng có tài khoản cục bộ tên `backup` nhưng đó là hai đối tượng khác nhau. Một tài khoản bị xóa rồi tạo lại cùng tên cũng không nên mặc nhiên được nối với lịch sử của đối tượng cũ.
+For example, two hosts may both have a local account named `backup`, but they are two distinct objects. An account that is deleted and recreated with the same name should also not be implicitly linked to the old object's history.
 
-Nếu hệ thống không cung cấp ID ổn định, phải ghi rõ khóa thay thế, giới hạn của nó và bằng chứng liên kết. Không dùng tên hiển thị làm khóa duy nhất mà không ghi nhận rủi ro này.
+If a system does not provide a stable ID, document the substitute key, its limitations, and linking evidence. Do not use display name as a unique key without recording this risk.
 
-### 5.3. Tránh gộp mọi trạng thái vào một cột
+### 5.3. Avoid collapsing all states into one column
 
-Các câu hỏi sau độc lập với nhau:
+The following questions are independent of one another:
 
-- Tài khoản còn được kích hoạt không?
-- Owner đã xác nhận chưa?
-- Dữ liệu inventory có đủ không?
-- Đã có vault hoặc cơ chế quản lý tương ứng chưa?
-- Credential còn hiệu lực không?
-- Tài khoản đang chờ ngừng sử dụng hay chỉ tạm dừng?
+- Is the account still enabled?
+- Has the owner confirmed it?
+- Is the inventory data complete?
+- Is there a vault or corresponding management mechanism?
+- Is the credential still valid?
+- Is the account pending decommissioning or only temporarily paused?
 
-Một tài khoản có thể đang hoạt động, owner đã xác nhận, nhưng chưa được đưa vào cơ chế quản lý credential. Một tài khoản đã vô hiệu hóa vẫn cần lưu lịch sử để điều tra và chứng minh quá trình ngừng sử dụng.
+An account may be active and owner-confirmed, yet not onboarded to credential management. A disabled account still needs its history retained for investigations and proving the decommissioning process.
 
-Nếu chỉ có cột `status: done`, người đọc không biết điều gì thực sự đã hoàn tất.
+If there is only a `status: done` column, readers cannot tell what has actually been completed.
 
-## 6. Ví dụ bản ghi inventory
+## 6. Example inventory record
 
-Ví dụ dưới đây là dữ liệu minh họa, không chứa secret. Tên trường chỉ là thiết kế tham khảo, không phải schema bắt buộc của một sản phẩm PAM.
+The example below is illustrative data containing no secrets. Field names are a reference design, not a mandatory schema of any PAM product.
 
 ~~~yaml
 inventory_id: sai-0042
@@ -213,7 +213,7 @@ identity:
 
 purpose:
   service: invoice-export
-  description: Xuất dữ liệu hóa đơn đã chốt sang hệ thống kế toán
+  description: Export finalized invoice data to the accounting system
 
 ownership:
   service_owner_team: finance-platform
@@ -225,21 +225,21 @@ ownership:
 consumers:
   - workload_id: invoice-export-nightly
     deployment_scope: production-batch
-    schedule: Hằng ngày sau khi chốt dữ liệu
+    schedule: Daily after data finalization
     dependency_evidence_ref: deployment-record/export-nightly
   - workload_id: invoice-export-retry
     deployment_scope: production-batch
-    schedule: Theo yêu cầu khôi phục tác vụ lỗi
+    schedule: On-demand recovery for failed jobs
     dependency_evidence_ref: runbook/export-retry
 
 access:
   privileged: true
-  privilege_reason: Có thể thực hiện thủ tục xuất tập dữ liệu tài chính
+  privilege_reason: Can execute financial dataset export procedure
   target_refs:
     - database/finance-prod
   verified_effective_scope:
-    - Thực thi thủ tục xuất dữ liệu được phê duyệt
-    - Ghi vào thư mục trao đổi của quy trình xuất
+    - Execute approved data export procedure
+    - Write to export process exchange directory
   interactive_use: prohibited_by_policy
   effective_access_verified_at: "2026-11-21"
 
@@ -248,14 +248,14 @@ authentication:
   credential_refs:
     - credential-metadata/cred-017
   secret_location_ref: vault-reference/finance/invoice-export
-  consumer_refresh_method: Tải lại cấu hình qua quy trình triển khai được quản lý
+  consumer_refresh_method: Reload configuration via managed deployment workflow
 
 activity:
   last_observed_at: "2026-11-25T18:05:00Z"
   evidence_window_start: "2026-10-01T00:00:00Z"
   evidence_window_end: "2026-11-25T23:59:59Z"
   source_ref: evidence/authentication-summary-017
-  coverage_note: Có log của đích chính; cần đối soát thêm tác vụ retry
+  coverage_note: Primary target logs present; retry job still needs reconciliation
 
 controls:
   credential_management: managed
@@ -275,341 +275,341 @@ provenance:
     collected_at: "2026-11-25T09:00:00Z"
 ~~~
 
-Có ba điểm đáng chú ý trong bản ghi:
+Three points stand out in this record:
 
-1. Tài khoản đã có cơ chế quản lý credential nhưng chưa sẵn sàng luân chuyển cho mọi consumer. Hai trạng thái không được đánh đồng.
-2. Chính sách cấm tương tác không tự chứng minh rằng nền tảng đã chặn mọi đường đăng nhập tương tác. Cần bằng chứng kiểm tra cấu hình và thử nghiệm phù hợp.
-3. Log cho thấy hoạt động ở một đích, nhưng chưa xác nhận đầy đủ tác vụ retry. Bản ghi giữ lại khoảng trống đó để tiếp tục xử lý.
+1. The account has credential management in place, but is not yet ready for rotation across all consumers. The two states must not be conflated.
+2. Policy prohibiting interactive use does not by itself prove the platform blocks all interactive login paths. Configuration inspection and appropriate testing evidence are needed.
+3. Logs show activity on one target, but have not yet fully confirmed the retry job. The record preserves that gap for follow-up.
 
-## 7. Quy trình xây dựng inventory
+## 7. Inventory building workflow
 
-### 7.1. Xác định phạm vi và bên chịu trách nhiệm
+### 7.1. Define scope and accountable parties
 
-Bắt đầu bằng một phạm vi có thể kiểm chứng, chẳng hạn các workload production của một dịch vụ và những hệ thống chúng truy cập. Ghi rõ môi trường, hệ thống, nhóm vận hành và thời điểm chụp dữ liệu.
+Start with a verifiable scope, such as the production workloads of a service and the systems they access. Document the environment, systems, operations teams, and snapshot timestamp.
 
-Thống nhất trước định nghĩa:
+Agree on definitions upfront:
 
-- Thế nào là một tài khoản dịch vụ trong phạm vi kiểm kê.
-- Thế nào là quyền đặc biệt đối với từng loại tài nguyên.
-- Thế nào là owner đã xác nhận.
-- Dữ liệu nào đủ để ghi “đã biết consumer”.
-- Ngoại lệ phải có người nhận trách nhiệm và hạn rà soát ra sao.
+- What qualifies as a service account within inventory scope.
+- What qualifies as elevated privilege for each resource type.
+- What constitutes a confirmed owner.
+- What data suffices to mark “known consumers”.
+- How exceptions must have an assigned owner and review deadline.
 
-Nếu thiếu các định nghĩa này, các nhóm có thể dùng cùng một từ nhưng báo cáo các đối tượng khác nhau.
+Without these definitions, teams may use the same terms while reporting different objects.
 
-### 7.2. Thu thập từ nhiều nguồn bổ sung cho nhau
+### 7.2. Collect from complementary sources
 
-| Nguồn | Giúp thấy | Hạn chế |
+| Source | What it reveals | Limitations |
 | --- | --- | --- |
-| Directory hoặc danh sách tài khoản nền tảng | Đối tượng, trạng thái, thuộc tính, nhóm | Không chứng minh ứng dụng nào đang dùng |
-| Cấu hình dịch vụ, scheduler và triển khai | Danh tính được khai báo cho workload | Có thể là cấu hình cũ, chưa triển khai hoặc bị ghi đè |
-| Vault và hệ thống phân phối secret | Credential đã được quản lý, lịch sử truy cập tham chiếu | Không thấy credential nằm ngoài phạm vi quản lý |
-| Log xác thực và log tài nguyên | Hoạt động đã quan sát và đích truy cập | Bị giới hạn bởi retention, chất lượng và độ bao phủ |
-| Cấu hình quyền và quan hệ tin cậy | Khả năng truy cập hoặc đảm nhận quyền | Quyền hiệu lực có thể cần tổng hợp nhiều lớp |
-| Danh mục ứng dụng, IaC và hồ sơ triển khai | Liên kết dịch vụ, môi trường, nhóm phụ trách | Không bảo đảm trạng thái thực tế khớp khai báo |
-| Xác nhận của owner | Mục đích, lịch chạy hiếm, phụ thuộc ngoài tài liệu | Có thể thiếu hoặc dựa trên trí nhớ |
+| Directory or platform account lists | Objects, status, attributes, groups | Does not prove which applications use them |
+| Service, scheduler, and deployment configs | Identities declared for workloads | May be stale, undeployed, or overridden |
+| Vault and secret distribution systems | Managed credentials, reference access history | Does not see unmanaged credentials |
+| Authentication and resource logs | Observed activity and accessed targets | Limited by retention, quality, and coverage |
+| Permission configs and trust relationships | Ability to access or assume privileges | Effective permissions may require aggregating multiple layers |
+| Application catalog, IaC, and deployment records | Service links, environments, owning teams | Does not guarantee actual state matches declarations |
+| Owner confirmation | Purpose, infrequent schedules, undocumented dependencies | May be incomplete or rely on memory |
 
-Thu thập metadata với quyền đọc phù hợp. Không cần xuất nội dung credential để biết một tài khoản tồn tại hoặc một workload tham chiếu tới secret nào.
+Collect metadata with appropriate read permissions. You do not need to export credential values to know an account exists or which secret a workload references.
 
-Đặc biệt, công cụ tìm kiếm cấu hình không được đưa giá trị secret vào log, ticket hoặc bảng inventory. Nếu phát hiện credential lộ trong cấu hình, tạo hồ sơ xử lý theo quy trình sự cố và chỉ lưu tham chiếu được kiểm soát.
+In particular, configuration search tools must never put secret values into logs, tickets, or inventory tables. If a credential is discovered exposed in configuration, create a remediation record under the incident process and store only a controlled reference.
 
-### 7.3. Chuẩn hóa và đối chiếu
+### 7.3. Normalize and reconcile
 
-Sau khi nhập dữ liệu:
+After ingesting data:
 
-1. Chuẩn hóa môi trường, nền tảng và miền quản lý.
-2. Liên kết bản ghi theo ID ổn định; giữ tên cũ như alias khi cần.
-3. Tách quan hệ consumer khỏi bản ghi danh tính để tránh lặp hoặc mất dữ liệu.
-4. Đính kèm nguồn và thời điểm cho thông tin quan trọng.
-5. Ghi nhận mâu thuẫn, chưa vội chọn giá trị làm trạng thái cuối.
+1. Normalize environment, platform, and authority scope.
+2. Link records by stable ID; retain old names as aliases when needed.
+3. Separate consumer relationships from the identity record to avoid duplication or data loss.
+4. Attach source and timestamp to critical information.
+5. Record conflicts rather than rushing to pick a final state.
 
-Ví dụ, directory báo tài khoản đã bị vô hiệu hóa nhưng log có sự kiện thành công sau đó. Cần kiểm tra tài khoản có đúng cùng ID không, thời gian của log, thời điểm thu thập, loại sự kiện và khả năng credential hoặc phiên đã được cấp trước đó còn sử dụng được. Không tự kết luận rằng directory sai hoặc log sai.
+For example, the directory reports the account is disabled, yet logs show subsequent successful events. Check whether it is the exact same ID, log timestamps, collection timestamps, event types, and whether previously issued credentials or sessions could still be used. Do not automatically conclude the directory is wrong or the logs are wrong.
 
-Khi xác định quyền, ghi cả quyền trực tiếp và các đường cấp quyền gián tiếp liên quan như nhóm, vai trò, quan hệ tin cậy hoặc khả năng sửa thành phần khác. Không coi một lần xuất nhóm thành viên là mô tả hoàn chỉnh quyền hiệu lực trên mọi tài nguyên.
+When determining permissions, record both direct permissions and relevant indirect grant paths such as groups, roles, trust relationships, or ability to modify other components. Do not treat a single group membership export as a complete description of effective permissions across all resources.
 
-### 7.4. Xác nhận owner và consumer
+### 7.4. Confirm owners and consumers
 
-Gửi owner một tập câu hỏi có thể trả lời được:
+Send owners an actionable set of questions:
 
-- Tài khoản phục vụ chức năng nào?
-- Những workload nào đang sử dụng?
-- Môi trường và tài nguyên đích nào liên quan?
-- Có tác vụ theo quý, cuối năm hoặc chỉ chạy khi khôi phục không?
-- Credential được lấy và nạp lại như thế nào?
-- Ai phê duyệt thay đổi quyền, luân chuyển và ngừng sử dụng?
-- Bằng chứng hoặc tài liệu nào xác nhận các câu trả lời?
+- What function does the account serve?
+- Which workloads are using it?
+- Which environments and target resources are involved?
+- Are there quarterly, year-end, or recovery-only jobs?
+- How are credentials retrieved and reloaded?
+- Who approves permission changes, rotation, and decommissioning?
+- What evidence or documentation confirms the answers?
 
-Owner xác nhận mục đích không có nghĩa mọi quyền hiện tại đều hợp lý. Danh sách consumer do owner cung cấp cũng cần được đối chiếu với cấu hình và hoạt động quan sát được.
+Owner confirmation of purpose does not mean all current permissions are justified. The consumer list provided by the owner must also be reconciled against configuration and observed activity.
 
-Đối với tài khoản dùng chung, phải ghi từng consumer đã biết và người chịu trách nhiệm cho từng quan hệ. Không ghi “dùng cho nhiều hệ thống” rồi coi như đã hoàn tất kiểm kê.
+For shared accounts, every known consumer and the party responsible for each relationship must be recorded. Do not write “used for multiple systems” and consider the inventory complete.
 
-### 7.5. Phân loại và lập danh sách hành động
+### 7.5. Classify and build an action list
 
-Phân loại dựa trên khả năng tác động và chất lượng kiểm soát:
+Classify based on potential impact and control quality:
 
-- Quyền có thể thay đổi hệ thống, dữ liệu hoặc cơ chế cấp quyền khác.
-- Mức nhạy cảm và mức quan trọng của tài nguyên.
-- Số consumer và môi trường cùng sử dụng danh tính.
-- Credential tồn tại lâu, được sao chép rộng hoặc chưa rõ nơi quản lý.
-- Khả năng truy cập tương tác hoặc truy cập từ vùng không dự kiến.
-- Chất lượng owner, log và bằng chứng phụ thuộc.
+- Permissions that can alter systems, data, or other authorization mechanisms.
+- Sensitivity and criticality of resources.
+- Number of consumers and environments sharing the identity.
+- Long-lived, widely copied, or unmanaged-location credentials.
+- Interactive access capability or access from unexpected zones.
+- Quality of ownership, logs, and dependency evidence.
 
-Không nên chỉ chấm điểm theo độ dài mật khẩu hoặc số ngày từ lần dùng gần nhất. Tài khoản phục hồi thảm họa có thể ít hoạt động nhưng có phạm vi tác động rất lớn.
+Do not score solely on password length or days since last use. A disaster recovery account may show little activity yet have a massive blast radius.
 
-Mỗi vấn đề nên tạo ra hành động rõ ràng, chẳng hạn “xác nhận consumer của job khôi phục trước ngày X” hoặc “tách danh tính staging khỏi production”, kèm owner xử lý. “Cần cải thiện bảo mật” không phải một hành động có thể nghiệm thu.
+Each issue should produce a clear action, such as “confirm consumers of the recovery job before date X” or “separate staging identity from production”, with an assigned action owner. “Need to improve security” is not an actionable item with verifiable acceptance criteria.
 
-### 7.6. Duy trì bằng sự kiện và rà soát định kỳ
+### 7.6. Maintain via events and periodic reconciliation
 
-Inventory không hoàn tất một lần rồi đứng yên. Cần cập nhật khi:
+Inventory is not completed once and left static. Update it when:
 
-- Tạo, đổi tên, vô hiệu hóa hoặc xóa danh tính.
-- Thêm workload, consumer hoặc tài nguyên đích.
-- Đổi owner hoặc giải thể nhóm.
-- Thay cơ chế xác thực, credential hoặc nơi quản lý.
-- Thay quyền, quan hệ tin cậy hoặc đường truy cập.
-- Phát hiện sự cố, cấu hình lệch hoặc tài khoản ngoài danh mục.
+- Identities are created, renamed, disabled, or deleted.
+- Workloads, consumers, or target resources are added.
+- Owners change or teams dissolve.
+- Authentication mechanisms, credentials, or management stores change.
+- Permissions, trust relationships, or access paths change.
+- Incidents, configuration drift, or uninventoried accounts are discovered.
 
-Kết hợp cập nhật theo sự kiện với đối soát định kỳ. Tần suất cụ thể phải phù hợp mức rủi ro, tốc độ thay đổi và khả năng quan sát của hệ thống; không có một khoảng thời gian duy nhất phù hợp cho mọi tài khoản.
+Combine event-driven updates with periodic reconciliation. Specific frequency must match risk level, rate of change, and system observability; no single interval fits every account.
 
-## 8. Đánh giá các dấu hiệu rủi ro thường gặp
+## 8. Evaluating common risk signals
 
-### 8.1. Chưa rõ owner
+### 8.1. Unclear owner
 
-Cần phân biệt:
+Distinguish between:
 
-- Chưa thu thập được thông tin owner.
-- Nhóm được ghi trong dữ liệu đã giải thể.
-- Người được ghi nhận không xác nhận trách nhiệm.
-- Tài khoản không còn nhu cầu sử dụng sau khi đã kiểm tra.
+- Owner information has not yet been collected.
+- The team recorded in data has dissolved.
+- The listed person denies responsibility.
+- The account has no remaining business need after verification.
 
-Ba trường hợp đầu là khoảng trống trách nhiệm, chưa đủ để kết luận có thể xóa tài khoản.
+The first three cases are accountability gaps and are insufficient grounds to conclude the account can be deleted.
 
-Gán người điều phối xử lý ngoại lệ, hạn xác minh và biện pháp kiểm soát tạm thời phù hợp. Tài khoản có quyền cao mà không rõ owner cần được ưu tiên vì khó ra quyết định nhanh khi có sự cố.
+Assign an exception coordinator, a verification deadline, and appropriate interim controls. High-privilege accounts with unclear owners must be prioritized because rapid decisions are difficult during an incident.
 
-### 8.2. Không quan sát thấy hoạt động
+### 8.2. No observed activity
 
-Không thấy đăng nhập trong 30 ngày không chứng minh tài khoản không được dùng. Có thể:
+Seeing no logins in 30 days does not prove an account is unused. Possible reasons:
 
-- Tác vụ chỉ chạy cuối quý.
-- Log chỉ lưu được một phần khoảng thời gian.
-- Một giao thức hoặc tài nguyên đích chưa được thu thập.
-- Ứng dụng giữ kết nối dài hoặc dùng token đã cấp.
-- Tên trong log khác alias hiện tại.
+- The job only runs at quarter-end.
+- Logs only retain a partial time window.
+- A protocol or target resource is not being collected.
+- The application holds long-lived connections or uses already-issued tokens.
+- The name in logs differs from the current alias.
 
-Trước khi đề xuất ngừng sử dụng, kiểm tra chu kỳ nghiệp vụ, cấu hình, log đúng nguồn và xác nhận owner. Có thể dùng quy trình vô hiệu hóa có kiểm soát, theo dõi lỗi và khả năng khôi phục theo thay đổi được phê duyệt. Inventory tự nó không phải lệnh xóa hàng loạt tài khoản ít hoạt động.
+Before proposing decommissioning, check business cycles, configurations, authoritative logs, and owner confirmation. A controlled disablement process with error monitoring and approved rollback capability can be used. Inventory by itself is not an instruction for mass deletion of low-activity accounts.
 
-### 8.3. Nhiều workload dùng chung một tài khoản
+### 8.3. Multiple workloads sharing one account
 
-Rủi ro gồm phạm vi ảnh hưởng lớn, khó quy trách nhiệm, luân chuyển phức tạp và quyền bị cộng dồn để đáp ứng tất cả consumer.
+Risks include large blast radius, difficulty assigning accountability, complex rotation, and permission accumulation to satisfy all consumers.
 
-Hướng xử lý thường là tách danh tính theo nhu cầu, môi trường và ranh giới tin cậy phù hợp. Tuy nhiên, việc tách cần kiểm tra khả năng nền tảng, phụ thuộc triển khai và kế hoạch chuyển đổi. Không tạo danh tính mới rồi coi credential cũ đã hết được sử dụng.
+Remediation typically involves splitting identities by need, environment, and appropriate trust boundaries. However, splitting requires checking platform capabilities, deployment dependencies, and a migration plan. Do not create a new identity and assume the old credential is no longer used.
 
-### 8.4. Danh tính production xuất hiện trong môi trường khác
+### 8.4. Production identity appearing in other environments
 
-Ví dụ, một job thử nghiệm sử dụng cùng tài khoản cơ sở dữ liệu với production. Cần kiểm tra cả quyền thực tế lẫn đường truy cập mạng, nơi phân phối credential và quyền sửa cấu hình job.
+For example, a test job uses the same database account as production. Check both actual permissions and network access paths, credential distribution locations, and permissions to edit job configs.
 
-Một nhãn `environment: production` trong danh mục không ngăn credential được sử dụng ở nơi khác. Phải đối chiếu nhãn với bằng chứng triển khai và hoạt động.
+An `environment: production` label in the catalog does not prevent a credential from being used elsewhere. Labels must be reconciled against deployment and activity evidence.
 
-### 8.5. Đã ở vault nhưng chưa kiểm soát được toàn bộ
+### 8.5. Vaulted, but not yet fully controlled
 
-Một bản sao credential nằm trong vault không bảo đảm:
+Having a copy of a credential in a vault does not guarantee:
 
-- Mọi consumer đều lấy credential từ vault.
-- Credential không còn bản sao ngoài quản lý.
-- Các khóa hoặc credential khác của tài khoản đã được kiểm kê.
-- Có thể luân chuyển mà không gián đoạn.
-- Quyền của tài khoản đã tối thiểu.
-- Sự kiện sử dụng được ghi và đối soát đầy đủ.
+- Every consumer retrieves the credential from the vault.
+- No unmanaged copies of the credential remain.
+- Other keys or credentials of the account have been inventoried.
+- Rotation can proceed without disruption.
+- Account permissions are minimized.
+- Usage events are fully logged and reconciled.
 
-Vì vậy, inventory cần trạng thái kiểm soát theo từng khía cạnh và bằng chứng đi kèm, thay vì chỉ có ô đánh dấu “PAM: Yes”.
+Therefore, the inventory needs per-aspect control statuses and accompanying evidence, rather than just a “PAM: Yes” checkbox.
 
-## 9. Chuyển inventory thành kế hoạch kiểm soát PAM
+## 9. Turning inventory into a PAM control plan
 
 ### 9.1. Least privilege
 
-Dùng mục đích và hoạt động hợp lệ để đề xuất tập quyền cần thiết. So sánh với quyền hiệu lực đã kiểm tra, đánh dấu phần dư và lập kế hoạch thử nghiệm với owner.
+Use legitimate purpose and activity to propose the necessary permission set. Compare against verified effective permissions, flag excesses, and plan testing with the owner.
 
-Hoạt động quan sát được chỉ là một nguồn bằng chứng. Một quyền chưa được sử dụng trong cửa sổ log vẫn có thể cần cho khôi phục hoặc tác vụ theo mùa. Phải giải thích và kiểm tra nhu cầu đó trước khi quyết định.
+Observed activity is only one source of evidence. A permission unused during the log window may still be needed for recovery or seasonal tasks. Explain and verify that need before deciding.
 
-### 9.2. Quản lý credential và luân chuyển
+### 9.2. Credential management and rotation
 
-Inventory cung cấp danh sách credential, nơi quản lý và consumer. Từ đó xác định:
+The inventory provides the list of credentials, management stores, and consumers. From there, determine:
 
-- Credential nào phải được đưa vào cơ chế quản lý.
-- Consumer nào cần thay cách lấy hoặc làm mới credential.
-- Khi nào có thể có hai credential hợp lệ trong giai đoạn chuyển đổi nếu nền tảng hỗ trợ.
-- Làm thế nào kiểm tra consumer dùng được credential mới.
-- Khi nào thu hồi credential cũ và theo dõi lỗi sau thay đổi.
+- Which credentials must be onboarded to management mechanisms.
+- Which consumers need changes to how they fetch or refresh credentials.
+- When two valid credentials can coexist during a transition period if the platform supports it.
+- How to verify consumers can use the new credential.
+- When to revoke the old credential and monitor for post-change errors.
 
-Đưa tài khoản vào danh mục là bước khám phá. Xác nhận mọi consumer hoạt động sau thay đổi mới là một phần bằng chứng cho luân chuyển thành công.
+Putting an account in the catalog is the discovery step. Confirming every consumer works after the change is part of the evidence of successful rotation.
 
-### 9.3. Danh tính và quyền ngắn hạn
+### 9.3. Short-lived identities and permissions
 
-Khi nền tảng và workload hỗ trợ, có thể giảm phụ thuộc vào credential dài hạn bằng cơ chế nhận danh tính hoặc quyền có thời hạn.
+When platforms and workloads support it, reduce reliance on long-lived credentials via mechanisms that obtain time-bound identities or permissions.
 
-Inventory vẫn cần ghi danh tính gốc, bên phát hành, đối tượng được phép nhận, điều kiện tin cậy và phạm vi tài nguyên. Token ngắn hạn không sửa được quan hệ tin cậy quá rộng hoặc workload bị gắn quyền vượt nhu cầu.
+The inventory still needs to record the source identity, issuer, authorized recipients, trust conditions, and resource scope. Short-lived tokens do not fix overly broad trust relationships or workloads granted excessive permissions.
 
-JIT và JEA có thể được áp dụng theo khả năng của hệ thống để giới hạn thời gian hoặc phạm vi thao tác. Không nên gán cơ học một quy trình phê duyệt tương tác của con người cho mọi lần chạy của một dịch vụ tự động; cần thiết kế phù hợp yêu cầu vận hành và bằng chứng kiểm soát.
+JIT and JEA can be applied according to system capabilities to limit duration or operational scope. Do not mechanically attach a human interactive approval workflow to every run of an automated service; design controls suited to operational requirements and control evidence.
 
-### 9.4. Ứng phó sự cố
+### 9.4. Incident response
 
-Khi một credential bị nghi lộ, inventory cần giúp trả lời nhanh:
+When a credential is suspected of compromise, the inventory should help quickly answer:
 
-1. Credential thuộc danh tính nào và còn phương thức xác thực nào khác?
-2. Danh tính có quyền ở những tài nguyên nào?
-3. Workload và nhóm nào sẽ bị ảnh hưởng khi thu hồi?
-4. Có thể giảm phạm vi, thay credential hoặc tạm dừng consumer theo cách nào?
-5. Cần giữ lại những log và bằng chứng gì?
+1. Which identity does the credential belong to, and what other authentication methods exist?
+2. On which resources does the identity have permissions?
+3. Which workloads and teams will be affected upon revocation?
+4. How can scope be reduced, credentials replaced, or consumers paused?
+5. Which logs and evidence must be preserved?
 
-Thu hồi credential không đồng nghĩa mọi kết nối, token hoặc phiên đã cấp đều chấm dứt ngay trên mọi nền tảng. Runbook phải xác định việc hủy phiên, thu hồi token hoặc cô lập bổ sung khi có liên quan.
+Revoking a credential does not mean all already-issued connections, tokens, or sessions terminate immediately on every platform. Runbooks must specify session termination, token revocation, or additional isolation where relevant.
 
-## 10. Chỉ số đánh giá chất lượng inventory
+## 10. Inventory quality metrics
 
-Chỉ số cần đi kèm phạm vi, thời điểm và định nghĩa. Một tỷ lệ đẹp trên tập dữ liệu chưa đầy đủ có thể tạo cảm giác kiểm soát sai.
+Metrics must be accompanied by scope, timestamp, and definitions. A nice percentage on an incomplete dataset can create a false sense of control.
 
-### 10.1. Tỷ lệ owner đã xác nhận
-
-~~~text
-Tỷ lệ owner xác nhận =
-  Số danh tính trong phạm vi có owner xác nhận còn hiệu lực
-  / Tổng số danh tính đã khám phá trong phạm vi
-~~~
-
-“Có tên owner” và “owner đã xác nhận” là hai điều khác nhau. Cần quy định xác nhận có hiệu lực đến khi nào hoặc sự kiện nào buộc xác nhận lại.
-
-### 10.2. Tỷ lệ danh tính đã có liên kết consumer
+### 10.1. Confirmed owner rate
 
 ~~~text
-Tỷ lệ có liên kết consumer =
-  Số danh tính có ít nhất một consumer được xác nhận bằng bằng chứng
-  / Tổng số danh tính thuộc nhóm kỳ vọng có consumer
+Confirmed owner rate =
+  In-scope identities with valid owner confirmation
+  / Total discovered identities in scope
 ~~~
 
-Chỉ số này cho biết đã có liên kết, không chứng minh đã tìm đủ mọi consumer. Theo dõi thêm số danh tính đang chờ xác minh phụ thuộc và các phát hiện consumer mới sau những lần đối soát.
+“Has owner name” and “owner confirmed” are two different things. Specify how long a confirmation remains valid or which events force re-confirmation.
 
-Với tài khoản dự phòng, cần ghi runbook và nhu cầu dự kiến thay vì bịa một workload đang hoạt động để tăng tỷ lệ.
-
-### 10.3. Độ bao phủ nguồn kiểm kê
+### 10.2. Consumer-linked identity rate
 
 ~~~text
-Độ bao phủ nguồn =
-  Số nguồn hoặc hệ thống trong phạm vi đã thu thập và đối soát
-  / Tổng số nguồn hoặc hệ thống đã cam kết trong phạm vi
+Consumer-linked rate =
+  Identities with at least one evidence-confirmed consumer
+  / Total identities in categories expected to have consumers
 ~~~
 
-Nguồn được đếm phải có tiêu chí hoàn tất rõ ràng. Chỉ kết nối được API mà chưa đọc đủ đối tượng hoặc không phát hiện lỗi phân trang chưa phải thu thập hoàn tất.
+This metric shows a link exists, not that all consumers have been found. Also track the number of identities awaiting dependency verification and newly discovered consumers after reconciliation cycles.
 
-Không dùng số tài khoản trong vault làm mẫu số cho độ bao phủ toàn bộ danh tính máy. Cách đó loại bỏ ngay những tài khoản nằm ngoài vault mà chương trình cần phát hiện.
+For standby accounts, document the runbook and expected need rather than fabricating an active workload to boost the rate.
 
-### 10.4. Ngoại lệ và độ mới dữ liệu
+### 10.3. Inventory source coverage
 
-Theo dõi thêm:
+~~~text
+Source coverage =
+  In-scope sources or systems collected and reconciled
+  / Total committed sources or systems in scope
+~~~
 
-- Tài khoản có quyền cao chưa rõ owner.
-- Tài khoản có consumer chưa xác minh.
-- Bản ghi quá hạn rà soát.
-- Nguồn thu thập thất bại hoặc dữ liệu quá cũ.
-- Ngoại lệ quá hạn và thời gian xử lý.
-- Tài khoản mới phát hiện chưa có quyết định quản lý.
+Counted sources must have clear completion criteria. Merely connecting to an API without reading all objects or without detecting pagination errors is not complete collection.
 
-Độ mới cần đánh giá theo từng loại thông tin. Owner vừa xác nhận hôm qua không làm cho bản xuất quyền cách đây một năm trở thành dữ liệu quyền hiện hành.
+Do not use the number of accounts in the vault as the denominator for total machine identity coverage. That immediately excludes accounts outside the vault that the program needs to discover.
 
-## 11. Bài thực hành: kiểm kê một luồng xuất báo cáo
+### 10.4. Exceptions and data freshness
 
-### 11.1. Bối cảnh
+Also track:
 
-Dịch vụ Atlas Export tạo báo cáo doanh thu. Nhóm vận hành cung cấp các dữ kiện:
+- High-privilege accounts without a clear owner.
+- Accounts with unverified consumers.
+- Records overdue for review.
+- Failed collection sources or stale data.
+- Overdue exceptions and time to resolution.
+- Newly discovered accounts awaiting a management decision.
 
-- Directory có tài khoản `svc_atlas_export`, đang được kích hoạt.
-- Một job hằng đêm dùng tài khoản này để đọc dữ liệu và tạo tệp báo cáo.
-- Cấu hình job production và staging đều tham chiếu cùng một credential.
-- Vault đã có một bản ghi cho credential.
-- Danh mục ứng dụng ghi owner là một nhân viên đã chuyển nhóm.
-- Log cơ sở dữ liệu chỉ có 14 ngày, thấy hoạt động từ production.
-- Runbook mô tả một tác vụ xuất lại dữ liệu khi khôi phục, nhưng chưa rõ nơi triển khai.
-- Tài khoản có thêm quyền sửa cấu hình một thủ tục dữ liệu; chưa có bằng chứng nhu cầu.
+Freshness must be evaluated per information type. An owner confirming yesterday does not make a permission export from a year ago current permission data.
 
-### 11.2. Yêu cầu
+## 11. Practical exercise: inventorying a report export flow
 
-Tạo bản ghi inventory và bảng hành động. Không suy đoán rằng staging không sử dụng tài khoản chỉ vì log hiện có chưa thấy hoạt động của staging.
+### 11.1. Context
 
-Bản ghi phải có:
+The Atlas Export service generates revenue reports. Operations provides the following facts:
 
-1. Định danh gồm miền quản lý và ID đối tượng nếu thu thập được.
-2. Mục đích và các consumer đã biết, kèm trạng thái xác minh.
-3. Owner được ghi nhận hiện tại và tình trạng chưa xác nhận.
-4. Tham chiếu credential, không có giá trị secret.
-5. Quyền đang biết và phần chưa giải thích được.
-6. Cửa sổ log, giới hạn bằng chứng và dữ liệu còn thiếu.
-7. Hành động có bên phụ trách và điều kiện nghiệm thu.
+- Directory has the `svc_atlas_export` account, currently enabled.
+- A nightly job uses this account to read data and generate report files.
+- Production and staging job configurations both reference the same credential.
+- Vault already has a record for the credential.
+- The application catalog lists the owner as an employee who transferred teams.
+- Database logs only cover 14 days, showing activity from production.
+- A runbook describes a re-export job for recovery, but deployment location is unclear.
+- The account also has permission to modify a data procedure's configuration; no evidence of need exists.
 
-### 11.3. Hướng xử lý tham khảo
+### 11.2. Requirements
 
-| Phát hiện | Cách ghi nhận | Hành động tiếp theo |
+Create an inventory record and an action table. Do not assume staging does not use the account just because current logs show no staging activity.
+
+The record must include:
+
+1. Identification including authority scope and object ID if collectible.
+2. Purpose and known consumers, with verification status.
+3. Currently recorded owner and unconfirmed status.
+4. Credential reference, without secret values.
+5. Known permissions and unexplained portions.
+6. Log window, evidence limitations, and missing data.
+7. Actions with assigned owners and acceptance criteria.
+
+### 11.3. Reference approach
+
+| Finding | How to record | Next action |
 | --- | --- | --- |
-| Owner cũ chuyển nhóm | Owner chưa xác nhận, chưa kết luận tài khoản vô chủ hoàn toàn | Nhóm vận hành dịch vụ nhận điều phối và tìm owner có trách nhiệm |
-| Production và staging cùng tham chiếu credential | Hai consumer khai báo, cần đối chiếu trạng thái triển khai | Xác minh đường dùng thực tế và lập phương án tách danh tính phù hợp |
-| Credential đã có trong vault | Có bằng chứng lưu trong vault, chưa đủ kết luận mọi consumer lấy từ đó | Kiểm tra cách phân phối và làm mới ở từng consumer |
-| Tác vụ khôi phục chưa rõ | Phụ thuộc chưa được xác minh | Tìm cấu hình, owner runbook và kiểm thử có kiểm soát |
-| Quyền sửa thủ tục chưa giải thích | Quyền có khả năng tác động cao hơn nhu cầu đọc được mô tả | Owner và bên quản trị dữ liệu xác nhận nhu cầu, thử giảm quyền |
-| Log chỉ bao phủ 14 ngày | Không đủ chứng minh lịch sử dài hạn hoặc tác vụ chạy hiếm | Bổ sung bằng chứng cấu hình và chu kỳ nghiệp vụ |
+| Former owner transferred teams | Owner unconfirmed; do not conclude account is completely ownerless | Service operations team coordinates and finds an accountable owner |
+| Production and staging both reference the credential | Two declared consumers; need to reconcile deployment state | Verify actual usage paths and plan appropriate identity separation |
+| Credential is already in vault | Evidence of vault storage exists, insufficient to conclude all consumers fetch from it | Check distribution and refresh mechanisms at each consumer |
+| Recovery job unclear | Unverified dependency | Locate config, runbook owner, and perform controlled testing |
+| Unexplained procedure modification permission | Permission with higher impact potential than described read need | Owner and data administrators confirm need, test privilege reduction |
+| Logs only cover 14 days | Insufficient to prove long-term history or infrequent jobs | Supplement with configuration evidence and business cycle review |
 
-Chưa nên tự động đổi credential hoặc vô hiệu hóa tài khoản chỉ từ các dữ kiện trên. Trước hết cần giải quyết các phụ thuộc chưa rõ, xác định phạm vi ảnh hưởng và chuẩn bị thay đổi phù hợp. Nếu có dấu hiệu xâm phạm đang diễn ra, quyết định cô lập hoặc thu hồi thuộc quy trình ứng phó sự cố và có thể được ưu tiên khác với một đợt cải thiện thông thường.
+Do not automatically rotate credentials or disable the account based solely on the facts above. First resolve unclear dependencies, determine blast radius, and prepare appropriate changes. If there are signs of active compromise, isolation or revocation decisions belong to the incident response process and may be prioritized differently from a standard improvement cycle.
 
-### 11.4. Tiêu chí hoàn thành
+### 11.4. Completion criteria
 
-Bài thực hành đạt khi người khác đọc bản ghi có thể xác định:
+The exercise passes when someone reading the record can determine:
 
-- Đối tượng nào được kiểm kê và vì sao không bị nhầm với tài khoản trùng tên.
-- Thông tin nào được xác nhận, thông tin nào mới là khai báo và thông tin nào chưa biết.
-- Các workload đã biết và phụ thuộc còn cần kiểm tra.
-- Quyền nào gây lo ngại và nguồn bằng chứng tương ứng.
-- Ai nhận từng hành động và bằng chứng nào cho phép đóng hành động.
-- Vì sao việc có bản ghi trong vault chưa đủ để ghi “đã kiểm soát đầy đủ”.
+- Which object is inventoried and why it is not confused with same-named accounts.
+- Which information is confirmed, which is only declared, and which is unknown.
+- Known workloads and dependencies still needing verification.
+- Which permissions raise concern and their corresponding evidence sources.
+- Who owns each action and what evidence allows closing the action.
+- Why having a record in the vault is insufficient to mark “fully controlled”.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**1. Có thể tìm tất cả service account bằng tiền tố `svc_` không?**
+**1. Can all service accounts be found using the `svc_` prefix?**
 
-Không. Tiền tố hỗ trợ phát hiện nhưng có thể bỏ sót tài khoản không theo chuẩn, danh tính workload hoặc credential cá nhân được dùng cho tự động hóa. Cần đối chiếu danh sách tài khoản với cấu hình và hoạt động.
+No. Prefixes aid discovery but can miss non-standard accounts, workload identities, or personal credentials used for automation. Account lists must be reconciled against configurations and activity.
 
-**2. Vì sao không dùng tên tài khoản làm khóa duy nhất?**
+**2. Why not use account name as a unique key?**
 
-Tên có thể trùng ở nhiều miền hoặc máy, có thể đổi và có thể được tái sử dụng sau khi xóa đối tượng cũ. Khóa nên bao gồm phạm vi quản lý và native ID khi có.
+Names can collide across domains or hosts, can be renamed, and can be reused after deleting an old object. The key should include authority scope and native ID when available.
 
-**3. Một tài khoản không có hoạt động trong cửa sổ log có phải là tài khoản bỏ hoang không?**
+**3. Is an account with no activity in the log window an abandoned account?**
 
-Chưa đủ kết luận. Cần xét độ bao phủ log, chu kỳ tác vụ, cấu hình consumer và xác nhận nhu cầu. “Không thấy” là một quan sát có giới hạn.
+Insufficient to conclude. Log coverage, job schedules, consumer configs, and confirmation of need must be evaluated. “Not observed” is a limited observation.
 
-**4. Vì sao inventory không lưu mật khẩu để thuận tiện cho người vận hành?**
+**4. Why doesn't the inventory store passwords for operator convenience?**
 
-Inventory dùng để ra quyết định và đối soát, không phải nơi phân phối secret. Lưu secret ở đây mở rộng phạm vi lộ lọt và làm khó kiểm soát truy cập; nên dùng tham chiếu tới nơi quản lý được cấp quyền.
+The inventory is for decision-making and reconciliation, not secret distribution. Storing secrets here widens the exposure surface and complicates access control; use references to an authorized management store instead.
 
-**5. Danh tính dùng token ngắn hạn có cần kiểm kê không?**
+**5. Do identities using short-lived tokens need to be inventoried?**
 
-Có. Cần kiểm kê danh tính, quan hệ tin cậy, workload nhận token và quyền có thể được cấp. Không cần biến mỗi token tạm thời thành một tài khoản bền vững.
+Yes. The identity, trust relationships, token-receiving workloads, and grantable permissions must be inventoried. Each temporary token does not need to become a persistent account.
 
-**6. Tài khoản đã vào vault có thể đánh dấu hoàn tất PAM không?**
+**6. Can a vaulted account be marked as PAM-complete?**
 
-Chỉ có thể xác nhận khía cạnh đã có bằng chứng. Vẫn cần kiểm tra consumer, credential khác, quyền, luân chuyển, giám sát và vòng đời theo mục tiêu kiểm soát.
+Only the aspect with evidence can be confirmed. Consumers, other credentials, permissions, rotation, monitoring, and lifecycle still need verification against control objectives.
 
-**7. Khi owner chưa rõ, có nên điền tên người tạo tài khoản để đóng ngoại lệ?**
+**7. When the owner is unclear, should the account creator's name be filled in to close the exception?**
 
-Không. Người tạo chỉ là đầu mối điều tra. Owner phải nhận trách nhiệm hiện tại; khoảng trống nên được ghi nhận và giao xử lý minh bạch.
+No. The creator is only an investigation lead. The owner must hold current accountability; gaps should be recorded and transparently assigned for resolution.
 
-## 13. Checklist áp dụng
+## 13. Application checklist
 
-Trước khi coi một đợt inventory là có thể sử dụng cho quyết định PAM, hãy kiểm tra:
+Before considering an inventory cycle usable for PAM decisions, verify:
 
-- Phạm vi đã được xác định, có cả danh sách hệ thống chưa khảo sát.
-- Danh tính được phân biệt bằng phạm vi quản lý và ID phù hợp.
-- Mục đích, owner và consumer có trạng thái xác nhận cùng nguồn bằng chứng.
-- Quyền và tài nguyên đích được mô tả đủ để hiểu phạm vi ảnh hưởng.
-- Credential chỉ được tham chiếu bằng metadata, không xuất secret vào danh mục.
-- Quan hệ dùng chung, khác môi trường và tác vụ chạy hiếm đã được ghi nhận.
-- Hoạt động quan sát được có cửa sổ thời gian và giới hạn nguồn.
-- Trạng thái vận hành, chất lượng inventory và mức triển khai kiểm soát được tách rõ.
-- Dữ liệu chưa biết, mâu thuẫn và ngoại lệ đều có người xử lý.
-- Có cơ chế cập nhật khi thay đổi và đối soát định kỳ.
+- Scope is defined, including the list of unsurveyed systems.
+- Identities are distinguished by authority scope and appropriate IDs.
+- Purpose, owners, and consumers have confirmation status along with evidence sources.
+- Permissions and target resources are described clearly enough to understand blast radius.
+- Credentials are referenced only by metadata, without exporting secrets into the catalog.
+- Shared relationships, cross-environment usage, and infrequent tasks are documented.
+- Observed activity includes time windows and source limitations.
+- Operational state, inventory quality, and control implementation level are separated clearly.
+- Unknown data, conflicts, and exceptions all have assigned owners.
+- Change-triggered updates and periodic reconciliation mechanisms are in place.
 
-Service account inventory có giá trị khi biến được danh tính máy từ một cái tên khó giải thích thành một đối tượng có mục đích, trách nhiệm, phụ thuộc và bằng chứng rõ ràng. Từ nền tảng đó, tổ chức mới có thể thu hẹp quyền, quản lý credential, kiểm soát truy cập và xử lý sự cố mà hiểu được tác động tới dịch vụ.
+Service account inventory has value when it transforms machine identities from hard-to-explain names into objects with clear purpose, accountability, dependencies, and evidence. From that foundation, the organization can narrow permissions, manage credentials, control access, and respond to incidents while understanding the impact on services.

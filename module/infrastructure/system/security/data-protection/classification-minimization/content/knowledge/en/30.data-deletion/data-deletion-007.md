@@ -1,38 +1,38 @@
-# Delete cache: xóa dữ liệu khỏi các tầng cache mà không để rò rỉ hoặc hồi sinh bản sao
+# Delete cache: Removing Data from Cache Layers Without Leaks or Copy Resurrection
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **Delete cache** trong chương **Data deletion** và phân biệt **cache deletion, invalidation, eviction, expiration (TTL), logical inaccessibility, tombstone và physical erasure**.
-2. Phân tích nguyên nhân xóa database nhưng cache vẫn có dữ liệu, hoặc xóa key nhưng entry được nạp lại từ nguồn, replica, event và backup.
-3. Lập **cache inventory** cho Redis, in-process, ORM, HTTP/CDN, browser, service worker, AI/RAG, mobile/offline và result caches.
-4. Thiết kế **cache key, field/tenant/purpose scope, TTL và cache invalidation triggers** không lộ định danh trực tiếp trong key.
-5. Tổ chức **delete/restrict → invalidate → propagate → reconcile → verify** trên cache-aside, write-through, write-behind và distributed cache.
-6. Chống **stale re-population, race, out-of-order event, replay, retry, duplicate delete và restore resurrection** với generation/version, tombstone và idempotence.
-7. Áp dụng ví dụ **Redis, SQL, Java/Spring Boot, YAML, Mermaid và Gherkin** để triển khai và kiểm thử.
-8. Liên kết cache deletion với **classification, minimization, purpose, quyền truy cập, retention, legal hold, backup, logs và dữ liệu thử nghiệm**.
-9. Đo **deletion lag, stale-read window, propagation coverage, orphan keys, failure/reconciliation và residual risks** bằng evidence không chứa raw.
-10. Hiểu giới hạn bảo đảm xóa: backend có persistence/replica/snapshot/backup và không phải primitive xóa key nào cũng ghi đè byte ngay.
+1. Explain **Delete cache** in the **Data deletion** chapter and distinguish **cache deletion, invalidation, eviction, expiration (TTL), logical inaccessibility, tombstones, and physical erasure**.
+2. Analyze why caches still hold data after database deletion, or why deleted keys get repopulated from sources, replicas, events, and backups.
+3. Build a **cache inventory** covering Redis, in-process, ORM, HTTP/CDN, browsers, service workers, AI/RAG, mobile/offline, and result caches.
+4. Design **cache keys, field/tenant/purpose scopes, TTLs, and cache invalidation triggers** without exposing direct identifiers in keys.
+5. Structure **delete/restrict → invalidate → propagate → reconcile → verify** across cache-aside, write-through, write-behind, and distributed caches.
+6. Prevent **stale re-population, races, out-of-order events, replays, retries, duplicate deletes, and restore resurrection** using generations/versions, tombstones, and idempotency.
+7. Apply **Redis, SQL, Java/Spring Boot, YAML, Mermaid, and Gherkin** examples to implement and test controls.
+8. Connect cache deletion with **classification, minimization, purpose, access control, retention, legal holds, backups, logs, and test data**.
+9. Measure **deletion lag, stale-read windows, propagation coverage, orphan keys, failures/reconciliation, and residual risks** using raw-free evidence.
+10. Understand deletion assurance limits: backends have persistence/replicas/snapshots/backups, and key-delete primitives do not immediately overwrite bytes.
 
-> **Nguyên tắc:** Một thao tác xóa cache chỉ có ý nghĩa khi dữ liệu **không còn được phục vụ trái chính sách** trong phạm vi đã xác minh, đồng thời hệ thống không tự đưa dữ liệu cũ trở lại. **TTL không thay thế quyền bị thu hồi hoặc yêu cầu xóa cần được thực thi sớm hơn.**
+> **Principle:** A cache deletion operation is meaningful only when data **is no longer served against policy** within the verified scope, and the system cannot re-populate stale copies automatically. **TTL does not replace revoked permissions or deletion requests that must take effect earlier.**
 
-Bài thuộc chương **Data deletion** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module tập trung chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm, xác định mục đích và phạm vi chia sẻ đến masking, hạn chế thu thập, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử xuyên toàn bộ vòng đời.
+This lesson belongs to the **Data deletion** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module focuses on data classification and minimization policies—from inventory, sensitivity labeling, purpose definition, and sharing scope to masking, collection limits, retention, deletion, and protecting logs, copies, and test data across the lifecycle.
 
-**Lưu ý:** Các TTL, rule và ví dụ minh họa không phải thời hạn pháp luật hay cam kết kỹ thuật chung cho mọi backend. Phải kiểm tra chính sách, quyền, cấu hình, tài liệu và khả năng phục hồi/xóa thực tế của hệ thống trước khi kết luận.
+**Note:** Illustrative TTLs, rules, and examples are neither statutory deadlines nor universal technical guarantees across backends. Always inspect real policies, permissions, configurations, documentation, and recovery/deletion capabilities before drawing conclusions.
 
-## 1. Delete cache là gì?
+## 1. What Is Delete Cache?
 
-**Cache** lưu dữ liệu hoặc kết quả tính toán để giảm thời gian truy xuất, tăng throughput hoặc phục vụ offline. Delete cache là các thao tác làm cho những entry liên quan **không còn hợp lệ/không còn được phục vụ** và được xử lý theo đặc tính backend và chính sách vòng đời.
+**Caches** store data or computed results to reduce retrieval latency, boost throughput, or serve offline. Deleting cache means executing operations so affected entries **are no longer valid/served** and are handled according to backend semantics and lifecycle policies.
 
-### 1.1. Correctness invalidation và privacy deletion
+### 1.1. Correctness Invalidation vs. Privacy Deletion
 
-- **Correctness:** Đơn chuyển từ PROCESSING sang SHIPPED; summary cache không được trả status cũ.
-- **Security/privacy:** Người dùng bị thu hồi quyền, purpose kết thúc, hoặc dữ liệu đủ điều kiện xóa; cache không được trả raw field bị hạn chế.
+- **Correctness:** An order moves from PROCESSING to SHIPPED; the summary cache must not return the old status.
+- **Security/privacy:** A user loses permissions, purpose ends, or data becomes eligible for deletion; caches must stop returning restricted raw fields.
 
-Cùng có thể dùng key deletion nhưng privacy deletion phải kiểm tra **trạng thái nguồn, scope, bản sao, propagation, khả năng tái tạo và evidence**.
+Both may call key deletion, yet privacy deletion must inspect **source state, scope, copies, propagation, re-population risks, and evidence**.
 
-### 1.2. Cache vẫn chứa dữ liệu nhạy cảm
+### 1.2. Caches Still Contain Sensitive Data
 
 ~~~json
 {
@@ -43,9 +43,9 @@ Cùng có thể dùng key deletion nhưng privacy deletion phải kiểm tra **t
 }
 ~~~
 
-Nếu database đã loại email theo policy nhưng Redis vẫn trả JSON này, dữ liệu bị rò. Cache phải có **category, purpose, access, owner, retention và deletion handling**.
+If the database stripped the email per policy while Redis keeps returning this JSON, data leaks. Caches require **categories, purposes, access controls, owners, retention, and deletion handling**.
 
-### 1.3. Định nghĩa thành công có giới hạn
+### 1.3. Defining Scoped Success
 
 ~~~text
 Request: restrict tenant_A subject_A contact information
@@ -56,40 +56,40 @@ Evidence: scoped read tests + adapter acknowledgments + source state
 Unknown: offline browser copies not yet verifiable
 ~~~
 
-Không tuyên bố đã xóa khỏi mọi nơi nếu chỉ kiểm tra Redis.
+Never claim data was deleted everywhere if you checked only Redis.
 
-## 2. Phân biệt những thao tác dễ nhầm
+## 2. Distinguishing Commonly Confused Operations
 
-| Thuật ngữ | Ý nghĩa | Không tự bảo đảm |
+| Term | Meaning | Does Not Guarantee |
 |---|---|---|
-| **Invalidate** | Đánh dấu entry không dùng được | Bytes đã biến mất mọi nơi |
-| **Evict** | Cache đẩy entry ra theo capacity/policy | Đúng yêu cầu xóa của subject |
-| **Delete key** | Gỡ mapping key khỏi keyspace | Xóa vật lý snapshots/backups |
-| **Expire/TTL** | Không còn trả entry sau thời hạn theo semantics cache | Deadline xóa sớm hơn TTL |
-| **Logical inaccessibility** | Đọc hợp lệ không trả nội dung cũ | Media đã ghi đè byte |
-| **Tombstone** | Trạng thái chống tái sinh bản ghi cũ | Original đã xóa khỏi mọi copy |
-| **Soft delete** | Đánh dấu record ngừng được sử dụng | Hard delete đã xảy ra |
-| **Purge** | Quy trình loại dữ liệu theo phạm vi | Mọi replica/backup đã xóa ngay |
-| **Physical erasure** | Xử lý byte trên phương tiện lưu trữ | Recipient bên ngoài đã xóa |
-| **Crypto-erasure** | Vô hiệu hóa khả năng giải mã theo key lifecycle | Plaintext caches cũng được xóa |
+| **Invalidate** | Marks entry unusable | Bytes vanished everywhere |
+| **Evict** | Cache removes entry due to capacity/policy | Matches subject's deletion request |
+| **Delete key** | Unlinks key mapping from keyspace | Physical erasure of snapshots/backups |
+| **Expire/TTL** | Stops returning entry after time limit per cache semantics | Deletion deadline earlier than TTL |
+| **Logical inaccessibility** | Authorized reads stop returning old content | Media bytes overwritten |
+| **Tombstone** | State preventing old records from resurrecting | Original removed from all copies |
+| **Soft delete** | Marks record inactive for use | Hard delete occurred |
+| **Purge** | Scoped data removal workflow | All replicas/backups deleted immediately |
+| **Physical erasure** | Disposes bytes on storage media | External recipients deleted copies |
+| **Crypto-erasure** | Disables decryption via key lifecycle | Plaintext caches were also cleared |
 
-### 2.1. TTL là giới hạn phụ
+### 2.1. TTL Is a Secondary Bound
 
-Nếu entry có TTL minh họa 24 giờ nhưng quyền đọc bị thu hồi hiện tại, chờ đủ 24 giờ có thể vi phạm **restriction time**. Cần invalidation/revalidation phù hợp, không chỉ đặt TTL.
+If an entry has an illustrative 24-hour TTL yet read permissions were revoked now, waiting 24 hours can violate **restriction timing**. Active invalidation/revalidation is needed rather than relying solely on TTL.
 
-### 2.2. LRU là performance, không phải deletion policy
+### 2.2. LRU Is Performance, Not a Deletion Policy
 
-Cache loại Least Recently Used item khi đầy bộ nhớ không hiểu subject, purpose hay active legal hold. Đừng dùng eviction tự nhiên như bằng chứng xóa.
+Evicting Least Recently Used items when memory fills knows nothing about subjects, purposes, or active legal holds. Never cite natural eviction as deletion evidence.
 
-### 2.3. Redis DEL và UNLINK
+### 2.3. Redis DEL and UNLINK
 
-Trong Redis, DEL và UNLINK gỡ key khỏi logical keyspace; UNLINK có thể giải phóng bộ nhớ bất đồng bộ. **Không suy rằng memory bytes, AOF/RDB, replicas, snapshots và bản sao ngoài đã bị overwrite** ngay tại thời điểm lệnh thành công.
+In Redis, `DEL` and `UNLINK` remove keys from the logical keyspace; `UNLINK` reclaims memory asynchronously. **Do not assume memory bytes, AOF/RDB, replicas, snapshots, and external copies were overwritten** the moment the command succeeds.
 
-### 2.4. Expiry và physical cleanup không đồng nghĩa
+### 2.4. Expiration and Physical Cleanup Are Not Equivalent
 
-Một số cache xử lý expiration lười (lazy) hoặc nền; việc entry không trả về khi đọc là thuộc tính logical, không phải kết luận forensic về byte đã bị ghi đè.
+Some caches expire entries lazily or in the background; an entry not returning on read is a logical property, not a forensic conclusion that bytes were overwritten.
 
-## 3. Delete cache gắn với data lifecycle
+## 3. Connecting Delete Cache to the Data Lifecycle
 
 ~~~mermaid
 flowchart TD
@@ -107,52 +107,52 @@ flowchart TD
     H --> L["AI/tool outputs"]
 ~~~
 
-### 3.1. Thu ít, cache ít
+### 3.1. Collect Less, Cache Less
 
-Nếu Order Summary chỉ cần orderId/status, tránh cache nguyên CustomerEntity. Ít raw field giúp giảm rủi ro sao chép và độ phức tạp khi xóa.
+If Order Summary needs only `orderId`/`status`, avoid caching the full `CustomerEntity`. Fewer raw fields reduce copy risk and deletion complexity.
 
-### 3.2. Cache là một bản sao có trách nhiệm
+### 3.2. Caches Are Governed Copies
 
-Ghi dữ liệu vào CDN, Redis hoặc client có thể chuyển dữ liệu sang vùng vận hành, provider, region, đội hỗ trợ hoặc thiết bị khác. Cần đưa vào **data map, data classification, retention và deletion**.
+Writing data to CDNs, Redis, or clients can move data across operational zones, providers, regions, support teams, or devices. Include caches in **data maps, classification, retention, and deletion**.
 
-### 3.3. Derived data cũng có thể nhạy cảm
+### 3.3. Derived Data Can Also Be Sensitive
 
-Stable pseudonym, risk score, masked string và search result có thể liên kết với người/bản ghi. Cần đánh giá chúng theo khả năng liên kết thực tế, không chỉ tìm raw email trong value.
+Stable pseudonyms, risk scores, masked strings, and search results can still link to people/records. Assess them by actual linkability rather than only scanning cache values for raw emails.
 
-### 3.4. Delete source khác delete cache
+### 3.4. Deleting Source Differs from Deleting Cache
 
-Một **restriction** có thể chặn dùng dữ liệu trong cache ngay cả khi source còn phải giữ hợp lệ cho legal hold. Ngược lại, xóa cache do cập nhật status không phải quyền xóa source data.
+A **restriction** may forbid serving cached data even while the source must remain valid under a legal hold. Conversely, clearing a cache after a status update grants no authority to delete source data.
 
-## 4. Cache inventory và lineage
+## 4. Cache Inventory and Lineage
 
-### 4.1. Những metadata cần có
+### 4.1. Required Metadata
 
-| Trường | Câu hỏi |
+| Field | Question |
 |---|---|
-| cache_asset | Service/tier nào chịu trách nhiệm? |
-| data_categories | Value có PII/secret/token/derived data? |
-| key_schema | Key có scope tenant/subject/resource/purpose? |
-| value_schema | Full entity hay allowlisted projection? |
-| source_reference | Entry có thể tái nạp từ đâu? |
-| population_path | Cache-aside, read-through, prewarm? |
-| read_paths | Actor/API/job nào đọc? |
-| TTL_policy | Entry hết hạn khi nào? |
-| invalidation_triggers | Update, revoke, delete, retention? |
-| owner | Ai thực thi và kiểm chứng? |
-| replicas/backups | Những bản sao nào ngoài keyspace? |
-| access_policy | Ai có quyền xem cache data? |
-| recovery | Restore/replay có tái tạo entry không? |
-| evidence | Test tại sink và khoảng thời gian nào? |
+| `cache_asset` | Which service/tier owns it? |
+| `data_categories` | Does the value hold PII/secrets/tokens/derived data? |
+| `key_schema` | Is the key scoped by tenant/subject/resource/purpose? |
+| `value_schema` | Full entity or allowlisted projection? |
+| `source_reference` | Where can entries be re-populated from? |
+| `population_path` | Cache-aside, read-through, prewarm? |
+| `read_paths` | Which actors/APIs/jobs read it? |
+| `TTL_policy` | When do entries expire? |
+| `invalidation_triggers` | Updates, revocations, deletes, retention? |
+| `owner` | Who executes and verifies? |
+| `replicas/backups` | Which copies exist outside the keyspace? |
+| `access_policy` | Who may inspect cache data? |
+| `recovery` | Can restores/replays recreate entries? |
+| `evidence` | Tests at sinks and over which time windows? |
 
-### 4.2. Redis key list không phải cache inventory
+### 4.2. A Redis Key List Is Not a Cache Inventory
 
-Phải xét **Caffeine/Guava, ORM L1/L2, Redis, HTTP proxy, CDN, browser CacheStorage/IndexedDB, mobile offline, search, AI/RAG và memoized results**.
+Account for **Caffeine/Guava, ORM L1/L2, Redis, HTTP proxies, CDNs, browser CacheStorage/IndexedDB, mobile offline storage, search, AI/RAG, and memoized results**.
 
-### 4.3. Không biết một copy tồn tại ở đâu?
+### 4.3. Unsure Where a Copy Lives?
 
-Ghi rõ UNKNOWN/UNVERIFIED với owner và kế hoạch điều tra; không tự coi là đã sạch vì Redis không còn key.
+Mark `UNKNOWN`/`UNVERIFIED` with an owner and investigation plan; never assume everything is clean just because Redis lacks the key.
 
-### 4.4. Lineage và data version
+### 4.4. Lineage and Data Versions
 
 ~~~text
 cache_asset_id
@@ -168,44 +168,44 @@ expires_at
 invalidation_generation
 ~~~
 
-Metadata cũng có thể linkable, cần IAM/retention. Không lưu raw value trong deletion ledger hay metrics.
+Metadata can also be linkable, requiring IAM/retention. Never store raw values in deletion ledgers or metrics.
 
-## 5. Từng tầng cache có cơ chế xóa khác nhau
+## 5. Each Cache Layer Has Different Deletion Mechanics
 
-| Tầng | Ví dụ | Rủi ro |
+| Layer | Examples | Risks |
 |---|---|---|
-| In-process local | Caffeine, Guava, in-memory map | Mỗi pod có entry riêng |
-| ORM | Hibernate persistence context/L2/query cache | Session, transaction, cluster |
+| In-process local | Caffeine, Guava, in-memory map | Each pod holds independent entries |
+| ORM | Hibernate persistence context/L2/query cache | Sessions, transactions, clustering |
 | Distributed KV | Redis/Memcached | Replication, persistence, key layout |
-| API gateway | Reverse proxy response cache | Header, policy, Vary |
+| API gateway | Reverse proxy response cache | Headers, policies, `Vary` |
 | CDN | Edge cached content | Distributed purge latency |
-| Browser | HTTP cache, local/IndexedDB | Client ngoài server control |
-| Service worker | CacheStorage | Phiên bản app/offline |
-| Search | Query/result/snippet caches | Index và cache là hai tài sản khác |
-| AI/RAG | Retrieval/embedding/prompt caches | Permission hoặc document version |
-| Mobile/offline | Local DB | Không thể buộc thiết bị offline xóa ngay |
-| Export/object | Generated report cache, signed URL | Bản sao file và version |
-| Worker memory | Warm process, memoized function | Không có global visibility |
+| Browser | HTTP cache, local/IndexedDB | Client outside server control |
+| Service worker | CacheStorage | App/offline versions |
+| Search | Query/result/snippet caches | Indexes and caches are separate assets |
+| AI/RAG | Retrieval/embedding/prompt caches | Permissions or document versions |
+| Mobile/offline | Local DB | Cannot force offline devices to delete immediately |
+| Export/object | Generated report cache, signed URLs | File copies and versions |
+| Worker memory | Warm processes, memoized functions | No global visibility |
 
-### 5.1. Xóa Redis không xóa pod memory
+### 5.1. Clearing Redis Does Not Clear Pod Memory
 
-Nếu ba instance đều có local cache, cần multicast invalidation, generation check tại read path hoặc TTL được đánh giá. Mọi instance đều là một điểm kiểm chứng.
+If three instances hold local caches, use multicast invalidation, read-path generation checks, or evaluated TTLs. Every instance is a verification checkpoint.
 
-### 5.2. HTTP cache chứa dữ liệu cá nhân
+### 5.2. HTTP Caches Containing Personal Data
 
-Tốt nhất với nhiều response nhạy cảm là **không đưa vào shared cache** nếu không có mô hình bảo vệ. Cache-Control, auth scoping, Vary và CDN policy phải được test, không chỉ dựa một header.
+For many sensitive responses, it is best to **exclude them from shared caches** unless protected by an explicit model. Test `Cache-Control`, auth scoping, `Vary`, and CDN policies rather than trusting a single header.
 
-### 5.3. Thiết bị offline
+### 5.3. Offline Devices
 
-Một client offline có thể giữ bản cũ. Có thể áp quyền ngắn, local expiry, mã hóa at rest và xóa khi online, nhưng không khẳng định có thể thu hồi bytes tức thì trên thiết bị không kết nối.
+Offline clients can retain stale copies. Enforce short grants, local expiry, encryption at rest, and sync cleanup when reconnecting—never claim instant byte recall on disconnected devices.
 
-### 5.4. In-memory không đồng nghĩa không có disk
+### 5.4. In-Memory Does Not Mean Diskless
 
-Redis, platform snapshots hoặc OS crash dumps có thể sinh persistent copy. Cần xác minh cấu hình và quy định retention.
+Redis, platform snapshots, or OS crash dumps can create persistent copies. Verify configuration and retention rules.
 
-## 6. Thiết kế cache key để xóa chính xác
+## 6. Designing Cache Keys for Accurate Deletion
 
-### 6.1. Namespace minh họa
+### 6.1. Illustrative Namespacing
 
 ~~~text
 app:v2:tenant:{tenantRef}:order:{orderRef}:summary
@@ -213,103 +213,103 @@ app:v2:tenant:{tenantRef}:subject:{subjectRef}:masked-contact
 app:v2:tenant:{tenantRef}:purpose:{purposeRef}:report:{reportRef}
 ~~~
 
-Dấu ngoặc là placeholder. Với Redis Cluster, hash tags ảnh hưởng routing và cần thiết kế riêng.
+Braces denote placeholders. In Redis Cluster, hash tags affect slot routing and require dedicated design.
 
-### 6.2. Không đưa raw PII vào key
+### 6.2. Do Not Put Raw PII in Keys
 
-Tránh email, số điện thoại, địa chỉ hoặc secret trong key vì key có thể xuất hiện ở logs, metrics, backup, admin tooling.
+Avoid emails, phone numbers, addresses, or secrets in keys because keys surface in logs, metrics, backups, and admin tools.
 
-### 6.3. Key chỉ có record ID là chưa đủ
+### 6.3. Record ID Alone Is Not Enough in Keys
 
-Một key như order:12345 có thể vô tình trùng giữa tenant hoặc representation. Scope key theo tenant, action/purpose, schema version khi cần; đồng thời phải kiểm tra quyền khi đọc.
+A key like `order:12345` can collide across tenants or representations. Scope keys by tenant, action/purpose, and schema version as needed, and still check permissions on reads.
 
-### 6.4. Purpose-specific cache
+### 6.4. Purpose-Specific Caches
 
-READ_ORDER_SUMMARY chỉ được ba field; READ_DELIVERY_DESTINATION có điều kiện khác. Dùng **representation/field allowlist riêng** thay vì cache full entity rồi lọc tùy caller.
+`READ_ORDER_SUMMARY` gets only three fields; `READ_DELIVERY_DESTINATION` has different rules. Cache **distinct representation/field allowlists** rather than caching the whole entity and filtering per caller.
 
-### 6.5. Version và migration
+### 6.5. Versioning and Migrations
 
-Prefix app:v2 giúp tách schema cũ, nhưng không tự dọn v1. Có cleanup/TTL phù hợp, kiểm tra old namespaces và không để service cũ tiếp tục phát dữ liệu bị hạn chế.
+Prefix `app:v2` isolates new schemas, yet does not clean `v1`. Enforce cleanup/TTL, inspect legacy namespaces, and stop older services from serving restricted data.
 
-### 6.6. Key biết được không cấp quyền đọc
+### 6.6. Knowing a Key Does Not Grant Read Access
 
-Key dù khó đoán hay có tenant reference vẫn chỉ là định danh lookup, không thay actor/resource/purpose authorization.
+Even hard-to-guess or tenant-scoped keys are lookup identifiers, not replacements for actor/resource/purpose authorization.
 
-## 7. Invalidation triggers: khi nào phải xóa?
+## 7. Invalidation Triggers: When Must Caches Be Cleared?
 
-| Trigger | Phạm vi cần xét |
+| Trigger | Scope to Evaluate |
 |---|---|
-| Record update | Entry phụ thuộc source version |
-| Classification tăng | Các view có field bị cấm |
-| Assignment revoked | Permission + response cache |
+| Record update | Entries depending on source version |
+| Classification upgraded | Views containing newly restricted fields |
+| Assignment revoked | Permission + response caches |
 | Purpose closed | Purpose-scoped cache entries |
-| Deletion request hợp lệ | Subject/field và known copies |
-| Retention expiry | Caches theo data map |
-| Consent/preference changed | Use permission + derived caches |
-| Legal hold changes | Storage/use restrictions theo scope |
+| Valid deletion request | Subject/fields and known copies |
+| Retention expiry | Caches per data map |
+| Consent/preference change | Usage permissions + derived caches |
+| Legal hold changes | Scoped storage/use restrictions |
 | Schema/serializer change | Old representation versions |
-| Key/crypto change | Caches chứa decrypted values |
+| Key/crypto change | Caches holding decrypted values |
 | Incident restriction | High-risk read paths |
 | Vendor offboarding | Partner/download caches |
 | Backup restore | Reconcile current deletes/revokes |
-| Replay/CDC event | Không hồi sinh stale data |
+| Replay/CDC event | Prevent stale data resurrection |
 
-### 7.1. Một field có nhiều representations
+### 7.1. One Field Can Have Multiple Representations
 
-Đổi email có thể ảnh hưởng contact profile, order summary, autocomplete, notification metadata, search snippets và browser response. Cần dependency graph, key index hoặc registry.
+Changing an email may affect contact profiles, order summaries, autocomplete, notification metadata, search snippets, and browser responses. Maintain dependency graphs, key indexes, or registries.
 
-### 7.2. Delete theo field không có nghĩa sửa JSON tùy tiện
+### 7.2. Field Deletion Does Not Mean Arbitrary JSON Patching
 
-Một key chứa nhiều fields cần được invalidated và tái tạo từ approved projection, không chỉ string replace raw email mà bỏ qua integrity, serialization và stale copies.
+A multi-field key should be invalidated and rebuilt from approved projections, rather than string-replacing a raw email while overlooking integrity, serialization, and stale copies.
 
-### 7.3. Không xóa nguồn do cache update
+### 7.3. Do Not Delete Source Data Due to Cache Updates
 
-Correctness invalidation khi order status đổi không phải authority để hard-delete primary order record.
+Correctness invalidation when an order status changes confers no authority to hard-delete primary order records.
 
-## 8. Redis primitives và giới hạn
+## 8. Redis Primitives and Limitations
 
-### 8.1. Xóa key đã biết
+### 8.1. Deleting Known Keys
 
 ~~~redis
 DEL app:v2:tenant:DEMO_A:order:DEMO_100:summary
 UNLINK app:v2:tenant:DEMO_A:order:DEMO_101:summary
 ~~~
 
-DEL/UNLINK thay đổi logical keyspace; UNLINK có thể giải phóng bộ nhớ bất đồng bộ. Không suy từ số key deleted rằng replicas, persistence và backups đã được xử lý.
+`DEL`/`UNLINK` modify the logical keyspace; `UNLINK` reclaims memory asynchronously. Never infer from deleted key counts that replicas, persistence, and backups are handled.
 
-### 8.2. TTL bổ trợ
+### 8.2. Supporting TTLs
 
 ~~~redis
 SET app:v2:tenant:DEMO_A:order:DEMO_100:summary "synthetic-value" EX 300
 TTL app:v2:tenant:DEMO_A:order:DEMO_100:summary
 ~~~
 
-TTL 300 giây chỉ minh họa. Thời gian thực cần theo classification, use, staleness và policy đã phê duyệt, không coi số này là retention chuẩn.
+A 300-second TTL is illustrative only. Real durations must reflect classification, usage, staleness, and approved policies, not arbitrary defaults.
 
-### 8.3. Tránh FLUSHDB/FLUSHALL tùy tiện
+### 8.3. Avoid Arbitrary FLUSHDB/FLUSHALL
 
-Xóa toàn DB có thể phá cache của nhiều tenant, session hoặc controls khác. Thiết kế xóa **scoped keys**, không dùng global flush như cách xóa cá nhân.
+Wiping an entire DB breaks caches across tenants, sessions, and controls. Delete **scoped keys** instead of using global flushes for individual subject operations.
 
-### 8.4. SCAN và keyspace thay đổi
+### 8.4. SCAN Under Mutating Keyspaces
 
-SCAN không cung cấp transaction snapshot ổn định trong keyspace luôn được ghi; có thể trả trùng và bỏ sót các key thay đổi trong quá trình quét. Với Redis Cluster, topology/node coverage cũng cần xét. Không coi một lần SCAN là bằng chứng xóa hoàn toàn.
+`SCAN` does not provide a consistent transactional snapshot across actively written keyspaces; it may return duplicates or miss keys created/deleted mid-scan. In Redis Cluster, topology/node coverage also applies. Never treat a single `SCAN` as proof of complete deletion.
 
-### 8.5. Subject key index
+### 8.5. Subject Key Indexes
 
 ~~~text
 cache:index:tenant:DEMO_A:subject:DEMO_CUST_A
   -> set of associated cache key references
 ~~~
 
-Index giúp targeted invalidation nhưng có thể sai nếu cache write và update index không đồng bộ. Cần atomic strategy khi phù hợp và reconciliation.
+An index enables targeted invalidation yet can drift if cache writes and index updates aren't synchronized. Pair atomic strategies where feasible with reconciliation.
 
-### 8.6. Backend/topology ảnh hưởng bảo đảm
+### 8.6. Backends/Topologies Affect Guarantees
 
-Redis standalone, Cluster, managed services và proxy có semantics của replication/persistence khác nhau. Kiểm thử trên topology thật trước khi báo deletion SLA.
+Redis standalone, Cluster, managed services, and proxies have different replication/persistence semantics. Test on real topology before committing to deletion SLAs.
 
-## 9. Cache-aside và race tái nạp dữ liệu cũ
+## 9. Cache-Aside and Stale Repopulation Races
 
-### 9.1. Luồng đọc và ghi
+### 9.1. Read and Write Flows
 
 ~~~mermaid
 flowchart LR
@@ -322,39 +322,39 @@ flowchart LR
     W["Source restriction/delete"] --> X["Invalidate affected keys"]
 ~~~
 
-### 9.2. Stale re-population
+### 9.2. Stale Repopulation
 
 ~~~text
-T1: Reader cache miss, đọc raw version v1.
-T2: Deletion worker restrict/xóa dữ liệu nguồn.
-T3: Worker invalidate cache key.
-T4: Reader ghi lại v1 vào cache.
-T5: Request mới vẫn đọc được v1.
+T1: Reader cache misses, reads raw version v1.
+T2: Deletion worker restricts/deletes source data.
+T3: Worker invalidates cache key.
+T4: Reader writes v1 back into cache.
+T5: New requests still read v1.
 ~~~
 
-Một lệnh DEL sau source delete không đủ nếu reader đang in-flight.
+One `DEL` after source deletion is insufficient while readers are in-flight.
 
-### 9.3. Các biện pháp
+### 9.3. Mitigations
 
-- Version/generation khi cache populate.
-- Tombstone/restriction ledger tại read path.
-- Conditional cache write ràng buộc version.
-- Revalidate sau read cho action nhạy cảm.
-- Scoped coordination/barrier ở những nơi cần mức đảm bảo cao.
+- Versions/generations during cache population.
+- Tombstones/restriction ledgers on read paths.
+- Conditional version-bound cache writes.
+- Post-read revalidation for sensitive actions.
+- Scoped coordination/barriers where high assurance is required.
 - Idempotent invalidation + reconciliation.
-- TTL ngắn là bổ trợ, không tự giải quyết race.
+- Short TTLs as an aid, never a race cure.
 
-### 9.4. Không hứa atomicity xuyên mọi cache
+### 9.4. Do Not Promise Atomicity Across All Caches
 
-DB, Redis, pod memory, CDN và browser không chung transaction. Cần xác định **effective restriction time, tính nhất quán kỳ vọng, kiểm soát read path, propagation lag và giới hạn đo được**.
+DB, Redis, pod memory, CDNs, and browsers do not share transactions. Define **effective restriction times, expected consistency, read-path controls, propagation lag, and measurable limits**.
 
-## 10. Generation, version và tombstone để chống cache resurrection
+## 10. Generations, Versions, and Tombstones Against Cache Resurrection
 
-### 10.1. Vì sao phải version hóa?
+### 10.1. Why Version?
 
-Một invalidation event có thể đến muộn; một worker khác vẫn giữ giá trị cũ. Nếu cache fill không biết **source version và restriction generation**, nó có thể tạo lại entry đã bị xóa.
+Invalidation events can arrive late; other workers may still hold stale values. If cache fills ignore **source versions and restriction generations**, they can recreate deleted entries.
 
-Mô hình metadata:
+Metadata model:
 
 ~~~text
 resource_reference
@@ -366,24 +366,24 @@ allowed_purpose_set
 effective_at
 ~~~
 
-Source state phải được bảo vệ và có người sở hữu. Không dùng thời gian hệ thống của client làm generation duy nhất nếu không có consistency model.
+Source state must be protected and owned. Never use client system clocks as sole generation markers without a consistency model.
 
-### 10.2. Generation-based cache key
+### 10.2. Generation-Based Cache Keys
 
 ~~~text
 cache:tenant:DEMO_A:order:DEMO_100:gen:41:summary
 cache:tenant:DEMO_A:order:DEMO_100:gen:42:summary
 ~~~
 
-Nếu source tăng generation từ 41 lên 42, các reader đã xác thực phải **tra generation hiện hành** rồi chỉ dùng key của generation 42. Key generation 41 không được trả tiếp và được cleanup theo lifecycle.
+When source advances generation from 41 to 42, authenticated readers must **resolve the current generation** and read only generation 42 keys. Generation 41 keys stop being served and clean up per lifecycle.
 
-### 10.3. Lưu generation ở đâu?
+### 10.3. Where to Store Generations?
 
-Một metadata store/authoritative source có thể lưu generation và deletion/restriction state. Cache generation metadata cũng có thể bị stale, nên thiết kế **quy tắc đọc consistency phù hợp**. Không thay một cache dễ lỗi bằng một cache generation không được kiểm soát.
+An authoritative source/metadata store can hold generations and deletion/restriction states. Caching generation metadata itself can become stale, so design **appropriate read consistency rules**. Never replace one fragile cache with an ungoverned generation cache.
 
-### 10.4. Tombstone là chốt chống hồi sinh
+### 10.4. Tombstones as Anti-Resurrection Anchors
 
-Khi một subject/resource bị xóa, tombstone tối thiểu có thể ghi:
+When a subject/resource is deleted, a minimal tombstone can record:
 
 ~~~text
 tenant_reference
@@ -395,9 +395,9 @@ policy_reference
 state
 ~~~
 
-Tombstone cần được giữ phù hợp để chặn **replay, offline sync, late events và restore**. Tuy nhiên tombstone có thể là personal/linkable metadata nên cần **retention riêng, giới hạn đọc và xóa có kế hoạch**.
+Tombstones must live long enough to block **replays, offline syncs, late events, and restores**. Because tombstones can be personally/linkable metadata, enforce **separate retention, read limits, and planned removal**.
 
-### 10.5. Vòng đọc với generation
+### 10.5. Read Cycle with Generation
 
 ~~~text
 1. Authenticate and authorize actor, action, purpose, resource.
@@ -410,15 +410,15 @@ Tombstone cần được giữ phù hợp để chặn **replay, offline sync, l
 8. Return only the approved representation.
 ~~~
 
-Bước 6–7 chỉ là outline. Muốn đạt **atomic compare-and-write** phải có primitive/coordination cụ thể phù hợp; hai lần đọc metadata tự nó chưa loại mọi race.
+Steps 6–7 are an outline only. Achieving **atomic compare-and-write** requires concrete primitives/coordination; two separate metadata reads alone do not eliminate all races.
 
-### 10.6. Ghi đè generation cũng cần tránh
+### 10.6. Avoid Generation Overwrites
 
-Nếu generation 42 chưa được áp ở local reader nhưng server vẫn dùng 41, việc đổi key không đủ. Cần propagation/version gate và test latency/restriction semantics.
+If generation 42 has not propagated to local readers while servers still read 41, changing key formats alone falls short. Enforce propagation/version gates and test latency/restriction semantics.
 
-## 11. Cache-aside: thứ tự cập nhật source và invalidate
+## 11. Cache-Aside: Ordering Source Updates and Invalidation
 
-### 11.1. Thứ tự phổ biến
+### 11.1. Common Order
 
 ~~~text
 Update source in authoritative transaction
@@ -427,9 +427,9 @@ Publish cache invalidation event
 Invalidate related cache entries
 ~~~
 
-Rủi ro: commit thành công nhưng process crash trước publish; cache cũ còn. Cần xem **transactional outbox/CDC, retries và reconciliation**, không trông chờ một lệnh send best-effort.
+Risk: commit succeeds, then process crashes before publishing; stale caches remain. Consider **transactional outbox/CDC, retries, and reconciliation** instead of relying on best-effort sends.
 
-### 11.2. Outbox minh họa
+### 11.2. Illustrative Outbox
 
 ~~~sql
 -- Illustrative SQL, not complete production schema.
@@ -445,9 +445,9 @@ CREATE TABLE data_lifecycle_outbox (
 );
 ~~~
 
-Trong cùng database transaction, cập nhật source/lifecycle và ghi outbox event. Worker publish sau commit, retry khi lỗi. Outbox tăng khả năng **không mất event** nhưng không tự đảm bảo exactly-once downstream.
+Within the same database transaction, update source/lifecycle state and write the outbox event. Workers publish post-commit and retry on failure. Outboxes improve **event durability** but do not guarantee exactly-once downstream processing.
 
-### 11.3. Event payload nên tối thiểu
+### 11.3. Event Payloads Should Be Minimal
 
 ~~~json
 {
@@ -460,47 +460,47 @@ Trong cùng database transaction, cập nhật source/lifecycle và ghi outbox e
 }
 ~~~
 
-Tránh gửi email, phone, địa chỉ hay full object vì consumer chỉ cần biết key/scope phải invalidate.
+Avoid sending emails, phones, addresses, or full objects because consumers need only keys/scopes to invalidate.
 
-### 11.4. Idempotent consumer
+### 11.4. Idempotent Consumers
 
-Consumer nên chấp nhận duplicate events, không báo thành công trước khi adapter xử lý xong và không giảm current generation khi nhận event cũ. Acknowledgment phải phản ánh **đích nào đã xử lý**.
+Consumers must accept duplicate events, never report success before adapters finish, and never decrement current generations on stale events. Acknowledgments must show **which targets succeeded**.
 
-### 11.5. Failure window sau commit
+### 11.5. Post-Commit Failure Windows
 
-Nếu policy yêu cầu **ngừng raw reads ngay**, chỉ dựa vào event bất đồng bộ có thể tạo stale window. Phải chặn ở **authoritative read/use guard** (state/generation/revoked scope), hoặc dùng đồng bộ/transaction phù hợp trước khi công bố đã hoàn tất.
+If policy requires **stopping raw reads immediately**, relying solely on async events opens a stale window. Block at an **authoritative read/use guard** (state/generation/revoked scope), or use synchronous/transactional coordination before declaring completion.
 
-### 11.6. Double delete có giới hạn
+### 11.6. Limits of Delayed Double-Delete
 
-Một chiến thuật invalidate trước/sau một khoảng có thể giảm một số race, nhưng không là bảo đảm tổng quát: reader có thể nạp lại sau lần xóa thứ hai hoặc từ replica stale. Cần version/authorization và testing.
+Invalidating before and again after a delay mitigates some races, yet is not a general guarantee: readers can still refill after the second delete or from stale replicas. Pair with versioning/authorization and tests.
 
-## 12. Write-through, write-behind và read-through cache
+## 12. Write-Through, Write-Behind, and Read-Through Caches
 
-### 12.1. Cache-aside
+### 12.1. Cache-Aside
 
-Application tự kiểm soát read source, fill cache và invalidation. Phải chống stale refill và bảo vệ đúng field projection.
+The application manages source reads, cache fills, and invalidations. Must block stale refills and enforce exact field projections.
 
-### 12.2. Read-through
+### 12.2. Read-Through
 
-Cache layer tự tải từ source trên miss. Nếu loader không kiểm tra restriction/purpose hiện hành, key vừa xóa có thể nạp lại raw ngay. Loader cần **scope và lifecycle gate**.
+The cache layer loads from source on misses. If loaders skip current restriction/purpose checks, deleted keys immediately reload raw values. Loaders require **scope and lifecycle gates**.
 
-### 12.3. Write-through
+### 12.3. Write-Through
 
-Write đi qua cache và source theo chiến lược phối hợp. Cần hiểu failure modes khi một bên ghi thành công, bên còn lại lỗi. Một thao tác delete không tự atomic giữa hai hệ thống.
+Writes pass through cache and source together. Understand failure modes when one succeeds and the other fails; delete operations are not automatically atomic across two systems.
 
-### 12.4. Write-behind/write-back
+### 12.4. Write-Behind / Write-Back
 
-Cache giữ write tạm rồi flush về source sau. Đây là rủi ro đặc biệt đối với deletion:
+Caches buffer writes and flush to source later. This poses a special risk for deletion:
 
 ~~~text
-T1: cache giữ pending write v1.
-T2: deletion request xóa source record.
-T3: pending write flush về source và tái tạo v1.
+T1: cache holds pending write v1.
+T2: deletion request deletes source record.
+T3: pending write flushes to source and recreates v1.
 ~~~
 
-Cần chặn/flushing có điều kiện theo **deletion generation, source lifecycle, transaction ordering và idempotence**.
+Gate/block flushes by **deletion generation, source lifecycle, transaction ordering, and idempotency**.
 
-### 12.5. Multi-layer caching
+### 12.5. Multi-Layer Caching
 
 ~~~mermaid
 flowchart LR
@@ -513,17 +513,17 @@ flowchart LR
     G --> D
 ~~~
 
-Xóa ở Redis không xóa local L; xóa ở local không ngăn Redis/DB trả v1; chỉ xóa source không sửa stale edge/local copies.
+Clearing Redis does not clear local L; clearing local does not stop Redis/DB from serving v1; deleting only source leaves stale edge/local copies intact.
 
-### 12.6. Cache warmer và preloading
+### 12.6. Cache Warmers and Preloading
 
-Một scheduled warmup job có thể tái tạo cache cho khách đã bị xóa/hạn chế. Nó cũng cần kiểm tra **eligibility, current policy, source version**, không chỉ chạy SELECT theo danh sách từ hôm qua.
+Scheduled warmup jobs can recreate caches for deleted/restricted customers. Warmers must check **eligibility, current policy, and source version**, not just run a `SELECT` over yesterday's list.
 
-## 13. Xóa local in-memory cache trên nhiều instance
+## 13. Clearing Local In-Memory Caches Across Multiple Instances
 
-### 13.1. Vấn đề pod/process
+### 13.1. The Pod/Process Problem
 
-Trong một cluster nhiều instance:
+In a multi-instance cluster:
 
 ~~~text
 pod-1: local cache has subject_A
@@ -532,33 +532,33 @@ pod-3: local cache has subject_A
 Redis: subject_A key exists
 ~~~
 
-Một sự kiện được xử lý ở pod-1 không chắc pod-2/pod-3 nhận. Cần:
+An event handled on pod-1 does not automatically reach pod-2/pod-3. Require:
 
-- Broadcast/pub-sub hoặc broker để invalidate mỗi instance.
-- Revalidation/generation check trên đường read.
-- TTL được xác định theo rủi ro.
-- Observability về instance/adapter acknowledgments.
-- Reconciliation cho instance tạm offline.
+- Broadcast/pub-sub or broker invalidation across every instance.
+- Read-path revalidation/generation checks.
+- Risk-calibrated TTLs.
+- Observability into instance/adapter acknowledgments.
+- Reconciliation for instances temporarily offline.
 
-### 13.2. Pub/sub không phải durable delivery mặc định
+### 13.2. Pub/Sub Is Not Durable Delivery by Default
 
-Nếu một instance tạm ngắt, thông báo pub/sub có thể bị bỏ lỡ tùy hệ thống. Đừng coi broadcast best-effort là bằng chứng deletion đầy đủ; cần **version check hoặc durable event mechanism** khi yêu cầu đảm bảo cao.
+If an instance disconnects briefly, pub/sub messages can be missed depending on the system. Never cite best-effort broadcast as full deletion proof; use **version checks or durable event delivery** for high assurance.
 
-### 13.3. Cache memory không nhất thiết có API enumerate
+### 13.3. In-Memory Caches Do Not Always Support Key Enumeration
 
-Một số thư viện cache không hỗ trợ liệt kê tất cả keys có thể chứa một subject. Cần thiết kế key/index/scope lúc tạo, hoặc dùng **namespace generation** để không phục vụ entry cũ.
+Some libraries lack APIs to list all keys belonging to a subject. Design key/index/scoping upfront, or use **generation namespaces** so stale entries become unreachable.
 
-### 13.4. Process restart không phải kế hoạch xóa
+### 13.4. Process Restarts Are Not a Deletion Plan
 
-Restart tất cả pod có thể clear local cache nhưng gây downtime và không xử lý Redis/CDN/browser. Chỉ cân nhắc như biện pháp vận hành có owner, không thay thiết kế lifecycle.
+Restarting all pods clears local memory yet causes downtime and leaves Redis/CDN/browsers untouched. Treat restarts only as an owned operational measure, not lifecycle design.
 
-### 13.5. Không để raw ở metrics hoặc diagnostics
+### 13.5. Keep Raw Data Out of Metrics and Diagnostics
 
-Khi invalidation lỗi, ghi cache name, safe resource reference, generation, error code; không dump entire cached entity để debug.
+On invalidation failure, log cache name, safe resource reference, generation, and error code—never dump full cached entities for debugging.
 
-## 14. Spring Cache: @CacheEvict và những giả định dễ sai
+## 14. Spring Cache: `@CacheEvict` and Common Misconceptions
 
-### 14.1. Sử dụng @Cacheable để tạo cache hẹp
+### 14.1. Using `@Cacheable` for Narrow Caches
 
 ~~~java
 // Spring-style illustration: policy check, repository and key strategy
@@ -575,9 +575,9 @@ public OrderSummaryResponse getApprovedSummary(
 }
 ~~~
 
-**Quan trọng:** Ví dụ trên chưa kiểm tra actor/record/purpose ở entry-point. @Cacheable có thể trả cache hit **mà không chạy phần thân method**, vì vậy không đặt toàn bộ authorization cần đánh giá mỗi lần ở trong body của method được cache nếu người gọi có thể bỏ qua.
+**Important:** This snippet lacks entry-point actor/record/purpose checks. `@Cacheable` can return a cache hit **without executing the method body**, so never place per-call authorization inside a cached method if callers can hit the cache directly.
 
-### 14.2. Cách tách authorization và cache retrieval
+### 14.2. Separating Authorization from Cache Retrieval
 
 ~~~java
 public OrderSummaryResponse readOrderSummary(
@@ -603,9 +603,9 @@ public OrderSummaryResponse getApprovedProjection(
 }
 ~~~
 
-**Điều kiện:** Policy gate phải dùng nguồn current permissions và generation đáng tin; projection không có raw field. Nếu repository trả dữ liệu cũ/restricted, design vẫn sai. Cần transaction/version semantics.
+**Conditions:** `policyGate` must read current permissions and generations from a trusted source; projections exclude raw fields. If the repository returns stale/restricted data, the design remains flawed. Proper transaction/version semantics are needed.
 
-### 14.3. Xóa cache với @CacheEvict
+### 14.3. Evicting Cache with `@CacheEvict`
 
 ~~~java
 @CacheEvict(
@@ -618,61 +618,61 @@ public void invalidateSummary(
 }
 ~~~
 
-Bất kỳ key expression nào phải **khớp key đã ghi**. Nếu generation cũ chưa biết hoặc còn aliases, cần registry, versioned namespace, cleanup/reconciliation.
+Any key expression must **match the written key**. When older generations or aliases remain unknown, use registries, versioned namespaces, and cleanup/reconciliation.
 
-### 14.4. @CacheEvict không phải distributed deletion protocol
+### 14.4. `@CacheEvict` Is Not a Distributed Deletion Protocol
 
-Thư viện CacheManager có thể là in-process, Redis hoặc một backend khác. Evict một entry theo cấu hình **không tự xóa HTTP/CDN/browser, ORM L1 hoặc backups**.
+A `CacheManager` may wrap in-process memory, Redis, or another backend. Evicting an entry via Spring **does not automatically clear HTTP/CDNs/browsers, ORM L1, or backups**.
 
-### 14.5. beforeInvocation và transaction boundary
+### 14.5. `beforeInvocation` and Transaction Boundaries
 
-@CacheEvict có lựa chọn thời điểm chạy theo cấu hình trước/sau invocation. Nhưng **sau method return** không mặc định bằng **sau database commit** khi có proxy/transaction interception. Một ví dụ eviction gắn transaction cần được thiết kế theo commit thực, hoặc dùng outbox/transaction synchronization phù hợp và kiểm thử rollback/crash.
+`@CacheEvict` supports configuring pre- or post-invocation execution. However, **after method return** does not always mean **after database commit** when proxies/transactions wrap calls. Evictions tied to transactions must bind to actual commit, or use outboxes/transaction synchronization tested against rollbacks/crashes.
 
-### 14.6. Proxy/self-invocation
+### 14.6. Proxy / Self-Invocation
 
-Spring caching thường dùng AOP proxy. Lời gọi nội bộ cùng instance có thể không đi qua proxy, khiến @CacheEvict/@Cacheable không chạy như dự kiến. Kiểm thử từ đường gọi thực hoặc dùng component separation có thể kiểm chứng.
+Spring caching relies on AOP proxies. Internal calls within the same instance can bypass the proxy, preventing `@CacheEvict`/`@Cacheable` from firing. Test via real entry points or separate components cleanly.
 
-### 14.7. Không dùng allEntries tùy tiện
+### 14.7. Do Not Use `allEntries` Indiscriminately
 
-Xóa mọi entry trong cache name có thể cần khi đổi schema/policy toàn cục, nhưng dùng nó cho một subject có thể gây thundering herd và ảnh hưởng tenant khác. Quyết định theo scope và blast radius.
+Clearing every entry in a cache name can suit global schema/policy changes, yet running it for one subject risks thundering herds and impacts other tenants. Scope decisions to blast radius.
 
-## 15. Redis persistence, replica và AOF/RDB
+## 15. Redis Persistence, Replicas, and AOF/RDB
 
-### 15.1. Replica lag và đọc từ replica
+### 15.1. Replica Lag and Reading from Replicas
 
-Sau khi key bị xóa ở primary, một replica có thể chưa áp lệnh nếu replication bất đồng bộ. Nếu application đọc replica trong khoảng đó, stale value có thể còn. Cần xác định **read consistency, topology, lag và policy cho thao tác nhạy cảm**.
+After deleting a key on primary, replicas may not yet have applied the command under async replication. Reading replicas during that window can serve stale values. Define **read consistency, topology, lag, and policies for sensitive operations**.
 
-### 15.2. Replication acknowledgment không phải physical erasure
+### 15.2. Replication Acknowledgment Is Not Physical Erasure
 
-Một cơ chế chờ replicas xác nhận write có thể tăng độ chắc chắn propagation, nhưng không chứng minh byte trên mọi media và backup được ghi đè; cũng không giải quyết local caches hoặc offline clients.
+Waiting for replicas to acknowledge writes improves propagation certainty, yet does not prove bytes on all media and backups were overwritten—nor does it handle local caches or offline clients.
 
-### 15.3. RDB snapshots
+### 15.3. RDB Snapshots
 
-Snapshot được chụp trước deletion có thể còn data cũ. File RDB nằm trên disk/backup cần retention, IAM, encryption, restore policies. Một key không tồn tại ở Redis runtime không có nghĩa snapshot trước đó đã đổi.
+Snapshots captured before deletion retain old data. RDB files on disk/backups require retention, IAM, encryption, and restore policies. A key absent in runtime Redis does not alter prior snapshots.
 
 ### 15.4. Append Only File
 
-AOF/log persistence có thể giữ lịch sử các write commands hoặc snapshots/rewrites theo cấu hình. Delete logical key không tự bảo đảm các byte chứa bản cũ biến mất khỏi mọi archived persistence artifact.
+AOF/log persistence may retain historical write commands or pre-rewrite snapshots per config. Deleting a logical key does not automatically purge bytes containing old values from archived persistence artifacts.
 
-### 15.5. Managed Redis backup
+### 15.5. Managed Redis Backups
 
-Managed cache có thể có recovery snapshots, provider processes, replication và vùng lưu riêng. Xem hợp đồng/hướng dẫn vận hành để biết deletion/backup retention; không tự suy xóa đồng thời mọi bản sao.
+Managed caches may maintain recovery snapshots, provider processes, replication, and separate storage regions. Check vendor docs/contracts for deletion/backup retention; never assume simultaneous deletion across all copies.
 
-### 15.6. Sensitive cache cần tránh persistence không cần
+### 15.6. Sensitive Caches Should Avoid Unneeded Persistence
 
-Với dữ liệu cá nhân có TTL ngắn, cân nhắc kiến trúc không cần disk persistence nếu đáp ứng mục tiêu nghiệp vụ và độ tin cậy; hoặc bảo vệ persistence theo classification. Không tắt persistence mù quáng nếu hệ thống còn cần recovery hợp lệ.
+For short-TTL personal data, consider non-persistent designs where business reliability allows, or protect persistence matching classification. Never turn off persistence blindly if valid recovery relies on it.
 
-### 15.7. Encryption tại rest/transit
+### 15.7. Encryption at Rest/Transit
 
-Encryption giúp giảm rủi ro khi snapshot bị truy cập trái phép; nó không thay logic xóa, key management và quyền đọc. Khi dữ liệu đã giải mã ở local cache, crypto-erasure key của Redis không xóa bản plaintext đó.
+Encryption mitigates risks if snapshots are accessed improperly; it does not replace deletion logic, key management, and read authorization. Once data is decrypted in local caches, crypto-erasing Redis keys does not remove that plaintext.
 
-## 16. HTTP, proxy và CDN cache
+## 16. HTTP, Proxy, and CDN Caches
 
-### 16.1. Cẩn trọng với response có dữ liệu cá nhân
+### 16.1. Be Careful with Responses Containing Personal Data
 
-Nếu response dành cho authenticated customer chứa dữ liệu nhạy cảm, cần đánh giá **Cache-Control, shared/private caches, Vary, cookies, Authorization headers** và deployment. Một shared cache không có identity/purpose isolation có thể trả dữ liệu cho người khác.
+If responses for authenticated customers include sensitive data, review **Cache-Control, shared/private caches, `Vary`, cookies, `Authorization` headers**, and deployments. A shared cache lacking identity/purpose isolation can serve one user's data to another.
 
-### 16.2. Header minh họa
+### 16.2. Illustrative Header
 
 ~~~http
 HTTP/1.1 200 OK
@@ -680,210 +680,210 @@ Cache-Control: no-store
 Content-Type: application/json
 ~~~
 
-Header là yêu cầu hành vi đối với cache tuân chuẩn và configuration; **không thể thu hồi byte đã lưu trước đây** hoặc buộc mọi phần mềm không đáng tin tuân theo. Kiểm thử CDN/proxy thật.
+Headers instruct compliant caches and configurations; they **cannot recall previously cached bytes** or force non-compliant software to obey. Test real CDNs/proxies.
 
-### 16.3. URL có thể là dữ liệu nhạy cảm
+### 16.3. URLs Can Be Sensitive Data
 
-Nếu cache key là URL chứa email/phone hoặc access token, key/edge logs có thể lộ. Thiết kế opaque resource paths, safe query parameters và logging policy.
+If cache keys use URLs containing email/phone or access tokens, edge logs and keys can leak them. Use opaque resource paths, safe query parameters, and strict logging policies.
 
-### 16.4. CDN purge by URL/tag
+### 16.4. CDN Purge by URL/Tag
 
-Một số CDN hỗ trợ purge theo URL, surrogate key/tag hoặc cache group. Khả năng/độ trễ phụ thuộc provider. Cần biết:
+Some CDNs support purging by URL, surrogate key/tag, or cache group. Capabilities/latency vary by provider. Account for:
 
 - URL variants.
 - Query string variants.
 - Region/edge distribution.
-- HTML/API vs static assets.
+- HTML/API vs. static assets.
 - Image transformations.
-- Purge acknowledgment và propagation.
-- Client/browser cache còn giữ bản nào.
+- Purge acknowledgments and propagation.
+- Copies held in client/browser caches.
 
-### 16.5. Purge không thay revoke download link
+### 16.5. Purge Does Not Replace Download Link Revocation
 
-Một signed URL có thể còn hợp lệ tới expiry và cho phép source load lại từ origin. Cần xem **origin authorization và link revocation**, không chỉ xóa CDN cached object.
+Valid signed URLs remaining before expiry allow re-fetching from origin. Enforce **origin authorization and link revocation**, not just CDN cache purging.
 
-### 16.6. Cache-Control không thay access policy
+### 16.6. `Cache-Control` Does Not Replace Access Policy
 
-Ngay cả khi no-store được cấu hình, API vẫn phải kiểm tra actor, resource, purpose và return fields. Header không sửa BOLA/IDOR.
+Even with `no-store` configured, APIs must still validate actor, resource, purpose, and returned fields. Headers do not fix BOLA/IDOR.
 
-## 17. Browser, service worker và mobile/offline
+## 17. Browsers, Service Workers, and Mobile/Offline
 
-### 17.1. Tầng cache phía client
+### 17.1. Client-Side Cache Layers
 
-Một browser có thể có:
+A browser may hold:
 
 - HTTP cache.
-- CacheStorage do service worker quản lý.
+- CacheStorage managed by service workers.
 - IndexedDB.
 - local/session storage.
-- UI state store.
+- UI state stores.
 - Downloaded files.
-- Browser restore/screenshot và extension copies.
+- Browser restores/screenshots and extension copies.
 
-Không thể kết luận dữ liệu đã xóa khỏi client chỉ nhờ Redis DEL.
+You cannot conclude client data is gone just from Redis `DEL`.
 
-### 17.2. Khi logout hoặc quyền bị thu hồi
+### 17.2. Upon Logout or Revocation
 
-Có thể:
+Systems can:
 
-- Ngừng phát raw từ server ngay.
-- Invalidate session/refresh credentials theo policy.
-- Xóa dữ liệu ứng dụng trong client storage có thể kiểm soát.
-- Clear service-worker caches liên quan và update SW version.
-- Thực hiện offline data retention/reconciliation khi kết nối lại.
-- Giảm trước raw data được gửi cho client.
+- Stop emitting raw values from servers immediately.
+- Invalidate session/refresh credentials per policy.
+- Clear application data in controllable client storage.
+- Clear affected service-worker caches and update SW versions.
+- Enforce offline data retention/reconciliation upon reconnect.
+- Minimize raw data sent to clients upfront.
 
-### 17.3. Service worker có nhiều versions
+### 17.3. Multiple Service Worker Versions
 
-Một service worker phiên bản cũ có thể vẫn đang phục vụ cache cũ trước khi phiên bản mới active. App cần chính sách update/activate, cache names và cleanup, thử trên offline/online transition.
+An older service worker version may keep serving stale caches until the new version activates. Design explicit update/activate policies, cache naming, and cleanup, testing offline/online transitions.
 
-### 17.4. Không lạm dụng storage cho PII
+### 17.4. Do Not Abuse Browser Storage for PII
 
-Khi một UI chỉ cần masked contact, không đưa raw contact vào IndexedDB để hiển thị nhanh. Nếu offline use thật sự cần dữ liệu, thiết kế **expiry, encryption at rest, local access, scope và revoke semantics** rõ ràng.
+When a UI only needs masked contacts, never load raw contacts into IndexedDB for speed. Where offline use genuinely requires data, enforce **expiry, encryption at rest, local access controls, scope, and revocation semantics**.
 
-### 17.5. Remote deletion có giới hạn
+### 17.5. Remote Deletion Has Limits
 
-Không thể chắc chắn xóa ngay dữ liệu đã sao chép trên thiết bị offline, đã bị screenshot hoặc export. Bằng chứng phải mô tả những gì ứng dụng kiểm soát và điểm chưa xác minh.
+You cannot guarantee instant deletion of data copied onto offline devices, screenshots, or exports. Evidence must distinguish server-controlled actions from unverified client artifacts.
 
-### 17.6. Browser test thực tế
+### 17.6. Real Browser Testing
 
-Kiểm tra cả network response, storage APIs, service worker caches và dữ liệu được phục vụ sau logout/revoke. Screenshot trống không chứng minh payload/cache đã được xóa.
+Inspect network responses, storage APIs, service worker caches, and served views after logout/revocation. A blank screenshot alone does not prove payloads/caches were cleared.
 
-## 18. ORM và application-level query caches
+## 18. ORM and Application-Level Query Caches
 
-### 18.1. Hibernate/JPA L1 cache
+### 18.1. Hibernate/JPA L1 Cache
 
-Persistence context có thể giữ entity đang quản lý trong suốt session/transaction. Xóa Redis key không làm entity trong một EntityManager hiện tại biến mất hoặc cập nhật tự động.
+The persistence context retains managed entities across a session/transaction. Deleting a Redis key does not automatically evict or refresh entities inside an active `EntityManager`.
 
-### 18.2. L2 cache và query cache
+### 18.2. L2 Cache and Query Cache
 
-Một số cấu hình ORM có second-level cache hoặc query cache. Khi dùng bulk updates/native SQL hay database trigger ngoài ORM, invalidation có thể khác đi. Kiểm thử consistency cụ thể.
+Some ORM setups use second-level or query caches. Bulk updates/native SQL or DB triggers outside the ORM can desynchronize invalidation. Test consistency specifically.
 
-### 18.3. Bulk SQL trực tiếp
+### 18.3. Direct Bulk SQL
 
-Một maintenance job xóa customer record bằng raw SQL có thể không kích hoạt các lifecycle callbacks/evictions kỳ vọng từ ORM. Data lifecycle service phải phát event/invalidation tương ứng và xác minh.
+A maintenance job deleting customer rows via raw SQL may bypass ORM lifecycle callbacks/evictions. Data lifecycle services must emit corresponding invalidations and verify.
 
-### 18.4. DTO projection vs full entity
+### 18.4. DTO Projections vs. Full Entities
 
-Để tránh raw nằm trong nhiều tầng, dùng repository projection hoặc query chỉ lấy cần thiết; nếu service đọc full entity rồi mask response, persistence context/local cache vẫn có raw.
+To prevent raw fields from populating multiple layers, use repository projections selecting only needed fields; if services load full entities and mask later, persistence contexts/local caches still retain raw data.
 
-### 18.5. Long transactions
+### 18.5. Long Transactions
 
-Một giao dịch đọc raw trước deletion có thể tiếp tục giữ snapshot sau khi record bị xóa tùy isolation level. Mức đảm bảo ngừng dùng ngay cần phối hợp **read guard/version/transaction semantics**, không chỉ clear L2.
+A transaction reading raw data before deletion may keep seeing its snapshot afterward depending on isolation level. Immediate stop-use requires **read guards/versions/transaction semantics**, not merely clearing L2.
 
-### 18.6. Não trạng “cache” phải gắn với owner
+### 18.6. "Cache" Abstractions Need Accountable Owners
 
-Hibernate persistence context, Redis, CDN và browser có API xóa và độ đảm bảo khác nhau. Một class CacheInvalidationService tổng quát cần các **adapter-specific contracts** và limits.
+Hibernate persistence contexts, Redis, CDNs, and browsers offer different deletion APIs and guarantees. A generic `CacheInvalidationService` needs **adapter-specific contracts** and documented limits.
 
-## 19. Search, BI, report và query-result caches
+## 19. Search, BI, Reporting, and Query-Result Caches
 
-### 19.1. Search index khác query cache
+### 19.1. Search Indexes Differ from Query Caches
 
-Một search engine có thể có:
+A search engine may hold:
 
-- Inverted index chứa field hoặc document.
+- Inverted indexes containing fields or documents.
 - Cached search results/snippets.
 - Aggregation/query caches.
-- Snapshots và replicas.
+- Snapshots and replicas.
 
-Xóa query cache không xóa indexed document chứa raw email. Xóa index document không nhất thiết dọn saved search results hay exports.
+Clearing query caches does not delete indexed documents holding raw emails. Deleting an index document does not automatically clean saved search results or exports.
 
-### 19.2. Search autocomplete
+### 19.2. Search Autocomplete
 
-Autocomplete của customer email có thể lấy value từ index và cache. Khi contact bị restricted, cần chặn ở **query authorization và update/remove indexed data**, cộng invalidation đối với result cache.
+Customer email autocomplete can draw from both indexes and caches. Upon contact restriction, enforce **query authorization and indexed data updates/removals**, plus result cache invalidation.
 
-### 19.3. BI query result
+### 19.3. BI Query Results
 
-Nếu báo cáo chỉ cần count, cache nên giữ aggregate đã review, không giữ raw intermediate rows. Nếu đã lưu per-person results, cần lifecycle riêng cho cache và output.
+If reports need only counts, cache reviewed aggregates rather than intermediate raw rows. If per-person results were stored, govern cache and output lifecycles separately.
 
-### 19.4. Report export file
+### 19.4. Report Export Files
 
-Một CSV được cache ở object storage có thể tồn tại với signed URL. Xóa Redis metadata pointer không xóa CSV hoặc revoke URL. Cần **object deletion/restriction, link control, replicas, snapshots và recipient review**.
+A CSV cached in object storage may have an active signed URL. Deleting a Redis metadata pointer neither removes the CSV nor revokes the URL. Enforce **object deletion/restriction, link controls, replicas, snapshots, and recipient review**.
 
-### 19.5. Small-group inference
+### 19.5. Small-Group Inference
 
-Một aggregate query cache có thể không chứa trực tiếp customer ID nhưng vẫn tiết lộ membership khi nhóm rất nhỏ hoặc query overlap. Classification/retention/delete phải xét derived data, không chỉ raw markers.
+An aggregate query cache without direct customer IDs can still reveal membership when groups are tiny or queries overlap. Classification/retention/deletion must evaluate derived data, not just raw markers.
 
-### 19.6. Query hash cũng có thể nhạy cảm
+### 19.6. Query Hashes Can Be Sensitive
 
-Một cache key hoặc query fingerprint có thể lộ filter values hay profile truy vấn. Không log raw SQL + bind variables tùy tiện để điều tra cache invalidation.
+Cache keys or query fingerprints can leak filter values or query profiles. Never log raw SQL + bind variables indiscriminately when debugging cache invalidation.
 
-## 20. AI/RAG caches, embeddings và data-use scope
+## 20. AI/RAG Caches, Embeddings, and Data-Use Scope
 
-### 20.1. Những cache liên quan AI
+### 20.1. AI-Related Caches
 
-- Retrieval result cache.
-- Vector search query cache.
-- Embedding cache.
-- Prompt completion cache.
-- Tool result cache.
+- Retrieval result caches.
+- Vector search query caches.
+- Embedding caches.
+- Prompt completion caches.
+- Tool result caches.
 - Conversation memory/state.
-- Feature cache hoặc online feature store.
-- Model provider-side caching nếu có và đã được đánh giá.
+- Feature caches or online feature stores.
+- Model provider-side caching where applicable and evaluated.
 
-Đây là các tài sản có semantics khác nhau. Không nói “đã xóa RAG cache” khi chỉ xóa một cached response.
+These are distinct assets with different semantics. Never claim "RAG cache cleared" after deleting only one cached completion.
 
-### 20.2. Document restriction và retrieval
+### 20.2. Document Restrictions and Retrieval
 
-Khi một tài liệu bị revoke cho tenant A, retriever phải **lọc scope theo current authorization trước khi đưa chunks vào model**. Một cache retrieval cũ có thể chứa IDs/chunks của tài liệu đã không còn quyền.
+When a document is revoked for tenant A, retrievers must **scope-filter by current authorization before passing chunks into the model**. An old retrieval cache may still hold IDs/chunks of documents no longer permitted.
 
-### 20.3. Embedding không tự anonymous
+### 20.3. Embeddings Are Not Automatically Anonymous
 
-Vector embedding có thể tiết lộ đặc điểm hoặc cho phép linkage/membership theo mô hình/điều kiện. Nếu dữ liệu nguồn thuộc scope xóa, phải đánh giá embedding/index, snapshots, feature copies và model artifacts theo chính sách.
+Vector embeddings can reveal traits or enable linkage/membership under specific models/conditions. If source data enters deletion scope, evaluate embeddings/indexes, snapshots, feature copies, and model artifacts per policy.
 
-### 20.4. Cache key gắn policy context
+### 20.4. Bind Cache Keys to Policy Context
 
-Một completion cache dùng key chỉ là prompt text có thể trả output được tạo với quyền rộng hơn cho actor khác. Cần tenant/actor/purpose/resource/policy/version scoping hoặc không cache những output nhạy cảm.
+A completion cache keyed solely by prompt text can serve outputs generated under higher privileges to another actor. Scope keys by tenant/actor/purpose/resource/policy/version, or skip caching sensitive outputs.
 
-### 20.5. Prompt/tool logs là bản sao
+### 20.5. Prompt/Tool Logs Are Copies
 
-Ngay cả khi xóa embedding cache, provider logs/evaluation traces hoặc prompt history có thể còn. Kiểm kê riêng và xem phạm vi contract/retention, không hứa xóa tất cả chỉ bằng một key.
+Even after deleting embedding caches, provider logs, evaluation traces, or prompt histories may persist. Inventory separately and review contracts/retention—never promise full deletion from one key.
 
-### 20.6. AI tool authorization
+### 20.6. AI Tool Authorization
 
-Model có thể xin fetch document bằng ID từ cache cũ; backend phải kiểm tra **actor, tenant, resource, purpose và tool operation tại mỗi call**, không cho policy cache bypass.
+Models may ask to fetch documents by old cached IDs; backends must check **actor, tenant, resource, purpose, and tool operation on every call**, preventing policy-cache bypasses.
 
-## 21. Phân biệt cache deletion request với lifecycle của dữ liệu nguồn
+## 21. Distinguishing Cache Deletion Requests from Source Data Lifecycles
 
-### 21.1. Nguồn quyết định phải đáng tin
+### 21.1. Decision Sources Must Be Trusted
 
-Một API DELETE cache không được cho caller bất kỳ xóa dữ liệu tenant khác, phá shared controls hoặc bỏ qua workflow nghiệp vụ. Yêu cầu phải có:
+A cache `DELETE` API must never let arbitrary callers delete other tenants' caches, disrupt shared controls, or bypass business workflows. Requests require:
 
 - Verified actor/workload.
 - Tenant/resource/subject scope.
-- Action: INVALIDATE, RESTRICT_USE hay DELETE_ELIGIBLE_COPY.
-- Reason/purpose và policy reference.
+- Action: `INVALIDATE`, `RESTRICT_USE`, or `DELETE_ELIGIBLE_COPY`.
+- Reason/purpose and policy reference.
 - Source lifecycle state.
 - Idempotency/deletion request reference.
-- Legal hold/retention evaluation khi có liên quan.
-- Danh sách cache adapters thuộc scope.
+- Legal hold/retention evaluation where relevant.
+- List of in-scope cache adapters.
 
-### 21.2. Invalidating và deleting source là hai operation
+### 21.2. Invalidating vs. Deleting Source Are Distinct Operations
 
-| Tình huống | Source | Cache |
+| Situation | Source | Cache |
 |---|---|---|
-| Order status update | Cập nhật data version | Invalidate outdated status view |
-| Actor loses access | Source vẫn có thể giữ | Ngừng phục vụ; invalidate permission/response views |
-| Purpose X ends | Source có thể còn cho purpose Y | Invalidate purpose-X caches |
-| Subject deletion approved | Xử lý source theo policy | Purge/invalidate all eligible derived copies |
-| Legal hold active | Preserve scoped evidence | Restrict regular-use caches; không biến HELD thành ALLOW |
-| Backup restore | Khôi phục source được phép | Reconcile old cache/mapping với current restrictions |
+| Order status update | Updates data version | Invalidates outdated status view |
+| Actor loses access | Source may remain retained | Stops serving; invalidates permission/response views |
+| Purpose X ends | Source may stay for purpose Y | Invalidates purpose-X caches |
+| Subject deletion approved | Handles source per policy | Purges/invalidates all eligible derived copies |
+| Legal hold active | Preserves scoped evidence | Restricts regular-use caches; never turns HELD into ALLOW |
+| Backup restore | Recovers permitted source | Reconciles old caches/mappings against current restrictions |
 
-### 21.3. Không xóa mù khi chưa rõ purpose
+### 21.3. Do Not Delete Blindly Without Knowing Purposes
 
-Một subject có thể có nhiều dữ liệu dùng cho purpose khác nhau. Khi purpose A kết thúc, không tự hard-delete raw record thuộc retention/hold hoặc purpose B hợp lệ; nhưng cache view A phải ngừng phục vụ.
+One subject can have data across multiple purposes. When purpose A ends, never automatically hard-delete raw records under retention/holds or valid purpose B; however, purpose-A cache views must stop serving.
 
-### 21.4. Deletion request cũng có quyền truy cập
+### 21.4. Deletion Requests Require Access Controls
 
-Một hệ thống có API xóa cache toàn tenant là privileged operation vì có thể gây availability incident. Phân quyền **delete own scoped cache**, **invalidate privileged namespace**, **admin/incident purge** khác nhau.
+An API that clears caches across an entire tenant is a privileged operation capable of causing availability incidents. Separate permissions for **delete own scoped cache**, **invalidate privileged namespaces**, and **admin/incident purge**.
 
-### 21.5. Không dùng cache invalidation làm privacy guarantee duy nhất
+### 21.5. Do Not Use Cache Invalidation as the Sole Privacy Guarantee
 
-Ngay cả khi cache bị loại, primary database và publisher khác vẫn có thể cung cấp dữ liệu. **Authoritative policy state** là nơi chặn read và refill ngoài scope.
+Even after clearing caches, primary DBs and other publishers can still emit data. **Authoritative policy state** must block out-of-scope reads and refills.
 
-## 22. Deletion orchestration: từ chính sách tới từng adapter
+## 22. Deletion Orchestration: From Policy to Every Adapter
 
-### 22.1. Một luồng xử lý đề xuất
+### 22.1. Recommended Flow
 
 ~~~mermaid
 flowchart TD
@@ -906,11 +906,11 @@ flowchart TD
     M --> N["Verify read paths and report scoped evidence"]
 ~~~
 
-### 22.2. Vì sao restriction đi trước hoặc gắn chặt với invalidation?
+### 22.2. Why Does Restriction Precede or Pair Closely with Invalidation?
 
-Nếu xóa cache trước nhưng source/policy vẫn cho phép load raw, reader có thể nạp lại. Trước hết cần đảm bảo **data state/use permission phù hợp**, sau đó propagate invalidation. Thứ tự thực tế phải căn cứ transaction/consistency và yêu cầu business; điều cốt lõi là không có read path nào được dựa vào một ALLOW đã bị thu hồi vô hạn.
+Clearing caches while source/policy still allows loading raw values lets readers refill them. Ensure **proper data state/usage permissions** first, then propagate invalidation. Exact sequencing depends on transaction/consistency models and business rules; the essential goal is preventing any read path from relying on an indefinitely stale `ALLOW`.
 
-### 22.3. Adapter contract
+### 22.3. Adapter Contract
 
 ~~~text
 CacheDeletionAdapter {
@@ -923,67 +923,67 @@ CacheDeletionAdapter {
 }
 ~~~
 
-Đây là interface khái niệm. Không phải adapter nào cũng hỗ trợ verify physical erasure; kết quả có thể là LOGICALLY_INVALIDATED, UNVERIFIED, DEFERRED hoặc ERROR.
+This is a conceptual interface. Not every adapter can verify physical erasure; outcomes may be `LOGICALLY_INVALIDATED`, `UNVERIFIED`, `DEFERRED`, or `ERROR`.
 
-### 22.4. Kết quả mỗi adapter
+### 22.4. Per-Adapter Outcomes
 
-| Outcome | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| INVALIDATED_VERIFIED | Read path thuộc scope không trả bản cũ theo test |
-| INVALIDATED_ACKNOWLEDGED | API báo xử lý, chưa quan sát đủ downstream |
-| NOT_FOUND | Không thấy entry ở scope hiện tại |
-| ALREADY_INVALIDATED | Lặp request an toàn |
-| RESTRICTED_BUT_STORED | Không cho dùng, còn raw vì retention/hold |
-| DEFERRED_OFFLINE | Chưa kiểm chứng client/instance offline |
-| FAILED_RETRYABLE | Lỗi có thể retry |
-| FAILED_PERMANENT | Cần operator/incident |
-| UNKNOWN | Chưa có evidence đủ |
+| `INVALIDATED_VERIFIED` | In-scope read paths return no stale copies per test |
+| `INVALIDATED_ACKNOWLEDGED` | API reports processed; downstream insufficiently observed |
+| `NOT_FOUND` | Entry not seen in current scope |
+| `ALREADY_INVALIDATED` | Safe repeated request |
+| `RESTRICTED_BUT_STORED` | Blocked from use; raw stays for retention/hold |
+| `DEFERRED_OFFLINE` | Offline client/instance unverified |
+| `FAILED_RETRYABLE` | Transient error |
+| `FAILED_PERMANENT` | Requires operator/incident handling |
+| `UNKNOWN` | Insufficient evidence |
 
-### 22.5. NOT_FOUND không phải bằng chứng đầy đủ
+### 22.5. `NOT_FOUND` Is Not Sufficient Proof
 
-Một key có thể vắng mặt vì sai namespace, sai cluster, không bật adapter hoặc chưa có dữ liệu trong test. Kết hợp **inventory, readback, adapter identity và test fixture**.
+A key may be absent because of wrong namespace, wrong cluster, disabled adapter, or unpopulated test fixtures. Combine **inventory, readbacks, adapter identity, and test fixtures**.
 
-### 22.6. Có thể xử lý song song nhưng phải biết phụ thuộc
+### 22.6. Parallelize Where Safe, Respect Dependencies
 
-Một số adapters có thể invalidate cùng lúc. Nhưng các bước **source restriction, event version, recipient revoke và cache refill gate** phải được phối hợp, không chạy tùy ý rồi đánh dấu global success khi chỉ vài adapter ACK.
+Some adapters can invalidate concurrently. Yet **source restriction, event versioning, recipient revocation, and cache refill gates** must stay coordinated—never mark global success when only a few adapters ACKed.
 
-## 23. Multi-purpose retention, legal hold và hạn chế sử dụng
+## 23. Multi-Purpose Retention, Legal Holds, and Usage Restrictions
 
-### 23.1. Ba quyết định khác nhau
+### 23.1. Three Separate Decisions
 
-1. **Can retain?** Có lý do giữ lại data/copy?
-2. **Can use for purpose X?** Có được xử lý ở current workflow?
-3. **Can serve from this cache?** Cache tier/recipient này có được trả representation nào?
+1. **Can retain?** Are there grounds to keep data/copies?
+2. **Can use for purpose X?** May current workflows process it?
+3. **Can serve from this cache?** Which representation may this cache tier/recipient return?
 
-Không dùng chung một boolean isDeleted để điều khiển mọi permission.
+Never control all permissions with a single `isDeleted` boolean.
 
-### 23.2. Khi có legal hold
+### 23.2. When Under Legal Hold
 
-Một legal hold có thể ngăn xóa nguồn/bằng chứng trong phạm vi vụ việc. Nó **không đồng nghĩa** partner, marketing, analytics hay API thường được tiếp tục dùng raw. Cần hạn chế regular-use caches, trong khi evidence retained ở kho phù hợp.
+A legal hold can prevent deleting sources/evidence within a case's scope. It **does not mean** partners, marketing, analytics, or regular APIs may keep reading raw data. Restrict regular-use caches while preserving evidence in an appropriate store.
 
-### 23.3. Cache không phù hợp làm evidence source duy nhất
+### 23.3. Caches Are Unsuitable as Sole Evidence Sources
 
-Cache được thiết kế vì hiệu năng, có eviction/TTL và sự không chắc chắn về persistence; không dùng Redis value làm bản gốc pháp chứng duy nhất nếu hệ thống cần bảo toàn và integrity. Evidence cần kho/chuỗi quản lý riêng theo policy.
+Caches are built for speed, with eviction/TTL and uncertain persistence; never rely on Redis values as sole legal evidence where preservation and integrity are needed. Evidence belongs in dedicated governed stores per policy.
 
-### 23.4. Multiple deletion triggers
+### 23.4. Multiple Deletion Triggers
 
-Một record có thể có source retention và nhiều output caches. Khi một purpose kết thúc, xóa đúng purpose-scoped representations; khi toàn source đủ điều kiện xóa, xử lý cả các alias/derivatives được xác định.
+One record can have source retention plus multiple output caches. When one purpose ends, remove purpose-scoped representations; when the entire source qualifies for deletion, handle all identified aliases/derivatives.
 
-### 23.5. Dữ liệu đã mask vẫn cần đánh giá
+### 23.5. Masked Data Still Needs Evaluation
 
-Một masked phone trong cache có thể vẫn nhận diện nếu số còn đủ ký tự và có dữ liệu phụ. Không mặc định giữ masked caches vô hạn.
+A masked phone in cache can remain identifiable when enough digits and auxiliary data exist. Do not retain masked caches indefinitely by default.
 
-### 23.6. Audit deletion không được giữ bản raw
+### 23.6. Deletion Audits Must Not Hold Raw Payloads
 
-Deletion ledger có thể lưu hash/reference và trạng thái nhưng vẫn có nguy cơ linkage. Cần owner, access và thời hạn riêng; không nhân bản customerEmail để “biết đã xóa ai”.
+Deletion ledgers storing hashes/references and states still carry linkage risk. Require owners, access limits, and retention; never clone `customerEmail` just to "know who was deleted."
 
-## 24. Durable deletion ledger và idempotency
+## 24. Durable Deletion Ledger and Idempotency
 
-### 24.1. Vì sao cần ledger?
+### 24.1. Why Maintain a Ledger?
 
-Một request xóa có thể gặp lỗi tại CDN trong khi Redis đã xóa. Cần biết **adapter nào đã thử, kết quả, policy/version và retry kế tiếp**, không chỉ log “success”.
+A deletion request might fail at the CDN after succeeding in Redis. You must track **which adapters were attempted, outcomes, policies/versions, and next retries**, rather than just logging "success."
 
-### 24.2. Metadata ledger minh họa
+### 24.2. Illustrative Ledger Metadata
 
 ~~~text
 deletion_request_reference
@@ -1003,9 +1003,9 @@ verified_at
 unverified_targets
 ~~~
 
-Không chứa raw subject payload nếu không cần.
+Exclude raw subject payloads unless strictly required.
 
-### 24.3. State machine
+### 24.3. State Machine
 
 ~~~mermaid
 flowchart TD
@@ -1021,29 +1021,29 @@ flowchart TD
     I --> J["Retention/evidence cleanup"]
 ~~~
 
-### 24.4. Idempotent semantics
+### 24.4. Idempotent Semantics
 
-Lặp lại cùng request không được:
+Repeating the same request must never:
 
-- Tái tạo raw value.
-- Giảm generation về version cũ.
-- Xóa nhầm scope khác.
-- Ghi đè policy decision mới.
-- Gây duplicate deletion cascade không kiểm soát.
+- Recreate raw values.
+- Roll back generation to an older version.
+- Delete an unrelated scope.
+- Overwrite a newer policy decision.
+- Trigger uncontrolled duplicate deletion cascades.
 
-**Already deleted/invalidated** thường là outcome hợp lệ đối với adapter cùng scope. Nhưng một kết quả không tìm thấy key ở sai namespace không đủ để nói request hoàn tất.
+**Already deleted/invalidated** is typically valid for an adapter in the same scope. However, missing a key in the wrong namespace never completes the request.
 
-### 24.5. Partial completion phải rõ
+### 24.5. Partial Completion Must Be Explicit
 
-Nếu Redis và local cache xong nhưng CDN chưa ACK, báo PARTIAL/DEFERRED, kèm read path guard để tránh phục vụ trái policy. Không ghi COMPLETED toàn cầu khi còn đích quan trọng chưa xử lý.
+If Redis and local caches succeed while the CDN hasn't ACKed, report `PARTIAL`/`DEFERRED` alongside read-path guards to stop out-of-policy serving. Never write global `COMPLETED` while critical targets remain unprocessed.
 
-### 24.6. Retry có giới hạn và escalation
+### 24.6. Bounded Retries and Escalation
 
-Retry với exponential backoff, jitter, dead-letter workflow và owner escalation theo rủi ro. Không retry vô hạn mà không đo backlog; cũng không bỏ cuộc âm thầm khi deadline quan trọng.
+Retry with exponential backoff, jitter, dead-letter workflows, and risk-based owner escalation. Never retry endlessly without tracking backlogs, and never drop critical deadlines silently.
 
-## 25. SQL schema minh họa cho deletion và cache lineage
+## 25. Illustrative SQL Schema for Deletion and Cache Lineage
 
-### 25.1. Request ledger
+### 25.1. Request Ledger
 
 ~~~sql
 CREATE TABLE cache_deletion_request (
@@ -1059,7 +1059,7 @@ CREATE TABLE cache_deletion_request (
 );
 ~~~
 
-### 25.2. Adapter outcomes
+### 25.2. Adapter Outcomes
 
 ~~~sql
 CREATE TABLE cache_deletion_target (
@@ -1075,7 +1075,7 @@ CREATE TABLE cache_deletion_target (
 );
 ~~~
 
-### 25.3. Scoped cache-key registry
+### 25.3. Scoped Cache-Key Registry
 
 ~~~sql
 CREATE TABLE cache_key_reference (
@@ -1089,9 +1089,9 @@ CREATE TABLE cache_key_reference (
 );
 ~~~
 
-Schema trên **không production-ready**: thiếu authorization, policy validation, retention/hold, indexing, uniqueness của request identity, secure metadata access, transaction/outbox, key cardinality và adapter-specific state.
+This schema is **not production-ready**: it lacks authorization, policy validation, retention/holds, indexing, request identity uniqueness, secure metadata access, transactions/outboxes, key cardinality management, and adapter-specific state.
 
-### 25.4. Transaction với source restriction
+### 25.4. Transaction with Source Restriction
 
 ~~~sql
 BEGIN;
@@ -1110,61 +1110,61 @@ WHERE tenant_reference = :verified_tenant
 COMMIT;
 ~~~
 
-Pseudo-SQL chỉ thể hiện ý định transaction. Trong ứng dụng thật phải dùng RETURNING/locking hoặc cách lấy generation đúng để tránh race; không coi query này đã hoàn chỉnh vì chưa có request/outbox insert.
+Pseudo-SQL shows transaction intent only. Real apps must use `RETURNING`/locking or equivalent to capture generation atomically and prevent races; this snippet omits request/outbox inserts and is incomplete on its own.
 
-### 25.5. Không ghi cache key raw PII
+### 25.5. Do Not Record Raw PII Cache Keys
 
-Nếu registry lưu key chứa email, deletion ledger trở thành một kho định danh mới. Thiết kế key/reference opaque trước khi đi vào production.
+If a registry stores keys containing emails, the deletion ledger becomes a new identifier repository. Design opaque keys/references before production.
 
-### 25.6. Xóa registry metadata đúng lúc
+### 25.6. Timely Registry Metadata Cleanup
 
-Khi cache key đã invalidated, registry cần cleanup phù hợp. Nhưng xóa toàn lineage quá sớm có thể mất khả năng chứng minh và phát hiện orphan copies. Tách **operational mappings** khỏi **minimal audit evidence**.
+Once cache keys are invalidated, clean up registry entries appropriately. Yet deleting all lineage prematurely loses verification evidence and orphan-copy detection. Separate **operational mappings** from **minimal audit evidence**.
 
-## 26. Redis generation gate và atomicity giới hạn
+## 26. Redis Generation Gates and Atomicity Limits
 
-### 26.1. Generation key
+### 26.1. Generation Keys
 
 ~~~text
 current-generation:tenant:DEMO_A:resource:DEMO_100 = 42
 cache-entry:tenant:DEMO_A:resource:DEMO_100:gen:42 = approved DTO
 ~~~
 
-Key generation metadata nên được bảo vệ và đồng bộ với authoritative state. Nếu replica/metadata cache stale, gate có thể sai.
+Generation metadata keys must stay protected and synchronized with authoritative state. Stale replica/metadata caches can undermine the gate.
 
-### 26.2. Không dùng check-then-set naïve
+### 26.2. Avoid Naive Check-Then-Set
 
 ~~~text
 if currentGeneration == expected:
     SET(cacheKey, oldValue)
 ~~~
 
-Hai lệnh độc lập có race: generation có thể đổi giữa check và SET.
+Two independent commands create a race: generation can change between check and `SET`.
 
-### 26.3. Atomic compare-and-write trong cùng Redis scope
+### 26.3. Atomic Compare-and-Write Within Redis Scope
 
-Một Lua script/transaction chạy trên đúng Redis node có thể kiểm tra generation và ghi value trong một thao tác atomic tại Redis scope. Tuy nhiên:
+A Lua script/transaction on the right Redis node can check generation and write values atomically within Redis scope. However:
 
-- Không atomic với source database.
-- Redis Cluster yêu cầu keys phù hợp slot cho multi-key operation.
-- Replica/read consistency vẫn cần xử lý.
-- Script không thay authorization và lifecycle ledger.
-- Lỗi/timeout vẫn có outcome UNKNOWN cần kiểm tra.
+- It is not atomic with the source database.
+- Redis Cluster requires keys in the same hash slot for multi-key operations.
+- Replica/read consistency still needs handling.
+- Scripts do not replace authorization and lifecycle ledgers.
+- Errors/timeouts still leave `UNKNOWN` outcomes needing checks.
 
-### 26.4. Generation marker và Redis outage
+### 26.4. Generation Markers and Redis Outages
 
-Nếu Redis không khả dụng, service không được fallback sang raw local cache không có restriction check. Có thể đọc trực tiếp authoritative source theo policy hoặc safe deny/defer cho operation nhạy cảm.
+If Redis is unavailable, services must not fall back to raw local caches lacking restriction checks. Read directly from the authoritative source per policy, or fail safe by denying/deferring sensitive operations.
 
-### 26.5. Không xóa tombstone quá sớm
+### 26.5. Do Not Delete Tombstones Too Early
 
-Nếu expired tombstone trước khi old event/cache refill command được xử lý, dữ liệu có thể tái sinh. Retention của tombstone phải dựa trên **max replay/restore/late-message horizon**, không chọn số ngày ngẫu nhiên.
+If tombstones expire before old events/refill commands are processed, data can resurrect. Tombstone retention must match the **max replay/restore/late-message horizon**, not an arbitrary day count.
 
-### 26.6. Lỗi khi cùng resource có nhiều field scopes
+### 26.6. Bugs When One Resource Has Multiple Field Scopes
 
-A lifecycle generation có thể là global per resource hoặc theo category/purpose. Thiết kế phải xác định rõ để tránh invalidate quá rộng hoặc không invalidate một cached projection chứa nhiều fields.
+A lifecycle generation may be resource-wide or per category/purpose. Designs must clarify this to avoid invalidating too broadly or missing a multi-field cached projection.
 
-## 27. Java/Spring Boot: điều phối restriction và invalidation
+## 27. Java/Spring Boot: Coordinating Restriction and Invalidation
 
-### 27.1. Request types
+### 27.1. Request Types
 
 ~~~java
 record CacheDeletionCommand(
@@ -1180,9 +1180,9 @@ record CacheDeletionAccepted(
 ) {}
 ~~~
 
-Không nhận tenant từ request như proof of right; service phải verify identity/resource.
+Never trust tenant from requests as proof of rights; verify identity/resources server-side.
 
-### 27.2. Authoritative restriction
+### 27.2. Authoritative Restriction
 
 ~~~java
 // Spring-style pseudocode: repositories, policies and transactions
@@ -1214,9 +1214,9 @@ public CacheDeletionAccepted restrictAndSchedule(
 }
 ~~~
 
-Cần bảo đảm source update + outbox insert cùng transaction nếu cùng DB. Nếu repository thuộc những DB khác nhau, cần coordination/reconciliation khác. Đây không phải code compile-ready.
+Ensure source updates and outbox inserts share one transaction if in the same DB. Across separate DBs, use other coordination/reconciliation mechanisms. This is not compile-ready code.
 
-### 27.3. Adapter consumer
+### 27.3. Adapter Consumer
 
 ~~~java
 public void onInvalidationEvent(CacheInvalidationEvent event) {
@@ -1245,9 +1245,9 @@ public void onInvalidationEvent(CacheInvalidationEvent event) {
 }
 ~~~
 
-**Cần chú ý:** Stale event có thể vẫn cần dọn key thuộc generation cũ. Phần minh họa chỉ chặn giảm generation; production cần cleanup old versions/aliases theo lineage, không đơn giản return khi event cũ.
+**Watch out:** Stale events may still require cleaning keys of older generations. The example blocks rolling back generations; production must clean old versions/aliases per lineage rather than returning without cleanup.
 
-### 27.4. Evict theo cache manager
+### 27.4. Evicting via CacheManager
 
 ~~~java
 public void evictKnownSummaryKey(
@@ -1263,17 +1263,17 @@ public void evictKnownSummaryKey(
 }
 ~~~
 
-Đây là một primitive của một cache asset. Nó **không bảo đảm** Redis/ORM/CDN/local instances khác, không xác minh read path và không xử lý source. Outcome cần được gắn vào ledger theo contract.
+This is a single-cache-asset primitive. It **does not cover** Redis/ORM/CDN/other local instances, verify read paths, or touch sources. Attach outcomes to the ledger per contract.
 
-### 27.5. Eviction từ @CacheEvict và transaction timing
+### 27.5. `@CacheEvict` Eviction and Transaction Timing
 
-Không coi @CacheEvict(after method) tự tương đương after commit của authoritative transaction. Xác minh ordering/proxy và nếu cần dùng outbox hoặc transaction synchronization được thiết kế rõ.
+Do not assume `@CacheEvict` (post-method) automatically equals post-commit of the authoritative transaction. Verify ordering/proxies and use explicit outboxes or transaction synchronization where needed.
 
-### 27.6. Method-level authorization
+### 27.6. Method-Level Authorization
 
-Không để method @Cacheable trực tiếp phục vụ raw data nếu authorization chỉ nằm trong body có thể bị cache hit bypass. Chia policy gate bên ngoài và cache hẹp theo scope.
+Never serve raw data via `@Cacheable` if authorization sits inside the method body where cache hits bypass it. Separate external policy gates from narrowly scoped caches.
 
-### 27.7. API không tuyên bố xóa hoàn tất quá sớm
+### 27.7. APIs Must Not Prematurely Claim Completion
 
 ~~~json
 {
@@ -1282,53 +1282,53 @@ Không để method @Cacheable trực tiếp phục vụ raw data nếu authoriz
 }
 ~~~
 
-Nếu toàn bộ adapters chưa xác minh, trả ACCEPTED/PENDING theo thiết kế và để hệ thống theo dõi; không gắn status VERIFIED ngay khi event được enqueue.
+While adapters remain unverified, return `ACCEPTED`/`PENDING` per design for tracking; never set `VERIFIED` merely upon enqueueing an event.
 
-## 28. Xử lý lỗi, retry và bảo vệ dữ liệu khi delete
+## 28. Error Handling, Retries, and Protecting Data During Deletion
 
-### 28.1. Failure modes
+### 28.1. Failure Modes
 
-| Failure | Nguy cơ | Xử lý |
+| Failure | Risk | Handling |
 |---|---|---|
-| Source update fail | Permission vẫn mở | Không báo restriction thành công |
-| Outbox insert fail | Không có invalidation | Rollback nếu cùng transaction |
-| Event publish fail | Cache cũ còn | Durable retry và read guard |
-| Cache backend unavailable | Không xóa được | Safe defer/deny trên read path |
-| Local instance offline | Bỏ lỡ event | Generation check/reconciliation |
-| CDN purge timeout | Unknown propagation | Retry, scoped evidence |
-| Registry incomplete | Bỏ sót key | Inventory/reconciliation |
-| Replica lag | Stale read | Current restriction guard |
-| Consumer crash after delete | ACK mất | Idempotent retry |
-| Restore old snapshot | Hồi sinh key | Reconcile ledger trước reads |
-| Mis-scoped request | Xóa nhầm tenant | Verified actor/resource bindings |
-| Cache stampede | DB overload sau mass invalidation | Rate/bulkhead nhưng không fail-open |
-| Provider offline copy | Không thể verify trực tiếp | Explicit deferred/unknown |
+| Source update fails | Permissions stay open | Do not report restriction succeeded |
+| Outbox insert fails | No invalidation emitted | Roll back if in same transaction |
+| Event publish fails | Stale caches remain | Durable retries and read guards |
+| Cache backend unavailable | Cannot clear keys | Safe defer/deny on read paths |
+| Local instance offline | Missed event | Generation checks/reconciliation |
+| CDN purge timeout | Unknown propagation | Retries, scoped evidence |
+| Incomplete registry | Missed keys | Inventory/reconciliation |
+| Replica lag | Stale reads | Current restriction guards |
+| Consumer crashes post-delete | Lost ACK | Idempotent retries |
+| Old snapshot restored | Resurrects keys | Reconcile ledger before reads |
+| Mis-scoped request | Wrong tenant cleared | Verified actor/resource bindings |
+| Cache stampede | DB overload after mass invalidation | Rate limits/bulkheads without failing open |
+| Offline provider copy | Cannot verify directly | Explicit deferred/unknown |
 
-### 28.2. Retry không được tái phát raw
+### 28.2. Retries Must Not Re-Emit Raw Data
 
-Deletion event và log nên chứa references/generation, không chứa bản nguyên customer payload. Nếu retry queue chứa raw, chính pipeline xóa tạo bản sao mới.
+Deletion events and logs should contain references/generations, not original customer payloads. Retry queues carrying raw data turn the deletion pipeline itself into a copy generator.
 
-### 28.3. Circuit breaker và fallback
+### 28.3. Circuit Breakers and Fallbacks
 
-Khi cache không khả dụng, hệ thống có thể chuyển sang đọc source **chỉ nếu** actor/record/purpose policy còn hợp lệ. Không fallback sang response snapshot cũ trong trường hợp hạn chế use.
+When caches fail, fall back to source reads **only if** actor/record/purpose policy still permits it. Never fall back to stale cached snapshots when enforcing use restrictions.
 
-### 28.4. Không coi Delete count bằng 0 là lỗi luôn
+### 28.4. Zero Delete Count Is Not Always an Error
 
-Key có thể đã expired, được evict trước đó, hoặc chưa từng có. Idempotent adapter có thể trả NOT_FOUND. Tuy nhiên khi scope/key index có vấn đề, cũng có thể là missing coverage. Cần **reconcile với source, known key registry và các read paths**.
+Keys may have expired, evicted earlier, or never existed. Idempotent adapters may return `NOT_FOUND`. Yet if scopes/key indexes are broken, it may indicate missing coverage. **Reconcile against sources, known key registries, and read paths.**
 
-### 28.5. Xử lý hủy ngang
+### 28.5. Handling Mid-Run Cancellations
 
-Nếu worker bị dừng giữa các adapter, ledger phải giữ trạng thái PARTIAL, retries tiếp tục từ outcome đã ghi; không tạo một request mới có scope rộng hơn chỉ vì thao tác trước thất bại.
+If a worker stops mid-way across adapters, the ledger keeps `PARTIAL`, resuming from recorded outcomes rather than creating a broader-scoped request simply because a step failed.
 
-### 28.6. Observability của lỗi không chứa raw
+### 28.6. Error Observability Without Raw Data
 
-Ghi safe request ID, cache asset, tenant reference được bảo vệ, generation, reason code, thời gian, retry, policy. Không dump cache entry khi adapter throw exception.
+Log safe request IDs, cache asset, protected tenant reference, generation, reason code, timing, retries, and policy. Never dump cache entries when adapters throw exceptions.
 
-## 29. Retention và deletion của cache persistence/backup
+## 29. Retention and Deletion of Cache Persistence/Backups
 
-### 29.1. Cache logical và persistent artifacts
+### 29.1. Logical Cache vs. Persistent Artifacts
 
-Trong một số backend, có các lớp khác nhau:
+Some backends span multiple layers:
 
 ~~~text
 Serving keyspace
@@ -1340,9 +1340,9 @@ Crash dumps / diagnostics
 External copies / exports
 ~~~
 
-Xóa key thường tác động immediate logical keyspace; từng lớp còn lại có semantics và retention khác nhau. Không khẳng định xóa vật lý nếu chưa có evidence tương ứng.
+Deleting keys typically affects the immediate logical keyspace; remaining layers carry different semantics and retention. Never claim physical erasure without corresponding evidence.
 
-### 29.2. Backup restore có thể làm sống lại dữ liệu
+### 29.2. Backup Restores Can Resurrect Data
 
 ~~~mermaid
 flowchart TD
@@ -1355,56 +1355,56 @@ flowchart TD
     F --> G["Open serving traffic if approved"]
 ~~~
 
-### 29.3. Không mở phục vụ từ snapshot chưa đối soát
+### 29.3. Never Serve Directly from Unreconciled Snapshots
 
-Nếu restore Redis/RDB chứa dữ liệu đã xóa, serve từ snapshot trực tiếp trước reconciliation có thể gây rò ngay cả khi cơ sở dữ liệu nguồn đã xóa sạch.
+If a restored Redis/RDB holds deleted data, serving immediately from the snapshot leaks data even if the primary DB is clean.
 
-### 29.4. Key management và crypto-erasure
+### 29.4. Key Management and Crypto-Erasure
 
-Nếu cache/persistence được mã hóa, hủy key theo chính sách có thể hỗ trợ hạn chế khả năng khôi phục, nhưng phải xét other keys, cache plaintext, replicas, dumps và vendor copies. Không tự coi crypto-shred là toàn bộ deletion workflow.
+If cache/persistence is encrypted, destroying keys per policy can limit recoverability, yet you must evaluate other keys, plaintext caches, replicas, dumps, and vendor copies. Never equate crypto-shredding with the whole deletion workflow.
 
-### 29.5. Immutable backups
+### 29.5. Immutable Backups
 
-Một backup không hỗ trợ xóa record lẻ có thể được giữ đến mốc retention hợp lệ và bị cách ly khỏi serving. Phải có quyền khôi phục chặt, reconciliation và evidence; không báo bytes đã biến mất khi còn bản snapshot.
+Backups lacking per-record deletion can be held until valid retention expires while isolated from serving. Enforce tight restore permissions, reconciliation, and evidence; never claim bytes disappeared while snapshots exist.
 
-### 29.6. Data residency và nhà cung cấp
+### 29.6. Data Residency and Providers
 
-Provider-managed cache/backup có thể vận hành nhiều region hoặc lưu bản sao theo agreement. Data map cần xác định recipient và điều kiện xoá/restore theo dịch vụ thực; không suy mọi managed cache giống nhau.
+Provider-managed caches/backups may span regions or replicate copies per agreement. Data maps must document recipients and service-specific deletion/restore behaviors rather than treating all managed caches identically.
 
-## 30. Evidence, metrics và deletion SLO có phạm vi
+## 30. Evidence, Metrics, and Scoped Deletion SLOs
 
-### 30.1. Metrics hữu ích
+### 30.1. Useful Metrics
 
-| Metric | Giải thích |
+| Metric | Explanation |
 |---|---|
-| Cache deletion requests | Số request theo scope/reason đã duyệt |
-| Propagation lag | Từ source restriction đến adapter ACK |
-| Verified stale read count | Đường đọc nào còn trả bản cũ |
-| Invalidation failure rate | Lỗi theo adapter/backend |
-| Retry backlog | Pending operations quá hạn |
-| Orphan cache key count | Key không có lineage/reference hợp lệ |
-| Local instance coverage | Instance nào đã nhận generation mới |
-| CDN purge coverage | Đích/edge được xác minh tới đâu |
-| Refill-after-deletion findings | Source/cache re-population |
-| Policy generation drift | Service/cache nào dùng generation cũ |
-| Restore reconciliation result | Có mở read path trước cleanup không |
-| Unverified copies | Browser/offline/provider chưa xác minh |
-| Tombstone retention review | Dấu hạn chế nào cần giữ/xóa |
-| Cache hit on restricted resources | Nguy cơ policy bypass |
-| Raw value in logs | Secondary leakage |
-| Test coverage by cache asset | Những assets nào có test thực |
-| Read-path authorization failures | Truy cập trái scope |
-| Cleanup verification lag | Đích nào chưa đạt outcome cần thiết |
+| Cache deletion requests | Count by approved scope/reason |
+| Propagation lag | Source restriction to adapter ACK |
+| Verified stale read count | Which read paths still return old copies |
+| Invalidation failure rate | Failures by adapter/backend |
+| Retry backlog | Overdue pending operations |
+| Orphan cache key count | Keys lacking valid lineage/references |
+| Local instance coverage | Which instances adopted new generation |
+| CDN purge coverage | Verified edge/target reach |
+| Refill-after-deletion findings | Source/cache repopulation incidents |
+| Policy generation drift | Which services/caches hold old generations |
+| Restore reconciliation results | Any read paths opened before cleanup |
+| Unverified copies | Unverified browsers/offline/providers |
+| Tombstone retention review | Which restriction markers need retention/removal |
+| Cache hits on restricted resources | Policy bypass risk |
+| Raw values in logs | Secondary leakage |
+| Test coverage by cache asset | Which assets have real tests |
+| Read-path authorization failures | Out-of-scope access attempts |
+| Cleanup verification lag | Which targets haven't met required outcomes |
 
-### 30.2. SLO cần nói rõ mức bảo đảm
+### 30.2. SLOs Must State Exact Guarantees
 
-Ví dụ mục tiêu nội bộ có thể là “từ thời điểm restriction có hiệu lực, API phục vụ nội bộ không được trả raw bị cấm”, cộng với một SLA riêng cho distributed invalidation và backup retention. Không trộn **logical non-serving deadline** với **physical backup purge deadline**.
+Internal goals might state "from when restriction takes effect, internal serving APIs stop returning prohibited raw values," paired with separate SLAs for distributed invalidation and backup retention. Never blend **logical stop-serving deadlines** with **physical backup purge deadlines**.
 
-### 30.3. Không đưa raw IDs vào metric labels
+### 30.3. Do Not Put Raw IDs in Metric Labels
 
-Số lượng key có thể rất lớn và các IDs có thể liên kết người. Chỉ dùng cache asset, reason code, policy version, mức độ nghiêm trọng; resource reference để ở audit bảo vệ nếu thật cần.
+Key counts can be huge and IDs linkable. Label only with cache asset, reason code, policy version, and severity; keep resource references inside protected audits if genuinely needed.
 
-### 30.4. Audit evidence minh họa
+### 30.4. Illustrative Audit Evidence
 
 ~~~json
 {
@@ -1423,19 +1423,19 @@ Số lượng key có thể rất lớn và các IDs có thể liên kết ngư�
 }
 ~~~
 
-Nếu chỉ có adapter ACK, không khai outcome INVALIDATED_VERIFIED trừ khi đã kiểm tra theo định nghĩa.
+With only an adapter ACK, never report `INVALIDATED_VERIFIED` unless verified per definition.
 
-### 30.5. Coverage có mẫu số
+### 30.5. Coverage Requires a Denominator
 
-Một bài test thành công trên Redis không chứng minh local caches, CDN, mobile hoặc RAG. Báo **số cache assets, số adapters, read paths, versions và sinks được kiểm tra**, kèm loại chưa kiểm chứng.
+A passing Redis test does not verify local caches, CDNs, mobile, or RAG. Report **number of cache assets, adapters, read paths, versions, and sinks verified**, plus unverified classes.
 
-### 30.6. Không thu raw PII để chứng minh đã xóa
+### 30.6. Do Not Collect Raw PII to Prove Deletion
 
-Dùng synthetic markers trong test, safe references trong production audit, quan sát source state/read-path behavior và evidence đã hạn chế nội dung. Deletion ledger không nên biến thành kho raw mới.
+Use synthetic markers in tests, safe references in production audits, and observe source states/read-path behavior with minimized evidence. Deletion ledgers must not become a new raw repository.
 
-## 31. Policy-as-code: Delete cache theo scope và lifecycle
+## 31. Policy-as-Code: Scoped and Lifecycle-Aware Delete Cache
 
-Một policy minh họa giúp liên kết source, cache assets, actions, owners và bằng chứng. Đây **không phải configuration chạy được ngay**.
+This illustrative policy connects sources, cache assets, actions, owners, and evidence. It is **not runnable configuration**.
 
 ~~~yaml
 policy_id: CACHE_DELETE_ORDER_CONTACT_V1
@@ -1530,81 +1530,81 @@ review_triggers:
   - SECURITY_INCIDENT
 ~~~
 
-### 31.1. NEEDS_REVIEW không phải quyền triển khai
+### 31.1. `NEEDS_REVIEW` Is Not Authority to Deploy
 
-Mỗi policy ref/enum chỉ minh họa. Chỉ khi có owner review, implementation mapping, tests và effective configuration mới có cơ sở triển khai.
+Policy refs/enums are illustrative. Deployment requires owner reviews, implementation mappings, tests, and effective configuration.
 
-### 31.2. Tách rule và enforcement
+### 31.2. Separate Rules from Enforcement
 
-Một YAML có cache_asset=redis không khiến Redis key tự biến mất. Cần adapter thực hiện, message delivery, source read guard và verification.
+Having `cache_asset=redis` in YAML does not make Redis keys disappear. Enforcement requires live adapters, message delivery, source read guards, and verification.
 
-### 31.3. Policy version thay đổi
+### 31.3. Policy Version Changes
 
-Khi field mới được cache, representation đổi hoặc thêm CDN, cache inventory và deletion plan phải được cập nhật. Không tự để field mới thuộc “cache chưa biết” rồi coi là ngoài scope.
+When newly cached fields, representation changes, or CDNs are added, update cache inventories and deletion plans. Never let new fields sit in an "unknown cache" deemed out of scope.
 
-### 31.4. Backup và tombstone có policy riêng
+### 31.4. Backups and Tombstones Have Separate Policies
 
-Tombstone có thể cần còn tồn tại để chống replay trong khi raw content đã đủ điều kiện delete. Retention của hai nhóm phải được xét riêng, không chọn TTL theo tiện ích.
+Tombstones may need to survive to block replays even after raw content qualifies for deletion. Evaluate their retention separately rather than picking convenient TTLs.
 
-### 31.5. Unknown không bằng verified
+### 31.5. Unknown Does Not Equal Verified
 
-Một provider hoặc browser offline không trả ACK phải hiện trong evidence là DEFERRED/UNVERIFIED; không tự chuyển sang VERIFIED vì thời gian đã trôi.
+Unresponsive providers or offline browsers must appear in evidence as `DEFERRED`/`UNVERIFIED`; never flip them to `VERIFIED` merely because time elapsed.
 
-## 32. Ma trận kiểm thử cho xóa cache
+## 32. Cache Deletion Test Matrix
 
-| Test ID | Tình huống | Expected |
+| Test ID | Scenario | Expected |
 |---|---|---|
-| C01 | Xóa summary key đã biết | API không trả old version |
-| C02 | Key đã hết TTL | Idempotent NOT_FOUND, không tự tạo lại raw |
-| C03 | Redis DEL trả thành công | Không kết luận backup physical erasure |
-| C04 | Tạo entry sau xóa bằng reader in-flight | Old data không được phục vụ |
-| C05 | Revoke assignment khi cache hit | Actor cũ bị từ chối |
-| C06 | Key chỉ có order ID nhưng hai tenants | Phát hiện scope bug; không cross-tenant |
-| C07 | Local cache có ba pods | Mọi active read paths không trả entry cũ |
-| C08 | Instance offline khi pub/sub event tới | Rejoin dùng generation mới |
-| C09 | Redis replica lag | Sensitive read không được dùng stale replica trái policy |
-| C10 | Cache warmer chạy sau deletion | Không populate raw restricted data |
-| C11 | Outbox publish bị gián đoạn | Retry/reconcile không mất invalidation |
-| C12 | Hai invalidation events trùng nhau | Idempotent, không giảm generation |
-| C13 | Event generation 40 đến sau 42 | Không rollback về 40 |
-| C14 | Write-behind pending write trước delete | Không tái tạo source bị xóa |
-| C15 | CDN purge chưa hoàn tất | Báo PARTIAL, origin policy vẫn chặn |
-| C16 | Link tải đã cấp trước revoke | Không được mở rộng quyền ngoài scope |
-| C17 | Browser CacheStorage có old response | Cleanup khi có thể và nêu offline gap |
-| C18 | ORM L2/cache entry từ bulk SQL | Adapter/guard không trả stale data |
-| C19 | Search result và index chứa field | Cả index và result cache được đánh giá |
-| C20 | Report export ở object storage | Không coi Redis metadata delete là đã xóa file |
-| C21 | RAG retrieval cache chứa tenant B | Tenant A không nhận chunks tenant B |
-| C22 | AI completion cache key không gồm scope | Không reuse output sai permission |
-| C23 | Retention còn mục đích khác | Restrict purpose X, bảo toàn purpose Y hợp lệ |
-| C24 | Legal hold đang active | Không xóa trái hold; vẫn chặn unrelated use |
-| C25 | Restore snapshot trước deletion | Reconcile trước serving |
-| C26 | Cache backend down | Safe fallback theo action/policy |
-| C27 | Sai actor xóa cache tenant khác | DENY và không phá entry tenant đó |
-| C28 | Cache key chứa raw email | Kiểm tra schema/metadata và migration |
-| C29 | Delete request có nhiều adapters | Per-adapter outcomes đúng scope |
-| C30 | Registry bị mất một key | Reconciliation phát hiện coverage gap |
-| C31 | Event/DLQ có raw payload | Không tạo bản sao nhạy cảm khi retry |
-| C32 | Kiểm thử physical erase bị giới hạn | Báo scope/limitations đúng sự thật |
-| C33 | Positive use sau update hợp lệ | Fresh approved DTO được phục vụ |
-| C34 | Dữ liệu giả trong test/log | Synthetic marker không bị leak |
-| C35 | Policy version được nâng cấp | Old namespace không còn được phục vụ trái policy |
-| C36 | Xóa key toàn DB sai scope | Không chạy broad flush cho subject operation |
+| C01 | Delete known summary key | API returns no old version |
+| C02 | Key already past TTL | Idempotent `NOT_FOUND`, no raw recreation |
+| C03 | Redis `DEL` returns success | Does not claim backup physical erasure |
+| C04 | Entry populated post-delete by in-flight reader | Old data not served |
+| C05 | Assignment revoked while cache hit exists | Old actor denied |
+| C06 | Key contains order ID only across two tenants | Scope bug caught; no cross-tenant leak |
+| C07 | Local cache across three pods | All active read paths drop old entry |
+| C08 | Instance offline when pub/sub event fires | Rejoins using new generation |
+| C09 | Redis replica lag | Sensitive reads cannot hit stale replica against policy |
+| C10 | Cache warmer runs post-deletion | Does not populate restricted raw data |
+| C11 | Outbox publish interrupted | Retries/reconciliation preserve invalidation |
+| C12 | Two duplicate invalidation events | Idempotent, never lowers generation |
+| C13 | Generation 40 event arrives after 42 | Never rolls back to 40 |
+| C14 | Write-behind pending write before delete | Does not recreate deleted source |
+| C15 | CDN purge incomplete | Reports `PARTIAL`, origin policy still blocks |
+| C16 | Download link issued pre-revocation | Permissions not extended out of scope |
+| C17 | Browser CacheStorage keeps old response | Cleaned where possible; offline gap stated |
+| C18 | ORM L2/cache entry from bulk SQL | Adapters/guards block stale reads |
+| C19 | Search results and index hold field | Both index and result cache evaluated |
+| C20 | Report export in object storage | Redis metadata delete not treated as file delete |
+| C21 | RAG retrieval cache holds tenant B | Tenant A receives no tenant B chunks |
+| C22 | AI completion cache key lacks scope | Outputs not reused across mismatched permissions |
+| C23 | Retention still covers another purpose | Restricts purpose X, preserves valid purpose Y |
+| C24 | Active legal hold | Never deletes against hold; blocks unrelated uses |
+| C25 | Restore pre-deletion snapshot | Reconciles prior to serving |
+| C26 | Cache backend down | Safe fallback per action/policy |
+| C27 | Wrong actor deletes other tenant's cache | `DENY` without harming that tenant's entries |
+| C28 | Cache key holds raw email | Caught in schema/metadata review and migrated |
+| C29 | Delete request spans multiple adapters | Scoped per-adapter outcomes |
+| C30 | Registry missed one key | Reconciliation catches coverage gap |
+| C31 | Event/DLQ contains raw payload | No sensitive copies created during retries |
+| C32 | Physical erasure verification limited | Scope/limitations reported truthfully |
+| C33 | Positive use after valid update | Fresh approved DTO served |
+| C34 | Fake test/log data | Synthetic markers not leaked |
+| C35 | Policy version upgraded | Legacy namespaces stop serving against policy |
+| C36 | Whole-DB key delete out of scope | Broad flushes blocked for subject operations |
 
-### 32.1. Test chỉ kiểm tra DEL không đủ
+### 32.1. Testing Only `DEL` Is Insufficient
 
-Một kết quả deletion command=1 là **bằng chứng primitive được gọi**, không phải read behavior trên mọi path. Cần gọi chính API/consumer được bảo vệ và xác minh data không tái xuất.
+A command return of `1` proves **the primitive was called**, not read behavior across all paths. Call protected APIs/consumers directly and verify data stays absent.
 
-### 32.2. Hai loại kiểm thử
+### 32.2. Two Testing Categories
 
-- **Correctness:** Cache trả dữ liệu mới sau update.
-- **Privacy/restriction:** Cache không trả dữ liệu bị hạn chế cho actor/purpose không được phép, kể cả sau race, reload, retry hoặc restore.
+- **Correctness:** Caches return fresh data after updates.
+- **Privacy/restriction:** Caches never return restricted data to unauthorized actors/purposes, even after races, reloads, retries, or restores.
 
-### 32.3. Positive tests là cần thiết
+### 32.3. Positive Tests Are Essential
 
-Một hệ thống luôn trả 403 sẽ không làm lộ raw nhưng cũng không đáp ứng use case. Test rằng actor hợp lệ vẫn nhận **fresh, minimal, authorized data**.
+A system returning `403` to everyone leaks nothing yet fails its use case. Verify legitimate actors still receive **fresh, minimal, authorized data**.
 
-## 33. Gherkin: thuộc tính an toàn theo vòng đời
+## 33. Gherkin: Lifecycle Safety Properties
 
 ~~~gherkin
 Feature: Delete cache without serving restricted data
@@ -1662,19 +1662,19 @@ Feature: Delete cache without serving restricted data
     And unnecessary personal contact fields are absent
 ~~~
 
-### 33.1. Gherkin chưa phải execution evidence
+### 33.1. Gherkin Is Not Execution Evidence Yet
 
-Cần nối steps vào DB/Redis/local caches/recipient endpoint và fake clocks hoặc controlled concurrency. Một text file scenario không chứng minh hành vi production.
+Wire steps to real DBs/Redis/local caches/recipient endpoints with fake clocks or controlled concurrency. A plain scenario text file does not prove production behavior.
 
-### 33.2. Chuẩn bị synthetic test
+### 33.2. Preparing Synthetic Tests
 
-Dùng tenant A/B, subject/resource refs giả, raw marker có thể tìm được và source versions. Không dùng customer data thật để kiểm tra xóa.
+Use fake tenants A/B, fake subject/resource refs, searchable raw markers, and source versions. Never use real customer data to test deletion.
 
-## 34. JUnit/integration test: điều khiển race thay vì sleep
+## 34. JUnit/Integration Tests: Controlling Races Instead of `sleep`
 
-### 34.1. Khi test stale repopulation
+### 34.1. Testing Stale Repopulation
 
-Đừng đặt Thread.sleep và hy vọng reader chạy đúng thứ tự. Dùng **latches/barriers** hoặc deterministic hooks trong integration test để tạo thứ tự:
+Do not insert `Thread.sleep` hoping threads align. Use **latches/barriers** or deterministic integration hooks to enforce ordering:
 
 ~~~text
 Thread Reader: cache miss -> read v1 -> WAIT
@@ -1683,7 +1683,7 @@ Thread Reader: attempt cache fill with v1
 Assertion: v1 cannot be served from any protected read path
 ~~~
 
-### 34.2. Pseudocode điều phối test
+### 34.2. Test Coordination Pseudocode
 
 ~~~java
 // Illustrative pseudocode: test harness implements these controls.
@@ -1705,103 +1705,103 @@ void staleReaderCannotRefillAfterDeletion() {
 }
 ~~~
 
-Các class fixture/testHarness/cacheReader chưa có implementation; đây là đặc tả tích hợp, không phải đoạn mã chạy được độc lập. Kiểm thử thực phải điều khiển đúng source, cache và timing.
+Fixture/`testHarness`/`cacheReader` classes lack implementations here; this is an integration specification, not standalone runnable code. Real tests must drive actual sources, caches, and timing.
 
-### 34.3. Test Redis bằng instance cô lập
+### 34.3. Testing Redis with Isolated Instances
 
-Một test Redis nên:
+A Redis test should:
 
-1. Seed entry synthetic theo cache key thật.
-2. Xác nhận đường đọc trả đúng approved value trước restriction.
-3. Restrict authoritative source và phát invalidation.
-4. Xác minh Redis key/read path không còn trả old value.
-5. Chạy in-flight fill và retry event.
-6. Xác minh không tái xuất.
-7. Kiểm tra persistence/restore trong test riêng nếu có.
+1. Seed synthetic entries under real cache keys.
+2. Confirm read paths return approved values pre-restriction.
+3. Restrict the authoritative source and emit invalidation.
+4. Verify Redis keys/read paths no longer serve old values.
+5. Run in-flight fills and event retries.
+6. Verify zero reappearance.
+7. Test persistence/restores separately where applicable.
 
-### 34.4. Không chỉ mock Redis DEL
+### 34.4. Do Not Mock Redis `DEL` Alone
 
-Mock trả thành công chứng minh service gọi đúng method, không cho biết Redis Cluster/replica, serializer, actual key expression hoặc cache-manager configuration. Kết hợp unit và integration tests.
+A passing mock proves the service called a method—it reveals nothing about Redis Cluster/replicas, serializers, actual key expressions, or cache-manager configs. Combine unit and integration tests.
 
-### 34.5. Test Spring @Cacheable
+### 34.5. Testing Spring `@Cacheable`
 
-Cache-hit path có thể bỏ qua method body và policy check nếu thiết kế sai. Tạo case actor A được rồi bị revoke, truy cập cùng key; assert policy gate vẫn chặn. Kiểm tra self-invocation/proxy và transaction ordering.
+Cache-hit paths can skip method bodies and policy checks if poorly designed. Test actor A accessing a key, getting revoked, and requesting the same key again; assert the policy gate blocks. Verify self-invocation/proxies and transaction ordering.
 
-### 34.6. Test adapter không hoạt động
+### 34.6. Testing Inactive Adapters
 
-Một adapter không chạy mà test vẫn nhận NOT_FOUND có thể tạo false PASS. Cần **sink activation check**: trước delete, seed và xác nhận entry thực tồn tại/đọc được trong scope test; sau delete mới kiểm tra vắng mặt.
+A non-running adapter returning `NOT_FOUND` can trigger false PASSes. Require a **sink activation check**: pre-delete, seed and verify the entry actually exists/reads in test scope; only post-delete verify absence.
 
-### 34.7. Test nhiều endpoints
+### 34.7. Testing Multiple Endpoints
 
-Một entry có thể không xuất ở /orders/summary nhưng vẫn có ở /support/contact hoặc GraphQL query. Data map chỉ ra các read paths cần kiểm chứng.
+An entry might vanish from `/orders/summary` yet remain on `/support/contact` or GraphQL queries. Follow the data map across all read paths.
 
-### 34.8. Test log/evidence
+### 34.8. Testing Logs/Evidence
 
-Test failure path không được in raw value vào CI, APM, SQL logs hoặc event retry. Dùng marker synthetic và kiểm tra safe event collector hoạt động.
+Failure-path tests must not print raw values into CI, APM, SQL logs, or retry events. Use synthetic markers and verify safe event collectors.
 
-## 35. Vận hành thực tế: runbook khi cache chứa dữ liệu cần xóa
+## 35. Real-World Operations: Runbook When Caches Hold Deletable Data
 
-### 35.1. Trước khi xóa
+### 35.1. Before Deleting
 
-- Xác thực trigger và quyền.
-- Xác định subject/resource/tenant/field/purpose scope.
-- Kiểm tra hiện trạng nguồn, retention, active holds.
-- Xác định cache assets và key/namespace mapping.
-- Xác định time-critical restriction semantics.
-- Đánh giá tải hệ thống khi invalidation hàng loạt.
-- Chuẩn bị rollback **không khôi phục raw đã bị cấm**.
-- Quy định người nhận báo cáo và incident escalation.
+- Verify trigger and authority.
+- Determine subject/resource/tenant/field/purpose scope.
+- Check current source state, retention, and active holds.
+- Identify cache assets and key/namespace mappings.
+- Determine time-critical restriction semantics.
+- Assess system load under bulk invalidation.
+- Prepare rollback plans **that never restore prohibited raw data**.
+- Define report recipients and incident escalation.
 
-### 35.2. Trong khi xử lý
+### 35.2. During Execution
 
-1. Commit source restriction và generation nếu có.
-2. Đảm bảo read paths kiểm tra current permission.
-3. Phát durable invalidation event.
-4. Xóa/invalidate scoped local/Redis/HTTP/CDN/result caches.
-5. Chặn cache warmer và write-behind hồi sinh stale data.
-6. Theo dõi per-adapter outcomes và retries.
-7. Giữ backup/hold obligations có scope.
-8. Không gửi raw data trong notification hoặc logs.
+1. Commit source restriction and generation if applicable.
+2. Ensure read paths enforce current permissions.
+3. Emit durable invalidation events.
+4. Clear/invalidate scoped local/Redis/HTTP/CDN/result caches.
+5. Block cache warmers and write-behind from resurrecting stale data.
+6. Monitor per-adapter outcomes and retries.
+7. Maintain scoped backup/hold obligations.
+8. Keep raw data out of notifications and logs.
 
-### 35.3. Sau khi xử lý
+### 35.3. After Execution
 
-- Kiểm tra API đọc theo actor và purpose khác nhau.
-- Kiểm tra stale re-population bằng synthetic controlled test khi khả thi.
-- Xem read replica/caches trên cluster.
-- Xác nhận CDN purge/revocation scope.
-- Đánh giá browser/mobile offline gaps.
-- Đối soát nguồn, search/AI, exports nếu liên quan.
-- Kiểm tra restore plan chống hồi sinh.
-- Lưu audit với confirmed/unverified distinctions.
-- Xác định follow-up cho failed/unknown adapters.
+- Test read APIs across different actors and purposes.
+- Run controlled synthetic stale-repopulation tests where feasible.
+- Inspect read replicas/caches across clusters.
+- Confirm CDN purge/revocation scope.
+- Assess browser/mobile offline gaps.
+- Reconcile source, search/AI, and exports where linked.
+- Verify restore plans against resurrection.
+- Save audits distinguishing confirmed vs. unverified items.
+- Schedule follow-up for failed/unknown adapters.
 
-### 35.4. Khi xóa gây cache stampede
+### 35.4. Handling Cache Stampedes Caused by Deletion
 
-Một purge lớn có thể đẩy tải lên DB. Có thể dùng controlled rate, bulkhead, request coalescing, scoped prewarm của **dữ liệu vẫn được phép** và capacity planning. Không tạm bỏ authorization hay phục hồi bản raw bị hạn chế để giảm latency.
+Large purges can spike DB load. Apply rate controls, bulkheads, request coalescing, scoped prewarming of **still-permitted data**, and capacity planning. Never temporarily disable authorization or restore restricted raw copies to reduce latency.
 
-### 35.5. Không dùng sự cố availability để phủ nhận privacy
+### 35.5. Never Use Availability Incidents to Override Privacy
 
-Nếu nguồn không sẵn sàng, một ứng dụng không được trả stale sensitive cache chỉ vì muốn tiếp tục hoạt động, trừ khi policy xác định rõ safe behavior và dữ liệu thực sự còn được phép. Với phần không nhạy cảm, có thể có degraded mode riêng.
+If the source goes down, applications must not fall back to stale sensitive caches just to stay up, unless policy defines safe degraded behavior for data genuinely still permitted. Non-sensitive fields may use separate degraded modes.
 
-### 35.6. Khi có confirmed exposure
+### 35.6. On Confirmed Exposure
 
-Nếu dữ liệu bị xóa vẫn xuất từ cache:
+If deleted data still surfaces from cache:
 
-1. Xác định read path và actor/recipient đã nhận.
-2. Hạn chế phục vụ thêm qua policy/source guard.
-3. Bảo toàn evidence tối thiểu và scoped.
-4. Tìm nguyên nhân: race, stale replica, old namespace, CDN, browser, replay.
-5. Đánh giá các bản sao, recipient, retention và nghĩa vụ sự cố theo quy trình có thẩm quyền.
-6. Sửa thiết kế, thêm regression test.
-7. Báo cáo phần đã xác minh và chưa thể biết.
+1. Identify the read path and actors/recipients exposed.
+2. Restrict further serving via policy/source guards.
+3. Preserve minimal, scoped evidence.
+4. Find root cause: race, stale replica, legacy namespace, CDN, browser, or replay.
+5. Assess copies, recipients, retention, and incident obligations per authoritative workflow.
+6. Fix the design and add regression tests.
+7. Report verified facts and remaining unknowns.
 
-## 36. Case study: xóa cached contact sau khi đơn kết thúc
+## 36. Case Study: Deleting Cached Contacts After Order Completion
 
-### 36.1. Hệ thống
+### 36.1. System
 
-Một Order Platform có Orders DB, Redis, hai pod Order Service dùng Caffeine, Delivery Partner API, CDN, Notification, Search, Event Broker, Backup và AI Support.
+An Order Platform includes Orders DB, Redis, two Order Service pods using Caffeine, a Delivery Partner API, CDN, Notifications, Search, an Event Broker, Backups, and AI Support.
 
-### 36.2. Dữ liệu
+### 36.2. Data
 
 ~~~text
 tenant_id
@@ -1815,22 +1815,22 @@ delivery_assignment
 purpose
 ~~~
 
-Trong flow giao hàng, partner được xem những field tối thiểu của đơn đang giao. Sau khi nhiệm vụ kết thúc, quyền đọc raw destination có thể bị hạn chế theo policy, dù Orders DB còn được giữ hợp lệ cho một mục đích khác.
+During delivery, partners view minimal fields of assigned active orders. Once the assignment ends, reading raw destinations is restricted per policy, even though Orders DB validly retains data for another purpose.
 
-### 36.3. Thiết kế cũ sai
+### 36.3. Flawed Legacy Design
 
-- Redis cache key là customer email.
-- Local cache mỗi pod có nguyên CustomerEntity.
-- Order Service chỉ xóa Redis key sau delivery complete.
-- Một reader cache-miss từ trước hoàn tất vẫn ghi lại raw vào Redis.
-- CDN cache chứa JSON response cũ.
-- Notification worker retry event chứa old contact.
-- Search index giữ autocomplete.
-- Restore Redis RDB mở lại key từ trước khi bị xóa.
-- Support AI retriever cache giữ chunk chứa địa chỉ.
-- Audit lưu raw email để “xác nhận đã xóa”.
+- Redis cache keys use customer emails.
+- Each pod's local cache stores the entire `CustomerEntity`.
+- Order Service deletes only the Redis key after delivery completes.
+- A pre-completion cache-miss reader writes raw fields back to Redis.
+- CDN cache retains old JSON responses.
+- Notification worker retries events holding old contacts.
+- Search index keeps autocomplete entries.
+- Restoring Redis RDB reopens pre-deletion keys.
+- Support AI retriever caches keep chunks with addresses.
+- Audit logs raw email to "confirm deletion."
 
-### 36.4. Luồng mục tiêu
+### 36.4. Target Flow
 
 ~~~mermaid
 flowchart TD
@@ -1849,98 +1849,98 @@ flowchart TD
     J --> K["Restore reconciliation + copy lifecycle"]
 ~~~
 
-### 36.5. Mục tiêu minimization
+### 36.5. Minimization Goals
 
-- Order Summary chỉ có orderId/status.
-- Delivery Destination dùng reference/field tối thiểu khi còn assignment.
-- Notification gửi thông báo từ trusted service, không phát raw email khắp hệ thống.
-- BI chỉ lấy aggregate, không nhận raw address.
-- Cache keys dùng opaque identifiers, không raw contact.
-- AI context không chứa địa chỉ nếu support case không cần.
+- Order Summary carries only `orderId`/`status`.
+- Delivery Destination uses minimal refs/fields while assignment is active.
+- Notifications send via trusted services rather than broadcasting raw emails across systems.
+- BI receives aggregates, never raw addresses.
+- Cache keys use opaque identifiers, never raw contacts.
+- AI context excludes addresses unless support cases genuinely require them.
 
-### 36.6. Revoke trước khi caches đều dọn xong
+### 36.6. Revoke Before All Caches Finish Cleaning
 
-Sau khi purpose giao hàng bị hạn chế, **policy gate không cho Partner A đọc destination** dù một pod còn stale cache entry. Các adapter tiếp tục dọn stale entries theo ledger.
+Once delivery purpose ends, the **policy gate blocks Partner A from reading destinations** even if one pod still holds a stale cache entry. Adapters finish cleaning stale entries per ledger.
 
-### 36.7. Chống reader in-flight
+### 36.7. Blocking In-Flight Readers
 
-Reader đã đọc v1 trước restriction chỉ được populate nếu current generation/policy cho phép. Entry v1 không được reach qua current-generation keys hoặc được trả từ read path kiểm soát.
+Readers that loaded v1 before restriction can populate caches only if current generation/policy allows. V1 entries must become unreachable under current-generation keys and blocked by controlled read paths.
 
-### 36.8. Chống worker cũ
+### 36.8. Blocking Stale Workers
 
-Notification worker nhận event cũ phải kiểm tra effective purpose và resource state trước khi dùng raw. Event replay không được tái tạo contact cache sau deletion.
+Notification workers receiving old events must check effective purpose and resource state before using raw fields. Event replays must not recreate contact caches post-deletion.
 
-### 36.9. Backup restore
+### 36.9. Backup Restore
 
-Một snapshot Redis cũ được restore vào vùng cô lập. Hệ thống đối soát current restriction ledger, invalidates old keys và kiểm tra read paths trước khi mở serving.
+An old Redis snapshot restores into isolation. The system reconciles the current restriction ledger, invalidates stale keys, and tests read paths before opening serving.
 
-### 36.10. Đánh giá kết quả
+### 36.10. Evaluating Results
 
-Không chỉ đo Redis key count. Cần xem **old partner DENY, current authorized workload still works, fields minimized, no stale re-population, adapter acknowledgments, restore test và offline gaps**.
+Look beyond Redis key counts. Verify **old partner DENY, active authorized workloads still function, minimized fields, zero stale repopulation, adapter acknowledgments, restore tests, and offline gaps**.
 
-## 37. Sai lầm thường gặp với Delete cache
+## 37. Common Mistakes in Delete Cache
 
-| Sai lầm | Hậu quả | Hướng khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| TTL là deletion plan duy nhất | Raw còn dùng tới hết TTL | Active invalidation/revalidation |
-| LRU là privacy deletion | Không xóa đúng subject | Policy-triggered deletion |
-| DEL key nghĩa xóa mọi bytes | Backup/AOF còn | Evidence scope, persistence plan |
-| Chỉ xóa Redis | Local/CDN/browser vẫn stale | Cache inventory và adapters |
-| Cache-aside không chống refill | Data hồi sinh | Generation/tombstone |
-| Xóa source nhưng prewarm vẫn chạy | Cache tái tạo raw | Population guard |
-| Gửi invalidation bằng pub/sub best effort | Offline instance bỏ lỡ | Durable events/version gate |
-| ACK của event là xóa hoàn tất | Adapter chưa xử lý | Per-adapter outcomes |
-| Không có tenant trong key/lookup | Cross-tenant leak | Verified scope |
-| Dùng email làm key | Raw PII trong logs/metadata | Opaque references |
-| Đổi key prefix là xong | Old namespace còn | Migration/cleanup |
-| Dùng FLUSHALL cho một khách | Availability/cross-tenant impact | Targeted invalidation |
-| SCAN một lần là chắc sạch | Race/topology/duplicates | Registry + reconciliation |
-| Thêm auth bên trong cached method | Cache hit bypass code | Auth gate outside @Cacheable |
-| @CacheEvict là distributed protocol | Chỉ một cache manager | Adapter/orchestrator |
-| Evict trước commit rồi DB rollback | Cache source inconsistency | Transaction/outbox design |
-| Không check old event generations | Revert stale cache state | Monotonic version semantics |
-| Write-behind flush sau delete | Recreate source | Tombstone/version guard |
-| Chỉ nhìn HTTP response sau xóa | Async/CDN chưa verify | Multi-path tests |
-| Cache-Control header giải quyết bytes đã lưu | Old client copies còn | Scope/offline limitations |
-| Signed URL vẫn có hiệu lực | Origin load raw lại | Revoke/expiry/auth |
-| Xóa search cache là xóa index | Raw index documents còn | Index lifecycle |
-| Xóa embedding cache là xóa mọi AI data | Provider/eval copies còn | AI data map |
-| Legal hold đồng nghĩa READ_RAW | Unrelated use | Preserve vs use decision |
-| Chờ mọi backup byte biến mất mới chặn API | Data tiếp tục lộ | Logical restriction first |
-| Backup restore không recheck policy | Resurrection | Reconciliation gate |
-| Logs lưu raw để chứng minh delete | Tạo leak mới | Safe audit references |
-| Một test Redis trả NOT_FOUND là PASS tổng thể | Coverage thiếu | Asset/path inventory |
-| Xóa không idempotent | Retry phá dữ liệu khác | Request/generation binding |
-| Không có positive test | Hệ thống DENY mọi use | Verify valid workflows |
+| TTL is sole deletion plan | Raw used until TTL ends | Active invalidation/revalidation |
+| LRU treated as privacy deletion | Fails to target exact subjects | Policy-triggered deletion |
+| Key `DEL` means all bytes gone | Backups/AOF remain | Evidence scope, persistence plan |
+| Only clearing Redis | Local/CDN/browser stay stale | Cache inventory and adapters |
+| Cache-aside ignores refill races | Data resurrects | Generations/tombstones |
+| Source deleted while prewarm runs | Cache recreates raw | Population guards |
+| Invalidation over best-effort pub/sub | Offline instances miss | Durable events/version gates |
+| Event ACK equals deletion complete | Adapters haven't processed | Per-adapter outcomes |
+| No tenant in keys/lookups | Cross-tenant leaks | Verified scopes |
+| Using email as key | Raw PII in logs/metadata | Opaque references |
+| Changing key prefix is enough | Old namespace remains | Migration/cleanup |
+| `FLUSHALL` for one customer | Availability/cross-tenant impact | Targeted invalidation |
+| Single `SCAN` guarantees clean | Races/topology/duplicates | Registry + reconciliation |
+| Auth check inside cached method | Cache hits bypass code | Auth gates outside `@Cacheable` |
+| `@CacheEvict` treated as distributed protocol | Covers only one cache manager | Adapters/orchestrators |
+| Evict pre-commit then DB rolls back | Cache/source inconsistency | Transaction/outbox design |
+| Ignoring old event generations | Reverts stale cache state | Monotonic version semantics |
+| Write-behind flushes after delete | Recreates source | Tombstone/version guards |
+| Checking only HTTP response post-delete | Async/CDNs unverified | Multi-path tests |
+| `Cache-Control` solves stored bytes | Old client copies stay | Scope/offline limitations |
+| Signed URL stays valid | Origin reloads raw | Revoke/expiry/auth |
+| Clearing search cache equals clearing index | Raw index docs remain | Index lifecycles |
+| Clearing embedding cache deletes all AI data | Provider/eval copies stay | AI data maps |
+| Legal hold means `READ_RAW` | Out-of-purpose use | Separate preserve vs. use decisions |
+| Wait for backup bytes before blocking API | Data keeps leaking | Logical restriction first |
+| Backup restore skips policy recheck | Resurrection | Reconciliation gates |
+| Audit logs raw to prove deletion | Creates new leaks | Safe audit references |
+| Single Redis `NOT_FOUND` = overall PASS | Coverage missing | Asset/path inventory |
+| Non-idempotent deletes | Retries break other data | Request/generation binding |
+| Missing positive tests | System DENYs valid uses | Verify valid workflows |
 
-## 38. Bài tập thực hành: thiết kế deletion có kiểm chứng
+## 38. Hands-On Exercise: Designing Verifiable Cache Deletion
 
-**Tình huống:** Nền tảng có Orders DB, Spring Boot, Redis, Caffeine trên nhiều pods, CDN, customer browser, Search, Kafka, Notification và RAG. Sau khi đơn giao hoàn tất, chính sách yêu cầu ngừng cung cấp một số contact fields cho delivery partner.
+**Scenario:** A platform has Orders DB, Spring Boot, Redis, Caffeine across multiple pods, CDN, customer browsers, Search, Kafka, Notifications, and RAG. Once an order finishes delivery, policy requires stopping disclosure of certain contact fields to delivery partners.
 
-### 38.1. Nhiệm vụ
+### 38.1. Tasks
 
-1. Xác định purpose/source/field/actor và effective restriction event.
-2. Lập cache inventory cùng owner, value schema, key, TTL, replicas và backup.
-3. Phân biệt những cache cần invalidate với source data còn phải giữ hợp lệ.
-4. Thiết kế key namespace opaque theo tenant/resource/purpose/schema version.
-5. Mô tả read-path authorization độc lập với cache-hit.
-6. Thiết kế authoritative generation/restriction record.
-7. Vẽ outbox, event, adapters, ledger và verification.
-8. Chọn biện pháp chống concurrent stale refill.
-9. Xử lý write-behind/prewarm và old event replay.
-10. Viết Spring cache eviction pseudocode với scope đúng.
-11. Viết adapter invalidation cho Redis/local/CDN/search/RAG.
-12. Định nghĩa khi nào adapter báo ACK, VERIFIED, UNKNOWN.
-13. Thiết kế retry/idempotency và partial completion.
-14. Xử lý legal hold/multiple purposes không xóa sai source.
-15. Xác định giới hạn của browser/mobile offline copies.
-16. Viết bài test restore từ Redis snapshot cũ.
-17. Dùng synthetic markers cho API/log/queue tests.
-18. Đề xuất SLO/metrics và evidence có coverage denominator.
-19. Viết incident runbook khi old partner vẫn thấy address.
-20. Chỉ ra những công việc nào **không thể chứng minh bằng Redis DEL**.
+1. Define purpose/source/fields/actors and the effective restriction event.
+2. Build a cache inventory with owners, value schemas, keys, TTLs, replicas, and backups.
+3. Separate caches needing invalidation from source data validly retained.
+4. Design opaque key namespaces scoped by tenant/resource/purpose/schema version.
+5. Describe read-path authorization independent of cache hits.
+6. Design authoritative generation/restriction records.
+7. Map outboxes, events, adapters, ledgers, and verification.
+8. Select controls blocking concurrent stale refills.
+9. Handle write-behind/prewarming and old event replays.
+10. Write properly scoped Spring cache eviction pseudocode.
+11. Write adapter invalidation flows for Redis/local/CDN/search/RAG.
+12. Define when adapters report `ACK`, `VERIFIED`, and `UNKNOWN`.
+13. Design retries/idempotency and partial completion.
+14. Handle legal holds/multiple purposes without harming valid sources.
+15. Specify limitations of browser/mobile offline copies.
+16. Write a restore test from an old Redis snapshot.
+17. Use synthetic markers for API/log/queue tests.
+18. Propose SLOs/metrics and evidence with coverage denominators.
+19. Write an incident runbook for when an old partner still sees addresses.
+20. List what **cannot be proven by Redis `DEL`**.
 
-### 38.2. Một phương án phân quyền
+### 38.2. Authorization Approach
 
 ~~~text
 Actor: Partner A
@@ -1959,7 +1959,7 @@ When purpose ends:
   - Report offline/unverified copies separately
 ~~~
 
-### 38.3. Bộ test đề xuất
+### 38.3. Recommended Test Suite
 
 ~~~gherkin
 Feature: Cache deletion after delivery purpose ends
@@ -1990,77 +1990,77 @@ Feature: Cache deletion after delivery purpose ends
     And raw contact is not included
 ~~~
 
-### 38.4. Tiêu chí nghiệm thu
+### 38.4. Acceptance Criteria
 
-- Scope/policy đã được duyệt và phù hợp category.
-- Source restriction được thực thi theo current state.
-- Cache key/value schemas giảm raw exposure.
-- Race/replay/restore được thử bằng môi trường cô lập.
-- Ledger ghi từng adapter và trạng thái verify.
-- Browser/offline/backup limitations được nêu.
-- Logs/evidence không có raw PII không cần.
-- Positive/negative tests đều có.
-- Không tuyên bố xóa vật lý nơi chưa quan sát được.
+- Scope/policy approved and matched to categories.
+- Source restrictions enforced per current state.
+- Cache key/value schemas minimize raw exposure.
+- Races/replays/restores tested in isolated environments.
+- Ledger records per-adapter verification statuses.
+- Browser/offline/backup limits explicitly stated.
+- Logs/evidence exclude unneeded raw PII.
+- Both positive and negative tests present.
+- Physical erasure never claimed where unobservable.
 
-## 39. Checklist triển khai Delete cache
+## 39. Delete Cache Implementation Checklist
 
-- [ ] Xác định source of truth và quyền chủ thể/kho dữ liệu.
-- [ ] Phân biệt cache correctness update và privacy deletion/restriction.
-- [ ] Đã có approved purpose, field, tenant, actor, resource và lifecycle scope.
-- [ ] Không cache full entity khi projection ít fields là đủ.
-- [ ] Cache assets có inventory, owner, key/value schema và read paths.
-- [ ] In-process, ORM, Redis, CDN, browser, search, AI caches đều được xem xét.
-- [ ] Key không chứa raw email/phone/address/secret.
-- [ ] Key/lookup có tenant/representation scope thích hợp.
-- [ ] Cache-hit không bypass current business authorization.
-- [ ] TTL không thay active invalidation hoặc revocation.
-- [ ] Có generation/version/tombstone strategy chống refill.
-- [ ] Tombstone có retention và IAM theo scope, không giữ vô hạn.
-- [ ] Source restriction/deletion được xử lý có thẩm quyền.
-- [ ] Không xóa nhầm original đang thuộc valid retention/hold.
-- [ ] Outbox/CDC hoặc mechanism đáng tin dùng để propagate invalidation.
-- [ ] Event có reference/generation, không gửi full raw payload.
-- [ ] Consumer idempotent và không rollback current generation.
-- [ ] Pending write-behind và cache warmers tuân current lifecycle.
-- [ ] Mọi application instances có revalidation hoặc durable coverage.
-- [ ] Redis DEL/UNLINK được hiểu là logical keyspace operations.
-- [ ] SCAN/FLUSHALL không dùng làm bằng chứng xóa scoped data.
-- [ ] Redis replica, persistence, snapshot và backup được đánh giá riêng.
-- [ ] Eviction key của Spring khớp key sinh bởi @Cacheable.
-- [ ] Transaction commit/outbox ordering đã được kiểm thử.
-- [ ] ORM L1/L2/query cache và direct SQL changes có kế hoạch invalidation.
-- [ ] HTTP Cache-Control/Vary/CDN purge được test theo hệ thống thực.
-- [ ] Signed links/origin access bị thu hồi khi cần.
-- [ ] Browser/service worker/mobile offline có lifecycle và giới hạn công bố.
-- [ ] Search index và query cache không bị đánh đồng.
-- [ ] RAG retrieval/embedding/completion caches có scope/policy version.
-- [ ] Derived outputs có retention và deletion review riêng.
-- [ ] Per-adapter outcomes phân biệt ACK, VERIFIED, PARTIAL và UNKNOWN.
-- [ ] Retry/timeout/queue failure không fail-open raw reads.
-- [ ] Deletion ledger/evidence không trở thành kho PII raw mới.
-- [ ] Backup restore reconcile current deletions/restrictions trước serving.
-- [ ] Negative tests kiểm tra wrong tenant, stale read, old event, race.
-- [ ] Positive tests xác minh workflow hợp lệ còn hoạt động.
-- [ ] Test sử dụng synthetic data và kiểm tra sink activation.
-- [ ] Metrics có propagation lag, stale-read findings và coverage gaps.
-- [ ] Incident runbook xử lý dữ liệu đã lộ trước khi xóa.
-- [ ] Không tuyên bố đã xóa mọi byte khi chỉ có logical key deletion.
+- [ ] Identified source of truth and subject/store rights.
+- [ ] Distinguished correctness invalidation from privacy deletion/restriction.
+- [ ] Approved purpose, field, tenant, actor, resource, and lifecycle scopes defined.
+- [ ] Never cache full entities when minimal field projections suffice.
+- [ ] Cache assets inventoried with owners, key/value schemas, and read paths.
+- [ ] In-process, ORM, Redis, CDN, browser, search, and AI caches all accounted for.
+- [ ] Keys contain no raw emails/phones/addresses/secrets.
+- [ ] Keys/lookups include appropriate tenant/representation scoping.
+- [ ] Cache hits never bypass current business authorization.
+- [ ] TTLs never replace active invalidation or revocation.
+- [ ] Generation/version/tombstone strategy prevents refills.
+- [ ] Tombstones carry scoped retention and IAM rather than living forever.
+- [ ] Source restrictions/deletions processed authoritatively.
+- [ ] Originals under valid retention/holds are never deleted mistakenly.
+- [ ] Outboxes/CDC or reliable mechanisms propagate invalidations.
+- [ ] Events carry references/generations, never full raw payloads.
+- [ ] Consumers are idempotent and never roll back current generations.
+- [ ] Pending write-behind and cache warmers obey current lifecycles.
+- [ ] All application instances enforce revalidation or durable coverage.
+- [ ] Redis `DEL`/`UNLINK` treated strictly as logical keyspace operations.
+- [ ] `SCAN`/`FLUSHALL` never cited as scoped deletion proof.
+- [ ] Redis replicas, persistence, snapshots, and backups evaluated separately.
+- [ ] Spring eviction keys match keys produced by `@Cacheable`.
+- [ ] Transaction commit/outbox ordering tested.
+- [ ] ORM L1/L2/query caches and direct SQL changes have invalidation plans.
+- [ ] HTTP `Cache-Control`/`Vary`/CDN purges tested against live topology.
+- [ ] Signed links/origin access revoked when needed.
+- [ ] Browser/service worker/mobile offline lifecycles and limits disclosed.
+- [ ] Search indexes and query caches kept distinct.
+- [ ] RAG retrieval/embedding/completion caches carry scope/policy versions.
+- [ ] Derived outputs undergo separate retention and deletion reviews.
+- [ ] Per-adapter outcomes separate `ACK`, `VERIFIED`, `PARTIAL`, and `UNKNOWN`.
+- [ ] Retries/timeouts/queue failures never fail open to raw reads.
+- [ ] Deletion ledgers/evidence do not become new raw PII stores.
+- [ ] Backup restores reconcile current deletions/restrictions before serving.
+- [ ] Negative tests cover wrong tenants, stale reads, old events, and races.
+- [ ] Positive tests confirm legitimate workflows keep running.
+- [ ] Tests use synthetic data and check sink activation.
+- [ ] Metrics track propagation lag, stale-read findings, and coverage gaps.
+- [ ] Incident runbooks cover pre-deletion data exposures.
+- [ ] Physical erasure of all bytes never claimed solely from logical key deletion.
 
-## 40. Tổng kết
+## 40. Summary
 
-**Delete cache** là một phần của **Data deletion** và của toàn bộ chính sách phân loại/tối thiểu hóa dữ liệu. Một hệ thống có thể xóa primary record nhưng vẫn phục vụ dữ liệu cũ từ Redis, local cache, CDN, browser, search hoặc AI. Nó cũng có thể xóa một key rồi tự **tái nạp dữ liệu cũ** bởi reader in-flight, stale replica, write-behind, retry, event replay hoặc restore.
+**Delete cache** is part of **Data deletion** and overall data classification/minimization policy. Systems can delete primary records while still serving old data from Redis, local caches, CDNs, browsers, search, or AI. They can also delete a key only to **repopulate stale data** via in-flight readers, stale replicas, write-behind, retries, event replays, or restores.
 
-Các nguyên tắc cần giữ:
+Principles to uphold:
 
-1. **Phân biệt mục tiêu:** correctness invalidation, restriction và deletion theo policy khác nhau; không gộp mọi trường hợp thành DEL.
-2. **Giới hạn dữ liệu từ đầu:** cache đúng fields/representation và scope; tránh full entity, raw PII trong cache key, logs hoặc backup không cần.
-3. **Lập bản đồ các tầng:** cache inventory không dừng ở Redis; local, ORM, CDN, browser, search, RAG, exports và offline copies đều quan trọng.
-4. **Chặn ở read path:** khi quyền hoặc purpose không còn hiệu lực, current authorization phải ngăn phục vụ dữ liệu ngay cả lúc một entry stale chưa kịp dọn.
-5. **Chống hồi sinh:** source version, generation, tombstone, outbox, idempotent adapters và revalidation trước fill/publish phải có consistency model thực tế.
-6. **Quản lý quá trình phân tán:** ghi per-adapter ACK/VERIFIED/UNKNOWN, retry, reconcile và không gọi PARTIAL là global success.
-7. **Tách lưu trữ và quyền sử dụng:** retention/legal hold có thể yêu cầu giữ original nhưng không cho người dùng thông thường tiếp tục đọc raw từ cache.
-8. **Backup và physical erase có giới hạn:** Redis DEL/UNLINK không tự chứng minh byte đã bị xóa trên snapshot, replica, provider backup hoặc thiết bị offline.
-9. **Kiểm thử cả bình thường và lỗi:** mô phỏng races, duplicate/out-of-order events, permission revoke, restore và các trường hợp người dùng hợp lệ.
-10. **Báo cáo có phạm vi:** kết quả phải nói rõ asset, read path, actor, purpose, version, thời điểm kiểm tra và những bản sao chưa quan sát được.
+1. **Distinguish objectives:** correctness invalidation, restriction, and policy-based deletion differ; never collapse everything into `DEL`.
+2. **Limit data from the start:** cache exact fields/representations and scopes; avoid full entities and raw PII in cache keys, logs, or unneeded backups.
+3. **Map every layer:** cache inventory doesn't stop at Redis; local, ORM, CDN, browser, search, RAG, exports, and offline copies all matter.
+4. **Block at read paths:** once permissions or purposes expire, current authorization must stop serving data even while stale entries finish clearing.
+5. **Prevent resurrection:** source versions, generations, tombstones, outboxes, idempotent adapters, and pre-fill/pre-publish revalidation need a real consistency model.
+6. **Govern distributed execution:** record per-adapter `ACK`/`VERIFIED`/`UNKNOWN`, retry, reconcile, and never call `PARTIAL` a global success.
+7. **Separate storage from usage rights:** retention/legal holds may require keeping originals without letting ordinary users keep reading raw values from caches.
+8. **Backups and physical erasure have limits:** Redis `DEL`/`UNLINK` never prove bytes vanished from snapshots, replicas, provider backups, or offline devices.
+9. **Test both normal and failure cases:** simulate races, duplicate/out-of-order events, permission revocations, restores, and legitimate user paths.
+10. **Report within scope:** outcomes must specify assets, read paths, actors, purposes, versions, verification timestamps, and unobservable copies.
 
-**Ghi nhớ:** Thiết kế Delete cache tốt không chỉ hỏi **“đã gọi lệnh xóa bao nhiêu key?”**, mà hỏi **“dữ liệu còn có thể được phục vụ trái quyền hoặc xuất hiện lại từ đâu, những tầng nào đã được vô hiệu hóa, ai chứng minh kết quả và phần chưa kiểm chứng được quản lý thế nào?”**. Đáp án phải thể hiện trong **data map, chính sách, source guard, cache adapters, lifecycle ledger, kiểm thử và bằng chứng thực thi**, không chỉ một lệnh Redis.
+**Key takeaway:** Good Delete cache design asks not just **"how many keys were deleted?"**, but **"where could stale data still be served out of policy or reappear, which layers were invalidated, who verified the outcome, and how are unverified copies managed?"** Answers must live in **data maps, policies, source guards, cache adapters, lifecycle ledgers, tests, and execution evidence**, not merely one Redis command.

@@ -1,141 +1,141 @@
 # sudoers review
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Rà soát sudoers là xác định **ai có thể thực hiện thao tác gì, trên máy nào, dưới danh tính nào và theo điều kiện nào** thông qua sudo. Đọc một dòng có chữ `NOPASSWD` hoặc thấy cấu hình không có `ALL` chưa đủ để kết luận quyền an toàn. Cần đối chiếu toàn bộ chính sách hiệu lực với quyền thực tế mà lệnh, tham số, file phụ thuộc và môi trường thực thi mang lại.
+A sudoers review determines **who can perform what operations, on which hosts, as which identity, and under what conditions** via sudo. Seeing a line without `NOPASSWD` or confirming a configuration lacks `ALL` is insufficient to conclude that privileges are safe. You must reconcile the entire effective policy against the actual privileges conferred by commands, arguments, dependent files, and the execution environment.
 
-Trong quản lý truy cập đặc quyền, sudoers review giúp phát hiện quyền quản trị tồn dư, giới hạn công việc được phép, gắn quyền với người chịu trách nhiệm, hỗ trợ truy cập có thời hạn và giữ bằng chứng cho kiểm toán. Ví dụ xuyên suốt bài học là một nhóm trực vận hành chỉ cần khởi động lại đúng một dịch vụ báo cáo trên hai máy production.
+In privileged access management, sudoers reviews uncover residual administrative privileges, restrict permitted work, tie privileges to accountable individuals, support time-bound access, and preserve audit evidence. The running example in this lesson is an on-call operations team that only needs to restart a single reporting service on two production hosts.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân tích một mục cấp quyền theo user/group, host, Runas, command, arguments, tag và Defaults.
-- Tìm các quyền rộng, quyền chồng lấn và đường leo thang gián tiếp.
-- Đề xuất chính sách ít quyền hơn mà vẫn đáp ứng công việc.
-- Kiểm chứng cú pháp, quyền hiệu lực, các trường hợp phải bị từ chối và dấu vết sử dụng.
-- Lập hồ sơ phê duyệt, triển khai, thu hồi và tái kiểm tra.
+- Analyze a grant entry by user/group, host, Runas, command, arguments, tags, and Defaults.
+- Identify broad privileges, overlapping grants, and indirect escalation paths.
+- Propose a least-privilege policy that still fulfills operational needs.
+- Verify syntax, effective privileges, required denials, and usage trails.
+- Document approvals, deployment, revocation, and re-verification.
 
-Tên chương “Linux PAM” ở đây chỉ nội dung quản lý đặc quyền trên Linux trong module Privileged Access Management. Cơ chế Linux-PAM dùng cho xác thực, account và session có liên quan nhưng là một lớp khác. Một cấu hình xác thực tốt không tự làm cho quyền sudo quá rộng trở nên an toàn.
+The chapter title "Linux PAM" here refers to Linux privilege management within the Privileged Access Management module. The Linux-PAM mechanism used for authentication, account, and session management is related but operates at a different layer. A strong authentication configuration does not automatically make overly broad sudo privileges safe.
 
-## 1. Cần rà soát quyền hiệu lực, không chỉ file vừa chỉnh
+## 1. Review effective privileges, not just the recently edited file
 
-Một người có thể nhận quyền từ user trực tiếp, nhiều nhóm, nhiều file include hoặc hệ thống chính sách tập trung. Quyền hiệu lực phải được xét trong tổ hợp đó.
+A user can receive privileges directly by user entry, across multiple groups, from multiple included files, or via a centralized policy system. Effective privileges must be evaluated across that entire combination.
 
 ~~~text
-Danh tính và nhóm thực tế
+Actual identity and groups
           |
           v
-Nguồn chính sách sudo được cấu hình
+Configured sudo policy sources
           |
           v
 Host + Runas + command + arguments + tags + Defaults
           |
           v
-Lệnh được phép chạy
+Commands permitted to run
           |
           v
-File phụ thuộc, môi trường và khả năng thoát ra lệnh khác
+Dependent files, environment, and shell/command escape paths
           |
           v
-Đặc quyền thực tế người dùng có thể đạt được
+Actual effective privileges a user can obtain
 ~~~
 
-Một dòng cấp quyền hẹp không bù được một dòng rộng còn tồn tại ở nơi khác. Ví dụ, thêm quyền chỉ restart một service cho Alice không có tác dụng giảm quyền nếu Alice vẫn thuộc nhóm được chạy mọi lệnh với root.
+A narrow grant line does not compensate for a broad line remaining elsewhere. For example, adding a rule allowing Alice only to restart one service has no privilege-reducing effect if Alice still belongs to a group allowed to run all commands as root.
 
-Trước mỗi review, chốt phạm vi: các máy cần xét, tài khoản và nhóm, nguồn policy, tác vụ nghiệp vụ, thời hạn và người phê duyệt. Nếu không thu thập được chính sách từ một nguồn đang được sử dụng, ghi rõ phần chưa xác minh; không kết luận rằng toàn bộ quyền đã được rà soát.
+Before every review, lock down the scope: target hosts, accounts and groups, policy sources, business tasks, duration, and approvers. If policy cannot be collected from an active source, explicitly document the unverified portion; never conclude that all privileges have been reviewed.
 
-## 2. Đọc một dòng sudoers theo đúng thành phần
+## 2. Reading a sudoers line by its exact components
 
-Dạng đơn giản thường gặp:
+Common simplified form:
 
 ~~~sudoers
 user_or_group host = (runas_user:runas_group) tags: command arguments
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~sudoers
 %report-oncall report-01 = (root) PASSWD: /usr/bin/systemctl restart acme-report.service
 ~~~
 
-Ý nghĩa của từng phần:
+Meaning of each component:
 
-| Thành phần | Ý nghĩa trong ví dụ | Câu hỏi review |
+| Component | Meaning in example | Review question |
 |---|---|---|
-| `%report-oncall` | Thành viên nhóm report-oncall | Danh sách thực tế gồm ai? Ai được thêm thành viên? |
-| `report-01` | Máy áp dụng quy tắc | Tên host có khớp cách sudo nhận diện máy không? |
-| `(root)` | Danh tính đích là root | Công việc có cần root không? Có quyền Runas khác chồng lên không? |
-| `PASSWD:` | Yêu cầu xác thực theo chính sách sudo hiệu lực | Xác thực bằng gì, cache bao lâu, có Defaults thay đổi ý nghĩa không? |
-| Đường dẫn lệnh | Chương trình được phép | File và thư mục cha có được bảo vệ không? |
-| Tham số | Thao tác và service cụ thể | Có thể thay đối tượng, thêm tùy chọn hoặc làm lệnh chạy chương trình khác không? |
+| `%report-oncall` | Members of group report-oncall | Who is actually in the list? Who can add members? |
+| `report-01` | Host where rule applies | Does the hostname match how sudo identifies the machine? |
+| `(root)` | Target identity is root | Does the task require root? Do other Runas grants overlap? |
+| `PASSWD:` | Authentication required per effective sudo policy | What authenticates, how long is cache, do Defaults alter behavior? |
+| Command path | Permitted program | Are the file and parent directories protected? |
+| Arguments | Specific action and service | Can targets be swapped, options added, or other programs invoked? |
 
-Ví dụ dùng đường dẫn và tên máy minh họa. Trước khi đưa vào hệ thống thật, xác minh executable, phiên bản sudo, cơ chế nhận diện host và cách phân giải nhóm trên chính máy đích.
+The example uses illustrative paths and hostnames. Before applying to a live system, verify the executable, sudo version, host identification mechanism, and group resolution on the actual target machine.
 
-### 2.1. User và group
+### 2.1. User and group
 
-Các dạng cần chú ý:
+Patterns to watch closely:
 
 ~~~sudoers
 alice ALL = (root) /usr/bin/id
 %linux-ops ALL = (ALL:ALL) ALL
 ~~~
 
-Dòng thứ hai cho phép nhóm linux-ops chạy mọi lệnh dưới mọi user và group đích được chỉ định. Đây là quyền quản trị rất rộng, không chỉ là khả năng chạy vài thao tác vận hành.
+The second line permits the linux-ops group to run every command as any specified target user and group. This is very broad administrative privilege, not merely the ability to run a few operational tasks.
 
-Khi review group, cần biết cả thành viên trực tiếp, nhóm lồng nhau nếu hệ thống danh tính có hỗ trợ, người quản trị membership và thời gian đồng bộ. Đầu ra `getent group` đơn lẻ không phải lúc nào cũng thể hiện đầy đủ membership được tính từ danh bạ tập trung. Kết hợp dữ liệu danh tính có thẩm quyền với kết quả `id` và phiên đăng nhập thực của tài khoản.
+When reviewing groups, check direct members, nested groups if supported by the identity system, membership administrators, and synchronization lag. Output from `getent group` alone does not always show full membership computed from a centralized directory. Combine authoritative identity data with `id` output and actual login sessions of the account.
 
-Không dùng tài khoản quản trị chia sẻ để thay cho định danh cá nhân. Nếu nhiều người cùng dùng một account, log sudo chỉ cho biết account đó đã thực hiện lệnh; việc quy trách nhiệm cho từng người cần thêm cơ chế định danh đầu vào.
+Do not use shared administrative accounts in place of personal identities. If multiple people share one account, sudo logs only show that the account ran the command; attributing responsibility to an individual requires additional upstream identification mechanisms.
 
 ### 2.2. Host
 
-`ALL` ở vị trí host nghĩa là quy tắc có thể áp dụng trên mọi host mà policy đó được sử dụng. Nó không tự đồng nghĩa với mọi command.
+`ALL` in the host position means the rule can apply on every host where that policy is evaluated. It does not automatically mean every command.
 
-Dùng host cụ thể hoặc Host_Alias giúp diễn đạt phạm vi rõ hơn, nhưng cần kiểm tra thực tế trên từng máy. Các thiết lập liên quan hostname, FQDN, DNS và cách phân phối policy có thể làm một quy tắc không khớp hoặc khớp rộng hơn dự kiến.
+Using specific hosts or a Host_Alias expresses scope more clearly, but actual behavior must be checked on each machine. Settings related to hostname, FQDN, DNS, and policy distribution can cause a rule to fail to match or match more broadly than expected.
 
-Một file bị copy sang máy ngoài phạm vi vẫn có thể cấp quyền nếu trường host là `ALL`. Review cả điều kiện trong policy lẫn phạm vi mà công cụ quản lý cấu hình phân phối file.
+A file copied to an out-of-scope host can still grant privileges if the host field is `ALL`. Review both the policy conditions and the scope to which the configuration management tool distributes the file.
 
 ### 2.3. Runas
 
-`(root)` giới hạn user đích về root. `(appsvc)` cho phép chạy dưới appsvc. `(ALL)` mở rộng user đích; `(ALL:ALL)` còn cho phép chọn group đích rộng hơn.
+`(root)` restricts the target user to root. `(appsvc)` allows running as appsvc. `(ALL)` widens the target user; `(ALL:ALL)` also allows choosing a broader target group.
 
-Nếu không ghi Runas, cấu hình thông thường dùng user đích mặc định là root; cần xem thiết lập `runas_default` hiệu lực trước khi kết luận. Không xem việc bỏ ngoặc Runas là một cách giảm đặc quyền.
+If Runas is omitted, standard configuration defaults the target user to root; check the effective `runas_default` setting before concluding. Never treat omitting Runas parentheses as a privilege reduction.
 
-Chạy với appsvc không nhất thiết ít rủi ro: appsvc có thể đọc secret, ghi dữ liệu sản xuất hoặc gọi dịch vụ hạ tầng khác. Đánh giá quyền của danh tính đích theo tài sản mà nó truy cập được.
+Running as appsvc is not necessarily low risk: appsvc may read secrets, write production data, or call other infrastructure services. Evaluate the target identity's privileges based on the assets it can access.
 
-### 2.4. Command và arguments
+### 2.4. Command and arguments
 
-Hai quy tắc sau khác nhau đáng kể:
+The following two rules differ significantly:
 
 ~~~sudoers
 alice ALL = (root) /usr/bin/systemctl
 alice ALL = (root) /usr/bin/systemctl restart acme-report.service
 ~~~
 
-Trong dạng thông thường, khai báo đường dẫn command mà **không chỉ định arguments** cho phép command chạy với bất kỳ arguments nào. Vì vậy dòng đầu không có nghĩa là chỉ được gọi systemctl không tham số.
+In standard syntax, declaring a command path **without specifying arguments** allows the command to run with any arguments. Thus, the first line does not mean systemctl can only be called with no arguments.
 
-Muốn cho phép đúng một executable chạy **không có arguments**, sudoers có cú pháp chuỗi arguments rỗng:
+To allow an executable to run **with no arguments**, sudoers provides empty argument syntax:
 
 ~~~sudoers
 alice ALL = (root) /usr/local/libexec/acme-report-healthcheck ""
 ~~~
 
-Khi sử dụng, người dùng gọi executable không kèm tham số; `""` ở đây là cú pháp của policy. Quy tắc này chỉ có ích nếu bản thân chương trình đã được rà soát và người dùng không thể thay đổi nó hoặc các đầu vào khiến nó thực thi hành vi đặc quyền ngoài ý muốn.
+In use, the user invokes the executable with no flags; `""` here is policy syntax. This rule is only useful if the program itself has been reviewed and the user cannot alter it or any inputs that would cause unintended privileged behavior.
 
-Sudoers khớp command và arguments theo cú pháp chính sách của sudo, không hiểu ý định nghiệp vụ của người viết. Wildcard trong arguments có thể khớp cả khoảng trắng và phần arguments bổ sung. Không suy ra rằng `*` chỉ đại diện cho đúng một tên file hoặc một tham số shell.
+Sudoers matches commands and arguments according to sudo policy syntax, not the author's business intent. Wildcards in arguments can match whitespace as well as additional arguments. Do not assume `*` represents strictly a single filename or single shell parameter.
 
 ~~~sudoers
 alice ALL = (root) /usr/bin/systemctl *
 alice ALL = (root) /usr/bin/cat /var/log/acme/*
 ~~~
 
-Dòng thứ nhất mở nhiều chức năng hơn restart. Dòng thứ hai cần phân tích cách arguments được khớp, khả năng thêm đường dẫn và khả năng truy cập dữ liệu khác. Với glob, không dùng trực giác từ tên file để thay cho thử nghiệm cụ thể.
+The first line opens far more capabilities than restart. The second requires analyzing how arguments are matched, potential path traversal, and potential access to other data. With globs, do not rely on filename intuition in place of explicit testing.
 
-Một số phiên bản sudo hỗ trợ biểu thức chính quy trong policy. Chỉ dùng khi tài liệu và kiểm thử của phiên bản được triển khai xác nhận cú pháp; không copy regex từ môi trường mới sang toàn bộ fleet rồi mặc định rằng nó có hiệu lực giống nhau.
+Some sudo versions support regular expressions in policies. Use them only when documentation and testing on the deployed version confirm the syntax; do not copy regexes from a newer environment across the whole fleet assuming identical behavior.
 
-## 3. Thu thập baseline theo cách không thực thi tác vụ đặc quyền
+## 3. Collecting a baseline without executing privileged tasks
 
-Lệnh trong phần này là ví dụ cho reviewer đã được cấp quyền phù hợp. Một số thao tác đọc policy hoặc xem quyền của người khác cần quyền quản trị. Không bổ sung quyền sudo rộng chỉ để chạy checklist review.
+Commands in this section are examples for a reviewer with appropriate existing access. Some operations reading policies or viewing another user's privileges require administrative rights. Do not add broad sudo privileges just to run a review checklist.
 
-### 3.1. Xác định phiên bản, danh tính và quyền được liệt kê
+### 3.1. Identifying version, identity, and listed privileges
 
 ~~~bash
 sudo -V
@@ -146,55 +146,55 @@ sudo -l
 sudo -ll
 ~~~
 
-`sudo -V` cung cấp thông tin phiên bản; mức chi tiết có thể khác theo quyền người gọi và bản đóng gói. `sudo -l` liệt kê quyền của người đang thực hiện; `-ll` yêu cầu dạng dài khi được hỗ trợ.
+`sudo -V` provides version details; detail level may vary by caller privilege and packaging. `sudo -l` lists the current user's privileges; `-ll` requests long format when supported.
 
-Reviewer đủ thẩm quyền có thể xem policy của user khác:
+An authorized reviewer can inspect another user's policy:
 
 ~~~bash
 sudo -ll -U alice
 ~~~
 
-Không xem output của root hoặc reviewer là bằng chứng cho quyền của Alice nếu chưa kiểm tra đúng danh tính. Với danh tính tập trung, cần kiểm tra cả tình trạng membership và phiên đăng nhập đang dùng; thay đổi nhóm có thể chưa được phản ánh như dự kiến trong phiên cũ.
+Do not treat root's or the reviewer's output as evidence of Alice's privileges without checking the exact identity. For centralized identities, check both membership status and active login sessions; group changes may not yet be reflected in older sessions.
 
-Khi đọc kết quả, thu thập:
+When reading the output, collect:
 
-- Danh sách Defaults đang áp dụng và các quy tắc command được liệt kê.
-- Các user/group đích mà user có thể chọn.
-- Những quyền rộng phát sinh từ nhóm phụ hoặc policy tập trung.
-- Chênh lệch giữa quyền đã được phê duyệt và quyền hệ thống thực sự trả về.
+- Active Defaults and listed command rules.
+- Target users/groups the user may select.
+- Broad privileges arising from secondary groups or centralized policies.
+- Discrepancies between approved privileges and what the system actually returns.
 
-### 3.2. Xác định đầy đủ nguồn chính sách
+### 3.2. Identifying all policy sources
 
-Một hệ thống thường có `/etc/sudoers` và các file trong `/etc/sudoers.d/`, nhưng sudo cũng có thể sử dụng nguồn policy khác theo cấu hình triển khai. Nếu có LDAP, SSSD hoặc cơ chế tập trung, phải lấy chính sách tương ứng từ nguồn đó.
+A system typically has `/etc/sudoers` and files in `/etc/sudoers.d/`, though sudo can also use other policy sources depending on deployment configuration. If LDAP, SSSD, or centralized mechanisms are present, pull the corresponding policies from those sources.
 
-Với policy file, theo dấu các chỉ thị include. `#include` và `#includedir` trong sudoers có ý nghĩa đặc biệt, không phải comment thông thường. Một số phiên bản cũng hỗ trợ dạng `@include` và `@includedir`.
+For policy files, trace include directives. `#include` and `#includedir` in sudoers have special meaning, not ordinary comments. Some versions also support `@include` and `@includedir`.
 
-Đối với includedir, cần lưu ý quy tắc chọn file và sắp xếp:
+For includedir, note file selection and ordering rules:
 
-- Thứ tự xử lý là theo tên file, không phải một phép sắp xếp số theo ý người quản trị.
-- Tên chứa dấu chấm hoặc kết thúc bằng dấu `~` thường bị bỏ qua theo cơ chế includedir của sudo.
-- File tồn tại trên đĩa chưa chắc đã được nạp; file được nạp chưa chắc là nguồn cuối cùng áp dụng cho user.
-- Include lồng nhau có thể bổ sung quyền mà reviewer bỏ sót nếu chỉ nhìn một thư mục.
+- Processing order is by filename, not necessarily an administrator's intended numeric sort.
+- Filenames containing a dot or ending in `~` are normally skipped by sudo's includedir mechanism.
+- A file existing on disk is not guaranteed to be loaded; a loaded file is not guaranteed to be the final source applied to a user.
+- Nested includes can add privileges a reviewer misses when looking at only one directory.
 
-Một file tên `70-acme-report.conf` có thể bị bỏ qua trong includedir do có dấu chấm. Chọn tên phù hợp với cơ chế nạp, rồi xác minh qua công cụ trên máy đích; không dựa vào việc file “trông giống cấu hình”.
+A file named `70-acme-report.conf` may be skipped in includedir because of the dot. Choose names compatible with the loading mechanism, then verify with tools on the target host; never rely on a file "looking like a config".
 
-Chạy kiểm tra cú pháp policy file bằng visudo, với quyền đọc cần thiết:
+Run syntax checks on policy files using visudo with necessary read permissions:
 
 ~~~bash
 visudo -c
 ~~~
 
-Khi kiểm tra riêng một candidate:
+When validating a standalone candidate:
 
 ~~~bash
 visudo -cf /path/to/candidate
 ~~~
 
-Kiểm tra riêng một file không thay thế việc kiểm tra toàn bộ policy sau khi kết hợp include, alias và Defaults. Đồng thời, visudo không chứng minh nội dung chính sách tập trung từ nguồn khác đã được kiểm toán đầy đủ.
+Validating a single file does not replace checking the full policy after combining includes, aliases, and Defaults. Likewise, visudo does not prove centralized policies from external sources have been fully audited.
 
-### 3.3. Kiểm tra bảo vệ file
+### 3.3. Checking file protections
 
-Với quyền phù hợp, kiểm tra metadata và đường dẫn:
+With appropriate privileges, inspect metadata and paths:
 
 ~~~bash
 stat -c '%U:%G %a %n' /etc/sudoers /etc/sudoers.d
@@ -202,59 +202,59 @@ ls -ld /etc /etc/sudoers.d
 namei -l /usr/bin/systemctl
 ~~~
 
-Kiểm tra cả owner, mode, ACL và thư mục cha. Nếu người được cấp quyền có thể thay executable, script, symlink hay một thư mục chứa chúng, giới hạn command có thể bị vô hiệu hóa.
+Check owner, mode, ACLs, and parent directories. If a privileged user can replace an executable, script, symlink, or containing directory, command restrictions can be bypassed.
 
-Không áp dụng chmod/chown hàng loạt chỉ vì một checklist đưa ra con số “chuẩn”. Đối chiếu yêu cầu của sudo, bản phân phối và hệ thống quản lý cấu hình; ghi nhận khác biệt và sửa bằng một thay đổi được kiểm soát.
+Do not apply mass chmod/chown blindly because a checklist cites a "standard" number. Cross-reference requirements from sudo, the distribution, and configuration management; document differences and remediate via controlled changes.
 
-## 4. Những mẫu cấu hình cần phân tích kỹ
+## 4. Configuration patterns requiring close analysis
 
-### 4.1. ALL ở nhiều vị trí
+### 4.1. ALL in multiple positions
 
 ~~~sudoers
 %operations ALL = (ALL:ALL) NOPASSWD: ALL
 ~~~
 
-Đọc đầy đủ: mọi thành viên operations có thể dùng policy này trên mọi host phù hợp, chạy mọi command dưới các user/group đích và không cần xác thực cho những command đó theo tag NOPASSWD.
+Read in full: every member of operations can use this policy on every matching host, run every command under any target user/group, and bypass authentication for those commands per the NOPASSWD tag.
 
-Nếu nhóm thực sự là đội quản trị toàn quyền, có thể vẫn có nhu cầu nghiệp vụ. Khi đó review tập trung vào membership, phê duyệt, cơ chế kích hoạt có thời hạn, định danh cá nhân, logging và thu hồi. Không gắn nhãn “an toàn” chỉ vì tên nhóm là operations.
+If the group truly is a full-privilege administration team, a business need may exist. In that case, reviews focus on membership, approval, time-bound activation, personal identification, logging, and revocation. Do not label it "safe" simply because the group is named operations.
 
-Nếu nhóm chỉ cần restart một dịch vụ, cấu hình này vượt xa nhiệm vụ và phải được thu hẹp.
+If the team only needs to restart one service, this configuration far exceeds the task and must be narrowed.
 
-### 4.2. NOPASSWD và cache xác thực
+### 4.2. NOPASSWD and authentication caching
 
-`NOPASSWD` bỏ yêu cầu password cho command được tag đó áp dụng; nó không có nghĩa command tự bị giới hạn hay được giám sát tốt hơn. Với tài khoản tương tác, cần giải thích tại sao yêu cầu xác thực bị bỏ.
+`NOPASSWD` removes the password requirement for commands covered by that tag; it does not mean the command is inherently restricted or better monitored. For interactive accounts, justify why authentication is omitted.
 
-`PASSWD` cũng không đồng nghĩa với việc luôn phải nhập lại password trên mỗi lệnh. Timestamp cache và các Defaults hiệu lực có thể cho phép dùng lại kết quả xác thực. Nếu yêu cầu là xác thực mỗi lần, phải kiểm tra thiết lập cache và quy trình vận hành tương ứng.
+`PASSWD` likewise does not mean a password must be re-entered on every command. Timestamp caches and active Defaults may allow reusing prior authentication. If per-invocation authentication is required, verify cache settings and corresponding operational procedures.
 
-Theo cấu hình thông thường, sudo xác thực người gọi, không phải yêu cầu password của root. Các tùy chọn như `rootpw`, `targetpw` hoặc `runaspw` có thể thay đổi hành vi; cần đọc cấu hình thực tế.
+In standard configurations, sudo authenticates the caller rather than prompting for root's password. Options such as `rootpw`, `targetpw`, or `runaspw` alter this behavior; read the actual configuration.
 
-Với automation, NOPASSWD có thể là lựa chọn có chủ đích khi không có phiên tương tác. Điều kiện review là danh tính máy rõ ràng, phạm vi command chặt, secret được bảo vệ, chủ sở hữu và log phù hợp. Không lưu password người trong script để cố đáp ứng yêu cầu xác thực.
+For automation, `NOPASSWD` may be an intentional choice when no interactive session exists. Review criteria include a clear machine identity, tight command scope, protected secrets, clear ownership, and proper logging. Never store human passwords in scripts just to satisfy an authentication requirement.
 
-### 4.3. Tag, thứ tự và nhiều quy tắc cùng khớp
+### 4.3. Tags, ordering, and multiple matching rules
 
-Tag có thể được kế thừa trong danh sách command cho đến khi tag đối nghịch xuất hiện. Ví dụ:
+Tags can persist across a command list until an opposing tag appears. Example:
 
 ~~~sudoers
 alice ALL = (root) NOPASSWD: /usr/bin/id, PASSWD: /usr/bin/systemctl restart acme-report.service
 ~~~
 
-Không đọc PASSWD hay NOPASSWD như một thuộc tính chung của cả file. Phải đọc phạm vi áp dụng của từng tag và các quy tắc khác cùng khớp.
+Do not read PASSWD or NOPASSWD as a blanket property of an entire file. Read the exact scope of each tag and other rules that match simultaneously.
 
-Không có nguyên tắc chung “dòng cụ thể nhất luôn thắng”. Thứ tự nạp và quy tắc cùng khớp có thể ảnh hưởng kết quả, đặc biệt với tag hoặc việc cấp và loại trừ command. Một rule hẹp được thêm sau hoặc trước rule rộng không phải bằng chứng rằng quyền rộng đã bị thu hồi.
+There is no universal rule that "the most specific line always wins." Load order and matching rules can affect the outcome, especially with tags or command grants and negations. Adding a narrow rule before or after a broad rule is not proof that the broad privilege was revoked.
 
-Sử dụng `sudo -l` cho user thực và kiểm tra các lời gọi cụ thể. Nếu quyền rộng vẫn xuất hiện, phải tìm nguồn và loại bỏ hoặc điều chỉnh tại nguồn đó.
+Run `sudo -l` for the actual user and test specific invocations. If broad privileges still appear, locate their source and remove or adjust them at that source.
 
-### 4.4. Denylist không thay thế allowlist
+### 4.4. Denylist does not replace allowlist
 
 ~~~sudoers
 alice ALL = (root) ALL, !/bin/sh
 ~~~
 
-Cấu hình này vẫn có thể cho phép những shell khác, interpreter, editor hoặc chương trình thực thi command. Nó không tạo ra một tập quyền “mọi thứ trừ shell” đủ chặt để bảo vệ root.
+This configuration may still permit other shells, interpreters, editors, or programs capable of executing commands. It does not create an "everything except shell" privilege set tight enough to protect root.
 
-Cho phép mọi lệnh rồi cấm một vài executable dễ bỏ sót đường tương đương. Review nên bắt đầu từ các thao tác cần thiết và allowlist cụ thể. Không coi một dấu `!` là ranh giới chống leo thang khi tập quyền nền vẫn rất rộng.
+Allowing all commands and blocking a few executables easily misses equivalent paths. Reviews should start from required operations and build a specific allowlist. Never treat a `!` negation as an anti-escalation boundary when the underlying grant remains very broad.
 
-### 4.5. Alias giúp tổ chức, không tự giảm đặc quyền
+### 4.5. Aliases organize, they do not reduce privilege
 
 ~~~sudoers
 User_Alias REPORT_ONCALL = %report-oncall
@@ -263,102 +263,102 @@ Cmnd_Alias REPORT_RESTART = /usr/bin/systemctl restart acme-report.service
 REPORT_ONCALL REPORT_PROD = (root) PASSWD: REPORT_RESTART
 ~~~
 
-Alias làm policy dễ đọc hơn, nhưng phải mở rộng nội dung từng alias khi review. Một alias đặt tên READ_ONLY có thể vẫn chứa command ghi file hoặc chương trình có shell escape.
+Aliases make policies easier to read, but every alias must be expanded during review. An alias named READ_ONLY could still contain file-writing commands or programs with shell escapes.
 
-Theo dõi người sở hữu alias, những rule sử dụng nó và tác động lan truyền khi thay đổi. Thêm một command vào alias dùng chung có thể cấp quyền cho nhiều nhóm và host ngoài mục tiêu của yêu cầu thay đổi hiện tại.
+Track alias owners, rules referencing them, and blast radius when modified. Adding one command to a shared alias can grant access to many groups and hosts beyond the goal of the current change request.
 
-## 5. Lệnh được phép có thể trở thành đường leo thang
+## 5. Permitted commands can become escalation paths
 
-Câu hỏi trung tâm là: **sau khi lệnh chạy với danh tính đích, người gọi còn điều khiển được điều gì?**
+The central question is: **once the command runs as the target identity, what else does the caller control?**
 
-| Nhóm lệnh hoặc khả năng | Rủi ro cần kiểm tra | Hướng thu hẹp |
+| Command group or capability | Risk to inspect | Narrowing direction |
 |---|---|---|
-| Shell, interpreter, trình thực thi mã | Thực thi chương trình tùy ý với quyền đích | Tránh cấp nếu chỉ cần một thao tác nghiệp vụ cụ thể |
-| Editor và pager tương tác | Shell escape, mở hoặc ghi file khác | Dùng cách xem không tương tác; nếu phải sửa, giới hạn quy trình và đường dẫn |
-| Công cụ copy, ghi, giải nén | Thay file cấu hình, executable, khóa hoặc startup file | Giới hạn đối tượng, bảo vệ đường dẫn và kiểm tra tính năng thực thi phụ |
-| Service manager | Chạy mã từ unit, script và cấu hình phụ thuộc | Chỉ cho thao tác cần thiết; bảo vệ toàn bộ dependency |
-| Package manager hoặc công cụ cài đặt | Hook và script cài đặt chạy với quyền cao | Chuyển về quy trình triển khai có kiểm soát |
-| Công cụ backup, đồng bộ, tìm kiếm | Thực thi helper, đọc secret hoặc ghi vào nơi đặc quyền | Rà soát options và đầu vào; không chỉ tên command |
+| Shells, interpreters, code runners | Arbitrary program execution with target privilege | Avoid granting if only one specific business action is needed |
+| Interactive editors and pagers | Shell escapes, opening or writing other files | Use non-interactive viewing; if editing is required, restrict workflow and paths |
+| Copy, write, and archive tools | Replacing config files, executables, keys, or startup files | Restrict targets, protect paths, and check auxiliary execution features |
+| Service managers | Running code from units, scripts, and dependent configs | Allow only required operations; protect all dependencies |
+| Package managers or installers | Install hooks and scripts running with high privilege | Move to controlled deployment pipelines |
+| Backup, sync, search tools | Invoking helpers, reading secrets, or writing to privileged locations | Review options and inputs; not just the command name |
 
-Một lệnh có vẻ chỉ “xem dữ liệu” vẫn có thể gọi pager. Một công cụ xử lý văn bản có thể chạy chương trình khác. Một chương trình backup có thể đọc dữ liệu mà người dùng bình thường không được phép xem. Không đánh giá mức quyền bằng tên executable.
+A command that appears merely to "view data" can invoke a pager. A text-processing utility can spawn another program. A backup utility can read data that ordinary users are forbidden to view. Never assess privilege level by executable name alone.
 
-### 5.1. Chuỗi phụ thuộc của một service
+### 5.1. Dependency chain of a service
 
-Ngay cả quy tắc exact restart một service cũng có thể dẫn đến thực thi mã do người gọi kiểm soát:
+Even an exact rule to restart one service can lead to caller-controlled code execution:
 
 ~~~text
-Quyền sudo restart service
+sudo permission to restart service
               |
               v
-systemd đọc unit và cấu hình
+systemd reads unit and configuration
               |
               v
-Unit gọi executable / script / interpreter
+Unit invokes executable / script / interpreter
               |
               v
-Mã hoặc đầu vào do user có quyền ghi
+Code or input writable by user
               |
               v
-Mã chạy dưới danh tính service, có thể là root
+Code runs under service identity, possibly root
 ~~~
 
-Cần rà soát:
+Inspect:
 
-- Unit file, drop-in và symlink liên quan có bị user được cấp quyền sửa được không.
-- Executable, script, module được nạp và thư mục cha có được bảo vệ không.
-- EnvironmentFile, configuration, plugin hoặc hook có ảnh hưởng đến thực thi mã không.
-- Dịch vụ chạy dưới user nào và có capabilities hoặc quyền dữ liệu gì.
-- Việc restart có ảnh hưởng availability, gây mất tác vụ hoặc kích hoạt hành vi đặc biệt không.
+- Whether the unit file, drop-ins, and related symlinks can be modified by the privileged user.
+- Whether executables, scripts, loaded modules, and parent directories are protected.
+- Whether EnvironmentFile, configurations, plugins, or hooks affect code execution.
+- Which user the service runs as, and what capabilities or data access it holds.
+- Whether restarting impacts availability, loses work, or triggers special behavior.
 
-Nếu report-oncall ghi được script mà một service root sẽ chạy khi restart, giới hạn arguments của systemctl không giải quyết được đường leo thang đó. Phải sửa quyền file hoặc thiết kế service trước khi chấp nhận policy.
+If report-oncall can write to a script that a root service executes upon restart, restricting systemctl arguments will not close that escalation path. File permissions or service design must be fixed before accepting the policy.
 
-### 5.2. Môi trường thực thi
+### 5.2. Execution environment
 
-Rà soát `SETENV`, `env_reset`, `env_keep`, `env_check`, `env_delete` và `secure_path` khi có trong cấu hình.
+Review `SETENV`, `env_reset`, `env_keep`, `env_check`, `env_delete`, and `secure_path` when present in the configuration.
 
-`SETENV` có thể cho phép người gọi tác động tới môi trường vượt ra ngoài kiểm tra thông thường của sudo. Rủi ro cụ thể tùy chương trình đích: biến môi trường có thể ảnh hưởng đường dẫn module, file cấu hình, helper hoặc hành vi của interpreter.
+`SETENV` can allow the caller to influence the environment beyond sudo's standard checks. Specific risks depend on the target program: environment variables can alter module paths, config files, helpers, or interpreter behavior.
 
-`secure_path` hỗ trợ kiểm soát PATH mà command nhận được, nhưng không chứng minh chương trình hoàn toàn không nạp mã hoặc cấu hình từ nơi user ghi được. `env_reset` cũng phải được xét cùng danh sách biến được giữ lại và cách lệnh xử lý chúng.
+`secure_path` helps control the PATH passed to commands, but does not prove the program will never load code or configuration from user-writable locations. `env_reset` must also be evaluated alongside the retained variable list and how the command processes them.
 
-Với script wrapper, không dùng `eval`, không ghép chuỗi user thành command shell, dùng executable với đường dẫn rõ ràng và xác thực tất cả đầu vào. Một wrapper do người gọi sửa được hoặc truyền tùy ý command vào trong thì không tạo ra ranh giới hữu ích.
+For wrapper scripts, do not use `eval`, do not concatenate user strings into shell commands, call executables via explicit paths, and validate all inputs. A wrapper editable by the caller or passing arbitrary commands inward creates no useful boundary.
 
-### 5.3. NOEXEC và digest
+### 5.3. NOEXEC and digests
 
-`NOEXEC` có thể hạn chế một số lần thực thi chương trình con trong các môi trường và chương trình được hỗ trợ. Nó không phải một sandbox tổng quát và không chặn việc chương trình đích tự đọc, ghi hoặc thay đổi tài nguyên đặc quyền. Không lấy NOEXEC làm cơ sở duy nhất để cấp quyền editor, interpreter hay công cụ có khả năng quản trị rộng.
+`NOEXEC` can restrict certain child-process executions in supported environments and programs. It is not a general-purpose sandbox and does not prevent the target program itself from reading, writing, or modifying privileged resources. Never rely on NOEXEC as the sole justification for granting editors, interpreters, or broad administrative tools.
 
-Digest của command có thể hỗ trợ kiểm tra nội dung executable, nhưng cần quản lý việc thay phiên bản, đường dẫn và các điều kiện thực thi. Digest của executable không bao phủ tự động script, plugin, cấu hình hoặc helper mà nó sử dụng. Vẫn phải kiểm tra quyền ghi và dependency.
+Command digests can assist in verifying executable contents, though version updates, paths, and execution conditions must be managed. An executable's digest does not automatically cover the scripts, plugins, configs, or helpers it uses. Write permissions and dependencies must still be checked.
 
-## 6. Một quy trình review có đầu ra rõ ràng
+## 6. A review workflow with clear deliverables
 
-### Bước 1 — Lập bảng nhu cầu
+### Step 1 — Build a requirements table
 
-Ví dụ yêu cầu đã được xác nhận:
+Example of confirmed requirements:
 
-| Thuộc tính | Nhu cầu |
+| Attribute | Requirement |
 |---|---|
-| Người sử dụng | Thành viên report-oncall đã phê duyệt |
-| Tài sản | report-01 và report-02 |
-| Tác vụ | Restart acme-report.service khi xử lý sự cố |
-| Danh tính đích | Root để thao tác system service |
-| Ngoài phạm vi | Shell root, sửa unit, restart service khác, thay package |
-| Thời hạn | Theo lịch trực và cơ chế kích hoạt được phê duyệt |
-| Bằng chứng | Danh tính cá nhân, ticket, thời điểm, host, lệnh, kết quả kiểm tra |
+| Users | Approved members of report-oncall |
+| Assets | report-01 and report-02 |
+| Task | Restart acme-report.service during incident handling |
+| Target identity | Root to manage a system service |
+| Out of scope | Root shell, editing units, restarting other services, changing packages |
+| Duration | Per on-call schedule and approved activation mechanism |
+| Evidence | Personal identity, ticket, timestamp, host, command, test results |
 
-Nếu yêu cầu nghiệp vụ chỉ là xem trạng thái, kiểm tra trước xem user thường đã làm được chưa. Không cấp sudo cho một thao tác không cần đặc quyền.
+If the business requirement is only checking status, first check whether an unprivileged user can already do so. Do not grant sudo for an action that requires no privilege.
 
-### Bước 2 — Lập bảng quyền hiện tại
+### Step 2 — Inventory current privileges
 
-Với mỗi grant, ghi nguồn policy, đối tượng được nhận, host, Runas, command/arguments, tag/Defaults và chủ sở hữu nghiệp vụ.
+For each grant, record the policy source, recipient, host, Runas, command/arguments, tags/Defaults, and business owner.
 
-Đối chiếu với yêu cầu: quyền nào cần giữ, cần thu hẹp hoặc cần thu hồi. Ghi cả các grant không còn owner và các tài khoản đã nghỉ việc nhưng vẫn nằm trong nhóm.
+Compare against requirements: which privileges to keep, narrow, or revoke. Also record ownerless grants and departed accounts still residing in groups.
 
-### Bước 3 — Phân tích đường gián tiếp
+### Step 3 — Analyze indirect paths
 
-Không dừng ở command line. Với từng quyền giữ lại, xác minh dependency, quyền ghi, secrets và khả năng chạy code khác. Khi không đủ bằng chứng để kết luận một command an toàn, ghi rõ giả định chưa kiểm tra và phần việc phải hoàn thành.
+Do not stop at the command line. For each retained privilege, verify dependencies, write permissions, secrets, and potential execution of other code. Where evidence is insufficient to conclude a command is safe, explicitly document unchecked assumptions and remaining work.
 
-### Bước 4 — Thiết kế policy đề xuất
+### Step 4 — Design the proposed policy
 
-Ví dụ sau minh họa policy file cho đúng nhu cầu restart:
+The following example illustrates a policy file for the exact restart requirement:
 
 ~~~sudoers
 User_Alias REPORT_ONCALL = %report-oncall
@@ -371,60 +371,60 @@ Defaults:%report-oncall timestamp_timeout=0
 REPORT_ONCALL REPORT_PROD = (root) PASSWD: REPORT_RESTART
 ~~~
 
-Chỉ đưa ví dụ vào sử dụng sau khi kiểm tra:
+Put this example into service only after verifying:
 
-- Hostname và đường dẫn systemctl đúng trên các máy.
-- Không có alias trùng tên hoặc grant khác khiến quyền vẫn rộng.
-- Các Defaults hiệu lực không làm sai yêu cầu xác thực.
-- Unit và dependency đã được bảo vệ.
-- Hành vi xác thực thực tế phù hợp với cơ chế đăng nhập và PAM của hệ thống.
+- Hostname and systemctl path are accurate across hosts.
+- No colliding aliases or other grants keep privileges broad.
+- Active Defaults do not alter authentication requirements.
+- Units and dependencies are protected.
+- Actual authentication behavior matches the system's login and PAM mechanisms.
 
-`timestamp_timeout=0` nhằm tránh tái sử dụng timestamp theo cách thông thường cho các lần xác thực. Nó không tạo thêm MFA, không tự liên kết ticket và không thay thế kiểm thử hành vi của cấu hình xác thực hiện hành.
+`timestamp_timeout=0` avoids typical timestamp reuse across authentications. It does not add MFA, does not automatically link tickets, and does not replace behavioral testing of the active authentication configuration.
 
-Cấu hình này cũng chưa tự thực hiện Just-in-Time. Nếu nhóm tồn tại thường trực và luôn có thành viên, quyền vẫn có thể thường trực. Để có JIT, cần hệ thống kích hoạt và thu hồi membership hoặc grant theo phê duyệt, có thời hạn, có xác minh hiệu lực sau khi đóng cửa sổ truy cập.
+This configuration also does not implement Just-in-Time access on its own. If the group exists permanently and always has members, access remains standing. True JIT requires a system that activates and revokes membership or grants per approval, with expiration and post-window effectiveness verification.
 
-### Bước 5 — Kiểm tra cú pháp và quyền hiệu lực
+### Step 5 — Validate syntax and effective privileges
 
-Kiểm tra candidate rồi toàn bộ policy bằng visudo. Sau đó, trên môi trường kiểm thử tương đương, dùng chính user thuộc nhóm được giao và xem `sudo -ll`.
+Validate the candidate and then the full policy with visudo. Afterward, in an equivalent test environment, use an actual member of the assigned group and inspect `sudo -ll`.
 
-Cần phân biệt hai kiểm tra:
+Distinguish two checks:
 
-- **Syntax PASS:** sudo hiểu cấu hình.
-- **Authorization PASS:** quyền được cấp và bị từ chối đúng thiết kế.
+- **Syntax PASS:** sudo understands the configuration.
+- **Authorization PASS:** privileges are granted and denied as designed.
 
-Cả hai chưa thay thế kiểm tra hành vi thực của chương trình và dependency.
+Neither replaces checking the actual behavior of the program and its dependencies.
 
-### Bước 6 — Triển khai, quan sát và thu hồi
+### Step 6 — Deploy, observe, and revoke
 
-Triển khai qua cơ chế quản lý cấu hình có owner và lịch sử thay đổi. Xác minh trên từng nhóm máy thay vì chỉ xem kết quả pipeline phân phối file.
+Deploy through a configuration management mechanism with ownership and change history. Verify on each host group rather than merely looking at file-distribution pipeline results.
 
-Sau triển khai, kiểm tra quyền của người được cấp, một người ngoài phạm vi, đường thu hồi và dấu vết trên hệ thống log. Có kế hoạch quay lại baseline đã xác nhận nếu policy làm gián đoạn vận hành hoặc cấp sai quyền.
+After deployment, test the granted user's privileges, an out-of-scope user, the revocation path, and log trails. Have a rollback plan to the verified baseline if the policy disrupts operations or grants wrong access.
 
-Không đóng toàn bộ phiên quản trị đã được xác minh trước khi kiểm tra xong đường truy cập cần thiết. Phiên dự phòng phải nằm trong quy trình truy cập được phê duyệt và được đóng sau khi hoàn tất, tránh trở thành một kênh đặc quyền tồn dư.
+Do not close all verified administrative sessions before confirming the necessary access path works. Backup sessions must stay within approved access workflows and be closed upon completion to avoid becoming residual privileged channels.
 
-## 7. Ma trận kiểm thử: cả cho phép và từ chối
+## 7. Test matrix: both allows and denials
 
-Với policy mẫu, các kỳ vọng tối thiểu là:
+For the sample policy, minimum expectations are:
 
-| Trường hợp | Kỳ vọng | Ý nghĩa |
+| Case | Expectation | Meaning |
 |---|---|---|
-| User hợp lệ, report-01, root, restart đúng service | Được cấp quyền | Tác vụ cần thiết hoạt động |
-| User hợp lệ, report-02, root, cùng thao tác | Được cấp quyền | Phạm vi hai host đúng |
-| User hợp lệ, restart service khác | Từ chối | Không thay được đối tượng |
-| User hợp lệ, stop hoặc edit đúng service | Từ chối | Không mở rộng động từ |
-| User hợp lệ, gọi systemctl không arguments | Từ chối | Không có quyền command quá rộng |
-| User hợp lệ, thêm tùy chọn ngoài policy | Từ chối | Arguments không bị mở rộng |
-| User hợp lệ, yêu cầu shell root | Từ chối | Không có grant shell khác |
-| User hợp lệ, chọn Runas user khác | Từ chối | Giới hạn danh tính đích |
-| User ngoài nhóm, cùng command | Từ chối | Membership đúng |
-| User trên host ngoài phạm vi | Từ chối theo policy này | Không có cấp quyền ngoài tài sản |
-| User sau thu hồi quyền và xác minh danh tính mới | Từ chối | Cơ chế thu hồi có tác dụng |
+| Valid user, report-01, root, restart exact service | Granted | Required task works |
+| Valid user, report-02, root, same action | Granted | Two-host scope is accurate |
+| Valid user, restart another service | Denied | Targets cannot be swapped |
+| Valid user, stop or edit exact service | Denied | Verbs cannot be expanded |
+| Valid user, call systemctl without arguments | Denied | No overly broad command grant |
+| Valid user, append extra flags outside policy | Denied | Arguments cannot be expanded |
+| Valid user, request root shell | Denied | No other shell grant exists |
+| Valid user, choose another Runas user | Denied | Target identity restricted |
+| User outside group, same command | Denied | Membership enforced |
+| User on out-of-scope host | Denied under this policy | No grant outside assets |
+| User after revocation and fresh identity verification | Denied | Revocation mechanism works |
 
-Nếu tài khoản thử nghiệm có quyền quản trị khác, một trường hợp “phải từ chối” có thể vẫn được phép bởi grant đó. Đây là phát hiện về quyền hiệu lực, không phải lý do bỏ qua kiểm tra.
+If the test account holds other administrative privileges, a "must deny" case may still succeed via that other grant. That is a finding about effective privilege, not a reason to skip testing.
 
-### 7.1. Kiểm tra được phép mà chưa chạy lệnh
+### 7.1. Testing authorization without executing commands
 
-Trong phiên của người cần kiểm tra, dùng chế độ liệt kê với command:
+In the tested user's session, use list mode with commands:
 
 ~~~bash
 sudo -l -u root -- /usr/bin/systemctl restart acme-report.service
@@ -434,163 +434,163 @@ sudo -l -u root -- /usr/bin/systemctl
 sudo -l -u root -- /bin/sh
 ~~~
 
-Đây là các yêu cầu kiểm tra quyền, không phải yêu cầu thực thi restart hoặc shell. Đọc kết quả và mã thoát; không mặc định mọi thông báo lỗi đều chứng minh policy deny. Lỗi xác thực, lỗi danh tính hoặc không liên hệ được policy source cần được phân loại riêng.
+These are authorization check queries, not requests to execute a restart or shell. Read both output and exit codes; do not assume every error message proves a policy denial. Authentication errors, identity errors, or unreachable policy sources must be classified separately.
 
-Các đường dẫn và command trong negative test phải phù hợp với môi trường kiểm thử. Nếu executable không tồn tại, kết quả thất bại không đủ chứng minh quy tắc phân quyền đã chặn đúng.
+Paths and commands in negative tests must match the test environment. If the executable does not exist, failure is insufficient to prove the authorization rule blocked it properly.
 
-### 7.2. Kiểm tra hành vi trong môi trường được phép
+### 7.2. Testing behavior in permitted environments
 
-Chỉ thực thi thao tác thay đổi trạng thái trên lab hoặc trong cửa sổ vận hành đã được phê duyệt. Ví dụ sau thực sự restart service:
+Only execute state-changing actions in a lab or approved maintenance window. The following example actually restarts the service:
 
 ~~~bash
 sudo -u root -- /usr/bin/systemctl restart acme-report.service
 ~~~
 
-Trước khi chạy cần biết tác động và cách xác nhận phục hồi. Kiểm tra dịch vụ hoạt động trở lại bằng tín hiệu nghiệp vụ phù hợp, không chỉ mã thoát của systemctl.
+Before running, understand the impact and how to verify recovery. Verify the service returns to health using appropriate business signals, not just systemctl's exit code.
 
-Không chạy shell root để “xem có được không” trên production khi có thể kiểm tra quyền bằng chế độ liệt kê. Không biến negative test thành hành động thay đổi cấu hình hoặc truy cập dữ liệu thật ngoài phạm vi.
+Do not run a root shell to "see if it works" in production when privileges can be tested via list mode. Do not turn negative tests into actions that alter configurations or access real data out of scope.
 
-Nếu cần kiểm tra lại xác thực, `sudo -k` có thể vô hiệu timestamp của người dùng trước lượt thử tiếp theo. Thao tác này liên quan cache xác thực, không phải thu hồi grant; sau `sudo -k`, user vẫn được quyền nếu policy còn cho phép.
+To re-test authentication, `sudo -k` can invalidate the user's timestamp before the next attempt. This affects authentication caching, not grant revocation; after `sudo -k`, the user still holds the privilege if policy permits it.
 
-## 8. Xác thực, JIT và ghi bằng chứng là các lớp riêng
+## 8. Authentication, JIT, and evidence collection are separate layers
 
-Một review tốt trả lời được ba câu hỏi tách biệt:
+A thorough review answers three distinct questions:
 
-1. **Người gọi có được xác thực phù hợp không?**
-2. **Người đó có được phép thực hiện đúng tác vụ vào thời điểm này không?**
-3. **Sau đó có bằng chứng đủ để giải thích ai đã làm gì không?**
+1. **Is the caller appropriately authenticated?**
+2. **Is the caller permitted to perform this exact task at this time?**
+3. **Is there sufficient subsequent evidence to explain who did what?**
 
-MFA ở cổng SSH hoặc bastion không tự chứng minh từng lệnh sudo cần MFA. `PASSWD` không tự chứng minh người dùng đang dùng một yếu tố xác thực mới. Ghi rõ mô hình thực tế, các lớp đã triển khai và phần nào còn thiếu.
+MFA at an SSH gateway or bastion does not automatically prove every sudo command requires MFA. `PASSWD` does not automatically prove the user used a fresh authentication factor. Document the actual model, implemented layers, and remaining gaps.
 
-JIT cần có điểm bắt đầu, thời hạn, owner phê duyệt và cơ chế thu hồi được kiểm tra. Sau khi bỏ membership, cần xác minh phiên mới, độ trễ cache của hệ thống danh tính và kết quả policy trên máy đích.
+JIT needs a start point, duration, approving owner, and tested revocation mechanism. After removing membership, verify fresh sessions, identity system cache delays, and policy outcomes on the target host.
 
-Thu hồi quyền khởi chạy lệnh mới không tự dừng tiến trình đặc quyền đã chạy hoặc xóa secret đã bị đọc. Với tình huống nghi ngờ lạm dụng, phải kết hợp xử lý tiến trình, phiên đang mở và credential liên quan theo quy trình ứng phó sự cố.
+Revoking the ability to launch new commands does not automatically terminate running privileged processes or erase secrets already read. For suspected abuse, combine handling of processes, open sessions, and related credentials per incident response procedures.
 
-### 8.1. Nội dung log cần xác minh
+### 8.1. Log contents to verify
 
-Tùy nền tảng, sudo có thể ghi qua syslog, journal, file riêng hoặc đích log tập trung. Không giả định mọi Linux đều lưu ở cùng một file.
+Depending on the platform, sudo may log via syslog, journal, dedicated files, or a centralized log destination. Never assume every Linux system writes to the same file.
 
-Bằng chứng nên giúp liên hệ:
+Evidence should correlate:
 
-- User gốc, user/group đích, host và thời điểm.
-- TTY hoặc ngữ cảnh phiên nếu có.
-- Command và arguments được yêu cầu.
-- Sự kiện được phép, bị từ chối và lỗi xác thực.
-- Ticket, cửa sổ truy cập và thay đổi policy liên quan.
-- Kết quả tác vụ từ service hoặc hệ thống giám sát tương ứng.
+- Source user, target user/group, host, and timestamp.
+- TTY or session context if available.
+- Requested command and arguments.
+- Allow events, deny events, and authentication failures.
+- Related ticket, access window, and policy changes.
+- Task outcome from the service or corresponding monitoring system.
 
-Log sudo về việc command được gọi không tự chứng minh tác vụ nghiệp vụ thành công. Dùng thêm mã thoát khi hệ thống thu thập, log service và kiểm tra chức năng để xác nhận kết quả.
+A sudo log stating a command was invoked does not prove the business task succeeded. Combine exit codes (when collected), service logs, and functional checks to confirm results.
 
-I/O logging hoặc session recording có thể bổ sung bằng chứng khi được hỗ trợ và cấu hình. Nhưng dữ liệu nhập/xuất có thể chứa secret hoặc thông tin nhạy cảm. Xác định người được xem, thời hạn lưu và biện pháp bảo vệ trước khi bật diện rộng.
+I/O logging or session recording can supplement evidence when supported and configured. However, input/output streams may contain secrets or sensitive information. Define authorized viewers, retention windows, and protections before enabling broadly.
 
-Không xem log trên chính host là đủ nếu người được cấp quyền có thể sửa hoặc xóa chúng. Đánh giá chuyển log ra hệ thống tập trung, đồng bộ thời gian và quyền truy cập bằng chứng. Không cần bật tất cả tính năng logging để kết luận review có giá trị; cần chứng minh cấu hình đã chọn đáp ứng yêu cầu truy vết.
+Do not treat logs on the host itself as sufficient if privileged users can modify or delete them. Evaluate forwarding logs centrally, time synchronization, and evidence access permissions. Not every logging feature must be enabled for a review to be valid; rather, prove that the chosen configuration meets traceability requirements.
 
-## 9. Các lỗi thường gặp và cách khắc phục
+## 9. Common errors and remediations
 
-| Nhận định hoặc lỗi | Vì sao chưa đủ | Cách xử lý |
+| Claim or mistake | Why it falls short | Remediation |
 |---|---|---|
-| “File không có NOPASSWD nên an toàn” | Vẫn có thể chạy mọi lệnh hoặc dùng cache xác thực | Xem cả command, Runas, Defaults và quyền chồng lấn |
-| “Chỉ cho systemctl nên hẹp” | Không ghi arguments thường cho phép mọi arguments | Chốt thao tác và service cụ thể |
-| “Đã thêm rule hẹp” | Grant rộng từ nhóm khác vẫn còn | Kiểm tra toàn bộ quyền hiệu lực và sửa tại nguồn |
-| “Chỉ được restart nên không chiếm root” | User có thể sửa mã mà service root sẽ chạy | Rà soát dependency và quyền ghi |
-| “Visudo PASS nên policy đúng” | Visudo chủ yếu kiểm tra cú pháp | Kiểm thử quyền và hành vi theo ma trận |
-| “Đã bỏ khỏi nhóm nên thu hồi xong” | Cache, phiên hoặc tiến trình đang chạy có thể còn ảnh hưởng | Kiểm tra hội tụ policy và xử lý trạng thái tồn dư |
-| “Có NOEXEC nên cấp editor được” | NOEXEC không ngăn mọi hành vi đặc quyền | Giới hạn công cụ, đối tượng và quy trình |
-| “Có log command nên biết toàn bộ việc xảy ra” | Command có thể sinh thêm hành vi; log có thể bị sửa | Đối chiếu log đích, session và dữ liệu tập trung |
-| “Policy ở file .conf chắc đã được nạp” | Includedir có quy tắc bỏ qua tên file | Kiểm tra cơ chế nạp và quyền thực tế |
+| "File has no NOPASSWD so it's safe" | Can still run all commands or reuse auth cache | Inspect command, Runas, Defaults, and overlapping grants |
+| "Only allows systemctl so it's narrow" | Omitting arguments typically permits all arguments | Lock down specific verb and service |
+| "Added a narrow rule" | Broad grants from other groups still remain | Check total effective privileges and fix at source |
+| "Restart-only cannot escalate to root" | User may edit code executed by a root service | Audit dependencies and write permissions |
+| "Visudo PASS means policy is right" | Visudo primarily checks syntax | Test authorizations and behavior against matrix |
+| "Removed from group so revocation is done" | Caches, active sessions, or running processes may persist | Verify policy convergence and clean up residual state |
+| "NOEXEC allows granting editors" | NOEXEC does not block all privileged behaviors | Restrict tools, targets, and workflows |
+| "Command logs show everything that happened" | Commands can spawn actions; logs can be altered | Correlate destination logs, sessions, and central data |
+| "Policy in .conf file is surely loaded" | Includedir rules ignore filenames with dots | Check loading mechanism and actual privileges |
 
-Lỗi vận hành phổ biến khác là sửa trực tiếp file sinh bởi công cụ quản lý cấu hình. Bản sửa có thể bị ghi đè ở lần đồng bộ tiếp theo. Khắc phục ở nguồn quản lý và chứng minh máy đích đã nhận đúng phiên bản.
+Another common operational mistake is editing files generated by configuration management directly. Edits may be overwritten on the next sync. Fix at the management source and verify the target host received the correct version.
 
-Nếu policy đến từ hệ thống tập trung nhưng host còn một grant local rộng, chỉnh riêng policy tập trung sẽ không thu hẹp hết quyền. Báo cáo cả hai nguồn và kiểm chứng lại sau khi xử lý.
+If policy comes from a centralized system while a host retains a broad local grant, editing only the central policy will not fully narrow privileges. Report both sources and re-verify after remediation.
 
-## 10. Hồ sơ review mẫu
+## 10. Sample review record
 
-Một finding nên liên hệ được bằng chứng kỹ thuật với nhu cầu và hành động khắc phục:
+A finding should link technical evidence to requirements and remediation actions:
 
 ~~~text
 Finding: SUDO-REPORT-001
-Phạm vi: report-01, report-02
-Đối tượng: nhóm report-oncall
-Nhu cầu: restart acme-report.service trong ca trực đã phê duyệt
+Scope: report-01, report-02
+Subject: group report-oncall
+Requirement: restart acme-report.service during approved on-call shifts
 
-Hiện trạng:
-- Có grant cho phép mọi arguments của /usr/bin/systemctl với root.
-- Cần xác minh các grant nhận từ nhóm khác.
-- Cần kiểm tra unit, executable và EnvironmentFile trước khi chấp nhận.
+Current state:
+- Grant exists allowing all arguments to /usr/bin/systemctl as root.
+- Need to verify grants inherited from other groups.
+- Need to inspect unit, executable, and EnvironmentFile before acceptance.
 
-Tác động:
-- Thành viên có thể thực hiện thao tác quản lý service ngoài nhu cầu.
-- Nếu sửa được dependency của một service root, có thể thực thi mã với root.
+Impact:
+- Members can perform service management actions beyond business need.
+- If a root service's dependency is writable, arbitrary code execution as root is possible.
 
-Đề xuất:
-- Giới hạn đúng restart acme-report.service trên hai host.
-- Loại bỏ grant rộng tại nguồn.
-- Bảo vệ dependency và xác minh bằng ma trận kiểm thử.
-- Gắn membership với lịch trực và thời hạn được phê duyệt.
+Recommendation:
+- Restrict strictly to restarting acme-report.service on the two hosts.
+- Remove broad grants at their source.
+- Protect dependencies and verify via test matrix.
+- Tie membership to approved on-call schedule and duration.
 
-Bằng chứng đóng:
-- Baseline và policy mới theo định danh phiên bản.
-- Kết quả visudo và sudo -ll của user mục tiêu.
-- Kết quả positive/negative test, không chỉ ảnh chụp file.
-- Sự kiện log tương ứng.
-- Owner chấp nhận, thời điểm triển khai và kiểm tra thu hồi.
+Closure evidence:
+- Baseline and new policy identified by version.
+- Visudo and target user's sudo -ll output.
+- Positive/negative test results, not just file screenshots.
+- Corresponding log events.
+- Owner acceptance, deployment timestamp, and revocation test.
 ~~~
 
-Không đóng finding chỉ vì pull request đã merge hoặc file mới đã xuất hiện trên host. Điều kiện đóng phải chứng minh quyền hiệu lực đã thay đổi đúng và tác vụ cần thiết vẫn hoạt động.
+Do not close a finding simply because a pull request merged or the new file appeared on the host. Closure criteria must prove effective privileges changed properly and the required task still functions.
 
-Một bảng review theo từng grant có thể gồm:
+A per-grant review table can include:
 
-| Trường | Nội dung cần giữ |
+| Field | Content to retain |
 |---|---|
-| Policy source | File/include hoặc đối tượng policy tập trung |
-| Principal | User/group, nguồn membership và owner |
-| Host scope | Tài sản thực tế và điều kiện khớp |
-| Runas | User/group đích |
-| Command scope | Executable, arguments và dependency |
-| Authentication | Tag, cache và cơ chế xác thực hiệu lực |
-| Lifecycle | Phê duyệt, thời hạn, kích hoạt và thu hồi |
-| Evidence | Kết quả kiểm tra, log, phiên bản và thời điểm |
-| Disposition | Giữ, thu hẹp, thu hồi hoặc chấp nhận có lý do |
+| Policy source | File/include or centralized policy object |
+| Principal | User/group, membership source, and owner |
+| Host scope | Actual assets and matching conditions |
+| Runas | Target user/group |
+| Command scope | Executable, arguments, and dependencies |
+| Authentication | Tags, caching, and effective auth mechanism |
+| Lifecycle | Approval, duration, activation, and revocation |
+| Evidence | Test results, logs, version, and timestamp |
+| Disposition | Keep, narrow, revoke, or justify acceptance |
 
-## 11. Bài tập thực hành
+## 11. Practical exercise
 
-### Tình huống
+### Scenario
 
-Một nhóm trực ca chỉ cần restart dịch vụ báo cáo trên report-01. Chính sách hiện tại:
+An on-call team only needs to restart the reporting service on report-01. Current policy:
 
 ~~~sudoers
 %report-oncall ALL = (ALL:ALL) NOPASSWD: /usr/bin/systemctl
 alice ALL = (root) /bin/bash
 ~~~
 
-Alice là thành viên report-oncall. Service báo cáo chạy với root, còn script được service gọi lại nằm trong thư mục mà nhóm report-oncall được ghi.
+Alice is a member of report-oncall. The reporting service runs as root, and the script invoked by the service resides in a directory writable by the report-oncall group.
 
-### Yêu cầu phân tích
+### Analysis requirements
 
-1. Liệt kê các quyền vượt nhu cầu, gồm host, Runas, arguments và xác thực.
-2. Giải thích tại sao thêm một dòng exact restart không đủ thu hẹp quyền của Alice.
-3. Xác định điều kiện về script và thư mục cần sửa trước khi duyệt policy mới.
-4. Đề xuất policy tối thiểu cho đúng tác vụ, xác định owner và thời hạn.
-5. Lập ít nhất một positive test và các negative test cho host, service, động từ, Runas và shell.
-6. Mô tả bằng chứng cần có để xác nhận thu hồi quyền sau ca trực.
+1. List privileges exceeding requirements, including host, Runas, arguments, and authentication.
+2. Explain why adding an exact restart line is insufficient to narrow Alice's privileges.
+3. Identify script and directory conditions that must be fixed before approving a new policy.
+4. Propose a least-privilege policy for the exact task, specifying owner and duration.
+5. Create at least one positive test and negative tests for host, service, verb, Runas, and shell.
+6. Describe evidence required to confirm privilege revocation after an on-call shift.
 
-### Gợi ý đối chiếu
+### Reference hints
 
-Dòng đầu rộng ở cả host, Runas, group đích và arguments. NOPASSWD bỏ yêu cầu xác thực của command đó theo tag hiệu lực. Dòng shell riêng của Alice vẫn tạo một đường root độc lập.
+The first line is overly broad across host, Runas, target group, and arguments. NOPASSWD removes authentication for that command per the effective tag. Alice's separate shell line still creates an independent path to root.
 
-Cần xử lý grant shell và grant systemctl rộng tại nguồn, rồi mới đánh giá chính sách hẹp. Đồng thời phải bảo vệ script, thư mục cha và các đầu vào thực thi của service. Nếu đường dependency vẫn ghi được, một quyền restart đúng service vẫn có thể mở đường chạy mã với root.
+Both the shell grant and the broad systemctl grant must be addressed at their source before evaluating a narrow policy. At the same time, the script, parent directory, and service execution inputs must be protected. If the dependency path remains writable, even an exact service restart grant opens a path to run code as root.
 
-Một phương án chỉ được chấp nhận sau khi policy tổng hợp cho kết quả đúng, service hoạt động trong lượt thử được phép, log truy vết được và việc thu hồi thực sự ngăn được yêu cầu đặc quyền mới.
+A solution is only acceptable after the combined policy yields correct results, the service works during permitted test runs, logs are traceable, and revocation genuinely blocks new privileged requests.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-- Trong một rule, ba chữ ALL ở vị trí user/host, Runas và command có ý nghĩa giống nhau không?
-- Không ghi arguments sau executable khác gì so với khai báo arguments rỗng `""`?
-- Vì sao PASSWD không tự chứng minh người dùng phải nhập lại password mỗi lần?
-- Reviewer cần kiểm tra gì khi sudoers chỉ cấp quyền restart một service?
-- Vì sao một rule cụ thể không tự thu hồi grant rộng từ nhóm khác?
-- Visudo PASS, sudo -l PASS và tác vụ nghiệp vụ PASS xác nhận những điều khác nhau nào?
-- Làm sao chứng minh thu hồi quyền có hiệu lực khi danh tính và policy có cache?
-- Bằng chứng nào cho thấy log phản ánh người dùng cá nhân thay vì một account chia sẻ?
+- Within a rule, do the three `ALL` keywords in user/host, Runas, and command positions share the same meaning?
+- How does omitting arguments after an executable differ from specifying empty arguments `""`?
+- Why does `PASSWD` not prove by itself that a user must re-enter a password every single time?
+- What must a reviewer inspect when sudoers only grants permission to restart one service?
+- Why does a specific rule not automatically revoke a broad grant from another group?
+- What different things do `visudo PASS`, `sudo -l PASS`, and `business task PASS` verify?
+- How do you prove privilege revocation is effective when identity and policy systems use caching?
+- What evidence shows logs reflect personal users rather than a shared account?
 
-Kết quả mong đợi của sudoers review là một tập quyền giải thích được: đúng người, đúng tài sản, đúng danh tính đích, đúng tác vụ và đúng thời điểm, với các đường gián tiếp đã được kiểm tra và bằng chứng đủ để xác nhận cả việc sử dụng lẫn thu hồi.
+The expected outcome of a sudoers review is an explainable set of privileges: right person, right asset, right target identity, right task, and right time, with indirect paths inspected and sufficient evidence confirming both usage and revocation.

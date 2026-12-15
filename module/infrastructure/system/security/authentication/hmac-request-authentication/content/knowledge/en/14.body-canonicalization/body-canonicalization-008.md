@@ -1,12 +1,12 @@
-# Body streaming trong HMAC request authentication
+# Body streaming in HMAC request authentication
 
-## 1. Bài toán: ký một HTTP body không thể giữ toàn bộ trong RAM
+## 1. Problem: signing an HTTP body that cannot fit entirely in RAM
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client và server dùng **shared secret** để tính HMAC trên **canonical request**. Canonical request có thể gồm HTTP method, raw URI/query, các signed headers, timestamp, nonce và **digest của HTTP body**. Sau khi xác minh chữ ký và chống replay, server mới tạo principal để kiểm tra **authorization** trên hành động, tenant và tài nguyên thực tế.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, client and server use a **shared secret** to compute HMAC over a **canonical request**. The canonical request may include the HTTP method, raw URI/query, signed headers, timestamp, nonce, and **digest of the HTTP body**. Only after verifying the signature and preventing replay does the server establish a principal to enforce **authorization** over actions, tenants, and actual resources.
 
-Với request JSON vài kilobyte, lập trình viên thường đọc toàn bộ body vào `byte[]` rồi gọi `MessageDigest.digest(body)`. Nhưng upload tài liệu, webhook đính kèm hoặc batch ingest có thể lớn hàng chục hay hàng trăm megabyte. Đọc toàn bộ vào RAM tạo áp lực heap/GC, tăng khả năng quá tải và dễ mở đường tấn công cạn kiệt tài nguyên. **Body streaming** giải quyết phần **xử lý byte body theo từng chunk** để tính digest với bộ nhớ có giới hạn.
+For JSON requests of a few kilobytes, developers typically read the entire body into a `byte[]` and call `MessageDigest.digest(body)`. However, document uploads, attached webhooks, or batch ingestion payloads can be tens or hundreds of megabytes. Reading the entire payload into RAM creates heap/GC pressure, increases overload risk, and opens resource-exhaustion attack vectors. **Body streaming** addresses **processing body bytes chunk by chunk** to compute the digest using bounded memory.
 
-Ví dụ một client gửi:
+Example of a client sending:
 
 ```http
 POST /v1/uploads?kind=invoice HTTP/1.1
@@ -20,154 +20,154 @@ X-HMAC-Signature: <base64-full-hmac-tag>
 <binary-body>
 ```
 
-Chữ ký ở header được tính từ canonical request đã chứa hash của **toàn bộ body**. Server phải đọc cho tới khi kết thúc body, tự tính digest rồi mới có đủ dữ liệu để kiểm tra HMAC. Khi dữ liệu đang chảy đến, **những chunk đã nhận chưa được xác thực cuối cùng**.
+The header signature is computed from a canonical request containing the hash of the **entire body**. The server must read until the end of the body, compute the digest itself, and only then have sufficient data to verify HMAC. While data is still streaming in, **received chunks are not yet finally authenticated**.
 
-> **Điểm cốt lõi:** Streaming cho phép **tính hash dần dần**, nhưng **không có nghĩa mỗi chunk tự trở nên đáng tin cậy trước khi full-request signature khớp**. Với HMAC trên digest toàn body, không được thực thi side effect, phân quyền theo dữ liệu chưa kiểm chứng hoặc chuyển dữ liệu chưa xác thực sang hệ thống có tác động không thể thu hồi.
+> **Core point:** Streaming enables **computing a hash incrementally**, yet **does not make individual chunks trustworthy before the full-request signature matches**. With HMAC over a full-body digest, never execute side effects, authorize on unverified data, or pass unauthenticated data to systems with irreversible effects.
 
-Bài **“Body streaming”**, thuộc chương **“Body canonicalization”**, tập trung vào ranh giới byte được ký, cách tính digest tăng dần, xử lý body một lần, giới hạn tài nguyên, xác minh trước khi cho nghiệp vụ sử dụng, và các lỗi khi proxy/gateway chuyển đổi nội dung. Bài dùng Java 17+ để minh họa hai lớp: **capture/hash theo dòng dữ liệu** và **tạo/xác minh HMAC từ metadata của body**.
+The **"Body streaming"** lesson in the **"Body canonicalization"** chapter focuses on the signed byte boundary, incremental digest calculation, single-pass body handling, resource limits, verification prior to business usage, and errors when proxies/gateways alter content. It uses Java 17+ to illustrate two layers: **stream capture/hashing** and **building/verifying HMAC from body metadata**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **HTTP framing**, **Content-Encoding**, **raw body bytes tại điểm ký**, **body digest** và **HMAC request signature**.
-2. Tính SHA-256 của body theo nhiều chunk mà vẫn ra digest như băm một `byte[]` liên tục.
-3. Thiết kế **spool an toàn** vào vùng lưu trữ tạm được kiểm soát để downstream đọc lại **chính những byte đã hash**.
-4. Giới hạn kích thước, thời gian, tốc độ, số request đồng thời, dung lượng đĩa và xử lý disconnect/cancellation.
-5. Giải thích vì sao timestamp/nonce phải được bảo vệ bằng HMAC và vì sao kiểm tra replay chỉ hoàn tất sau khi MAC hợp lệ.
-6. Kiểm thử chuyển đổi HTTP/1.1 chunked, HTTP/2, gzip, multipart, JSON UTF-8 và lỗi proxy.
-7. Phân biệt authentication bằng HMAC với authorization và idempotency nghiệp vụ.
+1. Distinguish **HTTP framing**, **`Content-Encoding`**, **raw body bytes at the signing point**, **body digest**, and **HMAC request signature**.
+2. Compute SHA-256 of a body across multiple chunks while yielding the exact digest of hashing one contiguous `byte[]`.
+3. Design **safe spooling** into controlled temporary storage so downstream reads **the exact bytes that were hashed**.
+4. Enforce size, duration, rate, concurrency, disk quota, and disconnect/cancellation handling.
+5. Explain why timestamp/nonce must be HMAC-protected and why replay checking only completes after HMAC succeeds.
+6. Test HTTP/1.1 chunked, HTTP/2, gzip, multipart, UTF-8 JSON, and proxy faults.
+7. Separate HMAC authentication from authorization and business idempotency.
 
-## 2. Những lớp byte nào là “body” được ký?
+## 2. Which byte layer is the signed "body"?
 
-Câu hỏi “ký body” chưa đủ cụ thể. Cần nói rõ **chuỗi byte nào** tạo digest. Trên đường truyền, request có thể trải qua TLS, HTTP framing, content coding, gateway rewrite, bộ lọc middleware và parser nghiệp vụ.
+Simply saying "sign the body" is not specific enough. You must specify **which byte sequence** produces the digest. In transit, a request may traverse TLS, HTTP framing, content coding, gateway rewrites, middleware filters, and business parsers.
 
 ```mermaid
 flowchart TD
-    A[Client tạo application body bytes] --> B[Digest SHA-256 của bytes đã quy ước]
-    B --> C[HMAC trên canonical request chứa body digest]
+    A[Client builds application body bytes] --> B[SHA-256 digest of contracted bytes]
+    B --> C[HMAC over canonical request containing body digest]
     A --> D[HTTP transport: TLS, framing, HTTP/2 frames]
-    D --> E[Ingress giải HTTP framing]
-    E --> F{Có content transformation?}
-    F -- Không --> G[Stream body bytes tới hasher + spool]
-    F -- Có --> H[Phải có hợp đồng byte rõ ràng hoặc reject]
-    G --> I[EOF: SHA-256 digest và kích thước cuối]
-    I --> J[Tái tạo canonical bytes / verify HMAC]
-    J --> K{MAC và replay hợp lệ?}
-    K -- Không --> X[Từ chối + xóa dữ liệu tạm]
-    K -- Có --> L[Authorization và kiểm tra nghiệp vụ]
-    L --> M[Tiêu thụ file spool / xử lý dữ liệu]
+    D --> E[Ingress strips HTTP framing]
+    E --> F{Any content transformation?}
+    F -- No --> G[Stream body bytes to hasher + spool]
+    F -- Yes --> H[Require explicit byte contract or reject]
+    G --> I[EOF: final SHA-256 digest and size]
+    I --> J[Reconstruct canonical bytes / verify HMAC]
+    J --> K{Valid MAC and replay check?}
+    K -- No --> X[Reject + delete temp data]
+    K -- Yes --> L[Authorization and business checks]
+    L --> M[Consume spooled file / process data]
 ```
 
-### 2.1 Framing của HTTP khác content bytes
+### 2.1 HTTP framing differs from content bytes
 
-- **HTTP/1.1 `Transfer-Encoding: chunked`** mô tả cách đóng khung body trên kết nối. Dòng kích thước chunk, `CRLF` và dấu kết thúc chunk **không thuộc dữ liệu application body** mà HTTP adapter thông thường trả về sau khi parse framing.
-- **HTTP/2** dùng các DATA frames và luồng (stream) của protocol. Ranh giới DATA frame **không nên ảnh hưởng digest body** khi bộ xử lý đã lấy cùng dãy application bytes.
-- **`Content-Length`** là metadata framing (khi có); không phải nguồn tin duy nhất về số byte sẽ nhận. Với chunked hoặc HTTP/2 có thể không có Content-Length giống HTTP/1.1. Phải đếm **byte thực đọc**.
-- **`Content-Encoding: gzip`** biến đổi **representation bytes**, không phải HTTP transfer framing. Tùy framework, stream có thể là dữ liệu gzip ban đầu hoặc dữ liệu đã giải nén. Nếu hai phía hash khác representation, MAC sẽ không khớp.
+- **HTTP/1.1 `Transfer-Encoding: chunked`** describes how the body is framed on the wire. Chunk size lines, `CRLF`, and terminating markers **are not part of the application body data** that a standard HTTP adapter returns after parsing framing.
+- **HTTP/2** uses DATA frames and protocol streams. DATA frame boundaries **must not affect the body digest** once the handler obtains the exact same sequence of application bytes.
+- **`Content-Length`** is framing metadata (when present); it is not the sole source of truth for how many bytes will arrive. Chunked transfer or HTTP/2 may lack an HTTP/1.1-style `Content-Length`. You must count **actually read bytes**.
+- **`Content-Encoding: gzip`** transforms **representation bytes**, not HTTP transfer framing. Depending on the framework, the stream may hold original gzip data or decompressed data. If both sides hash different representations, MAC fails.
 
-**Contract minh họa trong bài:** ký **application body bytes sau khi HTTP framing được bóc ra**, nhưng **trước mọi Content-Encoding decoding**. Để tránh nhập nhằng, phiên bản mẫu yêu cầu **vắng mặt hoàn toàn header `Content-Encoding`**, kể cả `Content-Encoding: identity`; đương nhiên từ chối `gzip`, `br` hoặc encoding khác. Nếu hỗ trợ compression, phải mở rộng hợp đồng một cách tường minh: hash trước hay sau giải nén, thứ tự xử lý, giới hạn dung lượng nén/giải nén, và signed headers liên quan.
+**Illustrative contract in this lesson:** sign **application body bytes after HTTP framing is stripped**, yet **before any `Content-Encoding` decoding**. To avoid ambiguity, the sample version requires **the `Content-Encoding` header to be completely absent**—even `Content-Encoding: identity`—and rejects `gzip`, `br`, or other encodings. To support compression, explicitly extend the contract: hash before or after decompression, processing order, compressed/decompressed size caps, and relevant signed headers.
 
-### 2.2 “Raw body bytes” không có nghĩa serialized JSON
+### 2.2 "Raw body bytes" does not mean serialized JSON
 
-Với các body sau:
+Consider these bodies:
 
 ```json
 {"amount":100,"currency":"VND"}
 ```
 
-và:
+and:
 
 ```json
 { "currency": "VND", "amount": 100 }
 ```
 
-Hai tài liệu có thể biểu diễn cùng các trường JSON, nhưng **byte UTF-8 khác nhau** (khoảng trắng, thứ tự key), nên `SHA256(rawBodyBytes)` khác. Tương tự:
+Two documents can represent the same JSON fields, yet have **different UTF-8 bytes** (whitespace, key order), so `SHA256(rawBodyBytes)` differs. Likewise:
 
-- `\n` và `\r\n` có byte khác nhau.
-- Chuỗi tiếng Việt UTF-8 khác với JSON escape `\u....` dù parser có thể cho cùng giá trị.
-- JSON có Unicode NFC/NFD có thể khác byte dù hiển thị gần giống.
-- Body được serializer tạo lại sau khi parse thường **không bảo toàn byte** client đã ký.
+- `\n` and `\r\n` have different bytes.
+- Direct UTF-8 text differs from JSON `\u....` escapes even when a parser yields the same string value.
+- Unicode NFC/NFD JSON can differ in bytes despite looking nearly identical.
+- A body regenerated by a serializer after parsing usually **does not preserve the bytes** the client signed.
 
-Với **raw-byte signing**, lấy byte trước khi parse và **không format lại body để tính hash**. Nếu thực sự muốn ký semantic JSON thay cho byte gốc, phải áp dụng **JSON canonicalization scheme** có phiên bản và test vector riêng, không tự gọi `ObjectMapper.writeValueAsBytes` ở cả hai phía rồi coi đó là chuẩn mật mã.
+For **raw-byte signing**, read bytes before parsing and **never reformat the body to compute the hash**. If you genuinely want to sign semantic JSON rather than original bytes, adopt a versioned **JSON canonicalization scheme** with its own test vectors, never calling `ObjectMapper.writeValueAsBytes` on both sides and treating it as a cryptographic standard.
 
-### 2.3 Băm toàn body khác băm từng chunk rồi ghép hash
+### 2.3 Hashing the whole body differs from hashing each chunk and concatenating
 
-Cho body gồm ba byte ASCII `abc`, được nhận thành hai chunk `a` và `bc`:
+Given an ASCII body of three bytes `abc` received in two chunks `a` and `bc`:
 
 ```text
-Cách đúng:
+Correct approach:
   digest.update("a")
   digest.update("bc")
   final = digest.digest()
   => SHA256("abc")
 
-Cách sai nếu protocol yêu cầu SHA256(rawBodyBytes):
+Wrong approaches if protocol requires SHA256(rawBodyBytes):
   SHA256("a") || SHA256("bc")
   SHA256(SHA256("a") || SHA256("bc"))
   SHA256("a") || SHA256("b") || SHA256("c")
 ```
 
-`MessageDigest.update(...)` tiêu thụ các chunk **theo đúng thứ tự byte** và duy trì trạng thái hash. Ranh giới chunk là chi tiết của quá trình nhận, **không được ảnh hưởng kết quả**. Chỉ gọi `digest()` **một lần khi EOF đã xác nhận**. Nếu muốn một giao thức **chunk-level signing**, đó là thiết kế khác, cần thứ tự chunk, index, chaining, total length và quy tắc commit riêng.
+`MessageDigest.update(...)` consumes chunks **in exact byte order** and maintains hash state. Chunk boundaries are a transport/read detail and **must not affect the outcome**. Call `digest()` **once when EOF is confirmed**. If you want a **chunk-level signing** protocol, that is a separate design requiring chunk ordering, indices, chaining, total length, and dedicated commit rules.
 
-## 3. Hai bài toán khác nhau: tính hash khi stream và giữ body cho nghiệp vụ
+## 3. Two distinct problems: hashing while streaming and preserving the body for business logic
 
-### 3.1 Có thể tính digest mà không buffer cả body
+### 3.1 Digest computation needs no full-body buffering
 
-Với hash như SHA-256, không cần giữ toàn bộ bytes trong RAM. Ở mỗi lần đọc:
+With hashes like SHA-256, you do not need to keep all bytes in RAM. On each read:
 
 ```text
 while chunk = input.read():
     enforce_byte_limit(chunk.length)
     sha256.update(chunk)
-digest = sha256.digest()    // chỉ tại EOF
+digest = sha256.digest()    // only at EOF
 ```
 
-Bộ nhớ cho `MessageDigest` và buffer có thể ở mức vài kilobyte, độc lập với tổng kích thước upload. Nhưng request chưa thể được xem là xác thực cho đến khi **chữ ký trên canonical chứa digest khớp**.
+Memory for `MessageDigest` and the read buffer stays at a few kilobytes, independent of total upload size. Yet the request cannot be treated as authenticated until **the signature over the canonical string containing that digest matches**.
 
-### 3.2 Vì sao thường cần spool dữ liệu tạm?
+### 3.2 Why is temporary spooling usually needed?
 
-Nếu filter hoặc middleware đã đọc input stream để tính digest, controller **không thể mặc định đọc lại từ HTTP input stream**. Body có thể chỉ được truyền một lần. Có ba hướng thiết kế:
+If a filter or middleware already read the input stream to compute the digest, the controller **cannot assume it can re-read from the HTTP input stream**. The body may be single-read. There are three design approaches:
 
-| Chiến lược | Khi phù hợp | Rủi ro cần xử lý |
+| Strategy | When suitable | Risks to manage |
 | --- | --- | --- |
-| **Memory buffer** có giới hạn nhỏ | JSON/body nhỏ với giới hạn chắc chắn | Heap/GC, nhân bộ nhớ khi nhiều request đồng thời, không phù hợp upload lớn. |
-| **Spool vào file/vùng lưu trữ tạm** khi streaming | Upload lớn nhưng cần xác minh HMAC **trước** nghiệp vụ | Disk quota, quyền truy cập file, cleanup, encryption, backpressure, lỗi I/O. |
-| **Staging storage cách ly** | Object upload lớn, cần lưu tạm vào hệ thống có trạng thái `UNVERIFIED` | Phải ngăn đọc/public/trigger job trước verify; xóa staging khi fail và bảo đảm tính bất biến của object. |
+| Small bounded **memory buffer** | Small JSON/bodies with strict size bounds | Heap/GC pressure, multiplied memory under concurrency; unsuitable for large uploads. |
+| **Spool to temp file/storage** while streaming | Large uploads needing HMAC verification **before** business execution | Disk quota, file permissions, cleanup, encryption, backpressure, I/O errors. |
+| **Isolated staging storage** | Large object uploads written temporarily in an `UNVERIFIED` state | Must block reads/public access/job triggers before verify; delete staging on failure and ensure object immutability. |
 
-Cách thông dụng và dễ lý giải trong bài là **vừa hash vừa ghi spool** rồi **chỉ mở spool cho nghiệp vụ sau khi HMAC, timestamp và nonce đã hợp lệ**. Downstream phải dùng chính spool đã hash, không đọc lại một body khác rồi cho rằng nó tương đương.
+The common, easy-to-reason-about pattern here is **hash while writing to a spool**, then **open the spool for business processing only after HMAC, timestamp, and nonce succeed**. Downstream must read the exact spool that was hashed, never reading another copy and assuming equivalence.
 
-### 3.3 Không được “stream thẳng vào DB” trước khi verify
+### 3.3 Never "stream straight into the DB" before verifying
 
-Một thiết kế sai:
+A flawed design:
 
 ```text
-Client -> request stream -> parse -> ghi DB/tạo chuyển tiền
+Client -> request stream -> parse -> write DB/initiate transfer
                              |
-                             +-> SHA256(body) -> verify HMAC tại EOF
+                             +-> SHA256(body) -> verify HMAC at EOF
 ```
 
-Nếu HMAC sai, hệ thống đã có side effect. Rollback chỉ có thể giúp trong các transaction hoàn toàn nằm trong phạm vi có thể rollback; không thể giả định email, queue, external HTTP call, object public, thanh toán hay CDC đều được hoàn tác.
+If HMAC fails, the system has already caused side effects. Rollback only helps for transactions strictly contained within rollbackable scopes; you cannot assume emails, queues, external HTTP calls, public objects, payments, or CDC streams can be undone.
 
-Thiết kế an toàn cho **full-body HMAC**:
+Safe design for **full-body HMAC**:
 
 ```text
-Client -> stream -> giới hạn + SHA256 + spool cách ly
+Client -> stream -> limits + SHA256 + isolated spool
                               |
-                              +-> EOF + verify HMAC + nonce reserve
+                              +-> EOF + verify HMAC + reserve nonce
                                                   |
                                                   +-> principal/authorization
                                                                   |
-                                                                  +-> dùng spool để xử lý
+                                                                  +-> consume spool for processing
 ```
 
-Không đẩy body trước vào dịch vụ phụ trợ có side effect dù dịch vụ đó “chỉ tạm xử lý” trừ khi có cơ chế staging **không thể quan sát/commit** trước xác minh, được chứng minh bằng thiết kế và test. Nếu yêu cầu xử lý từng chunk **trong lúc upload**, cần cân nhắc signed streaming/chunked protocol khác thay vì giả định HMAC cuối request bảo vệ từng chunk ngay lập tức.
+Never push an unverified body into downstream services with side effects—even "temporary processing"—unless there is a staging mechanism provably **unobservable/uncommitted** until verified, backed by design and tests. If processing chunks **during upload** is required, consider a dedicated signed streaming/chunked protocol instead of assuming a trailing full-request HMAC protects each chunk immediately.
 
-## 4. Hợp đồng BODY-STREAM-V1: cách bind digest vào HMAC
+## 4. `BODY-STREAM-V1` contract: binding the digest into HMAC
 
-Ta định nghĩa một giao thức mẫu tên `HMAC-REQUEST/BODY-STREAM-V1`. Đây là **hợp đồng giảng dạy** để minh họa streaming, không phải một chuẩn HMAC chung mặc định.
+We define a sample protocol named `HMAC-REQUEST/BODY-STREAM-V1`. This is a **pedagogical contract** illustrating streaming, not a universal default HMAC standard.
 
-### 4.1 HTTP request minh họa
+### 4.1 Illustrative HTTP request
 
 ```http
 POST /v1/uploads?kind=invoice HTTP/1.1
@@ -181,30 +181,30 @@ X-HMAC-Signature: <base64-hmac-sha256-full-tag>
 abc
 ```
 
-Trong ví dụ để dễ tự kiểm tra, **body thật là chính xác ba byte ASCII `61 62 63`** (`abc`), **không bao gồm newline** sau `c`. Dấu xuống dòng trong code block chỉ để trình bày; nếu request thật có `\n` ở cuối body, digest sẽ khác. Timestamp là dữ liệu minh họa, phải thay bằng thời điểm hiện hành khi chạy.
+In this easy-to-check example, the **actual body is the exact three ASCII bytes `61 62 63`** (`abc`), **excluding any newline** after `c`. Line breaks inside code blocks are for display only; if a real request has a trailing `\n` in the body, the digest differs. Timestamp values are illustrative data and must be replaced with the current time when running.
 
-### 4.2 Những thành phần được ký
+### 4.2 Signed components
 
-| Thành phần | Quy tắc BODY-STREAM-V1 |
+| Component | `BODY-STREAM-V1` rule |
 | --- | --- |
-| Method | `POST`, lấy ở HTTP ingress. |
-| Request target | Raw origin-form path + raw query: `/v1/uploads?kind=invoice`; không parse rồi serialize lại. |
-| Audience | Chuỗi cố định `ingest-api/prod`, đến từ metadata key/service. |
-| Content-Type | Đúng một header `Content-Type`, canonical value chính xác `application/octet-stream`. |
-| Content-Encoding | Header `Content-Encoding` phải **vắng mặt** trong phiên bản mẫu, kể cả khi khai `identity`, để tránh hai cách biểu diễn request. |
-| Key ID | Header duy nhất `X-HMAC-Key-Id`, được đưa vào canonical; metadata server quyết định secret/algorithm/version. |
-| Timestamp | `X-HMAC-Timestamp`, Unix epoch **seconds** dạng thập phân chuẩn, nằm trong HMAC. |
-| Nonce | `X-HMAC-Nonce`, 16 byte ngẫu nhiên biểu diễn thành 32 hex lowercase, nằm trong HMAC. |
-| Body bytes | Bytes được ứng dụng nhận **sau HTTP transfer framing**, chưa qua Content-Encoding/JSON transform. |
-| Body size | Tổng số byte **thực đọc** đến EOF, biểu diễn số thập phân trong canonical, không tin Content-Length làm nguồn duy nhất. |
-| Body digest | **SHA-256(rawBodyBytes)**, hex lowercase 64 ký tự, tính incremental. |
-| HMAC | HMAC-SHA256 trên toàn canonical UTF-8, full tag 32 byte. |
-| Chữ ký HTTP | Base64 chuẩn có padding, 44 ký tự; không newline và không rút ngắn tag. |
-| Phân cách canonical | Mỗi dòng bằng `LF`, **không có LF cuối**. |
+| Method | `POST`, captured at HTTP ingress. |
+| Request target | Raw origin-form path + raw query: `/v1/uploads?kind=invoice`; do not parse and re-serialize. |
+| Audience | Fixed string `ingest-api/prod`, from key/service metadata. |
+| Content-Type | Single `Content-Type` header, exact canonical value `application/octet-stream`. |
+| Content-Encoding | `Content-Encoding` header must be **absent** in the sample version, even `identity`, to avoid two request representations. |
+| Key ID | Single `X-HMAC-Key-Id` header included in canonical; server metadata determines secret/algorithm/version. |
+| Timestamp | `X-HMAC-Timestamp`, canonical decimal Unix epoch **seconds**, covered by HMAC. |
+| Nonce | `X-HMAC-Nonce`, 16 random bytes as 32 lowercase hex chars, covered by HMAC. |
+| Body bytes | Bytes received by the application **after HTTP transfer framing**, prior to `Content-Encoding`/JSON transforms. |
+| Body size | Total bytes **actually read** until EOF, decimal representation in canonical; do not trust `Content-Length` as sole source. |
+| Body digest | **SHA-256(rawBodyBytes)**, 64 lowercase hex characters, computed incrementally. |
+| HMAC | HMAC-SHA256 over full UTF-8 canonical, full 32-byte tag. |
+| HTTP signature | Standard padded Base64, 44 characters; no newlines and no tag truncation. |
+| Canonical delimiter | Each line joined by `LF`, **no trailing LF**. |
 
-**Không ký trực tiếp Content-Length hoặc từng HTTP chunk size** trong hợp đồng mẫu, vì các đặc tính framing có thể thay đổi khi đi qua proxy mà application body bytes giữ nguyên. Thay vào đó **`body-size` được server đếm** và nằm trong HMAC. Cần kiểm tra framing theo HTTP parser để chống Content-Length/Transfer-Encoding ambiguity hoặc request smuggling; việc không ký framing không có nghĩa framing không quan trọng.
+**Do not directly sign `Content-Length` or individual HTTP chunk sizes** in the sample contract, because framing attributes can change across proxies while application body bytes remain unchanged. Instead, **`body-size` is counted by the server** and placed inside HMAC. Framing must still be checked by the HTTP parser to prevent `Content-Length`/`Transfer-Encoding` ambiguity or request smuggling; omitting framing from the signature does not mean framing is unimportant.
 
-### 4.3 Canonical request chính xác 11 dòng
+### 4.3 Exact 11-line canonical request
 
 ```text
 HMAC-REQUEST/BODY-STREAM-V1
@@ -220,12 +220,12 @@ body-size:3
 body-sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 ```
 
-`ba7816bf...15ad` là **SHA-256 của đúng ba byte `abc`**. Nó **không phải MAC**; HMAC còn cần shared secret và tất cả dòng khác. Trong hợp đồng này, body size được lấy từ **counter của reader** và body hash được tính từ **cùng bytes**. Nếu client nói size bằng 3 trong header nhưng gửi thật 4 byte, server không dùng giá trị khai báo thay vì counter; MAC sẽ không khớp khi canonical khác.
+`ba7816bf...15ad` is the **SHA-256 of the exact three bytes `abc`**. It **is not the MAC**; HMAC still requires the shared secret and all other lines. In this contract, body size comes from the **reader's counter** and the body hash is computed over **the same bytes**. If a client claims size 3 in a header yet sends 4 bytes, the server does not use the declared value instead of the counter; MAC mismatches when canonical differs.
 
-Các bước:
+Steps:
 
 ```text
-rawBodyBytes       = bytes sau HTTP framing
+rawBodyBytes       = bytes after HTTP framing
 bodySize           = count(rawBodyBytes)
 bodyHash           = lowercaseHex(SHA256(rawBodyBytes))
 canonicalRequest   = joinWithLF(11_lines, noTrailingLF)
@@ -234,76 +234,76 @@ macBytes           = HMAC_SHA256(secretBytes, canonicalBytes)
 signatureHeader    = Base64StandardWithPadding(macBytes)
 ```
 
-Bên server phải **tự dựng canonical bytes**, không nhận một chuỗi canonical do client gửi rồi tin ngay. Nếu body rỗng, size là `0`, SHA-256 digest chuẩn là:
+The server must **construct canonical bytes itself**, never accepting a client-sent canonical string on trust. If the body is empty, size is `0`, and the standard SHA-256 digest is:
 
 ```text
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
-Dù body rỗng, cần kiểm tra endpoint có cho phép body rỗng không. Có digest rỗng hợp lệ **không tự cho phép** gửi thiếu dữ liệu nghiệp vụ.
+Even with an empty body, check whether the endpoint permits empty bodies. A valid empty digest **does not automatically allow** omitting required business data.
 
-## 5. Luồng xác minh an toàn khi body đang streaming
+## 5. Safe verification flow while a body is streaming
 
-Quá trình xác minh nên được chia thành **preflight có thể thực hiện sớm**, **capture đến EOF**, **kiểm tra HMAC**, **chống replay** và **quyết định nghiệp vụ**.
+The verification process should be split into **early preflight**, **capture to EOF**, **HMAC check**, **replay check**, and **business decision**.
 
 ```mermaid
 flowchart TD
-    A[Nhận request ở trust boundary] --> B[Giới hạn URI/header, reject duplicate/encoding sai]
-    B --> C[Tra key metadata / policy; kiểm tra sơ bộ timestamp]
-    C --> D[Stream body theo chunk, cap size/time/rate]
-    D --> E[Vừa SHA256.update vừa spool tạm]
-    E --> F{EOF đầy đủ, không I/O error?}
-    F -- Không --> X[Xóa staging, từ chối, không side effect]
-    F -- Có --> G[SHA256.digest + body size]
-    G --> H[Dựng canonical bytes từ request thật]
-    H --> I[Tính HMAC, decode và so full tag]
-    I --> J{MAC khớp và key còn verify?}
-    J -- Không --> X
-    J -- Có --> K[Kiểm tra timestamp tại thời điểm verify]
-    K --> L{Còn trong cửa sổ và clock tốt?}
-    L -- Không --> X
-    L -- Có --> M[Reserve nonce nguyên tử trong kho chung]
-    M --> N{Nonce mới, kho hoạt động?}
-    N -- Không --> X
-    N -- Có --> O[Tạo principal; authorization cho action/resource]
-    O --> P{Đủ quyền?}
-    P -- Không --> X
-    P -- Có --> Q[Đọc spool đã hash; xử lý idempotency/side effect]
+    A[Receive request at trust boundary] --> B[Enforce URI/header limits, reject duplicates/bad encoding]
+    B --> C[Look up key metadata / policy; preflight timestamp check]
+    C --> D[Stream body in chunks, cap size/time/rate]
+    D --> E[Update SHA256 and write temp spool simultaneously]
+    E --> F{Complete EOF, no I/O error?}
+    F -- No --> X[Delete staging, reject, no side effect]
+    F -- Yes --> G[SHA256.digest + body size]
+    G --> H[Build canonical bytes from real request]
+    H --> I[Compute HMAC, decode and compare full tag]
+    I --> J{MAC matches and key can still verify?}
+    J -- No --> X
+    J -- Yes --> K[Re-check timestamp at verify time]
+    K --> L{Within window and clock healthy?}
+    L -- No --> X
+    L -- Yes --> M[Atomically reserve nonce in shared store]
+    M --> N{Fresh nonce and store healthy?}
+    N -- No --> X
+    N -- Yes --> O[Create principal; authorize action/resource]
+    O --> P{Authorized?}
+    P -- No --> X
+    P -- Yes --> Q[Read hashed spool; execute idempotency/side effect]
 ```
 
-### 5.1 Điều gì có thể kiểm tra trước khi body kết thúc?
+### 5.1 What can be checked before the body finishes?
 
-Có thể **từ chối sớm**:
+You can **reject early** on:
 
-- Method/route không được hỗ trợ, thiếu header bắt buộc, duplicate signed headers, định dạng signature sai.
-- Key ID không tồn tại hoặc key không được phép verify theo chính sách server (trả lỗi bên ngoài không tiết lộ sự tồn tại của key).
-- `Content-Encoding` bị cấm, Content-Type không đúng hợp đồng, `Content-Length` khai báo vượt quota.
-- Timestamp **rõ ràng nằm ngoài cửa sổ** theo đồng hồ server đang đáng tin cậy.
+- Unsupported method/route, missing required headers, duplicate signed headers, malformed signature format.
+- Non-existent Key ID or key disallowed for verification per server policy (external error should not leak key existence).
+- Forbidden `Content-Encoding`, off-contract `Content-Type`, declared `Content-Length` exceeding quota.
+- Timestamp **clearly outside the window** per a trusted server clock.
 
-Nhưng giá trị trong header do client gửi **chưa được HMAC xác minh**; **không được tạo principal hay thực hiện side effect** chỉ vì đã qua những kiểm tra sớm này.
+However, client-sent header values **have not yet been HMAC-verified**; **never establish a principal or perform side effects** based merely on passing these early checks.
 
-### 5.2 Khi nào kiểm tra timestamp với upload dài?
+### 5.2 When to check timestamps on long uploads?
 
-Với request streaming, phải xác định **mốc kiểm tra thời gian**:
+For streaming requests, define **when time is evaluated**:
 
-- **Kiểm tra sơ bộ lúc nhận headers** có thể tiết kiệm tài nguyên trước upload.
-- **Kiểm tra lại tại thời điểm đã nhận đủ body và tính HMAC** giúp đảm bảo timestamp vẫn nằm trong cửa sổ chấp nhận trước khi commit.
+- **Preflight check on header arrival** saves resources before upload.
+- **Re-check once full body arrives and HMAC is computed** ensures the timestamp remains within the accepted window before commit.
 
-Nếu upload mất 15 phút nhưng policy chỉ cho request cũ 5 phút, request có thể bị từ chối ở cuối dù timestamp hợp lệ lúc bắt đầu. Không nên nới cửa sổ tùy ý cho một client; hãy **giới hạn tổng upload duration**, phân nhóm endpoint có policy phù hợp được đánh giá, hoặc thiết kế resumable/chunk-signing protocol có định nghĩa replay riêng.
+If an upload takes 15 minutes while policy only allows 5-minute-old requests, the request may be rejected at the end even though the timestamp was valid at the start. Do not widen the window arbitrarily for one client; instead **cap total upload duration**, group endpoints with risk-assessed policies, or design a resumable/chunk-signing protocol with its own replay definition.
 
-Không đơn giản thay header timestamp bằng giờ server ở EOF vì đó là **giá trị đã được client ký**. Server dùng thời gian hiện hành cho việc xác minh và vận hành, không được sửa nội dung client ký.
+Never simply overwrite the client's timestamp header with server time at EOF, because that is **a client-signed value**. The server uses current time for verification and operations, without modifying client-signed content.
 
-### 5.3 Nonce đặt sau verify, không đặt trước upload tùy tiện
+### 5.3 Reserve nonces after verification, not arbitrarily before upload
 
-Nếu cấp “quyền sử dụng nonce” từ lúc chỉ nhận headers, attacker có thể gửi hàng loạt request với signature giả, làm đầy kho nonce. Mẫu phổ biến là **verify MAC trước, reserve nonce sau**. Điều này đặt ra yêu cầu lưu spool an toàn trong thời gian chưa biết signature đúng; vì thế phải có quota và admission control để ngăn upload giả gây đầy đĩa.
+If granting "nonce reservation" as soon as headers arrive, an attacker can send floods of requests with forged signatures to fill up the nonce store. The standard pattern is **verify MAC first, reserve nonce after**. This requires safe spool storage while the signature's validity is still unknown; thus quotas and admission control are required to prevent fake uploads from filling disk.
 
-Nếu muốn reserve một nonce trước upload để chặn request cùng lúc, phải thiết kế một cơ chế **reservation/pending** riêng, gắn với key/challenge và làm rõ hành vi khi abort, retry, hết hạn; không được bỏ qua kiểm tra HMAC cuối.
+If you want to reserve a nonce pre-upload to block concurrent duplicates, design a dedicated **reservation/pending** mechanism bound to key/challenge, clarifying abort, retry, and expiration behavior; never skip final HMAC verification.
 
-## 6. Java 17+: tính body digest tăng dần và spool một lần
+## 6. Java 17+: incremental body digest and single-pass spooling
 
-Ví dụ sau dùng **JDK 17**, `InputStream` dạng blocking và một thư mục staging **do server cấu hình và kiểm soát**. Trong hệ thống production, quota tổng, directory permissions, encryption-at-rest, process isolation, deadline và cleanup khi crash cần triển khai ở hạ tầng hoặc wrapper thích hợp.
+The example below uses **JDK 17**, blocking `InputStream`, and a **server-configured and controlled** staging directory. In production systems, total quotas, directory permissions, encryption-at-rest, process isolation, deadlines, and crash cleanup must be implemented at the infrastructure or wrapper layer.
 
-### 6.1 Capture body với bounded buffer
+### 6.1 Capturing the body with bounded buffering
 
 ```java
 import java.io.IOException;
@@ -329,15 +329,15 @@ public final class BodyStreamCapture {
 
         @Override
         public void close() throws IOException {
-            // Caller phải đóng khi reject, complete hoặc hủy request.
+            // Caller must close on reject, completion, or cancellation.
             Files.deleteIfExists(file);
         }
     }
 
     /**
-     * source: HTTP application body bytes sau khi tầng HTTP bóc framing.
-     * source không bị đóng ở đây: HTTP adapter quản lý vòng đời stream.
-     * spoolDir: private directory, không nằm trong public document root.
+     * source: HTTP application body bytes after the HTTP layer strips framing.
+     * source is not closed here: HTTP adapter manages stream lifecycle.
+     * spoolDir: private directory, outside any public document root.
      */
     public static CapturedBody capture(
             InputStream source,
@@ -357,7 +357,7 @@ public final class BodyStreamCapture {
             throw new IllegalStateException("SHA-256 unavailable", ex);
         }
 
-        // createTempFile tạo file tên khó đoán mới; thư mục phải private.
+        // createTempFile picks a fresh unpredictable name; directory must be private.
         Path spoolFile =
                 Files.createTempFile(spoolDir, "hmac-body-", ".tmp");
         boolean completed = false;
@@ -369,13 +369,13 @@ public final class BodyStreamCapture {
                 byte[] buffer = new byte[BUFFER_BYTES];
                 while (true) {
                     int n = source.read(buffer);
-                    if (n == -1) break; // EOF thật từ HTTP adapter
+                    if (n == -1) break; // Genuine EOF from HTTP adapter
                     if (n == 0) {
-                        // Chặn spin nếu một InputStream bất thường trả 0.
+                        // Guard against spin if an abnormal InputStream returns 0.
                         throw new IOException("Unexpected zero-length read");
                     }
 
-                    // Tránh overflow: total luôn <= maxBodyBytes.
+                    // Avoid overflow: total always <= maxBodyBytes.
                     if (n > maxBodyBytes - total) {
                         throw new IOException("Body exceeds configured limit");
                     }
@@ -384,7 +384,7 @@ public final class BodyStreamCapture {
                     sha256.update(buffer, 0, n);
                     total += n;
                 }
-            } // Phải close/flush spool thành công mới trả kết quả.
+            } // Spool close/flush must succeed before returning.
 
             String digestHex =
                     HexFormat.of().formatHex(sha256.digest());
@@ -392,8 +392,8 @@ public final class BodyStreamCapture {
             return new CapturedBody(spoolFile, total, digestHex);
         } finally {
             if (!completed) {
-                // Request sai size, disconnect, lỗi disk hoặc close:
-                // tuyệt đối không để bản staging không được xác thực tồn tại.
+                // Bad size, disconnect, disk error, or close:
+                // never leave an unverified staging file behind.
                 Files.deleteIfExists(spoolFile);
             }
         }
@@ -401,17 +401,17 @@ public final class BodyStreamCapture {
 }
 ```
 
-**Giải thích kỹ thuật:**
+**Technical explanation:**
 
-1. `MessageDigest.update(buffer, 0, n)` nhận đúng **`n` byte đã được ghi spool**, theo đúng thứ tự xuất hiện; digest cuối không phụ thuộc cách network chia chunk.
-2. `total` được tăng sau khi qua kiểm tra `maxBodyBytes`; cách tính `n > maxBodyBytes - total` tránh tràn số khi cộng tổng quá lớn.
-3. `Files.createTempFile` tạo tên file mới, hạn chế nguy cơ đè file cũ. **Chưa đủ để bảo mật** nếu `spoolDir` public, world-writable hoặc file quyền đọc quá rộng; phải cấu hình private directory, quota và permissions thích hợp.
-4. `captured.close()` là bước dọn staging; caller nên dùng `try-with-resources` để xóa file khi signature/replay/authorization sai hay khi nghiệp vụ hoàn tất.
-5. Khi crash/power loss, `finally` không chạy. Cần cơ chế quét file stale theo thời gian tuổi và trạng thái request, không xóa file đang được một request hợp lệ xử lý.
-6. Khi body vượt quota, HTTP adapter/gateway cần **abort/close hoặc xử lý an toàn phần còn lại** theo HTTP server implementation; không cố đọc vô hạn để “drain” attacker. Mã ví dụ ném `IOException`; API production cần ánh xạ riêng thành `413 Payload Too Large` và cleanup/connection policy đúng.
-7. `InputStream` là **blocking**: ví dụ này không nên chạy trực tiếp trên event-loop của Netty/WebFlux. Với reactive pipeline, cần cập nhật digest từng `DataBuffer`, spool theo cơ chế backpressure và giải phóng buffer đúng lifecycle, không `collectList()` toàn bộ upload.
+1. `MessageDigest.update(buffer, 0, n)` receives the exact **`n` bytes written to spool**, in exact order of appearance; the final digest is independent of how the network split chunks.
+2. `total` increments after passing the `maxBodyBytes` check; checking `n > maxBodyBytes - total` prevents integer overflow on large sums.
+3. `Files.createTempFile` creates a fresh filename, curbing overwrite risks. **Insufficient for security on its own** if `spoolDir` is public, world-writable, or file read permissions are too broad; configure private directories, quotas, and proper permissions.
+4. `captured.close()` handles staging cleanup; callers should use `try-with-resources` to delete the file when signature/replay/authorization fails or business processing finishes.
+5. On crash/power loss, `finally` does not run. You need a stale-file sweeper based on age and request state, without deleting files currently processed by active valid requests.
+6. When the body exceeds quota, the HTTP adapter/gateway must **abort/close or safely handle the remainder** per HTTP server implementation; never try to read infinitely to "drain" an attacker. The sample throws `IOException`; production APIs must map this to `413 Payload Too Large` with proper cleanup/connection policy.
+7. `InputStream` is **blocking**: do not run this example directly on a Netty/WebFlux event loop. For reactive pipelines, update the digest per `DataBuffer`, spool with backpressure, and release buffers properly across their lifecycle rather than calling `collectList()` on the whole upload.
 
-### 6.2 Một body có thể chia thành bao nhiêu chunk cũng cho cùng digest
+### 6.2 Regardless of how a body is split into chunks, it yields the same digest
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -437,9 +437,9 @@ if (!expected.equals(whole) || !whole.equals(split)) {
 }
 ```
 
-Đây là **known vector SHA-256 của `abc`**. Test này chỉ xác minh tính bất biến theo ranh giới chunk của **body digest**, chưa kiểm tra HMAC hay canonical URI/headers.
+This is the **known SHA-256 vector for `abc`**. This test verifies only chunk-boundary invariance of the **body digest**, not HMAC or canonical URI/headers.
 
-### 6.3 Body rỗng vẫn cần được hash
+### 6.3 Empty bodies still need to be hashed
 
 ```java
 byte[] noBody = new byte[0];
@@ -453,13 +453,13 @@ if (!emptyDigest.equals(
 }
 ```
 
-Một số request không có body và một số request có body rỗng có thể cùng 0 byte, cho digest giống nhau. Nếu endpoint cần phân biệt “body không hiện diện” với “zero-length body”, phải định nghĩa rõ chính sách ở tầng HTTP/route, thay vì coi SHA-256 của mảng rỗng là bằng chứng request có payload hợp lệ.
+Requests without a body and requests with an empty body may both have 0 bytes and yield the same digest. If an endpoint needs to distinguish "body absent" from "zero-length body," define explicit policy at the HTTP/route layer rather than treating the SHA-256 of an empty array as proof that the request carried a valid payload.
 
-## 7. Java 17+: đưa body digest + size vào canonical request và xác minh HMAC
+## 7. Java 17+: placing body digest + size into the canonical request and verifying HMAC
 
-Phần này xử lý **metadata đã được capture** thay vì đọc lại body để tính hash. Hợp đồng `BODY-STREAM-V1` tạo đúng **11 dòng**, trong đó `body-size` và `body-sha256` đến từ `CapturedBody` do server tự tính.
+This section processes **already-captured metadata** rather than re-reading the body to hash it. The `BODY-STREAM-V1` contract produces exactly **11 lines**, where `body-size` and `body-sha256` come from the server-computed `CapturedBody`.
 
-### 7.1 Canonical builder và HMAC verifier
+### 7.1 Canonical builder and HMAC verifier
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -536,7 +536,7 @@ public final class BodyStreamHmacV1 {
         if (received.length != 32
                 || !Base64.getEncoder().encodeToString(received)
                     .equals(signatureText)) {
-            // Full HMAC-SHA256: đúng 32 bytes, Base64 chuẩn có padding.
+            // Full HMAC-SHA256: exact 32 bytes, standard padded Base64.
             return false;
         }
 
@@ -553,18 +553,18 @@ public final class BodyStreamHmacV1 {
 }
 ```
 
-**Quan trọng:**
+**Important:**
 
-- `SecretKey` phải được tìm từ **server-side key metadata** (secret manager/HSM hoặc provider phù hợp), không từ client. Metadata còn ràng buộc `keyId → algorithm HmacSHA256, canonicalVersion BODY-STREAM-V1, audience ingest-api/prod, trạng thái verify, principal`.
-- `canonicalBytes` chỉ kiểm tra **một số cấu trúc chuỗi**. HTTP adapter phải kiểm tra header trùng, raw URI đúng origin-form, percent-encoding và query semantics, body encoding và limits. Nếu key/version sai, phải từ chối theo policy; **không thử nhiều canonical format/algorithm**.
-- `verifyFullBase64` so HMAC **sau khi strict decode** Base64 chuẩn. `MessageDigest.isEqual` phù hợp hơn vòng lặp thoát ngay khi gặp byte khác nhau. Không cần và không được gửi secret cho server trong request.
-- `Content-Type` được đưa vào canonical vì nó ảnh hưởng cách downstream hiểu bytes. Nếu endpoint có signed `Content-Disposition`, `Content-Encoding` hoặc `Idempotency-Key`, chúng phải được định nghĩa trong **phiên bản hợp đồng tương ứng**, không tự bỏ qua khi có ý nghĩa bảo mật.
+- `SecretKey` must be retrieved from **server-side key metadata** (secret manager/HSM or appropriate provider), never from the client. Metadata also binds `keyId → algorithm HmacSHA256, canonicalVersion BODY-STREAM-V1, audience ingest-api/prod, verification status, principal`.
+- `canonicalBytes` checks only **basic string syntax**. The HTTP adapter must enforce duplicate-header rejection, valid origin-form raw URI, percent-encoding and query semantics, body encoding, and limits. If key/version mismatches, reject per policy; **never try multiple canonical formats/algorithms**.
+- `verifyFullBase64` compares HMAC **after strict decoding** of standard Base64. `MessageDigest.isEqual` is better than an early-exit loop. Never send the secret to the server inside the request.
+- `Content-Type` is included in canonical because it affects how downstream interprets bytes. If an endpoint signs `Content-Disposition`, `Content-Encoding`, or `Idempotency-Key`, define them in the **corresponding contract version** rather than silently ignoring security-relevant headers.
 
-### 7.2 HTTP authentication pipeline với spool
+### 7.2 HTTP authentication pipeline with spooling
 
 ```java
-// Pseudocode: RawRequest, KeyMetadata, services là abstraction
-// của hệ thống, không phải API có sẵn của JDK.
+// Pseudocode: RawRequest, KeyMetadata, and services are system abstractions,
+// not built-in JDK APIs.
 RawRequest request = adapter.readValidatedHeadersAndTarget(httpRequest);
 
 if (request.hasDuplicateSecurityHeaders()
@@ -582,15 +582,15 @@ if (key == null || !key.canVerify(preflightNow)) {
     return;
 }
 
-// Preflight timestamp chỉ dùng từ chối sớm, KHÔNG tạo principal.
+// Preflight timestamp is for early rejection only; DO NOT establish principal.
 if (!timestampPolicy.passesPreflight(
         request.timestamp(), preflightNow)) {
     rejectUnauthenticated();
     return;
 }
 
-// spoolDirectory thuộc vùng an toàn, không public.
-// maxBytes + upload deadline + quota đồng thời do hạ tầng kiểm soát.
+// spoolDirectory resides in a secure, non-public area.
+// maxBytes + upload deadline + concurrency quota controlled by infrastructure.
 try (BodyStreamCapture.CapturedBody body =
         BodyStreamCapture.capture(
                 request.bodyStream(), spoolDirectory, maxBytes)) {
@@ -606,7 +606,7 @@ try (BodyStreamCapture.CapturedBody body =
         return;
     }
 
-    // EOF đã xảy ra; đánh giá lại timestamp/key validity ở thời điểm verify.
+    // EOF has arrived; re-evaluate timestamp/key validity at verify time.
     Instant verifiedAt = clock.instant();
     if (!clockHealth.isHealthy()
             || !keyStore.stillAllowed(key.id(), verifiedAt)
@@ -615,7 +615,7 @@ try (BodyStreamCapture.CapturedBody body =
         return;
     }
 
-    // Atomic nonce reserve, kho dùng chung mọi replica; lỗi => fail-closed.
+    // Atomic nonce reserve across shared replica store; error => fail-closed.
     if (!nonceStore.reserve(key.id(), request.nonce(), nonceTtlSeconds)) {
         rejectReplay();
         return;
@@ -628,74 +628,74 @@ try (BodyStreamCapture.CapturedBody body =
         return;
     }
 
-    // Đọc đúng file đã hash; chưa dùng body ở trước bước này.
+    // Read exact hashed file; body was never consumed prior to this step.
     try (InputStream verifiedBody = Files.newInputStream(body.file())) {
         ingestService.ingestVerified(
                 principal, verifiedBody, body.size());
     }
-}  // Tự xóa file staging kể cả khi reject/exception.
+}  // Deletes staging file automatically even on reject/exception.
 ```
 
-Các thành phần ngoài JDK trong đoạn pseudocode chỉ minh họa cách phối hợp. Trong production, cần phân biệt **nonce trùng** với **lỗi kết nối kho nonce** (fail-closed, ví dụ 503), ánh xạ **body vượt quota** thành 413, kiểm tra **upload timeout/đứt mạng**, và quản lý transaction/idempotency phù hợp. Phương thức `ingestVerified` ở đây **không nhận Idempotency-Key từ client** vì BODY-STREAM-V1 chưa ký header này. Nếu `Idempotency-Key` ảnh hưởng hành vi, đưa nó vào **hợp đồng ký phiên bản mới** hoặc không cho header đó ở BODY-STREAM-V1 mẫu; không đọc một header chưa ký để quyết định hiệu ứng bảo mật.
+Non-JDK components in the pseudocode illustrate coordination only. Production must distinguish **duplicate nonces** from **nonce-store connection errors** (fail-closed, e.g., 503), map **quota-exceeded bodies** to 413, enforce **upload timeouts/disconnects**, and handle transactions/idempotency appropriately. Here `ingestVerified` **does not accept `Idempotency-Key` from the client** because `BODY-STREAM-V1` does not sign that header. If `Idempotency-Key` affects behavior, add it to a **new signed contract version** or disallow that header in sample `BODY-STREAM-V1`; never read an unsigned header to govern security-sensitive effects.
 
-### 7.3 Bất biến byte giữa hash và xử lý là yêu cầu bảo mật
+### 7.3 Byte immutability between hashing and processing is a security requirement
 
-Spool file là vật lưu byte tạm **chưa xác thực**. Dù digest và HMAC đã khớp, nếu một actor khác có thể sửa file sau xác minh rồi trước khi downstream đọc, đó là lỗi **TOCTOU** (time-of-check to time-of-use). Do đó:
+A spool file stores **unauthenticated** temporary bytes. Even after digest and HMAC match, if another actor can alter the file after verification and before downstream reads it, that is a **TOCTOU** (time-of-check to time-of-use) vulnerability. Therefore:
 
-- File staging phải nằm trong thư mục riêng không cho client/process khác ghi; không expose URL/path file cho người ngoài.
-- Chỉ cung cấp handle đã kiểm soát hoặc snapshot bất biến cho downstream; hạn chế quyền sửa sau capture.
-- Nếu chuyển thành object storage, gắn object/version/ETag bất biến và bảo đảm backend đọc **đúng object version đã xác minh**; không chỉ đọc lại object key có thể bị overwrite.
-- Nếu phải copy hoặc move file sang hệ thống khác, bảo đảm quá trình chuyển không bị thay byte hoặc xác minh lại digest tại điểm commit theo chính sách.
-- Xóa tệp tạm sau khi hoàn tất, thất bại hoặc hết hạn; không dùng spool làm nguồn lưu vĩnh viễn cho dữ liệu chưa xác thực.
+- Staging files must reside in a private directory unwritable by clients/other processes; never expose file URLs/paths externally.
+- Provide only controlled handles or immutable snapshots downstream; restrict write permissions after capture.
+- If transferring to object storage, bind an immutable object/version/ETag and ensure the backend reads **the exact verified object version**, not an object key that might be overwritten.
+- If copying or moving files between systems, ensure transport cannot alter bytes or re-verify the digest at commit per policy.
+- Delete temp files upon completion, failure, or expiration; never use a spool as permanent storage for unverified data.
 
-## 8. Tài nguyên và khả năng chống DoS khi streaming
+## 8. Resources and DoS resistance during streaming
 
-Streaming giảm **peak memory**, nhưng có thể làm tăng áp lực **disk/network/socket/concurrency**. Kẻ không biết secret vẫn có thể mở nhiều kết nối, gửi body lớn chậm, buộc server hash và spool trước khi cuối cùng bị từ chối do MAC sai.
+Streaming reduces **peak memory**, yet can increase **disk/network/socket/concurrency** pressure. An attacker without the secret can still open many connections, send large bodies slowly, and force the server to hash and spool before finally rejecting on an invalid MAC.
 
-### 8.1 Những giới hạn phải được kiểm soát
+### 8.1 Limits that must be controlled
 
-| Kiểm soát | Mục đích | Ghi chú |
+| Control | Purpose | Notes |
 | --- | --- | --- |
-| **Max body bytes** | Chặn upload quá lớn | Đếm byte thực đọc; Content-Length chỉ hỗ trợ reject sớm, không thay stream counter. |
-| **Max concurrent uploads** | Chặn quá nhiều spool cùng lúc | Semaphore/admission control theo instance, tenant/key và giới hạn hạ tầng. |
-| **Total spool quota** | Ngăn đầy disk hoặc chiếm hết vùng tạm | Quota theo request/client và toàn service; dự phòng cleanup khi crash. |
-| **Upload deadline** | Chặn body chảy quá lâu | Deadline tổng, read idle timeout và chính sách terminate connection. |
-| **Minimum useful transfer rate** | Giảm tác động slowloris | Cân nhắc mạng yếu hợp lệ, không nhất thiết áp một ngưỡng cứng cho mọi client. |
-| **Buffer size** | Giới hạn bộ nhớ khi hash/read | 8–64 KiB thường là điểm khởi đầu để benchmark; không cần buffer bằng body size. |
-| **Backpressure** | Tránh producer nhanh hơn disk/consumer | Với reactive stream, chỉ request thêm chunk khi downstream đủ khả năng lưu. |
-| **CPU/hash quota** | Giảm chi phí tính hash vô ích | Rate limit, admission theo authenticated key khi có thể; không coi keyId chưa verify là danh tính đáng tin. |
-| **Staging cleanup** | Tránh file treo sau abort/crash | Dọn theo tuổi + trạng thái an toàn, không xóa upload còn hoạt động. |
-| **Disk error handling** | Tránh partial body bị coi là hoàn chỉnh | Fail-closed, xóa staging, metric; không tự dùng digest tính dở. |
+| **Max body bytes** | Block oversized uploads | Count actually read bytes; `Content-Length` only helps reject early, never replacing stream counters. |
+| **Max concurrent uploads** | Block excessive simultaneous spools | Semaphores/admission control per instance, tenant/key, and infrastructure cap. |
+| **Total spool quota** | Prevent filling disk or staging area | Per-request/client and service-wide quotas; crash cleanup contingency. |
+| **Upload deadline** | Block overly slow body trickling | Total deadline, read idle timeout, and connection termination policy. |
+| **Minimum useful transfer rate** | Mitigate slowloris | Account for legitimate weak networks; avoid overly rigid thresholds for all clients. |
+| **Buffer size** | Bound hashing/reading memory | 8–64 KiB is a common benchmark starting point; buffer need not equal body size. |
+| **Backpressure** | Prevent producer outpacing disk/consumer | In reactive streams, request more chunks only when downstream can persist them. |
+| **CPU/hash quota** | Reduce wasted hashing cost | Rate limits, admission per authenticated key where feasible; do not treat unverified `keyId` as trusted identity. |
+| **Staging cleanup** | Prevent orphaned files after abort/crash | Sweep by age + safe state, never deleting active uploads. |
+| **Disk error handling** | Prevent partial bodies from seeming complete | Fail-closed, delete staging, emit metrics; never use an incomplete digest. |
 
-Giới hạn memory của hashing không đồng nghĩa **constant overall resource**: nếu nhiều request đồng thời mỗi request spool 100 MiB, đĩa vẫn có thể bị tiêu thụ nhanh. Thiết kế cân bằng mạng, CPU, đĩa và số kết nối; theo dõi số byte đang staging, tốc độ flush, lỗi I/O và queue depth.
+Bounded hashing memory does not mean **constant overall resource usage**: if many concurrent requests each spool 100 MiB, disk can still fill rapidly. Balance network, CPU, disk, and connection concurrency; monitor active staging bytes, flush rates, I/O errors, and queue depth.
 
-### 8.2 EOF, Content-Length và incomplete body
+### 8.2 EOF, `Content-Length`, and incomplete bodies
 
-Một body được coi là hoàn chỉnh khi HTTP adapter xác nhận **kết thúc stream hợp lệ theo framing**. Nếu kết nối bị reset giữa chừng hoặc có `Content-Length` không đủ byte, không được lấy `-1` giả và xem phần đã nhận là body hoàn chỉnh. Hợp đồng framing không khớp phải được HTTP server phát hiện; bộ capture chỉ dùng kết quả **đã xác nhận hợp lệ** từ adapter.
+A body is complete only when the HTTP adapter confirms a **valid stream end per framing**. If a connection resets mid-stream or `Content-Length` has insufficient bytes, never treat a synthetic `-1` as a complete body. Framing mismatches must be caught by the HTTP server; the capture layer must rely only on **validated completion** from the adapter.
 
-Nếu HTTP server có thể trả `EOF` cho một request bị cắt mà không báo framing error, việc tính digest trên phần bị cắt có thể tạo tình huống ngữ nghĩa khác với request client dự định. Vì vậy nên đảm bảo **HTTP parser/frame validation trước và trong streaming**, không chỉ dựa vào `InputStream` ở mức ứng dụng.
+If an HTTP server could return `EOF` on a truncated request without reporting a framing error, computing a digest over the truncated portion could diverge semantically from the client's intended request. Ensure **HTTP parser/frame validation runs before and during streaming**, rather than relying solely on application-level `InputStream`.
 
 ### 8.3 Reactive streaming / WebFlux / Netty
 
-Với reactive API:
+With reactive APIs:
 
 ```text
 publisher<DataBuffer>
-  -> giới hạn byte + deadline + backpressure
-  -> cập nhật MessageDigest (đúng thứ tự)
-  -> spool/capture durable
+  -> byte limit + deadline + backpressure
+  -> update MessageDigest (in strict order)
+  -> durable spool/capture
   -> onComplete: finalize digest -> verify HMAC -> authorization
-  -> replay verified data cho nghiệp vụ
+  -> replay verified data to business logic
   -> onError/onCancel: cleanup, fail-closed
 ```
 
-Không viết `collectList()` mọi `DataBuffer` rồi ghép thành một `byte[]` nếu mục tiêu là streaming bộ nhớ giới hạn. Một `DataBuffer` có thể được pooling; không giữ reference qua xử lý bất đồng bộ mà không tuân thủ retain/release. Khi nguồn và spool dùng thread khác nhau, phải bảo đảm **thứ tự byte** và **không gọi `MessageDigest.update` đồng thời từ nhiều thread**. Nếu fan-out chunk để xử lý song song, cần serialize pipeline hash hoặc dùng thuật toán/chunk-signing protocol được thiết kế riêng.
+Do not call `collectList()` on all `DataBuffer`s to merge them into one `byte[]` when bounded-memory streaming is the goal. `DataBuffer` instances may be pooled; never retain references across async boundaries without adhering to retain/release rules. When source and spool run on different threads, preserve **byte ordering** and **never invoke `MessageDigest.update` concurrently across threads**. If fanning chunks out for parallel work, serialize the hash pipeline or adopt a dedicated chunk-signing protocol.
 
-## 9. Proxy/gateway, compression và các kiểu body đặc biệt
+## 9. Proxies/gateways, compression, and special body types
 
-### 9.1 HTTP/1.1 chunked và HTTP/2 DATA frames
+### 9.1 HTTP/1.1 chunked and HTTP/2 DATA frames
 
-Client có thể gửi cùng bytes `abc` theo nhiều cách:
+A client can transmit the same `abc` bytes in multiple ways:
 
 ```text
 HTTP/1.1 Content-Length: 3       -> application bytes: 61 62 63
@@ -704,189 +704,188 @@ HTTP/1.1 Transfer-Encoding: chunked
 HTTP/2 DATA frames "a" + "bc"     -> application bytes: 61 62 63
 ```
 
-Nếu hợp đồng ký **application body bytes sau framing**, cả ba cho **SHA256("abc") giống nhau**. Server không được hash cả dòng chunk-size hay header framing nếu hợp đồng không ký chúng. Tuy nhiên proxy HTTP phải chống framing ambiguity, nhất là khi `Content-Length` và `Transfer-Encoding` mâu thuẫn; không bỏ qua HTTP request smuggling chỉ vì HMAC đã được triển khai.
+If the contract signs **application body bytes after framing**, all three yield the **same `SHA256("abc")`**. The server must not hash chunk-size lines or framing headers if the contract does not sign them. Still, HTTP proxies must guard against framing ambiguity, especially conflicting `Content-Length` and `Transfer-Encoding`; never ignore HTTP request smuggling just because HMAC is deployed.
 
-### 9.2 Content-Encoding gzip và decompression bomb
+### 9.2 `Content-Encoding: gzip` and decompression bombs
 
-Với gzip, người gửi có thể tạo **nhiều gzip byte streams khác nhau** cùng giải nén thành một JSON. Nếu client hash gzip bytes nhưng gateway giải nén trước khi verifier, HMAC sai. Nếu client hash uncompressed JSON mà backend hash gzip bytes, HMAC cũng sai.
+With gzip, a sender can produce **multiple distinct gzip byte streams** that decompress to the same JSON. If the client hashes gzip bytes while the gateway decompresses before the verifier, HMAC fails. If the client hashes uncompressed JSON while the backend hashes gzip bytes, HMAC also fails.
 
-Một hệ thống hỗ trợ gzip phải định nghĩa:
+A system supporting gzip must specify:
 
-- Giá trị `Content-Encoding` được ký hoặc ràng buộc ra sao.
-- Digest áp dụng lên **compressed representation** hay **uncompressed representation**.
-- Ai giải nén, tại điểm nào, có kiểm tra checksum/stream corruption không.
-- Giới hạn cho **compressed bytes, decompressed bytes và tỷ lệ nén** để tránh decompression bomb.
-- Downstream sẽ dùng đúng dữ liệu đã được xác minh theo hợp đồng hay có bước biến đổi được kiểm soát.
+- How `Content-Encoding` is signed or bound.
+- Whether the digest applies to the **compressed representation** or **uncompressed representation**.
+- Who decompresses, at which point, and whether checksum/stream corruption is checked.
+- Limits on **compressed bytes, decompressed bytes, and compression ratio** to prevent decompression bombs.
+- Whether downstream consumes exact contract-verified data or undergoes a controlled transform.
 
-**BODY-STREAM-V1 cấm Content-Encoding** để tránh thêm ngữ nghĩa này. Đừng âm thầm bật gzip trong gateway rồi nghĩ SHA-256 tự hiểu body sau biến đổi.
+**`BODY-STREAM-V1` forbids `Content-Encoding`** to avoid this added semantics. Never silently enable gzip in a gateway assuming SHA-256 automatically understands post-transform bodies.
 
-### 9.3 Multipart/form-data
+### 9.3 `multipart/form-data`
 
-Multipart body chứa **boundary, per-part headers và nội dung từng part**. Nếu ký raw body, boundary ngẫu nhiên và `CRLF` trong multipart đều góp phần vào digest. Cùng file upload nhưng boundary khác sẽ có SHA-256 raw body khác; đó là điều bình thường.
+A multipart body includes **boundaries, per-part headers, and part contents**. When signing raw bodies, random boundaries and `CRLF` inside multipart contribute to the digest. Uploading the same file with a different boundary produces a different raw-body SHA-256; that is expected.
 
-Nếu muốn ký từng part theo semantic (ví dụ file SHA-256 + metadata fields), phải tạo protocol mới quy định thứ tự part, duplicate fields, filename encoding, header normalization, multipart boundaries và data integrity. Không parse multipart rồi tự serialize lại mà mong HMAC raw-body vẫn khớp.
+To sign parts semantically (e.g., file SHA-256 + metadata fields), create a new protocol specifying part order, duplicate fields, filename encoding, header normalization, multipart boundaries, and data integrity. Never parse multipart and re-serialize it while expecting raw-body HMAC to match.
 
-### 9.4 JSON, XML, newline và charset
+### 9.4 JSON, XML, newlines, and charsets
 
-- **JSON:** thay whitespace/thứ tự field/escaping làm đổi raw body bytes. Hãy hash trước parse.
-- **XML:** namespace, encoding, canonical XML cần protocol riêng nếu ký semantic.
-- **Text:** newline `LF`/`CRLF` và BOM UTF-8 là bytes thật; không tự normalize.
-- **Charset:** `Content-Type` ảnh hưởng cách diễn giải data; ký header hoặc ràng buộc parser theo policy.
-- **Payload rỗng:** SHA-256 của zero bytes là digest cố định; phải áp dụng rule endpoint về việc cho body rỗng.
+- **JSON:** changing whitespace/field order/escapes alters raw body bytes. Hash before parsing.
+- **XML:** namespaces, encodings, and canonical XML require a dedicated protocol if signing semantically.
+- **Text:** `LF`/`CRLF` newlines and UTF-8 BOM are real bytes; never auto-normalize.
+- **Charset:** `Content-Type` affects data interpretation; sign the header or lock the parser per policy.
+- **Empty payload:** SHA-256 of zero bytes is a fixed digest; enforce endpoint rules on whether empty bodies are allowed.
 
-### 9.5 Gateway verify rồi forward body
+### 9.5 Gateway verifies then forwards body
 
-Nếu gateway là nơi xác minh HMAC và có nhiệm vụ stream vào backend:
+If the gateway verifies HMAC and streams into the backend:
 
-- Gateway phải **capture đủ body và verify trước khi cho backend tiêu thụ như dữ liệu tin cậy**, hoặc dùng staging không thể commit/public trước verify.
-- Gateway xóa header identity do Internet tự gửi, tạo authenticated principal context và bảo vệ kết nối nội bộ (ví dụ mTLS).
-- Backend vẫn **authorization** theo action/tenant/resource thực tế, không chỉ tin `X-Verified-Client` bất kỳ.
-- Nếu gateway đã xác minh body bytes A nhưng backend lại nhận body bytes B sau transform, phải có quy tắc rõ ràng chứng minh nội dung mà backend thực thi tương đương hoặc được xác thực lại. Không dùng lời khẳng định “gateway verified” để bỏ qua bất nhất dữ liệu.
+- The gateway must **capture the full body and verify before letting the backend consume it as trusted data**, or use staging unable to commit/publish prior to verification.
+- The gateway strips Internet-sent identity headers, sets an authenticated principal context, and protects the internal link (e.g., mTLS).
+- The backend still enforces **authorization** on actual action/tenant/resource, never blindly trusting an arbitrary `X-Verified-Client` header.
+- If the gateway verified body bytes A while the backend receives body bytes B after transformation, explicit rules must guarantee backend-executed content is equivalent or re-verified. Never let a "gateway verified" claim mask data inconsistencies.
 
-## 10. Timestamp, nonce, key rotation và authorization trong luồng streaming
+## 10. Timestamp, nonce, key rotation, and authorization in streaming flows
 
-### 10.1 Streaming không tự chống replay
+### 10.1 Streaming does not prevent replay on its own
 
-Một upload `abc` với digest đúng và HMAC hợp lệ vẫn có thể được gửi lại nguyên vẹn. Client cần ký timestamp và nonce; server cần kiểm tra thời gian bằng clock đáng tin và **reserve nonce nguyên tử sau MAC**:
+An `abc` upload with a valid digest and valid HMAC can still be replayed verbatim. The client must sign timestamp and nonce; the server must check time using a trusted clock and **atomically reserve the nonce after MAC**:
 
 ```redis
 SET hmac:nonce:partner-17:v5:9fc41749ac56ccfd4589b032779f6aee 1 NX EX 630
 ```
 
-`NX` bảo đảm nonce mới trong kho dùng chung, `EX` gắn TTL cùng thao tác. Nếu policy timestamp đối xứng ±300 giây, lifetime timestamp tối đa từ lần chấp nhận sớm nhất đến hết hiệu lực có thể đến **600 giây**; `630` chỉ là ví dụ có dự phòng, phải tính thêm clock skew/độ trễ thực tế. Nếu nonce store lỗi, **fail-closed**; không cho qua upload HMAC đúng chỉ vì “đang không kết nối Redis”.
+`NX` guarantees a fresh nonce in shared storage, and `EX` attaches TTL atomically. With a symmetric ±300-second timestamp policy, maximum timestamp lifetime from earliest acceptance to expiration can reach **600 seconds**; `630` is merely an illustrative buffered value, and real clock skew/latency must be factored in. If the nonce store fails, **fail closed**; never let an HMAC-valid upload through just because "Redis is unreachable."
 
-Với upload dài, kiểm tra lại timestamp ở **thời điểm hoàn tất body/verify** như policy đã công bố. Nonce TTL được chọn dựa trên cửa sổ chấp nhận và giả định đồng hồ, không dựa vào `Content-Length` hay thời gian stream vừa trôi qua một cách tùy tiện.
+For long uploads, re-check timestamp at **body completion/verify time** per published policy. Choose nonce TTL based on acceptance windows and clock assumptions, not arbitrarily from `Content-Length` or elapsed stream duration.
 
-### 10.2 Key rotation giữa lúc upload
+### 10.2 Key rotation mid-upload
 
-Nếu key bị **revoke trong lúc body đang upload**, server không được giữ quyền verify chỉ vì key hợp lệ khi headers mới đến. Sau EOF, phải kiểm tra lại trạng thái key tại thời điểm xác minh trước khi accept. Khi xoay từ `partner-17:v5` sang `v6`, metadata mỗi key cần ràng buộc **secret, HMAC algorithm, canonical version, audience, principal và trạng thái verify**.
+If a key is **revoked while the body is uploading**, the server must not retain verification rights merely because the key was active when headers arrived. After EOF, re-check key status at verification time before accepting. When rotating from `partner-17:v5` to `v6`, each key's metadata must bind **secret, HMAC algorithm, canonical version, audience, principal, and verification state**.
 
-Không thử một loạt key cũ/algorithm/canonical format khi HMAC thất bại. `keyId` chỉ dùng tra **record được phép**, không phải thông tin client được tự quyết định thuật toán. Secret production nên được sinh ngẫu nhiên đủ entropy, bảo vệ bằng secret manager/KMS/HSM; không đọc từ body hoặc URL.
+Never brute-force old keys/algorithms/canonical formats when HMAC fails. `keyId` only looks up an **authorized record**, not a client-chosen algorithm selector. Production secrets should be randomly generated with sufficient entropy and protected in a secret manager/KMS/HSM; never read from body or URL.
 
-### 10.3 Authentication không đồng nghĩa authorization
+### 10.3 Authentication does not equal authorization
 
-Client `partner-17` biết secret của chính mình có thể tạo **HMAC hợp lệ** cho một upload mới tới tenant khác. Hệ thống phải phân biệt:
+Client `partner-17` knowing its own secret can produce a **valid HMAC** for a new upload targeting another tenant. The system must separate:
 
-- **Authentication:** HMAC đúng, key active, canonical method/URI/header/body đúng, timestamp trong cửa sổ, nonce mới.
-- **Authorization:** principal `partner-17` có quyền upload loại tài liệu này vào **tenant và resource cụ thể** không? Có vượt quota, trạng thái tài khoản, policy dữ liệu không?
-- **Business idempotency:** nếu client retry một ý định upload với nonce mới, có thể tạo hai object; cần idempotency key theo principal/operation/payload và quy tắc commit phù hợp.
+- **Authentication:** valid HMAC, active key, valid canonical method/URI/headers/body, timestamp within window, fresh nonce.
+- **Authorization:** is principal `partner-17` permitted to upload this document type to the **specific tenant and resource**? Are quotas, account status, and data policies satisfied?
+- **Business idempotency:** if the client retries an upload intent with a new nonce, two objects could be created; an idempotency key per principal/operation/payload and proper commit rules are needed.
 
-Trong BODY-STREAM-V1 mẫu, nếu muốn dùng `Idempotency-Key` để thay đổi kết quả nghiệp vụ, phải đưa header đó vào **hợp đồng ký hoặc ràng buộc server-side một cách tương đương**, không lấy giá trị header chưa được ký để cho phép bỏ qua kiểm tra hay trả về dữ liệu của request khác.
+In sample `BODY-STREAM-V1`, if `Idempotency-Key` should alter business outcomes, include that header in a **signed contract or equivalent server-side binding**; never let an unsigned header bypass checks or return another request's result.
 
-## 11. Ma trận kiểm thử body streaming
+## 11. Body streaming test matrix
 
-Kiểm thử ba lớp: **hash theo chunk**, **canonical/HMAC bytes**, và **integration qua proxy/gateway → verifier → spool → authorization → downstream**. Dùng test secret không nhạy cảm, clock cố định, giả lập I/O errors và một kho nonce có hành vi nguyên tử.
+Test across three layers: **chunked hashing**, **canonical/HMAC bytes**, and **integration through proxy/gateway → verifier → spool → authorization → downstream**. Use non-sensitive test secrets, fixed clocks, simulated I/O errors, and an atomic nonce store.
 
-| Case | Tình huống | Kỳ vọng |
+| Case | Scenario | Expectation |
 | --- | --- | --- |
-| B01 | Body chính xác `abc` với một lần `update`. | SHA-256 là `ba7816bf...15ad`. |
-| B02 | Cùng body `abc` chia `a` + `bc`. | Digest giống B01, không phụ thuộc chunk boundaries. |
-| B03 | Cùng body chia từng byte `a`, `b`, `c`. | Digest giống B01. |
-| B04 | Body rỗng 0 byte. | Digest `e3b0c442...b855`, `body-size:0`; endpoint policy quyết định có cho phép hay không. |
-| B05 | Body `abc\n` thay vì `abc`. | Digest khác; không trim newline. |
-| B06 | JSON giống nghĩa nhưng đổi whitespace/thứ tự field. | Raw digest khác và HMAC khác nếu body được ký. |
-| B07 | Body có UTF-8 tiếng Việt và/hoặc byte `0x00`. | Hash nguyên byte; không tự String conversion. |
-| B08 | Body vượt giới hạn sau nhiều chunk. | Reject/413, xóa spool, không chạy nghiệp vụ. |
-| B09 | `Content-Length` khai nhỏ nhưng byte thực đọc vượt limit. | Counter stream vẫn chặn; framing adapter từ chối mâu thuẫn. |
-| B10 | HTTP/1.1 chunked với application bytes `abc`. | Chỉ hash decoded application bytes; digest giống B01. |
-| B11 | HTTP/2 DATA frames có phân mảnh khác. | Digest giống B01 nếu application bytes giống nhau. |
-| B12 | Gateway tự giải nén gzip nhưng client ký compressed bytes. | Reject/mismatch; BODY-STREAM-V1 cấm Content-Encoding. |
-| B13 | Client gửi `Content-Encoding: gzip` dù cùng raw body. | Reject trước nghiệp vụ theo contract. |
-| B14 | Multipart body cùng file nhưng boundary khác. | Digest raw body khác; không serialize lại trước hash. |
-| B15 | Body stream bị ngắt trước khi framing hoàn chỉnh. | Incomplete request; không gọi final verification như body hợp lệ; cleanup. |
-| B16 | Disk spool hết dung lượng hoặc `OutputStream.close` lỗi. | Fail-closed, xóa staging trong khả năng, không dùng partial digest. |
-| B17 | Client giữ kết nối nhưng gửi cực chậm. | Read timeout/deadline, quota và cleanup hoạt động. |
-| B18 | 100 request upload đồng thời vượt quota staging. | Admission/backpressure giới hạn tài nguyên; không OOM/đầy disk. |
-| B19 | Chữ ký Base64 decode được nhưng tag chỉ 16 byte. | Reject vì full HMAC-SHA256 phải 32 byte. |
-| B20 | Body digest đúng nhưng HMAC dùng secret sai. | Signature fail, không publish/DB write. |
-| B21 | Thay 1 byte spool trước khi nghiệp vụ đọc, sau HMAC pass. | Test phát hiện TOCTOU; thiết kế bảo vệ bất biến byte. |
-| B22 | Key revoke giữa lúc stream đang chảy. | Recheck tại EOF; authentication fail. |
-| B23 | Timestamp valid lúc bắt đầu, hết hạn lúc EOF. | Xử lý theo policy: demo recheck → reject trước side effect. |
-| B24 | Nonce đã dùng, MAC và body đều đúng. | Replay bị từ chối sau HMAC, không vào nghiệp vụ. |
-| B25 | Hai replica đồng thời reserve một nonce. | Chỉ một atomic reserve thành công. |
-| B26 | Nonce store lỗi hoặc clock verifier mất đồng bộ. | Fail-closed, có metric/alert. |
-| B27 | Raw URI/query hoặc signed header bị proxy rewrite. | HMAC mismatch hoặc ingress reject; không fallback canonicalization. |
-| B28 | Client ký body `abc` nhưng gửi body `abcd`. | `body-size`/digest khác, MAC fail. |
-| B29 | Gateway verify body A nhưng backend xử lý bytes B. | Không chấp nhận bất nhất; kiểm soát staging/verified version. |
-| B30 | HMAC/nonce đúng nhưng principal upload vào tenant không có quyền. | Authentication pass, authorization từ chối. |
-| B31 | Hai request mới cùng intent, nonce khác nhau. | Idempotency nghiệp vụ ngăn tạo object/side effect trùng. |
-| B32 | Java client và Go/Node server cùng body vector. | Body length, digest, canonical bytes, HMAC raw tag và Base64 khớp. |
-| B33 | Source đọc trả lỗi I/O hoặc cancellation ở giữa body. | Không coi partial body là EOF hợp lệ, cleanup và reject. |
-| B34 | Spool file còn sót khi process crash. | Cleanup stale artifact được kiểm soát, không xóa file active. |
-| B35 | Byte thứ tự khác nhau do xử lý hash song song không đồng bộ. | Test phát hiện khác digest; pipeline serialize update theo đúng thứ tự. |
-| B36 | HTTP request smuggling do framing mâu thuẫn. | Ingress reject trước khi ứng dụng hash; không có route/resource ambiguity. |
+| B01 | Exact body `abc` in one `update`. | SHA-256 is `ba7816bf...15ad`. |
+| B02 | Same `abc` split into `a` + `bc`. | Digest matches B01, independent of chunk boundaries. |
+| B03 | Same body split byte-by-byte `a`, `b`, `c`. | Digest matches B01. |
+| B04 | Empty 0-byte body. | Digest `e3b0c442...b855`, `body-size:0`; endpoint policy decides whether allowed. |
+| B05 | Body `abc\n` instead of `abc`. | Digest differs; do not trim newline. |
+| B06 | Semantically equal JSON with changed whitespace/field order. | Raw digest and HMAC differ when body is signed. |
+| B07 | Body with Vietnamese UTF-8 and/or `0x00` bytes. | Hash exact bytes; no automatic `String` conversion. |
+| B08 | Body exceeds limit after multiple chunks. | Reject/413, delete spool, no business execution. |
+| B09 | `Content-Length` declares small size yet actual bytes exceed limit. | Stream counter still blocks; framing adapter rejects conflict. |
+| B10 | HTTP/1.1 chunked with application bytes `abc`. | Hash only decoded application bytes; digest matches B01. |
+| B11 | HTTP/2 DATA frames with different fragmentation. | Digest matches B01 for identical application bytes. |
+| B12 | Gateway auto-decompresses gzip while client signed compressed bytes. | Reject/mismatch; `BODY-STREAM-V1` forbids `Content-Encoding`. |
+| B13 | Client sends `Content-Encoding: gzip` even with same raw body. | Reject before business logic per contract. |
+| B14 | Multipart body with same file yet different boundary. | Raw-body digest differs; do not re-serialize before hashing. |
+| B15 | Body stream disconnected before framing completes. | Incomplete request; do not pass final verification as valid; clean up. |
+| B16 | Disk spool full or `OutputStream.close` fails. | Fail-closed, delete staging if possible, never use partial digest. |
+| B17 | Client holds connection open sending very slowly. | Read timeout/deadline, quota, and cleanup activate. |
+| B18 | 100 concurrent uploads exceeding staging quota. | Admission/backpressure caps resources; no OOM/disk exhaustion. |
+| B19 | Base64 signature decodes cleanly yet tag is only 16 bytes. | Reject because full HMAC-SHA256 must be 32 bytes. |
+| B20 | Valid body digest yet HMAC used wrong secret. | Signature fails; no publish/DB write. |
+| B21 | Modify 1 spool byte before business read, after HMAC passes. | Test detects TOCTOU; design enforces byte immutability. |
+| B22 | Key revoked mid-stream. | Recheck at EOF; authentication fails. |
+| B23 | Timestamp valid at start, expired at EOF. | Handle per policy: demo rechecks → rejects before side effect. |
+| B24 | Used nonce with valid MAC and body. | Replay rejected after HMAC, never reaching business logic. |
+| B25 | Two replicas reserve same nonce simultaneously. | Only one atomic reservation succeeds. |
+| B26 | Nonce store error or verifier clock out of sync. | Fail-closed with metrics/alerts. |
+| B27 | Raw URI/query or signed header rewritten by proxy. | HMAC mismatch or ingress reject; no canonicalization fallback. |
+| B28 | Client signs `abc` yet sends `abcd`. | `body-size`/digest differ, MAC fails. |
+| B29 | Gateway verifies body A while backend processes bytes B. | Unacceptable inconsistency; enforce staging/verified version. |
+| B30 | Valid HMAC/nonce yet principal uploads to unauthorized tenant. | Authentication passes, authorization denies. |
+| B31 | Two fresh requests with same intent, distinct nonces. | Business idempotency prevents duplicate object/side effect. |
+| B32 | Java client and Go/Node server share body vector. | Body length, digest, canonical bytes, raw HMAC tag, and Base64 match. |
+| B33 | Source read throws I/O error or cancels mid-body. | Do not treat partial body as valid EOF; clean up and reject. |
+| B34 | Orphaned spool file left after process crash. | Controlled stale-artifact cleanup; never deletes active files. |
+| B35 | Out-of-order bytes from unsynchronized parallel hashing. | Test detects digest mismatch; pipeline serializes updates in order. |
+| B36 | HTTP request smuggling from conflicting framing. | Ingress rejects before application hashes; no route/resource ambiguity. |
 
-### 11.1 Golden vector tối thiểu
+### 11.1 Minimum golden vector
 
-Một bộ golden vector nên chứa **đúng bytes** chứ không chỉ JSON mô tả:
+A golden vector set should contain **exact bytes**, not merely descriptive JSON:
 
-- HTTP method và **raw origin-form request target** tại điểm ký.
-- Signed headers/giá trị canonical, key ID, timestamp, nonce, audience và canonical version.
-- **Raw body bytes** (`abc` không newline), số byte thực tế và SHA-256 digest đầy đủ.
-- **Canonical request text với 11 dòng**, byte UTF-8 và phân cách LF, không có newline cuối.
-- Shared secret **test-only**, HMAC algorithm, expected **32 raw MAC bytes** và Base64 chuẩn 44 ký tự.
-- Các kịch bản khác chunk boundaries, Content-Length/chunked, HTTP/2, gateway transformations, incomplete body và failure cleanup.
+- HTTP method and **raw origin-form request target** at the signing point.
+- Signed headers/canonical values, key ID, timestamp, nonce, audience, and canonical version.
+- **Raw body bytes** (`abc` without newline), exact byte count, and full SHA-256 digest.
+- **11-line canonical request text**, UTF-8 bytes and LF delimiters, no trailing newline.
+- **Test-only** shared secret, HMAC algorithm, expected **32 raw MAC bytes**, and 44-character standard Base64.
+- Scenarios varying chunk boundaries, `Content-Length`/chunked, HTTP/2, gateway transforms, incomplete bodies, and failure cleanup.
 
-Đừng chỉ kiểm tra “client ký rồi server tự verify” bằng cùng một hàm. Hai implementation độc lập có thể cùng mắc một lỗi (ví dụ normalize newline) và vẫn round-trip pass. Golden vector nên được đối chiếu với ít nhất hai implementation độc lập.
+Never test only "client signs then server verifies" using the same function. Two independent implementations could share a bug (such as newline normalization) and still pass round-trip tests. Cross-check golden vectors across at least two independent implementations.
 
-## 12. Monitoring, incident response và lựa chọn vận hành
+## 12. Monitoring, incident response, and operational choices
 
-Một HMAC verifier streaming cần metric ở cả **an ninh** và **tài nguyên**.
+A streaming HMAC verifier needs metrics for both **security** and **resources**.
 
-| Metric / tín hiệu | Giải thích |
+| Metric / signal | Explanation |
 | --- | --- |
-| `body_bytes_read_total`, `body_size_rejected` | Khối lượng và số lần từ chối vượt quota. |
-| `body_stream_duration`, `body_read_timeout` | Thời gian upload và dấu hiệu slowloris. |
-| `staging_bytes_in_use`, `staging_files_active` | Mức tiêu thụ disk, dự đoán cạn quota. |
-| `staging_io_error`, `staging_cleanup_error` | Lỗi ghi/đóng/xóa spool; cần cảnh báo. |
-| `body_digest_mismatch` hoặc `hmac_invalid_signature` | Lỗi canonical body/header/key; phân loại nội bộ chính xác. |
-| `body_content_encoding_rejected` | Client/gateway đã dùng compression ngoài hợp đồng. |
-| `timestamp_out_of_window`, `nonce_replay` | Trạng thái chống replay; có thể tăng khi upload quá dài. |
-| `clock_health_error`, `nonce_store_error` | Hạ tầng chống replay không đáng tin; fail-closed. |
-| `upload_authorization_denied` | Principal hợp lệ nhưng không có quyền resource/action. |
+| `body_bytes_read_total`, `body_size_rejected` | Volume and count of quota-exceeded rejections. |
+| `body_stream_duration`, `body_read_timeout` | Upload duration and slowloris indicators. |
+| `staging_bytes_in_use`, `staging_files_active` | Disk consumption, predicting quota exhaustion. |
+| `staging_io_error`, `staging_cleanup_error` | Spool write/close/delete failures; alertable. |
+| `body_digest_mismatch` or `hmac_invalid_signature` | Canonical body/header/key errors; precise internal classification. |
+| `body_content_encoding_rejected` | Client/gateway used off-contract compression. |
+| `timestamp_out_of_window`, `nonce_replay` | Replay-protection state; may spike on overly long uploads. |
+| `clock_health_error`, `nonce_store_error` | Untrusted replay infrastructure; fail-closed. |
+| `upload_authorization_denied` | Valid principal lacking resource/action permission. |
 
-**Không log** shared secret, full signature, raw body nhạy cảm hoặc toàn bộ URL/query chứa token. Có thể ghi correlation ID, key ID/version đã kiểm soát, số byte nhận, thời gian capture, loại content encoding, điểm verify và mã lỗi nội bộ. Digest body cũng có thể là fingerprint dữ liệu nhạy cảm; log digest chỉ khi chính sách dữ liệu cho phép.
+**Never log** shared secrets, full signatures, sensitive raw bodies, or full URLs/queries containing tokens. You may log correlation ID, controlled key ID/version, received byte count, capture duration, content-encoding type, verify point, and internal error codes. Body digests can also fingerprint sensitive data; log digests only when permitted by data policy.
 
-### Khi có nhiều upload bị “signature mismatch”
+### When many uploads hit "signature mismatch"
 
-1. Xác định **điểm đang hash bytes** ở client/gateway/backend; so sánh cùng byte fixture, không so JSON được parse lại.
-2. Kiểm tra `Content-Encoding`, request body transformation, multipart boundaries và newline/charset.
-3. Kiểm tra digest `SHA256(body)`, `body-size` và canonical text **trước** khi nghi ngờ HMAC algorithm/secret.
-4. Kiểm tra proxy HTTP/1.1 chunked/HTTP/2 chuyển framing, Content-Length mismatch và timeouts.
-5. Kiểm tra clock, key status/rotation, nonce TTL và expected canonical version.
-6. Không hạ cấp thuật toán hay thử “body normalized variant” để làm request pass; giải quyết khác biệt tại contract/điểm verify.
+1. Identify the **byte-hashing points** on client/gateway/backend; compare identical byte fixtures, not re-parsed JSON.
+2. Inspect `Content-Encoding`, request body transforms, multipart boundaries, and newlines/charset.
+3. Check `SHA256(body)` digest, `body-size`, and canonical text **before** suspecting the HMAC algorithm/secret.
+4. Inspect HTTP/1.1 chunked / HTTP/2 framing translation, `Content-Length` mismatches, and timeouts.
+5. Inspect clock, key status/rotation, nonce TTL, and expected canonical version.
+6. Never downgrade algorithms or try "normalized body variants" to make requests pass; fix discrepancies at the contract/verify boundary.
 
-## 13. Bài tập tình huống: upload lớn và chữ ký chỉ được kiểm tra ở cuối
+## 13. Case study: large upload with signature checked only at the end
 
-**Đề bài:** Một đối tác gửi file PDF 120 MiB tới `POST /v1/uploads`. Server dùng HMAC-SHA256 trên canonical chứa SHA-256 của body. Để tiết kiệm thời gian, team cho body đi trực tiếp qua parser tài liệu, đăng ký object public và gửi message queue **khi stream vẫn đang chảy**. Đến EOF, HMAC không khớp vì gateway đã giải nén `Content-Encoding: gzip` trong khi client ký gzip bytes. Server trả `401`, nhưng object public và queue message đã được tạo. Thỉnh thoảng một request hợp lệ cũng bị từ chối do timestamp hết hạn trong lúc upload.
+**Problem:** A partner sends a 120 MiB PDF to `POST /v1/uploads`. The server uses HMAC-SHA256 over a canonical string containing the body's SHA-256. To save time, the team streams the body directly through a document parser, registers a public object, and publishes a queue message **while the stream is still flowing**. At EOF, HMAC mismatches because the gateway decompressed `Content-Encoding: gzip` while the client signed gzip bytes. The server returns `401`, yet the public object and queue message have already been created. Occasionally a valid request also fails because the timestamp expires mid-upload.
 
-**Yêu cầu:** Xác định lỗi thiết kế và kiến trúc phù hợp.
+**Requirement:** Identify the design flaws and propose an appropriate architecture.
 
-**Phân tích:**
+**Analysis:**
 
-1. **Lỗi chính không nằm ở HMAC-SHA256** mà ở việc **thực thi side effect trước khi xác minh toàn body**. Full-body signature không xác thực các chunk riêng lẻ trong lúc chúng đang tới.
-2. **Lỗi thứ hai:** client và server băm **hai representation khác nhau** (gzip bytes và bytes đã giải nén). BODY-STREAM-V1 phải reject Content-Encoding hoặc thiết kế phiên bản có compression semantics cố định và giới hạn decompression.
-3. **Thiết kế lại:** ingress kiểm tra HTTP framing/header/quota; server **stream hash + spool cách ly**, xác nhận EOF, tính digest/size, dựng canonical request và xác minh HMAC. Kiểm tra timestamp/key validity, reserve nonce nguyên tử, tạo principal, authorization rồi mới commit object và queue/outbox.
-4. **Upload dài:** đặt deadline rõ ràng; đánh giá lại timestamp policy tại EOF. Nếu file lớn thường vượt thời gian chấp nhận, cần policy endpoint dài hơn được đánh giá rủi ro hoặc **resumable/chunk-signing protocol** có state machine và anti-replay riêng, chứ không chỉnh timestamp client trong lúc server hash.
-5. **Bảo vệ spool:** private storage, quota, cleanup kể cả abort/crash, không expose object trước verify, không cho process khác sửa file sau hash.
-6. **Kiểm thử:** thay chunk boundaries; gzip transform; kill connection ở 50%; hết disk; nonce trùng trên hai replica; key revoke giữa upload; timestamp hết hạn; principal upload tenant khác; hai retry cùng idempotency key. Test **không có public object/queue effect** khi bất cứ bước xác thực/quyền nào thất bại.
+1. **The primary flaw is not in HMAC-SHA256**, but in **executing side effects before verifying the full body**. A full-body signature does not authenticate individual chunks as they arrive.
+2. **Second flaw:** client and server hashed **two different representations** (gzip bytes vs decompressed bytes). `BODY-STREAM-V1` must reject `Content-Encoding` or specify a version with fixed compression semantics and decompression limits.
+3. **Redesign:** ingress enforces HTTP framing/headers/quotas; the server **stream-hashes + spools in isolation**, confirms EOF, computes digest/size, builds the canonical request, and verifies HMAC. Check timestamp/key validity, atomically reserve nonce, create principal, authorize, and only then commit the object and queue/outbox.
+4. **Long uploads:** set clear deadlines; re-evaluate timestamp policy at EOF. If large files routinely outlast the acceptance window, either use a risk-assessed longer-window endpoint policy or a **resumable/chunk-signing protocol** with its own state machine and anti-replay, rather than adjusting the client's timestamp while the server hashes.
+5. **Protect spool:** private storage, quotas, cleanup including aborts/crashes, never expose objects pre-verification, and prevent other processes from modifying files after hashing.
+6. **Testing:** vary chunk boundaries; gzip transforms; kill connection at 50%; full disk; duplicate nonce across two replicas; key revocation mid-upload; expired timestamp; principal uploading to another tenant; two retries with the same idempotency key. Assert **zero public object/queue effects** when any auth/authz step fails.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao `MessageDigest.update` cho từng chunk vẫn tạo SHA-256 của **toàn body**?
-2. Vì sao `SHA256(chunk1)||SHA256(chunk2)` khác SHA-256 của body nối liền?
-3. HTTP chunked framing và HTTP Content-Encoding khác nhau thế nào?
-4. Client ký body gzip, server hash body sau giải nén thì điều gì xảy ra?
-5. Tại sao không thể cho request chạy nghiệp vụ trước khi EOF và full HMAC verification?
-6. Nếu filter đã consume body InputStream, controller có thể đọc lại mà không buffer/spool không?
-7. Vì sao phải giới hạn byte thực đọc thay vì tin `Content-Length`?
-8. Với upload 10 phút và policy timestamp ±5 phút, cần quy định mốc kiểm tra timestamp ra sao?
-9. Khi request bị disconnect, staging file và digest tính dở phải được xử lý như thế nào?
-10. Vì sao spool file cần tính bất biến sau verify để tránh TOCTOU?
-11. Header `Idempotency-Key` có thể lấy từ client mà không ký, rồi cho bỏ qua nonce không?
-12. HMAC hợp lệ chứng minh điều gì? Tại sao vẫn cần authorization theo tenant/resource?
-13. Gateway verify HMAC trước backend thì cần bảo vệ dữ liệu và principal qua kênh nào?
-14. Những dữ liệu nào cần có trong golden vector để Java và Node xác minh body streaming cùng kết quả?
+1. Why does calling `MessageDigest.update` per chunk still compute the SHA-256 of the **entire body**?
+2. Why does `SHA256(chunk1)||SHA256(chunk2)` differ from SHA-256 of the concatenated body?
+3. How do HTTP chunked framing and HTTP `Content-Encoding` differ?
+4. If the client signs a gzip body while the server hashes the decompressed body, what happens?
+5. Why can you not run business logic before EOF and full HMAC verification?
+6. If a filter already consumed the body `InputStream`, can the controller re-read it without buffering/spooling?
+7. Why must you bound actually read bytes instead of trusting `Content-Length`?
+8. With a 10-minute upload and a ±5-minute timestamp policy, how should timestamp evaluation timing be specified?
+9. When a request disconnects, how must staging files and partial digests be handled?
+10. Why does a spool file require immutability after verification to prevent TOCTOU?
+11. Can an `Idempotency-Key` header be taken unsigned from the client and allowed to bypass nonces?
+12. What does a valid HMAC prove? Why is tenant/resource authorization still required?
+13. When a gateway verifies HMAC before the backend, how must data and principal be protected across the link?
+14. Which data must appear in a golden vector so Java and Node verify streaming bodies identically?
 
-**Ghi nhớ:** **Body streaming** giúp tính **SHA-256(raw body bytes)** theo từng chunk mà không giữ toàn bộ request trong RAM. Nhưng với **HMAC trên digest của toàn body**, chỉ khi **EOF hợp lệ + digest/size hoàn chỉnh + HMAC đúng + timestamp/nonce còn hợp lệ** mới có thể xem request đã xác thực. Hãy spool ở vùng cách ly, giới hạn tài nguyên, bảo vệ byte đã hash khỏi TOCTOU, kiểm thử proxy/gateway và compression, quản lý key rotation, rồi **authorization và idempotency** trước khi thực thi side effect.
-
+**Remember:** **Body streaming** lets you compute **`SHA-256(raw body bytes)`** chunk by chunk without holding the entire request in RAM. Yet with **HMAC over a full-body digest**, a request is authenticated only once **valid EOF + complete digest/size + valid HMAC + valid timestamp/nonce** all hold. Spool in isolation, enforce resource limits, guard hashed bytes against TOCTOU, test proxies/gateways and compression, manage key rotation, and enforce **authorization and idempotency** before executing side effects.

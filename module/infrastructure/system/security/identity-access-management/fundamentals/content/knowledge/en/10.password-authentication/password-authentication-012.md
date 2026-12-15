@@ -1,232 +1,232 @@
-# Password compromise — Xử lý khi mật khẩu bị lộ hoặc bị chiếm dụng
+# Password compromise — Handling Exposed or Compromised Passwords
 
-## 1. Password compromise là gì?
+## 1. What Is Password Compromise?
 
-**Password compromise** là tình huống tính bí mật hoặc quyền kiểm soát hợp lệ đối với mật khẩu không còn được bảo đảm. Một bên không được phép có thể đã biết, sao chép hoặc sử dụng mật khẩu đó. Người dùng vẫn có thể đăng nhập bình thường trong khi kẻ tấn công cũng sở hữu cùng bí mật.
+**Password compromise** is a situation where the confidentiality or legitimate control of a password is no longer assured. An unauthorized party may have learned, copied, or used that password. The user may still sign in normally while the attacker also possesses the same secret.
 
-Ví dụ, một nhân viên nhập mật khẩu vào trang đăng nhập giả. Sau đó họ đổi mật khẩu trên hệ thống thật, nhưng trước thời điểm đổi, kẻ tấn công đã tạo một phiên đăng nhập và bổ sung phương thức khôi phục. Nếu ứng dụng chỉ thay giá trị băm mật khẩu, các đường truy cập này có thể còn tồn tại.
+For example, an employee enters their password on a fake sign-in page. Later they change their password on the real system, yet before the change, the attacker established a login session and added a recovery method. If the application only replaces the password hash value, those access paths may still persist.
 
-Trong nền tảng quản lý danh tính và quyền truy cập, xử lý password compromise liên quan đến toàn bộ vòng đời credential: phát hiện, đánh giá bằng chứng, hạn chế truy cập, vô hiệu hóa thông tin xác thực, xác minh lại chủ tài khoản và theo dõi sau khôi phục. Nó cũng liên quan đến MFA, phiên, OAuth/OIDC, SSO, đặc quyền và kiểm toán.
+In an Identity and Access Management platform, handling password compromise involves the entire credential lifecycle: detection, evidence evaluation, access restriction, credential invalidation, account-owner re-verification, and post-recovery monitoring. It also connects to MFA, sessions, OAuth/OIDC, SSO, privileges, and auditing.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt mật khẩu bị lộ, password verifier bị lộ và phiên bị đánh cắp.
-- Đánh giá tín hiệu nghi ngờ mà không tự động kết luận tài khoản đã bị chiếm.
-- Thiết kế luồng khoanh vùng và khôi phục có kiểm soát.
-- Giải thích vì sao đổi mật khẩu chưa đủ để thu hồi mọi quyền truy cập đã phát hành.
-- Áp dụng trạng thái tài khoản và phiên bản xác thực để hạn chế phiên cũ.
-- Xác định bằng chứng cần có trước khi mở lại quyền truy cập thông thường.
+- Distinguish an exposed password, an exposed password verifier, and a stolen session.
+- Evaluate suspicious signals without automatically concluding the account is compromised.
+- Design a controlled containment and recovery flow.
+- Explain why changing a password is not enough to revoke all issued access rights.
+- Apply account states and authentication epochs to restrict stale sessions.
+- Identify evidence required before restoring normal access.
 
-## 2. Phân biệt các loại tài sản bị ảnh hưởng
+## 2. Distinguishing Types of Affected Assets
 
-### 2.1. Mật khẩu, verifier và phiên có vai trò khác nhau
+### 2.1. Passwords, Verifiers, and Sessions Play Different Roles
 
-| Tài sản | Khi bị lộ, điều gì có thể xảy ra? | Phạm vi cần xem xét |
+| Asset | When Exposed, What Can Happen? | Scope to Examine |
 |---|---|---|
-| Mật khẩu dạng rõ | Bên khác có thể thử đăng nhập bằng đúng mật khẩu | Tài khoản hiện tại và những nơi tái sử dụng cùng mật khẩu. |
-| Password verifier trong cơ sở dữ liệu | Có thể bị đoán mật khẩu ngoại tuyến, tùy thuật toán, tham số và độ mạnh mật khẩu | Tập tài khoản có verifier bị đọc, cùng hạ tầng liên quan. |
-| Session cookie hoặc bearer access token | Có thể bị dùng để truy cập mà không cần nhập lại mật khẩu | Phiên, token, phạm vi quyền và thời hạn còn lại. |
-| Refresh token | Có thể cho phép tiếp tục lấy access token theo chính sách máy chủ | Authorization grant hoặc nhóm token liên quan. |
-| Reset token hoặc recovery code | Có thể cho phép thay credential hoặc khôi phục tài khoản | Luồng khôi phục và các bằng chứng được chấp nhận. |
-| Email khôi phục hoặc yếu tố MFA | Có thể làm suy yếu kiểm tra bổ sung và khả năng lấy lại tài khoản | Các authenticator, kênh liên lạc và lịch sử thay đổi. |
+| Plaintext password | Another party can try signing in with that exact password | Current account and places reusing the same password. |
+| Password verifier in database | Can be guessed offline, depending on algorithm, parameters, and password strength | Set of accounts with exposed verifiers, plus related infrastructure. |
+| Session cookie or bearer access token | Can be used for access without re-entering the password | Sessions, tokens, permission scope, and remaining lifetime. |
+| Refresh token | Can allow continuing to obtain access tokens per server policy | Authorization grant or related token family. |
+| Reset token or recovery code | Can allow changing credentials or recovering the account | Recovery flow and accepted proofs. |
+| Recovery email or MFA factor | Can weaken additional checks and ability to regain the account | Authenticators, communication channels, and change history. |
 
-Password verifier là biểu diễn dùng để xác minh mật khẩu, thường gồm đầu ra KDF và thông tin salt, tham số liên quan. Nó không phải bản mã có thể giải mã để lấy lại mật khẩu theo cách thông thường. Tuy nhiên, không được coi việc bị lộ verifier là vô hại: kẻ tấn công có thể thử nhiều ứng viên ngoại tuyến.
+A password verifier is a representation used to verify passwords, typically consisting of a KDF output and related salt and parameter data. It is not ciphertext that can be decrypted to retrieve the password in the ordinary way. However, verifier exposure must never be treated as harmless: attackers can test many candidates offline.
 
-Một lần đánh cắp session cookie không tự chứng minh mật khẩu đã bị biết. Ngược lại, mật khẩu đã bị biết chưa chứng minh kẻ tấn công đã vượt qua MFA hay thực hiện thao tác trái phép. Phản ứng cần dựa trên tài sản và bằng chứng thực tế.
+Stealing a session cookie does not by itself prove the password is known. Conversely, a known password does not prove the attacker bypassed MFA or performed unauthorized actions. Response must be based on actual assets and evidence.
 
-### 2.2. Các con đường dẫn đến compromise
+### 2.2. Paths Leading to Compromise
 
-Những tình huống điển hình gồm nhập mật khẩu vào trang giả, tái sử dụng mật khẩu đã lộ ở dịch vụ khác, mã độc trên thiết bị, chia sẻ credential, lộ trong log hoặc cấu hình, và truy cập trái phép kho xác thực.
+Typical scenarios include entering passwords on fake sites, reusing passwords breached at other services, device malware, credential sharing, exposure in logs or configuration, and unauthorized access to the authentication store.
 
-Credential stuffing tận dụng thông tin đăng nhập đã bị lộ để thử lại ở hệ thống khác. Brute force hoặc password spraying lại dựa trên việc thử các ứng viên có khả năng đúng. Các cơ chế có thể cùng xuất hiện, nhưng nguồn bằng chứng và phạm vi ảnh hưởng không nhất thiết giống nhau.
+Credential stuffing exploits exposed credentials to replay them on other systems. Brute force or password spraying relies on testing likely candidates. Mechanisms may appear together, yet evidence sources and blast radii are not necessarily identical.
 
-MFA làm tăng yêu cầu đối với lần đăng nhập; nó không xóa việc mật khẩu đã bị lộ. Nếu thiết bị hoặc phiên cũng bị chiếm, việc đổi mật khẩu trên chính thiết bị chưa được làm sạch có thể khiến mật khẩu mới tiếp tục bị thu thập.
+MFA raises the requirement for sign-in; it does not erase the fact that the password was exposed. If a device or session is also compromised, changing the password on that same uncleaned device can let the new password continue to be captured.
 
-## 3. Từ tín hiệu nghi ngờ đến quyết định ứng phó
+## 3. From Suspicious Signals to Response Decisions
 
-### 3.1. Không gộp mọi cảnh báo thành một kết luận
+### 3.1. Do Not Collapse Every Alert into One Conclusion
 
-| Tín hiệu | Điều có thể suy ra | Điều chưa thể khẳng định |
+| Signal | What Can Be Inferred | What Cannot Yet Be Asserted |
 |---|---|---|
-| Nhiều lần đăng nhập sai | Có hoạt động thử credential hoặc người dùng gặp lỗi | Mật khẩu đã bị đoán đúng. |
-| Đăng nhập từ thiết bị hoặc vị trí mới | Bối cảnh khác thường cần đánh giá | Chắc chắn là kẻ tấn công; VPN và thay đổi mạng có thể gây nhiễu. |
-| Mật khẩu hiện tại khớp dữ liệu mật khẩu đã lộ | Bí mật đó không nên tiếp tục được sử dụng | Chính ứng dụng này đã bị rò rỉ hoặc đã có đăng nhập trái phép. |
-| Người dùng xác nhận nhập mật khẩu vào trang giả | Có căn cứ mạnh về khả năng tiết lộ mật khẩu | Các phiên, MFA và dữ liệu nghiệp vụ đều chưa bị ảnh hưởng. |
-| Thêm MFA hoặc đổi email khôi phục không được chủ tài khoản công nhận | Có dấu hiệu mất quyền kiểm soát tài khoản | Phạm vi đã dừng ở một phương thức khôi phục. |
-| Xác nhận truy cập trái phép cơ sở dữ liệu credential | Có sự cố ảnh hưởng kho xác thực | Mọi mật khẩu đã được khôi phục thành dạng rõ. |
+| Multiple failed sign-ins | Credential testing activity or user errors | That the password was guessed correctly. |
+| Sign-in from a new device or location | Unusual context needing evaluation | Definitely an attacker; VPNs and network changes can add noise. |
+| Current password matches breached-password data | That secret should no longer continue in use | That this application itself leaked or unauthorized login occurred. |
+| User confirms entering password on a fake page | Strong grounds for password exposure | That sessions, MFA, and business data are unaffected. |
+| Unrecognized MFA addition or recovery email change | Signs of loss of account control | That scope stopped at a single recovery method. |
+| Confirmed unauthorized access to credential database | Incident affecting the authentication store | That every password has been recovered in plaintext. |
 
-Một cảnh báo cần có nguồn, thời điểm quan sát, đối tượng liên quan và mức độ tin cậy. Tín hiệu mới có thể làm tăng hoặc giảm đánh giá ban đầu. Không nên chỉ lưu một cờ `compromised=true` mà thiếu lý do, phạm vi và hành động đã thực hiện.
+An alert needs a source, observation time, involved objects, and confidence level. New signals can raise or lower the initial assessment. Do not store merely a `compromised=true` flag lacking reason, scope, and actions taken.
 
-### 3.2. Cân bằng khoanh vùng và khả năng bị lạm dụng
+### 3.2. Balancing Containment and Abuse Potential
 
-Nếu chỉ cần gửi một yêu cầu công khai là có thể khóa tài khoản bất kỳ, kẻ tấn công có thể biến chức năng bảo vệ thành công cụ gây gián đoạn. Một báo cáo compromise cần đi qua cơ chế tiếp nhận và xác minh phù hợp với mức độ rủi ro.
+If sending a single public request can lock any account, attackers turn protective features into disruption tools. A compromise report must pass through intake and verification mechanisms commensurate with risk.
 
-Đồng thời, chờ đủ bằng chứng về mọi thiệt hại rồi mới hạn chế một credential đã xác nhận bị lộ có thể kéo dài cửa sổ truy cập trái phép. Hệ thống cần định nghĩa trước mức tín hiệu nào cho phép tăng xác minh, tạm hạn chế, hoặc vô hiệu hóa credential.
+At the same time, waiting for proof of every piece of damage before restricting a confirmed exposed credential can prolong unauthorized access windows. The system must predefine which signal levels permit stepping up verification, temporary restriction, or disabling credentials.
 
-Theo [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html), bằng chứng authenticator bị compromise là căn cứ để buộc thay mật khẩu và nhanh chóng đình chỉ hoặc vô hiệu hóa authenticator liên quan. Tài liệu cũng phân biệt việc này với yêu cầu đổi mật khẩu định kỳ. Đây là quyết định theo sự kiện và bằng chứng, không phải chỉ theo lịch.
+According to [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html), evidence of authenticator compromise is grounds to force a password change and promptly suspend or revoke the affected authenticator. The document also distinguishes this from periodic password-change requirements. This is an event- and evidence-driven decision, not merely schedule-driven.
 
-### 3.3. Hai phạm vi ứng phó khác nhau
+### 3.3. Two Distinct Response Scopes
 
-**Sự cố một tài khoản:** tập trung vào các phiên, credential, phương thức khôi phục, hoạt động và quyền của tài khoản đó. Cần kiểm tra xem có tái sử dụng bí mật ở nơi khác, nhưng không tự thay credential của tài khoản không liên quan.
+**Single-account incident:** focuses on that account's sessions, credentials, recovery methods, activity, and permissions. Check whether secrets were reused elsewhere, without changing credentials of unrelated accounts.
 
-**Sự cố kho credential hoặc hạ tầng xác thực:** xác định tập tài khoản bị ảnh hưởng, khả năng truy cập dữ liệu và tính toàn vẹn hệ thống. Trước khi thu thập mật khẩu mới, cần kiểm soát đường rò rỉ; nếu môi trường vẫn bị chiếm thì các bí mật thay mới có thể tiếp tục bị lộ. Tập tài khoản cần xử lý dựa trên phạm vi có căn cứ, không chỉ dựa vào số người đã báo mất tài khoản.
+**Credential store or authentication infrastructure incident:** determine the set of affected accounts, data access capability, and system integrity. Before collecting new passwords, contain the leak vector; if the environment remains compromised, newly changed secrets can continue to be exposed. The set of accounts to remediate is based on grounded scope, not merely how many people reported losing accounts.
 
-## 4. Quy trình ứng phó trong IAM
+## 4. Response Workflow in IAM
 
-### 4.1. Các giai đoạn và kết quả cần đạt
+### 4.1. Stages and Observable Outcomes
 
 ```mermaid
 flowchart TD
-    A[Tín hiệu hoặc báo cáo compromise] --> B[Xác minh nguồn và xác định phạm vi]
-    B --> C[Khoanh vùng credential và hạn chế truy cập]
-    C --> D[Thu hồi phiên, token và đường truy cập liên quan]
-    D --> E[Xác minh chủ tài khoản bằng bằng chứng phù hợp]
-    E --> F[Thay credential và xử lý thay đổi trái phép]
-    F --> G[Xác thực lại, khôi phục quyền theo chính sách]
-    G --> H[Theo dõi và đóng sự cố khi đủ bằng chứng]
+    A[Compromise signal or report] --> B[Verify source and determine scope]
+    B --> C[Contain credential and restrict access]
+    C --> D[Revoke related sessions, tokens, and access paths]
+    D --> E[Verify account owner with appropriate proof]
+    E --> F[Replace credential and address unauthorized changes]
+    F --> G[Re-authenticate, restore access per policy]
+    G --> H[Monitor and close incident when evidence suffices]
 ```
 
-Các giai đoạn có thể chồng lấp về thời gian. Chẳng hạn, việc thu hồi phiên và điều tra lịch sử truy cập có thể diễn ra song song. Sơ đồ thể hiện quan hệ điều kiện, không yêu cầu chờ điều tra xong mọi chi tiết trước khi khoanh vùng.
+Stages can overlap in time. For example, revoking sessions and investigating access history can happen in parallel. The diagram shows conditional relationships, not a requirement to finish investigating every detail before containment.
 
-| Giai đoạn | Kết quả cần quan sát được |
+| Stage | Observable Outcome Required |
 |---|---|
-| Tiếp nhận và đánh giá | Có hồ sơ sự kiện, nguồn tín hiệu và phạm vi ban đầu. |
-| Khoanh vùng | Credential không còn được dùng để tạo truy cập thông thường theo quyết định đã ban hành. |
-| Thu hồi | Các loại phiên và token trong phạm vi được xử lý, kèm bằng chứng thực thi. |
-| Khôi phục | Chủ tài khoản được xác minh, credential thay mới và đường kiểm soát trái phép được xử lý. |
-| Theo dõi | Không còn nghĩa vụ khắc phục chưa xử lý; các dấu hiệu tái xâm nhập được theo dõi. |
+| Intake and triage | Incident record, signal source, and initial scope exist. |
+| Containment | Credential can no longer be used to create normal access per issued decision. |
+| Revocation | In-scope session and token types are processed, with execution evidence. |
+| Recovery | Account owner is verified, credential replaced, and unauthorized control paths addressed. |
+| Monitoring | No unresolved remediation obligations remain; signs of re-intrusion are monitored. |
 
-### 4.2. Giữ bằng chứng mà không giữ bí mật
+### 4.2. Retaining Evidence Without Retaining Secrets
 
-Ghi nhận các sự kiện đăng nhập, thay đổi authenticator, đổi phương thức khôi phục, cấp token, thay đổi quyền và thao tác nhạy cảm liên quan. Đối chiếu thời gian giữa các hệ thống và giữ định danh sự kiện để truy vết.
+Record sign-ins, authenticator changes, recovery-method changes, token issuances, permission changes, and related sensitive actions. Correlate timestamps across systems and preserve event identifiers for traceability.
 
-Không yêu cầu người dùng gửi lại mật khẩu đã lộ để làm bằng chứng. Không đưa mật khẩu, OTP, reset token hoặc bearer token vào ticket. Một event ID hoặc định danh phiên nội bộ được bảo vệ có thể hỗ trợ điều tra mà không làm tăng số bản sao bí mật.
+Never ask users to resend the exposed password as proof. Never put passwords, OTPs, reset tokens, or bearer tokens into tickets. A protected event ID or internal session identifier supports investigation without increasing secret copies.
 
-## 5. Trạng thái tài khoản và quyền trong lúc khắc phục
+## 5. Account State and Permissions During Remediation
 
-### 5.1. Mô hình trạng thái minh họa
+### 5.1. Illustrative State Model
 
 ```text
 ACTIVE
-  | có quyết định khoanh vùng từ nguồn được phép
+  | containment decision from authorized source
   v
 RECOVERY_REQUIRED
-  | hoàn tất các điều kiện khôi phục và xác thực lại
+  | complete recovery conditions and re-authenticate
   v
 ACTIVE
 
-DISABLED: trạng thái đình chỉ theo chính sách riêng;
-không tự mở lại chỉ vì đã đặt được mật khẩu mới.
+DISABLED: suspension state per separate policy;
+does not automatically reopen merely because a new password was set.
 ```
 
-`RECOVERY_REQUIRED` là một thiết kế có thể sử dụng, không phải tên trạng thái bắt buộc của giao thức IAM. Trạng thái này giúp phân biệt việc tài khoản còn tồn tại với việc credential và phiên hiện hữu có được phép sử dụng hay không.
+`RECOVERY_REQUIRED` is a usable design, not a mandatory IAM protocol state name. This state distinguishes whether an account exists from whether existing credentials and sessions are permitted for use.
 
-Các quyết định chuyển trạng thái cần được thực hiện qua hành động có phân quyền. Dữ liệu client gửi như `isCompromised=false` hoặc `recoveryComplete=true` không phải bằng chứng để tự mở tài khoản.
+State-transition decisions must execute via authorized actions. Client-sent data such as `isCompromised=false` or `recoveryComplete=true` is not evidence to self-unlock an account.
 
-### 5.2. Phiên khôi phục có phạm vi hẹp
+### 5.2. Narrowly Scoped Recovery Sessions
 
-Một phiên phục vụ khôi phục chỉ nên gọi những thao tác cần thiết cho luồng đã được phê duyệt. Ví dụ, nó có thể cho phép hoàn tất bước chứng minh quyền kiểm soát và đặt credential mới, nhưng chưa được xuất dữ liệu, tạo API key hoặc cấp vai trò.
+A session serving recovery should invoke only operations necessary for the approved flow. For example, it may allow completing proof of control and setting a new credential, yet must not export data, create API keys, or grant roles.
 
-| Thao tác | Phiên thông thường hợp lệ | Phiên khôi phục |
+| Action | Valid Normal Session | Recovery Session |
 |---|---|---|
-| Truy cập dữ liệu nghiệp vụ | Theo RBAC/ABAC và trạng thái tài khoản | Mặc định không được phép. |
-| Thực hiện bước khôi phục đã cấp | Theo chính sách tương ứng | Chỉ đúng bước và đúng mục đích. |
-| Thêm MFA, đổi email khôi phục | Cần xác minh và chính sách riêng | Không tự cho phép chỉ vì đang giữ reset token. |
-| Cấp quyền quản trị | Theo luồng quản lý đặc quyền | Không được cấp từ quyền khôi phục mật khẩu. |
+| Access business data | Per RBAC/ABAC and account state | Disallowed by default. |
+| Execute granted recovery step | Per corresponding policy | Only the exact step and exact purpose. |
+| Add MFA, change recovery email | Requires verification and separate policy | Not implicitly permitted merely by holding a reset token. |
+| Grant administrative rights | Per privilege management flow | Never granted from password-recovery authority. |
 
-Quyền khôi phục credential không đồng nghĩa với quyền sửa toàn bộ danh tính. Đây là ứng dụng của nguyên tắc ít quyền nhất trong giai đoạn tài khoản có rủi ro cao.
+Credential recovery authority does not equate to authority to edit the entire identity. This is applying least privilege during a high-risk period of the account.
 
-### 5.3. Không tự xóa hoặc nâng quyền nghiệp vụ
+### 5.3. Do Not Automatically Delete or Elevate Business Permissions
 
-Việc hạn chế truy cập thường nên được biểu diễn bằng trạng thái hoặc chính sách chặn rõ ràng, thay vì xóa hàng loạt role rồi cố gắng khôi phục từ trí nhớ. Nếu phát hiện quyền đã bị cấp trái phép, cần xem xét và thu hồi theo bằng chứng.
+Access restriction should normally be represented by explicit state or blocking policies, rather than bulk-deleting roles and trying to restore them from memory. If unauthorized permissions were granted, review and revoke them based on evidence.
 
-Sau khôi phục, hệ thống vẫn áp dụng RBAC, ABAC, chính sách đặc quyền và điều kiện tài khoản. Một tài khoản bị đình chỉ bởi lý do khác không được tự trở lại `ACTIVE` chỉ vì người dùng thay thành công mật khẩu.
+After recovery, the system still enforces RBAC, ABAC, privilege policies, and account conditions. An account suspended for another reason must not automatically return to `ACTIVE` simply because the user successfully changed their password.
 
-## 6. Khôi phục quyền kiểm soát tài khoản
+## 6. Regaining Account Control
 
-### 6.1. Chứng minh ai đang yêu cầu khôi phục
+### 6.1. Proving Who Is Requesting Recovery
 
-Yêu cầu nhập lại chính mật khẩu đã xác định bị lộ không đủ làm bằng chứng duy nhất cho quyền đổi credential. Cần dựa vào phương thức còn đáng tin cậy và phù hợp với mức bảo đảm của tài khoản.
+Requiring re-entry of the very password confirmed exposed does not suffice as sole proof for credential-change authority. Rely on methods still trustworthy and matching the account's assurance level.
 
-Phương án có thể gồm authenticator khác đã liên kết từ trước, recovery code còn hợp lệ, hoặc quy trình hỗ trợ đã có kiểm soát. Việc kết hợp bằng chứng phải theo chính sách tài khoản; một kênh email đơn lẻ không mặc nhiên đáp ứng mức bảo đảm cho mọi tài khoản đặc quyền.
+Options can include another previously linked authenticator, valid recovery codes, or a controlled support workflow. Evidence combination must follow account policy; a single email channel does not implicitly satisfy assurance levels for every privileged account.
 
-[OWASP về khôi phục sau nghi ngờ compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise) nhấn mạnh việc xem xét phiên còn hoạt động, thông tin khôi phục và MFA đã thay đổi. Không nên chỉ tin kênh vừa được bổ sung. Các thay đổi phải được đối chiếu với chủ tài khoản đã xác minh; địa chỉ cũ cũng không được tự khôi phục nếu có khả năng đã mất an toàn.
+[OWASP on account recovery after suspected compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise) emphasizes reviewing active sessions, recovery info, and changed MFA. Do not blindly trust recently added channels. Changes must be reconciled with the verified account owner; old addresses also cannot be restored automatically if they may have lost security.
 
-### 6.2. Reset token chỉ chứng minh quyền hạn được cấp cho nó
+### 6.2. Reset Tokens Prove Only Their Granted Authority
 
-Token khôi phục cần được ràng buộc với tài khoản, mục đích, thời hạn và trạng thái sử dụng. Bản ghi có thể chứa verifier của token ngẫu nhiên thay cho token dạng rõ. Khi tiêu thụ, kiểm tra và đánh dấu đã dùng cần diễn ra nguyên tử để hai request đồng thời không cùng thành công.
+Recovery tokens must bind to account, purpose, lifetime, and usage status. Records can store a verifier of the random token instead of the plaintext token. Upon consumption, checking and marking used must occur atomically so two concurrent requests cannot both succeed.
 
-Một thiết kế có thể ràng buộc token với phiên bản xác thực của tài khoản. Khi tài khoản bị khoanh vùng hoặc hoàn tất thay credential, token thuộc phiên bản cũ không còn được chấp nhận. Quy tắc này cần được áp dụng cả ở các endpoint khôi phục cũ.
+A design may bind tokens to the account's authentication version. When an account is contained or completes a credential change, tokens from the old version are no longer accepted. This rule must apply across legacy recovery endpoints too.
 
-URL có token cần được bảo vệ khỏi log, analytics và rò rỉ qua tài nguyên bên thứ ba. Trang đặt lại mật khẩu không cần tải thành phần không liên quan đến khôi phục. Không gửi mật khẩu mới qua email hay cung cấp cho nhân viên hỗ trợ để họ đặt hộ theo dạng rõ.
+URLs containing tokens must be protected from logs, analytics, and leakage via third-party assets. Password-reset pages need not load components unrelated to recovery. Never send new passwords via email or give them to support staff to set in plaintext on a user's behalf.
 
-### 6.3. Thay credential và kiểm tra các đường quay lại
+### 6.3. Replacing Credentials and Checking Backdoors
 
-Mật khẩu mới cần qua chính sách mật khẩu, bao gồm kiểm tra giá trị đã biết bị lộ, rồi được lưu bằng password verifier có salt và KDF phù hợp. Người dùng nên chọn bí mật riêng cho dịch vụ, ưu tiên sử dụng trình quản lý mật khẩu.
+New passwords must pass password policy, including checks against known exposed values, and then be stored using a salted verifier and suitable KDF. Users should choose service-unique secrets, preferably via a password manager.
 
-Rà soát những thay đổi liên quan trong cửa sổ sự cố: yếu tố MFA, recovery code, email, số điện thoại, thiết bị tin cậy và các ủy quyền đã cấp. Chỉ loại bỏ các liên kết không còn đáng tin hoặc đã xác định trái phép; việc xóa mọi yếu tố xác thực mà chưa chuẩn bị đường khôi phục có thể làm chủ tài khoản mất quyền truy cập lâu dài.
+Review related changes during the incident window: MFA factors, recovery codes, emails, phone numbers, trusted devices, and granted authorizations. Remove only untrusted or confirmed unauthorized links; wiping all authentication factors without preparing a recovery path can lock out the owner long-term.
 
-Sau khi hoàn tất, hướng người dùng qua luồng xác thực thông thường với yêu cầu MFA tương ứng. Tránh biến reset token thành phiên có đủ quyền nghiệp vụ. Chỉ đánh dấu khôi phục xong khi các điều kiện bổ sung của sự cố đã đạt, thay vì chỉ kiểm tra mật khẩu mới đã được lưu.
+After completion, route the user through the normal authentication flow with matching MFA requirements. Avoid turning reset tokens into full business-privilege sessions. Mark recovery complete only when additional incident conditions are met, rather than checking only that the new password was saved.
 
-## 7. Thu hồi phiên, token và truy cập liên kết
+## 7. Revoking Sessions, Tokens, and Linked Access
 
-### 7.1. Đổi mật khẩu không tự thay đổi mọi trạng thái xác thực
+### 7.1. Changing a Password Does Not Change Every Authentication State
 
-Mật khẩu thường được kiểm tra khi tạo phiên hoặc thực hiện xác minh lại. Các request sau có thể chỉ mang cookie hay token. Nếu máy chủ chỉ xác minh cookie hoặc chữ ký token mà không kiểm tra trạng thái thu hồi, việc cập nhật password verifier sẽ không tác động đến request đó.
+Passwords are usually checked when creating a session or re-authenticating. Subsequent requests may carry only cookies or tokens. If the server checks only cookie or token signatures without checking revocation status, updating the password verifier will not affect those requests.
 
-Theo [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#manual-session-expiration), kết thúc phiên cần được thực thi phía máy chủ. Xóa cookie trên một trình duyệt không vô hiệu hóa bản sao đã bị lấy cắp. Các sự kiện rủi ro và khôi phục cũng cần được gắn với yêu cầu xác thực lại phù hợp.
+According to [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#manual-session-expiration), session termination must be enforced server-side. Deleting a cookie in one browser does not invalidate a stolen copy. Risk events and recovery also need binding to appropriate re-authentication requirements.
 
-| Loại truy cập | Hành động cần thiết kế | Giới hạn cần hiểu |
+| Access Type | Action to Design | Limitation to Understand |
 |---|---|---|
-| Phiên lưu trên máy chủ | Đánh dấu thu hồi hoặc xóa bản ghi phiên trong phạm vi sự cố | Xóa phiên của trình duyệt hiện tại không bao phủ các thiết bị khác. |
-| Cookie “ghi nhớ đăng nhập” | Vô hiệu hóa verifier hoặc bản ghi tương ứng | Cookie này có thể tái tạo phiên sau khi phiên thông thường đã bị xóa. |
-| Refresh token | Thu hồi token hoặc nhóm token theo mô hình máy chủ | Ngăn cấp mới chưa đồng nghĩa access token cũ đã bị chặn. |
-| Access token dạng opaque | Tra cứu trạng thái hoặc introspection theo thiết kế | Cache kết quả còn hiệu lực tạo ra độ trễ thu hồi. |
-| Access token dạng JWT | Có cơ chế kiểm tra trạng thái, phiên bản, denylist hoặc giới hạn hiệu lực phù hợp | Chỉ kiểm tra chữ ký và `exp` không nhận biết được sự kiện compromise. |
-| Reset link và recovery token | Vô hiệu hóa những token còn tồn đọng trong phạm vi cần thu hồi | Nếu còn hợp lệ, chúng có thể khôi phục lại quyền truy cập đã bị chặn. |
+| Server-stored session | Mark revoked or delete session records in incident scope | Clearing the current browser's session does not cover other devices. |
+| "Remember me" cookie | Invalidate the corresponding verifier or record | This cookie can recreate a session after normal sessions are deleted. |
+| Refresh token | Revoke tokens or token families per server model | Blocking new issuance does not mean old access tokens are already blocked. |
+| Opaque access token | Look up status or introspection per design | Caching valid results creates a revocation delay. |
+| JWT access token | Have appropriate state, version, denylist, or lifetime-limit checks | Checking only signature and `exp` does not detect compromise events. |
+| Reset links and recovery tokens | Invalidate outstanding tokens within revocation scope | If still valid, they can restore blocked access. |
 
-Không dùng việc xoay khóa ký JWT toàn hệ thống như hành động mặc định cho một tài khoản bị lộ mật khẩu. Khóa ký là tài sản khác, có phạm vi ảnh hưởng khác; việc xử lý khóa cần dựa trên bằng chứng và kế hoạch riêng.
+Never use system-wide JWT signing-key rotation as a default action for one user's exposed password. Signing keys are a different asset with a different blast radius; key handling must be based on separate evidence and planning.
 
-### 7.2. OAuth: xác định phạm vi thu hồi
+### 7.2. OAuth: Defining Revocation Scope
 
-[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1) quy định cơ chế thu hồi token OAuth và mô tả quan hệ giữa token bị thu hồi với các token hoặc grant liên quan theo chính sách authorization server. Không giả định mọi token của người dùng bị thu hồi chỉ từ một lời gọi cho một refresh token.
+[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1) defines OAuth token revocation and describes relationships between revoked tokens and related tokens or grants per authorization server policy. Never assume every token of a user is revoked from a single call for one refresh token.
 
-Trong thiết kế ứng phó, cần lập danh mục client, grant và các token nằm trong phạm vi. Theo dõi lỗi và độ trễ lan truyền, đồng thời kiểm tra việc từ chối ở resource server. Một thông báo “đã gửi yêu cầu thu hồi” chưa phải bằng chứng rằng mọi nơi tiêu thụ token đã thực thi quyết định.
+In response design, inventory in-scope clients, grants, and tokens. Monitor errors and propagation delay while verifying rejection at resource servers. A "revocation request sent" message is not proof that every token consumer has enforced the decision.
 
-Các ủy quyền và API key được tạo trong khoảng thời gian tài khoản bị chiếm cần được xem xét riêng. Chúng có thể tồn tại ngoài phiên đăng nhập ban đầu. Ngược lại, không tự động thu hồi mọi tích hợp hợp lệ của người dùng mà không đánh giá phạm vi và tác động nghiệp vụ.
+Authorizations and API keys created during the compromise window require separate review. They can persist outside the initial login session. Conversely, do not automatically revoke all legitimate user integrations without evaluating scope and business impact.
 
-### 7.3. SSO và liên kết danh tính
+### 7.3. SSO and Identity Linking
 
-Trong SSO, mật khẩu có thể thuộc identity provider, còn mỗi ứng dụng giữ phiên cục bộ riêng. Xử lý ở IdP và xử lý ở relying party là những trách nhiệm liên quan nhưng không đồng nhất.
+In SSO, passwords may belong to the identity provider while each application keeps its own local sessions. Handling at the IdP and handling at relying parties are related yet non-identical responsibilities.
 
-Ví dụ, đổi mật khẩu và kết thúc phiên IdP chưa bảo đảm ứng dụng đã kết thúc phiên cục bộ nếu hai bên không có cơ chế phối hợp tương ứng. Ngược lại, đăng xuất một ứng dụng chưa chắc ngăn trình duyệt dùng phiên IdP còn hoạt động để đăng nhập trở lại.
+For example, changing the password and ending the IdP session does not guarantee an application ended its local session unless both sides have a matching coordination mechanism. Conversely, logging out of one app may not stop the browser from using an active IdP session to sign back in.
 
-Một hồ sơ sự cố nên chỉ rõ bên sở hữu credential, nơi lưu phiên và giao thức thông báo thu hồi hoặc logout được hỗ trợ. Kiểm tra bằng hành vi thực tế ở ứng dụng, thay vì chỉ dựa vào nhãn “đã logout toàn bộ” trên giao diện quản trị.
+An incident record should identify who owns credentials, where sessions reside, and which revocation or logout protocols are supported. Test actual behavior in applications rather than relying only on a "logged out everywhere" label in an admin UI.
 
-Nếu ứng dụng cho phép liên kết thêm tài khoản đăng nhập, cần rà soát các liên kết được tạo trong cửa sổ sự cố. Một identity liên kết trái phép có thể trở thành đường quay lại dù mật khẩu ban đầu đã đổi.
+If the application lets users link additional sign-in accounts, audit links created in the incident window. An unauthorized linked identity can become a backdoor even after the original password changed.
 
-## 8. Ví dụ Java: kiểm tra trạng thái và phiên bản xác thực
+## 8. Java Example: Checking Account State and Authentication Epoch
 
-### 8.1. Ý tưởng `authEpoch`
+### 8.1. The `authEpoch` Idea
 
-Một thiết kế có thể lưu số nguyên `authEpoch` trên tài khoản. Khi cấp phiên thông thường, phiên nhận phiên bản hiện tại. Khi cần vô hiệu hóa tập phiên cũ, máy chủ tăng phiên bản và các phiên mang giá trị cũ sẽ không qua được cổng kiểm tra.
+A design can store an integer `authEpoch` on the account. When issuing a normal session, the session receives the current epoch. When old sessions must be invalidated, the server increments the epoch and sessions carrying old values fail the check gate.
 
 ```text
-Tài khoản ban đầu: state=ACTIVE, authEpoch=7
-Phiên A: purpose=NORMAL, authEpoch=7
+Initial account: state=ACTIVE, authEpoch=7
+Session A: purpose=NORMAL, authEpoch=7
 
-Sau quyết định khoanh vùng:
-Tài khoản: state=RECOVERY_REQUIRED, authEpoch=8
-Phiên A: vẫn mang authEpoch=7 -> bị từ chối
+After containment decision:
+Account: state=RECOVERY_REQUIRED, authEpoch=8
+Session A: still carries authEpoch=7 -> rejected
 
-Sau hoàn tất khôi phục theo chính sách:
-Tài khoản: state=ACTIVE, authEpoch=9
-Đăng nhập mới tạo phiên B: purpose=NORMAL, authEpoch=9
+After completing recovery per policy:
+Account: state=ACTIVE, authEpoch=9
+New sign-in creates session B: purpose=NORMAL, authEpoch=9
 ```
 
-Các số trong ví dụ chỉ minh họa. `authEpoch` là dữ liệu ứng dụng tự định nghĩa, không phải claim chuẩn có sẵn mà mọi JWT hay nhà cung cấp OIDC đều hiểu. Cần thiết kế nơi phát hành và mọi nơi kiểm tra cùng thực thi quy tắc.
+Numbers in the example are illustrative only. `authEpoch` is application-defined data, not a standard built-in claim understood by every JWT or OIDC provider. Both issuers and every verifier must be designed to enforce the rule together.
 
-### 8.2. Cổng kiểm tra minh họa bằng Java 17
+### 8.2. Illustrative Check Gate in Java 17
 
 ```java
 import java.time.Instant;
@@ -257,7 +257,7 @@ public final class CompromiseGate {
         }
     }
 
-    // Chỉ tạo từ phiên phía server hoặc token đã được xác minh đầy đủ.
+    // Constructed only from server-side session or fully verified token.
     public record SessionProof(
             String subjectId,
             SessionPurpose purpose,
@@ -290,85 +290,85 @@ public final class CompromiseGate {
 }
 ```
 
-Cổng này chỉ trả lời liệu trạng thái tài khoản và phiên có cho phép tiếp tục đường truy cập thông thường hay không. Nó chưa thay thế xác minh chữ ký, issuer, audience, thời hạn và các ràng buộc token; cũng chưa thay thế kiểm tra RBAC/ABAC cho tài nguyên cụ thể.
+This gate only answers whether account state and session permit continuing on the normal access path. It does not replace verifying signatures, issuer, audience, lifetime, and token bindings; nor does it replace RBAC/ABAC checks for specific resources.
 
-`SessionProof` không được tạo từ các trường JSON chưa được xác thực do client gửi. `AccountSnapshot` phải lấy từ nguồn trạng thái đáng tin cậy và đúng tài khoản. Nếu hệ thống đa tenant có thể trùng `subjectId`, cần đưa tenant hoặc namespace của identity vào định danh và đối chiếu tương ứng.
+`SessionProof` must never be constructed from unverified JSON fields sent by the client. `AccountSnapshot` must come from a trusted state source for the right account. If a multi-tenant system can collide on `subjectId`, include tenant or identity namespace in identifiers and match accordingly.
 
-Một phiên có `purpose=RECOVERY` sẽ bị từ chối ở cổng này dù tài khoản đã trở lại `ACTIVE` và phiên bản trùng nhau. Các endpoint khôi phục cần bộ kiểm tra riêng cho mục đích, bước đã cấp và bằng chứng; không dùng kết quả cổng truy cập thông thường để cấp quyền khôi phục.
+A session with `purpose=RECOVERY` will be rejected at this gate even if the account returned to `ACTIVE` and the epoch matches. Recovery endpoints need separate checks for purpose, granted step, and proof; never use normal-access gate results to authorize recovery.
 
-### 8.3. Cập nhật trạng thái cần tính nguyên tử và tính lặp an toàn
+### 8.3. State Updates Need Atomicity and Idempotency
 
-Mã giả cho quyết định khoanh vùng một tài khoản:
+Pseudocode for an account containment decision:
 
 ```text
-bắt đầu transaction
-    xác minh người hoặc dịch vụ ra quyết định có quyền thực hiện
-    đọc và khóa trạng thái tài khoản hiện tại
+begin transaction
+    verify acting person or service has authority
+    read and lock current account state
 
-    nếu incident_action_id đã được áp dụng cho tài khoản này:
-        trả kết quả đã lưu, không áp dụng lại
+    if incident_action_id has already been applied to this account:
+        return stored result, do not re-apply
 
-    tăng authEpoch
-    nếu trạng thái hiện tại không phải DISABLED:
-        chuyển sang RECOVERY_REQUIRED
+    increment authEpoch
+    if current state is not DISABLED:
+        transition to RECOVERY_REQUIRED
 
-    ghi quyết định và phiên bản mới vào audit
-    ghi sự kiện thu hồi vào outbox trong cùng transaction
-kết thúc transaction
+    write decision and new epoch to audit
+    write revocation event to outbox in same transaction
+commit transaction
 
-consumer xử lý sự kiện thu hồi với cơ chế chống áp dụng trùng
-theo dõi từng hệ thống đích cho tới khi có kết quả thực thi
+consumer processes revocation event with deduplication
+track each target system until execution outcome is confirmed
 ```
 
-Khóa chống trùng cần bao gồm đúng hành động sự cố và tài khoản. Nếu một sự cố mới xuất hiện sau khi tài khoản đã được khôi phục, hệ thống phải có thể thực hiện lần khoanh vùng mới. Không dùng một cờ “đã từng xử lý” để bỏ qua mọi sự kiện về sau.
+The deduplication key must include the exact incident action and account. If a new incident occurs after the account has already been recovered, the system must be able to perform a new containment. Never use an "already handled" flag to ignore all future events.
 
-Outbox giúp tránh khoảng trống giữa cập nhật cơ sở dữ liệu và phát sự kiện, nhưng không làm mọi dịch vụ thu hồi tức thì. Cần theo dõi tuổi sự kiện, lần thử, lỗi và kết quả ở nơi thực thi. Không đánh dấu ứng phó hoàn tất chỉ vì đã ghi thành công vào outbox.
+An outbox avoids gaps between database updates and event publishing, yet does not make every service revoke instantaneously. Track event age, retries, errors, and results at execution points. Never mark response complete merely because writing to the outbox succeeded.
 
-### 8.4. Cache và request đang chạy
+### 8.4. Caching and In-Flight Requests
 
-Nếu dịch vụ cache `AccountSnapshot` quá lâu, phiên cũ vẫn có thể được chấp nhận trong cửa sổ cache. Phải định nghĩa giới hạn lan truyền, cơ chế cập nhật và cách xử lý khi không đọc được trạng thái. Với thao tác nhạy cảm, có thể cần đọc nguồn nhất quán hơn thay vì dùng snapshot chưa được xác nhận còn mới.
+If a service caches `AccountSnapshot` too long, stale sessions may still be accepted during the cache window. Define propagation limits, update mechanisms, and handling when state is unreachable. For sensitive actions, reading a fresher consistent source may be needed rather than an unverified snapshot.
 
-Một request có thể đã qua cổng trước lúc `authEpoch` tăng. Tăng phiên bản không tự hủy tác vụ đang chạy, kết nối WebSocket hoặc công việc nền đã nhận. Tùy rủi ro, cần kiểm tra lại trước khi thực hiện tác động nhạy cảm, gắn phiên bản vào lệnh đã xếp hàng hoặc chủ động kết thúc kết nối liên quan.
+A request may pass the gate right before `authEpoch` increments. Incrementing the epoch does not automatically cancel in-flight tasks, WebSocket connections, or queued background jobs. Depending on risk, re-check before performing sensitive side effects, attach the epoch to queued commands, or actively close related connections.
 
-Đối với thay credential, kiểm tra phiên bản và ghi thay đổi phải có kiểm soát đồng thời. Hai luồng khôi phục cùng vượt qua bước kiểm tra sơ bộ không được cùng tiêu thụ một token hoặc ghi đè kết quả của nhau. Có thể dùng khóa bản ghi, cập nhật có điều kiện theo phiên bản hoặc cơ chế giao dịch tương đương.
+For credential replacement, version checks and change writes need concurrency control. Two recovery flows both passing preliminary checks must never both consume a token or overwrite each other's outcomes. Row locking, version-conditional updates, or equivalent transactional mechanisms can be used.
 
-## 9. Tình huống xuyên suốt: tài khoản quản trị bị phishing
+## 9. End-to-End Scenario: Admin Account Phished
 
-Một quản trị viên báo đã nhập mật khẩu vào trang giả. Hệ thống có phiên web, ứng dụng di động, refresh token cho một client và chức năng liên kết thêm tài khoản SSO.
+An administrator reports entering their password on a fake page. The system has web sessions, a mobile app, refresh tokens for a client, and a feature to link extra SSO accounts.
 
-| Thời điểm tương đối | Sự kiện và phản ứng |
+| Relative Time | Event and Response |
 |---|---|
-| T0 | Tiếp nhận báo cáo qua kênh đã thiết kế; ghi nhận tài khoản, thời gian và nguồn bằng chứng. |
-| T1 | Xác minh căn cứ, hạn chế tài khoản, tăng phiên bản xác thực và ngăn tạo phiên thông thường bằng credential bị ảnh hưởng. |
-| T2 | Thu hồi các phiên và token trong phạm vi; kiểm tra cả cơ chế ghi nhớ đăng nhập và các kết nối còn mở. |
-| T3 | Đối chiếu hoạt động quanh cửa sổ sự cố: cấp quyền, tạo API key, thêm MFA, thay email và liên kết identity. |
-| T4 | Xác minh chủ tài khoản bằng bằng chứng phù hợp còn đáng tin; thay credential và xử lý những thay đổi trái phép. |
-| T5 | Xác nhận kết quả thu hồi tại các hệ thống liên quan, hoàn tất điều kiện khôi phục rồi yêu cầu đăng nhập lại. |
-| T6 | Theo dõi truy cập và hành vi nhạy cảm; đóng sự cố khi các nghĩa vụ xử lý đã hoàn tất. |
+| T0 | Receive report via designed channel; record account, timestamp, and evidence source. |
+| T1 | Verify grounds, restrict account, increment authentication epoch, and block normal session creation with affected credential. |
+| T2 | Revoke in-scope sessions and tokens; check remember-me mechanisms and open connections too. |
+| T3 | Audit activity around incident window: role grants, API key creation, MFA additions, email changes, and identity links. |
+| T4 | Verify account owner with trustworthy remaining proof; replace credential and address unauthorized changes. |
+| T5 | Confirm revocation results across related systems, complete recovery conditions, then require re-login. |
+| T6 | Monitor access and sensitive behavior; close incident once response obligations complete. |
 
-Nếu phát hiện một identity liên kết trái phép, việc đổi mật khẩu cục bộ sẽ không tự gỡ liên kết đó. Nếu phát hiện một API key mới tạo, việc kết thúc phiên web cũng không chứng minh key đã hết hiệu lực. Mỗi đường truy cập cần có chủ sở hữu và hành động xử lý riêng.
+If an unauthorized linked identity is found, changing the local password will not automatically unlink it. If a newly created API key is found, terminating the web session also does not prove the key is invalidated. Each access path needs its own owner and remediation action.
 
-Nếu kiểm tra phát hiện tài khoản chỉ đăng nhập qua IdP, nơi đổi mật khẩu chính là IdP. Ứng dụng vẫn phải xử lý phiên của mình và phối hợp kiểm tra các đường truy cập liên quan. Không yêu cầu người dùng cung cấp mật khẩu IdP cho ứng dụng để “xác minh sự cố”.
+If review finds the account signs in solely via an IdP, the place to change the password is the IdP. The application must still handle its own sessions and coordinate checking related access paths. Never ask the user to give their IdP password to the application to "verify the incident."
 
-Với tài khoản đặc quyền, cần xem lại hành động quản trị trong khoảng bị ảnh hưởng. Khôi phục credential không hoàn tác các thay đổi quyền, tải dữ liệu hoặc cấu hình mà kẻ tấn công đã thực hiện.
+For privileged accounts, review administrative actions within the affected window. Restoring credentials does not undo permission changes, data downloads, or configuration edits the attacker already performed.
 
-## 10. Giao tiếp, kiểm toán và điều kiện đóng sự cố
+## 10. Communication, Auditing, and Incident Closure Conditions
 
-### 10.1. Thông báo đúng mức và qua kênh phù hợp
+### 10.1. Appropriate Notification via Appropriate Channels
 
-Thông báo nên nêu hành động đã thực hiện, điều người dùng cần làm và cách phản hồi nếu không nhận ra sự kiện. Không yêu cầu trả lời email bằng mật khẩu, OTP hoặc recovery code. Hướng người dùng truy cập ứng dụng hoặc trang khôi phục đã biết thay vì tin một liên kết bất kỳ trong thông điệp.
+Notifications should state the action taken, what the user needs to do, and how to respond if they do not recognize the event. Never ask to reply to emails with passwords, OTPs, or recovery codes. Direct users to visit the known official application or recovery page instead of trusting arbitrary links in messages.
 
-Nếu nghi email khôi phục đã bị chiếm, không chỉ gửi mọi bằng chứng cần thiết vào chính kênh đó. Dùng phương án thông báo và xác minh đã được tổ chức thiết kế, tránh bổ sung kênh mới chỉ từ lời khai của người đang yêu cầu hỗ trợ.
+If recovery email is suspected compromised, do not send all required proof solely into that channel. Use notification and verification options designed by the organization, avoiding adding new channels solely on a support requester's claim.
 
-Ví dụ nội dung sau khi đã có quyết định khoanh vùng:
+Example wording after a containment decision:
 
-> Chúng tôi đã hạn chế truy cập thông thường của tài khoản sau một sự kiện bảo mật. Hãy mở ứng dụng chính thức và làm theo quy trình khôi phục. Nếu bạn không nhận ra sự kiện này, liên hệ bộ phận hỗ trợ qua kênh đã công bố. Không cung cấp mật khẩu hoặc mã xác thực cho người liên hệ với bạn.
+> We have restricted normal access to your account following a security event. Please open the official application and follow the recovery process. If you do not recognize this event, contact support via published channels. Never share passwords or verification codes with anyone contacting you.
 
-Không khẳng định “toàn bộ truy cập đã bị chặn” khi vẫn đang chờ kết quả thu hồi từ một hệ thống. Thông báo cần phản ánh đúng trạng thái đã quan sát được.
+Do not claim "all access has been blocked" while still waiting for revocation confirmation from a system. Notifications must reflect actually observed state.
 
-### 10.2. Sự kiện kiểm toán cần mô tả quyết định
+### 10.2. Audit Events Must Describe Decisions
 
-Ví dụ dữ liệu đã lọc cho một sự kiện:
+Example filtered data for an event:
 
 ```text
 event_type: ACCOUNT_CONTAINMENT_APPLIED
@@ -381,53 +381,53 @@ auth_epoch_after: 8
 revocation_delivery: PENDING
 ```
 
-Đây là minh họa, không phải schema bắt buộc. Cần ghi nhận actor có thẩm quyền, lý do, phiên bản trạng thái, thời điểm và kết quả xử lý. Nhật ký phải có kiểm soát quyền đọc, thời hạn lưu và bảo vệ tính toàn vẹn phù hợp.
+This is an illustration, not a mandatory schema. Record authorized actor, reason, state version, timestamp, and outcome. Logs require appropriate read-access controls, retention periods, and integrity protection.
 
-Không ghi raw token, mật khẩu cũ, mật khẩu mới hoặc toàn bộ request khôi phục. Metrics có thể theo dõi thời gian từ xác minh compromise đến hạn chế truy cập, độ trễ thu hồi và số sự cố khôi phục còn tồn. Tránh dùng email hay user ID làm nhãn metric có số lượng giá trị không giới hạn.
+Never log raw tokens, old passwords, new passwords, or full recovery requests. Metrics can track time from compromise verification to access restriction, revocation latency, and open recovery incidents. Avoid using email or user IDs as unbounded metric labels.
 
-### 10.3. Đóng sự cố theo kết quả, không chỉ theo thao tác
+### 10.3. Closing Incidents by Outcomes, Not Merely Actions
 
-Điều kiện đóng cần tương ứng phạm vi đã xác minh. Với tình huống một tài khoản, có thể bao gồm credential bị ảnh hưởng đã vô hiệu, chủ tài khoản đã được xác minh, phiên và token liên quan đã xử lý, thay đổi trái phép đã được xem xét, và thông báo đã được thực hiện theo chính sách.
+Closure criteria must match verified scope. For a single-account incident, this may include affected credential invalidated, account owner verified, related sessions and tokens handled, unauthorized changes reviewed, and notifications performed per policy.
 
-Với sự cố hạ tầng, còn cần xác nhận đường rò rỉ đã được kiểm soát và kế hoạch xử lý các tài khoản liên quan đã hoàn tất. Không dùng việc một người dùng đăng nhập thành công làm bằng chứng rằng toàn bộ sự cố kho credential đã kết thúc.
+For infrastructure incidents, confirm the leak vector is contained and remediation plans for affected accounts are complete. Never use a single user signing in successfully as proof that an entire credential-store incident has ended.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Chỉ cập nhật password verifier | Phiên, token hoặc đường khôi phục cũ có thể còn dùng được | Kiểm kê và xử lý các đường truy cập trong phạm vi. |
-| Khóa tài khoản từ mọi request báo mất mật khẩu công khai | Có thể bị lạm dụng gây gián đoạn | Phân biệt yêu cầu reset với quyết định khoanh vùng có căn cứ. |
-| Dùng mật khẩu đã lộ làm bằng chứng duy nhất để khôi phục | Kẻ biết bí mật có thể chiếm luồng đổi credential | Dùng bằng chứng phù hợp khác còn đáng tin. |
-| Tin email hoặc MFA vừa được thay đổi | Có thể trao quyền khôi phục cho bên đã chiếm tài khoản | Đối chiếu nguồn gốc thay đổi và xác minh độc lập. |
-| Tự mở lại tài khoản `DISABLED` sau reset | Vượt qua một quyết định đình chỉ khác | Bảo toàn trạng thái và yêu cầu phê duyệt mở lại tương ứng. |
-| Cho rằng JWT có chữ ký hợp lệ luôn được chấp nhận | Không phản ánh thu hồi và trạng thái hiện tại | Bổ sung cơ chế thực thi trạng thái phù hợp mô hình token. |
-| Có event thu hồi nhưng không theo dõi consumer | Không biết hệ thống đích đã áp dụng hay chưa | Ghi nhận kết quả, retry có kiểm soát và cảnh báo lỗi tồn. |
-| Yêu cầu người dùng thay mật khẩu trên thiết bị đang bị chiếm | Bí mật mới có thể tiếp tục bị lấy | Kết hợp xử lý thiết bị và sử dụng môi trường đáng tin. |
-| Tự cấp lại mọi quyền từng tồn tại | Có thể khôi phục cả quyền đã được cấp trái phép | Đánh giá quyền theo nguồn chuẩn và bằng chứng sự cố. |
+| Only updating the password verifier | Old sessions, tokens, or recovery paths may still work | Inventory and handle in-scope access paths. |
+| Locking accounts from any public lost-password request | Can be abused to cause disruption | Distinguish reset requests from grounded containment decisions. |
+| Using the exposed password as sole proof to recover | Anyone knowing the secret can hijack the change flow | Use other trustworthy remaining proof. |
+| Trusting recently changed email or MFA | Can hand recovery authority to the attacker | Reconcile change origin and verify independently. |
+| Automatically reopening `DISABLED` accounts after reset | Bypasses another suspension decision | Preserve state and require matching reopen approval. |
+| Assuming valid JWT signatures are always acceptable | Fails to reflect revocation and current state | Add state-enforcement mechanisms suited to the token model. |
+| Having revocation events without tracking consumers | Unknown whether target systems applied them | Record outcomes, bounded retries, and backlog alerts. |
+| Requiring users to change passwords on a compromised device | New secret may continue to be stolen | Combine device remediation and use trusted environments. |
+| Automatically restoring all previously held rights | May restore unauthorized granted rights | Evaluate permissions against authoritative sources and incident evidence. |
 
-## 12. Các tình huống cần kiểm chứng khi triển khai
+## 12. Scenarios to Verify During Implementation
 
-Các tình huống dưới đây giúp kiểm tra thiết kế ứng phó bằng tài khoản và dữ liệu giả lập. Chúng là tiêu chí cho phần triển khai, không đòi hỏi sử dụng mật khẩu hoặc token thật của người dùng.
+The scenarios below help test response designs using test accounts and mock data. They are implementation criteria and do not require using real user passwords or tokens.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Phiên có epoch cũ sau quyết định khoanh vùng | Truy cập thông thường bị từ chối tại những nơi cần thực thi. |
-| Phiên khôi phục gọi API xuất dữ liệu hoặc cấp role | Bị từ chối vì sai mục đích và thiếu quyền. |
-| Tài khoản `DISABLED` hoàn tất đặt lại mật khẩu | Không tự được mở lại. |
-| Hai request cùng tiêu thụ một reset token | Tối đa một lần thay credential thành công theo giao dịch. |
-| Lặp lại cùng hành động khoanh vùng do retry | Không tạo thêm tác động ngoài thiết kế; có kết quả chống trùng. |
-| Một sự cố mới xuất hiện sau lần khôi phục trước | Có thể thực hiện lần khoanh vùng mới với định danh hành động mới. |
-| Sự kiện thu hồi tới một dịch vụ bị chậm | Có thể quan sát độ trễ; không báo hoàn tất sai. |
-| Resource server còn cache trạng thái cũ | Cửa sổ thu hồi được đo và đáp ứng chính sách đã định nghĩa. |
-| Request nhạy cảm đã bắt đầu trước sự kiện | Cơ chế kiểm tra lại hoặc hủy tác vụ được thực thi theo thiết kế. |
-| IdP đã logout nhưng ứng dụng còn phiên | Phiên ứng dụng vẫn được xử lý và kiểm tra độc lập. |
-| Có MFA hoặc identity liên kết trái phép | Được xem xét và loại bỏ đúng phạm vi trước khi đóng sự cố. |
-| Quy trình hỗ trợ và log lỗi được bật | Không xuất hiện mật khẩu, raw reset token hoặc bearer token trong dữ liệu thu thập. |
+| Session with stale epoch after containment decision | Normal access rejected wherever enforcement is required. |
+| Recovery session calls data-export or role-grant API | Rejected for wrong purpose and missing permission. |
+| `DISABLED` account completes password reset | Not automatically reopened. |
+| Two requests concurrently consume one reset token | At most one credential change succeeds transactionally. |
+| Repeating the same containment action due to retry | Produces no unintended extra effect; deduplicated result. |
+| New incident occurs after prior recovery | Can perform new containment with new action identifier. |
+| Revocation event arrives slowly at a service | Latency is observable; no false completion reported. |
+| Resource server caches stale state | Revocation window is measured and meets defined policy. |
+| Sensitive request started prior to event | Re-check or task-cancellation mechanism executes per design. |
+| IdP logged out yet application still has a session | Application session is still handled and checked independently. |
+| Unauthorized MFA or linked identity exists | Reviewed and removed within scope before closing incident. |
+| Support workflows and error logs enabled | No passwords, raw reset tokens, or bearer tokens appear in collected data. |
 
-## 13. Bài tập thiết kế
+## 13. Design Exercise
 
-Một nền tảng học tập có tài khoản thường và tài khoản quản trị. Người dùng đăng nhập bằng mật khẩu cùng MFA; hệ thống phát phiên web và refresh token cho ứng dụng di động. Một quản trị viên báo đã nhập mật khẩu vào trang giả. Nhật ký cho thấy có thêm phương thức MFA và một API key được tạo sau thời điểm đó.
+A learning platform has regular accounts and administrator accounts. Users sign in with password and MFA; the system issues web sessions and refresh tokens for a mobile app. An administrator reports entering their password on a fake page. Logs show an MFA method was added and an API key was created after that time.
 
-Hãy thiết kế quy trình từ tiếp nhận đến đóng sự cố. Làm rõ bằng chứng cần xác minh, phạm vi truy cập bị hạn chế, cách thu hồi phiên và token, cách xử lý MFA và API key mới tạo, cùng điều kiện mở lại truy cập quản trị.
+Design the workflow from intake to incident closure. Clarify proof to verify, restricted access scope, how sessions and tokens are revoked, how newly created MFA and API keys are handled, and conditions to reopen administrative access.
 
-Giải thích thêm hành vi khi dịch vụ thu hồi token không sẵn sàng, khi hai yêu cầu khôi phục chạy đồng thời và khi tài khoản đang bị đình chỉ vì một lý do độc lập. Một thiết kế đầy đủ phải cho biết hệ thống quan sát kết quả thực thi ở đâu, thay vì chỉ liệt kê các API đã gọi.
+Also explain behavior when the token-revocation service is unavailable, when two recovery requests run concurrently, and when the account is suspended for an independent reason. A complete design must show where the system observes execution outcomes, rather than merely listing called APIs.

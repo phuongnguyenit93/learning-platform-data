@@ -1,145 +1,145 @@
-# Encryption in transit
+# Encryption in Transit
 
-## 1. Dữ liệu cần được bảo vệ trên những đường truyền nào?
+## 1. On Which Transmission Paths Must Data Be Protected?
 
-Encryption in transit là bảo vệ dữ liệu trong quá trình truyền giữa các thành phần bằng cơ chế mật mã phù hợp. Mục tiêu không chỉ là làm cho một gói tin khó đọc, mà còn bảo vệ tính toàn vẹn và xác thực đối tác theo mô hình giao thức được chọn.
+Encryption in transit is protecting data during transmission between components using an appropriate cryptographic mechanism. The goal is not merely to make a packet hard to read, but also to protect integrity and authenticate peers according to the chosen protocol model.
 
-Một nền tảng học tập có thể dùng HTTPS cho trang đăng nhập nhưng vẫn gửi credential từ backend tới dịch vụ thông báo qua kết nối không được bảo vệ. Hệ thống cũng có thể mã hóa chặng từ trình duyệt tới edge, rồi chuyển dữ liệu dưới dạng rõ từ edge tới ứng dụng. Câu “website đã có HTTPS” không mô tả đủ phạm vi dữ liệu đang được bảo vệ.
+A learning platform may use HTTPS for its login page while still sending credentials from the backend to a notification service over an unprotected connection. A system might also encrypt the hop from the browser to the edge, then forward data in plaintext from the edge to the application. Saying "the website already has HTTPS" does not sufficiently describe the scope of data being protected.
 
-Trong thiết kế yêu cầu bảo mật, cần đi từ tài sản và luồng dữ liệu tới từng kết nối cụ thể: ai gửi, ai nhận, qua ranh giới nào, giao thức gì, ai xác minh đối tác và hành vi khi không thiết lập được kết nối an toàn.
+In security requirements design, one must trace from assets and data flows to each concrete connection: who sends, who receives, across which boundary, over which protocol, who verifies the peer, and how the system behaves when a secure connection cannot be established.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt mã hóa đường truyền với encoding, hashing, mã hóa lưu trữ và mã hóa end-to-end ở lớp ứng dụng.
-- Kiểm kê các chặng dữ liệu và xác định nơi kết thúc bảo vệ của mỗi kênh.
-- Đặc tả profile giao thức, danh tính, nguồn tin cậy và chính sách không hạ cấp ngoài chủ đích.
-- Nhận diện rủi ro của TLS termination, kết nối nội bộ, tác vụ nền và đường truyền phụ.
-- Xây dựng bằng chứng nghiệm thu cho bảo mật, khả năng phục hồi và vận hành thay đổi.
+- Distinguish transport encryption from encoding, hashing, encryption at rest, and application-layer end-to-end encryption.
+- Inventory data hops and identify where protection terminates on each channel.
+- Specify protocol profiles, identities, trust sources, and policies against unintended downgrades.
+- Identify risks of TLS termination, internal connections, background jobs, and auxiliary paths.
+- Build acceptance evidence for security, recoverability, and change operations.
 
-## 2. Mục tiêu bảo vệ và giới hạn
+## 2. Protection Objectives and Boundaries
 
-### 2.1. Bí mật, toàn vẹn và xác thực không nên tách rời
+### 2.1. Confidentiality, Integrity, and Authentication Should Not Be Separated
 
-TLS là một cơ chế phổ biến để bảo vệ giao tiếp client-server trước nghe lén, sửa đổi và giả mạo thông điệp. Việc xác thực đối tác và cấu hình giao thức đúng là điều kiện quan trọng để kênh phục vụ mục tiêu đó. [RFC 8446 về TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html).
+TLS is a widely used mechanism for protecting client-server communication against eavesdropping, modification, and message spoofing. Proper peer authentication and protocol configuration are critical conditions for the channel to serve that goal. [RFC 8446 on TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html).
 
-Nếu client mã hóa nhưng chấp nhận bất kỳ chứng thư nào, dữ liệu có thể được gửi tới một đối tác giả. Nếu chỉ xác minh một hash không có nguồn tin cậy hoặc không có cơ chế xác thực phù hợp, kẻ trung gian có thể thay cả nội dung lẫn giá trị đi kèm.
+If a client encrypts yet accepts any certificate, data can be sent to a spoofed peer. If only a hash without a trusted source or proper authentication mechanism is verified, an intermediary can replace both the content and the accompanying value.
 
-Một yêu cầu đầy đủ phải mô tả bảo vệ nào cần có và danh tính nào được phép nhận dữ liệu. Không dùng mỗi từ “encrypted” để suy ra tất cả thuộc tính an toàn.
+A complete requirement must describe what protection is needed and which identities are allowed to receive the data. Do not use the single word "encrypted" to infer all security properties.
 
-### 2.2. Không nhầm với những thao tác khác
+### 2.2. Do Not Confuse with Other Operations
 
-| Cơ chế | Mục tiêu điển hình | Vì sao không thay bảo vệ đường truyền |
+| Mechanism | Typical objective | Why it does not replace transport protection |
 | --- | --- | --- |
-| Base64 hoặc encoding khác | Biểu diễn dữ liệu theo định dạng | Không cung cấp bí mật trước người biết cách giải mã biểu diễn |
-| Hash không khóa | Tạo dấu vết của dữ liệu | Không mã hóa nội dung và không tự xác thực nguồn gửi |
-| Mã hóa lưu trữ | Bảo vệ dữ liệu trên phương tiện lưu | Không tự bảo vệ bản sao đang được gửi qua mạng |
-| Chữ ký thông điệp | Bảo vệ nguồn gốc và tính toàn vẹn theo mô hình khóa | Không tự làm nội dung trở nên bí mật |
-| Mã hóa payload | Bảo vệ một nội dung giữa các điểm giải mã được chọn | Cần hợp đồng riêng; không tự che mọi header hoặc metadata truyền tải |
-| Kênh TLS được xác thực | Bảo vệ dữ liệu giữa các endpoint của kênh | Không bảo vệ dữ liệu sau khi endpoint hợp lệ đã giải mã |
+| Base64 or other encoding | Represent data in a format | Provides no confidentiality against anyone who knows how to decode the representation |
+| Unkeyed hash | Produce a fingerprint of data | Does not encrypt content and does not authenticate sender identity |
+| Encryption at rest | Protect data on storage media | Does not automatically protect copies being sent over the network |
+| Message signature | Protect origin and integrity under a key model | Does not automatically make content confidential |
+| Payload encryption | Protect specific content between chosen decryption points | Requires a separate contract; does not automatically hide all transport headers or metadata |
+| Authenticated TLS channel | Protect data between channel endpoints | Does not protect data after a valid endpoint decrypts it |
 
-Các cơ chế có thể được kết hợp, nhưng không nên dùng tên của cơ chế này để tuyên bố đã có thuộc tính của cơ chế khác.
+Mechanisms can be combined, but do not use one mechanism's name to claim properties belonging to another.
 
-### 2.3. Kênh kết thúc ở đâu, quyền đọc bắt đầu ở đó
+### 2.3. Where the Channel Terminates, Plaintext Access Begins
 
-Nếu một proxy kết thúc TLS, proxy có khả năng xử lý dữ liệu rõ theo chức năng của nó. Nếu proxy mở một kết nối TLS mới tới backend, đó là hai kênh được mã hóa, với proxy là một điểm có quyền truy cập nội dung.
+If a proxy terminates TLS, the proxy is able to process plaintext per its function. If the proxy opens a new TLS connection to the backend, those are two encrypted channels, with the proxy acting as a point holding access to the content.
 
-Mã hóa từng chặng có thể là kiến trúc phù hợp. Tuy nhiên, không nên gọi đó là mã hóa end-to-end chống lại chính proxy nếu proxy phải đọc nội dung.
+Hop-by-hop encryption can be an appropriate architecture. However, it should not be called end-to-end encryption against the proxy itself if the proxy must read the content.
 
-Nếu yêu cầu là trung gian không được đọc một loại payload, cần thiết kế bảo vệ payload hoặc thông điệp giữa các điểm cuối thực sự được tin cậy, cùng cơ chế quản lý khóa và chức năng xử lý tương ứng. Không chỉ đổi nhãn của TLS termination.
+If the requirement is that an intermediary must not read a payload type, payload or message protection must be designed between the actual trusted endpoints, with corresponding key management and processing logic—not merely relabeling TLS termination.
 
-### 2.4. Những gì vẫn cần kiểm soát ngoài đường truyền
+### 2.4. What Still Needs Control Outside the Transmission Path
 
-Encryption in transit không tự giải quyết:
+Encryption in transit does not automatically resolve:
 
-- Quyền của ứng dụng hoặc người dùng tại endpoint đã được xác thực.
-- Dữ liệu rõ trong bộ nhớ, log, trace, cache hoặc tệp xuất sau giải mã.
-- Mã độc trên client hoặc server đang có quyền đọc dữ liệu.
-- Nội dung sai nghiệp vụ do một đối tác hợp lệ trả về.
-- Mọi dạng metadata như địa chỉ mạng, thời điểm và kích thước trao đổi.
-- Request lặp do client retry hoặc một luồng nghiệp vụ thực hiện nhiều lần.
+- Application or user permissions at an already authenticated endpoint.
+- Plaintext in memory, logs, traces, caches, or exported files after decryption.
+- Malware on a client or server holding permission to read the data.
+- Business-invalid content returned by a legitimate peer.
+- All forms of metadata such as network addresses, timing, and exchange sizes.
+- Repeated requests caused by client retries or a business flow executing multiple times.
 
-Phạm vi còn lại cần được ghi nhận trong mô hình đe dọa và được giao cho các yêu cầu phù hợp khác.
+Remaining scope must be documented in the threat model and assigned to other appropriate requirements.
 
-## 3. Kiểm kê luồng dữ liệu trước khi chọn cấu hình
+## 3. Inventory Data Flows Before Selecting Configuration
 
-### 3.1. Bắt đầu từ tài sản
+### 3.1. Start from Assets
 
-Với nền tảng học tập, dữ liệu thuộc phạm vi có thể gồm credential, token, hồ sơ người học, bài nộp, kết quả kiểm tra, nội dung chưa công bố và dữ liệu quản trị.
+For a learning platform, in-scope data may include credentials, tokens, learner profiles, submissions, test results, unpublished content, and administrative data.
 
-Không chỉ kiểm kê các API người dùng thấy. Bản sao dữ liệu có thể đi qua queue, dịch vụ tìm kiếm, hệ thống quan sát, công cụ xuất báo cáo và tác vụ đồng bộ. Mỗi đường có thể tạo ra một kết nối không nằm trong cấu hình ingress của website.
+Do not inventory only user-facing APIs. Copies of data may pass through queues, search services, observability systems, report export tools, and sync jobs. Each path can create a connection outside the website's ingress configuration.
 
-### 3.2. Một luồng nhiều chặng
+### 3.2. A Multi-Hop Flow
 
 ```mermaid
 flowchart LR
-    A[Trình duyệt] -->|Kênh 1| B[Edge hoặc reverse proxy]
-    B -->|Kênh 2| C[Ứng dụng học tập]
-    C -->|Kênh 3| D[(Cơ sở dữ liệu)]
-    C -->|Kênh 4| E[Broker]
-    E -->|Kênh 5| F[Worker thông báo]
-    F -->|Kênh 6| G[API tích hợp]
-    C -->|Kênh 7| H[Hệ thống log và trace]
+    A[Browser] -->|Channel 1| B[Edge or reverse proxy]
+    B -->|Channel 2| C[Learning application]
+    C -->|Channel 3| D[(Database)]
+    C -->|Channel 4| E[Broker]
+    E -->|Channel 5| F[Notification worker]
+    F -->|Channel 6| G[Integration API]
+    C -->|Channel 7| H[Logging and tracing system]
 ```
 
-Các nhãn kênh không khẳng định tất cả đã có TLS. Chúng là những quan hệ truyền dữ liệu cần đánh giá, chọn cơ chế bảo vệ và có người chịu trách nhiệm.
+Channel labels do not assert that all already use TLS. They represent data transmission relationships needing evaluation, protection mechanism selection, and accountable owners.
 
-### 3.3. Danh mục kết nối minh họa
+### 3.3. Illustrative Connection Catalog
 
-| Chặng | Dữ liệu đi qua | Quyết định cần đặc tả |
+| Hop | Data traversing | Decisions to specify |
 | --- | --- | --- |
-| Trình duyệt tới edge | Phiên, thông tin đăng nhập, hồ sơ | HTTPS, policy trình duyệt và danh tính website |
-| Edge tới ứng dụng | Header và body đã giải mã ở edge | Kênh bảo vệ, danh tính upstream và nguồn tin cậy |
-| Ứng dụng tới cơ sở dữ liệu | Credential và bản ghi nghiệp vụ | Chế độ mã hóa bắt buộc và xác minh server của driver |
-| Producer tới broker | Sự kiện và dữ liệu người học | Kênh bảo vệ và danh tính broker |
-| Broker tới consumer | Cùng hoặc biến thể của sự kiện | Kết nối consumer riêng, không suy từ producer |
-| Worker tới API ngoài | Credential tích hợp và nội dung thông báo | Client profile, danh tính đích và failover |
-| Ứng dụng tới hệ thống quan sát | Log và trace có thể chứa dữ liệu nhạy cảm | Bảo vệ đường truyền và giảm dữ liệu ngay từ nguồn |
+| Browser to edge | Sessions, login credentials, profiles | HTTPS, browser policies, and website identity |
+| Edge to application | Headers and body decrypted at edge | Protection channel, upstream identity, and trust source |
+| Application to database | Credentials and business records | Mandatory encryption mode and driver server verification |
+| Producer to broker | Events and learner data | Protection channel and broker identity |
+| Broker to consumer | Same or variant events | Separate consumer connection, not inferred from producer |
+| Worker to external API | Integration credentials and notification content | Client profile, target identity, and failover |
+| Application to observability | Logs and traces that may hold sensitive data | Transport protection and data minimization at the source |
 
-Với mỗi chặng, bổ sung môi trường, host hoặc danh tính dịch vụ, port, client thư viện, cấu hình trust, owner và cách nghiệm thu. Port quen thuộc hoặc tên giao thức trong tài liệu không đủ chứng minh trạng thái triển khai.
+For each hop, add environment, host or service identity, port, client library, trust configuration, owner, and acceptance method. Familiar ports or protocol names in documentation are not enough to prove deployment state.
 
-### 3.4. Ranh giới mạng không phải bằng chứng tin cậy
+### 3.4. Network Boundaries Are Not Proof of Trust
 
-Một kết nối nằm trong VPC, subnet hoặc cluster vẫn có thể đi qua hạ tầng chia sẻ và những thành phần có mức tin cậy khác nhau. Nguồn tấn công cũng có thể đã ở bên trong môi trường.
+A connection inside a VPC, subnet, or cluster may still traverse shared infrastructure and components with differing trust levels. An attack source may also already reside inside the environment.
 
-Nếu một chặng được miễn mã hóa theo quyết định rủi ro của tổ chức, phải chỉ rõ chặng, loại dữ liệu, điều kiện kiểm soát và thời hạn ngoại lệ. Không coi mọi kết nối có nhãn “internal” là tự động nằm ngoài phạm vi yêu cầu.
+If a hop is exempted from encryption under an organizational risk decision, the exact hop, data types, compensating controls, and exception expiration must be stated. Do not treat every connection labeled "internal" as automatically out of scope for requirements.
 
-## 4. Chọn một profile bảo vệ được quản lý
+## 4. Selecting a Managed Protection Profile
 
-### 4.1. Profile phải xác định hơn một tên thuật toán
+### 4.1. A Profile Must Define More Than an Algorithm Name
 
-Một profile có thể quy định:
+A profile may stipulate:
 
-- Phiên bản giao thức được phép và thứ tự ưu tiên.
-- Tập cơ chế mật mã được chấp thuận theo nền tảng và mục tiêu bảo vệ.
-- Cách xác thực server, và xác thực client khi có yêu cầu.
-- Nguồn trust anchor, reference identity và vòng đời chứng thư.
-- Chính sách không tiếp tục bằng plaintext hoặc chế độ không xác thực.
-- Resumption, early data và giới hạn áp dụng cho dữ liệu nhạy cảm.
-- Cách cấu hình được triển khai, theo dõi và thay đổi trên các instance.
+- Allowed protocol versions and preference order.
+- Approved set of cryptographic mechanisms per platform and protection goal.
+- How server authentication—and client authentication when required—is performed.
+- Trust anchor source, reference identity, and certificate lifecycle.
+- Policy against continuing in plaintext or unauthenticated mode.
+- Resumption, early data, and limits applicable to sensitive data.
+- How configuration is deployed, monitored, and changed across instances.
 
-Không nên hard-code một danh sách cipher rồi coi đó là toàn bộ yêu cầu mật mã cho nhiều năm. Profile cần được phiên bản hóa và cập nhật theo nền tảng, khả năng tương tác và đánh giá bảo mật.
+Do not hard-code a cipher list and treat it as the entire cryptographic requirement for years. Profiles must be versioned and updated alongside platform, interoperability, and security reviews.
 
-### 4.2. Phiên bản TLS
+### 4.2. TLS Versions
 
-Một profile triển khai có thể ưu tiên TLS 1.3 và chỉ giữ TLS 1.2 với cấu hình phù hợp khi cần tương thích. SSL cũ, TLS 1.0 và TLS 1.1 không thuộc profile này. RFC 9325 đưa ra hướng dẫn sử dụng TLS an toàn, bao gồm phiên bản và việc tránh fallback về phiên bản đã bị loại bỏ. [RFC 9325, khuyến nghị phiên bản](https://www.rfc-editor.org/rfc/rfc9325.html#section-3.1).
+A deployment profile may prefer TLS 1.3 and keep TLS 1.2 only with appropriate configuration when compatibility is needed. Legacy SSL, TLS 1.0, and TLS 1.1 do not belong in this profile. RFC 9325 provides guidance on secure TLS usage, including versions and avoiding fallback to deprecated versions. [RFC 9325, version recommendations](https://www.rfc-editor.org/rfc/rfc9325.html#section-3.1).
 
-Đây là điểm xuất phát để đặc tả một profile cụ thể, không phải tuyên bố mọi client tự có cấu hình đúng. Cần kiểm tra những gì thực sự được thương lượng và những gì endpoint vẫn chấp nhận khi bị yêu cầu dùng cấu hình ngoài policy.
+This is a starting point to specify a concrete profile, not a claim that all clients automatically have proper settings. One must test what is actually negotiated and what endpoints still accept when asked to use out-of-policy configurations.
 
-Không dùng cú pháp mơ hồ như “TLS 1.2+” rồi cho rằng nó tự mô tả mọi phiên bản tương lai, cipher hoặc hành vi hạ cấp. Liệt kê profile được chấp thuận và quy trình cập nhật nó.
+Do not use vague syntax like "TLS 1.2+" and assume it describes all future versions, ciphers, or downgrade behavior. Enumerate the approved profile and its update process.
 
-### 4.3. Cơ chế mã hóa và toàn vẹn
+### 4.3. Encryption and Integrity Mechanisms
 
-Một profile web hiện đại cần tránh cipher không mã hóa, không xác thực hoặc đã bị loại bỏ. OWASP cũng nhấn mạnh lựa chọn cơ chế AEAD và tránh cấu hình cũ không cung cấp thuộc tính bảo vệ phù hợp. [OWASP Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html#only-support-strong-ciphers).
+A modern web profile must avoid unencrypted, unauthenticated, or deprecated ciphers. OWASP also emphasizes choosing AEAD mechanisms and avoiding legacy configurations lacking suitable protection properties. [OWASP Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html#only-support-strong-ciphers).
 
-Nhóm ứng dụng nên dùng thư viện giao thức đã được duy trì thay vì tự ghép thuật toán, nonce, MAC và key exchange để thay TLS. Khi dùng một giao thức khác hoặc cơ chế bảo vệ payload bổ sung, phải có profile và đánh giá riêng cho cơ chế đó.
+Application teams should use maintained protocol libraries instead of assembling algorithms, nonces, MACs, and key exchanges themselves to replace TLS. When using another protocol or additional payload protection mechanism, a separate profile and review for that mechanism are required.
 
-### 4.4. Xác minh đối tác
+### 4.4. Peer Verification
 
-Chứng thư phải được kiểm tra theo chính sách tin cậy và danh tính đích cần khớp với dịch vụ ứng dụng định gọi. Tin CA không đồng nghĩa tin mọi tên dịch vụ mà CA đó cấp. [RFC 9525 về danh tính dịch vụ TLS](https://www.rfc-editor.org/rfc/rfc9525.html).
+Certificates must be verified under trust policy, and target identities must match the service the application intends to call. Trusting a CA does not mean trusting every service name that CA issues. [RFC 9525 on TLS service identity](https://www.rfc-editor.org/rfc/rfc9525.html).
 
-Profile cần nêu nguồn reference identity, trust material và hành vi khi không xác minh được. Không bật mã hóa rồi vô hiệu hóa kiểm tra hostname hoặc chấp nhận mọi chuỗi chứng thư để giải quyết lỗi kết nối.
+The profile must specify reference identity sources, trust material, and behavior when verification fails. Do not enable encryption while disabling hostname verification or accepting any certificate chain just to resolve connection errors.
 
-### 4.5. Ví dụ profile khái niệm
+### 4.5. Conceptual Profile Example
 
 ```yaml
 profileId: learning-sensitive-transit-v1
@@ -160,358 +160,358 @@ earlyDataPolicy: disabled-for-sensitive-commands
 configurationOwner: platform-security
 ```
 
-YAML này minh họa các quyết định cần có, không phải schema có thể đưa thẳng vào một proxy hay driver. Các giá trị tham chiếu phải dẫn tới chính sách thật có cấu hình, owner và bằng chứng, không được dùng như tên đẹp thay cho nội dung còn thiếu.
+This YAML illustrates decisions that must be made, not a schema ready to drop straight into a proxy or driver. Referenced values must point to real policies with configurations, owners, and evidence, rather than serving as nice-sounding names for missing content.
 
-## 5. TLS termination và quan hệ tin cậy giữa các thành phần
+## 5. TLS Termination and Trust Relationships Between Components
 
-### 5.1. Bảo vệ từng chặng có thể hợp lệ nhưng phải gọi đúng phạm vi
+### 5.1. Hop-by-Hop Protection Can Be Valid, but Scope Must Be Named Correctly
 
-Edge thường cần giải mã để định tuyến, kiểm tra hoặc áp dụng chính sách. Sau đó edge có thể tạo một kênh được xác thực mới tới backend. Yêu cầu cần nêu cả hai kênh và quyền của edge đối với dữ liệu rõ.
+The edge often needs to decrypt to route, inspect, or enforce policies. Afterward, the edge can establish a new authenticated channel to the backend. Requirements must specify both channels and the edge's permissions regarding plaintext.
 
-Một bảng trách nhiệm có thể là:
+A responsibility table could be:
 
-| Quan hệ | Ai xác minh đối tác? | Danh tính cần biết | Điểm đọc được dữ liệu rõ |
+| Relationship | Who verifies the peer? | Expected identity | Points reading plaintext |
 | --- | --- | --- | --- |
-| Client tới edge | Client xác minh edge | Tên dịch vụ công khai | Client và edge |
-| Edge tới backend | Edge xác minh backend | Danh tính dịch vụ backend | Edge và backend |
-| Backend tới kho dữ liệu | Client thư viện tại backend | Danh tính server kho dữ liệu | Backend và kho dữ liệu |
-| Worker tới đối tác | HTTP client của worker | Endpoint tích hợp được chấp thuận | Worker và đối tác |
+| Client to edge | Client verifies edge | Public service name | Client and edge |
+| Edge to backend | Edge verifies backend | Backend service identity | Edge and backend |
+| Backend to data store | Client library at backend | Data store server identity | Backend and data store |
+| Worker to partner | Worker's HTTP client | Approved integration endpoint | Worker and partner |
 
-Nếu chọn mTLS, thêm trách nhiệm xác minh phía client ở bên nhận. Không chỉ có server trình bày chứng thư là đã đủ cho yêu cầu xác thực hai chiều.
+If mTLS is chosen, add client verification responsibilities on the receiving side. Having only the server present a certificate is insufficient for mutual authentication requirements.
 
-### 5.2. Mạng riêng, VPN và service mesh
+### 5.2. Private Networks, VPNs, and Service Meshes
 
-VPN hoặc service mesh có thể bảo vệ một phạm vi truyền cụ thể. Cần xác định chính xác phạm vi đó: từ node nào tới node nào, từ proxy nào tới proxy nào, và đoạn giữa ứng dụng với proxy có nằm trong ranh giới được tin cậy không.
+A VPN or service mesh can protect a specific transmission scope. That scope must be defined precisely: from which node to which node, from which proxy to which proxy, and whether the segment between the application and proxy lies within a trusted boundary.
 
-Không tự suy ra rằng bật một tính năng ở control plane đã làm mọi workload dùng nó. Workload ngoại lệ, port không được quản lý, công việc tạm thời hoặc đường đi trực tiếp có thể nằm ngoài cơ chế bảo vệ.
+Do not assume enabling a control-plane feature causes every workload to use it. Exempted workloads, unmanaged ports, temporary jobs, or direct paths may fall outside the protection mechanism.
 
-Nếu mesh xác thực danh tính workload, ứng dụng vẫn cần phân quyền nghiệp vụ và cách tiếp nhận danh tính được xác minh. Một kết nối có danh tính service không tự đại diện cho mọi quyền của người dùng mà service đang xử lý.
+If the mesh authenticates workload identities, the application still needs business authorization and a way to ingest verified identities. A connection carrying a service identity does not automatically represent all permissions of the user the service is handling.
 
-### 5.3. Truyền danh tính qua proxy
+### 5.3. Propagating Identity Through Proxies
 
-Sau termination, backend có thể nhận thông tin nguồn qua header hoặc metadata. Những thông tin đó chỉ đáng tin trong ranh giới đã được thiết kế: ai tạo, kênh nào bảo vệ, client ngoài có thể tự gửi không và có đường gọi bỏ qua proxy không.
+After termination, the backend may receive origin information via headers or metadata. That information is trustworthy only within the designed boundary: who creates it, which channel protects it, whether external clients can forge it, and whether paths exist that bypass the proxy.
 
-Encryption in transit bảo vệ kênh được thiết lập; nó không tự biến mọi trường `Forwarded`, `X-Forwarded-*` hoặc tên người dùng trong body thành khẳng định danh tính đáng tin cậy.
+Encryption in transit protects the established channel; it does not automatically turn every `Forwarded`, `X-Forwarded-*` field, or username in the body into a trusted identity assertion.
 
-### 5.4. Khi cần bảo vệ payload khỏi trung gian
+### 5.4. When Payloads Must Be Protected from Intermediaries
 
-Nếu broker, gateway hoặc nhà cung cấp lưu chuyển không được phép đọc một nội dung, cần xét mã hóa thông điệp với các bên giải mã được xác định. Thiết kế phải giải quyết cách cấp và thu hồi khóa, xác thực nguồn, ràng buộc ngữ cảnh và xử lý dữ liệu lỗi.
+If a broker, gateway, or transit provider must not read certain content, consider message encryption with defined decrypting parties. The design must address key issuance and revocation, origin authentication, context binding, and malformed data handling.
 
-Kênh TLS vẫn có thể cần để bảo vệ credential, metadata và các phần khác trên từng chặng. Mã hóa payload không mặc nhiên cho phép chuyển credential qua plaintext hoặc bỏ xác minh đích.
+TLS channels may still be needed to protect credentials, metadata, and other elements on each hop. Payload encryption does not by default permit sending credentials in plaintext or skipping destination verification.
 
-Việc mã hóa payload có thể ảnh hưởng tới tìm kiếm, kiểm duyệt, routing và khôi phục. Đây là quyết định kiến trúc có chi phí chức năng, không nên áp dụng chỉ để đạt một nhãn “end-to-end” không rõ mục tiêu.
+Payload encryption can affect search, moderation, routing, and recovery. This is an architectural decision with functional costs and should not be applied merely to achieve an ill-defined "end-to-end" label.
 
-## 6. Cưỡng chế kênh bảo vệ và tránh plaintext ngoài dự kiến
+## 6. Enforcing Protected Channels and Preventing Unintended Plaintext
 
-### 6.1. Bắt buộc khác với ưu tiên
+### 6.1. Mandatory Differs from Preferred
 
-Một cấu hình “ưu tiên TLS nhưng cho phép không mã hóa nếu không hỗ trợ” không đáp ứng yêu cầu bắt buộc mã hóa. Điều cần kiểm chứng là hành vi khi kết nối an toàn không thiết lập được.
+A configuration that "prefers TLS but allows unencrypted connections if unsupported" does not satisfy a mandatory encryption requirement. What needs verification is behavior when a secure connection cannot be established.
 
-Profile bắt buộc phải không gửi credential và dữ liệu thuộc phạm vi qua một kết nối không đạt điều kiện. Server cũng cần giới hạn listener và các đường xử lý để không cung cấp nghiệp vụ nhạy cảm qua một cổng plaintext ngoài chủ đích.
+A mandatory profile must not send credentials and in-scope data over a connection failing the conditions. Servers also need to restrict listeners and processing paths so sensitive business logic is not served over an unintended plaintext port.
 
-Server không thể ngăn một client tùy ý phát dữ liệu lên mạng trước khi tới nó. Vì vậy, yêu cầu phải bao gồm cả cấu hình client gửi đúng từ đầu và hành vi server từ chối xử lý trên đường không được phép. Phản hồi từ chối không làm dữ liệu đã truyền rõ trở nên bí mật trở lại.
+A server cannot stop an arbitrary client from transmitting data over the network before it arrives. Therefore, requirements must cover both proper initial client configuration and server behavior rejecting processing on disallowed paths. A rejection response does not make already transmitted plaintext confidential again.
 
-### 6.2. Không fallback khi lỗi chứng thư hoặc thương lượng
+### 6.2. Do Not Fall Back on Certificate or Negotiation Errors
 
-Cần phân biệt thương lượng một phiên bản đã được profile cho phép với việc lùi sang một chế độ ngoài profile. Chọn TLS 1.2 trong một profile cho phép nó không giống việc tiếp tục bằng HTTP sau lỗi TLS.
+Distinguish negotiating a version allowed by the profile from retreating to an out-of-profile mode. Selecting TLS 1.2 within a profile permitting it is not the same as continuing over HTTP after a TLS error.
 
-Không bắt exception chứng thư rồi tạo client bỏ kiểm tra để retry. Không đổi endpoint sang IP hoặc tên khác chỉ nhằm tránh lỗi đối chiếu danh tính.
+Do not catch a certificate exception and construct a verification-skipping client to retry. Do not switch an endpoint to an IP or another name just to evade identity matching errors.
 
-Retry phải giữ nguyên chính sách bảo vệ. Nếu lỗi không thể khắc phục trong ngân sách cho phép, chức năng cần hành vi suy giảm hoặc báo lỗi đã định nghĩa thay vì tự giảm mức bảo vệ.
+Retries must preserve the protection policy. If errors cannot be resolved within the allowed budget, the feature needs defined degradation or error-reporting behavior rather than lowering protection itself.
 
-### 6.3. Giao thức nâng cấp kết nối
+### 6.3. Connection-Upgrading Protocols
 
-Một số giao thức bắt đầu từ kênh chưa được bảo vệ rồi nâng cấp sang TLS. Nếu dùng chúng cho dữ liệu cần bảo vệ, phải cấu hình chế độ bắt buộc nâng cấp và không gửi credential trước khi đạt điều kiện an toàn.
+Some protocols start from an unprotected channel and upgrade to TLS. If used for data needing protection, mandatory upgrade mode must be configured and credentials must not be sent prior to achieving secure conditions.
 
-Không coi thông báo “server có hỗ trợ TLS” là bằng chứng client sẽ từ chối khi khả năng nâng cấp bị mất hoặc bị can thiệp. Ca nghiệm thu phải tạo đúng tình huống thiếu nâng cấp và quan sát dữ liệu ứng dụng.
+Do not treat a notice that "the server supports TLS" as proof the client will reject when upgrade capability is missing or tampered with. Acceptance cases must recreate the exact missing-upgrade situation and observe application data.
 
-### 6.4. Driver và thư viện có thể tách các mức bảo vệ
+### 6.4. Drivers and Libraries May Separate Protection Levels
 
-Một client cơ sở dữ liệu có thể có những tùy chọn riêng cho mã hóa, kiểm tra trust và kiểm tra danh tính server. Không giả định tên một tùy chọn như “require” hoặc “ssl” có cùng nghĩa trên mọi driver.
+A database client may have separate options for encryption, trust verification, and server identity verification. Do not assume an option named "require" or "ssl" means the same thing across all drivers.
 
-Yêu cầu cần chỉ rõ kết quả bảo vệ và ánh xạ tới tài liệu của đúng sản phẩm, phiên bản và provider đang triển khai. Chỉ thấy một tham số có chữ TLS trong connection string chưa chứng minh profile đã được áp dụng.
+Requirements must specify the protection outcome and map to documentation for the exact product, version, and provider deployed. Seeing a parameter with the word TLS in a connection string does not prove the profile has been applied.
 
-## 7. Bảo vệ luồng trình duyệt
+## 7. Protecting Browser Flows
 
-### 7.1. HTTPS phải bao phủ cả ứng dụng thuộc phạm vi
+### 7.1. HTTPS Must Cover the Entire In-Scope Application
 
-Một trang đăng nhập dùng HTTPS nhưng sau đó chuyển phiên hoặc dữ liệu sang HTTP làm mất bảo vệ ở phần còn lại. Tài nguyên thực thi, lời gọi API, tải lên và tải xuống có thể là những đường khác cần được kiểm kê.
+A login page using HTTPS that subsequently switches sessions or data to HTTP loses protection for the remainder. Executable resources, API calls, uploads, and downloads can be other paths needing inventorying.
 
-Không cho nội dung thực thi hoặc dữ liệu nhạy cảm phụ thuộc vào một tài nguyên plaintext trong luồng được tuyên bố là an toàn. Kiểm tra này cần xét cả URL được tạo động và endpoint dự phòng.
+Do not let executable content or sensitive data depend on a plaintext resource within a flow declared secure. This check must examine dynamically generated URLs and fallback endpoints as well.
 
-### 7.2. Redirect không bảo vệ lần truyền trước redirect
+### 7.2. Redirects Do Not Protect the Transmission Prior to Redirect
 
-Nếu client đã gửi mật khẩu tới HTTP, một phản hồi chuyển hướng HTTPS không thu hồi được dữ liệu đã đi qua đường chưa mã hóa. Ứng dụng phải hình thành URL an toàn trước khi gửi credential hoặc body nhạy cảm.
+If a client already sent a password over HTTP, an HTTPS redirect response cannot recall data that traveled over the unencrypted path. The application must form secure URLs before sending credentials or sensitive bodies.
 
-Với API, cần quy định rõ có theo redirect không, đích nào được phép và credential có được chuyển tiếp không. Chứng thư hợp lệ của đích mới vẫn chưa chứng minh đích đó có quyền nhận dữ liệu theo nghiệp vụ.
+For APIs, explicitly specify whether redirects are followed, which targets are allowed, and whether credentials are forwarded. A valid certificate at a new destination still does not prove that destination has business permission to receive the data.
 
-### 7.3. HSTS hỗ trợ trình duyệt duy trì chính sách HTTPS
+### 7.3. HSTS Helps Browsers Maintain HTTPS Policy
 
-HSTS cho phép website khai báo chính sách chỉ truy cập an toàn với user agent hỗ trợ. Chính sách được tiếp nhận qua kết nối an toàn; không nên giả định một trình duyệt chưa biết policy đã được bảo vệ cho mọi lần truy cập ban đầu. [RFC 6797 về HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797.html).
+HSTS allows a website to declare a secure-access-only policy to supporting user agents. The policy is received over a secure connection; one should not assume a browser unaware of the policy is protected on every initial visit. [RFC 6797 on HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797.html).
 
-Ví dụ header:
+Header example:
 
 ```http
 Strict-Transport-Security: max-age=31536000
 ```
 
-Thời hạn trên chỉ là ví dụ cấu hình. Việc thêm phạm vi subdomain cần đánh giá toàn bộ các host chịu ảnh hưởng và khả năng vận hành HTTPS của chúng. Không bật một phạm vi rộng rồi phát hiện dịch vụ phụ không thể đáp ứng.
+The duration above is only a configuration example. Adding subdomain scope requires evaluating all affected hosts and their ability to operate HTTPS. Do not enable broad scope only to discover auxiliary services cannot meet it.
 
-HSTS không thay mã hóa cho chặng backend và không tự cấu hình mọi server-to-server client. Đặc tả phải xác định user agent và đường kết nối được bảo vệ bởi cơ chế này.
+HSTS does not replace encryption for backend hops and does not automatically configure server-to-server clients. Specifications must define the user agents and connection paths protected by this mechanism.
 
-### 7.4. Cookie và dữ liệu trong URL
+### 7.4. Cookies and Data in URLs
 
-Cookie phiên cần thuộc tính phù hợp để không đi qua kênh không được phép, cùng những kiểm soát phiên khác theo mô hình ứng dụng. Các thuộc tính như HttpOnly và SameSite giải quyết những khía cạnh khác; chúng không thay mã hóa kênh.
+Session cookies need appropriate attributes so they do not travel over disallowed channels, alongside other session controls per the application model. Attributes such as HttpOnly and SameSite address different aspects; they do not replace channel encryption.
 
-Dữ liệu trong URL vẫn nằm trong phần được TLS bảo vệ trên kênh HTTPS tương ứng, nhưng có thể xuất hiện ở lịch sử, log hoặc các điểm xử lý sau giải mã. Không đặt token hoặc dữ liệu nhạy cảm vào URL chỉ vì đường truyền đã mã hóa.
+Data in URLs remains within the TLS-protected part on the corresponding HTTPS channel, yet may appear in history, logs, or processing points after decryption. Do not place tokens or sensitive data in URLs merely because transport is encrypted.
 
-## 8. Session, forward secrecy và early data
+## 8. Sessions, Forward Secrecy, and Early Data
 
-### 8.1. Khóa dài hạn không nên mở lại mọi lưu lượng quá khứ
+### 8.1. Long-Term Keys Should Not Reopen All Past Traffic
 
-Forward secrecy nhằm hạn chế việc lộ khóa xác thực dài hạn dẫn tới giải mã các phiên quá khứ khi các điều kiện giao thức và quản lý bí mật tương ứng được bảo đảm. Profile cần xét cả resumption và vòng đời bí mật phiên, không chỉ chứng thư. [RFC 9325 về forward secrecy](https://www.rfc-editor.org/rfc/rfc9325.html#section-7.3).
+Forward secrecy aims to limit compromise of long-term authentication keys from leading to decryption of past sessions when corresponding protocol and session-secret management conditions hold. Profiles must account for resumption and session-secret lifecycles, not only certificates. [RFC 9325 on forward secrecy](https://www.rfc-editor.org/rfc/rfc9325.html#section-7.3).
 
-Thuộc tính này không bảo vệ dữ liệu mà kẻ tấn công đã đọc tại một endpoint bị kiểm soát, hoặc những bí mật phiên bị lấy trực tiếp theo một tình huống khác. Cần mô tả đúng giả định khi ghi yêu cầu.
+This property does not protect data an attacker read at a compromised endpoint, or session secrets stolen directly in another scenario. Assumptions must be described accurately when writing requirements.
 
-### 8.2. Tái sử dụng kết nối không phải bỏ bảo mật
+### 8.2. Reusing Connections Is Not Bypassing Security
 
-Pool kết nối và resumption có thể giảm chi phí thiết lập. Nhưng trạng thái xác thực, bí mật ticket, thời hạn và thời điểm policy mới có hiệu lực cần được quản lý.
+Connection pooling and resumption can reduce setup cost. However, authentication state, ticket secrets, expirations, and when new policies take effect must be managed.
 
-Một thay đổi trust hoặc thu hồi danh tính không nhất thiết được áp dụng lại trên mọi request đang đi qua kết nối có sẵn. Nếu tổ chức yêu cầu thay đổi có hiệu lực trong một khoảng thời gian cụ thể, cần cơ chế cho pool, session, ticket và các instance liên quan.
+A trust change or identity revocation does not necessarily re-apply across every request traveling over an existing connection. If the organization requires changes to take effect within a specific timeframe, mechanisms are needed for pools, sessions, tickets, and affected instances.
 
-### 8.3. 0-RTT và replay
+### 8.3. 0-RTT and Replay
 
-TLS 1.3 early data có những giới hạn liên quan tới replay. Không nên coi mã hóa early data là bằng chứng một hành động nghiệp vụ chỉ được thực hiện một lần. [RFC 8446, rủi ro replay của 0-RTT](https://www.rfc-editor.org/rfc/rfc8446.html#appendix-E.5).
+TLS 1.3 early data has limitations related to replay. Encryption of early data should not be treated as proof that a business action executes only once. [RFC 8446, replay risks of 0-RTT](https://www.rfc-editor.org/rfc/rfc8446.html#appendix-E.5).
 
-Một profile cho thao tác nhạy cảm có thể tắt early data hoặc chỉ cho phép theo một đặc tả đã đánh giá an toàn. Nếu hạ tầng không thể phân biệt các thao tác trước khi xử lý, có thể cần tắt trên toàn listener thuộc phạm vi.
+A profile for sensitive operations can disable early data or permit it only under a safety-evaluated specification. If infrastructure cannot distinguish operations prior to processing, disabling across the entire in-scope listener may be required.
 
-Idempotency và kiểm soát replay ở lớp nghiệp vụ vẫn có vai trò riêng. Chúng không làm mọi kiểu early data tự động an toàn, cũng không thay thế xác thực và phân quyền.
+Idempotency and business-layer replay controls still have distinct roles. They do not make all forms of early data automatically safe, nor do they replace authentication and authorization.
 
-### 8.4. Giới hạn hiệu lực cần đo được
+### 8.4. Effective Limits Must Be Measurable
 
-Yêu cầu như “thu hồi danh tính có hiệu lực trong T” phải cho biết T áp dụng cho kết nối mới, kết nối đang dùng hay mọi thao tác nhạy cảm. Giá trị T phải được chọn và có cơ chế thực hiện.
+A requirement such as "identity revocation takes effect within T" must specify whether T applies to new connections, active connections, or all sensitive operations. Value T must be selected and backed by an enforcement mechanism.
 
-Không hứa hiệu lực tức thời chỉ dựa trên việc đã thay chứng thư ở một server hoặc cập nhật một truststore. Bằng chứng phải quan sát đường truyền và trạng thái thực tế theo phạm vi cam kết.
+Do not promise immediate effect based solely on having replaced a certificate on one server or updated a truststore. Evidence must observe actual traffic and live state across the committed scope.
 
-## 9. Chuyển mục tiêu thành yêu cầu bảo mật
+## 9. Translating Objectives into Security Requirements
 
-### 9.1. Một yêu cầu yếu chưa tạo được nghĩa vụ cụ thể
+### 9.1. A Weak Requirement Creates No Concrete Obligation
 
-Yêu cầu yếu:
+Weak requirement:
 
-> Mọi dữ liệu phải được mã hóa bằng thuật toán mạnh khi truyền.
+> All data must be encrypted using strong algorithms during transmission.
 
-Câu này không định nghĩa dữ liệu nào, các đường nào, ai xác minh người nhận và điều gì xảy ra khi mã hóa không thể thiết lập. Nó có thể được hiểu thành chỉ bật HTTPS ở ingress.
+This sentence defines neither which data, which paths, who verifies the recipient, nor what happens when encryption cannot be established. It can be interpreted as merely enabling HTTPS at ingress.
 
-Yêu cầu rõ hơn:
+Clearer requirement:
 
-> Mọi kết nối trong danh mục truyền credential và dữ liệu người học phải sử dụng profile bảo vệ đường truyền đã được phê duyệt, có xác thực đối tác phù hợp. Các chặng sau TLS termination được đánh giá độc lập. Client không gửi dữ liệu thuộc phạm vi qua kết nối không đạt profile và không tự fallback sang plaintext hoặc đối tác chưa được xác thực.
+> Every connection in the catalog transmitting credentials and learner data must use an approved transit protection profile with proper peer authentication. Hops after TLS termination are evaluated independently. Clients must not send in-scope data over connections failing the profile and must not automatically fall back to plaintext or unauthenticated peers.
 
-Để nghiệm thu, danh mục và profile phải là tài liệu có nội dung, owner, phiên bản và ánh xạ tới cấu hình triển khai.
+For acceptance, the catalog and profile must be documents with concrete content, owners, versions, and mappings to deployed configurations.
 
-### 9.2. Bộ yêu cầu minh họa
+### 9.2. Illustrative Requirements Set
 
-| Mã | Yêu cầu | Bằng chứng dự kiến |
+| Code | Requirement | Expected evidence |
 | --- | --- | --- |
-| EIT-01 | Mỗi luồng dữ liệu thuộc phạm vi phải có danh mục chặng, endpoint và owner | Sơ đồ dữ liệu và danh mục kết nối |
-| EIT-02 | Mỗi chặng phải dùng cơ chế bảo vệ bắt buộc theo profile, hoặc có ngoại lệ rủi ro được quản lý riêng | Cấu hình và hồ sơ phạm vi áp dụng |
-| EIT-03 | Profile phải xác định phiên bản, cơ chế mật mã và cập nhật theo nền tảng | Hồ sơ profile cùng bằng chứng cấu hình thực |
-| EIT-04 | Client phải xác minh danh tính đối tác và nguồn tin cậy theo chính sách | Ca đúng đích, sai đích và không được tin |
-| EIT-05 | Không được gửi credential hoặc dữ liệu thuộc phạm vi qua plaintext khi kết nối an toàn thất bại | Thử lỗi và quan sát hành vi client |
-| EIT-06 | Mỗi TLS termination phải nêu điểm đọc dữ liệu rõ và chính sách cho chặng tiếp theo | Bản đồ trust boundary và trách nhiệm proxy |
-| EIT-07 | Đường dự phòng, retry, công việc nền và kênh phụ phải tuân thủ cùng yêu cầu theo phạm vi | Ca failover, job và các tuyến thay thế |
-| EIT-08 | Client và server phải từ chối cấu hình ngoài profile thay vì chỉ ưu tiên cấu hình mạnh khi thuận lợi | Kiểm thử thương lượng âm tính |
-| EIT-09 | Early data, resumption và trạng thái phiên phải có chính sách phù hợp với thao tác nhạy cảm | Cấu hình và ca thử vòng đời tương ứng |
-| EIT-10 | Key material và trust material phải có nguồn quản trị, quyền và quy trình thay đổi rõ | Hồ sơ cấp phát, rotation và thu hồi |
-| EIT-11 | Thay đổi bảo mật phải có giới hạn hiệu lực cho instance, pool và tuyến kết nối liên quan | Bằng chứng hội tụ trong phạm vi đã công bố |
-| EIT-12 | Không ghi bí mật hoặc dữ liệu rõ không cần thiết vào log để chẩn đoán kết nối | Schema log, quyền truy cập và kiểm tra dữ liệu |
-| EIT-13 | Cấu hình triển khai phải được kiểm tra qua đường thật từ phía consumer | Bằng chứng client/runtime và endpoint thực trong môi trường nghiệm thu |
-| EIT-14 | Không tự xây giao thức mật mã thay cơ chế chuẩn mà không có thiết kế và đánh giá phù hợp | Hồ sơ thành phần và quyết định kiến trúc |
+| EIT-01 | Every in-scope data flow must have a catalog of hops, endpoints, and owners | Data diagrams and connection catalog |
+| EIT-02 | Every hop must use mandatory protection per profile, or hold a separately managed risk exception | Configuration and applicable scope records |
+| EIT-03 | Profile must define versions, cryptographic mechanisms, and update alongside the platform | Profile record and actual configuration evidence |
+| EIT-04 | Client must verify peer identity and trust source per policy | Correct-target, wrong-target, and untrusted cases |
+| EIT-05 | Must not send credentials or in-scope data over plaintext when secure connection fails | Fault testing and observation of client behavior |
+| EIT-06 | Each TLS termination must specify plaintext-reading points and policy for the next hop | Trust boundary map and proxy responsibilities |
+| EIT-07 | Backup paths, retries, background jobs, and auxiliary channels must obey the same scoped requirements | Failover, job, and alternate route cases |
+| EIT-08 | Clients and servers must reject out-of-profile configurations rather than merely preferring strong ones when convenient | Negative negotiation testing |
+| EIT-09 | Early data, resumption, and session state must have policies suited to sensitive operations | Configuration and corresponding lifecycle test cases |
+| EIT-10 | Key material and trust material must have clear governance sources, permissions, and change procedures | Provisioning, rotation, and revocation records |
+| EIT-11 | Security changes must have effective-time bounds across relevant instances, pools, and connection routes | Convergence evidence within published scope |
+| EIT-12 | Do not log secrets or unnecessary plaintext to diagnose connection issues | Log schemas, access controls, and data inspection |
+| EIT-13 | Deployed configurations must be tested through real paths from the consumer side | Client/runtime and real endpoint evidence in acceptance environment |
+| EIT-14 | Do not build custom cryptographic protocols replacing standard mechanisms without suitable design and review | Component records and architecture decisions |
 
-Các mã là ví dụ tổ chức yêu cầu, không phải mã tiêu chuẩn. Ngoại lệ phải là quyết định có phạm vi và vòng đời, không phải một cờ bỏ kiểm tra mà mọi service có thể tự bật.
+Codes are examples of requirement organization, not standard codes. Exceptions must be scoped, time-bound decisions, not a verification-bypass flag that any service can toggle itself.
 
-### 9.3. Truy vết rủi ro tới cơ chế và bằng chứng
+### 9.3. Tracing Risks to Mechanisms and Evidence
 
 ```text
-Tài sản: credential và nội dung thông báo có dữ liệu người học
+Asset: integration credentials and notification content with learner data
     ↓
-Mối đe dọa: backend kết nối tới peer giả hoặc tự lùi về plaintext
+Threat: backend connects to a spoofed peer or falls back to plaintext
     ↓
-Yêu cầu: EIT-04 + EIT-05 + EIT-07
+Requirements: EIT-04 + EIT-05 + EIT-07
     ↓
-Thiết kế: profile bắt buộc cho client; xác minh đích; failover có danh mục
+Design: mandatory client profile; target verification; cataloged failover
     ↓
-Bằng chứng: endpoint sai danh tính bị từ chối; không có retry nới lỏng;
-dữ liệu ứng dụng không được gửi tới peer không đạt
+Evidence: wrong-identity endpoint rejected; no relaxed retries;
+application data is not sent to non-compliant peers
 ```
 
-Một bằng chứng khác cần cho chặng edge-backend. Không lấy kết quả từ kết nối người dùng tới edge để bao phủ mặc định chặng đó.
+Separate evidence is needed for the edge-backend hop. Do not take results from user-to-edge connections to cover that hop by default.
 
-## 10. Tiêu chí nghiệm thu
+## 10. Acceptance Criteria
 
-Phần này mô tả bằng chứng cần thu thập khi triển khai yêu cầu. Danh sách trong bài không có nghĩa đã chạy các kiểm thử trên một hệ thống cụ thể.
+This section describes evidence to collect when implementing requirements. The list in this lesson does not imply tests have been run on a specific system.
 
-### 10.1. Kiểm tra cả cho phép và từ chối
+### 10.1. Test Both Allowing and Rejecting
 
-Một endpoint thương lượng được TLS mạnh với client hiện đại chưa chứng minh nó từ chối phiên bản hoặc cấu hình ngoài profile. Tương tự, một client gọi server hợp lệ thành công chưa chứng minh nó từ chối chứng thư sai.
+An endpoint negotiating strong TLS with a modern client does not prove it rejects deprecated versions or out-of-profile configurations. Likewise, a client successfully calling a valid server does not prove it rejects invalid certificates.
 
-Ca positive chứng minh tính tương thích của đường hợp lệ. Ca negative chứng minh ranh giới bảo vệ vẫn tồn tại khi gặp điều kiện không được phép.
+Positive cases prove compatibility of valid paths. Negative cases prove protection boundaries hold when encountering disallowed conditions.
 
-### 10.2. Ma trận trường hợp
+### 10.2. Case Matrix
 
-| Trường hợp | Thiết lập trong môi trường thử | Kết quả cần chứng minh |
+| Case | Setup in test environment | Result to demonstrate |
 | --- | --- | --- |
-| Đường hợp lệ | Client, đích và profile phù hợp | Dữ liệu được trao đổi qua kênh đạt yêu cầu |
-| Phiên bản ngoài profile | Chỉ đề nghị một phiên bản đã loại bỏ | Không thương lượng thành kết nối nghiệp vụ được chấp nhận |
-| Cơ chế mật mã ngoài profile | Giới hạn thử vào cơ chế không được chấp thuận | Không âm thầm chọn cấu hình ngoài policy |
-| Sai danh tính đích | Chuỗi được tin nhưng không đại diện dịch vụ cần gọi | Client từ chối và không gửi dữ liệu thuộc phạm vi |
-| Không có trust phù hợp | Danh tính đúng nhưng nguồn tin cậy không đáp ứng | Không dùng trust-all để tiếp tục |
-| Mất khả năng bảo vệ | Giao thức hoặc endpoint không cung cấp kênh theo yêu cầu | Không fallback sang plaintext |
-| TLS termination | Quan sát từng chặng sau edge | Mỗi chặng đạt policy riêng, không chỉ ingress |
-| Failover | Endpoint chính lỗi, chuyển sang dự phòng | Đích mới đã được chấp thuận và được xác minh |
-| Công việc nền | Worker, broker và dịch vụ ngoài | Không có đường phụ không được bảo vệ |
-| Chế độ nâng cấp | Không thể hoàn tất nâng cấp theo giao thức | Không gửi credential trước hoặc thay vì nâng cấp bắt buộc |
-| Early data | Luồng thuộc phạm vi nhạy cảm | Không xử lý ngoài chính sách replay đã chọn |
-| Rotation | Thay khóa, chứng thư hoặc trust policy | Bảo vệ được duy trì trong triển khai và rollback |
-| Cấu hình lỗi | Thiếu trust material hoặc profile | Không tự tạo cấu hình nới lỏng |
-| Nhiều instance | Một instance hoặc tuyến có cấu hình khác | Phát hiện sai lệch và xử lý theo giới hạn hiệu lực |
+| Valid path | Matching client, target, and profile | Data exchanged over channel meeting requirements |
+| Out-of-profile version | Offer only a deprecated version | Does not negotiate into an accepted business connection |
+| Out-of-profile cipher | Restrict attempt to unapproved mechanisms | Does not silently pick out-of-policy settings |
+| Wrong target identity | Trusted chain not representing the service to call | Client rejects and does not send in-scope data |
+| No matching trust | Right identity but trust source fails requirements | Does not use trust-all to continue |
+| Loss of protection | Protocol or endpoint fails to provide required channel | Does not fall back to plaintext |
+| TLS termination | Observe each hop after the edge | Each hop meets its own policy, not only ingress |
+| Failover | Primary endpoint fails; switch to standby | New target is approved and verified |
+| Background work | Workers, brokers, and external services | No unprotected side paths |
+| Upgrade mode | Cannot complete protocol-mandated upgrade | Does not send credentials before or instead of mandatory upgrade |
+| Early data | Flows within sensitive scope | Not processed outside chosen replay policy |
+| Rotation | Change keys, certificates, or trust policy | Protection maintained during rollout and rollback |
+| Misconfiguration | Missing trust material or profile | Does not synthesize relaxed configuration |
+| Multi-instance | One instance or route has different configuration | Drift detected and handled within effective bounds |
 
-Nếu sản phẩm yêu cầu mTLS trên một chặng, bổ sung ca thiếu danh tính client, danh tính không được tin và danh tính hợp lệ nhưng không đủ quyền nghiệp vụ. Đây là ba thuộc tính khác nhau cần phân biệt.
+If the product requires mTLS on a hop, add cases for missing client identity, untrusted identity, and valid identity lacking business authorization. These are three distinct properties to distinguish.
 
-### 10.3. Quan sát đường truyền một cách đúng phạm vi
+### 10.3. Observing Network Traffic Within Proper Scope
 
-Trong môi trường có kiểm soát, có thể dùng dữ liệu thử nhận diện được để kiểm tra không đi qua đoạn plaintext ngoài policy. Việc quan sát cần có quyền, giới hạn phạm vi và không thu thập bí mật thật không cần thiết.
+In a controlled environment, identifiable test data can be used to verify it does not traverse plaintext segments outside policy. Observation requires authorization, tight scope, and avoiding unnecessary collection of real secrets.
 
-Không thấy chuỗi đọc được trong một bản capture không đủ chứng minh mọi yêu cầu. Dữ liệu có thể đã bị nén, không đi qua điểm quan sát hoặc được mã hóa tới sai đối tác. Cần kết hợp cấu hình, tham số thực tế và kiểm thử danh tính.
+Seeing no readable strings in a capture is insufficient to prove all requirements. Data might be compressed, bypass the observation point, or be encrypted to the wrong peer. Configurations, actual parameters, and identity tests must be combined.
 
-Ngược lại, thấy dữ liệu rõ tại một điểm sau termination có thể phù hợp với kiến trúc đã công bố. Cần đối chiếu điểm đó có nằm trong tập endpoint được phép giải mã hay không, thay vì kết luận chỉ dựa vào hình thức gói tin.
+Conversely, seeing plaintext at a point after termination may align with the published architecture. Check whether that point belongs to the set of endpoints permitted to decrypt rather than concluding solely from packet appearance.
 
-### 10.4. Dùng client và runtime thật
+### 10.4. Use Real Clients and Runtimes
 
-Một trình duyệt, một JVM, một driver và một agent có thể sử dụng nguồn trust hoặc policy khác nhau. Kết quả của công cụ chẩn đoán không tự chứng minh ứng dụng có hành vi giống nó.
+A browser, a JVM, a driver, and an agent may use different trust sources or policies. Results from a diagnostic tool do not automatically prove the application behaves identically.
 
-Bằng chứng cần ghi thư viện client, runtime/provider, profile, endpoint, tuyến proxy và điều kiện kết nối mới hay tái sử dụng. Với cấu hình do mesh hoặc edge quản lý, cũng cần phiên bản và phạm vi workload thực sự nhận cấu hình.
+Evidence must record client library, runtime/provider, profile, endpoint, proxy route, and whether connections are new or reused. For mesh- or edge-managed configurations, also record version and the scope of workloads actually receiving the configuration.
 
-### 10.5. Những bằng chứng chưa đủ
+### 10.5. Insufficient Evidence
 
-- Website có biểu tượng HTTPS không chứng minh backend, queue và kho dữ liệu được bảo vệ.
-- Dùng port 443 không chứng minh đã xác thực đúng đối tác.
-- Có chứng thư còn hạn không chứng minh toàn profile được áp dụng.
-- Một lần thương lượng TLS 1.3 thành công không chứng minh endpoint đã tắt giao thức cũ.
-- Một file cấu hình đúng chưa chứng minh các instance đang chạy đã dùng file đó.
-- Một đường chính đạt yêu cầu không chứng minh đường retry và failover cũng đạt.
-- Mã hóa payload không chứng minh credential và metadata khác đã được bảo vệ.
+- A website showing an HTTPS icon does not prove backends, queues, and data stores are protected.
+- Using port 443 does not prove proper peer authentication.
+- Having an unexpired certificate does not prove the full profile is enforced.
+- A single successful TLS 1.3 handshake does not prove the endpoint disabled legacy protocols.
+- A valid configuration file does not prove running instances are using that file.
+- A compliant primary path does not prove retry and failover paths are compliant.
+- Payload encryption does not prove credentials and other metadata are protected.
 
-## 11. Vận hành và quản lý thay đổi
+## 11. Operations and Change Management
 
-### 11.1. Có owner cho cả hai đầu kết nối
+### 11.1. Designate Owners for Both Sides of Connections
 
-Bên server chịu trách nhiệm cung cấp cấu hình và danh tính phù hợp. Bên client chịu trách nhiệm yêu cầu profile, xác minh đối tác và xử lý lỗi. Hai bên cần một hợp đồng tương thích rõ.
+The server side is responsible for providing appropriate configurations and identities. The client side is responsible for requesting the profile, verifying peers, and handling errors. Both sides need a clear compatibility contract.
 
-Không chỉ giao việc cho đội cấp chứng thư rồi coi các client tự thích nghi. Truststore, runtime cũ, proxy và pool có thể làm rollout thất bại dù chứng thư mới đáp ứng mục tiêu.
+Do not merely assign certificate issuance to a team and expect clients to adapt automatically. Truststores, legacy runtimes, proxies, and pools can cause rollouts to fail even when the new certificate meets goals.
 
-### 11.2. Vòng đời khóa và cấu hình
+### 11.2. Key and Configuration Lifecycle
 
-Quy trình có thể gồm:
+Procedures may include:
 
-1. Kiểm kê dữ liệu, chặng và profile hiện hành.
-2. Đánh giá thay đổi giao thức, thư viện hoặc danh tính cần thiết.
-3. Chuẩn bị key material và trust material từ nguồn đã quản lý.
-4. Thử tương thích trên các consumer và tuyến được hỗ trợ.
-5. Triển khai có quan sát và giới hạn phạm vi khi phù hợp.
-6. Kiểm tra hội tụ, xử lý trạng thái kết nối cũ và hoàn tất thu hồi.
-7. Gỡ cấu hình cũ hoặc ngoại lệ đã hết hạn theo kế hoạch.
+1. Inventory current data, hops, and profiles.
+2. Evaluate necessary protocol, library, or identity changes.
+3. Prepare key material and trust material from managed sources.
+4. Test compatibility across supported consumers and routes.
+5. Roll out with observability and scoped limits where appropriate.
+6. Verify convergence, handle stale connection state, and complete revocation.
+7. Remove old configurations or expired exceptions per plan.
 
-Private key, bí mật phiên và nguồn trust cần quyền quản lý phù hợp. Không đưa private key vào repository hoặc log để đơn giản hóa triển khai.
+Private keys, session secrets, and trust sources require appropriate administrative permissions. Do not put private keys into repositories or logs to simplify deployment.
 
-### 11.3. Phục hồi vẫn giữ mức bảo vệ
+### 11.3. Recovery Still Preserves Protection Level
 
-Khi không thể kết nối an toàn, sản phẩm có thể chọn tạm hoãn, trả lỗi hoặc dùng một đường dự phòng đã được chấp thuận. Nếu giữ dữ liệu để gửi lại, cơ chế lưu tạm phải chịu yêu cầu lưu trữ và quyền truy cập riêng.
+When a secure connection cannot be established, products may choose to defer, return errors, or use an approved fallback path. If holding data for resending, temporary storage mechanisms are subject to separate storage and access control requirements.
 
-Không khôi phục bằng cách bật plaintext hoặc bỏ xác minh mà không có một quyết định rủi ro được quản lý đúng phạm vi. Những cờ khẩn cấp có thể trở thành cấu hình lâu dài nếu thiếu thời hạn và kiểm tra.
+Do not recover by enabling plaintext or disabling verification without a properly scoped risk decision. Emergency flags can become permanent configurations if expirations and checks are lacking.
 
-### 11.4. Quan sát sai lệch và vòng đời
+### 11.4. Observing Drift and Lifecycles
 
-Các chỉ số hữu ích có thể gồm số chặng đã kiểm kê, số chặng có bằng chứng đạt profile, lỗi xác minh danh tính, lỗi thương lượng, sử dụng cấu hình ngoài policy và thời gian còn lại của chứng thư theo nhu cầu vận hành.
+Useful metrics may include inventoried hops, hops with profile-compliance evidence, identity verification failures, negotiation errors, out-of-policy configuration usage, and remaining certificate lifetimes per operational needs.
 
-Mẫu số phải rõ. “100% endpoint có cert” không phải “100% luồng dữ liệu thuộc phạm vi được bảo vệ”. Một endpoint có thể phục vụ nhiều tuyến hoặc client với mức bảo vệ khác nhau.
+Denominators must be clear. "100% of endpoints have certs" is not "100% of in-scope data flows are protected." One endpoint can serve multiple routes or clients with differing protection levels.
 
-Cảnh báo cần đủ ngữ cảnh để tìm owner nhưng không chứa token, private key hoặc payload nhạy cảm. Mục tiêu là điều tra được lỗi kênh mà không tạo một đường lộ dữ liệu mới qua hệ thống quan sát.
+Alerts need enough context to locate owners without containing tokens, private keys, or sensitive payloads. The aim is investigating channel errors without creating a new data leak path through observability systems.
 
-### 11.5. Kiểm tra sau thay đổi kiến trúc
+### 11.5. Check After Architectural Changes
 
-Thêm proxy, broker, worker hoặc nhà cung cấp tạo thêm điểm kết thúc hoặc chặng truyền mới. Cần cập nhật danh mục, profile và bằng chứng trong cùng thay đổi chức năng.
+Adding a proxy, broker, worker, or vendor creates new termination points or transmission hops. Inventories, profiles, and evidence must be updated within the same functional change.
 
-Không tái sử dụng một báo cáo kiểm tra ingress từ trước khi kiến trúc thay đổi để kết luận toàn hệ thống hiện tại vẫn đạt yêu cầu.
+Do not reuse an ingress test report from before an architectural change to conclude the entire current system still meets requirements.
 
-## 12. Các sai lầm thiết kế thường gặp
+## 12. Common Design Mistakes
 
-### 12.1. Chỉ mã hóa chặng Internet
+### 12.1. Encrypting Only the Internet Hop
 
-Chặng nội bộ vẫn có thể mang cùng dữ liệu nhạy cảm và có đối tượng đe dọa riêng. Cần đánh giá theo luồng và ranh giới tin cậy, không chỉ theo vị trí public/private.
+Internal hops can carry the same sensitive data and face their own threat actors. Assess by flows and trust boundaries, not only by public/private location.
 
-### 12.2. Có mã hóa nhưng không xác minh người nhận
+### 12.2. Encrypting Without Verifying the Recipient
 
-Kênh tới peer giả vẫn có thể được mã hóa. Phải giữ kiểm tra nguồn tin cậy và danh tính đối tác theo profile.
+A channel to a spoofed peer can still be encrypted. Trust source and peer identity checks must be preserved per profile.
 
-### 12.3. Mã hóa thủ công một trường rồi bỏ bảo vệ kênh
+### 12.3. Manually Encrypting One Field and Skipping Channel Protection
 
-Cách này có thể để lộ credential, cấu trúc khác hoặc tạo lỗi toàn vẹn. Nếu cần bảo vệ payload, thiết kế nó như một cơ chế bổ sung có hợp đồng rõ.
+This approach can expose credentials, other structures, or create integrity flaws. If payload protection is needed, design it as an additional mechanism with a clear contract.
 
-### 12.4. Cho plaintext khi TLS lỗi
+### 12.4. Allowing Plaintext When TLS Fails
 
-Đây là thất bại đúng vào lúc bảo vệ cần phát huy tác dụng. Yêu cầu bắt buộc phải được kiểm chứng ở nhánh lỗi, không chỉ đường kết nối thành công.
+This fails precisely when protection is needed. Mandatory requirements must be verified on error branches, not only successful connection paths.
 
-### 12.5. Đánh đồng transport encryption với end-to-end encryption
+### 12.5. Equating Transport Encryption with End-to-End Encryption
 
-Mỗi trung gian kết thúc kênh có thể đọc dữ liệu theo kiến trúc. Nếu mục tiêu là loại trung gian khỏi tập được đọc payload, phải thay đổi mô hình bảo vệ và quản lý khóa tương ứng.
+Every intermediary terminating a channel can read the data architecturally. If the goal is excluding intermediaries from reading payloads, the protection model and corresponding key management must change.
 
-### 12.6. Sửa hiệu năng bằng cách bỏ kiểm tra
+### 12.6. Fixing Performance by Removing Verification
 
-Chi phí handshake, kết nối và xác minh cần được giải quyết bằng thiết kế pool, khả năng mở rộng và tối ưu được đánh giá. Không tắt xác thực hoặc hạ profile để đạt một chỉ số độ trễ.
+Handshake, connection, and verification costs must be solved with pooling design, scalability, and evaluated optimizations. Do not turn off authentication or lower profiles to hit a latency metric.
 
-### 12.7. Coi kiểm tra cấu hình một lần là đủ
+### 12.7. Treating One-Time Configuration Checks as Enough
 
-Thư viện, chứng thư, endpoint và tuyến mạng thay đổi. Yêu cầu cần gắn với vòng đời triển khai và phát hiện drift, không chỉ thời điểm đưa hệ thống vào hoạt động.
+Libraries, certificates, endpoints, and network routes change. Requirements must connect to deployment lifecycles and drift detection, not just launch time.
 
-## 13. Mẫu đặc tả cho luồng thông báo
+## 13. Specification Template for Notification Flow
 
 ```text
 ID: SEC-TRANSIT-LEARNER-NOTIFICATION
 
-Tài sản:
-Credential tích hợp và dữ liệu người học trong thông báo.
+Assets:
+Integration credentials and learner data inside notifications.
 
-Phạm vi:
-Ứng dụng → broker → worker → API thông báo, gồm retry, failover,
-các proxy kết thúc kênh và đường quan sát có dữ liệu thuộc phạm vi.
+Scope:
+Application → broker → worker → notification API, including retries, failover,
+channel-terminating proxies, and observability paths holding in-scope data.
 
-Bảo vệ bắt buộc:
-Mỗi chặng sử dụng profile đã được phê duyệt và ánh xạ tới cấu hình thật.
-Có xác thực đối tác phù hợp với danh tính đích và nguồn trust đã quản lý.
-Không dùng nhãn nội bộ để tự loại chặng khỏi yêu cầu.
+Mandatory protection:
+Each hop uses an approved profile mapped to real configuration.
+Peer authentication matches target identities and managed trust sources.
+Do not use internal labels to exclude hops from requirements automatically.
 
-Điểm giải mã:
-Liệt kê các thành phần được phép nhận dữ liệu rõ. Nếu cần bảo vệ payload
-khỏi một trung gian, có thiết kế thông điệp và quản lý khóa riêng.
+Decryption points:
+List components permitted to receive plaintext. If payloads need protection
+from an intermediary, provide separate message and key management design.
 
-Hành vi lỗi:
-Không gửi dữ liệu qua plaintext hoặc tới peer chưa đáp ứng profile.
-Retry không giảm yêu cầu xác minh. Endpoint dự phòng phải được chấp thuận.
-Dữ liệu tạm giữ để gửi lại chịu chính sách lưu trữ và quyền riêng.
+Error behavior:
+Do not send data over plaintext or to peers failing the profile.
+Retries do not relax verification requirements. Standby endpoints must be approved.
+Data held temporarily for resending is subject to separate storage and permission policies.
 
-Vòng đời:
-Quy định rotation, thu hồi, resumption, early data và giới hạn hiệu lực
-thay đổi trên các instance, pool và tuyến mạng thuộc phạm vi.
+Lifecycle:
+Specify rotation, revocation, resumption, early data, and change effective-time limits
+across in-scope instances, pools, and network routes.
 
-Bằng chứng:
-Kiểm thử đường hợp lệ và từ chối cấu hình ngoài profile trên từng chặng;
-kiểm tra sai danh tính, lỗi trust, thiếu bảo vệ, failover và rotation.
-Dùng dữ liệu thử, quan sát đúng điểm và client/runtime thật.
+Evidence:
+Test valid paths and out-of-profile rejections on each hop;
+verify wrong identity, trust errors, missing protection, failover, and rotation.
+Use test data, observe at proper points and with real clients/runtimes.
 
-Chủ sở hữu:
-Nhóm ứng dụng quản lý luồng và dữ liệu; nhóm nền tảng quản lý profile;
-owner từng client/server quản lý cấu hình; vận hành quản lý hội tụ và sự cố.
+Owners:
+Application team owns flows and data; platform team owns profiles;
+individual client/server owners manage configurations; operations manages convergence and incidents.
 ```
 
-Encryption in transit cần được mô tả bằng những kênh cụ thể và các điểm cuối được phép tin cậy. Khi yêu cầu bao phủ từng chặng, xác thực đối tác, nhánh thất bại và vòng đời thay đổi, hệ thống mới có cơ sở để chứng minh dữ liệu được bảo vệ trên đường đi thực tế thay vì chỉ có một nhãn HTTPS ở bên ngoài.
+Encryption in transit must be described via concrete channels and allowed trusted endpoints. Only when requirements cover each hop, peer authentication, failure branches, and change lifecycles does a system have a basis to prove data is protected along its real paths rather than merely sporting an HTTPS label on the exterior.

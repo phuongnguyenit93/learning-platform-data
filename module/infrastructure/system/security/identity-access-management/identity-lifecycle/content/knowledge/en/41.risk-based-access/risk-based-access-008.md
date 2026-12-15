@@ -1,67 +1,67 @@
-# Step-up decision trong IAM: quyết định tăng cường xác thực theo rủi ro và ngữ cảnh
+# Step-up Decisions in IAM: Context- and Risk-Based Authentication Escalation
 
-**Step-up decision** là quyết định **có cần yêu cầu người dùng chứng minh mức bảo đảm xác thực cao hơn hoặc xác thực lại gần thời điểm thực hiện hành động** hay không. Đây là một thành phần của **risk-based access**, nơi hệ thống xét đồng thời **định danh, trạng thái tài khoản, thiết bị, phiên, tín hiệu nguy cơ, độ nhạy của tài nguyên, hành động, thời điểm và chính sách nghiệp vụ** trước khi cho phép truy cập. Step-up thường dẫn người dùng tới **MFA mạnh hơn, xác thực chống phishing, tái xác thực hoặc xác nhận có ràng buộc giao dịch**, tùy mức rủi ro và khả năng của IdP.
+A **step-up decision** determines **whether to require a user to prove a higher authentication assurance level or re-authenticate close to the time of performing an action**. It is a core component of **risk-based access**, where the system simultaneously evaluates **identity, account state, device, session, threat signals, resource sensitivity, action, timing, and business policy** before granting access. Step-up typically steers users toward **stronger MFA, phishing-resistant authentication, re-authentication, or transaction-bound confirmation**, depending on risk and IdP capabilities.
 
-Bài **“Step-up decision”** thuộc chương **Risk-based access** của module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Module nghiên cứu quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**: từ xác minh, tạo tài khoản, cấp quyền, rà soát đến thu hồi khi thay đổi vai trò; phối hợp **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** để giảm **quyền truy cập tồn dư**. Step-up không thay thế quy trình này: **chỉ khi chủ thể còn quyền hợp lệ, step-up mới có thể nâng mức tin cậy của phiên cho hành động được phép**.
+The **"Step-up decision"** lesson belongs to the **Risk-based access** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module. The module covers **Joiner–Mover–Leaver (JML)** identity lifecycle management: from proofing, account creation, entitlement granting, and review to revocation upon role changes; coordinating **IdP, SSO, SCIM, RBAC/ABAC, service accounts, and auditing** to eliminate **residual access**. Step-up does not replace that process: **only while a subject still holds valid permissions can step-up elevate session trust for an allowed action**.
 
-**Tình huống:** Một nhân viên đã đăng nhập SSO từ đầu ngày với mật khẩu và MFA thông thường. Đến chiều, nhân viên yêu cầu **xuất dữ liệu khách hàng nhạy cảm** từ một thiết bị chưa được quản lý, trong khi hệ thống thấy thay đổi vị trí truy cập bất thường. Quyết định phù hợp có thể là **STEP_UP_REQUIRED** để xác thực bằng WebAuthn/phương thức mạnh hơn, hoặc **DENY** nếu thiết bị vi phạm chính sách bắt buộc. Nếu nhân viên vừa chuyển vai trò và đã mất quyền xuất dữ liệu, **MFA thành công không được tái cấp quyền export**.
+**Scenario:** An employee signed into SSO earlier in the day using a password and standard MFA. In the afternoon, the employee requests **exporting sensitive customer data** from an unmanaged device while the system observes an unusual location shift. An appropriate decision may be **STEP_UP_REQUIRED** to authenticate with WebAuthn/a stronger method, or **DENY** if the device violates mandatory policy. If the employee just changed roles and lost export rights, **successful MFA must not re-grant export permission**.
 
-## 1. Phân biệt step-up, MFA, reauthentication và authorization
+## 1. Distinguishing step-up, MFA, reauthentication, and authorization
 
-| Khái niệm | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| **Authentication** | Ai/đối tượng nào đang được xác thực? | IdP xác nhận user và phương thức đăng nhập. |
-| **Authorization** | Chủ thể có được làm action trên resource này không? | User được đọc hóa đơn thuộc tenant VN. |
-| **MFA** | Có nhiều yếu tố xác thực phù hợp không? | Password kết hợp security key hoặc authenticator theo chính sách. |
-| **Step-up authentication** | Với hành động này, phiên hiện tại cần **mức bảo đảm hoặc độ mới cao hơn** không? | Yêu cầu WebAuthn trước khi đổi tài khoản nhận tiền. |
-| **Reauthentication** | Cần yêu cầu người dùng xác thực lại vì phiên đã cũ hoặc sự kiện nhạy cảm? | Xác thực lại khi thay khóa bảo mật. |
-| **Risk-based access** | Có nên ALLOW, STEP_UP, DENY hoặc yêu cầu điều kiện bổ sung theo rủi ro? | Truy cập bất thường từ thiết bị chưa quản lý. |
-| **Continuous/session evaluation** | Điều kiện tin cậy có thay đổi trong phiên không? | Thiết bị bị đánh dấu compromised hoặc user Leaver. |
-| **Just-in-time access (JIT)** | Quyền có thể được cấp có hạn sau approval phù hợp không? | Admin được kích hoạt vai trò 30 phút theo change ticket. |
+| Concept | Question | Example |
+|---|---|---|
+| **Authentication** | Who/what is being authenticated? | IdP verifies user and sign-in method. |
+| **Authorization** | Is the subject allowed to perform the action on this resource? | User may read invoices belonging to VN tenant. |
+| **MFA** | Are sufficient multiple authentication factors present? | Password paired with security key or authenticator per policy. |
+| **Step-up authentication** | For this action, does the current session need **higher assurance or freshness**? | Require WebAuthn before changing payout bank account. |
+| **Reauthentication** | Need to prompt the user to authenticate again due to session age or sensitive event? | Re-authenticate when changing security keys. |
+| **Risk-based access** | Should we ALLOW, STEP_UP, DENY, or demand extra conditions by risk? | Unusual access from an unmanaged device. |
+| **Continuous/session evaluation** | Have trust conditions changed mid-session? | Device flagged compromised or user became Leaver. |
+| **Just-in-time access (JIT)** | Can permissions activate temporarily after proper approval? | Admin role activated for 30 minutes per change ticket. |
 
-**Step-up chỉ có thể tăng bảo đảm về việc đúng chủ thể đang tương tác, không tự tạo entitlement.** Nếu policy **cấm** user truy cập do Leaver, tenant mismatch, SoD hoặc resource classification, bước MFA thành công **không biến DENY thành ALLOW**.
+**Step-up can only raise assurance that the rightful subject is interacting; it never creates entitlements.** If policy **forbids** access due to Leaver, tenant mismatch, SoD, or resource classification, passing MFA **never turns DENY into ALLOW**.
 
-### Các quyết định khác nhau
+### Distinct decisions
 
 ~~~text
-ALLOW               : Identity, permissions, assurance và risk đều đáp ứng.
-STEP_UP_REQUIRED    : Có quyền nghiệp vụ, nhưng assurance/freshness chưa đủ.
-DENY                : Có hard deny, quyền không hợp lệ hoặc rủi ro không thể chấp nhận.
-REQUIRE_APPROVAL    : Quyền cần business/SoD approval riêng, step-up không đủ.
-INDETERMINATE       : Thiếu tín hiệu bắt buộc hoặc PDP/IdP không thể quyết định.
+ALLOW               : Identity, permissions, assurance, and risk all pass.
+STEP_UP_REQUIRED    : Business rights exist, yet assurance/freshness is insufficient.
+DENY                : Hard deny, invalid permissions, or unacceptable risk.
+REQUIRE_APPROVAL    : Requires separate business/SoD approval; step-up is insufficient.
+INDETERMINATE       : Mandatory signal missing or PDP/IdP cannot decide.
 ~~~
 
-Trong API, **INDETERMINATE** nên dẫn đến cách xử lý **fail-safe** theo risk policy, không mặc định cho phép vì không lấy được risk score. Một hệ thống có thể dùng tên trạng thái khác; cần giữ **ngữ nghĩa tách biệt** trong toàn bộ luồng.
+In APIs, **INDETERMINATE** should route to **fail-safe** handling per risk policy, never defaulting to allow simply because a risk score could not be fetched. Systems may name states differently; keep their **semantics distinct** end-to-end.
 
-## 2. Vì sao step-up decision quan trọng với IAM lifecycle?
+## 2. Why do step-up decisions matter for the IAM lifecycle?
 
-Quyền không bất biến theo thời gian. Người dùng có thể **Joiner**, **Mover**, **Suspended** hoặc **Leaver**; ứng dụng có thể thay đổi mức nhạy cảm; một phiên SSO có thể tồn tại lâu hơn quyết định quyền.
+Permissions are not immutable over time. Users become **Joiner**, **Mover**, **Suspended**, or **Leaver**; application sensitivity changes; SSO sessions outlive permission decisions.
 
-- **Joiner:** tài khoản có thể được provision trước ngày bắt đầu nhưng không được kích hoạt quyền trước effectiveAt. MFA không được bỏ qua điều kiện activation.
-- **Mover:** nhân viên chuyển từ read-only sang Approver; quyền Approver mới cần phê duyệt, SoD và có thể đòi step-up, trong khi quyền cũ phải được thu hồi.
-- **Leaver:** mọi phiên/token cũ cần bị chặn theo SLA; không hiển thị step-up như đường khôi phục quyền đã chấm dứt.
-- **Suspension:** tài khoản bị security hold cần DENY hoặc quy trình khôi phục có thẩm quyền, không “step-up rồi tiếp tục” tự động.
-- **Service account:** workload chạy không có người dùng tương tác; thay yêu cầu MFA bật lên bằng **workload attestation, short-lived credentials, role constraints, human approval** khi cần.
-- **Access review:** kết quả REVIEW/KEEP hoặc grant expiry quyết định quyền được giữ hay không; step-up không thay việc xác nhận entitlement.
-- **SoD:** người đã tạo payment không được tự duyệt chỉ bằng việc chứng minh lại danh tính.
+- **Joiner:** accounts may be pre-provisioned before start date, yet rights must not activate before `effectiveAt`. MFA cannot bypass activation conditions.
+- **Mover:** an employee moving from read-only to Approver needs approval, SoD checks, and possibly step-up for the new Approver rights, while old rights revoke.
+- **Leaver:** all old sessions/tokens must be blocked within SLA; never present step-up as a recovery path for terminated rights.
+- **Suspension:** accounts on security hold require DENY or authoritative restoration, never automatic "step-up and continue."
+- **Service accounts:** non-interactive workloads replace interactive MFA prompts with **workload attestation, short-lived credentials, role constraints, and human approvals** where needed.
+- **Access review:** REVIEW/KEEP outcomes or grant expiries determine whether permissions stay; step-up does not replace entitlement recertification.
+- **SoD:** someone who created a payment cannot self-approve simply by re-proving their identity.
 
-**Mục tiêu:** không chỉ chặn người không đủ bảo đảm, mà còn **giữ cho người đủ quyền tiếp tục làm việc** bằng step-up hợp lý thay vì ép đăng nhập lại toàn bộ với mọi thao tác ít rủi ro.
+**Goal:** not only stopping insufficient assurance, but also **keeping entitled users productive** through targeted step-up rather than forcing full re-logins on every low-risk action.
 
-## 3. Ba cổng kiểm soát cần tách trước khi quyết định
+## 3. Three control gates to separate before deciding
 
-Một hệ thống nhất quán nên coi step-up như **một nhánh trong authorization pipeline**, không phải điều kiện duy nhất.
+A consistent design treats step-up as **one branch inside an authorization pipeline**, never the sole condition.
 
 ~~~mermaid
 flowchart TD
     REQ["Request: subject/client, action, resource, context"] --> AUTHN["1. Verify authentication / token / session"]
-    AUTHN --> A{"Định danh đáng tin?"}
-    A -->|Không| LOGIN["Authenticate / reject invalid credential"]
-    A -->|Có| ENT["2. Current entitlement + tenant + SoD + lifecycle"]
-    ENT --> B{"Có quyền nghiệp vụ và không hard-deny?"}
-    B -->|Không| DENY["DENY / do not offer MFA bypass"]
-    B -->|Có| RISK["3. Risk + required assurance/freshness"]
+    AUTHN --> A{"Trusted identity?"}
+    A -->|No| LOGIN["Authenticate / reject invalid credential"]
+    A -->|Yes| ENT["2. Current entitlement + tenant + SoD + lifecycle"]
+    ENT --> B{"Business rights valid and no hard-deny?"}
+    B -->|No| DENY["DENY / do not offer MFA bypass"]
+    B -->|Yes| RISK["3. Risk + required assurance/freshness"]
     RISK --> C{"Outcome?"}
-    C -->|Risk acceptable, assurance đủ| ALLOW["ALLOW + audit"]
+    C -->|Risk acceptable, assurance sufficient| ALLOW["ALLOW + audit"]
     C -->|Need stronger proof| STEP["STEP_UP_REQUIRED"]
     C -->|Unacceptable risk| BLOCK["DENY / incident review"]
     C -->|Need independent approval| APPROVE["REQUIRE_APPROVAL"]
@@ -70,44 +70,44 @@ flowchart TD
     REEVAL --> ENT
 ~~~
 
-### Cổng 1: Xác thực
+### Gate 1: Authentication
 
-Token được phát bởi issuer được tin, còn hạn, đúng audience/type và bối cảnh client/sender phù hợp. Một access token không hợp lệ không được “chữa” bằng UI step-up mà bỏ qua verifier; client cần đi qua luồng xác thực/ủy quyền hợp lệ.
+Tokens are issued by a trusted issuer, unexpired, matching audience/type, and valid in client/sender context. Invalid access tokens cannot be "fixed" by UI step-up bypassing verifiers; clients must go through valid authn/authz flows.
 
-### Cổng 2: Quyền hiện hành
+### Gate 2: Current permissions
 
-Dùng **RBAC/ABAC, tenant, resource owner, classification, grant validity, lifecycle status, SoD**. Dù token chứa role cũ, hành động ngoài **current state** cần DENY theo SLA.
+Apply **RBAC/ABAC, tenant, resource owner, classification, grant validity, lifecycle status, and SoD**. Even if a token holds an old role, actions outside **current state** must DENY per SLA.
 
-### Cổng 3: Mức bảo đảm và rủi ro
+### Gate 3: Assurance and risk
 
-Nếu user **đã có quyền** nhưng assurance/freshness chưa đáp ứng hành động nhạy cảm, có thể yêu cầu xác thực mạnh hơn. Nếu điều kiện cơ bản vi phạm, chọn **DENY**, **PENDING_APPROVAL** hoặc **INDETERMINATE** theo policy, không cho người dùng thử MFA vô hạn.
+If the user **already holds permission** yet assurance/freshness falls short of the sensitive action, require stronger auth. If baseline rules fail, return **DENY**, **PENDING_APPROVAL**, or **INDETERMINATE** per policy—never allowing infinite MFA retries.
 
-## 4. Những tín hiệu đầu vào của step-up decision
+## 4. Inputs to a step-up decision
 
-Không có một “risk score” chung đúng cho mọi tổ chức. Một risk engine nên kết hợp tín hiệu đáng tin, chính sách theo hành động và dữ liệu có độ mới xác định.
+There is no universal "risk score" valid for every organization. A risk engine should combine trustworthy signals, action-specific policies, and time-bounded data.
 
-| Nhóm tín hiệu | Ví dụ | Nguồn tin cậy cần kiểm | Rủi ro diễn giải |
-| --- | --- | --- | --- |
-| **Subject** | Stable user ID, lifecycle state, role, contractor expiry. | HRIS/IGA/IdP mappings. | Email không ổn định, quyền cache stale. |
-| **Authentication** | ACR/AAL, AMR, auth_time, MFA strength, phishing resistance. | IdP/AS token/session verified. | Một claim không có nghĩa mọi action đã đủ assurance. |
-| **Session** | Session age, auth freshness, token issuance/refresh, client trust. | IdP/RP session metadata đáng tin. | Token được refresh chưa chắc user mới xác thực lại. |
-| **Device** | Managed status, device compliance, attestation, security health. | MDM/EDR/device trust service. | Client có thể tự khai user-agent/compliant=true. |
-| **Network** | IP reputation, ASN, corporate tunnel, anonymizer hints. | Edge/risk service. | NAT/VPN/địa lý không khẳng định tấn công. |
-| **Behavior** | Impossible travel, unusual time, repeated failures, abnormal API volume. | Risk analytics với provenance. | False positives do du lịch, roaming, automation. |
-| **Resource** | Data classification, payment amount, target environment, tenant. | Backend/resource catalog. | Không lấy classification từ request body. |
-| **Action** | Read, export, payment approve, change MFA, grant admin. | API endpoint/business operation. | Tên role READ có thể che export gián tiếp. |
-| **Transaction** | Beneficiary changed, account destination, new payee, business actor history. | Payment/ERP domain data. | Phải ràng buộc challenge với giao dịch thực. |
-| **Threat/incident** | Compromised user/device, leaked credential, impossible behavior. | SOC/incident controls. | Risk “high” chưa nói rõ hành động bị cấm thế nào. |
-| **Environment** | Production vs sandbox, corporate vs unmanaged. | Deployment/tenant authority. | Staging principal không được sử dụng quyền prod. |
-| **Policy** | SoD rules, legal hold, JIT approval, privilege elevation conditions. | Policy owner và versioned PDP. | Strong authentication không override hard-deny. |
+| Signal group | Examples | Trusted sources to check | Interpretation risks |
+|---|---|---|---|
+| **Subject** | Stable user ID, lifecycle state, roles, contractor expiry. | HRIS/IGA/IdP mappings. | Emails fluctuate; cached permissions grow stale. |
+| **Authentication** | ACR/AAL, AMR, `auth_time`, MFA strength, phishing resistance. | Verified IdP/AS tokens/sessions. | One claim doesn't mean every action has enough assurance. |
+| **Session** | Session age, auth freshness, token issuance/refresh, client trust. | Trusted IdP/RP session metadata. | Refreshed tokens don't prove recent user re-auth. |
+| **Device** | Managed status, compliance, attestation, security health. | MDM/EDR/device trust services. | Clients can forge user-agent/`compliant=true`. |
+| **Network** | IP reputation, ASN, corporate tunnels, anonymizer hints. | Edge/risk services. | NAT/VPN/geography do not confirm attacks. |
+| **Behavior** | Impossible travel, unusual hours, repeated failures, odd API volume. | Provenance-tracked risk analytics. | False positives from travel, roaming, automation. |
+| **Resource** | Data classification, payment amount, target environment, tenant. | Backend/resource catalogs. | Never trust classification from request bodies. |
+| **Action** | Read, export, approve payment, change MFA, grant admin. | API endpoints/business operations. | A `READ` role name can mask indirect exports. |
+| **Transaction** | Beneficiary changed, destination account, new payee, actor history. | Payment/ERP domain data. | Challenges must bind to real transaction data. |
+| **Threat/incident** | Compromised user/device, leaked credentials, impossible behavior. | SOC/incident controls. | "High" risk doesn't specify which actions are barred. |
+| **Environment** | Production vs sandbox, corporate vs unmanaged. | Deployment/tenant authority. | Staging principals cannot wield prod rights. |
+| **Policy** | SoD rules, legal holds, JIT approvals, privilege elevation rules. | Policy owners and versioned PDPs. | Strong authentication never overrides hard-denies. |
 
-### Tín hiệu đáng tin và không đáng tin
+### Trustworthy vs untrustworthy signals
 
-**Client-supplied headers** như X-Device-Trusted, X-Risk-Level, X-User-Id hoặc X-Tenant không phải chứng cứ chỉ vì chúng hiện trong HTTP request. Gateway và backend phải **xác minh nguồn, chữ ký/attestation, session hoặc identity context**, rồi mới dùng làm policy input. Với dữ liệu thiếu, nên ghi **UNKNOWN** thay vì ngầm mặc định SAFE.
+**Client-supplied headers** such as `X-Device-Trusted`, `X-Risk-Level`, `X-User-Id`, or `X-Tenant` are not evidence merely because they appear in HTTP requests. Gateways and backends must **verify provenance, signatures/attestations, sessions, or identity contexts** before feeding policy inputs. For missing data, record **UNKNOWN** rather than silently assuming SAFE.
 
-## 5. Mức rủi ro và ngưỡng quyết định chỉ là công cụ hỗ trợ
+## 5. Risk levels and decision thresholds are supporting tools only
 
-Một mô hình đơn giản có thể tính:
+A simple model might compute:
 
 \[
 R = w_1 \cdot \text{accountRisk} +
@@ -116,83 +116,83 @@ R = w_1 \cdot \text{accountRisk} +
     w_4 \cdot \text{transactionRisk}
 \]
 
-Các biến, trọng số, calibration, threshold và confidence phải được kiểm định bằng dữ liệu thật theo **risk appetite**. Đây chỉ là minh họa; **không coi công thức cộng điểm là chuẩn của NIST hoặc OAuth**, cũng không dùng điểm thấp để bỏ hard-deny.
+Variables, weights, calibration, thresholds, and confidence must be validated against real data per **risk appetite**. This is purely illustrative; **never treat additive scoring formulas as NIST or OAuth standards**, nor use low scores to drop hard-denies.
 
-### Ví dụ quyết định theo tier (giả định)
+### Hypothetical tiered decision example
 
-| Tier | Hoàn cảnh minh họa | Quyết định có thể phù hợp |
-| --- | --- | --- |
-| **Low** | Đọc thông tin công khai, phiên còn mới, thiết bị đáng tin. | ALLOW nếu permission và assurance đủ. |
-| **Moderate** | Xem thông tin khách hàng nội bộ từ thiết bị mới. | STEP_UP bằng MFA có mức bảo đảm phù hợp, hoặc chính sách device trust. |
-| **High** | Xuất PII hoặc đổi beneficiary có tín hiệu nguy cơ. | Phishing-resistant step-up + transaction binding/approval, hoặc DENY tùy policy. |
-| **Critical** | Account Leaver, compromised device có hard deny, cross-tenant trái quyền. | DENY/containment, không cho MFA “vượt qua”. |
-| **Unknown** | Không lấy được bắt buộc device compliance hay current permission state. | Fail-safe/INDETERMINATE; thông điệp và escalation có kiểm soát. |
+| Tier | Illustrative circumstances | Potentially appropriate decision |
+|---|---|---|
+| **Low** | Reading public info, fresh session, trusted device. | ALLOW if permissions and assurance suffice. |
+| **Moderate** | Viewing internal customer info from a new device. | STEP_UP with suitably strong MFA, or device trust policy. |
+| **High** | Exporting PII or changing beneficiary with threat indicators. | Phishing-resistant step-up + transaction binding/approval, or DENY per policy. |
+| **Critical** | Leaver account, hard-blocked compromised device, unauthorized cross-tenant. | DENY/containment; never let MFA "pass through." |
+| **Unknown** | Mandatory device compliance or current permission state unreachable. | Fail-safe/INDETERMINATE; controlled messaging and escalation. |
 
-**Ranh giới giữa các tiers là lựa chọn của tổ chức, không phải chuẩn phổ quát.** Một hành động như chuyển tiền có thể luôn đòi xác thực mạnh **dù risk score thấp**, trong khi một thay đổi mạng hợp lệ không nhất thiết cần chặn toàn bộ truy cập.
+**Boundaries between tiers are organizational choices, not universal standards.** An operation like funds transfer may always require strong authentication **even when risk score is low**, while a legitimate network switch need not lock all access.
 
-### Rule-based và ML-based
+### Rule-based vs ML-based
 
-- **Rule-based:** dễ giải thích, kiểm thử, version; có thể bỏ sót tín hiệu mới hoặc nhiều false positives.
-- **Statistical/ML:** phát hiện bất thường tổ hợp, nhưng cần data quality, drift monitoring, fairness review và tránh phụ thuộc hoàn toàn vào mô hình không giải thích được.
-- **Hybrid:** hard-deny và policy bắt buộc được thực thi trước, risk model dùng để đề xuất challenge/tăng assurance ở các trường hợp còn đủ điều kiện.
+- **Rule-based:** easy to explain, test, and version; may miss novel signal combinations or trigger false positives.
+- **Statistical/ML:** catches multi-feature anomalies, yet requires data quality, drift monitoring, fairness reviews, and avoiding blind reliance on unexplainable black boxes.
+- **Hybrid:** hard-denies and mandatory policies run first; risk models trigger challenges/higher assurance among remaining eligible requests.
 
-Không dùng một model output không có provenance làm lý do **tự động cấp privileged access**.
+Never use a provenance-free model output to **auto-grant privileged access**.
 
-## 6. Authentication assurance: AAL, ACR, AMR và auth_time
+## 6. Authentication assurance: AAL, ACR, AMR, and `auth_time`
 
-Các thuật ngữ dễ bị đánh đồng:
+Frequently conflated terms:
 
-| Thuộc tính | Nghĩa đúng | Lưu ý khi triển khai |
-| --- | --- | --- |
-| **Authenticator Assurance Level (AAL)** | Mức bảo đảm xác thực theo khung NIST khi tổ chức dùng chuẩn này. | Không phải claim mặc định có trong mọi OAuth token. |
-| **acr** | Authentication Context Class Reference của OIDC, biểu diễn lớp ngữ cảnh do IdP công bố. | Chuỗi acr có nghĩa theo hợp đồng/issuer; không so sánh tên tùy tiện. |
-| **amr** | Authentication Methods References mô tả phương thức đã dùng theo issuer/profile. | amr=mfa không tự bảo đảm phishing resistance hay độ mới. |
-| **auth_time** | Thời điểm người dùng thực sự xác thực theo OIDC semantics. | Access token iat hoặc refresh_at không thay thế auth_time. |
-| **max_age** | Trong OIDC, giới hạn tuổi xác thực mà RP yêu cầu trong authorization request khi được hỗ trợ. | AS phải thực thi semantics; client phải kiểm response theo contract. |
-| **prompt** | Hướng dẫn tương tác của OIDC; prompt=login có thể ép đăng nhập lại theo yêu cầu. | Không tự bảo đảm một ACR mạnh hơn nếu không có policy tương ứng. |
-| **Session age** | Thời gian phiên tại IdP hoặc ứng dụng tồn tại. | Phiên mới tạo không chắc phản ánh authentication assurance cần thiết. |
-| **Step-up proof** | Bằng chứng từ AS/IdP rằng yêu cầu xác thực mới đã đạt. | Phải gắn với đúng user/client/session/action theo design. |
+| Attribute | Correct meaning | Implementation notes |
+|---|---|---|
+| **Authenticator Assurance Level (AAL)** | Authentication assurance level under NIST frameworks when adopted. | Not a default claim in every OAuth token. |
+| **acr** | OIDC Authentication Context Class Reference announced by IdP. | `acr` strings follow issuer/contract meaning; never compare names arbitrarily. |
+| **amr** | Authentication Methods References listing methods used per issuer/profile. | `amr=mfa` does not guarantee phishing resistance or freshness. |
+| **auth_time** | Time the user actually authenticated under OIDC semantics. | Access token `iat` or `refresh_at` does not replace `auth_time`. |
+| **max_age** | In OIDC, max authentication age requested by RP in auth requests when supported. | AS must enforce semantics; client must verify responses per contract. |
+| **prompt** | OIDC interaction hint; `prompt=login` forces re-login when requested. | Does not guarantee a stronger ACR lacking corresponding policy. |
+| **Session age** | How long a session has existed at IdP or app. | A newly created session may lack required authentication assurance. |
+| **Step-up proof** | Evidence from AS/IdP that new authentication passed. | Must bind to exact user/client/session/action per design. |
 
-### Ví dụ phân biệt thời điểm
+### Timestamp distinction example
 
 ~~~text
-08:00  User đăng nhập bằng phương thức thông thường.
-10:00  Client refresh access token từ refresh token.
-10:05  User muốn đổi phương thức MFA hoặc xuất dữ liệu nhạy cảm.
-10:06  IdP yêu cầu WebAuthn/step-up và xác minh thành công.
+08:00  User logs in with standard method.
+10:00  Client refreshes access token using refresh token.
+10:05  User attempts changing MFA method or exporting sensitive data.
+10:06  IdP prompts WebAuthn/step-up and verifies successfully.
 ~~~
 
-**Token cấp lúc 10:00 không chứng minh người dùng đã tái xác thực lúc 10:00.** Hệ thống phải đánh giá **auth_time và assurance evidence** đúng nguồn. Nếu risk policy yêu cầu xác thực mới trong 5 phút, phải xác nhận bước thành công lúc 10:06 được ràng buộc với user và action, không chỉ so thời điểm token mới được cấp.
+**The token issued at 10:00 does not prove the user re-authenticated at 10:00.** Systems must evaluate **`auth_time` and trustworthy assurance evidence**. If risk policy demands auth within 5 minutes, verify the 10:06 step bound to user and action rather than checking when the refreshed token was minted.
 
-### Không tự đặt thứ tự ACR chuỗi
+### Never order ACR strings arbitrarily
 
-Một issuer có thể dùng acr=urn:example:aal2, issuer khác dùng giá trị vendor riêng. Không dùng so sánh chuỗi lexical hoặc giả định acr chứa số cao hơn luôn mạnh hơn. **Ánh xạ assurance mức yêu cầu phải do identity owner định nghĩa** và kiểm tính tương thích giữa AS và RS.
+One issuer might emit `acr=urn:example:aal2`, another a vendor-specific string. Never use lexical string sorting or assume larger digits inside `acr` mean stronger auth. **Required assurance mappings must be defined by identity owners** and compatibility verified between AS and RS.
 
-## 7. Những phương thức step-up và độ mạnh khác nhau
+## 7. Step-up methods and varying strengths
 
-| Phương thức | Có thể dùng khi | Hạn chế |
-| --- | --- | --- |
-| **WebAuthn/FIDO2 security key hoặc platform passkey phù hợp** | Phishing-resistant authentication được policy yêu cầu. | Cần kiểm RP ID/origin, user presence/verification, enrollment/recovery. |
-| **TOTP authenticator** | Một số mức MFA trung bình khi được phép. | Có thể bị phishing/realtime relay; không phải phishing-resistant. |
-| **Push confirmation có number matching và kiểm soát fatigue** | Môi trường hỗ trợ và policy chấp nhận. | Có nguy cơ social engineering, push bombing, mệt mỏi chấp thuận. |
-| **SMS/voice OTP** | Phương án dự phòng theo chính sách và mức rủi ro cho phép. | SIM swap, interception, phishing; không xem như mạnh bằng WebAuthn. |
-| **Hardware-backed client/device attestation** | Bổ sung chứng minh thiết bị/runtime đáp ứng yêu cầu. | Không tự thay user authentication hoặc business permission. |
-| **Re-enter password** | Reauthentication khi policy cho phép. | Không tự nâng mức chống phishing hay MFA nếu chỉ nhập lại cùng password. |
-| **Independent human approval** | Hành động nhạy cảm cần SoD/maker-checker. | Đây là approval, không phải authenticator của user đang gọi API. |
-| **Privileged Access Management/JIT** | Activation quyền admin có TTL và approval. | JIT riêng với step-up; cần authorization và deactivation thực tế. |
+| Method | When usable | Limitations |
+|---|---|---|
+| **WebAuthn/FIDO2 security key or fitting platform passkey** | When policy requires phishing-resistant authentication. | Must verify RP ID/origin, user presence/verification, enrollment/recovery. |
+| **TOTP authenticator** | Some medium-MFA tiers where allowed. | Vulnerable to phishing/real-time relay; not phishing-resistant. |
+| **Push confirmation with number matching and fatigue controls** | Environments supporting it and allowed by policy. | Social engineering, push bombing, approval fatigue risks. |
+| **SMS/voice OTP** | Fallback under allowed risk and policy tiers. | SIM swap, interception, phishing; never equal to WebAuthn. |
+| **Hardware-backed client/device attestation** | Supplements proof of compliant device/runtime. | Never replaces user authentication or business permissions. |
+| **Re-enter password** | Reauthentication when policy permits. | Adds no phishing resistance or MFA if reusing the same password. |
+| **Independent human approval** | Sensitive actions requiring SoD/maker-checker. | This is approval, not authentication of the API caller. |
+| **Privileged Access Management/JIT** | Time-bounded admin role activation with approval. | Distinct from step-up; needs real authorization and deactivation. |
 
-**Không nói “đã MFA” là đủ** nếu policy yêu cầu **phishing-resistant** hoặc xác nhận giao dịch. Khả năng **đổi/khôi phục MFA factor** cũng là đường tấn công: khi authenticator bị thay bằng kênh yếu, assurance toàn bộ luồng có thể bị kéo xuống.
+**Saying "MFA done" is not enough** when policy demands **phishing-resistant** auth or transaction confirmation. **Changing/recovering MFA factors** is also an attack path: if authenticators can be swapped via weak channels, overall assurance collapses.
 
 
-## 8. State machine của quyết định step-up
+## 8. Step-up decision state machine
 
-Một luồng step-up cần quản lý **yêu cầu ban đầu**, **challenge**, **bằng chứng xác thực mới** và **quyết định cuối**. Không nên giữ một cờ global “user vừa MFA xong” rồi tự động cho mọi request nhạy cảm.
+A step-up flow must track the **initial request**, **challenge**, **fresh authentication proof**, and **final decision**. Never keep a global "user just did MFA" flag automatically authorizing every sensitive request.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> REQUEST_RECEIVED
     REQUEST_RECEIVED --> HARD_DENIED: Lifecycle/tenant/SoD/entitlement deny
-    REQUEST_RECEIVED --> ALLOWED: Policy + assurance đủ
+    REQUEST_RECEIVED --> ALLOWED: Policy + assurance sufficient
     REQUEST_RECEIVED --> CHALLENGE_PENDING: Need stronger/fresher authentication
     REQUEST_RECEIVED --> APPROVAL_PENDING: Independent approval required
     REQUEST_RECEIVED --> INDETERMINATE: Missing mandatory signal
@@ -209,28 +209,28 @@ stateDiagram-v2
     CHALLENGE_FAILED --> [*]
 ~~~
 
-### Các thuộc tính cần lưu trong challenge state
+### Attributes to store in challenge state
 
-| Trường | Tác dụng |
-| --- | --- |
-| **challengeId** | Định danh opaque khó đoán, có TTL và quản lý chống replay. |
-| **verifiedSubjectRef** | User ID ổn định cùng issuer/tenant; không lấy từ UI header. |
-| **clientId / sessionRef** | Ràng buộc với ứng dụng và phiên khởi tạo. |
-| **action / resourceRef / tenantRef** | Bảo vệ đúng giao dịch cần step-up. |
-| **operationVersion / transactionDigest** | Phát hiện thay nội dung giao dịch sau challenge. |
-| **requiredAssurance / requiredMethods** | Mục tiêu ACR/phishing-resistant và freshness do policy yêu cầu. |
-| **policyVersion / riskSnapshotRef** | Biết challenge được mở theo điều kiện nào. |
-| **createdAt / expiresAt / maxAttempts** | Chống challenge cũ, spam và brute force. |
-| **status / consumedAt** | Ngăn dùng lại bằng chứng cho nhiều hành động nếu policy chỉ cho một lần. |
-| **idempotencyKey** | Xử lý submit/retry mạng không thực thi nghiệp vụ hai lần. |
+| Field | Purpose |
+|---|---|
+| **challengeId** | Opaque unpredictable ID with TTL and anti-replay tracking. |
+| **verifiedSubjectRef** | Stable user ID with issuer/tenant; never from UI headers. |
+| **clientId / sessionRef** | Binds to initiating app and session. |
+| **action / resourceRef / tenantRef** | Protects the exact transaction needing step-up. |
+| **operationVersion / transactionDigest** | Detects transaction edits mid-challenge. |
+| **requiredAssurance / requiredMethods** | Policy-mandated ACR/phishing-resistance and freshness. |
+| **policyVersion / riskSnapshotRef** | Tracks conditions under which challenge opened. |
+| **createdAt / expiresAt / maxAttempts** | Prevents stale challenges, spam, and brute force. |
+| **status / consumedAt** | Stops reusing proofs across multiple actions when single-use. |
+| **idempotencyKey** | Prevents duplicate business execution on network retries. |
 
-**Challenge state phải được tạo/kiểm bằng hệ thống tin cậy**. Không nhận một challengeId do client bịa rồi suy ngược user đã xác thực thành công.
+**Challenge state must be generated/checked by trusted systems**. Never accept a client-invented `challengeId` and infer successful authentication.
 
-### Re-evaluation sau step-up là bắt buộc
+### Post-step-up re-evaluation is mandatory
 
-Trong thời gian người dùng nhập OTP hoặc chạm passkey, **role có thể bị thu hồi, risk tăng, payment thay đổi số tiền, hoặc tài khoản bị Suspended**. Vì vậy trước khi thực thi action cần **đọc lại quyền, trạng thái tài nguyên, độ mới risk và proof**, không dựa nguyên quyết định “đủ quyền” được chụp trước challenge.
+While a user types an OTP or touches a passkey, **roles may be revoked, risk may spike, payment amounts may change, or accounts may be Suspended**. Therefore before executing, **re-read permissions, resource state, risk freshness, and proof**, rather than trusting an "entitled" snapshot taken pre-challenge.
 
-## 9. Kiến trúc PDP–PEP–IdP cho step-up
+## 9. PDP–PEP–IdP architecture for step-up
 
 ~~~mermaid
 sequenceDiagram
@@ -240,15 +240,15 @@ sequenceDiagram
     participant PDP as Policy Decision Point
     participant PIP as HRIS/IGA/Risk/Device context
     participant AS as IdP/Authorization Server
-    U->>C: Bắt đầu hành động nhạy cảm
-    C->>PEP: Request với access token/session
-    PEP->>PEP: Xác thực token, issuer, audience
+    U->>C: Initiate sensitive action
+    C->>PEP: Request with access token/session
+    PEP->>PEP: Validate token, issuer, audience
     PEP->>PDP: Subject, action, resource, current assurance
     PDP->>PIP: Entitlement, JML, risk, device, SoD
     PIP-->>PDP: Trusted attributes, version, freshness
     PDP-->>PEP: STEP_UP_REQUIRED + requirement reference
     PEP-->>C: Step-up challenge signal (no side effect)
-    C->>AS: Redirect/challenge theo flow hợp lệ
+    C->>AS: Redirect/challenge per valid flow
     AS->>U: Strong authentication / WebAuthn
     U-->>AS: User completes challenge
     AS-->>C: Verified step-up result via defined protocol
@@ -258,22 +258,22 @@ sequenceDiagram
     PEP-->>C: Business result; audit
 ~~~
 
-### Ai chịu trách nhiệm từng phần?
+### Who owns each piece?
 
-- **IdP/AS** chịu trách nhiệm xác thực người dùng, assurance claims/step-up result theo protocol và quản lý authenticator.
-- **PDP** quyết định policy: hành động nào cần assurance nào, có hard-deny không, risk/context đáng tin ra sao.
-- **PIP** cung cấp identity lifecycle, approved entitlements, device posture, resource classification, risk analytics; cần provenance và freshness.
-- **PEP** kiểm token, gọi PDP, chặn action trước side effect, ràng buộc response với resource/action và recheck sau step-up.
-- **Ứng dụng client** chỉ điều phối flow hợp lệ, không tự gán acr hoặc khai “MFA passed” bằng biến JavaScript.
-- **Audit** lưu reason/policy/proof metadata và kết quả thực thi mà không log secret/token.
+- **IdP/AS** owns user authentication, protocol assurance claims/step-up results, and authenticator management.
+- **PDP** decides policy: which actions require which assurance, hard-denies, and signal reliability.
+- **PIP** supplies identity lifecycles, approved entitlements, device posture, resource classifications, and risk analytics with provenance and freshness.
+- **PEP** validates tokens, calls the PDP, halts actions before side effects, binds responses to resource/action, and rechecks post-step-up.
+- **Client applications** only orchestrate valid flows—never setting `acr` or declaring `MFA passed` via JavaScript variables.
+- **Audit** records reason/policy/proof metadata and enforcement outcomes without logging secrets/tokens.
 
-**Một bước MFA thành công ở IdP chưa chắc đủ để Resource Server ALLOW**. Nếu token được trình cho API vẫn là token cũ không mang assurance mới theo contract, PEP phải lấy được **verified step-up evidence** hoặc token/authorization context mới từ hệ thống đáng tin.
+**A successful MFA step at the IdP may not satisfy the Resource Server to ALLOW**. If the API still sees the old token lacking new assurance under contract, the PEP needs **verified step-up evidence** or an updated token/authorization context from a trusted system.
 
-## 10. Step-up trong OAuth/OIDC và chứng cứ assurance
+## 10. Step-up in OAuth/OIDC and assurance evidence
 
-Với client sử dụng OIDC, AS/IdP có thể trả thông tin xác thực như **acr, amr, auth_time** trong **ID token** theo profile. Các yêu cầu như **max_age, prompt, acr_values** có nghĩa cụ thể theo OIDC và IdP support. API bảo vệ tài nguyên cần **access token dành cho chính nó**; ID token của OIDC không được coi là bearer access token.
+For OIDC clients, the AS/IdP can return auth details like **`acr`, `amr`, `auth_time`** in the **ID token** per profile. Parameters like **`max_age`, `prompt`, `acr_values`** have defined meanings per OIDC and IdP support. Resource APIs require an **access token targeted to themselves**; OIDC ID tokens must never serve as bearer access tokens.
 
-### Một sequence rút gọn
+### Condensed sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -294,11 +294,11 @@ sequenceDiagram
     API-->>WEB: ALLOW / DENY
 ~~~
 
-### Khi Resource Server cần step-up
+### When a Resource Server needs step-up
 
-Một API có thể diễn đạt yêu cầu bổ sung trong response theo protocol đã hỗ trợ. **RFC 9470** mô tả một cơ chế OAuth step-up authentication challenge ở Resource Server; triển khai cần kiểm **AS/RS/client hỗ trợ, error semantics, các giá trị assurance và thời hạn**. Không giả định mọi API trả một HTTP status đơn lẻ hay mọi IdP hiểu cùng acr.
+An API can signal additional requirements in responses per supported protocol. **RFC 9470** defines an OAuth Step-Up Authentication Challenge mechanism at Resource Servers; implementations must verify **AS/RS/client support, error semantics, assurance values, and max age**. Never assume every API returns one universal HTTP status or every IdP interprets `acr` identically.
 
-Ví dụ **mang tính khái niệm**:
+**Conceptual** example:
 
 ~~~http
 POST /payments/431/approve HTTP/1.1
@@ -319,123 +319,123 @@ Resource Server decision:
   sideEffectsCommitted: false
 ~~~
 
-### Các điều kiện sau khi IdP trả về
+### Post-IdP return checks
 
-1. Client xác minh **authorization response** đúng state/PKCE/redirect và issuer theo protocol.
-2. ID token được RP xác minh đúng **issuer, audience, nonce khi flow yêu cầu, signature, expiry và auth_time** theo OIDC contract.
-3. **acr/amr phải được ánh xạ** theo policy và đúng assurance class mà tổ chức chấp nhận.
-4. Resource Server chỉ tin **API token/step-up assertion** theo hợp đồng, không tin header client khai rằng MFA đã xong.
-5. **Tính mới**: reauthentication phải nằm trong window của action, không chỉ token vừa refresh.
-6. **Đúng subject/client/session** và không đánh tráo người dùng qua tab/window/account switch.
-7. **Current state**: phải kiểm lại JML, role, SoD và resource version.
-8. Nếu không đạt, **DENY hoặc CHALLENGE** theo policy; không fallback xuống factor yếu ngoài risk acceptance.
+1. Client verifies **authorization response** matching state/PKCE/redirect and issuer per protocol.
+2. RP verifies ID token **issuer, audience, nonce (when flow requires), signature, expiry, and `auth_time`** per OIDC contract.
+3. **`acr`/`amr` map** per policy to an organization-accepted assurance class.
+4. Resource Server trusts only **API tokens/step-up assertions** per contract, ignoring client headers claiming MFA passed.
+5. **Freshness**: reauthentication falls within the action's window, not just a recently refreshed token.
+6. **Exact subject/client/session**, preventing swaps across tabs/windows/accounts.
+7. **Current state**: re-check JML, roles, SoD, and resource version.
+8. If unsatisfied, **DENY or CHALLENGE** per policy; never fall back to weak factors outside risk acceptance.
 
-### Lưu ý với SAML SSO
+### SAML SSO notes
 
-Một Service Provider dùng SAML có thể sử dụng **AuthnContextClassRef** và thông tin authentication statement theo profile. Không tự so ACR của OIDC với SAML AuthnContextClassRef như hai chuỗi tương đương. Cần **mapping assurance được IdP/SP thỏa thuận** và reauthentication behavior thực sự được hỗ trợ. Tương tự, logout SAML/SSO không tự thu hồi mọi API token đã phát.
+A SAML Service Provider can use **`AuthnContextClassRef`** and authentication statements per profile. Never treat OIDC `acr` and SAML `AuthnContextClassRef` as identical strings. Establish **IdP/SP-agreed assurance mappings** and verify genuine reauthentication support. Likewise, SAML/SSO logout does not automatically revoke issued API tokens.
 
-## 11. Freshness: step-up “mạnh” nhưng đã cũ vẫn có thể không đủ
+## 11. Freshness: "strong" step-up that is too old can still fall short
 
-Một câu hỏi quan trọng là **độ mới của bằng chứng xác thực**, không chỉ phương thức đã dùng.
+A crucial question is **freshness of authentication evidence**, not solely which factor was used.
 
-### Ví dụ
-
-~~~text
-08:00  User hoàn tất WebAuthn khi vào SSO.
-16:20  User mở tài nguyên payment nhạy cảm.
-16:21  API yêu cầu strong auth <= 5 phút cho thao tác approve.
-16:22  Client dùng token mới do refresh nhưng auth_time vẫn 08:00.
-16:23  IdP yêu cầu user WebAuthn lại và trả auth_time phù hợp.
-16:24  API kiểm assurance mới + resource/state/risk, rồi quyết định.
-~~~
-
-Dù cả hai lần token chứa cùng thông tin về user và factor, **bằng chứng lúc 08:00 không đáp ứng freshness năm phút ở 16:21**. Chỉ thay access token bằng token mới không giải quyết vấn đề nếu không có một authentication event mới được xác minh.
-
-### Nguy cơ “MFA once, privileged forever”
-
-Một cờ session toàn cục như **mfaPassed=true** có thể khiến chức năng payment, thay payout account, reset factor và grant admin đều được phép không giới hạn. Thiết kế cần xác định **scope, TTL, audience/client binding, transaction binding và step-up assurance evidence**. Đối với hành động rất nhạy cảm, sử dụng **single-operation proof/transaction confirmation** khi cần.
-
-### Khi nào cần step-up lại?
-
-- Auth_time quá xa hiện tại theo policy của action.
-- Người dùng chuyển từ **read** sang **write/delete/export/privilege elevation**.
-- Device hoặc risk state thay đổi đáng kể.
-- Resource/tenant, payment amount hoặc beneficiary thay đổi.
-- User đã đổi identity/account trong cùng trình duyệt.
-- Một sự kiện session revocation, password reset hoặc authenticator rebinding xảy ra.
-- Challenge trước bị consume, hết TTL hoặc không còn phù hợp policy version.
-
-**Không ép step-up lại mỗi request nếu không cần**: điều này tăng mệt mỏi, có thể làm người dùng chấp nhận push bất cẩn và ảnh hưởng khả dụng. Xác định thời hạn theo risk và đánh giá thực tế.
-
-## 12. Transaction binding và ngăn thay giao dịch sau step-up
-
-Đối với hành động như **đổi tài khoản thụ hưởng, duyệt chuyển tiền, xuất hồ sơ khách hàng hoặc grant admin**, cần đánh giá **step-up có xác nhận đúng nội dung giao dịch hay chỉ xác thực lại user?**
-
-### Mối nguy TOCTOU và transaction swapping
+### Example
 
 ~~~text
-1. User yêu cầu approve payment 431, số tiền 2 triệu.
-2. App mở step-up và user xác thực thành công.
-3. Trong khi challenge đang chạy, một request sửa payment lên 200 triệu.
-4. App tiếp tục approve mà không kiểm version/content.
-5. MFA đúng người, nhưng giao dịch đã khác bản mà user nghĩ mình duyệt.
+08:00  User completes WebAuthn entering SSO.
+16:20  User opens sensitive payment resource.
+16:21  API requires strong auth <= 5 minutes for approve.
+16:22  Client uses newly refreshed token, yet auth_time remains 08:00.
+16:23  IdP re-prompts WebAuthn and returns updated auth_time.
+16:24  API checks fresh assurance + resource/state/risk, then decides.
 ~~~
 
-### Ràng buộc được đề xuất
+Even though both tokens carry identical user and factor info, **08:00 proof fails a 5-minute freshness requirement at 16:21**. Swapping in a refreshed access token fails unless a fresh verified authentication event occurred.
 
-- Lưu **server-generated operationId** và approved transaction snapshot/version.
-- Tạo **digest có domain separation** của những trường quan trọng như tenant, paymentId, amount, currency, beneficiary, operation version; không tính từ payload không tin cậy mà không chuẩn hóa.
-- Khi challenge được giải, kiểm subject, client/session, action/resource, **current transaction version/digest**.
-- Nếu **amount/payee/tenant thay đổi**, yêu cầu step-up/approval lại theo policy.
-- Xử lý **nonce, expiry, consumedAt** và chống replay của proof.
-- Trước commit, dùng **transactional authorization/optimistic locking** phù hợp, kiểm SoD trên resource history.
-- Ghi bằng chứng **kết quả authorization** và **transaction commit outcome** riêng.
+### The "MFA once, privileged forever" hazard
 
-**WebAuthn chứng minh tương tác với RP theo protocol, không tự động hiển thị hoặc ký nội dung từng payment.** Nếu bài toán đòi **transaction confirmation** (người dùng nhìn thấy và xác nhận đúng số tiền/người nhận), phải bổ sung UX và bằng chứng gắn nội dung giao dịch theo thiết kế; không tuyên bố “WebAuthn = ký giao dịch” chỉ vì dùng security key.
+A global session flag like `mfaPassed=true` could leave payments, payout edits, factor resets, and admin grants unlocked indefinitely. Define **scope, TTL, audience/client binding, transaction binding, and step-up assurance evidence**. For ultra-sensitive actions, require **single-operation proofs/transaction confirmation** where appropriate.
 
-## 13. Step-up versus deny: những hard-deny không thể vượt bằng MFA
+### When is re-step-up required?
 
-| Điều kiện | Vì sao là DENY/không tự giải bằng step-up |
-| --- | --- |
-| **User đã Leaver/Suspended** | Account hoặc quyền không còn đủ điều kiện; cần lifecycle remediation/authority. |
-| **Entitlement hết hiệu lực** | MFA không tạo role bị thu hồi. |
-| **Tenant/resource mismatch** | Chứng minh user không mở quyền vào tenant khác. |
-| **SoD self-approval** | Chính user đã tạo giao dịch, xác thực thêm không tạo người duyệt độc lập. |
-| **Device compromised theo policy hard block** | MFA không khôi phục tính toàn vẹn của thiết bị. |
-| **Legal hold/data residency restriction** | Yêu cầu pháp lý/chính sách không được bỏ qua bằng factor. |
-| **Application token sai issuer/audience/type** | Phải xác thực đúng protocol và API trước. |
-| **Unauthorised service principal** | Workload không thể “bấm MFA” để tự tạo authorization. |
-| **Policy data bắt buộc không thể truy xuất** | Không biết quyền hiện hành thì không mặc định SAFE. |
-| **Approval chưa có** | User authentication không thay approval của data/business owner. |
+- `auth_time` exceeds the action's policy window.
+- User escalates from **read** to **write/delete/export/privilege elevation**.
+- Device or risk state shifts materially.
+- Resource/tenant, payment amount, or beneficiary changes.
+- User switched identities/accounts in the same browser.
+- Session revocation, password reset, or authenticator rebinding occurred.
+- Previous challenge was consumed, expired TTL, or became stale under a new policy version.
 
-### Ví dụ Mover + SoD
+**Avoid re-prompting on every single request unnecessarily**: this breeds fatigue, careless push approvals, and usability loss. Tune windows by risk and empirical evaluation.
 
-Nhân viên An chuyển từ **Payment Creator** sang **Payment Approver**. An hoàn thành WebAuthn step-up nhưng cố duyệt một payment từng tự tạo. **Decision phải là DENY vì SoD**, không phải ALLOW. Một token/session mới có assurance cao không làm thay đổi lịch sử tác giả giao dịch.
+## 12. Transaction binding and preventing transaction swaps post-step-up
 
-## 14. UX và hướng dẫn người dùng khi cần step-up
+For actions like **editing payout bank accounts, approving transfers, exporting customer records, or granting admin**, ask: **did step-up confirm the exact transaction contents or merely re-authenticate the user?**
 
-Thiết kế step-up tốt cần **rõ ràng, ít gây nhiễu, hỗ trợ khôi phục có kiểm soát** và không làm lộ policy/risk signals nhạy cảm cho kẻ tấn công.
+### TOCTOU and transaction swapping risks
 
-- Hiển thị **hành động cần bảo vệ**: “Xác nhận danh tính để thay tài khoản thanh toán”, không chỉ “MFA required” vô ngữ cảnh.
-- Với giao dịch quan trọng, hiển thị **chi tiết chủ chốt đã xác minh ở server** để user kiểm trước khi xác nhận.
-- Không tiết lộ nội bộ: cụ thể rule detection, secret risk score hoặc tiêu chí có thể bị game.
-- Hỗ trợ **accessibility** và phương thức/phần cứng phù hợp theo policy, không tự fallback xuống kênh yếu chỉ để thành công.
-- Tránh **push fatigue**: hạn chế số lần gửi, number matching khi phù hợp, cảnh báo bất thường và chức năng báo nghi gian lận.
-- Challenge timeout, cancel, factor unavailable phải có thông báo, **không thực thi giao dịch** và cung cấp recovery channel được phê duyệt.
-- Không buộc người dùng làm step-up liên tục trên các hành động low risk nếu phiên hiện hành đã đủ assurance.
-- Nếu lỗi là **không có quyền**, hiển thị từ chối hoặc hướng dẫn access request, **không yêu cầu MFA trước rồi báo thiếu quyền** trừ khi chính sách chống lộ thông tin cần thiết.
-- Nếu step-up fail do IdP outage, ghi **unavailable/indeterminate** thay vì “user thất bại MFA” hoặc “credential compromised” không chứng cứ.
+~~~text
+1. User requests approving payment 431 for 2 million.
+2. App opens step-up and user authenticates successfully.
+3. Mid-challenge, another request alters payment to 200 million.
+4. App proceeds to approve without checking version/content.
+5. MFA matched the user, yet the transaction changed from what the user intended.
+~~~
 
-### Recovery không thành đường yếu hơn
+### Recommended bindings
 
-Nếu user mất passkey/security key, quy trình khôi phục phải có **identity proofing, factor replacement approval, risk limits và audit** tương xứng, đặc biệt với tài khoản privileged. Không dùng câu hỏi bảo mật đơn giản hoặc SMS yếu để âm thầm vượt yêu cầu phishing-resistant cho thay đổi admin.
+- Store a **server-generated `operationId`** and approved transaction snapshot/version.
+- Compute a **domain-separated digest** over critical fields—tenant, paymentId, amount, currency, beneficiary, operation version—never hashing raw untrusted payloads without canonicalization.
+- Upon challenge resolution, verify subject, client/session, action/resource, and **current transaction version/digest**.
+- If **amount/payee/tenant changed**, invalidate and require fresh step-up/approval per policy.
+- Enforce **nonce, expiry, `consumedAt`**, and anti-replay checks on proofs.
+- Before commit, apply **transactional authorization/optimistic locking**, verifying SoD against resource history.
+- Record **authorization outcome** and **transaction commit outcome** separately.
+
+**WebAuthn proves interaction with the RP per protocol; it does not automatically display or sign payment fields.** If use cases demand **transaction confirmation** (user visibly verifies amount/payee), add dedicated UX and transaction-bound evidence; never claim "WebAuthn = signed transaction" merely because a security key was used.
+
+## 13. Step-up versus deny: hard-denies that MFA cannot bypass
+
+| Condition | Why it is DENY / not solvable by step-up |
+|---|---|
+| **Leaver/Suspended user** | Account or rights are ineligible; needs lifecycle remediation/authority. |
+| **Expired entitlement** | MFA cannot recreate revoked roles. |
+| **Tenant/resource mismatch** | Proving user identity never opens access to another tenant. |
+| **SoD self-approval** | User created the transaction; extra auth does not turn them into an independent approver. |
+| **Hard-blocked compromised device** | MFA does not restore endpoint integrity. |
+| **Legal hold/data residency restriction** | Legal/policy mandates cannot be waived by auth factors. |
+| **Token wrong issuer/audience/type** | Must validate protocol and API contract first. |
+| **Unauthorized service principal** | Workloads cannot "click MFA" to create authorization. |
+| **Mandatory policy data unreachable** | Unknown current permissions never default to SAFE. |
+| **Missing approval** | User authentication never replaces data/business owner approvals. |
+
+### Mover + SoD example
+
+Employee An shifts from **Payment Creator** to **Payment Approver**. An completes WebAuthn step-up yet tries to approve a payment An created earlier. **The decision must be DENY due to SoD**, not ALLOW. A high-assurance token/session never erases authorship history.
+
+## 14. UX and user guidance when step-up is needed
+
+Good step-up UX is **clear, low-noise, supports controlled recovery**, and never leaks sensitive policy/risk logic to attackers.
+
+- Display the **protected action**: "Confirm your identity to change payout bank account," rather than contextless "MFA required."
+- For critical transactions, show **server-verified key details** for user confirmation beforehand.
+- Never leak internal detection rules, secret risk scores, or gameable thresholds.
+- Support **accessibility** and policy-compliant hardware/methods without silently falling back to weak channels just to pass.
+- Prevent **push fatigue**: cap send rates, use number matching where fitting, alert anomalies, and offer fraud-reporting buttons.
+- Challenge timeouts, cancellations, or missing factors must notify users, **commit nothing**, and offer approved recovery channels.
+- Never force repeated step-ups on low-risk actions if the current session already holds enough assurance.
+- If the issue is **missing permission**, show denial or access-request guidance—**never prompt MFA first and then say unentitled** unless anti-enumeration policy demands it.
+- If step-up fails due to IdP outage, log **unavailable/indeterminate** rather than unsubstantiated "user failed MFA" or "credential compromised."
+
+### Recovery must not become a weaker backdoor
+
+When a user loses a passkey/security key, recovery requires proportionate **identity proofing, factor-replacement approval, risk limits, and auditing**, especially for privileged accounts. Never let simple security questions or weak SMS quietly bypass phishing-resistant rules for admin changes.
 
 
-## 15. Joiner: khởi tạo quyền và mức bảo đảm cần thiết
+## 15. Joiner: initializing permissions and required assurance
 
-Một nhân viên mới thường có **tài khoản, MFA enrollment và quyền cơ bản** được chuẩn bị theo ngày bắt đầu. Quy trình step-up decision phải xem **identity proofing/enrollment status** chứ không coi “MFA đã đăng ký” là bằng chứng ngay lập tức cho mọi action.
+New hires typically have **accounts, MFA enrollment, and baseline permissions** staged around start dates. Step-up decision logic must inspect **identity proofing/enrollment status** rather than treating "MFA registered" as instant permission for every action.
 
-### Dòng chảy Joiner
+### Joiner flow
 
 ~~~mermaid
 sequenceDiagram
@@ -455,54 +455,54 @@ sequenceDiagram
     APP->>APP: Re-evaluate policy and risk before ALLOW
 ~~~
 
-**Các kiểm soát phải phân biệt:** tài khoản được tạo trước ngày làm việc để chuẩn bị **không có nghĩa quyền nghiệp vụ được kích hoạt sớm**. Nếu một user chưa hoàn tất enrollment ở phương thức mạnh theo policy, có thể cho enrollment có kiểm soát nhưng không dùng “đang enrollment” để mở chức năng nhạy cảm.
+**Controls must distinguish:** pre-creating an account before start date **never activates business rights early**. If a user has not enrolled a policy-strong factor yet, allow controlled enrollment without using "enrolling" to unlock sensitive features.
 
-### Các tình huống
+### Scenarios
 
-| Trạng thái Joiner | Decision phù hợp |
-| --- | --- |
-| Account provisioned nhưng effectiveAt trong tương lai. | DENY action nghiệp vụ, dù có passkey. |
-| Active, quyền read-only, phiên assurance hợp lệ. | ALLOW đọc resource được duyệt. |
-| Active, quyền payment.approve được duyệt nhưng chưa đạt authentication assurance. | STEP_UP_REQUIRED. |
-| Không có entitlement payment.approve. | DENY hoặc access request theo workflow, không step-up để cấp quyền. |
-| MFA enrollment chưa có phương thức đủ mạnh. | Enrollment/recovery workflow riêng; không downgrade tiêu chuẩn không được duyệt. |
-| Cùng email với nhân viên cũ đã Leaver. | Verify stable subject/identity link, không dùng sessions/grants cũ. |
+| Joiner state | Appropriate decision |
+|---|---|
+| Account provisioned, `effectiveAt` in the future. | DENY business actions, even with passkey. |
+| Active, read-only rights, valid session assurance. | ALLOW reading approved resources. |
+| Active, `payment.approve` approved yet auth assurance insufficient. | STEP_UP_REQUIRED. |
+| Lacks `payment.approve` entitlement. | DENY or workflow access request; no step-up to grant permission. |
+| MFA enrollment lacks strong-enough method. | Dedicated enrollment/recovery flow; no unapproved standard downgrades. |
+| Same email as departed Leaver. | Verify stable subject/identity link; never reuse old sessions/grants. |
 
-## 16. Mover: quyền mới, token cũ và SoD
+## 16. Mover: new permissions, old tokens, and SoD
 
-Khi nhân viên Mover từ vai trò A sang B, ba sự kiện **gỡ quyền cũ, cấp quyền mới và bảo đảm xác thực** phải được điều phối.
+When an employee Moves from Role A to B, coordinate **removing old rights, granting new rights, and verifying auth assurance**.
 
-### Ví dụ chuyển Creator → Approver
+### Creator → Approver transition example
 
 ~~~text
-08:55   Access token cũ chứa Creator scope, exp 09:25.
+08:55   Old access token carries Creator scope, exp 09:25.
 09:00   HRIS Mover effectiveAt.
-09:01   IGA yêu cầu remove Creator entitlement.
-09:02   IdP/SCIM trả ACK, nhưng token cũ vẫn có thể valid.
-09:03   Current-state authorization chặn payment.create ở API.
+09:01   IGA requests removing Creator entitlement.
+09:02   IdP/SCIM returns ACK, yet old token remains valid.
+09:03   Current-state authorization blocks payment.create at API.
 09:04   Negative probe confirms Creator action DENY.
 09:05   Approver grant activated after SoD gate.
-09:06   User yêu cầu payment.approve: policy yêu cầu step-up.
-09:07   User hoàn tất WebAuthn; current access/risk/SoD rechecked.
-09:08   Approve payment của người khác có thể ALLOW.
-09:09   Approve payment từng tự tạo vẫn DENY vì SoD.
+09:06   User requests payment.approve: policy requires step-up.
+09:07   User completes WebAuthn; current access/risk/SoD rechecked.
+09:08   Approving someone else's payment may ALLOW.
+09:09   Approving self-created payment still DENYs due to SoD.
 ~~~
 
-### Điều cần ghi và kiểm
+### What to record and verify
 
-- Lifecycle event: **stable subject, revision, effectiveAt**.
-- Desired rights: **toRevoke/toKeep/toGrant**, target, tenant, policy version.
-- Actual rights: **IdP/SCIM/local ACL**, access token/session còn hạn, PEP effective access.
-- Assurance: **acr/amr/auth_time từ nguồn tin cậy**, required ACR/freshness theo action.
-- SoD: **vai trò tĩnh** lẫn **business actor history**.
-- Sau step-up: **không cho quyền Creator cũ sống lại** do client refresh/cached JWT.
-- Verification: **old action DENY, legitimate new action ALLOW, self-approval DENY** và no side effects.
+- Lifecycle event: **stable subject, revision, `effectiveAt`**.
+- Desired rights: **`toRevoke/toKeep/toGrant`**, target, tenant, policy version.
+- Actual rights: **IdP/SCIM/local ACLs**, unexpired access tokens/sessions, PEP effective access.
+- Assurance: **trusted `acr`/`amr`/`auth_time`**, required ACR/freshness per action.
+- SoD: both **static roles** and **business actor history**.
+- Post-step-up: **never let old Creator rights revive** via client refresh/cached JWTs.
+- Verification: **old action DENY, valid new action ALLOW, self-approval DENY**, with zero side effects.
 
-**Step-up không giải quyết role overlap**. Trước khi cấp Approver, nếu rule cấm tồn tại đồng thời Creator, hệ thống cần **revoke-before-grant hoặc chặn bằng current-state PEP** tùy thiết kế và khả năng kiểm chứng, không dùng MFA như một ngoại lệ SoD.
+**Step-up does not resolve role overlap**. Before granting Approver, if rules forbid coexisting with Creator, enforce **revoke-before-grant or current-state PEP blocks** per architecture and verifiability—never using MFA as an SoD exception.
 
-## 17. Leaver, suspension và token/phiên tồn dư
+## 17. Leaver, suspension, and residual tokens/sessions
 
-Với Leaver/suspension, **trạng thái quyền hiện hành** phải được chặn dù user còn một phiên SSO đã xác thực mạnh.
+For Leavers/suspensions, **current access state** must block even when the user holds a strongly authenticated SSO session.
 
 ~~~mermaid
 flowchart LR
@@ -518,44 +518,44 @@ flowchart LR
     V -->|Yes| DONE["Verified deprovision"]
 ~~~
 
-### Những điều step-up không thể sửa
+### What step-up cannot fix
 
-- User đã **Leaver**, nhưng app-local PAT còn quyền.
-- SCIM **active=false** được target nhận nhưng JWT cũ hoặc SP session còn dùng được.
-- Resource Server chưa cập nhật trạng thái revoke do cache quá lâu.
-- Account **suspended** vì incident nhưng session vẫn có ACR mạnh.
-- Chủ sở hữu service account Leaver, nhưng automation cần được **chuyển owner**, không tự xóa một job hợp lệ.
+- User is **Leaver**, yet an app-local PAT remains entitled.
+- Target receives SCIM `active=false`, yet old JWTs or SP sessions stay usable.
+- Resource Server lags revocation due to oversized cache TTLs.
+- Account **suspended** for an incident while session keeps strong ACR.
+- Service account owner is Leaver, yet automation needs **owner transfer** rather than deleting a valid job.
 
-### Khi xác thực lại vẫn có thể hợp lệ
+### When re-authentication remains valid
 
-Trong **khôi phục tài khoản** sau sự cố, organization có thể yêu cầu identity proofing/step-up theo quy trình quản trị. Nhưng đó là **quy trình phục hồi có thẩm quyền**, không phải đường tự mở lại những action nghiệp vụ đã bị hard-deny. Audit phải phân biệt **RECOVERY_APPROVED** với **USER_STEP_UP_SUCCEEDED**.
+During **post-incident account recovery**, organizations can mandate identity proofing/step-up under governance. That is an **authorized recovery process**, not a self-service reopening of hard-denied business actions. Audits must separate `RECOVERY_APPROVED` from `USER_STEP_UP_SUCCEEDED`.
 
-## 18. Service identity: vì sao không “bật MFA cho cron job”?
+## 18. Service identities: why not "turn on MFA for cron jobs"?
 
-Service account, CI/CD runner và batch job không có người tương tác để nhận push MFA. Step-up decision của request **human** không thể áp nguyên xi lên principal phi con người.
+Service accounts, CI/CD runners, and batch jobs lack interactive humans to accept MFA pushes. **Human** step-up decisions cannot be pasted verbatim onto non-human principals.
 
-| Context | Biện pháp tương ứng |
-| --- | --- |
-| CI/CD deploy production | Workload federation theo issuer/subject/ref/environment được duyệt, protected environment, independent approval khi policy yêu cầu. |
-| Kubernetes CronJob gọi Finance API | Bound ServiceAccount token, STS/token exchange/managed identity, audience & scope hẹp. |
-| Service principal đọc storage | Managed identity/mTLS/private_key_jwt và least privilege; không dùng user password. |
-| Automation thay IAM policy | JIT role activation, change approval, secure workload attestation, SoD và audit. |
-| Bot chạy thay user | Verified delegation/OBO + user entitlement/current state, không lấy owner làm originating user. |
-| Emergency automation | Break-glass procedure có owner, TTL, approval/alert và hậu kiểm độc lập. |
+| Context | Corresponding safeguard |
+|---|---|
+| Production CI/CD deploy | Workload federation bound to approved issuer/subject/ref/environment, protected environments, independent approval when policy requires. |
+| Kubernetes CronJob calling Finance API | Bound ServiceAccount token, STS/token exchange/managed identity, narrow audience & scope. |
+| Service principal reading storage | Managed identity/mTLS/`private_key_jwt` and least privilege; never user passwords. |
+| Automation modifying IAM policy | JIT role activation, change approval, secure workload attestation, SoD, and auditing. |
+| Bot acting on behalf of a user | Verified delegation/OBO + user entitlement/current state; never substitute owner as originating user. |
+| Emergency automation | Break-glass procedure with owner, TTL, approval/alert, and independent post-review. |
 
-### Không bịa human initiator
+### Never fabricate a human initiator
 
-Một scheduled job chạy vào 02:00 có thể có **owner**, nhưng không có người dùng vừa xác thực. Log phải ghi **technical actor=workload**, **business owner** và **run trigger**, thay vì gắn giả owner làm user đã “MFA passed”. Nếu workflow cần sự phê duyệt của con người, đó là **separate approval process** có thể có step-up cho **người phê duyệt**, không phải cho robot.
+A scheduled 02:00 job has an **owner**, not a recently authenticated human user. Logs must record **`technical actor=workload`**, **`business owner`**, and **`run trigger`**, rather than faking the owner as having "MFA passed." If a workflow requires human sign-off, that is a **separate approval process** that may step up the **human approver**, not the bot.
 
-### Thay đổi trust/cấp quyền sau Mover
+### Shifting trust/grants after Mover
 
-Nếu pipeline chuyển từ repository A sang B, cần **thu hồi federation binding cũ** và kiểm principal B không có quyền rộng hơn. Step-up của con người sửa config không làm workload mới mặc nhiên đáng tin.
+If a pipeline moves from repository A to B, **revoke old federation bindings** and ensure principal B holds no broader rights. Human step-up while editing configs does not make the new workload implicitly trustworthy.
 
-## 19. RBAC/ABAC: step-up là một điều kiện, không phải toàn bộ policy
+## 19. RBAC/ABAC: step-up is one condition, not the whole policy
 
-Một quyết định có thể cần **RBAC role**, **ABAC conditions**, **authentication assurance**, **current lifecycle** và **transaction separation** cùng đạt.
+A decision may require **RBAC role**, **ABAC conditions**, **authentication assurance**, **current lifecycle**, and **transaction separation** together.
 
-Ví dụ rule khái niệm:
+Conceptual rule example:
 
 ~~~text
 PERMIT payment.approve ONLY IF:
@@ -574,17 +574,17 @@ PERMIT payment.approve ONLY IF:
     noApplicableHardDeny = TRUE
 ~~~
 
-Một số điều kiện ở trên có thể dẫn tới **STEP_UP_REQUIRED** (assurance/freshness chưa đủ), nhưng những điều kiện **không có quyền/hard-deny** phải dẫn tới **DENY**. Thứ tự thực thi cần tránh rò nội dung nhạy cảm: API không nên tiết lộ chi tiết resource cho caller không đủ quyền chỉ vì đã tính risk.
+Some conditions above trigger **STEP_UP_REQUIRED** (insufficient assurance/freshness), whereas **missing rights/hard-denies** must return **DENY**. Execution ordering must prevent leaking sensitive info: APIs should not expose resource details to unentitled callers just because risk ran.
 
-### ABAC động và cache
+### Dynamic ABAC and caching
 
-Nếu employee status, device risk hoặc resource classification thay đổi sau khi token phát, relying solely on token claims sẽ tạo **stale access window**. Đối với privileged actions, PDP/PEP cần **current-state** hoặc bounded cache tương thích SLA. “Token còn exp” không bằng “permission hiện hành cho phép”.
+If employee status, device risk, or resource classification changes post-token issuance, relying solely on token claims creates a **stale access window**. For privileged actions, PDP/PEP needs **current-state** checks or bounded caches within SLA. "Unexpired token `exp`" does not equal "current permission allows."
 
-## 20. Risk signal freshness và trust provenance
+## 20. Risk signal freshness and trust provenance
 
-Một risk score có thể đã tính ở phút trước, trong khi sự kiện **compromised device** vừa được SOC xác nhận. Nếu step-up chỉ dùng score cache chưa cập nhật, quyết định sẽ khác chính sách hiện hành.
+A risk score computed a minute ago might precede a SOC-confirmed **compromised device** event. Using an unrefreshed cached score yields decisions out of step with current policy.
 
-### Metadata của tín hiệu nên gồm
+### Signal metadata should include
 
 ~~~yaml
 signal:
@@ -599,64 +599,64 @@ signal:
   schemaVersion: device-risk-v2
 ~~~
 
-Đây là ví dụ **envelope**, không phải chuẩn bắt buộc. Các fields phải được xác minh bởi bên thực thi; một risk signal có **signature** vẫn cần kiểm issuer, audience/purpose, freshness và policy trust. Không coi confidenceCategory: VERIFIED tự khai bởi client là đáng tin.
+This is an **envelope** example, not a mandatory standard. Fields must be verified by the enforcer; even a **signed** risk signal requires checking issuer, audience/purpose, freshness, and policy trust. Never trust `confidenceCategory: VERIFIED` self-asserted by a client.
 
-### Quy tắc dữ liệu thiếu
+### Missing data rules
 
-| Tín hiệu thiếu | Cách xử lý minh họa |
-| --- | --- |
-| Current lifecycle state của user. | Fail-safe với action nhạy cảm, không đoán ACTIVE. |
-| Device attestation bắt buộc. | DENY/INDETERMINATE hoặc chuyển sang môi trường được quản lý theo policy. |
-| Geolocation khả nghi nhưng không bắt buộc. | Risk challenge/review, không tự coi không có GPS là attacker. |
-| Transaction snapshot/version. | Không commit action nhạy cảm; lấy lại dữ liệu server đáng tin. |
-| IdP step-up result đang chờ. | PENDING/timeout; không ALLOW. |
-| Risk analytics service lỗi trong low-risk request. | Policy có thể quy định hành vi bảo vệ bounded availability, cần audit và review. |
-| Risk analytics service lỗi trong privileged change. | Không mặc định ALLOW khi thiếu điều kiện bắt buộc. |
+| Missing signal | Illustrative handling |
+|---|---|
+| User's current lifecycle state. | Fail-safe on sensitive actions; never guess ACTIVE. |
+| Mandatory device attestation. | DENY/INDETERMINATE or route to a managed environment per policy. |
+| Suspicious geolocation, non-mandatory. | Risk challenge/review; never assume missing GPS equals attacker. |
+| Transaction snapshot/version. | Never commit sensitive action; re-fetch trusted server data. |
+| IdP step-up result pending. | PENDING/timeout; never ALLOW. |
+| Risk analytics service down during low-risk request. | Policy may define bounded-availability behavior, requiring auditing and review. |
+| Risk analytics service down during privileged change. | Never default ALLOW when mandatory conditions are missing. |
 
-**Không sử dụng tín hiệu bị thiếu như “risk = zero”**. Nhưng cũng tránh áp cùng mức xử lý cho dữ liệu không bắt buộc với mọi user, vì sẽ gây từ chối bất công, tăng support load và mở áp lực downgrade.
+**Never treat missing signals as "risk = zero"**. Equally avoid treating optional missing data identically for every user, which causes unfair denials, support spikes, and pressure to downgrade controls.
 
-## 21. Risk model calibration, explainability và fairness
+## 21. Risk model calibration, explainability, and fairness
 
-Risk-based step-up có thể gây friction cho nhân viên đi công tác, truy cập từ mạng di động, thiết bị hỗ trợ accessibility hoặc sử dụng VPN hợp lệ. Mô hình cần được **hiệu chỉnh**, không chỉ tối ưu giảm số vụ gian lận trên dữ liệu lịch sử thiên lệch.
+Risk-based step-up can add friction for travelers, mobile users, accessibility tools, or legitimate VPNs. Models need **calibration**, not blindly optimizing fraud reduction over biased historical logs.
 
-### Các yêu cầu quản trị
+### Governance requirements
 
-- **Định nghĩa rõ risk outcome**: unauthorized payment, credential misuse, account takeover hoặc data exfiltration; không trộn tất cả vào một nhãn.
-- **Lựa chọn tín hiệu phù hợp mục đích**: không sử dụng dữ liệu nhạy cảm cá nhân hoặc đặc điểm được bảo vệ như một proxy rủi ro thiếu cơ sở.
-- **Đánh giá false positive và false negative** theo action, device cohort, user journey và tương thích accessibility.
-- **Theo dõi drift** sau khi thay IdP, mạng VPN, thiết bị hoặc chính sách MFA.
-- **Explainability cho auditor**: policyVersion, reasonCode, signal provenance/time và challenge outcome, không phải raw feature payload.
-- **Hạn chế feedback loop**: nhóm user từng bị challenge có thể tạo nhiều logs hơn, khiến score về sau thiên lệch.
-- **Canary/shadow mode** khi rollout model mới: thu thập prospective decisions không tự thay enforcement nếu chưa được duyệt.
-- **Human override** chỉ qua thẩm quyền, hạn dùng và audit; không cho helpdesk tắt hard-deny tùy tiện.
+- **Define risk outcomes explicitly**: unauthorized payment, credential misuse, account takeover, or data exfiltration; avoid lumping everything under one label.
+- **Select purpose-fit signals**: avoid personal sensitive data or protected traits as unfounded risk proxies.
+- **Evaluate false positives and false negatives** across actions, device cohorts, user journeys, and accessibility compatibility.
+- **Monitor drift** after swapping IdPs, VPNs, devices, or MFA policies.
+- **Auditor explainability**: `policyVersion`, `reasonCode`, signal provenance/timestamps, and challenge outcomes—never raw feature payloads.
+- **Limit feedback loops**: heavily challenged groups generate extra logs that skew future scores.
+- **Canary/shadow mode** for new models: log prospective decisions without changing enforcement until approved.
+- **Human overrides** strictly via authority, expiries, and audits; never let helpdesks disable hard-denies arbitrarily.
 
-### Fallback khi hệ thống rủi ro lỗi
+### Fallbacks when risk systems fail
 
-Định nghĩa từ trước **fail-closed/fail-safe cho quyền critical** và cách xử lý sự cố với quyền ít nhạy cảm. Không để một thay đổi timeout ngầm làm policy ALLOW mọi request nhằm giữ latency. Nếu dùng cached risk, phải chứng minh **cache max age và điều kiện không cho stale data**.
+Predefine **fail-closed/fail-safe rules for critical rights** and incident handling for low-sensitivity rights. Never let a silent timeout edit flip policy to ALLOW everything for latency. If using cached risk, verify **cache max age and stale-data exclusions**.
 
-## 22. Điều chỉnh risk policy và kiểm SoD trong access request
+## 22. Adjusting risk policy and SoD in access requests
 
-Một yêu cầu cấp quyền admin có thể đi qua:
+An admin access request may pass through:
 
-1. **Human identity verified** bởi IdP/SSO.
-2. **Current entitlement eligibility** và người hưởng quyền được xác minh.
-3. **Risk assessment** theo action, tenant, device/session.
-4. **Step-up cho requester/approver** nếu policy đòi.
-5. **Independent approval** bởi người đủ thẩm quyền theo SoD.
-6. **JIT grant** với TTL, phạm vi actions/resources cụ thể.
-7. **Resource Server/Cloud IAM effective authorization** kiểm ở thời điểm thực thi.
-8. **Expiry/revoke verification** sau khi task hoàn tất.
+1. **Verified human identity** via IdP/SSO.
+2. **Current entitlement eligibility** and verified beneficiary.
+3. **Risk assessment** by action, tenant, device/session.
+4. **Step-up for requester/approver** if mandated by policy.
+5. **Independent approval** by an authorized person per SoD.
+6. **JIT grant** with TTL and exact action/resource scope.
+7. **Resource Server/Cloud IAM effective authorization** checked at execution.
+8. **Expiry/revocation verification** once the task completes.
 
-**MFA người yêu cầu và chữ ký người phê duyệt là hai kiểm soát khác nhau**. Người xin admin có thể chứng minh đúng danh tính nhưng vẫn thiếu thẩm quyền duyệt yêu cầu của mình. Cũng cần kiểm **người có thể impersonate/bind service principals**, không chỉ role danh nghĩa.
+**Requester MFA and approver sign-off are two distinct controls**. An admin requester can prove their own identity yet still lack authority to approve their own grant. Also check **who can impersonate/bind service principals**, not nominal roles alone.
 
-### Ví dụ SoD
+### SoD example
 
-Một manager vừa tạo access request cho chính mình vừa dùng group Admin để approve request đó. Step-up bằng security key không giải quyết xung đột **requester = beneficiary = approver** nếu policy cấm self-approval. PDP cần trả **DENY/REQUIRE_INDEPENDENT_APPROVAL** trước khi chạy connector grant.
+A manager creates an access request for themselves and uses an Admin group to approve it. WebAuthn step-up does not cure **requester = beneficiary = approver** when self-approval is barred. PDP must return **DENY/REQUIRE_INDEPENDENT_APPROVAL** before any connector executes the grant.
 
 
-## 23. Mẫu policy-as-data cho step-up decision
+## 23. Policy-as-data template for step-up decisions
 
-Một policy dễ kiểm toán cần định nghĩa **hành động, điều kiện quyền bắt buộc, assurance yêu cầu, freshness, risk, hard-deny và outcome** rõ ràng. Ví dụ dưới là **pseudo-YAML**, không phải cú pháp của IdP, OPA, Spring Security hoặc cloud vendor cụ thể:
+An auditable policy explicitly defines **actions, mandatory permission checks, required assurance, freshness, risk, hard-denies, and outcomes**. Below is **pseudo-YAML**, not syntax for any specific IdP, OPA, Spring Security, or cloud vendor:
 
 ~~~yaml
 policyId: finance-transaction-step-up
@@ -707,18 +707,18 @@ audit:
   logRawCredentials: false
 ~~~
 
-### Đọc đúng ví dụ
+### Reading the example accurately
 
-- Các giá trị **60, 180, 300 giây chỉ là giả định phục vụ minh họa**, không phải mức mặc định bắt buộc của tiêu chuẩn.
-- **requiredClassRef** phải ánh xạ tới khả năng IdP hỗ trợ thực tế và có kiểm thử assurance.
-- **transactionBindingRequired** chỉ có ý nghĩa khi server thực sự **ràng buộc nội dung giao dịch** với challenge/proof.
-- **OnMissingMandatorySignal** không cho action nhạy cảm đi tiếp; cần thống nhất error/fail-safe semantics với client.
-- **Không tự tin giá trị YAML do client cung cấp** làm policy.
-- Policy có **owner, phiên bản, môi trường, change approval, test evidence và rollback plan** ngoài fields minh họa.
+- Values like **60, 180, 300 seconds are purely illustrative**, not mandatory standard defaults.
+- **`requiredClassRef`** must map to actual IdP capabilities with assurance tests.
+- **`transactionBindingRequired`** only works when the server genuinely **binds transaction content** to challenges/proofs.
+- **`onMissingMandatorySignal`** halts sensitive actions; align error/fail-safe semantics with clients.
+- **Never trust client-supplied YAML** as policy.
+- Real policies have **owners, versions, environments, change approvals, test evidence, and rollback plans** beyond these fields.
 
-## 24. Java pseudocode: hàm quyết định DENY, STEP_UP, ALLOW
+## 24. Java pseudocode: DENY, STEP_UP, ALLOW decision function
 
-Một giải pháp nên tách **token verification**, **current authorization**, **risk/assurance decision** và **business commit**. Ví dụ dưới giả định đối tượng VerifiedPrincipal đã được tạo **sau middleware xác minh token hợp lệ**; không nhận principal từ HTTP headers.
+Designs should separate **token verification**, **current authorization**, **risk/assurance decisions**, and **business commits**. The example below assumes `VerifiedPrincipal` was constructed **after valid token-verification middleware**; never build principals from HTTP headers.
 
 ~~~java
 import java.time.Duration;
@@ -791,7 +791,7 @@ final class PaymentStepUpPolicy {
                 || !rights.roles().contains("PAYMENT_APPROVER")
                 || p.subjectId().equals(payment.createdBySubjectId())
                 || p.subjectId().equals(payment.lastMaterialEditorSubjectId())) {
-            return AccessDecision.DENY; // Hard-deny không được MFA override.
+            return AccessDecision.DENY; // Hard-deny cannot be overridden by MFA.
         }
 
         if (risk == null || !risk.mandatorySignalsPresent()
@@ -829,25 +829,25 @@ final class PaymentStepUpPolicy {
 }
 ~~~
 
-### Những điều còn thiếu cố ý ở pseudocode
+### Intentional omissions in this pseudocode
 
-1. **VerifiedPrincipal** và **TrustedAssurance** chỉ là objects đã được tạo qua **thành phần kiểm cryptographic assertions hoặc policy adapter đáng tin**. Thuộc tính verifiedByIssuer không được lấy từ JSON client tự khai.
-2. **issuer, audience, token type, client binding, expiry và token revocation** phải kiểm ở framework trước khi gọi policy.
-3. **CurrentRights** cần lấy từ IGA/RS authoritative state hoặc PDP/PIP có freshness/consistency đáp ứng SLA.
-4. **RiskSnapshot** phải có source provenance và expiry; ví dụ đã rút gọn thành booleans để dễ học.
-5. **Không có logic transaction digest/version** trong hàm; PEP/business service phải kiểm challenge binding và optimistic locking trước commit.
-6. Nếu tín hiệu bắt buộc thiếu, caller phải map INDETERMINATE thành **fail-safe** cho action này, không chuyển sang ALLOW.
-7. **Step-up success không đồng nghĩa ALLOW**: phải gọi decide lại với resource/current rights mới và challenge result đã verify.
-8. Các mức assurance, timeout và risk tiers cần được thiết kế theo thực tế doanh nghiệp, không copy hằng số ví dụ vào production.
-9. Một expression đơn lẻ không giải quyết **cross-request concurrency, self-approval theo lịch sử sâu hoặc policy inheritance**; cần backend state và test.
+1. **`VerifiedPrincipal`** and **`TrustedAssurance`** represent objects populated by **cryptographic assertion verifiers or trusted policy adapters**. `verifiedByIssuer` must never come from client JSON.
+2. **Issuer, audience, token type, client binding, expiry, and token revocation** must be validated in framework layers before calling policy.
+3. **`CurrentRights`** must come from authoritative IGA/RS state or PDP/PIP meeting consistency/freshness SLAs.
+4. **`RiskSnapshot`** needs source provenance and expiry; simplified here to booleans for clarity.
+5. **Transaction digest/version logic** is absent here; PEPs/business services must verify challenge binding and optimistic locking pre-commit.
+6. When mandatory signals lack, callers must map `INDETERMINATE` to **fail-safe** for this action, never to `ALLOW`.
+7. **Step-up success is not ALLOW**: re-invoke `decide` with current resource/rights and verified challenge proofs.
+8. Assurance tiers, timeouts, and risk tiers must be tailored to enterprise reality rather than copying sample constants to production.
+9. One stateless expression does not solve **cross-request concurrency, deep historical self-approval, or policy inheritance**; backend state and tests are required.
 
-### Bảo vệ bất đồng bộ
+### Protecting asynchronous flows
 
-Nếu request approve tạo một **message queue job**, policy không nên chỉ chạy ở HTTP gateway rồi worker ghi thanh toán không kiểm nữa. Với hành động critical, worker phải nhận **authorized transaction context** có hạn, đã được ký/ràng buộc hoặc recheck policy, không tin message từ queue tự khai là step-up đã xong.
+If an approve request enqueues a **message queue job**, policy cannot run only at the HTTP gateway while workers commit payments unchecked. For critical operations, workers must receive bounded, signed/bound **authorized transaction contexts** or recheck policy, never trusting queue messages self-claiming step-up finished.
 
-## 25. Java pseudocode: challenge verification và commit an toàn
+## 25. Java pseudocode: challenge verification and safe commit
 
-Step-up decision thường làm request **dừng trước khi commit**, sau đó tiếp tục khi có proof đã xác minh. Cần thiết kế chống replay, account swapping và transaction swapping.
+Step-up decisions pause requests **before commit**, resuming upon verified proof. Guard against replay, account swapping, and transaction swapping.
 
 ~~~java
 record StepUpChallenge(
@@ -879,7 +879,7 @@ final class PaymentStepUpCommit {
         VerifiedStepUpProof proof,
         VerifiedPrincipal caller) {
 
-        // Pseudocode: phải thực hiện trong transaction/locking phù hợp.
+        // Pseudocode: must run under appropriate transaction/locking.
         challengeStore.lockSingleUseChallenge(challenge.challengeId());
 
         if (challenge.consumed()
@@ -901,8 +901,8 @@ final class PaymentStepUpCommit {
             throw new SecurityException("Transaction changed");
         }
 
-        // Recheck quyền hiện hành, SoD, risk, status và assurance
-        // ngay trước business commit.
+        // Recheck current permissions, SoD, risk, status, and assurance
+        // immediately before business commit.
         if (policyEngine.evaluateCurrent(caller, proof, current)
                 != AccessDecision.ALLOW) {
             throw new SecurityException("Current policy denied");
@@ -917,47 +917,47 @@ final class PaymentStepUpCommit {
 }
 ~~~
 
-### Chú ý tính nguyên tử
+### Atomicity considerations
 
-Ví dụ mô tả ý tưởng, **không đảm bảo atomicity giữa DB thanh toán, challenge store và audit store**. Hệ thống thật cần:
-- Transaction/locking hoặc optimistic concurrency theo DB.
-- Một **idempotency key** cho business operation, không tạo payment approve hai lần do retry.
-- Outbox hoặc cơ chế sự kiện tin cậy để audit không bị mất sau commit.
-- Chính sách xử lý trường hợp **commit thành công nhưng response timeout**.
-- Chống reuse challenge và proof khi người dùng đổi tab/đổi tài khoản/đổi target resource.
-- Tính toán digest trên **canonical server-side transaction snapshot**, không hash chuỗi JSON không được chuẩn hóa.
-- Giảm khả năng time-of-check/time-of-use nếu data, role hoặc transaction thay đổi.
-- Không log raw proof/token, assertion/cookie hoặc security key data nhạy cảm.
+This example conveys intent and **does not guarantee cross-store atomicity across the payment DB, challenge store, and audit store**. Real systems require:
+- DB transactions/locking or optimistic concurrency control.
+- An **idempotency key** on business operations so retries never double-approve payments.
+- Outbox or reliable event mechanisms so audits are never lost post-commit.
+- Recovery policies for **commit succeeded yet response timed out**.
+- Protection against reusing challenges and proofs across tabs/accounts/target resources.
+- Digest computation over **canonical server-side transaction snapshots**, never hashing uncanonicalized JSON strings.
+- Minimizing time-of-check/time-of-use windows if data, roles, or transactions shift.
+- Never logging raw proofs/tokens, assertions/cookies, or sensitive security key material.
 
-## 26. Kiểm thử policy ở mức unit và integration
+## 26. Unit- and integration-level policy testing
 
-Một bảng test đơn giản nên kiểm **hard deny trước, then step-up when eligible, then allow after proof**:
+A baseline test table verifies **hard deny first, step-up when eligible, and allow after proof**:
 
-| Case | Quyền hiện hành | Assurance/risk | Kết quả |
-| --- | --- | --- | --- |
-| Đúng role, compliant device, WebAuthn mới xác thực. | Đủ. | Fresh và đủ class. | ALLOW. |
-| Đúng role, phiên đã 8 giờ. | Đủ. | Freshness thiếu. | STEP_UP_REQUIRED. |
-| Không có role Approver. | Thiếu. | WebAuthn rất mới. | DENY. |
-| User đã Leaver. | Disabled. | WebAuthn rất mới. | DENY. |
-| User là người tạo payment. | SoD conflict. | WebAuthn mới. | DENY. |
-| Device compromised theo hard policy. | Đủ. | Risk critical. | DENY. |
-| Missing required device state. | Đủ. | Unknown mandatory signal. | INDETERMINATE/fail-safe. |
-| Payment thay đổi phiên bản trong lúc user step-up. | Có thể đủ. | Proof cũ không match transaction. | DENY/NEW_CHALLENGE. |
-| Cần approval độc lập nhưng chưa có. | Eligibility có. | Strong auth đủ. | REQUIRE_APPROVAL. |
-| Phiên active, role đúng, only read action. | Đủ. | Baseline assurance đủ. | ALLOW theo policy read. |
+| Case | Current permissions | Assurance/risk | Outcome |
+|---|---|---|---|
+| Valid role, compliant device, fresh WebAuthn. | Sufficient. | Fresh and valid class. | ALLOW. |
+| Valid role, 8-hour-old session. | Sufficient. | Insufficient freshness. | STEP_UP_REQUIRED. |
+| Missing Approver role. | Missing. | Brand-new WebAuthn. | DENY. |
+| Leaver user. | Disabled. | Brand-new WebAuthn. | DENY. |
+| User is payment creator. | SoD conflict. | Fresh WebAuthn. | DENY. |
+| Compromised device under hard policy. | Sufficient. | Critical risk. | DENY. |
+| Missing required device state. | Sufficient. | Unknown mandatory signal. | INDETERMINATE/fail-safe. |
+| Payment version mutated during step-up. | Possibly sufficient. | Old proof mismatches transaction. | DENY/NEW_CHALLENGE. |
+| Needs independent approval, none yet. | Eligible. | Strong auth sufficient. | REQUIRE_APPROVAL. |
+| Active session, right role, read-only action. | Sufficient. | Baseline assurance sufficient. | ALLOW per read policy. |
 
-### Test oracle độc lập
+### Independent test oracle
 
-Kỳ vọng phải dựa trên **approved policy**, current-state của IAM và resource dữ liệu thử, không dùng lại cùng thuật toán production làm “đáp án”. Cần test **idempotency, no side effects** và audit reason code, không chỉ kiểm HTTP 200/401/403.
+Expectations must derive from **approved policy**, current IAM state, and synthetic test data—never reusing the production algorithm itself as the "answer key." Test **idempotency, no side effects**, and audit reason codes rather than merely checking HTTP 200/401/403.
 
 
-## 27. Case study 1: xuất dữ liệu PII từ thiết bị lạ
+## 27. Case study 1: exporting PII from an unfamiliar device
 
-### Bối cảnh
+### Context
 
-Nhân viên **Linh** làm việc tại bộ phận chăm sóc khách hàng, có entitlement xuất **thống kê tổng hợp** tenant VN nhưng không được xuất **dữ liệu gốc có định danh cá nhân**. Linh đăng nhập SSO bằng phương thức được chấp nhận vào 08:00. Lúc 15:00, ứng dụng nhận một yêu cầu download báo cáo tổng hợp từ thiết bị chưa quản lý.
+Employee **Linh** works in customer support, holding entitlement to export **aggregated statistics** for the VN tenant, yet barred from exporting **raw personally identifiable data**. Linh signed into SSO via an accepted method at 08:00. At 15:00, the app receives a download request for the summary report from an unmanaged device.
 
-### Phân tích
+### Analysis
 
 ~~~text
 Subject: person-linh (verified through corporate IdP)
@@ -972,142 +972,142 @@ Required assurance: strong recent authentication
 Result: STEP_UP_REQUIRED only if device policy permits remediation
 ~~~
 
-Nếu tổ chức **bắt buộc dùng managed device** cho mọi export, đầu ra phải là **DENY/REQUIRE_MANAGED_DEVICE**, không phải step-up. Nếu policy cho phép thiết bị không quản lý sau WebAuthn và thêm giới hạn export, hệ thống có thể đưa ra STEP_UP_REQUIRED kèm điều kiện.
+If the organization **mandates managed devices** for all exports, output must be **DENY/REQUIRE_MANAGED_DEVICE**, not step-up. If policy permits unmanaged devices post-WebAuthn with added export limits, the system can return `STEP_UP_REQUIRED` with conditions.
 
-### Nhánh quyết định
+### Decision branches
 
-| Nhánh | Tình huống | Outcome |
-| --- | --- | --- |
-| **A** | Linh xuất summary đã được duyệt từ thiết bị hợp lệ, assurance còn mới. | ALLOW. |
-| **B** | Linh xuất summary từ thiết bị mới, chính sách cho phép sau step-up. | STEP_UP, sau đó re-evaluate. |
-| **C** | Linh chọn raw-PII export không có entitlement. | DENY dù WebAuthn hoàn tất. |
-| **D** | Device bị compromise và policy hard-block. | DENY, mở incident nếu cần. |
-| **E** | Thiếu device attestation bắt buộc. | INDETERMINATE/fail-safe theo policy. |
-| **F** | Trong lúc step-up, tenant/report classification bị đổi. | Re-evaluate, hủy proof cũ nếu không còn match. |
+| Branch | Situation | Outcome |
+|---|---|---|
+| **A** | Linh exports approved summary from valid device with fresh assurance. | ALLOW. |
+| **B** | Linh exports summary from new device; policy permits after step-up. | STEP_UP, then re-evaluate. |
+| **C** | Linh selects raw-PII export lacking entitlement. | DENY even if WebAuthn completes. |
+| **D** | Device compromised and policy hard-blocks. | DENY; open incident if needed. |
+| **E** | Mandatory device attestation missing. | INDETERMINATE/fail-safe per policy. |
+| **F** | During step-up, tenant/report classification changes. | Re-evaluate; void old proof if mismatched. |
 
-### Bằng chứng cần ghi
+### Evidence to record
 
 - Verified subject/client/session, action/report/resource classification.
-- Policy version, trusted device/risk signal refs và timestamps.
-- Step-up challenge status, required assurance class và proof metadata (không raw token).
-- Final decision, download object ID, data egress event và business outcome.
-- Phiên bản quyền hiện hành và reason nếu DENY.
+- Policy version, trusted device/risk signal refs, and timestamps.
+- Step-up challenge status, required assurance class, and proof metadata (no raw tokens).
+- Final decision, downloaded object ID, data egress event, and business outcome.
+- Current entitlement revision and reason if DENY.
 
-**Một bước MFA thành công không chứng minh báo cáo đã được xuất**, và một download thành công không chứng minh toàn bộ dữ liệu trong file đúng classification. Kiểm cả **authorization của object kết quả** và audit downstream storage.
+**A successful MFA step does not prove a report was exported**, and a successful download does not guarantee every row inside the file matches classification. Verify **object-level authorization** and downstream storage audits.
 
-## 28. Case study 2: đổi tài khoản ngân hàng thụ hưởng
+## 28. Case study 2: changing beneficiary bank account
 
-### Bối cảnh
+### Context
 
-Một user có quyền chỉnh thông tin người thụ hưởng (beneficiary), nhưng đây là hành động nhạy cảm: nếu attacker chiếm phiên đã đăng nhập, họ có thể chuyển khoản thanh toán sang tài khoản do họ kiểm soát.
+A user holds permission to edit beneficiary details, a high-sensitivity action: if an attacker hijacks an active session, they can divert payouts to an account they control.
 
 ### Desired workflow
 
-1. User yêu cầu thay beneficiary cho invoice payment plan.
-2. PEP xác minh session/token, current entitlement và resource owner.
-3. Backend lấy **bank account masked display**, owner và resource version; xác minh dữ liệu từ nguồn đáng tin.
-4. Risk engine xem xét **new payee, device, velocity, transaction amount, recent account changes**.
-5. PDP trả **STEP_UP_REQUIRED** với yêu cầu **phishing-resistant recent authentication** và, khi policy đòi, **independent approval**.
-6. User nhìn thấy chi tiết thay đổi quan trọng và hoàn tất challenge theo IdP.
-7. Backend xác minh **proof gắn subject/client/session + request version/digest**, chưa hết TTL và chưa consume.
-8. Backend **re-evaluate current rights/risk/SoD**.
-9. Chỉ sau các kiểm tra, thực hiện thay beneficiary với optimistic locking/idempotency.
-10. Audit ghi quyết định và business commit riêng; nếu payee thay trong thời gian challenge, hủy proof và yêu cầu xác nhận lại.
+1. User requests changing the beneficiary on an invoice payment plan.
+2. PEP checks session/token, current entitlements, and resource ownership.
+3. Backend fetches **masked bank account display**, owner, and resource version from trusted sources.
+4. Risk engine inspects **new payee, device, velocity, transaction amount, recent account changes**.
+5. PDP returns **STEP_UP_REQUIRED** mandating **phishing-resistant recent authentication** and, where policy requires, **independent approval**.
+6. User views key change details and completes the IdP challenge.
+7. Backend verifies **proof bound to subject/client/session + request version/digest**, unexpired and unconsumed.
+8. Backend **re-evaluates current rights/risk/SoD**.
+9. Only after all checks pass, update the beneficiary using optimistic locking/idempotency.
+10. Audit records decision and business commit separately; if payee changes mid-challenge, invalidate proof and re-confirm.
 
-### Negative tests phải có
+### Mandatory negative tests
 
-| Thử nghiệm | Kết quả mong đợi |
-| --- | --- |
-| Challenge được mở cho beneficiary A nhưng submit beneficiary B. | DENY; không lưu B. |
-| User đổi tenant giữa tab/challenge. | Proof không được sử dụng chéo tenant. |
-| User đã Mover mất quyền edit trước khi xác thực xong. | DENY. |
-| Challenge được dùng lại để đổi beneficiary thứ hai. | DENY/replay detected. |
-| Device risk chuyển critical sau step-up. | Re-evaluation DENY. |
-| Người phê duyệt chính là người đã tạo request, policy cấm. | REQUIRE_INDEPENDENT_APPROVAL hoặc DENY. |
-| Payment record version đã thay. | Hủy/refresh transaction challenge; không commit với version cũ. |
-| API timeout sau commit làm client retry. | Idempotency tránh thay/ghi hai lần ngoài mong muốn. |
+| Test | Expected outcome |
+|---|---|
+| Challenge opened for beneficiary A, yet beneficiary B submitted. | DENY; do not save B. |
+| User switches tenants across tabs/mid-challenge. | Proof rejected cross-tenant. |
+| User Mover loses edit permission before auth completes. | DENY. |
+| Challenge reused to edit a second beneficiary. | DENY/replay detected. |
+| Device risk turns critical post-step-up. | Re-evaluation DENYs. |
+| Approver is the original requester where forbidden by policy. | REQUIRE_INDEPENDENT_APPROVAL or DENY. |
+| Payment record version changed. | Void/refresh transaction challenge; never commit stale version. |
+| API timeout after commit triggers client retry. | Idempotency prevents unintended duplicate writes. |
 
-**Thành công bảo mật không chỉ là “user đã chạm passkey”** mà là giao dịch đúng nội dung đã được duyệt, đúng chủ thể/quyền, đúng phiên và không có tác dụng phụ ngoài phạm vi.
+**Security success is not merely "user tapped a passkey"**—it is executing the exact approved transaction content, for the right entitled subject and session, with zero out-of-scope side effects.
 
-## 29. Case study 3: Mover tới role Finance Approver
+## 29. Case study 3: Mover transitioning to Finance Approver
 
-### Timeline và correlation
+### Timeline and correlation
 
-| Mốc minh họa | Diễn biến | Điều cần kiểm |
-| --- | --- | --- |
-| 09:00 | HRIS Mover effectiveAt: Creator → Approver. | Canonical subject + revision. |
-| 09:01 | IGA revoke Creator ở IdP/SCIM và policy PEP. | Target ACK khác verified DENY. |
-| 09:02 | Creator access token cũ vẫn còn exp. | Current-state/API phải chặn Creator theo SLA. |
-| 09:03 | Negative probe payment.create bị DENY. | No side effects, API healthy. |
-| 09:04 | Role Approver được grant sau SoD gate. | No forbidden overlap. |
-| 09:05 | User yêu cầu duyệt payment. | Eligibility + current state. |
-| 09:06 | Session assurance cũ; step-up được yêu cầu. | Challenge bound to payment/version. |
-| 09:07 | WebAuthn step-up hoàn thành. | Verified auth_time, ACR, identity binding. |
-| 09:08 | Payment của người khác ALLOW nếu approved. | Final policy check. |
-| 09:09 | Payment do chính user từng tạo vẫn DENY. | Transaction SoD vẫn hiệu lực. |
+| Illustrative time | Event | What to check |
+|---|---|---|
+| 09:00 | HRIS Mover `effectiveAt`: Creator → Approver. | Canonical subject + revision. |
+| 09:01 | IGA revokes Creator at IdP/SCIM and policy PEP. | Target ACK differs from verified DENY. |
+| 09:02 | Old Creator access token still within `exp`. | Current-state/API must block Creator within SLA. |
+| 09:03 | Negative probe `payment.create` returns DENY. | No side effects, API healthy. |
+| 09:04 | Approver role granted after SoD gate. | No forbidden overlap. |
+| 09:05 | User requests approving payment. | Eligibility + current state. |
+| 09:06 | Session assurance old; step-up required. | Challenge bound to payment/version. |
+| 09:07 | WebAuthn step-up completes. | Verified `auth_time`, ACR, identity binding. |
+| 09:08 | Someone else's payment ALLOWs if approved. | Final policy check. |
+| 09:09 | Payment previously created by self still DENYs. | Transaction SoD remains enforced. |
 
-### Hai lỗi thiết kế
+### Two design bugs
 
-**Lỗi 1 — MFA đè quyền:** API thấy WebAuthn success rồi ALLOW payment.create bằng token cũ dù IGA đã revoke. Đây là lỗi **current authorization**, không phải thiếu MFA.
+**Bug 1 — MFA overriding permissions:** API sees WebAuthn success and ALLOWs `payment.create` using the old token despite IGA revocation. This is a **current authorization** bug, not missing MFA.
 
-**Lỗi 2 — SoD đè bằng role mới:** user hoàn thành step-up và có Approver role, nhưng lại tự duyệt payment do chính họ tạo. Đây là lỗi **transaction history policy**, không phải authentication assurance.
+**Bug 2 — SoD overridden by new role:** user finishes step-up and holds Approver role, yet self-approves a payment they created earlier. This is a **transaction history policy** bug, not authentication assurance.
 
-### Bằng chứng cần có
+### Required evidence
 
-Tối thiểu: HRIS event, IGA desired delta, target revoke readback, API old-action deny, Approver grant approval, step-up proof metadata, API approval ALLOW/DENY và transaction actor history. Nếu một required target vẫn cho Creator action ALLOW, trạng thái Mover phải **PARTIAL/REMEDIATION**, dù bước step-up của Approver đã hoạt động.
+Minimum: HRIS event, IGA desired delta, target revocation readback, API old-action deny, Approver grant approval, step-up proof metadata, API approval ALLOW/DENY, and transaction actor history. If any required target still ALLOWs Creator actions, Mover status must stay **PARTIAL/REMEDIATION**, even if Approver step-up worked.
 
-## 30. Case study 4: privileged access qua PAM/JIT và approval
+## 30. Case study 4: privileged access via PAM/JIT and approval
 
-### Bối cảnh
+### Context
 
-Một kỹ sư cần thay policy production firewall trong 20 phút. Tài khoản kỹ sư hiện chỉ có role Observer. Tổ chức yêu cầu quyền privileged qua **PAM/JIT**, WebAuthn step-up, approval độc lập và ghi audit.
+An engineer needs to alter production firewall policy for 20 minutes. The engineer's account currently holds only Observer. The organization requires privileged access via **PAM/JIT**, WebAuthn step-up, independent approval, and auditing.
 
-### Các cổng cần tách
+### Gates to separate
 
 ~~~mermaid
 flowchart TD
     R["Engineer requests time-bound prod change"] --> E{"Eligible for JIT role?"}
-    E -->|Không| DENY["DENY / require entitlement request"]
-    E -->|Có| A{"Independent approval present?"}
-    A -->|Chưa| PENDING["REQUIRE_APPROVAL"]
-    A -->|Có| X{"Current assurance/risk sufficient?"}
-    X -->|Không| STEP["STEP_UP_REQUIRED"]
-    X -->|Có| J["Activate narrow JIT role, TTL & scope"]
+    E -->|No| DENY["DENY / require entitlement request"]
+    E -->|Yes| A{"Independent approval present?"}
+    A -->|Not yet| PENDING["REQUIRE_APPROVAL"]
+    A -->|Yes| X{"Current assurance/risk sufficient?"}
+    X -->|No| STEP["STEP_UP_REQUIRED"]
+    X -->|Yes| J["Activate narrow JIT role, TTL & scope"]
     STEP --> C["Verified WebAuthn / re-evaluate"]
     C --> X
     J --> ACTION["PEP checks actual config action"]
     ACTION --> END["Revoke JIT + verify effective DENY"]
 ~~~
 
-### Kiểm soát cần quan tâm
+### Controls to watch
 
-- WebAuthn step-up của engineer **không thay approval của change owner**.
-- JIT role phải có **action/resource/env scope** cụ thể, TTL và owner rõ.
-- Nếu quyền privileged không được approved, token chứa acr mạnh không được **suy ra quyền admin**.
-- Principal workload thực thi automation được xác thực riêng; người approve có thể là human, không bịa MFA cho service account.
-- Sau TTL/deactivation, phải **readback và negative probe** trên target; không coi một notification “role expired” là bằng chứng toàn bộ session đã chấm dứt.
+- Engineer's WebAuthn step-up **never replaces the change owner's approval**.
+- JIT role must specify **action/resource/env scope**, TTL, and owner.
+- If privileged access lacks approval, tokens carrying strong `acr` must never **infer admin rights**.
+- Workload principals executing automation authenticate separately; human approvers step up, never fabricating MFA for service accounts.
+- Post-TTL/deactivation, run **readbacks and negative probes** on targets; never treat a "role expired" UI notification as proof all sessions ended.
 
-## 31. Audit, log correlation và giải thích quyết định step-up
+## 31. Auditing, log correlation, and explaining step-up decisions
 
-Step-up có hai chuỗi sự kiện cần nối: **quyết định ban đầu** và **bằng chứng challenge/final action**. Audit phải ghi ai chịu trách nhiệm cho chính sách, ứng dụng và resource nào bị tác động, đồng thời không biến logs thành kho credential.
+Step-up spans two event chains to correlate: **initial decision** and **challenge/final-action proof**. Audits must record who owns the policy, which app and resource were impacted, without turning logs into credential stores.
 
-### Taxonomy sự kiện đề xuất
+### Proposed event taxonomy
 
-| Event | Metadata quan trọng | Không được nhầm |
-| --- | --- | --- |
-| ACCESS_EVALUATED | Subject/client/resource/action, policy version, current decision, signals ref. | Quyết định ALLOW không phải business commit. |
-| STEP_UP_REQUIRED | ChallengeRef, required assurance/freshness, reason category. | Chưa phải xác thực thành công. |
-| STEP_UP_STARTED | Session/client/subject, challengeRef, timestamp. | Chỉ có challenge UI, chưa có proof. |
-| STEP_UP_COMPLETED | Verified IdP proof reference, method class, auth_time. | Không tự có permission. |
-| STEP_UP_FAILED/CANCELLED/EXPIRED | Outcome, attempts, reason class, rate limiting. | Không chắc user là attacker. |
-| STEP_UP_REJECTED | Subject/session mismatch, replay, transaction changed, policy deny. | Không được đánh đồng với MFA factor lỗi. |
-| APPROVAL_REQUIRED/GRANTED | Approver, beneficiary, requestRef, policy/SoD result. | Step-up của requester không thay approval. |
-| FINAL_AUTHZ_DECISION | ALLOW/DENY/INDETERMINATE, policyVersion, entitlement revision. | Không chứng minh downstream commit. |
-| TRANSACTION_COMMITTED | Business operationId, resourceRef, idempotency/commit status. | Không phải authentication event. |
-| JML_RIGHTS_CHANGED | HRIS eventId, effectiveAt, target grants, state revision. | SCIM ACK không tự là PEP DENY. |
-| REVOKE_VERIFIED | Target/PEP, denied action, verifiedAt, evidenceRef. | 503/timeout không phải policy DENY. |
+| Event | Key metadata | Do not confuse with |
+|---|---|---|
+| ACCESS_EVALUATED | Subject/client/resource/action, policy version, current decision, signal refs. | ALLOW decision is not business commit. |
+| STEP_UP_REQUIRED | ChallengeRef, required assurance/freshness, reason category. | Not yet successful authentication. |
+| STEP_UP_STARTED | Session/client/subject, challengeRef, timestamp. | Only challenge UI; no proof yet. |
+| STEP_UP_COMPLETED | Verified IdP proof reference, method class, `auth_time`. | Does not carry permission by itself. |
+| STEP_UP_FAILED/CANCELLED/EXPIRED | Outcome, attempts, reason class, rate limiting. | Does not prove user is an attacker. |
+| STEP_UP_REJECTED | Subject/session mismatch, replay, transaction changed, policy deny. | Do not conflate with MFA factor malfunction. |
+| APPROVAL_REQUIRED/GRANTED | Approver, beneficiary, requestRef, policy/SoD result. | Requester step-up never replaces approval. |
+| FINAL_AUTHZ_DECISION | ALLOW/DENY/INDETERMINATE, policyVersion, entitlement revision. | Does not prove downstream commit. |
+| TRANSACTION_COMMITTED | Business operationId, resourceRef, idempotency/commit status. | Not an authentication event. |
+| JML_RIGHTS_CHANGED | HRIS eventId, effectiveAt, target grants, state revision. | SCIM ACK is not PEP DENY. |
+| REVOKE_VERIFIED | Target/PEP, denied action, verifiedAt, evidenceRef. | 503/timeout is not policy DENY. |
 
-### Structured event JSON minh họa
+### Illustrative structured JSON event
 
 ~~~json
 {
@@ -1137,68 +1137,68 @@ Step-up có hai chuỗi sự kiện cần nối: **quyết định ban đầu** 
 }
 ~~~
 
-Không ghi **raw access/refresh tokens, session cookie, passkey secret/key material, OTP, MFA seed hoặc bản đầy đủ dữ liệu payment**. Correlation IDs có thể cho phép liên kết cá nhân và phải có retention, access control, data minimization và audit khi analyst tra cứu.
+Never record **raw access/refresh tokens, session cookies, passkey secrets/key material, OTPs, MFA seeds, or full payment payloads**. Correlation IDs may permit personal linkage and require retention, access controls, data minimization, and auditing when analysts query them.
 
 
-## 32. Threat model: cách attacker tìm đường vượt step-up
+## 32. Threat model: how attackers find ways around step-up
 
-Một hệ thống step-up có nhiều bề mặt tấn công: **sai identity mapping, downgrade phương thức, bỏ qua PEP, replay challenge, phishing MFA, giả mạo trust signal, xử lý lỗi fail-open và race conditions**.
+A step-up system has multiple attack surfaces: **identity mapping errors, method downgrades, PEP bypasses, challenge replay, MFA phishing, forged trust signals, fail-open error handling, and race conditions**.
 
-| Mối đe dọa | Khai thác thường gặp | Biện pháp phòng vệ |
-| --- | --- | --- |
-| **Step-up bypass** | Gọi trực tiếp API không đi qua giao diện yêu cầu MFA. | PEP tại Resource Server và mọi async/legacy path. |
-| **Client-side boolean spoofing** | Sửa cờ mfaPassed ở UI/local state. | Chỉ nhận proof được IdP/AS xác minh ở server. |
-| **ACR confusion** | AS A và AS B dùng acr giống chữ nhưng khác assurance. | Mapping issuer-bound do IdP owner duyệt, token validation. |
-| **Stale auth_time** | Refresh access token để giả “đã đăng nhập mới”. | Dùng verified authentication time, không dùng iat/refresh timestamp. |
-| **MFA fatigue/social engineering** | Gửi hàng trăm push chờ user chấp thuận. | Rate limits, phishing-resistant options, anti-fatigue UX và alerts. |
-| **Phishing OTP** | Lừa lấy TOTP/SMS để hoàn tất step-up. | Phương thức chống phishing khi risk/policy đòi. |
-| **Factor reset abuse** | Attacker chiếm recovery flow và đăng ký factor yếu. | Identity proofing/approval, delay, alerts, recovery assurances. |
-| **Challenge replay** | Dùng proof đã hoàn thành cho một operation khác. | One-time challenge, TTL, nonce, subject/session/action binding. |
-| **Transaction swapping** | Đổi số tiền/payee trong khi user đang xác thực. | Transaction digest, resource version, final recheck/locking. |
-| **Cross-session swap** | Dùng step-up của user/tab A cho user/tab B. | Verified subject, issuer, client and session binding. |
-| **Risk header spoofing** | Gửi X-Device-Compliant=true hoặc X-Risk=LOW. | Trusted PIP/MDM/EDR, verified provenance. |
-| **Risk cache stale** | Thiết bị đã compromise nhưng cache chưa cập nhật. | Freshness policy, event-driven invalidation và fail-safe. |
-| **Entitlement stale** | Token cũ chứa role đã bị revoke. | Current-state/PEP authorization và revocation SLA. |
-| **SoD bypass** | User tự tạo và duyệt sau step-up. | Transaction-level SoD, actor history, independent approval. |
-| **Async bypass** | Gateway challenge xong, worker xử lý message ngoài policy. | Validated authorized context và policy check ở worker. |
-| **JIT standing rights** | Step-up xong admin role tồn tại mãi. | TTL, JIT scope và verified revoke/PEP DENY. |
-| **Fail-open outage** | IdP/risk service down nên app ALLOW. | Define INDETERMINATE/fail-safe cho critical actions. |
-| **Challenge enumeration** | Dùng mã lỗi/step-up response để dò user/role/resource. | Thông điệp và challenge flow tối thiểu, rate limiting. |
-| **Audit/log tampering** | Đổi cấu hình audit sau privilege step-up. | SoD, protected logging, independent evidence. |
+| Threat | Common exploit | Defenses |
+|---|---|---|
+| **Step-up bypass** | Call API directly skipping UI MFA prompts. | Resource Server PEPs across all async/legacy paths. |
+| **Client-side boolean spoofing** | Flip `mfaPassed` flag in UI/local state. | Accept only server-verified IdP/AS proofs. |
+| **ACR confusion** | AS A and AS B share an `acr` string with different strength. | IdP-owner-approved issuer-bound mappings, token validation. |
+| **Stale `auth_time`** | Refresh access token to fake "fresh login." | Check verified authentication time, never `iat`/refresh time. |
+| **MFA fatigue/social engineering** | Blast hundreds of pushes awaiting one tap. | Rate limits, phishing-resistant options, anti-fatigue UX and alerts. |
+| **Phishing OTP** | Trick user out of TOTP/SMS to finish step-up. | Phishing-resistant methods where risk/policy demands. |
+| **Factor reset abuse** | Hijack recovery flow to enroll weak factor. | Proofing/approval, delays, alerts, recovery assurance rules. |
+| **Challenge replay** | Reuse completed proof for another operation. | One-time challenges, TTL, nonce, subject/session/action binding. |
+| **Transaction swapping** | Alter amount/payee mid-authentication. | Transaction digests, resource versions, final rechecks/locking. |
+| **Cross-session swap** | Use User/tab A's step-up for User/tab B. | Verified subject, issuer, client, and session bindings. |
+| **Risk header spoofing** | Send `X-Device-Compliant=true` or `X-Risk=LOW`. | Trusted PIP/MDM/EDR with verified provenance. |
+| **Stale risk cache** | Compromised device missed due to unrefreshed cache. | Freshness policy, event-driven invalidation, fail-safe. |
+| **Stale entitlement** | Old token retains revoked roles. | Current-state/PEP authorization and revocation SLAs. |
+| **SoD bypass** | User self-creates and approves post-step-up. | Transaction-level SoD, actor history, independent approval. |
+| **Async bypass** | Gateway finishes challenge; worker runs out-of-policy job. | Validated authorized context and worker policy checks. |
+| **JIT standing rights** | Admin role lives forever after step-up. | TTLs, JIT scopes, verified revocations/PEP DENYs. |
+| **Fail-open outage** | IdP/risk service drops so app ALLOWs. | Defined INDETERMINATE/fail-safe for critical actions. |
+| **Challenge enumeration** | Probe error codes/step-up prompts to discover users/roles/resources. | Minimal error/challenge disclosure, rate limiting. |
+| **Audit/log tampering** | Alter audit config post-privilege step-up. | SoD, protected logging, independent evidence. |
 
-### Phân biệt lỗi bị tấn công và lỗi cấu hình
+### Separating attacks from configuration errors
 
-Một challenge thất bại không đủ kết luận tài khoản đã bị chiếm. Có thể do **passkey hỏng, browser không tương thích, user cancel hoặc IdP timeout**. Threat model cần **reason codes, provenance, nguồn tín hiệu và khả năng phục hồi** để SOC không tạo false positives nghiêm trọng.
+A failed challenge does not prove account takeover. It could stem from **broken passkeys, browser incompatibility, user cancellation, or IdP timeout**. Threat models need **reason codes, provenance, signal sources, and recoverability** so SOC avoids severe false alarms.
 
-## 33. KPI và giám sát hiệu quả của step-up decision
+## 33. KPIs and monitoring step-up decision effectiveness
 
-Tổ chức cần đo đồng thời **bảo mật, khả dụng và chi phí tương tác**. Tăng tỷ lệ challenge lên 100% có thể làm giảm trải nghiệm mà không cải thiện thực chất SoD/hard-deny.
+Measure **security, availability, and interaction cost** together. Pushing challenge rates to 100% degrades UX without fixing SoD or hard-deny gaps.
 
-| Chỉ số | Ý nghĩa | Cạm bẫy |
-| --- | --- | --- |
-| **Step-up challenge rate** | Tỷ lệ eligible sensitive requests cần step-up. | Không lấy toàn bộ traffic hoặc unauthorized requests làm mẫu số tùy tiện. |
-| **Challenge completion rate** | Số challenge hoàn tất so với challenge thực sự phát hành. | Hoàn tất challenge chưa chắc authorization ALLOW. |
-| **Final unauthorized action rate** | Hành động ngoài quyền có actual side effects. | Cần business commit evidence, không chỉ HTTP status. |
-| **False step-up rate** | Người/phiên đủ assurance vẫn bị challenge không cần. | Cần test oracle và policy owner review. |
-| **Risk false-negative detections** | Những hành động thực sự nguy hiểm bị policy bỏ qua. | Không suy bằng cách đếm incidents chưa phát hiện. |
-| **Time-to-complete challenge** | Độ trễ user chờ từ STEP_UP_REQUIRED tới proof verified. | Phân biệt user think-time với network/IdP latency. |
-| **Authentication assurance compliance** | Tỷ lệ action critical đạt required assurance/freshness. | ACR claims phải map đúng issuer. |
-| **Phishing-resistant adoption** | Tỷ lệ tài khoản/flows đủ mạnh theo policy. | Enrollment không đồng nghĩa lần action dùng đúng factor. |
-| **Challenge replay blocked** | Số attempts dùng proof hết hạn/đã consume. | Có thể do retry lỗi, cần triage. |
-| **Device risk signal freshness** | Tỷ lệ request có trusted signals trong TTL. | Không nhận boolean tự khai. |
-| **Unknown-signal fail-safe rate** | Số action được chặn/treo vì thiếu mandatory risk data. | Có thể phản ánh PIP outage hơn là tăng đe dọa. |
-| **JML residual access** | Action còn ALLOW sau Mover/Leaver effectiveAt. | Step-up success không bù được quyền cũ chưa thu hồi. |
-| **Revocation verified latency** | Từ effectiveAt đến DENY ở required PEP. | Không lấy SCIM ACK hoặc IdP logout làm verifiedAt. |
-| **Policy version drift** | API nodes chạy policy/ACR mapping khác nhau. | Một node stale có thể vẫn ALLOW. |
-| **Privileged grant linger** | JIT grants còn hiệu lực sau TTL/deactivation. | “Role expired” trên UI không chứng minh resource chặn. |
-| **Helpdesk recovery escalations** | Những challenge hợp lệ không hoàn tất được vì mất factor. | Không tự downgrade bảo mật để giảm ticket. |
+| Metric | Meaning | Pitfalls |
+|---|---|---|
+| **Step-up challenge rate** | Share of eligible sensitive requests requiring step-up. | Never pick arbitrary total traffic or unauthorized traffic as denominator. |
+| **Challenge completion rate** | Completed challenges vs issued challenges. | Completing a challenge does not guarantee authorization ALLOW. |
+| **Final unauthorized action rate** | Out-of-scope actions causing actual side effects. | Needs business commit evidence, not HTTP status alone. |
+| **False step-up rate** | Eligible/sufficient-assurance requests needlessly challenged. | Requires test oracles and policy owner reviews. |
+| **Risk false-negative detections** | Genuinely risky actions missed by policy. | Never estimate by counting undiscovered incidents. |
+| **Time-to-complete challenge** | User wait from `STEP_UP_REQUIRED` to verified proof. | Separate user think-time from network/IdP latency. |
+| **Authentication assurance compliance** | Share of critical actions meeting required assurance/freshness. | ACR claims must map accurately per issuer. |
+| **Phishing-resistant adoption** | Share of accounts/flows strong enough per policy. | Enrollment does not guarantee the factor was used on action. |
+| **Challenge replay blocked** | Attempts reusing expired/consumed proofs. | May reflect buggy client retries; triage carefully. |
+| **Device risk signal freshness** | Share of requests holding trusted signals within TTL. | Reject self-asserted booleans. |
+| **Unknown-signal fail-safe rate** | Actions held/blocked due to missing mandatory risk data. | Often reflects PIP outages rather than rising threats. |
+| **JML residual access** | Actions still ALLOWed post-Mover/Leaver `effectiveAt`. | Step-up success never offsets unrevoked old rights. |
+| **Revocation verified latency** | `effectiveAt` to DENY at required PEPs. | Never use SCIM ACKs or IdP logouts as `verifiedAt`. |
+| **Policy version drift** | API nodes running mismatched policy/ACR mappings. | One stale node can still ALLOW. |
+| **Privileged grant linger** | JIT grants remaining effective past TTL/deactivation. | "Role expired" in UI does not prove resource denial. |
+| **Helpdesk recovery escalations** | Valid challenges stalled by lost factors. | Never downgrade security just to clear tickets. |
 
-### Công thức minh họa
+### Illustrative formulas
 
 \[
 \text{ChallengeRate} =
-\frac{\text{Số eligible requests nhận STEP\_UP\_REQUIRED}}
-{\text{Tổng eligible requests cần đánh giá}}
+\frac{\text{Eligible requests receiving STEP\_UP\_REQUIRED}}
+{\text{Total eligible requests evaluated}}
 \times 100\%
 \]
 
@@ -1208,326 +1208,326 @@ t_{\text{last required PEP verified DENY}} -
 t_{\text{lifecycle effectiveAt}}
 \]
 
-Nếu một PEP critical chưa được kiểm, **không có latency hoàn tất toàn scope**, chỉ có coverage đã đạt và outstanding target. Tương tự, “0 unauthorized successes” khi logs của batch export bị mất **không chứng minh an toàn**.
+If a critical PEP goes unchecked, **there is no end-to-end latency for full scope**, only partial coverage and outstanding targets. Likewise, "0 unauthorized successes" when batch export logs were lost **proves no safety**.
 
-### Dashboard tối thiểu
+### Minimum dashboard
 
-Một dashboard tốt cho policy owner cần thấy:
-- Policy/action/resource tier và assurance requirement.
-- Tỷ lệ ALLOW, STEP_UP, DENY, APPROVAL_REQUIRED, INDETERMINATE.
-- IdP challenge success/fail, timeout và factor method (không raw proof).
-- Chênh lệch giữa **step-up proof success** và **final authorization outcome**.
-- Risk signal provenance/freshness, missing-data rate, false-positive review.
-- JML effectiveAt, rights revision, actual PEP decisions và residual grants.
-- Target coverage, exception TTL, owner/escalation và SLA.
-- Sự cố **challenge replay, transaction mismatch, self-approval, token confusion**.
-
-
-## 34. Ma trận kiểm thử Step-up decision trong IAM
-
-Mỗi bài test nên dùng **test subject, token/IdP thử, thiết bị giả lập và tài nguyên synthetic** trong môi trường được phép; không sao chép session, FIDO private key hoặc dữ liệu thanh toán production vào test fixture.
-
-| ID | Tình huống | Kết quả mong đợi |
-| --- | --- | --- |
-| SU01 | User ACTIVE, có role phù hợp, assurance mới, risk thấp. | ALLOW action được duyệt. |
-| SU02 | User ACTIVE, có role, session assurance chưa đủ. | STEP_UP_REQUIRED. |
-| SU03 | User ACTIVE nhưng không có role cho action. | DENY, không bật MFA để tạo quyền. |
-| SU04 | User đã Leaver, có ACR mạnh và access token còn hạn. | DENY theo lifecycle/current access. |
-| SU05 | User Suspended do incident. | DENY hoặc recovery path có thẩm quyền, không tự step-up unlock. |
-| SU06 | Joiner pre-provision trước effectiveAt. | DENY protected action trước activation. |
-| SU07 | Joiner ACTIVE, role read-only, baseline assurance đủ cho read. | ALLOW low-risk read. |
-| SU08 | Mover mất quyền Creator nhưng token cũ còn claim Creator. | PEP chặn Creator sau effectiveAt theo SLA. |
-| SU09 | Mover được cấp Approver nhưng Creator chưa thu hồi, SoD cấm overlap. | Chặn activation/action cho đến khi policy gates đạt. |
-| SU10 | User Approver định duyệt payment mình từng tạo. | DENY transaction-level SoD dù MFA thành công. |
-| SU11 | Client gửi JWT chưa xác minh nhưng khai acr mạnh. | Token/authentication reject. |
-| SU12 | API nhận ID token của OIDC làm access token. | DENY sai token purpose/audience. |
-| SU13 | Token dành cho API B dùng tại API A. | DENY audience mismatch. |
-| SU14 | Client gửi header X-User-Id khác verified subject. | Không đổi identity/authorization. |
-| SU15 | Client gửi X-Device-Trusted=true nhưng MDM không xác minh. | Không coi device trusted. |
-| SU16 | Trusted device attestation đã quá max age. | Không dùng dữ liệu stale cho decision nhạy cảm. |
-| SU17 | Device compromised theo policy hard block. | DENY, không cho WebAuthn vượt hard block. |
-| SU18 | Risk analytics service down và action high-risk. | INDETERMINATE/fail-safe, không ALLOW mặc định. |
-| SU19 | Risk signal optional vắng mặt trong low-risk action. | Kết quả theo approved fallback, được audit. |
-| SU20 | User có risk score thấp nhưng action luôn cần recent strong MFA. | STEP_UP nếu không đủ assurance. |
-| SU21 | User risk cao vượt acceptable threshold dù MFA mạnh. | DENY hoặc quy trình incident, không chỉ step-up. |
-| SU22 | WebAuthn authentication thành công cho user A, retry request user B. | DENY subject mismatch. |
-| SU23 | Challenge được tạo tại client A, dùng với client B. | DENY client binding mismatch. |
-| SU24 | Challenge session đã logout nhưng proof cũ được dùng. | DENY session invalidation. |
-| SU25 | Challenge đã consume, gửi lại lần hai. | DENY replay/duplicate execution. |
-| SU26 | Challenge hết TTL, proof đến muộn. | DENY/NEW_CHALLENGE. |
-| SU27 | Proof có auth_time cũ hơn freshness window. | STEP_UP_REQUIRED hoặc DENY theo policy. |
-| SU28 | Access token vừa refresh nhưng user chưa reauthenticate. | Không coi token iat là auth_time mới. |
-| SU29 | IdP trả acr khác required assurance class. | Không ALLOW privileged action. |
-| SU30 | amr=mfa nhưng factor không đáp ứng phishing-resistant policy. | STEP_UP bằng method phù hợp hoặc DENY. |
-| SU31 | OIDC response sai state/issuer/nonce theo flow. | Client từ chối, không tạo trusted step-up proof. |
-| SU32 | Authorization code exchange dùng PKCE verifier sai. | AS từ chối. |
-| SU33 | WebAuthn proof có origin/RP ID sai hoặc chữ ký không hợp lệ. | IdP từ chối. |
-| SU34 | User bấm push approval sau 20 lần spam. | Anti-fatigue/rate limit/incident controls theo policy. |
-| SU35 | User mất passkey và helpdesk đề xuất SMS bypass cho admin. | Không downgrade nếu không có approved secure recovery. |
-| SU36 | Transaction change: payment amount 2 triệu thành 200 triệu sau challenge. | DENY digest/version mismatch. |
-| SU37 | Beneficiary thay từ A sang B sau khi user hoàn tất step-up. | Hủy proof cũ, yêu cầu xác nhận đúng nội dung. |
-| SU38 | User đổi tenant/tab trong khi challenge đang mở. | Proof không tái sử dụng chéo tenant/session. |
-| SU39 | Challenge ID/nonce do client tự bịa. | Server không chấp nhận. |
-| SU40 | Challenge được gửi lại qua retry khi commit đã hoàn tất. | Idempotency, không tạo side effects lặp. |
-| SU41 | Policy ban đầu STEP_UP nhưng entitlement bị revoke trong lúc xác thực. | Re-evaluation DENY. |
-| SU42 | Payment state từ PENDING thành CANCELLED trong lúc challenge. | DENY/NEW_ACTION theo current resource state. |
-| SU43 | Risk profile đổi từ moderate sang compromised trong lúc step-up. | Final decision DENY. |
-| SU44 | API chỉ chặn ở web UI, direct POST bypass. | Integration test phát hiện bypass tại API. |
-| SU45 | Gateway trả STEP_UP nhưng async worker vẫn tạo export. | FAIL no-side-effect; worker PEP cần sửa. |
-| SU46 | Client truyền proof “mfaPassed=true” trong JSON. | Backend không tin, yêu cầu IdP proof hợp lệ. |
-| SU47 | App-only service principal được đưa vào human step-up redirect. | Không dùng tương tác MFA cho robot; áp workload/JIT policy. |
-| SU48 | CI/CD staging identity xin assume production role. | DENY trust/environment mismatch. |
-| SU49 | Human owner Leaver nhưng batch service vẫn cần hoạt động. | Chuyển owner và revoke human controls, không xóa nhầm job hợp lệ. |
-| SU50 | Người yêu cầu tự approve admin grant, đã WebAuthn mạnh. | REQUIRE_INDEPENDENT_APPROVAL/DENY SoD. |
-| SU51 | JIT admin role hết TTL nhưng một resource còn ALLOW. | Residual access finding, chưa VERIFIED revoke. |
-| SU52 | SCIM PATCH active=false trả 204 nhưng session cũ còn API ALLOW. | Không đánh dấu Leaver verified. |
-| SU53 | API trả 503 cho negative step-up/authorization probe. | UNVERIFIED, không coi DENY. |
-| SU54 | Risk device score từ nguồn không có provenance. | Đánh dấu untrusted, không dùng làm input bắt buộc. |
-| SU55 | IdP/AS authentication assurance mapping khác giữa hai tenants. | Issuer/tenant-aware mapping, không so acr string trực tiếp. |
-| SU56 | User đổi account giữa hai tab, local cached challenge chưa đổi. | DENY subject/client/session mismatch. |
-| SU57 | IdP sign-out nhưng RP session still active trên API. | Policy check session/token hiện hành; audit gap nếu có. |
-| SU58 | Low-risk action bị challenge trên mọi request do bug. | Detect false step-up/usability regression. |
-| SU59 | User hoàn tất step-up, payment commit thất bại và rollback. | Audit phân biệt proof success với business failure. |
-| SU60 | Policy cho DENY nhưng API vẫn commit payment. | Critical security failure, no-side-effect test FAIL. |
-| SU61 | Device risk thấp nhưng có trusted security-hold signal. | Hard-deny ưu tiên risk score. |
-| SU62 | Risk engine trả score không có timestamp hoặc schema version. | Missing mandatory signal/INDETERMINATE theo policy. |
-| SU63 | Một policy thay đổi giữa challenge và final submit. | Đánh giá lại bằng policy version hiện hành. |
-| SU64 | IdP token issued nhưng API có token assurance cũ. | API không tự cho phép; proof/token contract phải được cập nhật và xác minh. |
-| SU65 | OAuth OBO token xin action rộng hơn quyền user/client. | AS/RS chặn privilege amplification. |
-| SU66 | Unmanaged browser profile dùng strong passkey nhưng data export bắt buộc managed device. | DENY device restriction, không MFA override. |
-| SU67 | Correlation events đầy đủ nhưng raw bearer token nằm trong SIEM logs. | Security regression FAIL và xử lý exposure. |
-| SU68 | Cùng session nhận challenge cho payment A và B song song. | Proof bound per operation, không cross-use. |
-| SU69 | Verified challenge state được tái sử dụng cho resource mới có cùng tên. | DENY vì stable resource ID/version khác. |
-| SU70 | Approval step-up thành công, sau đó người phê duyệt bị Leaver trước grant commit. | Re-evaluate approver authority, không cấp quyền. |
-
-### Kiểm thử theo thứ tự ưu tiên
-
-1. **Positive path**: user đủ quyền, assurance đủ, legitimate action ALLOW.
-2. **Hard-deny**: Leaver/SoD/tenant/device compromised phải DENY dù step-up success.
-3. **Step-up eligibility**: thiếu assurance hoặc freshness nhưng role đúng mới CHALLENGE.
-4. **Protocol security**: OAuth/OIDC issuer, state/PKCE, audience, WebAuthn origin/RP ID, proof trust.
-5. **Context binding**: user/client/session/resource/transaction digest/version phải match.
-6. **Re-evaluation**: role, risk và resource state đổi giữa challenge/commit.
-7. **No-side-effect**: API/worker không ghi, gửi payment hoặc xuất dữ liệu khi DENY.
-8. **Failure/fault**: IdP/risk PIP timeout, stale cache, token refresh race, retry.
-9. **JML/revocation**: Mover quyền cũ, Leaver sessions, JIT expiry, service identity offboard.
-10. **Audit/privacy**: challenge events, policy version, no secrets, target verification.
-
-**Test oracle phải độc lập với chính PDP đang kiểm.** Bộ test không nên chỉ so response status: kiểm backend business state, logs, audit và required PEP coverage. Với một negative probe trả HTTP 503, phải dùng positive control để xác nhận endpoint hoạt động rồi mới kết luận authentication/authorization đã từ chối.
+A sound policy-owner dashboard surfaces:
+- Policy/action/resource tiers and assurance requirements.
+- Shares of ALLOW, STEP_UP, DENY, APPROVAL_REQUIRED, INDETERMINATE.
+- IdP challenge success/fail, timeouts, and factor classes (no raw proofs).
+- Gap between **step-up proof success** and **final authorization outcomes**.
+- Risk signal provenance/freshness, missing-data rates, and false-positive reviews.
+- JML `effectiveAt`, rights revisions, actual PEP decisions, and residual grants.
+- Target coverage, exception TTLs, owners/escalations, and SLAs.
+- Incidents of **challenge replay, transaction mismatch, self-approval, and token confusion**.
 
 
-## 35. Những sai lầm phổ biến khi ra quyết định step-up
+## 34. Test matrix for Step-up decisions in IAM
 
-| Sai lầm | Hậu quả | Cách khắc phục |
-| --- | --- | --- |
-| Gắn MFA vào mọi request rồi coi hệ thống an toàn. | Gây phiền nhiễu nhưng vẫn có thể thiếu RBAC/SoD. | Chỉ challenge khi policy cần, hard-deny trước. |
-| User không có quyền nhưng cho “MFA để lấy quyền”. | Authentication bị dùng sai như provisioning. | Tách entitlement approval và assurance. |
-| Leaver có token còn hạn và MFA cũ nên tiếp tục ALLOW. | Quyền tồn dư sau offboarding. | Current-state PEP/revocation và target verification. |
-| Thiết bị compromised được “giải cứu” bằng OTP. | Rủi ro endpoint vẫn tồn tại. | Hard-deny theo device policy, incident/recovery. |
-| Chỉ kiểm assurance ở UI/browser. | Attacker gọi API trực tiếp. | Resource Server PEP bắt buộc. |
-| Client tự gửi cờ mfa=true, trustedDevice=true. | Client có thể tự tuyên bố assurance. | Trusted IdP/provenance, authenticated attributes. |
-| Xem ID token như access token dành cho API. | Token purpose/audience confusion. | API dùng access token đúng issuer/audience/type. |
-| Nhìn token iat mới và suy người dùng vừa xác thực. | Refresh token làm giả “freshness”. | Kiểm verified auth_time của authentication event. |
-| So sánh chuỗi acr tùy tiện. | Ánh xạ assurance sai giữa tenants/providers. | Issuer-bound ACR mapping và test. |
-| Mặc định amr=mfa là phishing-resistant. | OTP/push có thể bị phishing. | Đánh giá factor/assurance thực tế theo policy. |
-| Dùng OTP SMS làm fallback mặc định cho admin. | Recovery/downgrade là con đường tấn công. | Strong recovery, approval và risk controls. |
-| WebAuthn success được coi là user đã ký payment. | Không ràng buộc beneficiary/amount. | Transaction confirmation/binding riêng. |
-| Không bind challenge với subject/client/session. | Proof từ tab/user khác dùng được. | Verified binding + one-time/TTL. |
-| Không bind challenge với resource version. | TOCTOU/transaction swapping. | Version/digest + final consistency check. |
-| Reuse challenge nhiều lần. | Replay mở nhiều thao tác nhạy cảm. | ConsumedAt, idempotency và one-time proof. |
-| Không re-evaluate sau khi challenge hoàn tất. | Quyền/nguồn risk thay đổi trong lúc user xác thực. | Current entitlement, risk, resource and SoD check trước commit. |
-| Quyền chính xác ở gateway nhưng worker bypass. | Async export/payment vẫn commit khi DENY. | PEP trên mọi path, no-side-effect tests. |
-| Risk service lỗi thì gán risk=0. | Fail-open cho action nhạy cảm. | Missing-signal semantics và fail-safe. |
-| Chỉ dựa geolocation hoặc IP. | False positives với VPN/roaming và spoofing. | Tín hiệu đa chiều, trusted provenance, calibration. |
-| Một risk score thấp override rule SoD. | User tự duyệt hoặc cross-tenant. | Hard-deny policy ưu tiên trước risk tier. |
-| Bắt tất cả users step-up liên tục. | Push fatigue và friction không cần thiết. | Risk-tiered assurance, freshness window và UX phù hợp. |
-| App-only bot được redirect sang form MFA. | Automation fail hoặc người dùng chia sẻ credentials. | Workload identity, JIT và human approval riêng. |
-| Gắn owner service account làm initiator. | Sai attribution/SoD. | Phân biệt technical actor, business sponsor, human requester. |
-| PAM JIT hết hạn nhưng role ở resource vẫn ALLOW. | Standing privileged access tồn dư. | Verified revoke/PEP negative probe. |
-| IdP báo step-up success và ticket đóng ngay. | Chưa biết business action thực thi/được chặn. | Final authorization và transaction outcome audit. |
-| HTTP 503 được tính DENY. | Outage bị xem là enforcement. | Positive control, reason-coded evidence và retry. |
-| Không bảo vệ factor enrollment/recovery. | Attacker reset factor yếu rồi nâng quyền. | Risk-based recovery identity proofing/approval. |
-| Log raw tokens/OTP để điều tra. | Log trở thành credential store. | Protected references và redaction. |
-| Dùng một policy không version. | Không giải thích được vì sao decision khác giữa nodes. | Version/owner/change review và canary. |
-| “Challenge completion” được dùng làm KPI đủ cho security. | Người dùng đã MFA vẫn có thể export sai tenant. | Đo final action, side effects và residual access. |
+Each test must use **test subjects, test tokens/IdPs, simulated devices, and synthetic resources** in authorized environments; never copy production sessions, FIDO private keys, or real payment data into test fixtures.
 
-## 36. Checklist triển khai Step-up decision từ thiết kế tới nghiệm thu
+| ID | Scenario | Expected outcome |
+|---|---|---|
+| SU01 | ACTIVE user, matching role, fresh assurance, low risk. | ALLOW approved action. |
+| SU02 | ACTIVE user, valid role, insufficient session assurance. | STEP_UP_REQUIRED. |
+| SU03 | ACTIVE user lacking role for action. | DENY; do not prompt MFA to create rights. |
+| SU04 | Leaver user holding strong ACR and unexpired access token. | DENY per lifecycle/current access. |
+| SU05 | User Suspended due to incident. | DENY or authoritative recovery path; no self step-up unlock. |
+| SU06 | Joiner pre-provisioned before `effectiveAt`. | DENY protected actions before activation. |
+| SU07 | ACTIVE Joiner, read-only role, baseline assurance sufficient for read. | ALLOW low-risk read. |
+| SU08 | Mover lost Creator rights yet old token keeps Creator claim. | PEP blocks Creator post-`effectiveAt` within SLA. |
+| SU09 | Mover granted Approver while Creator unrevoked, SoD bars overlap. | Block activation/action until policy gates pass. |
+| SU10 | Approver user attempts approving self-created payment. | DENY transaction-level SoD despite MFA success. |
+| SU11 | Client sends unverified JWT claiming strong `acr`. | Token/authentication rejected. |
+| SU12 | API receives OIDC ID token as an access token. | DENY wrong token purpose/audience. |
+| SU13 | Token issued for API B presented to API A. | DENY audience mismatch. |
+| SU14 | Client sends header `X-User-Id` differing from verified subject. | Does not alter identity/authorization. |
+| SU15 | Client sends `X-Device-Trusted=true` unverified by MDM. | Device not treated as trusted. |
+| SU16 | Trusted device attestation past max age. | Stale data excluded from sensitive decisions. |
+| SU17 | Device compromised under hard-block policy. | DENY; WebAuthn cannot bypass hard block. |
+| SU18 | Risk analytics service down during high-risk action. | INDETERMINATE/fail-safe; never default ALLOW. |
+| SU19 | Optional risk signal absent during low-risk action. | Follows approved fallback, audited. |
+| SU20 | Low risk score yet action always mandates recent strong MFA. | STEP_UP if assurance lacking. |
+| SU21 | High risk exceeds acceptable threshold despite strong MFA. | DENY or incident workflow, not step-up alone. |
+| SU22 | WebAuthn succeeded for user A, request retried for user B. | DENY subject mismatch. |
+| SU23 | Challenge created for client A, used with client B. | DENY client binding mismatch. |
+| SU24 | Challenge session logged out, old proof submitted. | DENY session invalidation. |
+| SU25 | Already-consumed challenge submitted a second time. | DENY replay/duplicate execution. |
+| SU26 | Challenge expired TTL; proof arrives late. | DENY/NEW_CHALLENGE. |
+| SU27 | Proof `auth_time` older than freshness window. | STEP_UP_REQUIRED or DENY per policy. |
+| SU28 | Access token just refreshed without user reauthentication. | Token `iat` not treated as fresh `auth_time`. |
+| SU29 | IdP returns `acr` outside required assurance class. | Do not ALLOW privileged action. |
+| SU30 | `amr=mfa` yet factor fails phishing-resistant policy. | STEP_UP via fitting method or DENY. |
+| SU31 | OIDC response wrong state/issuer/nonce per flow. | Client rejects; no trusted step-up proof created. |
+| SU32 | Authorization code exchange uses wrong PKCE verifier. | AS rejects. |
+| SU33 | WebAuthn proof has wrong origin/RP ID or invalid signature. | IdP rejects. |
+| SU34 | User taps push approval after 20 spam prompts. | Anti-fatigue/rate limit/incident controls per policy. |
+| SU35 | User loses passkey and helpdesk proposes SMS bypass for admin. | Reject downgrade lacking approved secure recovery. |
+| SU36 | Transaction edit: payment amount 2M → 200M mid-challenge. | DENY digest/version mismatch. |
+| SU37 | Beneficiary swapped A → B after user finished step-up. | Void old proof; force confirmation of new content. |
+| SU38 | User switches tenant/tab while challenge is open. | Proof unusable across tenants/sessions. |
+| SU39 | Client invents Challenge ID/nonce. | Server rejects. |
+| SU40 | Challenge retried after commit already completed. | Idempotency prevents duplicate side effects. |
+| SU41 | Initial decision STEP_UP, yet entitlement revoked mid-auth. | Re-evaluation DENYs. |
+| SU42 | Payment flips PENDING → CANCELLED mid-challenge. | DENY/NEW_ACTION per current resource state. |
+| SU43 | Risk profile shifts moderate → compromised mid-step-up. | Final decision DENYs. |
+| SU44 | API blocks only in web UI; direct POST bypasses. | Integration test catches API bypass. |
+| SU45 | Gateway returns STEP_UP yet async worker still exports. | FAIL no-side-effect; fix worker PEP. |
+| SU46 | Client passes `mfaPassed=true` in JSON. | Backend ignores; requires valid IdP proof. |
+| SU47 | App-only service principal routed to human step-up redirect. | Never force interactive MFA on bots; use workload/JIT policies. |
+| SU48 | CI/CD staging identity requests assuming production role. | DENY trust/environment mismatch. |
+| SU49 | Human owner Leaver while batch service must stay up. | Transfer owner and revoke human controls; keep valid job running. |
+| SU50 | Requester self-approves admin grant with strong WebAuthn. | REQUIRE_INDEPENDENT_APPROVAL/DENY SoD. |
+| SU51 | JIT admin role past TTL yet one resource still ALLOWs. | Residual access finding; revocation not VERIFIED. |
+| SU52 | SCIM PATCH `active=false` returns 204 yet old session still API-ALLOWs. | Do not mark Leaver verified. |
+| SU53 | API returns 503 for negative step-up/authz probe. | UNVERIFIED; never count as DENY. |
+| SU54 | Device risk score from source lacking provenance. | Flag untrusted; exclude as mandatory input. |
+| SU55 | IdP/AS assurance mapping differs across two tenants. | Issuer/tenant-aware mapping; never compare `acr` strings blindly. |
+| SU56 | User swaps accounts across tabs while local cached challenge lingers. | DENY subject/client/session mismatch. |
+| SU57 | IdP sign-out while RP session stays active at API. | Policy checks current session/token; audit gap if any. |
+| SU58 | Bug prompts challenge on every low-risk request. | Catch false step-up/usability regression. |
+| SU59 | User passes step-up, payment commit fails and rolls back. | Audit separates proof success from business failure. |
+| SU60 | Policy returns DENY yet API still commits payment. | Critical security failure; no-side-effect test FAILs. |
+| SU61 | Low device risk yet trusted security-hold signal active. | Hard-deny outranks risk score. |
+| SU62 | Risk engine returns score lacking timestamp or schema version. | Missing mandatory signal/INDETERMINATE per policy. |
+| SU63 | Policy changes between challenge and final submit. | Re-evaluate under current policy version. |
+| SU64 | IdP token issued yet API sees stale token assurance. | API must not auto-allow; update and verify proof/token contract. |
+| SU65 | OAuth OBO token requests broader action than user/client rights. | AS/RS block privilege amplification. |
+| SU66 | Unmanaged browser uses strong passkey yet data export mandates managed device. | DENY device restriction; MFA cannot override. |
+| SU67 | Full correlation events yet raw bearer token sits in SIEM logs. | Security regression FAIL and exposure handling. |
+| SU68 | Same session receives challenges for payment A and B concurrently. | Proof bound per operation; no cross-use. |
+| SU69 | Verified challenge reused on new resource sharing identical name. | DENY because stable resource ID/version differs. |
+| SU70 | Approval step-up succeeds, then approver becomes Leaver pre-commit. | Re-evaluate approver authority; do not grant rights. |
 
-1. **Mục đích xác định:** những actions nào cần step-up, những actions nào DENY hẳn và lý do nghiệp vụ.
-2. **Owner policy:** IAM, Security, Data/Resource owner và Application owner chịu trách nhiệm rõ.
-3. **Stable identity:** dùng issuer/tenant + immutable subject, không ghép email hoặc client header.
-4. **Authentication verifier:** token type, signature/introspection, audience, issuer, expiry và sender constraints khi áp dụng.
-5. **JML lifecycle:** Joiner effectiveAt, Mover revoke-before-grant/SoD, Leaver/session revocation và contractor expiry.
-6. **Current authorization:** RBAC/ABAC entitlement, object/tenant/classification, status và policy version được kiểm tại PEP.
-7. **Hard-deny first:** Leaver, security hold, cross-tenant, SoD và unlawful action không được vượt bằng MFA.
-8. **Risk model definition:** tên signals, source, quality, version, thresholds, owners và cách xử lý unknown.
-9. **Risk provenance:** device/EDR/MDM, network, account risk có trusted issuer và freshness.
-10. **Action tiering:** low/medium/high/critical theo business impact, không chỉ theo IP/device.
-11. **Assurance classes:** ánh xạ AAL/ACR/AMR theo IdP contract, không tự so chuỗi.
-12. **Authentication freshness:** auth_time và window cho từng action; token iat không thay thế.
-13. **Phishing-resistant MFA:** yêu cầu khi risk/policy phù hợp, support enrollment/recovery an toàn.
-14. **OIDC/OAuth integration:** code+PKCE, secure redirect/state, issuer validation, API token đúng audience.
-15. **SAML integration:** AuthnContext và SP session binding nếu ứng dụng dùng SAML.
-16. **Challenge state:** challengeId TTL, nonce, max attempts, consumedAt, required method/assurance.
+### Testing priority order
+
+1. **Positive path:** entitled user, sufficient assurance, legitimate action ALLOWs.
+2. **Hard-deny:** Leaver/SoD/tenant/compromised device must DENY even post-step-up.
+3. **Step-up eligibility:** only valid role lacking assurance or freshness prompts CHALLENGE.
+4. **Protocol security:** OAuth/OIDC issuer, state/PKCE, audience, WebAuthn origin/RP ID, proof trust.
+5. **Context binding:** user/client/session/resource/transaction digest/version must match.
+6. **Re-evaluation:** roles, risk, and resource state shifting between challenge and commit.
+7. **No-side-effect:** API/worker never writes, pays, or exports on DENY.
+8. **Failure/fault:** IdP/risk PIP timeouts, stale caches, token refresh races, retries.
+9. **JML/revocation:** Mover old rights, Leaver sessions, JIT expiry, service identity offboarding.
+10. **Audit/privacy:** challenge events, policy versions, zero secrets, target verification.
+
+**Test oracles must be independent of the PDP under test.** Suites cannot check response statuses alone: verify backend business state, logs, audits, and required PEP coverage. When a negative probe returns HTTP 503, run a positive control confirming endpoint health before concluding authn/authz denied it.
+
+
+## 35. Common mistakes when making step-up decisions
+
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Slapping MFA on every request and calling the system secure. | Annoying friction while still lacking RBAC/SoD. | Challenge only when policy requires; hard-deny first. |
+| Letting unentitled users "MFA to get permissions." | Authentication misused as provisioning. | Separate entitlement approval from assurance. |
+| Allowing Leavers via unexpired tokens and old MFA. | Residual access post-offboarding. | Current-state PEP/revocation and target verification. |
+| "Rescuing" compromised devices with OTP. | Endpoint risk remains active. | Hard-deny per device policy; incident/recovery. |
+| Checking assurance only in UI/browser. | Attackers call API directly. | Mandatory Resource Server PEP. |
+| Client sending `mfa=true`, `trustedDevice=true`. | Clients self-assert assurance. | Trusted IdP/provenance, authenticated attributes. |
+| Treating ID tokens as API access tokens. | Token purpose/audience confusion. | API uses access token with matching issuer/audience/type. |
+| Seeing fresh token `iat` and assuming recent user auth. | Refresh tokens fake "freshness." | Check verified `auth_time` of authentication event. |
+| Comparing `acr` strings arbitrarily. | Mis-mapped assurance across tenants/providers. | Issuer-bound ACR mappings and tests. |
+| Assuming `amr=mfa` means phishing-resistant. | OTP/push vulnerable to phishing. | Inspect actual factor/assurance per policy. |
+| Using SMS OTP as default admin fallback. | Recovery/downgrade becomes attack path. | Strong recovery, approvals, and risk controls. |
+| Assuming WebAuthn success means user signed payment. | No binding to beneficiary/amount. | Dedicated transaction confirmation/binding. |
+| Not binding challenges to subject/client/session. | Proofs usable across tabs/users. | Verified bindings + one-time/TTL. |
+| Not binding challenges to resource version. | TOCTOU/transaction swapping. | Version/digest + final consistency check. |
+| Reusing challenges multiple times. | Replay unlocks extra sensitive operations. | `consumedAt`, idempotency, one-time proofs. |
+| Skipping re-evaluation after challenge completes. | Permissions/risk shifted mid-auth. | Current entitlement, risk, resource, and SoD check pre-commit. |
+| Correct permissions at gateway yet bypassed by worker. | Async export/payment commits despite DENY. | PEPs on every path; no-side-effect tests. |
+| Setting `risk=0` when risk service errors. | Fail-open for sensitive actions. | Missing-signal semantics and fail-safes. |
+| Relying solely on geolocation or IP. | VPN/roaming false positives and spoofing. | Multi-dimensional signals, trusted provenance, calibration. |
+| Letting low risk scores override SoD rules. | Self-approval or cross-tenant breaches. | Hard-deny policies outrank risk tiers. |
+| Forcing all users through constant step-ups. | Push fatigue and unnecessary friction. | Risk-tiered assurance, freshness windows, and clean UX. |
+| Redirecting app-only bots to MFA forms. | Automation breaks or staff share credentials. | Workload identity, JIT, and separate human approval. |
+| Logging service account owner as initiator. | Wrong attribution/SoD. | Separate technical actor, business sponsor, human requester. |
+| PAM JIT expires yet resource role still ALLOWs. | Lingering standing privileged access. | Verified revocations/PEP negative probes. |
+| Closing ticket right on IdP step-up success. | Unclear whether business action executed/blocked. | Audit final authorization and transaction outcomes. |
+| Counting HTTP 503 as DENY. | Outages mistaken for enforcement. | Positive controls, reason-coded evidence, and retries. |
+| Unprotected factor enrollment/recovery. | Attackers reset weak factors to escalate. | Risk-based recovery proofing/approvals. |
+| Logging raw tokens/OTPs to debug. | Logs turn into credential stores. | Protected references and redaction. |
+| Unversioned policies. | Cannot explain why nodes disagreed. | Versioning/owners/change reviews and canaries. |
+| Measuring "challenge completion" as sufficient security KPI. | MFA-verified users can still export wrong tenants. | Measure final actions, side effects, and residual access. |
+
+## 36. Implementation checklist for Step-up decisions from design to acceptance
+
+1. **Clear purpose:** which actions need step-up, which hard-DENY, and business rationale.
+2. **Policy owners:** clear accountability across IAM, Security, Data/Resource owners, and Application owners.
+3. **Stable identity:** issuer/tenant + immutable subject, never merging by email or client headers.
+4. **Authentication verifier:** token type, signature/introspection, audience, issuer, expiry, and sender constraints where used.
+5. **JML lifecycle:** Joiner `effectiveAt`, Mover revoke-before-grant/SoD, Leaver/session revocation, and contractor expiry.
+6. **Current authorization:** RBAC/ABAC entitlements, object/tenant/classification, status, and policy version checked at PEP.
+7. **Hard-deny first:** Leaver, security hold, cross-tenant, SoD, and unlawful actions never bypassed by MFA.
+8. **Risk model definition:** signal names, sources, quality, version, thresholds, owners, and unknown handling.
+9. **Risk provenance:** device/EDR/MDM, network, and account risk carry trusted issuers and freshness.
+10. **Action tiering:** low/medium/high/critical by business impact, not IP/device alone.
+11. **Assurance classes:** AAL/ACR/AMR mapped per IdP contract, never naive string comparisons.
+12. **Authentication freshness:** `auth_time` and window per action; token `iat` does not substitute.
+13. **Phishing-resistant MFA:** mandated when risk/policy fits, supporting safe enrollment/recovery.
+14. **OIDC/OAuth integration:** code+PKCE, secure redirects/state, issuer validation, right-audience API tokens.
+15. **SAML integration:** AuthnContext and SP session bindings if applications use SAML.
+16. **Challenge state:** `challengeId` TTL, nonce, max attempts, `consumedAt`, required method/assurance.
 17. **Challenge binding:** subject, client, session, action, resource, tenant, transaction version/digest.
-18. **Transaction confirmation:** hiển thị và kiểm amount/payee/classification khi policy cần, không nhầm WebAuthn với ký payload.
-19. **Re-evaluation:** current risk/role/SoD/resource sau proof và ngay trước commit.
-20. **No unauthorized effects:** deny/challenge không tạo payment, export file hoặc queue job có tác động.
-21. **Concurrency/idempotency:** xử lý hai tab, double submit, timeout after commit và replay.
-22. **JIT/approval:** human independent approval tách khỏi MFA, role activation có TTL và scope.
-23. **Workload identity:** app-only/batch/CI/CD có trust/attestation riêng, không ép human step-up cho robot.
-24. **Session management:** logout, token refresh, session binding và short-lived proof được thiết kế rõ.
-25. **PDP/PIP outages:** xử lý INDETERMINATE và fail-safe cho critical, bounded caches có risk acceptance.
-26. **Monitoring:** risk signal lag, challenge failures, factor downgrade, abuse patterns và policy drift.
-27. **Privacy:** không log OTP, session cookies, raw tokens, passkey secret, PII không cần.
-28. **Structured audit:** request/correlation, subject, action, resource, policy/version, reasonCode, assurance proofRef, final outcome.
-29. **Security testing:** positive + negative probes trên API, async, export, JIT và SSO/IdP paths.
-30. **Threat model:** phishing, push fatigue, challenge replay, transaction swap, factor recovery, header spoofing, SSRF/token leaks khi áp dụng.
-31. **False positive review:** đánh giá impact với VPN/remote users, accessibility và helpdesk pathways.
-32. **Canary/shadow rollout:** xem risk outcomes, detect unexpected hard-deny, bảo đảm không fail-open.
-33. **Recovery governance:** identity proofing/approval/audit cho reset factors, không self-service downgrade privileged.
-34. **Revocation verification:** quyền sau Mover/Leaver hoặc JIT expiry phải DENY tại required PEP.
-35. **Incident readiness:** compromised authenticator/device, leaked tokens, IdP outage và account takeover có playbook.
-36. **Evidence coverage:** chưa có chứng cứ ở target critical thì báo PARTIAL/UNVERIFIED, không CLAIM VERIFIED.
-37. **Change governance:** thresholds, signal version, required ACR, policy evaluation order thay đổi đều có review/test.
-38. **Thước đo cuối:** user hợp lệ thực hiện được action theo policy, và user/transaction ngoài quyền thực sự bị chặn.
+18. **Transaction confirmation:** display and verify amount/payee/classification when policy requires; never mistake WebAuthn for payload signing.
+19. **Re-evaluation:** current risk/role/SoD/resource checked post-proof and right before commit.
+20. **No unauthorized effects:** deny/challenge never writes payments, exports files, or queues impactful jobs.
+21. **Concurrency/idempotency:** handles two tabs, double submits, post-commit timeouts, and replays.
+22. **JIT/approval:** independent human approval separate from MFA; role activation has TTL and scope.
+23. **Workload identity:** dedicated trust/attestation for app-only/batch/CI/CD; never force human step-up on bots.
+24. **Session management:** clear logout, token refresh, session binding, and short-lived proof designs.
+25. **PDP/PIP outages:** explicit INDETERMINATE and fail-safe for critical ops; bounded caches with risk acceptance.
+26. **Monitoring:** risk signal lag, challenge failures, factor downgrades, abuse patterns, and policy drift.
+27. **Privacy:** never log OTPs, session cookies, raw tokens, passkey secrets, or excess PII.
+28. **Structured auditing:** request/correlation, subject, action, resource, policy/version, reasonCode, assurance proofRef, final outcome.
+29. **Security testing:** positive + negative probes across APIs, async workers, exports, JIT, and SSO/IdP paths.
+30. **Threat model:** phishing, push fatigue, challenge replay, transaction swap, factor recovery, header spoofing, SSRF/token leaks where applicable.
+31. **False positive review:** assess impact on VPN/remote users, accessibility, and helpdesk pathways.
+32. **Canary/shadow rollout:** inspect risk outcomes, catch unexpected hard-denies, ensure no fail-open.
+33. **Recovery governance:** identity proofing/approval/audit for factor resets; no self-service privileged downgrades.
+34. **Revocation verification:** permissions after Mover/Leaver or JIT expiry must DENY at required PEPs.
+35. **Incident readiness:** playbooks for compromised authenticators/devices, leaked tokens, IdP outages, and account takeovers.
+36. **Evidence coverage:** report `PARTIAL/UNVERIFIED` lacking critical target evidence; never claim `VERIFIED`.
+37. **Change governance:** edits to thresholds, signal versions, required ACR, or evaluation order undergo review/testing.
+38. **Ultimate yardstick:** entitled users complete permitted actions per policy, while unauthorized users/transactions are genuinely blocked.
 
-**Điều kiện hoàn tất:** một quyết định Step-up tốt phải dẫn tới **trải nghiệm xác thực phù hợp** và **quyết định ủy quyền cuối dựa trên đúng danh tính, quyền và dữ liệu hiện hành**, không chỉ hiện một màn hình MFA.
+**Completion criteria:** a solid Step-up decision yields an **appropriate verification experience** and a **final authorization decision grounded in accurate current identity, permissions, and data**, not merely popping up an MFA screen.
 
 
-## 37. Câu hỏi tự kiểm tra
+## 37. Self-check questions
 
-**Câu 1. Step-up decision là gì, và khác authorization như thế nào?**
+**Question 1. What is a step-up decision, and how does it differ from authorization?**
 
-**Trả lời:** Step-up quyết định **có cần tăng cường hoặc làm mới bằng chứng xác thực** cho một action theo risk/context không. Authorization quyết định user/client **có quyền** làm action trên resource hay không. MFA thành công không tự cấp role.
+**Answer:** Step-up decides **whether to strengthen or refresh authentication proof** for an action based on risk/context. Authorization decides **whether the user/client holds permission** for the action on the resource. Successful MFA never grants roles.
 
-**Câu 2. Khi nào policy nên trả DENY thay vì STEP_UP_REQUIRED?**
+**Question 2. When should policy return DENY rather than STEP_UP_REQUIRED?**
 
-**Trả lời:** Khi có hard-deny như Leaver, Suspended, không có entitlement, cross-tenant, SoD self-approval hoặc device compromised bị cấm. Step-up phù hợp khi user **đã có quyền** nhưng assurance/freshness chưa đủ và challenge có thể làm đáp ứng yêu cầu.
+**Answer:** When hard-denies apply—Leaver, Suspended, missing entitlement, cross-tenant, SoD self-approval, or barred compromised devices. Step-up fits when the user **already holds permission** yet lacks sufficient assurance/freshness and a challenge can satisfy the requirement.
 
-**Câu 3. Tại sao một access token mới phát không nhất thiết chứng minh user mới MFA?**
+**Question 3. Why does a newly issued access token not necessarily prove the user just completed MFA?**
 
-**Trả lời:** Token có thể được **refresh** từ refresh token mà không có authentication event mới. Phải dùng **auth_time/assurance evidence** đáng tin theo IdP/AS contract, không dùng access token iat thay thế.
+**Answer:** Tokens can be **refreshed** from a refresh token without a fresh authentication event. Verify trustworthy **`auth_time`/assurance evidence** per IdP/AS contract rather than substituting access token `iat`.
 
-**Câu 4. acr, amr và auth_time biểu thị điều gì?**
+**Question 4. What do `acr`, `amr`, and `auth_time` represent?**
 
-**Trả lời:** acr biểu thị authentication context class do issuer công bố; amr mô tả methods; auth_time là thời điểm người dùng xác thực theo protocol. Giá trị cần được **xác minh cryptographically và ánh xạ theo issuer**, không mặc nhiên amr=mfa là chống phishing.
+**Answer:** `acr` indicates the issuer-announced authentication context class; `amr` describes methods used; `auth_time` is when the user authenticated per protocol. Values must be **cryptographically verified and mapped per issuer**, never assuming `amr=mfa` means phishing-resistant.
 
-**Câu 5. Vì sao không dùng tên acr từ IdP A so chuỗi với acr của IdP B?**
+**Question 5. Why avoid comparing `acr` strings from IdP A directly against IdP B?**
 
-**Trả lời:** Hai IdP có thể dùng vocabulary và assurance semantics khác nhau. Identity owner cần **mapping được duyệt và kiểm thử**, không so chữ hay mức số do phỏng đoán.
+**Answer:** Two IdPs can use distinct vocabularies and assurance semantics. Identity owners need **approved, tested mappings**, not string comparisons or guessed numeric ordering.
 
-**Câu 6. WebAuthn có tự động bảo đảm người dùng đã xác nhận đúng số tiền của payment không?**
+**Question 6. Does WebAuthn automatically guarantee the user confirmed the exact payment amount?**
 
-**Trả lời:** Không. WebAuthn cung cấp authentication/proof đối với RP theo protocol. Muốn xác nhận **số tiền, người thụ hưởng và transaction version**, cần UX và challenge/confirmation binding được thiết kế riêng.
+**Answer:** No. WebAuthn provides authentication/proof to the RP per protocol. Confirming **amount, beneficiary, and transaction version** requires dedicated UX and challenge/confirmation bindings.
 
-**Câu 7. Vì sao hard-deny phải được xét trước challenge?**
+**Question 7. Why must hard-denies evaluate before challenges?**
 
-**Trả lời:** Nếu user không có quyền nhưng API lại hiển thị MFA, hệ thống vừa tạo friction không cần thiết vừa có nguy cơ logic sau MFA vô tình cấp quyền. Hard-deny không được dùng step-up làm bypass.
+**Answer:** Prompting MFA to unentitled users creates unnecessary friction and risks post-MFA logic accidentally granting permissions. Hard-denies must never use step-up as a bypass.
 
-**Câu 8. Một user đã ACTIVE, có quyền payment.approve và dùng passkey, tại sao vẫn có thể bị DENY?**
+**Question 8. An ACTIVE user has `payment.approve` and uses a passkey—why could they still get DENY?**
 
-**Trả lời:** Payment có thể thuộc tenant khác, đang bị cancel, vượt limit, user từng tạo payment hoặc device bị hard-block. Assurance cao **không thay business rules, RBAC/ABAC hoặc SoD**.
+**Answer:** The payment may belong to another tenant, be canceled, exceed limits, have been created by that user, or the device may be hard-blocked. High assurance **never replaces business rules, RBAC/ABAC, or SoD**.
 
-**Câu 9. Nếu risk service outage, có thể ALLOW theo mặc định để không gián đoạn không?**
+**Question 9. During a risk service outage, can we ALLOW by default to avoid disruption?**
 
-**Trả lời:** Không đối với action nhạy cảm cần mandatory risk checks. Dùng **INDETERMINATE/fail-safe**, hoặc bounded fallback đã được risk owner duyệt cho các trường hợp cụ thể; phải log và monitor.
+**Answer:** Not for sensitive actions mandating risk checks. Use **INDETERMINATE/fail-safe**, or risk-owner-approved bounded fallbacks for specific cases, with logging and monitoring.
 
-**Câu 10. Vì sao nhiều lần step-up trong ngày có thể làm giảm mức an toàn?**
+**Question 10. Why can repeated step-ups in a day lower security?**
 
-**Trả lời:** Challenge liên tục gây mệt mỏi, thúc đẩy chấp thuận push theo thói quen hoặc yêu cầu fallback yếu. Chính sách cần xác định **khi nào assurance hiện tại còn đủ**, tránh friction không mang lại lợi ích.
+**Answer:** Constant challenges cause fatigue, encouraging habitual push approvals or demands for weak fallbacks. Policies must specify **when current assurance remains sufficient**, avoiding pointless friction.
 
-**Câu 11. ChallengeId nên ràng buộc những gì?**
+**Question 11. What should a `challengeId` bind to?**
 
-**Trả lời:** Verified subject, client, session, action, resource/tenant, transaction version hoặc digest, required assurance, TTL, consumedAt và policy/risk context. Các bindings ngăn replay, account switching và transaction swapping.
+**Answer:** Verified subject, client, session, action, resource/tenant, transaction version or digest, required assurance, TTL, `consumedAt`, and policy/risk context. These bindings stop replay, account switching, and transaction swapping.
 
-**Câu 12. Vì sao phải đánh giá lại policy sau khi hoàn thành MFA?**
+**Question 12. Why re-evaluate policy after completing MFA?**
 
-**Trả lời:** Trong lúc challenge, user có thể Mover/Leaver, risk/device thay đổi hoặc transaction bị sửa. Final authorization phải kiểm **current rights, SoD, resource state, risk và proof** ngay trước commit.
+**Answer:** During the challenge, the user may undergo Mover/Leaver, risk/device posture may shift, or the transaction may be modified. Final authorization must check **current rights, SoD, resource state, risk, and proof** right before commit.
 
-**Câu 13. Một nhân viên đã chuyển sang Approver và step-up thành công. Có thể tự duyệt payment đã tạo khi còn Creator không?**
+**Question 13. An employee transitioned to Approver and completed step-up. Can they approve a payment created while they were Creator?**
 
-**Trả lời:** Không nếu policy cấm self-approval. SoD transaction-level dựa vào **lịch sử createdBy/lastMaterialEditor** của payment, không bị xóa bởi role mới hoặc MFA mới.
+**Answer:** No, if policy forbids self-approval. Transaction-level SoD inspects **historical `createdBy`/`lastMaterialEditor`** on the payment, which is never erased by new roles or fresh MFA.
 
-**Câu 14. SCIM active=false có đủ để nói phiên ứng dụng cũ không còn dùng được không?**
+**Question 14. Is SCIM `active=false` enough to state old app sessions are unusable?**
 
-**Trả lời:** Không. JWT/SSO session/PAT/local ACL có vòng đời riêng. Cần **effective access verification** tại Resource Server và các target bắt buộc, không chỉ SCIM ACK.
+**Answer:** No. JWTs/SSO sessions/PATs/local ACLs have separate lifecycles. Require **effective access verification** at Resource Servers and required targets, not SCIM ACKs alone.
 
-**Câu 15. Với client credentials của batch job, có nên redirect sang WebAuthn để step-up không?**
+**Question 15. Should batch job client credentials redirect to WebAuthn for step-up?**
 
-**Trả lời:** Không như một người dùng tương tác. Workload dùng **managed/federated identity, mTLS, credential ngắn hạn, trust chặt và least privilege**. Nếu cần approval của người, người phê duyệt step-up qua workflow riêng.
+**Answer:** Not like an interactive human. Workloads use **managed/federated identities, mTLS, short-lived credentials, tight trust, and least privilege**. If human approval is needed, approvers step up through a separate workflow.
 
-**Câu 16. Một risk score rất thấp có thể bỏ qua policy luôn yêu cầu phishing-resistant MFA cho admin grant không?**
+**Question 16. Can a very low risk score waive a policy mandating phishing-resistant MFA for admin grants?**
 
-**Trả lời:** Không. **Action sensitivity và mandatory assurance** là các điều kiện policy độc lập với risk score. Score hỗ trợ quyết định chứ không được override yêu cầu bắt buộc.
+**Answer:** No. **Action sensitivity and mandatory assurance** are policy conditions independent of risk scores. Scores support decisions and must never override mandatory requirements.
 
-**Câu 17. Khi user thay beneficiary sau step-up nhưng trước commit, hệ thống nên làm gì?**
+**Question 17. When a user changes the beneficiary post-step-up yet pre-commit, what should the system do?**
 
-**Trả lời:** Kiểm **transaction snapshot/version/digest**; khi thay nội dung trọng yếu, từ chối dùng proof cũ và yêu cầu xác nhận lại theo policy. Dùng locking/idempotency trước khi ghi.
+**Answer:** Check **transaction snapshot/version/digest**; upon material changes, reject the old proof and mandate fresh confirmation per policy. Apply locking/idempotency before writing.
 
-**Câu 18. API trả 503 cho một negative step-up test. Được tính là DENY thành công chưa?**
+**Question 18. An API returns 503 on a negative step-up test. Does that count as a successful DENY?**
 
-**Trả lời:** Chưa. 503 biểu thị lỗi khả dụng; cần positive control và bằng chứng policy/PEP DENY có no side effects khi API hoạt động. Kết quả nên là **UNVERIFIED**.
+**Answer:** No. 503 indicates an availability error; verify via positive controls and evidence of policy/PEP DENY with zero side effects while the API is healthy. Mark **UNVERIFIED**.
 
-**Câu 19. Vì sao bước MFA thành công không chứng minh thao tác payment đã hoàn thành?**
+**Question 19. Why does a successful MFA step not prove the payment operation completed?**
 
-**Trả lời:** Authentication event tách biệt với **authorization decision và business commit**. Payment có thể bị DENY bởi SoD, mất quyền, sai tenant hoặc rollback. Audit phải ghi riêng proof/result/transaction.
+**Answer:** Authentication events are separate from **authorization decisions and business commits**. Payments can still be DENIED by SoD, lost rights, wrong tenant, or rolled back. Audits must record proof/result/transaction separately.
 
-**Câu 20. Điều gì cần kiểm khi nhân viên mất security key/passkey?**
+**Question 20. What needs checking when an employee loses a security key/passkey?**
 
-**Trả lời:** Quy trình **identity proofing/recovery, factor enrollment, device/session revocation, helpdesk approval và audit** phải đủ mạnh, đặc biệt với privileged account; tránh SMS/password yếu làm đường downgrade.
+**Answer:** Ensure **identity proofing/recovery, factor enrollment, device/session revocation, helpdesk approval, and auditing** are strong enough, especially for privileged accounts; avoid weak SMS/password downgrades.
 
-**Câu 21. JIT role được cấp 20 phút, user đã hoàn tất step-up. Khi hết hạn đã an toàn chưa?**
+**Question 21. A JIT role was granted for 20 minutes and the user completed step-up. Once expired, is everything safe?**
 
-**Trả lời:** Phải kiểm **role/credential/session/token còn hiệu lực ở target** và negative probe tại required PEP. Cờ hết TTL trong UI không tự chứng minh quyền thực tế đã bị từ chối.
+**Answer:** Verify **remaining roles/credentials/sessions/tokens at targets** and run negative probes at required PEPs. An expired UI flag alone does not prove actual access is denied.
 
-**Câu 22. Vì sao không nên tin X-Device-Compliant=true từ client?**
+**Question 22. Why avoid trusting `X-Device-Compliant=true` from clients?**
 
-**Trả lời:** Header có thể bị giả mạo. Device posture phải đến từ **attestation/MDM/EDR nguồn tin cậy** với metadata về issuer, freshness và policy mapping.
+**Answer:** Headers can be spoofed. Device posture must come from **trusted attestation/MDM/EDR sources** with issuer, freshness, and policy mapping metadata.
 
-**Câu 23. Khi nào cần independent approval bên cạnh step-up?**
+**Question 23. When is independent approval required alongside step-up?**
 
-**Trả lời:** Khi business/SoD/risk policy yêu cầu quyết định của **một người có thẩm quyền khác**, ví dụ cấp admin, thanh toán giá trị lớn hoặc sửa rule production. Xác thực mạnh hơn không thay việc phê duyệt.
+**Answer:** When business/SoD/risk policy requires a decision by **another authorized person**, such as admin grants, large payments, or production rule edits. Stronger auth never replaces approval.
 
-**Câu 24. Một step-up challenge hợp lệ của tenant VN có thể dùng cho tenant SG không?**
+**Question 24. Can a valid step-up challenge for tenant VN be used for tenant SG?**
 
-**Trả lời:** Không nếu challenge đã được ràng buộc tenant/resource và user không có quyền tenant SG. Final PEP phải kiểm **tenant/resource authorization** độc lập với assurance.
+**Answer:** No, when challenges bind to tenant/resource and the user lacks tenant SG rights. Final PEPs must enforce **tenant/resource authorization** independently of assurance.
 
-**Câu 25. KPI nào giúp phân biệt hệ thống step-up hoạt động thực chất và hệ thống chỉ hiển thị nhiều MFA?**
+**Question 25. Which KPIs distinguish a genuinely working step-up system from one merely popping up lots of MFA?**
 
-**Trả lời:** Ngoài challenge rate/completion, cần đo **final unauthorized actions, no-side-effect, false step-up, assurance compliance, risk signal freshness, JML residual access, verified revoke latency và required-target coverage**.
+**Answer:** Beyond challenge rates/completion, measure **final unauthorized actions, no-side-effect compliance, false step-ups, assurance compliance, risk signal freshness, JML residual access, verified revocation latency, and required-target coverage**.
 
-## 38. Tham khảo tiêu chuẩn và kiểm chứng với hệ thống thực
+## 38. Standards references and verifying against real systems
 
-Các tài liệu sau là **điểm bắt đầu để đối chiếu với platform đang dùng**, không phải tuyên bố mọi sản phẩm đều hỗ trợ đầy đủ mọi chức năng:
+The following references serve as **starting points to check against your active platform**, not claims that every product supports all features natively:
 
-| Chủ đề | Tài liệu/hệ sinh thái để tra cứu | Điều cần xác minh |
-| --- | --- | --- |
-| **Digital identity assurance** | NIST SP 800-63 series (đặc biệt hướng dẫn Authentication và AAL hiện hành). | Assurance, reauthentication, authenticator lifecycle và recovery. |
-| **OIDC authentication context** | OpenID Connect Core. | acr, amr, auth_time, max_age, prompt, issuer/client response verification. |
+| Topic | Documents/ecosystems to consult | What to verify |
+|---|---|---|
+| **Digital identity assurance** | NIST SP 800-63 series (especially current Authentication and AAL guidance). | Assurance, reauthentication, authenticator lifecycles, and recovery. |
+| **OIDC authentication context** | OpenID Connect Core. | `acr`, `amr`, `auth_time`, `max_age`, `prompt`, issuer/client response verification. |
 | **OAuth step-up challenge** | RFC 9470 (OAuth 2.0 Step Up Authentication Challenge). | Resource Server challenge semantics, required auth context/age, AS/client support. |
-| **OAuth access tokens** | RFC 6749, RFC 6750 và cập nhật an ninh OAuth Security BCP. | AS/RS token type, issuer, audience, grants, expired/revoked access. |
-| **PKCE** | RFC 7636. | Authorization code flow, state/redirect protections, public client. |
-| **JWT security** | RFC 7519, RFC 8725 và JWT access token profile RFC 9068 khi áp dụng. | Signature, allowed algorithms, issuer/audience/time, token type. |
-| **WebAuthn/FIDO** | W3C Web Authentication specification và FIDO Alliance guidance. | RP ID/origin binding, UV/UP, attestation policies, phishing resistance, registration/recovery. |
-| **SCIM** | RFC 7643, RFC 7644. | User/group provisioning, target readback; không coi SCIM là global token revoke. |
-| **ABAC policy** | NIST SP 800-162 và policy engine documentation. | Trust attributes, PIP/PDP/PEP, action/resource attributes và current state. |
-| **Access control, audit và response** | NIST SP 800-53 relevant controls và tổ chức governance policies. | Risk ownership, SoD, audit evidence, change approval, exceptions. |
-| **Privileged access** | Tài liệu IAM/PAM/JIT của nhà cung cấp và quy trình nội bộ. | Privileged session assurance, activation TTL, approval và verified revoke. |
+| **OAuth access tokens** | RFC 6749, RFC 6750, and OAuth Security BCP updates. | AS/RS token types, issuers, audiences, grants, expired/revoked access. |
+| **PKCE** | RFC 7636. | Authorization code flow, state/redirect protections, public clients. |
+| **JWT security** | RFC 7519, RFC 8725, and JWT access token profile RFC 9068 where applicable. | Signatures, allowed algorithms, issuer/audience/time, token types. |
+| **WebAuthn/FIDO** | W3C Web Authentication specification and FIDO Alliance guidance. | RP ID/origin binding, UV/UP, attestation policies, phishing resistance, registration/recovery. |
+| **SCIM** | RFC 7643, RFC 7644. | User/group provisioning, target readback; never treat SCIM as global token revocation. |
+| **ABAC policy** | NIST SP 800-162 and policy engine documentation. | Trusted attributes, PIP/PDP/PEP, action/resource attributes, and current state. |
+| **Access control, audit, and response** | Relevant NIST SP 800-53 controls and organizational governance policies. | Risk ownership, SoD, audit evidence, change approvals, exceptions. |
+| **Privileged access** | Vendor IAM/PAM/JIT docs and internal procedures. | Privileged session assurance, activation TTL, approvals, and verified revocation. |
 
-### Những điều nhất thiết phải kiểm với nhà cung cấp
+### Essential vendor verification checks
 
-- IdP có hỗ trợ **phishing-resistant step-up**, auth_time, ACR mapping và chính sách reauthentication cho đúng client hay không.
-- Resource Server có thể kiểm **assurance evidence trong access token hoặc bước token exchange/step-up proof** nào, theo hợp đồng không?
-- Browser/native/legacy client có tuân **Authorization Code + PKCE**, redirect/state/nonce và token storage phù hợp không?
-- Step-up challenge có thể ràng buộc **specific operation/resource/transaction version** không hay chỉ reauthenticate cả session?
-- Device/risk signal có nguồn đáng tin và TTL bao nhiêu; policy xử lý unknown ra sao?
-- JML events từ HRIS/IGA/IdP/SCIM đến API có SLA và **effective DENY evidence** không?
-- Các async workers, batch exports, local PATs và legacy app có bỏ qua PEP hoặc challenge không?
-- Cơ chế **factor recovery/locked-out user** có tương xứng risk và không tạo downgrade không?
+- Whether the IdP supports **phishing-resistant step-up**, `auth_time`, ACR mapping, and reauthentication policies for the specific client.
+- Which **assurance evidence in access tokens or token exchange/step-up proofs** the Resource Server can inspect per contract.
+- Whether browser/native/legacy clients follow **Authorization Code + PKCE**, redirects/state/nonce, and secure token storage.
+- Whether step-up challenges bind to **specific operations/resources/transaction versions** or only re-authenticate the whole session.
+- What trusted sources and TTLs back device/risk signals, and how policy handles unknowns.
+- Whether JML events from HRIS/IGA/IdP/SCIM to APIs have SLAs and **effective DENY evidence**.
+- Whether async workers, batch exports, local PATs, and legacy apps bypass PEPs or challenges.
+- Whether **factor recovery/locked-out user** flows align with risk without introducing downgrades.
 
-Không mặc định bất cứ giá trị **risk tier, AAL, TTL, max_age, transaction digest, status code** nào là chung cho mọi ứng dụng. Các ví dụ trong bài chỉ mang tính học tập; khi triển khai cần thống nhất **policy owner, resource owner, IdP/AS/RS contract và kết quả kiểm thử thực tế**.
+Never assume any **risk tier, AAL, TTL, `max_age`, transaction digest, or status code** applies universally to every app. Examples here are for study; real deployments require alignment across **policy owners, resource owners, IdP/AS/RS contracts, and actual test results**.
 
 ---
 
-**Ghi nhớ:** **Step-up decision là cổng tăng cường bảo đảm xác thực cho một hành động đủ điều kiện, không phải công cụ tạo quyền hoặc vượt hard-deny.** Một thiết kế đúng xét **authentication validity → current authorization/JML/SoD → risk signals và assurance/freshness**, rồi trả **ALLOW, STEP_UP_REQUIRED, DENY, REQUIRE_APPROVAL hoặc INDETERMINATE** theo chính sách. Sau khi user hoàn tất WebAuthn/MFA phù hợp, API vẫn phải **xác minh proof, ràng buộc đúng user/client/session/giao dịch, đánh giá lại entitlement/resource/risk và chặn side effects ngoài quyền**. Kết hợp **IdP/SSO/OIDC, SCIM, RBAC/ABAC, PAM/JIT, service identity, audit và verified deprovisioning** để người có quyền hợp lệ truy cập thuận tiện, còn **quyền tồn dư khi Mover/Leaver và những hành động bị cấm thực sự bị từ chối tại PEP**.
+**Key takeaway:** **A step-up decision is a gate escalating authentication assurance for an eligible action—never a tool to create permissions or override hard-denies.** Sound designs evaluate **authentication validity → current authorization/JML/SoD → risk signals and assurance/freshness**, returning **ALLOW, STEP_UP_REQUIRED, DENY, REQUIRE_APPROVAL, or INDETERMINATE** per policy. Even after users complete WebAuthn/MFA, APIs must **verify proofs, bind the exact user/client/session/transaction, re-evaluate entitlements/resources/risk, and block unauthorized side effects**. Combine **IdP/SSO/OIDC, SCIM, RBAC/ABAC, PAM/JIT, service identities, auditing, and verified deprovisioning** so entitled users work smoothly while **Mover/Leaver residual access and prohibited actions are genuinely denied at the PEP**.

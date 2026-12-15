@@ -1,33 +1,33 @@
-# Criteria API: dựng truy vấn có kiểu để phòng chống injection trong ORM và HQL
+# Criteria API: building typed queries to prevent injection in ORMs and HQL
 
-Trong ứng dụng Java, truy vấn cơ sở dữ liệu thường đi qua JPA/Jakarta Persistence, Hibernate hoặc các framework dùng ORM. API tìm kiếm có thể nhận trạng thái, khoảng thời gian, tên khách hàng, thứ tự sắp xếp và phân trang. Nếu lập trình viên nối những giá trị đó thành chuỗi JPQL/HQL hay SQL, dữ liệu không tin cậy có thể bị diễn giải như cú pháp truy vấn.
+In Java applications, database queries typically go through JPA/Jakarta Persistence, Hibernate, or ORM-backed frameworks. Search APIs may accept statuses, time ranges, customer names, sort orders, and pagination. If developers concatenate those values into JPQL/HQL or SQL strings, untrusted data can be interpreted as query syntax.
 
-**Criteria API** của Jakarta Persistence cho phép dựng truy vấn bằng những đối tượng như **CriteriaBuilder**, **CriteriaQuery**, **Root**, **Path**, **Predicate**, **Order** và **ParameterExpression**. Nhờ đó, ứng dụng có thể biểu diễn cấu trúc truy vấn bằng code và truyền giá trị thông qua **parameter binding**, đặc biệt hữu ích khi có nhiều bộ lọc tùy chọn.
+The Jakarta Persistence **Criteria API** builds queries using objects such as **CriteriaBuilder**, **CriteriaQuery**, **Root**, **Path**, **Predicate**, **Order**, and **ParameterExpression**. This lets applications express query structure in code and pass values via **parameter binding**, which is especially useful when there are many optional filters.
 
-Tuy nhiên, **dùng Criteria API không đồng nghĩa ứng dụng tự động an toàn**. Lập trình viên vẫn có thể cho người dùng chọn thuộc tính hoặc phép toán ngoài quyền, dựng sai điều kiện AND/OR, sử dụng API SQL/HQL thô của ORM, gọi hàm SQL tùy ý hoặc tạo truy vấn quá nặng. Phòng chống injection cần xác định chính xác dữ liệu không tin cậy được phép điều khiển phần nào của truy vấn.
+However, **using the Criteria API does not mean an application is automatically safe**. Developers can still let users select unauthorized properties or operations, assemble incorrect AND/OR logic, use the ORM's raw SQL/HQL APIs, invoke arbitrary SQL functions, or generate overly expensive queries. Preventing injection requires specifying precisely which parts of a query untrusted data is allowed to control.
 
-Bài học thuộc chương **ORM và HQL** trong module phòng chống injection; trọng tâm là Criteria API với **Jakarta Persistence** và ví dụ Hibernate như một nhà cung cấp JPA. Các nguyên tắc tách dữ liệu khỏi cú pháp cũng liên hệ với NoSQL, LDAP, XPath, template, XSS và prompt injection, dù mỗi ngôn ngữ đích cần cơ chế phòng vệ riêng.
+This lesson belongs to the **ORM and HQL** chapter in the injection-prevention module; the focus is the Criteria API with **Jakarta Persistence** and examples using Hibernate as a JPA provider. Principles of separating data from syntax also relate to NoSQL, LDAP, XPath, templates, XSS, and prompt injection, though each target language requires its own defenses.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **JPQL/HQL viết bằng chuỗi**, **parameterized JPQL/HQL**, **Criteria API** và **native SQL**.
-- Giải thích vai trò của **CriteriaBuilder**, **CriteriaQuery**, **Root**, **Predicate**, **Path**, **ParameterExpression** và **TypedQuery**.
-- Dựng điều kiện lọc tùy chọn mà không nối giá trị input vào cú pháp truy vấn.
-- Thiết kế **allowlist** cho thuộc tính, toán tử, phép sắp xếp và quan hệ được phép JOIN.
-- Bảo vệ điều kiện theo tenant/owner trong truy vấn động và khi cập nhật/xóa hàng loạt.
-- Nhận biết giới hạn của static metamodel, query compilation, CriteriaBuilder.function(), raw HQL/SQL và các lỗi phân quyền, hiệu năng.
-- Viết kiểm thử chứng minh ký tự đặc biệt được xử lý như dữ liệu, đồng thời truy vấn chỉ truy cập đúng tài nguyên được cấp quyền.
+- Distinguish **string-built JPQL/HQL**, **parameterized JPQL/HQL**, **Criteria API**, and **native SQL**.
+- Explain the roles of **CriteriaBuilder**, **CriteriaQuery**, **Root**, **Predicate**, **Path**, **ParameterExpression**, and **TypedQuery**.
+- Construct optional filter conditions without concatenating input values into query syntax.
+- Design **allowlists** for properties, operators, sorting, and permitted JOIN associations.
+- Protect tenant/owner constraints in dynamic queries and bulk updates/deletes.
+- Recognize limitations of the static metamodel, query compilation, `CriteriaBuilder.function()`, raw HQL/SQL, and authorization or performance flaws.
+- Write tests proving special characters are treated as data while queries only access authorized resources.
 
-## 2. Vấn đề gốc: input bị nối vào JPQL/HQL
+## 2. Root problem: input concatenated into JPQL/HQL
 
-**JPQL** (Jakarta Persistence Query Language) là ngôn ngữ truy vấn trên entity và thuộc tính của mô hình JPA. **HQL** (Hibernate Query Language) là ngôn ngữ truy vấn của Hibernate, có nhiều tính năng tương thích và mở rộng so với JPQL.
+**JPQL** (Jakarta Persistence Query Language) is a query language operating on entities and properties of the JPA model. **HQL** (Hibernate Query Language) is Hibernate's query language, offering compatibility and extensions beyond JPQL.
 
-Giả sử API nhận **email** rồi truy vấn entity:
+Suppose an API accepts an **email** and queries an entity:
 
 ~~~java
-// KHÔNG AN TOÀN: dữ liệu bên ngoài bị nối vào chuỗi HQL/JPQL.
+// UNSAFE: external data is concatenated into the HQL/JPQL string.
 String hql = "select a from Account a where a.email = '" + email + "'";
 
 List<Account> accounts = entityManager
@@ -35,9 +35,9 @@ List<Account> accounts = entityManager
     .getResultList();
 ~~~
 
-Nếu email chứa dấu nháy hoặc cú pháp có ý nghĩa đối với HQL/JPQL, chuỗi truy vấn cuối cùng có thể thay đổi hoặc gây lỗi. ORM sẽ tiếp tục chuyển truy vấn thành SQL; ORM không thể phân biệt phần nào là dữ liệu sau khi ứng dụng đã biến nó thành một chuỗi cú pháp.
+If `email` contains quotes or syntax meaningful to HQL/JPQL, the resulting query string can change or fail. The ORM will still translate the query into SQL; the ORM cannot tell which part was data once the application turned it into a syntax string.
 
-### 2.1. Cách an toàn với JPQL/HQL có tham số
+### 2.1. Safe approach with parameterized JPQL/HQL
 
 ~~~java
 TypedQuery<Account> query = entityManager.createQuery(
@@ -49,9 +49,9 @@ query.setParameter("email", email);
 List<Account> accounts = query.getResultList();
 ~~~
 
-Ở đây **:email** đại diện cho một giá trị. Chuỗi có dấu nháy hoặc ký tự đặc biệt vẫn được truyền dưới dạng dữ liệu, không được nối vào phần cú pháp truy vấn.
+Here **:email** represents a value. Strings with quotes or special characters are passed as data, never concatenated into the query syntax portion.
 
-### 2.2. Cùng ý nghĩa bằng Criteria API
+### 2.2. Same intent with the Criteria API
 
 ~~~java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -70,98 +70,98 @@ query.setParameter(emailParam, email);
 List<Account> accounts = query.getResultList();
 ~~~
 
-**Account** là entity được ứng dụng khai báo; **email** trong **account.get("email")** là tên thuộc tính do developer chọn. Input email chỉ đi vào parameter binding.
+**Account** is the application-declared entity; **email** in **account.get("email")** is a developer-chosen property name. The input email goes strictly into parameter binding.
 
-### So sánh nhanh
+### Quick comparison
 
-| Cách làm | Cấu trúc truy vấn | Input động | Nhận xét |
+| Approach | Query structure | Dynamic input | Remarks |
 | --- | --- | --- | --- |
-| Nối string HQL | Chuỗi được ghép dần | Trộn chung với HQL text | Nguy cơ injection |
-| JPQL/HQL có named parameters | Chuỗi truy vấn cố định | Bind qua setParameter | An toàn cho giá trị nếu dùng đúng |
-| Criteria API | Cây biểu thức do code dựng | Bind bằng parameter | Tiện cho điều kiện tùy chọn |
-| Native SQL có bind | SQL text cố định | Bind qua driver/ORM | Có thể an toàn; cần chú ý identifier |
-| Criteria + raw SQL/HQL tự ghép | Có các đoạn cấu trúc bên ngoài | Tùy cách sử dụng | Không tự bảo đảm an toàn |
+| HQL string concatenation | String assembled piece by piece | Mixed into HQL text | Injection risk |
+| JPQL/HQL with named parameters | Fixed query string | Bound via `setParameter` | Safe for values when used properly |
+| Criteria API | Expression tree built by code | Bound via parameters | Convenient for optional filters |
+| Native SQL with binding | Fixed SQL text | Bound via driver/ORM | Can be safe; watch identifiers |
+| Criteria + concatenated raw SQL/HQL | Contains external structural fragments | Depends on usage | Does not guarantee safety automatically |
 
-Điều tạo ra an toàn không phải từ khóa “Criteria”, mà là **dữ liệu bên ngoài không được trở thành cấu trúc truy vấn tùy ý**.
+What creates safety is not the keyword "Criteria," but that **external data cannot become arbitrary query structure**.
 
-## 3. Thành phần chính của Criteria API
+## 3. Core components of the Criteria API
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **CriteriaBuilder** | Tạo biểu thức, điều kiện, phép toán, phép sắp xếp | cb.equal(...), cb.and(...), cb.desc(...) |
-| **CriteriaQuery<T>** | Mô hình một truy vấn SELECT trả về kiểu T | cb.createQuery(OrderEntity.class) |
-| **Root<T>** | Entity gốc được truy vấn | cq.from(OrderEntity.class) |
-| **Path<T>** | Tham chiếu thuộc tính hoặc đường dẫn thuộc tính | root.get(OrderEntity_.status) |
-| **Predicate** | Điều kiện boolean dùng trong WHERE/HAVING | cb.equal(...), cb.greaterThan(...) |
-| **ParameterExpression<T>** | Khai báo vị trí giá trị sẽ được bind | cb.parameter(UUID.class, "tenantId") |
-| **Order** | Quy định thứ tự sắp xếp | cb.desc(root.get(...)) |
-| **Join<X,Y>** | Quan hệ JOIN giữa entity/association | root.join(OrderEntity_.customer) |
-| **TypedQuery<T>** | Truy vấn có thể bind tham số và thực thi | em.createQuery(cq) |
+| **CriteriaBuilder** | Builds expressions, conditions, operations, sort orders | `cb.equal(...)`, `cb.and(...)`, `cb.desc(...)` |
+| **CriteriaQuery\<T\>** | Models a SELECT query returning type T | `cb.createQuery(OrderEntity.class)` |
+| **Root\<T\>** | Root entity being queried | `cq.from(OrderEntity.class)` |
+| **Path\<T\>** | References a property or property path | `root.get(OrderEntity_.status)` |
+| **Predicate** | Boolean condition used in WHERE/HAVING | `cb.equal(...)`, `cb.greaterThan(...)` |
+| **ParameterExpression\<T\>** | Declares a value slot to be bound | `cb.parameter(UUID.class, "tenantId")` |
+| **Order** | Specifies sort ordering | `cb.desc(root.get(...))` |
+| **Join\<X,Y\>** | JOIN relation between entities/associations | `root.join(OrderEntity_.customer)` |
+| **TypedQuery\<T\>** | Query that can bind parameters and execute | `em.createQuery(cq)` |
 
-Một số API có chữ **literal** hoặc **function** cũng tồn tại, nhưng cần hiểu ngữ nghĩa của chúng trước khi cho input đi vào. Ví dụ **cb.literal(value)** đại diện cho literal expression; nhà cung cấp ORM có thể render theo cách khác nhau tùy dialect, nên khi bảo vệ ranh giới dữ liệu, **ParameterExpression và setParameter** là lựa chọn rõ ràng, dễ kiểm tra.
+APIs containing **literal** or **function** also exist, but you must understand their semantics before feeding input into them. For example, **cb.literal(value)** represents a literal expression; ORM providers may render it differently depending on dialect, so when defending data boundaries, **ParameterExpression and setParameter** are clearer and easier to audit.
 
 ### 3.1. Static metamodel
 
-Trong JPA, **static metamodel** được tạo từ entity bằng annotation processor, ví dụ **OrderEntity_** có các thuộc tính kiểu **SingularAttribute**. Khi đó:
+In JPA, a **static metamodel** is generated from entities via an annotation processor, such as **OrderEntity_** containing **SingularAttribute** fields. Then:
 
 ~~~java
-// Dùng tên attribute kiểu chuỗi:
+// Using string attribute name:
 root.get("createdAt");
 
-// Dùng static metamodel:
+// Using static metamodel:
 root.get(OrderEntity_.createdAt);
 ~~~
 
-Cách thứ hai giúp compiler và IDE kiểm tra thuộc tính khi mô hình thay đổi. Nó còn giảm nguy cơ viết nhầm tên thuộc tính hoặc lấy tên động từ input.
+The second form lets the compiler and IDE check properties when the model changes. It also reduces the risk of misspelling property names or taking dynamic names from input.
 
-Tuy nhiên, **static metamodel không tự kiểm tra quyền truy cập**. Entity có trường **internalRiskScore** không có nghĩa mọi vai trò đều được phép lọc hoặc sort theo trường đó. Danh sách thuộc tính được phép dùng trong từng API vẫn phải do ứng dụng quyết định.
+However, **the static metamodel does not automatically check access permissions**. Having an **internalRiskScore** field on an entity does not mean every role may filter or sort by it. The list of properties permitted per API must still be decided by the application.
 
-## 4. Trust boundary khi dùng Criteria API
+## 4. Trust boundaries when using the Criteria API
 
 ~~~mermaid
 flowchart TD
-  A["HTTP/JSON, form, webhook,<br/>file, saved filter"] --> B["Parse và kiểm tra kiểu,<br/>range, enum, độ sâu"]
+  A["HTTP/JSON, form, webhook,<br/>file, saved filter"] --> B["Parse and validate types,<br/>ranges, enums, depth"]
   B --> C["Authentication/authorization<br/>tenant, owner, scope"]
-  C --> D["Chọn field, operator, sort<br/>từ allowlist do code sở hữu"]
-  D --> E["CriteriaBuilder / CriteriaQuery<br/>cây biểu thức có cấu trúc"]
-  E --> F["ParameterExpression và<br/>TypedQuery.setParameter"]
-  F --> G["JPA provider / Hibernate<br/>biên dịch truy vấn"]
-  G --> H["SQL driver / database<br/>quyền tối thiểu, timeout"]
+  C --> D["Select fields, operators, sorts<br/>from code-owned allowlists"]
+  D --> E["CriteriaBuilder / CriteriaQuery<br/>structured expression tree"]
+  E --> F["ParameterExpression and<br/>TypedQuery.setParameter"]
+  F --> G["JPA provider / Hibernate<br/>compiles query"]
+  G --> H["SQL driver / database<br/>least privilege, timeouts"]
 ~~~
 
-Trước khi viết một query động, cần trả lời ba câu hỏi khác nhau:
+Before writing a dynamic query, answer three distinct questions:
 
-1. **Giá trị nào được phép nhập?** Chẳng hạn tên khách hàng là chuỗi tối đa 80 ký tự hoặc pageSize là số nguyên 1–100.
-2. **Cấu trúc nào được phép lựa chọn?** Chẳng hạn sort chỉ có **newest**, **oldest**, **amount_high**; toán tử cho **totalCents** chỉ có **gte**, **lte**.
-3. **Dữ liệu nào được phép truy cập?** Chẳng hạn người dùng chỉ xem đơn thuộc tenant đã xác thực và chỉ những cột thuộc quyền.
+1. **Which values are allowed?** For instance, customer name is a string up to 80 characters, or pageSize is an integer 1–100.
+2. **Which structures may be selected?** For instance, sort is restricted to **newest**, **oldest**, **amount_high**; operators on **totalCents** only **gte**, **lte**.
+3. **Which data is authorized for access?** For instance, users only see orders belonging to their authenticated tenant and only authorized columns.
 
-Criteria API hỗ trợ câu 1 và 2 nếu được dùng cẩn thận; câu 3 vẫn cần **quy tắc phân quyền độc lập**.
+The Criteria API helps with questions 1 and 2 when used carefully; question 3 still requires **independent authorization rules**.
 
-## 5. Ví dụ đầy đủ: tìm kiếm đơn hàng nhiều tenant
+## 5. Complete example: multi-tenant order search
 
-Giả sử ứng dụng có entity **OrderEntity** với các thuộc tính:
+Suppose the application has an **OrderEntity** with properties:
 
-- **id** kiểu UUID;
-- **tenantId** kiểu UUID;
-- **status** kiểu enum **OrderStatus**;
-- **customerName** kiểu String;
-- **totalCents** kiểu Long;
-- **createdAt** kiểu Instant.
+- **id** of type UUID;
+- **tenantId** of type UUID;
+- **status** of enum type **OrderStatus**;
+- **customerName** of type String;
+- **totalCents** of type Long;
+- **createdAt** of type Instant.
 
-API tìm kiếm cho nhập trạng thái tùy chọn, một phần tên khách hàng, cách sắp xếp và phân trang. **tenantId** phải đến từ danh tính đã xác thực ở server.
+The search API allows optional status, partial customer name, sorting, and pagination. **tenantId** must come from the server-authenticated identity.
 
-### 5.1. Hợp đồng tìm kiếm
+### 5.1. Search contract
 
-| Field | Kiểu | Quy tắc |
+| Field | Type | Rules |
 | --- | --- | --- |
-| status | OrderStatus tùy chọn | Enum hợp lệ, không nhận đoạn HQL |
-| customerName | String tùy chọn | Sau trim: từ 1 đến 80 đơn vị UTF-16 nếu được cung cấp |
-| sort | SortKey | NEWEST, OLDEST hoặc TOTAL_DESC |
-| page | int | Từ 1 đến 100 |
-| pageSize | int | Từ 1 đến 100 |
-| tenantId | UUID | Từ authentication/authorization, không lấy từ body |
+| status | Optional OrderStatus | Valid enum, never accepts HQL fragments |
+| customerName | Optional String | After trim: 1 to 80 UTF-16 units if provided |
+| sort | SortKey | NEWEST, OLDEST, or TOTAL_DESC |
+| page | int | 1 to 100 |
+| pageSize | int | 1 to 100 |
+| tenantId | UUID | From authentication/authorization, never from body |
 
-Ví dụ định nghĩa kiểu dữ liệu sau khi parse/validate:
+Example data definitions after parsing/validation:
 
 ~~~java
 enum SortKey {
@@ -177,9 +177,9 @@ record OrderSearch(
 ) {}
 ~~~
 
-**OrderStatus**, **OrderEntity** và **OrderEntity_** là các lớp của hệ thống giả định. Đoạn code tiếp theo minh họa Jakarta Persistence 3.x và Java 17; cần điều chỉnh entity/metamodel theo ứng dụng thực tế.
+**OrderStatus**, **OrderEntity**, and **OrderEntity_** are classes from a hypothetical system. The following code illustrates Jakarta Persistence 3.x and Java 17; adapt entities/metamodels to your actual application.
 
-### 5.2. Dựng truy vấn với parameter binding rõ ràng
+### 5.2. Building the query with explicit parameter binding
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -236,7 +236,7 @@ public final class OrderSearchRepository {
 
         List<Predicate> predicates = new ArrayList<>();
 
-        // Luôn áp dụng điều kiện tenant do server xác định.
+        // Always apply the server-determined tenant condition.
         predicates.add(
             cb.equal(root.get(OrderEntity_.tenantId), tenantParam)
         );
@@ -248,7 +248,7 @@ public final class OrderSearchRepository {
         }
 
         if (name != null) {
-            // Tìm literal text, không để % hoặc _ thành wildcard tùy ý.
+            // Search literal text; do not let % or _ act as arbitrary wildcards.
             predicates.add(cb.like(
                 cb.lower(root.get(OrderEntity_.customerName)),
                 nameParam,
@@ -308,29 +308,29 @@ public final class OrderSearchRepository {
 }
 ~~~
 
-### 5.3. Đọc đúng các quyết định trong ví dụ
+### 5.3. Reading the design decisions accurately
 
-**ParameterExpression:** Ba tham số được khai báo riêng và bind bằng **setParameter**. Khi filter không được sử dụng thì tham số tương ứng không xuất hiện trong cây truy vấn, nên không cần bind.
+**ParameterExpression:** Three parameters are declared separately and bound via **setParameter**. When an optional filter is unused, its parameter does not appear in the query tree, so it does not need binding.
 
-**Tên thuộc tính:** Tất cả các path như **OrderEntity_.tenantId** và **OrderEntity_.createdAt** đến từ code/metamodel. Client không được tự chọn tên cột.
+**Property names:** Every path such as **OrderEntity_.tenantId** and **OrderEntity_.createdAt** comes from code/metamodel. The client cannot choose column names.
 
-**Sắp xếp:** **SortKey** chỉ có ba giá trị. Câu lệnh **switch** ánh xạ enum sang một **Order** cụ thể. Không có đường truyền một chuỗi **ORDER BY** tùy ý vào ORM.
+**Sorting:** **SortKey** has only three values. The **switch** statement maps the enum to a concrete **Order**. There is no path for passing an arbitrary **ORDER BY** string into the ORM.
 
-**Tenant:** Predicate tenant luôn là điều kiện bắt buộc của danh sách **predicates**. **authenticatedTenantId** phải đến từ một thành phần đã kiểm tra quyền; UUID tự nó không tạo ra quyền truy cập.
+**Tenant:** The tenant predicate is always a mandatory entry in **predicates**. **authenticatedTenantId** must come from a component that verified permissions; a UUID by itself does not grant access.
 
-**LIKE:** **cb.like(..., nameParam, '!')** dùng ký tự escape **!** theo API Criteria. Bước escape dấu **%**, **_** và **!** nhằm giữ từ khóa thành một chuỗi literal trong LIKE. Parameter binding ngăn injection vào SQL; escaping LIKE giải quyết **ngữ nghĩa wildcard**, một vấn đề khác.
+**LIKE:** **cb.like(..., nameParam, '!')** uses escape character **!** per the Criteria API. Escaping **%**, **_**, and **!** keeps the search term as a literal string in LIKE. Parameter binding prevents SQL injection; LIKE escaping addresses **wildcard semantics**, a separate concern.
 
-**Chuẩn hóa:** **strip()**, **toLowerCase(Locale.ROOT)** là quy tắc tìm kiếm của ví dụ. Kết quả so khớp chữ hoa/thường phụ thuộc collation và hàm lower ở database; hệ thống thực phải kiểm tra tính tương thích Unicode và lựa chọn kiểu so sánh phù hợp.
+**Normalization:** **strip()** and **toLowerCase(Locale.ROOT)** are the search rules of this example. Case-insensitive matching behavior depends on database collation and lower functions; production systems must verify Unicode compatibility and select appropriate comparison rules.
 
-**Phân trang:** **page** và **pageSize** giới hạn rõ, phép tính **Math.multiplyExact** giúp phát hiện overflow nếu hợp đồng thay đổi. **setFirstResult** và **setMaxResults** là API truy vấn, không yêu cầu nối LIMIT/OFFSET do client cung cấp vào HQL.
+**Pagination:** **page** and **pageSize** are explicitly bounded, and **Math.multiplyExact** catches overflow if contracts change. **setFirstResult** and **setMaxResults** are query APIs, requiring no client-supplied LIMIT/OFFSET concatenated into HQL.
 
-**Thứ tự ổn định:** **id** được thêm làm tiêu chí phụ để tránh thứ tự không xác định giữa nhiều bản ghi cùng ngày tạo hoặc cùng tổng tiền.
+**Deterministic order:** **id** is added as a secondary tie-breaker to prevent non-deterministic ordering across records sharing the same timestamp or total amount.
 
-**Phạm vi:** Đây là ví dụ repository. Cần thêm tầng nhận HTTP, parse request, authentication/authorization, transaction khi thích hợp, index, timeout và xử lý lỗi thống nhất.
+**Scope:** This is a repository example. An HTTP ingestion layer, request parsing, authentication/authorization, transactions where appropriate, indexes, timeouts, and consistent error handling are still required.
 
-## 6. Tại sao Criteria API không đồng nghĩa với quyền truy cập hợp lệ?
+## 6. Why does the Criteria API not equate to valid access permissions?
 
-Một truy vấn sau có thể hoàn toàn an toàn về cú pháp:
+The following query can be completely safe syntactically:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -340,27 +340,27 @@ Root<OrderEntity> root = cq.from(OrderEntity.class);
 cq.where(cb.equal(root.get(OrderEntity_.id), orderId));
 ~~~
 
-Nhưng nếu **orderId** thuộc tenant khác và không có predicate tenant/owner, query vẫn có thể làm lộ dữ liệu. Đây là lỗi phân quyền, dù không có injection.
+Yet if **orderId** belongs to another tenant and there is no tenant/owner predicate, the query can still leak data. This is an authorization flaw, even without injection.
 
-### 6.1. Authentication, authorization và query scope
+### 6.1. Authentication, authorization, and query scope
 
-| Kiểm soát | Câu hỏi | Cách thực hiện |
+| Control | Question | Implementation |
 | --- | --- | --- |
-| Authentication | Ai đang gọi? | Session, token, credential hợp lệ |
-| Authorization | Được phép làm gì với đối tượng nào? | Role/scope, owner/tenant, trạng thái nghiệp vụ |
-| Query scope | Truy vấn có giới hạn vào dữ liệu được phép? | Predicate bắt buộc, chính sách visibility |
-| SQL injection prevention | Input có thể làm đổi cú pháp truy vấn? | Criteria có cấu trúc, bind parameter, allowlist |
-| Data presentation | Kết quả có được hiển thị an toàn? | Output encoding theo ngữ cảnh |
+| Authentication | Who is calling? | Valid session, token, credentials |
+| Authorization | What are they allowed to do to which object? | Role/scope, owner/tenant, business state |
+| Query scope | Is the query restricted to permitted data? | Mandatory predicates, visibility policy |
+| SQL injection prevention | Can input alter query syntax? | Structured Criteria, bound parameters, allowlists |
+| Data presentation | Are results displayed safely? | Context-aware output encoding |
 
-**TenantId do client gửi** chỉ là dữ liệu; không dùng nó làm bằng chứng quyền. Nếu người dùng được truy cập nhiều tenant, server cần kiểm tra tenant được chọn nằm trong tập tài nguyên đã cấp quyền.
+**A client-supplied TenantId** is just data; never use it as proof of authorization. If a user may access multiple tenants, the server must verify the chosen tenant is within their authorized resource set.
 
-### 6.2. Cẩn trọng với AND/OR
+### 6.2. Be careful with AND/OR
 
-Ví dụ logic sai:
+Flawed logic example:
 
 ~~~java
-// Cảnh báo: OR ở ngoài cùng có thể cho nhánh pending
-// vượt khỏi điều kiện tenant.
+// Warning: an outer OR can let the pending branch
+// escape the tenant constraint.
 Predicate bad = cb.or(
     cb.and(
         cb.equal(root.get(OrderEntity_.tenantId), tenantParam),
@@ -370,7 +370,7 @@ Predicate bad = cb.or(
 );
 ~~~
 
-Khi muốn **cả PAID và PENDING đều thuộc đúng tenant**:
+When you want **both PAID and PENDING within the right tenant**:
 
 ~~~java
 Predicate allowedStatuses = cb.or(
@@ -384,11 +384,11 @@ Predicate authorized = cb.and(
 );
 ~~~
 
-Criteria API giúp cấu trúc ngoặc điều kiện rõ ràng, nhưng developer vẫn có thể dựng **sai cây biểu thức**. Kiểm thử quyền trên các tổ hợp OR/AND là bắt buộc.
+The Criteria API makes grouping parentheses explicit, yet a developer can still assemble the **wrong expression tree**. Testing authorization across OR/AND combinations is mandatory.
 
-## 7. Filter và sort động: allowlist cấu trúc thay vì tên attribute tự do
+## 7. Dynamic filtering and sorting: structural allowlists instead of arbitrary attribute names
 
-Một API có thể nhận JSON:
+An API might receive JSON:
 
 ~~~json
 {
@@ -400,17 +400,17 @@ Một API có thể nhận JSON:
 }
 ~~~
 
-Nếu ứng dụng cho client gửi mọi tên attribute rồi dùng **root.get(fieldName)**, Criteria API có thể tìm thuộc tính tương ứng trong entity. Điều này thường không trực tiếp tạo SQL string injection, vì provider vẫn biết đây là path thuộc mô hình ORM; nhưng client có thể:
+If an application lets the client pass any attribute name and calls **root.get(fieldName)**, the Criteria API resolves the corresponding entity property. That generally does not directly cause SQL string injection, because the provider still knows it is an ORM model path; however, the client can:
 
-- Thử lọc/sort theo thuộc tính nội bộ không được công bố.
-- Làm lộ thông tin qua thứ tự kết quả hoặc lỗi thuộc tính.
-- Chọn biểu thức nặng hoặc liên quan JOIN không được dự tính.
-- Gây lỗi runtime khi tên field sai hoặc không tương thích kiểu.
-- Tạo các nhánh truy vấn vượt phạm vi nghiệp vụ nếu bộ dựng filter quá linh hoạt.
+- Probe or filter/sort by internal, unexposed attributes.
+- Infer sensitive values via result ordering or property errors.
+- Trigger expensive expressions or unintended JOINs.
+- Cause runtime failures when field names are invalid or type-incompatible.
+- Construct query branches beyond business scope if the filter builder is overly flexible.
 
-Vì vậy, **string name được ORM xử lý không có nghĩa nó được phép về nghiệp vụ**.
+Thus, **a string name resolved by the ORM does not mean it is business-authorized**.
 
-### 7.1. Dùng enum + ánh xạ theo kiểu
+### 7.1. Using enums + typed mappings
 
 ~~~java
 enum FilterField {
@@ -424,8 +424,8 @@ enum CompareOp {
     LT
 }
 
-// Ví dụ dựng Predicate sau khi một schema đã kiểm tra
-// tổ hợp field/operator và kiểu của value.
+// Example Predicate construction after a schema has verified
+// the field/operator pair and the value type.
 Predicate amountAtLeast(
     CriteriaBuilder cb,
     Root<OrderEntity> root,
@@ -438,26 +438,26 @@ Predicate amountAtLeast(
 }
 ~~~
 
-Phần dữ liệu động vẫn nằm ở **valueParam**. Nếu cần nhiều operator, dùng switch theo enum để chọn **greaterThanOrEqualTo**, **lessThan** hoặc API tương ứng. Không đưa chuỗi toán tử SQL như **">="** từ JSON vào một raw expression.
+The dynamic data remains inside **valueParam**. When multiple operators are needed, switch on the enum to pick **greaterThanOrEqualTo**, **lessThan**, or the matching API. Never pass SQL operator strings like **">="** from JSON into a raw expression.
 
-### 7.2. Schema phải kiểm tra cả tổ hợp hợp lệ
+### 7.2. The schema must validate valid combinations too
 
-| Field | Toán tử cho phép | Kiểu giá trị | Giới hạn |
+| Field | Permitted operators | Value type | Bounds |
 | --- | --- | --- | --- |
-| TOTAL_CENTS | GTE, LTE | Long | 0 đến ngưỡng nghiệp vụ |
-| CREATED_AT | GTE, LT | Instant | Format thời gian rõ, khoảng ngày giới hạn |
-| STATUS | EQ, IN | OrderStatus hoặc mảng enum | Số phần tử tối đa |
-| CUSTOMER_NAME | CONTAINS_LITERAL | String | Độ dài và wildcard policy |
+| TOTAL_CENTS | GTE, LTE | Long | 0 to business ceiling |
+| CREATED_AT | GTE, LT | Instant | Explicit timestamp format, bounded date range |
+| STATUS | EQ, IN | OrderStatus or enum array | Maximum element count |
+| CUSTOMER_NAME | CONTAINS_LITERAL | String | Length and wildcard policy |
 
-Nếu cần một ngôn ngữ lọc nâng cao, hãy tạo **AST/cây biểu thức có kiểu**, giới hạn số node, độ sâu, tổng phần tử và nhóm AND/OR. Criteria API là bộ máy biên dịch cây đã được kiểm tra, không phải lý do để chấp nhận một ngôn ngữ filter tự do.
+If an advanced filtering language is required, design a **typed AST/expression tree**, bounding node count, nesting depth, total elements, and AND/OR groups. The Criteria API is an engine for compiling a validated tree, not a reason to accept an arbitrary filter language.
 
-### 7.3. Tên field từ database cũng không tự đáng tin
+### 7.3. Field names from the database are not automatically trusted either
 
-Một **saved filter** được lưu bằng prepared statement có thể chứa **sortField** do user nhập. Khi worker đọc lại, phải validate theo schema/allowlist hiện hành trước khi truy cập entity metamodel. Dữ liệu lưu trước vẫn có thể gây **second-order injection** nếu được ghép vào HQL/raw SQL ở giai đoạn sau.
+A **saved filter** stored with a prepared statement may contain a user-entered **sortField**. When a worker reads it back, it must revalidate against the current schema/allowlist before accessing the entity metamodel. Previously stored data can still cause **second-order injection** if concatenated into HQL/raw SQL later.
 
-## 8. ParameterExpression, literal và API đặc thù ORM
+## 8. ParameterExpression, literals, and ORM-specific APIs
 
-### 8.1. Bind giá trị khi có thể
+### 8.1. Bind values whenever possible
 
 ~~~java
 ParameterExpression<String> customerParam =
@@ -472,19 +472,19 @@ TypedQuery<OrderEntity> query = em.createQuery(cq);
 query.setParameter(customerParam, customerName);
 ~~~
 
-Lợi ích của cách viết này là **ranh giới giữa biểu thức do code tạo và giá trị do người dùng gửi** được thể hiện rõ ở cả thời điểm code review và kiểm thử.
+The benefit of this style is that **the boundary between code-built expressions and user-sent values** is explicit during both code review and testing.
 
-Một số biểu thức Criteria API cũng chấp nhận một **Object value** trực tiếp, và provider thường xử lý giá trị đó hợp lệ. Tuy nhiên, cách provider render literal/parameter có thể khác theo phiên bản/dialect; với input không tin cậy, bind tường minh là quy tắc dễ kiểm chứng hơn.
+Some Criteria API expressions also accept a direct **Object value**, and providers usually handle that value validly. Still, how a provider renders literals/parameters can differ by version/dialect; for untrusted inputs, explicit binding is the easier rule to verify.
 
-### 8.2. Không chuyển untrusted input thành chức năng cấu trúc
+### 8.2. Do not turn untrusted input into structural capabilities
 
-Ví dụ cần kiểm soát:
+Examples requiring control:
 
 ~~~java
-// Tên attribute được truyền từ client, có thể truy cập ngoài phạm vi API.
+// Attribute name passed from client, risking out-of-scope API access.
 Path<?> selected = root.get(requestedField);
 
-// Tên SQL function nhận từ client cũng là lựa chọn cấu trúc.
+// SQL function name received from client is also a structural choice.
 Expression<String> dynamic = cb.function(
     requestedFunction,
     String.class,
@@ -492,21 +492,21 @@ Expression<String> dynamic = cb.function(
 );
 ~~~
 
-Không mặc định các lời gọi trên sẽ dẫn tới SQL injection trực tiếp; provider có thể xác thực hoặc escape. Nhưng chúng cho client điều khiển **cấu trúc/tính năng** ngoài hợp đồng. Chỉ cho các field và function được **ánh xạ từ enum server-side**.
+Do not assume these calls automatically lead to direct SQL injection; providers may validate or escape them. Yet they let the client control **out-of-contract structure/capabilities**. Allow only fields and functions **mapped from server-side enums**.
 
-### 8.3. Các escape hatch của Hibernate
+### 8.3. Hibernate escape hatches
 
-Hibernate và những ORM khác có thể cung cấp:
+Hibernate and other ORMs may expose:
 
-- Native SQL query;
-- JPQL/HQL string query;
-- Function template hoặc custom SQL function;
-- Raw SQL fragments, SQL restrictions hay các extension phụ thuộc phiên bản;
-- Những cơ chế custom sorting hoặc dynamic projections.
+- Native SQL queries;
+- JPQL/HQL string queries;
+- Function templates or custom SQL functions;
+- Raw SQL fragments, SQL restrictions, or version-dependent extensions;
+- Custom sorting or dynamic projection mechanisms.
 
-Khi dùng các API đó, developer phải review SQL/HQL text, dữ liệu được bind, identifier động và quyền. Một lớp repository có sử dụng Criteria ở phần lớn code **không tự bảo vệ một phương thức khác đang ghép raw SQL**.
+When using these APIs, developers must review the SQL/HQL text, bound data, dynamic identifiers, and permissions. A repository class using Criteria in most methods **does not protect another method that concatenates raw SQL**.
 
-Ví dụ truy vấn native có thể được tham số hóa:
+Example of a native query that can be parameterized:
 
 ~~~java
 List<?> rows = em.createNativeQuery(
@@ -517,13 +517,13 @@ List<?> rows = em.createNativeQuery(
     .getResultList();
 ~~~
 
-SQL text ở đây là hằng số do ứng dụng định nghĩa; giá trị được bind. Tuy nhiên, kiểu trả về, tên cột, ánh xạ kết quả và quyền vẫn cần được kiểm tra theo trường hợp sử dụng.
+The SQL text here is an application-defined constant; values are bound. Still, return types, column names, result mappings, and permissions must be verified for the use case.
 
-## 9. JOIN, projection, aggregate và phân trang
+## 9. JOINs, projections, aggregates, and pagination
 
-Criteria API hỗ trợ xây dựng JOIN và truy vấn có tổng hợp. Tính linh hoạt này cũng tạo ra các điểm ứng dụng phải kiểm soát phạm vi.
+The Criteria API supports building JOINs and aggregate queries. This flexibility also creates points where the application must constrain scope.
 
-### 9.1. JOIN chỉ quan hệ cho phép
+### 9.1. JOIN only permitted associations
 
 ~~~java
 Join<OrderEntity, CustomerEntity> customer =
@@ -535,31 +535,31 @@ Predicate byRegion = cb.equal(
 );
 ~~~
 
-Ví dụ sử dụng relationship được khai báo trong entity và key region từ parameter. Không để client gửi một chuỗi path nhiều cấp rồi tự động nối liên tiếp mọi association trong metamodel.
+This example uses an association declared on the entity and a region key from a parameter. Never let the client send a multi-level path string and blindly chain traversals across every association in the metamodel.
 
-Các quan hệ JOIN có thể làm thay đổi phạm vi dữ liệu và số hàng kết quả. Cần kiểm tra quyền xem thuộc tính của entity liên quan, tránh lộ dữ liệu cross-tenant, và giới hạn số JOIN hoặc chiều sâu truy vấn nếu chức năng linh hoạt.
+JOINs can alter data scope and result row counts. Verify read permissions on the joined entity's properties, prevent cross-tenant leaks, and bound JOIN count or query depth if the feature is flexible.
 
-### 9.2. Select chỉ trường được phép
+### 9.2. Select only permitted fields
 
-Projection có thể giảm dữ liệu đọc khỏi database, nhưng nếu API nhận danh sách cột tùy ý rồi truyền vào **multiselect()**, người dùng có thể yêu cầu trường nhạy cảm. Nên định nghĩa các view/DTO cụ thể theo role hoặc use case, với mapping được code kiểm soát.
+Projections can reduce the data read from the database, but if an API takes an arbitrary column list and passes it into **multiselect()**, users can request sensitive fields. Define concrete views/DTOs per role or use case, with code-controlled mappings.
 
-### 9.3. COUNT và phân trang
+### 9.3. COUNT and pagination
 
-Một trang tìm kiếm thường cần query lấy danh sách cùng một query COUNT. Không tái sử dụng bừa **Root/Predicate** gắn với CriteriaQuery khác: các node Criteria có quan hệ với query/root mà chúng được xây dựng. Nên có builder được thiết kế rõ cho từng query và áp dụng cùng phạm vi authorization.
+A search page often needs a list query plus a COUNT query. Never casually reuse a **Root/Predicate** tied to another `CriteriaQuery`: Criteria nodes belong to the query/root they were built for. Use builders designed cleanly for each query and enforce the same authorization scope on both.
 
-Với dữ liệu lớn, **OFFSET** sâu có thể nặng; dùng keyset/cursor pagination nếu phù hợp. Cursor từ client cũng cần kiểm tra kiểu, quyền, ngữ cảnh lọc và tính toàn vẹn nếu dùng dữ liệu đóng gói do server cấp.
+For large datasets, deep **OFFSET** values can be expensive; use keyset/cursor pagination when suitable. Client-supplied cursors also need type checks, authorization, filter-context binding, and integrity protection if carrying server-issued state.
 
-### 9.4. Fetch join và pagination
+### 9.4. Fetch joins and pagination
 
-Dùng **fetch join** trên quan hệ collection kèm phân trang có thể tạo kết quả không mong đợi hoặc khiến ORM xử lý phân trang trong bộ nhớ, tùy provider và phiên bản. Vấn đề này có thể tăng chi phí rất lớn dù không phải injection.
+Using **fetch join** on a collection association alongside pagination can produce unexpected results or force the ORM to paginate in memory, depending on provider and version. This can drastically increase cost even without injection.
 
-Cần kiểm thử SQL và số hàng thực, tránh cho client điều khiển fetch graph tùy ý, và dùng chiến lược truy vấn thích hợp (ví dụ phân trang ID trước rồi fetch các bản ghi cần thiết) khi lấy nhiều collection.
+Test the actual SQL and row counts, avoid letting clients dictate arbitrary fetch graphs, and use an appropriate query strategy (such as paginating IDs first, then fetching needed records) when loading multiple collections.
 
-## 10. CriteriaUpdate và CriteriaDelete: nguy cơ side effect
+## 10. CriteriaUpdate and CriteriaDelete: side-effect risks
 
-Criteria API không chỉ có SELECT. **CriteriaUpdate** và **CriteriaDelete** cho phép tạo lệnh UPDATE/DELETE hàng loạt; khi thiếu điều kiện quyền, hậu quả có thể nghiêm trọng.
+The Criteria API is not limited to SELECT. **CriteriaUpdate** and **CriteriaDelete** construct bulk UPDATE/DELETE statements; without proper authorization conditions, the impact can be severe.
 
-Ví dụ minh họa một update có điều kiện:
+Example illustrating a conditional update:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -587,187 +587,187 @@ int changed = em.createQuery(update)
     .executeUpdate();
 ~~~
 
-**Điều kiện cần kiểm tra:**
+**Conditions to verify:**
 
-- **authenticatedTenantId** từ identity đã xác thực, còn **validatedOrderId** là giá trị được bind.
-- Có điều kiện trạng thái **PENDING** để không chuyển tùy ý một đơn hàng đã kết thúc.
-- Số dòng **changed** phải được đối chiếu với nghiệp vụ; với thao tác trên một đơn, thường mong đợi 0 hoặc 1.
-- Thao tác phải nằm trong transaction phù hợp và phải xử lý cập nhật đồng thời.
+- **authenticatedTenantId** comes from the verified identity, and **validatedOrderId** is bound.
+- There is a **PENDING** status condition so an already finalized order cannot be arbitrarily transitioned.
+- The **changed** row count must be checked against business expectations; for a single-order action, 0 or 1 is expected.
+- The operation must execute within an appropriate transaction and handle concurrent updates.
 
-**Cảnh báo về bulk operations:** Theo semantics của JPA, bulk update/delete có thể bỏ qua đồng bộ trạng thái với persistence context và không tự thực hiện mọi lifecycle callback, entity-level auditing hay optimistic locking như cập nhật entity managed thông thường. Khi cần kiểm tra phiên bản, audit, event hoặc quy tắc phức tạp trên từng entity, cân nhắc load entity thuộc quyền, xác minh business invariant rồi cập nhật bằng cơ chế phù hợp.
+**Warning about bulk operations:** Per JPA semantics, bulk updates/deletes may bypass persistence context synchronization and do not automatically trigger all lifecycle callbacks, entity-level auditing, or optimistic locking like standard managed-entity updates. When version checks, auditing, events, or complex per-entity invariants are needed, consider loading authorized entities, verifying business invariants, and updating via the appropriate mechanism.
 
-Một **CriteriaDelete** thiếu WHERE có thể xóa toàn bộ các hàng mà tài khoản DB được phép xóa. Cây Criteria hợp lệ về cú pháp không có nghĩa câu lệnh có giới hạn hợp lý.
+A **CriteriaDelete** missing a WHERE clause can delete every row the DB account is permitted to delete. A syntactically valid Criteria tree does not mean the statement is reasonably scoped.
 
-## 11. Giới hạn tài nguyên và dữ liệu đầu vào
+## 11. Resource and input limits
 
-Một truy vấn có tham số vẫn có thể gây áp lực database khi input cho phép lọc phức tạp hoặc phạm vi quá rộng.
+A parameterized query can still strain the database when inputs allow complex filters or overly broad ranges.
 
-| Input/chức năng | Rủi ro | Kiểm soát |
+| Input/feature | Risk | Control |
 | --- | --- | --- |
-| pageSize | Trả quá nhiều row | Max pageSize, setMaxResults |
-| page/offset | Query offset sâu | Giới hạn page, dùng cursor khi phù hợp |
-| Danh sách ID | Mệnh đề IN rất lớn | Giới hạn số ID và tổng byte, chia batch nếu cần |
-| Search pattern | LIKE chứa wildcard quá rộng | Escape literal hoặc định nghĩa grammar và quota |
-| Bộ lọc AND/OR | AST nhiều nhánh hoặc sâu | Max node/depth, chỉ cho cấu trúc hợp lệ |
-| JOIN/fetch | Nhân số row hoặc N+1 | Mẫu JOIN cố định, kiểm thử query plan |
-| Date range | Quét quá nhiều lịch sử | Giới hạn khoảng ngày, index |
-| CriteriaUpdate/Delete | Thay đổi quá nhiều row | Điều kiện quyền, transaction, xác nhận số hàng |
-| Query timeout | Giữ tài nguyên quá lâu | Timeout phía ORM/DB, index, pool và quota |
+| pageSize | Returning too many rows | Max pageSize, `setMaxResults` |
+| page/offset | Deep offset scans | Bound page, use cursors where suitable |
+| ID list | Huge IN clause | Bound ID count and total bytes, batch if needed |
+| Search pattern | Overly broad wildcard LIKE | Escape literals or enforce grammar and quotas |
+| AND/OR filters | Deep or wide AST | Max nodes/depth, allow only valid structures |
+| JOIN/fetch | Row multiplication or N+1 | Fixed JOIN patterns, test query plans |
+| Date range | Scanning too much history | Bound date span, indexes |
+| CriteriaUpdate/Delete | Modifying too many rows | Authorization predicates, transactions, row-count checks |
+| Query timeout | Holding resources too long | ORM/DB timeouts, indexes, pool limits, quotas |
 
-**Input validation** và **resource limits** không thay thế **parameterization**. Một giá trị ngắn vẫn có thể phá cú pháp nếu bị nối trực tiếp vào HQL; ngược lại, một truy vấn dùng bind đúng vẫn có thể làm cạn tài nguyên nếu client được tạo cây điều kiện vô hạn.
+**Input validation** and **resource limits** do not replace **parameterization**. A short string can still break syntax if concatenated directly into HQL; conversely, a properly bound query can still exhaust resources if the client can build an unbounded condition tree.
 
-## 12. Criteria API và những injection context khác
+## 12. Criteria API and other injection contexts
 
-Criteria API giải quyết **cách xây dựng truy vấn ORM**, không phải một bộ lọc dùng chung cho mọi kiểu injection:
+The Criteria API addresses **ORM query construction**, not a universal filter for all injection classes:
 
-| Đích | Nguy cơ | Phòng vệ phù hợp |
+| Target | Threat | Appropriate defense |
 | --- | --- | --- |
-| JPQL/HQL | Nối input thành query text | Typed query + named parameters hoặc Criteria + binding |
-| SQL native | Nối input thành SQL text | Prepared statement/binding và allowlist identifier |
-| NoSQL | Client truyền object chứa query operator | Schema có kiểu, tạo filter từ cấu trúc server sở hữu |
-| OS command | Filename/option bị nối vào shell | API không qua shell, argument array, allowlist thao tác |
-| LDAP/XPath | Input thành filter/expression text | API tham số/AST nếu có, escaping theo grammar và allowlist field |
-| Template | Nội dung client thành template code | Template do server sở hữu, dữ liệu bind, sandbox khi thật sự cần |
-| HTML/XSS | Chuỗi DB được render như markup | Output encoding theo ngữ cảnh, sanitizer HTML nếu cần rich text |
-| Prompt injection | Tài liệu/record thành chỉ thị agent | Tách dữ liệu khỏi chỉ thị, giới hạn tool và authorization server-side |
+| JPQL/HQL | Concatenating input into query text | Typed queries + named parameters or Criteria + binding |
+| Native SQL | Concatenating input into SQL text | Prepared statements/binding and identifier allowlists |
+| NoSQL | Client passes objects with query operators | Typed schemas, build filters from server-owned structure |
+| OS command | Filenames/options concatenated into shell | Shell-free APIs, argument arrays, operation allowlists |
+| LDAP/XPath | Input becomes filter/expression text | Parameterized/AST APIs if available, grammar escaping, field allowlists |
+| Template | Client content becomes template code | Server-owned templates, bound data, sandboxing when truly needed |
+| HTML/XSS | DB strings rendered as markup | Context-aware output encoding, HTML sanitizer if rich text is allowed |
+| Prompt injection | Documents/records become agent directives | Separate data from instructions, tool limits, server-side authorization |
 
-Dữ liệu lấy từ **CriteriaQuery** có thể chứa văn bản HTML, template syntax hoặc câu lệnh giả mạo dành cho LLM. Việc truy vấn an toàn **không biến nội dung kết quả thành trusted instructions**.
+Data retrieved from a **CriteriaQuery** can contain HTML markup, template syntax, or spoofed directives targeting an LLM. Querying safely **does not turn result contents into trusted instructions**.
 
-## 13. Kiểm thử Criteria API có ý nghĩa
+## 13. Meaningful testing for the Criteria API
 
-### 13.1. Ma trận ca kiểm thử
+### 13.1. Test case matrix
 
-| Nhóm | Trường hợp kiểm thử | Kết quả mong đợi |
+| Category | Test case | Expected result |
 | --- | --- | --- |
-| Chuỗi chứa dấu nháy | Tên **O'Reilly** | Vẫn là giá trị, không phá HQL/SQL |
-| Unicode | Emoji, dấu kết hợp, tiếng Việt | Lưu và tìm theo chính sách normalization/collation |
-| LIKE wildcard | Input có **%**, **_**, **!** | Tìm như literal nếu API không hỗ trợ wildcard |
-| Sort sai enum | **sort=internalRiskScore** | Từ chối trước khi dựng Criteria |
-| Attribute lạ | Input chọn **passwordHash** hoặc tên sai | Không cho phép truy cập field ngoài hợp đồng |
-| Operator sai | CreatedAt với phép toán không được hỗ trợ | Schema từ chối |
-| Object thay scalar | Tên khách hàng là JSON object | Schema từ chối, không truyền vào Path expression |
-| Page sai | 0, âm, rất lớn hoặc null sai quy tắc | Từ chối/đặt mặc định theo hợp đồng |
-| IN quá dài | Hàng nghìn ID | Bị chặn theo quota trước query |
-| Nhóm OR | Status PAID hoặc PENDING | Tenant predicate áp dụng cho cả hai nhánh |
-| Cross-tenant | ID hợp lệ thuộc tenant khác | Không trả/không cập nhật dữ liệu tenant khác |
-| Projection | Client yêu cầu trường nội bộ | Không tạo SELECT trên field ngoài quyền |
-| Bulk UPDATE/DELETE | Chọn record ngoài tenant hoặc sai trạng thái | 0 dòng bị thay đổi; không có side effect trái phép |
-| Saved filter | Tên trường/raw HQL được lưu trước | Revalidate, không chuyển thành HQL/SQL text |
-| Fetch join phân trang | Query có quan hệ collection | Kiểm soát số hàng, chi phí và tính ổn định |
+| String with apostrophe | Name **O'Reilly** | Remains a value, does not break HQL/SQL |
+| Unicode | Emoji, combining marks, Vietnamese | Stored and searched per normalization/collation policy |
+| LIKE wildcard | Input with **%**, **_**, **!** | Treated as literal if API does not support wildcards |
+| Invalid enum sort | **sort=internalRiskScore** | Rejected before building Criteria |
+| Unknown attribute | Input picks **passwordHash** or bogus name | Disallows access to out-of-contract fields |
+| Invalid operator | CreatedAt with unsupported operator | Rejected by schema |
+| Object instead of scalar | Customer name is a JSON object | Rejected by schema, never passed to Path expression |
+| Invalid page | 0, negative, huge, or invalid null | Rejected/defaulted per contract |
+| Oversized IN | Thousands of IDs | Blocked by quota before querying |
+| OR group | Status PAID or PENDING | Tenant predicate applies to both branches |
+| Cross-tenant | Valid ID belonging to another tenant | Does not return/update other tenant's data |
+| Projection | Client requests internal fields | Never generates SELECT on unauthorized fields |
+| Bulk UPDATE/DELETE | Targets out-of-tenant or wrong-state record | 0 rows changed; no unauthorized side effects |
+| Saved filter | Previously saved field name/raw HQL | Revalidated, never turned into HQL/SQL text |
+| Fetch join pagination | Query with collection association | Controlled row count, cost, and stability |
 
-### 13.2. Integration test cho tenant restriction
+### 13.2. Integration testing tenant restrictions
 
-Với hai tenant **A** và **B** trong database kiểm thử:
+With two tenants **A** and **B** in the test database:
 
-1. Tạo một đơn thuộc A và một đơn thuộc B, có cùng trạng thái và các field khác nhau.
-2. Gọi hàm search với identity tenant A và filter có nhiều nhánh.
-3. Xác nhận mọi record trả về thuộc A, kể cả khi có OR, sort, LIKE và pagination.
-4. Thử cập nhật ID của đơn thuộc B bằng identity A; xác nhận 0 row thay đổi.
-5. Kiểm tra bản ghi B không bị sửa và lỗi không lộ dữ liệu của tenant B.
+1. Create an order belonging to A and an order belonging to B, with the same status and distinct fields.
+2. Call the search method with tenant A's identity and a multi-branch filter.
+3. Verify every returned record belongs to A, even with OR, sorting, LIKE, and pagination.
+4. Attempt to update B's order ID using A's identity; verify 0 rows change.
+5. Verify record B is untouched and errors do not leak tenant B data.
 
-Đây là kiểm thử **authorization và side effect**, cần thiết ngay cả khi mọi giá trị đã được bind.
+This tests **authorization and side effects**, which remain essential even when every value is bound.
 
-### 13.3. Kiểm tra query compilation và bindings
+### 13.3. Inspecting query compilation and bindings
 
-Có thể bật SQL logging của Hibernate trong môi trường thử nghiệm hoặc dùng công cụ quan sát query để kiểm tra truy vấn sinh ra. Tuy nhiên:
+You can enable Hibernate SQL logging in a test environment or use query observability tools to inspect generated queries. However:
 
-- Không nên kiểm tra bảo mật chỉ bằng snapshot một câu SQL, vì SQL rendering có thể đổi theo Hibernate version/dialect.
-- Cần xác nhận giá trị input được xử lý như binding, không trở thành SQL fragment do client điều khiển.
-- Không bật log giá trị parameter có chứa PII/secret trong production nếu chính sách không cho phép.
-- Kiểm tra truy vấn thực với database: kết quả, quyền, số row và timeout quan trọng hơn một chuỗi log có vẻ an toàn.
+- Do not verify security solely by snapshotting a SQL string, as SQL rendering can change across Hibernate versions/dialects.
+- Verify that input values are handled as bindings rather than client-controlled SQL fragments.
+- Do not enable parameter-value logging containing PII/secrets in production if policy forbids it.
+- Test real queries against the database: results, authorization, row counts, and timeouts matter more than an apparently safe log line.
 
-Unit test cũng có thể kiểm tra rằng **enum sort** không có giá trị tự do, rằng builder từ chối field lạ và rằng tenant predicate không bị bỏ khi điều kiện tùy chọn vắng mặt.
+Unit tests can also verify that the **sort enum** allows no arbitrary values, the builder rejects unknown fields, and the tenant predicate is never dropped when optional conditions are absent.
 
-### 13.4. Property-based và fuzz
+### 13.4. Property-based and fuzz testing
 
-Đối với bộ lọc động, sinh input có kiểu khác nhau, danh sách rất lớn, chuỗi đặc biệt, thời gian vượt ngưỡng, nested OR/AND và tên field lạ. Những bất biến cần giữ:
+For dynamic filters, generate inputs with varying types, huge lists, special strings, out-of-bounds timestamps, nested OR/AND trees, and unfamiliar field names. Invariants to hold:
 
-- Mọi path/attribute/operator xuất hiện trong Criteria tree đều đến từ allowlist của server.
-- Input động đi vào giá trị được bind, không vào HQL/SQL text tự nối.
-- Tenant/owner restriction áp dụng cho toàn bộ cây predicate.
-- Không sinh cây truy vấn vượt số node/depth/chi phí được công bố.
-- Khi input sai hoặc thiếu quyền, không có update/delete ngoài phạm vi.
+- Every path/attribute/operator in the Criteria tree comes from a server allowlist.
+- Dynamic inputs enter bound values, never concatenated HQL/SQL text.
+- Tenant/owner restrictions apply to the entire predicate tree.
+- Generated query trees never exceed published node/depth/cost limits.
+- On invalid input or missing authorization, no out-of-scope updates/deletes occur.
 
-## 14. Lỗi thường gặp và cách nhận diện khi review
+## 14. Common mistakes and how to spot them in review
 
-### “Đã dùng ORM thì không thể SQL injection”
+### "Using an ORM makes SQL injection impossible"
 
-Sai. Một ORM vẫn có query string, native SQL, raw fragments và provider extensions. Nếu ứng dụng tự nối input vào cú pháp, rủi ro vẫn tồn tại. Cần review **mỗi đường đến sink**.
+False. An ORM still has query strings, native SQL, raw fragments, and provider extensions. If the application concatenates input into syntax, the risk remains. Review **every path to a sink**.
 
-### “root.get(requestedField) đã quote tên cột nên không cần allowlist”
+### "`root.get(requestedField)` quotes column names, so no allowlist is needed"
 
-Sai về quyền và cấu trúc nghiệp vụ. Có thể không dẫn tới SQL grammar injection trực tiếp, nhưng client có thể chọn field nhạy cảm, kích hoạt query nặng hoặc làm lộ thông tin qua ordering/filtering. Chỉ cho phép các field đã định nghĩa cho use case.
+Wrong regarding authorization and business structure. It may not cause direct SQL grammar injection, yet clients can pick sensitive fields, trigger heavy queries, or leak information via ordering/filtering. Permit only fields defined for the use case.
 
-### “Chỉ cần giới hạn độ dài từ khóa”
+### "Just limiting search term length is enough"
 
-Giới hạn độ dài tốt cho schema và tài nguyên nhưng không thay thế bind parameter. Tên chứa dấu nháy vẫn có thể hợp lệ và phải được xử lý như dữ liệu.
+Length limits help schemas and resources, but do not replace parameter binding. Names with apostrophes can still be valid and must be handled as data.
 
-### “Predicate tenant ở một nhánh AND là đủ”
+### "Having the tenant predicate in an AND branch is enough"
 
-Nếu thêm OR sai vị trí, một nhánh có thể thoát giới hạn tenant. Phải kiểm tra **cấu trúc logic toàn bộ Predicate tree** và test cross-tenant.
+If an OR is added in the wrong spot, a branch can escape the tenant constraint. Inspect the **logical structure of the full Predicate tree** and test cross-tenant cases.
 
-### “Query trả về đúng dữ liệu trong happy path là đã an toàn”
+### "The query returns right data on the happy path, so it's safe"
 
-Happy path không chứng minh quyền khi input bị thay đổi, không phát hiện raw HQL path hoặc chi phí của nested filter. Cần test boundary, error path, cross-tenant, raw query và bulk side effect.
+Happy paths do not prove authorization under mutated input, nor catch raw HQL paths or nested-filter cost. Test boundaries, error paths, cross-tenant access, raw queries, and bulk side effects.
 
-### “Một query được parameterize thì không thể rò rỉ dữ liệu”
+### "A parameterized query cannot leak data"
 
-Parameterization giải quyết ranh giới cú pháp. Nó không xác thực user, không tự thêm điều kiện owner và không giới hạn trường được phép SELECT. Đây là các lớp kiểm soát độc lập.
+Parameterization solves the syntax boundary. It does not authenticate users, add owner constraints, or limit selectable columns. These are independent controls.
 
-### “Saved filter từ database là trusted”
+### "A saved filter from the database is trusted"
 
-Một field đã được lưu trước có thể do user/partner kiểm soát. Khi dùng lại, vẫn phải validate cấu trúc và quyền, tránh second-order injection khi một job dựng HQL/raw SQL từ record cũ.
+A previously saved field may be controlled by a user or partner. On reuse, revalidate structure and permissions, preventing second-order injection if a job builds HQL/raw SQL from old records.
 
-## 15. Checklist dành cho pull request
+## 15. Pull request checklist
 
-- [ ] Dữ liệu đầu vào qua schema có kiểu, enum, range, độ dài và giới hạn số phần tử.
-- [ ] Giá trị truy vấn được truyền qua ParameterExpression/setParameter hoặc cơ chế bind tương đương.
-- [ ] Không nối user input vào JPQL/HQL/native SQL/raw fragment.
-- [ ] Criteria root/path/function/order/join chỉ dùng lựa chọn cấu trúc do code sở hữu hoặc allowlist.
-- [ ] Static metamodel được dùng khi phù hợp để hạn chế lỗi tên thuộc tính.
-- [ ] Tenant/owner predicate xuất phát từ ngữ cảnh xác thực và áp dụng cho mọi nhánh.
-- [ ] Các biểu thức AND/OR, NULL, IN và LIKE có ngữ nghĩa đúng với hợp đồng.
-- [ ] Pagination, số JOIN, số filter, thời gian và chi phí truy vấn được giới hạn.
-- [ ] CriteriaUpdate/Delete có điều kiện quyền/trạng thái, transaction và kiểm tra số dòng bị thay đổi.
-- [ ] Tất cả đường dùng raw HQL/SQL hoặc provider-specific function được review riêng.
-- [ ] Dữ liệu từ database/queue/saved report được kiểm tra lại trước khi dựng truy vấn.
-- [ ] Test tích hợp chứng minh dữ liệu đặc biệt vẫn hợp lệ, không lộ cross-tenant và không có side effect trái phép.
-- [ ] Không dùng log SQL/binding để phơi lộ dữ liệu nhạy cảm.
+- [ ] Inputs pass through a typed schema enforcing enums, ranges, lengths, and element limits.
+- [ ] Query values pass through `ParameterExpression`/`setParameter` or an equivalent binding mechanism.
+- [ ] No user input is concatenated into JPQL/HQL/native SQL/raw fragments.
+- [ ] Criteria roots, paths, functions, orders, and joins use only code-owned or allowlisted structural choices.
+- [ ] Static metamodel is used where appropriate to reduce property-name errors.
+- [ ] Tenant/owner predicates come from the authentication context and apply to every branch.
+- [ ] `AND/OR`, `NULL`, `IN`, and `LIKE` expressions match contract semantics.
+- [ ] Pagination, JOIN counts, filter counts, timeouts, and query costs are bounded.
+- [ ] `CriteriaUpdate`/`CriteriaDelete` include authorization/state conditions, transactions, and affected-row checks.
+- [ ] All paths using raw HQL/SQL or provider-specific functions are reviewed individually.
+- [ ] Data from databases, queues, or saved reports is revalidated before constructing queries.
+- [ ] Integration tests prove special-character inputs stay valid, no cross-tenant leaks occur, and no unauthorized side effects happen.
+- [ ] SQL/binding logs do not expose sensitive data.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-assessment questions
 
-**Câu 1.** Criteria API có loại bỏ hoàn toàn nguy cơ HQL/SQL injection không?
+**Question 1.** Does the Criteria API completely eliminate the risk of HQL/SQL injection?
 
-**Gợi ý trả lời:** Không. Criteria API giúp biểu diễn cấu trúc và dùng binding; nhưng raw query, dynamic attribute/function, custom SQL fragment và các đường ORM khác vẫn phải được kiểm soát. Quan trọng là không để input thành query syntax.
+**Suggested answer:** No. The Criteria API helps express structure and use bindings; however, raw queries, dynamic attributes/functions, custom SQL fragments, and other ORM paths must still be controlled. What matters is keeping input out of query syntax.
 
-**Câu 2.** Vì sao nên dùng **ParameterExpression** và **setParameter** khi giá trị đến từ request?
+**Question 2.** Why should you use **ParameterExpression** and **setParameter** when values come from a request?
 
-**Gợi ý trả lời:** Cơ chế này thể hiện rõ giá trị động là parameter. Provider/driver xử lý dữ liệu tách khỏi SQL/HQL text, giảm nguy cơ dữ liệu bị diễn giải thành cú pháp.
+**Suggested answer:** This mechanism explicitly marks dynamic values as parameters. The provider/driver handles data separately from SQL/HQL text, reducing the risk of data being interpreted as syntax.
 
-**Câu 3.** API cho client gửi **sortBy=internalRiskScore**, rồi dùng **root.get(sortBy)**. Đây có chắc là SQL injection không?
+**Question 3.** An API lets clients send **sortBy=internalRiskScore**, then calls **root.get(sortBy)**. Is this definitely SQL injection?
 
-**Gợi ý trả lời:** Không nhất thiết là SQL injection trực tiếp; ORM có thể xử lý field như thuộc tính đã định nghĩa. Nhưng client đang chọn cấu trúc ngoài quyền, có thể làm lộ thông tin hoặc tạo truy vấn nặng. Phải map sort enum sang tập attribute được phép.
+**Suggested answer:** Not necessarily direct SQL injection; the ORM may resolve the field as a defined attribute. Yet the client is choosing unauthorized structure, risking information disclosure or expensive queries. Sort enums must map to an allowed attribute set.
 
-**Câu 4.** Vì sao điều kiện **tenant=A AND status=PAID OR status=PENDING** có thể làm lộ dữ liệu?
+**Question 4.** Why can the condition **tenant=A AND status=PAID OR status=PENDING** leak data?
 
-**Gợi ý trả lời:** Do cách nhóm logic, nhánh PENDING có thể không chịu ràng buộc tenant. Cần đặt tenant làm điều kiện AND áp dụng cho toàn bộ OR group.
+**Suggested answer:** Because of logical grouping, the PENDING branch can escape the tenant constraint. Tenant must be an AND condition applied across the entire OR group.
 
-**Câu 5.** Một CriteriaQuery dùng **like** với giá trị đã bind. Tại sao người dùng nhập dấu **%** vẫn có thể làm kết quả rộng hơn?
+**Question 5.** A `CriteriaQuery` uses **like** with a bound value. Why can a user entering **%** still widen results?
 
-**Gợi ý trả lời:** Parameterization ngăn SQL injection, nhưng **%** và **_** thuộc ngữ nghĩa wildcard của LIKE. Nếu API cần tìm literal, phải escape wildcard theo ký tự escape đã khai báo.
+**Suggested answer:** Parameterization prevents SQL injection, yet **%** and **_** belong to LIKE's wildcard semantics. If the API needs literal matching, escape wildcards using a declared escape character.
 
-**Câu 6.** Vì sao **CriteriaDelete** hoặc **CriteriaUpdate** cần kiểm tra nghiêm ngặt hơn một truy vấn SELECT?
+**Question 6.** Why do **CriteriaDelete** or **CriteriaUpdate** require stricter checks than a SELECT query?
 
-**Gợi ý trả lời:** Chúng gây side effect hàng loạt. Nếu thiếu WHERE/tenant/authorization hoặc xử lý sai trạng thái, dữ liệu có thể bị sửa/xóa trên phạm vi lớn; bulk operations còn có khác biệt với lifecycle/optimistic locking thông thường.
+**Suggested answer:** They cause bulk side effects. Without WHERE/tenant/authorization conditions or proper state handling, data can be modified or deleted at scale; bulk operations also differ regarding entity lifecycle and optimistic locking.
 
-**Câu 7.** Query đã dùng static metamodel và ParameterExpression. Có thể bỏ kiểm tra quyền trên tenant và field không?
+**Question 7.** A query already uses the static metamodel and `ParameterExpression`. Can tenant and field authorization checks be omitted?
 
-**Gợi ý trả lời:** Không. Type safety và binding không thay thế authorization. Client vẫn không được truy cập bản ghi/thuộc tính ngoài quyền.
+**Suggested answer:** No. Type safety and binding do not replace authorization. Clients must still be blocked from accessing unauthorized records or properties.
 
-**Câu 8.** Một worker đọc saved filter JSON, lấy trường **hqlWhere** rồi ghép vào HQL. Lần lưu trước dùng prepared statement. Worker đã an toàn chưa?
+**Question 8.** A worker reads a saved filter JSON, grabs **hqlWhere**, and concatenates it into HQL. The earlier save used a prepared statement. Is the worker safe?
 
-**Gợi ý trả lời:** Chưa. Dữ liệu lưu trước vẫn có nguồn gốc không tin cậy; khi ghép thành HQL có thể tạo second-order injection. Worker cần validate lại saved filter và tạo Predicate theo allowlist.
+**Suggested answer:** No. Previously stored data still comes from an untrusted origin; concatenating it into HQL can create second-order injection. The worker must revalidate the saved filter and build allowlisted Predicates.
 
-## Kết luận
+## Conclusion
 
-**Criteria API là công cụ dựng truy vấn có cấu trúc, giúp tránh việc ghép dữ liệu không tin cậy thành JPQL/HQL hoặc SQL text.** Sử dụng ParameterExpression và binding rõ ràng cho giá trị, static metamodel và enum/allowlist cho thuộc tính, toán tử, JOIN và thứ tự sắp xếp; đồng thời luôn áp dụng tenant/owner authorization, giới hạn tài nguyên và kiểm tra side effect của bulk operations. Khi truy vấn rời khỏi Criteria để sang raw SQL, template, shell, HTML hoặc AI, tiếp tục bảo vệ theo ngôn ngữ và quyền của ngữ cảnh đích.
+**The Criteria API is a structured query-building tool that helps avoid concatenating untrusted data into JPQL/HQL or SQL text.** Use `ParameterExpression` and explicit binding for values, static metamodels and enums/allowlists for properties, operators, JOINs, and sort orders; and always apply tenant/owner authorization, resource limits, and bulk-operation side-effect checks. When queries leave Criteria for raw SQL, templates, shells, HTML, or AI, continue protecting according to the target context's language and permissions.

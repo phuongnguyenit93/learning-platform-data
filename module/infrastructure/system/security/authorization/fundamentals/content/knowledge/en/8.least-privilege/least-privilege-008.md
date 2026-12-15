@@ -1,61 +1,61 @@
-# Least privilege theo action — Chỉ cấp quyền cho thao tác thực sự cần thiết
+# Action-based least privilege — Granting permissions only for truly required operations
 
-> **Chương:** Least privilege  
+> **Chapter:** Least privilege  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Chủ đề:** Áp dụng **nguyên tắc quyền tối thiểu (Principle of Least Privilege)** ở cấp **action**: mỗi chủ thể chỉ được thực hiện đúng thao tác nghiệp vụ cần cho công việc, trên đúng tài nguyên, trong đúng phạm vi và điều kiện.
+> **Topic:** Applying the **Principle of Least Privilege** at the **action** level: each subject may perform only the exact business operations needed for their job, on the right resources, within the right scope and conditions.
 
-Một nhân viên chỉ cần sửa nội dung tài liệu của mình không nên mặc nhiên có quyền **xóa tài liệu**, **đổi chủ sở hữu**, **chia sẻ công khai** hoặc **xuất dữ liệu hàng loạt**. Những thao tác đó có độ nhạy và hệ quả khác nhau. Nếu hệ thống gom tất cả thành một quyền `document.manage`, việc cấp quyền để “sửa một tiêu đề” có thể vô tình mở thêm nhiều khả năng nguy hiểm.
+An employee who only needs to edit the content of their own document should not implicitly hold permission to **delete documents**, **change owners**, **share publicly**, or **bulk export data**. Those operations carry different sensitivity levels and consequences. If a system bundles all of them into a single `document.manage` permission, granting permission to "edit a title" can accidentally unlock several dangerous capabilities.
 
-**Least privilege theo action** là cách thiết kế và thực thi quyền dựa trên **từng hành động nghiệp vụ cụ thể**. Nó đi cùng các chiều khác của authorization: **subject** (ai yêu cầu), **resource** (đối tượng nào), **context** (điều kiện gì) và **decision** (cho phép hay từ chối). Việc chia nhỏ action không tự bảo đảm an toàn; hệ thống còn phải áp dụng đúng quyền tại server, kiểm tra tenant và đối tượng cụ thể, quản lý chính sách, audit và kiểm thử những đường truy cập có thể vượt quyền.
+**Action-based least privilege** designs and enforces permissions around **specific business actions**. It works alongside the other authorization dimensions: **subject** (who is requesting), **resource** (which object), **context** (under what conditions), and **decision** (allow or deny). Splitting actions alone does not guarantee safety; the system must also enforce permissions properly on the server, verify tenant and object boundaries, govern policies, audit activity, and test paths that could bypass restrictions.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao cấp quyền theo action giúp giảm rủi ro từ quyền quá rộng.
-- Tách một tính năng thành những action có **ngữ nghĩa nghiệp vụ và mức rủi ro riêng**.
-- Thiết kế ma trận role–action kết hợp RBAC, ABAC, quyền đối tượng và tenant scope.
-- Triển khai kiểm tra quyền ở server cho **đúng action**, tránh suy luận quyền từ HTTP method, từ UI hoặc từ một action khác.
-- Kiểm thử tình huống leo thang quyền theo chức năng, truy cập trái phép theo đối tượng, cấp quyền tạm thời và quyền bị thu hồi.
+- Explain how action-level permissions reduce risk from overly broad grants.
+- Split a feature into actions with **distinct business semantics and risk levels**.
+- Design a role–action matrix combining RBAC, ABAC, object permissions, and tenant scope.
+- Implement server-side authorization checks for the **exact action**, avoiding inferring permissions from HTTP methods, UI state, or another action.
+- Test functional privilege escalation, unauthorized object access, temporary grants, and revoked permissions.
 
-## 1. Least privilege ở cấp action nghĩa là gì?
+## 1. What does least privilege at the action level mean?
 
-Nguyên tắc quyền tối thiểu nói rằng chủ thể chỉ nên có **những quyền cần thiết để thực hiện nhiệm vụ được giao**, trong thời gian và phạm vi cần thiết. Khi áp dụng ở cấp action, ta hỏi:
+The principle of least privilege states that a subject should hold only **the permissions required to perform assigned duties**, for the required duration and scope. Applied at the action level, we ask:
 
-> **Chủ thể này có thực sự cần thực hiện hành động cụ thể này hay không, đối với loại tài nguyên và đối tượng nào?**
+> **Does this subject actually need to perform this specific action, on which resource type and which objects?**
 
-Ví dụ trong ứng dụng quản lý tài liệu:
+Example in a document management application:
 
-| Nhiệm vụ | Action tối thiểu có thể cần | Quyền không tự động cần |
+| Task | Minimum action likely needed | Permissions not automatically needed |
 |---|---|---|
-| Xem danh mục tài liệu được chia sẻ | `document.list`, `document.readSummary` | `document.readContent`, `document.export` |
-| Đọc nội dung một tài liệu | `document.readContent` | `document.updateContent`, `document.delete` |
-| Đổi tiêu đề tài liệu mình đang soạn | `document.updateTitle` | `document.updatePermissions`, `document.publish` |
-| Chỉnh sửa nội dung bản nháp của mình | `document.updateContent` | `document.approve`, `document.share` |
-| Duyệt bản đã trình ký | `document.approve` theo phân công | `document.updateContent`, `document.delete` |
-| Tải một tệp được phép xem | `attachment.download` hoặc `document.download` | `document.exportBulk` |
-| Xuất báo cáo dữ liệu | `report.export` có phạm vi dữ liệu rõ ràng | `document.delete` hoặc quyền xem mọi trường nhạy cảm |
-| Quản lý thành viên tenant | `membership.invite` hoặc `membership.changeRole` | `document.readPrivate` trên mọi tài liệu |
+| View catalog of shared documents | `document.list`, `document.readSummary` | `document.readContent`, `document.export` |
+| Read the content of a document | `document.readContent` | `document.updateContent`, `document.delete` |
+| Rename a document they are drafting | `document.updateTitle` | `document.updatePermissions`, `document.publish` |
+| Edit the content of their own draft | `document.updateContent` | `document.approve`, `document.share` |
+| Approve a submitted document | `document.approve` per assignment | `document.updateContent`, `document.delete` |
+| Download an authorized file | `attachment.download` or `document.download` | `document.exportBulk` |
+| Export a data report | `report.export` with explicit data scope | `document.delete` or viewing all sensitive fields |
+| Manage tenant members | `membership.invite` or `membership.changeRole` | `document.readPrivate` across all documents |
 
-**Quyền tối thiểu không đồng nghĩa mọi tổ chức phải tạo hàng trăm action.** Chia nhỏ khi có khác biệt thực chất về độ nhạy, hậu quả, đối tượng, trách nhiệm phê duyệt hoặc mức kiểm toán. Hệ thống càng phức tạp càng cần quy ước đặt tên và quản lý chính sách nhất quán để không tạo “rừng quyền” khó hiểu.
+**Least privilege does not mean every organization must create hundreds of actions.** Split actions when there is a meaningful difference in sensitivity, impact, target object, approval responsibility, or auditing requirements. As systems grow more complex, consistent naming conventions and policy governance become essential to avoid an unmanageable "permission sprawl."
 
-### Các chiều của quyền tối thiểu
+### Dimensions of least privilege
 
-| Chiều | Câu hỏi | Ví dụ |
+| Dimension | Question | Example |
 |---|---|---|
-| **Action** | Được làm thao tác nào? | Chỉ `document.updateTitle` |
-| **Resource** | Trên tài nguyên nào? | Chỉ `doc-42` thuộc dự án được giao |
-| **Tenant** | Trong tổ chức nào? | Chỉ `t1`; không suy ra quyền ở `t2` |
-| **Field/data** | Được xem hoặc sửa trường nào? | Đổi `title` nhưng không được sửa `ownerId` |
-| **Context** | Trong điều kiện nào? | Bản nháp, chưa khóa, chưa quá hạn |
-| **Time** | Được dùng quyền trong bao lâu? | Quyền export chỉ trong phiên công việc đã duyệt |
-| **Delegation** | Có được chuyển quyền cho người khác không? | Được đọc không đồng nghĩa được chia sẻ |
+| **Action** | Which operation is allowed? | Only `document.updateTitle` |
+| **Resource** | On which resource? | Only `doc-42` in an assigned project |
+| **Tenant** | Within which organization? | Only `t1`; never inferred in `t2` |
+| **Field/data** | Which fields may be viewed or edited? | Change `title`, not `ownerId` |
+| **Context** | Under what conditions? | Draft, unlocked, not overdue |
+| **Time** | For how long is it valid? | Export permission only during an approved work session |
+| **Delegation** | Can the permission be transferred? | Being able to read does not mean being able to share |
 
-Least privilege theo action là **một thành phần** của mô hình này, không thay thế các điều kiện còn lại.
+Action-based least privilege is **one component** of this model and does not replace the remaining conditions.
 
-## 2. Định nghĩa action theo nghiệp vụ, tránh đồng nhất với HTTP method
+## 2. Define actions by business intent, not HTTP methods
 
-Một action phải biểu đạt được **ý nghĩa bảo mật của việc người gọi muốn làm**. Các HTTP method như `GET`, `POST`, `PATCH`, `DELETE` chỉ là cách truyền yêu cầu qua giao thức.
+An action must express the **security meaning of what the caller wants to do**. HTTP methods such as `GET`, `POST`, `PATCH`, and `DELETE` are merely protocol transport verbs.
 
-| API ví dụ | HTTP method | Action cần kiểm tra |
+| Example API | HTTP method | Action to check |
 |---|---|---|
 | `GET /documents/:id` | GET | `document.readContent` |
 | `GET /documents/:id/summary` | GET | `document.readSummary` |
@@ -67,43 +67,43 @@ Một action phải biểu đạt được **ý nghĩa bảo mật của việc 
 | `DELETE /documents/:id` | DELETE | `document.delete` |
 | `PATCH /memberships/:id/role` | PATCH | `membership.changeRole` |
 
-Lưu ý `POST /reports/export` về mặt nghiệp vụ **đọc và xuất nhiều bản ghi**, mặc dù dùng POST. Một endpoint `PATCH` có thể thực hiện các hành động rất khác nhau: đổi tiêu đề, thay owner, điều chỉnh quyền chia sẻ hoặc chuyển trạng thái duyệt. Nếu tất cả đều dùng chung “quyền PATCH”, rất dễ cấp quyền quá rộng.
+Notice that `POST /reports/export` functionally **reads and exports multiple records**, even though it uses POST. A `PATCH` endpoint can perform very different operations: renaming a title, changing an owner, adjusting share permissions, or transitioning approval status. If all of them share a single "PATCH permission," over-privileged access easily follows.
 
-**Action do server định nghĩa.** Client có thể yêu cầu một endpoint hay một thao tác, nhưng không được tự gửi `action=admin` hoặc `permission=all` để khiến backend coi là đã có quyền.
+**Actions are defined by the server.** A client may request an endpoint or operation, but must never send `action=admin` or `permission=all` to trick the backend into treating it as authorized.
 
-### Mức độ chi tiết nên dừng ở đâu?
+### Where should action granularity stop?
 
-Một action nên được tách riêng khi có ít nhất một trong những khác biệt sau:
+An action should be split out when at least one of the following differs:
 
-1. **Tác động khác nhau:** đọc dữ liệu khác xóa hoặc phát hành.
-2. **Người chịu trách nhiệm khác nhau:** tác giả soạn, người duyệt phê duyệt.
-3. **Dữ liệu nhạy cảm khác nhau:** đọc tóm tắt khác đọc lương, số định danh hoặc nội dung bí mật.
-4. **Yêu cầu kiểm soát khác nhau:** export cần xét mục đích, hạn mức hoặc phê duyệt.
-5. **Hệ quả ngoài hệ thống khác nhau:** gửi email cho khách hàng, chuyển tiền, công khai đường dẫn.
-6. **Điều kiện và nhật ký khác nhau:** thay quyền có thể yêu cầu MFA và audit chặt hơn sửa tiêu đề.
+1. **Different impact:** reading data differs from deleting or publishing it.
+2. **Different accountability:** an author drafts, while a reviewer approves.
+3. **Different data sensitivity:** reading a summary differs from reading salaries, national IDs, or confidential contents.
+4. **Different control requirements:** exporting requires checking purpose, quotas, or approvals.
+5. **Different external consequences:** emailing customers, transferring funds, or making links public.
+6. **Different conditions and logging:** changing permissions may require MFA and stricter auditing than editing a title.
 
-Không cần tạo action riêng cho mỗi phím bấm giao diện nếu chúng cùng thao tác nghiệp vụ, cùng điều kiện và cùng rủi ro. Mục tiêu là **đủ rõ để cấp ít quyền**, đồng thời dễ kiểm thử và vận hành.
+There is no need to invent a separate action for every UI button if they map to the same business operation, conditions, and risk. The goal is **enough clarity to grant minimal rights** while remaining straightforward to test and operate.
 
-## 3. Vì sao quyền chung `manage` dễ gây lỗi?
+## 3. Why a broad `manage` permission causes bugs
 
-Xét một hệ thống đơn giản ban đầu chỉ có:
+Consider a simple system that initially defines only:
 
 ~~~text
 document.view
 document.manage
 ~~~
 
-Role `editor` được cấp `document.manage` vì cần sửa bài. Khi sản phẩm bổ sung nút **Xóa**, **Chia sẻ ra ngoài tenant** và **Xuất hàng loạt**, lập trình viên có thể tái dùng quyền `manage` cho cả ba thao tác. Thế là mọi editor bỗng có thêm quyền chưa từng được cân nhắc.
+The `editor` role receives `document.manage` because editors need to edit documents. When the product later adds buttons for **Delete**, **External Share**, and **Bulk Export**, developers may reuse `manage` for all three operations. Suddenly, every editor gains capabilities that were never intended.
 
-Hậu quả có thể gồm:
+Possible consequences include:
 
-- Người có quyền sửa nội dung tự xóa tài liệu đã duyệt.
-- Người xem nội bộ tạo đường chia sẻ công khai ra bên ngoài.
-- Người được phép đọc một tài liệu xuất cả kho dữ liệu.
-- Người quản lý thành viên tự nâng role của mình lên mức cao hơn.
-- Một service account chỉ cần đọc kết quả đồng bộ lại có thể ghi/xóa tài nguyên.
+- Someone permitted to edit content deletes an already-approved document.
+- An internal viewer creates an external public share link.
+- Someone permitted to read one document exports the entire repository.
+- A member manager elevates their own role to a higher level.
+- A service account that only needs to read sync results gains write/delete rights on resources.
 
-Một cách cải thiện là **tách các action theo mục đích**:
+A better approach is to **split actions by intent**:
 
 ~~~text
 document.readSummary
@@ -119,38 +119,38 @@ membership.invite
 membership.changeRole
 ~~~
 
-Khi thêm tính năng mới, nó có **action mới**, chính sách cấp quyền rõ ràng, kiểm thử và quyết định cấp quyền chủ đích. Những role cũ **không tự nhận thêm quyền** chỉ vì tính năng mới được triển khai.
+When a new feature is added, it gets a **new action**, an explicit authorization policy, tests, and deliberate grant decisions. Existing roles **do not automatically inherit new permissions** merely because a feature was deployed.
 
-Nguyên tắc hữu ích: **thêm action phải đi kèm quyết định ai được phép làm**, không suy từ một quyền chung quá rộng.
+A helpful rule: **adding an action must be accompanied by deciding who is allowed to perform it**, never inherited by default from a broad catch-all permission.
 
-## 4. Ma trận quyền theo action: phân biệt nhu cầu từng vai trò
+## 4. Action-based permission matrix: separating role needs
 
-Ví dụ nền tảng tài liệu có các vai trò ở **từng tenant**:
+Example document platform with **per-tenant** roles:
 
-- **Reader:** đọc nội dung được chia sẻ theo chính sách.
-- **Author:** đọc và sửa **bản nháp do chính mình sở hữu**.
-- **Reviewer:** đọc tài liệu được giao duyệt và **phê duyệt bản trình ký mà mình không phải tác giả**.
-- **Tenant admin:** quản lý thành viên trong tenant; không mặc nhiên đọc tài liệu private, xuất dữ liệu hay sửa nội dung thay tác giả.
+- **Reader:** reads content shared under policy.
+- **Author:** reads and edits **drafts they own**.
+- **Reviewer:** reads documents assigned for review and **approves submissions they did not author**.
+- **Tenant admin:** manages memberships within the tenant; does not implicitly read private documents, export data, or edit content on behalf of authors.
 
-Bảng dưới mô tả **quyền tiềm năng của role**. Một ô “Có điều kiện” vẫn cần kiểm tra đúng resource, tenant, owner, trạng thái, assignment và ngữ cảnh.
+The table below describes a role's **potential permissions**. Every "Conditional" cell still requires verifying the right resource, tenant, owner, status, assignment, and context.
 
 | Action | Reader | Author | Reviewer | Tenant admin |
 |---|:---:|:---:|:---:|:---:|
-| `document.readSummary` | Có điều kiện | Có điều kiện | Có điều kiện | Có điều kiện |
-| `document.readContent` | Có điều kiện | Có điều kiện | Có điều kiện | Có điều kiện |
-| `document.updateTitle` | Không | Nếu owner và draft | Không | Không mặc định |
-| `document.updateContent` | Không | Nếu owner và draft | Không | Không mặc định |
-| `document.approve` | Không | Không | Nếu được phân công, không tự duyệt | Không mặc định |
-| `document.share` | Cần quyền cấp riêng | Cần quyền cấp riêng | Cần quyền cấp riêng | Cần quyền cấp riêng |
-| `document.export` | Cần quyền cấp riêng | Cần quyền cấp riêng | Cần quyền cấp riêng | Cần quyền cấp riêng |
-| `document.delete` | Cần quyền cấp riêng | Cần quyền cấp riêng | Cần quyền cấp riêng | Cần quyền cấp riêng |
-| `membership.changeRole` | Không | Không | Không | Theo policy quản trị |
+| `document.readSummary` | Conditional | Conditional | Conditional | Conditional |
+| `document.readContent` | Conditional | Conditional | Conditional | Conditional |
+| `document.updateTitle` | No | If owner and draft | No | Not by default |
+| `document.updateContent` | No | If owner and draft | No | Not by default |
+| `document.approve` | No | No | If assigned, no self-approval | Not by default |
+| `document.share` | Requires separate grant | Requires separate grant | Requires separate grant | Requires separate grant |
+| `document.export` | Requires separate grant | Requires separate grant | Requires separate grant | Requires separate grant |
+| `document.delete` | Requires separate grant | Requires separate grant | Requires separate grant | Requires separate grant |
+| `membership.changeRole` | No | No | No | Per admin policy |
 
-Đây là **chính sách ví dụ**, không phải ma trận bắt buộc cho mọi sản phẩm. Điểm học thuật quan trọng là: **admin không nhất thiết có mọi quyền trên dữ liệu**. Role quản trị membership và quyền đọc dữ liệu riêng tư là hai trách nhiệm có thể tách biệt.
+This is an **example policy**, not a mandatory matrix for every product. The key architectural point is: **admins do not necessarily hold every permission on data**. Managing memberships and reading private data are two responsibilities that can and often should be separated.
 
-### Phân quyền theo tenant và từng đối tượng
+### Per-tenant and per-object authorization
 
-Giả sử `u17` là `author` ở tenant `t1`, nhưng chỉ là `reader` ở `t2`:
+Suppose `u17` is an `author` in tenant `t1`, but only a `reader` in `t2`:
 
 ~~~text
 doc-42: tenant=t1; owner=u17; status=draft; visibility=team
@@ -159,67 +159,67 @@ doc-44: tenant=t2; owner=u20; status=draft; visibility=team
 doc-45: tenant=t1; owner=u17; status=submitted; visibility=team
 ~~~
 
-| Yêu cầu | Kết quả | Vì sao |
+| Request | Result | Reason |
 |---|---|---|
-| `u17` cập nhật tiêu đề `doc-42` | `ALLOW` | Author t1, owner và tài liệu draft |
-| `u17` cập nhật nội dung `doc-43` | `DENY` | Không phải owner |
-| `u17` cập nhật `doc-45` | `DENY` | Bản đã trình duyệt, không còn draft |
-| `u17` cập nhật `doc-44` | `DENY` | Ở t2 chỉ là reader |
-| `u17` xóa `doc-42` | `DENY` | Quyền update không bao gồm delete |
-| `u17` xuất `doc-42` | `DENY` nếu không có quyền export riêng | Quyền đọc không bao gồm export |
+| `u17` updates title of `doc-42` | `ALLOW` | Author in t1, owner, and document is draft |
+| `u17` updates content of `doc-43` | `DENY` | Not the owner |
+| `u17` updates `doc-45` | `DENY` | Already submitted, no longer draft |
+| `u17` updates `doc-44` | `DENY` | Only a reader in t2 |
+| `u17` deletes `doc-42` | `DENY` | Update permission does not include delete |
+| `u17` exports `doc-42` | `DENY` without dedicated export grant | Read permission does not include export |
 
-RBAC xác định **vai trò nào có thể yêu cầu action**; ABAC thêm điều kiện **`ownerId`, `status`, `visibility`**; chính sách theo từng đối tượng và tenant bảo đảm quyền đúng phạm vi. Một role hoặc token hợp lệ đơn lẻ là chưa đủ.
+RBAC defines **which roles may request an action**; ABAC adds **`ownerId`, `status`, `visibility`** conditions; per-object and tenant policies ensure proper scope. A valid role or token alone is not sufficient.
 
-## 5. Viết chính sách theo subject, action, resource và context
+## 5. Writing policies with subject, action, resource, and context
 
-Mô hình cơ bản:
+Basic model:
 
 ~~~text
 decision = evaluate(subject, action, resource, context, policy)
 decision ∈ {ALLOW, DENY}
 ~~~
 
-Đối với `document.updateContent`:
+For `document.updateContent`:
 
 ~~~text
-ALLOW khi:
-  subject đã xác thực và tài khoản hoạt động
-  AND membership còn hiệu lực trong tenant của document
-  AND role = author của tenant đó
+ALLOW when:
+  subject is authenticated and account is active
+  AND membership is active in the document's tenant
+  AND role = author in that tenant
   AND document.ownerId = subject.id
   AND document.status = draft
-  AND document không bị khóa
-  AND policy hiện hành không có điều kiện chặn khác
-Ngược lại: DENY
+  AND document is not locked
+  AND current policy imposes no other blocking condition
+Otherwise: DENY
 ~~~
 
-Đối với `document.approve`, chính sách lại khác:
+For `document.approve`, the policy differs:
 
 ~~~text
-ALLOW khi:
-  subject có membership hợp lệ trong cùng tenant
+ALLOW when:
+  subject has valid membership in the same tenant
   AND role = reviewer
   AND document.status = submitted
   AND document.assignedReviewerId = subject.id
   AND document.ownerId != subject.id
-  AND tài liệu chưa bị khóa bởi điều kiện đặc thù
-Ngược lại: DENY
+  AND document is not locked by special conditions
+Otherwise: DENY
 ~~~
 
-Hai action có thể cùng cần đọc tài liệu nhưng **không thể tái sử dụng vô điều kiện cùng một quyền cập nhật**. Việc ngăn tác giả tự duyệt tài liệu của mình là ví dụ của **separation of duties** (phân tách nhiệm vụ). Cơ chế này bổ sung cho least privilege: hạn chế trường hợp một người tự thực hiện mọi bước nhạy cảm.
+Two actions may both require reading a document, yet **cannot unconditionally reuse the same update permission**. Preventing authors from approving their own documents is an example of **separation of duties**. This mechanism complements least privilege by preventing a single person from executing every sensitive step alone.
 
-**Default deny:** action chưa được khai báo hoặc chưa có quy tắc cấp quyền thì từ chối. Không được coi trạng thái “policy không áp dụng” hoặc “PDP bị lỗi” là một `ALLOW` ngầm.
+**Default deny:** undeclared actions or actions lacking an explicit granting rule are denied. Never treat "policy not applicable" or "PDP error" as an implicit `ALLOW`.
 
-## 6. Quyền cấp riêng, tạm thời và theo phạm vi cho action nhạy cảm
+## 6. Dedicated, temporary, and scoped grants for sensitive actions
 
-Một số action chỉ xuất hiện thỉnh thoảng, như:
+Some actions occur only occasionally, such as:
 
-- `document.export` để phục vụ kiểm toán.
-- `document.share` cho đối tác bên ngoài.
-- `document.delete` khi hoàn tất thời hạn lưu trữ.
-- `membership.changeRole` trong một quy trình quản trị được phê duyệt.
+- `document.export` for an audit.
+- `document.share` with an external partner.
+- `document.delete` when a retention period expires.
+- `membership.changeRole` during an approved administrative workflow.
 
-Nếu gán vĩnh viễn tất cả những quyền này vào role phổ biến, hệ thống sẽ có nhiều quyền không cần dùng phần lớn thời gian. Có thể thiết kế **grant có thời hạn và phạm vi**:
+Permanently assigning all of these to common roles leaves unused high-risk privileges active most of the time. Instead, you can design **time-bound, scoped grants**:
 
 ~~~json
 {
@@ -234,15 +234,15 @@ Nếu gán vĩnh viễn tất cả những quyền này vào role phổ biến, 
 }
 ~~~
 
-Grant cần được tạo từ quy trình được bảo vệ, có nguồn đáng tin, không lấy trực tiếp từ request của chính người đang xin cấp quyền. Policy phải kiểm tra **đúng action, đúng subject, đúng resource, đúng tenant, còn hiệu lực và chưa thu hồi**.
+Grants must originate from a protected workflow and a trusted source, never directly from a request made by the person asking for the grant. Policies must check **the exact action, subject, resource, tenant, active validity window, and non-revoked status**.
 
-Nếu hành động làm việc trên **một tập tài nguyên** như export hàng nghìn tài liệu, một grant cho `doc-42` không thể được diễn giải thành quyền export toàn tenant. Phải định nghĩa phạm vi tập dữ liệu, lọc từng bản ghi/trường và điều kiện phê duyệt tương ứng.
+If an action targets a **collection of resources**—such as exporting thousands of documents—a grant for `doc-42` must never be interpreted as permission to export the whole tenant. Define dataset scope, per-record/field filtering, and corresponding approval rules.
 
-Với nghiệp vụ nhạy cảm, quyền có thể cần thêm MFA, xác minh lý do, phê duyệt bởi người thứ hai, hạn mức hoặc xác nhận lại ngay trước thao tác. Các bước này phải là **điều kiện được server thực thi**, không chỉ một checkbox hiển thị.
+For sensitive operations, permissions may additionally require MFA, recorded justification, dual approval, quotas, or re-authentication right before execution. These steps must be **server-enforced conditions**, not merely a UI checkbox.
 
-## 7. Triển khai policy theo action bằng TypeScript
+## 7. Implementing action-based policies in TypeScript
 
-Ví dụ dưới đây là một bộ quyết định đơn giản. Nó dùng bốn role ở mục 4 và các action trên tài liệu. Dữ liệu về user, membership, document và grant phải được **lấy từ nguồn tin cậy ở server**, không được tin từ body client.
+The example below is a simple decision engine using the four roles from section 4 and document actions. Data about users, memberships, documents, and grants must be **loaded from trusted server-side sources**, never trusted from the client body.
 
 ~~~ts
 type Role = "reader" | "author" | "reviewer" | "tenant_admin";
@@ -281,8 +281,8 @@ type ScopedGrant = {
   revoked: boolean;
 };
 type Context = {
-  tenantId: string; // Tenant được chọn, đã kiểm tra định dạng
-  nowMs: number;    // Đồng hồ đáng tin phía server
+  tenantId: string; // Selected tenant, format-validated
+  nowMs: number;    // Trusted server clock
   grants: ScopedGrant[];
 };
 type Decision = {
@@ -298,7 +298,7 @@ function canReadDocument(
   document: Document,
   membership: Membership
 ): boolean {
-  // Một người được phân công duyệt chỉ có phạm vi đọc phục vụ duyệt.
+  // An assigned reviewer has read scope strictly for review.
   const assignedReviewer =
     membership.role === "reviewer" &&
     document.assignedReviewerId === user.id &&
@@ -332,7 +332,7 @@ function decideDocumentAction(
   action: DocumentAction,
   context: Context
 ): Decision {
-  // Điều kiện bắt buộc đứng trước mọi nhánh ALLOW.
+  // Mandatory guards precede all ALLOW branches.
   if (user.suspended) return deny("ACCOUNT_SUSPENDED");
   if (!membership?.active || membership.userId !== user.id) {
     return deny("NO_ACTIVE_MEMBERSHIP");
@@ -384,51 +384,51 @@ function decideDocumentAction(
 }
 ~~~
 
-**Điểm cần hiểu từ đoạn mã:**
+**Key points from this code:**
 
-1. Mỗi action có **nhánh riêng**. Không có quy tắc “có update thì có delete”.
-2. `updateTitle` và `updateContent` có chung điều kiện nghiệp vụ trong ví dụ, nhưng vẫn là **hai quyền khác nhau** để tiện cấp, thu hồi và kiểm toán. Nếu cần cấp một quyền nhưng không cấp quyền còn lại, phải tách điều kiện từng nhánh tương ứng.
-3. Role `tenant_admin` không tự được sửa nội dung, xóa hoặc export.
-4. `document.export` và `document.share` cần **grant cụ thể cho action và resource**, ngay cả khi người dùng có quyền đọc tài liệu.
-5. `document.approve` đòi hỏi reviewer được phân công và không được tự duyệt tài liệu mình tạo.
-6. Tất cả nhánh `ALLOW` đều yêu cầu membership và tenant hợp lệ, bảo vệ các thao tác khỏi truy cập chéo tổ chức.
+1. Each action has **its own branch**. There is no rule saying "having update implies having delete."
+2. `updateTitle` and `updateContent` share business conditions in this example, yet remain **two distinct permissions** for clean granting, revocation, and auditing. If one should be granted without the other, split their respective branches.
+3. The `tenant_admin` role does not automatically gain permission to edit content, delete, or export.
+4. `document.export` and `document.share` require **an explicit grant for the action and resource**, even when the user already has read access to the document.
+5. `document.approve` requires the assigned reviewer and forbids self-approval on one's own document.
+6. Every `ALLOW` branch requires valid membership and tenant alignment, protecting operations from cross-organization access.
 
-Đây là **policy minh họa**. Khi đưa vào dự án thực tế, có thể cần quyền đọc theo field, trạng thái hạn chế riêng, hạn mức export, phê duyệt nhiều cấp và thu hồi grant ngay khi thay đổi trạng thái đối tượng.
+This is an **illustrative policy**. Production projects may require field-level read permissions, special restricted statuses, export quotas, multi-level approvals, and immediate grant revocation upon object state transitions.
 
-### Phải phân biệt quyền logic và field được phép sửa
+### Distinguishing logical permission from editable fields
 
-Ngay cả khi action là `document.updateTitle`, server vẫn phải **chỉ chấp nhận trường `title`** và không sử dụng toàn bộ request body để cập nhật bản ghi.
+Even when the action is `document.updateTitle`, the server must **accept only the `title` field** and never pass the entire request body to update the record.
 
 ~~~ts
-// Sai: ai sửa được title cũng có thể truyền ownerId, tenantId, approved.
+// Wrong: anyone allowed to edit title can also pass ownerId, tenantId, approved.
 await repository.update(documentId, request.body);
 
-// Đúng hướng: endpoint chỉ nhận và ghi trường được phép.
+// Right direction: endpoint accepts and writes only the permitted field.
 const title = validateTitle(request.body.title);
 await repository.updateTitleWithGuard({ tenantId, documentId, actorId, title });
 ~~~
 
-Nếu API dùng một endpoint chung `PATCH /documents/:id`, backend phải xác định **những trường nào thực sự thay đổi** và kiểm tra quyền tương ứng với từng nhóm trường; không cấp `document.updateTitle` rồi cho phép mọi thuộc tính được chỉnh.
+If an API exposes a general `PATCH /documents/:id` endpoint, the backend must determine **which fields are actually changing** and verify permissions corresponding to each field group; never grant `document.updateTitle` and let arbitrary attributes be modified.
 
-## 8. PEP thực thi quyền theo action tại server
+## 8. Server-side PEP enforcement by action
 
-Việc ẩn nút **Xóa**, **Chia sẻ** hay **Duyệt** trên UI giúp người dùng không nhầm thao tác, nhưng không chặn được việc gọi trực tiếp API. **Policy Enforcement Point (PEP)** phải kiểm tra quyền trên server; **Policy Decision Point (PDP)** đánh giá policy; các thuộc tính tenant, role, owner và trạng thái tài liệu cần đến từ nguồn tin cậy như **PIP**.
+Hiding **Delete**, **Share**, or **Approve** buttons in the UI prevents accidental clicks, but does not stop direct API calls. A **Policy Enforcement Point (PEP)** must verify permissions on the server; a **Policy Decision Point (PDP)** evaluates policies; and tenant, role, owner, and document status attributes must come from trusted sources such as a **PIP**.
 
 ~~~mermaid
 flowchart TD
-    A[Client yêu cầu hành động nghiệp vụ] --> B[Authentication xác định subject]
-    B --> C[PEP ánh xạ route thành action]
-    C --> D[Tải membership và resource theo tenant]
-    D --> E[PDP đánh giá subject action resource context]
-    E --> F{ALLOW đúng action?}
-    F -- Không --> G[PEP từ chối]
-    F -- Có --> H[PEP validate trường và thực thi điều kiện]
-    H --> I[Thao tác dữ liệu hoặc quy trình]
-    I --> J[Audit quyết định và kết quả]
+    A[Client requests business action] --> B[Authentication identifies subject]
+    B --> C[PEP maps route to action]
+    C --> D[Load membership and resource by tenant]
+    D --> E[PDP evaluates subject action resource context]
+    E --> F{ALLOW for exact action?}
+    F -- No --> G[PEP denies]
+    F -- Yes --> H[PEP validates fields and enforces conditions]
+    H --> I[Execute data or workflow operation]
+    I --> J[Audit decision and outcome]
     G --> J
 ~~~
 
-Ví dụ endpoint chuyên biệt cho `document.updateTitle`:
+Example dedicated endpoint for `document.updateTitle`:
 
 ~~~ts
 async function patchDocumentTitle(request: Request) {
@@ -451,7 +451,7 @@ async function patchDocumentTitle(request: Request) {
 
   const title = validateTitle(request.body.title);
 
-  // Repository phải bảo vệ lại điều kiện owner/tenant/status khi ghi.
+  // Repository must re-enforce owner/tenant/status guards at write time.
   const updated = await documents.updateTitleWithGuard({
     actorId: actor.id, tenantId, documentId, title
   });
@@ -460,21 +460,21 @@ async function patchDocumentTitle(request: Request) {
 }
 ~~~
 
-`parse...`, `findForUser` và `findByIdAndTenant` là các bước kiểm tra/tải dữ liệu phía server; những giá trị như `role`, `ownerId`, `status` không lấy từ body người dùng. Mỗi endpoint cần ánh xạ **đúng action**; sao chép middleware `document.readContent` cho endpoint export hoặc delete sẽ tạo lỗ hổng nếu quên kiểm quyền riêng.
+`parse...`, `findForUser`, and `findByIdAndTenant` are server-side validation and data-loading steps; values like `role`, `ownerId`, and `status` are never taken from the user's request body. Every endpoint must map to **its exact action**; copying `document.readContent` middleware onto an export or delete endpoint introduces a vulnerability if dedicated action checks are forgotten.
 
-Mã `401` thường dùng khi chưa xác thực hợp lệ; `403` khi đã xác thực nhưng không đủ quyền; `404` có thể dùng khi không muốn tiết lộ sự tồn tại của đối tượng ngoài phạm vi. Cách ánh xạ cần nhất quán với hợp đồng API.
+Status `401` is typically used when unauthenticated; `403` when authenticated but lacking permission; `404` may be used when avoiding disclosing the existence of out-of-scope objects. Status mapping should stay consistent with the API contract.
 
-## 9. Bảo vệ quyền theo action ngay ở thời điểm ghi
+## 9. Protecting action permissions at write time
 
-Một kiểm tra quyền trước lệnh cập nhật **không tự bảo đảm** điều kiện vẫn đúng khi dữ liệu được ghi. Ví dụ author được `ALLOW` sửa tiêu đề lúc tài liệu còn `draft`, nhưng quy trình duyệt chuyển tài liệu thành `submitted` ngay trước thao tác ghi. Nếu repository cập nhật không điều kiện, quyền đã bị dùng quá thời điểm hợp lệ: lỗi **TOCTOU (time of check to time of use)**.
+An authorization check prior to an update statement **does not guarantee** the conditions still hold when data is written. For instance, an author receives `ALLOW` to edit a title while the document is `draft`, but the approval workflow transitions it to `submitted` right before the write. If the repository issues an unconditional update, the permission is exercised past its valid window: a **TOCTOU (time of check to time of use)** flaw.
 
-Ví dụ SQL PostgreSQL minh họa điều kiện ghi cho **đúng action `document.updateTitle`**:
+PostgreSQL SQL example illustrating write-time guards for the **exact action `document.updateTitle`**:
 
 ~~~sql
--- $1: title mới đã validate
--- $2: documentId từ route đã parse
--- $3: tenantId từ route đã parse
--- $4: actorId từ phiên xác thực
+-- $1: validated new title
+-- $2: parsed documentId from route
+-- $3: parsed tenantId from route
+-- $4: actorId from verified session
 UPDATE documents AS d
 SET title = $1
 WHERE d.id = $2
@@ -495,86 +495,86 @@ WHERE d.id = $2
 RETURNING d.id;
 ~~~
 
-Nếu các điều kiện không còn đúng, câu lệnh không cập nhật bản ghi. Với yêu cầu bảo đảm việc thu hồi quyền có hiệu lực ngay cả khi giao dịch đồng thời, cần xem xét isolation level, locking hoặc đồng bộ phù hợp; một lần kiểm tra trước đó không giải quyết mọi tình huống đua.
+If the conditions no longer hold, the statement updates zero rows. When revocation must take effect immediately even under concurrent transactions, evaluate appropriate isolation levels, locking, or synchronization; a single prior check does not eliminate all race conditions.
 
-**Nguyên tắc quan trọng:** quyền `document.updateTitle` chỉ được áp dụng cho việc cập nhật `title`. Thao tác đổi owner, trạng thái duyệt hoặc quyền chia sẻ cần action, điều kiện và lệnh ghi riêng.
+**Core rule:** `document.updateTitle` applies strictly to updating `title`. Changing owner, approval status, or sharing permissions requires separate actions, guards, and write statements.
 
-## 10. Khi một thao tác có nhiều hiệu ứng thì phải kiểm những quyền nào?
+## 10. Which permissions must be checked when an operation has multiple effects?
 
-Một thao tác nghiệp vụ có thể gồm nhiều phần:
+A single business operation can trigger multiple effects:
 
-- `document.publish` có thể đổi trạng thái, cấp URL công khai và kích hoạt gửi thông báo.
-- `project.archive` có thể làm mất quyền sửa nhiều tài liệu con.
-- `report.export` có thể đọc hàng nghìn bản ghi, nhiều trường dữ liệu và tạo file download.
-- `membership.changeRole` có thể cho người khác quyền truy cập những đối tượng nhạy cảm.
+- `document.publish` may change status, generate a public URL, and trigger notifications.
+- `project.archive` may remove edit rights across many child documents.
+- `report.export` may read thousands of records, multiple fields, and generate a downloadable file.
+- `membership.changeRole` may give another person access to sensitive objects.
 
-Không nên vì người gọi có một quyền hẹp mà tự mở rộng sang các tác động khác. Có hai mô hình thiết kế hợp lý:
+Never automatically expand one narrow permission into other side effects. There are two sound design patterns:
 
-1. **Action tổng hợp có policy riêng:** ví dụ `document.publish` chỉ cho phép khi người gọi có vai trò xuất bản và các bước/phê duyệt bắt buộc. Backend thực thi các hiệu ứng được mô tả trong hợp đồng của action đó.
-2. **Kết hợp nhiều quyền:** ví dụ xuất báo cáo yêu cầu `report.export` và quyền đọc các bản ghi/trường đưa vào báo cáo.
+1. **Composite action with its own policy:** e.g., `document.publish` is allowed only when the caller holds the publisher role and mandatory steps/approvals are complete. The backend executes the side effects defined in that action's contract.
+2. **Intersection of multiple permissions:** e.g., exporting a report requires `report.export` plus permission to read the included records and fields.
 
-Lựa chọn phải rõ ràng, nhất quán và có test. **Không phải cứ nội bộ có ba lời gọi hàm thì tự động cần ba quyền client riêng**; nhưng mọi hiệu ứng nhạy cảm phải được bảo vệ bởi một chính sách có ý nghĩa nghiệp vụ, không bị “đi kèm miễn phí”.
+The choice must be explicit, consistent, and tested. **Three internal function calls do not automatically require three separate client permissions**; however, every sensitive effect must be governed by a meaningful business policy rather than coming along "for free."
 
-### Trường hợp export
+### The export case
 
-Nếu user được quyền `document.readContent` trên `doc-42`, không nên suy ra họ được:
+If a user holds `document.readContent` on `doc-42`, they must not thereby be permitted to call:
 
 ~~~text
 POST /reports/export
 { "tenantId": "t1", "includeAll": true }
 ~~~
 
-Một policy an toàn cho export có thể yêu cầu:
+A safe export policy may require:
 
-- Grant `report.export` đang hiệu lực cho tenant, loại báo cáo và mục đích được phép.
-- Tập bản ghi trong export chỉ gồm những tài nguyên người gọi có quyền đọc.
-- Các trường nhạy cảm chỉ xuất nếu có quyền trường tương ứng.
-- Có giới hạn số lượng, thời hạn sử dụng và audit khi phù hợp.
-- File kết quả có chính sách truy cập riêng; link tải không tồn tại vĩnh viễn.
+- An active `report.export` grant for the tenant, report type, and permitted purpose.
+- Exported records limited strictly to resources the caller is permitted to read.
+- Sensitive fields included only when corresponding field-level permissions are met.
+- Volume limits, expiration windows, and auditing where appropriate.
+- Dedicated access control on the resulting file; download links must not live forever.
 
-Một `ALLOW` cho thao tác export không trở thành quyền “đọc toàn bộ database”.
+An `ALLOW` for export must never become a license to "read the whole database."
 
-## 11. Least privilege cho service account và quyền ủy quyền
+## 11. Least privilege for service accounts and delegated permissions
 
-Chủ thể không chỉ là con người. Một job hoặc service gọi API cũng cần quyền tối thiểu theo action.
+Subjects are not only humans. A job or service calling an API also needs action-level least privilege.
 
-Ví dụ:
+Examples:
 
-| Service | Nhiệm vụ | Quyền cần | Quyền không cần |
+| Service | Responsibility | Needed permissions | Unneeded permissions |
 |---|---|---|---|
-| `indexer` | Đọc tài liệu được phép index | `document.readForIndex` theo phạm vi | `document.delete`, `membership.changeRole` |
-| `notifier` | Gửi thông báo về tài liệu đã duyệt | `document.readNotificationMetadata` | `document.readSensitive`, `document.export` |
-| `backup-reader` | Đọc nguồn sao lưu được phân quyền | `backup.read` trên tập đã xác định | `document.publish`, `membership.manage` |
-| `export-worker` | Tạo file theo job đã duyệt | `report.export.execute` trong scope job | Export tùy ý cho mọi tenant |
+| `indexer` | Read indexable documents | `document.readForIndex` within scope | `document.delete`, `membership.changeRole` |
+| `notifier` | Send alerts about approved docs | `document.readNotificationMetadata` | `document.readSensitive`, `document.export` |
+| `backup-reader` | Read authorized backup sources | `backup.read` on defined set | `document.publish`, `membership.manage` |
+| `export-worker` | Generate file for approved job | `report.export.execute` within job scope | Arbitrary export across all tenants |
 
-Quyền service cần ràng buộc danh tính máy, tenant, action, loại resource và thời hạn hiệu lực. Một API token có scope rất rộng chỉ vì “service chạy trong nội bộ” là rủi ro nghiêm trọng.
+Service permissions must constrain machine identity, tenant, action, resource type, and validity window. Giving an API token broad scopes simply because "the service runs internally" is a serious risk.
 
-Nếu một backend **hành động thay mặt người dùng**, cần xác định hai lớp thẩm quyền:
+When a backend **acts on behalf of a user**, two layers of authority must be checked:
 
-- Service có được phép **thực hiện loại thao tác đó** không?
-- Người dùng gốc hoặc yêu cầu ủy quyền có được phép thao tác **trên tài nguyên cụ thể đó** không?
+- Is the service allowed to **perform that kind of operation**?
+- Is the originating user or delegation grant allowed to act **on that specific resource**?
 
-Thực thi chỉ dựa trên đặc quyền mạnh của service mà bỏ qua quyền của người dùng gốc có thể tạo vấn đề **confused deputy**. Cơ chế delegation phải rõ phạm vi, không cho service tự mở rộng quyền chỉ vì nó có khả năng kỹ thuật gọi DB.
+Executing solely with the service's elevated privileges while ignoring the originating user's rights creates a **confused deputy** vulnerability. Delegation must be explicitly scoped so a service never expands privileges merely because it has technical database access.
 
-### Action trong OAuth scope và policy nghiệp vụ
+### Actions in OAuth scopes vs. business policies
 
-Scope trong access token có thể giới hạn những action client được yêu cầu, ví dụ `documents.read` hoặc `documents.write`. Tuy nhiên, một scope `documents.write` rộng **không tự chứng minh** người dùng được sửa `doc-42` trong `t1`. Backend vẫn cần kiểm tra role, owner, tenant và context.
+Access token scopes can restrict which actions a client may request, such as `documents.read` or `documents.write`. However, a broad `documents.write` scope **does not prove** the user may edit `doc-42` in `t1`. The backend must still check role, owner, tenant, and context.
 
-Có thể xem **quyền có hiệu lực** là giao của các giới hạn liên quan: phạm vi token/client, quyền người dùng/dịch vụ, đối tượng và policy. Chỉ có scope hợp lệ chưa đủ để bỏ qua authorization ở mức object.
+Think of **effective permissions** as the intersection of all relevant constraints: token/client scope, user/service permissions, object rules, and policy. Holding a valid scope alone is never enough to skip object-level authorization.
 
-## 12. Quản trị action: vòng đời quyền và kiểm toán
+## 12. Action governance: permission lifecycle and auditing
 
-Least privilege cần được duy trì khi sản phẩm và tổ chức thay đổi. Tối thiểu cần một quy trình:
+Least privilege must be maintained as products and organizations evolve. At minimum, establish a process covering:
 
-1. **Đặt tên action rõ và ổn định:** `document.updateTitle`, `document.approve`; tránh lạm dụng `*` hay `manageAll`.
-2. **Gắn owner nghiệp vụ cho chính sách:** ai chịu trách nhiệm việc action đó cần quyền gì?
-3. **Cấp quyền qua vai trò hoặc grant có kiểm soát:** người cấp phải có quyền cấp, và không tự vượt quyền qua API grant.
-4. **Review định kỳ:** role nào đang có action không còn dùng; service account nào có scope quá rộng.
-5. **Thu hồi khi không còn cần:** theo sự kiện rời nhóm, chuyển vai trò, hết hạn task hoặc kết thúc hợp đồng.
-6. **Version policy và test hồi quy:** thêm action mới không tự thừa hưởng quyền cũ ngoài chủ đích.
-7. **Audit truy cập nhạy cảm:** ghi ai yêu cầu action gì, trên resource nào, tenant nào, quyết định gì và thực thi thành công hay không.
+1. **Clear, stable action names:** `document.updateTitle`, `document.approve`; avoid overusing `*` or `manageAll`.
+2. **Assign business owners to policies:** who decides which permissions an action requires?
+3. **Grant via controlled roles or scoped grants:** grantors must be authorized to grant, with no self-escalation via grant APIs.
+4. **Periodic reviews:** which roles carry unused actions; which service accounts have overly broad scopes.
+5. **Revoke when no longer needed:** triggered by team departure, role change, task completion, or contract end.
+6. **Version policies and regression-test:** new actions must not unintentionally inherit legacy permissions.
+7. **Audit sensitive access:** record who requested which action, on which resource and tenant, the decision, and whether execution succeeded.
 
-Ví dụ audit record:
+Example audit record:
 
 ~~~json
 {
@@ -592,32 +592,32 @@ Ví dụ audit record:
 }
 ~~~
 
-`decision=ALLOW` và `enforcementResult=COMPLETED` không phải hai trường đồng nghĩa. Quyết định có thể cho phép ở thời điểm kiểm tra nhưng thao tác bị chặn tại DB vì trạng thái vừa đổi. Nhật ký cần giúp phân biệt hai tình huống này.
+`decision=ALLOW` and `enforcementResult=COMPLETED` are not synonymous. A decision may allow an action at check time, yet the DB write may still be blocked because state changed concurrently. Audit logs should distinguish these two outcomes.
 
-Không ghi access token, mật khẩu, nội dung tài liệu nhạy cảm hoặc toàn bộ payload chỉ để có log quyền. Quản lý quyền đọc log, thời hạn lưu và lý do hiển thị cho client theo chính sách bảo vệ thông tin.
+Never log access tokens, passwords, sensitive document contents, or full payloads merely to record an authorization event. Govern log access, retention, and client-facing error details according to data protection policy.
 
-## 13. Các lỗi điển hình khi không áp dụng least privilege theo action
+## 13. Typical failures when action-based least privilege is missing
 
-| Lỗi | Hệ quả | Biện pháp |
+| Failure | Consequence | Mitigation |
 |---|---|---|
-| Chỉ có quyền `document.manage` | Sửa tài liệu vô tình cho phép share/delete/export | Tách action theo nghiệp vụ |
-| Dùng `HTTP method = permission` | `PATCH` đổi title và đổi owner bị coi như nhau | Ánh xạ route/field sang action cụ thể |
-| Role admin có `*` toàn hệ thống | Quản trị tenant A có thể truy cập tenant B | Role gắn tenant, scope cụ thể và điều kiện chặn |
-| Có update suy ra delete | Author có thể xóa bản đã duyệt | Không suy quyền giữa các action nếu policy không định nghĩa |
-| Client tự gửi `permission=approve` | Người không phải reviewer vẫn duyệt | Server kiểm tra actor/assignment |
-| Dùng chung endpoint PATCH không kiểm field | Được sửa title nhưng sửa cả `ownerId` | Validation và field allowlist/authorization |
-| Quyền export cho mọi reader | Lộ dữ liệu qua báo cáo hàng loạt | Quyền export riêng, lọc từng bản ghi/trường |
-| Quyền vĩnh viễn cho tác vụ ngắn | Người đã xong việc vẫn tiếp tục quyền nhạy cảm | Grant có hạn, thu hồi và audit |
-| Kiểm tra quyền chỉ ở UI | Gọi API trực tiếp bỏ qua kiểm tra | PEP thực thi ở server |
-| Service dùng quyền hệ thống thay mặt user | User có thể khiến service làm vượt quyền | Kiểm tra ủy quyền theo actor gốc và scope |
-| Cache quyết định quá rộng | Dùng `ALLOW` của action/resource khác | Khóa cache và invalidation theo action, resource, tenant, policy |
-| Policy engine lỗi nhưng cho qua | Cấp quyền trái phép khi nguồn không khả dụng | **Fail closed** và thông báo lỗi phù hợp |
+| Single `document.manage` permission | Editing documents accidentally permits share/delete/export | Split actions by business operation |
+| Treating `HTTP method = permission` | `PATCH` to rename and `PATCH` to change owner are treated identically | Map routes/fields to explicit actions |
+| Admin role has global `*` | Tenant A admin can access tenant B | Tenant-bound roles, explicit scopes, and guardrails |
+| Inferring delete from update | Authors can delete approved documents | Never infer permissions across actions unless policy defines it |
+| Client sends `permission=approve` | Non-reviewers can approve | Server checks actor and assignment |
+| Shared PATCH endpoint without field checks | Permitted to edit title, edits `ownerId` too | Validation and field allowlisting/authorization |
+| Granting export to all readers | Data leaked via bulk reports | Separate export permission, per-record/field filtering |
+| Permanent grants for short-term tasks | Users keep sensitive rights after work ends | Time-bound grants, revocation, and auditing |
+| UI-only permission checks | Direct API calls bypass checks | Server-side PEP enforcement |
+| Service acts with system privileges on user's behalf | Users make service exceed their rights | Check delegation scope against original actor |
+| Overly broad decision cache | Reuses `ALLOW` from another action/resource | Key caches and invalidate by action, resource, tenant, and policy |
+| Policy engine fails open | Unauthorized access granted when source is unavailable | **Fail closed** and return appropriate error |
 
-Một số lỗi thuộc nhóm **Broken Function Level Authorization** (thao tác cao hơn quyền user) hoặc **Broken Object Level Authorization** (đúng chức năng nhưng sai đối tượng). Least privilege theo action ngăn loại đầu tiên; kiểm tra resource và tenant giúp ngăn loại thứ hai. Cần cả hai.
+Several of these belong to **Broken Function Level Authorization** (higher-privileged action than permitted) or **Broken Object Level Authorization** (right function, wrong object). Action-based least privilege prevents the first class; resource and tenant checks prevent the second. Both are required.
 
-## 14. Kiểm thử action bằng cặp tình huống đối lập
+## 14. Testing actions with contrasting scenario pairs
 
-Chuẩn bị ít nhất hai tenant và nhiều chủ thể để kiểm thử:
+Set up at least two tenants and multiple subjects for testing:
 
 ~~~text
 Tenant t1:
@@ -635,34 +635,34 @@ Tenant t2:
   doc-44: owner=u20, draft
 ~~~
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| `u17` cập nhật title `doc-42` | `ALLOW` nếu document chưa khóa |
-| `u17` cập nhật content `doc-43` | `DENY` vì không sở hữu |
-| `u17` cập nhật title `doc-45` | `DENY` vì đã submitted |
-| `u17` approve `doc-45` | `DENY` vì không phải reviewer được phân công |
-| `u19` approve `doc-45` | `ALLOW` nếu điều kiện khác hợp lệ |
-| Reviewer là owner của tài liệu đang submitted | `DENY` nếu policy cấm tự duyệt |
-| `u21` thay role thành viên khác trong t1 | Chỉ `ALLOW` khi mọi điều kiện quản trị, chống tự leo thang đều thỏa |
-| `u21` sửa nội dung `doc-42` | `DENY` nếu không có role author/owner phù hợp |
-| `u17` cập nhật `doc-44` tại t2 | `DENY` vì role reader ở t2 |
-| `u17` export `doc-42` không có grant | `DENY` |
-| `u17` được grant export đúng `doc-42` | `ALLOW` export đối tượng đó nếu còn quyền đọc và grant còn hiệu lực |
-| Dùng grant export của `doc-42` để export `doc-43` | `DENY` |
-| Dùng grant của tenant t1 tại t2 | `DENY` |
-| Grant hết hạn hoặc bị thu hồi | `DENY` |
-| Client gửi role=admin, ownerId=u17 trong body | Không tăng quyền |
-| Đổi action URL từ updateTitle sang delete | Không suy ra quyền, mặc định từ chối |
-| Resource bị khóa hoặc grant thu hồi trước ghi | Không thực thi trái phép |
-| Thao tác gọi qua GraphQL, batch hoặc job nền | Cùng chính sách action và resource được áp dụng |
+| `u17` updates title of `doc-42` | `ALLOW` if document is unlocked |
+| `u17` updates content of `doc-43` | `DENY` because not owner |
+| `u17` updates title of `doc-45` | `DENY` because already submitted |
+| `u17` approves `doc-45` | `DENY` because not assigned reviewer |
+| `u19` approves `doc-45` | `ALLOW` if other conditions hold |
+| Reviewer is owner of a submitted document | `DENY` if policy forbids self-approval |
+| `u21` changes another member's role in t1 | `ALLOW` only when all admin and anti-self-escalation checks pass |
+| `u21` edits content of `doc-42` | `DENY` without matching author/owner role |
+| `u17` updates `doc-44` in t2 | `DENY` because role is reader in t2 |
+| `u17` exports `doc-42` without grant | `DENY` |
+| `u17` holds export grant for `doc-42` | `ALLOW` export of that object if read access and grant remain valid |
+| Reusing `doc-42` export grant to export `doc-43` | `DENY` |
+| Using a t1 grant in t2 | `DENY` |
+| Expired or revoked grant | `DENY` |
+| Client sends `role=admin`, `ownerId=u17` in body | No privilege increase |
+| Changing URL action from `updateTitle` to `delete` | No permission inferred; default deny |
+| Resource locked or grant revoked before write | No unauthorized execution |
+| Operation invoked via GraphQL, batch, or background job | Same action and resource policies enforced |
 
-Kiểm tra ở hai tầng:
+Test at two layers:
 
-**Unit test policy** cho các tổ hợp `subject/action/resource/context`; xác minh kết quả khác nhau khi chỉ đổi action, status, owner hoặc tenant.
+**Policy unit tests** across `subject/action/resource/context` combinations; verify outcomes differ when changing only action, status, owner, or tenant.
 
-**Integration/API test** trực tiếp gọi endpoint thực; xác minh PEP ánh xạ đúng action, dữ liệu trả về hoặc thay đổi trong DB đúng phạm vi, không dùng field client để cấp quyền và không bỏ qua quyền trên các đường gọi phụ.
+**Integration/API tests** calling real endpoints directly; verify the PEP maps the right action, returned data or DB writes stay within scope, client fields never grant permissions, and alternate call paths do not bypass checks.
 
-Ví dụ unit test:
+Example unit test:
 
 ~~~ts
 const actor = { id: "u17", suspended: false };
@@ -696,48 +696,48 @@ expect(decideDocumentAction(
 ).effect).toBe("DENY");
 ~~~
 
-Các test trên minh họa việc **cùng subject/resource nhưng action khác sẽ có kết quả khác**. Kiểm thử hệ thống đầy đủ cần bổ sung kiểm tra chống BOLA/IDOR bằng cách thay ID tài liệu và tenant, cũng như tình huống thu hồi quyền trước thời điểm thực thi.
+These tests demonstrate that **the same subject and resource yield different outcomes for different actions**. Full system testing must also test BOLA/IDOR defenses by swapping document and tenant IDs, as well as privilege revocation prior to execution.
 
-## 15. Bài tập thực hành: thiết kế action đủ nhỏ
+## 15. Practice exercise: designing sufficiently granular actions
 
-Bạn đang thiết kế ứng dụng quản lý hợp đồng. Một nhân viên `contract_editor` cần soạn nội dung hợp đồng; một người `reviewer` cần duyệt; quản trị viên tenant cần mời thành viên. Hệ thống còn có tính năng xuất hợp đồng PDF, gửi link cho đối tác và xóa hợp đồng.
+You are designing a contract management application. A `contract_editor` needs to draft contract contents; a `reviewer` needs to approve them; a tenant admin needs to invite members. The system also supports exporting contracts to PDF, sending partner links, and deleting contracts.
 
-Hãy trả lời:
+Answer the following:
 
-1. Tại sao một quyền `contract.manage` cấp cho editor lại nguy hiểm?
-2. Tối thiểu nên tách những action nào để phân biệt soạn, duyệt, chia sẻ, export và xóa?
-3. Reviewer có `contract.approve` trên hợp đồng được giao. Họ có tự động được `contract.updateContent` không?
-4. Editor của tenant A có `contract.updateContent` đối với hợp đồng của mình. Họ có sửa được hợp đồng cùng ID trong tenant B không?
-5. Editor được quyền thay `title` nhưng gửi body có `approved=true`, `ownerId` và `shareToPublic=true`. API phải làm gì?
-6. Người dùng có quyền `contract.readContent` muốn export toàn bộ hợp đồng một tenant. Cần thêm kiểm tra gì?
-7. Một quyền `contract.share` được cấp đến cuối ngày và đã hết hạn. PEP có nên chấp nhận chỉ vì cache còn `ALLOW` từ buổi sáng?
-8. Người tạo hợp đồng cũng được phân công làm reviewer và muốn tự duyệt. Điều kiện bảo vệ nào nên tồn tại?
-9. Một service chạy dưới danh tính hệ thống có quyền export, nhưng người dùng gọi service chỉ có quyền đọc một hợp đồng. Export toàn tenant có được phép không?
-10. Một chức năng `contract.publish` mới được thêm vào sản phẩm. Có nên tự gán vào quyền `contract.updateContent` cũ không?
+1. Why is granting a single `contract.manage` permission to editors dangerous?
+2. At a minimum, which actions should be separated to distinguish drafting, approving, sharing, exporting, and deleting?
+3. A reviewer holds `contract.approve` on an assigned contract. Do they automatically gain `contract.updateContent`?
+4. An editor in tenant A has `contract.updateContent` on their contract. Can they edit a contract with the same ID in tenant B?
+5. An editor is allowed to change `title`, but submits a body containing `approved=true`, `ownerId`, and `shareToPublic=true`. What must the API do?
+6. A user with `contract.readContent` wants to export all contracts in a tenant. What additional checks are required?
+7. A `contract.share` permission was granted until end-of-day and has expired. Should the PEP still accept it simply because a cache still holds `ALLOW` from the morning?
+8. The contract creator is also assigned as reviewer and attempts self-approval. What safeguard should exist?
+9. A service running under a system identity has export permissions, but the user calling the service only has permission to read one contract. Should tenant-wide export be allowed?
+10. A new `contract.publish` feature is added to the product. Should it be automatically attached to the existing `contract.updateContent` permission?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. Vì một quyền quá rộng có thể bao gồm cả duyệt, chia sẻ, export và xóa ngoài nhu cầu soạn nội dung.
-2. Có thể gồm `contract.readContent`, `contract.updateTitle`, `contract.updateContent`, `contract.approve`, `contract.share`, `contract.export`, `contract.delete`; bổ sung action khi có khác biệt nghiệp vụ.
-3. **Không.** Quyền duyệt và quyền sửa có trách nhiệm, điều kiện khác nhau.
-4. **Không.** Quyền phải gắn tenant và đúng tài nguyên.
-5. Chỉ nhận các trường thuộc action đã được cấp; từ chối hoặc loại bỏ những field vượt quyền theo hợp đồng API, và không ghi chúng xuống DB.
-6. Kiểm tra action export riêng, scope tenant/tập tài nguyên, quyền đọc từng bản ghi/trường, hạn mức và phê duyệt khi cần.
-7. **Không.** Cần tuân thủ thời hạn của grant và cơ chế thu hồi/cache.
-8. Điều kiện **separation of duties**: người phê duyệt không được là tác giả khi policy yêu cầu; kiểm tra bằng ID đáng tin cậy.
-9. **Không tự động.** Service phải kiểm tra phạm vi ủy quyền của actor gốc và chính sách export thực tế.
-10. **Không.** Cần action `contract.publish` và policy/kiểm thử riêng theo hệ quả của thao tác.
+1. Because a single overly broad permission could include approving, sharing, exporting, and deleting beyond drafting needs.
+2. Likely `contract.readContent`, `contract.updateTitle`, `contract.updateContent`, `contract.approve`, `contract.share`, `contract.export`, and `contract.delete`; split further whenever business risk or accountability differs.
+3. **No.** Approving and editing carry different responsibilities and conditions.
+4. **No.** Permissions must be bound to the tenant and exact resource.
+5. Accept only fields belonging to the granted action; reject or strip unauthorized fields per the API contract, and never write them to the DB.
+6. Check a dedicated export action, tenant/dataset scope, per-record/field read permissions, quotas, and approvals where required.
+7. **No.** Grant expiration and revocation/cache invalidation rules must be enforced.
+8. A **separation of duties** rule: the approver must not be the author when policy forbids it, checked using trusted IDs.
+9. **Not automatically.** The service must check the original actor's delegated scope and the actual export policy.
+10. **No.** Create a dedicated `contract.publish` action with its own policy and tests matching the operation's impact.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**Có phải cứ có quyền write thì có quyền delete?** Không. Hệ thống phải định nghĩa rõ quyền theo từng action; suy luận này có thể tạo đặc quyền quá rộng.
+**Does having write permission imply having delete permission?** No. Systems must define permissions per action explicitly; inferring permissions creates overly broad access.
 
-**Vì sao admin không nhất thiết được export mọi dữ liệu?** Quản trị membership và truy cập dữ liệu nhạy cảm là hai trách nhiệm khác nhau. Nhu cầu công việc quyết định quyền tối thiểu.
+**Why aren't admins automatically allowed to export all data?** Managing memberships and accessing sensitive data are distinct responsibilities. Business need dictates least privilege.
 
-**Một quyền được cấp cho action có đủ để thực thi ngay không?** Chưa. Phải kiểm tra resource, tenant, trạng thái, quan hệ và các điều kiện ngữ cảnh.
+**Is an action-level permission enough to execute immediately?** Not yet. You must still check resource, tenant, status, relationships, and contextual conditions.
 
-**Ẩn nút trên UI có ngăn user tự gọi API không?** Không. Enforcement phải ở server.
+**Does hiding UI buttons stop users from calling APIs directly?** No. Enforcement must live on the server.
 
-**Thêm action mới nên làm gì với các role cũ?** Mặc định không cấp; đánh giá nhu cầu, cập nhật chính sách có chủ đích rồi kiểm thử hồi quy.
+**What should happen to existing roles when a new action is added?** Do not grant it by default; evaluate need, deliberately update policies, and run regression tests.
 
-**Điểm ghi nhớ:** **Least privilege theo action** đòi hỏi mỗi quyền biểu diễn một **thao tác nghiệp vụ rõ ràng**, được cấp cho đúng chủ thể, đúng tài nguyên, tenant, thời điểm và điều kiện. Hệ thống cần tách các thao tác nhạy cảm, **không tự suy quyền giữa các action**, kiểm soát field/hiệu ứng ở server, thu hồi quyền khi không còn cần và kiểm thử cả chức năng lẫn đối tượng.
+**Key takeaway:** **Action-based least privilege** requires each permission to represent a **clear business operation**, granted to the right subject, on the right resource, tenant, time, and conditions. Systems must separate sensitive operations, **never infer permissions across actions**, control fields and side effects on the server, revoke unneeded privileges, and test both function-level and object-level controls.

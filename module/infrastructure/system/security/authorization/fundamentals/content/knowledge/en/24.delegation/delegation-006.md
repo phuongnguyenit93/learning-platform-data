@@ -1,152 +1,152 @@
-# Delegation chain: Chuỗi ủy quyền nhiều cấp trong Authorization
+# Delegation Chain: Multi-Hop Delegation Chains in Authorization
 
-## 1. Delegation chain giải quyết bài toán gì?
+## 1. What Problem Does a Delegation Chain Solve?
 
-Trong hệ thống cộng tác, một chủ thể đôi khi cần **ủy quyền một phần khả năng thực hiện công việc** cho chủ thể khác. Người nhận có thể tiếp tục giao một phần việc cho một dịch vụ hoặc người khác. Khi quyền được chuyển qua nhiều bước, hệ thống phải xác minh **toàn bộ chuỗi ủy quyền (delegation chain)**, thay vì chỉ tin rằng chủ thể cuối đang cầm một token hoặc có tên trong một danh sách.
+In collaborative systems, one principal sometimes needs to **delegate part of their ability to perform work** to another principal. The recipient may in turn hand off a subset of that work to a service or another user. When authority passes through multiple steps, the system must verify **the entire delegation chain**, rather than merely trusting that the final actor holds a token or appears in a list.
 
-Ví dụ ứng dụng SaaS báo cáo của tenant `T1`:
+Example SaaS reporting application for tenant `T1`:
 
 ```text
-Alice (người có quyền báo cáo tại T1)
-  └─ ủy quyền cho Bình quyền report:export trên R42 đến 17:00
-       └─ Bình giao job R42 cho report-worker với thời hạn đến 16:30
-            └─ Worker gọi API xuất báo cáo R42
+Alice (holds reporting authority in T1)
+  └─ delegates to Binh report:export on R42 until 17:00
+       └─ Binh hands off job R42 to report-worker until 16:30
+            └─ Worker calls API to export report R42
 ```
 
-Để cho phép worker xuất R42, backend cần kiểm tra **Alice có thẩm quyền tạo ủy quyền ban đầu**, Bình có quyền **tái ủy quyền**, grant cho worker **không rộng hơn grant của Bình**, mọi grant còn hiệu lực, resource thuộc tenant được phép, worker đúng là chủ thể nhận cuối, và action thực sự được bảo vệ ở server.
+To permit the worker to export R42, the backend must verify that **Alice had authority to create the initial delegation**, Binh had **re-delegation** permission, the worker's grant **is no broader than Binh's grant**, every grant remains active, the resource belongs to the permitted tenant, the worker is the exact final recipient, and the action is enforced on the server.
 
-Một grant cho phép `report:read` **không thể tự trở thành** `report:export` ở bước sau. Grant cho R42 **không tự mở** R43. Được ủy quyền ở tenant T1 **không tạo quyền** ở T2. Token còn hạn **không đủ** nếu grant nguồn đã bị thu hồi hoặc policy yêu cầu tái đánh giá ở lúc thực thi.
+A grant allowing `report:read` **cannot automatically become** `report:export` at a later step. A grant for R42 **does not unlock** R43. Being delegated authority in tenant T1 **confers no rights** in T2. An unexpired token **is insufficient** if a source grant was revoked or policy requires re-evaluation at execution time.
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, kiến thức này mở rộng mô hình **subject – action – resource – context**, phân biệt authentication với authorization, phối hợp RBAC/ABAC, quyền object và tenant, enforcement tại server, quản lý policy, audit và kiểm thử lỗ hổng truy cập.
+Within the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, this extends the **subject – action – resource – context** model, distinguishing authentication from authorization, coordinating RBAC/ABAC, object and tenant permissions, server-side enforcement, policy management, auditing, and testing access vulnerabilities.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **delegation trực tiếp**, **subdelegation**, **impersonation**, **service delegation** và **permission grant**.
-2. Mô hình hóa chuỗi `delegator → delegatee → ... → actor cuối` với từng grant có scope và thời hạn rõ ràng.
-3. Giải thích nguyên tắc **attenuation**: quyền có thể thu hẹp, không được tự mở rộng qua từng hop.
-4. Kiểm tra quyền **sử dụng**, quyền **ủy quyền** và quyền **tái ủy quyền** như những quyết định riêng.
-5. Thiết kế kiểm soát tenant, object, audience, MFA, depth, expiry, revocation, policy version và audit trail.
-6. Thực thi tại PEP/PDP bằng dữ liệu tin cậy, phòng confused deputy, token replay và TOCTOU.
-7. Viết negative test cho chuỗi giả mạo, grant hết hạn, đường quyền sai action, cạnh chéo tenant và job chạy muộn.
+1. Distinguish **direct delegation**, **subdelegation**, **impersonation**, **service delegation**, and **permission grants**.
+2. Model chains `delegator → delegatee → ... → final actor` with each grant carrying explicit scope and duration.
+3. Explain the **attenuation** principle: authority may narrow, never automatically widen across hops.
+4. Check **use**, **delegate**, and **re-delegate** permissions as separate decisions.
+5. Design controls for tenant, object, audience, MFA, depth, expiry, revocation, policy version, and audit trails.
+6. Enforce at PEP/PDP using trusted facts, preventing confused deputy, token replay, and TOCTOU.
+7. Write negative tests for forged chains, expired grants, wrong-action paths, cross-tenant edges, and late-running jobs.
 
-## 2. Thuật ngữ và ranh giới trách nhiệm
+## 2. Terminology and Responsibility Boundaries
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Root principal** | Chủ thể có thẩm quyền nguồn, bắt đầu việc ủy quyền | Alice |
-| **Delegator** | Chủ thể tạo grant cho người khác ở một hop | Alice; tiếp theo là Bình |
-| **Delegatee** | Chủ thể nhận grant ở hop tương ứng | Bình; tiếp theo là worker |
-| **Acting principal** | Chủ thể thật đang gọi chức năng bảo vệ | `report-worker` |
-| **Delegated authority** | Tập quyền được grant cho mục đích và phạm vi xác định | `report:export` trên R42 |
-| **Delegation grant** | Bản ghi hoặc bằng chứng cho một lần ủy quyền | G1: Alice → Bình |
-| **Subdelegation** | Delegatee chuyển tiếp một phần quyền khi được phép | G2: Bình → worker |
-| **Delegation chain** | Dãy các grant liên kết hợp lệ từ nguồn tới actor cuối | `[G1, G2]` |
-| **Audience** | Dịch vụ đích mà credential được phát hành để sử dụng | `report-export-api` |
-| **Provenance** | Nguồn gốc/thẩm quyền tạo grant, phiên bản và dấu vết | G1 do Alice tạo qua PEP |
-| **Effective delegated permissions** | Giao các quyền còn hợp lệ theo toàn bộ chuỗi và policy | Chỉ export R42 đến trước 16:30 |
+| **Root principal** | Principal holding source authority that initiates delegation | Alice |
+| **Delegator** | Principal issuing a grant to another at a hop | Alice; next, Binh |
+| **Delegatee** | Principal receiving the grant at that hop | Binh; next, the worker |
+| **Acting principal** | Real principal invoking the protected operation | `report-worker` |
+| **Delegated authority** | Permission set granted for a defined purpose and scope | `report:export` on R42 |
+| **Delegation grant** | Record or proof of one delegation step | G1: Alice → Binh |
+| **Subdelegation** | Delegatee forwarding part of authority when permitted | G2: Binh → worker |
+| **Delegation chain** | Valid linked sequence of grants from source to final actor | `[G1, G2]` |
+| **Audience** | Target service for which the credential is issued | `report-export-api` |
+| **Provenance** | Origin/authority creating the grant, revision, and trail | G1 created by Alice via PEP |
+| **Effective delegated permissions** | Intersection of valid permissions across the entire chain and policy | Export R42 only before 16:30 |
 
-**Actor cuối không trở thành Alice.** Audit cần giữ được cả người gọi thật, người sở hữu thẩm quyền gốc và từng người chuyển giao quyền. Nếu hệ thống chỉ ghi `subject=Alice` trong khi worker thực thi, việc truy cứu trách nhiệm và kiểm soát quyền tại chặng cuối sẽ sai.
+**The final actor does not become Alice.** Audits must preserve the real caller, the root authority holder, and every intermediary transferring authority. If the system records only `subject=Alice` while the worker executes, accountability and last-hop access control break down.
 
-### Quyền thực hiện và quyền ủy quyền là hai việc khác nhau
+### Performing an Action and Delegating It Are Two Different Things
 
 ```text
 canUse(Alice, "report:export", R42) = PERMIT
 
-Không kéo theo:
-canDelegate(Alice, "report:export", R42, Bình) = PERMIT
+Does not imply:
+canDelegate(Alice, "report:export", R42, Binh) = PERMIT
 ```
 
-Hệ thống có thể cho Alice tự xuất báo cáo nhưng cấm chia sẻ quyền xuất. Việc `canDelegate` phải kiểm tra người nhận, action, resource, classification, thời hạn, tenant và policy quản trị. **Không gán quyền ủy quyền ngầm chỉ vì có quyền sử dụng.**
+A system may let Alice export reports herself while prohibiting sharing export rights. `canDelegate` must check recipient, action, resource, classification, duration, tenant, and governance policy. **Never implicitly grant delegation rights merely because use permission exists.**
 
-## 3. Phân biệt delegation, impersonation và credential forwarding
+## 3. Distinguishing Delegation, Impersonation, and Credential Forwarding
 
-| Cơ chế | Identity thực thi | Nguy cơ cần quản lý |
+| Mechanism | Executing Identity | Risk to Manage |
 | --- | --- | --- |
-| **Delegation** | Actor cuối thực hiện với quyền được ủy quyền, giữ chuỗi nguồn | Không được vượt quyền/thời hạn/scope của chuỗi |
-| **Impersonation** | Hệ thống hành động như một user khác theo workflow được phép | Phải giữ actor thật và target identity trong audit |
-| **Service-to-service (app identity)** | Service dùng quyền của chính nó | Không tự tương đương quyền người dùng yêu cầu |
-| **On-behalf-of** | Service hành động thay người dùng trong phạm vi được phép | Phải phân biệt user authority và service audience |
-| **Credential forwarding** | Chuyển nguyên credential hiện có cho bên khác | Dễ mất audience/scope, tạo bearer-token leakage |
-| **Ownership transfer** | Thẩm quyền sở hữu đổi sang chủ thể mới | Không phải một grant có thể thu hồi theo mô hình delegation thường |
+| **Delegation** | Final actor executes using delegated authority, preserving source chain | Must not exceed chain permissions/duration/scope |
+| **Impersonation** | System acts as another user per approved workflow | Must retain real actor and target identity in audit |
+| **Service-to-service (app identity)** | Service uses its own authority | Not automatically equivalent to requesting user's permissions |
+| **On-behalf-of** | Service acts for a user within permitted scope | Must distinguish user authority and service audience |
+| **Credential forwarding** | Passing existing credentials verbatim to another party | Loses audience/scope bounds, causes bearer-token leakage |
+| **Ownership transfer** | Ownership authority moves to a new principal | Not a revocable grant under ordinary delegation |
 
-Một hệ thống có thể triển khai on-behalf-of bằng token exchange hoặc delegated credential; **cách mang bằng chứng khác với việc chứng minh quyền**. Không được coi “JWT ký hợp lệ” là bằng chứng tự động cho mọi bước ủy quyền: token có thể chỉ chứng minh actor, audience hoặc một phần scope.
+A system may implement on-behalf-of via token exchange or delegated credentials; **carrying proof differs from proving authorization**. Never treat "validly signed JWT" as automatic proof for every delegation hop: a token may prove only actor, audience, or partial scope.
 
-### Confused deputy
+### Confused Deputy
 
-Giả sử `report-worker` có database credential đọc mọi tenant. Bình gửi job yêu cầu xuất R90 thuộc T2, trong khi G1 chỉ cho export R42 của T1. Nếu worker dùng quyền service account toàn cục mà không kiểm tra chain, nó trở thành **confused deputy**: dịch vụ đặc quyền thực hiện thao tác ngoài thẩm quyền của người yêu cầu.
+Suppose `report-worker` holds a database credential able to read all tenants. Binh submits a job requesting export of R90 in T2, while G1 permits only exporting R42 in T1. If the worker uses its global service account permissions without checking the chain, it becomes a **confused deputy**: a privileged service executing operations beyond the requester's authority.
 
-Biện pháp: PEP tại worker/service phải gắn **actor gốc, delegatee thực, action, tenant, object, grant chain và policy** với lần thực thi. Credential hạ tầng không thay quyết định authorization theo nghiệp vụ.
+Countermeasure: the PEP at the worker/service must bind **root actor, real delegatee, action, tenant, object, grant chain, and policy** to execution. Infrastructure credentials do not replace business authorization decisions.
 
-## 4. Một chuỗi hợp lệ: nguồn, hop và điểm cuối
+## 4. A Valid Chain: Source, Hops, and Endpoint
 
-Giả định nghiệp vụ:
+Business assumptions:
 
-- Alice có quyền `report:export` trên R42 ở T1 và được phép ủy quyền export R42.
-- G1 từ Alice sang Bình cho phép export R42, hiệu lực `[09:00,17:00)`, cho phép **một** lần tái ủy quyền.
-- G2 từ Bình sang worker chỉ cho export R42, hiệu lực `[10:00,16:30)`, **không** cho tái ủy quyền.
-- Worker phải gọi `report-export-api` bằng identity đã xác minh; resource R42 vẫn thuộc T1.
+- Alice holds `report:export` on R42 in T1 and is permitted to delegate exporting R42.
+- G1 from Alice to Binh allows exporting R42, valid `[09:00,17:00)`, permitting **one** re-delegation hop.
+- G2 from Binh to worker allows exporting R42 only, valid `[10:00,16:30)`, **disallowing** re-delegation.
+- Worker must call `report-export-api` using a verified identity; resource R42 remains in T1.
 
 ```mermaid
 flowchart LR
-    A["Alice: root authority T1"] -->|"G1: export R42, 09:00-17:00, redelegate=1"| B["Bình: delegatee"]
+    A["Alice: root authority T1"] -->|"G1: export R42, 09:00-17:00, redelegate=1"| B["Binh: delegatee"]
     B -->|"G2: export R42, 10:00-16:30, redelegate=0"| C["Report worker"]
     C -->|"POST report R42 export"| D["PEP + PDP"]
-    D --> E{"PERMIT cuối hợp lệ?"}
-    E -->|Có| F["Xuất R42"]
-    E -->|Không| G["Không xuất; audit"]
+    D --> E{"Final PERMIT valid?"}
+    E -->|Yes| F["Export R42"]
+    E -->|No| G["Do not export; audit"]
 ```
 
-`remainingHops=1` ở G1 nghĩa Bình có thể tạo **một cấp grant con**, không có nghĩa Bình được tạo vô hạn người nhận ở cấp đó. Giới hạn **độ sâu** khác giới hạn **số lượng grant con**; nếu doanh nghiệp muốn hạn chế cả fan-out, cần thêm quota hoặc điều kiện số lượng riêng.
+`remainingHops=1` on G1 means Binh can create **one level of child grants**, not an unlimited number of recipients at that level. **Depth** bounds differ from **child grant count** bounds; if the business needs to cap fan-out, add separate quotas or count constraints.
 
-### Chuỗi hợp lệ không chỉ có chữ ký đúng
+### A Valid Chain Requires More Than a Valid Signature
 
-Tại thời điểm worker gọi export, hệ thống phải chứng minh:
+When the worker calls export, the system must prove:
 
 ```text
-rootAuthority(Alice, report:export, R42, T1) hợp lệ
-  AND rootMayDelegate(Alice, report:export, R42, Bình) hợp lệ
-  AND G1: issuer=Alice, delegatee=Bình, scope=T1/R42/export
-  AND G1 được phép tái ủy quyền đúng một cấp
-  AND G2: issuer=Bình, delegatee=report-worker
-  AND G2 là scope con của G1 và không cho tái ủy quyền
-  AND mọi grant còn hiệu lực, chưa bị thu hồi
-  AND caller thật là report-worker
-  AND request dùng đúng audience, tenant, action, resource, context
-  AND không có rào chắn deny bắt buộc
+rootAuthority(Alice, report:export, R42, T1) is valid
+  AND rootMayDelegate(Alice, report:export, R42, Binh) is valid
+  AND G1: issuer=Alice, delegatee=Binh, scope=T1/R42/export
+  AND G1 permits re-delegation for exactly one level
+  AND G2: issuer=Binh, delegatee=report-worker
+  AND G2 is a sub-scope of G1 and disallows re-delegation
+  AND all grants remain active and unrevoked
+  AND real caller is report-worker
+  AND request uses exact audience, tenant, action, resource, context
+  AND no mandatory deny barrier applies
 ```
 
-**Lựa chọn thời điểm kiểm tra root authority là chính sách hệ thống.** Trong mô hình của bài, quyền của Alice và các grant phải còn hiệu lực **tại thời điểm thực thi** (*authorize-at-use*), trừ khi sản phẩm có thiết kế capability độc lập được phê duyệt với scope/expiry cụ thể. Không được âm thầm đổi giữa hai mô hình.
+**When to check root authority is a system policy choice.** In this lesson's model, Alice's authority and all grants must remain valid **at execution time** (*authorize-at-use*), unless the product has an approved standalone capability design with explicit scope/expiry. Never silently switch between models.
 
-## 5. Quyền được thu hẹp qua mỗi hop: attenuation
+## 5. Authority Narrows at Each Hop: Attenuation
 
-**Attenuation** nghĩa mỗi bước chỉ có thể giữ nguyên hoặc **thu hẹp** khả năng được ủy quyền, không tự mở rộng. Những chiều phổ biến:
+**Attenuation** means each step may preserve or **narrow** delegated capabilities, never widen them. Common dimensions:
 
-| Chiều ràng buộc | G1 Alice → Bình | G2 Bình → worker | Hợp lệ? |
+| Constraint Dimension | G1 Alice → Binh | G2 Binh → worker | Valid? |
 | --- | --- | --- | --- |
-| Action | `{report:read, report:export}` | `{report:export}` | Có: tập con |
-| Resource | `{R42, R43}` | `{R42}` | Có: tập con |
-| Tenant | `T1` | `T1` | Có |
-| Bắt đầu | `09:00` | `10:00` | Có: không sớm hơn |
-| Kết thúc | `17:00` | `16:30` | Có: không muộn hơn |
-| Độ sâu còn lại | `1` | `0` | Có: giảm |
-| Quyền tái ủy quyền | `true` | `false` | Có |
-| Classification | Tối đa `internal` | Chỉ `internal` | Có |
-| Audience | Credential G1 cho dịch vụ cấp grant | Credential G2 cho report-export API | Cần được dịch vụ tin cậy phát đúng audience |
+| Action | `{report:read, report:export}` | `{report:export}` | Yes: subset |
+| Resource | `{R42, R43}` | `{R42}` | Yes: subset |
+| Tenant | `T1` | `T1` | Yes |
+| Start | `09:00` | `10:00` | Yes: no earlier |
+| End | `17:00` | `16:30` | Yes: no later |
+| Remaining depth | `1` | `0` | Yes: decreases |
+| Re-delegation right | `true` | `false` | Yes |
+| Classification | Up to `internal` | Strictly `internal` | Yes |
+| Audience | G1 credential for grant-issuing service | G2 credential for report-export API | Must be issued by trusted service with exact audience |
 
-Những thay đổi **không được phép** trong ví dụ:
+Disallowed changes in the example:
 
-- G1 chỉ `report:read`, G2 thêm `report:export`.
-- G1 chỉ R42, G2 mở sang R43 hoặc mọi báo cáo `*`.
-- G1 thuộc T1, G2 trỏ sang T2.
-- G1 hết hạn 17:00, G2 ghi 20:00.
-- G1 cấm subdelegation, G2 vẫn được tạo.
-- G2 còn `remainingHops=1` khi G1 chỉ cho tối đa một cấp con.
+- G1 has only `report:read`, G2 adds `report:export`.
+- G1 covers only R42, G2 widens to R43 or all reports `*`.
+- G1 belongs to T1, G2 points to T2.
+- G1 expires at 17:00, G2 specifies 20:00.
+- G1 forbids subdelegation, yet G2 is still created.
+- G2 retains `remainingHops=1` when G1 permits at most one child level.
 
-### Cách tính quyền hiệu lực
+### Computing Effective Permissions
 
-Với mỗi chiều là tập hợp, quyền hiệu lực phải nằm trong **giao của tất cả tập được cấp**, đồng thời bị giới hạn bởi điều kiện bổ sung:
+With each dimension modeled as a set, effective authority must lie within the **intersection of all granted sets**, further bounded by extra constraints:
 
 \[
 P_{\mathrm{effective}} \subseteq P_{\mathrm{root}} \cap P_{G1} \cap P_{G2}
@@ -156,29 +156,29 @@ P_{\mathrm{effective}} \subseteq P_{\mathrm{root}} \cap P_{G1} \cap P_{G2}
 R_{\mathrm{effective}} \subseteq R_{\mathrm{root}} \cap R_{G1} \cap R_{G2}
 \]
 
-Không thể chỉ tính giao quyền dạng action mà bỏ scope resource, tenant, thời gian hoặc context. Một action `report:export` ở đúng tập quyền nhưng trên R90 vẫn phải bị từ chối.
+You cannot compute action intersection alone while ignoring resource scope, tenant, time, or context. An action `report:export` in the action set yet targeting R90 must still be denied.
 
-## 6. Ai có thể tái ủy quyền?
+## 6. Who May Re-Delegate?
 
-Một delegatee chỉ được tạo grant con khi:
+A delegatee may create a child grant only when:
 
-1. Có một grant cha **đang hợp lệ** cho đúng action/resource/tenant.
-2. Grant cha có thuộc tính `canRedelegate=true` và còn ngân sách độ sâu.
-3. Policy cho phép **loại người nhận** của grant con (người dùng, service principal, nhóm).
-4. Grant con không rộng hơn grant cha về quyền, scope, thời hạn và điều kiện.
-5. Người gọi thật của API tạo grant chính là delegatee của grant cha, hoặc một actor quản trị **được ủy quyền rõ** với audit riêng.
-6. Không vi phạm SoD, policy dữ liệu nhạy cảm, giới hạn share hoặc ràng buộc người nhận.
-7. Thao tác được tạo bởi PEP/PAP có thẩm quyền và được lưu/truy vết trong nguồn dữ liệu đáng tin cậy.
+1. A **currently valid** parent grant exists for the exact action/resource/tenant.
+2. The parent grant carries `canRedelegate=true` and remaining depth budget.
+3. Policy permits the **recipient type** of the child grant (user, service principal, group).
+4. The child grant is no broader than the parent in permissions, scope, duration, and conditions.
+5. The real caller of the grant-creation API is the parent grant's delegatee, or an administrative actor **explicitly authorized** with separate auditing.
+6. No violation of SoD, sensitive data policies, sharing limits, or recipient constraints.
+7. Creation is performed by an authoritative PEP/PAP and persisted/traced in trusted storage.
 
-**Một user có role `team_admin` không mặc định được tái ủy quyền những gì Alice giao cho Bình.** Nếu quản trị viên được phép hủy hoặc quản lý grant, đó là **action quản trị riêng**, không phải quyền của grant cha.
+**A user holding `team_admin` cannot by default re-delegate what Alice delegated to Binh.** If admins may cancel or manage grants, that is a **separate administrative action**, not authority derived from the parent grant.
 
-### Subdelegation có phải chuyển nhượng?
+### Is Subdelegation a Transfer?
 
-Không. Bình có thể giữ G1 trong khi worker dùng G2, nhưng worker chỉ có scope G2. Nếu ứng dụng muốn **chuyển hẳn quyền** và vô hiệu grant cũ, phải mô tả đó là cơ chế transfer/rotate riêng, có tính nguyên tử và audit; không suy ra từ việc tạo grant con.
+No. Binh may retain G1 while the worker uses G2, yet the worker holds only G2's scope. If an application wishes to **fully transfer authority** and invalidate the old grant, define that as a separate atomic transfer/rotate mechanism with auditing; never infer it from creating a child grant.
 
-## 7. Tenant và object scope xuyên suốt chuỗi
+## 7. Tenant and Object Scope Across the Entire Chain
 
-Mô hình SaaS có tenant T1 và T2 cần kiểm tra ở từng hop:
+A SaaS model with tenants T1 and T2 must verify at every hop:
 
 ```text
 verifiedTenantId
@@ -188,62 +188,62 @@ verifiedTenantId
   == resource.tenantId
 ```
 
-Đây là quy tắc cho sản phẩm **không hỗ trợ chia sẻ liên tenant**. Nếu có chia sẻ liên tenant hợp pháp, cần mô hình chính sách tường minh về tenant nguồn/đích, actor nhận, audience, resource, approval và expiry; không bỏ rào chắn tenant trên tất cả endpoint chỉ để “hỗ trợ delegation”.
+This rule applies to products **without cross-tenant sharing**. If legitimate cross-tenant sharing exists, it requires an explicit policy model covering source/target tenants, receiving actor, audience, resource, approval, and expiry; never drop tenant guards on all endpoints just to "support delegation."
 
-| Thuộc tính | Nguồn tin cậy | Không được lấy làm căn cứ cấp quyền |
+| Attribute | Trusted Source | Must Not Serve as Authorization Basis |
 | --- | --- | --- |
-| Caller thật | Authentication/session/mTLS workload identity đã xác minh | `X-User-ID` tự khai |
-| Active tenant | Server kiểm tra tenant membership | `tenantId` trong URL/body chưa xác minh |
-| Role/permission gốc | IAM/entitlement store và PDP | `roles` do client gửi |
-| Grant và parent link | Grant repository hoặc credential đã xác minh | Mảng `chain` tự chế trong request |
-| Resource tenant/status | Resource database/service | `resourceTenantId` tự gửi |
-| Grant expiry/revocation | Grant store/STS/nguồn revocation đã phê duyệt | Timestamp từ client |
-| MFA và session freshness | Session/IdP đáng tin | `mfaVerified=true` do client gửi |
+| Real caller | Verified authentication/session/mTLS workload identity | Self-declared `X-User-ID` |
+| Active tenant | Server-verified tenant membership | Unverified `tenantId` in URL/body |
+| Source role/permission | IAM/entitlement store and PDP | Client-supplied `roles` |
+| Grant and parent link | Grant repository or verified credential | Forged `chain` array in request |
+| Resource tenant/status | Resource database/service | Client-supplied `resourceTenantId` |
+| Grant expiry/revocation | Grant store/STS/approved revocation source | Client timestamps |
+| MFA and session freshness | Trusted session/IdP | Client-supplied `mfaVerified=true` |
 
-**Không đồng nhất cùng tên nhóm/tenant với cùng ID.** Một grant dành cho `finance@T1` không cấp cho `finance@T2`; một grant trên R42 không tự áp cho file/attachment khác tenant chỉ vì đường dẫn URL có cùng ID.
+**Never equate identical group/tenant names with identical IDs.** A grant for `finance@T1` does not authorize `finance@T2`; a grant on R42 does not automatically apply to a file/attachment in another tenant merely because the URL path shares an ID.
 
-## 8. Thời gian hiệu lực của chuỗi
+## 8. Validity Time of the Chain
 
-Grant thường có khoảng thời gian nửa mở `[validFromUtc, validUntilUtc)`:
+Grants typically use a half-open interval `[validFromUtc, validUntilUtc)`:
 
 ```text
 validFromUtc <= trustedNowUtc < validUntilUtc
 ```
 
-Với G1 `[09:00,17:00)` và G2 `[10:00,16:30)`:
+For G1 `[09:00,17:00)` and G2 `[10:00,16:30)`:
 
-| Thời điểm theo cùng một timezone | G1 | G2 | Chuỗi hợp lệ về thời gian? |
+| Time in Same Timezone | G1 | G2 | Chain Valid in Time? |
 | --- | --- | --- | --- |
-| 09:30 | Còn hạn | Chưa bắt đầu | Không |
-| 10:00 | Còn hạn | Bắt đầu có hiệu lực | Có |
-| 16:29:59 | Còn hạn | Còn hạn | Có |
-| 16:30:00 | Còn hạn | Hết hạn | Không |
-| 17:00:00 | Hết hạn | Hết hạn | Không |
+| 09:30 | Active | Not started | No |
+| 10:00 | Active | Becomes effective | Yes |
+| 16:29:59 | Active | Active | Yes |
+| 16:30:00 | Active | Expired | No |
+| 17:00:00 | Expired | Expired | No |
 
-Đối với hệ thống nhiều vùng, lưu **UTC instants** và dùng clock server/STS đáng tin cậy. Nếu nghiệp vụ kết hợp khung giờ địa phương của tenant, cần dùng IANA time zone và lịch nghỉ theo policy riêng; không cộng offset thủ công.
+For multi-region systems, store **UTC instants** and use a trusted server/STS clock. If business logic incorporates a tenant's local business hours, use IANA time zones and holiday calendars per dedicated policy; never add offsets manually.
 
-### Tuổi MFA không phải hạn của grant
+### MFA Age Is Not Grant Duration
 
-Grant còn hạn đến 17:00 nhưng action nhạy cảm yêu cầu MFA trong vòng 15 phút vẫn có thể bị từ chối lúc 15:00 nếu lần MFA cuối quá cũ. Ngược lại, session/token còn hạn không làm sống lại grant đã bị thu hồi.
+A grant valid until 17:00 for a sensitive action requiring MFA within 15 minutes can still be denied at 15:00 if the last MFA is too old. Conversely, an unexpired session/token never revives a revoked grant.
 
-**Clock skew** nên được quản lý như thuộc tính hạ tầng và policy. Không dùng một khoảng “ân hạn” tùy ý để tự kéo dài quyền ngoài mốc `validUntilUtc` của grant bảo mật nhạy cảm.
+**Clock skew** must be managed as an infrastructure and policy property. Never use an arbitrary "grace period" to implicitly extend privileges past `validUntilUtc` on sensitive security grants.
 
-## 9. Chiều sâu, fan-out và vòng lặp ủy quyền
+## 9. Depth, Fan-Out, and Delegation Cycles
 
-Chuỗi A → B → C → D có **ba hop**, dù chỉ có một root principal. Việc cho phép tái ủy quyền không có nghĩa không giới hạn chiều dài:
+Chain A → B → C → D has **three hops**, despite having one root principal. Allowing re-delegation does not mean unbounded length:
 
-- **Maximum depth:** số hop tối đa tính từ root; mỗi grant con làm giảm ngân sách.
-- **Fan-out quota:** số grant con mà một grant cha có thể tạo, ví dụ tối đa hai worker.
-- **Recipient allowlist:** chỉ những người hoặc workload đáp ứng điều kiện được nhận.
-- **No cycles:** B không thể tạo chuỗi B → A → B để làm mới depth hoặc né revocation.
-- **No privilege amplification:** nhiều grant con không được hợp nhất để tạo quyền lớn hơn grant cha.
-- **Expiry/TTL:** grant con không sống lâu hơn cha và không vượt hạn policy.
+- **Maximum depth:** max hops from root; each child grant decrements the budget.
+- **Fan-out quota:** how many child grants one parent grant can spawn, e.g., at most two workers.
+- **Recipient allowlist:** only qualifying users or workloads may receive grants.
+- **No cycles:** B cannot create B → A → B to reset depth or evade revocation.
+- **No privilege amplification:** multiple child grants must never merge into broader authority than the parent grant.
+- **Expiry/TTL:** a child grant cannot outlive its parent or exceed policy limits.
 
-Nếu tính đường quan hệ từ database, cần có **visited set**, depth/node budget và kiểm soát cycle khi tạo grant; khi dữ liệu graph bất thường hoặc vượt giới hạn chưa được phê duyệt, evaluator **không được trả `PERMIT`** từ một chuỗi chưa xác minh đầy đủ.
+If resolving paths from a database, use a **visited set**, depth/node budgets, and cycle checks at grant creation; whenever graph data is anomalous or exceeds unapproved bounds, the evaluator **must never return `PERMIT`** from an incompletely verified chain.
 
-## 10. Grant schema có provenance và ràng buộc
+## 10. Grant Schema with Provenance and Constraints
 
-Một grant cho một hop có thể biểu diễn:
+A grant for one hop may be represented as:
 
 ```json
 {
@@ -267,106 +267,106 @@ Một grant cho một hop có thể biểu diễn:
 }
 ```
 
-**Đây là dữ liệu minh họa**, không phải định dạng token/SDK bắt buộc. `G1` phải có parent `null`, `delegatorId=Alice`, `delegateeId=Bình`, được phát hành có thẩm quyền, `canRedelegate=true`, `remainingHops=1`, scope bao phủ G2 và thời hạn không sớm hơn G2.
+**This is illustrative data**, not a mandatory token/SDK format. `G1` must have `null` parent, `delegatorId=Alice`, `delegateeId=Binh`, issued with authority, `canRedelegate=true`, `remainingHops=1`, scope covering G2, and expiry no earlier than G2.
 
-### Các trường khác có thể cần
+### Other Fields That May Be Needed
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `rootPrincipalId` | Liên kết nguồn ban đầu, không do client quyết định |
-| `purpose`, `ticketId` | Giới hạn mục đích nghiệp vụ và approval |
-| `recipientType` | Phân biệt user, workload, partner |
-| `proofOfPossessionKeyId` | Ràng buộc credential với holder khi protocol hỗ trợ |
-| `issuer`, `audience`, `jti` | Kiểm chứng issuer, bên nhận, chống replay theo chính sách |
-| `parentRevision`, `parentHash` | Phát hiện liên kết hoặc phiên bản cha bị thay đổi |
-| `policyVersion` | Gắn điều kiện với bản chính sách đang có hiệu lực |
-| `revocationRevision` | Phục vụ thu hồi và invalidation cache |
-| `approvalId` | Truy vết phê duyệt với quyền nhạy cảm |
+| `rootPrincipalId` | Links original source, never chosen by client |
+| `purpose`, `ticketId` | Bounds business purpose and approval |
+| `recipientType` | Distinguishes user, workload, partner |
+| `proofOfPossessionKeyId` | Binds credential to holder when protocol supports it |
+| `issuer`, `audience`, `jti` | Verifies issuer, recipient, replay protection per policy |
+| `parentRevision`, `parentHash` | Detects modified parent link or version |
+| `policyVersion` | Ties conditions to active policy version |
+| `revocationRevision` | Supports revocation and cache invalidation |
+| `approvalId` | Traces approvals for sensitive permissions |
 
-**Có `parentHash` không thay thế xác thực chữ ký/nguồn dữ liệu.** Nếu grant là token, hệ thống cần verify chữ ký, issuer, audience, lifetime, key rotation và trust chain phù hợp. Nếu grant là DB record, cần kiểm soát quyền tạo/sửa, tính toàn vẹn và transactional revision.
+**Having `parentHash` does not replace signature/data-source authentication.** If grants are tokens, verify signatures, issuer, audience, lifetime, key rotation, and trust chains. If grants are DB records, enforce creation/modification authorization, integrity, and transactional revisions.
 
-## 11. Kiểm tra từng hop, không chỉ grant cuối
+## 11. Verifying Every Hop, Not Only the Leaf Grant
 
-Một grant G2 có thể nhìn hợp lệ riêng lẻ nhưng không được chấp nhận vì:
-
-```text
-G1: Alice -> Bình, report:read R42
-G2: Bình  -> Worker, report:export R42
-
-G2 không thuộc tập quyền G1 => DENY.
-```
-
-Hoặc:
+A grant G2 may look valid in isolation yet fail acceptance because:
 
 ```text
-G1: Alice -> Bình, report:export R42, canRedelegate=false
-G2: Bình  -> Worker, report:export R42
+G1: Alice -> Binh, report:read R42
+G2: Binh  -> Worker, report:export R42
 
-G1 cấm tái ủy quyền => DENY, dù action/resource giống nhau.
+G2 is not within G1's permission set => DENY.
 ```
 
-Một evaluator cần kiểm tra **toàn chuỗi từ root đến leaf**:
+Or:
 
-1. Dữ liệu về chain có đầy đủ và đúng nguồn không?
-2. Các ID grant có tồn tại, không bị trùng/cycle và parent link khớp không?
-3. Root delegator có **quyền sử dụng và quyền ủy quyền** cần thiết không?
-4. Mỗi grant có nguồn cấp tin cậy, đúng tenant và actor tham gia không?
-5. Người tạo grant con có đúng là `delegatee` của grant cha không?
-6. Cha có cho subdelegation và còn budget depth không?
-7. Quyền, resource, thời hạn và caveat của con có nằm trong phạm vi cha không?
-8. Grant nào bị revoke, disabled, hết hạn hoặc chưa có hiệu lực không?
-9. Caller cuối có đúng là `delegatee` của grant lá không?
-10. Audience, function, object, classification, MFA, SoD và context còn hợp lệ không?
+```text
+G1: Alice -> Binh, report:export R42, canRedelegate=false
+G2: Binh  -> Worker, report:export R42
 
-Mọi bước đều quan trọng. **Không có `PERMIT` cuối hợp lệ thì PEP không thực hiện action**, dù một hoặc vài bước phía trên có vẻ hợp lệ.
+G1 forbids re-delegation => DENY, even though action/resource match.
+```
 
-## 12. RBAC, ABAC, ReBAC và delegation chain
+An evaluator must check the **entire chain from root to leaf**:
 
-Delegation không thay thế mô hình cấp quyền cơ bản:
+1. Is chain data complete and from trusted sources?
+2. Do grant IDs exist, free of duplicates/cycles, with matching parent links?
+3. Does the root delegator hold the necessary **use and delegate permissions**?
+4. Does each grant have a trusted issuer, exact tenant, and participating actors?
+5. Is the child grant's creator the exact `delegatee` of the parent grant?
+6. Does the parent permit subdelegation with remaining depth budget?
+7. Are the child's permissions, resources, duration, and caveats within the parent's scope?
+8. Is any grant revoked, disabled, expired, or not yet effective?
+9. Is the final caller the exact `delegatee` of the leaf grant?
+10. Do audience, function, object, classification, MFA, SoD, and context remain valid?
 
-| Cơ chế | Chịu trách nhiệm gì? | Ví dụ |
+Every step matters. **Without a valid final `PERMIT`, the PEP does not execute the action**, even if one or several upstream hops look valid.
+
+## 12. RBAC, ABAC, ReBAC, and Delegation Chains
+
+Delegation does not replace fundamental access control models:
+
+| Mechanism | What Is It Responsible For? | Example |
 | --- | --- | --- |
-| **RBAC** | Xác định quyền nguồn từ role/permission | Alice có `report:exporter@T1` |
-| **ABAC** | Áp resource state, thời điểm, classification, MFA | R42 đã published, MFA đủ mới |
-| **ReBAC** | Xét ownership/team relationship của root hoặc actor | Alice quản lý project chứa R42 |
-| **Delegation** | Cung cấp đường quyền có kiểm soát từ root tới delegatee | Alice → Bình → worker |
-| **Tenant isolation** | Chặn việc dùng đường quyền ở sai tenant | T1 không thành T2 |
-| **SoD** | Ngăn actor tự hoàn thành vai trò xung đột | Người tạo giao dịch không tự duyệt |
-| **PEP/PDP** | Đánh giá và thực thi quyết định cuối | Chặn export khi mất một điều kiện |
+| **RBAC** | Determines source authority from roles/permissions | Alice holds `report:exporter@T1` |
+| **ABAC** | Enforces resource state, time, classification, MFA | R42 is published, MFA is fresh |
+| **ReBAC** | Checks ownership/team relations of root or actor | Alice manages the project containing R42 |
+| **Delegation** | Provides a controlled authority path from root to delegatee | Alice → Binh → worker |
+| **Tenant isolation** | Blocks using an authority path in the wrong tenant | T1 never becomes T2 |
+| **SoD** | Prevents an actor from fulfilling conflicting roles | Transaction creator cannot self-approve |
+| **PEP/PDP** | Evaluates and enforces the final decision | Blocks export when any condition fails |
 
-Ví dụ có thể phát hiện quyền nguồn từ `role=report_exporter`, quyền trên R42 từ quan hệ `project_owner`, rồi áp ABAC `classification=internal`. Dù root thỏa cả ba, bước Bình → worker vẫn cần **quyền tái ủy quyền tường minh**.
+For instance, source authority may come from `role=report_exporter`, authority on R42 from `project_owner`, plus ABAC `classification=internal`. Even if the root satisfies all three, the Binh → worker step still requires **explicit re-delegation permission**.
 
-### Đừng dùng delegation để tự cấp role
+### Never Use Delegation to Self-Grant Roles
 
-Delegation cho action `report:export` không tự biến worker thành `tenant_admin` hoặc `report_exporter` trong IAM. Nếu sản phẩm cần tạo một role binding thật, đó là **`tenant:grant-role`**, một action quản trị cần quyền và SoD riêng. Tạo role từ một grant không có `tenant:grant-role` là **privilege escalation**.
+A delegation for `report:export` does not automatically turn a worker into `tenant_admin` or `report_exporter` in IAM. If a product needs to create an actual role binding, that is **`tenant:grant-role`**, an administrative action requiring its own permissions and SoD. Creating a role via a grant lacking `tenant:grant-role` is **privilege escalation**.
 
-## 13. Ma trận quyết định trên chuỗi nhiều cấp
+## 13. Multi-Hop Decision Matrix
 
-| Yêu cầu | Tình trạng chain | Context/resource | Quyết định |
+| Request | Chain State | Context / Resource | Decision |
 | --- | --- | --- | --- |
-| Worker export R42 | G1 và G2 hợp lệ, scope con | R42 internal tại T1, policy thỏa | `PERMIT` |
-| Worker đọc R42 nhưng G2 chỉ export | Action read không thuộc G2 | Cùng tenant | `DENY` |
-| Worker export R43 | G2 chỉ R42 | R43 tại T1 | `DENY` |
-| Worker export R90 | G2 thuộc T1 | R90 thuộc T2 | `DENY` |
-| Bình tạo G2 nhưng G1 cấm redelegation | Sai quyền tại hop cha | Mọi điều kiện khác đúng | `DENY` |
-| Worker export sau `validUntilUtc` G2 | G2 hết hạn | G1 còn hạn | `DENY` |
-| Worker export khi G1 đã revoke | Ancestor bị thu hồi | G2 còn tồn tại | `DENY` |
-| Worker dùng credential cho API khác | Audience không khớp | Có action scope | Không chấp nhận credential |
-| Job có `authorized=true` do client tự gửi | Không có bằng chứng chuỗi | Action nhạy cảm | Không thực thi |
-| Worker export nhưng R42 đã deleted | Chuỗi nguyên vẹn | State không cho phép | `DENY` |
-| Root mất entitlement được yêu cầu at-use | G1/G2 còn hạn | Thẩm quyền nguồn hết hiệu lực | Không cấp quyền |
-| PIP timeout giữa lúc tải G1 | Không có snapshot đầy đủ | Không biết quyền nguồn | Lỗi đánh giá, không thực thi |
+| Worker exports R42 | G1 and G2 valid, narrowed scope | R42 internal in T1, policy satisfied | `PERMIT` |
+| Worker reads R42 while G2 is export-only | Read action not in G2 | Same tenant | `DENY` |
+| Worker exports R43 | G2 covers only R42 | R43 in T1 | `DENY` |
+| Worker exports R90 | G2 belongs to T1 | R90 belongs to T2 | `DENY` |
+| Binh creates G2 yet G1 forbids redelegation | Invalid permission at parent hop | All other conditions true | `DENY` |
+| Worker exports after G2 `validUntilUtc` | G2 expired | G1 still unexpired | `DENY` |
+| Worker exports when G1 is revoked | Ancestor revoked | G2 record still exists | `DENY` |
+| Worker uses credential for another API | Audience mismatch | Action scope matches | Reject credential |
+| Job carries client-supplied `authorized=true` | No chain proof | Sensitive action | Do not execute |
+| Worker exports yet R42 is deleted | Chain intact | State disallowed | `DENY` |
+| Root loses entitlement required at-use | G1/G2 unexpired | Source authority expired | Do not grant access |
+| PIP times out loading G1 | Incomplete snapshot | Source authority unknown | Evaluation error, do not execute |
 
-**Lưu ý:** `DENY` là kết quả khi dữ liệu đáng tin chứng minh một điều kiện không thỏa. Nếu không thể đánh giá do nguồn dữ liệu lỗi, có thể dùng `INDETERMINATE` hoặc lỗi nội bộ; **cả hai đều không cho phép action**.
+**Note:** `DENY` is returned when trusted data proves a condition fails. When evaluation is impossible due to failing data sources, use `INDETERMINATE` or an internal error; **neither permits the action**.
 
-## 14. PEP, PDP, PIP và PAP trong chuỗi ủy quyền
+## 14. PEP, PDP, PIP, and PAP in Delegation Chains
 
-Một kiến trúc thường có:
+A typical architecture includes:
 
-- **PEP (Policy Enforcement Point):** API, worker hoặc service chặn action nếu quyết định cuối không phải `PERMIT`.
-- **PDP (Policy Decision Point):** xét quyền nguồn, từng hop, SoD, tenant, object và context theo policy.
-- **PIP (Policy Information Point):** cung cấp grant, parent link, role, resource state, tenant, revocation và bằng chứng MFA từ nguồn có thẩm quyền.
-- **PAP (Policy Administration Point):** quản lý policy cho phép delegation/subdelegation, depth, scope, approval, expiry và các bản phát hành.
+- **PEP (Policy Enforcement Point):** API, worker, or service blocking the action unless the final decision is `PERMIT`.
+- **PDP (Policy Decision Point):** Evaluates source authority, every hop, SoD, tenant, object, and context per policy.
+- **PIP (Policy Information Point):** Supplies grants, parent links, roles, resource state, tenant, revocation, and MFA proof from authoritative sources.
+- **PAP (Policy Administration Point):** Governs policies allowing delegation/subdelegation, depth, scope, approval, expiry, and published releases.
 
 ```mermaid
 sequenceDiagram
@@ -375,39 +375,39 @@ sequenceDiagram
     participant PIP as Grant store + IAM + Resource PIP
     participant PDP as PDP
     participant PAP as Policy store
-    W->>PEP: Export R42, proof tham chiếu G2
-    PEP->>PEP: Xác thực workload identity và audience
-    PEP->>PIP: Tải G2, G1, quyền nguồn, R42 và trạng thái thu hồi
-    PIP-->>PEP: Snapshot tin cậy, đầy đủ, có revision
+    W->>PEP: Export R42, proof referencing G2
+    PEP->>PEP: Authenticate workload identity and audience
+    PEP->>PIP: Load G2, G1, source authority, R42, and revocation state
+    PIP-->>PEP: Trusted, complete snapshot with revisions
     PEP->>PDP: actor, action, resource, tenant, chain, context
-    PAP-->>PDP: Policy version đã phát hành
-    PDP-->>PEP: PERMIT, DENY hoặc lỗi đánh giá
-    alt PERMIT cuối hợp lệ
-        PEP->>PEP: Kiểm tra điều kiện tại điểm thực thi
-        PEP-->>W: Kết quả export đúng phạm vi
-    else Không PERMIT
-        PEP-->>W: Không xuất, audit reason
+    PAP-->>PDP: Published policy version
+    PDP-->>PEP: PERMIT, DENY, or evaluation error
+    alt Valid final PERMIT
+        PEP->>PEP: Check conditions at execution point
+        PEP-->>W: Scoped export result
+    else Not PERMIT
+        PEP-->>W: Do not export, audit reason
     end
 ```
 
-Sơ đồ là **mô hình chức năng**: một hệ thống có thể để PDP trực tiếp gọi PIP, hoặc kết hợp các thành phần trong một service. Không bắt buộc PAP được truy vấn ở mỗi request; PDP có thể dùng policy đã phát hành và được đồng bộ nhất quán.
+This diagram is a **functional model**: a system may let the PDP query the PIP directly, or colocate components in one service. The PAP need not be queried on every request; the PDP may evaluate against consistently synced published policies.
 
-### Bằng chứng cần lấy từ đâu?
+### Where Must Evidence Come From?
 
-| Dữ kiện | Nguồn tin cậy | Lỗi nếu tin nhầm |
+| Fact | Trusted Source | Flaw If Wrongly Trusted |
 | --- | --- | --- |
-| Caller thực | Session/workload identity đã xác thực | Worker giả là Alice |
-| Root authorization | IAM/entitlement và policy nguồn | Delegator chia sẻ quyền mình không có |
-| Root delegation right | Policy cho action `delegate` riêng | Có quyền dùng bị hiểu thành quyền chia sẻ |
-| Chain provenance | Repository hoặc STS có xác minh toàn bộ grant | Client tự tạo/ghép G1, G2 |
-| Parent grant | Grant store có scope/expiry/revision | G2 được dùng sau khi G1 bị revoke |
-| Tenant/resource | Resource service và verified tenant context | Lộ object chéo tenant |
-| MFA/clock | IdP/session/clock tin cậy | Giả ngữ cảnh để vượt policy |
-| Policy revision | Bản đã phát hành | PDP dùng quy tắc cũ hoặc draft |
+| Real caller | Authenticated session/workload identity | Worker poses as Alice |
+| Root authorization | IAM/entitlements and source policy | Delegator shares authority they lack |
+| Root delegation right | Policy for dedicated `delegate` action | Use permission mistaken for sharing permission |
+| Chain provenance | Repository or STS verifying entire grant | Client forges/splices G1, G2 |
+| Parent grant | Grant store with scope/expiry/revision | G2 used after G1 revoked |
+| Tenant/resource | Resource service and verified tenant context | Cross-tenant object leak |
+| MFA/clock | Trusted IdP/session/clock | Spoofed context bypasses policy |
+| Policy revision | Published release | PDP evaluates stale or draft rules |
 
-## 15. TypeScript: mô hình grant và context để đánh giá
+## 15. TypeScript: Modeling Grants and Context for Evaluation
 
-Mã dưới là **ví dụ TypeScript cho một policy cố định**, không phải SDK hay triển khai toàn bộ token validation. Các adapter phía server phải xác minh schema runtime, chữ ký nếu dùng credential ký, tính đầy đủ của chain và nguồn dữ liệu trước khi gọi.
+The code below is a **TypeScript example for a fixed policy**, not an SDK or full token validation implementation. Server-side adapters must validate runtime schemas, signatures if using signed credentials, chain completeness, and data sources before calling it.
 
 ```ts
 type Action = "report:read" | "report:export";
@@ -439,7 +439,7 @@ type Report = {
   version: number;
 };
 
-// Bằng chứng quyền nguồn do PDP/IAM đã xác minh, KHÔNG từ request body.
+// Source authority proof verified by PDP/IAM, NOT from request body.
 type RootAuthority = {
   rootPrincipalId: string;
   tenantId: string;
@@ -452,13 +452,13 @@ type RootAuthority = {
 };
 
 type DelegatedRequest = {
-  callerId: string;             // Từ authenticated workload/session.
-  verifiedTenantId: string;     // Server đã xác minh.
-  serviceAudience: string;      // Dịch vụ thực tế đang nhận.
-  action: Action;               // Map từ route/function server.
-  report: Report | null;        // Tải từ resource owner.
-  trustedNowMs: number;        // Từ clock hạ tầng.
-  mfaVerified: boolean;        // Context đã được xác minh.
+  callerId: string;             // From authenticated workload/session.
+  verifiedTenantId: string;     // Verified by server.
+  serviceAudience: string;      // Actual receiving service.
+  action: Action;               // Mapped from server route/function.
+  report: Report | null;        // Loaded from resource owner.
+  trustedNowMs: number;         // From infrastructure clock.
+  mfaVerified: boolean;         // Verified context.
   chainSnapshotComplete: boolean;
   rootAuthority: RootAuthority;
 };
@@ -487,15 +487,15 @@ function validatedGrantWindow(grant: DelegationGrant) {
 }
 ```
 
-`remainingHops` đếm **số cấp con còn có thể tạo**, không phải số grant hiện có. `audience` gắn với credential/điểm sử dụng của hop; một credential chỉ dành cho service A không được tự gửi sang service B. Mỗi credential con phải do **nguồn phát hành tin cậy** tạo với audience mới được phê duyệt; việc khác audience giữa hai grant không tự tạo quyền chuyển audience.
+`remainingHops` counts **how many child levels may still be created**, not the count of existing grants. `audience` binds the hop's credential/usage point; a credential meant only for service A must not be forwarded to service B. Every child credential must be minted by a **trusted issuer** with an approved new audience; differing audiences between two grants do not confer arbitrary audience-switching rights.
 
-### Tại sao không dùng một cờ `isDelegated`?
+### Why Not Use an `isDelegated` Flag?
 
-`isDelegated=true` không nói ai giao quyền, quyền gì, resource nào, lúc nào hoặc người nhận tiếp theo có hợp lệ không. Một grant đầy đủ cần có **đường nguồn gốc**, các giới hạn cụ thể và cách thu hồi. Nếu grant chỉ có boolean, rất khó phân biệt “có bằng chứng ủy quyền” với “client yêu cầu được tin”.
+`isDelegated=true` does not say who delegated, what permission, which resource, when, or whether the next recipient is valid. A complete grant needs **a provenance chain**, concrete bounds, and revocation support. If a grant is just a boolean, it is nearly impossible to tell "has delegation proof" apart from "client asked to be trusted."
 
-## 16. TypeScript: xác minh từng hop và quyết định cuối
+## 16. TypeScript: Verifying Each Hop and Final Decision
 
-Hàm sau nhận `chain` **đã được sắp đúng thứ tự root → leaf**, giả định chuỗi được nạp từ grant repository/STS tin cậy. Chính hàm vẫn kiểm tra các liên kết, scope và giới hạn trước khi trả `PERMIT`.
+The following function expects `chain` **already ordered root → leaf**, assuming the chain was loaded from a trusted grant repository/STS. The function itself still checks links, scope, and constraints before returning `PERMIT`.
 
 ```ts
 function validateGrantShape(g: DelegationGrant): void {
@@ -552,7 +552,7 @@ function authorizeDelegationChain(
   if (req.report.status !== "published") {
     return deny("report-not-published");
   }
-  // Policy minh họa: restricted không được export qua delegation này.
+  // Sample policy: restricted reports cannot be exported via this delegation.
   if (req.report.classification !== "internal") {
     return deny("classification-not-delegable");
   }
@@ -645,21 +645,21 @@ function authorizeDelegationChain(
 }
 ```
 
-### Đọc kỹ giới hạn của code
+### Carefully Reviewing the Code's Limitations
 
-- `sourceVerified=true` **chỉ được tạo bởi adapter/PDP đáng tin cậy**. Nếu nhận cờ này từ client rồi gắn vào `req`, toàn bộ kiểm tra root mất ý nghĩa.
-- Code áp một chính sách cố định: chỉ report `published internal` và export cần MFA. Policy production có thể có ràng buộc **purpose, recipient allowlist, group, ACL, legal hold, SoD** khác.
-- Code kiểm tra depth, không kiểm soát **fan-out/quota số grant con**. Điều đó phải được quản lý ở lúc tạo grant.
-- Code kiểm tra caller cuối và leaf audience; **không tự xác minh chữ ký token, binding workload identity hoặc issuer ở các hop trước**. Các kiểm tra này thuộc adapter/STS và phải được thực hiện trước khi đánh giá.
-- `rootAuthority` phải còn đáng tin ở **thời điểm nghiệp vụ yêu cầu**, bao gồm membership, revoke và policy hiện hành; một cờ true được cache vô hạn không đủ.
-- Array action/resource không phải là tất cả loại scope. Nếu sử dụng wildcard, folder ancestry, classification caveats hoặc dynamic resource set, cần kiểm tra phép **bao hàm ngữ nghĩa**, không thay bằng `includes` đơn giản.
-- Với quan hệ đa dịch vụ eventual consistency, phải có chính sách snapshot/freshness và revocation rõ. Code không chứng minh tất cả nguồn đã nhất quán chỉ vì nhận `chainSnapshotComplete=true`.
+- `sourceVerified=true` **must only be produced by a trusted adapter/PDP**. Taking this flag from the client and placing it on `req` renders all root checks meaningless.
+- The code enforces a fixed policy: only `published internal` reports, and exports require MFA. Production policies may add **purpose, recipient allowlists, groups, ACLs, legal holds, and SoD** constraints.
+- The code checks depth, not **fan-out/child grant count quotas**. Those must be enforced at grant creation time.
+- The code checks the final caller and leaf audience; **it does not by itself verify token signatures, workload identity bindings, or issuers on earlier hops**. Those checks belong to the adapter/STS and must happen prior to evaluation.
+- `rootAuthority` must remain trustworthy at the **business-required moment**, including current membership, revocation, and active policy; an infinitely cached true flag is insufficient.
+- Action/resource arrays do not cover every scope form. If using wildcards, folder ancestry, classification caveats, or dynamic resource sets, check **semantic containment**, rather than replacing it with simple `includes`.
+- For multi-service eventual-consistency relations, maintain explicit snapshot/freshness and revocation policies. The code does not prove all sources are consistent merely because `chainSnapshotComplete=true` was passed.
 
-**Lỗi dữ liệu bắt buộc** được ném thành lỗi đánh giá; **điều kiện đã biết không thỏa** trả `DENY`. PEP không thực hiện action trong cả hai tình huống.
+**Missing or invalid mandatory data** throws an evaluation error; **known-unsatisfied conditions** return `DENY`. The PEP executes the action in neither case.
 
-## 17. API tạo subdelegation cũng phải được phân quyền
+## 17. Subdelegation Creation APIs Must Also Be Authorized
 
-Một API `POST /delegations/{parentId}/children` là chức năng **quản lý entitlement**, có thể mở quyền cho người nhận và vì vậy không được chỉ bảo vệ bằng `requireLogin()`.
+An endpoint `POST /delegations/{parentId}/children` is an **entitlement management** function that can grant access to recipients, and therefore must never be protected by `requireLogin()` alone.
 
 ```ts
 async function createSubdelegation(
@@ -670,8 +670,8 @@ async function createSubdelegation(
   const tenantId = await resolveVerifiedDelegationTenant(caller, request);
   const proposal = parseChildGrantProposal(await request.json());
 
-  // Hàm domain cần transaction và policy khi tạo grant.
-  // Không để client quyết định issuer, parent scope hoặc revocation.
+  // Domain function needs transaction and policy when creating grants.
+  // Never let the client choose issuer, parent scope, or revocation.
   const child = await delegationService.createChildAtomically({
     verifiedCallerId: caller.id,
     verifiedTenantId: tenantId,
@@ -692,20 +692,20 @@ async function createSubdelegation(
 }
 ```
 
-Đây là **pseudocode với adapter giả định**, không phải hàm đã chạy được. `createChildAtomically` phải:
+This is **pseudocode with hypothetical adapters**, not runnable as-is. `createChildAtomically` must:
 
-1. Khóa/đọc lại parent grant đúng tenant và kiểm tra caller thật là parent delegatee.
-2. Xác minh parent còn hiệu lực, `canRedelegate`, ngân sách depth và quota fan-out.
-3. Kiểm tra child không mở rộng action/resource/time/purpose và recipient hợp lệ.
-4. Kiểm tra quyền/SoD/quy trình phê duyệt khi cấp, trong phạm vi đã định nghĩa.
-5. Tạo grant con, parent reference, revision và audit/outbox một cách nhất quán.
-6. Không để payload tự gắn `active=true`, `issuedBy=trusted`, `tenantId=T2`, `remainingHops=99` hoặc thêm parent ID tùy ý.
+1. Lock/re-read the parent grant in the exact tenant and verify the real caller is the parent delegatee.
+2. Verify the parent remains active, `canRedelegate`, depth budget, and fan-out quota.
+3. Verify the child does not widen action/resource/time/purpose and the recipient is eligible.
+4. Check issuance authority/SoD/approval workflows within defined scope.
+5. Create the child grant, parent reference, revision, and audit/outbox consistently.
+6. Reject payload fields attempting to set `active=true`, `issuedBy=trusted`, `tenantId=T2`, `remainingHops=99`, or arbitrary parent IDs.
 
-**Field-level write authorization** là cần thiết: người được phép thay expiry của grant con không tự được đổi `delegatorId`, `parentGrantId` hay thêm action.
+**Field-level write authorization** is essential: someone permitted to shorten a child grant's expiry must not automatically be able to alter `delegatorId`, `parentGrantId`, or add actions.
 
-## 18. SQL: lưu grant có ranh giới tenant và transaction
+## 18. SQL: Storing Grants with Tenant Boundaries and Transactions
 
-Ví dụ lược đồ PostgreSQL rút gọn:
+Abbreviated PostgreSQL schema example:
 
 ```sql
 CREATE TABLE delegation_grants (
@@ -736,24 +736,24 @@ CREATE TABLE delegation_grants (
 );
 ```
 
-Đây chưa phải schema production: cần foreign key tới tenant/user/service, policy cho owner, kiểu action/resource có kiểm soát, uniqueness/duplication và index, provenance/approval/revocation history, cơ chế hard delete, cycle detection và các ràng buộc thuộc tính. Composite FK giúp **giảm liên kết parent chéo tenant**, nhưng một FK không chứng minh người tạo có quyền cấp grant.
+This is not yet a production schema: it needs foreign keys to tenant/user/service, owner policies, controlled action/resource types, uniqueness/deduplication and indexes, provenance/approval/revocation history, hard-delete controls, cycle detection, and attribute constraints. Composite FKs help **reduce cross-tenant parent links**, yet an FK does not prove the creator was authorized to issue the grant.
 
-### Pseudocode transaction tạo child
+### Child Creation Transaction Pseudocode
 
 ```sql
 BEGIN;
 
--- Đọc/khóa parent để parent revoke và child creation cùng được serialize
--- nếu mọi writer tuân theo cùng cơ chế.
+-- Read/lock parent so parent revocation and child creation serialize
+-- provided all writers follow the same mechanism.
 SELECT *
 FROM delegation_grants
 WHERE tenant_id = :verified_tenant_id
   AND id = :parent_grant_id
 FOR UPDATE;
 
--- Service phải fail nếu không có parent, caller != delegatee,
--- parent revoked, scope child vượt cha, hết hạn hoặc không còn depth.
--- Kiểm tra quyền quản trị, policy, audience, quota và SoD nếu bắt buộc.
+-- Service must fail if parent missing, caller != delegatee,
+-- parent revoked, child scope exceeds parent, expired, or no depth left.
+-- Also check management permission, policy, audience, quota, and SoD if required.
 
 INSERT INTO delegation_grants (
   tenant_id, id, parent_grant_id, delegator_id, delegatee_id,
@@ -772,80 +772,80 @@ INSERT INTO delegation_grants (
 COMMIT;
 ```
 
-**Không chạy đoạn SQL như một kiểm soát độc lập**: phần kiểm tra trong comment phải là mã có thật **trong cùng transaction**, và không được `INSERT` nếu điều kiện không thỏa. Mọi writer thay parent grant/revocation/child phải tuân theo consistency model; lock chỉ ở một database không khóa IAM hoặc STS khác.
+**Do not run this SQL as a standalone control**: the checks described in comments must be real code **inside the same transaction**, and `INSERT` must never execute if conditions fail. All writers modifying parent grants, revocations, or children must adhere to the consistency model; locking inside one database does not lock an external IAM or STS.
 
-### Tại sao không chỉ dùng `parentGrantId`?
+### Why Not Use `parentGrantId` Alone?
 
-Một chuỗi parent IDs hợp lệ về hình thức có thể bị gắn sai người tạo, mở rộng quyền hoặc đã hết hạn. Ngoài FK cần xác minh `child.delegatorId = parent.delegateeId`, scope subset, thời hạn, depth và nguồn phát hành. Nếu có hierarchy/wildcard, xét phép bao hàm thật chứ không chỉ chuỗi ID.
+A formally valid chain of parent IDs could have the wrong creator, expanded permissions, or expired links. Beyond FKs, verify `child.delegatorId = parent.delegateeId`, scope subsets, duration, depth, and issuer provenance. With hierarchies/wildcards, verify true containment rather than string IDs alone.
 
-## 19. OAuth token exchange, signed credentials và service worker
+## 19. OAuth Token Exchange, Signed Credentials, and Service Workers
 
-Một số hệ thống dùng **OAuth 2.0 Token Exchange** (RFC 8693) hoặc giao thức nội bộ để đổi credential đại diện thành token **đúng audience và scope** cho dịch vụ downstream. Các hệ thống khác dùng grant ID trong database hoặc capability có caveat.
+Some systems use **OAuth 2.0 Token Exchange** (RFC 8693) or internal protocols to exchange a representative credential for a token with the **exact audience and scope** for a downstream service. Others use grant IDs in a database or caveated capabilities.
 
-**Cần phân biệt giao thức mang bằng chứng với chính sách quyền:**
+**Distinguish the proof-carrying protocol from the authorization policy:**
 
-| Thành phần | Chứng minh điều gì? | Không tự chứng minh |
+| Component | What Does It Prove? | What It Does Not Prove by Itself |
 | --- | --- | --- |
-| JWT có chữ ký hợp lệ | Credential được issuer đã tin cậy phát, dữ liệu không bị sửa | Actor có quyền trên mọi object |
-| `aud` claim | Token được phát cho bên nhận xác định | Caller đang dùng đúng delegated chain |
-| `scope` claim | Phạm vi do issuer công bố | Mọi grant ancestor còn hiệu lực |
-| `act`/actor representation | Danh tính actor theo cách issuer mô tả | Nghiệp vụ SoD hoặc tenant policy đã thỏa |
-| `jti`/nonce | Định danh token, có thể hỗ trợ chống replay | Token tự động chỉ dùng được một lần |
-| Proof-of-possession/mTLS | Holder được ràng buộc với key/workload theo protocol | Quyền delegated trên object cụ thể |
-| Grant reference `chainRef` | Nơi server tra cứu chứng cứ | Chain hợp lệ nếu chưa kiểm tra |
+| Validly signed JWT | Credential was issued by trusted issuer and untampered | That the actor has access to arbitrary objects |
+| `aud` claim | Token was issued for a specific recipient | That caller is using the right delegated chain |
+| `scope` claim | Scope declared by the issuer | That every ancestor grant remains valid |
+| `act`/actor representation | Actor identity as represented by the issuer | That business SoD or tenant policy is satisfied |
+| `jti`/nonce | Token identifier, can support replay protection | That the token is automatically single-use |
+| Proof-of-possession/mTLS | Holder is bound to key/workload per protocol | Delegated permission on a specific object |
+| Grant reference `chainRef` | Where the server looks up proof | Valid chain before checking |
 
-**Không phải token exchange nào cũng biểu diễn toàn bộ chuỗi nhiều hop một cách đầy đủ.** Cách issuer phát token, lưu actor chain, kiểm tra parent grant, áp chính sách giới hạn quyền và thực hiện revocation phải được thiết kế rõ. Đừng tự coi tất cả claim trong JWT là bằng chứng đã được đánh giá nếu nguồn phát hành không thực sự bảo đảm điều đó.
+**Not every token exchange represents a complete multi-hop chain.** How the issuer mints tokens, stores actor chains, verifies parent grants, enforces scope bounds, and performs revocation must be explicitly designed. Never treat all JWT claims as pre-evaluated proof unless the issuer genuinely guarantees it.
 
-### Luồng job export an toàn
+### Secure Export Job Flow
 
 ```mermaid
 sequenceDiagram
-    actor B as Bình
+    actor B as Binh
     participant API as Job API
     participant Q as Queue
     participant W as Report worker
     participant STS as STS / Grant store
     participant E as Export API / PEP
-    B->>API: Tạo job export R42 với grant G1
-    API->>STS: Xác minh quyền tái ủy quyền và tạo G2 cho worker
-    STS-->>API: Grant G2 có scope, audience, expiry
+    B->>API: Create export job R42 with grant G1
+    API->>STS: Verify re-delegation authority and create G2 for worker
+    STS-->>API: Grant G2 with scope, audience, expiry
     API->>Q: Job {tenantId, actorId, reportId, grantRef:G2}
-    Q->>W: Chạy job khi worker rảnh
-    W->>STS: Xác minh/đổi credential cho export API
-    STS-->>W: Credential đúng audience và scope
-    W->>E: Export R42 với identity + delegation proof
-    E->>STS: Kiểm tra chain/revocation và quyền nguồn
-    STS-->>E: Bằng chứng hợp lệ hoặc lỗi
-    E-->>W: PERMIT + file hoặc từ chối
+    Q->>W: Run job when worker is free
+    W->>STS: Verify/exchange credential for export API
+    STS-->>W: Credential with exact audience and scope
+    W->>E: Export R42 with identity + delegation proof
+    E->>STS: Check chain/revocation and source authority
+    STS-->>E: Valid proof or error
+    E-->>W: PERMIT + file or deny
 ```
 
-**Job payload không được là quyền tự chứng thực.** Queue có thể bị replay, producer có thể lỗi và quyền có thể thay đổi giữa enqueue và execute. Worker cần xác minh identity, tenant, resource và grant theo thời điểm thực thi đã được nghiệp vụ định nghĩa.
+**Job payloads must never be self-authenticating authority.** Queues can be replayed, producers can have bugs, and permissions can change between enqueue and execute. The worker must verify identity, tenant, resource, and grant at the business-defined execution time.
 
-## 20. Revocation: thu hồi một hop ảnh hưởng cả nhánh
+## 20. Revocation: Revoking One Hop Affects the Entire Branch
 
-Giả sử:
+Suppose:
 
 ```text
-Alice -G1-> Bình -G2-> Worker -G3-> AnotherWorker
+Alice -G1-> Binh -G2-> Worker -G3-> AnotherWorker
 ```
 
-Khi G1 bị revoke, G2/G3 **không còn một đường nguồn hợp lệ** trong mô hình authorize-at-use, dù record hoặc token G2/G3 vẫn tồn tại. Khi G2 bị revoke, G3 bị chặn nhưng G1 có thể vẫn hợp lệ với Bình.
+When G1 is revoked, G2/G3 **no longer have a valid source path** under the authorize-at-use model, even if G2/G3 records or tokens still exist. When G2 is revoked, G3 is blocked while G1 may remain valid for Binh.
 
-### Các cách triển khai thu hồi
+### Ways to Implement Revocation
 
-| Cách làm | Ưu điểm | Giới hạn |
+| Approach | Advantage | Limitation |
 | --- | --- | --- |
-| Kiểm tra toàn bộ ancestor ở mỗi request | Thấy parent revoke tại lúc kiểm tra | Thêm độ trễ và phụ thuộc grant store |
-| Invalidate descendant grants/materialized closure | Giảm chi phí đọc lặp lại | Phải lan truyền đủ và xử lý race |
-| Credential TTL ngắn + refresh theo chain | Hạn chế cửa sổ lạm dụng token cũ | Không cho thu hồi tức thời nếu còn token sống |
-| Revocation revision/epoch theo root và tenant | Dễ invalidation theo nhánh | Cần thiết kế version và consistency |
-| Signed capability độc lập, không thể thu hồi sớm | Đơn giản về vận hành | Phải chấp nhận rủi ro đến expiry nếu policy cho phép |
+| Check all ancestors on every request | Sees parent revocation at check time | Adds latency and grant-store dependency |
+| Invalidate descendant grants / materialized closure | Reduces repeated read cost | Must propagate reliably and handle races |
+| Short credential TTL + chain-checked refresh | Limits stale token abuse window | Does not provide instant revocation while tokens live |
+| Revocation revision/epoch by root and tenant | Easy branch-wide invalidation | Requires versioning and consistency design |
+| Standalone signed capability, no early revocation | Operationally simple | Must accept risk until expiry if policy allows |
 
-**Chọn cách nào phải ghi rõ cam kết thời gian thu hồi.** Một ứng dụng tài chính có thể đòi chặn ngay khi grant nguồn bị vô hiệu trong hệ thống có thẩm quyền; ứng dụng báo cáo thông thường có thể cho TTL ngắn theo đánh giá rủi ro. Không tuyên bố “đã revoke” nếu credential cũ vẫn dùng được ngoài khoảng chấp thuận.
+**Whichever approach you choose, state the revocation latency commitment explicitly.** A financial application may require immediate blocking once the source grant is invalidated in the authoritative store; a standard reporting app might accept a short TTL per risk assessment. Never claim "revoked" if old credentials remain usable beyond the accepted window.
 
-### Cache cần phụ thuộc cả chain
+### Caches Must Depend on the Entire Chain
 
-Cache decision có thể cần các khóa/thuộc tính:
+Decision caching may need keys/attributes including:
 
 ```text
 verifiedCallerId + action + resourceId + tenantId
@@ -853,95 +853,95 @@ verifiedCallerId + action + resourceId + tenantId
 + policyVersion + objectVersion + context/MFA
 ```
 
-Không cache `PERMIT` chỉ theo leaf grant ID rồi quên ancestor đã bị revoke. TTL phải không vượt **mốc hết hạn sớm nhất** của các grant, bằng chứng nguồn và context bắt buộc.
+Never cache `PERMIT` solely by leaf grant ID and forget revoked ancestors. TTL must never exceed the **earliest expiration** among all grants, source proofs, and mandatory contexts.
 
-Nếu một grant có nhiều parent thông qua cơ chế tổng hợp khác, cách thu hồi còn phức tạp hơn và cần policy rõ về `AND`/`OR` giữa các nguồn. Mô hình bài này dùng một **đường cha duy nhất cho mỗi grant**.
+If a grant has multiple parents via another combining mechanism, revocation grows more complex and needs explicit `AND`/`OR` rules across sources. This lesson's model uses a **single parent path per grant**.
 
-## 21. Delegation chain và Separation of Duties
+## 21. Delegation Chains and Separation of Duties
 
-Một chuỗi hợp lệ theo quyền **chưa chắc hợp lệ theo phân tách nhiệm vụ**. Ví dụ người tạo khoản thanh toán ủy quyền cho một worker dùng service account rồi worker gọi `payment:approve` thay mặt người tạo. Nếu PDP chỉ so sánh `payment.createdBy != workerServiceId`, nó có thể nhầm worker là người phê duyệt độc lập.
+A chain that is valid for permissions **is not necessarily valid for Separation of Duties**. For example, a payment creator delegates to a worker running under a service account, and the worker calls `payment:approve` on the creator's behalf. If the PDP checks only `payment.createdBy != workerServiceId`, it may mistake the worker for an independent approver.
 
-**SoD phải dựa vào principal có ý nghĩa nghiệp vụ**, không chỉ tài khoản kỹ thuật ở leaf.
+**SoD must inspect business-meaningful principals**, not solely technical leaf accounts.
 
-| Tình huống | Rủi ro | Kiểm soát |
+| Scenario | Risk | Control |
 | --- | --- | --- |
-| Creator ủy quyền cho worker phê duyệt chính giao dịch của mình | Tự duyệt gián tiếp | Theo dõi root actor và history, DSoD tại action |
-| Reviewer A ủy quyền cho tài khoản thứ hai của chính mình | Giả hai người độc lập | Person identity/independent approval nếu policy yêu cầu |
-| Tenant admin ủy quyền `grant-role` cho service và service cấp lại role admin | Privilege escalation | Policy quản trị grant-role riêng, SoD và review |
-| Trợ lý được ủy quyền read rồi chuyển thành share | Mở quyền trái mục đích | Attenuation + action `share` riêng |
-| Service account giữ quyền nền rất rộng | Bypass giới hạn delegated chain | PEP bắt buộc subject/root/tenant/action/object |
+| Creator delegates to worker to approve own transaction | Indirect self-approval | Trace root actor and history, DSoD at action |
+| Reviewer A delegates to a second account of their own | Faking two independent people | Person identity / independent approval if required by policy |
+| Tenant admin delegates `grant-role` to service, service grants admin role | Privilege escalation | Separate `grant-role` governance, SoD, and review |
+| Assistant delegated read turns it into share | Unauthorized privilege expansion | Attenuation + separate `share` action |
+| Service account holds broad baseline permissions | Bypasses delegated chain limits | PEP enforces subject/root/tenant/action/object |
 
-Nếu doanh nghiệp thực sự cần quyền ủy quyền phê duyệt thay người vắng mặt, phải **quy định rõ người nào được nhận, mức tiền, loại giao dịch, cách xác định độc lập, thời hạn và audit**. Một trường `delegated=true` không vô hiệu hóa các quy tắc SoD tự động.
+If the business truly requires delegating approval for an absent person, **explicitly specify eligible recipients, monetary caps, transaction types, independence checks, duration, and audit**. A `delegated=true` field does not automatically disable SoD rules.
 
-## 22. Những kiểu tấn công vào chuỗi ủy quyền
+## 22. Attack Patterns Against Delegation Chains
 
-Chuỗi nhiều hop làm tăng số nơi có thể sai. Khi review, cần kiểm tra cả **cách cấp quyền**, **cách trình bằng chứng** và **cách thực thi**:
+Multi-hop chains increase the number of places things can go wrong. During review, inspect **issuance**, **proof presentation**, and **execution**:
 
-| Anti-pattern/tấn công | Vì sao nguy hiểm | Biện pháp |
+| Anti-Pattern / Attack | Why Dangerous | Countermeasure |
 | --- | --- | --- |
-| Client tự gửi `chain=[G1,G2]` và server tin ngay | Giả parent, issuer hoặc quyền gốc | Tra cứu/xác minh provenance và từng grant tại server |
-| Kiểm tra leaf G2 mà không kiểm G1 | Ancestor đã revoke nhưng leaf vẫn được dùng | Kiểm tra toàn chain/revocation theo chính sách |
-| G1 `read`, G2 `export` | Mở rộng action | Require tập con tại mỗi hop |
-| G1 chỉ R42, G2 dùng R90 | Mở rộng resource | Scope subset và object-level authorization |
-| G1 T1, G2 T2 | Phá tenant isolation | So khớp tenant ở root, grants, object |
-| G1 cấm subdelegate nhưng G2 được tạo | Bỏ qua quyền tái ủy quyền | Tách `canUse`, `canDelegate`, `canRedelegate` |
-| G2 có expiry sau G1 | Kéo dài quyền gốc | Child time window nằm trong parent |
-| Token được phát cho service A dùng tại service B | Audience confusion | Validate `aud` và holder |
-| Worker dùng DB admin identity thay policy | Confused deputy | Actor/root provenance + PEP tại service |
-| Dùng chung bearer credential ở nhiều worker | Credential leak và replay | Credential ngắn hạn, audience/PoP nếu có |
-| Dùng JWT `sub=Alice` rồi log như Alice trực tiếp làm | Sai trách nhiệm và SoD | Ghi actor thực, root, delegation path |
-| Thêm role qua delegation của một action đọc | Privilege escalation | Permission quản trị grant-role riêng |
-| Parent graph có cycle hoặc ID trùng | Lách depth/traversal không hoàn tất | Cycle detection, unique IDs, bound traversal |
-| Tổng hợp hai grant hẹp thành một quyền rộng | Quyền bị ampliﬁcation ngoài policy | Quy tắc kết hợp grants được định nghĩa tường minh |
-| PIP lỗi thì bỏ qua ancestor | Fail-open | Không có bằng chứng đầy đủ thì không PERMIT |
-| Cache `PERMIT` của G2 sau revoke G1 | Quyền stale | Revision/invalidation/TTL theo tất cả ancestor |
-| Job được enqueue trước expiry, chạy sau expiry | Lách khoảng thời gian | Authorize-at-use hoặc capability có scope đã phê duyệt |
-| Delegation dùng vượt bối cảnh MFA/SoD | Quyền nhạy cảm thiếu điều kiện | ABAC/DSoD vẫn áp tại leaf execution |
+| Client sends `chain=[G1,G2]` and server trusts blindly | Forges parent, issuer, or root authority | Look up / verify provenance and every grant on server |
+| Checking leaf G2 without checking G1 | Revoked ancestor yet leaf still usable | Check entire chain/revocation per policy |
+| G1 `read`, G2 `export` | Action escalation | Require subset at every hop |
+| G1 only R42, G2 uses R90 | Resource expansion | Scope subset and object-level authorization |
+| G1 T1, G2 T2 | Breaks tenant isolation | Match tenant across root, grants, and object |
+| G1 forbids subdelegate yet G2 created | Bypasses re-delegation check | Separate `canUse`, `canDelegate`, `canRedelegate` |
+| G2 expires after G1 | Extends source authority | Child time window stays within parent |
+| Token issued for service A used at service B | Audience confusion | Validate `aud` and holder |
+| Worker uses DB admin identity instead of policy | Confused deputy | Actor/root provenance + PEP at service |
+| Shared bearer credential across workers | Credential leak and replay | Short-lived credentials, audience/PoP if supported |
+| JWT `sub=Alice` logged as if Alice acted directly | Corrupts accountability and SoD | Record real actor, root, delegation path |
+| Adding roles via a read delegation | Privilege escalation | Separate `grant-role` admin permission |
+| Cyclic parent graph or colliding IDs | Evades depth / breaks traversal | Cycle detection, unique IDs, bounded traversal |
+| Merging two narrow grants into one broad permission | Unintended privilege amplification | Explicitly defined grant-combining rules |
+| PIP error skips missing ancestor | Fail-open | Without complete proof, never PERMIT |
+| Cached `PERMIT` for G2 after G1 revoked | Stale permission | Revision/invalidation/TTL across all ancestors |
+| Job enqueued before expiry, executed after expiry | Evades time window | Authorize-at-use or approved scoped capability |
+| Delegation used bypassing MFA/SoD context | Sensitive action lacks conditions | ABAC/DSoD still enforced at leaf execution |
 
-Một số lỗ hổng cùng là **Broken Access Control** nhưng có vị trí khác nhau: tạo grant trái quyền là **function-level escalation**, dùng grant cho object khác là **BOLA/IDOR**, dùng grant T1 trên T2 là **tenant isolation breach**, và trả field nhạy cảm qua export có thể là **field-level disclosure**.
+Several flaws fall under **Broken Access Control** at different layers: unauthorized grant creation is **function-level escalation**, using a grant on another object is **BOLA/IDOR**, using a T1 grant on T2 is a **tenant isolation breach**, and returning sensitive fields via export can be **field-level disclosure**.
 
-### Attenuation chưa đủ nếu quyền được kết hợp sai
+### Attenuation Is Insufficient If Grants Are Wrongly Combined
 
-Giả sử Bình có G1 cho `R42:read` từ Alice, và Gx cho `R43:export` từ người khác. Không được tự kết hợp thành một grant mới `R42:export` chỉ vì Bình có `read` ở một nơi và `export` ở một nơi khác. **Mỗi request cần một đường bằng chứng hợp lệ** hoặc một policy kết hợp đã được định nghĩa, không ghép những thuộc tính rời rạc để tạo quyền mới.
+Suppose Binh holds G1 for `R42:read` from Alice, and Gx for `R43:export` from someone else. Do not combine them into a new privilege `R42:export` just because Binh has `read` in one place and `export` in another. **Every request needs one valid proof path** or a defined combining policy, never stitching unrelated attributes into new authority.
 
-## 23. Lỗi đánh giá, default deny và phản hồi API
+## 23. Evaluation Errors, Default Deny, and API Responses
 
-Trong authorization, có sự khác nhau giữa **đã biết không thỏa** và **không thể đánh giá**:
+In authorization, there is a difference between **known-unsatisfied** and **unable to evaluate**:
 
-| Tình huống | Phân loại | Hành vi ở PEP |
+| Situation | Classification | PEP Behavior |
 | --- | --- | --- |
-| G2 không chứa `report:export` | Không có quyền | `DENY`, không xuất |
-| G2 hết hạn đúng `validUntilUtc` | Grant không còn hiệu lực | `DENY`, không xuất |
-| Root không được phép ủy quyền | Thiếu thẩm quyền nguồn | `DENY`, không xuất |
-| Parent link không khớp | Chuỗi không hợp lệ | `DENY`, không xuất |
-| Caller không phải delegatee của leaf | Sai chủ thể sử dụng | `DENY`, không xuất |
-| Tenant của object khác tenant đã xác minh | Vượt scope | `DENY` hoặc phản hồi ẩn object |
-| Grant store timeout khi tải ancestor | Không có bằng chứng đầy đủ | Lỗi đánh giá/`INDETERMINATE`, không xuất |
-| JWT/STS signature hoặc issuer verification lỗi | Credential không đáng tin | Không chấp nhận credential, không xuất |
-| Trường `remainingHops` sai kiểu | Metadata grant không hợp lệ | Lỗi đánh giá/dữ liệu, không xuất |
-| Policy chưa phát hành hoặc version không có | Không có chính sách đáng tin | Lỗi hệ thống, không xuất |
-| Resource không tồn tại trong scope | Không có object hợp lệ | Không tiết lộ object ngoài quyền |
+| G2 lacks `report:export` | Unauthorized | `DENY`, do not export |
+| G2 expired at exact `validUntilUtc` | Grant no longer active | `DENY`, do not export |
+| Root not permitted to delegate | Lacks source authority | `DENY`, do not export |
+| Mismatched parent link | Invalid chain | `DENY`, do not export |
+| Caller is not leaf delegatee | Wrong acting principal | `DENY`, do not export |
+| Object tenant differs from verified tenant | Out of scope | `DENY` or object-hiding response |
+| Grant store timeout loading ancestor | Incomplete proof | Evaluation error/`INDETERMINATE`, do not export |
+| JWT/STS signature or issuer verification error | Untrusted credential | Reject credential, do not export |
+| `remainingHops` wrong type | Invalid grant metadata | Evaluation/data error, do not export |
+| Unpublished policy or missing version | No trusted policy | System error, do not export |
+| Resource does not exist in scope | No valid object | Do not disclose out-of-scope objects |
 
-Mã HTTP phụ thuộc hợp đồng: `401` khi authentication lỗi, `403` khi đã xác thực nhưng thiếu quyền, `404` khi cần ẩn sự tồn tại của object, `409` cho thay đổi trạng thái cạnh tranh và `500`/`503` cho lỗi hệ thống. **Fail-closed không đồng nghĩa mọi lỗi trả `403`**; nó nghĩa **không thực hiện hành động bảo vệ khi thiếu `PERMIT` cuối hợp lệ**.
+HTTP codes depend on the contract: `401` on authentication failure, `403` when authenticated yet unauthorized, `404` when hiding object existence, `409` on concurrent state changes, and `500`/`503` on system errors. **Fail-closed does not mean every error returns `403`**; it means **never perform the protected action without a valid final `PERMIT`**.
 
-### Không cho phép fallback thành direct permission
+### Never Fall Back to Direct Permissions on Error
 
-Một lỗi tinh vi:
+A subtle bug:
 
 ```ts
-// SAI: lỗi kiểm tra chain làm mất chính sách ủy quyền.
+// WRONG: chain check error drops delegation policy.
 try {
   return await authorizeByDelegation(grantRef);
 } catch {
-  return callerIsAuthenticated(); // Đăng nhập không tạo quyền export!
+  return callerIsAuthenticated(); // Logging in does not grant export!
 }
 ```
 
-Nếu cần cho actor sử dụng **quyền trực tiếp độc lập** của chính họ, đó phải là một đường policy **được đánh giá và chứng minh đầy đủ**, không phải nhánh `catch` khi delegation thất bại. Kết hợp direct-vs-delegated policy phải tường minh, có combining semantics được review.
+If an actor should be allowed to use their own **independent direct permissions**, that must be an **explicitly evaluated and proven** policy branch, never a `catch` block when delegation fails. Combining direct vs. delegated policies must be explicit with reviewed combining semantics.
 
-## 24. Kiểm toán delegation chain và quyền riêng tư
+## 24. Auditing Delegation Chains and Privacy
 
-Audit phải trả lời được **ai thực sự đã làm gì, dựa trên grant nào, từ nguồn quyền nào và kết quả có thành công không**.
+Audits must answer **who actually did what, based on which grant, from which authority source, and whether it succeeded**.
 
 ```json
 {
@@ -962,92 +962,92 @@ Audit phải trả lời được **ai thực sự đã làm gì, dựa trên gr
 }
 ```
 
-Đây là schema minh họa. Nếu request `PERMIT` nhưng job thất bại hoặc tệp chưa được phát hành, `executionResult` phải phản ánh kết quả **thực**, không suy đoán từ authorization. Những grant chứa dữ liệu nhạy cảm có thể chỉ lưu **chain reference và correlation ID** trong audit phổ biến, còn chi tiết được bảo vệ ở kho chuyên dụng.
+This is an illustrative schema. If the request received `PERMIT` yet the job failed or the file was never released, `executionResult` must reflect the **actual** outcome rather than assuming from authorization. For grants involving sensitive data, general audits may store only **chain references and correlation IDs**, keeping details in a restricted store.
 
-### Audit khi tạo, sửa và hủy grant
+### What to Audit on Grant Creation, Modification, and Revocation?
 
-| Sự kiện | Trường thông tin cần có |
+| Event | Fields Needed |
 | --- | --- |
-| `delegation.created` | Actor thật, delegator, delegatee, parent, tenant, action/scope, expiry, approval, policy |
-| `delegation.child_created` | Parent và child ID, revision, kết quả kiểm attenuation |
+| `delegation.created` | Real actor, delegator, delegatee, parent, tenant, action/scope, expiry, approval, policy |
+| `delegation.child_created` | Parent and child IDs, revision, attenuation check result |
 | `delegation.denied` | Reason code: no-delegation-right, expanded-scope, SoD, tenant mismatch |
-| `delegation.revoked` | Ai hủy, lý do, thời điểm, ancestor/descendant impact |
-| `delegation.expired` | Grant và thời điểm hiệu lực kết thúc |
+| `delegation.revoked` | Who revoked, reason, timestamp, ancestor/descendant impact |
+| `delegation.expired` | Grant and effective end timestamp |
 | `delegation.used` | Caller, root, chain ref, action, resource, tenant, policy, decision |
-| `delegation.execution_result` | Commit, file release, conflict hoặc lỗi sau decision |
-| `delegation.exception_used` | Ticket/approval của ngoại lệ, expiry và review |
+| `delegation.execution_result` | Commit, file release, conflict, or post-decision failure |
+| `delegation.exception_used` | Exception ticket/approval, expiry, and review |
 
-Không ghi raw access token, private key, MFA secret, nguyên signed URL, tài liệu xuất ra hoặc payload chứa PII không cần thiết. Log cũng là dữ liệu có quyền truy cập: một tenant admin của T1 không tự được xem chuỗi ủy quyền của T2.
+Never log raw access tokens, private keys, MFA secrets, full signed URLs, exported documents, or unnecessary PII payloads. Logs themselves require access control: a tenant admin of T1 must not automatically view delegation chains of T2.
 
-### Metrics đáng theo dõi
+### Metrics Worth Tracking
 
-- Số grant con đang hoạt động theo root/tenant và tỷ lệ bị thu hồi.
-- Tần suất `DENY` do sai action/resource/tenant hoặc hết hạn.
-- Độ trễ từ thu hồi ancestor đến lúc PEP chặn descendant.
-- Số lỗi PIP/STS/policy làm việc đánh giá không hoàn tất.
-- Số grant sắp hết hạn, không có owner hoặc không có business purpose.
-- Số chuỗi vượt depth/quota hoặc có liên kết bất thường.
+- Active child grants per root/tenant and revocation rates.
+- Frequency of `DENY` due to wrong action/resource/tenant or expiry.
+- Latency from ancestor revocation until PEPs block descendants.
+- PIP/STS/policy errors leaving evaluations incomplete.
+- Grants nearing expiration, missing owners, or lacking business purpose.
+- Chains exceeding depth/quota or showing anomalous links.
 
-Các con số giúp quan sát vận hành, **không tự chứng minh có tấn công**: một `DENY` có thể đến từ cấu hình sai hoặc job chạy muộn.
+Metrics aid operational visibility, **without proving an attack on their own**: a `DENY` may stem from misconfiguration or a late job.
 
-## 25. Ma trận kiểm thử Delegation chain
+## 25. Delegation Chain Test Matrix
 
-Nên kiểm thử **cả grant creation lẫn delegated execution**, dùng fake clock, user/workload identities, hai tenant và các resource khác nhau. Mỗi test bị từ chối cần kiểm chứng **không có file/DB write/event trái quyền**, không chỉ kiểm tra status HTTP.
+Test **both grant creation and delegated execution**, using fake clocks, user/workload identities, two tenants, and distinct resources. Every denied test must verify **zero unauthorized file/DB writes/events**, not just HTTP status codes.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| DC01 | Alice được quyền use và delegate, tạo G1 đúng scope | Có thể tạo sau khi policy/approval thỏa |
-| DC02 | Alice có `report:export` nhưng không có quyền delegate | Không tạo G1 |
-| DC03 | Alice tạo G1 chỉ cho R42, export, T1 | Đúng action/resource/tenant |
-| DC04 | Bình có G1 hợp lệ, được redelegate, tạo G2 hẹp hơn | Có thể tạo G2 theo điều kiện |
-| DC05 | Bình có G1 `canRedelegate=false`, vẫn thử tạo G2 | Không tạo G2 |
-| DC06 | G1 chỉ `report:read`, G2 thêm `report:export` | Không tạo/dùng G2 |
-| DC07 | G1 chỉ R42, G2 thêm R43 | Chặn mở rộng resource |
-| DC08 | G1 tenant T1, G2 tenant T2 | Chặn chéo tenant |
-| DC09 | G2 bắt đầu sớm hơn G1 | Chặn child window không nằm trong parent |
-| DC10 | G2 hết hạn sau G1 | Chặn child expiry quá hạn cha |
-| DC11 | G1 còn một hop, G2 cũng còn một hop | Chặn không giảm budget |
-| DC12 | G1 có depth 0 mà Bình thử subdelegate | Chặn |
-| DC13 | G2 có depth 0 nhưng `canRedelegate=true` | Reject metadata không hợp lệ |
-| DC14 | G1/G2 đúng, worker export R42 trước expiry | `PERMIT` nếu mọi điều kiện khác thỏa |
-| DC15 | Worker dùng G2 để export R43 | `DENY` |
-| DC16 | Worker dùng G2 export R90 tenant T2 | `DENY` |
-| DC17 | Worker cố thực thi `report:read` nhưng G2 chỉ export | `DENY` |
-| DC18 | Caller khác `svc-report-worker` dùng G2 | `DENY`: sai leaf delegatee |
-| DC19 | Credential G2 dành cho service A dùng tại service B | Không chấp nhận audience |
-| DC20 | Grant G2 đã bị revoke | Không dùng grant |
-| DC21 | Ancestor G1 bị revoke nhưng G2 còn active | Không dùng descendant |
-| DC22 | Root Alice mất quyền nguồn theo authorize-at-use | Không thực thi |
-| DC23 | G2 chưa tới `validFromUtc` | `DENY` |
-| DC24 | Thời điểm đúng `validFromUtc` | Được xét tiếp |
-| DC25 | Thời điểm đúng `validUntilUtc` | `DENY` |
-| DC26 | Token chưa hết hạn nhưng grant đã bị revoke | Không `PERMIT` do token đơn lẻ |
-| DC27 | Client tự gửi `canDelegate=true` hoặc grant chain giả | Không thay đổi nguồn tin cậy |
-| DC28 | Parent ID của G2 trỏ sang một G1 khác | Chặn broken link |
-| DC29 | G2 ghi `delegatorId` khác G1.delegateeId | Chặn actor link |
-| DC30 | Chuỗi có grant ID trùng hoặc principal quay lại root | Chặn cycle/repeat theo policy mẫu |
-| DC31 | Chuỗi vượt giới hạn depth hoặc traversal budget | Không tạo `PERMIT` |
-| DC32 | PIP/STS timeout khi tải một ancestor | Lỗi đánh giá, không thực thi |
-| DC33 | Policy version chưa phát hành | Không dùng policy draft |
-| DC34 | Report R42 đã deleted | Không export dù chain đúng |
-| DC35 | Report classified restricted không có rule share phù hợp | Không export theo policy mẫu |
-| DC36 | Worker chưa có MFA/step-up context hợp lệ khi policy cần | Không thực thi |
-| DC37 | G1/G2 hợp lệ nhưng worker job chạy sau expiry | Chặn theo authorize-at-use |
-| DC38 | Cache decision G2 cũ sau G1 revoked | Không tái dùng `PERMIT` stale |
-| DC39 | Grant G2 được tạo cùng lúc với revocation G1 | Transaction/consistency ngăn grant sống trái policy |
-| DC40 | Hai request tạo nhiều child vượt quota fan-out | Không commit vượt quota trong mô hình đã định |
-| DC41 | Một subject T1 chỉ có role tại T1 cố dùng quyền T2 | Chặn tenant isolation |
-| DC42 | Chỉ có quyền đọc trực tiếp, client đưa `parentGrantId` của người khác | Không tạo subdelegation |
-| DC43 | GraphQL/RPC gọi cùng action export bằng đường phụ | Cùng chain/object policy |
-| DC44 | File attachment thuộc report khác tenant | Không tạo signed URL trái quyền |
-| DC45 | Service account nền có DB quyền rộng, user thiếu grant | Không bypass qua confused deputy |
-| DC46 | Worker approve thanh toán do root tạo | DSoD theo actor/root vẫn chặn |
-| DC47 | User dùng hai account tự làm hai bước phê duyệt | SoD theo person identity nếu policy yêu cầu |
-| DC48 | `catch` khi PIP lỗi rồi fallback `isAuthenticated` | Test phát hiện fail-open |
-| DC49 | Parent grant hết hạn nhưng descendant token được refresh | Không cấp credential mới trái quyền |
-| DC50 | Audit `PERMIT` nhưng export commit/file release lỗi | Log rõ decision khác execution result |
+| DC01 | Alice has use and delegate rights, creates scoped G1 | Can create once policy/approval satisfied |
+| DC02 | Alice holds `report:export` yet lacks delegate right | Cannot create G1 |
+| DC03 | Alice creates G1 only for R42, export, T1 | Exact action/resource/tenant |
+| DC04 | Binh has valid G1 with redelegate, creates narrower G2 | Can create G2 per conditions |
+| DC05 | Binh has G1 with `canRedelegate=false`, tries creating G2 | Cannot create G2 |
+| DC06 | G1 only `report:read`, G2 adds `report:export` | Cannot create/use G2 |
+| DC07 | G1 only R42, G2 adds R43 | Block resource expansion |
+| DC08 | G1 tenant T1, G2 tenant T2 | Block cross-tenant |
+| DC09 | G2 starts earlier than G1 | Block child window outside parent |
+| DC10 | G2 expires after G1 | Block child expiry exceeding parent |
+| DC11 | G1 has 1 hop remaining, G2 also has 1 hop remaining | Block non-decreasing hop budget |
+| DC12 | G1 has depth 0 yet Binh tries subdelegating | Block |
+| DC13 | G2 has depth 0 yet `canRedelegate=true` | Reject invalid metadata |
+| DC14 | Valid G1/G2, worker exports R42 before expiry | `PERMIT` if all other conditions hold |
+| DC15 | Worker uses G2 to export R43 | `DENY` |
+| DC16 | Worker uses G2 to export R90 in tenant T2 | `DENY` |
+| DC17 | Worker tries `report:read` when G2 is export-only | `DENY` |
+| DC18 | Caller other than `svc-report-worker` uses G2 | `DENY`: wrong leaf delegatee |
+| DC19 | G2 credential for service A used at service B | Reject audience |
+| DC20 | Grant G2 is revoked | Do not use grant |
+| DC21 | Ancestor G1 revoked while G2 still active | Do not use descendant |
+| DC22 | Root Alice loses source authority under authorize-at-use | Do not execute |
+| DC23 | G2 before `validFromUtc` | `DENY` |
+| DC24 | Exact `validFromUtc` instant | Proceed with evaluation |
+| DC25 | Exact `validUntilUtc` instant | `DENY` |
+| DC26 | Unexpired token yet grant revoked | Never `PERMIT` from token alone |
+| DC27 | Client sends `canDelegate=true` or forged grant chain | Does not alter trusted source |
+| DC28 | G2 parent ID points to a different G1 | Block broken link |
+| DC29 | G2 sets `delegatorId` differing from G1.delegateeId | Block broken actor link |
+| DC30 | Chain contains duplicate grant ID or principal loops back to root | Block cycle/repeat per sample policy |
+| DC31 | Chain exceeds depth or traversal budget | Never yield `PERMIT` |
+| DC32 | PIP/STS times out loading an ancestor | Evaluation error, do not execute |
+| DC33 | Unpublished policy version | Never evaluate against draft policy |
+| DC34 | Report R42 is deleted | Do not export despite intact chain |
+| DC35 | Restricted report lacks appropriate sharing rule | Do not export per sample policy |
+| DC36 | Worker lacks valid MFA/step-up context when policy requires | Do not execute |
+| DC37 | G1/G2 valid at enqueue yet worker job runs after expiry | Block per authorize-at-use |
+| DC38 | Stale G2 `PERMIT` cache after G1 revoked | Do not reuse stale `PERMIT` |
+| DC39 | Grant G2 created concurrently with G1 revocation | Transaction/consistency prevents grant surviving against policy |
+| DC40 | Two requests create children exceeding fan-out quota | Do not commit beyond quota in defined model |
+| DC41 | T1 subject with role in T1 attempts access in T2 | Block via tenant isolation |
+| DC42 | Direct read user only supplies another user's `parentGrantId` | Do not create subdelegation |
+| DC43 | GraphQL/RPC invokes equivalent export action via secondary path | Identical chain/object policy |
+| DC44 | Attachment belongs to another tenant's report | Do not issue unauthorized signed URL |
+| DC45 | Background service account has broad DB access, user lacks grant | No bypass via confused deputy |
+| DC46 | Worker approves payment created by root | DSoD over actor/root still blocks |
+| DC47 | User uses two accounts to perform both approval steps | SoD by person identity if required by policy |
+| DC48 | `catch` on PIP failure falls back to `isAuthenticated` | Test catches fail-open |
+| DC49 | Parent grant expires yet descendant token refreshes | Do not issue new unauthorized credential |
+| DC50 | Audit logs `PERMIT` yet export commit/file release fails | Log clearly separates decision from execution outcome |
 
-### Bất biến dùng để kiểm thử tự động
+### Invariants for Automated Testing
 
 ```text
 G_child.actions ⊆ G_parent.actions
@@ -1057,23 +1057,23 @@ AND G_child.remainingHops < G_parent.remainingHops
 AND G_parent.canRedelegate == true
 AND G_child.delegator == G_parent.delegatee
 
-Không có đường đã xác minh từ root tới caller cuối
-  => Không có PERMIT delegated.
+No verified path from root to final caller
+  => No delegated PERMIT.
 
-Ancestor bị revoke/hết hạn
-  => Descendant không cấp quyền ngoài hợp đồng.
+Ancestor revoked/expired
+  => Descendant grants no authority outside contract.
 
-Resource tenant khác verified tenant
-  => Không dùng chuỗi để truy cập resource.
+Resource tenant differs from verified tenant
+  => Chain cannot access resource.
 
-Không có PERMIT cuối hợp lệ
-  => Không thực thi action và không phát side effect trái quyền.
+No valid final PERMIT
+  => Do not execute action and emit zero unauthorized side effects.
 ```
 
-### Ví dụ kiểm thử TypeScript
+### TypeScript Test Examples
 
 ```ts
-// Pseudocode: fixtures và helpers đến từ môi trường test có kiểm soát.
+// Pseudocode: fixtures and helpers come from controlled test environment.
 test("revoke ancestor blocks leaf export", async () => {
   const ctx = fixtures.validExportContext();
   const chain = fixtures.aliceToBinhToWorker();
@@ -1100,95 +1100,95 @@ test("child cannot add resource not granted by parent", () => {
 });
 ```
 
-Unit test của evaluator cần được nối với **integration test qua API và storage thực** để xác nhận adapter không tin client-supplied `rootAuthority`, không bỏ qua issuer/audience và không công bố file khi bị chặn. Các fixtures ở trên chỉ là ví dụ, không phải thư viện có sẵn.
+Unit tests of the evaluator must be paired with **integration tests through real APIs and storage** to verify adapters never trust client-supplied `rootAuthority`, never skip issuer/audience, and never release files when blocked. Fixtures above are illustrative, not a built-in library.
 
-## 26. Bài tập thực hành: Uỷ quyền xuất báo cáo trong SaaS đa tenant
+## 26. Practice Exercise: Delegating Report Export in Multi-Tenant SaaS
 
-Một sản phẩm tài chính có tenant `A` và `B`. User có thể nhận các role `report_viewer`, `report_exporter`, `tenant_admin`; mỗi report có `reportId`, `tenantId`, `classification`, `status`, `version`. Một số report `restricted` cần MFA và không được ủy quyền cho service ngoài allowlist.
+A financial product has tenants `A` and `B`. Users can hold roles `report_viewer`, `report_exporter`, `tenant_admin`; each report has `reportId`, `tenantId`, `classification`, `status`, `version`. Certain `restricted` reports require MFA and cannot be delegated to services outside an allowlist.
 
-Kịch bản:
+Scenario:
 
-1. Mai có quyền export report `R-A1` của tenant A và được phép ủy quyền có điều kiện.
-2. Mai tạo grant G1 cho Nam: `report:export` trên `{R-A1,R-A2}` đến 18:00, có một hop tái ủy quyền.
-3. Nam tạo G2 cho `svc-report-worker`: chỉ `R-A1`, đến 17:30, không được chuyển tiếp.
-4. Worker chạy job lúc 17:20, nhưng G1 có thể bị revoke khi job còn trong queue.
-5. Nam cũng thuộc tenant B với role `report_viewer`, nhưng không có quyền export ở B.
-6. Một file đính kèm của R-A1 có URL tải riêng; export không mặc định cấp quyền download mọi attachment.
+1. Mai has permission to export report `R-A1` in tenant A and may conditionally delegate it.
+2. Mai creates grant G1 for Nam: `report:export` on `{R-A1,R-A2}` until 18:00, with one re-delegation hop.
+3. Nam creates G2 for `svc-report-worker`: only `R-A1`, until 17:30, no onward forwarding.
+4. Worker runs the job at 17:20, yet G1 may be revoked while the job sits in the queue.
+5. Nam also belongs to tenant B as `report_viewer`, with no export rights in B.
+6. An attachment on R-A1 has its own download URL; exporting does not implicitly grant downloading all attachments.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Vẽ graph gồm Mai, Nam, worker, G1, G2 và hai tenant; giải thích chiều của mỗi hop.
-2. Tạo policy `canDelegate`, `canRedelegate` và `canUse` riêng cho action export.
-3. Viết grant schema, kiểm tra source, parent, subject và audience.
-4. Thiết kế tập action/resource/time sao cho G2 là **tập con của G1**.
-5. Viết evaluator hoặc pseudocode kiểm tra đủ các hop và chứng minh `report:export` không tự mở `tenant:grant-role`.
-6. Xác định cách xử lý G1 revoked lúc 17:15, G2 vẫn còn hạn đến 17:30 và worker chạy lúc 17:20.
-7. Giải thích vì sao credential worker dùng để truy vấn DB không phải thẩm quyền nghiệp vụ tự đủ.
-8. Thiết kế API tạo grant con có transaction và kiểm tra caller chính là parent delegatee.
-9. Đặt giới hạn depth, fan-out, expiry và người nhận; thiết kế xử lý cycle hoặc parent sai.
-10. Kiểm soát cross-tenant: vì sao grant A không cho export R-B1 ở B dù Nam là member tại B?
-11. Chọn mô hình audit ghi actor thật, root, chain IDs, decision và execution outcome mà không lộ token.
-12. Viết tối thiểu 15 ca test gồm grant sai action, scope mở rộng, token audience sai, expired/revoked ancestor, cache stale, job chạy muộn, PIP lỗi và SoD.
+1. Draw the graph showing Mai, Nam, worker, G1, G2, and both tenants; explain the direction of each hop.
+2. Define separate `canDelegate`, `canRedelegate`, and `canUse` policies for the export action.
+3. Write the grant schema checking source, parent, subject, and audience.
+4. Design action/resource/time sets so G2 is a **subset of G1**.
+5. Write an evaluator or pseudocode verifying all hops and proving `report:export` does not unlock `tenant:grant-role`.
+6. Specify how to handle G1 revoked at 17:15 while G2 remains unexpired until 17:30 and the worker runs at 17:20.
+7. Explain why the worker's DB-query credential is not self-sufficient business authorization.
+8. Design the child-grant creation API with transactions and verifying the caller is the parent delegatee.
+9. Set limits on depth, fan-out, expiry, and recipients; design cycle and invalid-parent handling.
+10. Enforce cross-tenant isolation: why can't tenant A's grant export R-B1 in B even though Nam is a member of B?
+11. Choose an audit model capturing real actor, root, chain IDs, decision, and execution outcome without leaking tokens.
+12. Write at least 15 tests covering wrong action, expanded scope, wrong token audience, expired/revoked ancestor, stale cache, late-running job, PIP error, and SoD.
 
-**Gợi ý đối chiếu:** Worker được quyền export R-A1 chỉ khi **toàn bộ chuỗi từ Mai tới worker** được xác minh ở thời điểm chính sách yêu cầu; Nam không thể thêm R-B1, kéo expiry sau G1 hoặc tự cấp quyền quản trị. Nếu G1 revoke, leaf token không đủ làm mới quyền. Có `PERMIT` trên report vẫn không tự cấp quyền cho attachment ngoài scope hoặc trả mọi field nhạy cảm.
+**Reference Hints:** The worker is allowed to export R-A1 only when **the entire chain from Mai to worker** is verified at the policy-required time; Nam cannot add R-B1, extend expiry past G1, or self-grant admin rights. If G1 is revoked, the leaf token cannot renew permission. Holding `PERMIT` on the report still does not grant access to out-of-scope attachments or expose all sensitive fields.
 
-## 27. Chiến lược triển khai từng bước và migration
+## 27. Step-by-Step Implementation and Migration Strategy
 
-Khi chuyển từ mô hình “đã login thì gọi worker” hoặc “một token chia sẻ cho mọi service” sang delegation chain, có thể tiến hành:
+When migrating from "logged in means can call worker" or "one shared token across all services" to delegation chains, proceed as follows:
 
-1. **Kiểm kê quyền nguồn:** catalog action, scope resource, tenant và chức năng nào được ủy quyền.
-2. **Xác định mô hình trust:** Grant store hay STS là authority, nguồn chứng minh root entitlement và workload identity.
-3. **Thiết kế policy:** `canUse`, `canDelegate`, `canRedelegate`, recipient/audience allowlist, TTL, depth, fan-out và SoD.
-4. **Thêm provenance:** Grant ID, parent ID, delegator/delegatee, revision, lý do, expiry và audit.
-5. **Đặt PEP tại business boundary:** API, worker, file gateway, export service; không chỉ frontend.
-6. **Tạo luồng cấp mới:** Child grant được tạo qua service đáng tin; cấm client tự dựng chain.
-7. **Triển khai revocation:** Quy tắc ancestor invalidation, cache TTL và giám sát độ trễ.
-8. **Chuyển đổi credential cũ:** Loại bỏ forwarding token rộng, cấp audience/scope đúng service.
-9. **Chạy negative tests:** Revoke nguồn, tenant khác, object khác, action khác, job trễ và lỗi PIP.
-10. **Phát hành từng phạm vi có kiểm soát:** Theo dõi decision/audit, xử lý fallback an toàn và rollback đúng chính sách.
+1. **Inventory source permissions:** catalog actions, resource scopes, tenants, and which operations may be delegated.
+2. **Define the trust model:** grant store vs. STS as authority, source proving root entitlements, and workload identity.
+3. **Design policies:** `canUse`, `canDelegate`, `canRedelegate`, recipient/audience allowlists, TTL, depth, fan-out, and SoD.
+4. **Add provenance:** grant ID, parent ID, delegator/delegatee, revision, reason, expiry, and audit.
+5. **Place PEPs at business boundaries:** APIs, workers, file gateways, export services; not just frontend.
+6. **Build new issuance flows:** child grants created via trusted services; forbid client-constructed chains.
+7. **Implement revocation:** ancestor invalidation rules, cache TTLs, and latency monitoring.
+8. **Migrate legacy credentials:** remove broad forwarded tokens; issue service-specific audiences/scopes.
+9. **Run negative tests:** source revocation, cross-tenant, wrong object, wrong action, delayed jobs, and PIP failures.
+10. **Roll out in controlled scopes:** monitor decisions/audits, handle fail-safe fallbacks, and maintain policy-compliant rollback.
 
-### Những quyết định cần ghi thành tài liệu kiến trúc
+### Architectural Decisions to Document
 
-| Quyết định | Câu hỏi |
+| Decision | Question |
 | --- | --- |
-| Authority root khi dùng | Revalidate lúc use hay capability độc lập tới expiry? |
-| Trust giữa services | STS, signed claim, introspection, database reference hay phối hợp? |
-| Tenant sharing | Không cho cross-tenant hay có grant chia sẻ tường minh? |
-| Child quota/depth | Ai duyệt giới hạn và cách bảo vệ khi tạo đồng thời? |
-| Revocation SLA | Hủy ancestor bao lâu sau tất cả leaf phải ngừng hoạt động? |
-| Decision consistency | Đâu là snapshot/transaction boundary? |
-| SoD/impersonation | Dùng identity của ai để xét maker-checker và audit? |
-| Error contract | DENY, credential invalid và lỗi PIP trả mã/metric nào? |
-| Audit retention | Lưu chain reference và bằng chứng bao lâu, ai xem được? |
-| Service authorization | Worker có identity/scope riêng, có thể làm gì khi không có delegation? |
+| Root authority at use | Revalidate at usage time or standalone capability until expiry? |
+| Inter-service trust | STS, signed claims, introspection, database reference, or hybrid? |
+| Tenant sharing | No cross-tenant or explicit sharing grants? |
+| Child quota/depth | Who approves limits and how are concurrent creations guarded? |
+| Revocation SLA | How soon after ancestor revocation must all leaves stop working? |
+| Decision consistency | Where is the snapshot/transaction boundary? |
+| SoD/impersonation | Whose identities feed maker-checker and audits? |
+| Error contract | Which codes/metrics do DENY, invalid credential, and PIP errors emit? |
+| Audit retention | How long are chain references and evidence kept, and who may view them? |
+| Service authorization | What distinct identity/scope does the worker have when no delegation applies? |
 
-**Không có một đáp án chung cho mọi hệ thống.** Điều phải giữ trong mọi lựa chọn là quyết định **tường minh, có thể kiểm chứng và không ngầm nới quyền** khi đổi giao thức hoặc thêm một hop.
+**There is no single answer for every system.** What must remain constant across all choices is making decisions **explicit, verifiable, and never silently widening permissions** when switching protocols or adding a hop.
 
-## 28. Checklist kiểm soát Delegation chain
+## 28. Delegation Chain Control Checklist
 
-- [ ] Định nghĩa rõ root principal, delegator, delegatee và actor cuối.
-- [ ] Tách quyền sử dụng action khỏi quyền delegate và redelegate.
-- [ ] Mỗi grant có ID, parent, tenant, action, resource, hiệu lực và provenance.
-- [ ] Chain có issuer/delegator–delegatee link đúng ở **mọi hop**.
-- [ ] Scope action/resource/purpose/context không tự mở rộng khi đi sâu.
-- [ ] Child time window nằm trong parent window theo UTC instants.
-- [ ] Có quy tắc depth, fan-out, recipient allowlist và phát hiện cycle.
-- [ ] Không dùng grant T1 để thực thi trên resource T2 khi policy không cho chia sẻ.
-- [ ] G1/G2 bị revoke/disabled/expired thì không tiếp tục cấp quyền cho descendant ngoài hợp đồng.
-- [ ] Caller cuối được xác thực, đúng leaf delegatee và audience.
-- [ ] Credential/claim được verify issuer, signature, lifetime, audience và holder theo protocol.
-- [ ] Không tin boolean `isDelegated`, `authorized` hoặc chain array từ client/job payload.
-- [ ] Root entitlement và quyền delegate được kiểm tra theo thời điểm chính sách đòi.
-- [ ] RBAC/ABAC/object state, classification, MFA và SoD tiếp tục được áp ở leaf.
-- [ ] API tạo grant, share, revoke và đổi expiry đều có permission/approval riêng.
-- [ ] Ghi grant con và thay đổi parent có transaction/serialization hoặc consistency model được duyệt.
-- [ ] Worker/service account có PEP tại business boundary, không chỉ quyền hạ tầng.
-- [ ] Các đường REST, RPC, GraphQL, bulk, export, file gateway và queue tuân thủ chính sách tương đương.
-- [ ] Cache decision/chain xét subject, tenant, action, resource, ancestor revisions, policy/context và expiry.
-- [ ] PIP/STS/PDP lỗi hoặc snapshot thiếu không biến thành quyền mặc định.
-- [ ] Audit ghi actor thực, root, chain refs, decision, policy version và outcome; không ghi secret.
-- [ ] Test có happy path, scope sai, chéo tenant, revoke ancestor, concurrency, SoD và side effects.
+- [ ] Clearly distinguish root principal, delegator, delegatee, and final actor.
+- [ ] Separate action usage permission from delegate and redelegate permissions.
+- [ ] Every grant has ID, parent, tenant, action, resource, validity, and provenance.
+- [ ] Chain has valid issuer/delegator–delegatee links at **every hop**.
+- [ ] Action/resource/purpose/context scope never widens down the chain.
+- [ ] Child time windows lie within parent windows using UTC instants.
+- [ ] Rules exist for depth, fan-out, recipient allowlists, and cycle detection.
+- [ ] T1 grants cannot execute on T2 resources when policy forbids sharing.
+- [ ] Revoked/disabled/expired G1/G2 stops authorizing descendants outside contract.
+- [ ] Final caller is authenticated, matching leaf delegatee and audience.
+- [ ] Credentials/claims verify issuer, signature, lifetime, audience, and holder per protocol.
+- [ ] Never trust `isDelegated`, `authorized` booleans, or chain arrays from client/job payloads.
+- [ ] Root entitlements and delegation permissions are checked at the policy-mandated moment.
+- [ ] RBAC/ABAC/object state, classification, MFA, and SoD continue applying at the leaf.
+- [ ] APIs creating, sharing, revoking, or changing expiry of grants have their own permissions/approvals.
+- [ ] Child grant writes and parent updates use transactions/serialization or approved consistency models.
+- [ ] Workers/service accounts enforce PEPs at business boundaries, not just infrastructure privileges.
+- [ ] REST, RPC, GraphQL, bulk, export, file gateway, and queue paths enforce equivalent policies.
+- [ ] Decision/chain caches incorporate subject, tenant, action, resource, ancestor revisions, policy/context, and expiry.
+- [ ] PIP/STS/PDP errors or incomplete snapshots never turn into default permission.
+- [ ] Audits log real actor, root, chain refs, decision, policy version, and outcome; never log secrets.
+- [ ] Tests cover happy paths, wrong scope, cross-tenant, ancestor revocation, concurrency, SoD, and side effects.
 
-## 29. Ghi nhớ
+## 29. Key Takeaways
 
-**Delegation chain là chuỗi các grant liên tiếp truyền thẩm quyền có giới hạn từ root principal tới actor cuối.** Muốn một action được phép, hệ thống phải xác minh **toàn bộ nguồn quyền, từng liên kết delegator–delegatee, quyền tái ủy quyền, scope action/resource/tenant, thời hạn, audience, trạng thái thu hồi và context**, chứ không chỉ kiểm tra leaf token. Nguyên tắc **attenuation** ngăn grant con mở rộng quyền, còn PEP/PDP/PIP bảo đảm dữ liệu tin cậy và quyết định cuối được thực thi ở server. Cần đặc biệt kiểm soát **confused deputy, SoD, token forwarding, cache/revocation và job bất đồng bộ**. Khi không thể chứng minh `PERMIT` cuối hợp lệ cho đúng subject–action–resource–context, **không thực hiện action**.
+**A delegation chain is a sequence of linked grants passing bounded authority from a root principal to a final actor.** To permit an action, the system must verify **the entire authority source, every delegator–delegatee link, re-delegation rights, action/resource/tenant scope, duration, audience, revocation state, and context**, rather than inspecting only a leaf token. **Attenuation** prevents child grants from widening permissions, while PEP/PDP/PIP ensure trusted data and server-side enforcement. Pay special attention to **confused deputy, SoD, token forwarding, cache/revocation, and async jobs**. Whenever a valid final `PERMIT` cannot be proven for the exact subject–action–resource–context, **do not execute the action**.

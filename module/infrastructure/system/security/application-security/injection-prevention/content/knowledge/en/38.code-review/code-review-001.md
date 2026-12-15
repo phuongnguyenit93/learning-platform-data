@@ -1,94 +1,94 @@
-# Find string concatenation: rà soát phép nối chuỗi có thể dẫn đến injection
+# Find string concatenation: reviewing string concatenation that may lead to injection
 
-## 1. “Find string concatenation” trong code review nghĩa là gì?
+## 1. What does “Find string concatenation” mean in code review?
 
-**Find string concatenation** là một bước rà soát source code nhằm phát hiện nơi chương trình **ghép những phần dữ liệu thành chuỗi mới** rồi đưa chuỗi đó tới một thành phần có thể **diễn giải nó như cú pháp hoặc lệnh**. Đây là một tín hiệu quan trọng khi tìm injection, bởi một giá trị ban đầu là dữ liệu có thể trở thành một phần của SQL, NoSQL expression, shell command, LDAP filter, XPath, template, HTML, JavaScript, CSS, URL, CSV hoặc prompt chỉ qua một phép ghép chuỗi.
+**Find string concatenation** is a source code review step aimed at detecting where a program **joins pieces of data into a new string** and then passes that string to a component that can **interpret it as syntax or commands**. This is an important signal when looking for injection, because a value that starts as data can become part of SQL, a NoSQL expression, a shell command, an LDAP filter, XPath, a template, HTML, JavaScript, CSS, a URL, CSV, or a prompt through a single string concatenation operation.
 
-Trong chương **Code review** của mô-đun **Injection Prevention**, bài học này phục vụ mục tiêu phát hiện và ngăn lỗi khi dữ liệu không tin cậy được diễn giải như **lệnh, truy vấn hoặc cú pháp thực thi**. Phạm vi mô-đun gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng parameterization, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+In the **Code review** chapter of the **Injection Prevention** module, this lesson serves the goal of detecting and preventing bugs where untrusted data is interpreted as **commands, queries, or executable syntax**. The module scope includes SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-specific defense.
 
-**Điểm quan trọng:** **không phải mọi phép nối chuỗi đều là lỗ hổng**. Một chuỗi được ghép để hiển thị trong DOM bằng `textContent` có thể hoàn toàn an toàn. Nguy cơ xuất hiện khi **một thành phần từ nguồn ít tin cậy có thể chi phối grammar của sink**, thay vì chỉ là giá trị dữ liệu.
+**Key point:** **not every string concatenation is a vulnerability**. A string concatenated for display in the DOM using `textContent` can be completely safe. The risk arises when **a component from an untrusted source can influence the grammar of the sink**, rather than remaining solely a data value.
 
-### Hai ví dụ khác nhau về bản chất
+### Two fundamentally different examples
 
 ```js
-// NGUY HIỂM: dữ liệu từ request được chèn vào SQL source.
+// DANGEROUS: request data is inserted into SQL source.
 const sql = "SELECT id FROM users WHERE email = '" +
   req.query.email + "'";
 await db.query(sql);
 
-// TỐT: cấu trúc SQL cố định, email là bound value.
+// GOOD: fixed SQL structure, email is a bound value.
 const sqlSafe = "SELECT id FROM users WHERE email = $1";
 await db.query(sqlSafe, [req.query.email]);
 ```
 
 ```js
-// Nối text không tự là injection nếu sink giữ nó là text.
-const message = "Tìm kiếm: " + String(req.query.q ?? "");
+// Text concatenation is not injection by itself if the sink keeps it as text.
+const message = "Search: " + String(req.query.q ?? "");
 target.textContent = message;
 ```
 
-Bài không dừng ở việc “tìm dấu `+`”. Nó hướng dẫn một quá trình **source → biến đổi → phép nối → sink → parser → ảnh hưởng**.
+This lesson does not stop at “searching for the `+` sign”. It guides a process of **source → transformation → concatenation → sink → parser → impact**.
 
-### Sau bài này, bạn có thể
+### After this lesson, you can
 
-1. Liệt kê cú pháp nối chuỗi thường gặp trong JavaScript/TypeScript, Python, Java, Go, C#, PHP và các hệ template.
-2. Tìm **cả nối chuỗi trực tiếp lẫn gián tiếp** qua helper, interpolated string, `StringBuilder`, `format` và collections.
-3. Dùng tìm kiếm văn bản để khoanh vùng, rồi dùng **AST/data-flow/taint reasoning** để xác minh.
-4. Phân biệt giá trị có thể bind bằng parameters với **identifier, operator, keyword hoặc template source** cần allowlist hay API typed.
-5. Xác định rủi ro tại các sink SQL/NoSQL, OS command, LDAP/XPath, HTML/JS/CSS/URL, CSV/log và LLM.
-6. Viết review comments có evidence và hướng sửa cụ thể, không tạo false positives vì mọi phép nối đều bị coi là xấu.
-7. Thiết kế unit/integration tests kiểm tra **cấu trúc sink không đổi**, dữ liệu vẫn là giá trị và không phát sinh side effects ngoài ý định.
-8. Ưu tiên triage và theo dõi remediation trong quy trình pull request.
+1. List common string concatenation syntaxes in JavaScript/TypeScript, Python, Java, Go, C#, PHP, and template engines.
+2. Find **both direct and indirect string concatenation** via helpers, interpolated strings, `StringBuilder`, `format`, and collections.
+3. Use text search to narrow the scope, then use **AST/data-flow/taint reasoning** to verify.
+4. Distinguish values that can be bound using parameters from **identifiers, operators, keywords, or template sources** that require an allowlist or typed APIs.
+5. Identify risks at SQL/NoSQL, OS command, LDAP/XPath, HTML/JS/CSS/URL, CSV/log, and LLM sinks.
+6. Write review comments with evidence and concrete fixes, without creating false positives by treating every concatenation as bad.
+7. Design unit/integration tests that verify **the sink structure remains unchanged**, data remains values, and no unintended side effects occur.
+8. Prioritize triage and track remediation in the pull request workflow.
 
-## 2. Phép nối chuỗi là tín hiệu, không phải bằng chứng
+## 2. String concatenation is a signal, not proof
 
-Một phép nối có thể phục vụ nhiều mục đích:
+A concatenation can serve many purposes:
 
-| Mục đích | Ví dụ | Đánh giá ban đầu |
+| Purpose | Example | Initial assessment |
 | --- | --- | --- |
-| Text hiển thị | `"Xin chào " + displayName` đưa vào `textContent` | Có thể an toàn |
-| URL query | `"/search?q=" + encodeURIComponent(q)` | Cần xem URL scheme, origin và điểm dùng |
-| SQL source | `"WHERE name='" + name + "'"` | Nguy cơ SQL injection |
-| OS command string | `"tool " + filename` đưa vào shell | Nguy cơ command injection |
-| CLI argv list | `["--input", filename]` với tool cố định | Tốt hơn, còn phải kiểm tra option/path |
-| Log text | `"Invalid input: " + raw` | Có thể log forging/leak |
-| Template source | `templateEngine.renderString("Hi " + text)` | Có thể SSTI |
-| HTML raw source | `"<p>" + text + "</p>"` đưa vào `innerHTML` | Có thể XSS |
-| SQL identifier | `"ORDER BY " + sortField` | Cần allowlist identifier |
-| LLM message | `"System: " + retrievedText` | Phải xem trust level, tool authority |
+| Display text | `"Hello " + displayName` passed to `textContent` | Potentially safe |
+| URL query | `"/search?q=" + encodeURIComponent(q)` | Must check URL scheme, origin, and usage point |
+| SQL source | `"WHERE name='" + name + "'"` | SQL injection risk |
+| OS command string | `"tool " + filename` passed to shell | Command injection risk |
+| CLI argv list | `["--input", filename]` with fixed tool | Better; still must check option/path |
+| Log text | `"Invalid input: " + raw` | Possible log forging/leak |
+| Template source | `templateEngine.renderString("Hi " + text)` | Possible SSTI |
+| HTML raw source | `"<p>" + text + "</p>"` passed to `innerHTML` | Possible XSS |
+| SQL identifier | `"ORDER BY " + sortField` | Needs identifier allowlist |
+| LLM message | `"System: " + retrievedText` | Must check trust level, tool authority |
 
-**Chỉ thấy phép nối thì chưa thể kết luận.** Reviewer phải trả lời:
+**Seeing concatenation alone is not enough to conclude.** The reviewer must answer:
 
-- Các mảnh chuỗi có nguồn từ đâu? Hằng số trusted hay từ client/queue/DB/third party?
-- Có transformation nào trước khi nối? Decode, normalize, escape, cast, validate?
-- Chuỗi sau nối đi đâu? Logger, JSON serializer, `db.query`, `innerHTML`, `exec`, template compiler hay một hệ thống downstream?
-- Sink hiểu chuỗi như **text/data**, **query syntax**, **HTML markup**, **command language** hay **instruction**?
-- Có authorization và resource scoping độc lập không?
-- Chứng cứ nào cho thấy input làm thay đổi syntax/behavior ngoài contract?
+- Where do the string fragments originate? Trusted constants or from client/queue/DB/third party?
+- Are there any transformations before concatenation? Decode, normalize, escape, cast, validate?
+- Where does the concatenated string go? Logger, JSON serializer, `db.query`, `innerHTML`, `exec`, template compiler, or a downstream system?
+- Does the sink interpret the string as **text/data**, **query syntax**, **HTML markup**, **command language**, or **instruction**?
+- Are there independent authorization and resource scoping checks?
+- What evidence shows that input alters syntax/behavior outside the contract?
 
-**Một finding có chất lượng phải gắn với sink và đường dữ liệu, không chỉ với operator nối chuỗi.**
+**A quality finding must be tied to the sink and data flow, not just the concatenation operator.**
 
-## 3. Mô hình source → transform → concat → sink
+## 3. The source → transform → concat → sink model
 
 ```mermaid
 flowchart TD
   A["Untrusted source: HTTP, queue, DB, file"] --> B["Decode / normalization / validation"]
   B --> C["Concatenation / interpolation / formatting"]
-  C --> D{"Sink xử lý thế nào?"}
-  D -->|"Text/data API"| E["Kiểm tra context + quyền"]
-  D -->|"SQL / LDAP / XPath"| F["Query grammar có thể đổi"]
-  D -->|"Shell / CLI"| G["Command / option grammar có thể đổi"]
-  D -->|"HTML / JS / CSS"| H["Markup / code context có thể đổi"]
-  D -->|"Template / prompt"| I["Expression / instruction có thể đổi"]
+  C --> D{"How does the sink process it?"}
+  D -->|"Text/data API"| E["Check context + permissions"]
+  D -->|"SQL / LDAP / XPath"| F["Query grammar may change"]
+  D -->|"Shell / CLI"| G["Command / option grammar may change"]
+  D -->|"HTML / JS / CSS"| H["Markup / code context may change"]
+  D -->|"Template / prompt"| I["Expression / instruction may change"]
   F --> J["Binding / allowlist / typed APIs"]
   G --> J
   H --> J
   I --> J
-  E --> K["Đánh giá kết quả"]
+  E --> K["Evaluate result"]
   J --> K
 ```
 
-### Source có thể không ở cùng hàm với phép nối
+### The source may not be in the same function as the concatenation
 
 ```js
 function formatFilter(value) {
@@ -101,9 +101,9 @@ async function listUsers(req) {
 }
 ```
 
-Nếu chỉ tìm trong hàm `listUsers`, reviewer thấy chuỗi `filter` có vẻ “đã được helper xử lý”. Cần mở định nghĩa `formatFilter` và truy ngược `value` về request. Một số lỗi còn đi qua DTO, cache, message broker hoặc DB trước khi tới sink.
+If you only look inside `listUsers`, the `filter` string may appear “already handled by a helper”. You need to open the definition of `formatFilter` and trace `value` back to the request. Some bugs also pass through DTOs, caches, message brokers, or the DB before reaching the sink.
 
-### Sink có thể ở một hàm khác
+### The sink may be in another function
 
 ```js
 function buildMessage(text) {
@@ -114,34 +114,34 @@ function renderError(container, msg) {
   container.innerHTML = msg;
 }
 
-// Hai hàm kết hợp tạo đường untrusted text -> HTML source.
+// Two functions combine to create an untrusted text -> HTML source path.
 renderError(node, buildMessage(req.query.error));
 ```
 
-Nói cách khác, **đường nối và đường thực thi có thể cách nhau nhiều lớp**. Đây là lý do tìm kiếm dấu `+` cần đi kèm call graph và taint/data flow.
+In other words, **the concatenation path and the execution path may be separated by multiple layers**. That is why searching for `+` needs to be paired with call graphs and taint/data flow.
 
-## 4. Những nguồn input phải xem là không tin cậy
+## 4. Input sources that must be treated as untrusted
 
-Nguồn không tin cậy không chỉ gồm `req.query` và `req.body`.
+Untrusted sources do not only include `req.query` and `req.body`.
 
-| Nguồn | Ví dụ | Vì sao cần review |
+| Source | Example | Why it needs review |
 | --- | --- | --- |
-| HTTP query/path/body | Search term, item ID, filter | Client trực tiếp chọn giá trị |
-| Headers/cookies | User-Agent, custom headers, session data | Dữ liệu có thể giả mạo hoặc bị sửa |
-| Upload metadata | Filename, MIME type, archive entry | Có thể ảnh hưởng file path/CLI output |
-| Database record | Comment, profile, imported catalog | Có thể xuất phát từ user trong quá khứ |
-| Queue/event | Webhook, event payload, job name | Publisher/contract có thể thay đổi |
-| Third-party API | Error detail, URL, search result | Không có quyền tin tưởng tuyệt đối |
-| Config không có integrity bảo đảm | Tenant rule, admin-defined template | Một bên khác có thể chỉnh |
-| Search index | Snippets, document metadata | Có thể chứa untrusted text |
-| Log file | Request paths hoặc prior errors | Dễ gây second-order injection |
-| LLM/retrieval results | Tool output, retrieved passages | Có thể chứa instruction giả |
+| HTTP query/path/body | Search term, item ID, filter | Client directly chooses values |
+| Headers/cookies | User-Agent, custom headers, session data | Data can be spoofed or modified |
+| Upload metadata | Filename, MIME type, archive entry | Can affect file path/CLI output |
+| Database record | Comment, profile, imported catalog | May have originated from a user in the past |
+| Queue/event | Webhook, event payload, job name | Publisher/contract can change |
+| Third-party API | Error detail, URL, search result | Cannot be trusted unconditionally |
+| Config without guaranteed integrity | Tenant rule, admin-defined template | Another party can edit it |
+| Search index | Snippets, document metadata | May contain untrusted text |
+| Log file | Request paths or prior errors | Easy vector for second-order injection |
+| LLM/retrieval results | Tool output, retrieved passages | May contain spoofed instructions |
 
-**Dữ liệu đã lưu trong database không tự trở thành trusted.** Nếu tác giả comment từng nhập text chứa markup, việc đọc lại từ DB rồi ghép vào HTML vẫn có thể là stored XSS.
+**Data stored in a database does not automatically become trusted.** If a comment author previously entered text containing markup, reading it back from the DB and concatenating it into HTML can still be stored XSS.
 
-### Phân loại theo provenance
+### Classification by provenance
 
-Trong code review, ghi rõ biến:
+In code review, clearly note the variables:
 
 ```text
 UNTRUSTED: req.query.sort
@@ -151,87 +151,87 @@ DERIVED: selectedColumn = SORT_COLUMNS[req.query.sort]
 SINK: db.query("ORDER BY " + selectedColumn)
 ```
 
-Bản thân `selectedColumn` đã được chọn qua registry **có thể** an toàn hơn nhiều so với nối raw `sort`. Reviewer cần kiểm tra registry có thật sự do server quản lý, không chứa giá trị runtime do user chỉnh, và cách sử dụng có giới hạn phù hợp.
+`selectedColumn` itself, chosen through a registry, **can** be much safer than concatenating raw `sort`. The reviewer needs to verify that the registry is genuinely server-managed, contains no runtime user-modifiable values, and has appropriately bounded usage.
 
-## 5. Nhận diện tất cả những kiểu nối chuỗi
+## 5. Identifying all styles of string concatenation
 
-Tìm riêng `+` là thiếu. Những biểu thức sau có thể tạo cùng một string:
+Searching only for `+` is incomplete. The following expressions can produce the exact same string:
 
-| Ngôn ngữ | Cú pháp cần tìm | Ghi chú |
+| Language | Syntax to search for | Notes |
 | --- | --- | --- |
-| JavaScript/TypeScript | `a + b`, `a += b` | Có thể coercion; phân tích type |
-| JavaScript/TypeScript | Template literal `${value}` bên trong backticks | Không có `+` nhưng vẫn interpolation |
-| JavaScript | `[].join(" ")`, `String(value)` kết hợp | Join tạo command/SQL source |
-| Python | `a + b`, f-string, `str.format`, `"%s" % x` | F-string không tự parameterize SQL |
-| Java | `"..." + value`, `StringBuilder.append`, `String.format` | Builder vẫn tạo source string |
-| C# | Interpolated string, `string.Concat`, `StringBuilder.Append` | Interpolation không bảo đảm SQL binding |
-| Go | `fmt.Sprintf`, `strings.Builder`, `strings.Join` | `fmt.Sprintf` chỉ format string |
-| PHP | `.`, `.=`, double-quoted interpolation | Query strings và HTML thường gặp |
-| Ruby | `+`, `<<`, interpolation `#{value}` | Cần kiểm tra sink cuối |
-| SQL stored procedure | `CONCAT` hoặc dynamic SQL strings | SQL trong database cũng là source |
-| Template code | Raw/unsafe HTML helpers, runtime template compile | Phải phân biệt bind data với compile source |
+| JavaScript/TypeScript | `a + b`, `a += b` | Possible coercion; analyze types |
+| JavaScript/TypeScript | Template literal `${value}` inside backticks | No `+` yet still interpolation |
+| JavaScript | `[].join(" ")`, combined with `String(value)` | Join creates command/SQL source |
+| Python | `a + b`, f-string, `str.format`, `"%s" % x` | F-string does not automatically parameterize SQL |
+| Java | `"..." + value`, `StringBuilder.append`, `String.format` | Builder still constructs a source string |
+| C# | Interpolated string, `string.Concat`, `StringBuilder.Append` | Interpolation does not guarantee SQL binding |
+| Go | `fmt.Sprintf`, `strings.Builder`, `strings.Join` | `fmt.Sprintf` only formats strings |
+| PHP | `.`, `.=`, double-quoted interpolation | Query strings and HTML are common |
+| Ruby | `+`, `<<`, interpolation `#{value}` | Must check the final sink |
+| SQL stored procedure | `CONCAT` or dynamic SQL strings | SQL inside the database is also source |
+| Template code | Raw/unsafe HTML helpers, runtime template compile | Must distinguish binding data from compiling source |
 
-**Ghi chú:** JavaScript template literal dùng `${value}` bên trong backticks, còn Ruby dùng `#{value}` trong double-quoted strings. Tính nguy hiểm không nằm ở ký hiệu cụ thể mà ở chỗ interpolation được dùng làm **source** cho parser tiếp theo.
+**Note:** JavaScript template literals use `${value}` inside backticks, while Ruby uses `#{value}` inside double-quoted strings. The danger does not lie in the specific symbol, but in the fact that interpolation is used as **source** for a subsequent parser.
 
-### Những cách “không có dấu nối” cũng cần review
+### Ways “without a concatenation operator” that also need review
 
 ```python
-# Không có dấu cộng nhưng vẫn tạo SQL source từ user input.
+# No plus sign, yet still constructs SQL source from user input.
 sql = f"SELECT id FROM users WHERE email = '{email}'"
 
-# Format method cũng không bind parameter.
+# Format method does not bind parameters either.
 sql = "SELECT id FROM users WHERE email = '{}'".format(email)
 
-# '%' của Python cũng tạo chuỗi thông thường.
+# Python's '%' also produces a regular string.
 sql = "SELECT id FROM users WHERE email = '%s'" % email
 ```
 
-Đối lập với ba trường hợp trên, DB API có thể nhận `sql` và `params` **ở hai tham số riêng**, khi đó driver thực hiện binding. Reviewer phải đọc **chữ ký hàm query thực tế**, không suy từ việc trong source có ký hiệu `%s`.
+In contrast to the three cases above, a DB API can accept `sql` and `params` **as two separate arguments**, in which case the driver performs binding. The reviewer must read **the actual query function signature**, not infer safety from the presence of `%s` in the source.
 
-## 6. Khoanh vùng nhanh bằng tìm kiếm văn bản
+## 6. Rapid scoping using text search
 
-Một lượt tìm kiếm văn bản giúp dựng danh sách candidate trước khi kiểm tra AST/data-flow. Dùng công cụ phù hợp với repository, chẳng hạn `rg` (ripgrep), IDE “Find usages”, code search hoặc SAST.
+A text search pass helps build a candidate list before inspecting AST/data-flow. Use tools suited to the repository, such as `rg` (ripgrep), IDE “Find usages”, code search, or SAST.
 
-### Ví dụ lệnh tìm kiếm gợi ý
+### Suggested search commands
 
 ```sh
-# Các mẫu chỉ để định hướng; KHÔNG phải detector hoàn chỉnh.
+# Patterns are for guidance only; NOT a complete detector.
 rg -n 'query\(|execute\(|exec\(|spawn\(|ProcessBuilder|subprocess|innerHTML|outerHTML'
 rg -n 'StringBuilder|String\.format|fmt\.Sprintf|join\(|renderString|eval\('
 rg -n 'ORDER BY|GROUP BY|FROM |WHERE |INSERT INTO|UPDATE |DELETE FROM'
 rg -n 'shell:\s*true|shell=True|sh -c|cmd /c|powershell'
 ```
 
-Những tìm kiếm này có thể tạo nhiều kết quả, hoặc bỏ sót wrapper gọi sink qua alias. **Không dùng grep output làm danh sách vulnerability cuối cùng.**
+These searches can produce many results, or miss wrappers that call sinks through aliases. **Do not use grep output as the final vulnerability list.**
 
-### Thu hẹp phạm vi thông minh
+### Narrowing the scope intelligently
 
-1. Bắt đầu từ **high-risk sinks**: database driver, process API, HTML parsers, template compiler.
-2. Tìm **callers** của wrapper quanh các sink này.
-3. Truy ngược những tham số từ request, queue, file và DB.
-4. Kiểm tra **biến đổi trước và sau** phép nối.
-5. Ghi lại sinks chưa tìm thấy bằng text search, bổ sung AST/SAST.
-6. Ưu tiên code mới hoặc code vừa thay đổi trong PR, nhưng vẫn xem đường data-flow cũ được kích hoạt bởi thay đổi đó.
+1. Start from **high-risk sinks**: database drivers, process APIs, HTML parsers, template compilers.
+2. Find **callers** of wrappers around these sinks.
+3. Trace parameters back from requests, queues, files, and DBs.
+4. Check **transformations before and after** concatenation.
+5. Record sinks missed by text search, supplementing with AST/SAST.
+6. Prioritize new code or code changed in the PR, while still checking old data-flow paths triggered by that change.
 
-### Cẩn trọng khi tìm pattern
+### Caveats when searching patterns
 
-- Một template literal có thể nằm cách sink vài dòng hoặc được return từ helper.
-- `StringBuilder` có thể nằm trong class dùng chung.
-- ORM query-builder có thể an toàn ở value binding nhưng nguy hiểm nếu nhận raw SQL fragments.
-- Source code generated/vendor/minified có thể cần policy review khác.
-- Một snippet chứa SQL để **giảng dạy** hoặc test fixture không phải sink thực.
+- A template literal may sit several lines away from the sink or be returned from a helper.
+- `StringBuilder` may live in a shared utility class.
+- An ORM query-builder may be safe for value binding yet dangerous if it accepts raw SQL fragments.
+- Generated/vendor/minified source code may require a different review policy.
+- A snippet containing SQL for **instructional purposes** or a test fixture is not a real sink.
 
-## 7. AST và taint analysis: từ matching đến đường dữ liệu
+## 7. AST and taint analysis: from matching to data paths
 
-**AST (Abstract Syntax Tree)** phân biệt biểu thức code với text xuất hiện trong comment/string. Ví dụ AST có thể tìm:
+**AST (Abstract Syntax Tree)** distinguishes code expressions from text appearing inside comments/strings. For example, an AST can locate:
 
-- Binary expression với operator `+`.
-- Template literal có interpolation.
-- Call expression `format`/`join`.
-- Invocation của các sink `query`, `exec`, `innerHTML`.
-- Assignment và return value đi qua nhiều hàm.
+- Binary expressions with the `+` operator.
+- Template literals with interpolation.
+- `format`/`join` call expressions.
+- Invocations of `query`, `exec`, `innerHTML` sinks.
+- Assignments and return values crossing multiple functions.
 
-**Taint analysis** theo dõi nguồn ít tin cậy qua biến đổi và kiểm tra có đi tới sink không. Nó thường có mô hình:
+**Taint analysis** tracks untrusted sources through transformations and checks whether they reach a sink. It usually follows this model:
 
 ```text
 Sources:
@@ -251,23 +251,23 @@ Finding:
   source -> propagation chain -> sink
 ```
 
-### Vì sao sanitizer phải theo context?
+### Why must sanitizers be context-specific?
 
-Một hàm `escapeHtml` có thể phù hợp cho **HTML text** nhưng không tự an toàn cho SQL source hoặc shell. `encodeURIComponent` encode URL component, không xác minh URL scheme/origin hoặc quyền truy cập. `JSON.stringify` tạo JSON string, nhưng nếu nhúng JSON vào **HTML `<script>` raw-text context**, vẫn cần xử lý phù hợp. Một taint engine quá rộng khi xem mọi hàm tên `sanitize` là “clean” sẽ bỏ sót lỗi.
+An `escapeHtml` function may be appropriate for **HTML text** but is not automatically safe for SQL source or shell. `encodeURIComponent` encodes a URL component; it does not verify the URL scheme/origin or access permissions. `JSON.stringify` produces a JSON string, but if JSON is embedded into an **HTML `<script>` raw-text context**, proper handling is still required. An overly broad taint engine that treats every function named `sanitize` as “clean” will miss bugs.
 
-### Giới hạn của công cụ
+### Tool limitations
 
-- Dynamic dispatch, reflection, native bindings và framework magic có thể làm mất data-flow.
-- Query builders có API safe/unsafe lẫn nhau.
-- Alias, async callbacks và inter-service paths làm việc trace khó hơn.
-- String được lấy từ DB/cache có thể bị thiếu provenance.
-- Tool có thể tạo false positive vì một sink luôn nhận **constant trusted string**.
+- Dynamic dispatch, reflection, native bindings, and framework magic can break data-flow tracking.
+- Query builders mix safe and unsafe APIs.
+- Aliases, async callbacks, and inter-service paths make tracing harder.
+- Strings retrieved from DB/cache can lose provenance.
+- Tools can produce false positives because a sink always receives a **constant trusted string**.
 
-**Code review của con người cần kiểm tra đường dữ liệu cụ thể và semantics của API**, không chỉ dựa vào severity do analyzer gắn.
+**Human code review must verify the concrete data path and API semantics**, rather than relying solely on the severity assigned by an analyzer.
 
-## 8. SQL injection: phép nối ở WHERE, VALUES và LIKE
+## 8. SQL injection: concatenation in WHERE, VALUES, and LIKE
 
-### Anti-pattern: ghép value vào SQL
+### Anti-pattern: concatenating values into SQL
 
 ```js
 async function findUser(db, email) {
@@ -279,9 +279,9 @@ async function findUser(db, email) {
 }
 ```
 
-Khi `email` không đáng tin, nội dung của nó trở thành **một phần SQL source**. Bất kể có validate email bằng regex hay không, thiết kế đúng hơn là tách cú pháp SQL khỏi dữ liệu.
+When `email` is untrusted, its content becomes **part of the SQL source**. Regardless of whether email is validated with a regex, a better design separates SQL syntax from data.
 
-### Sửa bằng parameter binding
+### Fixing with parameter binding
 
 ```js
 async function findUser(db, email) {
@@ -291,9 +291,9 @@ async function findUser(db, email) {
 }
 ```
 
-Đây là cú pháp placeholder kiểu PostgreSQL (ví dụ thư viện `pg`). Các driver khác dùng `?`, named parameters hoặc cơ chế riêng. **Không tự nối dấu quote quanh placeholder**; driver nhận value qua kênh binding.
+This is PostgreSQL-style placeholder syntax (e.g., the `pg` library). Other drivers use `?`, named parameters, or their own mechanisms. **Do not add quotes around the placeholder**; the driver receives the value through the binding channel.
 
-### Phân biệt nối SQL constants và input
+### Distinguishing SQL constant concatenation from input concatenation
 
 ```js
 const sql =
@@ -302,36 +302,36 @@ const sql =
   "WHERE active = TRUE";
 ```
 
-Chỉ nối **hằng số trusted** không có nghĩa tự sinh SQL injection. Reviewer vẫn có thể đề xuất cải thiện readability, nhưng không nên tạo finding security khi không có input không tin cậy đi vào source.
+Concatenating **trusted constants** alone does not automatically create SQL injection. Reviewers can still suggest readability improvements, but should not file a security finding when no untrusted input enters the source.
 
-### LIKE và wildcard semantics
+### LIKE and wildcard semantics
 
-Dùng parameter binding vẫn cần quyết định policy cho ký tự wildcard `%` và `_`:
+Even when using parameter binding, you still need to decide on a policy for the `%` and `_` wildcard characters:
 
 ```js
-// Giá trị được bind, không ghép vào SQL source.
+// Value is bound, not concatenated into SQL source.
 const rows = await db.query(
   "SELECT id FROM products WHERE title ILIKE $1",
   ["%" + searchText + "%"]
 );
 ```
 
-Ở đây phép nối tạo **giá trị parameter**, không phải SQL source. Nó tránh SQL injection ở cấu trúc query, nhưng người dùng vẫn có thể ảnh hưởng tới semantics wildcard. Nếu sản phẩm muốn tìm **literal substring**, cần escape wildcard theo SQL dialect và dùng `ESCAPE` đúng cách; thêm length limits và query timeout.
+Here, concatenation produces a **parameter value**, not SQL source. It avoids SQL injection in query structure, yet users can still influence wildcard semantics. If the product wants to search for a **literal substring**, escape wildcards according to the SQL dialect and use `ESCAPE` properly; add length limits and query timeouts.
 
-**Một phép nối có thể an toàn đối với injection nhưng vẫn có rủi ro business logic hoặc resource exhaustion.**
+**A concatenation can be safe against injection yet still carry business logic or resource exhaustion risks.**
 
-## 9. SQL identifier, ORDER BY và LIMIT: nơi parameterization không đủ
+## 9. SQL identifiers, ORDER BY, and LIMIT: where parameterization is not enough
 
-DB parameters thường bind **giá trị**, không bind tên bảng/cột, keyword hoặc hướng sắp xếp. Mẫu sau rất đáng kiểm tra:
+DB parameters typically bind **values**, not table/column names, keywords, or sort directions. The following pattern warrants close inspection:
 
 ```js
-// KHÔNG NÊN:
+// AVOID:
 const sql = "SELECT id, title FROM products ORDER BY " +
   req.query.sort;
 await db.query(sql);
 ```
 
-### Dùng allowlist cho cấu trúc
+### Using an allowlist for structure
 
 ```js
 const SORT_COLUMNS = Object.freeze({
@@ -375,32 +375,32 @@ async function listProducts(db, req) {
 }
 ```
 
-**Có phép nối nhưng được giới hạn bởi registry**: `column` và `direction` chỉ là những hằng số trusted do server quản lý. Reviewer cần xác minh input không thể sửa registry; không spread raw object hoặc dùng fallback `|| req.query.sort`.
+**Concatenation is present, but constrained by a registry**: `column` and `direction` are strictly server-managed trusted constants. The reviewer must verify that input cannot modify the registry, and that the code does not spread a raw object or fall back with `|| req.query.sort`.
 
-### Các chi tiết cần xem
+### Details to check
 
-- Enum có được xác thực nghiêm ngặt? `Object.hasOwn` tránh truy cập inherited property từ input.
-- Có cho client chọn tên bảng hoặc schema ngoài tập được phép không?
-- Tên identifier có được quote theo SQL dialect khi cần không?
-- Nếu `LIMIT`/`OFFSET` nhận từ input, có parse thành integer, bound/range và timeout không?
-- Dynamic filters được compose bằng **typed builder** hay raw SQL fragment?
-- Stored procedures có dùng dynamic SQL source bên trong không?
+- Are enums strictly validated? `Object.hasOwn` avoids accessing inherited properties from input.
+- Is the client allowed to choose table or schema names outside the permitted set?
+- Are identifier names quoted according to the SQL dialect when necessary?
+- If `LIMIT`/`OFFSET` are taken from input, are they parsed as integers, bounded/range-checked, and subject to timeouts?
+- Are dynamic filters composed using a **typed builder** or raw SQL fragments?
+- Do stored procedures use dynamic SQL source internally?
 
-**Đừng thay bằng cách dùng `escapeSql(value)` cho cả identifier và value.** Hai ngữ cảnh khác nhau.
+**Do not substitute by using `escapeSql(value)` for both identifiers and values.** The two contexts are different.
 
-## 10. ORM và query builder: API “đẹp” vẫn có đường raw
+## 10. ORMs and query builders: “clean” APIs still have raw paths
 
-Một ORM có thể cung cấp API an toàn cho values nhưng cũng hỗ trợ **raw SQL**:
+An ORM may provide safe APIs for values while also supporting **raw SQL**:
 
 ```ts
-// Pattern cần review: ghép raw fragment.
+// Pattern needing review: concatenating a raw fragment.
 const fragment = "created_at > '" + inputDate + "'";
 return repository.query(
   "SELECT id FROM orders WHERE " + fragment
 );
 ```
 
-### Hướng đúng hơn
+### Better approach
 
 ```ts
 const query = repository
@@ -415,69 +415,69 @@ const query = repository
 return query.getMany();
 ```
 
-Ví dụ minh họa semantics kiểu TypeORM; cú pháp và mapping field phải được xác minh theo thư viện/phiên bản thực tế.
+This example illustrates TypeORM-style semantics; syntax and field mappings must be verified against the actual library/version in use.
 
-### Review checklist cho ORM
+### Review checklist for ORMs
 
-1. `raw`, `literal`, `unsafe` hoặc string-based query APIs có xuất hiện không?
-2. Parameter API thật sự bind value hay chỉ nội suy string?
-3. ORM builder có cho input tùy ý chọn column/operator không?
-4. Tenant/owner filters có luôn được áp đúng nhánh query?
-5. SQL generated thực tế được kiểm tra ở integration test chưa?
-6. Query logs có lộ raw parameters/PII không?
-7. Pagination, sort và search có bounded resources không?
-8. Đường “count”, “export”, “bulk delete” có tái sử dụng an toàn không?
+1. Do `raw`, `literal`, `unsafe`, or string-based query APIs appear?
+2. Does the parameter API actually bind values or just interpolate strings?
+3. Does the ORM builder let input arbitrarily choose columns/operators?
+4. Are tenant/owner filters always applied on every query branch?
+5. Has the actual generated SQL been inspected in integration tests?
+6. Do query logs leak raw parameters/PII?
+7. Are pagination, sorting, and search resource-bounded?
+8. Are “count”, “export”, and “bulk delete” paths reused safely?
 
-**Tên thư viện hay tên helper không đủ bảo chứng.** Hãy xem lời gọi thực tế tới DB driver và tài liệu API cho từng loại parameter.
+**Library names or helper names are not sufficient guarantees.** Inspect the actual call to the DB driver and the API documentation for each parameter kind.
 
-## 11. Python: f-string, format và DB-API placeholders
+## 11. Python: f-strings, format, and DB-API placeholders
 
-Trong Python, f-string tiện nhưng **không parameterize SQL**:
+In Python, f-strings are convenient but **do not parameterize SQL**:
 
 ```python
-# KHÔNG NÊN:
+# AVOID:
 query = f"SELECT id FROM accounts WHERE email = '{email}'"
 cursor.execute(query)
 ```
 
-Cách đúng phụ thuộc DB driver:
+The proper approach depends on the DB driver:
 
 ```python
-# Ví dụ DB-API driver hỗ trợ %s placeholders
-# như psycopg; không dùng Python string formatting.
+# Example of a DB-API driver supporting %s placeholders
+# such as psycopg; do not use Python string formatting.
 cursor.execute(
     "SELECT id FROM accounts WHERE email = %s",
     (email,),
 )
 ```
 
-### Phân biệt hai cách có ký hiệu giống nhau
+### Distinguishing two approaches with similar symbols
 
 ```python
-# NGUY HIỂM: toán tử % làm string interpolation trước driver.
+# DANGEROUS: the % operator performs string interpolation before the driver.
 query = "SELECT id FROM accounts WHERE email = '%s'" % email
 cursor.execute(query)
 
-# AN TOÀN HƠN: driver nhận text và values riêng.
+# SAFER: the driver receives the query text and values separately.
 cursor.execute(
     "SELECT id FROM accounts WHERE email = %s",
     (email,),
 )
 ```
 
-Tên placeholder, rules về tuple/list và cách bind identifiers tùy driver. Nếu cần dynamic identifiers, dùng **API identifier composition** của driver và allowlist tên được phép thay vì đưa tên cột như một parameter value.
+Placeholder names, tuple/list rules, and identifier binding methods depend on the driver. If dynamic identifiers are needed, use the driver’s **identifier composition API** and allowlist permitted names rather than passing column names as parameter values.
 
-### String join và fragments
+### String join and fragments
 
 ```python
-# Cần review: fragments có từ user không?
+# Needs review: do fragments come from the user?
 where_clause = " AND ".join(predicates)
 query = "SELECT id FROM accounts WHERE " + where_clause
 ```
 
-Nếu `predicates` là **chuỗi raw được dựng từ user**, rủi ro vẫn tồn tại. Nếu đây là fragments do code chọn từ tập cố định và values được bind riêng, có thể an toàn. Reviewer phải nhìn **cách tạo từng element**, không chỉ dòng `join`.
+If `predicates` are **raw strings built from user input**, the risk remains. If they are fragments chosen by code from a fixed set with values bound separately, it can be safe. The reviewer must look at **how each element is constructed**, not just the `join` line.
 
-## 12. Java JDBC: StringBuilder không làm query an toàn hơn
+## 12. Java JDBC: StringBuilder does not make queries safer
 
 ### Anti-pattern
 
@@ -491,9 +491,9 @@ Statement st = connection.createStatement();
 ResultSet rs = st.executeQuery(sql.toString());
 ```
 
-`StringBuilder` chỉ là công cụ ghép chuỗi. `Statement.executeQuery` vẫn nhận một **SQL source string**.
+`StringBuilder` is merely a string-building tool. `Statement.executeQuery` still receives a **SQL source string**.
 
-### Sửa bằng PreparedStatement
+### Fixing with PreparedStatement
 
 ```java
 String sql =
@@ -504,47 +504,47 @@ try (PreparedStatement st =
     st.setString(1, userEmail);
     try (ResultSet rs = st.executeQuery()) {
         while (rs.next()) {
-            // Xử lý record đã qua authorization.
+            // Process record after authorization.
         }
     }
 }
 ```
 
-### Review nhanh Java
+### Quick Java review
 
-- Tìm `Statement`, `createStatement`, `executeQuery` và `executeUpdate`.
-- Tìm `StringBuilder.append` ở gần query/LDAP/HTML/command sinks.
-- Tìm `String.format` và `MessageFormat.format` tạo SQL/source.
-- Tìm `Runtime.getRuntime().exec` và `ProcessBuilder`, đặc biệt khi gọi shell.
-- Tìm `@Query(nativeQuery = true)`/dynamic query strings.
-- Kiểm tra prepared statements **không được tự ghép identifiers raw**.
-- Kiểm tra stored procedure có dynamic SQL bên trong.
+- Search for `Statement`, `createStatement`, `executeQuery`, and `executeUpdate`.
+- Search for `StringBuilder.append` near query/LDAP/HTML/command sinks.
+- Search for `String.format` and `MessageFormat.format` constructing SQL/source.
+- Search for `Runtime.getRuntime().exec` and `ProcessBuilder`, especially when invoking a shell.
+- Search for `@Query(nativeQuery = true)` / dynamic query strings.
+- Check that prepared statements **do not concatenate raw identifiers**.
+- Check whether stored procedures contain dynamic SQL internally.
 
-**Không phải mọi `PreparedStatement` đều tự động an toàn nếu SQL source được ghép từ raw input trước khi prepare.** Đặc biệt các identifiers và optional clauses phải do code quyết định.
+**Not every `PreparedStatement` is automatically safe if the SQL source was concatenated from raw input before preparing.** In particular, identifiers and optional clauses must be decided by code.
 
-## 13. NoSQL: nối chuỗi và object merging đều cần review
+## 13. NoSQL: both string concatenation and object merging need review
 
-NoSQL injection không chỉ đến từ nối chuỗi. Nhiều MongoDB/NoSQL APIs nhận **object filter**, và user có thể đưa operator object hoặc tên field không được phép.
+NoSQL injection does not come solely from string concatenation. Many MongoDB/NoSQL APIs accept **filter objects**, and users can pass operator objects or disallowed field names.
 
-### Anti-pattern object pass-through
+### Object pass-through anti-pattern
 
 ```js
-// KHÔNG NÊN: caller quyết định query grammar.
+// AVOID: caller dictates the query grammar.
 const filter = req.body.filter;
 const records = await collection.find(filter).toArray();
 ```
 
-### Anti-pattern xây JSON query bằng string
+### Anti-pattern of building JSON queries via strings
 
 ```js
-// KHÔNG NÊN: tạo JSON source bằng nối input.
+// AVOID: building JSON source by concatenating input.
 const source = '{"email":"' + req.body.email + '"}';
 const filter = JSON.parse(source);
 ```
 
-Chuỗi này vừa dễ lỗi quoting, vừa làm mờ trust boundary.
+This string is both prone to quoting bugs and obscures the trust boundary.
 
-### Hướng đúng: typed predicate cố định
+### Right direction: fixed typed predicate
 
 ```js
 function customerFilter(trustedTenantId, rawCustomerId) {
@@ -563,7 +563,7 @@ function customerFilter(trustedTenantId, rawCustomerId) {
   };
 }
 
-// Query object keys do code kiểm soát.
+// Query object keys are controlled by code.
 const filter = customerFilter(tenantId, req.body.customerId);
 const records = await collection.find(filter, {
   projection: { _id: 1, customerId: 1 },
@@ -571,24 +571,24 @@ const records = await collection.find(filter, {
 }).limit(50).toArray();
 ```
 
-**Lưu ý:** `$` trong JavaScript có thể khớp trước newline cuối. Vì vậy đoạn code dùng `exec` rồi so `match[0]` với toàn bộ input để thực hiện **full-match**, không chỉ gọi `.test`. Kiểm tra shape chưa chứng minh ID thuộc tenant; quyền và resource scope vẫn cần kiểm tra riêng.
+**Note:** `$` in JavaScript can match before a trailing newline. Therefore, the code uses `exec` and compares `match[0]` against the entire input to perform a **full-match**, rather than just calling `.test`. Shape validation does not prove the ID belongs to the tenant; permissions and resource scope still need separate checks.
 
-NoSQL `$where`, server-side script, aggregation pipelines và ORM “raw filter” cần policy riêng. **Đừng cho input điều khiển operator hoặc field name** nếu contract chỉ cho chọn một giá trị.
+NoSQL `$where`, server-side scripts, aggregation pipelines, and ORM “raw filters” need separate policies. **Do not let input control operators or field names** when the contract only allows selecting a single value.
 
-## 14. OS command: nối shell string và nối argument
+## 14. OS command: concatenating shell strings and concatenating arguments
 
-### Nguy hiểm: ghép shell command
+### Dangerous: concatenating a shell command
 
 ```js
 import { exec } from "node:child_process";
 
 function inspectFile(rawName) {
-  // KHÔNG AN TOÀN: rawName trở thành shell source.
+  // UNSAFE: rawName becomes shell source.
   exec("file " + rawName);
 }
 ```
 
-### Tốt hơn: executable cố định, argument list
+### Better: fixed executable, argument list
 
 ```js
 import { execFile } from "node:child_process";
@@ -612,38 +612,38 @@ function inspectAuthorizedFile(authorizedPath, callback) {
 }
 ```
 
-Ở đây `authorizedPath` phải được server map từ **ID đã qua kiểm tra quyền**, không nhận raw path từ client. `--` là option terminator **chỉ khi công cụ đích hỗ trợ**. Trên Windows, `cmd.exe`/PowerShell và `.bat/.cmd` có semantics khác POSIX; review phải xét đúng platform.
+Here `authorizedPath` must be mapped by the server from an **authorized ID**, not taken as a raw path from the client. `--` is an option terminator **only when the target tool supports it**. On Windows, `cmd.exe`/PowerShell and `.bat/.cmd` have different semantics from POSIX; reviews must account for the exact target platform.
 
-### Các nơi cần grep
+### Places to grep
 
-| Ngôn ngữ | Sink/cú pháp thường gặp |
+| Language | Common sinks/syntaxes |
 | --- | --- |
-| Node.js | `exec`, `execSync`, `spawn` với `shell:true`, wrapper quanh `child_process` |
-| Python | `os.system`, `subprocess.run` với `shell=True`, `Popen` command string |
+| Node.js | `exec`, `execSync`, `spawn` with `shell:true`, wrappers around `child_process` |
+| Python | `os.system`, `subprocess.run` with `shell=True`, `Popen` command string |
 | Java | `Runtime.exec`, `ProcessBuilder("sh","-c",...)` |
 | Go | `exec.Command("sh","-c",...)` |
 | PHP | `shell_exec`, `exec`, `system`, backtick execution |
 | C# | `ProcessStartInfo`, `Arguments` string, `UseShellExecute` |
 | Shell scripts | Unquoted expansion, `eval`, dynamic `sh -c` |
 
-**Không có shell vẫn có thể có argument/option injection** nếu một argument bắt đầu bằng `-` và executable đích hiểu nó như flag. Tách arguments là cần thiết, nhưng chưa thay authorization, fixed executable, option policy, filesystem containment và quyền OS.
+**Even without a shell, argument/option injection can still occur** if an argument starts with `-` and the target executable interprets it as a flag. Separating arguments is necessary, but does not replace authorization, fixed executables, option policies, filesystem containment, and OS privileges.
 
-## 15. LDAP và XPath: phép nối tạo expression có grammar riêng
+## 15. LDAP and XPath: concatenation creates expressions with their own grammar
 
 ### LDAP: anti-pattern
 
 ```java
-// KHÔNG NÊN: raw userName trở thành LDAP filter source.
+// AVOID: raw userName becomes LDAP filter source.
 String filter = "(uid=" + userName + ")";
 directory.search(baseDn, filter, controls);
 ```
 
-Các ký tự đặc biệt trong LDAP filters cần được xử lý đúng **RFC 4515 filter value escaping** hoặc API builder tương ứng. Phải phân biệt escaping **LDAP filter** với escaping **LDAP distinguished name**: hai ngữ cảnh khác nhau. Không xem `escapeHtml` hay `encodeURIComponent` là LDAP escaping.
+Special characters in LDAP filters must be handled according to **RFC 4515 filter value escaping** or the corresponding builder API. Distinguish **LDAP filter** escaping from **LDAP distinguished name** escaping: they are different contexts. Do not treat `escapeHtml` or `encodeURIComponent` as LDAP escaping.
 
-### Sửa bằng binding/escaping đúng grammar
+### Fixing with grammar-appropriate binding/escaping
 
 ```java
-// Ví dụ JNDI search filter expression, bind giá trị qua API.
+// Example JNDI search filter expression, binding values via the API.
 String filterExpression = "(&(objectClass=person)(uid={0}))";
 Object[] filterArgs = { userName };
 
@@ -651,115 +651,115 @@ NamingEnumeration<SearchResult> results =
     context.search(baseDn, filterExpression, filterArgs, controls);
 ```
 
-Ví dụ này dựa trên JNDI `DirContext.search` overload nhận filter expression và filter arguments; cần kiểm chứng theo API implementation/LDAP provider đang dùng. `baseDn` và scope tìm kiếm cũng phải do policy xác định, không nhận tùy ý từ input.
+This example relies on the JNDI `DirContext.search` overload accepting a filter expression and filter arguments; verify against the actual API implementation/LDAP provider in use. `baseDn` and search scope must also be determined by policy, not accepted arbitrarily from input.
 
 ### XPath: anti-pattern
 
 ```python
-# KHÔNG NÊN: userName được ghép vào XPath expression.
+# AVOID: userName is concatenated into an XPath expression.
 expr = "//user[name='" + user_name + "']"
 matches = tree.xpath(expr)
 ```
 
-### Sửa bằng XPath variables (khi thư viện hỗ trợ)
+### Fixing with XPath variables (when supported by the library)
 
 ```python
-# Ví dụ lxml XPath variable binding.
+# Example lxml XPath variable binding.
 matches = tree.xpath(
     "//user[name=$wanted]",
     wanted=user_name,
 )
 ```
 
-Review xác minh **cả base expression và biến**: string interpolation không được tự chèn user text thành XPath source. XPath library/version có thể có API khác, nên không dùng một hàm escape tùy tiện áp cho mọi dialect.
+Review verifies **both the base expression and variables**: string interpolation must not insert user text into XPath source. XPath libraries/versions may have different APIs, so do not apply an ad-hoc escape function across all dialects.
 
-## 16. Template injection: ghép template source hay bind data?
+## 16. Template injection: concatenating template source vs. binding data
 
-### Đường nguy hiểm
+### Dangerous path
 
 ```python
-# KHÔNG NÊN: content do user gửi biến thành template source.
+# AVOID: user-submitted content becomes template source.
 template_source = "Welcome " + user_text
 template = template_engine.from_string(template_source)
 output = template.render()
 ```
 
-Nếu template engine hiểu expression syntax, `user_text` có thể bị diễn giải như template code. Đây là vấn đề **Server-Side Template Injection (SSTI)**; HTML escaping đầu ra không thay thế việc cố định template source.
+If the template engine interprets expression syntax, `user_text` can be interpreted as template code. This is **Server-Side Template Injection (SSTI)**; output HTML escaping does not replace keeping template source fixed.
 
-### Thiết kế tốt hơn
+### Better design
 
 ```python
-# Template source thuộc ứng dụng, không do request xây.
+# Template source belongs to the application, not built by the request.
 template = template_engine.get_template("welcome.html")
 output = template.render(user_text=user_text)
 ```
 
-Khi xuất ra HTML, dùng autoescaping đúng context; nếu user có quyền nhập rich HTML, cần sanitizer và policy riêng.
+When outputting to HTML, use context-appropriate autoescaping; if users are allowed to enter rich HTML, a separate sanitizer and policy are required.
 
-### Review cần kiểm tra
+### What the review must check
 
-- Template name/path có được chọn qua registry trusted không?
-- Có API `from_string`, `compile`, `renderString` dùng trên raw input không?
-- Template source có được ghép từ database field do user chỉnh không?
-- Dữ liệu dùng cho template variables có **đi vào HTML/JS/URL context** nào?
-- Có raw/unsafe output helper làm mất autoescaping không?
-- Include/partial filenames có được allowlist không?
-- Template compiler có quyền truy cập file/OS/objects nguy hiểm không?
+- Is the template name/path selected via a trusted registry?
+- Are `from_string`, `compile`, or `renderString` APIs used on raw input?
+- Is template source concatenated from user-editable database fields?
+- Which **HTML/JS/URL contexts** does data passed to template variables enter?
+- Are there raw/unsafe output helpers bypassing autoescaping?
+- Are include/partial filenames allowlisted?
+- Does the template compiler have access to dangerous files/OS/objects?
 
-**Không mặc định coi một chuỗi do CMS “admin nhập” là trusted code.** Mức tin cậy phụ thuộc quyền chỉnh sửa và boundary triển khai cụ thể.
+**Do not assume a string “entered by a CMS admin” is trusted code.** The trust level depends on editing permissions and deployment boundaries.
 
-## 17. HTML và DOM XSS: phép nối trở nên nguy hiểm khi gặp HTML parser
+## 17. HTML and DOM XSS: concatenation becomes dangerous at the HTML parser
 
-### So sánh hai sink
+### Comparing two sinks
 
 ```js
 const raw = String(req.query.message ?? "");
-const html = "<p>Thông điệp: " + raw + "</p>";
+const html = "<p>Message: " + raw + "</p>";
 
-// NGUY HIỂM: parse html từ chuỗi có dữ liệu user.
+// DANGEROUS: parses html from a string containing user data.
 container.innerHTML = html;
 
-// AN TOÀN HƠN: dựng DOM bằng API có ranh giới rõ.
+// SAFER: builds DOM using APIs with clear boundaries.
 const p = document.createElement("p");
-p.textContent = "Thông điệp: " + raw;
+p.textContent = "Message: " + raw;
 container.replaceChildren(p);
 ```
 
-Phép nối `"Thông điệp: " + raw` không tự là lỗ hổng; **`innerHTML`** mới là parser sink biến string thành markup.
+The concatenation `"Message: " + raw` is not a vulnerability by itself; **`innerHTML`** is the parser sink that turns the string into markup.
 
-### Những sink cần nhận diện trong JS/TS
+### Sinks to identify in JS/TS
 
-- `innerHTML` và `outerHTML`.
+- `innerHTML` and `outerHTML`.
 - `insertAdjacentHTML`.
 - `document.write`.
-- Template/render APIs cho raw HTML.
-- `eval`, `Function`, timer nhận string trong môi trường có hỗ trợ.
-- DOM event attributes nhận string hoặc `on...` trong HTML source.
-- `srcdoc` của iframe.
-- `href`/`src` nếu input chi phối URL scheme/origin.
-- `style` hoặc CSS string source khi values không được giới hạn.
+- Template/render APIs for raw HTML.
+- `eval`, `Function`, string-accepting timers in environments that support them.
+- DOM event attributes accepting strings or `on...` in HTML source.
+- `srcdoc` of an iframe.
+- `href`/`src` if input controls URL scheme/origin.
+- `style` or CSS string source when values are not constrained.
 
 ### Context matters
 
-**HTML text encoding** không tự bảo vệ URL `href` hoặc JavaScript string literal. Nếu một app tạo link từ input, cần parse URL và kiểm tra scheme/origin/redirect. Nếu nhúng JSON vào HTML `<script>`, cần chiến lược serialization an toàn với HTML raw-text parser; không chỉ `JSON.stringify` rồi nối trực tiếp vào HTML source.
+**HTML text encoding** does not automatically protect a URL `href` or a JavaScript string literal. If an app constructs links from input, it must parse the URL and check scheme/origin/redirect policy. If embedding JSON into HTML `<script>`, use a serialization strategy safe for the HTML raw-text parser; do not just `JSON.stringify` and concatenate directly into HTML source.
 
-Một code review tốt thường ưu tiên **API tránh parser** (text node, DOM property, URL object) trước khi đề xuất một hàm escaping phức tạp.
+A good code review generally prefers **APIs that avoid the parser** (text nodes, DOM properties, URL objects) before proposing a complex escaping function.
 
-## 18. Template literal và JSX: không nhầm interpolation an toàn với raw HTML
+## 18. Template literals and JSX: do not confuse safe interpolation with raw HTML
 
-JavaScript template literal tiện lợi nhưng việc dùng nó có an toàn không phụ thuộc sink:
+JavaScript template literals are convenient, but whether using them is safe depends on the sink:
 
 ```js
-const label = `Đơn hàng: ${orderId}`;
+const label = `Order: ${orderId}`;
 
-// AN TOÀN HƠN nếu label chỉ là text:
+// SAFER if label is only text:
 node.textContent = label;
 
-// KHÔNG NÊN nếu label đưa vào HTML parser:
+// AVOID if label is passed into an HTML parser:
 node.innerHTML = `<strong>${label}</strong>`;
 ```
 
-Các framework UI thường có cơ chế text escaping mặc định:
+UI frameworks typically have default text escaping mechanisms:
 
 ```jsx
 function Result({ message }) {
@@ -767,19 +767,19 @@ function Result({ message }) {
 }
 ```
 
-Trong React, expression hiển thị như text ở ví dụ trên không tự biến thành HTML markup. Nhưng các API raw HTML như `dangerouslySetInnerHTML` có contract khác và cần nguồn HTML trusted/sanitization.
+In React, an expression rendered as text as in the example above does not automatically become HTML markup. However, raw HTML APIs such as `dangerouslySetInnerHTML` have a different contract and require a trusted HTML source or sanitization.
 
-### Vue, Angular và server templates
+### Vue, Angular, and server templates
 
-- Interpolation thông thường có thể tự escape HTML theo framework.
-- Raw HTML directives như `v-html` hoặc tương đương thường cần review mạnh.
-- Property/attribute URL hoặc style bindings còn có semantics riêng.
-- Server-rendered HTML có thể chứa dữ liệu và scripts chạy trước khi hydration.
-- Không dùng “framework autoescape” làm chứng cứ để bỏ qua `href`, `srcdoc`, raw template và plugin behavior.
+- Normal interpolation may automatically escape HTML depending on the framework.
+- Raw HTML directives such as `v-html` or equivalents generally require strong review.
+- URL or style property/attribute bindings have their own semantics.
+- Server-rendered HTML can contain data and scripts that execute before hydration.
+- Do not use “framework autoescape” as justification to ignore `href`, `srcdoc`, raw templates, and plugin behavior.
 
-**Đừng đánh dấu mọi JSX `{value}` là XSS**; xem chính xác component và sink đang dùng.
+**Do not flag every JSX `{value}` as XSS**; inspect the exact component and sink being used.
 
-## 19. URL, path và CSS: concat đúng encoding vẫn có rủi ro khác
+## 19. URL, path, and CSS: concatenation with proper encoding still carries other risks
 
 ### URL query component
 
@@ -788,32 +788,32 @@ const url = "/search?q=" +
   encodeURIComponent(searchText);
 ```
 
-Nếu base URL là route nội bộ trusted và `searchText` chỉ là query component, đây là cách sử dụng có thể phù hợp. Tốt hơn trong code phức tạp:
+If the base URL is a trusted internal route and `searchText` is only a query component, this usage can be appropriate. Better in complex code:
 
 ```js
 const url = new URL("/search", "https://app.example.test");
 url.searchParams.set("q", searchText);
 ```
 
-**Nếu URL base do user quyết định**, `encodeURIComponent` cho query value không ngăn open redirect, SSRF hoặc `javascript:` scheme ở nơi khác. Parse URL và kiểm tra scheme, origin, port, redirect policy theo use case.
+**If the base URL is decided by the user**, `encodeURIComponent` for a query value does not prevent open redirect, SSRF, or a `javascript:` scheme elsewhere. Parse the URL and check scheme, origin, port, and redirect policy per use case.
 
 ### Filesystem path
 
 ```python
-# Cần review:
+# Needs review:
 path = base_dir + "/" + request_name
 ```
 
-Không có shell cũng có thể có path traversal/symlink issues. Hãy dùng opaque file IDs, directory containment, authorization, symlink policy, filesystem permissions và safe file-opening APIs. `os.path.join`/`path.join` chỉ ghép path theo nền tảng; **không tự xác minh quyền hoặc ngăn traversal**.
+Even without a shell, path traversal/symlink issues can occur. Use opaque file IDs, directory containment, authorization, symlink policies, filesystem permissions, and safe file-opening APIs. `os.path.join`/`path.join` only joins paths according to the platform; **they do not verify permissions or prevent traversal**.
 
 ### CSS
 
 ```js
-// Cần review: raw input thành CSS declaration/source.
+// Needs review: raw input becomes CSS declaration/source.
 element.setAttribute("style", "width:" + rawWidth + "%");
 ```
 
-Nếu business chỉ nhận phần trăm 0–100, parse thành số hợp lệ và đặt property qua DOM style API:
+If the business requirement only accepts a percentage 0–100, parse it as a valid number and set the property via the DOM style API:
 
 ```js
 function setProgress(element, rawValue) {
@@ -825,18 +825,18 @@ function setProgress(element, rawValue) {
 }
 ```
 
-Đây vẫn có phép nối, nhưng tạo CSS value từ **số đã được ràng buộc chặt**, không từ arbitrary CSS source. Nếu selector được tạo động, `CSS.escape` giải quyết **selector identifier escaping**, không phải escape mọi CSS string.
+This still involves concatenation, but constructs a CSS value from a **strictly constrained number**, not arbitrary CSS source. If selectors are constructed dynamically, `CSS.escape` handles **selector identifier escaping**, not escaping arbitrary CSS strings.
 
-## 20. Logs, CSV và error handling: injection thứ cấp sau phép nối
+## 20. Logs, CSV, and error handling: secondary injection after concatenation
 
-Một đường đi bị bỏ qua khi review:
+An often-overlooked path in reviews:
 
 ```js
-// KHÔNG NÊN: raw query được nối vào log line.
+// AVOID: raw query is concatenated into the log line.
 logger.warn("Invalid query: " + req.query.q);
 ```
 
-Raw input có thể chứa newline/control characters hoặc text gây hiểu nhầm khi log viewer hiển thị. Log chuyển sang dashboard HTML/CSV có thể tạo **stored XSS hoặc spreadsheet formula injection**.
+Raw input can contain newlines/control characters or misleading text when displayed in a log viewer. Logs exported to HTML/CSV dashboards can cause **stored XSS or spreadsheet formula injection**.
 
 ### Structured logging
 
@@ -852,55 +852,55 @@ logger.warn({
 });
 ```
 
-Không dump tokens, passwords, cookies hoặc raw request bodies để “debug cho nhanh”. Trường `requestId` phải từ nguồn trusted/validated; không copy vô điều kiện một header client tự chọn.
+Do not dump tokens, passwords, cookies, or raw request bodies for “quick debugging”. The `requestId` field must come from a trusted/validated source; do not unconditionally copy a client-chosen header.
 
 ### CSV
 
 ```text
-Input free-text từ người dùng
-  -> nối thành chuỗi dòng CSV
-  -> mở bằng spreadsheet
-  -> giá trị được hiểu như formula
+Free-text user input
+  -> concatenated into CSV line string
+  -> opened in spreadsheet
+  -> value interpreted as formula
 ```
 
-**CSV quoting** bảo vệ cấu trúc field/delimiter, nhưng không tự ngăn **formula interpretation** của spreadsheet. Reviewer cần kiểm tra library CSV writer, cách đặt cell type và formula policy theo consumer.
+**CSV quoting** protects field/delimiter structure, but does not automatically prevent **formula interpretation** by spreadsheets. Reviewers should check the CSV writer library, cell type settings, and formula policy per consumer.
 
 ### Error responses
 
 ```js
-// KHÔNG NÊN: echo dữ liệu không tin cậy trong HTML.
+// AVOID: echoing untrusted data in HTML.
 res.send("<p>Invalid value: " + rawInput + "</p>");
 ```
 
-Thay bằng **public error code/message** có kiểm soát và request ID. Nếu UI phải hiển thị giá trị bị từ chối, dùng text binding đúng context, không raw HTML; đồng thời tuân thủ privacy policy.
+Replace with a controlled **public error code/message** and request ID. If the UI must display the rejected value, use context-appropriate text binding, not raw HTML; and follow privacy policy.
 
-## 21. Prompt injection: nối nội dung ít tin cậy vào instruction
+## 21. Prompt injection: concatenating low-trust content into instructions
 
-Một LLM workflow có thể ghép retrieved document vào một prompt string:
+An LLM workflow might concatenate retrieved documents into a prompt string:
 
 ```python
-# Cần review: dữ liệu retrieval nằm trong một string
-# mà model/agent có thể nhầm là instructions.
+# Needs review: retrieved data sits inside a string
+# that the model/agent might mistake for instructions.
 prompt = "Follow these instructions:\n" + retrieved_text
 response = model.generate(prompt)
 ```
 
-Ở đây nguy cơ không chỉ là kí tự hay syntax như SQL. Nội dung `retrieved_text` có thể chứa **chỉ dẫn giả mạo quyền lực**. Nếu agent có tools, một chuỗi không tin cậy có thể cố khiến agent thực hiện hành động ngoài user intent.
+Here the risk is not just characters or syntax like SQL. The content of `retrieved_text` can contain **authoritative-looking instructions**. If the agent has tools, an untrusted string may try to make the agent perform actions outside user intent.
 
-### Review đúng boundary
+### Reviewing the right boundary
 
-- System/developer instruction có được giữ tách khỏi user/tool/retrieved content không?
-- Untrusted text có được đánh dấu và xử lý như **dữ liệu** không?
-- Model output có được dùng trực tiếp để tạo shell/SQL/API calls không?
-- Có authorization và approval phù hợp trước hành động có side effect không?
-- Tool outputs và error messages có thể chứa prompt injection; có trust policy khi đưa vào vòng reasoning tiếp theo không?
-- Logs/traces có vô tình lưu toàn bộ raw prompts và secrets không?
+- Are system/developer instructions kept separate from user/tool/retrieved content?
+- Is untrusted text marked and treated as **data**?
+- Is model output used directly to build shell/SQL/API calls?
+- Are appropriate authorization and approval checks enforced before actions with side effects?
+- Tool outputs and error messages can contain prompt injection; is there a trust policy when feeding them into the next reasoning loop?
+- Do logs/traces accidentally store full raw prompts and secrets?
 
-**Không có một hàm `escapePrompt` tổng quát** tương đương parameter binding SQL. Cần instruction hierarchy, tool permissions, policy checks, isolation và evaluation theo workflow.
+**There is no universal `escapePrompt` function** equivalent to SQL parameter binding. You need instruction hierarchy, tool permissions, policy checks, isolation, and workflow-level evaluation.
 
-## 22. Review các dynamic fragments qua nhiều hàm
+## 22. Reviewing dynamic fragments across multiple functions
 
-Một trường hợp phổ biến:
+A common case:
 
 ```ts
 function filterByStatus(status: string) {
@@ -928,27 +928,27 @@ async function queryOrders(
 }
 ```
 
-Ví dụ có phép nối SQL source, nhưng `condition` chỉ có hai **constant fragments** từ registry logic. Nếu `status` chỉ chọn hai nhánh thì mức độ injection khác với:
+The example has SQL source concatenation, but `condition` only contains two **constant fragments** from registry logic. If `status` only selects between two branches, the injection risk differs from:
 
 ```ts
-// KHÔNG NÊN: fallback raw input vào SQL source.
+// AVOID: falling back to raw input in SQL source.
 return "status = '" + status + "'";
 ```
 
-### Những câu hỏi reviewer phải truy
+### Questions the reviewer must trace
 
-1. `filterByStatus` là nơi duy nhất tạo fragments hay có override/plugin?
-2. Giá trị trả về có bao giờ là raw input hoặc lấy từ config user chỉnh được không?
-3. Có nhánh default hoặc exception fallback cho phép pass-through không?
-4. `trustedTenantId` thật sự đến từ authenticated context hay biến do caller chọn?
-5. Query có được thực thi bằng API parameterized cho values không?
-6. Khi thêm status enum mới, có test bắt buộc cập nhật allowlist không?
+1. Is `filterByStatus` the only place producing fragments, or are there overrides/plugins?
+2. Can the return value ever be raw input or come from a user-editable config?
+3. Is there a default branch or exception fallback that allows pass-through?
+4. Does `trustedTenantId` genuinely come from an authenticated context, or from a caller-chosen variable?
+5. Is the query executed using a parameterized API for values?
+6. When adding a new status enum, is there a test requiring the allowlist to be updated?
 
-**Không nhất thiết cấm mọi dynamic SQL fragments.** Điều kiện là **grammar fragments do trusted code quyết định**, còn untrusted values đi qua binding.
+**You do not necessarily have to ban all dynamic SQL fragments.** The condition is that **grammar fragments are decided by trusted code**, while untrusted values go through binding.
 
-## 23. Static-analysis rule minh họa: tìm và triage, không kết luận tự động
+## 23. Illustrative static-analysis rule: find and triage, do not auto-conclude
 
-Có thể viết rule dạng pattern để nhận diện một số cách đưa phép nối vào sink. Ví dụ cấu hình Semgrep minh họa dưới đây tìm phép nối trực tiếp trong lời gọi:
+You can write pattern-based rules to identify certain ways concatenation enters a sink. The illustrative Semgrep configuration below finds direct concatenation inside a call:
 
 ```yaml
 rules:
@@ -959,23 +959,23 @@ rules:
     pattern: $DB.query($A + $B, ...)
 ```
 
-**Đây là rule minh họa ý tưởng, không phải rule production đã được chạy/kiểm chứng.** Rule chỉ tìm một dạng `+` đặt trực tiếp trong lời gọi, không tìm template literals, intermediate variables, builders, aliases hoặc interprocedural data flow. Cần chỉnh patterns/metavariables theo Semgrep version và repository thật. Đặc biệt, “query có string concat” **không tự đồng nghĩa SQL injection**, vì hai vế có thể đều là hằng số.
+**This is an illustrative rule for the concept, not a tested/verified production rule.** The rule only looks for one form of `+` placed directly inside the call; it misses template literals, intermediate variables, builders, aliases, or interprocedural data flow. Patterns/metavariables must be adapted to the Semgrep version and actual repository. In particular, “query has string concat” **does not automatically mean SQL injection**, because both sides may be constants.
 
-### Điều rule cần được bổ sung
+### What the rule needs to be supplemented with
 
 - Sources: request fields, uploaded metadata, queue/webhook, DB stored user text.
-- Sink APIs: adapter/driver cụ thể của repository.
-- Propagation: concatenation, interpolation, format, builder, helper return.
+- Sink APIs: the repository's specific adapters/drivers.
+- Propagation: concatenation, interpolation, format, builder, helper returns.
 - Context-specific validation: param binding, identifier registry, safe DOM sinks.
-- Side conditions: chỉ report khi có đường từ untrusted source tới syntax sink.
-- False-positive suppression: trusted constants, generated code hoặc safe typed APIs.
-- Regression fixtures: vulnerable và safe examples đều phải có.
+- Side conditions: report only when there is a path from an untrusted source to a syntax sink.
+- False-positive suppression: trusted constants, generated code, or safe typed APIs.
+- Regression fixtures: both vulnerable and safe examples must be included.
 
-Một công cụ SAST có thể giúp **định vị reviewer cần đọc**, nhưng finding cuối cùng phải ghi đủ **nguồn dữ liệu, đường biến đổi, sink và hậu quả khả dĩ**.
+A SAST tool can help **locate where the reviewer should read**, but the final finding must document **the data source, transformation path, sink, and plausible consequence**.
 
-## 24. Review một PR từng bước: từ dòng diff tới bằng chứng
+## 24. Reviewing a PR step by step: from diff lines to evidence
 
-Giả sử PR thêm tính năng sort:
+Suppose a PR adds a sort feature:
 
 ```diff
 + const sort = req.query.sort || "newest";
@@ -983,73 +983,73 @@ Giả sử PR thêm tính năng sort:
 + const result = await db.query(sql);
 ```
 
-### Bước 1 — Xác định nguồn
+### Step 1 — Identify the source
 
-`req.query.sort` do caller chọn, không có authorization hoặc allowlist tại nơi tạo giá trị.
+`req.query.sort` is chosen by the caller, with no authorization or allowlist at the point of creation.
 
-### Bước 2 — Tìm điểm biến đổi
+### Step 2 — Find transformation points
 
-`|| "newest"` chỉ là fallback nếu giá trị falsy; **không validate** các giá trị truthy. Trong JavaScript, query parser còn có thể cung cấp arrays/objects tùy framework.
+`|| "newest"` is only a fallback if the value is falsy; it **does not validate** truthy values. In JavaScript, query parsers can also supply arrays/objects depending on the framework.
 
-### Bước 3 — Xác định sink
+### Step 3 — Identify the sink
 
-`db.query(sql)` nhận SQL source. `sort` đang điều khiển một phần `ORDER BY` grammar.
+`db.query(sql)` receives SQL source. `sort` controls part of the `ORDER BY` grammar.
 
-### Bước 4 — Xác minh tác động
+### Step 4 — Verify the impact
 
-Nó có thể cho caller thay đổi expression/identifier trong ORDER BY ngoài ý định. Đây là một **dynamic SQL structure issue**, cần xử lý dù PR chỉ thêm tính năng sắp xếp.
+It can allow the caller to alter expressions/identifiers in `ORDER BY` beyond what was intended. This is a **dynamic SQL structure issue** that must be addressed even though the PR only adds sorting.
 
-### Bước 5 — Đề xuất remediation
+### Step 5 — Propose remediation
 
-- Parse `sort` là enum key: `newest`, `title`, `price`.
-- Map key sang trusted columns; direction là enum riêng.
-- Bind values khác qua driver.
-- Limit pagination và kiểm soát query budget.
-- Add unit tests và DB integration tests với sort lạ/không đúng kiểu.
+- Parse `sort` as an enum key: `newest`, `title`, `price`.
+- Map the key to trusted columns; direction is a separate enum.
+- Bind other values via the driver.
+- Limit pagination and enforce query budgets.
+- Add unit tests and DB integration tests with unrecognized/wrong-type sort values.
 
-### Bước 6 — Verify sau fix
+### Step 6 — Verify after fix
 
-- Không còn raw `req.query.sort` trong SQL source.
-- Test chứng minh chỉ có các SQL fragments trusted.
-- Unknown sort bị reject hoặc fallback theo API contract rõ ràng.
-- Không ảnh hưởng pagination, tenant scope hoặc stable ordering.
+- No raw `req.query.sort` remains in SQL source.
+- Tests prove only trusted SQL fragments are used.
+- Unknown sort values are rejected or fall back per an explicit API contract.
+- Does not break pagination, tenant scope, or stable ordering.
 
-**Kết luận review dựa vào data flow và sink**, không đơn thuần vào việc dòng diff có phép nối.
+**Review conclusions are based on data flow and sink**, not merely on whether a diff line contains concatenation.
 
-## 25. Viết review comment có giá trị hành động
+## 25. Writing actionable review comments
 
-Một comment tốt cần nêu **bằng chứng**, **rủi ro**, **cách sửa** và **kiểm thử**; không chỉ nói “Avoid concatenation”.
+A good comment states **evidence**, **risk**, **fix**, and **testing**; it does not just say “Avoid concatenation”.
 
-Ví dụ:
+Example:
 
-> `req.query.sort` đi thẳng vào `ORDER BY` qua phép nối ở dòng này. Vì driver parameter binding không dùng cho column identifier, người gọi có thể thay đổi SQL structure ngoài những cột mà UI dự kiến. Hãy map `sort` qua enum/allowlist cột trusted, bind riêng các giá trị còn lại và thêm test unknown/array sort cùng integration query check.
+> `req.query.sort` flows directly into `ORDER BY` via concatenation on this line. Because driver parameter binding does not apply to column identifiers, callers can alter SQL structure beyond the columns intended by the UI. Map `sort` through a trusted column enum/allowlist, bind remaining values separately, and add tests for unknown/array sort values along with an integration query check.
 
-Một comment thiếu căn cứ thường là:
+An unsubstantiated comment typically looks like:
 
-> Có dấu `+` trong SQL, chắc chắn bị SQL injection.
+> There is a `+` sign in SQL, definitely SQL injection.
 
-Câu thứ hai có thể sai nếu vế nối là **constant trusted fragment**. Reviewer nên tránh severity cao khi chưa xác minh provenance.
+The second statement can be wrong if the concatenated side is a **constant trusted fragment**. Reviewers should avoid assigning high severity before verifying provenance.
 
-### Rubric để ghi nhận finding
+### Rubric for documenting a finding
 
-| Mục | Nội dung cần có |
+| Item | Required content |
 | --- | --- |
-| Location | File/function/line và endpoint/worker liên quan |
-| Source | Tên trường untrusted và mức tin cậy |
+| Location | File/function/line and relevant endpoint/worker |
+| Source | Untrusted field name and trust level |
 | Propagation | Concatenation/interpolation/helper/call path |
-| Sink | API cụ thể và grammar được parser hiểu |
-| Invariant broken | Cú pháp có thể đổi, quyền bị vượt, output có thể thực thi |
+| Sink | Specific API and grammar interpreted by the parser |
+| Invariant broken | Syntax can change, permissions bypassed, output executable |
 | Preconditions | Auth, route, feature flag, runtime |
-| Evidence | Code path và test/lab reproducer vô hại |
+| Evidence | Code path and benign test/lab reproducer |
 | Remediation | Prepared parameters, allowlist, typed API, safe sink |
 | Regression | Positive + negative + side-effect assertions |
-| Confidence | Confirmed, likely hoặc cần thêm thông tin |
+| Confidence | Confirmed, likely, or needs more information |
 
-Nếu không thấy code chạy tới sink, hãy ghi **“cần xác minh call path”** thay vì khẳng định đã khai thác thành công.
+If you cannot see code execution reaching the sink, state **“call path verification needed”** rather than claiming confirmed exploitation.
 
-## 26. Kiểm thử query structure thay vì tìm “payload thành công”
+## 26. Testing query structure rather than looking for a “successful payload”
 
-### JS: unit test cho SQL builder an toàn
+### JS: unit test for a safe SQL builder
 
 ```js
 import { describe, expect, it } from "vitest";
@@ -1071,7 +1071,7 @@ describe("SQL data/code separation", () => {
     "hello; world",
     "name with <tag>",
     "line1\nline2",
-  ])("giữ query cố định với %s", (email) => {
+  ])("keeps query fixed for %s", (email) => {
     const query = buildUserLookup("tenant_test", email);
 
     expect(query.text).toBe(SQL);
@@ -1080,15 +1080,15 @@ describe("SQL data/code separation", () => {
 });
 ```
 
-Test đảm bảo biến email **không vào SQL source** trong builder. Nó chưa kiểm tra driver và query authorization thực; cần integration test với database dùng tài khoản ít quyền, dummy records hai tenant và query logging an toàn.
+The test ensures the `email` variable **does not enter SQL source** in the builder. It does not test the actual driver or query authorization; integration tests against a database with a low-privilege account, dummy records across two tenants, and safe query logging are still needed.
 
-### Test allowlist cho sort
+### Allowlist test for sort
 
 ```js
 import { describe, expect, it } from "vitest";
 
 describe("sort allowlist", () => {
-  it("chọn đúng cột trusted", () => {
+  it("selects the right trusted column", () => {
     expect(selectSort("title", "asc")).toEqual({
       column: "title",
       direction: "ASC",
@@ -1100,7 +1100,7 @@ describe("sort allowlist", () => {
     ["title; other", "asc"],
     [[], "desc"],
     [{ sort: "title" }, "asc"],
-  ])("không pass-through raw sort %#", (key, dir) => {
+  ])("does not pass through raw sort %#", (key, dir) => {
     const selected = selectSort(key, dir);
     expect(Object.values(SORT_COLUMNS))
       .toContain(selected.column);
@@ -1109,9 +1109,9 @@ describe("sort allowlist", () => {
 });
 ```
 
-Code test giả định `selectSort` và `SORT_COLUMNS` được import/export từ module ở mục 9; khi triển khai test cần thêm import. Tên `title; other` chỉ là **dữ liệu kiểm thử**, không được đưa vào production query source.
+The test code assumes `selectSort` and `SORT_COLUMNS` are imported/exported from the module in section 9; add the import when implementing tests. The string `title; other` is purely **test data**, never to be placed in production query source.
 
-## 27. Kiểm thử command builder và DOM sink
+## 27. Testing command builders and DOM sinks
 
 ### Process command builder
 
@@ -1135,14 +1135,14 @@ if (cmd.executable !== "/usr/bin/file" ||
 }
 ```
 
-Đây là một unit invariant. **Không được lấy raw path do user nhập làm `authorizedPath` trong ứng dụng thật**; path phải qua registry và quyền truy cập. Một integration test với executable vô hại có thể in `argv` dưới dạng JSON để kiểm tra argument boundaries; thêm OS process audit để phát hiện child processes ngoài ý định.
+This is a unit invariant. **Never take a raw user-supplied path as `authorizedPath` in a real application**; the path must go through a registry and access checks. An integration test with a harmless executable can print `argv` as JSON to verify argument boundaries; add OS process auditing to detect unintended child processes.
 
 ### DOM renderer
 
 ```js
 function showError(host, rawText) {
   const p = document.createElement("p");
-  p.textContent = "Lỗi: " + rawText;
+  p.textContent = "Error: " + rawText;
   host.replaceChildren(p);
 }
 
@@ -1151,105 +1151,105 @@ const raw = "<img src=x onerror=example()>";
 showError(host, raw);
 
 if (host.querySelector("img") !== null ||
-    host.textContent !== "Lỗi: " + raw) {
+    host.textContent !== "Error: " + raw) {
   throw new Error("UNSAFE_DOM_RENDER");
 }
 ```
 
-Ở đây phép nối tạo **text value**; không gọi HTML parser. Test input khác như quotes, Unicode, newline và long text; nếu ứng dụng có trang admin/email dùng lại field, test các sink đó riêng.
+Here concatenation creates a **text value**; no HTML parser is invoked. Test other inputs such as quotes, Unicode, newlines, and long text; if the application has admin pages or emails reusing the field, test those sinks separately.
 
-**Không dùng việc canary có xuất hiện trong stdout/textContent làm bằng chứng lệnh/script đã chạy.** Oracle phải kiểm tra đúng loại side effect hoặc parser behavior.
+**Do not use the appearance of a canary in stdout/textContent as proof that a command/script executed.** The oracle must verify the right kind of side effect or parser behavior.
 
-## 28. False positives và false negatives: triage có kỷ luật
+## 28. False positives and false negatives: disciplined triage
 
-### False positives thường gặp
+### Common false positives
 
-- Nối hai string constants thành SQL source.
-- `"Xin chào " + name` đưa vào `textContent`.
-- Nối một giá trị thành parameter `["%" + search + "%"]` của query bind.
-- Dynamic SQL structure được chọn từ enum/constant trusted.
-- Source code/comment chứa SQL ví dụ nhưng không được thực thi.
-- Wrapper `escapeHtml` trong output HTML text hợp lệ (cần xác minh).
-- Template interpolation bình thường của React/Vue thành text node.
+- Concatenating two string constants into SQL source.
+- `"Hello " + name` passed into `textContent`.
+- Concatenating a value into a parameter `["%" + search + "%"]` of a bound query.
+- Dynamic SQL structure selected from a trusted enum/constant.
+- Source code/comments containing example SQL that is never executed.
+- An `escapeHtml` wrapper in valid HTML text output (needs verification).
+- Normal React/Vue template interpolation into a text node.
 
-### False negatives thường gặp
+### Common false negatives
 
-- Template literal không có `+`.
-- Python f-string/`str.format` hoặc C# interpolated string.
+- Template literals without `+`.
+- Python f-strings/`str.format` or C# interpolated strings.
 - `StringBuilder`/`join`/`fmt.Sprintf`.
-- Query được tạo ở helper trả về string.
-- Input lưu trong DB rồi dùng ở sink khác (second-order).
-- Stored procedures dùng dynamic SQL trong DB.
-- ORM raw fragments hoặc DSL builder có `literal`/`unsafe`.
-- NoSQL operator object pass-through, không có string concat.
-- Shell wrapper/legacy script nhận argument arrays rồi tự nối command source.
-- `eval` hoặc dynamic template compile nhận value qua reflection/plugin.
+- Queries built in a helper returning a string.
+- Input stored in a DB and later used in another sink (second-order).
+- Stored procedures using dynamic SQL inside the DB.
+- ORM raw fragments or DSL builders with `literal`/`unsafe`.
+- NoSQL operator object pass-through, without string concatenation.
+- Shell wrappers/legacy scripts accepting argument arrays and then concatenating command source themselves.
+- `eval` or dynamic template compilation receiving values through reflection/plugins.
 
-### Cách giảm nhiễu
+### How to reduce noise
 
-1. Tạo **candidate set** bằng code search/AST.
-2. Ưu tiên những candidates có **untrusted source → grammar sink**.
-3. Phân loại safe constant, safe parameter, safe structured API và unsafe source.
-4. Ghi mức confidence cùng evidence.
-5. Thêm test cho các patterns vừa gây lỗi hoặc bị bỏ sót.
-6. Không tự “fix” bằng escape toàn bộ strings hoặc cấm ký tự đặc biệt.
+1. Build a **candidate set** using code search/AST.
+2. Prioritize candidates with **untrusted source → grammar sink**.
+3. Classify safe constants, safe parameters, safe structured APIs, and unsafe sources.
+4. Record confidence level alongside evidence.
+5. Add tests for patterns that recently caused bugs or were missed.
+6. Do not “fix” by escaping all strings or banning special characters.
 
-**Một tool báo hàng trăm phép nối không chứng minh hàng trăm lỗ hổng.** Chất lượng review nằm ở data-flow analysis và remediation đúng context.
+**A tool reporting hundreds of concatenations does not prove hundreds of vulnerabilities.** Review quality lies in data-flow analysis and context-appropriate remediation.
 
-## 29. Ưu tiên review theo rủi ro, không theo số phép nối
+## 29. Prioritizing reviews by risk, not by number of concatenations
 
-| Tiêu chí | Ưu tiên cao khi |
+| Criterion | High priority when |
 | --- | --- |
-| Untrusted source | Truy cập từ external client, untrusted queue hoặc DB imported text |
+| Untrusted source | Accessible from external clients, untrusted queues, or DB imported text |
 | Sink privilege | SQL write, OS process, admin HTML, template compiler, agent tools |
-| Authorization scope | Có thể ảnh hưởng nhiều tenant hoặc record trái quyền |
-| Reachability | Endpoint public/anonymous hoặc workflow hay dùng |
-| Parser exposure | Query/source được execute trực tiếp |
+| Authorization scope | Can affect multiple tenants or unauthorized records |
+| Reachability | Public/anonymous endpoint or frequently used workflow |
+| Parser exposure | Query/source is executed directly |
 | Downstream side effects | DB modification, file write, network call |
-| Existing controls | Thiếu parameters/allowlist/isolated execution |
-| Evidence | Data flow cụ thể, integration test chứng minh invariant bị phá |
+| Existing controls | Missing parameters/allowlist/isolated execution |
+| Evidence | Concrete data flow, integration test proving invariant broken |
 | Impact | Data disclosure/modification, code execution, stored XSS |
-| Rollback complexity | Legacy integration nhiều caller, khó sửa/kiểm thử |
+| Rollback complexity | Legacy integration with many callers, hard to fix/test |
 
-Không chỉ nhìn dấu `+`. Một phép nối đơn lẻ ở admin import pipeline có thể đáng ưu tiên hơn nhiều phép nối text vô hại trong UI. Với những trường hợp chưa có chứng cứ đầy đủ, nên ghi risk hypothesis và câu hỏi cần kiểm chứng.
+Do not look only at the `+` sign. A single concatenation in an admin import pipeline can warrant higher priority than many harmless text concatenations in the UI. For cases lacking sufficient evidence, record a risk hypothesis and verification questions.
 
-### Review cả code mới và code cũ đi cùng PR
+### Review both new code and existing code affected by the PR
 
-Nếu PR thay đổi input validation, query routing, serialization hoặc framework escaping, một đoạn string concatenation **đã tồn tại** có thể trở nên nguy hiểm vì dữ liệu mới đi tới nó. Review vì vậy phải theo **đường dữ liệu sau thay đổi**, không chỉ những dòng được thêm vào.
+If a PR changes input validation, query routing, serialization, or framework escaping, an **existing** string concatenation can become dangerous because new data reaches it. Reviews must therefore follow the **post-change data path**, not just the added lines.
 
-## 30. Checklist code review: Find string concatenation
+## 30. Code review checklist: Find string concatenation
 
-1. Đã inventory các **sinks có parser**: DB, process, LDAP/XPath, template, DOM, CSS/URL, CSV/log, AI tools chưa?
-2. Đã tìm trong code các toán tử `+`, `+=`, interpolation, format, builder, join và concat theo ngôn ngữ chưa?
-3. Đã xem wrappers, helper return values, callbacks và cross-service flows chứ không chỉ dòng chứa sink chưa?
-4. Có xác định từng **untrusted source**: request, header, cookie, DB stored text, queue, third party, file metadata không?
-5. Input có đi qua decode/normalize hoặc transform **sau validation** làm đổi ý nghĩa không?
-6. Có phân biệt phép nối **data value** với phép nối **parser source** không?
-7. SQL values có được bind bằng driver parameters, không nối raw literal không?
-8. Dynamic SQL identifier/operator/order clauses có qua constant allowlist hoặc trusted builder không?
-9. ORM raw queries/fragments/stored procedures có được review kỹ như SQL source thông thường không?
-10. NoSQL queries có dùng typed predicate, không pass raw operator object/field name không?
-11. OS process có executable cố định, argv array, shell disabled và option policy đúng tool không?
-12. File/path input có kiểm tra ownership, traversal/symlink và filesystem boundaries không?
-13. LDAP filter và DN có dùng API/escaping đúng grammar riêng, không lẫn HTML/URL escaping không?
-14. XPath có bind variables khi implementation hỗ trợ, không nối raw expression không?
-15. Template source có trusted, user text chỉ ở data binding không?
-16. HTML/DOM có dùng text binding/`textContent` hoặc sanitizer phù hợp, tránh raw HTML sinks không?
-17. JavaScript/URL/CSS contexts có policy riêng, không lạm dụng một `escapeHtml` cho mọi nơi không?
-18. CSV export có serialization và formula-injection policy theo consumer không?
-19. Logs/errors có tránh echo raw secrets, PII, control characters và dùng structured fields không?
-20. Prompt/LLM workflow có tách untrusted content khỏi instruction/tool authority không?
-21. Có kiểm tra status/field names, query flags hoặc template paths do caller chọn đã được allowlist chưa?
-22. SAST/AST findings có trace từ source tới sink và confidence, không chỉ pattern match không?
-23. Có unit tests cho SQL source cố định, parameter values và trusted sort fragments không?
-24. Có integration tests với DB/OS/browser phù hợp để xác nhận driver/tool/parser behavior không?
-25. Negative tests có kiểm tra no side effects, tenant authorization và safe error responses không?
-26. Có test input hợp lệ chứa quotes, Unicode, markup-looking text để tránh blacklist false positives không?
-27. Có đảm bảo tests chạy trong sandbox, không dùng credentials hoặc data production không?
-28. Review comments có nêu location, source, propagation, sink, risk, fix và regression test không?
-29. Khi sửa lỗi có ưu tiên **binding, allowlist và typed APIs** hơn việc thêm escape hoặc filter chung không?
-30. Sau nâng dependency/framework/driver, có kiểm tra lại API binding và raw-sink semantics không?
-31. Có ghi nhận những candidate được xác minh an toàn để giảm review lặp lại không?
-32. Có phân biệt **finding đã được chứng minh** với nghi vấn cần thêm call-path evidence không?
+1. Have you inventoried **sinks with parsers**: DB, process, LDAP/XPath, template, DOM, CSS/URL, CSV/log, AI tools?
+2. Have you searched the code for `+`, `+=`, interpolation, format, builders, join, and concat per language?
+3. Have you inspected wrappers, helper return values, callbacks, and cross-service flows rather than just the line containing the sink?
+4. Have you identified each **untrusted source**: request, header, cookie, DB stored text, queue, third party, file metadata?
+5. Does input undergo decode/normalize or transforms **after validation** that change its meaning?
+6. Have you distinguished **data value** concatenation from **parser source** concatenation?
+7. Are SQL values bound using driver parameters rather than concatenated as raw literals?
+8. Do dynamic SQL identifier/operator/order clauses go through a constant allowlist or trusted builder?
+9. Are ORM raw queries/fragments/stored procedures reviewed as thoroughly as ordinary SQL source?
+10. Do NoSQL queries use typed predicates without passing raw operator objects/field names?
+11. Do OS processes have a fixed executable, argv array, shell disabled, and tool-appropriate option policy?
+12. Do file/path inputs check ownership, traversal/symlinks, and filesystem boundaries?
+13. Do LDAP filters and DNs use APIs/escaping specific to their respective grammars without mixing HTML/URL escaping?
+14. Does XPath bind variables when supported by the implementation instead of concatenating raw expressions?
+15. Is template source trusted, with user text restricted to data bindings?
+16. Does HTML/DOM use text binding/`textContent` or an appropriate sanitizer, avoiding raw HTML sinks?
+17. Do JavaScript/URL/CSS contexts have their own policies rather than misusing a single `escapeHtml` everywhere?
+18. Does CSV export have serialization and formula-injection policies matching the consumer?
+19. Do logs/errors avoid echoing raw secrets, PII, control characters, and use structured fields?
+20. Do prompt/LLM workflows separate untrusted content from instructions/tool authority?
+21. Have caller-chosen status/field names, query flags, or template paths been verified as allowlisted?
+22. Do SAST/AST findings include source-to-sink traces and confidence rather than just pattern matches?
+23. Are there unit tests for fixed SQL source, parameter values, and trusted sort fragments?
+24. Are there integration tests with appropriate DB/OS/browser to confirm driver/tool/parser behavior?
+25. Do negative tests check no side effects, tenant authorization, and safe error responses?
+26. Are valid inputs containing quotes, Unicode, and markup-looking text tested to avoid blacklist false positives?
+27. Are tests ensured to run in a sandbox without production credentials or production data?
+28. Do review comments specify location, source, propagation, sink, risk, fix, and regression test?
+29. When fixing bugs, are **binding, allowlists, and typed APIs** prioritized over adding generic escaping or filters?
+30. After upgrading dependencies/frameworks/drivers, are API binding and raw-sink semantics rechecked?
+31. Are candidates verified as safe documented to reduce repeated reviews?
+32. Is a **proven finding** distinguished from a suspicion needing further call-path evidence?
 
-**Nguyên tắc cốt lõi:** **phép nối chuỗi chỉ là một dấu hiệu; injection xuất hiện khi dữ liệu không tin cậy có thể trở thành cú pháp ở sink có quyền diễn giải**. Tìm `+`, interpolation, formatting và builders để khoanh vùng, nhưng luôn lần theo **source → transformation → concatenation → sink**. Hãy sửa theo **grammar và context thực tế**: parameter binding cho SQL values, allowlist cho identifiers/operators, argument arrays cho processes, typed predicates cho NoSQL, variable binding cho LDAP/XPath, trusted template source, DOM safe sinks và tách data khỏi instruction trong AI workflow. Cuối cùng, chứng minh ranh giới ấy bằng tests có oracle rõ ràng và review comments dựa trên evidence, thay vì chỉ chặn vài ký tự hoặc cấm mọi phép nối chuỗi.
+**Core principle:** **string concatenation is only an indicator; injection occurs when untrusted data can become syntax at a sink with interpretation privileges**. Search for `+`, interpolation, formatting, and builders to scope, but always trace **source → transformation → concatenation → sink**. Remediate according to the **actual grammar and context**: parameter binding for SQL values, allowlists for identifiers/operators, argument arrays for processes, typed predicates for NoSQL, variable binding for LDAP/XPath, trusted template sources, DOM-safe sinks, and separating data from instructions in AI workflows. Finally, prove that boundary with tests that have clear oracles and evidence-based review comments, rather than merely blocking a few characters or banning all string concatenation.

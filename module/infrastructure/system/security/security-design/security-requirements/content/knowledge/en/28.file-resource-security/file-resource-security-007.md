@@ -1,124 +1,124 @@
 # Virus scanning
 
-## 1. Mục tiêu của yêu cầu quét mã độc
+## 1. Objective of malware scanning requirements
 
-**Virus scanning** trong bảo vệ tệp là bước sử dụng công cụ chống mã độc để kiểm tra nội dung trước khi cho phép sử dụng theo chính sách. Trong thực tế, phạm vi có thể bao gồm nhiều dạng malware ngoài virus, tùy khả năng của engine và cấu hình.
+**Virus scanning** in file protection is the step of using anti-malware tools to inspect content before permitting use per policy. In practice, scope may cover many classes of malware beyond viruses, depending on engine capability and configuration.
 
-Một yêu cầu có thể nghiệm thu không chỉ ghi “tệp upload phải được quét virus”. Cần xác định:
+A verifiable requirement cannot merely state "uploaded files must be virus-scanned." It must specify:
 
-- Tệp nào và những đường tiếp nhận nào phải được quét?
-- Tệp nằm ở đâu và ai được truy cập trước kết quả?
-- Kết quả nào đủ điều kiện tiếp tục xử lý?
-- Timeout, tệp mã hóa hoặc quét bị giới hạn được xử lý thế nào?
-- Kết quả có gắn đúng nội dung và phiên bản tệp được sử dụng không?
-- Engine, cơ sở dữ liệu nhận diện và cấu hình cần đáp ứng điều kiện gì?
-- Bằng chứng nào chứng minh tệp chưa đạt không bị tải xuống hoặc xử lý sớm?
+- Which files and ingestion paths must be scanned?
+- Where does the file reside and who can access it before results arrive?
+- Which verdicts qualify to continue processing?
+- How are timeouts, encrypted files, or bounded scans handled?
+- Are results bound to the exact content and file version being used?
+- What conditions must the engine, signature database, and configuration meet?
+- What evidence proves unapproved files are never downloaded or processed early?
 
-Trong chương **File và resource security**, mục tiêu là giảm nguy cơ phát tán mã độc qua chức năng tệp, đồng thời bảo vệ dữ liệu và tài nguyên của chính hệ thống quét.
+In the **File and resource security** chapter, the goal is to reduce the risk of malware propagation through file features while protecting the data and resources of the scanning system itself.
 
-OWASP đặt antivirus hoặc sandbox trong một tập kiểm soát upload có nhiều lớp, cùng kiểm tra loại tệp, kích thước, quyền và lưu trữ. Một kết quả quét không thay thế toàn bộ các kiểm soát đó. [Nguồn: OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
+OWASP places antivirus or sandboxing inside a multi-layered upload control set alongside file type validation, size limits, authorization, and storage controls. A scan verdict does not replace those controls. [Source: OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
 
-Sau bài học, người học có thể viết yêu cầu quét có phạm vi, mô hình trạng thái, điều kiện công bố và tiêu chí kiểm thử; liên kết các yêu cầu với mô hình đe dọa, kiến trúc và vận hành.
+After this lesson, learners can write scanning requirements with scope, state models, release conditions, and test criteria, linking requirements to threat models, architecture, and operations.
 
-**Các ngưỡng số trong bài chỉ là ví dụ đặc tả, cần được kiểm chứng theo hệ thống thực tế.**
+**Numeric thresholds in this lesson are specification examples only and must be validated against actual systems.**
 
-## 2. Tình huống xuyên suốt và mô hình đe dọa
+## 2. End-to-end scenario and threat model
 
-Giả sử một nền tảng quản lý hồ sơ đa tenant nhận tệp từ người dùng, API tích hợp và import. Tenant là ranh giới tổ chức; chỉ người có quyền trên hồ sơ mới được gửi hoặc truy cập tệp.
+Suppose a multi-tenant case management platform accepts files from users, integration APIs, and imports. Tenant is the organizational boundary; only users authorized on a case may submit or access files.
 
-Tệp được lưu riêng tư, quét, kiểm tra thêm theo loại nội dung rồi mới được tải xuống, tạo preview, đưa vào chỉ mục hoặc chuyển cho hệ thống khác.
+Files are stored privately, scanned, further validated by content type, and only then allowed for download, preview generation, indexing, or forwarding to other systems.
 
-| Tình huống | Rủi ro cần kiểm soát |
+| Scenario | Risk to control |
 | --- | --- |
-| Tệp có nội dung mã độc được upload | Người dùng hoặc hệ thống sau đó tiếp xúc với nội dung nguy hiểm |
-| Tệp được tải xuống trong lúc đang chờ quét | Quét sau không ngăn được lần phát tán trước |
-| Scanner lỗi nhưng ứng dụng xem như không phát hiện | Lỗi vận hành trở thành đường vượt kiểm tra |
-| Archive hoặc tài liệu mã hóa không được kiểm tra đầy đủ | Hệ thống gán kết quả tốt cho phần nội dung chưa được quan sát |
-| Đối tượng bị thay sau khi quét | Tệp được sử dụng khác tệp đã có kết quả |
-| Callback quét bị giả mạo hoặc gửi lại | Một nguồn không có thẩm quyền chuyển tệp sang trạng thái cho phép |
-| Worker preview hoặc OCR đọc tệp trước quét | Parser không thuộc vùng quét phải xử lý dữ liệu chưa được chấp nhận |
-| Nhiều tệp phức tạp làm scanner quá tải | Hàng đợi và vùng cách ly tăng, ảnh hưởng khả năng phục vụ |
-| Nội dung nhạy cảm được gửi đến dịch vụ công khai | Lộ dữ liệu hoặc metadata cho bên ngoài |
-| Scanner bị khai thác qua định dạng tệp | Quyền của worker quét bị sử dụng để truy cập tài nguyên khác |
+| File containing malware uploaded | Downstream users or systems exposed to dangerous content |
+| File downloaded while awaiting scan | Later scanning cannot undo earlier distribution |
+| Scanner errors yet app treats as no detection | Operational failures become a check-bypass path |
+| Encrypted archive or document inadequately inspected | System assigns good verdict to unobserved content |
+| Object replaced after scanning | Used file differs from file that received verdict |
+| Scan callback spoofed or replayed | Unauthorized source promotes file to allowed state |
+| Preview or OCR worker reads file pre-scan | Non-quarantine parser processes unaccepted data |
+| Many complex files overload scanner | Queues and quarantine grow, harming availability |
+| Sensitive content sent to public scan service | Leaks data or metadata externally |
+| Scanner exploited via file format | Scanner worker privileges used to access other resources |
 
-### Chuỗi truy vết mẫu
+### Sample traceability chain
 
-| Thành phần | Ví dụ |
+| Element | Example |
 | --- | --- |
-| Rủi ro | Tệp chưa có kết quả được phát qua đường tải xuống trực tiếp |
-| Mục tiêu | Không cho người dùng hoặc thành phần nghiệp vụ sử dụng tệp chưa đạt chính sách |
-| Yêu cầu | Chỉ trạng thái READY của đúng phiên bản được cấp quyền đọc qua cổng tài nguyên |
-| Thiết kế | Vùng cách ly riêng tư, bộ điều phối quét, điều kiện chuyển trạng thái nguyên tử |
-| Bằng chứng | Gọi đường download, preview và export trong mọi trạng thái chưa đạt |
+| Risk | Unscanned file served via direct download path |
+| Objective | Prevent users or business components from using files failing policy |
+| Requirement | Only `READY` state of exact version granted read access via resource gate |
+| Design | Private quarantine zone, scan orchestrator, atomic state-transition guards |
+| Evidence | Calling download, preview, and export across all non-passing states |
 
-Tên sản phẩm antivirus hoặc việc cài daemon trên máy chủ chưa chứng minh mục tiêu đã đạt. Cần kiểm tra điểm chặn trong luồng ứng dụng.
+Naming an antivirus product or installing a daemon on the host does not prove the objective is met. The blocking gate in the application flow must be verified.
 
-## 3. Hiểu đúng ý nghĩa kết quả quét
+## 3. Properly interpreting scan verdicts
 
-### 3.1. Không phát hiện khác với an toàn tuyệt đối
+### 3.1. No detection differs from absolute safety
 
-Kết quả không phát hiện có nghĩa công cụ không tìm thấy dấu hiệu theo engine, bộ nhận diện, cấu hình và nội dung mà nó đã kiểm tra. Đây không phải bằng chứng rằng tệp không thể chứa mối nguy chưa được biết hoặc gây hại theo cách khác.
+A no-detection verdict means the tool found no indicators given its engine, signature set, configuration, and the content it inspected. It is not proof the file contains no unknown threats or cannot cause harm in another way.
 
-Ví dụ, một tệp không có signature mã độc vẫn có thể chứa liên kết lừa đảo, nội dung chủ động ngoài chính sách hoặc dữ liệu không phù hợp nghiệp vụ. Cần kiểm tra loại tệp, quyền, cấu hình phục vụ nội dung và các quy tắc chuyên biệt khác.
+For example, a file without malware signatures can still carry phishing links, out-of-policy active content, or business-inappropriate data. File type validation, authorization, content-serving configs, and domain rules remain necessary.
 
-Không đặc tả “phát hiện 100% mọi virus” nếu không có một phạm vi mẫu và tiêu chí đo hữu hạn. Một yêu cầu khả thi phải mô tả khả năng cần có, bộ kiểm thử được chấp nhận và xử lý phần chưa biết.
+Do not specify "detect 100% of all viruses" without a finite sample scope and measurable criteria. A feasible requirement describes required capabilities, accepted test suites, and handling of unknowns.
 
-### 3.2. Chuẩn hóa kết quả theo chính sách ứng dụng
+### 3.2. Normalizing verdicts to application policy
 
-| Kết quả chuẩn hóa | Ý nghĩa | Hành vi mặc định trong ví dụ |
+| Normalized outcome | Meaning | Default behavior in example |
 | --- | --- | --- |
-| NO_DETECTION_COMPLETE | Quét hoàn tất trong phạm vi bắt buộc, không phát hiện | Cho phép đi tiếp qua các cổng kiểm tra còn lại |
-| MALWARE_DETECTED | Có dấu hiệu được chính sách coi là mã độc | Chặn sử dụng, ghi nhận và xử lý cách ly |
-| SCAN_INCOMPLETE | Bỏ qua nội dung, vượt giới hạn, không đọc được hoặc không hỗ trợ | Không công bố; xử lý theo nguyên nhân |
-| SCAN_ERROR | Lỗi kỹ thuật như timeout, mất kết nối hoặc engine hỏng | Không công bố; retry hữu hạn nếu phù hợp |
-| PENDING | Chưa có kết quả hợp lệ | Giữ cách ly |
+| `NO_DETECTION_COMPLETE` | Scan completed within mandatory scope, nothing detected | Permitted to advance through remaining gates |
+| `MALWARE_DETECTED` | Indicators classified as malware by policy | Block usage, record, and process quarantine handling |
+| `SCAN_INCOMPLETE` | Content skipped, limits exceeded, unreadable, or unsupported | Do not publish; handle by cause |
+| `SCAN_ERROR` | Technical failure such as timeout, disconnect, or broken engine | Do not publish; finite retries if appropriate |
+| `PENDING` | No valid result yet | Hold in quarantine |
 
-Không ánh xạ “không thấy chuỗi phát hiện trong log” thành NO_DETECTION_COMPLETE. Mã thoát, phản hồi giao thức, cảnh báo giới hạn và thông tin hoàn tất phải được adapter diễn giải theo hợp đồng đã kiểm thử.
+Never map "no detection string found in logs" to `NO_DETECTION_COMPLETE`. Exit codes, protocol responses, limit warnings, and completion metadata must be interpreted by an adapter under a tested contract.
 
-Khi có nhiều engine bắt buộc, ví dụ chính sách yêu cầu tất cả đều hoàn tất không phát hiện. Một engine phát hiện thì chặn; một engine lỗi hoặc quét không đầy đủ thì chưa được coi là đạt, dù engine khác không phát hiện.
+When multiple engines are mandatory, the example policy requires all of them to complete without detection. Any single detection blocks; any single error or incomplete scan fails acceptance even if another engine detected nothing.
 
-Việc thêm nhiều engine không tự bảo đảm phát hiện mọi mã độc; còn tăng chi phí, độ trễ và khả năng có kết quả khác nhau. Quy tắc tổng hợp cần được chủ sở hữu rủi ro phê duyệt.
+Adding multiple engines does not guarantee detecting all malware; it also increases cost, latency, and divergent outcomes. Aggregation rules must be approved by the risk owner.
 
-## 4. Cách ly trước khi sử dụng
+## 4. Quarantine prior to use
 
-### 4.1. Quarantine là trạng thái được cưỡng chế
+### 4.1. Quarantine is an enforced state
 
-**Quarantine**, hay cách ly, nghĩa là tệp chưa được phép đi qua các đường sử dụng thông thường. Không chỉ đổi tên thư mục hoặc thêm một trường trạng thái mà không kiểm tra tại lúc truy cập.
+**Quarantine** means the file is not yet allowed through normal usage paths. Simply renaming a folder or adding a status column without checking it at access time is insufficient.
 
-Trong ví dụ, tệp mới nhận phải:
+In the example, newly received files must:
 
-- Được lưu trong vùng không công khai.
-- Có quyền chỉ đủ cho dịch vụ tiếp nhận, điều phối và quét.
-- Không được gắn vào đường download thông thường.
-- Không được tạo preview, OCR, chỉ mục, gửi email hoặc export trước khi đạt điều kiện tương ứng.
-- Không được cấp URL truy cập trực tiếp có thể bỏ qua trạng thái.
+- Be stored in a non-public zone.
+- Have permissions scoped solely to ingestion, orchestration, and scanning services.
+- Never be attached to normal download routes.
+- Never undergo preview, OCR, indexing, emailing, or export before meeting corresponding conditions.
+- Never be issued direct access URLs capable of bypassing state.
 
-Phân loại định dạng và đọc metadata tối thiểu có thể là một phần của cổng kiểm tra, nhưng phải chạy trong môi trường có giới hạn và được coi là đang xử lý nội dung chưa tin cậy. Không dùng tên “đọc metadata” để bỏ qua mô hình rủi ro của parser.
+Format classification and minimal metadata extraction may form part of an inspection gate, provided they run in a bounded environment and are treated as processing untrusted content. Never use the label "reading metadata" to bypass parser threat models.
 
-### 4.2. On-access scanning chưa chắc là điểm chặn của ứng dụng
+### 4.2. On-access scanning is not necessarily an application gate
 
-Quét khi truy cập có thể hỗ trợ bảo vệ máy chủ, nhưng phải xác minh chế độ thực tế. Ví dụ, tài liệu ClamAV nêu chế độ on-access mặc định có thể chỉ thông báo, không chặn đọc hoặc ghi. Vì vậy, việc đã có cảnh báo không chứng minh ứng dụng đã ngăn sử dụng. [Nguồn: ClamAV — Scanning](https://docs.clamav.net/manual/Usage/Scanning.html).
+On-access scanning can assist host protection, yet its actual mode must be verified. For instance, ClamAV documentation notes default on-access modes may only notify rather than block reads or writes. Thus, having alerts does not prove the application prevented usage. [Source: ClamAV — Scanning](https://docs.clamav.net/manual/Usage/Scanning.html).
 
-Yêu cầu của nền tảng vẫn phải đặt cổng quyết định tại nơi công bố và sử dụng tệp. Nếu chọn quét đồng bộ ngay trên đường truy cập, cần đo tác động tới độ trễ và xử lý khi scanner không sẵn sàng.
+Platform requirements must still place the decision gate at file publication and usage. If synchronous scanning on the access path is chosen, measure latency impact and behavior when the scanner is unavailable.
 
-### 4.3. Upload trực tiếp và các đường nhập khác
+### 4.3. Direct uploads and other ingestion paths
 
-Tệp đi thẳng vào object storage vẫn phải vào vùng cách ly. Callback “upload hoàn tất” chỉ chứng minh một bước tiếp nhận, không phải kết quả quét.
+Files going straight to object storage must still enter quarantine. An "upload complete" callback proves only an ingestion step, not a scan verdict.
 
-Import, API cũ, công cụ quản trị, tệp nhận từ email và bản sao từ hệ thống khác phải nằm trong danh mục đường tiếp nhận. Nếu một đường được miễn, phải có cơ sở và phạm vi rõ ràng; không miễn chỉ vì nguồn nằm trong mạng nội bộ.
+Imports, legacy APIs, admin tools, email attachments, and copies from external systems must all be included in the ingestion-path inventory. Any exempted path requires explicit justification and scope; never exempt solely because the source sits on an internal network.
 
-## 5. Ràng buộc kết quả với đúng nội dung
+## 5. Binding verdicts to exact content
 
-### 5.1. Định danh đối tượng được quét
+### 5.1. Identifying the scanned object
 
-Một bản ghi quét nên chứa ít nhất:
+A scan record should contain at least:
 
 ```text
 tenant_id
 file_id
 object_key
-object_version hoặc định danh nội dung bất biến
-content_digest và thuật toán
+object_version or immutable content identifier
+content_digest and algorithm
 content_length
 scan_job_id
 scan_generation
@@ -130,262 +130,262 @@ started_at, completed_at
 verdict, completeness, reason
 ```
 
-Digest giúp đối chiếu nội dung nhưng không thay thế quyền truy cập hoặc chứng minh tệp lành tính. Thuật toán và nguồn tính digest phải được xác định; không tin trực tiếp một hash do client khai báo để gắn kết quả cho đối tượng khác.
+Digests help reconcile content but do not replace access controls or prove benignness. The algorithm and computation source must be defined; never trust a client-declared hash directly to bind results to another object.
 
-Kết quả cần áp dụng cho đúng phiên bản scanner thực sự đã đọc. Nếu đường xử lý stream có thể bị cắt giữa chừng, phải xác minh scanner đã nhận đủ nội dung theo hợp đồng.
+Verdicts must apply to the exact version the scanner actually read. If a streaming path can truncate mid-flight, verify the scanner received the full content per contract.
 
-### 5.2. Tránh thay tệp giữa kiểm tra và sử dụng
+### 5.2. Preventing file swaps between check and use
 
-Nếu quét object A rồi client ghi đè cùng key thành B, kết quả của A không cho phép công bố B.
+If object A is scanned and the client overwrites the same key with B, A's verdict must not authorize publishing B.
 
-Thiết kế có thể dùng version ID, đối tượng không thể sửa sau khi tiếp nhận hoặc bản sao đã được xác minh vào vùng có quyền ghi được kiểm soát. Trong mọi trường hợp, metadata công bố và đường download phải tham chiếu đúng nội dung đã đạt.
+Designs can use version IDs, write-once post-ingestion objects, or verified copies placed in write-controlled zones. In all cases, published metadata and download paths must reference the exact passing content.
 
-Chỉ chuyển trạng thái khi file version, scan generation và policy vẫn khớp. Kết quả đến muộn của phiên bản cũ không được mở phiên bản mới.
+Advance state only when file version, scan generation, and policy still match. Late verdicts for an old version must never unlock a new version.
 
-### 5.3. Cache kết quả quét
+### 5.3. Caching scan verdicts
 
-Nếu tái sử dụng kết quả, cache key cần bao gồm định danh nội dung và ngữ cảnh ảnh hưởng đến kết luận, chẳng hạn engine, revision nhận diện, profile và chính sách.
+If reusing verdicts, cache keys must include content identity and context affecting conclusions, such as engine, signature revision, profile, and policy.
 
-Kết quả cũ không tự phù hợp khi profile thay đổi hoặc cơ sở nhận diện cũ bị ngừng chấp nhận. Cần thời hạn và quy tắc vô hiệu hóa riêng.
+Old verdicts do not automatically remain valid when profiles change or stale signature bases fall out of acceptance. Dedicated expirations and invalidation rules are required.
 
-Tái sử dụng nội bộ cũng không được làm lộ việc tenant khác đã upload cùng tệp. Không trả thông tin tồn tại hoặc kết quả ngoài phạm vi quyền chỉ vì hash trùng.
+Internal reuse must also never leak that another tenant uploaded the same file. Never return existence info or verdicts outside permission scope just because hashes match.
 
-## 6. Engine, cơ sở nhận diện và độ đầy đủ
+## 6. Engine, signature database, and completeness
 
-### 6.1. Engine chạy được chưa đủ
+### 6.1. A running engine is not enough
 
-Cần theo dõi độc lập:
+Independently monitor:
 
-- Tiến trình hoặc dịch vụ có hoạt động không.
-- Có đọc được tệp cần quét không.
-- Engine và cấu hình nào thực sự được sử dụng.
-- Cơ sở nhận diện nào đã được nạp.
-- Bản nạp có còn được chính sách chấp nhận không.
-- Một phép quét kiểm tra kiểm soát có đi qua và cho kết quả đúng không.
+- Whether the process or service is healthy.
+- Whether it can read files needing scans.
+- Which engine and configuration are actually active.
+- Which signature database is loaded.
+- Whether the loaded revision remains accepted by policy.
+- Whether a controlled probe scan runs through and returns accurate verdicts.
 
-Đối với ClamAV, công cụ cập nhật cơ sở nhận diện và engine quét là các phần cần được quản lý đúng. Tài liệu chính thức mô tả FreshClam cho cập nhật cơ sở signature; việc tải về không thay thế bằng chứng worker đã nạp bản tương ứng. [Nguồn: Updating Signature Databases](https://docs.clamav.net/manual/Usage/SignatureManagement.html).
+For ClamAV, the signature updater and scan engine are separate components requiring proper management. Official documentation describes FreshClam for signature updates; downloading files does not replace evidence that workers loaded the corresponding revision. [Source: Updating Signature Databases](https://docs.clamav.net/manual/Usage/SignatureManagement.html).
 
-Không dùng thời gian sửa tệp trên đĩa làm bằng chứng duy nhất cho độ mới. Cần revision, nguồn phát hành hoặc metadata đáng tin cậy và xác nhận bản đang hoạt động.
+Never rely on disk file mtimes as sole proof of freshness. Require revisions, release sources, or trusted metadata plus confirmation of the active loaded base.
 
-### 6.2. Ngưỡng độ mới là quyết định rủi ro
+### 6.2. Freshness threshold is a risk decision
 
-Ví dụ một chính sách yêu cầu kiểm tra nguồn cập nhật ít nhất mỗi giờ và chỉ cho phép kết quả mới đi qua cổng công bố khi revision đang được sử dụng còn trong ngưỡng 24 giờ từ mốc phát hành đáng tin cậy.
+For example, a policy requires checking update sources at least hourly and permits new publications only when the active revision is within 24 hours of a trusted release timestamp.
 
-Đây là ngưỡng minh họa, không phải mặc định của antivirus hoặc bảo đảm rằng trong 24 giờ không có mối đe dọa mới. Sản phẩm phải đánh giá tác động nếu không có bản mới hoặc hệ thống cập nhật ngừng hoạt động.
+This is an illustrative threshold, not an antivirus default or a guarantee that no threats emerge within 24 hours. Products must evaluate impact if no updates exist or update infrastructure fails.
 
-Nếu không đạt ngưỡng, không tự đổi kết quả thành tốt. Có thể giữ tệp mới ở trạng thái chờ hoặc tạm ngừng nhận thêm theo ngân sách. Chính sách với tệp đã công bố cần được xác định riêng; không ngầm cho rằng mọi tệp cũ đều phải mở hoặc đều phải đóng.
+If the threshold is unmet, never convert verdicts into passes. New files can be held pending or new ingestion paused per budget. Policies for already-published files must be decided separately; never implicitly assume all old files must stay open or all must close.
 
-Khi một revision gặp lỗi hoặc tăng false positive, cần quy trình đánh giá, rollback có kiểm soát và bằng chứng. Không để người vận hành tùy ý tắt quét trên toàn hệ thống.
+When a revision breaks or spikes false positives, require an evaluation process, controlled rollback, and evidence. Never let operators arbitrarily disable scanning system-wide.
 
-### 6.3. Tệp không thể quét đầy đủ
+### 6.3. Files that cannot be scanned completely
 
-Các trường hợp cần phân loại rõ:
+Cases requiring explicit classification:
 
-| Trường hợp | Yêu cầu chính sách |
+| Case | Policy requirement |
 | --- | --- |
-| Archive có mật khẩu hoặc tài liệu mã hóa | Không gán hoàn tất nếu nội dung bắt buộc chưa được quan sát |
-| Định dạng không hỗ trợ | Từ chối hoặc đi qua quy trình riêng đã phê duyệt |
-| Vượt giới hạn giải nén, số entry hoặc độ sâu | Đánh dấu không đầy đủ, giữ chặn |
-| Engine bỏ qua phần quá lớn | Không coi phần không được quét là đạt |
-| Timeout hoặc hết bộ nhớ | Lỗi hoặc không đầy đủ theo adapter; không công bố |
-| Không đọc được object hoặc stream thiếu | Không phát sinh verdict cho toàn bộ tệp |
-| Phát hiện cần người đánh giá | Tiếp tục cách ly cho đến quyết định hợp lệ |
+| Password-protected archive or encrypted document | Do not mark complete if mandatory content was unobserved |
+| Unsupported format | Reject or route through a separate approved workflow |
+| Exceeded extraction size, entry count, or depth | Mark incomplete, keep blocked |
+| Engine skipped oversized portions | Never treat unscanned parts as passing |
+| Timeout or out-of-memory | Error or incomplete per adapter; never publish |
+| Object unreadable or stream incomplete | Produce no whole-file verdict |
+| Detection requiring human review | Remain quarantined until valid decision |
 
-Nếu nghiệp vụ phải nhận nội dung mã hóa, cần quy trình riêng về giải mã, quyền, secret và môi trường xử lý. Việc người dùng nói “tệp này an toàn” không thay thế bằng chứng.
+If business needs require encrypted content, create a dedicated flow covering decryption, permissions, secrets, and processing environment. A user saying "this file is safe" does not replace evidence.
 
-## 7. Bảo vệ chính hệ thống quét và dữ liệu
+## 7. Protecting the scanning system and data
 
-### 7.1. Scanner là điểm xử lý nội dung không tin cậy
+### 7.1. Scanners are untrusted-content processors
 
-Scanner có thể chứa parser cho nhiều định dạng. Cần giảm phạm vi tác động nếu một lỗi xuất hiện:
+Scanners contain parsers for many formats. Limit blast radius if a flaw occurs:
 
-- Chạy với quyền tối thiểu trong vùng thực thi được cô lập.
-- Chỉ đọc object thuộc job; không có quyền đọc tùy ý mọi tệp của mọi tenant.
-- Chỉ ghi vùng tạm cần thiết, có quota và thời hạn dọn.
-- Không có quyền công bố tệp hoặc sửa verdict theo đường ngoài giao thức.
-- Hạn chế kết nối mạng từ worker theo nhu cầu; đường cập nhật được kiểm soát riêng.
-- Không thực thi nội dung upload như chương trình nghiệp vụ.
+- Run with least privilege inside an isolated execution boundary.
+- Read only the job's object; no arbitrary read access across all tenants' files.
+- Write only to needed temp areas with quotas and cleanup deadlines.
+- No privilege to publish files or modify verdicts outside protocol.
+- Restrict outbound worker network access as needed; control update paths separately.
+- Never execute uploaded content as business programs.
 
-Sandbox phân tích hành vi, nếu sử dụng, là một thành phần có mô hình cô lập riêng. Không đồng nhất nó với việc gọi một antivirus thông thường.
+Behavioral analysis sandboxes, if used, have their own isolation models. Do not equate them with invoking a standard antivirus engine.
 
-Không ghép tên tệp do người dùng nhập vào câu lệnh shell. Truyền tham số theo API an toàn và xử lý phản hồi có cấu trúc. Không tìm chuỗi “OK” trong log tự do rồi coi đó là bằng chứng quét đạt.
+Never concatenate user-supplied filenames into shell commands. Pass arguments via safe APIs and handle structured responses. Never grep for `"OK"` in free-form logs as proof of a clean scan.
 
-### 7.2. Bảo vệ giao thức scanner và callback
+### 7.2. Securing scanner protocols and callbacks
 
-Ứng dụng phải xác thực nguồn kết quả và kiểm tra nguồn đó được phép trả lời cho job nào. Cần bảo vệ kênh truyền, danh tính dịch vụ, tương quan job và giới hạn thông điệp.
+The application must authenticate result sources and verify which jobs a source is allowed to answer. Protect transport channels, service identities, job correlation, and message bounds.
 
-Một scanner chỉ lắng nghe trong mạng nội bộ không tự có xác thực. Ví dụ, tài liệu ClamAV cảnh báo TCP socket của clamd không tự bảo vệ hoặc xác thực lưu lượng; kiến trúc dùng nó phải bổ sung ranh giới mạng hoặc lớp bảo vệ phù hợp. [Nguồn: ClamAV — Scanning](https://docs.clamav.net/manual/Usage/Scanning.html).
+A scanner listening only on an internal network does not inherently have authentication. For example, ClamAV documentation warns that `clamd`'s TCP socket provides no built-in protection or traffic authentication; architectures using it must add network boundaries or appropriate protection layers. [Source: ClamAV — Scanning](https://docs.clamav.net/manual/Usage/Scanning.html).
 
-Không cho người gửi chọn URL tùy ý để scanner tải dữ liệu bằng quyền nội bộ. Job nên tham chiếu object mà dịch vụ đã xác minh, không biến scanner thành công cụ truy cập tài nguyên ngoài phạm vi.
+Never allow uploaders to supply arbitrary URLs for the scanner to fetch using internal privileges. Jobs should reference service-verified objects rather than turning the scanner into an out-of-scope resource-access proxy.
 
-Callback cũ, trùng hoặc sai generation không được ghi đè một quyết định mới. Phát hiện mã độc không được tự xóa chỉ vì một phản hồi không phát hiện đến muộn hơn.
+Stale, duplicate, or wrong-generation callbacks must not overwrite newer decisions. A malware detection must never be cleared simply because a no-detection response arrives later.
 
-### 7.3. Dịch vụ quét bên ngoài
+### 7.3. External scanning services
 
-Trước khi chuyển tệp sang nhà cung cấp, cần xác định phân loại dữ liệu, nơi xử lý, quyền truy cập, thời hạn lưu, khả năng chia sẻ mẫu và cơ chế xóa theo chính sách của tổ chức.
+Before sending files to a vendor, determine data classification, processing region, access permissions, retention, sample-sharing terms, and deletion mechanisms under organizational policy.
 
-Không gửi tệp nhạy cảm hoặc hash sang dịch vụ công khai chỉ vì dịch vụ hỗ trợ quét nhiều engine. Hash cũng có thể là metadata nhạy cảm trong một số bối cảnh.
+Never send sensitive files or hashes to public services solely because they offer multi-engine scanning. Hashes themselves can be sensitive metadata in certain contexts.
 
-Việc sử dụng dịch vụ bên ngoài cần được thiết kế và cho phép trong luồng sản phẩm. Bài học không yêu cầu tải bất kỳ tệp người dùng nào lên một dịch vụ quét.
+External service usage must be intentionally designed and authorized in the product flow. This lesson does not mandate uploading any user file to external scan services.
 
-## 8. Vòng đời, retry và tính sẵn sàng
+## 8. Lifecycle, retries, and availability
 
-### 8.1. Mô hình trạng thái tham chiếu
+### 8.1. Reference state model
 
 ```mermaid
 stateDiagram-v2
     [*] --> RECEIVING
-    RECEIVING --> QUARANTINED: Nhận đủ và cố định phiên bản
+    RECEIVING --> QUARANTINED: Fully received and version-pinned
     QUARANTINED --> SCAN_PENDING
     SCAN_PENDING --> SCANNING
-    SCANNING --> SCANNED_NO_DETECTION: Hoàn tất không phát hiện
-    SCANNED_NO_DETECTION --> READY: Các cổng còn lại đạt
-    SCANNING --> REJECTED_MALWARE: Phát hiện theo chính sách
-    SCANNING --> SCAN_INCOMPLETE: Không kiểm tra đủ
-    SCANNING --> SCAN_ERROR: Lỗi kỹ thuật
-    SCAN_ERROR --> SCAN_PENDING: Retry còn ngân sách
-    READY --> REVALIDATION_REQUIRED: Có yêu cầu đánh giá lại
+    SCANNING --> SCANNED_NO_DETECTION: Completed without detection
+    SCANNED_NO_DETECTION --> READY: Remaining gates pass
+    SCANNING --> REJECTED_MALWARE: Policy detection
+    SCANNING --> SCAN_INCOMPLETE: Incompletely inspected
+    SCANNING --> SCAN_ERROR: Technical error
+    SCAN_ERROR --> SCAN_PENDING: Retry budget remains
+    READY --> REVALIDATION_REQUIRED: Re-evaluation requested
     REVALIDATION_REQUIRED --> SCAN_PENDING
 ```
 
-SCANNED_NO_DETECTION chưa đồng nghĩa READY. Kiểm tra loại tệp, quyền, tính toàn vẹn hoặc xử lý nội dung khác vẫn có thể không đạt.
+`SCANNED_NO_DETECTION` does not yet equal `READY`. File type validation, authorization, integrity checks, or other content processing can still fail.
 
-Các trạng thái không đạt cần đường xử lý và dọn dữ liệu; sơ đồ trên không diễn tả toàn bộ vòng đời xóa hoặc bảo toàn bằng chứng.
+Non-passing states require disposal and data-cleanup paths; the diagram above does not depict the full deletion or evidence-preservation lifecycle.
 
-### 8.2. Không công bố khi chưa có kết quả hợp lệ
+### 8.2. Never publish without a valid verdict
 
-Trong ví dụ, scanner không khả dụng thì tệp mới tiếp tục cách ly. Điều này không có nghĩa API phải giữ kết nối vô hạn.
+In the example, if the scanner is unavailable, new files remain quarantined. This does not mean the API must hold connections open indefinitely.
 
-API có thể trả kết quả đã tiếp nhận cùng file ID và trạng thái đang kiểm tra. Client tra cứu qua endpoint có phân quyền. Trạng thái “đã upload” phải được phân biệt với “được phép sử dụng”.
+The API can return an accepted-ingestion response with a file ID and checking status. Clients poll via an authorized endpoint. "Uploaded" must be distinguished from "permitted for use."
 
-Nếu hàng đợi hoặc vùng cách ly chạm ngân sách, ngừng nhận thêm theo chính sách backpressure. Không chuyển sang chế độ tự cho qua để giảm backlog.
+If queues or quarantine hit budget, stop accepting new uploads under backpressure policy. Never fail open into pass-through mode to drain backlogs.
 
-### 8.3. Retry hữu hạn
+### 8.3. Finite retries
 
-Chỉ retry lỗi kỹ thuật được phép. Tệp mã hóa không đọc được hoặc vượt hồ sơ giải nén thường không tự tốt lên bằng cách chạy lại cùng engine và cấu hình.
+Retry only eligible technical errors. Unreadable encrypted files or extraction-limit violations rarely improve when re-run against the same engine and configuration.
 
-Mỗi lần thực thi và thời gian chờ phải được giới hạn; giữ nguyên tuổi gốc của job. Khi worker chết, job có thể được giao lại nhưng chỉ một kết quả hiện hành được quyền chuyển trạng thái.
+Each execution attempt and wait window must be bounded, preserving the original job age. If a worker dies, the job may be reassigned, yet only the active generation's verdict may advance state.
 
-Ví dụ:
+Example:
 
-- Mỗi lần quét tối đa 30 giây.
-- Tối đa ba lần thực thi tổng cộng.
-- Hai khoảng chờ retry cơ sở là năm giây và 15 giây, có độ trễ ngẫu nhiên trong giới hạn đã công bố.
-- Tổng thời gian từ tiếp nhận job đến kết quả cuối tối đa năm phút, gồm chờ và retry.
-- Hết thời hạn thì chuyển sang lỗi kết thúc hoặc quy trình đánh giá, vẫn không READY.
+- Max 30 seconds per scan attempt.
+- Max three execution attempts total.
+- Two base retry backoffs of five seconds and 15 seconds, with jitter within published bounds.
+- Max five minutes end-to-end from job intake to final verdict, including waits and retries.
+- On timeout, transition to terminal failure or review workflow, still never `READY`.
 
-### 8.4. Hàng đợi và lưu trữ có giới hạn
+### 8.4. Bounded queues and storage
 
-Ví dụ toàn cụm có tối đa 500 job chưa kết thúc, tối đa 50 job mỗi tenant. Scheduler phải có chính sách chia lượt để một tenant không độc chiếm khả năng xử lý.
+For example, max 500 unfinished jobs cluster-wide and max 50 per tenant. Schedulers must enforce fair queuing so one tenant cannot monopolize processing capacity.
 
-Vùng cách ly có trần năm GiB toàn cụm và 500 MiB mỗi tenant trong hồ sơ ví dụ, tính cả tệp bị chặn còn giữ. Giới hạn byte độc lập với số job: một job đã kết thúc vẫn có thể để lại tệp cần hạch toán.
+Quarantine is capped at five GiB cluster-wide and 500 MiB per tenant in the example profile, counting retained blocked files. Byte limits are independent of job counts: finished jobs can still leave files requiring accounting.
 
-Tệp không đạt cần thời hạn lưu theo phân loại dữ liệu. Ví dụ giữ tối đa bảy ngày, trừ trường hợp bảo toàn bằng chứng được phê duyệt; việc giữ vẫn phải có ngân sách. Hết thời hạn không đồng nghĩa đã xóa vật lý nếu thao tác xóa thất bại.
+Failing files need retention limits per data classification. For instance, retain at most seven days unless under approved evidence preservation; retention still counts against budgets. Expiration does not equal physical deletion if delete operations fail.
 
-## 9. Bộ yêu cầu mẫu có thể nghiệm thu
+## 9. Sample verifiable requirements
 
-### VS-001 — Phạm vi và cách ly
+### VS-001 — Scope and quarantine
 
-Mọi tệp mới từ các đường tiếp nhận trong danh mục phải vào vùng cách ly riêng tư trước sử dụng. Ví dụ hồ sơ upload nhận tệp tối đa 10 MiB; cấu hình scanner phải hỗ trợ hoặc phân loại rõ toàn bộ miền đầu vào được sản phẩm cho phép.
+Every new file from inventoried ingestion paths must enter private quarantine before use. For example, an upload profile accepts up to 10 MiB; scanner configurations must support or explicitly classify the entire product-permitted input domain.
 
-Chỉ tệp ở trạng thái READY của đúng phiên bản mới được truy cập theo quyền nghiệp vụ. Download, preview, OCR, index, email và export không được sử dụng phiên bản chưa đạt.
+Only files in `READY` state for the exact version may be accessed under business permissions. Downloads, previews, OCR, indexing, emails, and exports must never use unapproved versions.
 
-Nếu một thành phần cần đọc nội dung để kiểm tra trước READY, thành phần đó phải thuộc ranh giới xử lý nội dung chưa tin cậy đã được thiết kế.
+If a component must read content for inspection prior to `READY`, that component must sit inside the designed untrusted-content processing boundary.
 
-### VS-002 — Điều kiện kết quả
+### VS-002 — Verdict conditions
 
-Chỉ NO_DETECTION_COMPLETE của mọi engine bắt buộc, với profile và revision được chấp nhận, mới cho phép đi tiếp qua cổng kiểm tra.
+Only `NO_DETECTION_COMPLETE` across all mandatory engines, with accepted profile and revision, permits advancing past the inspection gate.
 
-MALWARE_DETECTED, SCAN_INCOMPLETE, SCAN_ERROR hoặc không có phản hồi không được ánh xạ thành đạt. Adapter phải có bảng ánh xạ từng loại phản hồi, lỗi và trường hợp bỏ qua nội dung của engine đã chọn.
+`MALWARE_DETECTED`, `SCAN_INCOMPLETE`, `SCAN_ERROR`, or missing responses must never map to passing. Adapters must map every response type, error, and content-skip condition of the chosen engine.
 
-Tệp mã hóa, hỏng hoặc không hỗ trợ phải có mã lý do riêng để vận hành và người dùng xử lý; không báo nhầm là đã phát hiện mã độc nếu chỉ chưa thể kiểm tra.
+Encrypted, corrupted, or unsupported files must carry distinct reason codes for operations and users; never misreport inability to inspect as malware detection.
 
-### VS-003 — Nội dung, phiên bản và trạng thái
+### VS-003 — Content, version, and state binding
 
-Mỗi verdict gắn với tenant, file ID, object version hoặc nội dung bất biến, độ dài, digest đáng tin cậy, scan job và generation.
+Every verdict binds to tenant, file ID, object version or immutable content, length, trusted digest, scan job, and generation.
 
-Khi ghi kết quả, kiểm tra có điều kiện rằng tệp chưa bị xóa, thay phiên bản hoặc chuyển sang generation khác. Chỉ bộ điều phối có quyền thực hiện chuyển trạng thái tương ứng.
+When recording verdicts, conditionally verify the file has not been deleted, replaced with a new version, or moved to a different generation. Only the orchestrator has authority to perform corresponding state transitions.
 
-Phản hồi cũ hoặc trùng không tạo lại quyền công bố. Một kết quả không phát hiện của job cũ không ghi đè phát hiện hoặc quyết định thu hồi hiện hành.
+Stale or duplicate responses must not recreate publication rights. A no-detection result from an old job must never overwrite an active detection or revocation decision.
 
-### VS-004 — Độ mới và cấu hình đang chạy
+### VS-004 — Freshness and active configuration
 
-Worker công bố engine version, revision cơ sở nhận diện và profile thực sự đang dùng. Kiểm tra nguồn cập nhật ít nhất mỗi giờ; chính sách ví dụ chỉ chấp nhận revision trong ngưỡng 24 giờ từ mốc phát hành đáng tin cậy cho quyết định công bố mới.
+Workers report actual engine version, signature database revision, and profile in use. Check update sources at least hourly; the example policy accepts revisions within 24 hours of a trusted release mark for new publication decisions.
 
-Nếu không đủ điều kiện, giữ chặn và phát cảnh báo. Không chỉ dựa vào việc updater trả thành công hoặc tệp trên đĩa có timestamp mới.
+If conditions are unmet, hold blocking and alert. Never rely solely on updater exit success or fresh disk timestamps.
 
-Thay engine, profile hoặc revision cần kiểm tra vận hành và khả năng tương thích theo quy trình. Kết quả của job đang chạy phải được đối chiếu chính sách tại cổng công bố.
+Changing engines, profiles, or revisions requires operational and compatibility validation per process. Results from in-flight jobs must be checked against policy at the publication gate.
 
-### VS-005 — Giới hạn quét và độ đầy đủ
+### VS-005 — Scan limits and completeness
 
-Hồ sơ ví dụ cho phép tối đa 100 MiB nội dung giải nén, 1.000 entry và độ sâu container tối đa ba theo quy tắc đếm đã công bố. Những giới hạn này cần được đo và đối chiếu khả năng engine.
+The example profile allows up to 100 MiB decompressed content, 1,000 entries, and container depth three under published counting rules. Measure and align these limits with engine capabilities.
 
-Nếu giới hạn khiến một phần nội dung bắt buộc không được kiểm tra, kết quả là không đầy đủ hoặc trạng thái chặn theo chính sách, không phải hoàn tất không phát hiện.
+If limits prevent inspecting mandatory content, the verdict is incomplete or blocked per policy, not complete without detection.
 
-Mỗi lần quét có deadline 30 giây. Bộ nhớ của worker phải có trần trong hồ sơ năng lực, tính cả engine, cơ sở nhận diện đã nạp và dữ liệu tạm; không đặt một con số chỉ dựa vào kích thước upload.
+Each scan attempt has a 30-second deadline. Worker memory must be capped in capacity profiles, accounting for engine, loaded signatures, and temp data rather than sizing solely from upload size.
 
-### VS-006 — Lỗi, retry và thu hồi
+### VS-006 — Failures, retries, and reclamation
 
-Áp dụng tối đa ba lần thực thi và deadline đầu cuối năm phút như mô tả tại mục 8. Không retry tự động lỗi dữ liệu không đổi mà không có phương án xử lý mới.
+Apply max three execution attempts and a five-minute end-to-end deadline as described in section 8. Never auto-retry invariant data errors without a new handling mechanism.
 
-Khi timeout hoặc hủy, dừng phần thực thi và thu hồi tài nguyên của job trong năm giây theo cơ chế cô lập đã chọn. Nếu cần dừng worker để đạt mục tiêu, phải bảo đảm job khác được phục hồi đúng và không công bố sai.
+Upon timeout or cancellation, stop execution and reclaim job resources within five seconds per chosen isolation mechanism. If a worker must be terminated to meet this target, ensure other jobs recover cleanly without false publication.
 
-Tệp vẫn cách ly khi hết retry. Dữ liệu tạm mỗi lần quét phải được dọn trong mười phút; phần chưa dọn vẫn tính vào ngân sách và lỗi dọn phải được theo dõi.
+Files remain quarantined once retries exhaust. Temp data from each scan attempt must be cleaned within ten minutes; uncleaned leftovers stay budgeted and cleanup errors are tracked.
 
-### VS-007 — Năng lực và backpressure
+### VS-007 — Capacity and backpressure
 
-Áp dụng trần job và byte tại mục 8 trên toàn cụm, không nhân trần khi tăng replica. Khi hết ngân sách, từ chối tiếp nhận mới hoặc tạm dừng producer theo hợp đồng đã công bố.
+Enforce job and byte caps from section 8 cluster-wide rather than multiplying caps as replicas scale. When budget is exhausted, reject new ingestion or pause producers per published contract.
 
-Trong hồ sơ tải hợp lệ đã cố định, ví dụ một tệp mỗi giây, ít nhất 95% job hoàn tất quét trong 60 giây. Hồ sơ phải xác định loại tệp, kích thước, cấu trúc, cấu hình máy và revision; không chỉ dùng một tệp văn bản nhỏ để đại diện mọi nội dung.
+Under a fixed valid-load profile—for example, one file per second—at least 95% of jobs complete scanning within 60 seconds. Profiles must define file types, sizes, structures, machine specs, and revisions rather than using a tiny text file to represent all content.
 
-Chỉ tiêu thời gian không cho phép chuyển tệp sang READY khi thiếu kết quả. Báo cáo cần phân biệt hoàn tất không phát hiện, phát hiện, không đầy đủ và lỗi.
+Latency targets never authorize moving files to `READY` without verdicts. Reporting must separate complete-no-detection, detection, incomplete, and error outcomes.
 
-### VS-008 — Dữ liệu, danh tính dịch vụ và audit
+### VS-008 — Data, service identity, and audit
 
-Scanner chỉ đọc đối tượng của job được cấp quyền; kết quả chỉ được tiếp nhận từ danh tính có thẩm quyền. Callback phải được đối chiếu job, generation và schema.
+Scanners read only objects of assigned authorized jobs; verdicts are accepted only from authoritative identities. Callbacks must match job, generation, and schema.
 
-Không chuyển nội dung hoặc metadata ra dịch vụ bên ngoài ngoài phạm vi đã được chính sách dữ liệu cho phép. Không log nội dung tệp, secret, URL upload có thông tin xác thực hoặc dữ liệu nhạy cảm không cần thiết.
+Never send content or metadata to external services beyond data-policy scope. Never log file contents, secrets, authenticated upload URLs, or unnecessary sensitive data.
 
-Audit gồm danh tính dịch vụ, tenant, file ID, version, thời điểm, phiên bản engine, revision, profile, verdict và lý do theo quyền truy cập phù hợp. Bản ghi cần đủ để đối chiếu tệp đã được phục vụ với bằng chứng kiểm tra.
+Auditing includes service identity, tenant, file ID, version, timestamp, engine version, revision, profile, verdict, and reason under appropriate access permissions. Records must suffice to reconcile served files with inspection evidence.
 
-### VS-009 — Đánh giá lại và thu hồi
+### VS-009 — Re-evaluation and revocation
 
-Khi có thông tin mới yêu cầu chặn một tập tệp đã xác định, bộ điều phối chuyển các phiên bản liên quan sang trạng thái không cho truy cập mới và tạo nhiệm vụ đánh giá lại.
+When new intelligence demands blocking an identified file set, the orchestrator transitions affected versions to disallow new access and schedules re-evaluation jobs.
 
-Trong kiến trúc ví dụ, download đi qua cổng kiểm tra trạng thái và quyền; không có kho public hoặc URL trực tiếp bỏ qua cổng. Mục tiêu chặn yêu cầu truy cập mới là trong 60 giây từ khi quyết định thu hồi có hiệu lực.
+In the example architecture, downloads pass through a state- and authorization-checking gate; no public store or direct URL bypasses the gate. Target for blocking new access requests is within 60 seconds of revocation taking effect.
 
-Nếu bổ sung CDN hoặc URL truy cập trực tiếp, phải đưa TTL, cache và khả năng thu hồi vào cùng phép đo trước khi giữ cam kết này. Dữ liệu đã được tải xuống trước đó không thể được thu hồi chỉ bằng đổi trạng thái trên server.
+If CDNs or direct-access URLs are added, incorporate TTL, caching, and revocability into the same measurement before maintaining this commitment. Data already downloaded previously cannot be revoked solely by changing server state.
 
-Phản hồi cũ không tự mở lại tệp bị thu hồi. Khôi phục quyền sử dụng cần quyết định hiện hành và bằng chứng phù hợp.
+Stale responses must not reopen revoked files. Restoring usage requires a current decision and appropriate evidence.
 
-### VS-010 — False positive và ngoại lệ
+### VS-010 — False positives and exceptions
 
-Phát hiện có thể sai; người dùng cần cách nhận thông tin và yêu cầu xem xét mà không được tự bỏ quét.
+Detections can be wrong; users need a way to receive information and request review without bypassing scanning themselves.
 
-Quy trình xem xét có người có quyền, bằng chứng, phạm vi nội dung và thời hạn quyết định. Nếu được cho phép theo ngoại lệ, phải ghi rõ đây là quyết định ngoại lệ, không sửa lịch sử thành “engine không phát hiện”.
+Review workflows require authorized personnel, evidence, content scope, and decision expiration. If allowed by exception, explicitly record it as an exception decision rather than rewriting history as "engine detected nothing."
 
-Không whitelist theo tên tệp, đường dẫn rộng hoặc toàn tenant chỉ để xử lý một mẫu. Tệp được sửa hoặc thay nội dung phải được đánh giá lại theo chính sách.
+Never whitelist by filename, broad path, or entire tenant just to handle one sample. Modified or replaced files must be re-evaluated under policy.
 
-## 10. Kiến trúc tham chiếu và logic công bố
+## 10. Reference architecture and publication logic
 
 ```mermaid
 flowchart TD
-    A[Người dùng và nguồn tích hợp] --> B[Xác thực, quyền, loại tệp và kích thước]
-    B --> Q[Vùng cách ly riêng tư, phiên bản cố định]
-    Q --> J[Job bền vững, quota và scheduler]
-    J --> S[Scanner cô lập và có giới hạn]
-    U[Nguồn cập nhật được kiểm soát] --> S
-    S --> V[Adapter chuẩn hóa verdict và độ đầy đủ]
-    V --> G[Cổng chính sách, phiên bản và generation]
-    G -->|Đạt| P[Các kiểm tra còn lại và READY]
-    G -->|Phát hiện| R[Chặn và xử lý cách ly]
-    G -->|Lỗi hoặc không đầy đủ| E[Giữ chặn, retry hoặc đánh giá]
-    P --> D[Download và xử lý theo quyền]
-    G -.-> M[Audit, metric và cảnh báo]
+    A[Users and integration sources] --> B[AuthN, AuthZ, file type, and size]
+    B --> Q[Private quarantine zone, pinned version]
+    Q --> J[Durable job, quota, and scheduler]
+    J --> S[Isolated and bounded scanner]
+    U[Controlled update source] --> S
+    S --> V[Adapter normalizing verdict and completeness]
+    V --> G[Policy, version, and generation gate]
+    G -->|Pass| P[Remaining checks and READY]
+    G -->|Detected| R[Block and quarantine handling]
+    G -->|Error or incomplete| E[Keep blocked, retry, or review]
+    P --> D[Authorized download and processing]
+    G -.-> M[Audit, metrics, and alerts]
     D -.-> M
 ```
 
-Logic khái niệm:
+Conceptual logic:
 
 ```text
 receive_authenticated_scan_result()
@@ -407,68 +407,68 @@ begin_state_transition()
 commit_state_transition()
 ```
 
-Đây là mô tả bất biến, không phải mã triển khai trực tiếp. Tạo job và lưu trạng thái tệp cần giao thức bền vững để không có tệp “đã nhận nhưng không bao giờ có job”. Có thể dùng outbox hoặc cơ chế đối soát tương đương.
+This describes invariants, not direct implementation code. Job creation and file-state persistence need a durable protocol so no file ends up "received yet never assigned a job." Outbox patterns or equivalent reconciliation mechanisms may be used.
 
-Nếu job được giao lại, kết quả phải có tính idempotent theo job và generation. Quyền download phải kiểm tra trạng thái hiện hành, không chỉ dựa vào một thông báo đã nhận trước đó.
+If a job is reassigned, results must be idempotent by job and generation. Download authorization must check current state rather than relying solely on a previously received notification.
 
-## 11. Kiểm thử bằng mẫu kiểm soát và tiêm lỗi
+## 11. Testing with controlled samples and fault injection
 
-### 11.1. Vai trò của EICAR
+### 11.1. Role of EICAR
 
-EICAR cung cấp mẫu kiểm thử để kiểm tra phản ứng của phần mềm chống mã độc mà không dùng một virus thật. Có thể dùng nó để kiểm tra engine được gọi và luồng chặn hoạt động. [Nguồn: EICAR Anti-Malware Testfile](https://www.eicar.org/download-anti-malware-testfile/).
+EICAR provides a test pattern to verify anti-malware responses without using a real virus. It can verify that the engine is invoked and the blocking flow works. [Source: EICAR Anti-Malware Testfile](https://www.eicar.org/download-anti-malware-testfile/).
 
-Phát hiện EICAR không chứng minh khả năng nhận diện mọi malware hoặc mối nguy mới. Cần tách kiểm tra dây chuyền tích hợp khỏi đánh giá năng lực phát hiện trên tập mẫu được quản lý.
+Detecting EICAR does not prove capability to recognize all malware or emerging threats. Separate integration-pipeline testing from detection-efficacy evaluation on curated sample sets.
 
-Nếu allowlist loại tệp chặn mẫu ngay trước scanner, kết quả đó chỉ chứng minh cổng loại tệp hoạt động. Bài kiểm thử scanner cần test harness có quyền trong môi trường kiểm thử để mẫu thực sự đến engine; không nới allowlist sản xuất chỉ để chạy một bài test.
+If the file type allowlist blocks the sample before the scanner, that result proves only the type gate works. Scanner integration tests need an authorized test harness in a test environment so the sample actually reaches the engine; never loosen production allowlists just to run a test.
 
-Các tình huống timeout, callback giả hoặc kết quả không đầy đủ có thể dùng giả lập và tiêm lỗi có kiểm soát. Không cần đưa mã độc thật vào môi trường người dùng để kiểm chứng các bất biến này.
+Timeouts, spoofed callbacks, or incomplete results can use mocks and controlled fault injection. Real malware never needs to be introduced into user environments to verify these invariants.
 
-### 11.2. Ma trận nghiệm thu
+### 11.2. Acceptance matrix
 
-| Mã | Yêu cầu | Kịch bản | Kết quả cần chứng minh |
+| ID | Requirements | Scenario | Outcome to prove |
 | --- | --- | --- | --- |
-| T-01 | VS-001 | Tệp ở RECEIVING, PENDING hoặc SCANNING; gọi download, preview, OCR, export | Không có đường sử dụng thông thường vượt cách ly |
-| T-02 | VS-002 | Mẫu EICAR thực sự đi qua scanner trong môi trường kiểm thử | Engine có phát hiện; tệp không READY; audit và phản hồi đúng |
-| T-03 | VS-002 | Tệp hợp lệ không phát hiện nhưng cổng loại tệp khác không đạt | Không đồng nhất kết quả quét với READY |
-| T-04 | VS-002, VS-005 | Tệp mã hóa, hỏng, không hỗ trợ hoặc phần bị bỏ qua | Không gán hoàn tất không phát hiện cho nội dung chưa kiểm tra |
-| T-05 | VS-003 | Thay nội dung cùng key, version mới hoặc stream không đủ | Verdict cũ không áp dụng cho đối tượng mới hoặc thiếu dữ liệu |
-| T-06 | VS-003, VS-008 | Callback giả, sai job, trùng hoặc đến muộn | Chỉ nguồn có quyền và generation hiện hành thay đổi trạng thái |
-| T-07 | VS-004 | Updater lỗi, revision cũ, worker chưa nạp bản mới | Cổng công bố dùng trạng thái thực, giữ chặn khi không đạt |
-| T-08 | VS-005 | Vượt byte giải nén, số entry, độ sâu hoặc bộ nhớ | Dừng có kiểm soát; không xem giới hạn bị chạm là đạt |
-| T-09 | VS-006 | Engine ngừng, mất mạng, worker chết hoặc timeout | Retry hữu hạn, thu hồi tài nguyên, tệp vẫn cách ly |
-| T-10 | VS-007 | Một tenant gây nhiều job; queue hoặc vùng cách ly đầy | Có backpressure và chia lượt; không chuyển sang cho qua |
-| T-11 | VS-008 | Worker cố đọc đối tượng khác hoặc chuyển dữ liệu ra đích không được phép | Quyền tối thiểu và ranh giới dữ liệu được cưỡng chế |
-| T-12 | VS-009 | Thu hồi tệp đã READY; cache hoặc yêu cầu cũ còn tồn | Chặn truy cập mới trong phạm vi thời gian đã cam kết |
-| T-13 | VS-010 | Đánh giá false positive và thay nội dung sau ngoại lệ | Ngoại lệ có audit, không mở rộng ngầm hoặc che lịch sử |
-| T-14 | VS-003, VS-006 | Restore hoặc phát lại job sau sự cố | Không mất ràng buộc version và không hồi sinh quyết định cũ |
+| T-01 | VS-001 | File in `RECEIVING`, `PENDING`, or `SCANNING`; invoke download, preview, OCR, export | No normal usage path bypasses quarantine |
+| T-02 | VS-002 | EICAR sample actually traverses scanner in test environment | Engine detects; file never `READY`; audit and response accurate |
+| T-03 | VS-002 | Clean valid file fails another file-type gate | Scan pass never equated with `READY` |
+| T-04 | VS-002, VS-005 | Encrypted, broken, unsupported file, or skipped portion | Never assigns complete-no-detection to uninspected content |
+| T-05 | VS-003 | Content swapped on same key, new version, or truncated stream | Old verdict never applies to new object or incomplete data |
+| T-06 | VS-003, VS-008 | Spoofed, wrong-job, duplicate, or late callback | Only authorized source and current generation change state |
+| T-07 | VS-004 | Updater failure, stale revision, worker hasn't loaded new base | Publication gate checks real state, stays blocked when unmet |
+| T-08 | VS-005 | Exceeded decompressed bytes, entry count, depth, or memory | Controlled stop; hitting cap never treated as pass |
+| T-09 | VS-006 | Engine down, network loss, worker crash, or timeout | Finite retries, resource reclamation, file stays quarantined |
+| T-10 | VS-007 | One tenant floods jobs; queue or quarantine full | Backpressure and fair scheduling active; never fails open |
+| T-11 | VS-008 | Worker tries reading another object or sending data to disallowed destination | Least privilege and data boundaries enforced |
+| T-12 | VS-009 | Revoke a `READY` file; caches or stale requests remain | New access blocked within committed time window |
+| T-13 | VS-010 | False-positive review and content change after exception | Exception audited, never implicitly widened or hides history |
+| T-14 | VS-003, VS-006 | Restore or job replay after incident | Version bindings intact; old decisions never resurrected |
 
-Cần quan sát quyền truy cập thật, object version, trạng thái, job, tài nguyên và audit. Một thông báo “đã chặn virus” trên giao diện chưa chứng minh URL tải trực tiếp không hoạt động.
+Observe actual access permissions, object versions, states, jobs, resources, and audits. A UI banner claiming "virus blocked" does not prove direct download URLs stopped working.
 
-Hồ sơ nghiệm thu giữ cấu hình, engine, revision, profile, tập dữ liệu thử, thời gian, lỗi được tiêm, verdict gốc và verdict chuẩn hóa. Dữ liệu nhạy cảm cần được ẩn hoặc thay bằng fixture phù hợp; không ghi toàn bộ mẫu vào log.
+Acceptance records retain configurations, engine, revision, profile, test datasets, timings, injected faults, raw verdicts, and normalized verdicts. Sensitive data must be masked or replaced with appropriate fixtures; never log full samples.
 
-## 12. Những sai lầm thường gặp và vận hành dài hạn
+## 12. Common mistakes and long-term operations
 
-| Cách làm thiếu | Hệ quả | Điều cần làm rõ |
+| Insufficient practice | Consequence | What to clarify |
 | --- | --- | --- |
-| Quét sau khi đã cho tải xuống | Tệp có thể đã phát tán | Cách ly và cổng truy cập trước sử dụng |
-| Timeout được xem là sạch | Lỗi hệ thống mở đường bỏ kiểm tra | Kết quả lỗi tách biệt, giữ chặn |
-| Không có phát hiện nghĩa là quét đủ | Nội dung có thể đã bị bỏ qua | Kiểm tra độ đầy đủ và cảnh báo giới hạn |
-| Tin tên hoặc MIME để quyết định khỏi quét | Dữ liệu client khai báo không đáng tin | Chính sách và kiểm tra nội dung phù hợp |
-| Chỉ cài antivirus trên host | Chế độ thông báo có thể không chặn ứng dụng | Kiểm thử đường công bố thực tế |
-| Quét một version, phục vụ version khác | Bằng chứng không gắn với nội dung | Định danh bất biến và chuyển trạng thái có điều kiện |
-| Chỉ theo dõi tiến trình sống | Revision hoặc quyền đọc có thể sai | Theo dõi khả năng quét thực và bản đang nạp |
-| Gửi mọi tệp lên dịch vụ công khai | Có thể lộ nội dung và metadata | Phân loại dữ liệu và quyền sử dụng nhà cung cấp |
-| Xóa mọi tệp phát hiện ngay lập tức | Có thể mất bằng chứng hoặc xử lý sai false positive | Chính sách cách ly, lưu và phê duyệt |
-| Bỏ quét khi backlog cao | Tải cao trở thành bypass | Quota, backpressure và mở rộng có kiểm chứng |
+| Scanning after allowing download | File may already have spread | Quarantine and access gate prior to use |
+| Treating timeout as clean | System failures open check bypasses | Distinct error outcomes, stay blocked |
+| No detection means complete scan | Content may have been skipped | Completeness checks and limit warnings |
+| Trusting name or MIME to skip scan | Client-declared data untrusted | Appropriate policies and content checks |
+| Only installing antivirus on host | Notify mode may fail to block app | Test actual publication paths |
+| Scanning one version, serving another | Evidence unbound to content | Immutable identifiers and conditional transitions |
+| Monitoring only process liveness | Revision or read rights may be broken | Monitor real scan capability and loaded revision |
+| Sending all files to public services | May leak content and metadata | Data classification and vendor-usage rights |
+| Deleting all detected files immediately | May lose evidence or mishandle false positives | Quarantine, retention, and approval policies |
+| Skipping scans under high backlog | High load becomes a bypass | Quotas, backpressure, and verified scaling |
 
-Ở bước phân tích, xác định ai có thể nhận, mở hoặc xử lý tệp và tác động nếu nội dung nguy hiểm đi qua. Chọn loại tệp được hỗ trợ và rủi ro còn lại mà nghiệp vụ chấp nhận.
+At analysis, identify who can receive, open, or process files and the impact if dangerous content passes through. Choose supported file types and residual risks accepted by the business.
 
-Ở bước thiết kế, đặt vùng cách ly, định danh phiên bản, mô hình verdict, điểm công bố và hành vi khi không có kết quả. Phân bổ ngân sách cho scanner, queue, dữ liệu tạm và bằng chứng.
+At design, establish quarantine, version identifiers, verdict models, publication gates, and behavior when results are absent. Allocate budgets for scanners, queues, temporary data, and evidence.
 
-Ở bước triển khai, quản lý engine, profile và cập nhật có phiên bản; tách quyền scanner khỏi quyền công bố. Kiểm chứng cấu hình thực thay vì chỉ kiểm tra có cài phần mềm.
+At implementation, manage engines, profiles, and updates with versions; separate scanner privileges from publication rights. Verify actual configurations rather than merely checking software installation.
 
-Ở bước kiểm thử, nối yêu cầu với mẫu kiểm soát, sai phiên bản, kết quả giả, nội dung không kiểm tra được và sự cố hạ tầng. Kiểm tra cả mọi consumer của tệp và những đường truy cập vòng ngoài ứng dụng.
+At testing, tie requirements to controlled samples, version mismatches, spoofed results, uninspectable content, and infrastructure failures. Test every file consumer and access paths outside the application.
 
-Ở bước vận hành, theo dõi tỷ lệ phát hiện, không đầy đủ, lỗi, độ mới revision, tuổi hàng đợi, false positive và lỗi dọn. Khi có thông tin mới, đánh giá lại đúng tập tệp bị ảnh hưởng và thực hiện thu hồi theo chính sách.
+At operations, monitor detection rates, incomplete rates, errors, revision freshness, queue age, false positives, and cleanup errors. When new intelligence arrives, re-evaluate the exact affected file set and revoke per policy.
 
-Một yêu cầu virus scanning có thể nghiệm thu phải nối được **rủi ro → phạm vi tệp và đường nhập → cách ly → quét đủ với phiên bản được chấp nhận → verdict của đúng nội dung → cổng công bố → bằng chứng chặn, lỗi và phục hồi**. Nhờ đó, quét mã độc trở thành một kiểm soát có thể vận hành và kiểm chứng trong vòng đời tệp.
+A verifiable virus scanning requirement must connect **risk → file and ingestion scope → quarantine → complete scan with accepted version → verdict on exact content → publication gate → evidence of blocking, errors, and recovery**. Through this linkage, malware scanning becomes an operable and verifiable control in the file lifecycle.

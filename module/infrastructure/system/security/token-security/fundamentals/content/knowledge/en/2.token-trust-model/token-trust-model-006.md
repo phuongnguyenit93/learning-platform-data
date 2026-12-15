@@ -1,106 +1,106 @@
-# Client authentication khác user authentication
+# Client Authentication vs. User Authentication
 
-Trong mô hình bảo mật token, một request có thể liên quan đến **hai chủ thể khác nhau**: **ứng dụng đang gửi request** và **người đang sử dụng ứng dụng**. Xác thực ứng dụng (*client authentication*) trả lời “ứng dụng/dịch vụ nào đang giao tiếp với hệ thống cấp token?”. Xác thực người dùng (*user authentication*) trả lời “người dùng nào vừa chứng minh danh tính?”. Hai việc có thể xuất hiện trong cùng một luồng OAuth 2.0/OpenID Connect (OIDC), nhưng **không chứng minh thay cho nhau**.
+In a token security model, a single request may involve **two distinct principals**: the **application sending the request** and the **person using the application**. *Client authentication* answers "which application/service is communicating with the token-issuing system?". *User authentication* answers "which user just proved their identity?". Both can appear within the same OAuth 2.0/OpenID Connect (OIDC) flow, yet **neither proves the other**.
 
-Ví dụ: một ứng dụng đặt hàng có backend `orders-web`. Khi khách hàng đăng nhập, hệ thống định danh xác thực **khách hàng** bằng mật khẩu và MFA. Lúc backend đổi authorization code lấy token, authorization server có thể xác thực **ứng dụng `orders-web`** bằng bí mật hoặc khóa riêng. Sau đó, API kiểm tra **access token** để quyết định request được phép đọc đơn hàng nào. Đây là ba quyết định ở những ranh giới tin cậy khác nhau.
+For example: an ordering application has a backend `orders-web`. When a customer logs in, the identity system authenticates the **customer** via password and MFA. When the backend exchanges an authorization code for tokens, the authorization server may authenticate the **application `orders-web`** using a secret or private key. Next, the API validates the **access token** to decide which orders the request may read. These are three decisions at distinct trust boundaries.
 
-## 1. Phân biệt danh tính, đối tượng được xác thực và mục tiêu
+## 1. Distinguishing Identity, Authenticated Party, and Goal
 
-### 1.1. Client authentication: xác thực ứng dụng gọi tới authorization server
+### 1.1. Client Authentication: Authenticating the Application Calling the Authorization Server
 
-Trong OAuth 2.0, **client** là ứng dụng yêu cầu quyền truy cập tài nguyên. Client có thể là backend web, dịch vụ nền, ứng dụng mobile hoặc ứng dụng chạy trong trình duyệt. **Client authentication** là quá trình authorization server kiểm tra client có thực sự kiểm soát thông tin xác thực đã đăng ký hay không, khi luồng đó yêu cầu xác thực client.
+In OAuth 2.0, a **client** is an application requesting access to resources. A client can be a web backend, background service, mobile app, or browser-based app. **Client authentication** is the process by which the authorization server verifies whether the client actually controls its registered credentials when the flow requires client authentication.
 
-Ví dụ:
+Examples:
 
-- Backend `billing-service` gửi `client_id` và chứng minh sở hữu `client_secret` qua kết nối HTTPS tới token endpoint.
-- Backend `orders-web` ký một JWT client assertion bằng khóa riêng đã đăng ký; authorization server kiểm tra chữ ký và các claims.
-- Dịch vụ máy chủ xác thực bằng mutual TLS (mTLS) với chứng chỉ đã được liên kết với client.
+- Backend `billing-service` sends `client_id` and proves possession of `client_secret` over an HTTPS connection to the token endpoint.
+- Backend `orders-web` signs a JWT client assertion using its registered private key; the authorization server verifies the signature and claims.
+- A server-side service authenticates using mutual TLS (mTLS) with a certificate bound to the client.
 
-**Điểm cần nhớ:** chứng minh “đây là client X” **không** chứng minh “người dùng A đã đăng nhập”. Một client có thể hoạt động hoàn toàn không có người dùng, chẳng hạn một tác vụ tổng hợp báo cáo chạy theo lịch.
+**Key takeaway:** proving "this is client X" **does not** prove "user A is logged in." A client can operate completely without a user, such as a scheduled report-aggregation job.
 
-### 1.2. User authentication: xác thực người dùng cuối
+### 1.2. User Authentication: Authenticating the End User
 
-**User authentication** là quá trình xác nhận người dùng cuối (*end user*) thực sự là người mà họ tuyên bố. Hệ thống có thể dùng mật khẩu, passkey/WebAuthn, xác thực nhiều yếu tố (MFA), đăng nhập liên kết hoặc phương pháp phù hợp khác. Trong OIDC, **OpenID Provider (OP)** là bên xác thực người dùng và phát hành **ID token** để ứng dụng khách (*Relying Party/OIDC client*) nhận thông tin về sự kiện xác thực.
+**User authentication** is the process of confirming that an end user really is who they claim to be. Systems may use passwords, passkeys/WebAuthn, multi-factor authentication (MFA), federated login, or other appropriate methods. In OIDC, the **OpenID Provider (OP)** authenticates the user and issues an **ID token** so the client application (*Relying Party/OIDC client*) receives details about the authentication event.
 
-User authentication có thể diễn ra **trước** hoặc **bên ngoài** quá trình OAuth 2.0 cấp access token. Trong luồng đăng nhập OIDC, authorization server/OpenID Provider thường dùng session đăng nhập riêng để tránh yêu cầu người dùng nhập lại thông tin ở mọi lần ủy quyền.
+User authentication may occur **before** or **outside** the OAuth 2.0 access token issuance step. In an OIDC login flow, the authorization server/OpenID Provider often maintains its own login session to avoid prompting the user for credentials on every authorization request.
 
-**Điểm cần nhớ:** việc user đăng nhập thành công **không** biến ứng dụng chạy trong trình duyệt thành một confidential client và cũng không chứng minh ứng dụng đó có thể giữ `client_secret`.
+**Key takeaway:** a successful user login **does not** turn a browser-based app into a confidential client, nor does it prove that the app can safeguard a `client_secret`.
 
-### 1.3. Authorization: quyết định được làm gì sau khi đã xác thực
+### 1.3. Authorization: Deciding What May Be Done After Authentication
 
-Xác thực (*authentication*) trả lời **“ai/đối tượng nào?”**; phân quyền (*authorization*) trả lời **“được làm gì, trên tài nguyên nào, trong ngữ cảnh nào?”**. OAuth 2.0 là framework **ủy quyền truy cập**; OIDC xây thêm lớp **xác thực danh tính người dùng** trên OAuth 2.0.
+Authentication answers **"who/which entity?"**; authorization answers **"what actions, on which resources, in which context?"**. OAuth 2.0 is an **access delegation** framework; OIDC adds a **user identity authentication** layer on top of OAuth 2.0.
 
-Một client được xác thực có thể **không có quyền** lấy một loại token nhất định. Một user được xác thực cũng có thể **không có quyền** xem hóa đơn của người khác. API phải kiểm tra token và quy tắc phân quyền thực tế; danh tính hợp lệ chưa đủ để cấp quyền.
+An authenticated client may still **lack permission** to obtain a certain token type. An authenticated user may also **lack permission** to view someone else's invoice. The API must validate the token and enforce actual authorization rules; a valid identity alone is not enough to grant access.
 
-| Câu hỏi | Client authentication | User authentication | Authorization tại API |
+| Question | Client Authentication | User Authentication | Authorization at the API |
 | --- | --- | --- | --- |
-| **Xác minh ai?** | Ứng dụng/client đã đăng ký | Người dùng cuối | Principal và quyền trong ngữ cảnh request |
-| **Bên kiểm tra thường gặp** | OAuth authorization server/token endpoint | Identity Provider/OP hoặc hệ thống đăng nhập | Resource server/API |
-| **Chứng cứ thường gặp** | Client secret, JWT client assertion, chứng chỉ mTLS | Passkey, mật khẩu + MFA, session đăng nhập tại IdP | Access token hợp lệ và các chính sách quyền |
-| **Kết quả** | Client được nhận diện/xác thực theo chính sách | User được xác thực, có thể có phiên đăng nhập/ID token | Cho phép hoặc từ chối hành động với tài nguyên |
-| **Có cần user không?** | Không nhất thiết | Có | Tùy luồng; token có thể đại diện user hoặc ứng dụng |
-| **Giá trị riêng lẻ chưa đủ** | `client_id` công khai | Tên người dùng/email | Chỉ có token mà thiếu audience/scope/quyền phù hợp |
+| **Who is verified?** | Registered application/client | End user | Principal and permissions in request context |
+| **Typical verifier** | OAuth authorization server/token endpoint | Identity Provider/OP or login system | Resource server/API |
+| **Common evidence** | Client secret, JWT client assertion, mTLS certificate | Passkey, password + MFA, login session at IdP | Valid access token and authorization policies |
+| **Outcome** | Client is identified/authenticated per policy | User is authenticated, potentially with a login session/ID token | Allow or deny operation on resource |
+| **Is a user required?** | Not necessarily | Yes | Depends on flow; token may represent a user or an application |
+| **Value insufficient on its own** | Public `client_id` | Username/email | Holding a token without matching audience/scope/permissions |
 
-## 2. Đặt các chủ thể vào đúng mô hình tin cậy
+## 2. Placing Principals in the Right Trust Model
 
-Các vai trò liên quan:
+Relevant roles:
 
-- **End user:** người tương tác và chứng minh danh tính; trong nhiều luồng ủy quyền, họ cũng là resource owner.
-- **OAuth client:** ứng dụng yêu cầu token, có `client_id` và cấu hình đăng ký tại authorization server.
-- **Authorization Server (AS)/OpenID Provider (OP):** phát hành token; có thể xác thực client và user, quản lý grant, consent và chính sách.
-- **Resource Server (RS):** API nhận access token và áp dụng chính sách quyền lên tài nguyên.
-- **Browser hoặc native app:** môi trường vận hành code phía người dùng; có các giới hạn tin cậy khác với backend.
+- **End user:** person interacting and proving identity; in many authorization flows, also the resource owner.
+- **OAuth client:** application requesting tokens, with a `client_id` and registration profile at the authorization server.
+- **Authorization Server (AS)/OpenID Provider (OP):** issues tokens; may authenticate clients and users, and manage grants, consent, and policies.
+- **Resource Server (RS):** API receiving access tokens and enforcing permission policies on resources.
+- **Browser or native app:** runtime environment for client-side code; has different trust limits than a backend.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] -->|"Đăng nhập / MFA"| AS["Authorization Server / OP"]
-    B["Browser hoặc mobile app"] -->|"Yêu cầu ủy quyền, client_id + PKCE"| AS
-    C["Backend client (nếu có)"] -->|"Client authentication tại token endpoint"| AS
-    AS -->|"ID token cho OIDC client"| C
-    AS -->|"Access token cho API"| C
+    U["User"] -->|"Login / MFA"| AS["Authorization Server / OP"]
+    B["Browser or mobile app"] -->|"Authorization request, client_id + PKCE"| AS
+    C["Backend client (if any)"] -->|"Client authentication at token endpoint"| AS
+    AS -->|"ID token for OIDC client"| C
+    AS -->|"Access token for API"| C
     C -->|"Bearer access token"| API["Resource Server / API"]
-    API -->|"Xác minh audience, scope và quyền"| API
+    API -->|"Verifies audience, scope, and permissions"| API
 ~~~
 
-Sơ đồ mô tả một cấu hình có backend; với **public client**, chính ứng dụng browser/mobile có thể thực hiện luồng Authorization Code + PKCE và không dùng client secret. Với hệ thống backend-for-frontend (BFF), trình duyệt có thể chỉ giữ session cookie, còn backend quản lý token.
+The diagram depicts a configuration with a backend; with a **public client**, the browser/mobile app itself can run Authorization Code + PKCE without using a client secret. With a backend-for-frontend (BFF) architecture, the browser may hold only a session cookie while the backend manages tokens.
 
-Có ba **ranh giới tin cậy** cần kiểm tra riêng:
+Three **trust boundaries** must be checked separately:
 
-1. **User → OP:** phương pháp đăng nhập có đủ tin cậy và có đáp ứng yêu cầu MFA/reauthentication không?
-2. **Client → AS:** client thuộc loại nào, có cần/có khả năng xác thực bằng credential bí mật hay không?
-3. **Client → API:** token có được AS tin cậy phát hành, dành đúng API, chưa hết hạn và cấp đúng quyền không?
+1. **User → OP:** is the login method trustworthy enough and does it satisfy MFA/re-authentication requirements?
+2. **Client → AS:** what type of client is it, and does it need/possess the ability to authenticate using secret credentials?
+3. **Client → API:** was the token issued by a trusted AS, intended for the right API, unexpired, and granted the right permissions?
 
-API không nên coi việc nhận một `client_id` trong request là bằng chứng ứng dụng đã được xác thực. Tương tự, client không nên coi việc API trả dữ liệu từ access token là bằng chứng đầy đủ cho danh tính user nếu chưa thực hiện đúng quy trình OIDC.
+An API must not treat receiving a `client_id` in a request as proof that the application was authenticated. Similarly, a client must not treat an API returning data from an access token as sufficient proof of user identity without performing proper OIDC validation.
 
-## 3. Confidential client khác public client
+## 3. Confidential Clients vs. Public Clients
 
-OAuth phân biệt client theo khả năng giữ kín credential; **không dựa đơn thuần vào việc client là web hay mobile**.
+OAuth classifies clients by their ability to keep credentials confidential; **not simply by whether the client is web or mobile**.
 
-| Thuộc tính | Confidential client | Public client |
+| Property | Confidential Client | Public Client |
 | --- | --- | --- |
-| Môi trường điển hình | Backend chạy trên server với kho bí mật/khóa được bảo vệ | SPA JavaScript, native/mobile/desktop app được phân phối tới người dùng |
-| Giữ `client_secret` an toàn? | Có thể, nếu cấu hình và vận hành đúng | Không đáng tin cậy: mã nguồn và secret có thể bị trích xuất |
-| Client authentication tại token endpoint | Thường có, theo phương pháp đăng ký | Thường không có xác thực client dựa trên secret; gửi `client_id` để định danh |
-| Giảm rủi ro authorization code bị đánh cắp | Dùng PKCE (khuyến nghị kể cả khi client được xác thực) | **Bắt buộc/chuẩn thực hành dùng Authorization Code + PKCE** |
-| Token/secret thường lưu ở đâu | Secret/key và token ở backend theo phân quyền chặt | Token ở vùng lưu trữ phù hợp thiết bị; tránh phơi lộ, giới hạn thời gian |
+| Typical environment | Backend running on a server with protected secret/key storage | JavaScript SPA, or native/mobile/desktop app distributed to users |
+| Can keep `client_secret` safe? | Yes, if configured and operated properly | Untrusted: source code and secrets can be extracted |
+| Client authentication at token endpoint | Typically present, per registration method | Typically no secret-based client authentication; sends `client_id` for identification |
+| Mitigating authorization code theft | Use PKCE (recommended even for authenticated clients) | **Mandatory/best practice to use Authorization Code + PKCE** |
+| Where tokens/secrets typically live | Secrets/keys and tokens on backend with strict access control | Tokens in platform-appropriate storage; avoid exposure, limit lifetime |
 
-**`client_id` không phải mật khẩu.** Nó thường xuất hiện trong URL yêu cầu ủy quyền và không được xem là bí mật. Cặp `client_id` + `redirect_uri` có thể giúp AS xác định đăng ký ứng dụng, nhưng **không đủ** để chứng minh bên gọi kiểm soát một confidential client.
+**`client_id` is not a password.** It routinely appears in authorization request URLs and must not be treated as secret. The `client_id` + `redirect_uri` pair helps the AS identify the app registration, yet is **not sufficient** to prove the caller controls a confidential client.
 
-Đưa `client_secret` vào mã JavaScript, bundle mobile, ứng dụng desktop hoặc cấu hình có thể tải về **không khiến ứng dụng trở thành confidential client**. Secret bị nhúng trong ứng dụng phát cho người dùng cần được xem là có khả năng bị lộ.
+Putting a `client_secret` inside JavaScript code, mobile bundles, desktop apps, or downloadable configs **does not make the app a confidential client**. Any secret embedded in an app distributed to users must be assumed to be compromised.
 
-**PKCE không phải client authentication.** PKCE ràng buộc lần đổi authorization code với bên khởi tạo yêu cầu thông qua `code_verifier` và `code_challenge`, giúp chống chặn/lấy trộm authorization code. Nó không chứng minh danh tính ứng dụng bằng bí mật được AS giữ riêng cho một client. Public client cần PKCE nhưng vẫn là public client.
+**PKCE is not client authentication.** PKCE binds the authorization code exchange to the request initiator via `code_verifier` and `code_challenge`, defending against authorization code interception/theft. It does not prove application identity using a secret reserved by the AS for a single client. Public clients need PKCE and remain public clients.
 
-## 4. Các phương thức client authentication thường gặp
+## 4. Common Client Authentication Methods
 
-| Phương thức tại token endpoint | Client chứng minh điều gì? | Lưu ý bảo mật |
+| Method at Token Endpoint | What Does the Client Prove? | Security Notes |
 | --- | --- | --- |
-| **`client_secret_basic`** | Biết secret đã đăng ký, qua HTTP Basic Authentication | Chỉ dùng với TLS; secret phải ở backend; tránh ghi log header |
-| **`client_secret_post`** | Gửi client secret trong body của token request | Được hỗ trợ ở một số AS nhưng thường kém ưu tiên hơn Basic vì dễ lọt vào log/body tracing |
-| **`private_key_jwt`** | Sở hữu khóa riêng bằng JWT assertion có chữ ký | Kiểm tra chữ ký, `iss`, `sub`, `aud`, `exp`, `jti`/chống replay theo chính sách |
-| **mTLS client authentication** | Sở hữu khóa riêng tương ứng với chứng chỉ client đã đăng ký | Quản lý PKI, hiệu lực/thu hồi chứng chỉ và cấu hình TLS đúng |
-| **`none` (không xác thực client)** | Chỉ khai báo client identity trong request; không chứng minh sở hữu secret | Thường dùng cho public client; kết hợp PKCE, redirect URI registration và biện pháp khác |
+| **`client_secret_basic`** | Knowledge of registered secret via HTTP Basic Authentication | Use only over TLS; keep secret on backend; avoid logging headers |
+| **`client_secret_post`** | Sends client secret in token request body | Supported by some ASes, but generally disfavored over Basic because it leaks easily into logs/body tracing |
+| **`private_key_jwt`** | Possession of private key via signed JWT assertion | Verify signature, `iss`, `sub`, `aud`, `exp`, `jti`/replay protection per policy |
+| **mTLS client authentication** | Possession of private key matching a registered client certificate | Manage PKI, certificate validity/revocation, and proper TLS configuration |
+| **`none` (no client authentication)** | Declares client identity in request only; no proof of secret possession | Typically used for public clients; combine PKCE, redirect URI registration, and other controls |
 
-Ví dụ một confidential client xin token theo **Client Credentials grant** (giả sử authorization server cho phép và client đã đăng ký):
+Example of a confidential client requesting a token via the **Client Credentials grant** (assuming the authorization server permits it and the client is registered):
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -111,9 +111,9 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=reports%3Aread
 ~~~
 
-Header `Authorization: Basic` phải được tạo từ credential client đã đăng ký và gửi qua **HTTPS**. Ví dụ dùng placeholder; không đặt secret thật trong source code, URL hoặc log.
+The `Authorization: Basic` header must be constructed from registered client credentials and sent over **HTTPS**. Examples use placeholders; never place real secrets in source code, URLs, or logs.
 
-Ví dụ rút gọn với **`private_key_jwt`**:
+Abbreviated example using **`private_key_jwt`**:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -123,7 +123,7 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&client_id=reports-service&client_assertion_type=urn%3Aietf%3Aparams%3Aoauth%3Aclient-assertion-type%3Ajwt-bearer&client_assertion=<signed-client-JWT>
 ~~~
 
-JWT assertion được ký bằng **khóa riêng của client**, không phải access token hoặc ID token. Các claims thường có:
+The JWT assertion is signed with the **client's private key**, not an access token or ID token. Typical claims include:
 
 ~~~json
 {
@@ -136,48 +136,48 @@ JWT assertion được ký bằng **khóa riêng của client**, không phải a
 }
 ~~~
 
-Trong phương thức client assertion này, `iss` và `sub` thường là **client ID**, còn `aud` trỏ đến authorization server/token endpoint theo yêu cầu của nhà cung cấp. Giá trị thời gian và `jti` chỉ mang tính minh họa; thực tế phải dùng thời gian hiện tại, thời hạn rất ngắn và ID chống replay duy nhất. AS phải kiểm tra cả chữ ký, thuật toán, khóa đăng ký và các claims.
+In this client assertion method, `iss` and `sub` are normally the **client ID**, while `aud` points to the authorization server/token endpoint per provider requirements. Timestamps and `jti` here are illustrative; in practice, use current timestamps, a very short lifetime, and a unique anti-replay ID. The AS must validate signature, algorithm, registered key, and claims.
 
-**mTLS và DPoP không đồng nghĩa:** mTLS có thể dùng **để xác thực OAuth client** tại AS, đồng thời có thể dùng để ràng buộc access token với chứng chỉ. DPoP dùng bằng chứng sở hữu khóa để **ràng buộc token với bên gửi request**, nhưng không tự động xác thực danh tính OAuth client trong mọi cấu hình. Đó là các cơ chế/bước kiểm tra khác nhau.
+**mTLS and DPoP are not synonymous:** mTLS can be used **to authenticate an OAuth client** at the AS as well as to bind an access token to a certificate. DPoP uses proof of key possession to **bind a token to the request sender**, without automatically authenticating OAuth client identity in every configuration. They are distinct mechanisms and verification steps.
 
-## 5. Khi cả client và user đều được xác thực: Authorization Code + OIDC
+## 5. When Both Client and User Are Authenticated: Authorization Code + OIDC
 
-Xét website có backend `orders-web`; người dùng muốn đăng nhập và xem đơn hàng qua API.
+Consider a website with backend `orders-web`; a user wants to log in and view orders through an API.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant B as Trình duyệt
+    actor U as User
+    participant B as Browser
     participant C as Backend client
     participant AS as Authorization Server / OP
     participant API as Orders API
-    U->>B: Chọn Đăng nhập
+    U->>B: Clicks Login
     B->>C: GET /login
-    C-->>B: Redirect tới /authorize + client_id, state, PKCE
+    C-->>B: Redirects to /authorize + client_id, state, PKCE
     B->>AS: Authorization request
-    AS->>U: Yêu cầu đăng nhập, có thể MFA/consent
-    U-->>AS: Hoàn thành user authentication
-    AS-->>B: Redirect code + state về redirect_uri
-    B->>C: Chuyển authorization code
-    C->>C: Kiểm tra state, lấy code_verifier tương ứng
+    AS->>U: Prompts login, possibly MFA/consent
+    U-->>AS: Completes user authentication
+    AS-->>B: Redirects code + state to redirect_uri
+    B->>C: Forwards authorization code
+    C->>C: Verifies state, retrieves matching code_verifier
     C->>AS: POST /token + code, PKCE + client authentication
-    AS->>AS: Kiểm tra code, verifier và client
-    AS-->>C: Access token + ID token (OIDC) và có thể refresh token
-    C->>C: Validate ID token, tạo session đăng nhập ứng dụng
+    AS->>AS: Validates code, verifier, and client
+    AS-->>C: Access token + ID token (OIDC) and possibly refresh token
+    C->>C: Validates ID token, creates app login session
     C->>API: GET /orders, Bearer access token
-    API->>API: Validate access token, audience, scope, quyền sở hữu
-    API-->>C: Dữ liệu được cấp quyền hoặc lỗi
+    API->>API: Validates access token, audience, scope, ownership
+    API-->>C: Authorized data or error
 ~~~
 
-Trong luồng này có **hai lần xác thực đối tượng khác nhau**:
+In this flow there are **two authentications of different entities**:
 
-1. **User authentication** xảy ra khi OP xác minh người dùng trong bước đăng nhập/MFA; kết quả liên quan user `sub`, thời điểm và cách xác thực.
-2. **Client authentication** xảy ra khi backend đổi code tại token endpoint; AS xác nhận `orders-web` thực sự là client đã đăng ký, bằng secret/khóa hoặc phương thức tương ứng.
+1. **User authentication** happens when the OP verifies the user during login/MFA; the result relates to user `sub`, timestamp, and authentication method.
+2. **Client authentication** happens when the backend exchanges the code at the token endpoint; the AS confirms `orders-web` is indeed the registered client via secret/key or corresponding method.
 
-Ngoài ra còn có **validation/authorization** của API đối với access token. API kiểm tra token do issuer tin cậy phát hành, có đúng audience và scope/quyền hay không. Đây không nhất thiết là một lần đăng nhập lại của user hay một lần client authentication trực tiếp giữa API và OAuth client.
+Additionally, there is **validation/authorization** by the API on the access token. The API checks whether the token was issued by a trusted AS, targets the right audience, and grants the right scopes/permissions. This is neither a repeat user login nor direct client authentication between the API and OAuth client.
 
-Ví dụ authorization request ở mức khái niệm:
+Conceptual authorization request example:
 
 ~~~text
 GET https://auth.example.com/authorize
@@ -190,9 +190,9 @@ GET https://auth.example.com/authorize
   &code_challenge_method=S256
 ~~~
 
-`state` giúp client liên kết response với yêu cầu đã khởi tạo và chống một số dạng CSRF/mix-up theo triển khai; `code_challenge` là giá trị dẫn xuất từ `code_verifier` dùng trong PKCE. Trong ứng dụng OIDC, `nonce` cũng được dùng theo luồng/yêu cầu bảo mật để liên kết ID token với phiên xác thực; cần kiểm tra khi đã gửi. `redirect_uri` phải được đối chiếu đúng đăng ký và yêu cầu ban đầu.
+`state` helps the client correlate the response with the initiated request and mitigate certain CSRF/mix-up attacks depending on implementation; `code_challenge` is derived from `code_verifier` for PKCE. In OIDC apps, `nonce` is also used per flow/security requirements to bind the ID token to the authentication session; it must be validated when sent. `redirect_uri` must match both registration and the initial request.
 
-Token request rút gọn:
+Abbreviated token request:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -203,17 +203,17 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&code=<one-time-code>&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcallback&code_verifier=<original-verifier>
 ~~~
 
-Ở request này, `code_verifier` **bảo vệ authorization code**, còn HTTP Basic **xác thực confidential client**. User đã được xác thực trong bước tại OP; client không dùng mật khẩu người dùng để tự chứng minh danh tính ứng dụng.
+In this request, `code_verifier` **protects the authorization code**, while HTTP Basic **authenticates the confidential client**. The user was already authenticated at the OP; the client does not use the user's password to prove application identity.
 
-### 5.1. Nếu client là SPA hoặc mobile app thì sao?
+### 5.1. What If the Client Is an SPA or Mobile App?
 
-Public client cũng sử dụng **Authorization Code + PKCE** để user đăng nhập tại OP. Nó thường gửi `client_id` nhưng **không gửi client secret** tại token endpoint. Việc thiếu client authentication bằng secret là đặc điểm thiết kế hợp lệ của public client, không phải bỏ qua mọi kiểm tra. AS vẫn phải xác thực authorization code, `redirect_uri`, PKCE, hạn/single-use của code và chính sách cấp token.
+Public clients also use **Authorization Code + PKCE** for user login at the OP. They normally send `client_id` **without sending a client secret** at the token endpoint. Lacking secret-based client authentication is a valid design property of public clients, not a bypass of all checks. The AS must still validate the authorization code, `redirect_uri`, PKCE, code expiration/single-use, and token issuance policies.
 
-Nếu ứng dụng muốn giảm việc token hiện diện trong browser JavaScript, có thể dùng **BFF**: backend thực hiện trao đổi token và giữ access/refresh token; trình duyệt chỉ mang session cookie được bảo vệ. Cookie chứng minh phiên đăng nhập tại ứng dụng thông qua việc server tra session, **không phải tự thân là bằng chứng client authentication của backend đối với AS**.
+If an app wants to keep tokens out of browser JavaScript, it can use a **BFF**: the backend performs token exchange and stores access/refresh tokens, while the browser carries only a protected session cookie. The cookie proves the app login session via server-side session lookup—**it is not itself proof of backend client authentication to the AS**.
 
-## 6. Khi chỉ có client authentication: Client Credentials grant
+## 6. When Only Client Authentication Occurs: Client Credentials Grant
 
-Một dịch vụ thu thập số liệu chạy theo lịch có thể cần gọi API mà **không có người dùng hiện diện**. Nó dùng OAuth 2.0 Client Credentials grant nếu được authorization server hỗ trợ:
+A scheduled metrics collection service may need to call an API **with no user present**. It uses the OAuth 2.0 Client Credentials grant if supported by the authorization server:
 
 ~~~mermaid
 sequenceDiagram
@@ -222,40 +222,40 @@ sequenceDiagram
     participant AS as Authorization Server
     participant API as Metrics API
     C->>AS: POST /token: client_credentials + client authentication
-    AS->>AS: Kiểm tra client và quyền grant/scope
-    AS-->>C: Access token dành cho Metrics API
+    AS->>AS: Validates client and grant/scope permissions
+    AS-->>C: Access token intended for Metrics API
     C->>API: GET /metrics + Bearer access token
-    API->>API: Xác minh token, aud, scope và policy dịch vụ
-    API-->>C: Dữ liệu hoặc 401/403
+    API->>API: Verifies token, aud, scope, and service policy
+    API-->>C: Data or 401/403
 ~~~
 
-Ở đây:
+Here:
 
-- Client được xác thực (ví dụ bằng mTLS hoặc `private_key_jwt`).
-- **Không có bước user authentication** và thường **không có ID token OIDC**.
-- Access token đại diện cho **quyền của ứng dụng/dịch vụ** trong phạm vi grant, không phải hành động của một user bất kỳ.
-- Một số định dạng JWT access token đặt `sub` là client ID trong client credentials grant; các hệ thống có thể biểu diễn principal theo cách khác. **Không suy ra có người dùng chỉ vì token có claim `sub`.**
+- The client is authenticated (e.g., via mTLS or `private_key_jwt`).
+- **There is no user authentication step** and normally **no OIDC ID token**.
+- The access token represents **application/service permissions** within the grant's scope, not an arbitrary user's action.
+- Some JWT access token formats set `sub` to the client ID in a client credentials grant; other systems represent the principal differently. **Never infer a user exists just because the token has a `sub` claim.**
 
-Nếu một API yêu cầu quyền thao tác trên tài nguyên của user, **không tự lấy token của `client_credentials` rồi tự đặt `userId` để “thay mặt” user**. Cần một cơ chế ủy quyền phù hợp như user-delegated access token hoặc token exchange/on-behalf-of theo chính sách của hệ thống.
+If an API requires permission to act on a user's resources, **never take a `client_credentials` token and pass a self-supplied `userId` to act "on behalf of" the user**. You need a proper authorization mechanism such as a user-delegated access token or token exchange/on-behalf-of per system policy.
 
-Ngược lại, việc user đã đăng nhập vào web app cũng **không cho phép** backend tùy ý dùng quyền ứng dụng để vượt qua phân quyền theo user. API phải xác định request thuộc ngữ cảnh **app-only** hay **delegated user** và thực hiện chính sách riêng.
+Conversely, a user logging into a web app **does not allow** the backend to arbitrarily use application-level privileges to bypass user-level authorization. The API must determine whether a request runs in an **app-only** or **delegated user** context and enforce the corresponding policy.
 
-## 7. Các token và claims phản ánh danh tính nào?
+## 7. Which Identities Do Tokens and Claims Reflect?
 
-Không thể kết luận chỉ từ việc token là JWT. **JWT hay opaque** nói về hình thức token; **access token, refresh token và ID token** nói về vai trò; **client authentication và user authentication** nói về đối tượng được xác thực.
+You cannot conclude identity merely from the fact that a token is a JWT. **JWT vs. opaque** describes token format; **access token, refresh token, and ID token** describe role; **client authentication and user authentication** describe who was authenticated.
 
-| Vật mang thông tin | Người/ứng dụng liên quan | Bên sử dụng đúng | Cần chú ý |
+| Credential / Artifact | Associated User / App | Rightful Consumer | Key Caution |
 | --- | --- | --- | --- |
-| **Client secret / client assertion** | Danh tính OAuth client | Authorization server | Không đem đi gọi resource API như access token |
-| **Authorization code** | Yêu cầu ủy quyền đã khởi tạo của client/user | Token endpoint | Ngắn hạn, dùng một lần, ràng buộc redirect URI/PKCE và client |
-| **Access token** | Quyền truy cập được cấp cho client; có thể là app-only hoặc delegated user | Resource server/API | Kiểm tra issuer, audience, thời hạn, scope và chính sách |
-| **ID token (OIDC)** | Sự kiện xác thực **user** và danh tính user được trình cho OIDC client | OIDC client/Relying Party | `aud` là client, không dùng làm bearer access token cho API |
-| **Refresh token** | Grant được phép tiếp tục cấp token cho client | Authorization server/token endpoint | Bảo vệ, giới hạn, rotation/revocation theo chính sách |
-| **Session cookie** | Phiên đang được ứng dụng hoặc OP duy trì | Máy chủ sở hữu session | Không đồng nhất với client credential; bảo vệ XSS/CSRF/session hijacking |
+| **Client secret / client assertion** | OAuth client identity | Authorization server | Never use to call resource APIs like an access token |
+| **Authorization code** | Initiated client/user authorization request | Token endpoint | Short-lived, single-use, bound to redirect URI/PKCE and client |
+| **Access token** | Permissions granted to client; app-only or delegated user | Resource server/API | Validate issuer, audience, lifetime, scopes, and policies |
+| **ID token (OIDC)** | **User** authentication event and user identity presented to OIDC client | OIDC client/Relying Party | `aud` is the client; never use as a bearer access token for APIs |
+| **Refresh token** | Grant permitted to keep issuing tokens to the client | Authorization server/token endpoint | Protect, restrict, rotate/revoke per policy |
+| **Session cookie** | Active session maintained by the app or OP | Session-owning server | Not equivalent to client credentials; protect against XSS/CSRF/session hijacking |
 
-### 7.1. ID token xác thực user với client
+### 7.1. ID Token Authenticates the User to the Client
 
-Ví dụ minh họa một ID token JWT do OP phát hành:
+Illustrative example of a JWT ID token issued by an OP:
 
 ~~~json
 {
@@ -269,13 +269,13 @@ Ví dụ minh họa một ID token JWT do OP phát hành:
 }
 ~~~
 
-`sub` là định danh ổn định trong phạm vi issuer cho **end user**; `aud` chỉ ra OIDC client được nhận ID token. Claims `auth_time` (thời điểm xác thực) và `amr` (phương thức xác thực) có thể có tùy yêu cầu/OP. Claim `acr` có thể biểu thị lớp ngữ cảnh/mức đảm bảo xác thực; **không tự diễn giải** `acr`/`amr` thành “đã MFA đủ chuẩn” nếu chưa có chính sách và hợp đồng ý nghĩa rõ ràng với OP.
+`sub` is a stable identifier within the issuer's scope for the **end user**; `aud` specifies the OIDC client receiving the ID token. Claims like `auth_time` (authentication time) and `amr` (authentication methods references) may appear depending on the request/OP. The `acr` claim may indicate an authentication context class/assurance level; **never self-interpret** `acr`/`amr` as "sufficient MFA" without an explicit policy and semantic agreement with the OP.
 
-OIDC client phải kiểm tra ID token theo quy tắc của luồng tương ứng: issuer, audience, chữ ký/thuật toán khi yêu cầu, hạn, nonce khi áp dụng và các ràng buộc khác. Việc nhìn thấy email hoặc `sub` trong payload JWT **không đủ để xác thực user** nếu chưa kiểm tra tính hợp lệ của token.
+The OIDC client must validate the ID token per the flow's rules: issuer, audience, signature/algorithm when required, expiration, `nonce` when applicable, and other constraints. Seeing an email or `sub` in a JWT payload **is not enough to authenticate a user** until the token's validity is verified.
 
-### 7.2. Access token cấp quyền cho API, không mặc nhiên chứng minh phiên đăng nhập
+### 7.2. Access Token Authorizes API Access, Not Implicitly a Login Session
 
-Ví dụ minh họa JWT access token dành cho Orders API:
+Illustrative example of a JWT access token intended for the Orders API:
 
 ~~~json
 {
@@ -289,46 +289,46 @@ Ví dụ minh họa JWT access token dành cho Orders API:
 }
 ~~~
 
-Đây chỉ là **một cách định nghĩa claims**, không phải mọi token đều có `client_id` hoặc cùng cấu trúc. Với một profile/token format cụ thể, có thể gặp `azp`, `client_id`, `appid` hoặc claim khác xác định client được cấp token. **API phải dựa trên profile và tài liệu của issuer**, không tự mặc định mọi `sub` đều là user hoặc `azp` luôn có ý nghĩa giống nhau.
+This is only **one way to define claims**; not every token contains `client_id` or the same structure. Depending on the token profile/format, you may see `azp`, `client_id`, `appid`, or another claim identifying the client that received the token. **The API must rely on the issuer's profile and documentation**, rather than assuming every `sub` is a user or `azp` always carries the same meaning.
 
-Đối với JWT access token, API phải xác minh chữ ký với khóa/thuật toán được tin cậy, `iss`, `aud`, `exp`, `nbf` nếu có, mục đích token, scope và quyền trên đối tượng được yêu cầu. Đối với **opaque token**, API cần tra cứu/introspection qua kênh bảo mật hoặc theo giải pháp của AS để có trạng thái và metadata tương đương. Dù là loại token nào, **user authentication trước đó không loại bỏ kiểm tra authorization hiện tại**.
+For JWT access tokens, the API must verify signature with trusted keys/algorithms, `iss`, `aud`, `exp`, `nbf` if present, token purpose, scopes, and permissions on the requested object. For **opaque tokens**, the API must look up/introspect via a secure channel or AS solution to obtain equivalent status and metadata. Regardless of token type, **prior user authentication does not eliminate current authorization checks**.
 
-Ví dụ: claim `scope: orders.read` cho phép truy cập chức năng đọc đơn hàng, nhưng **không có nghĩa user-42 được đọc mọi đơn hàng**. API vẫn phải kiểm tra đơn hàng được yêu cầu có thuộc phạm vi quyền của user, tenant hoặc service principal đó hay không.
+Example: `scope: orders.read` grants access to the order-reading capability, yet **does not mean `user-42` can read every order**. The API must still check whether the requested order falls within that user's, tenant's, or service principal's permissions.
 
-### 7.3. Một token hợp lệ không thay thế các bước xác thực còn lại
+### 7.3. One Valid Token Does Not Replace the Remaining Verification Steps
 
-- **ID token hợp lệ:** cho OIDC client thông tin về user authentication, không tự thay client authentication tại token endpoint.
-- **Client assertion hợp lệ:** chứng minh client sở hữu khóa, không chứng minh user đã đăng nhập.
-- **Access token hợp lệ:** chứng minh yêu cầu có credential được cấp để truy cập API theo policy, nhưng không có nghĩa API được bỏ kiểm tra audience/scope/quyền hoặc tự dùng token đó để đăng nhập user vào ứng dụng khác.
-- **Refresh token hợp lệ:** cho phép xin token mới khi thỏa chính sách, không phải credential gửi trực tiếp tới resource API.
+- **Valid ID token:** informs the OIDC client about user authentication; does not replace client authentication at the token endpoint.
+- **Valid client assertion:** proves the client possesses a key; does not prove a user logged in.
+- **Valid access token:** proves the request carries an issued credential to access the API per policy, but does not let the API skip audience/scope/permission checks or reuse that token to log the user into another app.
+- **Valid refresh token:** allows requesting new tokens when policy allows; not a credential sent directly to resource APIs.
 
-## 8. Lỗi thiết kế thường gặp và cách xử lý
+## 8. Common Design Mistakes and Fixes
 
-### 8.1. Đặt client secret trong SPA rồi gọi đó là “đã xác thực client”
+### 8.1. Embedding a Client Secret in an SPA and Calling It "Authenticated Client"
 
-**Sai:** secret trong bundle JavaScript có thể bị mọi người dùng tải và phân tích. Khi secret lộ, attacker có thể giả danh client ở những luồng cho phép.
+**Wrong:** a secret in a JavaScript bundle can be downloaded and inspected by any user. Once exposed, an attacker can impersonate the client in eligible flows.
 
-**Đúng:** SPA được đăng ký như **public client**, dùng Authorization Code + PKCE, redirect URI và các ràng buộc cần thiết; hoặc chuyển phần cần secret về backend/BFF được kiểm soát.
+**Right:** register the SPA as a **public client**, use Authorization Code + PKCE, redirect URI validation, and required bindings; or move secret-bearing logic to a controlled backend/BFF.
 
-### 8.2. Tin rằng login user thành công đồng nghĩa client đã được xác thực
+### 8.2. Believing Successful User Login Means the Client Is Authenticated
 
-**Sai:** người dùng đăng nhập với OP không chứng minh app có quyền dùng client identity đăng ký. Một trang giả có thể dụ user đăng nhập hoặc chiếm code nếu thiếu kiểm soát redirect/PKCE.
+**Wrong:** a user logging into the OP does not prove an app is authorized to use a registered client identity. A spoofed page can trick users into logging in or hijack codes if redirect/PKCE controls are missing.
 
-**Đúng:** AS kiểm tra riêng client registration, redirect URI, PKCE, grant và client authentication khi thích hợp; ứng dụng dùng ID token đúng cách để xác minh user.
+**Right:** the AS independently validates client registration, redirect URI, PKCE, grant, and client authentication where applicable; the application properly validates the ID token to verify the user.
 
-### 8.3. Dùng client credentials để thực hiện quyền của user
+### 8.3. Using Client Credentials to Exercise User Permissions
 
-**Sai:** token app-only không mang sự ủy quyền của một user cụ thể. Dùng token này để bỏ qua kiểm tra quyền trên hóa đơn, dữ liệu cá nhân hoặc tenant có thể tạo lỗ hổng leo thang quyền.
+**Wrong:** an app-only token carries no delegation from a specific user. Using it to bypass permission checks on invoices, personal data, or tenants can create privilege escalation vulnerabilities.
 
-**Đúng:** tách endpoint/quyền dành cho dịch vụ khỏi endpoint yêu cầu delegated user. Kiểm tra principal type, scope/role, tenant và quyền trên từng tài nguyên; dùng quy trình delegation/on-behalf-of nếu có nhu cầu thay mặt user.
+**Right:** separate service-only endpoints/permissions from endpoints requiring a delegated user. Check principal type, scope/role, tenant, and per-resource permissions; use delegation/on-behalf-of flows when acting on behalf of a user is needed.
 
-### 8.4. Dùng ID token để gọi API vì “nó có chữ ký và sub”
+### 8.4. Using an ID Token to Call an API Because "It Has a Signature and `sub`"
 
-**Sai:** `aud` của ID token thường là OIDC client; API cần access token dành **đúng audience của API**. Chấp nhận nhầm token dẫn tới **token substitution/confused deputy**.
+**Wrong:** an ID token's `aud` is normally the OIDC client; an API requires an access token targeting **the API's own audience**. Accepting the wrong token leads to **token substitution / confused deputy**.
 
-**Đúng:** API từ chối ID token và access token của resource khác, dù chữ ký hợp lệ. OIDC client kiểm tra ID token; resource server kiểm tra access token theo chuẩn/profile được thống nhất.
+**Right:** APIs reject ID tokens and access tokens for other resources, even with valid signatures. OIDC clients validate ID tokens; resource servers validate access tokens per the agreed standard/profile.
 
-### 8.5. Tin client_id hoặc user_id được gửi trong body
+### 8.5. Trusting `client_id` or `user_id` Sent in the Request Body
 
 ~~~http
 POST /orders/123/refund HTTP/1.1
@@ -339,69 +339,69 @@ Content-Type: application/json
 {"userId": "admin", "client_id": "trusted-app"}
 ~~~
 
-**Sai:** giá trị tự khai trong body/header/query không chứng minh danh tính hay quyền. **Đúng:** principal và quyền phải được rút ra từ credential đã được **xác minh**, đối chiếu với tài nguyên và chính sách; bỏ qua hoặc kiểm tra chặt các tham số có thể bị giả mạo.
+**Wrong:** self-asserted values in the body/header/query do not prove identity or permissions. **Right:** principal and permissions must be derived from **verified** credentials and checked against the resource and policy; ignore or strictly validate spoofable parameters.
 
-### 8.6. Bỏ qua vòng đời credential và thu hồi
+### 8.6. Ignoring Credential Lifecycle and Revocation
 
-Rò rỉ **client secret/khóa riêng** có thể cho attacker giả danh ứng dụng để xin token mới theo grant được cấp. Rò rỉ **user session/access token** có thể dẫn đến giả danh user hoặc replay token còn hiệu lực. Rò rỉ **refresh token** có thể kéo dài khả năng truy cập nếu không có cơ chế phát hiện/thu hồi.
+Exposing a **client secret/private key** can let an attacker impersonate the application to request new tokens under granted flows. Exposing a **user session/access token** can lead to user impersonation or replay of an unexpired token. Exposing a **refresh token** can extend access duration if detection/revocation mechanisms are absent.
 
-Biện pháp cần tương ứng với thứ bị lộ:
+Mitigations must match what was exposed:
 
-| Sự cố | Hành động liên quan |
+| Incident | Relevant Response |
 | --- | --- |
-| Lộ client secret/private key | Vô hiệu hóa/rotate client credential, kiểm tra token/grant liên quan, rà soát quyền client |
-| Chiếm quyền user/session | Thu hồi session/refresh token theo chính sách, yêu cầu xác thực lại, điều tra đăng nhập bất thường |
-| Lộ access token Bearer | Thu hồi nếu có thể; giảm thời hạn, scope và audience; xem xét sender-constrained token |
-| Replay client assertion | Giới hạn `exp`, kiểm tra `aud`, dùng `jti` chống tái sử dụng và khóa tin cậy |
-| Rò rỉ token trong log | Loại bỏ log credential, bảo vệ dữ liệu đã ghi, xoay credential/token khi cần |
+| Client secret/private key leaked | Revoke/rotate client credential, audit related tokens/grants, review client permissions |
+| User/session hijacked | Revoke session/refresh tokens per policy, require re-authentication, investigate anomalous logins |
+| Bearer access token leaked | Revoke if possible; shorten lifetime, scope, and audience; consider sender-constrained tokens |
+| Client assertion replayed | Restrict `exp`, verify `aud`, enforce single-use `jti` and trusted keys |
+| Token leaked in logs | Eliminate credential logging, secure stored log data, rotate credentials/tokens as needed |
 
-**Logout user không tự động rotate client secret**; **rotate client secret không tự logout mọi user**; **thu hồi refresh token không nhất thiết vô hiệu ngay access token đã phát hành**. Vòng đời từng credential phải được thiết kế tường minh.
+**User logout does not automatically rotate a client secret**; **rotating a client secret does not automatically log out every user**; **revoking a refresh token does not necessarily invalidate already-issued access tokens immediately**. Each credential's lifecycle must be designed explicitly.
 
-## 9. Lựa chọn mô hình theo tình huống
+## 9. Choosing a Model by Scenario
 
-| Bối cảnh | Có user authentication? | Client authentication? | Cách điển hình |
+| Context | User Authentication? | Client Authentication? | Typical Pattern |
 | --- | --- | --- | --- |
-| Website backend cho người dùng đăng nhập | Có, tại OP/IdP | Có, nếu backend là confidential client | OIDC Authorization Code + PKCE; client auth tại token endpoint; BFF/session cookie nếu phù hợp |
-| SPA thuần frontend đăng nhập | Có | Không có secret-based client authentication | OIDC Authorization Code + PKCE, public client, xử lý token và redirect URI an toàn |
-| Mobile app đăng nhập | Có | Thường không dựa trên client secret | OIDC Authorization Code + PKCE qua browser hệ thống, token storage theo nền tảng |
-| Job/service gọi API nội bộ theo lịch | Không cần user | Có | OAuth Client Credentials, scope/audience cho dịch vụ |
-| API nhận access token từ nhiều client | Không xác thực user trực tiếp ở mọi request | Không nhất thiết xác thực lại client trực tiếp ở mỗi request | Xác minh token từ AS, phân biệt app-only/delegated user và thực thi policy |
-| User vào ứng dụng có session cookie | Đã xảy ra khi tạo phiên | Không suy ra có client authentication OAuth | Web server tra session và kiểm tra quyền; bảo vệ cookie/CSRF |
+| Backend website with user login | Yes, at OP/IdP | Yes, if backend is a confidential client | OIDC Authorization Code + PKCE; client auth at token endpoint; BFF/session cookie if appropriate |
+| Pure frontend SPA login | Yes | No secret-based client authentication | OIDC Authorization Code + PKCE, public client, safe token and redirect URI handling |
+| Mobile app login | Yes | Usually not client-secret based | OIDC Authorization Code + PKCE via system browser, platform-secure token storage |
+| Scheduled job/service calling internal API | No user needed | Yes | OAuth Client Credentials, service scopes/audience |
+| API receiving access tokens from many clients | Does not directly authenticate user on every request | Does not necessarily re-authenticate client directly on every request | Validate AS-issued token, distinguish app-only/delegated user, and enforce policy |
+| User accessing app via session cookie | Occurred when session was created | Does not imply OAuth client authentication | Web server looks up session and checks permissions; protect cookies/CSRF |
 
-Các kết luận trong bảng là **mô hình thường gặp**, không phải luật tuyệt đối: nhà cung cấp định danh, yêu cầu bảo mật và cấu trúc triển khai có thể khác. Điều quan trọng là mô tả rõ ai xác thực ai, qua chứng cứ gì và với quyền hạn nào.
+The outcomes in this table are **common patterns**, not absolute laws: identity providers, security requirements, and deployment topologies may vary. What matters is explicitly stating who authenticates whom, using what evidence, and with what permissions.
 
-## 10. Tình huống tự kiểm tra
+## 10. Self-Check Scenarios
 
-**Tình huống A.** Một ứng dụng mobile chứa `client_id=shop-mobile` và `client_secret=top-secret` hardcode. Nhà phát triển khẳng định chỉ người dùng ứng dụng chính hãng mới có thể gọi token endpoint vì đã có client secret.
+**Scenario A.** A mobile app hardcodes `client_id=shop-mobile` and `client_secret=top-secret`. The developer claims only users of the genuine app can call the token endpoint because of the client secret.
 
-**Phân tích:** Sai. Bí mật phân phối cùng ứng dụng có thể bị trích xuất. Cần đăng ký public client, dùng Authorization Code + PKCE và cơ chế bảo vệ phù hợp; các kỹ thuật attestation nếu áp dụng chỉ cung cấp tín hiệu bổ sung theo thiết kế.
+**Analysis:** False. Secrets distributed with an application can be extracted. Register it as a public client, use Authorization Code + PKCE, and apply appropriate safeguards; attestation techniques, if used, provide only supplementary signals per design.
 
-**Tình huống B.** `inventory-service` dùng `private_key_jwt` để nhận access token theo client credentials. API thấy `sub=inventory-service` và trả về thông tin đơn hàng của `user-42` mà không kiểm tra quyền ứng dụng.
+**Scenario B.** `inventory-service` uses `private_key_jwt` to obtain an access token via client credentials. The API sees `sub=inventory-service` and returns `user-42`'s order details without checking application permissions.
 
-**Phân tích:** Đây là client authentication/app-only authorization, không có user authentication cho user-42. API phải kiểm tra scope, audience và quyền dịch vụ trên tài nguyên; không mặc định ứng dụng có thể hành động như user.
+**Analysis:** This is client authentication/app-only authorization, with no user authentication for `user-42`. The API must validate scopes, audience, and service permissions on the resource; never assume an application may act on behalf of a user.
 
-**Tình huống C.** OIDC client nhận ID token có `sub=user-42`, `aud=orders-web`. Một API khác `payments-api` chấp nhận ID token đó vì chữ ký đúng và user chưa hết hạn.
+**Scenario C.** An OIDC client receives an ID token with `sub=user-42`, `aud=orders-web`. Another API, `payments-api`, accepts that ID token because the signature is valid and the user has not expired.
 
-**Phân tích:** Sai audience và sai loại token cho mục tiêu API. `payments-api` phải yêu cầu access token dành cho chính nó và kiểm tra quyền, không sử dụng ID token của OIDC client để phân quyền API.
+**Analysis:** Wrong audience and wrong token type for an API target. `payments-api` must require an access token intended for itself and verify permissions, rather than using an OIDC client's ID token for API authorization.
 
-**Tình huống D.** Backend xác thực client bằng mTLS khi đổi authorization code, nhưng người dùng đã bị attacker chiếm session đăng nhập ở OP.
+**Scenario D.** A backend authenticates as a client via mTLS when exchanging an authorization code, yet an attacker hijacked the user's login session at the OP.
 
-**Phân tích:** mTLS chứng minh client sở hữu khóa/chứng chỉ, **không bảo đảm user authentication trước đó không bị chiếm đoạt**. Cần bảo vệ session user, đánh giá mức đảm bảo đăng nhập/MFA, nonce/state/PKCE theo luồng và theo dõi sự kiện bất thường.
+**Analysis:** mTLS proves the client holds a key/certificate; it **does not guarantee the prior user authentication was not hijacked**. Protect user sessions, evaluate login assurance/MFA, enforce `nonce`/`state`/PKCE per flow, and monitor anomalous events.
 
-**Tình huống E.** SPA sử dụng PKCE và cho rằng có thể bỏ bước validation ID token vì “AS đã kiểm tra code_verifier”.
+**Scenario E.** An SPA uses PKCE and assumes it can skip ID token validation because "the AS already checked `code_verifier`."
 
-**Phân tích:** PKCE bảo vệ việc đổi code; nó không thay thế validation ID token hoặc kiểm tra issuer, audience, hạn và nonce khi áp dụng. Các bước giải quyết những nguy cơ khác nhau.
+**Analysis:** PKCE protects the code exchange; it does not replace ID token validation or checking issuer, audience, expiration, and `nonce` when applicable. Each step addresses different threats.
 
-## 11. Checklist khi thiết kế OAuth 2.0/OIDC
+## 11. OAuth 2.0/OIDC Design Checklist
 
-1. **Gọi tên đúng principal:** request này đại diện user, app/service, hay cả hai ở những bước khác nhau?
-2. **Đăng ký đúng loại client:** confidential hay public; secret/khóa có thực sự được bảo vệ ở backend không?
-3. **Chọn luồng phù hợp:** user login thì OIDC Authorization Code + PKCE; job app-only có thể dùng Client Credentials theo chính sách.
-4. **Chọn phương thức client auth:** secret, `private_key_jwt`, mTLS hoặc không có đối với public client; kiểm tra cấu hình token endpoint.
-5. **Bảo vệ xác thực user:** chọn MFA/passkey khi phù hợp, quản lý session, đánh giá `auth_time`, `acr`/`amr` khi chính sách yêu cầu.
-6. **Phân biệt credential:** ID token cho OIDC client, access token cho API, refresh token cho AS; không tái sử dụng sai mục đích.
-7. **Kiểm tra access token tại API:** issuer tin cậy, chữ ký/introspection, audience, thời hạn, scope, principal type, tenant và quyền trên tài nguyên.
-8. **Ngăn lộ và replay:** HTTPS, không nhúng secret vào public client, không log token, thời hạn ngắn, rotation/revocation và sender constraint khi cần.
-9. **Thử các case âm:** client giả với `client_id` thật; PKCE sai; user chưa đăng nhập; token app-only giả user; ID token đưa vào API; sai `aud`/`scope`; replay assertion.
+1. **Name the exact principal:** does this request represent a user, an app/service, or both at different stages?
+2. **Register the right client type:** confidential or public; are secrets/keys genuinely protected on a backend?
+3. **Choose the right flow:** OIDC Authorization Code + PKCE for user login; app-only jobs may use Client Credentials per policy.
+4. **Choose client authentication method:** secret, `private_key_jwt`, mTLS, or none for public clients; check token endpoint configuration.
+5. **Protect user authentication:** select MFA/passkeys where appropriate, manage sessions, and evaluate `auth_time` and `acr`/`amr` when policy requires.
+6. **Keep credentials distinct:** ID tokens for OIDC clients, access tokens for APIs, refresh tokens for the AS; never reuse across purposes.
+7. **Validate access tokens at the API:** trusted issuer, signature/introspection, audience, lifetime, scopes, principal type, tenant, and resource permissions.
+8. **Prevent leakage and replay:** HTTPS, no secrets embedded in public clients, no token logging, short lifetimes, rotation/revocation, and sender constraints when needed.
+9. **Test negative cases:** fake client with real `client_id`; invalid PKCE; unauthenticated user; app-only token impersonating user; ID token sent to API; wrong `aud`/`scope`; replayed assertion.
 
-**Kết luận:** **Client authentication** xác thực ứng dụng với authorization server; **user authentication** xác thực con người với hệ thống định danh; **authorization** kiểm soát quyền đối với tài nguyên. OAuth 2.0/OIDC có thể kết hợp cả ba, nhưng mỗi bước đòi hỏi chứng cứ và quy tắc kiểm tra riêng. Nhận diện đúng **chủ thể, bên xác minh, loại token và ranh giới tin cậy** giúp tránh nhầm lẫn giữa quyền ứng dụng, phiên đăng nhập của user và quyền truy cập API.
+**Conclusion:** **Client authentication** authenticates an application to the authorization server; **user authentication** authenticates a human to the identity system; **authorization** governs permissions on resources. OAuth 2.0/OIDC may combine all three, yet each step requires its own evidence and verification rules. Accurately identifying the **principal, verifier, token type, and trust boundary** prevents confusing application privileges, user login sessions, and API access permissions.

@@ -1,473 +1,473 @@
-# state, nonce và liên kết với phiên ứng dụng
+# state, nonce, and Binding to the Application Session
 
-Một phản hồi đăng nhập hợp lệ cần thuộc về đúng giao dịch mà ứng dụng đã khởi tạo cho đúng trình duyệt. Chỉ có authorization code, hoặc chỉ có một ID token được Keycloak ký, chưa đủ để ứng dụng biết rằng phản hồi đó là kết quả đang được chờ trong phiên hiện tại.
+A valid login response must belong to the exact transaction the application initiated for the right browser. Having only an authorization code, or only a Keycloak-signed ID token, is not enough for the application to know that the response is the result currently awaited in the active session.
 
-`state` và `nonce` giúp tạo các liên kết khác nhau trong OIDC. Chúng cần được quản lý cùng phiên ứng dụng, PKCE và trạng thái giao dịch, thay vì chỉ được thêm vào URL cho đủ tham số.
+`state` and `nonce` help establish distinct bindings in OIDC. They must be managed alongside the application session, PKCE, and transaction state, rather than merely appended to a URL to fill parameters.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt giao dịch đăng nhập, phiên ứng dụng và phiên SSO tại Keycloak.
-- Giải thích vai trò của `state`, `nonce` và PKCE trong Authorization Code Flow.
-- Thiết kế dữ liệu giao dịch gắn với trình duyệt, có thời hạn và chỉ được xử lý một lần.
-- Xác định các bước kiểm tra callback trước khi tạo phiên đã xác thực.
-- Xử lý nhiều tab, cookie bị chặn, timeout và triển khai nhiều instance.
-- Nhận diện lỗi dùng state có chữ ký nhưng không ràng buộc phiên, nonce dùng lại hoặc callback không kiểm tra đầy đủ.
+- Distinguish between a login transaction, an application session, and an SSO session at Keycloak.
+- Explain the roles of `state`, `nonce`, and PKCE in the Authorization Code Flow.
+- Design transaction data bound to the browser, time-limited, and processed only once.
+- Identify callback checks required before creating an authenticated session.
+- Handle multiple tabs, blocked cookies, timeouts, and multi-instance deployments.
+- Spot bugs involving signed state without session binding, reused nonces, or incomplete callback validation.
 
-Bài học tập trung vào client OIDC tích hợp Keycloak, không phụ thuộc ngôn ngữ hay framework. Nên dùng thư viện OIDC tin cậy để thực hiện giao thức và các kiểm tra; ví dụ trong bài mô tả nguyên tắc, không phải một thư viện xác thực tự viết hoàn chỉnh.
+This lesson focuses on OIDC clients integrating with Keycloak, independent of language or framework. You should use a trusted OIDC library to perform the protocol and checks; examples in this lesson illustrate principles, not a complete hand-written authentication library.
 
-## 2. Ba loại trạng thái cần tách biệt
-
-```text
-Phiên SSO Keycloak
-  -> cho biết ngữ cảnh xác thực tại nhà cung cấp danh tính
-
-Giao dịch đăng nhập của ứng dụng
-  -> một lần ứng dụng yêu cầu xác thực và chờ phản hồi
-
-Phiên ứng dụng đã xác thực
-  -> trạng thái ứng dụng duy trì sau khi xác minh thành công
-```
-
-Một người đã có phiên SSO tại Keycloak vẫn có thể chưa có phiên trong ứng dụng. Ứng dụng sẽ khởi tạo một giao dịch OIDC mới; Keycloak có thể xử lý mà không yêu cầu nhập lại credential theo chính sách.
-
-Mỗi giao dịch mới vẫn cần dữ liệu liên kết riêng. Không dùng lại state hoặc nonce cũ chỉ vì người dùng đang có SSO.
-
-Trong một phiên ứng dụng, người dùng cũng có thể mở nhiều giao dịch: đăng nhập ở hai tab, xác thực lại cho thao tác nhạy cảm hoặc chuyển sang một nhà cung cấp được cho phép. Hệ thống phải biết phản hồi thuộc giao dịch nào.
-
-## 3. State trả lời câu hỏi gì?
-
-`state` được client đưa vào yêu cầu authorization và được trả lại trong phản hồi theo giao thức. Client dùng nó để liên kết phản hồi với giao dịch đã khởi tạo.
-
-Một thiết kế phù hợp cần xác nhận:
+## 2. Three Types of State to Keep Separate
 
 ```text
-State được trả về
-  -> khớp một giao dịch còn hiệu lực
-  -> giao dịch do ứng dụng đã tạo
-  -> giao dịch gắn với trình duyệt/phiên đang nhận callback
-  -> chưa bị xử lý trước đó
+Keycloak SSO session
+  -> indicates authentication context at the identity provider
+
+Application login transaction
+  -> one instance where the app requests authentication and awaits a response
+
+Authenticated application session
+  -> application state maintained after successful verification
 ```
 
-State không nên chỉ là một chuỗi cố định, thời gian hiện tại hoặc mã người dùng dễ đoán.
+Someone who already has an SSO session at Keycloak may still not have a session in the application. The application initiates a new OIDC transaction; Keycloak may handle it without prompting for credentials again per policy.
 
-### Bảo vệ khỏi ghép nhầm phiên đăng nhập
+Each new transaction still needs its own binding data. Do not reuse an old state or nonce just because the user already has SSO.
 
-Một tình huống cần tránh là kẻ khác tạo giao dịch đăng nhập bằng tài khoản của họ rồi khiến nạn nhân xử lý kết quả đó trong trình duyệt của nạn nhân. Nếu ứng dụng chấp nhận phản hồi không thuộc giao dịch của trình duyệt hiện tại, nạn nhân có thể bị gắn vào nhầm tài khoản.
+Within one application session, a user might also open multiple transactions: logging in across two tabs, re-authenticating for a sensitive action, or switching to a permitted provider. The system must know which transaction a response belongs to.
 
-Hậu quả có thể là nạn nhân nhập dữ liệu nhạy cảm vào tài khoản mà kẻ tấn công kiểm soát. Đây là một lý do liên kết giao dịch và phiên quan trọng dù trang callback sử dụng HTTPS.
+## 3. What Question Does State Answer?
 
-State cần được kiểm tra cùng ràng buộc trình duyệt, không chỉ xem có tồn tại trong một kho dùng chung hay không.
+`state` is included by the client in the authorization request and returned in the response per the protocol. The client uses it to correlate the response with the initiated transaction.
 
-## 4. Nonce trả lời câu hỏi gì?
-
-`nonce` được client gửi trong yêu cầu OIDC để ràng buộc kết quả ID token với giao dịch xác thực mong đợi. Khi nonce đã được gửi và được áp dụng theo luồng, client phải kiểm tra giá trị tương ứng trong ID token theo quy tắc giao thức.
-
-Mô hình:
+A proper design must confirm:
 
 ```text
-Giao dịch tạo nonce N
-  -> yêu cầu authorization gửi N
-  -> ID token chứa nonce theo giao thức
-  -> client xác minh ID token rồi so sánh với N đã lưu
+Returned state
+  -> matches an active valid transaction
+  -> transaction was created by the application
+  -> transaction is bound to the browser/session receiving the callback
+  -> has not been processed previously
 ```
 
-Không lấy nonce từ ID token vừa nhận rồi lưu nó làm giá trị mong đợi. Giá trị mong đợi phải bắt nguồn từ giao dịch đã được client khởi tạo.
+State should never be just a fixed string, current time, or predictable user ID.
 
-### Nonce không phải thuộc tính người dùng
+### Protecting against login session mix-up
 
-Nonce không cần được lưu như một thuộc tính hồ sơ lâu dài trong Keycloak. Không tạo protocol mapper phát một nonce cố định cho mọi token và không tái sử dụng nó qua nhiều lần đăng nhập.
+A scenario to avoid is another party initiating a login transaction with their own account and then causing the victim to process that result in the victim's browser. If the application accepts a response that does not belong to the current browser's transaction, the victim could be bound to the wrong account.
 
-Trong Authorization Code Flow, yêu cầu nonce và kiểm tra nó phụ thuộc hồ sơ giao thức cùng thư viện được dùng; một thiết kế có nonce phải xử lý đầy đủ chứ không chỉ thêm tham số. Bài học sử dụng nonce như một phần bảo vệ của giao dịch minh họa.
+The consequence can be that the victim enters sensitive data into an account controlled by the attacker. This is one reason transaction-to-session binding matters even when the callback page uses HTTPS.
 
-Nonce chủ yếu được kiểm tra trong ID token theo OIDC. Không suy rằng access token của API phải có cùng nonce để API mới được xác minh.
+State must be checked together with browser binding, not merely by checking whether it exists in a shared store.
 
-## 5. State, nonce và PKCE khác nhau thế nào?
+## 4. What Question Does Nonce Answer?
 
-| Thành phần | Liên kết chính | Giá trị mong đợi được giữ ở đâu? |
+`nonce` is sent by the client in an OIDC request to bind the ID token result to the expected authentication transaction. When a nonce was sent and applies to the flow, the client must check the corresponding value in the ID token per protocol rules.
+
+Model:
+
+```text
+Transaction generates nonce N
+  -> authorization request sends N
+  -> ID token contains nonce per protocol
+  -> client verifies ID token then compares with stored N
+```
+
+Do not take the nonce from the newly received ID token and store it as the expected value. The expected value must originate from the transaction initiated by the client.
+
+### Nonce is not a user attribute
+
+Nonce does not need to be stored as a long-lived profile attribute in Keycloak. Do not create a protocol mapper that emits a fixed nonce for every token, and do not reuse it across multiple logins.
+
+In the Authorization Code Flow, requiring and checking a nonce depends on the protocol profile and library in use; a design using a nonce must handle it completely rather than merely appending a parameter. This lesson uses nonce as part of illustrating transaction protection.
+
+Nonce is primarily checked in the ID token under OIDC. Do not infer that an API access token must carry the same nonce for the API to verify it.
+
+## 5. How Do State, Nonce, and PKCE Differ?
+
+| Component | Primary binding | Where is the expected value kept? |
 |---|---|---|
-| `state` | Phản hồi authorization với giao dịch và trình duyệt khởi tạo | Trạng thái giao dịch do client quản lý |
-| `nonce` | ID token với giao dịch xác thực mong đợi | Trạng thái giao dịch do client quản lý |
-| PKCE | Việc đổi authorization code với bên giữ verifier phù hợp | Thành phần thực hiện đổi code theo kiến trúc |
-| Redirect URI | Nơi được phép nhận kết quả | Đăng ký client và cấu hình giao dịch |
-| Xác thực confidential client | Danh tính client tại bước giao thức yêu cầu | Backend và hệ thống quản lý credential |
+| `state` | Authorization response to the transaction and initiating browser | Client-managed transaction state |
+| `nonce` | ID token to the expected authentication transaction | Client-managed transaction state |
+| PKCE | Authorization code exchange to the party holding the matching verifier | Component performing code exchange per architecture |
+| Redirect URI | Where results are permitted to be received | Client registration and transaction config |
+| Confidential client authentication | Client identity at the protocol step requiring it | Backend and credential management system |
 
-Các cơ chế có thể cùng góp phần chống một số kiểu tấn công, nhưng không nên bỏ kiểm tra liên kết giao dịch một cách tùy tiện chỉ vì đã bật PKCE hoặc có client secret.
+These mechanisms can work together against various attack classes, but you should never arbitrarily drop transaction binding checks just because PKCE is enabled or a client secret exists.
 
-PKCE không xác nhận rằng callback thuộc đúng phiên trình duyệt nếu ứng dụng tự làm sai toàn bộ quản lý giao dịch. Client secret cũng không thay thế state. Nonce không phải cookie phiên và không tự xử lý return URL.
+PKCE does not confirm that a callback belongs to the right browser session if the application botches transaction management entirely. Nor does a client secret replace state. Nonce is not a session cookie and does not handle return URLs on its own.
 
-Trong một thiết kế code flow có các giá trị này, dùng các giá trị ngẫu nhiên độc lập cho từng mục đích thay vì dùng chung một chuỗi để giảm số trường.
+In a code flow design using these values, use independent random values for each purpose rather than sharing one string to reduce field count.
 
-## 6. Dữ liệu của một giao dịch đăng nhập
+## 6. Data of a Login Transaction
 
-Một bản ghi khái niệm phía ứng dụng có thể như sau:
+A conceptual client-side record may look like:
 
 ```json
 {
-  "transactionId": "<id-noi-bo>",
-  "stateReference": "<gia-tri-hoac-tham-chieu-an-toan>",
-  "browserBinding": "<rang-buoc-phien-tien-xac-thuc>",
+  "transactionId": "<internal-id>",
+  "stateReference": "<secure-value-or-reference>",
+  "browserBinding": "<pre-auth-session-binding>",
   "expectedIssuer": "https://sso.example.internal/realms/company",
   "clientId": "employee-portal",
   "redirectUri": "https://portal.example.internal/oidc/callback",
-  "expectedNonce": "<nonce-ngau-nhien>",
-  "pkceVerifierReference": "<tham-chieu-verifier-duoc-bao-ve>",
+  "expectedNonce": "<random-nonce>",
+  "pkceVerifierReference": "<protected-verifier-reference>",
   "returnPath": "/orders/123",
-  "createdAt": "<thoi-diem-tao>",
-  "expiresAt": "<han-giao-dich>",
+  "createdAt": "<created-timestamp>",
+  "expiresAt": "<transaction-expiry>",
   "status": "PENDING"
 }
 ```
 
-Đây không phải representation của Keycloak. Nó minh họa trách nhiệm của client khi quản lý giao dịch.
+This is not a Keycloak representation. It illustrates the client's responsibility in managing transactions.
 
-Một thư viện có thể lưu một phần dữ liệu trong kho phía máy chủ, cookie được bảo vệ hoặc cơ chế lưu trữ trình duyệt phù hợp. Không cần sao chép đúng tên trường trên; cần giữ đủ các ràng buộc tương đương.
+A library may store part of this data in a server-side store, a protected cookie, or an appropriate browser storage mechanism. You do not need to copy these exact field names; you need to preserve equivalent constraints.
 
-### Tạo giá trị ngẫu nhiên
+### Generating random values
 
-Dùng bộ sinh số ngẫu nhiên mật mã của nền tảng hoặc thư viện. Ví dụ, một thiết kế có thể dùng 32 byte ngẫu nhiên rồi biểu diễn base64url cho một giá trị giao dịch, nhưng độ dài và cách mã hóa phải phù hợp thư viện và giao thức đang dùng.
+Use the platform or library's cryptographic random number generator. For instance, a design might use 32 random bytes represented in base64url for a transaction value, though length and encoding must match the library and protocol in use.
 
-Không dùng bộ đếm, username, mã nhân viên hoặc một phép băm của dữ liệu dễ đoán như nguồn ngẫu nhiên.
+Do not use counters, usernames, employee IDs, or hashes of predictable data as sources of randomness.
 
-## 7. Gắn giao dịch với trình duyệt khởi tạo
+## 7. Binding the Transaction to the Initiating Browser
 
-Chỉ lưu giao dịch theo state chưa đủ nếu bất kỳ trình duyệt nào có URL callback đều có thể sử dụng bản ghi đó.
+Storing a transaction keyed solely by state is insufficient if any browser holding the callback URL can consume that record.
 
-Một mô hình backend có thể dùng:
+A backend model may use:
 
 ```text
-Cookie phiên tiền xác thực của trình duyệt
-    -> ràng buộc bản ghi giao dịch
+Browser pre-authentication session cookie
+    -> binds the transaction record
 
-State trong phản hồi
-    -> tìm bản ghi giao dịch
+State in the response
+    -> looks up the transaction record
 
-Callback phải thỏa cả hai
+Callback must satisfy both
 ```
 
-Cookie không nên là một session ID do người gọi tùy ý lựa chọn rồi được ứng dụng chấp nhận nguyên vẹn. Cơ chế tạo và quản lý session cần chống việc cố định phiên.
+The cookie must not be a caller-chosen session ID accepted verbatim by the application. Session creation and management mechanisms must prevent session fixation.
 
-### State có chữ ký chưa tự ràng buộc phiên
+### A signed state does not automatically bind a session
 
-Một state đã ký có thể giúp phát hiện nội dung bị sửa. Nhưng nếu một state hợp lệ được tạo ở trình duyệt A rồi vẫn được chấp nhận ở trình duyệt B, chữ ký không giải quyết việc ghép nhầm phiên.
+A signed state can help detect content tampering. However, if a valid state created in browser A is still accepted in browser B, the signature does not solve session mix-up.
 
-Cũng không tự có tính dùng một lần chỉ vì state có chữ ký hoặc mã hóa. Cần cơ chế chống xử lý lại, thời hạn và ràng buộc với trình duyệt theo thiết kế.
+Nor is single-use guaranteed just because state is signed or encrypted. Replay prevention, expiration, and browser binding are still required by design.
 
-Không nên tự xây một định dạng state phức tạp để thay thế chức năng của thư viện mà chưa có đầy đủ các điều kiện này.
+Do not build a complex custom state format to replace library functionality without satisfying all of these conditions.
 
-## 8. Chuỗi xử lý Authorization Code Flow
+## 8. Authorization Code Flow Processing Sequence
 
 ```text
-Ứng dụng tạo giao dịch:
+Application creates transaction:
   state S, nonce N, PKCE verifier V
         |
         v
 Authorization request:
-  state=S, nonce=N, code_challenge=tinh-tu-V
+  state=S, nonce=N, code_challenge=derived-from-V
         |
         v
-Keycloak xác thực và trả phản hồi
+Keycloak authenticates and returns response
         |
         v
 Callback:
-  kiểm tra S + phiên trình duyệt + thời hạn + trạng thái giao dịch
+  check S + browser session + expiration + transaction status
         |
         v
-Đổi code:
-  dùng đúng V, client và redirect URI đã lưu
+Exchange code:
+  use exact stored V, client, and redirect URI
         |
         v
-Xác minh kết quả:
-  issuer, chữ ký, audience, thời gian, nonce N và quy tắc OIDC
+Verify result:
+  issuer, signature, audience, timestamps, nonce N, and OIDC rules
         |
         v
-Hoàn tất giao dịch và tạo phiên ứng dụng đã xác thực
+Complete transaction and create authenticated application session
 ```
 
-Ứng dụng không nên lấy `redirect_uri`, token endpoint hoặc issuer tùy ý từ callback rồi tin chúng. Những thông tin mong đợi phải được xác định từ cấu hình và giao dịch đã lưu.
+The application must not read an arbitrary `redirect_uri`, token endpoint, or issuer from the callback and trust it. Expected values must come from configuration and the stored transaction.
 
-Với nhiều issuer được hỗ trợ, giao dịch phải ghi nguồn nào đang được chờ. Những cơ chế nhận diện issuer trong phản hồi khi được hỗ trợ cần được kiểm tra theo thư viện và hồ sơ giao thức, tránh ghép kết quả từ nhà cung cấp này vào giao dịch của nhà cung cấp khác.
+When multiple issuers are supported, the transaction must record which source is awaited. Mechanisms for identifying the issuer in the response, when supported, must be verified per library and protocol profile to avoid mixing a result from one provider into another provider's transaction.
 
-## 9. Kiểm tra callback trước khi tạo phiên đăng nhập
+## 9. Callback Checks Before Creating a Login Session
 
-Một quy trình khái quát:
+A general procedure:
 
-1. Đọc phản hồi theo response mode đã được thiết kế.
-2. Kiểm tra state có mặt và có định dạng hợp đồng chấp nhận.
-3. Tìm giao dịch còn hiệu lực do ứng dụng đã tạo.
-4. Kiểm tra liên kết với phiên hoặc trình duyệt hiện tại.
-5. Kiểm tra giao dịch chưa hoàn tất hoặc bị một xử lý khác chiếm.
-6. Xác nhận các ràng buộc nguồn và ngữ cảnh cần thiết.
-7. Nếu là phản hồi lỗi, xử lý trong đúng giao dịch, không tạo phiên đã xác thực.
-8. Nếu là code, thực hiện trao đổi theo cấu hình đã lưu.
-9. Xác minh kết quả token theo thư viện, gồm nonce đã gửi khi áp dụng.
-10. Chỉ sau thành công mới tạo phiên ứng dụng và điều hướng tới đích nội bộ đã kiểm tra.
+1. Read the response according to the designed response mode.
+2. Check that state is present and matches an acceptable contract format.
+3. Look up an active transaction created by the application.
+4. Check binding to the current session or browser.
+5. Check that the transaction is not already completed or claimed by another handler.
+6. Confirm required source and context constraints.
+7. If it is an error response, handle it within that transaction without creating an authenticated session.
+8. If it is a code, execute the exchange using stored configuration.
+9. Verify the token result per the library, including the sent nonce where applicable.
+10. Only after success, establish the application session and redirect to a validated internal target.
 
-Không dùng ID token chưa xác minh để chọn người dùng, cấp quyền hoặc tạo session trước rồi mới kiểm tra chữ ký ở bước sau.
+Do not use an unverified ID token to pick a user, grant permissions, or create a session first and check the signature later.
 
-### Không bỏ state khi xử lý lỗi
+### Do not skip state when handling errors
 
-Một phản hồi có `error` vẫn cần được liên kết đúng giao dịch nếu giao thức và luồng có state. Nếu không, người khác có thể đưa một lỗi không thuộc giao dịch hiện tại để làm rối trạng thái phiên hoặc trải nghiệm.
+An `error` response still needs to be correlated to the right transaction if the protocol and flow include state. Otherwise, someone else can inject an error unrelated to the current transaction to disrupt session state or UX.
 
-Với phản hồi không hợp lệ, hiển thị lỗi chung và cho phép bắt đầu giao dịch mới theo thiết kế. Không cố khôi phục bằng cách chấp nhận callback thiếu các ràng buộc.
+For invalid responses, show a generic error and allow starting a new transaction per design. Do not try to recover by accepting callbacks missing required bindings.
 
-## 10. Nonce được kiểm tra cùng toàn bộ ID token
+## 10. Nonce Is Checked Together with the Entire ID Token
 
-Kiểm tra nonce là một phần, không phải toàn bộ xác minh ID token.
+Checking nonce is one part—not the entirety—of ID token verification.
 
-Những điều kiện cần được thư viện xử lý theo hồ sơ OIDC gồm:
+Conditions the library should handle under the OIDC profile include:
 
-- Nguồn phát hành đúng issuer được tin cậy.
-- Chữ ký và thuật toán được chấp nhận.
-- Audience của ID token phù hợp với client.
-- Những điều kiện liên quan đến authorized party khi áp dụng.
-- Thời gian và các điều kiện hợp lệ khác.
-- Nonce khớp giá trị của giao dịch nếu nonce đã được yêu cầu.
+- Issuing source matches the trusted issuer.
+- Signature and algorithm are accepted.
+- ID token audience matches the client.
+- Conditions related to authorized party where applicable.
+- Timestamps and other validity conditions.
+- Nonce matches the transaction's value if nonce was requested.
 
-Một nonce đúng trong token do nguồn không tin cậy tạo vẫn không phải bằng chứng đăng nhập hợp lệ. Tương tự, một ID token ký đúng nhưng nonce không thuộc giao dịch đang chờ phải bị từ chối theo hợp đồng đó.
+A valid nonce in a token created by an untrusted source is still not valid login proof. Similarly, a properly signed ID token whose nonce does not belong to the pending transaction must be rejected under that contract.
 
-Không thay nonce mong đợi bằng giá trị vừa nhận để làm cho phép so sánh thành công. Không bỏ kiểm tra khi token thiếu nonce nếu giao dịch đang yêu cầu nó.
+Do not overwrite the expected nonce with the newly received value to force the comparison to succeed. Do not skip the check when the token lacks a nonce if the transaction requires one.
 
-## 11. Xử lý một lần và chống callback đồng thời
+## 11. Single-Use Processing and Preventing Concurrent Callbacks
 
-Authorization code và giao dịch đăng nhập không nên được xử lý như dữ liệu có thể dùng lặp lại tùy ý.
+Authorization codes and login transactions should not be treated as data that can be reprocessed arbitrarily.
 
-Hai request callback có thể tới gần như đồng thời do người dùng tải lại trang, trình duyệt gửi lại hoặc một tác nhân cố phát lại. Nếu cả hai cùng thấy giao dịch `PENDING`, ứng dụng có thể thực hiện hai lần đổi code hoặc tạo session không nhất quán.
+Two callback requests may arrive nearly simultaneously due to a page reload, browser resend, or a replay attempt. If both see the transaction as `PENDING`, the application could execute two code exchanges or create inconsistent sessions.
 
-Một mô hình trạng thái có thể là:
+A state model may look like:
 
 ```text
 PENDING
   -> PROCESSING
   -> COMPLETED
 
-hoặc
+or
 
 PENDING/PROCESSING
-  -> FAILED hoặc EXPIRED
+  -> FAILED or EXPIRED
 ```
 
-Việc chuyển từ `PENDING` sang `PROCESSING` cần có tính nguyên tử theo cơ chế lưu trữ đang dùng. Một callback khác không được tự chạy song song với cùng giao dịch.
+Transitioning from `PENDING` to `PROCESSING` must be atomic according to the storage mechanism used. Another callback must not run concurrently against the same transaction.
 
-### Timeout không có nghĩa code chưa được dùng
+### A timeout does not mean the code is unused
 
-Nếu lời gọi token endpoint bị timeout, có thể Keycloak đã xử lý code nhưng phản hồi không đến client. Không mở lại giao dịch vô điều kiện rồi lặp vô hạn.
+If the token endpoint call times out, Keycloak may have already processed the code even though the response did not reach the client. Do not reopen the transaction unconditionally and loop indefinitely.
 
-Cần tuân theo hành vi thư viện và thiết kế phục hồi. Một phương án an toàn thường là kết thúc giao dịch không rõ kết quả và bắt đầu một giao dịch mới, thay vì dùng lại state, nonce và code cũ một cách tùy tiện.
+Follow library behavior and recovery design. A safe approach is typically to close out the indeterminate transaction and start a new one, rather than arbitrarily reusing old state, nonce, and code.
 
-Không tạo phiên đã xác thực từ một phản hồi chưa xác minh chỉ để tránh bắt người dùng đăng nhập lại.
+Do not create an authenticated session from an unverified response just to avoid asking the user to log in again.
 
-## 12. Nhiều tab và nhiều giao dịch
+## 12. Multiple Tabs and Multiple Transactions
 
-Một lỗi phổ biến là chỉ có một ô lưu trữ:
+A common bug is having only a single storage slot:
 
 ```text
-session.currentState = state_moi_nhat
-session.currentNonce = nonce_moi_nhat
+session.currentState = latest_state
+session.currentNonce = latest_nonce
 ```
 
-Nếu tab A bắt đầu trước, rồi tab B ghi đè, callback của A có thể bị so với dữ liệu của B. Hệ thống sẽ báo lỗi hoặc người phát triển có thể bị cám dỗ bỏ kiểm tra để làm nhiều tab hoạt động.
+If tab A starts first and tab B overwrites it, A's callback may be checked against B's data. The system will fail, or developers may be tempted to drop checks to make multiple tabs work.
 
-### Thiết kế theo từng giao dịch
+### Per-transaction design
 
-Dùng bản ghi theo transaction hoặc cơ chế thư viện tương đương:
+Use per-transaction records or an equivalent library mechanism:
 
 ```text
-Phiên trình duyệt
-  +-- giao dịch A: state-A, nonce-A, verifier-A
-  +-- giao dịch B: state-B, nonce-B, verifier-B
+Browser session
+  +-- transaction A: state-A, nonce-A, verifier-A
+  +-- transaction B: state-B, nonce-B, verifier-B
 ```
 
-Mỗi callback chỉ được khớp và xử lý đúng bản ghi của mình. Giới hạn số giao dịch chờ và thời hạn để tránh tích lũy dữ liệu không cần thiết.
+Each callback may only match and process its own record. Limit the number of pending transactions and their lifetime to avoid accumulating unnecessary data.
 
-Với SPA, một thư viện có thể sử dụng nơi lưu trữ theo tab hoặc cơ chế khác. Không chuyển sang một kho dùng chung rồi tự xử lý nếu chưa đánh giá việc đụng giao dịch, XSS và vòng đời dữ liệu.
+For SPAs, a library may use per-tab storage or another mechanism. Do not switch to a shared store and roll custom handling without evaluating transaction collisions, XSS, and data lifecycle.
 
-Sau khi tạo phiên đã xác thực hoặc đổi session ID, cần có hành vi rõ ràng cho những giao dịch còn chờ. Không đánh đổi ràng buộc phiên để giữ mọi tab luôn thành công.
+After establishing an authenticated session or rotating the session ID, define clear behavior for pending transactions. Do not sacrifice session binding just to keep every tab succeeding.
 
-## 13. Cookie và response mode
+## 13. Cookies and Response Modes
 
-Ứng dụng có thể quản lý ràng buộc trình duyệt bằng cookie. Cần cấu hình các thuộc tính bảo vệ như Secure, HttpOnly khi phù hợp và SameSite theo luồng thực tế.
+Applications may manage browser binding using cookies. Configure protective attributes such as Secure, HttpOnly where appropriate, and SameSite according to the actual flow.
 
-Không có một giá trị SameSite đúng cho mọi response mode. Một callback điều hướng GET và một callback nhận POST từ nguồn khác có thể có hành vi gửi cookie khác nhau theo trình duyệt và chính sách cookie.
+There is no single SameSite value that fits every response mode. A GET redirect callback and a cross-origin POST callback can behave differently regarding cookie transmission depending on the browser and cookie policies.
 
-### Khi cookie không quay lại
+### When cookies do not come back
 
-Các nguyên nhân cần kiểm tra gồm:
+Causes to check include:
 
-- SameSite không phù hợp với luồng.
-- Domain hoặc path của cookie sai.
-- Dùng Secure nhưng callback bị sinh thành HTTP.
-- Hostname khác nhau giữa lúc bắt đầu và lúc quay lại.
-- Chính sách trình duyệt hoặc môi trường nhúng chặn cookie.
-- Reverse proxy làm ứng dụng hiểu sai URL công khai.
+- SameSite does not fit the flow.
+- Wrong cookie domain or path.
+- Secure is set while the callback URL is generated as HTTP.
+- Hostname differs between initiation and return.
+- Browser policies or embedded environments block cookies.
+- A reverse proxy causes the app to misread the public URL.
 
-Không giải quyết bằng cách bỏ kiểm tra state hoặc chấp nhận giao dịch của bất kỳ trình duyệt nào. Hãy sửa cấu hình và dùng luồng mà môi trường hỗ trợ.
+Do not solve this by dropping state checks or accepting any browser's transaction. Fix the configuration and use a flow the environment supports.
 
-### Callback không cần phụ thuộc iframe bằng mọi giá
+### Callbacks do not have to depend on iframes at all costs
 
-Những luồng trong iframe hoặc ngữ cảnh bên thứ ba có thể bị ảnh hưởng bởi chính sách trình duyệt. Sử dụng cách tương tác và SDK phù hợp; không hạ các ràng buộc phiên chỉ để duy trì một trải nghiệm ngầm không còn được môi trường hỗ trợ.
+Flows inside iframes or third-party contexts can be affected by browser policies. Use appropriate interaction patterns and SDKs; do not weaken session bindings just to preserve a silent experience no longer supported by the environment.
 
-## 14. State và đích điều hướng sau đăng nhập
+## 14. State and Post-Login Navigation Targets
 
-Ứng dụng thường cần nhớ trang người dùng muốn mở trước khi đăng nhập:
+Applications often need to remember the page the user wanted to open before logging in:
 
 ```text
 /orders/123
 ```
 
-Có thể lưu đường dẫn đó trong bản ghi giao dịch, còn state chỉ là giá trị liên kết ngẫu nhiên. Cách này tránh đưa nhiều dữ liệu vào URL và dễ kiểm soát đích sau khi đăng nhập.
+That path can be stored in the transaction record while state remains a random correlation value. This avoids stuffing extra data into the URL and makes it easier to control the post-login target.
 
-Không dùng:
+Do not use:
 
 ```text
 state=https://outside.example/receive
 ```
 
-rồi chuyển hướng tới giá trị đó mà không có kiểm tra đầy đủ.
+and then redirect to that value without thorough validation.
 
-### State bảo vệ tính toàn vẹn không thay thế chính sách return URL
+### Integrity-protected state does not replace return URL policy
 
-Ngay cả một return URL được ký cũng cần có nguồn tạo và quy tắc chấp nhận rõ ràng. Nếu hệ thống sẵn sàng ký mọi URL do người gọi đưa vào, chữ ký không biến URL bên ngoài thành đích an toàn.
+Even a signed return URL needs a clear creation source and acceptance rules. If the system is willing to sign any URL supplied by the caller, the signature does not turn an external URL into a safe target.
 
-Ưu tiên đích nội bộ đã được chuẩn hóa và cho phép theo chính sách. Không chuyển code, token hoặc toàn bộ query callback sang đích tiếp theo.
+Prefer normalized internal targets allowed by policy. Do not forward the code, tokens, or full callback query string to the next destination.
 
-Sau khi điều hướng, ứng dụng vẫn kiểm tra quyền của trang và API. Lưu được đường dẫn `/admin` không tự cấp quyền quản trị.
+After navigating, the application still checks page and API permissions. Storing the `/admin` path does not grant admin privileges on its own.
 
-## 15. Tạo phiên ứng dụng sau xác minh
+## 15. Creating an Application Session After Verification
 
-Chỉ tạo hoặc nâng phiên thành đã xác thực sau khi hoàn tất các kiểm tra giao thức và chính sách cần thiết.
+Create or elevate a session to authenticated only after completing required protocol and policy checks.
 
-Thông tin phiên có thể gồm:
+Session information may include:
 
 ```text
-Định danh người dùng theo issuer và subject
-Thời điểm và ngữ cảnh xác thực cần cho chính sách
-Tham chiếu token ở nơi lưu trữ phù hợp
-Dữ liệu ứng dụng thực sự cần
+User identifier by issuer and subject
+Authentication time and context needed for policy
+Token references in appropriate storage
+Application data actually required
 ```
 
-Không dùng tên hiển thị hoặc email như khóa bất biến chỉ vì chúng có trong ID token. Quy tắc liên kết tài khoản cần tính đến việc email đổi, tái sử dụng hoặc có nguồn xác minh khác nhau.
+Do not use display name or email as an immutable key just because they appear in the ID token. Account linking rules must account for email changes, reuse, or differing verification sources.
 
-### Chống cố định phiên
+### Preventing session fixation
 
-Sau đăng nhập thành công, thực hiện cơ chế thay mới hoặc nâng cấp định danh phiên theo thực hành của nền tảng để tránh giữ một session ID do bên khác đã biết hoặc cố định.
+After successful login, rotate or upgrade the session identifier per platform practice to avoid keeping a session ID already known or fixed by another party.
 
-Việc đổi phiên phải được thiết kế cùng quản lý giao dịch còn chờ và nhiều tab. Sử dụng cơ chế được thư viện hoặc framework hỗ trợ, không tự bỏ ràng buộc browserBinding khi gặp lỗi.
+Session rotation must be designed alongside pending transaction management and multiple tabs. Use mechanisms supported by the library or framework; do not drop `browserBinding` checks when errors occur.
 
-### CSRF của nghiệp vụ là vấn đề riêng
+### Business CSRF is a separate problem
 
-State của lần đăng nhập không tự bảo vệ các request đổi email, chuyển tiền hoặc cập nhật dữ liệu sau khi đã có phiên ứng dụng.
+Login state does not automatically protect requests to change an email, transfer funds, or update data after the application session exists.
 
-Những endpoint nghiệp vụ dùng cookie vẫn cần cơ chế chống CSRF và kiểm tra quyền phù hợp. Không dùng lại state đăng nhập như một CSRF token chung cho toàn bộ thời gian sử dụng tài khoản.
+Cookie-based business endpoints still need CSRF protection and proper authorization checks. Do not reuse login state as a general CSRF token for the entire account lifetime.
 
-## 16. Triển khai nhiều instance và tính sẵn sàng cao
+## 16. Multi-Instance Deployments and High Availability
 
-Nếu giao dịch được giữ trong bộ nhớ của một instance, callback đến instance khác có thể không tìm thấy state. Tình huống tương tự xảy ra khi instance khởi động lại giữa hai bước.
+If transactions are held in one instance's memory, a callback hitting another instance may not find the state. The same happens if an instance restarts between steps.
 
-Các lựa chọn cần đánh giá gồm:
+Options to evaluate include:
 
-- Kho giao dịch hoặc phiên dùng chung phù hợp kiến trúc.
-- Cơ chế lưu trạng thái được bảo vệ của thư viện.
-- Định tuyến phiên nhất quán khi đây là một phần thiết kế.
-- Cách xử lý failover, hết hạn và dọn giao dịch.
+- A shared transaction or session store suited to the architecture.
+- Protected state storage provided by the library.
+- Sticky session routing when part of the design.
+- Failover, expiration, and transaction cleanup handling.
 
-Định tuyến sticky có thể giảm một loại lỗi nhưng không tự giải quyết mất instance hoặc xử lý một lần. Kho dùng chung vẫn cần thao tác nguyên tử để tránh hai callback cùng được nhận.
+Sticky routing can reduce one class of failures, but it does not solve instance loss or single-use processing. Shared stores still need atomic operations so two callbacks cannot claim the same record.
 
-### Đồng hồ và thời hạn
+### Clocks and lifetimes
 
-Thời hạn giao dịch, thời hạn token và thời gian phiên có mục đích khác nhau. Không kéo thời hạn giao dịch lên rất dài chỉ vì người dùng có phiên ứng dụng dài.
+Transaction lifetimes, token lifetimes, and session durations serve different purposes. Do not stretch transaction lifetimes to be very long just because users have long application sessions.
 
-Đồng bộ thời gian hạ tầng và giới hạn độ lệch theo cơ chế xác minh phù hợp. Khi giao dịch hết hạn, bắt đầu giao dịch mới thay vì chấp nhận mọi giá trị cũ.
+Synchronize infrastructure clocks and bound skew per appropriate verification mechanisms. When a transaction expires, start a new transaction rather than accepting stale values.
 
-## 17. Quan sát mà không làm lộ dữ liệu giao thức
+## 17. Observability Without Leaking Protocol Data
 
-Những thông tin vận hành hữu ích:
+Useful operational information:
 
-- Mã tương quan nội bộ không chứa bí mật.
-- Client, realm hoặc issuer dự kiến theo phạm vi phù hợp.
-- Giai đoạn lỗi: không tìm thấy giao dịch, sai browser binding, hết hạn, sai nonce hoặc lỗi đổi code.
-- Instance xử lý và thời gian giữa bắt đầu với callback.
-- Trạng thái giao dịch và kết quả cuối.
+- Internal correlation ID containing no secrets.
+- Expected client, realm, or issuer within appropriate scope.
+- Failure stage: transaction not found, invalid browser binding, expired, nonce mismatch, or code exchange error.
+- Handling instance and elapsed time between start and callback.
+- Transaction status and final outcome.
 
-Không ghi toàn bộ callback URL, authorization code, token, PKCE verifier hoặc dữ liệu bí mật trong giao dịch vào log. State và nonce cũng nên được hạn chế ghi nguyên văn vì chúng có thể hỗ trợ tương quan hoặc lạm dụng giao dịch còn hiệu lực.
+Do not log full callback URLs, authorization codes, tokens, PKCE verifiers, or sensitive transaction data. State and nonce should also be avoided verbatim in logs since they could aid correlation or abuse of live transactions.
 
-Nếu cần đối chiếu, dùng tham chiếu hoặc giá trị được xử lý theo chính sách vận hành, không biến kho log thành nơi giữ lại toàn bộ credential giao thức.
+If correlation is needed, use references or values handled per operational policy, without turning log storage into a repository of protocol credentials.
 
-Thông báo cho người dùng nên rõ rằng giao dịch không còn hợp lệ và có thể bắt đầu lại, nhưng không cần tiết lộ chi tiết cấu trúc session hoặc dữ liệu nội bộ.
+User-facing messages should make clear that the transaction is no longer valid and can be restarted, without exposing session structure details or internal data.
 
-## 18. Ma trận kiểm tra
+## 18. Verification Matrix
 
-| Trường hợp | Kết quả cần xác minh |
+| Case | Outcome to verify |
 |---|---|
-| Giao dịch hợp lệ, đúng trình duyệt | Xác minh đầy đủ rồi tạo phiên |
-| State thiếu | Không hoàn tất đăng nhập theo hợp đồng có state |
-| State sai hoặc không tồn tại | Từ chối, không suy ra giao dịch gần nhất |
-| State hợp lệ nhưng từ trình duyệt khác | Từ chối do không đúng ràng buộc phiên |
-| State hết hạn | Không dùng lại; cho phép bắt đầu giao dịch mới |
-| Callback bị phát lại | Không xử lý cùng giao dịch lần nữa |
-| Hai callback đồng thời | Chỉ một xử lý được nhận giao dịch |
-| Nonce sai | Không tạo phiên dù token có chữ ký hợp lệ |
-| ID token thiếu nonce khi giao dịch yêu cầu | Từ chối theo quy tắc xác minh |
-| Đúng nonce nhưng sai issuer/audience | Từ chối |
-| Hai tab đăng nhập | Mỗi phản hồi chỉ khớp giao dịch tương ứng |
-| Cookie bị chặn hoặc sai path | Thất bại có kiểm soát, không bỏ browser binding |
-| Callback đến instance khác | Hoạt động theo thiết kế chia sẻ trạng thái hoặc phục hồi |
-| Token endpoint timeout | Không mở lại giao dịch và lặp mù quáng |
-| Return URL bên ngoài không được phép | Không chuyển hướng tới đó |
-| Phản hồi lỗi từ Keycloak | Chỉ gắn với đúng giao dịch, không tạo session |
+| Valid transaction, right browser | Full verification before creating session |
+| Missing state | Login does not complete under stateful contract |
+| Wrong or nonexistent state | Rejected, does not fall back to latest transaction |
+| Valid state but from a different browser | Rejected due to session binding mismatch |
+| Expired state | Not reused; allows starting a new transaction |
+| Replayed callback | Same transaction is not processed again |
+| Two concurrent callbacks | Only one handler claims the transaction |
+| Wrong nonce | Session not created even if token signature is valid |
+| ID token missing nonce when transaction requires it | Rejected per verification rules |
+| Valid nonce but wrong issuer/audience | Rejected |
+| Two login tabs | Each response matches only its corresponding transaction |
+| Cookie blocked or wrong path | Controlled failure without dropping browser binding |
+| Callback lands on another instance | Works per shared-state or recovery design |
+| Token endpoint timeout | Does not reopen transaction and retry blindly |
+| Disallowed external return URL | Does not redirect there |
+| Error response from Keycloak | Correlated only to right transaction, no session created |
 
-Dùng tài khoản và môi trường thử nghiệm. Không cần phát tán token thật để kiểm tra nonce; có thể dùng bộ kiểm tra giao thức và dữ liệu được tạo trong hệ thống thử nghiệm có kiểm soát.
+Use test accounts and test environments. You do not need to distribute real tokens to verify nonce handling; protocol test suites and data generated in controlled test environments can be used.
 
-## 19. Chẩn đoán lỗi state hoặc nonce
+## 19. Diagnosing State or Nonce Mismatches
 
-### State không khớp
+### State mismatch
 
-Kiểm tra:
+Check:
 
-1. Cookie trước khi chuyển hướng có được tạo đúng không.
-2. Cookie có quay lại callback không.
-3. Giao dịch có bị ghi đè bởi một tab khác không.
-4. Kho giao dịch có được chia sẻ giữa những instance cần thiết không.
-5. Hostname, scheme và path trước/sau proxy có nhất quán không.
-6. Giao dịch có hết hạn hoặc đã được dùng không.
-7. Thư viện có đang khởi tạo hai luồng chồng nhau ngoài ý định không.
+1. Whether the pre-redirect cookie was created properly.
+2. Whether the cookie came back on the callback.
+3. Whether the transaction was overwritten by another tab.
+4. Whether the transaction store is shared across required instances.
+5. Whether hostname, scheme, and path before/after proxies are consistent.
+6. Whether the transaction expired or was already used.
+7. Whether the library is inadvertently starting two overlapping flows.
 
-Không khôi phục bằng cách lấy state cuối cùng trong phiên rồi chấp nhận mọi callback.
+Do not recover by grabbing the latest state in the session and accepting any callback.
 
-### Nonce không khớp
+### Nonce mismatch
 
-Kiểm tra đúng ID token của giao dịch, nonce đã gửi và giá trị mong đợi đã lưu. Tìm việc dùng lại nonce, ghép giao dịch nhiều tab, xử lý token cũ hoặc chọn sai issuer/client.
+Check the exact ID token of the transaction, the sent nonce, and the stored expected value. Look for nonce reuse, multi-tab transaction collisions, stale token processing, or wrong issuer/client selection.
 
-Không sửa bằng cách chấp nhận nonce của bất kỳ giao dịch còn chờ nào. Phản hồi phải khớp đúng giao dịch, không chỉ có một giá trị từng được ứng dụng tạo.
+Do not fix this by accepting the nonce of any pending transaction. The response must match the specific transaction, not merely some value previously generated by the application.
 
-## 20. Sai lầm thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Cách điều chỉnh |
+| Mistake | Correction |
 |---|---|
-| State là một chuỗi cố định | Tạo giá trị khó đoán theo từng giao dịch |
-| State có chữ ký nên không cần gắn phiên | Kiểm tra cả tính toàn vẹn, browser binding, thời hạn và dùng một lần |
-| Lấy nonce trong token làm nonce mong đợi | Lưu giá trị từ lúc khởi tạo và so sánh sau xác minh |
-| Client secret thay state và nonce | Giữ các kiểm tra đúng mục đích |
-| Dùng một ô state cho mọi tab | Quản lý theo từng giao dịch hoặc cơ chế thư viện tương đương |
-| Không thấy cookie thì bỏ kiểm tra | Sửa cookie, proxy và luồng phù hợp |
-| Có code là đã đăng nhập | Hoàn tất trao đổi và xác minh trước tạo phiên |
-| Token ký đúng thì bỏ kiểm tra nonce | Áp dụng toàn bộ hồ sơ OIDC của giao dịch |
-| Chấp nhận callback lặp để người dùng tải lại | Đảm bảo xử lý một lần và thiết kế trải nghiệm sau hoàn tất |
-| Dùng state làm URL chuyển tiếp tùy ý | Lưu và kiểm tra đích nội bộ riêng |
-| State đăng nhập bảo vệ mọi request sau đó | Thiết kế CSRF và quyền cho nghiệp vụ riêng |
+| State is a fixed string | Generate unpredictable per-transaction values |
+| State is signed so session binding is unnecessary | Check integrity, browser binding, expiry, and single-use |
+| Using the token's nonce as the expected nonce | Store value at initiation and compare after verification |
+| Client secret replaces state and nonce | Keep each check for its intended purpose |
+| One state slot for all tabs | Manage per transaction or use equivalent library mechanism |
+| Missing cookie leads to dropping checks | Fix cookies, proxies, and flow properly |
+| Having a code means logged in | Complete exchange and verification before session creation |
+| Validly signed token skips nonce check | Enforce the full OIDC profile for the transaction |
+| Accepting repeated callbacks so users can reload | Ensure single-use handling and design post-completion UX |
+| Using state as an arbitrary redirect URL | Store and validate internal targets separately |
+| Login state protects all subsequent requests | Design CSRF and authorization separately for business actions |
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-Assessment Questions
 
-1. State gắn phản hồi với những yếu tố nào ngoài việc có một giá trị trong URL?
-2. Nonce khác PKCE verifier về nơi và thời điểm kiểm tra như thế nào?
-3. Vì sao một state đã ký vẫn có thể chưa đủ bảo vệ khỏi ghép nhầm phiên?
-4. Khi nào ứng dụng được phép tạo phiên đã xác thực?
-5. ID token đúng nonce nhưng sai issuer có được chấp nhận không?
-6. Một ô lưu state dùng chung cho cả phiên gây vấn đề gì khi mở nhiều tab?
-7. Cookie không quay lại callback cần được điều tra ở những lớp nào?
-8. Khi token endpoint timeout, vì sao không nên tự coi code chắc chắn chưa được dùng?
-9. Tại sao callback đến instance khác có thể thất bại dù Keycloak đang hoạt động tốt?
-10. State và nonce có thay thế cơ chế CSRF của các thao tác nghiệp vụ không?
+1. Beyond having a value in the URL, what elements does state bind a response to?
+2. How does nonce differ from PKCE verifier in where and when it is verified?
+3. Why might a signed state still be insufficient against session mix-up?
+4. When is an application permitted to create an authenticated session?
+5. Should an ID token with the right nonce but wrong issuer be accepted?
+6. What problem does a single session-wide state slot cause when opening multiple tabs?
+7. At which layers should you investigate when a cookie fails to return to the callback?
+8. When the token endpoint times out, why should you not assume the code is definitely unused?
+9. Why can a callback hitting another instance fail even when Keycloak is healthy?
+10. Do state and nonce replace CSRF protection for business operations?
 
-State, nonce và PKCE có giá trị khi chúng thuộc một giao dịch được quản lý đầy đủ. Hãy tạo dữ liệu mới cho từng lần yêu cầu, gắn với trình duyệt khởi tạo, xác minh kết quả theo nguồn mong đợi và chỉ xử lý một lần. Phiên ứng dụng được tạo sau những kiểm tra đó mới có cơ sở rõ ràng để đại diện cho người dùng đã xác thực.
+State, nonce, and PKCE are valuable when they belong to a fully managed transaction. Generate fresh values per request, bind them to the initiating browser, verify results against expected sources, and process them only once. Only an application session created after those checks has a clear basis for representing an authenticated user.

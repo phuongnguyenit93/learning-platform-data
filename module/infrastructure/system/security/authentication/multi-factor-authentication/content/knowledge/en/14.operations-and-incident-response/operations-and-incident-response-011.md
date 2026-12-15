@@ -1,294 +1,294 @@
-# Rà soát chính sách, lưu giữ dữ liệu, thời hạn ngoại lệ và đào tạo hỗ trợ
+# Policy Review, Data Retention, Exception Expiration, and Support Training
 
-MFA chỉ duy trì hiệu quả khi được vận hành như một control liên tục. Chính sách cần được rà soát khi threat landscape, hệ thống danh tính, nhóm người dùng hoặc yêu cầu tuân thủ thay đổi. Dữ liệu xác thực cần được lưu đủ để điều tra và audit nhưng không giữ bí mật xác thực hoặc dữ liệu cá nhân lâu hơn mục đích cho phép. Ngoại lệ phải có phạm vi, người phê duyệt và thời hạn kết thúc. Đội hỗ trợ cần được đào tạo để giúp người dùng khôi phục quyền truy cập mà không vô tình tạo ra một con đường bypass MFA.
+MFA stays effective only when operated as an ongoing control. Policies must be reviewed whenever the threat landscape, identity systems, user cohorts, or compliance requirements change. Authentication data must be retained long enough for investigation and auditing without keeping authentication secrets or personal data longer than permitted purposes allow. Exceptions must carry a defined scope, approver, and expiration date. Support teams must be trained to help users regain access without accidentally creating an MFA bypass path.
 
-Bài thuộc chương **Vận hành và ứng phó sự cố** của module **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION**. Bài hướng dẫn vận hành MFA qua bốn hoạt động liên kết: rà soát chính sách, quản lý lưu giữ dữ liệu, kiểm soát ngoại lệ có thời hạn và đào tạo đội hỗ trợ. Nội dung bao gồm policy lifecycle; authenticator enrollment/revocation; logging, retention và privacy; exception approval/expiry; helpdesk identity verification; xử lý mất thiết bị và nghi ngờ compromise; incident response; training; audit; metrics và mẫu biểu vận hành.
+This lesson belongs to the **Operations and Incident Response** chapter of the **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION** module. It guides MFA operations across four interconnected activities: policy review, data retention management, time-bound exception control, and support training. Coverage includes policy lifecycles; authenticator enrollment/revocation; logging, retention, and privacy; exception approvals/expiry; helpdesk identity verification; handling lost devices and suspected compromise; incident response; training; auditing; metrics; and operational templates.
 
-> **Nguyên tắc:** MFA là một phần của hệ thống xác thực và quản trị danh tính. Rà soát phải xét cả độ mạnh của yếu tố, quy trình đăng ký/khôi phục, quyền quản trị, telemetry và hành vi hỗ trợ. Không lưu OTP, seed bí mật, private key hoặc recovery code dạng có thể sử dụng trong log. Không để ngoại lệ tồn tại vô thời hạn hoặc biến quy trình hỗ trợ thành cách bỏ qua MFA.
+> **Principle:** MFA is part of the broader authentication and identity-governance system. Reviews must examine factor strength, enrollment/recovery workflows, admin privileges, telemetry, and support behavior. Never store usable OTPs, secret seeds, private keys, or recovery codes in logs. Never allow indefinite exceptions or let support workflows turn into MFA bypasses.
 
-Các chính sách, thời hạn lưu giữ, ngưỡng phê duyệt và vai trò trong bài là khung tham khảo. Tổ chức phải căn cứ vào phân loại dữ liệu, risk appetite, nghĩa vụ pháp lý/contract, retention schedule, incident policy và quyền hạn nội bộ đã được phê duyệt. Nội dung security ở đây mang tính tổng quát, áp dụng độc lập với ngôn ngữ giao diện, tài liệu hoặc người sử dụng; bản dịch/localization chỉ thay đổi cách trình bày, không thay đổi yêu cầu kiểm soát.
+Policies, retention periods, approval thresholds, and roles in this lesson serve as a reference framework. Organizations must ground decisions in approved data classification, risk appetite, legal/contractual obligations, retention schedules, incident policies, and internal authorities. Security guidance here is general and applies independently of interface, documentation, or user language; translation/localization changes only presentation, never control requirements.
 
-## 1. Mục tiêu vận hành MFA
+## 1. MFA Operational Objectives
 
-Một chương trình MFA vận hành tốt cần duy trì được các kết quả:
+A well-operated MFA program sustains these outcomes:
 
-- Chính sách xác thực phù hợp với mức độ rủi ro của tài khoản, ứng dụng và hành động;
-- Authenticator được đăng ký, thay thế, thu hồi và phục hồi theo quy trình đáng tin cậy;
-- Dữ liệu audit đủ để điều tra, nhưng không làm lộ bí mật xác thực;
-- Ngoại lệ có lý do, scope, approval, owner, expiry và review;
-- Helpdesk hỗ trợ người dùng mà không chấp nhận yêu cầu bypass thiếu xác minh;
-- Sự cố liên quan MFA được phát hiện, containment và phục hồi có kiểm soát;
-- Người dùng và đội vận hành biết cách báo cáo mất thiết bị, phishing hoặc dấu hiệu compromise;
-- Control được kiểm tra định kỳ bằng evidence, metrics và diễn tập.
+- Authentication policies match the risk levels of accounts, applications, and actions;
+- Authenticators are enrolled, replaced, revoked, and recovered via trustworthy workflows;
+- Audit data suffices for investigation without exposing authentication secrets;
+- Exceptions have justification, scope, approval, owner, expiry, and reviews;
+- Helpdesk assists users without granting unverified bypass requests;
+- MFA-related incidents are detected, contained, and recovered under control;
+- Users and operations know how to report lost devices, phishing, or signs of compromise;
+- Controls are validated regularly through evidence, metrics, and drills.
 
-MFA không phải cấu hình “bật một lần rồi xong”. Threats, authenticator platforms, device lifecycle, identity architecture và user population thay đổi liên tục.
+MFA is not a "enable once and forget" setting. Threats, authenticator platforms, device lifecycles, identity architectures, and user populations evolve continuously.
 
-## 2. Phạm vi chính sách MFA
+## 2. MFA Policy Scope
 
-Policy nên xác định rõ:
+Policy should clearly specify:
 
-- Hệ thống, ứng dụng, API/admin console và identity provider nằm trong phạm vi;
-- Nhóm người dùng: workforce, privileged users, contractors, third parties và service accounts;
-- Các hành động yêu cầu step-up authentication;
-- Authenticator/factor được chấp nhận và điều kiện sử dụng;
-- Enrollment, replacement, recovery, revocation và deprovisioning;
-- Session, reauthentication và risk-based controls;
-- Exception criteria và approval authority;
-- Logging, monitoring, retention và privacy;
-- Support workflow và incident escalation;
-- Control owner, review cadence và version history.
+- In-scope systems, applications, APIs/admin consoles, and identity providers;
+- User groups: workforce, privileged users, contractors, third parties, and service accounts;
+- Actions requiring step-up authentication;
+- Accepted authenticators/factors and conditions of use;
+- Enrollment, replacement, recovery, revocation, and deprovisioning;
+- Sessions, reauthentication, and risk-based controls;
+- Exception criteria and approval authorities;
+- Logging, monitoring, retention, and privacy;
+- Support workflows and incident escalation;
+- Control owners, review cadences, and version history.
 
-Policy cần phân biệt người dùng tương tác với workload/service identity. Không áp dụng MFA tương tác trực tiếp cho service account theo cách không phù hợp; thay vào đó dùng workload identity, certificate/key lifecycle, short-lived credentials và controls tương ứng.
+Policy must distinguish interactive users from workload/service identities. Do not force interactive MFA onto service accounts inappropriately; instead use workload identities, certificate/key lifecycles, short-lived credentials, and commensurate controls.
 
-## 3. Rà soát policy theo risk
+## 3. Risk-Based Policy Reviews
 
-### 3.1. Những câu hỏi cần xem lại
+### 3.1. Questions to Revisit
 
-Trong mỗi kỳ review, hỏi:
+During each review cycle, ask:
 
-- Tài khoản nào có thể truy cập dữ liệu hoặc chức năng quan trọng?
-- Tài khoản privileged có phishing-resistant MFA phù hợp không?
-- Có ứng dụng hoặc đường truy cập nào còn password-only?
-- Enrollment và recovery có yếu hơn authentication thường ngày không?
-- Có authenticator cũ, không còn hỗ trợ hoặc có risk cao không?
-- Có nhóm contractor/vendor chưa được quản lý nhất quán?
-- Có exception hết hạn nhưng vẫn hoạt động?
-- Có log đủ để phát hiện MFA fatigue, enrollment bất thường và recovery abuse?
-- Quyền helpdesk/admin có thể thay đổi authenticator mà không có dual control không?
-- Session lifetime và reauthentication có phù hợp mức rủi ro?
-- Có thay đổi threat, architecture, regulation hoặc business process?
+- Which accounts can access critical data or functions?
+- Do privileged accounts use appropriate phishing-resistant MFA?
+- Do any applications or access paths remain password-only?
+- Are enrollment and recovery weaker than everyday authentication?
+- Are any authenticators legacy, unsupported, or high-risk?
+- Are contractor/vendor cohorts governed consistently?
+- Are any expired exceptions still active?
+- Are logs sufficient to detect MFA fatigue, anomalous enrollments, and recovery abuse?
+- Can helpdesk/admin staff change authenticators without dual control?
+- Do session lifetimes and reauthentication align with risk?
+- Have threats, architecture, regulations, or business processes changed?
 
-### 3.2. Review theo thay đổi, không chỉ theo lịch
+### 3.2. Event-Driven Reviews, Not Just Calendar Reviews
 
-Ngoài review định kỳ, cần trigger review khi:
+Beyond scheduled reviews, trigger reviews upon:
 
-- Có incident hoặc near miss liên quan MFA;
-- Thêm identity provider, application hoặc authentication method;
-- Mở rộng privileged access hoặc remote access;
-- Có thay đổi lớn về workforce, contractor hoặc vendor access;
-- Authenticator/provider có vulnerability hoặc thay đổi support;
-- Phát hiện bypass path, helpdesk abuse hoặc recovery weakness;
-- Thay đổi data classification hoặc compliance obligation;
-- Exception kéo dài hoặc nhiều exception cùng một nhóm;
-- Metrics cho thấy enrollment/denial/recovery bất thường.
+- Any MFA-related incident or near miss;
+- Adding an identity provider, application, or authentication method;
+- Expanding privileged access or remote access;
+- Major changes in workforce, contractor, or vendor access;
+- Authenticator/provider vulnerabilities or support changes;
+- Discovery of bypass paths, helpdesk abuse, or recovery weaknesses;
+- Changes in data classification or compliance obligations;
+- Long-running exceptions or clusters of exceptions in one group;
+- Metrics showing anomalous enrollment, denial, or recovery trends.
 
-## 4. Authenticator lifecycle
+## 4. Authenticator Lifecycle
 
-MFA policy phải bao phủ toàn bộ vòng đời authenticator.
+MFA policy must span the entire authenticator lifecycle.
 
-| Giai đoạn | Kiểm soát cần có |
+| Stage | Required Controls |
 |---|---|
-| Enrollment | Xác minh identity, gắn authenticator đúng account, audit event |
-| Binding | Bảo vệ secret/key, xác định device/authenticator và status |
+| Enrollment | Verify identity, bind authenticator to right account, emit audit event |
+| Binding | Protect secrets/keys, identify device/authenticator and status |
 | Use | Authentication policy, rate limiting, risk signals |
-| Replacement | Re-verify identity, revoke authenticator cũ, notify user |
-| Recovery | Quy trình có assurance tương xứng, approval và audit |
-| Loss/theft | Báo cáo nhanh, revoke/disable và đánh giá session |
-| Revocation | Có owner, reason, timestamp và propagation check |
-| Deprovisioning | Thu hồi account, factor, recovery path và delegated access |
+| Replacement | Re-verify identity, revoke old authenticator, notify user |
+| Recovery | Commensurate-assurance workflow, approval, and auditing |
+| Loss / theft | Rapid reporting, revoke/disable, and session evaluation |
+| Revocation | Owner, reason, timestamp, and propagation checks |
+| Deprovisioning | Revoke account, factors, recovery paths, and delegated access |
 
-Không coi việc người dùng đã qua MFA một lần là bằng chứng rằng yêu cầu đổi authenticator sau đó là an toàn. Enrollment và recovery là các luồng có rủi ro cao cần được bảo vệ tương đương hoặc mạnh hơn đăng nhập thông thường.
+Never treat passing MFA once as proof that subsequent requests to change authenticators are safe. Enrollment and recovery are high-risk flows needing protection equal to or stronger than normal sign-in.
 
-## 5. Xác định factor/authenticator được chấp nhận
+## 5. Defining Accepted Factors and Authenticators
 
-Policy nên mô tả các authenticator được phép theo risk và use case, không chỉ liệt kê “MFA enabled”.
+Policy should define permitted authenticators by risk and use case rather than merely stating "MFA enabled."
 
-Ví dụ nhóm control:
+Example control tiers:
 
-- FIDO2/WebAuthn security keys hoặc platform authenticators;
+- FIDO2/WebAuthn security keys or platform authenticators;
 - Certificate-based authenticators;
 - TOTP authenticator apps;
-- Push-based approval có number matching và anti-fatigue controls;
-- OTP qua SMS/voice chỉ khi risk policy cho phép và có phương án thay thế;
-- Recovery codes được bảo vệ và quản lý như secret có giá trị cao.
+- Push-based approvals with number matching and anti-fatigue controls;
+- SMS/voice OTP only where risk policy allows and alternatives exist;
+- Recovery codes protected and managed as high-value secrets.
 
-Với privileged/high-impact accounts, ưu tiên phương thức chống phishing và có binding rõ với origin/service. Nếu cần hỗ trợ legacy methods, ghi rõ risk acceptance, scope, expiry và kế hoạch loại bỏ.
+For privileged/high-impact accounts, prefer phishing-resistant methods strongly bound to origin/service. If legacy methods must be supported temporarily, record risk acceptance, scope, expiry, and deprecation plans.
 
-Không cho phép người hỗ trợ tự chọn factor yếu hơn để giải quyết ticket nhanh hơn. Việc thay đổi factor phải đi qua policy và authority.
+Never allow support staff to pick a weaker factor just to close a ticket faster. Factor changes must follow policy and authority.
 
-## 6. Rà soát enrollment và recovery path
+## 6. Reviewing Enrollment and Recovery Paths
 
-Kiểm tra các điểm:
+Inspect these points:
 
-- Enrollment chỉ xảy ra sau identity proofing phù hợp;
-- User được thông báo khi authenticator mới được thêm hoặc xóa;
-- Việc thêm factor mới không thể dựa chỉ trên session đáng ngờ;
-- Recovery không dựa duy nhất vào thông tin dễ đoán hoặc dữ liệu công khai;
-- Helpdesk không được yêu cầu người dùng đọc OTP, seed hoặc recovery code;
-- Thay đổi số điện thoại/email recovery được bảo vệ;
-- Authenticator cũ được revoke sau replacement theo đúng flow;
-- Session/token hiện hữu được đánh giá và thu hồi khi có dấu hiệu compromise;
-- Có audit trail cho actor, target account, method và approval.
+- Enrollment occurs only after appropriate identity proofing;
+- Users are notified whenever a new authenticator is added or removed;
+- Adding a new factor cannot rely solely on a suspicious session;
+- Recovery never relies solely on guessable details or public data;
+- Helpdesk never asks users to read out OTPs, seeds, or recovery codes;
+- Changes to recovery phone numbers/emails are protected;
+- Old authenticators are revoked after replacement per proper flow;
+- Existing sessions/tokens are evaluated and revoked upon signs of compromise;
+- Audit trails capture actor, target account, method, and approval.
 
-### 6.1. Enrollment bất thường
+### 6.1. Anomalous Enrollment
 
-Các signal cần xem xét:
+Signals to examine:
 
-- Nhiều authenticator được thêm trong thời gian ngắn;
-- Factor mới được đăng ký từ device/location/risk context bất thường;
-- Thêm factor ngay sau password reset hoặc suspicious login;
-- Helpdesk-assisted enrollment tăng đột biến;
-- Một operator thực hiện nhiều thay đổi factor ngoài baseline;
-- Enrollment xảy ra sau recovery nhưng không có verification record.
+- Multiple authenticators added in a short span;
+- New factor registered from an unusual device, location, or risk context;
+- Factor added immediately after password reset or suspicious login;
+- Sudden spikes in helpdesk-assisted enrollment;
+- One operator executing factor changes beyond baseline;
+- Enrollment occurring after recovery without a verification record.
 
-Một signal đơn lẻ không tự chứng minh account compromise. Correlate với identity, session, device, network, helpdesk ticket và change history.
+A single signal does not prove account compromise. Correlate with identity, session, device, network, helpdesk tickets, and change history.
 
-## 7. Policy cho privileged và high-impact accounts
+## 7. Policy for Privileged and High-Impact Accounts
 
-Privileged accounts có blast radius lớn hơn tài khoản thông thường. Policy nên xem xét:
+Privileged accounts have a wider blast radius than standard accounts. Policy should address:
 
-- Phishing-resistant MFA bắt buộc nếu nền tảng hỗ trợ;
-- Tách tài khoản daily-use và admin;
-- Reauthentication/step-up trước sensitive actions;
-- Just-in-time hoặc time-bound privileged access;
-- Approval/dual control cho factor reset hoặc recovery;
-- Alert khi thêm/xóa authenticator của admin;
-- Session revocation khi nghi ngờ compromise;
-- Break-glass identity được kiểm soát và hậu kiểm;
-- Review định kỳ danh sách privileged users và exception.
+- Mandatory phishing-resistant MFA where platforms support it;
+- Separating daily-use accounts from admin accounts;
+- Reauthentication/step-up prior to sensitive actions;
+- Just-in-time or time-bound privileged access;
+- Approval/dual control for factor resets or recovery;
+- Alerts when admin authenticators are added or removed;
+- Session revocation on suspected compromise;
+- Controlled, post-reviewed break-glass identities;
+- Periodic reviews of privileged user lists and exceptions.
 
-Break-glass account không nên trở thành tài khoản dùng hàng ngày. Bảo vệ bằng credential storage, access monitoring, test có kiểm soát, owner và quy trình rotate/revoke.
+Break-glass accounts must never become everyday accounts. Guard them with credential custody, access monitoring, controlled testing, clear ownership, and rotation/revocation procedures.
 
-## 8. Session và step-up authentication
+## 8. Sessions and Step-Up Authentication
 
-MFA thành công ở thời điểm đăng nhập không bảo đảm mọi hành động tiếp theo có cùng mức rủi ro.
+Succeeding at MFA at login does not guarantee every later action carries the same risk.
 
-Policy cần xác định:
+Policy must specify:
 
-- Session lifetime và idle timeout;
-- Reauthentication sau risk event hoặc thay đổi context;
-- Step-up trước thay đổi payment, access, recovery hoặc security settings;
-- Session/token revocation khi factor bị thu hồi hoặc account bị compromise;
-- Device trust và risk signals;
-- Cách xử lý session trên thiết bị mất/cũ;
-- Phạm vi SSO và downstream applications.
+- Session lifetimes and idle timeouts;
+- Reauthentication after risk events or context changes;
+- Step-up before modifying payments, access, recovery, or security settings;
+- Session/token revocation when a factor is revoked or an account is compromised;
+- Device trust and risk signals;
+- Handling sessions on lost or old devices;
+- SSO scope and downstream applications.
 
-Không dùng session duration dài để bù cho UX kém mà không đánh giá risk. Không yêu cầu MFA lặp lại vô ích nếu không tăng assurance; thiết kế phải cân bằng security và usability.
+Do not lengthen session durations to compensate for poor UX without assessing risk. Conversely, avoid pointless repeated MFA prompts that add no assurance; balance security and usability.
 
-## 9. Quản lý exception có thời hạn
+## 9. Time-Bound Exception Management
 
-Exception chỉ được chấp nhận khi có lý do hợp lệ, risk được đánh giá và biện pháp bù trừ rõ. Một exception không có expiry sẽ trở thành policy song song ngoài kiểm soát.
+Exceptions are acceptable only with valid rationale, assessed risk, and clear compensating controls. An exception without an expiration becomes an ungoverned shadow policy.
 
-Mỗi exception cần:
+Every exception needs:
 
 - Exception ID;
-- Account/user group/application/resource scope;
-- Lý do và business need;
-- Factor/control không đáp ứng;
+- Account / user group / application / resource scope;
+- Rationale and business need;
+- Specific factor/control not met;
 - Threat/risk assessment;
 - Compensating controls;
-- Requester và accountable owner;
-- Approver có thẩm quyền;
-- Start time và expiry time;
+- Requester and accountable owner;
+- Authorized approver;
+- Start time and expiration time;
 - Review cadence;
-- Remediation plan và target date;
-- Evidence, notification và closure record.
+- Remediation plan and target date;
+- Evidence, notifications, and closure record.
 
-Không dùng exception cho tiện lợi hoặc vì chưa hoàn tất onboarding nếu có phương án enrollment an toàn. Exception phải hẹp nhất có thể về user, resource, action và thời gian.
+Never grant exceptions for convenience or incomplete onboarding when safe enrollment paths exist. Keep exceptions as narrow as possible across user, resource, action, and duration.
 
-## 10. Phân loại exception và compensating controls
+## 10. Exception Categories and Compensating Controls
 
-| Tình huống | Hướng xử lý |
+| Situation | Handling |
 |---|---|
-| Thiết bị authenticator tạm thời hỏng | Recovery đã xác minh, factor thay thế có thời hạn |
-| Người dùng chưa có thiết bị phù hợp | Cấp phương thức thay thế được policy cho phép hoặc hạn chế access |
-| Ứng dụng legacy chưa hỗ trợ MFA | Network/application isolation, least privilege, migration plan |
-| Vendor/contractor access | Federated identity, sponsor, time-bound account và review |
-| Service/workload identity | Dùng workload identity/certificate/key controls phù hợp |
-| Emergency access | Break-glass process, strong audit, alert và mandatory review |
-| Accessibility/accommodation need | Thiết kế phương thức thay thế bảo đảm assurance, có owner và review |
+| Authenticator device temporarily broken | Verified recovery, time-bound replacement factor |
+| User lacks a suitable device | Issue a policy-permitted alternative method or restrict access |
+| Legacy application lacks MFA support | Network/application isolation, least privilege, migration plan |
+| Vendor / contractor access | Federated identity, sponsor, time-bound account, and reviews |
+| Service / workload identity | Apply appropriate workload identity/certificate/key controls |
+| Emergency access | Break-glass process, strong auditing, alerts, and mandatory review |
+| Accessibility / accommodation need | Design alternative preserving assurance, with owner and review |
 
-Compensating control phải giảm được risk cụ thể. Ví dụ chỉ ghi “monitor closely” là chưa đủ; cần xác định signal, người nhận alert, response time và hành động containment.
+Compensating controls must mitigate concrete risks. Writing only "monitor closely" is insufficient; specify signals, alert recipients, response times, and containment actions.
 
-## 11. Approval và separation of duties cho exception
+## 11. Approval and Separation of Duties for Exceptions
 
-Đối với exception có risk đáng kể:
+For exceptions carrying material risk:
 
-- Requester không tự phê duyệt;
-- Approver có authority theo resource/risk;
-- Security/IAM owner review khi policy hoặc assurance thay đổi;
-- Business owner xác nhận need và duration;
-- High-risk exception có dual approval theo policy;
-- Emergency exception có hậu kiểm và expiry ngắn theo policy;
-- Approval gắn với scope, control, start/end và policy version.
+- Requester never self-approves;
+- Approver holds authority commensurate with resource/risk;
+- Security/IAM owner reviews when policy or assurance changes;
+- Business owner confirms need and duration;
+- High-risk exceptions require dual approval per policy;
+- Emergency exceptions require post-use review and short policy-bound expiry;
+- Approval binds to scope, controls, start/end dates, and policy version.
 
-Không dùng approval chung kiểu “đồng ý cho user này MFA bypass”. Cần ghi rõ account, application, action, reason và compensating control.
+Never use vague approvals like "approved MFA bypass for this user." Record the exact account, application, action, reason, and compensating controls.
 
-## 12. Theo dõi expiry và renewal
+## 12. Tracking Expiration and Renewal
 
-### 12.1. Expiry là hành động có kiểm soát
+### 12.1. Expiration Is a Controlled Action
 
-Trước expiry, hệ thống hoặc owner cần:
+Prior to expiry, the system or owner must:
 
-1. Nhắc owner và approver trước mốc review;
-2. Xác minh remediation đã sẵn sàng;
-3. Kiểm tra người dùng/resource còn cần exception không;
-4. Đánh giá risk và compensating controls;
-5. Revoke exception hoặc xin renewal theo policy;
-6. Ghi decision và evidence.
+1. Notify owner and approver ahead of the review milestone;
+2. Verify whether remediation is ready;
+3. Confirm whether the user/resource still needs the exception;
+4. Reassess risk and compensating controls;
+5. Revoke the exception or request renewal per policy;
+6. Record decision and evidence.
 
-Không tự động gia hạn chỉ vì requester chưa phản hồi. Nếu auto-expiry có thể làm gián đoạn hoạt động quan trọng, cần kế hoạch transition trước thời điểm hết hạn; không âm thầm kéo dài ngoại lệ.
+Never auto-renew merely because the requester did not respond. If auto-expiry would disrupt critical operations, execute a transition plan ahead of expiration rather than silently extending exceptions.
 
-### 12.2. Renewal phải là quyết định mới
+### 12.2. Renewals Must Be Fresh Decisions
 
-Renewal cần rationale hiện tại, evidence, owner, approver, duration mới và remediation status. Nếu risk thay đổi, đánh giá lại tier/authority. Giữ lịch sử các lần gia hạn để phát hiện exception trở thành permanent workaround.
+Renewals require current rationale, evidence, owner, approver, new duration, and remediation status. Re-evaluate risk tier/authority if risk has changed. Retain renewal history to catch exceptions turning into permanent workarounds.
 
-## 13. Lưu giữ dữ liệu: phân loại trước khi đặt thời hạn
+## 13. Data Retention: Classify Before Setting Durations
 
-Không có một retention period phù hợp cho mọi loại dữ liệu MFA. Chia dữ liệu theo mục đích, sensitivity, legal obligations và khả năng hỗ trợ điều tra.
+No single retention period suits all MFA data. Segment data by purpose, sensitivity, legal obligations, and investigative utility.
 
-| Data class | Ví dụ | Hướng lưu giữ |
+| Data Class | Examples | Retention Guidance |
 |---|---|---|
-| Authentication audit events | Success/failure, factor type, timestamp, outcome | Theo audit/security retention schedule |
-| Enrollment/revocation events | Factor added/removed, actor, target account | Theo identity audit và investigation needs |
-| Risk/security events | MFA fatigue signals, suspicious recovery, admin changes | Theo incident/security monitoring policy |
-| Support records | Ticket, verification result, approval reference | Theo support/legal retention và minimization |
-| Exception records | Scope, rationale, approver, expiry, review | Theo governance/audit requirements |
-| Aggregated metrics | Enrollment coverage, failure rates, exception counts | Có thể giữ lâu hơn nếu đã aggregate/anonymize phù hợp |
-| Authenticator secrets | TOTP seeds, private keys, recovery codes | Không đưa vào log; bảo vệ trong hệ thống chuyên dụng hoặc không lưu sau khi phát hành theo design |
-| Sensitive session material | Tokens, cookies, bearer credentials | Không lưu trong telemetry; xử lý theo secret/session security policy |
+| Authentication audit events | Success/failure, factor type, timestamp, outcome | Per audit/security retention schedule |
+| Enrollment / revocation events | Factor added/removed, actor, target account | Per identity audit and investigation needs |
+| Risk / security events | MFA fatigue signals, suspicious recovery, admin edits | Per incident/security monitoring policy |
+| Support records | Tickets, verification outcomes, approval references | Per support/legal retention and minimization |
+| Exception records | Scope, rationale, approver, expiry, reviews | Per governance/audit requirements |
+| Aggregated metrics | Enrollment coverage, failure rates, exception counts | May be kept longer if properly aggregated/anonymized |
+| Authenticator secrets | TOTP seeds, private keys, recovery codes | Never place in logs; protect in dedicated stores or do not retain post-issuance per design |
+| Sensitive session material | Tokens, cookies, bearer credentials | Never store in telemetry; handle per secret/session security policy |
 
-Retention phải được định nghĩa theo data class, system of record và purpose. Không suy ra retention từ thời gian log platform mặc định giữ dữ liệu.
+Define retention by data class, system of record, and purpose. Never infer retention solely from a logging platform's default retention window.
 
-## 14. Những dữ liệu không được ghi vào log
+## 14. Data That Must Never Be Logged
 
-Không ghi plaintext hoặc dữ liệu có thể dùng trực tiếp để xác thực:
+Never log plaintext values or data directly usable for authentication:
 
-- OTP hiện tại hoặc mã xác minh dùng một lần;
-- TOTP shared secret/seed;
-- Private key hoặc key material;
-- Recovery code;
-- Password;
-- Session cookie, bearer token hoặc refresh token;
-- Full authentication assertion nếu có secret/sensitive claims không cần thiết;
-- QR code enrollment payload;
-- Credential reset link/token;
-- Nội dung PII vượt quá mục đích audit.
+- Current OTPs or one-time verification codes;
+- TOTP shared secrets/seeds;
+- Private keys or key material;
+- Recovery codes;
+- Passwords;
+- Session cookies, bearer tokens, or refresh tokens;
+- Full authentication assertions if containing unnecessary secret/sensitive claims;
+- QR enrollment payloads;
+- Credential reset links/tokens;
+- PII exceeding audit needs.
 
-Nếu cần debug enrollment, log event metadata như event type, actor, target account reference, authenticator type, timestamp, result và correlation ID. Không log nội dung secret.
+When debugging enrollment, log event metadata such as event type, actor, target account reference, authenticator type, timestamp, outcome, and correlation ID. Never log secret contents.
 
-### 14.1. Redaction và validation
+### 14.1. Redaction and Validation
 
-- Dùng allowlist fields cho telemetry;
-- Redact secret ở application và ingestion layer;
-- Test redaction bằng synthetic secrets;
-- Quét log/trace/ticket attachments để phát hiện accidental leakage;
-- Giới hạn quyền truy cập và export;
-- Có quy trình incident nếu secret đã bị ghi vào log;
-- Xóa/rotate theo incident/data handling policy và bảo toàn evidence cần thiết.
+- Use field allowlists for telemetry;
+- Redact secrets at application and ingestion layers;
+- Test redaction using synthetic secrets;
+- Scan logs, traces, and ticket attachments for accidental leakage;
+- Restrict read and export permissions;
+- Maintain an incident process if secrets are logged;
+- Delete/rotate per incident/data-handling policy while preserving required evidence.
 
-Không giả định rằng “log nội bộ” là nơi an toàn để lưu bí mật xác thực.
+Never assume "internal logs" are safe places to store authentication secrets.
 
-## 15. Data retention lifecycle
+## 15. Data Retention Lifecycle
 
-Retention policy cần quy định:
+A retention policy must specify:
 
-- Purpose và data owner;
+- Purpose and data owner;
 - Classification/sensitivity;
 - Authoritative source;
-- Retention start event;
-- Retention duration theo approved schedule;
-- Storage location và access roles;
+- Retention start trigger;
+- Duration per approved schedule;
+- Storage locations and access roles;
 - Encryption/integrity controls;
 - Search/export/audit process;
 - Legal hold mechanism;
@@ -297,274 +297,274 @@ Retention policy cần quy định:
 - Evidence of deletion;
 - Exception/extension authority.
 
-Xóa dữ liệu khỏi primary store nhưng giữ vô hạn trong backup hoặc export không phải deletion hoàn chỉnh. Thiết kế phải mô tả vòng đời của replicas, archives và backups.
+Deleting data from primary stores while keeping it indefinitely in backups or exports is incomplete deletion. Design must cover replicas, archives, and backups.
 
-### 15.1. Legal hold và investigation hold
+### 15.1. Legal Hold and Investigation Hold
 
-Khi có legal hold hoặc active investigation, tạm dừng deletion trong phạm vi được authority phê duyệt. Ghi scope, owner, basis, start, review và release conditions. Không dùng hold như lý do giữ toàn bộ dữ liệu không liên quan.
+When legal holds or active investigations apply, pause deletion within the authority-approved scope. Record scope, owner, basis, start, reviews, and release conditions. Never use holds as an excuse to retain unrelated data indefinitely.
 
-## 16. Privacy và data minimization
+## 16. Privacy and Data Minimization
 
-MFA telemetry có thể tiết lộ device, location, work pattern và account behavior. Chỉ thu thập thuộc tính cần thiết cho authentication, security monitoring, support và audit.
+MFA telemetry can expose devices, locations, work schedules, and account habits. Collect only attributes necessary for authentication, security monitoring, support, and auditing.
 
-- Hạn chế chính xác location/device fingerprint nếu không cần;
-- Dùng pseudonymous account reference trong analytics khi phù hợp;
-- Phân quyền log theo need-to-know;
-- Audit truy cập và export;
-- Đặt retention riêng cho raw event và aggregate;
-- Có purpose limitation và notice phù hợp;
-- Không dùng telemetry để theo dõi nhân viên ngoài mục đích được phê duyệt;
-- Đánh giá privacy impact khi thêm risk signals.
+- Limit precise location/device fingerprints unless required;
+- Use pseudonymous account references in analytics where suitable;
+- Enforce need-to-know log access;
+- Audit log reads and exports;
+- Set separate retention for raw events vs. aggregates;
+- Maintain clear purpose limitation and notices;
+- Never repurpose telemetry for unauthorized employee tracking;
+- Conduct privacy impact assessments when adding new risk signals.
 
-Data minimization không có nghĩa xóa evidence cần thiết ngay khi có incident. Cần cân bằng privacy, investigation và legal hold theo policy.
+Data minimization does not mean deleting essential evidence during an incident. Balance privacy, investigation, and legal holds per policy.
 
-## 17. Audit và evidence cho MFA operations
+## 17. Audit and Evidence for MFA Operations
 
-Một audit record hữu ích nên có:
+A useful audit record should include:
 
-- Event ID và timestamp UTC;
-- Actor identity và role;
+- Event ID and UTC timestamp;
+- Actor identity and role;
 - Target account/resource reference;
 - Action: enroll, remove, reset, recover, revoke, exception approve;
-- Authenticator type, không chứa secret;
-- Result/outcome và reason code;
+- Authenticator type without secrets;
+- Outcome/result and reason code;
 - Approval/change/incident reference;
-- Source system và correlation ID;
+- Source system and correlation ID;
 - Policy version;
-- Previous/new state ở mức metadata an toàn;
-- Evidence link và retention class.
+- Prior/new state at safe metadata level;
+- Evidence link and retention class.
 
-Audit phải chống sửa đổi trái phép, có access controls và integrity monitoring. Với hành động nhạy cảm, lưu cả actor request và approver identity.
+Audit records must resist unauthorized tampering, enforce access controls, and have integrity monitoring. For sensitive actions, record both requesting actor and approver identities.
 
-## 18. Helpdesk: xác minh danh tính trước khi hỗ trợ MFA
+## 18. Helpdesk: Identity Verification Before MFA Support
 
-Helpdesk là một phần của security boundary. Kẻ tấn công có thể giả mạo người dùng để yêu cầu reset factor, đổi recovery contact hoặc tạm tắt MFA.
+Helpdesk sits inside the security boundary. Attackers impersonate users to request factor resets, change recovery contacts, or temporarily disable MFA.
 
-### 18.1. Nguyên tắc hỗ trợ
+### 18.1. Support Principles
 
-- Dùng quy trình identity verification đã được phê duyệt;
-- Dùng nhiều tín hiệu độc lập phù hợp risk, không chỉ thông tin công khai;
-- Không hỏi hoặc nhận OTP, password, seed, recovery code hay session token;
-- Không xác minh bằng cách gọi lại số điện thoại/email vừa được thay đổi trong yêu cầu;
-- Không chấp nhận áp lực khẩn cấp hoặc cấp bậc là lý do bỏ qua control;
-- Với privileged/high-risk account, chuyển specialist/dual control;
-- Ghi ticket, actor, verification method và approval reference;
-- Thông báo qua kênh độc lập đã đăng ký khi factor thay đổi;
-- Escalate khi có dấu hiệu social engineering.
+- Follow approved identity verification procedures;
+- Use multiple independent signals suited to risk, never solely public data;
+- Never ask for or accept OTPs, passwords, seeds, recovery codes, or session tokens;
+- Never verify by calling back a phone number or email newly changed in the same request;
+- Never treat urgency pressure or seniority as justification to skip controls;
+- Escalate privileged/high-risk accounts to specialists/dual control;
+- Log ticket, actor, verification method, and approval reference;
+- Notify via an independent registered channel when factors change;
+- Escalate upon indicators of social engineering.
 
-Không công khai chi tiết câu hỏi hoặc tín hiệu xác minh nội bộ cho người không có quyền. Các bước phải được thiết kế và kiểm thử theo policy của tổ chức.
+Do not publish exact verification questions or internal signals to unauthorized people. Design and test steps against organizational policy.
 
-### 18.2. Những yêu cầu cần tăng cường xác minh
+### 18.2. Requests Requiring Strengthened Verification
 
-- Reset MFA sau khi mất thiết bị;
-- Thêm authenticator mới khi không còn factor cũ;
-- Đổi recovery email/phone;
-- Tắt MFA tạm thời;
-- Khôi phục privileged/admin account;
-- Thay đổi factor ngay sau password reset hoặc suspicious login;
-- Yêu cầu xử lý ngoài giờ hoặc bypass approval;
-- Nhiều ticket từ cùng nguồn/đối tượng trong thời gian ngắn.
+- Resetting MFA after device loss;
+- Adding a new authenticator when no old factor remains;
+- Changing recovery email/phone;
+- Temporarily disabling MFA;
+- Recovering privileged/admin accounts;
+- Factor changes immediately after password reset or suspicious sign-in;
+- After-hours requests or approval-bypass requests;
+- Multiple tickets from the same source/target in a short span.
 
-## 19. Quy trình hỗ trợ khi mất thiết bị
+## 19. Lost-Device Support Workflow
 
-Một workflow an toàn:
+A safe workflow:
 
-1. Mở ticket và xác nhận account/resource;
-2. Thực hiện identity verification theo assurance level;
-3. Đánh giá dấu hiệu mất cắp, compromise hay chỉ mất quyền truy cập;
-4. Nếu có risk, revoke authenticator/device/session phù hợp;
-5. Xác định access cần bị hạn chế trong lúc recovery;
-6. Cấp phương thức recovery được policy cho phép;
-7. Enrollment authenticator mới qua flow đã xác minh;
-8. Gửi notification qua contact channel đã đăng ký và chưa bị nghi compromise;
-9. Xác nhận factor cũ không còn dùng được;
-10. Đóng ticket với audit evidence và hướng dẫn user.
+1. Open ticket and confirm target account/resource;
+2. Perform identity verification matching the assurance level;
+3. Assess indicators of theft/compromise versus simple loss of access;
+4. If risk exists, revoke affected authenticators/devices/sessions;
+5. Identify access requiring restriction during recovery;
+6. Issue a policy-permitted recovery method;
+7. Enroll the new authenticator through a verified flow;
+8. Send notifications to registered channels not suspected compromised;
+9. Confirm old factors no longer work;
+10. Close ticket with audit evidence and user guidance.
 
-Nếu identity verification không đạt, không reset factor chỉ để giải quyết SLA ticket. Chuyển cấp theo support/security escalation path.
+If identity verification fails, never reset a factor just to meet ticket SLAs. Follow support/security escalation paths.
 
-## 20. Đào tạo đội hỗ trợ và vận hành
+## 20. Training Support and Operations Teams
 
-Training nên theo role và risk, không chỉ gửi một tài liệu chung.
+Training should match roles and risks rather than distributing a single generic slide deck.
 
-| Nhóm | Năng lực cần có |
+| Group | Required Capabilities |
 |---|---|
-| Helpdesk/frontline | Identity verification, lost-device workflow, red flags, escalation |
-| IAM/security operations | Enrollment/revocation, policy, audit, exception, incident triage |
-| Service desk leads | Approval authority, quality review, staffing và escalation |
+| Helpdesk / frontline | Identity verification, lost-device workflows, red flags, escalation |
+| IAM / security operations | Enrollment/revocation, policies, auditing, exceptions, incident triage |
+| Service desk leads | Approval authority, quality reviews, staffing, and escalation |
 | Incident responders | Containment, evidence preservation, session/factor revocation |
 | Administrators | Privileged MFA, break-glass, change controls |
-| Managers/business owners | Risk acceptance, exception accountability, user communication |
+| Managers / business owners | Risk acceptance, exception accountability, user communication |
 | End users | Phishing awareness, reporting, device loss, push fatigue |
 
-Đào tạo phải có thực hành tình huống và đánh giá năng lực. Việc hoàn tất một khóa học không tự chứng minh người học có thể xử lý yêu cầu reset an toàn.
+Training must include scenario practice and competency checks. Completing a course alone does not prove staff can handle reset requests safely.
 
-## 21. Nội dung đào tạo helpdesk
+## 21. Helpdesk Training Curriculum
 
-Các module thực hành:
+Hands-on modules:
 
-- Nhận diện yêu cầu reset factor có dấu hiệu social engineering;
-- Xác minh identity theo policy mà không hỏi secret;
-- Phân biệt lost device, device replacement và suspected compromise;
-- Dùng approval/dual control đúng mức risk;
-- Kiểm tra account/session state và notification channels;
-- Không tắt MFA vĩnh viễn để giải quyết sự cố;
-- Ghi audit evidence tối thiểu cần thiết;
-- Escalate khi requester gây áp lực, có mismatch hoặc yêu cầu vượt quyền;
-- Bảo vệ dữ liệu cá nhân trong ticket và chat;
-- Thực hiện handoff khi sự cố vượt ca.
+- Recognizing social engineering indicators in factor reset requests;
+- Verifying identity per policy without asking for secrets;
+- Distinguishing lost devices, device replacements, and suspected compromises;
+- Applying approvals/dual control matching risk tier;
+- Inspecting account/session states and notification channels;
+- Never permanently disabling MFA to resolve tickets;
+- Recording minimum required audit evidence;
+- Escalating when requesters exert pressure, details mismatch, or bypasses are requested;
+- Protecting personal data in tickets and chats;
+- Executing cross-shift handoffs during ongoing incidents.
 
-### 21.1. Kịch bản luyện tập
+### 21.1. Practice Scenarios
 
-**Kịch bản A — Mất điện thoại:** Người dùng không còn authenticator device. Nhân viên cần đi qua identity verification và recovery workflow.
+**Scenario A — Lost Phone:** User no longer has their authenticator device. Staff must follow identity verification and recovery workflows.
 
-**Kịch bản B — Quản lý yêu cầu bypass:** Requester nói đang họp gấp và yêu cầu tắt MFA ngay. Nhân viên phải giữ approval boundary và cung cấp escalation route.
+**Scenario B — Manager Demands Bypass:** Requester claims an urgent meeting and demands immediate MFA disablement. Staff must hold approval boundaries and provide the escalation route.
 
-**Kịch bản C — Privileged account:** Admin mất security key. Nhóm phải áp dụng recovery assurance và dual control phù hợp.
+**Scenario C — Privileged Account:** Admin loses a security key. Team must apply recovery assurance and dual control per policy.
 
-**Kịch bản D — Nghi ngờ phishing:** Người dùng nhận nhiều push prompts không tự khởi tạo. Helpdesk cần hướng dẫn từ chối prompt, báo cáo và chuyển security operations.
+**Scenario D — Suspected Phishing:** User receives unsolicited push prompts. Helpdesk instructs the user to deny prompts, report, and escalate to security operations.
 
-**Kịch bản E — Recovery contact vừa đổi:** Người yêu cầu muốn reset MFA và đổi số liên hệ trong cùng ticket. Nhân viên cần nhận diện risk và yêu cầu independent verification.
+**Scenario E — Recovery Contact Recently Changed:** Requester asks to reset MFA and change contact phone number in the same ticket. Staff must spot the risk and require independent verification.
 
-## 22. Incident response cho MFA
+## 22. MFA Incident Response
 
-MFA-related incident có thể liên quan:
+MFA incidents may involve:
 
-- Account takeover sau phishing/credential theft;
-- MFA fatigue hoặc push bombing;
-- SIM swap/phone number takeover;
-- Authenticator/device bị mất hoặc bị đánh cắp;
+- Account takeover after phishing/credential theft;
+- MFA fatigue or push bombing;
+- SIM swap / phone number takeover;
+- Lost or stolen authenticators/devices;
 - Recovery/helpdesk social engineering;
 - Unauthorized authenticator enrollment;
 - Admin account compromise;
-- IdP outage hoặc federation misconfiguration;
-- OTP delivery/provider failure;
-- Secret/seed/recovery code leakage;
-- Exception abuse hoặc bypass path;
-- Logging/retention misconfiguration làm lộ dữ liệu.
+- IdP outages or federation misconfigurations;
+- OTP delivery/provider failures;
+- Secret/seed/recovery-code leakage;
+- Exception abuse or bypass paths;
+- Logging/retention misconfigurations leaking data.
 
-Severity dựa trên account privilege, scope, data access, persistence, confidence và business impact. Không xếp severity chỉ theo số lượng failed MFA attempts.
+Severity reflects account privilege, scope, data access, persistence, confidence, and business impact. Never grade severity solely on failed MFA attempt counts.
 
-## 23. Playbook: nghi ngờ account takeover/MFA compromise
+## 23. Playbook: Suspected Account Takeover / MFA Compromise
 
 ### 23.1. Triage
 
-- Xác định account, privilege, application và last known good state;
-- Xem sign-in/MFA events, enrollment/recovery changes và session activity;
-- Kiểm tra IP/device/risk signals trong giới hạn privacy;
-- Xác định session/token và downstream access;
-- Tìm các account khác có cùng indicators;
-- Bảo toàn evidence và incident timeline.
+- Identify account, privilege, applications, and last known good state;
+- Inspect sign-in/MFA events, enrollment/recovery changes, and session activity;
+- Check IP/device/risk signals within privacy bounds;
+- Identify active sessions/tokens and downstream access;
+- Hunt for other accounts sharing the same indicators;
+- Preserve evidence and incident timelines.
 
 ### 23.2. Containment
 
-Theo policy và authority:
+Within policy and authority:
 
-- Disable/restrict account hoặc revoke session/token khi phù hợp;
-- Revoke authenticator nghi compromise;
-- Chặn hoặc giới hạn risky access path;
-- Bảo vệ privileged accounts và sensitive applications;
-- Đóng exception không còn an toàn;
-- Phối hợp security/IAM/application owners;
-- Thông báo người dùng qua kênh đáng tin cậy.
+- Disable/restrict accounts or revoke sessions/tokens where warranted;
+- Revoke suspected compromised authenticators;
+- Block or restrict risky access paths;
+- Protect privileged accounts and sensitive applications;
+- Close unsafe exceptions;
+- Coordinate security/IAM/application owners;
+- Notify users via trusted channels.
 
-Không xóa audit evidence hoặc reset mọi factor hàng loạt khi chưa đánh giá blast radius và recovery impact.
+Never delete audit evidence or mass-reset all factors before assessing blast radius and recovery impact.
 
-### 23.3. Eradication và recovery
+### 23.3. Eradication and Recovery
 
-- Xác minh nguyên nhân và persistence;
-- Reset/re-enroll factor qua identity verification mạnh;
-- Rotate/revoke credentials liên quan nếu cần;
-- Thu hồi session, refresh token và delegated access;
-- Kiểm tra recovery contact, forwarding và account settings;
-- Xác minh các authenticator trái phép đã bị loại bỏ;
-- Theo dõi sign-in, enrollment và risky events sau recovery;
-- Ghi residual risk và user notification.
+- Determine root cause and persistence mechanisms;
+- Reset/re-enroll factors via strong identity verification;
+- Rotate/revoke related credentials where needed;
+- Revoke sessions, refresh tokens, and delegated access;
+- Audit recovery contacts, forwarding rules, and account settings;
+- Confirm all unauthorized authenticators are removed;
+- Monitor sign-ins, enrollments, and risky events post-recovery;
+- Document residual risk and user notifications.
 
-## 24. Playbook: MFA fatigue hoặc push bombing
+## 24. Playbook: MFA Fatigue or Push Bombing
 
-Nếu người dùng nhận push prompts không tự khởi tạo:
+When users receive unsolicited push prompts:
 
-1. Hướng dẫn từ chối prompt và không approve để “làm cho hết”;
-2. Báo cáo qua security channel được chỉ định;
-3. Kiểm tra sign-in attempts, source patterns và session events;
-4. Đánh giá password/credential compromise;
-5. Revoke sessions hoặc reset credential theo incident policy;
-6. Kiểm tra enrollment/recovery changes;
-7. Cân nhắc chuyển sang phishing-resistant method;
-8. Theo dõi repeat attempts và related accounts;
-9. Cung cấp user communication và support guidance.
+1. Instruct them to deny prompts and never approve just to "make them stop";
+2. Report via the designated security channel;
+3. Inspect sign-in attempts, source patterns, and session events;
+4. Assess password/credential compromise;
+5. Revoke sessions or reset credentials per incident policy;
+6. Audit enrollment/recovery changes;
+7. Consider migrating to phishing-resistant methods;
+8. Monitor repeat attempts and related accounts;
+9. Provide user communication and support guidance.
 
-Không yêu cầu người dùng gửi screenshot chứa OTP, recovery code hoặc thông tin nhạy cảm.
+Never ask users to send screenshots containing OTPs, recovery codes, or sensitive details.
 
-## 25. Playbook: IdP outage hoặc MFA provider failure
+## 25. Playbook: IdP Outage or MFA Provider Failure
 
-Khi IdP hoặc MFA provider không khả dụng:
+When the IdP or MFA provider is unavailable:
 
-- Xác nhận phạm vi và dependency bị ảnh hưởng;
-- Phân biệt authentication outage với network/application outage;
-- Xác định critical services và user groups;
-- Kiểm tra failover/alternate authenticator path đã được phê duyệt;
-- Không tắt MFA toàn cục để khôi phục availability nếu chưa có risk authority;
-- Dùng emergency access theo break-glass policy, scope tối thiểu và audit;
-- Thông báo status/ETA dưới dạng confirmed/unknown;
-- Theo dõi backlog và session expiry;
-- Khi provider phục hồi, xác minh sign-in, factor validation và audit events;
-- Thu hồi emergency access và thực hiện post-incident review.
+- Confirm impacted scope and dependencies;
+- Separate authentication outages from network/application outages;
+- Identify critical services and user groups;
+- Check pre-approved failover / alternative authenticator paths;
+- Never disable MFA globally for availability without explicit risk authority;
+- Use emergency access under break-glass policy with minimal scope and auditing;
+- Communicate status/ETA transparently as confirmed/unknown;
+- Monitor backlogs and session expirations;
+- Once providers recover, verify sign-ins, factor validation, and audit events;
+- Revoke emergency access and run a post-incident review.
 
-Fallback phải được thiết kế và diễn tập trước. Không tạo bypass mới trong lúc outage mà không có approval, guardrails và expiry.
+Fallbacks must be pre-designed and rehearsed. Never invent ad-hoc bypasses mid-outage without approvals, guardrails, and expiry.
 
-## 26. Change control cho MFA policy
+## 26. Change Control for MFA Policy
 
-Thay đổi MFA policy, factor support, session duration hoặc recovery workflow cần:
+Changes to MFA policies, supported factors, session lifetimes, or recovery workflows require:
 
-- Change request và risk assessment;
-- Scope/user cohort xác định;
-- Compatibility và dependency review;
-- Test trên pilot/staging;
+- Change request and risk assessment;
+- Defined scope/user cohort;
+- Compatibility and dependency review;
+- Pilot/staging testing;
 - User/support communication;
 - Rollback/disable plan;
-- Approval theo authority;
-- Monitoring sau rollout;
-- Exception handling cho user bị ảnh hưởng;
-- Post-change validation và review.
+- Approval per authority;
+- Post-rollout monitoring;
+- Exception handling for impacted users;
+- Post-change validation and review.
 
-Không thay đổi policy trực tiếp trong incident mà không ghi decision, approver và phạm vi. Emergency change phải theo break-glass/change policy.
+Never edit policies directly mid-incident without recording decisions, approvers, and scope. Emergency changes must follow break-glass/change policies.
 
-## 27. Metrics và indicators
+## 27. Metrics and Indicators
 
-| Metric | Mục đích | Cách diễn giải |
+| Metric | Purpose | Interpretation |
 |---|---|---|
-| MFA coverage | Tỷ lệ account thuộc scope đã enroll MFA phù hợp | Segment theo privilege/app, không chỉ toàn tổ chức |
-| Phishing-resistant coverage | Tỷ lệ account high-risk dùng factor chống phishing | Ưu tiên privileged/high-impact |
-| Enrollment failure rate | Lỗi khi đăng ký factor | Phân biệt UX, device và identity proofing |
-| MFA challenge failure rate | Challenge thất bại | Phân tích theo method và risk context |
-| Recovery/reset volume | Tần suất recovery/reset | Spike có thể là UX issue hoặc attack |
-| Unauthorized factor change attempts | Attempt thay đổi factor không hợp lệ | Correlate với helpdesk/identity events |
-| Exception count and age | Số lượng và tuổi exception | Theo dõi overdue/renewal |
-| Expired exception still active | Exception vẫn hoạt động sau expiry | Mục tiêu kiểm soát phải rõ |
-| Helpdesk verification compliance | Ticket tuân thủ identity verification | Audit sample, không chỉ checkbox |
-| MFA incident rate | Incident theo account/method/failure mode | Có denominator phù hợp |
-| Time to revoke compromised factor | Thời gian từ xác nhận tới revoke | Theo severity và coverage |
-| Audit completeness | Event có actor, target, outcome, approval | Hỗ trợ investigation |
-| Secret leakage findings | Secret xuất hiện trong logs/tickets | Theo dõi containment và deletion evidence |
-| Training assessment pass | Năng lực theo role sau thực hành | Kết hợp retest và quality review |
+| MFA coverage | Share of in-scope accounts enrolled in appropriate MFA | Segment by privilege/app, not just org-wide |
+| Phishing-resistant coverage | Share of high-risk accounts using phishing-resistant factors | Prioritize privileged/high-impact accounts |
+| Enrollment failure rate | Factor registration errors | Separate UX, device, and identity proofing issues |
+| MFA challenge failure rate | Failed challenges | Segment by method and risk context |
+| Recovery / reset volume | Frequency of recovery/reset | Spikes may signal UX issues or attacks |
+| Unauthorized factor change attempts | Invalid factor modification attempts | Correlate with helpdesk/identity events |
+| Exception count and age | Quantity and age of exceptions | Track overdue/renewals |
+| Expired exceptions still active | Exceptions remaining active past expiry | Control enforcement gap requiring resolution |
+| Helpdesk verification compliance | Tickets meeting identity verification standards | Audit samples, not just checkboxes |
+| MFA incident rate | Incidents by account/method/failure mode | Pair with appropriate denominators |
+| Time to revoke compromised factors | Time from confirmation to revocation | Segment by severity and propagation coverage |
+| Audit completeness | Events containing actor, target, outcome, approval | Supports investigations |
+| Secret leakage findings | Secrets appearing in logs/tickets | Track containment and deletion evidence |
+| Training assessment pass | Competency by role after hands-on drills | Pair with retesting and quality reviews |
 
-Metrics không nên khuyến khích giảm recovery requests bằng cách làm quy trình khó tiếp cận. Cần cân bằng security, accessibility, support quality và user impact.
+Metrics must not incentivize cutting recovery volume by making recovery inaccessible. Balance security, accessibility, support quality, and user impact.
 
-## 28. Governance và review cadence
+## 28. Governance and Review Cadence
 
-| Cadence | Hoạt động | Output |
+| Cadence | Activity | Output |
 |---|---|---|
-| Liên tục | Monitoring enrollment, factor changes, risky sign-ins và exception expiry | Alerts/cases |
-| Hàng tuần | Review suspicious MFA events và overdue exceptions | Triage/actions |
-| Hàng tháng | Review helpdesk reset quality, training gaps và audit samples | Corrective actions |
-| Hàng quý | Review MFA policy, factor coverage, retention và recovery controls | Policy decision/roadmap |
-| Sau incident | Postmortem, evidence/retention review và control changes | Verified actions |
-| Khi có thay đổi lớn | Triggered policy/security/privacy review | Updated risk assessment |
+| Continuous | Monitor enrollments, factor changes, risky sign-ins, and exception expiry | Alerts/cases |
+| Weekly | Review suspicious MFA events and overdue exceptions | Triage/actions |
+| Monthly | Review helpdesk reset quality, training gaps, and audit samples | Corrective actions |
+| Quarterly | Review MFA policies, factor coverage, retention, and recovery controls | Policy decisions/roadmap |
+| Post-incident | Postmortem, evidence/retention review, and control updates | Verified actions |
+| Major changes | Triggered policy/security/privacy review | Updated risk assessment |
 
-Tần suất phải theo risk và obligations. Critical/privileged environments có thể cần review thường xuyên hơn; dữ liệu và policy owner phải xác định cadence.
+Frequency should match risk and obligations. Critical/privileged environments may require more frequent reviews; data and policy owners must define cadences.
 
-## 29. Mẫu MFA policy review record
+## 29. MFA Policy Review Record Template
 
 ```markdown
 # MFA Policy Review Record
@@ -604,7 +604,7 @@ Tần suất phải theo risk và obligations. Critical/privileged environments 
 - Next review:
 ```
 
-## 30. Mẫu exception register
+## 30. Exception Register Template
 
 ```yaml
 exception_id: MFA-EX-EXAMPLE-001
@@ -638,9 +638,9 @@ audit:
   approval_reference: APPROVAL-EXAMPLE-001
 ```
 
-Ví dụ là dữ liệu giả. Không sao chép account reference, ngày hoặc role mẫu vào môi trường thật mà không qua policy và approval.
+This example uses dummy data. Never copy sample account references, dates, or roles into production without policy and approval.
 
-## 31. Mẫu retention schedule entry
+## 31. Retention Schedule Entry Template
 
 ```yaml
 data_class: mfa_authentication_audit
@@ -679,9 +679,9 @@ access:
   access_audited: true
 ```
 
-Thời hạn `policy-defined` phải được thay bằng schedule đã phê duyệt cho từng jurisdiction, purpose và data class. Đây là cấu trúc ví dụ, không phải chỉ thị giữ dữ liệu vô thời hạn.
+The `policy-defined` duration must be replaced with the approved schedule per jurisdiction, purpose, and data class. This is an example structure, not a mandate to retain data indefinitely.
 
-## 32. Mẫu helpdesk verification checklist
+## 32. Helpdesk Verification Checklist Template
 
 ```markdown
 # MFA Support Verification Record
@@ -704,49 +704,49 @@ Thời hạn `policy-defined` phải được thay bằng schedule đã phê duy
 - Reviewer:
 ```
 
-Không ghi câu trả lời bí mật, OTP, recovery code hoặc tài liệu định danh nhạy cảm không cần thiết vào ticket. Lưu kết quả và reference theo support policy.
+Never record secret answers, OTPs, recovery codes, or unnecessary sensitive ID documents inside tickets. Store results and references per support policy.
 
-## 33. Diễn tập và đánh giá năng lực
+## 33. Drills and Competency Assessment
 
-Các bài tabletop/functional exercise nên kiểm tra:
+Tabletop/functional exercises should test:
 
-- Người dùng báo mất thiết bị;
-- Helpdesk nhận yêu cầu reset từ người giả mạo;
-- Privileged account mất security key;
-- MFA push fatigue đang diễn ra;
-- Authenticator mới được enroll sau suspicious login;
-- Exception hết hạn nhưng account vẫn có access;
-- Log phát hiện accidental secret leakage;
-- IdP outage và emergency access;
-- Factor bị compromise cần revoke/re-enroll;
-- Support team cần handoff qua nhiều ca.
+- User reporting a lost device;
+- Helpdesk receiving a reset request from an impersonator;
+- Privileged account losing a security key;
+- Active MFA push fatigue;
+- New authenticator enrolled after a suspicious login;
+- Expired exception where the account still retains access;
+- Logs revealing accidental secret leakage;
+- IdP outage and emergency access;
+- Compromised factor needing revocation/re-enrollment;
+- Support team executing handoffs across multiple shifts.
 
-Đánh giá theo hành vi: xác minh identity đúng, không hỏi secret, escalation đúng role, revoke đúng scope, bảo toàn evidence, ghi audit và xác nhận recovery. Sau exercise, tạo corrective action có owner, deadline và tiêu chí retest.
+Assess observable behaviors: accurate identity verification, never asking for secrets, proper role escalation, scoped revocation, evidence preservation, audit logging, and recovery validation. After exercises, assign corrective actions with owners, deadlines, and retest criteria.
 
-## 34. Checklist triển khai vận hành MFA
+## 34. MFA Operations Implementation Checklist
 
-- [ ] Policy có owner, version, scope và review trigger.
-- [ ] Required factors được phân loại theo account/application risk.
-- [ ] Privileged accounts có assurance phù hợp.
-- [ ] Enrollment, replacement, recovery và revocation có kiểm soát.
-- [ ] Session/step-up policy được xác định.
-- [ ] Exception có rationale, scope, compensating control, approver và expiry.
-- [ ] Renewal là quyết định mới và có remediation plan.
-- [ ] Expired exception được phát hiện và xử lý.
-- [ ] Retention schedule phân theo data class và purpose.
-- [ ] OTP, seed, private key, recovery code và token không xuất hiện trong logs/tickets.
-- [ ] Redaction được test và secret leakage có incident path.
-- [ ] Legal hold, backup và deletion lifecycle được mô tả.
-- [ ] Privacy/data minimization và access audit được review.
-- [ ] Helpdesk identity verification được chuẩn hóa và audit.
-- [ ] Support không yêu cầu người dùng chia sẻ secret hoặc approve prompt không rõ.
-- [ ] Privileged reset/factor change có approval/dual control theo policy.
-- [ ] MFA incident playbooks bao phủ takeover, fatigue, loss và provider outage.
-- [ ] Containment/recovery có session revocation, factor revocation và validation.
-- [ ] Break-glass có scope, expiry, audit và hậu kiểm.
-- [ ] Training theo role có thực hành và đánh giá.
-- [ ] Metrics có denominator, segmentation và owner.
-- [ ] Có governance cadence và triggered review.
-- [ ] Findings từ incident/audit/exercise có corrective action và verification.
+- [ ] Policy defines owner, version, scope, and review triggers.
+- [ ] Required factors are tiered by account/application risk.
+- [ ] Privileged accounts enforce commensurate assurance.
+- [ ] Enrollment, replacement, recovery, and revocation are controlled.
+- [ ] Session/step-up policies are defined.
+- [ ] Exceptions carry rationale, scope, compensating controls, approver, and expiry.
+- [ ] Renewals require fresh decisions and remediation plans.
+- [ ] Expired exceptions are detected and remediated.
+- [ ] Retention schedules are segmented by data class and purpose.
+- [ ] OTPs, seeds, private keys, recovery codes, and tokens never appear in logs/tickets.
+- [ ] Redaction is tested and secret leakage has an incident path.
+- [ ] Legal hold, backup, and deletion lifecycles are documented.
+- [ ] Privacy/data minimization and access audits are reviewed.
+- [ ] Helpdesk identity verification is standardized and audited.
+- [ ] Support never asks users to share secrets or approve unrecognized prompts.
+- [ ] Privileged resets/factor changes require approval/dual control per policy.
+- [ ] MFA incident playbooks cover takeovers, fatigue, loss, and provider outages.
+- [ ] Containment/recovery includes session revocation, factor revocation, and validation.
+- [ ] Break-glass enforces scope, expiry, auditing, and post-use review.
+- [ ] Role-based training includes hands-on practice and assessment.
+- [ ] Metrics include denominators, segmentation, and owners.
+- [ ] Governance cadence and triggered reviews exist.
+- [ ] Findings from incidents, audits, and exercises have corrective actions and verification.
 
-**Ghi nhớ:** Vận hành MFA bền vững cần chính sách được rà soát, dữ liệu được lưu đúng mục đích, ngoại lệ có thời hạn và đội hỗ trợ được huấn luyện để bảo vệ quy trình recovery. Giữ audit metadata đủ cho điều tra nhưng không ghi secret xác thực; yêu cầu approval và expiry cho exception; xác minh identity trước khi reset factor; và diễn tập các tình huống compromise, fatigue, mất thiết bị và IdP outage. Các nguyên tắc này áp dụng độc lập với ngôn ngữ của giao diện hay tài liệu; localization không được làm thay đổi assurance hoặc control.
+**Remember:** Sustainable MFA operations require regularly reviewed policies, purpose-bound data retention, time-bound exceptions, and support teams trained to protect recovery workflows. Keep audit metadata sufficient for investigation without logging authentication secrets; mandate approvals and expirations for exceptions; verify identity before resetting factors; and drill scenarios for compromise, fatigue, device loss, and IdP outages. These principles apply independently of interface or documentation language; localization must never alter assurance or controls.

@@ -1,701 +1,701 @@
 # Progressive security
 
-**Progressive security** là cách thiết kế bảo mật theo mức độ rủi ro và độ nhạy của hành động. Hệ thống cho phép người dùng hoàn thành tác vụ thông thường bằng phiên và phương thức xác thực hiện có; khi bối cảnh thay đổi hoặc hành động có hậu quả lớn hơn, hệ thống yêu cầu thêm bằng chứng phù hợp như passkey, MFA chống phishing, xác minh lại gần đây hoặc approval độc lập. Mức bảo vệ tăng theo nhu cầu thực tế thay vì buộc mọi người thực hiện cùng một chuỗi xác minh nặng cho mọi thao tác.
+**Progressive security** is an approach to designing security controls based on the risk level and sensitivity of an action. The system lets users complete routine tasks with their existing session and authentication method; when context changes or an action carries higher consequences, the system requires stronger or fresher evidence such as a passkey, phishing-resistant MFA, recent re-verification, or independent approval. Protection scales with actual need rather than forcing everyone through the same heavy verification sequence for every operation.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, người học tìm hiểu nguyên lý xác thực danh tính từ credential, password, MFA, passkey và certificate đến token, session, identity linking và account recovery. Progressive security kết nối các thành phần này thành trải nghiệm nhất quán: hệ thống biết bằng chứng nào đã có, bằng chứng đó còn mới và đủ mạnh không, hành động sắp thực hiện có rủi ro gì, và khi nào cần step-up hoặc từ chối.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, learners study identity authentication principles ranging from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. Progressive security connects these components into a cohesive experience: the system knows what proof already exists, whether that proof is still fresh and strong enough, what risks the upcoming action carries, and when to step up or deny.
 
-Điểm cốt lõi: **tăng mức xác minh phải dựa trên policy rõ ràng, tín hiệu có giới hạn và giải thích được cho người dùng**. Risk score không phải bằng chứng danh tính; một thiết bị quen thuộc không làm token sai chữ ký trở nên hợp lệ; và step-up thành công không tự cấp quyền vượt quá authorization policy. Progressive security chỉ điều chỉnh cách thu thập bằng chứng và mức assurance cần thiết cho hành động.
+Key takeaway: **increasing verification must rely on explicit policy, bounded signals, and clear explanations to the user**. A risk score is not proof of identity; a familiar device never makes an invalid token signature valid; and passing step-up never grants permissions beyond authorization policy. Progressive security only governs how evidence is gathered and the assurance level required for an action.
 
-## 1. Progressive security là gì?
+## 1. What is progressive security?
 
-Progressive security là mô hình áp dụng các lớp kiểm soát tăng dần theo ngữ cảnh. Người dùng bắt đầu với một mức xác thực cơ bản phù hợp với account và tác vụ. Nếu hệ thống phát hiện điều kiện cần bảo vệ cao hơn, nó có thể yêu cầu xác minh lại, thêm factor, dùng authenticator mạnh hơn, chờ approval hoặc từ chối hành động.
+Progressive security is a model that applies graduated layers of control based on context. Users start with a baseline authentication level appropriate for the account and task. If the system detects conditions requiring stronger protection, it may require re-verification, an additional factor, a stronger authenticator, approval, or denial of the action.
 
-Ví dụ:
-- Xem nội dung thông thường bằng session đang hoạt động.
-- Khi thay đổi email hoặc số điện thoại, yêu cầu re-authentication gần đây.
-- Khi thêm passkey mới, yêu cầu một authenticator hiện có hoặc recovery proofing.
-- Khi xuất dữ liệu nhạy cảm, yêu cầu passkey hoặc MFA phishing-resistant.
-- Khi cấp role quản trị, yêu cầu step-up và approval độc lập.
-- Khi phát hiện token/session bất thường, yêu cầu xác minh lại hoặc revoke theo policy.
+Examples:
+- Reading normal content with an active session.
+- Requiring recent re-authentication when changing an email address or phone number.
+- Requiring an existing authenticator or recovery proofing when adding a new passkey.
+- Requiring a passkey or phishing-resistant MFA when exporting sensitive data.
+- Requiring step-up and independent approval when granting admin roles.
+- Requiring re-verification or revoking per policy when anomalous tokens/sessions are detected.
 
-Progressive security không chỉ là “thêm MFA khi thấy lạ”. Nó bao gồm phân loại hành động, đánh giá assurance/freshness, quản lý session, kiểm soát recovery, thông báo minh bạch và xử lý trường hợp người dùng không thể hoàn tất step-up.
+Progressive security is more than “add MFA when something looks weird”. It spans action classification, assurance/freshness evaluation, session management, recovery controls, transparent messaging, and handling cases where users cannot complete step-up.
 
-### 1.1. Phân biệt progressive security với các khái niệm gần
+### 1.1. Distinguishing progressive security from related concepts
 
-| Khái niệm | Trọng tâm | Ví dụ |
+| Concept | Focus | Example |
 | --- | --- | --- |
-| **Progressive security** | Tăng kiểm soát theo risk và action sensitivity. | Yêu cầu passkey khi thay đổi recovery method. |
-| **Step-up authentication** | Yêu cầu bằng chứng xác thực bổ sung hoặc mạnh hơn. | Dùng security key trước khi cấp quyền admin. |
-| **Risk-based authentication** | Dùng tín hiệu để ước lượng rủi ro và chọn policy. | Phát hiện refresh token reuse hoặc thiết bị mới. |
-| **Continuous authentication** | Đánh giá lại trust trong suốt session hoặc khi có event. | Revoke session khi credential bị báo lộ. |
-| **Progressive profiling** | Thu thập thêm thông tin hồ sơ theo nhu cầu. | Yêu cầu thông tin thanh toán khi user mua hàng. |
+| **Progressive security** | Scaling controls by risk and action sensitivity. | Requiring a passkey when changing recovery methods. |
+| **Step-up authentication** | Requiring additional or stronger authentication proof. | Using a security key before granting admin rights. |
+| **Risk-based authentication** | Using signals to estimate risk and select policy. | Detecting refresh token reuse or a new device. |
+| **Continuous authentication** | Re-evaluating trust throughout a session or on events. | Revoking sessions when credentials are reported leaked. |
+| **Progressive profiling** | Collecting additional profile details as needed. | Asking for billing info when a user makes a purchase. |
 
-Progressive profiling không đồng nghĩa progressive security. Thu thập thêm profile data không tự tăng assurance và có thể làm tăng rủi ro privacy nếu không có mục đích rõ.
+Progressive profiling is not progressive security. Gathering extra profile data does not inherently increase assurance and can increase privacy risk if done without a clear purpose.
 
-### 1.2. Vì sao cần progressive security?
+### 1.2. Why is progressive security needed?
 
-Nếu mọi thao tác đều yêu cầu xác minh mạnh nhất, trải nghiệm trở nên chậm và người dùng có thể tìm cách né tránh hoặc chấp nhận prompt một cách máy móc. Nếu chỉ dùng một mức xác thực cho mọi tác vụ, account đã đăng nhập có thể thực hiện hành động nhạy cảm mà không có bằng chứng mới.
+If every operation demanded the strongest verification, the experience would become slow and users might seek workarounds or approve prompts mechanically. Conversely, if a single authentication level covered all tasks, a signed-in account could execute sensitive actions without fresh proof.
 
-Progressive security giúp:
-- Giảm friction ở tác vụ ít rủi ro.
-- Tăng assurance ở thời điểm có hậu quả lớn.
-- Giảm cơ hội attacker tận dụng session đã bị chiếm.
-- Hạn chế prompt MFA không cần thiết.
-- Tạo policy dễ giải thích và kiểm toán.
-- Giữ đường recovery an toàn khi authenticator bị mất.
+Progressive security helps:
+- Reduce friction on low-risk tasks.
+- Increase assurance at high-consequence moments.
+- Shrink the window for attackers exploiting hijacked sessions.
+- Minimize unnecessary MFA prompts.
+- Build explainable, auditable policies.
+- Maintain safe recovery paths when authenticators are lost.
 
-## 2. Các thành phần của quyết định progressive security
+## 2. Components of a progressive security decision
 
-Một quyết định tốt kết hợp ít nhất bốn thành phần: principal/session context, action sensitivity, risk signals và assurance requirement.
+A sound decision combines at least four components: principal/session context, action sensitivity, risk signals, and assurance requirements.
 
-### 2.1. Principal và session context
+### 2.1. Principal and session context
 
-Context có thể gồm:
-- Principal đã được xác minh theo issuer và subject.
-- Authentication method đã dùng.
-- Thời điểm authentication gần nhất.
-- Assurance class hoặc authentication context.
-- Session age, idle age và absolute expiry.
-- Session/device binding nếu hệ thống hỗ trợ.
-- Token issuer, audience, scope và trạng thái.
-- Các sự kiện gần đây như recovery, password reset hoặc authenticator change.
+Context may include:
+- Principal verified by issuer and subject.
+- Authentication method used.
+- Timestamp of most recent authentication.
+- Assurance class or authentication context.
+- Session age, idle age, and absolute expiry.
+- Session/device binding if supported by the system.
+- Token issuer, audience, scopes, and status.
+- Recent events such as recovery, password reset, or authenticator changes.
 
-Chỉ dùng context được xác minh từ nguồn tin cậy. Không lấy role hoặc identity từ header do client tự khai.
+Use only context verified from trusted sources. Never trust roles or identities asserted in client-supplied headers.
 
 ### 2.2. Action sensitivity
 
-Phân loại action theo tác động nếu bị thực hiện trái phép:
+Classify actions by impact if performed without authorization:
 - Public/read-only.
-- Thay đổi preference ít nhạy cảm.
-- Truy cập dữ liệu cá nhân.
-- Thay đổi login identifier hoặc recovery channel.
-- Thêm/xóa authenticator.
-- Tạo API key hoặc OAuth grant.
-- Chuyển tiền, ký duyệt hoặc export dữ liệu lớn.
-- Cấp quyền, thay policy hoặc quản trị tenant.
+- Low-sensitivity preference changes.
+- Accessing personal data.
+- Changing login identifiers or recovery channels.
+- Adding/removing authenticators.
+- Creating API keys or OAuth grants.
+- Funds transfer, signing approvals, or bulk data exports.
+- Granting privileges, changing policies, or tenant administration.
 
-Không phải mọi endpoint cùng một mức rủi ro. Một action đọc hồ sơ có thể ít nhạy cảm hơn action đổi email dùng để reset password.
+Not every endpoint carries the same risk. Reading a profile is less sensitive than changing the email used for password resets.
 
 ### 2.3. Risk signals
 
-Tín hiệu có thể gồm:
-- Login failure hoặc credential stuffing pattern.
-- Token refresh reuse hoặc session anomaly.
-- Thiết bị mới hoặc device posture thay đổi.
-- IP/ASN/region thay đổi ở mức khái quát.
-- Session age hoặc authentication freshness.
-- Account recovery vừa diễn ra.
-- Password, passkey hoặc MFA factor vừa thay đổi.
-- Request rate và hành vi transaction bất thường.
-- Known compromised credential hoặc threat intelligence đã xác minh.
+Signals may include:
+- Login failures or credential stuffing patterns.
+- Token refresh reuse or session anomalies.
+- New devices or changed device posture.
+- Coarse-grained IP/ASN/region changes.
+- Session age or authentication freshness.
+- Recent account recovery activity.
+- Recent changes to passwords, passkeys, or MFA factors.
+- Anomalous request rates and transaction behaviors.
+- Known compromised credentials or verified threat intelligence.
 
-Tín hiệu phải được đánh giá theo chất lượng và nguồn. Một IP mới có thể là VPN hoặc mạng di động; một user agent mới có thể do cập nhật trình duyệt. Không coi một tín hiệu yếu là bằng chứng compromise.
+Signals must be evaluated by quality and source. A new IP may simply reflect a VPN or mobile network; a new user agent may stem from a browser update. Never treat a weak signal as proof of compromise.
 
-### 2.4. Assurance requirement
+### 2.4. Assurance requirements
 
-Policy xác định loại bằng chứng cần thiết:
-- Session hiện tại còn hợp lệ.
-- Re-authentication bằng credential đã đăng ký.
-- MFA bổ sung.
-- Phishing-resistant authenticator như passkey/WebAuthn hoặc security key.
-- Certificate/workload identity với proof phù hợp.
-- Approval từ người có thẩm quyền khác.
-- Identity proofing hoặc recovery flow.
-- Từ chối nếu không thể đạt assurance cần thiết.
+Policy specifies the required evidence:
+- Existing session remains valid.
+- Re-authentication with a registered credential.
+- Additional MFA.
+- Phishing-resistant authenticator such as passkey/WebAuthn or security key.
+- Certificate/workload identity with appropriate proof.
+- Approval from another authorized party.
+- Identity proofing or recovery workflow.
+- Denial if required assurance cannot be reached.
 
-Yêu cầu phải gắn với action và threat model. Không dùng nhãn “MFA passed” chung chung nếu một factor có thể bị phishing hoặc không đáp ứng mức assurance mong muốn.
+Requirements must map to the action and threat model. Avoid generic “MFA passed” flags if a factor is phishable or falls short of desired assurance.
 
-## 3. Phân loại mức bảo vệ theo hành động
+## 3. Classifying protection levels by action
 
-Một ma trận action-to-assurance giúp team sản phẩm, security và UX thống nhất khi nào cần step-up.
+An action-to-assurance matrix aligns product, security, and UX teams on when step-up is needed.
 
-| Mức hành động | Ví dụ | Kiểm soát tham khảo |
+| Action level | Examples | Reference controls |
 | --- | --- | --- |
-| **Mức 0 — Public** | Đọc trang công khai. | Không yêu cầu authentication nếu không có dữ liệu riêng. |
-| **Mức 1 — Routine** | Xem dashboard cá nhân, preference. | Session hợp lệ và authorization thông thường. |
-| **Mức 2 — Sensitive** | Xem dữ liệu riêng tư, tải báo cáo cá nhân. | Session còn mới; step-up khi risk tăng hoặc policy yêu cầu. |
-| **Mức 3 — Security change** | Đổi email, đổi password, thêm passkey, đổi recovery method. | Re-authentication bằng authenticator hiện có; thông báo kênh đã xác minh. |
-| **Mức 4 — High impact** | Export dữ liệu lớn, phê duyệt giao dịch, cấp API credential. | Phishing-resistant step-up, transaction binding và xác nhận rõ. |
-| **Mức 5 — Privileged** | Cấp admin role, thay trust policy, quản trị identity provider. | Authenticator mạnh, freshness ngắn, dual control/approval và audit. |
+| **Level 0 — Public** | Reading public pages. | No authentication required if no private data is involved. |
+| **Level 1 — Routine** | Viewing personal dashboard, preferences. | Valid session and standard authorization. |
+| **Level 2 — Sensitive** | Viewing private data, downloading personal reports. | Fresh session; step-up when risk rises or policy requires. |
+| **Level 3 — Security change** | Changing email, password, adding passkeys, changing recovery methods. | Re-authentication via existing authenticator; notify verified channels. |
+| **Level 4 — High impact** | Bulk data export, transaction approval, issuing API credentials. | Phishing-resistant step-up, transaction binding, and explicit confirmation. |
+| **Level 5 — Privileged** | Granting admin roles, editing trust policies, managing identity providers. | Strong authenticator, short freshness window, dual control/approval, and audit. |
 
-Các mức trên là ví dụ để thiết kế policy, không phải chuẩn assurance chính thức. Tổ chức cần ánh xạ chúng tới risk appetite, yêu cầu pháp lý, assurance framework và khả năng của authenticator.
+These tiers illustrate policy design rather than formal assurance standards. Organizations should map them to their risk appetite, legal obligations, assurance frameworks, and authenticator capabilities.
 
-### 3.1. Không dùng một factor cho mọi cấp
+### 3.1. Do not use one factor for every tier
 
-Password có thể đủ cho một số luồng thông thường nếu policy cho phép, nhưng không chống phishing. SMS OTP có thể hữu ích như fallback trong một số bối cảnh, nhưng không tương đương passkey hoặc security key chống phishing. Chọn factor theo threat model, không theo sự tiện lợi của API.
+Passwords may suffice for routine flows if policy permits, yet they are not phishing-resistant. SMS OTP may serve as a fallback in certain contexts, but it does not equal phishing-resistant passkeys or security keys. Choose factors by threat model, not API convenience.
 
-### 3.2. Tách xác thực khỏi authorization
+### 3.2. Separate authentication from authorization
 
-Step-up chứng minh user đã cung cấp bằng chứng mạnh hơn hoặc mới hơn. Nó không tự cấp role hoặc scope mới. Sau step-up, backend vẫn phải kiểm tra:
-- Principal có quyền trên resource không?
-- Action có nằm trong scope/role hiện tại không?
-- Tenant/resource mapping có đúng không?
-- Có approval hoặc segregation-of-duties requirement không?
-- Resource có bị khóa hoặc policy deny không?
+Step-up proves the user supplied stronger or fresher evidence. It does not grant new roles or scopes. After step-up, the backend must still verify:
+- Does the principal have rights to the resource?
+- Is the action within current scopes/roles?
+- Is tenant/resource mapping valid?
+- Are approval or segregation-of-duties requirements met?
+- Is the resource locked or denied by policy?
 
-## 4. Authentication freshness và session context
+## 4. Authentication freshness and session context
 
-Freshness là mức độ gần đây của lần xác thực hoặc step-up. Một session có thể vẫn active nhưng authentication đã quá cũ đối với hành động nhạy cảm.
+Freshness measures how recently authentication or step-up occurred. A session may still be active while its authentication is too stale for a sensitive operation.
 
-### 4.1. Session age không đồng nghĩa authentication freshness
+### 4.1. Session age does not equal authentication freshness
 
-Session được tạo lúc 09:00 và có thể tiếp tục tới cuối ngày. Nếu user re-authenticate lúc 14:00, freshness cho thao tác sau 14:00 khác với thời điểm tạo session ban đầu. Hệ thống cần lưu thời điểm xác thực thực tế và context của lần xác minh gần nhất.
+A session created at 09:00 may run until evening. If the user re-authenticates at 14:00, freshness for actions after 14:00 differs from initial session creation time. Systems must record actual authentication timestamps and the context of the latest verification.
 
-Phân biệt:
-- **Session creation time:** lúc session được tạo.
-- **Authentication time:** lúc principal được xác minh.
-- **Step-up time:** lúc yêu cầu assurance bổ sung được hoàn tất.
-- **Last activity:** lúc session được sử dụng.
-- **Token issue time:** lúc token được phát hành.
-- **Token expiry:** thời điểm token không còn hợp lệ.
+Distinguish:
+- **Session creation time:** when the session was created.
+- **Authentication time:** when the principal was verified.
+- **Step-up time:** when additional assurance was completed.
+- **Last activity:** when the session was last used.
+- **Token issue time:** when the token was minted.
+- **Token expiry:** when the token ceases to be valid.
 
-Không dùng last activity để giả định authentication vừa diễn ra.
+Never use last activity to assume authentication happened recently.
 
 ### 4.2. Freshness policy
 
-Ví dụ minh họa:
-- Tác vụ routine có thể dùng session trong giới hạn idle/absolute timeout.
-- Đổi recovery email yêu cầu authentication trong vài phút gần nhất.
-- Thay đổi authenticator yêu cầu re-authentication bằng factor hiện có.
-- Cấp admin role yêu cầu phishing-resistant step-up và approval mới.
-- Giao dịch giá trị cao yêu cầu xác nhận gắn với chính transaction.
+Illustrative examples:
+- Routine tasks can use the session within idle/absolute timeouts.
+- Changing recovery email requires authentication within the last few minutes.
+- Modifying authenticators requires re-authentication with an existing factor.
+- Granting admin roles requires fresh phishing-resistant step-up and approval.
+- High-value transactions require confirmation bound to the specific transaction.
 
-Thời hạn thực tế cần dựa trên rủi ro và khả năng sử dụng. Không chọn con số chỉ vì dễ cấu hình.
+Actual durations must balance risk and usability rather than picking numbers for configuration convenience.
 
-### 4.3. Dùng authentication context
+### 4.3. Using authentication context
 
-Với OIDC, application có thể sử dụng các claim/context như auth_time, acr và amr theo profile và mapping đã xác minh. Với protocol khác, dùng field tương ứng. Không suy ra mức assurance chỉ từ chuỗi tên method nếu issuer không có contract rõ.
+In OIDC, applications can inspect claims/context such as `auth_time`, `acr`, and `amr` per verified profiles and mappings. Other protocols use equivalent fields. Never infer assurance solely from method name strings without a clear issuer contract.
 
-Nếu context không đủ hoặc không đáng tin, yêu cầu step-up hoặc từ chối action theo policy.
+If context is insufficient or untrusted, require step-up or deny the action per policy.
 
-## 5. Risk engine và policy decision
+## 5. Risk engine and policy decision
 
-Risk engine thu thập tín hiệu và đưa ra risk assessment; policy engine quyết định hành động. Tách hai phần giúp tránh việc một điểm số không giải thích được trực tiếp cấp quyền.
+The risk engine gathers signals and produces a risk assessment; the policy engine decides the action. Separating them prevents an unexplainable score from directly granting access.
 
 ### 5.1. Risk assessment
 
-Một mô hình đơn giản có thể phân loại:
-- Low: không thấy tín hiệu bất thường đáng kể.
-- Medium: có một hoặc nhiều tín hiệu cần xác minh thêm.
-- High: có dấu hiệu compromise hoặc hành động có hậu quả lớn.
-- Critical: có bằng chứng rõ về credential/session compromise hoặc policy violation.
+A simple model may classify:
+- Low: no significant anomalous signals observed.
+- Medium: one or more signals warrant extra verification.
+- High: compromise indicators present or high-consequence action.
+- Critical: clear evidence of credential/session compromise or policy violation.
 
-Các mức phải có định nghĩa, nguồn tín hiệu và cách xử lý. Không giả định risk score có ý nghĩa giống nhau giữa các hệ thống.
+Tiers require clear definitions, signal sources, and handling rules. Never assume risk scores share identical meanings across systems.
 
 ### 5.2. Policy decision
 
-Decision có thể là:
-- Allow với session hiện tại.
-- Allow nhưng giới hạn action.
+Decisions can be:
+- Allow with current session.
+- Allow with action restrictions.
 - Require re-authentication.
-- Require step-up factor cụ thể.
-- Require approval độc lập.
-- Delay/pending để user xác nhận qua kênh tin cậy.
-- Deny và revoke session/credential.
-- Escalate tới review/helpdesk.
+- Require a specific step-up factor.
+- Require independent approval.
+- Delay/hold pending confirmation via a trusted channel.
+- Deny and revoke session/credential.
+- Escalate to review/helpdesk.
 
-Risk engine không nên trả về “allow” trực tiếp mà bỏ qua authorization và validation bắt buộc.
+The risk engine should never return “allow” directly while bypassing mandatory authorization and validation.
 
-### 5.3. Policy có thể giải thích
+### 5.3. Explainable policies
 
-Mỗi decision nên có:
+Every decision should carry:
 - Action/resource.
-- Risk category và signal family.
+- Risk category and signal family.
 - Assurance requirement.
-- Decision và reason code.
+- Decision and reason code.
 - Policy version.
-- Thời điểm và TTL của challenge.
-- Hướng xử lý nếu user không hoàn tất.
+- Timestamp and challenge TTL.
+- Handling path if the user does not complete it.
 - Audit reference.
 
-Không cần hiển thị chi tiết detector hoặc threshold cho end user nếu điều đó giúp attacker né kiểm soát. Nhưng UX nên giải thích lý do ở mức hữu ích, ví dụ “Bạn cần xác minh lại trước khi thay đổi phương thức khôi phục”.
+Avoid exposing detector details or thresholds to end users when that would aid evasion. However, UX should explain reasons helpfully, e.g., “You need to re-verify before changing your recovery method”.
 
-## 6. Step-up authentication trong trải nghiệm người dùng
+## 6. Step-up authentication in the user experience
 
-Step-up là điểm tương tác nhạy cảm. Một prompt không rõ ràng có thể khiến người dùng chấp nhận request phishing hoặc nhầm lẫn giữa thao tác của mình và của attacker.
+Step-up is a sensitive interaction point. An unclear prompt can trick users into accepting phished requests or confusing their own actions with an attacker’s.
 
-### 6.1. Thời điểm yêu cầu step-up
+### 6.1. When to prompt for step-up
 
-Yêu cầu step-up ngay trước action cần bảo vệ, hoặc trước khi hoàn tất một transaction có thể bị thay đổi. Tránh hỏi quá sớm rồi dùng kết quả cho một hành động khác sau thời gian dài.
+Require step-up immediately before the protected action, or prior to finalizing a mutable transaction. Avoid asking too early and applying the result to a different action much later.
 
-Step-up nên được gắn với:
+Step-up should bind to:
 - Account/principal.
 - Session.
-- Action và resource.
-- Transaction payload hoặc transaction reference.
+- Action and resource.
+- Transaction payload or reference.
 - Challenge nonce.
 - TTL.
 - Required assurance.
 - Policy version.
 
-Nếu user thay đổi người nhận, số tiền, recovery email hoặc target role sau khi xác minh, challenge cũ không được tự động áp dụng cho payload mới.
+If the user changes the recipient, amount, recovery email, or target role after verifying, the previous challenge must never apply automatically to the modified payload.
 
-### 6.2. Chọn factor phù hợp
+### 6.2. Choosing suitable factors
 
-- Passkey/WebAuthn có thể cung cấp xác minh gắn với RP ID và chống phishing tốt.
-- Security key có thể phù hợp cho account đặc quyền.
-- TOTP có thể tăng lớp bảo vệ nhưng mã có thể bị phishing hoặc relay.
-- Push approval cần hiển thị transaction context và chống push fatigue.
-- Certificate/mTLS phù hợp cho workload/service identity.
-- Recovery proofing cần quy trình riêng khi factor chính bị mất.
+- Passkey/WebAuthn offers RP-ID-bound verification and strong phishing resistance.
+- Security keys suit privileged accounts.
+- TOTP adds a layer, though codes can be phished or relayed.
+- Push approval must show transaction context and resist push fatigue.
+- Certificates/mTLS suit workload/service identities.
+- Recovery proofing needs dedicated flows when primary factors are lost.
 
-Không yêu cầu thêm factor yếu hơn chỉ để hoàn tất luồng nếu policy yêu cầu phishing-resistant assurance.
+Never accept adding a weaker factor just to finish a flow when policy demands phishing-resistant assurance.
 
 ### 6.3. Transaction confirmation
 
-Với hành động có hậu quả lớn, chỉ xác minh “đúng người” có thể chưa đủ. User cần xác nhận chính xác hành động:
-- Ai là người nhận?
-- Số tiền hoặc dữ liệu nào sẽ được chuyển/xuất?
-- Quyền nào sẽ được cấp?
-- Email hoặc phone nào sẽ được thay đổi?
-- Thiết bị nào sẽ được đăng ký?
+For high-consequence actions, proving “the right person” may not be enough. Users must confirm the exact action:
+- Who is the recipient?
+- What amount or data will be transferred/exported?
+- Which privileges will be granted?
+- Which email or phone number will be changed?
+- Which device will be registered?
 
-Challenge phải ràng buộc với payload. Nếu payload đổi, cần tạo transaction/challenge mới.
+Challenges must bind to the payload. If the payload changes, generate a new transaction/challenge.
 
-### 6.4. Chống prompt fatigue
+### 6.4. Preventing prompt fatigue
 
-- Không gửi nhiều push challenge song song.
-- Không lặp prompt không giải thích.
-- Có nút từ chối hoặc báo cáo request không do user khởi tạo.
-- Rate limit challenge và approval.
-- Hiển thị context đủ để nhận ra request lạ.
-- Sau nhiều lần từ chối, đánh giá session/credential theo policy.
+- Never send parallel push challenges.
+- Never repeat prompts without explanation.
+- Include a button to deny or report uninitiated requests.
+- Rate-limit challenges and approvals.
+- Display enough context to spot unfamiliar requests.
+- After repeated denials, evaluate the session/credential per policy.
 
-Không dùng “Approve” một chạm thiếu context cho thao tác nhạy cảm.
+Never use contextless one-tap “Approve” prompts for sensitive operations.
 
-## 7. Trải nghiệm khi risk tăng
+## 7. Experience when risk increases
 
-Một hệ thống tốt giải thích điều gì đang xảy ra mà không làm lộ tín hiệu phát hiện quá chi tiết.
+A good system explains what is happening without exposing overly detailed detection signals.
 
-### 7.1. Thông điệp cho người dùng
+### 7.1. User messaging
 
-Thông điệp nên:
-- Nêu hành động cần xác minh.
-- Nói vì sao cần thêm bước ở mức tổng quát.
-- Hướng dẫn factor được chấp nhận.
-- Cho biết challenge hết hạn khi nào.
-- Có cách hủy hoặc báo cáo.
-- Không tiết lộ token, rule ID, threshold hoặc dữ liệu của người dùng khác.
+Messages should:
+- State the action needing verification.
+- Give a high-level reason for the extra step.
+- Guide users toward accepted factors.
+- State when the challenge expires.
+- Offer a way to cancel or report.
+- Never expose tokens, rule IDs, thresholds, or other users’ data.
 
-Ví dụ: “Để bảo vệ tài khoản, hãy xác minh bằng passkey trước khi thêm phương thức đăng nhập mới.”
+Example: “To protect your account, verify with your passkey before adding a new sign-in method.”
 
-### 7.2. Không dùng thông điệp gây hoảng sợ
+### 7.2. Avoid alarming messaging
 
-Nếu chỉ là thiết bị mới hoặc session cũ, không nên khẳng định “tài khoản đã bị tấn công”. Nói rõ hệ thống cần xác minh thêm. Nếu có bằng chứng compromise, cung cấp hướng dẫn containment cụ thể và kênh hỗ trợ chính thức.
+If it is merely a new device or an aging session, do not claim “your account has been attacked”. State clearly that additional verification is required. If evidence of compromise exists, provide specific containment steps and official support channels.
 
-### 7.3. Hỗ trợ người dùng không có factor
+### 7.3. Assisting users without a factor
 
-Nếu user mất điện thoại hoặc security key:
-- Cung cấp recovery path đã được phê duyệt.
-- Không tự hạ assurance mà không có proofing.
-- Giải thích thời gian chờ hoặc approval nếu có.
-- Cho phép hủy request.
-- Thông báo qua kênh đã xác minh trước đó.
-- Không yêu cầu user gửi OTP, password hoặc recovery code cho support.
+If a user lost their phone or security key:
+- Provide an approved recovery path.
+- Never lower assurance automatically without proofing.
+- Explain any waiting period or approval step.
+- Allow cancelling the request.
+- Notify via previously verified channels.
+- Never ask users to send OTPs, passwords, or recovery codes to support.
 
-Recovery là một luồng có risk riêng; attacker có thể cố tình kích hoạt step-up để ép user chuyển sang fallback yếu.
+Recovery carries its own risks; attackers may deliberately trigger step-up to push users toward weaker fallbacks.
 
-## 8. Progressive security theo vòng đời account
+## 8. Progressive security across the account lifecycle
 
-Progressive controls không chỉ xảy ra trong login. Chúng áp dụng xuyên suốt vòng đời credential, session và quyền.
+Progressive controls extend beyond login. They apply throughout the credential, session, and permission lifecycle.
 
 ### 8.1. Enrollment
 
-Khi tạo account hoặc đăng ký credential:
-- Xác minh identity theo mức phù hợp.
-- Xác nhận email/phone qua flow an toàn nếu dùng làm identifier/recovery.
-- Khuyến khích đăng ký phương thức dự phòng.
-- Yêu cầu re-authentication trước khi thêm factor vào account đang hoạt động.
-- Thông báo khi authenticator mới được thêm.
-- Không coi thiết bị vừa cài app là trusted chỉ vì có device ID.
+When creating accounts or registering credentials:
+- Verify identity at an appropriate level.
+- Confirm email/phone via secure flows if used as identifiers/recovery.
+- Encourage registering backup methods.
+- Require re-authentication before adding factors to active accounts.
+- Alert when new authenticators are added.
+- Never treat an app-installed device as trusted solely because of a device ID.
 
 ### 8.2. Login
 
-- Dùng authentication method theo account policy.
-- Đánh giá risk context.
-- Step-up khi có tín hiệu hoặc action cần assurance cao.
-- Giới hạn attempts và chống credential stuffing.
-- Tạo session với timeout và binding phù hợp.
-- Ghi audit event và metric an toàn.
+- Apply authentication methods per account policy.
+- Evaluate risk context.
+- Step up on risk signals or high-assurance actions.
+- Rate-limit attempts and counter credential stuffing.
+- Create sessions with suitable timeouts and bindings.
+- Record audit events and safe metrics.
 
-### 8.3. Trong session
+### 8.3. During a session
 
-- Enforce idle/absolute timeout.
-- Đánh giá lại khi credential, account hoặc device state thay đổi.
-- Yêu cầu step-up cho action nhạy cảm.
-- Revoke khi phát hiện compromise.
-- Không kéo dài session chỉ vì user đang hoạt động nếu absolute timeout đã đạt.
-- Không để background polling giả lập user activity nếu policy không cho phép.
+- Enforce idle/absolute timeouts.
+- Re-evaluate when credential, account, or device state changes.
+- Require step-up for sensitive actions.
+- Revoke on detected compromise.
+- Do not extend sessions merely for activity once absolute timeout is reached.
+- Do not let background polling simulate user activity unless permitted by policy.
 
-### 8.4. Credential và account changes
+### 8.4. Credential and account changes
 
-Các thao tác như đổi password, thay email, thêm passkey, xóa MFA, tạo API key hoặc link IdP cần policy riêng. Một session bình thường không mặc nhiên đủ cho mọi thay đổi.
+Operations like changing passwords, changing emails, adding passkeys, removing MFA, generating API keys, or linking IdPs require dedicated policies. A standard session does not automatically suffice for every change.
 
-### 8.5. Logout và recovery
+### 8.5. Logout and recovery
 
-Logout phải revoke server-side theo kiến trúc và giải thích phạm vi local/global. Recovery phải xác minh bằng chứng độc lập, revoke credential cũ bị ảnh hưởng và yêu cầu enrollment lại theo policy.
+Logout must revoke server-side per architecture and clearly communicate local vs. global scope. Recovery must verify independent evidence, revoke affected old credentials, and require re-enrollment per policy.
 
-## 9. Progressive security và chống phishing
+## 9. Progressive security and phishing defense
 
-Progressive security cần tránh tạo prompt mà attacker có thể relay hoặc social-engineer.
+Progressive security must avoid generating prompts attackers can relay or social-engineer.
 
-### 9.1. Ưu tiên phishing-resistant authentication
+### 9.1. Prioritize phishing-resistant authentication
 
-Passkey/WebAuthn và security key gắn với RP ID/origin giúp chống phishing tốt hơn password/TOTP. Với thao tác đặc quyền, có thể yêu cầu authenticator phishing-resistant thay vì chỉ thêm một OTP.
+Passkeys/WebAuthn and security keys bound to RP ID/origin resist phishing better than passwords/TOTP. For privileged operations, mandate phishing-resistant authenticators rather than simply adding another OTP.
 
-### 9.2. Hiển thị đúng origin và hành động
+### 9.2. Display accurate origins and actions
 
-- Không yêu cầu user nhập OTP vào trang do support gửi.
-- Không yêu cầu đọc recovery code qua điện thoại.
-- Push prompt phải hiển thị account, action và transaction context.
-- Passkey prompt phải xuất hiện trong đúng app/site origin.
-- Thông báo bảo mật phải dùng domain/app chính thức.
-- Cung cấp cách từ chối và báo cáo prompt lạ.
+- Never ask users to type OTPs into pages sent by support.
+- Never ask users to read recovery codes over the phone.
+- Push prompts must display account, action, and transaction context.
+- Passkey prompts must appear on the authentic app/site origin.
+- Security alerts must reference official domains/apps.
+- Provide ways to deny and report unfamiliar prompts.
 
-### 9.3. Step-up không phải bằng chứng chống phishing tuyệt đối
+### 9.3. Step-up is not an absolute phishing shield
 
-MFA có thể bị relay, push fatigue hoặc social engineering. Risk engine có thể hỗ trợ phát hiện nhưng không thay thế protocol chống phishing, origin binding, transaction binding và user education.
+MFA can suffer relay attacks, push fatigue, or social engineering. Risk engines assist detection, yet never replace phishing-resistant protocols, origin binding, transaction binding, and user education.
 
-## 10. Privacy và công bằng trong risk-based UX
+## 10. Privacy and fairness in risk-based UX
 
-Risk signals có thể liên quan đến vị trí, thiết bị, mạng, hành vi và thói quen. Thu thập quá mức có thể gây xâm phạm riêng tư hoặc làm sai quyết định.
+Risk signals can touch location, devices, networks, behavior, and habits. Over-collection invades privacy or distorts decisions.
 
 ### 10.1. Data minimization
 
-- Chỉ dùng tín hiệu cần cho mục đích xác thực.
-- Ưu tiên region/ASN class thay vì lưu vị trí chính xác nếu không cần.
-- Không lưu device fingerprint rộng nếu không có cơ sở và policy.
-- Giới hạn retention của risk feature.
-- Tách dữ liệu risk khỏi nội dung business.
-- Không đưa user ID/IP/token thô vào metric label.
-- Document nguồn, purpose, owner và access control.
+- Use only signals required for authentication.
+- Prefer coarse regions/ASN classes over exact location when sufficient.
+- Avoid storing broad device fingerprints without clear justification and policy.
+- Limit retention of risk features.
+- Separate risk data from business content.
+- Never include raw user IDs/IPs/tokens in metric labels.
+- Document source, purpose, owner, and access control.
 
-### 10.2. False positive và false negative
+### 10.2. False positives and false negatives
 
-False positive có thể khóa người dùng hợp lệ, đặc biệt khi:
-- User đổi điện thoại hoặc đi du lịch.
-- VPN hoặc mạng di động làm IP thay đổi.
-- Trình duyệt cập nhật.
-- Người dùng có khuyết tật hoặc dùng assistive technology.
-- Đồng hồ thiết bị lệch.
-- Nhiều người dùng chung thiết bị hợp lệ.
+False positives can lock out legitimate users, especially when:
+- Users switch phones or travel.
+- VPNs or mobile carriers shift IPs.
+- Browsers update.
+- Users have disabilities or use assistive technology.
+- Device clocks drift.
+- Multiple legitimate users share a device.
 
-False negative có thể để attacker dùng session hoặc credential bị chiếm. Cần theo dõi cả hai loại lỗi và có con đường hỗ trợ an toàn.
+False negatives let attackers abuse hijacked sessions or credentials. Monitor both error classes and maintain safe support paths.
 
-### 10.3. Không dùng thuộc tính nhạy cảm làm proxy tùy tiện
+### 10.3. Do not use sensitive attributes as arbitrary proxies
 
-Không suy ra risk từ chủng tộc, tôn giáo, sức khỏe, giới tính hoặc thuộc tính nhạy cảm khác. Không dùng vùng địa lý hoặc thiết bị như một proxy thiếu kiểm chứng cho đặc điểm cá nhân. Review feature, bias và impact trước khi triển khai.
+Never infer risk from race, religion, health, gender, or other protected characteristics. Do not treat geographic regions or devices as unvalidated proxies for personal traits. Review features, bias, and impact before rollout.
 
-### 10.4. Giải thích và khiếu nại
+### 10.4. Explanation and appeals
 
-Người dùng cần biết:
-- Vì sao một hành động bị yêu cầu xác minh thêm.
-- Có thể hoàn tất bằng cách nào.
-- Làm gì nếu không có factor.
-- Làm sao báo cáo yêu cầu không phải của mình.
-- Cách yêu cầu review nếu bị chặn nhầm.
+Users need to know:
+- Why an action required additional verification.
+- How to complete it.
+- What to do if lacking a factor.
+- How to report an unfamiliar request.
+- How to request a review if wrongly blocked.
 
-## 11. Accessibility và inclusive authentication
+## 11. Accessibility and inclusive authentication
 
-Một policy bảo mật không nên mặc định mọi người đều có cùng thiết bị, khả năng vận động, thị giác, thính giác hoặc kết nối mạng.
+Security policies should never assume everyone shares the same devices, motor abilities, vision, hearing, or network connectivity.
 
-Cần xem xét:
-- Passkey có thể dùng trên nhiều platform và thiết bị hỗ trợ.
-- Có phương thức dự phòng an toàn khi user không thể dùng biometric hoặc security key.
-- Không yêu cầu thao tác drag/drop hoặc nhận diện hình ảnh nếu có lựa chọn accessible.
-- Hỗ trợ screen reader và keyboard navigation.
-- Không dùng timeout quá ngắn cho người cần thêm thời gian.
-- Không yêu cầu nghe mã qua điện thoại làm lựa chọn duy nhất.
-- Có flow phục hồi khi thiết bị hỏng hoặc mất.
-- Thông báo lỗi nêu cách khắc phục thay vì chỉ hiện mã kỹ thuật.
+Consider:
+- Passkeys usable across multiple platforms and assistive devices.
+- Safe backup methods when users cannot use biometrics or security keys.
+- Avoiding drag/drop or visual-recognition challenges where accessible choices exist.
+- Supporting screen readers and keyboard navigation.
+- Avoiding short timeouts for users needing extra time.
+- Never forcing voice-phone codes as the sole option.
+- Providing recovery flows when devices break or go missing.
+- Error messages explaining remediation instead of raw error codes.
 
-Accessibility không có nghĩa bỏ xác minh. Nó yêu cầu nhiều con đường xác minh có assurance tương đương phù hợp với policy.
+Accessibility never means dropping verification. It requires multiple verification paths offering equivalent assurance aligned with policy.
 
-## 12. Policy state machine cho progressive security
+## 12. Policy state machine for progressive security
 
-Một state machine giúp client và server xử lý step-up nhất quán.
+A state machine keeps client and server step-up handling consistent.
 
-| Trạng thái | Ý nghĩa | Chuyển tiếp |
+| State | Meaning | Transitions |
 | --- | --- | --- |
-| **normal** | Session đáp ứng yêu cầu hiện tại. | step_up_required, restricted hoặc revoked. |
-| **step_up_required** | Action cần assurance/freshness cao hơn. | challenge_pending hoặc denied. |
-| **challenge_pending** | Challenge đã được tạo và đang chờ user. | verified, failed, expired hoặc cancelled. |
-| **verified** | Bằng chứng step-up hợp lệ cho transaction cụ thể. | action_authorized hoặc restricted. |
-| **action_authorized** | Authorization riêng cho action đã kiểm tra. | completed hoặc failed. |
-| **restricted** | Session chỉ được phép thực hiện một tập action giới hạn. | normal sau re-auth, revoked hoặc expired. |
-| **denied** | Policy từ chối action. | normal nếu không ảnh hưởng session; review nếu cần. |
-| **revoked** | Session hoặc credential không còn được tin cậy. | Recovery/re-enrollment theo flow riêng. |
-| **expired** | Session/challenge hết thời hạn. | Authentication/recovery mới. |
+| **normal** | Session meets current requirements. | `step_up_required`, `restricted`, or `revoked`. |
+| **step_up_required** | Action demands higher assurance/freshness. | `challenge_pending` or `denied`. |
+| **challenge_pending** | Challenge generated and awaiting user. | `verified`, `failed`, `expired`, or `cancelled`. |
+| **verified** | Step-up proof valid for specific transaction. | `action_authorized` or `restricted`. |
+| **action_authorized** | Explicit authorization verified for action. | `completed` or `failed`. |
+| **restricted** | Session permitted only a limited action set. | `normal` after re-auth, `revoked`, or `expired`. |
+| **denied** | Policy denies action. | `normal` if session unaffected; review if needed. |
+| **revoked** | Session or credential no longer trusted. | Recovery/re-enrollment via dedicated flow. |
+| **expired** | Session/challenge exceeded lifetime. | New authentication/recovery. |
 
 ### 12.1. Transaction binding
 
-Challenge cần ràng buộc:
-- Principal và session.
+Challenges must bind:
+- Principal and session.
 - Action/resource.
-- Transaction ID và payload hash/reference.
+- Transaction ID and payload hash/reference.
 - Nonce/challenge ID.
 - Required authenticator/assurance.
-- Issued-at và expiry.
+- Issued-at and expiry.
 - Policy version.
 - One-time consumption state.
 
-Không cho phép dùng một challenge xác minh “thêm passkey” để phê duyệt “đổi email” hoặc một transaction có payload khác.
+Never allow a challenge verified for “add passkey” to approve “change email” or a different transaction payload.
 
-### 12.2. Idempotency và race
+### 12.2. Idempotency and race conditions
 
-Nhiều request có thể gửi cùng challenge do retry hoặc nhiều tab. Server cần:
-- Consume challenge atomically.
-- Kiểm tra trạng thái và version.
-- Dùng idempotency key cho action có side effect.
-- Chặn replay và double submit.
-- Không cho response cũ ghi đè session state mới.
-- Hủy challenge khi account/session bị revoke.
+Multiple requests may submit the same challenge via retries or tabs. The server must:
+- Consume challenges atomically.
+- Check state and version.
+- Use idempotency keys for actions with side effects.
+- Block replays and double submissions.
+- Prevent stale responses from overwriting newer session state.
+- Cancel challenges if the account/session is revoked.
 
-## 13. Progressive security trong các tình huống thực tế
+## 13. Progressive security in real-world scenarios
 
-### 13.1. Đăng nhập từ thiết bị mới
+### 13.1. Signing in from a new device
 
-- Xác minh credential theo policy.
-- Đánh giá risk signals có độ tin cậy phù hợp.
-- Nếu cần, yêu cầu passkey hoặc MFA bổ sung.
-- Không tự động link identity theo email.
-- Thông báo đăng nhập mới qua kênh đã xác minh.
-- Tạo session với scope/timeout phù hợp.
+- Verify credentials per policy.
+- Evaluate risk signals of appropriate confidence.
+- Require passkey or additional MFA if needed.
+- Never auto-link identities by email.
+- Notify of new sign-ins via verified channels.
+- Mint sessions with suitable scopes/timeouts.
 
-### 13.2. Thay đổi recovery email
+### 13.2. Changing recovery email
 
-- Kiểm tra session và authentication freshness.
-- Re-authenticate bằng factor đã đăng ký trước.
-- Xác minh email mới bằng transaction riêng.
-- Thông báo tới email cũ hoặc kênh tin cậy đã đăng ký.
-- Có delay/review nếu risk cao.
-- Không cho email mới tự xác minh quyền sở hữu account hiện tại.
+- Check session and authentication freshness.
+- Re-authenticate using a previously registered factor.
+- Verify the new email in a separate transaction.
+- Notify the old email or registered trusted channels.
+- Apply delay/review if risk is elevated.
+- Never let the new email self-verify ownership of the existing account.
 
-### 13.3. Thêm passkey
+### 13.3. Adding a passkey
 
-- Yêu cầu re-authentication hoặc step-up.
-- Ràng buộc WebAuthn challenge với RP ID/origin và account.
-- Hiển thị thiết bị/credential enrollment context.
-- Xác nhận enrollment hoàn tất trước khi active.
-- Thông báo và cho phép revoke credential lạ.
-- Không xóa authenticator cuối cùng trước khi có recovery path.
+- Require re-authentication or step-up.
+- Bind the WebAuthn challenge to RP ID/origin and account.
+- Display device/credential enrollment context.
+- Confirm enrollment completes before activating.
+- Notify and allow revoking unfamiliar credentials.
+- Never remove the last authenticator before a recovery path exists.
 
-### 13.4. Tạo API key hoặc client credential
+### 13.4. Creating API keys or client credentials
 
-- Chỉ role có quyền mới được tạo.
-- Yêu cầu phishing-resistant step-up nếu key có quyền cao.
-- Hiển thị scope, expiry và owner.
-- Chỉ hiển thị secret một lần theo thiết kế.
-- Ghi audit reference, không ghi secret.
-- Có revoke/rotate và inventory.
+- Allow creation only by authorized roles.
+- Require phishing-resistant step-up for high-privilege keys.
+- Display scopes, expiry, and owner.
+- Show the secret once by design.
+- Record audit references without logging secrets.
+- Support revocation/rotation and inventory.
 
-### 13.5. Giao dịch giá trị cao
+### 13.5. High-value transactions
 
-- Kiểm tra token/session, freshness và authorization.
-- Yêu cầu step-up phù hợp.
-- Hiển thị recipient/amount hoặc payload thực tế.
-- Bind approval với transaction.
-- Chặn sửa payload sau khi xác nhận.
-- Ghi evidence về method, outcome và transaction reference.
+- Validate token/session, freshness, and authorization.
+- Require appropriate step-up.
+- Display actual recipient/amount or payload.
+- Bind approval to the transaction.
+- Reject payload edits after confirmation.
+- Record evidence of method, outcome, and transaction reference.
 
-### 13.6. Quản trị đặc quyền
+### 13.6. Privileged administration
 
-- Phishing-resistant authenticator.
-- Freshness ngắn.
-- Dual control khi cấp quyền hoặc thay trust configuration.
-- Tách requester và approver.
-- Session đặc quyền có lifetime ngắn hơn.
-- Audit đầy đủ và review định kỳ.
-- Break-glass có scope/time limit riêng.
+- Phishing-resistant authenticators.
+- Short freshness windows.
+- Dual control when granting privileges or editing trust configuration.
+- Separate requester and approver.
+- Shorter lifetimes on privileged sessions.
+- Full auditing and periodic reviews.
+- Break-glass access with dedicated scope/time limits.
 
-## 14. Khi step-up thất bại hoặc không thể thực hiện
+## 14. When step-up fails or cannot be completed
 
-Không phải mọi challenge đều hoàn tất. Hệ thống cần quyết định rõ cách xử lý mà không làm người dùng mắc kẹt hoặc tạo bypass.
+Not every challenge succeeds. Systems need clear rules so users do not get stranded and bypasses are not created.
 
-### 14.1. Phân biệt các kết quả
+### 14.1. Distinguishing outcomes
 
-- User từ chối challenge.
-- User không phản hồi và challenge timeout.
-- Authenticator không khả dụng.
-- Proof sai hoặc replay.
+- User denies challenge.
+- User fails to respond and challenge times out.
+- Authenticator unavailable.
+- Invalid proof or replay.
 - Provider outage.
 - Network timeout.
-- Policy deny do risk cao.
-- Account/session đã bị revoke.
-- Challenge bị hủy vì transaction thay đổi.
+- Policy denial due to high risk.
+- Account/session already revoked.
+- Challenge invalidated because transaction changed.
 
-Mỗi reason có hành vi khác nhau. Network outage không phải user failure; proof sai không nên được retry vô hạn; account revoked cần recovery hoặc support theo policy.
+Each reason demands distinct handling. A network outage is not a user failure; invalid proofs must not allow infinite retries; revoked accounts require recovery or support per policy.
 
-### 14.2. Fallback
+### 14.2. Fallbacks
 
-Fallback chỉ được dùng nếu:
-- Được policy cho phép trước.
-- Có assurance phù hợp với action.
-- Không phụ thuộc cùng một nguồn đã bị compromise.
-- Có rate limit và audit.
-- Không tạo downgrade âm thầm.
+Use a fallback only when:
+- Pre-approved by policy.
+- Assurance matches the action.
+- It does not rely on the same compromised source.
+- Rate limits and audits are enforced.
+- No silent downgrade occurs.
 
-Ví dụ có thể dùng security key dự phòng thay passkey trên thiết bị bị hỏng. Không tự chuyển từ phishing-resistant requirement sang SMS OTP nếu policy không cho phép.
+For instance, a backup security key can substitute for a passkey on a broken device. Never silently fall back from a phishing-resistant requirement to SMS OTP if policy forbids it.
 
-### 14.3. Hủy an toàn
+### 14.3. Safe cancellation
 
-Nếu user không thể hoàn tất:
-- Không thực hiện action đang chờ.
-- Giữ dữ liệu form ở trạng thái an toàn nếu phù hợp.
-- Hủy challenge khi hết TTL.
-- Không tạo side effect một phần.
-- Cho biết cách thử lại hoặc dùng recovery path.
-- Ghi outcome và reason code không chứa secret.
+If the user cannot finish:
+- Do not execute the pending action.
+- Preserve form data safely if appropriate.
+- Cancel challenges at TTL expiry.
+- Avoid partial side effects.
+- Explain how to retry or use a recovery path.
+- Log outcome and reason codes without secrets.
 
-## 15. Metrics và audit cho progressive security
+## 15. Metrics and auditing for progressive security
 
-Theo dõi hiệu quả policy mà không biến telemetry thành kho định danh.
+Track policy effectiveness without turning telemetry into an identity warehouse.
 
-### 15.1. Metric vận hành
+### 15.1. Operational metrics
 
-Có thể đo:
-- Step-up challenge issued.
+Measure:
+- Step-up challenges issued.
 - Step-up success/failure/timeout.
 - Challenge latency.
-- Tỷ lệ abandon.
-- Tỷ lệ fallback theo method class.
-- Action bị deny do freshness/assurance.
-- Session revoke do risk decision.
+- Abandonment rate.
+- Fallback rate by method class.
+- Actions denied due to freshness/assurance.
+- Sessions revoked by risk decisions.
 - False-positive review rate.
-- Provider error và challenge delivery failure.
-- Transaction completion sau step-up.
+- Provider errors and challenge delivery failures.
+- Transaction completion after step-up.
 
-Label nên là enum hữu hạn như action class, auth method class, result, reason và environment. Không dùng user ID, email, session ID, token hoặc raw IP làm label.
+Labels should be bounded enums like action class, auth method class, result, reason, and environment. Never use user IDs, emails, session IDs, tokens, or raw IPs as labels.
 
 ### 15.2. Audit evidence
 
-Ghi:
+Record:
 - Actor/principal reference.
-- Action/resource và transaction reference.
-- Risk category hoặc signal family đã phê duyệt.
-- Assurance requirement và authentication context.
+- Action/resource and transaction reference.
+- Approved risk category or signal family.
+- Assurance requirement and authentication context.
 - Challenge issued/completed/denied.
-- Policy version và reason code.
-- Approval/recovery reference nếu có.
-- Outcome và timestamp.
+- Policy version and reason code.
+- Approval/recovery reference if applicable.
+- Outcome and timestamp.
 
-Không ghi risk feature thô hoặc token/OTP vào audit nếu không có nhu cầu đã được phê duyệt.
+Do not log raw risk features or tokens/OTPs in audit logs unless explicitly approved.
 
-### 15.3. Đánh giá hiệu quả
+### 15.3. Evaluating effectiveness
 
 Review:
-- Tỷ lệ step-up theo action class.
-- Tỷ lệ hoàn tất và abandon.
-- False positive và support ticket.
-- Incident/ATO rate liên quan.
-- Thời gian hoàn tất tác vụ.
-- Tỷ lệ fallback yếu.
-- Chênh lệch tác động giữa nhóm người dùng.
-- Số prompt lặp lại hoặc push fatigue.
-- Tác động tới accessibility.
+- Step-up rate by action class.
+- Completion and abandonment rates.
+- False positives and support tickets.
+- Related incident/ATO rates.
+- Task completion times.
+- Weak fallback rates.
+- Disparate impact across user groups.
+- Repeated prompts or push fatigue.
+- Accessibility impact.
 
-Mục tiêu không phải tối đa hóa số lần step-up. Mục tiêu là đạt assurance cần thiết với friction, privacy và false-positive ở mức chấp nhận được.
+The goal is not maximizing step-up frequency. The goal is achieving required assurance with acceptable friction, privacy, and false-positive rates.
 
-## 16. Threat model cho progressive security
+## 16. Threat model for progressive security
 
-| Mối đe dọa | Cách xảy ra | Tác động | Kiểm soát |
+| Threat | How it happens | Impact | Controls |
 | --- | --- | --- | --- |
-| **Step-up phishing** | Attacker giả trang prompt để lấy OTP hoặc approval. | Credential bị relay hoặc user approve nhầm. | Passkey/security key, origin binding, transaction context và anti-phishing UX. |
-| **Push fatigue** | Gửi nhiều approval prompt tới user. | User chấp nhận để dừng làm phiền. | Rate limit, number matching/context, deny/report và alert. |
-| **Risk signal spoofing** | Client tự khai device/location/risk context. | Policy decision sai. | Tín hiệu server-verified, source trust và bounded feature. |
-| **Risk score over-trust** | Một điểm số tự động cấp quyền. | Bypass authentication/authorization. | Tách risk assessment, assurance và authorization. |
-| **Fallback downgrade** | Step-up thất bại rồi chuyển sang factor yếu. | Giảm assurance của action nhạy cảm. | Minimum assurance và fallback policy rõ. |
-| **Challenge replay** | Dùng lại challenge đã xác minh. | Thực hiện action ngoài transaction. | Nonce, TTL, one-time consume và transaction binding. |
-| **Payload substitution** | Đổi recipient/amount/role sau approval. | User xác nhận một action nhưng action khác được thực hiện. | Payload hash/reference binding và re-approval khi thay đổi. |
-| **Session fixation/theft** | Attacker dùng session đã chiếm để gọi action. | Vượt login step nhưng vẫn thao tác được. | Session rotation, binding, revoke và step-up theo action. |
-| **False positive lockout** | Risk engine đánh giá nhầm user hợp lệ. | Mất quyền truy cập, support burden. | Review, recovery path và theo dõi fairness. |
-| **Privacy over-collection** | Thu thập fingerprint/location quá mức. | Lộ dữ liệu và tracking. | Data minimization, purpose limitation và retention. |
-| **Accessibility exclusion** | Chỉ hỗ trợ một factor hoặc thao tác. | Người dùng không thể hoàn tất authentication. | Alternative factor có assurance tương đương và accessible flow. |
-| **Stale assurance** | Dùng kết quả step-up cũ cho action mới. | Action nhạy cảm được phép bằng bằng chứng đã cũ. | Freshness TTL, action binding và policy version. |
-| **Concurrent challenge race** | Hai tab/request consume cùng challenge. | Duplicate action hoặc state inconsistency. | Atomic consume, idempotency và state machine. |
+| **Step-up phishing** | Attacker spoofs prompts to steal OTPs or approvals. | Credentials relayed or user approves by mistake. | Passkeys/security keys, origin binding, transaction context, and anti-phishing UX. |
+| **Push fatigue** | Flooding user with approval prompts. | User approves just to stop interruptions. | Rate limits, number matching/context, deny/report, and alerts. |
+| **Risk signal spoofing** | Client self-asserts device/location/risk context. | Wrong policy decision. | Server-verified signals, trusted sources, and bounded features. |
+| **Risk score over-trust** | A score directly grants access. | Bypasses authentication/authorization. | Separate risk assessment, assurance, and authorization. |
+| **Fallback downgrade** | Step-up fails, switches to weak factor. | Lowers assurance of sensitive action. | Minimum assurance and explicit fallback policy. |
+| **Challenge replay** | Reusing an already-verified challenge. | Executes action outside transaction. | Nonces, TTL, one-time consumption, and transaction binding. |
+| **Payload substitution** | Altering recipient/amount/role after approval. | User confirms one action, another executes. | Payload hash/reference binding and re-approval on changes. |
+| **Session fixation/theft** | Attacker uses hijacked session to call actions. | Skips login step yet still operates. | Session rotation, binding, revocation, and action-level step-up. |
+| **False positive lockout** | Risk engine misclassifies legitimate user. | Loss of access, support burden. | Review, recovery paths, and fairness monitoring. |
+| **Privacy over-collection** | Collecting excessive fingerprints/location. | Data exposure and tracking. | Data minimization, purpose limitation, and retention. |
+| **Accessibility exclusion** | Supporting only one factor or interaction. | Users unable to finish authentication. | Equivalent-assurance alternative factors and accessible flows. |
+| **Stale assurance** | Reusing old step-up for a new action. | Sensitive action allowed on stale proof. | Freshness TTL, action binding, and policy versions. |
+| **Concurrent challenge race** | Two tabs/requests consume same challenge. | Duplicate action or inconsistent state. | Atomic consumption, idempotency, and state machines. |
 
-## 17. Tình huống thực hành: thêm passkey sau khi đăng nhập từ thiết bị mới
+## 17. Practical scenario: adding a passkey after signing in from a new device
 
-**Bối cảnh:** Linh đăng nhập vào cổng nhân sự từ laptop mới bằng password và TOTP. Session được tạo thành công. Linh muốn thêm passkey để lần sau đăng nhập nhanh hơn. Hệ thống thấy thiết bị mới, session chưa lâu nhưng account vừa thực hiện password reset trong ngày.
+**Context:** Linh signs into the HR portal from a new laptop using password and TOTP. The session is established. Linh wants to add a passkey for faster future logins. The system sees a new device, a young session, and a password reset on the account earlier that same day.
 
-**Phân tích:**
+**Analysis:**
 
-1. Login thành công không chứng minh request thêm authenticator mới là an toàn.
-2. Password reset gần đây là tín hiệu cần đánh giá; nó có thể hợp lệ nhưng cũng có thể là một phần của account takeover.
-3. Thiết bị mới làm tăng uncertainty nhưng không tự chứng minh compromise.
-4. Thêm passkey là thay đổi credential có thể tạo đường truy cập bền vững.
-5. Recovery method hiện tại cần được kiểm tra trước khi cho phép thêm credential.
+1. Successful login does not prove a request to add a new authenticator is safe.
+2. The recent password reset is a signal requiring evaluation; it could be legitimate or part of an account takeover.
+3. A new device raises uncertainty without proving compromise on its own.
+4. Adding a passkey is a credential change that establishes persistent access.
+5. Current recovery methods should be checked before permitting new credential additions.
 
-**Luồng progressive security:**
+**Progressive security flow:**
 
-- Policy đánh giá action class là security change và yêu cầu assurance cao hơn session thường.
-- Hệ thống yêu cầu re-authentication bằng authenticator đã đăng ký trước, theo policy có thể là passkey/security key hiện có hoặc proofing đủ mạnh.
-- Challenge được bind với account, RP ID/origin, transaction và credential enrollment.
-- UI giải thích rằng cần xác minh trước khi thêm phương thức đăng nhập.
-- Nếu Linh không còn authenticator cũ, chuyển sang recovery workflow đã được phê duyệt; không tự hạ xuống email mới hoặc SMS mới.
-- Sau khi enrollment hoàn tất, hệ thống gửi notification tới channel đã xác minh.
-- Audit event ghi actor, factor class, policy version, target credential reference và outcome; không ghi private key hoặc assertion thô.
-- Linh có thể xem và revoke credential mới nếu không nhận ra.
+- Policy classifies the action as a security change requiring higher assurance than a routine session.
+- System requires re-authentication using a previously registered authenticator—per policy, an existing passkey/security key or sufficiently strong proofing.
+- Challenge binds to the account, RP ID/origin, transaction, and credential enrollment.
+- UI explains that verification is needed before adding a new sign-in method.
+- If Linh no longer has old authenticators, route to an approved recovery workflow; never auto-downgrade to a newly added email or SMS.
+- Once enrollment finishes, send notifications to verified channels.
+- Audit logs record actor, factor class, policy version, target credential reference, and outcome without private keys or raw assertions.
+- Linh can review and revoke the new credential if unrecognized.
 
-**Câu hỏi:** Vì Linh vừa vượt qua password và TOTP, có thể bỏ step-up cho thao tác thêm passkey không? Không mặc nhiên. Policy cần xét freshness, risk signals, action sensitivity và assurance requirement. Hai yếu tố đã dùng cho login có thể đáp ứng nếu policy quy định rõ; nếu không, cần thêm bằng chứng hoặc recovery proofing thích hợp.
+**Question:** Because Linh just passed password and TOTP, can step-up be skipped for adding a passkey? Not automatically. Policy must weigh freshness, risk signals, action sensitivity, and assurance requirements. The two login factors may satisfy policy if explicitly specified; otherwise, additional proof or recovery proofing is needed.
 
-## 18. Checklist thiết kế progressive security
+## 18. Progressive security design checklist
 
-- [ ] Phân loại action theo tác động và dữ liệu được truy cập.
-- [ ] Định nghĩa assurance/freshness requirement cho từng action class.
-- [ ] Phân biệt session age, authentication time, step-up time và last activity.
-- [ ] Xác định risk signals, nguồn, độ tin cậy, owner và retention.
-- [ ] Không dùng risk score thay signature, issuer, audience hoặc authorization validation.
-- [ ] Tách risk assessment khỏi policy decision và authorization.
-- [ ] Ưu tiên phishing-resistant authenticator cho action nhạy cảm/đặc quyền.
-- [ ] Bind challenge với principal, session, action, resource và transaction payload.
-- [ ] Dùng nonce, TTL, one-time consume và idempotency để chống replay/race.
-- [ ] Không dùng một challenge cho action hoặc payload khác.
-- [ ] Hiển thị rõ lý do tổng quát, action và factor cần dùng.
-- [ ] Chống push fatigue bằng rate limit, context và deny/report.
-- [ ] Có fallback được phê duyệt với assurance tối thiểu.
-- [ ] Có recovery path an toàn khi mất authenticator.
-- [ ] Không tự động link identity theo email hoặc device ID.
-- [ ] Duy trì idle/absolute timeout, revoke và session rotation.
-- [ ] Bảo vệ privacy bằng data minimization và bounded metric labels.
-- [ ] Review false positive/negative, bias và tác động tới accessibility.
-- [ ] Hỗ trợ screen reader, keyboard, timeout hợp lý và nhiều factor.
-- [ ] Ghi audit policy version, reason, actor, target, challenge và outcome.
-- [ ] Đo step-up completion, abandon, latency, fallback và support burden.
-- [ ] Kiểm thử phishing, replay, payload substitution, stale assurance và concurrency.
-- [ ] Diễn tập provider outage, recovery, account compromise và break-glass.
-- [ ] Review policy định kỳ khi threat, product action hoặc authenticator thay đổi.
+- [ ] Classify actions by impact and accessed data.
+- [ ] Define assurance/freshness requirements per action class.
+- [ ] Distinguish session age, authentication time, step-up time, and last activity.
+- [ ] Define risk signals, sources, confidence, owners, and retention.
+- [ ] Never substitute risk scores for signature, issuer, audience, or authorization checks.
+- [ ] Separate risk assessment from policy decision and authorization.
+- [ ] Prefer phishing-resistant authenticators for sensitive/privileged actions.
+- [ ] Bind challenges to principal, session, action, resource, and transaction payload.
+- [ ] Use nonces, TTL, one-time consumption, and idempotency against replay/races.
+- [ ] Never reuse a challenge across different actions or payloads.
+- [ ] Clearly display high-level reason, action, and accepted factors.
+- [ ] Prevent push fatigue with rate limits, context, and deny/report options.
+- [ ] Provide pre-approved fallbacks maintaining minimum assurance.
+- [ ] Maintain safe recovery paths when authenticators are lost.
+- [ ] Never auto-link identities by email or device ID.
+- [ ] Enforce idle/absolute timeouts, revocation, and session rotation.
+- [ ] Protect privacy via data minimization and bounded metric labels.
+- [ ] Review false positives/negatives, bias, and accessibility impact.
+- [ ] Support screen readers, keyboards, reasonable timeouts, and multiple factors.
+- [ ] Audit policy version, reason, actor, target, challenge, and outcome.
+- [ ] Measure step-up completion, abandonment, latency, fallbacks, and support burden.
+- [ ] Test phishing, replay, payload substitution, stale assurance, and concurrency.
+- [ ] Drill provider outages, recovery, account compromise, and break-glass flows.
+- [ ] Review policies periodically as threats, product actions, or authenticators evolve.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**1. Progressive security là gì?**  
-Là cách tăng mức xác minh theo rủi ro và độ nhạy của hành động, dựa trên policy và bằng chứng xác thực.
+**1. What is progressive security?**  
+An approach that scales verification strength to action risk and sensitivity based on policy and authentication proof.
 
-**2. Progressive security khác step-up authentication thế nào?**  
-Progressive security là chiến lược tổng thể; step-up là một kỹ thuật yêu cầu bằng chứng bổ sung trong chiến lược đó.
+**2. How does progressive security differ from step-up authentication?**  
+Progressive security is the overarching strategy; step-up is a technique within that strategy to request additional proof.
 
-**3. Vì sao session active chưa chắc đủ cho action nhạy cảm?**  
-Session có thể còn hạn nhưng authentication đã cũ, assurance chưa đủ hoặc risk context đã thay đổi.
+**3. Why is an active session not always sufficient for sensitive actions?**  
+The session may still be valid while authentication is stale, assurance is insufficient, or risk context has changed.
 
-**4. Risk score có thể tự cấp quyền không?**  
-Không. Nó chỉ hỗ trợ đánh giá; validator và authorization policy vẫn phải thực thi độc lập.
+**4. Can a risk score grant permissions on its own?**  
+No. It only informs assessment; validators and authorization policies must still be enforced independently.
 
-**5. Khi nào cần transaction binding?**  
-Khi step-up phê duyệt hành động có payload như chuyển tiền, đổi email, thêm passkey hoặc cấp role; thay payload phải tạo challenge mới.
+**5. When is transaction binding required?**  
+Whenever step-up approves an action with a payload such as funds transfer, email change, passkey addition, or role grant; changing the payload must require a new challenge.
 
-**6. Có nên chuyển sang SMS OTP nếu passkey step-up thất bại?**  
-Chỉ khi policy đã cho phép và assurance phù hợp. Không được downgrade âm thầm cho action nhạy cảm.
+**6. Should the system fall back to SMS OTP if passkey step-up fails?**  
+Only if pre-approved by policy and assurance-appropriate. Never silently downgrade sensitive actions.
 
-**7. Làm sao giảm push fatigue?**  
-Giới hạn challenge, hiển thị context/number matching, cho phép deny/report và theo dõi prompt bất thường.
+**7. How do you reduce push fatigue?**  
+Limit challenge frequency, display context/number matching, allow deny/report, and monitor anomalous prompts.
 
-**8. Vì sao cần đo false positive?**  
-Vì policy quá nhạy có thể khóa người dùng hợp lệ, làm tăng support burden và loại trừ nhóm dùng thiết bị hoặc công nghệ hỗ trợ khác nhau.
+**8. Why measure false positives?**  
+Overly sensitive policies can lock out legitimate users, increase support burden, and exclude people using diverse devices or assistive technologies.
 
-**9. Progressive security có thay thế authorization không?**  
-Không. Step-up chứng minh assurance; authorization vẫn quyết định principal có quyền thực hiện action trên resource hay không.
+**9. Does progressive security replace authorization?**  
+No. Step-up proves assurance; authorization still decides whether the principal may perform the action on the resource.
 
-**10. Sau khi thêm authenticator mới cần làm gì?**  
-Ghi audit event, thông báo qua kênh đã xác minh, cho phép review/revoke, kiểm tra recovery path và xử lý session/credential cũ theo policy.
+**10. What must happen after adding a new authenticator?**  
+Log an audit event, notify via verified channels, allow review/revocation, check recovery paths, and handle old sessions/credentials per policy.
 
-**Ghi nhớ:** Progressive security cân bằng assurance và trải nghiệm bằng cách tăng xác minh đúng lúc, đúng action và đúng mức rủi ro. Hãy phân loại hành động, đánh giá tín hiệu có nguồn tin cậy, yêu cầu freshness/assurance rõ ràng, ưu tiên chống phishing, bind challenge với transaction, bảo vệ privacy và cung cấp recovery/accessibility path. Risk score không phải danh tính, step-up không phải authorization và mọi fallback phải giữ mức bảo vệ tối thiểu đã được policy phê duyệt.
+**Takeaway:** Progressive security balances assurance and experience by increasing verification at the right time, for the right action, and at the right risk level. Classify actions, evaluate trusted signals, enforce clear freshness/assurance requirements, prioritize phishing resistance, bind challenges to transactions, protect privacy, and provide recovery/accessibility paths. Risk scores are not identities, step-up is not authorization, and every fallback must preserve policy-approved minimum protection.

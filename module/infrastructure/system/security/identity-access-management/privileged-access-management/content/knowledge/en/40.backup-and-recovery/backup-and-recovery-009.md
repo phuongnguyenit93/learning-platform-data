@@ -1,164 +1,164 @@
-# Credential consistency sau restore
+# Credential consistency after restore
 
-## 1. Vì sao khôi phục PAM chưa đồng nghĩa khôi phục được truy cập
+## 1. Why restoring PAM does not mean restoring access
 
-Một nền tảng quản lý truy cập đặc quyền (PAM) có thể khởi động thành công sau restore, hiển thị đầy đủ tài khoản và đọc được dữ liệu trong vault, nhưng vẫn không đăng nhập được vào máy chủ đích. Ngược lại, hệ thống có thể đăng nhập được bằng một credential cũ mà chính sách hiện tại đã yêu cầu thu hồi. Cả hai trường hợp đều cho thấy thành công của thao tác phục hồi dữ liệu chưa đủ để khẳng định trạng thái truy cập an toàn.
+A Privileged Access Management (PAM) platform can start up cleanly after a restore, display all accounts, and read data from the vault, yet still fail to log in to target servers. Conversely, the system might log in using an old credential that current policy already required revoking. Both cases show that data-recovery success is insufficient to certify a safe access state.
 
-**Credential consistency sau restore** là trạng thái nhất quán giữa dữ liệu định danh, phiên bản credential, hiệu lực tại nơi xác thực, quyền được cấp và các consumer sử dụng credential đó, trong một phạm vi phục hồi đã xác định.
+**Credential consistency after restore** is the state of alignment among identity data, credential versions, validity at the authentication point, granted permissions, and consumers using that credential within a defined recovery scope.
 
-Trong module PAM, credential có thể là mật khẩu quản trị, mật khẩu tài khoản dịch vụ, SSH key, API token, chứng thư hoặc thông tin xác thực phục vụ connector. Cơ chế kiểm tra của mỗi loại khác nhau, nhưng cùng phải trả lời các câu hỏi:
+In the PAM module, credentials may be admin passwords, service account passwords, SSH keys, API tokens, certificates, or connector credentials. Verification mechanics differ by type, yet all must answer:
 
-- Vault có giữ đúng credential mà hệ thống đích đang chấp nhận không?
-- Credential ấy có được phép tiếp tục sử dụng sau sự cố không?
-- Ứng dụng, dịch vụ và tác vụ tự động có nhận đúng phiên bản không?
-- Policy, quy trình phê duyệt và giới hạn phiên có phản ánh trạng thái hiện hành không?
-- Có đủ bằng chứng để biết đã kiểm tra điều gì, lúc nào và bởi ai không?
+- Does the vault hold the exact credential currently accepted by the target system?
+- Is that credential still permitted to be used after the incident?
+- Do applications, services, and automated jobs hold the right version?
+- Do policies, approval workflows, and session limits reflect current state?
+- Is there sufficient evidence showing what was checked, when, and by whom?
 
-Mục tiêu của bài là xây dựng cách đối soát, xử lý và chứng minh sự nhất quán đó. Một bản backup giải quyết khả năng lấy lại dữ liệu; một quy trình phục hồi PAM hoàn chỉnh còn phải đưa đường truy cập đặc quyền trở về trạng thái đã kiểm soát.
+This lesson aims to build methods to reconcile, resolve, and prove that consistency. A backup solves retrieving data; a complete PAM recovery process must also return privileged access paths to a controlled state.
 
-## 2. Mô hình các thành phần cần nhất quán
+## 2. Model of components requiring consistency
 
-Không nên xem credential như một chuỗi bí mật nằm đơn lẻ trong vault. Một credential được sử dụng trong một chuỗi quan hệ:
-
-```text
-Danh tính / tài khoản
-        |
-        v
-Policy + phê duyệt + thời hạn quyền
-        |
-        v
-Bản ghi credential trong vault
-        |
-        +----> Connector / session broker ----> Hệ thống đích
-        |
-        +----> Ứng dụng / service / job tự động
-
-Audit và lịch sử rotation cung cấp bằng chứng cho toàn chuỗi.
-```
-
-Có thể phân chia trạng thái cần đối soát thành sáu lớp:
-
-| Lớp | Câu hỏi cần kiểm tra | Dấu hiệu lệch sau restore |
-|---|---|---|
-| Danh tính | Đúng tài khoản, môi trường và hệ thống đích chưa? | Bản ghi trỏ tới máy cũ hoặc tài khoản đã đổi tên |
-| Bí mật | Credential trong vault có xác thực được ở đích không? | Vault giữ mật khẩu trước lần rotation gần nhất |
-| Vòng đời | Credential còn hiệu lực, chưa bị thu hồi và còn đúng mục đích không? | Token đã bị thu hồi lại xuất hiện trong dữ liệu phục hồi |
-| Quyền | Quyền, phê duyệt, JIT/JEA có còn hợp lệ không? | Vai trò cũ hoặc grant hết hạn bị đưa trở lại |
-| Consumer | Mọi consumer trong phạm vi có sử dụng đúng phiên bản không? | Một service còn cache mật khẩu cũ và liên tục retry |
-| Bằng chứng | Có thể chứng minh trạng thái và quyết định phục hồi không? | Audit chỉ còn tới mốc backup, thiếu các thay đổi sau đó |
-
-Một bài kiểm tra đăng nhập thành công chỉ chứng minh được một phần của lớp bí mật tại thời điểm thử. Nó không tự chứng minh rằng quyền cấp là hợp lệ, token cũ đã bị vô hiệu hóa hay tất cả consumer đều hoạt động.
-
-### 2.1. Những điều kiện nên được coi là bất biến
-
-Với mỗi tài khoản trong phạm vi phục hồi, nhóm vận hành cần xác lập các điều kiện kiểm tra rõ ràng:
-
-1. Định danh tài khoản được liên kết chính xác với hệ thống đích và môi trường.
-2. Credential được công bố là hiện hành phải xác thực được qua đường sử dụng dự kiến.
-3. Credential cũ thuộc diện thu hồi không còn được chấp nhận theo tiêu chí đã định.
-4. Consumer được phép sử dụng credential hiện hành; consumer ngoài phạm vi không nhận được bí mật.
-5. Quyền hiện tại không vượt quá chính sách đã được phê duyệt.
-6. Rotation và giám sát có thể tiếp tục hoạt động mà không gây thay đổi xung đột.
-7. Mỗi kết luận quan trọng đều có bằng chứng không chứa giá trị bí mật.
-
-Điều kiện thứ ba cần diễn giải theo loại credential. Với token ngắn hạn, có thể chờ hết thời hạn trong một cửa sổ cô lập được phê duyệt hoặc thực hiện thu hồi sớm. Với mật khẩu dùng chung cho nhiều consumer, thay đổi mật khẩu và cập nhật consumer thường là một phần của kế hoạch phục hồi. Không nên áp dụng một thao tác duy nhất cho mọi loại.
-
-## 3. Cửa sổ không nhất quán giữa backup và sự cố
-
-Giả sử có chuỗi sự kiện sau:
+Credentials should not be viewed as isolated secret strings sitting inside a vault. A credential operates inside a chain of relationships:
 
 ```text
-01:00  Backup vault: tài khoản svc-report dùng phiên bản V17
-01:20  Rotation thành công: target và vault chuyển sang V18
-01:25  Service báo cáo nhận V18
-01:40  PAM gặp sự cố
-02:10  Restore vault từ bản backup 01:00
+Identity / account
+        |
+        v
+Policy + approval + privilege duration
+        |
+        v
+Credential record in vault
+        |
+        +----> Connector / session broker ----> Target system
+        |
+        +----> Application / service / automated job
+
+Audits and rotation history provide evidence for the entire chain.
 ```
 
-Sau restore:
+State requiring reconciliation can be divided into six layers:
 
-- Vault phục hồi về dữ liệu V17.
-- Hệ thống đích vẫn chấp nhận V18 vì hệ thống đích không bị restore.
-- Service đang chạy có thể vẫn giữ V18 trong bộ nhớ hoặc cấu hình.
-- Lịch sử trong vault phục hồi có thể không còn sự kiện rotation lúc 01:20.
-
-Nếu mở lại truy cập ngay, PAM có thể gửi V17 tới đích và nhận lỗi. Nếu tự động retry nhiều lần, tài khoản có thể bị khóa. Nếu operator thấy service còn hoạt động rồi kết luận hệ thống đã ổn, sai lệch vẫn tồn tại và chỉ xuất hiện khi service khởi động lại hoặc khi một phiên quản trị mới được tạo.
-
-Khoảng từ mốc snapshot tới thời điểm gián đoạn là **cửa sổ thay đổi cần tái dựng**. Trong cửa sổ đó có thể xảy ra nhiều sự kiện hơn rotation:
-
-- Tạo mới hoặc xóa tài khoản.
-- Thu hồi API token hay chứng thư.
-- Thay đổi thành viên nhóm quản trị.
-- Cấp quyền tạm thời và hết hạn quyền JIT.
-- Thay đổi khóa SSH hoặc trust của CA.
-- Đổi connector, endpoint hoặc phương thức xác thực.
-- Truy xuất credential khẩn cấp theo quy trình break-glass.
-
-RPO cho biết mức mất dữ liệu có thể chấp nhận được của hệ thống được backup. RPO không tự bảo đảm rằng một credential trong snapshot vẫn đồng bộ với một hệ thống đích độc lập. Mỗi thay đổi có hiệu lực bên ngoài PAM đều có thể tạo ra lệch trạng thái dù backup đáp ứng RPO.
-
-## 4. Các tình huống lệch phổ biến
-
-### 4.1. Chỉ vault được restore
-
-Đây là trường hợp dễ thấy nhất: vault trở về thời điểm cũ còn tài khoản trên server, database hoặc thiết bị mạng giữ trạng thái mới.
-
-Ví dụ, rotation đã thay mật khẩu trên database nhưng snapshot phục hồi chỉ chứa mật khẩu trước rotation. Cách giải quyết phải dựa trên xác minh hiện trạng và phương án cập nhật được hỗ trợ; không tự động ép database dùng lại mật khẩu cũ chỉ để khớp snapshot.
-
-### 4.2. Chỉ hệ thống đích được restore
-
-Vault giữ credential mới nhưng server hoặc database được phục hồi từ một bản backup cũ hơn. Tùy loại hệ thống và phạm vi backup, trạng thái tài khoản có thể quay lại credential trước đó.
-
-Không được mặc định mọi restore của hệ điều hành đều phục hồi credential giống nhau. Cần xác định tài khoản được xác thực cục bộ, qua directory hay bởi dịch vụ bên ngoài. Restore một máy thành viên không đồng nghĩa restore cả directory.
-
-### 4.3. Vault và hệ thống đích đều được restore nhưng khác mốc
-
-Hai bản backup có thể đều hợp lệ nhưng không thuộc cùng một thời điểm logic. Chọn hai snapshot có timestamp gần nhau cũng chưa chứng minh rằng một rotation nằm giữa hai snapshot đã hoàn tất ở cả hai phía.
-
-Một rotation có thể có các bước riêng: đổi ở đích, xác minh, cập nhật vault, cập nhật consumer và ghi audit. Nếu gián đoạn giữa các bước, cần đối soát từng phần thay vì chỉ so timestamp.
-
-### 4.4. Hai bản đều cùng mốc nhưng consumer chưa đồng bộ
-
-Ứng dụng có thể vẫn cache credential mới hơn hoặc cũ hơn dữ liệu vừa restore. Một số consumer tải bí mật mỗi lần dùng; một số chỉ đọc lúc khởi động; một số có connection pool tồn tại lâu.
-
-Kết nối hiện hữu tiếp tục hoạt động không có nghĩa kết nối mới sẽ thành công. Kế hoạch phục hồi cần kiểm thử đường tạo kết nối mới và cơ chế nạp lại bí mật phù hợp với consumer.
-
-### 4.5. Credential còn dùng được nhưng đã bị thu hồi vì sự cố
-
-Trong một vụ lộ bí mật, snapshot trước thời điểm thu hồi có thể chứa credential từng bị đánh dấu không an toàn. Sự xuất hiện trở lại trong vault không phải căn cứ để tái cho phép sử dụng.
-
-Ở đây có hai câu hỏi độc lập:
-
-- Credential có còn được hệ thống đích chấp nhận không?
-- Theo quyết định xử lý sự cố, credential có được phép sử dụng không?
-
-Nếu một credential đã bị lộ nhưng vẫn xác thực được, đó là trạng thái cần xử lý, không phải bằng chứng phục hồi thành công.
-
-### 4.6. Credential đúng nhưng quyền hoặc policy sai
-
-Một tài khoản có thể đăng nhập được, nhưng policy phục hồi lại cho phép truy xuất mật khẩu trực tiếp, bỏ phê duyệt hoặc duy trì quyền quản trị lâu hơn quy định hiện hành.
-
-Đối với PAM, tính nhất quán phải bao gồm quyền và đường sử dụng. “Đăng nhập được” không thể thay thế kiểm tra least privilege, JIT/JEA và các điều kiện kiểm soát phiên.
-
-## 5. Xác định nguồn quyết định cho từng loại trạng thái
-
-Không có một bản ghi duy nhất luôn làm nguồn chuẩn cho tất cả thuộc tính. Cần xác định nguồn quyết định theo câu hỏi cần trả lời.
-
-| Câu hỏi | Nguồn cần đối chiếu | Giới hạn |
+| Layer | Question to check | Drift symptoms post-restore |
 |---|---|---|
-| Hệ thống hiện chấp nhận credential nào? | Nơi xác thực thực tế và cơ chế xác minh được hỗ trợ | Không chứng minh credential an toàn để tiếp tục dùng |
-| Phiên bản nào được phát hành gần nhất? | Lịch sử rotation, audit và bằng chứng thay đổi độc lập | Log có thể thiếu, trễ hoặc nằm trong phần đã bị restore |
-| Credential nào phải bị thu hồi? | Hồ sơ sự cố và quyết định thu hồi được phê duyệt | Không được suy ra chỉ từ snapshot cũ |
-| Ai được phép sử dụng tài khoản? | Chính sách hiện hành và nguồn quản trị danh tính có thẩm quyền | Bản sao policy trong backup có thể đã lỗi thời |
-| Consumer nào phụ thuộc vào credential? | Danh mục phụ thuộc, cấu hình được quản lý và quan sát vận hành | Chỉ dùng inventory cũ có thể bỏ sót consumer mới |
-| Grant tạm thời còn hợp lệ không? | Thời gian thực, phê duyệt và thời hạn gốc | Restore không được khởi động lại thời hạn quyền |
+| Identity | Exact account, environment, and target system? | Record points to old host or renamed account |
+| Secret | Does the vault credential authenticate at the target? | Vault holds password from before last rotation |
+| Lifecycle | Is the credential active, unrevoked, and fit for purpose? | Revoked token reappears in restored data |
+| Authorization | Are permissions, approvals, and JIT/JEA still valid? | Old roles or expired grants return |
+| Consumer | Do all in-scope consumers use the right version? | A service caches old password and retries repeatedly |
+| Evidence | Can recovery state and decisions be proven? | Audits end at backup time, missing later changes |
 
-Ví dụ, mật khẩu hash trên hệ thống đích thường không cho phép lấy lại mật khẩu rõ để nhập vào vault. Khi không có một bản credential hiện hành có thể phục hồi an toàn, hướng xử lý có thể là đặt credential mới qua một kênh quản trị đã được xác thực và được phê duyệt. Không biến bước đối soát thành việc trích xuất bí mật từ nơi không được phép.
+A single successful login test only proves part of the secret layer at test time. It does not prove granted rights are valid, old tokens are invalidated, or all consumers work.
 
-Một bản ghi “V18” trong log cũng không đủ để tái tạo mật khẩu. Phiên bản, dấu thời gian và kết quả thao tác là dữ liệu đối soát; chúng không thay thế giá trị credential được lưu giữ hợp lệ.
+### 2.1. Conditions to treat as invariants
 
-## 6. Lập inventory phục hồi và phân loại rủi ro
+For each account within recovery scope, operations should establish clear check criteria:
 
-Trước khi cho phép truy cập, cần có một danh sách các tài khoản và đường truy cập thuộc phạm vi. Danh sách tối thiểu nên chứa:
+1. Account identity accurately maps to the target system and environment.
+2. The credential published as current authenticates over the intended usage path.
+3. Superseded credentials marked for revocation are no longer accepted per defined criteria.
+4. Authorized consumers use the current credential; out-of-scope consumers do not receive secrets.
+5. Current permissions do not exceed approved policy.
+6. Rotation and monitoring can resume without introducing conflicting changes.
+7. Every critical conclusion has evidence containing no secret values.
+
+The third condition must be interpreted by credential type. For short-lived tokens, waiting for expiry inside an approved isolated window or performing early revocation may work. For passwords shared by multiple consumers, changing the password and updating consumers is typically part of recovery. Never apply a single operation blindly to all types.
+
+## 3. The inconsistency window between backup and incident
+
+Suppose the following event sequence occurs:
+
+```text
+01:00  Vault backup: account svc-report uses version V17
+01:20  Rotation succeeds: target and vault move to V18
+01:25  Reporting service receives V18
+01:40  PAM suffers an outage
+02:10  Vault restored from 01:00 backup
+```
+
+Post-restore:
+
+- The vault reverts to V17 data.
+- The target system still accepts V18 because the target was not restored.
+- Running services may still hold V18 in memory or configuration.
+- Restored vault history may lack the 01:20 rotation event.
+
+If access reopens immediately, PAM may send V17 to the target and fail. Automated retries can lock the account. If an operator sees the service still running and assumes everything is fine, the mismatch persists and surfaces only when the service restarts or a new admin session opens.
+
+The interval from snapshot timestamp to disruption is the **change window needing reconstruction**. More than rotations can occur within it:
+
+- Account creations or deletions.
+- API token or certificate revocations.
+- Admin group membership changes.
+- Temporary privilege grants and JIT expirations.
+- SSH key or CA trust changes.
+- Connector, endpoint, or auth method updates.
+- Emergency break-glass credential checkouts.
+
+RPO states acceptable data loss for the backed-up system. RPO does not guarantee that credentials inside a snapshot remain synchronized with an independent target system. Any change effective outside PAM can create state drift even when backups meet RPO.
+
+## 4. Common drift scenarios
+
+### 4.1. Only the vault is restored
+
+This is the most obvious case: the vault reverts in time while accounts on servers, databases, or network gear retain newer state.
+
+For instance, rotation changed a database password, yet the restored snapshot holds the pre-rotation password. Resolution must rely on verifying current state and supported update paths; never automatically force the database back to the old password merely to match the snapshot.
+
+### 4.2. Only the target system is restored
+
+The vault holds the new credential while the server or database restored from an older backup. Depending on system type and backup scope, account state may revert to an earlier credential.
+
+Do not assume every OS restore restores credentials identically. Determine whether the account authenticates locally, via directory, or via external services. Restoring a member server does not restore the directory.
+
+### 4.3. Both vault and target restored, but from different points
+
+Both backups may be valid yet belong to different logical points in time. Picking two snapshots with close timestamps does not prove an intervening rotation completed on both sides.
+
+A rotation can involve distinct steps: change on target, verify, update vault, update consumers, and log audit. If interrupted mid-way, reconcile step by step rather than merely comparing timestamps.
+
+### 4.4. Both match timestamp, yet consumers are unsynchronized
+
+Applications may cache credentials newer or older than restored data. Some consumers fetch secrets per use; some read only at startup; some maintain long-lived connection pools.
+
+Existing connections continuing to work does not mean new connections will succeed. Recovery plans must test creating new connections and consumer-appropriate secret reload mechanisms.
+
+### 4.5. Credential still works, yet was revoked due to an incident
+
+During a secret exposure, a snapshot predating revocation may hold a credential flagged unsafe. Its reappearance in the vault is no basis to reauthorize use.
+
+Two independent questions apply here:
+
+- Does the target system still accept the credential?
+- Per incident-response decisions, is the credential permitted for use?
+
+If an exposed credential still authenticates, that is a state needing remediation, not proof of successful recovery.
+
+### 4.6. Credential matches, yet permissions or policies are wrong
+
+An account may log in, yet restored policies might permit direct password retrieval, skip approvals, or keep admin rights longer than current rules permit.
+
+For PAM, consistency must cover permissions and usage paths. "Can log in" cannot replace checking least privilege, JIT/JEA, and session controls.
+
+## 5. Identifying authoritative sources for each state type
+
+No single record is always the source of truth for every attribute. Select authoritative sources by the question being answered.
+
+| Question | Source to cross-check | Limitations |
+|---|---|---|
+| Which credential does the system currently accept? | Live authentication point and supported verification mechanisms | Does not prove credential is safe to keep using |
+| Which version was issued most recently? | Rotation history, audits, and independent change evidence | Logs may be incomplete, delayed, or overwritten by restore |
+| Which credentials must be revoked? | Incident records and approved revocation decisions | Must not be inferred solely from old snapshots |
+| Who may use the account? | Current policies and authoritative identity governance sources | Policy copies in backups may be stale |
+| Which consumers depend on the credential? | Dependency catalogs, managed configs, and runtime observation | Old inventories alone may miss new consumers |
+| Is a temporary grant still valid? | Real-world time, approvals, and original expiration | Restore must not reset privilege timers |
+
+For example, hashed passwords on targets usually cannot be reversed back to plaintext for re-entry into the vault. When no valid current credential can be safely recovered, resolution may involve setting a new credential via an authenticated, approved management channel. Never turn reconciliation into unauthorized secret extraction.
+
+A log entry showing "V18" is also insufficient to reconstruct a password. Versions, timestamps, and outcomes are reconciliation metadata; they do not replace validly stored credential values.
+
+## 6. Building recovery inventory and classifying risk
+
+Before opening access, maintain a list of in-scope accounts and access paths. Minimum fields should include:
 
 ```yaml
 accountRef: pam-prod-db-report
@@ -176,210 +176,210 @@ recoveryOwner: database-operations
 evidenceRef: REC-EXAMPLE-042
 ```
 
-Đây là minh họa một bản ghi đối soát, không phải schema của một sản phẩm PAM cụ thể. Bản ghi không chứa mật khẩu, token hay private key.
+This illustrates a reconciliation record, not the schema of a specific PAM product. It contains no passwords, tokens, or private keys.
 
-Phân loại rủi ro giúp xác định thứ tự xử lý:
+Risk classification helps prioritize handling order:
 
-- **Tài khoản kiểm soát nền tảng:** tài khoản quản trị PAM, directory, khóa mã hóa và đường break-glass.
-- **Tài khoản dịch vụ quan trọng:** credential mà sai lệch có thể gây gián đoạn ứng dụng hoặc liên tục khóa tài khoản.
-- **Tài khoản đặc quyền cao trên đích:** quản trị hệ điều hành, database, thiết bị mạng, nền tảng ảo hóa.
-- **Credential có dấu hiệu lộ hoặc đã thu hồi:** cần tuân thủ quyết định ứng phó sự cố ngay cả khi còn dùng được.
-- **Tài khoản ít phụ thuộc:** có thể dùng làm canary nếu có phạm vi và quyền phù hợp.
+- **Platform control accounts:** PAM admin accounts, directories, encryption keys, and break-glass paths.
+- **Critical service accounts:** credentials whose mismatch can disrupt apps or cause repeated account lockouts.
+- **High-privilege target accounts:** OS, database, network gear, and virtualization admins.
+- **Credentials with exposure signs or revocations:** must obey incident-response decisions even if still functional.
+- **Low-dependency accounts:** suitable as canaries if scope and permissions fit.
 
-Không nên chỉ ưu tiên theo số lượng tài khoản. Một credential dùng bởi nhiều job sản xuất có thể cần điều phối phức tạp hơn hàng chục tài khoản quản trị ít sử dụng.
+Do not prioritize solely by account count. One credential serving many production jobs may demand far more coordination than dozens of rarely used admin accounts.
 
-Inventory cũng phải có chủ sở hữu chịu trách nhiệm chấp nhận kết quả. Nếu không biết consumer nào sử dụng một tài khoản dịch vụ, trạng thái hợp lý là cần điều tra thêm, chưa phải “đã nhất quán”.
+Inventories must also name an accountable owner to accept results. If consumers of a service account are unknown, the proper status is needs further investigation, never "consistent".
 
-## 7. Quy trình phục hồi có kiểm soát
+## 7. Controlled recovery procedure
 
-### Bước 1 — Cô lập môi trường phục hồi
+### Step 1 — Isolate the recovery environment
 
-Đưa PAM vừa restore vào vùng kiểm soát trước khi nối lại toàn bộ hệ thống đích. Tạm giữ các đường tự động có thể gây thay đổi hoặc phát hành credential:
+Place restored PAM in a controlled zone before reconnecting all targets. Hold automated paths that can mutate or issue credentials:
 
-- Rotation theo lịch.
-- Job đồng bộ tự động.
-- Cấp phát credential cho consumer.
-- Tạo phiên quản trị mới.
-- Các cơ chế retry hàng loạt.
+- Scheduled rotations.
+- Automated sync jobs.
+- Credential issuance to consumers.
+- New administrative session creation.
+- Bulk retry mechanisms.
 
-Phạm vi tạm giữ cần theo khả năng nền tảng và tác động nghiệp vụ. Ghi lại những luồng nào đã dừng, những luồng nào vẫn được cho phép và ai chịu trách nhiệm mở lại.
+Hold scope should align with platform capabilities and business impact. Document which flows were halted, which remain allowed, and who owns reopening.
 
-Đặc biệt tránh để một bản PAM cũ vẫn hoạt động song song và cùng rotation tài khoản với bản vừa phục hồi. Chỉ một bên được phép điều khiển thay đổi credential trong phạm vi đã chọn tại một thời điểm.
+Especially avoid leaving an old PAM instance running concurrently and rotating the same accounts alongside the restored one. Only one controller may mutate credentials within a given scope at a time.
 
-### Bước 2 — Kiểm tra khả năng giải mã và định danh
+### Step 2 — Verify decryptability and identity
 
-Xác minh bản backup, vật liệu khóa, chứng thư hoặc các phụ thuộc giải mã theo quy trình phục hồi của nền tảng. Đọc được tên tài khoản trong giao diện không chứng minh đọc và sử dụng được credential.
+Verify backups, key material, certificates, or decryption dependencies per platform recovery workflow. Seeing account names in the UI does not prove credentials can be read and used.
 
-Đồng thời kiểm tra ánh xạ tới hệ thống đích: endpoint, môi trường, domain, account identifier và connector. Một credential đúng nhưng trỏ nhầm môi trường vẫn là một lỗi nghiêm trọng.
+Also verify target mappings: endpoints, environments, domains, account identifiers, and connectors. A valid credential pointed at the wrong environment remains a serious defect.
 
-Không xuất hàng loạt credential ra file rõ để “kiểm tra nhanh”. Ưu tiên kiểm tra qua cơ chế được hỗ trợ và giới hạn người có thể truy cập bí mật.
+Do not bulk-export credentials to plaintext files for a "quick check". Prefer supported check mechanisms and limit who can access secrets.
 
-### Bước 3 — Tái dựng thay đổi sau mốc backup
+### Step 3 — Reconstruct post-backup changes
 
-Đối chiếu mốc backup với lịch sử rotation, log của hệ thống đích, hồ sơ thay đổi và bằng chứng sự cố.
+Cross-check the backup timestamp against rotation history, target logs, change records, and incident evidence.
 
-Với mỗi tài khoản, phân biệt:
+For each account, distinguish:
 
-- Không có bằng chứng thay đổi.
-- Có bằng chứng thay đổi đã hoàn tất.
-- Có thay đổi nhưng không rõ đã hoàn tất ở những phía nào.
-- Đã bị thu hồi hoặc nghi lộ.
-- Không đủ bằng chứng để xác định.
+- No evidence of change.
+- Evidence of completed change.
+- Change occurred, unclear which sides completed.
+- Revoked or suspected compromised.
+- Insufficient evidence to determine.
 
-“Không thấy log” không đồng nghĩa “không có thay đổi”, nhất là khi chính kho log cũng bị restore hoặc có khoảng trống thu thập.
+"No logs seen" does not mean "no changes happened", especially when log stores themselves were restored or suffered collection gaps.
 
-### Bước 4 — Xác minh hiện trạng trong ngân sách thử đã giới hạn
+### Step 4 — Verify current state within a bounded probe budget
 
-Sử dụng cơ chế xác minh credential hoặc thử xác thực được hỗ trợ, với quyền và số lần thử được kiểm soát. Xác định trước chính sách khóa tài khoản, độ trễ và cách dừng nếu có lỗi.
+Use supported credential verification or authentication checks with controlled rights and attempt counts. Pre-determine account-lockout policies, backoff, and stop conditions on errors.
 
-Không thử lần lượt nhiều mật khẩu lịch sử. Không chạy đồng thời nhiều worker kiểm tra cùng một tài khoản. Nếu trạng thái chưa rõ, dừng và chuyển sang một phương án phục hồi được phê duyệt.
+Never try multiple historical passwords sequentially. Never run concurrent check workers against the same account. If state remains unclear, halt and move to an approved recovery method.
 
-Kết quả cần phân biệt lỗi credential với các lỗi khác như DNS, mạng, thời gian hệ thống, TLS, account disabled, quyền đăng nhập hoặc cấu hình connector. Mọi lỗi xác thực đều không nên bị quy thành “sai mật khẩu”.
+Results must separate credential errors from DNS, network, system clock, TLS, disabled account, logon rights, or connector configuration errors. Every auth failure should not be blamed on "wrong password".
 
-### Bước 5 — Chọn phương án hòa giải
+### Step 5 — Select a reconciliation option
 
-Căn cứ vào bằng chứng, có thể:
+Based on evidence, options include:
 
-1. Xác nhận credential phục hồi vẫn hiện hành và được phép sử dụng.
-2. Khôi phục bản credential hiện hành từ nguồn phục hồi được phép, nếu nền tảng có cơ chế phù hợp.
-3. Đặt một credential mới ở hệ thống đích bằng đường quản trị hợp lệ, sau đó cập nhật vault và consumer.
-4. Thu hồi và cấp mới token, key hoặc chứng thư khi không thể hoặc không nên khôi phục credential cũ.
-5. Giữ tài khoản ở trạng thái cô lập để xử lý thủ công nếu chưa đủ điều kiện.
+1. Confirm the restored credential remains current and authorized for use.
+2. Restore the current credential from an authorized recovery source if the platform supports it.
+3. Set a new credential on the target via a valid management path, then update the vault and consumers.
+4. Revoke and reissue tokens, keys, or certificates when restoring old credentials is impossible or inadvisable.
+5. Keep the account isolated for manual handling until prerequisites are met.
 
-Thao tác cụ thể phụ thuộc loại credential và sản phẩm. Không coi “reconcile” là một lệnh chung luôn có cùng ý nghĩa. Trong một số nền tảng, chức năng mang tên này có thể thay đổi mật khẩu ở đích, vì vậy phải hiểu tác động trước khi thực hiện.
+Specific steps depend on credential type and product. Do not treat "reconcile" as a universal command with identical semantics everywhere. On some platforms, a feature by that name changes the target password, so understand its effect before running.
 
-### Bước 6 — Cập nhật consumer và kiểm thử đầu cuối
+### Step 6 — Update consumers and test end-to-end
 
-Với tài khoản dịch vụ, lập danh sách consumer và cách nhận bí mật của từng consumer. Sau khi cập nhật:
+For service accounts, list every consumer and how each fetches secrets. After updating:
 
-- Yêu cầu nạp lại bí mật hoặc tạo kết nối mới theo cơ chế được hỗ trợ.
-- Kiểm tra một giao dịch nghiệp vụ đại diện bằng quyền tối thiểu.
-- Quan sát lỗi xác thực, retry và khóa tài khoản.
-- Xác nhận consumer không phụ thuộc vào một bản bí mật cũ còn sót lại.
-- Ghi lại consumer nào đã xác minh và consumer nào còn ngoại lệ.
+- Trigger secret reload or new connection creation via supported mechanisms.
+- Test a representative business transaction with least privilege.
+- Watch for auth errors, retries, and account lockouts.
+- Confirm consumers do not rely on leftover cached old secrets.
+- Record which consumers are verified and which hold remaining exceptions.
 
-Không tự động restart mọi service nếu không cần thiết. Việc restart, reload hay làm mới connection pool phải dựa trên cơ chế của ứng dụng và kế hoạch phục hồi.
+Do not automatically restart every service needlessly. Restarts, reloads, or connection-pool refreshes must follow application design and the recovery plan.
 
-### Bước 7 — Mở lại theo từng nhóm và tiếp tục giám sát
+### Step 7 — Reopen by group and continue monitoring
 
-Chỉ mở lại những tài khoản đạt gate. Bắt đầu bằng nhóm canary phù hợp, sau đó mở rộng theo mức độ quan trọng và phụ thuộc.
+Reopen only accounts passing gates. Start with an appropriate canary group, then expand by criticality and dependencies.
 
-Trước khi bật rotation trở lại, xác nhận không có job đối soát đang dở, không có hai bên cùng điều khiển và consumer đã sẵn sàng nhận thay đổi tiếp theo. Tiếp tục giám sát ít nhất qua các chu kỳ liên quan đã được xác định: nạp lại bí mật, tạo kết nối mới, job định kỳ và rotation.
+Before re-enabling rotation, confirm no partial reconciliation jobs remain, no dual controllers exist, and consumers are ready for subsequent changes. Keep monitoring across defined operational cycles: secret reloads, new connections, scheduled jobs, and rotations.
 
-## 8. Ma trận quyết định khi vault và đích lệch nhau
+## 8. Decision matrix when vault and target diverge
 
-| Hiện trạng quan sát | Cách xử lý phù hợp | Điều không được kết luận vội |
+| Observed state | Appropriate action | Conclusion to avoid prematurely |
 |---|---|---|
-| Credential trong vault xác thực được, policy hợp lệ, không có chỉ dấu thu hồi | Kiểm tra consumer và đường truy cập trước khi mở lại | Một lần login thành công là đủ cho mọi consumer |
-| Credential trong vault thất bại, có bằng chứng rotation sau backup | Xác minh nguồn hiện hành hoặc đặt credential mới qua đường quản trị hợp lệ | Đích phải bị rollback để khớp vault |
-| Credential dùng được nhưng thuộc diện nghi lộ hoặc đã có lệnh thu hồi | Thu hồi/thay mới theo quyết định sự cố, cập nhật consumer | Còn dùng được nghĩa là an toàn |
-| Cả vault và đích đều không rõ phiên bản | Cô lập, điều tra và chọn phương án cấp mới có kiểm soát | Thử các bản mật khẩu cũ cho tới khi có bản thành công |
-| Consumer đang hoạt động nhưng kết nối mới thất bại | Kiểm tra cache, pool và đường lấy bí mật | Dịch vụ còn chạy nghĩa là trạng thái đã đồng bộ |
-| Phiên bản đã đồng bộ nhưng policy là bản cũ | Đối soát chính sách, phê duyệt và quyền hiện hành | Đồng bộ mật khẩu nghĩa là đã phục hồi PAM đầy đủ |
-| Không có quyền quản trị hợp lệ để đặt lại credential | Dùng quy trình break-glass hoặc escalation đã định | Tự tạo tài khoản quyền cao ngoài kiểm soát |
+| Vault credential authenticates, policy valid, no revocation signs | Check consumers and access paths before reopening | One successful login suffices for all consumers |
+| Vault credential fails, post-backup rotation evidenced | Check current source or set new credential via valid management path | Target must roll back to match vault |
+| Credential works yet suspected exposed or revoked | Revoke/replace per incident decision, update consumers | Still works means safe |
+| Both vault and target versions unknown | Isolate, investigate, and choose controlled reissuance | Try old passwords until one works |
+| Consumer running yet new connections fail | Inspect caches, pools, and secret-fetch paths | Running service means synchronized state |
+| Versions synced yet policies are stale | Reconcile current policies, approvals, and permissions | Password sync means full PAM recovery |
+| Lack valid admin rights to reset credential | Use defined break-glass or escalation workflow | Create uncontrolled high-privilege accounts |
 
-Một quyết định hòa giải nên nêu rõ lý do, tác động, phạm vi và phương án phục hồi khi thao tác thất bại. Đối với tài khoản có nhiều consumer, cần có kế hoạch xử lý trạng thái hoàn tất một phần.
+A reconciliation decision should state rationale, impact, scope, and fallback if execution fails. For accounts with multiple consumers, plan for partial completion states.
 
-## 9. Những lưu ý theo loại credential
+## 9. Considerations by credential type
 
-### 9.1. Mật khẩu quản trị và tài khoản dịch vụ
+### 9.1. Admin and service account passwords
 
-Mật khẩu thường chỉ có một giá trị hiện hành, nhưng không nên giả định như vậy cho mọi hệ thống: một số môi trường có cơ chế chuyển tiếp hoặc nhiều đường xác thực khác nhau.
+Passwords typically have one current value, though never assume so everywhere: some environments support dual active keys or distinct auth paths.
 
-Khi cần đặt mật khẩu mới:
+When setting a new password:
 
-1. Xác định đường quản trị có quyền đặt lại.
-2. Giữ quyền sử dụng đường đó trong phạm vi và thời hạn phục hồi.
-3. Thực hiện thay đổi theo cơ chế được hỗ trợ.
-4. Xác minh mật khẩu mới ở đích.
-5. Công bố đúng phiên bản trong vault.
-6. Đồng bộ consumer và kiểm thử.
-7. Đóng quyền tạm thời, lưu bằng chứng và tiếp tục theo dõi.
+1. Identify a management path authorized to reset it.
+2. Hold usage rights for that path strictly within recovery scope and window.
+3. Apply the change via supported mechanisms.
+4. Verify the new password on the target.
+5. Publish the exact version in the vault.
+6. Sync consumers and test.
+7. Close temporary rights, save evidence, and keep monitoring.
 
-Nếu bước cập nhật vault thất bại sau khi đích đã đổi, không được đánh dấu hoàn tất hay tự chuyển sang dùng bản cũ. Giữ trạng thái trung gian rõ ràng, bảo vệ credential mới bằng cơ chế phục hồi được phép và tiếp tục từ bằng chứng thực tế.
+If updating the vault fails after the target changed, never mark complete or revert to using the old copy. Maintain explicit intermediate state, protect the new credential via authorized recovery mechanisms, and resume from factual evidence.
 
-### 9.2. SSH key
+### 9.2. SSH keys
 
-Đối soát cần bao gồm private key được bảo vệ, public key được chấp nhận ở đúng tài khoản, fingerprint và phạm vi cài đặt.
+Reconciliation must cover protected private keys, public keys accepted on the exact accounts, fingerprints, and deployment scope.
 
-Nếu private key đã nghi lộ, việc phục hồi lại key đó không giải quyết sự cố. Cần cấp key mới và thu hồi public key cũ ở mọi đích trong phạm vi. Một key cũ bị bỏ sót trên một máy vẫn có thể tạo đường truy cập ngoài dự kiến.
+If a private key is suspected compromised, restoring it does not resolve the incident. Issue a new key and remove old public keys from every in-scope target. A leftover old key on one host can still provide unintended access.
 
-Không chỉ kiểm tra một file trên đĩa nếu hệ thống còn có nguồn phân phối key tập trung hoặc cơ chế xác thực khác.
+Do not inspect only a single file on disk if centralized key distribution or alternate authentication mechanisms exist.
 
-### 9.3. API token và credential ngắn hạn
+### 9.3. API tokens and short-lived credentials
 
-Token có thể đã hết hạn hoặc bị thu hồi độc lập với vault. Snapshot chứa token không làm mới thời hạn và không đảo ngược trạng thái thu hồi tại issuer.
+Tokens may have expired or been revoked independently of the vault. Snapshots containing tokens neither refresh lifetimes nor reverse revocation at the issuer.
 
-Khi cấp mới, kiểm tra scope, audience, thời hạn và consumer sử dụng. Không cấp token rộng hơn hoặc sống lâu hơn chỉ để đơn giản hóa phục hồi.
+When reissuing, verify scope, audience, lifetime, and consumers. Never issue broader or longer-lived tokens just to simplify recovery.
 
-Không dùng token thật trong ticket, bản ghi đối soát hay ví dụ kiểm tra. Bằng chứng nên ghi token reference hoặc định danh an toàn do nền tảng cung cấp.
+Never put real tokens in tickets, reconciliation records, or test examples. Evidence should cite token references or safe platform identifiers.
 
-### 9.4. Chứng thư và danh tính dựa trên CA
+### 9.4. Certificates and CA-based identities
 
-Cần kiểm tra private key tương ứng, hiệu lực thời gian, chuỗi tin cậy, trạng thái thu hồi theo cơ chế áp dụng và danh tính được chứng thư đại diện.
+Verify matching private keys, validity windows, trust chains, revocation status via applicable mechanisms, and identities asserted by the certificate.
 
-Một chứng thư chưa hết hạn vẫn có thể không còn được tin cậy hoặc thuộc diện đã thu hồi. Nếu CA, trust store hoặc thành phần xác minh cũng được restore, phạm vi đối soát phải bao gồm các thay đổi đó.
+An unexpired certificate may still be untrusted or revoked. If CAs, trust stores, or verifiers were also restored, reconciliation scope must cover those changes.
 
-### 9.5. Grant JIT và phiên đang tồn tại
+### 9.5. JIT grants and existing sessions
 
-Restore không được cấp lại một grant đã hết hạn hoặc làm thời hạn tính lại từ thời điểm phục hồi. Cần đối chiếu thời gian hết hạn gốc với thời gian thực và quyết định phê duyệt.
+Restores must never reissue expired grants or recalculate durations from restore time. Compare original expiration against real time and approval decisions.
 
-Đổi mật khẩu hoặc thu hồi credential cũng không mặc định chấm dứt mọi phiên, session token hay kết nối đang tồn tại. Phải kiểm tra cơ chế của từng đích và xử lý phiên theo quyết định phục hồi, đặc biệt trong kịch bản nghi xâm nhập.
+Changing passwords or revoking credentials also does not automatically end all active sessions, session tokens, or live connections. Check each target's mechanics and handle lingering sessions per recovery decisions, especially during suspected intrusions.
 
-## 10. Ví dụ đầy đủ: tài khoản dịch vụ báo cáo
+## 10. Complete example: reporting service account
 
-### Bối cảnh
+### Context
 
-Tài khoản `svc-report` được PAM quản lý, dùng để truy cập một database báo cáo với quyền đọc giới hạn. Hai consumer là `report-api` và `report-batch`.
+Account `svc-report` is managed by PAM to access a reporting database with read-only rights. Its two consumers are `report-api` and `report-batch`.
 
-Backup vault tại 01:00 chứa V17. Rotation lúc 01:20 chuyển tài khoản sang V18; hai consumer đã nhận V18. Sau sự cố, vault được restore từ mốc 01:00, còn database và consumer không bị restore.
+The 01:00 vault backup contains V17. A 01:20 rotation moved the account to V18; both consumers received V18. After an outage, the vault restored to 01:00, while the database and consumers were not restored.
 
-### Phát hiện
+### Discovery
 
-Trong giai đoạn cô lập, nhóm phục hồi đối chiếu audit độc lập và phát hiện rotation sau backup. Họ không mở lại job rotation và không thử hàng loạt V17.
+During isolation, the recovery team checked independent audits and spotted the post-backup rotation. They did not re-enable rotation jobs and did not bulk-test V17.
 
-Một phép xác minh được kiểm soát xác nhận credential phục hồi không đăng nhập được. Bằng chứng rotation cho biết đã có thay đổi, nhưng nguồn phục hồi được phép không cung cấp lại giá trị V18 cho vault.
+A controlled verification confirmed the restored credential failed login. Rotation evidence showed a change happened, yet authorized recovery sources did not provide V18 back to the vault.
 
-Trạng thái lúc này:
+State at this point:
 
 ```text
-Vault:       V17
-Database:    trạng thái sau rotation V18
-report-api:  đang dùng V18
-report-batch:đang dùng V18
-Kết luận:    chưa nhất quán; chưa cho phép PAM phục vụ tài khoản này
+Vault:        V17
+Database:     post-rotation V18 state
+report-api:   currently using V18
+report-batch: currently using V18
+Conclusion:   inconsistent; PAM not yet allowed to serve this account
 ```
 
-### Quyết định hòa giải
+### Reconciliation decision
 
-Nhóm database và chủ sở hữu ứng dụng phê duyệt cấp V19 qua một đường quản trị phục hồi hợp lệ. Thời điểm thực hiện được phối hợp để hai consumer nhận thay đổi trong cùng cửa sổ kiểm soát.
+The database team and application owner approved issuing V19 via a valid recovery management path. Execution timing was coordinated so both consumers received the update in one controlled window.
 
-Quy trình:
+Sequence:
 
-1. Giữ tài khoản trong nhóm phục hồi, giới hạn truy cập mới qua PAM.
-2. Xác nhận danh sách đầy đủ consumer và cơ chế nạp lại bí mật.
-3. Đặt V19 ở database bằng đường quản trị đã được phê duyệt.
-4. Xác minh V19 ở database bằng một phép thử giới hạn.
-5. Cập nhật vault để phiên bản hiện hành là V19.
-6. Cho `report-api` nạp lại bí mật và tạo một kết nối mới.
-7. Cho `report-batch` thực hiện một job kiểm thử đại diện bằng V19.
-8. Kiểm tra quyền tài khoản vẫn chỉ trong phạm vi đọc cần thiết.
-9. Xác nhận trạng thái V18 không còn hợp lệ theo cơ chế xác thực áp dụng; xử lý các phiên cũ nếu yêu cầu phục hồi đặt ra.
-10. Mở lại đường sử dụng qua PAM, tiếp tục giám sát rồi bật rotation theo kế hoạch.
+1. Keep account in the recovery group; block new PAM access to it.
+2. Confirm full consumer list and secret-reload mechanisms.
+3. Set V19 on the database via the approved admin path.
+4. Verify V19 on the database with a bounded check.
+5. Update the vault so V19 is current.
+6. Have `report-api` reload secrets and establish a new connection.
+7. Have `report-batch` run a representative test job using V19.
+8. Verify account rights remain strictly read-only as required.
+9. Confirm V18 is invalidated per applicable auth mechanics; handle old sessions if recovery requires.
+10. Reopen PAM usage path, continue monitoring, then re-enable scheduled rotation.
 
-Sau đó, cả ba phía vault, database và consumer đều dùng trạng thái V19 đã xác minh. Hồ sơ ghi các reference của phiên bản, kết quả và người thực hiện; không ghi giá trị V17, V18 hay V19.
+Afterward, vault, database, and consumers all run verified V19 state. Records capture version references, outcomes, and operators—never the values of V17, V18, or V19.
 
-### Nếu một consumer cập nhật thất bại
+### If one consumer fails to update
 
-Giả sử `report-api` đã dùng V19 nhưng `report-batch` vẫn dùng V18. Không đánh dấu toàn tài khoản “đã hoàn tất”.
+Suppose `report-api` moves to V19 while `report-batch` remains on V18. Do not mark the whole account "complete".
 
-Cần giữ rõ trạng thái từng consumer, hạn chế retry của batch để tránh khóa tài khoản và sửa đường nạp bí mật. Không đổi database về V18 một cách tự phát vì sẽ làm consumer đã chuyển sang V19 lỗi và có thể khôi phục credential không còn được phép dùng.
+Maintain clear per-consumer state, throttle batch retries to avoid lockouts, and fix the secret-fetch path. Never unilaterally revert the database to V18, which would break `report-api` and potentially reinstate disallowed credentials.
 
-Nếu phải thay đổi phương án phục hồi, phải có quyết định mới dựa trên hiện trạng, tác động và phạm vi được phép. Trong nhiều trường hợp, tiếp tục đưa consumer còn lại sang phiên bản mới là hướng hợp lý hơn rollback bí mật, nhưng lựa chọn cụ thể cần dựa trên thiết kế hệ thống.
+If recovery strategy must change, make a fresh decision weighing current state, impact, and authorized scope. Often bringing the remaining consumer forward to the new version is safer than rolling secrets back, though concrete choices depend on system design.
 
-## 11. Thiết kế trạng thái và tự động hóa đối soát
+## 11. State design and reconciliation automation
 
-Một bảng trạng thái đơn giản giúp tránh việc công cụ tự động công bố thành công quá sớm:
+A simple state table prevents automated tools from declaring success too early:
 
 ```text
 UNKNOWN
@@ -407,9 +407,9 @@ READY
 MONITORED
 ```
 
-Đây là mô hình vận hành minh họa. Tên trạng thái không cần giống một sản phẩm cụ thể; điều quan trọng là điều kiện chuyển trạng thái và bằng chứng đi kèm.
+This is an illustrative operational model. State names need not match any specific product; what matters are transition conditions and attached evidence.
 
-Một hệ thống tự động hóa có thể sử dụng logic khái quát:
+Automation can follow generalized logic:
 
 ```text
 for each account in approvedRecoveryScope:
@@ -437,101 +437,101 @@ for each account in approvedRecoveryScope:
     releaseExclusiveRecoveryOwnership(account)
 ```
 
-Đây là giả mã, không phải lệnh chạy trực tiếp. Khi triển khai cần bổ sung:
+This is pseudocode, not runnable commands. Implementation requires adding:
 
-- Một chủ thể điều khiển thay đổi trên mỗi tài khoản.
-- Giới hạn số lần thử và tốc độ theo chính sách đích.
-- Timeout và điều kiện dừng.
-- Phân biệt lỗi credential với lỗi kết nối hoặc cấu hình.
-- Ghi trạng thái trước và sau từng bước có tác động.
-- Khả năng tiếp tục từ trạng thái hoàn tất một phần.
-- Kiểm soát truy cập tới log và bằng chứng.
-- Không đưa giá trị bí mật vào thông báo lỗi.
+- Single exclusive change controller per account.
+- Retry and rate limits per target policy.
+- Timeouts and stop conditions.
+- Separation of credential errors from connectivity or config errors.
+- Before/after state logging on every mutating step.
+- Resumability from partial completion.
+- Access controls on logs and evidence.
+- Never putting secret values in error messages.
 
-“Retry an toàn” phải dựa trên việc biết thao tác trước đã hoàn tất ở phía nào. Không lặp lại một lệnh rotation chỉ vì client timeout: đích có thể đã nhận thay đổi dù client chưa nhận phản hồi.
+"Safe retry" requires knowing which side completed an earlier operation. Never repeat a rotation command solely on client timeout: the target may have applied the change even if the client missed the response.
 
-## 12. Gate xác minh trước khi mở lại
+## 12. Verification gates before reopening
 
-Có thể dùng bộ tiêu chí sau cho mỗi tài khoản hoặc nhóm tài khoản có cùng kế hoạch phục hồi:
+Apply the following criteria to each account or group sharing a recovery plan:
 
-| Gate | Bằng chứng cần có | Khi chưa đạt |
+| Gate | Required evidence | When unmet |
 |---|---|---|
-| Đúng tài khoản và đích | Account reference, target reference, môi trường đã xác minh | Giữ cô lập và sửa ánh xạ |
-| Đọc được credential theo đường hợp lệ | Kết quả kiểm tra giải mã/truy xuất qua cơ chế được phép | Chưa cấp quyền sử dụng |
-| Credential hiện hành xác thực được | Kết quả phép thử giới hạn và thời điểm kiểm tra | Phân loại nguyên nhân, đối soát tiếp |
-| Không hồi sinh quyền cũ | Kết quả kiểm tra policy, grant, thời hạn và phê duyệt | Sửa theo nguồn thẩm quyền hiện hành |
-| Consumer bắt buộc hoạt động | Kết quả kết nối mới và giao dịch đại diện của từng consumer | Giữ trạng thái chưa hoàn tất |
-| Credential/phiên cũ được xử lý | Bằng chứng thu hồi, hết hạn hoặc xử lý phiên theo kế hoạch | Chưa kết luận phục hồi truy cập an toàn |
-| Rotation có thể tiếp tục | Một bên điều khiển, lịch và consumer sẵn sàng | Chưa bật tự động hóa |
-| Có thể truy vết quyết định | Evidence reference, người thực hiện, người chấp nhận | Hoàn thiện hồ sơ trước bàn giao |
+| Exact account and target | Verified account reference, target reference, environment | Keep isolated and fix mapping |
+| Credential readable via valid path | Decryption/retrieval check through authorized mechanism | Do not grant usage |
+| Current credential authenticates | Bounded test outcome and check timestamp | Triage cause, continue reconciliation |
+| No resurrected old privileges | Check of policies, grants, expirations, and approvals | Fix against current authoritative source |
+| Mandatory consumers operate | New connection and representative transaction per consumer | Keep incomplete status |
+| Old credentials/sessions handled | Evidence of revocation, expiration, or planned session handling | Cannot certify safe access recovery |
+| Rotation can resume | Single controller, schedule, and consumers ready | Keep automation off |
+| Decisions traceable | Evidence reference, executor, acceptor | Complete records before handover |
 
-Không bắt buộc đưa mọi tài khoản về READY cùng lúc. Có thể phục hồi theo từng nhóm, nhưng báo cáo phải nêu rõ số đã xác minh, số đang cô lập và ngoại lệ đang được chấp nhận. Tỷ lệ thành công chung không được che khuất một tài khoản quản trị quan trọng chưa được đối soát.
+Not all accounts must reach READY simultaneously. Phased recovery works, provided reports state verified counts, isolated counts, and accepted exceptions. Overall pass percentages must never obscure an unreconciled critical admin account.
 
-## 13. Bằng chứng và bàn giao vận hành
+## 13. Evidence and operational handover
 
-Hồ sơ phục hồi nên cho phép một người không tham gia trực tiếp trả lời được:
+Recovery records should let someone not directly involved answer:
 
-- Đã dùng bản backup nào, của thành phần nào và ở mốc nào?
-- Những hệ thống nào không bị restore?
-- Thay đổi sau backup được tái dựng từ nguồn nào?
-- Đã chọn nguồn quyết định nào cho credential, quyền và thu hồi?
-- Tài khoản nào được xác minh, bằng cách nào và vào lúc nào?
-- Consumer nào đã kiểm tra bằng kết nối mới?
-- Những quyền tạm thời, phiên cũ và credential cũ đã được xử lý ra sao?
-- Có ngoại lệ nào còn mở và ai chịu trách nhiệm?
-- Rotation và các luồng cấp phát được mở lại lúc nào?
-- Ai chấp nhận kết quả bàn giao?
+- Which backups, of which components, at which timestamps were used?
+- Which systems were not restored?
+- From which sources were post-backup changes reconstructed?
+- Which authoritative sources governed credentials, permissions, and revocations?
+- Which accounts were verified, how, and when?
+- Which consumers were tested via new connections?
+- How were temporary rights, old sessions, and old credentials handled?
+- What exceptions remain open and who owns them?
+- When were rotation and issuance flows re-enabled?
+- Who accepted handover?
 
-Không ghi mật khẩu, private key, token, response chứa bí mật hoặc ảnh màn hình lộ credential vào hồ sơ. Ngay cả việc tạo hash trực tiếp từ mật khẩu để “so sánh cho tiện” cũng không nên tự phát; dùng version identifier, fingerprint phù hợp với loại khóa hoặc reference an toàn được nền tảng cung cấp.
+Never include passwords, private keys, tokens, secret-bearing responses, or screenshots exposing credentials in records. Even ad-hoc password hashes for "easy comparison" should be avoided; use version identifiers, key-appropriate fingerprints, or safe platform references.
 
-Sau bàn giao, giám sát tập trung vào lỗi xác thực mới, account lockout, rotation thất bại, consumer còn dùng phiên bản cũ và các đường truy cập đặc quyền ngoài kế hoạch. Thời gian quan sát phải đủ bao phủ những consumer hoặc job không chạy liên tục.
+Post-handover monitoring should focus on new auth failures, account lockouts, rotation failures, consumers stuck on old versions, and unplanned privileged access paths. Observation windows must cover consumers or jobs that do not run continuously.
 
-## 14. Những sai lầm cần tránh
+## 14. Mistakes to avoid
 
-### “Restore xong, giao diện xanh là được”
+### "Restore finished, UI is green, we're good"
 
-Health check ứng dụng không kiểm tra toàn bộ quan hệ credential với đích và consumer. Cần gate ở cấp tài khoản và đường sử dụng.
+Application health checks do not verify credential alignment with targets and consumers. Enforce gates at the account and usage-path level.
 
-### “Lấy snapshot mới nhất rồi mở lại toàn bộ”
+### "Take the newest snapshot and reopen everything"
 
-Snapshot mới nhất vẫn có thể đi trước một lần rotation hoặc đi trước quyết định thu hồi. Phải đối soát cửa sổ thay đổi và trạng thái hiện tại.
+Even the newest snapshot can predate a rotation or revocation decision. Reconcile the change window and current state.
 
-### “Đổi hết về mật khẩu trong backup cho đồng bộ”
+### "Reset everything back to the backup password to match"
 
-Cách này có thể phục hồi mật khẩu đã lộ, phá consumer đang dùng phiên bản mới và làm mất dấu trạng thái thực tế. Sự nhất quán phải hướng tới một trạng thái được phép sử dụng, không chỉ tới hai nơi giữ cùng một giá trị.
+This can reinstate exposed passwords, break consumers using new versions, and erase true state trails. Consistency must converge toward an authorized usable state, not merely identical values on two sides.
 
-### “Nếu login lỗi thì cứ thử lại”
+### "If login fails, just retry"
 
-Retry không giới hạn có thể khóa tài khoản và làm sự cố lan rộng. Cần ngân sách thử, phân loại lỗi và điều kiện dừng.
+Unbounded retries lock accounts and widen outages. Enforce attempt budgets, error classification, and stop conditions.
 
-### “Đã đổi mật khẩu thì mọi phiên cũ đều mất hiệu lực”
+### "Password changed means all old sessions are invalid"
 
-Không phải hệ thống nào cũng chấm dứt mọi phiên hoặc token khi đổi mật khẩu. Phải kiểm tra và xử lý các phiên còn tồn tại theo cơ chế thực tế.
+Not every system terminates sessions or tokens on password change. Inspect and handle lingering sessions per actual target mechanics.
 
-### “Service còn chạy nên consumer đã đồng bộ”
+### "Service is still running so consumers are synced"
 
-Kết nối cũ hoặc credential cache có thể che lỗi. Cần kiểm thử kết nối mới và một giao dịch đại diện.
+Existing connections or cached credentials can mask defects. Test new connections and a representative transaction.
 
-### “Đã khớp credential thì bật rotation ngay”
+### "Credentials match so turn rotation right back on"
 
-Rotation mới có thể xung đột với job phục hồi còn dở hoặc consumer chưa cập nhật. Chỉ bật lại khi quyền điều khiển và các gate đã rõ ràng.
+New rotations can conflict with unfinished recovery jobs or un-updated consumers. Re-enable only once control authority and gates are clear.
 
-## 15. Bài thực hành tư duy
+## 15. Thought exercise
 
-Một vault được backup lúc 03:00. Tài khoản quản trị máy chủ được rotation lúc 03:15. Token phục vụ một job tự động bị thu hồi lúc 03:25 vì nghi lộ. Quyền JIT của một kỹ sư hết hạn lúc 03:30. Vault được restore về mốc 03:00 lúc 04:00; các hệ thống đích và issuer token không bị restore.
+A vault was backed up at 03:00. A server admin account rotated at 03:15. An automated job token was revoked at 03:25 due to suspected exposure. An engineer's JIT grant expired at 03:30. At 04:00, the vault is restored to 03:00; targets and the token issuer are not restored.
 
-Hãy xác định cách xử lý cho từng đối tượng.
+Determine the handling for each object.
 
-**Tài khoản quản trị:** credential trong snapshot có nguy cơ không khớp đích. Cần đối chiếu rotation, xác minh có giới hạn và chọn phương án hòa giải phù hợp. Không mặc định ép đích trở về credential lúc 03:00.
+**Admin account:** the credential in the snapshot risks target mismatch. Cross-check rotation, perform bounded verification, and select appropriate reconciliation. Do not force the target back to the 03:00 credential by default.
 
-**Token của job:** bản sao token xuất hiện lại trong vault không làm token hết bị thu hồi. Phải giữ quyết định thu hồi, kiểm tra phạm vi ảnh hưởng và cấp mới theo quy trình được phê duyệt nếu job cần tiếp tục.
+**Job token:** the token reappearing in the vault does not un-revoke it. Uphold the revocation decision, assess blast radius, and reissue via approved workflow if the job must continue.
 
-**Quyền JIT:** grant đã hết hạn ở thời gian thực. Không cho phép restore làm kỹ sư có thêm thời gian quyền. Nếu cần truy cập phục hồi, phải có một grant hợp lệ theo quy trình hiện hành.
+**JIT grant:** the grant expired in real time. Do not let the restore extend the engineer's access window. If recovery access is needed, issue a valid grant under current procedure.
 
-**Báo cáo phục hồi:** phải nêu rõ ba loại xử lý riêng biệt: đồng bộ credential, duy trì thu hồi và bảo toàn thời hạn quyền. Không dùng một kết quả “vault đã restore thành công” để thay cho cả ba.
+**Recovery report:** must separately document three actions: credential synchronization, upholding revocations, and preserving grant expirations. Never let "vault restored cleanly" stand in for all three.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Credential consistency sau restore là việc đưa vault, nơi xác thực, consumer và cơ chế cấp quyền về một trạng thái hiện hành có thể chứng minh. Trạng thái đó phải vừa hoạt động được, vừa tuân theo quyết định thu hồi và phạm vi quyền được phép.
+Credential consistency after restore brings the vault, authentication points, consumers, and privilege-granting mechanisms into a provable current state. That state must both function operationally and obey revocation decisions and authorized privilege scopes.
 
-Một quy trình tốt bắt đầu bằng cô lập, tái dựng thay đổi, đối soát từng tài khoản và chọn phương án hòa giải có kiểm soát. Nó chỉ kết thúc khi đường sử dụng thực tế đã được kiểm thử, các consumer bắt buộc đã đồng bộ, quyền cũ không bị hồi sinh và bằng chứng đủ để bàn giao vận hành.
+A sound workflow starts with isolation, reconstructs changes, reconciles account by account, and selects controlled reconciliation methods. It ends only when live usage paths are tested, mandatory consumers are synced, old permissions remain unrevived, and evidence suffices for operational handover.

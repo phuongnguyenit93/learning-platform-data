@@ -1,136 +1,136 @@
-# Validation ở boundary đáng tin
+# Validation at Trusted Boundaries
 
-## 1. Xác định nơi dữ liệu bắt đầu được ứng dụng sử dụng
+## 1. Identifying where data begins to be used by the application
 
-Validation ở boundary đáng tin là việc thực thi hợp đồng dữ liệu tại thành phần mà hệ thống kiểm soát, trước khi dữ liệu từ một miền khác được dùng để đưa ra quyết định hoặc tạo tác động nghiệp vụ.
+Validation at trusted boundaries enforces the data contract at components the system controls before data from another domain is used to make decisions or produce business effects.
 
-Điểm quan trọng không phải là gắn nhãn một mạng, một dịch vụ hay một DTO là “đáng tin”. Cần chỉ rõ thành phần nào chịu trách nhiệm kiểm tra, dữ liệu nào đi qua nó, kết quả kiểm tra bảo đảm điều gì và đường xử lý nào có thể bỏ qua nó.
+What matters is not slapping a "trusted" label on a network, a service, or a DTO. Specify which component is responsible for checking, which data passes through it, what the check guarantees, and which paths might bypass it.
 
-Ví dụ, giao diện chỉ cho chọn số lượng từ 1 đến 1.000 không chứng minh API đã thực thi giới hạn đó. Một client khác có thể gửi request trực tiếp. API phải tự xác nhận kiểu, miền giá trị và các điều kiện nghiệp vụ mà nó chịu trách nhiệm bảo vệ.
+For instance, a UI restricting quantity to `1..1,000` does not prove the API enforces that limit. Another client can send requests directly. The API must independently verify types, value domains, and business conditions it is responsible for protecting.
 
-Tương tự, một request đã xác thực chỉ chứng minh những thuộc tính mà cơ chế xác thực bảo đảm. Nó không tự chứng minh số lượng hợp lệ, tài nguyên thuộc đúng tenant hoặc người gọi có quyền thực hiện thao tác.
+Similarly, an authenticated request proves only the properties guaranteed by the authentication mechanism. It does not prove quantities are valid, resources belong to the right tenant, or the caller is authorized for the operation.
 
-Trong thiết kế yêu cầu bảo mật, boundary cần được mô tả bằng các bảo đảm cụ thể. Thay cho câu “backend kiểm tra input”, nên xác định: HTTP adapter kiểm tra giới hạn và schema; lớp chuyển đổi tạo command đúng miền giá trị; application service kiểm tra quyền; tầng cập nhật dữ liệu bảo vệ bất biến có thể thay đổi trong điều kiện cạnh tranh.
+In security requirements design, boundaries must be described by concrete guarantees. Instead of "backend validates input," specify: the HTTP adapter checks limits and schema; the translation layer builds commands within the value domain; the application service checks authorization; the persistence layer protects invariants that can change under contention.
 
-## 2. Trust boundary không phải là một công tắc tin hoặc không tin
+## 2. A trust boundary is not a binary trust/distrust switch
 
-### 2.1. Tin vào điều gì và dựa trên bằng chứng nào?
+### 2.1. Trust what, and based on what evidence?
 
-Một dữ liệu có thể đáng tin về nguồn gốc nhưng chưa hợp lệ về nội dung. Message có chữ ký đúng có thể được tạo bởi một producer lỗi. Một dòng dữ liệu trong database có thể được nhập từ phiên bản phần mềm cũ. Một quản trị viên được phép sửa cấu hình vẫn có thể nhập sai kiểu hoặc sai phạm vi.
+Data can be trustworthy in origin yet invalid in content. A validly signed message may come from a buggy producer. A database row may have been imported under an older software version. An administrator authorized to edit config can still enter the wrong type or scope.
 
-| Nguồn dữ liệu | Có thể đã được bảo đảm | Vẫn cần xác định |
+| Data source | What may already be guaranteed | What still needs verification |
 | --- | --- | --- |
-| Browser hoặc mobile client | Có thể đã có UX validation | Kiểu, schema, miền giá trị và quyền tại server |
-| Request đã xác thực | Danh tính hoặc credential được xác minh theo giao thức | Quyền trên tài nguyên, dữ liệu nghiệp vụ và trạng thái hiện tại |
-| Dịch vụ nội bộ | Kênh truyền hoặc danh tính service có thể đã xác minh | Contract, version, scope và quyền được ủy nhiệm |
-| Message broker | Có thể biết producer hoặc topic nhận | Schema, ý nghĩa sự kiện, tính hợp lệ của thao tác và xử lý lặp |
-| Database | Giá trị đã được lưu ở một thời điểm | Nguồn nhập, bất biến hiện hành và cách dùng trong ngữ cảnh mới |
-| File import | Có thể biết người tải lên | Encoding, cấu trúc, giới hạn tài nguyên và quy tắc của từng dòng |
+| Browser or mobile client | May have UX validation | Type, schema, value domain, and permissions on server |
+| Authenticated request | Identity or credentials verified per protocol | Resource permissions, business data, and current state |
+| Internal service | Transport channel or service identity may be verified | Contract, version, scope, and delegated authority |
+| Message broker | Producer or source topic may be known | Schema, event semantics, operation validity, and deduplication |
+| Database | Value was stored at some point in time | Provenance, current invariants, and suitability for new context |
+| File import | Uploader may be known | Encoding, structure, resource limits, and per-row rules |
 
-Không nên diễn đạt “đã ở mạng nội bộ nên không cần validation”. Mạng chỉ là một phần của bối cảnh. Quyết định tin cậy phải gắn với danh tính, phạm vi được phép và hợp đồng mà thành phần nhận có thể thực thi.
+Never write "already on the internal network, so no validation needed." Network location is only one piece of context. Trust decisions must bind to identity, permitted scope, and contracts enforceable by the receiving component.
 
-### 2.2. Boundary theo trách nhiệm, không chỉ theo máy chủ
+### 2.2. Boundaries follow responsibility, not just hosts
 
-Một trust boundary có thể nằm giữa client và API, giữa hai dịch vụ, giữa consumer và domain service, hoặc giữa dữ liệu lưu trữ với một thành phần xuất file. Nó không nhất thiết tương ứng với một máy vật lý khác.
+A trust boundary can sit between client and API, between two services, between consumer and domain service, or between stored data and an export component. It does not necessarily correspond to separate physical machines.
 
-Ngay trong cùng một tiến trình, chuyển một chuỗi không kiểm soát thành tên cột truy vấn, đường dẫn file hay lệnh thực thi là một thay đổi ngữ cảnh cần hợp đồng riêng. Dữ liệu hợp lệ cho mục đích hiển thị không tự trở thành chỉ thị hợp lệ cho một interpreter.
+Even inside the same process, turning an unchecked string into a query column name, file path, or executable command is a context change needing its own contract. Data valid for display does not automatically become a valid instruction for an interpreter.
 
-Ngược lại, cũng không cần lặp lại cùng một phép decode hoặc cùng một kiểm tra cú pháp ở mọi method nội bộ. Khi một lớp đã tạo đối tượng bất biến với bảo đảm rõ ràng và các đường gọi bị kiểm soát, lớp tiếp theo có thể dựa trên đúng bảo đảm đó. Các điều kiện động và điều kiện theo ngữ cảnh vẫn phải được kiểm tra tại nơi chịu trách nhiệm.
+Conversely, there is no need to repeat identical decoding or syntax checks in every internal method. Once a layer constructs immutable objects with explicit guarantees and call paths are controlled, downstream layers can rely on those exact guarantees. Dynamic and context-dependent conditions must still be checked at their responsible components.
 
-## 3. Theo dõi dữ liệu từ nguồn đến tác động
+## 3. Tracing data from source to effect
 
-Một cách tìm boundary hiệu quả là bắt đầu từ tác động cần bảo vệ rồi truy ngược nguồn dữ liệu. Với thao tác đặt giữ hàng, các dữ liệu ảnh hưởng quyết định có thể gồm kho, SKU, số lượng, tenant, người gọi và khóa chống xử lý lặp.
+An effective way to locate boundaries is starting from the effect to protect and tracing backward to data sources. For an inventory reservation, decision-affecting data may include warehouse, SKU, quantity, tenant, caller, and idempotency key.
 
 ```mermaid
 flowchart TD
-    A[HTTP request từ client] --> B[HTTP adapter: giới hạn, parse, schema]
-    C[Message từ producer] --> D[Consumer adapter: envelope, schema, version]
-    B --> E[Hợp đồng giá trị của command]
+    A[HTTP request from client] --> B[HTTP adapter: limits, parse, schema]
+    C[Message from producer] --> D[Consumer adapter: envelope, schema, version]
+    B --> E[Command value contract]
     D --> E
-    F[Ngữ cảnh danh tính đã xác minh] --> G[Application service: quyền và scope]
+    F[Verified identity context] --> G[Application service: permissions and scope]
     E --> G
-    G --> H[Thao tác dữ liệu bảo vệ bất biến hiện hành]
-    H --> I[Kết quả hoặc sự kiện nghiệp vụ]
+    G --> H[Data operation protecting current invariants]
+    H --> I[Result or business event]
 ```
 
-Sơ đồ cho thấy hai đường vào có thể dùng chung hợp đồng giá trị, nhưng mỗi adapter vẫn có trách nhiệm riêng với giao thức của nó. Consumer không thể dùng HTTP validation như bằng chứng cho message nếu message không đi qua HTTP adapter.
+The diagram shows two entry paths sharing a value contract while each adapter retains responsibilities for its protocol. Consumers cannot cite HTTP validation as evidence for messages if messages never pass through the HTTP adapter.
 
-Ở mỗi mũi tên, cần hỏi:
+At each arrow, ask:
 
-- Dữ liệu được chuyển ở dạng byte, cấu trúc đã parse hay đối tượng nghiệp vụ?
-- Nguồn nào có thể điều khiển từng trường?
-- Kiểm tra nào đã thực hiện và bảo đảm nào còn hiệu lực?
-- Thành phần nhận có tiếp tục decode hoặc biến đổi dữ liệu không?
-- Có tác động nào xảy ra trước khi các điều kiện bắt buộc được xác nhận không?
+- Is data passed as bytes, parsed structure, or business object?
+- Which sources can control each field?
+- Which checks ran and which guarantees remain valid?
+- Does the receiver decode or transform the data further?
+- Do any effects occur before required conditions are confirmed?
 
-Việc truy vết này giúp phát hiện các đường bỏ qua như API quản trị, batch job, consumer hoặc script import cùng gọi một thao tác tạo dữ liệu nhưng không đi qua cùng hợp đồng.
+This tracing uncovers bypass paths—such as admin APIs, batch jobs, consumers, or import scripts invoking the same data-creation operation without passing through the same contract.
 
-## 4. Viết hợp đồng cho một boundary
+## 4. Writing a contract for a boundary
 
-Một hợp đồng boundary nên mô tả ít nhất năm phần: đầu vào, cách diễn giải, điều kiện chấp nhận, bảo đảm của đầu ra và hành vi khi thất bại.
+A boundary contract should describe at least five parts: inputs, interpretation, acceptance conditions, output guarantees, and failure behavior.
 
 ```text
-Boundary: HTTP adapter tạo yêu cầu đặt giữ hàng.
-Nguồn không tin cậy: body, path và header do client gửi.
-Ngữ cảnh tin cậy: danh tính và tenant từ cơ chế xác thực phía server.
-Diễn giải: parse theo media type đã công bố; không decode bổ sung ngoài giao thức.
-Giới hạn: body, độ sâu cấu trúc, độ dài field và số phần tử có trần rõ ràng.
-Schema: chỉ nhận các trường đã công bố, không nhận thuộc tính server quản lý.
-Điều kiện giá trị: mã kho, SKU, số lượng và khóa request đạt hợp đồng riêng.
-Đầu ra: command bất biến có giá trị đúng kiểu và đúng miền đã kiểm tra.
-Chưa bảo đảm: quyền trên kho, tồn kho còn đủ hoặc request chưa được xử lý trước đó.
-Khi lỗi: trả mã lỗi ổn định; chưa tạo bản ghi giữ hàng hoặc sự kiện tạo giữ hàng.
+Boundary: HTTP adapter creating inventory reservation requests.
+Untrusted sources: body, path, and client-sent headers.
+Trusted context: identity and tenant from server-side authentication.
+Interpretation: parse per published media type; no out-of-protocol decoding.
+Limits: explicit caps on body, structural depth, field length, and item count.
+Schema: accept published fields only; reject server-managed attributes.
+Value conditions: warehouse code, SKU, quantity, and request key meet dedicated contracts.
+Output: immutable command with validated types and value domains.
+Not yet guaranteed: warehouse permissions, sufficient stock, or request uniqueness.
+On failure: return stable error code; no reservation record or creation event emitted.
 ```
 
-Phần “chưa bảo đảm” giúp ngăn lớp sau suy diễn vượt quá kết quả validation. Một command đúng kiểu có thể vẫn yêu cầu một kho không tồn tại hoặc không thuộc phạm vi người gọi được phép sử dụng.
+The "not yet guaranteed" section stops downstream layers from inferring beyond validation results. A properly typed command may still target a nonexistent warehouse or one outside the caller's permitted scope.
 
-Giới hạn cần có đơn vị và nơi thực thi. Ví dụ, giới hạn body bằng byte phải được áp dụng trong quá trình đọc, không chỉ đo String sau khi đã cấp phát toàn bộ dữ liệu. Nếu hỗ trợ giải nén, giới hạn sau giải nén cũng cần được xác định.
+Limits require units and enforcement points. For example, byte limits on bodies must apply while reading, not just by measuring a String after allocating the entire payload. If decompression is supported, post-decompression limits must also be defined.
 
-## 5. Phân trách nhiệm giữa các lớp
+## 5. Dividing responsibility across layers
 
-### 5.1. Client và gateway
+### 5.1. Client and gateway
 
-Validation ở client cung cấp phản hồi sớm và giảm lỗi thao tác. Nó hữu ích nhưng không thể là kiểm soát bắt buộc duy nhất cho một quy tắc bảo mật của server.
+Client validation offers early feedback and reduces user mistakes. It is helpful yet can never be the sole mandatory control for a server security rule.
 
-Gateway có thể giới hạn kích thước, tần suất, loại nội dung hoặc kiểm tra một phần schema. Backend vẫn cần bảo vệ hợp đồng mà nó chịu trách nhiệm, đặc biệt nếu còn đường vào không đi qua gateway hoặc gateway không có đủ ngữ cảnh nghiệp vụ.
+The gateway can enforce size limits, rate limits, content types, or partial schemas. The backend must still enforce contracts it owns, especially if any entry path bypasses the gateway or the gateway lacks sufficient business context.
 
-Đối với các lớp cùng kiểm tra một yếu tố như body limit, có thể chủ động đặt nhiều mức bảo vệ. Điều cần tránh là hai lớp diễn giải giao thức khác nhau hoặc mỗi lớp dùng một định nghĩa giá trị hợp lệ không tương thích.
+When multiple layers check a factor like body limits, layered defense can be configured intentionally. What must be avoided is two layers interpreting protocols differently or using incompatible definitions of valid values.
 
-### 5.2. Adapter giao thức
+### 5.2. Protocol adapters
 
-Adapter chịu trách nhiệm về dạng dữ liệu đi vào ứng dụng: byte, encoding, parser, schema, kiểu dữ liệu nguồn và các quy tắc của giao thức. Nó cũng là nơi cần phát hiện những thông tin có thể mất sau parse, như key JSON bị lặp nếu hợp đồng yêu cầu từ chối key trùng.
+Adapters own the shape of incoming data: bytes, encoding, parsers, schemas, source data types, and protocol rules. They are also where information that parsing can discard must be caught—such as duplicate JSON keys if the contract rejects duplicates.
 
-Nếu framework tự ép số thành String hoặc tự chọn một giá trị khi tham số lặp, lớp domain có thể không còn biết request gốc vi phạm hợp đồng. Vì vậy, yêu cầu phải được gắn với nơi còn giữ được thông tin cần kiểm tra.
+If a framework silently coerces numbers to Strings or picks one value among duplicate parameters, the domain layer can no longer tell the original request broke the contract. Requirements must therefore attach where needed information still exists.
 
-Adapter không nên gán trực tiếp request vào entity có các field như tenant, chủ sở hữu, trạng thái phê duyệt hoặc quyền quản trị. Nên chuyển một schema đầu vào giới hạn thành command có chủ đích.
+Adapters must not bind requests directly onto entities carrying fields like tenant, owner, approval status, or admin privileges. Translate a bounded input schema into a purpose-built command.
 
-### 5.3. Hợp đồng giá trị và domain
+### 5.3. Value contracts and domain
 
-Các quy tắc ổn định như “số lượng là số nguyên từ 1 đến 1.000” hoặc “SKU thuộc cấu trúc đã công bố” có thể được đóng gói trong factory hoặc value object để các đường vào cùng sử dụng.
+Stable rules such as "quantity is an integer from 1 to 1,000" or "SKU matches published structure" can be encapsulated in factories or value objects shared across entry paths.
 
-Một annotation trên DTO chỉ có hiệu lực nếu cơ chế gọi thực sự kích hoạt validation. Một lời gọi nội bộ trực tiếp có thể không đi qua cơ chế đó. Yêu cầu không nên dựa vào sự hiện diện của annotation như bằng chứng duy nhất.
+Annotations on a DTO take effect only if the call mechanism actually triggers validation. Direct internal calls may bypass that mechanism. Requirements must not cite annotation presence as sole evidence.
 
-Domain bảo vệ những bất biến của nghiệp vụ tại lớp phù hợp. Không cần gộp tất cả chúng thành một validator khổng lồ; cần thể hiện rõ bất biến nào được bảo vệ ở lúc tạo giá trị, lúc thực thi use case và lúc ghi dữ liệu.
+The domain layer protects business invariants at the right spots. Do not collapse all of them into one giant validator; explicitly state which invariants hold at value creation, use-case execution, and data persistence.
 
-### 5.4. Application service và authorization
+### 5.4. Application service and authorization
 
-Application service liên kết command với ngữ cảnh người gọi và tài nguyên thực tế. Nó cần xác định quyền thực hiện thao tác và scope tài nguyên từ nguồn có thẩm quyền.
+The application service binds commands to caller context and actual resources. It must determine operation permissions and resource scope from authoritative sources.
 
-Ví dụ, `warehouseCode` có cú pháp hợp lệ chưa chứng minh người gọi được đặt giữ hàng tại kho đó. Nếu tenant được lấy từ body, một request có thể cố chọn scope khác. Tenant có thẩm quyền phải đến từ ngữ cảnh xác thực hoặc cơ chế ủy nhiệm đã được thiết kế.
+For example, a syntactically valid `warehouseCode` does not prove the caller may reserve stock at that warehouse. If tenant came from the body, a request could attempt to select another scope. Authoritative tenant must come from verified auth context or designed delegation mechanisms.
 
-Một đối tượng được đặt tên `TrustedContext` hoặc `VerifiedCaller` không tự chứng minh danh tính đã được xác minh. Kiến trúc phải kiểm soát nơi tạo và truyền đối tượng đó; không deserialize nó từ request rồi coi tên class là một bảo đảm.
+An object named `TrustedContext` or `VerifiedCaller` does not prove identity was verified. Architecture must control where that object is constructed and passed; never deserialize it from a request and treat the class name as a guarantee.
 
-### 5.5. Tầng dữ liệu và điểm tạo tác động
+### 5.5. Data layer and point of effect
 
-Một số điều kiện có thể thay đổi giữa lúc kiểm tra và lúc sử dụng. Với tồn kho, đọc “còn đủ hàng” rồi ghi giảm ở một thao tác riêng có thể không giữ được bất biến khi nhiều request cùng chạy.
+Certain conditions can change between check time and use time. For inventory, reading "stock sufficient" and decrementing in a separate operation may fail to preserve invariants under concurrent requests.
 
-Yêu cầu cần bảo vệ điều kiện tại thao tác cập nhật, bằng cơ chế giao dịch, cập nhật có điều kiện, ràng buộc hoặc cơ chế nhất quán phù hợp với kiến trúc. Không coi một lần kiểm tra ở HTTP boundary là đã giải quyết mọi điều kiện cạnh tranh.
+Requirements must protect conditions at the update operation via transactions, conditional updates, constraints, or architecture-appropriate consistency mechanisms. Never assume a single check at the HTTP boundary resolves all race conditions.
 
-Tương tự, tính duy nhất của mã hoặc khóa xử lý lặp cần được bảo vệ ở nơi có thể điều phối các request cạnh tranh. Một phép kiểm tra “chưa tồn tại” trước khi insert không tự tạo ra tính duy nhất.
+Likewise, uniqueness of codes or idempotency keys must be protected where contending requests are coordinated. A "does not exist yet" check prior to insert does not create uniqueness on its own.
 
-## 6. Ví dụ yêu cầu: đặt giữ hàng trong kho
+## 6. Requirement example: reserving warehouse stock
 
-Giả sử hệ thống cho phép người dùng đặt giữ hàng với request:
+Suppose the system lets users reserve stock via request:
 
 ```json
 {
@@ -141,40 +141,40 @@ Giả sử hệ thống cho phép người dùng đặt giữ hàng với reques
 }
 ```
 
-Các giới hạn sau là quyết định minh họa của sản phẩm, không phải quy tắc chung cho mọi kho hàng.
+The limits below are illustrative product decisions, not universal rules for every warehouse.
 
-| Dữ liệu hoặc điều kiện | Hợp đồng | Thành phần chịu trách nhiệm |
+| Data or condition | Contract | Responsible component |
 | --- | --- | --- |
-| Body | JSON object theo schema, không nhận field lạ hoặc key trùng | HTTP adapter |
-| `warehouseCode`, `sku` | String ASCII, dài 3..32; bắt đầu bằng chữ hoa hoặc chữ số, phần còn lại thêm `_` và `-` | Adapter và factory giá trị |
-| `quantity` | JSON integer, không ép kiểu, giá trị 1..1.000 | Adapter và factory giá trị |
-| `requestId` | String ASCII dài 8..64; chỉ chữ, số, `_`, `-` | Factory giá trị |
-| Tenant, người gọi | Từ ngữ cảnh danh tính đã xác minh | Cơ chế xác thực và application service |
-| Quyền trên kho | Người gọi được đặt giữ hàng trên kho trong tenant có thẩm quyền | Authorization tại use case |
-| Tồn kho | Không tạo giữ hàng làm số lượng khả dụng âm | Thao tác dữ liệu có kiểm soát cạnh tranh |
-| Xử lý lặp | Cùng scope và request ID không tạo nhiều lần giữ hàng | Application service và cơ chế lưu trạng thái |
+| Body | JSON object matching schema; reject unknown fields or duplicate keys | HTTP adapter |
+| `warehouseCode`, `sku` | ASCII string, length 3..32; starts with uppercase letter or digit, remainder adds `_` and `-` | Adapter and value factory |
+| `quantity` | JSON integer, no type coercion, value `1..1,000` | Adapter and value factory |
+| `requestId` | ASCII string, length 8..64; letters, digits, `_`, `-` only | Value factory |
+| Tenant, caller | From verified identity context | Auth mechanism and application service |
+| Warehouse permissions | Caller may reserve stock in warehouse within authoritative tenant | Authorization in use case |
+| Inventory | Never create holds yielding negative available quantity | Concurrency-controlled data operation |
+| Deduplication | Same scope and request ID do not create multiple holds | Application service and state store |
 
-Không có field `tenantId`, `approved`, `availableStock` hoặc `ownerId` do client được phép quyết định trong schema này. Nếu client gửi chúng, adapter xử lý theo chính sách field lạ đã công bố, ở ví dụ này là từ chối.
+No client-controlled `tenantId`, `approved`, `availableStock`, or `ownerId` fields are permitted in this schema. If a client sends them, the adapter handles them per published unknown-field policy, which in this example is rejection.
 
-### 6.1. Yêu cầu có thể truy vết
+### 6.1. Traceable requirements
 
 ```text
-SEC-BND-01: Mọi đường vào tạo giữ hàng phải thực thi hợp đồng giá trị tương ứng.
-SEC-BND-02: HTTP adapter từ chối kiểu nguồn sai, key trùng và field ngoài schema.
-SEC-BND-03: Tenant có thẩm quyền không được lấy từ body của yêu cầu đặt giữ hàng.
-SEC-BND-04: Đạt validation giá trị chưa cho phép bỏ qua authorization trên kho.
-SEC-BND-05: Số lượng khả dụng không được âm dưới các request cạnh tranh hợp lệ.
-SEC-BND-06: Request bị từ chối trước nghiệp vụ không tạo giữ hàng hoặc sự kiện tạo giữ hàng.
-SEC-BND-07: Request ID được scope theo chủ thể, tenant và thao tác đã quy định.
-SEC-BND-08: Cùng khóa xử lý lặp nhưng payload khác bị xử lý theo hợp đồng xung đột.
-SEC-BND-09: Consumer và batch không được dựa vào việc HTTP adapter từng chạy.
+SEC-BND-01: Every entry path creating reservations must enforce the corresponding value contract.
+SEC-BND-02: HTTP adapter rejects invalid source types, duplicate keys, and out-of-schema fields.
+SEC-BND-03: Authoritative tenant must never be taken from the reservation request body.
+SEC-BND-04: Passing value validation never permits skipping warehouse authorization.
+SEC-BND-05: Available quantity must never become negative under valid concurrent requests.
+SEC-BND-06: Requests rejected before business logic create no reservations or reservation-created events.
+SEC-BND-07: Request IDs are scoped by defined subject, tenant, and operation.
+SEC-BND-08: Same idempotency key with differing payload is handled per conflict contract.
+SEC-BND-09: Consumers and batches must not rely on the HTTP adapter having run.
 ```
 
-Mỗi yêu cầu cần được nối với rủi ro, thành phần triển khai và loại bằng chứng. Ví dụ, SEC-BND-05 cần kiểm thử cạnh tranh hoặc bằng chứng tương đương cho cơ chế cập nhật; kiểm thử một factory với số lượng âm chưa đủ để chứng minh bất biến tồn kho.
+Each requirement must trace to risk, implementing component, and evidence type. For instance, SEC-BND-05 needs concurrency tests or equivalent proof for the update mechanism; testing a factory with negative quantities is insufficient to prove the inventory invariant.
 
-## 7. Minh họa Java: tạo command có bảo đảm hẹp và rõ
+## 7. Java illustration: constructing commands with narrow, clear guarantees
 
-Ví dụ dưới đây tập trung vào việc tạo đối tượng bất biến từ dữ liệu đã được adapter parse. Constructor private giúp các đường gọi thông thường phải đi qua factory để tạo đối tượng, nhưng đây không phải một cơ chế cô lập trước mã tùy ý chạy trong cùng tiến trình.
+The example below focuses on creating immutable objects from adapter-parsed data. The private constructor funnels normal call paths through the factory, yet this is not an isolation boundary against arbitrary code running inside the same process.
 
 ```java
 import java.util.regex.Pattern;
@@ -268,126 +268,126 @@ public final class ReservationInput {
 }
 ```
 
-Factory này bảo đảm bốn giá trị có miền đã công bố. Nó không tự biết kho có tồn tại không, SKU có thuộc kho không, người gọi có quyền không hoặc hàng còn đủ không.
+This factory guarantees the four values match their published domains. It does not know whether the warehouse exists, whether the SKU belongs to that warehouse, whether the caller has permission, or whether stock is sufficient.
 
-`RawRequest.quantity` là `Integer`, nhưng điều đó không tự chứng minh JSON gốc là integer. Adapter phải cấu hình parser và binding để từ chối các kiểu hoặc phép ép kiểu ngoài hợp đồng trước khi tạo `RawRequest`.
+`RawRequest.quantity` is `Integer`, yet that alone does not prove the source JSON was an integer. The adapter must configure the parser and binding to reject out-of-contract types or coercions before constructing `RawRequest`.
 
-Đối tượng kết quả không có setter và chỉ giữ String cùng giá trị primitive. Nếu command có collection hoặc đối tượng khả biến, cần sao chép hoặc có chính sách ownership để đầu vào không bị thay đổi sau validation.
+The resulting object has no setters and holds only Strings and primitives. If a command contains collections or mutable objects, copy them or define ownership policies so inputs cannot be mutated post-validation.
 
-### 7.1. Luồng ứng dụng sau factory
+### 7.1. Application flow after the factory
 
-Luồng xử lý nghiệp vụ có thể được mô tả bằng pseudocode:
+Business processing can be described in pseudocode:
 
 ```text
-1. Lấy caller và tenant từ ngữ cảnh đã xác minh theo cơ chế của hệ thống.
-2. Tạo ReservationInput từ request đã parse và đạt schema.
-3. Tìm kho trong scope có thẩm quyền và kiểm tra quyền đặt giữ hàng.
-4. Xác định khóa xử lý lặp theo tenant, chủ thể và loại thao tác.
-5. Thực thi thao tác dữ liệu giữ bất biến tồn kho và trạng thái xử lý lặp.
-6. Ghi kết quả, phát sự kiện theo cơ chế nhất quán đã chọn.
-7. Trả kết quả phù hợp; không diễn giải lỗi hạ tầng thành thành công validation.
+1. Obtain caller and tenant from verified context per system mechanism.
+2. Construct ReservationInput from parsed and schema-valid request.
+3. Look up warehouse within authoritative scope and check reservation permissions.
+4. Derive idempotency key by tenant, subject, and operation type.
+5. Execute data operation preserving inventory and idempotency invariants.
+6. Persist outcome, emit events per chosen consistency mechanism.
+7. Return appropriate result; never interpret infrastructure failures as validation success.
 ```
 
-Thứ tự triển khai vật lý có thể khác. Một kiểm tra quyền sơ bộ nên diễn ra sớm nếu giúp tránh công việc không cần thiết; các giới hạn tài nguyên phải được áp dụng trước những bước tốn kém. Điểm bắt buộc là không tạo tác động mà chưa có đủ các điều kiện tương ứng.
+Physical execution order may vary. Preliminary authorization checks should run early if they avoid unnecessary work; resource limits must precede expensive steps. What is mandatory is never producing effects without satisfying the corresponding conditions.
 
-Khi quyền hoặc chính sách có thể thay đổi trong lúc xử lý, hệ thống phải quy định thời điểm quyền được coi là có hiệu lực và cơ chế nhất quán phù hợp với rủi ro. Không mặc định một lần kiểm tra từ nhiều giờ trước vẫn đủ cho một tác vụ đang chạy hiện tại.
+When permissions or policies can change mid-processing, the system must specify when permissions take effect and use a risk-appropriate consistency mechanism. Never assume a check performed hours earlier remains valid for a currently executing job.
 
-## 8. Consumer, batch và các đường vào thay thế
+## 8. Consumers, batches, and alternative entry paths
 
-### 8.1. Message không tự trở thành command hợp lệ
+### 8.1. Messages do not automatically become valid commands
 
-Producer có thể đã validation trước khi gửi, nhưng consumer vẫn cần kiểm tra hợp đồng mà nó nhận và các điều kiện thuộc trách nhiệm của nó. Các nguyên nhân gồm producer khác phiên bản, lỗi serialization, message cũ được phát lại hoặc một producer được cấp quyền gửi nhưng không được phép thực hiện mọi thao tác.
+Producers may have validated before sending, yet consumers must still validate the contract they accept and conditions under their ownership. Reasons include producer version skew, serialization bugs, replayed legacy messages, or producers authorized to publish yet not authorized for every operation.
 
-Nếu message là sự kiện đã xảy ra, consumer phải hiểu đúng ý nghĩa sự kiện, không tùy tiện coi nó là yêu cầu được ủy quyền để tạo một tác động mới. Nếu message là command, cần xác định danh tính, quyền hoặc cơ chế ủy nhiệm tương ứng.
+If a message represents a past event, consumers must interpret event semantics properly rather than arbitrarily treating it as an authorized command to trigger new mutations. If a message is a command, verify corresponding identity, permissions, or delegation mechanisms.
 
-Validation của consumer có thể dùng chung factory giá trị với API nếu chúng thật sự cùng hợp đồng. Envelope, schema version, xác minh nguồn và chính sách retry vẫn là trách nhiệm riêng của consumer.
+Consumer validation can share value factories with APIs if they genuinely share the same contract. Envelopes, schema versions, source verification, and retry policies remain distinct consumer responsibilities.
 
-### 8.2. Phân loại lỗi để không retry vô hạn
+### 8.2. Classifying errors to prevent infinite retries
 
-Message sai schema hoặc có số lượng ngoài miền thường không tự trở nên đúng sau một lần retry. Lỗi hạ tầng tạm thời có thể phù hợp với retry có giới hạn. Việc phân loại phải dựa trên hợp đồng, tránh biến mọi lỗi thành một vòng xử lý không kết thúc.
+Messages failing schema or carrying out-of-range quantities generally do not turn valid on retry. Transient infrastructure failures may fit bounded retries. Classification must follow contract, avoiding endless processing loops on bad messages.
 
-Yêu cầu nên chỉ rõ số lần thử, hành vi cách ly hoặc dead-letter, thông tin được phép ghi và cơ chế xử lý lại có kiểm soát. Không ghi nguyên payload nhạy cảm vào log chỉ vì consumer báo lỗi validation.
+Requirements should specify retry counts, quarantine or dead-letter handling, permitted logged metadata, and controlled replay mechanisms. Never log raw sensitive payloads merely because a consumer flagged a validation error.
 
-Xử lý lặp cũng cần được thiết kế: message có thể được giao lại theo đặc tính hệ thống. Một request ID có định dạng đúng chưa chứng minh tác động chỉ xảy ra một lần. Cần bảo vệ việc nhận diện và ghi kết quả trong phạm vi nhất quán thích hợp.
+Deduplication also needs design: messages may be redelivered per system semantics. A well-formed request ID does not prove an effect happened only once. Protect identification and result persistence within an appropriate consistency boundary.
 
-### 8.3. Batch và import
+### 8.3. Batches and imports
 
-Batch job do hệ thống chạy vẫn có thể đọc dữ liệu từ file, đối tác hoặc bảng staging chưa đạt hợp đồng. Cần đặt boundary tại bước dữ liệu được chuyển thành thao tác nghiệp vụ, không chỉ tại giao diện tải file.
+System-run batch jobs can still read files, partner feeds, or staging tables that fail the current contract. Place boundaries where data turns into business operations, not solely at the file-upload UI.
 
-Quy tắc ghi một phần hay toàn bộ phải rõ. Nếu một dòng lỗi, hệ thống dừng cả lô, bỏ qua dòng hay tạo báo cáo cần xử lý? Kết quả phải cho biết phần nào đã có tác động, đồng thời giữ bất biến và quyền truy cập của từng thao tác.
+Partial-write versus all-or-nothing rules must be clear. If a row fails, does the system halt the batch, skip the row, or generate an exception report? Outcomes must show which items took effect while preserving invariants and authorization per operation.
 
-Không tái sử dụng một tài khoản hệ thống quá rộng để thay cho việc xác định scope của từng bản ghi. Nguồn dữ liệu do ai cung cấp và tài nguyên nào được phép ảnh hưởng vẫn phải có bằng chứng.
+Never reuse an overly broad system account in place of resolving per-record scope. Who supplied the data and which resources it may affect still require evidence.
 
-## 9. Trạng thái thay đổi và khoảng cách giữa kiểm tra với sử dụng
+## 9. Changing state and the check-to-use gap
 
-Một số kiểm tra bảo vệ thuộc tính ổn định của giá trị, chẳng hạn cấu trúc SKU. Một số kiểm tra chỉ đúng tại thời điểm xét, chẳng hạn tồn kho, quyền thành viên, hạn mức hoặc trạng thái tài nguyên.
+Some checks protect stable value properties, such as SKU structure. Others hold only at check time, such as stock, membership permissions, quotas, or resource state.
 
-Đặc tả nên tách hai nhóm để tránh một đối tượng “đã validate” mang theo lời hứa không còn đúng:
+Specifications should separate both groups so a "validated" object never carries an expired promise:
 
-| Loại điều kiện | Ví dụ | Nơi cần bảo vệ |
+| Condition type | Example | Where protection belongs |
 | --- | --- | --- |
-| Bất biến của giá trị | Số lượng trong 1..1.000 | Factory hoặc lớp giá trị dùng chung |
-| Quan hệ theo tài nguyên | SKU thuộc kho trong scope được phép | Use case và truy vấn có scope |
-| Điều kiện thay đổi khi có cạnh tranh | Còn đủ hàng hoặc chưa vượt hạn mức | Thao tác cập nhật có cơ chế nhất quán |
-| Quyền có thể thay đổi | Thành viên vừa bị thu hồi quyền | Thời điểm kiểm tra và thực thi theo chính sách |
-| Tính duy nhất | Cùng request ID không tạo tác động mới | Cơ chế lưu trạng thái và ràng buộc cạnh tranh |
+| Value invariant | Quantity in `1..1,000` | Shared factory or value class |
+| Resource relationship | SKU belongs to warehouse in permitted scope | Use case and scoped queries |
+| Contention-mutable condition | Sufficient stock or under quota | Update operation with consistency control |
+| Mutable permissions | Member just had permissions revoked | Check and execution timing per policy |
+| Uniqueness | Same request ID creates no duplicate effect | State store and concurrency constraints |
 
-Đối với job trì hoãn, cần quyết định điều kiện nào được chốt lúc tiếp nhận và điều kiện nào phải kiểm tra lại lúc chạy. Không có câu trả lời chung cho mọi use case; yêu cầu phải mô tả lựa chọn và hệ quả.
+For deferred jobs, decide which conditions lock at intake and which must be re-checked at execution. There is no universal answer for all use cases; requirements must state the choice and its consequences.
 
-Một kiểm tra quyền thành công không thể thay thế cho một thao tác dữ liệu có điều kiện đúng, và một ràng buộc dữ liệu thành công cũng không chứng minh người gọi đã có quyền. Các bảo đảm phải được kết hợp theo trách nhiệm.
+A successful authorization check cannot substitute for a proper conditional data update, and a successful data constraint does not prove the caller had permission. Guarantees must combine by responsibility.
 
-## 10. Giữ cùng cách diễn giải giữa các thành phần
+## 10. Maintaining consistent interpretation across components
 
-Boundary chỉ có ý nghĩa nếu thành phần kiểm tra và thành phần sử dụng hiểu cùng giá trị. Cần xác định nơi decode, normalize và chuyển đổi kiểu, đồng thời kiểm tra các trường hợp mà thông tin nguồn có thể bị mất.
+Boundaries are meaningful only if the checking component and using component understand the same value. Identify where decoding, normalization, and type conversion occur, and test cases where source information can be lost.
 
-Ví dụ, gateway và backend có thể chọn giá trị khác nhau khi một tham số bị lặp. Một field được kiểm tra trước normalization có thể khác giá trị sau normalization. Một bộ lọc áp dụng trên chuỗi raw không tự chứng minh cấu trúc mà parser tạo ra đã hợp lệ.
+For instance, gateway and backend may pick different values when parameters repeat. A field checked before normalization can differ after normalization. A filter run on raw strings does not prove the parser's resulting structure is valid.
 
-Yêu cầu nên quy định biểu diễn nội bộ dùng để kiểm tra và sử dụng tiếp. Không validate một bản sao rồi thực thi bằng dữ liệu raw chưa kiểm tra. Với các giao thức có chữ ký, thứ tự xác minh và biến đổi phải tuân theo hợp đồng chữ ký; không tự chuẩn hóa dữ liệu làm thay đổi nội dung cần xác minh.
+Requirements should pin the internal representation used for validation and downstream execution. Never validate one copy and execute using unchecked raw data. For signed protocols, verification and transformation ordering must obey the signature contract; never auto-normalize data in ways altering signed content.
 
-Khi dữ liệu đi vào một ngữ cảnh kỹ thuật mới, giữ kiểm soát tại điểm sử dụng: bind parameter cho giá trị truy vấn, ánh xạ tên cột động qua tập lựa chọn được phép, encode đầu ra theo ngữ cảnh và kiểm soát tài nguyên khi truy cập file hoặc gọi mạng. Đạt validation ở API không thay thế những kiểm soát đó.
+When data enters a new technical context, maintain point-of-use controls: bind parameters for query values, map dynamic column names through allowed sets, context-encode outputs, and bound resources on file access or network calls. Passing API validation does not replace those controls.
 
-## 11. Bằng chứng kiểm thử theo từng boundary
+## 11. Testing evidence per boundary
 
-Phần này mô tả tiêu chí kiểm chứng yêu cầu, không phải một vòng thực thi QA nội dung hoặc chạy kiểm thử của dự án.
+This section describes requirement verification criteria, not an internal QA run or project test execution.
 
-### 11.1. Kiểm thử giá trị và giao thức
+### 11.1. Value and protocol tests
 
-Cần các trường hợp hợp lệ, thiếu trường, null, sai kiểu, vượt biên, ký tự ngoài miền, field lạ và key trùng theo chính sách của adapter. Mỗi trường hợp phải có điểm từ chối và mã lỗi dự kiến.
+Include valid, missing-field, null, wrong-type, out-of-bounds, out-of-domain-character, extra-field, and duplicate-key cases per adapter policy. Each case must specify rejection point and expected error code.
 
-Với ví dụ đặt giữ hàng, số lượng `0`, `1`, `1.000`, `1.001` giúp chứng minh biên giá trị. Chuỗi `"3"` và số thập phân cần được xét ở adapter để chứng minh chính sách không ép kiểu, không chỉ kiểm thử trực tiếp factory với một `Integer`.
+For the stock reservation example, quantities `0`, `1`, `1,000`, and `1,001` verify value bounds. Strings `"3"` and decimals must be tested at the adapter to prove no-coercion policies rather than only calling the factory with an `Integer`.
 
-### 11.2. Kiểm thử quyền và scope
+### 11.2. Permission and scope tests
 
-| Tình huống | Bằng chứng cần có |
+| Scenario | Required evidence |
 | --- | --- |
-| Người dùng hợp lệ, kho được phép | Tiếp tục đến kiểm tra nghiệp vụ |
-| Mã kho đúng cú pháp nhưng thuộc tenant khác | Không tạo giữ hàng ngoài scope có thẩm quyền |
-| Client gửi thêm `tenantId` hoặc `approved` | Không dùng thuộc tính đó làm nguồn quyết định; từ chối theo schema minh họa |
-| Service nội bộ gửi yêu cầu vượt quyền ủy nhiệm | Bị chặn tại kiểm soát quyền tương ứng |
-| Người gọi mất quyền trước tác vụ trì hoãn | Kết quả đúng chính sách thời điểm kiểm tra đã công bố |
+| Valid user, permitted warehouse | Proceeds to business checks |
+| Syntactically valid warehouse code in another tenant | No hold created outside authoritative scope |
+| Client appends `tenantId` or `approved` | Never used as decision source; rejected per illustrative schema |
+| Internal service sends request exceeding delegated authority | Blocked at corresponding permission control |
+| Caller loses permission before deferred job executes | Outcome obeys published check-timing policy |
 
-Chi tiết lỗi công khai phải tuân theo chính sách tiết lộ thông tin. Chẳng hạn, hệ thống có thể cần tránh giúp người gọi phân biệt tài nguyên không tồn tại với tài nguyên tồn tại nhưng ngoài quyền, trong khi log nội bộ vẫn giữ mã nguyên nhân có kiểm soát.
+Public error details must obey information-disclosure policies. For instance, the system may need to prevent callers from distinguishing nonexistent resources from existing out-of-scope resources, while internal logs retain controlled reason codes.
 
-### 11.3. Kiểm thử đường bỏ qua và cạnh tranh
+### 11.3. Bypass-path and contention tests
 
-Gửi dữ liệu qua API, consumer và batch để xác nhận mỗi đường thực thi hợp đồng cần thiết. Không kết luận tất cả đường đã an toàn chỉ từ một integration test cho HTTP controller.
+Send data through APIs, consumers, and batches to confirm each path enforces the required contract. Never conclude all paths are safe from a single HTTP controller integration test.
 
-Cần trường hợp nhiều request hợp lệ cùng đặt giữ hàng để chứng minh tồn kho không âm, cùng request ID được xử lý lại và cùng khóa nhưng payload khác. Các kiểm thử này chứng minh những thuộc tính mà factory giá trị không thể bảo vệ một mình.
+Include multiple concurrent valid requests reserving stock to prove available quantity never turns negative, replayed identical request IDs, and identical keys with altered payloads. These tests verify properties that value factories cannot protect alone.
 
-### 11.4. Kiểm thử tác động khi lỗi
+### 11.4. Failure side-effect tests
 
-Xác nhận request lỗi không tạo bản ghi hoặc sự kiện nghiệp vụ ngoài hợp đồng. Nếu có ghi sự kiện từ chối, nội dung, giới hạn và quyền truy cập sự kiện phải được quy định.
+Verify failed requests create no out-of-contract business records or events. If rejection events are recorded, specify their contents, bounds, and access permissions.
 
-Đối với lỗi hạ tầng khi đang kiểm tra quyền hoặc tải chính sách bắt buộc, cần kiểm thử chế độ lỗi đã chốt. Không diễn giải “không kiểm tra được” thành “đã đạt”. Việc dùng snapshot cũ, từ chối hay tiếp tục một chức năng hạn chế phải có điều kiện rõ ràng.
+For infrastructure failures while checking permissions or loading mandatory policies, test the agreed failure mode. Never interpret "unable to verify" as "passed." Using stale snapshots, rejecting, or running degraded features must follow explicit conditions.
 
-## 12. Vận hành và quản lý thay đổi
+## 12. Operations and change management
 
-Mỗi boundary cần có chủ sở hữu contract và quy trình thay đổi tương thích. Tăng giới hạn, thêm field hoặc mở rộng miền giá trị có thể ảnh hưởng parser, consumer, storage và các điểm sử dụng phía sau.
+Each boundary needs a contract owner and compatible change process. Raising limits, adding fields, or widening domains can affect parsers, consumers, storage, and downstream sinks.
 
-Cấu hình validation phải được kiểm tra trước khi kích hoạt. Nếu một chính sách bắt buộc tải lỗi, hệ thống cần hành vi đã được thiết kế, thay vì âm thầm bỏ kiểm tra. Các log nên có mã quy tắc, đường vào và correlation ID khi phù hợp, không ghi nguyên dữ liệu nhạy cảm hoặc payload không giới hạn.
+Validation configuration must be verified before activation. If a mandatory policy fails to load, the system needs designed fallback behavior rather than silently skipping checks. Logs should carry rule codes, entry path, and correlation IDs when appropriate, omitting raw sensitive data or unbounded payloads.
 
-Đo lường số lần bị từ chối theo loại lỗi giúp phân biệt client sai hợp đồng, triển khai lệch phiên bản và hành vi lạm dụng. Tuy nhiên, số request không bị từ chối không phải bằng chứng mọi quyền và bất biến nghiệp vụ đã đúng.
+Counting rejections by error type helps separate out-of-contract clients, version skew, and abuse. However, zero rejected requests is never proof that all permissions and business invariants are right.
 
-Trong review kiến trúc, cần tìm các đường gọi mới có thể tạo tác động mà không đi qua boundary dự kiến. Thêm một consumer hoặc API quản trị là thay đổi tập đường vào, nên phải cập nhật cả ownership validation và bằng chứng kiểm thử.
+During architecture reviews, hunt for new call paths that can cause mutations without crossing the intended boundary. Adding a consumer or admin API changes the entry-path inventory, requiring updates to both validation ownership and test evidence.
 
-Một boundary đáng tin là nơi hệ thống thực thi được những bảo đảm đã công bố. Thiết kế tốt chỉ rõ đầu vào nào đi qua nó, kết quả nào được phép tin, điều kiện nào còn phải kiểm tra và cơ chế nào bảo vệ tác động cuối cùng khi trạng thái hoặc quyền thay đổi.
+A trusted boundary is where the system enforces its published guarantees. Good design specifies what inputs cross it, what outputs may be trusted, what conditions remain to be checked, and what mechanisms protect final effects when state or permissions change.

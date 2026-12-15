@@ -1,26 +1,26 @@
-# Timestamp format trong HMAC Request Authentication
+# Timestamp Format in HMAC Request Authentication
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **timestamp** trong một HTTP request được ký HMAC là gì, tại sao nó cần có **đơn vị thời gian và định dạng wire cố định**, và vì sao timestamp không tự chống được replay.
-- Phân biệt **Unix epoch seconds**, Unix epoch milliseconds và chuỗi thời gian ISO 8601/RFC 3339; không nhầm múi giờ UTC với múi giờ của máy chạy ứng dụng.
-- Xây dựng hợp đồng `X-Timestamp` gồm ký tự ASCII thập phân, không leading zero, không dấu `+`/`-`, whitespace, dấu thập phân hoặc các kiểu số do thư viện tự chuyển đổi.
-- Ràng buộc **chính chuỗi timestamp nhận được** vào canonical request trước khi tính HMAC-SHA256, tránh làm mất dữ liệu qua trim/parse/format tùy tiện.
-- Dùng `java.time.Instant`, `Clock` và `Long.parseLong` để tạo/đọc timestamp có kiểm tra giới hạn, kiểm thử chính xác ranh giới thời gian chấp nhận.
-- Thiết kế cửa sổ lệch đồng hồ (*clock skew window*), kho nonce dùng chung với thao tác nguyên tử và TTL bao phủ cả request đến sớm.
-- Kiểm thử timestamp bị sửa, quá hạn, quá xa tương lai, nhầm đơn vị, duplicate header, proxy rewrite, key rotation và sự tách biệt giữa xác thực và phân quyền.
+- Explain what a **timestamp** in an HMAC-signed HTTP request is, why it requires a **fixed time unit and wire format**, and why a timestamp alone does not prevent replay.
+- Distinguish **Unix epoch seconds**, Unix epoch milliseconds, and ISO 8601/RFC 3339 date-time strings; avoid confusing UTC with the timezone of the machine running the application.
+- Design an `X-Timestamp` contract consisting of ASCII decimal digits, without leading zeros, `+`/`-` signs, whitespace, decimal points, or implicit library numeric conversions.
+- Bind the **exact received timestamp string** into the canonical request before computing HMAC-SHA256, avoiding data loss through arbitrary trimming/parsing/reformatting.
+- Use `java.time.Instant`, `Clock`, and `Long.parseLong` to produce/parse bounded timestamps and accurately test acceptance window boundaries.
+- Design a *clock skew window*, a shared nonce store with atomic operations, and a TTL covering early-arriving requests.
+- Test tampered timestamps, expired timestamps, too-far-future timestamps, unit confusion, duplicate headers, proxy rewrites, key rotation, and the separation between authentication and authorization.
 
-**Bối cảnh:** Bài thuộc chương **Timestamp** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Module thiết kế xác thực HTTP request bằng **HMAC với shared secret**, một **canonical request** chứa method, URI, header hoặc body theo hợp đồng ký, kết hợp kiểm tra chữ ký, chống replay bằng timestamp/nonce, key rotation, kiểm thử proxy/gateway và phân biệt authentication với authorization. Trọng tâm bài này là **Timestamp format**: biến một khái niệm “thời điểm” thành **giá trị byte-level thống nhất giữa client và server**.
+**Context:** This lesson belongs to the **Timestamp** chapter of module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. The module covers designing HTTP request authentication with **HMAC and a shared secret**, a **canonical request** containing method, URI, headers, or body per a signing contract, combined with signature verification, anti-replay via timestamp/nonce, key rotation, proxy/gateway testing, and distinguishing authentication from authorization. The focus of this lesson is **Timestamp format**: turning an abstract "point in time" into a **byte-level uniform value between client and server**.
 
-> Những tên header `X-*` và hợp đồng `hmac-ts-v1` sau đây là ví dụ học tập do chúng ta tự định nghĩa, không phải định dạng mặc định của mọi dịch vụ HMAC.
+> The `X-*` header names and the `hmac-ts-v1` contract below are self-defined pedagogical examples, not the default format of every HMAC service.
 
-## 1. Timestamp trong HTTP request đã ký là gì?
+## 1. What Is a Timestamp in a Signed HTTP Request?
 
-Timestamp là thông tin về **mốc thời gian** do client đưa vào request, thường đại diện thời điểm client tạo hoặc chuẩn bị ký request. Nó giúp verifier giới hạn khoảng thời gian một chữ ký có thể được xem xét.
+A timestamp is information about a **point in time** attached to the request by the client, usually representing when the client created or prepared to sign the request. It helps the verifier bound the interval during which a signature can be considered.
 
-Ví dụ:
+Example:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -29,190 +29,190 @@ Content-Type: application/json
 X-Client-Id: partner-17
 X-Key-Id: k2
 X-Timestamp: 1760000000
-X-Nonce: <nonce-ngau-nhien>
+X-Nonce: <random-nonce>
 X-Signature: <hmac-sha256-tag>
 
 {"orderId":"O-42","amount":120000}
 ```
 
-`1760000000` chỉ là **ví dụ về cú pháp epoch seconds**, không phải timestamp hợp lệ cho một request gửi tại mọi thời điểm; verifier kiểm tra nó theo **đồng hồ server thực tế**. Các chuỗi `<...>` là placeholder.
+`1760000000` is only an **epoch-seconds syntax example**, not a timestamp valid for a request sent at arbitrary times; the verifier checks it against the **actual server clock**. Strings in `<...>` are placeholders.
 
-Thông tin thời gian chỉ có ý nghĩa bảo mật khi nó **được đưa vào dữ liệu có HMAC bảo vệ**. Nếu timestamp là header ngoài hợp đồng ký, bên trung gian có thể sửa nó từ “quá hạn” thành “hiện tại” mà không làm tag thay đổi.
+Time information has security meaning only when **included in HMAC-protected data**. If the timestamp is a header outside the signing contract, an intermediary can alter it from "expired" to "current" without changing the tag.
 
-### Timestamp giải quyết bài toán nào?
+### Which Problem Does Timestamp Solve?
 
-Một request được ký HMAC có thể bị ghi lại và gửi lại nguyên vẹn. Chữ ký vẫn đúng vì secret và canonical bytes không thay đổi. Timestamp giới hạn **tuổi request**, nhưng không phân biệt **lần gửi đầu tiên** và **lần phát lại** trong cửa sổ chấp nhận.
+An HMAC-signed request can be captured and replayed verbatim. The signature remains valid because neither the secret nor the canonical bytes changed. The timestamp bounds **request age**, yet does not distinguish **first transmission** from **replay** within the acceptance window.
 
-| Cơ chế | Mục tiêu chính | Giới hạn |
+| Mechanism | Primary Goal | Limitation |
 |---|---|---|
-| HMAC trên canonical request | Xác thực việc sử dụng shared secret và toàn vẹn của signed fields | Không tự chứng minh request mới |
-| **Timestamp được ký** | Giới hạn khoảng thời gian chấp nhận | Trong cửa sổ vẫn có thể replay |
-| **Nonce được ký + shared nonce store** | Chặn sử dụng lại nonce theo scope đã định nghĩa | Không ngăn kẻ đã biết secret tạo request/nonce mới |
-| Key rotation/revocation | Giới hạn hiệu lực của secret | Không thay thế kiểm soát thời gian |
-| Authorization | Xác định principal có quyền với thao tác/tài nguyên | Không suy ra trực tiếp từ timestamp/HMAC |
+| HMAC over canonical request | Proves use of the shared secret and integrity of signed fields | Does not prove the request is fresh |
+| **Signed timestamp** | Bounds the acceptance time interval | Still replayable within the window |
+| **Signed nonce + shared nonce store** | Blocks reuse of a nonce within the defined scope | Does not stop an entity holding the secret from creating a new request/nonce |
+| Key rotation/revocation | Limits the lifetime of a secret | Does not replace time-window controls |
+| Authorization | Determines whether the principal has rights to the action/resource | Not derived directly from timestamp/HMAC |
 
-**Kết luận:** timestamp là **một thành phần** của replay protection, không phải một cơ chế độc lập đầy đủ.
+**Conclusion:** timestamp is **one component** of replay protection, not a complete standalone defense.
 
-## 2. Unix epoch seconds, milliseconds và ISO 8601 khác nhau thế nào?
+## 2. How Do Unix Epoch Seconds, Milliseconds, and ISO 8601 Differ?
 
-**Unix epoch** là mốc `1970-01-01T00:00:00Z`. Trong nhiều giao thức HTTP signing, timestamp có thể được truyền dưới dạng số giây hoặc số mili giây đã trôi qua từ mốc đó.
+The **Unix epoch** is `1970-01-01T00:00:00Z`. In many HTTP signing protocols, timestamps are transmitted as the number of seconds or milliseconds elapsed since that epoch.
 
-| Định dạng | Ví dụ cùng nhóm cú pháp | Đơn vị/đặc tính | Rủi ro |
+| Format | Syntactically similar example | Unit/characteristic | Risk |
 |---|---|---|---|
-| **Unix epoch seconds** | `1700000000` | Giây kể từ Unix epoch | Cần thống nhất có nhận phần lẻ hay không |
-| Unix epoch milliseconds | `1700000000000` | Mili giây kể từ epoch | Nhầm với seconds làm thời điểm lệch rất xa |
-| Unix epoch microseconds | `1700000000000000` | Microseconds | Nhầm đơn vị và overflow ở parser hạn chế |
-| RFC 3339/ISO 8601 | `2023-11-14T22:13:20Z` | Chuỗi ngày giờ có timezone/offset | Nhiều cách viết của cùng thời điểm |
-| HTTP-date | `Tue, 14 Nov 2023 22:13:20 GMT` | Chuỗi ngày theo cú pháp HTTP-date | Dấu phẩy, whitespace, format khác với epoch |
+| **Unix epoch seconds** | `1700000000` | Seconds since Unix epoch | Must agree on whether fractional parts are allowed |
+| Unix epoch milliseconds | `1700000000000` | Milliseconds since epoch | Confusing with seconds shifts the instant dramatically |
+| Unix epoch microseconds | `1700000000000000` | Microseconds | Unit confusion and overflow in constrained parsers |
+| RFC 3339/ISO 8601 | `2023-11-14T22:13:20Z` | Date-time string with timezone/offset | Multiple ways to write the same instant |
+| HTTP-date | `Tue, 14 Nov 2023 22:13:20 GMT` | Date string in HTTP-date syntax | Commas, whitespace, distinct format from epoch |
 
-Trong ví dụ đầu của bảng, `1700000000` giây và `1700000000000` mili giây cùng biểu diễn mốc `2023-11-14T22:13:20Z`. Đây là ví dụ về **đơn vị**, không phải giá trị còn hợp lệ trong cửa sổ timestamp tại ngày hiện tại.
+In the first example in the table, `1700000000` seconds and `1700000000000` milliseconds represent the same instant `2023-11-14T22:13:20Z`. This illustrates **units**, not a value still valid inside the timestamp window today.
 
-**Lựa chọn của bài:** `hmac-ts-v1` dùng **Unix epoch seconds, số nguyên không âm, viết bằng chữ số ASCII hệ 10**. Không tự chấp nhận milliseconds, ISO 8601 hay HTTP-date như các dạng thay thế.
+**Lesson choice:** `hmac-ts-v1` uses **Unix epoch seconds, non-negative integer, written in base-10 ASCII digits**. Never accept milliseconds, ISO 8601, or HTTP-date as interchangeable alternatives.
 
-### Vì sao không dùng giờ địa phương?
+### Why Not Use Local Time?
 
-Unix epoch seconds đại diện một **thời điểm tuyệt đối**. `Instant.now(clock).getEpochSecond()` không phụ thuộc server đặt tại Việt Nam, Nhật Bản hay Mỹ. Việc chuyển sang `LocalDateTime` hoặc format theo `ZoneId.systemDefault()` rồi ký là một nguồn lỗi do timezone và daylight-saving.
+Unix epoch seconds represent an **absolute instant**. `Instant.now(clock).getEpochSecond()` does not depend on whether the server resides in Vietnam, Japan, or the US. Converting to `LocalDateTime` or formatting with `ZoneId.systemDefault()` before signing is a frequent source of timezone and daylight-saving bugs.
 
 ```text
-Thời điểm tuyệt đối -> Instant -> epoch seconds -> ASCII decimal
-Không cần bước:   Instant -> LocalDateTime -> timezone text -> parse lại
+Absolute instant -> Instant -> epoch seconds -> ASCII decimal
+Avoid extra path: Instant -> LocalDateTime -> timezone text -> re-parse
 ```
 
-Đồng hồ client và server vẫn có thể **khác nhau về thời gian thực**; loại bỏ lỗi timezone **không** đồng nghĩa đồng hồ đã được đồng bộ.
+Client and server clocks can still **differ in actual time**; eliminating timezone bugs **does not** mean clocks are synchronized.
 
-## 3. Đặc tả `X-Timestamp` theo một grammar duy nhất
+## 3. Specifying `X-Timestamp` Under a Single Grammar
 
-Trong `hmac-ts-v1`, format timestamp được quy định như sau:
+In `hmac-ts-v1`, the timestamp format is defined as:
 
 ```text
 timestamp = "0" / (nonzero-digit *11DIGIT)
 nonzero-digit = "1"..."9"
 DIGIT = "0"..."9"
 
-Ví dụ hợp lệ về cú pháp:
+Syntactically valid examples:
 0
 1
 1700000000
 1760000000
 
-Ví dụ KHÔNG hợp lệ:
+INVALID examples:
 ""
 "01700000000"
 "+1700000000"
 "-1"
 "1700000000.0"
-"1700000000000"  (13 chữ số milliseconds)
+"1700000000000"  (13 digits milliseconds)
 "1.7e9"
 "2023-11-14T22:13:20Z"
 " 1700000000"
 "1700000000 "
 ```
 
-Đây là grammar **1–12 chữ số**, trong đó số 0 chỉ được biểu diễn bằng đúng `"0"`. Cách viết tương đương trong Java regex:
+This is a **1–12 digit** grammar in which zero is represented solely by `"0"`. Equivalent Java regex:
 
 ```java
 private static final Pattern UNIX_SECONDS =
         Pattern.compile("(?:0|[1-9][0-9]{0,11})");
 ```
 
-**Lưu ý phạm vi:** grammar 12 chữ số là lựa chọn có giới hạn cho profile này, không phải mệnh đề “Unix timestamps luôn dài tối đa 12 chữ số”. Ta cũng giới hạn năm lịch hỗ trợ ở phía verifier, thay vì mặc nhiên nhận mọi số mà kiểu `long` chứa được.
+**Scope note:** the 12-digit grammar is a bounded choice for this profile, not a claim that "Unix timestamps are always at most 12 digits long". We also bound supported calendar years on the verifier, rather than blindly accepting any number a `long` can hold.
 
-| Trường hợp | Chấp nhận về format? | Lý do |
+| Case | Accepted for format? | Reason |
 |---|---|---|
-| `X-Timestamp: 1700000000` | Có | Decimal seconds chuẩn, không leading zero |
-| `X-Timestamp: 0` | Có | Cách biểu diễn chuẩn của mốc epoch; thường bị **time-window** từ chối |
-| `X-Timestamp: 01700000000` | Không | Leading zero, nhiều biểu diễn cùng giá trị |
-| `X-Timestamp: 1700000000.000` | Không | Phần lẻ không thuộc version này |
-| `X-Timestamp: 1700000000000` | Không | 13 chữ số, thường là milliseconds |
-| `X-Timestamp: +1700000000` | Không | Dấu `+` ngoài grammar |
-| `X-Timestamp: ١٧٠٠٠٠٠٠٠٠` | Không | Unicode digits không phải ASCII `0-9` |
-| `X-Timestamp: 1e9` | Không | Scientific notation ngoài grammar |
-| `X-Timestamp: 1700000000, 1700000001` | Không | Nhiều giá trị/gộp header |
-| Hai header `X-Timestamp` | Không | Duplicate header gây bất đồng parser |
+| `X-Timestamp: 1700000000` | Yes | Canonical decimal seconds, no leading zero |
+| `X-Timestamp: 0` | Yes | Canonical representation of epoch; typically rejected by **time-window** |
+| `X-Timestamp: 01700000000` | No | Leading zero, multiple representations for same value |
+| `X-Timestamp: 1700000000.000` | No | Fractional part excluded from this version |
+| `X-Timestamp: 1700000000000` | No | 13 digits, typically milliseconds |
+| `X-Timestamp: +1700000000` | No | `+` sign outside grammar |
+| `X-Timestamp: ١٧٠٠٠٠٠٠٠٠` | No | Unicode digits are not ASCII `0-9` |
+| `X-Timestamp: 1e9` | No | Scientific notation outside grammar |
+| `X-Timestamp: 1700000000, 1700000001` | No | Multiple values/folded header |
+| Two `X-Timestamp` headers | No | Duplicate headers cause parser disagreement |
 
-**Cảnh báo về HTTP whitespace:** trên wire, HTTP có quy tắc OWS (*optional whitespace*) quanh field value. Đối với profile này, HTTP adapter phải công bố cách lấy **giá trị trường đã parse** và cấm giá trị chứa whitespace không thuộc contract. Không đọc raw header theo một quy tắc ở client nhưng verifier lại tự `trim()` theo quy tắc khác. Nếu cần cho phép OWS hợp lệ của HTTP, hãy xử lý duy nhất tại parser/ingress rồi đưa **giá trị đã chuẩn hóa theo contract** vào HMAC.
+**HTTP whitespace warning:** on the wire, HTTP defines OWS (*optional whitespace*) around field values. For this profile, the HTTP adapter must publish how it extracts **the parsed field value** and forbid whitespace outside the contract. Do not read raw headers by one rule on the client while the verifier calls `trim()` by another rule. If valid HTTP OWS must be tolerated, handle it solely at the parser/ingress and feed the **contract-normalized value** into HMAC.
 
-### Timestamp có được thiếu không?
+### Can Timestamp Be Omitted?
 
-Trong profile này, **không**: `X-Timestamp` là header bắt buộc, **xuất hiện đúng một lần**. Không gán mặc định `now()` nếu client quên gửi timestamp — làm vậy phá ràng buộc chữ ký giữa yêu cầu client tạo và thời điểm server xử lý.
+In this profile, **no**: `X-Timestamp` is a mandatory header, **occurring exactly once**. Never default to `now()` if the client forgets to send a timestamp—doing so breaks signature binding between what the client signed and when the server processes it.
 
-## 4. Parse timestamp không có nghĩa là tin timestamp
+## 4. Parsing Timestamp Does Not Mean Trusting Timestamp
 
-Một server có thể làm ba kiểm tra khác nhau:
+A server can perform three distinct checks:
 
-1. **Syntactic validation:** chuỗi khớp grammar ASCII decimal seconds?
-2. **Temporal validation:** số giây đó có nằm trong cửa sổ lệch đồng hồ so với **`Clock` của server**?
-3. **Authenticity validation:** giá trị timestamp ấy có nằm trong canonical bytes của request đã vượt qua **HMAC verification**?
+1. **Syntactic validation:** does the string match the ASCII decimal seconds grammar?
+2. **Temporal validation:** does that number of seconds fall within the clock skew window relative to the **server's `Clock`**?
+3. **Authenticity validation:** does that timestamp value appear in the canonical bytes of a request that passed **HMAC verification**?
 
-Ba câu hỏi **không giống nhau**.
+These three questions are **not the same**.
 
-Ví dụ attacker gửi `X-Timestamp: 1760000000` với đúng 10 chữ số. Đây có thể là **cú pháp hợp lệ**, nhưng chưa chứng minh request được ký bằng secret hợp lệ hay timestamp còn trong cửa sổ chấp nhận. Ngược lại, một client có secret đúng vẫn có thể ký một request với timestamp quá cũ; chữ ký đúng **không tự bỏ qua time window**.
+For example, an attacker sends `X-Timestamp: 1760000000` with exactly 10 digits. It may be **syntactically valid**, yet proves neither that the request was signed with a valid secret nor that the timestamp is inside the acceptance window. Conversely, a client with the right secret can sign a request with an expired timestamp; a valid signature **does not bypass the time window**.
 
-### Giữ nguyên chuỗi đã parse khi ký
+### Keep the Parsed String Unchanged When Signing
 
-Sai lầm:
+Mistake:
 
 ```text
-Client ký: x-timestamp:01700000000
-Server parse thành long 1700000000
-Server format lại: x-timestamp:1700000000
+Client signs: x-timestamp:01700000000
+Server parses into long 1700000000
+Server reformats: x-timestamp:1700000000
 ```
 
-Nếu hợp đồng không chủ động định nghĩa normalize như vậy, hai bên đã đưa **bytes khác nhau** vào HMAC. Ví dụ `hmac-ts-v1` chọn cách dễ kiểm thử hơn:
+Unless the contract explicitly specifies such normalization, the two sides fed **different bytes** into HMAC. The `hmac-ts-v1` example chooses an easier-to-test approach:
 
-- Reject `01700000000` ngay từ format.
-- Giữ nguyên chuỗi ASCII đã hợp lệ, ví dụ `1700000000`.
-- Dùng `Long.parseLong(text)` **chỉ để kiểm tra thời gian**, không dùng số parse để tự tạo một representation ký khác.
-- Đưa `"x-timestamp:" + text` vào canonical request.
+- Reject `01700000000` right at format validation.
+- Keep the validated ASCII string unchanged, e.g., `1700000000`.
+- Use `Long.parseLong(text)` **only for time checking**, never using the parsed number to synthesize another signed representation.
+- Put `"x-timestamp:" + text` into the canonical request.
 
-**Không chấp nhận cú pháp sai bằng cách “parse được thì format lại”.** Các thư viện JSON/JavaScript có thể mất chính xác khi chuyển các số rất lớn, còn một số ngôn ngữ có parsing nhạy với locale, leading zero hoặc overflow. Dạng text **một nghĩa duy nhất** giúp cross-language interoperability.
+**Do not accept invalid syntax via "if it parses, reformat it".** JSON/JavaScript libraries can lose precision on very large numbers, and some languages have parsing sensitive to locale, leading zeros, or overflow. A **single unambiguous** text form enables cross-language interoperability.
 
-## 5. Cửa sổ đồng hồ: quá khứ và tương lai được phép lệch bao nhiêu?
+## 5. Clock Window: How Much Past and Future Skew Is Allowed?
 
-Giả sử server quy định `W = 300` giây, tức **±5 phút**. Gọi:
+Suppose the server specifies `W = 300` seconds, i.e., **±5 minutes**. Let:
 
-- `t`: timestamp đã parse (epoch seconds);
-- `now`: epoch seconds lấy từ **clock server tại thời điểm kiểm tra**.
+- `t`: parsed timestamp (epoch seconds);
+- `now`: epoch seconds read from the **server clock at verification time**.
 
-Server chấp nhận **về thời gian** khi:
+The server accepts **for time** when:
 
 \[
 now - W \leq t \leq now + W
 \]
 
-Hai biên **được chấp nhận** nếu hợp đồng chọn điều kiện `≤` như trên. Vượt biên một giây phải bị từ chối. Giá trị timestamp vẫn cần được **HMAC bảo vệ** và nonce mới.
+Both boundaries **are accepted** if the contract selects `≤` as above. Exceeding either boundary by one second must be rejected. The timestamp still must be **HMAC-protected** and accompanied by a fresh nonce.
 
-| Trường hợp khi `W=300` | Chênh lệch `t-now` | Time-window |
+| Case when `W=300` | Offset `t-now` | Time-window |
 |---|---:|---|
-| Đúng giờ server | `0` | Pass |
-| Client chậm 299 giây | `-299` | Pass |
-| Client chậm đúng 300 giây | `-300` | Pass ở biên |
-| Client chậm 301 giây | `-301` | Reject |
-| Client nhanh đúng 300 giây | `+300` | Pass ở biên |
-| Client nhanh 301 giây | `+301` | Reject |
+| Exact server time | `0` | Pass |
+| Client 299s slow | `-299` | Pass |
+| Client exactly 300s slow | `-300` | Pass at boundary |
+| Client 301s slow | `-301` | Reject |
+| Client exactly 300s fast | `+300` | Pass at boundary |
+| Client 301s fast | `+301` | Reject |
 
-Với clock server kiểm soát, `Instant.now(clock).getEpochSecond()` tạo thời điểm hiện tại UTC. Trong một hệ thống nhiều replica, các máy cần đồng bộ đồng hồ bằng cơ chế vận hành phù hợp, ví dụ NTP/chrony, và quan sát sai lệch clock. Nếu đồng hồ các replica khác nhau, cùng request có thể được replica A chấp nhận thời gian nhưng replica B từ chối.
+With a controlled server clock, `Instant.now(clock).getEpochSecond()` yields the current UTC instant. In a multi-replica system, machines need clock synchronization via an appropriate operational mechanism, such as NTP/chrony, with clock drift monitoring. If replica clocks differ, the same request can pass time checks on replica A yet fail on replica B.
 
-### Không dùng `Math.abs` thiếu kiểm soát
+### Do Not Use Unchecked `Math.abs`
 
-Mẫu code:
+The snippet:
 
 ```java
 return Math.abs(timestamp - now) <= 300;
 ```
 
-có thể gặp **integer overflow** với giá trị cực đoan hoặc runtime tạo timestamp sai. Với profile này, ta giới hạn timestamp và clock trong phạm vi epoch seconds phù hợp trước khi trừ, rồi so bằng:
+can suffer **integer overflow** on extreme values or malfunctioning runtimes. For this profile, we constrain both timestamp and clock to a valid epoch-seconds range before subtracting, then compare via:
 
 ```java
 long delta = timestamp - now;
 return delta >= -300 && delta <= 300;
 ```
 
-Với `timestamp` và `now` đã được kiểm tra là nằm trong `[0, 253402300799]` (tới cuối năm 9999 UTC), phép trừ an toàn trong `long`. Không dùng `Integer.parseInt` vì số giây sẽ vượt giới hạn `int` trong năm 2038; sử dụng `long`.
+With `timestamp` and `now` already validated to lie within `[0, 253402300799]` (up to the end of year 9999 UTC), subtraction is safe in `long`. Never use `Integer.parseInt` because seconds will exceed `int` capacity in year 2038; use `long`.
 
-### Vì sao server nên nhận thời gian từ `Clock`?
+### Why Should the Server Receive Time From `Clock`?
 
-`Clock` giúp unit test **cố định thời điểm** mà không dùng `Thread.sleep` hay phụ thuộc giờ hệ điều hành, đồng thời giúp sản phẩm đặt chính sách clock injection rõ ràng.
+`Clock` allows unit tests to **freeze time** without `Thread.sleep` or OS clock dependencies, while enabling explicit clock-injection policies in production.
 
 ```java
 import java.time.Clock;
@@ -224,11 +224,11 @@ Clock fixed = Clock.fixed(
 long now = fixed.instant().getEpochSecond();
 ```
 
-Ví dụ này chọn một thời điểm cố định **cho test**, không dùng `Clock.fixed` ở verifier production nếu không có lý do vận hành đặc biệt.
+This example picks a fixed instant **for testing**; never use `Clock.fixed` in a production verifier without an extraordinary operational reason.
 
-## 6. Timestamp nằm ở đâu trong canonical request HMAC?
+## 6. Where Does Timestamp Sit in the HMAC Canonical Request?
 
-Timestamp không phải dòng **đứng ngoài** chữ ký. Hợp đồng `hmac-ts-v1` minh họa endpoint `POST /v1/orders`:
+The timestamp is not a line **outside** the signature. Contract `hmac-ts-v1` illustrates endpoint `POST /v1/orders`:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -244,23 +244,23 @@ X-Signature: <base64url-hmac-tag>
 {"orderId":"O-42","amount":120000}
 ```
 
-Các phần `<...>` là placeholder; client thật phải đưa giá trị timestamp, nonce và chữ ký hợp lệ. Body giả định là **đúng các byte UTF-8 hiển thị**, không có newline cuối.
+The `<...>` parts are placeholders; real clients must supply valid timestamp, nonce, and signature values. Body is assumed to be **the exact displayed UTF-8 bytes**, with no trailing newline.
 
-| Thứ tự | Dòng canonical | Ràng buộc |
+| Order | Canonical line | Constraint |
 |---|---|---|
-| 1 | `hmac-ts-v1` | Version và mục đích protocol cố định |
-| 2 | `POST` | Method backend dự kiến thực thi |
-| 3 | `/v1/orders` | Raw request-target được chấp nhận; profile không query |
-| 4 | `host:api.example.test` | Public authority ingress đã kiểm tra |
-| 5 | `content-type:application/json` | Media type dùng để parse body |
-| 6 | `idempotency-key:order-20261128-01` | Chống sửa key nghiệp vụ khi giữ chữ ký |
-| 7 | `x-client-id:partner-17` | Client claim để chọn đúng scope key |
-| 8 | `x-key-id:k2` | Key version được ký |
-| **9** | **`x-timestamp:<unix-seconds>`** | **Chính chuỗi ASCII đã validate** |
-| 10 | `x-nonce:<nonce>` | Nonce CSPRNG được ký |
-| 11 | `body-sha256:<digest>` | SHA-256 của exact raw body bytes |
+| 1 | `hmac-ts-v1` | Fixed protocol version and purpose |
+| 2 | `POST` | Method the backend intends to execute |
+| 3 | `/v1/orders` | Accepted raw request-target; profile has no query |
+| 4 | `host:api.example.test` | Ingress-validated public authority |
+| 5 | `content-type:application/json` | Media type used to parse body |
+| 6 | `idempotency-key:order-20261128-01` | Prevents tampering business key while retaining signature |
+| 7 | `x-client-id:partner-17` | Client claim for selecting proper key scope |
+| 8 | `x-key-id:k2` | Signed key version |
+| **9** | **`x-timestamp:<unix-seconds>`** | **Exact validated ASCII string** |
+| 10 | `x-nonce:<nonce>` | Signed CSPRNG nonce |
+| 11 | `body-sha256:<digest>` | SHA-256 of exact raw body bytes |
 
-Canonical string tương ứng:
+Corresponding canonical string:
 
 ```text
 hmac-ts-v1
@@ -276,31 +276,31 @@ x-nonce:<22-char-base64url>
 body-sha256:<base64url-sha256-of-raw-body>
 ```
 
-Quy tắc byte-level:
+Byte-level rules:
 
-1. Nối các dòng bằng **LF** (`0x0A`), không LF cuối.
-2. Mã hóa canonical text bằng **UTF-8 không BOM**.
-3. Tên dòng header viết **lowercase cố định**, giá trị timestamp giữ nguyên sau format validation.
-4. Hash **exact representation body bytes** bằng SHA-256, encode digest Base64URL không padding.
-5. Dùng `HMAC-SHA256(secretKeyBytes, canonicalBytes)` trả về **32-byte tag**; encode tag Base64URL không padding thành **43 ký tự ASCII**.
-6. `X-Signature` không nằm trong thông điệp cần ký để tránh tự tham chiếu.
-7. `Idempotency-Key` được ký vì backend sử dụng nó để quyết định xử lý retry; nếu API không dùng header này thì phải phát hành hợp đồng khác phù hợp.
+1. Join lines with **LF** (`0x0A`), no trailing LF.
+2. Encode canonical text in **UTF-8 without BOM**.
+3. Write header line names in **fixed lowercase**, keeping the timestamp value intact after format validation.
+4. Hash **exact representation body bytes** with SHA-256, encoding the digest as unpadded Base64URL.
+5. Compute `HMAC-SHA256(secretKeyBytes, canonicalBytes)` returning a **32-byte tag**; encode tag as unpadded Base64URL into **43 ASCII characters**.
+6. `X-Signature` is excluded from the signed message to avoid self-reference.
+7. `Idempotency-Key` is signed because the backend uses it to decide retry handling; if an API does not use this header, publish another appropriate contract.
 
-**Một hệ quả quan trọng:** đổi `X-Timestamp` sau khi ký, dù chỉ thêm số 0 ở đầu hoặc thay số giây, làm format sai hoặc canonical message khác nên chữ ký cũ không còn hợp lệ. Đồng hồ server không được tự điền timestamp thay cho client.
+**Important consequence:** altering `X-Timestamp` after signing, even just adding a leading zero or changing the seconds, causes either a format error or a different canonical message so the old signature fails. The server clock must never fill in the timestamp on the client's behalf.
 
-## 7. Timestamp, nonce và TTL: tính thời hạn lưu replay cho đúng
+## 7. Timestamp, Nonce, and TTL: Computing Anti-Replay Retention Properly
 
-Một timestamp hợp lệ không đảm bảo request **chưa từng được xử lý**. Attacker có thể replay **nguyên method, URI, body, timestamp, nonce và signature** trong cửa sổ ±300 giây.
+A valid timestamp does not guarantee the request **has never been processed**. An attacker can replay **the exact method, URI, body, timestamp, nonce, and signature** within the ±300-second window.
 
-### Vì sao chỉ kiểm tra thời gian là chưa đủ?
+### Why Is Checking Time Alone Insufficient?
 
 ```text
-t = timestamp được client ký
-now = t + 10 giây: request hợp lệ về thời gian, server xử lý
-now = t + 11 giây: attacker gửi lại y hệt, vẫn hợp lệ về thời gian
+t = timestamp signed by client
+now = t + 10 seconds: request is timely, server processes it
+now = t + 11 seconds: attacker resends identically, still timely
 ```
 
-Muốn chặn request thứ hai, phải lưu **nonce đã dùng**.
+To block the second request, **used nonces** must be stored.
 
 ```mermaid
 sequenceDiagram
@@ -310,58 +310,58 @@ sequenceDiagram
     participant K as Key store
     participant N as Shared nonce store
     participant B as Backend
-    C->>C: Sinh Unix seconds timestamp và nonce CSPRNG
-    C->>C: Ký canonical request có cả timestamp/nonce
+    C->>C: Generate Unix seconds timestamp and CSPRNG nonce
+    C->>C: Sign canonical request including timestamp/nonce
     C->>V: HTTPS request + signature
-    V->>V: Check format và cửa sổ thời gian
+    V->>V: Check format and time window
     V->>K: Lookup(env, clientId, keyId, audience)
     K-->>V: Secret + principal + key state
-    V->>V: HMAC trên canonical bytes; so tag
-    alt Tag hoặc key sai
+    V->>V: HMAC over canonical bytes; compare tag
+    alt Invalid tag or key
         V-->>C: Reject authentication
-    else HMAC hợp lệ
+    else Valid HMAC
         V->>N: Atomic insert-if-absent(scope, nonce, TTL)
-        alt Đã có nonce hoặc nonce store lỗi
+        alt Nonce exists or nonce store error
             V-->>C: Reject replay / fail closed
-        else Nonce mới
+        else Fresh nonce
             N-->>V: Claimed
             V->>B: Authenticated principal + verified request
-            B->>B: Authorization và idempotency
+            B->>B: Authorization and idempotency
             B-->>C: Business response
         end
     end
 ```
 
-### Cách chọn TTL không quá ngắn
+### How to Choose a TTL That Is Not Too Short
 
-Giả sử verifier chấp nhận `t` khi `now - W ≤ t ≤ now + W`. Một request có timestamp `t` có thể **đến sớm nhất tại `now = t - W`**, rồi vẫn còn hợp lệ **tới `now = t + W`**.
+Suppose the verifier accepts `t` when `now - W ≤ t ≤ now + W`. A request with timestamp `t` can **arrive at the earliest at `now = t - W`**, and remain valid **until `now = t + W`**.
 
-Do đó khoảng tồn tại có thể lên tới **`2W` giây**, không chỉ `W`.
+Hence the lifetime span can reach **`2W` seconds**, not just `W`.
 
 ```text
-W = 300 giây
+W = 300 seconds
 t - 300       t            t + 300
    |----------|---------------|
-   <-------- cửa sổ 600 giây ------->
+   <-------- 600-second window ------->
 ```
 
-Nếu nonce được claim khi request đến sớm `t - 300` mà store xóa sau 300 giây, attacker có thể replay cùng nonce vào nửa sau của cửa sổ **khi nonce đã hết TTL**. Đây là lỗi replay protection ngay cả khi HMAC, timestamp format và time-window code đều đúng.
+If the nonce is claimed when the request arrives early at `t - 300` and the store deletes it after 300 seconds, an attacker can replay the same nonce during the second half of the window **once the nonce's TTL expires**. This is a replay-protection failure even when HMAC, timestamp format, and time-window code are all correct.
 
-Các lựa chọn:
+Options:
 
-- **TTL tính theo thời điểm hết hợp lệ của chính timestamp**, ví dụ giữ nonce ít nhất tới `t + W`, cộng biên an toàn cho clock skew giữa replica, TTL resolution và xử lý mạng.
-- Hoặc đặt TTL cố định **ít nhất `2W + margin`** tính từ lúc claim; với `W=300` có thể chọn ví dụ **`605` giây** trong lab có đồng hồ đồng bộ và margin 5 giây.
-- Nếu deadline theo `t + W` và clock giữa replica không được đồng bộ, phải phân tích **worst-case skew**; không sao chép nguyên con số lab vào production.
-- Kho nonce phải **dùng chung mọi replica** và dùng `insert-if-absent` **nguyên tử**; `GET` rồi `SET` là race condition.
-- Scope nonce nên bền vững qua **key rotation** đối với cùng principal/client, ví dụ `(environment, audience, clientId, nonce)`, thay vì chia theo key ID một cách tạo cơ hội replay.
+- **Compute TTL relative to the timestamp's own expiration**, e.g., retain the nonce at least until `t + W`, plus a safety margin for inter-replica clock skew, TTL resolution, and network processing.
+- Or set a fixed TTL of **at least `2W + margin`** from claim time; with `W=300`, one can choose e.g. **`605` seconds** in a lab with synchronized clocks and a 5-second margin.
+- If setting a deadline at `t + W` and replica clocks are unsynchronized, analyze **worst-case skew**; do not copy lab numbers verbatim into production.
+- The nonce store must be **shared across all replicas** and use an **atomic** `insert-if-absent`; `GET` then `SET` is a race condition.
+- Nonce scope should persist across **key rotation** for the same principal/client, e.g., `(environment, audience, clientId, nonce)`, rather than partitioning by key ID in a way that creates replay opportunities.
 
-**Khi nonce store không sẵn sàng, endpoint nhạy cảm nên fail closed**. Chấp nhận bỏ qua nonce vì “timestamp còn mới” làm giảm bảo vệ chống replay xuống chỉ còn cửa sổ thời gian.
+**When the nonce store is unavailable, sensitive endpoints should fail closed**. Allowing requests without nonce checks because "the timestamp is still fresh" weakens replay protection down to only the time window.
 
-## 8. Java 17+: tạo, parse, kiểm tra và ký timestamp đúng định dạng
+## 8. Java 17+: Generating, Parsing, Validating, and Signing Properly Formatted Timestamps
 
-Ví dụ sau kết hợp phần định dạng thời gian với canonical request, scoped key lookup, HMAC verification và vị trí dành cho nonce store. Trong production, HTTP adapter phải lấy đúng **method, request-target, public Host, headers và raw body thực nhận**, phát hiện duplicate trước khi tạo `RequestSnapshot`.
+The example below combines time formatting with canonical requests, scoped key lookup, HMAC verification, and a hook for the nonce store. In production, the HTTP adapter must extract the exact **method, request-target, public Host, headers, and raw body actually received**, rejecting duplicates before creating `RequestSnapshot`.
 
-### 8.1. Mã minh họa tự chứa
+### 8.1. Self-Contained Illustrative Code
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -386,7 +386,7 @@ public final class SignedTimestampV1 {
     private static final String AUDIENCE = "orders-api";
     private static final long WINDOW_SECONDS = 300L;
     private static final long NONCE_TTL_SECONDS = 605L;
-    // Giới hạn thời gian hỗ trợ của ví dụ: 9999-12-31T23:59:59Z.
+    // Example supported time upper bound: 9999-12-31T23:59:59Z.
     private static final long MAX_EPOCH_SECONDS = 253402300799L;
     private static final int MAX_BODY_BYTES = 16384;
 
@@ -403,8 +403,8 @@ public final class SignedTimestampV1 {
 
     private SignedTimestampV1() {}
 
-    // HTTP adapter chịu trách nhiệm header cardinality/proxy trust.
-    // Defensive copy: không cho sửa body sau khi đã tạo snapshot.
+    // HTTP adapter is responsible for header cardinality/proxy trust.
+    // Defensive copy: prevent body modification after snapshot creation.
     public record RequestSnapshot(
             String method, String rawTarget, String publicHost,
             String contentType, String idempotencyKey,
@@ -433,12 +433,12 @@ public final class SignedTimestampV1 {
                                  String keyId, String audience);
     }
 
-    // Production: atomic insert-if-absent có TTL, shared giữa replicas.
+    // Production: atomic insert-if-absent with TTL, shared across replicas.
     public interface NonceStore {
         boolean claim(String scope, String nonce, long ttlSeconds);
     }
 
-    // CHỈ parse cú pháp epoch seconds đã công bố, không trim/reformat.
+    // ONLY parse published epoch-seconds syntax; do not trim/reformat.
     public static long parseUnixSeconds(String text) {
         if (text == null || !TS.matcher(text).matches()) {
             throw new IllegalArgumentException("Invalid timestamp format");
@@ -455,7 +455,7 @@ public final class SignedTimestampV1 {
         return parsed;
     }
 
-    // Clock kiểm soát giúp test biên -300, +300 chính xác.
+    // Controlled clock enables exact testing of -300, +300 bounds.
     public static boolean isWithinWindow(String timestampText, Clock clock) {
         final long timestamp;
         try {
@@ -468,7 +468,7 @@ public final class SignedTimestampV1 {
         if (now < 0 || now > MAX_EPOCH_SECONDS) {
             return false;
         }
-        // Hai toán hạng đều bị chặn trong [0, 253402300799].
+        // Both operands are bounded within [0, 253402300799].
         long difference = timestamp - now;
         return difference >= -WINDOW_SECONDS &&
                difference <= WINDOW_SECONDS;
@@ -525,7 +525,7 @@ public final class SignedTimestampV1 {
                 "idempotency-key:" + r.idempotencyKey(),
                 "x-client-id:" + r.clientId(),
                 "x-key-id:" + r.keyId(),
-                // Đưa đúng TEXT đã validate vào HMAC.
+                // Put the exact validated TEXT into HMAC.
                 "x-timestamp:" + r.timestampText(),
                 "x-nonce:" + r.nonceText(),
                 "body-sha256:" + B64.encodeToString(digest));
@@ -537,10 +537,10 @@ public final class SignedTimestampV1 {
             throws GeneralSecurityException {
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(secret, "HmacSHA256"));
-        return mac.doFinal(canonicalBytes(r));  // 32 byte tag.
+        return mac.doFinal(canonicalBytes(r));  // 32-byte tag.
     }
 
-    // Chỉ dùng để tạo fixture hoặc chạy demo client.
+    // For creating fixtures or running the demo client only.
     public static String signForTest(
             byte[] secret, RequestSnapshot request)
             throws GeneralSecurityException {
@@ -560,8 +560,8 @@ public final class SignedTimestampV1 {
             return Optional.empty();
         }
 
-        // Có thể reject timestamp quá hạn sớm, nhưng chỉ sau HMAC
-        // đúng mới coi timestamp là đã được người nắm secret ký.
+        // Expired timestamps may be rejected early, yet only after valid
+        // HMAC is the timestamp considered signed by the secret holder.
         if (!isWithinWindow(request.timestampText(), clock)) {
             return Optional.empty();
         }
@@ -587,14 +587,14 @@ public final class SignedTimestampV1 {
             return Optional.empty();
         }
 
-        // Nonce scope không chứa keyId để giữ thống nhất qua rotation.
+        // Nonce scope omits keyId to remain consistent across rotation.
         String scope = serverEnvironment + "|" + AUDIENCE +
                 "|" + key.clientId();
         if (!nonces.claim(scope, request.nonceText(), NONCE_TTL_SECONDS)) {
             return Optional.empty();
         }
 
-        return Optional.of(key.principal());  // Authn; chưa authz.
+        return Optional.of(key.principal());  // Authn; not authz yet.
     }
 
     public static void main(String[] args)
@@ -603,7 +603,7 @@ public final class SignedTimestampV1 {
                 Instant.parse("2026-11-28T00:00:00Z"), ZoneOffset.UTC);
         long now = fixed.instant().getEpochSecond();
 
-        // Kiểm thử biên inclusive và vượt biên một giây.
+        // Test inclusive bounds and 1 second outside bounds.
         if (!isWithinWindow(Long.toString(now - 300), fixed) ||
                 !isWithinWindow(Long.toString(now + 300), fixed) ||
                 isWithinWindow(Long.toString(now - 301), fixed) ||
@@ -611,7 +611,7 @@ public final class SignedTimestampV1 {
             throw new AssertionError("Wrong timestamp window");
         }
 
-        // Milliseconds/leading-zero/ISO string đều không được nhận.
+        // Milliseconds/leading-zero/ISO strings must all be rejected.
         for (String wrong : new String[] {
                 Long.toString(now * 1000), "0" + now,
                 "+1700000000", "2026-11-28T00:00:00Z", "1.7e9"
@@ -646,7 +646,7 @@ public final class SignedTimestampV1 {
                     "partner-17", true, secret))
                 : Optional.empty();
 
-        // Fixture in-memory: KHÔNG có TTL và KHÔNG chia sẻ replica.
+        // In-memory fixture: NO TTL and NO replica sharing.
         Set<String> seen = ConcurrentHashMap.newKeySet();
         NonceStore nonces = (scope, nonce, ttl) ->
                 seen.add(scope + "|" + nonce);
@@ -658,13 +658,13 @@ public final class SignedTimestampV1 {
             throw new AssertionError("Valid request rejected");
         }
 
-        // Chữ ký đúng nhưng nonce đã dùng: bị chặn.
+        // Valid signature, yet nonce already used: blocked.
         if (authenticate(request, signature, fixed, "production",
                 keys, nonces).isPresent()) {
             throw new AssertionError("Replay accepted");
         }
 
-        // Kẻ trung gian sửa timestamp nhưng giữ tag cũ: HMAC sai.
+        // Intermediary alters timestamp while keeping old tag: invalid HMAC.
         RequestSnapshot changedTimestamp = new RequestSnapshot(
                 request.method(), request.rawTarget(), request.publicHost(),
                 request.contentType(), request.idempotencyKey(),
@@ -681,119 +681,119 @@ public final class SignedTimestampV1 {
 }
 ```
 
-### 8.2. Tại sao mã giữ nguyên timestamp text?
+### 8.2. Why Does the Code Keep the Timestamp Text Unchanged?
 
-`parseUnixSeconds()` xác nhận một **dạng biểu diễn duy nhất**, còn `isWithinWindow()` dùng giá trị số để xét ranh giới thời gian. `canonicalBytes()` dùng lại **`r.timestampText()` đã kiểm tra**, không format lại timestamp sau parse.
+`parseUnixSeconds()` confirms a **single canonical representation**, while `isWithinWindow()` uses the numeric value to test time boundaries. `canonicalBytes()` reuses the validated **`r.timestampText()`**, never reformatting the timestamp after parsing.
 
-- `1700000000` có cú pháp hợp lệ, nhưng **không bảo đảm còn mới**.
-- `01700000000` bị loại trước HMAC, không được âm thầm sửa thành `1700000000`.
-- Chuỗi 13 chữ số milliseconds bị loại chứ không tự chia `1000`.
-- Server tạo `Clock` và `serverEnvironment` **từ cấu hình tin cậy**, không nhận các giá trị ấy từ client.
-- Java `long` tránh vấn đề `int`/Year 2038 trong quá trình parse.
-- Dùng `MessageDigest.isEqual` để so **tag HMAC nhị phân 32 byte** sau khi signature Base64URL đã được decode và kiểm tra format.
-- `NonceStore` là interface; demo in-memory chỉ dùng minh họa một tiến trình, **không đạt yêu cầu TTL/đồng bộ nhiều replica** ở production.
-- `KeyRecord`/`KeyStore` là mô hình lookup; production cần secret manager/KMS, cache invalidation và key-state enforcement.
+- `1700000000` is syntactically valid, yet **does not guarantee freshness**.
+- `01700000000` is rejected before HMAC, never silently corrected to `1700000000`.
+- A 13-digit milliseconds string is rejected rather than divided by `1000`.
+- The server obtains `Clock` and `serverEnvironment` **from trusted configuration**, never taking those values from the client.
+- Java `long` avoids `int`/Year 2038 issues during parsing.
+- `MessageDigest.isEqual` compares the **binary 32-byte HMAC tag** after the Base64URL signature is decoded and format-checked.
+- `NonceStore` is an interface; the in-memory demo only demonstrates a single process and **does not meet production TTL/multi-replica synchronization requirements**.
+- `KeyRecord`/`KeyStore` is a lookup model; production requires a secret manager/KMS, cache invalidation, and key-state enforcement.
 
-**Một giới hạn quan trọng:** code không parse HTTP network bytes; phía HTTP adapter phải kiểm tra **đúng một `X-Timestamp`**, đúng một `X-Signature`, Host/`:authority`, method, request-target, các signed headers, kích thước body và HTTP framing. Nó cũng chưa thực hiện authorization của nghiệp vụ.
+**Important limitation:** the code does not parse HTTP network bytes; the HTTP adapter must check **exactly one `X-Timestamp`**, exactly one `X-Signature`, Host/`:authority`, method, request-target, signed headers, body size, and HTTP framing. It also does not perform business authorization.
 
-### 8.3. Nếu client Java phải tạo timestamp để gửi
+### 8.3. When a Java Client Must Generate a Timestamp to Send
 
 ```java
 import java.time.Clock;
 import java.time.Instant;
 
-// Unix epoch seconds, ASCII decimal theo hợp đồng:
+// Unix epoch seconds, ASCII decimal per contract:
 Clock clock = Clock.systemUTC();
 String timestampText =
         Long.toString(Instant.now(clock).getEpochSecond());
 
-// Không dùng:
+// Do not use:
 // String.valueOf(System.currentTimeMillis())  // milliseconds!
-// LocalDateTime.now().toString()                // không có mốc UTC rõ
+// LocalDateTime.now().toString()                // no clear UTC reference
 ```
 
-**Điểm đặt timestamp:** tạo sát thời điểm thực sự ký/gửi request, sau khi đã chốt body/URI/headers. Nếu request được giữ lâu trong queue hoặc retry muộn, phải xây dựng lại timestamp **và chữ ký** khi gửi theo policy; không chỉ sửa timestamp header mà giữ tag cũ.
+**Where to place timestamp generation:** generate as close as possible to actually signing/sending the request, after finalizing body/URI/headers. If the request sits in a queue for long or retries late, rebuild the timestamp **and signature** upon sending per policy; never change only the timestamp header while keeping the old tag.
 
-## 9. Đồng bộ đồng hồ, retry và phân tích lỗi thời gian
+## 9. Clock Synchronization, Retries, and Diagnosing Time Errors
 
-### Clock skew là một điều kiện vận hành
+### Clock Skew Is an Operational Condition
 
-Đồng hồ hệ điều hành có thể chạy lệch, được chỉnh bởi NTP hoặc nhảy thời gian do cấu hình. Một verifier cần:
+Operating system clocks can drift, be adjusted by NTP, or jump due to configuration. A verifier must:
 
-- Sử dụng nguồn clock đáng tin ở host và theo dõi drift, sync status.
-- Cấu hình rõ `W` theo yêu cầu bảo mật và độ trễ mạng; cửa sổ lớn hơn **tăng cơ hội replay** nếu nonce store bị lỗi, cửa sổ quá nhỏ tạo false rejects.
-- Không lấy `Date` HTTP header hoặc timestamp client khai làm **đồng hồ server hiện tại**.
-- Dùng cùng time policy trên các replica, nhất là khi một request có thể được retry tới các vùng/cluster khác nhau.
-- Giám sát tỷ lệ lỗi `timestamp_out_of_window`, nhưng **không tiết lộ chi tiết các thông tin về key hoặc server internals** qua response công khai.
+- Use a reliable host clock source and monitor drift and sync status.
+- Explicitly configure `W` per security requirements and network latency; a larger window **increases replay exposure** if the nonce store fails, while too small a window creates false rejections.
+- Never treat the HTTP `Date` header or a client-declared timestamp as **current server time**.
+- Apply the same time policy across replicas, especially when a request may be retried against different zones/clusters.
+- Monitor `timestamp_out_of_window` error rates, yet **never expose key details or server internals** in public responses.
 
-**Không có con số ±300 giây đúng cho mọi hệ thống.** Đây là ví dụ thường được dùng để minh họa tradeoff; sản phẩm phải chọn window từ SLO latency, độ lệch clock thực tế và threat model.
+**No ±300-second number fits every system.** That value is a common illustrative trade-off; production must pick a window from latency SLOs, observed clock skew, and threat model.
 
-### Phân biệt retry với replay
+### Distinguishing Retry from Replay
 
-Giả sử một request tạo đơn được xử lý nhưng response bị mất:
+Suppose an order-creation request is processed yet the response is lost:
 
-- Retry **nguyên request** với timestamp/nonce/tag cũ: HMAC có thể vẫn đúng, nhưng nonce store phải chặn phát lại.
-- Retry với **timestamp/nonce mới**: client phải tính **HMAC tag mới**. Replay store có thể cho qua như request mới, nhưng backend vẫn có nguy cơ tạo **đơn hàng trùng**.
-- Một `Idempotency-Key` đã ký và bảng idempotency atomically gắn với principal, nội dung thao tác có thể ngăn side effect bị lặp. Đây là bài toán **khác** với timestamp/nonce.
+- Retry **the exact request** with old timestamp/nonce/tag: HMAC may still match, yet the nonce store must block the replay.
+- Retry with a **new timestamp/nonce**: the client must compute a **new HMAC tag**. The replay store may admit it as a fresh request, yet the backend still risks creating a **duplicate order**.
+- A signed `Idempotency-Key` and an idempotency table atomically bound to principal and operation content can prevent repeated side effects. This is a **different** problem from timestamp/nonce.
 
-Nếu request timeout, client cần chính sách kiểm tra kết quả/tra cứu theo idempotency key, không được tự tắt replay protection để “retry cho dễ”.
+On request timeout, the client needs a result-checking/lookup policy using the idempotency key, never disabling replay protection to "make retries easier".
 
-### Lỗi format không phải lúc nào cũng là lỗi clock
+### Format Errors Are Not Always Clock Errors
 
-| Hiện tượng | Nguyên nhân điển hình | Cách xác minh |
+| Symptom | Typical cause | How to verify |
 |---|---|---|
-| Thời gian lệch khoảng hàng chục năm | Client gửi milliseconds, server hiểu seconds | Kiểm tra số chữ số và đơn vị |
-| Client gửi `2026-11-28T...Z` | Client dùng ISO text thay epoch seconds | Kiểm tra schema/scheme version |
-| Thêm số 0 vào đầu | Serializer format số cố định chiều dài | Reject leading zero, sửa client |
-| Client/server cùng timestamp nhưng HMAC sai | Timestamp value bị trim/reformat, canonical khác | So canonical bytes trong môi trường test |
-| Chỉ một replica reject ngoài window | Clock skew hoặc cấu hình W không đồng nhất | Kiểm tra sync/status của replica |
-| Request trước pass, sau lại fail | Timestamp hết hạn hoặc nonce đã được claim | Phân biệt error class qua metrics bảo vệ |
-| Request format đúng, nhưng bị từ chối | Key revoke, MAC sai, nonce trùng, thiếu quyền | Phân tích pipeline theo tầng; không đổ hết cho clock |
+| Time off by decades | Client sends milliseconds, server expects seconds | Check digit count and unit |
+| Client sends `2026-11-28T...Z` | Client uses ISO text instead of epoch seconds | Check schema/scheme version |
+| Leading zero prepended | Serializer formats fixed-width numbers | Reject leading zero; fix client |
+| Client/server share same timestamp yet HMAC fails | Timestamp value trimmed/reformatted; canonical differs | Compare canonical bytes in test environment |
+| Only one replica rejects outside window | Clock skew or inconsistent W config | Check replica sync/status |
+| Request passes first, fails later | Timestamp expired or nonce already claimed | Distinguish error classes via protected metrics |
+| Format valid, yet request rejected | Revoked key, wrong MAC, duplicate nonce, missing permission | Analyze pipeline by layer; do not blame clock blindly |
 
-## 10. Proxy/gateway và parser có thể làm hỏng timestamp thế nào?
+## 10. How Can Proxies/Gateways and Parsers Corrupt Timestamps?
 
-`X-Timestamp` là một HTTP header dạng text, nên nhiều hop có thể tác động trước khi verifier dựng canonical request.
+`X-Timestamp` is a text HTTP header, so multiple hops can affect it before the verifier constructs the canonical request.
 
-| Tình huống | Rủi ro | Cách phòng vệ |
+| Scenario | Risk | Defense |
 |---|---|---|
-| Hai `X-Timestamp` | Gateway dùng giá trị đầu, verifier/backend dùng giá trị cuối | Reject duplicate trước khi chuyển thành một String |
-| `X-Timestamp: 1700000000, 1700000001` | Nhiều giá trị bị gộp | Reject theo grammar một timestamp |
-| Header name khác case | `X-Timestamp` và `x-timestamp` bị xem như hai header ở một adapter sai | Dùng HTTP parser chuẩn, phát hiện trùng không phân biệt case |
-| Whitespace ngoài contract | `1700000000 ` hoặc tab | Không canonicalize bằng trim tùy ý; chỉ dùng policy chung |
-| Middleware đổi milliseconds → seconds | Server ký dạng khác client | Một định dạng duy nhất end-to-end, không đoán đơn vị |
-| Gateway thêm timestamp mới | Header timestamp không còn do client ký | Không sửa signed field sau khi client ký |
-| Header bị strip | Verifier không có dữ liệu gốc | Reject hoặc sửa cấu hình đường chuyển tiếp |
-| Replay qua nhiều replica | Nonce chỉ nằm trong RAM mỗi máy | Shared atomic nonce store với TTL đúng |
-| HTTP client retry/redirect tự động | Gửi lại signature cũ hoặc chuyển sang host khác | Tắt automatic unsafe retry/redirect; re-sign có kiểm soát |
-| Host/path/body bị rewrite | HMAC mismatch dù timestamp đúng | Bảo vệ toàn bộ signed semantics, không chỉ timestamp |
+| Two `X-Timestamp` headers | Gateway uses first value, verifier/backend uses last value | Reject duplicates before collapsing into a single String |
+| `X-Timestamp: 1700000000, 1700000001` | Multiple values folded | Reject per single-timestamp grammar |
+| Different header name casing | `X-Timestamp` and `x-timestamp` treated as two headers by a buggy adapter | Use a compliant HTTP parser; detect duplicates case-insensitively |
+| Out-of-contract whitespace | `1700000000 ` or tab | Do not canonicalize via arbitrary trimming; enforce one shared policy |
+| Middleware converts milliseconds → seconds | Server signs different form than client | Single end-to-end format; never guess units |
+| Gateway injects a new timestamp | Timestamp header is no longer client-signed | Never modify signed fields after client signs |
+| Header stripped | Verifier lacks original data | Reject or fix forwarding path configuration |
+| Replay across multiple replicas | Nonce held only in per-machine RAM | Shared atomic nonce store with proper TTL |
+| Automatic HTTP client retry/redirect | Resends old signature or follows redirect to different host | Disable unsafe automatic retry/redirect; re-sign intentionally |
+| Host/path/body rewritten | HMAC mismatch despite valid timestamp | Protect full signed semantics, not just timestamp |
 
-Trong HTTP/1.1 và HTTP/2, tên header không phân biệt chữ hoa/chữ thường; HTTP/2 có quy tắc tên lowercase trên wire. Canonicalizer nên dùng **tên dòng cố định** `x-timestamp:` và giá trị **được parser xác nhận**, không hash nguyên dòng raw header `X-Timestamp: ` với spacing thay đổi.
+In HTTP/1.1 and HTTP/2, header names are case-insensitive; HTTP/2 mandates lowercase wire names. The canonicalizer should use a **fixed line name** `x-timestamp:` and the **parser-validated** value, rather than hashing raw header lines like `X-Timestamp: ` with variable spacing.
 
-**Bất biến quan trọng:** giá trị timestamp verifier đưa vào HMAC phải là **giá trị xác thực từ request thực nhận theo hợp đồng**, không phải một chuỗi do backend hoặc proxy tự chế; request mà handler thực thi phải tương ứng với method, URI, Host, header và body đã được xác minh.
+**Crucial invariant:** the timestamp value the verifier feeds into HMAC must be the **validated value from the actual received request per contract**, not a string synthesized by the backend or proxy; the request executed by the handler must match the verified method, URI, Host, headers, and body.
 
-## 11. Key rotation và authorization vẫn cần dù format timestamp đúng
+## 11. Key Rotation and Authorization Are Still Required Even With Valid Timestamp Format
 
-### Key rotation
+### Key Rotation
 
-Client có thể chuyển từ khóa `k1` sang `k2`. Verifier dùng `(environment, clientId, keyId, audience)` để chọn secret, kiểm tra key state và principal. Header `X-Key-Id` phải nằm trong canonical bytes đã ký.
+A client may rotate from key `k1` to `k2`. The verifier uses `(environment, clientId, keyId, audience)` to select the secret and verify key state and principal. Header `X-Key-Id` must appear in the signed canonical bytes.
 
-- Trong giai đoạn rotation, có thể tạm cho phép `k1` và `k2` theo chính sách với thời hạn cụ thể.
-- Khi `k1` bị thu hồi, request dùng nó phải bị từ chối **ngay theo chính sách**, kể cả khi timestamp hợp lệ và HMAC tính ra đúng.
-- Không cho rằng vì timestamp nằm trong ±5 phút thì key đã revoke có thể tiếp tục được nhận.
-- Nonce scope không nên vô tình tách theo `keyId` nếu một principal có thể replay logic request qua hai version key.
-- Nếu secret bị lộ, attacker có thể tạo timestamp hiện tại, nonce mới và chữ ký mới: replay store **không ngăn** việc tạo request giả với secret bị lộ; phải thu hồi và luân chuyển secret.
+- During rotation, both `k1` and `k2` can temporarily be permitted per policy with an explicit deadline.
+- Once `k1` is revoked, requests using it must be rejected **immediately per policy**, even if the timestamp is valid and the computed HMAC matches.
+- Never assume that because a timestamp falls within ±5 minutes, a revoked key can continue to be accepted.
+- Nonce scope must not accidentally partition by `keyId` if a principal could replay a logical request across two key versions.
+- If a secret is compromised, an attacker can generate a current timestamp, fresh nonce, and valid signature: the replay store **cannot stop** forged requests signed with a leaked secret; revoke and rotate the secret.
 
-### Authentication khác authorization
+### Authentication Differs from Authorization
 
-Một request có timestamp hợp lệ và HMAC khớp với khóa của `partner-17` chỉ chứng minh đã sử dụng **khóa đúng scope** để ký dữ liệu. Backend vẫn phải kiểm tra `partner-17` có quyền trên resource/tenant/operation thực tế không.
+A request with a valid timestamp and an HMAC matching `partner-17`'s key only proves **an appropriately scoped key** was used to sign the data. The backend must still verify whether `partner-17` has permission on the actual resource/tenant/operation.
 
-Ví dụ: `partner-17` có thể ký request hợp lệ để sửa đơn `O-99`, nhưng nếu đơn thuộc `partner-42`, backend phải **deny**. Time window, HMAC và `MessageDigest.isEqual` không tạo “quyền admin” hoặc quyền truy cập chéo tenant.
+Example: `partner-17` can sign a valid request to edit order `O-99`, yet if the order belongs to `partner-42`, the backend must **deny**. Time window, HMAC, and `MessageDigest.isEqual` do not grant "admin privileges" or cross-tenant access.
 
-### Thứ tự kiểm tra cần nhớ
+### Verification Order to Remember
 
 ```text
 HTTP parse / signed-field format
-       -> timestamp format và server time-window (prefilter)
+       -> timestamp format and server time-window (prefilter)
        -> scoped key lookup + key state
        -> server-side canonicalization + HMAC comparison
        -> atomic nonce claim + TTL
@@ -801,69 +801,69 @@ HTTP parse / signed-field format
        -> authorization / validation / idempotency / transaction
 ```
 
-Có thể thay đổi vị trí prefilter theo threat model để giảm key enumeration/timing khác biệt, nhưng **không được ghi nonce hoặc tạo principal khi HMAC chưa được xác minh**.
+Prefilter placement can be adjusted per threat model to minimize key-enumeration or timing side channels, yet **never record a nonce or establish a principal before HMAC is verified**.
 
-## 12. Ma trận kiểm thử `Timestamp format`
+## 12. `Timestamp format` Test Matrix
 
-| Kiểm thử | Input/thao tác | Kết quả kỳ vọng trong `hmac-ts-v1` |
+| Test | Input/action | Expected result in `hmac-ts-v1` |
 |---|---|---|
-| Decimal seconds chuẩn | Timestamp thập phân không leading zero | Pass **format**, còn phải kiểm tra window và MAC |
-| Epoch 0 | `0` | Pass format; hiện tại thường fail window |
+| Canonical decimal seconds | Decimal timestamp without leading zeros | Passes **format**; must still check window and MAC |
+| Epoch 0 | `0` | Passes format; currently fails time window |
 | Empty header value | `X-Timestamp:` | Reject format |
-| Header thiếu | Không có `X-Timestamp` | Reject |
-| Header trùng | Hai `X-Timestamp` kể cả khác case | Reject tại HTTP adapter |
+| Missing header | No `X-Timestamp` | Reject |
+| Duplicate header | Two `X-Timestamp` headers, even with different casing | Reject at HTTP adapter |
 | Comma-joined | `1700000000,1700000001` | Reject |
-| Milliseconds | `1700000000000` | Reject 13 chữ số |
+| Milliseconds | `1700000000000` | Reject 13 digits |
 | Microseconds | `1700000000000000` | Reject |
-| ISO 8601/RFC 3339 | `2023-11-14T22:13:20Z` | Reject trong version này |
-| Unix số âm | `-1` | Reject |
-| Dấu cộng | `+1700000000` | Reject |
+| ISO 8601/RFC 3339 | `2023-11-14T22:13:20Z` | Reject in this version |
+| Negative Unix | `-1` | Reject |
+| Plus sign | `+1700000000` | Reject |
 | Leading zero | `01700000000` | Reject |
 | Decimal/float | `1700000000.0` | Reject |
 | Exponential | `1.7e9` | Reject |
-| Non-ASCII digits | Unicode digit ngoài `0-9` | Reject |
-| Header trailing space | `1700000000 ` ngoài contract | Reject hoặc xử lý OWS duy nhất tại adapter theo profile |
-| Đồng hồ khớp | `t=now` | Pass time-window |
-| Chậm 300 giây | `t=now-300` | Pass tại biên |
-| Chậm 301 giây | `t=now-301` | Reject |
-| Nhanh 300 giây | `t=now+300` | Pass tại biên |
-| Nhanh 301 giây | `t=now+301` | Reject |
-| Sửa timestamp sau ký | Giữ tag cũ, tăng `t` lên 1 giây | HMAC mismatch |
-| Timestamp ngoài window nhưng HMAC đúng | Client tự ký timestamp quá cũ | Reject theo time policy |
-| Replay trong window | Gửi nguyên request/tag/nonce lần hai | Reject khi nonce đã được claim |
-| Replay khác replica | Hai request cùng nonce đồng thời | Tối đa một được xử lý với atomic store |
-| Nonce TTL quá ngắn | Claim lúc `t-W`, replay gần `t+W` | Test phát hiện replay lọt qua; sửa TTL |
-| Key bị thu hồi | Tag đúng, timestamp hiện tại, key `k1` revoke | Reject theo key policy |
-| HTTP proxy sửa method/URI/Host/body | Timestamp không đổi, signed fields đổi | HMAC mismatch hoặc reject |
-| HMAC đúng nhưng sai quyền | Principal A gửi tới resource B | Authn pass; authz deny |
-| Retry dùng timestamp/nonce mới | Tạo lại tag mới cùng Idempotency-Key | Backend chống thực thi trùng bằng idempotency policy |
+| Non-ASCII digits | Unicode digits outside `0-9` | Reject |
+| Trailing space in header | `1700000000 ` outside contract | Reject or handle OWS solely at adapter per profile |
+| Clock matches | `t=now` | Passes time-window |
+| 300 seconds slow | `t=now-300` | Passes at boundary |
+| 301 seconds slow | `t=now-301` | Reject |
+| 300 seconds fast | `t=now+300` | Passes at boundary |
+| 301 seconds fast | `t=now+301` | Reject |
+| Modify timestamp after signing | Keep old tag, increment `t` by 1 second | HMAC mismatch |
+| Out-of-window timestamp with valid HMAC | Client signs stale timestamp | Rejected per time policy |
+| Replay inside window | Resend exact request/tag/nonce a second time | Rejected once nonce is claimed |
+| Cross-replica replay | Two concurrent requests with same nonce | At most one processed via atomic store |
+| Too-short nonce TTL | Claim at `t-W`, replay near `t+W` | Test catches replay slipping through; fix TTL |
+| Revoked key | Valid tag, current timestamp, revoked key `k1` | Rejected per key policy |
+| HTTP proxy modifies method/URI/Host/body | Timestamp unchanged, signed fields changed | HMAC mismatch or rejection |
+| Valid HMAC, wrong permissions | Principal A targeting resource B | Authn passes; authz denies |
+| Retry using new timestamp/nonce | Recompute tag with same Idempotency-Key | Backend prevents duplicate execution via idempotency policy |
 
-### Kiểm thử theo thời điểm cố định
+### Testing at Fixed Instants
 
-Dùng `Clock.fixed` để xác nhận `-301, -300, 0, +300, +301` mà không chờ thời gian thực. Test parser **độc lập** với time window: `0` là một input hợp cú pháp nhưng không phù hợp với thời điểm server thông thường; `1700000000000` bị reject **ngay format**, không phải “đợi xem timestamp quá xa tương lai”.
+Use `Clock.fixed` to verify `-301, -300, 0, +300, +301` without waiting for real time. Test the parser **independently** of the time window: `0` is syntactically valid yet fails normal server time; `1700000000000` is rejected **right at format**, rather than "waiting to see it is too far in the future".
 
-Khi test hệ thống qua gateway, dùng client HTTP thật để kiểm tra duplicate header, whitespace, retries, signed header propagation và các replica có clock khác nhau. Unit test `parseUnixSeconds()` chỉ chứng minh một phần rất nhỏ.
+When testing behind a gateway, use a real HTTP client to verify duplicate headers, whitespace, retries, signed header propagation, and replicas with different clocks. Unit-testing `parseUnixSeconds()` proves only a tiny slice.
 
-## 13. Bài tập thực hành: chuẩn hóa Timestamp cho Orders API
+## 13. Practice Exercise: Standardizing Timestamp for Orders API
 
-Hệ thống `orders-api` nhận `POST /v1/orders` qua HTTPS và API gateway. Client và verifier chia sẻ secret HMAC-SHA256 theo `clientId/keyId`; verifier có ba replica; server chạy nhiều tenant; nonce store dùng chung.
+The `orders-api` system receives `POST /v1/orders` over HTTPS and an API gateway. Client and verifier share an HMAC-SHA256 secret per `clientId/keyId`; the verifier runs three replicas; the server is multi-tenant; the nonce store is shared.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. **Định nghĩa wire grammar:** chọn Unix epoch seconds, ASCII decimal, không leading zero, giới hạn chữ số và giá trị; giải thích vì sao không nhận milliseconds và ISO string trong cùng version.
-2. **Lập canonical request:** chứa version, method, raw target, Host, Content-Type, Idempotency-Key, client/key ID, `x-timestamp`, nonce và SHA-256 raw body; chốt LF/UTF-8 không BOM.
-3. **Viết Java client:** dùng `Clock.systemUTC()`/`Instant.now(clock).getEpochSecond()` tạo timestamp, nonce 16 byte CSPRNG, dựng canonical và ký bằng `javax.crypto.Mac`. Gửi đúng những bytes đã ký qua HTTPS.
-4. **Viết verifier:** reject duplicate `X-Timestamp`, parse strict grammar, kiểm tra clock window ±300, scoped key lookup, tính expected MAC và so tag 32 byte với `MessageDigest.isEqual`.
-5. **Dựng shared nonce store:** dùng atomic insert-if-absent + TTL đủ bao phủ timestamp đến sớm; giải thích vì sao khi `W=300` thì TTL `300` giây là không đủ trong trường hợp xấu nhất.
-6. **Kiểm thử Clock.fixed:** xét `t=now±300` và `t=now±301`; kiểm tra `0` pass format nhưng không pass time-window. Thử timestamp milliseconds, leading zero, dấu cộng, dấu âm, ISO string, scientific notation.
-7. **Thử replay và rotation:** gửi request tới hai replica, xoay `k1 → k2`, revoke key cũ và chứng minh không còn xác minh được request dù timestamp còn mới.
-8. **Kiểm thử gateway:** header bị trùng, đổi timestamp sau khi ký, Host/path bị rewrite, body bị serialize lại, HTTP client retry/redirect tự động.
-9. **Phân quyền và idempotency:** client ký thành công request nhắm resource của tenant khác thì vẫn bị deny; retry với timestamp/nonce mới không tạo đơn trùng nhờ Idempotency-Key đã ký và transaction.
+1. **Define wire grammar:** choose Unix epoch seconds, ASCII decimal, no leading zeros, bounded digit length and value; explain why milliseconds and ISO strings are rejected in the same version.
+2. **Construct canonical request:** include version, method, raw target, Host, Content-Type, Idempotency-Key, client/key IDs, `x-timestamp`, nonce, and SHA-256 of raw body; enforce LF/UTF-8 without BOM.
+3. **Write Java client:** use `Clock.systemUTC()`/`Instant.now(clock).getEpochSecond()` for timestamp, 16-byte CSPRNG nonce, build canonical request, and sign via `javax.crypto.Mac`. Send the exact signed bytes over HTTPS.
+4. **Write verifier:** reject duplicate `X-Timestamp`, parse strict grammar, verify ±300 clock window, scoped key lookup, compute expected MAC, and compare 32-byte tag with `MessageDigest.isEqual`.
+5. **Build shared nonce store:** use atomic insert-if-absent + TTL covering early-arriving timestamps; explain why with `W=300`, a `300`-second TTL is insufficient in the worst case.
+6. **Test `Clock.fixed`:** test `t=now±300` and `t=now±301`; verify `0` passes format yet fails time-window. Test millisecond timestamps, leading zeros, plus signs, minus signs, ISO strings, and scientific notation.
+7. **Test replay and rotation:** send requests to two replicas, rotate `k1 → k2`, revoke the old key, and prove requests are no longer verified even with a fresh timestamp.
+8. **Test gateway:** duplicate headers, altered timestamp post-signing, rewritten Host/path, re-serialized body, automatic HTTP client retry/redirect.
+9. **Authorization and idempotency:** a client successfully signing a request targeting another tenant's resource is still denied; retries with a new timestamp/nonce do not create duplicate orders thanks to signed Idempotency-Key and transactions.
 
-**Tiêu chí hoàn thành:** chứng minh được **timestamp hợp format → timestamp trong cửa sổ server → giá trị timestamp nằm trong canonical bytes được HMAC bảo vệ → nonce chưa dùng → authorization hợp lệ**. Đồng thời giải thích được **timestamp format đúng không tự đồng nghĩa chữ ký đúng, request mới hoặc request được cấp quyền**.
+**Completion criteria:** demonstrate **valid timestamp format → timestamp within server window → timestamp value inside HMAC-protected canonical bytes → unused nonce → valid authorization**. Also explain why **valid timestamp format does not imply valid signature, fresh request, or authorized request**.
 
 ---
 
-## Ghi nhớ
+## Key Takeaway
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, **Timestamp format** phải là **một hợp đồng byte-level**: ví dụ **Unix epoch seconds dạng ASCII decimal không leading zero**, không nhầm milliseconds hoặc chuỗi ISO 8601. Server phải parse nghiêm ngặt, kiểm tra cửa sổ thời gian theo **clock của server**, đưa **chính timestamp text đã validate** vào canonical request HMAC và chặn replay bằng **nonce store nguyên tử với TTL đủ dài**. Định dạng đúng không thay thế xác minh MAC, key rotation, kiểm thử proxy/gateway hay **authorization theo tài nguyên**.
+In module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, **Timestamp format** must be a **byte-level contract**: for instance, **Unix epoch seconds in ASCII decimal without leading zeros**, avoiding confusion with milliseconds or ISO 8601 strings. The server must parse strictly, check the time window against the **server's clock**, place the **exact validated timestamp text** into the HMAC canonical request, and block replays using an **atomic nonce store with sufficient TTL**. Valid formatting does not substitute for MAC verification, key rotation, proxy/gateway testing, or **resource-level authorization**.

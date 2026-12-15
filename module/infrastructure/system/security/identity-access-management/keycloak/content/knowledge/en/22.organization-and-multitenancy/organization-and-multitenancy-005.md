@@ -1,70 +1,70 @@
-# Lời mời, tiếp nhận và chấm dứt tư cách thành viên
+# Invitations, Onboarding, and Offboarding Membership
 
-## Mục tiêu và tình huống xuyên suốt
+## Objective and End-to-End Scenario
 
-Một nền tảng SaaS dùng Keycloak Organizations để quản lý Acme và Globex trong cùng realm. Minh đã có tài khoản và cần tham gia Acme; Lan là người dùng mới; Bình rời Acme nhưng vẫn làm việc cho Globex.
+A SaaS platform uses Keycloak Organizations to manage Acme and Globex within the same realm. Minh already has an account and needs to join Acme; Lan is a new user; Binh leaves Acme while continuing to work for Globex.
 
-Ba tình huống này cho thấy quản lý thành viên không chỉ là thêm hoặc xóa một dòng. Hệ thống cần kiểm soát lời mời, xác minh danh tính được tiếp nhận, cấp đúng quyền và bảo đảm quyền chấm dứt khi quan hệ tổ chức kết thúc.
+These three scenarios show that membership management is more than adding or deleting a row. The system must control invitations, verify the onboarded identity, grant appropriate permissions, and ensure permissions terminate when the organizational relationship ends.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt lời mời, tài khoản, membership và quyền ứng dụng.
-- Thiết kế quy trình tiếp nhận người đã có tài khoản và người dùng mới.
-- Xác định tác động của managed/unmanaged membership trước khi gỡ thành viên.
-- Xử lý quyền còn lại trong phiên, token, cache và nguồn onboarding tự động.
-- Xây audit và kiểm chứng cho toàn bộ vòng đời thay vì chỉ kiểm tra thao tác trên Admin Console.
+- Distinguish between invitation, account, membership, and application permissions.
+- Design onboarding workflows for existing account holders and new users.
+- Determine the impact of managed/unmanaged membership before removing a member.
+- Handle residual permissions in sessions, tokens, caches, and automatic onboarding sources.
+- Build auditing and verification for the entire lifecycle rather than only checking Admin Console operations.
 
-Nội dung sử dụng khái niệm chung, không phụ thuộc ngôn ngữ hay framework. Giao diện, API và khả năng quản trị lời mời phải được đối chiếu đúng phiên bản Keycloak đang triển khai.
+The content uses general concepts and is independent of language or framework. UI, APIs, and invitation administration capabilities must be verified against the exact deployed Keycloak version.
 
-## 1. Bốn đối tượng phải được quản lý riêng
+## 1. Four Objects That Must Be Managed Separately
 
-| Đối tượng | Câu hỏi nó trả lời | Ví dụ |
+| Object | Question It Answers | Example |
 |---|---|---|
-| Invitation – lời mời | Ai được đề nghị tham gia organization nào? | Mời email của Minh vào Acme |
-| Account – tài khoản | Principal đã được xác thực là ai? | User có issuer và subject trong realm |
-| Membership – tư cách thành viên | Tài khoản có quan hệ với organization nào? | Minh là thành viên Acme |
-| Permission – quyền ứng dụng | Thành viên được làm gì với dữ liệu tenant? | Đọc hóa đơn nhưng không duyệt chi |
+| Invitation | Who is proposed to join which organization? | Invite Minh's email to Acme |
+| Account | Who is the authenticated principal? | User with issuer and subject in the realm |
+| Membership | Which organizations does the account belong to? | Minh is an Acme member |
+| Permission | What can the member do with tenant data? | Read invoices but not approve payouts |
 
-Gửi lời mời không đồng nghĩa người nhận đã chấp nhận. Tạo tài khoản không đồng nghĩa đã tham gia Acme. Có membership cũng không tự mang quyền quản trị hoặc quyền trên mọi tài nguyên.
+Sending an invitation does not mean the recipient has accepted. Creating an account does not mean joining Acme. Having membership also does not automatically confer administrative privileges or access to all resources.
 
-Tài liệu Keycloak mô tả các đường tiếp nhận gồm thêm realm user đã có, lời mời và identity provider gắn với organization. Xem [Managing organization members](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/organizations/managing-members.adoc).
+Keycloak documentation describes onboarding paths including adding existing realm users, invitations, and organization-linked identity providers. See [Managing organization members](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/organizations/managing-members.adoc).
 
-Trong thiết kế SaaS, nên biểu diễn liên kết giữa organization của Keycloak và tenant dữ liệu bằng định danh được quản trị. Không dùng một tên công ty hoặc email domain làm khóa duy nhất quyết định quyền.
+In SaaS design, represent the link between a Keycloak organization and a data tenant using governed identifiers. Do not use a company name or email domain as the sole key governing authorization.
 
-## 2. Định nghĩa vòng đời nghiệp vụ trước khi tự động hóa
+## 2. Define the Business Lifecycle Before Automating
 
-Một mô hình quy trình có thể là:
+A workflow model might look like:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ChuaLaThanhVien
-    ChuaLaThanhVien --> DaMoi: Yêu cầu hợp lệ và được phê duyệt
-    DaMoi --> DangTiepNhan: Người nhận mở luồng tiếp nhận
-    DaMoi --> HetHan: Quá thời hạn
-    DaMoi --> DaHuy: Người có thẩm quyền hủy
-    HetHan --> DaMoi: Phê duyệt gửi lại
-    DangTiepNhan --> HoatDong: Danh tính và điều kiện được xác minh
-    DangTiepNhan --> TuChoi: Sai người nhận hoặc không đủ điều kiện
-    HoatDong --> DangChamDut: Quyết định offboarding
-    DangChamDut --> DaChamDut: Thu hồi quyền và kiểm chứng hoàn tất
-    DaChamDut --> DaMoi: Quy trình gia nhập mới được phê duyệt
+    [*] --> NotAMember
+    NotAMember --> Invited: Valid and approved request
+    Invited --> Onboarding: Recipient opens onboarding flow
+    Invited --> Expired: Expiration reached
+    Invited --> Cancelled: Authorized person cancels
+    Expired --> Invited: Resend approved
+    Onboarding --> Active: Identity and conditions verified
+    Onboarding --> Rejected: Wrong recipient or ineligible
+    Active --> Offboarding: Offboarding decision
+    Offboarding --> Terminated: Revocation and verification complete
+    Terminated --> Invited: New joining process approved
 ```
 
-Đây là trạng thái nghiệp vụ minh họa của ứng dụng/quy trình quản trị, không phải danh sách enum hay các nút sẵn có trong Keycloak.
+These are illustrative application/governance business states, not built-in enums or buttons in Keycloak.
 
-Cần xác định điều kiện chuyển trạng thái và người chịu trách nhiệm:
+Define state transition conditions and accountable owners:
 
-- Ai được tạo lời mời cho Acme?
-- Có cần phê duyệt trước khi cấp role nhạy cảm không?
-- Người nhận cần thỏa điều kiện nào trước khi membership được dùng tại ứng dụng?
-- Khi offboarding bắt đầu, thao tác nào phải bị chặn ngay?
-- Ai xác nhận việc thu hồi đã lan tới API, BFF và các nguồn quyền liên quan?
+- Who is permitted to create invitations for Acme?
+- Is approval required before granting sensitive roles?
+- What conditions must the recipient satisfy before membership is usable in the application?
+- When offboarding begins, which operations must be blocked immediately?
+- Who confirms that revocation has propagated to APIs, BFFs, and relevant permission sources?
 
-Nếu ứng dụng chưa có trạng thái “đang chấm dứt”, có thể cần một cơ chế kiểm soát tương đương. Không giả định Keycloak tự cung cấp mọi trạng thái của quy trình SaaS.
+If the application lacks an "offboarding" state, an equivalent control mechanism may be required. Do not assume Keycloak natively provides every state of the SaaS workflow.
 
-## 3. Tạo lời mời với phạm vi và người nhận rõ ràng
+## 3. Create Invitations with Explicit Scope and Recipient
 
-Trước khi gửi, một yêu cầu mời nên chứa ít nhất:
+Before sending, an invitation request should contain at least:
 
 ```json
 {
@@ -74,105 +74,105 @@ Trước khi gửi, một yêu cầu mời nên chứa ít nhất:
   "recipient_email": "minh@example.test",
   "requested_access": ["invoice-read"],
   "requested_by": "authorized-administrator-reference",
-  "business_reason": "Tham gia nhóm đối soát",
+  "business_reason": "Joining reconciliation team",
   "approval_status": "approved"
 }
 ```
 
-Đây là schema hồ sơ nghiệp vụ minh họa, không phải body API Keycloak. `requested_access` là quyền dự kiến cần xét khi tiếp nhận; không có nghĩa chỉ cần gửi email là hệ thống đã cấp role đó.
+This is an illustrative business record schema, not a Keycloak API request body. `requested_access` represents the intended access to evaluate upon onboarding; it does not mean sending an email already grants that role.
 
-Một trình tự phù hợp:
+An appropriate sequence:
 
-1. Xác thực người quản trị hoặc dịch vụ đang đề nghị mời.
-2. Kiểm tra quyền quản lý thành viên đối với đúng Acme, không chỉ quyền vào màn hình quản trị chung.
-3. Đối chiếu organization–tenant và địa chỉ người nhận.
-4. Kiểm tra tài khoản/membership/lời mời hiện có để tránh tạo quan hệ trùng ngoài ý muốn.
-5. Gửi lời mời bằng cơ chế của phiên bản Keycloak được hỗ trợ.
-6. Ghi mã yêu cầu và bằng chứng gửi, không ghi toàn bộ link bí mật.
+1. Authenticate the requesting administrator or service.
+2. Verify member-management permissions specifically for Acme, not just access to a general admin screen.
+3. Cross-check the organization–tenant mapping and recipient address.
+4. Check existing accounts/memberships/invitations to avoid creating unintended duplicate relationships.
+5. Send the invitation using the supported Keycloak version's mechanism.
+6. Log the request ID and delivery evidence, without logging the full secret link.
 
-Trên các giao diện hỗ trợ, luồng thường bắt đầu từ organization, Members, Add member và Invite member. Phải cấu hình email server phù hợp để việc gửi/nhận hoạt động, đồng thời kiểm chứng URL công khai qua proxy và môi trường triển khai.
+In supported UIs, the flow typically starts from the organization, Members, Add member, and Invite member. Configure an email server appropriately for sending/receiving to work, and verify public URLs behind proxies and deployment environments.
 
-Các khả năng delegated administration thay đổi theo phiên bản. Chỉ cấp quyền quản trị cần thiết cho thao tác và organization được giao; không dùng một service account có toàn quyền realm chỉ để đơn giản hóa chức năng mời.
+Delegated administration capabilities vary by version. Grant only the administrative permissions needed for the assigned operations and organization; do not use a realm-wide privileged service account solely to simplify invitations.
 
-## 4. Link lời mời là dữ liệu cần bảo vệ
+## 4. Invitation Links Are Data That Must Be Protected
 
-Link thường mang thông tin/token phục vụ luồng tiếp nhận. Ai có link có thể cố sử dụng nó, nên cần thiết kế xử lý như một khả năng nhạy cảm, không như URL quảng bá công khai.
+Links typically carry tokens/information for the onboarding flow. Anyone holding the link might attempt to use it, so handle it as a sensitive capability, not a public promotional URL.
 
-Các yêu cầu vận hành nên gồm:
+Operational requirements should include:
 
-- Thời hạn lời mời phù hợp với quy trình.
-- Không ghi token/link nguyên vẹn vào log, analytics hoặc ticket hỗ trợ.
-- Không đưa credential vào tham số chuyển hướng do người nhận tùy ý chọn.
-- Cơ chế phát hiện gửi nhầm, hủy và gửi lại.
-- Giới hạn gửi lời mời để tránh spam và lạm dụng tài nguyên.
-- Kiểm chứng link cũ sau gửi lại, hủy, hết hạn hoặc sau khi đã được dùng.
+- An invitation expiration window matching the workflow.
+- Never logging full tokens/links into logs, analytics, or support tickets.
+- Never passing credentials in recipient-chosen redirect parameters.
+- Mechanisms to detect misdirected sends, cancel, and resend.
+- Rate limits on sending invitations to prevent spam and resource abuse.
+- Verifying old links after resend, cancellation, expiration, or prior use.
 
-Tài liệu hiện hành mô tả quản lý lời mời Pending/Expired, gửi lại và xóa bản ghi; lời mời đã được chấp nhận có thể không còn xuất hiện như bản ghi đang chờ. Do đó, danh sách invitation không nên được dùng thay cho lịch sử audit lâu dài.
+Current documentation describes managing Pending/Expired invitations, resending, and deleting records; accepted invitations may no longer appear as pending records. Therefore, the invitation list should not be used in place of a long-term audit history.
 
-Không mặc định rằng nút Resend luôn vô hiệu mọi link đã gửi trước đó, hoặc xóa một bản ghi chắc chắn có cùng semantics với mọi cơ chế action token cũ. Hãy kiểm chứng hành vi của đúng phiên bản. Nếu sản phẩm yêu cầu hủy có hiệu lực ngay, phải có kiểm soát thực thi đáp ứng yêu cầu đó.
+Do not assume a Resend button always invalidates all previously sent links, or that deleting a record guarantees identical semantics across all older action token mechanisms. Verify the behavior of the exact version. If the product requires cancellation to take effect immediately, implement enforcement controls meeting that requirement.
 
-Không tự triển khai token lời mời dự đoán được như `organization_id + email`. Nếu ứng dụng có một lớp lời mời riêng, cần cơ chế tạo, xác minh, thời hạn và chống phát lại phù hợp, thay vì bắt chước hình thức URL của Keycloak.
+Do not implement predictable invitation tokens like `organization_id + email`. If the application has its own invitation layer, build proper generation, verification, expiration, and anti-replay mechanisms rather than mimicking Keycloak's URL format.
 
-## 5. Tiếp nhận người dùng đã có tài khoản và người dùng mới
+## 5. Onboarding Existing Account Holders and New Users
 
-### 5.1. Người nhận đã có tài khoản
+### 5.1. Recipient Already Has an Account
 
-Minh đã có tài khoản trong realm và nhận lời mời vào Acme. Quy trình cần liên kết membership với đúng principal sau xác thực.
+Minh already has an account in the realm and receives an invitation to Acme. The workflow must bind the membership to the right principal after authentication.
 
-Không chỉ lấy email trong browser rồi tra một tài khoản để thêm. Cần đảm bảo người đang hoàn thành luồng là người nhận được phép, theo kiểm tra của giao thức và chính sách liên kết tài khoản.
+Do not merely take an email from the browser and look up an account to add. Ensure the person completing the flow is the authorized recipient, per protocol checks and account-linking policy.
 
-Nếu browser đang có phiên của một tài khoản khác, giao diện phải xử lý rõ thay tài khoản hoặc từ chối tiếp nhận sai người. Không âm thầm thêm tài khoản đang đăng nhập chỉ vì người đó sở hữu một bản sao link.
+If the browser holds an active session for a different account, the UI must explicitly handle switching accounts or rejecting the wrong recipient. Do not silently add the currently logged-in account merely because that person possesses a copy of the link.
 
-Một số tình huống cần kiểm chứng:
+Scenarios to verify:
 
-| Tình huống | Yêu cầu |
+| Scenario | Requirement |
 |---|---|
-| Đúng người nhận, đúng tài khoản | Liên kết membership vào principal đã xác thực |
-| Browser đang đăng nhập tài khoản khác | Không tự nhận lời mời cho sai principal |
-| Email đổi từ khi gửi lời mời | Xử lý theo chính sách xác minh đã định nghĩa |
-| Đã là thành viên Acme | Không tạo quyền trùng hoặc nâng quyền ngoài yêu cầu |
-| Link dùng lại | Không tạo thêm tác dụng ngoài quy trình được phép |
+| Correct recipient, correct account | Bind membership to the authenticated principal |
+| Browser logged into another account | Do not accept invitation for the wrong principal |
+| Email changed since invitation was sent | Handle according to defined verification policy |
+| Already an Acme member | Do not create duplicate access or unintended privilege escalation |
+| Reused link | Produces no side effects outside the permitted workflow |
 
-### 5.2. Người nhận chưa có tài khoản
+### 5.2. Recipient Does Not Yet Have an Account
 
-Lan cần tạo hoặc liên kết một danh tính trước khi trở thành thành viên. Quy trình cần ràng buộc người được mời với danh tính được tạo và các bước xác minh/required action cần thiết.
+Lan must create or link an identity before becoming a member. The workflow must bind the invitee to the created identity along with required verification/required actions.
 
-Một đường tiếp nhận minh họa:
-
-```text
-Xác minh lời mời còn hợp lệ
-→ Hoàn tất xác thực hoặc đăng ký theo flow được cấu hình
-→ Đối chiếu người nhận và dữ liệu danh tính
-→ Xác định membership type thực tế
-→ Tạo/kiểm chứng membership
-→ Cấp quyền khởi đầu theo chính sách
-→ Ghi nhận tiếp nhận hoàn tất
-```
-
-Cách đăng ký, liên kết IdP và kết quả membership type phải theo phiên bản cùng cấu hình. Không giả định mọi tài khoản mới từ lời mời đều có cùng quan hệ vòng đời với organization.
-
-### 5.3. Dùng IdP cần kiểm soát cả liên kết và admission
-
-Luồng identity brokering có thể tiếp nhận người dùng từ IdP của tổ chức. Nhưng “đăng nhập IdP thành công” và “được phép gia nhập organization” là hai điều kiện cần được nối đúng.
-
-Cần kiểm tra domain, email đã được xác minh theo chính sách, liên kết IdP–organization, auto-membership và broker flow. Khi một IdP phục vụ nhiều tổ chức, không được thêm người dùng vào tất cả tổ chức chỉ vì cùng nhà cung cấp danh tính.
-
-Những ràng buộc của luồng tiếp nhận và xác thực được mô tả trong [Authenticating organization members](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/organizations/authenticating-members.adoc). Các khả năng cụ thể cần đối chiếu phiên bản đang triển khai.
-
-## 6. Kích hoạt quyền sau khi tiếp nhận, không dựa trên việc email đã gửi
-
-Sau khi nhận được kết quả onboarding, ứng dụng nên kiểm chứng:
+An illustrative onboarding path:
 
 ```text
-Invitation/request thuộc đúng organization?
-Principal đã được xác thực là ai?
-Membership thực tế đã tồn tại?
-Membership có loại vòng đời nào?
-Quyền khởi đầu đã được phê duyệt là gì?
-Tenant dữ liệu tương ứng có sẵn và đúng mapping?
+Verify invitation is still valid
+→ Complete authentication or registration per configured flow
+→ Cross-check recipient and identity data
+→ Determine actual membership type
+→ Create/verify membership
+→ Grant initial permissions per policy
+→ Record onboarding completion
 ```
 
-Một bộ dữ liệu ứng dụng có thể ghi:
+Registration, IdP linking, and resulting membership type must follow the deployed version and configuration. Do not assume every new account created from an invitation shares the same lifecycle relationship with the organization.
+
+### 5.3. Using an IdP Requires Controlling Both Linking and Admission
+
+Identity brokering flows can onboard users from an organization's IdP. However, "IdP login succeeded" and "permitted to join the organization" are two conditions that must be wired accurately.
+
+Check domain, verified email per policy, IdP–organization link, auto-membership, and broker flow. When one IdP serves multiple organizations, do not add users to all organizations simply for using the same identity provider.
+
+Constraints of the onboarding and authentication flow are described in [Authenticating organization members](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/organizations/authenticating-members.adoc). Specific capabilities must be verified against the deployed version.
+
+## 6. Activate Permissions After Onboarding, Not Based on Sent Email
+
+After receiving the onboarding outcome, the application should verify:
+
+```text
+Does the invitation/request belong to the right organization?
+Who is the authenticated principal?
+Does the actual membership exist?
+What lifecycle type does the membership have?
+What initial permissions were approved?
+Is the corresponding data tenant available and properly mapped?
+```
+
+An application record might store:
 
 ```json
 {
@@ -189,104 +189,104 @@ Một bộ dữ liệu ứng dụng có thể ghi:
 }
 ```
 
-Đây là mô hình lưu trữ nghiệp vụ minh họa, không phải định dạng Keycloak tự phát hành. Trạng thái `active` phải phản ánh kết quả đã được kiểm chứng, không do frontend tự khai.
+This is an illustrative business storage model, not a format emitted natively by Keycloak. The `active` status must reflect a verified outcome, not a frontend self-declaration.
 
-Nếu provisioning quyền ứng dụng thất bại sau khi membership đã tạo, hệ thống cần trạng thái lỗi và khả năng thực hiện lại an toàn. Không báo “hoàn tất” khi người dùng nằm giữa hai hệ thống với quyền không nhất quán.
+If application permission provisioning fails after membership is created, the system needs an error state and safe retry capability. Do not report "complete" while the user sits between two systems with inconsistent permissions.
 
-Ngược lại, không giữ một role tạm quyền cao vô thời hạn chỉ vì bước cuối chưa hoàn tất. Quy trình cần cơ chế bù trừ hoặc tiếp tục theo đúng trạng thái đã lưu.
+Conversely, do not leave a temporary high-privilege role active indefinitely just because the final step did not finish. The workflow needs compensation or continuation based on persisted state.
 
-## 7. Xác định tác động managed/unmanaged trước khi offboarding
+## 7. Determine Managed/Unmanaged Impact Before Offboarding
 
-Với Organizations, managed/unmanaged mô tả vòng đời tài khoản, không phải độ tin cậy hay quyền quản trị.
+In Organizations, managed/unmanaged describes account lifecycle, not trustworthiness or administrative privilege.
 
-| Loại membership | Hậu quả cần tính khi gỡ |
+| Membership Type | Impact to Account For on Removal |
 |---|---|
-| Unmanaged | Quan hệ organization được gỡ; tài khoản realm có thể tiếp tục tồn tại |
-| Managed | Gỡ thành viên hoặc organization có thể xóa tài khoản realm theo mô hình quản lý |
+| Unmanaged | Organization relationship is removed; realm account can continue existing |
+| Managed | Removing the member or organization can delete the realm account per the management model |
 
-Do đó, trước khi gỡ Bình khỏi Acme, phải biết tài khoản đó có còn membership Globex hoặc tham chiếu quan trọng nào khác không. Không chọn thao tác xóa tài khoản realm nếu mục tiêu chỉ là chấm dứt quyền Acme của một tài khoản cần tiếp tục tồn tại.
+Therefore, before removing Binh from Acme, know whether that account still holds a Globex membership or other critical references. Do not choose a realm account deletion operation if the goal is solely to terminate Acme access for an account that must persist.
 
-Một kiểm tra trước thao tác:
+A pre-operation check:
 
 ```text
-Định danh principal = issuer + subject
-Organization/tenant cần rời
-Membership type hiện hành
-Các membership khác
-Các role/credential/phiên dùng chung
-Tác động xóa tài khoản nếu có
-Người phê duyệt và lý do
+Principal identity = issuer + subject
+Organization/tenant being left
+Current membership type
+Other memberships
+Shared roles/credentials/sessions
+Account deletion impact if any
+Approver and reason
 ```
 
-Đổi membership type để tránh một hậu quả xóa cũng là thay đổi vòng đời cần được thiết kế và rà soát. Không thực hiện như một bước kỹ thuật tùy tiện trong mọi trường hợp.
+Changing membership type to avoid a deletion consequence is also a lifecycle change requiring design and review. Do not perform it as an ad-hoc technical step in every case.
 
-Vô hiệu hoặc xóa organization cũng khác gỡ một thành viên. Tài liệu Keycloak mô tả hậu quả đối với managed/unmanaged user và liên kết IdP trong [Managing an organization](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/organizations/managing-organization.adoc).
+Disabling or deleting an organization also differs from removing a member. Keycloak documentation describes the consequences for managed/unmanaged users and IdP links in [Managing an organization](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/organizations/managing-organization.adoc).
 
-## 8. Offboarding nên chặn cấp lại quyền trước khi dọn quan hệ
+## 8. Offboarding Should Block Re-Provisioning Before Cleaning Up Relationships
 
-Một lỗi thường gặp là gỡ membership Acme, nhưng người dùng đăng nhập lần nữa qua IdP có auto-membership và được thêm lại. Nguồn admission vẫn hoạt động nên thao tác gỡ không đạt mục tiêu.
+A common mistake is removing an Acme membership, only for the user to log in again via an IdP with auto-membership and be re-added. The admission source remained active, so removal failed its objective.
 
-Một quy trình offboarding có thể thực hiện theo các giai đoạn:
+An offboarding workflow can execute in phases:
 
-1. Ghi quyết định chấm dứt theo đúng principal và organization.
-2. Đặt kiểm soát chặn thao tác mới trong tenant cần thu hồi, nếu sản phẩm có cơ chế tương ứng.
-3. Chặn nguồn tự cấp lại quan hệ/quyền: invitation còn hiệu lực, auto-membership, đồng bộ nhóm hoặc quy tắc provisioning.
-4. Xác định và gỡ role/group/quyền chỉ dành cho membership đó.
-5. Gỡ membership bằng cơ chế đúng phiên bản, sau khi đã kiểm tra tác động vòng đời.
-6. Xử lý phiên ứng dụng, token, cache và credential liên quan.
-7. Kiểm chứng bằng request mới và credential đã cấp trước đó.
-8. Ghi nhận hoàn tất hoặc các bước còn lỗi cần tiếp tục.
+1. Record the termination decision for the exact principal and organization.
+2. Put controls in place to block new actions in the tenant being revoked, if the product has such a mechanism.
+3. Block sources that could re-grant the relationship/permissions: active invitations, auto-membership, group sync, or provisioning rules.
+4. Identify and remove roles/groups/permissions tied exclusively to that membership.
+5. Remove the membership using the version-appropriate mechanism, after reviewing lifecycle impact.
+6. Handle application sessions, tokens, caches, and related credentials.
+7. Verify using new requests and previously issued credentials.
+8. Record completion or remaining failed steps requiring follow-up.
 
-Danh sách là mẫu thiết kế xuyên hệ thống, không khẳng định Keycloak có một nút thực hiện trọn vẹn mọi giai đoạn.
+This list is a cross-system design pattern, not a claim that Keycloak has a single button executing every phase.
 
-Khi người dùng có nhiều organization, không tắt một IdP dùng chung cho mọi người chỉ để thu hồi một membership, nếu điều đó gây ảnh hưởng ngoài mục tiêu. Cần chọn biện pháp đúng phạm vi, chẳng hạn điều kiện admission, quyền tại nguồn hoặc kiểm soát ứng dụng phù hợp.
+When a user belongs to multiple organizations, do not disable a shared IdP for everyone just to revoke one membership if doing so impacts unrelated targets. Choose scoped measures, such as admission conditions, permissions at the source, or appropriate application controls.
 
-Đối với trường hợp khẩn cấp, chính sách có thể yêu cầu chặn toàn tài khoản và phiên. Đây là mục tiêu khác với offboarding riêng một organization; phải ghi rõ phạm vi của quyết định.
+For emergencies, policy may require blocking the entire account and its sessions. That is a different goal from offboarding a single organization; record the exact scope of the decision.
 
-## 9. Gỡ membership không làm mọi token và phiên cũ biến mất ngay
+## 9. Removing Membership Does Not Make All Old Tokens and Sessions Disappear Immediately
 
-Các nơi có thể giữ quyền đã cấp gồm:
+Places where granted permissions may persist include:
 
-| Thành phần | Việc cần xử lý |
+| Component | What Needs Handling |
 |---|---|
-| Access token đang lưu tại client | Hợp đồng thời hạn, validation và độ trễ thu hồi |
-| Refresh/offline token | Cơ chế ngăn xin token mới ngoài quyền, theo phiên và chính sách |
-| Phiên BFF/web app | Gỡ hoặc cập nhật quyền tenant, không chỉ đổi giao diện |
-| Cache phân quyền | Vô hiệu theo đúng issuer/subject/organization/tenant |
-| API key/token ứng dụng khác | Thu hồi theo phạm vi sở hữu và chính sách |
-| Tác vụ bất đồng bộ | Kiểm tra quyền tiếp tục hoặc xử lý theo lệnh đã phê duyệt |
-| Link tải dữ liệu được cấp riêng | Xác định khả năng thu hồi và thời hạn tồn tại |
+| Access tokens cached at clients | Lifetime contract, validation, and revocation latency |
+| Refresh/offline tokens | Mechanism to prevent requesting new tokens beyond permissions, per session and policy |
+| BFF/web app sessions | Remove or update tenant permissions, not just change UI state |
+| Authorization caches | Invalidate keyed by exact issuer/subject/organization/tenant |
+| Other application API keys/tokens | Revoke according to ownership scope and policy |
+| Asynchronous tasks | Verify continuation permissions or handle per approved command |
+| Issued data download links | Determine revocation capability and lifetime |
 
-Keycloak lưu ý thao tác đăng xuất session không mặc định vô hiệu ngay mọi access token đã phát hành tại resource server chỉ xác minh offline. Xem [Managing user sessions](https://www.keycloak.org/docs/latest/server_admin/#_user-sessions).
+Keycloak notes that logging out a session does not by default immediately invalidate all already-issued access tokens at resource servers performing offline-only verification. See [Managing user sessions](https://www.keycloak.org/docs/latest/server_admin/#_user-sessions).
 
-Vì vậy, phải định nghĩa yêu cầu thu hồi bằng một giới hạn rõ, chẳng hạn quyền Acme phải bị từ chối tại API trong thời gian tối đa theo chính sách của sản phẩm. Từ yêu cầu đó mới chọn thời hạn token, cache, cơ chế kiểm tra membership hiện hành và cập nhật phiên.
+Thus, define the revocation requirement with an explicit bound—for example, Acme permissions must be denied at the API within the maximum time dictated by product policy. From that requirement, select token lifetimes, caches, live membership checks, and session updates.
 
-Không xem việc token mới không còn claim Acme là bằng chứng token cũ đã hết quyền. Kiểm chứng phải bao gồm credential được cấp trước thời điểm offboarding.
+Do not treat the absence of the Acme claim in a new token as proof that old tokens no longer work. Verification must include credentials issued prior to offboarding.
 
-Nếu BFF có phiên dùng chung cho nhiều organization, cập nhật quyền Acme không được vô tình giữ cache “admin” chung có hiệu lực ở Acme; đồng thời tránh phá quyền Globex ngoài mục tiêu.
+If a BFF holds a session shared across multiple organizations, updating Acme permissions must not inadvertently keep a shared "admin" cache valid in Acme, while avoiding breaking Globex permissions outside scope.
 
-## 10. Quyền kết thúc khác với dữ liệu bị xóa
+## 10. Terminating Permissions Differs from Deleting Data
 
-Khi Bình rời Acme, hóa đơn do Bình lập hoặc audit về hành động đã làm thường vẫn thuộc dữ liệu nghiệp vụ của Acme. Việc xóa tài khoản không nên làm mất khả năng truy vết hoặc biến tài liệu thành không có chủ sở hữu theo cách không kiểm soát.
+When Binh leaves Acme, invoices Binh created or audit logs of actions taken usually remain part of Acme's business data. Deleting an account should not destroy traceability or leave documents ownerless in an uncontrolled way.
 
-Cần có quyết định riêng cho:
+Separate decisions are needed for:
 
-- Bàn giao tài nguyên, công việc hoặc quyền sở hữu nhóm.
-- Dừng hoặc chuyển tác vụ đang xử lý.
-- Giữ tham chiếu principal trong audit.
-- Thu hồi quyền tải xuống hoặc xuất dữ liệu mới.
-- Chính sách lưu giữ và xóa dữ liệu cá nhân theo yêu cầu đã xác định.
-- Xử lý bản sao, cache, export và backup trong quy trình dữ liệu tương ứng.
+- Handing over resources, tasks, or group ownership.
+- Stopping or reassigning in-flight tasks.
+- Preserving principal references in audits.
+- Revoking download or new data export permissions.
+- Personal data retention and deletion policies per defined requirements.
+- Handling replicas, caches, exports, and backups in their respective data workflows.
 
-Không gán lại lịch sử của một subject cũ cho tài khoản mới chỉ vì cùng email. Email có thể đổi hoặc được tái sử dụng; định danh mới phải được xử lý như một principal mới nếu issuer/subject khác.
+Do not reassign an old subject's history to a new account solely because the email matches. Emails can change or be recycled; a new identity must be treated as a new principal if issuer/subject differs.
 
-OWASP xem onboarding/offboarding thiếu kiểm soát và quyền còn sót là rủi ro của hệ thống đa tenant. Xem [Multi-Tenant Application Security](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
+OWASP identifies uncontrolled onboarding/offboarding and lingering permissions as a multi-tenant system risk. See [Multi-Tenant Application Security](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
 
-## 11. Làm quy trình có thể thực hiện lại và kiểm toán
+## 11. Make the Workflow Retryable and Auditable
 
-Các bước xuyên Keycloak, SaaS và nguồn IdP không phải lúc nào cũng nằm trong một giao dịch nguyên tử. Cần lưu tiến độ, phiên bản quyết định và lỗi để retry có kiểm soát.
+Steps spanning Keycloak, the SaaS, and IdP sources are not always enclosed in an atomic transaction. Store progress, decision versions, and errors for controlled retries.
 
-Pseudocode một bộ điều phối khái niệm:
+Conceptual orchestrator pseudocode:
 
 ```text
 operation = requireApprovedOffboardingRequest(requestId)
@@ -303,42 +303,42 @@ verifyOffboardingOutcome(subject, organization)
 recordCompletionOrRemainingFailures(operation)
 ```
 
-Các hàm là trách nhiệm thiết kế của ứng dụng/quy trình, không phải endpoint hoặc API thư viện Keycloak. `ensure` biểu thị việc kiểm tra trạng thái để thực hiện lại không tạo thêm hậu quả ngoài ý muốn.
+These functions are application/workflow design responsibilities, not Keycloak endpoints or library APIs. `ensure` denotes state checks so retries do not create unintended side effects.
 
-Đặc biệt, bước gỡ managed account cần kế hoạch đã được rà soát; không để một retry suy luận sai rằng “membership chưa thấy” nên tiếp tục xóa một tài khoản khác theo email.
+In particular, removing a managed account requires a reviewed plan; do not let a retry falsely infer that "membership is already gone" and proceed to delete another account by email.
 
-Audit tối thiểu nên lưu:
+Minimum audit data to store:
 
 ```text
-Mã yêu cầu và loại hành động
-Người quản trị/dịch vụ thực thi
-Issuer + subject của người được tiếp nhận/chấm dứt
-Organization ID và tenant tương ứng
-Membership type trước/sau nếu liên quan
-Thời điểm, lý do và người phê duyệt
-Các bước hoàn tất, lỗi và mã tương quan
-Kết quả kiểm chứng quyền tại API
+Request ID and action type
+Executing administrator/service
+Issuer + subject of the onboarded/offboarded person
+Organization ID and corresponding tenant
+Before/after membership type where relevant
+Timestamp, reason, and approver
+Completed steps, errors, and correlation ID
+API permission verification outcome
 ```
 
-Không lưu link invitation, mật khẩu hoặc toàn bộ token. Nếu invitation đã được chấp nhận và không còn trong danh sách pending, audit riêng vẫn phải giải thích được ai được thêm, vào tổ chức nào và theo yêu cầu nào.
+Do not store invitation links, passwords, or full tokens. If an invitation has been accepted and is no longer in the pending list, a separate audit record must still explain who was added, to which organization, and under which request.
 
-## 12. Ma trận kiểm chứng vòng đời
+## 12. Lifecycle Verification Matrix
 
-Bảng này là tiêu chí kiểm chứng cho triển khai, chưa phải kết quả chạy trên hệ thống thực tế trong bài học.
+This table defines deployment verification criteria, not results executed against a live system in this lesson.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Gửi lời mời nhưng chưa chấp nhận | Chưa tự cấp quyền ứng dụng dựa riêng vào trạng thái đã gửi |
-| Đúng người nhận có tài khoản sẵn | Liên kết membership vào đúng principal |
-| Browser đang có tài khoản khác | Không tiếp nhận nhầm danh tính |
-| Người dùng mới hoàn tất onboarding | Có membership và quyền khởi đầu đúng chính sách, đúng vòng đời |
-| Link hết hạn, bị hủy hoặc đã dùng | Không tạo membership/quyền trái với trạng thái mong muốn |
-| Gửi lại lời mời | Hành vi link cũ và thời hạn được kiểm chứng theo phiên bản |
-| Invitation cho Acme nhưng request sửa organization | Không chuyển quan hệ sang tổ chức ngoài yêu cầu |
-| Gỡ unmanaged member Acme còn tham gia Globex | Mất quyền Acme, tài khoản và quyền Globex được giữ theo mục tiêu |
-| Gỡ managed member | Hậu quả tài khoản đúng kế hoạch đã rà soát |
-| Đăng nhập lại qua IdP sau offboarding | Không tự tái cấp membership trái chính sách |
-| Dùng access token/phiên cũ sau thu hồi | Bị từ chối trong giới hạn thời gian đã công bố |
-| Provisioning hoặc cleanup lỗi giữa chừng | Có trạng thái cần tiếp tục, retry không mở quyền hoặc xóa sai |
+| Invitation sent but not yet accepted | No application permissions auto-granted solely from sent status |
+| Correct recipient with existing account | Membership bound to the right principal |
+| Browser logged into another account | Wrong identity is not onboarded |
+| New user completes onboarding | Receives membership and initial permissions per policy and lifecycle |
+| Expired, cancelled, or already-used link | Does not create membership/permissions contrary to desired state |
+| Invitation resent | Old-link behavior and expiration verified per version |
+| Invitation for Acme with tampered organization in request | Relationship not switched to an unrequested organization |
+| Remove unmanaged Acme member who also belongs to Globex | Acme access lost; account and Globex access preserved as intended |
+| Remove managed member | Account outcome matches reviewed plan |
+| Log back in via IdP after offboarding | Membership not automatically re-granted against policy |
+| Use old access token/session after revocation | Denied within published time bound |
+| Mid-way failure in provisioning or cleanup | Resumable state recorded; retry does not open access or delete wrongly |
 
-Một vòng đời thành viên hoàn chỉnh có hai bằng chứng: người hợp lệ được tiếp nhận đúng phạm vi, và người đã chấm dứt không còn sử dụng được quyền thuộc tổ chức đó. Quản lý lời mời và membership trong Keycloak là phần nền tảng; quyền dữ liệu, phiên ứng dụng và các nguồn cấp lại quyền phải cùng tham gia để đạt kết quả này.
+A complete membership lifecycle has two proofs: eligible individuals are onboarded within the right scope, and terminated individuals can no longer exercise permissions belonging to that organization. Managing invitations and membership in Keycloak is the foundation; data permissions, application sessions, and re-provisioning sources must all participate to achieve this outcome.

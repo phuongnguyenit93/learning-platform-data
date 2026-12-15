@@ -1,219 +1,219 @@
-# Thu hồi niềm tin khi issuer hoặc key bị xâm phạm
+# Revoking Trust When an Issuer or Key Is Compromised
 
-**Một token có chữ ký hợp lệ chưa chắc còn đáng tin.** Nếu private key dùng để ký JWT bị lộ, kẻ tấn công có thể tạo access token mới với chữ ký vẫn được API chấp nhận. Nếu chính issuer (bên phát hành) bị chiếm quyền, các token được cấp, khóa công khai công bố và cả kết quả kiểm tra trạng thái token cũng có thể bị thao túng. Khi đó, hệ thống cần **thu hồi niềm tin vào key hoặc issuer** ở những nơi kiểm tra token, thay vì chỉ chờ token hết hạn.
+**A token with a valid signature is not necessarily still trustworthy.** If the private key used to sign JWTs is exposed, an attacker can mint new access tokens whose signatures will still be accepted by APIs. If the issuer (issuing authority) itself is compromised, issued tokens, published public keys, and even token status check responses can all be manipulated. In such cases, the system must **revoke trust in the key or issuer** everywhere tokens are verified, rather than merely waiting for tokens to expire.
 
-Bài học thuộc chương **Mô hình tin cậy** của module SECURITY_TOKEN_SECURITY_FUNDAMENTALS, tập trung vào ranh giới tin cậy trong xác thực, phân quyền và OAuth 2.0/OpenID Connect (OIDC). Ta sẽ phân biệt JWT, opaque token, access token, refresh token, kiểm tra claims, audience, scope, lưu trữ và thu hồi; từ đó xây dựng cách phản ứng khi gốc tin cậy bị phá vỡ.
+This lesson belongs to the **Trust Model** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module, focusing on trust boundaries in authentication, authorization, and OAuth 2.0/OpenID Connect (OIDC). We distinguish JWTs, opaque tokens, access tokens, refresh tokens, claim checks, audience, scope, storage, and revocation—building a response strategy when the root of trust breaks.
 
-Sau bài này, bạn có thể giải thích tại sao một token bị đánh cắp khác với một signing key bị đánh cắp; phân biệt thu hồi token, thu hồi key và thu hồi issuer; hiểu rủi ro của JWKS cache; và phác thảo quy trình chặn token giả, khôi phục hệ thống và kiểm chứng ở tất cả Resource Server.
+After this lesson, you will be able to explain how a stolen token differs from a stolen signing key; distinguish token revocation, key revocation, and issuer revocation; understand JWKS caching risks; and outline a workflow to block forged tokens, recover systems, and verify across all Resource Servers.
 
-## 1. Chuỗi tin cậy của một token
+## 1. A Token's Trust Chain
 
-Trong OAuth 2.0, **Authorization Server** phát hành access token để client gọi **Resource Server** (API). Một JWT access token tự chứa thường được issuer ký bằng private key. Resource Server có thể xác minh chữ ký bằng public key được lấy từ tập khóa tin cậy, thường công bố qua **JWKS (JSON Web Key Set)**. Trong OIDC, client còn phải xác minh **ID token** do OpenID Provider phát hành; ID token không được dùng thay access token để gọi API.
+In OAuth 2.0, an **Authorization Server** issues access tokens so clients can call a **Resource Server** (API). A self-contained JWT access token is typically signed by the issuer using a private key. The Resource Server can verify the signature using a public key retrieved from a trusted key set, commonly published via **JWKS (JSON Web Key Set)**. In OIDC, clients must also validate **ID tokens** issued by the OpenID Provider; ID tokens must never be used in place of access tokens to call APIs.
 
 ~~~mermaid
 flowchart LR
-    AS["Authorization Server / Issuer<br/>Ký và cấp token"] -->|Access token| C["Client"]
+    AS["Authorization Server / Issuer<br/>Signs and issues tokens"] -->|Access token| C["Client"]
     C -->|Bearer access token| API["Resource Server"]
     CONF["Trust config:<br/>issuer, audience, algorithm"] --> API
-    JWKS["JWKS tin cậy / public key"] -->|Xác minh chữ ký| API
-    API -->|Phân quyền tài nguyên| DATA["Dữ liệu nghiệp vụ"]
+    JWKS["Trusted JWKS / public key"] -->|Verify signature| API
+    API -->|Resource authorization| DATA["Business data"]
 ~~~
 
-Để chấp nhận một JWT, API phải kiểm tra nhiều điều kiện **độc lập**:
+To accept a JWT, an API must check multiple **independent** conditions:
 
-1. **Issuer:** claim *iss* trùng issuer mà API đã cấu hình và tin cậy; không tin một issuer chỉ vì token tự khai báo.
-2. **Key và chữ ký:** chữ ký hợp lệ với key thuộc issuer đã tin cậy, key chưa bị vô hiệu hóa, thuật toán nằm trong allowlist đã cấu hình.
-3. **Đích nhận và thời gian:** claim *aud* đúng Resource Server; kiểm tra *exp*, *nbf* (nếu có), và ràng buộc thời gian khác theo chính sách.
-4. **Loại token và quyền:** đúng loại token cho ngữ cảnh gọi API; scope/claims quyền phù hợp thao tác, đồng thời kiểm tra quyền trên đối tượng cụ thể.
-5. **Trạng thái thu hồi:** từ chối token, key hoặc issuer bị thu hồi nếu chính sách có cơ chế kiểm tra.
+1. **Issuer:** the *iss* claim matches the issuer configured and trusted by the API; never trust an issuer simply because a token declares it.
+2. **Key and signature:** the signature is valid under a key belonging to a trusted issuer, the key is not disabled, and the algorithm is in the configured allowlist.
+3. **Recipient and timestamps:** the *aud* claim matches the Resource Server; check *exp*, *nbf* (if present), and other time constraints per policy.
+4. **Token type and permissions:** right token type for the API call context; scopes/permission claims fit the operation, while also checking permissions on the specific object.
+5. **Revocation status:** reject revoked tokens, keys, or issuers if policy provides a checking mechanism.
 
-Chữ ký chứng minh rằng token phù hợp với **khóa đang được verifier tin**. Nó **không chứng minh private key chưa bị đánh cắp**. Đó là điểm yếu căn bản khi gốc tin cậy đã bị xâm phạm.
+A signature proves that the token matches the **key currently trusted by the verifier**. It **does not prove the private key has not been stolen**. That is the fundamental weakness when the root of trust is compromised.
 
-| Thành phần | Nhiệm vụ | Phạm vi niềm tin |
+| Component | Responsibility | Scope of Trust |
 |---|---|---|
-| Issuer | Phát hành và định danh nguồn token | Toàn bộ token được chấp nhận từ nguồn này |
-| Signing private key | Tạo chữ ký số | Mọi token có thể được ký bằng key đó |
-| Public key/JWKS | Cung cấp vật liệu xác minh | Những verifier đã nhận và tin key này |
-| Access token | Cho phép client gọi API trong phạm vi được cấp | Một credential/phiên gọi API cụ thể |
-| Refresh token | Xin access token mới tại Authorization Server | Khả năng duy trì phiên ủy quyền trong tương lai |
+| Issuer | Issues tokens and identifies token origin | All tokens accepted from this source |
+| Signing private key | Creates digital signatures | Any token that can be signed with that key |
+| Public key/JWKS | Supplies verification material | Verifiers that received and trust this key |
+| Access token | Lets client call APIs within granted scope | A specific API call credential/session |
+| Refresh token | Requests new access tokens at the Authorization Server | Ability to sustain future authorization sessions |
 
-## 2. Token bị lộ khác gì key hoặc issuer bị xâm phạm?
+## 2. How Does a Leaked Token Differ from a Compromised Key or Issuer?
 
-### 2.1. Bị đánh cắp một bearer access token
+### 2.1. A Single Bearer Access Token Is Stolen
 
-Kẻ tấn công nắm một **token cụ thể**, có thể phát lại token trong phạm vi *aud*, *scope* và thời hạn còn hiệu lực. Họ thường **không thể tự sửa claims rồi tạo lại chữ ký hợp lệ** nếu không có signing key. Những cách giảm rủi ro gồm bảo vệ chỗ lưu token, HTTPS, token sống ngắn, thu hồi từng token theo trạng thái hoặc mã định danh *jti* khi hệ thống hỗ trợ, và dùng cơ chế ràng buộc bên sở hữu token như DPoP/mTLS cho các trường hợp phù hợp.
+An attacker holds a **specific token** and can replay it within its valid *aud*, *scope*, and lifetime. They normally **cannot alter claims and re-create a valid signature** without the signing key. Mitigations include secure token storage, HTTPS, short-lived tokens, per-token revocation via state or *jti* identifier where supported, and sender-constraining mechanisms such as DPoP/mTLS where appropriate.
 
-### 2.2. Private signing key bị lộ
+### 2.2. A Private Signing Key Is Exposed
 
-Kẻ tấn công có thể **tự ký một JWT mới** với danh tính (*sub*), phạm vi quyền (*scope*), audience (*aud*) và thời gian (*exp*) do họ chọn. Token giả có thể vượt qua kiểm tra chữ ký của Resource Server đang tin public key tương ứng. Kiểm tra claims vẫn bắt buộc, nhưng các claims đó có thể đã được **giả mạo bằng key hợp lệ**.
+An attacker can **mint brand-new JWTs** with any identity (*sub*), permission scope (*scope*), audience (*aud*), and lifetime (*exp*) they choose. Forged tokens can pass signature checks at any Resource Server still trusting the corresponding public key. Claim checks remain mandatory, yet those claims may have been **forged using a legitimate key**.
 
-Rút ngắn hạn dùng token **không giải quyết gốc sự cố**: chừng nào key còn được tin, kẻ tấn công có thể liên tục phát hành JWT mới, dù mỗi token chỉ sống vài phút. Do đó cần **chặn key ở tất cả verifier**, kể cả những key đang nằm trong cache.
+Shortening token lifetimes **does not fix the root incident**: as long as the key remains trusted, the attacker can continuously mint fresh JWTs, even if each lives only a few minutes. You must therefore **block the key at every verifier**, including keys held in caches.
 
-### 2.3. Issuer hoặc Authorization Server bị chiếm quyền
+### 2.3. The Issuer or Authorization Server Is Compromised
 
-Sự cố có thể ảnh hưởng cơ chế xác thực, quy trình cấp token, danh tính người dùng, quyền, private key, JWKS và phản hồi introspection. **Tạo một key mới không tự làm issuer an toàn**, bởi hệ thống bị chiếm quyền vẫn có thể thao túng key hoặc phát hành token mới. Nếu chưa thể khoanh vùng và chứng minh phần còn lại sạch, hãy coi **toàn bộ issuer là chưa đáng tin** cho đến khi khôi phục và xác minh lại bằng quy trình độc lập.
+An incident can impact authentication mechanisms, token issuance pipelines, user identities, permissions, private keys, JWKS, and introspection responses. **Generating a new key does not automatically make the issuer safe**, because a compromised system can still tamper with keys or mint new tokens. Until unaffected components are isolated and proven clean, treat the **entire issuer as untrusted** until recovered and independently re-verified.
 
-### 2.4. Endpoint JWKS hoặc metadata OIDC bị thao túng
+### 2.4. The JWKS or OIDC Metadata Endpoint Is Tampered With
 
-Nếu verifier tải public key hoặc issuer metadata từ nguồn do kẻ tấn công kiểm soát, hắn có thể tìm cách đưa key của mình vào tập được tin. Như vậy, có thể tạo token giả **dù private key gốc chưa bị lộ**. Bảo vệ HTTPS, địa chỉ metadata/JWKS đã cấu hình, quyền thay đổi hạ tầng và chuỗi phân phối key là một phần của mô hình tin cậy.
+If a verifier fetches public keys or issuer metadata from an attacker-controlled source, the attacker can inject their own key into the trusted set. Forged tokens can then be created **even without exposing the original private key**. Protecting HTTPS, configured metadata/JWKS URLs, infrastructure change privileges, and key distribution pipelines is part of the trust model.
 
-### 2.5. Shared secret khi dùng thuật toán đối xứng
+### 2.5. Shared Secrets with Symmetric Algorithms
 
-Với cơ chế MAC như HS256, bí mật dùng để **xác minh** cũng đủ để **tạo** MAC. Nếu nhiều API cùng giữ secret, rò rỉ ở một nơi có thể mở rộng phạm vi giả mạo token. Với thuật toán chữ ký bất đối xứng như RS256/PS256/ES256, API thường chỉ cần public key; lộ public key **không đồng nghĩa** với lộ private signing key. Hai loại hệ thống cần kế hoạch ứng cứu và phạm vi khoanh vùng khác nhau.
+With MAC schemes like HS256, the secret used to **verify** is also enough to **create** MACs. If many APIs share that secret, a leak in one place widens who can forge tokens. With asymmetric signature algorithms like RS256/PS256/ES256, APIs typically need only the public key; exposing a public key **does not mean** exposing the private signing key. Both architectures require different incident plans and blast-radius containment.
 
-## 3. Ba cấp độ thu hồi không thể thay thế cho nhau
+## 3. Three Non-Interchangeable Levels of Revocation
 
-| Cấp độ | Hành động | Chặn được điều gì? | Chưa giải quyết được điều gì? |
+| Level | Action | What Does It Stop? | What Remains Unsolved? |
 |---|---|---|---|
-| **Token/phiên** | Denylist *jti*, vô hiệu hóa session, revoke refresh token/token family | Ngăn dùng một credential hoặc xin thêm token qua phiên đó | Không chặn kẻ tấn công đang giữ private signing key tự ký credential khác |
-| **Signing key** | Tất cả Resource Server ngừng tin key bị ảnh hưởng | Chặn JWT giả mạo ký bằng key ấy, bất kể claims hay thời hạn | Issuer đã bị chiếm có thể cấp token qua key khác |
-| **Issuer** | Vô hiệu hóa issuer trong trust configuration của các verifier | Từ chối mọi token từ gốc tin cậy nghi bị xâm phạm | Có thể làm gián đoạn đăng nhập và gọi API hợp lệ, cần kế hoạch khôi phục |
+| **Token/session** | Denylist *jti*, invalidate session, revoke refresh token/token family | Stops reuse of one credential or minting more tokens via that session | Does not stop an attacker holding the private signing key from signing other credentials |
+| **Signing key** | All Resource Servers stop trusting the affected key | Blocks forged JWTs signed by that key, regardless of claims or expiration | A compromised issuer can still issue tokens under another key |
+| **Issuer** | Disable the issuer in all verifiers' trust configurations | Rejects all tokens from the suspected compromised trust root | May disrupt legitimate logins and API calls; requires a recovery plan |
 
-Đặc biệt lưu ý: **thu hồi refresh token** ngăn nhiều trường hợp xin access token mới, nhưng không nhất thiết vô hiệu hóa JWT access token đã phát hành. Còn **xóa public key khỏi JWKS** không lập tức vô hiệu hóa JWT được ký bằng key ấy trên các Resource Server đang cache key.
+Note in particular: **revoking a refresh token** blocks many attempts to get new access tokens, yet does not necessarily invalidate already-issued JWT access tokens. Likewise, **removing a public key from JWKS** does not immediately invalidate JWTs signed by that key on Resource Servers caching the key.
 
-**Key rotation có kế hoạch** khác **key revocation khẩn cấp**. Trong rotation bình thường, key cũ thường được giữ thêm một thời gian để token chưa hết hạn hoạt động. Khi key đã bị lộ, tiếp tục tin key cũ trong khoảng chuyển tiếp có thể cho phép tạo token giả. Phải chủ động chặn key bị lộ, chấp nhận rằng access token hợp lệ ký bằng key đó cũng bị từ chối.
+**Planned key rotation** differs from **emergency key revocation**. During normal rotation, old keys are kept around for a grace period so unexpired tokens keep working. When a key is compromised, continuing to trust the old key during a grace window allows forged tokens. You must actively block the exposed key, accepting that legitimate access tokens signed by that key will also be rejected.
 
-## 4. Runbook ứng cứu khi key hoặc issuer bị xâm phạm
+## 4. Incident Response Runbook for Compromised Keys or Issuers
 
-Quy trình dưới đây mang tính kiến trúc. Một tổ chức cần quy định trước người có quyền kích hoạt, các hệ thống liên quan, kênh liên lạc dự phòng và cách kiểm chứng thao tác.
+The workflow below is architectural. An organization should predefine who has authority to trigger it, affected systems, out-of-band communication channels, and verification procedures.
 
-### Bước 1: Phát hiện, cô lập và khoanh phạm vi
+### Step 1: Detect, Isolate, and Scope
 
-Thu thập thời điểm nghi vấn, issuer liên quan, key identifier (*kid*), **dấu vân tay public key**, các API/region/client đang tin issuer, bản ghi phát hành token và thay đổi JWKS hoặc cấu hình. Bảo toàn bằng chứng để điều tra. Ngừng ký bằng key nghi bị lộ, hạn chế quyền truy cập bất thường vào quản lý khóa, cô lập thành phần issuer có dấu hiệu bị kiểm soát.
+Gather the suspected compromise timestamp, affected issuer, key identifier (*kid*), **public key fingerprint**, APIs/regions/clients trusting the issuer, token issuance records, and JWKS or configuration changes. Preserve evidence for investigation. Stop signing with the suspected exposed key, restrict anomalous access to key management, and isolate issuer components showing signs of compromise.
 
-Chỉ nhìn *kid* là chưa đủ: đây là nhãn chọn khóa do header JWT đưa vào, không phải chứng cứ mật mã tự thân; hai nguồn không được coi cùng key chỉ vì trùng *kid*, và không nên tái sử dụng *kid* cho vật liệu khóa khác.
+Looking at *kid* alone is insufficient: it is a key-selection label from the JWT header, not cryptographic proof in itself; two sources must never be treated as the same key just because *kid* collides, and *kid* values should never be reused across different key material.
 
-### Bước 2: Chặn nguồn đã mất niềm tin tại **mọi verifier**
+### Step 2: Block the Untrusted Source at **Every Verifier**
 
-- **Lộ đúng một signing key, issuer còn được kiểm chứng an toàn:** từ chối key bị lộ theo issuer và nhận diện key đáng tin cậy; gỡ khỏi tập key được phép, đồng thời đẩy chính sách chặn có hiệu lực kể cả khi cache vẫn giữ key cũ.
-- **Issuer, nguồn JWKS hoặc hạ tầng phát hành bị xâm phạm/chưa rõ phạm vi:** tạm thời từ chối issuer ở Resource Server, API gateway và các client OIDC xác minh ID token liên quan. Đừng tự chuyển sang issuer hay URL khóa được token gợi ý.
-- **Verifier chưa nhận cấu hình mới:** coi đây là lỗ hổng còn mở; cần cập nhật toàn bộ instance, service, gateway và vùng triển khai. Với API nhạy cảm, nếu không thể xác minh token an toàn, phải từ chối request hoặc kích hoạt chế độ vận hành hạn chế đã thiết kế từ trước.
+- **Only one signing key exposed, issuer verified clean:** reject the exposed key scoped by issuer and trusted key fingerprint; remove it from allowed key sets and push a block policy that overrides cached keys.
+- **Issuer, JWKS source, or issuance infrastructure compromised / scope unclear:** temporarily reject the issuer across Resource Servers, API gateways, and relevant OIDC clients validating ID tokens. Never switch automatically to another issuer or key URL suggested by a token.
+- **Verifiers not yet updated:** treat them as an open vulnerability; update all instances, services, gateways, and deployment regions. For sensitive APIs, if tokens cannot be verified safely, reject requests or enter a pre-designed restricted operating mode.
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện nghi issuer / signing key bị lộ"] --> B["Khoanh phạm vi, cô lập và giữ bằng chứng"]
-    B --> C{"Chỉ key bị lộ,<br/>issuer đã chứng minh còn sạch?"}
-    C -->|Có| D["Chặn key tại tất cả verifier"]
-    C -->|Không / chưa rõ| E["Từ chối toàn bộ issuer"]
-    D --> F["Xóa cache, đẩy chính sách, kiểm chứng"]
+    A["Suspected issuer / signing key compromise detected"] --> B["Scope, isolate, and preserve evidence"]
+    B --> C{"Only key exposed,<br/>issuer proven clean?"}
+    C -->|Yes| D["Block key across all verifiers"]
+    C -->|No / unclear| E["Reject entire issuer"]
+    D --> F["Purge caches, push policy, verify"]
     E --> F
-    F --> G["Khôi phục hạ tầng sạch, tạo key mới"]
-    G --> H["Cấp token mới và mở lại trust sau xác minh"]
+    F --> G["Restore clean infrastructure, generate new key"]
+    G --> H["Issue fresh tokens and restore trust after verification"]
 ~~~
 
-### Bước 3: Dừng cấp mới và thu hồi credential liên quan
+### Step 3: Halt New Issuance and Revoke Related Credentials
 
-Ngừng sử dụng key bị lộ để phát hành. Thu hồi refresh token, phiên đăng nhập, chuỗi refresh token (*token family*) và ủy quyền còn hiệu lực theo phạm vi ảnh hưởng. Nếu opaque access token được kiểm tra qua introspection, cần đảm bảo nguồn introspection thực sự đã an toàn trước khi tin phản hồi *active*; đồng thời xử lý cache kết quả introspection ở các API.
+Stop using the exposed key for issuance. Revoke refresh tokens, login sessions, refresh token families (*token family*), and active grants within the blast radius. If opaque access tokens are validated via introspection, verify that the introspection source itself is clean before trusting *active* responses, and address introspection caches across APIs.
 
-Việc này giúp giảm rủi ro **cấp tiếp token**, nhưng đối với JWT đã phát hành vẫn cần bước chặn key/issuer ở verifier.
+This reduces the risk of **further token issuance**, though already-issued JWTs still require blocking the key/issuer at verifiers.
 
-### Bước 4: Tái lập chuỗi tin cậy
+### Step 4: Re-Establish the Trust Chain
 
-Xác định và khắc phục nguyên nhân gốc; tạo signing key mới trong **môi trường đã kiểm chứng sạch**, bảo vệ private key bằng quản lý quyền tối thiểu, kiểm toán và HSM/KMS nếu phù hợp. Rà soát Authorization Server, metadata OIDC, JWKS, hệ thống CI/CD và tài khoản dịch vụ có khả năng thay đổi cấu hình ký.
+Identify and remediate the root cause; generate new signing keys in a **verified clean environment**, protecting private keys with least privilege, auditing, and HSM/KMS where appropriate. Audit the Authorization Server, OIDC metadata, JWKS, CI/CD pipelines, and service accounts capable of modifying signing configurations.
 
-Nếu issuer bị chiếm quyền, có thể cần tái triển khai hoặc chuyển sang issuer đã được cấu hình lại một cách minh bạch. Chỉ chấp nhận khóa mới sau khi nguồn phát hành và đường phân phối key được xác minh độc lập. Người dùng hoặc client bị ảnh hưởng có thể phải xác thực/ủy quyền lại.
+If the issuer was compromised, redeployment or migrating transparently to a rebuilt issuer may be necessary. Accept new keys only after independently verifying the issuing authority and key distribution path. Affected users or clients may need to re-authenticate or re-authorize.
 
-### Bước 5: Kiểm chứng hiệu lực thu hồi
+### Step 5: Verify Revocation Effectiveness
 
-Đánh giá trên mọi Resource Server, gateway và các client OIDC liên quan:
+Verify across all Resource Servers, gateways, and relevant OIDC clients:
 
-1. **Token test ký bằng key cũ** bị từ chối ngay cả khi một verifier còn giữ JWKS cũ trong cache.
-2. Issuer bị chặn bị từ chối trên mọi instance; không tồn tại API đi vòng qua gateway hoặc vùng triển khai chưa cập nhật.
-3. Token mới chỉ được chấp nhận khi chữ ký, issuer, audience, thời gian và quyền đều đúng.
-4. Refresh token/phiên đã thu hồi không xin được token mới; chính sách refresh token rotation phát hiện sử dụng lại khi áp dụng.
-5. Giám sát cho thấy tất cả verifier đã nhận cùng phiên bản chính sách và không còn chấp nhận key đã bị thu hồi.
+1. **Test tokens signed with the old key** are rejected even if a verifier still holds the old JWKS in cache.
+2. The blocked issuer is rejected across all instances; no APIs bypass the gateway or remain in un-updated deployment regions.
+3. New tokens are accepted only when signature, issuer, audience, timestamps, and permissions all pass.
+4. Revoked refresh tokens/sessions cannot obtain new tokens; refresh token rotation detects reuse where enabled.
+5. Monitoring confirms every verifier has received the same policy version and no longer accepts the revoked key.
 
-Nên thực hiện các negative test bằng khóa/token **kiểm thử được kiểm soát**, trong môi trường và quy trình được ủy quyền; không dùng token giả để dò hệ thống production.
+Run negative tests using **controlled test** keys/tokens in authorized environments and procedures; never probe production systems with unauthorized forged tokens.
 
-## 5. Vì sao JWKS cache khiến thu hồi key khó hơn?
+## 5. Why Does JWKS Caching Make Key Revocation Harder?
 
-Một JWT tự chứa có thể được xác minh tại chỗ. Resource Server thường cache JWKS để tránh gọi Authorization Server cho mỗi request. Cache có thể nằm trong thư viện JWT, API gateway, proxy, sidecar hoặc nhiều instance ở các vùng khác nhau.
+Self-contained JWTs can be verified locally. Resource Servers commonly cache JWKS to avoid calling the Authorization Server on every request. Caches can live inside JWT libraries, API gateways, proxies, sidecars, or multiple instances across regions.
 
-Hãy xét một tình huống:
+Consider a timeline:
 
-1. 09:00 — Kẻ tấn công có được private key **K1**.
-2. 09:05 — Issuer gỡ public key K1 khỏi JWKS và bắt đầu dùng key **K2**.
-3. 09:06 — Orders API vẫn có K1 trong cache, vẫn xác minh được JWT do kẻ tấn công ký bằng K1.
-4. 09:10 — Quy tắc chặn K1 được đẩy đến Orders API, Payments API và gateway, ưu tiên cao hơn JWKS cache; token K1 mới bị từ chối ở mọi nơi.
+1. 09:00 — Attacker obtains private key **K1**.
+2. 09:05 — Issuer removes public key K1 from JWKS and starts using key **K2**.
+3. 09:06 — Orders API still has K1 cached and still verifies JWTs signed by the attacker with K1.
+4. 09:10 — A block rule for K1 is pushed to Orders API, Payments API, and the gateway, taking precedence over JWKS cache; K1 tokens are now rejected everywhere.
 
-Các mốc thời gian chỉ là **ví dụ minh họa**, không phải SLA hay thời gian cập nhật chuẩn. Điểm quan trọng là **công bố JWKS mới khác với phân phối và thực thi lệnh thu hồi**.
+Timestamps are **illustrative only**, not SLAs or standard propagation times. The point is that **publishing a new JWKS differs from distributing and enforcing a revocation command**.
 
-Các nguyên tắc kiểm tra khóa cần được giữ chặt:
+Key verification principles to enforce strictly:
 
-- Chỉ tìm key trong **tập khóa của issuer đã được cấu hình tin cậy**, qua HTTPS và metadata/JWKS đã xác thực.
-- Áp dụng allowlist thuật toán ở server; không tin header *alg* chỉ vì token tự công bố giá trị đó.
-- Không tự tải key từ URL *jku*, *x5u* hoặc trường tương tự do token cung cấp rồi coi là đáng tin.
-- Gắn key với issuer, môi trường và chính sách xác minh; không dùng một key từ issuer khác chỉ vì trùng *kid*.
-- Khi không có key đủ tin cậy để xác minh chữ ký, **từ chối token**. Không “fail open” bằng cách bỏ qua chữ ký hay issuer.
-- Dùng cơ chế làm mới/xóa cache khẩn cấp, kèm phân phối quy tắc chặn key/issuer vượt lên trên dữ liệu cache.
+- Look up keys only within the **key set of a trusted configured issuer**, over HTTPS and verified metadata/JWKS.
+- Enforce an algorithm allowlist server-side; never trust the *alg* header just because a token declares it.
+- Never download keys from *jku*, *x5u*, or similar token-provided URLs and treat them as trusted.
+- Bind keys to issuer, environment, and verification policy; never reuse a key from another issuer just because *kid* matches.
+- When no sufficiently trusted key exists to verify a signature, **reject the token**. Never "fail open" by skipping signature or issuer checks.
+- Provide emergency cache refresh/purge mechanisms, combined with pushing key/issuer block rules that override cached entries.
 
-Trong sự cố mạng thông thường, một số hệ thống có thể dùng key đã cache theo chính sách sẵn có. Nhưng **khi đã xác nhận key/issuer bị xâm phạm**, cache không phải lý do để tiếp tục tin vào nguồn đã bị thu hồi.
+During routine network blips, some systems may fall back to cached keys per availability policy. However, **once a key/issuer compromise is confirmed**, caching is no excuse to keep trusting a revoked source.
 
-## 6. Ảnh hưởng lên JWT, opaque token, access token và refresh token
+## 6. Impact on JWTs, Opaque Tokens, Access Tokens, and Refresh Tokens
 
-| Loại token | Cơ chế xác minh thường gặp | Ứng phó khi gốc tin cậy bị xâm phạm |
+| Token Type | Typical Verification Mechanism | Response When Trust Root Is Compromised |
 |---|---|---|
-| **JWT access token** | API kiểm chữ ký, issuer, audience, thời hạn và scope tại chỗ | Chặn key hoặc issuer ở tất cả API; gỡ cache cũ; cấp lại token sau khôi phục |
-| **Opaque access token** | API introspection hoặc tra trạng thái tại Authorization Server | Vô hiệu hóa trạng thái token, kiểm chứng introspection còn đáng tin, xử lý cache introspection |
-| **Refresh token** | Authorization Server kiểm tra khi client đổi token | Revoke token/token family, theo dõi rotation và replay, buộc ủy quyền lại khi cần |
-| **OIDC ID token** | Client/Relying Party xác minh token do OpenID Provider cấp | Chặn issuer/key tại nơi xác minh ID token và phục hồi xác thực danh tính |
+| **JWT access token** | API checks signature, issuer, audience, lifetime, and scopes locally | Block key or issuer at all APIs; purge stale caches; re-issue tokens after recovery |
+| **Opaque access token** | API performs introspection or status lookup at Authorization Server | Invalidate token state, verify introspection itself is trustworthy, handle introspection caches |
+| **Refresh token** | Authorization Server validates when client exchanges tokens | Revoke token/token family, monitor rotation and replay, force re-authorization as needed |
+| **OIDC ID token** | Client/Relying Party verifies token issued by OpenID Provider | Block issuer/key where ID tokens are verified and restore identity authentication |
 
-**JWT** là định dạng token; **access token** là mục đích dùng để truy cập API; **refresh token** có mục đích xin token mới. Không phải mọi access token đều là JWT, và không phải JWT nào cũng là access token. Không dùng ID token để thay access token ở Resource Server.
+**JWT** is a token format; **access token** is the purpose of accessing APIs; **refresh token** serves to obtain new tokens. Not every access token is a JWT, and not every JWT is an access token. Never substitute an ID token for an access token at a Resource Server.
 
-Thu hồi opaque token có thể hiệu quả sớm hơn khi Resource Server introspection mỗi request, nhưng nếu Authorization Server bị chiếm quyền, phản hồi introspection có thể sai. Cache kết quả introspection cũng tạo độ trễ. Do đó, **tin cậy nguồn xác minh** quan trọng với cả token tự chứa lẫn token tham chiếu.
+Opaque token revocation can take effect faster when Resource Servers introspect on every request, yet if the Authorization Server is compromised, introspection responses themselves can lie. Introspection response caching also introduces delay. Consequently, **trusting the verification source** matters for both self-contained and reference tokens.
 
-## 7. Ví dụ toàn bộ: issuer đơn hàng bị sự cố
+## 7. Complete Example: An Orders Issuer Incident
 
-Giả sử issuer **https://login.example.org** cấp JWT cho hai API: **orders-api** và **payments-api**. Mỗi API chỉ chấp nhận token có issuer khớp cấu hình và audience đúng dịch vụ. Ban đầu cả hai xác minh chữ ký bằng public key **K1**.
+Suppose issuer **https://login.example.org** issues JWTs for two APIs: **orders-api** and **payments-api**. Each API accepts only tokens whose issuer matches configuration and whose audience matches that service. Initially both verify signatures using public key **K1**.
 
-### Tình huống A: Chỉ private key K1 bị lộ
+### Scenario A: Only Private Key K1 Is Exposed
 
-Issuer được xác minh vẫn hoạt động an toàn và đã ngừng ký bằng K1. Nhóm ứng cứu tạo **K2** trong môi trường sạch, cập nhật nguồn khóa rồi **đẩy lệnh từ chối K1 đến tất cả API và gateway**, kể cả những nơi còn cache public key K1. Người dùng/client nhận token K2 mới sau quy trình xác thực lại hoặc làm mới hợp lệ; các token K1 cũ bị từ chối.
+The issuer is verified to still operate cleanly and has stopped signing with K1. The response team generates **K2** in a clean environment, updates the key source, and **pushes a K1 denial rule to all APIs and gateways**, including those caching K1. Users/clients obtain fresh K2 tokens via re-authentication or valid refresh; legacy K1 tokens are rejected.
 
-Quy tắc xác minh ở API cần thể hiện ý tưởng sau:
+API verification rules should reflect this logic:
 
 ~~~text
-Nhận access token
-  -> tìm issuer mong đợi từ cấu hình API
-  -> nếu issuer đang bị chặn: reject
-  -> chọn key chỉ từ tập khóa tin cậy của issuer
-  -> nếu key bị thu hồi hoặc thuật toán không được phép: reject
-  -> xác minh chữ ký (không tin claims trước bước này)
-  -> kiểm tra iss, aud, exp, nbf nếu có và loại token
-  -> kiểm tra scope và quyền trên tài nguyên cụ thể
-  -> chỉ khi mọi bước đạt: allow
+Receive access token
+  -> look up expected issuer from API config
+  -> if issuer is blocked: reject
+  -> select key only from issuer's trusted key set
+  -> if key is revoked or algorithm disallowed: reject
+  -> verify signature (do not trust claims before this step)
+  -> validate iss, aud, exp, nbf if present, and token type
+  -> validate scope and permissions on the specific resource
+  -> allow only when every step passes
 ~~~
 
-Đây là **pseudocode kiến trúc**; trong ứng dụng Java hoặc hệ thống khác, nên dùng thư viện JWT/OAuth được duy trì, cấu hình thuật toán/issuer/audience chính xác, không tự viết thuật toán chữ ký hay parser.
+This is **architectural pseudocode**; in Java or other systems, use maintained JWT/OAuth libraries configured with exact algorithms, issuers, and audiences—never write cryptographic signature verification or parsers yourself.
 
-### Tình huống B: Cả issuer bị chiếm quyền
+### Scenario B: The Entire Issuer Is Compromised
 
-Dù issuer vừa công bố K2, không có cơ sở kết luận key này an toàn: kẻ tấn công có thể tự tạo K2, thay metadata/JWKS hoặc cấp quyền giả. Cả Orders API và Payments API phải tạm **từ chối issuer** đến khi hạ tầng phát hành, khóa, cấu hình và dữ liệu xác thực được khôi phục, kiểm chứng độc lập. Việc mở lại niềm tin phải dựa trên quy trình xác nhận an toàn, không chỉ dựa vào việc “chữ ký K2 hợp lệ”.
+Even if the issuer just published K2, there is no basis to conclude that key is safe: an attacker could generate K2 themselves, alter metadata/JWKS, or mint fake permissions. Both Orders API and Payments API must temporarily **reject the issuer** until issuance infrastructure, keys, configuration, and authentication data are rebuilt and independently verified. Re-enabling trust must rest on secure validation procedures, not simply because "K2 signatures verify."
 
-## 8. Chuẩn bị trước sự cố và đo hiệu quả ứng cứu
+## 8. Pre-Incident Readiness and Measuring Response Effectiveness
 
-Để phản ứng nhanh, cần có sẵn bản đồ **ai đang tin issuer nào, qua key nào và cache ở đâu**. Runbook nên trả lời được những câu hỏi:
+To respond rapidly, maintain a live map of **who trusts which issuer, via which keys, and where caches sit**. Runbooks should answer:
 
-| Câu hỏi | Năng lực cần chuẩn bị |
+| Question | Capability to Prepare |
 |---|---|
-| Ai được phép chặn issuer/key? | Phân quyền ứng cứu, phê duyệt và kênh liên lạc độc lập với issuer |
-| Thành phần nào xác minh token? | Danh sách Resource Server, gateway, OIDC client, vùng triển khai, thư viện, proxy |
-| Có thể ngừng tin K1 tức thì không? | Policy denylist key/issuer đẩy khẩn cấp và ưu tiên cao hơn cache |
-| Key mới có đáng tin không? | Quy trình khôi phục môi trường sạch, quản lý private key và kiểm tra JWKS |
-| Token đang lưu trên client xử lý thế nào? | Thu hồi refresh token/phiên, quy trình đăng nhập lại và cấp access token mới |
-| Làm sao biết đã chặn hết? | Quan sát phiên bản trust policy mỗi instance, negative test key cũ, alert chấp nhận key bị thu hồi |
-| JWKS không truy cập được thì sao? | Quy tắc từ chối token không xác minh được và phương án vận hành giới hạn |
+| Who is authorized to block an issuer/key? | Incident response roles, approvals, and communication channels independent of the issuer |
+| Which components verify tokens? | Inventory of Resource Servers, gateways, OIDC clients, deployment regions, libraries, proxies |
+| Can K1 be untrusted immediately? | Emergency key/issuer denylist policy push that overrides cache |
+| Are new keys trustworthy? | Clean-environment rebuild procedures, private key governance, and JWKS verification |
+| How are tokens stored on clients handled? | Refresh token/session revocation, re-login flows, and re-issuance of access tokens |
+| How do we confirm blocking is complete? | Telemetry on trust policy version per instance, negative tests with old keys, alerts on revoked-key acceptance |
+| What if JWKS is unreachable? | Rules rejecting unverifiable tokens and degraded-mode procedures |
 
-Theo dõi thay đổi JWKS bất thường, truy cập bất thường vào dịch vụ ký, sự kiện cấp token với issuer/audience/scope lạ, gia tăng lỗi xác minh, các API còn dùng phiên bản policy cũ và lưu lượng từ key đã thu hồi. Log phải đủ cho điều tra **nhưng không ghi nguyên bearer token, refresh token hay private key**.
+Monitor anomalous JWKS changes, unusual access to signing services, tokens issued with unfamiliar issuers/audiences/scopes, spikes in verification errors, APIs running stale policy versions, and traffic presenting revoked keys. Logs must suffice for investigation **without logging raw bearer tokens, refresh tokens, or private keys**.
 
-Thực hành phòng ngừa gồm quản lý khóa tập trung, quyền tối thiểu, HSM/KMS khi phù hợp, tách môi trường, kiểm soát thay đổi JWKS, hạn dùng access token ngắn theo rủi ro, bảo vệ refresh token, detection cho refresh token reuse và diễn tập rotation/thu hồi. Mục tiêu là rút ngắn thời gian từ lúc phát hiện đến lúc **mọi verifier thực sự ngừng tin**.
+Preventive practices include centralized key management, least privilege, HSM/KMS where appropriate, environment isolation, JWKS change controls, risk-appropriate short access token lifetimes, refresh token protection, refresh token reuse detection, and rotation/revocation drills. The goal is minimizing time from detection until **every verifier genuinely stops trusting the compromised source**.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-1. **Một JWT ký đúng bằng K1 vẫn có thể là giả mạo không?** Có, nếu private key K1 đã bị lộ. Chữ ký chỉ chứng minh khớp key, không chứng minh người ký là issuer hợp pháp.
-2. **Xóa K1 khỏi JWKS đã đủ chưa?** Chưa. Các verifier có thể cache hoặc giữ K1 trong cấu hình tĩnh, nên cần chặn key và xác minh đã cập nhật toàn bộ.
-3. **Thu hồi refresh token làm access token JWT cũ hết hiệu lực ngay không?** Không nhất thiết. API chỉ tự xác minh chữ ký và thời hạn có thể vẫn chấp nhận nó nếu không có kiểm tra thu hồi bổ sung.
-4. **Khi issuer bị chiếm quyền, tạo K2 mới có giúp an toàn ngay không?** Không. Cần kiểm chứng cả môi trường phát hành, chuỗi phân phối key và cấu hình tin cậy; nếu chưa chắc chắn, vẫn phải chặn issuer.
-5. **Vì sao phải kiểm tra audience và scope sau khi khôi phục?** Vì chữ ký hợp lệ không mặc nhiên cấp quyền cho mọi API hoặc tài nguyên. Xác minh nguồn token và phân quyền là hai ranh giới khác nhau.
+1. **Can a JWT validly signed with K1 still be forged?** Yes, if private key K1 was exposed. A signature proves only a match with the key, not that the signer is the legitimate issuer.
+2. **Is removing K1 from JWKS enough?** No. Verifiers may cache or pin K1 in static configuration, so you must explicitly block the key and verify all verifiers updated.
+3. **Does revoking a refresh token immediately invalidate old JWT access tokens?** Not necessarily. APIs that verify signatures and expiration locally may keep accepting them without extra revocation checks.
+4. **When an issuer is compromised, does generating a new K2 key make things safe right away?** No. The issuance environment, key distribution pipeline, and trust configuration must all be verified; if uncertain, keep the issuer blocked.
+5. **Why must audience and scopes still be checked after recovery?** Because a valid signature does not automatically grant access to every API or resource. Token provenance and authorization are two separate boundaries.
 
-**Ghi nhớ:** Thu hồi **một token**, thu hồi **signing key** và thu hồi **issuer** là ba hành động có phạm vi khác nhau. Khi key hoặc issuer bị xâm phạm, điều quan trọng nhất là bảo đảm **mọi nơi xác minh token đều ngừng tin nguồn bị ảnh hưởng**, ngay cả khi JWT chưa hết hạn và chữ ký vẫn hợp lệ. Chỉ phát hành token thay thế và khôi phục dịch vụ sau khi đã xây dựng, phân phối và kiểm chứng chuỗi tin cậy mới.
+**Remember:** Revoking **one token**, revoking a **signing key**, and revoking an **issuer** are three actions with different scopes. When a key or issuer is compromised, the priority is ensuring **every token verification point stops trusting the affected source**, even when JWTs are unexpired and signatures remain mathematically valid. Issue replacement tokens and restore service only after building, distributing, and verifying a new trust chain.

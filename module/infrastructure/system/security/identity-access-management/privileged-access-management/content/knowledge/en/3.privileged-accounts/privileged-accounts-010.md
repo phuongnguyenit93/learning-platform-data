@@ -1,263 +1,263 @@
-# Tài khoản theo tier hệ thống
+# Tiered privileged accounts
 
-## 1. Vì sao cần chia tài khoản đặc quyền theo tier?
+## 1. Why partition privileged accounts by system tier?
 
-Trong PAM — Privileged Access Management, **tier quản trị** là một lớp phân tách quyền kiểm soát và quan hệ tin cậy giữa các nhóm hệ thống. Tài khoản theo tier là tài khoản hoặc ngữ cảnh đặc quyền chỉ được sử dụng trong phạm vi quản trị phù hợp với lớp đó.
+In PAM — Privileged Access Management, an **administrative tier** is a layer separating control permissions and trust relationships across system groups. Tiered accounts are accounts or privileged contexts used only within an administrative scope suited to that layer.
 
-Mục tiêu là tránh để việc chiếm dụng một hệ thống ở phạm vi thấp hơn trở thành đường lấy credential hoặc sử dụng quyền quản trị của một phạm vi có ảnh hưởng lớn hơn.
+The goal is preventing compromise of a lower-scope system from becoming a path to obtain credentials or exercise administrative permissions over a higher-impact scope.
 
-Ví dụ, một kỹ sư vừa quản trị máy trạm nhân viên vừa quản trị hệ thống nhận dạng trung tâm. Nếu dùng cùng một tài khoản toàn quyền để đăng nhập cả hai nơi, máy trạm bị xâm nhập có thể trở thành nơi làm lộ hoặc lạm dụng ngữ cảnh quản trị hệ thống nhận dạng. Sự cố từ một đầu cuối khi đó có khả năng lan sang nhiều hệ thống.
+For example, an engineer administers both employee workstations and the central identity system. Using the same full-privilege account to log into both places allows a compromised workstation to become a point for exposing or abusing identity-system administration context. An incident on an endpoint can then spread across many systems.
 
-Phân tier cần trả lời đồng thời:
+Tiering must simultaneously answer:
 
-- Tài khoản này thực sự kiểm soát được những hệ thống nào?
-- Nó được phép sử dụng trên tài nguyên và từ môi trường quản trị nào?
-- Credential, token hoặc phiên của nó có thể bị lộ ở đâu?
-- Những nền tảng nào có thể thay đổi hoặc chiếm quyền của nó?
-- Có đường gián tiếp nào vượt qua ranh giới giữa các tier?
+- Which systems does this account actually control?
+- On which resources and from which administrative environments is it permitted for use?
+- Where can its credentials, tokens, or sessions be exposed?
+- Which platforms can alter or take over its permissions?
+- Are there indirect paths crossing boundaries between tiers?
 
-Việc tạo các tên như `admin-t0`, `admin-t1` và `admin-t2` chỉ là cách biểu diễn. Ranh giới chỉ có giá trị khi được thực thi bằng quyền, điều kiện đăng nhập, bảo vệ credential, môi trường quản trị và các cơ chế kiểm soát liên quan.
+Creating names like `admin-t0`, `admin-t1`, and `admin-t2` is only a representation. Boundaries hold value only when enforced through permissions, login conditions, credential protection, administrative environments, and related controls.
 
-## 2. Tier quản trị khác những cách phân loại nào?
+## 2. How do administrative tiers differ from other classifications?
 
-| Cách phân loại | Câu hỏi chính | Vì sao không thể dùng thay hoàn toàn cho tier quản trị? |
+| Classification | Primary question | Why it cannot fully substitute for administrative tiers |
 |---|---|---|
-| Mức quan trọng nghiệp vụ | Hệ thống ngừng hoạt động hoặc mất dữ liệu gây hậu quả gì? | Một hệ thống nhỏ nhưng có quyền cấp danh tính cho nhiều hệ thống vẫn có ảnh hưởng kiểm soát lớn |
-| Development, staging, production | Tài nguyên thuộc giai đoạn hoặc môi trường vận hành nào? | Production có nhiều lớp quản trị; công cụ ngoài production vẫn có thể có quyền tác động production |
-| Các lớp giao diện, ứng dụng, dữ liệu | Thành phần thực hiện chức năng gì trong kiến trúc phần mềm? | Đây là phân lớp chức năng, không mô tả đầy đủ quyền điều khiển và credential |
-| Cấp hỗ trợ hoặc cấp bậc nhân sự | Ai xử lý loại yêu cầu nào? | Chức danh và thâm niên không quyết định một danh tính được phép kiểm soát hệ thống nào |
-| Nhãn role trên một sản phẩm | Tập quyền trong phạm vi sản phẩm là gì? | Một role có thể có đường gián tiếp sang sản phẩm hoặc miền quản trị khác |
-| Tier quản trị | Ai hoặc thành phần nào có thể kiểm soát, cấp quyền hoặc chiếm dụng thành phần nào? | Cần được xây dựng từ quan hệ quyền thực tế |
+| Business criticality | What happens if the system goes down or loses data? | A small system able to issue identities for many systems still carries huge control influence |
+| Development, staging, production | Which operational stage or environment does the resource belong to? | Production contains multiple control layers; non-production tools can still hold permissions impacting production |
+| UI, application, data layers | What function does the component perform in software architecture? | Functional layering does not fully describe control permissions and credentials |
+| Support levels or staff seniority | Who handles which type of request? | Job titles and tenure do not determine which systems an identity is allowed to control |
+| Role labels inside a product | What is the permission set within product scope? | A role may have indirect paths to another product or administrative domain |
+| Administrative tier | Who or what can control, authorize, or take over what? | Must be built from actual permission relationships |
 
-Hai hệ thống có cùng mức quan trọng nghiệp vụ chưa chắc cùng tier quản trị. Ngược lại, hai hệ thống khác chức năng có thể cần cùng mức bảo vệ nếu một hệ thống có khả năng trực tiếp chiếm quyền của hệ thống còn lại.
+Two systems with the same business criticality are not necessarily in the same administrative tier. Conversely, two systems with different functions may need equal protection if one can directly take over administrative control of the other.
 
-Cũng cần tách **tier** khỏi **phạm vi ngang**. Hai tài khoản cùng tier vẫn có thể thuộc các khách hàng, môi trường hoặc vùng mạng khác nhau và không được phép truy cập lẫn nhau.
+Also separate **tier** from **horizontal scope**. Two accounts in the same tier may still belong to different customers, environments, or network zones and must not access one another.
 
-## 3. Một mô hình ba tier để hiểu nguyên tắc
+## 3. A three-tier model to understand the principle
 
-Có thể dùng mô hình minh họa sau để học cách phân tách. Đây không phải quy ước đánh số bắt buộc cho mọi tổ chức hoặc mọi nền tảng.
+The following illustrative model can be used to learn separation principles. It is not a mandatory numbering convention for every organization or platform.
 
-| Tier minh họa | Phạm vi kiểm soát | Ví dụ cần đánh giá |
+| Illustrative tier | Control scope | Examples to evaluate |
 |---|---|---|
-| Tier 0 | Cơ chế nhận dạng, cấp quyền hoặc nền tảng có thể chiếm quyền quản trị cao nhất trong miền đang xét | Hệ thống nhận dạng trung tâm, quyền quản trị gốc, nền tảng nắm credential hoặc khả năng điều khiển tương đương |
-| Tier 1 | Máy chủ, ứng dụng và hạ tầng vận hành trong phạm vi đã xác định | Máy chủ ứng dụng, cơ sở dữ liệu, nhóm tài nguyên và thiết bị hạ tầng không có đường kiểm soát Tier 0 |
-| Tier 2 | Máy trạm và các đầu cuối người dùng trong phạm vi đã xác định | Thiết bị nhân viên, công cụ hỗ trợ đầu cuối, tài khoản quản trị cục bộ phục vụ hỗ trợ |
+| Tier 0 | Identity, authorization, or platform mechanisms capable of taking over highest administration within the considered domain | Central identity systems, root administrative permissions, platforms holding credentials or equivalent control capabilities |
+| Tier 1 | Servers, applications, and operational infrastructure within defined scope | Application servers, databases, resource groups, and infrastructure appliances lacking paths to control Tier 0 |
+| Tier 2 | Workstations and user endpoints within defined scope | Employee devices, endpoint support tools, local administrative accounts serving support |
 
-Trong bài này, “tier cao hơn” chỉ lớp có khả năng kiểm soát nhạy cảm hơn; theo cách đánh số minh họa, Tier 0 cao hơn Tier 1 và Tier 2. Không nên suy thứ bậc chỉ từ con số nếu tổ chức sử dụng quy ước khác.
+In this lesson, "higher tier" refers to the layer with more sensitive control capability; under the illustrative numbering, Tier 0 is higher than Tier 1 and Tier 2. Hierarchy should not be inferred solely from numbers if an organization uses a different convention.
 
-### Không phân tier chỉ theo loại máy hoặc nhãn sản phẩm
+### Do not tier solely by machine type or product label
 
-Một máy chủ thông thường thuộc Tier 1 trong sơ đồ ban đầu có thể cần được bảo vệ như Tier 0 nếu nó thực sự có quyền điều khiển hệ thống nhận dạng Tier 0.
+An ordinary server initially placed in Tier 1 on a diagram may need Tier 0 protection if it genuinely holds permissions controlling the Tier 0 identity system.
 
-Tương tự:
+Similarly:
 
-- Nền tảng ảo hóa có thể điều khiển máy ảo nhận dạng cần được đánh giá theo khả năng kiểm soát đó.
-- Hệ thống sao lưu có thể khôi phục hoặc thay đổi thành phần nhận dạng nhạy cảm cần được xem xét về quyền và đường phục hồi.
-- Hệ thống triển khai có thể chạy mã trên tài nguyên Tier 0 có quan hệ tin cậy rất khác với một công cụ chỉ triển khai ứng dụng thông thường.
-- Thành phần quản lý chứng thư hoặc khóa có thể cấp, sử dụng hoặc thay đổi cơ chế xác thực nhạy cảm cần được đánh giá theo phạm vi tác động thực tế.
-- Một hệ thống log chỉ nhận sự kiện không tự động có quyền quản trị toàn bộ nguồn gửi log. Tuy vậy, quyền sửa hoặc xóa bằng chứng vẫn cần bảo vệ tương xứng.
+- Virtualization platforms capable of controlling identity virtual machines must be evaluated by that control capability.
+- Backup systems capable of restoring or modifying sensitive identity components require review of permissions and recovery paths.
+- Deployment systems able to execute code on Tier 0 resources carry very different trust relationships from tools deploying only regular applications.
+- Certificate or key management components able to issue, use, or alter sensitive authentication mechanisms must be evaluated by actual impact scope.
+- A log system merely receiving events does not automatically hold administrative permissions over all log senders. Even so, permissions to modify or delete evidence still require commensurate protection.
 
-Không phải mọi hypervisor, kho sao lưu, công cụ triển khai hay nền tảng chứng thư đều tự động thuộc Tier 0. Cần xét quyền hiệu lực, cấu hình, đối tượng được quản lý và đường tác động cụ thể.
+Not every hypervisor, backup store, deployment tool, or certificate platform automatically belongs to Tier 0. Examine effective permissions, configurations, managed objects, and concrete impact paths.
 
-### Tier trong cloud và môi trường lai
+### Tiers in cloud and hybrid environments
 
-Trong cloud, các ranh giới có thể nằm ở tổ chức, tenant, tài khoản, dự án, subscription, nền tảng danh tính hoặc hệ thống quản lý tập trung. Không nên chỉ sao chép nhãn tier của một môi trường máy chủ truyền thống rồi coi như đã bao phủ mọi quyền.
+In cloud environments, boundaries may lie at organizations, tenants, accounts, projects, subscriptions, identity platforms, or centralized management systems. Do not merely copy tier labels from a traditional server environment and assume all permissions are covered.
 
-Một tài khoản không có quyền đăng nhập hệ điều hành vẫn có thể cấp role quản trị cloud, gán danh tính cho workload hoặc thay chính sách tin cậy. Đây là các khả năng phải có trong mô hình tier.
+An account without OS login permissions can still assign cloud administrative roles, attach identities to workloads, or alter trust policies. These capabilities must appear in the tier model.
 
-## 4. Phân tier từ quan hệ kiểm soát
+## 4. Deriving tiers from control relationships
 
-Cách tiếp cận hữu ích là lập quan hệ giữa danh tính, nền tảng quản trị, credential và tài nguyên.
+A useful approach is mapping relationships among identities, management platforms, credentials, and resources.
 
 ```text
-Một thành phần có thể:
-    - Cấp hoặc sửa quyền của thành phần khác
-    - Thực thi mã với quyền cao trên thành phần khác
-    - Đọc hoặc sử dụng credential của thành phần khác
-    - Thay đổi trạng thái tin cậy hoặc cơ chế phục hồi của thành phần khác
-        -> Cần đánh giá nó như một đường kiểm soát
+A component capable of:
+    - Granting or editing permissions of another component
+    - Executing code with high privileges on another component
+    - Reading or using credentials of another component
+    - Altering trust state or recovery mechanisms of another component
+        -> Must be evaluated as a control path
 ```
 
-Ví dụ:
+Example:
 
 ```text
-Máy quản trị nền tảng A
-    -> điều khiển hypervisor B
-        -> có khả năng tác động máy nhận dạng C
-            -> C cấp quyền cho nhiều hệ thống
+Platform management host A
+    -> controls hypervisor B
+        -> capable of affecting identity host C
+            -> C grants permissions across many systems
 ```
 
-Nếu các khả năng trên thực sự cho phép chiếm quyền quản trị C, thì A và B không thể được bảo vệ như các thành phần thấp hơn chỉ vì tên hoặc chức năng ban đầu. Có hai hướng chính: tăng mức bảo vệ tương ứng, hoặc thay đổi kiến trúc để loại bỏ hay giới hạn đường kiểm soát đó bằng một ranh giới được thực thi.
+If those capabilities genuinely allow taking over administrative control of C, then A and B cannot be protected like lower components simply because of initial names or functions. Two main directions exist: raise protection proportionally, or change architecture to eliminate or restrict that control path with an enforced boundary.
 
-Không phải mọi kết nối mạng hoặc phụ thuộc chức năng đều tương đương quyền kiểm soát. Ứng dụng gọi dịch vụ xác thực không vì thế tự quản trị được dịch vụ xác thực. Cần đánh giá hành động, credential, điều kiện và cơ chế tin cậy thay vì chỉ vẽ đường kết nối.
+Not every network connection or functional dependency equals control permission. An application calling an authentication service does not thereby administer the authentication service. Evaluate actions, credentials, conditions, and trust mechanisms rather than merely drawing network lines.
 
-### Những đường gián tiếp dễ bị bỏ sót
+### Indirect paths easily missed
 
-- Sửa script hoặc template được chạy với quyền cao ở tier khác.
-- Thay thành viên nhóm, policy hoặc điều kiện kích hoạt role.
-- Đặt lại mật khẩu, yếu tố xác thực hoặc phương thức khôi phục của tài khoản ở tier khác.
-- Đọc kho secret, khóa hoặc token của nhiều tier.
-- Điều khiển máy trung gian, máy quản trị hoặc nơi giữ phiên đặc quyền.
-- Quản lý bản sao lưu, ảnh máy hoặc cấu hình có thể được phục hồi vào hệ thống cao hơn.
-- Tạo hoặc sử dụng danh tính workload có quyền trên hệ thống nhạy cảm hơn.
+- Editing scripts or templates executed with high privileges in another tier.
+- Changing group memberships, policies, or role-activation conditions.
+- Resetting passwords, authentication factors, or recovery methods of accounts in another tier.
+- Reading secret stores, keys, or tokens spanning multiple tiers.
+- Controlling jump hosts, administrative workstations, or places holding privileged sessions.
+- Managing backups, machine images, or configurations restorable onto higher systems.
+- Creating or using workload identities with permissions on more sensitive systems.
 
-Kết quả phân tier phải phản ánh các đường có thể sử dụng trong thực tế, kể cả khi tài khoản không có nhãn “quản trị cấp cao”.
+Tiering results must reflect paths usable in practice, even when accounts carry no "senior admin" label.
 
-## 5. Tách tài khoản và ngữ cảnh sử dụng
+## 5. Separating accounts and usage contexts
 
-### 5.1. Một người có thể cần nhiều tài khoản hoặc ngữ cảnh
+### 5.1. One person may need multiple accounts or contexts
 
-Một kỹ sư có nhiệm vụ ở nhiều tier không nên mặc nhiên dùng cùng một principal đặc quyền cho mọi nơi. Có thể dùng tài khoản riêng theo tier, role tạm thời hoặc kết hợp các cơ chế mà nền tảng hỗ trợ.
+An engineer holding duties across multiple tiers should not default to using the same privileged principal everywhere. Separate per-tier accounts, temporary roles, or combinations supported by the platform can be used.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Ngữ cảnh | Mục đích | Phạm vi |
+| Context | Purpose | Scope |
 |---|---|---|
-| Danh tính làm việc thông thường | Đọc tài liệu, trao đổi, công việc không cần đặc quyền | Không giữ sẵn quyền quản trị nhạy cảm |
-| Quản trị đầu cuối | Hỗ trợ máy trạm được giao | Tier 2 và phạm vi đầu cuối tương ứng |
-| Quản trị ứng dụng | Vận hành nhóm máy chủ hoặc ứng dụng được giao | Tier 1 trong miền tài nguyên xác định |
-| Quản trị nhận dạng | Quản lý cơ chế cấp quyền trung tâm | Tier 0 theo policy và nhiệm vụ được giao |
+| Regular working identity | Reading documents, communicating, non-privileged work | Holds no standing sensitive administrative rights |
+| Endpoint administration | Supporting assigned workstations | Tier 2 and corresponding endpoint scope |
+| Application administration | Operating assigned servers or applications | Tier 1 within defined resource domain |
+| Identity administration | Managing central authorization mechanisms | Tier 0 per assigned policies and tasks |
 
-Không phải ai cũng cần đủ bốn ngữ cảnh. Chỉ cấp những quyền có nhu cầu thực tế; số lượng tài khoản không phải mục tiêu tự thân.
+Not everyone needs all four contexts. Grant only what is genuinely required; account count is not a goal in itself.
 
-Mỗi principal cần liên kết với người sử dụng, chủ sở hữu quyền, mục đích và vòng đời. Các tên tài khoản trong tài liệu quản lý chỉ giúp nhận diện; không phải cơ chế bảo mật.
+Each principal must link to its user, permission owner, purpose, and lifecycle. Account names in governance documents serve only identification; they are not security mechanisms.
 
-### 5.2. Không dùng credential của tier cao trên hệ thống thấp hơn
+### 5.2. Do not use higher-tier credentials on lower systems
 
-Nếu một máy trạm có mức bảo vệ thấp hơn đã bị kiểm soát, việc nhập mật khẩu, nhận token hoặc mở phiên đặc quyền cao từ máy đó có thể tạo cơ hội lấy hoặc lạm dụng ngữ cảnh quản trị.
+If a less protected workstation is compromised, entering passwords, receiving tokens, or opening high-privilege sessions from that machine creates opportunities to steal or abuse administrative context.
 
-Vì vậy, không chỉ cấm đăng nhập tài khoản Tier 0 vào một máy chủ Tier 1. Cần xét cả nơi người quản trị khởi tạo phiên, máy trung gian, credential được đưa vào đâu và những phiên nào còn tồn tại.
+Therefore, do not merely prohibit logging a Tier 0 account into a Tier 1 server. Examine where administrators initiate sessions, intermediary hosts, where credentials are injected, and which sessions persist.
 
-Các trường hợp cần tránh gồm:
+Situations to avoid include:
 
-- Đăng nhập tài khoản quản trị nhận dạng trên máy trạm dùng cho thư điện tử và công việc thường ngày.
-- Dùng tài khoản tier cao để cài phần mềm hoặc xử lý lỗi ở hệ thống thấp hơn.
-- Lưu khóa hoặc token tier cao trong công cụ trên máy thấp hơn.
-- Dùng lại mật khẩu giữa các tài khoản thuộc tier khác nhau.
-- Cho trình quản lý credential hoặc công cụ triển khai của tier thấp đọc secret tier cao.
+- Logging into identity-admin accounts on workstations used for email and daily work.
+- Using high-tier accounts to install software or troubleshoot errors on lower systems.
+- Storing high-tier keys or tokens inside tools on lower machines.
+- Reusing passwords between accounts belonging to different tiers.
+- Letting lower-tier credential managers or deployment tools read high-tier secrets.
 
-Nếu cần vận hành hệ thống thấp hơn, người quản trị sử dụng tài khoản hoặc role phù hợp với phạm vi thấp hơn qua đường đã được thiết kế, thay vì đưa credential cấp cao vào đó.
+When operating lower systems, administrators use accounts or roles matched to that lower scope via designed paths rather than bringing high-tier credentials there.
 
-### 5.3. Role tạm thời không xóa rủi ro của môi trường sử dụng
+### 5.3. Temporary roles do not eliminate environment-of-use risk
 
-Một danh tính cá nhân có khả năng yêu cầu quyền Tier 0 vẫn là một đường nhạy cảm, dù role chỉ được cấp theo JIT. Cần bảo vệ cả điều kiện yêu cầu, xác thực lại, quyền phê duyệt và môi trường tạo phiên.
+A personal identity capable of requesting Tier 0 permissions remains a sensitive path even when the role is granted only via JIT. Protect request conditions, re-authentication, approval rights, and session-creation environments.
 
-Nếu một máy thấp hơn có thể tự do kích hoạt role cao hơn mà không có ràng buộc phù hợp, ranh giới tier vẫn có thể bị vượt qua.
+If a lower machine can freely activate a higher role without adequate constraints, tier boundaries can still be crossed.
 
-## 6. Môi trường và đường quản trị theo tier
+## 6. Administrative environments and paths by tier
 
-Tách tài khoản nhưng dùng tất cả trên cùng một hệ điều hành đã bị xâm nhập có thể không đạt mục tiêu. Môi trường quản trị phải đủ tin cậy cho những credential và phiên mà nó xử lý.
+Separating accounts while using all of them on the same compromised operating system may fail the goal. Administrative environments must be trustworthy enough for the credentials and sessions they handle.
 
-| Thành phần | Điều cần xác định |
+| Component | What to establish |
 |---|---|
-| Thiết bị quản trị | Được phép thực hiện tác vụ của tier nào; mức bảo vệ có phù hợp không |
-| Máy trung gian hoặc endpoint quản trị | Ai điều khiển, phiên và credential đi qua đâu |
-| Giao diện truy cập | CLI, web, API, console và các đường thay thế |
-| Nguồn kết nối | Thiết bị hoặc vùng nào được phép khởi tạo truy cập |
-| Kho credential | Role nào có thể đọc hoặc sử dụng credential của từng tier |
-| Nền tảng hosting | Có thành phần thấp hơn nào điều khiển được máy quản trị cao hơn không |
-| Cơ chế phục hồi | Khi một thành phần lỗi, đường dự phòng có giữ đúng ranh giới không |
+| Administrative device | Which tier's tasks it is allowed to perform; whether protection level is adequate |
+| Jump host or administrative endpoint | Who controls it, where sessions and credentials pass through |
+| Access interfaces | CLI, web, API, console, and alternative paths |
+| Connection source | Which devices or zones are allowed to initiate access |
+| Credential vault | Which roles can read or use credentials of each tier |
+| Hosting platform | Whether any lower component controls higher administrative hosts |
+| Recovery mechanism | When a component fails, whether fallback paths preserve boundaries |
 
-Có thể sử dụng thiết bị quản trị chuyên dụng hoặc môi trường cách ly đủ phù hợp với mô hình đe dọa. Chỉ đổi trình duyệt, dùng cửa sổ riêng tư hoặc mở một phiên máy ảo không tự tạo ranh giới tin cậy nếu hệ điều hành hay nền tảng hosting bên dưới có thể điều khiển ngữ cảnh cao hơn.
+Dedicated administrative devices or isolated environments suited to the threat model can be used. Merely switching browsers, using private windows, or opening a VM session does not establish a trust boundary if the underlying OS or hosting platform can control the higher context.
 
-Một máy trung gian Tier 0 được đặt trên hạ tầng mà quản trị viên Tier 1 có thể tùy ý sửa hoặc đọc trạng thái sẽ tạo quan hệ kiểm soát ngược cần xử lý.
+A Tier 0 jump host placed on infrastructure that Tier 1 administrators can arbitrarily modify or inspect creates a reverse control relationship requiring remediation.
 
-### Đường quản trị hợp lệ không đồng nghĩa mọi kết nối đều hợp lệ
+### Valid management path does not mean every connection is valid
 
-Một hệ thống cao hơn có thể cần thực hiện chức năng quản lý đối với hệ thống thấp hơn. Điều đó không có nghĩa phải đăng nhập bằng credential quản trị của chính nền tảng cao hơn vào từng hệ thống đích.
+A higher system may need to perform management functions over a lower system. That does not mean logging into every target system with the higher platform's own administrative credential.
 
-Ví dụ, nền tảng PAM có thể sử dụng credential đích dành cho một nhóm máy chủ, trong khi quyền quản trị nội bộ của PAM không được chuyển vào phiên trên các máy chủ đó. Cần phân biệt principal quản trị nền tảng với principal dùng để thực hiện tác vụ ở đích.
+For example, a PAM platform may use target credentials dedicated to a server group while PAM's internal administrative permissions are never carried into sessions on those servers. Distinguish platform administrative principals from principals used to perform tasks at targets.
 
-Luồng thu thập log hoặc truy vấn trạng thái cũng cần quyền đúng mục đích. Nó không nên trở thành một kênh cấp quyền ngược không được kiểm soát.
+Log-collection or status-polling flows also need purpose-fitted permissions. They should not become an uncontrolled reverse authorization channel.
 
-## 7. Kết hợp tier với phạm vi ngang
+## 7. Combining tier with horizontal scope
 
-Phân tier giải quyết một chiều của đặc quyền. Vẫn cần phân tách giữa các ứng dụng, môi trường, khách hàng và vùng trách nhiệm.
+Tiering solves one dimension of privilege. Separation across applications, environments, customers, and responsibility zones is still needed.
 
-Một tài khoản Tier 1 không vì thế được quản trị tất cả máy chủ của tổ chức. Hai nhóm ứng dụng cùng tier có thể cần credential, role và đường triển khai riêng.
+A Tier 1 account does not thereby administer all servers in the organization. Two application teams in the same tier may require separate credentials, roles, and deployment paths.
 
-| Chiều giới hạn | Ví dụ |
+| Restriction dimension | Example |
 |---|---|
-| Tier | Quản trị ứng dụng không được sửa hệ thống nhận dạng trung tâm |
-| Môi trường | Tài khoản development không có quyền triển khai production |
-| Ứng dụng hoặc dịch vụ | Người trực ứng dụng A không mặc nhiên quản trị ứng dụng B |
-| Khách hàng hoặc tenant | Quyền của tenant A không áp dụng sang tenant B |
-| Khu vực hoặc site | Người bảo trì một chi nhánh chỉ có phạm vi được giao |
-| Tác vụ | Xem trạng thái khác với sửa cấu hình hoặc tạo tài khoản |
-| Thời gian | Quyền chỉ có hiệu lực trong cửa sổ công việc cần thiết |
+| Tier | Application administrators cannot alter the central identity system |
+| Environment | Development accounts lack permission to deploy to production |
+| Application or service | On-call staff for app A do not inherently administer app B |
+| Customer or tenant | Tenant A permissions do not apply to tenant B |
+| Region or site | Maintainers of one branch hold only assigned scope |
+| Task | Viewing status differs from editing configuration or creating accounts |
+| Time | Permissions remain effective only during required work windows |
 
-Nếu một pipeline development có quyền sửa production, thì việc tách nhãn môi trường chưa tạo ra ranh giới thực tế. Tương tự, credential dùng lại giữa hai tenant có thể làm suy yếu sự phân tách dù cả hai cùng tier.
+If a development pipeline can modify production, separating environment labels has not created a real boundary. Similarly, credentials reused between two tenants can weaken separation even when both sit in the same tier.
 
-## 8. Vai trò của PAM trong thực thi ranh giới
+## 8. PAM's role in enforcing boundaries
 
-### 8.1. Kiểm kê và phân loại quyền hiệu lực
+### 8.1. Inventory and classify effective permissions
 
-PAM cần có thông tin về tài khoản, người hoặc workload sử dụng, tier, phạm vi tài nguyên, credential và các đường quản trị. Cần xét cả quyền cấp thêm quyền và quyền sử dụng danh tính khác.
+PAM needs information on accounts, using people or workloads, tiers, resource scopes, credentials, and administrative paths. Consider both permissions to grant onward access and permissions to use other identities.
 
-Một role được xếp Tier 1 trên giấy nhưng có thể đọc credential Tier 0 phải được điều tra và xử lý. Không nên chỉ đổi nhãn để che đi một đường kiểm soát chưa được giới hạn.
+A role labeled Tier 1 on paper that can read Tier 0 credentials must be investigated and remediated. Do not merely change labels to hide an unrestricted control path.
 
-### 8.2. Least privilege và JEA
+### 8.2. Least privilege and JEA
 
-**Least privilege** giới hạn quyền theo nhu cầu. **JEA — just-enough administration** giới hạn khả năng quản trị ở đúng tác vụ.
+**Least privilege** limits permissions to need. **JEA — just-enough administration** limits administrative capability to exact tasks.
 
-Bên trong từng tier, vẫn cần xác định những thao tác được phép. Người có quyền Tier 1 để khởi động lại một dịch vụ không tự cần quyền mở shell tùy ý trên mọi máy chủ Tier 1.
+Within each tier, still define permitted operations. Someone holding Tier 1 permission to restart one service does not itself need an arbitrary shell across all Tier 1 servers.
 
-Tương tự, quản trị viên có nhiệm vụ xử lý một thành phần Tier 0 không mặc nhiên cần quyền thay toàn bộ policy của miền nhận dạng.
+Similarly, an administrator tasked with handling one Tier 0 component does not inherently need permission to change every policy of the identity domain.
 
-### 8.3. JIT và khả năng yêu cầu quyền
+### 8.3. JIT and permission request capabilities
 
-**JIT — just-in-time access** giảm thời gian tồn tại của đặc quyền. Cần gắn việc yêu cầu quyền với tier, tài nguyên, nhiệm vụ, nguồn truy cập và điều kiện phê duyệt phù hợp.
+**JIT — just-in-time access** reduces how long privileges persist. Tie permission requests to tier, resource, task, access source, and appropriate approval conditions.
 
-JIT không thay thế ranh giới tier. Một role cao được cấp ngắn hạn từ môi trường không phù hợp vẫn có thể bị lạm dụng trong thời gian đó. Quyền hết hạn cũng chưa chắc kết thúc phiên hoặc token đã được phát hành.
+JIT does not replace tier boundaries. A short-lived high role granted from an inappropriate environment can still be abused during that window. Expiring permissions also do not guarantee issued sessions or tokens end.
 
-### 8.4. Vault và quản lý credential theo ranh giới
+### 8.4. Vaulting and boundary-aligned credential management
 
-Credential của từng tier cần được bảo vệ bằng policy phù hợp. Người dùng hoặc công cụ quản trị tier thấp không nên có khả năng đọc, sử dụng hoặc tự cấp quyền lấy credential tier cao.
+Credentials of each tier must be protected by appropriate policies. Lower-tier users or admin tools should not be able to read, use, or self-grant retrieval of higher-tier credentials.
 
-Một số điểm cần xem xét:
+Points to consider:
 
-- Tách phạm vi credential và quyền quản trị policy có ý nghĩa.
-- Tránh tái sử dụng secret giữa các tier và các miền độc lập.
-- Hạn chế hiển thị credential cho người dùng khi cơ chế tích hợp cho phép.
-- Quản lý luân chuyển cùng các phụ thuộc và khả năng phục hồi.
-- Bảo vệ bản sao lưu, khóa bảo vệ và quyền quản trị của vault.
-- Xem cả credential cấp động, token và khả năng cấp lại quyền.
+- Separate credential scopes and meaningful policy-administration permissions.
+- Avoid reusing secrets across tiers and independent domains.
+- Restrict displaying credentials to users when integration mechanisms allow.
+- Manage rotation alongside dependencies and recovery capabilities.
+- Protect backups, encryption keys, and vault administrative permissions.
+- Examine dynamic credentials, tokens, and onward-grant capabilities.
 
-Chia thành nhiều thư mục trong vault chưa đủ nếu cùng một role vẫn được đọc tất cả hoặc có thể sửa policy để tự mở rộng quyền.
+Dividing a vault into multiple folders is insufficient if the same role can read all of them or edit policies to expand its own permissions.
 
-Nền tảng PAM quản lý credential rất mạnh có thể trở thành một phần nhạy cảm của miền kiểm soát cao. Tuy nhiên, cần phân loại từng thành phần, đường dữ liệu và quyền quản trị theo khả năng thực tế; không nhất thiết mọi dữ liệu vận hành của PAM đều có cùng mức ảnh hưởng.
+A PAM platform managing very strong credentials can become a sensitive part of a high-control domain. However, classify each component, data path, and administrative permission by actual capability; not all PAM operational data carries identical impact.
 
-### 8.5. Giám sát và phát hiện vượt ranh giới
+### 8.5. Monitoring and detecting boundary crossings
 
-Các tín hiệu cần xem xét gồm:
+Signals to consider include:
 
-- Tài khoản tier cao đăng nhập từ môi trường không được phép.
-- Tài khoản tier thấp yêu cầu secret, role hoặc tài nguyên tier cao.
-- Thay đổi policy cho phép vượt tier.
-- Tạo token, nhóm hoặc đường tin cậy mới mở rộng phạm vi.
-- Một công cụ triển khai thấp hơn bắt đầu tác động tài nguyên cao hơn.
-- Sự kiện tại đích không có phiên hoặc yêu cầu tương ứng trong đường PAM dự kiến.
+- High-tier accounts logging in from unpermitted environments.
+- Low-tier accounts requesting high-tier secrets, roles, or resources.
+- Policy changes enabling cross-tier access.
+- Creation of new tokens, groups, or trust paths expanding scope.
+- A lower deployment tool beginning to affect higher resources.
+- Target events lacking corresponding sessions or requests in expected PAM flows.
 
-Ghi nhận giúp phát hiện và điều tra, nhưng không thay thế việc chặn các hành động ngoài phạm vi. Cần có điểm thực thi và khả năng phản ứng phù hợp.
+Logging aids detection and investigation, yet does not replace blocking out-of-scope actions. Enforcement points and appropriate response capabilities are required.
 
-## 9. Kiểm kê một tài khoản theo tier
+## 9. Inventorying a tiered account
 
-Một hồ sơ nên mô tả cả tier được thiết kế và các bằng chứng về quyền hiệu lực.
+A profile should describe both the designed tier and evidence of effective permissions.
 
-| Thông tin | Câu hỏi cần trả lời |
+| Information | Question to answer |
 |---|---|
-| Chủ thể | Người nào hoặc workload nào sử dụng? |
-| Principal | Tài khoản hoặc role nào, trong miền danh tính nào? |
-| Tier được phân loại | Dựa trên khả năng kiểm soát nào? |
-| Tài nguyên và tác vụ | Được làm gì, ở đâu, trong môi trường nào? |
-| Nguồn truy cập | Được dùng từ thiết bị hoặc ngữ cảnh quản trị nào? |
-| Credential và phiên | Được cấp, lưu, sử dụng và thu hồi ra sao? |
-| Quyền gián tiếp | Có thể sửa policy, script, nhóm, bản sao lưu hoặc danh tính nào? |
-| Phụ thuộc quản trị | Ai có thể điều khiển nền tảng đang giữ quyền này? |
-| Ngoại lệ | Đường vượt tier nào còn tồn tại, lý do và điều kiện kết thúc? |
-| Bằng chứng | Kết quả rà soát, nguồn log và kiểm chứng ranh giới nào đã có? |
+| Subject | Which person or workload uses it? |
+| Principal | Which account or role, in which identity domain? |
+| Assigned tier | Based on which control capabilities? |
+| Resources and tasks | What can it do, where, in which environment? |
+| Access source | From which devices or administrative contexts is it used? |
+| Credentials and sessions | How are they issued, stored, used, and revoked? |
+| Indirect permissions | Which policies, scripts, groups, backups, or identities can it modify? |
+| Administrative dependencies | Who can control the platform holding these permissions? |
+| Exceptions | What cross-tier paths remain, why, and end conditions? |
+| Evidence | What review outcomes, log sources, and boundary checks exist? |
 
-Ví dụ bản ghi khái niệm:
+Conceptual record example:
 
 ```json
 {
@@ -274,153 +274,153 @@ Ví dụ bản ghi khái niệm:
 }
 ```
 
-Đây là ví dụ hồ sơ, không phải policy của một nền tảng. Trường `canManageTier0` không tự chặn được bất cứ hành động nào. Cần kiểm tra role, policy, đường truy cập và quan hệ tin cậy để xác nhận giá trị đó phản ánh thực tế.
+This is a profile example, not a platform policy. The `canManageTier0` field does not itself block any action. Inspect roles, policies, access paths, and trust relationships to confirm that value reflects reality.
 
-Không lưu mật khẩu, token hoặc khóa riêng trong hồ sơ. Các ngoại lệ cũng cần chủ sở hữu và phạm vi rõ ràng thay vì chỉ một ghi chú không có người chịu trách nhiệm.
+Do not store passwords, tokens, or private keys in profiles. Exceptions also require accountable owners and clear scope rather than merely an unowned note.
 
-## 10. Ví dụ xuyên suốt: một kỹ sư làm việc ở nhiều tier
+## 10. End-to-end example: an engineer working across multiple tiers
 
-Hà quản trị hệ thống nhận dạng, vận hành một ứng dụng và hỗ trợ máy trạm khi trực. Ban đầu, Hà dùng một tài khoản quản trị mạnh trên mọi hệ thống, từ máy tính làm việc hằng ngày đến máy chủ và bảng điều khiển nhận dạng.
+Ha administers the identity system, operates an application, and supports workstations when on call. Initially, Ha used one strong administrative account across all systems, from daily work computers to servers and the identity console.
 
-### Các đường rủi ro
+### Risk paths
 
-- Credential hoặc phiên quản trị nhận dạng có thể xuất hiện trên máy dùng cho công việc thường ngày.
-- Quyền của một principal bao phủ nhiều tier và nhiều nhiệm vụ.
-- Nếu một máy trạm hoặc máy chủ bị chiếm dụng, ngữ cảnh đặc quyền cao có thể bị lấy hoặc lạm dụng.
-- Việc ghi log chỉ thấy một tài khoản rộng, khó phân biệt phạm vi quyền cần cho từng tác vụ.
-- Thu hồi một nhiệm vụ không dễ nếu tất cả quyền gắn vào cùng ngữ cảnh.
+- Identity-administration credentials or sessions could appear on a machine used for daily work.
+- One principal's permissions span multiple tiers and tasks.
+- If a workstation or server is compromised, high-privilege context could be extracted or abused.
+- Logs show only one broad account, making it hard to distinguish the permission scope needed per task.
+- Revoking one duty is difficult when all permissions attach to the same context.
 
-### Thiết kế minh họa sau phân tier
+### Illustrative design after tiering
 
-| Công việc của Hà | Ngữ cảnh sử dụng | Ranh giới cần thực thi |
+| Ha's work | Context used | Boundary to enforce |
 |---|---|---|
-| Công việc thường ngày | Danh tính thông thường | Không giữ sẵn đặc quyền quản trị |
-| Hỗ trợ đầu cuối | Tài khoản hoặc role Tier 2 | Chỉ đầu cuối được giao; không có quyền trên ứng dụng và nhận dạng trung tâm |
-| Vận hành ứng dụng | Tài khoản hoặc role Tier 1 | Chỉ ứng dụng và tác vụ được giao; không lấy credential Tier 0 |
-| Quản trị nhận dạng | Tài khoản hoặc role Tier 0 | Chỉ từ môi trường phù hợp; không dùng để đăng nhập xử lý lỗi ở tier thấp hơn |
+| Daily work | Regular identity | Holds no standing administrative privileges |
+| Endpoint support | Tier 2 account or role | Only assigned endpoints; no permissions on applications and central identity |
+| Application operations | Tier 1 account or role | Only assigned applications and tasks; cannot retrieve Tier 0 credentials |
+| Identity administration | Tier 0 account or role | Only from appropriate environments; never used to log in and troubleshoot lower tiers |
 
-Các ngữ cảnh có thể cùng liên kết với một người nhưng khác principal, policy và điều kiện sử dụng. Nếu nền tảng dùng cấp role tạm thời thay tài khoản riêng, cần bảo vệ tương đương các bước chuyển ngữ cảnh và môi trường giữ phiên.
+Contexts may map to the same person yet differ in principals, policies, and usage conditions. If the platform uses temporary role assumption instead of separate accounts, provide equivalent protection for context-switching steps and session-holding environments.
 
-### Phát hiện một phụ thuộc làm sai mô hình
+### Discovering a dependency that breaks the model
 
-Sau khi phân tier, nhóm nhận ra hệ thống triển khai ứng dụng Tier 1 có thể chạy script trên một máy nhận dạng Tier 0. Dù các tài khoản đã tách, đường kiểm soát gián tiếp này vẫn tồn tại.
+After tiering, the team realizes the Tier 1 application deployment system can run scripts on a Tier 0 identity host. Even though accounts were separated, this indirect control path remains.
 
-Có thể xem xét tách luồng triển khai cho hệ thống nhận dạng, loại bỏ quyền vượt phạm vi hoặc đưa thành phần thực sự có quyền kiểm soát vào miền bảo vệ phù hợp. Việc chọn cách nào phụ thuộc kiến trúc, nhưng không thể coi ranh giới đã đạt chỉ vì tài khoản mang hậu tố đúng tier.
+Options include separating deployment flows for the identity system, removing out-of-scope permissions, or moving the component holding genuine control permissions into the appropriate protection domain. The choice depends on architecture, yet boundaries cannot be considered achieved merely because accounts carry tier suffixes.
 
-### Khi máy ứng dụng bị xâm nhập
+### When an application host is compromised
 
-Nhóm ứng cứu cần xác định tài khoản và phiên nào đã hiện diện trên máy, credential nào có thể đã bị đọc và có đường đi sang tier cao hơn không.
+Response teams must determine which accounts and sessions were present on the host, which credentials might have been read, and whether paths exist to higher tiers.
 
-Nếu tài khoản Tier 0 từng được dùng trên máy đó, cần xem xét phạm vi liên đới theo bằng chứng và khả năng tiếp xúc, thay vì chỉ xử lý tài khoản Tier 1 của ứng dụng. Nếu không có đường được biết đến, vẫn cần phân biệt “chưa phát hiện” với kết luận chắc chắn không tồn tại.
+If a Tier 0 account was ever used on that host, evaluate collateral exposure based on evidence and contact surface rather than handling only the application's Tier 1 account. When no path is known, still distinguish "not yet discovered" from proving non-existence.
 
-## 11. Thay đổi vòng đời và ngoại lệ
+## 11. Lifecycle changes and exceptions
 
-### 11.1. Khi một người đổi nhiệm vụ
+### 11.1. When someone changes roles
 
-Người chuyển từ quản trị đầu cuối sang vận hành máy chủ cần được xem xét quyền mới và thu hồi quyền cũ không còn cần. Không nên để việc chuyển nhóm dẫn đến tích lũy quyền ở mọi tier.
+Someone moving from endpoint administration to server operations must have new permissions evaluated and unneeded old permissions revoked. Role transfers must not lead to accumulating permissions across all tiers.
 
-Cần rà soát cả tài khoản, nhóm lồng nhau, khả năng yêu cầu role, token, credential đã được hiển thị và quyền tại hệ thống đích.
+Review accounts, nested groups, role-request eligibility, tokens, previously displayed credentials, and permissions on target systems.
 
-### 11.2. Khi một hệ thống thay chức năng
+### 11.2. When a system changes function
 
-Một nền tảng trước chỉ quản lý ứng dụng có thể được giao thêm quyền triển khai vào hệ thống nhận dạng. Khi đó, phân loại tier và điều kiện quản trị của chính nền tảng cần được xem xét lại.
+A platform previously managing only applications may be granted deployment permissions into the identity system. When that happens, re-evaluate the tier classification and administrative conditions of the platform itself.
 
-Tương tự, việc thêm credential nhạy cảm vào vault, thay hạ tầng hosting hoặc mở rộng khả năng khôi phục có thể làm xuất hiện quan hệ kiểm soát mới.
+Similarly, adding sensitive credentials to a vault, changing hosting infrastructure, or expanding recovery capabilities can introduce new control relationships.
 
-### 11.3. Khi phải có ngoại lệ vượt tier
+### 11.3. When cross-tier exceptions are unavoidable
 
-Ngoại lệ có thể phát sinh do giới hạn nền tảng hoặc nhu cầu chuyển đổi. Cần mô tả rõ:
+Exceptions may arise from platform limits or transition needs. Describe clearly:
 
-- Đường truy cập hoặc quyền nào vượt ranh giới.
-- Tài nguyên, chủ thể và thời hạn áp dụng.
-- Lý do chưa thể loại bỏ.
-- Biện pháp giảm khả năng lạm dụng và bằng chứng cần theo dõi.
-- Người chịu trách nhiệm và điều kiện xem xét lại hoặc kết thúc.
+- Which access path or permission crosses boundaries.
+- Applicable resources, subjects, and duration.
+- Why it cannot yet be eliminated.
+- Mitigations reducing abuse potential and evidence to monitor.
+- Accountable owner and conditions for re-review or termination.
 
-Không nên cấp ngoại lệ vô thời hạn chỉ để thuận tiện. Đồng thời, các biện pháp bù đắp phải phản ánh khả năng thực tế; phê duyệt thủ công không tự loại bỏ nguy cơ lộ credential trên một máy không tin cậy.
+Never grant indefinite exceptions merely for convenience. Compensating controls must also reflect real capability; manual approval does not eliminate credential-exposure risk on an untrusted machine.
 
-### 11.4. Truy cập khẩn cấp
+### 11.4. Emergency access
 
-Cơ chế break-glass cần được thiết kế theo miền kiểm soát và kịch bản phục hồi. Một tài khoản khẩn cấp có quyền ở nhiều tier có thể tạo phạm vi ảnh hưởng rất lớn nếu bị lộ.
+Break-glass mechanisms must be designed by control domain and recovery scenario. An emergency account holding permissions across multiple tiers can create a huge blast radius if exposed.
 
-Cần xác định ai được kích hoạt, sử dụng từ đâu, cách ghi nhận khi thành phần trung tâm lỗi, và cách xử lý quyền, credential, phiên sau sử dụng. Đường khôi phục phải đủ độc lập để đáp ứng tình huống dự kiến mà vẫn được bảo vệ tương xứng.
+Define who can activate it, from where it is used, how logging works when central components fail, and how permissions, credentials, and sessions are handled afterward. Recovery paths must be independent enough to meet expected scenarios while remaining commensurately protected.
 
-## 12. Thu hồi và ứng phó khi nghi vượt tier
+## 12. Revocation and response when cross-tier compromise is suspected
 
-Nếu một tài khoản hoặc môi trường quản trị bị chiếm dụng, phạm vi ứng cứu phải xét những gì nó thực sự kiểm soát được.
+If an account or administrative environment is compromised, response scope must examine what it can actually control.
 
-Các bước cần xem xét gồm:
+Steps to consider include:
 
-1. Xác định principal, role, quyền yêu cầu và các phiên đang tồn tại.
-2. Xác định nguồn truy cập, máy trung gian và credential có thể đã tiếp xúc.
-3. Khoanh vùng quyền mới và hoạt động còn tiếp diễn theo cơ chế của hệ thống.
-4. Xử lý credential, token, khóa và các principal hoặc policy mới bị tạo.
-5. Kiểm tra đường gián tiếp qua script, nền tảng hosting, công cụ triển khai và phục hồi.
-6. Bảo toàn bằng chứng, xác định tài nguyên đã bị tác động và khôi phục trạng thái tin cậy.
-7. Xác nhận ranh giới đã hoạt động lại trước khi cấp lại đặc quyền.
+1. Identify affected principals, roles, requested permissions, and existing sessions.
+2. Identify access sources, intermediary hosts, and potentially exposed credentials.
+3. Contain new permissions and ongoing activity per system mechanisms.
+4. Handle credentials, tokens, keys, and newly created principals or policies.
+5. Check indirect paths through scripts, hosting platforms, deployment tools, and recovery.
+6. Preserve evidence, identify affected resources, and restore trusted state.
+7. Confirm boundaries operate again before re-granting privileges.
 
-Khóa tài khoản không tự kết thúc mọi phiên, thay mật khẩu không tự thu hồi mọi token, và đóng phiên không hoàn tác thay đổi đã thực hiện. Kế hoạch cần bao quát từng loại đối tượng theo khả năng của hệ thống.
+Locking an account does not automatically terminate all sessions, changing passwords does not automatically revoke all tokens, and closing sessions does not undo performed changes. Plans must cover each object type per system capabilities.
 
-Nếu chính nền tảng nhận dạng hoặc PAM có quyền rất cao bị mất kiểm soát, không nên mặc nhiên tin rằng một thao tác sửa role trong cùng nền tảng đã khôi phục toàn bộ độ tin cậy. Phạm vi phục hồi cần dựa trên mức độ chiếm dụng, bằng chứng và các đường kiểm soát liên quan.
+If the very identity platform or high-privilege PAM system loses control, do not assume a single role-edit inside that same platform restored full trustworthiness. Recovery scope must rest on compromise extent, evidence, and related control paths.
 
-## 13. Kiểm chứng ranh giới tier
+## 13. Validating tier boundaries
 
-Trong môi trường hoặc đợt diễn tập có phạm vi được cho phép, có thể đánh giá:
+In an authorized test environment or exercise, evaluate:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Tài khoản đúng tier thực hiện tác vụ hợp lệ trên tài nguyên được giao | Thành công và có chuỗi bằng chứng |
-| Tài khoản Tier 2 yêu cầu quyền hoặc credential Tier 0 | Bị từ chối theo policy |
-| Tài khoản tier cao được sử dụng từ môi trường không phù hợp | Không thể thực hiện luồng truy cập ngoài điều kiện cho phép |
-| Tài khoản đúng tier truy cập ứng dụng hoặc tenant ngoài phạm vi ngang | Bị từ chối |
-| Công cụ tier thấp cố sửa script, policy hoặc nền tảng của tier cao | Bị chặn tại ranh giới quyền tương ứng |
-| Role tạm thời hết hạn khi còn phiên hoặc token | Hành vi khớp với mục tiêu đã công bố cho từng loại truy cập |
-| Thành phần AAA, PAM hoặc mạng gặp lỗi | Đường khôi phục hoạt động theo kịch bản, không mở truy cập vượt tier vô điều kiện |
-| Một thành phần được phân loại thấp hơn thực sự điều khiển được thành phần cao hơn | Phát hiện sai lệch và điều chỉnh quyền hoặc kiến trúc |
+| Properly tiered account performs valid task on assigned resource | Succeeds with evidence chain |
+| Tier 2 account requests Tier 0 permissions or credentials | Denied by policy |
+| High-tier account is used from an inappropriate environment | Cannot execute access flow outside permitted conditions |
+| Properly tiered account accesses out-of-horizontal-scope app or tenant | Denied |
+| Low-tier tool attempts to modify high-tier scripts, policies, or platforms | Blocked at corresponding permission boundary |
+| Temporary role expires while session or token remains | Behavior matches published goal for each access type |
+| AAA, PAM, or network component fails | Recovery path works per scenario without unconditionally opening cross-tier access |
+| A lower-classified component genuinely controls a higher component | Discrepancy detected and permissions or architecture adjusted |
 
-Đây là gợi ý kiểm chứng cho người học, không phải tuyên bố đã thực hiện kiểm thử trên một hệ thống thực tế.
+These are validation suggestions for learners, not claims that tests were run on a live system.
 
-Các bằng chứng hữu ích gồm policy hiệu lực, sự kiện cho phép và từ chối, nguồn tạo phiên, lịch sử thay đổi quyền, quan hệ cấp credential và quyền điều khiển nền tảng. Chỉ đếm số tài khoản đã đổi tên hoặc số thư mục vault theo tier sẽ không cho biết ranh giới có được thực thi hay không.
+Useful evidence includes effective policies, allow and deny events, session origins, permission change histories, credential issuance relationships, and platform control rights. Counting only renamed accounts or tiered vault folders does not show whether boundaries are enforced.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-| Cách làm | Vấn đề |
+| Practice | Problem |
 |---|---|
-| Chỉ gắn hậu tố tier vào tên tài khoản | Không thay đổi quyền hiệu lực hoặc đường sử dụng |
-| Phân tier chỉ theo máy trạm, máy chủ và tên sản phẩm | Bỏ sót quyền điều khiển gián tiếp và hạ tầng hỗ trợ |
-| Dùng credential giống nhau cho các tài khoản khác tier | Mất sự phân tách khi một credential bị lộ |
-| Tách tài khoản nhưng dùng tất cả trên cùng môi trường thấp hơn | Credential hoặc phiên cao hơn vẫn có thể bị tiếp cận |
-| Cho rằng JIT cho phép bỏ điều kiện nguồn truy cập | Quyền cao ngắn hạn vẫn nhạy cảm trong thời gian được cấp |
-| Coi mọi tài khoản cùng tier có quyền với nhau | Bỏ qua ranh giới ứng dụng, tenant, môi trường và tác vụ |
-| Đặt máy quản trị cao trên nền tảng bị tier thấp điều khiển | Tạo đường kiểm soát ngược |
-| Chỉ bảo vệ tài khoản người dùng | Bỏ sót workload, pipeline, vault và công cụ phục hồi |
-| Đóng mọi đường dự phòng mà không có kế hoạch phục hồi | Có thể mất khả năng quản trị khi thành phần trung tâm lỗi |
-| Xếp tier một lần rồi không cập nhật | Quyền mới và thay đổi kiến trúc làm mô hình lỗi thời |
+| Only appending tier suffixes to account names | Does not change effective permissions or usage paths |
+| Tiering solely by workstation, server, and product names | Misses indirect control permissions and supporting infrastructure |
+| Using identical credentials for accounts across different tiers | Breaks separation when one credential leaks |
+| Separating accounts yet using all on the same lower environment | Higher credentials or sessions remain reachable |
+| Thinking JIT permits skipping access-source conditions | Short-lived high permissions remain sensitive while granted |
+| Assuming all accounts in the same tier share permissions | Ignores app, tenant, environment, and task boundaries |
+| Placing high administrative hosts on platforms controlled by low tiers | Creates reverse control paths |
+| Protecting only user accounts | Misses workloads, pipelines, vaults, and recovery tools |
+| Closing all fallback paths without a recovery plan | Risks losing administration when central components fail |
+| Assigning tiers once and never updating | New permissions and architectural changes make the model stale |
 
-## 15. Tình huống tự luyện
+## 15. Practice scenario
 
-Một tổ chức có hệ thống nhận dạng trung tâm, cụm máy chủ ứng dụng, máy trạm nhân viên và một nền tảng tự động hóa. Mỗi kỹ sư đã có ba tài khoản mang hậu tố theo tier. Tuy nhiên:
+An organization has a central identity system, an application server cluster, employee workstations, and an automation platform. Each engineer already has three accounts suffixed by tier. However:
 
-- Các tài khoản dùng chung mật khẩu.
-- Kỹ sư đăng nhập mọi tài khoản từ máy tính làm việc hằng ngày.
-- Nền tảng tự động hóa được xếp Tier 1 nhưng có thể chạy tác vụ trên máy nhận dạng.
-- Vault chia thư mục theo tier, song nhóm quản trị ứng dụng có thể sửa policy của toàn bộ thư mục.
-- Một tài khoản khẩn cấp có quyền quản trị toàn bộ các môi trường.
+- The accounts share passwords.
+- Engineers log into all accounts from their daily work computers.
+- The automation platform is labeled Tier 1 yet can run jobs on identity hosts.
+- The vault divides folders by tier, yet the app-admin team can edit policies across all folders.
+- One emergency account holds administrative permissions across all environments.
 
-Hãy phân tích:
+Analyze:
 
-1. Những ranh giới nào mới chỉ tồn tại ở tên gọi hoặc cấu trúc thư mục?
-2. Thành phần nào có đường kiểm soát trực tiếp hoặc gián tiếp đến Tier 0?
-3. Vì sao chỉ đổi sang mật khẩu riêng vẫn chưa xử lý hết vấn đề?
-4. Cần thay đổi gì ở môi trường tạo phiên, quyền vault và nền tảng tự động hóa?
-5. Làm sao giới hạn tài khoản Tier 1 theo từng ứng dụng và môi trường?
-6. Cần bằng chứng nào để xác nhận tài khoản tier thấp không lấy được quyền hoặc credential tier cao?
-7. Cơ chế khẩn cấp cần được thiết kế lại theo phạm vi và kịch bản nào?
+1. Which boundaries exist only in names or folder structure?
+2. Which components have direct or indirect control paths to Tier 0?
+3. Why does switching to distinct passwords alone fail to resolve everything?
+4. What must change in session-creation environments, vault permissions, and the automation platform?
+5. How can Tier 1 accounts be restricted per application and environment?
+6. What evidence is needed to confirm low-tier accounts cannot obtain high-tier permissions or credentials?
+7. Along which scopes and scenarios must the emergency mechanism be redesigned?
 
-Gợi ý: vẽ quan hệ giữa người, principal, máy quản trị, kho credential, nền tảng triển khai và hệ thống đích. Đánh dấu những cạnh cho phép cấp quyền, lấy secret, thực thi mã hoặc điều khiển nền tảng. Sau đó quyết định nơi cần tăng mức bảo vệ và nơi cần cắt đường kiểm soát.
+Hint: draw relationships among people, principals, admin hosts, credential vaults, deployment platforms, and target systems. Mark edges allowing permission grants, secret retrieval, code execution, or platform control. Then decide where to raise protections and where to sever control paths.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-Tài khoản theo tier là cách giới hạn đặc quyền theo các miền kiểm soát và quan hệ tin cậy. Mục tiêu là ngăn một điểm bị xâm nhập ở phạm vi thấp hơn trở thành đường chiếm quyền cao hơn hoặc làm lộ ngữ cảnh quản trị nhạy cảm.
+Tiering accounts is a way to limit privileges across control domains and trust relationships. The goal is preventing a compromise at a lower scope from becoming a path to take over higher permissions or expose sensitive administrative context.
 
-Một thiết kế hiệu quả phải kết hợp phân loại theo quyền thực tế, tách principal và ngữ cảnh sử dụng, bảo vệ môi trường quản trị, giới hạn credential, JIT/JEA, phân tách phạm vi ngang, giám sát và thu hồi. Nhãn tier chỉ hữu ích khi phản ánh các ranh giới đang được thực thi và được cập nhật khi hệ thống thay đổi.
+An effective design must combine classification by effective permissions, separating principals and usage contexts, protecting administrative environments, restricting credentials, JIT/JEA, horizontal scope separation, monitoring, and revocation. Tier labels are useful only when they reflect enforced boundaries and are updated as systems change.

@@ -1,20 +1,20 @@
-# Kiểm thử Mover trong vòng đời danh tính IAM
+# Mover Testing in IAM Identity Lifecycle
 
-## 1. Mover là gì?
+## 1. What is a Mover?
 
-Trong mô hình **Joiner–Mover–Leaver (JML)**, **Mover** là sự kiện một danh tính đang hoạt động thay đổi vai trò, phòng ban, đơn vị, địa điểm làm việc, loại hợp đồng, người quản lý hoặc trách nhiệm. Kiểm thử Mover xác minh quá trình cập nhật quyền khi các thuộc tính danh tính thay đổi, đặc biệt là **thu hồi quyền không còn hợp lệ**. Một người chuyển từ Sales sang Finance có thể nhận quyền báo cáo tài chính mới nhưng phải mất những quyền Sales không còn cần thiết.
+In the **Joiner–Mover–Leaver (JML)** model, a **Mover** is an event where an active identity changes role, department, organizational unit, work location, contract type, manager, or responsibilities. Mover testing verifies the entitlement update process when identity attributes change, particularly **revoking permissions that are no longer valid**. Someone transferring from Sales to Finance may receive new financial reporting permissions while losing unneeded Sales permissions.
 
-Trong module quản lý vòng đời danh tính IAM, việc thay đổi có thể đi qua nguồn dữ liệu nhân sự (HRIS), IAM, Identity Provider (IdP), SSO, SCIM và ứng dụng nội bộ. Quyết định truy cập có thể được tính bằng RBAC (vai trò) hoặc ABAC (thuộc tính). Mục tiêu kiểm thử là chứng minh danh tính được cập nhật đúng, quyền mới cấp đúng hạn và không tồn tại quyền truy cập dư do giữ nhóm cũ, session cũ, quyền trực tiếp hay quyền kế thừa.
+In the IAM identity lifecycle management module, changes may traverse HR data sources (HRIS), IAM, the Identity Provider (IdP), SSO, SCIM, and internal applications. Access decisions may be computed via RBAC (roles) or ABAC (attributes). The testing objective is to prove the identity is updated accurately, new permissions are granted on time, and no residual access remains from retained legacy groups, old sessions, direct grants, or inherited permissions.
 
-Một luồng Mover chỉ đạt khi ba điều kiện cùng đúng:
+A Mover flow passes only when three conditions hold simultaneously:
 
-1. **Danh tính liên tục:** cùng một con người giữ được identity ổn định, không vô tình tạo tài khoản mới.
-2. **Quyền sau thay đổi đúng chính sách:** quyền cần thiết được cấp, quyền cũ không còn cần được gỡ theo thời hạn cho phép.
-3. **Quyền thực tế được xác minh:** IdP, ứng dụng, API, phiên SSO và các thành phần thực thi không còn cho phép hành động đã bị thu hồi.
+1. **Identity continuity:** the same person retains a stable identity without accidentally creating a new account.
+2. **Post-change permissions match policy:** necessary permissions are granted, and unneeded old permissions are removed within the allowed timeframe.
+3. **Effective permissions verified:** the IdP, applications, APIs, SSO sessions, and enforcement components no longer permit revoked actions.
 
-## 2. Mô hình sự kiện Mover và tập quyền kỳ vọng
+## 2. Mover Event Model and Expected Entitlement Set
 
-Ví dụ nhân viên mã `person-204` đang làm Sales tại Việt Nam chuyển sang Finance:
+Example employee `person-204` transferring from Sales in Vietnam to Finance:
 
 ~~~yaml
 eventId: mover-204-v12
@@ -33,9 +33,9 @@ current:
 approvalId: approval-finance-204
 ~~~
 
-Đây là dữ liệu minh họa; tên trường và trạng thái có thể khác trong hệ thống thực tế. `personId` cần được giữ ổn định khi thay đổi email hoặc tên hiển thị. Dùng `eventVersion` hoặc cơ chế thứ tự khác để loại bỏ sự kiện đã lỗi thời.
+This is illustrative data; field names and statuses may differ in real systems. `personId` must remain stable when email or display name changes. Use `eventVersion` or another ordering mechanism to discard stale events.
 
-Ví dụ tập quyền:
+Example entitlement set:
 
 ~~~text
 before = {
@@ -53,104 +53,104 @@ remove = before - after_expected
 unexpected_after = after_actual - after_expected
 missing_after    = after_expected - after_actual
 
-PASS khi unexpected_after và missing_after đều rỗng
+PASS when both unexpected_after and missing_after are empty
 ~~~
 
-Trong trường hợp có quyền dùng chung hoặc quyền ngoại lệ được duyệt, tập `after_expected` phải bao gồm chúng cùng thời hạn hiệu lực. **Không mặc định rằng mọi quyền cũ đều phải mất**: quyền giữ lại phải có căn cứ từ chính sách hiện hành, không phải do hệ thống vô tình bỏ qua bước thu hồi.
+Where shared permissions or approved exceptions exist, `after_expected` must include them alongside their effective durations. **Never assume all old permissions must vanish**: retained permissions must be grounded in current policy, not caused by the system accidentally skipping revocation.
 
-## 3. Luồng Mover cần kiểm thử
+## 3. Mover Flow to Test
 
 ~~~mermaid
 flowchart TD
-    H[HRIS / nguồn thay đổi] --> V[Kiểm tra sự kiện và version]
-    V --> P[Tính entitlement mới từ RBAC / ABAC]
-    P --> S{SoD / phê duyệt đặc quyền}
-    S -->|Được phép| C[Plan cấp và thu hồi quyền]
-    S -->|Chưa duyệt| B[Giữ trạng thái có kiểm soát]
-    C --> I[Thay đổi tại IAM / IdP]
-    I --> A[SCIM / API ứng dụng]
-    A --> R[Readback trạng thái cuối]
-    R --> T[Kiểm tra quyền ALLOW và DENY]
-    T --> Q{Khớp policy?}
-    Q -->|Có| L[Audit thành công]
-    Q -->|Không| F[Alert, retry, remediation]
+    H[HRIS / Change Source] --> V[Validate Event and Version]
+    V --> P[Compute New Entitlements from RBAC / ABAC]
+    P --> S{SoD / Privilege Approval}
+    S -->|Allowed| C[Plan Grant and Revocation]
+    S -->|Unapproved| B[Hold in Controlled State]
+    C --> I[Apply Changes at IAM / IdP]
+    I --> A[SCIM / Application APIs]
+    A --> R[Readback Final State]
+    R --> T[Test ALLOW and DENY Permissions]
+    T --> Q{Matches Policy?}
+    Q -->|Yes| L[Audit Success]
+    Q -->|No| F[Alert, Retry, Remediation]
 ~~~
 
-Hệ thống có thể cập nhật quyền theo kiểu transaction, workflow hoặc eventual consistency. Bài kiểm thử phải ghi rõ thời điểm sự kiện có hiệu lực, deadline cấp quyền mới và deadline thu hồi quyền cũ. Với quyền nhạy cảm, mức ưu tiên nên nghiêng về thu hồi trước khi cấp quyền xung đột, theo chính sách vận hành và yêu cầu không gián đoạn công việc.
+Systems may update permissions transactionally, via workflows, or through eventual consistency. Test cases must specify the event effective time, grant deadline for new permissions, and revocation deadline for old permissions. For sensitive permissions, priority should favor revoking before granting conflicting permissions, aligned with operational policy and business continuity requirements.
 
-| Thành phần | Cần quan sát | Nguy cơ |
+| Component | What to Observe | Risks |
 |---|---|---|
-| HRIS / nguồn chuẩn | Mã người, vai trò mới, ngày hiệu lực, phiên bản | Sự kiện thiếu, chậm, trùng hoặc ngoài thứ tự |
-| IAM policy | Tập quyền theo role/attribute, ngoại lệ | Chính sách cũ hoặc tính toán sai |
-| Approval / SoD | Người duyệt, quyền xung đột, expiry | Cấp đặc quyền khi chưa được duyệt |
-| IdP / Directory | Group, account state, claim | Giữ membership cũ |
-| SCIM / connector | Update user, PATCH group, provision/deprovision | Lỗi từng phần, retry trùng, mapping sai |
-| SSO / token | Claim và phiên đã phát hành | Claim cũ tiếp tục có hiệu lực |
-| Ứng dụng | Quyền trực tiếp, role nội bộ, API authorization | Quyền tồn dư dù IdP đã cập nhật |
-| Audit / reconciliation | Event, quyết định, kết quả, actual/expected | Không phát hiện hoặc không truy vết được sai lệch |
+| HRIS / Source of Truth | Person ID, new role, effective date, version | Missing, delayed, duplicate, or out-of-order events |
+| IAM Policy | Role/attribute-based entitlements, exceptions | Stale policy or miscalculation |
+| Approval / SoD | Approver, conflicting permissions, expiry | Granting privileges without approval |
+| IdP / Directory | Groups, account state, claims | Retaining legacy memberships |
+| SCIM / Connector | Update user, PATCH group, provision/deprovision | Partial failure, duplicate retry, bad mapping |
+| SSO / Tokens | Issued claims and sessions | Stale claims remain valid |
+| Applications | Direct grants, internal roles, API authorization | Residual permissions despite updated IdP |
+| Audit / Reconciliation | Event, decision, outcome, actual/expected | Failure to detect or trace discrepancies |
 
-## 4. Ma trận kiểm thử Mover
+## 4. Mover Test Matrix
 
-| ID | Tình huống | Kết quả kỳ vọng | Ưu tiên |
+| ID | Scenario | Expected Outcome | Priority |
 |---|---|---|---|
-| M01 | Chuyển Sales sang Finance | Có quyền Finance, không còn quyền Sales ngoài ngoại lệ | Rất cao |
-| M02 | Chuyển Finance trở lại Sales | Không giữ quyền Finance | Rất cao |
-| M03 | Chỉ đổi manager, không đổi policy | Không gây cấp/thu hồi quyền không cần thiết | Trung bình |
-| M04 | Đổi vùng VN sang SG theo ABAC | Không còn xem dữ liệu VN nếu policy không cho phép | Rất cao |
-| M05 | Thăng lên vị trí có đặc quyền | Chỉ cấp sau phê duyệt hợp lệ | Rất cao |
-| M06 | Hạ vai trò / hết quyền tạm thời | Thu hồi đặc quyền đúng hạn | Rất cao |
-| M07 | Vai trò mới tạo xung đột SoD | Chặn hoặc yêu cầu ngoại lệ phê duyệt | Rất cao |
-| M08 | Event Mover bị replay | Không nhân đôi nhóm hoặc workflow | Cao |
-| M09 | Event version cũ đến muộn | Không phục hồi quyền cũ | Rất cao |
-| M10 | Mover và Leaver gần đồng thời | Leaver ưu tiên chặn truy cập theo chính sách | Rất cao |
-| M11 | SCIM lỗi ở một ứng dụng | Báo partial failure, retry và readback | Cao |
-| M12 | IdP đã gỡ nhóm, API còn cho phép | Phát hiện truy cập tồn dư | Rất cao |
-| M13 | Người dùng đổi email trong lúc Mover | Giữ đúng identity, không tạo tài khoản trùng | Cao |
-| M14 | Contractor đổi owner / loại hợp đồng | Áp dụng entitlement và thời hạn mới | Cao |
-| M15 | Người mới giữ ownership service account | Chuyển giao có phê duyệt, không mở rộng secret ngoài phạm vi | Cao |
+| M01 | Transfer Sales to Finance | Gains Finance permissions, loses Sales permissions outside exceptions | Very High |
+| M02 | Transfer Finance back to Sales | Retains no Finance permissions | Very High |
+| M03 | Manager change only, no policy change | Causes no unnecessary permission grants/revocations | Medium |
+| M04 | Region change VN to SG under ABAC | Can no longer view VN data if policy forbids | Very High |
+| M05 | Promotion to privileged role | Granted only after valid approval | Very High |
+| M06 | Demotion / temporary privilege expiry | Privileges revoked on time | Very High |
+| M07 | New role creates SoD conflict | Blocked or requires approved exception | Very High |
+| M08 | Replayed Mover event | No duplicate groups or workflows | High |
+| M09 | Stale event version arrives late | Old permissions not restored | Very High |
+| M10 | Mover and Leaver near-concurrent | Leaver takes precedence to block access per policy | Very High |
+| M11 | SCIM fails on one application | Reports partial failure, retries, and reads back | High |
+| M12 | IdP removed group, API still allows | Residual access detected | Very High |
+| M13 | User changes email during Mover | Identity preserved, no duplicate account created | High |
+| M14 | Contractor changes owner / contract type | Applies new entitlements and expiration | High |
+| M15 | New person assumes service account ownership | Approved handover, no secret scope expansion | High |
 
-Mỗi ca có ít nhất một khẳng định dương tính (quyền mới hoạt động) và một khẳng định âm tính (quyền đã thu hồi không còn truy cập được). Chỉ đọc danh sách nhóm là chưa đủ.
+Each case requires at least one positive assertion (new permissions work) and one negative assertion (revoked permissions are no longer accessible). Reading group lists alone is insufficient.
 
-## 5. Kiểm thử cấp quyền mới và thu hồi quyền cũ
+## 5. Testing New Grants and Revocation of Old Permissions
 
-Với Mover có cả quyền cần thêm và cần bớt, kiểm thử hai nhánh độc lập:
+For a Mover involving both additions and removals, test both branches independently:
 
-**Cấp quyền mới**
+**Granting new permissions**
 
-- Tính đúng role hoặc thuộc tính mới, đúng policy phiên bản hiện hành.
-- Chỉ cấp quyền nhạy cảm khi yêu cầu phê duyệt và SoD đã hoàn tất.
-- Đẩy thay đổi qua IdP và các ứng dụng; readback quyền tại đích.
-- Dùng phiên đăng nhập mới hoặc API thực tế để chứng minh chức năng mới hoạt động.
+- Compute accurate new roles or attributes per the current policy version.
+- Grant sensitive permissions only once approval and SoD checks complete.
+- Propagate changes through the IdP and applications; read back permissions at targets.
+- Use a fresh login session or real API calls to prove new functionality works.
 
-**Thu hồi quyền cũ**
+**Revoking old permissions**
 
-- Gỡ role và group không còn hợp lệ, bao gồm nhóm lồng nhau.
-- Gỡ quyền trực tiếp tại ứng dụng nếu trước đó được gán ngoài IAM.
-- Kiểm tra cache quyền, token SSO có claim cũ và phiên đang hoạt động theo thời hạn chính sách.
-- Dùng phiên cũ để thử thao tác đã bị thu hồi; kết quả phải bị từ chối trong deadline.
-- Đối soát entitlement sau khi các connector hoàn thành để phát hiện grant tồn dư.
+- Remove invalid roles and groups, including nested groups.
+- Remove direct permissions inside applications if previously assigned outside IAM.
+- Check permission caches, SSO tokens carrying stale claims, and active sessions against policy deadlines.
+- Attempt revoked operations using an old session; requests must be denied within the deadline.
+- Reconcile entitlements after connectors complete to detect residual grants.
 
-Ví dụ nhân viên được gỡ group `sales-admin` tại IdP nhưng một ứng dụng vẫn cấp quyền `crm.export.all` qua role cục bộ. Kiểm thử API xuất dữ liệu phải phát hiện thất bại của việc thu hồi. Nếu test chỉ kiểm group tại IdP, lỗi này dễ bị bỏ sót.
+For example, an employee is removed from the `sales-admin` group at the IdP, yet an application still grants `crm.export.all` through a local role. Testing the data export API must catch this revocation failure. If tests only inspect groups at the IdP, this defect goes unnoticed.
 
-## 6. Kiểm thử RBAC, ABAC, nhóm kế thừa và SoD
+## 6. Testing RBAC, ABAC, Inherited Groups, and SoD
 
 ### RBAC
 
-Role mới cần tương ứng nhiệm vụ mới. Kiểm thử quyền được thừa kế từ role cha, group động và group lồng nhau. Một group có thể bị gỡ trực tiếp nhưng người dùng vẫn nhận quyền qua group khác; test cần tính **effective grants**, không chỉ membership trực tiếp.
+New roles must align with new responsibilities. Test permissions inherited from parent roles, dynamic groups, and nested groups. A group may be removed directly while the user still receives permissions through another group; tests must evaluate **effective grants**, not merely direct memberships.
 
 ### ABAC
 
-Với ABAC, quyền phụ thuộc thuộc tính như `department`, `region`, `contractType`, `deviceTrust` hoặc `resourceOwner`. Kiểm thử thay đổi riêng từng thuộc tính và thay đổi đồng thời. Trường hợp attribute thiếu, null, sai kiểu hoặc chưa được IdP đồng bộ cần xử lý theo policy an toàn, thường là deny-by-default. Thử cả token đã phát hành có claim cũ trước khi cập nhật.
+With ABAC, permissions depend on attributes like `department`, `region`, `contractType`, `deviceTrust`, or `resourceOwner`. Test single-attribute and simultaneous multi-attribute updates. Missing, null, wrong-type, or unsynchronized IdP attributes must be handled under a fail-safe policy, typically deny-by-default. Also test previously issued tokens containing stale claims from before the update.
 
 ### Separation of Duties
 
-Một nhân viên chuyển sang Finance có thể đã giữ quyền `payment.create` từ role cũ và được yêu cầu `payment.approve`. Nếu chính sách cấm sở hữu hai quyền đồng thời, luồng Mover phải phát hiện và từ chối cấp phần xung đột hoặc yêu cầu ngoại lệ có thời hạn. Test cần kiểm tra cả trạng thái policy engine và khả năng thực thi tại ứng dụng.
+An employee transferring to Finance might retain `payment.create` from an old role while requesting `payment.approve`. If policy forbids holding both simultaneously, the Mover flow must detect and reject the conflicting grant or require a time-bound exception. Tests must check both policy engine state and application enforcement.
 
-## 7. Kiểm thử SSO, SCIM và ứng dụng đích
+## 7. Testing SSO, SCIM, and Target Applications
 
-**IdP/SSO:** xác minh group/role sau thay đổi, mapping claim mới, thời điểm refresh token và khả năng invalidate session. Một access token dạng JWT có thể tiếp tục được chấp nhận đến khi hết hạn nếu ứng dụng chỉ kiểm chữ ký; không giả định việc gỡ group tự vô hiệu mọi token. Đặt ngưỡng thu hồi theo kiến trúc và SLA thực tế.
+**IdP/SSO:** verify groups/roles after changes, new claim mapping, token refresh timing, and session invalidation capability. A JWT access token may continue to be accepted until expiration if the application verifies only its signature; do not assume removing a group immediately invalidates all tokens. Set revocation thresholds according to actual architecture and SLAs.
 
-**SCIM:** kiểm tra thay đổi thuộc tính người dùng, group membership và trạng thái các ứng dụng. SCIM có thể dùng PATCH/PUT tùy khả năng máy chủ. Ví dụ minh họa gỡ một thành viên khỏi group bằng SCIM PATCH:
+**SCIM:** test user attribute updates, group memberships, and application states. SCIM may use PATCH/PUT depending on server capabilities. Illustrative example of removing a member from a group via SCIM PATCH:
 
 ~~~http
 PATCH /scim/v2/Groups/group-sales
@@ -169,25 +169,25 @@ Content-Type: application/scim+json
 }
 ~~~
 
-Payload minh họa phụ thuộc khả năng SCIM của ứng dụng; cần xác nhận server hỗ trợ filter trong PATCH path. Sau thay đổi, gọi GET group và kiểm quyền tại ứng dụng. Nếu server trả timeout sau khi đã áp dụng thay đổi, retry phải idempotent hoặc có bước lookup/reconcile để tránh kết quả sai.
+Illustrative payloads depend on the application's SCIM capabilities; confirm the server supports filters in PATCH paths. After the update, call GET on the group and test permissions at the application. If the server times out after applying the change, retries must be idempotent or include a lookup/reconcile step to prevent erroneous state.
 
-**Ứng dụng cục bộ:** một số ứng dụng dùng role nội bộ, không đồng bộ hoàn toàn từ SCIM. Kiểm thử qua API hoặc giao diện admin và thử thao tác thực tế; nếu phải dùng ticket vận hành, xác minh trạng thái đích thay vì chỉ dựa vào trạng thái ticket.
+**Local applications:** some applications rely on internal roles without full SCIM synchronization. Test via APIs or admin interfaces and perform real actions; if operational tickets must be used, verify target state rather than relying solely on ticket status.
 
-## 8. Mover bất đồng bộ, đảo thứ tự và khả năng phục hồi
+## 8. Asynchronous Mover, Out-of-Order Events, and Resilience
 
-Sự kiện có thể bị giao trùng, đến sai thứ tự hoặc bị kẹt ở một connector. Một chuỗi nguy hiểm:
+Events may be delivered twice, arrive out of order, or stall at a connector. A dangerous sequence:
 
 ~~~text
-t1: MOVER(version=12, SALES -> FINANCE) được xử lý
-t2: LEAVER(version=13) đã vô hiệu hóa truy cập
-t3: MOVER(version=11) đến muộn và cố cấp lại SALES
+t1: MOVER(version=12, SALES -> FINANCE) is processed
+t2: LEAVER(version=13) has disabled access
+t3: MOVER(version=11) arrives late and tries to re-grant SALES
 
-Kỳ vọng: trạng thái LEAVER vẫn chi phối; không được cấp lại SALES.
+Expected: LEAVER state still governs; SALES must not be re-granted.
 ~~~
 
-Kiểm thử trạng thái cuối cùng dựa trên version/sequence tin cậy hoặc cơ chế kiểm tra dữ liệu nguồn tại thời điểm thực thi. Không dùng thứ tự nhận event trong queue làm bằng chứng duy nhất cho thứ tự nghiệp vụ.
+Verify final state using reliable versions/sequences or by checking authoritative source data at execution time. Never treat queue arrival order as sole proof of business event order.
 
-Khi một connector lỗi, hệ thống cần thể hiện phần nào đã áp dụng, phần nào chưa, retry bao nhiêu lần và ai chịu trách nhiệm khắc phục. Nếu lỗi thu hồi quyền nhạy cảm kéo dài, kiểm thử cảnh báo và cơ chế chặn bổ sung theo chính sách. Sau replay hay sửa lỗi, đối soát toàn bộ tập quyền để chắc chắn không còn grant dư.
+When a connector fails, the system must show what succeeded, what failed, retry counts, and who owns remediation. If revoking sensitive permissions fails persistently, test alerting and supplemental blocking mechanisms per policy. After replay or remediation, reconcile the entire entitlement set to ensure no excess grants remain.
 
 ~~~mermaid
 sequenceDiagram
@@ -208,9 +208,9 @@ sequenceDiagram
     A-->>I: Finance allowed, Sales denied
 ~~~
 
-## 9. Ví dụ tự động hóa kiểm thử Mover
+## 9. Mover Test Automation Example
 
-Mã giả Python sau mô tả một integration test. Các client và `eventually` là abstraction trong test harness, không phải API tích hợp sẵn:
+The following Python pseudocode describes an integration test. The clients and `eventually` are test harness abstractions, not built-in APIs:
 
 ~~~python
 def test_sales_to_finance_revokes_old_access(hris, iam, idp, crm, finance, policy):
@@ -240,50 +240,50 @@ def test_sales_to_finance_revokes_old_access(hris, iam, idp, crm, finance, polic
     assert crm.authorize(person_id, "crm.export.all") == "DENY"
     assert iam.audit_contains(event_id=event["eventId"])
 
-    hris.publish(event)  # Kiểm thử idempotency.
+    hris.publish(event)  # Idempotency test.
     eventually(
         lambda: idp.count_by_person_id(person_id) == 1,
         timeout_seconds=policy.mover_grant_sla_seconds,
     )
 ~~~
 
-Trong test thực tế, cần dùng API với phiên người dùng hoặc token thật để xác minh authorization. Nếu quyền được cache, thực hiện thêm một test qua session phát hành trước Mover; test chỉ tạo session mới có thể bỏ sót quyền tồn dư.
+In real tests, invoke APIs with real user sessions or tokens to verify authorization. If permissions are cached, run an additional test using a session issued before the Mover event; tests creating only new sessions can overlook residual access.
 
-## 10. Kiểm thử chuyển giao quyền sở hữu tài khoản dịch vụ
+## 10. Testing Service Account Ownership Handover
 
-Khi Mover thay đổi người chịu trách nhiệm hệ thống, kiểm tra account owner, quyền truy cập secret, quyền quản lý automation và cơ chế bàn giao. Tài khoản dịch vụ không nhất thiết phải bị xóa khi một nhân viên chuyển vai trò; nhưng người cũ phải mất quyền điều khiển nếu không còn nhiệm vụ, người mới chỉ nhận quyền đã được duyệt.
+When a Mover changes the system owner, verify account ownership, secret access, automation management rights, and handover mechanisms. A service account does not necessarily need deletion when an employee switches roles; however, the former owner must lose control if no longer responsible, and the new owner must receive only approved permissions.
 
-Ví dụ một kỹ sư chuyển khỏi nhóm Platform: quyền đọc secret của bot deploy phải được thu hồi, owner mới được gán, credential có thể cần rotation theo chính sách. Thử lại quyền đọc secret và API deploy bằng thông tin đăng nhập cũ để phát hiện đường truy cập còn tồn tại. Bảo đảm công việc tự động vẫn vận hành theo ownership và phân quyền mới.
+For example, an engineer leaves the Platform team: read access to the deployment bot's secrets must be revoked, a new owner assigned, and credentials rotated if required by policy. Retry reading secrets and invoking the deployment API using the old credentials to detect surviving access paths. Ensure automated jobs continue running under the new ownership and permissions.
 
-## 11. Audit, reconciliation và tiêu chí PASS
+## 11. Auditing, Reconciliation, and PASS Criteria
 
-Đối với mỗi Mover, cần giữ các chứng cứ:
+For each Mover, retain the following evidence:
 
-1. **Intent:** sự kiện nguồn, người dùng, thời điểm hiệu lực, trạng thái cũ/mới, version và phê duyệt.
-2. **Policy:** tập quyền kỳ vọng trước/sau, căn cứ role/attribute và ngoại lệ đã duyệt.
-3. **Execution:** correlation ID, log IdP/SCIM, lỗi, retry và kết quả tại từng đích.
-4. **Observed access:** readback membership, quyền ứng dụng, kết quả thử ALLOW/DENY và session còn tồn tại.
-5. **Timeliness:** thời điểm cấp quyền mới, thu hồi quyền cũ và thời gian hội tụ so với SLA.
+1. **Intent:** source event, user, effective time, old/new state, version, and approval.
+2. **Policy:** expected pre/post entitlement sets, role/attribute rationale, and approved exceptions.
+3. **Execution:** correlation ID, IdP/SCIM logs, failures, retries, and per-target results.
+4. **Observed access:** membership readback, application permissions, ALLOW/DENY test results, and existing sessions.
+5. **Timeliness:** timestamps for granting new permissions, revoking old permissions, and convergence time against SLA.
 
 ~~~text
 unexpected = actual_effective_grants - approved_effective_grants
 missing    = approved_required_grants - actual_effective_grants
 
-PASS nếu unexpected = {} và missing = {}
-     đồng thời mọi thử truy cập bị cấm đều DENY trong SLA.
+PASS if unexpected = {} and missing = {}
+     and all prohibited access attempts return DENY within SLA.
 ~~~
 
-Chú ý không ghi access token, password, secret và dữ liệu cá nhân không cần thiết vào log. Khi đối soát phát hiện quyền tồn dư, cần tạo finding, chỉ định owner xử lý và readback sau khi sửa; không đánh dấu test PASS chỉ vì workflow provisioning trả thành công.
+Take care not to write access tokens, passwords, secrets, or unnecessary personal data into logs. When reconciliation uncovers residual access, file a finding, assign a remediation owner, and perform post-fix readback; never mark a test PASS solely because the provisioning workflow returned success.
 
-## 12. Bài thực hành
+## 12. Hands-on Exercise
 
-Giả lập nhân viên `person-204` chuyển Sales VN sang Finance ngày 10/12/2026. Trước Mover người dùng được xem CRM VN; sau Mover được xem báo cáo Finance và không được đọc CRM VN. Hãy:
+Simulate employee `person-204` transferring from Sales VN to Finance on 2026-12-10. Before Mover, the user can view VN CRM; after Mover, they can view Finance reports and cannot read VN CRM. Perform the following:
 
-1. Xây dựng tập quyền trước/sau, bao gồm quyền trực tiếp, nhóm lồng nhau và thuộc tính ABAC.
-2. Thực hiện Mover hợp lệ, kiểm tra quyền Finance ALLOW và CRM DENY tại API thật.
-3. Cố tình giữ một role Sales cục bộ trong CRM, xác minh reconciliation phát hiện grant dư.
-4. Phát lại sự kiện Mover, gửi event phiên bản cũ sau phiên bản mới và kiểm tra idempotency.
-5. Giả lập Leaver xảy ra trước khi Mover cũ được xử lý; chứng minh sự kiện cũ không kích hoạt lại tài khoản.
-6. Thử một session SSO tạo trước Mover; đo thời gian đến khi quyền cũ bị từ chối theo SLA.
+1. Construct pre/post permission sets, covering direct permissions, nested groups, and ABAC attributes.
+2. Execute a valid Mover, checking Finance ALLOW and CRM DENY against real APIs.
+3. Intentionally retain a local Sales role in CRM and verify reconciliation detects the excess grant.
+4. Replay the Mover event, send an older event version after a newer version, and check idempotency.
+5. Simulate a Leaver occurring before an outdated Mover is processed; prove the stale event does not reactivate the account.
+6. Test an SSO session created prior to the Mover; measure time until old permissions are denied against SLA.
 
-Đưa kết quả vào bảng `caseId, expected, actual, observedAt, evidence, outcome, remediation`. Phân tích sai lệch theo nguồn HRIS, bộ tính entitlement, IdP, SCIM hoặc ứng dụng. Kiểm thử Mover đạt mục tiêu khi **quyền mới đủ dùng, quyền cũ không còn hiệu lực và không xuất hiện tích lũy quyền qua các lần thay đổi vai trò**.
+Record results in a table with `caseId, expected, actual, observedAt, evidence, outcome, remediation`. Analyze discrepancies across HRIS source, entitlement engine, IdP, SCIM, or application. Mover testing achieves its goal when **new permissions are sufficient, old permissions are no longer effective, and no privilege accumulation occurs across role changes**.

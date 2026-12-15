@@ -1,309 +1,309 @@
-# Single-factor authentication — Xác thực một yếu tố
+# Single-Factor Authentication (SFA)
 
-**Single-factor authentication (SFA)** là cơ chế xác thực trong đó hệ thống dựa vào **một loại yếu tố xác thực độc lập** để kiểm tra người đang yêu cầu truy cập có kiểm soát credential gắn với một tài khoản hay không. Ví dụ quen thuộc nhất là đăng nhập bằng mật khẩu: người dùng khai báo tài khoản và chứng minh điều mình **biết**. Một ví dụ khác là đăng nhập chỉ bằng một khóa mật mã trên thiết bị, khi máy chủ chỉ yêu cầu bằng chứng **sở hữu** khóa mà không yêu cầu xác minh người dùng trên thiết bị.
+**Single-factor authentication (SFA)** is an authentication mechanism in which the system relies on **a single independent category of authentication factor** to verify whether a requester controls a credential bound to an account. The most familiar example is password login: the user declares an account and proves something they **know**. Another example is signing in solely with a cryptographic key on a device, where the server requests only proof of **possession** of the key without requiring user verification on the device.
 
-SFA là nền tảng cần nắm trước khi học MFA, passkey, token, phiên, đăng nhập liên kết và khôi phục tài khoản. Nó phù hợp với một số nhu cầu rủi ro thấp, nhưng có giới hạn rõ ràng: **khi yếu tố duy nhất bị lộ, bị chiếm quyền hoặc bị dùng thay chủ sở hữu, hệ thống không còn một yếu tố độc lập khác để kiểm tra**. Thiết kế an toàn vì vậy phải xem xét cả credential, giao dịch đăng nhập, phiên sau đăng nhập, các ranh giới tin cậy và đường khôi phục.
+SFA is the foundation to understand before studying MFA, passkeys, tokens, sessions, federated login, and account recovery. It suits certain low-risk needs, yet carries an explicit limitation: **when that single factor is leaked, hijacked, or used in place of the rightful owner, the system has no other independent factor left to check**. Secure design must therefore account for credentials, login transactions, post-login sessions, trust boundaries, and recovery paths.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích thế nào là **một yếu tố xác thực** và vì sao một bước đăng nhập không đồng nghĩa với một yếu tố.
-2. Phân loại các ví dụ: mật khẩu, mã một lần, liên kết email, khóa mã hóa, sinh trắc, passkey và mật khẩu kèm câu hỏi bí mật.
-3. Vẽ luồng SFA với các thành phần **claimant**, **verifier**, **credential store** và **session manager**.
-4. Mô tả các rủi ro của SFA: phishing, credential stuffing, brute force, replay, session hijacking, giả mạo kênh khôi phục và lạm dụng endpoint.
-5. Thiết kế phòng vệ nhiều lớp khi buộc phải dùng SFA, đồng thời nhận ra khi nào cần nâng lên MFA hoặc phương thức chống phishing.
-6. Viết tiêu chí kiểm thử cho đăng nhập, hết hạn, phát lại, khóa phiên và khôi phục tài khoản.
+1. Explain what constitutes **one authentication factor** and why one login step does not equal one factor.
+2. Classify examples: passwords, one-time codes, email links, cryptographic keys, biometrics, passkeys, and passwords paired with security questions.
+3. Diagram an SFA flow with **claimant**, **verifier**, **credential store**, and **session manager**.
+4. Describe SFA threats: phishing, credential stuffing, brute force, replay, session hijacking, recovery channel spoofing, and endpoint abuse.
+5. Design defense-in-depth when SFA must be used, while recognizing when to upgrade to MFA or phishing-resistant methods.
+6. Write test criteria for login, expiration, replay, session locking, and account recovery.
 
-## 2. Hiểu đúng chữ “factor”
+## 2. Understanding the Word "Factor" Correctly
 
-Một yếu tố xác thực là **một loại bằng chứng** được dùng để chứng minh quyền kiểm soát credential. Ba loại thường gặp:
+An authentication factor is **a category of evidence** used to prove control over a credential. Three common categories:
 
-| Nhóm yếu tố | Ý nghĩa | Ví dụ | Điểm yếu cần xem xét |
+| Factor category | Meaning | Examples | Weaknesses to consider |
 | --- | --- | --- | --- |
-| **Knowledge** — điều người dùng biết | Chứng minh biết một bí mật | Mật khẩu, PIN được máy chủ kiểm tra | Có thể bị đoán, lộ, chia sẻ hoặc nhập vào trang giả. |
-| **Possession** — điều người dùng có | Chứng minh kiểm soát thiết bị/khóa/kênh đã ghi danh | Khóa bảo mật mật mã; thiết bị giữ private key; một mã gửi tới kênh đã đăng ký trong ngữ cảnh phù hợp | Thiết bị, khóa hoặc kênh nhận mã có thể bị chiếm quyền; phải chống sao chép/phát lại. |
-| **Inherence** — đặc điểm của người dùng | Sử dụng đặc điểm sinh trắc để xác minh | Vân tay, khuôn mặt | Chất lượng cảm biến, chống giả mạo, quyền riêng tư và nơi dữ liệu được xử lý rất quan trọng. |
+| **Knowledge** — something the user knows | Proving knowledge of a secret | Password, server-verified PIN | Can be guessed, leaked, shared, or entered into fake sites. |
+| **Possession** — something the user has | Proving control of an enrolled device/key/channel | Cryptographic security key; device holding a private key; code sent to a registered channel in an appropriate context | Device, key, or delivery channel can be compromised; must prevent cloning/replay. |
+| **Inherence** — trait of the user | Using a biometric trait for verification | Fingerprint, face | Sensor quality, anti-spoofing, privacy, and where data is processed matter greatly. |
 
-Không phải mọi bằng chứng về thiết bị hoặc kênh liên lạc đều tự động đạt mức bảo đảm của một authenticator đã ghi danh. Chẳng hạn, **nhận được email** chứng minh quyền truy cập hộp thư tại thời điểm đó, không mặc nhiên chứng minh danh tính pháp lý hoặc quyền sở hữu tài khoản ở mức bảo đảm cao.
+Not every proof involving a device or communication channel automatically meets the assurance of an enrolled authenticator. For instance, **receiving an email** proves access to that mailbox at that moment—not legal identity or high-assurance account ownership.
 
-### 2.1. Đếm yếu tố theo loại bằng chứng, không theo màn hình
+### 2.1. Count Factors by Evidence Category, Not Screens
 
-Các trường hợp sau dễ gây nhầm lẫn:
+The following cases are commonly confused:
 
-| Luồng | Phân tích |
+| Flow | Analysis |
 | --- | --- |
-| Tên đăng nhập + mật khẩu | **Một yếu tố knowledge**. Tên đăng nhập chỉ là định danh được khai báo. |
-| Mật khẩu + câu hỏi bí mật | Vẫn chỉ dựa vào **knowledge**; hai bí mật không tạo thành MFA. |
-| Nhập mật khẩu hai lần | Một yếu tố, hai lần kiểm tra cùng một bằng chứng. |
-| Chỉ nhập TOTP sau khi chọn tài khoản | Có thể là **một cơ chế OTP dựa trên quyền kiểm soát secret/app**; một mã không đồng nghĩa với MFA nếu không có yếu tố độc lập khác. |
-| Chỉ nhấn liên kết đăng nhập gửi qua email | Thường là xác thực dựa trên quyền kiểm soát **hộp thư/kênh nhận link**, có thể được thiết kế như một luồng một yếu tố; độ bảo đảm phụ thuộc vào bảo vệ hộp thư và liên kết. |
-| Dùng WebAuthn chỉ yêu cầu xác minh **sự hiện diện** của thiết bị/khóa (UP), không xác minh người dùng (UV) | Có thể chỉ chứng minh quyền kiểm soát **một authenticator**; cần kiểm tra chính sách và cờ giao thức. |
-| Passkey với xác minh người dùng tại thiết bị (PIN/sinh trắc) và bằng chứng khóa mật mã | **Có thể là authenticator đa yếu tố trong một thao tác**, tùy cách ghi danh, xác minh cờ UV và mức bảo đảm được yêu cầu. Không nên mặc định mọi passkey là SFA hoặc mặc định mọi passkey đều đáp ứng MFA. |
-| Mật khẩu + CAPTCHA | Vẫn là một yếu tố xác thực; CAPTCHA nhằm hạn chế tự động hóa, không xác minh thêm một yếu tố danh tính. |
-| Mật khẩu + kiểm tra IP/vị trí/rủi ro | Thường vẫn là SFA với **tín hiệu rủi ro bổ sung**. Tín hiệu môi trường không tự động trở thành yếu tố xác thực độc lập. |
+| Username + password | **One knowledge factor**. The username is merely a claimed identifier. |
+| Password + security question | Still relies solely on **knowledge**; two secrets do not create MFA. |
+| Entering a password twice | One factor, checking the same evidence twice. |
+| Entering only a TOTP code after picking an account | Can be an **OTP mechanism based on control of a secret/app**; a single code does not equal MFA without another independent factor. |
+| Clicking only a login link sent via email | Typically authentication based on control of the **mailbox/link channel**, designed as a single-factor flow; assurance depends on mailbox and link protection. |
+| WebAuthn requiring only **user presence** (UP) on the key/device, without user verification (UV) | May prove only control of **an authenticator**; check policy and protocol flags. |
+| Passkey with on-device user verification (PIN/biometric) and cryptographic key proof | **Can be a multi-factor authenticator in a single gesture**, depending on enrollment, UV flag verification, and required assurance. Never assume all passkeys are SFA or all passkeys satisfy MFA by default. |
+| Password + CAPTCHA | Still a single authentication factor; CAPTCHA limits automation, not another identity factor. |
+| Password + IP/location/risk checks | Usually still SFA with **supplementary risk signals**. Environmental signals do not automatically become independent authentication factors. |
 
-**Passwordless** nói rằng người dùng không cần gõ mật khẩu; nó **không cho biết** đang dùng bao nhiêu yếu tố. Tương tự, trải nghiệm “một chạm” có thể có một hoặc nhiều yếu tố được chứng minh trong cùng một thao tác.
+**Passwordless** means the user does not type a password; it **does not tell you** how many factors are used. Likewise, a "one-tap" UX may prove one or multiple factors within a single gesture.
 
-## 3. SFA kiểm tra điều gì và không kiểm tra điều gì?
+## 3. What Does SFA Verify and What Does It Not Verify?
 
-Giả sử sinh viên An chọn tài khoản `an@example.edu` rồi nhập mật khẩu. Ứng dụng kiểm tra credential đã đăng ký cho tài khoản đó. Nếu kiểm tra thành công, ứng dụng có thể thiết lập một phiên cho An.
+Suppose student An selects account `an@example.edu` and enters a password. The application checks the credential registered to that account. If verification succeeds, the application may establish a session for An.
 
-Điều hệ thống **có thể kết luận**: bên gửi yêu cầu đang cung cấp bằng chứng phù hợp với credential của tài khoản.
+What the system **can conclude**: the sender supplied evidence matching the account's credential.
 
-Điều hệ thống **không thể tự kết luận**: người đó chắc chắn là An ngoài đời thực, không bị lừa nhập mật khẩu vào website giả, chưa bị chiếm quyền thiết bị, hoặc được phép thực hiện mọi tác vụ trong ứng dụng. Những câu hỏi này lần lượt thuộc về **identity proofing**, chống gian lận và **authorization**.
+What the system **cannot automatically conclude**: that the person is definitely the real-world An, was not tricked into entering the password on a spoofed website, is not using a compromised device, or is permitted to perform every action in the app. Those questions belong respectively to **identity proofing**, fraud prevention, and **authorization**.
 
-### 3.1. Các thành phần và ranh giới tin cậy
+### 3.1. Components and Trust Boundaries
 
 ~~~mermaid
 flowchart LR
-    C["Người dùng / thiết bị (claimant)"] -->|"Trình bày credential qua kênh bảo vệ"| V["Verifier / authentication service"]
-    V -->|"Đọc verifier hoặc public key"| S[("Credential store")]
-    V -->|"Kết quả xác thực"| M["Session manager"]
-    M -->|"Cookie hoặc token phiên"| C
-    C -->|"Request kèm phiên"| R["Ứng dụng / API"]
-    R -->|"Xác thực phiên và phân quyền"| M
+    C["User / device (claimant)"] -->|"Presents credential over protected channel"| V["Verifier / authentication service"]
+    V -->|"Reads verifier or public key"| S[("Credential store")]
+    V -->|"Auth outcome"| M["Session manager"]
+    M -->|"Session cookie or token"| C
+    C -->|"Request with session"| R["Application / API"]
+    R -->|"Validates session and authorization"| M
 ~~~
 
-Sơ đồ này mô tả các chức năng logic; hệ thống thật có thể gộp hoặc tách chúng thành nhiều dịch vụ. Hãy chỉ ra ranh giới:
+This diagram shows logical functions; real systems may combine or split them across services. Identify the boundaries:
 
-- **Thiết bị/trình duyệt → dịch vụ xác thực:** credential có thể bị lộ, thay thế, nhập vào origin giả hoặc gửi lặp lại.
-- **Dịch vụ xác thực → kho credential:** dữ liệu lưu trữ và đường truy cập cần bảo vệ; không nên cho ứng dụng bất kỳ quyền đọc bí mật quá mức cần thiết.
-- **Dịch vụ xác thực → quản lý phiên:** chỉ cấp phiên đã xác thực sau khi đủ điều kiện; không tin dữ liệu client tự khai về vai trò hay kết quả xác thực.
-- **Phiên → tài nguyên:** mỗi request phải xác minh phiên/token và **kiểm tra phân quyền riêng**, không vì đã đăng nhập mà bỏ qua quyền trên từng tài nguyên.
+- **Device/browser → authentication service:** credentials can be leaked, swapped, entered on a fake origin, or replayed.
+- **Authentication service → credential store:** stored data and access paths require protection; arbitrary applications should not have excessive secret-reading privileges.
+- **Authentication service → session management:** issue authenticated sessions only after criteria pass; never trust client-asserted roles or auth results.
+- **Session → resource:** every request must verify the session/token and **check authorization separately**, never skipping per-resource checks just because the user is signed in.
 
-Với liên kết email hoặc WebAuthn, luồng trên sẽ có bước trung gian khác: hệ thống email hoặc authenticator thực hiện một phần chứng minh. Cần mô hình hóa thêm ranh giới tin cậy đó khi thiết kế.
+With email links or WebAuthn, this flow adds intermediate participants: the email system or authenticator performs part of the proof. Model those additional trust boundaries during design.
 
-## 4. Các biến thể SFA phổ biến
+## 4. Common SFA Variants
 
-### 4.1. Mật khẩu đơn lẻ
+### 4.1. Password-Only Login
 
-**Cách vận hành:** người dùng khai báo tài khoản, gửi mật khẩu qua HTTPS; máy chủ so khớp với **password verifier** được lưu và quyết định cấp phiên.
+**How it works:** the user identifies an account and sends a password over HTTPS; the server compares against a stored **password verifier** and decides whether to issue a session.
 
-**Ưu điểm:** phổ biến, dễ tích hợp, không buộc người dùng sở hữu thiết bị xác thực chuyên biệt. **Giới hạn:** người dùng có thể dùng lại mật khẩu, chọn bí mật yếu hoặc bị phishing; kẻ tấn công có thể thử danh sách credential rò rỉ trên nhiều dịch vụ.
+**Strengths:** ubiquitous, easy to integrate, requires no dedicated authentication hardware. **Limitations:** users reuse passwords, choose weak secrets, or fall for phishing; attackers replay breached credential lists across services.
 
-Phòng vệ tối thiểu cần học:
+Baseline defenses to learn:
 
-1. Bảo vệ kênh với HTTPS/TLS và tránh chuyển mật khẩu qua URL, log, analytics hay thông báo lỗi.
-2. Lưu password verifier bằng thuật toán dẫn xuất mật khẩu có chi phí như **Argon2id**, với **salt ngẫu nhiên riêng** cho từng mật khẩu; dùng scrypt/bcrypt khi có ràng buộc tương thích thích hợp. Tránh lưu plaintext, mã hóa có thể giải mã khi không cần, hoặc dùng duy nhất hàm băm nhanh như SHA-256.
-3. Hỗ trợ mật khẩu đủ dài và password manager; đối chiếu mật khẩu yếu/đã rò rỉ theo chính sách; tránh ép thay đổi định kỳ nếu không có căn cứ bị xâm phạm.
-4. Giới hạn và giám sát thử đăng nhập theo nhiều tín hiệu (tài khoản, IP, hành vi, thời điểm) để chống brute force và credential stuffing; không để đối thủ dễ dàng khóa vĩnh viễn tài khoản hợp lệ.
-5. Dùng thông báo lỗi chung cho đăng nhập sai; tránh rò rỉ sự tồn tại tài khoản qua thông báo hoặc chênh lệch phản hồi dễ khai thác.
-6. Khi xác thực thành công, tạo **phiên mới ngẫu nhiên**; tách riêng quản lý phiên, phân quyền và theo dõi các đăng nhập bất thường.
+1. Protect transport with HTTPS/TLS and keep passwords out of URLs, logs, analytics, and error messages.
+2. Store password verifiers using an expensive password derivation function such as **Argon2id**, with a **unique random salt** per password; use scrypt/bcrypt where compatibility requires. Avoid plaintext, reversible encryption unless strictly necessary, or fast hashes alone like SHA-256.
+3. Support long passwords and password managers; check against weak/breached passwords per policy; avoid forced periodic rotation without evidence of compromise.
+4. Throttle and monitor login attempts across multiple signals (account, IP, behavior, timing) to resist brute force and credential stuffing; prevent adversaries from trivially locking out legitimate users permanently.
+5. Return generic error messages for invalid logins; avoid leaking account existence via error text or exploitable response differences.
+6. Upon success, create a **fresh random session**; keep session management, authorization, and anomalous login monitoring distinct.
 
-Hệ thống cần xử lý khả năng nâng cấp tham số băm mật khẩu về sau, thay đổi mật khẩu có xác minh thích hợp và thu hồi phiên khi có dấu hiệu bị chiếm quyền.
+Systems must also support upgrading password hash parameters over time, properly verified password changes, and session revocation when compromise is suspected.
 
-### 4.2. Đăng nhập bằng magic link gửi qua email
+### 4.2. Email Magic-Link Login
 
-Ứng dụng tạo một **token ngẫu nhiên, khó đoán**, gửi URL đăng nhập tới địa chỉ email đã đăng ký. Người dùng mở liên kết; máy chủ xác minh token, thời hạn, trạng thái sử dụng và tài khoản liên quan, sau đó mới quyết định cấp phiên.
+The application generates a **random, unpredictable token** and emails a login URL to the registered address. The user opens the link; the server checks the token, expiration, consumed status, and associated account before issuing a session.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng
-    participant E as Hộp thư đã đăng ký
-    U->>A: Yêu cầu link đăng nhập
-    A->>A: Tạo token ngắn hạn, lưu bản kiểm tra an toàn
-    A->>E: Gửi email chứa link
-    E-->>U: Người dùng mở link
-    U->>A: Trình link/token
-    A->>A: Kiểm tra tài khoản, TTL, trạng thái một lần
-    A-->>U: Tạo phiên nếu hợp lệ
+    participant U as User
+    participant A as Application
+    participant E as Registered Mailbox
+    U->>A: Request login link
+    A->>A: Create short-lived token, store secure verifier
+    A->>E: Send email containing link
+    E-->>U: User opens link
+    U->>A: Present link/token
+    A->>A: Check account, TTL, single-use status
+    A-->>U: Create session if valid
 ~~~
 
-Đây là một dạng **passwordless** nhưng không tự động là MFA: nếu hộp thư bị chiếm quyền hoặc liên kết bị rò rỉ, đối thủ có thể vượt qua bước xác thực. Các kiểm soát cần xem xét gồm: token có entropy cao, thời hạn ngắn, chỉ sử dụng một lần, giới hạn gửi email, không để token xuất hiện trong log hoặc dữ liệu phân tích, và chính sách `Referrer-Policy` phù hợp để tránh rò rỉ qua referrer.
+This is **passwordless** but not automatically MFA: if the mailbox is compromised or the link leaks, an adversary can bypass authentication. Controls to evaluate include high token entropy, short lifetime, single-use enforcement, email rate limits, keeping tokens out of logs and analytics, and an appropriate `Referrer-Policy` to prevent referrer leakage.
 
-**Lưu ý trải nghiệm thực tế:** ứng dụng email, công cụ chống phishing hoặc bộ quét đường link có thể tự mở URL. Tránh để một lượt quét đơn thuần có thể **tiêu thụ và hoàn tất đăng nhập**; có thể yêu cầu thao tác xác nhận chủ động sau khi người dùng mở link, kết hợp ràng buộc giao dịch với phiên khởi tạo khi phù hợp. Hãy xác định rõ trường hợp người dùng bắt đầu trên máy A nhưng mở email ở máy B.
+**Practical UX note:** mail clients, anti-phishing scanners, or URL prefetchers may open URLs automatically. Prevent a passive scan from **consuming and completing login**; consider requiring an explicit confirmation gesture after opening the link, combined with binding to the initiating session when appropriate. Define behavior explicitly when a user starts on device A and opens email on device B.
 
-### 4.3. Chỉ dùng OTP hoặc mã từ ứng dụng/thiết bị
+### 4.3. OTP-Only or App/Device Code Login
 
-OTP là mã có hiệu lực hạn chế; **TOTP** dựa trên thời gian, còn **HOTP** dựa trên bộ đếm. Nếu ứng dụng chỉ dùng một mã OTP để đăng nhập mà không có yếu tố độc lập khác, không nên gọi luồng đó là MFA.
+OTPs have limited validity; **TOTP** is time-based while **HOTP** is counter-based. If an app accepts only an OTP code to log in without another independent factor, do not call that flow MFA.
 
-Độ an toàn phụ thuộc cách ghi danh nguồn mã, bí mật được bảo vệ ở đâu, tính duy nhất của mã, giới hạn số lần thử, đồng bộ thời gian/bộ đếm và cơ chế ngăn **dùng lại một OTP đã được chấp nhận**. Với mã ngắn, máy chủ phải giới hạn thử vì không gian mã nhỏ. OTP có thể bị phishing thời gian thực; đặc tính “một lần” không tự động làm cho nó **phishing-resistant**.
+Security depends on how the code source is enrolled, where the secret is protected, code uniqueness, attempt limits, time/counter synchronization, and preventing **reuse of an already accepted OTP**. For short codes, the server must limit attempts because the code space is small. OTPs can be phished in real time; being "one-time" does not make them **phishing-resistant**.
 
-Mã SMS và email có điểm yếu của kênh nhận; không nên mặc định các kênh này bảo đảm độc lập hoặc phù hợp cho tài khoản rủi ro cao. Xác định chính sách theo yêu cầu bảo đảm thực tế.
+SMS and email codes inherit delivery-channel weaknesses; do not assume these channels ensure independence or suit high-risk accounts. Base policy on actual assurance requirements.
 
-### 4.4. Chỉ dùng khóa/chứng chỉ thiết bị
+### 4.4. Device Key/Certificate-Only Login
 
-Một thiết bị có thể chứng minh quyền sở hữu **private key** thông qua chữ ký đối với challenge. Máy chủ lưu public key để kiểm tra, không cần nhận private key. Một client có thể dùng **mTLS** để chứng minh đang kiểm soát private key ứng với chứng chỉ client đáng tin cậy; sau đó dịch vụ vẫn phải ánh xạ danh tính máy và kiểm tra quyền.
+A device can prove possession of a **private key** by signing a challenge. The server stores the public key to verify without ever receiving the private key. A client may use **mTLS** to prove control of a private key matching a trusted client certificate; the service must still map that machine identity and enforce authorization.
 
-Nếu hệ thống chỉ kiểm tra quyền sở hữu khóa mà không yêu cầu một yếu tố độc lập khác, đây có thể là luồng SFA dựa trên possession. Mức bảo đảm còn tùy thiết bị có bảo vệ phần cứng không, khóa có thể xuất ra ngoài không, việc ghi danh có đáng tin cậy không và quy trình thu hồi/luân chuyển khóa có an toàn không.
+If the system checks only key possession without requiring another independent factor, this is a possession-based SFA flow. Assurance further depends on whether the key is hardware-backed, non-exportable, enrolled reliably, and safely rotated or revoked.
 
-Trong WebAuthn, cần phân biệt **user presence (UP)** với **user verification (UV)**. UP cho biết có tương tác với authenticator; UV thể hiện authenticator đã xác minh người dùng theo cơ chế của nó, chẳng hạn PIN hoặc sinh trắc. Máy chủ phải kiểm tra cờ phù hợp với chính sách. **Một passkey dùng UV có thể đáp ứng yêu cầu đa yếu tố bằng một authenticator**, vì vậy không thể kết luận “đăng nhập bằng một passkey” luôn là SFA.
+In WebAuthn, distinguish **user presence (UP)** from **user verification (UV)**. UP indicates an interaction such as touching a key; UV indicates the authenticator verified the user locally (e.g., PIN or biometric). The server must check flags matching policy. **A passkey with UV can satisfy multi-factor requirements in one authenticator**, so one cannot assume "signing in with one passkey" is always SFA.
 
-### 4.5. Sinh trắc học đơn lẻ
+### 4.5. Biometric-Only Login
 
-Vân tay và khuôn mặt thường được dùng để **mở khóa authenticator tại thiết bị**, không có nghĩa là máy chủ nhận mẫu vân tay/khuôn mặt để kiểm tra trực tiếp. Nếu hệ thống tự xác minh sinh trắc như bằng chứng duy nhất, phải xem xét chống giả mạo trình diện (presentation attack), sai số nhận diện, xử lý dữ liệu nhạy cảm, khả năng thay thế credential và khả năng phục hồi khi xác minh thất bại.
+Fingerprints and faces are usually used to **unlock a local authenticator on the device**, not sent to a server as templates for direct comparison. If a system verifies biometrics itself as sole evidence, it must address presentation attack detection, matching error rates, sensitive data handling, credential replacement, and fallback on failure.
 
-Trong thiết kế hiện đại, nên phân tích **kiến trúc xác minh và bảo vệ khóa** thay vì dựa vào câu “có dùng vân tay nên an toàn”. Sinh trắc không phải bí mật có thể đổi tùy ý như mật khẩu khi dữ liệu bị lộ.
+In modern design, analyze **verification architecture and key protection** rather than assuming "uses a fingerprint, therefore secure." Unlike a password, a biometric trait cannot be rotated at will after exposure.
 
-## 5. Phân tích vòng đời SFA qua ví dụ
+## 5. Analyzing the SFA Lifecycle Through an Example
 
-Xét hệ thống giả định **CoursePortal** cho sinh viên truy cập tài liệu khóa học. Sinh viên đăng nhập bằng **mật khẩu duy nhất**. Tài khoản giảng viên có quyền quản lý điểm và thông tin nhạy cảm hơn, nên ứng dụng sẽ phải đánh giá yêu cầu nâng xác thực riêng.
+Consider a hypothetical **CoursePortal** system where students access course materials. Students sign in using a **unique password**. Instructor accounts manage grades and more sensitive data, so the app must evaluate separate step-up requirements.
 
-### 5.1. Ghi danh credential
+### 5.1. Credential Enrollment
 
-Ứng dụng tạo account ID ổn định, xác nhận các thông tin liên lạc cần thiết và đặt mật khẩu theo chính sách. Mật khẩu chỉ được xử lý trong kênh bảo vệ; server tạo verifier có salt và tham số chi phí phù hợp. Những hành động như **đổi mật khẩu, thêm passkey hoặc đổi email khôi phục** cần một mức xác thực gần đây tương xứng, không đơn thuần tin request đang có cookie.
+The app creates a stable account ID, confirms necessary contact details, and sets a policy-compliant password. Passwords are handled only over protected channels; the server stores a salted verifier with appropriate cost parameters. Actions like **changing a password, adding a passkey, or changing a recovery email** require sufficiently recent verification rather than blindly trusting an existing cookie.
 
-### 5.2. Đăng nhập an toàn
+### 5.2. Safe Login
 
 ~~~text
 Client -> HTTPS POST /login { identifier, password }
 Server:
-  kiểm tra giới hạn yêu cầu và tín hiệu lạm dụng
-  tra cứu account + password verifier
-  kiểm tra bằng hàm password verification chuyên dụng
-  nếu không hợp lệ:
-      trả lỗi đăng nhập chung, ghi nhận sự kiện phù hợp
-  nếu hợp lệ:
-      quyết định có cần step-up vì mức nhạy cảm/rủi ro không
-      nếu cần -> bắt đầu giao dịch xác thực bổ sung
-      nếu đủ điều kiện -> tạo session ID mới, khó đoán, quản lý phía server
-      trả cookie phiên được bảo vệ
-Mỗi request:
-  kiểm tra session và quyền trên tài nguyên được yêu cầu
+  check rate limits and abuse signals
+  look up account + password verifier
+  verify using dedicated password verification function
+  if invalid:
+      return generic login error, log appropriate event
+  if valid:
+      decide whether step-up is needed for sensitivity/risk
+      if needed -> start additional verification transaction
+      if qualified -> create fresh, unpredictable server-managed session ID
+      return protected session cookie
+Every request:
+  validate session and permissions on requested resource
 ~~~
 
-Pseudocode minh họa **trình tự kiểm soát**, không phải mã production. Chính sách phát hiện lạm dụng không nên chỉ dựa vào một IP do nhiều người hợp lệ có thể dùng chung NAT; cũng không nên để thông báo khác biệt về “không tìm thấy tài khoản” và “sai mật khẩu” tiết lộ thông tin không cần thiết.
+This pseudocode illustrates **control ordering**, not production code. Abuse detection should not rely solely on a single IP because many legitimate users share NAT; nor should differing errors for "account not found" vs. "wrong password" leak unnecessary details.
 
-### 5.3. Duy trì và chấm dứt phiên
+### 5.3. Maintaining and Terminating Sessions
 
-Đối với ứng dụng web dùng session cookie tham chiếu, một thiết lập minh họa là:
+For a web app using reference session cookies, an illustrative configuration is:
 
 ~~~http
 Set-Cookie: __Host-session=<random-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-- **Secure** yêu cầu cookie được gửi qua HTTPS; **HttpOnly** ngăn JavaScript thông thường đọc cookie; **SameSite** giúp giảm một số tình huống request liên site.
-- Prefix **`__Host-`** yêu cầu **Secure**, **Path=/** và không có thuộc tính **Domain**, hạn chế phạm vi cookie.
-- Vẫn phải phòng **CSRF** bằng biện pháp phù hợp (ví dụ CSRF token và/hoặc kiểm tra Origin); vẫn phải phòng **XSS**, vì script độc hại có thể thực hiện hành động trong phiên dù không đọc được HttpOnly cookie.
-- Sau đăng nhập hoặc nâng đặc quyền, tạo/đổi session ID để phòng **session fixation**; quản lý idle timeout, absolute timeout, đăng xuất và thu hồi theo chính sách.
-- Nếu dùng access token hoặc JWT, hãy kiểm tra chữ ký, issuer, audience, thời hạn và các claim bắt buộc ở bên nhận; không nhầm khả năng kiểm tra chữ ký với khả năng thu hồi ngay lập tức. Token bị đánh cắp vẫn có thể bị lạm dụng trong khoảng còn hiệu lực nếu không có ràng buộc bổ sung.
+- **Secure** requires HTTPS transport; **HttpOnly** prevents normal JavaScript from reading the cookie; **SameSite** mitigates certain cross-site request scenarios.
+- The **`__Host-`** prefix requires **Secure**, **Path=/,** and no **Domain** attribute, tightening cookie scope.
+- Still defend against **CSRF** (e.g., CSRF tokens and/or Origin validation) and **XSS**, as malicious scripts can issue actions within the session even without reading an HttpOnly cookie.
+- After login or privilege elevation, regenerate/rotate the session ID to prevent **session fixation**; enforce idle timeouts, absolute timeouts, logout, and revocation per policy.
+- If using access tokens or JWTs, validate signature, issuer, audience, expiration, and required claims on the recipient side; never confuse signature validation with immediate revocation. Stolen tokens remain exploitable while valid unless additional bindings exist.
 
-### 5.4. Khôi phục tài khoản
+### 5.4. Account Recovery
 
-Khi sinh viên quên mật khẩu, hệ thống có thể gửi liên kết đặt lại qua kênh đã đăng ký. Nhưng nếu đường khôi phục quá yếu, kẻ tấn công có thể bỏ qua hoàn toàn màn hình đăng nhập. Token khôi phục cần khó đoán, ngắn hạn, dùng một lần, giới hạn gửi/thử; thao tác thay đổi credential nên được ghi log và thông báo cho chủ tài khoản. Cần xem xét phiên cũ có bị thu hồi sau khi đặt lại mật khẩu không.
+When a student forgets their password, the system may send a reset link via a registered channel. However, if recovery is too weak, attackers bypass the login screen entirely. Recovery tokens must be unpredictable, short-lived, single-use, and rate-limited for sending and guessing; credential changes should be logged and notified to the owner. Consider revoking older sessions upon password reset.
 
-Quan trọng hơn, nếu một hệ thống chuyển từ mật khẩu đơn lẻ sang MFA thì **đường khôi phục cũng phải nâng độ bảo đảm tương ứng**. Không thể tuyên bố đã bảo vệ tài khoản bằng MFA khi nhân viên hỗ trợ có thể tắt MFA chỉ dựa trên một thông tin công khai.
+More importantly, if a system upgrades from passwords to MFA, **recovery must upgrade to a commensurate assurance level**. You cannot claim MFA protection if support staff can disable MFA using a single piece of public data.
 
-## 6. Mô hình đe dọa cho xác thực một yếu tố
+## 6. Threat Model for Single-Factor Authentication
 
-| Đe dọa | Kẻ tấn công cần gì? | Tác động | Kiểm soát trọng tâm |
+| Threat | What does the attacker need? | Impact | Core controls |
 | --- | --- | --- | --- |
-| **Phishing** | Dụ người dùng đưa bí mật/mã vào website giả | Đăng nhập trái phép nếu credential bị dùng kịp thời | Chuyển sang authenticator chống phishing khi cần; bảo vệ phiên, giám sát bất thường và giáo dục người dùng. |
-| **Credential stuffing** | Danh sách email/mật khẩu đã rò rỉ | Chiếm nhiều tài khoản có dùng lại mật khẩu | Password manager, mật khẩu không tái sử dụng, kiểm tra mật khẩu rò rỉ, rate limiting và giám sát. |
-| **Brute force / password spraying** | Khả năng gửi nhiều lần thử | Tìm mật khẩu yếu hoặc làm gián đoạn đăng nhập | Rate limiting nhiều chiều, kiểm soát có tính đến rủi ro, thông báo lỗi chung và phát hiện bất thường. |
-| **Replay mã/đường link** | OTP hoặc token bị lấy trước đó | Dùng lại bằng chứng nếu verifier chấp nhận | Challenge/OTP dùng một lần hoặc chống replay, TTL ngắn, kiểm soát số lần thử, ràng buộc ngữ cảnh. |
-| **Chiếm kênh email/SMS** | Kiểm soát hộp thư hoặc số điện thoại | Đăng nhập magic link, nhận OTP hoặc khôi phục trái phép | Chính sách kênh dự phòng, cảnh báo thay đổi, xác thực mạnh hơn cho thao tác nhạy cảm. |
-| **Rò rỉ kho password verifier** | Truy cập trái phép database | Thử đoán mật khẩu ngoại tuyến | Argon2id/scrypt/bcrypt, salt riêng, quyền truy cập tối thiểu, theo dõi và ứng phó sự cố. |
-| **Session hijacking** | Session ID hoặc access token còn hiệu lực | Bỏ qua lần xác thực ban đầu | Cookie an toàn, TLS, chống XSS, token TTL, phát hiện/thu hồi phiên, xác thực lại khi cần. |
-| **Session fixation** | Khả năng khiến nạn nhân sử dụng session ID đã được đối thủ biết | Chiếm phiên sau khi nạn nhân đăng nhập | Tạo session ID mới sau xác thực và nâng quyền. |
-| **Lạm dụng khôi phục** | Điểm yếu trong cấp lại credential | Chiếm tài khoản mà không cần credential cũ | Bằng chứng khôi phục phù hợp, token an toàn, giới hạn thử và cảnh báo. |
+| **Phishing** | Trick user into entering secret/code on fake site | Unauthorized login if credential is used promptly | Move to phishing-resistant authenticators when needed; session protection, anomaly monitoring, user education. |
+| **Credential stuffing** | Breached email/password lists | Takeover of accounts reusing passwords | Password managers, unique passwords, breached-password checks, rate limiting, monitoring. |
+| **Brute force / password spraying** | Ability to submit many attempts | Discover weak passwords or disrupt login | Multi-dimensional rate limiting, risk-aware throttling, generic error messages, anomaly detection. |
+| **Code / link replay** | Previously captured OTP or token | Reuse evidence if verifier accepts it | Single-use or anti-replay challenges/OTPs, short TTLs, attempt limits, context binding. |
+| **Email / SMS channel takeover** | Control over mailbox or phone number | Magic-link login, OTP capture, or unauthorized recovery | Backup channel policy, change alerts, stronger auth for sensitive actions. |
+| **Verifier store breach** | Unauthorized database access | Offline password cracking | Argon2id/scrypt/bcrypt, unique salts, least-privilege access, monitoring, incident response. |
+| **Session hijacking** | Valid session ID or access token | Bypass initial authentication | Secure cookies, TLS, XSS defense, token TTLs, session detection/revocation, re-auth when needed. |
+| **Session fixation** | Ability to force victim onto an attacker-known session ID | Session takeover once victim signs in | Generate a fresh session ID upon authentication and privilege changes. |
+| **Recovery abuse** | Weakness in credential reset flow | Takeover without knowing old credential | Commensurate recovery proof, secure tokens, attempt limits, alerts. |
 
-**Điểm cốt lõi:** các biện pháp bảo vệ lối vào (TLS, rate limit, CAPTCHA, giám sát) có ích nhưng không biến mật khẩu đơn lẻ thành MFA. Khi chính yếu tố duy nhất bị chiếm quyền, những biện pháp này chỉ có thể giảm khả năng hoặc thời gian lạm dụng, không tạo ra bằng chứng độc lập khác.
+**Key point:** perimeter controls (TLS, rate limits, CAPTCHA, monitoring) are valuable, yet do not turn a single password into MFA. Once the sole factor is compromised, those controls only reduce likelihood or abuse duration—they do not supply an independent second proof.
 
-## 7. Khi nào SFA là đủ, và khi nào phải nâng cấp?
+## 7. When Is SFA Enough, and When Must You Upgrade?
 
-Quyết định cần dựa trên **rủi ro, tài sản được bảo vệ và yêu cầu tuân thủ áp dụng**, thay vì chỉ dựa trên sự tiện lợi của giao diện.
+Decisions must reflect **risk, protected assets, and applicable compliance requirements**, not merely UI convenience.
 
-| Bối cảnh giả định | Hướng thiết kế |
+| Hypothetical context | Design direction |
 | --- | --- |
-| Xem nội dung công khai, không có tài khoản hoặc dữ liệu riêng tư | Có thể không cần xác thực. |
-| Tài khoản dùng tính năng cá nhân hóa ít nhạy cảm | SFA có thể là điểm khởi đầu nếu kiểm soát abuse, session và recovery đầy đủ; vẫn đánh giá khả năng chuyển sang phương thức mạnh hơn. |
-| Thay đổi email khôi phục, mật khẩu, phương thức thanh toán hoặc cấp credential mới | Xem xét **reauthentication/step-up** dựa trên rủi ro và mức nhạy cảm; chỉ có cookie hợp lệ thường không đủ. |
-| Truy cập dữ liệu nhạy cảm, thao tác chuyển tiền, quản trị, hệ thống sản xuất | Ưu tiên MFA phù hợp, đặc biệt phương thức **chống phishing**, cùng kiểm soát phân quyền và giám sát. |
-| API service-to-service | Xác thực workload bằng khóa/chứng chỉ/token có kiểm soát vòng đời và quyền riêng; đánh giá mức bảo đảm và mô hình tin cậy khác với người dùng cuối. |
+| Viewing public content with no account or private data | Authentication may not be needed. |
+| Accounts with low-sensitivity personalization features | SFA can be a starting point if abuse, session, and recovery controls are solid; still plan paths to stronger methods. |
+| Changing recovery email, password, payment method, or enrolling new credentials | Require **reauthentication / step-up** based on risk and sensitivity; a valid cookie alone is typically insufficient. |
+| Accessing sensitive data, fund transfers, admin, production systems | Prefer appropriate MFA, especially **phishing-resistant** methods, plus authorization and monitoring. |
+| Service-to-service APIs | Authenticate workloads with keys/certificates/tokens under lifecycle and scope controls; evaluate assurance and trust models separately from end users. |
 
-### 7.1. Risk-based authentication có làm SFA thành MFA không?
+### 7.1. Does Risk-Based Authentication Turn SFA into MFA?
 
-Không nhất thiết. Hệ thống có thể dựa vào IP, thông tin thiết bị, vị trí, tốc độ truy cập và hành vi để **quyết định từ chối, tăng kiểm tra hoặc yêu cầu step-up**. Nếu chỉ dùng các tín hiệu đó để đánh giá rủi ro mà không kiểm tra một yếu tố độc lập, luồng vẫn dựa trên SFA.
+Not necessarily. A system may inspect IP, device info, location, access velocity, and behavior to **deny, add friction, or trigger step-up**. If those signals are only used for risk scoring without verifying an independent factor, the flow remains SFA-based.
 
-Khi quyết định cần MFA, hệ thống phải thực sự kiểm tra thêm yếu tố thích hợp hoặc dùng authenticator được xác minh đáp ứng yêu cầu đa yếu tố; không được chỉ ghi “MFA passed” vì một bộ máy chấm điểm rủi ro trả kết quả tốt.
+When risk requires MFA, the system must genuinely verify an appropriate additional factor or use a verified multi-factor authenticator; never mark "MFA passed" merely because a risk engine returned a low score.
 
-### 7.2. Chuyển từ SFA lên MFA
+### 7.2. Migrating from SFA to MFA
 
-Một lộ trình triển khai thực tế:
+A practical rollout roadmap:
 
-1. **Hiểu và đo rủi ro hiện tại:** sự cố đăng nhập, dùng lại mật khẩu, khôi phục tài khoản, tài khoản quản trị và yêu cầu bảo vệ dữ liệu.
-2. **Ưu tiên phương thức:** hỗ trợ passkey/WebAuthn chống phishing khi phù hợp; nếu dùng TOTP, hiểu giới hạn chống phishing của mã nhập tay.
-3. **Ghi danh an toàn:** chỉ cho thêm/xóa yếu tố sau xác thực gần đây, kiểm tra thông báo thay đổi và bảo vệ credential dự phòng.
-4. **Điều chỉnh phiên và step-up:** phân biệt phiên vừa đăng nhập, phiên đã xác thực tăng cường và thời gian xác thực gần nhất; kiểm tra tại server trước hành động nhạy cảm.
-5. **Thiết kế đường mất thiết bị:** recovery phải tương xứng với chính sách tài khoản, có khả năng hỗ trợ người dùng và chống social engineering.
-6. **Đo hiệu quả:** tỷ lệ hoàn tất đăng nhập, tỷ lệ recovery, khóa nhầm, cảnh báo bất thường và khả năng tiếp cận.
+1. **Understand and measure current risks:** login incidents, password reuse, account recovery, admin accounts, and data protection requirements.
+2. **Prioritize methods:** support phishing-resistant passkeys/WebAuthn where appropriate; if using TOTP, understand the anti-phishing limits of typed codes.
+3. **Secure enrollment:** allow adding/removing factors only after recent authentication, send change alerts, and protect backup credentials.
+4. **Adjust sessions and step-up:** distinguish newly logged-in sessions, stepped-up sessions, and time since last authentication; enforce server-side checks before sensitive actions.
+5. **Design lost-device recovery:** recovery must match account policy, support users, and resist social engineering.
+6. **Measure outcomes:** login completion rates, recovery volume, false lockouts, anomaly alerts, and accessibility.
 
-## 8. Thực hành: đánh giá ba thiết kế
+## 8. Practice: Evaluating Three Designs
 
-### Trường hợp A — Website học từ vựng
+### Case A — Vocabulary Learning Website
 
-Người dùng nhập email và mật khẩu để xem lịch sử học. Hệ thống có TLS, lưu verifier bằng Argon2id, giới hạn thử đăng nhập và cấp session cookie.
+Users enter an email and password to view study history. The system uses TLS, stores Argon2id verifiers, throttles login attempts, and issues session cookies.
 
-**Đánh giá:** Đây là **SFA dựa trên knowledge**. Kiểm soát kỹ thuật làm giảm rủi ro nhưng không chống được mọi phishing hoặc mật khẩu bị chiếm quyền. Hãy đề xuất cơ chế khôi phục và cách khuyến khích chuyển sang passkey mà không làm mất quyền truy cập tài khoản.
+**Assessment:** This is **knowledge-based SFA**. Technical controls reduce risk but do not defeat all phishing or compromised passwords. Propose a recovery mechanism and ways to encourage passkey adoption without locking users out.
 
-### Trường hợp B — Dashboard nội bộ
+### Case B — Internal Dashboard
 
-Nhân viên nhập mật khẩu, trả lời câu hỏi “Tên thú cưng đầu tiên?” và hoàn tất CAPTCHA. Người phát triển tuyên bố “ba bước nên là ba yếu tố”.
+Employees enter a password, answer "First pet's name?", and pass a CAPTCHA. The developer claims "three steps equals three factors."
 
-**Đánh giá:** Tuyên bố sai. Mật khẩu và câu hỏi bí mật đều là **knowledge**; CAPTCHA không phải yếu tố xác thực. Với dữ liệu nội bộ quan trọng, hãy thay bằng authenticator đa yếu tố thích hợp hoặc kết hợp các yếu tố độc lập theo mô hình đe dọa.
+**Assessment:** The claim is false. Passwords and security questions are both **knowledge**; CAPTCHA is not an authentication factor. For important internal data, replace with an appropriate multi-factor authenticator or combine independent factors matched to the threat model.
 
-### Trường hợp C — Passkey trong ứng dụng quản trị
+### Case C — Passkey in an Admin App
 
-Ứng dụng dùng WebAuthn với challenge mới, kiểm tra chữ ký và RP ID/origin, yêu cầu **UV** và xác minh cờ UV đúng chính sách. Người dùng chỉ thực hiện một thao tác trên thiết bị.
+The application uses WebAuthn with fresh challenges, verifies signature and RP ID/origin, requires **UV**, and validates the UV flag per policy. The user performs one gesture on the device.
 
-**Đánh giá:** Số thao tác là một, nhưng **không thể kết luận chỉ một yếu tố**. Authenticator có khả năng chứng minh quyền kiểm soát khóa và xác minh người dùng cục bộ; tùy tiêu chuẩn bảo đảm và cách triển khai, đây có thể là **một authenticator đa yếu tố**. Vẫn phải bảo vệ enrollment, recovery, session và authorization.
+**Assessment:** The gesture count is one, yet **one cannot conclude it is single-factor**. The authenticator proves key control and performs local user verification; depending on assurance standards and implementation, this can serve as **a multi-factor authenticator**. Enrollment, recovery, sessions, and authorization still need protection.
 
-## 9. Danh sách kiểm thử cho một luồng SFA
+## 9. Test Checklist for an SFA Flow
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Nhập đúng định danh nhưng sai mật khẩu | Không cấp session; thông báo lỗi không tiết lộ dữ liệu nhạy cảm. |
-| Dùng định danh không tồn tại | Không rò rỉ thông tin hữu ích cho enumeration qua lỗi và thời gian xử lý quá khác biệt. |
-| Thử nhiều mật khẩu liên tục hoặc từ nhiều nguồn | Hệ thống áp dụng kiểm soát lạm dụng và ghi sự kiện; không khóa nhầm hàng loạt người dùng hợp lệ. |
-| Đăng nhập hợp lệ | Session ID mới được tạo; không tái dùng session ID chưa xác thực do client cung cấp. |
-| Dùng lại magic link đã thành công hoặc hết hạn | Link bị từ chối; không tạo thêm phiên. |
-| Mở magic link bằng bộ quét URL tự động | Việc quét đơn thuần không tự hoàn tất đăng nhập. |
-| Dùng lại OTP đã được xác nhận | Mã bị từ chối theo chính sách ngăn replay. |
-| Truy cập API bằng token hết hạn hoặc không đúng audience | API từ chối. |
-| Dùng session học viên gọi API quản trị | API từ chối vì thiếu quyền dù đăng nhập hợp lệ. |
-| Sau logout, dùng lại session đã bị thu hồi | Truy cập bị từ chối. |
-| Nhập yêu cầu đổi mật khẩu/email khi phiên quá cũ | Hệ thống yêu cầu xác thực lại hoặc step-up theo mức rủi ro. |
-| Đặt lại mật khẩu bằng token recovery đã sử dụng | Bị từ chối; sự kiện cần thiết được ghi nhận và thông báo. |
+| Valid identifier with wrong password | No session issued; error avoids leaking sensitive details. |
+| Non-existent identifier | No useful enumeration leakage via errors or noticeably different processing times. |
+| Rapid or distributed password attempts | System enforces anti-abuse controls and logs events without locking out masses of valid users. |
+| Valid login | Fresh session ID created; never reuse a client-supplied unauthenticated session ID. |
+| Reusing an already consumed or expired magic link | Link rejected; no additional session created. |
+| Opening a magic link with an automated URL scanner | Passive scanning alone does not complete login. |
+| Reusing an already accepted OTP | Code rejected by anti-replay policy. |
+| Calling an API with an expired or wrong-audience token | API denies access. |
+| Student session calling an admin API | API denies access for lack of authorization despite valid authentication. |
+| Reusing a revoked session after logout | Access denied. |
+| Requesting password/email change on an aged session | System demands re-authentication or step-up commensurate with risk. |
+| Resetting password with an already consumed recovery token | Rejected; relevant events logged and alerted. |
 
-Những kiểm thử liên quan brute force, replay hoặc session hijacking chỉ nên thực hiện bằng **tài khoản và môi trường thử nghiệm được phép**, với giới hạn tải phù hợp.
+Tests involving brute force, replay, or session hijacking must be run only against **authorized test accounts and environments** with appropriate rate caps.
 
-## 10. Bài tập tổng hợp
+## 10. Capstone Exercise
 
-**Yêu cầu:** Hãy thiết kế đăng nhập một yếu tố cho CoursePortal phiên bản đầu, sau đó viết kế hoạch nâng bảo vệ cho giảng viên.
+**Assignment:** Design single-factor login for CoursePortal v1, then write a plan to elevate protection for instructors.
 
-Sản phẩm cần nộp:
+Deliverables:
 
-1. Một **sequence diagram** từ bước nhập credential đến khi truy cập tài nguyên đầu tiên.
-2. Bảng **credential lifecycle**: đăng ký, kiểm tra, thay đổi, thu hồi và khôi phục.
-3. Bản đồ **trust boundary** và tối thiểu năm đe dọa có thể kiểm thử.
-4. Quy tắc **session** gồm tạo mới, timeout, logout, bảo vệ cookie/token và phân quyền.
-5. Bản quyết định **giữ SFA hay chuyển MFA** theo mức độ nhạy cảm của tài khoản, kèm đường recovery tương ứng.
+1. A **sequence diagram** from credential entry to first resource access.
+2. A **credential lifecycle** table: enrollment, verification, change, revocation, and recovery.
+3. A **trust boundary** map with at least five testable threats.
+4. **Session** rules covering creation, timeouts, logout, cookie/token protection, and authorization.
+5. A decision matrix for **keeping SFA vs. moving to MFA** by account sensitivity, with matching recovery flows.
 
-Thử phản biện thiết kế bằng các câu hỏi: “Nếu mật khẩu của học viên bị lộ, những kiểm soát nào còn hiệu lực?”, “Nếu hộp thư bị chiếm quyền, có chiếm được tài khoản không?”, “Nếu một script độc hại chạy trong trình duyệt, HttpOnly có đủ không?”, “Nếu người dùng đăng nhập bằng passkey, máy chủ đã kiểm tra cờ UV chưa?”.
+Challenge your design with questions: "If a student's password leaks, what controls still hold?", "If the mailbox is hijacked, can the account be taken over?", "If a malicious script runs in the browser, is HttpOnly enough?", "If a user logs in with a passkey, did the server verify the UV flag?"
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Tại sao username + password được tính là một yếu tố?
-2. Khi nào magic link có thể là một luồng xác thực một yếu tố và rủi ro lớn nhất của nó là gì?
-3. Vì sao mật khẩu + câu hỏi bí mật không phải MFA?
-4. Khác nhau giữa **user presence** và **user verification** trong WebAuthn là gì?
-5. Tại sao “passwordless” và “single-factor” không đồng nghĩa?
-6. Những lớp phòng vệ nào cần có ngoài việc kiểm tra đúng mật khẩu?
-7. Credential bị phishing và session bị đánh cắp khác nhau ở đường tấn công nào?
-8. Tại sao recovery có thể làm vô hiệu ý nghĩa của một luồng đăng nhập mạnh?
-9. Khi dùng SFA, hệ thống nên yêu cầu step-up trước các hành động nào?
-10. Bạn sẽ chứng minh cơ chế ngăn replay hoạt động bằng những ca kiểm thử nào?
+1. Why do username + password count as one factor?
+2. When can a magic link be a single-factor flow, and what is its biggest risk?
+3. Why is password + security question not MFA?
+4. What is the difference between **user presence** and **user verification** in WebAuthn?
+5. Why are "passwordless" and "single-factor" not synonymous?
+6. What defense layers are needed beyond checking the password?
+7. How do a phished credential and a stolen session differ in attack path?
+8. Why can recovery nullify the protection of a strong login flow?
+9. Under SFA, before which actions should the system require step-up?
+10. What test cases prove your anti-replay controls work?
 
-**Tự đối chiếu:** Một thiết kế đủ tốt phải giải thích được **bằng chứng nào được kiểm tra, ai kiểm tra, ranh giới nào được tin, điều gì xảy ra khi yếu tố duy nhất bị chiếm quyền, và phiên/khôi phục được bảo vệ thế nào**. Nếu không trả lời được một trong những câu này, việc chọn thư viện hay mẫu giao diện đăng nhập vẫn còn quá sớm.
+**Self-review benchmark:** A solid design explains **what evidence is verified, who verifies it, which boundaries are trusted, what happens when the sole factor is compromised, and how sessions and recovery are protected**. If any of these questions remain unanswered, choosing a library or login UI template is premature.
 
-### Tài liệu nên đọc tiếp
+### Further Reading
 
-- **NIST SP 800-63** (bộ hướng dẫn về digital identity và authenticator assurance): để hiểu phân loại authenticator và yêu cầu bảo đảm.
-- **OWASP Authentication Cheat Sheet, Password Storage Cheat Sheet, Session Management Cheat Sheet và Forgot Password Cheat Sheet**: để đối chiếu kiểm soát triển khai.
-- **W3C Web Authentication (WebAuthn)** và **FIDO Alliance**: để hiểu rõ UP/UV, public-key credential, chống phishing và passkey.
-- **OWASP ASVS**: để chuyển các yêu cầu thiết kế thành tiêu chí xác minh ứng dụng.
+- **NIST SP 800-63** (digital identity and authenticator assurance guidelines): to understand authenticator classifications and assurance requirements.
+- **OWASP Authentication Cheat Sheet, Password Storage Cheat Sheet, Session Management Cheat Sheet, and Forgot Password Cheat Sheet**: for implementation control checklists.
+- **W3C Web Authentication (WebAuthn)** and **FIDO Alliance**: to understand UP/UV, public-key credentials, phishing resistance, and passkeys.
+- **OWASP ASVS**: to translate design requirements into application verification criteria.
 
-Khi triển khai sản phẩm thật, luôn kiểm tra phiên bản hiện hành của tiêu chuẩn, đặc tính thiết bị, mô hình đe dọa và yêu cầu tuân thủ của hệ thống.
+In production implementations, always verify current standard versions, device characteristics, your threat model, and applicable compliance requirements.

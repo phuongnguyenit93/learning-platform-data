@@ -1,258 +1,258 @@
-# Service account privilege
+# Service Account Privilege
 
-## 1. Đặc quyền của service account là gì?
+## 1. What Are Service Account Privileges?
 
-Một service account là danh tính mà ứng dụng, tác vụ tự động hoặc thành phần hạ tầng sử dụng khi tương tác với hệ thống khác. **Service account privilege** là khả năng mà danh tính đó được phép thực hiện đối với tài nguyên, bao gồm cả quyền nghiệp vụ và các quyền có thể thay đổi ranh giới bảo mật.
+A service account is an identity used by an application, automated task, or infrastructure component when interacting with other systems. **Service account privilege** refers to the capabilities that identity is permitted to exercise on resources, including both business permissions and permissions capable of altering security boundaries.
 
-Ví dụ, `invoice-exporter-prod` có thể cần đọc hóa đơn và ghi tệp xuất vào một vùng lưu trữ. Nó không mặc nhiên cần quyền xóa hóa đơn, tạo tài khoản, thay chính sách IAM hoặc nhận danh tính của dịch vụ khác.
+For example, `invoice-exporter-prod` may need to read invoices and write export files to a storage area. It does not inherently need permission to delete invoices, create accounts, alter IAM policies, or assume another service's identity.
 
-Trong nhiều tài liệu, privilege được dùng gần nghĩa với permission. Tuy nhiên, **privileged service account** thường chỉ account có quyền nhạy cảm hoặc phạm vi tác động lớn, chẳng hạn quản trị dữ liệu, thay đổi phân quyền, triển khai phần mềm hoặc vận hành hạ tầng. Không phải mọi service account đều cần trở thành tài khoản đặc quyền.
+In much literature, privilege is used nearly synonymously with permission. However, a **privileged service account** typically designates an account holding sensitive permissions or broad blast radius, such as data administration, authorization changes, software deployment, or infrastructure operations. Not every service account needs to become a privileged account.
 
-Cần phân biệt ba thành phần:
+Three components must be distinguished:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| Identity | Account đang đại diện cho bên nào | `invoice-exporter-prod` |
-| Credential | Bằng chứng dùng để xác thực account | Token hoặc chứng thư phù hợp |
-| Privilege | Những thao tác account được phép thực hiện | Đọc hóa đơn thuộc tenant được chỉ định |
+| Identity | Which entity the account represents | `invoice-exporter-prod` |
+| Credential | Proof used to authenticate the account | Appropriate token or certificate |
+| Privilege | Operations the account is allowed to perform | Reading invoices belonging to a designated tenant |
 
-Token có thời hạn ngắn vẫn có thể mang quyền rất rộng. Ngược lại, một credential được lưu cẩn thận không làm cho một tập quyền quản trị dư thừa trở nên hợp lý. Quản lý credential và quản lý đặc quyền phải được thực hiện đồng thời.
+A short-lived token can still carry very broad permissions. Conversely, a carefully stored credential does not make an excessive set of administrative permissions reasonable. Credential management and privilege management must be carried out together.
 
-## 2. Mô tả quyền bằng hành động, tài nguyên và điều kiện
+## 2. Describing Permissions by Action, Resource, and Condition
 
-Một yêu cầu cấp quyền có ích phải cụ thể hơn câu “service cần truy cập hệ thống kế toán”. Có thể mô tả nó bằng các câu hỏi:
+A useful permission grant request must be more specific than "the service needs access to the accounting system." It can be described using these questions:
 
-1. Principal nào cần quyền?
-2. Hành động nào cần được thực hiện?
-3. Hành động áp dụng cho tài nguyên hoặc tập tài nguyên nào?
-4. Quyền chỉ hợp lệ trong điều kiện nào?
-5. Nhu cầu kéo dài đến khi nào và ai chịu trách nhiệm?
+1. Which principal needs the permission?
+2. Which action must be performed?
+3. Which resource or set of resources does the action apply to?
+4. Under what conditions is the permission valid?
+5. How long does the need last, and who is accountable?
 
-Ví dụ:
+Example:
 
 ```text
 Principal: invoice-exporter-prod
-Hành động: đọc hóa đơn đã chốt
-Tài nguyên: hóa đơn của tenant-42
-Điều kiện: yêu cầu đi đến API hóa đơn production được chỉ định
-Mục đích: xuất báo cáo cuối ngày
-Chủ sở hữu: nhóm vận hành báo cáo
+Action: read finalized invoices
+Resource: invoices of tenant-42
+Condition: requests routed to the designated production invoice API
+Purpose: end-of-day report export
+Owner: reporting operations team
 ```
 
-Phạm vi tài nguyên phải được thực thi bởi bên có trách nhiệm phân quyền. Đặt một đường dẫn có tên `tenant-42` trong cấu hình ứng dụng không chứng minh account đã bị giới hạn vào tenant đó. Nếu API hoặc chính sách tài nguyên vẫn cho phép account đọc mọi tenant, quyền hiệu lực vẫn rộng.
+Resource scope must be enforced by the party responsible for authorization. Putting a path named `tenant-42` in application configuration does not prove the account is restricted to that tenant. If the API or resource policy still allows the account to read all tenants, effective permissions remain broad.
 
-Điều kiện cũng chỉ có giá trị khi hệ thống hỗ trợ và kiểm tra nó bằng nguồn thông tin đáng tin cậy. Một header do bên gọi tự khai như `environment=production` không tự tạo thành bằng chứng về môi trường chạy workload.
+Conditions also hold value only when the system supports and evaluates them using trustworthy inputs. A caller-supplied header such as `environment=production` does not on its own constitute proof of the workload's runtime environment.
 
-## 3. Quyền hiệu lực có thể rộng hơn quyền nhìn thấy trên account
+## 3. Effective Permissions Can Be Broader Than Permissions Visible on the Account
 
-Service account có thể nhận quyền từ nhiều nguồn: role được gán trực tiếp, group, phạm vi cha, chính sách trên tài nguyên, liên kết danh tính hoặc cơ chế ủy quyền. Ngoài ra có thể tồn tại giới hạn tổ chức, chính sách phiên, điều kiện thời gian và các quy tắc từ chối.
+A service account can receive permissions from many sources: directly assigned roles, groups, parent scopes, resource-level policies, identity federation, or delegation mechanisms. In addition, organizational boundaries, session policies, time conditions, and deny rules may exist.
 
-Không nên dùng một công thức cộng quyền đơn giản cho mọi nền tảng. Cách kết hợp policy, thứ tự đánh giá và hiệu lực của deny phụ thuộc mô hình IAM cụ thể. Khi đánh giá quyền hiệu lực, cần xem toàn bộ các nguồn cấp và các giới hạn có liên quan theo đúng ngữ nghĩa của hệ thống.
+Do not apply a simplistic additive permission formula across all platforms. How policies combine, evaluation order, and the effect of denies depend on the specific IAM model. When evaluating effective permissions, inspect all granting sources and applicable constraints using the system's exact semantics.
 
-| Nguồn hoặc giới hạn | Câu hỏi cần kiểm tra |
+| Source or constraint | Question to verify |
 | --- | --- |
-| Role gán trực tiếp | Role chứa chính xác những thao tác nào? |
-| Group hoặc quan hệ thành viên | Account có nhận quyền qua group không? Ai được đổi thành viên? |
-| Phạm vi cha | Quyền có được kế thừa từ tổ chức, project hoặc namespace không? |
-| Chính sách tài nguyên | Tài nguyên có cấp thêm quyền cho account hoặc một tập principal rộng hơn không? |
-| Điều kiện và giới hạn | Điều kiện nào thực sự được đánh giá trên từng yêu cầu? |
-| Credential hoặc phiên | Quyền được tra cứu lúc gọi hay đã được phản ánh trong credential? |
-| Cache và đồng bộ policy | Sau thay đổi, bao lâu bên thực thi mới nhìn thấy trạng thái mới? |
+| Directly assigned roles | Exactly which operations does the role contain? |
+| Groups or memberships | Does the account inherit permissions via groups? Who can alter membership? |
+| Parent scopes | Are permissions inherited from organization, project, or namespace? |
+| Resource policies | Does the resource grant extra permissions to the account or a broader principal set? |
+| Conditions and constraints | Which conditions are actually evaluated per request? |
+| Credentials or sessions | Are permissions looked up at call time or embedded in the credential? |
+| Caches and policy sync | After a change, how long before enforcement sees the new state? |
 
-Tên role không phải bằng chứng đủ về mức an toàn. Một role có tên `Reader` có thể cho phép đọc secret, dữ liệu cá nhân hoặc cấu hình nhạy cảm. Đọc được dữ liệu có giá trị cao vẫn là một quyền nhạy cảm, dù không có thao tác ghi.
+A role name is not sufficient proof of safety level. A role named `Reader` may allow reading secrets, personal data, or sensitive configuration. Being able to read high-value data remains a sensitive permission, even without write operations.
 
-Khi một role chuẩn quá rộng, có thể cân nhắc role tùy chỉnh nếu nền tảng hỗ trợ và tổ chức có khả năng quản lý vòng đời của nó. Role tùy chỉnh cũng cần được theo dõi khi API, nghiệp vụ hoặc cấu trúc tài nguyên thay đổi.
+When a built-in role is too broad, custom roles can be considered if the platform supports them and the organization can manage their lifecycle. Custom roles also require tracking as APIs, business logic, or resource structures evolve.
 
-## 4. Tách quyền nghiệp vụ khỏi quyền quản trị
+## 4. Separating Business Permissions from Administrative Permissions
 
-### Quyền trên dữ liệu và chức năng nghiệp vụ
+### Permissions on data and business functions
 
-Đây là các thao tác như đọc hóa đơn, cập nhật trạng thái giao hàng, ghi đối tượng vào kho lưu trữ hoặc xử lý một hàng đợi. Chúng thường gắn trực tiếp với công việc của workload.
+These are operations such as reading invoices, updating delivery status, writing objects to a storage repository, or processing a queue. They typically tie directly to the workload's job.
 
-Ngay trong nhóm này, cần phân biệt đọc, tạo, cập nhật và xóa. Một job xuất dữ liệu không nên nhận luôn quyền xóa dữ liệu nguồn chỉ vì một role dựng sẵn gộp cả hai.
+Even within this category, distinguish read, create, update, and delete. A data export job should not automatically receive delete permissions on source data simply because a prebuilt role bundles both.
 
-### Quyền trên cơ chế quản lý
+### Permissions on management mechanisms
 
-Các quyền quản trị có thể bao gồm tạo credential, sửa chính sách truy cập, gán role, sửa nguồn trust, triển khai mã, thay cấu hình hoặc gắn danh tính vào workload.
+Administrative permissions can include creating credentials, modifying access policies, assigning roles, editing trust sources, deploying code, changing configuration, or attaching identities to workloads.
 
-Những quyền này có thể cho phép thay đổi chủ thể nào được truy cập tài nguyên, thay vì chỉ thực hiện một thao tác dữ liệu cụ thể. Vì vậy, chúng cần được đánh giá như một phần của ranh giới đặc quyền.
+These permissions can alter who is permitted to access resources, rather than merely executing a specific data operation. Therefore, they must be evaluated as part of the privilege boundary.
 
-Ví dụ, một account không cần đọc trực tiếp cơ sở dữ liệu nhưng có quyền thay mã của dịch vụ đang sở hữu quyền đọc cơ sở dữ liệu có thể tạo ra một đường truy cập gián tiếp. Cần biết mã mới có được thực thi tự động không, quá trình triển khai có kiểm soát gì và dịch vụ chạy dưới danh tính nào.
+For example, an account that does not need to read a database directly yet holds permission to replace code of a service that owns database read permissions can create an indirect access path. You must know whether new code executes automatically, what controls govern deployment, and which identity the service runs under.
 
-Sự tách biệt này cũng xuất hiện trong vận hành: một account dùng khi triển khai có thể cần thay tài nguyên, trong khi account dùng lúc ứng dụng chạy chỉ cần thực hiện nghiệp vụ. Không nên mang toàn bộ quyền triển khai vào danh tính runtime chỉ vì chúng thuộc cùng một ứng dụng.
+This separation also appears in operations: a deployment account may need to modify resources, while a runtime account only needs to execute business logic. Do not bring all deployment permissions into the runtime identity simply because both belong to the same application.
 
-## 5. Đặc quyền gián tiếp và khả năng đại diện cho account
+## 5. Indirect Privileges and the Ability to Represent an Account
 
-Đánh giá service account privilege cần xem cả hai hướng:
+Evaluating service account privilege requires examining both directions:
 
-- Service account có thể làm gì đối với tài nguyên hoặc danh tính khác?
-- Những bên nào có thể hành động với tư cách service account đó?
+- What can the service account do to other resources or identities?
+- Which parties can act as that service account?
 
-Một account có quyền hẹp vẫn có thể là điểm trung chuyển đến account mạnh hơn nếu nó được phép impersonate, tạo credential hoặc thay chính sách trust của account mạnh hơn.
+A narrow-permission account can still serve as a stepping stone to a stronger account if it is allowed to impersonate, create credentials for, or alter trust policies of the stronger account.
 
-Ngược lại, một lập trình viên không có quyền đọc dữ liệu production trực tiếp có thể vẫn tiếp cận dữ liệu nếu người đó được triển khai mã tùy ý chạy dưới một service account có quyền đọc dữ liệu đó.
+Conversely, a developer lacking direct permission to read production data might still access that data if allowed to deploy arbitrary code running under a service account with read permission.
 
 ```mermaid
 flowchart LR
-    U[Danh tính triển khai] -->|Có quyền đưa mã vào workload| W[Workload production]
-    W -->|Được gắn và sử dụng danh tính| S[Service account]
-    S -->|Được đọc secret xác thực| K[Secret cơ sở dữ liệu]
-    K -->|Credential được DB chấp nhận| D[Dữ liệu nhạy cảm]
+    U[Deployment identity] -->|Allowed to push code into workload| W[Production workload]
+    W -->|Attached and using identity| S[Service account]
+    S -->|Allowed to read auth secret| K[Database secret]
+    K -->|Credential accepted by DB| D[Sensitive data]
 ```
 
-Sơ đồ mô tả một đường quyền có điều kiện, không khẳng định mọi quyền triển khai đều cho phép đọc mọi dữ liệu. Đường này chỉ tồn tại khi các cạnh tương ứng thực sự được phép và không bị các kiểm soát khác ngăn chặn. Nó cho thấy tại sao chỉ kiểm tra role trên cơ sở dữ liệu chưa đủ để kết luận người triển khai không thể truy cập dữ liệu.
+The diagram illustrates a conditional permission path, not an assertion that every deployment permission enables reading all data. This path exists only when the corresponding edges are actually permitted and unblocked by other controls. It shows why checking database roles alone is insufficient to conclude a deployer cannot access data.
 
-Các khả năng cần đặc biệt chú ý gồm:
+Capabilities deserving particular scrutiny include:
 
-1. Tạo hoặc lấy credential đại diện cho account khác.
-2. Thay role, thành viên group hoặc chính sách tài nguyên.
-3. Thay danh tính gắn với workload, hoặc chạy mã dưới danh tính mạnh hơn.
-4. Sửa pipeline, mã nguồn, artifact hoặc cấu hình sẽ được một thành phần đặc quyền thực thi.
-5. Đọc secret có thể mở ra quyền ở hệ thống khác.
+1. Creating or obtaining credentials representing another account.
+2. Modifying roles, group memberships, or resource policies.
+3. Changing the identity attached to a workload, or running code under a stronger identity.
+4. Modifying pipelines, source code, artifacts, or configs executed by a privileged component.
+5. Reading secrets that unlock permissions in other systems.
 
-Không chỉ tổng số permission, mà khả năng kết hợp chúng mới quyết định mức tác động. Quyền đọc một secret cộng với khả năng kết nối tới hệ thống đích có thể quan trọng hơn nhiều quyền đọc metadata thông thường.
+It is not only total permission count, but how permissions combine that determines impact. Permission to read one secret plus connectivity to the target system can outweigh dozens of ordinary metadata-read permissions.
 
-## 6. Áp dụng nguyên tắc ít quyền nhất
+## 6. Applying the Principle of Least Privilege
 
-Nguyên tắc ít quyền nhất là cấp đủ quyền để thực hiện công việc đã được xác định, trong phạm vi và thời gian cần thiết. Nó không có nghĩa cấp một role quản trị cho nhanh rồi trông chờ ứng dụng tự sử dụng cẩn thận.
+The principle of least privilege means granting enough permissions to perform the defined job, within the required scope and duration. It does not mean granting an admin role for speed and trusting the application to behave carefully.
 
-### Bắt đầu từ luồng nghiệp vụ
+### Start from the business flow
 
-Với job xuất hóa đơn, có thể liệt kê:
+For an invoice export job, one can enumerate:
 
-| Bước nghiệp vụ | Quyền dự kiến | Phạm vi cần giới hạn |
+| Business step | Intended permission | Scope to restrict |
 | --- | --- | --- |
-| Tìm các hóa đơn đủ điều kiện xuất | Liệt kê hoặc tìm kiếm hóa đơn | Tenant và trạng thái cần xử lý |
-| Đọc nội dung hóa đơn | Đọc hóa đơn | Các hóa đơn thuộc phạm vi được phép |
-| Ghi tệp xuất | Tạo đối tượng | Vùng lưu trữ đầu ra được chỉ định |
-| Gửi trạng thái chạy | Ghi sự kiện hoặc metric được phép | Điểm nhận quan sát của dịch vụ |
+| Find invoices eligible for export | List or search invoices | Tenant and status to process |
+| Read invoice contents | Read invoices | Invoices within permitted scope |
+| Write export file | Create objects | Designated output storage area |
+| Emit execution status | Write permitted events or metrics | Service observability endpoint |
 
-Quyền liệt kê không luôn đồng nghĩa quyền đọc từng đối tượng, và quyền tạo không luôn đồng nghĩa quyền ghi đè hoặc xóa. Phải đối chiếu mô hình quyền thực tế của API.
+List permission does not always imply permission to read individual objects, and create permission does not always imply overwrite or delete. Reconcile against the API's actual permission model.
 
-Ngoài đường chạy thành công, cần xem các luồng khởi động, lấy cấu hình, xử lý lỗi, retry, khôi phục và tác vụ định kỳ. Tuy nhiên, “có thể một ngày nào đó cần” không phải lý do đủ để giữ quyền quản trị vĩnh viễn.
+Beyond the happy path, inspect startup flows, config loading, error handling, retries, recovery, and periodic tasks. However, "might need it someday" is not sufficient reason to hold administrative permissions permanently.
 
-### Giới hạn phạm vi theo ranh giới có ý nghĩa
+### Bound scope along meaningful boundaries
 
-Có thể tách account theo môi trường, nhóm dịch vụ, mức đặc quyền hoặc tenant khi yêu cầu cô lập cần đến. Không nhất thiết tạo một account cho mọi hàm; điều quan trọng là account dùng chung không làm mất một ranh giới tin cậy cần bảo vệ.
+Accounts can be separated by environment, service group, privilege level, or tenant when isolation demands it. It is unnecessary to create an account for every function; what matters is that a shared account does not dissolve a trust boundary requiring protection.
 
-Nếu hai workload có nhu cầu quyền khác nhau rõ rệt, dùng một account chung sẽ khiến mỗi workload thừa hưởng tập quyền phục vụ cả hai. Tách danh tính giúp giảm quyền dư thừa và cải thiện truy vết.
+If two workloads have markedly different permission needs, sharing one account causes each workload to inherit permissions serving both. Separating identities cuts excess permissions and improves traceability.
 
-### Giới hạn quyền nhạy cảm theo thời gian
+### Time-bound sensitive privileges
 
-Một công việc bảo trì có thể cần đặc quyền trong một khoảng thời gian ngắn. Khi nền tảng và quy trình hỗ trợ, có thể cấp quyền tạm thời với điều kiện kích hoạt, thời điểm kết thúc và bằng chứng sử dụng.
+A maintenance task may need elevated privileges for a short duration. Where supported by platforms and processes, grant temporary privileges with activation conditions, an end time, and usage evidence.
 
-Tác vụ đặc quyền nên được tách khỏi tiến trình phục vụ thông thường nếu có thể. Một web service chạy liên tục không cần giữ quyền sửa schema chỉ vì quá trình triển khai thỉnh thoảng thực hiện migration.
+Privileged tasks should be separated from normal serving processes whenever possible. A continuously running web service does not need to keep schema-alteration permissions simply because deployments occasionally run migrations.
 
-Quyền tạm thời vẫn cần đúng phạm vi. Cấp quyền quản trị quá rộng trong mười phút có thể đủ để tạo một đường truy cập dài hạn khác nếu không kiểm soát các thao tác tạo credential và thay chính sách.
+Temporary permissions still require proper scoping. Granting overly broad administrative permissions for ten minutes can suffice to establish another long-lived access path if credential creation and policy edits are left unchecked.
 
-## 7. Lập hồ sơ quyền trước khi cấp
+## 7. Documenting Permissions Before Granting
 
-Một hồ sơ cấp quyền giúp người duyệt hiểu tại sao quyền tồn tại và giúp người vận hành biết khi nào có thể thu hồi. Thông tin nên gồm:
+A permission grant record helps approvers understand why a permission exists and helps operators know when it can be revoked. Information should include:
 
 ```text
 Service account: invoice-exporter-prod
-Workload sử dụng: job xuất hóa đơn cuối ngày
-Chủ sở hữu: nhóm báo cáo
-Môi trường: production
-Nhu cầu: đọc hóa đơn tenant-42, tạo tệp xuất trong vùng lưu trữ đã chỉ định
-Ngoài phạm vi: xóa hóa đơn, quản lý người dùng, thay IAM, tạo credential cho account khác
-Thời điểm rà soát: theo chu kỳ và khi nghiệp vụ thay đổi
-Bằng chứng kiểm chứng: trường hợp được phép và trường hợp bị từ chối
+Consuming workload: end-of-day invoice export job
+Owner: reporting team
+Environment: production
+Need: read tenant-42 invoices, create export files in designated storage area
+Out of scope: delete invoices, manage users, alter IAM, create credentials for other accounts
+Review cadence: periodic and upon business changes
+Verification evidence: allowed test cases and denied test cases
 ```
 
-Đây là biểu mẫu ý tưởng, không phải cú pháp policy cho một sản phẩm cụ thể. Các giới hạn mô tả trong hồ sơ phải được triển khai bằng cơ chế thực thi phù hợp, không chỉ tồn tại trong tài liệu.
+This is a conceptual form, not policy syntax for a specific product. Constraints described in the record must be implemented using proper enforcement mechanisms, rather than existing only on paper.
 
-Người cấp quyền cần xem thêm những bên có thể sử dụng account và quyền quản lý chính account đó. Nếu account bị cấp quyền mới, mọi bên vốn đã có khả năng đại diện cho nó có thể nhận thêm tác động từ thay đổi này.
+Grantors must also inspect who can use the account and who administers the account itself. If an account receives a new permission, every party already capable of representing it gains increased impact from that change.
 
-Vì vậy, thay đổi role của service account và thay đổi danh sách bên được impersonate account nên được xem xét cùng nhau. Mỗi thay đổi có thể trông nhỏ khi nhìn riêng, nhưng kết hợp lại có thể mở quyền production cho một nguồn không mong muốn.
+Therefore, modifying a service account's roles and modifying the list of parties permitted to impersonate it should be reviewed together. Each change may look small in isolation, yet combined they can open production permissions to an unintended source.
 
-## 8. Kiểm chứng quyền bằng cả trường hợp cho phép và từ chối
+## 8. Verifying Permissions with Both Allow and Deny Cases
 
-Một request nghiệp vụ chạy thành công chỉ chứng minh rằng đường đó đang hoạt động. Nó không chứng minh account đã bị giới hạn đúng.
+A successful business request only proves that specific path works. It does not prove the account is properly bounded.
 
-Với account xuất hóa đơn, bộ tình huống kiểm chứng có thể là:
+For the invoice export account, a verification suite might include:
 
-| Tình huống | Kết quả dự kiến |
+| Case | Expected outcome |
 | --- | --- |
-| Đọc hóa đơn thuộc tenant được cấp | Cho phép |
-| Đọc hóa đơn của tenant ngoài phạm vi | Từ chối |
-| Tạo tệp trong vùng xuất được cấp | Cho phép |
-| Ghi vào vùng lưu trữ của dịch vụ khác | Từ chối |
-| Xóa hóa đơn nguồn | Từ chối |
-| Gán thêm role hoặc tạo credential cho account khác | Từ chối |
-| Credential staging yêu cầu nhận danh tính production | Từ chối theo chính sách trust |
+| Read an invoice belonging to the granted tenant | Allowed |
+| Read an invoice of an out-of-scope tenant | Denied |
+| Create a file in the granted export area | Allowed |
+| Write to another service's storage area | Denied |
+| Delete source invoices | Denied |
+| Assign extra roles or create credentials for another account | Denied |
+| Staging credential requests production identity | Denied per trust policy |
 
-Khi kiểm chứng, cần biết principal thực sự được hệ thống nhìn thấy. Một công cụ thử nghiệm có thể vô tình dùng credential cá nhân của quản trị viên hoặc một credential dự phòng thay vì service account cần kiểm tra. Kết quả thành công khi đó không có giá trị chứng minh quyền của account mục tiêu.
+During verification, know which principal the system actually sees. A test tool might accidentally use an administrator's personal credential or a fallback credential instead of the target service account. A passing result then proves nothing about the target account's permissions.
 
-Có thể sử dụng công cụ phân tích policy của nền tảng, kiểm tra cấu hình và thử nghiệm trong phạm vi được phép. Mỗi cách có giới hạn: mô phỏng có thể không phản ánh mọi điều kiện runtime, còn log chỉ phản ánh các sự kiện đã xảy ra và được ghi nhận.
+Platform policy analyzers, config checks, and authorized-scope testing can all be used. Each has limits: simulation may miss runtime conditions, while logs reflect only events that occurred and were recorded.
 
-Không kết luận một permission không cần thiết chỉ vì không thấy nó trong log vài ngày. Một job theo quý hoặc một luồng khôi phục ít dùng có thể chưa xuất hiện trong cửa sổ quan sát. Cần đối chiếu nhu cầu nghiệp vụ, mã hoặc thiết kế đã được xác nhận và bằng chứng vận hành trước khi bỏ quyền.
+Do not conclude a permission is unneeded merely because it does not appear in a few days of logs. A quarterly job or a rarely invoked recovery flow may not appear inside the observation window. Reconcile business requirements, confirmed code or design, and operational evidence before removing permissions.
 
-Ngược lại, việc một permission từng được sử dụng cũng không chứng minh nó còn cần thiết hoặc được dùng hợp lệ. Lượt sử dụng có thể đến từ cấu hình cũ, thao tác sai hoặc một workload không nên dùng chung account.
+Conversely, past usage of a permission does not prove it remains necessary or legitimately used. Usage could come from stale configuration, misconfiguration, or an unrelated workload sharing the account.
 
-## 9. Thay đổi và thu hồi quyền an toàn
+## 9. Modifying and Revoking Permissions Safely
 
-Khi giảm quyền của một account đang phục vụ nhiều workload, cần xác định bên phụ thuộc trước. Một quy trình triển khai có thể gồm:
+When reducing permissions of an account serving multiple workloads, identify dependent parties first. A rollout process may include:
 
-1. Xác nhận chủ sở hữu, workload sử dụng và tập quyền hiệu lực hiện tại.
-2. Xây dựng tập quyền đích gắn với nhu cầu đã được phê duyệt.
-3. Kiểm chứng ở môi trường phù hợp, gồm cả trường hợp bị từ chối.
-4. Triển khai theo phạm vi kiểm soát được và theo dõi lỗi phân quyền.
-5. Xác nhận quyền cũ đã thực sự bị loại bỏ tại bên thực thi.
+1. Confirm owner, consuming workloads, and current effective permission set.
+2. Build the target permission set tied to approved requirements.
+3. Verify in an appropriate environment, including expected denial cases.
+4. Roll out within a controlled blast radius and monitor authorization errors.
+5. Confirm old permissions are genuinely removed at the enforcement point.
 
-Nếu một thao tác thiếu quyền, cần xác định hành động và tài nguyên bị từ chối rồi điều chỉnh đúng phần còn thiếu. Không tự động gán role quản trị khi gặp lỗi để khôi phục dịch vụ. Việc sửa lỗi vận hành không được biến thành cơ chế mở rộng quyền không có giới hạn.
+If an operation lacks a permission, identify the denied action and resource and adjust only the missing piece. Never automatically assign an administrative role on failure just to restore service. Operational troubleshooting must not become an unbounded privilege-expansion mechanism.
 
-Khi thu hồi, cần phân biệt:
+When revoking, distinguish:
 
-- Gỡ role hoặc policy cấp quyền.
-- Ngăn cấp credential mới.
-- Thu hồi credential hoặc phiên đã cấp.
-- Xử lý kết nối hoặc công việc đã bắt đầu dưới quyền cũ.
+- Removing roles or granting policies.
+- Blocking new credential issuance.
+- Revoking already-issued credentials or sessions.
+- Handling connections or jobs started under old permissions.
 
-Một access token có thể chứa thông tin quyền tại thời điểm phát hành; một API khác có thể tra cứu chính sách hiện hành trên mỗi lần gọi. Hiệu lực của thay đổi phụ thuộc cơ chế đó, cache và thời gian đồng bộ. Không mặc định gỡ role là mọi token hoặc phiên đang tồn tại mất hiệu lực ngay lập tức.
+An access token may embed permission claims at issuance time; another API may look up current policy on every call. When a change takes effect depends on that mechanism, caches, and sync times. Do not assume removing a role immediately invalidates every active token or session.
 
-Khi sự cố yêu cầu chặn nhanh, cần phối hợp các cơ chế mà hệ thống hỗ trợ, chẳng hạn chặn tại tài nguyên, ngăn cấp token và xử lý phiên. Đồng thời phải xác nhận rằng bên đang bị chặn không còn một đường khác để nhận lại quyền.
+When an incident demands rapid blocking, coordinate platform-supported mechanisms such as resource-side blocks, stopping token issuance, and session termination. Simultaneously confirm the blocked party has no alternate path to re-acquire permissions.
 
-## 10. Rà soát đặc quyền trong suốt vòng đời
+## 10. Reviewing Privileges Throughout the Lifecycle
 
-Quyền thường tích lũy qua nhiều thay đổi: service thêm chức năng mới, account vào thêm group, role được mở rộng hoặc tài nguyên chuyển sang phạm vi cha rộng hơn. Không phải lúc nào người vận hành cũng gán trực tiếp một role mới lên account.
+Permissions often accumulate over multiple changes: a service adds features, an account joins extra groups, a role expands, or a resource moves under a broader parent scope. Operators do not always attach a brand-new role directly onto the account.
 
-Các sự kiện nên kích hoạt rà soát gồm:
+Events that should trigger a review include:
 
-- Nghiệp vụ hoặc nguồn dữ liệu thay đổi.
-- Workload đổi môi trường, nhóm chủ sở hữu hoặc phương thức triển khai.
-- Thay đổi role, thành viên group, chính sách tài nguyên hoặc trust.
-- Thêm bên được phép tạo credential, impersonate hoặc gắn account vào workload.
-- Workload bị ngừng sử dụng, sáp nhập hoặc thay thế.
-- Phát hiện credential bị lộ hoặc hành vi sử dụng bất thường.
+- Business logic or data sources change.
+- Workload changes environment, owning team, or deployment method.
+- Changes to roles, group memberships, resource policies, or trust.
+- Adding parties permitted to create credentials, impersonate, or attach the account to workloads.
+- Workload is retired, merged, or replaced.
+- Credential exposure or anomalous usage is detected.
 
-Account không còn workload sử dụng vẫn có thể giữ nhiều quyền và credential còn hiệu lực. Ngừng một job không tự động thu hồi quyền của account đó. Vòng đời kết thúc cần xử lý cả quyền truy cập, credential, quan hệ trust và tài nguyên phụ thuộc.
+An account with no remaining consuming workloads can still hold extensive permissions and valid credentials. Stopping a job does not automatically revoke that account's permissions. End-of-lifecycle handling must address access permissions, credentials, trust relationships, and dependent resources.
 
-Không nên xóa account chỉ dựa trên việc không thấy hoạt động trong một thời gian ngắn. Cần xác minh các công việc ít chạy và kế hoạch khôi phục. Sau khi xác nhận không còn nhu cầu, mới thực hiện vô hiệu hóa và dọn dẹp theo quy trình có thể kiểm chứng.
+Do not delete an account solely due to short-term inactivity. Verify infrequent jobs and recovery plans. Only once confirmed unneeded should disabling and cleanup proceed via a verifiable process.
 
-## 11. Kiểm toán và phát hiện sử dụng đặc quyền
+## 11. Auditing and Detecting Privilege Usage
 
-Hai loại sự kiện đều quan trọng: **thay đổi quyền** và **sử dụng quyền**. Log gọi API không đủ nếu không biết ai đã cấp role hoặc sửa trust trước đó.
+Both event categories matter: **permission changes** and **permission usage**. API call logs alone are insufficient without knowing who granted a role or altered trust earlier.
 
-Đối với thay đổi quyền, nên ghi nhận bên thực hiện, account bị tác động, nội dung thay đổi, phạm vi tài nguyên, thời điểm và tham chiếu phê duyệt khi quy trình có yêu cầu. Đối với sử dụng quyền, nên ghi principal được xác thực, hành động, tài nguyên, kết quả và mã tương quan.
+For permission changes, record the actor, affected account, change details, resource scope, timestamp, and approval reference when required by process. For permission usage, record the authenticated principal, action, resource, outcome, and correlation ID.
 
-Nếu có impersonation hoặc delegation, cần giữ dấu vết actor ban đầu và danh tính được đại diện theo khả năng của nền tảng. Chỉ ghi tên service account đích có thể làm mất thông tin bên đã kích hoạt thao tác.
+Where impersonation or delegation occurs, preserve traces of both the original actor and the represented identity per platform capabilities. Logging only the target service account name can obscure who triggered the operation.
 
-Các tín hiệu đáng chú ý gồm account đọc dữ liệu ngoài mẫu thông thường, truy cập từ nguồn workload không dự kiến, tạo credential mới, sửa IAM hoặc được sử dụng sau khi ứng dụng đã ngừng hoạt động. Những tín hiệu này cần được đối chiếu với ngữ cảnh vận hành; không phải mọi thay đổi tần suất đều là sự cố.
+Notable signals include accounts reading outside typical patterns, access from unexpected workload sources, new credential creation, IAM edits, or usage after an application was retired. Correlate these signals with operational context; not every frequency shift is an incident.
 
-Log không được chứa token, mật khẩu hoặc private key. Việc theo dõi đặc quyền cần hỗ trợ điều tra mà không tạo thêm nơi rò rỉ credential.
+Logs must never contain tokens, passwords, or private keys. Privilege monitoring must aid investigation without creating another credential leak vector.
 
-## 12. Những ngộ nhận cần tránh
+## 12. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu phù hợp |
+| Misconception | Accurate understanding |
 | --- | --- |
-| Service account là tài khoản máy nên có thể cấp quyền rộng | Phần mềm vẫn có thể bị xâm nhập; quyền cần bám sát công việc |
-| Chỉ role quản trị mới là đặc quyền nguy hiểm | Đọc secret, sửa pipeline hoặc impersonate có thể tạo tác động lớn |
-| Credential ngắn hạn giải quyết quyền dư thừa | Thời hạn giới hạn thời gian, không tự giới hạn hành động và tài nguyên |
-| Chỉ cần xem role gán trực tiếp | Quyền có thể đến từ group, phạm vi cha, policy tài nguyên và đường ủy quyền |
-| Chỉ người đọc được secret mới dùng được account | Quyền triển khai, gắn danh tính hoặc xin token cũng có thể tạo khả năng đại diện |
-| Test thành công nghĩa là phân quyền đã đúng | Cần kiểm tra cả thao tác ngoài phạm vi phải bị từ chối |
-| Gỡ role là mọi phiên cũ bị chặn ngay | Phải xác minh cách thực thi quyền, token, cache và phiên |
-| Account không hoạt động thì không còn rủi ro | Quyền và credential có thể vẫn còn tồn tại |
+| Service accounts are machine accounts so broad permissions are fine | Software can still be compromised; permissions must fit the job |
+| Only admin roles are dangerous privileges | Reading secrets, altering pipelines, or impersonation can have huge impact |
+| Short-lived credentials solve excessive permissions | Lifetime bounds duration, not actions or resources |
+| Only directly assigned roles matter | Permissions can come from groups, parent scopes, resource policies, and delegation paths |
+| Only people who can read secrets can use the account | Deployment, identity-attachment, or token-request rights also grant representation ability |
+| Passing tests mean authorization is correct | Out-of-scope actions must also be tested for denial |
+| Removing a role blocks all old sessions immediately | Must verify enforcement mechanics, tokens, caches, and sessions |
+| Inactive accounts carry no risk | Permissions and credentials may still persist |
 
-Service account privilege cần được nhìn như khả năng hành động thực tế của một danh tính máy, bao gồm các đường đại diện và quyền gián tiếp. Thiết kế tốt gắn từng quyền với nhu cầu rõ ràng, bảo vệ đường thay đổi đặc quyền, kiểm chứng giới hạn tại tài nguyên và duy trì khả năng thu hồi khi nhu cầu kết thúc hoặc có sự cố.
+Service account privilege must be viewed as the actual capability to act of a machine identity, including representation paths and indirect privileges. Sound design ties every permission to clear need, guards privilege-change paths, verifies resource boundaries, and preserves revocation capability when needs end or incidents occur.

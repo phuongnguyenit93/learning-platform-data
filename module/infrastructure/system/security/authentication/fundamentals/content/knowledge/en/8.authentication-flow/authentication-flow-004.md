@@ -1,112 +1,112 @@
-# Challenge và response
+# Challenge and Response
 
-## 1. Challenge–response là gì?
+## 1. What is challenge–response?
 
-**Challenge–response** là một mẫu giao thức xác thực: bên xác minh (*verifier*) đưa ra một yêu cầu thử thách (*challenge*), còn bên đang chứng minh danh tính (*claimant/prover*) tạo một **response** dựa trên credential hoặc một bí mật/khóa mà mình kiểm soát. Verifier kiểm tra response theo quy tắc giao thức rồi mới quyết định có chấp nhận bằng chứng xác thực hay không.
+**Challenge–response** is an authentication protocol pattern: the verifying party (*verifier*) issues a challenge (*challenge*), and the party proving identity (*claimant/prover*) produces a **response** derived from a credential or secret/key it controls. The verifier validates the response against protocol rules before deciding whether to accept the authentication evidence.
 
-Điểm cốt lõi là **chứng minh quyền kiểm soát credential trong một lần tương tác cụ thể**. Nếu thiết kế đúng, bên chứng minh có thể không cần gửi nguyên khóa bí mật. Ví dụ, thiết bị dùng khóa riêng để ký một challenge ngẫu nhiên; máy chủ dùng khóa công khai đã đăng ký để kiểm tra chữ ký.
+The core idea is **proving control of a credential during a specific interaction**. When designed properly, the prover does not need to transmit the raw secret key. For example, a device uses its private key to sign a random challenge; the server uses the registered public key to verify the signature.
 
-Ví dụ trực giác: thay vì hỏi “Mật khẩu của bạn là gì?”, dịch vụ gửi một chuỗi ngẫu nhiên chưa từng dùng. Thiết bị tạo chữ ký trên chuỗi đó bằng khóa riêng mà dịch vụ đã biết khóa công khai tương ứng. Chữ ký kiểm tra được và đúng ngữ cảnh cho thấy người phản hồi **có khả năng sử dụng khóa** tại thời điểm này. Điều đó không tự chứng minh ai đang cầm thiết bị ngoài đời, tài khoản có quyền gì, hay hành động sau đăng nhập có hợp lệ không.
+Intuitive example: instead of asking "What is your password?", the service sends an unused random string. The device generates a signature over that string using a private key whose matching public key the service already knows. A valid signature in the right context shows the responder **can use that key** right now. That alone does not prove who physically holds the device, what permissions the account has, or whether subsequent actions after login are authorized.
 
-Đây là nội dung thuộc chương **Authentication flow** của module `SECURITY_AUTHENTICATION_FUNDAMENTALS`: người học cần hiểu luồng credential → challenge → bằng chứng → xác minh → phiên/token, nhận biết các ranh giới tin cậy và phòng chống phishing, replay, lạm dụng đăng nhập trong thiết kế thực tế.
+This lesson belongs to the **Authentication flow** chapter of the `SECURITY_AUTHENTICATION_FUNDAMENTALS` module: learners need to understand the credential → challenge → evidence → verification → session/token flow, recognize trust boundaries, and defend against phishing, replay, and login abuse in practical designs.
 
-| Thuật ngữ | Vai trò |
+| Term | Role |
 | --- | --- |
-| **Claimant / prover** | Bên muốn chứng minh quyền kiểm soát credential; có thể là người dùng trên thiết bị hoặc dịch vụ máy–máy. |
-| **Verifier** | Bên kiểm tra response và quyết định bằng chứng có hợp lệ theo giao thức không. |
-| **Credential / key** | Bí mật chia sẻ, khóa riêng, hoặc dữ liệu xác thực đã gắn với principal. |
-| **Challenge** | Dữ liệu hoặc thông điệp do giao thức quy định để làm mới và ràng buộc lần chứng minh. |
-| **Response** | MAC, chữ ký, giá trị chứng minh hoặc cấu trúc phản hồi được tính từ challenge và credential. |
-| **Principal** | Danh tính mà verifier ánh xạ từ credential đã được đăng ký hoặc cấp phát. |
-| **Authentication result** | Kết quả xác minh có ngữ cảnh, sau đó có thể dẫn tới session/token theo chính sách. |
+| **Claimant / prover** | Party proving control of a credential; can be a user on a device or a machine-to-machine service. |
+| **Verifier** | Party validating the response and deciding whether the evidence satisfies the protocol. |
+| **Credential / key** | Shared secret, private key, or registered authentication material bound to a principal. |
+| **Challenge** | Protocol-defined data or message ensuring freshness and binding for the proof attempt. |
+| **Response** | MAC, signature, proof value, or structured payload computed from the challenge and credential. |
+| **Principal** | Identity mapped by the verifier from a registered or provisioned credential. |
+| **Authentication result** | Context-bound verification outcome, which may then lead to a session/token per policy. |
 
-Không phải mọi hệ thống đăng nhập đều sử dụng challenge–response theo cùng cách. Việc gửi mật khẩu qua một kết nối TLS được bảo vệ, nhập TOTP theo đồng hồ, chạy WebAuthn, xác thực mTLS hay thực hiện một giao thức PAKE có **cơ chế chống replay, kiểm tra bí mật và ranh giới tin cậy khác nhau**.
+Not every login system uses challenge–response the same way. Sending a password over a protected TLS connection, entering time-based TOTP, running WebAuthn, authenticating with mTLS, or executing a PAKE protocol all have **different replay protections, secret checks, and trust boundaries**.
 
-## 2. Luồng cơ bản và điểm ra quyết định
+## 2. Basic flow and decision points
 
 ~~~mermaid
 sequenceDiagram
     autonumber
     participant C as Client/prover
     participant V as Verifier
-    participant S as Kho challenge/credential
-    C->>V: Bắt đầu xác thực: principal hoặc credential hint
-    V->>S: Tạo challenge mới, lưu ngữ cảnh và hạn dùng
-    S-->>V: challengeId và challenge
-    V-->>C: challengeId, challenge, tham số giao thức
-    C->>C: Tạo response bằng credential/khóa
+    participant S as Challenge/credential store
+    C->>V: Start authentication: principal or credential hint
+    V->>S: Create fresh challenge, save context and expiration
+    S-->>V: challengeId and challenge
+    V-->>C: challengeId, challenge, protocol params
+    C->>C: Compute response using credential/key
     C->>V: challengeId, response
-    V->>S: Tải record và credential đã đăng ký
-    S-->>V: Record, principal và trạng thái
-    V->>V: Kiểm tra response, mục đích và ngữ cảnh
-    V->>S: Đánh dấu challenge đã dùng theo thao tác nguyên tử
-    S-->>V: Thành công hoặc đã hết hạn/đã dùng
-    alt Bằng chứng và chính sách hợp lệ
-        V-->>C: Thiết lập phiên/token theo chính sách
-    else Không hợp lệ
-        V-->>C: Từ chối, phản hồi lỗi không làm lộ bí mật
+    V->>S: Load record and registered credential
+    S-->>V: Record, principal, and status
+    V->>V: Verify response, purpose, and context
+    V->>S: Mark challenge consumed atomically
+    S-->>V: Success or expired/already used
+    alt Evidence and policy valid
+        V-->>C: Establish session/token per policy
+    else Invalid
+        V-->>C: Reject with error leaking no secrets
     end
 ~~~
 
-Đây là sơ đồ khái niệm. Khi triển khai, một số giao thức tự mã hóa challenge vào thông điệp; một số dùng trạng thái phía server; một số handshake có thêm nhiều bước và xác nhận hai chiều. Việc đánh dấu đã dùng phải **gắn với quyết định thành công của lần chứng minh**, ngăn nhiều yêu cầu đồng thời dùng lại cùng challenge. Khi kiểm tra thất bại, hệ thống có thể từ chối hoặc hủy challenge theo chính sách chống lạm dụng; không nên tạo khả năng khóa tài khoản dễ dàng vì người ngoài cố ý gửi response sai.
+This is a conceptual diagram. In practice, some protocols encode the challenge directly inside messages; some maintain server-side state; some handshakes involve extra round trips and mutual confirmation. Marking a challenge as consumed must be **tied to the acceptance of a valid proof**, preventing concurrent requests from reusing the same challenge. When validation fails, the system may reject or invalidate the challenge per anti-abuse policy; avoid making accounts trivially lockable by outsiders intentionally sending bad responses.
 
-Ba kết luận cần tách biệt:
+Three conclusions must be separated:
 
-1. **Response hợp lệ:** bên phản hồi thỏa điều kiện mật mã hoặc quy tắc kiểm tra đối với challenge.
-2. **Authentication thành công:** response hợp lệ **và** credential/principal được phép sử dụng trong ngữ cảnh hiện tại.
-3. **Hành động được phép:** authorization, trạng thái tài khoản, yêu cầu step-up và chính sách nghiệp vụ cũng cho phép thao tác.
+1. **Valid response:** the responder satisfied the cryptographic or validation rule for the challenge.
+2. **Authentication succeeded:** the response is valid **and** the credential/principal is permitted in the current context.
+3. **Action permitted:** authorization, account status, step-up requirements, and business policy also allow the operation.
 
-Một response được tính đúng bằng khóa đã bị thu hồi không được chấp nhận. Một response được chấp nhận để **đăng nhập** không tự cấp quyền **chuyển tiền**.
+A mathematically valid response produced with a revoked key must be rejected. A response accepted for **login** does not automatically authorize a **money transfer**.
 
-## 3. Challenge tốt cần những thuộc tính nào?
+## 3. What properties does a good challenge need?
 
-### 3.1. Tính mới, tính duy nhất và tính khó đoán
+### 3.1. Freshness, uniqueness, and unpredictability
 
-Trong nhiều giao thức, challenge là một **nonce** (*number used once*): giá trị dùng cho một lần chứng minh. Để bảo vệ trước việc dự đoán hoặc chuẩn bị response từ trước, nonce do verifier tạo bằng **CSPRNG** và có độ ngẫu nhiên đủ lớn theo đặc tả giao thức.
+In many protocols, the challenge is a **nonce** (*number used once*): a value used for a single proof attempt. To defend against prediction or pre-computing responses, nonces are generated by the verifier using a **CSPRNG** with sufficient entropy per the protocol specification.
 
-Ví dụ Node.js tạo 32 byte ngẫu nhiên:
+Node.js example generating 32 random bytes:
 
 ~~~ts
 import { randomBytes } from "node:crypto";
 
 const challenge = randomBytes(32).toString("base64url");
-// 32 byte ngẫu nhiên = 256 bit trước khi mã hóa.
-// Lưu ngữ cảnh phía server; chỉ gửi challenge qua kênh phù hợp.
+// 32 random bytes = 256 bits before encoding.
+// Store context server-side; transmit challenge only over an appropriate channel.
 ~~~
 
-Độ dài biểu diễn Base64URL không phải entropy; entropy đến từ đầu ra CSPRNG. Không tạo challenge bằng `Math.random()`, timestamp, ID tăng dần hoặc chuỗi đơn giản có thể đoán. Timestamp vẫn có ích cho **kiểm tra thời gian**, nhưng riêng timestamp không tạo challenge khó đoán.
+Base64URL representation length is not entropy; entropy comes from the CSPRNG output. Never generate challenges using `Math.random()`, timestamps, sequential IDs, or simple guessable strings. Timestamps are useful for **time checks**, yet timestamps alone do not produce unpredictable challenges.
 
-**Tính duy nhất** giúp tránh hai lần xác thực dùng chung dữ liệu thử thách. **Tính khó đoán** giúp chống người tấn công chuẩn bị response hợp lệ trước khi challenge được phát ra. Tuy nhiên, yêu cầu cụ thể về nonce, chống lặp và độ dài phụ thuộc từng giao thức; không nên tự đặt cấu trúc trái với đặc tả đã chuẩn hóa.
+**Uniqueness** prevents two authentication attempts from sharing challenge material. **Unpredictability** prevents attackers from pre-computing valid responses before a challenge is issued. However, exact rules for nonces, anti-replay, and length depend on the specific protocol; do not invent structures contrary to standardized specifications.
 
-### 3.2. Có hiệu lực trong khoảng thời gian ngắn
+### 3.2. Short validity window
 
-Một challenge thường có `issuedAt` và `expiresAt`, hoặc giới hạn tương đương. Hạn dùng càng dài thì cửa sổ khai thác challenge hoặc response bị lộ càng lớn. Khi quá hạn, verifier từ chối và client phải yêu cầu challenge mới.
+A challenge typically carries `issuedAt` and `expiresAt`, or an equivalent bound. The longer the lifetime, the larger the exposure window for a leaked challenge or response. Once expired, the verifier rejects it and the client must request a new challenge.
 
-Hạn dùng **không thay thế chống dùng lại**. Một response bị chụp trong cửa sổ 60 giây vẫn có thể bị kẻ tấn công gửi lần thứ hai nếu verifier không ghi nhận challenge đã được chấp nhận.
+Expiration **does not replace single-use replay protection**. A response captured within a 60-second window can still be submitted a second time by an attacker if the verifier does not record that the challenge was already accepted.
 
-### 3.3. Có mục đích và ngữ cảnh được xác thực
+### 3.3. Authenticated purpose and context
 
-Challenge nên gắn được với **ai, bên nào, tác vụ nào, phiên nào, credential nào**. Một nonce đơn độc không giải quyết hết tình huống response hợp lệ nhưng được chuyển sang giao thức hoặc mục đích khác.
+A challenge should bind to **who, which service, which operation, which session, and which credential**. A bare nonce alone does not prevent a valid response from being redirected to another protocol or purpose.
 
-| Trường hoặc ràng buộc | Mục đích bảo vệ |
+| Field or binding | Protection goal |
 | --- | --- |
-| `challengeId` và nonce ngẫu nhiên | Phân biệt lần thử; ngăn chấp nhận lặp. |
-| Principal hoặc credential ID dự kiến | Response của khóa A không bị ánh xạ tùy ý sang tài khoản B. |
-| Verifier / RP ID / audience | Phân biệt dịch vụ nhận và giới hạn nơi bằng chứng được sử dụng. |
-| Purpose và phiên bản giao thức | Ngăn dùng response “đăng nhập” thành response “đổi khóa” hoặc lẫn thông điệp giữa các protocol. |
-| Flow ID / session liên quan | Chống hoán đổi challenge–response giữa hai lượt đăng nhập đang diễn ra. |
-| Thời hạn và trạng thái `pending/used` | Giới hạn cửa sổ hiệu lực và ngăn phát lại. |
-| Nội dung hành động hoặc transaction digest khi cần | Gắn sự xác nhận với đúng hành động và tham số quan trọng. |
+| `challengeId` and random nonce | Distinguishes attempts; prevents duplicate acceptance. |
+| Expected principal or credential ID | Prevents a response from key A from being arbitrarily mapped to account B. |
+| Verifier / RP ID / audience | Identifies the target service and restricts where evidence is valid. |
+| Purpose and protocol version | Stops a "login" response from being used as a "change key" response or cross-protocol confusion. |
+| Flow ID / associated session | Prevents swapping challenge–response pairs across two concurrent login attempts. |
+| Expiration and `pending/used` state | Limits validity window and prevents replay. |
+| Action details or transaction digest when needed | Binds confirmation to the exact action and critical parameters. |
 
-Các thuộc tính trên có thể nằm trong **bản ghi tin cậy phía verifier**, trong **transcript được ký/MAC**, hoặc được bảo vệ bằng cơ chế chuẩn của giao thức. Chỉ gửi `purpose=transfer` ở trường client tự sửa được mà không kiểm tra hoặc ràng buộc nó khi xác minh **không** giúp bảo vệ mục đích.
+These attributes can live in a **trusted server-side verifier record**, inside a **signed/MACed transcript**, or be protected by standard protocol mechanisms. Simply sending `purpose=transfer` in a client-modifiable field without validating and binding it during verification provides **no** purpose protection.
 
-Không nên cứng nhắc ràng buộc authentication bằng IP hay User-Agent như bằng chứng mật mã: IP có thể thay đổi do mạng di động/NAT/proxy, còn User-Agent dễ giả mạo. Có thể dùng chúng làm tín hiệu đánh giá rủi ro, nhưng không thay cho kiểm tra khóa và phiên.
+Do not rigidly bind authentication to IP address or User-Agent as cryptographic proof: IPs change across mobile networks/NAT/proxies, and User-Agents are trivial to spoof. They can serve as risk signals, not replacements for key and session verification.
 
-## 4. Response được tính bằng gì?
+## 4. How is a response computed?
 
-### 4.1. Khóa bí mật chia sẻ: HMAC
+### 4.1. Shared secret key: HMAC
 
-Client và verifier cùng biết khóa bí mật entropy cao. Client tính **MAC** trên challenge cùng ngữ cảnh giao thức; verifier tính lại bằng khóa tương ứng và so sánh an toàn.
+Client and verifier share a high-entropy secret key. The client computes a **MAC** over the challenge and protocol context; the verifier recomputes it using the corresponding key and performs a constant-time comparison.
 
 ~~~text
 message = encode_canonical(
@@ -119,49 +119,49 @@ message = encode_canonical(
 response = HMAC-SHA256(shared_secret, message)
 ~~~
 
-`encode_canonical` phải được định nghĩa chặt chẽ, có phân tách trường không nhập nhằng; hai bên phải tạo **cùng một chuỗi byte**. Đừng nối tùy ý các chuỗi không có cách phân tách thống nhất, vì các tập trường khác nhau có thể tạo cùng transcript. Đây là nguyên lý, chưa phải một giao thức HMAC hoàn chỉnh cho production.
+`encode_canonical` must be strictly defined with unambiguous field framing; both sides must produce the **exact same byte sequence**. Never concatenate strings arbitrarily without framing, as distinct field sets could yield identical transcripts. This illustrates the concept, not a complete production HMAC protocol.
 
-Ưu điểm: secret không cần gửi trong mỗi response. Giới hạn: cả hai phía đều có khả năng tính MAC, nên verifier thường cũng nắm secret hoặc giá trị tương đương; nếu một bên bị xâm nhập thì credential có thể bị lạm dụng. Response bị chuyển tiếp **theo thời gian thực** vẫn là một nguy cơ nếu không có ràng buộc phù hợp.
+Advantage: the secret is never transmitted with each response. Limitation: both sides can compute the MAC, so the verifier typically holds the secret or an equivalent value; compromising either side allows credential abuse. **Real-time relay** of responses remains a risk without proper binding.
 
-**Không nên tự áp dụng HMAC(challenge, mật khẩu do người dùng đặt) như một “giao thức đăng nhập an toàn”.** Mật khẩu có entropy thấp; kẻ nghe thấy challenge và response có thể thử đoán mật khẩu ngoại tuyến. Các giao thức dùng mật khẩu cần chống tấn công từ điển và xử lý đúng việc lưu verifier, ví dụ PAKE được thiết kế chuyên biệt, hoặc kiến trúc mật khẩu qua TLS với băm mật khẩu an toàn ở server.
+**Do not improvise `HMAC(challenge, user-chosen-password)` as a "secure login protocol".** Passwords have low entropy; an eavesdropper observing the challenge and response can brute-force the password offline. Password-based protocols must resist offline dictionary attacks and handle verifier storage properly, such as a vetted **PAKE** protocol or passwords over TLS with secure server-side password hashing.
 
-### 4.2. Khóa bất đối xứng: chữ ký số
+### 4.2. Asymmetric keys: digital signatures
 
-Client giữ **khóa riêng**, verifier lưu **khóa công khai** gắn với credential. Client ký dữ liệu challenge và ngữ cảnh; verifier kiểm tra chữ ký:
+The client holds the **private key**, and the verifier stores the **public key** bound to the credential. The client signs the challenge and context; the verifier validates the signature:
 
 ~~~text
 response = Sign(private_key, transcript)
 accepted = Verify(public_key, transcript, response)
 ~~~
 
-Ưu điểm quan trọng là máy chủ không cần lưu khóa riêng của client để xác minh. Điều này giảm tác hại của việc lộ cơ sở dữ liệu chứa public key (vẫn cần bảo vệ việc đăng ký/thay đổi khóa). Tuy vậy, chữ ký đúng không chứng minh khóa được bảo vệ trước mã độc hoặc người dùng không bị lừa ký sai nội dung.
+A major advantage is that the server does not need the client's private key to verify. This lowers the blast radius of leaking a public-key database (key registration/changes still require protection). Still, a valid signature does not prove the key is safe from malware or that the user wasn't tricked into signing the wrong content.
 
-### 4.3. Các cơ chế có challenge nhưng không dùng cùng công thức
+### 4.3. Mechanisms using challenges with different formulas
 
-| Cơ chế | Vai trò của challenge / freshness | Lưu ý |
+| Mechanism | Role of challenge / freshness | Notes |
 | --- | --- | --- |
-| **WebAuthn/passkey** | Relying party tạo challenge; authenticator ký cấu trúc có ngữ cảnh client và RP ID. | Phải kiểm tra `challenge`, `origin`, RP ID hash, credential ID, chữ ký, cờ UP/UV và chính sách. |
-| **mTLS / TLS client certificate** | Handshake mật mã chứng minh khả năng dùng khóa riêng trong transcript được bảo vệ. | Dùng thư viện TLS chuẩn; kiểm tra trust chain, tên/định danh, hiệu lực và chính sách chứng chỉ. |
-| **PAKE (ví dụ một biến thể chuẩn)** | Hai bên trao đổi thông điệp giao thức để chứng minh bí mật mật khẩu mà hạn chế đoán ngoại tuyến. | Không tự ghép các phép hash/HMAC thay cho PAKE; phải dùng triển khai được đánh giá kỹ. |
-| **TOTP** | Giá trị thay đổi theo bước thời gian, thường không có challenge ngẫu nhiên do server gửi. | Mã có thể bị phishing, phát lại trong cửa sổ và cần chặn dùng lại theo chính sách. |
-| **OTP qua SMS/email** | Mã do dịch vụ phát và kiểm tra trong luồng; thực chất là chứng minh quyền tiếp cận kênh nhận mã. | Không mặc nhiên chống phishing hoặc chứng minh danh tính pháp lý. |
-| **Push approval** | Thiết bị nhận yêu cầu và có thể xác nhận số/thông tin ngữ cảnh. | Phải chống spam push, nhấn nhầm, mạo danh và xử lý hành động không đúng ý định. |
+| **WebAuthn/passkeys** | Relying party creates challenge; authenticator signs payload with client context and RP ID. | Must verify `challenge`, `origin`, RP ID hash, credential ID, signature, UP/UV flags, and policy. |
+| **mTLS / TLS client certificate** | Cryptographic handshake proves private-key capability over protected transcript. | Use standard TLS libraries; verify trust chain, identity, validity, and certificate policy. |
+| **PAKE (e.g., standard variants)** | Both sides exchange protocol messages proving password knowledge while resisting offline guessing. | Never cobble together hash/HMAC primitives in place of PAKE; use audited implementations. |
+| **TOTP** | Values rotate by time step, usually without a server-issued random challenge. | Codes can be phished, replayed within the window, and need reuse blocking per policy. |
+| **SMS/email OTP** | Service-issued code verified in flow; essentially proves access to the delivery channel. | Not inherently phishing-resistant or proof of legal identity. |
+| **Push approval** | Device receives prompt and can confirm numbers/context details. | Must mitigate push spam, accidental taps, impersonation, and unintended actions. |
 
-Do vậy, **challenge–response là mẫu thiết kế**, không phải tên của một thuật toán hay bằng chứng đủ rằng giao thức đã chống phishing.
+Therefore, **challenge–response is a design pattern**, not a specific algorithm name or proof by itself that a protocol is phishing-resistant.
 
-## 5. Ví dụ minh họa: kiểm tra HMAC challenge–response
+## 5. Illustrative example: verifying HMAC challenge–response
 
-Giả sử hai dịch vụ backend đã chia sẻ một secret ngẫu nhiên 32 byte qua cơ chế cấp phát được bảo vệ. Mục tiêu là xác thực dịch vụ A khi gọi một endpoint dành cho chính A. Ví dụ sau chỉ mô tả các kiểm soát cốt lõi; ứng dụng thực tế cần kho trạng thái bền vững, kiểm soát đồng thời, hạn mức thử, giám sát và cơ chế phân quyền.
+Suppose two backend services shared a 32-byte random secret via a protected provisioning mechanism. The goal is to authenticate service A when calling an endpoint dedicated to A. The example below illustrates core checks only; real systems need durable state storage, concurrency control, attempt limits, monitoring, and authorization.
 
-Khi phát challenge, verifier tạo nonce mới, ghi `challengeId`, `keyId`, `purpose`, `verifierId`, `flowId`, thời hạn và trạng thái `pending`. Những trường quyết định tin cậy phải được lưu ở phía server hoặc được xác thực mật mã; không nhận bản sao tùy ý do client sửa.
+When issuing a challenge, the verifier generates a fresh nonce and stores `challengeId`, `keyId`, `purpose`, `verifierId`, `flowId`, expiration, and `pending` status. Trust-critical fields must live server-side or be cryptographically authenticated; never trust arbitrary client-edited copies.
 
-Ví dụ pseudocode TypeScript cho phần **kiểm tra**:
+TypeScript pseudocode for **verification**:
 
 ~~~ts
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-// encodeFields là mã hóa nhị phân không nhập nhằng:
-// mỗi trường được gắn độ dài (length-prefix) và quy tắc UTF-8 rõ ràng.
+// encodeFields performs unambiguous binary encoding:
+// each field is length-prefixed with explicit UTF-8 rules.
 declare function encodeFields(...parts: (string | Buffer)[]): Buffer;
 declare function loadPendingChallenge(id: string): Promise<Challenge | null>;
 declare function loadActiveKey(keyId: string): Promise<KeyRecord | null>;
@@ -169,28 +169,28 @@ declare function consumeIfStillPending(
   challengeId: string,
   flowId: string,
   now: Date
-): Promise<boolean>; // Kiểm tra trạng thái và cập nhật atomically
+): Promise<boolean>; // Checks status and updates atomically
 declare function issueSessionFor(subjectId: string): Promise<unknown>;
 
 type Challenge = {
   id: string;
   keyId: string;
-  nonce: Buffer; // 32 byte ngẫu nhiên, tạo bởi verifier
+  nonce: Buffer; // 32 random bytes generated by verifier
   verifierId: string;
   purpose: "login";
   flowId: string;
   expiresAt: Date;
 };
 type KeyRecord = {
-  secret: Buffer; // ví dụ này: secret chung được bảo vệ
+  secret: Buffer; // for this example: protected shared secret
   subjectId: string;
   revoked: boolean;
 };
 
 async function finishAuthentication(
   challengeId: string,
-  flowId: string,             // flow được ràng buộc với client
-  receivedMac: Buffer,       // đã kiểm tra kích thước/định dạng
+  flowId: string,             // flow bound to client
+  receivedMac: Buffer,       // length/format already validated
   now: Date
 ) {
   const challenge = await loadPendingChallenge(challengeId);
@@ -215,8 +215,8 @@ async function finishAuthentication(
     return null;
   }
 
-  // Chỉ một request đồng thời được chuyển pending -> used.
-  // Điều kiện consume phải kiểm tra cả deadline và ràng buộc flow.
+  // Only one concurrent request may transition pending -> used.
+  // Consumption check must enforce both deadline and flow binding.
   const consumed = await consumeIfStillPending(challenge.id, flowId, now);
   if (!consumed) return null;
 
@@ -224,121 +224,121 @@ async function finishAuthentication(
 }
 ~~~
 
-**Các giả định bảo mật cần bổ sung khi dùng ví dụ:**
+**Security assumptions required alongside this example:**
 
-- `flowId` phải được ràng buộc với phiên bắt đầu xác thực qua cookie hoặc cơ chế giao thức đáng tin, không đơn thuần là chuỗi client tự chọn không được kiểm tra.
-- `verifierId` phải được kiểm tra với dịch vụ thực sự nhận response; không cho client tự đổi thành tên dịch vụ khác.
-- Kho challenge phải bảo đảm cập nhật **nguyên tử** (compare-and-set/transaction) và các node API nhìn thấy cùng trạng thái đã dùng; chỉ `get` rồi `set` trong hai thao tác riêng dễ bị race condition.
-- `loadActiveKey` phải trả về **đúng secret đã liên kết với chủ thể**, với trạng thái hiện tại, quyền/tenant hợp lệ và cách quản lý bí mật phù hợp. Đây chỉ là mô hình khóa chia sẻ cho backend tin cậy.
-- `issueSessionFor` chỉ thực thi sau mọi kiểm tra; phiên được cấp có expiry, chính sách thu hồi và kiểm tra quyền riêng. Cần chính sách rõ khi thao tác cấp phiên thất bại sau lúc challenge đã được tiêu thụ: client thường phải bắt đầu lượt mới.
-- Không log `key.secret`, nguyên response hoặc toàn bộ credential; giới hạn số lần thử, tốc độ tạo challenge, thời hạn, tổng số challenge đang pending và lỗi trả về công khai.
+- `flowId` must be bound to the session initiating authentication via a cookie or trusted protocol mechanism, not merely an unchecked client-chosen string.
+- `verifierId` must be checked against the service actually receiving the response; never let the client switch it to another service name.
+- The challenge store must guarantee **atomic** updates (compare-and-set/transaction) so API nodes share a consistent view of consumed state; separate `get` then `set` calls invite race conditions.
+- `loadActiveKey` must return the **exact secret linked to the principal**, with current status, valid tenant/permissions, and proper secret management. This shared-key model applies only to trusted backends.
+- `issueSessionFor` executes only after all checks pass; the issued session has expiration, revocation policy, and separate authorization checks. Define clear behavior if session issuance fails after challenge consumption: the client usually must start a new attempt.
+- Never log `key.secret`, full responses, or complete credentials; limit attempt counts, challenge creation rate, lifetime, total pending challenges, and public error details.
 
-Ví dụ cố tình **không** thay các chuẩn như WebAuthn, TLS hoặc PAKE. Khi có chuẩn phù hợp, nên dùng thư viện được đánh giá và không tự tạo giao thức mật mã bằng các đoạn mã minh họa.
+This example intentionally **does not** replace standards like WebAuthn, TLS, or PAKE. When a standard applies, use vetted libraries rather than inventing cryptographic protocols from illustrative snippets.
 
-## 6. Replay: tại sao “response đúng” vẫn có thể là tấn công?
+## 6. Replay: why can a "valid response" still be an attack?
 
-**Replay attack** là việc gửi lại một thông điệp xác thực đã được sử dụng hoặc quan sát trước đó để cố đạt cùng một kết quả. Nếu verifier chỉ kiểm tra chữ ký/MAC đúng với một challenge tĩnh, response hợp lệ hôm qua có thể được chấp nhận hôm nay.
+A **replay attack** resubmits a previously used or observed authentication message to achieve the same outcome. If a verifier only checks a signature/MAC against a static challenge, yesterday's valid response can be accepted today.
 
-Ví dụ sai:
+Flawed example:
 
 ~~~text
-Server: "Hãy ký chuỗi LOGIN."
+Server: "Please sign the string LOGIN."
 Client: Sign(private_key, "LOGIN") -> signature_1
-Attacker ghi lại signature_1.
-Hôm sau server vẫn yêu cầu ký "LOGIN".
-Attacker gửi lại signature_1 -> chữ ký vẫn đúng.
+Attacker records signature_1.
+Next day server still asks to sign "LOGIN".
+Attacker replays signature_1 -> signature still verifies.
 ~~~
 
-Ví dụ đúng hướng:
+Proper direction:
 
 ~~~text
-Lần 1: nonce_A ngẫu nhiên -> response_A -> chấp nhận 1 lần -> nonce_A USED
-Lần 2: nonce_B khác nonce_A -> chỉ response_B phù hợp
-Gửi lại response_A với nonce_A -> bị từ chối vì USED
-Gửi response_A với nonce_B -> sai chữ ký/MAC
+Attempt 1: random nonce_A -> response_A -> accepted once -> nonce_A USED
+Attempt 2: nonce_B != nonce_A -> only response_B matches
+Replaying response_A with nonce_A -> rejected because USED
+Sending response_A with nonce_B -> invalid signature/MAC
 ~~~
 
-**Freshness** thường cần nhiều lớp: nonce khó đoán, thời hạn ngắn, xác minh phiên/ngữ cảnh, và từ chối dùng lại khi giao thức yêu cầu. Một nonce không cần giữ bí mật; giá trị của nó nằm ở tính mới, tính khó đoán và cách verifier sử dụng đúng.
+**Freshness** usually requires multiple layers: an unpredictable nonce, short lifetime, session/context verification, and rejecting reuse where the protocol requires it. A nonce need not be secret; its security lies in freshness, unpredictability, and proper verifier handling.
 
-### 6.1. Replay và relay không giống nhau
+### 6.1. Replay and relay are not the same
 
-Chống replay **không đồng nghĩa** chống **relay/phishing theo thời gian thực**. Kẻ tấn công có thể mở phiên thật tới verifier, chuyển challenge tới nạn nhân, dụ nạn nhân tạo response rồi chuyển ngược lại **trước khi challenge bị dùng**. Khi đó response mới, hợp lệ và chưa từng phát lại.
+Anti-replay **does not equal** protection against **real-time relay/phishing**. An attacker can open a real session to the verifier, forward the challenge to a victim, trick the victim into generating a response, and relay it back **before the challenge is consumed**. In that case, the response is fresh, valid, and never previously replayed.
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Kẻ tấn công
-    participant V as Verifier thật
-    participant U as Nạn nhân
-    A->>V: Bắt đầu login
-    V-->>A: Challenge mới
-    A->>U: Chuyển tiếp challenge, dụ ký
-    U-->>A: Response hợp lệ
-    A->>V: Chuyển response trước khi hết hạn
-    V-->>A: Nếu giao thức thiếu ràng buộc: session
+    participant A as Attacker
+    participant V as Real verifier
+    participant U as Victim
+    A->>V: Start login
+    V-->>A: Fresh challenge
+    A->>U: Relay challenge, trick into signing
+    U-->>A: Valid response
+    A->>V: Forward response before expiration
+    V-->>A: If protocol lacks binding: session
 ~~~
 
-Để giảm kiểu tấn công này, giao thức cần ràng buộc bằng chứng với **bên xác minh/origin, kênh hoặc mục đích** phù hợp, kết hợp chống phishing ở cấp giao thức. WebAuthn được thiết kế để ràng buộc credential vào RP ID và client vào origin; một hệ thống tự thiết kế HMAC/chữ ký đơn giản không tự có thuộc tính đó.
+To mitigate this attack, protocols must bind evidence to the appropriate **verifier/origin, channel, or purpose**, paired with protocol-level phishing defenses. WebAuthn is designed to bind credentials to RP ID and clients to origin; a custom HMAC/signature scheme lacks this property by default.
 
-Nếu người dùng đang đăng nhập tại website giả, chỉ hiển thị logo hoặc tên miền trong nội dung challenge mà thiết bị/người dùng không xác minh độc lập, thì kẻ tấn công vẫn có thể lừa họ phản hồi. **Định danh verifier phải được kiểm tra bởi thành phần tin cậy**, không chỉ ghi vào chuỗi hiển thị.
+If a user logs in on a spoofed website that merely displays a logo or domain inside a challenge string without independent verification by the device/user, the attacker can still trick them into responding. **Verifier identity must be checked by a trusted component**, not merely printed in display text.
 
-## 7. WebAuthn/passkey: challenge–response có ràng buộc origin
+## 7. WebAuthn/passkeys: origin-bound challenge–response
 
-Với WebAuthn, server của **relying party (RP)** tạo challenge ngẫu nhiên khi xác thực. Trình duyệt gọi WebAuthn API, authenticator ký bằng khóa riêng gắn với credential đã đăng ký. Response chứa các cấu trúc như `clientDataJSON`, `authenticatorData`, `signature` và credential ID.
+In WebAuthn, the **relying party (RP)** server generates a random challenge during authentication. The browser invokes the WebAuthn API, and the authenticator signs using the private key tied to the registered credential. The response includes structures such as `clientDataJSON`, `authenticatorData`, `signature`, and credential ID.
 
-Thay vì chỉ kiểm tra “chữ ký đúng cho nonce”, server phải xác minh đầy đủ theo thư viện WebAuthn:
+Rather than merely checking "valid signature for nonce", the server must perform full verification via a WebAuthn library:
 
-1. **`clientDataJSON.type`** phù hợp thao tác xác thực, thường là `webauthn.get`.
-2. **Challenge** nhận về bằng đúng challenge đã phát, còn trong thời hạn và gắn đúng phiên/lượt đăng nhập; tiêu thụ theo chính sách.
-3. **`origin`** là một origin được RP chấp nhận; kiểm tra ngữ cảnh iframe/cross-origin khi có hỗ trợ và chính sách tương ứng.
-4. **RP ID hash** trong authenticator data đúng RP ID dự kiến; không chấp nhận giá trị RP ID do yêu cầu không tin cậy tùy ý cung cấp.
-5. **Credential ID và public key** đúng credential đã đăng ký cho tài khoản/chủ thể; chữ ký phải kiểm tra trên dữ liệu được đặc tả quy định: `authenticatorData || SHA-256(clientDataJSON)`.
-6. **User Presence (UP)** và **User Verification (UV)** đáp ứng chính sách của RP; lưu ý UV có thể là PIN hoặc sinh trắc học thực hiện cục bộ trên thiết bị.
-7. **Credential status và sign counter** được xử lý theo quy định và đặc điểm authenticator. Counter không phải lúc nào cũng tăng đơn điệu trên passkey đồng bộ hoặc một số authenticator; không tự suy ra mọi trường hợp counter không tăng đều là đánh cắp khóa.
+1. **`clientDataJSON.type`** matches the authentication operation, typically `webauthn.get`.
+2. **Challenge** matches the exact issued, unexpired challenge bound to the session/login attempt; consume per policy.
+3. **`origin`** is an origin accepted by the RP; check iframe/cross-origin context where supported and permitted by policy.
+4. **RP ID hash** in authenticator data matches the expected RP ID; never accept an arbitrary RP ID supplied by an untrusted request.
+5. **Credential ID and public key** match a credential registered to the account/subject; verify the signature over the spec-defined payload: `authenticatorData || SHA-256(clientDataJSON)`.
+6. **User Presence (UP)** and **User Verification (UV)** satisfy RP policy; note UV can be a PIN or local biometrics performed on the device.
+7. **Credential status and sign counter** are handled per specification and authenticator behavior. Counters do not always increment monotonically on synced passkeys or certain authenticators; do not treat every non-incrementing counter automatically as key cloning.
 
 ~~~mermaid
 flowchart LR
-    RP["RP tạo challenge"] --> Browser["Browser nhận tùy chọn WebAuthn"]
-    Browser --> Auth["Authenticator dùng private key"]
+    RP["RP creates challenge"] --> Browser["Browser receives WebAuthn options"]
+    Browser --> Auth["Authenticator uses private key"]
     Auth --> Response["authenticatorData + clientDataJSON + signature"]
-    Response --> Verify["RP kiểm tra challenge, origin, RP ID, chữ ký, UP/UV"]
-    Verify --> Result{"Đúng chính sách?"}
-    Result -->|Có| Session["Cấp session và kiểm tra quyền riêng"]
-    Result -->|Không| Reject["Từ chối"]
+    Response --> Verify["RP checks challenge, origin, RP ID, signature, UP/UV"]
+    Verify --> Result{"Meets policy?"}
+    Result -->|Yes| Session["Issue session and check permissions separately"]
+    Result -->|No| Reject["Reject"]
 ~~~
 
-Passkey có khả năng chống phishing tốt hơn OTP truyền thống nhờ **ràng buộc origin/RP ID được thực thi theo giao thức**, không nhờ nonce đơn độc. Nhưng passkey **không** thay cho bảo vệ phiên sau khi đăng nhập, kiểm soát quyền, phòng chống XSS, hoặc quy trình thêm thiết bị/khôi phục tài khoản an toàn.
+Passkeys resist phishing better than traditional OTPs thanks to **protocol-enforced origin/RP ID binding**, not because of a nonce alone. Yet passkeys **do not** replace post-login session protection, authorization checks, XSS prevention, or secure device-enrollment/recovery workflows.
 
-## 8. Challenge–response trong các luồng xác thực khác
+## 8. Challenge–response in other authentication flows
 
-### 8.1. Mật khẩu và cơ chế challenge
+### 8.1. Passwords and challenge mechanisms
 
-Mật khẩu thường yếu hơn khóa ngẫu nhiên vì do con người chọn. Phương án phổ biến là gửi mật khẩu qua kết nối TLS đã xác thực server, rồi kiểm tra ở server bằng hàm băm mật khẩu có salt và chi phí thích hợp (ví dụ Argon2id). Cách này **không phải** challenge–response dựa trên nonce đối với mật khẩu, nhưng vẫn có thể là kiến trúc hợp lệ khi triển khai đúng, có hạn chế tốc độ, chống credential stuffing và MFA thích hợp.
+Passwords are typically weaker than random keys because humans choose them. The standard approach transmits the password over a server-authenticated TLS channel and verifies it server-side using a salted, appropriately tuned password hashing function (e.g., Argon2id). This is **not** nonce-based challenge–response for the password itself, yet remains a sound architecture when implemented properly with rate limiting, anti-stuffing, and suitable MFA.
 
-Việc thay bằng `SHA-256(password || challenge)` hoặc `HMAC(password, challenge)` tự thiết kế có thể khiến kẻ quan sát response thử mật khẩu ngoại tuyến, nhất là khi challenge công khai. Với yêu cầu chứng minh mật khẩu không gửi bí mật trực tiếp, cần một **PAKE** chuẩn có mô hình an toàn và triển khai được đánh giá kỹ; không tự tạo giao thức từ các phép hash đơn lẻ.
+Replacing it with ad-hoc `SHA-256(password || challenge)` or `HMAC(password, challenge)` lets an observer capturing the response crack the password offline, especially when the challenge is public. If you must prove a password without sending the secret directly, use a vetted standard **PAKE** with a sound security model and implementation; never invent protocols from standalone hashes.
 
-### 8.2. OTP và kiểm tra một lần
+### 8.2. OTP and single-use checks
 
-TOTP dựa trên secret và **bước thời gian**, nên không luôn là “server phát challenge ngẫu nhiên”. Một mã TOTP có thể được chấp nhận trong một cửa sổ thời gian; nếu hệ thống không theo dõi trạng thái sử dụng, mã có thể được dùng lại trong cửa sổ ấy tùy chính sách. Cần giới hạn thử, kiểm soát sai lệch đồng hồ và từ chối phát lại theo thiết kế khi thích hợp.
+TOTP relies on a secret and **time steps**, so it is not always "server issues a random challenge". A TOTP code can be accepted within a time window; if the system does not track usage, the code might be reused within that window depending on policy. Enforce attempt limits, clock skew bounds, and replay rejection per design where appropriate.
 
-Mã OTP gửi qua SMS/email có thể xem như yêu cầu thử thách qua kênh liên hệ; hệ thống cần mã ngẫu nhiên đủ mạnh, hạn dùng ngắn, ràng buộc với đúng flow, hạn chế thử và trạng thái một lần. Tuy nhiên, kẻ tấn công có thể dụ người dùng nhập mã ngay vào trang giả rồi chuyển tiếp. Bởi vậy, “dùng một lần” không tự đồng nghĩa “chống phishing”.
+SMS/email OTPs act as a challenge over a contact channel; systems need sufficiently random codes, short lifetimes, binding to the exact flow, attempt limits, and single-use state. Still, attackers can lure users into typing codes into a fake page and relay them immediately. Therefore, "single-use" does not automatically mean "phishing-resistant".
 
-### 8.3. mTLS và chứng minh khóa riêng
+### 8.3. mTLS and private-key proof
 
-Trong TLS có xác thực client bằng chứng chỉ, **handshake protocol** chứa dữ liệu mới và transcript mật mã. Client chứng minh khả năng sử dụng private key qua các bước được TLS quy định; server kiểm tra chứng chỉ và chính sách tin cậy. Không tự tạo “TLS challenge” bằng cách gửi một chuỗi rồi ký mà bỏ qua kiểm tra chứng chỉ, handshake, mục đích sử dụng khóa và ràng buộc phiên.
+In TLS with client certificate authentication, the **handshake protocol** carries fresh nonces and a cryptographic transcript. The client proves private-key possession through TLS-specified steps; the server verifies the certificate and trust policy. Never invent a custom "TLS challenge" by signing an arbitrary string while bypassing certificate validation, handshake binding, key usage, and session binding.
 
-### 8.4. OAuth/OIDC: các giá trị gọi là challenge nhưng khác mục đích
+### 8.4. OAuth/OIDC: values called challenges with different purposes
 
-Trong OAuth 2.0 Authorization Code với **PKCE**, client tạo `code_verifier` và đưa `code_challenge` dẫn xuất vào yêu cầu ủy quyền. Khi đổi authorization code lấy token, client trình `code_verifier` để ràng buộc việc đổi code với bên đã bắt đầu luồng. **PKCE không tự chứng minh danh tính người dùng** và không thay việc xác thực tại authorization server.
+In OAuth 2.0 Authorization Code with **PKCE**, the client generates a `code_verifier` and sends a derived `code_challenge` in the authorization request. When exchanging the code for tokens, the client presents `code_verifier` to bind code redemption to the initiator. **PKCE does not by itself prove user identity** or replace user authentication at the authorization server.
 
-Trong OpenID Connect, tham số `nonce` có thể được dùng để liên kết ID token với yêu cầu xác thực và giảm một số rủi ro token injection/replay theo luồng. `state` chủ yếu giúp liên kết phản hồi ủy quyền và bảo vệ chống một số kiểu CSRF/lẫn phiên; chúng không phải thay thế cho WebAuthn challenge hoặc authorization ở API.
+In OpenID Connect, the `nonce` parameter binds the ID token to the authentication request and mitigates certain token injection/replay risks. `state` primarily correlates the authorization response and protects against certain CSRF/session-confusion attacks; neither replaces WebAuthn challenges or API authorization.
 
-Mỗi khái niệm có **bên sinh, nơi kiểm tra và mục tiêu an ninh** riêng. Không suy ra chỉ cần có trường tên `nonce` hay `challenge` thì mọi thành phần đã được bảo vệ.
+Each concept has its own **generator, verifier, and security goal**. Never assume simply having a field named `nonce` or `challenge` secures every component.
 
-## 9. Step-up authentication và xác nhận giao dịch
+## 9. Step-up authentication and transaction confirmation
 
-Một phiên đã đăng nhập có thể cần **step-up authentication** khi thao tác tăng rủi ro: thêm passkey mới, tắt MFA, đổi email khôi phục, cấp quyền quản trị hoặc chuyển tiền.
+An active session may require **step-up authentication** when risk increases: adding a new passkey, disabling MFA, changing a recovery email, granting admin rights, or transferring funds.
 
-Challenge dành cho step-up phải có **purpose riêng**, gắn với subject và phiên hiện tại, đồng thời có hạn dùng ngắn và được tiêu thụ đúng lúc. Nếu yêu cầu xác nhận một giao dịch cụ thể, giao thức cần ràng buộc bằng chứng với nội dung quan trọng của giao dịch, chẳng hạn:
+A step-up challenge must carry a **dedicated purpose**, bind to the subject and active session, have a short lifetime, and be consumed at the right moment. When confirming a specific transaction, the protocol must bind evidence to critical transaction details, for example:
 
 ~~~json
 {
@@ -353,62 +353,62 @@ Challenge dành cho step-up phải có **purpose riêng**, gắn với subject v
 }
 ~~~
 
-Đây là **ví dụ mô hình dữ liệu**, không phải cấu trúc đã được bảo vệ. Server cần xây dựng transcript/digest của **các trường chính thức** theo cách mã hóa không nhập nhằng, đưa vào dữ liệu được ký/MAC, hiển thị thông tin đáng tin để người dùng hiểu mình đang xác nhận gì, rồi **kiểm tra lại dữ liệu giao dịch ngay trước khi thực hiện**. Nếu tài khoản nhận tiền hoặc số tiền có thể bị thay đổi sau lúc ký mà vẫn được chấp nhận, việc ký challenge không đạt mục tiêu bảo vệ ý định giao dịch.
+This is a **data model example**, not an already-secured structure. The server must construct a transcript/digest of **canonical fields** using unambiguous encoding, include it in the signed/MACed payload, display trusted information so the user sees what they confirm, and **re-validate transaction data right before execution**. If the recipient account or amount can be altered after signing and still accepted, signing the challenge fails to protect transaction intent.
 
-Khi thao tác có thể được gửi lại do mất mạng, phải phân biệt:
+When operations may be retried due to network loss, distinguish:
 
-- **Chống dùng lại challenge:** cùng một bằng chứng không thể mở nhiều lần xác thực/phê duyệt độc lập.
-- **Idempotency của nghiệp vụ:** cùng một yêu cầu thanh toán có `transactionId`/idempotency key phù hợp không được tạo nhiều giao dịch trùng.
+- **Challenge anti-replay:** the same evidence cannot unlock multiple independent authentications/approvals.
+- **Business idempotency:** retrying the same payment request with its `transactionId`/idempotency key must not create duplicate transfers.
 
-Đây là hai vấn đề khác nhau. Một nonce đã tiêu thụ không thay cho xử lý giao dịch nguyên tử, phê duyệt theo chính sách, hạn mức và nhật ký kiểm toán.
+These are two separate concerns. A consumed nonce does not replace atomic transaction processing, policy approvals, limits, and audit logging.
 
-## 10. Các lỗi thiết kế phổ biến
+## 10. Common design mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách xử lý |
+| Mistake | Why it is dangerous | Remedy |
 | --- | --- | --- |
-| Challenge cố định cho mọi lần đăng nhập | Response đã thu được có thể được phát lại. | Sinh mới theo giao thức, có hiệu lực và kiểm soát sử dụng. |
-| Nonce từ timestamp, bộ đếm công khai hoặc `Math.random()` | Có thể đoán hoặc chuẩn bị trước response. | CSPRNG và độ ngẫu nhiên theo chuẩn áp dụng. |
-| Chỉ kiểm tra chữ ký nhưng không kiểm tra challenge đã phát | Chữ ký của một message khác có thể được chấp nhận sai bối cảnh. | So với challenge và transcript tin cậy được lưu/gắn. |
-| Không đánh dấu challenge đã dùng nguyên tử | Hai request đồng thời đều qua kiểm tra rồi cùng cấp session. | Compare-and-set/transaction hoặc cơ chế one-time có hiệu lực giữa các node. |
-| Trộn response của hai phiên/tài khoản | Bằng chứng của principal A hoặc flow A bị gắn sang B. | Ràng buộc credential, subject, flow, verifier và purpose. |
-| Tin `purpose`, `userId` hoặc `verified=true` do client tự gửi | Client tự nâng quyền hoặc chuyển mục đích sử dụng. | Lấy ngữ cảnh từ bản ghi/chứng thực phía server, xác minh transcript. |
-| Tự tạo giao thức HMAC trên mật khẩu yếu | Có thể mở tấn công đoán mật khẩu ngoại tuyến. | Dùng PAKE chuẩn hoặc xác thực mật khẩu trên TLS với băm phía server. |
-| Cho response quá hạn vẫn hợp lệ | Tăng cửa sổ khai thác. | Kiểm tra deadline phía server, giới hạn thời gian ngắn theo chính sách. |
-| Chỉ có nonce mà tuyên bố chống phishing | Kẻ tấn công chuyển tiếp challenge/response theo thời gian thực. | Dùng cơ chế ràng buộc origin/verifier, WebAuthn hoặc giao thức thích hợp. |
-| Không kiểm tra trạng thái credential sau chữ ký đúng | Credential bị thu hồi vẫn có thể được dùng. | Kiểm tra trạng thái khóa, tài khoản và chính sách trước cấp phiên. |
-| Log toàn bộ response, secret hoặc token | Bằng chứng nhạy cảm lọt vào log. | Chỉ ghi metadata tối thiểu, che credential và bảo vệ log. |
-| Thất bại rồi phát challenge vô hạn | Có thể tạo tải lớn hoặc hỗ trợ dò credential. | Giới hạn số challenge pending, tốc độ và số lần thử; giám sát lạm dụng. |
-| Dùng challenge đăng nhập để phê duyệt giao dịch | Người dùng không xác nhận đúng nội dung nguy hiểm. | Purpose riêng, transcript ràng buộc tham số giao dịch và kiểm tra quyền. |
+| Static challenge across logins | Captured responses can be replayed. | Generate fresh per protocol, enforce lifetime and usage tracking. |
+| Nonces from timestamps, public counters, or `Math.random()` | Responses can be predicted or pre-computed. | Use a CSPRNG with standard-compliant length. |
+| Checking signature without verifying the issued challenge | A signature from another message may be accepted out of context. | Match against stored/bound trusted challenge and transcript. |
+| Non-atomic challenge consumption | Two concurrent requests both pass validation and issue sessions. | Use compare-and-set/transactions or cross-node atomic one-time enforcement. |
+| Mixing responses across sessions or accounts | Proof from principal A or flow A gets attached to B. | Bind credential, subject, flow, verifier, and purpose. |
+| Trusting client-sent `purpose`, `userId`, or `verified=true` | Client escalates privileges or repurposes evidence. | Read context from server-side/authenticated records, verify transcript. |
+| Rolling custom HMAC over weak passwords | Enables offline password-guessing attacks. | Use standard PAKE or password-over-TLS with server-side hashing. |
+| Accepting expired responses | Expands exploitation window. | Enforce server-side deadlines with short policy-defined lifetimes. |
+| Claiming a nonce alone stops phishing | Attackers relay challenges/responses in real time. | Use origin/verifier binding, WebAuthn, or appropriate protocols. |
+| Skipping credential status checks after a valid signature | Revoked credentials remain usable. | Check key status, account status, and policy before issuing a session. |
+| Logging full responses, secrets, or tokens | Sensitive evidence leaks into logs. | Log minimal metadata, redact credentials, and protect logs. |
+| Issuing unlimited challenges on failure | Enables resource exhaustion or credential probing. | Cap pending challenges, issuance rate, and attempts; monitor abuse. |
+| Using a login challenge to approve transactions | User does not confirm dangerous action details. | Dedicated purpose, transcript bound to transaction params, and authorization checks. |
 
-## 11. Thiết kế an toàn qua các ranh giới tin cậy
+## 11. Designing safely across trust boundaries
 
-Challenge–response chỉ bảo đảm điều giao thức thực sự kiểm tra. Để triển khai trong hệ thống nhiều tầng, cần lần theo các ranh giới:
+Challenge–response guarantees only what the protocol actually checks. To deploy across multi-tier systems, trace each boundary:
 
-**Ranh giới trình duyệt/thiết bị → verifier.** Dữ liệu từ client là không tin cậy cho đến khi được xác minh. TLS bảo vệ kênh và xác thực server, nhưng không ngăn client đã bị xâm nhập. Với WebAuthn, trình duyệt và authenticator đóng vai trò thực thi origin/RP ID; với giao thức tự thiết kế, phải nêu rõ thành phần nào thực thi ràng buộc verifier.
+**Browser/device → verifier boundary.** Client input is untrusted until verified. TLS secures the channel and authenticates the server, yet cannot stop a compromised client. With WebAuthn, the browser and authenticator enforce origin/RP ID; with custom protocols, explicitly specify which component enforces verifier binding.
 
-**Ranh giới verifier → kho credential/challenge.** Verifier phải tra đúng credential, đảm bảo khóa chưa bị thu hồi, challenge chưa hết hạn hoặc dùng trước đó. Nếu nhiều instance cùng xử lý, trạng thái one-time phải nhất quán. Không được cấp phiên khi kho trạng thái không khả dụng và không thể kiểm tra điều kiện an toàn.
+**Verifier → credential/challenge store boundary.** The verifier must look up the exact credential, confirm the key is not revoked, and ensure the challenge is neither expired nor previously spent. Across multiple instances, one-time state must remain consistent. Never issue a session when the state store is unavailable and safety checks cannot run.
 
-**Ranh giới verifier → session/token.** Chỉ cấp session hoặc token sau khi toàn bộ điều kiện đạt. Session cần cookie an toàn hoặc cơ chế token tương ứng, hạn dùng, khả năng thu hồi; bearer token bị lộ vẫn có thể được trình lại dù bước đăng nhập ban đầu dùng challenge–response mạnh.
+**Verifier → session/token boundary.** Issue sessions or tokens only after all checks pass. Sessions need secure cookies or equivalent token protections, expiration, and revocation; a leaked bearer token can still be replayed even if initial login used strong challenge–response.
 
-**Ranh giới session/token → API nghiệp vụ.** API phải kiểm tra chính xác danh tính, tenant, scopes và **authorization cho từng hành động và tài nguyên**. Đăng nhập bằng passkey hoặc chữ ký HMAC không khiến yêu cầu đọc dữ liệu của người khác trở thành hợp lệ.
+**Session/token → business API boundary.** APIs must strictly verify identity, tenant, scopes, and **authorization for each action and resource**. Logging in with a passkey or HMAC signature does not authorize reading someone else's data.
 
-**Ranh giới khôi phục và liên kết danh tính.** Đường thêm credential, đặt lại mật khẩu, đổi email, liên kết IdP hoặc khôi phục tài khoản có thể bỏ qua bước chứng minh thông thường nếu thiết kế kém. Quy trình ấy phải có mức tin cậy phù hợp, giới hạn thử và ghi nhận thay đổi bảo mật.
+**Recovery and identity-linking boundary.** Adding credentials, resetting passwords, changing emails, linking IdPs, or recovering accounts can bypass strong authentication if poorly designed. Those flows need commensurate assurance, attempt limits, and security event notifications.
 
-Khi nhiều thành phần cùng tham gia, hãy trả lời: *ai tạo challenge, ai giữ ngữ cảnh, ai kiểm tra response, ai tiêu thụ challenge, ai cấp phiên, ai quyết định quyền?* Nếu trách nhiệm phân tán giữa browser, gateway, IdP và API, hợp đồng giữa các bên phải xác định rõ dữ liệu nào được phép tin.
+When multiple components participate, answer: *who creates the challenge, who holds context, who checks the response, who consumes the challenge, who issues the session, and who decides permissions?* Where responsibilities span browser, gateway, IdP, and API, service contracts must specify exactly which data can be trusted.
 
-## 12. Checklist triển khai challenge–response
+## 12. Challenge–response implementation checklist
 
-1. **Mục tiêu:** response phải chứng minh sở hữu credential, chống replay, chống phishing hay phê duyệt một giao dịch? Đặc tính cần có đã được viết thành yêu cầu cụ thể chưa?
-2. **Bằng chứng:** dùng khóa bí mật entropy cao, khóa riêng, passkey, mật khẩu/PAKE hay OTP? Giao thức có phù hợp với loại credential không?
-3. **Nonce:** challenge được tạo đúng phía, bằng CSPRNG khi cần và có độ dài phù hợp chuẩn?
-4. **Ngữ cảnh:** challenge và response gắn với đúng principal, credential, verifier, purpose, flow và dữ liệu hành động khi cần?
-5. **Kiểm tra:** verifier có xác minh chữ ký/MAC hoặc bằng chứng theo đúng thuật toán, transcript và tiêu chí của giao thức chuẩn?
-6. **Chống replay:** có thời hạn, trạng thái one-time hoặc cơ chế chống lặp tương đương, và kiểm soát đồng thời giữa các node?
-7. **Chống relay/phishing:** đã hiểu giới hạn của nonce, và có ràng buộc origin/RP ID hoặc bảo vệ phù hợp thay vì chỉ dựa vào tên website hiển thị?
-8. **Chống lạm dụng:** có giới hạn tốc độ tạo/kiểm tra challenge, số lượt sai, số challenge pending và cảnh báo hành vi bất thường?
-9. **Vòng đời credential:** có kiểm tra trạng thái khóa/tài khoản, hỗ trợ thu hồi, đăng ký credential mới và khôi phục an toàn?
-10. **Kết quả:** session/token chỉ được cấp sau khi xác minh đầy đủ, còn API nghiệp vụ luôn kiểm tra quyền độc lập?
-11. **Thao tác nhạy cảm:** nếu step-up, có gắn đúng nội dung giao dịch, dùng dữ liệu từ server và giải quyết replay/idempotency theo hai lớp riêng?
-12. **Quan sát:** có log ID và sự kiện đủ điều tra mà không ghi bí mật, response nhạy cảm hoặc token?
+1. **Goal:** must the response prove credential possession, prevent replay, resist phishing, or approve a transaction? Are those properties written as concrete requirements?
+2. **Evidence:** high-entropy secret key, private key, passkey, password/PAKE, or OTP? Does the protocol fit the credential type?
+3. **Nonce:** generated on the proper side using a CSPRNG where required, with standard-compliant length?
+4. **Context:** are challenge and response bound to the exact principal, credential, verifier, purpose, flow, and action payload when needed?
+5. **Verification:** does the verifier validate signatures/MACs or proofs using the exact algorithm, transcript, and criteria of the standard protocol?
+6. **Anti-replay:** are lifetimes, single-use state or equivalent replay protections, and cross-node concurrency controls enforced?
+7. **Anti-relay/phishing:** are the limits of nonces understood, with origin/RP ID binding or proper defenses rather than relying on display names?
+8. **Anti-abuse:** are challenge issuance/verification rate limits, failure caps, pending-challenge caps, and anomaly alerts in place?
+9. **Credential lifecycle:** are key/account status checks, revocation, new credential enrollment, and secure recovery supported?
+10. **Outcome:** are sessions/tokens issued only after full verification, while business APIs always enforce authorization independently?
+11. **Sensitive actions:** for step-up, is it bound to exact transaction data from the server, handling replay and idempotency as separate layers?
+12. **Observability:** do logs capture IDs and events sufficient for investigation without recording secrets, sensitive responses, or tokens?
 
-**Kết luận:** Challenge–response giúp bên xác minh yêu cầu một bằng chứng **mới, đúng khóa và đúng ngữ cảnh** thay vì chỉ tin vào một lời khai tĩnh. Độ an toàn phụ thuộc vào giao thức cụ thể: cách sinh và kiểm tra challenge, ràng buộc verifier/phiên/mục đích, chống replay và relay, cũng như vòng đời credential. Sau bước chứng minh, hệ thống vẫn phải quản lý session/token, phân quyền từng tài nguyên và bảo vệ luồng khôi phục tài khoản. 
+**Conclusion:** Challenge–response enables a verifier to demand evidence that is **fresh, properly keyed, and context-bound** rather than trusting static claims. Security depends on the concrete protocol: how challenges are generated and checked, verifier/session/purpose bindings, replay and relay defenses, and credential lifecycle management. After verification, the system must still manage sessions/tokens, authorize every resource, and protect account recovery flows.

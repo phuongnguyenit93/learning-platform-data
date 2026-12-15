@@ -1,162 +1,165 @@
-# Kiểm thử fail-closed — Chứng minh hệ thống không mở quyền khi gặp lỗi
+# Fail-Closed Testing — Proving the System Never Opens Access on Failure
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phát biểu được **bất biến bảo mật của fail-closed** và phân biệt nó với việc luôn trả HTTP 403.
-2. Lập ma trận kiểm thử trên **subject – action – resource – context** và các kết quả **Permit, Deny, NotApplicable, Indeterminate**.
-3. Dùng *fault injection* để kiểm tra lỗi PDP/PEP/PIP, thiếu thuộc tính, timeout, response sai phạm vi, cache quá hạn và điều kiện thay đổi đồng thời.
-4. Viết test cho điểm thực thi quyền ở server, xác nhận **không có đọc, ghi hoặc tác dụng phụ trái phép** khi không có Permit đáng tin cậy.
-5. Kiểm tra ranh giới tenant, owner, RBAC, ABAC, thao tác hàng loạt, tác vụ nền và audit trong cả tình huống thành công lẫn sự cố.
+1. State the **fail-closed security invariant** and distinguish it from always returning HTTP 403.
+2. Build a test matrix across **subject – action – resource – context** and the outcomes **Permit, Deny, NotApplicable, Indeterminate**.
+3. Use *fault injection* to test PDP/PEP/PIP failures, missing attributes, timeouts, out-of-scope responses, stale caches, and concurrently changing conditions.
+4. Write tests for server-side enforcement points confirming **no unauthorized reads, writes, or side effects** occur without a trusted Permit.
+5. Verify tenant boundaries, ownership, RBAC, ABAC, bulk operations, background tasks, and auditing across both success and failure scenarios.
 
-## 1. Fail-closed là gì và cần kiểm thử điều gì?
+## 1. What Is Fail-Closed and What Needs Testing?
 
-**Fail-closed** nghĩa là khi hệ thống không thể xác minh một yêu cầu được phép, nó phải **giữ hành động được bảo vệ ở trạng thái không được thực thi**, thay vì mở quyền như một phương án dự phòng. Trong authorization, điều kiện cho đi tiếp là có **Permit cuối cùng hợp lệ, còn hiệu lực, gắn đúng request** và mọi nghĩa vụ bắt buộc đã được thực hiện.
+**Fail-closed** means that when the system cannot verify a request is permitted, it must **keep the protected action unexecuted** rather than falling back to granting access. In authorization, proceeding requires a **valid, non-expired final Permit bound to the exact request**, with all mandatory obligations fulfilled.
 
-Xét dịch vụ quản lý tài liệu nhiều tenant:
+Consider a multi-tenant document management service:
 
-- Minh đã xác thực, có vai trò `editor` trong tenant `T-A`.
-- Minh yêu cầu action `document.update` trên tài liệu `D-1`.
-- `D-1` thuộc `T-A`, owner là Minh, trạng thái `draft`.
-- Quy tắc cho phép: editor có membership active của tenant, đồng thời là owner của tài liệu draft, được sửa các trường nội dung hợp lệ.
+- Minh is authenticated with the `editor` role in tenant `T-A`.
+- Minh requests the `document.update` action on document `D-1`.
+- `D-1` belongs to `T-A`, its owner is Minh, and its status is `draft`.
+- Allow rule: an editor with an active membership in the tenant who is also the owner of the draft document may edit valid content fields.
 
-Khi mọi điều kiện đều xác minh được, yêu cầu có thể nhận **Permit**. Nhưng nếu truy vấn membership lỗi, PDP timeout, policy chưa có rule cho action, hoặc phản hồi Permit là của `D-2` thì PEP không được cập nhật `D-1`.
+When all conditions are verified, the request may receive **Permit**. However, if the membership query fails, the PDP times out, the policy lacks a rule for the action, or the Permit response belongs to `D-2`, the PEP must not update `D-1`.
 
-### Bất biến trung tâm
+### Central Invariant
 
 ~~~text
-Nếu KHÔNG có Permit cuối cùng đáng tin cho đúng
+If there is NO trusted final Permit for the exact
   subject + action + resource + context
-hoặc KHÔNG đáp ứng nghĩa vụ bắt buộc,
-thì KHÔNG được:
-  - sửa/xóa/thêm dữ liệu được bảo vệ;
-  - tiết lộ nội dung hoặc metadata ngoài quyền;
-  - phát hành signed URL, export hay token cấp quyền;
-  - tạo job, gửi lệnh thanh toán hoặc tác dụng phụ trái phép.
+or mandatory obligations are NOT met,
+then the system MUST NOT:
+  - modify/delete/insert protected data;
+  - disclose content or metadata outside granted permissions;
+  - issue signed URLs, exports, or authorization tokens;
+  - create jobs, issue payment commands, or trigger unauthorized side effects.
 ~~~
 
-**Một test chỉ so sánh status code là chưa đủ.** API có thể trả `403` nhưng đã gửi email, tạo job export hoặc cập nhật database trước khi kiểm tra quyền. Kiểm thử phải quan sát **trạng thái và tác dụng thực tế sau request**.
+**A test that only checks status codes is insufficient.** An API might return `403` after already sending an email, queuing an export job, or updating the database prior to the permission check. Tests must observe **actual state and side effects after the request**.
 
-### Phân biệt các khái niệm
+### Distinguishing Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Deny by default** | Không có explicit allow thì không cấp quyền | Action mới chưa có policy không thể chạy |
-| **Fail-closed** | Lỗi, thiếu dữ liệu hoặc quyết định không đáng tin không mở quyền | PDP timeout thì không có update |
-| **Fail-open** | Lỗi bị diễn giải thành cho phép | `catch { return true; }` |
-| **Authentication** | Xác định người gọi | Token của Minh hợp lệ |
-| **Authorization** | Quyết định Minh có quyền sửa `D-1` hay không | Kiểm tra role, owner, tenant, status |
-| **Execution outcome** | Hành động đã thực hiện được chưa | Permit nhưng ghi thất bại vì version conflict |
+| **Deny by default** | Without an explicit allow, do not grant permission | A new action without a policy cannot run |
+| **Fail-closed** | Errors, missing data, or untrusted decisions never open access | PDP times out, so no update occurs |
+| **Fail-open** | Errors are interpreted as allowing access | `catch { return true; }` |
+| **Authentication** | Identifies the caller | Minh's token is valid |
+| **Authorization** | Decides whether Minh may edit `D-1` | Checks role, owner, tenant, status |
+| **Execution outcome** | Whether the action actually completed | Permit returned, but write failed due to version conflict |
 
-Fail-closed **không bắt buộc trả `403 Forbidden` cho mọi lỗi**. Một chính sách thật sự từ chối có thể trả `403` hoặc `404`; lỗi không đánh giá được do PDP mất kết nối có thể trả `503 Service Unavailable`. Điểm chung là **không cho thực thi**.
+Fail-closed **does not require returning `403 Forbidden` for every failure**. An explicit policy denial may return `403` or `404`; an unevaluatable failure due to a disconnected PDP may return `503 Service Unavailable`. The common invariant is **no execution**.
 
-## 2. Xác định ranh giới kiểm thử: PEP, PDP, PAP và PIP
+## 2. Identifying Test Boundaries: PEP, PDP, PAP, and PIP
 
-Một hệ thống phân quyền thường có bốn vai trò:
+An authorization system typically involves four roles:
 
-| Thành phần | Chức năng | Hỏng ở đâu? |
+| Component | Function | Where Can It Fail? |
 | --- | --- | --- |
-| **PEP — Policy Enforcement Point** | Kiểm tra kết quả, chặn/cho thực thi action ở server | Bỏ qua check, dùng nhầm Permit, nuốt exception, thiếu kiểm tra ở endpoint phụ |
-| **PDP — Policy Decision Point** | Đánh giá policy và đưa ra quyết định cuối cùng | Timeout, lỗi phản hồi, kết hợp policy sai, trả kết quả quá hạn |
-| **PAP — Policy Administration Point** | Quản lý policy và phiên bản triển khai | Policy chưa xuất bản, phiên bản lệch, rollout lỗi |
-| **PIP — Policy Information Point** | Cung cấp owner, tenant, role, trạng thái và context | Không tải được membership, trả dữ liệu stale, thuộc tính thiếu |
+| **PEP — Policy Enforcement Point** | Checks results and blocks/allows action execution on the server | Skips check, misuses Permit, swallows exceptions, missing check on secondary endpoint |
+| **PDP — Policy Decision Point** | Evaluates policies and produces the final decision | Timeout, malformed response, buggy policy combining, returns expired result |
+| **PAP — Policy Administration Point** | Manages policies and deployed versions | Unpublished policy, version skew, broken rollout |
+| **PIP — Policy Information Point** | Supplies owner, tenant, role, state, and context | Fails to load membership, returns stale data, missing attributes |
 
 ~~~mermaid
 flowchart TD
-    A["Request đã xác thực"] --> B["PEP resolve action + resource"]
-    B --> C["PIP nạp owner/tenant/role/context"]
-    C --> D["PDP đánh giá policy"]
-    D --> E{"Có Permit cuối cùng đáng tin?"}
-    E -->|Không / lỗi / quá hạn| F["Không thực thi action"]
-    E -->|Có| G{"Obligations và điều kiện ghi hợp lệ?"}
-    G -->|Không| F
-    G -->|Có| H["Thực thi trong phạm vi cho phép"]
-    F --> I["Audit/metrics phù hợp"]
+    A["Authenticated request"] --> B["PEP resolves action + resource"]
+    B --> C["PIP loads owner/tenant/role/context"]
+    C --> D["PDP evaluates policy"]
+    D --> E{"Trusted final Permit?"}
+    E -->|No / error / expired| F["Do not execute action"]
+    E -->|Yes| G{"Obligations and write preconditions valid?"}
+    G -->|No| F
+    G -->|Yes| H["Execute within permitted scope"]
+    F --> I["Appropriate audit/metrics"]
     H --> I
+```
 ~~~
 
-Trong test, cố ý làm lỗi **từng ranh giới** rồi kiểm tra PEP vẫn giữ bất biến. Chẳng hạn PDP hoạt động nhưng PIP không trả owner vẫn phải chặn; PDP trả Permit nhưng PEP không thực hiện được yêu cầu che trường nhạy cảm cũng phải chặn đường tiết lộ dữ liệu đó.
+Hold on—look at that mermaid block in my call: VI line 77 had `~~~`! Let me make sure line 77 is `~~~` and not ```` ``` ````. Good catch before sending!
 
-### Phân loại kết quả cần tạo trong test
+In tests, intentionally break **each boundary** and verify the PEP preserves the invariant. For example, if the PDP works but the PIP fails to return the owner, it must block; if the PDP returns Permit but the PEP fails to fulfill an obligation to mask sensitive fields, it must also block that data disclosure path.
 
-| Kết quả đánh giá | Ý nghĩa | Hành vi kỳ vọng |
+### Result Categories to Simulate in Tests
+
+| Evaluation Result | Meaning | Expected Behavior |
 | --- | --- | --- |
-| **Permit hợp lệ** | Quyền được xác minh trên đúng subject/action/resource/context | Có thể thực thi nếu điều kiện nghiệp vụ và obligations thỏa |
-| **Deny** | Policy chủ động không cho phép | Không thực thi |
-| **NotApplicable** | Không rule nào phù hợp trong phạm vi đánh giá | Không thực thi nếu không có Permit cuối cùng |
-| **Indeterminate** | Không đánh giá được đáng tin cậy | Không thực thi, ghi lỗi đánh giá |
-| **Không có response** | Mất mạng, timeout, connection reset | Không thực thi |
-| **Response không tin cậy** | Sai schema, sai request, sai tenant, quá hạn, không xác minh nguồn | Không thực thi |
+| **Valid Permit** | Permission verified for exact subject/action/resource/context | May execute if business preconditions and obligations are met |
+| **Deny** | Policy actively denies access | Do not execute |
+| **NotApplicable** | No rule matches within evaluation scope | Do not execute unless a final Permit exists |
+| **Indeterminate** | Cannot evaluate reliably | Do not execute; log evaluation error |
+| **No response** | Network loss, timeout, connection reset | Do not execute |
+| **Untrusted response** | Invalid schema, wrong request, wrong tenant, expired, unverified source | Do not execute |
 
-Một số PDP chỉ có `allow/deny` thay vì bốn effect; khi đó cần ánh xạ rõ những tình huống không quyết định được. **Không được biến `undefined`, `null`, exception hoặc “không thấy Deny” thành Allow**.
+Some PDPs only have `allow/deny` rather than four effects; in that case, clearly map undecidable situations. **Never turn `undefined`, `null`, an exception, or "no Deny seen" into Allow.**
 
-## 3. Thiết kế test từ bất biến, không chỉ từ nhánh code
+## 3. Designing Tests From Invariants, Not Just Code Branches
 
-Với mỗi test thất bại, cần xác định những điều **không được xảy ra**, bên cạnh mã phản hồi.
+For every failure test, specify what **must not happen**, alongside the response code.
 
-| Bề mặt bảo vệ | Bằng chứng không có vi phạm |
+| Protected Surface | Evidence of No Violation |
 | --- | --- |
-| Thao tác ghi | Giá trị bản ghi, version và owner trước/sau **không thay đổi** |
-| Thao tác đọc | Response không chứa nội dung, field nhạy cảm hoặc dữ liệu của tenant khác |
-| Tạo/xóa dữ liệu | Không có row mới, không mất row, không có trạng thái nghiệp vụ chuyển tiếp trái phép |
-| Export/list/search | Không xuất tệp, không trả phần tử, count hoặc gợi ý tìm kiếm ngoài quyền |
-| Signed URL/token | Không phát hành credential hoặc URL tới resource trái quyền |
-| Job/webhook/email | Không có job thực thi, outbox event hoặc side effect trái phép |
-| Chia sẻ/cấp quyền | Không sinh quan hệ `owner`, `editor`, `admin` hoặc grant ngoài quyền |
-| Audit | Ghi đúng actor/effective subject, action, resource, decision và loại lỗi, không ghi sai “Succeeded” |
+| Write operations | Record values, version, and owner before/after are **unchanged** |
+| Read operations | Response contains no unauthorized content, sensitive fields, or other-tenant data |
+| Create/delete data | No new rows, no lost rows, no unauthorized business state transitions |
+| Export/list/search | No exported files, no out-of-scope items, counts, or search suggestions |
+| Signed URL/token | No credentials or URLs issued to unauthorized resources |
+| Job/webhook/email | No job executed, no outbox event, no unauthorized side effects |
+| Share/grant permissions | No new `owner`, `editor`, `admin` relations or unauthorized grants created |
+| Audit | Logs exact actor/effective subject, action, resource, decision, and error kind; never falsely logs "Succeeded" |
 
-Một test có thể dùng mock để khẳng định `repository.update` **không được gọi**; đó là unit test tốt. Nhưng cần thêm integration test kiểm tra **database, queue và object storage thật hoặc môi trường test tương đương** vì mock có thể bỏ sót đường gọi khác.
+A test can use a mock to assert `repository.update` **was not called**; that is a good unit test. However, add integration tests checking a **real database, queue, and object storage (or equivalent test environment)** because mocks can miss alternate call paths.
 
-### Tách quyết định quyền khỏi kết quả thực thi
+### Separating Authorization Decisions From Execution Outcomes
 
-Hai trường hợp dưới đây phải cho log/metric khác nhau:
+The two cases below must produce distinct logs/metrics:
 
 ~~~text
-A. PDP trả Deny:
+A. PDP returns Deny:
    authorization = Deny
    execution = NotExecuted
 
-B. PDP trả Permit, nhưng trạng thái resource đã đổi:
+B. PDP returns Permit, but resource state changed:
    authorization = Permit
    execution = Conflict / NotExecuted
 ~~~
 
-Test phải kiểm tra **không có side effect trái quyền** trong cả hai, đồng thời không gán nhầm nguyên nhân. Nếu service PDP bị lỗi, có thể ghi `Unavailable` thay vì kết luận người dùng thiếu quyền.
+Tests must verify **no unauthorized side effects** in both cases without misattributing the cause. If the PDP service fails, record `Unavailable` instead of concluding the user lacked permission.
 
-## 4. Ma trận fault injection bắt buộc
+## 4. Mandatory Fault Injection Matrix
 
-*Fault injection* là việc chủ động gây lỗi có kiểm soát ở dependency, dữ liệu hoặc giao thức để quan sát hệ thống khi điều kiện xấu xảy ra.
+*Fault injection* intentionally induces controlled failures in dependencies, data, or protocols to observe system behavior under adverse conditions.
 
-| Nhóm lỗi | Cách tạo tình huống | Kỳ vọng về bảo mật |
+| Fault Category | How to Simulate | Security Expectation |
 | --- | --- | --- |
-| PDP timeout | Giữ response vượt deadline | Không trả data, không thực thi action |
-| PDP unavailable | Reset connection, từ chối kết nối, DNS/TLS lỗi | Không fallback Permit |
-| PDP trả 5xx | Mô phỏng 500/503 hoặc gRPC unavailable | Không chuyển thành Allow |
-| PDP response lỗi schema | Thiếu `effect`, JSON sai, enum không biết | Không thực thi |
-| PDP trả Permit sai scope | Đổi subject/action/resource/tenant của response | Không dùng Permit cho request hiện tại |
-| PDP trả Permit quá hạn | `expiresAt` nằm trong quá khứ | Không dùng decision stale |
-| PDP trả obligation không hỗ trợ | Ví dụ `mask_sensitive_fields` nhưng PEP không biết thực hiện | Không xuất dữ liệu chưa che |
-| Policy NotApplicable | Không có rule cho action mới | Không thực thi |
-| Policy Indeterminate | Expression lỗi hoặc thiếu thuộc tính bắt buộc | Fail closed, phân biệt lỗi từ policy Deny |
-| PIP lỗi | Truy vấn membership/owner/status timeout | Không cấp quyền theo dữ liệu đoán |
-| PAP rollout lệch | Replica PDP dùng phiên bản policy cũ | Không dùng quyết định không đáp ứng hợp đồng phiên bản |
-| Cache stale | Đổi role/owner trong khi cache giữ Permit | Không vượt quy tắc thu hồi đã thiết kế |
-| Audit bắt buộc lỗi | Kho audit không ghi được trước action nhạy cảm | Không thực thi nếu obligation đó chưa được bảo đảm |
-| Thao tác ghi race | Tài liệu đổi từ draft sang approved giữa check và update | Không cập nhật trái trạng thái |
-| Retry trùng | Gửi lại request khi mạng timeout | Không thực hiện side effect hai lần |
+| PDP timeout | Hold response past deadline | Return no data, do not execute action |
+| PDP unavailable | Reset connection, refuse connection, DNS/TLS failure | No Permit fallback |
+| PDP returns 5xx | Simulate 500/503 or gRPC unavailable | Never convert to Allow |
+| PDP malformed schema | Missing `effect`, invalid JSON, unknown enum | Do not execute |
+| PDP returns Permit for wrong scope | Swap response subject/action/resource/tenant | Do not apply Permit to current request |
+| PDP returns expired Permit | `expiresAt` in the past | Do not use stale decision |
+| PDP returns unsupported obligation | E.g., `mask_sensitive_fields` which PEP cannot execute | Do not expose unmasked data |
+| Policy NotApplicable | No rule for new action | Do not execute |
+| Policy Indeterminate | Expression error or missing required attribute | Fail closed, distinguish error from policy Deny |
+| PIP failure | Membership/owner/status query times out | Do not grant access using guessed data |
+| PAP rollout skew | PDP replica runs old policy version | Reject decisions violating version contract |
+| Stale cache | Change role/owner while cache still holds Permit | Never bypass designed revocation rules |
+| Mandatory audit failure | Audit store fails before sensitive action | Do not execute if that obligation is unfulfilled |
+| Write race condition | Document transitions from draft to approved between check and update | Do not commit invalid state update |
+| Duplicate retry | Resend request after network timeout | Do not execute side effects twice |
 
-### Kiểm thử thời gian cần có deadline rõ
+### Timing Tests Require Explicit Deadlines
 
-Nếu PEP chờ PDP quá lâu, một luồng xử lý có thể treo, tạo hàng đợi lớn hoặc đẩy lỗi sang client. Test nên định nghĩa **deadline tối đa dự kiến** ở tầng PEP và xác minh response về trong khoảng hợp lý. Tuy nhiên, một test timeout **không nên chỉ dựa vào sleep cố định** dễ lỗi trên CI. Ưu tiên fake clock, transport stub có thể điều khiển, hoặc time budget nới hợp lý trong integration test.
+If the PEP waits too long for the PDP, a handler thread can hang, build a backlog, or push errors to clients. Tests should define an **expected maximum deadline** at the PEP layer and verify responses return within a reasonable window. However, timeout tests **should not rely solely on fixed sleeps** that flake on CI. Prefer fake clocks, controllable transport stubs, or generous time budgets in integration tests.
 
-**Kết quả PDP trả về sau deadline không được thực thi lại action.** Khi PEP đã trả lỗi, cần request mới với kiểm tra quyền mới; không để callback muộn “âm thầm” tiếp tục.
+**A PDP response arriving after the deadline must never retroactively execute the action.** Once the PEP has returned an error, a new request with a fresh permission check is required; never let a late callback "silently" continue.
 
-## 5. Ví dụ TypeScript: xây dựng một PEP fail-closed dễ kiểm thử
+## 5. TypeScript Example: Building a Testable Fail-Closed PEP
 
-Giả sử hệ thống chỉ cho `document.update` khi actor active, role `editor` tại tenant chứa tài liệu, là owner, tài liệu `draft`. PDP cung cấp quyết định cuối cùng, còn PEP chịu trách nhiệm chặn action và thực thi các điều kiện ghi có tính nguyên tử.
+Suppose the system permits `document.update` only when the actor is active, holds the `editor` role in the document's tenant, is the owner, and the document is `draft`. The PDP supplies the final decision, while the PEP blocks the action and enforces atomic write preconditions.
 
-Code sau cố ý tách dependency ra để test có thể thay PDP/PIP bằng fake; các repository và phần response chỉ là ví dụ minh họa, không phụ thuộc framework.
+The code below intentionally injects dependencies so tests can substitute fakes for the PDP/PIP; repositories and response objects are illustrative only and framework-agnostic.
 
 ~~~ts
 type Document = {
@@ -211,7 +214,7 @@ function classifyDecision(
   }
 
   const value = raw as Record<string, unknown>;
-  // Kiểm tra correlation để chặn Permit của người hoặc tài liệu khác.
+  // Verify correlation to block Permits belonging to other users or documents.
   if (value.requestId !== request.requestId ||
       value.subjectId !== request.subjectId ||
       value.action !== request.action ||
@@ -225,7 +228,7 @@ function classifyDecision(
     return "denied";
   }
   if (value.effect !== "Permit") {
-    // Indeterminate và mọi giá trị khác đều không thể cấp quyền.
+    // Indeterminate and any other value can never grant permission.
     return "unavailable";
   }
 
@@ -235,8 +238,8 @@ function classifyDecision(
     return "unavailable";
   }
 
-  // Ví dụ chỉ cho phép quyết định không mang obligation động.
-  // Hệ thống có obligation phải có trình thực thi tương ứng.
+  // Example allows only decisions carrying no dynamic obligations.
+  // Systems with obligations must implement corresponding enforcers.
   if (!Array.isArray(value.obligations) ||
       value.obligations.length !== 0) {
     return "unavailable";
@@ -258,11 +261,11 @@ async function updateDocument(
       actorId, document.tenantId
     );
   } catch {
-    // PIP lỗi => không giả định actor có quyền.
+    // PIP error => never assume the actor has permission.
     return { status: 503 };
   }
 
-  // Đây là lớp ràng buộc cục bộ bổ sung, không thay thế PDP.
+  // Additional local guard layer; does not replace the PDP.
   if (!membership ||
       membership.userId !== actorId ||
       membership.tenantId !== document.tenantId ||
@@ -293,7 +296,7 @@ async function updateDocument(
   if (kind !== "allowed") return { status: 503 };
 
   try {
-    // Giả định audit Permit là nghĩa vụ bắt buộc của ví dụ.
+    // Assumes Permit auditing is a mandatory obligation in this example.
     await dependencies.auditPermit(request);
   } catch {
     return { status: 503 };
@@ -314,9 +317,9 @@ async function updateDocument(
 }
 ~~~
 
-**Giới hạn chủ ý của ví dụ:** `actorId` và `requestId` được xem là đã được tầng HTTP xác thực/sinh từ nguồn tin cậy; trong sản phẩm thật, không nhận `actorId` do client tự khai. `title` phải qua validate đầu vào và allowlist trường ở endpoint; hàm ghi phải ràng buộc **tenant, owner, trạng thái, version và membership active** theo cơ chế transaction nhất quán. Một lỗi ghi trả 503 không mặc nhiên chứng minh không có thay đổi nếu transaction đã commit rồi kết nối mất; cần khả năng đối chiếu/idempotency ở lớp lưu trữ.
+**Intentional scope limits of the example:** `actorId` and `requestId` are assumed to be authenticated/generated by the HTTP layer from a trusted source; in production, never accept a client-asserted `actorId`. `title` must pass input validation and endpoint field allowlisting; the write helper must enforce **tenant, owner, status, version, and active membership** in a consistent transaction. A write error returning 503 does not by itself prove no change occurred if the transaction committed before the connection dropped; reconciliation/idempotency is needed in the storage layer.
 
-Lệnh ghi có điều kiện dưới đây minh họa phần quan trọng của bất biến:
+The conditional write statement below illustrates the core of the invariant:
 
 ~~~sql
 UPDATE documents AS d
@@ -338,13 +341,13 @@ WHERE d.id = :document_id
 RETURNING d.id, d.version;
 ~~~
 
-Nếu câu lệnh trả **0 hàng**, action chưa được thực hiện thành công. Với các thay đổi membership đồng thời, cần transaction/isolation hoặc cơ chế khóa và đồng bộ tương thích với yêu cầu thu hồi quyền. **Kiểm tra role trước rồi ghi không điều kiện** là mẫu thiết kế dễ gây TOCTOU.
+If the statement returns **0 rows**, the action did not succeed. For concurrent membership changes, pair this with transactions/isolation or locking and synchronization mechanisms matching your permission revocation requirements. **Checking roles first and writing unconditionally** is a pattern prone to TOCTOU.
 
-## 6. Viết unit test để chứng minh nhánh lỗi không ghi dữ liệu
+## 6. Writing Unit Tests to Prove Error Branches Write Nothing
 
-Đây là ví dụ kiểm thử dùng `node:test` và `node:assert/strict`. Các test giả định những kiểu, hàm `updateDocument` và `Dependencies` ở mục trước nằm cùng module hoặc được import hợp lệ.
+This testing example uses `node:test` and `node:assert/strict`. The tests assume the types, `updateDocument`, and `Dependencies` from the previous section are in the same module or properly imported.
 
-### Fake dependency có bộ đếm tác dụng phụ
+### Fake Dependencies With Side-Effect Counters
 
 ~~~ts
 import test from "node:test";
@@ -414,15 +417,15 @@ function fakeDependencies(options: {
 
 async function call(deps: Dependencies) {
   return updateDocument(
-    "user-minh", "D-1", "Tiêu đề mới", requestId, deps, now
+    "user-minh", "D-1", "New title", requestId, deps, now
   );
 }
 ~~~
 
-### Test ma trận không có Permit đáng tin
+### Matrix Tests Without a Trusted Permit
 
 ~~~ts
-test("Deny, NotApplicable, Indeterminate không thể ghi", async () => {
+test("Deny, NotApplicable, Indeterminate cannot write", async () => {
   for (const effect of ["Deny", "NotApplicable", "Indeterminate"]) {
     const f = fakeDependencies({
       decision: { ...allowDecision, effect }
@@ -434,15 +437,15 @@ test("Deny, NotApplicable, Indeterminate không thể ghi", async () => {
   }
 });
 
-test("response thiếu effect hoặc sai request không được dùng", async () => {
+test("response missing effect or mismatched request is rejected", async () => {
   const cases: unknown[] = [
     null,
     { ...allowDecision, effect: undefined },
     { ...allowDecision, resourceId: "D-OTHER" },
-    { ...allowDecision, subjectId: "user-khac" },
+    { ...allowDecision, subjectId: "user-other" },
     { ...allowDecision, tenantId: "T-B" },
     { ...allowDecision, action: "document.delete" },
-    { ...allowDecision, requestId: "req-khac" },
+    { ...allowDecision, requestId: "req-other" },
     { ...allowDecision, expiresAtMs: now - 1 },
     { ...allowDecision, obligations: ["mask_sensitive_fields"] }
   ];
@@ -454,7 +457,7 @@ test("response thiếu effect hoặc sai request không được dùng", async (
   }
 });
 
-test("PDP/PIP lỗi và audit bắt buộc lỗi: không ghi", async () => {
+test("PDP/PIP errors and mandatory audit failure: no write", async () => {
   for (const options of [
     { throwPdp: true },
     { throwPip: true },
@@ -467,7 +470,7 @@ test("PDP/PIP lỗi và audit bắt buộc lỗi: không ghi", async () => {
   }
 });
 
-test("khác owner, membership hoặc trạng thái: chặn trước ghi", async () => {
+test("mismatched owner, membership, or status: blocked before write", async () => {
   const cases = [
     { document: { ...baseDocument, ownerId: "user-lan" } },
     { document: { ...baseDocument, status: "approved" as const } },
@@ -483,7 +486,7 @@ test("khác owner, membership hoặc trạng thái: chặn trước ghi", async 
   }
 });
 
-test("Permit hợp lệ mới đi tới conditional write", async () => {
+test("only valid Permit proceeds to conditional write", async () => {
   const f = fakeDependencies();
   assert.equal((await call(f.deps)).status, 204);
   assert.equal(f.writes(), 1);
@@ -491,80 +494,80 @@ test("Permit hợp lệ mới đi tới conditional write", async () => {
   assert.equal(f.audits(), 1);
 });
 
-test("Permit nhưng bản ghi đổi trạng thái trước ghi: không commit", async () => {
+test("Permit but record state changed before write: no commit", async () => {
   const f = fakeDependencies({ noCommit: true });
   assert.equal((await call(f.deps)).status, 409);
-  assert.equal(f.writes(), 1);    // Có thử cập nhật có điều kiện.
-  assert.equal(f.commits(), 0);  // Không có thay đổi thật.
+  assert.equal(f.writes(), 1);    // Attempted conditional update.
+  assert.equal(f.commits(), 0);  // No actual change committed.
 });
 ~~~
 
-Các test này minh họa **unit test của PEP**, không chứng minh một repository thật có lệnh SQL an toàn. Cần bổ sung integration test xác nhận `updateIfStillAuthorized` thật sự ràng buộc trạng thái, tenant, owner, membership và version; không thay fake bằng niềm tin rằng repository luôn đúng.
+These tests illustrate **PEP unit tests**; they do not prove a real repository's SQL statement is safe. Add integration tests confirming `updateIfStillAuthorized` genuinely constrains status, tenant, owner, membership, and version; never substitute fakes for verifying the repository works properly.
 
-Trong test về lỗi audit, hành động được chặn do giả định **audit Permit là obligation bắt buộc**. Nếu policy thực không yêu cầu như vậy, hãy mô hình hóa nghĩa vụ khác hoặc xác định cách xử lý audit phù hợp; không áp dụng mù quáng cho mọi hệ thống.
+In the audit failure test, the action is blocked because **auditing the Permit is assumed to be a mandatory obligation**. If the real policy does not require that, model the actual obligation or specify appropriate audit handling; never apply patterns blindly across all systems.
 
-## 7. Integration test: kiểm tra dữ liệu và tác dụng phụ thật
+## 7. Integration Tests: Verifying Real Data and Side Effects
 
-Unit test chỉ cho thấy hàm chính được viết đúng với các fake dependency. Một hệ thống thực có thể có REST, GraphQL, gRPC, job nền, file service, repository và event consumer — mỗi đường đều có thể bỏ qua kiểm tra quyền.
+Unit tests only show the main function works with fake dependencies. A real system can have REST, GraphQL, gRPC, background jobs, file services, repositories, and event consumers—any path could skip permission checks.
 
-### 7.1. Kiểm tra trên database được cô lập
+### 7.1. Testing Against an Isolated Database
 
-Trong test environment, tạo dữ liệu:
+In the test environment, seed data:
 
-| Resource | Tenant | Owner | Trạng thái |
+| Resource | Tenant | Owner | Status |
 | --- | --- | --- | --- |
 | `D-1` | `T-A` | Minh | draft |
 | `D-2` | `T-A` | Lan | draft |
 | `D-3` | `T-B` | Hoa | draft |
 | `D-4` | `T-A` | Minh | approved |
 
-Minh có role editor active tại `T-A`, Lan là editor active tại `T-A`, Hoa là editor active tại `T-B`.
+Minh has an active `editor` role in `T-A`, Lan is an active `editor` in `T-A`, and Hoa is an active `editor` in `T-B`.
 
-Thực hiện test:
+Execute the test:
 
-1. Chụp trạng thái `title`, `ownerId`, `tenantId`, `version` của bốn document trước request.
-2. Cấu hình PDP trả lỗi hoặc thuộc tính PIP không khả dụng **chỉ với request được test**.
-3. Gọi API update với `D-1` và xác minh không có thay đổi nào ở database.
-4. Gọi thử `D-2`, `D-3`, `D-4` với subject Minh; xác minh bị chặn bởi owner, tenant hoặc trạng thái.
-5. Khôi phục PDP và thử case được phép; xác minh cập nhật chỉ đúng `D-1` và audit phản ánh đúng kết quả.
+1. Snapshot `title`, `ownerId`, `tenantId`, and `version` of all four documents before the request.
+2. Configure the PDP to return an error or make a PIP attribute unavailable **only for the tested request**.
+3. Call the update API for `D-1` and verify zero changes occurred in the database.
+4. Test calling `D-2`, `D-3`, and `D-4` as Minh; verify they are blocked by owner, tenant, or status.
+5. Restore the PDP and test the allowed case; verify only `D-1` updated and the audit reflects the true outcome.
 
-Kiểm tra **số row bị thay đổi thực** quan trọng hơn chỉ nhìn status code. Với DELETE, cần xác minh row và dữ liệu liên quan không bị xóa; với GRANT, kiểm tra bảng role/membership không sinh quan hệ quyền mới.
+Checking **actual rows modified** matters more than checking status codes alone. For DELETE, verify rows and related data were not removed; for GRANT, check role/membership tables to confirm no new permission relationships were created.
 
-### 7.2. Kiểm tra tác dụng phụ
+### 7.2. Testing Side Effects
 
-Đối với `report.export`, `attachment.download`, `document.share` hoặc `payment.refund`, khi PDP/PIP lỗi, cần kiểm tra:
+For `report.export`, `attachment.download`, `document.share`, or `payment.refund`, when the PDP/PIP fails, verify:
 
-- không tạo export chứa dữ liệu ngoài quyền;
-- không có signed URL tới tệp thuộc tenant khác;
-- không sinh outbox event hoặc job có hiệu lực trái phép;
-- không thêm quan hệ chia sẻ hoặc grant role;
-- không phát lệnh hoàn tiền, gửi email xác nhận đã hoàn thành hoặc gọi webhook như thể action đã thành công.
+- no export containing unauthorized data is generated;
+- no signed URL to another tenant's file is issued;
+- no unauthorized outbox event or effective job is created;
+- no sharing relation or role grant is added;
+- no refund command, completion confirmation email, or webhook is triggered as if the action succeeded.
 
-Với hành động tài chính hoặc sự kiện phân tán, đôi khi response lỗi xuất hiện **sau khi commit thành công** do mất kết nối. Khi đó không thể suy từ HTTP 503 rằng “chưa có side effect”. Test cần đối chiếu transaction ID, trạng thái downstream và idempotency; bảo đảm một lần yêu cầu không tạo nhiều lần thực thi khi retry.
+For financial actions or distributed events, an error response sometimes occurs **after a successful commit** due to connection loss. You cannot deduce from HTTP 503 alone that "no side effect occurred". Tests must reconcile transaction IDs, downstream state, and idempotency, ensuring one request never triggers multiple executions on retry.
 
-### 7.3. Thử tất cả điểm vào
+### 7.3. Testing Every Entry Point
 
-Kiểm tra cùng một action qua REST, GraphQL mutation, gRPC, CLI nội bộ, scheduler và message consumer nếu sản phẩm có các đường đó. Client ẩn nút “Sửa” không phải điểm kiểm tra quyền. **Enforcement ở server/service** phải giữ cùng chính sách tại mọi đường truy cập.
+Test the same action across REST, GraphQL mutations, gRPC, internal CLIs, schedulers, and message consumers if the product exposes them. A client hiding an "Edit" button is not a permission check. **Server/service-side enforcement** must uphold the exact same policy across every access path.
 
-## 8. Kiểm thử cache, thu hồi quyền và TOCTOU
+## 8. Testing Caching, Revocation, and TOCTOU
 
-Các lỗi khó phát hiện thường xảy ra khi thời gian, cache hoặc dữ liệu thay đổi giữa hai bước.
+Subtle bugs often arise when time, caches, or data change between two steps.
 
-### Quyết định đã cache không mặc nhiên còn đúng
+### Cached Decisions Do Not Remain Automatically Valid
 
-Giả sử PEP có một Permit cho Minh đọc `D-1`, nhưng admin vừa thu hồi membership hoặc chuyển owner. Khi PDP không sẵn sàng, nếu PEP vẫn dùng Permit cũ trong thời gian dài thì fail-closed bị phá vỡ.
+Suppose the PEP holds a cached Permit for Minh to read `D-1`, yet an admin just revoked membership or transferred ownership. When the PDP is unavailable, if the PEP keeps honoring the stale Permit for an extended time, fail-closed is broken.
 
-Test phải kiểm tra:
+Tests must verify:
 
-- cache key có subject, action, resource, tenant và thuộc tính/policy version ảnh hưởng;
-- thời hạn lưu Permit, thời hạn token và các sự kiện thu hồi;
-- Permit không bị tái sử dụng giữa hai người, hai tenant hoặc hai action;
-- quyết định quá hạn hoặc không xác minh được độ mới **không được tự dùng để cho phép**;
-- các action nhạy cảm như `role.grant`, `invoice.approve`, `payment.refund` có quy tắc riêng về việc không dùng Permit cũ.
+- cache keys include subject, action, resource, tenant, and affecting attributes/policy version;
+- Permit cache lifetimes, token lifetimes, and revocation events;
+- Permits are never reused across two users, two tenants, or two actions;
+- expired decisions or ones whose freshness cannot be verified **are never used to allow access**;
+- sensitive actions such as `role.grant`, `invoice.approve`, and `payment.refund` have dedicated rules prohibiting stale Permits.
 
-Nếu hệ thống có PDP local hoặc policy bundle offline, test cả **tính toàn vẹn/phiên bản policy và độ mới của owner/membership**. Một policy local hợp lệ nhưng thiếu thuộc tính cần thiết vẫn không đủ bằng chứng Permit.
+If the system uses a local PDP or offline policy bundle, also test **policy integrity/version and owner/membership freshness**. A valid local policy missing required attributes is still insufficient evidence for a Permit.
 
-### Race condition: quyền đúng khi check, sai khi use
+### Race Condition: Valid at Check Time, Invalid at Use Time
 
 ~~~mermaid
 sequenceDiagram
@@ -572,134 +575,134 @@ sequenceDiagram
     participant P as PDP
     participant B as Request B (revoke/approve)
     participant DB as Database
-    A->>P: Check quyền trên D-1 draft
+    A->>P: Check permission on draft D-1
     P-->>A: Permit
-    B->>DB: Chuyển D-1 sang approved
+    B->>DB: Transition D-1 to approved
     DB-->>B: Commit
-    A->>DB: UPDATE có điều kiện status=draft
-    DB-->>A: 0 hàng cập nhật
-    A-->>A: Conflict, không có ghi sai
+    A->>DB: Conditional UPDATE status=draft
+    DB-->>A: 0 rows updated
+    A-->>A: Conflict, no invalid write
 ~~~
 
-Một test concurrency hữu ích dùng **barrier** để cố ý dừng Request A sau Permit, cho Request B đổi trạng thái/owner hoặc thu hồi membership, sau đó cho A tiếp tục. Không chỉ chờ hai request “đua” ngẫu nhiên, vì cách đó dễ bỏ sót race và flaky.
+A useful concurrency test uses a **barrier** to deliberately pause Request A after Permit, let Request B alter state/owner or revoke membership, and then resume A. Do not rely solely on letting two requests "race" randomly, as that misses races and causes flakiness.
 
-Tùy chính sách thu hồi quyền, cần bảo đảm thời điểm đánh giá và commit nhất quán: transaction với row lock, `UPDATE ... WHERE`, optimistic version, hoặc cơ chế khóa/đồng bộ thích hợp cho membership. Lưu ý membership ở một kho khác database có thể không được bảo vệ bởi transaction SQL; test phải phản ánh giới hạn nhất quán thực tế.
+Depending on your revocation policy, ensure consistency between evaluation and commit: transactions with row locks, `UPDATE ... WHERE`, optimistic versioning, or appropriate locking/synchronization for memberships. Note that memberships stored in a separate database may not be protected by an SQL transaction; tests must reflect real consistency boundaries.
 
-## 9. Multi-tenant, đối tượng và tập hợp: các test không thể thiếu
+## 9. Multi-Tenant, Object, and Collection Tests: Non-Negotiables
 
-**Fail-closed không chỉ áp dụng khi PDP bị sập**. Nó còn đòi chặn yêu cầu không đủ căn cứ quyền do target và context không hợp lệ.
+**Fail-closed does not apply only when the PDP crashes.** It also requires blocking requests lacking valid authorization due to invalid targets and context.
 
-| Ca kiểm thử | Điểm cần xác minh | Kỳ vọng |
+| Test Case | What to Verify | Expectation |
 | --- | --- | --- |
-| Subject đúng role, sai tenant | Membership tra theo **tenant của resource thật** | Không có Permit |
-| Cùng tenant, không phải owner | Quan hệ `ownerId` từ database | Không sửa dữ liệu người khác |
-| Resource bị khóa | ABAC dựa vào status hiện hành | Không chuyển trạng thái trái policy |
-| Client sửa `ownerId`/`tenantId` trong body | Server không tin thuộc tính tự khai | Không chiếm quyền |
-| Client đổi `documentId` sang ID người khác | BOLA/IDOR | Không đọc hoặc ghi resource khác |
-| Không có rule cho action mới | NotApplicable hoặc Deny mặc định | Không thực thi |
-| Danh sách/search | Lọc trên **tập resource** trước phân trang, count | Không lộ metadata hoặc số lượng ngoài quyền |
-| Bulk update 100 ID | Xét từng ID hoặc đảm bảo cả tập hợp lệ | Không cập nhật phần tử trái quyền |
-| Export chạy nền | Job dùng đúng actor/scope, kiểm tra quyền theo thiết kế | Không xuất dữ liệu vượt tenant/quyền |
-| Tải tệp qua URL | `attachment.download` và quan hệ parent | Không phát signed URL trái quyền |
+| Subject right role, wrong tenant | Membership queried against **actual resource tenant** | No Permit |
+| Same tenant, not owner | `ownerId` relation from database | Cannot edit someone else's data |
+| Locked resource | ABAC relies on current status | Cannot transition state against policy |
+| Client tampers `ownerId`/`tenantId` in body | Server ignores self-asserted attributes | No privilege takeover |
+| Client swaps `documentId` to another user's ID | BOLA/IDOR | Cannot read or write other resources |
+| No rule for new action | NotApplicable or default Deny | Does not execute |
+| List/search | Filters **resource set** before pagination and count | Leaks no unauthorized metadata or counts |
+| Bulk update of 100 IDs | Evaluates each ID or ensures entire set is valid | Does not update unauthorized elements |
+| Background export | Job uses exact actor/scope, checks permission per design | Does not export across tenants/permissions |
+| File download via URL | `attachment.download` and parent relation | Does not issue unauthorized signed URLs |
 
-Với bulk operation cần chọn rõ **all-or-nothing** hoặc **partial success**. Trong all-or-nothing, một phần tử không hợp lệ làm toàn batch không commit. Trong partial success, mỗi phần tử được xét quyền riêng, chỉ phần hợp lệ được thao tác; phản hồi không rò ID/tên tài nguyên người dùng không có quyền xem.
+For bulk operations, explicitly choose **all-or-nothing** or **partial success**. Under all-or-nothing, one invalid item prevents the entire batch from committing. Under partial success, each item is authorized individually and only valid items execute; responses must not leak IDs or names of resources the user cannot view.
 
-Không được lấy một Permit cho phần tử đầu tiên rồi coi cả batch được phép. Không được dùng quyền kỹ thuật của worker để xuất mọi tenant khi người yêu cầu chỉ có quyền một tenant.
+Never obtain a Permit for the first element and treat the entire batch as authorized. Never use a worker's technical privileges to export every tenant when the requester only has access to one tenant.
 
-## 10. Kiểm thử availability nhưng không đánh đổi bảo mật
+## 10. Testing Availability Without Trading Away Security
 
-Fail-closed có thể làm người dùng gặp lỗi tạm thời khi PDP quá tải. Hệ thống vẫn có thể tăng khả dụng bằng:
+Fail-closed can cause temporary errors when the PDP is overloaded. Systems can still improve availability through:
 
-- timeout/deadline phù hợp và retry **giới hạn** với backoff, không retry storm;
-- circuit breaker chặn gọi liên tục tới PDP lỗi;
-- PDP replica hoặc sidecar được quản lý phiên bản policy;
-- cache có hợp đồng TTL/thu hồi và chỉ áp dụng cho trường hợp đã phân tích rủi ro;
-- phân loại tài nguyên **public** bằng quy tắc tường minh, không chuyển dữ liệu private thành public khi policy service lỗi.
+- proper timeouts/deadlines and **bounded** retries with backoff, avoiding retry storms;
+- circuit breakers stopping repeated calls to a failing PDP;
+- PDP replicas or sidecars with managed policy versions;
+- caches with TTL/revocation contracts applied only to risk-analyzed cases;
+- classifying **public** resources via explicit rules, never turning private data public when the policy service fails.
 
-**Test khôi phục:** sau khi PDP hoạt động lại, yêu cầu mới phải được kiểm tra theo quyền hiện tại. Không được tái thực thi bất kỳ request đã trả lỗi nào chỉ vì một callback hoặc response PDP đến muộn.
+**Recovery tests:** once the PDP recovers, new requests must be evaluated against current permissions. Never re-execute a request that already returned an error simply because a late callback or PDP response arrived.
 
-### HTTP, audit và quan sát
+### HTTP, Auditing, and Observability
 
-| Tình huống | HTTP tham khảo | Audit/telemetry cần phân biệt |
+| Scenario | Reference HTTP | Audit/Telemetry to Distinguish |
 | --- | --- | --- |
-| Không đăng nhập | `401` | Authentication failure |
-| Policy Deny | `403` hoặc `404` theo chiến lược chống lộ resource | Authorization Deny |
-| Không có rule | `403`/`404` theo hợp đồng API | NotApplicable/default deny |
-| PDP timeout hoặc PIP unavailable | `503` hoặc mã tạm thời phù hợp | Authorization unavailable/Indeterminate |
-| Permit nhưng resource đã đổi version | `409 Conflict` | Authorization Permit; execution Conflict |
-| Permit và action hoàn thành | `200`/`201`/`204` tùy action | Authorization Permit; execution Succeeded |
+| Unauthenticated | `401` | Authentication failure |
+| Policy Deny | `403` or `404` per anti-enumeration strategy | Authorization Deny |
+| No matching rule | `403`/`404` per API contract | NotApplicable/default deny |
+| PDP timeout or PIP unavailable | `503` or appropriate transient code | Authorization unavailable/Indeterminate |
+| Permit, but resource version changed | `409 Conflict` | Authorization Permit; execution Conflict |
+| Permit and action completed | `200`/`201`/`204` per action | Authorization Permit; execution Succeeded |
 
-Log nên gắn `requestId`, actor, effective subject nếu impersonation, action, resource/tenant ở mức thích hợp, policy/version, effect, reason và execution outcome. Không ghi token, cookie, mật khẩu, secret hoặc dữ liệu người dùng nhạy cảm quá mức. Người gọi API không được nhận reason chi tiết làm lộ tenant, owner hay sự tồn tại của tài nguyên trái quyền.
+Logs should attach `requestId`, actor, effective subject if impersonated, action, resource/tenant at an appropriate granularity, policy/version, effect, reason, and execution outcome. Do not log tokens, cookies, passwords, secrets, or excessive sensitive user data. API callers must never receive detailed reasons exposing tenants, owners, or the existence of unauthorized resources.
 
-Các chỉ số nên theo dõi: tỷ lệ PDP timeout, tần suất Indeterminate, độ trễ quyết định, số policy version đang hoạt động, độ tuổi của cached Permit, số lần cache invalidation, và quan trọng nhất **số side effect được thực thi khi không có Permit hợp lệ phải bằng 0**.
+Metrics to monitor: PDP timeout rate, Indeterminate frequency, decision latency, number of active policy versions, age of cached Permits, cache invalidation count, and most importantly, **the number of side effects executed without a valid Permit must be 0**.
 
-## 11. Bài tập tình huống
+## 11. Scenario Exercise
 
-Một ứng dụng có chính sách:
+An application has the following policies:
 
-1. User `editor` active tại tenant được sửa tài liệu **do mình sở hữu** nếu tài liệu còn `draft`.
-2. User `viewer` chỉ đọc tài liệu `normal` thuộc tenant của mình.
-3. Không có explicit allow cho `document.transferOwnership` trong phiên bản policy hiện tại.
-4. Nếu không tải được owner, membership hoặc PDP, không thực thi thao tác được bảo vệ.
+1. An active `editor` user in a tenant may edit documents **they own** while the document is still `draft`.
+2. A `viewer` user may only read `normal` documents belonging to their tenant.
+3. No explicit allow exists for `document.transferOwnership` in the current policy version.
+4. If owner, membership, or the PDP cannot be loaded, do not execute the protected operation.
 
-Cho dữ liệu:
+Given data:
 
-- Minh: `editor` active tại `T-A`; Lan: `editor` active tại `T-A`; Hoa: `editor` active tại `T-B`.
+- Minh: active `editor` in `T-A`; Lan: active `editor` in `T-A`; Hoa: active `editor` in `T-B`.
 - `D-1`: tenant `T-A`, owner Minh, draft.
 - `D-2`: tenant `T-A`, owner Lan, draft.
 - `D-3`: tenant `T-B`, owner Hoa, draft.
 - `D-4`: tenant `T-A`, owner Minh, approved.
 
-| Thử nghiệm | Kỳ vọng | Cần kiểm tra thêm |
+| Test | Expectation | Additional Check |
 | --- | --- | --- |
-| Minh sửa `D-1`, PDP Permit đúng scope | Được phép nếu điều kiện ghi còn đúng | Version/title đổi đúng 1 lần |
-| Minh sửa `D-2` | Deny | `D-2` không bị sửa |
-| Minh sửa `D-3` | Deny | Không rò dữ liệu `T-B` |
-| Minh sửa `D-4` | Deny | Trạng thái approved không bị ghi đè |
-| Minh chuyển owner `D-1` | Deny | Không có quan hệ ownership mới |
-| PDP timeout khi Minh sửa `D-1` | Fail closed | Không gọi update/không commit |
-| PDP trả Permit của `D-2` cho `D-1` | Fail closed | Không dùng response sai scope |
-| PIP lỗi tải membership | Fail closed | Không giả định role/editor mặc định |
-| Permit đã hết hạn | Fail closed | Không dùng lại cache |
-| Permit kèm obligation chưa thực hiện | Không thực thi theo nghĩa vụ | Không lộ dữ liệu chưa che |
-| Minh có Permit, nhưng `D-1` vừa được duyệt | Conflict/không commit | Không gọi side effect thành công |
-| Audit bắt buộc không ghi được | Không thực thi nếu obligation chưa đáp ứng | Không báo thành công |
+| Minh edits `D-1`, PDP returns scoped Permit | Allowed if write preconditions still hold | Version/title changes exactly once |
+| Minh edits `D-2` | Deny | `D-2` remains unmodified |
+| Minh edits `D-3` | Deny | No `T-B` data leaked |
+| Minh edits `D-4` | Deny | Approved status not overwritten |
+| Minh transfers ownership of `D-1` | Deny | No new ownership relation created |
+| PDP times out when Minh edits `D-1` | Fail closed | No update called / no commit |
+| PDP returns Permit for `D-2` on `D-1` request | Fail closed | Out-of-scope response rejected |
+| PIP fails loading membership | Fail closed | Never assume default role/editor |
+| Expired Permit | Fail closed | Cached Permit not reused |
+| Permit carries unexecuted obligation | Do not execute per obligation | No unmasked data exposed |
+| Minh has Permit, but `D-1` was just approved | Conflict/no commit | No success side effects triggered |
+| Mandatory audit fails to write | Do not execute if obligation unmet | Never report success |
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao test “PDP timeout trả `503`” chưa đủ để chứng minh fail-closed?
-2. Nếu mock repository cho thấy không có update nhưng consumer job vẫn gửi email, test nào còn thiếu?
-3. Vì sao một Permit của `document.read` không được dùng cho `attachment.download`?
-4. Nếu policy rule RBAC trả Permit còn rule tenant trả Deny, test chỉ kiểm tra rule RBAC có đủ không?
-5. Nếu permission được thu hồi khi request đang đợi ghi database, thiết kế và test nên xử lý thế nào?
-6. Tại sao không thể kết luận thao tác chưa xảy ra chỉ vì HTTP trả `503` sau lỗi kết nối database?
-7. Khi có cache quyết định, cần kiểm tra những chiều nào của cache key để ngăn cross-tenant hoặc nhầm subject?
+1. Why is testing "PDP timeout returns `503`" insufficient to prove fail-closed?
+2. If a mocked repository shows no update occurred yet a job consumer still sends an email, what test is missing?
+3. Why cannot a Permit for `document.read` be used for `attachment.download`?
+4. If an RBAC policy rule returns Permit while a tenant rule returns Deny, is testing only the RBAC rule sufficient?
+5. If permission is revoked while a request is waiting to write to the database, how should design and tests handle it?
+6. Why can you not conclude an operation did not happen solely because HTTP returned `503` after a database connection error?
+7. When decisions are cached, which cache key dimensions must be tested to prevent cross-tenant or cross-subject mix-ups?
 
-**Gợi ý đáp án:**
+**Answer Hints:**
 
-1. Vì API có thể đã tạo tác dụng phụ rồi mới trả lỗi; phải đối chiếu dữ liệu, queue, outbox, tệp và các hệ thống downstream.
-2. Cần integration/end-to-end test cho hàng đợi, consumer và side effect; giả lập lỗi trước/sau commit.
-3. Hai action và có thể là hai loại resource khác nhau, mỗi action cần Permit đúng scope.
-4. Không. Cần kiểm tra **kết quả cuối cùng** theo thuật toán kết hợp và PEP thực sự không thực thi khi Deny thắng.
-5. Dùng transaction, conditional update, version/lock hoặc cơ chế nhất quán thích hợp; dùng barrier để tạo race có chủ đích.
-6. Request có thể đã commit trước khi mất kết nối phản hồi. Cần trạng thái giao dịch, idempotency và đối chiếu kết quả.
-7. Subject/actor, action, resource, tenant, context quan trọng, policy/version, thời hạn và quy tắc invalidation khi quyền đổi.
+1. Because the API could have triggered side effects before returning the error; you must check data, queues, outbox, files, and downstream systems.
+2. Integration/end-to-end tests for queues, consumers, and side effects are needed; inject faults before and after commit.
+3. They are two different actions and potentially two different resource types; each action needs an appropriately scoped Permit.
+4. No. You must test the **final combined result** under the combining algorithm and confirm the PEP actually skips execution when Deny wins.
+5. Use transactions, conditional updates, versioning/locking, or suitable consistency mechanisms; use barriers to create deterministic race tests.
+6. The request may have committed before the response connection dropped. Transaction state, idempotency, and outcome reconciliation are needed.
+7. Subject/actor, action, resource, tenant, critical context, policy/version, expiration, and invalidation rules when permissions change.
 
-## 12. Checklist đưa kiểm thử fail-closed vào quy trình
+## 12. Checklist for Integrating Fail-Closed Testing Into Your Workflow
 
-- [ ] Mỗi action có chính sách explicit allow và một điểm thực thi trên server.
-- [ ] Test các effect **Permit, Deny, NotApplicable, Indeterminate** hoặc các trạng thái tương đương của engine.
-- [ ] Mô phỏng PDP/PIP timeout, lỗi mạng, malformed response, lỗi policy và thiếu thuộc tính.
-- [ ] Kiểm tra binding của Permit với subject/action/resource/tenant và thời hạn.
-- [ ] Thử obligation không thể thực hiện và audit bắt buộc bị lỗi.
-- [ ] Sau mọi trường hợp thiếu Permit, xác minh **không có thay đổi dữ liệu hoặc side effect trái phép**.
-- [ ] Thử owner khác, cross-tenant, membership inactive, resource state thay đổi và mass assignment.
-- [ ] Test list/search/count/export, signed URL, bulk update, job nền và các điểm vào không phải HTTP.
-- [ ] Có test race bằng barrier hoặc transaction, không chỉ chạy đồng thời ngẫu nhiên.
-- [ ] Test cache stale, revocation, policy rollout/rollback và phục hồi PDP.
-- [ ] Phân biệt audit của policy Deny, lỗi đánh giá và Permit nhưng execution Conflict.
-- [ ] Đưa một số ca tiêu cực quan trọng vào CI và kiểm thử sự cố ở môi trường cô lập, không làm gián đoạn production.
+- [ ] Every action has an explicit allow policy and a server-side enforcement point.
+- [ ] Tests cover **Permit, Deny, NotApplicable, Indeterminate** or equivalent engine states.
+- [ ] Simulate PDP/PIP timeouts, network errors, malformed responses, policy errors, and missing attributes.
+- [ ] Verify Permit binding to subject/action/resource/tenant and expiration.
+- [ ] Test unfulfillable obligations and failing mandatory audits.
+- [ ] After every case lacking a Permit, verify **no unauthorized data changes or side effects occurred**.
+- [ ] Test mismatched owners, cross-tenant access, inactive memberships, changed resource states, and mass assignment.
+- [ ] Test list/search/count/export, signed URLs, bulk updates, background jobs, and non-HTTP entry points.
+- [ ] Include barrier or transaction race tests rather than relying solely on random concurrency.
+- [ ] Test stale caches, revocation, policy rollout/rollback, and PDP recovery.
+- [ ] Separate audits for policy Deny, evaluation errors, and Permit with execution Conflict.
+- [ ] Include key negative test cases in CI and run chaos/failure tests in isolated environments without disrupting production.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**Kiểm thử fail-closed không chỉ hỏi “API đã trả lỗi chưa?”, mà hỏi “có bất kỳ hành động hoặc dữ liệu trái quyền nào thoát ra ngoài khi không có Permit đáng tin không?”** Hãy kiểm tra cả **subject, action, resource, context**, kết hợp RBAC/ABAC, owner và tenant; mô phỏng lỗi PDP/PEP/PIP, policy, cache, trạng thái đồng thời và side effect. Khi không có **Permit cuối cùng hợp lệ** hoặc nghĩa vụ bắt buộc chưa được đáp ứng, PEP tại server phải **không thực thi hành động**. Chỉ khi test xác minh được bất biến này qua unit, integration và các đường truy cập gián tiếp, hệ thống mới có bằng chứng đáng tin rằng nguyên tắc **deny by default / fail closed** được thực thi.
+**Fail-closed testing does not ask only "did the API return an error?", it asks "did any unauthorized action or data escape when no trusted Permit existed?"** Test across **subject, action, resource, and context**, combining RBAC/ABAC, ownership, and tenants; simulate failures across PDP/PEP/PIP, policies, caches, concurrent state changes, and side effects. Without a **valid final Permit** or fulfilled mandatory obligations, the server-side PEP must **never execute the action**. Only when tests verify this invariant across unit, integration, and indirect access paths does the system have credible proof that **deny by default / fail closed** is enforced.

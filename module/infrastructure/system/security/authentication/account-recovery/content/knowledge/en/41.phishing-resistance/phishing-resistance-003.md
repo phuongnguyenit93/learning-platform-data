@@ -1,249 +1,249 @@
-# Anti phishing user guidance: Hướng dẫn chống phishing khi khôi phục tài khoản
+# Anti-phishing user guidance in account recovery
 
-Khi mất mật khẩu, điện thoại, MFA hoặc passkey, người dùng thường cần lấy lại tài khoản ngay. Một lời nhắn “chúng tôi đang giúp bạn khôi phục” vì thế dễ được tin hơn thông báo đăng nhập thông thường. Kẻ tấn công có thể lợi dụng chính yêu cầu khôi phục có thật để xin mã, chuyển người dùng sang trang giả hoặc khiến họ đăng ký phương thức xác thực cho kẻ khác.
+When losing a password, phone, MFA, or passkey, users often need to regain access immediately. A message saying "we are helping you recover" is therefore more easily trusted than an ordinary sign-in notification. Attackers can exploit a real recovery request itself to ask for codes, redirect users to fake pages, or trick them into enrolling an authentication method for someone else.
 
-Trong thiết kế khôi phục tài khoản, hướng dẫn chống phishing cần giúp người dùng quyết định được ba việc: **đang giao tiếp với ai, đang cho phép thay đổi gì và phải dừng bằng cách nào**. Một cảnh báo chung “hãy cẩn thận” không trả lời được các câu hỏi đó.
+In account recovery design, anti-phishing guidance needs to help users decide three things: **who they are communicating with, what change they are authorizing, and how to stop**. A generic warning to "be careful" fails to answer those questions.
 
-Bài học này tập trung vào nội dung và cách đặt hướng dẫn trong hành trình khôi phục. Những mẫu giao diện, tên miền và quy trình bên dưới là đề xuất thiết kế minh họa; chúng cần được điều chỉnh cho chính sách thực tế của dịch vụ.
+This lesson focuses on the content and placement of guidance within the recovery journey. The UI examples, domains, and workflows below are illustrative design proposals; they must be adapted to the service's actual policies.
 
-## 1. Nhận diện mục tiêu của cuộc lừa đảo
+## 1. Recognizing the goal of the scam
 
-Phishing trong khôi phục tài khoản không chỉ nhằm lấy mật khẩu. Đích đến có thể là một phiên đăng nhập, mã dự phòng, liên kết khôi phục hoặc quyền thay đổi yếu tố xác thực.
+Phishing during account recovery does not only aim to capture passwords. The target may be a login session, backup codes, a recovery link, or permission to modify authentication factors.
 
-| Tình huống giả mạo | Điều kẻ tấn công muốn lấy hoặc khiến người dùng làm | Điều hướng dẫn cần làm rõ |
+| Spoofing scenario | What the attacker wants to get or make the user do | What guidance must clarify |
 | --- | --- | --- |
-| “Đọc mã để tôi hủy yêu cầu khôi phục trái phép” | Chuyển mã có thể dùng để xác thực sang cuộc gọi | Mã xác thực không phải mã dành cho nhân viên hỗ trợ |
-| “Mở liên kết này để xác minh bạn là chủ tài khoản” | Đưa người dùng vào trang thu thập thông tin | Cần có cách tự mở dịch vụ bằng một điểm vào đã biết |
-| “Quét QR để sửa lỗi MFA” | Khiến người dùng tham gia một thao tác đăng nhập, cấp quyền hoặc cấu hình không đúng ý định | Phải biết QR thuộc quy trình nào và thao tác cuối cùng cho phép việc gì |
-| “Thêm khóa dự phòng do bộ phận hỗ trợ cung cấp” | Gắn phương thức xác thực nằm dưới quyền kiểm soát của kẻ khác | Người dùng chỉ đăng ký phương thức mà mình kiểm soát |
-| “Bấm đồng ý để ngừng các thông báo xác thực” | Biến sự mệt mỏi thành một lần phê duyệt | Từ chối yêu cầu ngoài ý định và mở đường báo cáo riêng |
-| “Gửi ảnh trang khôi phục để chúng tôi kiểm tra” | Thu được mã, đường dẫn hoặc QR trong ảnh | Bằng chứng hỗ trợ cần che bí mật và dùng kênh nộp được xác minh |
+| "Read me the code so I can cancel the unauthorized recovery request" | Relay an authentication-capable code into the call | Verification codes are not meant for support staff |
+| "Open this link to verify you are the account owner" | Lead the user onto a credential-harvesting page | There must be a way to independently open the service from a known entry point |
+| "Scan this QR code to fix the MFA error" | Get the user to participate in an unintended login, grant, or configuration action | Users must know which flow the QR code belongs to and what the final action permits |
+| "Add a backup key provided by support" | Attach an authentication method under someone else's control | Users only register methods they personally control |
+| "Tap approve to stop the authentication prompts" | Turn fatigue into an approval | Reject unintended requests and open a separate reporting path |
+| "Send a screenshot of the recovery page so we can check" | Obtain codes, links, or QR codes visible in the image | Support evidence must redact secrets and use a verified submission channel |
 
-Việc người gọi biết tên, số yêu cầu hoặc thời điểm mất điện thoại chỉ là thông tin bối cảnh. Những thông tin này có thể đã lộ; chúng không chứng minh người gọi có thẩm quyền.
+The fact that a caller knows the user's name, request number, or when the phone was lost is merely contextual information. Such details may already be exposed; they do not prove the caller has authority.
 
-## 2. Một quy trình người dùng có thể thực hiện ngay
+## 2. A workflow users can execute immediately
 
-Có thể thống nhất hành vi theo bốn bước: **dừng tương tác đáng ngờ → tự mở dịch vụ → xem lại thao tác → chỉ tiếp tục khi hiểu rõ**.
+Behavior can be unified into four steps: **stop suspicious interaction → open the service independently → review the exact operation → continue only when clear**.
 
-### Bước 1: Dừng tương tác đáng ngờ
+### Step 1: Stop suspicious interaction
 
-Không đọc mã, chuyển tiếp liên kết, chia sẻ màn hình hoặc phê duyệt yêu cầu theo lời thúc giục. Người dùng có thể kết thúc cuộc gọi và đóng trang đang nghi ngờ mà chưa cần kết luận chắc chắn đó là lừa đảo.
+Do not read codes, forward links, share screens, or approve requests under urgency. Users can end the call and close the suspicious page without needing to be certain it is a scam.
 
-Câu hướng dẫn nên cho phép dừng:
+Guidance text should explicitly give permission to stop:
 
-> Bạn có thể đóng trang này và tự mở lại dịch vụ. Nếu cần tiếp tục khôi phục, hãy bắt đầu từ mục Trợ giúp trong ứng dụng hoặc địa chỉ chính thức bạn đã biết.
+> You can close this page and reopen the service yourself. If you need to continue recovery, start from the Help section in the app or the official address you already know.
 
-Thông điệp này chỉ phù hợp nếu sản phẩm thực sự có đường quay lại hoặc bắt đầu lại rõ ràng. Không hứa rằng một thao tác đang dở luôn được lưu.
+This message is only appropriate if the product actually provides a clear return or restart path. Do not promise that an in-progress operation will always be saved.
 
-### Bước 2: Tự mở dịch vụ
+### Step 2: Open the service independently
 
-Ưu tiên ứng dụng đã cài từ trước, dấu trang đã xác minh hoặc tự nhập địa chỉ chính thức. Nếu cần liên hệ hỗ trợ, lấy thông tin liên hệ từ điểm vào đó.
+Prefer the pre-installed app, a verified bookmark, or typing the official address manually. If contacting support is needed, get the contact information from that entry point.
 
-Một số điện thoại ghi ngay trong tin nhắn đang nghi ngờ không tạo ra kênh xác minh độc lập. Kết quả tìm kiếm hoặc quảng cáo mang tên thương hiệu cũng cần được kiểm tra trước khi sử dụng. FTC hướng dẫn liên hệ tổ chức bằng số điện thoại hoặc website đã biết là thật khi nghi ngờ thông điệp nhận được. [Hướng dẫn nhận diện phishing của FTC](https://consumer.ftc.gov/articles/how-recognize-avoid-phishing-scams).
+A phone number written directly inside a suspicious message does not establish an independent verification channel. Search results or ads bearing the brand name also need to be checked before use. The FTC instructs contacting an organization via a phone number or website known to be genuine when suspecting a received message. [FTC phishing guidance](https://consumer.ftc.gov/articles/how-recognize-avoid-phishing-scams).
 
-### Bước 3: Xem lại thao tác cụ thể
+### Step 3: Review the specific operation
 
-Người dùng cần phân biệt:
+Users need to distinguish between:
 
-- Đặt lại mật khẩu.
-- Thay thế phương thức MFA đã mất.
-- Đăng ký passkey mới.
-- Đổi email hoặc số điện thoại khôi phục.
-- Cho phép một thiết bị đăng nhập.
+- Resetting a password.
+- Replacing a lost MFA method.
+- Registering a new passkey.
+- Changing a recovery email or phone number.
+- Allowing a device to sign in.
 
-“Xác minh tài khoản” quá rộng nếu bước tiếp theo thực chất là thay toàn bộ phương thức xác thực. Một yêu cầu do chính người dùng bắt đầu vẫn có thể bị xen vào; ý định ban đầu không xác nhận mọi yêu cầu xuất hiện sau đó.
+"Verify account" is overly broad if the next step actually replaces all authentication methods. A request started by the user themselves can still be intercepted; original intent does not validate every prompt that appears afterward.
 
-### Bước 4: Chỉ tiếp tục khi hiểu rõ
+### Step 4: Continue only when clear
 
-Nếu màn hình yêu cầu hành động khác với mục tiêu, người dùng cần có nút dừng hoặc đường hỗ trợ. Ví dụ, đang đặt lại mật khẩu nhưng xuất hiện yêu cầu thêm passkey cho một thiết bị không nhận ra thì phải dừng để kiểm tra.
+If the screen requests an action different from the goal, the user needs a stop button or support path. For example, if resetting a password suddenly asks to add a passkey for an unrecognized device, the user must stop and check.
 
-## 3. Dạy kiểm tra địa chỉ mà không biến người dùng thành chuyên gia URL
+## 3. Teaching address checks without turning users into URL experts
 
-Giả sử dịch vụ minh họa công bố điểm vào khôi phục là:
+Suppose the illustrative service publishes its recovery entry point as:
 
 ~~~text
 https://accounts.example.com/recovery
 ~~~
 
-Các địa chỉ bên dưới đều chỉ là ví dụ; không chứa liên kết khôi phục thật.
+The addresses below are examples only; they contain no real recovery links.
 
-| Chuỗi hiển thị | Điều cần nhận biết |
+| Displayed string | What to recognize |
 | --- | --- |
-| accounts.example.com | Host đã được công bố trong ví dụ |
-| accounts.example.com.support.example | Host khác; phần đầu giống thương hiệu không làm nó trở thành địa chỉ được phép |
-| accounts-example.example | Dấu gạch nối và chữ giống nhau không chứng minh cùng dịch vụ |
-| support.example/accounts.example.com | Tên dịch vụ nằm trong đường dẫn, không phải host đang truy cập |
-| accounts.example.com@support.example | Phần sau ký tự @ mới là host trong dạng URL này |
+| accounts.example.com | The published host in the example |
+| accounts.example.com.support.example | Different host; a brand-like prefix does not make it an authorized address |
+| accounts-example.example | Hyphens and similar letters do not prove it is the same service |
+| support.example/accounts.example.com | The service name is in the path, not the host being visited |
+| accounts.example.com@support.example | The part after `@` is the host in this URL format |
 
-Không yêu cầu người dùng đoán mọi biến thể tên miền. Thiết kế nên công bố một số ít điểm vào ổn định và cung cấp cách tự mở chúng.
+Do not expect users to guess every domain variation. The design should publish a small number of stable entry points and provide a way to open them independently.
 
-Biểu tượng kết nối an toàn hoặc HTTPS không xác nhận rằng website thuộc thương hiệu mong muốn. Một trang giả cũng có thể dùng HTTPS. Logo, bố cục đẹp, văn phong chuẩn và tên người gửi quen thuộc cũng không đủ làm bằng chứng.
+A secure connection icon or HTTPS does not confirm that a website belongs to the expected brand. A fake site can also use HTTPS. Logos, polished layouts, standard phrasing, and familiar sender names are likewise insufficient as proof.
 
-Trên điện thoại, địa chỉ bị rút gọn hoặc trình duyệt trong ứng dụng có thể làm việc kiểm tra khó hơn. Hướng dẫn cần chỉ ra cách xem địa chỉ đầy đủ hoặc mở lại bằng trình duyệt thông thường, đồng thời giữ lựa chọn quay về ứng dụng chính thức. Đừng buộc người dùng bấm liên kết lạ chỉ để tìm hiểu xem nó có an toàn hay không.
+On mobile devices, truncated addresses or in-app browsers can make inspection harder. Guidance needs to show how to view the full address or reopen in a standard browser, while keeping the option to return to the official app. Never force users to click an unfamiliar link just to find out whether it is safe.
 
-## 4. Giải thích rõ bí mật nào không được chia sẻ
+## 4. Clearly explaining which secrets must not be shared
 
-Câu “không chia sẻ OTP” cần đi kèm nơi sử dụng hợp lệ. Nếu giao diện chính thức yêu cầu nhập một mã vừa được gửi, người dùng phải hiểu sự khác biệt giữa **nhập vào biểu mẫu đã xác minh** và **đưa mã cho người khác**.
+"Do not share OTPs" needs to be paired with where valid use occurs. If the official interface asks to enter a newly sent code, users must understand the difference between **entering it into a verified form** and **giving the code to another person**.
 
-| Dữ liệu | Hướng dẫn phù hợp với luồng khôi phục |
+| Data | Guidance suited to the recovery flow |
 | --- | --- |
-| Mật khẩu | Chỉ nhập vào giao diện đăng nhập hoặc đặt mật khẩu đã xác minh; không đọc cho nhân viên |
-| OTP hoặc mã xác nhận khôi phục | Chỉ nhập vào bước chính thức đang thực hiện, đúng mục đích đã mô tả |
-| Mã khôi phục dự phòng | Giữ như bí mật xác thực; không gửi cả danh sách qua chat hoặc ảnh chụp |
-| Liên kết có token khôi phục | Không chuyển tiếp, dán vào ticket hoặc chia sẻ trên mạng; người có liên kết có thể sử dụng quyền mà token mang lại |
-| QR chứa cấu hình ứng dụng xác thực | Không gửi cho người khác; QR có thể chứa bí mật tạo mã |
-| PIN thiết bị, PIN khóa bảo mật hoặc thao tác sinh trắc học | Chỉ thực hiện trong lời nhắc của thiết bị/hệ thống phù hợp; không đọc PIN cho người gọi |
-| Mã hồ sơ hỗ trợ | Có thể dùng để tìm hồ sơ theo chính sách; biết mã hồ sơ không chứng minh quyền sở hữu tài khoản |
+| Password | Only enter into a verified sign-in or password-setting interface; do not read to staff |
+| OTP or recovery confirmation code | Only enter into the official step currently in progress, matching the described purpose |
+| Backup recovery codes | Keep as authentication secrets; do not send the full list over chat or screenshots |
+| Link containing a recovery token | Do not forward, paste into tickets, or share online; anyone with the link can use the permissions the token grants |
+| QR code containing authenticator setup | Do not send to others; the QR code may contain the code-generation secret |
+| Device PIN, security key PIN, or biometric prompt | Only perform at the appropriate device/system prompt; do not read the PIN to callers |
+| Support case ID | Can be used to look up a case per policy; knowing a case ID does not prove account ownership |
 
-Không phải mọi QR đều có cùng tác dụng. QR cấu hình TOTP khác với QR dùng trong xác thực liên thiết bị. Giao diện phải nói rõ QR dùng để làm gì; lời khuyên “QR nào cũng an toàn” hoặc “QR nào cũng đánh cắp tài khoản” đều không giúp người dùng quyết định.
+Not all QR codes have the same effect. A TOTP setup QR code differs from a QR code used in cross-device authentication. The UI must state clearly what the QR code is for; advice like "all QR codes are safe" or "all QR codes steal accounts" does not help users decide.
 
-Với dịch vụ minh họa, nên công bố một cam kết hỗ trợ nhất quán:
+For the illustrative service, a consistent support commitment should be published:
 
-> Nhân viên hỗ trợ không yêu cầu bạn đọc mật khẩu, mã xác thực, mã dự phòng, PIN hoặc gửi liên kết khôi phục. Nếu cần nhập mã, hãy nhập trực tiếp trong quy trình chính thức bạn đã tự mở.
+> Support staff will not ask you to read passwords, verification codes, backup codes, PINs, or send recovery links. If you need to enter a code, enter it directly in the official flow you opened yourself.
 
-Cam kết này phải đúng trong thực tế. Không thể vừa cảnh báo “không chia sẻ mã” vừa để nhân viên yêu cầu mã trong chat để xử lý nhanh.
+This commitment must hold true in practice. One cannot warn "never share codes" while letting staff ask for codes in chat to speed up handling.
 
-## 5. Nói đúng về MFA và passkey
+## 5. Speaking accurately about MFA and passkeys
 
-OTP có thời hạn hoặc chỉ dùng một lần vẫn có thể bị lừa lấy và sử dụng ngay. Người dùng không nên hiểu “mã chỉ sống vài phút” là lý do có thể đọc mã cho người khác. Tương tự, yêu cầu phê duyệt liên tục không phải lý do chấp nhận một yêu cầu ngoài ý định. [OWASP: Các kiểu tấn công MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#mfa-attack-patterns-and-mitigations).
+Expiring or single-use OTPs can still be phished and used immediately. Users should not interpret "the code only lives for a few minutes" as a reason it is safe to read it to someone else. Similarly, repeated approval prompts are not a reason to accept an unintended request. [OWASP: MFA Attack Patterns and Mitigations](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#mfa-attack-patterns-and-mitigations).
 
-WebAuthn sử dụng thông tin xác thực khóa công khai gắn với relying party và có xử lý origin trong nghi thức xác thực. Đây là cơ sở kỹ thuật của khả năng chống phishing trong passkey; mức bảo vệ không chỉ đến từ việc người dùng nhìn đúng logo. [Đặc tả WebAuthn](https://www.w3.org/TR/webauthn-3/).
+WebAuthn uses public-key credentials scoped to a relying party and checks the origin in the authentication protocol. This is the technical basis of phishing resistance in passkeys; protection does not rely solely on the user spotting the right logo. [WebAuthn Specification](https://www.w3.org/TR/webauthn-3/).
 
-Từ giới hạn đó, hướng dẫn của sản phẩm cần nêu rõ: passkey không tự bảo vệ mọi bước ngoài nghi thức WebAuthn. Nếu luồng thay passkey cho phép khôi phục bằng một mã dễ bị lừa lấy, tài khoản vẫn có thể bị chiếm qua nhánh khôi phục. Việc đồng ý đăng ký một phương thức không thuộc quyền kiểm soát của mình cũng là vấn đề khác với việc xác thực trên một tên miền giả.
+Given that boundary, product guidance should clarify: passkeys do not automatically protect steps outside the WebAuthn protocol. If a passkey replacement flow allows recovery via an easily phishable code, the account can still be compromised through the recovery branch. Agreeing to enroll a method not under one's own control is also a distinct problem from authenticating on a fake domain.
 
-Khi người dùng mất thiết bị có passkey, giao diện có thể giới thiệu lựa chọn đã được dịch vụ hỗ trợ, chẳng hạn dùng passkey còn truy cập được trên thiết bị khác hoặc một phương thức dự phòng đã đăng ký. Không được bảo đảm rằng mọi passkey đều đồng bộ, mọi tài khoản đều có bản sao hoặc luôn lấy lại được từ nhà cung cấp thiết bị.
+When a user loses a device with a passkey, the interface can present options supported by the service, such as using a still-accessible passkey on another device or a registered backup method. Do not promise that every passkey syncs, every account has a backup, or that it can always be retrieved from the device provider.
 
-## 6. Đặt hướng dẫn tại đúng thời điểm quyết định
+## 6. Placing guidance at the exact decision moment
 
-Một trang trợ giúp dài có ích cho việc tra cứu, nhưng thông điệp ngắn cần xuất hiện ngay trước hành động có thể bị lợi dụng.
+A long help page is useful for reference, but short messages need to appear right before actions that can be exploited.
 
-| Điểm trong hành trình | Người dùng cần biết | Ví dụ nội dung |
+| Point in the journey | What the user needs to know | Example copy |
 | --- | --- | --- |
-| Trước khi gửi yêu cầu | Yêu cầu có được bắt đầu từ điểm vào đáng tin cậy không | “Hãy tự mở mục Khôi phục tài khoản. Không tiếp tục theo hướng dẫn của người đang yêu cầu bạn cung cấp mã.” |
-| Khi nhập mã | Mã cho phép bước nào và nhập ở đâu | “Mã này dùng cho bước đặt lại mật khẩu đang hiển thị. Chỉ nhập tại đây; không đọc mã qua điện thoại hoặc chat.” |
-| Trước khi thay MFA | Phương thức nào sẽ thay đổi | “Bạn sắp thay phương thức xác thực đã mất. Hãy dừng nếu đây không phải thay đổi bạn yêu cầu.” |
-| Trước khi thêm passkey | Ai kiểm soát thiết bị mới | “Chỉ thêm passkey trên thiết bị hoặc khóa bảo mật bạn kiểm soát.” |
-| Khi không còn kênh xác thực | Cách tìm hỗ trợ có thể tin cậy | “Mở Trợ giúp từ ứng dụng hoặc website chính thức để xem quy trình xác minh thay thế.” |
-| Khi hoàn tất | Cần xem lại gì | “Kiểm tra các phương thức đăng nhập và thông tin khôi phục. Báo cáo nếu có thay đổi bạn không nhận ra.” |
+| Before submitting a request | Whether the request was started from a trusted entry point | "Open Account Recovery yourself. Do not continue following instructions from someone asking you to provide a code." |
+| When entering a code | Which step the code authorizes and where to enter it | "This code is for the password reset step shown here. Enter it only here; do not read it over the phone or chat." |
+| Before replacing MFA | Which method will change | "You are about to replace your lost authentication method. Stop if this is not a change you requested." |
+| Before adding a passkey | Who controls the new device | "Only add a passkey on a device or security key you control." |
+| When no verification channel remains | How to find trustworthy support | "Open Help from the official app or website to view alternative verification steps." |
+| Upon completion | What to review | "Check your sign-in methods and recovery info. Report any changes you do not recognize." |
 
-Các mẫu trên chỉ dùng khi đúng với quyền mà mỗi bước thực sự cấp. Nếu nhập mã chỉ mở một bước xác minh tiếp theo, không mô tả nó như đã hoàn tất khôi phục. Nếu mã cho phép đổi thông tin nhạy cảm, không che tác dụng đó sau chữ “tiếp tục”.
+The above templates should only be used when they match the permissions each step actually grants. If entering a code only unlocks the next verification step, do not describe it as having completed recovery. If the code allows changing sensitive information, do not hide that effect behind the word "continue."
 
-### Mẫu thông báo cho một yêu cầu ngoài ý định
+### Notification template for an unintended request
 
 ~~~text
-Có yêu cầu khôi phục tài khoản.
+An account recovery request was made.
 
-Nếu bạn không thực hiện yêu cầu này:
-- Không gửi mã hoặc liên kết cho bất kỳ ai.
-- Tự mở ứng dụng hoặc website chính thức để kiểm tra bảo mật.
-- Dùng mục Báo cáo yêu cầu không phải của tôi nếu cần hỗ trợ.
+If you did not make this request:
+- Do not send codes or links to anyone.
+- Open the official app or website yourself to check security.
+- Use "Report a request that wasn't me" if you need assistance.
 
-Không trả lời thông báo này bằng mật khẩu, mã xác thực hoặc ảnh giấy tờ.
+Do not reply to this notification with passwords, verification codes, or photos of documents.
 ~~~
 
-Không khẳng định một yêu cầu khôi phục đơn thuần chứng minh tài khoản đã bị chiếm. Cũng không tạo áp lực giả như “đọc mã ngay nếu không tài khoản sẽ bị xóa”.
+Do not claim that a bare recovery request proves the account has been compromised. Nor create artificial pressure such as "read the code immediately or your account will be deleted."
 
-Thông tin như thời điểm, tên phương thức hoặc thiết bị có thể giúp đối chiếu khi được hiển thị trong ngữ cảnh đã được cho phép. Đây chỉ là tín hiệu hỗ trợ; chúng không thay thế xác thực. Màn hình công khai không nên tiết lộ sự tồn tại của tài khoản hoặc danh sách đầy đủ các yếu tố xác thực.
+Details such as timestamp, method name, or device can aid verification when displayed in an authorized context. These are only supporting signals; they do not replace authentication. Public screens should not disclose account existence or a full list of authentication factors.
 
-## 7. Giữ quy trình hỗ trợ phù hợp với lời hướng dẫn
+## 7. Keeping support processes consistent with guidance
 
-Một người mất cả điện thoại lẫn email dự phòng cần đường hỗ trợ rõ ràng. Nếu sản phẩm chỉ nói “không tin ai” mà không có lối thoát, họ có thể tìm tới dịch vụ “mở khóa tài khoản” không đáng tin.
+Someone who loses both their phone and backup email needs a clear support path. If the product only says "trust nobody" without offering a way out, they may turn to untrustworthy "account unlock" services.
 
-Quy trình hỗ trợ được đề xuất cho dịch vụ minh họa:
+Recommended support process for the illustrative service:
 
-1. Người dùng tự mở kênh hỗ trợ từ điểm vào chính thức.
-2. Hệ thống mô tả các bước xác minh và dữ liệu thực sự cần thu thập.
-3. Nhân viên hướng dẫn người dùng thao tác trong quy trình; không thu bí mật xác thực qua cuộc gọi.
-4. Nếu phải nộp chứng cứ danh tính, sử dụng khu vực tiếp nhận được xác minh, có giải thích mục đích và cách xử lý dữ liệu.
-5. Nếu chưa đủ bằng chứng, giải thích trạng thái hồ sơ và bước có thể làm tiếp; không hạ yêu cầu vì người gọi gây áp lực.
+1. The user independently opens the support channel from an official entry point.
+2. The system describes the verification steps and the data actually needed.
+3. Staff guide the user to perform actions within the workflow; they do not collect authentication secrets over the call.
+4. If identity evidence must be submitted, use a verified intake area with an explanation of purpose and data handling.
+5. If evidence is insufficient, explain the case status and possible next steps; do not lower requirements because a caller applies pressure.
 
-Không hướng dẫn gửi giấy tờ qua tin nhắn cá nhân của nhân viên. Không yêu cầu cài phần mềm điều khiển từ xa để “lấy giúp” mã khôi phục. Không dùng việc trả lời được tên, ngày sinh hay mã hồ sơ như một bảo đảm tuyệt đối về danh tính.
+Do not instruct users to send documents through an employee's personal messages. Do not ask users to install remote control software to "help retrieve" recovery codes. Do not treat answering a name, date of birth, or case ID as an absolute guarantee of identity.
 
-Trong luồng hỗ trợ hợp lệ, người dùng vẫn cần quyền kết thúc cuộc gọi rồi tự mở lại hồ sơ. Việc hỗ trợ phải khuyến khích hành vi xác minh độc lập, thay vì coi đó là sự thiếu hợp tác.
+In a legitimate support flow, the user must still retain the right to end the call and reopen the case themselves. Support should encourage independent verification behavior rather than treating it as uncooperativeness.
 
-## 8. Hướng dẫn xử lý khi đã tương tác với trang hoặc người giả mạo
+## 8. Guidance for when the user has already interacted with a fake site or impersonator
 
-Thông điệp cần bình tĩnh và phân biệt mức độ tương tác. Không yêu cầu người dùng tự chứng minh đã bị chiếm tài khoản rồi mới được báo cáo.
+Messaging needs to be calm and distinguish levels of interaction. Do not require users to prove they have been compromised before allowing them to report.
 
-| Việc đã xảy ra | Hành động nên hướng dẫn |
+| What happened | Recommended action to guide |
 | --- | --- |
-| Chỉ xem tin nhắn hoặc trang, chưa nhập dữ liệu, chưa chấp thuận gì | Dừng tương tác; tự mở dịch vụ để kiểm tra nếu còn nghi ngờ; báo cáo bằng kênh chính thức |
-| Đã nhập mật khẩu trên trang nghi ngờ | Dùng thiết bị đáng tin cậy để đổi mật khẩu qua dịch vụ chính thức; kiểm tra phiên và các thay đổi tài khoản; xử lý mật khẩu dùng lại ở nơi khác nếu có |
-| Đã đọc OTP, đưa mã dự phòng hoặc chuyển tiếp liên kết khôi phục | Báo ngay rằng bí mật khôi phục có thể đã lộ; sử dụng chức năng hủy yêu cầu/thu hồi nếu có hoặc nhờ hỗ trợ xử lý; không chờ mã tự hết hạn |
-| Đã chấp nhận đăng nhập hoặc đăng ký phương thức không nhận ra | Kiểm tra phiên và danh sách phương thức xác thực; yêu cầu thu hồi quyền truy cập/phương thức trái phép qua quy trình đã xác minh |
-| Đã cài công cụ điều khiển từ xa hoặc nghi thiết bị bị kiểm soát | Ngừng phiên hỗ trợ đáng ngờ; chuyển sang thiết bị đáng tin cậy để bảo vệ tài khoản; xử lý tình trạng an toàn của thiết bị trước khi tiếp tục nhập bí mật |
-| Kênh email khôi phục cũng có dấu hiệu bị chiếm | Khôi phục và bảo vệ email qua nhà cung cấp chính thức; báo rõ rủi ro kênh email cho dịch vụ tài khoản |
+| Only viewed the message or page, entered no data, approved nothing | Stop interacting; open the service independently to check if still unsure; report via official channel |
+| Entered password on a suspicious page | Use a trusted device to change the password via the official service; review sessions and account changes; address reused passwords elsewhere if applicable |
+| Read an OTP, shared backup codes, or forwarded a recovery link | Report immediately that recovery secrets may be exposed; use request-cancellation/revocation features if available or contact support; do not wait for the code to expire |
+| Approved a login or registered an unrecognized method | Check sessions and authentication method list; request revocation of unauthorized access/methods through a verified process |
+| Installed remote control tools or suspect device compromise | Terminate the suspicious support session; switch to a trusted device to protect the account; remediate device security before entering further secrets |
+| Recovery email channel also shows signs of compromise | Recover and secure the email through its official provider; clearly report email channel risk to the account service |
 
-Một lần nhấp liên kết không tự chứng minh đã mất tài khoản. Tuy vậy, cũng không nên bảo đảm an toàn chỉ vì người dùng không nhớ đã nhập gì. Hướng dẫn nên giúp họ mô tả điều đã làm và tìm bước xử lý phù hợp.
+Clicking a link once does not prove the account is lost. However, one should not guarantee safety simply because the user does not remember what they entered. Guidance should help them describe what they did and find the appropriate next steps.
 
-Đổi mật khẩu đơn thuần có thể chưa loại bỏ phiên hoặc thay đổi trái phép còn tồn tại. OWASP đề cập việc xem lại thông tin khôi phục, phương thức xác thực và vô hiệu hóa phiên cùng các liên kết/mã khôi phục đang chờ sau khôi phục thành công. [OWASP: Khôi phục sau nghi ngờ bị chiếm tài khoản](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise).
+Changing a password alone may not remove lingering sessions or unauthorized changes. OWASP notes reviewing recovery information, authentication methods, and invalidating sessions along with pending recovery links/codes after successful recovery. [OWASP: Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise).
 
-Về thiết kế trải nghiệm, khi người dùng chỉ còn một phiên hợp lệ, cần giải thích tác động trước khi họ tự đăng xuất. Chức năng xử lý sự cố phải giúp chủ tài khoản xác lập lại phương thức an toàn rồi loại bỏ quyền truy cập trái phép theo chính sách, tránh biến một lời hướng dẫn chung thành việc tự khóa mình ngoài tài khoản.
+In UX design, when a user has only one valid session left, explain the impact before they sign themselves out. Incident-handling features must help the account owner re-establish safe methods and then remove unauthorized access per policy, avoiding turning generic advice into locking oneself out of the account.
 
-Khi báo cáo, có thể thu thời điểm, kênh liên hệ, hành động đã thực hiện và mã hồ sơ không chứa bí mật. Không yêu cầu dán nguyên token hoặc ảnh có mã còn hiệu lực. Nếu cần nhận thông điệp gốc để điều tra, dùng cơ chế tiếp nhận bảo mật dành cho việc đó.
+When reporting, collect the timestamp, contact channel, actions taken, and a case ID containing no secrets. Do not require pasting raw tokens or screenshots with active codes. If the original message must be collected for investigation, use a secure intake mechanism built for that purpose.
 
-## 9. Hướng dẫn phải đi cùng kiểm soát phía hệ thống
+## 9. Guidance must be paired with system-side controls
 
-Người dùng có thể làm đúng hướng dẫn nhưng vẫn mắc lỗi khi căng thẳng. Khả năng chống phishing của luồng khôi phục không nên phụ thuộc hoàn toàn vào việc họ nhớ mọi cảnh báo.
+Users can follow instructions properly and still make mistakes under stress. Phishing resistance in a recovery flow must not rely entirely on them remembering every warning.
 
-OWASP khuyến nghị token khôi phục đủ ngẫu nhiên, được lưu an toàn, có thời hạn và chỉ dùng một lần; phản hồi yêu cầu phải tránh làm lộ sự tồn tại của tài khoản. [OWASP: Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends sufficiently random recovery tokens that are securely stored, time-limited, and single-use; request responses should avoid leaking account existence. [OWASP: Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Các cặp thiết kế dưới đây là cách áp dụng nguyên tắc bảo vệ nhiều lớp cho dịch vụ minh họa:
+The design pairings below apply defense-in-depth principles to the illustrative service:
 
-| Hướng dẫn cho người dùng | Thiết kế cần hỗ trợ |
+| Guidance for users | Supporting design needed |
 | --- | --- |
-| “Chỉ tiếp tục thao tác bạn yêu cầu” | Tách rõ mục đích đặt mật khẩu, thay MFA, thêm passkey; không âm thầm cấp thêm quyền |
-| “Bạn có thể dừng để kiểm tra” | Có hành động hủy, trạng thái chờ và lối vào hỗ trợ rõ ràng |
-| “Không gửi mã qua hỗ trợ” | Không có biểu mẫu ticket hoặc kịch bản nhân viên buộc người dùng cung cấp mã |
-| “Báo cáo nếu thay đổi không phải của bạn” | Có đường tiếp nhận báo cáo và quy trình xử lý, không chỉ gửi thông báo một chiều |
-| “Không phê duyệt yêu cầu lạ” | Hạn chế lạm dụng yêu cầu, tránh để kẻ tấn công làm ngập thông báo không kiểm soát |
-| “Kiểm tra sau khôi phục” | Có nơi xem phương thức xác thực, kênh khôi phục và quản lý phiên phù hợp quyền truy cập |
+| "Only proceed with the action you requested" | Separate password reset, MFA replacement, and passkey addition purposes; never silently grant extra permissions |
+| "You can stop to check" | Provide cancellation actions, pending states, and clear support entry points |
+| "Do not send codes via support" | No ticket forms or staff scripts requiring users to provide codes |
+| "Report if the change wasn't yours" | Provide a report intake path and handling workflow, not just one-way notifications |
+| "Do not approve unfamiliar requests" | Rate-limit requests to prevent attackers from flooding notifications unchecked |
+| "Review after recovery" | Provide a place to inspect authentication methods, recovery channels, and manage sessions per access permissions |
 
-Nút “không phải tôi” trong một thông báo cũng là đầu vào có thể bị lạm dụng. Thiết kế cần cân nhắc xác minh và phạm vi tác động; không để bất kỳ người nhận hoặc người biết mã hồ sơ nào cũng khóa vĩnh viễn tài khoản.
+A "not me" button in a notification is also an input that can be abused. Design must consider verification and impact scope; do not let any recipient or anyone knowing a case ID permanently lock an account.
 
-Một thông báo nói “mọi phiên đã được đăng xuất” phải khớp với hành vi hệ thống. Nếu có ngoại lệ, độ trễ hoặc giới hạn, cần diễn đạt đúng để người dùng không hiểu nhầm rằng mọi quyền truy cập của kẻ tấn công chắc chắn đã biến mất.
+A message stating "all sessions have been signed out" must match system behavior. If there are exceptions, delays, or limits, phrase it accurately so users do not mistakenly assume all attacker access has definitely vanished.
 
-## 10. Làm hướng dẫn dùng được khi người dùng đang gặp sự cố
+## 10. Making guidance usable during an active incident
 
-Người mất thiết bị thường không ở điều kiện thuận lợi để đọc tài liệu dài. Nội dung cần ngắn ở bước quyết định, có giải thích chi tiết khi họ muốn xem thêm.
+Someone who lost a device is rarely in a good position to read long documentation. Content must be brief at decision points, with detailed explanations available when they want to see more.
 
-- Dùng từ rõ như “mã xác nhận”, “thay phương thức xác thực” và “đăng nhập trên thiết bị mới”.
-- Không chỉ dùng màu đỏ, biểu tượng hoặc trạng thái khi rê chuột để truyền đạt cảnh báo.
-- Cho phép đọc bằng công cụ hỗ trợ và điều hướng bằng bàn phím.
-- Hiển thị thời hạn thật rõ ràng; không tạo đồng hồ giả để thúc ép.
-- Không cấm dán mã một cách máy móc rồi buộc người dùng chuyển mã qua ứng dụng khác.
-- Giữ thuật ngữ nhất quán giữa ứng dụng, email và kịch bản nhân viên.
-- Cho đường báo cáo rõ ràng khi thiết bị nhận thông báo đã bị mất.
-- Tránh trách móc người đã cung cấp mã; ưu tiên hành động có thể giảm thiệt hại tiếp theo.
+- Use clear wording like "confirmation code", "replace authentication method", and "sign in on a new device".
+- Do not rely solely on red color, icons, or hover states to convey warnings.
+- Support screen readers and keyboard navigation.
+- Display real expiration times clearly; do not create fake countdown timers to pressure users.
+- Do not mechanically block pasting codes and force users to transcribe codes from another app.
+- Keep terminology consistent across the app, emails, and staff scripts.
+- Provide a clear reporting path when the device receiving notifications has been lost.
+- Avoid blaming users who gave away codes; prioritize actions that reduce further harm.
 
-Nếu có bước chờ xử lý, nói rõ người dùng có thể làm gì trong lúc chờ và nơi xem trạng thái hồ sơ. Một khoảng chờ không được giải thích có thể trở thành cơ hội cho người giả mạo hứa “mở khóa nhanh”.
+If there is a waiting period, clearly explain what the user can do while waiting and where to check case status. An unexplained wait can become an opportunity for an impersonator promising a "quick unlock."
 
-## 11. Ví dụ xuyên suốt: Mất điện thoại và bị gọi giả danh hỗ trợ
+## 11. End-to-end example: losing a phone and receiving a fake support call
 
-Mai mất điện thoại chứa ứng dụng xác thực. Cô tự mở ứng dụng dịch vụ trên máy tính và bắt đầu khôi phục. Ít phút sau, một người gọi nói đúng tên cô, tự xưng là hỗ trợ và yêu cầu đọc mã gửi qua email để “xác nhận hồ sơ”.
+Mai loses the phone containing her authenticator app. She independently opens the service app on her computer and starts recovery. A few minutes later, someone calls using her exact name, claiming to be support, and asks her to read the code sent via email to "verify the case."
 
-Ở thời điểm đó, hai điều có thể đúng cùng lúc: Mai có yêu cầu khôi phục thật, còn cuộc gọi là giả. Vì vậy, hướng dẫn “chỉ nhập mã nếu bạn vừa yêu cầu khôi phục” vẫn chưa đủ.
+At that moment, two things can be true at once: Mai has a real recovery request, while the call is fake. Therefore, the guidance "only enter the code if you just requested recovery" is still insufficient.
 
-Một hành trình được thiết kế rõ ràng sẽ giúp Mai:
+A clearly designed journey will help Mai:
 
-1. Thấy ngay cạnh ô nhập mã rằng mã chỉ được nhập trong luồng chính thức, không đọc qua điện thoại.
-2. Kết thúc cuộc gọi mà không sợ làm mất quyền được hỗ trợ.
-3. Tự mở mục Trợ giúp để xem hồ sơ, thay vì gọi lại số do người kia cung cấp.
-4. Xác nhận bước hiện tại chỉ đang xử lý việc thay MFA đã mất, không phải cho phép một thiết bị lạ đăng nhập.
-5. Báo cáo cuộc gọi nếu đã cung cấp mã, để hệ thống xử lý bí mật bị lộ và quyền truy cập liên quan.
-6. Sau khôi phục, kiểm tra lại phương thức xác thực, kênh khôi phục và phiên theo hướng dẫn chính thức.
+1. See right next to the code field that the code is only to be entered in the official flow, never read over the phone.
+2. End the call without fearing she will lose access to support.
+3. Open Help independently to view the case instead of calling back the number provided by the caller.
+4. Confirm the current step is only replacing the lost MFA method, not approving a login on an unfamiliar device.
+5. Report the call if she already gave the code, so the system can handle the exposed secret and related access.
+6. After recovery, review authentication methods, recovery channels, and sessions according to official guidance.
 
-Điểm quyết định không nằm ở việc Mai phân tích được mọi chi tiết của cuộc gọi. Sản phẩm cung cấp một quy tắc dễ thực hiện, một điểm vào tin cậy và một cách dừng có thể dùng được.
+The decisive point does not lie in Mai analyzing every detail of the call. The product provides an easy-to-follow rule, a trusted entry point, and a usable way to stop.
 
-## 12. Chuẩn bị trước khi mất quyền truy cập
+## 12. Preparing before losing access
 
-Hướng dẫn chống phishing nên xuất hiện cả khi thiết lập bảo mật, lúc người dùng còn đủ khả năng chuẩn bị:
+Anti-phishing guidance should also appear during security setup, while users are still in a position to prepare:
 
-- Lưu điểm vào chính thức và biết cách tìm hỗ trợ từ ứng dụng.
-- Thiết lập phương thức dự phòng mà dịch vụ hỗ trợ; tránh để mọi phương thức đều chỉ truy cập được từ cùng một thiết bị.
-- Cất mã dự phòng theo cách bảo vệ bí mật và có thể truy cập khi điện thoại bị mất.
-- Hiểu khác biệt giữa mã xác thực, mã hồ sơ hỗ trợ và QR thiết lập.
-- Biết nơi kiểm tra phiên, phương thức xác thực và thông tin khôi phục.
-- Bảo vệ kênh email dùng cho khôi phục bằng các lựa chọn bảo mật phù hợp của nhà cung cấp.
+- Save the official entry point and know how to find support from the app.
+- Set up backup methods supported by the service; avoid having all methods accessible only from the same device.
+- Store backup codes in a way that protects their secrecy and remains accessible if the phone is lost.
+- Understand the difference between verification codes, support case IDs, and setup QR codes.
+- Know where to inspect sessions, authentication methods, and recovery information.
+- Protect the email channel used for recovery with appropriate security options from the provider.
 
-Với một dịch vụ khôi phục tài khoản, hướng dẫn tốt tạo ra hành vi có thể thực hiện trong tình huống thật: tự mở đúng kênh, hiểu quyền đang cấp, giữ bí mật xác thực và báo cáo kịp thời khi có nghi ngờ.
+For an account recovery service, good guidance produces actionable behavior in real situations: opening the right channel independently, understanding the permissions being granted, keeping authentication secrets safe, and reporting promptly when suspicious.

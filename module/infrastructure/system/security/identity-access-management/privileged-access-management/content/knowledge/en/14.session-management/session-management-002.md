@@ -1,266 +1,266 @@
 # Session recording
 
-## 1. Mục tiêu của ghi lại phiên đặc quyền
+## 1. Objectives of privileged session recording
 
-Session recording là ghi lại dữ liệu hoặc sự kiện của một phiên truy cập để có thể xem lại và điều tra. Trong quản lý truy cập đặc quyền (Privileged Access Management, PAM), đối tượng thường là phiên quản trị máy chủ, thiết bị mạng, ứng dụng hoặc cơ sở dữ liệu nhạy cảm.
+Session recording is capturing the data or events of an access session so it can be reviewed and investigated. In Privileged Access Management (PAM), targets are typically administrative sessions on servers, network devices, applications, or sensitive databases.
 
-Một bản ghi hữu ích giúp trả lời: danh tính nào được cho phép truy cập, vào tài nguyên nào, qua tài khoản đích nào, trong khoảng thời gian nào và hệ thống đã quan sát được những hoạt động gì. Nó hỗ trợ kiểm toán, ứng phó sự cố, rà soát thao tác và đối soát thay đổi.
+A useful recording helps answer: which identity was authorized to access, which resource, via which target account, during which time interval, and what activities the system observed. It supports auditing, incident response, operation review, and change reconciliation.
 
-Ví dụ, kỹ sư trực được mở phiên chẩn đoán production trong 15 phút qua broker, sử dụng một tài khoản đích do vault quản lý. Khi xuất hiện thay đổi bất thường, nhóm điều tra cần nối yêu cầu đã duyệt với phiên, transcript hoặc màn hình được ghi, rồi đối chiếu log trên hệ thống đích. Chỉ thấy tên tài khoản dùng chung trong log đích thường chưa đủ để phân biệt người sử dụng.
+For example, an on-call engineer opens a 15-minute production diagnostic session through a broker using a vault-managed target account. When an unexpected change appears, investigators need to link the approved request to the session, transcript, or recorded screen, and cross-reference logs on the target system. Seeing only a shared account name in target logs is usually insufficient to distinguish who used it.
 
-Ghi phiên không thay thế kiểm soát quyền. Một tài khoản có quyền quá rộng vẫn có thể gây thiệt hại dù mọi khung hình đều được lưu. Least privilege, JIT/JEA, giới hạn giao thức, thời hạn phiên và quản lý credential phải được thực thi cùng cơ chế ghi nhận.
+Session recording does not replace access control. An overly broad account can still cause damage even if every frame is saved. Least privilege, JIT/JEA, protocol limits, session timeouts, and credential management must be enforced alongside recording mechanisms.
 
-Bài học thuộc chương Session management, tập trung vào tài khoản quản trị, danh tính dịch vụ và hạ tầng nhạy cảm. Các sơ đồ, trạng thái và metadata là mô hình thiết kế tham khảo; khả năng ghi cụ thể cần được xác nhận theo giao thức, broker, agent và nền tảng thực tế.
+This lesson belongs to the Session management chapter, focusing on administrative accounts, service identities, and sensitive infrastructure. Diagrams, states, and metadata are reference design models; specific recording capabilities must be verified against the actual protocol, broker, agent, and platform.
 
-## 2. Bản ghi phiên có thể chứa gì?
+## 2. What can a session recording contain?
 
-### 2.1. Phân biệt các loại dữ liệu
+### 2.1. Distinguishing data types
 
-| Loại dữ liệu | Nội dung thường ghi nhận | Giới hạn cần hiểu |
+| Data type | Typical content recorded | Limitations to understand |
 |---|---|---|
-| Metadata phiên | Danh tính, tài nguyên, tài khoản đích, thời gian, lý do kết thúc | Không mô tả đầy đủ nội dung thao tác |
-| Transcript terminal | Dữ liệu đầu vào, đầu ra và sự kiện terminal theo khả năng tích hợp | Không tự là danh sách lệnh đã thực thi thành công |
-| Video hoặc sự kiện màn hình | Hình ảnh, cập nhật đồ họa hoặc tương tác được hỗ trợ | Có thể không ghi nội dung file, kênh phụ hoặc kết quả giao dịch |
-| Nhật ký lệnh hoặc truy vấn | Lệnh hoặc yêu cầu mà điểm quan sát nhận diện được | Có thể thiếu logic bên trong script, chương trình hoặc stored procedure |
-| Log hệ thống đích | Đăng nhập, tiến trình, thay đổi, kết quả do đích ghi | Cần liên kết đúng phiên và bảo vệ độ tin cậy nguồn |
-| Sự kiện giám sát trực tiếp | Cảnh báo, người xem trực tiếp, quyết định kết thúc phiên | Khác với nội dung bản ghi có thể phát lại |
+| Session metadata | Identity, resource, target account, timestamps, end reason | Does not fully describe operation content |
+| Terminal transcript | Input, output, and terminal events per integration capability | Not automatically a list of successfully executed commands |
+| Video or screen events | Images, graphical updates, or supported interactions | May not capture file contents, side channels, or transaction results |
+| Command or query log | Commands or requests recognized by the observation point | May miss logic inside scripts, binaries, or stored procedures |
+| Target system logs | Logins, processes, changes, and results logged by the target | Needs accurate session correlation and source trust protection |
+| Live monitoring events | Alerts, live viewers, session termination decisions | Distinct from replayable recording content |
 
-Audit log ghi sự kiện quản lý và quyết định quyền; session recording lưu nội dung hoặc tương tác trong phạm vi được thiết kế. Hai nguồn bổ sung cho nhau. Việc có một sự kiện “session started” không chứng minh nội dung sau đó đã được ghi đầy đủ.
+Audit logs record management events and authorization decisions; session recordings store content or interactions within the designed scope. The two sources complement each other. Having a "session started" event does not prove subsequent content was completely recorded.
 
-### 2.2. Phạm vi theo giao thức
+### 2.2. Scope by protocol
 
-Với SSH, có thể tồn tại shell tương tác, lệnh không tương tác, subsystem truyền file, chuyển tiếp cổng hoặc chuyển tiếp agent. Ghi terminal của một shell không tự ghi đầy đủ các kênh khác. Cần xác định kênh nào được phép, kênh nào được ghi và kênh nào bị chặn.
+For SSH, there may be interactive shells, non-interactive commands, file transfer subsystems, port forwarding, or agent forwarding. Recording a shell terminal does not automatically capture all other channels. Which channels are permitted, recorded, and blocked must be defined.
 
-Dữ liệu phím nhập không đồng nghĩa câu lệnh thực thi: người dùng có thể sửa dòng, dùng editor, mở chương trình toàn màn hình hoặc chạy script. Một dòng xuất hiện trên màn hình cũng không chứng minh thay đổi đã được ghi bền ở đích. Khi điều tra, cần kết hợp bằng chứng tiến trình, ứng dụng hoặc giao dịch nếu có.
+Keystroke data does not equal executed commands: a user can edit a line, use an editor, open a full-screen program, or run a script. A line appearing on screen also does not prove a change was durably written on the target. During investigations, process, application, or transaction evidence should be combined where available.
 
-Với giao diện đồ họa như RDP, màn hình có thể cho thấy thao tác nhưng không tự bao quát clipboard, truyền file, thiết bị chuyển hướng hoặc các kênh khác. Chất lượng hình ảnh, tốc độ cập nhật và cách ghi ảnh hưởng khả năng đọc văn bản, không chỉ kích thước file.
+For graphical interfaces like RDP, the screen may show interactions but does not inherently cover clipboard, file transfer, redirected devices, or other channels. Image quality, update rate, and capture method affect text readability, not just file size.
 
-Với truy cập cơ sở dữ liệu, proxy hoặc cơ chế audit phù hợp có thể ghi truy vấn và sự kiện theo khả năng hỗ trợ. Không suy ra nội dung giao dịch chỉ từ một video terminal, cũng không coi việc thấy câu truy vấn là bằng chứng nó đã commit thành công.
+For database access, a proxy or appropriate audit mechanism can log queries and events as supported. Do not infer transaction contents solely from a terminal video, nor treat seeing a query statement as proof it committed successfully.
 
-### 2.3. Phạm vi quan sát phải được công bố
+### 2.3. Observation scope must be declared
 
-Đối với mỗi profile, cần có bảng phạm vi: dữ liệu nào được ghi, dữ liệu nào không được ghi và các tính năng nào bị cấm để đáp ứng yêu cầu kiểm soát. Không dùng từ “ghi toàn bộ” khi chỉ có transcript một kênh.
+For each profile, a scope table is needed: what data is recorded, what data is not recorded, and which features are prohibited to meet control requirements. Do not use the phrase "full recording" when only a single-channel transcript exists.
 
-Một hệ thống chỉ quan sát lưu lượng mã hóa trên mạng không mặc nhiên đọc được nội dung phiên. Ghi nội dung cần điểm quan sát được ủy quyền, chẳng hạn broker xử lý giao thức hoặc agent tại đích. Các điểm đó thuộc ranh giới tin cậy và cần được bảo vệ tương ứng.
+A system that merely observes encrypted network traffic cannot inherently read session content. Content recording requires an authorized observation point, such as a protocol-handling broker or a target agent. Those points sit inside the trust boundary and must be protected accordingly.
 
-## 3. Kiến trúc tham khảo
+## 3. Reference architecture
 
 ```mermaid
 flowchart LR
-    U[Người dùng hoặc workload] --> B[Broker / điểm thực thi phiên]
-    I[IdP và policy] --> B
-    V[Vault / cấp credential] --> B
-    B --> T[Hệ thống đích]
-    B --> R[Điểm capture theo giao thức]
-    R --> Q[Buffer / spool được bảo vệ]
-    Q --> S[Kho bản ghi và manifest]
-    B --> A[Audit quản lý phiên]
+    U[User or workload] --> B[Broker / session enforcement point]
+    I[IdP and policy] --> B
+    V[Vault / credential issuer] --> B
+    B --> T[Target system]
+    B --> R[Protocol-aware capture point]
+    R --> Q[Protected buffer / spool]
+    Q --> S[Recording store and manifest]
+    B --> A[Session management audit]
     R --> A
-    T --> L[Log đích liên quan]
-    S --> P[Replay / tìm kiếm được cấp quyền]
+    T --> L[Related target logs]
+    S --> P[Authorized replay / search]
     A --> P
     L --> P
 ```
 
-Broker có thể kiểm soát hai chặng kết nối với client và đích, hoặc triển khai dùng một agent có quyền phù hợp. Mỗi mô hình có giới hạn và tác động vận hành khác nhau. Không đặt một điểm ghi bên ngoài đường xử lý rồi giả định nó nhìn thấy mọi dữ liệu.
+A broker can mediate two connection legs to the client and target, or deploy using an appropriately privileged agent. Each model has different limitations and operational impacts. Do not place a recording point outside the processing path and assume it sees all data.
 
-Cần xác minh danh tính đích qua cơ chế trust phù hợp, bảo vệ kênh truyền và danh tính dịch vụ. Việc proxy kết thúc một kết nối bảo mật không phải lý do bỏ kiểm tra máy chủ ở chặng tiếp theo.
+Target identity must be verified through an appropriate trust mechanism, protecting transport channels and service identity. The fact that a proxy terminates a secure connection is not a reason to skip host verification on the next leg.
 
-Các đường truy cập trực tiếp phải được kiểm kê và kiểm soát. Nếu người dùng có credential quản trị thường trực cùng đường mạng đi vòng broker, yêu cầu ghi qua broker có thể bị bỏ qua. Ngoại lệ như break-glass cần cơ chế quản lý và bằng chứng riêng, không được mặc định coi là đã ghi theo cùng profile.
+Direct access paths must be inventoried and controlled. If users have standing administrative credentials and a network path bypassing the broker, broker-based recording requirements can be circumvented. Exceptions like break-glass need separate governance and evidence, and must not be assumed to be recorded under the same profile.
 
-## 4. Gắn phiên với danh tính và quyết định quyền
+## 4. Linking sessions to identities and authorization decisions
 
-Mỗi phiên nên nối được tối thiểu các tham chiếu sau:
+Each session should link at least the following references:
 
 ```text
-Danh tính đã xác thực
-    -> yêu cầu và quyết định cho phép
-    -> tenant, tài nguyên và tài khoản đích
-    -> lần kích hoạt / session ID
-    -> connection ID, channel hoặc stream
-    -> recording ID và bằng chứng liên quan
+Authenticated identity
+    -> access request and allow decision
+    -> tenant, resource, and target account
+    -> activation / session ID
+    -> connection ID, channel, or stream
+    -> recording ID and related evidence
 ```
 
-Người dùng đăng nhập bằng danh tính riêng rồi dùng tài khoản đích chung qua broker giúp truy vết rõ hơn việc mọi người cùng biết một mật khẩu. Tuy nhiên, kết luận về người thực hiện vẫn dựa trên độ tin cậy của xác thực, token và điểm ghi; một bản ghi không tự chứng minh tuyệt đối danh tính con người ngoài các giả định đó.
+Users authenticating with individual identities and then using a shared target account through a broker provides clearer traceability than everyone knowing a shared password. However, conclusions about who performed an action still rest on the trustworthiness of authentication, tokens, and capture points; a recording alone does not prove human identity outside those assumptions.
 
-Trước mở phiên, kiểm tra tenant, tài nguyên, tác vụ, grant, thời hạn và chính sách recording. Quyền mở phiên khác với quyền xem hoặc export bản ghi. Người quản trị tài khoản cũng không nhất thiết được xóa nội dung ghi lại thao tác của mình.
+Before opening a session, check tenant, resource, task, grant, expiration, and recording policy. Permission to open a session differs from permission to view or export recordings. Account administrators should not necessarily be able to delete recordings of their own actions.
 
-Nếu phiên cần recording bắt buộc, bước sẵn sàng ghi phải có điều kiện kỹ thuật cụ thể trước khi cho phép hoạt động nhạy cảm. Một chấm đỏ trên giao diện không thay cho việc capture đã được gắn vào đường dữ liệu và cơ chế lưu theo chính sách đã sẵn sàng.
+If a session requires mandatory recording, capture readiness must have concrete technical preconditions before allowing sensitive activity. A red dot in the UI is no substitute for capture being attached to the data path and policy-compliant storage being ready.
 
-## 5. Vòng đời ghi phiên
+## 5. Recording lifecycle
 
-### 5.1. Trước và trong phiên
+### 5.1. Before and during the session
 
-Một luồng điển hình gồm:
+A typical flow includes:
 
-1. **Admission:** kiểm tra quyền mở phiên, tài nguyên, tài khoản, thời hạn và profile ghi được áp dụng.
-2. **Khởi tạo:** tạo session ID, recording ID, liên kết danh tính và quyết định quyền; kiểm tra capture, spool, khóa và dung lượng cần thiết.
-3. **Bắt đầu capture:** gắn điểm ghi vào các kênh thuộc phạm vi trước khi cấp khả năng thực hiện thao tác nhạy cảm cho chủ thể.
-4. **Ghi liên tục:** phân đoạn dữ liệu, gắn stream và thứ tự, xử lý vùng nhạy cảm theo thiết kế, ghi metadata và chuyển tới kho lưu.
-5. **Theo dõi sức khỏe:** kiểm tra lỗi capture, backlog, độ trễ, dung lượng và việc các kênh mới có còn nằm trong policy.
-6. **Kết thúc:** ghi lý do, đóng hoặc xác nhận trạng thái kết nối theo giao thức, đẩy phần dữ liệu còn lại và tạo manifest.
-7. **Đối soát:** kiểm tra segment, thứ tự, toàn vẹn, khoảng trống và quyền truy cập trước khi cho phát lại theo policy.
+1. **Admission:** verify permission to open the session, resource, account, expiration, and applied recording profile.
+2. **Initialization:** generate session ID and recording ID, link identity and authorization decision; check capture, spool, keys, and required capacity.
+3. **Start capture:** attach the capture point to in-scope channels before granting the subject ability to perform sensitive operations.
+4. **Continuous capture:** segment data, attach stream and sequence metadata, handle sensitive regions per design, write metadata, and ship to storage.
+5. **Health monitoring:** monitor capture errors, backlog, latency, capacity, and whether newly opened channels remain within policy.
+6. **Closure:** record reason, close or confirm connection state per protocol, flush remaining data, and generate manifest.
+7. **Reconciliation:** verify segments, ordering, integrity, gaps, and access permissions before enabling playback per policy.
 
-Xác thực credential với đích và capture nội dung cần phối hợp để không ghi thừa bí mật, nhưng cũng không bỏ trống khoảng hoạt động mà người dùng đã được thực hiện. Điều kiện bắt đầu phải phù hợp giao thức và được kiểm tra trong triển khai.
+Credential authentication to the target and content capture must be coordinated so secrets are not over-captured, while not leaving unrecorded gaps where the user can already act. Start conditions must fit the protocol and be verified in implementation.
 
-### 5.2. Tách trạng thái phiên khỏi trạng thái bản ghi
+### 5.2. Separating session state from recording state
 
-Phiên có thể đã đóng trong khi bản ghi vẫn đang tải lên. Ngược lại, kết nối client mất không chứng minh phiên đích hoặc tác vụ phía sau đã kết thúc. Cần quản lý các trạng thái liên quan một cách riêng biệt.
+A session may be closed while its recording is still uploading. Conversely, a dropped client connection does not prove the target session or backend tasks have ended. Related states must be managed separately.
 
-| Trường trạng thái minh họa | Ý nghĩa |
+| Illustrative state field | Meaning |
 |---|---|
-| `session_state` | Phiên đang mở, đang đóng hoặc đã xác nhận kết thúc theo phạm vi quản lý |
-| `recording_state` | Capture, chờ đẩy dữ liệu, đang hoàn tất hoặc đã đóng gói manifest |
-| `capture_health` | Điểm ghi hoạt động bình thường hay đang suy giảm |
-| `completeness` | Đủ trong phạm vi đã định nghĩa, thiếu dữ liệu hoặc chưa thể kết luận |
-| `integrity_state` | Kết quả kiểm tra toàn vẹn, độc lập với việc có thiếu khoảng capture hay không |
+| `session_state` | Session open, closing, or confirmed closed within managed scope |
+| `recording_state` | Capturing, awaiting upload, finalizing, or manifest packaged |
+| `capture_health` | Capture point operating normally or degraded |
+| `completeness` | Complete within defined scope, missing data, or inconclusive |
+| `integrity_state` | Result of integrity checks, independent of whether capture gaps exist |
 
-Trong mô hình này, một bản ghi đã `FINALIZED` chỉ có nghĩa quá trình đóng gói đã kết thúc. Nó vẫn có thể mang `completeness: INCOMPLETE`. Không biến việc có manifest hoặc file video mở được thành kết luận nội dung đầy đủ.
+In this model, a recording marked `FINALIZED` only means packaging has finished. It can still carry `completeness: INCOMPLETE`. Do not equate having a manifest or playable video file with complete content.
 
-Kết thúc phiên do hết grant, logout, người giám sát hoặc sự cố phải có reason code phù hợp. Chấm dứt kênh broker không tự bảo đảm mọi tiến trình nền, tác vụ đã lên lịch hoặc tunnel ngoài phạm vi đó đều biến mất. Cần cơ chế kiểm soát và đối soát riêng theo tác vụ, tránh tác động tới công việc không liên quan.
+Session endings due to grant expiry, logout, supervisor intervention, or failure must carry appropriate reason codes. Terminating a broker channel does not guarantee all background processes, scheduled tasks, or out-of-scope tunnels disappear. Separate task-specific controls and reconciliation are needed without impacting unrelated work.
 
-## 6. Thu thập, toàn vẹn và lưu trữ
+## 6. Collection, integrity, and storage
 
-### 6.1. Thứ tự dữ liệu và mốc thời gian
+### 6.1. Data ordering and timestamps
 
-Mỗi segment hoặc sự kiện cần gắn tenant, recording ID, connection hoặc stream ID và sequence phù hợp. Với nhiều stream, cần mô tả cách sắp xếp; không mặc định thời điểm của hai máy khác nhau là một thứ tự tuyệt đối chính xác.
+Each segment or event needs tenant, recording ID, connection or stream ID, and appropriate sequence metadata. With multiple streams, ordering rules must be described; do not assume timestamps from two different hosts form an exact absolute order.
 
-Thời gian phía máy chủ hỗ trợ đối chiếu, còn nguồn thời gian đơn điệu giúp đo khoảng cách và phát hiện bất thường trong một phạm vi xử lý. Cần lưu thông tin cần thiết về nguồn và độ tin cậy thời gian, xử lý lệch đồng hồ và không sửa lịch sử để che khoảng không chắc chắn.
+Server-side wall time aids correlation, while monotonic time sources measure intervals and detect anomalies within a processing scope. Needed information on time source and trust level must be stored, clock skew handled, and history never rewritten to hide uncertainty windows.
 
-Nếu gửi lại cùng segment sau mất phản hồi, kho nhận cần xử lý trùng theo phạm vi recording, stream và sequence. Cùng định danh nhưng nội dung khác phải được nhận diện như xung đột cần xử lý, không âm thầm ghi đè. Retry không được trộn segment của tenant hoặc phiên khác.
+If the same segment is resent after a dropped response, the receiving store needs idempotent deduplication scoped to recording, stream, and sequence. Same identifier with different content must be detected as a conflict for handling, not silently overwritten. Retries must never mix segments across tenants or sessions.
 
-### 6.2. Checksum, chuỗi hash và manifest
+### 6.2. Checksums, hash chains, and manifests
 
-Checksum hoặc digest có thể phát hiện thay đổi khi có giá trị đối chiếu đáng tin. Một chuỗi hash có thể ràng buộc segment với thứ tự và phần trước đó. Nhưng nếu kẻ tấn công có thể sửa cả dữ liệu lẫn mọi giá trị kiểm tra, chỉ thêm checksum chưa tạo bằng chứng chống sửa.
+Checksums or digests can detect modification when a trusted reference value exists. A hash chain can bind segments to their sequence and predecessors. Yet if an attacker can modify both the data and all verification values, adding checksums alone does not produce tamper evidence.
 
-Thiết kế có thể kết hợp manifest, chữ ký hoặc checkpoint được bảo vệ, lưu trữ có kiểm soát sửa xóa và tách quyền quản trị. Manifest thường cần thông tin các stream, số segment hoặc phạm vi sequence, digest, thời gian, format và các gap đã biết. Một điểm chốt cuối đáng tin giúp nhận diện việc mất phần đuôi, điều mà chỉ kiểm tra các segment còn lại có thể không phát hiện.
+Designs can combine manifests, protected signatures or checkpoints, storage with append/modification controls, and separation of administrative privileges. Manifests typically need stream info, segment counts or sequence ranges, digests, timestamps, formats, and known gaps. A trusted final checkpoint helps detect tail truncation, which checking only remaining segments might miss.
 
-Quyền ký, quản trị khóa và thay chính sách kho lưu cần được kiểm soát. Nếu một chủ thể có thể thay mã recorder, giả mạo chữ ký và xóa audit, mức bảo đảm còn phụ thuộc ranh giới dùng chung đó. Bảo vệ dữ liệu sau capture cũng không chứng minh recorder chưa bỏ sót hành động trước khi capture; cần đối chiếu các nguồn khác khi điều tra.
+Signing permissions, key governance, and storage policy changes must be controlled. If an actor can alter recorder code, forge signatures, and delete audits, assurance rests on that shared boundary. Protecting data post-capture also does not prove the recorder did not drop actions before capture; cross-checking other sources is necessary during investigations.
 
-### 6.3. Mã hóa và khả năng phát lại lâu dài
+### 6.3. Encryption and long-term playback
 
-Bản ghi có thể chứa dữ liệu production và nội dung đặc quyền nên cần bảo vệ khi truyền, lưu và xử lý tạm. Xác định danh tính dịch vụ được ghi, đọc, giải mã, export và xóa; quyền vận hành hạ tầng không nên mặc định là quyền xem mọi bản ghi.
+Recordings can contain production data and privileged content, so they need protection in transit, at rest, and during temporary processing. Define which service identities can write, read, decrypt, export, and delete; infrastructure operations privileges should not implicitly grant access to view every recording.
 
-Có thể ràng buộc ngữ cảnh mã hóa với tenant, recording và segment theo cơ chế được hỗ trợ. Việc đó giúp bảo vệ tính toàn vẹn ngữ cảnh nhưng không thay kiểm tra quyền người xem. Khóa và khả năng khôi phục khóa phải theo cùng yêu cầu lưu dữ liệu.
+Encryption context can be bound to tenant, recording, and segment where supported. That protects context integrity but does not replace viewer authorization checks. Keys and key recovery capability must align with data retention requirements.
 
-Lưu format, phiên bản codec hoặc thông tin cần để phát lại; kiểm tra khả năng đọc sau thay đổi phần mềm. Nén và chất lượng ảnh cần đáp ứng nhu cầu đọc được nội dung trong phạm vi đã chọn, không chỉ tối ưu dung lượng. Kết quả OCR hoặc tìm kiếm suy ra từ hình ảnh phải được coi là dữ liệu dẫn xuất có sai số, không thay nguồn gốc.
+Store format, codec version, or metadata needed for playback; verify readability after software updates. Compression and visual quality must meet content readability needs within the chosen scope, not optimize storage size alone. OCR or search results derived from video must be treated as error-prone derived data, not substitutes for the original source.
 
-### 6.4. Xác định đúng điểm bền vững
+### 6.4. Defining the exact durability boundary
 
-Dữ liệu nằm trong bộ nhớ broker, spool cục bộ và kho tập trung có các mức rủi ro khác nhau. Cần định nghĩa khi nào hệ thống coi segment đã được ghi bền và rủi ro mất dữ liệu nếu host, đĩa hoặc kho lưu gặp sự cố.
+Data residing in broker memory, local spool, and central storage carries different loss risks. Define when the system considers a segment durably stored and the data loss exposure if a host, disk, or store fails.
 
-Một HTTP response hoặc xác nhận đã xếp hàng chưa chắc là bằng chứng dữ liệu đã ở lớp lưu bền cần thiết. Cần hợp đồng xác nhận rõ ràng. Chỉ dọn spool khi đã đạt điều kiện lưu và đối soát theo thiết kế; không xóa ngay sau khi bắt đầu upload.
+An HTTP response or queued acknowledgment is not necessarily proof that data sits on the required durable storage tier. An explicit acknowledgment contract is needed. Clean up the spool only after storage and reconciliation conditions are met per design; never delete right after starting upload.
 
-## 7. Khi recording gặp sự cố
+## 7. When recording fails
 
-### 7.1. Không im lặng chuyển thành phiên không được ghi
+### 7.1. Do not silently degrade into an unrecorded session
 
-Hành vi khi recorder hoặc kho lưu lỗi phải được định nghĩa theo mức rủi ro trước khi vận hành.
+Behavior when the recorder or store fails must be defined according to risk prior to operations.
 
-| Tình huống | Hướng hành vi cần thiết kế |
+| Scenario | Required design behavior |
 |---|---|
-| Không khởi tạo được recording bắt buộc | Chưa mở phiên mới trong đường thông thường |
-| Kho tập trung tạm mất nhưng spool đạt điều kiện | Có thể tiếp tục trong giới hạn đã được cho phép, theo dõi backlog và khả năng phục hồi |
-| Spool gần đầy hoặc vượt hạn | Cảnh báo, hạn chế hoạt động hoặc kết thúc theo khả năng giao thức và policy trước khi mất kiểm soát |
-| Capture lỗi trong phiên | Ghi trạng thái suy giảm, phản ứng theo policy và đánh dấu khoảng thiếu |
-| Broker hoặc agent crash | Khôi phục phần có thể lấy lại, không tự kết luận mọi dữ liệu đã đủ |
-| Digest, chữ ký hoặc ngữ cảnh không khớp | Giữ bằng chứng, chặn xử lý như bản ghi bình thường và chuyển điều tra theo quyền |
+| Mandatory recording fails to initialize | Do not open new session on the normal path |
+| Central store temporarily unreachable, spool meets criteria | May continue within permitted limits, tracking backlog and recovery capability |
+| Spool near capacity or over limit | Alert, throttle activity, or terminate per protocol capability and policy before losing control |
+| Capture fails mid-session | Record degraded state, react per policy, and mark missing interval |
+| Broker or agent crashes | Recover what is salvageable; do not assume all data is complete |
+| Digest, signature, or context mismatch | Preserve evidence, block normal recording handling, and escalate per authority |
 
-Nếu có ngoại lệ tiếp tục phiên khi không ghi được, đó phải là một đường được quản trị rõ với phạm vi, thời gian và bằng chứng riêng. Không dùng fallback vô điều kiện để làm mất yêu cầu recording. Sự kiện mất khả năng ghi cần được bảo vệ và chuyển tới kênh giám sát phù hợp; nếu chưa gửi được ngay, phải có cách giữ và báo độ trễ theo thiết kế.
+If an exception permits continuing a session without recording, it must be a governed path with separate scope, duration, and evidence. Do not use unconditional fallbacks that strip away recording requirements. Loss-of-recording events must be protected and routed to appropriate monitoring channels; if immediate delivery fails, buffer and report delivery delay per design.
 
-### 7.2. Buffer có giới hạn
+### 7.2. Bounded buffering
 
-Spool cần mã hóa, quyền truy cập hẹp, hạn dung lượng và thời gian. Backpressure hoặc tạm dừng luồng chỉ có thể áp dụng theo khả năng giao thức và tác động chấp nhận được. Nếu không thể tiếp tục đáp ứng policy, phải có hành vi kết thúc hoặc xử lý ngoại lệ đã định nghĩa, không bỏ dữ liệu cũ để giả vờ ghi liên tục.
+Spools need encryption, tight access permissions, size caps, and time limits. Backpressure or stream pausing can only be applied per protocol capability and acceptable impact. If policy compliance can no longer be maintained, a defined termination or exception behavior must trigger rather than dropping old data to simulate continuous recording.
 
-Sau khi kho hoạt động lại, upload có kiểm soát, đối soát segment và gap rồi mới hoàn tất trạng thái. Mất capture trong một khoảng không thể được bù lại chỉ bằng việc upload thành công các phần còn có. Cần giữ `INCOMPLETE` hoặc `UNKNOWN` khi đó là điều bằng chứng cho phép kết luận.
+Once the store recovers, perform controlled uploads, reconcile segments and gaps, and only then finalize state. Capture loss during an interval cannot be compensated simply because remaining parts uploaded cleanly. Keep `INCOMPLETE` or `UNKNOWN` when that is all the evidence supports.
 
-### 7.3. Reconnect và failover
+### 7.3. Reconnect and failover
 
-Reconnect cần kiểm tra quyền còn hiệu lực và liên kết với đúng danh tính, session hoặc connection mới theo mô hình. Không cho người khác tiếp quản phiên chỉ vì biết recording ID hoặc tài khoản đích.
+Reconnecting requires verifying still-valid permissions and binding to the right identity and session or new connection per the model. Do not let someone else take over a session just by knowing the recording ID or target account.
 
-Nếu broker failover, có thể phát sinh segment từ các epoch hoặc điểm capture khác nhau. Giữ định danh nguồn, thứ tự và khoảng trống, không nối các file bằng thời gian ước đoán rồi báo đầy đủ. Khả năng duy trì phiên liền mạch phụ thuộc giao thức và triển khai, cần được kiểm tra chứ không tự suy ra từ việc có cụm HA.
+If a broker fails over, segments may originate from different epochs or capture points. Preserve source identity, ordering, and gaps rather than stitching files by estimated timestamps and reporting completeness. Seamless session survival depends on protocol and implementation and must be tested, not inferred from having an HA cluster.
 
-## 8. Bảo vệ dữ liệu nhạy cảm trong bản ghi
+## 8. Protecting sensitive data in recordings
 
-### 8.1. Giảm thu thập không cần thiết
+### 8.1. Minimize unnecessary collection
 
-Phạm vi recording nên gắn với mục đích và rủi ro của phiên, không tự mở rộng thành ghi mọi hoạt động trên máy cá nhân. Xác định dữ liệu nào thực sự cần, người được xem, thời gian lưu và cách thông báo việc ghi theo chính sách áp dụng.
+Recording scope should match the session's purpose and risk rather than expanding into recording all activity on personal machines. Define what data is truly needed, who can view it, retention duration, and recording notification methods per applicable policy.
 
-Bản ghi có thể chứa dữ liệu khách hàng, cấu hình hạ tầng, nội dung ứng dụng và secret được hiển thị trong phiên. Vì vậy, cần bảo vệ bản ghi như dữ liệu nhạy cảm, không chỉ như một video vận hành thông thường.
+Recordings can contain customer data, infrastructure configs, application content, and secrets displayed during the session. Consequently, recordings must be protected as sensitive data, not merely as routine operational videos.
 
-Khi người dùng không cần biết mật khẩu đích, broker có thể sử dụng credential từ vault qua cơ chế được hỗ trợ mà không gửi giá trị cho client. Tuy nhiên, broker và đích vẫn nằm trong ranh giới tin cậy; trace hoặc bản ghi ở sai điểm có thể làm lộ dữ liệu xác thực.
+When users do not need to know the target password, the broker can consume credentials from the vault through supported mechanisms without sending the secret to the client. However, broker and target remain inside the trust boundary; traces or captures at the wrong point can still expose authentication data.
 
-### 8.2. Redaction phải đúng điểm thu thập
+### 8.2. Redaction must happen at the right capture point
 
-Một ô nhập không echo chỉ giảm hiển thị trên màn hình. Điểm ghi keystroke có thể nhận dữ liệu trước khi màn hình che nó. Tương tự, làm mờ vùng ở trình xem không chứng minh video hoặc stream gốc đã được loại bỏ secret.
+A non-echoing input field only suppresses on-screen display. Keystroke capture points may receive the data before the screen masks it. Likewise, blurring regions in a viewer does not prove the original video or raw stream had the secret removed.
 
-Cần xác định nơi nhận diện trường nhạy cảm và nơi loại bỏ hoặc thay thế nội dung trước các điểm lưu cần bảo vệ. Với dữ liệu đã redact, giữ metadata về phạm vi và lý do để người điều tra hiểu giới hạn bằng chứng. Không hứa phát hiện mọi mật khẩu tùy ý xuất hiện trong terminal hoặc ứng dụng tự vẽ.
+Identify where sensitive fields are recognized and where content is stripped or replaced prior to protected storage points. For redacted data, retain metadata on scope and reason so investigators understand evidence boundaries. Do not promise detection of every arbitrary password appearing in a terminal or custom-drawn application.
 
-Nếu cần lưu một bản gốc chưa redact vì mục đích đặc biệt đã được cho phép, phải có phạm vi, quyền và chính sách bảo vệ riêng. Một bản xuất đã che không làm bản gốc hoặc index chứa plaintext trở nên an toàn. Đây không nên là cách mặc định để tránh thiết kế redaction từ nguồn.
+If an unredacted original must be stored for a specially authorized purpose, it needs separate scope, permissions, and protection policies. A masked export does not make a plaintext original or search index safe. This should not become a default excuse to avoid designing source-level redaction.
 
-Truyền file, clipboard và các kênh phụ cần policy riêng. Nếu không ghi được theo mức yêu cầu, có thể phải chặn chúng hoặc dùng một đường đã được quản lý khác. Chặn SSH port forwarding không tự chặn mọi kết nối mạng mà chương trình trên đích có thể tạo; vẫn cần quyền đích và kiểm soát mạng phù hợp.
+File transfers, clipboard, and side channels need separate policies. If they cannot be recorded to the required level, they may need to be blocked or routed through another managed path. Blocking SSH port forwarding does not automatically block all network connections that programs on the target can initiate; target permissions and network controls remain necessary.
 
-### 8.3. Lưu giữ và dữ liệu dẫn xuất
+### 8.3. Retention and derived data
 
-Thời gian lưu phải dựa trên mục đích, độ nhạy cảm và yêu cầu vận hành của tổ chức. Không có một số ngày chung phù hợp cho mọi bản ghi. Retention cần bao quát segment, manifest, spool, index, OCR, ảnh xem trước, export và backup liên quan.
+Retention duration must be based on purpose, sensitivity, and organizational operational requirements. There is no single universal number of days suitable for all recordings. Retention must cover segments, manifests, spools, indexes, OCR data, thumbnails, exports, and related backups.
 
-Khi sửa redaction hoặc thu hồi quyền xem, cần xét dữ liệu dẫn xuất và cache. Index tìm kiếm có thể vẫn chứa văn bản đã bị che trong bản phát lại. Xóa một object chính không chứng minh mọi bản xuất hoặc bản sao đã biến mất.
+When modifying redaction or revoking view permissions, consider derived data and caches. Search indexes may still hold text masked out in playback. Deleting a primary object does not prove all exports or copies have vanished.
 
-Nếu cần giữ bằng chứng cho sự cố, áp dụng phạm vi và quyền phù hợp, đồng thời bảo vệ khỏi sửa xóa trái phép. Hủy khóa giải mã như một biện pháp vòng đời phải xét các bản sao khóa và phạm vi dữ liệu dùng chung; không làm mất bản ghi tenant khác do quản lý khóa sai.
+If evidence preservation is required for an incident, apply appropriate scope and permissions while protecting against unauthorized modification or deletion. Destroying decryption keys as a lifecycle measure must account for key copies and shared data scopes; do not break another tenant's recordings through improper key management.
 
-## 9. Xem lại, tìm kiếm, giám sát trực tiếp và export
+## 9. Review, search, live monitoring, and export
 
-### 9.1. Các quyền khác nhau
+### 9.1. Distinct permissions
 
-| Năng lực | Phạm vi cần xác định |
+| Capability | Scope to define |
 |---|---|
-| Xem metadata | Danh sách phiên, tài nguyên, actor và trạng thái được phép |
-| Replay | Nội dung bản ghi nào, tenant nào, khoảng thời gian hoặc vụ việc nào |
-| Tìm kiếm | Index và dữ liệu dẫn xuất nằm trong cùng phạm vi quyền |
-| Xem trực tiếp | Phiên đang chạy nào, với mục đích và thời hạn nào |
-| Tham gia điều khiển | Quyền gửi đầu vào, khác với quyền quan sát |
-| Export | Dữ liệu, định dạng, nơi nhận, quyền truy cập và thời gian giữ bản xuất |
-| Xóa hoặc thay retention | Điều kiện vòng đời và phân tách trách nhiệm |
+| View metadata | Allowed session list, resources, actors, and states |
+| Replay | Which recording content, tenant, time range, or incident |
+| Search | Indexes and derived data within the same permission scope |
+| Live viewing | Which active sessions, for what purpose and duration |
+| Join control | Permission to send input, distinct from observation permission |
+| Export | Data, format, destination, access control, and retention of exported copy |
+| Delete or alter retention | Lifecycle conditions and separation of duties |
 
-Không dùng quyền mở phiên như quyền mặc định xem mọi bản ghi. Người dùng đoán được recording ID không được vượt qua kiểm tra tenant, tài nguyên và mục đích. Danh tính dịch vụ index hoặc hỗ trợ cũng cần phạm vi rõ, tránh trở thành đường đọc toàn bộ nội dung.
+Do not treat session-start permission as default permission to view all recordings. A user who guesses a recording ID must not bypass tenant, resource, and purpose checks. Index or support service identities also need explicit scope so they do not become a path to read all content.
 
-Nếu có người giám sát được phép gửi đầu vào, phải nhận diện riêng actor đó trong bằng chứng. Không gộp mọi thao tác điều khiển vào danh tính người khởi tạo phiên rồi kết luận người này đã thực hiện tất cả.
+If a supervisor is permitted to send input, that actor must be separately identified in evidence. Do not attribute all control inputs to the session initiator and conclude that person performed everything.
 
-### 9.2. Trình xem xử lý nội dung như dữ liệu không tin cậy
+### 9.2. Viewers must treat content as untrusted data
 
-Transcript và đầu ra ứng dụng có thể chứa ký tự điều khiển, escape sequence hoặc nội dung giống HTML. Trình xem phải render an toàn, không thực thi script, câu lệnh hoặc kết nối tới hệ thống thật chỉ vì dữ liệu ghi lại yêu cầu như vậy.
+Transcripts and application output may contain control characters, escape sequences, or HTML-like content. Viewers must render safely, without executing scripts, commands, or connecting to live systems just because recorded data instructs them to.
 
-Replay là phát lại bằng chứng, không phải chạy lại lệnh trên một phiên sống. Cần tách quyền và đường kết nối tương ứng. Liên kết tải hoặc phát lại phải theo cơ chế xác thực, phạm vi và thời hạn đã thiết kế, không coi URL khó đoán là kiểm soát duy nhất.
+Replay is evidence playback, not re-running commands against a live session. Separate permissions and connection paths accordingly. Download or playback links must follow designed authentication, scope, and expiration controls rather than relying on unguessable URLs alone.
 
-Annotation, OCR, bản dịch hoặc đánh dấu nghi vấn cần là dữ liệu dẫn xuất có nguồn gốc và phiên bản, không sửa nội dung nguồn để làm như các nhận định đã có trong phiên ban đầu. Khi điều tra, phân biệt điều quan sát được với suy luận từ công cụ tìm kiếm.
+Annotations, OCR, translations, or suspicion markers should be versioned, provenance-tracked derived data, without altering source content to make opinions look like original session occurrences. During investigation, distinguish directly observed facts from search-tool inferences.
 
-### 9.3. Export và truy vết người xem
+### 9.3. Export and viewer traceability
 
-Bản xuất cần có phạm vi, quyền và bảo vệ tương ứng với bản gốc. Nếu dùng gói bằng chứng, giữ thông tin nguồn, manifest và cơ chế xác minh phù hợp mà không đưa khóa bí mật vào gói. Bản xuất đã redact cần chỉ rõ đó là bản dẫn xuất và giới hạn của nó.
+Exports need scope, permissions, and protections matching the original. If using evidence packages, keep provenance, manifests, and appropriate verification mechanisms without including secret keys in the package. Redacted exports must clearly indicate they are derived copies and state their limitations.
 
-Watermark hoặc nhãn người xem có thể hỗ trợ truy trách nhiệm, nhưng không ngăn tuyệt đối chụp màn hình hoặc ghi lại nội dung được phép xem. Giới hạn quyền xem và export vẫn là kiểm soát chính.
+Watermarks or viewer labels can assist accountability, but do not prevent screenshots or capturing content a viewer is allowed to see. Restricting view and export permissions remains the primary control.
 
-Audit các lần tìm kiếm nhạy cảm, replay, xem trực tiếp, tham gia điều khiển, export và xóa theo chính sách. Sự kiện nên có actor, tenant, recording reference, mục đích hoặc vụ việc liên quan, thời điểm và kết quả. Không đưa nội dung bản ghi vào audit chỉ để chứng minh đã xem.
+Audit sensitive searches, replays, live views, control joins, exports, and deletions per policy. Events should include actor, tenant, recording reference, related purpose or incident, timestamp, and outcome. Do not copy recording content into audit logs just to prove it was viewed.
 
-Một sự kiện truy cập cho biết hệ thống đã phục vụ hành động đó, không chứng minh người dùng đã đọc mọi khung hình hay chưa sao chép nội dung bằng cách khác. Khi có nghi vấn, kết hợp nguồn bằng chứng phù hợp thay vì suy ra từ một lượt mở trang.
+An access event shows the system served that action, not that the user read every frame or did not copy content by other means. When in doubt, combine appropriate evidence sources rather than inferring from a single page open.
 
-## 10. Ví dụ: ghi phiên SSH chẩn đoán production
+## 10. Example: production diagnostic SSH session recording
 
-Giả sử kỹ sư trực có một grant 15 phút tới tài khoản chẩn đoán được giới hạn trên máy production. Profile cho phép kênh terminal và lệnh không tương tác có recording phù hợp; truyền file, port forwarding và agent forwarding bị chặn theo policy triển khai. Quyền trên đích giới hạn đúng công việc chẩn đoán, không cấp shell quản trị rộng chỉ vì đã bật recording.
+Suppose an on-call engineer has a 15-minute grant to a restricted diagnostic account on a production machine. The profile permits terminal and non-interactive command channels with appropriate recording; file transfer, port forwarding, and agent forwarding are blocked by deployment policy. Target permissions are scoped strictly to diagnostic tasks, not a broad admin shell just because recording is enabled.
 
-Luồng xử lý gồm:
+The processing flow includes:
 
-1. Broker xác thực kỹ sư, kiểm tra tenant, tài nguyên, grant, thời hạn và profile recording.
-2. Tạo session và recording reference, xác nhận capture cùng cơ chế lưu theo policy sẵn sàng trước khi cấp khả năng thao tác.
-3. Lấy hoặc sử dụng credential từ vault theo phạm vi đã cấp mà không gửi secret cho trình duyệt.
-4. Ghi dữ liệu kênh được phép, stream và thứ tự; giữ audit quyết định mở kênh và các kênh bị từ chối.
-5. Theo dõi sức khỏe capture và backlog trong khi phiên hoạt động.
-6. Khi grant kết thúc, thực thi đóng quyền hoặc phiên theo thiết kế, ghi lý do và đối soát trạng thái đích.
-7. Đẩy dữ liệu còn lại, kiểm tra segment, tạo manifest và xác định completeness trước khi bàn giao bản ghi.
+1. Broker authenticates the engineer and verifies tenant, resource, grant, expiration, and recording profile.
+2. Generates session and recording references, confirming capture and policy-compliant storage are ready before granting action capability.
+3. Retrieves or uses the credential from the vault within the granted scope without sending the secret to the browser.
+4. Captures data on permitted channels with stream and sequence metadata; retains audits of channel open decisions and denied channels.
+5. Monitors capture health and backlog while the session is active.
+6. When the grant ends, enforces privilege or session closure per design, logs the reason, and reconciles target state.
+7. Flushes remaining data, verifies segments, builds the manifest, and determines completeness before handing over the recording.
 
-Nếu kho tập trung tạm mất nhưng spool còn đáp ứng giới hạn đã được cho phép, phiên có thể tiếp tục trong phạm vi policy đó. Khi kho phục hồi, dữ liệu được tải lên và đối soát. Nếu không có gap và các điều kiện khác đạt, bản ghi có thể được xác nhận đầy đủ trong phạm vi profile.
+If the central store temporarily drops while the spool remains within permitted limits, the session can continue under that policy scope. Once the store recovers, data is uploaded and reconciled. If there are no gaps and all other criteria pass, the recording can be confirmed complete within the profile scope.
 
-Metadata sau là ví dụ cho một phiên đã kết thúc và được đối soát; nó không chứa nội dung phiên hoặc secret:
+The following metadata is an example for a closed and reconciled session; it contains no session content or secrets:
 
 ```json
 {
@@ -282,77 +282,76 @@ Metadata sau là ví dụ cho một phiên đã kết thúc và được đối 
 }
 ```
 
-Các trường này là mô hình minh họa, không phải API của một sản phẩm. `COMPLETE` ở đây áp dụng cho phạm vi capture đã định nghĩa, không phải mọi hoạt động có thể xảy ra trên toàn máy chủ. `VERIFIED` nói tới các kiểm tra toàn vẹn đã thiết kế, không tự chứng minh từng lệnh đã thực thi thành công.
+These fields are an illustrative model, not a specific product API. `COMPLETE` here applies to the defined capture scope, not every possible activity across the entire server. `VERIFIED` refers to designed integrity checks and does not by itself prove each command executed successfully.
 
-Nếu recorder bị lỗi trong một khoảng và không còn dữ liệu để phục hồi, bản ghi phải giữ trạng thái thiếu hoặc chưa xác định tương ứng. Không đổi sang đầy đủ chỉ vì các segment còn lại tải lên được. Nhóm điều tra cần thấy khoảng đó và có thể đối chiếu log đích, audit hoặc nguồn khác trong phạm vi được cấp.
+If the recorder failed during an interval and no data remains to recover, the recording must retain the corresponding incomplete or unknown status. Do not switch it to complete simply because remaining segments uploaded cleanly. Investigators need to see that gap and can cross-reference target logs, audits, or other sources within granted scope.
 
-Nếu kết nối đích không đóng được khi grant hết hạn, trạng thái phiên cũng phải phản ánh điều chưa xác nhận. Không dùng việc trình duyệt đã đóng để khẳng định mọi quyền và tác vụ trên đích đã chấm dứt.
+If the target connection could not be closed when the grant expired, session status must also reflect that unconfirmed state. Do not use browser closure to assert all privileges and tasks on the target have terminated.
 
-## 11. Ma trận kiểm tra session recording
+## 11. Session recording verification matrix
 
-Thực hiện trong môi trường và phạm vi được phép, bằng dữ liệu thử. Cần kiểm tra đường dữ liệu thực tế và hiện vật lưu trữ, không chỉ dựa vào giao diện báo đang ghi.
+Execute in an authorized environment and scope using test data. Inspect the actual data path and storage artifacts, not just a UI badge saying recording is active.
 
-| Tình huống | Hành vi cần đạt | Bằng chứng cần xem |
+| Scenario | Required behavior | Evidence to inspect |
 |---|---|---|
-| Mở phiên yêu cầu recording bắt buộc khi recorder chưa sẵn sàng | Chưa cấp hoạt động nhạy cảm trong đường thông thường | Quyết định admission và trạng thái capture |
-| Phiên shell tương tác | Ghi đúng các stream thuộc profile, liên kết actor và tài nguyên | Segment, metadata và replay có kiểm tra |
-| Mở kênh exec, truyền file hoặc forwarding | Ghi hoặc chặn đúng policy từng loại, không giả định terminal bao quát | Quyết định kênh và dữ liệu thực sự thu được |
-| Ứng dụng toàn màn hình hoặc thao tác sửa dòng | Replay phản ánh đúng dữ liệu quan sát; không gọi keystroke là lệnh đã chạy | Nội dung phát lại và log đích liên quan |
-| Trường nhập secret không echo | Đã kiểm tra dữ liệu đầu vào và đầu ra, không chỉ màn hình | Capture, stream gốc, bản lưu và export theo policy |
-| Kho tập trung gián đoạn | Spool, hạn mức và hành vi tiếp tục hoặc dừng đúng thiết kế | Backlog, ack, trạng thái phiên và gap |
-| Spool gần đầy hoặc vượt hạn | Không âm thầm bỏ dữ liệu để báo ghi thành công | Cảnh báo, quyết định hạn chế hoặc kết thúc |
-| Broker crash trước upload | Phục hồi phần có thể, đánh dấu độ đầy đủ đúng bằng chứng | Spool, sequence, trạng thái phục hồi và manifest |
-| Gửi lại một segment | Không nhân đôi ngoài ý muốn; cùng ID khác nội dung bị nhận diện | Kho segment và sự kiện xung đột |
-| Thiếu, đảo hoặc sửa segment | Kiểm tra phát hiện theo thiết kế; không cho xem như bản đầy đủ bình thường | Manifest, digest, checkpoint hoặc chữ ký liên quan |
-| Đồng hồ hoặc broker nguồn thay đổi | Giữ nguồn, thứ tự và giới hạn thời gian có thể giải thích | UTC, mốc tương đối, epoch và stream |
-| Reconnect hoặc failover | Kiểm tra quyền còn hiệu lực và không trộn actor hoặc phiên | Connection reference, grant và các đoạn ghi |
-| Client đóng nhưng đích còn hoạt động | Không khẳng định đích đã kết thúc chỉ từ client | Trạng thái kết nối đích và đối soát |
-| Người tenant A đoán recording ID của B | Không replay, tìm kiếm hoặc export dữ liệu B | Quyết định quyền phía máy chủ và phản hồi |
-| Người được xem trực tiếp thử gửi đầu vào | Chỉ thực hiện nếu có quyền điều khiển riêng | Quyết định và actor của đầu vào nếu được phép |
-| Transcript chứa HTML hoặc escape sequence bất thường | Trình xem không thực thi nội dung hoặc gửi lệnh tới hệ thống sống | Hành vi renderer và ranh giới kết nối |
-| Redaction hoặc quyền xem thay đổi | Dữ liệu dẫn xuất, cache và export được xử lý theo phạm vi chính sách | Nguồn, index, ảnh xem trước và bản xuất liên quan |
-| Khôi phục bản ghi từ backup | Giữ đúng tenant, khóa, tính toàn vẹn và quyền truy cập | Kết quả đối soát cùng khả năng phát lại được phép |
+| Opening a session with mandatory recording when recorder is not ready | Sensitive actions not permitted on normal path | Admission decision and capture status |
+| Interactive shell session | Captures in-profile streams, links actor and resource | Segments, metadata, and verified replay |
+| Opening exec, file transfer, or forwarding channels | Recorded or blocked per channel type policy; never assume terminal covers all | Channel decisions and actually captured data |
+| Full-screen apps or line editing | Replay accurately reflects observed data; keystrokes not called executed commands | Playback content and related target logs |
+| Non-echoing secret input field | Checked both input and output paths, not just screen display | Capture, raw stream, stored artifact, and export per policy |
+| Central store interruption | Spool, quota, and continuation/stop behavior match design | Backlog, acks, session state, and gaps |
+| Spool near capacity or over limit | Does not silently drop data to report recording success | Alerts, throttling, or termination decisions |
+| Broker crashes before upload | Recovers salvageable data; marks completeness per evidence | Spool, sequence numbers, recovery state, and manifest |
+| Resending a segment | No unintended duplication; same ID with different content detected | Segment store and conflict events |
+| Missing, reordered, or modified segments | Checks detect per design; not presented as normal complete recording | Manifest, digests, checkpoints, or related signatures |
+| Clock or source broker changes | Preserves explainable source, order, and time bounds | UTC, relative offsets, epochs, and streams |
+| Reconnect or failover | Checks still-valid permissions without mixing actors or sessions | Connection references, grants, and recording segments |
+| Client closes while target remains active | Does not assert target ended solely from client state | Target connection state and reconciliation |
+| Tenant A user guesses B's recording ID | Cannot replay, search, or export B's data | Server-side authorization decision and response |
+| Live viewer attempts to send input | Permitted only with separate control rights | Input decision and actor if allowed |
+| Transcript contains HTML or unusual escape sequences | Viewer does not execute content or send commands to live systems | Renderer behavior and connection boundaries |
+| Redaction or view permissions change | Derived data, caches, and exports handled per policy scope | Source, index, thumbnails, and related exports |
+| Restoring recording from backup | Preserves tenant, keys, integrity, and access rights | Reconciliation results and authorized playback |
 
-Với mất capture, kiểm tra riêng trường hợp có thể phục hồi từ spool và trường hợp dữ liệu chưa từng được lưu. Trường hợp thứ hai phải để lại bằng chứng thiếu, ngay cả khi phiên và quá trình upload sau đó đều kết thúc bình thường.
+For capture loss, separately test cases recoverable from spool and cases where data was never stored. The latter must leave missing-evidence indicators even if the session and subsequent uploads finish normally.
 
-Với video, thử khả năng đọc nội dung cần thiết ở chất lượng và điều kiện tải thực tế trong lab. Với terminal, kiểm tra ứng dụng tương tác, ký tự điều khiển và nhiều stream. Kết quả cần nói rõ phạm vi đã chứng minh, tránh suy ra cùng một mức bao phủ cho mọi giao thức.
+For video, test readability of required content under realistic lab quality and load conditions. For terminals, test interactive applications, control characters, and multiple streams. Results should state the exact proven scope rather than generalizing identical coverage to all protocols.
 
-## 12. Tiêu chí nghiệm thu
+## 12. Acceptance criteria
 
-Có thể dùng checklist sau khi thiết kế hoặc triển khai recording:
+Use the following checklist when designing or deploying recording:
 
-- [ ] Xác định mục đích, giao thức, kênh được phép, dữ liệu được ghi và phần không được bao phủ.
-- [ ] Có liên kết danh tính đã xác thực, tenant, yêu cầu, grant, tài khoản đích, session, connection và recording.
-- [ ] Quyền mở phiên, xem metadata, replay, tìm kiếm, xem trực tiếp, điều khiển, export và xóa có phạm vi rõ.
-- [ ] Đường truy cập đi vòng được quản lý; ngoại lệ và break-glass không bị mô tả như phiên đã ghi bình thường.
-- [ ] Capture được gắn và cơ chế lưu sẵn sàng ở thời điểm policy yêu cầu, không chỉ có chỉ báo trên client.
-- [ ] Segment có định danh, thứ tự, thời gian và cơ chế xử lý trùng hoặc xung đột phù hợp.
-- [ ] Toàn vẹn có nguồn đối chiếu đáng tin và giới hạn được công bố; không chỉ dựa vào checksum có thể bị sửa cùng dữ liệu.
-- [ ] Mã hóa, quyền khóa, spool, lưu trữ và khả năng phục hồi được bảo vệ; format còn có thể phát lại theo yêu cầu lưu dữ liệu.
-- [ ] Có định nghĩa điểm lưu bền, điều kiện dọn spool và cách xác định gap; trạng thái đóng gói khác với completeness.
-- [ ] Lỗi capture, đầy spool, mất kho, crash và failover có hành vi kiểm soát, không âm thầm chuyển thành phiên không ghi.
-- [ ] Secret và dữ liệu nhạy cảm được giảm thu thập hoặc redact đúng điểm; các bản gốc và dữ liệu dẫn xuất có quyền tương ứng.
-- [ ] Replay coi nội dung là dữ liệu không tin cậy và không thực thi lại lệnh trên đích.
-- [ ] Hết hạn hoặc thu hồi được thực thi ở điểm quản lý phiên, với giới hạn về tác vụ nền và quyền ngoài phiên được nêu rõ.
-- [ ] Retention, export, backup, xóa và giữ bằng chứng bao quát các bản sao trong phạm vi quản lý.
-- [ ] Audit đủ để biết ai truy cập hoặc thay chính sách bản ghi mà không đưa nội dung secret vào sự kiện.
+- [ ] Defined purpose, protocols, permitted channels, recorded data, and uncovered areas.
+- [ ] Linked authenticated identity, tenant, request, grant, target account, session, connection, and recording.
+- [ ] Scoped permissions clearly for opening sessions, viewing metadata, replay, search, live view, control, export, and deletion.
+- [ ] Managed bypass paths; exceptions and break-glass are not described as normally recorded sessions.
+- [ ] Capture attached and storage ready at the policy-required time, not just a client indicator.
+- [ ] Segments have identifiers, ordering, timestamps, and appropriate duplicate/conflict handling.
+- [ ] Integrity has a trusted reference source and declared limits; does not rely solely on checksums modifiable alongside data.
+- [ ] Encryption, key permissions, spool, storage, and recovery protected; formats remain playable throughout retention requirements.
+- [ ] Defined durability boundary, spool cleanup conditions, and gap identification; packaging status separated from completeness.
+- [ ] Capture failures, full spools, store loss, crashes, and failovers have controlled behavior, never silently degrading into unrecorded sessions.
+- [ ] Secrets and sensitive data have reduced collection or redaction at the right point; originals and derived data carry matching permissions.
+- [ ] Replay treats content as untrusted data and never re-executes commands on targets.
+- [ ] Expiration or revocation enforced at session management points, with limits on background tasks and out-of-session permissions stated.
+- [ ] Retention, export, backup, deletion, and evidence holds cover copies within managed scope.
+- [ ] Audits sufficiently show who accessed or changed recording policy without putting secret contents into events.
 
-Mỗi bảo đảm cần đi cùng thành phần thực thi và bằng chứng. Ví dụ, broker quyết định mở kênh, recorder thu dữ liệu, kho lưu xác nhận durability, dịch vụ phát lại kiểm tra quyền và hệ thống đích cung cấp kết quả tác vụ liên quan. Không dùng một trạng thái “recorded” thay cho mọi điều kiện đó.
+Each assurance needs an enforcing component and evidence. For instance, the broker decides channel opening, the recorder captures data, the store confirms durability, the playback service checks permissions, and the target system provides task outcomes. Do not substitute a single "recorded" status for all those conditions.
 
-Nếu chưa thể chứng minh đầy đủ, bàn giao giới hạn cụ thể cùng người chịu trách nhiệm. “Đã có transcript nhưng không ghi được một kênh truyền file được phép” là thông tin cần xử lý tiếp, không phải lý do gộp phiên thành hoàn tất không có ngoại lệ.
+Where full proof is not yet possible, hand over specific limitations along with an owner. "Transcript exists but an allowed file-transfer channel could not be recorded" is actionable information requiring follow-up, not a reason to roll the session up as unconditionally complete.
 
-## 13. Bài thực hành thiết kế
+## 13. Design exercise
 
-Thiết kế recording cho một phiên SSH chẩn đoán production có grant 15 phút, dùng tài khoản đích do vault quản lý. Chỉ dùng dữ liệu giả và hệ thống lab được phép.
+Design recording for a production diagnostic SSH session with a 15-minute grant using a vault-managed target account. Use only synthetic data and authorized lab systems.
 
-1. Lập bảng kênh shell, exec, truyền file và forwarding: được phép hay bị chặn, được ghi bằng cơ chế nào, và giới hạn quan sát là gì.
-2. Vẽ liên kết giữa người dùng, quyết định cấp quyền, tài nguyên, tài khoản, session, stream và recording reference.
-3. Mô tả điều kiện sẵn sàng ghi trước thao tác nhạy cảm, điểm xác nhận lưu bền và điều kiện dọn spool.
-4. Thiết kế manifest và cách phát hiện segment trùng, bị sửa hoặc thiếu; giải thích điều gì checksum đơn lẻ chưa chứng minh.
-5. Mô phỏng bằng sơ đồ hai tình huống: kho mất kết nối nhưng spool còn đủ, và recorder mất capture không có dữ liệu để phục hồi. Nêu trạng thái cuối khác nhau.
-6. Lập quyền cho người dùng phiên, người giám sát, nhóm điều tra và người vận hành kho; phân biệt quan sát với điều khiển.
-7. Chỉ ra nơi secret có thể vào bản ghi, cách giảm thu thập, redaction và các dữ liệu dẫn xuất cần bảo vệ.
-8. Xác định bằng chứng khi grant hết hạn: phiên nào đã đóng, bản ghi nào đã hoàn tất và tác vụ nào trên đích vẫn cần đối soát.
+1. Build a table for shell, exec, file transfer, and forwarding channels: permitted or blocked, which mechanism records them, and observation limits.
+2. Diagram the linkage between user, authorization decision, resource, account, session, stream, and recording reference.
+3. Describe capture readiness conditions prior to sensitive actions, the durability acknowledgment point, and spool cleanup conditions.
+4. Design the manifest and how duplicate, modified, or missing segments are detected; explain what standalone checksums fail to prove.
+5. Diagram two scenarios: store disconnects while spool suffices, and recorder loses capture with no recoverable data. Show the different final states.
+6. Define permissions for session user, supervisor, investigation team, and storage operator; separate observation from control.
+7. Identify where secrets could enter the recording, collection minimization, redaction, and derived data requiring protection.
+8. Specify evidence at grant expiry: which sessions closed, which recordings finalized, and which target tasks still require reconciliation.
 
-Hồ sơ cần cho phép người điều tra biết hệ thống đã quan sát được gì, dữ liệu có đáng tin trong phạm vi nào và khoảng nào còn thiếu. Đó là cơ sở để sử dụng session recording như bằng chứng trong quản lý truy cập đặc quyền.
-
+The specification must enable investigators to tell what the system observed, within what scope data is trustworthy, and which intervals are missing. That is the basis for using session recording as evidence in privileged access management.

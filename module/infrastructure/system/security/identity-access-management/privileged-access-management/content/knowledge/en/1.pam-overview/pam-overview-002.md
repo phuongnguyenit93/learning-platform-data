@@ -1,266 +1,266 @@
-# Vì sao tài khoản đặc quyền có rủi ro cao
+# Why Privileged Accounts Carry High Risk
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Khái niệm PAM**, bài này giải thích vì sao quyền quản trị làm tăng hậu quả của một sai sót hoặc một lần bị chiếm quyền, và vì sao chỉ quản lý mật khẩu chưa đủ để kiểm soát rủi ro.
+In the **PAM Concepts** chapter, this lesson explains why administrative privileges amplify the consequences of a mistake or an account compromise, and why password management alone is insufficient to control risk.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện đặc quyền dựa trên khả năng thực tế của danh tính, kể cả khi tài khoản không mang tên `admin` hay `root`.
-- Phân tích rủi ro theo phạm vi tác động, thời gian quyền tồn tại, khả năng làm lộ quyền và chất lượng bằng chứng.
-- Giải thích vai trò của kiểm kê quyền, least privilege, JIT/JEA, vault, luân chuyển credential và giám sát phiên.
-- Chọn câu hỏi và biện pháp kiểm soát phù hợp cho tài khoản con người, dịch vụ và hạ tầng nhạy cảm.
+- Identify privilege based on the actual capabilities of an identity, even when the account is not named `admin` or `root`.
+- Analyze risk across impact scope, permission persistence duration, exposure likelihood, and evidence quality.
+- Explain the roles of privilege inventory, least privilege, JIT/JEA, vaulting, credential rotation, and session monitoring.
+- Select appropriate questions and controls for human accounts, service accounts, and sensitive infrastructure.
 
-Phạm vi này thuộc **quản lý truy cập đặc quyền — Privileged Access Management (PAM)**: kiểm soát việc cấp, sử dụng, giám sát và thu hồi quyền có khả năng gây ảnh hưởng lớn đến hệ thống.
+This domain belongs to **Privileged Access Management (PAM)**: controlling the granting, use, monitoring, and revocation of permissions capable of causing major impact on systems.
 
-## 1. Đặc quyền là khả năng vượt qua một ranh giới kiểm soát
+## 1. Privilege Is the Ability to Cross a Control Boundary
 
-Một tài khoản có đặc quyền khi nó có thể thực hiện thao tác ảnh hưởng đáng kể đến tính bí mật, toàn vẹn hoặc sẵn sàng của hệ thống, dữ liệu hay cơ chế bảo vệ.
+An account is privileged when it can perform actions that significantly affect the confidentiality, integrity, or availability of systems, data, or protective mechanisms.
 
-Những khả năng điển hình gồm:
+Typical capabilities include:
 
-- Đọc dữ liệu nhạy cảm ngoài phạm vi công việc thông thường.
-- Thay đổi cấu hình máy chủ, ứng dụng, cơ sở dữ liệu hoặc hạ tầng.
-- Tạo danh tính mới, cấp quyền hoặc thay đổi chính sách truy cập.
-- Đọc, phát hành hoặc luân chuyển bí mật dùng để truy cập hệ thống khác.
-- Vô hiệu hóa cơ chế bảo vệ, sửa chính sách ghi log hoặc thay đổi nơi lưu bằng chứng.
-- Xóa tài nguyên, phục hồi bản sao lưu hoặc thay đổi chuỗi triển khai phần mềm.
+- Reading sensitive data outside normal work scope.
+- Modifying server, application, database, or infrastructure configurations.
+- Creating new identities, granting permissions, or altering access policies.
+- Reading, issuing, or rotating secrets used to access other systems.
+- Disabling protective mechanisms, altering logging policies, or changing evidence storage locations.
+- Deleting resources, restoring backups, or altering software deployment pipelines.
 
-Tên tài khoản không quyết định mức rủi ro. Một danh tính tên `reporting-job` nhưng có thể xuất toàn bộ dữ liệu khách hàng vẫn cần được coi là có đặc quyền đối với dữ liệu đó. Một tài khoản chỉ được sửa pipeline nhưng có thể đưa mã vào production có thể tạo ra tác động quản trị gián tiếp.
+The account name does not determine risk level. An identity named `reporting-job` that can export all customer data must still be treated as privileged with respect to that data. An account that can only edit a pipeline but can push code into production can create indirect administrative impact.
 
-Cần phân biệt hai dạng:
+Two forms must be distinguished:
 
-| Dạng đặc quyền | Khả năng | Ví dụ |
+| Privilege Form | Capability | Example |
 | --- | --- | --- |
-| Trực tiếp | Được phép tự thực hiện thao tác nhạy cảm | Quản trị viên sửa chính sách IAM hoặc quản trị cơ sở dữ liệu xuất bảng khách hàng |
-| Gián tiếp | Kiểm soát thành phần được danh tính mạnh hơn tin cậy hoặc sử dụng | Người sửa pipeline có thể làm thay đổi tác vụ chạy bằng danh tính triển khai production |
+| Direct | Permitted to perform sensitive operations directly | An administrator modifying IAM policies or a DBA exporting customer tables |
+| Indirect | Controls a component trusted or used by a stronger identity | A user editing a pipeline who can alter jobs running under a production deployment identity |
 
-Đặc quyền luôn gắn với **tài nguyên và thao tác cụ thể**. Quyền quản trị một máy thử nghiệm không đồng nghĩa quyền quản trị toàn bộ tổ chức; quyền đọc một kho bí mật dùng chung có thể có phạm vi tác động lớn hơn tên vai trò gợi ra.
+Privilege is always tied to **specific resources and actions**. Administrative access to a test machine does not equal administrative access across the entire organization; read access to a shared secrets store may have a larger blast radius than the role name implies.
 
-## 2. Vì sao cùng một sự cố nhưng hậu quả khác nhau?
+## 2. Why Does the Same Incident Cause Different Consequences?
 
-Giả sử hai tài khoản đều bị lộ một credential:
+Suppose two accounts both have a credential exposed:
 
-- Tài khoản thứ nhất chỉ xem được lịch làm việc của một nhóm.
-- Tài khoản thứ hai có thể cấp vai trò quản trị, truy cập kho bí mật và thay đổi cấu hình production.
+- The first account can only view a single team's work schedule.
+- The second account can assign administrative roles, access a secrets vault, and alter production configurations.
 
-Cơ chế lộ credential có thể giống nhau, nhưng tập hành động mà người chiếm quyền có thể thực hiện rất khác nhau. Với tài khoản thứ hai, một lần truy cập trái phép có thể mở ra nhiều hệ thống, nhiều loại dữ liệu và nhiều cách duy trì quyền.
+The credential exposure mechanism may be identical, but the set of actions an attacker can perform is vastly different. With the second account, a single unauthorized access can open multiple systems, multiple data types, and multiple ways to maintain persistence.
 
-Có thể dùng khung suy nghĩ định tính:
+A qualitative framing can be used:
 
-> Rủi ro phụ thuộc vào khả năng quyền bị sử dụng sai và mức tác động nếu điều đó xảy ra.
+> Risk depends on the likelihood that permissions are misused and the impact if that occurs.
 
-Đây không phải công thức tính điểm đã chuẩn hóa. Khi phân tích một tài khoản cụ thể, cần làm rõ ít nhất bốn câu hỏi:
+This is not a standardized scoring formula. When analyzing a specific account, at least four questions must be clarified:
 
-1. Danh tính này thực sự làm được gì, trên những tài nguyên nào?
-2. Ai hoặc thành phần nào có thể sử dụng danh tính đó?
-3. Quyền và phương tiện truy cập có hiệu lực trong bao lâu?
-4. Có thể phát hiện, quy trách nhiệm và phục hồi khi quyền bị lạm dụng không?
+1. What can this identity actually do, and on which resources?
+2. Who or what component can use that identity?
+3. How long do the permissions and access mechanisms remain valid?
+4. Can misuse be detected, attributed, and recovered from?
 
-Tài khoản đặc quyền không nhất thiết dễ bị tấn công hơn mọi tài khoản thường. Rủi ro cao xuất hiện khi quyền có hậu quả lớn kết hợp với đường tiếp cận yếu, thời gian phơi lộ dài hoặc khả năng kiểm soát kém.
+Privileged accounts are not necessarily easier to attack than every standard account. High risk emerges when high-consequence permissions combine with weak access paths, long exposure windows, or poor control visibility.
 
-## 3. Những yếu tố làm tăng rủi ro của tài khoản đặc quyền
+## 3. Factors That Increase Privileged Account Risk
 
-### 3.1. Một thao tác có thể ảnh hưởng diện rộng
+### 3.1. A Single Action Can Have Broad Impact
 
-**Phạm vi tác động (blast radius)** là tập tài nguyên, dữ liệu và hoạt động có thể bị ảnh hưởng khi một danh tính bị sử dụng sai.
+**Blast radius** is the set of resources, data, and operations that can be affected when an identity is misused.
 
-Một quyền được gán ở cấp tổ chức, tài khoản cloud hoặc toàn cụm thường có phạm vi lớn hơn quyền chỉ áp dụng cho một tài nguyên. Quyền xóa bản sao lưu hoặc thay đổi cơ chế khôi phục còn có thể làm tăng thời gian gián đoạn sau sự cố.
+A permission assigned at the organization, cloud account, or cluster level typically has a broader scope than a permission scoped to a single resource. Permissions to delete backups or alter recovery mechanisms can also prolong post-incident downtime.
 
-Cần xem cả tác động trực tiếp lẫn tác động lan truyền. Ví dụ, thay đổi một chính sách truy cập dùng chung có thể ảnh hưởng nhiều ứng dụng dù danh tính không trực tiếp đăng nhập vào từng ứng dụng đó.
+Both direct impact and cascading impact must be considered. For example, changing a shared access policy can affect multiple applications even if the identity never logs directly into each of those applications.
 
-### 3.2. Có thể tạo thêm quyền hoặc duy trì quyền
+### 3.2. Ability to Create Additional Access or Maintain Persistence
 
-Quyền quản trị danh tính có thể cho phép tạo tài khoản, thêm thành viên vào nhóm mạnh hơn hoặc sửa quan hệ tin cậy. Khi đó, đổi mật khẩu của tài khoản bị lộ chưa chắc đã kết thúc sự cố: quyền mới, token còn hiệu lực hoặc thay đổi cấu hình đã tạo ra có thể tiếp tục tồn tại.
+Identity management permissions can allow creating accounts, adding members to stronger groups, or modifying trust relationships. In such cases, changing the password of a compromised account may not end the incident: newly created permissions, still-valid tokens, or configuration changes may persist.
 
-Các quyền có khả năng **cấp lại quyền** cần được kiểm tra riêng. Chúng có thể làm cho phạm vi đặc quyền thực tế lớn hơn danh sách vai trò gán trực tiếp ban đầu.
+Permissions capable of **re-granting privileges** must be examined separately. They can make the effective privilege scope much larger than the initial list of directly assigned roles.
 
-### 3.3. Credential có thể xuất hiện ở nhiều nơi
+### 3.3. Credentials Can Exist in Multiple Places
 
-Mật khẩu không phải phương tiện truy cập duy nhất. Những vật mang quyền hoặc phương tiện để nhận quyền có thể gồm:
+Passwords are not the only means of access. Privilege-bearing artifacts or mechanisms to obtain access may include:
 
-- Mật khẩu, khóa SSH và khóa riêng.
-- API key, access token, refresh token hoặc thông tin xác thực của ứng dụng.
-- Chứng thư và khóa riêng dùng để xác thực máy hoặc dịch vụ.
-- Phiên đăng nhập đang có hiệu lực và cookie phiên có giá trị xác thực.
+- Passwords, SSH keys, and private keys.
+- API keys, access tokens, refresh tokens, or application credentials.
+- Certificates and private keys used for machine or service authentication.
+- Active login sessions and session cookies with authentication value.
 
-Mỗi loại có cơ chế hết hạn, thu hồi và ràng buộc sử dụng khác nhau. Không nên giả định rằng đổi một mật khẩu sẽ vô hiệu hóa mọi khóa, token hoặc phiên liên quan.
+Each type has different expiration, revocation, and usage constraint mechanisms. Never assume that changing one password invalidates all related keys, tokens, or sessions.
 
-Credential tĩnh còn có thể bị sao chép vào cấu hình triển khai, biến môi trường, máy cá nhân, bản sao lưu hoặc đầu ra của tác vụ tự động. Càng nhiều bản sao ngoài kiểm soát, việc xác định ai đang giữ quyền càng khó.
+Static credentials can also be copied into deployment configurations, environment variables, personal machines, backups, or automated job outputs. The more uncontrolled copies exist, the harder it becomes to determine who holds access.
 
-### 3.4. Quyền thường trực kéo dài cửa sổ bị lạm dụng
+### 3.4. Standing Privileges Extend the Window for Abuse
 
-Một người chỉ cần sửa cấu hình production trong 30 phút có thể vẫn giữ quyền quản trị nhiều tháng nếu không có cơ chế thu hồi theo thời gian.
+Someone who only needs to modify a production configuration for 30 minutes may retain administrative rights for months if there is no time-based revocation mechanism.
 
-Khoảng thời gian không thực sự cần quyền vẫn tạo ra cơ hội cho:
+Periods when privileges are not genuinely needed still create opportunities for:
 
-- Credential bị đánh cắp rồi sử dụng sau đó.
-- Tài khoản bị chiếm qua một hệ thống phụ thuộc.
-- Thao tác nhầm môi trường trong công việc hằng ngày.
-- Người đã chuyển vị trí vẫn giữ quyền cũ.
+- Stolen credentials being used at a later time.
+- Account compromise via a dependent system.
+- Mistakes in the wrong environment during daily work.
+- Personnel who have changed roles retaining old privileges.
 
-Giảm quyền thường trực giúp thu hẹp cửa sổ này. Tuy nhiên, quyền tạm thời vẫn nguy hiểm trong lúc có hiệu lực nếu phạm vi quá rộng hoặc điều kiện cấp quyền yếu.
+Reducing standing privileges narrows this window. However, temporary privileges remain dangerous while active if the scope is too broad or granting conditions are weak.
 
-### 3.5. Tài khoản dùng chung làm mờ trách nhiệm
+### 3.5. Shared Accounts Obscure Accountability
 
-Khi nhiều người cùng biết mật khẩu của một tài khoản quản trị, log thường chỉ cho biết tài khoản kỹ thuật đã hành động. Việc xác định người thao tác thực tế phụ thuộc vào bằng chứng bổ sung, có thể không đầy đủ.
+When multiple people know the password of an administrative account, logs usually show only that the technical account acted. Identifying the actual operator depends on supplementary evidence, which may be incomplete.
 
-Khó khăn này ảnh hưởng cả kiểm toán lẫn ứng phó sự cố:
+This difficulty impacts both auditing and incident response:
 
-- Khó phân biệt thao tác hợp lệ với hành vi sử dụng credential bị đánh cắp.
-- Khó thu hồi quyền của một người mà không ảnh hưởng người còn lại.
-- Khó xác nhận ai đã phê duyệt và vì sao quyền được sử dụng.
-- Dễ phát sinh các bản sao credential không được quản lý.
+- Hard to distinguish legitimate actions from use of stolen credentials.
+- Hard to revoke one person's access without disrupting others.
+- Hard to confirm who approved access and why the permission was used.
+- Prone to generating unmanaged credential copies.
 
-Một số hệ thống cũ vẫn cần tài khoản kỹ thuật dùng chung ở phía đích. Khi đó, PAM có thể ánh xạ mỗi lượt sử dụng về người yêu cầu đã xác thực, kiểm soát phiên và ghi bằng chứng. Cơ chế này chỉ hiệu quả nếu các đường truy cập trực tiếp ngoài quy trình cũng được kiểm soát.
+Some legacy systems still require a shared technical account at the target. In those cases, PAM can map each use back to an authenticated requester, control sessions, and record evidence. This mechanism works only if direct access paths outside the process are also controlled.
 
-### 3.6. Có thể làm suy yếu chính cơ chế giám sát
+### 3.6. Ability to Undermine Monitoring Mechanisms
 
-Một danh tính vừa quản trị hệ thống vừa sửa được log hoặc cấu hình thu thập log có thể làm giảm khả năng phát hiện và điều tra.
+An identity that both administers a system and can modify logs or log collection settings can degrade detection and investigation capabilities.
 
-Vì vậy, không chỉ hỏi “có ghi log không”, mà cần hỏi:
+Therefore, do not only ask "is logging enabled?", but ask:
 
-- Ai có thể tắt nguồn log hoặc thay đổi nơi chuyển log?
-- Ai có thể xóa bằng chứng đã lưu?
-- Bằng chứng có được lưu ở miền quản trị tách biệt phù hợp không?
-- Việc thay đổi cấu hình giám sát có tạo cảnh báo hay không?
+- Who can disable log sources or change log forwarding destinations?
+- Who can delete stored evidence?
+- Is evidence stored in a suitably separated administrative domain?
+- Do changes to monitoring configurations trigger alerts?
 
-Không có loại log nào tự nó đảm bảo quy trách nhiệm đầy đủ. Bằng chứng cần đủ ngữ cảnh, được bảo vệ và được đối chiếu giữa các nguồn liên quan.
+No single log type guarantees full accountability on its own. Evidence needs sufficient context, protection, and cross-correlation across relevant sources.
 
-### 3.7. Sai sót hợp lệ cũng có thể gây sự cố lớn
+### 3.7. Legitimate Mistakes Can Also Cause Major Incidents
 
-Rủi ro đặc quyền không chỉ đến từ người tấn công hay người nội bộ cố ý làm sai. Người vận hành hợp lệ có thể:
+Privileged risk does not come only from external attackers or malicious insiders. Legitimate operators can:
 
-- Chọn nhầm môi trường production thay vì môi trường kiểm thử.
-- Chạy thao tác hàng loạt trên phạm vi quá rộng.
-- Cấp nhầm vai trò cho một nhóm đông người.
-- Luân chuyển credential nhưng bỏ sót ứng dụng phụ thuộc.
-- Thay đổi chính sách khiến đội vận hành mất quyền khôi phục.
+- Select production instead of a testing environment by mistake.
+- Run bulk operations across an overly broad scope.
+- Assign a role to a large group by error.
+- Rotate credentials while missing a dependent application.
+- Alter policies in a way that locks the operations team out of recovery access.
 
-Giới hạn quyền, tách môi trường, xem trước thay đổi và kiểm tra điều kiện thao tác giúp giảm hậu quả của sai sót. Ghi hình phiên sau sự cố không thay thế được các kiểm soát phòng ngừa này.
+Permission limits, environment separation, change previews, and operational condition checks reduce the impact of errors. Post-incident session recording does not replace these preventive controls.
 
-## 4. Những danh tính nào cần được đưa vào phạm vi PAM?
+## 4. Which Identities Must Be Brought into PAM Scope?
 
-Chỉ kiểm kê tài khoản quản trị của con người sẽ bỏ sót nhiều đường sử dụng đặc quyền.
+Inventorying only human administrative accounts misses many paths of privileged use.
 
-| Nhóm danh tính | Nguồn rủi ro thường gặp | Câu hỏi cần trả lời |
+| Identity Group | Common Risk Sources | Questions to Answer |
 | --- | --- | --- |
-| Quản trị viên, người vận hành | Dùng tài khoản mạnh cho hoạt động hằng ngày; quyền rộng hơn nhiệm vụ | Có tách tài khoản thường và tài khoản quản trị không? Có thể cấp quyền theo tác vụ không? |
-| Tài khoản dịch vụ, tác vụ định kỳ | Credential dài hạn; quyền dư; chủ sở hữu không rõ | Dịch vụ thực sự cần thao tác nào? Ai chịu trách nhiệm và thu hồi bằng cách nào? |
-| Danh tính workload, pipeline triển khai | Quan hệ tin cậy quá rộng; thay đổi mã hoặc pipeline dẫn đến sử dụng quyền production | Ai sửa được workflow? Quyền nhận được có bị giới hạn theo môi trường và ngữ cảnh chạy không? |
-| Quản trị IAM, cloud, nền tảng điều phối | Có thể sửa chính sách, cấp quyền hoặc điều khiển nhiều tài nguyên | Có quyền nào cho phép tự nâng quyền hay mở rộng phạm vi sang hệ thống khác không? |
-| Quản trị vault, bản sao lưu, công cụ bảo mật | Có thể tiếp cận bí mật hoặc vô hiệu hóa khả năng bảo vệ, phục hồi | Quyền quản trị công cụ có đồng thời cho phép đọc mọi bí mật hoặc xóa mọi bằng chứng không? |
-| Nhà cung cấp, đơn vị hỗ trợ | Quyền mở lâu sau khi hết nhu cầu; thiếu liên kết với cá nhân | Ai bảo trợ quyền truy cập, khi nào hết hạn và bằng chứng phiên nằm ở đâu? |
-| Tài khoản khẩn cấp | Quyền mạnh; ít được sử dụng; có thể bỏ qua luồng thông thường | Khi nào được dùng, ai được cảnh báo và việc kiểm tra sau sử dụng diễn ra thế nào? |
+| Administrators, operators | Using powerful accounts for daily activities; permissions broader than the task | Are regular and administrative accounts separated? Can access be granted per task? |
+| Service accounts, scheduled jobs | Long-lived credentials; excess permissions; unclear ownership | Which operations does the service truly need? Who is accountable and how is it revoked? |
+| Workload identities, deployment pipelines | Overly broad trust relationships; code or pipeline edits leading to production privilege use | Who can edit workflows? Are received permissions constrained by environment and execution context? |
+| IAM, cloud, and orchestration admins | Can modify policies, grant permissions, or control numerous resources | Are there permissions allowing self-escalation or lateral expansion to other systems? |
+| Vault, backup, and security tool admins | Can access secrets or disable protection and recovery capabilities | Does tool admin access simultaneously allow reading all secrets or deleting all evidence? |
+| Vendors, support units | Access stays open long after need ends; lacks linkage to individuals | Who sponsors the access, when does it expire, and where is session evidence stored? |
+| Emergency accounts | Strong permissions; rarely used; may bypass standard flows | When are they used, who is alerted, and how does post-use review take place? |
 
-Mức ưu tiên không nên chỉ dựa vào nhãn loại tài khoản. Một tài khoản dịch vụ nhỏ nhưng đọc được bí mật quản trị có thể cần được xử lý trước một tài khoản quản trị cô lập trong môi trường thử nghiệm.
+Prioritization should not rely solely on account type labels. A small service account that can read administrative secrets may need attention before an isolated admin account in a test environment.
 
-## 5. Chuỗi ví dụ: từ credential bị lộ đến sự cố production
+## 5. Example Chain: From Exposed Credential to Production Incident
 
-Xét một hệ thống giả định:
+Consider a hypothetical system:
 
-- Một tài khoản dịch vụ được pipeline dùng để triển khai ứng dụng.
-- Credential của tài khoản có hiệu lực dài hạn và xuất hiện trong đầu ra của một tác vụ.
-- Vai trò triển khai có thể sửa cả tài nguyên ứng dụng lẫn một số chính sách truy cập không cần thiết cho việc triển khai.
-- Nhiều pipeline cùng dùng tài khoản này và log chưa gắn rõ từng lần chạy.
+- A service account is used by pipelines to deploy applications.
+- The account's credential is long-lived and appears in a job output.
+- The deployment role can modify both application resources and certain access policies unnecessary for deployment.
+- Multiple pipelines share this account, and logs do not clearly tie actions to individual runs.
 
-Chuỗi rủi ro có thể diễn ra như sau:
+The risk chain could unfold as follows:
 
 ```text
-Credential bị lộ từ tác vụ
+Credential exposed from job
         |
         v
-Có thể xác thực dưới danh tính triển khai
+Able to authenticate as the deployment identity
         |
         v
-Sử dụng các quyền hiện có trên production
+Use existing permissions in production
         |
-        +--> Thay đổi cấu hình hoặc đưa mã không mong muốn vào ứng dụng
+        +--> Modify configurations or introduce unwanted code into the application
         |
-        +--> Mở rộng quyền nếu chính sách hiện tại cho phép
+        +--> Expand permissions if current policies permit
         |
-        +--> Truy cập tài nguyên khác nằm trong phạm vi vai trò
+        +--> Access other resources within the role's scope
 ```
 
-Các nhánh này là khả năng theo giả định của ví dụ, không phải mọi tài khoản triển khai đều có thể làm được. Khi điều tra thực tế phải đối chiếu quyền, điều kiện truy cập, chính sách tài nguyên và log đã phát sinh.
+These branches are possibilities under the example's assumptions, not capabilities every deployment account holds. During an actual investigation, permissions, access conditions, resource policies, and generated logs must be cross-checked.
 
-Vì sao đây là vấn đề PAM?
+Why is this a PAM issue?
 
-1. **Credential tồn tại lâu:** người có credential có thể có cơ hội dùng nó trong một khoảng thời gian dài.
-2. **Quyền dư:** vai trò triển khai được phép thực hiện thao tác quản trị danh tính ngoài nhu cầu công việc.
-3. **Dùng chung danh tính:** khó xác định pipeline và lần chạy tạo ra từng hành động.
-4. **Phạm vi rộng:** một credential có thể tác động nhiều ứng dụng hoặc môi trường.
-5. **Thu hồi chưa rõ:** chỉ sửa lỗi in log không làm credential đã lộ mất hiệu lực.
+1. **Long-lived credentials:** anyone holding the credential has an extended window to use it.
+2. **Excess permissions:** the deployment role is allowed to perform identity management actions beyond job needs.
+3. **Shared identity:** difficult to determine which pipeline and run produced each action.
+4. **Broad scope:** one credential can affect multiple applications or environments.
+5. **Unclear revocation:** merely fixing the log printing bug does not invalidate the exposed credential.
 
-Hướng giảm rủi ro gồm: giới hạn vai trò triển khai theo tài nguyên và thao tác; dùng danh tính riêng theo workload hoặc môi trường khi phù hợp; cấp credential ngắn hạn dựa trên quan hệ tin cậy được giới hạn; bảo vệ việc sửa pipeline; thu hồi credential đã lộ; và liên kết hành động với lần chạy cụ thể.
+Risk reduction directions include: scoping deployment roles to specific resources and operations; using separate identities per workload or environment where appropriate; issuing short-lived credentials based on constrained trust relationships; protecting pipeline edits; revoking exposed credentials; and tying actions to specific runs.
 
-Với một sự cố đang diễn ra, cũng cần kiểm tra các thay đổi quyền, credential mới và phiên còn hiệu lực. Phục hồi phải bao gồm tác động đã phát sinh, không chỉ thay phương tiện đăng nhập ban đầu.
+For an active incident, permission changes, new credentials, and active sessions must also be checked. Recovery must address impacts already caused, not just replace the initial login method.
 
-## 6. PAM giảm rủi ro bằng những cơ chế nào?
+## 6. How Does PAM Reduce Risk?
 
-Các cơ chế cần được lựa chọn theo đường rủi ro thực tế. Mua một công cụ hoặc bật một tính năng riêng lẻ không làm mọi tài khoản đặc quyền trở nên an toàn.
+Controls must be selected based on actual risk paths. Buying a tool or enabling an isolated feature does not make all privileged accounts secure.
 
-| Cơ chế | Rủi ro được giảm | Điều kiện và giới hạn cần hiểu |
+| Mechanism | Risk Reduced | Conditions and Limits to Understand |
 | --- | --- | --- |
-| Kiểm kê danh tính và quyền | Bỏ sót tài khoản, quyền dư, tài khoản không có chủ sở hữu | Cần kiểm kê cả quyền trực tiếp, quyền kế thừa và đường nhận quyền gián tiếp |
-| Least privilege — đặc quyền tối thiểu | Phạm vi tác động quá rộng | Phải gắn quyền với nhiệm vụ và tài nguyên; vai trò có tên hẹp vẫn có thể chứa quyền mạnh |
-| JIT — Just-in-Time | Quyền mạnh tồn tại lâu ngoài thời gian cần thiết | Cần kiểm soát điều kiện cấp, thời hạn, thu hồi và phiên hoặc credential liên quan |
-| JEA — Just Enough Administration | Người thực hiện được nhiều thao tác hơn nhiệm vụ yêu cầu | Cần giới hạn tập hành động thực sự; một thao tác được phép nhưng gọi được công cụ tùy ý có thể phá vỡ giới hạn |
-| Vault và phân phối bí mật có kiểm soát | Credential bị chia sẻ, lưu rải rác, không rõ ai lấy | Vault cũng là tài sản nhạy cảm; credential đã được lấy ra vẫn cần kiểm soát cách sử dụng |
-| Luân chuyển và thu hồi credential | Credential bị lộ vẫn tiếp tục dùng được | Phải xác định loại credential, ứng dụng phụ thuộc và cơ chế vô hiệu hóa; tránh gây gián đoạn do bỏ sót nơi sử dụng |
-| Xác thực mạnh, kiểm tra ngữ cảnh | Người không phù hợp có thể nhận hoặc sử dụng quyền | MFA phù hợp với nhiều luồng con người nhưng không thay thế kiểm soát workload, token và phiên |
-| Kiểm soát, giám sát phiên | Thiếu quan sát khi thực hiện thao tác đặc quyền | Phiên API và tác vụ tự động cần audit phù hợp; không phải mọi thao tác đều đi qua một phiên tương tác có thể ghi hình |
-| Tách nhiệm vụ và bảo vệ bằng chứng | Một người vừa thực hiện thay đổi vừa xóa dấu vết hoặc tự phê duyệt | Cần áp dụng theo mức rủi ro; quyền khẩn cấp phải có cách kiểm soát và xem xét riêng |
+| Identity and privilege inventory | Missed accounts, excess permissions, unowned accounts | Must inventory direct, inherited, and indirect privilege paths |
+| Least privilege | Overly broad blast radius | Must bind permissions to tasks and resources; narrowly named roles can still hold strong permissions |
+| JIT — Just-in-Time | Strong permissions persisting outside needed windows | Must control granting conditions, duration, revocation, and related sessions or credentials |
+| JEA — Just Enough Administration | Operators performing more operations than the task requires | Must restrict the actual action set; an allowed operation that invokes arbitrary tools can bypass limits |
+| Vault and controlled secret distribution | Shared, scattered credentials with unclear retrieval tracking | The vault itself is a sensitive asset; retrieved credentials still require usage controls |
+| Credential rotation and revocation | Exposed credentials remaining usable | Must identify credential types, dependent apps, and invalidation mechanisms; avoid outages from missed consumers |
+| Strong authentication, context checks | Unauthorized actors obtaining or using privileges | MFA fits many human flows but does not replace workload, token, and session controls |
+| Session control and monitoring | Lack of visibility during privileged operations | API sessions and automated jobs need appropriate auditing; not all actions go through a recordable interactive session |
+| Separation of duties and evidence protection | One person making changes while erasing traces or self-approving | Must apply based on risk; emergency access must have separate controls and review |
 
-### Phân biệt JIT và JEA bằng một nhiệm vụ
+### Distinguishing JIT and JEA Through One Task
 
-Nhiệm vụ: khởi động lại một dịch vụ production trong thời gian xử lý sự cố.
+Task: restart a production service during incident handling.
 
-- **JIT** trả lời: “Trong khoảng thời gian nào người này được nhận quyền?”
-- **JEA** trả lời: “Trong khoảng thời gian đó, người này được thực hiện chính xác những hành động nào?”
+- **JIT** answers: "During what time window may this person receive access?"
+- **JEA** answers: "During that window, what exact actions may this person perform?"
 
-Cấp quyền quản trị toàn máy trong 15 phút có giới hạn thời gian nhưng vẫn rất rộng về chức năng. Cho phép duy nhất thao tác khởi động lại dịch vụ, trong phạm vi cần thiết và với thời hạn phù hợp, giảm cả hai chiều rủi ro.
+Granting full-machine admin rights for 15 minutes limits time but remains functionally broad. Allowing only the service restart action, within the necessary scope and for an appropriate duration, reduces both dimensions of risk.
 
-Cần kiểm tra khi hết hạn điều gì thực sự bị thu hồi. Một phiên đã mở, credential đã phát hành hoặc token đã nhận có thể có vòng đời khác với bản ghi cấp vai trò. Thiết kế phải chỉ rõ cách xử lý các trường hợp đó.
+At expiration, verify what is actually revoked. An open session, issued credential, or acquired token may have a different lifecycle from the role assignment record. The design must specify how those cases are handled.
 
-## 7. Vì sao vault, MFA và ghi phiên vẫn chưa đủ?
+## 7. Why Vaults, MFA, and Session Recording Are Still Not Enough
 
-### Có vault nhưng quyền vẫn quá rộng
+### Having a Vault While Permissions Remain Too Broad
 
-Vault giúp bảo vệ và kiểm soát việc lấy bí mật. Nếu bí mật đó mở toàn bộ production và ai cũng có thể lấy, phạm vi hậu quả vẫn lớn. Nếu một credential cũ đã được sao chép ra ngoài mà vẫn còn hiệu lực, việc đưa bản hiện tại vào vault không tự thu hồi bản cũ.
+A vault protects and controls secret retrieval. If that secret unlocks all of production and anyone can retrieve it, the impact scope remains large. If an old credential was copied outside and remains valid, placing the current version in a vault does not revoke the old copy.
 
-### Có MFA nhưng phiên có thể bị lạm dụng
+### Having MFA While Sessions Can Be Abused
 
-MFA làm mạnh bước xác thực của con người, nhưng hiệu quả phụ thuộc loại yếu tố và luồng sử dụng. Một phiên hoặc token còn hiệu lực có thể tiếp tục mang quyền theo cơ chế của hệ thống. Vì vậy cần kết hợp kiểm soát phiên, thiết bị, điều kiện truy cập và thu hồi phù hợp.
+MFA strengthens human authentication, but effectiveness depends on factor types and usage flows. A valid session or token can continue carrying permissions according to system behavior. Therefore, it must be combined with session, device, access condition, and revocation controls.
 
-Với dịch vụ tự động, không nên thiết kế bằng cách buộc người vận hành chia sẻ mã MFA. Hướng phù hợp thường là danh tính workload, quan hệ tin cậy có giới hạn và credential có vòng đời được quản lý.
+For automated services, do not design workflows that force operators to share MFA codes. Suitable approaches typically involve workload identities, constrained trust relationships, and lifecycle-managed credentials.
 
-### Có ghi hình nhưng vẫn không quy trách nhiệm được
+### Having Video Recording Without Accountability
 
-Một bản ghi mang tên tài khoản dùng chung, thiếu người yêu cầu hoặc thiếu mã phiên liên kết sẽ khó phục vụ điều tra. Việc ghi hình cũng có thể bỏ sót thao tác API hoặc đường truy cập ngoài hệ thống quản lý phiên.
+A recording bearing a shared account name, missing the requester, or lacking a correlated session ID will be hard to investigate. Recording may also miss API actions or access paths outside the session management system.
 
-Bản ghi cần được bảo vệ vì có thể chứa dữ liệu nhạy cảm. Không chủ động đưa mật khẩu, token hay bí mật đầy đủ vào log để làm “bằng chứng”; cần áp dụng che giấu và giới hạn truy cập thích hợp.
+Recordings must be protected because they may contain sensitive data. Do not intentionally push passwords, tokens, or full secrets into logs as "evidence"; apply appropriate masking and access limits.
 
-### Có phê duyệt nhưng người duyệt thiếu thông tin
+### Having Approvals When Approvers Lack Information
 
-Phê duyệt chung chung “cho quyền admin để xử lý sự cố” khó giúp người duyệt đánh giá phạm vi cần thiết. Yêu cầu nên nêu tài nguyên, nhiệm vụ, khoảng thời gian, người thực hiện và ngữ cảnh công việc.
+Generic approvals like "grant admin to resolve incident" make it hard for approvers to evaluate the required scope. Requests should state the resource, task, duration, operator, and operational context.
 
-Phê duyệt là một phần của kiểm soát, không thay thế giới hạn quyền trong hệ thống.
+Approval is one part of control; it does not replace permission limits within the system.
 
-## 8. Bằng chứng nào giúp kiểm toán và ứng phó sự cố?
+## 8. What Evidence Helps Auditing and Incident Response?
 
-Đối với một lượt sử dụng quyền đặc biệt, nên có khả năng liên kết các thông tin sau theo mức phù hợp với hệ thống:
+For a privileged access use, it should be possible to correlate the following information at a level appropriate to the system:
 
-| Nhóm bằng chứng | Thông tin cần làm rõ |
+| Evidence Group | Information to Clarify |
 | --- | --- |
-| Danh tính và quyền | Người hoặc workload nào yêu cầu; sử dụng danh tính kỹ thuật nào; được cấp quyền gì |
-| Mục đích và quyết định | Nhiệm vụ hoặc sự cố liên quan; ai hoặc chính sách nào phê duyệt; điều kiện đã được kiểm tra |
-| Phạm vi và thời gian | Môi trường, tài nguyên, thời điểm bắt đầu, hết hạn và thời điểm thu hồi thực tế |
-| Hoạt động | Phiên hoặc lần chạy nào đã thực hiện thao tác; hành động nhạy cảm nào thành công hoặc thất bại |
-| Vòng đời credential | Credential nào được phát hành, lấy hoặc thu hồi, qua định danh an toàn thay vì giá trị bí mật |
-| Toàn vẹn và bảo vệ | Nguồn log, thời gian đủ để đối chiếu, quyền truy cập bằng chứng và các thay đổi cấu hình ghi log |
+| Identity and permissions | Which human or workload requested access; which technical identity was used; what permissions were granted |
+| Purpose and decision | Related task or incident; which approver or policy authorized it; what conditions were checked |
+| Scope and time | Environment, resource, start time, expiration, and actual revocation time |
+| Activity | Which session or run performed the operations; which sensitive actions succeeded or failed |
+| Credential lifecycle | Which credential was issued, retrieved, or revoked, using safe identifiers instead of secret values |
+| Integrity and protection | Log sources, timestamps sufficient for correlation, evidence access permissions, and logging config changes |
 
-Ví dụ về **bản ghi minh họa**, không phải cấu hình cho một sản phẩm cụ thể:
+Example of an **illustrative record**, not a configuration for a specific product:
 
 ```text
 request_id: PAM-EXAMPLE-1042
@@ -276,68 +276,68 @@ session_id: session-example-81
 revocation_result: confirmed
 ```
 
-Bản ghi yêu cầu quyền chưa chứng minh thao tác thực tế đã xảy ra. Cần đối chiếu với log ở hệ thống đích hoặc nguồn audit phù hợp. Ngược lại, một log thao tác không tự chứng minh yêu cầu đã được phê duyệt đúng quy trình.
+An access request record alone does not prove the action actually occurred. It must be correlated with logs at the target system or appropriate audit sources. Conversely, an action log does not prove the request was properly approved.
 
-Thời hạn lưu, mức chi tiết và quyền xem bằng chứng cần được xác định theo nhu cầu điều tra, chính sách tổ chức và yêu cầu áp dụng. Bài này không đặt một thời hạn cố định cho mọi hệ thống.
+Retention periods, detail levels, and viewing permissions for evidence must be defined according to investigative needs, organizational policies, and applicable requirements. This lesson does not prescribe a single fixed retention period for all systems.
 
-## 9. Ưu tiên xử lý rủi ro như thế nào?
+## 9. How to Prioritize Risk Remediation
 
-Một điểm bắt đầu hữu ích là tìm các danh tính có nhiều yếu tố sau cùng lúc:
+A useful starting point is finding identities that simultaneously exhibit several of the following factors:
 
-- Có thể cấp quyền, đọc bí mật dùng chung hoặc điều khiển hạ tầng trọng yếu.
-- Có quyền thường trực và credential dài hạn.
-- Dùng chung cho nhiều người, workload hoặc môi trường.
-- Có đường truy cập ngoài kiểm soát hoặc thiếu chủ sở hữu rõ ràng.
-- Có thể tác động bản sao lưu, công cụ bảo mật hoặc bằng chứng.
-- Chưa có cách thu hồi đã được xác nhận.
+- Can grant permissions, read shared secrets, or control critical infrastructure.
+- Hold standing privileges and long-lived credentials.
+- Shared across multiple people, workloads, or environments.
+- Have uncontrolled access paths or lack clear owners.
+- Can impact backups, security tools, or evidence.
+- Lack confirmed revocation methods.
 
-Trình tự xử lý có thể gồm:
+A remediation sequence may include:
 
-1. **Xác định chủ sở hữu và mục đích.** Không thể đánh giá quyền cần thiết nếu không biết danh tính phục vụ ai và công việc gì.
-2. **Vẽ phạm vi tác động.** Liệt kê tài nguyên nhạy cảm, quyền cấp tiếp và quan hệ tin cậy liên quan.
-3. **Đóng các đường lộ hoặc sử dụng quyền không được quản lý.** Bao gồm bản sao credential, đường đăng nhập trực tiếp và quyền không còn nhu cầu.
-4. **Thu hẹp quyền và thời gian.** Áp dụng least privilege, JIT/JEA theo tính chất công việc.
-5. **Kiểm soát vòng đời và bằng chứng.** Xác nhận cách cấp, sử dụng, theo dõi, thu hồi và phục hồi sau sự cố.
+1. **Identify owners and purpose.** You cannot evaluate required permissions without knowing who or what an identity serves and for which job.
+2. **Map the impact scope.** List sensitive resources, re-granting permissions, and related trust relationships.
+3. **Close unmanaged exposure or usage paths.** Include credential copies, direct login paths, and obsolete permissions.
+4. **Narrow permissions and duration.** Apply least privilege and JIT/JEA according to task characteristics.
+5. **Control lifecycle and evidence.** Confirm how access is granted, used, monitored, revoked, and recovered post-incident.
 
-Đối với dịch vụ đang chạy, thay đổi quyền hoặc credential cần có kế hoạch kiểm tra phụ thuộc và khôi phục phù hợp. Thu hẹp quyền thiếu hiểu biết có thể gây gián đoạn; điều đó là lý do phải hiểu luồng sử dụng, không phải lý do giữ quyền dư vô thời hạn.
+For running services, changing permissions or credentials requires dependency testing and an appropriate recovery plan. Blindly narrowing permissions can cause outages; that is a reason to understand usage flows, not a reason to keep excess permissions indefinitely.
 
-### Một ví dụ đo mức phơi lộ theo thời gian
+### An Example Measuring Time-Based Exposure
 
-Giả sử 10 người đều giữ cùng một quyền quản trị trong 24 giờ:
+Suppose 10 people all hold the same administrative permission for 24 hours:
 
-- Tổng thời gian quyền sẵn có: 10 × 24 = **240 giờ-danh tính**.
+- Total time permissions are available: 10 × 24 = **240 identity-hours**.
 
-Nếu cùng 10 người chỉ nhận quyền trong 1 giờ phù hợp với nhiệm vụ:
+If the same 10 people only receive permissions for 1 hour matching their task:
 
-- Tổng thời gian quyền sẵn có: 10 × 1 = **10 giờ-danh tính**.
+- Total time permissions are available: 10 × 1 = **10 identity-hours**.
 
-Ví dụ này chỉ minh họa việc giảm thời gian tồn tại của quyền. Không thể kết luận rằng xác suất sự cố giảm cùng tỷ lệ: phạm vi quyền, thời điểm sử dụng, mức nhạy cảm và chất lượng kiểm soát cũng quyết định rủi ro.
+This example illustrates only the reduction in permission persistence time. Do not conclude that incident probability drops by the exact same ratio: permission scope, timing, sensitivity, and control quality also determine risk.
 
-## 10. Tình huống tự đánh giá
+## 10. Self-Assessment Scenario
 
-Một nhóm vận hành có các điều kiện sau:
+An operations team has the following conditions:
 
-- Sáu người dùng chung một tài khoản quản trị production.
-- Mật khẩu được lưu trong vault và thay mỗi tháng.
-- Sau khi lấy mật khẩu, người dùng có thể đăng nhập trực tiếp vào máy chủ.
-- Tài khoản có thể thay cấu hình ứng dụng, quản lý người dùng và sửa log cục bộ.
-- Không có thời hạn quyền theo nhiệm vụ; log truy cập vault chưa được liên kết với phiên ở máy đích.
+- Six people share one production administrative account.
+- The password is stored in a vault and rotated monthly.
+- After retrieving the password, users can log directly into servers.
+- The account can change application configs, manage users, and modify local logs.
+- There is no task-based permission expiration; vault access logs are not correlated with target machine sessions.
 
-Hãy phân tích theo bốn câu hỏi:
+Analyze using the four questions:
 
-1. **Quyền mạnh ở đâu?** Quyền quản lý người dùng và sửa log vượt ra ngoài nhiều nhiệm vụ vận hành ứng dụng thông thường.
-2. **Ai có thể dùng quyền?** Cả sáu người và bất kỳ ai có được bản sao credential còn hiệu lực; log lấy mật khẩu chưa đủ xác định người thực hiện từng thao tác.
-3. **Quyền tồn tại bao lâu?** Quyền quản trị thường trực; chu kỳ đổi mật khẩu không biến quyền thành quyền theo nhiệm vụ.
-4. **Có thể điều tra và thu hồi không?** Đường đăng nhập trực tiếp, tài khoản dùng chung và khả năng sửa log làm việc quy trách nhiệm khó hơn. Cần kiểm tra thêm cách xử lý phiên còn hiệu lực khi đổi mật khẩu.
+1. **Where are the strong permissions?** User management and log modification permissions go beyond many routine application operations tasks.
+2. **Who can use the permissions?** All six people and anyone possessing a valid credential copy; password retrieval logs are insufficient to identify who performed each action.
+3. **How long do permissions last?** Standing administrative rights; a monthly password change cycle does not turn permissions into task-bound access.
+4. **Can we investigate and revoke?** Direct login paths, shared accounts, and log modification capabilities make accountability harder. Further checks are needed on how active sessions behave when passwords change.
 
-Một hướng cải thiện hợp lý là dùng danh tính cá nhân ở bước yêu cầu, giới hạn hành động theo nhiệm vụ, cấp quyền có thời hạn khi phù hợp, kiểm soát các đường truy cập trực tiếp và liên kết bằng chứng giữa yêu cầu, phiên và log hệ thống đích. Quyền khẩn cấp cần có chủ sở hữu, điều kiện sử dụng, cảnh báo và xem xét sau sử dụng.
+A reasonable improvement direction is using personal identities at the request step, restricting actions to the task, granting time-bound access where appropriate, controlling direct access paths, and correlating evidence across requests, sessions, and target system logs. Emergency access needs an owner, usage conditions, alerts, and post-use review.
 
-Không thể kết luận chỉ từ việc “đã có vault” rằng toàn bộ chuỗi đặc quyền đã được kiểm soát.
+You cannot conclude solely from "having a vault" that the entire privileged chain is under control.
 
-## 11. Những điểm cần ghi nhớ
+## 11. Points to Remember
 
-- Tài khoản đặc quyền rủi ro cao vì quyền có thể tạo tác động lớn, lan sang hệ thống khác hoặc làm suy yếu chính cơ chế bảo vệ và phục hồi.
-- Danh tính có đặc quyền bao gồm con người, tài khoản dịch vụ, workload, pipeline và các tài khoản quản trị công cụ bảo mật; cần đánh giá cả quyền gián tiếp.
-- Quản lý credential chỉ là một phần của PAM. Phạm vi quyền, thời hạn, đường sử dụng và khả năng quy trách nhiệm đều phải được kiểm soát.
-- Least privilege giảm phạm vi; JIT giảm thời gian; JEA giới hạn hành động; vault và luân chuyển quản lý bí mật; giám sát và bằng chứng hỗ trợ phát hiện, kiểm toán và ứng phó.
-- Một thiết kế PAM cần giải thích được: **ai hoặc workload nào được làm gì, trên tài nguyên nào, khi nào, vì lý do gì, và quyền đã được thu hồi ra sao**.
+- Privileged accounts carry high risk because permissions can cause massive impact, spread to other systems, or undermine protective and recovery mechanisms themselves.
+- Privileged identities include humans, service accounts, workloads, pipelines, and security tool admin accounts; indirect privileges must also be evaluated.
+- Credential management is only one part of PAM. Permission scope, duration, usage paths, and accountability must all be controlled.
+- Least privilege reduces scope; JIT reduces duration; JEA limits actions; vaults and rotation manage secrets; monitoring and evidence support detection, auditing, and response.
+- A PAM design must be able to explain: **which user or workload may do what, on which resources, when, for what reason, and how access was revoked**.

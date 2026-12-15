@@ -1,133 +1,133 @@
-# Trạng thái khóa chủ động, thụ động và vô hiệu hóa
+# Active, Passive, and Disabled Key States
 
-Khi thay khóa ký của một realm, hệ thống thường phải làm đồng thời hai việc: dùng khóa mới cho dữ liệu mới và tiếp tục kiểm tra được dữ liệu hợp lệ đã được ký bằng khóa cũ. Nếu xóa hoặc vô hiệu hóa khóa cũ quá sớm, người dùng và các tích hợp có thể gặp lỗi dù token chưa hết hạn.
+When replacing a realm's signing key, a system typically needs to do two things at the same time: use the new key for new data and continue validating valid data signed with the old key. Deleting or disabling the old key too early can cause errors for users and integrations even though tokens have not expired.
 
-Keycloak có các trạng thái **Active**, **Passive** và **Disabled** để quản lý sự chuyển tiếp này. Muốn vận hành đúng, cần phân biệt trạng thái khóa với khóa đang được chọn để ký, và phân biệt trạng thái tại Keycloak với tập khóa mà ứng dụng bên ngoài đang tin cậy.
+Keycloak provides **Active**, **Passive**, and **Disabled** states to manage this transition. To operate properly, you must distinguish key state from the key currently selected for signing, and distinguish state at Keycloak from the set of keys external applications currently trust.
 
-Bài này tập trung vào khóa bất đối xứng của realm dùng để ký và xác minh. Những khái niệm liên quan đến mục đích khóa, thuật toán và cache được đưa vào để giải thích hành vi; đây không phải hướng dẫn thay mọi loại credential trong hệ thống.
+This article focuses on asymmetric realm keys used for signing and verification. Related concepts regarding key purpose, algorithms, and caching are included to explain behavior; this is not a guide for replacing every type of credential in a system.
 
-## 1. Khóa ký của realm bảo vệ điều gì?
+## 1. What Does a Realm Signing Key Protect?
 
-Với chữ ký bất đối xứng, thành phần ký dùng private key, còn thành phần xác minh dùng public key tương ứng. Bên xác minh không cần giữ private key để kiểm tra chữ ký.
+With asymmetric signatures, the signing component uses the private key, while the verifying component uses the corresponding public key. The verifier does not need to hold the private key to check the signature.
 
-Đối với OIDC, một ví dụ quen thuộc là token có chữ ký của Keycloak. API hoặc ứng dụng lấy public key từ nguồn đã được tin cậy để xác minh. Đối với các tích hợp khác, khóa còn có thể liên quan đến chữ ký hoặc dữ liệu giao thức khác; cần xác định đúng nơi sử dụng trước khi thay trạng thái.
+For OIDC, a familiar example is tokens signed by Keycloak. APIs or applications retrieve the public key from a trusted source to verify them. For other integrations, keys may also relate to other signatures or protocol data; the exact places of use must be identified before changing states.
 
-Một realm có thể có nhiều khóa hoặc provider phục vụ thuật toán và mục đích khác nhau. Khi lập kế hoạch, đừng chỉ ghi “khóa của realm”. Hãy ghi rõ **realm nào, provider nào, key ID nào, thuật toán nào, dùng cho mục đích nào**.
+A realm may have multiple keys or providers serving different algorithms and purposes. When planning, do not simply write "the realm key". Specify **which realm, which provider, which key ID, which algorithm, and for which purpose**.
 
-Không nhầm các đối tượng sau:
+Do not confuse the following items:
 
-| Đối tượng | Ý nghĩa |
+| Item | Meaning |
 |---|---|
-| Khóa ký realm | Tạo và kiểm tra chữ ký của dữ liệu do realm phát hành |
-| Client secret | Credential xác thực một confidential client theo cấu hình của client |
-| Mật khẩu người dùng | Credential của người dùng trong cơ chế xác thực tương ứng |
-| Chứng thư hoặc khóa TLS | Bảo vệ kết nối tại endpoint phục vụ HTTPS |
-| Phiên đăng nhập | Trạng thái hoạt động của người dùng và các client liên quan |
+| Realm signing key | Creates and verifies signatures for data issued by the realm |
+| Client secret | Credential authenticating a confidential client according to the client's configuration |
+| User password | User credential in the corresponding authentication mechanism |
+| TLS certificate or key | Protects connections at HTTPS-serving endpoints |
+| Login session | Active state of the user and associated clients |
 
-Thay trạng thái khóa ký không tự đổi client secret, mật khẩu hay chứng thư TLS. Nó cũng không tương đương thao tác đăng xuất toàn bộ phiên. Các quan hệ ảnh hưởng giữa chúng cần được đánh giá theo luồng sử dụng thực tế.
+Changing the signing key state does not automatically change client secrets, passwords, or TLS certificates. Nor is it equivalent to logging out all sessions. Dependencies between them must be evaluated against actual usage flows.
 
-## 2. Đọc ba trạng thái theo hành vi
+## 2. Reading the Three States by Behavior
 
-Trong phạm vi khóa ký đang xét, có thể hiểu ba trạng thái như sau:
+Within the scope of the signing keys under consideration, the three states can be understood as follows:
 
-| Trạng thái | Dùng để tạo chữ ký mới | Tiếp tục phục vụ xác minh tại Keycloak | Vai trò thường gặp |
+| State | Used to create new signatures | Continues serving verification at Keycloak | Common role |
 |---|---|---|---|
-| **Active** — chủ động | Có khả năng được chọn nếu phù hợp thuật toán, mục đích và thứ tự provider | Có | Ứng viên ký dữ liệu mới |
-| **Passive** — thụ động | Không được chọn để ký mới | Có | Giữ khả năng kiểm tra dữ liệu đã ký trước đó |
-| **Disabled** — vô hiệu hóa | Không | Không được dùng qua cơ chế chọn khóa đang bật | Ngừng sử dụng khóa tại Keycloak |
+| **Active** | Eligible for selection if matching algorithm, purpose, and provider order | Yes | Candidate for signing new data |
+| **Passive** | Not selected for new signing | Yes | Retains ability to verify previously signed data |
+| **Disabled** | No | Not used through enabled key selection mechanisms | Stops key usage at Keycloak |
 
-`Passive` không có nghĩa là chữ ký cũ đã hết hạn, và `Disabled` không làm thay đổi toán học của chữ ký. Nó thay đổi cách Keycloak cho phép sử dụng khóa trong các thao tác liên quan. Cơ chế Keycloak chỉ chọn khóa `Active` khi cần khóa chủ động; tra khóa để xác minh yêu cầu khóa còn được bật. [Cơ chế lựa chọn khóa của Keycloak 26.8.2](https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/keys/DefaultKeyManager.java).
+`Passive` does not mean old signatures have expired, and `Disabled` does not alter the mathematics of signatures. It changes how Keycloak permits using the key in relevant operations. Keycloak's mechanism selects only `Active` keys when an active key is needed; looking up keys for verification requires the key to still be enabled. [Keycloak 26.8.2 key selection mechanism](https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/keys/DefaultKeyManager.java).
 
-Một khóa Passive vẫn phải được bảo vệ như tài sản nhạy cảm nếu private key còn được lưu. Việc ngừng ký mới không làm private key mất khả năng tạo chữ ký nếu một bên khác đã lấy được nó.
+A Passive key must still be protected as a sensitive asset if the private key remains stored. Stopping new signing does not strip the private key of its ability to create signatures if another party has obtained it.
 
-Vì vậy, trạng thái Passive phù hợp với giai đoạn chuyển tiếp có kiểm soát. Nó không phải nơi an toàn để giữ một khóa đã bị lộ và tiếp tục tin mọi chữ ký gắn với khóa đó.
+Therefore, the Passive state is suitable for controlled transitions. It is not a safe place to keep a compromised key and continue trusting signatures associated with it.
 
-## 3. Hai cờ `Active` và `Enabled` tạo ra trạng thái nào?
+## 3. Which States Do the `Active` and `Enabled` Flags Produce?
 
-Trong cấu hình provider, hai cờ có ý nghĩa khác nhau:
+In provider configuration, the two flags have distinct meanings:
 
-- `Active` cho biết khóa có được đưa vào diện sử dụng chủ động hay không.
-- `Enabled` cho biết khóa có còn được bật để sử dụng hay không.
+- `Active` indicates whether the key is included in active usage.
+- `Enabled` indicates whether the key remains turned on for use.
 
-Bảng sau giúp đọc cấu hình tránh nhầm:
+The following table helps read configuration without confusion:
 
-| `Enabled` | `Active` | Trạng thái suy ra |
+| `Enabled` | `Active` | Resulting state |
 |---|---|---|
 | On | On | Active |
 | On | Off | Passive |
-| Off | On hoặc Off | Disabled |
+| Off | On or Off | Disabled |
 
-Cờ `Enabled` có vai trò quyết định việc vô hiệu hóa: khi nó là Off, một giá trị Active còn lưu là On không làm khóa tiếp tục hoạt động. [Định nghĩa trạng thái khóa của Keycloak](https://github.com/keycloak/keycloak/blob/26.8.2/core/src/main/java/org/keycloak/crypto/KeyStatus.java).
+The `Enabled` flag determines disabling: when it is Off, a stored Active value of On does not keep the key active. [Keycloak key status definition](https://github.com/keycloak/keycloak/blob/26.8.2/core/src/main/java/org/keycloak/crypto/KeyStatus.java).
 
-Trong Admin Console, đường đi thường là **Realm settings → Keys → Providers**, rồi mở provider cần thay đổi. Để chuyển thụ động, đặt **Active = Off** trong khi vẫn giữ Enabled. Để vô hiệu hóa, đặt **Enabled = Off** rồi lưu. Tên và bố cục một số điều khiển có thể khác theo phiên bản. [Đặt khóa Passive](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_making_keys_passive), [Vô hiệu hóa khóa](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_disabling_keys).
+In the Admin Console, the typical path is **Realm settings → Keys → Providers**, then opening the provider to change. To make it passive, set **Active = Off** while keeping Enabled on. To disable, set **Enabled = Off** and save. Control names and layouts may vary by version. [Making keys passive](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_making_keys_passive), [Disabling keys](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_disabling_keys).
 
-Trước thao tác, xác nhận đúng realm và provider. Nếu provider cung cấp nhiều khóa hoặc phục vụ nhiều nhu cầu, một thay đổi ở cấp provider có thể ảnh hưởng rộng hơn một dòng khóa đang nhìn trên màn hình.
+Before acting, verify the right realm and provider. If a provider supplies multiple keys or serves multiple purposes, a provider-level change may have a broader impact than a single key row visible on screen.
 
-Sau thao tác, đọc lại trạng thái thực tế và quan sát hành vi ký, xác minh. Không chỉ dựa vào thông báo lưu thành công để kết luận toàn bộ luồng tích hợp đã hoạt động đúng.
+After acting, re-read the actual state and observe signing and verification behavior. Do not rely solely on a save-success notification to conclude the entire integration flow works properly.
 
-## 4. `Active` chưa chắc là khóa đang ký mới
+## 4. `Active` Does Not Guarantee the Key Is Currently Signing New Data
 
-Một khóa có trạng thái Active vẫn có thể không được chọn nếu một provider phù hợp khác có priority cao hơn. Vì thế, cần phân biệt:
+A key in the Active state may still not be chosen if another matching provider has a higher priority. Therefore, distinguish between:
 
-1. **Trạng thái Active:** khóa được phép tham gia việc chọn khóa chủ động.
-2. **Khóa được chọn:** khóa thực tế dùng cho thao tác với thuật toán và mục đích đang yêu cầu.
+1. **Active state:** the key is allowed to participate in active key selection.
+2. **Selected key:** the key actually used for an operation with the requested algorithm and purpose.
 
-Keycloak xét provider theo priority và chọn khóa Active phù hợp. Priority lớn hơn được ưu tiên; việc thay priority không tự tạo ra cặp khóa mới. [Cấu hình và ưu tiên khóa realm](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_realm_keys).
+Keycloak evaluates providers by priority and chooses a matching Active key. Higher priority takes precedence; changing priority does not automatically generate a new key pair. [Realm keys configuration and priority](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_realm_keys).
 
-Ví dụ dưới đây là dữ liệu minh họa, không phải bảng cấu hình trích từ một hệ thống thật:
+The example below contains illustrative data, not a configuration table extracted from a real system:
 
-| Khóa | Mục đích | Thuật toán | Trạng thái | Priority |
+| Key | Purpose | Algorithm | State | Priority |
 |---|---|---|---|---:|
-| K-A | Ký | RS256 | Active | 100 |
-| K-B | Ký | RS256 | Active | 200 |
-| K-C | Ký | ES256 | Active | 300 |
+| K-A | Signature | RS256 | Active | 100 |
+| K-B | Signature | RS256 | Active | 200 |
+| K-C | Signature | ES256 | Active | 300 |
 
-Với yêu cầu ký RS256, K-B là ứng viên được ưu tiên hơn K-A. K-C có priority cao hơn nhưng không khớp thuật toán đó, nên không thay K-B trong yêu cầu RS256. Với yêu cầu ES256, việc chọn khóa phải xét tập khóa phù hợp ES256.
+For an RS256 signing request, K-B is preferred over K-A. K-C has a higher priority but does not match that algorithm, so it does not replace K-B for RS256 requests. For an ES256 request, key selection must evaluate keys matching ES256.
 
-Đây là lý do không nên diễn giải “khóa priority cao nhất” mà bỏ qua thuật toán và mục đích. Cũng không nên kết luận rằng cả realm chỉ có đúng một khóa hoạt động cho mọi nhu cầu mật mã.
+This is why you should not interpret "highest-priority key" while ignoring algorithm and purpose. Nor should you conclude that an entire realm has exactly one key operating for every cryptographic need.
 
-Nếu muốn một khóa cũ chắc chắn không còn là ứng viên ký mới trong quá trình chuyển tiếp, có thể chuyển nó Passive sau khi đã có khóa thay thế hoạt động đúng. Tránh dựa vào các priority bằng nhau như một cách biểu đạt ý định vận hành; cấu hình có thứ tự rõ ràng dễ kiểm chứng hơn.
+If you want to ensure an old key is no longer a candidate for signing new data during transition, you can make it Passive after the replacement key is working properly. Avoid relying on equal priorities to express operational intent; a configuration with explicit ordering is easier to verify.
 
-Không đặt tất cả khóa phù hợp thành Passive hoặc Disabled với giả định rằng Keycloak sẽ tự tạo khóa thay thế đúng ý định. Một số cơ chế có thể có xử lý dự phòng, nhưng kế hoạch vận hành cần chỉ định và kiểm chứng khóa thay thế cụ thể.
+Do not set all matching keys to Passive or Disabled assuming Keycloak will automatically create the exact replacement key intended. Some mechanisms may have fallback handling, but an operational plan should designate and verify a specific replacement key.
 
-## 5. Mô hình chuyển tiếp với hai khóa
+## 5. Transition Model with Two Keys
 
-Giả sử realm đang ký bằng K-A và cần chuyển sang K-B trong một đợt thay khóa định kỳ.
+Suppose a realm is signing with K-A and needs to switch to K-B in a routine key rotation.
 
 ```text
-Trước chuyển đổi:
-  K-A = Active, được chọn để ký
-  K-B = chưa tham gia
+Before switch:
+  K-A = Active, selected for signing
+  K-B = not yet participating
 
-Giai đoạn chuyển tiếp:
-  K-B = Active, được chọn để ký mới
-  K-A = Passive, tiếp tục phục vụ xác minh cũ
+Transition phase:
+  K-B = Active, selected for new signing
+  K-A = Passive, continues serving old verification
 
-Sau khi kết thúc nhu cầu dùng K-A:
+After need for K-A ends:
   K-B = Active
-  K-A = Disabled hoặc được loại bỏ theo chính sách lưu giữ
+  K-A = Disabled or removed per retention policy
 ```
 
-Sơ đồ thể hiện một phương án có giai đoạn chồng lấp; việc công bố hoặc chuẩn bị khóa mới trước thời điểm chuyển ký phải phù hợp với các bên xác minh của hệ thống.
+The diagram shows a plan with an overlap phase; publishing or preparing the new key before switching signing must align with the system's verifiers.
 
-Điểm cần giữ là K-B đã hoạt động cho dữ liệu mới trong khi K-A còn phục vụ dữ liệu cũ. Nếu bỏ K-A ngay khi thấy token đầu tiên mang K-B, bạn chỉ chứng minh được việc phát hành mới, chưa chứng minh được rằng tất cả dữ liệu còn hiệu lực đã rời khỏi K-A.
+The point to preserve is that K-B is already active for new data while K-A still serves old data. If you remove K-A as soon as you see the first token carrying K-B, you only prove new issuance, not that all still-valid data has moved off K-A.
 
-Ví dụ dòng thời gian:
+Example timeline:
 
-| Thời điểm | Quan sát |
+| Time | Observation |
 |---|---|
-| 09:55 | Một ứng dụng nhận token ký bằng K-A |
-| 10:00 | Chuyển ký mới sang K-B, K-A thành Passive |
-| 10:01 | Người dùng mới nhận token ký bằng K-B |
-| 10:02 | API vẫn nhận token K-A còn hạn từ ứng dụng trước |
+| 09:55 | An application receives a token signed with K-A |
+| 10:00 | New signing switches to K-B, K-A becomes Passive |
+| 10:01 | A new user receives a token signed with K-B |
+| 10:02 | An API still receives a non-expired K-A token from the earlier application |
 
-Ở 10:02, giữ public key K-A để xác minh có thể là hành vi đúng trong kế hoạch chuyển tiếp. Nó không phải bằng chứng rằng chuyển khóa đã thất bại. Điều cần kiểm tra riêng là có còn dữ liệu mới tiếp tục được ký bằng K-A ngoài ý định hay không.
+At 10:02, keeping the public key K-A for verification can be expected behavior in the transition plan. It is not evidence that the key switch failed. What needs to be checked separately is whether new data continues to be unintentionally signed with K-A.
 
-Tài liệu Keycloak mô tả việc token và cookie chuyển dần sang khóa mới; token offline cũng cần được xét vì các ứng dụng phải làm mới trước khi khóa cũ bị loại bỏ. [Thay khóa và dữ liệu còn dùng khóa cũ](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_rotating_keys).
+Keycloak documentation describes tokens and cookies gradually transitioning to the new key; offline tokens must also be considered because applications must refresh them before the old key is removed. [Rotating keys and data still using the old key](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_rotating_keys).
 
-## 6. `kid` và JWKS giúp quan sát điều gì?
+## 6. What Do `kid` and JWKS Help Observe?
 
-Trong JWT có chữ ký, header thường chứa `kid` để giúp bên nhận tìm khóa phù hợp. Ví dụ minh họa một header đã giải mã:
+In a signed JWT, the header typically contains `kid` to help the recipient locate the matching key. Illustrative example of a decoded header:
 
 ```json
 {
@@ -137,170 +137,170 @@ Trong JWT có chữ ký, header thường chứa `kid` để giúp bên nhận t
 }
 ```
 
-Đây không phải một token đầy đủ và không mô tả bắt buộc header của mọi loại token Keycloak. Các giá trị được đặt để minh họa quan hệ giữa `alg`, `kid` và khóa xác minh.
+This is not a complete token and does not mandate the header of every Keycloak token type. Values are chosen to illustrate the relationship between `alg`, `kid`, and the verification key.
 
-`kid` là gợi ý định danh khóa; nó không tự chứng minh chữ ký đúng. Bên xác minh vẫn phải lấy khóa từ nguồn tin cậy, kiểm tra thuật toán được chấp nhận và thực hiện xác minh theo loại token. Không tin một header chỉ vì nó tự khai tên một khóa quen thuộc. [JSON Web Key, key ID](https://www.rfc-editor.org/rfc/rfc7517.html#section-4.5).
+`kid` is a key identifier hint; it does not prove the signature is valid. The verifier must still retrieve the key from a trusted source, check accepted algorithms, and verify according to token type. Do not trust a header merely because it declares a familiar key name. [JSON Web Key, key ID](https://www.rfc-editor.org/rfc/rfc7517.html#section-4.5).
 
-Trong OIDC, ứng dụng thường nhận địa chỉ JWKS qua metadata của issuer. Với Keycloak 26.8.2, JWKS của realm được tạo từ các khóa còn bật, có public key và thuộc loại được hỗ trợ. Vì Passive vẫn là trạng thái được bật, public key của nó có thể tiếp tục được công bố; Disabled không được đưa vào tập đó. [Cách Keycloak công bố JWKS của realm](https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/protocol/oidc/utils/JWKSServerUtils.java).
+In OIDC, applications usually obtain the JWKS address via issuer metadata. In Keycloak 26.8.2, a realm's JWKS is built from keys that are enabled, have a public key, and are of a supported type. Because Passive is still an enabled state, its public key can continue to be published; Disabled keys are excluded from that set. [How Keycloak publishes realm JWKS](https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/protocol/oidc/utils/JWKSServerUtils.java).
 
-Có thể lập bảng quan sát trong một ca thử:
+An observation table can be built during a test case:
 
-| Dữ kiện | K-A Passive, K-B được chọn ký mới |
+| Fact | K-A Passive, K-B selected for new signing |
 |---|---|
-| `kid` của token mới | K-B |
-| Public key dùng cho token cũ | K-A vẫn có thể lấy từ JWKS |
-| Token cũ còn hạn | Có thể tiếp tục được chấp nhận nếu mọi kiểm tra khác đạt |
-| Private key trong JWKS | Không được công bố |
+| `kid` of new tokens | K-B |
+| Public key used for old tokens | K-A may still be retrieved from JWKS |
+| Unexpired old tokens | Can continue to be accepted if all other checks pass |
+| Private key in JWKS | Not published |
 
-Không dùng việc một khóa xuất hiện trong JWKS để suy ra nó đang được dùng ký mới. JWKS cung cấp dữ liệu công khai phục vụ các chức năng được khai báo; nó không phải nhật ký về khóa nào vừa tạo chữ ký.
+Do not use a key's appearance in JWKS to infer it is currently being used for new signing. JWKS provides public data for declared functions; it is not a log of which key just created a signature.
 
-Public key có thể được chia sẻ cho bên xác minh. Private key phải ở nơi quản lý khóa phù hợp, không gửi cho API chỉ để API kiểm tra token.
+Public keys can be shared with verifiers. Private keys must remain in appropriate key management storage, not sent to APIs merely so APIs can validate tokens.
 
-## 7. Vì sao Disabled chưa phải thu hồi tức thời trên mọi API?
+## 7. Why Is Disabled Not Immediate Revocation Across All APIs?
 
-Một ứng dụng xác minh JWT cục bộ có thể đã tải public key K-A và giữ trong cache hoặc cấu hình. Khi Keycloak đổi K-A thành Disabled, ứng dụng đó không tự nhận biết trạng thái mới nếu không có cơ chế cập nhật tương ứng.
+An application verifying JWTs locally may have fetched public key K-A and kept it in a cache or configuration. When Keycloak changes K-A to Disabled, that application does not automatically become aware of the new state without a corresponding update mechanism.
 
-Chuỗi sau vẫn có thể xảy ra:
+The following sequence can still occur:
 
 ```text
-Keycloak: K-A đã Disabled
+Keycloak: K-A is Disabled
             |
-            | JWKS hiện tại không còn công bố K-A
+            | Current JWKS no longer publishes K-A
             v
-API: vẫn giữ public key K-A từ lần tải trước
+API: still holds public key K-A from an earlier fetch
             |
             v
-API tiếp tục kiểm tra chữ ký bằng bản khóa đã giữ
+API continues checking signatures using the retained key copy
 ```
 
-Xét riêng về mật mã, chữ ký do K-A tạo vẫn có thể xác minh bằng public key K-A. Việc khóa còn được tin cậy ở thời điểm hiện tại là quyết định của bên xác minh và cơ chế phân phối chính sách của hệ thống.
+Cryptographically speaking, signatures created by K-A can still verify against public key K-A. Whether a key remains trusted at the present moment is determined by the verifier and the system's policy distribution mechanism.
 
-Vì vậy, không thể tuyên bố “mọi token ký bằng khóa này đã bị chặn ở mọi nơi” chỉ dựa vào trạng thái Disabled trên Console. Cần biết:
+Therefore, you cannot claim "all tokens signed with this key are blocked everywhere" based solely on the Disabled state in the Console. You need to know:
 
-- Các ứng dụng lấy khóa bằng JWKS, metadata, file cấu hình hay khóa được ghim thủ công?
-- Cache được làm mới theo điều kiện nào và có giữ lại khóa cũ không?
-- Có nhiều lớp như gateway và API cùng xác minh độc lập không?
-- Có cơ chế phân phối chính sách thu hồi được các ứng dụng đó hỗ trợ không?
-- Bằng chứng nào cho thấy mỗi bên đã ngừng tin khóa cần loại bỏ?
+- Do applications obtain keys via JWKS, metadata, configuration files, or manually pinned keys?
+- Under what conditions does the cache refresh, and does it retain old keys?
+- Are multiple layers such as a gateway and an API verifying independently?
+- Is there a revocation policy distribution mechanism supported by those applications?
+- What evidence shows each party has stopped trusting the key to be retired?
 
-Một API trả lỗi với token cũ không chứng minh tất cả API khác cũng vậy. Ngược lại, API còn chấp nhận token chưa chắc Keycloak chưa đổi trạng thái; có thể nó đang dùng một tập khóa khác.
+An API returning errors for old tokens does not prove all other APIs do the same. Conversely, an API still accepting tokens does not necessarily mean Keycloak failed to change state; it may be using a different key set.
 
-Những điều này đặc biệt quan trọng khi xử lý khóa bị lộ. Việc chuyển K-A thành Passive vẫn để nó trong vùng tin cậy xác minh; việc Disabled chỉ ở issuer cũng chưa bảo đảm các bên giữ cache đã ngừng tin nó.
+These points are especially critical when handling a compromised key. Making K-A Passive leaves it inside the verification trust zone; setting Disabled only at the issuer does not guarantee parties with caches have stopped trusting it.
 
-## 8. Trạng thái khóa độc lập với thời hạn và điều kiện token
+## 8. Key State Is Independent of Token Expiration and Token Conditions
 
-Một token có chữ ký hợp lệ chưa đủ để được chấp nhận. Bên nhận phải kiểm tra các yêu cầu của loại token và ứng dụng, chẳng hạn issuer, audience, thời hạn và phạm vi sử dụng.
+A token with a valid signature is not enough to be accepted. The recipient must check requirements for the token type and application, such as issuer, audience, expiration, and scope of use.
 
-| Câu hỏi | Ví dụ |
+| Question | Example |
 |---|---|
-| Chữ ký có đúng không? | Có thể xác minh bằng public key đáng tin cậy tương ứng |
-| Token do ai phát hành? | Issuer đúng với realm được cấu hình |
-| Token gửi cho ai? | Audience phù hợp với dịch vụ nhận |
-| Token còn dùng được tại thời điểm này không? | Kiểm tra các claim thời gian áp dụng |
-| Đây có đúng loại token cần dùng không? | Không dùng ID token thay access token của API |
-| Người gọi có được thực hiện hành động không? | Áp dụng quyền và quy tắc tài nguyên |
+| Is the signature valid? | Verifiable using the corresponding trusted public key |
+| Who issued the token? | Issuer matches the configured realm |
+| Who is the token intended for? | Audience matches the receiving service |
+| Is the token usable at this time? | Applicable time claims pass validation |
+| Is this the right token type? | Do not use an ID token in place of an API access token |
+| Is the caller authorized for the action? | Apply permissions and resource rules |
 
-RFC JWT quy định các claim thời gian như `exp` và `nbf`; các thực hành bảo mật JWT còn yêu cầu xác minh thuật toán và phân biệt cách kiểm tra giữa các loại token. [JWT registered claims](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1), [JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
+The JWT RFC defines time claims such as `exp` and `nbf`; JWT security best practices also require verifying algorithms and distinguishing validation across token types. [JWT registered claims](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1), [JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
 
-Bởi vậy, một khóa Passive không làm token đã hết hạn trở lại hợp lệ. Một khóa Active cũng không làm token sai audience trở thành được phép gọi API. Ngược lại, token còn hạn vẫn có thể phải bị từ chối nếu khóa của nó không còn nằm trong tập tin cậy theo chính sách hiện tại.
+Accordingly, a Passive key does not make an expired token valid again. An Active key also does not make a token with the wrong audience authorized to call an API. Conversely, an unexpired token may still have to be rejected if its key is no longer in the trusted set under current policy.
 
-Trạng thái khóa cũng khác thời hạn chứng thư. Nếu khóa có certificate đi kèm, cần đánh giá cách từng tích hợp xử lý certificate và trust của nó. Không mặc định rằng thời điểm hết hạn certificate luôn trùng với thời điểm mọi token dùng khóa đó hết giá trị.
+Key state also differs from certificate expiration. If a key has an associated certificate, evaluate how each integration handles certificates and their trust. Do not assume certificate expiration always coincides with when every token using that key loses value.
 
-## 9. Chọn thời điểm ngừng giữ khóa Passive
+## 9. Choosing When to Stop Keeping a Passive Key
 
-Không có một con số cố định phù hợp mọi realm. Một access token sống ngắn không đại diện cho tất cả dữ liệu dùng khóa trong hệ thống.
+There is no fixed number suitable for every realm. A short-lived access token does not represent all data using the key in the system.
 
-Trước khi chuyển khóa cũ từ Passive sang Disabled hoặc loại bỏ, lập danh sách những thứ còn có thể cần khóa đó:
+Before moving an old key from Passive to Disabled or removing it, list everything that might still need that key:
 
-| Nhóm phụ thuộc | Điều cần xác định |
+| Dependency group | What to determine |
 |---|---|
-| Access token và ID token | Thời hạn thực tế, client nào nhận và nơi nào xác minh |
-| Refresh token hoặc offline token | Cách làm mới, thời gian không hoạt động và hành vi khi khóa cũ mất |
-| Cookie hoặc trạng thái SSO liên quan | Khi nào được cập nhật và ảnh hưởng tới người dùng quay lại |
-| Liên kết hành động có chữ ký | Thời hạn và trải nghiệm khi không xác minh được |
-| Tích hợp SAML | Metadata, trust của SP và cách cập nhật certificate/khóa |
-| Dịch vụ giữ khóa cố định | Quy trình thay cấu hình và bằng chứng hoàn tất |
+| Access tokens and ID tokens | Actual lifetimes, which clients receive them, and where they are verified |
+| Refresh tokens or offline tokens | How they refresh, idle periods, and behavior when the old key disappears |
+| Related cookies or SSO state | When they are updated and impact on returning users |
+| Signed action links | Lifetimes and user experience when verification fails |
+| SAML integrations | Metadata, SP trust, and how certificates/keys are updated |
+| Services pinning static keys | Config update process and proof of completion |
 
-Bảng là gợi ý kiểm kê; chỉ đưa vào những nhóm thực sự áp dụng cho triển khai. Không suy ra rằng mọi đối tượng trong bảng đều dùng cùng một khóa, cùng thuật toán hoặc cùng cơ chế phân phối.
+This table is an inventory guide; include only the groups that actually apply to your deployment. Do not infer that every item in the table uses the same key, same algorithm, or same distribution mechanism.
 
-Có thể tính một mốc tối thiểu cho một nhóm token cụ thể:
+A minimum milestone for a specific token group can be calculated:
 
 ```text
-mốc xem xét ngừng khóa cũ
-    >= lần phát hành cuối bằng khóa cũ
-       + thời gian còn hiệu lực tối đa của nhóm đó
-       + dung sai thời gian và biên vận hành đã chọn
+milestone to consider retiring old key
+    >= last issuance with old key
+       + maximum remaining lifetime of that group
+       + chosen clock skew and operational margin
 ```
 
-Công thức này chỉ hỗ trợ lập kế hoạch cho nhóm đã kiểm kê. Nó không tự giải quyết một offline token hoặc một phiên dài hạn có vòng đời khác. Nếu vẫn còn luồng phát hành ngoài ý định bằng khóa cũ, mốc “lần phát hành cuối” cũng chưa đáng tin cậy.
+This formula only aids planning for the inventoried group. It does not automatically account for an offline token or a long-lived session with a different lifecycle. If unintended issuances with the old key still occur, the "last issuance" milestone is also unreliable.
 
-Điều kiện kết thúc nên kết hợp cấu hình, quan sát và quyết định sản phẩm. Với một số trường hợp, tổ chức có thể chấp nhận yêu cầu người dùng xác thực lại thay vì giữ khóa cũ lâu hơn. Quyết định cần được ghi rõ để hỗ trợ hiểu đúng lỗi sau thay đổi.
+Retirement conditions should combine configuration, observation, and product decisions. In some cases, an organization may accept requiring users to re-authenticate rather than retaining the old key longer. Decisions should be documented clearly to help interpret post-change errors correctly.
 
-## 10. Tách thay khóa định kỳ khỏi xử lý khóa bị lộ
+## 10. Separating Routine Rotation from Compromised Key Handling
 
-Hai tình huống có mục tiêu khác nhau:
+The two situations have different goals:
 
-| Tình huống | Mục tiêu chính | Cách nhìn giai đoạn Passive |
+| Situation | Primary goal | View of the Passive phase |
 |---|---|---|
-| Thay khóa định kỳ khi chưa có dấu hiệu bị lộ | Chuyển sang khóa mới và giữ liên tục dịch vụ | Có thể giữ khóa cũ để xác minh trong thời gian đã định |
-| Nghi ngờ private key bị lộ | Ngừng phát hành bằng khóa cũ và ngừng tin các chữ ký nguy hiểm | Passive không phải biện pháp loại bỏ niềm tin |
+| Routine key rotation with no signs of compromise | Transition to the new key while maintaining service continuity | Old key can be kept for verification during a defined window |
+| Suspected private key compromise | Stop issuing with the old key and stop trusting dangerous signatures | Passive is not a trust-removal measure |
 
-Nếu private key bị lộ, bên có khóa có thể tạo thêm chữ ký. Không thể coi mọi token mang khóa cũ là hợp lệ chỉ vì token tự khai một `iat` gần đây hoặc `exp` trong tương lai. Những claim đó cũng nằm trong dữ liệu mà bên giữ private key có thể ký.
+If the private key is compromised, whoever holds it can create additional signatures. You cannot treat every token carrying the old key as valid merely because the token claims a recent `iat` or a future `exp`. Those claims are also part of the data a private-key holder can sign.
 
-Ứng phó cần phối hợp thay khóa, loại bỏ khóa bị ảnh hưởng khỏi vùng tin cậy của các bên liên quan, đánh giá phiên/token và kiểm tra dấu hiệu sử dụng trái phép. Tài liệu Keycloak mô tả việc tạo khóa mới và loại bỏ khóa bị lộ; phạm vi hoàn tất phải bao gồm cả cách ứng dụng cập nhật trust. [Khóa realm bị lộ](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_compromised_keys).
+Response requires coordinating key replacement, removing the affected key from relevant parties' trust zones, assessing sessions/tokens, and checking for signs of unauthorized use. Keycloak documentation describes generating a new key and removing the compromised key; completion scope must include how applications update trust. [Compromised realm keys](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_compromised_keys).
 
-Không giả định rằng thao tác push một chính sách thu hồi được mọi thư viện OIDC hoặc mọi API hỗ trợ. Cần xác định đúng cơ chế của từng tích hợp. Dịch vụ xác minh JWT cục bộ, gateway và ứng dụng giữ certificate riêng có thể cần các bước khác nhau.
+Do not assume pushing a revocation policy is supported by every OIDC library or every API. Determine the exact mechanism of each integration. Local JWT-verifying services, gateways, and applications holding separate certificates may require different steps.
 
-Trong sự cố, gián đoạn có thể là đánh đổi cần thiết. Không kéo dài niềm tin vào khóa đã bị lộ chỉ để giữ hành vi giống đợt thay khóa định kỳ.
+During an incident, disruption may be a necessary trade-off. Do not prolong trust in a compromised key solely to preserve behavior similar to routine rotation.
 
-## 11. Disabled khác với xóa và hủy vật liệu khóa
+## 11. Disabled Differs from Deleting and Destroying Key Material
 
-Vô hiệu hóa thường giữ lại cấu hình provider hoặc vật liệu liên quan trong hệ thống lưu trữ. Xóa provider loại bỏ một đối tượng cấu hình, nhưng không tự chứng minh mọi bản sao của private key đã bị hủy ở mọi nơi.
+Disabling typically retains the provider configuration or related material in storage. Deleting a provider removes a configuration object, but does not by itself prove every copy of the private key has been destroyed everywhere.
 
-Cần phân biệt ba mục tiêu:
+Three objectives must be distinguished:
 
-1. **Ngừng sử dụng tại runtime:** trạng thái và cấu hình không cho dùng khóa.
-2. **Ngừng tin tại các bên xác minh:** các ứng dụng không chấp nhận chữ ký của khóa nữa.
-3. **Xử lý vật liệu và bản sao khóa:** quản lý việc lưu giữ hoặc hủy theo loại kho, bản sao lưu và chính sách.
+1. **Stop runtime use:** state and configuration prevent using the key.
+2. **Stop trust at verifiers:** applications no longer accept signatures from the key.
+3. **Handle key material and copies:** manage retention or destruction by store type, backups, and policy.
 
-Một thao tác có thể phục vụ mục tiêu thứ nhất nhưng chưa hoàn tất mục tiêu thứ hai hoặc thứ ba. Với khóa lưu ngoài hoặc tích hợp thiết bị quản lý khóa, cần xét cả quyền truy cập và trạng thái ở hệ thống đó.
+One action may satisfy the first objective without completing the second or third. For keys stored externally or integrated with key management devices, access permissions and state in that external system must also be considered.
 
-Khả năng bật lại khóa cũng cần được xem như thay đổi nhạy cảm. Bật lại một khóa không bị lộ để phục hồi cấu hình là một trường hợp; tái kích hoạt khóa đã bị xác nhận mất an toàn là trường hợp khác. Kế hoạch hoàn tác phải nêu rõ giới hạn này.
+The ability to re-enable a key must also be treated as a sensitive change. Re-enabling an uncompromised key to restore configuration is one case; re-activating a key confirmed insecure is another. A rollback plan must state this boundary clearly.
 
-Không chọn “xóa ngay rồi tạo lại nếu cần” khi chưa hiểu cách provider lưu vật liệu. Một khóa mới có cùng tên hiển thị không tự trở thành cùng cặp khóa cũ, và không giúp xác minh lại chữ ký cũ nếu public/private key đã khác.
+Do not adopt "delete immediately and recreate if needed" without understanding how the provider stores material. A new key with the same display name does not automatically become the old key pair, and will not verify old signatures if the public/private key differs.
 
-## 12. Kiểm chứng và quan sát trước khi kết thúc thay đổi
+## 12. Verifying and Observing Before Closing the Change
 
-Trong môi trường kiểm thử, chuẩn bị ít nhất một token ký bằng khóa cũ và một luồng phát hành token mới. Dùng các tài khoản và ứng dụng thử phù hợp, giữ token trong kênh có kiểm soát; không dán token vào dịch vụ giải mã công khai.
+In a test environment, prepare at least one token signed with the old key and a flow issuing a new token. Use appropriate test accounts and applications, keeping tokens in controlled channels; do not paste tokens into public decoding services.
 
-Một ma trận kiểm chứng có thể như sau:
+A verification matrix may look like:
 
-| Giai đoạn | Điều cần quan sát |
+| Phase | What to observe |
 |---|---|
-| Trước chuyển đổi | `kid`, thuật toán và provider đang được chọn cho luồng thử |
-| Sau khi K-B ký mới | Token mới thực sự mang K-B, không chỉ trạng thái Console |
-| K-A Passive | Token cũ còn hạn được xử lý đúng theo kế hoạch; token hết hạn vẫn bị từ chối |
-| Sau khi K-A Disabled trong ca thử | Keycloak không dùng K-A; JWKS hiện tại phản ánh trạng thái mới |
-| API có cache cũ | Hành vi được hiểu và xử lý theo thiết kế cập nhật trust |
-| API dùng trust mới | Kết quả từ chối/chấp nhận phù hợp với tập khóa mới và chính sách token |
-| Flow không dùng JWT qua JWKS | Metadata, certificate và cơ chế riêng đã được kiểm tra |
+| Before switch | `kid`, algorithm, and provider currently selected for the test flow |
+| After K-B signs new tokens | New tokens actually carry K-B, not just Console status |
+| K-A Passive | Unexpired old tokens are processed as planned; expired tokens are still rejected |
+| After K-A Disabled in test | Keycloak does not use K-A; current JWKS reflects the new state |
+| API with stale cache | Behavior understood and handled per trust-update design |
+| API using new trust | Reject/accept results align with new key set and token policy |
+| Non-JWKS JWT flows | Metadata, certificates, and dedicated mechanisms verified |
 
-Nếu hệ thống có nhiều node hoặc nhiều tầng gateway, lấy bằng chứng trên những đường phục vụ thực tế. Một yêu cầu thành công qua một node chưa chứng minh trạng thái cấu hình và khả năng nạp khóa đã đồng nhất ở tất cả nơi liên quan.
+If the system has multiple nodes or multiple gateway tiers, collect evidence across actual serving paths. A successful request through one node does not prove configuration state and key-loading behavior are uniform everywhere involved.
 
-Dữ liệu vận hành hữu ích gồm realm, provider ID, `kid`, thuật toán, mục đích, trạng thái trước/sau, priority, thời gian thay đổi và kết quả kiểm chứng của các bên nhận. Không ghi private key hoặc toàn bộ token chỉ để nhận diện khóa.
+Useful operational records include realm, provider ID, `kid`, algorithm, purpose, before/after state, priority, change timestamp, and verification results from recipients. Do not record private keys or full tokens merely to identify keys.
 
-Theo dõi lỗi theo loại: không tìm thấy `kid`, không tải được JWKS, thuật toán không được hỗ trợ, chữ ký sai, token hết hạn hoặc sai issuer/audience. Nếu gộp mọi lỗi thành “invalid token”, việc phân biệt lỗi chuyển khóa với lỗi token thông thường sẽ khó hơn.
+Track errors by category: `kid` not found, JWKS load failure, unsupported algorithm, invalid signature, expired token, or wrong issuer/audience. Grouping all errors into "invalid token" makes it harder to distinguish rotation issues from normal token errors.
 
-## 13. Bài tập tình huống
+## 13. Scenario Exercise
 
-Một realm có K-A và K-B cùng dùng RS256 cho chữ ký. K-A có priority 100, K-B có priority 200; cả hai đang Enabled và Active. Một API đang giữ public key K-A trong cache.
+A realm has K-A and K-B both using RS256 for signatures. K-A has priority 100, K-B has priority 200; both are Enabled and Active. An API holds public key K-A in cache.
 
-Hãy trả lời và lập bảng bằng chứng cho các yêu cầu sau:
+Answer and prepare an evidence table for the following requirements:
 
-1. Khóa nào được ưu tiên ký mới trong phạm vi thuật toán, mục đích đã nêu? Vì sao K-A vẫn có thể hiển thị Active?
-2. Cần thay cờ nào để K-A thành Passive? Token hợp lệ đã ký bằng K-A nên được kiểm tra thế nào trong giai đoạn chuyển tiếp?
-3. Nếu K-A chuyển Disabled, có thể khẳng định API đã ngừng chấp nhận token K-A chưa? Cần quan sát thêm điều gì?
-4. Nếu private key K-A bị lộ, vì sao chỉ chuyển Passive không đủ? Việc hoàn tác có giới hạn nào?
-5. Trước khi loại bỏ K-A trong một đợt định kỳ, phải kiểm kê những loại dữ liệu và bên xác minh nào của hệ thống?
+1. Which key is preferred for new signing within the stated algorithm and purpose scope? Why can K-A still show Active?
+2. Which flag must change to make K-A Passive? How should valid tokens signed with K-A be checked during the transition period?
+3. If K-A is switched to Disabled, can you conclude the API has stopped accepting K-A tokens? What else must be observed?
+4. If private key K-A is compromised, why is switching to Passive insufficient? What limits apply to rollback?
+5. Before removing K-A in a routine rotation, which types of data and verifiers in the system must be inventoried?
 
-Đáp án đạt yêu cầu khi phân biệt được **trạng thái khóa**, **khóa đang được chọn**, **thời hạn dữ liệu đã ký** và **niềm tin của bên xác minh**. Bốn yếu tố này cùng quyết định kết quả vận hành; một nhãn trạng thái trên Console chỉ trả lời một phần của vấn đề.
+A satisfactory answer distinguishes **key state**, **currently selected key**, **lifetime of signed data**, and **verifier trust**. Together these four factors determine operational outcome; a status label in the Console answers only part of the problem.

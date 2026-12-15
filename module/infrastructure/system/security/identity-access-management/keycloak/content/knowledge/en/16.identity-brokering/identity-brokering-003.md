@@ -1,77 +1,77 @@
-# Cấu hình metadata, endpoint, bí mật và khóa tin cậy
+# Configuring Metadata, Endpoints, Secrets, and Trusted Keys
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong **Identity brokering**, Keycloak nhận kết quả xác thực từ một nhà cung cấp danh tính bên ngoài rồi cấp danh tính cho các ứng dụng của mình. Để quá trình này an toàn, Keycloak phải biết đang giao tiếp với ai, gửi yêu cầu tới đâu, dùng thông tin gì để xác thực bản thân và dùng khóa nào để kiểm tra phản hồi.
+In **Identity brokering**, Keycloak receives authentication results from an external identity provider and then issues identities to its own applications. For this process to be secure, Keycloak must know who it is communicating with, where to send requests, what credentials to use to authenticate itself, and which keys to use to verify responses.
 
-Bốn nhóm cấu hình thường bị nhầm là metadata, endpoint, client credential và khóa tin cậy. Một kết nối HTTPS thành công không chứng minh token có đúng issuer. Một chữ ký hợp lệ không có ý nghĩa nếu khóa xác minh được lấy từ nguồn do kẻ tấn công lựa chọn. Một metadata có đầy đủ endpoint cũng không thay thế việc đăng ký đúng callback.
+Four configuration groups are frequently confused: metadata, endpoints, client credentials, and trusted keys. A successful HTTPS connection does not prove a token has the right issuer. A valid signature is meaningless if the verification key is fetched from a source chosen by an attacker. Metadata full of endpoints does not substitute for registering the right callback either.
 
-Bài học trình bày cấu hình OIDC và SAML trong Keycloak theo nguyên tắc độc lập ngôn ngữ, phù hợp môi trường một realm hoặc nhiều tenant, từ thử nghiệm đến vận hành cụm có tính sẵn sàng cao.
+This lesson presents OIDC and SAML configuration in Keycloak using language-agnostic principles suitable for single-realm or multi-tenant environments, from testing to high-availability cluster operations.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt vai trò của Keycloak ở phía IdP bên ngoài và phía ứng dụng nội bộ.
-- Đọc metadata để xác định issuer/entity ID, endpoint và khóa ký.
-- Đăng ký đúng callback, bảo vệ credential và thiết lập nguồn khóa đáng tin cậy.
-- Kiểm thử chữ ký, audience, tương quan giao dịch và các trường hợp cấu hình sai.
-- Chuẩn bị luân chuyển secret, chứng thư và khóa ký mà không mất kiểm soát tin cậy.
+- Distinguish Keycloak's role on the external IdP side and on the internal application side.
+- Read metadata to identify issuer/entity IDs, endpoints, and signing keys.
+- Register correct callbacks, protect credentials, and establish trustworthy key sources.
+- Test signatures, audiences, transaction correlation, and misconfiguration cases.
+- Prepare secret, certificate, and signing key rotations without losing trust control.
 
-## 1. Hai phía tin cậy của Keycloak
+## 1. Two Trust Sides of Keycloak
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng] -->|Đăng nhập qua OIDC/SAML| K[Keycloak realm]
-    K -->|Broker: OIDC client hoặc SAML SP| I[IdP bên ngoài]
-    I -->|Kết quả xác thực đã được kiểm tra| K
-    K -->|Token/assertion của Keycloak| A
+    A[Application] -->|Login via OIDC/SAML| K[Keycloak realm]
+    K -->|Broker: OIDC client or SAML SP| I[External IdP]
+    I -->|Verified authentication result| K
+    K -->|Keycloak token/assertion| A
 ```
 
-Ở phía ứng dụng, Keycloak là nhà cung cấp danh tính. Ở phía nhà cung cấp bên ngoài, Keycloak là OIDC client hoặc SAML service provider. Cấu hình của hai phía có liên quan nhưng không đồng nhất.
+On the application side, Keycloak is the identity provider. On the external provider side, Keycloak is an OIDC client or SAML service provider. Configurations on the two sides are related but not identical.
 
-| Thành phần | Phía IdP bên ngoài | Phía ứng dụng |
+| Component | External IdP Side | Application Side |
 |---|---|---|
-| Issuer OIDC | Issuer của IdP bên ngoài | Issuer của realm Keycloak |
-| OIDC client ID | Định danh đăng ký của Keycloak tại IdP ngoài | Định danh ứng dụng tại Keycloak |
-| Callback | Endpoint broker của Keycloak | Endpoint callback của ứng dụng |
-| Khóa xác minh | Khóa ký của IdP bên ngoài | Khóa ký của Keycloak |
-| SAML entity ID | Entity ID của IdP và của SP broker | Entity ID theo quan hệ Keycloak–ứng dụng |
-| Secret/private key | Credential Keycloak dùng với IdP ngoài | Credential của ứng dụng khi cần |
+| OIDC Issuer | External IdP's issuer | Keycloak realm's issuer |
+| OIDC Client ID | Keycloak's registered identifier at external IdP | Application's identifier at Keycloak |
+| Callback | Keycloak's broker endpoint | Application's callback endpoint |
+| Verification Key | External IdP's signing key | Keycloak's signing key |
+| SAML Entity ID | IdP's Entity ID and broker SP's Entity ID | Entity ID per Keycloak–application relationship |
+| Secret/Private Key | Credential Keycloak uses with external IdP | Application credential when required |
 
-Không đưa client secret của ứng dụng nội bộ vào cấu hình broker chỉ vì cả hai đều dùng OIDC. Không dùng JWKS của Keycloak để kiểm tra ID token do một IdP khác phát hành.
+Do not place an internal application's client secret into the broker configuration simply because both use OIDC. Do not use Keycloak's JWKS to verify an ID token issued by another IdP.
 
-## 2. Bốn nhóm cấu hình và trách nhiệm bảo vệ
+## 2. Four Configuration Groups and Protection Responsibilities
 
-| Nhóm | Ví dụ | Cần bảo vệ điều gì? |
+| Group | Examples | What Needs Protection? |
 |---|---|---|
-| Metadata | OIDC discovery document, SAML metadata XML | Tính xác thực, tính toàn vẹn, đúng môi trường và đúng bên đối tác |
-| Endpoint | Authorization, token, JWKS, SSO, SLO, ACS | Đích đến, HTTPS, binding/phương thức và khả năng kết nối |
-| Bí mật/credential | Client secret, private key, chứng chỉ xác thực client | Tính bí mật, phạm vi sử dụng, quyền đọc và vòng đời |
-| Khóa tin cậy | Khóa công khai JWKS, chứng thư ký SAML | Nguồn gốc, mục đích sử dụng, thuật toán và luân chuyển |
+| Metadata | OIDC discovery document, SAML metadata XML | Authenticity, integrity, exact environment, and exact partner |
+| Endpoints | Authorization, token, JWKS, SSO, SLO, ACS | Destination, HTTPS, binding/method, and connectivity |
+| Secrets/Credentials | Client secret, private key, client auth certificate | Confidentiality, usage scope, read access, and lifecycle |
+| Trusted Keys | JWKS public keys, SAML signing certificates | Origin, intended purpose, algorithm, and rotation |
 
-Khóa công khai không cần giấu như private key, nhưng phải bảo vệ khỏi bị thay thế. Một thay đổi trái phép vào khóa xác minh có thể khiến hệ thống chấp nhận danh tính giả.
+Public keys do not need to be hidden like private keys, but they must be protected from substitution. An unauthorized change to a verification key can cause the system to accept forged identities.
 
-TLS certificate của máy chủ, chứng thư ký SAML và khóa ký JWT có thể cùng dùng cấu trúc chứng thư/khóa, nhưng phục vụ các lớp khác nhau. Không đổi lẫn chúng chỉ vì đều nhìn giống một khối PEM.
+A server's TLS certificate, a SAML signing certificate, and a JWT signing key may use similar certificate/key formats, yet they serve different layers. Do not swap them simply because they all look like a PEM block.
 
-## 3. Thiết lập nguồn tin cậy trước khi import metadata
+## 3. Establish the Trust Source Before Importing Metadata
 
-Metadata giảm thao tác nhập tay nhưng không tự tạo ra niềm tin. Đầu tiên cần biết endpoint metadata hoặc file nhận được thực sự thuộc IdP mong muốn.
+Metadata reduces manual entry but does not create trust on its own. First, you must know that the metadata endpoint or received file genuinely belongs to the intended IdP.
 
-Quy trình nên gồm:
+The process should include:
 
-1. Nhận issuer, entity ID và URL metadata qua kênh quản trị đáng tin cậy của đối tác.
-2. Xác nhận môi trường: production, staging hoặc tenant cụ thể.
-3. Kiểm tra HTTPS, hostname và chuỗi chứng thư khi tải qua mạng.
-4. Đối chiếu issuer/entity ID cùng các endpoint và khóa quan trọng với thông tin đã được xác nhận.
-5. Nếu metadata được ký, xác minh bằng một trust anchor đã tin cậy từ trước theo cơ chế hỗ trợ.
-6. Ghi nhận chủ sở hữu, thời điểm lấy và quy trình cập nhật.
+1. Receive the issuer, entity ID, and metadata URL via a trusted administrative channel from the partner.
+2. Confirm the environment: production, staging, or specific tenant.
+3. Verify HTTPS, hostname, and certificate chain when fetching over the network.
+4. Cross-check the issuer/entity ID along with key endpoints and certificates against confirmed information.
+5. If metadata is signed, verify it with a pre-trusted trust anchor according to supported mechanisms.
+6. Record the owner, retrieval timestamp, and update procedure.
 
-Một file XML tự chứa chứng thư rồi tự ký bằng chính chứng thư đó chưa chứng minh nó thuộc đối tác. Phải có một cách ràng buộc chứng thư hoặc nguồn metadata với bên đã được tổ chức tin cậy.
+An XML file containing a certificate and self-signed with that very certificate does not prove it belongs to the partner. There must be a way to bind the certificate or metadata source to a party already trusted by the organization.
 
-Không nhận URL discovery tùy ý từ người dùng đăng nhập rồi để máy chủ tải mà không kiểm soát. Việc truy xuất URL phía máy chủ có thể tạo rủi ro SSRF, đặc biệt khi URL trỏ tới mạng nội bộ hoặc dịch vụ metadata của hạ tầng. Chỉ quản trị viên được phân quyền mới nên cấu hình IdP; áp dụng kiểm soát egress và kiểm tra đích theo kiến trúc triển khai.
+Do not accept arbitrary discovery URLs from logging-in users and let the server fetch them unchecked. Server-side URL fetching can create SSRF risks, especially if the URL targets internal networks or infrastructure metadata services. Only authorized administrators should configure IdPs; apply egress controls and destination checks according to deployment architecture.
 
-## 4. Đọc metadata OIDC
+## 4. Reading OIDC Metadata
 
-Một IdP OIDC thường cung cấp discovery document ở URL được công bố cho issuer. Ví dụ dưới đây chỉ minh họa các trường thường gặp, không phải cấu hình Keycloak hoàn chỉnh:
+An OIDC IdP typically exposes a discovery document at a published URL for the issuer. The example below only illustrates common fields, not a complete Keycloak configuration:
 
 ```json
 {
@@ -86,281 +86,281 @@ Một IdP OIDC thường cung cấp discovery document ở URL được công b�
 }
 ```
 
-### Issuer là danh tính của bên phát hành
+### Issuer Is the Issuing Party's Identity
 
-Giá trị `issuer` phải tương ứng với IdP/tenant được cấu hình và khớp với `iss` của token theo quy tắc giao thức. Không tắt kiểm tra issuer để chữa lỗi do dùng nhầm URL nội bộ, nhầm realm hoặc sai hostname công khai.
+The `issuer` value must correspond to the configured IdP/tenant and match the token's `iss` per protocol rules. Do not disable issuer verification to work around errors caused by using an internal URL, wrong realm, or wrong public hostname.
 
-Hai issuer khác nhau có thể dùng cùng phần mềm và cùng kiểu endpoint nhưng vẫn là hai miền tin cậy khác nhau. Trong môi trường nhiều tenant, đúng host nhưng sai đường dẫn realm vẫn là sai đối tác.
+Two different issuers might run the same software and similar endpoint structures yet still be two separate trust domains. In multi-tenant setups, having the right host with the wrong realm path still means the wrong partner.
 
-### Các endpoint có vai trò khác nhau
+### Endpoints Have Distinct Roles
 
-| Endpoint | Bên thường truy cập | Dữ liệu/hoạt động chính |
+| Endpoint | Typical Accessor | Main Data / Activity |
 |---|---|---|
-| Authorization | Trình duyệt người dùng | Bắt đầu xác thực, chuyển hướng và tương quan giao dịch |
-| Token | Keycloak qua back channel | Đổi authorization code lấy token và xác thực client theo phương thức đã đăng ký |
-| JWKS | Keycloak | Lấy tập khóa công khai dùng xác minh chữ ký theo cấu hình |
-| UserInfo | Keycloak khi luồng/cấu hình sử dụng | Lấy thông tin người dùng bằng token phù hợp |
-| Logout | Trình duyệt hoặc back channel tùy giao thức | Tham gia quá trình đăng xuất theo khả năng hai bên |
+| Authorization | User's browser | Initiates authentication, redirects, and correlates transactions |
+| Token | Keycloak via back channel | Exchanges authorization code for tokens and authenticates client per registered method |
+| JWKS | Keycloak | Fetches public key set used for signature verification per configuration |
+| UserInfo | Keycloak when flow/config uses it | Fetches user details using an appropriate token |
+| Logout | Browser or back channel depending on protocol | Participates in logout according to both parties' capabilities |
 
-Không coi mọi endpoint là các biến thể có thể tự đoán từ một URL gốc. Một số nhà cung cấp dùng host khác nhau cho các chức năng. Cần kiểm tra đó là thiết kế hợp lệ của đối tác, được bảo vệ bằng TLS và được phép trong chính sách mạng.
+Do not treat all endpoints as predictable variations of a single base URL. Some providers use different hosts for different functions. Verify that it is a valid partner design, protected by TLS, and allowed by network policy.
 
-Discovery còn có thể mô tả phương thức xác thực token endpoint, thuật toán, PKCE và các khả năng khác. Việc metadata công bố hỗ trợ không đồng nghĩa cấu hình broker hiện tại đã sử dụng khả năng đó. Đối chiếu với tùy chọn thực tế của phiên bản Keycloak.
+Discovery may also advertise token endpoint auth methods, algorithms, PKCE, and other capabilities. Metadata advertising support does not mean the current broker config already uses that capability. Compare against actual options in your Keycloak version.
 
-## 5. Đăng ký Keycloak như OIDC client tại IdP ngoài
+## 5. Registering Keycloak as an OIDC Client at the External IdP
 
-Ở IdP ngoài, tạo một đăng ký client dành cho Keycloak broker. Thông tin thường gồm client ID, loại luồng, phương thức xác thực client và callback được phép.
+At the external IdP, create a client registration dedicated to the Keycloak broker. Information typically includes client ID, flow type, client authentication method, and allowed callbacks.
 
-### Callback phải lấy từ cấu hình thực tế
+### Callbacks Must Come from Actual Configuration
 
-Keycloak thường hiển thị redirect URI cho identity provider trong Admin Console. Hãy dùng URI đó để đăng ký với IdP. Dạng đường dẫn thường gặp là:
+Keycloak typically displays the redirect URI for an identity provider in the Admin Console. Use that URI when registering with the IdP. A common path format looks like:
 
 ```text
 https://sso.example.org/realms/learning/broker/workforce/endpoint
 ```
 
-Đây là ví dụ. Hostname, context path, realm và alias phụ thuộc triển khai; một hệ thống có thể dùng tiền tố đường dẫn khác. Không sao chép URL mẫu hoặc dùng URL callback của ứng dụng thay cho callback broker.
+This is an example. Hostnames, context paths, realms, and aliases depend on deployment; a system may use a different path prefix. Do not copy sample URLs or use the application's callback URL instead of the broker callback.
 
-Callback cần:
+Callbacks should:
 
-- Dùng hostname công khai đúng của Keycloak và HTTPS trong production.
-- Khớp chính xác quy tắc đăng ký redirect của IdP.
-- Có alias ổn định; đổi alias có thể làm thay callback và ảnh hưởng liên kết hiện có.
-- Không chứa email hoặc thông tin hồ sơ thêm vào để nhận diện người dùng.
-- Tránh wildcard rộng nếu không có nhu cầu cụ thể và kiểm soát tương ứng.
+- Use Keycloak's exact public hostname and HTTPS in production.
+- Match the IdP's redirect registration rules exactly.
+- Have a stable alias; changing the alias can change the callback and affect existing links.
+- Not include emails or extra profile info to identify users.
+- Avoid broad wildcards unless there is a specific need and corresponding controls.
 
-Trong cụm nhiều node, thông thường dùng URL công khai của dịch vụ qua load balancer, không đăng ký callback theo địa chỉ từng pod. Cấu hình proxy, hostname và đường dẫn phải làm Keycloak sinh ra URI nhất quán.
+In a multi-node cluster, typically use the service's public URL behind a load balancer rather than registering per-pod addresses. Proxy, hostname, and path configurations must make Keycloak generate consistent URIs.
 
-### Chọn phương thức xác thực client
+### Choosing a Client Authentication Method
 
-Các phương thức có thể gồm secret qua phương thức được đăng ký, hoặc xác thực bằng khóa riêng nếu cả hai bên và phiên bản hỗ trợ. Phải khớp cấu hình của IdP; không thử luân phiên tùy ý các phương thức rồi chọn cái không báo lỗi.
+Methods may include a secret via a registered method, or private-key authentication if supported by both sides and versions. It must match the IdP's configuration; do not try methods at random and settle on whichever stops erroring.
 
-Client ID thường không phải bí mật. Client secret và private key là bí mật. Một secret xác thực client không tự thay thế khóa công khai dùng kiểm tra chữ ký của IdP. Nếu dùng thuật toán đối xứng trong một thiết kế cụ thể, cần đánh giá riêng việc chia sẻ khóa và giới hạn thuật toán; không để hệ thống tùy ý diễn giải cùng vật liệu khóa cho các mục đích khác nhau.
+Client IDs are usually not secret. Client secrets and private keys are secrets. A client authentication secret does not automatically replace the public key used to verify the IdP's signatures. If symmetric algorithms are used in a specific design, evaluate key sharing and algorithm restrictions separately; do not let systems arbitrarily interpret the same key material for different purposes.
 
-Với authorization code flow, kiểm tra `state`, `nonce`, PKCE nếu áp dụng, phương thức xác thực token endpoint và yêu cầu scope. Không dùng secret để thay thế các kiểm soát tương quan giao dịch.
+With the authorization code flow, verify `state`, `nonce`, PKCE if applicable, token endpoint auth method, and scope requirements. Do not use a secret as a substitute for transaction correlation controls.
 
-## 6. Cấu hình OIDC identity provider trong Keycloak
+## 6. Configuring an OIDC Identity Provider in Keycloak
 
-Quy trình tổng quát:
+General procedure:
 
-1. Chọn đúng realm và tạo identity provider OIDC phù hợp.
-2. Đặt alias ổn định, không chứa bí mật hoặc dữ liệu cá nhân.
-3. Import discovery theo khả năng phiên bản, hoặc nhập các endpoint đã được xác nhận.
-4. Cấu hình issuer, client ID và phương thức/credential tương ứng.
-5. Bật kiểm tra chữ ký và cấu hình nguồn khóa/thuật toán theo cơ chế hỗ trợ.
-6. Chọn scope tối thiểu phục vụ danh tính; kiểm tra cách lấy dữ liệu từ ID token và UserInfo.
-7. Cấu hình mapper, first login flow và chính sách liên kết tài khoản một cách riêng biệt.
-8. Thử đăng nhập với tài khoản thử trước khi mở cho toàn bộ người dùng.
+1. Select the right realm and create an appropriate OIDC identity provider.
+2. Set a stable alias containing no secrets or personal data.
+3. Import discovery per version capabilities, or enter confirmed endpoints.
+4. Configure issuer, client ID, and corresponding auth method/credentials.
+5. Enable signature verification and configure the key source/algorithm per supported mechanisms.
+6. Select minimal scopes for identity; verify how data is pulled from ID token and UserInfo.
+7. Separately configure mappers, first login flow, and account linking policies.
+8. Test login with a test account before opening to all users.
 
-Tên trường, tùy chọn mặc định và hành vi import có thể khác giữa phiên bản Keycloak. Không suy ra import discovery sẽ tự cập nhật mọi trường mãi mãi. Xác định trường nào đã được lưu thành cấu hình và trường nào được tải/cập nhật động khi vận hành.
+Field names, default options, and import behavior can vary between Keycloak versions. Do not assume importing discovery will automatically update every field forever. Determine which fields were saved statically as config and which are dynamically fetched/updated at runtime.
 
-### Những kiểm tra token cần được duy trì
+### Token Checks That Must Be Maintained
 
-Chính sách xác minh phải bao gồm các điều kiện phù hợp của luồng OIDC, chẳng hạn:
+Verification policy must include appropriate OIDC flow conditions, such as:
 
-- Chữ ký hợp lệ bằng khóa của đúng IdP và thuật toán được chấp nhận.
-- `iss` đúng bên phát hành được cấu hình.
-- `aud` và khi áp dụng `azp` đúng quan hệ client.
-- Thời hạn và các điều kiện thời gian hợp lệ.
-- `nonce` hoặc ràng buộc giao dịch tương ứng được kiểm tra theo luồng.
-- Dữ liệu người dùng từ các nguồn trong cùng giao dịch nhất quán theo yêu cầu giao thức.
+- Valid signature using keys from the right IdP and an accepted algorithm.
+- `iss` matching the configured issuing party.
+- `aud`, and where applicable `azp`, matching the client relationship.
+- Expiration and valid time conditions.
+- `nonce` or corresponding transaction binding checked per flow.
+- User data across sources in the same transaction consistent per protocol requirements.
 
-Không dùng UserInfo hoặc claim email để bỏ qua việc kiểm tra token. Metadata đúng không tự khiến các phản hồi nhận qua trình duyệt trở nên đáng tin nếu những kiểm tra này bị vô hiệu hóa.
+Do not use UserInfo or an email claim to bypass token verification. Accurate metadata does not make responses received through a browser trustworthy if these checks are disabled.
 
-## 7. JWKS, `kid` và vòng đời khóa OIDC
+## 7. JWKS, `kid`, and the OIDC Key Lifecycle
 
-JWKS chứa các khóa công khai. Một token có thể chứa `kid` trong header để giúp chọn khóa phù hợp. `kid` là chỉ dẫn lựa chọn, không phải bằng chứng tin cậy tự thân.
+JWKS contains public keys. A token may carry a `kid` in its header to help select the right key. `kid` is a selection hint, not self-proving trust evidence.
 
-Keycloak phải lấy khóa từ nguồn đã cấu hình/tin cậy cho IdP. Không để các trường như `jku` hoặc `x5u` trong token không tin cậy tự quyết định một URL bất kỳ để tải khóa. Không chấp nhận một khóa do người gửi token đính kèm chỉ vì nó xác minh được chữ ký của chính token đó.
+Keycloak must fetch keys from the source configured/trusted for the IdP. Do not allow fields like `jku` or `x5u` in untrusted tokens to dictate an arbitrary URL for fetching keys. Never accept a key attached by the token sender solely because it verifies the token's own signature.
 
-### Kịch bản luân chuyển lành mạnh
+### Healthy Rotation Scenario
 
-1. IdP công bố khóa công khai mới cùng khóa cũ trong JWKS.
-2. Các bên xác minh có cơ hội lấy khóa mới theo cơ chế cache/refresh.
-3. IdP bắt đầu ký token bằng khóa mới và `kid` tương ứng.
-4. Khóa cũ được giữ đủ lâu cho token đã phát hành và độ trễ hợp lệ.
-5. Khóa cũ bị loại bỏ theo kế hoạch sau khi không còn cần thiết.
+1. IdP publishes the new public key alongside the old key in JWKS.
+2. Verifying parties have the opportunity to retrieve the new key per cache/refresh mechanisms.
+3. IdP begins signing tokens with the new key and corresponding `kid`.
+4. The old key is retained long enough for already-issued tokens and valid clock skew.
+5. The old key is removed on schedule once no longer needed.
 
-Chi tiết cache, tốc độ tải lại và cách xử lý `kid` chưa biết phụ thuộc phiên bản/cấu hình. Kiểm thử các hành vi đó thay vì mặc định việc đổi khóa luôn tức thời. Tải JWKS quá thường xuyên cũng có thể tạo phụ thuộc mạng và tải không cần thiết.
+Cache details, refresh rates, and handling of unknown `kid` values depend on version/configuration. Test those behaviors rather than assuming key changes are always instantaneous. Fetching JWKS too frequently can also create unnecessary network dependencies and load.
 
-Khi JWKS không truy cập được, một hệ thống có thể tiếp tục xác minh bằng các khóa đã có trong cache theo cơ chế triển khai. Tuy nhiên, không được đổi sang chấp nhận token chưa xác minh để duy trì đăng nhập. Khả năng sẵn sàng phải được giải quyết bằng kế hoạch cache, mạng, provider và vận hành phù hợp.
+When JWKS is unreachable, a system may continue verifying using cached keys depending on implementation behavior. However, it must never fall back to accepting unverified tokens to keep logins working. Availability must be addressed through proper cache, network, provider, and operational planning.
 
-Nếu dùng khóa nhập tĩnh, cần quy trình cập nhật rõ ràng. Khóa tĩnh đơn giản về nguồn truy xuất nhưng dễ gây gián đoạn khi IdP luân chuyển mà broker chưa được cập nhật.
+If statically imported keys are used, a clear update procedure is required. Static keys simplify retrieval sources but easily cause outages when the IdP rotates keys before the broker is updated.
 
-## 8. Đọc SAML metadata
+## 8. Reading SAML Metadata
 
-SAML dùng metadata XML để mô tả entity và các khả năng giao tiếp. Với IdP ngoài, các thông tin quan trọng thường nằm trong `EntityDescriptor` và `IDPSSODescriptor`.
+SAML uses XML metadata to describe entities and communication capabilities. For an external IdP, key details typically reside inside `EntityDescriptor` and `IDPSSODescriptor`.
 
-| Trường/thành phần | Ý nghĩa |
+| Field / Element | Meaning |
 |---|---|
-| `entityID` | Định danh của entity; không nhất thiết là một URL có thể truy cập |
-| `SingleSignOnService` | Endpoint đăng nhập và binding được hỗ trợ |
-| `SingleLogoutService` | Endpoint đăng xuất nếu được công bố/hỗ trợ |
-| `KeyDescriptor use="signing"` | Khóa/chứng thư được công bố cho mục đích ký |
-| `KeyDescriptor use="encryption"` | Khóa/chứng thư phục vụ mã hóa theo vai trò tương ứng |
-| `WantAuthnRequestsSigned` | Mong muốn/yêu cầu về chữ ký request theo metadata và cấu hình đối tác |
-| `NameIDFormat` | Các định dạng NameID được công bố |
+| `entityID` | Entity identifier; not necessarily a reachable URL |
+| `SingleSignOnService` | Login endpoint and supported binding |
+| `SingleLogoutService` | Logout endpoint if published/supported |
+| `KeyDescriptor use="signing"` | Key/certificate published for signing purposes |
+| `KeyDescriptor use="encryption"` | Key/certificate used for encryption per respective role |
+| `WantAuthnRequestsSigned` | Preference/requirement regarding request signatures per metadata and partner config |
+| `NameIDFormat` | Published NameID formats |
 
-Không coi `entityID` là URL SSO. Không dùng chứng thư mã hóa thay cho chứng thư xác minh chữ ký chỉ vì cả hai nằm trong cùng metadata.
+Do not treat `entityID` as an SSO URL. Do not use an encryption certificate in place of a signature verification certificate simply because both appear in the same metadata.
 
-Metadata có thể chứa nhiều entity hoặc nhiều khóa. Phải chọn đúng entity IdP và đúng mục đích. Trong giai đoạn luân chuyển, nhiều khóa ký cùng tồn tại là tình huống có thể hợp lệ; không tùy ý giữ một chứng thư duy nhất nếu điều đó trái kế hoạch của đối tác.
+Metadata may contain multiple entities or multiple keys. You must select the exact IdP entity and intended usage. During rotation windows, multiple signing keys coexisting is a valid scenario; do not arbitrarily keep only a single certificate if that contradicts the partner's plan.
 
-Import metadata chỉ là một bước cấu hình. Xác nhận phiên bản Keycloak có tự cập nhật metadata/chứng thư hay chỉ nhập một bản chụp. Không giả định khả năng cập nhật JWKS của OIDC đồng nghĩa SAML metadata cũng được làm mới theo cùng cơ chế.
+Importing metadata is just one configuration step. Confirm whether your Keycloak version auto-updates metadata/certificates or imports only a static snapshot. Do not assume OIDC's JWKS refresh capability means SAML metadata refreshes under the same mechanism.
 
-## 9. Trao đổi metadata SAML hai chiều
+## 9. Two-Way SAML Metadata Exchange
 
-Ở quan hệ broker, Keycloak là SAML SP đối với IdP ngoài. Vì vậy cần hai tập thông tin:
+In the broker relationship, Keycloak is the SAML SP to the external IdP. Thus two sets of information are needed:
 
-- Keycloak nhận metadata IdP: entity ID, SSO/SLO, khóa ký và binding.
-- IdP nhận metadata SP của Keycloak: SP entity ID, ACS và các khóa/khả năng tương ứng.
+- Keycloak receives IdP metadata: entity ID, SSO/SLO, signing keys, and bindings.
+- IdP receives Keycloak's SP metadata: SP entity ID, ACS, and corresponding keys/capabilities.
 
-Nên lấy SP metadata hoặc các giá trị được Keycloak hiển thị theo cơ chế của phiên bản triển khai. Không dùng metadata SAML của một client ứng dụng nội bộ làm metadata SP broker.
+Export SP metadata or take the values displayed by Keycloak via your deployment version's mechanism. Do not use an internal application client's SAML metadata as the broker SP metadata.
 
-### Các điểm cần thỏa thuận
+### Points to Agree Upon
 
-| Nội dung | Điều phải khớp |
+| Item | What Must Match |
 |---|---|
-| SP entity ID | Giá trị IdP dùng làm audience cho assertion gửi đến broker |
-| ACS | Endpoint nhận phản hồi trên Keycloak, đúng URL công khai và binding |
-| IdP entity ID | Issuer được Keycloak mong đợi |
-| Binding | HTTP-Redirect, HTTP-POST hoặc khả năng khác mà hai bên thực sự hỗ trợ |
-| Chữ ký AuthnRequest | Keycloak có ký không, IdP yêu cầu gì và IdP dùng khóa nào xác minh |
-| Chữ ký response/assertion | Chính sách xác minh của Keycloak và cách IdP ký phản hồi |
-| Mã hóa assertion | Nếu yêu cầu, IdP phải dùng đúng khóa công khai và Keycloak phải có private key tương ứng |
-| NameID/thuộc tính | Định dạng và tính ổn định cần cho liên kết người dùng |
+| SP entity ID | Value the IdP uses as audience for assertions sent to the broker |
+| ACS | Response-receiving endpoint on Keycloak, exact public URL and binding |
+| IdP entity ID | Issuer expected by Keycloak |
+| Binding | HTTP-Redirect, HTTP-POST, or other capability both sides actually support |
+| AuthnRequest signature | Whether Keycloak signs, what the IdP requires, and which key the IdP uses to verify |
+| Response/assertion signature | Keycloak's verification policy and how the IdP signs responses |
+| Assertion encryption | If required, IdP must use the right public key and Keycloak must hold the matching private key |
+| NameID/attributes | Format and stability needed for user linking |
 
-Khóa Keycloak dùng ký request hoặc giải mã assertion thuộc phía SP. Khóa IdP dùng ký assertion thuộc phía IdP. Việc đổi một phía có thể yêu cầu cập nhật metadata của phía kia.
+Keycloak keys used to sign requests or decrypt assertions belong to the SP side. IdP keys used to sign assertions belong to the IdP side. Changing one side may require updating metadata on the other side.
 
-### Kiểm tra phản hồi SAML
+### Validating SAML Responses
 
-Cấu hình cần duy trì xác minh chữ ký theo chính sách, issuer, audience, destination/recipient, thời hạn và tương quan với request khi luồng yêu cầu. `InResponseTo` có vai trò trong các luồng SP-initiated; đăng nhập IdP-initiated là lựa chọn riêng cần đánh giá, không phải lý do để bỏ kiểm tra tương quan ở mọi luồng.
+Configuration must maintain signature verification per policy, issuer, audience, destination/recipient, time bounds, and request correlation when required by the flow. `InResponseTo` plays a role in SP-initiated flows; IdP-initiated login is a separate option to evaluate, not a reason to drop correlation checks across all flows.
 
-Không coi việc XML có một phần tử chữ ký là đủ. Thư viện và luồng được hỗ trợ phải xác minh đúng thành phần được sử dụng để xác thực, tránh nhận nội dung không được bảo vệ. Không tự viết trình đọc XML đơn giản để thay thế cơ chế kiểm tra SAML của Keycloak.
+Do not assume the mere presence of a signature element in XML suffices. Supported libraries and flows must verify the exact element used for authentication to avoid accepting unprotected content. Never write a naive XML parser to replace Keycloak's SAML validation mechanisms.
 
-## 10. Quản lý bí mật và khóa riêng
+## 10. Managing Secrets and Private Keys
 
-Client secret, private key và các mật khẩu bảo vệ vật liệu khóa cần được quản lý theo vòng đời. Không ghi chúng vào repository, ảnh container, ticket hoặc log cấu hình.
+Client secrets, private keys, and passphrases protecting key material must be managed throughout their lifecycle. Never put them into repositories, container images, tickets, or configuration logs.
 
-Cần xác định:
+Determine:
 
-- Ai có quyền tạo, xem, cập nhật và thu hồi credential.
-- Secret được cấp cho realm nào, IdP nào và môi trường nào.
-- Giá trị được đưa vào Keycloak bằng cách nào.
-- Database, export, backup và công cụ triển khai có lưu bản sao không.
-- Cách kiểm tra sử dụng credential mới và cách quay lại khi chuyển đổi thất bại.
+- Who has permission to create, view, update, and revoke credentials.
+- Which realm, IdP, and environment a secret is issued for.
+- How values are injected into Keycloak.
+- Whether databases, exports, backups, and deployment tools retain copies.
+- How to test using a new credential and roll back if a switchover fails.
 
-Nếu dùng kho secret hoặc vault, xác nhận trường cấu hình broker và provider tương ứng thực sự hỗ trợ cơ chế tham chiếu đó. Không giả định một cú pháp tham chiếu dùng được ở loại cấu hình khác sẽ tự hoạt động ở đây.
+If using a secret store or vault, verify that the corresponding broker/provider config fields actually support that reference mechanism. Do not assume reference syntax that works in another config type automatically works here.
 
-Che trường secret trên Admin Console không chứng minh giá trị đã được loại khỏi mọi export, backup hoặc log API. Kiểm tra hành vi thực tế bằng dữ liệu thử và bảo vệ dữ liệu quản trị theo mức nhạy cảm phù hợp.
+Masking a secret field in the Admin Console does not prove the value is excluded from all exports, backups, or API logs. Test actual behavior with dummy data and protect administrative artifacts at the appropriate sensitivity level.
 
-### Luân chuyển client secret
+### Rotating Client Secrets
 
-Nếu IdP cho hai secret cùng hiệu lực, tạo secret mới, cập nhật broker, kiểm tra các luồng trên cụm rồi thu hồi secret cũ. Nếu chỉ một secret hiệu lực, cần kế hoạch chuyển đổi và cửa sổ gián đoạn phù hợp. Không ghi một bước rollback không thể thực hiện sau khi secret cũ đã bị thu hồi.
+If the IdP allows two active secrets simultaneously, create the new secret, update the broker, test flows across the cluster, and then revoke the old secret. If only one secret can be active, establish a cutover plan and appropriate maintenance window. Never document a rollback step that is impossible once the old secret has been revoked.
 
-### Luân chuyển khóa SAML
+### Rotating SAML Keys
 
-Đối với khóa ký của IdP, cập nhật tập khóa broker tin cậy theo kế hoạch chồng lấn nếu được hỗ trợ. Đối với khóa ký/giải mã phía Keycloak, trao đổi metadata hoặc khóa công khai mới với IdP trước khi sử dụng. Kiểm tra rõ các khóa đang dùng, các khóa chỉ để xác minh dữ liệu cũ và thời điểm loại bỏ.
+For the IdP's signing key, update the broker's trusted key set using an overlapping schedule if supported. For Keycloak's signing/decryption keys, exchange updated metadata or public keys with the IdP before putting them into active use. Track which keys are active, which verify legacy data only, and when old keys are retired.
 
-Không xử lý lỗi luân chuyển bằng cách tắt xác minh chữ ký. Nếu nghi ngờ khóa bị lộ, quy trình ứng phó có thể cần thu hồi nhanh, đánh giá phiên và các phản hồi đã phát hành, thay vì áp dụng lịch chồng lấn thông thường.
+Never resolve rotation errors by disabling signature verification. If key compromise is suspected, incident response may require rapid revocation and reviewing active sessions and issued responses rather than following a standard overlapping schedule.
 
-## 11. Mạng, hostname và cụm nhiều node
+## 11. Networking, Hostnames, and Multi-Node Clusters
 
-Brokering có cả front channel và back channel. Trình duyệt cần tới authorization/SSO endpoint; các node Keycloak cần tới token, JWKS, UserInfo hoặc các endpoint back channel được sử dụng.
+Brokering involves both front-channel and back-channel traffic. The browser needs to reach authorization/SSO endpoints; Keycloak nodes need to reach token, JWKS, UserInfo, or other back-channel endpoints used.
 
-Một lần mở trang IdP thành công trong trình duyệt không chứng minh Keycloak gọi được token endpoint. Tương tự, một node gọi được JWKS không chứng minh tất cả node trong cụm có DNS, CA và chính sách egress giống nhau.
+Opening an IdP page in a browser does not prove Keycloak can call the token endpoint. Similarly, one node reaching JWKS does not prove every node in the cluster has identical DNS, CA trusts, and egress policies.
 
-Kiểm tra:
+Verify:
 
-- DNS và kết nối từ các node thực sự xử lý đăng nhập.
-- Trust store/cơ chế trust theo phiên bản, không dùng tin cậy mọi chứng thư.
-- Proxy outbound nếu môi trường yêu cầu.
-- Timeout và khả năng xử lý khi IdP hoặc JWKS chậm.
-- Đồng hồ các hệ thống để kiểm tra thời hạn token/assertion.
-- Hostname công khai, forwarded headers và context path của Keycloak.
-- Cache khóa và hành vi sau khi thay cấu hình trên toàn cụm.
+- DNS and connectivity from the nodes actually handling logins.
+- Trust store / trust mechanism per version—never trust all certificates blindly.
+- Outbound proxies if required by the environment.
+- Timeouts and behavior when the IdP or JWKS is slow.
+- System clocks across hosts for token/assertion validity checks.
+- Keycloak's public hostname, forwarded headers, and context path.
+- Key caching and behavior after configuration updates across the whole cluster.
 
-Chỉ cho egress đến các đích cần thiết theo kiến trúc. Nếu provider dùng nhiều host hợp lệ, danh sách phải phản ánh thiết kế đó; không vô tình chặn token/JWKS trong khi chỉ cho phép host đăng nhập.
+Only allow egress to destinations required by the architecture. If a provider uses multiple valid hosts, the allowlist must reflect that design; do not accidentally block token/JWKS hosts while allowing only the login host.
 
-## 12. Metadata không thay thế chính sách danh tính
+## 12. Metadata Does Not Replace Identity Policy
 
-Một token/assertion được xác minh thành công chứng minh dữ liệu đến từ bên tin cậy theo quan hệ đã cấu hình. Nó không tự trả lời mọi câu hỏi nghiệp vụ.
+A successfully verified token/assertion proves data came from a trusted party under the configured relationship. It does not automatically answer every business question.
 
-Cần cấu hình riêng:
+Separately configure:
 
-- Định danh ngoài nào được dùng để liên kết tài khoản.
-- First login flow và cách xử lý tài khoản trùng email.
-- Có tin cậy trạng thái email verified từ IdP không.
-- Thuộc tính/role/group nào được ánh xạ và nguồn nào có thẩm quyền.
-- Mức xác thực hoặc MFA có đáp ứng yêu cầu truy cập không.
-- Chính sách đồng bộ thuộc tính ở các lần đăng nhập sau.
+- Which external identifier is used to link accounts.
+- First login flow and how duplicate-email accounts are handled.
+- Whether the IdP's email verified status is trusted.
+- Which attributes/roles/groups are mapped and which source holds authority.
+- Whether authentication level or MFA meets access requirements.
+- Attribute sync policy on subsequent logins.
 
-Với OIDC, `sub` có ý nghĩa trong ngữ cảnh issuer; email có thể thay đổi. Với SAML, cần thống nhất NameID hoặc thuộc tính định danh có tính ổn định phù hợp. Không tự động gộp người dùng chỉ vì hai phản hồi có cùng email nếu chính sách liên kết không có bằng chứng đủ mạnh.
+With OIDC, `sub` is meaningful within the issuer's context; emails can change. With SAML, agree on a NameID or identifier attribute with suitable stability. Do not auto-merge users just because two responses share an email if the linking policy lacks sufficiently strong evidence.
 
-Đồng thời, IdP bên ngoài có MFA không có nghĩa mọi giao dịch đều đã dùng MFA. Nếu nghiệp vụ cần mức đảm bảo cụ thể, phải thỏa thuận cách yêu cầu và kiểm tra dữ liệu đảm bảo theo giao thức/khả năng triển khai, thay vì suy ra từ tên nhà cung cấp.
+Moreover, an external IdP supporting MFA does not mean every transaction used MFA. If the business requires a specific assurance level, agree on how to request and validate assurance data per protocol/implementation capabilities instead of inferring it from the provider's name.
 
-## 13. Kiểm thử cấu hình và lỗi có chủ đích
+## 13. Testing Configuration and Intentional Errors
 
-Danh sách này dùng cho kiểm thử triển khai, không khẳng định mọi tùy chọn có cùng tên hoặc cùng mặc định qua các phiên bản.
+This list is for deployment testing and does not assert that all options share identical names or defaults across versions.
 
-| Nhóm | Tình huống cần thử | Kỳ vọng |
+| Group | Scenario to Test | Expectation |
 |---|---|---|
-| Nguồn metadata | Sai tenant, sai issuer/entity ID hoặc metadata bị thay | Không đưa vào sử dụng như đúng đối tác |
-| Callback | Sai realm, alias, hostname hoặc redirect không đăng ký | Bị từ chối theo giao thức, không nới wildcard để chữa nhanh |
-| OIDC chữ ký | Token ký bằng khóa khác, thuật toán không được phép | Không xác thực thành công |
-| OIDC nội dung | Sai issuer/audience, hết hạn, sai nonce theo luồng | Không xác thực thành công |
-| JWKS | `kid` mới, JWKS gián đoạn, khóa cũ bị bỏ | Hành vi cache/refresh được ghi nhận và không bỏ kiểm tra chữ ký |
-| Client credential | Secret sai, bị thu hồi, phương thức auth sai | Đổi code thất bại rõ ở log đã lọc dữ liệu |
-| SAML chữ ký | Thiếu/sai chữ ký so với chính sách | Không dùng dữ liệu không được bảo vệ để đăng nhập |
-| SAML ngữ cảnh | Sai audience, destination, issuer hoặc hết hạn | Bị từ chối theo kiểm tra áp dụng |
-| SAML request | Sai tương quan response với request | Bị từ chối trong luồng yêu cầu tương quan |
-| Cụm | Bắt đầu ở node A, callback xử lý ở node B | Hoạt động theo thiết kế cụm, không tạo cấu hình riêng lệch nhau |
-| Luân chuyển | Chuyển khóa/secret trong môi trường thử | Hoàn thành theo kế hoạch và có dấu vết thay đổi |
+| Metadata source | Wrong tenant, wrong issuer/entity ID, or altered metadata | Not put into use as the valid partner |
+| Callback | Wrong realm, alias, hostname, or unregistered redirect | Rejected per protocol; do not loosen wildcards as a quick fix |
+| OIDC signature | Token signed with another key, disallowed algorithm | Authentication fails |
+| OIDC content | Wrong issuer/audience, expired, wrong nonce per flow | Authentication fails |
+| JWKS | New `kid`, JWKS outage, old key removed | Cache/refresh behavior observed without disabling signature verification |
+| Client credential | Wrong secret, revoked secret, wrong auth method | Code exchange fails clearly in sanitized logs |
+| SAML signature | Missing/invalid signature per policy | Unprotected data not used for login |
+| SAML context | Wrong audience, destination, issuer, or expired | Rejected by applicable checks |
+| SAML request | Mismatched response correlation to request | Rejected in flows requiring correlation |
+| Cluster | Initiated on node A, callback handled on node B | Operates per cluster design without diverging node configs |
+| Rotation | Switching keys/secrets in test environment | Completes as planned with an audit trail |
 
-Khi thử lỗi mật mã hoặc token, dùng môi trường được phép và tài khoản thử. Không đưa token thật lên website giải mã công khai hoặc dán secret vào ticket để nhờ kiểm tra.
+When testing cryptographic or token errors, use authorized environments and test accounts. Never paste real tokens onto public decoding websites or into tickets for troubleshooting.
 
-## 14. Chẩn đoán lỗi thường gặp
+## 14. Diagnosing Common Errors
 
-| Hiện tượng | Cần đối chiếu |
+| Symptom | What to Cross-Check |
 |---|---|
-| Trình duyệt báo redirect URI không hợp lệ | Callback broker hiển thị ở Keycloak, URI đăng ký ở IdP, realm/alias và URL công khai |
-| Đăng nhập ở IdP xong nhưng broker lỗi | Token endpoint, client ID/secret, phương thức auth, state/nonce và issuer |
-| Lỗi chỉ xảy ra khi IdP đổi khóa | `kid`, tập JWKS/chứng thư tin cậy, cache, mạng và kế hoạch chồng lấn |
-| Lỗi TLS ở back channel | Hostname, chuỗi chứng thư, CA tin cậy và cấu hình proxy outbound |
-| SAML báo audience hoặc destination sai | SP entity ID, ACS, metadata phía IdP và hostname Keycloak |
-| SAML chỉ lỗi khi ký request | Khóa Keycloak đang dùng, chứng thư SP đã trao đổi và thuật toán/binding đối tác chấp nhận |
-| Một node đăng nhập được, node khác không | Cấu hình trust, DNS, egress, đồng hồ và trạng thái/cache theo triển khai |
-| Người dùng được tạo nhưng liên kết sai | Chính sách first login/linking và mapper; không chỉ kiểm tra metadata |
+| Browser reports invalid redirect URI | Broker callback shown in Keycloak, URI registered at IdP, realm/alias, and public URL |
+| IdP login finishes but broker errors | Token endpoint, client ID/secret, auth method, state/nonce, and issuer |
+| Errors occur only when IdP rotates keys | `kid`, trusted JWKS/certificate set, cache, network, and overlap plan |
+| TLS error on back channel | Hostname, certificate chain, trusted CAs, and outbound proxy config |
+| SAML reports wrong audience or destination | SP entity ID, ACS, metadata at IdP, and Keycloak hostname |
+| SAML errors only when signing requests | Active Keycloak key, exchanged SP certificate, and algorithms/bindings accepted by partner |
+| One node succeeds, another fails | Trust config, DNS, egress, clocks, and deployment state/cache |
+| User created but wrongly linked | First login/linking policies and mappers; do not check only metadata |
 
-Log chẩn đoán nên dùng mã tương quan, realm/alias phù hợp và loại lỗi, tránh ghi nguyên ID token, SAML assertion, authorization code hoặc secret. Phân biệt lỗi kết nối, lỗi xác thực client, lỗi xác minh phản hồi và lỗi liên kết người dùng; bốn loại này cần cách xử lý khác nhau.
+Diagnostic logs should use correlation IDs, appropriate realm/alias, and error types while avoiding raw ID tokens, SAML assertions, authorization codes, or secrets. Distinguish connectivity errors, client authentication errors, response validation errors, and user linking errors; these four categories require different remedies.
 
-## 15. Ví dụ cấu hình quan hệ tin cậy cho cổng học tập
+## 15. Example Trust Configuration for a Learning Portal
 
-Cổng học tập dùng realm `learning` của Keycloak. Nhân viên đăng nhập qua IdP doanh nghiệp có alias broker `workforce`.
+The learning portal uses Keycloak realm `learning`. Employees log in via the corporate IdP with broker alias `workforce`.
 
-Một bản ghi thiết kế có thể nêu:
+A design record might state:
 
 ```text
-Quan hệ: Keycloak learning -> IdP workforce production
-Giao thức: OIDC authorization code
-Issuer mong đợi: https://idp.example.net/realms/workforce
-Callback: lấy từ cấu hình identity provider trên Keycloak
-Client ID tại IdP: learning-broker
-Credential: do kho secret/quy trình được hỗ trợ cấp
-Nguồn khóa: JWKS đã xác nhận của IdP
-Chủ sở hữu: đội quản lý danh tính
-Thử nghiệm bắt buộc: sai issuer, sai audience, khóa mới, secret mới, nhiều node
+Relationship: Keycloak learning -> IdP workforce production
+Protocol: OIDC authorization code
+Expected Issuer: https://idp.example.net/realms/workforce
+Callback: taken from identity provider configuration on Keycloak
+Client ID at IdP: learning-broker
+Credential: provisioned via supported secret store/workflow
+Key source: confirmed IdP JWKS
+Owner: identity management team
+Mandatory tests: wrong issuer, wrong audience, new key, new secret, multi-node
 ```
 
-Bản ghi không chứa secret thật. Đội triển khai đối chiếu metadata, đăng ký đúng callback, xác minh token và thử luân chuyển khóa. Đội ứng dụng chỉ tin token do realm Keycloak của mình phát hành; không cần nhận secret broker hoặc trực tiếp tin mọi khóa của IdP ngoài.
+The record contains no real secrets. The implementation team cross-checks metadata, registers the exact callback, validates tokens, and tests key rotation. Application teams trust only tokens issued by their Keycloak realm; they do not need broker secrets or direct trust in every external IdP's keys.
 
-Nếu sau này chuyển sang SAML, phải thiết kế lại entity ID, ACS, binding và trao đổi metadata/khóa theo SAML. Không thể chỉ đổi một token endpoint rồi giữ nguyên các giả định của OIDC.
+If migrating to SAML later, entity IDs, ACS, bindings, and metadata/key exchanges must be redesigned according to SAML. You cannot just swap a token endpoint and keep OIDC assumptions intact.
 
-## 16. Những nguyên tắc cần nhớ
+## 16. Principles to Remember
 
-- Import metadata là nhập mô tả kỹ thuật từ một nguồn phải được tin cậy trước; nó không thay thế quyết định tin cậy.
-- Issuer/entity ID, endpoint và callback có vai trò khác nhau và phải đúng cả môi trường lẫn tenant.
-- Client secret xác thực Keycloak với IdP; khóa công khai của IdP dùng kiểm tra phản hồi. Không đổi lẫn trách nhiệm.
-- TLS certificate, khóa ký và khóa mã hóa bảo vệ các lớp khác nhau.
-- Khóa công khai cần bảo vệ tính toàn vẹn; private key và secret cần bảo vệ cả tính bí mật.
-- Kiểm tra chữ ký phải đi cùng issuer, audience, thời hạn và tương quan giao dịch phù hợp.
-- Luân chuyển khóa/secret, cache và cụm nhiều node cần được kiểm thử trước khi áp dụng production.
-- Metadata đúng chưa đủ để liên kết tài khoản, tin cậy email, ánh xạ quyền hoặc kết luận MFA đã xảy ra.
+- Importing metadata imports a technical description from a source that must be trusted beforehand; it does not replace the trust decision.
+- Issuer/entity ID, endpoints, and callbacks serve distinct roles and must match both environment and tenant.
+- Client secrets authenticate Keycloak to the IdP; the IdP's public keys verify responses. Never swap responsibilities.
+- TLS certificates, signing keys, and encryption keys protect different layers.
+- Public keys require integrity protection; private keys and secrets require confidentiality protection as well.
+- Signature verification must accompany appropriate issuer, audience, expiration, and transaction correlation checks.
+- Key/secret rotation, caching, and multi-node clusters must be tested prior to production rollout.
+- Valid metadata alone is insufficient to link accounts, trust emails, map permissions, or conclude MFA occurred.

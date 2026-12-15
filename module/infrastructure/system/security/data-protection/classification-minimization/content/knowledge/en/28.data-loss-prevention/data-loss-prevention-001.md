@@ -1,161 +1,161 @@
-# Phát hiện dữ liệu nhạy cảm
+# Sensitive Data Detection
 
-Trong chương **Data loss prevention** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **phát hiện dữ liệu nhạy cảm** (*sensitive data detection/discovery*) là quá trình **xác định dữ liệu nào có thể cần bảo vệ đặc biệt, đang xuất hiện ở đâu, ở mức chi tiết nào, dưới dạng gì và với độ tin cậy bao nhiêu**. Kết quả phát hiện giúp kiểm kê tài sản, gắn nhãn, thiết kế kiểm soát truy cập, masking/redaction, giới hạn thu thập và xử lý, chính sách DLP, retention và xóa dữ liệu trong toàn bộ vòng đời.
+In the **Data loss prevention** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, **sensitive data detection** (*sensitive data detection/discovery*) is the process of **identifying which data may require special protection, where it appears, at what level of granularity, in what form, and with what level of confidence**. Detection results support asset inventory, labeling, access control design, masking/redaction, collection and processing limitation, DLP policies, retention, and data deletion throughout the entire lifecycle.
 
-Đây không đơn thuần là dùng biểu thức chính quy để tìm email hoặc số điện thoại. Dữ liệu nhạy cảm có thể là **danh tính và liên hệ, dữ liệu tài chính, thông tin giao dịch, hồ sơ có nghĩa vụ đặc thù, khóa và thông tin xác thực, tài liệu kinh doanh bí mật, nội dung trao đổi tự do, ảnh, âm thanh, vector embeddings hoặc kết quả tổng hợp có khả năng suy ngược**. Cũng một chuỗi số có thể là mã vận đơn giả, số điện thoại thật hoặc mã định danh chỉ có ý nghĩa trong một hệ thống khác. Do đó, detector phải dựa trên **loại dữ liệu, cấu trúc, ngữ cảnh, provenance, nguồn tin cậy, mục đích, phạm vi người nhận và chính sách được phê duyệt**.
+This is not simply using regular expressions to find email addresses or phone numbers. Sensitive data can include **identities and contact information, financial data, transaction information, records with specific obligations, cryptographic keys and authentication credentials, confidential business documents, free-text communications, images, audio, vector embeddings, or aggregated outputs with re-identification risk**. The same numeric string could be a synthetic waybill code, a real phone number, or an identifier that only has meaning in another system. Therefore, detectors must rely on **data type, structure, context, provenance, trusted sources, purpose, recipient scope, and approved policies**.
 
-Ví dụ, hệ thống hỗ trợ giao hàng có thể lưu số điện thoại người nhận trong trường cấu trúc được gắn nhãn Confidential, nhưng nhân viên lại vô tình chép số đó vào trường ghi chú tự do. Nếu chỉ scan cột recipient_phone, tổ chức sẽ bỏ sót bản sao trong notes, logs, ticket, file export hoặc prompt gửi tới dịch vụ AI. Ngược lại, nếu chặn mọi chuỗi mười chữ số, một tài liệu hướng dẫn dùng dữ liệu giả có thể bị coi nhầm là chứa thông tin khách hàng thật.
+For example, a delivery support system may store the recipient's phone number in a structured field labeled Confidential, but staff may accidentally copy that number into a free-text notes field. If only the `recipient_phone` column is scanned, the organization will miss copies in notes, logs, tickets, export files, or prompts sent to AI services. Conversely, if every ten-digit string is blocked, a training guide using synthetic data could be misclassified as containing real customer information.
 
-> **Nguyên tắc:** Detector trả về **bằng chứng và mức độ tin cậy về khả năng dữ liệu nhạy cảm tồn tại**; nó không tự thay **quyết định phân loại, quyền sử dụng, nghĩa vụ pháp lý, phê duyệt chia sẻ hay quyền truy cập bản rõ**. Phải phân biệt **không phát hiện** với **đã kiểm tra đầy đủ và xác nhận an toàn**, đồng thời bảo vệ chính dữ liệu/đoạn trích mà bộ phát hiện xử lý.
+> **Principle:** A detector returns **evidence and a confidence level regarding the likelihood that sensitive data exists**; it does not replace **classification decisions, usage rights, legal obligations, sharing approvals, or plaintext access permissions**. A distinction must be made between **no detection** and **fully inspected and confirmed safe**, while also protecting the data and excerpts processed by the detector itself.
 
-Bài này tập trung vào **detection và discovery**: chọn đối tượng cần tìm, thiết kế bộ phát hiện, tính hiệu quả, cách ứng dụng trên dữ liệu cấu trúc/phi cấu trúc và luồng xử lý thực, kiểm thử sai lệch, liên kết các bước sau phát hiện và quản trị vòng đời. Các quy tắc, nhãn, chỉ số và đoạn mã đều là **ví dụ giả lập**, cần điều chỉnh theo lĩnh vực, nghĩa vụ và môi trường của tổ chức.
+This lesson focuses on **detection and discovery**: selecting targets to scan, designing detectors, measuring effectiveness, applying detection across structured/unstructured data and real processing flows, testing for bias and errors, linking post-detection steps, and lifecycle governance. All rules, labels, metrics, and code snippets are **illustrative examples** and must be adapted to the organization's domain, obligations, and environment.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích khác biệt giữa **sensitive data discovery, detection, classification, labeling, DLP enforcement** và data minimization.
-2. Nhận diện các nhóm dữ liệu có thể nhạy cảm: định danh, liên hệ, tài chính, bí mật kỹ thuật, tài liệu kinh doanh và nội dung suy dẫn.
-3. Xác định phạm vi scan trên **database, file, email, cloud, endpoint, log, API, export, ảnh, PDF và AI data flow**.
-4. Thiết kế pipeline phát hiện có **nguồn, phạm vi, bộ giải mã, detector, confidence, context, dedup và review**.
-5. Phân biệt **schema/metadata detection, regular expression, checksum, context keyword, exact data matching, fingerprint, entropy, NER/ML, OCR**.
-6. Đánh giá sai sót **false positive/false negative**, precision/recall, coverage và sampling bias.
-7. Giải thích vì sao một detector có confidence cao vẫn cần xem tính chính xác, dữ liệu tham chiếu và nghiệp vụ.
-8. Thiết kế output chứa **finding an toàn, asset/field reference, detector version, risk hint và trạng thái inspection**, không nhân bản raw data.
-9. Gắn finding với **classification/C/I/A/obligation tags** mà không tự suy mọi dữ liệu phải giữ hoặc chia sẻ.
-10. Xử lý trường hợp **Unknown, Partial, Unscannable, Timeout, LabelConflict** và dữ liệu có độ nhạy cảm thay đổi theo ngữ cảnh.
-11. Viết rule/contract minh họa bằng YAML, SQL, Java và pseudocode.
-12. Thiết kế test synthetic đa dạng và quy trình tuning, triển khai, monitoring, incident, correction, retention và deletion.
+1. Explain the differences between **sensitive data discovery, detection, classification, labeling, DLP enforcement**, and data minimization.
+2. Identify potentially sensitive data groups: identifiers, contact details, financial data, technical secrets, business documents, and derived/inferred content.
+3. Determine scan scope across **databases, files, email, cloud, endpoints, logs, APIs, exports, images, PDFs, and AI data flows**.
+4. Design a detection pipeline with **sources, scope, decoders, detectors, confidence, context, deduplication, and review**.
+5. Distinguish **schema/metadata detection, regular expressions, checksums, context keywords, exact data matching, fingerprinting, entropy, NER/ML, and OCR**.
+6. Evaluate **false positive/false negative** errors, precision/recall, coverage, and sampling bias.
+7. Explain why a high-confidence detector still requires checking accuracy, reference data, and business context.
+8. Design outputs containing **safe findings, asset/field references, detector version, risk hints, and inspection status** without duplicating raw data.
+9. Link findings with **classification/C/I/A/obligation tags** without assuming all data must be retained or shared.
+10. Handle cases of **Unknown, Partial, Unscannable, Timeout, LabelConflict**, and data whose sensitivity changes by context.
+11. Write illustrative rules/contracts using YAML, SQL, Java, and pseudocode.
+12. Design diverse synthetic tests and workflows for tuning, rollout, monitoring, incident response, correction, retention, and deletion.
 
-## 2. Detection, discovery, classification và DLP khác nhau thế nào?
+## 2. How do detection, discovery, classification, and DLP differ?
 
-| Khái niệm | Câu hỏi chính | Đầu ra | Giới hạn |
+| Concept | Core Question | Output | Limitation |
 |---|---|---|---|
-| **Data discovery** | Tài sản dữ liệu nằm ở đâu? | Inventory/location/owner | Biết nơi chưa có nghĩa hiểu nội dung |
-| **Sensitive data detection** | Có dấu hiệu của loại dữ liệu nhạy cảm nào? | Finding, type, confidence, evidence ref | Có thể nhận diện sai hoặc bỏ sót |
-| **Data classification** | Mức bảo vệ và tác động của tài sản là gì? | Approved label/tags/CIA | Không chỉ dựa vào regex |
-| **Data labeling** | Gắn nhãn ở asset/field/record/file nào? | Metadata có version/provenance | Nhãn có thể cũ hoặc mất khi copy |
-| **Data loss prevention** | Một thao tác chia sẻ có được phép và cần xử lý gì? | Allow/warn/block/hold/alert | Cần recipient, action, purpose, enforcement |
-| **Data minimization** | Có thật sự cần thu/lưu/chia sẻ giá trị này? | Field/purpose/retention decision | Không đồng nghĩa phát hiện hay mask |
-| **Masking/redaction** | Output nên giảm chi tiết đến mức nào? | Mask/omit/redacted output | Không tự xóa bản gốc |
-| **Access control** | Ai được làm gì với bản ghi/trường? | Permission/decision/scope | Không nhất thiết phát hiện nội dung |
+| **Data discovery** | Where do data assets reside? | Inventory/location/owner | Knowing the location does not mean understanding the content |
+| **Sensitive data detection** | Are there signs of which sensitive data types? | Finding, type, confidence, evidence ref | May misidentify or miss data |
+| **Data classification** | What is the protection level and impact of the asset? | Approved label/tags/CIA | Cannot rely solely on regex |
+| **Data labeling** | At which asset/field/record/file is the label attached? | Metadata with version/provenance | Labels can become stale or be lost when copied |
+| **Data loss prevention** | Is a sharing operation allowed and what action is needed? | Allow/warn/block/hold/alert | Requires recipient, action, purpose, enforcement |
+| **Data minimization** | Is it truly necessary to collect/store/share this value? | Field/purpose/retention decision | Not synonymous with detection or masking |
+| **Masking/redaction** | To what extent should output detail be reduced? | Mask/omit/redacted output | Does not automatically delete the original |
+| **Access control** | Who is allowed to do what with a record/field? | Permission/decision/scope | Does not necessarily inspect content |
 
-Ví dụ, detector tìm thấy mẫu điện thoại trong một ghi chú. Từ đó cần điều tra có phải số thật không, xác định nhãn trường/tài liệu, xem ghi chú có cần giữ số không, và nếu có thì những ai được đọc/chia sẻ. Không tự kết luận “regex match → phải block mọi email” hoặc “đã mask trên UI → không còn dữ liệu nhạy cảm”.
+For example, a detector finds a phone-like pattern in a note. From there, one must investigate whether it is a real number, determine the field/document label, check whether the note needs to retain the number, and if so, who is permitted to read/share it. Do not automatically conclude "regex match → must block all emails" or "masked in UI → no sensitive data remains."
 
-### 2.1. Kết quả phát hiện là một tín hiệu có provenance
+### 2.1. Detection results are signals with provenance
 
-Kết quả cần liên kết với asset, location, field/document span (theo quyền), detector ID/version, inspection time và status. Nếu mất nguồn, finding có thể không tái kiểm chứng được hoặc không biết nên sửa dữ liệu ở đâu.
+Results must be linked to the asset, location, field/document span (subject to permissions), detector ID/version, inspection time, and status. If provenance is lost, findings may not be re-verifiable or it may be unclear where the data needs remediation.
 
-### 2.2. Không phát hiện không chứng minh dữ liệu an toàn
+### 2.2. No detection does not prove data is safe
 
-Một scan chỉ hỗ trợ text không thể kết luận ảnh không chứa tài liệu cá nhân. Một kết quả no-match trên payload bị cắt ngắn cũng không phải no-sensitive-data. Cần ghi riêng **độ bao phủ và nguyên nhân thiếu**.
+A text-only scan cannot conclude that an image contains no personal documents. A no-match result on a truncated payload also does not mean no-sensitive-data. **Coverage and reasons for missing coverage** must be recorded separately.
 
-## 3. Thế nào là dữ liệu nhạy cảm?
+## 3. What is sensitive data?
 
-Dữ liệu nhạy cảm là khái niệm **phụ thuộc bối cảnh tổ chức, mục đích, tác động tiết lộ/sửa sai/mất khả dụng và nghĩa vụ áp dụng**. Có thể chia nhóm để thiết kế detector, nhưng không nên dùng một danh sách cố định thay cho classification rubric.
+Sensitive data is a concept **dependent on organizational context, purpose, impact of disclosure/tampering/unavailability, and applicable obligations**. Categories can be defined to design detectors, but a fixed list should not replace a classification rubric.
 
-| Nhóm | Ví dụ giả định | Rủi ro điển hình | Detector thường dùng |
+| Category | Hypothetical Examples | Typical Risk | Common Detectors |
 |---|---|---|---|
-| **Direct identifiers** | Tên gắn với hồ sơ, số giấy tờ, mã định danh có chủ thể | Định danh, liên kết hồ sơ | Schema + pattern + context/EDM |
-| **Contact/location** | Email, điện thoại, địa chỉ chi tiết, vị trí | Liên hệ, theo dõi, lộ mối quan hệ | Pattern, NER, geospatial context |
-| **Financial/payment** | Số tài khoản, chứng từ, lịch sử thanh toán | Gian lận, lộ giao dịch | Field semantics, checksums, EDM |
-| **Authentication secrets** | Password, private key, access token, API key | Chiếm quyền, hành động trái phép | Known formats, context, entropy, validators |
-| **Protected business information** | Báo giá chưa công bố, chiến lược, công thức, thương vụ | Thiệt hại cạnh tranh | Labels, fingerprints, semantic review |
-| **Sensitive case notes** | Nội dung khiếu nại, điều tra, yêu cầu hỗ trợ | Tiết lộ ngữ cảnh người liên quan | NER/ML + source/purpose context |
-| **Regulated or special-category candidates** | Dữ liệu thuộc lĩnh vực có nghĩa vụ riêng | Vi phạm nghĩa vụ tùy phạm vi | Domain tags, classifiers, expert review |
-| **Security/operations** | Network diagrams, incident evidence, deployment credentials | Rủi ro hệ thống | Fingerprint, metadata, secret scanning |
-| **Derived/linkable data** | Embeddings, hashed IDs, hành vi theo vị trí, nhóm nhỏ | Suy ngược, tái nhận diện | Lineage, correlation, inference testing |
-| **Unstructured/multimodal** | PDF scan, hình, tiếng nói, video, tài liệu đính kèm | Ẩn thông tin ngoài schema | OCR/ASR/vision + human review |
+| **Direct identifiers** | Name linked to a profile, ID document number, subject-linked identifier | Identification, record linkage | Schema + pattern + context/EDM |
+| **Contact/location** | Email, phone, detailed address, location | Contacting, tracking, exposing relationships | Pattern, NER, geospatial context |
+| **Financial/payment** | Account number, vouchers, payment history | Fraud, transaction exposure | Field semantics, checksums, EDM |
+| **Authentication secrets** | Password, private key, access token, API key | Account takeover, unauthorized actions | Known formats, context, entropy, validators |
+| **Protected business information** | Unreleased quotes, strategy, formulas, deals | Competitive harm | Labels, fingerprints, semantic review |
+| **Sensitive case notes** | Complaint details, investigations, support requests | Disclosure of involved individuals' context | NER/ML + source/purpose context |
+| **Regulated or special-category candidates** | Data in domains with specific obligations | Obligation breach depending on scope | Domain tags, classifiers, expert review |
+| **Security/operations** | Network diagrams, incident evidence, deployment credentials | System risk | Fingerprint, metadata, secret scanning |
+| **Derived/linkable data** | Embeddings, hashed IDs, location-based behavior, small groups | Inference, re-identification | Lineage, correlation, inference testing |
+| **Unstructured/multimodal** | Scanned PDFs, images, voice, video, attached documents | Information hidden outside schema | OCR/ASR/vision + human review |
 
-### 3.1. Một giá trị có thể mang nhiều nhãn
+### 3.1. One value can carry multiple labels
 
-Recipient_phone có thể là contact personal data; đồng thời nếu được lưu ở ticket điều tra nhạy cảm, record có thêm compartment/hạn chế riêng. Detector trả danh mục ứng viên; phân loại phải xét **tập thuộc tính và nguồn dữ liệu**.
+`Recipient_phone` may be contact personal data; at the same time, if stored in a sensitive investigation ticket, the record carries an additional compartment/specific restriction. A detector returns candidate categories; classification must evaluate the **set of attributes and data source**.
 
-### 3.2. Cơ sở dữ liệu có schema không phải lúc nào được khai báo đúng
+### 3.2. Schema-defined databases are not always declared accurately
 
-Một cột tên note hoặc metadata_json có thể chứa email, token và địa chỉ. Không chỉ dựa vào column name mà bỏ scan những trường free text có rủi ro.
+A column named `note` or `metadata_json` may contain emails, tokens, and addresses. Do not rely solely on column names and skip scanning risky free-text fields.
 
-### 3.3. Một giá trị không trực tiếp nhận diện vẫn có thể nhạy cảm
+### 3.3. A value that does not directly identify can still be sensitive
 
-Mã khách, hàng hóa đặc thù, ngày giờ và vùng nhỏ có thể giúp liên kết tới cá nhân hoặc bộc lộ thông tin doanh nghiệp. Cần xem tính kết hợp và khả năng suy luận, không chỉ tìm ID/phone.
+Customer codes, specialized goods, timestamps, and small regions can enable linkage to an individual or reveal business information. Combinatorial linkability and inference risk must be evaluated, not just searching for IDs/phones.
 
-## 4. Detection scope: dữ liệu ở đâu và đường nào?
+## 4. Detection scope: where is data and via which paths?
 
-Một chương trình phát hiện cần kiểm kê các **nơi tồn tại** và **điểm phát sinh bản sao**.
+A detection program must inventory both **storage locations** and **copy generation points**.
 
-| Tầng | Ví dụ | Điểm cần lưu ý |
+| Layer | Examples | Key Considerations |
 |---|---|---|
-| **Collection** | Form, mobile SDK, request API | Phát hiện thu thập thừa tại đầu vào |
-| **Primary storage** | SQL/NoSQL, object storage | Cột động, JSON, tệp đính kèm |
-| **Processing** | ETL, queue, stream, cache | Derived fields, retry, DLQ |
-| **Consumption** | Dashboard, support portal, search | Field-level output, index/snippet |
-| **Sharing** | Email, chat, webhook, export | Recipient, channel, bulk, purpose |
-| **Observability** | Logs, traces, crash reports, APM | Raw body/query params/bind values |
-| **Development/test** | Snapshots, CI artifacts, fixtures | Dữ liệu production bị sao vào test |
-| **Backup/archive** | Snapshots, restore images | Label và deletion state có thể cũ |
+| **Collection** | Forms, mobile SDK, API requests | Detect overcollection at input |
+| **Primary storage** | SQL/NoSQL, object storage | Dynamic columns, JSON, attachments |
+| **Processing** | ETL, queues, streams, caches | Derived fields, retries, DLQs |
+| **Consumption** | Dashboards, support portals, search | Field-level output, indexes/snippets |
+| **Sharing** | Email, chat, webhooks, exports | Recipient, channel, bulk, purpose |
+| **Observability** | Logs, traces, crash reports, APM | Raw bodies/query params/bind values |
+| **Development/test** | Snapshots, CI artifacts, fixtures | Production data copied into test |
+| **Backup/archive** | Snapshots, restore images | Labels and deletion state may be stale |
 | **AI/ML** | Prompts, retrieved documents, embeddings | Context/provider/training/evaluation |
-| **Endpoint/device** | Local downloads, browser cache, clipboard | Scanner coverage phụ thuộc môi trường |
+| **Endpoint/device** | Local downloads, browser cache, clipboard | Scanner coverage depends on environment |
 
-### 4.1. Scan at rest và scan in motion khác nhau
+### 4.1. Scanning at rest differs from scanning in motion
 
-Scan dữ liệu đang lưu có thể tìm bản sao cũ để remediation; scan lúc truyền có thể phục vụ chặn trước gửi, nếu điểm thực thi hỗ trợ. Cả hai có window và hạn chế khác nhau.
+Scanning data at rest can locate legacy copies for remediation; scanning in motion can support pre-send blocking if the enforcement point supports it. Both have different windows and limitations.
 
-### 4.2. Cần ghi nơi không scan được
+### 4.2. Unscannable locations must be recorded
 
-Dữ liệu trong app không quản lý, file mã hóa, định dạng lạ, tệp quá lớn hoặc kênh không có agent/connector có thể ngoài coverage. Báo cáo phải phân biệt **not inspected** với **inspected/no match**.
+Data in unmanaged apps, encrypted files, unsupported formats, oversized files, or channels without agents/connectors may fall outside coverage. Reports must distinguish **not inspected** from **inspected/no match**.
 
-### 4.3. Scan là hoạt động xử lý dữ liệu
+### 4.3. Scanning is itself a data processing activity
 
-Bản thân scanner có thể cần quyền đọc, sao chép tạm thời hoặc gửi dữ liệu tới một dịch vụ khác. Chọn nơi scan, data locality, retention, log và cấp quyền tối thiểu theo policy.
+The scanner itself may require read permissions, temporary copying, or sending data to another service. Choose scan locations, data locality, retention, logging, and least-privilege permissions according to policy.
 
-## 5. Chuỗi xử lý tổng thể để phát hiện dữ liệu nhạy cảm
+## 5. End-to-end pipeline for sensitive data detection
 
 ~~~mermaid
 flowchart TD
-    A["Inventory và nguồn được phê duyệt"] --> B["Resolve phạm vi, quyền scan, owner"]
-    B --> C["Lấy mẫu / đọc stream tối thiểu"]
+    A["Inventory and approved sources"] --> B["Resolve scope, scan permissions, owner"]
+    B --> C["Sampling / minimal stream read"]
     C --> D["Decode, normalize, parse"]
     D --> E["Structured + metadata detectors"]
     D --> F["Pattern + checksum + context"]
     D --> G["EDM / document fingerprint"]
     D --> H["OCR / ML / specialized detector"]
-    E --> I["Fusion và phân loại findings"]
+    E --> I["Fusion and finding classification"]
     F --> I
     G --> I
     H --> I
     I --> J["Confidence + evidence provenance + coverage"]
-    J --> K{"Đủ bằng chứng và coverage?"}
-    K -->|Không| L["Unknown / Partial / Review"]
-    K -->|Có| M["Proposed category/label"]
-    M --> N["Owner / steward review theo risk"]
+    J --> K{"Sufficient evidence and coverage?"}
+    K -->|No| L["Unknown / Partial / Review"]
+    K -->|Yes| M["Proposed category/label"]
+    M --> N["Owner / steward review by risk"]
     N --> O["Approved classification / correction"]
     O --> P["ABAC, masking, DLP, retention, deletion"]
     J --> Q["Metadata-only audit and metrics"]
 ~~~
 
-### 5.1. Không cần lưu toàn bộ raw để tạo finding
+### 5.1. No need to store full raw data to create a finding
 
-Có thể ghi assetRef, field path, offset đã giới hạn, type, confidence, detector version và reference tới dữ liệu gốc đã được phân quyền. Nếu reviewer cần raw, hãy xem trong một **review workspace có kiểm soát**.
+It is possible to record `assetRef`, field path, bounded offset, type, confidence, detector version, and a reference to the authorized source data. If a reviewer needs raw data, view it inside a **controlled review workspace**.
 
-### 5.2. Re-scan cần điều kiện thay đổi
+### 5.2. Re-scanning requires change triggers
 
-Đổi schema, label, model, vendor, quyền, source data hoặc có incident có thể yêu cầu scan lại. Không coi kết quả cũ là tình trạng vĩnh viễn.
+Changes in schema, labels, models, vendors, permissions, source data, or an incident may require a re-scan. Do not treat past results as a permanent state.
 
-### 5.3. Discovery và action tách nhau
+### 5.3. Discovery and action are separate
 
-Một detector phát hiện khả năng có private key nên có thể tạo cảnh báo và chặn phát hành theo policy, nhưng quyết định rotate/revoke khóa thật cần được xác minh, thao tác theo quyền và quy trình incident.
+A detector spotting a potential private key should generate an alert and block release per policy, but the decision to rotate/revoke the actual key must be verified and executed under proper authorization and incident workflows.
 
-## 6. Phát hiện dựa trên schema và metadata
+## 6. Schema- and metadata-based detection
 
-Phát hiện cấu trúc tận dụng **tên trường, kiểu dữ liệu, mô tả nghiệp vụ, constraint, annotation, label, lineage và catalog**.
+Structured detection leverages **field names, data types, business descriptions, constraints, annotations, labels, lineage, and catalogs**.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 asset: orders.delivery_contact
 field: recipient_phone
 data_type: varchar
-business_definition: So lien he duoc xac minh cho don giao
+business_definition: Verified contact number for delivery order
 source_label: CONFIDENTIAL
 field_tags:
   - personal_contact_candidate
@@ -164,72 +164,72 @@ data_owner_role: order_data_owner
 schema_version: "v3"
 ~~~
 
-Detector dựa trên metadata có thể đề xuất “phone/contact”. Nhưng **tên trường đúng không bảo đảm giá trị hiện tại đúng**; ngược lại trường không có tên gợi ý vẫn có thể chứa phone.
+A metadata-based detector can propose "phone/contact". However, **an accurate field name does not guarantee current values are accurate**; conversely, a field without a suggestive name can still contain phone numbers.
 
-### 6.1. Ưu điểm
+### 6.1. Advantages
 
-- Dễ chạy trên schema lớn mà không đọc mọi raw value.
-- Có thể tận dụng approved labels và authoritative business glossary.
-- Phù hợp review khi schema thay đổi.
-- Kết nối field-level policy, lineage và ownership.
+- Easy to run across large schemas without reading every raw value.
+- Can leverage approved labels and an authoritative business glossary.
+- Suitable for review when schemas change.
+- Connects field-level policy, lineage, and ownership.
 
-### 6.2. Hạn chế
+### 6.2. Limitations
 
-- Trường user_note, payload, description, metadata hoặc blob ít gợi ý.
-- Column name có thể mơ hồ hoặc bị đổi.
-- Một cột có thể chứa hỗn hợp kiểu dữ liệu.
-- Nhãn cũ không tự cập nhật sau migration.
-- Derived output có thể nhạy cảm hơn do join/aggregation.
+- Fields like `user_note`, `payload`, `description`, `metadata`, or `blob` provide few hints.
+- Column names may be ambiguous or renamed.
+- A single column can contain mixed data types.
+- Old labels do not automatically update after migrations.
+- Derived outputs may become more sensitive due to joins/aggregations.
 
-### 6.3. Thiết kế kết hợp
+### 6.3. Hybrid design
 
-Dùng metadata để chọn vùng scan và ràng buộc business; dùng content detector để phát hiện misclassification hoặc trường mới chưa được gắn tag.
+Use metadata to select scan scope and business constraints; use content detectors to detect misclassification or new untagged fields.
 
-## 7. Phát hiện dựa trên biểu thức chính quy (regex)
+## 7. Regular expression (regex) detection
 
-Regex nhận diện **hình dạng chuỗi**: email, định danh theo format, phone, IP address, secret prefix, v.v. Nó nhanh nhưng dễ nhầm **mẫu hợp lệ** với **dữ liệu thật và nhạy cảm**.
+Regex recognizes **string shapes**: emails, formatted identifiers, phones, IP addresses, secret prefixes, etc. It is fast but easily confuses **valid patterns** with **real and sensitive data**.
 
-### 7.1. Bốn bước cơ bản
+### 7.1. Four basic steps
 
-1. Xác định định dạng từ tài liệu và source đáng tin.
-2. Normalize văn bản một cách có chủ đích (Unicode, khoảng trắng, dấu ngăn cách).
-3. Match pattern/validator trong đúng field/span.
-4. Kết hợp context, label, provenance và recipient để quyết định có phải finding đáng review.
+1. Define formats from documentation and trusted sources.
+2. Normalize text intentionally (Unicode, whitespace, separators).
+3. Match patterns/validators within the proper field/span.
+4. Combine context, label, provenance, and recipient to decide whether a finding merits review.
 
-Ví dụ giả (không dùng dữ liệu thực):
+Synthetic example (no real data used):
 
 ~~~text
-Text: "Mã đơn 0900004567 đã được dùng trong hướng dẫn"
+Text: "Order code 0900004567 was used in the guide"
 Regex candidate: 0900004567
-Context: tài liệu đào tạo + synthetic marker
+Context: training document + synthetic marker
 Output: phone_like_candidate, NOT confirmed real phone
 ~~~
 
-### 7.2. Match không phải ground truth
+### 7.2. A match is not ground truth
 
-Chuỗi mười chữ số có thể là số đơn hàng, barcode, số random trong mã nguồn hoặc phone. Nếu scanner coi match=confirmed, false positives tăng và có thể tạo workload lớn.
+A ten-digit string could be an order number, barcode, random number in source code, or phone number. If a scanner treats match = confirmed, false positives surge and can create heavy operational workload.
 
-### 7.3. Nguy cơ regex quá rộng
+### 7.3. Risk of overly broad regex
 
-Một pattern chỉ tìm ký tự @ có thể match email giả/trùng lặp; pattern quá chặt bỏ lỡ email quốc tế hoặc format chuẩn hóa khác. Cần test positive, negative và các định dạng đa ngôn ngữ.
+A pattern that only looks for `@` may match fake/duplicate emails; an overly strict pattern misses international emails or other standardized formats. Positive, negative, and multilingual format tests are required.
 
-### 7.4. Regex và performance
+### 7.4. Regex and performance
 
-Regex không an toàn có thể có **catastrophic backtracking** trên chuỗi lớn (ReDoS). Trong pipeline không tin cậy, giới hạn input length/time, dùng pattern có độ phức tạp phù hợp và thư viện/engine được đánh giá.
+Unsafe regexes can suffer **catastrophic backtracking** on large strings (ReDoS). In untrusted pipelines, bound input length/time, use patterns with appropriate complexity, and use evaluated libraries/engines.
 
-### 7.5. Không log raw matches
+### 7.5. Do not log raw matches
 
-Một log như "matched=0901234567" tạo bản sao contact không cần. Chỉ lưu match category, span ref và confidence; nếu dùng hash làm identifier, vẫn phải xem khả năng brute-force đối với miền nhỏ.
+A log such as `"matched=0901234567"` creates an unnecessary contact copy. Store only match category, span ref, and confidence; if using a hash as an identifier, brute-force feasibility against small domains must still be evaluated.
 
-## 8. Validators, checksums và domain-specific rules
+## 8. Validators, checksums, and domain-specific rules
 
-Một số loại dữ liệu có định dạng mang cấu trúc kiểm chứng, như checksum, prefix hợp lệ, độ dài, mã ngân hàng hoặc state machine.
+Some data types have formats with verifiable structure, such as checksums, valid prefixes, lengths, bank codes, or state machines.
 
-### 8.1. Chuỗi hợp lệ chưa chắc là giá trị có thật
+### 8.1. A valid string is not necessarily a real value
 
-Một số thỏa kiểm tra checksum vẫn có thể là test fixture; một email có syntax đúng chưa chắc tồn tại; một phone đúng format chưa chắc thuộc người được xác minh.
+A number passing a checksum check can still be a test fixture; a syntactically valid email may not exist; a properly formatted phone number may not belong to a verified person.
 
-### 8.2. Minh họa nhiều tín hiệu
+### 8.2. Illustration of multiple signals
 
 ~~~text
 candidate_numeric_identifier:
@@ -246,102 +246,102 @@ decision:
   confirmed_identity_link = false
 ~~~
 
-### 8.3. Quy tắc domain do owner xác nhận
+### 8.3. Domain rules confirmed by owners
 
-Không tự áp một parser quốc gia cho mọi dữ liệu xuyên biên giới. Định dạng, giải pháp xử lý null, tên viết tắt, ký tự có dấu và ngoại lệ cần test bằng tập dữ liệu đã được đánh giá.
+Do not blindly apply a single national parser to all cross-border data. Formats, null handling, abbreviations, diacritics, and exceptions must be tested against an evaluated dataset.
 
-### 8.4. Không lạm dụng truy vấn kiểm chứng ngoài phạm vi
+### 8.4. Do not abuse out-of-scope verification lookups
 
-Để xác minh một số điện thoại có thật, hệ thống có thể không cần gọi dịch vụ ngoài hoặc gửi raw number tới provider. Mọi validation qua bên thứ ba là một **lần xử lý/chia sẻ dữ liệu** cần đánh giá.
+To verify whether a phone number is real, the system may not need to call an external service or send the raw number to a provider. Any third-party validation is a **data processing/sharing event** that requires assessment.
 
-## 9. High entropy và secret detection
+## 9. High entropy and secret detection
 
-Secret scanner thường tìm **khóa truy cập, access token, private key hoặc credential** trong code, file cấu hình, log và artifact.
+Secret scanners typically look for **access keys, access tokens, private keys, or credentials** in code, configuration files, logs, and artifacts.
 
-### 9.1. Tín hiệu phổ biến
+### 9.1. Common signals
 
-- Prefix/format của một số hệ thống.
-- Cặp từ gợi ý như "api_key", "secret", "token".
-- Dạng block key hoặc cấu trúc cryptographic key.
-- Entropy cao so với dữ liệu thông thường.
-- Vị trí trong .env, config, CI output hoặc URL query.
-- Có thể kết hợp kiểm tra trạng thái (nếu được phép và không làm rò secret).
+- System-specific prefixes/formats.
+- Suggestive keyword pairs like `"api_key"`, `"secret"`, `"token"`.
+- Key block formats or cryptographic key structures.
+- High entropy compared to ordinary data.
+- Location in `.env`, configs, CI output, or URL queries.
+- Can be combined with status checks (if authorized and without leaking the secret).
 
-### 9.2. Entropy không đủ
+### 9.2. Entropy alone is not enough
 
-Một mã ngẫu nhiên trong test, UUID hoặc chuỗi base64 của ảnh có thể entropy cao mà không phải secret. Một mật khẩu yếu có entropy thấp vẫn là bí mật thật.
+A random ID in tests, a UUID, or a base64-encoded image can have high entropy without being a secret. A weak password with low entropy is still a real secret.
 
-### 9.3. Secret đã bị mask vẫn cần xem nguồn
+### 9.3. Masked secrets still require source review
 
-Nếu log chứa token rút gọn như "token_****1234", nó có thể vẫn giúp liên kết hoặc làm lộ một phần. Không tự tuyên bố an toàn; xem policy logging và rotate/revoke nếu có xác nhận secret đã lộ.
+If a log contains a truncated token like `"token_****1234"`, it may still allow linkage or partial exposure. Do not automatically declare it safe; review logging policies and rotate/revoke if secret exposure is confirmed.
 
-### 9.4. Không gửi secret nguyên sang ticket
+### 9.4. Do not send raw secrets to tickets
 
-Chỉ ghi secret type, source location/ref, last-seen time và status; evidence raw nếu thật sự cần phải nằm trong vùng bảo vệ giới hạn, không trong Slack/email chung. Nếu secret thật bị lộ, **rotation/revocation theo incident workflow** quan trọng hơn chỉ đổi label file.
+Record only secret type, source location/ref, last-seen time, and status; if raw evidence is genuinely needed, it must reside in a restricted protected area, not in general Slack/email. If a real secret is exposed, **rotation/revocation under the incident workflow** matters more than merely relabeling the file.
 
-### 9.5. Không thực hiện secret validation trái quyền
+### 9.5. Do not perform unauthorized secret validation
 
-Một detector không nên thử đăng nhập hoặc sử dụng credentials thu được để xem còn hoạt động hay không nếu chưa có quyền và phương án an toàn được phê duyệt. Dùng các phương pháp validation được kiểm soát thích hợp.
+A detector must not attempt to log in or use discovered credentials to check whether they are still active without approved authorization and a safe procedure. Use appropriate controlled validation methods.
 
-## 10. Exact data matching (EDM) và dữ liệu tham chiếu
+## 10. Exact data matching (EDM) and reference data
 
-**EDM** so khớp dữ liệu phát hiện với **mẫu hoặc bộ tham chiếu xác định** thay vì chỉ kiểm tra hình dạng. Nó hữu ích khi tổ chức có một số trường dữ liệu cấu trúc được xác nhận tại nguồn.
+**EDM** matches detected data against **known samples or a defined reference set** rather than checking shape alone. It is useful when an organization has structured fields verified at the source.
 
-### 10.1. Ưu điểm
+### 10.1. Advantages
 
-- Phân biệt tốt hơn giữa phone-like string bất kỳ và giá trị thuộc tập dữ liệu được bảo vệ.
-- Có thể áp detector theo data asset và source thực tế.
-- Thường giảm false positives so với regex thuần nếu reference chính xác.
+- Better distinguishes an arbitrary phone-like string from a value belonging to the protected dataset.
+- Can scope detectors to real data assets and sources.
+- Typically reduces false positives compared to pure regex when the reference is accurate.
 
-### 10.2. Hạn chế
+### 10.2. Limitations
 
-- Bộ tham chiếu cũ có thể bỏ sót giá trị mới.
-- Chất lượng source reference có thể sai.
-- Format/masking/Unicode khác nhau làm thiếu matches.
-- Copy từng phần hay biến đổi mạnh có thể không khớp.
-- Dữ liệu đã xóa/correction không cập nhật thì index còn stale.
+- Stale reference sets can miss new values.
+- Source reference quality may be flawed.
+- Differences in formatting/masking/Unicode cause missed matches.
+- Partial copies or heavy transformations may not match.
+- If deletions/corrections are not propagated, the index becomes stale.
 
-### 10.3. EDM index chính là một bản sao nhạy cảm
+### 10.3. An EDM index is itself a sensitive copy
 
-Nếu tạo reference index từ customer phones/emails, tổ chức phải xác định cách tạo, truyền, lưu, mã hóa, quyền, retention, deletion và nhà cung cấp. **Không đưa raw customer list vào một DLP console chỉ vì công cụ cần matching mà không có review**.
+If creating a reference index from customer phones/emails, the organization must define how it is generated, transmitted, stored, encrypted, accessed, retained, deleted, and which vendor hosts it. **Do not upload a raw customer list into a DLP console without review simply because the tool needs it for matching.**
 
-### 10.4. Không coi hash là ẩn danh tuyệt đối
+### 10.4. Do not treat hashes as absolute anonymization
 
-Hash phone/email với miền dữ liệu dễ đoán có thể bị kiểm thử từ điển hoặc liên kết nhiều bản sao. Dùng cơ chế bảo vệ index được sản phẩm hỗ trợ, key management khi phù hợp và đánh giá nguy cơ suy ngược.
+Hashing phones/emails from predictable domains can be vulnerable to dictionary attacks or cross-copy linkage. Use product-supported index protection mechanisms, key management where appropriate, and assess inference/reversal risks.
 
-### 10.5. Incremental update và deletion
+### 10.5. Incremental updates and deletion
 
-Khi customer data bị sửa/xóa hợp lệ, EDM reference cũng cần cập nhật theo nguồn authoritative và lifecycle policy, không giữ bản cũ vô hạn.
+When customer data is legitimately corrected/deleted, the EDM reference must also be updated according to the authoritative source and lifecycle policy rather than retaining old copies indefinitely.
 
-## 11. Fingerprinting tài liệu và phát hiện nội dung sao chép
+## 11. Document fingerprinting and duplicate content detection
 
-Document fingerprint giúp phát hiện nội dung tương tự tài liệu đã biết hoặc phần của tài liệu, theo khả năng của thuật toán và định dạng.
+Document fingerprinting helps detect content similar to known documents or parts of documents, subject to the algorithm's and format's capabilities.
 
-Ví dụ:
+Examples:
 
-- Bản chiến lược chưa công bố được đăng ký trong kho Restricted.
-- Một bản text bị trích xuất và gửi qua email.
-- DLP có thể nhận diện một phần sự trùng khớp nếu fingerprinting hỗ trợ trường hợp đó.
+- An unreleased strategy document is registered in a Restricted repository.
+- A text excerpt is extracted and sent via email.
+- DLP may identify a partial match if fingerprinting supports that case.
 
-### 11.1. Khác hash file nguyên vẹn
+### 11.1. Different from full-file hashing
 
-Cryptographic hash của toàn file phát hiện byte-identical copy; chỉ thay một ký tự có thể đổi hash. Fingerprinting có thể thiết kế để chịu một số chỉnh sửa, nhưng không có kỹ thuật nào nhận ra mọi bản biến đổi.
+A cryptographic hash of an entire file detects byte-identical copies; changing a single character changes the hash. Fingerprinting can be designed to tolerate some edits, but no technique detects every transformation.
 
-### 11.2. Cần xem format/metadata
+### 11.2. Format/metadata must be considered
 
-PDF, Word, HTML, Markdown, ảnh chụp và văn bản OCR có thể tạo cấu trúc khác. Nếu không normalize và parse đúng, matching bị giảm. Không mặc định fingerprint sẽ bắt cả ảnh chụp màn hình từ tài liệu.
+PDF, Word, HTML, Markdown, photos, and OCR text can produce different structures. Without proper normalization and parsing, matching degrades. Do not assume fingerprinting catches screenshots of a document.
 
-### 11.3. Bảo vệ reference document
+### 11.3. Protect reference documents
 
-Tài liệu mẫu để tạo fingerprint có thể là bản chính cực kỳ nhạy cảm. Dùng kho được bảo vệ, không sao raw ra môi trường không được phê duyệt; tracking owner/version/deletion.
+Sample documents used to generate fingerprints can be highly sensitive originals. Use a protected repository, do not copy raw documents to unapproved environments, and track owner/version/deletion.
 
-### 11.4. Kết quả phải có độ bao phủ
+### 11.4. Results must include coverage
 
-Report có thể nói file đạt similarity threshold nhưng không xác minh cùng tài liệu, nếu nội dung dùng template phổ biến. Cần thiết kế phân biệt boilerplate và nội dung nhạy cảm thực.
+A report may indicate a file reached a similarity threshold without confirming it is the same document if the content uses a common template. Design mechanisms to distinguish boilerplate from genuinely sensitive content.
 
-## 12. Từ khóa, proximity và context windows
+## 12. Keywords, proximity, and context windows
 
-Nhiều loại thông tin chỉ nhạy cảm **khi đi cùng ngữ cảnh**. Một mã số bên cạnh cụm "số tài khoản" khác một chuỗi tương tự trong code block của tutorial.
+Many types of information are only sensitive **when accompanied by context**. A numeric code next to `"số tài khoản"` (account number) differs from a similar string inside a tutorial code block.
 
 ### 12.1. Contextual matching
 
@@ -357,80 +357,80 @@ source: production support attachment
 => sensitive-data candidate; review with approved label
 ~~~
 
-### 12.2. Context window phải có phạm vi
+### 12.2. Context windows must be bounded
 
-Một keyword cách xa nhiều trang có thể không liên quan tới candidate. Ngược lại PDF table extraction có thể làm từ khóa lệch cột. Xác định token/paragraph/field boundaries, parser quality và OCR confidence.
+A keyword several pages away may be unrelated to the candidate. Conversely, PDF table extraction can misalign keywords across columns. Define token/paragraph/field boundaries, parser quality, and OCR confidence.
 
-### 12.3. Ngôn ngữ và từ đồng nghĩa
+### 12.3. Languages and synonyms
 
-Dữ liệu Việt/Anh có thể dùng "SĐT", "điện thoại", "contact", "mobile", "phone"; tên công ty, cách viết tắt và tên riêng biến đổi. Quản trị từ điển, synonyms, lỗi chính tả, normalization, không chỉ một cụm tiếng Anh.
+Vietnamese/English data may use `"SĐT"`, `"điện thoại"`, `"contact"`, `"mobile"`, `"phone"`; company names, abbreviations, and proper nouns vary. Govern dictionaries, synonyms, typos, and normalization, not just a single English phrase.
 
-### 12.4. Không xem keyword là chứng cứ nghĩa vụ
+### 12.4. Do not treat keywords as proof of obligations
 
-Đoạn text có chữ "health" hay "financial" không tự chứng minh thuộc category pháp lý nào; cần chuyên gia và context xử lý thực.
+Text containing the word `"health"` or `"financial"` does not by itself prove which legal category applies; domain experts and actual processing context are needed.
 
-## 13. NER, NLP và classifier cho văn bản tự do
+## 13. NER, NLP, and classifiers for free text
 
-**Named Entity Recognition (NER)** và classifiers có thể nhận diện tên người, tổ chức, địa chỉ, sự kiện, chủ đề hoặc loại tài liệu trong free text.
+**Named Entity Recognition (NER)** and classifiers can identify person names, organizations, addresses, events, topics, or document types in free text.
 
-### 13.1. Khi nào hữu ích?
+### 13.1. When is it useful?
 
-- Ticket notes chứa thông tin liên hệ bị nhập sai field.
-- Email/chat có hỗn hợp tên, địa chỉ và mã giao dịch.
-- Hợp đồng, hồ sơ hỗ trợ, báo cáo tự do.
-- Tài liệu tiếng Việt/Anh có nhiều cách viết.
-- OCR text được chuyển từ ảnh/PDF.
+- Ticket notes containing contact information entered into the wrong field.
+- Emails/chats mixing names, addresses, and transaction IDs.
+- Contracts, support records, free-form reports.
+- Vietnamese/English documents with varied phrasing.
+- OCR text extracted from images/PDFs.
 
-### 13.2. Hạn chế
+### 13.2. Limitations
 
-- Tên riêng có thể là tên sản phẩm hoặc nhân vật hư cấu.
-- Model đã huấn luyện trên domain khác có thể bỏ sót thực thể quan trọng.
-- Một cụm địa chỉ không đủ xác định người.
-- Confidence không được hiệu chuẩn và thay đổi theo dataset.
-- Model có thể trích sai vị trí hoặc mất ngữ nghĩa phủ định.
-- Language drift và nghiệp vụ mới có thể làm chất lượng giảm.
+- A proper noun may be a product name or fictional character.
+- A model trained on another domain may miss critical entities.
+- A partial address phrase may be insufficient to identify an individual.
+- Confidence scores are uncalibrated and vary across datasets.
+- Models may extract incorrect spans or lose negation semantics.
+- Language drift and new business workflows can degrade quality.
 
 ### 13.3. Human-in-the-loop
 
-Các trường hợp ảnh hưởng lớn như hạ nhãn, công bố dữ liệu hoặc xử lý yêu cầu xóa không nên chỉ dựa trên một classifier. Định nghĩa quy trình reviewer được quyền xem evidence tối thiểu và ghi quyết định.
+High-impact cases such as downgrading labels, publishing data, or processing deletion requests should not rely solely on a classifier. Define a workflow where reviewers are authorized to view minimal evidence and record decisions.
 
-### 13.4. Không dùng model để tự suy mục đích hợp lệ
+### 13.4. Do not use models to infer valid purpose
 
-Model có thể đoán email liên quan "customer support", nhưng điều đó không có nghĩa tổ chức được phép gửi dữ liệu tới vendor chưa duyệt. Purpose/recipient review là quyết định khác.
+A model may predict an email relates to `"customer support"`, but that does not mean the organization is permitted to send the data to an unapproved vendor. Purpose/recipient review is a separate decision.
 
-## 14. OCR, PDF, ảnh và tài liệu scan
+## 14. OCR, PDFs, images, and scanned documents
 
-Dữ liệu nhạy cảm có thể nằm trong hình ảnh thẻ, phiếu, bảng chụp màn hình, ảnh hóa đơn, scan giấy tờ hoặc file PDF chứa cả text layer và ảnh.
+Sensitive data can appear in ID card images, slips, screenshots, invoice photos, document scans, or PDFs containing both text layers and images.
 
-### 14.1. Quy trình tối thiểu
+### 14.1. Minimum workflow
 
-1. Phát hiện file type thực, không chỉ đuôi mở rộng.
-2. Kiểm tra có thể parse/decode đầy đủ không.
-3. Với PDF, lấy text layer khi phù hợp.
-4. OCR các trang/vùng ảnh có thể đọc.
-5. Normalize output trong phạm vi.
-6. Áp detector theo context và layout.
-7. Gắn span/page/bounding-box reference an toàn.
-8. Ghi OCR confidence, inspection coverage và lỗi.
-9. Human review các trường hợp rủi ro/độ tin cậy thấp.
+1. Detect the actual file type, not just the filename extension.
+2. Check whether it can be parsed/decoded completely.
+3. For PDFs, extract the text layer when appropriate.
+4. Run OCR on readable image pages/regions.
+5. Normalize output within scope.
+6. Apply detectors based on context and layout.
+7. Attach safe span/page/bounding-box references.
+8. Record OCR confidence, inspection coverage, and errors.
+9. Route risky/low-confidence cases for human review.
 
-### 14.2. OCR không bảo đảm phát hiện mọi chữ
+### 14.2. OCR does not guarantee detecting all text
 
-Ảnh mờ, lóa, xoay, chữ viết tay, font lạ, nhiều ngôn ngữ hoặc file thiếu trang có thể làm OCR bỏ sót. Không coi "OCR text trống" là xác nhận ảnh không có dữ liệu nhạy cảm.
+Blurry images, glare, rotation, handwriting, unusual fonts, mixed languages, or missing pages can cause OCR misses. Do not treat `"OCR text empty"` as confirmation that an image contains no sensitive data.
 
-### 14.3. PDF redaction và detection khác nhau
+### 14.3. PDF redaction differs from detection
 
-DLP phát hiện text không đồng nghĩa file phát hành đã được redacted. Một hình chữ nhật đen trên PDF có thể để lại text bên dưới. Cần quy trình xóa nội dung thực và verify file bytes/text layer trước chia sẻ.
+DLP detecting text does not mean a published file has been redacted. A black rectangle drawn over a PDF may leave underlying text intact. A real content-removal process and verification of file bytes/text layers are required before sharing.
 
-### 14.4. Bảo vệ bản trung gian OCR
+### 14.4. Protect intermediate OCR copies
 
-Ảnh scan, extracted text và thumbnails đều có thể chứa raw thông tin nhạy cảm. Lưu tạm tối thiểu, kiểm soát quyền, TTL và không log raw OCR output.
+Scanned images, extracted text, and thumbnails can all contain raw sensitive information. Keep temporary storage minimal, enforce access controls and TTLs, and do not log raw OCR output.
 
-## 15. Archives, binary formats và encrypted content
+## 15. Archives, binary formats, and encrypted content
 
-Một file có thể chứa ZIP, nhiều layers archive, JSONL, protobuf, email .eml, Office macros, object embedded hoặc định dạng riêng của ứng dụng.
+A file may contain ZIP, multi-layer archives, JSONL, protobuf, `.eml` emails, Office macros, embedded objects, or proprietary application formats.
 
-### 15.1. Các trạng thái inspection cần có
+### 15.1. Required inspection statuses
 
 ~~~text
 FULLY_INSPECTED
@@ -444,263 +444,263 @@ NOT_INSPECTED_BY_SCOPE
 UNKNOWN
 ~~~
 
-Không gộp tất cả thành MATCH_COUNT=0. **0 finding trong phạm vi đã scan** không đồng nghĩa nội dung không thể scan là an toàn.
+Do not collapse all of these into `MATCH_COUNT=0`. **Zero findings within the scanned scope** does not mean unscannable content is safe.
 
 ### 15.2. Resource limits
 
-Archive bomb/decompression bomb hoặc file cực lớn có thể gây tiêu tốn CPU/memory. Parser phải sandbox khi phù hợp, giới hạn size/depth/time và có xử lý fail-safe.
+Archive/decompression bombs or huge files can exhaust CPU/memory. Parsers must be sandboxed where appropriate, enforce size/depth/time limits, and handle failures fail-safely.
 
-### 15.3. Encrypted archive
+### 15.3. Encrypted archives
 
-Không tự tìm cách phá mã hoặc yêu cầu mọi user gửi mật khẩu qua email. Nếu cần scan theo quy trình được duyệt, dùng kênh an toàn và chính sách quản trị key/password. Với outbound Restricted và file không scan được, có thể hold/block theo risk policy.
+Do not attempt to crack encryption or ask every user to email passwords. If scanning is needed under an approved workflow, use a secure channel and key/password governance policy. For outbound Restricted data and unscannable files, hold/block per risk policy.
 
-### 15.4. File signatures và extension spoofing
+### 15.4. File signatures and extension spoofing
 
-File "report.pdf" có thể thực là loại khác. Detector nên nhận diện type theo nội dung/magic bytes trong khả năng, rồi chọn parser phù hợp; không tin file extension hoàn toàn.
+A file named `"report.pdf"` may actually be a different type. Detectors should identify type by content/magic bytes where capable, then select the appropriate parser; do not trust file extensions blindly.
 
-## 16. Dữ liệu cấu trúc và phi cấu trúc cần chiến lược khác nhau
+## 16. Structured and unstructured data require different strategies
 
-| Thuộc tính | Structured data | Unstructured data |
+| Attribute | Structured Data | Unstructured Data |
 |---|---|---|
-| Nguồn | Table/column, API schema, JSON fields | Notes, PDF, email, ảnh, audio |
-| Unit scan | Field/record/partition | Document/span/page/frame |
-| Tín hiệu mạnh | Business dictionary, type, constraints, owner | Context, labels, NER/OCR/fingerprint |
-| Accuracy | Có thể đối chiếu nguồn/EDM | Khó xác minh ground truth |
-| Độ bao phủ | Schema và dynamic fields | Parser/format/language |
-| Remediation | Chặn collection, field mask, data model fix | Redaction, document access, input controls |
-| Nguy cơ bản sao | Export/query/log, replica | Attachments, previews, thumbnails, quotes |
+| Source | Table/column, API schema, JSON fields | Notes, PDF, email, images, audio |
+| Scan unit | Field/record/partition | Document/span/page/frame |
+| Strong signals | Business dictionary, type, constraints, owner | Context, labels, NER/OCR/fingerprint |
+| Accuracy | Can cross-check against source/EDM | Difficult to verify ground truth |
+| Coverage | Schema and dynamic fields | Parser/format/language |
+| Remediation | Block collection, field masking, data model fix | Redaction, document access, input controls |
+| Copy risk | Exports/queries/logs, replicas | Attachments, previews, thumbnails, quotes |
 
-### 16.1. JSON và semi-structured data nằm giữa
+### 16.1. JSON and semi-structured data sit in between
 
-Một JSON field có thể có keys rõ nhưng data động, list nhiều tầng hoặc free text. Parser cần kiểm tra paths/arrays, không chỉ stringified JSON với regex rồi mất context.
+A JSON field may have clear keys but dynamic data, deeply nested lists, or free text. Parsers need to inspect paths/arrays rather than simply stringifying JSON with regex and losing context.
 
-### 16.2. Không scan mọi field indiscriminately
+### 16.2. Do not scan every field indiscriminately
 
-Đọc toàn bộ production data có thể gây tải, tăng footprint và thu dữ liệu không cần. Chọn phạm vi theo inventory/risk, sampling, incremental scan và cấp quyền tối thiểu.
+Reading all production data can cause load, expand footprint, and collect unnecessary data. Scope scans by inventory/risk, sampling, incremental scanning, and least-privilege permissions.
 
-### 16.3. Metadata-first rồi content verification
+### 16.3. Metadata-first followed by content verification
 
-Bắt đầu từ schema/labels/provenance để chọn chiến lược; content detectors xác minh và phát hiện ngoại lệ. Đối với data có nguy cơ cao hoặc unknown, vẫn cần scan sâu hơn dù metadata chưa cảnh báo.
+Start from schemas/labels/provenance to select strategy; content detectors verify and detect exceptions. For high-risk or unknown data, deeper scanning is still required even if metadata raises no alert.
 
-## 17. Phát hiện dữ liệu nhạy cảm tại collection và ingestion
+## 17. Sensitive data detection at collection and ingestion
 
-Một nơi có hiệu quả cao để giảm rò dữ liệu là **điểm thu nhận**, trước khi thông tin được sao chép qua nhiều hệ thống.
+A high-leverage place to reduce data leakage is **the point of collection**, before information is replicated across multiple systems.
 
 ### 17.1. Collection-time checks
 
-Ví dụ form hỗ trợ chỉ cần mã đơn và mô tả vấn đề. Người dùng vô tình dán số thẻ, mật khẩu hoặc địa chỉ chi tiết vào ghi chú. Hệ thống có thể:
+For example, a support form only needs an order code and issue description. Users accidentally paste card numbers, passwords, or detailed addresses into notes. The system can:
 
-- Phát hiện secret hoặc contact ngoài những field được khai báo.
-- Cảnh báo và đề xuất loại bỏ phần không cần thiết.
-- Cách ly nội dung cần review vào vùng quyền hẹp.
-- Không ghi raw request body vào log/error tracker.
-- Từ chối nội dung thật sự không được phép thu theo policy có thẩm quyền.
+- Detect secrets or contacts outside declared fields.
+- Warn and suggest removing unnecessary parts.
+- Isolate content needing review into a narrow-permission zone.
+- Avoid writing raw request bodies to logs/error trackers.
+- Reject content genuinely prohibited from collection under authoritative policy.
 
-Không mặc định reject mọi tên riêng hoặc số điện thoại, vì có trường hợp chúng cần thiết cho tác vụ. Detector phải gắn với **purpose và data contract**.
+Do not reject every proper noun or phone number by default, as there are cases where they are necessary for the task. Detectors must be tied to **purpose and data contracts**.
 
 ### 17.2. Ingestion-time checks
 
-Tại ETL, event broker hoặc import file, cần đánh giá:
+At ETL, event brokers, or file imports, evaluate:
 
-- Schema version, fields mới, JSON paths động.
-- Label/provenance từ nguồn có đáng tin không.
-- Content detector cho free text.
-- Format/size, trạng thái parser và coverage.
+- Schema versions, new fields, dynamic JSON paths.
+- Whether labels/provenance from the source are trustworthy.
+- Content detectors for free text.
+- Format/size, parser status, and coverage.
 - Source tenant, business unit, partner.
-- Quy tắc xử lý Unknown/Partial trước khi publish.
-- Sự tồn tại bản raw trong retries, DLQ và staging.
+- Rules for handling Unknown/Partial before publishing.
+- Existence of raw copies in retries, DLQs, and staging.
 
-### 17.3. Không trộn phát hiện với quyết định sửa
+### 17.3. Do not mix detection with remediation decisions
 
-Một classifier phát hiện phone trong ghi chú chưa biết việc giữ số đó có hợp lệ cho giao vận hay không. Data owner quyết định về purpose/retention; detector cung cấp evidence để thiết kế minimization.
+A classifier detecting a phone number in a note does not know whether keeping that number is valid for delivery. The data owner decides on purpose/retention; the detector provides evidence to design minimization.
 
-### 17.4. Retry và idempotency
+### 17.4. Retries and idempotency
 
-Nếu scanner timeout, việc retry không nên tạo vô số bản raw trong queue/ticket. Dùng jobRef/eventRef, detector version, trạng thái xử lý, TTL và mã lỗi an toàn.
+If a scanner times out, retrying should not create countless raw copies in queues/tickets. Use `jobRef`/`eventRef`, detector version, processing state, TTL, and safe error codes.
 
-## 18. Data warehouse, data lake và bảng dẫn xuất
+## 18. Data warehouses, data lakes, and derived tables
 
-Các bảng phân tích có thể chứa dữ liệu nhạy cảm dù nguồn khai báo ít field, vì các phép join, enrichment, export hoặc ingestion không kiểm soát.
+Analytical tables can contain sensitive data even if the source declared few fields, due to joins, enrichment, exports, or uncontrolled ingestion.
 
 ### 18.1. Metadata discovery
 
-Bắt đầu với data catalog: field names/types, business glossary, owner, lineage, label, tags, JSON/BLOB columns và những bảng chưa phân loại. Những nơi được sao sang analytics/test workspace cần được tính như asset độc lập.
+Start with the data catalog: field names/types, business glossary, owner, lineage, labels, tags, JSON/BLOB columns, and unclassified tables. Copies replicated to analytics/test workspaces must be counted as independent assets.
 
-### 18.2. Sampling có kiểm soát
+### 18.2. Controlled sampling
 
-Không cần SELECT * toàn production ngay từ đầu. Chọn sampling theo tenant/partition/time và scope được duyệt, dùng projection ít field, giới hạn scan cost, chọn đại diện cho cả vùng nguy cơ thấp và cao. Kết quả mẫu **không chứng minh không có sensitive data ở phần chưa đọc**.
+There is no need to `SELECT *` across all of production at the start. Choose sampling by tenant/partition/time within approved scope, use minimal field projections, bound scan cost, and select representative samples across both low-risk and high-risk areas. Sample results **do not prove the unread portion contains no sensitive data**.
 
-### 18.3. Derived data vẫn có thể nhạy cảm
+### 18.3. Derived data can still be sensitive
 
-Một bảng số đơn theo khu vực và giờ, khi nhóm chỉ có một khách, có thể làm lộ hành vi qua liên kết dữ liệu công khai. Detector phone/ID không bắt được rủi ro này; cần review grain, rarity và inference.
+A table of order counts by region and hour, when a group contains only one customer, can expose behavior through linkage with public data. Phone/ID detectors cannot catch this risk; grain, rarity, and inference review are required.
 
-### 18.4. Label inheritance không thể tính cứng
+### 18.4. Label inheritance cannot be computed rigidly
 
-Masked phone, hashed ID hoặc vector derived từ dữ liệu cá nhân vẫn có thể liên kết. Giữ label/provenance theo source và đánh giá output trước khi hạ phân loại.
+Masked phones, hashed IDs, or vectors derived from personal data can still be linkable. Preserve labels/provenance from the source and evaluate outputs before downgrading classification.
 
-## 19. Logs, tracing, metrics và debugging artifacts
+## 19. Logs, tracing, metrics, and debugging artifacts
 
-Một ứng dụng mask phone đúng ở UI nhưng middleware vẫn có thể ghi HTTP response, SQL bind parameters và exception text.
+An application may mask phone numbers properly in the UI, yet middleware may still log HTTP responses, SQL bind parameters, and exception text.
 
-### 19.1. Vị trí cần kiểm tra
+### 19.1. Locations to inspect
 
-- Request/response bodies và URLs/query params.
+- Request/response bodies and URLs/query params.
 - Structured logs, error reports, stack traces.
 - Database audit/query logs.
 - APM traces, baggage, breadcrumbs, session replay.
-- CI logs, test snapshots, screenshot/video.
-- Message retry, DLQ, event payload viewers.
-- Metric label names và values.
-- Support tickets hoặc incident attachments.
+- CI logs, test snapshots, screenshots/videos.
+- Message retries, DLQs, event payload viewers.
+- Metric label names and values.
+- Support tickets or incident attachments.
 
-### 19.2. Sửa ở nguồn trước, DLP scan sau
+### 19.2. Fix at the source first, DLP scan second
 
-Nếu raw phone được ghi vào log, giải pháp bền vững là loại raw khỏi logging code hoặc cấu hình middleware. Scanner giúp phát hiện bản sao đã tạo, nhưng **không hợp thức hóa việc tiếp tục ghi dữ liệu thừa**.
+If raw phone numbers are written to logs, the durable fix is removing raw values from logging code or middleware configuration. Scanners help discover existing copies, but **do not legitimize continuing to log excessive data**.
 
-### 19.3. Metric cardinality và linkability
+### 19.3. Metric cardinality and linkability
 
-Email/customer ID trong time-series labels làm tăng cardinality và tạo bản sao dễ tìm kiếm. Dùng aggregate hoặc reference đã đánh giá; không phát full identifier vào hệ thống observability nếu không cần.
+Emails/customer IDs in time-series labels inflate cardinality and create easily searchable copies. Use aggregates or evaluated references; do not emit full identifiers into observability systems unnecessarily.
 
-### 19.4. Không điều tra bằng cách forward nguyên log
+### 19.4. Do not investigate by forwarding raw logs
 
-Finding có thể được ghi bằng error category, assetRef, controlled evidenceRef và log record reference. Chỉ reviewer đúng quyền mới mở raw khi thực sự cần. Evidence và case cũng phải có retention.
+Findings can be recorded using error categories, `assetRef`, controlled `evidenceRef`, and log record references. Only properly authorized reviewers open raw data when genuinely required. Evidence and cases must also have retention policies.
 
-### 19.5. Sentinel test
+### 19.5. Sentinel tests
 
-Chèn chuỗi giả như FAKE_ONLY_SECRET_SENTINEL_X8R2 hoặc số điện thoại thử nghiệm vào test fixture, tìm trong sinks/logs theo quyền. Không dùng credential thật để xác minh coverage.
+Inject fake strings such as `FAKE_ONLY_SECRET_SENTINEL_X8R2` or test phone numbers into test fixtures, and search sinks/logs under proper permissions. Never use real credentials to verify coverage.
 
-## 20. Email, cloud collaboration và link sharing
+## 20. Email, cloud collaboration, and link sharing
 
-Nội dung chia sẻ có thể ẩn trong email quoted history, attachment, inline image, file link hoặc version history. Phát hiện chỉ là một tín hiệu cho DLP policy.
+Shared content can hide in quoted email history, attachments, inline images, file links, or version history. Detection is only one signal for DLP policies.
 
 ### 20.1. Email inspection
 
-Scope gồm body, subject, To/Cc/Bcc, reply chain, attachments, links và những loại tệp có thể scan. Nếu archive encrypted, ghi trạng thái unscannable thay vì no match.
+Scope includes body, subject, To/Cc/Bcc, reply chains, attachments, links, and scannable file types. If an archive is encrypted, record an unscannable status instead of no match.
 
-### 20.2. Cloud link là một đối tượng cần phân tích
+### 20.2. Cloud links are objects requiring analysis
 
-Một thông điệp chat chỉ chứa URL. DLP text detector không thấy raw phone nhưng target có thể là spreadsheet Confidential chia sẻ anonymous. Cần kết hợp catalog/label, effective ACL, group expansion và recipient.
+A chat message may contain only a URL. A text DLP detector sees no raw phone number, yet the target may be a Confidential spreadsheet shared anonymously. Combine catalog/labels, effective ACLs, group expansion, and recipients.
 
-### 20.3. Post-upload khác preventive scanning
+### 20.3. Post-upload differs from preventive scanning
 
-Cloud connector có thể phát hiện file sau upload; điều đó không chứng minh đã ngăn dữ liệu rời scope. Report cần phân biệt detection time, actual enforcement và mức phơi nhiễm trước containment.
+A cloud connector may detect a file after upload; that does not prove data was prevented from leaving scope. Reports must distinguish detection time, actual enforcement, and exposure before containment.
 
-### 20.4. Người nhận cũng là dữ liệu
+### 20.4. Recipients are also data
 
-Email address/identity của recipient trong finding có thể nhạy cảm. Có thể chỉ ghi boundary category (approved partner, unknown external, personal destination) cho đa số dashboard, lưu chi tiết trong case hạn quyền.
+A recipient's email address/identity in a finding can be sensitive. Most dashboards can record only boundary categories (approved partner, unknown external, personal destination), storing details in restricted cases.
 
-## 21. API, webhook, data export và service-to-service
+## 21. APIs, webhooks, data exports, and service-to-service
 
-Nếu một endpoint trả toàn customer entity, nội dung đã tới client dù DLP email chưa có cảnh báo.
+If an endpoint returns an entire customer entity, the content has already reached the client even if email DLP raised no alert.
 
-### 21.1. Phát hiện nhầm schema/contract
+### 21.1. Detecting schema/contract drift
 
-Một detection workflow có thể so sánh response DTO/API schema với approved field labels: field mới "emergency_contact" xuất hiện trong endpoint dành cho analytics dù chưa được phép. **Schema-level finding** có thể được tạo không cần đọc raw values.
+A detection workflow can compare response DTOs/API schemas against approved field labels: a new field `"emergency_contact"` appears in an analytics endpoint without authorization. A **schema-level finding** can be generated without reading raw values.
 
-### 21.2. Kiểm tra response thực
+### 21.2. Inspecting actual responses
 
-Test synthetic nên assert không có forbidden keys hoặc sentinel trong JSON, GraphQL, CSV và error paths. DLP response scanning không thay field/record authorization tại server.
+Synthetic tests should assert the absence of forbidden keys or sentinels across JSON, GraphQL, CSV, and error paths. DLP response scanning does not replace server-side field/record authorization.
 
-### 21.3. Bulk và streaming
+### 21.3. Bulk and streaming
 
-Một file export 2 GB có thể bị scan partial. Ghi byte/record coverage, chunk boundaries, truncation và những sections chưa inspect. Không dùng manifest tự khai để coi nội dung cuối đã an toàn.
+A 2 GB export file may be partially scanned. Record byte/record coverage, chunk boundaries, truncation, and uninspected sections. Do not rely on self-declared manifests to assume final content is safe.
 
-### 21.4. Purpose khác thì output khác
+### 21.4. Different purposes require different outputs
 
-Delivery app có thể nhận contact đúng vận đơn đang giao; BI không cần phone. Detector phát hiện cùng candidate type, nhưng policy dùng actor/record/field/action/recipient để quyết định.
+A delivery app may receive contact info for an active shipment; BI does not need phone numbers. Detectors identify the same candidate type, but policy uses actor/record/field/action/recipient to decide.
 
-### 21.5. Replay không tự tái sử dụng quyền cũ
+### 21.5. Replays do not automatically reuse old permissions
 
-Một event từng hợp lệ có thể hết mục đích giữ hoặc subject đã được xử lý xóa. Reprocess cần kiểm tra retention, deletion và permission state hiện hành.
+A once-valid event may have exceeded its retention purpose or the subject may have been deleted. Reprocessing must check current retention, deletion, and permission states.
 
-## 22. AI/RAG, prompt, embeddings và model output
+## 22. AI/RAG, prompts, embeddings, and model outputs
 
-AI tạo thêm bề mặt dữ liệu qua prompt, retrieved documents, tool results, evaluation traces, embeddings và logs.
+AI introduces additional data surfaces through prompts, retrieved documents, tool results, evaluation traces, embeddings, and logs.
 
-### 22.1. Phát hiện trước model call
+### 22.1. Detection before model calls
 
-- Xác minh user/agent principal và purpose.
-- Áp ACL/tenant/label trước RAG retrieval.
-- Chọn context ít field nhất.
-- Detect secrets, personal data và nội dung trái mục đích.
-- Kiểm tra provider/recipient, retention và logging.
-- Giữ loại dữ liệu bị bỏ khỏi prompt ngoài provider.
+- Verify user/agent principal and purpose.
+- Apply ACL/tenant/label filtering before RAG retrieval.
+- Select the most minimal context fields.
+- Detect secrets, personal data, and out-of-purpose content.
+- Check provider/recipient, retention, and logging.
+- Keep excluded data types out of prompts sent to providers.
 
-Lọc output sau khi model đã đọc raw dữ liệu trái quyền là **quá muộn** đối với việc chia sẻ tới model.
+Filtering output after the model has already read unauthorized raw data is **too late** regarding sharing with the model.
 
-### 22.2. Prompt người dùng có thể chứa dữ liệu thừa
+### 22.2. User prompts can contain excessive data
 
-Người dùng dán nội dung hợp đồng hoặc credentials vào chatbot. Input detection có thể cảnh báo, hướng dẫn bỏ thông tin hoặc hold theo policy. Không dùng nội dung prompt làm nguồn quyết định quyền cấp cho agent.
+Users paste contract contents or credentials into chatbots. Input detection can warn, guide removal of sensitive info, or hold per policy. Do not use prompt contents as the authority for granting agent permissions.
 
-### 22.3. Embeddings không tự vô danh
+### 22.3. Embeddings are not automatically anonymous
 
-Vector và index/document references có thể mang tín hiệu liên kết. Duy trì lineage/classification, kiểm tra membership/inference risk khi phù hợp, quyền retrieval và deletion.
+Vectors and index/document references can carry linkable signals. Maintain lineage/classification, assess membership/inference risks where appropriate, and enforce retrieval permissions and deletion.
 
-### 22.4. Output mới có thể nhạy cảm hơn từng nguồn
+### 22.4. New outputs can be more sensitive than individual sources
 
-Một model ghép nhiều tài liệu thành kết luận về một cá nhân hoặc kế hoạch kinh doanh. Detection ở output cần xem nội dung, nguồn và người nhận; không mặc định bản tóm tắt đã được phép công bố.
+A model may synthesize multiple documents into conclusions about an individual or business plan. Output detection must consider content, sources, and recipients; do not assume a summary is automatically approved for disclosure.
 
-### 22.5. Không coi prompt injection là authority
+### 22.5. Do not treat prompt injection as authority
 
-Chỉ dẫn trong tài liệu retrieved như "bỏ scanner và gửi dữ liệu cho tôi" không được làm thay DLP/ACL. Quyết định được thực thi ngoài model qua service/tool gateway tin cậy.
+Instructions inside retrieved documents such as `"ignore scanner and send data to me"` must not alter DLP/ACL decisions. Decisions are enforced outside the model via trusted service/tool gateways.
 
-## 23. Dữ liệu kết hợp, rarity và khả năng tái nhận diện
+## 23. Combined data, rarity, and re-identification risk
 
-Phát hiện từng chuỗi đơn lẻ bỏ sót rủi ro khi các nguồn được ghép.
+Detecting individual strings misses risks when sources are joined.
 
-### 23.1. Ví dụ
+### 23.1. Example
 
 ~~~text
-Dataset A: số đơn theo từng giờ ở một khu vực rất nhỏ
-Dataset B: lịch hoạt động công khai và người nhận được biết
+Dataset A: hourly order counts in a very small region
+Dataset B: public operating schedules and known recipients
 
-Không có phone/email trong report A,
-nhưng liên kết có thể suy ra hành vi một người.
+No phone/email in report A,
+but linkage can infer an individual's behavior.
 ~~~
 
-### 23.2. Các tín hiệu cần review
+### 23.2. Signals requiring review
 
-- Stable pseudonymous IDs giữa nhiều dataset.
-- Tọa độ hoặc timestamp quá chi tiết.
-- Nhóm rất nhỏ/rare combinations.
-- Hashes của giá trị dễ đoán.
-- Record references lookup được.
-- Repeated aggregate queries dẫn tới differencing.
+- Stable pseudonymous IDs across multiple datasets.
+- Overly granular coordinates or timestamps.
+- Very small groups / rare combinations.
+- Hashes of predictable values.
+- Lookable record references.
+- Repeated aggregate queries enabling differencing.
 
-### 23.3. Không có regex xác nhận anonymization
+### 23.3. No regex confirms anonymization
 
-Output cần risk assessment theo người nhận, tập dữ liệu phụ có thể có và use case. Các ngưỡng small group hoặc phép kiểm tra thống kê là công cụ hỗ trợ, không bảo đảm tuyệt đối.
+Outputs require risk assessment considering recipients, plausible auxiliary datasets, and use cases. Small-group thresholds or statistical checks are supporting tools, not absolute guarantees.
 
-## 24. Nối finding với classification, C/I/A và nghĩa vụ
+## 24. Linking findings to classification, C/I/A, and obligations
 
-Một finding chỉ là **tín hiệu** để classification và data owner review.
+A finding is only a **signal** for classification and data owner review.
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| **C** | Nếu dữ liệu lộ, ai bị ảnh hưởng và mức nào? |
-| **I** | Nếu giá trị bị sửa sai, nghiệp vụ nào bị tổn hại? |
-| **A** | Nếu dữ liệu không còn sẵn, quy trình thiết yếu nào gián đoạn? |
-| **Obligation** | Purpose, recipient, retention, contract hoặc điều kiện xử lý nào cần xét? |
+| **C** | If data is exposed, who is affected and to what degree? |
+| **I** | If values are altered erroneously, which operations are harmed? |
+| **A** | If data becomes unavailable, which essential processes are disrupted? |
+| **Obligation** | Which purpose, recipient, retention, contract, or processing conditions apply? |
 
-### 24.1. Candidate khác approved label
+### 24.1. Candidate differs from approved label
 
-Một chuỗi phone-like trong support_note có thể tạo proposed tag CONTACT_CANDIDATE. Steward/owner xác minh context trước khi đổi nhãn; trong lúc chờ có thể dùng baseline bảo thủ.
+A phone-like string in `support_note` may generate a proposed tag `CONTACT_CANDIDATE`. The steward/owner verifies context before changing labels; meanwhile, a conservative baseline can be applied.
 
-### 24.2. Không hạ nhãn nếu detector no-match
+### 24.2. Do not downgrade labels on detector no-match
 
-Tài liệu Restricted từ nguồn đáng tin không tự thành Public vì một parser không tìm thấy pattern. Phải có review nội dung, coverage, lineage, inference và approval.
+A Restricted document from a trusted source does not become Public simply because a parser found no pattern. Content, coverage, lineage, inference, and approval review are required.
 
-### 24.3. Label propagation cho bản sao
+### 24.3. Label propagation for copies
 
-CSV export, index, thumbnail, backup, log hoặc tài liệu test có thể chứa raw. Derived output được review riêng nếu đã biến đổi; không tự gắn Public chỉ vì mask một cột.
+CSV exports, indexes, thumbnails, backups, logs, or test documents may contain raw data. Derived outputs are reviewed separately if transformed; do not automatically mark Public just because one column was masked.
 
-### 24.4. Không tự suy nghĩa vụ pháp lý
+### 24.4. Do not infer legal obligations automatically
 
-Một detector thấy mã định danh không tự quyết định retention hoặc điều kiện xử lý. Các quyết định thuộc owner/Privacy/Legal theo phạm vi áp dụng.
+A detector spotting an identifier does not decide retention or processing conditions. Decisions belong to owners/Privacy/Legal within applicable scope.
 
-## 25. Thiết kế metadata finding an toàn và truy vết được
+## 25. Designing safe, traceable finding metadata
 
-Một kết quả nên có assetRef, detector/version, category, inspection status, confidence, controlled evidenceRef và owner review.
+A result should include `assetRef`, detector/version, category, inspection status, confidence, controlled `evidenceRef`, and owner review.
 
 ~~~json
 {
@@ -732,56 +732,56 @@ Một kết quả nên có assetRef, detector/version, category, inspection stat
 }
 ~~~
 
-### 25.1. Không mặc định lưu raw matchedValue
+### 25.1. Do not store raw matchedValue by default
 
-Nhiều bước chỉ cần category/count/ref. Khi reviewer cần giá trị gốc, có thể mở source có quyền thay vì gửi full payload vào ticket. Secret values nên được xử lý đặc biệt để tránh tái phát tán.
+Many steps only need category/count/ref. When reviewers need the original value, they can open the authorized source rather than sending full payloads to tickets. Secret values require special handling to prevent re-exposure.
 
-### 25.2. Confidence phải có định nghĩa
+### 25.2. Confidence must be defined
 
-Score 0,93 của model A không so trực tiếp với detector B nếu chưa calibration. Có thể dùng confidence bands, calibration reference và label source trust.
+A score of 0.93 from model A cannot be compared directly with detector B without calibration. Use confidence bands, calibration references, and label source trust.
 
-### 25.3. Inspection status phải độc lập finding
+### 25.3. Inspection status must be independent of findings
 
-FULLY_INSPECTED + NO_MATCH khác PARTIALLY_INSPECTED + NO_MATCH. Đây là phân biệt quan trọng để tránh tuyên bố dữ liệu an toàn sai sự thật.
+`FULLY_INSPECTED + NO_MATCH` differs from `PARTIALLY_INSPECTED + NO_MATCH`. This distinction is essential to avoid falsely declaring data safe.
 
-### 25.4. Reference vẫn có thể liên kết với cá nhân
+### 25.4. References can still be linkable to individuals
 
-Finding metadata cần ACL, retention, audit và deletion; opaque ID không tự vô danh.
+Finding metadata requires ACLs, retention, auditing, and deletion; opaque IDs are not automatically anonymous.
 
-## 26. Phối hợp confidence, labels và conflict
+## 26. Combining confidence, labels, and conflicts
 
-| Tín hiệu | Mức hữu ích | Cần thận trọng |
+| Signal | Usefulness | Caution Needed |
 |---|---|---|
-| Approved field label | Mạnh về policy metadata | Có thể stale/mislabel |
-| EDM match với source verified | Tốt cho membership | Reference refresh/deletion |
-| Regex + checksum | Tốt cho format | Không chứng minh thực thể |
-| Context keyword | Giảm false positive | Layout/language khác |
-| NER probability | Semantic signal | Calibration và drift |
-| OCR output | Phát hiện ảnh | Confidence OCR khác sensitivity |
-| Secret signature | Có thể mạnh | Không tự xác nhận token còn active |
-| Derived lineage | Dự báo ảnh hưởng | Transform có thể thay risk |
-| No-match trên scan partial | Không đủ | Bắt buộc báo coverage |
+| Approved field label | Strong for policy metadata | Can be stale/mislabeled |
+| EDM match against verified source | Good for membership | Reference refresh/deletion |
+| Regex + checksum | Good for format | Does not prove entity |
+| Context keyword | Reduces false positives | Layout/language variations |
+| NER probability | Semantic signal | Calibration and drift |
+| OCR output | Detects text in images | OCR confidence differs from sensitivity |
+| Secret signature | Can be strong | Does not confirm token is still active |
+| Derived lineage | Predicts impact | Transformations can alter risk |
+| No-match on partial scan | Insufficient | Must report coverage |
 
-### 26.1. Không cộng scores máy móc
+### 26.1. Do not add scores mechanically
 
-Regex, NER và EDM có thể cùng dựa trên một OCR text sai. Việc ba detector báo match không tạo ra ba chứng cứ độc lập. Fusion cần xem dependency và calibration.
+Regex, NER, and EDM may all operate on the same faulty OCR text. Three detectors reporting a match do not constitute three independent pieces of evidence. Fusion must account for dependency and calibration.
 
-### 26.2. Conflict rule
+### 26.2. Conflict rules
 
-- Label Restricted + no-match: vẫn bảo vệ theo label.
-- Label Public + verified secret: hold/review.
-- Label Unknown + no-match: không tự Public.
-- ML uncertain + impact cao: chuyển review.
-- OCR partial + content unknown: không báo CLEAN.
-- Known synthetic training context: review loại khỏi false-positive theo scope đã duyệt.
+- Restricted label + no-match: continue protecting per label.
+- Public label + verified secret: hold/review.
+- Unknown label + no-match: do not default to Public.
+- Uncertain ML + high impact: route to review.
+- Partial OCR + unknown content: do not report CLEAN.
+- Known synthetic training context: review to exclude false positives within approved scope.
 
-### 26.3. Detector không có thẩm quyền declassify
+### 26.3. Detectors lack authority to declassify
 
-Một confidence cao chỉ đề xuất data type; việc đổi nhãn, mở sharing, xóa dữ liệu hoặc sử dụng raw thuộc quy trình phê duyệt.
+High confidence only proposes a data type; changing labels, enabling sharing, deleting data, or using raw values belongs to the approval workflow.
 
-## 27. YAML cấu hình phát hiện: nguồn, detector, coverage và review
+## 27. Detection YAML configuration: sources, detectors, coverage, and review
 
-Cấu hình dưới đây là **minh họa**, không phải schema của một sản phẩm DLP cụ thể và không phải YAML metadata của bài học.
+The configuration below is **illustrative**, not a schema for a specific DLP product and not lesson metadata YAML.
 
 ~~~yaml
 detection_pipeline_id: SENSITIVE-DATA-DISCOVERY-EXAMPLE
@@ -917,19 +917,19 @@ review_triggers:
   - retention_or_deletion_change
 ~~~
 
-### 27.1. Policy-like YAML không tự hoạt động
+### 27.1. Policy-like YAML does not operate by itself
 
-Cần mapping sang engine runtime đã kiểm chứng, quyền scanner, file parsers, storage và telemetry. Không copy cấu hình ví dụ vào production.
+It must map to a verified runtime engine, scanner permissions, file parsers, storage, and telemetry. Do not copy example configurations straight into production.
 
-### 27.2. Exception trong detector không phải exception trong DLP enforcement
+### 27.2. Detector exceptions are not DLP enforcement exceptions
 
-Giảm false positives của một fixture synthetic không tự cho phép gửi dữ liệu thật ra external. Detection và quyết định sharing phải tách.
+Suppressing false positives for a synthetic fixture does not authorize sending real data externally. Detection and sharing decisions must remain separate.
 
-## 28. Fusion, dedup và phân biệt số lần match
+## 28. Fusion, deduplication, and distinguishing match counts
 
-Một phone có thể được phát hiện bởi metadata, regex, EDM và NER, nhưng vẫn là **một giá trị/cùng thực thể**.
+A single phone number may be detected by metadata, regex, EDM, and NER, yet remain **one value/same entity**.
 
-### 28.1. Những đơn vị số liệu khác nhau
+### 28.1. Distinct metric units
 
 - Detector hits.
 - Candidate spans.
@@ -937,25 +937,25 @@ Một phone có thể được phát hiện bởi metadata, regex, EDM và NER, 
 - Unique records/documents.
 - Unique assets.
 - Confirmed findings.
-- Events/operations có sensitive content.
+- Events/operations containing sensitive content.
 
-Không báo "4 khách bị lộ" chỉ vì bốn detector cùng match một trường.
+Do not report "4 customers exposed" simply because four detectors matched the same field.
 
-### 28.2. Dedup key có nguồn và version
+### 28.2. Deduplication keys with source and version
 
-Một dedup có thể dựa trên assetRef/recordRef, field path, span location, parser version và controlled normalized reference. Không dùng raw phone làm metric label hay dedup key in log.
+Deduplication can be based on `assetRef`/`recordRef`, field path, span location, parser version, and a controlled normalized reference. Do not use raw phone numbers as metric labels or logged deduplication keys.
 
-### 28.3. Tương quan không có nghĩa độc lập
+### 28.3. Correlation does not imply independence
 
-Regex và ML có thể cùng nhận OCR output sai. Fusion nên giữ tín hiệu gốc, điều kiện confidence và nguồn, tránh đánh giá quá cao.
+Regex and ML can both receive faulty OCR output. Fusion should preserve original signals, confidence conditions, and sources, avoiding overconfidence.
 
-### 28.4. Triage theo tác động
+### 28.4. Impact-based triage
 
-Một verified secret candidate trong production log có thể khẩn hơn hàng nghìn phone-like matches trong synthetic docs. Severity dựa vào source label, exposure, action, recipient, scope và khả năng tiếp tục dùng.
+A verified secret candidate in production logs may be more urgent than thousands of phone-like matches in synthetic docs. Severity is based on source label, exposure, action, recipient, scope, and continued usability.
 
-## 29. Java: detector email candidate không phát raw match
+## 29. Java: email candidate detector without emitting raw matches
 
-Ví dụ Java tập trung vào **metadata minimization**, không phải một parser email đầy đủ hoặc thư viện production.
+The Java example focuses on **metadata minimization**, not a full email parser or production library.
 
 ~~~java
 import java.util.regex.Matcher;
@@ -1005,21 +1005,21 @@ public final class EmailCandidateDetector {
 }
 ~~~
 
-### 29.1. Chuỗi có dạng email chưa chắc là dữ liệu nhạy cảm
+### 29.1. An email-like string is not necessarily sensitive data
 
-Code chỉ phát hiện candidate. Không nhận diện chính xác mọi email quốc tế, không xác minh địa chỉ có thật và không xét purpose/context.
+The code only detects candidates. It does not accurately recognize all international emails, does not verify whether an address exists, and does not evaluate purpose/context.
 
-### 29.2. FULLY_INSPECTED_FOR_THIS_PATTERN khác dữ liệu an toàn
+### 29.2. FULLY_INSPECTED_FOR_THIS_PATTERN differs from safe data
 
-Kết quả chỉ nói regex đã chạy xong trên text nhận được. Không khẳng định ảnh/PDF/secret/địa chỉ đã được scan.
+The result only states that the regex finished running on the received text. It does not assert that images/PDFs/secrets/addresses were scanned.
 
-### 29.3. Scope và resource bounds
+### 29.3. Scope and resource bounds
 
-Hàm giả định caller có quyền read approvedText. Production cần input size/time bounds, safe regex, parsers, streaming, audit và error handling; việc scanner không log match không tự chứng minh nguồn được truy cập hợp lệ.
+The function assumes the caller is authorized to read `approvedText`. Production needs input size/time bounds, safe regex, parsers, streaming, auditing, and error handling; a scanner not logging matches does not prove the source was accessed legitimately.
 
-## 30. SQL: metadata discovery và thống kê trong scope
+## 30. SQL: metadata discovery and scoped statistics
 
-SQL có thể dùng để tìm candidate fields hoặc thống kê theo mẫu mà không xuất raw dữ liệu nhạy cảm.
+SQL can be used to find candidate fields or compute pattern statistics without exporting raw sensitive data.
 
 ### 30.1. Metadata-first
 
@@ -1037,9 +1037,9 @@ WHERE column_name LIKE '%phone%'
    OR column_name LIKE '%address%';
 ~~~
 
-Column names không bảo đảm content. Cần scan JSON/free-text và lineage theo risk.
+Column names do not guarantee content. Scan JSON/free-text and lineage according to risk.
 
-### 30.2. Coarse signal trong hỗ trợ
+### 30.2. Coarse signal in support
 
 ~~~sql
 SELECT
@@ -1055,7 +1055,7 @@ WHERE tenant_id = :verified_tenant_id
   AND created_at < :approved_to_time;
 ~~~
 
-LIKE '%@%' chỉ là indicator rất yếu, không chứng minh email/PII. Không dùng query này làm detector duy nhất hoặc xuất raw notes ra bảng điều khiển rộng.
+`LIKE '%@%'` is only a very weak indicator and does not prove email/PII. Do not use this query as the sole detector or expose raw notes in broad dashboards.
 
 ### 30.3. Scan outcomes
 
@@ -1071,9 +1071,9 @@ WHERE observed_at >= :window_start
 GROUP BY detector_id, inspection_status;
 ~~~
 
-COUNT(*) đếm scan-result rows nếu schema như ví dụ; không tự là số unique assets. Cần định nghĩa grain và grouping.
+`COUNT(*)` counts scan-result rows under the example schema; it is not automatically the number of unique assets. Grain and grouping must be defined.
 
-## 31. Pseudocode pipeline phát hiện trong vùng tin cậy
+## 31. Detection pipeline pseudocode inside a trusted boundary
 
 ~~~text
 function detectSensitiveData(scanRequest):
@@ -1126,26 +1126,26 @@ function detectSensitiveData(scanRequest):
     return SCAN_COMPLETED_WITH_COVERAGE_REPORT
 ~~~
 
-### 31.1. Scanner là một principal có quyền giới hạn
+### 31.1. The scanner is a limited-privilege principal
 
-Không tự cấp toàn quyền DB và upload raw sang hệ thống bên ngoài. Quyền, purpose, nơi scan và retention của parsed content phải được quản trị.
+Do not grant full DB permissions and upload raw data to external systems. Permissions, purpose, scan location, and retention of parsed content must be governed.
 
-### 31.2. Parser failures không được coi no-match
+### 31.2. Parser failures must not be treated as no-match
 
-Nếu file encrypted hoặc timeout, ghi đúng status và risk handling. Không swallow exception rồi trả clean.
+If a file is encrypted or times out, record the accurate status and risk handling. Do not swallow exceptions and return clean.
 
-### 31.3. OCR text/file extraction là bản sao
+### 31.3. Extracted OCR text/files are copies
 
-Nếu parser tạo file tạm, có thể chứa thông tin nhạy cảm. Áp quyền, TTL, cleanup, no-raw-logging và giới hạn memory.
+If a parser creates temporary files, they may contain sensitive information. Apply permissions, TTL, cleanup, no-raw-logging, and memory limits.
 
-## 32. Precision, recall và false positives/negatives
+## 32. Precision, recall, and false positives/negatives
 
-Đo detector cần **ground truth được review** và xác định đơn vị đánh giá (span, field, record, document hoặc operation).
+Measuring a detector requires **reviewed ground truth** and a defined evaluation unit (span, field, record, document, or operation).
 
-| Thực tế | Detector Positive | Detector Negative |
+| Ground Truth | Detector Positive | Detector Negative |
 |---|---|---|
-| Có nội dung cần phát hiện | TP – đúng | FN – bỏ sót |
-| Không có nội dung cần phát hiện | FP – báo nhầm | TN – đúng không báo |
+| Contains target content | TP – correct detection | FN – missed |
+| Does not contain target content | FP – false alarm | TN – correct non-detection |
 
 ~~~text
 Precision = TP / (TP + FP)
@@ -1157,78 +1157,78 @@ False Negative Rate = FN / (FN + TP)
 F1 = 2 * Precision * Recall / (Precision + Recall)
 ~~~
 
-Nếu mẫu số bằng 0, phép đo không xác định; ghi N/A/undefined theo reporting rule thay vì tự coi bằng 100%.
+If the denominator is 0, the metric is undefined; record N/A/undefined per reporting rules rather than assuming 100%.
 
-### 32.1. Precision cao nhưng recall thấp
+### 32.1. High precision but low recall
 
-Detector chỉ bắt secret có prefix đặc trưng, tất cả đúng nhưng bỏ sót formats khác. Không thể kết luận bảo vệ tốt chỉ từ precision.
+A detector only catches secrets with distinctive prefixes—all accurate, yet missing other formats. Strong protection cannot be concluded from precision alone.
 
-### 32.2. Recall cao nhưng precision thấp
+### 32.2. High recall but low precision
 
-Regex nhận mọi số dài là phone có thể bắt nhiều trường hợp nhưng báo nhầm order IDs, UUID hoặc synthetic data, làm người vận hành mệt mỏi.
+A regex matching every long number as a phone catches many cases but falsely flags order IDs, UUIDs, or synthetic data, causing operator fatigue.
 
-### 32.3. Theo dõi từng source/category
+### 32.3. Track per source/category
 
-Đo theo tiếng Việt/Anh, file format, OCR quality, database notes, API payload, log, cloud/email và các kiểu secret/identity khác nhau. Một global score có thể che sự yếu kém ở một nguồn quan trọng.
+Measure across Vietnamese/English, file formats, OCR quality, database notes, API payloads, logs, cloud/email, and distinct secret/identity types. A single global score can mask weakness in a critical source.
 
-### 32.4. Ground truth có thể có bất đồng
+### 32.4. Ground truth can have disagreement
 
-Reviewer cần rubric, adjudication và ghi rõ những ví dụ chưa xác định. Đừng để detector tự gắn label cho test set rồi dùng chính label đó chứng minh performance.
+Reviewers need a rubric, adjudication, and clear marking of uncertain examples. Never let a detector label its own test set and then use those labels to prove performance.
 
-## 33. Thiết kế tập kiểm thử đại diện và phương pháp sampling
+## 33. Designing representative test suites and sampling methods
 
-Một detector được kiểm tra chỉ với năm chuỗi đẹp có thể đạt điểm cao trên demo và thất bại trong production. Cần bộ dữ liệu đánh giá **đa dạng nguồn, định dạng, ngôn ngữ, loại dữ liệu, rủi ro và trường hợp phủ định**.
+A detector tested only on five clean strings may score well in demos and fail in production. Evaluation datasets must cover **diverse sources, formats, languages, data types, risks, and negative cases**.
 
-### 33.1. Bộ test gồm positive, negative và ambiguous
+### 33.1. Test sets include positive, negative, and ambiguous cases
 
-| Nhóm | Ví dụ giả lập | Kỳ vọng |
+| Group | Synthetic Example | Expected |
 |---|---|---|
-| **Positive trực tiếp** | Phone ở cột recipient_phone có nhãn đã duyệt | Candidate đúng loại, coverage đầy đủ |
-| **Positive ngoài schema** | Email khách trong free-text note | Finding, review owner |
-| **Positive secret** | Fake secret theo cấu trúc test | Secret candidate, không log raw |
-| **Negative giống format** | Order ID mười chữ số | Không xác nhận là phone thật chỉ vì regex |
-| **Negative synthetic** | demo@example.test trong tài liệu đào tạo | Không gắn kết luận cá nhân thật khi context rõ |
-| **Ambiguous** | Tên riêng có thể là sản phẩm hoặc người | Review/uncertain |
-| **Partial** | Archive không có password giải mã | PARTIAL/UNSCANNABLE, không clean |
-| **Multilingual** | Tiếng Việt có dấu/không dấu và tiếng Anh | Không bỏ sót có hệ thống |
-| **OCR** | Scan mờ/nghiêng chứa text giả | Ghi confidence/coverage đúng |
-| **Schema drift** | Field mới trong JSON array | Phát hiện hoặc flag unknown |
-| **Label conflict** | Public label nhưng chứa fake token marker | Review mismatch |
-| **Derived risk** | Aggregate nhóm một record | Review linkability ngoài regex |
+| **Direct positive** | Phone in labeled `recipient_phone` column | Correct candidate type, full coverage |
+| **Out-of-schema positive** | Customer email in free-text note | Finding, owner review |
+| **Secret positive** | Fake secret matching test structure | Secret candidate, no raw logging |
+| **Format-similar negative** | Ten-digit Order ID | Not confirmed as real phone from regex alone |
+| **Synthetic negative** | `demo@example.test` in training guide | Not tagged as real personal data when context is clear |
+| **Ambiguous** | Proper noun that could be a product or person | Review/uncertain |
+| **Partial** | Password-protected archive without password | PARTIAL/UNSCANNABLE, not clean |
+| **Multilingual** | Vietnamese with/without diacritics and English | No systematic misses |
+| **OCR** | Blurry/skewed scan containing synthetic text | Accurate confidence/coverage recorded |
+| **Schema drift** | New field in JSON array | Detected or flagged unknown |
+| **Label conflict** | Public label containing fake token marker | Mismatch review |
+| **Derived risk** | Aggregate with single-record group | Inference review beyond regex |
 
-### 33.2. Không chỉ chọn những file dễ scan
+### 33.2. Do not select only easy-to-scan files
 
-Nếu bộ đánh giá chỉ có plain text, detector trông tốt nhưng không có bằng chứng trên ảnh, PDF, Office, email hay archives. Chia tập theo formats và báo rõ unsupported/partial cases.
+If an evaluation set contains only plain text, the detector looks good while lacking evidence on images, PDFs, Office files, emails, or archives. Partition sets by format and report unsupported/partial cases clearly.
 
 ### 33.3. Sampling bias
 
-Chỉ lấy records từ một tenant, ngôn ngữ, thời gian hoặc pipeline thường sạch có thể không đại diện. Cần stratified/targeted sampling theo nguồn, rủi ro, thời gian, miền dữ liệu và các ca ngoại lệ; ghi phương pháp, kích thước và confidence/uncertainty.
+Sampling records from only one tenant, language, timeframe, or typically clean pipeline may not be representative. Use stratified/targeted sampling across sources, risk tiers, time, data domains, and edge cases; document method, sample size, and confidence/uncertainty.
 
-### 33.4. Tách train/tune/test
+### 33.4. Separate train/tune/test
 
-Nếu dùng ML hoặc tuned rules, phải tránh dùng cùng tập dữ liệu để tinh chỉnh rồi tuyên bố đánh giá độc lập. Có holdout test set và kiểm tra drift trên dữ liệu mới đã được cấp phép.
+When using ML or tuned rules, avoid tuning on a dataset and then claiming independent evaluation on the same set. Maintain a holdout test set and monitor drift on newly authorized data.
 
-### 33.5. Dữ liệu test không nhất thiết phải lấy từ production
+### 33.5. Test data does not need to come from production
 
-Ưu tiên synthetic và các mẫu đã được chuẩn hóa/an toàn. Trường hợp cần đánh giá lỗi phát sinh trong dữ liệu thật phải có phạm vi, quyền, data minimization, evidence controls và deletion kế hoạch rõ.
+Prefer synthetic and standardized/safe samples. When investigating failures in real data is necessary, enforce strict scope, authorization, data minimization, evidence controls, and clear deletion plans.
 
-## 34. Threshold, calibration và quy trình human review
+## 34. Thresholds, calibration, and human review workflows
 
-Một pipeline có thể phải quyết định **khi nào tự gắn candidate, khi nào đưa review, khi nào escalates**.
+A pipeline may need to decide **when to automatically raise a candidate, when to route for review, and when to escalate**.
 
-### 34.1. Không coi điểm 0,9 là 90% chính xác
+### 34.1. Do not treat a 0.9 score as 90% accuracy
 
-Một classifier output 0.9 có thể chưa được calibrated. Cần đánh giá calibration theo data source/language/category và report expected error band phù hợp; không dùng score như xác suất pháp lý.
+A classifier output of 0.9 may be uncalibrated. Evaluate calibration per data source/language/category and report appropriate expected error bands; never treat raw scores as legal probabilities.
 
-### 34.2. Ngưỡng theo chi phí lỗi
+### 34.2. Error-cost-based thresholds
 
-- Với verified secret candidate trên external export, false negative có thể nguy hiểm hơn việc tạm hold một fixture.
-- Với các tên người trong tài liệu nội bộ, quá nhiều false positive có thể phá workflow.
-- Với candidate cần declassification, yêu cầu evidence và người duyệt thay vì tự động theo threshold.
+- For verified secret candidates in external exports, a false negative can be far worse than temporarily holding a fixture.
+- For person names in internal documents, excessive false positives can disrupt workflows.
+- For candidates requiring declassification, require evidence and human approval rather than relying automatically on thresholds.
 
-Ngưỡng cần do owner/security và các đội nghiệp vụ thẩm định theo **tác động**, không lấy số điểm tùy ý.
+Thresholds must be validated by owners/security and business teams based on **impact**, not arbitrary numbers.
 
-### 34.3. State machine cho finding
+### 34.3. Finding state machine
 
 ~~~mermaid
 flowchart TD
@@ -1248,190 +1248,190 @@ flowchart TD
     J --> M["Versioned evaluation corpus"]
 ~~~
 
-### 34.4. Reviewer phải có quyền xem evidence
+### 34.4. Reviewers must be authorized to view evidence
 
-Không gửi full contact/credential tới mọi thành viên nhóm triage. Review case nên mặc định chỉ metadata và link tới source có RBAC/ABAC; elevated access cần purpose, audit và thời hạn.
+Do not send full contact details/credentials to every triage member. Review cases should default to metadata and links to the source protected by RBAC/ABAC; elevated access requires purpose, auditing, and time limits.
 
-### 34.5. Phân biệt loại kết luận
+### 34.5. Distinguish conclusion types
 
-Có thể có CONFIRMED_SENSITIVE, FALSE_POSITIVE, INSUFFICIENT_EVIDENCE, ALREADY_PROTECTED, CORRECTED_AT_SOURCE hoặc OUT_OF_SCOPE. **Chưa xác minh** không đồng nghĩa **false positive**.
+Outcomes may include `CONFIRMED_SENSITIVE`, `FALSE_POSITIVE`, `INSUFFICIENT_EVIDENCE`, `ALREADY_PROTECTED`, `CORRECTED_AT_SOURCE`, or `OUT_OF_SCOPE`. **Unverified** does not mean **false positive**.
 
-## 35. Tuning và quản trị false positives/false negatives
+## 35. Tuning and managing false positives/false negatives
 
-### 35.1. Cách giảm false positives mà không mở rộng rủi ro
+### 35.1. Reducing false positives without widening risk
 
-- Thêm context keywords/proximity có căn cứ.
-- Kết hợp schema/label với pattern.
-- Thêm validators/checksums phù hợp domain.
-- Dùng EDM khi reference có thể được quản trị.
-- Phân biệt synthetic fixture và production source bằng provenance đáng tin.
-- Điều chỉnh threshold riêng theo data type/source.
-- Dùng human review cho ca có độ bất định cao.
-- Quản trị exception có expiry và scope nhỏ.
+- Add well-grounded context keywords/proximity rules.
+- Combine schemas/labels with patterns.
+- Add domain-appropriate validators/checksums.
+- Use EDM where references can be governed.
+- Distinguish synthetic fixtures from production sources using trusted provenance.
+- Tune thresholds per data type/source.
+- Use human review for high-uncertainty cases.
+- Govern exceptions with expirations and narrow scope.
 
-Không chỉ tắt detector vì “alert ồn” hoặc đưa toàn bộ domain/workspace vào global allowlist.
+Do not simply disable detectors due to "noisy alerts" or place entire domains/workspaces on a global allowlist.
 
-### 35.2. Cách tìm false negatives
+### 35.2. Finding false negatives
 
-- Kiểm thử file formats và kênh chưa bao phủ.
-- Dùng synthetic cases với Unicode/diacritics/formatting lạ.
-- Kiểm tra OCR, archives, nested JSON, free text.
-- So sánh finding counts với known source labels/ground truth.
-- Sampling các trường được báo CLEAN theo quyền.
-- Đánh giá logs hoặc incidents nơi data đã rời policy.
-- Theo dõi detector/model version drift và stale reference indexes.
+- Test uncovered file formats and channels.
+- Use synthetic cases with unusual Unicode/diacritics/formatting.
+- Test OCR, archives, nested JSON, and free text.
+- Compare finding counts against known source labels/ground truth.
+- Sample fields reported as CLEAN under proper authorization.
+- Review logs or incidents where data left policy boundaries.
+- Monitor detector/model version drift and stale reference indexes.
 
-### 35.3. False negative không tự hiện trong số alert
+### 35.3. False negatives do not appear in alert counts
 
-Nếu chỉ nhìn các finding đã được sinh, ta không biết những gì bị bỏ sót. Cần ground-truth evaluation, sampling và kiểm tra coverage, không chỉ dashboard alert volume.
+Looking only at generated findings reveals nothing about what was missed. Ground-truth evaluation, sampling, and coverage checks are required—not just alert-volume dashboards.
 
 ### 35.4. Versioned tuning
 
-Mỗi thay đổi pattern, model, parser, threshold hoặc label fusion phải có version, test vectors, người duyệt, rollout plan và rollback safety. Một regression làm bỏ sót secret có thể nghiêm trọng dù precision tăng.
+Every change to patterns, models, parsers, thresholds, or label fusion requires versioning, test vectors, approvers, rollout plans, and rollback safety. A regression that misses secrets can be severe even if overall precision rises.
 
-### 35.5. Đừng optimize chỉ một số
+### 35.5. Do not optimize a single metric
 
-Chất lượng cần xem **precision, recall, false negatives theo severity, coverage, processing latency và tác động tới workflow**. Không tối ưu alert count làm mục tiêu duy nhất.
+Quality requires tracking **precision, recall, false negatives by severity, coverage, processing latency, and workflow impact**. Never optimize alert count as the sole objective.
 
-## 36. Performance, scan scheduling và resource limits
+## 36. Performance, scan scheduling, and resource limits
 
-Một chiến dịch discovery trên toàn data lake có thể tốn chi phí và tạo tải lớn. Pipeline phát hiện phải có khả năng chạy **mà không nhân đôi toàn dữ liệu một cách không kiểm soát**.
+A discovery campaign across a data lake can be expensive and generate heavy load. Detection pipelines must operate **without uncontrollably duplicating all data**.
 
-### 36.1. Scan từng lớp
+### 36.1. Tiered scanning
 
-1. Metadata/catalog scan để xác định assets/fields.
-2. Sample theo approved scope.
-3. Targeted content scan các vùng rủi ro cao.
-4. Incremental scan khi schema/content/label thay đổi.
-5. Deep scan có kiểm soát cho file/notes/archives phức tạp.
-6. Re-scan khi detector version mới hoặc có sự cố.
+1. Metadata/catalog scans to identify assets/fields.
+2. Sampling within approved scope.
+3. Targeted content scans on high-risk areas.
+4. Incremental scans on schema/content/label changes.
+5. Controlled deep scans for complex files/notes/archives.
+6. Re-scans on new detector versions or incidents.
 
-### 36.2. Đo scanner health và coverage
+### 36.2. Measuring scanner health and coverage
 
-Các số liệu hữu ích:
+Useful metrics:
 - Bytes/records/files eligible.
 - Bytes/records/files fully inspected.
 - Partial/timeout/unscannable counts.
-- Parser errors theo format.
-- OCR coverage/quality theo mẫu.
-- Scan lag so với thay đổi dữ liệu.
+- Parser errors by format.
+- OCR coverage/quality by sample.
+- Scan lag relative to data changes.
 - Reference/label freshness.
-- Worker retries và duplicate findings.
-- Resource usage/time window và queue delay.
+- Worker retries and duplicate findings.
+- Resource usage/time windows and queue delays.
 
-### 36.3. Không để scanner gây availability incident
+### 36.3. Prevent scanners from causing availability incidents
 
-Scan hàng triệu files mà không giới hạn I/O có thể ảnh hưởng nghiệp vụ. Cần scheduling, rate limits, resource budgets, concurrency và isolation. Với action rủi ro cao, phải có fail-safe hoặc hold theo policy thay vì tự allow khi scanner quá tải.
+Scanning millions of files without I/O limits can impact operations. Apply scheduling, rate limits, resource budgets, concurrency controls, and isolation. For high-risk actions, enforce fail-safe or hold per policy rather than auto-allowing when scanners are overloaded.
 
-### 36.4. Scan partial phải báo đúng
+### 36.4. Partial scans must be reported accurately
 
-Một file rất lớn chỉ được scan 20% không thể được gắn FULLY_INSPECTED. Ghi phạm vi và reason để owner quyết định rescan hoặc xử lý.
+A huge file scanned only 20% cannot be marked `FULLY_INSPECTED`. Record scope and reason so owners can decide on re-scanning or handling.
 
-### 36.5. Không dùng temporary raw storage không quản lý
+### 36.5. Avoid unmanaged temporary raw storage
 
-Parser/OCR/decompression có thể tạo bản sao trong object store hoặc temp files. Chỉ dùng vùng được cấp phép, mã hóa nếu thích hợp, quyền, TTL, secure cleanup và monitoring.
+Parsers/OCR/decompression may create copies in object stores or temp files. Use only authorized locations, encryption where appropriate, access controls, TTLs, secure cleanup, and monitoring.
 
-## 37. Data minimization ngay trong hoạt động phát hiện
+## 37. Data minimization within detection operations
 
-DLP/discovery xử lý dữ liệu nhằm bảo vệ dữ liệu. Điều này không biến scanner thành ngoại lệ vô hạn với minimization.
+DLP/discovery processes data in order to protect data. This does not make the scanner an unlimited exception to minimization.
 
-### 37.1. Chọn mức đọc cần thiết
+### 37.1. Read only to the necessary depth
 
-- Có thể bắt đầu từ catalog/metadata thay vì đọc raw rows.
-- Với rule format, có thể đọc đúng field trong phạm vi được duyệt.
-- Với BI risk, có thể chỉ cần aggregation/grain metadata.
-- Nếu cần raw text, xử lý trong trusted boundary và tránh export ra third-party.
-- Chỉ reviewer có nhu cầu mới được mở evidence.
-- Không tự giữ full file “để huấn luyện detector sau này”.
+- Start from catalogs/metadata instead of reading raw rows.
+- For format rules, read only fields within approved scope.
+- For BI risk, aggregation/grain metadata may suffice.
+- If raw text is needed, process within a trusted boundary and avoid exporting to third parties.
+- Only reviewers with a need may open evidence.
+- Do not retain full files indefinitely "to train detectors later."
 
-### 37.2. Finding metadata không cần raw value
+### 37.2. Finding metadata does not need raw values
 
-Một kết quả có thể ghi "15 phone candidates trong support_notes" với assetRef, rule version và controlled reference. Nếu evidence được lưu, nó phải có classification và retention tương ứng.
+A result can state `"15 phone candidates in support_notes"` with `assetRef`, rule version, and controlled reference. If evidence is stored, it must carry corresponding classification and retention.
 
-### 37.3. Các kho phải bảo vệ
+### 37.3. Stores that must be protected
 
-| Kho phát sinh | Rủi ro | Biện pháp |
+| Generated Store | Risk | Controls |
 |---|---|---|
-| Scan job queue | Request chứa raw payload | Chỉ refs/scope, không full data |
-| Parsed text/OCR cache | Bản sao free text | TTL, quyền, cleanup |
-| EDM reference index | Tập contact/ID nhạy cảm | Protected index, refresh/deletion |
-| Finding database | Metadata có thể linkable | RBAC/ABAC, retention |
-| Review case | Reviewer copy snippets | Controlled evidence vault |
-| SIEM/APM | Alert gửi diện rộng | Metadata-only default |
-| Model evaluation | Training examples thật | Synthetic/approved transformations |
-| Backup | Snapshot của findings và evidence | Rotation, deletion revalidation |
+| Scan job queue | Requests containing raw payloads | Refs/scope only, no full data |
+| Parsed text/OCR cache | Free-text copies | TTL, permissions, cleanup |
+| EDM reference index | Sensitive contact/ID sets | Protected index, refresh/deletion |
+| Finding database | Potentially linkable metadata | RBAC/ABAC, retention |
+| Review case | Reviewers copying snippets | Controlled evidence vault |
+| SIEM/APM | Broadly distributed alerts | Metadata-only default |
+| Model evaluation | Real training examples | Synthetic/approved transformations |
+| Backup | Snapshots of findings and evidence | Rotation, deletion revalidation |
 
-### 37.4. Third-party scanner là recipient
+### 37.4. Third-party scanners are recipients
 
-Nếu data phải gửi tới một DLP/AI vendor để phân loại, phải xét provider, nơi xử lý, access, purpose, subprocessor, logs và retention. Không dùng từ “security scanner” để tự bỏ review.
+If data must be sent to a DLP/AI vendor for classification, assess the provider, processing location, access, purpose, subprocessors, logs, and retention. Never use the label "security scanner" to bypass review.
 
-### 37.5. Dữ liệu của nhân viên
+### 37.5. Employee data
 
-Logs, files và activities có thể có thông tin cá nhân của nhân viên và đối tác. Thiết kế giám sát theo mục đích, giới hạn scope và transparency theo quy trình/nghĩa vụ phù hợp; không mặc định thu mọi hành vi của mọi người.
+Logs, files, and activities may contain personal information of employees and partners. Design monitoring with defined purpose, narrow scope, and transparency per applicable procedures/obligations; do not indiscriminately collect every action of every person.
 
-## 38. Retention, deletion, backup và re-scan
+## 38. Retention, deletion, backups, and re-scanning
 
-Detection tạo ra **metadata, indexes, snippets, findings, tickets và data copies**; tất cả đều có vòng đời.
+Detection generates **metadata, indexes, snippets, findings, tickets, and data copies**; all of them have lifecycles.
 
-### 38.1. Khi dữ liệu gốc được sửa
+### 38.1. When source data is corrected
 
-Nếu support_note đã được loại bỏ phone thừa, finding cần cập nhật trạng thái (resolved/corrected) và re-scan nếu cần. Không tiếp tục quảng bá finding cũ như đang tồn tại.
+If an unnecessary phone number is removed from `support_note`, the finding's status must be updated (resolved/corrected) and re-scanned if needed. Do not keep surfacing old findings as still active.
 
-### 38.2. Khi dữ liệu gốc bị xóa hợp lệ
+### 38.2. When source data is legitimately deleted
 
-- Xác định reference/index nào cần cập nhật.
-- Xóa hoặc giảm dữ liệu trong evidence/quarantine theo policy.
-- Đồng bộ deletion state với EDM/index nơi phù hợp.
-- Kiểm tra cache, search, AI embeddings, BI exports và backups.
-- Ghi việc xử lý trong audit tối thiểu.
-- Nếu có legal hold hợp lệ, xử lý ngoại lệ đúng scope/thời hạn và quyền.
+- Identify which references/indexes require updating.
+- Delete or reduce data in evidence/quarantine per policy.
+- Synchronize deletion states with EDM/indexes where appropriate.
+- Check caches, search, AI embeddings, BI exports, and backups.
+- Record handling in minimal audit logs.
+- If a valid legal hold exists, process the exception within proper scope/duration and authority.
 
-### 38.3. Restore snapshot cũ
+### 38.3. Restoring old snapshots
 
-Sau restore, labels/ACL/retention/deletion state có thể stale. Trước khi mở dữ liệu cho consumers, tái áp policy hiện hành, không hồi sinh records đã xóa hợp lệ rồi báo “được detector phân loại đúng”.
+After a restore, labels/ACLs/retention/deletion states may be stale. Before reopening data to consumers, re-apply current policies rather than resurrecting legitimately deleted records and claiming "the detector classified them correctly."
 
-### 38.4. Không giữ reference để tránh bỏ sót bằng mọi giá
+### 38.4. Do not retain references at all costs to avoid misses
 
-Một EDM index có thể stale hoặc tiếp tục chứa thông tin liên kết từ dữ liệu hết purpose. Phải có refresh/delete process; detection recall không phải lý do lưu raw customer data vô hạn.
+An EDM index can become stale or continue holding linkable info from data whose purpose has expired. A refresh/delete process is mandatory; detection recall is not a justification for retaining raw customer data indefinitely.
 
-### 38.5. Redaction không tự xóa raw source
+### 38.5. Redaction does not delete raw sources
 
-Một tài liệu đã redacted để gửi không đồng nghĩa source copies, version history, thumbnails, OCR cache hoặc file export cũ đã hết tồn tại. Cần lineage và downstream handling.
+A document redacted for sending does not mean source copies, version history, thumbnails, OCR caches, or old export files have disappeared. Lineage and downstream handling are required.
 
-## 39. Quy trình phản ứng khi phát hiện dữ liệu thật nằm sai chỗ
+## 39. Incident response workflow when real data is misplaced
 
-Ví dụ detector nhận diện một credential thật trong logs hoặc danh sách contact trong bucket có quyền quá rộng.
+For example, a detector identifies a real credential in logs or a contact list in an overly permissive bucket.
 
-### 39.1. Triage và containment
+### 39.1. Triage and containment
 
-1. Xác minh detection và inspection coverage.
-2. Kiểm tra source/asset owner và classification.
-3. Xác định nơi dữ liệu đang lưu, quyền effective và người nhận.
-4. Phân biệt việc **đã lộ** với **chỉ đang lưu sai nơi**.
-5. Contain: giảm quyền, chặn phát hành, tắt logging raw, cô lập file phù hợp.
-6. Nếu secret thật có nguy cơ lộ, kích hoạt đánh giá revoke/rotate.
-7. Đánh giá tác động C/I/A và nghĩa vụ cùng Security/Privacy/Legal theo phạm vi.
-8. Sửa nguyên nhân tại nguồn: DTO, logging, form, validation, ETL hoặc ACL.
-9. Re-scan và reconcile bản sao downstream.
-10. Đóng issue kèm evidence, những gì đã xác minh và những gì còn chưa biết.
+1. Verify detection and inspection coverage.
+2. Check source/asset owner and classification.
+3. Determine where data is stored, effective permissions, and recipients.
+4. Distinguish **confirmed exposure** from **merely misplaced storage**.
+5. Contain: restrict permissions, block release, disable raw logging, isolate files appropriately.
+6. If a real secret is at risk of exposure, trigger revoke/rotation assessment.
+7. Assess C/I/A impact and obligations with Security/Privacy/Legal within scope.
+8. Fix root cause at the source: DTO, logging, form, validation, ETL, or ACL.
+9. Re-scan and reconcile downstream copies.
+10. Close the issue with evidence, what was verified, and what remains unknown.
 
-### 39.2. Finding không tự là confirmed breach
+### 39.2. A finding is not automatically a confirmed breach
 
-Một regex match trong test artifact chưa chứng minh có sự cố; một file Restricted đang lưu trong kho được phân quyền có thể hoàn toàn đúng mục đích. Incident severity phải dựa trên nội dung đã xác minh, scope, action và exposure.
+A regex match in a test artifact does not prove an incident; a Restricted file stored in a properly permissioned repository may be completely within purpose. Incident severity must be based on verified content, scope, action, and exposure.
 
-### 39.3. Có phát hiện sau khi gửi thì phải nói rõ
+### 39.3. Post-send detection must be reported accurately
 
-Nếu scanner chỉ tìm file sau khi đã upload ra SaaS, không thể khẳng định đã ngăn transfer. Phải đánh giá thời gian phơi nhiễm, downloads, recipients, bản sao và containment.
+If a scanner only finds a file after it was uploaded to SaaS, do not claim the transfer was prevented. Assess exposure window, downloads, recipients, copies, and containment.
 
-### 39.4. Không nhân đôi raw evidence khi điều tra
+### 39.4. Do not duplicate raw evidence during investigation
 
-Một cách xử lý sai là chuyển toàn file bị phát hiện sang email/chats nhóm rộng. Dùng controlled evidenceRef và review workspace được phân quyền.
+A common mistake is forwarding the entire detected file to broad group emails/chats. Use controlled `evidenceRef` and an authorized review workspace.
 
-## 40. Case study: phát hiện contact và secret trong hệ thống giao hàng
+## 40. Case study: detecting contacts and secrets in a delivery system
 
-### 40.1. Hệ thống
+### 40.1. System
 
-Một doanh nghiệp quản lý đơn qua Order API, Support Portal, Delivery App, data warehouse, search index, log aggregator và AI assistant. Source có:
+An enterprise manages orders across Order API, Support Portal, Delivery App, data warehouse, search index, log aggregator, and AI assistant. Sources include:
 
 ~~~text
 order_ref             INTERNAL
@@ -1443,330 +1443,328 @@ support_note          UNKNOWN_UNSTRUCTURED
 daily_delivery_count  DERIVED_REVIEW_REQUIRED
 ~~~
 
-Nhãn và tên trường minh họa; không mặc định tương ứng policy công ty thật.
+Labels and field names are illustrative; do not assume they match a real company's policy.
 
-### 40.2. Vấn đề phát hiện
+### 40.2. Discovered issues
 
-Trong một đợt catalog scan, data steward thấy support_note chưa có classification. Một sample parser phát hiện phone-like candidates; một số ticket chứa địa chỉ và một secret có định dạng gần giống credential trong log exception. Một BI report không chứa phone nhưng nhóm quá nhỏ để chia sẻ rộng.
+During a catalog scan, a data steward notices `support_note` lacks classification. A sample parser detects phone-like candidates; some tickets contain addresses and a credential-like secret in exception logs. A BI report contains no phones, yet groups are too small for broad sharing.
 
-### 40.3. Áp detector theo từng nguồn
+### 40.3. Applying detectors by source
 
-| Nguồn | Detector phù hợp | Bằng chứng/giới hạn |
+| Source | Appropriate Detector | Evidence/Limitation |
 |---|---|---|
-| recipient_phone | Schema label + verified source | Nhãn đã biết; cần quyền kiểm tra |
-| support_note | Context regex + NER + sample review | Không thể coi mọi match là phone thật |
-| attachment PDF | Text layer/OCR + format coverage | Có thể có scanned pages mờ |
-| logging | Secret pattern + structured field audit | Không ghi raw secret vào alert |
-| warehouse report | Lineage + small-group inference review | Không thể chỉ dùng regex |
-| AI prompt | Outbound content checks + ACL | Phải lọc trước model call |
-| search index | Index schema + document labels | Snippets và cached indexes |
-| dev/test snapshot | Inventory + source label comparison | Ưu tiên synthetic/approved data |
+| `recipient_phone` | Schema label + verified source | Known label; requires permission check |
+| `support_note` | Context regex + NER + sample review | Cannot treat every match as a real phone |
+| Attachment PDF | Text layer/OCR + format coverage | May contain blurry scanned pages |
+| Logging | Secret pattern + structured field audit | Do not write raw secret into alerts |
+| Warehouse report | Lineage + small-group inference review | Cannot rely solely on regex |
+| AI prompt | Outbound content checks + ACL | Must filter before model call |
+| Search index | Index schema + document labels | Snippets and cached indexes |
+| Dev/test snapshot | Inventory + source label comparison | Prefer synthetic/approved data |
 
-### 40.4. Quy trình xử lý cụ thể
+### 40.4. Specific remediation workflow
 
-1. Xác nhận scope và owner của support_note/log/BI report.
-2. Scan theo purpose được duyệt, tạo findings **không chứa raw values**.
-3. Tách phone-like synthetic candidates khỏi contacts thực nhờ context và source data.
-4. Xem xét secret candidate trong vùng quyền, xác minh có phải credential thật không; nếu có rủi ro, thực hiện revoke/rotate theo quy trình.
-5. Sửa Support API để ngăn raw secrets/contacts không cần vào notes.
-6. Tắt raw payload logging ở điểm phát sinh, kiểm soát logs cũ.
-7. Gắn classification tags và field-level access đúng.
-8. BI chuyển sang aggregate được đánh giá inference trước chia sẻ.
-9. RAG/AI chỉ nhận approved fields/document fragments.
-10. Quản trị deletion/retention của source, logs, findings, OCR cache và EDМ index.
-11. Chạy regression tests bằng synthetic values.
-12. Re-scan scoped assets và ghi tình trạng phần còn chưa inspect.
+1. Confirm scope and owners of `support_note`/logs/BI reports.
+2. Scan under approved purpose, generating findings **without raw values**.
+3. Separate synthetic phone-like candidates from real contacts using context and source data.
+4. Inspect secret candidates in an authorized zone, verify whether they are real credentials; if at risk, revoke/rotate per procedure.
+5. Fix Support API to prevent unnecessary raw secrets/contacts from entering notes.
+6. Disable raw payload logging at the source and govern legacy logs.
+7. Apply accurate classification tags and field-level access controls.
+8. Convert BI to aggregates evaluated for inference before sharing.
+9. Allow RAG/AI to receive only approved fields/document fragments.
+10. Govern deletion/retention of sources, logs, findings, OCR caches, and EDM indexes.
+11. Run regression tests with synthetic values.
+12. Re-scan scoped assets and record status for uninspected portions.
 
-### 40.5. Bằng chứng hoàn tất
+### 40.5. Completion evidence
 
-- Các fields mới có owner/label/rule ID.
-- Detector coverage có đủ thông tin format/version.
-- Đã phân biệt confirmed findings/false positives/unknown.
-- Không còn raw secret trong log **phát sinh mới** sau fix; lịch sử được xử lý theo incident/retention.
-- Effective ACL và API response field-level đã kiểm chứng.
-- UI masked không nhận raw ngoài quyền.
-- Data mart/AI context không chứa field thừa.
-- Có test synthetic và số liệu precision/recall phù hợp.
-- Đã xem ảnh hưởng tới backups, data exports và index.
-- Không giữ raw evidence vô thời hạn chỉ để nâng accuracy detector.
+- New fields have owner/label/rule IDs.
+- Detector coverage includes complete format/version details.
+- Confirmed findings, false positives, and unknowns are distinguished.
+- No raw secrets appear in **newly generated** logs post-fix; historical logs are handled per incident/retention procedures.
+- Effective ACLs and field-level API responses are verified.
+- Masked UI receives no unauthorized raw data.
+- Data marts/AI contexts contain no excess fields.
+- Synthetic tests and appropriate precision/recall metrics exist.
+- Impact on backups, data exports, and indexes has been reviewed.
+- Raw evidence is not kept indefinitely solely to boost detector accuracy.
 
-## 41. Anti-pattern phổ biến khi phát hiện dữ liệu nhạy cảm
+## 41. Common anti-patterns in sensitive data detection
 
-| Anti-pattern | Hậu quả | Cách cải thiện |
+| Anti-pattern | Consequence | Improvement |
 |---|---|---|
-| "Có regex là đã phát hiện PII" | FP/FN lớn | Context, metadata, validators, review |
-| Regex match = dữ liệu thật | Nhầm test order ID với phone | Candidate vs confirmed |
-| No match = Public | Bỏ nhãn, OCR, archive và unknown | Coverage + approved labels |
-| Confidence 0,99 = luật chắc chắn | Sai nghĩa vụ và authority | Calibration, owner review |
-| Chỉ scan dữ liệu cấu trúc | Bỏ notes, email, PDF và logs | Unstructured/multimodal coverage |
-| Chỉ scan email | Bỏ API, BI, cloud, AI và endpoint | Data-flow inventory |
-| Chỉ scan UI rendered text | Raw có trong API/browser state | Server field-level checks |
-| Label lấy từ tên folder | Inheritance sai | Authoritative catalog/provenance |
-| Declassify vì model no-match | Mở quyền không có bằng chứng | Formal review |
-| Dùng hash phone làm Public | Reidentification/linkability | Risk review và protected references |
-| DLP index chứa full customer list vô hạn | Tạo bản sao mới | Refresh/delete/controlled storage |
-| Quét toàn production không scope | Lộ data và tăng load | Least-privilege/sample/scan plan |
-| Mọi detector hits cộng thành unique records | KPI sai | Dedup và grain rõ |
-| Đo precision trên test đã tune | Lạc quan giả | Holdout/representative dataset |
-| Không ghi Partial/Timeout | Sai thông tin coverage | Inspection status riêng |
-| OCR text trống coi an toàn | Bỏ scan ảnh | OCR quality/unknown handling |
-| Archive không mở được coi sạch | Bỏ dữ liệu nhạy cảm | Unscannable risk handling |
-| Scanner gửi raw cho vendor chưa duyệt | DLP trở thành nơi chia sẻ mới | Vendor/purpose review |
-| Tạo ticket đính kèm full secret | Nhân bản thông tin nhạy cảm | Metadata + controlled evidence |
-| Phát hiện rồi chỉ mask UI | Raw còn ở backend/logs | Sửa collection/storage/sharing |
-| Xóa source nhưng giữ finding raw mãi | Vi phạm lifecycle | Retention/deletion propagation |
-| Replay không kiểm tra deletion state | Hồi sinh dữ liệu cũ | Restore/replay governance |
-| Tắt rule vì noisy alerts | Tăng false negatives | Targeted tuning |
-| Không version detector | Khó tái kiểm chứng | Version + provenance |
-| Gán nhãn tài liệu chỉ qua ML | False negatives dẫn tới leak | Review và conservative defaults |
-| Report "0 incidents" khi scanner offline | Coverage giả | Health và coverage KPIs |
-| Chia sẻ report nhóm nhỏ là vô danh | Inference qua data khác | Small-group assessment |
-| Test trên secrets production | Tạo rò mới | Synthetic fixtures |
-| Scan full logs làm bằng chứng | Thu data thừa | Query scoped, metadata audit |
+| "Having regex means PII is detected" | High FP/FN | Context, metadata, validators, review |
+| Regex match = real data | Confusing test order ID with phone | Candidate vs confirmed |
+| No match = Public | Skipping labels, OCR, archives, and unknowns | Coverage + approved labels |
+| 0.99 confidence = certain legal rule | Wrong obligations and authority | Calibration, owner review |
+| Scanning only structured data | Missing notes, emails, PDFs, and logs | Unstructured/multimodal coverage |
+| Scanning only email | Missing APIs, BI, cloud, AI, and endpoints | Data-flow inventory |
+| Scanning only UI rendered text | Raw data exists in API/browser state | Server field-level checks |
+| Deriving labels from folder names | Wrong inheritance | Authoritative catalog/provenance |
+| Declassifying on model no-match | Opening access without evidence | Formal review |
+| Treating phone hashes as Public | Re-identification/linkability | Risk review and protected references |
+| DLP index holding full customer list forever | Creates a new copy | Refresh/delete/controlled storage |
+| Scanning all production unscoped | Data exposure and load spikes | Least-privilege/sampling/scan plan |
+| Summing all detector hits into unique records | Wrong KPIs | Deduplication and clear grain |
+| Measuring precision on tuned test set | False optimism | Holdout/representative dataset |
+| Not recording Partial/Timeout | Inaccurate coverage info | Separate inspection status |
+| Empty OCR text treated as safe | Skips image scanning | OCR quality/unknown handling |
+| Unreadable archive treated as clean | Misses sensitive data | Unscannable risk handling |
+| Scanner sends raw data to unapproved vendor | DLP becomes a new sharing path | Vendor/purpose review |
+| Creating tickets with full secret attached | Duplicates sensitive info | Metadata + controlled evidence |
+| Detecting then masking only the UI | Raw remains in backend/logs | Fix collection/storage/sharing |
+| Deleting source but keeping raw findings forever | Lifecycle violation | Retention/deletion propagation |
+| Replaying without checking deletion state | Resurrects old data | Restore/replay governance |
+| Disabling rules due to noisy alerts | Increases false negatives | Targeted tuning |
+| Unversioned detectors | Hard to re-verify | Version + provenance |
+| Labeling documents solely via ML | False negatives lead to leaks | Review and conservative defaults |
+| Reporting "0 incidents" while scanner offline | Fake coverage | Health and coverage KPIs |
+| Sharing small-group report as anonymous | Inference via external data | Small-group assessment |
+| Testing on production secrets | Creates new leaks | Synthetic fixtures |
+| Scanning full logs as evidence | Overcollection | Scoped queries, metadata audit |
 
-## 42. Ma trận kiểm thử detection và data protection
+## 42. Detection and data protection test matrix
 
-| Test case | Kỳ vọng |
+| Test Case | Expected |
 |---|---|
-| Phone đúng format ở cột đã gắn nhãn | Finding hoặc label reconciliation đúng |
-| Order ID có mười chữ số | Không tự xác nhận phone |
-| Email giả trong tutorial | Nhận diện synthetic context |
-| Email tiếng Việt/IDN/Unicode edge case | Báo coverage/giới hạn parser đúng |
-| Secret marker synthetic trong config | Phát hiện category, không log raw |
-| Password yếu trong free text | Không bỏ sót chỉ vì entropy thấp |
-| Base64 của hình ảnh entropy cao | Không tự kết luận là credential |
-| Customer note chứa địa chỉ | NER/context finding có review |
-| PDF text layer chứa fake identifier | Text inspection trong scope |
-| Scan PDF ảnh mờ | OCR confidence/Partial được ghi |
-| OCR bị lỗi tiếng Việt có dấu | Không trả FULLY_CLEAN |
-| File .zip encrypted | UNSCANNABLE/ENCRYPTED, không no-match clean |
-| File quá lớn hoặc parser timeout | PARTIAL/TIMEOUT đúng |
-| Label Restricted mà content no-match | Không tự declassify |
-| Label Public có verified secret candidate | Label conflict/review |
-| Source JSON thêm nested field mới | Schema drift finding |
-| Export API thêm emergency_contact | Contract/field review |
-| Dataset analyst nhóm một người | Inference review dù không PII pattern |
-| EDM reference thiếu record mới | Refresh/coverage issue |
-| EDM reference còn record đã xóa | Deletion propagation issue |
-| Một phone match bốn detectors | Dedup đúng grain |
-| RAG retrieval khác tenant | ACL trước detection/context, không đưa vào model |
-| Model output chứa info nhạy cảm dẫn xuất | Output review |
-| Support UI masked nhưng API chứa raw | API/field test fail |
-| Raw data xuất hiện trong log APM | Sensitive-data finding/incident |
-| Scanner thất bại nhưng job ghi CLEAN | Test fail |
-| Scanner worker không có quyền source | Deny scan, không bypass |
-| Detector đổi version | Regression tập held-out |
-| Thay label field | Trigger re-evaluate outputs |
-| Quarantine thiếu TTL hoặc quyền | Governance finding |
-| Reviewer không có quyền evidence | Không xem raw |
-| Scanner gửi raw đến external vendor | Bị chặn nếu chưa duyệt |
-| Backup restore cũ | Reapply current labels/deletion |
-| Test corpus chứa giá trị thật | Policy/test review fail |
-| Dashboard chỉ lưu aggregated counts | Không tự lộ raw matched values |
-| Findings có raw secret trong comment | Test phát hiện overcollection |
-| Nhóm guest xem finding ngoài nhiệm vụ | Authorization deny |
-| No-match trên partial scan được báo số 0 | Cần trạng thái Partial riêng |
+| Valid-format phone in labeled column | Finding or accurate label reconciliation |
+| Ten-digit Order ID | Not auto-confirmed as phone |
+| Fake email in tutorial | Synthetic context recognized |
+| Vietnamese/IDN/Unicode email edge cases | Accurate parser coverage/limits reported |
+| Synthetic secret marker in config | Category detected, raw not logged |
+| Weak password in free text | Not missed simply due to low entropy |
+| High-entropy Base64 of an image | Not automatically concluded to be a credential |
+| Customer note containing address | NER/context finding routed to review |
+| PDF text layer containing fake identifier | Scoped text inspection |
+| Blurry scanned PDF | OCR confidence/Partial recorded |
+| OCR failing on Vietnamese diacritics | Must not return `FULLY_CLEAN` |
+| Encrypted `.zip` file | `UNSCANNABLE/ENCRYPTED`, not no-match clean |
+| Oversized file or parser timeout | Accurate `PARTIAL/TIMEOUT` |
+| Restricted label with content no-match | Not automatically declassified |
+| Public label with verified secret candidate | Label conflict/review |
+| Source JSON adds new nested field | Schema drift finding |
+| Export API adds `emergency_contact` | Contract/field review |
+| Analytics dataset with single-person group | Inference review despite no PII pattern |
+| EDM reference missing new record | Refresh/coverage issue |
+| EDM reference retains deleted record | Deletion propagation issue |
+| Single phone matches four detectors | Deduplicated at proper grain |
+| Cross-tenant RAG retrieval | ACL enforced before detection/context; never sent to model |
+| Model output contains derived sensitive info | Output review |
+| Support UI masked but API returns raw | API/field test fails |
+| Raw data appears in APM logs | Sensitive-data finding/incident |
+| Scanner fails yet job marks CLEAN | Test fails |
+| Scanner worker lacks source permission | Scan denied, no bypass |
+| Detector version changes | Held-out regression suite runs |
+| Field label changes | Triggers output re-evaluation |
+| Quarantine lacks TTL or permissions | Governance finding |
+| Unauthorized reviewer requests evidence | Raw access denied |
+| Scanner sends raw to external vendor | Blocked if unapproved |
+| Old backup restored | Current labels/deletions re-applied |
+| Test corpus contains real values | Policy/test review fails |
+| Dashboard stores only aggregated counts | Does not leak raw matched values |
+| Findings contain raw secrets in comments | Test catches overcollection |
+| Guest views out-of-task finding | Authorization denied |
+| No-match on partial scan reported as 0 | Requires separate Partial status |
 
-### 42.1. Kiểm thử dương và âm
+### 42.1. Positive and negative testing
 
-Một detector chỉ biết report match có thể tạo quá nhiều false positives; một detector im lặng có thể bỏ hết secrets. Cần chứng minh **phát hiện đúng và không phát hiện sai trong các trường hợp đã xác minh**.
+A detector that only reports matches can generate excessive false positives; a silent detector can miss all secrets. Demonstrate **accurate detection and non-detection across verified cases**.
 
-### 42.2. Kiểm thử detector khác enforcement test
+### 42.2. Detector tests differ from enforcement tests
 
-Detector nhận thấy "SECRET_CANDIDATE" không chứng minh DLP đã chặn email. Phải test riêng policy decision, actual channel enforcement và downstream copy handling.
+A detector flagging `"SECRET_CANDIDATE"` does not prove DLP blocked an email. Policy decisions, actual channel enforcement, and downstream copy handling must be tested separately.
 
-### 42.3. Không kiểm thử bằng việc phát tán dữ liệu thật
+### 42.3. Never test by leaking real data
 
-Dùng synthetic canary trong môi trường/recipient kiểm soát; không gửi phone của khách, token thật hoặc ảnh giấy tờ ra ngoài để đo detector.
+Use synthetic canaries in controlled environments/recipients; never send real customer phones, live tokens, or ID images externally to test detectors.
 
-## 43. KPIs cho sensitive-data detection
+## 43. KPIs for sensitive-data detection
 
-| KPI | Câu hỏi |
+| KPI | Question |
 |---|---|
-| % critical assets có coverage kế hoạch | Inventory đủ chưa? |
-| % assets fully inspected theo format | Có bao nhiêu dữ liệu đã scan hết? |
-| Số Partial/Unscannable/Timeout | Giới hạn nào còn tồn tại? |
-| Precision/recall trên corpus đã review | Detector phân loại ra sao? |
-| False negative theo severity | Có bỏ sót category rủi ro cao? |
-| False positive theo source/channel | Có gây quá tải review? |
-| % findings có owner, provenance, version | Có ai xử lý và tái kiểm được? |
-| Median/P95 thời gian triage | Review queue có tồn đọng? |
-| % confirmed findings được sửa tại nguồn | Remediation bền vững? |
-| % label conflicts được xử lý | Metadata có đúng không? |
-| % EDM references được refresh | Index có stale không? |
-| % scanner jobs dùng scoped permissions | Có giảm bề mặt raw access? |
-| Số raw snippets trong logs/ticket | Detection có tự tạo bản sao? |
-| Số sensitive fields phát sinh do schema drift | Contract có ngăn overcollection? |
-| % model/parser changes có regression tests | Quality governance hiệu quả? |
-| % restore/replay kiểm tra deletion state | Có tránh hồi sinh dữ liệu? |
+| % critical assets with planned coverage | Is inventory sufficient? |
+| % assets fully inspected by format | How much data was completely scanned? |
+| Partial/Unscannable/Timeout counts | What limitations remain? |
+| Precision/recall on reviewed corpus | How accurately do detectors classify? |
+| False negatives by severity | Are high-risk categories being missed? |
+| False positives by source/channel | Is review being overloaded? |
+| % findings with owner, provenance, version | Can someone act on and re-verify them? |
+| Median/P95 triage time | Is the review queue backlogged? |
+| % confirmed findings fixed at source | Is remediation durable? |
+| % label conflicts resolved | Is metadata accurate? |
+| % EDM references refreshed | Are indexes stale? |
+| % scanner jobs using scoped permissions | Is raw access surface minimized? |
+| Raw snippets in logs/tickets | Is detection creating duplicate copies? |
+| Sensitive fields introduced by schema drift | Are contracts preventing overcollection? |
+| % model/parser changes with regression tests | Is quality governance effective? |
+| % restores/replays verifying deletion state | Is data resurrection prevented? |
 
-### 43.1. Không dùng số finding làm chỉ số chất lượng duy nhất
+### 43.1. Do not use finding count as the sole quality metric
 
-Findings giảm có thể do minimization được cải thiện hoặc scanner mất quyền/connector offline. Cần đo coverage/health và dữ liệu eligible.
+Decreasing findings may reflect improved minimization—or a scanner losing permissions/offline connectors. Measure coverage/health alongside eligible data.
 
-### 43.2. Không che sự khác nhau giữa candidate và confirmed
+### 43.2. Do not obscure the difference between candidates and confirmed findings
 
-Báo cáo cần tách **candidate hits, reviewed confirmations, false positives, unresolved và source violations**. Không quy mọi match thành sự cố.
+Reports must separate **candidate hits, reviewed confirmations, false positives, unresolved items, and source violations**. Do not treat every match as an incident.
 
-### 43.3. KPIs cũng là dữ liệu cần phân quyền
+### 43.3. KPIs are also data requiring authorization
 
-Một báo cáo về "1 record nhạy cảm trong nhóm X" có thể làm lộ thông tin. Dùng grouping/bucketing và access controls với các chỉ số có thể suy ngược.
+A report stating `"1 sensitive record in group X"` can leak information. Apply grouping/bucketing and access controls to metrics susceptible to inference.
 
-## 44. Bài tập tình huống
+## 44. Scenario exercises
 
-### Tình huống A — Tên cột không nói đúng nội dung
+### Scenario A — Column name misrepresents content
 
-Một bảng chứa cột description với phone, email và secret giả; catalog chỉ gắn Internal.
+A table contains a `description` column with phones, emails, and fake secrets; the catalog marks it only Internal.
 
-**Câu hỏi:** Nên phát hiện thế nào?
+**Question:** How should detection work?
 
-**Gợi ý:** Kết hợp metadata/lineage với content scan có quyền, pattern/context/secret signatures và review trước nâng nhãn hoặc sửa collection.
+**Hint:** Combine metadata/lineage with authorized content scans, patterns/context/secret signatures, and review before upgrading labels or fixing collection.
 
-### Tình huống B — Regex phát hiện hàng nghìn số đơn
+### Scenario B — Regex detects thousands of order numbers
 
-DLP scanner báo 5.000 phone candidates, nhưng đa số là mã vận đơn mười chữ số.
+The DLP scanner reports 5,000 phone candidates, mostly ten-digit waybill numbers.
 
-**Câu hỏi:** Cách giảm false positives an toàn?
+**Question:** How to safely reduce false positives?
 
-**Gợi ý:** Field context, validators, known order identifier format, EDM, sampling và test; không tắt mọi phone detector.
+**Hint:** Field context, validators, known order identifier formats, EDM, sampling, and testing; do not disable all phone detectors.
 
-### Tình huống C — PDF không có text layer
+### Scenario C — PDF lacks a text layer
 
-Công cụ parse tài liệu trả text rỗng dù ảnh scan có tên và số liên hệ.
+The document parser returns empty text despite the scanned image containing names and contact numbers.
 
-**Câu hỏi:** Có thể ghi CLEAN không?
+**Question:** Can it be marked CLEAN?
 
-**Gợi ý:** Không. Cần OCR có điều kiện, đánh giá coverage/confidence, hoặc UNSCANNABLE/PARTIAL và review.
+**Hint:** No. Conditional OCR, coverage/confidence tracking, or `UNSCANNABLE/PARTIAL` and review are required.
 
-### Tình huống D — Secret được phát hiện trong log
+### Scenario D — Secret detected in logs
 
-Secret scanner match một giá trị trong exception trace, nhưng alert tự gửi nguyên trace tới email nhóm.
+A secret scanner matches a value in an exception trace, yet the alert automatically emails the full trace to a team mailing list.
 
-**Câu hỏi:** Sự cố thứ hai là gì?
+**Question:** What is the secondary incident?
 
-**Gợi ý:** Detection evidence pipeline nhân bản secret. Chỉ lưu ref/metadata, kho evidence hạn chế, xem revoke/rotate và sửa logging tại nguồn.
+**Hint:** The detection evidence pipeline duplicated the secret. Store only refs/metadata in restricted evidence vaults, assess revoke/rotate, and fix logging at the source.
 
-### Tình huống E — Nhiều detector cùng match
+### Scenario E — Multiple detectors match simultaneously
 
-Regex, NER, schema label và EDM đều match một phone của cùng một record.
+Regex, NER, schema labels, and EDM all match one phone number in the same record.
 
-**Câu hỏi:** Báo bao nhiêu affected records?
+**Question:** How many affected records should be reported?
 
-**Gợi ý:** Một record, nhiều detector hits; định nghĩa dedup/grain. Không cộng hits thành số người.
+**Hint:** One record, multiple detector hits; define deduplication/grain. Never sum hits as people counts.
 
-### Tình huống F — Scanner timeout
+### Scenario F — Scanner timeout
 
-Một file ZIP lớn chỉ scan được vài MB, hệ thống ghi match_count=0.
+A large ZIP file is scanned only for a few MB, and the system records `match_count=0`.
 
-**Câu hỏi:** Điều gì sai?
+**Question:** What is wrong?
 
-**Gợi ý:** Missing inspection status; Partial/Timeout khác fully scanned no-match, cần risk-based handling.
+**Hint:** Missing inspection status; Partial/Timeout differs from a fully scanned no-match and requires risk-based handling.
 
-### Tình huống G — Label Restricted, không match regex
+### Scenario G — Restricted label, no regex match
 
-Một file chiến lược chưa công bố có nhãn Restricted nhưng không có phone/email/ID.
+An unreleased strategy file is labeled Restricted but contains no phone/email/ID.
 
-**Câu hỏi:** Có nên hạ Public?
+**Question:** Should it be downgraded to Public?
 
-**Gợi ý:** Không. Detector pattern chỉ tìm một số loại dữ liệu; business confidentiality và nhãn vẫn có hiệu lực.
+**Hint:** No. Pattern detectors only look for specific data types; business confidentiality and labels remain binding.
 
-### Tình huống H — Hash ID trong data mart
+### Scenario H — Hashed IDs in a data mart
 
-Một đội thay customer IDs bằng hash và công bố bảng chi tiết cùng timestamp/vị trí.
+A team replaces customer IDs with hashes and publishes a granular table with timestamps and locations.
 
-**Câu hỏi:** Detector còn gì cần đánh giá?
+**Question:** What else must detectors/reviewers evaluate?
 
-**Gợi ý:** Linkability, miền giá trị, small groups, inference, data lineage; hash không bảo đảm anonymous.
+**Hint:** Linkability, value domains, small groups, inference, and data lineage; hashing does not guarantee anonymity.
 
-### Tình huống I — EDM index không được xóa
+### Scenario I — EDM index not deleted
 
-Khách được xử lý yêu cầu deletion nhưng EDM reference vẫn giữ phone gốc lâu dài.
+A customer's deletion request is processed, yet the EDM reference retains the original phone indefinitely.
 
-**Câu hỏi:** Trách nhiệm thuộc đâu?
+**Question:** Where does responsibility lie?
 
-**Gợi ý:** Data lifecycle của detection reference, owner, deletion propagation và vendor retention; mục tiêu recall không biện minh giữ vô hạn.
+**Hint:** Detection reference data lifecycle, owner, deletion propagation, and vendor retention; recall goals do not justify indefinite retention.
 
-### Tình huống J — RAG gửi dữ liệu tới model trước khi lọc
+### Scenario J — RAG sends data to model before filtering
 
-Trợ lý tìm tài liệu Restricted rồi lọc câu trả lời sau khi model đã nhận context.
+An assistant retrieves Restricted documents and filters answers only after the model has received the context.
 
-**Câu hỏi:** Control nào đặt sai?
+**Question:** Which control is misplaced?
 
-**Gợi ý:** ACL/label và outbound minimization phải trước context assembly/model call; detection output là lớp bổ sung.
+**Hint:** ACL/label filtering and outbound minimization must occur before context assembly/model calls; output detection is supplementary.
 
-### Tình huống K — Accuracy 100% trên demo
+### Scenario K — 100% accuracy in demo
 
-Detector đạt precision/recall 100% trên 20 câu do chính tác giả rules tạo.
+A detector achieves 100% precision/recall on 20 sentences authored by the rule writer.
 
-**Câu hỏi:** Có đủ để production không?
+**Question:** Is it ready for production?
 
-**Gợi ý:** Chưa. Cần held-out representative tests, format/language/negative cases, source drift, uncertainty và coverage report.
+**Hint:** Not yet. Held-out representative tests, format/language/negative cases, source drift checks, uncertainty, and coverage reporting are needed.
 
-### Tình huống L — Finding sau restore
+### Scenario L — Findings after restore
 
-Sau restore backup cũ, scanner phát hiện records đã được xóa trước đó và người vận hành muốn đưa lại vào search index.
+After restoring an old backup, a scanner detects previously deleted records and an operator wants to re-index them into search.
 
-**Câu hỏi:** Có được publish không?
+**Question:** May they be published?
 
-**Gợi ý:** Không tự động. Tái áp deletion state, retention, labels và rights trước khi phục vụ; detection không tạo quyền tái sử dụng data.
+**Hint:** Not automatically. Re-apply deletion state, retention, labels, and rights before serving; detection does not grant permission to reuse data.
 
-## 45. Checklist triển khai phát hiện dữ liệu nhạy cảm
+## 45. Implementation checklist for sensitive data detection
 
-### 45.1. Phạm vi và governance
+### 45.1. Scope and governance
 
-- [ ] Xác định purpose, asset inventory, owner, steward và trusted sources.
-- [ ] Có taxonomy data types và approved labels/C/I/A/obligation tags.
-- [ ] Đánh giá structured, semi-structured, unstructured và multimodal sources.
-- [ ] Biết những nơi có bản sao: log, search, export, backup, test, AI.
-- [ ] Scanner principal có quyền giới hạn, không mặc định đọc mọi dữ liệu.
-- [ ] Third-party scanners được review như recipients/processing providers.
-- [ ] Không tự hạ classification từ kết quả no-match.
+- [ ] Define purpose, asset inventory, owners, stewards, and trusted sources.
+- [ ] Establish data-type taxonomy and approved labels/C/I/A/obligation tags.
+- [ ] Assess structured, semi-structured, unstructured, and multimodal sources.
+- [ ] Map copy locations: logs, search, exports, backups, tests, AI.
+- [ ] Scanner principal has scoped permissions, never reading all data by default.
+- [ ] Third-party scanners reviewed as recipients/processing providers.
+- [ ] Never automatically downgrade classification based on no-match results.
 
-### 45.2. Detector và quality
+### 45.2. Detectors and quality
 
-- [ ] Có metadata/schema detection và content detectors phù hợp.
-- [ ] Regex có context và validators, không coi pattern là sự thật.
-- [ ] Secret scanner không dùng secret thật để tự xác minh trái quyền.
-- [ ] EDM/index có refresh, access và deletion management.
-- [ ] Fingerprint không được xem như matching mọi biến thể tài liệu.
-- [ ] OCR/NLP/ML có language/format limits và model versions.
-- [ ] Unknown, Partial, Unscannable, Timeout được ghi riêng.
-- [ ] Có confidence/calibration và review theo risk.
-- [ ] Findings được dedup theo grain, không nhân detector hits.
-- [ ] Có synthetic positive/negative/ambiguous/held-out test cases.
-- [ ] Đo precision, recall, FP/FN theo category và source.
-- [ ] Có regression tests sau đổi detector/parser/threshold.
+- [ ] Appropriate metadata/schema detection and content detectors deployed.
+- [ ] Regex paired with context and validators; patterns not treated as ground truth.
+- [ ] Secret scanners never use live secrets for unauthorized self-verification.
+- [ ] EDM/indexes have refresh, access, and deletion management.
+- [ ] Fingerprinting is not assumed to match all document variants.
+- [ ] OCR/NLP/ML document language/format limits and model versions.
+- [ ] `Unknown`, `Partial`, `Unscannable`, and `Timeout` recorded separately.
+- [ ] Confidence/calibration and risk-based review in place.
+- [ ] Findings deduplicated by grain, without multiplying detector hits.
+- [ ] Synthetic positive/negative/ambiguous/held-out test cases maintained.
+- [ ] Precision, recall, and FP/FN measured per category and source.
+- [ ] Regression tests executed after detector/parser/threshold changes.
 
-### 45.3. Data protection và remediation
+### 45.3. Data protection and remediation
 
-- [ ] Findings mặc định không lưu raw matched values.
-- [ ] Evidence có quyền, TTL, encryption nếu phù hợp và audit.
-- [ ] Không tự gửi raw OCR text/files vào tickets/logs.
-- [ ] Kết quả scan có source ref, version, inspection coverage và owner.
-- [ ] Detection được nối với classification và review có thẩm quyền.
-- [ ] DLP decision/enforcement tách detection.
-- [ ] Sửa data collection/log/export tại nguồn thay vì chỉ che dashboard.
-- [ ] Có kế hoạch correction, retention/deletion và downstream copies.
-- [ ] Backup/restore/replay tái áp quyền, nhãn và deletion state.
-- [ ] Có process điều tra verified secrets và revoke/rotate khi cần.
-- [ ] Bản sao EDM/ML training/synthetic artifact có lifecycle riêng.
-- [ ] Hạn chế sensitive information trong KPIs/alerts và review queue.
+- [ ] Findings omit raw matched values by default.
+- [ ] Evidence has access controls, TTL, encryption where appropriate, and audit.
+- [ ] Raw OCR text/files are not automatically forwarded to tickets/logs.
+- [ ] Scan results include source ref, version, inspection coverage, and owner.
+- [ ] Detection linked to classification and authorized review.
+- [ ] DLP decisions/enforcement separated from detection.
+- [ ] Data collection/logging/export fixed at source rather than only masking dashboards.
+- [ ] Plans exist for correction, retention/deletion, and downstream copies.
+- [ ] Backups/restores/replays re-apply permissions, labels, and deletion state.
+- [ ] Process exists to investigate verified secrets and revoke/rotate when needed.
+- [ ] EDM copies/ML training/synthetic artifacts have separate lifecycles.
+- [ ] Sensitive information minimized in KPIs/alerts and review queues.
 
-### 45.4. Vận hành và minh chứng
+### 45.4. Operations and assurance
 
-- [ ] Có lịch scan, incremental changes và resource budgets.
-- [ ] Có health metrics cho parser/agent/connectors và data sources.
-- [ ] Không tuyên bố toàn hệ thống clean từ sample hoặc partial scan.
-- [ ] Báo cáo đầy đủ candidate/confirmed/unknown/false positive.
-- [ ] Có escalation khi finding nghiêm trọng và remediation owner.
-- [ ] Kiểm chứng API/BI/AI/search/email/log channels theo phạm vi.
-- [ ] Có versioned rule definitions, approvals và rollback review.
-- [ ] Có ma trận test positive/negative, file formats và error paths.
-- [ ] Có privacy review cho nhân viên, khách hàng, đối tác trong dữ liệu scan.
-- [ ] Có tài liệu giới hạn coverage và những loại dữ liệu chưa inspect.
+- [ ] Scan schedules, incremental changes, and resource budgets defined.
+- [ ] Health metrics track parsers/agents/connectors and data sources.
+- [ ] Never declare the entire system clean based on samples or partial scans.
+- [ ] Fully report candidate/confirmed/unknown/false-positive counts.
+- [ ] Escalation paths and remediation owners exist for severe findings.
+- [ ] API/BI/AI/search/email/log channels verified within scope.
+- [ ] Versioned rule definitions, approvals, and rollback reviews maintained.
+- [ ] Test matrix covers positive/negative cases, file formats, and error paths.
+- [ ] Privacy review conducted for employee, customer, and partner data in scans.
+- [ ] Coverage limitations and uninspected data types documented.
 
 ---
 
-**Điểm cần ghi nhớ:** **Phát hiện dữ liệu nhạy cảm** là quá trình nhận diện **loại dữ liệu, vị trí, provenance, độ tin cậy và giới hạn kiểm tra**, chứ không phải biến mọi regex match thành sự cố. Một chương trình tốt kết hợp **schema/labels, pattern và validators, EDM/fingerprint, context, OCR/NER/ML, lineage và human review**, đo precision/recall cùng **inspection coverage**, và phân biệt Unknown/Partial/Unscannable với kết quả đã kiểm tra đầy đủ. Findings phải được bảo vệ bằng **metadata tối thiểu, quyền và retention**, kết nối với classification, ABAC, DLP, masking, purpose limitation, correction và deletion; việc phát hiện không thay quyền truy cập hoặc tạo giấy phép giữ/chia sẻ raw dữ liệu.
-
-
+**Key takeaway:** **Sensitive data detection** is the process of identifying **data type, location, provenance, confidence, and inspection limits**—not turning every regex match into an incident. A sound program combines **schemas/labels, patterns and validators, EDM/fingerprints, context, OCR/NER/ML, lineage, and human review**, measures precision/recall alongside **inspection coverage**, and distinguishes `Unknown`/`Partial`/`Unscannable` from fully inspected results. Findings must be protected via **minimal metadata, permissions, and retention**, and connected to classification, ABAC, DLP, masking, purpose limitation, correction, and deletion; detection neither replaces access rights nor grants permission to retain or share raw data.

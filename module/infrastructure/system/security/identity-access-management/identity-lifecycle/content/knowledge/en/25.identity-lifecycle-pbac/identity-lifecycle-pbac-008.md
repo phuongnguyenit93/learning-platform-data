@@ -1,107 +1,107 @@
-# Policy version – quản lý phiên bản chính sách PBAC trong IAM lifecycle
+# Policy Version – Managing PBAC Policy Versions in the IAM Lifecycle
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **Policy version** trong **Policy-Based Access Control (PBAC)** là gì, tại sao thay đổi chính sách phân quyền phải có danh tính, phiên bản, phê duyệt và khả năng truy vết.
-- Phân biệt **policy ID**, **revision**, **policy bundle version**, **policy schema version**, **decision policy version**, **identity/entitlement version** và các giá trị về thời gian hiệu lực.
-- Mô tả vòng đời **draft → review → approved → staged → active → retired** của chính sách và tác động của **rollback, hotfix, canary, shadow evaluation**.
-- Thiết kế cách **Policy Administration Point (PAP)** phân phối phiên bản đến **Policy Decision Point (PDP)**, cách **Policy Enforcement Point (PEP)** áp quyết định và **Policy Information Point (PIP)** cung cấp thuộc tính.
-- Giải thích vì sao hai PDP cùng nhận một request có thể quyết định khác nhau khi đang dùng policy khác version hoặc thuộc tính không cùng độ mới.
-- Xây dựng mẫu **Policy as Code**, metadata, audit log, kiểm thử âm tính và chiến lược version pinning hợp lý cho Java/microservices.
-- Liên hệ thay đổi chính sách với **Joiner–Mover–Leaver**, **IdP/SSO, SCIM, RBAC/ABAC**, tài khoản dịch vụ, quyền truy cập tồn dư và reconciliation.
+- Explain what **Policy version** is in **Policy-Based Access Control (PBAC)** and why authorization policy changes require identity, versioning, approval, and traceability.
+- Distinguish **policy ID**, **revision**, **policy bundle version**, **policy schema version**, **decision policy version**, **identity/entitlement version**, and effective timestamps.
+- Describe the **draft → review → approved → staged → active → retired** policy lifecycle and the impact of **rollbacks, hotfixes, canaries, and shadow evaluation**.
+- Design how the **Policy Administration Point (PAP)** distributes versions to the **Policy Decision Point (PDP)**, how the **Policy Enforcement Point (PEP)** enforces decisions, and how the **Policy Information Point (PIP)** supplies attributes.
+- Explain why two PDPs receiving identical requests can return different decisions when running different policy versions or attributes of differing freshness.
+- Construct **Policy as Code** patterns, metadata, audit logs, negative tests, and sensible version-pinning strategies for Java/microservices.
+- Connect policy changes to **Joiner–Mover–Leaver**, **IdP/SSO, SCIM, RBAC/ABAC**, service accounts, residual access, and reconciliation.
 
-## 1. Policy version là gì?
+## 1. What is a policy version?
 
-**Policy version** là **định danh của một trạng thái chính sách phân quyền cụ thể** ở một thời điểm trong vòng đời quản trị chính sách. Khi chính sách thay đổi, phiên bản mới cho phép đội vận hành, hệ thống thực thi và kiểm toán xác định **đã dùng đúng tập quy tắc nào** để đưa ra quyết định.
+A **policy version** is an **identifier for a specific state of an authorization policy** at a point in the policy governance lifecycle. When a policy changes, a new version lets operations, enforcement systems, and auditors pinpoint **which exact ruleset** produced a decision.
 
-Ví dụ, một công ty có policy:
+For example, a company has a policy:
 
-- Phiên bản 7: nhân viên thuộc nhóm `FinanceReader` được xem báo cáo tài chính thuộc đơn vị của mình.
-- Phiên bản 8: ngoài role `FinanceReader`, còn cần quan hệ làm việc ACTIVE, đúng tenant và không có security block.
-- Phiên bản 9: khi xuất báo cáo nhạy cảm phải có xác thực đủ mạnh, còn mới và quyền export đã được phê duyệt.
+- Version 7: employees in group `FinanceReader` may view financial reports within their unit.
+- Version 8: beyond the `FinanceReader` role, requires an ACTIVE employment relationship, matching tenant, and no security block.
+- Version 9: exporting sensitive reports also requires sufficiently strong, fresh authentication and an approved export permission.
 
-Một request được xử lý với phiên bản 7 có thể được **PERMIT**, nhưng khi đánh giá theo phiên bản 9 lại **DENY** hoặc yêu cầu xác thực bổ sung. Không có thông tin version, người điều tra rất khó giải thích vì sao hai request giống nhau nhận kết quả khác nhau.
+A request evaluated under version 7 might receive **PERMIT**, whereas under version 9 it receives **DENY** or requires step-up authentication. Without version information, investigators struggle to explain why identical requests produced different outcomes.
 
-**Policy version không phải chỉ là chuỗi được ghi trong file.** Để có giá trị kiểm soát truy cập, version cần gắn với **nội dung chính sách bất biến, nguồn phê duyệt, phạm vi triển khai, thời điểm áp dụng và bằng chứng PEP/PDP thực sự sử dụng nó**.
+**A policy version is not merely a string written in a file.** To provide access control value, a version must bind to **immutable policy content, an approval source, deployment scope, effective timestamps, and proof that PEPs/PDPs actually use it**.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, versioning giúp kiểm soát thay đổi quyền qua **Joiner–Mover–Leaver (JML)**. Các quy tắc liên quan **IdP, SSO, SCIM, RBAC/ABAC, service identity, audit và reconciliation** có thể thay đổi độc lập. Một phiên bản policy không làm mọi account hoặc phiên đăng nhập tự cập nhật; vẫn cần đồng bộ và xác minh ở điểm thực thi.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, versioning governs permission changes across **Joiner–Mover–Leaver (JML)**. Rules spanning **IdP, SSO, SCIM, RBAC/ABAC, service identities, auditing, and reconciliation** can evolve independently. A new policy version does not automatically update every account or login session; synchronization and verification at enforcement points remain essential.
 
-### 1.1. Vì sao PBAC cần version?
+### 1.1. Why does PBAC need versioning?
 
-| Vấn đề | Nếu không có version rõ | Khi có version được quản trị |
+| Problem | Without clear versioning | With governed versioning |
 | --- | --- | --- |
-| **Điều tra truy cập** | Không biết rule nào cho phép thao tác | Tìm được rule/policy bundle tại thời điểm decision |
-| **Review và approval** | Quy tắc bị sửa trực tiếp không dấu vết | Phê duyệt đúng nội dung thay đổi |
-| **Triển khai nhiều dịch vụ** | Instance chạy quy tắc khác nhau khó phát hiện | Theo dõi version đang active tại từng PDP |
-| **Rollback/hotfix** | Khó biết bản trước và tác động | Có thay đổi mới được ghi nhận, review và đối soát |
-| **Joiner/Mover/Leaver** | Thay đổi quyền không có mốc chính sách | Đối chiếu entitlement với policy hiệu lực |
-| **Kiểm thử** | Không tái hiện được quyết định cũ | Chạy lại test với policy artifact và input snapshot |
-| **Bảo mật** | Rollback vô tình mở lại quyền đã cấm | Có change gates, guard và báo cáo |
-| **Kiểm toán** | Chỉ thấy PERMIT/DENY, thiếu nguồn quyết định | Có policyId, version, digest, rollout và evidence |
+| **Access investigation** | Unknown which rule allowed an operation | Pinpoints exact rule/policy bundle at decision time |
+| **Review and approval** | Rules edited directly without trails | Approves exact change content |
+| **Multi-service deployment** | Instances running divergent rules go unnoticed | Tracks active version on every PDP |
+| **Rollback/hotfix** | Unclear prior state and blast radius | Tracked, reviewed, and reconciled new change |
+| **Joiner/Mover/Leaver** | Permission shifts lack policy milestones | Correlates entitlements with effective policies |
+| **Testing** | Cannot reproduce historical decisions | Re-runs tests against exact policy artifact and input snapshot |
+| **Security** | Rollback accidentally reopens forbidden access | Protected by change gates, guards, and reporting |
+| **Auditing** | Shows only PERMIT/DENY without decision provenance | Captures policyId, version, digest, rollout, and evidence |
 
-### 1.2. Policy version không đồng nghĩa kết quả luôn giống nhau
+### 1.2. Same policy version does not guarantee identical outcomes
 
-Hai request được đánh giá bởi **cùng một policy version** vẫn có thể ra kết quả khác nếu **identity status, role, tenant, resource owner, approval, thời gian, rủi ro hoặc authentication assurance** khác nhau.
+Two requests evaluated by **the same policy version** can still yield different outcomes if **identity status, roles, tenant, resource owner, approvals, time, risk, or authentication assurance** differ.
 
-Vì vậy, để tái hiện một quyết định cần **cả policy version lẫn dữ liệu ngữ cảnh mà policy đã dùng**. Chỉ ghi `policyVersion=9` chưa đủ chứng minh vì sao một người được cấp quyền.
+Therefore, reproducing a decision requires **both the policy version and the contextual data the policy evaluated**. Logging `policyVersion=9` alone does not fully explain why someone was granted access.
 
-## 2. Phân biệt các loại phiên bản và định danh
+## 2. Distinguishing types of versions and identifiers
 
-| Thuật ngữ | Ý nghĩa | Ví dụ | Không nên nhầm với |
+| Term | Meaning | Example | Do not confuse with |
 | --- | --- | --- | --- |
-| **Policy ID** | Định danh ổn định cho một policy logic | `finance-invoice-read` | Nội dung hoặc revision của policy |
-| **Policy revision/version** | Một trạng thái bất biến của policy | `revision=9` | Số role được cấp cho user |
-| **Policy bundle version** | Phiên bản gói nhiều policy được phát hành cùng nhau | `iam-bundle-2026.11.23.2` | Version của một rule đơn lẻ |
-| **Policy artifact digest** | Dấu vân tay nội dung artifact cụ thể | `sha256:<digest>` | Bằng chứng nguồn đã được phê duyệt nếu thiếu ký/kiểm soát |
-| **Policy schema version** | Phiên bản cấu trúc dữ liệu, cú pháp hoặc contract | `schemaVersion=2` | Thay đổi điều kiện quyền |
-| **Policy engine version** | Phiên bản runtime thực thi rule | `engine=release-X` | Policy revision |
-| **Decision ID** | Định danh một lần đánh giá | `authz-decision-501` | Policy ID |
-| **Entitlement version** | Thay đổi tập role/permission của identity | `identityVersion=41` | Policy bundle version |
-| **Resource version** | Mốc thay đổi thuộc tính resource | `invoiceVersion=12` | Quy tắc phân quyền |
-| **Token/session version** | Mốc được ứng dụng dùng để kiểm phiên/token khi có thiết kế | `sessionRev=5` | Bằng chứng policy đã rollout |
-| **Deployment version** | Bản build hoặc bản triển khai dịch vụ | `serviceRelease=2026.11.23` | Policy đang active của mọi instance |
+| **Policy ID** | Stable identifier for a logical policy | `finance-invoice-read` | Policy content or revision |
+| **Policy revision/version** | An immutable state of a policy | `revision=9` | Number of roles granted to a user |
+| **Policy bundle version** | Version of a package releasing multiple policies together | `iam-bundle-2026.11.23.2` | A single rule's version |
+| **Policy artifact digest** | Content fingerprint of a specific artifact | `sha256:<digest>` | Proof of source approval if lacking signatures/controls |
+| **Policy schema version** | Version of data structure, syntax, or contract | `schemaVersion=2` | Changes to permission conditions |
+| **Policy engine version** | Version of runtime executing rules | `engine=release-X` | Policy revision |
+| **Decision ID** | Identifier of a single evaluation | `authz-decision-501` | Policy ID |
+| **Entitlement version** | Change marker for an identity's role/permission set | `identityVersion=41` | Policy bundle version |
+| **Resource version** | Change marker for resource attributes | `invoiceVersion=12` | Authorization rules |
+| **Token/session version** | Marker apps check on sessions/tokens when designed | `sessionRev=5` | Proof policy rolled out |
+| **Deployment version** | Build or release version of a service | `serviceRelease=2026.11.23` | Active policy on every instance |
 
-Các tên trên là **mô hình thiết kế**, không phải trường bắt buộc trong mọi PBAC engine. Một hệ thống có thể dùng SemVer, số revision tăng dần, Git commit ID hoặc digest. Quan trọng là **mỗi định danh có ngữ nghĩa rõ, không bị tái sử dụng cho nội dung khác**.
+These names represent a **design model**, not mandatory fields across every PBAC engine. Systems may use SemVer, monotonic revision integers, Git commit IDs, or digests. What matters is that **each identifier carries clear semantics and is never reused for different content**.
 
-### 2.1. Policy ID ổn định, version thay đổi
+### 2.1. Policy ID stays stable; version changes
 
 ~~~text
 policyId = "finance-invoice-read"
 
-revision 7  -> nội dung A
-revision 8  -> nội dung B
-revision 9  -> nội dung C
+revision 7  -> content A
+revision 8  -> content B
+revision 9  -> content C
 
-policyId giữ nguyên.
-revision mới mô tả thay đổi của cùng policy.
-Không chỉnh nội dung revision 8 sau khi đã publish.
+policyId stays constant.
+New revision describes edits to the same policy.
+Never edit revision 8 content after publishing.
 ~~~
 
-Nếu sửa artifact phiên bản 8 ngay tại chỗ, audit lịch sử có thể trỏ tới nội dung không còn giống lúc quyết định. Vì thế nên dùng **immutable published artifacts**.
+Modifying artifact revision 8 in place can cause historical audits to point to rules different from what actually ran. Use **immutable published artifacts**.
 
-### 2.2. SemVer có phù hợp không?
+### 2.2. Does SemVer fit?
 
-Có thể dùng kiểu `major.minor.patch`, nhưng **PBAC không có một quy tắc SemVer chung bắt buộc**. Một thay đổi nhỏ về mã nguồn có thể gây tác động lớn tới quyền. Tổ chức cần định nghĩa:
+`major.minor.patch` style numbering can be used, though **PBAC has no single universal SemVer rule**. A tiny source edit can have massive permission impact. Organizations should define:
 
-- **Security-impacting/breaking change:** mở rộng hoặc thu hẹp quyền ở phạm vi đáng kể.
-- **Rule clarification:** thay đổi logic hoặc điều kiện dù chỉ sửa một dòng.
-- **Operational fix:** thay đổi cấu hình mà không chủ đích đổi quyền.
-- **Schema/engine compatibility:** thay đổi cách policy được đọc/đánh giá.
+- **Security-impacting/breaking change:** substantially widens or narrows permissions.
+- **Rule clarification:** alters logic or conditions, even a one-line edit.
+- **Operational fix:** configuration update without intending to alter permissions.
+- **Schema/engine compatibility:** alters how policies are parsed/evaluated.
 
-Một chỉ số version cao hơn **không tự có nghĩa an toàn hơn**. Nội dung và kiểm thử mới là căn cứ.
+A higher version number **does not automatically mean safer**. Content and tests are the real proof.
 
-## 3. Policy version nằm ở đâu trong kiến trúc PBAC?
+## 3. Where does policy versioning fit in a PBAC architecture?
 
-Một mô hình PBAC có thể gồm:
+A PBAC model may comprise:
 
-- **PAP – Policy Administration Point:** quản trị chính sách, review, approval, phát hành và version.
-- **PDP – Policy Decision Point:** đánh giá request theo đúng policy artifact, data và context.
-- **PIP – Policy Information Point:** cung cấp thuộc tính về identity, resource, role, trạng thái JML và quan hệ.
-- **PEP – Policy Enforcement Point:** chặn hoặc thực thi tác vụ theo decision và điều kiện bắt buộc.
-- **Policy registry/bundle distributor:** lưu artifact, integrity metadata và đưa version đến các PDP/PEP.
-- **Audit/observability:** ghi lại policy và trạng thái áp dụng thực tế.
+- **PAP – Policy Administration Point:** policy governance, review, approval, release, and versioning.
+- **PDP – Policy Decision Point:** evaluates requests against the exact policy artifact, data, and context.
+- **PIP – Policy Information Point:** supplies attributes on identity, resource, roles, JML status, and relationships.
+- **PEP – Policy Enforcement Point:** blocks or executes operations per decision and mandatory conditions.
+- **Policy registry/bundle distributor:** stores artifacts, integrity metadata, and delivers versions to PDPs/PEPs.
+- **Audit/observability:** logs policies and actual applied state.
 
 ~~~mermaid
 flowchart LR
@@ -122,11 +122,11 @@ flowchart LR
     Deploy --> Audit
 ~~~
 
-Sơ đồ mô tả **trạng thái mục tiêu** khi hai PDP cùng version. Trong lúc rollout, PDP-A có thể đã cập nhật V9 nhưng PDP-B vẫn dùng V8. Vì thế phải theo dõi **active version per instance**, không chỉ ghi một trường `desiredVersion=V9` trong PAP.
+The diagram illustrates the **target state** where both PDPs share a version. During rollout, PDP-A may already run V9 while PDP-B still runs V8. Therefore, monitor **active version per instance**, rather than just recording `desiredVersion=V9` in the PAP.
 
-### 3.1. Version trong decision response
+### 3.1. Version in decision responses
 
-Một quyết định có thể mang thông tin:
+A decision can carry metadata such as:
 
 ~~~json
 {
@@ -142,78 +142,78 @@ Một quyết định có thể mang thông tin:
 }
 ~~~
 
-**Đây là JSON minh họa**, không phải response chuẩn của XACML, OPA, Cedar hoặc engine khác. Digest chỉ mang tính hình thức. Một hệ thống thật phải tính digest trên nội dung artifact thực tế và bảo vệ đường truyền từ PDP đến PEP.
+**This is illustrative JSON**, not a standard response of XACML, OPA, Cedar, or another engine. The digest is a placeholder. Production systems must compute digests over real artifact bytes and protect transport from PDP to PEP.
 
-**Không nhận `policyRevision` do client gửi làm lệnh chọn bản quyền dễ dãi.** Nếu người dùng có thể tự yêu cầu `v7` còn rộng quyền thay vì `v9`, versioning đã trở thành đường bypass.
+**Never accept a client-sent `policyRevision` as an unrestricted version selector.** If users can request permissive `v7` instead of `v9`, versioning turns into a bypass.
 
-## 4. Vòng đời quản trị phiên bản policy
+## 4. Policy version governance lifecycle
 
-Một chu kỳ phù hợp có thể là:
+A sound lifecycle can look like:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> IN_REVIEW: Tạo change request
-    IN_REVIEW --> DRAFT: Yêu cầu chỉnh sửa
-    IN_REVIEW --> APPROVED: Có phê duyệt phù hợp
-    APPROVED --> STAGED: Build, test và ký artifact
-    STAGED --> CANARY: Rollout hạn chế
-    CANARY --> ACTIVE: Đạt gates và coverage
-    CANARY --> SUPERSEDED: Không đạt, phát bản sửa
-    ACTIVE --> SUPERSEDED: Bản mới thay thế
-    SUPERSEDED --> RETIRED: Ngừng sử dụng theo chính sách
+    DRAFT --> IN_REVIEW: Open change request
+    IN_REVIEW --> DRAFT: Edits requested
+    IN_REVIEW --> APPROVED: Appropriate approval obtained
+    APPROVED --> STAGED: Build, test, and sign artifact
+    STAGED --> CANARY: Limited rollout
+    CANARY --> ACTIVE: Passes gates and coverage
+    CANARY --> SUPERSEDED: Failed; issue fix release
+    ACTIVE --> SUPERSEDED: Replaced by new release
+    SUPERSEDED --> RETIRED: Decommissioned per policy
     RETIRED --> [*]
 ~~~
 
-Sơ đồ là **mô hình quản trị minh họa**, không phải định nghĩa bắt buộc của PBAC. Có tổ chức dùng state khác hoặc không có canary. Điều quan trọng là kiểm soát **ai tạo, ai duyệt, artifact nào được phát, version nào active và có bằng chứng hay không**.
+This state diagram is an **illustrative governance model**, not a mandatory PBAC standard. Organizations may use different states or omit canaries. What matters is controlling **who authors, who approves, which artifact ships, which version is active, and whether evidence exists**.
 
-### 4.1. DRAFT – đề xuất
+### 4.1. DRAFT – proposal
 
-Policy owner mô tả:
+The policy owner documents:
 
-- **Business justification:** vì sao cần thay đổi quyền?
-- **Risk:** nhóm user/tài nguyên/hành động nào bị ảnh hưởng?
-- **Source of truth:** role và thuộc tính đến từ đâu?
-- **Expected effect:** điều kiện PERMIT/DENY và trường hợp ngoại lệ.
-- **JML impact:** Joiner, Mover, Leaver và non-human identity có thay đổi không?
+- **Business justification:** why must permissions change?
+- **Risk:** which user groups, resources, or actions are impacted?
+- **Source of truth:** where do roles and attributes originate?
+- **Expected effect:** PERMIT/DENY conditions and exception cases.
+- **JML impact:** are Joiner, Mover, Leaver, and non-human identities affected?
 
-Không nên tạo rule chỉ dựa vào một ticket không có owner hoặc dùng email của nhân viên làm điều kiện phân quyền bền vững.
+Never create rules based solely on an unowned ticket or rely on employee email addresses as durable authorization conditions.
 
-### 4.2. REVIEW/APPROVED – kiểm soát trước khi phát hành
+### 4.2. REVIEW/APPROVED – pre-release controls
 
-Tùy mức nhạy cảm, có thể yêu cầu review bởi resource owner, IAM/security, compliance hoặc đơn vị vận hành; bảo đảm **Segregation of Duties (SoD)** để người viết policy không được tự phê duyệt một thay đổi mở rộng đặc quyền của chính mình.
+Depending on sensitivity, require reviews from resource owners, IAM/security, compliance, or operations; enforce **Segregation of Duties (SoD)** so policy authors cannot self-approve changes expanding their own privileges.
 
-Phê duyệt phải trỏ tới **đúng nội dung commit/digest**. Nếu sau review có thêm một điều kiện mở quyền, phải review lại thay vì gắn approval cũ cho nội dung mới.
+Approvals must bind to the **exact commit/digest**. If a new permissive condition is added post-review, re-review rather than carrying over the old approval.
 
-### 4.3. STAGED/ACTIVE – triển khai có chứng cứ
+### 4.3. STAGED/ACTIVE – evidenced deployment
 
-Policy được test với fixtures, build theo schema và phân phối đến PDP. Đội vận hành cần phân biệt:
+Policies are tested with fixtures, built against schemas, and distributed to PDPs. Operations must distinguish:
 
-- **Desired version:** bản muốn các instance sử dụng.
-- **Deployed version:** bản đã được phân phối/tải xuống.
-- **Loaded version:** bản PDP đã đọc và xác minh.
-- **Active version:** bản PDP đang dùng để ra decision.
-- **Observed version:** bản được xác minh qua telemetry hoặc truy vấn health.
-- **Retired version:** bản không còn được phép sử dụng cho decision mới.
+- **Desired version:** version instances are intended to run.
+- **Deployed version:** version distributed/downloaded.
+- **Loaded version:** version read and verified by the PDP.
+- **Active version:** version currently evaluated by the PDP for decisions.
+- **Observed version:** version confirmed via telemetry or health endpoints.
+- **Retired version:** version no longer permitted for new decisions.
 
-**“CI pipeline thành công” không chứng minh mọi PDP đang dùng policy mới.** Cần quan sát tại điểm ra quyết định.
+**“CI pipeline succeeded” does not prove every PDP runs the new policy.** Observe at the decision points themselves.
 
-## 5. Bất biến của một phiên bản được phát hành
+## 5. Immutability of a published version
 
-**Immutability** giúp audit, rollback và tái hiện quyết định.
+**Immutability** supports auditing, rollbacks, and decision replay.
 
-Một artifact đã phát hành nên có:
+A published artifact should include:
 
-1. **Policy ID** và **revision** không tái sử dụng.
-2. **Nội dung rule** chính xác, gồm deny/allow và các obligations.
-3. **Schema/engine compatibility** hoặc ràng buộc rõ engine.
-4. **Digest** được tính bằng thuật toán phù hợp, dùng để kiểm tính toàn vẹn.
-5. **Provenance:** source commit, build/run ID, người duyệt, thời điểm phê duyệt.
-6. **Effective/activation metadata** theo phạm vi triển khai.
-7. **Tenant/environment scope** để tránh nhầm dev/test/prod.
-8. **Rollback/deprecation metadata** nếu policy bị thay hoặc ngừng dùng.
+1. Non-reusable **Policy ID** and **revision**.
+2. Exact **rule content**, including denies, allows, and obligations.
+3. **Schema/engine compatibility** or explicit engine constraints.
+4. **Digest** computed with an appropriate algorithm for integrity verification.
+5. **Provenance:** source commit, build/run ID, approvers, and approval timestamp.
+6. **Effective/activation metadata** per deployment scope.
+7. **Tenant/environment scope** to avoid mixing dev/test/prod.
+8. **Rollback/deprecation metadata** when superseded or retired.
 
-### 5.1. Metadata minh họa
+### 5.1. Illustrative metadata
 
 ~~~yaml
 policyId: finance-invoice-read
@@ -232,51 +232,51 @@ approvalRef: approval-2081
 defaultEffect: DENY
 ~~~
 
-**YAML chỉ minh họa thiết kế metadata**, không phải cấu hình chuẩn của một PBAC engine. Khi chạy thật cần chọn nơi lưu source commit, signature, effective time và approval sao cho bảo vệ được tính toàn vẹn.
+**This YAML only illustrates metadata design**, not a standard config of any PBAC engine. Production setups must choose storage for source commits, signatures, effective windows, and approvals that protects integrity.
 
-### 5.2. Hash và chữ ký giải quyết hai vấn đề khác nhau
+### 5.2. Hashes and signatures solve two distinct problems
 
-- **Digest/hash:** kiểm nội dung artifact có bị thay đổi hay không.
-- **Chữ ký/nguồn phân phối tin cậy:** chứng minh artifact đến từ pipeline/đơn vị được phép, với khóa và quy trình tin cậy phù hợp.
+- **Digest/hash:** verifies whether artifact bytes were altered.
+- **Signature/trusted distribution source:** proves the artifact originated from an authorized pipeline/issuer using proper keys and trust processes.
 
-Chỉ có hash trong một file do cùng người tấn công kiểm soát **không tự chứng minh policy đáng tin**. Hệ thống cần bảo vệ repository, CI/CD, registry, quyền publish và runtime loader.
+A hash inside a file controlled by the same attacker **does not establish policy authenticity**. Protect the repository, CI/CD, registry, publish rights, and runtime loaders.
 
-### 5.3. Version không được “sửa nóng” âm thầm
+### 5.3. Never “hot-patch” versions silently
 
-Nếu phát hiện lỗi ở revision 9, nên tạo **revision 10** hoặc change tương đương với phê duyệt và audit. Chỉnh trực tiếp artifact 9 làm mất khả năng tái tạo chính sách đã chạy trước đó.
+If a bug is spotted in revision 9, create **revision 10** (or an equivalent approved, audited change). Editing artifact 9 in place destroys the ability to reproduce past policy decisions.
 
-## 6. Phân loại thay đổi policy theo tác động quyền
+## 6. Classifying policy changes by permission impact
 
-| Loại thay đổi | Ví dụ | Rủi ro | Kiểm thử cần chú ý |
+| Change type | Example | Risk | Tests to emphasize |
 | --- | --- | --- | --- |
-| **Tăng quyền** | Cho FinanceReader đọc thêm tenant-B | Lộ dữ liệu | Negative test cross-tenant và approval |
-| **Thu hẹp quyền** | Bắt buộc đúng department | Có thể gián đoạn hợp lệ; phải chặn quyền dư | Test DENY, rollout và fallback |
-| **Thêm security block** | DENY chủ thể bị đình chỉ | Cần hiệu lực nhanh toàn hệ thống | Test cache, token cũ, nhiều PDP |
-| **Thay nguồn thuộc tính** | Department từ claim IdP sang HRIS | Có thể sai mapping hoặc stale | Test nguồn, null, unknown |
-| **Thay rule ưu tiên** | Explicit deny thắng allow | Thay nhiều decision | Regression/combining tests |
-| **Thay nghĩa role** | Admin bao gồm thêm export | Privilege creep | SoD, approval, access review |
-| **Thay obligations** | Cần step-up trước `role.grant` | Có thể bị bỏ qua ở PEP cũ | Contract compatibility |
-| **Thay schema** | Field `tenant` chuyển sang `tenantId` | Engine/PEP không đọc được | Contract/version migration |
-| **Thay thời gian hiệu lực** | Quyền chỉ trong ca làm | Quyết định phụ thuộc đồng hồ | Boundary/timezone tests |
+| **Widen access** | Let `FinanceReader` also read `tenant-B` | Data exposure | Cross-tenant negative tests and approval |
+| **Narrow access** | Require exact department match | Potential legitimate outage; must curb excess rights | DENY tests, rollout, fallback |
+| **Add security block** | DENY suspended subjects | Needs rapid fleet-wide effect | Caches, old tokens, multi-PDP tests |
+| **Change attribute source** | Department from IdP claim to HRIS | Possible mapping errors or staleness | Source, null, unknown tests |
+| **Change rule precedence** | Explicit deny overrides allow | Alters many decisions | Regression/combining tests |
+| **Change role meaning** | Admin newly includes export | Privilege creep | SoD, approval, access review |
+| **Change obligations** | Require step-up prior to `role.grant` | Might be ignored by older PEPs | Contract compatibility |
+| **Change schema** | Rename `tenant` to `tenantId` | Engine/PEP fails to read | Contract/version migration |
+| **Change effective window** | Access only during shift hours | Clock-dependent decisions | Boundary/timezone tests |
 
-**Không phân loại chỉ theo số dòng sửa.** Một điều kiện boolean bị đảo có thể chuyển hàng nghìn quyết định DENY thành PERMIT.
+**Never classify solely by lines changed.** Flipping one boolean operator can turn thousands of DENYs into PERMITs.
 
-### 6.1. Kiểm tra tác động trước khi duyệt
+### 6.1. Pre-approval impact checks
 
-So sánh ít nhất:
+Compare at least:
 
-- **Who:** những identity, role, nhóm, service principal nào chịu ảnh hưởng?
-- **What:** action/resource/tenant/classification nào?
-- **When:** từ lúc nào, trong bao lâu?
-- **Why:** có phê duyệt nghiệp vụ và dữ liệu nguồn phù hợp không?
-- **How:** PDP và PEP nào phải tương thích?
-- **Reversibility:** có thể phát hành policy sửa mà không khôi phục quyền cũ trái phép không?
+- **Who:** which identities, roles, groups, and service principals are affected?
+- **What:** which actions, resources, tenants, and classifications?
+- **When:** starting when and for how long?
+- **Why:** are business approvals and authoritative source data present?
+- **How:** which PDPs and PEPs must stay compatible?
+- **Reversibility:** can a corrective policy ship without reviving banned old rights?
 
-## 7. Policy bundle và các phụ thuộc version
+## 7. Policy bundles and version dependencies
 
-Nhiều hệ thống không triển khai từng rule độc lập mà đóng gói **policy bundle**: nhiều policy, mapping, schema và data definitions được phát cùng nhau.
+Many systems deploy not single rules in isolation, but **policy bundles**: multiple policies, mappings, schemas, and data definitions packaged together.
 
-Ví dụ:
+Example:
 
 ~~~text
 bundle finance-v9
@@ -288,72 +288,72 @@ bundle finance-v9
   engine compatibility        runtime profile A
 ~~~
 
-Nếu PDP được cập nhật policy invoice-read nhưng vẫn dùng role-map cũ, kết quả có thể sai dù tên **policy revision 9** đúng.
+If a PDP updates `invoice-read` yet still runs an outdated `role-map`, outcomes can fail even when **policy revision 9** is reported correctly.
 
-### 7.1. Tính nhất quán của bundle
+### 7.1. Bundle consistency
 
-Một hệ thống nên định nghĩa cách **chuyển atomically** từ bundle A sang B trên *từng PDP* khi nền tảng hỗ trợ. Tránh cho một decision dùng một nửa rule của v8 và một nửa của v9 nếu các rule có phụ thuộc.
+Systems should define how to **switch atomically** from bundle A to B on *each PDP* when supported. Avoid evaluating half of v8 rules with half of v9 rules when rules depend on one another.
 
-Trong hệ phân tán, **atomic trên từng PDP không có nghĩa atomic toàn bộ cụm**. Các instance có thể chuyển version ở các thời điểm khác nhau; cần rollout gates và quan sát.
+In distributed environments, **atomic per PDP does not mean cluster-wide atomicity**. Instances switch versions at different times; rollout gates and monitoring are required.
 
-### 7.2. Tham chiếu tới dữ liệu động
+### 7.2. Referencing dynamic data
 
-Một rule có thể được version cố định nhưng truy vấn **PIP** lấy thông tin thay đổi liên tục, ví dụ employmentStatus hoặc owner.
+A rule may stay fixed at one version while querying the **PIP** for continuously changing values like `employmentStatus` or `owner`.
 
-Vì vậy cần nêu rõ **artifact version khác attribute snapshot/version**. Có thể giữ policy bundle nguyên vẹn và vẫn có quyết định mới sau một sự kiện Leaver vì PIP đọc đúng trạng thái hiện hành.
+Clearly state that **artifact version differs from attribute snapshot/version**. You can keep the policy bundle untouched and still get a new decision after a Leaver event because the PIP reads current state.
 
-### 7.3. Xác định compatibility
+### 7.3. Defining compatibility
 
-Đổi schema từ `subject.department` sang `subject.orgUnit` có thể khiến PDP cũ không hiểu thuộc tính mới.
+Renaming `subject.department` to `subject.orgUnit` can break older PDPs that don't understand the new field.
 
-Cần **contract tests** giữa PIP, PDP và PEP. Không chỉ test cú pháp policy mà phải test cả:
+Maintain **contract tests** across PIP, PDP, and PEP. Test not just syntax, but also:
 
-- Thuộc tính thiếu hoặc null.
-- Tên/kiểu dữ liệu đổi.
-- Kết hợp policy allow/deny.
-- Obligations không được PEP hỗ trợ.
-- Các application versions đồng thời tồn tại khi rollout.
+- Missing or null attributes.
+- Renamed or retyped fields.
+- Allow/deny policy combinations.
+- Obligations unsupported by older PEPs.
+- Coexisting application versions during rollout.
 
-## 8. Thời gian hiệu lực của policy
+## 8. Policy effective timestamps
 
-Một policy thường có nhiều mốc thời gian:
+A policy often tracks multiple timestamps:
 
-| Mốc | Ý nghĩa |
+| Timestamp | Meaning |
 | --- | --- |
-| **createdAt** | Bản draft được tạo |
-| **approvedAt** | Nội dung cụ thể được phê duyệt |
-| **publishedAt** | Artifact được xuất bản |
-| **desiredActivationAt** | Thời điểm hệ thống dự kiến bắt đầu dùng |
-| **loadedAt** | PDP tải được artifact |
-| **activatedAt** | PDP bắt đầu dùng artifact |
-| **effectiveFrom/Until** | Thời kỳ quyền theo policy có giá trị nghiệp vụ |
-| **decisionEvaluatedAt** | Thời điểm một request được đánh giá |
-| **resourceCommittedAt** | Thời điểm hành động thực sự xảy ra |
-| **verifiedAt** | Thời điểm giám sát xác minh tình trạng thực tế |
+| **createdAt** | Draft created |
+| **approvedAt** | Exact content approved |
+| **publishedAt** | Artifact published |
+| **desiredActivationAt** | Scheduled time for system to begin using it |
+| **loadedAt** | PDP downloaded/loaded artifact |
+| **activatedAt** | PDP began evaluating artifact |
+| **effectiveFrom/Until** | Business validity window for policy permissions |
+| **decisionEvaluatedAt** | When a specific request was evaluated |
+| **resourceCommittedAt** | When the action actually committed |
+| **verifiedAt** | When monitoring confirmed actual state |
 
-Các mốc **không nhất thiết bằng nhau**. Ví dụ policy đã được publish hôm nay nhưng phải tới ngày đầu tháng sau mới effective; hoặc desired activation đã qua nhưng một PDP vùng xa chưa nhận được bundle.
+These timestamps **are not automatically equal**. A policy may be published today yet take business effect next month; or `desiredActivationAt` has passed while a remote PDP hasn't received the bundle.
 
-### 8.1. Ví dụ tương lai hóa chính sách
+### 8.1. Example of scheduled future policy
 
 ~~~text
-2026-11-20  Bản policy 9 được phê duyệt
-2026-11-23  Policy bundle phát đến môi trường production
-2026-11-30  PDP đều loaded, chưa được kích hoạt theo lịch
-2026-12-01  Policy có hiệu lực nghiệp vụ
-2026-12-01  Telemetry xác minh PDP/PEP dùng version tương ứng
+2026-11-20  Policy revision 9 approved
+2026-11-23  Policy bundle distributed to production
+2026-11-30  All PDPs loaded, awaiting scheduled activation
+2026-12-01  Policy takes business effect
+2026-12-01  Telemetry confirms PDPs/PEPs using matching version
 ~~~
 
-Đây là timeline giả định, không phải cam kết của engine cụ thể.
+This timeline is hypothetical, not a guarantee of any specific engine.
 
-Nếu policy dựa trên `now`, cần xác định **timezone, độ lệch đồng hồ và nguồn thời gian**. Không tin timestamp do trình duyệt gửi làm căn cứ mở quyền.
+If policies evaluate `now`, specify **timezone, clock skew tolerance, and time source**. Never trust browser-supplied timestamps to unlock access.
 
-### 8.2. Effective time khác deployment time
+### 8.2. Effective time vs. deployment time
 
-Một policy được load thành công **không đồng nghĩa** đã active. Một policy đã active **không chứng minh** quyền của mọi resource đã thay đổi theo mong muốn vì có thể còn cache, entitlement ở ứng dụng khác và token đã phát.
+A loaded policy **is not necessarily active**. An active policy **does not prove** every resource's permissions have shifted as desired, due to caches, app-side entitlements, or already-issued tokens.
 
-## 9. Triển khai policy an toàn qua nhiều PDP
+## 9. Safe policy rollout across multiple PDPs
 
-Trong một cụm microservices, rollout thường diễn ra dần.
+In microservices clusters, rollouts usually proceed gradually.
 
 ~~~mermaid
 sequenceDiagram
@@ -363,95 +363,94 @@ sequenceDiagram
     participant B as PDP West
     participant PEP as Application PEP
     participant OBS as Monitoring
-
-    PAP->>A: Phân phối bundle V9
+    PAP->>A: Distribute bundle V9
     A-->>OBS: Loaded/active V9
-    PAP->>B: Phân phối bundle V9
-    B-->>OBS: Vẫn V8 do sự cố kết nối
+    PAP->>B: Distribute bundle V9
+    B-->>OBS: Still V8 due to connection fault
     PEP->>A: Evaluate sensitive action
     A-->>PEP: DENY; policy V9
-    PEP->>B: Evaluate tương đương
+    PEP->>B: Equivalent evaluation
     B-->>PEP: PERMIT; policy V8
-    OBS-->>PAP: Cảnh báo version skew
-    PAP->>B: Retry/khắc phục theo runbook
+    OBS-->>PAP: Version skew alert
+    PAP->>B: Retry/remediate per runbook
     B-->>OBS: Active V9
 ~~~
 
-**Version skew** là tình trạng các instance dùng khác version. Điều này nguy hiểm khi V9 thu hồi một permission mà V8 vẫn cho phép.
+**Version skew** occurs when instances run different versions. This is dangerous when V9 revokes a permission that V8 still allows.
 
-### 9.1. Các chiến lược rollout
+### 9.1. Rollout strategies
 
-- **Staging:** kiểm thử policy và PEP obligations trong môi trường gần production.
-- **Shadow evaluation:** tính kết quả policy mới trên traffic/test data nhưng **không thực thi PERMIT mới**; so khác biệt với policy hiện hành.
-- **Canary:** một phần workload/tenant/instance dùng bản mới theo phạm vi được kiểm soát.
-- **Progressive rollout:** tăng phạm vi sau khi đạt test và quan sát.
-- **Coordinated cutover:** kiểm soát thời điểm sử dụng khi yêu cầu tránh version skew trong thao tác rủi ro cao.
-- **Stop-the-line:** tạm dừng rollout và xử lý lỗi nếu xuất hiện PERMIT ngoài dự kiến.
+- **Staging:** test policies and PEP obligations in a production-like environment.
+- **Shadow evaluation:** compute new policy outcomes on traffic/test data **without enforcing new PERMITs**; compare diffs against current policies.
+- **Canary:** apply the new version to a controlled subset of workloads/tenants/instances.
+- **Progressive rollout:** expand scope after passing tests and telemetry checks.
+- **Coordinated cutover:** synchronize activation timing when high-risk operations cannot tolerate version skew.
+- **Stop-the-line:** pause rollout and remediate if unexpected PERMITs appear.
 
-Canary **không phù hợp cho mọi thay đổi an ninh**: nếu một bản vá cần DENY tài khoản bị xâm nhập ngay, để phần lớn cụm chạy policy cũ lâu hơn có thể tạo khoảng trống. Lúc đó cần **cơ chế deny khẩn cấp hoặc chặn ở control plane** có khả năng bao phủ yêu cầu.
+Canary **does not suit every security fix**: if a patch must DENY compromised accounts immediately, leaving most of the fleet on an older policy creates an exposure window. In such cases, use **emergency deny controls or control-plane blocks** with the necessary coverage.
 
-### 9.2. Phân biệt rollout coverage với enforcement coverage
+### 9.2. Rollout coverage vs. enforcement coverage
 
-- **Rollout coverage:** bao nhiêu PDP/PEP đã nhận hoặc kích hoạt version.
-- **Enforcement coverage:** bao nhiêu đường truy cập thực sự đi qua kiểm soát phù hợp.
+- **Rollout coverage:** how many PDPs/PEPs have received or activated the version.
+- **Enforcement coverage:** how many access paths actually route through proper checks.
 
-100% PDP dùng V9 nhưng một endpoint không gọi PDP **vẫn chưa an toàn**. Cần giám sát cả hai.
+100% of PDPs running V9 while one endpoint skips calling the PDP **is still insecure**. Monitor both.
 
-## 10. Quyết định có được chọn policy version tùy request không?
+## 10. Can a request dynamically pick its policy version?
 
-**Không nên để người dùng hoặc client tự chọn một phiên bản policy yếu hơn** qua query string, header hoặc request body.
+**Never let users or clients pick a weaker policy version** via query string, header, or request body.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~text
 POST /api/admin/role-grants
 X-Policy-Version: 7
 
-Backend áp policy v7 vì client yêu cầu
-trong khi policy active v9 đã cấm quyền đó.
+Backend applies policy v7 because the client asked for it,
+while active policy v9 already forbade that permission.
 ~~~
 
-Trong một số hệ thống có nhu cầu **version pinning** hợp lệ, chẳng hạn xử lý workflow pháp lý hoặc tái hiện audit lịch sử, nhưng version phải được **hệ thống đáng tin cấp và kiểm soát**.
+Some systems have legitimate needs for **version pinning**, such as long-running legal workflows or historical audit replay, yet versions must be **issued and controlled by trusted systems**.
 
-### 10.1. Những trường hợp version pinning có thể hợp lệ
+### 10.1. Cases where version pinning can be valid
 
-- **Audit replay:** tính lại quyết định cũ để điều tra, **không thực thi thao tác thật**.
-- **Migration test:** so kết quả giữa hai policy để phát hiện sai khác, không cấp quyền.
-- **Long-running business workflow:** ghi nhận các điều kiện đã được phê duyệt tại thời điểm đầu, nhưng xác định rõ điều kiện nào phải kiểm lại.
-- **Controlled canary:** routing được release controller quản trị, không để client tùy ý.
+- **Audit replay:** recompute old decisions for investigation **without executing live operations**.
+- **Migration testing:** compare outcomes across two policies to detect discrepancies without granting access.
+- **Long-running business workflows:** record conditions approved at initiation while explicitly defining which conditions must be re-checked.
+- **Controlled canary:** routing governed by the release controller, never chosen arbitrarily by clients.
 
-**Version pinning không tự tạo quyền sử dụng một policy đã retired**. Những lệnh nhạy cảm đang được thực thi phải đáp ứng quy tắc active và guard hiện hành.
+**Version pinning never grants authority to keep using a retired policy.** Sensitive commands being executed must satisfy active rules and current guards.
 
-### 10.2. Principal và resource phải được ràng buộc
+### 10.2. Principals and resources must be bound
 
-Một decision trả về từ PDP cần gắn với đúng **subject, action, resource, tenant và request context**. Không lấy PERMIT của invoice-412 rồi dùng cho invoice-413, ngay cả khi policy version giống nhau.
+A decision returned by the PDP must bind to the exact **subject, action, resource, tenant, and request context**. Never reuse a PERMIT from `invoice-412` for `invoice-413`, even under the same policy version.
 
-## 11. PEP phải làm gì với version trong decision?
+## 11. What must the PEP do with the version in a decision?
 
-PEP không chỉ đọc `PERMIT` rồi cho chạy. Nó cần bảo vệ toàn bộ contract:
+The PEP does more than read `PERMIT` and proceed. It must guard the entire contract:
 
-1. **Nguồn decision:** response đến từ PDP đáng tin, hoặc policy engine local được phê duyệt.
-2. **Tính nguyên vẹn:** không bị client hoặc proxy không đáng tin sửa decision.
-3. **Scope:** đúng actor, action, resource, tenant và session/transaction.
-4. **Policy version:** có thuộc tập version mà release/controller cho phép với hành động này không?
-5. **Obligations:** step-up, audit, data filtering, approval hoặc rate/quota có thực thi được không?
-6. **Freshness:** dữ liệu JML, role, approval và policy có đủ mới không?
-7. **TOCTOU:** trước commit, version/resource/entitlement có thay đổi khiến decision không còn hợp lệ không?
-8. **Execution evidence:** tác vụ thực sự được thực hiện, bị chặn hay lỗi?
+1. **Decision origin:** response came from a trusted PDP or an approved local engine.
+2. **Integrity:** neither client nor untrusted proxy tampered with the decision.
+3. **Scope:** matches actor, action, resource, tenant, and session/transaction.
+4. **Policy version:** falls within the version set permitted by release/controller for this action.
+5. **Obligations:** can step-up, auditing, data filtering, approvals, or rate/quotas be fulfilled?
+6. **Freshness:** are JML data, roles, approvals, and policies sufficiently current?
+7. **TOCTOU:** prior to commit, did version/resource/entitlement shift and invalidate the decision?
+8. **Execution evidence:** did the operation execute, get blocked, or fail?
 
-### 11.1. Trạng thái version không đáp ứng
+### 11.1. Version fails requirements
 
-Khi PDP trả một PERMIT dựa trên version quá cũ so với yêu cầu chặn khẩn cấp, PEP cần **từ chối hoặc yêu cầu đánh giá lại trên version hợp lệ** theo chính sách.
+When a PDP returns a PERMIT from a version too stale relative to an emergency block, the PEP must **deny or demand re-evaluation against a valid version** per policy.
 
-Không có cơ chế PBAC phổ quát bảo đảm **đúng cùng một version trên mọi node tại mọi thời điểm**. Nếu hệ thống yêu cầu tính nhất quán mạnh hơn, phải thiết kế **coordinated activation, revision guard hoặc central decision barrier** cùng cơ chế fail-safe phù hợp.
+No universal PBAC mechanism guarantees **the exact same version on every node at every instant**. Where stronger consistency is mandatory, design **coordinated activation, revision guards, or central decision barriers** paired with safe fail-safe behavior.
 
-### 11.2. Không cứng nhắc so version như số lớn hơn
+### 11.2. Do not naively compare versions lexicographically
 
-Một string như `v9.10` không thể được so chính xác bằng thứ tự từ điển với `v9.9`. Một số hệ dùng commit hash không có thứ tự tự nhiên. Cần dùng **registry hoặc metadata có ngữ nghĩa**: active set, policy lineage, environment và effective time.
+A string like `v9.10` fails lexicographical string comparison against `v9.9`. Some systems use commit hashes with no natural ordering. Use **registries or semantic metadata**: active sets, policy lineage, environments, and effective times.
 
-## 12. Ví dụ Policy as Code với version metadata
+## 12. Policy as Code example with version metadata
 
-Ví dụ dưới đây là **DSL/YAML minh họa**, không phải ngữ pháp chuẩn của một công cụ cụ thể:
+The example below is **illustrative DSL/YAML**, not standard syntax of any specific tool:
 
 ~~~yaml
 policy:
@@ -481,16 +480,16 @@ release:
   effectiveFrom: "2026-12-01T00:00:00+07:00"
 ~~~
 
-Trong triển khai thật:
+In real deployments:
 
-- Tập trung **policy logic** và metadata ở nơi có versioning, review.
-- Tách secrets/credentials khỏi policy artifact.
-- Không tin `securityBlocked: false` nếu giá trị do client tự khai.
-- Chỉ PERMIT nếu resource và actor được lấy từ nguồn đáng tin.
-- Định nghĩa nghĩa `withinEmploymentWindow` theo quan hệ làm việc cụ thể.
-- Nếu một obligation không thể thực thi, PEP phải xử lý theo cách an toàn.
+- Keep **policy logic** and metadata under version control and review.
+- Separate secrets/credentials from policy artifacts.
+- Never trust `securityBlocked: false` if self-asserted by a client.
+- Permit only when resources and actors come from trusted sources.
+- Define `withinEmploymentWindow` per specific employment relationship.
+- If an obligation cannot be enforced, the PEP must fail safely.
 
-### 12.1. So sánh hai revision bằng test case
+### 12.1. Comparing two revisions via test cases
 
 ~~~text
 Case A:
@@ -503,9 +502,9 @@ Case A:
 
 Case B:
   subject.lifecycleStatus = LEAVER
-  role claim vẫn FinanceReader
+  role claim still FinanceReader
   resource.tenant = same tenant
-  result v8 = PERMIT (rule thiếu chặn Leaver)
+  result v8 = PERMIT (rule missing Leaver block)
   result v9 = DENY
 
 Case C:
@@ -516,11 +515,11 @@ Case C:
   result v9 = DENY
 ~~~
 
-Các quyết định ở v8/v9 là **giả định của ví dụ**. Không được suy luận rằng mọi phiên bản có số lớn hơn đều xử lý đúng Leaver; phải kiểm nội dung và dữ liệu.
+The v8/v9 outcomes are **hypothetical test examples**. Never infer that higher version numbers always handle Leaver properly; verify actual rules and data.
 
-## 13. Version và các yếu tố ảnh hưởng quyết định theo thời gian
+## 13. Versions and factors affecting decisions over time
 
-Để tái hiện một kết quả, cần coi authorization là hàm:
+To reproduce an outcome, treat authorization as a function:
 
 ~~~text
 Decision = Evaluate(
@@ -534,79 +533,79 @@ Decision = Evaluate(
 )
 ~~~
 
-Khi audit nói “đã dùng policy v9”, cần biết những yếu tố khác:
+When an audit says “policy v9 was used”, it must account for the remaining factors:
 
-- **Identity:** issuer+sub/account link, identityId, workerType và quan hệ JML.
-- **Entitlement:** role nào được duyệt, lúc nào bị thu hồi.
-- **Resource:** tenant, owner, classification và revision.
-- **Environment:** auth_time, ACR/AMR nếu cần, risk context, thời điểm.
-- **Policy:** version/digest, nguồn quyết định, kết hợp rule và obligations.
-- **Execution:** PEP có thật sự áp giới hạn và thực thi không.
+- **Identity:** issuer+sub/account link, `identityId`, `workerType`, and JML relationships.
+- **Entitlements:** which roles were approved and when they were revoked.
+- **Resource:** tenant, owner, classification, and revision.
+- **Environment:** `auth_time`, ACR/AMR if required, risk context, timestamp.
+- **Policy:** version/digest, decision source, rule combining, and obligations.
+- **Execution:** whether the PEP actually enforced limits and executed.
 
-Một phiên bản policy **không cố định dữ liệu động**. Những sự kiện Mover/Leaver mới có thể thay đổi kết quả ngay khi PIP cập nhật, dù PDP vẫn dùng cùng revision.
+A policy version **does not freeze dynamic data**. New Mover/Leaver events can change decisions as soon as the PIP updates, even while the PDP runs the exact same revision.
 
-### 13.1. Decision snapshot cho kiểm toán
+### 13.1. Decision snapshots for auditing
 
-Không nên lưu dữ liệu bí mật hoặc toàn bộ hồ sơ cá nhân trong mỗi decision. Có thể lưu **tham chiếu có thể tra cứu an toàn, reason code, policy version, attribute version/freshness, input digest có phạm vi** và áp retention.
+Avoid storing secrets or full personal profiles inside every decision record. Store **safely lookup-able references, reason codes, policy version, attribute version/freshness, and scoped input digests** with proper retention.
 
-Với kết quả cần tái hiện một cách chính xác, phải bảo đảm bản sao lịch sử của **policy artifact và những dữ liệu quan trọng** còn truy xuất được theo quyền và chính sách lưu trữ.
+When exact reproducibility is needed, keep historical copies of **policy artifacts and key data** retrievable under access controls and retention policies.
 
-## 14. Rollback chính sách: quay lại bản cũ có luôn an toàn?
+## 14. Policy rollback: is reverting to an older version always safe?
 
-**Rollback** thường được hiểu là chuyển hệ thống về policy artifact trước đó khi bản mới gây lỗi. Trong authorization, thao tác này có thể **khôi phục một quyền đã bị cố ý thu hồi**, nên không thể xem rollback là cách chữa lỗi vô hại.
+**Rollback** generally means switching back to a prior policy artifact when a new release misbehaves. In authorization, this can **re-enable permissions intentionally revoked**, so rollbacks cannot be treated as harmless fixes.
 
-Ví dụ:
+Example:
 
 ~~~text
-Revision 7: Admin có quyền export mọi dữ liệu
-Revision 8: Admin cần export approval và đúng tenant
-Revision 9: Lỗi parse khiến một số request hợp lệ bị DENY
+Revision 7: Admin permitted to export all data
+Revision 8: Admin requires export approval and matching tenant
+Revision 9: Parse bug causes some valid requests to receive DENY
 
 Rollback 9 -> 7:
-  Sửa lỗi khả dụng nhưng vô tình mở quyền export-all.
+  Fixes availability yet accidentally reopens export-all.
 
-Hướng an toàn hơn:
-  Phát revision 10 sửa lỗi parse
-  và giữ nguyên các ràng buộc bảo mật của revision 8.
+Safer approach:
+  Release revision 10 fixing the parse bug
+  while preserving revision 8's security constraints.
 ~~~
 
-### 14.1. Rollback là một change có rủi ro
+### 14.1. Rollback is a risky change
 
-Trước khi quay về version trước, cần:
+Before reverting to an earlier version:
 
-1. Xác định **những rule nào sẽ thay đổi**, kể cả hiệu ứng cấp thêm quyền.
-2. Kiểm tra các **security deny/hotfix** đã được thêm sau bản cũ.
-3. Đánh giá scope: tenant, nhóm người dùng, ứng dụng và tài nguyên bị ảnh hưởng.
-4. Có approval phù hợp với mức thay đổi.
-5. Kiểm tra khả năng tương thích với schema và PEP/PDP hiện hành.
-6. Phát hành/ghi nhận một **rollout event mới**, không sửa lịch sử artifact.
-7. Giám sát quyền thật và hoàn thành reconciliation sau rollout.
+1. Identify **which rules will change**, including permission-widening effects.
+2. Check **security denies/hotfixes** added after the older version.
+3. Assess scope: affected tenants, user groups, apps, and resources.
+4. Obtain approvals aligned with the risk of change.
+5. Verify compatibility with current schemas and PEPs/PDPs.
+6. Publish/record a **new rollout event** rather than altering artifact history.
+7. Monitor live access and complete post-rollout reconciliation.
 
-**Một artifact cũ vẫn bất biến, nhưng hành động kích hoạt lại nó là một sự kiện quản trị mới** với owner, thời điểm và bằng chứng riêng.
+**An older artifact stays immutable, yet reactivating it is a new governance event** with its own owner, timestamp, and evidence.
 
-### 14.2. Rollback một phần và policy dependency
+### 14.2. Partial rollback and policy dependencies
 
-Nếu policy-read v9 phụ thuộc role-map v7, chỉ rollback policy-read về v8 nhưng giữ role-map v7 có thể tạo ra kết quả không được kiểm thử. Nên xem xét **bundle dependency** và chạy test với tổ hợp version được triển khai thật.
+If `policy-read` v9 depends on `role-map` v7, rolling back only `policy-read` to v8 while keeping `role-map` v7 can produce untested combinations. Account for **bundle dependencies** and test the exact version combination deployed.
 
-### 14.3. Khi nào nên fix-forward?
+### 14.3. When to fix-forward?
 
-**Fix-forward** là phát hành một revision mới sửa lỗi và giữ các kiểm soát bảo mật cần thiết. Cách này thường phù hợp khi rollback có thể tái mở quyền nguy hiểm hoặc schema đã thay đổi không tương thích.
+**Fix-forward** publishes a new revision fixing the bug while keeping essential security controls. It is typically appropriate when rolling back would reopen dangerous permissions or when schemas changed incompatibly.
 
-Không có quy tắc “luôn fix-forward” cho mọi sự cố; quyết định phụ thuộc ảnh hưởng vận hành và rủi ro. Nhưng **mở lại quyền không được phê duyệt không thể là hành động mặc định**.
+There is no rule “always fix-forward” for every incident; decide based on operational impact and risk. However, **reopening unapproved access must never be the default action**.
 
-## 15. Policy hotfix và chặn truy cập khẩn cấp
+## 15. Policy hotfixes and emergency access blocking
 
-Một số tình huống không thể chờ rollout thông thường:
+Some incidents cannot wait for routine rollouts:
 
-- Một service account hoặc tài khoản người dùng bị nghi bị chiếm quyền.
-- Một quyền quản trị đã được cấp sai.
-- Một nhóm người dùng đã Leaver nhưng còn access token và role cũ.
-- Một tenant bị lộ dữ liệu do rule cho phép cross-tenant.
-- Một policy mới vô tình bỏ điều kiện approval.
+- A service account or user account is suspected of compromise.
+- An administrative privilege was mis-granted.
+- A group of Leavers still holds valid access tokens and old roles.
+- A tenant suffered data exposure due to a rule allowing cross-tenant access.
+- A new policy accidentally dropped an approval requirement.
 
 ### 15.1. Emergency deny
 
-Có thể thiết kế một **security-block policy** hoặc control plane đáng tin có thể chặn chủ thể/tài nguyên độc lập với đợt rollout bình thường. Ví dụ:
+Design a **security-block policy** or trusted control plane able to block subjects/resources independently of normal release trains. Example:
 
 ~~~text
 IF subject.securityBlocked == TRUE
@@ -617,54 +616,54 @@ IF tenant.securityIncidentLock == TRUE
 THEN DENY
 ~~~
 
-Đây là mã giả. Muốn chặn nhanh, cần biết **PEP nào thực sự kiểm tra security block**, dữ liệu block có đủ mới không và có hệ thống nào tiếp tục dùng token offline mà không kiểm trạng thái.
+This is pseudocode. To block quickly, know **which PEPs actually check security blocks**, how fresh block data is, and whether any systems accept offline tokens without state checks.
 
-### 15.2. Khẩn cấp không miễn trừ audit
+### 15.2. Emergencies do not exempt auditing
 
-Hotfix vẫn cần:
+Hotfixes still require:
 
-- Người có thẩm quyền kích hoạt.
-- Lý do và ticket/incident reference.
-- Giới hạn đối tượng, scope và thời gian khi thích hợp.
-- Version/digest mới hoặc một version của lớp deny khẩn cấp.
-- Theo dõi coverage và kiểm tra hiệu quả.
-- Review hậu sự cố.
+- Authorized triggerer.
+- Rationale and ticket/incident reference.
+- Target, scope, and time bounds when appropriate.
+- New version/digest or dedicated emergency-deny layer version.
+- Coverage tracking and effectiveness checks.
+- Post-incident review.
 
-Không dùng “emergency” như lý do xóa log, sửa lén artifact đã ký hoặc cấp một role wildcard không thời hạn.
+Never cite “emergency” to justify wiping logs, stealth-editing signed artifacts, or granting unbounded wildcard roles.
 
-### 15.3. Fail-safe khi version không xác minh được
+### 15.3. Fail-safe when version cannot be verified
 
-Nếu PDP trả `PERMIT` nhưng PEP không thể xác định đó có phải version còn được phép dùng hay không, tài nguyên nhạy cảm nên **chặn hoặc yêu cầu đánh giá lại qua đường tin cậy** theo policy. Không hạ về một policy cũ chỉ vì hệ thống chưa kết nối được registry.
+If the PDP returns `PERMIT` yet the PEP cannot verify whether that policy version is still allowed, sensitive resources should **block or demand re-evaluation via a trusted path** per policy. Never downgrade to an older policy simply because the registry is unreachable.
 
-## 16. Chính sách và tình trạng vòng đời Joiner–Mover–Leaver
+## 16. Policies and Joiner–Mover–Leaver lifecycle states
 
-Versioning chỉ có ý nghĩa khi được gắn với **quyền nghiệp vụ hiện hành**. Trong IAM lifecycle, một người có thể có account và phiên đã xác thực nhưng không còn entitlement của vai trò cũ.
+Versioning only matters when tied to **current business rights**. In the IAM lifecycle, a person may still hold an account and authenticated session yet no longer hold entitlements from an old role.
 
-### 16.1. Các nguồn khác nhau
+### 16.1. Distinct sources
 
-| Nguồn/thành phần | Vai trò đối với quyền | Cách versioning liên quan |
+| Source/component | Role regarding permissions | How versioning relates |
 | --- | --- | --- |
-| **HRIS / nguồn hợp đồng** | Quan hệ làm việc, trạng thái, effectiveAt | Event/relationship revision khác policy version |
-| **Identity registry / IGA** | Account link, approval, desired access | Entitlement revision, approval reference |
-| **Directory / IdP** | Nhóm, xác thực, SSO và claim | Dữ liệu có thể replication/sync chậm |
-| **SCIM / connector** | Provision/deprovision account/nhóm tại SaaS | Connector apply status khác rollout policy |
-| **PDP** | Đánh giá rule trên context hiện hành | Đúng policy bundle revision |
-| **PEP** | Chặn/thi hành ở API hoặc resource | Cần decision hiện hành và obligations |
-| **Reconciliation** | So desired vs observed và kiểm effective access | Chứng minh quyền sau thay đổi version/JML |
+| **HRIS / contract source** | Employment relationship, status, `effectiveAt` | Event/relationship revisions differ from policy versions |
+| **Identity registry / IGA** | Account links, approvals, desired access | Entitlement revisions, approval refs |
+| **Directory / IdP** | Groups, authN, SSO, and claims | Data may lag via replication/sync |
+| **SCIM / connectors** | Provision/deprovision target accounts/groups | Connector apply state differs from policy rollout |
+| **PDP** | Evaluates rules over current context | Exact policy bundle revision |
+| **PEP** | Blocks/enforces at API or resource | Needs current decision and obligations |
+| **Reconciliation** | Compares desired vs. observed and tests effective access | Proves access post-version/JML shifts |
 
-### 16.2. Thời điểm nào là căn cứ?
+### 16.2. Which timestamp governs?
 
-Ví dụ **Policy revision 9** đã active từ 08:00, còn HRIS đánh dấu **Leaver effectiveAt 09:00**. Lúc 08:30, một số hành động theo policy có thể hợp lệ; lúc 09:01, cùng policy revision 9 phải ra **DENY** nếu PIP biết quan hệ đã hết hiệu lực và chính sách yêu cầu ACTIVE.
+Suppose **Policy revision 9** went active at 08:00, while HRIS marks **Leaver `effectiveAt` 09:00**. At 08:30, policy-permitted actions may succeed; at 09:01, the exact same policy revision 9 must return **DENY** if the PIP reflects the expired relationship and policy requires ACTIVE.
 
-Ngược lại, nếu PIP chưa cập nhật Leaver, cùng policy revision 9 có thể vẫn cho PERMIT sai do thuộc tính cũ. Vì thế phải thiết kế cả **policy freshness** lẫn **identity/entitlement freshness**.
+Conversely, if the PIP hasn't synced the Leaver event, policy revision 9 can still yield a false PERMIT from stale attributes. Engineer both **policy freshness** and **identity/entitlement freshness**.
 
-## 17. Joiner: policy version nào áp dụng cho người mới?
+## 17. Joiner: which policy version applies to newcomers?
 
-Trong **Joiner**, HRIS xác nhận người mới và ngày bắt đầu, identity proofing liên kết người thật với hồ sơ, IdP/SSO cấp phương thức đăng nhập, IGA tính role được phép và SCIM/API tạo account ở ứng dụng đích.
+In **Joiner**, HRIS confirms the newcomer and start date, identity proofing binds the real person to the record, IdP/SSO issues login methods, IGA computes allowed roles, and SCIM/APIs create target accounts.
 
-### 17.1. Preboarding có phải là ACTIVE?
+### 17.1. Is preboarding ACTIVE?
 
-Không mặc định. Một tổ chức có thể có policy cho preboarding portal:
+Not by default. An organization may have a preboarding-portal policy:
 
 ~~~text
 PERMIT onboarding.documents.read IF
@@ -674,159 +673,159 @@ PERMIT onboarding.documents.read IF
 ELSE DENY
 ~~~
 
-Sau khi effectiveAt và điều kiện xác minh đạt yêu cầu, policy của người đang làm việc mới cho phép quyền nghiệp vụ rộng hơn. Không cấp quyền production chỉ vì account đã được provision sớm.
+Once `effectiveAt` and verification conditions pass, active-worker policies grant broader business access. Never grant production rights early merely because an account was pre-provisioned.
 
-### 17.2. Thay đổi policy trong lúc Joiner đang chạy
+### 17.2. Policy changes mid-Joiner
 
-Giả sử Joiner bắt đầu theo policy revision 7, nhưng trước ngày nhận việc, security phát hành revision 8 thêm điều kiện về approval.
+Suppose Joiner started under policy revision 7, yet before the start date, security publishes revision 8 adding an approval requirement.
 
-- **Quyền cần có vào thời điểm thực thi** phải tuân theo policy hiệu lực theo thiết kế.
-- Một workflow Joiner cũ không được dùng `revision=7` để bỏ qua điều kiện mới.
-- Những tác vụ provisioning chưa chạy cần có **version guard hoặc quyết định lại**.
-- Nếu đã provision dư quyền trước revision mới, IAM cần remediation và reconciliation.
+- **Access required at execution time** must obey effective policies by design.
+- An older Joiner workflow must not cite `revision=7` to bypass new requirements.
+- Pending provisioning tasks need **version guards or re-evaluation**.
+- If excess rights were provisioned prior to the new revision, IAM needs remediation and reconciliation.
 
-**Version của workflow tạo account không tự quyết định quyền được phép tại thời điểm sử dụng.**
+**The workflow version that created an account does not dictate permissions allowed at usage time.**
 
-### 17.3. Ví dụ checklist Joiner
+### 17.3. Joiner checklist example
 
-- Account linking đúng identityId, không dựa email đơn thuần.
-- Role được duyệt theo policy active.
-- Các điều kiện workerType, department, manager và effectiveAt đủ dữ liệu.
-- Đích SCIM/API đã áp account và entitlement.
-- PEP ở ứng dụng dùng version hợp lệ.
-- Không có quyền extra ở đích; audit truy được approval và decision.
+- Account linked via `identityId`, not email alone.
+- Roles approved under active policies.
+- `workerType`, department, manager, and `effectiveAt` attributes complete.
+- Target SCIM/APIs applied accounts and entitlements.
+- App PEPs use valid policy versions.
+- No extra rights on targets; audits trace approvals and decisions.
 
-## 18. Mover: policy version và loại bỏ quyền cũ
+## 18. Mover: policy version and stripping old permissions
 
-**Mover** có thể đổi bộ phận, vai trò, pháp nhân, cấp quản lý hoặc dự án, trong khi employment status vẫn ACTIVE.
+**Mover** can alter department, role, legal entity, manager, or project while employment status stays ACTIVE.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước Mover:
+Before Mover:
   role = SupportReader
   policy v8 -> PERMIT support.ticket.read
 
-Sau Mover:
+After Mover:
   desiredRole = FinanceReader
   policy v9 -> DENY support.ticket.read
-  policy v9 -> PERMIT finance.invoice.read nếu đủ approval
+  policy v9 -> PERMIT finance.invoice.read if approved
 
-Nhưng:
-  access token cũ vẫn có SupportReader
-  SaaS role SupportReader chưa được gỡ
-  một PDP vẫn chạy v8
+However:
+  old access token still has SupportReader
+  SaaS role SupportReader not yet removed
+  one PDP still runs v8
 ~~~
 
-### 18.1. Ba lớp phải theo dõi
+### 18.1. Three layers to track
 
-1. **Desired access:** IGA tính lại theo role/job hiện hành.
-2. **Provisioned/observed entitlement:** group/role ở directory, SaaS hoặc cloud có được gỡ/cấp đúng không.
-3. **Effective authorization:** API/PEP thực tế có còn cho phép quyền cũ khi request tới không.
+1. **Desired access:** IGA recomputes per current role/job.
+2. **Provisioned/observed entitlements:** whether groups/roles in directories, SaaS, or clouds were removed/granted accurately.
+3. **Effective authorization:** whether APIs/PEPs still accept old permissions on live requests.
 
-**Policy version mới không tự thu hồi role đã lưu trong SaaS hoặc token đang còn hiệu lực.**
+**A new policy version does not automatically strip roles stored in SaaS apps or active tokens.**
 
-### 18.2. Race condition giữa Mover và rollout
+### 18.2. Race condition between Mover and rollout
 
-Nếu policy v9 thay cách ánh xạ `department`, nhưng SCIM vẫn giữ group cũ, một người có thể nhận quyền nhầm. Một migration an toàn có thể:
+If policy v9 alters how `department` maps while SCIM retains an old group, someone may gain wrong access. Safe migrations can:
 
-- Chạy test trên snapshot user/role/resource đại diện.
-- Xác định thứ tự đổi **attribute source, role mapping, policy version**.
-- Chặn quyền cũ ở PEP trong cửa sổ chuyển đổi.
-- Recheck access sau rollout.
-- Ghi và xử lý **EXTRA_ACCESS**, không chỉ xem job đã “success”.
+- Run tests against representative user/role/resource snapshots.
+- Sequence changes across **attribute sources, role mappings, and policy versions**.
+- Block old access at PEPs during cutover windows.
+- Re-check access post-rollout.
+- Log and remediate **EXTRA_ACCESS**, rather than just checking whether jobs reported “success”.
 
-### 18.3. Không dùng step-up để sửa role sai
+### 18.3. Never use step-up to fix wrong roles
 
-Một người hoàn thành passkey/MFA mạnh vẫn không được phép truy cập Support nếu role Support đã mất hiệu lực. **Step-up tăng assurance, không tự khôi phục authorization.**
+Completing strong passkey/MFA still must not allow Support access if the Support role has expired. **Step-up raises assurance; it never restores authorization.**
 
-## 19. Leaver: policy mới chưa đủ nếu phiên và token còn tồn tại
+## 19. Leaver: a new policy alone is not enough while sessions and tokens persist
 
-**Leaver** cần khóa đường truy cập thực tế khi quan hệ làm việc/hợp đồng hết hạn.
+**Leaver** must cut off real access paths when employment/contracts expire.
 
-Một luồng có thể là:
+A flow can look like:
 
 ~~~mermaid
 flowchart TD
     HR["HRIS: Leaver effectiveAt"] --> IGA["IGA: desired access = revoke"]
-    IGA --> IdP["IdP: disable/revoke theo policy"]
-    IGA --> SCIM["SCIM/API: disable và remove roles"]
+    IGA --> IdP["IdP: disable/revoke per policy"]
+    IGA --> SCIM["SCIM/API: disable and remove roles"]
     IGA --> Block["Security block / authorization control"]
     Block --> PEP["PEP API: current-state check"]
     IdP --> VERIFY["Reconciliation / audit"]
     SCIM --> VERIFY
     PEP --> VERIFY
-    VERIFY --> Q{"Đường truy cập trong scope đã chặn?"}
-    Q -->|"Chưa"| E["Exception, owner, escalation"]
-    Q -->|"Đã xác minh"| DONE["Kết thúc và lưu evidence"]
+    VERIFY --> Q{"Access paths in scope blocked?"}
+    Q -->|"No"| E["Exception, owner, escalation"]
+    Q -->|"Verified"| DONE["Close and store evidence"]
     E --> VERIFY
 ~~~
 
-### 19.1. Policy version và local session là hai việc khác nhau
+### 19.1. Policy version and local sessions are separate concerns
 
-Một ứng dụng có thể dùng policy v9 nhưng vẫn có **local session** được tạo trước Leaver, hoặc token chứa role cũ. Nếu PEP chỉ kiểm token cryptographically valid mà không tham chiếu trạng thái đủ mới, v9 có thể không phát huy tác dụng như kỳ vọng.
+An app can run policy v9 yet still honor a **local session** created prior to Leaver, or tokens carrying old roles. If the PEP only verifies token cryptography without checking sufficiently fresh state, v9 may not take effect as expected.
 
-Cần cân nhắc:
+Consider:
 
-- Chặn new login tại IdP.
-- Thu hồi/giới hạn session và refresh token khi nền tảng hỗ trợ.
-- SCIM/API deprovision account và entitlement.
-- PEP tái kiểm trạng thái Leaver ở hành động nhạy cảm.
-- Có cơ chế invalidate cache hoặc global deny của security block.
-- Reconciliation kiểm cả quyền ở đích và luồng truy cập quan trọng.
+- Blocking new logins at the IdP.
+- Revoking/limiting sessions and refresh tokens where platforms support it.
+- SCIM/API deprovisioning of accounts and entitlements.
+- PEP re-checking Leaver state on sensitive operations.
+- Cache invalidation or global security-block denies.
+- Reconciliation checking both target entitlements and key access paths.
 
-### 19.2. Policy rollback sau Leaver
+### 19.2. Policy rollback after Leaver
 
-Nếu revision 9 đã thêm chặn Leaver, rollback về revision 7 **có thể mở lại quyền của người đã nghỉ**. Đây là lý do cần **rollback risk review**, hotfix và lớp deny khẩn cấp tách biệt khi thiết kế.
+If revision 9 added Leaver blocking, rolling back to revision 7 **can reopen access for departed employees**. This is why **rollback risk reviews**, hotfixes, and a separate emergency-deny layer are essential.
 
-### 19.3. Nhiều quan hệ làm việc
+### 19.3. Multiple employment relationships
 
-Một người có thể nghỉ ở pháp nhân A nhưng tiếp tục hợp đồng hợp lệ tại B. PBAC cần xét **relationship nào cấp quyền cho resource cụ thể**, không áp một event TERMINATED của A như lý do chặn mọi công việc trong B nếu policy không yêu cầu.
+Someone may leave legal entity A while retaining a valid contract at B. PBAC must evaluate **which relationship authorizes the specific resource**, rather than applying a `TERMINATED` event from A to block all work at B unless policy requires it.
 
-## 20. Service account và workload identity
+## 20. Service accounts and workload identities
 
-Policy versioning cũng áp dụng cho **service account, bot, máy chủ, pipeline CI/CD, managed identity và workload principal**.
+Policy versioning also applies to **service accounts, bots, servers, CI/CD pipelines, managed identities, and workload principals**.
 
-| Thuộc tính workload | Ví dụ | Rủi ro khi policy đổi |
+| Workload attribute | Example | Risk when policy changes |
 | --- | --- | --- |
-| **Owner** | platform-team | Owner cũ Mover/Leaver chưa bàn giao |
-| **Purpose** | deploy production | Policy mới hạn chế repo/environment |
-| **Audience** | deployment-api | Credential dùng sai resource |
-| **Scope** | deployment.create | Role wildcard còn trên cloud |
-| **Principal identity** | pipeline/repo/job subject | Claim/source trust thay đổi |
-| **Credential lifetime** | short-lived credential | Token đã phát vẫn còn hiệu lực |
-| **Environment** | production | Deploy từ test project nếu mapping sai |
-| **Expiry** | project decommission date | Account mồ côi sau dự án |
+| **Owner** | `platform-team` | Previous owner Mover/Leaver left unhanded-off |
+| **Purpose** | `deploy production` | New policy narrows repos/environments |
+| **Audience** | `deployment-api` | Credentials used on wrong resources |
+| **Scope** | `deployment.create` | Wildcard roles left in cloud |
+| **Principal identity** | pipeline/repo/job subject | Claim/source trust changed |
+| **Credential lifetime** | short-lived credential | Previously issued tokens still valid |
+| **Environment** | `production` | Test project deploys if mapping errs |
+| **Expiry** | project decommission date | Orphaned accounts post-project |
 
-### 20.1. Workload federation không giống human SSO
+### 20.1. Workload federation differs from human SSO
 
-Một workload có thể dùng OIDC federation để xin credential cloud ngắn hạn, nhưng đây **không phải đăng nhập tương tác** của nhân viên. Quyền workload cần kiểm **issuer, audience, subject/claims, environment, role và owner** theo control plane hỗ trợ.
+A workload may use OIDC federation to obtain short-lived cloud credentials, yet that is **not an interactive employee login**. Workload authorization must validate **issuer, audience, subject/claims, environment, role, and owner** per control-plane support.
 
-Khi policy v9 đổi phạm vi deploy từ toàn organization thành một project, phải kiểm:
+When policy v9 narrows deploy scope from org-wide to one project, verify:
 
-- PDP/PEP và cloud IAM đang áp rule nào.
-- Credential/token cũ còn thời hạn tới đâu.
-- Role ở cloud đã được thu hẹp thật chưa.
-- Pipeline cũ có đường API bypass không.
-- Owner đã nhận trách nhiệm và có audit.
+- Which rules PDPs/PEPs and cloud IAM enforce.
+- Remaining lifetimes of old credentials/tokens.
+- Whether cloud roles were actually narrowed.
+- Whether legacy pipelines have API bypass paths.
+- That an owner holds accountability and audits exist.
 
-### 20.2. Mover/Leaver của owner
+### 20.2. Owner Mover/Leaver
 
-Không tự xóa workload còn cần cho sản xuất khi owner nghỉ việc. Phải **gỡ quyền người cũ, chuyển owner, rà secret/trust, xác minh quyền và ghi audit**. Service principal có lifecycle riêng.
+Never delete a production-critical workload merely because its owner departed. **Strip personal privileges, transfer ownership, review secrets/trusts, verify access, and log audits.** Service principals have their own lifecycles.
 
-## 21. Tích hợp IdP/SSO, RBAC/ABAC và SCIM khi đổi policy
+## 21. Integrating IdP/SSO, RBAC/ABAC, and SCIM on policy changes
 
-Policy version có thể ảnh hưởng nhiều tầng, nhưng không tự thay chúng.
+Policy versions can span multiple layers without replacing them.
 
-### 21.1. Authentication và authorization độc lập
+### 21.1. Independent authentication and authorization
 
-**IdP/SSO** xác thực và có thể phát claims/phiên. **PBAC** quyết định quyền theo policy và context. Một ID token OIDC hợp lệ không tự chứng minh người dùng còn quyền thao tác.
+**IdP/SSO** authenticates and may issue claims/sessions. **PBAC** decides access per policy and context. A valid OIDC ID token does not prove a user still holds permission to operate.
 
-**Access token** có audience/scope phù hợp cũng chưa chắc đủ quyền trên **đối tượng cụ thể**. API cần PEP kiểm resource, tenant, approval và trạng thái hiện hành.
+Even an **access token** with the right audience/scope does not guarantee access to a **specific object**. APIs need PEPs to check resource, tenant, approvals, and current state.
 
-### 21.2. RBAC và ABAC có thể cùng dùng
+### 21.2. RBAC and ABAC together
 
-Ví dụ:
+Example:
 
 ~~~text
 PERMIT invoice.export IF
@@ -839,31 +838,31 @@ PERMIT invoice.export IF
 ELSE DENY
 ~~~
 
-**Policy revision 9** có thể bổ sung điều kiện approval hoặc tenant, trong khi **role FinanceExporter** đã tồn tại từ trước. Phải xác định việc đổi rule có cần **migrate entitlements** hay chỉ cần cập nhật PDP.
+**Policy revision 9** might add approval or tenant checks while the **FinanceExporter** role already existed. Determine whether rule changes require **migrating entitlements** or solely updating PDPs.
 
-### 21.3. SCIM là provisioning, không phải policy distribution
+### 21.3. SCIM is provisioning, not policy distribution
 
-SCIM quản lý user/group ở hệ thống đích theo capability. Nó **không tự đưa policy artifact v9 tới từng PDP**.
+SCIM manages users/groups in target systems per capability. It **does not distribute policy artifact v9 to every PDP**.
 
-Một thay đổi policy có thể yêu cầu **SCIM gỡ/cấp group**, nhưng cần workflow kết nối release policy với provisioning và reconciliation. Ngược lại, SCIM trả thành công không chứng minh phiên/role cục bộ đã cập nhật tức thì.
+A policy change may require **SCIM to add/remove groups**, yet requires workflows linking policy releases with provisioning and reconciliation. Conversely, SCIM returning success does not prove local sessions/roles updated instantaneously.
 
-### 21.4. Mapping group/claim thay đổi
+### 21.4. Changing group/claim mappings
 
-Nếu policy v9 đổi từ `groups contains Finance` sang `entitlements contains FinanceExporter`, phải:
+If policy v9 switches from `groups contains Finance` to `entitlements contains FinanceExporter`:
 
-1. Xác định nguồn claim/entitlement có thẩm quyền.
-2. Đảm bảo PIP/connector cung cấp đúng dữ liệu.
-3. Test dữ liệu thiếu, trễ, trùng, thay đổi tenant.
-4. Không ngầm coi mọi người đang có group Finance đều được cấp FinanceExporter.
-5. Rà các account JIT hoặc service account bị ảnh hưởng.
-6. Đối soát quyền sau chuyển đổi.
+1. Identify authoritative claim/entitlement sources.
+2. Ensure PIPs/connectors supply the exact data.
+3. Test missing, delayed, duplicate, and cross-tenant data.
+4. Never silently assume everyone in group `Finance` qualifies for `FinanceExporter`.
+5. Audit impacted JIT or service accounts.
+6. Reconcile permissions post-cutover.
 
-## 22. Thiết kế kiểm tra version tại PEP trong Java
+## 22. Designing PEP version checks in Java
 
-Ví dụ **mã giả Java** dưới đây minh họa **ý tưởng version guard**, không phải SDK hoàn chỉnh hoặc code có thể copy chạy trực tiếp.
+The **Java pseudocode** below illustrates **version-guard concepts**, not a complete SDK or copy-pasteable production code.
 
 ~~~java
-// PSEUDOCODE: các type/service được đặt tên để giải thích.
+// PSEUDOCODE: types/services named for illustration.
 Decision authorizeSensitiveAction(
         AuthenticatedPrincipal principal,
         SensitiveAction action) {
@@ -875,7 +874,7 @@ Decision authorizeSensitiveAction(
         return Decision.deny("IDENTITY_OR_LIFECYCLE_BLOCKED");
     }
 
-    // Không lấy version từ request client.
+    // Never accept version from client requests.
     PolicyRequirement requirement = releaseController
         .requirementFor(action.type(), resource.environment());
 
@@ -897,7 +896,7 @@ Decision authorizeSensitiveAction(
         return Decision.deny("POLICY_NOT_SATISFIED");
     }
 
-    // Với tài nguyên nhạy cảm cần kiểm tra lại khi thực thi.
+    // Sensitive resources require re-checking at execution.
     if (!currentStateGuard.stillValid(
             identity.id(), resource.id(),
             identity.version(), resource.version(),
@@ -909,18 +908,18 @@ Decision authorizeSensitiveAction(
 }
 ~~~
 
-### 22.1. Giới hạn của mã giả
+### 22.1. Limitations of this pseudocode
 
-- `requirementFor` phải đến từ **control plane đáng tin**; nếu release controller stale, guard có thể chấp nhận bản cũ.
-- `Decision` phải được **xác minh tính toàn vẹn và scope** trong kiến trúc PDP remote.
-- Không chỉ kiểm `policyDigest` rồi bỏ qua **entitlement và resource version**.
-- Trong database, cần chiến lược transaction/version check để tránh race condition giữa guard và commit.
-- `obligationsSatisfied` phải kiểm những điều kiện bắt buộc, không chỉ trả true theo mặc định.
-- Không dùng policy revision để tự nâng authority cho actor.
+- `requirementFor` must come from a **trusted control plane**; if the release controller is stale, the guard may accept older releases.
+- `Decision` must have its **integrity and scope verified** in remote-PDP architectures.
+- Never check `policyDigest` while ignoring **entitlement and resource versions**.
+- In the database, use transaction/versioning strategies to prevent race conditions between guards and commits.
+- `obligationsSatisfied` must verify mandatory conditions rather than returning true by default.
+- Never use a policy revision to elevate an actor's authority.
 
-### 22.2. Cấu hình Spring Security ở điểm thực thi
+### 22.2. Spring Security configuration at the enforcement point
 
-Ví dụ method-level authorization:
+Example method-level authorization:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -937,70 +936,70 @@ class InvoiceExportService {
     }
 
     private ExportResult doAuthorizedExport(String invoiceId) {
-        // Giả định repository chỉ đọc đúng tenant/resource scope.
-        // Production cần current-state guard, audit và transaction control.
+        // Assumes repository reads within exact tenant/resource scope.
+        // Production needs current-state guards, auditing, and transaction control.
         return new ExportResult();
     }
 }
 ~~~
 
-Mẫu trên **giả định** có bean `pbacEnforcer`, DTO và business service tương ứng; không phải ứng dụng Java hoàn chỉnh. Phải bật method security, xử lý self-invocation/proxy bypass theo kiến trúc, cấu hình xác thực token/session và kiểm cả API/background job khác.
+This snippet **assumes** corresponding `pbacEnforcer`, DTO, and business service beans; it is not a complete Java app. You must enable method security, account for self-invocation/proxy bypass per architecture, configure token/session authentication, and cover other APIs/background jobs.
 
-**Không dùng annotation như bằng chứng hệ thống đã enforce** nếu một đường gọi khác có thể truy cập trực tiếp dữ liệu mà không qua policy.
+**Never treat an annotation as proof of system-wide enforcement** if another call path can access data directly bypassing policies.
 
-## 23. Kiểm thử policy version
+## 23. Testing policy versions
 
-Kiểm thử **không chỉ xem file policy có parse được không**. Cần chứng minh thay đổi version **tạo đúng quyết định và PEP áp đúng**.
+Testing **is not just checking whether a policy file parses**. Prove that a version change **produces the right decisions and that PEPs enforce them**.
 
-### 23.1. Ma trận case quan trọng
+### 23.1. Critical case matrix
 
-| Case | Policy cũ | Policy mới | Kỳ vọng khi active bản mới |
+| Case | Old policy | New policy | Expected once new version is active |
 | --- | --- | --- | --- |
-| ACTIVE FinanceReader đúng tenant | PERMIT | PERMIT | PERMIT nếu đủ điều kiện |
-| ACTIVE FinanceReader sai tenant | Có thể PERMIT do lỗi | DENY | Chặn cross-tenant |
-| Mover đã mất role Support | PERMIT nếu claim cũ | DENY | DENY cả khi token cũ |
-| Leaver còn session | PERMIT nếu thiếu check | DENY | Chặn ở PEP |
-| Approval hết hạn | PERMIT nếu thiếu thời hạn | DENY | Chặn thao tác |
-| Service principal ngoài environment được duyệt | Có thể PERMIT | DENY | Chặn API/cloud action |
-| PIP không trả employment status | Lỗi/không xác định | INDETERMINATE | PEP không thực thi nhạy cảm |
-| PDP-B còn policy cũ | PERMIT | PDP-A DENY | Cảnh báo skew và guard |
-| Rollback về bản mở quyền rộng | PERMIT | Không còn được duyệt | Chặn rollback nguy hiểm |
-| Phiên có step-up nhưng không có entitlement | PERMIT nếu rule sai | DENY | Step-up không hợp thức hóa quyền |
-| Policy mới có obligation PEP cũ không hỗ trợ | Không có obligation | Có obligation | Không được bỏ qua nghĩa vụ |
+| ACTIVE FinanceReader, right tenant | PERMIT | PERMIT | PERMIT if all conditions hold |
+| ACTIVE FinanceReader, wrong tenant | Might PERMIT due to bug | DENY | Block cross-tenant |
+| Mover lost Support role | PERMIT on old claim | DENY | DENY even with old token |
+| Leaver with lingering session | PERMIT if check missing | DENY | Block at PEP |
+| Expired approval | PERMIT if expiry missing | DENY | Block operation |
+| Service principal outside approved environment | Might PERMIT | DENY | Block API/cloud action |
+| PIP fails to return employment status | Error/unknown | INDETERMINATE | PEP blocks sensitive execution |
+| PDP-B holds old policy | PERMIT | PDP-A DENY | Alert on skew and guard |
+| Rollback to broad-grant version | PERMIT | No longer approved | Block risky rollback |
+| Session has step-up without entitlement | PERMIT if rule broken | DENY | Step-up never legitimizes missing access |
+| New policy has obligation unsupported by old PEP | No obligation | Has obligation | Never drop obligation |
 
-Các kết quả của chính sách cũ là **kịch bản giả định để tạo bài test**, không khẳng định mọi phiên bản cũ đều có lỗi.
+The old-policy outcomes are **hypothetical scenarios for constructing tests**, not claims that every prior version is buggy.
 
-### 23.2. Những loại test cần có
+### 23.2. Test types needed
 
-1. **Unit tests:** rule allow/deny, boundary conditions, tenant/role/resource.
-2. **Regression/differential tests:** so quyết định giữa hai revision trên cùng snapshot dữ liệu.
-3. **Contract tests:** PIP field/schema, PDP result, PEP obligations.
-4. **Integration tests:** API/DB thật bị chặn khi DENY.
-5. **Negative tests:** tài khoản Leaver, quyền Mover cũ, token stale, tenant mismatch.
-6. **Rollout tests:** version skew, node thiếu bundle, canary và rollback.
-7. **Fault tests:** PDP/PIP outage, timeout, clock skew, corrupt bundle, signature mismatch.
-8. **Concurrency tests:** policy/entitlement/resource đổi giữa decision và commit.
-9. **Replay/idempotency tests:** không dùng decision/challenge cũ cho resource khác.
-10. **Audit tests:** kiểm `policyVersion`, artifact digest, decision và execution outcome.
+1. **Unit tests:** allow/deny rules, boundary conditions, tenant/role/resource.
+2. **Regression/differential tests:** compare decisions across two revisions on the same data snapshot.
+3. **Contract tests:** PIP fields/schemas, PDP outputs, PEP obligations.
+4. **Integration tests:** real APIs/DBs blocked on DENY.
+5. **Negative tests:** Leaver accounts, old Mover rights, stale tokens, tenant mismatches.
+6. **Rollout tests:** version skew, nodes missing bundles, canaries, rollbacks.
+7. **Fault tests:** PDP/PIP outages, timeouts, clock skew, corrupt bundles, signature mismatches.
+8. **Concurrency tests:** policy/entitlement/resource shifting between decision and commit.
+9. **Replay/idempotency tests:** prevent reusing old decisions/challenges for other resources.
+10. **Audit tests:** verify `policyVersion`, artifact digest, decision, and execution outcomes.
 
-### 23.3. Shadow evaluation không được biến thành shadow PERMIT
+### 23.3. Shadow evaluation must never become a shadow PERMIT
 
-Một policy mới có thể được đánh giá song song với policy đang active để **so sánh** quyết định. Nếu shadow policy trả PERMIT rộng hơn, không được tự dùng kết quả này để cho truy cập production cho tới khi đã được review và kích hoạt.
+A new policy can run alongside the active policy to **compare** decisions. If the shadow policy returns broader PERMITs, never use those outputs to grant production access until reviewed and activated.
 
-## 24. Kiểm toán và khả năng tái hiện quyết định
+## 24. Auditing and decision reproducibility
 
-Một bản ghi audit nên giúp trả lời:
+An audit record should help answer:
 
-- Ai hoặc workload nào yêu cầu action?
-- Resource/tenant cụ thể nào?
-- Policy/bundle **revision và digest** nào được dùng?
-- PDP/PEP instance nào xử lý?
-- Identity, entitlement và resource ở version hoặc độ mới nào?
-- Decision là gì; obligations có thực thi không?
-- Hành động bị chặn, thực thi hay lỗi?
-- Policy có được duyệt và đang active tại thời điểm đó không?
+- Which person or workload requested the action?
+- Which specific resource/tenant?
+- Which policy/bundle **revision and digest** applied?
+- Which PDP/PEP instance handled it?
+- What versions or freshness did identity, entitlements, and resource have?
+- What was the decision; were obligations enforced?
+- Was the action blocked, executed, or errored?
+- Was the policy approved and active at that moment?
 
-### 24.1. Mẫu event minh họa
+### 24.1. Illustrative event sample
 
 ~~~json
 {
@@ -1025,9 +1024,9 @@ Một bản ghi audit nên giúp trả lời:
 }
 ~~~
 
-Đây là dữ liệu **minh họa**, không phải schema tiêu chuẩn. Không nên ghi full ID/access/refresh token, session cookie, OTP, secret, private key hoặc toàn bộ dữ liệu cá nhân không cần thiết vào log.
+This is **illustrative data**, not a standard schema. Avoid logging full ID/access/refresh tokens, session cookies, OTPs, secrets, private keys, or excessive personal data.
 
-### 24.2. Decision khác execution
+### 24.2. Decision vs. execution
 
 ~~~text
 Authentication: SUCCESS
@@ -1036,7 +1035,7 @@ PEP outcome: BLOCKED
 Business operation: NOT_EXECUTED
 ~~~
 
-Và:
+And:
 
 ~~~text
 Authentication: SUCCESS
@@ -1045,85 +1044,85 @@ PEP outcome: FAILED (database unavailable)
 Business operation: NOT_EXECUTED
 ~~~
 
-**PERMIT không chứng minh giao dịch thành công**; không nên gộp decision và execution trong một trạng thái duy nhất.
+**PERMIT does not prove the transaction succeeded**; never collapse decision and execution into a single status.
 
-### 24.3. Tái diễn lại quyết định lịch sử
+### 24.3. Replaying historical decisions
 
-Để audit một request cũ, có thể dùng artifact lịch sử cùng snapshot thuộc tính/quan hệ và môi trường thời điểm đó. Nhưng **replay chỉ để điều tra hoặc test**, không tự cấp quyền hiện tại theo một policy đã retired.
+To audit a past request, combine historical artifacts with snapshots of attributes/relationships and environment at that time. However, **replay is strictly for investigation or testing**, never to grant live access under a retired policy.
 
-## 25. Reconciliation sau đổi policy
+## 25. Reconciliation after policy changes
 
-Sau khi policy version mới được active, phải kiểm tra **trạng thái mong muốn và thực tế**:
+Once a new policy version goes active, check **desired vs. actual state**:
 
-- Role/entitlement của nhân viên có đúng với policy active và approval không?
-- Những quyền cũ của Mover đã được gỡ khỏi directory/SaaS chưa?
-- Leaver còn account, token, session hay quyền cloud nào không?
-- Workload principal có scope/owner/hạn dùng phù hợp không?
-- Mọi PDP/PEP trong scope có dùng version được duyệt không?
-- PEP có thực sự DENY ở hành động bị cấm không?
-- Có ứng dụng JIT hoặc local role nằm ngoài SCIM/IGA không?
+- Do employee roles/entitlements align with active policies and approvals?
+- Have Movers' old permissions been removed from directories/SaaS?
+- Do Leavers retain any accounts, tokens, sessions, or cloud permissions?
+- Do workload principals hold proper scopes, owners, and expirations?
+- Do all in-scope PDPs/PEPs run the approved version?
+- Do PEPs genuinely DENY forbidden actions?
+- Are there JIT apps or local roles outside SCIM/IGA?
 
-### 25.1. So ba trạng thái
+### 25.1. Comparing three states
 
 ~~~text
 DESIRED_POLICY
-  Phiên bản policy được phê duyệt và có hiệu lực.
+  Approved and effective policy version.
 
 OBSERVED_POLICY
-  Policy/bundle thực tế đã load và dùng bởi PDP/PEP.
+  Policy/bundle actually loaded and used by PDPs/PEPs.
 
 EFFECTIVE_ACCESS
-  Hành động thực tế có được API/tài nguyên chấp nhận không.
+  Whether actual actions are accepted by APIs/resources.
 ~~~
 
-Ba trạng thái này **không phải một**. Một instance có đúng policy nhưng token/entitlement cũ khiến PERMIT sai; hoặc một phiên bản cũ vẫn chạy nhưng tình cờ từ chối một request. Phải đối soát **policy convergence và quyền hiệu lực**.
+These three states **are not identical**. An instance might hold the right policy while stale tokens/entitlements produce wrong PERMITs; or an older version might still run yet coincidentally deny one probe. Reconcile **policy convergence and effective permissions**.
 
-### 25.2. Phân loại drift
+### 25.2. Drift taxonomy
 
-| Drift | Ví dụ | Hướng xử lý |
+| Drift | Example | Remediation |
 | --- | --- | --- |
-| **POLICY_VERSION_DRIFT** | PDP-B v8, desired v9 | Kiểm rollout/health, đánh giá tác động |
-| **ENTITLEMENT_DRIFT** | Role Support còn ở SaaS sau Mover | Gỡ entitlement, kiểm nguồn và approval |
-| **ATTRIBUTE_DRIFT** | Department claim IdP khác HRIS | Kiểm sync/claim freshness |
-| **ENFORCEMENT_GAP** | Endpoint export bỏ qua PDP | Sửa PEP và kiểm thử bypass |
-| **SESSION_RESIDUAL** | Leaver còn token/phiên được chấp nhận | Revoke/TTL/current-state guard |
-| **OWNER_GAP** | Workload thiếu owner sau chuyển giao | Cập nhật ownership và rà credential |
-| **AUDIT_GAP** | Không lưu version/decision | Sửa observability và quy trình lưu chứng cứ |
+| **POLICY_VERSION_DRIFT** | PDP-B runs v8, desired v9 | Inspect rollout/health, assess impact |
+| **ENTITLEMENT_DRIFT** | Support role lingers in SaaS post-Mover | Remove entitlement, check source and approvals |
+| **ATTRIBUTE_DRIFT** | IdP department claim differs from HRIS | Check sync/claim freshness |
+| **ENFORCEMENT_GAP** | Export endpoint skips PDP | Fix PEP and test bypasses |
+| **SESSION_RESIDUAL** | Leaver keeps accepted token/session | Revoke/TTL/current-state guard |
+| **OWNER_GAP** | Workload lacks owner after handoff | Update ownership and review credentials |
+| **AUDIT_GAP** | Version/decision not recorded | Fix observability and evidence retention |
 
-**Không tự remediation bằng cách cấp lại quyền từ policy cũ khi trạng thái nguồn mới chưa rõ.** Khi dữ liệu bất nhất, cần owner, mức ưu tiên và xử lý theo rủi ro.
+**Never remediate automatically by re-granting from old policies when fresh source states are unclear.** When data disagrees, assign an owner, prioritize, and remediate by risk.
 
-## 26. Chỉ số vận hành Policy version
+## 26. Operational metrics for policy versions
 
-| Chỉ số | Mục đích | Điều cần tránh |
+| Metric | Purpose | What to avoid |
 | --- | --- | --- |
-| **Active version coverage** | Tỷ lệ PDP/PEP chạy bản được duyệt | Chỉ đo “artifact đã tải” |
-| **Version skew duration** | Khoảng thời gian nhiều instance khác version | Chấp nhận skew không giới hạn |
-| **Deployment-to-active latency** | Từ phát hành đến lúc active ở scope cần thiết | Nhầm thời gian publish với active |
-| **Unauthorized PERMIT difference** | Số trường hợp bản mới/cũ khác nhau theo hướng mở quyền | Bỏ qua diff khi canary |
-| **Rollback security regressions** | Quyền bị mở lại do rollback | Rollback tự động không review |
-| **Policy test coverage** | Bao phủ rule, DENY, tenant, JML, service identity | Chỉ tính số test tổng |
-| **PIP/attribute staleness** | Độ cũ thuộc tính dùng trong decision | Coi policy đúng là đủ |
-| **PEP enforcement gap count** | Đường API/job không thực thi rule | Chỉ kiểm frontend |
-| **Leaver access denial latency** | Từ effectiveAt đến khi PEP chặn quyền | Chỉ đo gửi lệnh SCIM |
-| **Mover extra access count** | Quyền cũ chưa gỡ sau Mover | Chỉ đếm role mới đã cấp |
-| **Policy decision audit completeness** | Mức có đủ version/digest/context/outcome | Lưu secret trong log |
-| **Workload owner coverage** | Principal phi con người có owner/policy | Bỏ qua danh tính dịch vụ |
+| **Active version coverage** | Ratio of PDPs/PEPs running the approved version | Measuring only “artifact downloaded” |
+| **Version skew duration** | Duration instances run differing versions | Accepting unbounded skew |
+| **Deployment-to-active latency** | Release time to active in target scope | Confusing publish time with activation |
+| **Unauthorized PERMIT difference** | Cases where new vs. old widens access unexpectedly | Skipping diffs during canary |
+| **Rollback security regressions** | Permissions reopened by rollbacks | Unreviewed automatic rollbacks |
+| **Policy test coverage** | Coverage of rules, DENYs, tenants, JML, service identities | Counting total tests alone |
+| **PIP/attribute staleness** | Age of attributes used in decisions | Assuming accurate policies suffice |
+| **PEP enforcement gap count** | APIs/jobs failing to enforce rules | Checking only frontends |
+| **Leaver access denial latency** | `effectiveAt` to PEP blocking access | Measuring only SCIM calls sent |
+| **Mover extra access count** | Unremoved old permissions post-Mover | Counting only new roles granted |
+| **Policy decision audit completeness** | Presence of version/digest/context/outcome | Dumping secrets into logs |
+| **Workload owner coverage** | Non-human principals with owners/policies | Neglecting service identities |
 
-Tổ chức cần xác định mục tiêu theo **mức rủi ro, loại tài nguyên và khả năng hệ thống**, không khẳng định một SLA thời gian áp dụng chung cho mọi policy engine.
+Organizations must set targets based on **risk tier, resource class, and system capability**, never asserting one latency SLA across every policy engine.
 
-## 27. Tình huống tổng hợp: chính sách tài chính thay đổi
+## 27. Comprehensive scenario: finance policy evolution
 
-Một doanh nghiệp có cổng Finance Portal dùng **OIDC SSO**, quản trị user/role bằng **SCIM**, phân quyền theo **RBAC/ABAC** và dùng **PDP** phân tán hai vùng.
+An enterprise runs a Finance Portal using **OIDC SSO**, managing users/roles via **SCIM**, authorizing via **RBAC/ABAC**, and running distributed **PDPs** across two regions.
 
-### 27.1. Ngày đầu: revision 7
+### 27.1. Day one: revision 7
 
-Policy v7 cho FinanceReader đọc tài liệu Finance trong tenant được cấp nhưng thiếu điều kiện `employmentStatus == ACTIVE`. Một nhà thầu hết hợp đồng vẫn còn local session, có nguy cơ dùng permission cũ.
+Policy v7 lets `FinanceReader` read Finance documents in their assigned tenant yet omits `employmentStatus == ACTIVE`. A contractor whose contract ended retains a local session and risks using old permissions.
 
-Đội IAM phát hiện rủi ro và tạo change request sửa rule.
+IAM flags the risk and opens a change request to fix the rule.
 
-### 27.2. Review và phát hành revision 8
+### 27.2. Review and release of revision 8
 
-Revision 8 bổ sung:
+Revision 8 adds:
 
 ~~~text
 AND relationship.status == ACTIVE
@@ -1131,111 +1130,111 @@ AND relationship.effectiveAt <= now
 AND subject.tenantId == resource.tenantId
 ~~~
 
-Resource owner và security phê duyệt đúng artifact/digest. Tests xác minh FinanceReader ACTIVE vẫn đọc được hóa đơn hợp lệ, Leaver bị DENY và không đọc chéo tenant.
+Resource owner and security approve the exact artifact/digest. Tests confirm ACTIVE `FinanceReader`s still read valid invoices, Leavers receive DENY, and cross-tenant reads fail.
 
-### 27.3. Rollout gặp version skew
+### 27.3. Rollout hits version skew
 
-PDP-East đã chạy v8, PDP-West còn v7 do sự cố phân phối. Cùng một session của nhà thầu Leaver có thể nhận DENY ở East nhưng PERMIT ở West nếu PEP không có guard.
+PDP-East updated to v8, while PDP-West remained on v7 due to a distribution fault. The same departed contractor's session could get DENY in East yet PERMIT in West if PEPs lack version guards.
 
-Release controller phát hiện version skew, chặn các hành động nhạy cảm chưa có decision đạt version tối thiểu, đồng thời khắc phục rollout. **Không tuyên bố hoàn tất chỉ vì CICD báo thành công**.
+The release controller detects version skew, blocks sensitive operations lacking decisions from at least the minimum version, and repairs rollout. **Never declare done simply because CI/CD reports green.**
 
-### 27.4. Mover đổi role trong lúc rollout
+### 27.4. Mover swaps roles mid-rollout
 
-Nhân viên **Lan** chuyển Finance sang Operations. Role FinanceReader được gỡ ở IGA, nhưng claim token cũ còn FinanceReader và một SaaS chưa nhận SCIM.
+Employee **Lan** moves from Finance to Operations. `FinanceReader` is removed in IGA, yet an old token claim still lists `FinanceReader` and one SaaS app hasn't processed SCIM.
 
-PDP v8 cần **đọc entitlement và quan hệ hiện hành** để từ chối các hành động Finance. Reconciliation theo dõi role cũ ở SaaS, session/token và kiểm endpoint export; version mới **không tự xóa quyền cục bộ**.
+PDP v8 must **read current entitlements and relationships** to deny Finance actions. Reconciliation tracks old SaaS roles, sessions/tokens, and checks export endpoints; the new version **does not automatically wipe local permissions**.
 
-### 27.5. Rollback sai bị chặn
+### 27.5. Wrong rollback prevented
 
-Một lỗi schema phụ làm một số request hợp lệ nhận INDETERMINATE. Rollback trực tiếp v8 về v7 có thể mở lại truy cập của Leaver. Nhóm phát hành **revision 9 sửa schema** nhưng giữ yêu cầu ACTIVE/tenant; lỗi được xử lý có audit và negative tests.
+A minor schema bug causes some valid requests to receive INDETERMINATE. Rolling straight back from v8 to v7 could reopen Leaver access. The team publishes **revision 9 fixing the schema** while keeping ACTIVE/tenant checks; the fix ships with audits and negative tests.
 
-### 27.6. Kết thúc sự cố
+### 27.6. Incident closure
 
-Bằng chứng đóng việc gồm:
+Closure evidence includes:
 
-- Policy revision 9 có approval, artifact digest và build provenance.
-- Mọi PDP/PEP trong scope dùng version phù hợp.
-- Leaver và người Mover bị DENY đúng ở API.
-- SCIM/API và reconciliation xác minh entitlement ở đích.
-- Audit ghi decision, version, identity/attribute freshness và kết quả enforcement.
+- Policy revision 9 with approval, artifact digest, and build provenance.
+- All in-scope PDPs/PEPs running the valid version.
+- Leavers and Movers properly receiving DENY at the API.
+- SCIM/APIs and reconciliation confirming target entitlements.
+- Audits logging decisions, versions, identity/attribute freshness, and enforcement outcomes.
 
-**Bài học:** quản lý version thành công phải chứng minh cả **policy đã được duyệt, đã triển khai, đã được dùng và quyền thực tế đúng**.
+**Lesson:** successful versioning proves **the policy was approved, deployed, actually used, and effective permissions match**.
 
-## 28. Checklist triển khai Policy version
+## 28. Policy version deployment checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Policy ID ổn định và revision không bị tái sử dụng? | Registry/immutable artifacts |
-| Policy bundle/schema/engine version được tách biệt? | Metadata và compatibility contract |
-| Mỗi artifact có digest hoặc bảo vệ toàn vẹn phù hợp? | Build/publish evidence |
-| Owner, reviewer và approval gắn đúng nội dung? | Review record, change ticket |
-| Có lifecycle draft→approved→active→retired? | State transitions và audit |
-| Có định nghĩa desired/deployed/loaded/active version? | Release controller và telemetry |
-| Có xác định effectiveFrom/timezone? | Policy activation/expiry contract |
-| Có test thay đổi quyền theo action/resource/tenant? | Regression và negative tests |
-| Có shadow evaluation không cấp PERMIT thật? | Diff reports, rollout records |
-| Canary có giới hạn phù hợp rủi ro? | Scope, stop conditions |
-| Có version guard cho quyền nhạy cảm? | PEP checks, deny-on-stale tests |
-| Client có thể tự chọn policy cũ không? | Không có untrusted version selector |
-| PIP attribute có nguồn và freshness rõ? | HRIS/IGA/resource source contract |
-| Có kiểm TOCTOU và cache invalidation? | Resource/identity version guard |
-| Có xử lý skew giữa nhiều PDP? | Version coverage, alerts |
-| Rollback có review tránh mở quyền cũ? | Security regression tests |
-| Emergency deny có owner, audit và coverage? | Runbook, security-block proof |
-| Joiner có đúng effectiveAt và role approved? | JML tests, onboarding checks |
-| Mover có gỡ role cũ và token cache? | Reconciliation, stale-token test |
-| Leaver còn session có bị PEP chặn? | End-to-end deny evidence |
-| IdP/SSO/OIDC không bị xem là authorization? | Token contract và resource checks |
-| SCIM/API provisioning không nhầm với policy rollout? | Separate workflow evidence |
-| Workload principal có owner và scope/version? | Workload IAM inventory |
-| Audit log có policyId/version/digest và outcome? | Correlation ID, retention |
-| Có test PDP/PIP outage và INDETERMINATE? | Fault tests, fail-safe policy |
-| Có đối soát observed policy và effective access? | Dashboard, exception owners |
+| Policy ID stable and revisions never reused? | Registry / immutable artifacts |
+| Policy bundle/schema/engine versions separated? | Metadata and compatibility contracts |
+| Every artifact has digest or proper integrity protection? | Build/publish evidence |
+| Owners, reviewers, and approvals bound to exact content? | Review records, change tickets |
+| Lifecycle `draft→approved→active→retired` exists? | State transitions and audits |
+| Desired/deployed/loaded/active versions defined? | Release controller and telemetry |
+| `effectiveFrom`/timezone defined? | Policy activation/expiry contracts |
+| Permission changes tested per action/resource/tenant? | Regression and negative tests |
+| Shadow evaluation never grants live PERMITs? | Diff reports, rollout logs |
+| Canaries bounded by risk? | Scope, stop conditions |
+| Version guards present for sensitive permissions? | PEP checks, deny-on-stale tests |
+| Clients prevented from picking older policies? | No untrusted version selectors |
+| PIP attributes have clear sources and freshness? | HRIS/IGA/resource source contracts |
+| TOCTOU and cache invalidation verified? | Resource/identity version guards |
+| Multi-PDP version skew handled? | Version coverage, alerts |
+| Rollbacks reviewed to prevent reopening old rights? | Security regression tests |
+| Emergency denies have owners, audits, and coverage? | Runbooks, security-block proof |
+| Joiner respects `effectiveAt` and approved roles? | JML tests, onboarding checks |
+| Mover removes old roles and token caches? | Reconciliation, stale-token tests |
+| Leaver lingering sessions blocked by PEPs? | End-to-end deny evidence |
+| IdP/SSO/OIDC not mistaken for authorization? | Token contracts and resource checks |
+| SCIM/API provisioning not confused with policy rollout? | Separate workflow evidence |
+| Workload principals have owners, scopes, and versions? | Workload IAM inventory |
+| Audit logs capture policyId/version/digest and outcome? | Correlation IDs, retention |
+| PDP/PIP outages and INDETERMINATE tested? | Fault tests, fail-safe policies |
+| Observed policy and effective access reconciled? | Dashboards, exception owners |
 
-## 29. Những nhầm lẫn thường gặp
+## 29. Common misconceptions
 
-1. **“Policy version chỉ là số để ghi chú.”** Nó phải gắn artifact, phê duyệt, hiệu lực và chứng cứ triển khai.
-2. **“Số version lớn hơn luôn bảo mật tốt hơn.”** Cần xem nội dung và test; một revision mới có thể mở quyền sai.
-3. **“Đã publish nghĩa là mọi PDP active.”** Cần loaded/active/observed telemetry.
-4. **“Cùng policy version luôn có cùng quyết định.”** Thuộc tính, role, resource và thời gian có thể khác.
-5. **“Client được chọn policy version cho request.”** Đó có thể là bypass; version selection cần quyền kiểm soát.
-6. **“Rollback về v7 chắc an toàn vì trước đây chạy ổn.”** Có thể khôi phục quyền từng bị thu hồi.
-7. **“PDP đúng version là API an toàn.”** Một endpoint không có PEP vẫn bypass.
-8. **“Policy v9 chặn Leaver thì session cũ tự mất.”** Cần PEP current-state check và session/token controls.
-9. **“SCIM đã deactivate là policy update hoàn tất.”** SCIM và policy distribution khác nhau.
-10. **“IdP đã gỡ group thì mọi token hết quyền.”** Token/session có lifecycle riêng.
-11. **“Hash artifact tự chứng minh người phát được phép.”** Cần trust/signing và release governance phù hợp.
-12. **“Không liên hệ được PDP thì dùng PERMIT cache vô hạn.”** Phải xử lý fail-safe theo rủi ro.
-13. **“So chuỗi v9.10 và v9.9 theo từ điển được.”** Version ordering cần schema có ngữ nghĩa.
-14. **“Shadow policy trả PERMIT thì có thể mở quyền.”** Shadow chỉ phục vụ so sánh.
-15. **“Rehire được tự lấy lại quyền của identity cũ.”** Phải xác minh đúng người và tính lại entitlement.
-16. **“Workload không cần Policy version vì không phải nhân viên.”** Service identity cũng phải được quản trị và audit.
+1. **“Policy version is just a note-taking number.”** It must bind to artifacts, approvals, validity, and deployment evidence.
+2. **“Higher version number always means safer.”** Inspect contents and tests; a new revision can mis-grant access.
+3. **“Published means every PDP is active.”** Verify loaded/active/observed telemetry.
+4. **“Same policy version always yields identical decisions.”** Attributes, roles, resources, and timestamps can differ.
+5. **“Clients may choose the policy version per request.”** That can be a bypass; version selection requires strict control.
+6. **“Rolling back to v7 is definitely safe since it worked before.”** It may restore previously revoked privileges.
+7. **“PDP on the right version means the API is secure.”** Any endpoint skipping the PEP bypasses controls.
+8. **“Policy v9 blocks Leavers, so old sessions disappear automatically.”** You still need PEP current-state checks and session/token controls.
+9. **“SCIM deactivated the user, so policy updates are done.”** SCIM and policy distribution are distinct.
+10. **“IdP removed the group, so every token lost access.”** Tokens/sessions have their own lifecycles.
+11. **“An artifact hash proves the publisher is authorized.”** Proper trust/signing and release governance are needed.
+12. **“If the PDP is unreachable, use cached PERMITs forever.”** Apply risk-appropriate fail-safe handling.
+13. **“Comparing strings `v9.10` and `v9.9` lexicographically works.”** Version ordering requires semantic schemas.
+14. **“Shadow policy returned PERMIT, so we can allow access.”** Shadow mode is strictly for comparison.
+15. **“Rehires automatically regain old identity permissions.”** Verify the person and recompute entitlements.
+16. **“Workloads don't need policy versions since they aren't employees.”** Service identities must also be governed and audited.
 
-## 30. Câu hỏi tự đánh giá
+## 30. Self-assessment questions
 
-1. Policy ID khác Policy version và Policy bundle version như thế nào?
-2. Vì sao published artifact nên bất biến và có content digest?
-3. PAP, PDP, PIP và PEP có vai trò gì trong việc phát hành version?
-4. Vì sao audit chỉ ghi `policyVersion=9` chưa đủ tái hiện quyết định?
-5. Khi v9 thêm điều kiện security block, rollback về v7 có thể gây hậu quả gì?
-6. So sánh desired, deployed, loaded, active và observed policy version.
-7. Version skew giữa hai PDP có thể làm lộ dữ liệu trong tình huống nào?
-8. Tại sao PEP không được tin header `X-Policy-Version` do client tự gửi?
-9. Thay đổi schema attribute cần những loại contract test nào?
-10. Cách khác biệt giữa shadow evaluation và canary khi đánh giá policy mới?
-11. Khi HRIS phát Leaver, tại sao policy mới không tự kết thúc token hoặc SaaS session?
-12. Một nhân viên Mover còn role cache cũ. Nên đo những trạng thái nào ngoài policy version?
-13. PIP không đọc được employment status: policy engine và PEP nên hành xử ra sao?
-14. Khác biệt giữa policy artifact version và entitlement version là gì?
-15. Nêu cách giảm TOCTOU khi quyền bị thu hồi trước khi transaction commit.
-16. Tại sao workload identity cần policy version, owner, audience và credential expiry?
-17. So sánh khắc phục bằng rollback và fix-forward trong một sự cố policy.
-18. Những trường audit nào chứng minh một request được đánh giá và chặn đúng revision?
-19. Khi release controller báo 100% coverage nhưng một API vẫn PERMIT sai, có thể thiếu lớp kiểm soát nào?
-20. Viết ba negative tests cho policy sửa lỗi cross-tenant và quyền Leaver tồn dư.
+1. How do Policy ID, Policy version, and Policy bundle version differ?
+2. Why should published artifacts be immutable and carry a content digest?
+3. What roles do PAP, PDP, PIP, and PEP play in releasing versions?
+4. Why is logging only `policyVersion=9` insufficient to replay a decision?
+5. When v9 adds a security-block condition, what harm could rolling back to v7 cause?
+6. Compare desired, deployed, loaded, active, and observed policy versions.
+7. In what scenario can version skew between two PDPs leak data?
+8. Why must a PEP never trust a client-sent `X-Policy-Version` header?
+9. What contract tests are required when changing an attribute schema?
+10. How do shadow evaluation and canary differ when assessing a new policy?
+11. When HRIS emits Leaver, why doesn't a new policy automatically terminate tokens or SaaS sessions?
+12. A Mover employee keeps a stale role cache. Which states beyond policy version should you inspect?
+13. PIP fails to read employment status: how should policy engines and PEPs behave?
+14. What is the difference between a policy artifact version and an entitlement version?
+15. Describe ways to curb TOCTOU when access is revoked right before a transaction commits.
+16. Why do workload identities need policy versions, owners, audiences, and credential expirations?
+17. Compare fixing a policy incident via rollback vs. fix-forward.
+18. Which audit fields prove a request was evaluated and blocked under the exact revision?
+19. If the release controller reports 100% coverage yet an API still issues false PERMITs, which control layer may be missing?
+20. Write three negative tests for a policy fixing cross-tenant access and residual Leaver permissions.
 
-## 31. Ghi nhớ
+## 31. Key takeaways
 
-**Policy version** trong **PBAC** là công cụ quản trị **một trạng thái cụ thể của chính sách phân quyền** để có thể phê duyệt, kiểm thử, phân phối, truy vết và điều tra. Một version đáng tin cần **định danh ổn định, artifact bất biến, kiểm soát nội dung và nguồn phát, trạng thái hiệu lực, version ở mỗi PDP/PEP, audit và kiểm thử sự khác biệt giữa các revision**.
+**Policy versioning** in **PBAC** is the governance mechanism for tracking **a specific state of an authorization policy** so it can be approved, tested, distributed, traced, and investigated. Reliable versions require **stable IDs, immutable artifacts, content and origin verification, effective states, per-PDP/PEP version tracking, auditing, and differential revision testing**.
 
-Trong IAM **Joiner–Mover–Leaver**, thay đổi policy chỉ là **một lớp** của quản lý quyền: **HRIS/identity registry** xác định chủ thể và quan hệ, **IdP/SSO** cung cấp xác thực, **SCIM/API** cấp/đổi/thu hồi account, **RBAC/ABAC/PBAC** quyết định quyền, **PEP** thực thi tại tài nguyên, còn **reconciliation** kiểm chứng trạng thái thực. **Policy mới không tự thu hồi role, token, session hoặc quyền dịch vụ đã tồn tại**. Thiết kế an toàn phải quản lý **version skew, cache, hotfix, rollback, quyền cấp sai và bằng chứng chặn truy cập**, để ngăn quyền tồn dư ngay cả khi nhiều hệ thống chưa hội tụ.
+In IAM **Joiner–Mover–Leaver**, policy updates are only **one layer** of permission management: **HRIS/identity registries** establish subjects and relationships, **IdP/SSO** handles authentication, **SCIM/APIs** create/update/revoke accounts, **RBAC/ABAC/PBAC** decide permissions, **PEPs** enforce at resources, and **reconciliation** proves actual state. **New policies do not automatically revoke existing roles, tokens, sessions, or service privileges.** Safe designs manage **version skew, caches, hotfixes, rollbacks, mis-grants, and denial evidence** to eliminate residual access even before distributed systems fully converge.

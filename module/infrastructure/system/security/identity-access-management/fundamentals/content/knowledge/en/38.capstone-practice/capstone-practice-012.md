@@ -1,103 +1,103 @@
-# Thiết kế IAM audit dashboard
+# Designing an IAM Audit Dashboard
 
-## 1. Mục tiêu của bài thực hành
+## 1. Practice Lab Objectives
 
-Một IAM audit dashboard hữu ích phải giúp người xem trả lời: **ai đã làm gì, đối với danh tính hoặc tài nguyên nào, trong phạm vi nào, vào thời điểm nào, theo chính sách nào và kết quả thực sự là gì**. Những biểu đồ đăng nhập thành công hoặc thất bại chỉ là một phần của câu trả lời.
+A useful IAM audit dashboard must help viewers answer: **who did what, to which identity or resource, within which scope, at what time, under which policy, and what was the actual outcome**. Charts of successful or failed logins are only part of the answer.
 
-Bài thực hành này yêu cầu thiết kế dashboard cho nền tảng SaaS nhiều tenant. Phạm vi bao gồm xác thực, MFA, phiên, cấp phát tài khoản, thay đổi RBAC/ABAC, federation, danh tính workload và quyền đặc biệt. Mục đích là kết nối những kiến thức IAM nền tảng thành một hệ thống quan sát có thể hỗ trợ điều tra và kiểm toán.
+This practice lab asks to design a dashboard for a multi-tenant SaaS platform. Scope covers authentication, MFA, sessions, account provisioning, RBAC/ABAC changes, federation, workload identities, and privileged permissions. The goal is to connect foundational IAM concepts into an observability system capable of supporting investigations and audits.
 
-Sản phẩm đầu ra là bản thiết kế dữ liệu và màn hình, không bắt buộc gắn với một công cụ BI hoặc SIEM cụ thể. Một bản thiết kế tốt cần chứng minh được cả ba điều:
+Deliverables consist of data and screen designs, without mandatory binding to a specific BI or SIEM tool. A good design must demonstrate all three properties:
 
-- Chỉ số thể hiện đúng sự kiện và trạng thái mà nó tuyên bố.
-- Người xem có thể đi từ con số tổng hợp tới bằng chứng gốc trong phạm vi được phép.
-- Dashboard cho biết khi dữ liệu thiếu hoặc chậm, thay vì biến sự im lặng của nguồn log thành trạng thái an toàn.
+- Metrics reflect the exact events and states they claim to represent.
+- Viewers can drill down from aggregate numbers to underlying evidence within permitted scope.
+- The dashboard indicates when data is missing or delayed, rather than turning silent log sources into a safe state.
 
-Dashboard trình bày bằng chứng và hỗ trợ quyết định. Nó không tự chứng minh toàn bộ hệ thống tuân thủ một tiêu chuẩn, cũng không thay thế kiểm tra cấu hình, rà soát quyền hoặc ứng phó sự cố.
+Dashboards present evidence and support decisions. They do not by themselves prove full system compliance with a standard, nor replace configuration audits, access reviews, or incident response.
 
-## 2. Đề bài: nền tảng Minh An Services
+## 2. Problem Statement: Minh An Services Platform
 
-Minh An Services vận hành một nền tảng đơn hàng với nhiều doanh nghiệp khách hàng. Hệ thống gồm Customer Identity Broker, Workforce IdP, các ứng dụng khách hàng, API nghiệp vụ, dịch vụ cấp phát tài khoản và cơ chế cấp quyền đặc biệt có thời hạn.
+Minh An Services operates an order platform serving multiple enterprise customers. The system comprises a Customer Identity Broker, Workforce IdP, customer applications, business APIs, an account provisioning service, and a time-bounded privileged access mechanism.
 
-Ba nhóm sử dụng dashboard:
+Three groups use the dashboard:
 
-| Nhóm | Câu hỏi chính | Phạm vi được xem |
+| Group | Primary Question | Viewable Scope |
 |---|---|---|
-| Nhóm an ninh | Có thay đổi quyền hoặc hành vi đáng điều tra không? | Các nguồn và tenant theo nhiệm vụ được cấp |
-| Chủ sở hữu IAM | Tài khoản, membership, quyền và vòng đời có được xử lý đúng không? | Phạm vi quản lý được phê duyệt |
-| Kiểm toán viên của tenant | Ai thay đổi quyền trong tenant và có bằng chứng gì? | Dữ liệu của chính tenant đó |
+| Security team | Are there permission changes or behaviors warranting investigation? | Sources and tenants per assigned duties |
+| IAM owner | Are accounts, memberships, permissions, and lifecycles handled properly? | Approved management scope |
+| Tenant auditor | Who changed permissions in the tenant and what evidence exists? | Data of that exact tenant |
 
-Đề bài đưa ra bảy câu hỏi kiểm toán:
+The problem presents seven audit questions:
 
-1. Những ai được cấp thêm quyền quản trị trong khoảng thời gian đã chọn, bởi ai và dựa trên phê duyệt nào?
-2. Có thao tác nhạy cảm nào được thực hiện bằng phiên không đáp ứng chính sách xác thực tương ứng không?
-3. Sau khi một nhân sự nghỉ việc hoặc membership bị thu hồi, các hệ thống đích đã thực thi thay đổi chưa?
-4. Có thay đổi nào đối với kết nối SSO, client, callback hoặc cấu hình chính sách không?
-5. Workload nào đang sử dụng quyền vượt ngoài mục đích đã đăng ký?
-6. Nguồn audit nào đang chậm, bị gián đoạn hoặc chưa có đủ trường dữ liệu?
-7. Có thể tái dựng một chuỗi sự kiện cấp quyền, sử dụng quyền và thu hồi quyền hay không?
+1. Who received additional administrative permissions in the selected timeframe, granted by whom, and based on which approval?
+2. Were any sensitive operations performed using sessions not meeting the corresponding authentication policy?
+3. After an employee departed or a membership was revoked, did target systems enforce the change?
+4. Were there any changes to SSO connections, clients, callbacks, or policy configurations?
+5. Which workloads are exercising permissions beyond their registered purpose?
+6. Which audit sources are delayed, disrupted, or missing required fields?
+7. Can a complete chain of permission grant, usage, and revocation events be reconstructed?
 
-Câu hỏi số 6 là điều kiện để diễn giải sáu câu hỏi còn lại. Nếu log của dịch vụ quyền đặc biệt đang mất, việc dashboard hiển thị “không có grant mới” chưa đủ làm bằng chứng rằng không có grant mới.
+Question 6 is a prerequisite for interpreting the remaining six questions. If logs from the privileged access service are missing, the dashboard displaying "no new grants" is insufficient proof that no new grants occurred.
 
-## 3. Bắt đầu từ câu hỏi và hành động, không từ loại biểu đồ
+## 3. Starting from Questions and Actions, Not Chart Types
 
-Mỗi ô thông tin cần có một hợp đồng chỉ số: ý nghĩa, nguồn, phạm vi, cách tính, giới hạn và hành động tiếp theo.
+Each dashboard tile needs a metric contract: meaning, source, scope, calculation, limitations, and next action.
 
-Ví dụ:
+Example:
 
-| Ô thông tin | Ý nghĩa được phép tuyên bố | Dữ liệu cần có | Hành động khi cần điều tra |
+| Tile | Permitted Claimed Meaning | Required Data | Investigative Action |
 |---|---|---|---|
-| Cấp quyền quản trị mới | Số thay đổi đã áp dụng thành công trong cửa sổ | Sự kiện thay đổi quyền có kết quả cuối | Mở actor, subject, grant và phê duyệt |
-| Quyền đặc biệt đang hiệu lực | Trạng thái grant tại thời điểm tham chiếu | Inventory hoặc lịch sử trạng thái đầy đủ | Xác minh owner, thời hạn, mục đích |
-| Yêu cầu thu hồi quá hạn | Yêu cầu chưa có xác nhận hoàn tất đúng hạn | Yêu cầu, deadline, trạng thái từng đích | Mở những hệ thống còn chưa xác nhận |
-| Nguồn audit chậm | Nguồn không đạt yêu cầu độ mới | Trạng thái pipeline và checkpoint nguồn | Xử lý việc thu thập dữ liệu |
-| Thao tác bị từ chối | Quyết định deny đã ghi nhận | Sự kiện authorization decision | Xem reason, policy và tài nguyên |
+| New admin grants | Count of changes successfully applied in window | Permission change events with final outcome | Open actor, subject, grant, and approval |
+| Active privileged permissions | Grant status at reference time | Inventory or complete state history | Verify owner, expiration, purpose |
+| Overdue revocation requests | Requests lacking on-time completion confirmation | Requests, deadlines, per-target status | Open systems still unconfirmed |
+| Delayed audit sources | Sources failing freshness requirements | Pipeline status and source checkpoints | Fix data collection |
+| Denied operations | Recorded deny decisions | Authorization decision events | Inspect reason, policy, and resource |
 
-“Số lần cấp quyền trong ngày” và “số người đang giữ quyền” là hai loại đại lượng khác nhau. Một người được cấp rồi thu hồi trong cùng ngày vẫn góp vào số thay đổi, nhưng có thể không nằm trong inventory cuối ngày.
+"Number of grants per day" and "number of people currently holding permissions" are two different types of quantities. One person granted and then revoked within the same day still contributes to change counts, yet may not appear in end-of-day inventory.
 
-Không cộng mọi sự kiện có chữ “admin” thành một chỉ số. “Yêu cầu cấp”, “được phê duyệt”, “đã ghi vào kho quyền”, “đã được hệ thống đích áp dụng” và “đã sử dụng” phải có ý nghĩa riêng.
+Do not sum every event containing the word "admin" into a single metric. "Grant requested", "approved", "written to permission store", "applied by target system", and "used" must retain distinct meanings.
 
-## 4. Kiến trúc dữ liệu tham chiếu
+## 4. Reference Data Architecture
 
-Thiết kế chọn luồng xử lý sau:
+The design chooses the following processing flow:
 
 ```mermaid
 flowchart LR
-    I[IdP và identity broker] --> C[Thu thập được xác thực]
-    A[Ứng dụng và API] --> C
-    P[Provisioning và quản lý quyền] --> C
-    W[Workload và quyền đặc biệt] --> C
-    C --> R[Kho bằng chứng gốc có kiểm soát]
-    C --> N[Chuẩn hóa và kiểm tra schema]
-    N --> Q[Hàng đợi bản ghi cần xử lý]
-    N --> E[Kho sự kiện đã khử trùng]
-    S[Inventory và snapshot quyền] --> V[View truy vấn theo phạm vi]
+    I[IdP and identity broker] --> C[Authenticated ingestion]
+    A[Applications and APIs] --> C
+    P[Provisioning and access governance] --> C
+    W[Workloads and privileged access] --> C
+    C --> R[Controlled raw evidence store]
+    C --> N[Normalization and schema validation]
+    N --> Q[Dead-letter/error queue]
+    N --> E[Deduplicated event store]
+    S[Permission inventory and snapshots] --> V[Scoped query views]
     E --> V
-    H[Trạng thái nguồn và pipeline] --> V
-    V --> D[Dashboard và điều tra]
+    H[Source and pipeline health] --> V
+    V --> D[Dashboard and investigation]
 ```
 
-Kho bằng chứng gốc giữ bản ghi nhận được cùng metadata thu thập phù hợp. Kho chuẩn hóa phục vụ truy vấn; inventory thể hiện trạng thái. Chúng có thể dùng chung hạ tầng vật lý nếu có kiểm soát đáp ứng yêu cầu, nhưng phải giữ được ý nghĩa và quyền quản trị của từng lớp.
+The raw evidence store preserves received records with appropriate collection metadata. The normalized store serves queries; inventory represents state. They may share physical infrastructure if controls meet requirements, while maintaining each layer's semantics and governance permissions.
 
-Bản ghi không đạt schema không được âm thầm loại bỏ. Nó cần đi vào vùng xử lý lỗi, tăng bộ đếm lỗi và có người chịu trách nhiệm. Việc giữ bản ghi gốc cũng phải theo chính sách dữ liệu; không dùng lý do “bằng chứng” để thu thập credential hoặc dữ liệu cá nhân không cần thiết.
+Records failing schema validation must not be silently dropped. They must route to an error-handling area, increment error counters, and have an accountable owner. Retaining raw records must also obey data policies; never use "evidence" as an excuse to collect credentials or unnecessary personal data.
 
-Nguồn log phải được xác thực và nhận diện. Một trường `source_id` bên trong JSON do bên gửi tự điền không đủ chứng minh nguồn phát; collector cần đối chiếu với danh tính kết nối hoặc cơ chế xác thực đã thiết kế.
+Log sources must be authenticated and identified. A `source_id` field self-populated inside JSON by the sender is insufficient proof of origin; collectors must verify against connection identities or designed authentication mechanisms.
 
-## 5. Hợp đồng sự kiện IAM
+## 5. IAM Event Contract
 
-### 5.1. Phân biệt actor, subject và resource
+### 5.1. Distinguishing Actor, Subject, and Resource
 
-- **Actor** là danh tính thực hiện hoặc khởi tạo hành động.
-- **Subject** là danh tính bị tác động, nếu hành động có đối tượng là một danh tính.
-- **Resource** là tài nguyên hoặc đối tượng cấu hình bị tác động.
-- **Tenant** là phạm vi dữ liệu hoặc quyền mà sự kiện liên quan.
+- **Actor** is the identity executing or initiating the action.
+- **Subject** is the affected identity, if the action targets an identity.
+- **Resource** is the affected resource or configuration object.
+- **Tenant** is the data or permission scope relevant to the event.
 
-Ví dụ, nhân viên quản trị cấp vai trò cho một khách hàng thì actor là nhân viên, subject là khách hàng, resource có thể là grant hoặc membership. Nếu chỉ ghi `user_id`, người xem dễ hiểu sai ai được cấp quyền và ai đã cấp quyền.
+For example, an admin employee grants a role to a customer: actor is the employee, subject is the customer, resource may be the grant or membership. Recording only `user_id` easily confuses viewers over who received permissions and who granted them.
 
-Trong luồng tự động, actor có thể là workload. Khi workload hành động theo yêu cầu của một người, lưu được cả actor thực thi và người khởi tạo theo hợp đồng ủy quyền. Không thay workload bằng tên người rồi làm mất dấu thành phần đã thực sự thực thi.
+In automated flows, the actor may be a workload. When a workload acts at a human's request, record both the executing actor and the initiating human per delegation contract. Never replace the workload with the human's name and lose sight of which component actually executed.
 
-### 5.2. Ví dụ bản ghi
+### 5.2. Example Record
 
-Schema dưới đây là đề xuất riêng cho bài thực hành, không tuyên bố là schema chuẩn của một sản phẩm:
+The schema below is proposed specifically for this practice lab, not claimed as a standard product schema:
 
 ```json
 {
@@ -135,96 +135,96 @@ Schema dưới đây là đề xuất riêng cho bài thực hành, không tuyê
 }
 ```
 
-Actor, subject và các giá trị trong ví dụ là dữ liệu giả lập. `evidence_ref` là tham chiếu nội bộ có kiểm soát truy cập, không phải URL công khai hoặc link mang credential.
+Actor, subject, and values in the example are synthetic data. `evidence_ref` is an access-controlled internal reference, not a public URL or link carrying credentials.
 
-### 5.3. Ba mốc thời gian có ý nghĩa riêng
+### 5.3. Three Timestamps with Distinct Meanings
 
-Trong schema này:
+In this schema:
 
-- `occurred_at`: thời điểm nguồn cho biết sự kiện xảy ra.
-- `observed_at`: thời điểm collector quan sát bản ghi.
-- `ingested_at`: thời điểm pipeline đã lưu bản ghi tại lớp được định nghĩa.
+- `occurred_at`: timestamp when the source reports the event occurred.
+- `observed_at`: timestamp when the collector observed the record.
+- `ingested_at`: timestamp when the pipeline persisted the record at the defined layer.
 
-OpenTelemetry cũng phân biệt thời điểm sự kiện và thời điểm hệ thống thu thập quan sát sự kiện. Vì vậy, không nên coi mọi timestamp trong pipeline là cùng một đại lượng. [OpenTelemetry Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/#field-observedtimestamp).
+OpenTelemetry similarly distinguishes event timestamps from when the collection system observes events. Therefore, not all timestamps in a pipeline should be treated as the same quantity. [OpenTelemetry Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/#field-observedtimestamp).
 
-Thời gian cần dùng định dạng và múi giờ thống nhất khi lưu; dashboard có thể hiển thị múi giờ người dùng đã chọn. Nhãn màn hình và file export phải ghi rõ múi giờ.
+Timestamps must use a consistent format and timezone in storage; dashboards can display the user's selected timezone. Screen labels and export files must explicitly state the timezone.
 
-Nếu đồng hồ nguồn lệch, hiệu `ingested_at - occurred_at` có thể âm hoặc không phản ánh đúng độ trễ. Dashboard phải thể hiện nhóm dữ liệu thời gian không đáng tin, thay vì ép giá trị âm thành 0 rồi công bố pipeline rất nhanh.
+If a source clock skews, `ingested_at - occurred_at` can be negative or inaccurately reflect latency. Dashboards must surface groups of untrusted timing data rather than clamping negative values to 0 and claiming a very fast pipeline.
 
-### 5.4. Quy ước kết quả và nguyên nhân
+### 5.4. Outcome and Reason Conventions
 
-Thiết kế chọn `success`, `failure`, `denied` và `unknown` cho trường kết quả trong từng loại sự kiện, với bảng ánh xạ nguồn được quản lý phiên bản.
+The design selects `success`, `failure`, `denied`, and `unknown` for the outcome field across event types, with a version-controlled source mapping table.
 
-`denied` là một quyết định từ chối được ghi nhận; `failure` có thể là lỗi xử lý. Một lỗi mạng khi gọi provisioning không tương đương với việc chính sách từ chối cấp quyền.
+`denied` is a recorded denial decision; `failure` can be a processing error. A network error calling provisioning is not equivalent to policy denying a permission grant.
 
-`unknown` không được tự đổi thành `success`. Mỗi event type phải nói rõ khi nào được xem là hoàn tất. Chẳng hạn `iam.role_assignment.applied` thành công nghĩa là thay đổi đã được áp dụng tại thành phần được nêu trong hợp đồng; không suy ra mọi hệ thống hạ nguồn đã đồng bộ.
+`unknown` must never silently convert to `success`. Each event type must specify when it is considered complete. For example, `iam.role_assignment.applied` succeeding means the change was applied at the component named in the contract; never infer all downstream systems have synchronized.
 
-## 6. Danh mục sự kiện cần thiết
+## 6. Required Event Catalog
 
-| Nhóm | Sự kiện minh họa | Điều cần giữ để điều tra |
+| Category | Illustrative Events | Details to Retain for Investigation |
 |---|---|---|
-| Xác thực | Login hoàn tất, thất bại, bị chặn | Principal nếu xác định được, client, nguồn xác thực, reason |
-| MFA và khôi phục | Đăng ký, xóa, reset phương thức | Actor, subject, phương thức theo phân loại, phê duyệt |
-| Phiên và token | Tạo phiên, kết thúc phiên, yêu cầu thu hồi | Tham chiếu phiên hoặc grant không phải secret |
-| Vòng đời tài khoản | Tạo, khóa, mở khóa, nghỉ việc | Hệ thống có thẩm quyền, yêu cầu, kết quả từng đích |
-| Membership và quyền | Thêm, đổi, thu hồi vai trò hoặc thuộc tính | Tenant, subject, quyền thay đổi, phiên bản policy |
-| Federation | Thêm issuer, sửa callback, thay mapping | Cấu hình nào đổi, ai đổi, quy trình phê duyệt |
-| Workload identity | Cấp credential, xoay credential, dùng quyền | Workload, owner, môi trường, tài nguyên |
-| Quyền đặc biệt | Yêu cầu, phê duyệt, kích hoạt, hết hạn | Người hưởng quyền, thời hạn, lý do, phiên sử dụng |
-| Chính hệ thống audit | Sửa retention, tắt nguồn, đọc hoặc export log | Actor, phạm vi, thời gian và kết quả |
+| Authentication | Login completed, failed, blocked | Principal if identifiable, client, auth source, reason |
+| MFA and recovery | Enroll, remove, reset factor | Actor, subject, factor by category, approval |
+| Sessions and tokens | Create session, end session, revocation request | Non-secret session or grant reference |
+| Account lifecycle | Create, lock, unlock, offboard | Authoritative system, request, per-target outcome |
+| Memberships and permissions | Add, change, revoke role or attribute | Tenant, subject, changed permission, policy version |
+| Federation | Add issuer, edit callback, change mapping | Which config changed, who changed it, approval workflow |
+| Workload identity | Issue credential, rotate credential, use permission | Workload, owner, environment, resource |
+| Privileged access | Request, approve, activate, expire | Beneficiary, expiration, rationale, usage session |
+| Audit system itself | Edit retention, disable source, read or export logs | Actor, scope, timestamp, and outcome |
 
-Audit và telemetry hiệu năng không nhất thiết có cùng chính sách lấy mẫu. Nếu mục tiêu yêu cầu mọi thay đổi quyền quản trị đều có bằng chứng, một trace được lấy mẫu không thể làm nguồn duy nhất cho các thay đổi đó.
+Audits and performance telemetry need not share the same sampling policy. If objectives require evidence for every admin permission change, sampled traces cannot serve as the sole source for those changes.
 
-Đối với authentication, cần định nghĩa cấp độ đếm. Một hành trình đăng nhập có thể có redirect, thử MFA và nhiều request kỹ thuật. Dashboard của bài này đếm sự kiện hoàn tất `iam.authentication.completed` theo `attempt_id` hoặc khóa giao dịch đã quy định, không đếm mọi HTTP request thành một lần đăng nhập.
+For authentication, define the counting level. One login journey may involve redirects, MFA challenges, and multiple technical requests. This lesson's dashboard counts completion events `iam.authentication.completed` by `attempt_id` or a defined transaction key, not every HTTP request as one login.
 
-Không lưu mật khẩu, access token, refresh token hoặc session secret để “tiện điều tra”. Những thuộc tính nhạy cảm cần được loại bỏ, che hoặc xử lý theo mục đích được phê duyệt; log phải được bảo vệ khỏi truy cập và sửa đổi trái phép. [OWASP Logging Cheat Sheet, Data to exclude và Protection](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+Never store passwords, access tokens, refresh tokens, or session secrets for "easier investigation." Sensitive attributes must be excluded, masked, or handled per approved purpose; logs must be protected from unauthorized access and tampering. [OWASP Logging Cheat Sheet, Data to exclude and Protection](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
-## 7. Độ đầy đủ, khử trùng và dữ liệu đến muộn
+## 7. Completeness, Deduplication, and Late-Arriving Data
 
-### 7.1. Khử trùng không được xóa nhầm sự kiện
+### 7.1. Deduplication Must Not Drop Distinct Events
 
-Pipeline có thể giao lại một bản ghi. Bài thực hành chọn khóa duy nhất `(source_id, event_id)` cho bảng canonical và lưu thời điểm nhận đầu tiên cùng số lần giao lại trong metadata riêng.
+Pipelines may redeliver a record. The practice lab selects unique key `(source_id, event_id)` for the canonical table and records first receipt timestamp plus redelivery count in separate metadata.
 
-Hai nguồn khác nhau dùng cùng chuỗi `event_id` không nhất thiết là một sự kiện. Ngược lại, nếu cùng khóa nhưng payload khác nhau, không tự chọn “bản mới nhất” và bỏ bằng chứng xung đột. Hệ thống cần cảnh báo hoặc cách ly bản ghi xung đột.
+Two different sources using the same `event_id` string are not necessarily the same event. Conversely, if the same key carries differing payloads, do not automatically pick the "latest version" and discard conflict evidence. The system must alert or quarantine conflicting records.
 
-Nhiều sự kiện thuộc cùng một thao tác vẫn là các sự kiện khác nhau: yêu cầu cấp quyền, phê duyệt và áp dụng không phải duplicate. Chúng được liên kết bằng `correlation_id`, không hợp nhất chỉ vì cùng một request.
+Multiple events belonging to one operation remain distinct events: permission request, approval, and application are not duplicates. They link via `correlation_id`, not collapsed into one merely for sharing a request.
 
-### 7.2. Đến muộn làm thay đổi số liệu
+### 7.2. Late Arrivals Alter Numbers
 
-Thiết kế phân biệt:
+The design distinguishes:
 
-- Biểu đồ theo thời gian xảy ra sự kiện phục vụ tái dựng hoạt động.
-- Biểu đồ theo thời gian nhận dữ liệu phục vụ theo dõi pipeline.
-- Mốc dữ liệu được cập nhật gần nhất phục vụ diễn giải kết quả.
+- Charts by event occurrence time for reconstructing activity.
+- Charts by ingestion time for monitoring the pipeline.
+- Latest data-update watermark for interpreting results.
 
-Nếu sự kiện lúc 09:00 đến vào 09:20, biểu đồ hoạt động lúc 09:00 có thể được cập nhật lại. Một bản báo cáo đã xuất phải ghi thời điểm chốt và quy tắc xử lý dữ liệu đến muộn; không nên âm thầm biến bản báo cáo cũ thành một kết quả khác.
+If an event from 09:00 arrives at 09:20, the 09:00 activity chart may update. An already exported report must record cutoff timestamp and late-data handling rules; avoid silently mutating an old report into a different result.
 
-### 7.3. “Không có sự kiện” chưa phải “không có hoạt động”
+### 7.3. "No Events" Does Not Mean "No Activity"
 
-Cần có registry nguồn dự kiến: tên nguồn, owner, môi trường, phạm vi tenant, loại sự kiện phải phát, điều kiện hoạt động, heartbeat hoặc checkpoint và yêu cầu độ mới.
+Maintain an expected source registry: source name, owner, environment, tenant scope, expected event types, active conditions, heartbeat or checkpoint, and freshness requirements.
 
-Heartbeat chứng minh một phần của đường thu thập còn hoạt động, nhưng chưa chứng minh mọi loại sự kiện đều được ghi đầy đủ. Có thể cần đối chiếu số giao dịch có thẩm quyền, sequence hoặc checkpoint của nguồn, bản ghi outbox và số sự kiện được nhận. Mỗi nguồn phải nói rõ mức độ đảm bảo có thể đo được.
+Heartbeats prove part of the collection path is alive, yet do not prove all event types are completely recorded. Reconciling authoritative transaction counts, source sequences or checkpoints, outbox records, and received event counts may be needed. Each source must declare measurable assurance levels.
 
-Khi nguồn dự kiến chưa có dữ liệu đủ tin cậy, ô chỉ số cần hiển thị `UNKNOWN` hoặc “Dữ liệu chưa đủ”, cùng lý do và nguồn bị ảnh hưởng. Số 0 chỉ được hiển thị khi phép đếm trên phạm vi được xác định thực sự có kết quả bằng 0.
+When an expected source lacks sufficiently reliable data, metric tiles must show `UNKNOWN` or "Insufficient data", along with reason and affected sources. Zero may be displayed only when counting over a defined scope genuinely yields 0.
 
-## 8. Định nghĩa các chỉ số trước khi dựng màn hình
+## 8. Defining Metrics Before Building Screens
 
-Mỗi chỉ số cần có tên kỹ thuật, mô tả, đơn vị, cửa sổ thời gian, tử số, mẫu số, chính sách thiếu dữ liệu và phiên bản định nghĩa. Thay đổi cách tính cần được ghi nhận; nếu không, người xem có thể hiểu nhầm một thay đổi công thức là thay đổi rủi ro.
+Each metric needs a technical name, description, unit, time window, numerator, denominator, missing-data policy, and definition version. Formula changes must be recorded; otherwise viewers may mistake a formula change for a risk shift.
 
-### 8.1. Kết quả đăng nhập
+### 8.1. Login Outcomes
 
-Bài thực hành chọn một bảng đã xử lý nghiệp vụ `auth_terminal_attempts`, có một dòng cuối cùng cho mỗi attempt trong từng nguồn. Việc tạo bảng phải xử lý rõ retry, kết quả xung đột và giao dịch chưa hoàn tất; khử duplicate ở mức event chưa đủ thay cho bước này.
+The practice lab selects a business-processed table `auth_terminal_attempts` containing one final row per attempt per source. Table construction must explicitly handle retries, conflicting outcomes, and incomplete transactions; event-level deduplication alone cannot replace this step.
 
-Ví dụ trong cửa sổ có 1.000 attempt đã có bản ghi kết quả cuối:
+Example in a window with 1,000 attempts having terminal records:
 
-| Kết quả | Số attempt |
+| Outcome | Attempt Count |
 |---|---:|
 | success | 940 |
 | failure | 30 |
 | denied | 20 |
 | unknown | 10 |
 
-Định nghĩa được chọn:
+Chosen definitions:
 
 ```text
 known_completed = success + failure + denied
@@ -232,77 +232,77 @@ known_unsuccessful_rate = (failure + denied) / known_completed
 unknown_outcome_rate = unknown / all_recorded_terminal_attempts
 ```
 
-Kết quả là tỷ lệ không thành công đã biết xấp xỉ 5,05%, đi cùng tỷ lệ kết quả chưa rõ 1%. Mẫu số bằng 0 thì tỷ lệ là không xác định, không phải 0%.
+The result is a known unsuccessful rate of roughly 5.05%, paired with a 1% unknown outcome rate. When denominator is 0, rate is undefined, not 0.
 
-Chỉ số này không đo số attempt bị mất hoàn toàn khỏi pipeline, cũng không bao gồm giao dịch đang chờ kết quả. Dashboard cần các ô riêng cho dữ liệu nguồn và attempt quá hạn chưa hoàn tất.
+This metric neither measures attempts completely lost from the pipeline nor includes pending transactions. Dashboards need separate tiles for source health and overdue incomplete attempts.
 
-Không so sánh các tenant chỉ bằng tỷ lệ thất bại mà bỏ qua số lượng và loại client. Năm lần từ chối trên mười attempt khác rất nhiều về khối lượng với năm nghìn lần từ chối trên mười nghìn attempt.
+Never compare tenants solely by failure rate while ignoring volume and client types. Five denials out of ten attempts differ vastly in volume from five thousand denials out of ten thousand attempts.
 
-### 8.2. MFA: đăng ký, yêu cầu và đáp ứng là ba đại lượng
+### 8.2. MFA: Enrolled, Required, and Satisfied Are Three Quantities
 
-Có thể thiết kế ba chỉ số riêng:
+Three separate metrics can be designed:
 
-- Tỷ lệ principal thuộc diện bắt buộc MFA đã đăng ký phương thức được chấp nhận, tính trên inventory tại thời điểm tham chiếu.
-- Tỷ lệ attempt được chính sách xác định cần mức xác thực tương ứng.
-- Tỷ lệ attempt đã chứng minh đáp ứng mức xác thực đó, theo hợp đồng dữ liệu với IdP.
+- Percentage of MFA-mandatory principals having an accepted factor enrolled, computed over inventory at reference time.
+- Percentage of attempts determined by policy to require that authentication level.
+- Percentage of attempts proven to satisfy that authentication level, per the IdP data contract.
 
-Không dùng “có phương thức MFA” để kết luận một thao tác cụ thể đã được bảo vệ bằng MFA. Một lần SSO không hiện challenge cũng chưa chứng minh không có MFA, vì hệ thống có thể tái sử dụng bằng chứng xác thực trước đó theo chính sách.
+Do not use "has an MFA factor" to conclude a specific operation was MFA-protected. An SSO login showing no prompt also does not prove MFA was absent, as systems may reuse prior authentication evidence per policy.
 
-Các trạng thái thiếu claim, claim chưa được ánh xạ hoặc không biết phiên bản policy phải có nhóm riêng. Đừng gộp chúng vào nhóm “đạt”.
+Missing claims, unmapped claims, or unknown policy versions must have their own category. Never lump them into "compliant."
 
-### 8.3. Quyền đặc biệt đang hiệu lực
+### 8.3. Active Privileged Permissions
 
-Chỉ số này dựa trên inventory hoặc lịch sử trạng thái đã đủ để tái dựng tại `as_of`:
+This metric relies on inventory or state history sufficient to reconstruct at `as_of`:
 
 ```text
-grant được tính tại as_of nếu:
-    đã có hiệu lực trước hoặc tại as_of
-    AND chưa hết hạn tại as_of
-    AND chưa bị thu hồi có hiệu lực tại as_of
-    AND subject và phạm vi grant được xác định
+grant is counted at as_of if:
+    became effective before or at as_of
+    AND not expired at as_of
+    AND not effectively revoked at as_of
+    AND subject and grant scope are defined
 ```
 
-Nếu báo cáo quyền thực tế tại hệ thống đích, cần dữ liệu xác nhận áp dụng hoặc snapshot từ chính hệ thống đích. Trạng thái “được phê duyệt trong hệ thống quản lý quyền” không tự chứng minh quyền đã được áp dụng ở đích.
+If reporting actual permissions at target systems, application confirmation data or snapshots from the target system itself are required. "Approved in the permission system" does not by itself prove the permission took effect at the target.
 
-Cần phân biệt grant trực tiếp và quyền hiệu lực thông qua nhóm, vai trò lồng nhau hoặc policy. Đếm số grant trực tiếp không được gắn nhãn “tất cả người có quyền quản trị” nếu mô hình còn có đường cấp quyền gián tiếp.
+Distinguish direct grants from effective permissions via groups, nested roles, or policies. Counting direct grants must not be labeled "all people with admin permissions" if indirect granting paths exist.
 
-### 8.4. Thời gian thực thi thu hồi
+### 8.4. Revocation Enforcement Time
 
-Thiết kế theo từng cặp yêu cầu và hệ thống đích:
+Designed per request and target system pair:
 
 ```text
 revocation_latency(target) =
     target_enforcement_confirmed_at - revocation_requested_at
 ```
 
-Một yêu cầu tới ba hệ thống phải có ba trạng thái đích. Chỉ tính hoàn tất toàn yêu cầu khi đạt điều kiện hoàn tất đã định cho mọi đích bắt buộc.
+A request spanning three systems must have three target statuses. Only count the full request complete when defined completion criteria hold for all mandatory targets.
 
-Nếu chưa có xác nhận, đó là trường hợp pending, overdue hoặc unknown. Không loại khỏi dashboard chỉ vì chưa tính được độ trễ. Percentile trên các trường hợp đã hoàn tất phải đi cùng số yêu cầu còn mở và tuổi của yêu cầu mở lâu nhất.
+If unconfirmed, the item is pending, overdue, or unknown. Do not exclude it from the dashboard merely because latency cannot yet be computed. Percentiles over completed items must be paired with open request counts and age of the oldest open request.
 
-Trong bài này, nhóm giả định mục tiêu thực thi thu hồi là 60 giây tại các đích được chỉ định. Đây là yêu cầu giả lập, cần kiểm thử cơ chế thu hồi và xác nhận; không phải thời hạn mặc định của mọi hệ thống IAM.
+In this lesson, the team assumes a revocation enforcement target of 60 seconds at designated targets. This is a hypothetical requirement to test revocation and confirmation mechanisms; it is not a default deadline for all IAM systems.
 
-### 8.5. Độ mới và phạm vi dữ liệu
+### 8.5. Data Freshness and Coverage
 
-Một ô sức khỏe dữ liệu nên nêu được:
+A data-health tile should state:
 
 ```text
-Nguồn dự kiến: 12
-Nguồn đạt yêu cầu độ mới: 10
-Nguồn chậm: 1
-Nguồn chưa xác định: 1
-Thời điểm đánh giá: ...
-Phạm vi chỉ số bị ảnh hưởng: ...
+Expected sources: 12
+Sources meeting freshness target: 10
+Delayed sources: 1
+Undetermined sources: 1
+Evaluation timestamp: ...
+Affected metric scope: ...
 ```
 
-Danh sách nguồn dự kiến lấy từ registry có quản lý, không chỉ lấy những nguồn đang gửi log. Nếu nguồn im lặng biến mất khỏi mẫu số, tỷ lệ nguồn khỏe sẽ đẹp lên đúng lúc việc giám sát bị yếu đi.
+The expected source list comes from a managed registry, not solely sources currently sending logs. If silent sources drop out of the denominator, healthy-source percentages look better precisely when monitoring weakens.
 
-## 9. Truy vấn minh họa và hợp đồng sử dụng
+## 9. Illustrative Queries and Usage Contracts
 
-Các truy vấn dưới đây dùng cú pháp PostgreSQL để minh họa cách tính. Đây không phải mã đã được chạy trên cơ sở dữ liệu của đề bài. Các tham số phải được bind, còn phạm vi tenant phải được backend kiểm tra theo quyền người xem.
+Queries below use PostgreSQL syntax to illustrate calculations. This is not code already run against a problem database. Parameters must be bound, and tenant scope must be checked backend-side per viewer permissions.
 
-### 9.1. Tổng hợp kết quả attempt đã hoàn tất
+### 9.1. Aggregating Completed Attempt Outcomes
 
-Giả định bảng `auth_terminal_attempts` đã đáp ứng tính duy nhất nghiệp vụ, có `tenant_id`, `completed_at` và `outcome` đã chuẩn hóa:
+Assume `auth_terminal_attempts` enforces business uniqueness, with normalized `tenant_id`, `completed_at`, and `outcome`:
 
 ```sql
 WITH counts AS (
@@ -332,13 +332,13 @@ SELECT
 FROM counts;
 ```
 
-Cửa sổ nửa mở giúp hai khoảng liên tiếp không cùng tính một sự kiện đúng tại ranh giới. Màn hình hiển thị tỷ lệ cần giữ nguyên khả năng trả về null khi không có mẫu số hợp lệ.
+Half-open windows prevent two consecutive intervals from double-counting an event right at the boundary. Ratio displays must preserve returning null when no valid denominator exists.
 
-Những kết quả chưa ánh xạ không được để lọt thành giá trị tùy ý ngoài bốn nhóm, khiến tổng nhóm không bằng tổng bản ghi. Validation phải đưa chúng vào diện xử lý rõ ràng và có bộ đếm lỗi dữ liệu.
+Unmapped outcomes must not slip through as arbitrary values outside the four groups, causing group sums to mismatch total records. Validation must route them explicitly with data-error counters.
 
-### 9.2. Độ trễ từ nguồn tới kho canonical
+### 9.2. Latency from Source to Canonical Store
 
-Giả định `iam_audit_events` là bảng canonical có `ingested_at` bắt buộc, dùng thời điểm nhận đầu tiên và đã khử duplicate theo khóa sự kiện:
+Assume `iam_audit_events` is the canonical table with mandatory `ingested_at`, using first receipt timestamp and deduplicated by event key:
 
 ```sql
 SELECT
@@ -365,150 +365,150 @@ WHERE tenant_id = :authorized_tenant_id
 GROUP BY source_id;
 ```
 
-`percentile_cont` tính percentile liên tục và có thể nội suy. Lựa chọn đó phải được ghi trong định nghĩa chỉ số nếu cần đối chiếu với công cụ khác. [PostgreSQL, Aggregate Functions](https://www.postgresql.org/docs/current/functions-aggregate.html).
+`percentile_cont` computes a continuous percentile and may interpolate. That choice must be documented in the metric definition if reconciling against other tools. [PostgreSQL, Aggregate Functions](https://www.postgresql.org/docs/current/functions-aggregate.html).
 
-Truy vấn tách bản ghi có thời gian không hợp lệ khỏi mẫu tính percentile và vẫn đếm chúng. Nó không liệt kê nguồn không gửi bản ghi nào; cần kết hợp registry nguồn ở lớp truy vấn hoặc widget sức khỏe dữ liệu để hiển thị các nguồn im lặng.
+The query separates invalid-timestamp records from the percentile sample while still counting them. It does not list sources sending zero records; combine with the source registry in the query layer or data-health widget to surface silent sources.
 
-Các truy vấn theo tenant không phù hợp để tổng hợp sự kiện toàn nền tảng có `tenant_id` rỗng. Loại sự kiện đó cần view và quyền riêng, với ngữ nghĩa “global” được khai báo; không tự gán cho mọi tenant.
+Per-tenant queries are unsuitable for aggregating platform-wide events with null `tenant_id`. Those events require separate views and permissions, with declared "global" semantics; never automatically attribute them to every tenant.
 
-## 10. Bố cục dashboard có đường dẫn tới bằng chứng
+## 10. Dashboard Layout with Paths to Evidence
 
-Có thể tổ chức màn hình thành bốn vùng:
+Screens can be organized into four zones:
 
 ```text
 +----------------------------------------------------------------+
-| Phạm vi được phép | Thời gian | Múi giờ | Dữ liệu chốt đến lúc ...|
+| Permitted scope | Timeframe | Timezone | Data cutoff at ...    |
 +----------------------------------------------------------------+
-| Sức khỏe dữ liệu: nguồn chậm, nguồn thiếu, lỗi schema, thời gian  |
+| Data health: delayed sources, missing sources, schema/time err |
 +----------------------------------------------------------------+
-| Thay đổi quyền | Quyền đặc biệt | Thu hồi quá hạn | Thay đổi SSO |
+| Permission changes | Privileged access | Overdue revocations | SSO |
 +----------------------------------------------------------------+
-| Diễn biến theo thời gian       | Các nhóm cần điều tra           |
+| Timeline over time             | Groups needing investigation  |
 +----------------------------------------------------------------+
-| Danh sách sự kiện -> chuỗi liên quan -> bằng chứng được phép xem |
+| Event list -> correlated chain -> permitted viewable evidence  |
 +----------------------------------------------------------------+
 ```
 
-Vùng sức khỏe dữ liệu cần hiện rõ, không bị ẩn trong một tab ít người mở. Những widget bị ảnh hưởng bởi nguồn chậm phải có trạng thái hoặc chú thích tương ứng.
+The data health zone must stay prominent, not buried in a rarely opened tab. Widgets impacted by delayed sources must bear corresponding status indicators or footnotes.
 
-Ví dụ đường đi từ một chỉ số:
+Example drill-down path from a metric:
 
-1. Người xem chọn “7 thay đổi quyền quản trị đã áp dụng”.
-2. Hệ thống mở danh sách bảy sự kiện thuộc đúng bộ lọc và phạm vi quyền.
-3. Chọn một sự kiện để thấy actor, subject, tenant, quyền, policy và tham chiếu phê duyệt.
-4. Mở timeline gồm yêu cầu, phê duyệt, áp dụng và các lần sử dụng liên quan đã biết.
-5. Nếu có quyền, người xem mở bằng chứng gốc hoặc tạo export được kiểm soát.
+1. Viewer clicks "7 applied admin permission changes."
+2. System opens the list of seven events matching exact filters and permission scope.
+3. Click an event to see actor, subject, tenant, permission, policy, and approval reference.
+4. Open timeline showing request, approval, application, and known related usages.
+5. If authorized, viewer opens raw evidence or creates a controlled export.
 
-Nếu không tìm thấy sự kiện liên quan, timeline ghi “chưa có bằng chứng liên kết”, không tự kết luận thao tác đó không xảy ra. Một `correlation_id` hữu ích cho liên kết, nhưng nó không thay thế xác thực nguồn hoặc bảo đảm dữ liệu đầy đủ.
+If no related events are found, timeline reads "no linked evidence found", never concluding the operation did not happen. A `correlation_id` aids linking, yet does not replace source authentication or guarantee data completeness.
 
-Mỗi widget nên hiển thị đơn vị, phạm vi, thời gian và định nghĩa khi cần. Những trạng thái quan trọng cần có nhãn hoặc ký hiệu bên cạnh màu sắc để người dùng không phải dựa hoàn toàn vào màu.
+Each widget should show unit, scope, timeframe, and definition when needed. Critical statuses need text labels or icons alongside colors so users do not rely solely on color.
 
-## 11. Bảo vệ chính dashboard
+## 11. Protecting the Dashboard Itself
 
-Dashboard audit tập trung dữ liệu có giá trị điều tra và thông tin cấu trúc quyền. Vì vậy, nó cần được coi là một ứng dụng có tài nguyên nhạy cảm.
+Audit dashboards concentrate high-value investigative data and permission structure info. Therefore, treat the dashboard as an application holding sensitive resources.
 
-Thiết kế phân quyền theo ba chiều:
+Design authorization across three dimensions:
 
-| Chiều | Ví dụ kiểm soát |
+| Dimension | Control Example |
 |---|---|
-| Phạm vi dữ liệu | Tenant được cấp, nguồn được cấp, môi trường |
-| Mức chi tiết | Tổng hợp, sự kiện đã che dữ liệu, bằng chứng gốc |
-| Hành động | Xem, truy vấn sâu, export, quản lý cấu hình |
+| Data scope | Granted tenants, granted sources, environments |
+| Detail level | Aggregates, redacted events, raw evidence |
+| Action | View, deep query, export, manage configs |
 
-Backend phải áp dụng phạm vi ở mọi request, truy vấn, cache và job export. Việc giao diện chỉ có một tenant trong dropdown không bảo vệ dữ liệu nếu người dùng có thể sửa tham số request.
+The backend must enforce scope on every request, query, cache, and export job. Having only one tenant in a UI dropdown does not protect data if users can modify request parameters.
 
-Cache tổng hợp cần gắn với phạm vi ủy quyền phù hợp; không trả bản cache toàn nền tảng cho người chỉ có quyền một tenant. Chỉ số tổng cũng có thể tiết lộ hoạt động của tenant khác, dù không hiển thị từng sự kiện.
+Aggregate caches must bind to appropriate authorization scopes; never serve a platform-wide cache to someone authorized for only one tenant. Even aggregate metrics can disclose another tenant's activity without showing individual events.
 
-Trường dữ liệu do bên gửi kiểm soát phải được hiển thị như dữ liệu, không được diễn giải thành HTML hoặc đường dẫn có thể chạy mã. Điều này đặc biệt quan trọng với tên tài khoản, mô tả tài nguyên và message lỗi.
+Sender-controlled fields must be rendered as data, never interpreted as HTML or executable links. This is especially important for account names, resource descriptions, and error messages.
 
-Đối với export:
+For exports:
 
-- Kiểm tra quyền khi khởi tạo và khi tải kết quả theo chính sách.
-- Ghi phạm vi, thời gian truy vấn, thời điểm chốt dữ liệu và phiên bản định nghĩa.
-- Ghi nhận ai đã export, lý do nếu quy trình yêu cầu và tham chiếu file.
-- Bảo vệ file trong thời gian lưu, giới hạn khả năng chia sẻ và xử lý hết hạn.
-- Khi thu hồi quyền người xem, có cơ chế xử lý các link tải hoặc job còn hiệu lực.
+- Verify permissions at initiation and download per policy.
+- Record scope, query timeframe, data cutoff, and definition version.
+- Record who exported, rationale if required by workflow, and file reference.
+- Protect files during retention, limit sharing, and handle expiration.
+- When a viewer's permissions are revoked, handle remaining active download links or jobs.
 
-Các log xem và export audit phải được quản lý bằng luồng có kiểm soát. Không để việc ghi log cho một lần đọc log tự tạo chuỗi sự kiện đệ quy không giới hạn.
+Audit view and export logs must be managed by controlled flows. Never let logging a log-read trigger an unbounded recursive event chain.
 
-## 12. Bảo toàn bằng chứng và khả năng tái dựng
+## 12. Preserving Evidence and Reconstruction Capability
 
-Thiết kế phải tách hai câu hỏi:
+The design must separate two questions:
 
-1. Bản ghi có còn nguyên vẹn so với lúc hệ thống lưu bằng chứng không?
-2. Bản ghi có mô tả đúng điều đã xảy ra ở nguồn và có bị thiếu bản ghi khác không?
+1. Is the record still intact compared to when the system stored the evidence?
+2. Does the record accurately describe what occurred at the source, and are other records missing?
 
-Hash, chữ ký hoặc lưu trữ hạn chế sửa đổi có thể hỗ trợ câu hỏi đầu trong những giả định tin cậy cụ thể. Chúng không tự chứng minh câu hỏi thứ hai. Một nguồn bị xâm phạm có thể phát một bản ghi sai nhưng vẫn được pipeline lưu nguyên vẹn.
+Hashes, signatures, or append-restricted storage can assist the first question under specific trust assumptions. They do not by themselves prove the second question. A compromised source can emit a false record that the pipeline nonetheless stores intact.
 
-Bài thực hành yêu cầu nêu rõ:
+The practice lab requires stating clearly:
 
-- Ai có quyền ghi, đọc, sửa retention và xóa bằng chứng.
-- Log được chuyển qua kênh nào và nguồn gửi được xác thực thế nào.
-- Cách phát hiện sửa đổi, thiếu chuỗi hoặc sự kiện xung đột nếu nguồn hỗ trợ.
-- Khóa hoặc điểm neo kiểm chứng được quản lý độc lập ra sao.
-- Lịch sử chỉnh sửa mapping, parser và công thức chỉ số.
-- Khả năng truy lại bản ghi gốc sau khi dữ liệu được chuẩn hóa lại.
+- Who can write, read, modify retention, and delete evidence.
+- Which channels carry logs and how sending sources are authenticated.
+- How tampering, sequence gaps, or conflicting events are detected if sources support them.
+- How verification keys or trust anchors are independently managed.
+- History of mapping, parser, and metric formula edits.
+- Ability to trace back to original records after data is re-normalized.
 
-Một hash được lưu ngay cạnh bản ghi và cùng bị một tài khoản có quyền sửa cả hai không đủ làm bảo đảm chống sửa đổi. Nếu dùng hash chain, cần cả cách giữ điểm neo và nhận biết phần cuối chuỗi bị cắt.
+A hash stored right next to a record where one account can edit both provides insufficient tamper resistance. If using hash chains, include both anchor preservation and detection of truncated chain tails.
 
-Retention phải dựa trên mục đích và yêu cầu áp dụng cho tổ chức. Bài thiết kế không đặt một thời hạn chung cho mọi log; nó yêu cầu có quyết định rõ cho bằng chứng gốc, dữ liệu truy vấn, snapshot và file export. Những bản sao phụ cũng phải nằm trong phạm vi quản lý vòng đời dữ liệu.
+Retention must depend on purpose and organizational requirements. The design does not set one universal period for all logs; it requires explicit decisions for raw evidence, queryable data, snapshots, and export files. Secondary copies must also fall under data lifecycle management.
 
-## 13. Cảnh báo phải có owner và đường xử lý
+## 13. Alerts Must Have Owners and Handling Paths
 
-Dashboard có thể hiển thị tín hiệu cần chú ý, nhưng chỉ số rủi ro không tự trở thành sự cố đã được xác nhận.
+Dashboards can surface attention signals, yet a risk indicator does not automatically constitute a confirmed incident.
 
-Ví dụ các quy tắc giả lập:
+Illustrative synthetic rules:
 
-| Tín hiệu | Điều kiện minh họa | Việc cần làm |
+| Signal | Illustrative Condition | Action Required |
 |---|---|---|
-| Cấp quyền đặc biệt ngoài quy trình | Grant đã áp dụng nhưng chưa có approval hợp lệ theo hợp đồng | Kiểm tra giao dịch và người phê duyệt |
-| Thu hồi chậm | Đích bắt buộc chưa xác nhận sau 60 giây | Giao owner đích xử lý và đo tác động |
-| Nguồn audit chậm | Checkpoint không đạt yêu cầu của nguồn | Điều tra pipeline và đánh dấu widget bị ảnh hưởng |
-| Thay đổi federation | Callback hoặc mapping thay đổi | Đối chiếu yêu cầu thay đổi, actor và rollback |
-| Workload dùng quyền lạ | Hành động ngoài profile được đăng ký | Xác minh owner, mục đích và phạm vi |
+| Out-of-process privileged grant | Grant applied without valid approval per contract | Inspect transaction and approver |
+| Slow revocation | Mandatory target unconfirmed after 60 seconds | Assign target owner to resolve and measure impact |
+| Delayed audit source | Checkpoint fails source requirements | Investigate pipeline and mark affected widgets |
+| Federation change | Callback or mapping modified | Reconcile change request, actor, and rollback |
+| Unusual workload permission usage | Action outside registered profile | Verify owner, purpose, and scope |
 
-Ngưỡng 60 giây và các điều kiện trên là giả định để thực hành. Cần điều chỉnh theo hợp đồng hệ thống, lưu lượng và quy trình ứng phó.
+The 60-second threshold and conditions above are hypotheticals for practice. Tune them to system contracts, traffic volume, and response workflows.
 
-Mỗi cảnh báo cần owner, mức độ, khóa gom nhóm, bằng chứng, trạng thái xử lý và điều kiện đóng. Nếu cùng một lỗi pipeline sinh hàng trăm cảnh báo nguồn, cần có cách liên kết hoặc gom nhóm mà vẫn giữ thông tin ảnh hưởng.
+Each alert needs an owner, severity, grouping key, evidence, handling state, and closure criteria. If one pipeline error generates hundreds of source alerts, provide linking or grouping while preserving impact visibility.
 
-Tác vụ được phê duyệt trong cửa sổ bảo trì vẫn cần bằng chứng audit. Chỉ thay đổi cách thông báo hoặc đánh giá theo quy trình, không xóa sự kiện để đồ thị ít nhiễu.
+Tasks approved within maintenance windows still require audit evidence. Only adjust notification or evaluation per workflow—never delete events to make graphs less noisy.
 
-## 14. Bộ dữ liệu thử và tiêu chí nghiệm thu
+## 14. Test Dataset and Acceptance Criteria
 
-Thiết kế một bộ dữ liệu nhỏ có kết quả biết trước. Mục đích là kiểm tra cách diễn giải số liệu và ranh giới truy cập, không chỉ kiểm tra biểu đồ có hiển thị.
+Design a small dataset with known expected results. The goal is verifying metric interpretation and access boundaries, not just checking whether charts render.
 
-| Tình huống đưa vào bộ dữ liệu | Kết quả dashboard phải thể hiện |
+| Scenario Injected into Dataset | What the Dashboard Must Show |
 |---|---|
-| Một sự kiện được giao ba lần với cùng khóa | Một sự kiện canonical, có dấu vết giao lại |
-| Cùng khóa nhưng payload khác nhau | Xung đột được phát hiện, không ghi đè âm thầm |
-| Yêu cầu, phê duyệt và áp dụng cùng correlation ID | Ba bước trong timeline, không khử thành một |
-| Một lần cấp rồi thu hồi quyền trong ngày | Có thay đổi trong ngày, inventory cuối ngày phản ánh đúng |
-| Một grant gián tiếp qua nhóm | Không bỏ sót khi widget tuyên bố đo quyền hiệu lực |
-| Một nguồn dự kiến ngừng gửi | Nguồn vẫn nằm trong registry và được đánh dấu thiếu hoặc chậm |
-| Một event đến muộn 20 phút | Biểu đồ thời gian sự kiện và thời gian nhận có hành vi đúng |
-| Timestamp nguồn nằm trong tương lai | Dữ liệu thời gian bất thường được đếm, không ép độ trễ về 0 |
-| Không có attempt nào trong cửa sổ | Số lượng bằng 0, tỷ lệ không có mẫu số hiển thị không xác định |
-| Kết quả chưa ánh xạ | Không bị tính thành thành công |
-| Thu hồi ở hai đích thành công, một đích chưa rõ | Yêu cầu tổng chưa được coi là hoàn tất |
-| Tenant Alpha cố xem hoặc export Beta | Backend từ chối, không rò cả số tổng |
-| Người chỉ có quyền tổng hợp mở raw evidence | Bị từ chối theo quyền chi tiết |
-| Message chứa ký tự xuống dòng hoặc HTML | Dữ liệu được xử lý an toàn, không giả dòng hoặc chạy nội dung |
+| One event delivered three times with same key | One canonical event, with redelivery metadata |
+| Same key with differing payloads | Conflict detected, never silently overwritten |
+| Request, approval, and apply sharing correlation ID | Three steps in timeline, not collapsed into one |
+| One permission granted then revoked same day | Daily change recorded, end-of-day inventory reflects revocation |
+| One indirect grant via group | Not omitted when widget claims to measure effective permissions |
+| One expected source stops sending | Source remains in registry and marked missing or delayed |
+| One event arrives 20 minutes late | Event-time and ingestion-time charts behave properly |
+| Source timestamp in the future | Anomalous timing data counted, latency not clamped to 0 |
+| Zero attempts in window | Count equals 0, ratio lacking denominator shows undefined |
+| Unmapped outcome | Not counted as success |
+| Revocation succeeds at two targets, one unknown | Overall request not considered complete |
+| Tenant Alpha attempts to view or export Beta | Backend denies, not even aggregate totals leak |
+| User with aggregate-only permission opens raw evidence | Denied by granularity permissions |
+| Message contains newlines or HTML | Data safely rendered, no log forging or content execution |
 
-Cần kiểm tra cả export và giao diện vì chúng có thể dùng hai đường truy vấn khác nhau. Việc widget đúng không chứng minh file export cũng dùng đúng tenant, múi giờ hoặc thời điểm chốt.
+Test both exports and UI because they may use two different query paths. A widget being right does not prove export files also use the right tenant, timezone, or cutoff timestamp.
 
-Bản thiết kế chỉ đạt tiêu chí khi người đánh giá có thể tái tính chỉ số từ bộ dữ liệu thử, truy ra bằng chứng được phép xem và nhận biết trường hợp dữ liệu chưa đủ.
+The design meets acceptance criteria when reviewers can recompute metrics from the test dataset, trace to viewable permitted evidence, and recognize cases of insufficient data.
 
-## 15. Hồ sơ bàn giao
+## 15. Handover Dossier
 
-Hồ sơ nên gồm:
+The dossier should include:
 
-1. Danh sách câu hỏi kiểm toán, người dùng và hành động sau khi xem.
-2. Registry nguồn cùng owner, phạm vi, hợp đồng phát sự kiện và độ mới.
-3. Schema sự kiện, bảng ánh xạ và quy tắc cho actor, subject, tenant, thời gian.
-4. Từ điển chỉ số, công thức, mẫu số, cửa sổ và cách xử lý trạng thái chưa rõ.
-5. Mô hình inventory hoặc snapshot có thời điểm tham chiếu.
-6. Wireframe, đường điều tra và phân quyền cho xem, drill-down, bằng chứng, export.
-7. Thiết kế pipeline, khử duplicate, xử lý lỗi, dữ liệu đến muộn và bảo toàn bằng chứng.
-8. Bộ dữ liệu thử, kết quả kỳ vọng và quy trình vận hành cảnh báo.
+1. List of audit questions, users, and post-view actions.
+2. Source registry with owners, scope, event emission contracts, and freshness.
+3. Event schema, mapping tables, and rules for actor, subject, tenant, timestamps.
+4. Metric dictionary, formulas, denominators, windows, and unknown-state handling.
+5. Inventory or snapshot model with reference timestamps.
+6. Wireframes, investigation paths, and permissions for view, drill-down, evidence, export.
+7. Pipeline design, deduplication, error handling, late data, and evidence preservation.
+8. Test dataset, expected outcomes, and alert operations workflow.
 
-Câu hỏi cuối cùng để tự kiểm tra là: “Nếu dashboard ghi nhận không có thay đổi quyền quản trị trong ngày, bằng chứng nào cho thấy nguồn liên quan đã được thu thập đúng phạm vi và đủ độ mới?”. Nếu chưa trả lời được, màn hình mới thể hiện số liệu đã nhận, chưa đủ để hỗ trợ kết luận kiểm toán về toàn bộ hoạt động.
+The final self-check question is: "If the dashboard reports zero administrative permission changes today, what evidence shows the relevant sources were collected in full scope and with sufficient freshness?" If that cannot yet be answered, the screen only shows received numbers, insufficient to support audit conclusions about overall activity.

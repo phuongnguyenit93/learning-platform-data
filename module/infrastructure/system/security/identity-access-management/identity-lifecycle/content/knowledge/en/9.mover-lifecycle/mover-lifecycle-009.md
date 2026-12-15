@@ -1,113 +1,113 @@
-# Lưu lịch sử thay đổi trong Mover lifecycle
+# Recording Change History in the Mover Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao **lưu lịch sử thay đổi** (change history) là một kiểm soát thiết yếu trong **Mover lifecycle** của Identity and Access Management (IAM).
-- Phân biệt **sự kiện nghiệp vụ**, **quyết định phân quyền**, **yêu cầu thực thi**, **thay đổi thực tế tại hệ thống đích** và **bằng chứng đối soát**; biết nên ghi gì cho từng lớp.
-- Thiết kế bản ghi thay đổi có thể truy vết **ai, thay đổi gì, từ giá trị nào sang giá trị nào, vì sao, ai phê duyệt, khi nào có hiệu lực, hệ thống nào đã áp dụng và kết quả ra sao**.
-- Xử lý sự kiện HRIS đến trễ, thay đổi lặp, sai thứ tự, thu hồi một phần, quyền cấp thủ công và tình huống cần khôi phục sau lỗi.
-- Liên hệ lịch sử thay đổi với **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, audit và giảm quyền truy cập tồn dư**.
-- Lựa chọn cách lưu trữ, bảo vệ tính toàn vẹn, giới hạn dữ liệu nhạy cảm, thời hạn lưu giữ và các chỉ số vận hành phù hợp.
+- Explain why **recording change history** is an essential control in the Identity and Access Management (IAM) **Mover lifecycle**.
+- Distinguish **business events**, **authorization decisions**, **execution requests**, **actual changes at target systems**, and **reconciliation evidence**; know what to log for each layer.
+- Design change records that trace **who, what changed, from which value to which value, why, who approved, when it took effect, which system applied it, and what the outcome was**.
+- Handle late HRIS events, duplicate changes, out-of-order delivery, partial revocations, manually granted rights, and post-error recovery scenarios.
+- Connect change history with **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reducing residual access**.
+- Choose appropriate storage patterns, integrity protection, sensitive-data minimization, retention periods, and operational metrics.
 
-## 1. Vì sao Mover cần lịch sử thay đổi?
+## 1. Why Does Mover Need Change History?
 
-**Mover** là giai đoạn một chủ thể đã có danh tính trong tổ chức **thay đổi vai trò, bộ phận, dự án, người quản lý, loại quan hệ làm việc, đơn vị pháp nhân, địa điểm hoặc phạm vi trách nhiệm**. Nhiều thay đổi không làm trạng thái việc làm rời khỏi **ACTIVE**, nhưng có thể khiến quyền truy cập cũ không còn hợp lệ và quyền mới cần được cấp.
+**Mover** is the stage where a subject holding an organizational identity **changes roles, departments, projects, managers, employment types, legal entities, locations, or scopes of responsibility**. Many changes keep employment status **ACTIVE**, yet can render old permissions invalid while requiring new ones.
 
-Nếu hệ thống chỉ giữ **trạng thái hiện tại** — chẳng hạn nhân viên đang ở phòng Finance và có role FinanceReader — người vận hành thường không thể trả lời:
+If a system keeps only **current state**—e.g., the employee is currently in Finance with `FinanceReader`—operators often cannot answer:
 
-- Người đó từng thuộc bộ phận nào và đổi sang Finance lúc nào?
-- Quyền Support đã bị yêu cầu thu hồi hay chưa? Hệ thống CRM đã áp dụng chưa?
-- Ai đề xuất, ai phê duyệt và chính sách nào cho phép role FinanceReader?
-- Có quyền tạm thời, quyền cấp trực tiếp hoặc phiên/token còn hiệu lực sau thay đổi không?
-- Nếu một yêu cầu bị lỗi, cần tiếp tục bước nào mà không cấp trùng hoặc phục hồi quyền cũ?
-- Khi kiểm toán, bằng chứng nào cho thấy **quyền thực tế** phù hợp với vai trò mới?
+- Which department did the person previously belong to, and when did they switch to Finance?
+- Was Support access requested for revocation? Has the CRM system applied it yet?
+- Who requested, who approved, and which policy authorized `FinanceReader`?
+- Do temporary permissions, directly assigned permissions, or active sessions/tokens persist after the change?
+- If a request failed, which step must resume without double-granting or restoring old permissions?
+- During an audit, what evidence proves **actual permissions** align with the new role?
 
-**Lưu lịch sử thay đổi** là việc ghi nhận có cấu trúc các biến động liên quan đến danh tính và truy cập, cùng nguồn gốc, ngữ cảnh, quyết định, thao tác thực thi và kết quả xác minh theo thời gian.
+**Recording change history** is the structured capture of identity and access mutations over time along with provenance, context, decisions, execution actions, and verification results.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, lịch sử thay đổi giúp nối quá trình **Joiner–Mover–Leaver (JML)**: dữ liệu Joiner xác lập chủ thể và tài khoản ban đầu; Mover ghi lại những quyền được thêm, sửa hoặc gỡ; Leaver sử dụng danh mục tài khoản/quyền và dấu vết đó để thu hồi đủ, hạn chế **quyền truy cập tồn dư**.
+Within **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, change history bridges **Joiner–Mover–Leaver (JML)**: Joiner establishes initial subjects and accounts; Mover logs added, modified, or removed permissions; Leaver uses that account/permission inventory and trail to revoke thoroughly and curb **residual access**.
 
-**Nguyên tắc cốt lõi:** ghi được việc “đã gửi lệnh gỡ quyền” không đồng nghĩa chứng minh “quyền thực tế đã bị gỡ”. Một lịch sử hữu ích phải phân biệt **điều được yêu cầu**, **điều đã thực thi**, và **điều được xác minh**.
+**Core principle:** logging "sent revoke command" does not prove "actual permission was revoked." Useful history must distinguish **what was requested**, **what was executed**, and **what was verified**.
 
-### 1.1. Ví dụ ngắn
+### 1.1. Short Example
 
-Ngày 20/11, nhân viên An chuyển từ nhóm Support sang nhóm Finance. IAM nhận thay đổi department từ HRIS, cấp role FinanceReader nhưng cuộc gọi API gỡ nhóm CRM-Support gặp lỗi. Đến ngày 23/11, hệ thống cho thấy An có cả hai quyền.
+On 20/11, employee An transfers from Support to Finance. IAM receives the department change from HRIS and grants `FinanceReader`, yet the API call removing `CRM-Support` fails. By 23/11, the system shows An holds both permissions.
 
-Nếu chỉ lưu bản ghi cuối **department = Finance**, việc cấp/thu hồi thiếu rất khó tái hiện. Nếu lưu một chuỗi sự kiện có ID liên kết, người phụ trách có thể thấy **quyền cũ cần gỡ**, **thao tác thất bại**, **lần thử lại**, **bằng chứng hệ thống CRM vẫn còn quyền**, và sau cùng **thời điểm gỡ thành công**.
+If only the final record **department = Finance** is stored, the missed grant/revocation is hard to reconstruct. Storing a correlated sequence of events lets owners see **old access needing removal**, **the failed operation**, **retry attempts**, **evidence CRM still retained access**, and finally **when removal succeeded**.
 
-## 2. Những lớp lịch sử phải phân biệt
+## 2. History Layers That Must Be Distinguished
 
-Một thay đổi Mover thường lan qua nhiều hệ thống. Lịch sử nên theo dõi **các lớp dữ liệu riêng**, tránh gom tất cả vào một dòng “user updated”.
+A Mover change typically spans multiple systems. History should track **distinct data layers**, avoiding collapsing everything into one "user updated" line.
 
-| Lớp | Ví dụ thay đổi | Nguồn hoặc nơi ghi nhận | Ý nghĩa kiểm toán |
+| Layer | Example Change | Source or Recording Place | Audit Meaning |
 | --- | --- | --- | --- |
-| **Nguồn nhân sự/hợp đồng** | Department: Support → Finance; manager A → B | HRIS, nguồn nhà thầu có thẩm quyền | Vì sao chuyển vai trò và khi nào có hiệu lực |
-| **Danh tính số/quan hệ** | Cập nhật identityId–employment relationship, thuộc tính hiện hành | Identity registry / IGA | Chủ thể nào chịu tác động, thuộc tính nào đổi |
-| **Đánh giá chính sách** | Role Support bị gỡ; FinanceReader được duyệt | RBAC/ABAC, access governance | Quyền mong muốn được tính từ điều kiện nào |
-| **Phê duyệt/ngoại lệ** | Manager B phê duyệt quyền báo cáo nhạy cảm | Workflow/phê duyệt | Ai chịu trách nhiệm, căn cứ và thời hạn |
-| **Thực thi kỹ thuật** | PATCH SCIM, cập nhật group IdP, sửa cloud role | IdP, SCIM/API, cloud IAM, ứng dụng | Yêu cầu nào đã gửi; có lỗi hay hoàn tất |
-| **Trạng thái thực tế** | CRM vẫn còn Support; FinanceReader đã tồn tại | Đọc lại hệ thống đích / reconciliation | Có còn lệch với quyền mong muốn không |
-| **Phiên/credential liên quan** | Phiên cũ vẫn chứa claim cũ; token cần chấm dứt | IdP, ứng dụng, nền tảng phiên | Quyền trên đường truy cập đã thay đổi đến đâu |
-| **Giám sát/sự cố** | Cảnh báo quá hạn thu hồi, phiếu xử lý ngoại lệ | Monitoring, SIEM, ticket | Ai xử lý lệch và xử lý xong khi nào |
+| **HR / contract source** | Department: Support → Finance; manager A → B | HRIS, authoritative contractor source | Why role changed and when it takes effect |
+| **Digital identity / relationships** | Updating identityId–employment link, current attributes | Identity registry / IGA | Which subject was impacted, which attributes changed |
+| **Policy evaluation** | Support role dropped; FinanceReader approved | RBAC/ABAC, access governance | Under what conditions desired access was computed |
+| **Approvals / exceptions** | Manager B approves sensitive report access | Workflow / approvals | Who is accountable, rationale, and expiration |
+| **Technical execution** | SCIM PATCH, IdP group update, cloud role edit | IdP, SCIM/API, cloud IAM, apps | Which requests were sent; failed or completed |
+| **Actual state** | CRM still retains Support; FinanceReader present | Target readback / reconciliation | Does drift from desired access remain |
+| **Related sessions/credentials** | Old session still holds old claims; token needs termination | IdP, apps, session platform | How far permissions on live access paths changed |
+| **Monitoring/incidents** | Overdue revocation alert, exception remediation ticket | Monitoring, SIEM, ticketing | Who remediated drift and when it finished |
 
-**Nguồn nhân sự** có thẩm quyền đối với vai trò và quan hệ việc làm; **IdP** đối với thông tin xác thực/tài khoản mà nó quản lý; **ứng dụng đích** đối với quyền và phiên thực tế do ứng dụng thực thi. Một bản ghi từ một hệ thống không nên được dùng làm bằng chứng thay cho tất cả hệ thống khác.
+**HR sources** are authoritative for roles and employment links; the **IdP** for credentials/accounts it manages; **target applications** for actual permissions and sessions they enforce. A single system's log must not serve as proxy evidence for every other system.
 
-### 2.1. Ba câu hỏi khác nhau
+### 2.1. Three Different Questions
 
-**Ai/điều gì đã thay đổi?** Cần bản ghi nghiệp vụ gắn với danh tính ổn định, quan hệ làm việc và thuộc tính nguồn.
+**Who/what changed?** Requires business records bound to stable identities, employment links, and source attributes.
 
-**Quyền nào nên thay đổi?** Cần kết quả tính toán chính sách tại thời điểm Mover, phê duyệt và trạng thái **desired entitlements**.
+**Which permissions should change?** Requires policy calculation outputs at Mover time, approvals, and **desired entitlements** state.
 
-**Quyền nào đã thay đổi?** Cần kết quả áp dụng tại IdP/ứng dụng, trạng thái **observed entitlements**, thời điểm xác minh và ngoại lệ.
+**Which permissions actually changed?** Requires application outcomes at IdP/apps, **observed entitlements** state, verification time, and exceptions.
 
-Chỉ khi đối chiếu đủ ba câu hỏi, tổ chức mới đánh giá được rủi ro *privilege creep* — quyền cũ tích lũy theo những lần chuyển vai trò.
+Only by reconciling all three questions can an organization assess *privilege creep*—old permissions accumulating across role transitions.
 
-## 3. Những sự kiện cần lưu trong Mover lifecycle
+## 3. Events to Record in the Mover Lifecycle
 
-Một lần chuyển việc có thể gây nhiều sự kiện hơn một thay đổi trường department. Danh mục sau là ví dụ cần điều chỉnh theo chính sách.
+One job change can trigger more events than a single department field edit. The catalog below is an example to tailor per policy.
 
-| Sự kiện | Ví dụ | Điều nên ghi |
+| Event | Example | What to Record |
 | --- | --- | --- |
-| **ROLE_OR_ORG_CHANGED** | Chuyển từ Support sang Finance | Old/new values; nguồn; thời điểm hiệu lực; phiên bản |
-| **MANAGER_CHANGED** | Đổi người quản lý | Old/new manager ID; quyền phê duyệt bị ảnh hưởng |
-| **PROJECT_MEMBERSHIP_CHANGED** | Kết thúc dự án A, tham gia B | Dự án, thời hạn, quyền đã có và quyền cần gỡ |
-| **ACCESS_DECISION_EVALUATED** | RBAC/ABAC tính lại quyền | Policy/version, thuộc tính đầu vào, tập quyền mong muốn |
-| **ACCESS_REQUEST_APPROVED / DENIED** | Phê duyệt quyền hóa đơn | Người quyết định, phạm vi, hạn hiệu lực, lý do |
-| **ENTITLEMENT_GRANT_REQUESTED** | Yêu cầu thêm FinanceReader | Hệ thống, role, requestId, trạng thái gửi |
-| **ENTITLEMENT_REVOKE_REQUESTED** | Yêu cầu gỡ CRM-Support | Quyền cụ thể, nguyên nhân, mục tiêu thời gian |
-| **TARGET_CHANGE_APPLIED / FAILED** | CRM cập nhật thành công/thất bại | Mã kết quả, thời điểm, thông tin lỗi an toàn |
-| **RECONCILIATION_COMPLETED** | Đọc lại danh sách quyền ứng dụng | Desired vs observed, độ lệch, cách xử lý |
-| **SESSION_OR_TOKEN_ACTION** | Chấm dứt phiên mang quyền cũ | Loại session/token, hệ thống, kết quả |
-| **EXCEPTION_CREATED / CLOSED** | Không thể gỡ role do API lỗi | Owner, hạn xử lý, biện pháp bù trừ và đóng |
-| **ACCESS_REVIEW_RESULT** | Data owner xác nhận/thu hồi quyền | Người rà soát, quyết định, ngày, phạm vi |
+| **ROLE_OR_ORG_CHANGED** | Transfer from Support to Finance | Old/new values; source; effective time; version |
+| **MANAGER_CHANGED** | Manager change | Old/new manager ID; affected approval permissions |
+| **PROJECT_MEMBERSHIP_CHANGED** | Leaving Project A, joining B | Project, duration, existing access, and access to remove |
+| **ACCESS_DECISION_EVALUATED** | RBAC/ABAC recalculates rights | Policy/version, input attributes, desired permission set |
+| **ACCESS_REQUEST_APPROVED / DENIED** | Approving invoice access | Decision maker, scope, expiration, justification |
+| **ENTITLEMENT_GRANT_REQUESTED** | Request adding FinanceReader | System, role, requestId, dispatch status |
+| **ENTITLEMENT_REVOKE_REQUESTED** | Request removing CRM-Support | Specific permission, reason, target SLA |
+| **TARGET_CHANGE_APPLIED / FAILED** | CRM update succeeded/failed | Result code, timestamp, safe error details |
+| **RECONCILIATION_COMPLETED** | Reading back app permission list | Desired vs. observed, drift, remediation plan |
+| **SESSION_OR_TOKEN_ACTION** | Terminating session holding old rights | Session/token type, system, outcome |
+| **EXCEPTION_CREATED / CLOSED** | Cannot remove role due to API error | Owner, SLA deadline, compensating control, and closure |
+| **ACCESS_REVIEW_RESULT** | Data owner certifies/revokes rights | Reviewer, decision, date, scope |
 
-Một **đơn vị lịch sử** có thể là một thay đổi nhỏ (đổi department) hoặc một **workflow Mover** gồm nhiều thay đổi liên quan. Cần mã tương quan để nối cả hai cấp mà vẫn giữ được kết quả từng thao tác.
+A **history unit** can be a small change (department edit) or a **Mover workflow** grouping multiple related changes. Correlation IDs are needed to link both levels while preserving individual operation outcomes.
 
-## 4. Thiết kế bản ghi: trước/sau, nguồn, lý do và trạng thái
+## 4. Record Design: Before/After, Source, Reason, and Status
 
-Một bản ghi thay đổi tốt phải **đủ chính xác để diễn giải**, **đủ ít dữ liệu để bảo vệ quyền riêng tư**, và **đủ liên kết để điều tra**.
+A sound change record is **accurate enough to interpret**, **minimal enough to protect privacy**, and **linked enough to investigate**.
 
-### 4.1. Các nhóm trường dữ liệu
+### 4.1. Field Groups
 
-| Nhóm trường | Ví dụ | Giá trị sử dụng |
+| Field Group | Example | Utility |
 | --- | --- | --- |
-| **Định danh** | eventId, moverWorkflowId, correlationId | Nhận diện sự kiện và chuỗi thao tác |
-| **Chủ thể** | identityId, employmentRelationshipId, identityType | Tránh nhầm người hoặc quan hệ làm việc |
-| **Nguồn** | sourceSystem, sourceRecordId, sourceVersion | Biết hệ thống nào tạo sự kiện, chống sự kiện cũ |
-| **Người/tác nhân** | initiatedBy, approvedBy, executedBy | Phân biệt yêu cầu con người và tự động hóa |
-| **Phạm vi thay đổi** | objectType, objectId, field/entitlement | Biết chính xác tài nguyên nào chịu tác động |
-| **Giá trị trước/sau** | oldValue, newValue, before/after snapshot reference | Tái hiện sự thay đổi |
-| **Ngữ cảnh** | reasonCode, businessJustification, ticketId | Giải thích tại sao thay đổi |
-| **Chính sách** | policyId, policyVersion, approvalId | Biết logic và phê duyệt được áp dụng |
-| **Thời gian** | occurredAt, effectiveAt, receivedAt, appliedAt, verifiedAt | Đo độ trễ và truy cứu theo thời điểm |
-| **Kết quả** | REQUESTED, APPLIED, FAILED, VERIFIED | Phân biệt dự định với thực tế |
-| **Hệ thống đích** | targetSystem, targetAccountId, targetEntitlementId | Đối soát theo ứng dụng |
-| **Bằng chứng** | resultCode, evidenceRef, verificationMethod | Truy vết trạng thái mà không lưu bí mật |
+| **Identifiers** | eventId, moverWorkflowId, correlationId | Identifies events and operation chains |
+| **Subject** | identityId, employmentRelationshipId, identityType | Prevents confusing people or employment links |
+| **Source** | sourceSystem, sourceRecordId, sourceVersion | Identifies originating system, blocks stale events |
+| **Actors** | initiatedBy, approvedBy, executedBy | Distinguishes human requests from automation |
+| **Change scope** | objectType, objectId, field/entitlement | Identifies the exact affected resource |
+| **Before/after values** | oldValue, newValue, before/after snapshot reference | Reconstructs the mutation |
+| **Context** | reasonCode, businessJustification, ticketId | Explains why the change occurred |
+| **Policy** | policyId, policyVersion, approvalId | Shows logic and approvals applied |
+| **Timestamps** | occurredAt, effectiveAt, receivedAt, appliedAt, verifiedAt | Measures latency and supports point-in-time queries |
+| **Outcome** | REQUESTED, APPLIED, FAILED, VERIFIED | Separates intent from actual execution |
+| **Target system** | targetSystem, targetAccountId, targetEntitlementId | Reconciles per application |
+| **Evidence** | resultCode, evidenceRef, verificationMethod | Traces status without storing secrets |
 
-Tên trường và giá trị trong bảng là **gợi ý thiết kế**, không phải schema bắt buộc của HRIS, SCIM, OIDC hoặc một nền tảng IAM cụ thể.
+Field names and values in the table are **design suggestions**, not mandatory schemas of HRIS, SCIM, OIDC, or any specific IAM platform.
 
-### 4.2. Ví dụ sự kiện nhân sự khởi phát Mover
+### 4.2. Example HR Event Triggering Mover
 
 ~~~json
 {
@@ -132,9 +132,9 @@ Tên trường và giá trị trong bảng là **gợi ý thiết kế**, không
 }
 ~~~
 
-**Đây là dữ liệu giả định**, không phải định dạng chuẩn. Một nguồn có thể gửi **snapshot trạng thái mới**, nguồn khác gửi **delta**. Bộ điều phối phải biết cách xây dựng thay đổi trước/sau chính xác; không suy ra oldValue chỉ từ bản ghi mới nếu lịch sử nguồn không đủ.
+**This is hypothetical data**, not a standard format. One source may emit **new-state snapshots**, while another emits **deltas**. The orchestrator must construct accurate before/after changes; never infer `oldValue` solely from a new record if source history is incomplete.
 
-### 4.3. Ví dụ bản ghi thực thi gỡ quyền
+### 4.3. Example Revocation Execution Record
 
 ~~~json
 {
@@ -158,171 +158,171 @@ Tên trường và giá trị trong bảng là **gợi ý thiết kế**, không
 }
 ~~~
 
-Bản ghi thể hiện **yêu cầu đã được tiếp nhận nhưng chưa gỡ thành công**. Không nên đặt chung trạng thái **COMPLETED** chỉ vì lệnh gửi qua API trả HTTP thành công hoặc hàng đợi nhận bản tin.
+The record shows **the request was accepted yet removal failed**. Never lump status into **COMPLETED** merely because an API call returned HTTP success or a queue accepted the message.
 
-### 4.4. Liên kết nhiều bản ghi bằng correlation ID
+### 4.4. Linking Multiple Records via Correlation ID
 
-Một correlationId được dùng xuyên suốt: thay đổi HRIS → quyết định IAM → phê duyệt → request SCIM/API → phản hồi hệ thống đích → đối soát → khắc phục ngoại lệ. Trong từng hệ thống, vẫn cần **ID riêng của bản ghi/sự kiện** để tránh gộp nhầm các lần retry và cho phép truy vết từng bước.
+One `correlationId` runs end-to-end: HRIS change → IAM decision → approval → SCIM/API request → target response → reconciliation → exception remediation. Inside each system, maintain **per-record/per-event IDs** to avoid merging retries together and allow step-by-step tracing.
 
-Nếu người dùng có **hai sự kiện Mover gần nhau**, không nên dùng một correlationId duy nhất cho mọi thay đổi trong cả tháng. Hãy phân biệt **workflow ID** từng lần thay đổi và **identityId** chung của chủ thể.
+If a user has **two Mover events close together**, do not share a single `correlationId` across every change all month. Separate the **workflow ID** of each change from the shared **identityId** of the subject.
 
-## 5. Thời gian và lịch sử hai chiều: nghiệp vụ và hệ thống
+## 5. Bitemporal Time and History: Business vs. System
 
-Trong IAM, hỏi “An có quyền này vào ngày nào?” có ít nhất hai cách hiểu:
+In IAM, asking "On what date did An have this permission?" has at least two meanings:
 
-1. **Theo nghiệp vụ:** ngày nào quyền **đáng lẽ** phải có hoặc bị thu hồi?
-2. **Theo thực tế hệ thống:** ngày nào quyền **thật sự** được cấp hoặc mất hiệu lực?
+1. **Business-wise:** on what date **should** the permission have existed or been revoked?
+2. **System reality:** on what date did the permission **actually** activate or lose effect?
 
-Hai thời điểm có thể lệch nhau do đồng bộ chậm, thiếu approval, lỗi API hoặc phiên tồn dư. Vì vậy lịch sử cần quản lý **thời gian hiệu lực** (*valid time*) và **thời gian ghi nhận/thực thi** (*transaction/observation time*) theo mục đích phân tích.
+The two timestamps can diverge due to slow sync, missing approvals, API failures, or lingering sessions. History should therefore manage **valid time** and **transaction/observation time** per analytical needs.
 
-| Mốc | Câu hỏi | Ví dụ |
+| Milestone | Question | Example |
 | --- | --- | --- |
-| **eventOccurredAt** | Sự kiện nguồn được tạo khi nào? | HRIS ghi thay đổi 19/11 |
-| **effectiveAt** | Vai trò/quyền nên đổi từ khi nào? | Mover có hiệu lực 08:00 ngày 20/11 |
-| **publishedAt** | Nguồn gửi sự kiện khi nào? | 19/11, 16:45 |
-| **receivedAt** | IAM nhận sự kiện khi nào? | 19/11, 16:46 |
-| **decisionAt** | Policy đánh giá và quyết định khi nào? | 20/11, 07:59 |
-| **requestedAt** | Lệnh cập nhật quyền được gửi khi nào? | 20/11, 08:00 |
-| **appliedAt** | Hệ thống đích thực thi khi nào? | 20/11, 08:07 |
-| **verifiedAt** | Đối soát xác nhận khi nào? | 20/11, 08:08 |
-| **sessionEndedAt** | Phiên/token có liên quan hết khả năng truy cập khi nào? | Theo cơ chế hệ thống đích |
+| **eventOccurredAt** | When was the source event created? | HRIS recorded change on 19/11 |
+| **effectiveAt** | From when should the role/access change? | Mover effective 08:00 on 20/11 |
+| **publishedAt** | When did the source send the event? | 19/11, 16:45 |
+| **receivedAt** | When did IAM receive the event? | 19/11, 16:46 |
+| **decisionAt** | When did policy evaluate and decide? | 20/11, 07:59 |
+| **requestedAt** | When was the update command dispatched? | 20/11, 08:00 |
+| **appliedAt** | When did the target system execute? | 20/11, 08:07 |
+| **verifiedAt** | When did reconciliation confirm? | 20/11, 08:08 |
+| **sessionEndedAt** | When did related sessions/tokens lose access capability? | Per target system mechanism |
 
-Những giá trị trong bảng chỉ minh họa. Hệ thống thực cần thống nhất múi giờ, đồng bộ đồng hồ và định nghĩa thời điểm nào được coi là **thực thi**. Với quyền có rủi ro cao, khoảng từ effectiveAt đến appliedAt/verifiedAt là tín hiệu quan trọng về **truy cập tồn dư**.
+Values in the table are illustrative. Real systems must standardize timezones, synchronize clocks, and define what counts as **executed**. For high-risk privileges, the gap from `effectiveAt` to `appliedAt`/`verifiedAt` is a crucial signal of **residual access**.
 
-### 5.1. Thay đổi hồi tố và thông tin đến muộn
+### 5.1. Retroactive Changes and Late Information
 
-Giả sử ngày 23/11 HRIS sửa dữ liệu với hiệu lực từ 20/11. Nếu IAM chỉ ghi “cập nhật 23/11”, lịch sử không cho biết quyền đáng lẽ phải thu hồi từ ngày 20/11. Ngược lại, không được sửa timestamp thực thi từ 23/11 thành 20/11 để tạo cảm giác đã thu hồi đúng hạn.
+Suppose on 23/11 HRIS corrects data effective 20/11. If IAM only records "updated 23/11," history hides that access ought to have been revoked on 20/11. Conversely, never falsify execution timestamps from 23/11 to 20/11 to make revocation appear timely.
 
-Cần lưu **cả mốc hiệu lực nghiệp vụ lẫn ngày hệ thống biết và áp dụng**. Nếu nguồn chỉnh lại một trường cũ, thêm bản ghi hiệu chỉnh tham chiếu bản gốc và lý do; không âm thầm xóa dấu vết đã xảy ra.
+Store **both business effective milestones and when the system learned and applied them**. If a source amends an old field, append a correction record referencing the original record and reason; never silently erase what happened.
 
-### 5.2. Ví dụ tính độ trễ thu hồi
+### 5.2. Example Revocation Latency Calculation
 
 ~~~text
 08:00  Mover effective: department Support -> Finance
-08:01  IAM gửi yêu cầu revoke "crm-support-reader"
-08:01  API phản hồi lỗi RATE_LIMIT
-08:06  Retry thành công
-08:07  Ứng dụng xác nhận role đã mất
-08:08  IAM đọc lại observed role = ABSENT
+08:01  IAM sends revoke request for "crm-support-reader"
+08:01  API returns RATE_LIMIT error
+08:06  Retry succeeds
+08:07  Application confirms role removed
+08:08  IAM reads back observed role = ABSENT
 
-Khoảng chưa đạt desired state:
-  effectiveAt -> verifiedAt = 8 phút
+Window not meeting desired state:
+  effectiveAt -> verifiedAt = 8 minutes
 
-Nếu phiên cũ vẫn dùng quyền đến 08:12:
-  khả năng truy cập thực tế phải đánh giá thêm ở lớp session/token
+If old session still exercises access until 08:12:
+  actual accessibility must additionally be evaluated at session/token layer
 ~~~
 
-Không nên suy luận chắc chắn người dùng **đã sử dụng quyền** trong 8 phút; đây là **khoảng quyền có thể còn tồn tại**, cần đối chiếu nhật ký truy cập nếu có cảnh báo hoặc điều tra.
+Do not assume the user **definitely used the permission** during those 8 minutes; this is **the window where access could still exist**, requiring cross-checks against access logs if an alert or investigation arises.
 
-## 6. Lưu trạng thái trước/sau và lịch sử quyền hiệu lực
+## 6. Storing Before/After States and Effective Permission History
 
-### 6.1. Delta, snapshot và event log
+### 6.1. Deltas, Snapshots, and Event Logs
 
-Ba cách lưu dữ liệu thường bổ sung cho nhau:
+Three data-storage approaches complement one another:
 
-| Cách lưu | Điểm mạnh | Giới hạn/cần bổ sung |
+| Storage Approach | Strengths | Limitations / Supplements Needed |
 | --- | --- | --- |
-| **Delta (oldValue → newValue)** | Dễ biết trường/role nào đổi, tiết kiệm dữ liệu cho thay đổi nhỏ | Khó dựng toàn bộ trạng thái nếu thiếu sự kiện hoặc không có snapshot gốc |
-| **Snapshot tại mốc xác định** | Dễ xem toàn bộ thuộc tính/quyền ở một thời điểm | Có thể tốn chỗ; hai snapshot không giải thích đầy đủ ai ra quyết định |
-| **Append-only event/audit log** | Giữ trình tự, nguồn, quyết định và trạng thái thao tác | Cần schema, tính nhất quán, kiểm soát toàn vẹn và đối soát hiện trạng |
+| **Delta (oldValue → newValue)** | Easy to see which field/role changed; compact for small edits | Hard to reconstruct full state if events are missing or baseline snapshot lacks |
+| **Snapshot at key milestones** | Easy to inspect full attributes/permissions at one point in time | Can consume storage; two snapshots do not fully explain who decided |
+| **Append-only event/audit log** | Preserves ordering, source, decisions, and operation states | Requires schemas, consistency, integrity controls, and current-state reconciliation |
 
-**Kết hợp khuyến nghị:** lưu sự kiện/thao tác có cấu trúc; lưu snapshot quyền mong muốn/thực tế ở các mốc cần thiết hoặc tham chiếu đến snapshot; có cơ chế dựng lại lịch sử khi cần kiểm toán.
+**Recommended combination:** store structured events/actions; save desired/actual permission snapshots at key milestones or snapshot references; provide mechanisms to reconstruct history during audits.
 
-Không nên gọi hệ thống “event sourced” chỉ vì có audit log. **Event sourcing** là một phương pháp kiến trúc nơi sự kiện là nguồn để dựng trạng thái ứng dụng; nhiều hệ thống IAM chỉ cần **change history/audit trail** và trạng thái hiện tại có đối soát.
+Do not label a system "event sourced" merely because it has an audit log. **Event sourcing** is an architectural pattern where events are the source of truth for reconstructing app state; many IAM systems simply need **change history/audit trails** plus reconciled current state.
 
-### 6.2. Quyền mong muốn và quyền thực tế
+### 6.2. Desired Access vs. Actual Access
 
-Một bản ghi Mover nên giúp so sánh:
+A Mover record should facilitate comparing:
 
 ~~~text
 Identity: person-1042
-Before (đã được duyệt):
+Before (approved):
   department = Support
   desired = {crm-support-reader, vpn-basic}
 
-After (đã được duyệt):
+After (approved):
   department = Finance
   desired = {finance-report-reader, vpn-basic}
 
-Observed tại 08:02:
+Observed at 08:02:
   {crm-support-reader, finance-report-reader, vpn-basic}
 
-Delta sai lệch:
-  EXTRA  = {crm-support-reader}
+Drift delta:
+  EXTRA   = {crm-support-reader}
   MISSING = {}
 
-Observed tại 08:08:
+Observed at 08:08:
   {finance-report-reader, vpn-basic}
-  -> Kết quả gỡ quyền cũ được xác minh
+  -> Old permission removal verified
 ~~~
 
-**Tập quyền thực tế** có thể không tương đương một danh sách group: cần xét role kế thừa, ACL, quyền cấp trực tiếp, chính sách ABAC, session, token và các tài khoản khác cùng chủ thể. Nếu chỉ lưu thay đổi group IdP mà không kiểm tra quyền trong ứng dụng, lịch sử vẫn thiếu một phần rủi ro.
+**Actual permission sets** may not match a simple group list: account for inherited roles, ACLs, direct grants, ABAC policies, sessions, tokens, and other accounts of the same subject. Logging only IdP group edits without checking in-app permissions leaves part of the risk invisible in history.
 
-### 6.3. Quyền được gán và quyền hiệu lực
+### 6.3. Assigned Entitlements vs. Effective Permissions
 
-**Assigned entitlement** là quyền/role được gán trực tiếp hoặc gián tiếp. **Effective permission** là quyền hệ thống thực thi sau khi đánh giá kế thừa, điều kiện, deny policy hoặc ngữ cảnh.
+**Assigned entitlement** is a permission/role assigned directly or indirectly. **Effective permission** is what the system actually enforces after evaluating inheritance, conditions, deny policies, or context.
 
-Ví dụ role FinanceReader đã được gán nhưng policy ABAC hạn chế dữ liệu theo organizationUnit. Lịch sử Mover cần lưu:
+For instance, `FinanceReader` is assigned yet an ABAC policy restricts data by `organizationUnit`. Mover history should record:
 
-- Role đã được cấp hoặc gỡ.
-- Thuộc tính dùng trong chính sách (department, organizationUnit, workerType...).
-- Phiên bản policy và thời gian áp dụng, nhất là nếu policy đổi đồng thời.
-- Kết quả kiểm tra quyền hiệu lực tại tài nguyên có rủi ro liên quan khi khả thi.
+- Roles granted or removed.
+- Attributes used in policies (`department`, `organizationUnit`, `workerType`, ...).
+- Policy version and application timestamp, especially if policies change concurrently.
+- Effective access test results on relevant risky resources where feasible.
 
-Một account **có role** nhưng **không được phép truy cập** do điều kiện ABAC là tình huống khác với account **không còn role**. Đừng đánh đồng hai trạng thái trong báo cáo.
+An account **holding a role** yet **denied access** by ABAC conditions differs from an account **no longer holding the role**. Never conflate those two states in reports.
 
-## 7. Lưu phê duyệt, lý do nghiệp vụ và phân tách nhiệm vụ
+## 7. Recording Approvals, Business Rationale, and Separation of Duties
 
-Mover thường kéo theo quyền mới, đặc biệt nếu chuyển sang bộ phận tài chính, vận hành sản xuất hoặc quản trị hệ thống. Lịch sử thay đổi phải chỉ rõ **quyền dựa trên chính sách tự động** hay **ngoại lệ có phê duyệt**.
+Mover frequently introduces new rights, especially when moving to finance, production operations, or system administration. Change history must indicate whether **access stems from automated policy** or **an approved exception**.
 
-Những trường thông dụng:
+Common fields:
 
-- **requester/initiator:** ai hoặc hệ thống nào yêu cầu.
-- **approver:** người hoặc vai trò có thẩm quyền chấp thuận.
-- **requestReason/businessJustification:** nhiệm vụ cần quyền.
-- **approvalPolicyId/version:** chính sách được sử dụng.
-- **effectiveFrom/effectiveUntil:** thời gian quyền có hiệu lực.
-- **segregationOfDutiesResult:** kiểm tra xung đột quyền.
-- **compensatingControl:** kiểm soát bù trừ khi ngoại lệ được duyệt.
-- **approvalRecordedAt:** thời điểm quyết định, tách với ngày hiệu lực.
+- **requester/initiator:** who or which system requested.
+- **approver:** authorized person or role who approved.
+- **requestReason/businessJustification:** task requiring the permission.
+- **approvalPolicyId/version:** policy applied.
+- **effectiveFrom/effectiveUntil:** validity timeframe.
+- **segregationOfDutiesResult:** permission conflict check result.
+- **compensatingControl:** mitigating control when an exception is approved.
+- **approvalRecordedAt:** decision timestamp, separate from effective date.
 
-**SoD (Segregation of Duties)** đòi hỏi kiểm soát tổ hợp quyền. Ví dụ một người vừa có quyền tạo nhà cung cấp vừa có quyền phê duyệt thanh toán là xung đột ở nhiều môi trường. Trong Mover, ghi cả kết quả đánh giá **trước và sau** thay đổi; một role riêng lẻ có thể hợp lệ nhưng tổ hợp role lại không hợp lệ.
+**SoD (Segregation of Duties)** requires checking permission combinations. For example, holding both vendor creation and payment approval is a conflict in many environments. In Mover, record evaluation results **before and after** the change; an individual role may be fine on its own yet invalid in combination.
 
-### 7.1. Rủi ro phê duyệt sau khi quyền đã cấp
+### 7.1. Risk of Approval After Access Was Provisioned
 
-Nếu IAM cấp quyền đặc biệt lúc 08:00 nhưng chỉ nhận approval lúc 09:00, không được viết lại lịch sử như thể quyền có phê duyệt từ trước. Hãy lưu sự kiện **cấp trước, phê duyệt sau**, lý do, phạm vi, người chịu trách nhiệm và biện pháp xử lý theo chính sách. Lịch sử đầy đủ giúp phân biệt **ngoại lệ hợp lệ** với một bước kiểm soát bị bỏ qua.
+If IAM grants a special permission at 08:00 yet receives approval only at 09:00, never rewrite history as though approval existed beforehand. Log **provisioned first, approved later**, justification, scope, accountable person, and policy remediation steps. Complete history distinguishes a **valid exception** from a bypassed control step.
 
-## 8. Tích hợp IdP, SSO, SCIM, RBAC/ABAC và hệ thống đích
+## 8. Integrating IdP, SSO, SCIM, RBAC/ABAC, and Target Systems
 
-Một lần Mover có thể lan qua nhiều thành phần nhưng **mỗi thành phần có ý nghĩa và trách nhiệm khác nhau**.
+One Mover transition can span many components, yet **each component carries distinct meaning and responsibility**.
 
 ### 8.1. HRIS → Identity Registry / IGA
 
-HRIS hoặc nguồn hợp đồng gửi thay đổi công việc với mã danh tính và thời điểm hiệu lực. Identity registry/IGA đối chiếu chủ thể, lưu phiên bản thuộc tính, tính lại quyền hợp lệ và khởi chạy workflow.
+HRIS or contract sources send job changes with identity IDs and effective times. Identity registry/IGA correlates the subject, stores attribute versions, recalculates valid permissions, and starts workflows.
 
-**Cần ghi:** nguồn, version, old/new attributes, identityId, employmentRelationshipId, trạng thái trước/sau của workflow và chính sách đã dùng.
+**Record:** source, version, old/new attributes, `identityId`, `employmentRelationshipId`, before/after workflow states, and policies applied.
 
-### 8.2. IdP và SSO
+### 8.2. IdP and SSO
 
-IdP có thể cập nhật nhóm, thuộc tính và chính sách xác thực; SSO qua OIDC/SAML đưa các claim được phép tới ứng dụng. Trong Mover:
+The IdP updates groups, attributes, and authentication policies; SSO via OIDC/SAML passes allowed claims to apps. In Mover:
 
-- Claim trong token cũ có thể vẫn phản ánh department/role cũ cho tới khi token hết hạn hoặc phiên được đánh giá lại.
-- Khóa hoặc đổi nhóm tại IdP **không tự đảm bảo** mọi ứng dụng loại bỏ phiên đang tồn tại.
-- Thay đổi cấu hình federation và group claim cũng cần audit vì một mapping sai có thể cấp quyền rộng cho nhiều người.
+- Claims in older tokens may continue reflecting old departments/roles until tokens expire or sessions re-evaluate.
+- Locking or changing groups at the IdP **does not guarantee** every app drops live sessions.
+- Federation and group claim mapping edits also require auditing because a wrong mapping can over-privilege many users.
 
-**Cần ghi:** accountId, group/claim mapping bị đổi, thời điểm token/phiên được đánh giá/thu hồi nếu chính sách yêu cầu; tránh ghi giá trị token bí mật.
+**Record:** `accountId`, altered group/claim mappings, timestamps when tokens/sessions were evaluated/revoked per policy; avoid logging secret token values.
 
-### 8.3. SCIM/API provisioning
+### 8.3. SCIM/API Provisioning
 
-SCIM chuẩn hóa việc quản lý tài nguyên user/group cho các hệ thống hỗ trợ. Nó có thể giúp đổi group hoặc trạng thái account ở ứng dụng, nhưng không mặc nhiên hỗ trợ mọi role, ACL, session hoặc thông tin xác thực riêng.
+SCIM standardizes managing user/group resources for supporting systems. It helps adjust groups or account status in apps, yet does not automatically support all custom roles, ACLs, sessions, or separate credentials.
 
-**Cần ghi:** lệnh cập nhật, idempotency/request ID, tài khoản đích, quyền được đề nghị thêm/gỡ, phản hồi API, số lần retry, lỗi, observed state sau đối soát.
+**Record:** update commands, idempotency/request IDs, target accounts, proposed additions/removals, API responses, retry counts, errors, and post-reconciliation observed state.
 
-### 8.4. RBAC và ABAC
+### 8.4. RBAC and ABAC
 
-**RBAC** phụ thuộc role được gán. **ABAC** còn phụ thuộc thuộc tính hiện hành của chủ thể, tài nguyên, hành động và ngữ cảnh. Một sự kiện Mover có thể đổi quyền dù role không đổi nếu department, region hoặc project thay đổi.
+**RBAC** depends on assigned roles. **ABAC** also depends on live attributes of the subject, resource, action, and context. A Mover event can alter permissions even if the role stays constant when `department`, `region`, or `project` changes.
 
-Ví dụ mã giả minh họa:
+Illustrative pseudocode example:
 
 ~~~text
 ALLOW report.read WHEN
@@ -333,46 +333,46 @@ ALLOW report.read WHEN
 ELSE DENY
 ~~~
 
-Đây là **mã giả**, không phải policy engine tiêu chuẩn. Để hiểu một quyết định lịch sử, cần biết **phiên bản policy và thuộc tính đã được sử dụng tại thời điểm đánh giá**, thay vì áp chính sách hôm nay lên dữ liệu cũ rồi suy luận lịch sử.
+This is **pseudocode**, not a standard policy engine. To interpret a historical decision, you need **the exact policy version and attributes used at evaluation time**, rather than applying today's policy to old data and guessing history.
 
-### 8.5. Tại sao không chỉ ghi một dòng “moved successfully”?
+### 8.5. Why Not Log Just One Line: "Moved Successfully"?
 
 ~~~mermaid
 flowchart TD
-  A["HRIS: department Support -> Finance"] --> B["IGA: xác định desired access"]
-  B --> C["Phê duyệt và kiểm tra SoD"]
-  C --> D["IdP: cập nhật thuộc tính, nhóm"]
-  C --> E["SCIM/API: gỡ quyền cũ, cấp quyền mới"]
-  D --> F["SSO / session: đánh giá điều kiện cũ"]
-  E --> G["Ứng dụng / Cloud: trạng thái thực tế"]
+  A["HRIS: department Support -> Finance"] --> B["IGA: determine desired access"]
+  B --> C["Approve and check SoD"]
+  C --> D["IdP: update attributes, groups"]
+  C --> E["SCIM/API: revoke old access, grant new access"]
+  D --> F["SSO / session: evaluate old conditions"]
+  E --> G["Applications / Cloud: actual state"]
   F --> H["Reconciliation"]
   G --> H
   H --> I{"Desired == Observed?"}
-  I -->|"Không"| J["Exception + retry / xử lý có owner"]
+  I -->|"No"| J["Exception + retry / owned remediation"]
   J --> H
-  I -->|"Có"| K["Lưu verifiedAt, evidence, đóng workflow"]
+  I -->|"Yes"| K["Store verifiedAt, evidence, close workflow"]
 ~~~
 
-Tại mỗi nút phải có trạng thái và bằng chứng riêng. Một API thành công không chứng minh những nút còn lại đã hoàn thành.
+Each node requires its own state and evidence. One API returning success does not prove the remaining nodes finished.
 
-## 9. Lịch sử thay đổi phải bền vững trước lỗi và trùng sự kiện
+## 9. Change History Must Be Resilient Against Errors and Duplicate Events
 
-### 9.1. Idempotency và event ordering
+### 9.1. Idempotency and Event Ordering
 
-HRIS, message broker và SCIM/API có thể gửi lại một sự kiện, mất kết nối hoặc thay đổi thứ tự chuyển đến. Bộ điều phối nên lưu:
+HRIS, message brokers, and SCIM/APIs can replay events, drop connections, or reorder delivery. Orchestrators should store:
 
-- **eventId/sourceRecordVersion:** nhận ra sự kiện cũ/lặp.
-- **workflowId/correlationId:** liên kết tất cả thao tác thuộc một lần Mover.
-- **changeId/idempotencyKey:** tránh thêm role hoặc tạo bản ghi trùng khi retry.
-- **attemptNumber/resultCode:** theo dõi từng lần thử mà không ghi đè lỗi cũ.
-- **sourceCurrentVersion:** kiểm tra trạng thái nghiệp vụ mới nhất trước khi áp.
-- **desiredAccessVersion:** bảo đảm task đến muộn không khôi phục quyền đã bị gỡ.
+- **`eventId`/`sourceRecordVersion`:** detect stale/duplicate events.
+- **`workflowId`/`correlationId`:** link all operations in a single Mover run.
+- **`changeId`/`idempotencyKey`:** avoid duplicate roles or records on retry.
+- **`attemptNumber`/`resultCode`:** track each attempt without overwriting earlier errors.
+- **`sourceCurrentVersion`:** check latest business state before applying.
+- **`desiredAccessVersion`:** prevent late tasks from restoring removed permissions.
 
-Một sự kiện Mover cũ đến sau Leaver có thể **tái tạo quyền của người đã nghỉ** nếu hệ thống chỉ chạy các lệnh “add group” một cách cơ học. Lịch sử phiên bản và kiểm tra nguồn hiện tại là chốt kiểm soát quan trọng.
+An old Mover event arriving after Leaver can **re-create permissions for a departed employee** if the system mechanically executes "add group" commands. Version history and current-source checks act as crucial safeguards.
 
-### 9.2. Ghi lại cả lần thất bại
+### 9.2. Recording Failed Attempts Too
 
-Ví dụ:
+Example:
 
 ~~~text
 changeId=iam-4451, action=REVOKE, target=CRM
@@ -380,35 +380,35 @@ changeId=iam-4451, action=REVOKE, target=CRM
   attempt 2 | 08:05 | ACCEPTED
   verify    | 08:08 | VERIFIED | role absent
 
-Kết luận:
-  - Workflow có một lỗi thực thi tạm thời.
-  - Quyền cũ tồn tại qua một khoảng sau effectiveAt.
-  - Yêu cầu thu hồi cuối cùng đã được xác minh lúc 08:08.
+Conclusion:
+  - The workflow experienced a transient execution failure.
+  - Old access persisted for an interval past effectiveAt.
+  - Revocation was ultimately verified at 08:08.
 ~~~
 
-Nếu chỉ lưu trạng thái cuối **VERIFIED**, tổ chức sẽ mất dữ liệu về độ trễ và nguyên nhân lỗi. Nếu chỉ lưu **FAILED**, sẽ không biết đã khắc phục thành công.
+Storing only the final state **VERIFIED** loses latency and root-cause data. Storing only **FAILED** loses proof that remediation succeeded.
 
-### 9.3. Một thay đổi trải rộng nhiều hệ thống
+### 9.3. A Single Change Spans Multiple Systems
 
-Không có giao dịch cơ sở dữ liệu duy nhất bao trùm mọi SaaS, IdP, VPN và cloud IAM. Mover thường dùng cơ chế **điều phối nhiều bước**, với khả năng **thành công một phần** và xử lý bù trừ.
+No single database transaction covers all SaaS apps, IdPs, VPNs, and cloud IAM. Mover typically uses **multi-step orchestration** supporting **partial success** and compensating handling.
 
-Ví dụ:
+Example:
 
-| Hệ thống | Yêu cầu | Trạng thái | Bước tiếp theo |
+| System | Request | Status | Next Step |
 | --- | --- | --- | --- |
-| IdP | Gỡ nhóm Support | VERIFIED | Đóng bước |
-| ERP | Cấp FinanceReader | VERIFIED | Đóng bước |
-| CRM | Gỡ SupportReader | FAILED | Retry/can thiệp có owner |
-| VPN | Giữ BasicVPN | NO_CHANGE | Chỉ ghi nhận chính sách không cần thay |
-| Session | Chấm dứt phiên cũ theo chính sách | PENDING | Thực hiện và xác minh riêng |
+| IdP | Remove Support group | VERIFIED | Close step |
+| ERP | Grant FinanceReader | VERIFIED | Close step |
+| CRM | Remove SupportReader | FAILED | Retry / owned intervention |
+| VPN | Keep BasicVPN | NO_CHANGE | Record policy requires no change |
+| Session | Terminate old sessions per policy | PENDING | Execute and verify separately |
 
-Workflow tổng thể chỉ nên **COMPLETED** khi các bước bắt buộc được xác minh, hoặc các ngoại lệ được giải quyết theo tiêu chí được tổ chức định nghĩa. Việc không thay đổi VPN cũng là một **quyết định** có thể cần truy vết khi đánh giá quyền.
+The overall workflow should become **COMPLETED** only when mandatory steps are verified, or exceptions are resolved per organizationally defined criteria. Not changing VPN is also a **decision** that may need traceability during audits.
 
-## 10. Tránh việc sửa lịch sử để che lỗi hoặc làm sai điều tra
+## 10. Preventing History Tampering to Hide Errors or Mislead Investigations
 
-### 10.1. Append-only và bản ghi hiệu chỉnh
+### 10.1. Append-Only and Correction Records
 
-Với dữ liệu kiểm toán, nguyên tắc hữu ích là **không âm thầm sửa/xóa những sự kiện đã ghi**. Nếu phát hiện sai, tạo **sự kiện hiệu chỉnh** tham chiếu sự kiện cũ:
+For audit data, a helpful principle is **never silently editing or deleting recorded events**. If an error is discovered, create a **correction event** referencing the old event:
 
 ~~~json
 {
@@ -423,40 +423,40 @@ Với dữ liệu kiểm toán, nguyên tắc hữu ích là **không âm thầm
 }
 ~~~
 
-Bản ghi hiệu chỉnh là **dữ liệu ví dụ**. Cách tổ chức xử lý thay đổi có thể khác, nhưng phải giữ được vết **đã biết gì tại thời điểm nào** và **khi nào nhận được thông tin chính xác hơn**.
+This correction record is **example data**. Organizational handling may vary, yet must preserve a trace of **what was known at what time** and **when more accurate info arrived**.
 
-### 10.2. Tính toàn vẹn và kiểm soát truy cập
+### 10.2. Integrity and Access Control
 
-“Append-only” trong ứng dụng không tự làm log bất biến nếu tài khoản quản trị hệ thống vẫn có thể sửa/xóa dữ liệu nền. Kiểm soát thực tế có thể gồm:
+Application-level "append-only" does not make logs immutable if system administrators can edit/delete underlying storage. Practical controls include:
 
-- Phân tách quyền **ghi log**, **đọc log**, **quản trị lưu trữ** và **xóa theo chính sách**.
-- Gửi log qua hệ thống tập trung với quyền tối thiểu và kênh bảo vệ.
-- Bảo vệ tính toàn vẹn bằng ký số/hàm băm liên kết hoặc tính năng chống sửa đổi của kho lưu trữ khi phù hợp.
-- Sao lưu, phát hiện xóa/sửa bất thường và giám sát cấu hình.
-- Đồng bộ thời gian và lưu trạng thái nguồn để tránh nhầm thứ tự.
-- Kiểm tra khôi phục dữ liệu và khả năng truy xuất khi kiểm toán.
+- Separating permissions for **writing logs**, **reading logs**, **administering storage**, and **policy-based deletion**.
+- Shipping logs centrally via least-privilege, protected channels.
+- Protecting integrity via digital signatures/chained hashes or storage immutability features where suitable.
+- Backing up, detecting anomalous deletions/edits, and monitoring configurations.
+- Synchronizing clocks and storing source states to avoid ordering confusion.
+- Testing data restoration and audit queryability.
 
-Cơ chế hash-chain hoặc chữ ký **có thể giúp phát hiện thay đổi** nếu khóa và điểm neo được bảo vệ; nó không tự bảo đảm dữ liệu đầu vào **đúng**. Nếu một hệ thống gửi giá trị department sai, log vẫn có thể toàn vẹn nhưng chứa dữ liệu nghiệp vụ sai.
+Hash chains or signatures **help detect tampering** if keys and trust anchors are protected; they do not guarantee input data is **accurate**. If a system emits the wrong department value, the log stays tamper-evident while holding incorrect business facts.
 
-### 10.3. Quyền riêng tư và giảm dữ liệu nhạy cảm
+### 10.3. Privacy and Minimizing Sensitive Data
 
-Lịch sử Mover có thể chứa thông tin nhân sự như tổ chức, người quản lý, địa điểm, thay đổi hợp đồng và đôi khi lý do riêng tư. Không nên ghi **mật khẩu, API token, private key, mã khôi phục MFA, bản quét giấy tờ**, hoặc thông tin cá nhân không cần cho mục đích kiểm toán.
+Mover history can contain HR details like org unit, manager, location, contract changes, and occasionally private reasons. Avoid logging **passwords, API tokens, private keys, MFA recovery codes, identity document scans**, or personal details unnecessary for auditing.
 
-Có thể lưu **mã lý do và tham chiếu** tới hồ sơ có kiểm soát thay vì sao chép nội dung nhạy cảm vào mọi audit event. Đặt thời hạn lưu theo nhu cầu bảo mật, pháp lý và chính sách của tổ chức; giới hạn đối tượng có thể tra cứu lịch sử. Nhiệm vụ chứng minh truy cập hợp lệ không đòi hỏi mọi người xem được toàn bộ hồ sơ nhân sự.
+Store **reason codes and references** to controlled records instead of copying sensitive content into every audit event. Set retention periods per security, legal, and corporate policies; limit who may query history. Proving valid access does not require exposing full HR personnel files to everyone.
 
-## 11. Khôi phục, đảo ngược và xử lý sai lệch
+## 11. Recovery, Reversal, and Drift Handling
 
-Một thay đổi Mover có thể sai do HRIS nhập nhầm department, role mapping sai hoặc hệ thống đích áp không đúng. **Rollback** cần được thiết kế cẩn thận: phục hồi “bộ quyền cũ” nguyên vẹn có thể mở lại quyền quá rộng hoặc vi phạm chính sách mới.
+A Mover change can go wrong due to HRIS entering the wrong department, bad role mappings, or misapplied target updates. **Rollback** requires careful design: restoring the entire "old permission set" intact may re-open overly broad rights or violate new policies.
 
-### 11.1. Phân biệt ba hành động
+### 11.1. Distinguishing Three Actions
 
-- **Correction:** sửa dữ liệu nguồn hoặc chính sách sai; giữ lịch sử đã xảy ra.
-- **Compensating action:** chạy hành động có chủ đích để giảm hậu quả của thao tác đã thực hiện, ví dụ gỡ role vừa cấp sai.
-- **Rollback:** đưa một hệ thống trở lại trạng thái trước đó khi an toàn và có cơ sở nghiệp vụ; phải xét thay đổi khác phát sinh ở giữa.
+- **Correction:** fixing bad source data or policy while retaining what already occurred in history.
+- **Compensating action:** executing a targeted action to mitigate effects of an already-applied step, e.g., removing a mis-granted role.
+- **Rollback:** returning a system to an earlier state when safe and business-justified; must account for intervening changes.
 
-Ví dụ nhân viên chuyển từ Support sang Finance, sau đó HRIS sửa lại Finance thành Legal. Hệ thống không nên “rollback Finance sang Support” theo snapshot cũ; **desired access mới** có thể phải là Legal. Tính lại quyền từ trạng thái nguồn mới nhất và ghi đầy đủ các hành động bù trừ.
+For example, an employee moves Support → Finance, then HRIS corrects Finance to Legal. Do not "roll back Finance to Support" from an old snapshot; **new desired access** may need to be Legal. Recalculate access from the latest authoritative state and log all compensating actions.
 
-### 11.2. Một quy tắc điều phối minh họa
+### 11.2. An Illustrative Orchestration Rule
 
 ~~~text
 onMoverEvent(event):
@@ -489,80 +489,80 @@ onMoverEvent(event):
     return COMPLETED
 ~~~
 
-Đoạn mã là **mã giả**, không phải hàm sẵn có trong SCIM, HRIS hoặc thư viện cụ thể. Một triển khai thực tế cần xử lý cạnh tranh giữa các workflow, transaction boundary, timeout, retry, bảo vệ thông tin cá nhân và chính sách an toàn khi nguồn chưa sẵn sàng.
+This snippet is **pseudocode**, not built-in functions in SCIM, HRIS, or any specific library. Real implementations must handle workflow concurrency, transaction boundaries, timeouts, retries, personal data protection, and safe fallback policies when sources are unavailable.
 
-### 11.3. Điều tra một quyền tồn dư
+### 11.3. Investigating a Residual Permission
 
-Giả sử phát hiện vào ngày 23/11 rằng tài khoản vẫn có quyền CRM-Support sau khi Mover ngày 20/11:
+Suppose on 23/11 it is discovered an account still holds `CRM-Support` after a 20/11 Mover:
 
-1. Dựa vào identityId và account link để tìm đúng người/tài khoản.
-2. Đọc HRIS lịch sử: department nào, Mover có hiệu lực lúc nào?
-3. Đọc quyết định IAM: quyền nào **đáng lẽ phải gỡ**?
-4. Đọc request history: đã gửi lệnh chưa, lỗi hay thành công?
-5. Đọc trạng thái CRM và quyền hiệu lực; kiểm tra vai trò cấp trực tiếp hoặc group lồng nhau.
-6. Kiểm tra session/token có thể còn được dùng trong khoảng lệch theo khả năng của nền tảng.
-7. Thu hồi quyền không hợp lệ, xác minh lại, đánh giá nhật ký truy cập theo yêu cầu và cập nhật root cause.
+1. Use `identityId` and account links to pinpoint the exact person/account.
+2. Read HRIS history: which department, when did Mover take effect?
+3. Read IAM decisions: which permissions **should have been revoked**?
+4. Read request history: was the command sent, did it fail or succeed?
+5. Read CRM state and effective access; check direct roles or nested groups.
+6. Check sessions/tokens potentially usable during the drift window per platform capabilities.
+7. Revoke invalid permissions, re-verify, inspect access logs if required, and update root cause.
 
-Lịch sử đầy đủ giúp làm rõ **điểm đứt của quy trình** và ưu tiên sửa nguyên nhân, thay vì chỉ chỉnh một role rồi bỏ qua lỗi đồng bộ.
+Complete history illuminates **where the workflow broke** and prioritizes fixing root causes rather than patching one role and ignoring sync bugs.
 
-## 12. Tài khoản dịch vụ và danh tính phi con người khi thay đổi chủ sở hữu
+## 12. Service Accounts and Non-Human Identities on Ownership Change
 
-Một người chuyển vai trò có thể đang là **owner** của service account, workload identity, bot hoặc pipeline CI/CD. Danh tính phi con người không chuyển phòng ban như nhân viên, nhưng **mối quan hệ sở hữu và quyền quản trị nó** có thể thay đổi.
+A transitioning person may be the **owner** of a service account, workload identity, bot, or CI/CD pipeline. Non-human identities do not transfer departments like employees, yet **their ownership relationships and administrative permissions** can change.
 
-Cần ghi lịch sử các sự kiện:
+Record history for these events:
 
-| Thay đổi | Rủi ro | Bằng chứng cần lưu |
+| Change | Risk | Required Evidence |
 | --- | --- | --- |
-| Owner A → Owner B | Không có người chịu trách nhiệm nếu bàn giao thiếu | Old/new owner, chấp thuận nhận bàn giao, effectiveAt |
-| Đổi nhóm vận hành workload | Quyền admin/secret cũ còn ở người chuyển bộ phận | Thao tác gỡ quyền người cũ, gán quyền người mới, xác minh |
-| Rotate credential | Token/khóa cũ có thể tiếp tục dùng | Credential reference, thời điểm rotate/revoke, trạng thái xác minh |
-| Đổi môi trường/purpose | Scope tài khoản dịch vụ không còn phù hợp | Old/new purpose/environment, quyền trước/sau, policy |
-| Retirement | Workload hết sử dụng nhưng principal còn hoạt động | Quy trình vô hiệu hóa, xử lý phụ thuộc, bằng chứng thu hồi |
+| Owner A → Owner B | Lacks accountability if handover is incomplete | Old/new owner, handover acceptance, `effectiveAt` |
+| Changing workload ops team | Old admin/secret rights remain with departing staff | Removal of old rights, grant of new rights, verification |
+| Credential rotation | Old tokens/keys may remain usable | Credential reference, rotation/revocation time, verification state |
+| Environment/purpose change | Service account scope no longer fits | Old/new purpose/environment, before/after rights, policy |
+| Retirement | Workload decommissioned yet principal remains active | Deactivation workflow, dependency handling, revocation evidence |
 
-**Không ghi bí mật thực tế vào lịch sử.** Lưu identifier hoặc tham chiếu bảo vệ của credential, cùng trạng thái vòng đời. Không xóa vội workload đang phục vụ sản xuất chỉ vì owner cũ chuyển việc; cần chuyển giao có trách nhiệm, giảm quyền của owner cũ và kiểm tra phụ thuộc.
+**Never record actual secrets in history.** Store credential identifiers or protected references alongside lifecycle status. Do not rashly delete production workloads solely because the former owner switched jobs; perform accountable handover, reduce the former owner's access, and check dependencies.
 
-## 13. Ví dụ tổng hợp: Mover nhiều hệ thống
+## 13. Comprehensive Example: Multi-System Mover
 
-Giả sử nhân viên **Hà** chuyển từ nhóm Infrastructure Operations sang Finance Analytics ngày **20/11/2026 lúc 08:00**. Trước khi chuyển, Hà có quyền xem log sản xuất và quản trị một repository nội bộ; vai trò mới cần đọc báo cáo tài chính.
+Suppose employee **Ha** transfers from Infrastructure Operations to Finance Analytics on **20/11/2026 at 08:00**. Prior to transferring, Ha could view production logs and administer an internal repository; the new role requires reading financial reports.
 
-### 13.1. Dòng sự kiện
+### 13.1. Event Timeline
 
-| Mốc | Hành động | Bản ghi cần giữ |
+| Milestone | Action | Record to Retain |
 | --- | --- | --- |
-| 19/11, 17:00 | HRIS xác nhận thay đổi có hiệu lực ngày 20/11 | Event nguồn, version, before/after, effectiveAt |
-| 19/11, 17:01 | IGA xác định quyền cần thu hồi/cấp | Policy version, desired access, SoD |
-| 19/11, 17:05 | Finance data owner phê duyệt quyền mới | approvalId, approver, scope |
-| 20/11, 08:00 | IdP đổi group | RequestId, trạng thái, timestamp |
-| 20/11, 08:01 | Cloud IAM gỡ quyền log sản xuất | Target role, kết quả API |
-| 20/11, 08:02 | Git API không gỡ được role maintainer | Failure code, retry, exception owner |
-| 20/11, 08:03 | Finance app cấp FinanceReader | AccountId, entitlement, kết quả |
-| 20/11, 08:10 | Retry gỡ Git maintainer thành công | Attempt history, observed permission |
-| 20/11, 08:11 | Reconciliation xác nhận không còn quyền cũ | Desired/observed, verifiedAt |
+| 19/11, 17:00 | HRIS confirms change effective 20/11 | Source event, version, before/after, `effectiveAt` |
+| 19/11, 17:01 | IGA determines permissions to revoke/grant | Policy version, desired access, SoD |
+| 19/11, 17:05 | Finance data owner approves new access | `approvalId`, approver, scope |
+| 20/11, 08:00 | IdP updates groups | `requestId`, status, timestamp |
+| 20/11, 08:01 | Cloud IAM removes production log access | Target role, API result |
+| 20/11, 08:02 | Git API fails to remove maintainer role | Failure code, retry, exception owner |
+| 20/11, 08:03 | Finance app grants FinanceReader | `accountId`, entitlement, result |
+| 20/11, 08:10 | Retry removing Git maintainer succeeds | Attempt history, observed permission |
+| 20/11, 08:11 | Reconciliation confirms no old rights remain | Desired/observed, `verifiedAt` |
 
-**Sai lầm cần tránh:** chỉ ghi “Mover completed 08:03” khi Git maintainer vẫn tồn tại đến 08:10. Trạng thái workflow tổng có thể là **PARTIAL** tới lúc quyền bắt buộc được xác minh.
+**Mistake to avoid:** logging "Mover completed 08:03" while Git maintainer remained active until 08:10. Overall workflow state should stay **PARTIAL** until mandatory permissions are verified.
 
-### 13.2. Bằng chứng về quyền thực tế
+### 13.2. Evidence of Actual Access
 
-Nhóm IAM cần tính đến quyền được cấp theo group, role trực tiếp và policy. Một bảng đối chiếu có thể là:
+IAM teams must factor in permissions granted by groups, direct roles, and policies. A reconciliation table might look like:
 
-| Tài nguyên | Quyền cũ | Quyền mong muốn | Quyền lúc 08:03 | Quyền lúc 08:11 |
+| Resource | Old Access | Desired Access | Access at 08:03 | Access at 08:11 |
 | --- | --- | --- | --- | --- |
 | Production logs | Read | None | None | None |
 | Git repository | Maintainer | None | Maintainer | None |
 | Finance reports | None | FinanceReader | FinanceReader | FinanceReader |
 | Basic VPN | Basic | Basic | Basic | Basic |
 
-Ngoài việc gỡ quyền Git, cần đánh giá liệu phiên đang có hoặc token cá nhân có còn cho phép thao tác quản trị theo giới hạn nền tảng. **Một role bị gỡ không bảo đảm token đã phát hành bị vô hiệu hóa tức thì**, nên nếu chính sách yêu cầu chấm dứt truy cập ngay, hành động đối với phiên/token phải có lịch sử riêng.
+Beyond removing Git permissions, assess whether active sessions or personal tokens still allow admin actions per platform constraints. **Removing a role does not guarantee issued tokens are invalidated instantly**, so if policy demands immediate termination, actions on sessions/tokens must carry their own history.
 
-### 13.3. Sau một tháng
+### 13.3. One Month Later
 
-Nếu kiểm toán hỏi “Hà có khả năng thao tác maintainer lúc 08:05 ngày 20/11 không?”, hệ thống phải tìm **bản ghi trạng thái thực tế và hạn hiệu lực phiên/token**, không chỉ nhìn role đang có hôm nay. Có thể cần nói rõ **dữ liệu quan sát không đủ để khẳng định** mọi phiên/token tại thời điểm đó. Không được biến lịch sử “request success” thành bằng chứng không có truy cập.
+If audit asks "Could Ha exercise maintainer actions at 08:05 on 20/11?", the system must look up **actual state records and session/token validity limits**, rather than inspecting only roles held today. It may be necessary to state clearly that **observed telemetry cannot conclusively prove** all session/token states at that instant. Never turn a "request success" log into proof of zero access.
 
-## 14. Mô hình lưu trữ và truy vấn lịch sử
+## 14. Storage Models and Querying History
 
-Dữ liệu thay đổi có thể được giữ trong audit store hoặc các bảng có cấu trúc, với liên kết tới trạng thái hiện tại. Không nhất thiết chọn một kiến trúc lưu trữ duy nhất; điều quan trọng là **tái hiện được hành vi, trạng thái và bằng chứng**.
+Change data can live in an audit store or structured tables linked to current state. No single storage architecture is mandatory; what matters is **reconstructing behavior, state, and evidence**.
 
-### 14.1. Cấu trúc dữ liệu minh họa
+### 14.1. Illustrative Data Structures
 
 ~~~text
 identity_change_event
@@ -591,9 +591,9 @@ access_change_verification
   exception_id
 ~~~
 
-Các bảng là **sơ đồ logic minh họa**, không phải schema SQL có thể chạy trực tiếp. Dữ liệu lớn có thể dùng sự kiện và tài liệu tham chiếu, nhưng phải giữ khả năng query theo **identityId + thời gian**, **correlationId**, **hệ thống đích**, **entitlement**, **đối tượng phê duyệt** và **trạng thái thất bại**.
+These tables are **illustrative logical schemas**, not runnable SQL DDL. High-volume data can use events and document references while preserving queryability by **`identityId` + time**, **`correlationId`**, **target system**, **entitlement**, **approver**, and **failure status**.
 
-### 14.2. Ví dụ truy vấn các lần thu hồi chưa được xác minh
+### 14.2. Example Query for Unverified Revocations
 
 ~~~sql
 SELECT
@@ -610,72 +610,72 @@ WHERE d.new_desired_state = 'ABSENT'
   AND (v.verification_id IS NULL OR v.observed_state <> 'ABSENT');
 ~~~
 
-**Lưu ý:** truy vấn này dùng **bảng giả định** và đơn giản hóa việc chọn bản ghi verification mới nhất. Một hệ thống thực cần xử lý **nhiều lần xác minh**, ngoại lệ hợp lệ, quyền được cấp lại do sự kiện mới hơn và quan hệ identity–account thay đổi. Nếu không, kết quả có thể báo sai lệch giả hoặc bỏ sót quyền thực sự còn tồn tại.
+**Note:** this query uses **hypothetical tables** and simplifies selecting the latest verification record. A production system must handle **multiple verification attempts**, valid exceptions, permissions re-granted by newer events, and changing identity–account relationships. Otherwise, results can raise false positives or miss truly lingering permissions.
 
-### 14.3. Đọc lịch sử theo thời điểm
+### 14.3. Reading History As-Of a Point in Time
 
-Khi xây dựng trang điều tra, người dùng cần chọn **thời điểm nghiệp vụ** và **thời điểm hệ thống đã biết thông tin**. Ví dụ:
+When building investigation views, users need to pick both **business time** and **system knowledge time**. For example:
 
-- “Theo hồ sơ HR đã hiệu lực vào 08:00, Hà **nên** còn quyền gì?”
-- “Theo quyền đọc lại từ Git lúc 08:05, Hà **đang được gán** quyền gì?”
-- “Hôm nay ta biết một thay đổi được sửa hồi tố; điều đó ảnh hưởng cách diễn giải dữ liệu tại 08:05 như thế nào?”
+- "Per HR records effective at 08:00, which permissions **should** Ha have retained?"
+- "Per Git readback at 08:05, which permissions **was** Ha assigned?"
+- "Today we learned a change was amended retroactively; how does that change interpreting data at 08:05?"
 
-Khả năng trả lời những câu hỏi này gần với **lịch sử hai chiều (bitemporal)**. Không bắt buộc mọi doanh nghiệp xây dựng cơ sở dữ liệu bitemporal đầy đủ, nhưng phải lưu các mốc để không trộn lẫn **thời gian hiệu lực** với **thời gian ghi nhận**.
+Answering these approaches **bitemporal history**. Not every enterprise must build a full bitemporal database, yet timestamps must be stored so **effective time** is never conflated with **recorded time**.
 
-## 15. Chỉ số vận hành dựa trên lịch sử thay đổi
+## 15. Operational Metrics Based on Change History
 
-| Chỉ số | Cách tính/diễn giải | Vì sao hữu ích |
+| Metric | Calculation / Interpretation | Why Useful |
 | --- | --- | --- |
-| **Mover completion time** | Từ effectiveAt đến verifiedAt của các bước bắt buộc | Đo thời gian hoàn tất chuyển vai trò |
-| **Revoke latency** | Từ lúc quyền không còn cần đến khi target xác nhận mất quyền | Đo khoảng quyền có thể tồn dư |
-| **Residual entitlement count** | Số quyền thực tế không còn thuộc desired access sau Mover | Phát hiện privilege creep |
-| **Partial/failed Mover rate** | Workflow thiếu ít nhất một bước xác minh cần thiết / tổng workflow | Theo dõi lỗi tích hợp |
-| **Unapproved change count** | Thao tác cấp/đổi quyền không có căn cứ policy hoặc approval phù hợp | Phát hiện cấp quyền ngoài luồng |
-| **Stale-event rejection rate** | Sự kiện nguồn trùng/cũ bị bỏ qua / tổng sự kiện | Giám sát chất lượng event feed |
-| **Overdue exceptions** | Ngoại lệ thu hồi chưa đóng sau thời hạn chính sách | Nhận biết rủi ro tồn đọng |
-| **Account-to-identity coverage** | Tỷ lệ tài khoản liên kết được identity/owner hợp lệ | Hỗ trợ offboarding và điều tra |
-| **Audit completeness** | Tỷ lệ thay đổi có đủ nguồn, approval, kết quả, verifiedAt | Đo chất lượng bằng chứng |
-| **Service owner transfer completion** | Tỷ lệ tài khoản dịch vụ đổi owner được ghi/đối soát đủ | Giảm danh tính phi con người thiếu người chịu trách nhiệm |
+| **Mover completion time** | From `effectiveAt` to `verifiedAt` of mandatory steps | Measures role transition completion duration |
+| **Revoke latency** | From when access ceases needed until target confirms loss | Measures potential residual exposure window |
+| **Residual entitlement count** | Actual permissions outside desired access post-Mover | Detects privilege creep |
+| **Partial/failed Mover rate** | Workflows missing at least one required verification ÷ total workflows | Tracks integration failures |
+| **Unapproved change count** | Grants/edits lacking policy basis or proper approval | Detects out-of-band provisioning |
+| **Stale-event rejection rate** | Duplicate/stale source events skipped ÷ total events | Monitors event feed quality |
+| **Overdue exceptions** | Revocation exceptions open past policy deadline | Identifies lingering risk debt |
+| **Account-to-identity coverage** | Percentage of accounts linked to valid identities/owners | Supports offboarding and investigations |
+| **Audit completeness** | Percentage of changes having source, approval, outcome, `verifiedAt` | Measures evidence quality |
+| **Service owner transfer completion** | Percentage of service account owner transfers fully logged/reconciled | Reduces unowned non-human identities |
 
-Không nên sử dụng chỉ một con số “tỷ lệ API thành công” để đánh giá Mover. Có thể API trả thành công nhưng quyền tại ứng dụng còn hiệu lực do caching hoặc mapping. **Mẫu số, phạm vi hệ thống và thời điểm đo phải được định nghĩa rõ** để so sánh có ý nghĩa.
+Never rely on a single "API success rate" number to evaluate Mover. APIs can succeed while app permissions stay active due to caching or bad mappings. **Denominators, system scope, and measurement points must be clearly defined** for meaningful comparisons.
 
-## 16. Bảng kiểm tra khi triển khai lịch sử thay đổi Mover
+## 16. Checklist for Implementing Mover Change History
 
-| Câu hỏi kiểm tra | Bằng chứng kỳ vọng |
+| Verification Question | Expected Evidence |
 | --- | --- |
-| Lịch sử có liên kết đúng chủ thể không? | identityId ổn định, relationshipId, account links |
-| Có lưu thuộc tính trước/sau và nguồn HRIS không? | Old/new values, source version, effectiveAt |
-| Có phân biệt quyết định quyền và thao tác kỹ thuật không? | DecisionId, policy version, execution result |
-| Có lưu phê duyệt và lý do nghiệp vụ không? | Approver, approvalId, ticket, expiry |
-| Có kiểm tra SoD khi role mới kết hợp role cũ không? | Kết quả kiểm tra tổ hợp quyền |
-| Có lịch sử gỡ quyền cũ, không chỉ cấp quyền mới không? | Revoke request, target observed state |
-| Có phân biệt requested/applied/verified không? | Trạng thái và timestamp ở từng hệ thống |
-| Có xử lý phiên/token độc lập với group không? | Session action/verification trong scope |
-| Retry có lưu lỗi và chống trùng không? | EventId, idempotency key, attempt log |
-| Sự kiện cũ có thể mở lại quyền sau Leaver không? | Version/current-state guard, audit ignored event |
-| Có quản lý quyền cấp thủ công ngoài IdP không? | Đối soát hệ thống đích và owner exception |
-| Có lưu sự kiện sửa sai mà không xóa lịch sử gốc không? | Correction reference, actor, recordedAt |
-| Audit có được bảo vệ khỏi sửa/xóa trái phép không? | Phân quyền, lưu trữ bảo vệ, giám sát tính toàn vẹn |
-| Có tránh lưu secret/dữ liệu nhân sự quá mức không? | Data minimization và retention policy |
-| Chuyển chủ sở hữu service account có được ghi nhận không? | Old/new owner, rotate/revoke credential, xác minh |
-| Có dựng được quyền tại một mốc trong quá khứ không? | Snapshot/delta, event, observed evidence, thời gian |
-| Có thể đo độ trễ và quyền tồn dư không? | effectiveAt, appliedAt, verifiedAt và KPI |
+| Does history link to the exact subject? | Stable `identityId`, `relationshipId`, account links |
+| Are before/after attributes and HRIS source saved? | Old/new values, source version, `effectiveAt` |
+| Are access decisions separated from technical commands? | `decisionId`, policy version, execution result |
+| Are approvals and business rationale saved? | Approver, `approvalId`, ticket, expiry |
+| Is SoD checked when new roles combine with old ones? | Permission combination check result |
+| Is old-permission revocation logged, not only new grants? | Revoke request, target observed state |
+| Are requested/applied/verified distinguished? | Per-system states and timestamps |
+| Are sessions/tokens tracked independently from groups? | In-scope session action/verification |
+| Do retries log failures and guard against duplicates? | `eventId`, idempotency key, attempt log |
+| Can stale events re-open access after Leaver? | Version/current-state guard, ignored-event audit |
+| Are manual grants outside the IdP governed? | Target reconciliation and exception owners |
+| Are correction events stored without deleting original history? | Correction reference, actor, `recordedAt` |
+| Are audit logs protected against unauthorized edits/deletions? | Access controls, protected storage, integrity monitoring |
+| Is storing secrets or excessive HR data avoided? | Data minimization and retention policy |
+| Are service account owner transfers recorded? | Old/new owner, credential rotation/revocation, verification |
+| Can permissions at a past point in time be reconstructed? | Snapshots/deltas, events, observed evidence, timestamps |
+| Can latency and residual access be measured? | `effectiveAt`, `appliedAt`, `verifiedAt`, and KPIs |
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-1. Vì sao bản ghi HRIS **department = Finance** chưa đủ để chứng minh quyền Support đã bị thu hồi?
-2. Phân biệt **business event**, **access decision**, **execution result** và **reconciliation evidence** bằng một ví dụ chuyển vai trò.
-3. Cần ghi những mốc thời gian nào để phát hiện quyền còn tồn tại sau effectiveAt?
-4. API SCIM báo thành công nhưng ứng dụng vẫn cho phép thao tác bằng token cũ. Lịch sử nên phản ánh điều gì?
-5. Vì sao lưu “mỗi người có những role gì hôm nay” khác với lưu lịch sử quyền đã có ở một thời điểm?
-6. Một sự kiện Mover cũ đến muộn sau khi người dùng đã Leaver. Làm thế nào để chặn việc cấp lại quyền và vẫn lưu đủ audit?
-7. Khi HRIS sửa ngày chuyển bộ phận hồi tố, tại sao không nên sửa cả appliedAt cho giống effectiveAt?
-8. Khi nhân viên chuyển phòng ban, một service account do họ quản lý vẫn chạy. Cần ghi những thay đổi ownership và credential nào?
-9. Vì sao snapshot trạng thái và delta thay đổi thường cần bổ sung cho nhau?
-10. Trong trường hợp chuyển quyền bị lỗi một phần, khi nào workflow có thể được kết luận COMPLETED? Bằng chứng tối thiểu là gì?
+1. Why is an HRIS record **department = Finance** insufficient to prove Support permissions were revoked?
+2. Distinguish **business event**, **access decision**, **execution result**, and **reconciliation evidence** using a role-change example.
+3. Which timestamps must be logged to detect permissions lingering past `effectiveAt`?
+4. A SCIM API reports success yet the application still permits actions using an old token. What should history reflect?
+5. Why does storing "which roles each person has today" differ from storing historical permissions held at a past time?
+6. An old Mover event arrives late after a user has Leaver'd. How do you block re-granting access while retaining complete audit?
+7. When HRIS retroactively updates a department transfer date, why should `appliedAt` not be altered to match `effectiveAt`?
+8. When an employee switches departments, a service account they manage continues running. Which ownership and credential changes must be logged?
+9. Why do state snapshots and change deltas typically need to complement each other?
+10. When permission transitions partially fail, when can a workflow be concluded COMPLETED? What is the minimum evidence?
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Trong **Mover lifecycle**, lưu lịch sử thay đổi là cách giữ một **chuỗi bằng chứng xuyên suốt** từ **nguồn nhân sự và sự kiện thay đổi vai trò** đến **quyết định cấp/thu hồi quyền**, **phê duyệt**, **thực thi tại IdP/SSO/SCIM, ứng dụng và hạ tầng**, rồi **đối soát trạng thái thực tế**.
+In the **Mover lifecycle**, recording change history maintains an **end-to-end chain of evidence** from **HR sources and role change events** to **grant/revoke decisions**, **approvals**, **execution across IdP/SSO/SCIM, apps, and infrastructure**, and **actual state reconciliation**.
 
-Một lịch sử có giá trị phải cho thấy **trước/sau**, **nguồn**, **người chịu trách nhiệm**, **lý do**, **thời điểm hiệu lực**, **thời điểm thực thi**, **thời điểm xác minh**, **lỗi và cách khắc phục**. Kết hợp log có kiểm soát toàn vẹn, snapshot/delta quyền, policy RBAC/ABAC, quản trị tài khoản dịch vụ và kiểm toán sẽ giúp tổ chức phát hiện **privilege creep**, kiểm soát **quyền truy cập tồn dư**, điều tra sự cố và đảm bảo một người chuyển vai trò chỉ giữ những quyền thực sự còn phù hợp.
+Valuable history must show **before/after**, **source**, **accountable actors**, **rationale**, **effective time**, **execution time**, **verification time**, **errors, and remediation**. Combining integrity-protected logs, permission snapshots/deltas, RBAC/ABAC policies, service account governance, and auditing helps organizations spot **privilege creep**, curb **residual access**, investigate incidents, and ensure transitioning personnel retain only permissions that genuinely remain appropriate.

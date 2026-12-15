@@ -1,179 +1,179 @@
-# Xóa policy cũ: kết thúc vòng đời chính sách phân quyền một cách an toàn
+# Deleting Old Policies: Safely Ending the Authorization Policy Lifecycle
 
-Giả sử hệ thống ban đầu có policy `invoice-approval-v1`: mọi người mang role `manager` trong tenant đều được duyệt hóa đơn. Sau khi phát hiện nguy cơ tự duyệt, nhóm bảo mật phát hành policy `invoice-approval-v2` với điều kiện bổ sung: không được duyệt hóa đơn mình tạo, phải đúng tenant và hóa đơn phải ở trạng thái `pending`. Nếu chỉ xóa file policy `v1` trong một repository mà không kiểm tra các API, PDP, cache và background worker vẫn dùng phiên bản cũ, một số yêu cầu có thể **tiếp tục được cấp quyền theo quy tắc lỗi thời**.
+Suppose a system initially has policy `invoice-approval-v1`: anyone holding the `manager` role in a tenant may approve invoices. After discovering self-approval risks, the security team publishes policy `invoice-approval-v2` with added conditions: cannot approve invoices they created, must match the tenant, and invoice status must be `pending`. If you merely delete the `v1` policy file from a repository without checking APIs, PDPs, caches, and background workers still using the old version, some requests may **continue getting authorized under outdated rules**.
 
-**Xóa policy cũ** là bước kết thúc vòng đời của một định nghĩa hoặc phiên bản policy, không phải thao tác đơn giản xóa file. Công việc đúng gồm tìm phụ thuộc, xác định chính sách thay thế, ngừng cấp quyết định từ bản cũ, xử lý dữ liệu/phiên bản còn tồn tại, xác minh và lưu vết. Mục tiêu là **không cho các quyền cũ tồn tại ngoài ý muốn** và không để lỗi thiếu policy biến thành `ALLOW`.
+**Deleting old policies** is the lifecycle-ending step for a policy definition or version, not a simple file deletion. Proper work includes finding dependencies, defining replacement policies, stopping decisions from the old version, handling remaining data/versions, verifying, and auditing. The goal is **preventing old permissions from persisting unintentionally** and never letting missing-policy errors turn into `ALLOW`.
 
-Bài học thuộc chương **Authorization lifecycle** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Ta sử dụng mô hình **subject – action – resource – context** để quản lý thay đổi chính sách RBAC/ABAC, quyền cấp đối tượng và tenant, thực thi tại server, kiểm toán và kiểm thử lỗi truy cập.
+This lesson belongs to the **Authorization lifecycle** chapter of module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. We apply the **subject – action – resource – context** model to govern RBAC/ABAC policy changes, object-level and tenant permissions, server-side enforcement, auditing, and access failure testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **ngừng sử dụng**, **ngừng hiệu lực** và **xóa** policy; phân biệt xóa policy với thu hồi grant của người dùng.
-2. Lập danh mục nơi tham chiếu tới policy cũ: API, PDP, PEP, PAP, PIP, role/grant, tenant, cache, token, job và file đã xuất.
-3. Thiết kế quy trình chuyển sang policy mới, chặn PDP lỗi thời và xác minh **không mở rộng quyền ngoài dự kiến**.
-4. Xử lý rollback, thiếu policy, đồng bộ nhiều dịch vụ, dữ liệu audit và thu hồi quyền.
-5. Thực hành một ví dụ TypeScript và viết test xác nhận policy cũ **không còn quyết định** sau thời điểm ngừng hiệu lực.
+1. Distinguish **deprecating**, **retiring/deactivating**, and **deleting** a policy; distinguish deleting a policy from revoking user grants.
+2. Inventory references to an old policy across APIs, PDPs, PEPs, PAPs, PIPs, roles/grants, tenants, caches, tokens, jobs, and exported files.
+3. Design a cutover workflow to a new policy, block stale PDPs, and verify **no unintended privilege expansion**.
+4. Handle rollbacks, missing policies, multi-service synchronization, audit data, and permission revocation.
+5. Practice a TypeScript example and write tests confirming the old policy **no longer makes decisions** after retirement.
 
-## 2. “Xóa policy” thực sự có nghĩa là gì?
+## 2. What Does "Deleting a Policy" Actually Mean?
 
-Một policy là tập quy tắc định nghĩa **khi nào một chủ thể được hoặc không được thực hiện hành động trên tài nguyên trong ngữ cảnh nhất định**. Policy có thể tồn tại dưới dạng mã, tệp cấu hình, bản ghi database, bộ quy tắc của một engine hoặc gói được PAP phát hành tới PDP.
+A policy is a set of rules defining **when a subject may or may not perform an action on a resource in a given context**. A policy can exist as code, config files, database rows, engine rule sets, or bundles published by the PAP to PDPs.
 
-| Thao tác | Ý nghĩa | Điều gì vẫn có thể còn tồn tại? |
+| Operation | Meaning | What May Still Exist? |
 | --- | --- | --- |
-| **Deprecate** – đánh dấu sắp bỏ | Không nên tạo tham chiếu mới; lên kế hoạch thay thế | Bản cũ có thể còn được đánh giá cho tới lúc chuyển đổi |
-| **Retire/Deactivate** – ngừng hiệu lực | Bản policy cũ không còn được dùng để ra quyết định mới | Bản lưu lịch sử, tham chiếu trong audit hoặc artifact còn tồn tại |
-| **Delete/Purge** – xóa khỏi kho vận hành | Loại bỏ nội dung policy cũ khỏi nguồn cấu hình hoạt động theo quy trình | Log/audit và bản lưu trữ hợp lệ có thể vẫn được giữ riêng |
-| **Revoke grant** – thu hồi quyền đã cấp | Xóa/vô hiệu hóa permission, role binding hoặc grant cho chủ thể | Định nghĩa policy có thể vẫn được sử dụng cho người khác |
+| **Deprecate** – mark for removal | Discourage new references; plan replacement | Old version may still evaluate until cutover |
+| **Retire/Deactivate** – end effect | Old policy version no longer makes new decisions | Historical archives, audit references, or artifacts may persist |
+| **Delete/Purge** – remove from active store | Remove old policy contents from active config sources per process | Valid logs/audits and archives may be retained separately |
+| **Revoke grant** – withdraw granted permission | Remove/disable permissions, role bindings, or grants for subjects | The policy definition may remain active for others |
 
-**Không đồng nhất việc xóa một policy với thu hồi mọi quyền mà nó từng cho phép.** Một user có thể được cấp cùng action qua **policy khác, role khác, group khác hoặc grant trực tiếp**. Ngược lại, xóa một policy đang có hiệu lực mà chưa chuyển cấu hình có thể khiến ứng dụng thiếu quyết định, gây gián đoạn hoặc xuất hiện đường xử lý lỗi nguy hiểm.
+**Never equate deleting a policy with revoking every permission it ever granted.** A user may hold the same action via **another policy, role, group, or direct grant**. Conversely, deleting an active policy without migrating configurations can leave the application without decisions, causing outages or dangerous error-handling paths.
 
-### 2.1. Phân biệt ba loại dữ liệu
+### 2.1. Distinguishing Three Types of Data
 
 ```text
-Policy definition  : Điều kiện nào cho phép invoice:approve?
-Grant / role       : User Lan được gán role approver tại tenant T1?
-Runtime decision   : Lan có được approve hóa đơn INV-42 tại thời điểm này?
+Policy definition  : What conditions permit invoice:approve?
+Grant / role       : Is user Lan assigned the approver role in tenant T1?
+Runtime decision   : May Lan approve invoice INV-42 right now?
 ```
 
-Muốn xóa **policy definition**, cần đảm bảo các grant/binding tham chiếu được di chuyển hoặc vô hiệu hóa rõ ràng. Muốn thu hồi quyền của **một user**, phải sửa grant/membership tương ứng và kiểm tra các đường cấp quyền khác; không nhất thiết phải xóa policy của toàn hệ thống.
+To delete a **policy definition**, ensure referencing grants/bindings are explicitly migrated or disabled. To revoke **one user's permissions**, modify the corresponding grant/membership and check other grant paths; you do not necessarily delete a system-wide policy.
 
-### 2.2. Không phải policy cũ nào cũng cần xóa vật lý ngay
+### 2.2. Not Every Old Policy Should Be Physically Purged Immediately
 
-Một hệ thống thường cần giữ bản policy từng có hiệu lực để điều tra: vì sao `INV-42` được duyệt vào một thời điểm, policy version nào đã áp dụng, ai phê duyệt thay đổi. Do đó nên **tách kho policy đang hoạt động** khỏi **kho lưu lịch sử chỉ đọc, được phân quyền chặt**. Dữ liệu lịch sử không được tự động tải lại thành policy đang có hiệu lực.
+Systems often need historical policies for investigations: why was `INV-42` approved at a given time, which policy version applied, and who approved the change? Therefore, **separate the active policy store** from a **tightly access-controlled read-only historical archive**. Historical archives must never automatically reload as active policies.
 
-Thời gian lưu, loại bỏ bí mật và quy tắc xóa vật lý phụ thuộc chính sách lưu trữ/pháp lý của hệ thống; **không xóa audit để che một quyết định cũ**. Khi có yêu cầu xóa dữ liệu bắt buộc, xử lý audit/lịch sử theo chính sách dữ liệu tương ứng, không tự giả định phải giữ vô hạn.
+Retention periods, secret scrubbing, and physical deletion rules depend on organizational retention/legal policies; **never delete audits to hide old decisions**. When mandatory data deletion applies, handle historical audits per the applicable data policy without blindly assuming indefinite retention.
 
-## 3. Những nơi policy cũ có thể còn được sử dụng
+## 3. Where Old Policies May Still Be Used
 
-Khi bắt đầu xóa policy `v1`, hãy lập danh sách phụ thuộc trước khi thay đổi. Một thay đổi ở PAP **không tự bảo đảm** mọi PEP đã ngừng dùng policy đó.
+When starting to remove `v1`, inventory dependencies before making changes. A PAP change **does not automatically ensure** every PEP has stopped using that policy.
 
-| Điểm phụ thuộc | Ví dụ | Rủi ro nếu bỏ sót |
+| Dependency Point | Example | Risk If Missed |
 | --- | --- | --- |
-| **PAP / policy registry** | `invoice-approval-v1` còn đánh dấu active | PDP mới vẫn tải v1 |
-| **PDP service / sidecar** | Pod cũ giữ policy snapshot v1 trong bộ nhớ | Một phần request vẫn được đánh giá bằng v1 |
-| **PEP / route middleware** | Endpoint `/invoices/:id/approve` trỏ trực tiếp `policyId=v1` | Gọi route cũ vẫn nhận quyền cũ |
-| **Role/group/grant** | `manager → invoice-approval-v1` hoặc tenant override | Quyền cũ tồn tại qua liên kết cấp quyền |
-| **PIP / attribute cache** | Membership, trạng thái hóa đơn, ACL lỗi thời | Policy mới đúng nhưng dữ liệu đánh giá sai |
-| **Decision cache** | `PERMIT` cho An duyệt hóa đơn được cache 10 phút | Permit cũ tiếp tục được phục vụ sau thu hồi |
-| **Access token/session** | Claim role hoặc permission còn hạn | Quyền được suy ra từ thông tin cũ nếu server tin tuyệt đối |
-| **Background job** | Job đã xếp hàng lưu `isAllowed=true` hoặc policy v1 | Duyệt hóa đơn sau thời điểm v1 ngừng hiệu lực |
-| **Xuất dữ liệu/signed URL** | File export tạo dưới v1, link tải còn hạn | Tài nguyên dẫn xuất vẫn lộ dù policy hiện tại cấm |
-| **Đường API thay thế** | Admin API, GraphQL, batch, download, service-to-service | Một đường bỏ qua cơ chế mới |
+| **PAP / policy registry** | `invoice-approval-v1` still marked active | New PDPs continue loading v1 |
+| **PDP service / sidecar** | Old pod retains v1 policy snapshot in memory | Some requests still evaluated under v1 |
+| **PEP / route middleware** | Endpoint `/invoices/:id/approve` hardcodes `policyId=v1` | Calls to old route receive old permissions |
+| **Role/group/grant** | `manager → invoice-approval-v1` or tenant override | Old permissions survive via grant links |
+| **PIP / attribute cache** | Stale membership, invoice status, ACL | New policy is right yet evaluation data is wrong |
+| **Decision cache** | `PERMIT` for An to approve invoices cached for 10 minutes | Old Permit keeps getting served post-retirement |
+| **Access token/session** | Role or permission claims still unexpired | Rights inferred from stale claims if server trusts blindly |
+| **Background job** | Queued job stores `isAllowed=true` or policy v1 | Approves invoice after v1 retired |
+| **Data exports/signed URLs** | Export generated under v1, download link still valid | Derived resource remains exposed despite new policy bans |
+| **Alternative API paths** | Admin API, GraphQL, batch, download, service-to-service | A path bypasses the new mechanism |
 
-### 3.1. Sơ đồ phụ thuộc và đường thực thi
+### 3.1. Dependency and Execution Path Diagram
 
 ```mermaid
 flowchart TD
-    A[PAP / policy registry] --> B[PDP chính]
+    A[PAP / policy registry] --> B[Primary PDP]
     A --> C[Local PDP / sidecar]
-    D[Grant, role, tenant membership] --> B
+    D[Grants, roles, tenant memberships] --> B
     D --> C
-    E[PIP: owner, trạng thái, MFA] --> B
+    E[PIP: owner, state, MFA] --> B
     E --> C
     F[API PEP] --> B
     G[Background worker PEP] --> C
     B --> H[Decision cache]
     C --> H
-    H --> I[Thực thi trên dữ liệu]
-    J[Revocation và policy version fence] --> B
+    H --> I[Execute on data]
+    J[Revocation and policy version fence] --> B
     J --> C
     J --> F
     J --> G
 ```
 
-Sơ đồ là mô hình minh họa; thiết kế thực tế có thể khác. Khi thu hồi `v1`, **mọi đường cấp permit** (kể cả cache/worker) cần tôn trọng chính sách và phiên bản còn hiệu lực. Nếu một đường không thể kiểm chứng phiên bản hiện tại, đường đó phải **fail closed**, không chuyển sang policy cũ để tăng tính sẵn sàng.
+This diagram is illustrative; real designs may vary. When retiring `v1`, **every Permit-issuing path** (including caches/workers) must respect active policies and versions. If a path cannot verify the current version, it must **fail closed** rather than falling back to the old policy for availability.
 
-## 4. Quy trình an toàn: chuẩn bị → chuyển đổi → ngừng hiệu lực → xóa
+## 4. Safe Workflow: Prepare → Migrate → Retire → Delete
 
-### Bước 1: Kiểm kê và xác định phạm vi xóa
+### Step 1: Inventory and Scope Deletion
 
-Xác định `policyId`, `version` (nếu tách riêng), owner, tenant được áp dụng, action/resource chịu tác động, danh sách binding và các PEP/PDP đang tham chiếu. Cần trả lời:
+Identify `policyId`, `version` (if separate), owner, applicable tenants, affected actions/resources, binding lists, and referencing PEPs/PDPs. Answer:
 
-- Đây là một **phiên bản cũ** của cùng policy hay **một policy độc lập** không còn cần thiết?
-- Policy đang **cho phép**, **từ chối**, hay **giới hạn** hành động gì? Xóa rule `DENY` đôi khi còn nguy hiểm hơn xóa rule `PERMIT`.
-- Policy nào thay thế? Nếu không có, **quy tắc deny by default** cho những action cần bảo vệ được áp dụng ở đâu?
-- Có tenant nào dùng **override riêng** hoặc workflow/batch chưa được cập nhật không?
-- Bản cũ đang được dùng ở đường online, cache, background job, signed URL hay các quyết định đang chờ thực thi không?
+- Is this an **old version** of the same policy or an **independent policy** no longer needed?
+- Does the policy **permit**, **deny**, or **constrain** actions? Removing a `DENY` rule is sometimes even riskier than removing a `PERMIT` rule.
+- Which policy replaces it? If none, where is **deny by default** enforced for the protected actions?
+- Do any tenants use **custom overrides** or un-updated workflows/batches?
+- Is the old version used by online paths, caches, background jobs, signed URLs, or pending decisions?
 
-### Bước 2: Định nghĩa trạng thái mục tiêu và tính chất bảo mật
+### Step 2: Define Target State and Security Invariants
 
-Trước khi xóa, viết rõ behavior mong đợi của phiên bản thay thế. Ví dụ:
+Before deleting, explicitly state expected behavior of the replacement version. For example:
 
 ```text
-Policy v1: manager ở T1 có thể approve mọi hóa đơn T1
+Policy v1: managers in T1 can approve all T1 invoices
 
-Policy v2: manager ở T1 chỉ có thể approve INV trong T1 khi
+Policy v2: managers in T1 can only approve INV in T1 when
            INV.status = pending
            AND INV.createdBy != subject.id
            AND subject.accountActive = true
 
-Action không có grant hoặc policy hợp lệ: DENY
+Actions without valid grants or policies: DENY
 ```
 
-Nếu v2 được thiết kế **thu hẹp quyền**, yêu cầu an toàn là không có yêu cầu mà v1/các cache cũ cho phép nhưng v2 cấm lại tiếp tục thực thi sau thời điểm cắt chuyển. Với policy nâng quyền theo chủ đích, phải có review/phê duyệt riêng; không coi thay đổi quyền là hệ quả tự động của xóa policy.
+If `v2` is designed to **narrow permissions**, the security requirement is that no request permitted by `v1`/old caches yet denied by `v2` may execute after cutover. For policies intentionally elevating rights, separate review/approval is mandatory; never treat permission changes as an accidental byproduct of deleting a policy.
 
-### Bước 3: Chuẩn bị bản thay thế và kiểm thử trước khi phát hành
+### Step 3: Prepare Replacement and Test Before Publishing
 
-Tạo/chỉnh policy mới trong PAP, validate schema/ngữ nghĩa, thuật toán kết hợp (ví dụ deny-overrides), điều kiện tenant và object, kiểm tra thuộc tính bắt buộc từ PIP. Kiểm thử cả case `ALLOW` và `DENY`:
+Author/update the new policy in PAP, validate schemas/semantics, combining algorithm (e.g., deny-overrides), tenant and object conditions, and required PIP attributes. Test both `ALLOW` and `DENY` cases:
 
-- Role đúng nhưng hóa đơn do chính người duyệt tạo phải bị từ chối.
-- Role đúng nhưng khác tenant phải bị từ chối.
-- Hóa đơn đã thanh toán, bị hủy hoặc không `pending` phải bị từ chối.
-- PIP timeout hoặc thiếu `createdBy` phải **không cấp permit**.
-- Rule `DENY` cấm một hành động không được vô tình mất hiệu lực khi gỡ v1.
+- Right role yet invoice created by the approver themselves must be denied.
+- Right role yet different tenant must be denied.
+- Paid, canceled, or non-`pending` invoices must be denied.
+- PIP timeout or missing `createdBy` must **not issue Permit**.
+- A `DENY` rule blocking an action must not silently lose effect when `v1` is removed.
 
-Có thể dùng **shadow evaluation**: đánh giá song song v1 và v2 trên dữ liệu được phép trong môi trường an toàn, **chỉ v2/v1 đang được chọn làm authoritative mới quyết định thực thi**. So sánh những request có quyết định khác nhau để xác nhận đây là thay đổi mong muốn. Không gửi dữ liệu nhạy cảm hoặc bản sao policy sang môi trường thử nghiệm thiếu kiểm soát.
+Consider **shadow evaluation**: evaluate `v1` and `v2` in parallel on authorized data in a safe environment, letting **only whichever authoritative `v2`/`v1` is active control execution**. Inspect requests with differing decisions to confirm intended changes. Never send sensitive data or policy copies to uncontrolled test environments.
 
-### Bước 4: Di chuyển tham chiếu, cấp quyền và điểm thực thi
+### Step 4: Migrate References, Grants, and Enforcement Points
 
-Migrate các binding trong PAP/role/grant, cấu hình PEP và từng tenant từ v1 sang policy mới một cách tường minh. Không tự chuyển mọi người dùng từ v1 sang nhóm quyền rộng hơn chỉ để “không bị lỗi”. Với những policy không có bản thay thế, hãy ngừng liên kết grant và xác nhận yêu cầu sẽ bị từ chối theo thiết kế.
+Explicitly migrate bindings in PAP/roles/grants, PEP configs, and per-tenant overrides from `v1` to the new policy. Never mass-migrate users from `v1` into a broader permission group just to "avoid errors". For policies with no replacement, detach grants and verify requests are denied as designed.
 
 ```text
-Trước: role manager, tenant T1 -> policy invoice-approval-v1
-Sau  : role manager, tenant T1 -> policy invoice-approval-v2
+Before: role manager, tenant T1 -> policy invoice-approval-v1
+After : role manager, tenant T1 -> policy invoice-approval-v2
 
-PDP/PEP chưa chuyển đổi? -> Không được dùng permit của v1 sau cutover
+PDP/PEP not yet migrated? -> Must not use v1 Permits after cutover
 ```
 
-Đối với cập nhật nhiều thành phần, cần xác định chiến lược cắt chuyển **không tạo khoảng trống mở quyền**. Ví dụ, phát hành v2 sẵn sàng trước, sau đó đổi con trỏ phiên bản authoritative bằng thao tác có điều kiện; các consumer phải xác minh được con trỏ hiện tại hoặc từ chối khi chưa cập nhật. Một khoảng thời gian tạm từ chối truy cập có thể chấp nhận được hơn là dùng lại chính sách cũ trái quy định.
+Across multiple components, define a cutover strategy **creating no privilege-opening gap**. For example, publish `v2` ready first, then conditionally flip the authoritative version pointer; consumers must verify the current pointer or deny until updated. A brief period of denying access is more acceptable than reverting to a non-compliant old policy.
 
-### Bước 5: Ngừng hiệu lực và chặn phiên bản cũ
+### Step 5: Deactivate and Block Old Versions
 
-Đánh dấu policy v1 **retired** trong nguồn có thẩm quyền và cập nhật **policy version fence** hoặc cơ chế tương đương để PEP/PDP từ chối quyết định gắn v1. Vô hiệu hóa/invalidate permit cache, snapshot/sidecar cũ, phiên quyền hay cơ chế token phụ thuộc vào v1. Kiểm soát các node mất kết nối hoặc khởi động lại với bản snapshot cũ.
+Mark `v1` **retired** in the authoritative store and update the **policy version fence** or equivalent mechanism so PEPs/PDPs reject decisions tagged `v1`. Invalidate Permit caches, old snapshots/sidecars, authorization sessions, or token mechanisms tied to `v1`. Watch for offline nodes or restarts restoring stale snapshots.
 
-**Không chỉ trông chờ số lượng pod báo đã cập nhật.** Node offline có thể quay lại hoặc một worker đang chạy có thể giữ config trong RAM. Nếu ranh giới hệ thống đòi hỏi thu hồi tức thì, cần kiểm tra phiên bản hợp lệ tại điểm quyết định/thực thi hoặc tại gateway đáng tin cậy, và chặn node không đáp ứng; một ACK rollout đơn thuần **không chứng minh** không còn đường thực thi v1.
+**Do not rely solely on pod rollout ACK counts.** Offline nodes can rejoin or running workers can retain in-memory configs. If system boundaries require immediate revocation, verify valid versions at the decision/enforcement point or trusted gateway and block non-compliant nodes; a simple deployment ACK **does not prove** zero `v1` execution paths remain.
 
-### Bước 6: Quan sát, xác minh rồi mới xóa kho vận hành
+### Step 6: Observe, Verify, Then Purge from Active Store
 
-Xác minh không có endpoint/job/PDP nào phát quyết định dựa trên v1, không còn binding active tới v1, cache/TTL đã xử lý và tất cả yêu cầu cần quyền vẫn được bảo vệ. Sau khi thỏa điều kiện kỹ thuật và quy trình phê duyệt, mới xóa/purge v1 khỏi **active policy store** hoặc artifact triển khai. Giữ dấu vết lịch sử theo chính sách lưu trữ riêng.
+Confirm no endpoint/job/PDP issues decisions under `v1`, zero active bindings remain to `v1`, caches/TTLs are cleared, and all protected operations remain guarded. Only after technical criteria and change approvals are met should you delete/purge `v1` from the **active policy store** or deployment artifacts. Keep historical trails under separate retention policies.
 
 ```mermaid
 flowchart TD
-    A[Kiểm kê và phân tích phụ thuộc] --> B[Soạn v2, test và review]
-    B --> C[Migrate binding + PEP + PDP]
+    A[Inventory and dependency analysis] --> B[Draft v2, test, and review]
+    B --> C[Migrate bindings + PEPs + PDPs]
     C --> D[Cutover authoritative version]
-    D --> E[Chặn quyết định v1, invalidate cache]
-    E --> F{Đã xác minh mọi đường thực thi?}
-    F -->|Chưa| G[Tiếp tục chặn node cũ và điều tra]
+    D --> E[Block v1 decisions, invalidate caches]
+    E --> F{All execution paths verified?}
+    F -->|No| G[Keep blocking old nodes and investigate]
     G --> F
-    F -->|Rồi| H[Retire/Purge v1 khỏi active store]
-    H --> I[Lưu audit và giám sát hậu thay đổi]
+    F -->|Yes| H[Retire/Purge v1 from active store]
+    H --> I[Save audit and monitor post-change]
 ```
 
-## 5. Những bất biến cần bảo vệ trong lúc xóa
+## 5. Invariants to Protect During Deletion
 
-### 5.1. Không có policy hợp lệ thì không có permit
+### 5.1. No Valid Policy Means No Permit
 
-`NOT_APPLICABLE` (không policy áp dụng), `INDETERMINATE` (không đánh giá được), timeout, version mismatch hay dữ liệu PIP thiếu đều **không phải ALLOW**. PEP phải chặn request tới tài nguyên bảo vệ nếu không có `PERMIT` hợp lệ. Không viết nhánh xử lý như:
+`NOT_APPLICABLE` (no matching policy), `INDETERMINATE` (unable to evaluate), timeouts, version mismatches, or missing PIP data are **not ALLOW**. The PEP must block requests to protected resources without a valid `PERMIT`. Never write handlers like:
 
 ```ts
-// SAI: không tìm thấy policy cũ lại chuyển thành cấp quyền.
+// WRONG: missing old policy turns into allow.
 const policy = await policyStore.findById("invoice-approval-v1");
 if (!policy) return { effect: "ALLOW" };
 
-// SAI: PDP gặp lỗi nhưng handler vẫn thực hiện.
+// WRONG: PDP throws yet handler executes anyway.
 try {
   await pdp.authorize(query);
 } catch {
@@ -182,25 +182,25 @@ try {
 await approveInvoice();
 ```
 
-Thiết kế đúng chỉ thực thi `approveInvoice()` sau khi PEP nhận và kiểm tra **một quyết định cho phép từ policy còn hiệu lực**, mọi obligation bắt buộc đã đáp ứng và điều kiện ghi vẫn đúng.
+Proper design runs `approveInvoice()` only after the PEP receives and verifies **a permit decision from a currently effective policy**, all mandatory obligations are met, and write conditions still hold.
 
-### 5.2. Không vô tình gỡ rule DENY quan trọng
+### 5.2. Never Accidentally Drop Critical DENY Rules
 
-Nếu v1 có rule `DENY` cấm export tài liệu `restricted`, xóa v1 mà không đưa ràng buộc vào policy thay thế có thể làm một grant `document:export` khác trở nên quá rộng. Việc xóa cần phân tích **policy combining**: deny-overrides, permit-overrides, first-applicable hoặc tổ hợp điều kiện. Một rule không còn hiệu lực có thể làm thay đổi kết quả của nhiều rule khác.
+If `v1` contained a `DENY` rule blocking `restricted` document exports, deleting `v1` without moving that constraint into the replacement policy can make another `document:export` grant overly broad. Deletion requires analyzing **policy combining**: deny-overrides, permit-overrides, first-applicable, or condition combinations. One inactive rule can alter the outcome of many others.
 
-### 5.3. Không “thừa kế” role của tenant khác
+### 5.3. Never "Inherit" Another Tenant's Roles
 
-Grant `manager` trong `T1` không được tự áp dụng sang `T2` khi chuyển cấu hình từ policy cũ. `tenantId` phải lấy từ tài nguyên và membership đáng tin, không dùng giá trị route/body của client như bằng chứng quyền. Object-level authorization (owner, người tạo, quan hệ chia sẻ) vẫn là điều kiện phải đánh giá.
+A `manager` grant in `T1` must never spill into `T2` when migrating configurations from an old policy. `tenantId` must come from trusted resources and memberships, never from client route/body values as proof of permission. Object-level authorization (owner, creator, share relationships) must still be evaluated.
 
-### 5.4. Không dùng quyết định cũ cho dữ liệu mới
+### 5.4. Never Use Stale Decisions for Fresh Data
 
-Một `PERMIT` được tính lúc `t1` dựa trên `policy=v1`, `resource.status=pending` có thể đã lỗi thời tại `t2` khi policy v2 có hiệu lực hoặc trạng thái hóa đơn chuyển sang `paid`. Với thao tác ghi, cần transaction/conditional update/phiên bản bản ghi để chống **TOCTOU (time-of-check to time-of-use)**. Với job nền cần tái đánh giá tại thời điểm thực thi hoặc dùng bằng chứng ủy quyền còn hiệu lực theo chính sách hiện hành, không tin cờ `approved=true` trong payload cũ.
+A `PERMIT` computed at `t1` under `policy=v1`, `resource.status=pending` is stale at `t2` once `v2` activates or invoice status moves to `paid`. For writes, use transactions/conditional updates/record versions to stop **TOCTOU (time-of-check to time-of-use)**. Background jobs must re-evaluate at runtime or carry valid authorization evidence per current policy, never trusting a stale `approved=true` payload flag.
 
-## 6. Ví dụ TypeScript: chặn xóa khi còn phụ thuộc và từ chối policy đã nghỉ
+## 6. TypeScript Example: Blocking Deletion When Dependencies Remain and Rejecting Retired Policies
 
-Ví dụ mô tả hai tầng: **control plane** (quản trị vòng đời policy) kiểm tra điều kiện trước khi đánh dấu retired; **data plane** (PEP) chỉ chấp nhận permit gắn đúng version còn hiệu lực. Các API/repository cụ thể là giao diện giả định do hệ thống triển khai; đây không phải công cụ xóa policy chạy độc lập.
+This example illustrates two layers: the **control plane** (policy lifecycle governance) verifies preconditions before marking retired; the **data plane** (PEP) accepts Permits only for the currently active version. Specific APIs/repositories are assumed system interfaces; this is not a standalone policy-deletion tool.
 
-### 6.1. Kiểm tra điều kiện nghỉ policy
+### 6.1. Checking Policy Retirement Preconditions
 
 ```ts
 type PolicyState = "DRAFT" | "ACTIVE" | "DEPRECATED" | "RETIRED";
@@ -275,11 +275,11 @@ function mayRetirePolicy(
 }
 ```
 
-Ví dụ: `activeRoleBindings=1` thì không thể ngừng hiệu lực an toàn theo workflow minh họa; cần chuyển hoặc vô hiệu hóa binding đó. `pendingWorkerJobs=1` phải được hủy, cập nhật hoặc đưa qua điểm tái kiểm tra quyền — **không được xóa policy và để job tự chạy không kiểm tra**.
+For example, if `activeRoleBindings=1`, retirement cannot proceed safely under this workflow; migrate or disable that binding first. `pendingWorkerJobs=1` must be canceled, updated, or routed through permission re-evaluation — **never delete the policy and let jobs run unchecked**.
 
-**Giới hạn quan trọng:** `DependencyReport` và `CutoverEvidence` phải được **thu thập và kiểm chứng từ các nguồn điều khiển đáng tin**, không phải flag admin nhập tùy ý. Ngay cả `allKnownConsumersGated=true` cũng không bảo đảm phát hiện node không được kiểm kê. Triển khai production cần cơ chế version fence tại điểm thực thi và thay đổi trạng thái có điều kiện/transaction để tránh race trong lúc report được lập. Nếu policy cũ **không có successor** và chủ đích là loại bỏ hoàn toàn action, quy trình riêng phải chứng minh các đường gọi sẽ bị deny và dùng điều kiện phù hợp; hàm minh họa này cố ý yêu cầu successor để đơn giản hóa kịch bản migration.
+**Key limitation:** `DependencyReport` and `CutoverEvidence` must be **collected and verified from trusted control sources**, never arbitrary admin-submitted flags. Even `allKnownConsumersGated=true` cannot guarantee discovering unregistered nodes. Production requires enforcement-point version fencing and conditional/transactional state updates to avoid races while the report is gathered. If an old policy has **no successor** and the intent is eliminating the action entirely, a separate flow must prove callers get denied and enforce matching preconditions; this sample requires a successor to keep the migration scenario focused.
 
-### 6.2. PEP không nhận permit từ phiên bản cũ
+### 6.2. PEP Rejecting Permits from Retired Versions
 
 ```ts
 type Effect = "PERMIT" | "DENY" | "INDETERMINATE";
@@ -295,7 +295,7 @@ type EvaluatedDecision = Readonly<{
 
 type VerifiedEnforcementContext = Readonly<{
   policyId: string;
-  requiredVersion: string; // Từ source authoritative, không từ request.
+  requiredVersion: string; // From authoritative source, never from request.
   subjectId: string;
   action: string;
   resourceId: string;
@@ -314,7 +314,7 @@ function canEnforcePermit(
     decision.resourceId === expected.resourceId;
 }
 
-// Cutover: invoice-approval-v2 đã là authoritative version.
+// Cutover: invoice-approval-v2 is now the authoritative version.
 const expected: VerifiedEnforcementContext = {
   policyId: "invoice-approval",
   requiredVersion: "v2",
@@ -327,62 +327,62 @@ canEnforcePermit({
   effect: "PERMIT", policyId: "invoice-approval", policyVersion: "v1",
   subjectId: "usr_lan", action: "invoice:approve", resourceId: "INV-42",
 }, expected);
-// false: permit cũ không được dùng sau cutover.
+// false: stale permit must not be used after cutover.
 ```
 
-Hàm trên **chỉ minh họa kiểm tra tương thích phiên bản/ngữ cảnh**; tự nó **không đủ để chứng minh permit là hợp lệ**. PEP thật còn phải xác thực nguồn quyết định PDP, tính toàn vẹn, đối tượng/tenant, thời hạn, membership/ACL hiện hành, nghĩa vụ bắt buộc và các ràng buộc liên quan. `requiredVersion` cần do hệ thống có thẩm quyền cung cấp, tránh cache lỗi thời hoặc bị client giả mạo. Nếu không lấy được phiên bản đang có hiệu lực, PEP phải **fail closed** đối với tài nguyên bảo vệ.
+This function **illustrates only version/context compatibility checks**; by itself it **does not prove a Permit is valid**. Real PEPs must also authenticate PDP origin, integrity, object/tenant bounds, validity windows, current memberships/ACLs, mandatory obligations, and related constraints. `requiredVersion` must come from an authoritative system, avoiding stale caches or client spoofing. If the active version cannot be retrieved, the PEP must **fail closed** on protected resources.
 
-### 6.3. Cập nhật trạng thái phải có kiểm soát đồng thời
+### 6.3. State Transitions Require Concurrency Control
 
-Với kho policy, không nên dùng logic:
+For policy stores, never use logic like:
 
 ```text
-1. Đọc số dependency bằng 0.
-2. Chờ một thời gian.
+1. Read dependency count == 0.
+2. Wait a moment.
 3. DELETE policy.
 ```
 
-Giữa bước 1 và 3 có thể xuất hiện một binding mới hoặc worker tải phiên bản cũ. Cần **khóa thay đổi theo policy epoch**, đánh dấu deprecation để chặn tạo tham chiếu mới, kiểm tra lại với bản ghi/version được khóa hoặc transaction, sau đó retire/purge theo hợp đồng nhất quán. Nếu hệ thống phân tán không hỗ trợ transaction chung, dùng trạng thái/epoch có thẩm quyền, cơ chế đồng bộ và **PEP fail closed** trên consumer chưa cập nhật.
+Between steps 1 and 3, a new binding could be created or a worker could load the old version. **Lock changes by policy epoch**, mark deprecated to reject new references, re-verify under locked records or transactions, then retire/purge consistently. If a distributed system lacks cross-component transactions, use authoritative epoch states, synchronization, and **fail-closed PEPs** on un-updated consumers.
 
-## 7. Version, rollout, cache và token: những rủi ro còn sót
+## 7. Versions, Rollouts, Caches, and Tokens: Residual Risks
 
-### 7.1. Nhiều PDP đang chạy phiên bản khác nhau
+### 7.1. Multiple PDPs Running Different Versions
 
-Trong triển khai rolling update, PDP A có `v2` trong khi PDP B còn `v1`. Nếu cả hai đều có thể cấp permit mà không kiểm tra version fence, người gọi có thể gặp kết quả khác nhau theo load balancer hoặc cố gọi đường cũ.
+During a rolling update, PDP A has `v2` while PDP B still has `v1`. If both issue Permits without version fencing, callers experience inconsistent results behind a load balancer or target the stale instance.
 
-Giải pháp: policy version/epoch được phát hành đáng tin cậy; PDP/PEP kiểm tra phiên bản có thẩm quyền và **không dùng bản cũ cho yêu cầu vượt thời điểm cutover**. Theo dõi phân phối policy và chặn/loại khỏi lưu lượng các consumer không đáp ứng yêu cầu. Một cờ `deployed=true` không đủ nếu runtime còn giữ snapshot cũ.
+Solution: distribute authoritative policy versions/epochs; PDPs/PEPs verify the authoritative version and **reject old versions past cutover**. Monitor policy distribution and block/drain traffic from non-compliant consumers. A `deployed=true` flag means nothing if runtimes retain stale in-memory snapshots.
 
-### 7.2. Decision cache và PIP cache
+### 7.2. Decision Caches and PIP Caches
 
-Key của decision cache có thể phải phân biệt subject, action, resource, tenant, policy version và các thuộc tính ngữ cảnh ảnh hưởng tới kết quả. Khi xóa policy, invalidate cache hoặc đảm bảo TTL và version fence làm **permit cũ không được sử dụng**. Cache của PIP về role, membership, owner, trạng thái tài nguyên cũng cần cập nhật tương ứng.
+Decision cache keys should separate subject, action, resource, tenant, policy version, and context attributes affecting outcomes. When deleting a policy, invalidate caches or enforce TTLs and version fences so **stale Permits cannot be reused**. PIP caches for roles, memberships, owners, and resource state must update accordingly.
 
-Không tái sử dụng permit cache của `invoice-approval-v1` trong khi PDP v2 không khả dụng với lý do “kết quả gần đây vẫn là ALLOW”. Nếu không chắc về trạng thái thu hồi, quyết định phù hợp là **không thực thi**.
+Never reuse a cached `invoice-approval-v1` Permit while PDP `v2` is unavailable under the excuse "it was recently ALLOW". Whenever revocation status is uncertain, the safe decision is **do not execute**.
 
-### 7.3. Token và phiên đăng nhập
+### 7.3. Tokens and Login Sessions
 
-Một access token hoặc session có thể còn hiệu lực xác thực dù permission/role trong đó đã lỗi thời. Authentication hợp lệ không thay thế việc xác minh quyền tại điểm thực thi. Nếu hệ thống dùng claim quyền trong token, cần chiến lược token TTL, thu hồi, lookup bổ sung hoặc policy epoch phù hợp với thời gian thu hồi yêu cầu. Thay policy không nhất thiết phải đăng xuất toàn bộ người dùng, nhưng **không được cho token cũ tiếp tục khôi phục quyền đã thu hồi**.
+An access token or session may remain valid for authentication even after embedded roles/permissions become stale. Valid authentication does not replace enforcement-time authorization checks. If tokens carry permission claims, align token TTL, revocation, supplemental lookups, or policy epochs with required revocation SLAs. Policy changes need not log out every user, yet **old tokens must never resurrect revoked permissions**.
 
-### 7.4. Job nền và tài nguyên dẫn xuất
+### 7.4. Background Jobs and Derived Resources
 
-Ví dụ user gửi lệnh `invoice:approve` trước cutover nhưng job chạy sau cutover. Worker phải quyết định liệu yêu cầu còn hợp lệ theo v2, có được grandfathering có kiểm soát hay phải hủy. Nếu có ngoại lệ grandfathering, nó cần **policy rõ ràng với phạm vi/thời hạn**, không phải tự động chạy mọi job cũ. File export và signed URL từng cấp theo policy cũ cần có chiến lược expiry/revoke phù hợp; xóa policy không tự xóa bản sao dữ liệu.
+Suppose a user submits `invoice:approve` before cutover, yet the worker runs after cutover. The worker must determine whether the request remains valid under `v2`, receives controlled grandfathering, or must be canceled. If grandfathering exceptions exist, they require **explicit policy with scope/duration**, never blindly running every old job. Exports and signed URLs issued under the old policy need matching expiry/revocation strategies; deleting a policy does not delete exported copies.
 
-## 8. Rollback khi policy mới gây sự cố
+## 8. Rollback When a New Policy Causes Incidents
 
-Giả sử policy v2 đã cấm tự duyệt hóa đơn nhưng làm nhầm khiến các manager hợp lệ cũng không duyệt được. Khôi phục v1 chỉ vì muốn hệ thống chạy trở lại có thể **tái mở quyền tự duyệt đã chủ động đóng**.
+Suppose `v2` successfully blocked self-approval yet mistakenly prevented valid managers from approving invoices. Reverting to `v1` just to restore availability can **re-open self-approval that was intentionally closed**.
 
-Thay vì fallback vô điều kiện, cần:
+Instead of blind fallback:
 
-1. Phân biệt lỗi cấu hình, lỗi thuộc tính PIP và thay đổi policy có chủ đích.
-2. Chọn phương án sửa v2, phát hành v3 hoặc rollback **sau đánh giá tác động lên quyền**, được chủ sở hữu phê duyệt.
-3. Xác định các bất biến bảo mật không được bỏ: tenant, chống tự duyệt, object-level, deny rule trọng yếu.
-4. Tạm từ chối thao tác nhạy cảm nếu chưa có phương án bảo vệ đầy đủ; truyền thông sự cố theo hợp đồng dịch vụ.
-5. Kiểm chứng mọi PDP/PEP sử dụng phiên bản được phép và không còn permit cache từ phiên bản bị thu hồi.
+1. Distinguish configuration bugs, PIP attribute errors, and intentional policy shifts.
+2. Choose between patching `v2`, releasing `v3`, or rolling back **after a permission-impact review**, approved by the owner.
+3. Identify non-negotiable security invariants: tenant isolation, anti-self-approval, object-level checks, critical deny rules.
+4. Temporarily deny sensitive operations until proper protection is restored; communicate incidents per service agreements.
+5. Verify all PDPs/PEPs use the authorized version with zero lingering cached Permits from retired versions.
 
-**Rollback là thay đổi policy có thẩm quyền**, không phải mở cổng sau cho bản cũ. Bản lịch sử có thể phục vụ so sánh/khôi phục có kiểm soát, nhưng không được tự động chuyển lại thành `ACTIVE` khi một service khởi động lại.
+**Rollback is an authoritative policy change**, not a backdoor for stale versions. Historical archives support comparisons and controlled recovery, yet must never auto-reactivate as `ACTIVE` when a service restarts.
 
-## 9. Audit và chứng cứ xóa policy cũ
+## 9. Auditing and Evidence of Deleting Old Policies
 
-Việc ngừng/xóa policy là thao tác quản trị nhạy cảm. Nên ghi rõ **ai làm, tại sao, thay policy nào, phạm vi nào, bằng chứng đã kiểm tra và kết quả triển khai**. Ví dụ sự kiện audit control plane:
+Retiring/deleting policies is a sensitive administrative operation. Log **who did it, why, which policy changed, what scope, verification evidence, and rollout result**. Example control-plane audit event:
 
 ```json
 {
@@ -399,64 +399,64 @@ Việc ngừng/xóa policy là thao tác quản trị nhạy cảm. Nên ghi rõ
 }
 ```
 
-Ở data plane, log quyết định nên có `requestId`, subject, action, resource/tenant, `policyId`, version, effect, lý do, kết quả thực thi và mã lỗi. Tránh ghi token, cookie, khóa bí mật hoặc nội dung tài liệu nhạy cảm; log cần được bảo vệ khỏi sửa/xóa trái phép và có thời gian lưu phù hợp.
+On the data plane, decision logs should capture `requestId`, subject, action, resource/tenant, `policyId`, version, effect, reason, execution outcome, and error code. Avoid logging tokens, cookies, secret keys, or sensitive document contents; protect logs against tampering and apply appropriate retention.
 
-Các tín hiệu vận hành cần theo dõi sau cutover: số quyết định từ policy v1 (**mục tiêu không còn được thực thi**), số client/PDP chưa nhận policy mới, cache hit trên version cũ, tỷ lệ `INDETERMINATE`/deny bất thường, job chưa chuyển đổi và số case truy cập xuyên tenant/bỏ qua kiểm tra object-level. Một quyết định v1 còn được ghi nhận sau cutover là tín hiệu cần điều tra, **không có nghĩa chỉ cần xóa thêm file là xong**.
+Operational signals to monitor post-cutover: decisions served by `v1` (**goal: zero executions**), clients/PDPs not yet on new policy, cache hits on old versions, abnormal `INDETERMINATE`/deny rates, unmigrated jobs, and cross-tenant or object-level bypass attempts. Any `v1` decision recorded after cutover demands investigation, **not simply deleting more files**.
 
-## 10. Ma trận kiểm thử trước và sau khi xóa
+## 10. Pre- and Post-Deletion Test Matrix
 
-Để kiểm tra kỹ thuật, dùng unit test policy, integration test API/PEP/PDP/PIP, kiểm thử triển khai và fault injection. Cần so sánh behavior **trước, trong và sau** cutover, cả request đang xử lý dở.
+Combine policy unit tests, API/PEP/PDP/PIP integration tests, deployment tests, and fault injection. Compare behavior **before, during, and after** cutover, including in-flight requests.
 
-| Ca kiểm thử | Điều kiện | Kết quả mong đợi sau cutover |
+| Test Case | Condition | Expected Result Post-Cutover |
 | --- | --- | --- |
-| Manager hợp lệ | Cùng tenant, khác người tạo, hóa đơn `pending` | **PERMIT** theo v2 |
-| Tự duyệt hóa đơn | Manager là `createdBy` | **DENY** |
-| Hóa đơn đã thanh toán | Manager có role đúng nhưng trạng thái `paid` | **DENY** |
-| Cross-tenant | Manager ở `T1` yêu cầu hóa đơn `T2` | **DENY** |
-| Membership bị thu hồi | Phiên còn hợp lệ, membership đã inactive | **DENY** |
-| Thiếu dữ liệu owner | PIP không trả `createdBy` | Không cấp permit; lỗi/`INDETERMINATE` |
-| Policy v1 vẫn trong cache | Truy vấn trước đây từng được `PERMIT` theo v1 | Không thực thi permit v1 |
-| PDP replica còn v1 | Request bị route tới replica lỗi thời | Chặn hoặc cập nhật, không dùng v1 để cấp quyền |
-| Endpoint hardcode v1 | Một API chưa migrate binding | Integration test phát hiện, không được bypass |
-| Tenant override còn trỏ v1 | Tenant riêng có cấu hình cũ | Không cắt chuyển thành công khi chưa xử lý |
-| Job xếp hàng trước cutover | Worker chạy sau khi v2 active | Tái kiểm tra quyền theo hợp đồng mới |
-| Policy không tìm thấy | PDP không tải được v1 hoặc v2 | **Fail closed**, không mặc định cho phép |
-| Rule DENY cũ bị loại bỏ | Policy thay thế bỏ nhầm điều kiện cấm | Test regression phát hiện và chặn release |
-| Bản rollback cũ | Một service khởi động lại và nạp v1 | v1 không tự trở lại active |
-| Race khi purge | Binding mới được tạo sau dependency scan | Chặn tạo binding, retry scan hoặc dừng purge |
-| Signed URL/file export cũ | Artifact vẫn còn sau khi xóa policy | Tuân thủ chính sách hiệu lực/expiry/revoke được định nghĩa |
-| Action mới không có policy | `invoice:bulk-approve` chưa khai báo | **DENY** theo mặc định |
-| Audit của v1 | Tra cứu sự kiện quyết định xảy ra trước cutover | Vẫn có chứng cứ truy vết theo retention |
+| Valid manager | Same tenant, different creator, `pending` invoice | **PERMIT** under v2 |
+| Self-approval | Manager is `createdBy` | **DENY** |
+| Paid invoice | Manager has role yet status is `paid` | **DENY** |
+| Cross-tenant | Manager in `T1` requests `T2` invoice | **DENY** |
+| Revoked membership | Valid session, membership inactive | **DENY** |
+| Missing owner data | PIP does not return `createdBy` | No Permit; error/`INDETERMINATE` |
+| `v1` still in cache | Query previously got `PERMIT` under v1 | Do not enforce `v1` permit |
+| PDP replica still on v1 | Request routed to stale replica | Block or update, never authorize with v1 |
+| Endpoint hardcoding v1 | Unmigrated API binding | Integration test detects, never bypasses |
+| Tenant override pointing to v1 | Tenant custom config on old version | Cutover blocked until migrated |
+| Job queued pre-cutover | Worker executes after `v2` activates | Re-evaluate under new contract |
+| Policy not found | PDP fails to load `v1` or `v2` | **Fail closed**, never allow by default |
+| Old DENY rule dropped | Replacement policy omits deny condition | Regression test catches and blocks release |
+| Old rollback copy | Service restarts and loads v1 | `v1` never auto-becomes active |
+| Race during purge | New binding added after dependency scan | Block binding creation, re-scan, or abort purge |
+| Old signed URL/export | Artifact remains post-deletion | Obeys defined validity/expiry/revocation policy |
+| New action lacking policy | Undeclared `invoice:bulk-approve` | **DENY** by default |
+| `v1` audits | Querying decision events from before cutover | Traceability evidence preserved per retention |
 
-### 10.1. Kiểm thử bất biến không dùng policy đã nghỉ
+### 10.1. Testing the Invariant Against Using Retired Policies
 
 ```text
-Với mỗi request r thực thi sau thời điểm cutover:
-  nếu r là thao tác được bảo vệ:
-    PEP phải dùng policy version đang có hiệu lực
-    và mọi thuộc tính bắt buộc còn hiệu lực;
-    nếu không => không thực thi.
+For every request r executed after cutover:
+  if r is a protected operation:
+    PEP must use the currently effective policy version
+    and all required attributes must be valid;
+    otherwise => do not execute.
 
-Với mỗi decision d từ PDP:
-  nếu d.policyVersion thuộc tập RETIRED:
-    PEP không được dùng d để cho phép thao tác.
+For every decision d from PDP:
+  if d.policyVersion is in RETIRED:
+    PEP must never use d to allow execution.
 ```
 
-Đừng chỉ kiểm tra mã HTTP. Với request bị từ chối hoặc lỗi, phải xác minh **không có hóa đơn bị duyệt, không có dữ liệu riêng tư được trả, không có file nhạy cảm được xuất**. Một handler có thể ghi DB trước rồi mới trả `403`, và đó vẫn là lỗ hổng thực thi.
+Never check HTTP status alone. For denied or errored requests, verify **no invoice was approved, no private data returned, and no sensitive file exported**. A handler that writes to the DB before returning `403` is still an enforcement vulnerability.
 
-### Bài tập tình huống
+### Practice Scenario
 
-Hệ thống có policy `access-v1` cho role `editor` xem tất cả tài liệu trong tenant. Policy `access-v2` chỉ cho phép xem tài liệu được chia sẻ hoặc do chính user sở hữu. Đến 14:00, `v2` được công bố chính thức. Tại 14:05, một API còn dùng cache permit `v1`, một job nền giữ `policyVersion=v1`, và một bản policy v1 nằm trong kho lịch sử.
+A system has policy `access-v1` allowing `editor` to view all documents in a tenant. Policy `access-v2` only permits viewing shared or self-owned documents. At 14:00, `v2` goes live. At 14:05, one API still uses a `v1` Permit cache, a background job still holds `policyVersion=v1`, and a `v1` policy copy sits in the historical archive.
 
-**Câu hỏi:** Có thể xóa file v1 khỏi kho active ngay lúc 14:05 không? Ba nơi dùng/vẫn giữ v1 cần xử lý ra sao? Nếu v2 gây lỗi, có nên tự fallback về v1?
+**Questions:** Can the `v1` file be deleted from the active store immediately at 14:05? How should the three places using/holding `v1` be handled? If `v2` errors, should the system automatically fall back to `v1`?
 
-**Đáp án:** Chưa nên coi việc xóa đã hoàn thành khi vẫn còn API/job có thể thực thi theo v1. API phải **không dùng permit cache v1**, cần chặn hoặc cập nhật đường thực thi. Job phải được tái đánh giá theo policy hiện hành hoặc xử lý theo một ủy quyền chuyển tiếp đã được chính sách phê duyệt; không tự dùng flag cũ. Bản lưu **lịch sử chỉ đọc** có thể được giữ theo retention nhưng không được tải lại thành policy active. Khi v2 lỗi, phải **fail closed** với thao tác nhạy cảm và sửa/phát hành bản mới hoặc rollback có phê duyệt; tự trở lại v1 có thể mở quyền đọc tài liệu không còn được phép.
+**Answer:** Deletion cannot be considered complete while APIs/jobs can still execute under `v1`. The API must **not use the `v1` Permit cache**, and must be blocked or updated. The job must re-evaluate under current policy or follow an explicitly approved transition delegation; never trust stale flags. The **read-only historical archive** may remain per retention rules, yet must never reload as an active policy. When `v2` errors, **fail closed** on sensitive actions and fix/publish a new version or perform an approved rollback; automatically reverting to `v1` could expose restricted documents.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **Xóa policy cũ là bước cuối của một chu trình** kiểm kê → kiểm thử/thay thế → migrate → cutover → chặn bản cũ → xác minh → purge, không chỉ xóa tệp cấu hình.
-- **Policy definition khác role/grant và runtime decision**: xóa một policy không mặc định thu hồi mọi quyền hoặc làm biến mất kết quả `PERMIT` đã cache.
-- Chú ý **PEP/PDP/PAP/PIP, tenant override, API, background job, token, cache và signed URL**; mọi đường thực thi nhạy cảm đều phải dùng policy và thuộc tính đáng tin cậy còn hiệu lực.
-- **Policy bị thiếu, sai version hoặc không đánh giá được phải fail closed**. Không dùng cached permit hoặc last-known-good để tái mở quyền đã bị thu hồi.
-- **Rollback** cần đánh giá lại ranh giới bảo mật; **audit/lịch sử** có thể được giữ có kiểm soát nhưng không được âm thầm hồi sinh policy retired.
-- Kiểm thử cả **kết quả quyết định lẫn thao tác thực sự đã xảy ra**; phải phát hiện IDOR/BOLA, sai tenant, race condition, rule `DENY` bị mất và các consumer còn giữ phiên bản cũ.
+- **Deleting old policies is the final step of a cycle** — inventory → test/replace → migrate → cutover → block old version → verify → purge — never just deleting a config file.
+- **Policy definitions differ from roles/grants and runtime decisions**: deleting a policy does not automatically revoke all permissions or clear cached `PERMIT` results.
+- Watch **PEP/PDP/PAP/PIP, tenant overrides, APIs, background jobs, tokens, caches, and signed URLs**; every sensitive execution path must use valid current policies and trusted attributes.
+- **Missing, wrong-version, or un-evaluatable policies must fail closed.** Never use cached Permits or last-known-good copies to re-open revoked permissions.
+- **Rollbacks** require re-evaluating security boundaries; **audits/history** may be retained under access controls, yet must never silently resurrect retired policies.
+- Test both **decision outputs and actual side effects**; catch IDOR/BOLA, wrong tenants, race conditions, dropped `DENY` rules, and consumers still holding old versions.

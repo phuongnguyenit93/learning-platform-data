@@ -1,197 +1,197 @@
 # Administrator
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong IAM, administrator là chủ thể thực hiện các hoạt động quản trị như tạo tài khoản, cấu hình xác thực, cấp quyền hoặc vận hành hệ thống danh tính. Những hoạt động này có thể ảnh hưởng đến quyền truy cập của nhiều người và workload, nên cần được giới hạn theo nhiệm vụ, phạm vi và thời gian.
+In IAM, an administrator is a subject performing administrative activities such as creating accounts, configuring authentication, granting permissions, or operating the identity system. These activities can affect the access rights of many people and workloads, so they need to be constrained by duty, scope, and time.
 
-Một người quản trị tenant không mặc nhiên được quản trị toàn nền tảng. Người có quyền đặt lại phương thức MFA cũng không nhất thiết được phê duyệt quyền quản trị. Thiết kế đúng cần xác định administrator được quản trị **đối tượng nào**, **bằng hành động nào** và **dưới điều kiện nào**.
+A tenant administrator is not implicitly permitted to administer the entire platform. Someone permitted to reset MFA methods is also not necessarily permitted to approve administrative privileges. Proper design must determine **which objects** an administrator may administer, **by which actions**, and **under what conditions**.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt người quản trị, tài khoản quản trị, vai trò và đặc quyền.
-- Phân chia trách nhiệm quản trị danh tính theo phạm vi cụ thể.
-- Nhận diện quyền nhạy cảm có thể tạo ra khả năng leo thang gián tiếp.
-- Mô tả vòng đời cấp, kích hoạt, sử dụng và thu hồi đặc quyền.
-- Áp dụng xác thực, phân quyền, tách biệt nhiệm vụ và kiểm toán cho thao tác quản trị.
+- Distinguish administrator, administrative account, role, and privilege.
+- Partition identity administration responsibilities by specific scope.
+- Identify sensitive permissions that can create indirect escalation capabilities.
+- Describe the lifecycle of granting, activating, using, and revoking privileges.
+- Apply authentication, authorization, separation of duties, and auditing to administrative operations.
 
-## 1. Administrator là actor, không phải một quyền toàn năng mặc định
+## 1. An administrator is an actor, not a default omnipotent permission
 
-**Actor** là bên tham gia vào một luồng hoạt động. Trong bài học, administrator là actor thực hiện nhiệm vụ quản trị. Khi triển khai, hệ thống nhận diện actor qua một principal, tức biểu diễn chủ thể dùng để xác thực và đánh giá quyền.
+An **actor** is a party participating in an operational flow. In this lesson, an administrator is an actor performing administrative duties. In implementation, the system identifies the actor via a principal—the subject representation used for authentication and permission evaluation.
 
-Một người có thể dùng tài khoản thường để đọc tài liệu và một tài khoản quản trị riêng để cấu hình IAM. Hệ thống khác có thể dùng cùng principal nhưng chỉ cho kích hoạt đặc quyền trong một phiên hoặc ngữ cảnh đáp ứng điều kiện. Dù chọn cách nào, cần phân biệt người thực hiện với tập quyền đang có hiệu lực.
+A person may use a regular account to read documents and a separate administrative account to configure IAM. Another system may use the same principal but only allow activating privileges within a session or context meeting conditions. Regardless of the choice, the acting person must be distinguished from the active set of permissions.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Người quản trị | Con người chịu trách nhiệm thực hiện công việc | Hà thuộc nhóm vận hành IAM |
-| Tài khoản hoặc principal | Danh tính hệ thống dùng để nhận diện chủ thể | `principal-admin-27` |
-| Vai trò quản trị | Tập quyền được tổ chức theo nhiệm vụ | Quản trị người dùng của tenant A |
-| Đặc quyền | Khả năng thực hiện một hành động nhạy cảm | Cấp vai trò, đặt lại MFA, sửa cấu hình IdP |
-| Phạm vi | Những đối tượng mà quyền có thể tác động | Tenant A, một ứng dụng, một môi trường |
-| Điều kiện sử dụng | Ràng buộc để quyền được áp dụng | Xác thực gần đây, quyền đang được kích hoạt, phê duyệt hợp lệ |
+| Administrator | The human responsible for performing the work | Ha in the IAM operations team |
+| Account or principal | System identity used to identify the subject | `principal-admin-27` |
+| Administrative role | Set of permissions organized by duty | Tenant A user administration |
+| Privilege | Capability to perform a sensitive action | Granting roles, resetting MFA, modifying IdP configuration |
+| Scope | Objects that the permission can affect | Tenant A, an application, an environment |
+| Usage conditions | Constraints for the permission to apply | Recent authentication, currently activated privilege, valid approval |
 
-Tên vai trò `admin` không mô tả đầy đủ các yếu tố này. Hai sản phẩm có thể dùng cùng tên nhưng cho phép những hành động rất khác nhau.
+The role name `admin` does not fully describe these elements. Two products can use the same name while allowing very different actions.
 
-Administrator vẫn phải được xác thực và phân quyền. Không nên có quy tắc chung kiểu “nếu là admin thì bỏ qua toàn bộ chính sách” nếu hệ thống cần duy trì giới hạn tenant, tách biệt nhiệm vụ hoặc bảo vệ một số tài khoản đặc biệt.
+An administrator must still be authenticated and authorized. There should not be a blanket rule like “if admin, skip all policies” if the system needs to maintain tenant isolation, separation of duties, or protection for certain special accounts.
 
-## 2. Những trách nhiệm quản trị thường gặp
+## 2. Common administrative responsibilities
 
-Một nền tảng có thể phân chia công việc như sau. Các tên dưới đây là cách tổ chức minh họa, không phải bộ vai trò bắt buộc cho mọi hệ thống.
+A platform might divide the work as follows. The names below are an illustrative organization, not a mandatory set of roles for every system.
 
-| Vai trò theo nhiệm vụ | Công việc điển hình | Giới hạn cần xác định |
+| Role by duty | Typical work | Limits to define |
 |---|---|---|
-| Quản trị tài khoản | Tạo, vô hiệu hóa, cập nhật tài khoản | Loại tài khoản, đơn vị, tenant; có được tác động tài khoản đặc quyền không |
-| Help desk | Hỗ trợ mở khóa và khôi phục truy cập | Quy trình xác minh người yêu cầu và các trường hợp phải chuyển cấp |
-| Quản trị xác thực | Cấu hình MFA, phiên, chính sách đăng nhập | Ứng dụng hoặc nhóm áp dụng; quyền tạo ngoại lệ |
-| Quản trị cấp quyền | Quản lý vai trò, membership và gán quyền | Tập quyền được phép cấp, đối tượng nhận và phạm vi tài nguyên |
-| Quản trị liên kết danh tính | Cấu hình SSO, OAuth/OIDC, SAML hoặc nguồn danh tính | IdP được chấp nhận, ánh xạ thuộc tính, bên nhận và phạm vi tin cậy |
-| Quản trị workload identity | Cấp danh tính, credential và quyền cho dịch vụ | Workload, môi trường, chủ sở hữu, mục đích sử dụng |
-| Quản trị hệ thống đặc quyền | Vận hành thành phần hạ tầng hoặc nền tảng quan trọng | Môi trường, thời hạn, cơ chế truy cập và kiểm soát thay đổi |
-| Người kiểm toán | Xem và đánh giá lịch sử hoạt động | Quyền đọc bằng chứng; tách khỏi khả năng sửa hoặc xóa bằng chứng |
+| Account administration | Create, disable, update accounts | Account types, organizational units, tenants; whether privileged accounts can be affected |
+| Help desk | Assist with unlocking and access recovery | Requester verification process and escalation cases |
+| Authentication administration | Configure MFA, sessions, login policies | Applicable applications or groups; authority to create exceptions |
+| Authorization administration | Manage roles, memberships, and permission assignments | Grantable permission set, target recipients, and resource scope |
+| Identity federation administration | Configure SSO, OAuth/OIDC, SAML, or identity sources | Accepted IdPs, attribute mapping, recipients, and trust scope |
+| Workload identity administration | Provision identities, credentials, and permissions for services | Workload, environment, owner, intended purpose |
+| Privileged system administration | Operate critical infrastructure or platform components | Environment, duration, access mechanism, and change control |
+| Auditor | View and evaluate activity history | Read access to evidence; separated from ability to modify or delete evidence |
 
-Một người có thể đảm nhiệm nhiều vai trò trong tổ chức nhỏ. Khi đó vẫn cần nhận diện quyền đang tập trung ở đâu và bổ sung kiểm soát cho những thao tác rủi ro cao. Đặt nhiều tên vai trò nhưng giao tất cả cho cùng một người không tự tạo ra sự độc lập.
+One person may hold multiple roles in a small organization. Even then, it is necessary to identify where permissions concentrate and add controls for high-risk operations. Creating multiple role names and giving all of them to the same person does not create independence on its own.
 
-### Quản trị IAM không tự đồng nghĩa đọc dữ liệu nghiệp vụ
+### IAM administration does not automatically mean reading business data
 
-Quyền quản lý tài khoản và quyền đọc hồ sơ khách hàng có thể được tách riêng. Một quản trị viên tenant có thể được mời người dùng mà không được xuất toàn bộ tài liệu của tenant.
+Permission to manage accounts and permission to read customer records can be separated. A tenant administrator may be allowed to invite users without being allowed to export all tenant documents.
 
-Tuy nhiên, phải xem xét cả khả năng gián tiếp. Người có thể tự cấp quyền đọc, thay đổi cơ chế đăng nhập hoặc sửa ứng dụng có thể tạo đường truy cập dữ liệu dù không có quyền đọc thường trực. Việc tách tên vai trò chỉ có ý nghĩa khi các đường gián tiếp này cũng được kiểm soát.
+However, indirect capabilities must also be considered. Someone who can grant themselves read permission, change login mechanisms, or modify applications can create a path to data even without standing read permission. Separating role names is only meaningful when these indirect paths are also controlled.
 
-## 3. Quyền quản trị có thể tạo quyền mới
+## 3. Administrative permissions can create new permissions
 
-Một số đặc quyền tác động trực tiếp lên cơ chế bảo vệ của hệ thống. Đây là lý do quản trị IAM có mức ảnh hưởng lớn hơn nhiều thao tác nghiệp vụ thông thường.
+Some privileges act directly on the system’s protective mechanisms. This is why IAM administration has a larger impact than many ordinary business operations.
 
-Ví dụ:
+Examples:
 
-- Gán vai trò quản trị cho bản thân hoặc một tài khoản khác.
-- Đặt lại mật khẩu, MFA hoặc phương thức khôi phục của người có quyền cao.
-- Tạo credential mới cho workload đang có quyền production.
-- Sửa ánh xạ nhóm từ IdP ngoài thành vai trò nội bộ.
-- Chấp thuận một ứng dụng hoặc quan hệ đại diện có quyền rộng.
-- Sửa chính sách phiên, tắt kiểm tra hoặc loại bỏ bản ghi kiểm toán.
+- Assigning an administrative role to oneself or another account.
+- Resetting the password, MFA, or recovery methods of a highly privileged person.
+- Creating a new credential for a workload that has production permissions.
+- Modifying group mappings from an external IdP to internal roles.
+- Approving an application or delegation relationship with broad permissions.
+- Modifying session policies, disabling checks, or removing audit records.
 
-Không phải mọi thao tác trong danh sách đều luôn được một vai trò cụ thể cho phép. Điểm cần phân tích là **hành động này có thể dẫn đến quyền nào tiếp theo**.
+Not every operation in this list is always permitted by a specific role. The point to analyze is **which subsequent permissions this action can lead to**.
 
-### Quyền cấp không giống quyền sử dụng
+### Permission to grant is not the same as permission to use
 
-Một quản trị viên cấp quyền có thể được phép cấp vai trò nghiệp vụ cho người khác mà bản thân không được thực hiện hành động nghiệp vụ đó. Vì vậy, không nên chỉ áp dụng quy tắc đơn giản “được cấp mọi quyền mà bản thân đang có”.
+An authorization administrator may be permitted to grant business roles to others without being permitted to perform those business actions themselves. Therefore, you should not apply only a simplistic rule “allowed to grant any permission one already holds”.
 
-Cần định nghĩa riêng:
+It must be defined separately:
 
 ```text
-Ai được cấp quyền?
-  -> Được cấp những vai trò hoặc permission nào?
-  -> Cho những loại chủ thể nào?
-  -> Trong tenant, ứng dụng hoặc tài nguyên nào?
-  -> Với thời hạn và điều kiện nào?
-  -> Có cần người khác phê duyệt không?
+Who is allowed to grant permissions?
+  -> Which roles or permissions may be granted?
+  -> To which types of subjects?
+  -> In which tenants, applications, or resources?
+  -> With what duration and conditions?
+  -> Does another person’s approval need to be required?
 ```
 
-Tập quyền được phép cấp là một phần của chính sách ủy quyền quản trị. Nó phải được kiểm soát độc lập với quyền sử dụng tài nguyên của người quản trị.
+The set of grantable permissions is part of administrative authorization policy. It must be controlled independently of the administrator’s own resource usage permissions.
 
-## 4. Nguyên tắc ít quyền nhất cho administrator
+## 4. Principle of least privilege for administrators
 
-Ít quyền nhất nghĩa là cấp khả năng cần thiết cho nhiệm vụ, trên đúng đối tượng và trong thời gian cần thiết. Với administrator, cần xem xét đồng thời nhiều chiều:
+Least privilege means granting the capability needed for the duty, on the right objects, and for the needed time. For administrators, multiple dimensions must be considered simultaneously:
 
-| Chiều giới hạn | Ví dụ |
+| Limiting dimension | Example |
 |---|---|
-| Hành động | Được vô hiệu hóa tài khoản thường nhưng không sửa chính sách MFA |
-| Đối tượng | Được hỗ trợ nhân viên của một đơn vị, không tác động tài khoản đặc quyền |
-| Tenant hoặc tài nguyên | Được quản trị tenant A, không quản trị tenant B |
-| Môi trường | Được vận hành staging, không tự có quyền production |
-| Thời gian | Quyền được kích hoạt cho một phiên xử lý sự cố có thời hạn |
-| Ngữ cảnh | Thao tác nhạy cảm yêu cầu xác thực lại và phê duyệt phù hợp |
+| Action | Permitted to disable regular accounts, but not modify MFA policy |
+| Target | Permitted to support employees in one unit, cannot affect privileged accounts |
+| Tenant or resource | Permitted to administer tenant A, cannot administer tenant B |
+| Environment | Permitted to operate staging, does not automatically have production permissions |
+| Time | Permission activated for a time-limited incident handling session |
+| Context | Sensitive operations require re-authentication and appropriate approval |
 
-RBAC có thể dùng để tổ chức các tập quyền quản trị. ABAC có thể bổ sung điều kiện về tenant, trạng thái tài khoản đích, thời hạn hoặc mức xác thực. Tên vai trò chỉ là một đầu vào, không thay thế các ràng buộc còn lại.
+RBAC can be used to organize sets of administrative permissions. ABAC can add conditions on tenant, target account status, duration, or authentication level. A role name is just one input and does not replace the remaining constraints.
 
-Ví dụ, vai trò `tenant-user-admin` có thể cho Hà tạo thành viên thường trong tenant A. Nó không cần cho Hà quản lý liên kết IdP toàn nền tảng, sửa vai trò của quản trị viên cấp cao hoặc tạo API key cho dịch vụ thanh toán.
+For example, the `tenant-user-admin` role may allow Ha to create regular members in tenant A. It does not need to allow Ha to manage platform-wide IdP federation, modify senior administrators’ roles, or create API keys for the payment service.
 
-## 5. Xác thực và phiên quản trị
+## 5. Authentication and administrative sessions
 
-Do khả năng tác động lớn, phiên quản trị cần có điều kiện sử dụng phù hợp với mức rủi ro. Những thành phần thường được xem xét gồm MFA, xác thực lại cho thao tác quan trọng, quản lý thời hạn phiên và bảo vệ credential.
+Due to their large potential impact, administrative sessions need usage conditions commensurate with the risk level. Components commonly considered include MFA, re-authentication for critical operations, session lifetime management, and credential protection.
 
-### Tách hoạt động thường ngày và hoạt động quản trị
+### Separating daily activities and administrative activities
 
-Một cách tổ chức là dùng tài khoản riêng cho công việc thường ngày và quản trị. Cách khác là chỉ kích hoạt vai trò quản trị khi cần. Mục đích là giảm thời gian đặc quyền có hiệu lực và làm rõ ngữ cảnh sử dụng.
+One organizational approach is using separate accounts for daily work and administration. Another approach is activating administrative roles only when needed. The goal is to reduce the time privileges remain active and clarify usage context.
 
-Tài khoản riêng vẫn cần quy trình bảo vệ, cấp phát và thu hồi. Nếu hai tài khoản dùng chung credential bị lộ hoặc cùng một đường khôi phục yếu, việc tách tài khoản không tự giải quyết rủi ro.
+Separate accounts still require protection, provisioning, and revocation processes. If two accounts share a compromised credential or the same weak recovery path, separating accounts does not solve the risk on its own.
 
-### MFA không thay thế kiểm tra quyền
+### MFA does not replace permission checks
 
-Hà hoàn thành MFA không có nghĩa Hà được sửa mọi tenant. Hệ thống vẫn phải kiểm tra hành động, tài nguyên đích và đặc quyền đang có hiệu lực.
+Ha completing MFA does not mean Ha can modify every tenant. The system must still check the action, target resource, and currently active privileges.
 
-Với thao tác yêu cầu mức xác thực cao hoặc xác thực gần đây, ứng dụng cần diễn giải đúng bằng chứng từ cơ chế xác thực. Một trường `mfa=true` do client gửi không phải bằng chứng. SSO cũng không tự mở quyền quản trị cho mọi ứng dụng mà người dùng có thể đăng nhập.
+For operations requiring high authentication assurance or recent authentication, the application must properly interpret evidence from the authentication mechanism. A client-sent `mfa=true` field is not evidence. SSO also does not automatically open administrative permissions across every application a user can log into.
 
-### Khôi phục tài khoản cũng là đường quản trị nhạy cảm
+### Account recovery is also a sensitive administrative path
 
-Đặt lại MFA hoặc thêm phương thức khôi phục có thể cho phép một người khác tiếp quản tài khoản. Help desk không được chỉ dựa vào việc người gọi biết email, chức danh hay mã nhân viên rồi cho khôi phục tài khoản đặc quyền.
+Resetting MFA or adding a recovery method can allow another person to take over an account. The help desk must not rely solely on the caller knowing an email, title, or employee ID to allow recovering a privileged account.
 
-Quy trình cần xác minh người yêu cầu theo mức bảo đảm phù hợp, giới hạn đối tượng mà nhân viên hỗ trợ được tác động và lưu vết. Các tài khoản quyền cao có thể cần chuyển cấp hoặc phê duyệt độc lập theo chính sách.
+Processes need to verify the requester at an appropriate assurance level, limit the targets support staff can affect, and keep audit trails. High-privilege accounts may require escalation or independent approval per policy.
 
-## 6. Vòng đời đặc quyền: đủ điều kiện, kích hoạt, sử dụng, thu hồi
+## 6. Privilege lifecycle: eligibility, activation, usage, revocation
 
-**Privileged Access Management — PAM** là tập hợp khả năng quản lý truy cập đặc quyền, có thể bao gồm cấp quyền có thời hạn, quản lý credential, kiểm soát phiên và kiểm toán. Một số hệ thống dùng khái niệm quản lý đặc quyền danh tính để phân biệt quyền đủ điều kiện với quyền đang kích hoạt. Tên gọi và chức năng cụ thể tùy sản phẩm.
+**Privileged Access Management — PAM** is a set of capabilities for managing privileged access, which may include time-bound permission grants, credential management, session controls, and auditing. Some systems use privileged identity management concepts to distinguish eligible permissions from active permissions. Specific names and features depend on the product.
 
 ```mermaid
 flowchart TD
-    A[Xác định nhiệm vụ và phạm vi] --> B[Phê duyệt quyền đủ điều kiện nếu áp dụng]
-    B --> C[Yêu cầu kích hoạt đặc quyền]
-    C --> D[Kiểm tra danh tính, điều kiện và phê duyệt]
-    D --> E{Được phép kích hoạt?}
-    E -->|Không| F[Từ chối]
-    E -->|Có| G[Đặc quyền có hiệu lực trong phạm vi và thời hạn]
-    G --> H[Thực hiện và ghi vết thao tác]
-    H --> I[Hết hạn hoặc bị thu hồi]
-    I --> J[Đối soát quyền và phiên còn hiệu lực]
+    A[Identify duty and scope] --> B[Approve eligible permissions if applicable]
+    B --> C[Request privilege activation]
+    C --> D[Verify identity, conditions, and approval]
+    D --> E{Permitted to activate?}
+    E -->|No| F[Deny]
+    E -->|Yes| G[Privilege active within scope and duration]
+    G --> H[Execute and log operations]
+    H --> I[Expired or revoked]
+    I --> J[Reconcile active permissions and sessions]
 ```
 
-**Đủ điều kiện** không đồng nghĩa quyền đã có hiệu lực. **Kích hoạt** cũng không đồng nghĩa mọi thao tác đều được phép: từng API vẫn phải áp dụng giới hạn của quyền.
+**Eligibility** does not mean the permission is already active. **Activation** also does not mean every operation is permitted: each API must still enforce the limits of the permission.
 
-Khi hết hạn, hệ thống cần xác định ảnh hưởng đến phiên, token, cache và phiên quản trị đang mở. Nếu API tiếp tục chấp nhận quyền nằm trong token cũ đến khi token hết hạn, việc đóng bản ghi kích hoạt chưa bảo đảm đặc quyền mất hiệu lực ngay.
+Upon expiration, the system must determine the impact on open sessions, tokens, caches, and administrative sessions. If an API continues accepting permissions embedded in an old token until the token expires, closing the activation record does not guarantee the privilege loses effect immediately.
 
-Một thao tác tạo quyền lâu dài trong lúc kích hoạt tạm thời có thể để lại ảnh hưởng sau khi phiên kết thúc. Chính sách cần kiểm soát quyền được cấp, thời hạn, chủ sở hữu và điều kiện phê duyệt của các thay đổi đó; không chỉ kiểm soát thời hạn đăng nhập của người quản trị.
+An operation creating a long-lived permission during temporary activation can leave effects after the session ends. Policy needs to control the granted permissions, duration, owner, and approval conditions of such changes; not only the administrator’s login duration.
 
-## 7. Tách biệt nhiệm vụ và kiểm soát thay đổi
+## 7. Separation of duties and change control
 
-**Separation of duties — SoD**, hay tách biệt nhiệm vụ, phân chia những quyền hoặc bước mà nếu tập trung vào một bên sẽ tạo rủi ro không chấp nhận được.
+**Separation of duties — SoD** divides permissions or steps that would create unacceptable risk if concentrated in a single party.
 
-Ví dụ, người đề nghị cấp vai trò quản trị cấp cao không được tự phê duyệt yêu cầu đó. Người vận hành hệ thống không đồng thời có toàn quyền xóa bằng chứng kiểm toán về chính hoạt động của mình.
+For example, the person proposing a senior administrative role grant must not self-approve that request. A system operator must not simultaneously have full permission to delete audit evidence of their own activities.
 
-Cần đánh giá sự độc lập ở cấp người hoặc đơn vị chịu trách nhiệm khi nghiệp vụ yêu cầu. Hai tài khoản do cùng một người kiểm soát không tạo ra phê duyệt độc lập chỉ vì chúng có ID khác nhau.
+Independence must be evaluated at the level of the responsible person or unit when the business requires it. Two accounts controlled by the same person do not create independent approval simply because they have different IDs.
 
-### Phê duyệt phải gắn với nội dung cụ thể
+### Approvals must be bound to specific content
 
-Một phê duyệt “cho phép thay đổi quyền” quá chung có thể bị dùng sai. Kết quả phê duyệt nên gắn với:
+An overly generic approval “allow permission change” can be misused. An approval result should be bound to:
 
-- Chủ thể được cấp hoặc bị thu hồi quyền.
-- Vai trò, permission và phạm vi tài nguyên.
-- Tenant, môi trường và thời hạn.
-- Người đề nghị, người phê duyệt và điều kiện có hiệu lực.
-- Nội dung thay đổi hoặc phiên bản yêu cầu đã được xem xét.
+- The subject being granted or revoked permissions.
+- Roles, permissions, and resource scope.
+- Tenant, environment, and duration.
+- Requester, approver, and effective conditions.
+- The reviewed change content or request version.
 
-Nếu người thực hiện đổi vai trò từ `reader` thành `platform-admin` sau phê duyệt, hệ thống không được tiếp tục coi phê duyệt cũ là hợp lệ. Cách sử dụng một lần, thời hạn hoặc tái phê duyệt phụ thuộc thiết kế quy trình.
+If the executor changes the role from `reader` to `platform-admin` after approval, the system must not continue treating the old approval as valid. Single-use enforcement, expiration, or re-approval depends on workflow design.
 
-Mọi thao tác không nhất thiết cần hai người phê duyệt. Mức kiểm soát cần tương xứng với ảnh hưởng, nhưng những đường tạo quyền cao hoặc thay đổi nguồn tin cậy phải được nhận diện rõ.
+Not every operation requires two approvers. The level of control should match the impact, but paths that create high privileges or alter trust sources must be clearly identified.
 
-## 8. Ví dụ: quản trị thành viên trong nền tảng nhiều tenant
+## 8. Example: member administration in a multi-tenant platform
 
-Giả sử nền tảng có tenant A và tenant B. Hà được cấp vai trò quản trị người dùng của tenant A, với các giới hạn:
+Suppose a platform has tenant A and tenant B. Ha is granted a user administration role for tenant A, with these limits:
 
-- Được mời và vô hiệu hóa thành viên thường trong tenant A.
-- Được cấp vai trò `reader` hoặc `editor` trong tenant A.
-- Không được tự nâng quyền hoặc sửa tài khoản quản trị được bảo vệ.
-- Không được cấp vai trò quản trị nền tảng.
-- Không được tác động tài khoản hoặc tài nguyên của tenant B.
+- Permitted to invite and disable regular members in tenant A.
+- Permitted to assign `reader` or `editor` roles in tenant A.
+- Not permitted to self-escalate or modify protected administrative accounts.
+- Not permitted to assign platform administrator roles.
+- Not permitted to affect tenant B’s accounts or resources.
 
-Chính sách này khác với việc cho Hà một cờ `isAdmin=true` rồi bỏ qua các kiểm tra còn lại.
+This policy differs from giving Ha an `isAdmin=true` flag and bypassing the remaining checks.
 
-### Một yêu cầu cấp quyền
+### A permission grant request
 
-Hà muốn cấp `editor` cho Minh trong tenant A trong thời hạn được chính sách cho phép. Máy chủ cần đánh giá tối thiểu:
+Ha wants to grant `editor` to Minh in tenant A for a policy-permitted duration. The server must evaluate at minimum:
 
 ```text
 subject:
-  principal = Hà đã được xác thực
-  đặc quyền quản trị = đang có hiệu lực
+  principal = authenticated Ha
+  administrative privilege = currently active
 
 action:
   role_assignment:create
@@ -200,19 +200,19 @@ target:
   principal = Minh
   tenant = A
   role = editor
-  thời hạn = giá trị được yêu cầu
+  duration = requested value
 
 conditions:
-  Hà được quản trị đối tượng đích trong tenant A
-  editor thuộc tập vai trò Hà được phép cấp
-  thời hạn và phạm vi không vượt chính sách
-  không vi phạm tự nâng quyền hoặc tách biệt nhiệm vụ
-  có phê duyệt hợp lệ nếu loại thay đổi này yêu cầu
+  Ha is allowed to administer the target in tenant A
+  editor belongs to the set of roles Ha is allowed to grant
+  duration and scope do not exceed policy
+  does not violate self-escalation or separation of duties
+  valid approval exists if this type of change requires it
 ```
 
-Thông tin về Hà phải đến từ credential hoặc phiên được kiểm tra đúng. Vai trò hiện tại, phạm vi được ủy quyền và trạng thái tài khoản phải lấy từ nguồn có thẩm quyền. Client có thể gửi yêu cầu về đối tượng và vai trò mong muốn, nhưng không tự quyết định các dữ kiện đó đã được cho phép.
+Information about Ha must come from properly verified credentials or sessions. Current roles, delegated scope, and account status must come from authoritative sources. The client can send the request about the desired target and role, but cannot determine on its own that those facts are permitted.
 
-Giả mã xử lý:
+Processing pseudocode:
 
 ```text
 function grantRole(request):
@@ -241,57 +241,57 @@ function grantRole(request):
     return success
 ```
 
-Đây là giả mã trách nhiệm, không phải mã hoàn chỉnh. Cơ chế lưu dữ liệu phải bảo đảm trạng thái quan trọng không bị thay đổi trái với quyết định trước lúc ghi, bằng giao dịch, kiểm soát phiên bản hoặc cách tương đương phù hợp. Bản ghi kiểm toán bắt buộc cần được bảo đảm cùng thay đổi, chẳng hạn lưu sự kiện bền vững trong giao dịch rồi chuyển đến kho kiểm toán.
+This is responsibility pseudocode, not complete code. The persistence mechanism must ensure critical state is not modified contrary to the decision before writing, using transactions, version control, or an appropriate equivalent. Mandatory audit records must be guaranteed alongside the change, such as durably storing the event in the transaction and forwarding it to the audit store.
 
-Nếu Hà sửa `tenant=A` thành `tenant=B`, đổi vai trò thành `platform-admin` hoặc chọn chính mình làm đối tượng để nâng quyền, yêu cầu phải được đánh giá lại trên nội dung thực sự được gửi và bị từ chối theo chính sách tương ứng.
+If Ha changes `tenant=A` to `tenant=B`, changes the role to `platform-admin`, or picks herself as the target to escalate privileges, the request must be re-evaluated on the actual submitted content and denied under the corresponding policy.
 
-### Bảo vệ mọi đường thay đổi
+### Protect all change paths
 
-Ẩn nút quản trị chỉ hỗ trợ giao diện. API trực tiếp, nhập hàng loạt, CLI, tác vụ nền và công cụ hỗ trợ đều phải chịu kiểm soát thích hợp. Một API nhập danh sách thành viên có thể trở thành đường đi vòng nếu không áp dụng giới hạn cấp vai trò giống API thông thường.
+Hiding administrative buttons only assists the UI. Direct APIs, bulk imports, CLIs, background jobs, and support tools must all be subject to appropriate controls. A member-list import API can become a bypass path if it does not enforce the same role-granting limits as the regular API.
 
-## 9. Administrator, IdP và workload identity
+## 9. Administrators, IdPs, and workload identities
 
-Quản trị cấu hình SSO hoặc OAuth/OIDC có thể thay đổi nguồn mà ứng dụng tin cậy. Ví dụ, thêm một issuer không được kiểm soát hoặc ánh xạ mọi nhóm `admin` từ đối tác thành quản trị nền tảng có thể mở quyền ngoài dự kiến.
+Administering SSO or OAuth/OIDC configurations can change which sources the application trusts. For example, adding an uncontrolled issuer or mapping every `admin` group from a partner to platform administration can open unintended permissions.
 
-Cần tách việc được cấu hình kết nối danh tính với việc được quyết định mọi quyền nghiệp vụ. Các thay đổi nguồn tin cậy, khóa, ứng dụng khách hoặc ánh xạ thuộc tính cần được xem như thay đổi nhạy cảm, có phạm vi và kiểm toán phù hợp.
+Configuring identity connections must be separated from deciding all business permissions. Changes to trust sources, keys, client applications, or attribute mappings must be treated as sensitive changes with appropriate scope and auditing.
 
-Workload như dịch vụ tự động cấp tài khoản cũng có thể nắm đặc quyền quản trị. Nó cần danh tính riêng, chủ sở hữu, phạm vi và cơ chế thu hồi; không dùng tài khoản quản trị cá nhân dùng chung cho tất cả tác vụ.
+Workloads such as automated account provisioning services can also hold administrative privileges. They need dedicated identities, owners, scopes, and revocation mechanisms; do not use a shared personal administrative account for all tasks.
 
-Nếu workload hành động thay người dùng, hệ thống cần kiểm tra quan hệ đại diện và phân biệt danh tính workload với người được đại diện. Nếu nó chạy bằng quyền hệ thống đã cấp, quyền đó phải được mô tả rõ. Không suy ra quyền quản trị từ tên dịch vụ hoặc trường `actingUser` tự khai.
+If a workload acts on behalf of a user, the system must check the delegation relationship and distinguish the workload identity from the represented user. If it runs with system-granted permissions, those permissions must be clearly described. Do not infer administrative permissions from a service name or a self-declared `actingUser` field.
 
-## 10. Truy cập khẩn cấp và kiểm toán
+## 10. Emergency access and auditing
 
-### Truy cập khẩn cấp
+### Emergency access
 
-Một cơ chế **break-glass** có thể được thiết kế để phục hồi khi luồng quản trị thông thường không sử dụng được. Nó cần được xác định trước: ai được dùng, dùng trong điều kiện nào, credential được bảo vệ ra sao và cách thu hồi sau sự cố.
+A **break-glass** mechanism may be designed to recover when normal administrative flows are unavailable. It must be defined in advance: who may use it, under what conditions, how credentials are protected, and how they are revoked after the incident.
 
-Cơ chế này phải xét các phụ thuộc có thể cùng hỏng, chẳng hạn IdP hoặc hệ thống phê duyệt. Đồng thời, việc sử dụng phải được phát hiện, ghi nhận, giới hạn theo thiết kế và rà soát sau sự kiện. Không để một ngoại lệ khẩn cấp trở thành đường đăng nhập thường xuyên không có trách nhiệm giải trình.
+This mechanism must consider dependencies that could fail together, such as the IdP or the approval system. At the same time, its usage must be detected, recorded, limited by design, and reviewed post-incident. Do not let an emergency exception become a routine login path without accountability.
 
-### Bằng chứng kiểm toán
+### Audit evidence
 
-Một sự kiện quản trị thường cần ghi:
+An administrative event typically needs to record:
 
-- Ai thực hiện, bằng principal nào; có workload hoặc quan hệ đại diện không.
-- Hành động, đối tượng đích, tenant và phạm vi.
-- Nội dung thay đổi trước–sau ở mức phù hợp, tránh ghi bí mật.
-- Thời điểm, kết quả, mã yêu cầu và căn cứ phê duyệt khi có.
-- Ngữ cảnh kích hoạt đặc quyền hoặc mức xác thực liên quan.
+- Who performed it, with which principal; whether a workload or delegation relationship was involved.
+- Action, target object, tenant, and scope.
+- Before-and-after change content at an appropriate level, avoiding logging secrets.
+- Timestamp, outcome, request ID, and approval basis when present.
+- Privilege activation context or relevant authentication level.
 
-Không ghi mật khẩu, OTP, private key, token hoặc cookie phiên vào log. Kho kiểm toán cần được bảo vệ trước việc sửa hoặc xóa trái phép; quyền vận hành và quyền quản lý bằng chứng nên được phân chia phù hợp.
+Do not log passwords, OTPs, private keys, tokens, or session cookies. The audit store must be protected against unauthorized modification or deletion; operational permissions and evidence management permissions should be appropriately separated.
 
-Nếu administrator có quyền hạ tầng rất cao, chỉ giới hạn trong giao diện ứng dụng có thể chưa bảo vệ được log hoặc dữ liệu khỏi mọi đường truy cập. Cần đánh giá quyền thực tế ở các lớp lưu trữ, hệ điều hành và nền tảng, cùng cơ chế bảo vệ bằng chứng tương ứng.
+If an administrator has very high infrastructure permissions, restricting only inside the application UI may not protect logs or data from all access paths. Effective permissions across storage, operating system, and platform layers must be evaluated along with corresponding evidence protection mechanisms.
 
-## 11. Những tình huống cần tự phân tích
+## 11. Scenarios to analyze yourself
 
-| Tình huống | Điều cần nhận diện |
+| Scenario | What to identify |
 |---|---|
-| Quản trị tenant A sửa được tenant B | Phạm vi quản trị không được thực thi đầy đủ |
-| Người chỉ được cấp `reader` có thể tự cấp `platform-admin` | Tập quyền được phép cấp và đối tượng nhận chưa được giới hạn |
-| Help desk đặt lại MFA của quản trị viên chỉ từ một cuộc gọi | Quy trình khôi phục chưa bảo đảm đúng người và đúng thẩm quyền |
-| Quyền tạm thời hết hạn nhưng API vẫn chấp nhận token cũ | Cần xem thời gian hiệu lực và cơ chế thu hồi thực tế |
-| Phê duyệt cấp `reader` được dùng để cấp `editor` | Phê duyệt chưa được ràng buộc với nội dung thay đổi |
-| Một người dùng hai tài khoản để tự đề nghị và phê duyệt | Kiểm soát SoD chưa bảo đảm sự độc lập theo yêu cầu |
-| Tác vụ tự động dùng credential quản trị cá nhân dùng chung | Thiếu danh tính workload và trách nhiệm giải trình riêng |
-| Administrator có thể xóa log về chính thao tác của mình | Bằng chứng kiểm toán chưa được bảo vệ phù hợp |
+| Tenant A admin can modify tenant B | Administrative scope is not adequately enforced |
+| Someone only granted `reader` can self-grant `platform-admin` | Grantable permission set and target recipients are not restricted |
+| Help desk resets an administrator’s MFA from just a phone call | Recovery process does not ensure the right person and proper authority |
+| Temporary permission expires but API still accepts the old token | Must examine actual lifetime and effective revocation mechanisms |
+| Approval to grant `reader` is used to grant `editor` | Approval is not bound to the change content |
+| One person uses two accounts to self-request and self-approve | SoD control does not ensure required independence |
+| Automated job uses a shared personal administrative credential | Lacks dedicated workload identity and accountability |
+| Administrator can delete logs of their own operations | Audit evidence is not appropriately protected |
 
-Khi mô tả một administrator, hãy ghi rõ chủ thể, hành động được phép, đối tượng có thể tác động, tập quyền có thể cấp và điều kiện sử dụng. Quản lý được những giới hạn đó trong toàn bộ vòng đời giúp đặc quyền phục vụ công việc mà vẫn giữ được nguyên tắc ít quyền nhất và khả năng giải trình.
+When describing an administrator, explicitly state the subject, permitted actions, affectable objects, grantable permission set, and usage conditions. Managing those limits throughout the entire lifecycle keeps privileges serving the work while maintaining least privilege and accountability.

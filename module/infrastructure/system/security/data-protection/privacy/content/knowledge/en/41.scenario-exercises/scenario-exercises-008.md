@@ -1,115 +1,115 @@
-# Tích hợp dịch vụ gửi email
+# Integrating an Email Delivery Service
 
-## 1. Mục tiêu học tập và bối cảnh
+## 1. Learning Objectives and Context
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân tích luồng email từ lúc sản phẩm tạo yêu cầu gửi đến khi provider chuyển thư, nhận webhook và xử lý trạng thái.
-- Phân biệt email giao dịch, email dịch vụ, tiếp thị và khảo sát theo mục đích thực tế.
-- Xác định vai trò của tổ chức vận hành, nhà cung cấp email, bên nhận và bên xử lý tiếp theo.
-- Thiết kế payload tối thiểu, template an toàn, cơ chế suppression và kiểm tra lựa chọn trước khi gửi.
-- Bảo vệ địa chỉ, nội dung thư, danh sách người nhận, metadata, tracking pixel, link, log và webhook.
-- Xây dựng retention, deletion, quy trình thực hiện quyền của chủ thể dữ liệu và quản lý nhà cung cấp.
-- Thiết kế kiểm thử, giám sát và playbook ứng phó sự cố cho tích hợp email.
+- Analyze email flows from when the product creates a send request through provider delivery, webhook intake, and status handling.
+- Distinguish transactional emails, service notifications, marketing, and surveys by actual purpose.
+- Define roles of the operating organization, email provider, recipients, and onward subprocessors.
+- Design minimal payloads, safe templates, suppression mechanisms, and pre-send choice checks.
+- Protect email addresses, message bodies, recipient lists, metadata, tracking pixels, links, logs, and webhooks.
+- Establish retention, deletion, data subject rights workflows, and vendor governance.
+- Design testing, monitoring, and incident response playbooks for email integrations.
 
-Trong module SECURITY_DATA_PROTECTION_PRIVACY, quyền riêng tư cần được bảo vệ xuyên suốt vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, minh bạch, quyền của chủ thể dữ liệu, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động. Tích hợp dịch vụ gửi email là ví dụ điển hình: email là định danh, nội dung thư có thể nhạy cảm, tracking có thể tạo hồ sơ hành vi, còn webhook và log có thể lưu bản sao lâu hơn dự kiến.
+In the `SECURITY_DATA_PROTECTION_PRIVACY` module, privacy must be protected throughout the personal data lifecycle: purpose specification, collection minimization, transparency, data subject rights, Privacy by Design, sharing management, retention, deletion, and impact assessments. Email integration is a classic example: email addresses are identifiers, message bodies may be sensitive, tracking builds behavioral profiles, and webhooks/logs can retain copies longer than expected.
 
-**Tình huống:** nền tảng đặt lịch muốn gửi xác nhận, nhắc lịch và bản tin bằng dịch vụ email bên ngoài. Nhóm kỹ thuật đề xuất dùng chung một API key, gửi toàn bộ hồ sơ khách hàng để template tự chọn trường, bật tracking mặc định và lưu webhook vô thời hạn. Thiết kế này thuận tiện nhưng làm tăng phạm vi dữ liệu được chia sẻ, khó thực hiện lựa chọn và khó xử lý yêu cầu xóa.
+**Scenario:** a booking platform wants to send confirmations, reminders, and newsletters using an external email service. Engineering proposes sharing a single API key, passing the entire customer profile so templates pick fields freely, enabling default tracking, and storing webhooks indefinitely. That design is convenient, yet expands shared data scope, complicates honoring choices, and makes deletion requests hard to fulfill.
 
-> **Nguyên tắc:** trước mỗi lần gửi, hệ thống phải xác định mục đích, người nhận, dữ liệu tối thiểu và điều kiện cho phép. Sau khi gửi, tổ chức vẫn phải quản lý bản sao, metadata, tracking, webhook và yêu cầu quyền liên quan.
+> **Principle:** before every send, the system must establish purpose, recipient, minimal data, and authorization conditions. After sending, the organization must still manage copies, metadata, tracking, webhooks, and related rights requests.
 
-## 2. Xác định loại email và mục đích
+## 2. Identifying Email Types and Purposes
 
-Không nên gom mọi email vào một nhóm “email notification”. Loại thư và mục đích quyết định dữ liệu cần dùng, điều kiện gửi, nội dung, quyền từ chối và cách quản lý trạng thái.
+Do not lump every email under "email notifications." Message type and purpose determine required data, sending conditions, content, opt-out rights, and state management.
 
-| Loại thư | Mục đích ví dụ | Dữ liệu tối thiểu có thể cần | Điểm cần đánh giá |
-| --- | --- | --- | --- |
-| Xác nhận giao dịch | Xác nhận đặt lịch, đơn hàng, thay đổi tài khoản | Địa chỉ nhận, mã tham chiếu, trạng thái | Điều kiện xử lý giao dịch; tránh thêm quảng cáo không liên quan. |
-| Thông báo dịch vụ | Cảnh báo bảo mật, thay đổi dịch vụ, nhắc sự kiện | Địa chỉ nhận, loại sự kiện, thông tin cần hành động | Mức cần thiết, tính khẩn cấp, nội dung tối thiểu. |
-| Tiếp thị | Bản tin, ưu đãi, giới thiệu tính năng | Địa chỉ nhận, trạng thái lựa chọn, phân khúc được phép | Điều kiện tiếp thị, opt-in/opt-out và luật chống thư rác. |
-| Khảo sát | Thu phản hồi trải nghiệm | Địa chỉ hoặc mã mời, loại khảo sát | Có cần định danh không, có thể khảo sát ẩn danh không. |
-| Hỗ trợ | Trả lời yêu cầu người dùng | Địa chỉ, mã ticket, phần nội dung cần thiết | Tránh gửi hồ sơ nhạy cảm không cần thiết. |
-| Xác minh | Xác minh email, đặt lại mật khẩu | Địa chỉ, token ngắn hạn, metadata an toàn | Token không được ghi log; liên kết phải có thời hạn và đúng mục đích. |
+| Email Type | Example Purpose | Minimal Data Potentially Needed | Points to Assess |
+|---|---|---|---|
+| Transactional confirmation | Booking confirmation, orders, account changes | Recipient address, reference ID, status | Transaction processing conditions; avoid adding unrelated promos. |
+| Service notification | Security alerts, service changes, event reminders | Recipient address, event type, actionable info | Necessity, urgency, minimal content. |
+| Marketing | Newsletters, offers, feature promos | Recipient address, choice status, approved segment | Marketing conditions, opt-in/opt-out, and anti-spam laws. |
+| Survey | Collect experience feedback | Address or invite code, survey type | Is identification needed, or can surveys be anonymous? |
+| Support | Reply to user inquiries | Address, ticket ID, needed response details | Avoid sending unnecessary sensitive profile records. |
+| Verification | Email verification, password reset | Address, short-lived token, safe metadata | Never log tokens; links must expire and stay purpose-bound. |
 
-### 2.1. Email giao dịch không tự động cho phép tiếp thị
+### 2.1. Transactional Emails Do Not Automatically Permit Marketing
 
-Một người cung cấp email để nhận xác nhận đặt lịch không đồng nghĩa họ đã lựa chọn nhận bản tin quảng cáo. Hệ thống cần phân biệt mục đích giao dịch, thông báo dịch vụ, tiếp thị và khảo sát. Không thêm nội dung khuyến mại vào email giao dịch chỉ vì template có chỗ trống. Nếu muốn kết hợp nội dung, cần đánh giá mục đích, điều kiện xử lý, minh bạch và quy định chống thư rác áp dụng.
+Providing an email to receive a booking confirmation does not mean the person opted into promotional newsletters. Systems must separate transactional, service notification, marketing, and survey purposes. Never inject promotional banners into transactional emails simply because templates have space. If combining content, assess purposes, processing conditions, transparency, and applicable anti-spam regulations.
 
-### 2.2. Viết purpose statement
+### 2.2. Writing Purpose Statements
 
-Ví dụ:
+Example:
 
-> Sử dụng địa chỉ email đã xác nhận và mã lịch hẹn để gửi email xác nhận cùng thông báo thay đổi liên quan đến lịch đó. Không đưa chẩn đoán, ghi chú tư vấn hoặc dữ liệu tiếp thị vào luồng gửi giao dịch.
+> Use the verified email address and appointment reference ID to send booking confirmations and schedule-change notifications for that appointment. Exclude diagnoses, counseling notes, or marketing data from the transactional send pipeline.
 
-Một purpose statement rõ giúp quyết định field nào được gửi, template nào được dùng, ai có quyền gọi API và dữ liệu nào được giữ ở provider.
+A clear purpose statement dictates which fields get sent, which templates apply, who can invoke the API, and what data the provider retains.
 
-## 3. Xác định các bên và vai trò
+## 3. Determining Parties and Roles
 
-Tổ chức vận hành thường quyết định mục đích gửi thư. Nhà cung cấp email có thể xử lý dữ liệu thay mặt theo chỉ dẫn, nhưng vai trò thực tế phải được đánh giá theo từng hoạt động. Nhà cung cấp có thể xử lý một số dữ liệu theo chỉ dẫn và có hoạt động độc lập được điều chỉnh bởi điều khoản riêng.
+The operating organization usually determines the purpose of sending mail. The email provider may process data on instructions, yet actual roles must be assessed per activity. A provider might process some data under instructions while conducting independent operations governed by separate terms.
 
-| Bên | Vai trò cần xem xét | Điểm kiểm soát |
-| --- | --- | --- |
-| Người nhận | PII principal/recipient tùy dữ liệu và quan hệ | Được cung cấp thông tin và thực hiện quyền phù hợp. |
-| Tổ chức vận hành | Có thể là controller | Xác định mục đích, điều kiện xử lý, template, người nhận và retention. |
-| Email provider | Có thể là processor | Xử lý theo chỉ dẫn, bảo mật, giới hạn truy cập, retention và hỗ trợ sự cố. |
-| Cloud/queue provider | Có thể là processor hoặc bên xử lý tiếp theo | Bảo vệ message, queue, log và backup. |
-| Analytics/tracking vendor | Vai trò phụ thuộc hoạt động | Kiểm soát pixel, click tracking, định danh và sử dụng tiếp. |
+| Party | Role to Assess | Control Points |
+|---|---|---|
+| Recipient | PII principal/recipient depending on data and relationship | Provided notices and enabled to exercise applicable rights. |
+| Operating organization | Likely controller | Defines purpose, processing conditions, templates, recipients, and retention. |
+| Email provider | Likely processor | Processes per instructions, security, access limits, retention, and incident support. |
+| Cloud/queue provider | Likely processor or subprocessor | Protects messages, queues, logs, and backups. |
+| Analytics/tracking vendor | Role depends on activity | Controls pixels, click tracking, identifiers, and secondary uses. |
 
-Không gán vai trò chỉ từ tên sản phẩm hoặc tiêu đề hợp đồng. Hãy xem ai quyết định mục đích, ai quyết định phương tiện quan trọng, ai chỉ làm theo chỉ dẫn và nhà cung cấp có dùng dữ liệu cho mục đích riêng không.
+Never assign roles based solely on product names or contract headers. Examine who sets purposes, who decides essential means, who strictly follows instructions, and whether the vendor uses data for its own purposes.
 
-### 3.1. Kiểm tra hợp đồng và hoạt động thực tế
+### 3.1. Verify Contracts and Real Operations
 
-Trước khi tích hợp, cần xem xét:
-- Phạm vi dịch vụ và loại dữ liệu nhà cung cấp nhận.
-- Hướng dẫn xử lý và quyền truy cập của nhân viên nhà cung cấp.
-- Subprocessor, vị trí xử lý và chuyển dữ liệu.
-- Cấu hình lưu nội dung, metadata, suppression list và event logs.
-- Thời hạn lưu, xóa/trả dữ liệu và quy trình kết thúc dịch vụ.
-- Thông báo, hợp tác khi xảy ra sự cố và hỗ trợ quyền của chủ thể.
-- Việc sử dụng dữ liệu cho analytics, benchmarking, quảng cáo hoặc huấn luyện mô hình nếu có.
+Before integrating, examine:
+- Service scope and data categories received by the vendor.
+- Processing instructions and vendor staff access permissions.
+- Subprocessors, processing locations, and data transfers.
+- Storage configs for message contents, metadata, suppression lists, and event logs.
+- Retention periods, deletion/return procedures, and offboarding workflows.
+- Incident notification/cooperation and assistance with subject rights.
+- Any use of data for analytics, benchmarking, ads, or model training.
 
-Điều khoản hợp đồng cần khớp cấu hình và thực tế vận hành. Một câu cam kết “bảo mật dữ liệu” không thay cho việc kiểm tra tracking, retention và quyền truy cập.
+Contract terms must align with actual configurations and operations. A blanket "data security" pledge does not replace inspecting tracking, retention, and access rights.
 
-## 4. Data flow của tích hợp email
+## 4. Data Flow of an Email Integration
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng thực hiện hành động"] --> B["Ứng dụng / API nghiệp vụ"]
-    B --> C["Kiểm tra mục đích và trạng thái lựa chọn"]
-    C --> D["Tạo payload tối thiểu"]
+    A["User performs action"] --> B["App / business API"]
+    B --> C["Check purpose and choice state"]
+    C --> D["Build minimal payload"]
     D --> E["Email queue"]
     E --> F["Email worker"]
     F --> G["Email provider API"]
-    G --> H["Mailbox người nhận"]
+    G --> H["Recipient mailbox"]
     G --> I["Provider events / webhook"]
     I --> J["Webhook gateway"]
     J --> K["Event processor"]
     K --> L["Suppression / delivery status"]
     K --> M["Audit metadata"]
     B --> N["Data inventory / rights workflow"]
-    N --> O["Retention và deletion jobs"]
+    N --> O["Retention and deletion jobs"]
 ~~~
 
-Sơ đồ là mô hình tham khảo. Hệ thống thật có thể cần bổ sung cache, dead-letter queue, dashboard provider, export, backup và tracking vendor.
+This diagram is a reference model. Production systems may add caches, dead-letter queues, provider dashboards, exports, backups, and tracking vendors.
 
-| Điểm | Dữ liệu có thể tồn tại | Rủi ro |
-| --- | --- | --- |
-| Database ứng dụng | Email, preference, nội dung giao dịch, mã tham chiếu | Dùng vượt mục đích hoặc truy cập quá rộng. |
-| Queue | Người nhận, template, biến nội dung, retry metadata | Message tồn đọng sau khi rút lựa chọn hoặc xóa. |
-| Worker | Payload, API key, lỗi provider | Raw payload xuất hiện trong log/tracing. |
-| Provider | Recipient, nội dung, IP/metadata, delivery status | Bên nhận/xử lý tiếp có bản sao và retention riêng. |
-| Mailbox | Email thực tế, attachment, link | Người nhận chuyển tiếp hoặc lưu trữ. |
-| Tracking | Open pixel, click, device/browser signal | Theo dõi hành vi và liên kết với hồ sơ. |
-| Webhook | Event ID, loại sự kiện, URL, timestamp | Replay, giả mạo, duplicate hoặc lưu payload quá lâu. |
-| Analytics | Số liệu gửi, mở, click, bounce | Xây dựng hồ sơ hành vi vượt mục đích. |
+| Hop | Data Potentially Stored | Risk |
+|---|---|---|
+| App database | Email, preferences, transaction details, reference IDs | Use beyond purpose or overly broad access. |
+| Queue | Recipient, template, content variables, retry metadata | Stale messages linger after withdrawal or deletion. |
+| Worker | Payload, API keys, provider errors | Raw payloads leak into logs/tracing. |
+| Provider | Recipient, content, IP/metadata, delivery status | Subprocessors hold separate copies and retention. |
+| Mailbox | Actual email, attachments, links | Recipients forward or archive externally. |
+| Tracking | Open pixels, clicks, device/browser signals | Behavioral tracking and profile linkage. |
+| Webhook | Event ID, event type, URL, timestamp | Replay, spoofing, duplicates, or over-retaining payloads. |
+| Analytics | Send, open, click, bounce metrics | Behavioral profiling beyond stated purpose. |
 
-## 5. Thiết kế data minimization cho payload
+## 5. Payload Data Minimization Design
 
-Không gửi nguyên hồ sơ người dùng cho email provider. Tạo payload riêng cho từng loại thư, chỉ gồm field cần thiết.
+Never send entire user profiles to an email provider. Build dedicated payloads per message type containing only required fields.
 
-### 5.1. Payload tối thiểu
+### 5.1. Minimal Payload
 
-Ví dụ email xác nhận lịch:
+Appointment confirmation example:
 
 ~~~json
 {
@@ -121,26 +121,26 @@ Ví dụ email xác nhận lịch:
   "variables": {
     "appointment_reference": "apt_demo_104",
     "scheduled_at": "2026-12-10T09:00:00+07:00",
-    "service_name": "Tư vấn trực tuyến"
+    "service_name": "Online Consultation"
   },
   "purpose_code": "appointment_confirmation"
 }
 ~~~
 
-Dữ liệu trên là giả. Ngay cả mã lịch và tên dịch vụ cũng cần đánh giá xem có làm lộ loại dịch vụ nhạy cảm không. Có thể dùng link đăng nhập để xem chi tiết thay vì đưa thông tin nhạy cảm vào subject hoặc body.
+This data is synthetic. Even appointment IDs and service names must be checked to ensure they do not reveal sensitive service categories. Consider using an authenticated login link to view details rather than placing sensitive info in subjects or bodies.
 
-Không gửi các trường sau nếu không thật sự cần:
-- Họ tên đầy đủ khi lời chào chung là đủ.
-- Ngày sinh, địa chỉ nhà, số giấy tờ.
-- Chẩn đoán, ghi chú khám, thông tin sức khỏe.
-- Lịch sử mua hàng hoặc hành vi duyệt web.
-- Toàn bộ hồ sơ khách hàng.
-- Token phiên, mật khẩu, API key hoặc secret.
-- Thuộc tính nội bộ phục vụ phân tích/chấm điểm.
+Exclude the following unless strictly needed:
+- Full names when a generic greeting suffices.
+- Birth dates, home addresses, ID numbers.
+- Diagnoses, clinical notes, health information.
+- Purchase histories or browsing behavior.
+- Full customer profiles.
+- Session tokens, passwords, API keys, or secrets.
+- Internal analytics/scoring attributes.
 
-### 5.2. Projection và allowlist tại producer
+### 5.2. Projection and Allowlisting at the Producer
 
-Không serialize toàn bộ entity hoặc dùng object spread. Tạo object mới chỉ gồm trường được phép.
+Never serialize full entities or use object spreads. Construct a new object containing strictly permitted fields.
 
 ~~~typescript
 type AppointmentEmailPayload = {
@@ -171,127 +171,127 @@ function toAppointmentEmailPayload(record: {
 }
 ~~~
 
-Đây là ví dụ minh họa. Hàm xác thực địa chỉ, kiểm tra mục đích, trạng thái người nhận và quyền gọi provider phải được thực hiện trong service có thẩm quyền. Hàm tạo message reference là giả định, không phải API tiêu chuẩn.
+This is an illustrative example. Address validation, purpose checks, recipient state checks, and provider call authorization must happen in an authoritative service. `createOpaqueMessageReference()` is fictional, not a standard API.
 
-## 6. Quản lý địa chỉ email và trạng thái xác minh
+## 6. Managing Email Addresses and Verification States
 
-Địa chỉ email thường là dữ liệu cá nhân và có thể là định danh đăng nhập. Cần kiểm soát tính chính xác và cách sử dụng.
+Email addresses are typically personal data and often login identifiers. Control accuracy and usage.
 
-- Chuẩn hóa định dạng theo chính sách mà không tự thay đổi ý nghĩa địa chỉ.
-- Xác minh quyền kiểm soát địa chỉ trước các thao tác nhạy cảm phù hợp.
-- Tránh hiển thị email đầy đủ trong dashboard, ticket hoặc log nếu không cần.
-- Giới hạn ai có thể xem, thay đổi hoặc export địa chỉ.
-- Ghi nguồn và thời điểm xác minh khi cần.
-- Xử lý bounce, địa chỉ lỗi và thay đổi địa chỉ.
-- Không coi việc một người từng nhận email là bằng chứng họ đã đồng ý mọi mục đích.
+- Normalize formatting per policy without altering address semantics.
+- Verify address control before appropriate sensitive operations.
+- Avoid displaying full emails in dashboards, tickets, or logs unless needed.
+- Restrict who can view, change, or export addresses.
+- Record verification source and timestamp where needed.
+- Handle bounces, invalid addresses, and address updates.
+- Never treat past email receipt as proof the person consented to all purposes.
 
-Một địa chỉ có thể được chia sẻ trong gia đình, nhóm hoặc tổ chức. Email gửi tới địa chỉ đó có nguy cơ được người khác đọc; cần cân nhắc nội dung, nhất là dữ liệu sức khỏe, tài chính, pháp lý hoặc trẻ em.
+An address may be shared across a family, team, or organization. Emails sent there risk being read by others; weigh content carefully, especially for health, financial, legal, or children's data.
 
-## 7. Preference, consent và suppression
+## 7. Preferences, Consent, and Suppression
 
-**Preference** mô tả lựa chọn hoặc trạng thái nhận thông tin theo mục đích/kênh. **Suppression list** là cơ chế ngăn gửi đến địa chỉ/đối tượng theo lý do xác định, ví dụ unsubscribe, complaint hoặc địa chỉ không hợp lệ.
+**Preferences** reflect choices or states for receiving communications by purpose/channel. A **suppression list** blocks sending to an address/subject for defined reasons such as unsubscribes, complaints, or invalid addresses.
 
-| Trạng thái | Ý nghĩa |
-| --- | --- |
-| Transactional eligibility | Điều kiện gửi email giao dịch cụ thể theo mục đích và quy định áp dụng. |
-| Marketing preference | Trạng thái lựa chọn tiếp thị theo kênh và mục đích. |
-| Unsubscribe | Người nhận từ chối một hoặc nhiều loại tiếp thị theo phạm vi đã xác định. |
-| Complaint suppression | Provider ghi nhận người nhận báo thư rác; cần ngăn gửi tiếp theo chính sách. |
-| Hard bounce | Địa chỉ không nhận được thư; không retry vô hạn. |
-| Invalid/unknown | Chưa xác minh hoặc trạng thái chưa rõ; không suy diễn thành cho phép. |
-| Legal/operational restriction | Hạn chế theo chính sách hoặc nghĩa vụ được xác định. |
+| Status | Meaning |
+|---|---|
+| Transactional eligibility | Conditions to send specific transactional emails under purpose and applicable rules. |
+| Marketing preference | Marketing choice state by channel and purpose. |
+| Unsubscribe | Recipient opted out of one or more marketing categories within defined scope. |
+| Complaint suppression | Provider flagged a spam complaint; must block further sends per policy. |
+| Hard bounce | Address cannot receive mail; do not retry indefinitely. |
+| Invalid/unknown | Unverified or unclear state; never infer permission. |
+| Legal/operational restriction | Restrictions under defined policy or obligations. |
 
-Không dùng một boolean subscribed cho mọi email. Không coi unsubscribe tiếp thị tự động là từ chối mọi thông báo thiết yếu; ngược lại, không dùng nhãn transactional để lách lựa chọn tiếp thị. Mỗi loại gửi phải có quy tắc riêng và được privacy/legal review khi cần.
+Never use a single `subscribed` boolean for all emails. Do not treat marketing unsubscribes as rejecting essential security alerts; conversely, never abuse transactional labels to bypass marketing choices. Each send category needs dedicated rules and privacy/legal review when warranted.
 
-### 7.1. Kiểm tra trạng thái ngay trước khi gửi
+### 7.1. Check Status Immediately Before Sending
 
-Trạng thái có thể thay đổi sau khi message vào queue. Vì vậy:
-1. Khi tạo message, lưu mã purpose và tham chiếu phiên bản preference.
-2. Trước provider call, kiểm tra trạng thái gửi và suppression mới nhất.
-3. Nếu đã rút lựa chọn cho mục đích liên quan, hủy message chưa gửi.
-4. Dùng idempotency key để retry không tạo thư trùng.
-5. Khi provider báo complaint hoặc unsubscribe, cập nhật trạng thái ở hệ thống nguồn.
-6. Xác định cách xử lý message retry, scheduled hoặc đã được provider chấp nhận.
+States can change after a message enters a queue. Therefore:
+1. When enqueueing a message, store the purpose code and preference version reference.
+2. Right before calling the provider, check the latest delivery eligibility and suppression state.
+3. If the choice for that purpose was withdrawn, cancel the unsent message.
+4. Use idempotency keys so retries do not create duplicate emails.
+5. When providers report complaints or unsubscribes, update the authoritative source system.
+6. Define how to handle retrying, scheduled, or already provider-accepted messages.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu gửi email"] --> B["Xác định purpose và loại thư"]
-    B --> C["Kiểm tra người nhận và địa chỉ"]
-    C --> D{"Có điều kiện gửi?"}
-    D -->|"Không / chưa rõ"| E["Không gửi, ghi lý do tối thiểu"]
-    D -->|"Có"| F["Kiểm suppression và preference"]
-    F --> G{"Được phép theo policy?"}
-    G -->|"Không"| E
-    G -->|"Có"| H["Tạo payload allowlist"]
-    H --> I["Gửi qua provider"]
-    I --> J["Xử lý status/webhook"]
+    A["Email send request"] --> B["Identify purpose and email type"]
+    B --> C["Verify recipient and address"]
+    C --> D{"Eligible to send?"}
+    D -->|"No / unclear"| E["Do not send; log minimal reason"]
+    D -->|"Yes"| F["Check suppression and preferences"]
+    F --> G{"Permitted by policy?"}
+    G -->|"No"| E
+    G -->|"Yes"| H["Build allowlisted payload"]
+    H --> I["Send via provider"]
+    I --> J["Process status/webhooks"]
 ~~~
 
-Việc kiểm tra phải được thực thi phía server, không dựa vào UI hoặc checkbox do client gửi mà không xác minh.
+Checks must run server-side; never rely on unverified UI states or client-submitted checkboxes.
 
-## 8. Template, subject và nội dung email
+## 8. Templates, Subjects, and Email Content
 
-Email có thể xuất hiện trên màn hình khóa, thiết bị dùng chung, bản xem trước hoặc được chuyển tiếp. Subject và preview text cũng có thể làm lộ dữ liệu.
+Emails can appear on lock screens, shared devices, previews, or get forwarded. Subject lines and preview text can leak data.
 
-Ưu tiên:
-- Subject trung tính, không tiết lộ chẩn đoán, dịch vụ nhạy cảm hoặc nội dung yêu cầu.
-- Chỉ đưa thông tin cần để người nhận nhận biết sự kiện.
-- Dùng liên kết bảo mật để xem chi tiết sau xác thực khi phù hợp.
-- Không đưa token dài hạn hoặc dữ liệu nhạy cảm vào query string.
-- Giới hạn thời hạn link xác minh/đặt lại mật khẩu và đúng mục đích.
-- Hạn chế attachment chứa hồ sơ; khi cần có kênh bảo vệ và kiểm soát người nhận.
-- Kiểm thử template với dữ liệu thiếu, ký tự đặc biệt và hộp thư dùng chung.
+Prioritize:
+- Neutral subjects; avoid naming diagnoses, sensitive services, or inquiry contents.
+- Include only enough detail for the recipient to recognize the event.
+- Use authenticated secure links to view details when appropriate.
+- Exclude long-lived tokens or sensitive data from query strings.
+- Enforce tight expirations and strict purpose scoping on verification/reset links.
+- Avoid attachments containing profiles; if essential, protect the channel and verify recipients.
+- Test templates against missing values, special characters, and shared mailboxes.
 
-Ví dụ nội dung an toàn hơn:
+Safer content example:
 
-**Subject:** Có cập nhật về lịch hẹn của bạn
+**Subject:** Update regarding your appointment
 
 **Body:**
 
-> Chúng tôi đã cập nhật thông tin lịch hẹn theo yêu cầu. Đăng nhập vào tài khoản qua ứng dụng hoặc trang web chính thức để xem chi tiết. Nếu bạn không thực hiện thay đổi này, hãy liên hệ bộ phận hỗ trợ qua kênh chính thức.
+> We updated your appointment details as requested. Sign in to your account via the official app or website to view details. If you did not make this change, contact support through official channels.
 
-Nội dung thật cần có đầu mối hỗ trợ phù hợp. Thông điệp chung không được che giấu cảnh báo an toàn quan trọng.
+Real messages require proper support contacts. Generic copy must never obscure critical security alerts.
 
-### 8.1. Template injection và dữ liệu không tin cậy
+### 8.1. Template Injection and Untrusted Data
 
-- Escape HTML và URL theo ngữ cảnh.
-- Không cho phép người dùng chèn raw HTML hoặc script.
-- Không dùng input tự do làm header, subject hoặc địa chỉ nhận nếu thiếu validation.
-- Chặn CRLF/header injection.
-- Không để template truy xuất tùy ý toàn bộ hồ sơ.
-- Version hóa template và review thay đổi trước phát hành.
+- Context-aware HTML and URL escaping.
+- Never allow users to inject raw HTML or scripts.
+- Never pass unvalidated free text into headers, subjects, or recipient fields.
+- Prevent CRLF/header injection.
+- Never allow templates to query full profiles arbitrarily.
+- Version templates and review changes before release.
 
-## 9. Tracking pixel, open tracking và click tracking
+## 9. Tracking Pixels, Open Tracking, and Click Tracking
 
-Dịch vụ email có thể cung cấp tracking mở thư, click link, thiết bị hoặc vị trí gần đúng. Đây có thể là hoạt động xử lý dữ liệu cá nhân và tạo hồ sơ hành vi.
+Email providers may offer open tracking, click tracking, device detection, or approximate location. This can constitute personal data processing and behavioral profiling.
 
-Rủi ro gồm pixel ghi thời điểm mở, IP hoặc user agent; link redirect có mã người nhận; click liên kết với tài khoản; tín hiệu kết hợp suy ra thời gian hoạt động; analytics được lưu lâu hơn dữ liệu giao dịch.
+Risks include pixels logging open timestamps, IPs, or user agents; redirect links carrying recipient codes; clicks linking to accounts; combined signals revealing daily routines; and analytics outliving transactional data.
 
-Trước khi bật tracking, hãy hỏi:
-1. Có thực sự cần để đạt mục tiêu đã xác định không?
-2. Có thể dùng số đếm tổng hợp không gắn định danh không?
-3. Tracking có cần cho email giao dịch không?
-4. Điều kiện xử lý, notice và lựa chọn áp dụng là gì?
-5. Có thể tắt theo loại thư hoặc nhóm người nhận không?
-6. Identifier tồn tại bao lâu và ai truy cập?
-7. Provider có dùng dữ liệu cho mục đích khác không?
+Before enabling tracking, ask:
+1. Is it genuinely needed for a defined goal?
+2. Can non-identifying aggregate counts suffice?
+3. Is tracking necessary for transactional emails?
+4. What are applicable processing conditions, notices, and choices?
+5. Can it be disabled per message type or recipient group?
+6. How long do identifiers persist and who accesses them?
+7. Does the provider use tracking data for its own purposes?
 
-Không bật open/click tracking mặc định chỉ vì SDK có sẵn. Có thể chỉ đo delivery/bounce ở mức kỹ thuật hoặc aggregate theo chiến dịch nếu đủ cho mục đích.
+Never leave open/click tracking on by default merely because an SDK provides it. Measuring technical delivery/bounces or campaign-level aggregates may be sufficient.
 
-## 10. Bảo mật API key và quyền gọi provider
+## 10. Securing API Keys and Provider Permissions
 
-API key có thể cho phép gửi thư, đọc trạng thái, quản lý danh sách, thay đổi template hoặc export dữ liệu. Không xem mọi key có cùng mức rủi ro.
+API keys can authorize sending mail, reading statuses, managing lists, editing templates, or exporting data. Not all keys carry equal risk.
 
-- Dùng secret manager hoặc cơ chế quản lý secret được phê duyệt.
-- Không commit key vào source, file cấu hình chia sẻ hoặc log.
-- Tách key theo môi trường và chức năng; dùng quyền tối thiểu.
-- Hạn chế quyền đọc danh sách người nhận, nội dung và export.
-- Xoay và thu hồi key theo quy trình; xác minh key cũ mất hiệu lực.
-- Kiểm soát dashboard provider và MFA nếu có.
-- Theo dõi thay đổi template, sender domain, suppression và webhook endpoint.
-- Không dùng chung key production trong môi trường local/test.
+- Use a secret manager or approved secret management system.
+- Never commit keys into source code, shared config files, or logs.
+- Separate keys by environment and function; apply least privilege.
+- Restrict permissions to read recipient lists, message bodies, and exports.
+- Rotate and revoke keys per procedure; verify old keys stop working.
+- Secure provider dashboards with MFA where available.
+- Monitor changes to templates, sender domains, suppression lists, and webhook endpoints.
+- Never share production keys in local/test environments.
 
-Ví dụ cấu hình placeholder:
+Placeholder config example:
 
 ~~~text
 EMAIL_PROVIDER_API_KEY=<secret-from-secret-manager>
@@ -300,24 +300,24 @@ EMAIL_TEMPLATE_VERSION=appointment-confirmation-v2
 EMAIL_WEBHOOK_SECRET=<secret-from-secret-manager>
 ~~~
 
-Các placeholder trên không phải secret thật. Hệ thống phải tải secret qua runtime secret manager, không ghi giá trị vào repository, command history hoặc log.
+These placeholders are not real secrets. Systems must load secrets at runtime from a secret manager without recording values in repositories, command histories, or logs.
 
-## 11. Webhook: xác thực, chống replay và xử lý idempotent
+## 11. Webhooks: Verification, Anti-Replay, and Idempotency
 
-Provider có thể gửi webhook cho delivered, bounced, deferred, complained, unsubscribed hoặc opened/clicked nếu bật tracking.
+Providers may send webhooks for `delivered`, `bounced`, `deferred`, `complained`, `unsubscribed`, or `opened`/`clicked` if tracking is active.
 
-### 11.1. Kiểm tra webhook
+### 11.1. Webhook Checks
 
-- Xác minh chữ ký theo cơ chế chính thức của provider.
-- Kiểm timestamp và cửa sổ chấp nhận để giảm replay.
-- Dùng event ID hoặc idempotency key để chống xử lý trùng.
-- Kiểm tra event type và schema; từ chối field không hợp lệ.
-- Không tin email hoặc trạng thái trong payload nếu chưa xác minh nguồn.
-- Không để webhook tạo quyền gửi lại hoặc thay đổi mục đích.
-- Giới hạn tốc độ, kích thước và loại nội dung.
-- Không ghi raw payload chứa PII vào access log hoặc error tracking.
+- Verify signatures using the provider's official mechanism.
+- Check timestamps and acceptance windows to mitigate replay attacks.
+- Use event IDs or idempotency keys to prevent duplicate processing.
+- Validate event types and schemas; reject unexpected fields.
+- Never trust emails or statuses in payloads without verifying the origin.
+- Never let webhooks trigger re-sends or alter purposes.
+- Enforce rate, payload size, and content-type limits.
+- Never write raw PII payloads into access logs or error trackers.
 
-### 11.2. Ví dụ xử lý giả lập
+### 11.2. Simulated Handler Example
 
 ~~~typescript
 type ProviderEvent = {
@@ -356,258 +356,258 @@ async function handleProviderEvent(
 }
 ~~~
 
-Đây là mã giả. Việc ghi processing/processed cần transaction hoặc cơ chế tương đương. Nếu worker dừng giữa chừng, phải có retry an toàn và cách phát hiện trạng thái chưa hoàn tất.
+This is pseudocode. Recording processing/processed states requires transactions or equivalent atomicity. If a worker crashes mid-flight, safe retries and incomplete-state detection are required.
 
-## 12. Queue, retry và idempotency
+## 12. Queues, Retries, and Idempotency
 
-Email queue thường chứa địa chỉ nhận, template, biến nội dung và metadata. Nếu giữ message quá lâu hoặc retry sai, hệ thống có thể gửi sau khi người dùng thay đổi lựa chọn.
+Email queues often hold recipient addresses, templates, content variables, and metadata. Retaining messages too long or retrying improperly can send emails after choices change.
 
-Kiểm soát cần thiết:
-- Gắn purpose code và message reference cho mỗi message.
-- Không đặt raw PII vào tên queue, metric label hoặc trace baggage.
-- TTL cho message chờ xử lý.
-- Re-check preference/suppression trước provider call.
-- Idempotency key ổn định trong phạm vi một message logic.
-- Retry có backoff, giới hạn số lần và xử lý dead-letter.
-- Khi hủy message, xác minh queue, worker và provider schedule không tiếp tục gửi.
-- Có quy trình dọn message hết hạn hoặc message gắn với tài khoản đã đóng khi phù hợp.
+Required controls:
+- Attach purpose codes and message references to each message.
+- Never put raw PII into queue names, metric labels, or trace baggage.
+- Enforce TTLs on pending messages.
+- Re-check preferences/suppression prior to provider calls.
+- Use a stable idempotency key scoped to one logical message.
+- Backoff retries with max attempt caps and dead-letter handling.
+- When canceling messages, verify queues, workers, and provider schedules do not proceed.
+- Purge expired messages or messages tied to closed accounts where appropriate.
 
-### 12.1. Race condition giữa unsubscribe và queue
+### 12.1. Race Condition Between Unsubscribe and Queue
 
-Giả sử người dùng rút lựa chọn lúc 10:00, còn message tiếp thị vào queue lúc 09:58. Nếu worker chỉ kiểm tra khi enqueue, thư vẫn có thể gửi lúc 10:05.
+Suppose a user withdraws consent at 10:00 while a marketing message entered the queue at 09:58. If workers check status only at enqueue time, the email still goes out at 10:05.
 
-Biện pháp:
-1. Cập nhật trạng thái ở nguồn dữ liệu chuẩn.
-2. Phát tín hiệu hủy hoặc đánh dấu message chưa gửi là không hợp lệ.
-3. Worker kiểm tra trạng thái mới nhất ngay trước provider call.
-4. Dùng cơ chế đồng bộ phù hợp để xử lý thay đổi đồng thời.
-5. Ghi bằng chứng message bị hủy mà không lưu nội dung thư.
+Mitigations:
+1. Update state in the authoritative data store.
+2. Emit cancellation signals or invalidate unsent messages.
+3. Workers check latest state immediately before calling the provider.
+4. Use appropriate concurrency controls for simultaneous updates.
+5. Log cancellation evidence without storing message content.
 
-Không thể thu hồi email đã được provider chấp nhận hoặc đã đến mailbox chỉ bằng cách xóa message khỏi queue.
+Once accepted by the provider or delivered to a mailbox, removing the message from your queue cannot recall it.
 
-## 13. Kiểm soát người nhận và lỗi gửi nhầm
+## 13. Recipient Controls and Misdirected Sends
 
-Rủi ro lớn trong email là gửi thông tin cho sai người hoặc làm lộ địa chỉ của người khác.
+Major email risks include sending info to the wrong person or exposing other recipients' addresses.
 
-- Không dùng To/CC cho danh sách người nhận độc lập; dùng gửi riêng hoặc cơ chế phù hợp với use case.
-- Xác định recipient theo tài khoản/giao dịch đã xác minh, không tin email client tự gửi tại thời điểm gửi.
-- Kiểm tra thay đổi địa chỉ và trạng thái xác minh.
-- Tránh ghép danh sách recipient từ nhiều tenant hoặc môi trường.
-- Kiểm tra attachment, template variables và link trước khi gửi.
-- Dùng dữ liệu giả trong staging; chặn staging gửi tới người thật ngoài allowlist.
-- Có phê duyệt bổ sung cho chiến dịch lớn hoặc nhóm nhạy cảm.
-- Tránh đưa tên/email người nhận vào URL công khai hoặc file log.
+- Never put independent recipients in `To`/`CC`; send individually or use appropriate mechanisms per use case.
+- Derive recipients from verified account/transaction records; never trust client-supplied emails at send time.
+- Check address changes and verification status.
+- Avoid merging recipient lists across tenants or environments.
+- Inspect attachments, template variables, and links before sending.
+- Use synthetic data in staging; block staging from emailing real people outside an allowlist.
+- Require extra approval for large campaigns or sensitive groups.
+- Avoid putting recipient names/emails in public URLs or logs.
 
-Với chiến dịch hàng loạt, cần tách phân khúc được phép, danh sách suppression, bounce/complaint, người chưa xác minh và danh sách thử nghiệm. Trước khi gửi, kiểm tra số lượng, nguồn danh sách, mục đích, template và cách xử lý lỗi. Có pause/kill switch nếu phát hiện gửi nhầm.
+For bulk campaigns, separate eligible segments, suppression lists, bounces/complaints, unverified addresses, and test lists. Before sending, verify counts, list sources, purposes, templates, and error handling. Have a pause/kill switch ready if misdirected sends occur.
 
-## 14. Log, audit và observability
+## 14. Logging, Auditing, and Observability
 
-Không log raw email body, token, API key hoặc toàn bộ recipient list chỉ để debug.
+Never log raw email bodies, tokens, API keys, or full recipient lists for debugging.
 
-Metadata tối thiểu có thể gồm:
-- Message reference opaque.
-- Purpose code và template version.
+Minimal metadata may include:
+- Opaque message reference.
+- Purpose code and template version.
 - Provider request/event ID.
-- Trạng thái accepted, delivered, bounced hoặc suppressed.
-- Thời điểm và mã lỗi chuẩn hóa.
-- Service/tenant code nếu cần và được bảo vệ.
-- Phiên bản policy/preference đã kiểm tra.
-- Kết quả xác minh webhook.
+- Status (`accepted`, `delivered`, `bounced`, or `suppressed`).
+- Timestamps and standardized error codes.
+- Protected service/tenant codes if needed.
+- Checked policy/preference version.
+- Webhook verification outcome.
 
-Hạn chế email đầy đủ trong log chung, subject/body, attachment, reset token, tracking URL có identifier và raw provider response chứa PII.
+Restrict full emails in general logs, subjects/bodies, attachments, reset tokens, identifying tracking URLs, and raw provider responses containing PII.
 
-Phân biệt audit với analytics. Audit phục vụ kiểm tra hành động, quyền và quyết định; analytics phục vụ phân tích theo mục đích riêng. Hai loại dữ liệu có quyền truy cập, retention và mức chi tiết khác nhau. Không sao chép toàn bộ audit sang analytics chỉ vì dashboard tiện.
+Distinguish auditing from analytics. Auditing verifies actions, permissions, and decisions; analytics measures metrics for separate purposes. They differ in access permissions, retention, and granularity. Never copy audit logs into analytics simply for dashboard convenience.
 
-## 15. Retention và deletion xuyên vòng đời email
+## 15. Retention and Deletion Across the Email Lifecycle
 
-| Tài sản | Câu hỏi retention/deletion |
-| --- | --- |
-| Địa chỉ email nguồn | Còn cần cho tài khoản/giao dịch? Cách sửa hoặc xóa? |
-| Preference/suppression | Cần giữ thông tin tối thiểu nào để tôn trọng lựa chọn và ngăn gửi lại? |
-| Payload queue | TTL và xử lý khi message hủy/hết hạn? |
-| Provider content | Provider giữ body/recipient bao lâu? Có thể xóa hoặc giới hạn truy cập không? |
-| Delivery event | Cần lưu chi tiết hay chỉ trạng thái tổng hợp? |
-| Tracking | Mục đích, định danh và thời hạn? |
-| Webhook raw body | Có thể chỉ giữ metadata chuẩn hóa không? |
-| Log/tracing | Retention riêng và masking? |
-| Export/report | Ai nhận, link hết hạn và bản sao? |
-| Backup | Khi restore, dữ liệu đã xóa có được xử lý đúng không? |
-| Mailbox người nhận | Tổ chức thường không kiểm soát được bản sao sau khi giao thư. |
+| Asset | Retention/Deletion Questions |
+|---|---|
+| Source email address | Still needed for account/transactions? How is it updated or deleted? |
+| Preferences/suppression | What minimal info must remain to honor choices and prevent re-sending? |
+| Queue payloads | TTL and cleanup for canceled/expired messages? |
+| Provider contents | How long does the provider keep bodies/recipients? Can they be deleted or restricted? |
+| Delivery events | Need granular records or only aggregate statuses? |
+| Tracking | Purpose, identifiers, and lifespan? |
+| Raw webhook bodies | Can only standardized metadata be kept? |
+| Logs/tracing | Separate retention and masking? |
+| Exports/reports | Recipients, link expiration, and copies? |
+| Backups | Upon restore, are deleted records handled properly? |
+| Recipient mailbox | Organizations typically lack control over copies post-delivery. |
 
-### 15.1. Suppression list và yêu cầu xóa
+### 15.1. Suppression Lists and Erasure Requests
 
-Một tình huống cần cân nhắc: người dùng yêu cầu xóa địa chỉ email khỏi hệ thống, nhưng tổ chức vẫn cần dấu hiệu tối thiểu để không tiếp tục gửi tiếp thị trái lựa chọn đã rút.
+A nuance to evaluate: a user requests deleting their email address, yet the organization needs a minimal marker so it does not keep sending marketing against their withdrawn choice.
 
-Cần xác định mục đích và điều kiện giữ suppression; có thể giữ trạng thái hoặc token hóa thay email đầy đủ không; ai truy cập; thời hạn; căn cứ/ngoại lệ theo quy định; cách tách suppression khỏi hồ sơ marketing; bằng chứng dữ liệu không bị dùng để gửi hoặc lập hồ sơ tiếp thị.
+Determine the purpose and retention conditions for suppression; whether a state or hashed/tokenized form can replace plaintext emails; access limits; duration; applicable statutory/exception basis; isolating suppression from marketing profiles; and evidence proving suppression data is never used for sending or profiling.
 
-Không xóa suppression rồi vô tình nhập lại địa chỉ từ nguồn cũ và gửi tiếp thư mà người dùng đã từ chối.
+Never delete suppression records only to accidentally re-import the address from an old source and email someone who opted out.
 
-### 15.2. Giới hạn khả năng thu hồi
+### 15.2. Recall Limitations
 
-Tổ chức có thể quản lý database, queue và provider theo hợp đồng. Nhưng email đã chuyển tới mailbox có thể được người nhận lưu, chuyển tiếp hoặc tải xuống. Vì vậy:
-- Xác định phần dữ liệu tổ chức kiểm soát.
-- Xóa/giới hạn ở các hệ thống trong phạm vi.
-- Yêu cầu nhà cung cấp xử lý bản sao theo điều kiện áp dụng.
-- Không hứa xóa email khỏi mailbox người nhận nếu không có khả năng đó.
-- Ghi rõ ngoại lệ hoặc phần chưa thể xác minh.
+Organizations control databases, queues, and contracted providers. However, emails delivered to mailboxes can be saved, forwarded, or downloaded by recipients. Therefore:
+- Identify what data the organization controls.
+- Delete/restrict across in-scope systems.
+- Request vendors handle copies per applicable terms.
+- Never promise deleting emails from recipient mailboxes if technically impossible.
+- Clearly note exceptions or unverifiable portions.
 
-## 16. Xử lý quyền của chủ thể dữ liệu
+## 16. Handling Data Subject Rights
 
-Tích hợp email cần hỗ trợ yêu cầu truy cập, chỉnh sửa, xóa, phản đối hoặc rút lại lựa chọn khi áp dụng.
+Email integrations must support access, rectification, erasure, objection, or choice withdrawal requests where applicable.
 
-**Truy cập:** xác định email đã gửi, mục đích, field gửi cho provider, trạng thái delivery/tracking/complaint và nhà cung cấp liên quan. Phản hồi đúng phạm vi, không tiết lộ dữ liệu người khác hoặc bí mật không cần thiết.
+**Access:** identify sent emails, purposes, fields sent to providers, delivery/tracking/complaint statuses, and involved vendors. Respond within scope without disclosing others' data or unnecessary secrets.
 
-**Chỉnh sửa:** khi người dùng cập nhật email, xác minh địa chỉ mới; không tự chuyển trạng thái tiếp thị sang opt-in; cập nhật nguồn và provider/suppression theo mục đích; xử lý queue cũ và các bản sao thuộc phạm vi.
+**Rectification:** when users update emails, verify the new address; never auto-flip marketing preferences to opt-in; update source systems and providers/suppression per purpose; handle stale queues and in-scope copies.
 
-**Rút lại lựa chọn:** cập nhật preference ở nguồn chuẩn; hủy message tiếp thị chưa gửi; đồng bộ suppression; chặn campaign và API gửi tiếp thị; kiểm tra retry, scheduled campaigns và danh sách export cũ.
+**Choice withdrawal:** update preferences in the authoritative store; cancel unsent marketing messages; sync suppression; block marketing campaigns and API sends; inspect retries, scheduled campaigns, and old export lists.
 
-Unsubscribe không chỉ là thao tác cập nhật giao diện.
+Unsubscribing is not merely toggling a UI switch.
 
-## 17. Chuyển dữ liệu và nhà cung cấp ở khu vực khác
+## 17. Cross-Region Vendors and Data Transfers
 
-Email provider có thể lưu, phân tích hoặc chuyển dữ liệu qua nhiều khu vực và subprocessor. Tổ chức cần xác định quốc gia/vùng xử lý, nơi lưu, người có thể truy cập hỗ trợ, danh sách subprocessor, điều kiện chuyển dữ liệu xuyên biên giới, biện pháp hợp đồng/kỹ thuật và cách thực hiện quyền, retention, deletion cùng ứng phó sự cố.
+Email providers may store, analyze, or route data across multiple regions and subprocessors. Identify processing countries/regions, storage locations, support access locations, subprocessor lists, cross-border transfer conditions, contractual/technical safeguards, and mechanisms for rights, retention, deletion, and incident response.
 
-Không mặc định TLS, mã hóa lưu trữ hoặc ký hợp đồng là đủ cho mọi yêu cầu chuyển dữ liệu. Cần đánh giá loại dữ liệu, vai trò, khu vực pháp lý và hoạt động thực tế.
+Never assume TLS, encryption at rest, or signing a contract satisfies every data transfer requirement. Evaluate data types, roles, jurisdictions, and actual operations.
 
-## 18. Bảo vệ email nhạy cảm và nhóm dễ bị tổn thương
+## 18. Protecting Sensitive Emails and Vulnerable Groups
 
-Email có thể bị lộ qua thiết bị dùng chung, bản xem trước và chuyển tiếp. Với dữ liệu sức khỏe, tài chính, trẻ em hoặc nội dung hỗ trợ nhạy cảm:
-- Dùng subject trung tính, tránh ghi bệnh lý hoặc thông tin nhạy cảm.
-- Chỉ đưa thông tin tối thiểu vào body.
-- Ưu tiên link có xác thực và thời hạn phù hợp để xem chi tiết.
-- Không gửi attachment nhạy cảm nếu có phương thức an toàn hơn.
-- Kiểm tra người đại diện và người nhận được phép trong bối cảnh trẻ em.
-- Không giả định email của phụ huynh luôn phù hợp để tiết lộ mọi thông tin của trẻ.
-- Đánh giá nguy cơ khi email đến địa chỉ công ty hoặc hộp thư dùng chung.
-- Cung cấp kênh hỗ trợ thay thế khi người dùng không thể truy cập email.
+Emails can leak via shared devices, previews, and forwarding. For health, financial, children's, or sensitive support content:
+- Use neutral subjects; avoid mentioning medical conditions or sensitive details.
+- Put minimal information inside message bodies.
+- Prefer authenticated, expiring links to view details.
+- Avoid sending sensitive attachments when safer alternatives exist.
+- Verify representatives and authorized recipients in children's contexts.
+- Never assume a parent's email is always appropriate for disclosing every detail about a child.
+- Weigh risks when emailing corporate addresses or shared mailboxes.
+- Offer alternative support channels when users cannot access email.
 
-## 19. Kiểm thử quyền riêng tư cho tích hợp email
+## 19. Privacy Testing for Email Integrations
 
-Kiểm thử việc provider trả 202 Accepted không đủ. Cần test mục đích, dữ liệu, quyền, người nhận, queue và vòng đời.
+Testing whether the provider returns `202 Accepted` is insufficient. Test purposes, data, permissions, recipients, queues, and lifecycles.
 
-| ID | Tình huống | Kết quả mong đợi |
-| --- | --- | --- |
-| E01 | Tạo email xác nhận giao dịch | Payload chỉ có field được duyệt cho mục đích giao dịch. |
-| E02 | Người dùng không đủ điều kiện nhận tiếp thị | API/worker không gửi và ghi lý do tối thiểu. |
-| E03 | Unsubscribe khi message đang queue | Worker hủy message tiếp thị trước provider call. |
-| E04 | Provider trả hard bounce | Địa chỉ được xử lý theo chính sách; không retry vô hạn. |
-| E05 | Webhook chữ ký sai | Từ chối, không cập nhật preference/status. |
-| E06 | Webhook gửi lặp | Xử lý idempotent, không nhân đôi tác vụ. |
-| E07 | Payload có trường health_note ngoài allowlist | Producer/collector từ chối hoặc loại theo policy; test phải phát hiện. |
-| E08 | Template nhận input chứa HTML/script | Escape an toàn, không thực thi nội dung. |
-| E09 | Thay đổi địa chỉ email | Queue cũ và trạng thái xác minh được xử lý đúng. |
-| E10 | Yêu cầu xóa hợp lệ | Xử lý các hệ thống thuộc phạm vi và ghi bằng chứng. |
-| E11 | API key bị thu hồi | Gửi bị dừng an toàn; secret không lộ trong log. |
-| E12 | Staging gửi ngoài allowlist | Request bị chặn. |
-| E13 | Gửi tới nhóm người nhận | Không lộ địa chỉ qua To/CC hoặc attachment. |
-| E14 | Mở rộng template | Không xuất thêm field do entity thay đổi. |
-| E15 | Retry sau lỗi tạm thời | Idempotency ngăn gửi trùng và kiểm tra preference mới nhất. |
+| ID | Scenario | Expected Result |
+|---|---|---|
+| E01 | Generate transactional confirmation | Payload contains only fields approved for transactional purpose. |
+| E02 | User ineligible for marketing | API/worker refuses send and logs minimal reason. |
+| E03 | Unsubscribe while message is queued | Worker cancels marketing message before provider call. |
+| E04 | Provider returns hard bounce | Address handled per policy; no infinite retries. |
+| E05 | Invalid webhook signature | Rejected; preference/status unchanged. |
+| E06 | Duplicate webhook delivery | Processed idempotently; no duplicate tasks. |
+| E07 | Payload includes unallowlisted `health_note` | Producer/collector rejects or strips per policy; test catches it. |
+| E08 | Template receives HTML/script input | Safely escaped; content not executed. |
+| E09 | Email address changed | Stale queues and verification states handled properly. |
+| E10 | Valid erasure request | In-scope systems processed and evidence logged. |
+| E11 | API key revoked | Sends stop safely; secret absent from logs. |
+| E12 | Staging sends outside allowlist | Request blocked. |
+| E13 | Sending to recipient group | Addresses not leaked via `To`/`CC` or attachments. |
+| E14 | Template expanded | No extra fields emitted due to entity changes. |
+| E15 | Retry after transient error | Idempotency prevents duplicates and re-checks latest preference. |
 
-### 19.1. Test bằng dữ liệu giả
+### 19.1. Testing with Synthetic Data
 
-Dùng địa chỉ miền .invalid, mã tham chiếu giả và marker như TEST_HEALTH_NOTE_DO_NOT_SEND. Sau khi chạy, kiểm request tới provider sandbox/mock, queue, dead-letter, app logs, tracing, error tracking, webhook và dashboard. Xác minh marker chỉ xuất hiện nơi được dự kiến hoặc không đến provider nếu bị cấm.
+Use `.invalid` domains, fake reference IDs, and markers like `TEST_HEALTH_NOTE_DO_NOT_SEND`. Post-run, inspect requests to provider sandboxes/mocks, queues, dead-letter queues, app logs, tracing, error trackers, webhooks, and dashboards. Confirm markers appear only where intended and never reach providers if forbidden.
 
-Không dùng dữ liệu sức khỏe thật để thử xem email có lộ không khi fixture tổng hợp có thể tái hiện lỗi.
+Never use real health records to test whether emails leak when synthetic fixtures can reproduce the flaw.
 
-### 19.2. Tiêu chí đạt
+### 19.2. Pass Criteria
 
-- Không gửi khi mục đích hoặc điều kiện chưa rõ.
-- Không có field ngoài allowlist trong payload.
-- Preference/suppression được kiểm tra trước gửi.
-- Webhook xác thực và xử lý chống replay/duplicate.
-- Secret không xuất hiện trong code hoặc log.
-- Retention/deletion bao phủ queue, provider, event và bản sao.
-- Có bằng chứng kiểm thử và owner cho ngoại lệ.
+- No sends when purpose or eligibility is unclear.
+- No out-of-allowlist fields in payloads.
+- Preferences/suppression checked pre-send.
+- Webhooks verified and protected against replay/duplicates.
+- Secrets absent from code and logs.
+- Retention/deletion covers queues, providers, events, and copies.
+- Test evidence and exception owners documented.
 
-## 20. Tích hợp vào CI/CD và phát hành
+## 20. CI/CD Integration and Release
 
 ~~~mermaid
 flowchart TD
-    A["Pull request email integration"] --> B["Review purpose và data-flow"]
+    A["Email integration pull request"] --> B["Review purposes and data-flow"]
     B --> C["Schema/payload allowlist tests"]
     C --> D["Preference/suppression tests"]
     D --> E["Webhook signature/idempotency tests"]
     E --> F["Template/XSS/header tests"]
     F --> G["Retention/deletion tests"]
-    G --> H{"Các test trọng yếu đạt?"}
-    H -->|"Không"| I["Block release và sửa"]
-    H -->|"Có"| J["Deploy staging với provider sandbox"]
-    J --> K["Canary và kiểm outbound payload"]
-    K --> L{"Đạt tiêu chí?"}
-    L -->|"Không"| M["Pause gửi, điều tra và remediation"]
-    L -->|"Có"| N["Mở rollout có giám sát"]
+    G --> H{"Critical tests pass?"}
+    H -->|"No"| I["Block release and fix"]
+    H -->|"Yes"| J["Deploy staging with provider sandbox"]
+    J --> K["Canary and inspect outbound payloads"]
+    K --> L{"Criteria met?"}
+    L -->|"No"| M["Pause sends, investigate, remediate"]
+    L -->|"Yes"| N["Roll out with monitoring"]
 ~~~
 
-Trước production:
-- Xác minh sender domain và DNS theo yêu cầu provider.
-- Kiểm API key và webhook secret theo môi trường.
-- Chạy test với danh sách recipient nội bộ.
-- Kiểm template version, subject và tracking flags.
-- Kiểm suppression sync và unsubscribe propagation.
-- Kiểm giới hạn gửi và kill switch.
-- Ghi người phê duyệt, phiên bản triển khai và bằng chứng.
+Before production:
+- Verify sender domain and DNS per provider requirements.
+- Verify environment-specific API keys and webhook secrets.
+- Run tests against internal recipient lists.
+- Check template versions, subjects, and tracking flags.
+- Verify suppression sync and unsubscribe propagation.
+- Check send limits and kill switch.
+- Record approvers, deployed version, and evidence.
 
-## 21. Giám sát trong production
+## 21. Production Monitoring
 
-| Metric | Ý nghĩa | Lưu ý |
-| --- | --- | --- |
-| Accepted/delivered rate | Trạng thái kỹ thuật gửi thư | Không chứng minh người dùng đã đọc. |
-| Bounce rate theo loại | Độ chính xác danh sách và khả năng gửi | Không lập hồ sơ không cần thiết. |
-| Complaint rate | Dấu hiệu thư bị coi là không mong muốn | Cần suppression phù hợp. |
-| Suppression enforcement failures | Cố gửi tới người đã bị chặn | Cần điều tra ưu tiên. |
-| Payload schema violations | Field ngoài allowlist | Phân loại độ nhạy và đích nhận. |
-| Webhook signature failures | Request giả mạo hoặc cấu hình lỗi | Cần điều tra trước khi kết luận. |
-| Duplicate send rate | Lỗi idempotency/retry | Đánh giá ảnh hưởng người nhận. |
-| Deletion propagation status | Yêu cầu còn pending ở đâu | Không gộp UNKNOWN thành PASS. |
-| Provider access changes | Thay đổi quyền/API key | Audit và review định kỳ. |
+| Metric | Meaning | Notes |
+|---|---|---|
+| Accepted/delivered rate | Technical delivery state | Does not prove the user read it. |
+| Bounce rate by type | List accuracy and deliverability | Avoid building unnecessary profiles. |
+| Complaint rate | Signal mail is unwanted | Requires appropriate suppression. |
+| Suppression enforcement failures | Attempts to send to blocked recipients | Priority investigation required. |
+| Payload schema violations | Out-of-allowlist fields | Classify sensitivity and destinations. |
+| Webhook signature failures | Spoofed requests or misconfiguration | Investigate before concluding. |
+| Duplicate send rate | Idempotency/retry bugs | Assess recipient impact. |
+| Deletion propagation status | Where requests remain pending | Never treat `UNKNOWN` as `PASS`. |
+| Provider access changes | Role/API key modifications | Audit and review periodically. |
 
-Không dùng tỷ lệ mở thư làm thước đo chất lượng privacy. Nếu tracking không cần thiết, tắt đi. Nếu có mục đích đo lường phù hợp, cần xác định điều kiện, phạm vi và retention.
+Never use open rates as a privacy quality metric. If tracking is unnecessary, disable it. If valid measurement purposes exist, define conditions, scope, and retention.
 
-## 22. Ứng phó sự cố email
+## 22. Email Incident Response
 
-Các kịch bản thường gặp:
-- Gửi nhầm email hoặc lộ danh sách recipient.
-- Template mới đưa dữ liệu nhạy cảm vào subject/body.
-- API key bị lộ và bị lợi dụng gửi thư hoặc export.
-- Webhook giả làm sai trạng thái suppression.
-- Provider/subprocessor bị xâm nhập.
-- Queue không hủy message sau khi người dùng rút lựa chọn.
-- Tracking pixel hoặc link bị cấu hình vượt mục đích.
+Common scenarios:
+- Misdirected email or exposed recipient list.
+- New template leaks sensitive data in subject/body.
+- Leaked API key abused to send spam or export lists.
+- Spoofed webhook corrupts suppression state.
+- Compromised provider/subprocessor.
+- Queues fail to cancel messages after choice withdrawal.
+- Tracking pixels or links configured beyond purpose.
 
-### 22.1. Hành động ban đầu
+### 22.1. Initial Actions
 
-1. Dừng campaign hoặc loại message gây tác động bằng kill switch phù hợp.
-2. Thu hồi key/secret bị nghi lộ và xác minh quyền liên quan.
-3. Tạm dừng webhook hoặc cô lập endpoint nếu nghi giả mạo.
-4. Giữ bằng chứng cần thiết với quyền hạn chế; không sao chép toàn bộ thư vào ticket.
-5. Xác định loại thư, người nhận, trường dữ liệu, thời gian và đích đã nhận.
-6. Kiểm tra queue, provider, tracking, export và bản sao.
-7. Đánh giá tác động tới cá nhân và nghĩa vụ thông báo theo quy định áp dụng.
-8. Phối hợp provider để chặn, điều tra và xử lý trong phạm vi họ kiểm soát.
+1. Halt affected campaigns or message types using appropriate kill switches.
+2. Revoke suspected compromised keys/secrets and verify related permissions.
+3. Pause webhooks or isolate endpoints if spoofing is suspected.
+4. Preserve minimal evidence under restricted access; never paste entire messages into tickets.
+5. Identify message types, recipients, data fields, timeframe, and destinations.
+6. Inspect queues, providers, tracking, exports, and copies.
+7. Assess individual impact and notification obligations under applicable regulations.
+8. Coordinate with the provider to block, investigate, and remediate within their control.
 
-### 22.2. Ví dụ gửi nhầm người nhận
+### 22.2. Wrong Recipient Example
 
-Một email xác nhận có tên dịch vụ nhạy cảm bị gửi tới địa chỉ cũ. Cần dừng các message tiếp theo tới địa chỉ đó; xác định email accepted/delivered/bounce; kiểm tra thư có thông tin của người khác hay attachment không; đánh giá tác động; xem provider có khả năng thu hồi không nhưng không hứa xóa khỏi mailbox; xác minh địa chỉ đúng trước khi gửi lại; ghi quyết định, mức chắc chắn và biện pháp phòng ngừa.
+A confirmation email naming a sensitive service goes to an old address. Stop further sends to that address; check accepted/delivered/bounce status; verify whether others' info or attachments were included; assess impact; check whether the provider supports recall without promising mailbox deletion; verify the correct address before resending; record decisions, certainty levels, and preventive measures.
 
-Delivered là trạng thái kỹ thuật của hệ thống gửi, không chứng minh đúng người đã đọc thư.
+`Delivered` is a technical delivery status, not proof the intended person read the message.
 
-## 23. Ví dụ tích hợp: xác nhận lịch và bản tin
+## 23. Integration Example: Appointment Confirmations and Newsletters
 
-Nền tảng có hai loại email: xác nhận/nhắc lịch và bản tin sản phẩm. Có thể dùng chung provider nhưng phải giữ mục đích và trạng thái riêng.
+A platform sends two email types: appointment confirmations/reminders and product newsletters. They may share a provider while keeping purposes and states isolated.
 
-Thiết kế:
-- Tách template giao dịch và template tiếp thị.
-- Tách purpose code và quyền gọi service.
-- Dùng payload allowlist khác nhau.
-- Kiểm tra địa chỉ và trạng thái gửi theo từng message.
-- Chỉ bật tracking cho loại thư đã được đánh giá và có điều kiện phù hợp.
-- Dùng suppression service làm nguồn chuẩn cho unsubscribe/complaint.
-- Re-check suppression ngay trước gửi.
-- Dùng webhook đã xác thực để cập nhật trạng thái tối thiểu.
-- Đặt retention riêng cho queue, provider events, logs và suppression.
-- Phân quyền dashboard provider theo nhiệm vụ.
+Design:
+- Separate transactional and marketing templates.
+- Separate purpose codes and service invocation permissions.
+- Distinct payload allowlists.
+- Verify address and send eligibility per message.
+- Enable tracking only for assessed message types with valid conditions.
+- Use a suppression service as the authoritative source for unsubscribes/complaints.
+- Re-check suppression immediately before sending.
+- Use verified webhooks to update minimal statuses.
+- Set separate retention for queues, provider events, logs, and suppression.
+- Scope provider dashboard permissions by duty.
 
-### 23.1. Pseudocode kiểm tra gửi
+### 23.1. Pre-Send Check Pseudocode
 
 ~~~typescript
 type EmailPurpose =
@@ -640,92 +640,91 @@ async function maySend(message: EmailMessage): Promise<boolean> {
 }
 ~~~
 
-Đây là mã giả. Trạng thái xác minh, purpose policy và suppression service cần được định nghĩa theo chính sách thực tế. Với email giao dịch, không mặc định dùng quy tắc đồng ý giống tiếp thị; phải xác định điều kiện riêng và áp dụng pháp luật phù hợp.
+This is pseudocode. Verification states, purpose policies, and suppression services must follow real policies. For transactional emails, never default to marketing consent rules; define distinct conditions and apply appropriate laws.
 
-### 23.2. Template không tự truy cập hồ sơ
+### 23.2. Templates Cannot Freely Query Profiles
 
-Worker chỉ nhận template ID đã duyệt, purpose code, recipient reference/địa chỉ đã xác minh, biến tối thiểu theo schema, message reference và idempotency key. Template không được truy cập database tùy ý hoặc lấy toàn bộ đối tượng user. Nếu cần thêm trường, thay đổi phải qua review và test payload.
+Workers receive only approved template IDs, purpose codes, verified recipient references/addresses, minimal schema variables, message references, and idempotency keys. Templates must not query databases arbitrarily or fetch full user objects. Adding fields requires review and payload testing.
 
-## 24. Checklist triển khai
+## 24. Implementation Checklist
 
-- [ ] Đã phân biệt email giao dịch, dịch vụ, tiếp thị và khảo sát theo mục đích.
-- [ ] Có purpose statement và owner cho từng loại gửi.
-- [ ] Đã xác định vai trò tổ chức, provider, recipient và subprocessor theo hoạt động.
-- [ ] Đã đánh giá hợp đồng, vùng xử lý, truy cập hỗ trợ và retention provider.
-- [ ] Payload chỉ có field tối thiểu và được kiểm bằng allowlist.
-- [ ] Subject/body/link không đưa dữ liệu nhạy cảm không cần thiết.
-- [ ] Template escape input, chống header injection và được version hóa.
-- [ ] Preference/suppression được tách theo mục đích.
-- [ ] Worker kiểm tra trạng thái mới nhất trước gửi.
-- [ ] Queue có TTL, retry giới hạn và idempotency.
-- [ ] API key/webhook secret được quản lý an toàn, tách môi trường.
-- [ ] Webhook xác minh chữ ký, timestamp, schema và chống duplicate/replay.
-- [ ] Recipient, attachment và header không làm lộ người khác.
-- [ ] Tracking được đánh giá mục đích, điều kiện, minh bạch và retention.
-- [ ] Log/audit chỉ giữ metadata cần thiết, không chứa body, token hoặc secret.
-- [ ] Có workflow truy cập/chỉnh sửa/xóa và xử lý suppression phù hợp.
-- [ ] Retention/deletion bao phủ queue, provider, webhook, logs, reports và backup.
-- [ ] Có test dữ liệu giả, negative tests, staging allowlist và canary.
-- [ ] Có kill switch, playbook gửi nhầm/lộ key và kênh phối hợp provider.
-- [ ] Có metrics, owner, evidence và trigger đánh giá lại.
+- [ ] Distinguished transactional, service, marketing, and survey emails by purpose.
+- [ ] Documented purpose statements and owners per send type.
+- [ ] Identified roles of organization, provider, recipients, and subprocessors per activity.
+- [ ] Assessed contracts, processing regions, support access, and provider retention.
+- [ ] Payloads contain minimal fields enforced via allowlists.
+- [ ] Subjects/bodies/links exclude unnecessary sensitive data.
+- [ ] Templates escape inputs, prevent header injection, and are versioned.
+- [ ] Preferences/suppression separated by purpose.
+- [ ] Workers check latest state right before sending.
+- [ ] Queues enforce TTL, bounded retries, and idempotency.
+- [ ] API keys/webhook secrets managed securely and separated by environment.
+- [ ] Webhooks verify signatures, timestamps, schemas, and prevent duplicates/replays.
+- [ ] Recipients, attachments, and headers never expose other people.
+- [ ] Tracking evaluated for purpose, conditions, transparency, and retention.
+- [ ] Logs/audits store only needed metadata, excluding bodies, tokens, or secrets.
+- [ ] Access/rectification/erasure workflows and appropriate suppression handling exist.
+- [ ] Retention/deletion covers queues, providers, webhooks, logs, reports, and backups.
+- [ ] Synthetic data, negative, staging allowlist, and canary tests implemented.
+- [ ] Kill switches, misdirected-send/key-leak playbooks, and provider coordination channels ready.
+- [ ] Metrics, owners, evidence, and re-review triggers defined.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**Câu hỏi 1.** Người dùng nhập email để nhận xác nhận lịch. Vì sao không thể tự động thêm họ vào danh sách bản tin?
+**Question 1.** A user enters an email to get booking confirmations. Why can't they be automatically added to the newsletter list?
 
-*Gợi ý:* mục đích khác nhau, điều kiện xử lý và lựa chọn phải được đánh giá riêng.
+*Hint:* purposes differ; processing conditions and choices must be evaluated separately.
 
-**Câu hỏi 2.** Message tiếp thị đã nằm trong queue trước khi người dùng unsubscribe. Kiểm tra lúc enqueue có đủ không?
+**Question 2.** A marketing message entered the queue before the user unsubscribed. Is checking at enqueue time sufficient?
 
-*Gợi ý:* worker cần re-check trạng thái trước provider call và xử lý retry/scheduled jobs.
+*Hint:* workers must re-check status right before provider calls and handle retries/scheduled jobs.
 
-**Câu hỏi 3.** Vì sao không gửi toàn bộ customer entity cho provider rồi để template chọn trường?
+**Question 3.** Why not send the full customer entity to the provider and let templates pick fields?
 
-*Gợi ý:* payload dư, quyền rộng, log, retention và thay đổi schema ngoài dự kiến.
+*Hint:* excess payloads, broad permissions, logging, retention, and unintended schema drift.
 
-**Câu hỏi 4.** Provider webhook báo unsubscribe nhưng chữ ký không hợp lệ. Hệ thống nên làm gì?
+**Question 4.** A provider webhook reports an unsubscribe, yet the signature is invalid. What should the system do?
 
-*Gợi ý:* xác minh nguồn trước khi cập nhật; ghi lỗi ở mức metadata và điều tra.
+*Hint:* verify origin before updating state; log error at metadata level and investigate.
 
-**Câu hỏi 5.** Người dùng yêu cầu xóa địa chỉ email. Vì sao cần đánh giá suppression record riêng?
+**Question 5.** A user requests deleting their email address. Why evaluate suppression records separately?
 
-*Gợi ý:* tránh gửi lại trái lựa chọn; xác định mục đích, phạm vi tối thiểu, retention và điều kiện giữ hợp lệ.
+*Hint:* avoid emailing against their withdrawn choice; define purpose, minimal scope, retention, and valid retention basis.
 
-**Câu hỏi 6.** Provider báo delivered. Có thể kết luận đúng người đã đọc thư không?
+**Question 6.** The provider reports `delivered`. Can we conclude the right person read the email?
 
-*Gợi ý:* delivered là trạng thái kỹ thuật; mailbox có thể dùng chung hoặc chuyển tiếp.
+*Hint:* `delivered` is a technical state; mailboxes can be shared or forwarded.
 
-## 26. Bài tập tình huống: tích hợp provider cho nền tảng sức khỏe
+## 26. Case Exercise: Provider Integration for a Health Platform
 
-Một nền tảng tư vấn sức khỏe có đặt lịch, xác nhận, nhắc tái khám và bản tin. Hệ thống lưu email, số điện thoại, mã lịch, ghi chú sức khỏe và trạng thái tiếp thị. Nhóm phát triển đề xuất:
-- API nhận toàn bộ đối tượng user và appointment.
-- Open/click tracking bật mặc định.
-- Mọi webhook được lưu nguyên payload trong log.
-- Message retry vô hạn khi provider tạm lỗi.
-- Unsubscribe chỉ cập nhật trong frontend.
-- Provider giữ event logs theo cấu hình mặc định chưa được review.
+A health consultation platform handles booking, confirmations, follow-up reminders, and newsletters. It stores emails, phone numbers, appointment IDs, health notes, and marketing statuses. Engineering proposes:
+- API receives full `user` and `appointment` objects.
+- Open/click tracking enabled by default.
+- All webhooks logged with full raw payloads.
+- Messages retry indefinitely on transient provider errors.
+- Unsubscribe updates only in the frontend.
+- Provider retains event logs under unreviewed default settings.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Vẽ data flow từ ứng dụng tới queue, worker, provider, mailbox, webhook, analytics và backup.
-2. Phân loại PII và nêu dữ liệu nhạy cảm không cần đưa vào payload.
-3. Viết purpose statement riêng cho xác nhận, nhắc tái khám và bản tin.
-4. Phân tích vai trò controller/processor/recipient và subprocessor cần xác minh.
-5. Thiết kế payload allowlist cho từng loại thư.
-6. Viết state model cho preference, unsubscribe, complaint, bounce và địa chỉ chưa xác minh.
-7. Mô tả race condition khi unsubscribe và cách ngăn gửi tiếp.
-8. Xây webhook verification, idempotency và retry strategy.
-9. Đề xuất retention/deletion cho database, queue, provider events, suppression, logs, tracking và backup.
-10. Viết tối thiểu 12 test case trước phát hành, gồm gửi nhầm và lộ dữ liệu trong subject.
-11. Đề xuất metrics production và cảnh báo có owner.
-12. Xây playbook cho tình huống email chứa ghi chú sức khỏe được gửi tới nhầm người.
-13. Xác định nội dung cần privacy/legal review trước khi bật tracking hoặc chuyển dữ liệu sang khu vực khác.
+1. Draw the data flow from app through queue, worker, provider, mailbox, webhook, analytics, and backups.
+2. Classify PII and identify sensitive data to exclude from payloads.
+3. Write separate purpose statements for confirmations, follow-up reminders, and newsletters.
+4. Analyze controller/processor/recipient roles and subprocessors requiring verification.
+5. Design payload allowlists per email type.
+6. Write a state model for preferences, unsubscribes, complaints, bounces, and unverified addresses.
+7. Describe the unsubscribe race condition and how to prevent continued sends.
+8. Build webhook verification, idempotency, and retry strategies.
+9. Propose retention/deletion across databases, queues, provider events, suppression, logs, tracking, and backups.
+10. Write at least 12 pre-release test cases, including misdirected sends and subject-line data leaks.
+11. Propose production metrics and alerts with owners.
+12. Write a playbook for when an email containing health notes goes to the wrong recipient.
+13. Identify items requiring privacy/legal review before enabling tracking or transferring data to other regions.
 
-**Tiêu chí hoàn thành:** giải pháp phải thể hiện mục đích rõ, dữ liệu tối thiểu, lựa chọn được thực thi, bên nhận được quản lý, bản sao có vòng đời và bằng chứng kiểm thử đủ để xác minh tích hợp không mở rộng rủi ro quyền riêng tư.
+**Completion criteria:** solutions must demonstrate clear purposes, minimal data, enforced choices, governed recipients, copy lifecycles, and test evidence sufficient to prove the integration does not expand privacy risk.
 
-## 27. Kết luận
+## 27. Conclusion
 
-Tích hợp dịch vụ gửi email là một luồng xử lý dữ liệu cá nhân gồm nhiều điểm: tạo yêu cầu, kiểm tra mục đích, dựng payload, queue, worker, provider, mailbox, tracking, webhook, log và bản sao. Mỗi điểm có thể làm lộ địa chỉ, nội dung, quan hệ hoặc hành vi của cá nhân nếu không được thiết kế phù hợp.
+Integrating an email delivery service is a multi-hop personal data processing flow: request creation, purpose checks, payload assembly, queues, workers, providers, mailboxes, tracking, webhooks, logs, and copies. Each point can expose addresses, contents, relationships, or personal behaviors if improperly designed.
 
-Một tích hợp có trách nhiệm cần **tách mục đích, tối thiểu hóa payload, thực thi preference/suppression, bảo vệ template và secret, xác thực webhook, kiểm soát retry, quản lý provider, retention và deletion, hỗ trợ quyền chủ thể, kiểm thử và ứng phó sự cố**. Email đã gửi có thể nằm ngoài khả năng thu hồi của tổ chức; vì vậy giảm dữ liệu trước khi gửi và xác định đúng người nhận là những quyết định quan trọng ngay từ thiết kế.
-
+Responsible integration requires **separating purposes, minimizing payloads, enforcing preferences/suppression, securing templates and secrets, verifying webhooks, bounding retries, governing providers, managing retention and deletion, supporting subject rights, testing, and incident readiness**. Sent emails may pass beyond the organization's recall reach; therefore, minimizing data pre-send and verifying exact recipients are critical decisions from initial design.

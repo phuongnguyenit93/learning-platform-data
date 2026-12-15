@@ -1,153 +1,153 @@
-# Theo dõi health của dịch vụ xác thực HMAC: liveness, readiness và phụ thuộc bảo mật
+# Health Monitoring of HMAC Authentication Services: Liveness, Readiness, and Security Dependencies
 
-## 1. Vì sao health monitoring đặc biệt quan trọng với HMAC?
+## 1. Why Is Health Monitoring Especially Important for HMAC?
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, một HTTP request được xác thực bằng HMAC với **shared secret**. Client và server thống nhất **canonical request** có thể bao gồm method, URI, một tập header đã chọn hoặc hash body. Server xác minh chữ ký, kiểm tra timestamp và nonce chống replay, áp dụng key rotation, rồi đưa principal đã xác thực cho tầng **authorization**.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, HTTP requests are authenticated using HMAC with a **shared secret**. Client and server agree on a **canonical request** that may include the method, URI, a chosen header set, or a body hash. The server verifies the signature, checks timestamp and anti-replay nonce, applies key rotation, and passes the authenticated principal to the **authorization** layer.
 
-Một service có thể vẫn trả `200 OK` từ endpoint health đơn giản trong khi API chính lại không thể xác thực bất kỳ request nào: kho khóa bị mất kết nối, nonce store dừng hoạt động, cấu hình canonicalization sai sau cập nhật gateway, hoặc key version đang được sử dụng đã bị revoke ngoài ý muốn. Trong trường hợp ngược lại, service còn khả năng xác thực nhờ cache khóa hợp lệ, nhưng một health probe được viết quá chặt lại đánh dấu mọi instance `DOWN` và khiến hệ thống bị loại hết khỏi load balancer.
+A service might continue returning `200 OK` from a naive health endpoint while the main API cannot authenticate a single request: the key store is disconnected, the nonce store is down, canonicalization broke after a gateway update, or the active key version was accidentally revoked. Conversely, a service might still be able to authenticate via valid cached keys while an overly strict health probe marks every instance `DOWN`, ejecting the entire fleet from the load balancer.
 
-**Theo dõi health** không chỉ là gọi một URL và nhìn thấy chữ `UP`. Cần trả lời ba câu hỏi khác nhau:
+**Health monitoring** is more than hitting a URL and seeing `UP`. It must answer three distinct questions:
 
-1. **Process còn sống và có khả năng tiến triển không?** Đây là *liveness*.
-2. **Instance hiện có sẵn sàng nhận request HMAC theo chính sách đã công bố không?** Đây là *readiness*.
-3. **Một request ký thực sự có đi qua gateway, bộ xác minh HMAC, chống replay và authorization đúng không?** Đây là *end-to-end synthetic check*, không thể suy ra chỉ từ việc key store trả `PING`.
+1. **Is the process alive and able to make progress?** That is *liveness*.
+2. **Is the instance currently ready to accept HMAC requests under published policy?** That is *readiness*.
+3. **Does a real signed request traverse the gateway, HMAC verifier, anti-replay, and authorization properly?** That is an *end-to-end synthetic check*, which cannot be inferred merely from a key store answering `PING`.
 
-Bài học thuộc chương **Monitoring** sẽ xây dựng mô hình health cho Spring Boot 3 / Spring Security 6 trên cả Servlet MVC và WebFlux; kết hợp Spring Boot Actuator, Kubernetes probes, metric, cảnh báo, key rotation và xử lý sự cố.
+This lesson in the **Monitoring** chapter builds a health model for Spring Boot 3 / Spring Security 6 across both Servlet MVC and WebFlux, combining Spring Boot Actuator, Kubernetes probes, metrics, alerts, key rotation, and incident response.
 
-**Nguyên tắc bảo mật:** health có thể cho biết dịch vụ đang sẵn sàng, nhưng **không thay thế HMAC verification**. Khi dependency không cho phép kiểm tra chữ ký hoặc chống replay, request được bảo vệ phải *fail closed*; không được bỏ qua authentication chỉ để đạt health `UP`.
+**Security principle:** health can indicate service readiness, yet **never substitutes for HMAC verification**. When dependencies prevent verifying signatures or anti-replay, protected requests must *fail closed*; never skip authentication merely to keep health `UP`.
 
-## 2. Phân biệt health, metrics, tracing và audit
+## 2. Distinguishing Health, Metrics, Tracing, and Audits
 
-Mỗi loại tín hiệu quan sát trả lời một câu hỏi khác nhau:
+Each observability signal answers a different question:
 
-| Tín hiệu | Câu hỏi | Ví dụ |
+| Signal | Question | Example |
 | --- | --- | --- |
-| Liveness probe | Process có cần được khởi động lại? | `GET /actuator/health/liveness` |
-| Readiness probe | Instance có thể tiếp nhận traffic mới? | `GET /actuator/health/readiness` |
-| Health contributor | Phụ thuộc thiết yếu có đáp ứng điều kiện sẵn sàng? | `hmacKeyStore`, `hmacNonceStore` |
-| Synthetic request | Luồng ký HMAC thật từ client đến service có hoạt động? | Ký một request canary rồi kiểm tra response |
-| Metric | Bao nhiêu request bị từ chối, trễ hoặc gặp outage? | `401`, `403`, `503`, signature mismatch, replay |
-| Distributed trace | Request cụ thể đi qua hop và component nào? | Trace ID qua gateway và verifier |
-| Security audit | Credential đã xác thực, policy nào cho phép/từ chối? | `auth_accepted`, `authz_denied` với key tag an toàn |
+| Liveness probe | Does the process need restarting? | `GET /actuator/health/liveness` |
+| Readiness probe | Can this instance receive new traffic? | `GET /actuator/health/readiness` |
+| Health contributor | Do essential dependencies meet readiness conditions? | `hmacKeyStore`, `hmacNonceStore` |
+| Synthetic request | Does the real HMAC signing flow from client to service work? | Sign a canary request and verify response |
+| Metric | How many requests are rejected, slow, or hitting outages? | `401`, `403`, `503`, signature mismatches, replays |
+| Distributed trace | Which hops and components did a specific request traverse? | Trace ID across gateway and verifier |
+| Security audit | Which credential authenticated, and which policy allowed/denied? | `auth_accepted`, `authz_denied` with safe key tag |
 
-Một `HealthIndicator` trả `UP` không chứng minh mọi canonical path, thuật toán, client key version và nonce đều đúng. Ngược lại, một request trả `403` có thể cho thấy **authentication đã thành công nhưng authorization từ chối**, không có nghĩa health của bộ xác minh HMAC bị hỏng.
+A `HealthIndicator` returning `UP` does not prove every canonical path, algorithm, client key version, and nonce check works. Conversely, a request returning `403` may indicate **authentication succeeded while authorization denied**, not that the HMAC verifier's health is broken.
 
-Vì vậy không nên tính health bằng điều kiện “trong 5 phút không có `401`”. Chữ ký sai hoặc replay bị từ chối là **hành vi bảo mật mong muốn**, không phải lỗi hệ thống.
+Therefore, never define health as "zero `401`s in 5 minutes." Rejecting bad signatures or replays is **expected security behavior**, not a system outage.
 
-## 3. Liveness, readiness, startup và trạng thái health
+## 3. Liveness, Readiness, Startup, and Health Statuses
 
-### 3.1. Liveness: tiến trình còn hoạt động
+### 3.1. Liveness: Process Still Running
 
-Liveness nên trả lời: instance có bị kẹt đến mức khởi động lại có thể giúp nó phục hồi không? Trong Spring Boot, `LivenessState` phản ánh vòng đời ứng dụng, thông thường `CORRECT` sau khi khởi động.
+Liveness answers: is the instance wedged badly enough that restarting it could restore it? In Spring Boot, `LivenessState` reflects application lifecycle, typically `CORRECT` once started.
 
-**Không nên đặt việc truy cập Redis nonce store hoặc Vault/key store bên trong liveness.** Nếu Redis mất mạng trong vài giây và liveness của mọi pod đều `DOWN`, Kubernetes có thể liên tục restart ứng dụng. Điều này không khôi phục Redis mà còn gây thêm tải, mất cache ấm và kéo dài sự cố.
+**Never place Redis nonce-store or Vault/key-store calls inside liveness.** If Redis drops connectivity for a few seconds and every pod's liveness flips `DOWN`, Kubernetes may continuously restart the application. This neither restores Redis nor helps recovery; it adds load, wipes warm caches, and prolongs the outage.
 
-### 3.2. Readiness: có nhận request HMAC mới không?
+### 3.2. Readiness: Accept New HMAC Requests?
 
-Readiness trả lời instance có nên nằm trong tập endpoint nhận lưu lượng của load balancer hay không. Khi app chưa nạp cấu hình ký hợp lệ, chưa sẵn sàng lấy key hoặc không thể bảo đảm anti-replay, readiness có thể trả `OUT_OF_SERVICE`/`DOWN` theo chính sách.
+Readiness answers whether the instance belongs in the load balancer's pool receiving traffic. When the app has not loaded valid signing configs, cannot fetch keys, or cannot guarantee anti-replay, readiness can return `OUT_OF_SERVICE`/`DOWN` per policy.
 
-Tuy nhiên, **đừng tự động đưa mọi dependency vào readiness**. Nếu tất cả pod dùng chung nonce store và store cùng mất, đánh `DOWN` toàn bộ pod có thể làm Kubernetes không còn endpoint nào, thay vì trả `503` có kiểm soát. Thiết kế readiness phải cân nhắc kiến trúc, cache, phạm vi ảnh hưởng và failover.
+However, **do not blindly wire every dependency into readiness**. If all pods share one nonce store and the store fails, marking every pod `DOWN` can leave Kubernetes with zero endpoints instead of returning controlled `503`s. Readiness design must account for architecture, caching, blast radius, and failovers.
 
-Một chính sách hợp lý cho API HMAC bắt buộc chống replay là: nếu nonce store lỗi liên tục và không có phương án bảo đảm an toàn thay thế, các request protected bị fail closed; readiness có thể chuyển `DOWN` sau ngưỡng xác định, hoặc vẫn giữ `UP` để API trả lỗi `503` rõ ràng trong một sự cố dependency chung. **Điều bất biến là không bỏ qua kiểm tra nonce.**
+A sound policy for an HMAC API requiring anti-replay is: if the nonce store continuously fails and no safe alternative exists, protected requests fail closed; readiness may transition to `DOWN` after a defined threshold, or stay `UP` so the API emits explicit `503`s during a shared dependency outage. **The invariant is never skipping nonce checks.**
 
-### 3.3. Startup probe
+### 3.3. Startup Probe
 
-Khi app cần thời gian nạp policy, kết nối key store hoặc làm ấm dữ liệu, Kubernetes `startupProbe` có thể cho thêm thời gian khởi động trước khi liveness/readiness được đánh giá như thường lệ. Startup probe không phải cơ chế chứng thực HMAC và không thay thế startup validation.
+When an app needs time to load policies, connect to key stores, or warm caches, a Kubernetes `startupProbe` gives extra startup headroom before regular liveness/readiness checks begin. Startup probes do not prove HMAC correctness and do not replace startup validation.
 
-### 3.4. Các trạng thái health
+### 3.4. Health Statuses
 
-| Spring Boot health status | Ý nghĩa thông dụng | HTTP mặc định thường gặp |
+| Spring Boot Health Status | Typical Meaning | Default HTTP Often Seen |
 | --- | --- | --- |
-| `UP` | Đang hoạt động theo điều kiện của contributor/group | `200` |
-| `DOWN` | Không hoạt động theo điều kiện health | `503` |
-| `OUT_OF_SERVICE` | Tạm không phục vụ | `503` |
-| `UNKNOWN` | Chưa xác định | Thường `200` nếu chưa cấu hình mapping riêng |
+| `UP` | Operating per contributor/group criteria | `200` |
+| `DOWN` | Not operating per health criteria | `503` |
+| `OUT_OF_SERVICE` | Temporarily out of service | `503` |
+| `UNKNOWN` | Indeterminate | Often `200` unless custom mapping configured |
 
-Spring Boot có thể cấu hình thứ tự tổng hợp status và HTTP mapping; không suy rằng mọi custom status đều luôn trả cùng HTTP code. Kiểm tra response thực từ `/actuator/health/readiness` trong môi trường triển khai.
+Spring Boot allows configuring status aggregation order and HTTP status mappings; never assume every custom status always returns the same HTTP code. Inspect real responses from `/actuator/health/readiness` in the target deployment environment.
 
 ```mermaid
 flowchart TD
     A["Kubernetes / Load balancer"] --> B["Liveness"]
     A --> C["Readiness"]
-    B -->|"Process không thể tiến triển"| D["Cân nhắc restart pod"]
-    B -->|"UP"| E["Giữ process"]
-    C -->|"UP"| F["Cho nhận traffic mới"]
-    C -->|"DOWN / OUT_OF_SERVICE"| G["Tạm ngừng route traffic"]
-    F --> H["HMAC verification thật trên mỗi request"]
-    H --> I{"Chữ ký, key, timestamp,\nnonce hợp lệ?"}
-    I -->|Không| J["401 hoặc lỗi hạ tầng 5xx\nkhông gọi controller"]
-    I -->|Có| K["Authorization"]
-    K -->|Thiếu quyền| L["403"]
-    K -->|Đủ quyền| M["Business handler"]
+    B -->|"Process cannot make progress"| D["Consider restarting pod"]
+    B -->|"UP"| E["Keep process running"]
+    C -->|"UP"| F["Allow new traffic"]
+    C -->|"DOWN / OUT_OF_SERVICE"| G["Stop routing traffic temporarily"]
+    F --> H["Real HMAC verification on every request"]
+    H --> I{"Signature, key, timestamp,\nnonce valid?"}
+    I -->|No| J["401 or 5xx infra error\ndo not call controller"]
+    I -->|Yes| K["Authorization"]
+    K -->|Missing permission| L["403"]
+    K -->|Permitted| M["Business handler"]
 ```
 
-Sơ đồ thể hiện hành vi chính; liveness failure không đảm bảo restart sẽ giải quyết lỗi, và readiness endpoint chỉ là một trong nhiều tín hiệu được Kubernetes sử dụng.
+The diagram shows core behavior; a liveness failure does not guarantee a restart fixes the fault, and readiness endpoints are only one signal used by Kubernetes.
 
-## 4. Health model cho những phụ thuộc của HMAC
+## 4. Health Model for HMAC Dependencies
 
-Việc chọn contributor phải dựa trên **năng lực bắt buộc** của dịch vụ, không chỉ tên thành phần.
+Selecting contributors must be based on **mandatory service capabilities**, not merely component names.
 
-| Thành phần | Vai trò trong HMAC | Health check an toàn | Không nên làm |
+| Component | Role in HMAC | Safe Health Check | What NOT to Do |
 | --- | --- | --- | --- |
-| Kho khóa/credential registry | Chọn secret theo key ID và key version | Kiểm tra truy cập metadata nhỏ hoặc operation được thiết kế sẵn | Dump secret, thử toàn bộ key, quét danh sách client |
-| Secret manager / KMS | Cấp hoặc bảo vệ key material | Kiểm tra khả năng truy cập khi phụ thuộc thực sự thiết yếu | In secret nhận được hoặc buộc unwrap mọi key mỗi probe |
-| Nonce/replay store | Reserve nonce nguyên tử, dùng chung giữa instance | Cheap connectivity + khả năng ghi khi thích hợp; synthetic reserve riêng | Dùng nonce thật của client, `exists` rồi `set` như test atomic |
-| Clock/time synchronization | Đánh giá timestamp và clock skew | Monitor đồng hồ/offset qua hệ thống vận hành, thống kê skew bucket | Phát warning cho mỗi request lệch 1 giây |
-| Canonicalization policy | Cùng hợp đồng ký ở client/server | Startup validation, version check, test vectors/synthetic | “Thử nhiều canonical form” cho đến khi chữ ký khớp |
-| Key rotation state | Bản key nào đang active/revoked | Kiểm tra metadata/version chính sách | In secret cũ/mới hoặc log toàn bộ credential registry |
-| Gateway/ingress | Giữ đúng URI/header/body theo hợp đồng | Synthetic qua edge, proxy availability metrics | Tin header `Forwarded` do client tự khai |
-| Authorization policy | Quyết định quyền sau xác thực | Rule/policy load status, synthetic client scope tối thiểu | Đồng nhất `403` với lỗi chữ ký |
-| HMAC implementation | Hash/MAC đúng thuật toán và encoding | Known-answer test lúc khởi động/CI; canary có kiểm soát | Ký bằng production secret rồi log chữ ký/kết quả thô |
+| Key store / credential registry | Select secret by key ID and key version | Check lightweight metadata access or a purpose-built op | Dump secrets, test every key, scan client lists |
+| Secret manager / KMS | Issue or protect key material | Check reachability when dependency is truly critical | Print fetched secrets or unwrap every key per probe |
+| Nonce / replay store | Atomic nonce reservation shared across instances | Cheap connectivity + write capability where appropriate; separate synthetic reserve | Use real client nonces, or `exists` then `set` as an atomic test |
+| Clock / time sync | Evaluate timestamps and clock skew | Monitor clocks/offsets via ops infra, bucketed skew stats | Emit warnings for every 1-second skew request |
+| Canonicalization policy | Identical signing contract on client/server | Startup validation, version checks, test vectors/synthetics | "Try multiple canonical forms" until a signature matches |
+| Key rotation state | Which key versions are active/revoked | Check policy metadata/version | Print old/new secrets or log entire credential registry |
+| Gateway / ingress | Preserve URI/headers/body per contract | Synthetics through edge, proxy availability metrics | Trust client-claimed `Forwarded` headers |
+| Authorization policy | Decide permissions post-authentication | Rule/policy load status, minimal-scope synthetic client | Equate `403` with signature errors |
+| HMAC implementation | Correct algorithm and encoding for hash/MAC | Known-answer tests at startup/CI; controlled canary | Sign with production secrets and log raw signatures/outputs |
 
-### Health connectivity chưa chắc là health correctness
+### Connectivity Health Is Not Correctness Health
 
-Giả sử key store trả lời `PING` bình thường nhưng một bản ghi key version bị sai cấu hình. Probe kết nối vẫn `UP`; chỉ request sử dụng version đó mới thất bại. Ngược lại, cache local có thể chứa key hợp lệ trong khoảng cho phép dù API secret manager tạm chậm.
+Suppose the key store answers `PING` normally, yet a key version record is misconfigured. Connectivity probes stay `UP`; only requests using that version fail. Conversely, local caches can keep valid keys usable within policy bounds even if the secret manager API is momentarily slow.
 
-Do vậy nên có **hai lớp**:
+Hence, use **two layers**:
 
-- Probe thường xuyên, rẻ và an toàn để đánh giá readiness của instance.
-- Synthetic/integration test sâu hơn để kiểm tra luồng HMAC thực tế, key rotation, canonicalization và replay, với tần suất thấp hơn, timeout và tài khoản kiểm thử chuyên biệt.
+- Frequent, cheap, safe probes to assess instance readiness.
+- Deeper synthetic/integration checks validating real HMAC flows, key rotation, canonicalization, and anti-replay at lower frequency with timeouts and dedicated test accounts.
 
-## 5. Chính sách fail closed và health phải tách biệt
+## 5. Fail-Closed Policy and Health Must Stay Separate
 
-Đối với request protected, verifier thường thực hiện:
+For protected requests, the verifier typically executes:
 
-1. Kiểm tra có credential/header chữ ký đúng hợp đồng; validate grammar, giới hạn độ dài, thuật toán được phép.
-2. Tra key theo ID/version và kiểm tra trạng thái key bằng dữ liệu tin cậy.
-3. Tạo canonical request từ method, URI, các signed headers và hash raw body theo hợp đồng.
-4. Kiểm tra HMAC signature; không tiết lộ expected signature hoặc secret.
-5. Kiểm tra timestamp trong cửa sổ cho phép, với policy clock skew.
-6. Reserve nonce theo thao tác **atomic**, tránh hai request đồng thời cùng vượt qua.
-7. Tạo principal/authorities tin cậy; sau đó authorization vẫn có thể từ chối.
+1. Verify credential/signature headers match the contract; validate grammar, length bounds, and allowed algorithms.
+2. Look up the key by ID/version and check key status from trusted data.
+3. Build the canonical request from method, URI, signed headers, and raw body hash per contract.
+4. Verify the HMAC signature; never disclose expected signatures or secrets.
+5. Check the timestamp against the allowed window and clock-skew policy.
+6. Reserve the nonce via an **atomic** operation, preventing two concurrent requests from passing together.
+7. Build a trusted principal/authorities; authorization may still deny afterward.
 
-Những kết quả không được nhầm:
+Do not confuse these outcomes:
 
-| Kết quả | HTTP thường dùng | Hệ quả đối với health |
+| Outcome | Typical HTTP | Impact on Health |
 | --- | --- | --- |
-| Thiếu hoặc sai chữ ký | `401 Unauthorized` | Không phải health DOWN |
-| Nonce đã dùng, timestamp quá hạn | Thường `401` theo contract | Không phải health DOWN nếu store hoạt động tốt |
-| HMAC hợp lệ, thiếu authority | `403 Forbidden` | Không phải health DOWN |
-| Key/nonce store timeout, không thể xác minh | `503`/`5xx` thích hợp | Có thể ảnh hưởng readiness; bắt buộc fail closed |
-| Body quá lớn | `413 Content Too Large` | Lỗi đầu vào, không phải health DOWN |
-| JSON malformed sau HMAC hợp lệ | `400 Bad Request` | Lỗi input, không phải health DOWN |
-| Key rotation cấu hình sai diện rộng | Nhiều `401` hoặc `5xx` tùy nguyên nhân | Health check rẻ có thể bỏ sót; dùng metrics/synthetic |
+| Missing or wrong signature | `401 Unauthorized` | Not health `DOWN` |
+| Reused nonce, expired timestamp | Usually `401` per contract | Not health `DOWN` if store is healthy |
+| Valid HMAC, missing authority | `403 Forbidden` | Not health `DOWN` |
+| Key/nonce store timeout, cannot verify | Appropriate `503`/`5xx` | May affect readiness; must fail closed |
+| Body too large | `413 Content Too Large` | Input error, not health `DOWN` |
+| Malformed JSON after valid HMAC | `400 Bad Request` | Input error, not health `DOWN` |
+| Widespread key rotation misconfig | Many `401`s or `5xx`s depending on cause | Cheap health checks may miss it; use metrics/synthetics |
 
-**Không bao giờ làm như sau:**
+**Never do this:**
 
 ```java
-// SAI: bỏ qua nonce khi hệ thống chống replay mất kết nối.
+// WRONG: skip nonce checks when the anti-replay store disconnects.
 if (!nonceStoreAvailable) {
     return authenticatedClient;  // Fail open!
 }
 ```
 
-Health không được phép trực tiếp vô hiệu hóa authentication hoặc authorization. Nếu một instance không an toàn để xử lý HMAC, từ chối request; readiness và routing traffic được quyết định theo chính sách availability riêng.
+Health must never directly disable authentication or authorization. If an instance cannot safely verify HMAC, reject requests; readiness and traffic routing follow separate availability policies.
 
-## 6. Spring Boot Actuator: bật health endpoints có kiểm soát
+## 6. Spring Boot Actuator: Controlled Exposure of Health Endpoints
 
-Spring Boot Actuator cung cấp `/actuator/health`; khi bật probes, có các health group `/actuator/health/liveness` và `/actuator/health/readiness`.
+Spring Boot Actuator exposes `/actuator/health`; when probes are enabled, `/actuator/health/liveness` and `/actuator/health/readiness` health groups are available.
 
-Cấu hình tham khảo cho Spring Boot 3:
+Reference Spring Boot 3 configuration:
 
 ```yaml
 management:
@@ -166,48 +166,48 @@ management:
         include: health,prometheus
 ```
 
-Giải thích:
+Explanation:
 
-- `probes.enabled: true` kích hoạt các health groups phục vụ probe ngay cả khi không tự nhận diện môi trường Kubernetes.
-- `show-details: never` và `show-components: never` giảm bề mặt thông tin công khai của health endpoint. Đây không thay thế việc giới hạn truy cập mạng.
-- `readinessState` là contributor thể hiện trạng thái readiness của ứng dụng do Spring Boot quản lý.
-- `hmacKeyStore` và `hmacNonceStore` là **tên contributor mẫu** mà ứng dụng phải tự cung cấp; nếu chưa có bean tương ứng, cấu hình group có thể gây lỗi startup do member không tồn tại.
-- `prometheus` cần dependency registry/exporter và chính sách bảo vệ endpoint phù hợp; nếu không sử dụng Prometheus, chỉ expose `health`. Không công khai tất cả Actuator endpoints.
-- `/actuator/health` tổng thể có thể chứa nhiều contributor hơn readiness. Điều quan trọng là **endpoint mà Kubernetes thực sự gọi** và membership của health group.
+- `probes.enabled: true` activates probe health groups even outside auto-detected Kubernetes environments.
+- `show-details: never` and `show-components: never` reduce the public information footprint of health endpoints. This does not replace network access restrictions.
+- `readinessState` is Spring Boot's built-in contributor for application readiness state.
+- `hmacKeyStore` and `hmacNonceStore` are **sample contributor names** the application must provide; without matching beans, group configuration can fail startup due to missing members.
+- `prometheus` requires the registry/exporter dependency and proper endpoint protection; if Prometheus is unused, expose only `health`. Never expose all Actuator endpoints publicly.
+- Overall `/actuator/health` may contain more contributors than readiness. What matters is the **endpoint Kubernetes actually calls** and that health group's membership.
 
-Đối với hệ có dependency chia sẻ, cần đánh giá kỹ trước khi đưa `hmacKeyStore`/`hmacNonceStore` vào readiness. Ví dụ này minh họa chính sách **strict readiness**: cả hai phải đáp ứng điều kiện mới nhận traffic. Nếu hoạt động thực tế cho phép dùng key cache an toàn khi key store mất kết nối, contributor phải phản ánh *khả năng xác thực còn hợp lệ* thay vì chỉ kiểm tra remote store.
+With shared dependencies, evaluate carefully before adding `hmacKeyStore`/`hmacNonceStore` to readiness. This example illustrates a **strict readiness** policy: both must pass to accept traffic. If operations permit safely using cached keys while the key store is disconnected, the contributor must reflect *remaining valid verification capability* rather than just remote store pings.
 
-### 6.1. Nếu sử dụng management port riêng
+### 6.1. Using a Separate Management Port
 
-`management.server.port` có thể tách Actuator khỏi cổng ứng dụng. Điều đó giúp cô lập quyền truy cập, nhưng health trên cổng riêng có thể vẫn `UP` khi cổng ứng dụng chính không nhận request. Cần thêm kiểm tra đường truyền/port chính hoặc cấu hình probe trên cổng phục vụ traffic theo kiến trúc.
+`management.server.port` separates Actuator from the main application port. That isolates access control, yet health on a separate port can stay `UP` while the main application port fails to receive requests. Add main-port path checks or configure probes on the traffic-serving port depending on architecture.
 
-Một endpoint Actuator accessible qua management port **không** có nghĩa public edge có thể gọi tới nó. Kiểm tra policy mạng, load balancer target và container port trước khi thiết lập Kubernetes probe.
+An Actuator endpoint reachable on a management port **does not** mean the public edge can reach it. Verify network policies, load balancer targets, and container ports before configuring Kubernetes probes.
 
-### 6.2. Không đặt `show-details: always` công khai
+### 6.2. Never Expose `show-details: always` Publicly
 
-Thông tin về Vault, Redis, hostname, cluster ID hoặc nguyên nhân exception trong response health có thể hỗ trợ attacker dựng bản đồ hệ thống. Health public thường chỉ cần status tóm tắt; chi tiết chuyên sâu nên đưa vào log/metric/audit có phân quyền.
+Details about Vault, Redis, hostnames, cluster IDs, or exception causes inside health responses help attackers map the system. Public health usually only needs a summary status; put deep details into access-controlled logs, metrics, and audits.
 
-## 7. Tạo HealthIndicator cho Spring MVC / Servlet
+## 7. Building `HealthIndicator` for Spring MVC / Servlet
 
-Với stack blocking, Spring Boot Actuator hỗ trợ `HealthIndicator`. Một contributor có thể kiểm tra **khả năng thực hiện thao tác cần thiết** của dependency, nhưng phải rẻ và có timeout.
+For blocking stacks, Spring Boot Actuator supports `HealthIndicator`. A contributor can verify a dependency's **ability to perform the required operation**, provided it stays cheap and bounded by a timeout.
 
-Ví dụ định nghĩa giao diện probe để tách logic truy cập hạ tầng khỏi Actuator:
+Example probe interfaces decoupling infrastructure calls from Actuator:
 
 ```java
 public interface KeyMetadataProbe {
-    // true nếu có đủ năng lực tra metadata/key theo chính sách.
-    // Implementation có timeout và không trả secret.
+    // true if capable of looking up metadata/keys per policy.
+    // Implementation enforces timeout and never returns secrets.
     boolean availableWithin(Duration timeout);
 }
 
 public interface NonceStoreProbe {
-    // Kiểm tra trạng thái cần thiết để reserve nonce an toàn.
-    // Implementation phải có timeout; không đụng nonce của request thật.
+    // Checks state required for safe nonce reservation.
+    // Implementation must enforce timeout; never touch real request nonces.
     boolean availableWithin(Duration timeout);
 }
 ```
 
-Các bean health contributor:
+Health contributor beans:
 
 ```java
 @Configuration
@@ -224,7 +224,7 @@ public class HmacHealthConfiguration {
                         ? Health.up().build()
                         : Health.down().build();
             } catch (RuntimeException ex) {
-                // Không thêm ex.getMessage(), URI hay secret vào details.
+                // Do not add ex.getMessage(), URIs, or secrets to details.
                 return Health.down().build();
             }
         };
@@ -245,39 +245,39 @@ public class HmacHealthConfiguration {
 }
 ```
 
-Ví dụ dùng `org.springframework.boot.actuate.health.Health`, `HealthIndicator`, `org.springframework.context.annotation.Bean`/`Configuration` và `java.time.Duration`. Các implementor `KeyMetadataProbe` và `NonceStoreProbe` do ứng dụng cung cấp.
+This uses `org.springframework.boot.actuate.health.Health`, `HealthIndicator`, `org.springframework.context.annotation.Bean`/`Configuration`, and `java.time.Duration`. `KeyMetadataProbe` and `NonceStoreProbe` implementations are application-supplied.
 
-Trong Spring Boot, bean tên `hmacKeyStoreHealthIndicator` thường được hiển thị dưới contributor ID `hmacKeyStore`, và tương tự `hmacNonceStore`; cần kiểm tra tên hiện ra thực tế bằng một integration test khi cấu hình group. Đừng nhầm tên bean với tên metric.
+In Spring Boot, a bean named `hmacKeyStoreHealthIndicator` is typically registered under contributor ID `hmacKeyStore`, and similarly `hmacNonceStore`; verify the actual exposed names with an integration test when configuring groups. Do not confuse bean names with metric names.
 
-**Yêu cầu cho implementation:**
+**Implementation requirements:**
 
-- Kết nối/đọc metadata nhỏ với timeout rõ ràng; không thực hiện scan key store và không lấy toàn bộ secret.
-- Không đưa exception cause hoặc cấu hình kết nối nhạy cảm vào response health.
-- Không để probe tiêu tốn nhiều CPU, thread hoặc gọi vô hạn khi service đã quá tải.
-- Nếu cần kiểm tra thao tác ghi nonce, dùng key canary riêng với TTL ngắn, namespace dành cho probe và limit tần suất, không thay đổi nonce của người dùng.
-- Probe nên trả kết quả cho khả năng bắt buộc để xác minh, không đơn thuần là “socket mở”.
+- Connect/read lightweight metadata with explicit timeouts; never scan the key store or fetch all secrets.
+- Never include exception causes or sensitive connection details in health responses.
+- Prevent probes from consuming excessive CPU, threads, or firing unbounded calls when overloaded.
+- If testing nonce writes, use a dedicated canary key with short TTL, a probe-specific namespace, and rate limits—never modifying real user nonces.
+- Probes should check the capability required to verify, not merely "socket open."
 
-### 7.1. Vì sao kiểm tra nonce bằng PING chưa đủ?
+### 7.1. Why `PING` Is Not Enough for Nonce Checks
 
-`PING` chứng minh một phần kết nối tới Redis, nhưng không chứng minh rằng thao tác `SET key value NX EX ttl` dùng để reserve nonce còn chạy đúng, dữ liệu đang được chia sẻ giữa các instance, hay TTL/policy có đúng.
+`PING` proves basic connectivity to Redis, not that `SET key value NX EX ttl` for reserving nonces works properly, data is shared across instances, or TTL/eviction policies are right.
 
-Giải pháp là kết hợp:
+Combine:
 
-- Readiness probe rẻ: kết nối + operation đủ nhẹ và đã kiểm soát.
-- Metrics về lỗi thực của `reserveOnce`, latency, timeout và conflict.
-- Synthetic/check tích hợp định kỳ để chứng minh reserve atomic và phát hiện replay, không chạy đồng thời trên mỗi request health.
+- Cheap readiness probes: connectivity + lightweight, controlled operations.
+- Metrics on real `reserveOnce` errors, latency, timeouts, and conflicts.
+- Periodic synthetic/integration checks proving atomic reservation and replay detection, without running on every health request.
 
-Cần giới hạn timeout ở driver/repository; truyền một tham số `Duration` vào interface **không tự làm lời gọi blocking có timeout** nếu implementation bỏ qua.
+Enforce timeouts in the driver/repository; passing a `Duration` parameter into an interface **does not automatically make blocking calls time out** if the implementation ignores it.
 
-## 8. ReactiveHealthIndicator cho Spring WebFlux
+## 8. `ReactiveHealthIndicator` for Spring WebFlux
 
-Trong WebFlux, một probe gọi driver blocking ngay trên event-loop có thể làm nghẽn request. Khi có API reactive, dùng `ReactiveHealthIndicator`.
+In WebFlux, a probe invoking blocking drivers on the event loop can stall live requests. When reactive APIs exist, use `ReactiveHealthIndicator`.
 
-Ví dụ minh họa cho nonce store reactive:
+Illustrative example for a reactive nonce store:
 
 ```java
 public interface ReactiveNonceProbe {
-    // Trả true khi thao tác kiểm tra an toàn thành công.
+    // Returns true when the safe check operation succeeds.
     Mono<Boolean> available();
 }
 
@@ -299,28 +299,28 @@ class ReactiveHmacHealthConfiguration {
 }
 ```
 
-Cần import Reactor `Mono`, `Duration` và Actuator health types. Ví dụ trên chỉ triển khai **nonce store**; nếu readiness group còn chỉ định `hmacKeyStore`, phải có contributor key store tương ứng, và nếu cần theo dõi cả hai thì triển khai cả hai. Không đăng ký đồng thời ví dụ blocking/Reactive cho cùng tên bean trong một ứng dụng.
+Import Reactor `Mono`, `Duration`, and Actuator health types. This example implements **the nonce store only**; if the readiness group also lists `hmacKeyStore`, provide a corresponding key-store contributor as well. Never register both blocking and reactive examples under the same bean name in one application.
 
-Đặc điểm quan trọng:
+Key characteristics:
 
-- `timeout` hạn chế thời gian chờ kết quả publisher; driver thật phải hỗ trợ cancellation/timeout phù hợp.
-- `onErrorReturn(DOWN)` ở đây dành cho **health probe**, không được sao chép nguyên sang bộ xác thực rồi biến lỗi nonce thành HMAC hợp lệ.
-- Nếu repository dùng API blocking, ưu tiên thay bằng client reactive. Nếu chưa thể, cô lập lời gọi blocking trên scheduler thích hợp với concurrency limit; không dùng `block()` trong health endpoint.
-- Không tự gọi `subscribe()`; Actuator sẽ subscribe publisher của contributor.
-- Dữ liệu raw `DataBuffer`, HTTP body hoặc shared secret không liên quan tới health của nonce store và không nên xuất hiện trong check.
+- `timeout` bounds how long the publisher waits; real drivers must support proper cancellation/timeouts.
+- `onErrorReturn(DOWN)` applies strictly to the **health probe**; never copy it into the verifier to turn nonce errors into valid HMACs.
+- If the repository uses a blocking API, prefer replacing it with a reactive client. Otherwise, isolate blocking calls onto a bounded scheduler with concurrency limits; never call `block()` inside health endpoints.
+- Never call `subscribe()` manually; Actuator subscribes to the contributor's publisher.
+- Raw `DataBuffer`s, HTTP bodies, and shared secrets are irrelevant to nonce store health and must never appear in checks.
 
-## 9. Bảo vệ health endpoints trong Spring Security
+## 9. Protecting Health Endpoints in Spring Security
 
-Có hai nguy cơ ngược nhau:
+Two opposite risks exist:
 
-1. Toàn bộ health bị custom HMAC filter chặn `401` vì probe không mang signature.
-2. Developer sửa bằng cách cho `/actuator/**` `permitAll` và vô tình công khai nhiều endpoint quản trị.
+1. All health endpoints get blocked with `401` by the custom HMAC filter because probes carry no signatures.
+2. A developer "fixes" it by setting `/actuator/**` to `permitAll`, accidentally exposing management endpoints.
 
-Giải pháp là tách phạm vi health probe **chính xác** khỏi API business bắt buộc HMAC.
+The fix is separating health probe scopes **precisely** from HMAC-protected business APIs.
 
-### 9.1. SecurityFilterChain cho Servlet / MVC
+### 9.1. `SecurityFilterChain` for Servlet / MVC
 
-Ví dụ khi Actuator được phục vụ trên cùng cổng và base path mặc định:
+Example when Actuator runs on the same port and default base path:
 
 ```java
 @Bean
@@ -346,7 +346,7 @@ SecurityFilterChain hmacApiSecurity(
                     .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                     .anyRequest().authenticated())
-            // Thêm filter HMAC đúng thứ tự trong chain này.
+            // Add the HMAC filter at the right order inside this chain.
             .addFilterBefore(
                     new HmacAuthenticationFilter(verifier),
                     UsernamePasswordAuthenticationFilter.class)
@@ -354,15 +354,15 @@ SecurityFilterChain hmacApiSecurity(
 }
 ```
 
-Đây là đoạn wiring minh họa: các lớp `HmacRequestVerifier`, `HmacAuthenticationFilter` do ứng dụng định nghĩa và constructor/signature phải phù hợp implementation. Ví dụ cũng chưa thể hiện các tùy chọn CSRF/session/entry point cụ thể của API; ứng dụng production phải cấu hình đầy đủ theo scheme và route.
+This wiring is illustrative: `HmacRequestVerifier` and `HmacAuthenticationFilter` are application-defined with matching constructors/signatures. It also omits API-specific CSRF/session/entry-point settings; production apps must configure those completely per scheme and route.
 
-**Điểm đáng chú ý:** rule `permitAll` ở chain health không tự bảo vệ endpoint khỏi một `Filter` được đăng ký **toàn cục** tại Servlet container. Nếu HMAC filter bị đăng ký ngoài Spring Security chain, nó vẫn có thể chạy trước health. Tránh đăng ký trùng filter và kiểm thử thực tế.
+**Important detail:** `permitAll` on the health chain does not protect endpoints from a `Filter` registered **globally** in the Servlet container. If the HMAC filter is registered outside Spring Security's chain, it can still run ahead of health endpoints. Avoid duplicate filter registration and verify via tests.
 
-Một `SecurityFilterChain` khác hoặc cơ chế bảo mật mạng nên bảo vệ các Actuator endpoints không thuộc hai route probe. Không để các route unmatched mặc nhiên mở nếu policy hệ thống đòi xác thực.
+Another `SecurityFilterChain` or network controls should protect all Actuator endpoints outside those two probe routes. Never leave unmatched routes open by default if system policy requires authentication.
 
-### 9.2. SecurityWebFilterChain cho WebFlux
+### 9.2. `SecurityWebFilterChain` for WebFlux
 
-Ví dụ phân tách route probe với `SecurityWebFilterChain`:
+Example isolating probe routes with `SecurityWebFilterChain`:
 
 ```java
 @Bean
@@ -377,17 +377,17 @@ SecurityWebFilterChain healthProbeSecurity(ServerHttpSecurity http) {
 }
 ```
 
-Chain API business tiếp tục gắn `AuthenticationWebFilter`, `ReactiveAuthenticationManager` và `AuthorizationWebFilter` theo contract HMAC. Nếu có WebFilter tùy chỉnh được đăng ký toàn cục, cần kiểm tra nó không áp HMAC cho probe bằng matcher sai.
+The business API chain attaches `AuthenticationWebFilter`, `ReactiveAuthenticationManager`, and `AuthorizationWebFilter` per the HMAC contract. If any custom `WebFilter` is registered globally, verify it does not apply HMAC to probes through an overly broad matcher.
 
-### 9.3. Public probe không có nghĩa public Internet
+### 9.3. Public Probe Does Not Mean Public Internet
 
-`permitAll` trong một chain chỉ nói về HTTP authorization trong ứng dụng. Endpoint probe vẫn nên bị giới hạn bằng network policy, firewall, service mesh hoặc management interface. Liveness/readiness thường dành cho kubelet hoặc load balancer nội bộ, không phải API công khai trên Internet.
+`permitAll` in a chain only governs HTTP authorization inside the application. Probe endpoints should still be restricted via network policies, firewalls, service meshes, or management interfaces. Liveness/readiness are meant for kubelets or internal load balancers, not the public Internet.
 
-Không gửi shared secret hoặc một `Authorization` của client thật vào readiness probe. Probe không phải authentication flow và không nên tiêu thụ nonce business.
+Never put a shared secret or real client `Authorization` into readiness probes. Probes are not authentication flows and must not consume business nonces.
 
-## 10. Kubernetes probes và hành vi rollout
+## 10. Kubernetes Probes and Rollout Behavior
 
-Ví dụ Kubernetes deployment dùng cổng ứng dụng `8080` cho Actuator health:
+Example Kubernetes deployment using application port `8080` for Actuator health:
 
 ```yaml
 containers:
@@ -420,33 +420,33 @@ containers:
       successThreshold: 1
 ```
 
-Các số liệu là **ví dụ**, không phải cấu hình tiêu chuẩn cho mọi tải hệ thống. Cần điều chỉnh theo thời gian warm-up, CPU, ngân sách độ trễ, tốc độ phục hồi dependency và chính sách rollout.
+Numbers are **examples**, not universal settings for every workload. Tune to warm-up times, CPU, latency budgets, dependency recovery speed, and rollout policies.
 
-Nếu Actuator chạy cổng quản trị riêng, phải đổi port và cân nhắc rằng probe riêng có thể không phản ánh đường HTTP chính. Không dùng readiness có hàng chục phép kiểm tra hạ tầng tốn kém mỗi 5 giây trên mỗi pod.
+If Actuator uses a separate management port, update `port` and remember a separate port may not reflect the main HTTP path. Avoid readiness probes executing dozens of expensive infrastructure checks every 5 seconds per pod.
 
-### 10.1. Tránh hiệu ứng dây chuyền
+### 10.1. Avoiding Cascading Outages
 
-Nếu shared nonce store bị lỗi, nhiều replica có thể cùng trả `DOWN` readiness. Khi toàn bộ pod bị rút khỏi endpoint, caller có thể thấy lỗi kết nối/gateway thay vì nhận HTTP `503` từ app, khiến debugging khó hơn.
+If a shared nonce store fails, multiple replicas may return `DOWN` readiness together. Once all pods leave endpoints, callers see connection/gateway errors instead of HTTP `503`s from the app, complicating debugging.
 
-Có thể chọn chiến lược:
+Choose a deliberate strategy:
 
-- **Strict readiness:** đánh `DOWN` khi không bảo đảm HMAC; phù hợp khi routing còn alternative healthy backend.
-- **Traffic-retaining readiness:** giữ `UP` cho lỗi shared dependency nhất thời, nhưng từng request protected phải trả `503`/fail closed; metric và alert vận hành phải báo chính xác.
-- **Graceful degradation:** chỉ cho phép nếu có một đường xác minh an toàn thay thế **đã được định nghĩa trước**, ví dụ cache key hợp lệ nhưng vẫn có nonce store bảo đảm atomic; không được tắt anti-replay.
+- **Strict readiness:** report `DOWN` when HMAC cannot be guaranteed; works well when routing has healthy alternative backends.
+- **Traffic-retaining readiness:** stay `UP` during transient shared-dependency faults while protected requests return `503`/fail closed; operational metrics and alerts must report accurately.
+- **Graceful degradation:** permitted only when a **predefined safe verification fallback** exists—such as valid cached keys paired with an atomic nonce store; never disable anti-replay.
 
-Quyết định này phải dựa vào kiến trúc/availability objective chứ không chỉ vì muốn tất cả probe chuyển xanh.
+Base this decision on architecture and availability objectives, never merely to keep every probe green.
 
-### 10.2. Readiness lúc shutdown
+### 10.2. Readiness During Shutdown
 
-Khi rolling update, ứng dụng có thể chuyển readiness sang không sẵn sàng trước khi đóng listener, giúp load balancer ngừng gửi request mới. Điều đó không đảm bảo mọi in-flight request đã xong; cần kết hợp graceful shutdown, timeout và idempotency.
+During rolling updates, apps can flip readiness to unready before closing listeners so load balancers stop sending new requests. That does not guarantee all in-flight requests have finished; combine with graceful shutdown, timeouts, and idempotency.
 
-Đối với request HMAC đang xử lý, đừng bỏ qua bước reserve nonce hay xác minh signature vì instance chuẩn bị tắt.
+For in-flight HMAC requests, never skip nonce reservation or signature verification because an instance is shutting down.
 
-## 11. Synthetic HMAC health check: thử đường đi thật mà không gây side effect
+## 11. Synthetic HMAC Health Checks: Testing the Real Path Without Side Effects
 
-Readiness kết nối chỉ kiểm tra năng lực hạ tầng. Một synthetic check được thiết kế riêng mới trả lời câu hỏi: “Client ký đúng, đi qua gateway, verify HMAC, chống replay, gắn principal và authorization có hoạt động không?”.
+Connectivity readiness only checks infrastructure capability. A purpose-built synthetic check answers: "Do client signing, gateway traversal, HMAC verification, anti-replay, principal binding, and authorization all work end to end?"
 
-Một ví dụ luồng:
+Example flow:
 
 ```mermaid
 sequenceDiagram
@@ -454,82 +454,82 @@ sequenceDiagram
     participant G as API gateway
     participant H as HMAC service
     participant K as Key/nonce stores
-    S->>S: Tạo timestamp và nonce mới
+    S->>S: Generate fresh timestamp and nonce
     S->>S: Canonical request + HMAC (canary secret)
     S->>G: GET /internal/signed-canary + signature
-    G->>H: Chuyển request theo hợp đồng gateway
+    G->>H: Forward request per gateway contract
     H->>K: Lookup key, verify HMAC, reserve nonce
-    K-->>H: Thành công
+    K-->>H: Success
     H-->>G: 204 No Content (canary scope)
     G-->>S: 204 No Content
 ```
 
-### 11.1. Thiết kế canary an toàn
+### 11.1. Designing a Safe Canary
 
-- Dùng **credential riêng** với authority tối thiểu, không dùng shared secret của client production.
-- Endpoint canary nên là thao tác read-only/no-op có kiểm soát, không tạo đơn hàng, chuyển tiền hoặc sửa dữ liệu khách hàng.
-- Sinh timestamp và nonce mới **mỗi lần check**; nếu tái sử dụng nonce, việc bị chặn replay là đúng chứ không chứng minh API hỏng.
-- Canary đi qua đúng gateway/route/HMAC verifier cần kiểm tra; nếu bypass security, kết quả chỉ là health HTTP thông thường.
-- Bảo vệ canary endpoint bằng authentication và policy mạng; không biến nó thành một `permitAll` đặc biệt.
-- Không gửi credential trong query string và không log signature/shared secret.
-- Giới hạn tần suất, timeout, retry và nguồn gọi. Dùng request ID để liên kết kết quả với trace đã được phép truy cập.
-- Phân biệt canary traffic trong metric tổng hợp bằng route enum cố định, không dùng tag chứa secret hoặc raw key ID.
+- Use a **dedicated credential** with minimal authority—never a production client's shared secret.
+- The canary endpoint should be a controlled read-only/no-op operation that never creates orders, transfers funds, or mutates customer data.
+- Generate a fresh timestamp and nonce **on every check**; reusing a nonce rightly triggers replay rejection rather than proving the API broke.
+- Route the canary through the exact gateway/route/HMAC verifier under test; bypassing security reduces it to a plain HTTP health check.
+- Protect the canary endpoint with authentication and network policies; never make it a special `permitAll` exception.
+- Never put credentials in query strings and never log signatures/shared secrets.
+- Bound frequency, timeouts, retries, and caller origins. Use request IDs to correlate results with authorized traces.
+- Separate canary traffic in aggregate metrics via a fixed route enum, never using tags containing secrets or raw key IDs.
 
-### 11.2. Kiểm tra negative path
+### 11.2. Testing Negative Paths
 
-Một synthetic chỉ kỳ vọng `204` chưa chứng minh server chống replay hay từ chối signature sai. Có thể chạy thêm định kỳ trong môi trường kiểm soát:
+A synthetic expecting only `204` does not prove the server blocks replays or rejects bad signatures. Periodically run controlled checks in permitted environments:
 
-1. Gửi request ký hợp lệ với nonce mới → response canary thành công.
-2. Gửi lại đúng request đó và nonce cũ → phải bị từ chối replay.
-3. Đổi một byte trong canonical path/body/header nhưng giữ chữ ký cũ → phải bị từ chối HMAC.
-4. Dùng credential hợp lệ nhưng thiếu authority cho canary resource → `403`, không phải `401`.
-5. Qua gateway có rewrite/forwarded metadata → canonical request vẫn được xác minh theo hợp đồng.
+1. Send a validly signed request with a fresh nonce → canary succeeds.
+2. Resend the exact same request and old nonce → must be rejected as replay.
+3. Alter one byte in canonical path/body/header while keeping the old signature → must be rejected by HMAC.
+4. Use a valid credential lacking the canary resource's authority → `403`, not `401`.
+5. Traverse a gateway applying rewrites/forwarded metadata → canonical request still verifies per contract.
 
-Không thực hiện negative probes ở tần suất cao gây tăng tải, chiếm nhiều nonce keys hoặc tạo false alarm. Mỗi phép thử phải có expected result, giới hạn và bộ phận sở hữu.
+Do not run high-frequency negative probes that add load, pollute nonce stores, or trigger false alarms. Every check needs expected outcomes, rate limits, and clear ownership.
 
-### 11.3. Synthetic không nên điều khiển Kubernetes liveness trực tiếp
+### 11.3. Synthetics Must Not Drive Kubernetes Liveness Directly
 
-Nếu một check HMAC qua gateway thất bại do chính gateway hoặc key store, restart mọi pod của service không giúp hệ thống phục hồi. Dùng synthetic cho **alert, SLO và phân tích nguyên nhân**, không gắn máy móc vào liveness.
+If an HMAC check through the gateway fails because of the gateway or key store, restarting every service pod will not heal the system. Use synthetics for **alerting, SLOs, and root-cause analysis**, never wired blindly into liveness.
 
-## 12. Theo dõi key rotation và khả năng xác thực
+## 12. Monitoring Key Rotation and Verification Capability
 
-Key rotation khiến health dễ bị hiểu nhầm. Có thể có một số trạng thái:
+Key rotation makes health easy to misinterpret. Possible states include:
 
-| Tình huống | Health connectivity | Authentication thực tế | Hướng theo dõi |
+| Scenario | Connectivity Health | Real Authentication | How to Monitor |
 | --- | --- | --- | --- |
-| Key store `UP`, key v2 còn active | `UP` | Thành công nếu chữ ký đúng | Canary v2 + accepted metric |
-| Key store `UP`, client vẫn dùng v1 trong overlap | `UP` | Được phép nếu policy chấp nhận v1 | Theo dõi tỷ lệ dùng key class `previous_allowed` |
-| Key store `UP`, v1 đã revoke | `UP` | Request v1 phải `401` | Theo dõi rejected metric, không bật lại v1 tùy tiện |
-| Key registry cập nhật thiếu record v2 | Probe PING có thể `UP` | Client v2 lỗi | Config validation và canary version mới |
-| Secret manager tạm chậm, cache key vẫn hợp lệ | Có thể `DOWN` theo probe kết nối | Có thể xác thực an toàn trong TTL nếu policy cho phép | Readiness dựa năng lực thực, không chỉ remote PING |
-| Key material hoặc policy bị lộ/sai | Probe kết nối có thể `UP` | Nguy cơ bảo mật | Audit, rotate/revoke, không phụ thuộc health HTTP |
+| Key store `UP`, key v2 active | `UP` | Succeeds if signature valid | Canary v2 + accepted metric |
+| Key store `UP`, client still uses v1 in overlap | `UP` | Allowed if policy accepts v1 | Track `previous_allowed` key class share |
+| Key store `UP`, v1 revoked | `UP` | v1 requests must return `401` | Track rejected metric; never arbitrarily re-enable v1 |
+| Key registry missing v2 record | `PING` probe may be `UP` | v2 clients fail | Config validation and new-version canary |
+| Secret manager slow, cached keys still valid | Connectivity probe may be `DOWN` | Can safely authenticate within TTL if policy allows | Readiness based on real capability, not remote `PING` alone |
+| Key material or policy leaked/wrong | Connectivity probe may be `UP` | Security risk | Audit, rotate/revoke; do not rely on HTTP health |
 
-Không in secret/expected HMAC để giải thích tại sao key rotation làm tăng `401`. Metric nên dùng enum `current`, `previous_allowed`, `revoked_rejected` từ dữ liệu tin cậy; nếu cần truy vết credential cụ thể thì dùng verified key tag trong audit log có bảo vệ, **không đưa raw key ID vào metric label**.
+Never print secrets or expected HMACs to explain why key rotation raised `401`s. Metrics should use a trusted enum `current`, `previous_allowed`, `revoked_rejected`; when tracing a specific credential, log a verified key tag in protected audits—**never put raw key IDs in metric labels**.
 
-Một bài test startup có thể dùng known-answer test HMAC-SHA256 với **test vectors công khai/không nhạy cảm** để phát hiện thuật toán, encoding hoặc canonicalizer bị cấu hình sai. Điều này không thay thế verification với key store thật.
+A startup test can run HMAC-SHA256 known-answer tests using **public/non-sensitive test vectors** to catch misconfigured algorithms, encodings, or canonicalizers. This does not replace verification against the live key store.
 
-## 13. Metrics, alert và dashboard kết hợp health
+## 13. Combining Health with Metrics, Alerts, and Dashboards
 
-Chỉ nhìn trạng thái `UP`/`DOWN` hiện tại sẽ bỏ lỡ sự cố ngắn và khó biết nguyên nhân. Nên kết hợp:
+Watching only current `UP`/`DOWN` status misses brief outages and hides root causes. Combine:
 
-| Nhóm metric | Ví dụ | Tín hiệu cần quan sát |
+| Metric Group | Example | Signal to Watch |
 | --- | --- | --- |
-| Readiness | Probe success/failure hoặc health group status | Instance nào không nhận traffic? |
-| Authentication outcomes | `hmac_authentication_outcomes_total` (meter tự định nghĩa) | Accepted/rejected/unavailable biến đổi ra sao? |
-| Rejections | `hmac_requests_rejected_total` (meter tự định nghĩa) | `401` do chữ ký/replay hoặc `403` do quyền |
-| Dependency failures | `hmac_dependency_failures_total` | Key store, nonce store timeout hoặc outage |
-| Dependency latency | Timer/histogram với name và tag hữu hạn | Key lookup / nonce reserve chậm bất thường? |
-| HTTP | `http.server.requests` từ Micrometer | `401`, `403`, `503`, latency p95/p99 |
-| Synthetic | `hmac_canary_success` / duration | End-to-end có thất bại sau deploy không? |
-| Gateway | Gateway 4xx/5xx, route errors | Có lỗi trước khi request tới service? |
-| Clock skew | Histogram bucket | Nhiều client gửi timestamp ngoài cửa sổ? |
-| Key rotation | Accepted by bounded version class | Bao nhiêu traffic còn dùng key cũ hợp lệ? |
+| Readiness | Probe success/failure or health group status | Which instances are out of rotation? |
+| Authentication outcomes | `hmac_authentication_outcomes_total` (app-defined meter) | How are accepted/rejected/unavailable trending? |
+| Rejections | `hmac_requests_rejected_total` (app-defined meter) | `401` from bad signatures/replays vs. `403` from permissions |
+| Dependency failures | `hmac_dependency_failures_total` | Key store, nonce store timeouts or outages |
+| Dependency latency | Timer/histogram with finite name and tags | Key lookup / nonce reserve unusually slow? |
+| HTTP | `http.server.requests` from Micrometer | `401`, `403`, `503`, p95/p99 latency |
+| Synthetic | `hmac_canary_success` / duration | Did end-to-end break after deploy? |
+| Gateway | Gateway 4xx/5xx, route errors | Errors occurring before requests reach the service? |
+| Clock skew | Histogram buckets | Many clients sending out-of-window timestamps? |
+| Key rotation | Accepted by bounded version class | How much traffic still uses valid old keys? |
 
-Tên meter trừ các metric tiêu chuẩn là **gợi ý do ứng dụng tự định nghĩa**, không mặc định có sẵn trong Spring Boot.
+Meter names other than standard framework metrics are **application-defined suggestions**, not built into Spring Boot by default.
 
-### 13.1. Ví dụ PromQL
+### 13.1. PromQL Examples
 
-Nếu ứng dụng thực sự export metric `hmac_dependency_failures_total` với tag `dependency` hữu hạn:
+Assuming the application actually exports `hmac_dependency_failures_total` with a finite `dependency` tag:
 
 ```promql
 sum by (dependency) (
@@ -537,7 +537,7 @@ sum by (dependency) (
 )
 ```
 
-Để theo dõi rejected auth traffic:
+To track rejected auth traffic:
 
 ```promql
 sum by (stage, reason) (
@@ -545,118 +545,118 @@ sum by (stage, reason) (
 )
 ```
 
-Để theo dõi synthetic canary (nếu exporter của runner có Gauge `hmac_canary_success` bằng 0/1):
+To monitor a synthetic canary (if the runner exports Gauge `hmac_canary_success` as 0/1):
 
 ```promql
 min_over_time(hmac_canary_success[5m]) == 0
 ```
 
-Phần diễn giải phụ thuộc cách runner export metric và tần suất chạy. Nếu canary không xuất sample trong 5 phút, biểu thức trên không tự báo “không có dữ liệu”; phải có alert riêng cho absent/missing samples. Tương tự `up` của Prometheus chỉ xác nhận exporter scrape thành công, không chứng minh HMAC endpoint đang sẵn sàng.
+Interpretation depends on how the runner exports metrics and its run cadence. If the canary emits no samples for 5 minutes, the expression above does not automatically report "missing data"; maintain a separate alert for absent/missing samples. Likewise, Prometheus `up` only confirms scrape success, not HMAC endpoint readiness.
 
-### 13.2. Alert cần phân biệt sự cố bảo mật và sự cố hệ thống
+### 13.2. Alerts Must Separate Security Incidents from System Outages
 
-- Nhiều `invalid_signature` có thể do gateway canonicalization bị thay, signer client lỗi hoặc tấn công.
-- Nhiều `replay_detected` có thể do retry sử dụng nonce cũ hoặc hành vi replay thật.
-- Nhiều `403` thường liên quan quyền/tenant, không nên gộp thành “HMAC verification down”.
-- Nhiều `503` cùng `nonce_store_unavailable` cho thấy availability của anti-replay store, **không phải client ký sai**.
-- Readiness down hàng loạt cùng lúc có thể là sự cố dependency chung hoặc readiness policy quá khắt khe.
+- Rising `invalid_signature` can mean gateway canonicalization changed, a client signer bug, or an attack.
+- Rising `replay_detected` can mean retries reusing old nonces or real replay activity.
+- Rising `403`s usually relate to permissions/tenants and must not be lumped into "HMAC verification down."
+- Rising `503`s alongside `nonce_store_unavailable` point to anti-replay store availability, **not bad client signatures**.
+- Mass readiness `DOWN`s happening together point to a shared dependency outage or overly strict readiness policy.
 
-Threshold phải dựa lưu lượng thực tế, baseline theo route, error budget và mức ảnh hưởng. Đừng đặt cảnh báo “bất kỳ `401` nào cũng nguy cấp” cho endpoint công khai trên Internet.
+Tune thresholds to real traffic, per-route baselines, error budgets, and impact. Never configure "any `401` is critical" on a public Internet-facing endpoint.
 
-### 13.3. Quan sát nhưng không rò rỉ bí mật
+### 13.3. Observe Without Leaking Secrets
 
-Không đưa `keyId`, raw `Authorization`, signature, nonce, raw URI/query, client IP chưa tin cậy hoặc body vào metric labels. Không log shared secret, expected HMAC, canonical request nguyên vẹn hoặc key material.
+Never put `keyId`, raw `Authorization`, signatures, nonces, raw URIs/queries, untrusted client IPs, or bodies into metric labels. Never log shared secrets, expected HMACs, intact canonical requests, or key material.
 
-Dùng request ID/trace ID đáng tin, route template và reason code allowlist trong log/trace được bảo vệ; metric chỉ dùng nhãn cardinality thấp như `stage`, `dependency`, `route_class`, `reason_group`.
+Use trusted request IDs/trace IDs, route templates, and allowlisted reason codes inside protected logs/traces; keep metrics strictly to low-cardinality labels like `stage`, `dependency`, `route_class`, and `reason_group`.
 
-## 14. Gateway, proxy và health endpoint
+## 14. Gateways, Proxies, and Health Endpoints
 
-Health có thể bị ảnh hưởng bởi cách đặt gateway:
+Gateway placement directly impacts health interpretation:
 
-- Probe trực tiếp tới pod báo `UP`, nhưng client không gọi được public hostname vì gateway routing sai.
-- Proxy rewrite `/v1/orders` thành `/internal/orders` làm HMAC mismatch, trong khi health không ký vẫn `UP`.
-- Header `Forwarded`/`X-Forwarded-*` giả mạo hoặc bị ghi đè khiến canonical host/scheme sai.
-- Gateway chặn `Authorization` hoặc biến đổi body/Content-Encoding khiến verifier không còn nhận request đã được ký đúng.
-- Actuator bị yêu cầu HMAC vì security matcher quá rộng, khiến kubelet nhận `401` và đánh pod không sẵn sàng dù API thật đang chạy.
+- Direct pod probes report `UP`, while clients cannot reach the public hostname due to gateway routing bugs.
+- Proxy rewrites `/v1/orders` to `/internal/orders` causing HMAC mismatches, while unsigned health stays `UP`.
+- Spoofed or overwritten `Forwarded`/`X-Forwarded-*` headers break canonical host/scheme.
+- Gateway strips `Authorization` or mutates bodies/`Content-Encoding` so the verifier no longer sees what was signed.
+- Actuator gets caught by an overly broad HMAC security matcher, returning `401` to kubelet and marking healthy API pods unready.
 
-Để phân biệt, đặt **hai vị trí kiểm tra**:
+To separate issues, test at **two points**:
 
-1. **Instance-local health** cho liveness/readiness của pod và phụ thuộc thiết yếu.
-2. **End-to-end signed synthetic** đi qua public/trusted gateway đến endpoint kiểm tra có HMAC thật.
+1. **Instance-local health** for pod liveness/readiness and critical dependencies.
+2. **End-to-end signed synthetic** traversing the public/trusted gateway to a real HMAC-verified endpoint.
 
-Cần hợp đồng rõ về canonical URI: client ký public path hay upstream path; nơi nào được phép thay đổi path, query, signed headers và body; server lấy metadata tin cậy từ đâu. Không dựa trên `X-Original-URI` do client tự gửi để “làm cho canary xanh”.
+Maintain an explicit canonical URI contract: whether clients sign the public path or upstream path; where paths, queries, signed headers, and bodies may transform; and where servers obtain trusted metadata. Never rely on client-sent `X-Original-URI` just to "make the canary green."
 
-## 15. Runbook khi health chuyển đỏ
+## 15. Runbook When Health Turns Red
 
-Khi kubelet, gateway hoặc synthetic báo lỗi, hãy phân biệt loại lỗi **trước khi** thay đổi chính sách bảo mật.
+When kubelet, gateways, or synthetics alert, isolate the failure type **before** touching security policy.
 
-### 15.1. Readiness DOWN, liveness UP
+### 15.1. Readiness DOWN, Liveness UP
 
-1. Kiểm tra readiness health group đang gồm những contributor nào: `readinessState`, key store, nonce store?
-2. Kiểm tra lỗi có đồng thời trên nhiều pod không; nếu cùng lúc nhiều instance, nghi dependency chia sẻ.
-3. Kiểm tra metric timeout/latency key lookup và nonce reserve, trạng thái key cache/secret manager và network.
-4. Kiểm tra các request protected bị fail closed với `5xx` phù hợp khi không thể xác minh; **không tắt anti-replay**.
-5. Đánh giá chính sách rút pod khỏi load balancer có làm hết healthy endpoints không. Chỉ thay đổi readiness policy theo phương án đã phê duyệt.
+1. Check which contributors belong to the readiness health group: `readinessState`, key store, nonce store?
+2. Check whether multiple pods failed simultaneously; simultaneous fleet failures point to a shared dependency.
+3. Check key-lookup and nonce-reserve timeout/latency metrics, key cache/secret manager status, and network health.
+4. Confirm protected requests fail closed with appropriate `5xx`s when verification is impossible; **never disable anti-replay**.
+5. Assess whether ejecting pods from the load balancer leaves zero healthy endpoints. Change readiness policies only through approved procedures.
 
 ### 15.2. Liveness DOWN
 
-Kiểm tra process, deadlock, OOM, event-loop blocking, thread starvation và những thay đổi startup. Không kết luận key store down là lý do nên restart pod nếu dependency không thuộc liveness.
+Inspect process health, deadlocks, OOMs, event-loop blocking, thread starvation, and startup changes. Do not blame a key-store outage for restarting pods unless that dependency was wrongly wired into liveness.
 
-### 15.3. Health UP nhưng 401 tăng
+### 15.3. Health UP Yet 401s Climb
 
-1. Phân nhóm `missing_credential`, `invalid_signature`, `timestamp_out_of_window`, `replay_detected`.
-2. So sánh deploy gateway, version canonicalization, signed header set và path/query rewrite.
-3. Kiểm tra thời gian đồng hồ/clock skew, key rotation overlap, client signer và nonce retry.
-4. Dùng test vectors/canary với dữ liệu giả; không dump secret hay expected signature vào log.
-5. Xác minh controller không chạy sau request bị từ chối.
+1. Break down `missing_credential`, `invalid_signature`, `timestamp_out_of_window`, and `replay_detected`.
+2. Compare gateway deploys, canonicalization versions, signed header sets, and path/query rewrites.
+3. Inspect clock sync/skew, key rotation overlaps, client signers, and nonce retries.
+4. Test with vectors/canaries using dummy data; never dump secrets or expected signatures to logs.
+5. Verify controllers never run on rejected requests.
 
-### 15.4. Health UP nhưng 403 tăng
+### 15.4. Health UP Yet 403s Climb
 
-HMAC có thể đã xác thực thành công. Kiểm tra authority mapping, principal, tenant/resource ownership, policy thay đổi và route matcher. Không sửa `403` bằng cách bỏ signature check hoặc cấp quyền rộng hơn ngoài quy trình.
+HMAC authentication likely succeeded. Inspect authority mappings, principals, tenant/resource ownership, policy updates, and route matchers. Never "fix" `403`s by bypassing signature checks or granting broad permissions outside process.
 
-### 15.5. Synthetic đỏ, local readiness xanh
+### 15.5. Synthetic Red, Local Readiness Green
 
-Kiểm tra gateway/TLS/DNS/route/Forwarded headers và full signing contract. Synthetic nên cung cấp request ID, route, error category và thời điểm, nhưng không công khai credential.
+Inspect gateway, TLS, DNS, routes, `Forwarded` headers, and the full signing contract. Synthetics should report request ID, route, error category, and timestamp without disclosing credentials.
 
-## 16. Kiểm thử health: không chỉ assert status UP
+## 16. Testing Health: Do Not Assert Only `UP`
 
-Unit test và integration test cần kiểm tra cả mặt **đúng khi khỏe** và **đúng khi phụ thuộc lỗi**.
+Unit and integration tests must verify both **healthy behavior** and **dependency-failure behavior**.
 
-### 16.1. Unit test contributor
+### 16.1. Contributor Unit Test
 
-Với `KeyMetadataProbe` fake:
+With a fake `KeyMetadataProbe`:
 
 ```java
 KeyMetadataProbe healthy = timeout -> true;
 KeyMetadataProbe unavailable = timeout -> false;
 
-// Tạo HealthIndicator tương ứng từ factory/config fixture.
+// Build HealthIndicator instances from factory/config fixture.
 assertEquals(Status.UP, healthyIndicator.health().getStatus());
 assertEquals(Status.DOWN, unavailableIndicator.health().getStatus());
 ```
 
-`healthyIndicator`/`unavailableIndicator` là biến fixture do test dựng từ cấu hình ở mục trước. Bổ sung test khi dependency ném exception, timeout và phản hồi quá chậm; contributor không trả details chứa credential.
+`healthyIndicator` and `unavailableIndicator` are test fixtures created from the earlier config. Add tests for thrown exceptions, timeouts, and slow responses; contributors must never return details containing credentials.
 
-### 16.2. Integration test MVC với MockMvc
+### 16.2. MVC Integration Testing with `MockMvc`
 
-Khi ứng dụng có Actuator, các health contributor đã đăng ký và security chain phù hợp:
+Assuming Actuator, registered health contributors, and matching security chains:
 
 ```java
 mockMvc.perform(get("/actuator/health/liveness"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("UP"));
 
-// Nếu readiness contributor key/nonce đang DOWN:
+// When key/nonce readiness contributors are DOWN:
 mockMvc.perform(get("/actuator/health/readiness"))
         .andExpect(status().isServiceUnavailable())
         .andExpect(jsonPath("$.status").value("DOWN"));
 ```
 
-Đây là các assertion **có điều kiện** theo fixture: muốn readiness `DOWN` phải đưa dependency giả vào trạng thái lỗi và bảo đảm group membership, status aggregator và HTTP mapping của môi trường test tương ứng. Không mong `DOWN` trong test mặc định khỏe.
+These assertions are **conditional** on fixtures: making readiness `DOWN` requires putting the fake dependency into an error state and ensuring group membership, status aggregation, and HTTP mapping match in the test environment. Never expect `DOWN` under healthy default tests.
 
-Kiểm tra thêm rằng probe không cần header HMAC, trong khi `POST /api/orders` thiếu credential vẫn trả `401`. Tránh `@AutoConfigureMockMvc(addFilters = false)` vì nó che lỗi security filter chặn probe.
+Also verify probes require no HMAC headers while `POST /api/orders` without credentials still returns `401`. Avoid `@AutoConfigureMockMvc(addFilters = false)`, which hides security filters blocking probes.
 
-### 16.3. Integration test WebFlux với WebTestClient
+### 16.3. WebFlux Integration Testing with `WebTestClient`
 
 ```java
 webTestClient.get()
@@ -667,61 +667,61 @@ webTestClient.get()
         .jsonPath("$.status").isEqualTo("UP");
 ```
 
-Test đảm bảo `ReactiveHealthIndicator` hoạt động, timeout đúng khi nonce store bị treo và event-loop không bị block. Với port riêng hoặc base path khác, sửa URI tương ứng.
+Tests confirm `ReactiveHealthIndicator` works, times out properly when the nonce store hangs, and never blocks the event loop. Adjust URIs when using separate ports or custom base paths.
 
-### 16.4. Ma trận test end-to-end
+### 16.4. End-to-End Test Matrix
 
-| Tình huống | Health/probe | Request HMAC thật |
+| Scenario | Health / Probe | Real HMAC Request |
 | --- | --- | --- |
-| App khởi động xong, key/nonce sẵn sàng | Liveness UP, readiness UP | Request đúng được xử lý |
-| Key store mất kết nối | Liveness vẫn UP; readiness theo policy | Không xác thực bừa; fail closed |
-| Nonce store mất kết nối | Liveness UP; readiness theo policy | Không bỏ replay check, trả `5xx` phù hợp |
-| Key cache hợp lệ, store tạm down | Readiness theo năng lực xác thực an toàn | Chỉ được tiếp tục nếu policy thực sự bảo đảm |
-| Credential thiếu/sai | Probe không nên DOWN | `401`, handler không chạy |
-| Nonce lặp | Probe không nên DOWN | Từ chối replay |
-| HMAC đúng, quyền thiếu | Probe không nên DOWN | `403` |
-| JSON sai sau HMAC đúng | Probe không nên DOWN | `400` |
-| Key rotation overlap | Probe ổn nếu dependency đủ | Key version được phép vẫn xác minh đúng |
-| Key bị revoke | Probe connectivity có thể UP | Request dùng key bị từ chối |
-| Gateway rewrite path sai | Local probe UP; signed canary có thể fail | Signature mismatch trước business |
-| Health endpoint bị custom HMAC filter chặn | Kubelet nhận `401` → fail | Cần sửa matcher, không mở API protected |
-| Hạ tầng log/metrics lỗi | Health tùy policy audit bắt buộc | Không bypass HMAC/anti-replay |
-| Cùng nonce trên hai instance | Probe không phản ánh race | Tối đa một request qua reserve atomic |
-| Startup chậm | Startup probe cho thời gian warm-up | Không nhận business traffic trước readiness |
+| App started, key/nonce ready | Liveness UP, readiness UP | Valid requests processed |
+| Key store disconnected | Liveness stays UP; readiness per policy | Never authenticate blindly; fail closed |
+| Nonce store disconnected | Liveness stays UP; readiness per policy | Never skip replay check; return appropriate `5xx` |
+| Valid key cache, store briefly down | Readiness reflects safe auth capability | Proceed only if policy genuinely guarantees safety |
+| Missing/invalid credential | Probes stay UP | `401`, handler does not run |
+| Duplicate nonce | Probes stay UP | Replay rejected |
+| Valid HMAC, missing permission | Probes stay UP | `403` |
+| Invalid JSON after valid HMAC | Probes stay UP | `400` |
+| Key rotation overlap | Probes stable if dependencies healthy | Allowed key versions verify accurately |
+| Revoked key | Connectivity probe may stay UP | Requests with revoked key rejected |
+| Gateway rewrites path wrong | Local probes UP; signed canary may fail | Signature mismatch before business logic |
+| Health endpoint blocked by HMAC filter | Kubelet gets `401` → fails | Fix matcher; never open protected APIs |
+| Log/metrics infra failing | Health per mandatory audit policy | Never bypass HMAC/anti-replay |
+| Same nonce across two instances | Probes miss race | At most one request passes atomic reserve |
+| Slow startup | Startup probe grants warm-up headroom | No business traffic before readiness |
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-1. **Đặt Redis/Vault trong liveness.** Mất dependency chung làm pod restart hàng loạt mà không sửa được nguyên nhân.
-2. **Coi health UP là HMAC chắc chắn đúng.** Kết nối khỏe không chứng minh canonicalization, key version hay replay semantics đúng.
-3. **Thử key production trong probe và log chữ ký.** Probe trở thành nơi tiêu thụ/tiết lộ credential.
-4. **Dùng nonce của request thật làm health canary.** Gây replay false positive và side effect dữ liệu.
-5. **Không giới hạn timeout/tải health check.** Nhiều pod gọi probe quá thường xuyên làm store quá tải.
-6. **Đưa tất cả Actuator endpoints ra Internet.** Có thể lộ topology, cấu hình và bề mặt quản trị.
-7. **Chỉ tạo một security chain HMAC áp cho health.** Kubelet không ký request, liên tục nhận `401`.
-8. **Đổi thành `permitAll("/actuator/**")` để sửa nhanh.** Vô tình mở endpoints quản trị khác.
-9. **Khi nonce store lỗi cho request đi tiếp.** Health hay availability không được phép làm fail open.
-10. **Coi nhiều `401` là health down.** Từ chối chữ ký sai hoặc replay là hành vi bảo mật đúng.
-11. **Coi `403` là lỗi xác thực.** Principal đã xác minh nhưng thiếu quyền cần được theo dõi riêng.
-12. **Dùng raw key ID/URI/nonce làm metric label.** Tăng cardinality và rủi ro rò rỉ.
-13. **Không thử probe qua cổng/routing thực.** Health port riêng có thể xanh trong khi public ingress hỏng.
-14. **Thêm mọi dependency vào readiness không phân tích tác động.** Một outage chung có thể rút sạch endpoints.
-15. **Dùng canary có side effect nghiệp vụ.** Health check không được tạo thanh toán/đơn hàng thật.
-16. **Không phân biệt lỗi store với sai signature.** Dẫn đến `401` giả và khó xử lý outage.
+1. **Putting Redis/Vault inside liveness.** Shared dependency loss restarts all pods without fixing the cause.
+2. **Assuming health `UP` proves HMAC works.** Healthy sockets do not prove canonicalization, key versions, or replay semantics.
+3. **Testing production keys in probes and logging signatures.** Probes become credential consumption/leak vectors.
+4. **Using real request nonces as health canaries.** Causes replay false positives and data side effects.
+5. **Leaving health check timeouts/load uncapped.** Frequent multi-pod probes overload stores.
+6. **Exposing all Actuator endpoints to the Internet.** Exposes topology, configs, and management surfaces.
+7. **Applying one HMAC security chain to health.** Kubelet sends unsigned probes and gets `401`s.
+8. **Quick-fixing with `permitAll("/actuator/**")`.** Accidentally opens other management endpoints.
+9. **Letting requests proceed when the nonce store fails.** Health or availability must never force fail-open behavior.
+10. **Treating high `401` counts as health down.** Rejecting invalid signatures or replays is correct security behavior.
+11. **Treating `403` as an authentication failure.** Valid principals lacking permissions need separate tracking.
+12. **Using raw key IDs/URIs/nonces as metric labels.** Increases cardinality and leak risks.
+13. **Not testing probes across real ports/routing.** A separate health port can stay green while public ingress fails.
+14. **Adding every dependency to readiness without impact analysis.** One shared outage can drain all endpoints.
+15. **Using canaries with business side effects.** Health checks must never create real payments or orders.
+16. **Failing to separate store failures from bad signatures.** Produces fake `401`s and hinders outage triage.
 
-## 18. Bài thực hành: xây health và synthetic monitoring cho HMAC API
+## 18. Practice Lab: Building Health and Synthetic Monitoring for an HMAC API
 
-Giả sử hệ thống có hai endpoint protected: `POST /api/orders` cần `orders:create` và `GET /api/orders/{id}` cần `orders:read`. Client ký HMAC-SHA256 trên method, canonical URI/query, tập header và SHA-256 raw body; mỗi request dùng timestamp/nonce mới. Service chạy sau gateway, tra key version từ credential registry và dùng Redis làm nonce store.
+Suppose a system protects two endpoints: `POST /api/orders` requiring `orders:create`, and `GET /api/orders/{id}` requiring `orders:read`. Clients compute HMAC-SHA256 over method, canonical URI/query, headers, and raw-body SHA-256; every request uses a fresh timestamp/nonce. The service sits behind a gateway, fetches key versions from a credential registry, and uses Redis as its nonce store.
 
-Hãy thực hiện:
+Tasks:
 
-1. **Định nghĩa health contract:** liveness chỉ phản ánh tiến trình; readiness dựa trạng thái app và các năng lực hạ tầng thật sự cần thiết. Công bố rõ strict hoặc traffic-retaining readiness.
-2. **Cấu hình Actuator:** bật liveness/readiness, giới hạn `show-details`, chỉ expose endpoint cần thiết, ràng buộc quyền truy cập quản trị.
-3. **Viết health contributors:** kiểm tra key metadata và nonce operation có timeout, không lấy/log secret; nếu dùng WebFlux, triển khai `ReactiveHealthIndicator` không blocking.
-4. **Tách security chains:** probes có matcher chính xác, API business phải đi qua HMAC authentication, timestamp/nonce và authorization.
-5. **Tạo Kubernetes probes:** startup, liveness, readiness trên đúng port/path, điều chỉnh timeout và threshold theo môi trường thực.
-6. **Xây synthetic runner:** dùng canary key riêng, nonce duy nhất, endpoint không side effect, đi qua gateway thật; kiểm tra success, replay rejection và signature tampering ở tần suất có kiểm soát.
-7. **Ghi metrics:** readiness state, dependency error/latency, HMAC accepted/rejected/unavailable, `401`/`403`/`503`, canary success và gateway error.
-8. **Tạo alert/runbook:** phân biệt signed canary fail với readiness down, nonce outage, key rotation hoặc gateway canonical mismatch. Không dùng việc bỏ signature check làm phương án xử lý.
-9. **Viết test:** Mockito/unit health, `MockMvc` hoặc `WebTestClient` qua security chain, synthetic end-to-end, concurrency nonce, key rotation và sự cố dependency.
+1. **Define the health contract:** liveness reflects process progress alone; readiness tracks app state and truly required capabilities. State strict vs. traffic-retaining readiness explicitly.
+2. **Configure Actuator:** enable liveness/readiness, restrict `show-details`, expose only needed endpoints, and lock down management access.
+3. **Write health contributors:** check key metadata and nonce operations with timeouts without fetching/logging secrets; in WebFlux, implement non-blocking `ReactiveHealthIndicator`.
+4. **Separate security chains:** probes have exact matchers; business APIs traverse HMAC authentication, timestamp/nonce checks, and authorization.
+5. **Create Kubernetes probes:** startup, liveness, and readiness on the right port/path, tuning timeouts and thresholds to the real environment.
+6. **Build a synthetic runner:** dedicated canary key, unique nonces, non-side-effecting endpoint, routed through the real gateway; verify success, replay rejection, and signature tampering at controlled frequency.
+7. **Record metrics:** readiness state, dependency errors/latency, HMAC accepted/rejected/unavailable, `401`/`403`/`503`, canary success, and gateway errors.
+8. **Write alerts/runbooks:** separate signed canary failures from readiness down, nonce outages, key rotation, or gateway canonical mismatches. Never use disabling signature checks as remediation.
+9. **Write tests:** Mockito/unit health tests, `MockMvc` or `WebTestClient` through security chains, end-to-end synthetics, nonce concurrency, key rotation, and dependency failures.
 
-**Tiêu chí hoàn thành:** Health probe được bảo vệ và phản ánh đúng điều kiện sẵn sàng; lỗi kho khóa/nonce không làm HMAC fail open; request sai chữ ký, replay hoặc thiếu authority không bị coi là process down; synthetic test chứng minh luồng ký và xác minh qua proxy/gateway vẫn đúng; metrics/alerts và runbook giúp phân biệt lỗi authentication, authorization, dependency và routing mà không lộ shared secret hoặc dữ liệu nhạy cảm.
+**Completion criteria:** Health probes are protected and accurately reflect readiness; key/nonce store failures never make HMAC fail open; bad signatures, replays, or missing authorities are never misread as process down; synthetic checks prove end-to-end signing/verification across proxies/gateways; and metrics, alerts, and runbooks separate authentication, authorization, dependency, and routing faults without disclosing shared secrets or sensitive data.

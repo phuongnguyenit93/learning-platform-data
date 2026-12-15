@@ -1,149 +1,149 @@
-# New endpoint review: đánh giá bảo mật trước khi đưa endpoint mới vào vận hành
+# New endpoint review: assessing security before bringing a new endpoint into operation
 
-New endpoint review là quá trình đánh giá một điểm truy cập mới hoặc thay đổi đáng kể của API/service trước khi endpoint được phát hành. Endpoint có thể là REST route, GraphQL field, gRPC method, webhook receiver, WebSocket channel, file upload/download, admin interface, event consumer hoặc cloud function trigger. Mỗi endpoint bổ sung một cách để client, user, workload hoặc hệ thống bên ngoài tương tác với ứng dụng, vì vậy có thể mở rộng attack surface và tạo thêm yêu cầu về identity, authorization, input validation, data handling, logging và lifecycle.
+New endpoint review is the process of evaluating a new or significantly modified API/service access point before the endpoint is released. An endpoint can be a REST route, GraphQL field, gRPC method, webhook receiver, WebSocket channel, file upload/download, admin interface, event consumer, or cloud function trigger. Each endpoint adds a way for clients, users, workloads, or external systems to interact with the application, which can expand the attack surface and create new requirements for identity, authorization, input validation, data handling, logging, and lifecycle.
 
-Một endpoint có thể được bảo vệ ở API gateway nhưng vẫn thiếu authorization ở service; có thể yêu cầu đăng nhập nhưng cho phép user truy cập object của tenant khác; có thể chỉ trả vài field trên giao diện nhưng response API chứa toàn bộ entity; hoặc có thể hoạt động đúng trong test nhưng bị public qua ingress sau khi deploy. Review cần đi theo toàn bộ đường đi từ nơi endpoint được khai báo đến nơi request được xử lý và dữ liệu được trả về.
+An endpoint may be protected at the API gateway yet still lack authorization in the service; it may require login yet allow users to access another tenant's objects; it may display only a few fields in the UI while the API response contains the entire entity; or it may work properly in tests yet become public via ingress after deployment. The review must trace the entire path from where the endpoint is declared to where requests are processed and data is returned.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, cần review endpoint theo owner, purpose, exposure, protocol, method, authentication, authorization, input/output schema, data classification, dependency, abuse control và evidence. Mục tiêu là endpoint mới có business purpose rõ ràng, chỉ mở cho caller phù hợp, chỉ xử lý dữ liệu cần thiết, có giới hạn tài nguyên, được quan sát và có kế hoạch version/deprecation.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, endpoints must be reviewed by owner, purpose, exposure, protocol, method, authentication, authorization, input/output schema, data classification, dependencies, abuse controls, and evidence. The goal is for a new endpoint to have a clear business purpose, be open only to appropriate callers, process only necessary data, enforce resource limits, be observable, and have a versioning/deprecation plan.
 
-## 1. Endpoint là gì và vì sao cần review?
+## 1. What is an endpoint and why review it?
 
-Endpoint là một điểm giao tiếp mà một client hoặc hệ thống khác có thể gọi để yêu cầu dữ liệu, thực hiện hành động hoặc gửi sự kiện. Endpoint không chỉ là URL. Nó bao gồm protocol, method, route, message type, identity, schema, permission và hành vi xử lý.
+An endpoint is a communication point that a client or another system can call to request data, perform an action, or send an event. An endpoint is not just a URL. It includes protocol, method, route, message type, identity, schema, permissions, and processing behavior.
 
-Ví dụ:
+Examples:
 
 - REST: GET /v1/orders/{id}, POST /v1/orders.
 - GraphQL: field query.customer, mutation.updateProfile.
-- gRPC: OrderService.GetOrder hoặc BillingService.CreateCharge.
-- Webhook: endpoint nhận sự kiện từ payment provider.
-- WebSocket: channel nhận lệnh hoặc stream dữ liệu.
-- File API: upload document hoặc download report.
-- Admin API: thay đổi feature flag, role hoặc cấu hình.
-- Event consumer: subscription nhận message từ broker.
-- Cloud function: trigger qua HTTP, queue hoặc storage event.
+- gRPC: OrderService.GetOrder or BillingService.CreateCharge.
+- Webhook: endpoint receiving events from a payment provider.
+- WebSocket: channel receiving commands or streaming data.
+- File API: uploading documents or downloading reports.
+- Admin API: changing feature flags, roles, or configurations.
+- Event consumer: subscription receiving messages from a broker.
+- Cloud function: triggered via HTTP, queue, or storage event.
 
-Endpoint review cần xác định endpoint mới làm thay đổi điều gì:
+An endpoint review must determine what the new endpoint changes:
 
-- Có thêm caller hoặc trust boundary mới không?
-- Có thêm dữ liệu được truy cập hoặc truyền đi không?
-- Có quyền mới hoặc side effect mới không?
-- Có thay đổi public/private exposure không?
-- Có thể tạo tải, chi phí hoặc side effect không giới hạn không?
-- Có route cũ hoặc policy cũ bị bypass không?
-- Có ảnh hưởng tenant, audit, retention hoặc compliance không?
+- Does it add new callers or trust boundaries?
+- Does it add accessed or transmitted data?
+- Does it add new permissions or side effects?
+- Does it change public/private exposure?
+- Can it create unbounded load, cost, or side effects?
+- Can old routes or old policies be bypassed?
+- Does it affect tenants, audits, retention, or compliance?
 
-## 2. Phạm vi của một endpoint review
+## 2. Scope of an endpoint review
 
-Một endpoint cần được review ở nhiều lớp:
+An endpoint must be reviewed across multiple layers:
 
-1. **Contract:** method, path, schema, status code và behavior.
-2. **Exposure:** public, private, internal, partner hoặc management.
-3. **Authentication:** caller chứng minh danh tính bằng cách nào?
-4. **Authorization:** caller được phép làm gì trên resource cụ thể?
-5. **Input handling:** dữ liệu đầu vào được parse, validate và normalize ra sao?
-6. **Output/data handling:** field nào được trả, lưu, log hoặc chuyển tiếp?
-7. **Business logic:** state transition, approval, idempotency và side effect.
-8. **Abuse resistance:** rate limit, quota, pagination, timeout và resource limits.
-9. **Dependencies:** service, database, queue, file store và third party.
-10. **Operations:** audit, metrics, alert, versioning, rollback và deprecation.
+1. **Contract:** method, path, schema, status codes, and behavior.
+2. **Exposure:** public, private, internal, partner, or management.
+3. **Authentication:** how does the caller prove its identity?
+4. **Authorization:** what is the caller permitted to do on specific resources?
+5. **Input handling:** how is input parsed, validated, and normalized?
+6. **Output/data handling:** which fields are returned, stored, logged, or forwarded?
+7. **Business logic:** state transitions, approvals, idempotency, and side effects.
+8. **Abuse resistance:** rate limits, quotas, pagination, timeouts, and resource limits.
+9. **Dependencies:** services, databases, queues, file stores, and third parties.
+10. **Operations:** auditing, metrics, alerts, versioning, rollback, and deprecation.
 
-Không nên chỉ review API specification. Cần đối chiếu specification với code, security middleware, gateway/ingress và runtime configuration.
+Do not review only the API specification. Reconcile the specification with code, security middleware, gateway/ingress, and runtime configuration.
 
-## 3. Các loại endpoint và đặc điểm bảo mật
+## 3. Endpoint types and security characteristics
 
-| Loại endpoint | Rủi ro cần review |
+| Endpoint type | Risks to review |
 |---|---|
-| Public read API | Enumeration, excessive data exposure, scraping, cache |
+| Public read API | Enumeration, excessive data exposure, scraping, caching |
 | Authenticated user API | BOLA/IDOR, field authorization, tenant isolation |
-| Admin/management API | Privilege escalation, destructive action, audit |
+| Admin/management API | Privilege escalation, destructive actions, auditing |
 | Webhook receiver | Signature validation, replay, source identity, idempotency |
 | GraphQL | Field authorization, query complexity, alias/batch abuse |
 | gRPC | Service identity, method authorization, message size |
 | WebSocket | Handshake auth, origin, message authorization, long-lived session |
 | File upload | Content validation, storage isolation, malware scanning |
 | File download | Object authorization, signed URL expiry, content disclosure |
-| Event consumer | Producer trust, schema, replay, poison message |
-| Internal service API | Workload identity, direct route, confused deputy |
+| Event consumer | Producer trust, schema, replay, poison messages |
+| Internal service API | Workload identity, direct routes, confused deputy |
 | Cloud function trigger | Trigger policy, execution role, event source trust |
 
-Một endpoint internal vẫn có thể bị gọi bởi workload đã compromise. Không dùng nhãn internal để bỏ qua authentication, authorization hoặc input validation.
+An internal endpoint can still be called by a compromised workload. Do not use the "internal" label to skip authentication, authorization, or input validation.
 
-## 4. Endpoint inventory và owner
+## 4. Endpoint inventory and ownership
 
-Trước khi review, ghi nhận endpoint vào inventory.
+Before reviewing, record the endpoint in the inventory.
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Endpoint ID | Định danh duy nhất |
-| Service/API | Tên service hoặc API |
-| Method/protocol | HTTP method, GraphQL operation, gRPC method hoặc event type |
-| Path/route | URL/path hoặc channel |
-| Owner | Team và technical owner |
-| Business purpose | Use case và consumer |
+| Endpoint ID | Unique identifier |
+| Service/API | Service or API name |
+| Method/protocol | HTTP method, GraphQL operation, gRPC method, or event type |
+| Path/route | URL/path or channel |
+| Owner | Team and technical owner |
+| Business purpose | Use case and consumers |
 | Exposure | Public, private, internal, partner, admin |
 | Environment | Development, staging, production |
-| Authentication | Session, OAuth/OIDC, mTLS, workload identity hoặc signature |
-| Authorization | Role, scope, object, field, tenant và business rule |
-| Input schema | Field, type, size, enum và validation |
-| Output schema | Field trả về và data classification |
-| Side effects | Database write, queue, email, payment, file hoặc config |
-| Dependencies | Downstream service, data store và third party |
-| Abuse controls | Rate, quota, timeout, pagination và concurrency |
-| Audit/monitoring | Event, metrics, request ID và alert |
-| Lifecycle | Version, rollout, deprecation và removal |
-| Evidence | API spec, code, tests, policy và runtime route |
+| Authentication | Session, OAuth/OIDC, mTLS, workload identity, or signature |
+| Authorization | Role, scope, object, field, tenant, and business rules |
+| Input schema | Fields, types, sizes, enums, and validation |
+| Output schema | Returned fields and data classification |
+| Side effects | Database write, queue, email, payment, file, or config |
+| Dependencies | Downstream services, data stores, and third parties |
+| Abuse controls | Rate, quota, timeout, pagination, and concurrency |
+| Audit/monitoring | Events, metrics, request ID, and alerts |
+| Lifecycle | Version, rollout, deprecation, and removal |
+| Evidence | API spec, code, tests, policy, and runtime route |
 
-Endpoint không có owner hoặc business purpose cần được làm rõ trước khi mở exposure.
+Endpoints without an owner or business purpose must be clarified before opening exposure.
 
-## 5. Phát hiện endpoint mới và thay đổi route
+## 5. Detecting new endpoints and route changes
 
-Endpoint có thể được tạo ở nhiều nơi:
+Endpoints can be created in many places:
 
-- Controller/router trong source code.
-- GraphQL schema và resolver.
-- gRPC service definition và server registration.
-- API gateway route hoặc reverse proxy config.
-- Ingress/Gateway API và service mesh.
-- Webhook configuration trong third-party console.
-- Cloud function trigger hoặc event subscription.
-- Plugin, module hoặc framework tự đăng ký route.
-- Admin/debug endpoint từ dependency.
+- Controllers/routers in source code.
+- GraphQL schemas and resolvers.
+- gRPC service definitions and server registrations.
+- API gateway routes or reverse proxy configs.
+- Ingress/Gateway API and service mesh.
+- Webhook configurations in third-party consoles.
+- Cloud function triggers or event subscriptions.
+- Plugins, modules, or frameworks that auto-register routes.
+- Admin/debug endpoints from dependencies.
 
-### 5.1. Review theo diff
+### 5.1. Diff-based review
 
-So sánh phiên bản trước và sau:
+Compare before and after versions:
 
-- Route mới hoặc method mới.
-- Route cũ đổi exposure hoặc authentication.
-- Thêm field vào request/response.
-- Thêm resolver hoặc nested relationship.
-- Thay đổi middleware/filter chain.
-- Thêm dependency hoặc downstream call.
-- Thay đổi port, ingress, gateway hoặc DNS.
-- Thay đổi role/scope hoặc service account.
+- New routes or new methods.
+- Existing routes changing exposure or authentication.
+- Fields added to requests/responses.
+- Added resolvers or nested relationships.
+- Changes to middleware/filter chains.
+- Added dependencies or downstream calls.
+- Changes to ports, ingress, gateways, or DNS.
+- Changes to roles/scopes or service accounts.
 
-Không chỉ tìm file mới. Một thay đổi một dòng trong route config hoặc security matcher có thể làm endpoint cũ trở nên public.
+Do not look only for new files. A one-line change in route config or a security matcher can make an existing endpoint public.
 
-### 5.2. Route shadowing và normalization
+### 5.2. Route shadowing and normalization
 
-Review các trường hợp:
+Review cases of:
 
-- Hai route trùng hoặc gần trùng nhau.
-- Method override hoặc fallback route.
-- Path normalization khác nhau giữa proxy và application.
-- Case sensitivity và trailing slash.
-- Encoded path separator hoặc double decoding.
-- Wildcard route vô tình bao phủ admin path.
-- API version prefix hoặc rewrite rule.
+- Duplicate or near-duplicate routes.
+- Method overrides or fallback routes.
+- Path normalization differences between proxy and application.
+- Case sensitivity and trailing slashes.
+- Encoded path separators or double decoding.
+- Wildcard routes accidentally covering admin paths.
+- API version prefixes or rewrite rules.
 
-Gateway và backend cần hiểu path/method nhất quán. Một policy bảo vệ /admin/* có thể không đủ nếu proxy rewrite hoặc router chuẩn hóa path khác nhau.
+Gateways and backends must interpret paths/methods consistently. A policy protecting /admin/* may be insufficient if a proxy rewrites or a router normalizes paths differently.
 
-## 6. Exposure và network path
+## 6. Exposure and network paths
 
-Xác định endpoint được công bố ở đâu:
+Determine where the endpoint is published:
 
 - Internet/public load balancer.
-- Private load balancer hoặc private endpoint.
+- Private load balancer or private endpoint.
 - API gateway/reverse proxy.
 - Kubernetes Ingress/Gateway/Service.
 - Service mesh internal route.
@@ -151,451 +151,451 @@ Xác định endpoint được công bố ở đâu:
 - Direct backend/host port.
 - Third-party callback route.
 
-Kiểm tra:
+Check:
 
-- Có đường truy cập trực tiếp bypass gateway không?
-- Có IPv4 và IPv6 exposure không?
-- Có DNS alias hoặc alternate hostname không?
-- Có route staging/dev bị trỏ nhầm vào production?
-- Có port management hoặc debug được publish không?
-- Firewall/security group có giới hạn source và destination không?
-- TLS/mTLS được áp dụng trên từng hop cần thiết không?
+- Is there a direct access path bypassing the gateway?
+- Is there IPv4 and IPv6 exposure?
+- Are there DNS aliases or alternate hostnames?
+- Is a staging/dev route mistakenly pointed to production?
+- Are management or debug ports published?
+- Do firewalls/security groups restrict source and destination?
+- Is TLS/mTLS enforced on every required hop?
 
-Private network không thay authentication. Public endpoint không mặc nhiên không an toàn nếu được thiết kế đúng, nhưng cần threat model và controls tương ứng.
+A private network does not replace authentication. A public endpoint is not inherently insecure if designed properly, but it requires a matching threat model and controls.
 
-## 7. Authentication: xác minh caller
+## 7. Authentication: verifying the caller
 
-Endpoint cần xác định caller type:
+The endpoint must define the caller type:
 
 - Anonymous/public user.
 - Authenticated end user.
 - Partner/client application.
 - Internal service/workload.
 - Operator/admin.
-- Webhook provider hoặc event producer.
+- Webhook provider or event producer.
 
-Chọn cơ chế theo caller:
+Choose mechanisms by caller:
 
-- Session cookie cho browser/BFF.
-- OAuth/OIDC access token cho API.
-- mTLS hoặc workload identity cho service-to-service.
-- Signature verification cho webhook.
-- Short-lived signed URL cho file access khi phù hợp.
-- Strong authentication/MFA cho management action.
+- Session cookie for browser/BFF.
+- OAuth/OIDC access token for APIs.
+- mTLS or workload identity for service-to-service.
+- Signature verification for webhooks.
+- Short-lived signed URL for file access when appropriate.
+- Strong authentication/MFA for management actions.
 
-Kiểm tra issuer, audience, expiry, signature, token type, scope, client identity và authentication context theo protocol. Không chấp nhận ID token như access token. Không tin identity header do client gửi nếu chưa được trusted proxy xác minh và loại bỏ header giả.
+Verify issuer, audience, expiry, signature, token type, scope, client identity, and authentication context per protocol. Do not accept an ID token as an access token. Do not trust client-sent identity headers unless verified by a trusted proxy that strips forged headers.
 
-### 7.1. Anonymous endpoint
+### 7.1. Anonymous endpoints
 
-Nếu endpoint cho phép anonymous:
+If an endpoint allows anonymous access:
 
-- Ghi rõ lý do nghiệp vụ.
-- Giới hạn dữ liệu public.
-- Không trả thông tin nội bộ hoặc object có thể suy ra danh tính.
-- Áp dụng rate limit và abuse detection.
-- Kiểm tra cache/CDN và CORS behavior.
-- Không cho anonymous thực hiện side effect nhạy cảm.
+- Document the business justification.
+- Limit to public data.
+- Do not return internal information or objects that can infer identities.
+- Apply rate limiting and abuse detection.
+- Inspect cache/CDN and CORS behavior.
+- Do not allow anonymous callers to trigger sensitive side effects.
 
 ### 7.2. Service identity
 
-Service endpoint cần identity riêng theo workload. Không dùng shared API key hoặc một credential quản trị cho nhiều service. Giới hạn audience, scope, lifetime và network path.
+Service endpoints need separate identities per workload. Do not use shared API keys or a single admin credential across multiple services. Restrict audience, scope, lifetime, and network paths.
 
-## 8. Authorization theo function, object, field và tenant
+## 8. Authorization by function, object, field, and tenant
 
-Authentication chỉ xác minh caller. Authorization xác định caller được phép thực hiện hành động nào trên resource nào.
+Authentication only verifies the caller. Authorization determines which actions the caller is permitted to perform on which resources.
 
-Kiểm tra:
+Check:
 
 - Function/endpoint permission.
 - Object/record ownership.
 - Field/property read/write permission.
 - Tenant/organization boundary.
-- Relationship, assignment và purpose.
-- Workflow state và separation of duties.
-- Downstream authorization khi service gọi service khác.
+- Relationships, assignments, and purpose.
+- Workflow state and separation of duties.
+- Downstream authorization when a service calls another service.
 
-Ví dụ user được gọi GET /orders/{id} không có nghĩa user được xem mọi order. Server phải kiểm tra order thuộc user/tenant hợp lệ. Response chỉ trả field user được phép xem.
+For example, a user allowed to call GET /orders/{id} does not mean the user can view every order. The server must check that the order belongs to a valid user/tenant. Responses must return only fields the user is authorized to view.
 
-### 8.1. Read và write
+### 8.1. Read and write
 
-Không suy ra quyền write từ quyền read. POST, PUT, PATCH và DELETE cần policy riêng. Dùng input DTO allowlist; không bind trực tiếp request body vào entity có field role, tenant, owner, status hoặc approval.
+Do not infer write permissions from read permissions. POST, PUT, PATCH, and DELETE require separate policies. Use input DTO allowlists; do not directly bind request bodies to entities containing role, tenant, owner, status, or approval fields.
 
-### 8.2. Nested resource
+### 8.2. Nested resources
 
-Nếu endpoint trả nested customer, payment, attachment hoặc admin metadata, kiểm tra object và field con riêng. Quyền truy cập parent không tự động cấp quyền cho mọi child object.
+If an endpoint returns nested customer, payment, attachment, or admin metadata, check child objects and fields separately. Access to a parent does not automatically grant access to every child object.
 
-## 9. Input validation và schema
+## 9. Input validation and schema
 
-Mọi input từ client, partner hoặc message producer đều phải được xem là không tin cậy.
+All input from clients, partners, or message producers must be treated as untrusted.
 
 Review:
 
-- Required/optional field.
-- Type, format, range và length.
+- Required/optional fields.
+- Type, format, range, and length.
 - Enum/allowlist.
 - Unknown field behavior.
-- Nested object depth và collection size.
-- Unicode, normalization và canonicalization.
-- Numeric overflow, precision và date/time zone.
-- File size, content type và file signature.
-- Path, URL, hostname và redirect target.
-- Request body size và parser limits.
+- Nested object depth and collection size.
+- Unicode, normalization, and canonicalization.
+- Numeric overflow, precision, and date/time zones.
+- File size, content type, and file signature.
+- Path, URL, hostname, and redirect target.
+- Request body size and parser limits.
 
-Validation cần thực hiện phía server. Client-side validation chỉ hỗ trợ trải nghiệm, không phải security boundary.
+Validation must be performed server-side. Client-side validation only aids user experience and is not a security boundary.
 
-### 9.1. Injection và unsafe interpretation
+### 9.1. Injection and unsafe interpretation
 
-Kiểm tra endpoint có dùng input để tạo:
+Check whether the endpoint uses input to construct:
 
-- SQL/NoSQL query.
-- Shell/process argument.
-- Template/expression.
-- LDAP/filter query.
-- File path hoặc archive extraction.
-- URL/network request.
+- SQL/NoSQL queries.
+- Shell/process arguments.
+- Templates/expressions.
+- LDAP/filter queries.
+- File paths or archive extractions.
+- URLs/network requests.
 - HTML/JavaScript output.
-- Deserialization hoặc dynamic class loading.
+- Deserialization or dynamic class loading.
 
-Dùng parameterized query, safe API, allowlist và output encoding theo context. Không xây query hoặc command bằng cách nối chuỗi input.
+Use parameterized queries, safe APIs, allowlists, and context-appropriate output encoding. Never construct queries or commands by concatenating input strings.
 
-### 9.2. SSRF và callback URL
+### 9.2. SSRF and callback URLs
 
-Endpoint nhận URL, webhook destination, import source hoặc image URL cần kiểm soát:
+Endpoints accepting URLs, webhook destinations, import sources, or image URLs must enforce:
 
-- Scheme và hostname allowlist.
-- DNS resolution và IP range.
+- Scheme and hostname allowlists.
+- DNS resolution and IP range checks.
 - Redirect handling.
-- Private/link-local/metadata address.
-- Egress policy.
-- Timeout, response size và content type.
-- Rebinding và DNS change trong quá trình request.
+- Private/link-local/metadata address blocking.
+- Egress policies.
+- Timeouts, response size, and content type limits.
+- Rebinding and DNS changes during the request.
 
-Không cho endpoint fetch URL tùy ý từ caller nếu use case không cần.
+Do not allow an endpoint to fetch arbitrary URLs from callers if the use case does not require it.
 
-## 10. Output, data minimization và response handling
+## 10. Output, data minimization, and response handling
 
-Endpoint chỉ nên trả dữ liệu cần thiết cho use case:
+Endpoints should return only data required for the use case:
 
-- Dùng response DTO/projection allowlist.
-- Áp dụng field-level authorization.
-- Mask/omit/tokenize field nhạy cảm.
-- Không trả stack trace, internal hostname hoặc debug detail.
-- Giới hạn error detail và phân biệt lỗi nội bộ/public.
-- Kiểm tra pagination, sorting, filtering và aggregation.
-- Đặt Cache-Control phù hợp với dữ liệu cá nhân.
-- Không để response riêng tư vào shared cache.
+- Use response DTO/projection allowlists.
+- Apply field-level authorization.
+- Mask/omit/tokenize sensitive fields.
+- Do not return stack traces, internal hostnames, or debug details.
+- Limit error detail and distinguish internal/public errors.
+- Check pagination, sorting, filtering, and aggregation.
+- Set Cache-Control appropriately for personal data.
+- Do not place private responses in shared caches.
 
-Review cả response lỗi, header, redirect, metadata, file name và content disposition.
+Review error responses, headers, redirects, metadata, file names, and content dispositions as well.
 
-## 11. Abuse resistance: rate, quota và resource limits
+## 11. Abuse resistance: rate, quota, and resource limits
 
-Endpoint có thể bị lạm dụng ngay cả khi authentication và authorization đúng.
+Endpoints can be abused even when authentication and authorization are correct.
 
-Kiểm soát:
+Controls:
 
-- Rate limit theo principal, client, tenant và IP khi phù hợp.
-- Quota theo business operation.
-- Request/body size limit.
-- Pagination và maximum page size.
-- Query complexity/depth cho GraphQL.
-- Timeout và concurrency limit.
-- Upload/download size và bandwidth.
-- Throttling cho expensive operation.
-- Idempotency key cho thao tác tạo side effect.
-- Circuit breaker và bounded retry.
+- Rate limits by principal, client, tenant, and IP as appropriate.
+- Quotas by business operation.
+- Request/body size limits.
+- Pagination and maximum page sizes.
+- Query complexity/depth for GraphQL.
+- Timeouts and concurrency limits.
+- Upload/download size and bandwidth limits.
+- Throttling for expensive operations.
+- Idempotency keys for operations creating side effects.
+- Circuit breakers and bounded retries.
 
-Không chỉ dựa vào IP rate limit vì nhiều user có thể dùng chung NAT hoặc attacker có thể phân tán nguồn. Với endpoint nhạy cảm, ưu tiên identity-aware quota.
+Do not rely solely on IP rate limits because multiple users may share NAT or attackers may distribute sources. For sensitive endpoints, prefer identity-aware quotas.
 
-## 12. CSRF, CORS và browser behavior
+## 12. CSRF, CORS, and browser behavior
 
-Nếu endpoint sử dụng cookie/session:
+If an endpoint uses cookies/sessions:
 
-- Bảo vệ request thay đổi trạng thái bằng CSRF token hoặc cơ chế phù hợp.
-- Cookie có Secure, HttpOnly và SameSite phù hợp.
-- Không dùng GET cho thao tác thay đổi trạng thái.
-- Xác minh Origin/Referer khi phù hợp.
+- Protect state-changing requests with CSRF tokens or appropriate mechanisms.
+- Cookies have Secure, HttpOnly, and appropriate SameSite attributes.
+- Do not use GET for state-changing operations.
+- Verify Origin/Referer where appropriate.
 
-CORS kiểm soát việc browser cho phép JavaScript đọc response từ origin khác; CORS không phải authentication hay authorization và không ngăn mọi dạng CSRF.
+CORS controls whether a browser allows JavaScript to read responses from another origin; CORS is not authentication or authorization and does not prevent all forms of CSRF.
 
-Nếu endpoint dành cho browser:
+If an endpoint serves browsers:
 
-- Allowlist origin cụ thể.
-- Không phản chiếu Origin tùy ý khi gửi credential.
-- Hạn chế method/header.
-- Không bật wildcard credentials.
-- Kiểm tra preflight và cache behavior.
+- Allowlist specific origins.
+- Do not reflect arbitrary Origins when sending credentials.
+- Restrict methods/headers.
+- Do not enable wildcard credentials.
+- Check preflight and caching behavior.
 
-## 13. Webhook, callback và event endpoint
+## 13. Webhooks, callbacks, and event endpoints
 
-Webhook receiver cần xác minh nguồn gửi và chống replay:
+Webhook receivers must verify the sender and prevent replay:
 
-- Signature/HMAC hoặc asymmetric signature theo provider contract.
-- Key rotation và secret storage.
-- Timestamp tolerance và replay protection.
+- Signature/HMAC or asymmetric signature per provider contract.
+- Key rotation and secret storage.
+- Timestamp tolerance and replay protection.
 - Event ID/idempotency.
-- Schema validation và versioning.
-- Payload size limit.
-- Source identity/network control nếu provider hỗ trợ.
-- Retry và duplicate delivery behavior.
-- Không tin field user/tenant chỉ vì nằm trong payload đã ký; vẫn kiểm tra mapping nghiệp vụ.
+- Schema validation and versioning.
+- Payload size limits.
+- Source identity/network controls if supported by the provider.
+- Retry and duplicate delivery behavior.
+- Do not trust user/tenant fields merely because they are in a signed payload; still verify business mappings.
 
-Callback endpoint cần state/nonce hoặc correlation token phù hợp với protocol. Không chấp nhận redirect hoặc callback URL tùy ý.
+Callback endpoints need state/nonce or correlation tokens per protocol. Do not accept arbitrary redirect or callback URLs.
 
-## 14. File upload và download endpoint
+## 14. File upload and download endpoints
 
 ### 14.1. Upload
 
-- Giới hạn size, số file và số request đồng thời.
-- Kiểm tra extension, MIME và file signature.
-- Không tin tên file hoặc path do client gửi.
-- Lưu ngoài web root hoặc trong object storage riêng.
-- Quét malware và xử lý file không tin cậy.
-- Giới hạn archive expansion và decompression bomb.
-- Không execute hoặc render file upload ngay lập tức.
-- Kiểm tra quyền object và tenant trước khi lưu.
+- Limit size, file count, and concurrent requests.
+- Check extension, MIME, and file signature.
+- Do not trust client-supplied filenames or paths.
+- Store outside the web root or in separate object storage.
+- Scan for malware and handle untrusted files safely.
+- Limit archive expansion and decompression bombs.
+- Do not immediately execute or render uploaded files.
+- Check object and tenant permissions before storing.
 
 ### 14.2. Download
 
-- Kiểm tra quyền theo từng object/file.
-- Signed URL có expiry ngắn và scope cụ thể.
-- Không dùng predictable path làm authorization.
-- Kiểm tra Content-Disposition và content type.
-- Không cache file nhạy cảm ở CDN/shared cache.
-- Audit download và bulk export.
+- Check permissions per object/file.
+- Signed URLs have short expiry and specific scope.
+- Do not use predictable paths as authorization.
+- Check Content-Disposition and content type.
+- Do not cache sensitive files in CDNs/shared caches.
+- Audit downloads and bulk exports.
 
-## 15. GraphQL, gRPC và WebSocket
+## 15. GraphQL, gRPC, and WebSocket
 
 ### 15.1. GraphQL
 
-- Authorization tại field resolver, bao gồm nested field.
-- Giới hạn depth, complexity, alias và batch size.
-- Kiểm tra fragment và subscription.
-- Không dựa vào schema introspection để bảo vệ field.
-- Áp dụng tenant/object policy ở resolver/data access.
+- Authorization at field resolvers, including nested fields.
+- Limit depth, complexity, aliases, and batch size.
+- Inspect fragments and subscriptions.
+- Do not rely on schema introspection to protect fields.
+- Enforce tenant/object policies in resolvers/data access.
 
 ### 15.2. gRPC
 
-- Xác minh service identity và mTLS khi phù hợp.
-- Authorization theo method và resource.
-- Giới hạn message size, deadline và concurrency.
-- Kiểm tra reflection service có được expose không.
-- Validate protobuf semantic constraints và nested collection.
-- Không tin metadata/header do client tự khai báo làm identity.
+- Verify service identity and mTLS when appropriate.
+- Authorization by method and resource.
+- Limit message size, deadline, and concurrency.
+- Check whether reflection services are exposed.
+- Validate protobuf semantic constraints and nested collections.
+- Do not trust client-declared metadata/headers as identity.
 
 ### 15.3. WebSocket
 
-- Authentication tại handshake và refresh/re-auth theo session lifecycle.
-- Kiểm tra Origin.
-- Authorization cho từng message/action, không chỉ lúc mở socket.
-- Giới hạn frame size, message rate và connection count.
-- Xử lý session revoke và user disable trên connection đang mở.
-- Không phát broadcast data sang tenant/channel không đúng.
+- Authentication at handshake and refresh/re-auth per session lifecycle.
+- Check Origin.
+- Authorization for each message/action, not just when opening the socket.
+- Limit frame size, message rate, and connection count.
+- Handle session revocation and user disabling on open connections.
+- Do not broadcast data to incorrect tenants/channels.
 
-## 16. Business logic và side effect
+## 16. Business logic and side effects
 
-Endpoint cần mô tả rõ state transition:
+Endpoints must clearly describe state transitions:
 
-- Tạo, sửa, hủy, approve, refund, transfer hoặc publish.
-- Idempotency và duplicate request.
-- Optimistic locking/version.
-- Transaction boundary và partial failure.
+- Create, modify, cancel, approve, refund, transfer, or publish.
+- Idempotency and duplicate requests.
+- Optimistic locking/versioning.
+- Transaction boundaries and partial failures.
 - Separation of duties.
-- Approval và step-up authentication.
-- Replay và time-of-check/time-of-use.
+- Approvals and step-up authentication.
+- Replay and time-of-check/time-of-use.
 
-Một endpoint trả 403 sau khi đã enqueue job hoặc ghi một phần dữ liệu vẫn có side effect. Kiểm tra authorization trước side effect và bảo đảm transaction/compensation theo contract.
+An endpoint returning 403 after enqueuing a job or writing partial data still causes side effects. Check authorization before side effects and ensure transactions/compensation per contract.
 
-## 17. Downstream dependency và confused deputy
+## 17. Downstream dependencies and confused deputy
 
-Endpoint có thể dùng service identity mạnh hơn caller để truy cập database, storage hoặc provider. Đây là đường confused deputy nếu service không giữ actor, tenant và purpose.
+An endpoint may use a service identity stronger than the caller's to access databases, storage, or providers. This creates a confused deputy path if the service does not preserve actor, tenant, and purpose.
 
-Kiểm tra:
+Check:
 
-- Downstream nào được gọi?
-- Service identity có quyền gì?
-- Token được forward hay exchange?
-- Audience và scope có giới hạn không?
-- User/actor gốc được giữ trong audit không?
-- Có thể gọi direct backend bypass gateway không?
-- Input có thể điều khiển resource hoặc URL đích không?
-- Timeout/retry có gây duplicate side effect không?
+- Which downstreams are called?
+- What permissions does the service identity hold?
+- Are tokens forwarded or exchanged?
+- Are audiences and scopes restricted?
+- Is the original user/actor preserved in audits?
+- Can a direct backend call bypass the gateway?
+- Can input control the target resource or URL?
+- Do timeouts/retries cause duplicate side effects?
 
-Chỉ cấp service identity quyền cần thiết và xác minh authorization ở nơi resource được truy cập.
+Grant service identities only necessary permissions and verify authorization where resources are accessed.
 
-## 18. Logging, audit và monitoring
+## 18. Logging, auditing, and monitoring
 
-Endpoint mới cần log metadata đủ để điều tra:
+New endpoints must log metadata sufficient for investigation:
 
-- Endpoint ID, method/operation và version.
-- Principal, client/workload và tenant.
-- Resource reference và action.
-- Allow/deny, policy version và reason code an toàn.
-- Request ID, trace ID, timestamp và source.
-- Latency, response status, payload size và quota.
-- Downstream service và side effect reference.
+- Endpoint ID, method/operation, and version.
+- Principal, client/workload, and tenant.
+- Resource reference and action.
+- Allow/deny, policy version, and safe reason code.
+- Request ID, trace ID, timestamp, and source.
+- Latency, response status, payload size, and quota.
+- Downstream service and side effect reference.
 
-Không log Authorization header, cookie, token, secret, password, full PII hoặc payload nguyên vẹn. Dùng redaction và structured logging.
+Do not log Authorization headers, cookies, tokens, secrets, passwords, full PII, or raw payloads. Use redaction and structured logging.
 
-Tạo alert cho:
+Create alerts for:
 
-- Tăng 401/403 bất thường.
-- Enumeration hoặc access denied lặp lại.
-- Request rate/size bất thường.
-- Export/download lớn.
-- Endpoint admin được gọi từ source mới.
-- Thay đổi route/exposure ngoài change window.
-- Validation error hoặc schema probing tăng đột biến.
+- Abnormal spikes in 401/403 responses.
+- Enumeration or repeated access denied events.
+- Abnormal request rates/sizes.
+- Large exports/downloads.
+- Admin endpoints called from new sources.
+- Route/exposure changes outside change windows.
+- Sudden spikes in validation errors or schema probing.
 
-## 19. API versioning, rollout và deprecation
+## 19. API versioning, rollout, and deprecation
 
-Endpoint mới cần lifecycle rõ:
+New endpoints need a clear lifecycle:
 
-- API version và compatibility policy.
-- Feature flag hoặc staged rollout khi phù hợp.
+- API version and compatibility policy.
+- Feature flag or staged rollout when appropriate.
 - Canary/limited audience.
 - Rollback path.
 - Consumer inventory.
-- Deprecation notice và sunset date.
-- Monitoring adoption và error rate.
-- Removal plan cho route, permission và credential cũ.
+- Deprecation notice and sunset date.
+- Monitoring adoption and error rates.
+- Removal plan for old routes, permissions, and credentials.
 
-Khi thay đổi route hoặc schema, review cả consumer cũ, mobile client chưa nâng cấp, partner integration và background job.
+When changing routes or schemas, review legacy consumers, un-upgraded mobile clients, partner integrations, and background jobs.
 
-## 20. Kiểm thử endpoint trước release
+## 20. Pre-release endpoint testing
 
-Test plan cần bao gồm:
+The test plan should include:
 
-- Authentication positive/negative.
-- Authorization theo role, object, field và tenant.
-- Input schema, boundary values và malformed input.
-- Rate, quota, timeout, pagination và resource exhaustion.
-- CSRF/CORS nếu có browser cookie.
-- SSRF/redirect nếu endpoint nhận URL.
-- Webhook signature/replay nếu là callback.
-- File validation nếu có upload/download.
-- Downstream identity, audience và side effect.
-- Logging redaction và audit.
-- Cache behavior và error response.
-- Direct backend bypass và network exposure.
+- Positive/negative authentication.
+- Authorization by role, object, field, and tenant.
+- Input schema, boundary values, and malformed input.
+- Rate, quota, timeout, pagination, and resource exhaustion.
+- CSRF/CORS if browser cookies are used.
+- SSRF/redirects if the endpoint accepts URLs.
+- Webhook signature/replay if it is a callback.
+- File validation if upload/download exists.
+- Downstream identity, audience, and side effects.
+- Logging redaction and auditing.
+- Cache behavior and error responses.
+- Direct backend bypass and network exposure.
 
-Dùng test identity, tenant và dữ liệu giả lập. Không thử privilege escalation hoặc tải dữ liệu khách hàng thật trên production nếu chưa có phạm vi được phê duyệt.
+Use test identities, tenants, and synthetic data. Do not test privilege escalation or download real customer data in production without an approved scope.
 
-## 21. Ví dụ thực tế: endpoint export báo cáo mới
+## 21. Practical example: new report export endpoint
 
-Một nhóm bổ sung POST /v2/reports/export để người dùng tải báo cáo đơn hàng. Endpoint nhận date range, tenant ID và danh sách field; backend tạo job bất đồng bộ, lưu file vào object storage rồi trả download URL.
+A team adds POST /v2/reports/export for users to download order reports. The endpoint accepts a date range, tenant ID, and field list; the backend creates an async job, stores the file in object storage, and returns a download URL.
 
-### 21.1. Rủi ro cần review
+### 21.1. Risks to review
 
-- Caller có thể gửi tenant ID khác.
-- Field list có thể yêu cầu email, phone hoặc internal note.
-- Date range quá rộng có thể tạo job tốn tài nguyên.
-- Job chạy bằng service identity có quyền đọc nhiều tenant.
-- Event queue có thể chứa toàn bộ filter/payload.
-- Download URL có thể sống lâu hoặc không gắn với user/tenant.
-- File có thể bị cache hoặc giữ lại sau khi quyền bị thu hồi.
+- Caller might submit another tenant ID.
+- Field list might request email, phone, or internal notes.
+- Overly broad date range might create resource-intensive jobs.
+- Job runs with a service identity that has read access across multiple tenants.
+- Event queue might contain the entire filter/payload.
+- Download URL might be long-lived or not bound to the user/tenant.
+- File might be cached or retained after permissions are revoked.
 
-### 21.2. Thiết kế kiểm soát
+### 21.2. Control design
 
-1. Lấy tenant từ authenticated context và kiểm tra membership.
-2. Allowlist field theo role và purpose.
-3. Giới hạn date range, record count và concurrent export.
-4. Worker dùng identity riêng, query theo tenant scope.
-5. Queue message chỉ chứa job reference và context đã xác minh.
-6. File lưu private, mã hóa và có retention.
-7. Download URL ngắn hạn, scope cho đúng file và principal.
-8. Audit người tạo job, người tải, field group và record count.
-9. Revalidate quyền khi job thực thi nếu policy có thể thay đổi.
-10. Xóa file và revoke URL theo retention/incident policy.
+1. Derive tenant from authenticated context and check membership.
+2. Allowlist fields by role and purpose.
+3. Limit date range, record count, and concurrent exports.
+4. Worker uses a separate identity querying within tenant scope.
+5. Queue messages contain only job references and verified context.
+6. Files are stored privately, encrypted, and governed by retention.
+7. Download URLs are short-lived, scoped to the exact file and principal.
+8. Audit job creator, downloader, field groups, and record count.
+9. Revalidate permissions when the job executes if policies may change.
+10. Delete files and revoke URLs per retention/incident policy.
 
-## 22. Hồ sơ review endpoint
+## 22. Endpoint review record
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Review ID | Định danh review |
-| Endpoint ID | Service, method, path hoặc operation |
-| Owner | Team chịu trách nhiệm |
-| Purpose/consumer | Use case và caller |
+| Review ID | Review identifier |
+| Endpoint ID | Service, method, path, or operation |
+| Owner | Responsible team |
+| Purpose/consumer | Use case and callers |
 | Exposure | Public/private/internal/partner/admin |
-| Identity | Authentication mechanism và principal |
+| Identity | Authentication mechanism and principal |
 | Authorization | Function/object/field/tenant/workflow |
-| Input/output | Schema, classification và validation |
-| Dependencies | Downstream, database, queue, third party |
+| Input/output | Schema, classification, and validation |
+| Dependencies | Downstreams, databases, queues, third parties |
 | Abuse controls | Rate, quota, timeout, size, idempotency |
-| Data handling | Cache, log, retention, export và deletion |
-| Evidence | Spec, code, policy, test và deployment config |
-| Findings | Risk, severity, owner và due date |
+| Data handling | Cache, log, retention, export, and deletion |
+| Evidence | Spec, code, policy, test, and deployment config |
+| Findings | Risk, severity, owner, and due date |
 | Decision | Approve, approve with conditions, reject |
-| Lifecycle | Version, rollout, rollback và deprecation |
+| Lifecycle | Version, rollout, rollback, and deprecation |
 
-## 23. Quy trình New endpoint review
+## 23. New endpoint review process
 
-1. **Nhận yêu cầu:** purpose, owner, consumer và business action.
-2. **Đọc contract:** method, path, protocol, schema và response.
-3. **Xác minh exposure:** gateway, ingress, load balancer, direct route và environment.
-4. **Review identity:** caller type, authentication, token/certificate và audience.
-5. **Review authorization:** function, object, field, tenant và workflow.
-6. **Review input/output:** schema, validation, data minimization và error handling.
-7. **Review abuse:** rate, quota, size, timeout, pagination và idempotency.
-8. **Review dependencies:** downstream identity, network, secret, queue và third party.
-9. **Review operations:** logging, alert, metrics, versioning, rollback và deprecation.
-10. **Chạy test matrix:** positive/negative và abuse cases trong phạm vi.
-11. **Ghi quyết định:** findings, conditions, owner và evidence.
-12. **Xác minh sau deploy:** route runtime, exposure, audit và behavior thực tế.
+1. **Receive request:** purpose, owner, consumer, and business action.
+2. **Read contract:** method, path, protocol, schema, and response.
+3. **Verify exposure:** gateway, ingress, load balancer, direct routes, and environment.
+4. **Review identity:** caller type, authentication, token/certificate, and audience.
+5. **Review authorization:** function, object, field, tenant, and workflow.
+6. **Review input/output:** schema, validation, data minimization, and error handling.
+7. **Review abuse:** rate, quota, size, timeout, pagination, and idempotency.
+8. **Review dependencies:** downstream identity, network, secrets, queues, and third parties.
+9. **Review operations:** logging, alerts, metrics, versioning, rollback, and deprecation.
+10. **Run test matrix:** positive/negative and abuse cases within scope.
+11. **Record decision:** findings, conditions, owners, and evidence.
+12. **Verify post-deploy:** runtime route, exposure, audit, and actual behavior.
 
-## 24. Checklist kiểm thử
+## 24. Testing checklist
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Endpoint có owner và purpose | Có record và consumer |
-| Public route | Có business need và policy phù hợp |
-| Anonymous caller | Chỉ truy cập dữ liệu public và chức năng được duyệt |
-| Token sai issuer/audience/expiry | Bị từ chối |
-| User truy cập object tenant khác | Bị từ chối |
-| Field không được phép trong request | Bị từ chối hoặc xử lý theo contract rõ |
-| Response DTO | Không lộ field ngoài allowlist |
-| Nested object | Authorization được kiểm tra riêng |
-| Input malformed/oversized | Bị từ chối có kiểm soát |
-| Query/URL input | Không tạo injection hoặc SSRF path |
-| Cookie-authenticated mutation | CSRF protection hoạt động |
-| CORS | Chỉ origin được duyệt |
-| Webhook | Signature, timestamp và replay được kiểm tra |
-| File upload/download | Size, content, object access và retention được kiểm soát |
-| Rate/complexity | Có quota và giới hạn tài nguyên |
-| Downstream call | Workload identity, audience và scope đúng |
-| Direct backend route | Không bypass policy của gateway |
-| Logs/traces | Không chứa token hoặc secret |
-| Cache | Không chia sẻ response riêng tư sai principal |
-| Rollback/deprecation | Có owner, version và kế hoạch |
+| Endpoint has owner and purpose | Record and consumers exist |
+| Public route | Has business need and appropriate policy |
+| Anonymous caller | Accesses only public data and approved functions |
+| Token with wrong issuer/audience/expiry | Rejected |
+| User accessing another tenant's object | Rejected |
+| Disallowed field in request | Rejected or handled per clear contract |
+| Response DTO | Does not expose fields outside allowlist |
+| Nested object | Authorization checked separately |
+| Malformed/oversized input | Rejected in a controlled manner |
+| Query/URL input | Creates no injection or SSRF path |
+| Cookie-authenticated mutation | CSRF protection works |
+| CORS | Only approved origins |
+| Webhook | Signature, timestamp, and replay checked |
+| File upload/download | Size, content, object access, and retention controlled |
+| Rate/complexity | Has quotas and resource limits |
+| Downstream call | Workload identity, audience, and scope are accurate |
+| Direct backend route | Does not bypass gateway policies |
+| Logs/traces | Contain no tokens or secrets |
+| Cache | Does not share private responses to wrong principals |
+| Rollback/deprecation | Has owner, version, and plan |
 
-## 25. Sai lầm thường gặp
+## 25. Common mistakes
 
-- **Chỉ review OpenAPI/GraphQL schema:** bỏ sót gateway, middleware và runtime route.
-- **Chỉ yêu cầu đăng nhập:** không kiểm tra object, field và tenant.
-- **Tin client-side validation:** request có thể bị sửa.
-- **Serialize entity trực tiếp:** field mới có thể tự động bị lộ.
-- **Forward token đến mọi downstream:** sai audience và privilege coupling.
-- **Coi internal endpoint là trusted:** workload nội bộ vẫn có thể bị compromise.
-- **Dùng CORS thay authorization:** CORS không xác minh quyền resource.
-- **Không kiểm tra side effect:** request bị từ chối nhưng job/write đã xảy ra.
-- **Bỏ qua WebSocket/message consumer:** authorization chỉ được kiểm tra ở handshake hoặc lúc subscribe.
-- **Không giới hạn expensive operation:** endpoint hợp lệ vẫn có thể gây resource exhaustion.
-- **Không review cache và export:** dữ liệu đi ra ngoài response path.
-- **Không kiểm tra route bypass:** backend có thể được gọi trực tiếp.
-- **Không có owner/lifecycle:** endpoint cũ tiếp tục tồn tại sau khi consumer biến mất.
+- **Reviewing only OpenAPI/GraphQL schemas:** misses gateways, middleware, and runtime routes.
+- **Requiring only login:** fails to check object, field, and tenant.
+- **Trusting client-side validation:** requests can be tampered with.
+- **Serializing entities directly:** new fields can automatically leak.
+- **Forwarding tokens to every downstream:** wrong audience and privilege coupling.
+- **Treating internal endpoints as trusted:** internal workloads can still be compromised.
+- **Using CORS instead of authorization:** CORS does not verify resource permissions.
+- **Not checking side effects:** request is denied yet job/write already occurred.
+- **Ignoring WebSocket/message consumers:** authorization checked only at handshake or subscribe time.
+- **Not limiting expensive operations:** valid endpoints can still cause resource exhaustion.
+- **Not reviewing cache and exports:** data leaves outside the main response path.
+- **Not checking route bypasses:** backend can be called directly.
+- **No owner/lifecycle:** old endpoints remain after consumers disappear.
 
-## 26. Tự kiểm tra
+## 26. Self-check
 
-1. Endpoint bao gồm những thành phần nào ngoài URL?
-2. Vì sao endpoint mới làm tăng attack surface?
-3. Cần review exposure và direct backend route như thế nào?
-4. Authentication và authorization khác nhau ra sao?
-5. Vì sao phải kiểm tra object, field và tenant?
-6. Input schema cần kiểm tra type, size, normalization và unknown field thế nào?
-7. CORS và CSRF giải quyết những vấn đề khác nhau nào?
-8. Webhook cần signature, replay protection và idempotency ra sao?
-9. GraphQL, gRPC và WebSocket có các điểm review riêng nào?
-10. Làm thế nào phát hiện confused deputy ở downstream call?
-11. Endpoint export cần bảo vệ queue, file và download URL như thế nào?
-12. Sau deploy cần xác minh những gì ngoài việc test code pass?
+1. What components does an endpoint include beyond a URL?
+2. Why does a new endpoint increase the attack surface?
+3. How should exposure and direct backend routes be reviewed?
+4. How do authentication and authorization differ?
+5. Why must object, field, and tenant checks be enforced?
+6. How should input schemas validate type, size, normalization, and unknown fields?
+7. What different problems do CORS and CSRF address?
+8. How do webhooks require signature verification, replay protection, and idempotency?
+9. What specific review points apply to GraphQL, gRPC, and WebSockets?
+10. How can confused deputy risks be detected in downstream calls?
+11. How must export endpoints protect queues, files, and download URLs?
+12. What must be verified after deploy beyond passing code tests?
 
-Khi trả lời được các câu hỏi này, bạn có thể review một endpoint từ contract đến runtime, xác định caller và trust boundary, kiểm tra authorization trên resource/field/tenant, giới hạn input và abuse, bảo vệ downstream và dữ liệu, đồng thời lập kế hoạch giám sát và deprecation. Endpoint mới chỉ nên được đưa vào vận hành khi có owner, purpose, policy, evidence và lifecycle rõ ràng.
+Being able to answer these questions equips you to review an endpoint from contract to runtime, identify callers and trust boundaries, verify resource/field/tenant authorization, limit input and abuse, protect downstreams and data, and plan monitoring and deprecation. A new endpoint should enter operation only with a clear owner, purpose, policy, evidence, and lifecycle.

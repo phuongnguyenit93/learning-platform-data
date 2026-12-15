@@ -1,50 +1,50 @@
-# Kiểm tra dữ liệu enrollment trong Identity Lifecycle Management
+# Enrollment Data Validation in Identity Lifecycle Management
 
-## 1. Vì sao enrollment phải được kiểm tra dữ liệu?
+## 1. Why must enrollment data be validated?
 
-**Identity enrollment** là quá trình đăng ký, tiếp nhận và thiết lập một bản ghi danh tính để chủ thể có thể được quản lý trong hệ thống IAM. Đầu vào có thể đến từ HRIS, hệ thống quản lý đối tác, biểu mẫu onboarding, quy trình identity proofing, service registry hoặc hệ thống quản lý tài khoản. **Kiểm tra dữ liệu enrollment** (*enrollment data validation*) là tập hợp những điều kiện xác định đầu vào có đủ **đúng định dạng, đúng ngữ nghĩa, đúng thẩm quyền, nhất quán và an toàn** để tạo hoặc liên kết một danh tính hay chưa.
+**Identity enrollment** is the process of registering, ingesting, and establishing an identity record so a principal can be managed in an IAM system. Inputs may arrive from an HRIS, partner management system, onboarding forms, identity proofing workflows, service registries, or account management systems. **Enrollment data validation** is the set of conditions determining whether input is sufficiently **well-formed, semantically valid, properly authorized, consistent, and secure** to create or link an identity.
 
-Giả sử HRIS phát sự kiện nhân viên mới với email `mai.nguyen@example.org`, phòng ban `Finance` và ngày bắt đầu. Nếu hệ thống IAM chỉ kiểm tra trường email không rỗng rồi tạo tài khoản và nhóm `finance-admin`, một thông tin sai nguồn hoặc sự kiện trùng có thể dẫn đến **cấp quyền sai người hoặc sai thời điểm**. Ngay cả khi thông tin đến từ HRIS, IAM vẫn cần kiểm tra khóa định danh, trạng thái nhân sự, hiệu lực, phiên bản sự kiện, trùng lặp và quy tắc phê duyệt quyền.
+Suppose HRIS emits a new-hire event with email `mai.nguyen@example.org`, department `Finance`, and a start date. If IAM checks only that the email field is non-empty and immediately creates the account and `finance-admin` group, a bad source or duplicate event can **grant permissions to the wrong person or at the wrong time**. Even when data originates from HRIS, IAM must validate identity keys, employment status, effective dates, event versions, duplicates, and access approval rules.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, chủ đề này là một kiểm soát đầu vào thiết yếu của mô hình **Joiner–Mover–Leaver (JML)**: xác minh chủ thể, tạo hoặc liên kết tài khoản, cấp quyền, rà soát thay đổi vai trò và thu hồi truy cập. Các kết quả validation sau đó ảnh hưởng đến **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và việc hạn chế quyền truy cập tồn dư**.
+In module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, this topic is an essential input control for the **Joiner–Mover–Leaver (JML)** model: verifying principals, creating or linking accounts, granting permissions, reviewing role transitions, and revoking access. Validation outcomes downstream affect **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and limiting residual access**.
 
-Cần nhớ ba nguyên tắc:
+Keep three principles in mind:
 
-1. **“Dữ liệu hợp lệ” không đồng nghĩa “danh tính đã được xác minh”.** Một JSON đúng schema không chứng minh người đăng ký có danh tính thật.
-2. **“Danh tính đã được xác minh” không đồng nghĩa “được phép truy cập”.** Quyền truy cập phải được đánh giá và phê duyệt riêng.
-3. **“Provisioning thành công” không đồng nghĩa “trạng thái thực tế đúng”.** IAM phải kiểm tra các hệ thống đích và xử lý sai lệch sau khi cấp phát.
+1. **"Valid data" does not mean "verified identity."** Schema-valid JSON does not prove the registrant is a real identity.
+2. **"Verified identity" does not mean "authorized access."** Access rights must be evaluated and approved separately.
+3. **"Provisioning succeeded" does not mean "actual state is correct."** IAM must inspect target systems and remediate drift post-provisioning.
 
-Sau bài này, người học có thể xây dựng hợp đồng dữ liệu enrollment; thiết kế các lớp kiểm tra; xử lý trùng, xung đột và sự kiện đến sai thứ tự; xác định khi nào từ chối, chờ kiểm tra thủ công hoặc chấp nhận; và liên hệ kết quả với JML cùng việc quản trị tài khoản thực tế.
+After this lesson, learners can define enrollment data contracts; design validation layers; handle duplicates, conflicts, and out-of-order events; decide when to reject, hold for manual review, or accept; and connect outcomes to JML and practical account governance.
 
-## 2. Enrollment nhận dữ liệu gì và từ đâu?
+## 2. What data does enrollment receive and from where?
 
-Một luồng enrollment không phải lúc nào cũng do người dùng tự điền biểu mẫu. Có thể là sự kiện hệ thống hoặc bản ghi do người quản lý phê duyệt.
+An enrollment flow is not always a user filling out a form. Inputs may be system events or manager-approved records.
 
-| Chủ thể / tình huống | Nguồn thường gặp | Dữ liệu cốt lõi | Điều đặc biệt cần kiểm tra |
+| Principal / scenario | Typical source | Core data | Special checks required |
 | --- | --- | --- | --- |
-| Nhân viên mới | HRIS | Khóa nhân sự, trạng thái, thời điểm bắt đầu, đơn vị, quản lý | Thẩm quyền HRIS, ngày hiệu lực, trùng hồ sơ, bộ phận có hợp lệ |
-| Nhà thầu | Vendor/contract management, sponsor | Khóa đối tác, hợp đồng, thời hạn, người bảo trợ | Hợp đồng còn hiệu lực, sponsor đủ thẩm quyền, không vượt hạn truy cập |
-| Guest B2B | Portal mời, danh mục đối tác, IdP ngoài | Khóa guest, tổ chức đối tác, issuer/subject, lời mời | Quan hệ tin cậy, đối chiếu chủ thể, giới hạn phạm vi đối tác |
-| Khách hàng B2C | CIAM/đăng ký tài khoản | ID đăng ký, thông tin liên hệ cần thiết, kết quả xác minh theo chính sách | Tránh gộp nhầm, hạn chế thu thập dữ liệu, chống tạo tài khoản hàng loạt |
-| Service account | Service registry, hệ thống yêu cầu IAM | Service ID, owner, mục đích, môi trường, hạn rà soát | Owner còn hiệu lực, dịch vụ tồn tại, loại credential và phạm vi quyền |
-| Workload identity | Cloud/workload platform, CI/CD | Workload ID, issuer, audience, môi trường, service owner | Trust boundary, liên kết đúng workload, hạn quyền, không tin claim tự khai |
-| Danh tính chuyển hệ thống | Hệ thống IAM cũ, bộ chuyển đổi dữ liệu | Khóa legacy, ánh xạ đích, lịch sử trạng thái | Mapping ổn định, dữ liệu cũ không ghi đè thay đổi mới, đối soát trùng |
+| New employee | HRIS | Staff key, status, start timestamp, unit, manager | HRIS authority, effective date, duplicate records, valid department |
+| Contractor | Vendor/contract management, sponsor | Partner key, contract, term, sponsor | Active contract, authorized sponsor, access within term |
+| B2B guest | Invitation portal, partner directory, external IdP | Guest key, partner org, issuer/subject, invitation | Trust relationship, principal correlation, partner scope limits |
+| B2C customer | CIAM / account registration | Registration ID, needed contact info, policy-based proofing result | Avoid false merges, data minimization, anti-bulk creation |
+| Service account | Service registry, IAM request system | Service ID, owner, purpose, environment, review date | Active owner, existing service, credential type and permission scope |
+| Workload identity | Cloud/workload platform, CI/CD | Workload ID, issuer, audience, environment, service owner | Trust boundary, exact workload binding, permission limits, reject self-declared claims |
+| Migrated identity | Legacy IAM, data migration adapter | Legacy key, target mapping, state history | Stable mapping, prevent stale data overwriting newer state, duplicate reconciliation |
 
-Đối với mỗi nguồn, tổ chức cần có **data contract**: những trường được cung cấp, nguồn có thẩm quyền đối với từng trường, tính bắt buộc, kiểu dữ liệu, thời điểm hiệu lực, cách xử lý bản ghi thiếu và điều kiện chấp nhận. Một biểu mẫu tự khai có thể được dùng cho tên hiển thị, nhưng không được mặc nhiên trở thành nguồn quyết định `employmentStatus` hay vai trò đặc quyền.
+For each source, organizations need a **data contract**: supplied fields, authoritative source per field, requiredness, data types, effective timestamps, missing-record handling, and acceptance criteria. A self-service form may supply a display name, yet must never become the authoritative source for `employmentStatus` or privileged roles.
 
-### Enrollment khác gì identity proofing và provisioning?
+### How does enrollment differ from identity proofing and provisioning?
 
-- **Identity proofing** đánh giá bằng chứng và liên kết chủ thể với danh tính được khai báo. Kết quả proofing có thể là điều kiện để enrollment được chấp nhận.
-- **Enrollment** hình thành hoặc cập nhật hồ sơ danh tính và liên kết cần thiết, sau khi kiểm tra nguồn, dữ liệu và chính sách.
-- **Provisioning** thực hiện tạo/cập nhật/vô hiệu hóa tài khoản tại IdP hay ứng dụng, có thể qua SCIM/API hoặc tác vụ được kiểm soát.
-- **Authentication/SSO** xác thực chủ thể trong các phiên sử dụng sau đó.
-- **Authorization** quyết định quyền theo RBAC/ABAC và chính sách tài nguyên.
+- **Identity proofing** evaluates evidence and binds a principal to a claimed identity. Proofing outcomes may be a prerequisite for enrollment acceptance.
+- **Enrollment** creates or updates the identity profile and required links after checking source, data, and policies.
+- **Provisioning** creates/updates/disables accounts in the IdP or applications, potentially via SCIM/APIs or controlled jobs.
+- **Authentication/SSO** authenticates the principal during subsequent usage sessions.
+- **Authorization** decides permissions per RBAC/ABAC and resource policies.
 
-Việc tách các bước này giúp phân tích đúng lỗi. Ví dụ, một enrollment có thể **hợp lệ** nhưng provisioning đến ứng dụng CRM **thất bại**; không nên ghi nhận đó là lỗi xác minh giấy tờ.
+Separating these stages clarifies root-cause analysis. For example, enrollment may be **valid** while provisioning to the CRM **fails**; never misclassify that as a document-proofing failure.
 
-## 3. Hợp đồng dữ liệu enrollment: trường, kiểu và nguồn
+## 3. Enrollment data contract: fields, types, and sources
 
-Hợp đồng dữ liệu cần rõ ràng trước khi viết logic validation. Ví dụ nghiệp vụ giả định cho sự kiện nhân sự mới:
+Data contracts must be explicit before writing validation logic. Fictional business example for a new-hire event:
 
 ```json
 {
@@ -66,199 +66,199 @@ Hợp đồng dữ liệu cần rõ ràng trước khi viết logic validation. 
 }
 ```
 
-Đây **không phải schema tiêu chuẩn SCIM hay API bắt buộc**; tên trường chỉ minh họa một hợp đồng nội bộ. Mô hình thật phải phân biệt rõ nguồn, loại sự kiện, khóa chủ thể, thời điểm và các thuộc tính được chấp nhận.
+This is **not a standard SCIM schema or mandatory API contract**; field names illustrate an internal contract only. Real models must distinguish source, event type, principal key, timestamps, and accepted attributes.
 
-| Trường / nhóm | Kiểm tra cú pháp | Kiểm tra ngữ nghĩa / thẩm quyền |
+| Field / group | Syntax validation | Semantic / authority validation |
 | --- | --- | --- |
-| `eventId` | Không rỗng, đúng giới hạn độ dài và định dạng quy ước | Duy nhất trong phạm vi nguồn; phục vụ chống xử lý lặp |
-| `sourceSystem` | Nằm trong danh sách định danh nguồn được hỗ trợ | Nguồn phải được xác thực và được phép gửi loại sự kiện/thuộc tính ấy |
-| `sourceVersion` | Số nguyên hợp lệ hoặc revision theo hợp đồng | Không được ghi đè phiên bản mới hơn; xác định phạm vi thứ tự của nguồn |
-| `sourceSubjectId` | Giá trị hợp lệ, không chứa dữ liệu điều khiển ngoài quy định | Khóa ổn định trong namespace nguồn; không gộp theo email/tên |
-| `type` | Giá trị thuộc danh sách cho phép | Kiểu chủ thể phải phù hợp nguồn và workflow; người, guest và workload có quy tắc khác nhau |
-| `employmentStatus` | Giá trị enum được chấp nhận | Chỉ nguồn nhân sự có thẩm quyền mới được quyết định; trạng thái tương thích với sự kiện |
-| `startAt` | Dấu thời gian parse được, có múi giờ hoặc định nghĩa UTC | Không cấp quyền trước ngày hiệu lực nếu chính sách không cho phép |
-| `departmentCode`, `managerRef` | Đúng kiểu, đúng giới hạn trường | Tham chiếu tồn tại và còn hợp lệ ở thời điểm áp dụng |
-| `workEmail` | Đúng cấu trúc email, trong giới hạn độ dài | Không dùng làm khóa duy nhất hoặc tự suy quyền từ domain |
-| `emittedAt` | Dấu thời gian parse được | Giúp phân tích độ trễ; không thay thế `effectiveAt/startAt` |
-| Kết quả proofing | Trạng thái/phạm vi/ID tham chiếu hợp lệ | Đúng chủ thể, đúng chính sách, còn đủ điều kiện sử dụng |
+| `eventId` | Non-empty, within length and format rules | Unique within source scope; prevents duplicate processing |
+| `sourceSystem` | In supported source identifier list | Source must be authenticated and authorized for this event/attribute type |
+| `sourceVersion` | Valid integer or revision per contract | Cannot overwrite newer version; defines source ordering scope |
+| `sourceSubjectId` | Valid value, no unauthorized control characters | Stable key within source namespace; do not merge by email/name |
+| `type` | Value in allowed list | Principal type matches source and workflow; humans, guests, and workloads follow distinct rules |
+| `employmentStatus` | Accepted enum value | Only authoritative HR sources may assert; status compatible with event |
+| `startAt` | Parseable timestamp with timezone or UTC definition | Do not grant access prior to effective date unless policy allows |
+| `departmentCode`, `managerRef` | Correct types and field limits | References exist and are valid at application time |
+| `workEmail` | Valid email structure within length bounds | Never use as unique key or infer permissions from domain |
+| `emittedAt` | Parseable timestamp | Helps measure latency; does not replace `effectiveAt/startAt` |
+| Proofing result | Valid status/scope/reference ID | Matches right principal, policy, and remains eligible for use |
 
-**Bắt buộc hay tùy chọn phụ thuộc tình huống.** `managerRef` có thể bắt buộc cho nhân viên thuộc một đơn vị nhưng không áp dụng cho service account. Không nên dùng chung một danh sách trường `required` cho tất cả `identityType`.
+**Mandatory vs. optional depends on context.** `managerRef` may be mandatory for employees in a unit yet inapplicable to service accounts. Never enforce one shared `required` field list across all `identityType` values.
 
-## 4. Các lớp kiểm tra từ cơ bản đến quyết định nghiệp vụ
+## 4. Validation layers from basic checks to business decisions
 
-Một hệ thống tốt không chỉ áp dụng biểu thức chính quy cho email. Việc kiểm tra thường đi qua các lớp sau.
+A strong system goes well beyond regex checks on emails. Validation typically traverses these layers.
 
-### Lớp 1 — Tin cậy nguồn truyền và quyền gửi dữ liệu
+### Layer 1 — Channel trust and submission authority
 
-Trước khi đọc các thuộc tính để ra quyết định, xác định dữ liệu đến từ **nguồn được cấu hình tin cậy** qua kết nối/credential phù hợp. Chẳng hạn API có mTLS/OAuth phù hợp, sự kiện có cơ chế xác thực nguồn hoặc qua hàng đợi bảo vệ quyền xuất bản. Phải kiểm tra scope/role của bên gửi và ràng buộc họ được phép đăng ký loại chủ thể nào.
+Before inspecting attributes for decisions, confirm data arrived from a **configured trusted source** over an appropriate connection/credential—such as mTLS/OAuth APIs, authenticated event producers, or publish-restricted queues. Check sender scopes/roles and which principal types they are allowed to enroll.
 
-Đừng coi trường `sourceSystem: "HRIS"` do client tự gửi là bằng chứng nguồn HRIS. **Danh tính nguồn phải được xác nhận ngoài payload**, sau đó so sánh với những khai báo trong bản tin.
+Never treat a client-supplied `sourceSystem: "HRIS"` field as proof of HRIS origin. **Source identity must be verified outside the payload**, then compared against claims inside the message.
 
-### Lớp 2 — Schema, độ dài, kiểu dữ liệu, định dạng
+### Layer 2 — Schema, lengths, data types, formats
 
-Kiểm tra đối tượng có cấu trúc đúng, kiểu từng trường chính xác, enum thuộc tập cho phép, kích thước không vượt giới hạn, dấu thời gian và định danh parse được. Phân biệt `null`, thiếu trường, chuỗi trống và giá trị hợp lệ. Nếu hợp đồng yêu cầu `employeeNumber` là chuỗi vì có số 0 đầu, không ép nó thành số nguyên.
+Verify object structure, exact field types, allowed enums, size limits, and parseable timestamps and identifiers. Distinguish `null`, missing fields, empty strings, and valid values. If the contract defines `employeeNumber` as a string due to leading zeros, never coerce it to an integer.
 
-Dữ liệu Unicode cần được xử lý có chủ đích. Việc loại bỏ dấu tiếng Việt, cắt khoảng trắng hoặc tự viết hoa có thể thay đổi danh tính hiển thị; cần quy tắc chuẩn hóa riêng và giữ giá trị gốc ở những nơi cần truy vết.
+Handle Unicode intentionally. Stripping Vietnamese diacritics, trimming whitespace, or auto-capitalizing can alter display identity; apply explicit normalization rules while preserving raw values where traceability requires.
 
-### Lớp 3 — Quy tắc nghiệp vụ và tính nhất quán
+### Layer 3 — Business rules and consistency
 
-Một trường đúng kiểu có thể sai về nghiệp vụ:
+A properly typed field can still be business-invalid:
 
-- `startAt` sau `contractEndAt`: thứ tự thời gian mâu thuẫn.
-- `employmentStatus=TERMINATED` trong sự kiện `WORKFORCE_JOINER`: cần đối chiếu quy tắc sự kiện và phiên bản.
-- `managerRef` trỏ đến bản ghi không tồn tại hoặc không còn thẩm quyền.
-- Nhà thầu yêu cầu quyền vượt quá thời hạn hợp đồng.
-- Service account không có dịch vụ sở hữu hoặc owner chịu trách nhiệm.
-- Đối tác B được cấp `partnerId` của đối tác C do payload sai mapping.
+- `startAt` after `contractEndAt`: conflicting chronological order.
+- `employmentStatus=TERMINATED` inside a `WORKFORCE_JOINER` event: reconcile event rules and versions.
+- `managerRef` pointing to a non-existent or unauthorized record.
+- Contractor requesting permissions extending past contract expiration.
+- Service account lacking an owning service or accountable owner.
+- Partner B assigned `partnerId` of partner C due to payload mis-mapping.
 
-Nên tách **lỗi chặn** và **cảnh báo cần theo dõi**. Ví dụ tên hiển thị thiếu dấu có thể không chặn một tài khoản đã được liên kết bằng khóa chắc chắn; nhưng thiếu sponsor bắt buộc đối với guest có quyền đọc dữ liệu nhạy cảm có thể chặn enrollment.
+Separate **blocking errors** from **trackable warnings**. For example, a display name missing accents need not block an account linked via a strong key, whereas a missing mandatory sponsor for a guest reading sensitive data should block enrollment.
 
-### Lớp 4 — Nguồn có thẩm quyền của từng thuộc tính
+### Layer 4 — Per-attribute authoritative source
 
-Không có một nguồn duy nhất đúng cho mọi thuộc tính. HRIS thường có quyền quyết định trạng thái việc làm, còn hệ thống hợp đồng có quyền quyết định thời hạn đối tác. IdP quản lý thông tin xác thực và phiên; IGA quản lý yêu cầu/phê duyệt quyền; ứng dụng đích phản ánh quyền thực tế.
+No single source owns every attribute. HRIS typically governs employment status, while contract systems govern partner terms. IdP manages credentials and sessions; IGA manages access requests/approvals; target apps reflect actual entitlements.
 
-Một **attribute authority matrix** xác định cho từng thuộc tính: ai có quyền tạo/sửa, mức tin cậy, cách xử lý xung đột và nơi ghi dấu vết. Nếu hai nguồn gửi `department` khác nhau, lựa chọn dựa trên **thẩm quyền và phiên bản được duyệt**, không đơn giản chọn dữ liệu đến cuối cùng.
+An **attribute authority matrix** specifies per attribute: who can create/edit it, trust level, conflict handling, and audit location. If two sources submit conflicting `department` values, choose based on **authority and approved version**, not merely whichever arrived last.
 
-### Lớp 5 — Đúng chủ thể và kết quả proofing
+### Layer 5 — Right principal and proofing outcome
 
-Nếu workflow yêu cầu proofing, enrollment phải liên kết đúng `proofingResultId` với chủ thể, chính sách và thời hạn hiệu lực của kết quả. Dữ liệu như tên, ngày sinh hoặc mã hồ sơ có thể được so sánh theo quy tắc phù hợp, nhưng không được tự kết luận chỉ từ một thuộc tính chung.
+When workflows mandate proofing, enrollment must link the exact `proofingResultId` to the principal, policy, and result validity window. Attributes like name, birth date, or file ID may be compared per policy rules, yet never draw conclusions from one shared attribute alone.
 
-Đối với người dùng B2B xác thực qua OIDC, cặp `issuer` + `subject` là tín hiệu quan trọng để liên kết chủ thể trong miền issuer; email không phải khóa tương quan mặc định. Đối với tài khoản dịch vụ, việc xác nhận service owner và workload/platform là trọng tâm, không dùng ảnh hộ chiếu để “proofing” cho máy.
+For B2B users authenticating via OIDC, the `issuer` + `subject` pair is a key correlation signal within the issuer domain; email is not a default correlation key. For service accounts, verifying the service owner and workload/platform is central—do not try to "proof" a machine with passport photos.
 
-### Lớp 6 — Trùng lặp và tương quan danh tính
+### Layer 6 — Duplicates and identity correlation
 
-Kiểm tra xem chủ thể đã tồn tại trong identity registry hay chưa. Một người đổi email hoặc tái tuyển dụng có thể vẫn liên quan đến `identityId` trước đó. Nếu nhiều bản ghi đều có vẻ khớp, phải chuyển sang **manual review** thay vì tự tạo bản ghi mới hoặc gộp hai người.
+Check whether the principal already exists in the identity registry. Someone who changed emails or was rehired may still tie to an earlier `identityId`. If multiple records appear to match, route to **manual review** rather than auto-creating a new record or merging two people.
 
-### Lớp 7 — Điều kiện quản trị và cấp quyền
+### Layer 7 — Governance and authorization prerequisites
 
-Trước khi chuyển sang provisioning, xác định danh tính có mục đích hợp lệ, owner/sponsor theo chính sách, ngày hiệu lực, điều kiện phê duyệt và chính sách vai trò. Kết quả enrollment **không được tự động chuyển trường `requestedRole` do người dùng khai thành nhóm quyền**.
+Before moving to provisioning, confirm the identity has a valid purpose, policy-compliant owner/sponsor, effective date, approval conditions, and role policies. Enrollment **must never auto-convert a user-submitted `requestedRole` field into privileged group membership**.
 
-### Lớp 8 — Tính lặp an toàn và trạng thái thực thi
+### Layer 8 — Safe replay and execution state
 
-Sau khi validation đạt, cập nhật hồ sơ và phát yêu cầu provisioning theo cách chịu được retry, sự kiện lặp, mất mạng và thao tác đồng thời. Sau provisioning, kiểm tra trạng thái thực tế và đối soát thay vì đánh đồng `ACCEPTED` với tài khoản đã sẵn sàng.
+Once validation passes, update records and emit provisioning requests resiliently against retries, duplicate events, network drops, and concurrency. Post-provisioning, verify actual state and reconcile rather than equating `ACCEPTED` with an operational account.
 
-## 5. Mô hình trạng thái kiểm tra dữ liệu
+## 5. Data validation state model
 
-Đầu vào chưa đủ điều kiện không nhất thiết luôn bị từ chối vĩnh viễn. Một mô hình trạng thái giúp vận hành rõ ràng:
+Invalid or incomplete inputs need not always result in permanent rejection. A state model clarifies operations:
 
-| Trạng thái minh họa | Ý nghĩa | Hành động tiếp theo |
+| Illustrative state | Meaning | Next action |
 | --- | --- | --- |
-| `RECEIVED` | Đã nhận yêu cầu; chưa quyết định chất lượng | Xác thực nguồn và kiểm tra schema |
-| `VALIDATING` | Đang kiểm tra nghiệp vụ, thẩm quyền, tương quan | Không cấp quyền theo yêu cầu đang chờ |
-| `PENDING_EVIDENCE` | Thiếu bằng chứng hoặc dữ liệu từ nguồn cần thiết | Yêu cầu bổ sung qua kênh tin cậy |
-| `PENDING_REVIEW` | Có mơ hồ/trùng lặp/xung đột cần người đủ thẩm quyền đánh giá | Ghi người nhận việc, thời hạn và lý do |
-| `REJECTED` | Không đáp ứng các điều kiện và cần chấm dứt yêu cầu hiện tại | Trả thông báo phù hợp, lưu bằng chứng và cơ chế khắc phục |
-| `ACCEPTED` | Qua kiểm tra dữ liệu và đủ điều kiện chuyển bước | Ghi/đọc lại identity, kích hoạt workflow cấp phát |
-| `PROVISIONING` | Đang thực thi yêu cầu tạo/cập nhật tài khoản | Theo dõi kết quả từng hệ thống đích |
-| `ACTIVE` | Trạng thái nghiệp vụ và thực thi cho phép sử dụng theo chính sách | Rà soát định kỳ, theo dõi JML |
-| `NEEDS_RECONCILIATION` | Đã xử lý nhưng phát hiện sai lệch thực tế | Khắc phục, cảnh báo và kiểm toán |
+| `RECEIVED` | Request ingested; quality not yet decided | Authenticate source and validate schema |
+| `VALIDATING` | Checking business rules, authority, correlation | Do not grant access while pending |
+| `PENDING_EVIDENCE` | Missing required source data or evidence | Request supplement via trusted channel |
+| `PENDING_REVIEW` | Ambiguity/duplicate/conflict needing authorized review | Log assignee, SLA, and reason |
+| `REJECTED` | Failed criteria; current request must terminate | Return safe error, save evidence and remediation path |
+| `ACCEPTED` | Passed validation and ready for next stage | Persist/read back identity, trigger provisioning workflow |
+| `PROVISIONING` | Executing account create/update commands | Track per-target-system outcomes |
+| `ACTIVE` | Business and execution states permit use per policy | Periodic review, monitor JML |
+| `NEEDS_RECONCILIATION` | Processed yet actual drift detected | Remediate, alert, and audit |
 
-Đây là **tên trạng thái ví dụ** để mô tả quy trình, không phải enum chuẩn bắt buộc của IAM. Cần tách ít nhất **trạng thái xử lý enrollment**, **trạng thái vòng đời danh tính** và **trạng thái tài khoản ở ứng dụng**. Ví dụ yêu cầu enrollment `ACCEPTED` có thể gắn với identity `PRE_HIRE` và application account `DISABLED` cho đến ngày bắt đầu.
+These are **example state names** illustrating the workflow, not a mandatory IAM enum. Separate at least **enrollment processing state**, **identity lifecycle state**, and **target-application account state**. For example, an `ACCEPTED` enrollment request can correspond to a `PRE_HIRE` identity and a `DISABLED` application account until the start date.
 
-### Cơ chế xử lý lỗi theo loại
+### Error handling by severity
 
-- **Hard fail:** nguồn không đáng tin, bản tin sai định dạng nghiêm trọng, `identityType` không được chấp nhận, thông tin quyền vượt thẩm quyền không được cho phép.
-- **Chờ dữ liệu:** thiếu sponsor hoặc kết quả proofing, chưa có bản ghi hợp đồng, tham chiếu manager chưa đồng bộ nhưng có thể bổ sung.
-- **Chờ xét duyệt:** trùng danh tính, hai nguồn có thẩm quyền xung đột, ngoại lệ cần phê duyệt có chủ đích.
-- **Cảnh báo:** dữ liệu hiển thị chưa chuẩn, thuộc tính tùy chọn thiếu, sự kiện có độ trễ nhưng chưa vi phạm chính sách.
+- **Hard fail:** untrusted source, severely malformed payload, unacceptable `identityType`, unauthorized privilege requests.
+- **Pending data:** missing sponsor or proofing outcome, missing contract record, unsynced manager reference likely to arrive.
+- **Pending review:** identity collision, conflicting authoritative sources, intentional exception requiring approval.
+- **Warning:** non-standard display formatting, missing optional attribute, delayed event not violating policy.
 
-Chính sách phải ghi rõ **loại lỗi nào chặn loại quyền nào**. Không nên cấp quyền rộng chỉ vì một bước kiểm tra đang tạm lỗi: với các đường truy cập nhạy cảm, cần thiết kế trạng thái an toàn mặc định và tuyến xử lý khẩn cấp có kiểm soát.
+Policy must specify **which error classes block which access types**. Never grant broad permissions simply because a check is temporarily failing: for sensitive paths, design fail-safe defaults and controlled emergency workflows.
 
-## 6. Quy trình validation và enrollment tổng thể
+## 6. Overall validation and enrollment workflow
 
 ```mermaid
 flowchart TD
-    A["Nhận yêu cầu/sự kiện enrollment"] --> B["Xác thực nguồn, quyền gửi và schema"]
-    B --> C{"Đạt kiểm tra đầu vào?"}
-    C -->|Không| X["Từ chối / ghi mã lỗi có kiểm soát"]
-    C -->|Có| D["Kiểm tra ngữ nghĩa, thời điểm và nguồn thuộc tính"]
-    D --> E{"Có xung đột hoặc thiếu bằng chứng?"}
-    E -->|Có| R["PENDING_REVIEW hoặc PENDING_EVIDENCE"]
-    E -->|Không| F["Tương quan identity, kiểm tra trùng và phiên bản"]
-    F --> G{"Đã có identity phù hợp?"}
-    G -->|Mơ hồ| R
-    G -->|Có| H["Liên kết/cập nhật identity theo phiên bản"]
-    G -->|Không| I["Tạo identityId ổn định"]
-    I --> J["Kiểm tra điều kiện quản trị và phê duyệt quyền"]
+    A["Receive enrollment request/event"] --> B["Authenticate source, sender rights, schema"]
+    B --> C{"Passed input checks?"}
+    C -->|No| X["Reject / record controlled error code"]
+    C -->|Yes| D["Validate semantics, timing, attribute sources"]
+    D --> E{"Conflict or missing evidence?"}
+    E -->|Yes| R["PENDING_REVIEW or PENDING_EVIDENCE"]
+    E -->|No| F["Correlate identity, check duplicates and version"]
+    F --> G{"Existing matching identity?"}
+    G -->|Ambiguous| R
+    G -->|Yes| H["Link/update identity by version"]
+    G -->|No| I["Generate stable identityId"]
+    I --> J["Check governance conditions and access approvals"]
     H --> J
-    J --> K{"Đủ điều kiện theo chính sách?"}
-    K -->|Không| R
-    K -->|Có| L["ACCEPTED + ghi nhận quyết định"]
-    L --> M["Phát yêu cầu provisioning/IGA"]
-    M --> N["IdP, SCIM/API, ứng dụng"]
-    N --> O["Đối soát trạng thái thực tế"]
-    O --> P{"Khớp chính sách?"}
-    P -->|Có| Q["Theo dõi JML và tái chứng nhận"]
-    P -->|Không| S["Cảnh báo và khắc phục"]
+    J --> K{"Policy-eligible?"}
+    K -->|No| R
+    K -->|Yes| L["ACCEPTED + record decision"]
+    L --> M["Emit provisioning/IGA request"]
+    M --> N["IdP, SCIM/API, applications"]
+    N --> O["Reconcile actual state"]
+    O --> P{"Matches policy?"}
+    P -->|Yes| Q["Monitor JML and recertify"]
+    P -->|No| S["Alert and remediate"]
 ```
 
-Trong thực tế, các bước có thể được thực hiện song song, có giao dịch và hàng đợi riêng. Điểm quan trọng là **mỗi quyết định có điều kiện chấp nhận rõ ràng**, khả năng truy dấu và cơ chế tránh cấp quyền từ dữ liệu chưa được công nhận.
+In practice, steps may run asynchronously with dedicated transactions and queues. What matters is that **every decision has explicit acceptance criteria**, traceability, and safeguards against granting access from unverified data.
 
-## 7. Trùng lặp, khóa định danh và tránh gộp sai người
+## 7. Duplicates, identity keys, and preventing false merges
 
-### 7.1 Khóa nguồn và khóa danh tính chuẩn
+### 7.1 Source keys and canonical identity keys
 
-Ví dụ `EMP-1042` là khóa nhân sự do HRIS cấp. Nếu có hai HRIS ở hai công ty, `EMP-1042` có thể không duy nhất toàn hệ thống. Khóa nguồn hợp lý phải bao gồm **namespace của nguồn**:
+Suppose `EMP-1042` is an HRIS staff key. Across two HRIS systems in two subsidiaries, `EMP-1042` may not be globally unique. A sound source key must incorporate the **source namespace**:
 
 ```text
 sourceIdentityKey = (sourceSystemId, sourceSubjectId)
-internalIdentityId = "id-58291"   # định danh chuẩn do IAM cấp
+internalIdentityId = "id-58291"   # canonical ID issued by IAM
 ```
 
-Identity registry quản lý quan hệ `sourceIdentityKey -> internalIdentityId` cùng nguồn gốc và lịch sử thay đổi. Nếu đổi email hoặc tên, liên kết không bị mất khi chứng cứ vẫn xác nhận cùng người.
+The identity registry maintains `sourceIdentityKey -> internalIdentityId` alongside provenance and change history. If email or name changes, the link endures as long as evidence confirms the same individual.
 
-### 7.2 Ba loại trùng lặp cần xử lý
+### 7.2 Three types of duplication to handle
 
-1. **Sự kiện trùng:** cùng `eventId` được gửi lại do retry; lần sau phải trả kết quả phù hợp mà không tạo thêm danh tính.
-2. **Nguồn trùng khóa:** hai yêu cầu dùng cùng khóa nhân sự nhưng lại đưa dữ liệu chủ thể không nhất quán; phải xác minh nguồn và phiên bản, không tự chuyển sang bản ghi khác.
-3. **Danh tính thực trùng:** cùng một người có các khóa khác nhau ở hai nguồn, ví dụ nhân viên cũ trở lại làm việc hoặc nhà thầu chuyển thành nhân viên. Quyết định gộp hay tạo quan hệ mới cần chính sách và bằng chứng.
+1. **Duplicate events:** identical `eventId` replayed on retry; subsequent runs must return the matching outcome without creating extra identities.
+2. **Duplicate source keys:** two requests use the same HR key yet carry inconsistent principal data; verify source and version rather than silently switching records.
+3. **Duplicate real-world identities:** one person holds different keys across two sources—such as a returning hire or contractor converting to employee. Deciding whether to merge or create a new relationship requires policy and evidence.
 
-**Không nên coi `workEmail` là khóa duy nhất toàn tổ chức.** Email có thể đổi hoặc bị tái sử dụng. Với OIDC, `sub` cần được xét trong phạm vi `iss`; một số IdP còn áp dụng subject identifier theo client hoặc sector, nên phải hiểu hợp đồng tích hợp trước khi tương quan qua ứng dụng.
+**Never treat `workEmail` as an organization-wide unique key.** Emails change or get recycled. In OIDC, evaluate `sub` within `iss` scope; some IdPs also issue client- or sector-specific subject identifiers, so understand the integration contract before correlating across apps.
 
-### 7.3 Ràng buộc cơ sở dữ liệu và xử lý đồng thời
+### 7.3 Database constraints and concurrency handling
 
-Chỉ kiểm tra “chưa tồn tại” trong ứng dụng rồi `INSERT` không ngăn được hai yêu cầu đồng thời. Nên áp dụng ràng buộc duy nhất phù hợp trên khóa nguồn, khóa danh tính chuẩn và mã xử lý lặp ở tầng lưu trữ, cộng với **transaction hoặc cơ chế đồng bộ phù hợp**. Khi ràng buộc báo trùng, tải lại bản ghi có thẩm quyền và quyết định liên kết hoặc đưa sang review; không tự tạo ID mới để vượt lỗi.
+Checking "does not exist" in application code before `INSERT` cannot stop two concurrent requests. Enforce uniqueness constraints on source keys, canonical identity keys, and idempotency keys at the storage layer, paired with **transactions or appropriate synchronization**. On unique-constraint violations, reload the authoritative record and link or route to review; never generate a fresh ID to bypass the error.
 
-Ví dụ: hai worker nhận hai bản tin joiner cùng `sourceIdentityKey` trong một thời điểm. Cả hai đều có thể thấy “chưa có identity”. Chỉ một bản ghi mới được tạo; worker còn lại phải nhận diện kết quả đã tồn tại và xử lý an toàn, không để lại hai tài khoản IdP độc lập.
+Example: two workers pick up two joiner messages for the same `sourceIdentityKey` simultaneously. Both might initially observe "no identity yet." Only one new record must be created; the competing worker must recognize the existing result and handle it safely without leaving two independent IdP accounts.
 
-## 8. Thời gian hiệu lực, sự kiện đến muộn và chuyển trạng thái
+## 8. Effective time, late-arriving events, and state transitions
 
-Trong IAM lifecycle, ít nhất ba loại thời gian dễ bị nhầm:
+In IAM lifecycles, at least three timestamps are easily confused:
 
-- **Event time / `emittedAt`:** nguồn phát sự kiện vào lúc nào.
-- **Received time / `receivedAt`:** IAM nhận được vào lúc nào.
-- **Effective time / `effectiveAt`:** quyết định nghiệp vụ bắt đầu có hiệu lực lúc nào.
+- **Event time / `emittedAt`:** when the source emitted the event.
+- **Received time / `receivedAt`:** when IAM ingested it.
+- **Effective time / `effectiveAt`:** when the business decision takes effect.
 
-Ví dụ HR gửi sự kiện chuyển bộ phận lúc 09:00 ngày 20/11, ghi hiệu lực từ 01/12. IAM có thể chuẩn bị quy trình đánh giá quyền trước, nhưng không được mặc nhiên kích hoạt mọi quyền mới từ 20/11. Ngược lại, nếu một sự kiện chấm dứt truy cập khẩn cấp được phê duyệt có hiệu lực ngay, hệ thống cần một đường xử lý ưu tiên theo chính sách thay vì chờ lô đồng bộ cuối ngày.
+Suppose HR sends a department-transfer event at 09:00 on Nov 20 with an effective date of Dec 1. IAM can prepare access evaluations ahead of time, yet must not automatically activate new access on Nov 20. Conversely, if an urgent termination event is approved for immediate effect, the system needs a policy-governed priority path rather than waiting for an end-of-day batch sync.
 
-**Versioning** giúp chống ghi đè từ sự kiện đến sai thứ tự. Số phiên bản chỉ đáng tin khi nguồn định nghĩa thứ tự rõ trong cùng phạm vi (theo subject hoặc stream). Nếu không có version đáng tin, cần cơ chế truy vấn trạng thái cuối cùng từ nguồn hoặc xử lý xung đột; không thể xem `receivedAt` lớn hơn là bằng chứng nghiệp vụ mới hơn.
+**Versioning** guards against stale out-of-order events overwriting newer state. Version numbers are reliable only when the source defines strict ordering within a consistent scope (per subject or stream). Without reliable versions, query authoritative current state or handle conflicts explicitly; never treat a larger `receivedAt` as proof of newer business truth.
 
-Một quy tắc triển khai quan trọng: **không để sự kiện joiner hoặc mover cũ tự kích hoạt lại quyền của một danh tính đã bị chấm dứt**. Luồng chấm dứt có thể cần ghi nhận một mốc/epoch trạng thái hoặc kiểm tra trạng thái nguồn hiện tại trước khi cấp phát, theo chính sách rehire riêng.
+A critical implementation rule: **never let a stale joiner or mover event reactivate permissions for a terminated identity**. Termination flows may record a state epoch or check current source status prior to provisioning, subject to separate rehire policies.
 
-## 9. Kiểm tra tham chiếu và thuộc tính ảnh hưởng đến RBAC/ABAC
+## 9. Validating references and attributes affecting RBAC/ABAC
 
-Nhiều thuộc tính dùng trong quyết định quyền là **tham chiếu đến dữ liệu khác**, không chỉ là chuỗi. Trường `departmentCode = "FIN"` có thể hợp lệ về định dạng nhưng không tồn tại trong danh mục đơn vị được cấp quyền. `managerRef` có thể trỏ đến người đã nghỉ việc. `partnerId` có thể thuộc hợp đồng đã hết hạn.
+Many attributes driving access decisions are **references to other data**, not plain strings. `departmentCode = "FIN"` may be syntactically valid yet absent from authorized org catalogs. `managerRef` may point to a departed worker. `partnerId` may belong to an expired contract.
 
-| Thuộc tính | Kiểm tra cần thiết | Rủi ro nếu bỏ qua |
+| Attribute | Required check | Risk if skipped |
 | --- | --- | --- |
-| `departmentCode` | Tồn tại trong danh mục, đang có hiệu lực, được nguồn HR cấp | RBAC suy sai vai trò hoặc tạo nhóm không xác định |
-| `managerRef` | Tồn tại, trạng thái phù hợp, quan hệ quản lý được nguồn có thẩm quyền xác nhận | Yêu cầu phê duyệt đến sai người, thiếu owner |
-| `partnerId` | Gắn đúng hợp đồng/sponsor và phạm vi tài nguyên | Đối tác B truy cập tài nguyên đối tác C |
-| `employmentType` | Là giá trị hợp lệ từ nguồn phù hợp | ABAC tin sai loại nhân sự, mở rộng quyền |
-| `dataClassification` | Do chủ tài nguyên hoặc hệ thống phân loại đáng tin cậy cung cấp | Cấp quyền cho dữ liệu nhạy cảm do nhãn bị hạ |
-| `requestedRole` | Có trong catalog, được yêu cầu/phê duyệt đúng thẩm quyền | Role tùy ý biến thành quyền đặc biệt |
-| `serviceOwnerId` | Owner tồn tại, còn thẩm quyền và nhận trách nhiệm | Service account mồ côi tồn tại lâu dài |
-| `credentialPolicy` | Phù hợp loại danh tính, môi trường và rủi ro | Dùng khóa tĩnh dài hạn hoặc sai phương thức xác thực |
+| `departmentCode` | Exists in catalog, active, issued by HR source | RBAC infers wrong roles or creates unknown groups |
+| `managerRef` | Exists, valid status, reporting line confirmed by authoritative source | Approvals route to wrong person; missing owner |
+| `partnerId` | Bound to right contract/sponsor and resource scope | Partner B accesses Partner C's resources |
+| `employmentType` | Valid value from proper source | ABAC trusts wrong worker class and expands privileges |
+| `dataClassification` | Supplied by resource owner or trusted classification system | Sensitive data accessible due to downgraded labels |
+| `requestedRole` | Exists in catalog, requested/approved with proper authority | Arbitrary roles turn into elevated privileges |
+| `serviceOwnerId` | Owner exists, holds authority, accepts accountability | Orphaned service accounts persist long-term |
+| `credentialPolicy` | Matches identity type, environment, and risk | Long-lived static keys or wrong auth methods used |
 
-**Tách dữ liệu tham chiếu với dữ liệu chứng minh quyết định.** Một IdP có thể truyền `groups` dưới dạng claim, nhưng ứng dụng không nên tự ánh xạ mọi tên nhóm do đối tác phát hành sang quyền quản trị của mình nếu chưa có hợp đồng tin cậy và quy tắc cụ thể.
+**Separate reference data from decision-authorizing data.** An IdP may pass `groups` as claims, yet an application must not map every partner-emitted group name to its own admin roles without an explicit trust contract and rules.
 
-### Quy tắc cấp quyền tối thiểu
+### Least-privilege grant rules
 
-Enrollment có thể quyết định danh tính đủ điều kiện tham gia một loại quy trình nhưng **quyết định quyền cuối cùng** phải căn cứ chính sách RBAC/ABAC, phạm vi tài nguyên, người phê duyệt và thời hạn. Nếu một thuộc tính như `department` đang ở trạng thái chưa xác minh, không nên tự đưa người dùng vào vai trò có quyền đọc dữ liệu nhạy cảm chỉ dựa trên giá trị do họ nhập.
+Enrollment can determine whether an identity qualifies for a workflow, yet **final authorization decisions** must rely on RBAC/ABAC policies, resource scope, approvers, and expiration. If an attribute such as `department` remains unverified, never auto-assign roles with sensitive data read access based solely on user-entered values.
 
-## 10. Pseudocode: kiểm tra một yêu cầu enrollment
+## 10. Pseudocode: validating an enrollment request
 
-Đoạn giả mã dưới đây minh họa các điểm ra quyết định; không thể dùng trực tiếp như thư viện IAM hoàn chỉnh. Trong sản xuất, xác thực nguồn, tương quan, transaction, kiểm soát đồng thời, logging và xử lý lỗi cần các thành phần chuyên trách.
+The pseudocode below highlights decision points; it cannot be used directly as a complete IAM library. In production, source authentication, correlation, transactions, concurrency controls, logging, and error handling require dedicated components.
 
 ```text
 validateEnrollment(request, trustedChannelIdentity):
@@ -310,161 +310,161 @@ validateEnrollment(request, trustedChannelIdentity):
     return ACCEPTED(identity.id)
 ```
 
-Đây là **mô hình giản lược**. Trong một hệ thống thực, yêu cầu `PENDING_*` cần hạn xử lý, kiểm soát truy cập và đường tiếp tục; trạng thái `IGNORED_STALE_EVENT` vẫn phải có audit trail. Nếu bước đọc và bước ghi dùng cơ sở dữ liệu khác nhau, có thể sử dụng transaction + outbox hoặc kiến trúc tương đương để không xảy ra tình huống “identity được ghi nhưng yêu cầu provisioning bị mất”.
+This is a **simplified model**. Real systems need SLAs, access controls, and resumption paths for `PENDING_*` requests; `IGNORED_STALE_EVENT` still requires an audit trail. When read and write steps span separate databases, use transactions + an outbox or equivalent pattern so you never encounter "identity saved while provisioning command was lost."
 
-**Không lưu toàn bộ payload trong lỗi trả về** nếu nó chứa dữ liệu cá nhân hoặc credential. Trả mã lỗi, trường liên quan và hướng khắc phục ở mức cần thiết; chi tiết nhạy cảm phải được bảo vệ và chỉ xuất hiện ở hệ thống điều tra có phân quyền.
+**Never echo the entire payload in error responses** if it contains personal data or credentials. Return error codes, relevant fields, and remediation hints as needed; sensitive investigation details belong strictly in authorized internal tools.
 
-## 11. Validation cho Joiner, Mover và Leaver
+## 11. Validation for Joiner, Mover, and Leaver
 
-Quy tắc enrollment gắn với **sự kiện JML** và không nên chỉ được dùng tại lần tạo tài khoản đầu tiên.
+Enrollment rules apply across **JML events** and should not be restricted to initial account creation.
 
-### 11.1 Joiner: đầu vào đáng tin trước khi tạo quyền
+### 11.1 Joiner: trusted inputs before creating permissions
 
-Nhân viên mới có thể ở trạng thái `PRE_HIRE`, `ACTIVE` hoặc tương đương theo HRIS. Cần kiểm tra khóa nhân viên, dữ liệu nhân sự chính, kết quả identity proofing nếu bắt buộc, quản lý/đơn vị và ngày bắt đầu. Có thể tạo tài khoản chờ theo chính sách, nhưng việc cấp quyền sử dụng nhạy cảm trước ngày hiệu lực cần được kiểm soát.
+New hires may carry statuses such as `PRE_HIRE`, `ACTIVE`, or HRIS equivalents. Validate staff keys, core HR data, mandatory identity proofing outcomes, manager/unit, and start date. Pre-staging pending accounts is allowed per policy, while enabling sensitive access before the effective date must be controlled.
 
-Ví dụ: HR gửi sự kiện `startAt=2026-12-01`, nhưng một ứng dụng định cấp quyền ngày 23/11. Validation phải xác định quyền nào được phép chuẩn bị, quyền nào chưa được kích hoạt, và đảm bảo các dữ liệu `departmentCode`, `role` không thể tự nâng cấp truy cập.
+Example: HR emits `startAt=2026-12-01`, yet an app attempts to provision permissions on Nov 23. Validation must distinguish which permissions may be staged versus activated, and ensure `departmentCode` and `role` inputs cannot self-escalate access.
 
-### 11.2 Mover: cập nhật đúng phiên bản và thu hồi quyền cũ
+### 11.2 Mover: version-accurate updates and revoking old access
 
-Khi nhân viên chuyển từ Kinh doanh sang Tài chính, hệ thống kiểm tra nguồn HRIS, thời điểm hiệu lực, tính hợp lệ của department/manager và quyền trước–sau. Mover thường gồm cả **thu hồi quyền không còn phù hợp**. Nếu chỉ thêm nhóm `finance-user` mà giữ `sales-customer-export` vô thời hạn, danh tính xuất hiện *permission creep*.
+When an employee moves from Sales to Finance, validate the HRIS source, effective time, department/manager validity, and before/after permissions. Mover usually includes **revoking obsolete access**. Adding `finance-user` while leaving `sales-customer-export` indefinitely causes *permission creep*.
 
-Nếu có ngoại lệ giữ quyền cũ để bàn giao, cần có người phê duyệt, lý do và hạn dùng. Dữ liệu mover phải đánh giá **delta** của vai trò và thuộc tính ABAC chứ không chỉ kiểm tra các trường mới có hợp lệ về cú pháp hay không.
+Any handover exception retaining old access requires an approver, justification, and expiration. Mover validation must evaluate the **delta** of roles and ABAC attributes rather than checking only whether new fields are syntactically valid.
 
-### 11.3 Leaver: tín hiệu chấm dứt và trạng thái an toàn
+### 11.3 Leaver: termination signals and fail-safe states
 
-Sự kiện kết thúc hợp đồng hoặc nghỉ việc có thể đến từ HRIS, vendor registry hoặc sponsor có thẩm quyền. Cần kiểm tra đúng chủ thể, nguồn, hiệu lực và mức độ khẩn cấp. Luồng thu hồi thường có ưu tiên riêng: không nên trì hoãn việc chặn truy cập đã được xác nhận chỉ vì một trường mô tả tùy chọn còn thiếu.
+Contract ends or resignations can arrive from HRIS, vendor registries, or authorized sponsors. Verify principal, source, effective timing, and urgency. Revocation workflows typically carry dedicated priority: never delay confirmed access blocking just because an optional descriptive field is missing.
 
-Việc vô hiệu hóa trong IdP hoặc đặt `active=false` ở một tài khoản SCIM không tự chứng minh mọi phiên, token, API key hoặc quyền ứng dụng đã bị thu hồi. Sau khi chặn và gửi lệnh deprovisioning, hệ thống phải xác minh trạng thái thực tế theo khả năng từng đích, xử lý ngoại lệ và giữ lịch sử kiểm toán.
+Disabling an IdP account or setting `active=false` on a SCIM account does not prove all sessions, tokens, API keys, or app entitlements are revoked. After blocking and sending deprovisioning commands, verify actual state per target capability, handle exceptions, and retain audit history.
 
-**Rehire là sự kiện có quy tắc riêng.** Không tự kích hoạt quyền trước đây chỉ vì một bản tin joiner mới có cùng email hoặc mã nhân sự; phải giải quyết quan hệ giữa lần tuyển dụng cũ và mới, xác minh danh tính và phê duyệt phạm vi quyền hiện tại.
+**Rehire follows dedicated rules.** Never automatically reactivate prior privileges merely because a new joiner message shares an email or staff ID; resolve the link between prior and current employment, verify identity, and approve current access scope.
 
-## 12. Enrollment và các chuẩn/tích hợp IAM
+## 12. Enrollment and IAM standards/integrations
 
-### 12.1 SCIM: dữ liệu cấp phát không thay thế dữ liệu gốc
+### 12.1 SCIM: provisioning data does not replace source data
 
-SCIM giúp trao đổi thông tin về người dùng và nhóm giữa bên provisioning và hệ thống đích. Một số thuộc tính thường gặp trong SCIM User gồm `userName`, `active`, `emails`, `name` và `externalId` tùy triển khai. Tuy nhiên:
+SCIM exchanges user and group information between provisioning engines and target systems. Common SCIM User attributes include `userName`, `active`, `emails`, `name`, and `externalId` depending on implementation. However:
 
-- **SCIM `id`** do service provider cấp và định danh tài nguyên tại provider ấy.
-- **`externalId`** là định danh bên provisioning có thể gửi để hỗ trợ tương quan trong phạm vi tích hợp; không mặc nhiên là khóa toàn cục của mọi hệ thống.
-- **`userName`** có những yêu cầu riêng theo schema/nhà cung cấp; không nên tự coi nó trùng với `identityId` hoặc email bền vững.
-- **`active=false`** thường diễn đạt trạng thái vô hiệu hóa ở ứng dụng đích; phạm vi thu hồi phiên, token và quyền ngoài ứng dụng phải được đánh giá riêng.
+- **SCIM `id`** is assigned by the service provider and identifies the resource at that provider.
+- **`externalId`** is an identifier the provisioning client can supply to assist correlation within integration scope; not inherently a global key across all systems.
+- **`userName`** obeys provider/schema constraints; do not equate it with `identityId` or a permanent email.
+- **`active=false`** typically represents disabled state at the target application; revocation scope for sessions, tokens, and out-of-app rights must be evaluated separately.
 
-Validation trước khi gửi SCIM nên bảo đảm mapping thuộc tính, định danh người dùng, trạng thái và quyền được duyệt là đúng. Nếu SCIM API báo lỗi vì trùng hoặc từ chối thao tác, không tự tạo account với hậu tố ngẫu nhiên để né kiểm tra tương quan.
+Pre-SCIM validation must ensure attribute mappings, user identifiers, states, and approved permissions are correct. If the SCIM API rejects an operation due to a duplicate or conflict, never append a random suffix to create a new account and bypass correlation checks.
 
-### 12.2 IdP và SSO: nguồn xác thực và hệ quả
+### 12.2 IdP and SSO: authentication source and implications
 
-IdP quản lý credential, MFA và phiên xác thực. OIDC/SAML giúp các ứng dụng tin cậy kết quả xác thực trong phạm vi hợp đồng. Enrollment có thể chuẩn bị hồ sơ và liên kết danh tính trước lần đăng nhập đầu, hoặc cho phép tạo tài khoản *just-in-time* sau một phiên xác thực hợp lệ; nhưng JIT vẫn cần **quy tắc eligibility, giới hạn vai trò và chống tạo tài khoản sai người**.
+The IdP manages credentials, MFA, and authentication sessions. OIDC/SAML allow applications to trust authentication results within contract boundaries. Enrollment can pre-stage profiles and link identities ahead of first login, or support *just-in-time* account creation after valid authentication; yet JIT still requires **eligibility rules, role limits, and safeguards against mis-created accounts**.
 
-Không nên tin bất kỳ claim `email`, `role` hoặc `department` nào từ token mà không kiểm tra issuer, audience, chữ ký, thời hạn và thẩm quyền của nguồn đối với thuộc tính. Việc xác minh token hợp lệ chỉ là một điều kiện; quyền truy cập vẫn do chính sách tổ chức tiếp nhận quyết định.
+Never trust `email`, `role`, or `department` claims from tokens without checking issuer, audience, signature, expiration, and source authority over those attributes. Validating a token is only one prerequisite; authorization remains governed by the receiving organization's policy.
 
-### 12.3 RBAC/ABAC và phân tách nhiệm vụ
+### 12.3 RBAC/ABAC and Segregation of Duties
 
-Dữ liệu enrollment đi vào ánh xạ vai trò RBAC hoặc đánh giá thuộc tính ABAC. Các thuộc tính tạo quyền nhạy cảm phải được kiểm tra chặt chẽ: nhân viên không thể tự chọn `department=Security` để được quyền quản trị; service account không thể tự khai `environment=production` nếu owner chưa duyệt.
+Enrollment data feeds RBAC role mappings or ABAC attribute evaluations. Privilege-driving attributes require strict controls: employees cannot self-select `department=Security` to gain admin rights; service accounts cannot self-declare `environment=production` without owner approval.
 
-Khi một vai trò dẫn đến xung đột phân tách nhiệm vụ (*Segregation of Duties — SoD*), workflow phải yêu cầu phê duyệt/giải quyết theo chính sách, ngay cả khi schema và identity proofing đều đạt.
+When a role creates a *Segregation of Duties (SoD)* conflict, the workflow must require policy-based approval or resolution even if schema and identity proofing passed.
 
-## 13. Enrollment cho danh tính bên ngoài và tài khoản dịch vụ
+## 13. Enrollment for external identities and service accounts
 
 ### Guest / B2B
 
-Một nhân viên đối tác có thể đăng nhập bằng IdP của bên ngoài, nhưng tổ chức tiếp nhận vẫn phải xác nhận **đối tác còn quan hệ, sponsor hợp lệ, quyền đúng phạm vi, ngày hết hạn và liên kết identity chắc chắn**. Email có đuôi công ty đối tác không thay cho quyết định sponsor. Khi đối tác thay người sử dụng, IAM cần thu hồi guest cũ và kiểm tra chủ thể mới, không sửa `displayName` để biến tài khoản cũ thành một người khác.
+A partner worker may sign in using an external IdP, yet the host organization must confirm **active partner relationship, valid sponsor, scoped access, expiration date, and solid identity correlation**. A partner-domain email does not substitute for sponsor approval. When the partner swaps personnel, IAM must revoke the old guest and verify the new principal rather than editing `displayName` to repurpose an old account.
 
-Ví dụ: guest `guest-901` thuộc hợp đồng `B2B-204` có `approvedUntil=2027-01-31`. Nếu hợp đồng thực tế hết hạn ngày 2026-12-15, workflow phải áp dụng chính sách theo nguồn hợp đồng thay vì giữ quyền chỉ vì thời hạn yêu cầu dài hơn.
+Example: guest `guest-901` under contract `B2B-204` has `approvedUntil=2027-01-31`. If the underlying contract actually expires on `2026-12-15`, the workflow must enforce the contract source rather than preserving access based on the longer requested date.
 
 ### Service account / workload identity
 
-Tài khoản máy không có hồ sơ HR hay giấy tờ cá nhân. Hợp đồng dữ liệu enrollment phải tập trung vào:
+Machine accounts have no HR files or personal ID documents. Enrollment data contracts must focus on:
 
-- **Service identity:** `serviceId`, workload ID, mục đích, môi trường và nhóm vận hành.
-- **Owner:** người/đơn vị chịu trách nhiệm còn thẩm quyền, có cơ chế chuyển giao khi người đó nghỉ việc.
-- **Credential:** workload federation, managed identity hoặc secret/chứng chỉ theo chính sách; tránh cấp khóa tĩnh dài hạn khi có giải pháp tốt hơn.
-- **Quyền:** tài nguyên, hành động, scope, thời hạn/chu kỳ rà soát và người duyệt.
-- **Vòng đời:** sự kiện tạo mới, thay deployment, chuyển dịch vụ, ngừng workload và thu hồi tích hợp.
+- **Service identity:** `serviceId`, workload ID, purpose, environment, and operating team.
+- **Owner:** accountable, authorized individual/unit with handover mechanisms on departure.
+- **Credentials:** workload federation, managed identities, or secrets/certificates per policy; avoid static long-lived keys when better options exist.
+- **Permissions:** resources, actions, scopes, review periods/expirations, and approvers.
+- **Lifecycle:** creation, deployment changes, service transfers, workload decommissioning, and integration revocation.
 
-Một pipeline CI/CD khai `serviceId=payments-export` phải được đối chiếu với service registry và danh tính workload đáng tin, không cấp quyền sản xuất dựa trên tên do pipeline tự gửi. Khi tài khoản tồn tại nhưng owner đã nghỉ việc, phải kích hoạt chuyển giao hoặc đánh giá rủi ro; khi dịch vụ ngừng chạy, phải xem xét chấm dứt identity và credential liên quan.
+A CI/CD pipeline asserting `serviceId=payments-export` must be verified against the service registry and trusted workload identity rather than granting production access based on a pipeline-supplied name. When an account exists yet its owner departs, trigger ownership handover or risk review; when a service retires, evaluate terminating associated identities and credentials.
 
-## 14. Bảo mật và quyền riêng tư trong validation
+## 14. Security and privacy in validation
 
-Dữ liệu enrollment có thể chứa tên, thông tin liên hệ, mã hồ sơ nhân sự, bằng chứng proofing hoặc thuộc tính nhạy cảm. Validation phải bảo vệ cả **kênh nhận**, **quy trình xử lý** và **bằng chứng lưu lại**.
+Enrollment data can hold names, contact info, HR keys, proofing evidence, or sensitive attributes. Validation must safeguard the **ingestion channel**, **processing pipeline**, and **stored evidence**.
 
-- **Không tin dữ liệu đầu vào:** giới hạn kích thước, kiểu và cấu trúc; chống injection tại tầng truy vấn, đường dẫn, log và giao diện. Sử dụng parameterized queries và cơ chế encode phù hợp khi hiển thị.
-- **Kiểm tra quyền gửi dữ liệu:** phân biệt nhân viên tự đăng ký, HRIS, sponsor và quản trị viên. Mỗi nguồn chỉ được cập nhật trường thuộc thẩm quyền của mình.
-- **Giới hạn dữ liệu được thu thập:** chỉ nhận các trường có mục đích rõ; tránh sao chép ảnh giấy tờ hoặc dữ liệu sinh trắc vào tất cả kho IAM.
-- **Không tiết lộ bằng chứng trong thông báo lỗi:** người yêu cầu chỉ nhận lý do phù hợp, không lộ thông tin định danh của người đã có tài khoản.
-- **Không ghi secret/token vào log:** log cần mã tương quan, mã lỗi, nguồn, thời điểm, trạng thái, nhưng không lưu credential và payload nhạy cảm nguyên văn.
-- **Kiểm soát người duyệt ngoại lệ:** xác nhận thẩm quyền, lưu lý do, thời hạn và phòng tránh tự phê duyệt quyền nhạy cảm của chính mình.
-- **Chính sách retention:** phân biệt dữ liệu cần lưu để kiểm toán và bằng chứng gốc có thể được xóa đúng hạn; tuân thủ quy định dữ liệu cá nhân áp dụng.
+- **Do not trust raw inputs:** bound sizes, types, and structures; prevent injection in queries, paths, logs, and UIs. Use parameterized queries and proper output encoding.
+- **Verify submission authority:** distinguish self-registration, HRIS, sponsors, and admins. Each source may update only fields within its authority.
+- **Minimize data collected:** ingest only purposeful fields; avoid copying ID scans or biometrics into every IAM store.
+- **Do not leak evidence in error messages:** callers receive appropriate reasons without exposing existing users' identifying info.
+- **Never log secrets/tokens:** logs capture correlation IDs, error codes, sources, timestamps, and states—never raw credentials or sensitive payloads.
+- **Govern exception approvers:** verify authority, log justification and expiration, and prevent self-approval of sensitive privileges.
+- **Retention policies:** separate audit-retention records from raw evidence eligible for timely deletion; comply with applicable personal data regulations.
 
-Trong xử lý lỗi công khai, cần tránh để API tiết lộ “email này thuộc về nhân viên X” hoặc “mã nhân sự này tồn tại” cho người không có quyền. Thông tin đầy đủ để điều tra nên nằm trong luồng nội bộ có phân quyền.
+In public error handling, avoid APIs revealing `"this email belongs to employee X"` or `"this staff ID exists"` to unauthorized callers. Full diagnostic details belong in permissioned internal workflows.
 
-## 15. Đối soát và kiểm toán sau enrollment
+## 15. Reconciliation and auditing post-enrollment
 
-Validation kết thúc ở trạng thái `ACCEPTED` chưa đủ để kết luận quyền đã được thiết lập chính xác. Cần kiểm chứng đầu ra của từng hệ thống đích:
+Validation ending at `ACCEPTED` is not enough to conclude permissions were configured accurately. Verify outputs across each target system:
 
-| Nội dung đối soát | Câu hỏi | Kết quả cần lưu |
+| Reconciliation focus | Question | Evidence to store |
 | --- | --- | --- |
-| Danh tính chuẩn | Đã tạo hoặc liên kết đúng `identityId`, không trùng không? | Khóa nguồn, ID nội bộ, bản ghi quyết định |
-| IdP | Tài khoản có trạng thái và phương tiện xác thực phù hợp không? | Tài khoản IdP, trạng thái, sự kiện thất bại |
-| SCIM/ứng dụng | Mọi tài khoản đích và nhóm đã được cập nhật theo trạng thái mong muốn chưa? | Kết quả từng đích, mã tương quan, trạng thái thực tế |
-| Quyền RBAC/ABAC | Quyền thực tế có nằm trong chính sách/đã phê duyệt không? | Chênh lệch quyền, người xử lý, hạn khắc phục |
-| Leaver/thu hồi | Có tài khoản, token, phiên, secret hoặc quyền chia sẻ tồn dư không? | Biên bản thu hồi và ngoại lệ chưa xử lý |
-| Owner/sponsor | Trách nhiệm có còn rõ ràng và hợp lệ không? | Chủ sở hữu hiện tại, kỳ rà soát, kết quả chứng nhận |
-| Lịch sử sự kiện | Có thể truy vì sao một giá trị được chấp nhận hoặc bị từ chối không? | Nguồn, version, policy, actor, thời gian, quyết định |
+| Canonical identity | Was the exact `identityId` created or linked without duplicates? | Source key, internal ID, decision record |
+| IdP | Do the account's status and auth methods match policy? | IdP account, status, failed events |
+| SCIM/applications | Were all target accounts and groups updated to desired state? | Per-target outcomes, correlation ID, actual state |
+| RBAC/ABAC access | Does actual access align with policy/approvals? | Access drift, owner, remediation deadline |
+| Leaver/revocation | Are any residual accounts, tokens, sessions, secrets, or shares left? | Revocation log and open exceptions |
+| Owner/sponsor | Is accountability still clear and valid? | Current owner, review cycle, certification outcome |
+| Event history | Can we trace why a value was accepted or rejected? | Source, version, policy, actor, time, decision |
 
-Một **audit trail** cần kết nối các bước từ nhận dữ liệu đến quyết định và provisioning: `requestId`, `eventId`, `sourceSystemId` xác thực, `sourceSubjectId`/khóa liên kết, `identityId`, phiên bản quy tắc, lỗi/cảnh báo, người phê duyệt ngoại lệ, thời điểm hiệu lực, lệnh gửi đi và kết quả thực tế. Cần bảo vệ và giới hạn lưu giữ theo chính sách.
+An **audit trail** must tie ingestion to decision and provisioning: `requestId`, `eventId`, authenticated `sourceSystemId`, `sourceSubjectId`/link keys, `identityId`, rule version, errors/warnings, exception approvers, effective timestamps, outbound commands, and actual outcomes. Protect logs and enforce policy-based retention.
 
-Các chỉ số vận hành hữu ích:
+Useful operational metrics:
 
-- Tỷ lệ yêu cầu enrollment được chấp nhận, từ chối, thiếu bằng chứng hoặc chờ review theo nguồn.
-- Số bản ghi mơ hồ/trùng và thời gian xử lý đến khi liên kết đúng danh tính.
-- Tỷ lệ sự kiện trùng hoặc đến sai thứ tự được xử lý an toàn.
-- Độ trễ giữa sự kiện nguồn, ngày hiệu lực và kết quả provisioning.
-- Tỷ lệ account ứng dụng mồ côi, quyền sai lệch và yêu cầu leaver còn mở.
-- Số service account thiếu owner, hợp đồng hết hạn hoặc credential quá kỳ rà soát.
+- Rate of enrollment requests accepted, rejected, missing evidence, or pending review by source.
+- Count of ambiguous/duplicate records and time to resolve to exact identities.
+- Rate of duplicate or out-of-order events handled safely.
+- Latency between source event, effective date, and provisioning completion.
+- Rate of orphaned app accounts, access drift, and open Leaver requests.
+- Count of ownerless service accounts, expired contracts, or overdue credential reviews.
 
-Không nên tối ưu chỉ số “tỷ lệ được chấp nhận” bằng cách bỏ bớt kiểm tra. Mục tiêu vận hành là **quyết định đúng, có thể giải trình và đưa hệ thống về trạng thái phù hợp**, chứ không phải làm số lượng enrollment hoàn tất cao nhất.
+Never optimize "acceptance rate" by skipping checks. Operational success means **accurate, explainable decisions that bring systems to the right state**, not maximizing raw enrollment throughput.
 
-## 16. Bài toán ví dụ: một Joiner, một Mover và một Leaver
+## 16. Worked examples: a Joiner, a Mover, and a Leaver
 
-### Tình huống A — Joiner bị gửi hai lần
+### Scenario A — Joiner delivered twice
 
-HRIS gửi `eventId=evt-101` cho nhân viên `EMP-1042`. Dịch vụ nhận và tạo `identityId=id-58291`, nhưng mạng gián đoạn trước khi HRIS nhận phản hồi. HRIS gửi lại cùng sự kiện.
+HRIS emits `eventId=evt-101` for employee `EMP-1042`. The service ingests it and creates `identityId=id-58291`, yet a network drop occurs before HRIS receives the response. HRIS replays the same event.
 
-**Kết quả đúng:** hệ thống phát hiện trùng event hoặc ràng buộc khóa nguồn, trả quyết định đã có và **không tạo thêm identity/account**. Audit cho thấy một quyết định nguồn và hai lần nhận bản tin, với cùng danh tính chuẩn. Nếu lần gửi lại có payload khác nhau, phải kiểm tra tính nhất quán và quy tắc version; không âm thầm ghi đè.
+**Correct outcome:** the system detects the duplicate event or source-key constraint, returns the existing decision, and **creates no extra identity/account**. Auditing shows one source decision and two deliveries tied to the same canonical identity. If the replay carries a different payload, check consistency and version rules; never overwrite silently.
 
-### Tình huống B — Mover với sự kiện đến sai thứ tự
+### Scenario B — Mover with out-of-order event
 
-Nhân viên đã chuyển từ `SALES` sang `FIN` theo `sourceVersion=53`, nhưng một sự kiện cũ `sourceVersion=52` đến muộn và yêu cầu `departmentCode=SALES`.
+An employee already transferred from `SALES` to `FIN` at `sourceVersion=53`, yet a delayed event with `sourceVersion=52` arrives requesting `departmentCode=SALES`.
 
-**Kết quả đúng:** từ chối áp dụng dữ liệu cũ nếu hợp đồng nguồn định nghĩa version tăng theo cùng subject; giữ trạng thái mới, không cấp lại quyền Sales. Nếu thông tin nguồn không đủ để xác định thứ tự, hệ thống hỏi nguồn có thẩm quyền hoặc đưa vào xử lý xung đột.
+**Correct outcome:** reject the stale data when the source contract defines monotonically increasing per-subject versions; keep the newer state and do not restore Sales permissions. If source metadata cannot establish order, query the authoritative source or route to conflict handling.
 
-### Tình huống C — Leaver nhưng vẫn còn phiên truy cập
+### Scenario C — Leaver with lingering active session
 
-Đối tác đã hết hợp đồng; sponsor gửi sự kiện thu hồi hợp lệ. IAM cập nhật guest sang trạng thái không được truy cập, IdP chặn đăng nhập mới và SCIM cập nhật `active=false`, nhưng ứng dụng đích còn một phiên hoạt động.
+A partner contract ends; the sponsor submits a valid revocation event. IAM updates the guest to blocked access, the IdP blocks new logins, and SCIM sets `active=false`, yet a target app retains an active session.
 
-**Kết quả đúng:** workflow phải nhận diện trạng thái thực tế chưa đạt yêu cầu và xử lý phiên/token theo khả năng ứng dụng, tạo cảnh báo nếu chưa thu hồi đủ, lưu bằng chứng hoàn tất hoặc ngoại lệ. **Validation đầu vào PASS không có nghĩa offboarding đã PASS.**
+**Correct outcome:** the workflow must flag the incomplete target state and handle sessions/tokens per app capability, raising alerts for insufficient revocation and logging completion or exceptions. **Passing input validation does not mean offboarding passed.**
 
-### Tình huống D — Service account được đề nghị quyền production
+### Scenario D — Service account requesting production access
 
-Một yêu cầu enrollment cho `svc-report-upload` có cú pháp hợp lệ, khai owner là một kỹ sư đã nghỉ việc, `environment=production` và quyền ghi mọi bucket.
+An enrollment request for `svc-report-upload` is syntactically valid, names a departed engineer as owner, specifies `environment=production`, and requests write access to all buckets.
 
-**Kết quả đúng:** kiểm tra owner với HRIS/service registry, yêu cầu người có thẩm quyền tiếp nhận trách nhiệm, xác minh service hiện có, giới hạn phạm vi tài nguyên và xét phê duyệt quyền. Không cấp đặc quyền dựa trên việc JSON có đầy đủ trường.
+**Correct outcome:** check the owner against HRIS/service registry, require an authorized replacement owner, verify the service exists, constrain resource scope, and evaluate access approvals. Never grant privileges simply because all JSON fields are populated.
 
-## 17. Checklist thiết kế kiểm tra dữ liệu enrollment
+## 17. Enrollment data validation design checklist
 
-Khi triển khai một luồng enrollment mới, đội IAM nên trả lời cụ thể:
+When deploying a new enrollment flow, the IAM team should answer specifically:
 
-1. **Nguồn:** Ai phát bản tin và bằng cơ chế nào IAM xác nhận nguồn thực sự có thẩm quyền?
-2. **Hợp đồng:** Schema, kiểu, enum, giới hạn kích thước, bắt buộc/tùy chọn và cách dùng `null` được định nghĩa theo từng loại identity chưa?
-3. **Identity:** Khóa nguồn ổn định là gì, namespace nào bảo đảm duy nhất, quy trình xử lý trùng, đổi email, tái tuyển dụng và gộp sai thế nào?
-4. **Proofing:** Loại chủ thể này cần kết quả xác minh nào, được cấp khi nào và trường hợp nào cần kiểm tra lại?
-5. **Ngữ nghĩa:** Mốc thời gian, trạng thái, tham chiếu quản lý/đối tác/dịch vụ có hợp lệ ở thời điểm hiệu lực không?
-6. **Thẩm quyền thuộc tính:** `employmentStatus`, `department`, `partnerId`, `ownerId` và quyền thuộc về nguồn nào? Khi nguồn mâu thuẫn xử lý theo chính sách nào?
-7. **JML:** Joiner có kích hoạt quá sớm không; mover có thu hồi quyền cũ không; leaver có ưu tiên chặn truy cập và chống tái kích hoạt bởi sự kiện cũ không?
-8. **Cấp quyền:** Đã tách validation dữ liệu, phê duyệt vai trò, kiểm tra SoD và quyết định RBAC/ABAC chưa?
-9. **Tính lặp:** Retry, sự kiện đến muộn, cập nhật đồng thời, transaction và outbox có tránh tạo bản ghi trùng hoặc mất lệnh provisioning không?
-10. **Hệ thống đích:** Mapping sang IdP/SCIM/API có được kiểm tra và đối soát trạng thái sau khi thực thi không?
-11. **Bảo mật:** API, log, thông báo lỗi, lưu giữ bằng chứng và việc xử lý dữ liệu cá nhân có theo nguyên tắc tối thiểu và phân quyền không?
-12. **Vận hành:** Có hàng đợi review, chủ trách nhiệm xử lý, hạn hoàn tất, dấu vết quyết định và số liệu sai lệch không?
+1. **Source:** Who emits messages and by what mechanism does IAM authenticate genuine source authority?
+2. **Contract:** Are schemas, types, enums, size bounds, required/optional rules, and `null` semantics defined per identity type?
+3. **Identity:** What are the stable source keys, uniqueness namespaces, and rules for duplicates, email changes, rehires, and bad merges?
+4. **Proofing:** Which verification outcome does this principal type require, when is it issued, and when is re-verification needed?
+5. **Semantics:** Are timestamps, statuses, and manager/partner/service references valid at effective time?
+6. **Attribute authority:** Which sources own `employmentStatus`, `department`, `partnerId`, `ownerId`, and permissions? How are conflicts resolved by policy?
+7. **JML:** Do Joiners avoid premature activation, Movers revoke old access, and Leavers prioritize blocking access while guarding against stale reactivations?
+8. **Authorization:** Are data validation, role approvals, SoD checks, and RBAC/ABAC decisions separated?
+9. **Idempotency:** Do retries, late events, concurrent updates, transactions, and outbox patterns prevent duplicate records or dropped provisioning commands?
+10. **Target systems:** Are mappings to IdP/SCIM/APIs tested and reconciled post-execution?
+11. **Security:** Do APIs, logs, error messages, evidence storage, and personal data handling follow least privilege and data minimization?
+12. **Operations:** Are review queues, owners, SLAs, decision trails, and drift metrics in place?
 
-**Kiểm tra dữ liệu enrollment là cổng quyết định đưa một chủ thể vào hệ thống quản trị danh tính.** Cổng này chỉ đáng tin khi kết hợp nguồn xác thực, hợp đồng dữ liệu, kiểm tra ngữ nghĩa, nguồn có thẩm quyền, tương quan identity và chính sách vòng đời. Khi các điều kiện được ghi nhận và phối hợp với IdP, SSO, SCIM, RBAC/ABAC, quản trị service account, đối soát cùng kiểm toán, tổ chức có thể tạo đúng tài khoản, cấp đúng quyền, điều chỉnh đúng thời điểm và hạn chế truy cập tồn dư sau những thay đổi JML.
+**Enrollment data validation is the gateway admitting principals into identity governance.** This gate is trustworthy only when combining source authentication, data contracts, semantic checks, authoritative sources, identity correlation, and lifecycle policies. When these conditions are tracked and coordinated with IdP, SSO, SCIM, RBAC/ABAC, service account governance, reconciliation, and auditing, organizations create the right accounts, grant the right permissions, adjust on time, and curb residual access across JML changes.

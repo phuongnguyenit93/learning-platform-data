@@ -1,36 +1,36 @@
-# Control plane và data plane trong hệ thống xác thực
+# Control Plane and Data Plane in Authentication Systems
 
-> **Chương:** Trust boundary  
-> **Chủ đề:** Control plane và data plane  
-> **Phạm vi:** Security Authentication Fundamentals — phân tách nơi quản lý danh tính, credential, chính sách và khóa với nơi thực thi xác thực, phiên/token và quyết định truy cập trong thời gian chạy.
+> **Chapter:** Trust boundary  
+> **Topic:** Control plane and data plane  
+> **Scope:** Security Authentication Fundamentals — separating where identities, credentials, policies, and keys are managed from where authentication, sessions/tokens, and access decisions are enforced at runtime.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **control plane** và **data plane** trong kiến trúc xác thực, xác định trách nhiệm và ranh giới tin cậy của từng mặt phẳng.
-2. Phân loại các thao tác như tạo tài khoản, đăng ký passkey, cập nhật chính sách, xác minh mật khẩu, phát token, thu hồi phiên và kiểm tra quyền.
-3. Thiết kế cách phân phối cấu hình/chính sách/khóa từ control plane tới data plane có xác minh nguồn, phiên bản, tính toàn vẹn và giới hạn độ cũ.
-4. Phân tích hậu quả khi control plane hoặc data plane bị xâm phạm, cũng như cách giảm phạm vi ảnh hưởng.
-5. Xác định hành vi khi control plane mất kết nối, chính sách hoặc khóa bị thu hồi, cache cũ và sự kiện disable bị trễ.
-6. Xây dựng kiểm thử và chỉ số vận hành để chứng minh data plane thực thi đúng chính sách xác thực tại mọi điểm truy cập.
+1. Explain the **control plane** and **data plane** in authentication architectures, defining each plane's responsibilities and trust boundaries.
+2. Classify operations such as creating accounts, enrolling passkeys, updating policies, verifying passwords, minting tokens, revoking sessions, and checking permissions.
+3. Design distribution of configurations/policies/keys from the control plane to the data plane with source verification, versioning, integrity, and staleness bounds.
+4. Analyze the blast radius when either the control plane or data plane is compromised, and how to contain impact.
+5. Define behavior when the control plane is unreachable, policies or keys are revoked, caches go stale, and disable events arrive late.
+6. Build tests and operational metrics proving the data plane enforces authentication policies across every access point.
 
-## 1. Vì sao cần phân biệt hai mặt phẳng?
+## 1. Why Separate the Two Planes?
 
-Một hệ thống xác thực có hai nhóm công việc khác nhau:
+An authentication system handles two distinct categories of work:
 
-- **Control plane (mặt phẳng điều khiển):** quản lý cách hệ thống được cấu hình và thay đổi. Nó quyết định ai được đăng ký, credential nào được chấp nhận, chính sách MFA ra sao, khóa nào được tin cậy, tenant nào có cấu hình gì và quản trị viên nào được phép thay đổi các thiết lập ấy.
-- **Data plane (mặt phẳng dữ liệu/thực thi):** xử lý các yêu cầu thực tế trong lúc hệ thống hoạt động. Nó xác minh credential, thực hiện challenge, tạo hoặc kiểm tra phiên/token, áp dụng chính sách tại API và trả lời cho các request của người dùng hoặc dịch vụ.
+- **Control plane:** manages how the system is configured and changed. It governs who can register, which credentials are accepted, MFA policies, trusted keys, per-tenant configurations, and which administrators may alter those settings.
+- **Data plane:** processes live traffic at runtime. It verifies credentials, runs challenges, mints or validates sessions/tokens, enforces policies at APIs, and responds to user or service requests.
 
-Ví dụ: Quản trị viên bật yêu cầu passkey cho nhóm nhân viên trong cổng quản lý. Thay đổi đó được tạo và phê duyệt ở **control plane**. Sau khi cấu hình được xác thực và phân phối, **data plane** áp dụng yêu cầu ấy khi nhân viên đăng nhập hoặc gọi API nhạy cảm.
+Example: an administrator enables a passkey requirement for staff in the management console. That change is authored and approved in the **control plane**. After the configuration is validated and distributed, the **data plane** enforces that requirement when employees log in or call sensitive APIs.
 
-Nếu không tách rõ hai mặt phẳng, một endpoint đăng nhập có thể vô tình được cấp quyền sửa chính sách, hoặc một API quản trị có thể xử lý trực tiếp request nghiệp vụ với đặc quyền quá rộng. Kẻ tấn công chiếm một luồng ít đặc quyền khi đó có thể tiến tới thay đổi cấu hình toàn hệ thống.
+Without clear separation between these two planes, a login endpoint could accidentally gain policy-modification privileges, or an admin API could process regular business traffic with excessive privileges. An attacker compromising a low-privilege flow could then escalate to modifying system-wide configuration.
 
-### Hình dung ngắn gọn
+### Quick Visual Overview
 
 ```mermaid
 flowchart TB
-    subgraph CP["CONTROL PLANE — Quản lý và cấu hình"]
+    subgraph CP["CONTROL PLANE — Management and Configuration"]
         ADM["Admin / IAM operator"]
         MGMT["Management API"]
         CFG[("Identity, credential registry, policy")]
@@ -39,8 +39,8 @@ flowchart TB
         MGMT --> CFG
         MGMT --> KMS
     end
-    subgraph DP["DATA PLANE — Xác minh và thực thi"]
-        CLIENT["Người dùng / service"]
+    subgraph DP["DATA PLANE — Verification and Enforcement"]
+        CLIENT["User / service"]
         AUTH["Authentication verifier"]
         TOK["Session / token service"]
         API["Resource API / policy enforcement"]
@@ -48,120 +48,120 @@ flowchart TB
         AUTH --> TOK
         CLIENT --> API
     end
-    CFG -->|"Policy/config đã xác minh, có version"| AUTH
-    KMS -->|"Key operation hoặc public key"| TOK
+    CFG -->|"Verified, versioned policy/config"| AUTH
+    KMS -->|"Key operation or public key"| TOK
     TOK -->|"Token / session context"| API
 ```
 
-Sơ đồ chỉ ra hai mặt phẳng có thể dùng chung một số nền tảng lưu trữ hoặc dịch vụ hạ tầng, nhưng **quyền thao tác và trách nhiệm** cần tách biệt. Không bắt buộc mỗi mặt phẳng phải là một cụm máy chủ riêng; mức cách ly phụ thuộc rủi ro, quy mô và kiến trúc.
+This diagram shows that the two planes may share underlying storage or infrastructure platforms, yet **privileges and responsibilities** must remain separate. Each plane does not have to be an isolated cluster; the degree of isolation depends on risk, scale, and architecture.
 
-## 2. Trách nhiệm của control plane
+## 2. Responsibilities of the Control Plane
 
-Control plane thay đổi **trạng thái có thẩm quyền** và phân phối quy tắc mà data plane cần tuân theo. Trong một nền tảng xác thực, nó có thể đảm nhiệm:
+The control plane mutates **authoritative state** and distributes rules that the data plane must obey. In an authentication platform, it typically handles:
 
-| Nhóm chức năng | Ví dụ công việc | Rủi ro nếu bị chiếm |
+| Function Group | Example Tasks | Risk If Compromised |
 | --- | --- | --- |
-| **Identity lifecycle** | Tạo, disable, re-enable tài khoản; quản lý tenant và membership | Tạo tài khoản trái phép, chiếm hoặc khôi phục danh tính |
-| **Credential lifecycle** | Đăng ký/thu hồi passkey, TOTP, chứng chỉ, API key | Thêm authenticator của kẻ tấn công hoặc giữ credential đã lộ |
-| **Policy management** | Cấu hình mật khẩu, MFA, session TTL, step-up, risk rules | Hạ yêu cầu xác thực, mở đường bypass |
-| **Trust configuration** | Quản lý IdP, issuer, redirect URI, RP ID, CA, JWKS và trust anchor | Chấp nhận nhầm token/chứng chỉ hoặc nguồn danh tính giả |
-| **Key management** | Tạo, luân chuyển, thu hồi và phân quyền sử dụng khóa | Giả mạo token, phá vỡ niềm tin liên dịch vụ |
-| **Administrative access** | Phân quyền admin, phê duyệt, break-glass và audit | Đặc quyền vượt phạm vi, thay đổi không được kiểm soát |
-| **Provisioning / federation setup** | SCIM, SSO connection, mapping group/role | Đồng bộ nhầm quyền hoặc cấp quyền diện rộng |
+| **Identity lifecycle** | Create, disable, re-enable accounts; manage tenants and memberships | Unauthorized account creation, identity hijacking, or recovery |
+| **Credential lifecycle** | Enroll/revoke passkeys, TOTP, certificates, API keys | Registering attacker authenticators or retaining leaked credentials |
+| **Policy management** | Configure password rules, MFA, session TTL, step-up, risk rules | Lowering authentication requirements, opening bypasses |
+| **Trust configuration** | Manage IdPs, issuers, redirect URIs, RP IDs, CAs, JWKS, trust anchors | Accepting forged tokens/certificates or rogue identity sources |
+| **Key management** | Create, rotate, revoke, and authorize key usage | Forging tokens, breaking inter-service trust |
+| **Administrative access** | Admin permissions, approvals, break-glass, and auditing | Over-scoped privileges, unmonitored changes |
+| **Provisioning / federation setup** | SCIM, SSO connections, group/role mappings | Mis-synchronizing roles or granting broad privileges |
 
-Control plane thường có **ít request hơn data plane**, nhưng đặc quyền rất cao. Một lần sửa cấu hình issuer hoặc khóa ký sai có thể ảnh hưởng tới hàng triệu request sau đó. Vì vậy, không thể chỉ đánh giá bảo mật dựa trên số lượng request hay độ phức tạp của endpoint.
+The control plane usually receives **fewer requests than the data plane**, yet holds very high privileges. A single misconfigured issuer or signing key can affect millions of subsequent requests. Security therefore cannot be judged merely by request volume or endpoint complexity.
 
-### Những thay đổi cần bảo vệ tăng cường
+### Changes Requiring Strengthened Protection
 
-- Tạo hoặc thay đổi **trust anchor**, CA, issuer, JWKS hoặc khóa ký.
-- Tắt MFA, hạ assurance, thay TTL hoặc mở rộng redirect URI.
-- Thêm credential vào tài khoản quản trị, thay kênh recovery hoặc liên kết IdP mới.
-- Thay mapping nhóm/role, phạm vi tenant, quyền của service account.
-- Tạo API key hoặc service credential có quyền quản trị.
-- Disable hàng loạt, re-enable tài khoản hoặc thay đổi chính sách khóa tài khoản.
+- Creating or altering **trust anchors**, CAs, issuers, JWKS, or signing keys.
+- Disabling MFA, lowering assurance, changing TTLs, or broadening redirect URIs.
+- Adding credentials to admin accounts, altering recovery channels, or linking new IdPs.
+- Modifying group/role mappings, tenant scopes, or service account privileges.
+- Minting administrative API keys or service credentials.
+- Bulk disabling, re-enabling accounts, or changing account-lockout policies.
 
-Những thao tác này có thể cần xác thực tăng cường, phê duyệt nhiều người, thời hạn hiệu lực, thông báo độc lập và ghi nhận audit không thể bị người thực hiện tự xóa.
+These actions may require step-up authentication, multi-party approval, bounded validity windows, out-of-band notifications, and tamper-resistant audit records that the actor cannot delete.
 
-## 3. Trách nhiệm của data plane
+## 3. Responsibilities of the Data Plane
 
-Data plane tiếp nhận và xử lý **yêu cầu thực tế**. Tùy kiến trúc, nó gồm verifier, dịch vụ đăng nhập, token/session issuer, API gateway, resource server và policy enforcement point.
+The data plane receives and processes **live requests**. Depending on architecture, it encompasses verifiers, login services, token/session issuers, API gateways, resource servers, and policy enforcement points.
 
-| Nhóm chức năng | Ví dụ công việc | Cần kiểm tra |
+| Function Group | Example Tasks | Required Checks |
 | --- | --- | --- |
-| **Primary authentication** | Kiểm tra password hash, challenge WebAuthn, OTP hoặc chứng chỉ | Credential đúng tài khoản, còn hiệu lực, challenge hợp lệ |
-| **MFA / step-up** | Kiểm tra yếu tố bổ sung, push approval, user verification | Đủ yếu tố theo policy, chống replay và giới hạn thử |
-| **Session / token issuance** | Tạo cookie session, phát access token hoặc refresh token | Chỉ phát sau khi verification đủ; audience, scope, TTL phù hợp |
-| **Session validation** | Kiểm tra cookie, trạng thái phiên và thu hồi | Phiên thuộc đúng subject, còn hạn và chưa bị revoke |
-| **Token validation** | Kiểm tra JWT hoặc introspection response | Chữ ký, issuer, audience, thời hạn, scope và trạng thái |
-| **Authorization enforcement** | Cho phép/từ chối request trên tài nguyên | Quyền trên đúng action/resource/tenant |
-| **Abuse controls** | Rate limit, phát hiện credential stuffing, replay | Tín hiệu đáng tin, giới hạn thử và chính sách rủi ro |
+| **Primary authentication** | Verify password hashes, WebAuthn challenges, OTPs, or certificates | Credential matches account, is active, challenge is valid |
+| **MFA / step-up** | Verify additional factors, push approvals, user verification | Sufficient factors per policy, anti-replay, attempt limits |
+| **Session / token issuance** | Create session cookies, issue access or refresh tokens | Issue only after full verification; appropriate audience, scope, TTL |
+| **Session validation** | Verify cookies, session state, and revocation | Session belongs to subject, unexpired, unrevoked |
+| **Token validation** | Verify JWTs or introspection responses | Signature, issuer, audience, lifetime, scope, and status |
+| **Authorization enforcement** | Allow/deny requests against resources | Permissions on exact action/resource/tenant |
+| **Abuse controls** | Rate limits, credential stuffing detection, replay defense | Reliable signals, attempt caps, and risk policies |
 
-Data plane thường phải phục vụ lưu lượng lớn, độ trễ thấp và tính sẵn sàng cao. Nhưng **hiệu năng không được biến thành lý do bỏ qua kiểm tra bảo mật bắt buộc**. Nếu cache hoặc policy engine lỗi, hệ thống phải có hành vi dự phòng đã định nghĩa theo mức độ nhạy cảm của hành động.
+The data plane must serve high throughput, low latency, and high availability. Yet **performance must never excuse skipping mandatory security checks**. If caches or policy engines fail, the system must have predefined fallback behavior matched to action sensitivity.
 
-### Một request đăng nhập đi qua hai mặt phẳng
+### A Login Request Crossing Both Planes
 
-1. Control plane đã cấu hình tài khoản, phương thức xác thực được phép, khóa tin cậy và policy MFA.
-2. Data plane nhận yêu cầu đăng nhập, tìm đúng credential và kiểm tra bằng chứng.
-3. Nếu policy yêu cầu step-up, data plane tạo và xác minh challenge bổ sung.
-4. Khi đủ điều kiện, data plane tạo session/token theo cấu hình.
-5. API tiếp tục kiểm tra token/session và quyền trước khi truy cập tài nguyên.
-6. Nếu admin disable tài khoản hoặc thu hồi credential, control plane ghi thay đổi có thẩm quyền và phát sự kiện để data plane ngừng chấp nhận ngữ cảnh liên quan.
+1. The control plane has configured the account, permitted authentication methods, trusted keys, and MFA policies.
+2. The data plane receives the login request, looks up the credential, and verifies the proof.
+3. If policy requires step-up, the data plane creates and validates the additional challenge.
+4. Once conditions pass, the data plane issues a session/token per configuration.
+5. APIs continue verifying tokens/sessions and permissions prior to resource access.
+6. If an admin disables the account or revokes a credential, the control plane records the authoritative change and emits events so the data plane stops accepting related contexts.
 
-## 4. Phân loại thao tác: control hay data?
+## 4. Classifying Operations: Control or Data?
 
-Một số thao tác có thể nằm ở ranh giới hai mặt phẳng. Cần phân loại theo **mục đích và nơi quyết định có thẩm quyền**, không chỉ theo tên endpoint.
+Some operations sit along the boundary between planes. Classify them by **purpose and where authoritative decisions live**, not merely by endpoint name.
 
-| Thao tác | Mặt phẳng chính | Giải thích |
+| Operation | Primary Plane | Explanation |
 | --- | --- | --- |
-| Admin tạo tenant hoặc tài khoản | Control plane | Thay đổi cấu hình/danh tính có thẩm quyền |
-| Admin đặt chính sách MFA bắt buộc | Control plane | Định nghĩa quy tắc data plane sẽ thực thi |
-| Người dùng gửi mật khẩu để đăng nhập | Data plane | Request xác thực trong thời gian chạy |
-| Verifier kiểm tra chữ ký WebAuthn | Data plane | Xử lý bằng chứng của giao dịch đăng nhập |
-| Đăng ký passkey mới | **Có cả hai** | Data plane có thể chạy ceremony; control plane lưu và quản trị vòng đời credential |
-| Người dùng tự đổi mật khẩu | **Có cả hai** | Data plane xác minh quyền và mật khẩu hiện tại; control plane cập nhật credential có thẩm quyền |
-| Phát access token sau đăng nhập | Data plane | Kết quả runtime của verification |
-| Tạo/luân chuyển khóa ký | Control plane / KMS | Quản lý vòng đời khóa; thao tác ký có thể được data plane gọi qua HSM |
-| Kiểm tra chữ ký JWT tại API | Data plane | Xác minh token cho từng request |
-| Admin thu hồi tất cả phiên của tài khoản | Control plane khởi tạo, data plane thực thi | Quyết định quản trị được truyền tới nơi giữ/kiểm tra phiên |
-| API kiểm tra trạng thái account | Data plane | Thực thi chính sách truy cập tại thời điểm request |
-| Thay đổi role/group mapping trong IdP | Control plane | Cấu hình nguồn quyền; request thực tế vẫn cần được kiểm tra |
+| Admin creates tenant or account | Control plane | Mutates authoritative identity/configuration state |
+| Admin mandates MFA policy | Control plane | Defines rules the data plane will enforce |
+| User submits password to log in | Data plane | Runtime authentication request |
+| Verifier validates WebAuthn signature | Data plane | Processes proof of a login transaction |
+| Enrolling a new passkey | **Both** | Data plane may execute the ceremony; control plane persists and governs credential lifecycle |
+| User changes own password | **Both** | Data plane verifies session and current password; control plane updates authoritative credential |
+| Issuing access token after login | Data plane | Runtime outcome of verification |
+| Creating/rotating signing keys | Control plane / KMS | Manages key lifecycle; signing operations may be invoked by data plane via HSM |
+| Verifying JWT signature at API | Data plane | Per-request token validation |
+| Admin revokes all user sessions | Initiated in control plane, enforced in data plane | Admin decision propagated to session stores/verifiers |
+| API checks account status | Data plane | Enforces access policy at request time |
+| Editing IdP role/group mapping | Control plane | Configures authority source; live requests still require enforcement |
 
-**Ví dụ đăng ký passkey:** người dùng bắt đầu đăng ký trên giao diện; data plane xác minh phiên hiện tại và tạo challenge. Authenticator tạo credential. Data plane xác minh attestation/registration response theo policy và chuyển kết quả hợp lệ sang kho credential. Phần ghi nhận credential, audit, trạng thái và quản trị thu hồi thuộc vòng đời do control plane quản lý. Ranh giới cụ thể tùy triển khai, nhưng không được để client tự ghi khóa công khai vào tài khoản mà không có verification.
+**Passkey enrollment example:** the user initiates enrollment in the UI; the data plane verifies the current session and generates a challenge. The authenticator creates a credential. The data plane verifies the attestation/registration response per policy and submits valid results to the credential store. Recording credentials, auditing, status, and revocation governance belong to the control-plane lifecycle. Exact splits vary by implementation, but clients must never write public keys directly to accounts without verification.
 
-## 5. Cách phân phối policy và cấu hình an toàn
+## 5. Secure Policy and Configuration Distribution
 
-Data plane cần biết policy mới, nhưng không nên nhận một blob cấu hình bất kỳ rồi thực thi ngay. Một chu trình an toàn có thể gồm:
+The data plane must learn about new policies without blindly executing arbitrary configuration blobs. A sound pipeline can include:
 
 ```mermaid
 flowchart LR
-    A["Admin thay đổi policy"] --> B["Kiểm tra quyền và phê duyệt"]
-    B --> C["Validate schema và semantic rules"]
-    C --> D["Tạo version / ký artifact"]
-    D --> E["Publish qua channel tin cậy"]
-    E --> F["Data plane xác minh nguồn và chữ ký"]
-    F --> G["Kiểm tra version / rollback policy"]
-    G --> H["Load atomic thành last-known-good"]
-    H --> I["Enforce trên request"]
+    A["Admin edits policy"] --> B["AuthZ check and approval"]
+    B --> C["Schema and semantic validation"]
+    C --> D["Version / sign artifact"]
+    D --> E["Publish via trusted channel"]
+    E --> F["Data plane verifies source and signature"]
+    F --> G["Check version / rollback policy"]
+    G --> H["Load atomically as last-known-good"]
+    H --> I["Enforce on requests"]
     I --> J["Telemetry / audit / drift detection"]
 ```
 
-### Các thuộc tính cần có
+### Required Properties
 
-**1. Schema validation:** Kiểm tra kiểu dữ liệu, trường bắt buộc, giới hạn giá trị, tenant scope và các tổ hợp cấu hình không hợp lệ. Ví dụ không chấp nhận policy yêu cầu MFA nhưng danh sách phương thức được phép rỗng.
+**1. Schema validation:** Check types, mandatory fields, bounds, tenant scope, and invalid combinations—for instance, rejecting a policy requiring MFA while leaving the allowed-methods list empty.
 
-**2. Semantic validation:** Đánh giá ý nghĩa thay đổi. Ví dụ redirect URI mới có thuộc đúng domain được phê duyệt không; policy TTL có vượt mức cho phép; thay issuer có đi kèm key set và mapping phù hợp không.
+**2. Semantic validation:** Evaluate the meaning of changes. For instance, verify new redirect URIs belong to approved domains, TTLs stay within allowed bounds, and issuer updates carry matching key sets and mappings.
 
-**3. Versioning:** Mỗi bản cấu hình có version tăng đơn điệu hoặc revision rõ ràng, thời điểm phát hành và phạm vi áp dụng. Data plane không nên tự động chấp nhận một bản cũ chỉ vì nó đến muộn.
+**3. Versioning:** Each configuration snapshot carries a monotonically increasing version or explicit revision, issuance timestamp, and target scope. The data plane must not accept an older snapshot simply because it arrived late.
 
-**4. Integrity và authenticity:** Kênh truyền cần xác thực hai chiều phù hợp; artifact có thể được ký bởi nguồn phát hành tin cậy. Data plane kiểm tra chữ ký, signer, tenant/scope, version và thời hạn.
+**4. Integrity and authenticity:** Delivery channels need appropriate mutual authentication; artifacts can be signed by a trusted publisher. The data plane verifies signature, signer, tenant/scope, version, and expiration.
 
-**5. Atomic activation:** Tải và kiểm tra cấu hình mới trước, rồi chuyển sang bản mới một cách nguyên tử. Không để request đọc nửa policy cũ, nửa policy mới.
+**5. Atomic activation:** Load and validate the new config completely before switching atomically. Never let in-flight requests read half old policy, half new policy.
 
-**6. Last-known-good:** Giữ bản cấu hình hợp lệ cuối cùng đã xác minh, để có thể xử lý tình huống control plane tạm mất kết nối. Phải có giới hạn độ cũ và chính sách riêng cho các thay đổi khẩn cấp như thu hồi khóa.
+**6. Last-known-good:** Retain the last verified valid snapshot to handle temporary control-plane unavailability. Enforce maximum staleness limits and separate rules for emergency changes such as key revocation.
 
-**7. Rollback có kiểm soát:** Khôi phục phiên bản trước phải là hành động có thẩm quyền, có audit và không làm sống lại trust anchor/credential đã bị thu hồi vì sự cố.
+**7. Controlled rollback:** Reverting to an earlier version must be an authorized, audited action that never resurrects trust anchors or credentials revoked during an incident.
 
-### Ví dụ policy artifact
+### Example Policy Artifact
 
 ```yaml
 policy_id: workforce-login
@@ -180,46 +180,46 @@ session:
   refresh_rotation: true
 ```
 
-Đây là **ví dụ minh họa**, không phải schema chuẩn. Data plane cần xác minh artifact được phát hành bởi control plane đúng tenant và version, đồng thời kiểm tra policy có hợp lệ theo cấu hình ứng dụng hay không. Không nên tin tenant, version hoặc thời gian chỉ vì chúng xuất hiện trong YAML; cần ràng buộc chúng với nguồn phát hành đã xác minh.
+This is an **illustrative example**, not a canonical schema. The data plane must verify the artifact was issued by the control plane for the right tenant and version, and check policy validity against application rules. Never trust `tenant`, `version`, or timestamps solely because they appear in YAML; bind them to a verified publisher.
 
-## 6. Quản lý khóa: control plane sở hữu vòng đời, data plane dùng bằng chứng
+## 6. Key Management: Control Plane Owns Lifecycle, Data Plane Uses Proof
 
-Khóa ký token, khóa mã hóa, khóa TOTP và khóa riêng của passkey có vai trò khác nhau; không được gom thành một “secret” chung.
+Token signing keys, encryption keys, TOTP secrets, and passkey private keys serve different roles; never lump them into a single generic “secret.”
 
-| Loại khóa/secret | Nơi quản lý chủ yếu | Data plane sử dụng |
+| Key / Secret Type | Primary Management Location | Data Plane Usage |
 | --- | --- | --- |
-| Khóa ký JWT | KMS/HSM và control plane quản lý vòng đời | Yêu cầu ký qua API KMS/HSM hoặc cơ chế được cấp quyền |
-| Public key của verifier/WebAuthn | Credential store được bảo vệ | Kiểm tra chữ ký assertion |
-| TOTP shared secret | Kho secret được bảo vệ, truy cập hạn chế | Tính toán/kiểm tra OTP khi user xác thực |
-| Password hash | Credential store | So khớp mật khẩu với thuật toán đã lưu |
-| Private key của passkey | Authenticator của người dùng | Ký challenge tại thiết bị; không gửi lên server |
-| Chứng chỉ và trust anchors | PKI/KMS/trust configuration | Xác minh chuỗi và danh tính kết nối |
+| JWT signing keys | KMS/HSM with control-plane lifecycle management | Requests signing via KMS/HSM APIs or authorized mechanisms |
+| Verifier/WebAuthn public keys | Protected credential store | Verifies assertion signatures |
+| TOTP shared secrets | Protected secret store with restricted access | Computes/validates OTPs during authentication |
+| Password hashes | Credential store | Compares passwords against stored algorithms |
+| Passkey private keys | User's authenticator | Signs challenges on-device; never sent to server |
+| Certificates and trust anchors | PKI/KMS/trust configuration | Verifies chains and connection identities |
 
-### Phân tách quyền ký và quyền quản trị khóa
+### Separating Signing Rights from Key Admin Rights
 
-Một mẫu thiết kế tốt:
+A good design pattern:
 
-- Control plane có quyền **yêu cầu** tạo, rotate, disable hoặc revoke key theo quy trình phê duyệt.
-- Data plane chỉ được cấp quyền sử dụng thao tác cụ thể (ví dụ ký bằng một key ID) và trong phạm vi ứng dụng/tenant cho phép.
-- API quản trị khóa không được lộ ra Internet công khai như một phần của endpoint đăng nhập.
-- Không xuất private key ra cấu hình hoặc file ứng dụng nếu có thể dùng HSM/KMS để giữ khóa.
-- Quyền xem metadata public key và quyền sử dụng private key cần tách riêng.
+- The control plane is authorized to **request** key creation, rotation, disabling, or revocation under approval workflows.
+- The data plane receives permission only to invoke specific operations (e.g., sign with a given key ID) within allowed apps/tenants.
+- Key administration APIs must never be exposed on the public Internet alongside login endpoints.
+- Never export private keys into application configs or files when an HSM/KMS can retain them.
+- Separate permissions to read public-key metadata from permissions to invoke private-key operations.
 
-Nếu data plane bị chiếm, kẻ tấn công có thể lợi dụng quyền ký mà nó được cấp. Vì vậy, cần giới hạn key theo mục đích, issuer, môi trường và thời hạn; giám sát tần suất ký; có khả năng thu hồi hoặc cô lập key.
+If the data plane is compromised, an attacker can abuse the signing rights it holds. Restrict keys by purpose, issuer, environment, and lifetime; monitor signing rates; and maintain rapid key revocation or isolation capabilities.
 
-### Xoay vòng và thu hồi khóa
+### Key Rotation and Revocation
 
-1. Control plane tạo key mới trong KMS/HSM và xác minh metadata.
-2. Công bố public key mới (ví dụ JWKS) với key ID duy nhất; data plane và resource server tải, kiểm tra và cập nhật cache.
-3. Token mới được ký bằng key mới sau thời điểm chuyển đổi đã định.
-4. Giữ key cũ trong khoảng cần thiết để xác minh token hợp lệ đã phát hành trước đó, theo TTL và chính sách.
-5. Nếu key cũ bị lộ, kích hoạt quy trình khẩn cấp: ngừng ký, đánh dấu compromised, phân phối trạng thái thu hồi và quyết định từ chối token được ký bằng key đó.
+1. Control plane generates a new key in KMS/HSM and verifies metadata.
+2. Publish the new public key (e.g., JWKS) with a unique key ID; data plane and resource servers fetch, validate, and update caches.
+3. After the scheduled cutover time, new tokens are signed with the new key.
+4. Keep the old public key only as long as needed to verify previously issued valid tokens per TTL and policy.
+5. If an old key is compromised, trigger emergency procedures: stop signing with it, mark it compromised, distribute revocation status, and decide to reject tokens signed with that key.
 
-**Thu hồi vì compromise khác xoay vòng định kỳ.** Không nên giữ public key bị xâm phạm chỉ vì muốn token cũ tiếp tục chạy. Khi có sự cố, chính sách khẩn cấp phải ưu tiên ngăn chấp nhận chữ ký giả; người dùng có thể cần xác thực lại.
+**Emergency compromise revocation differs from routine rotation.** Never keep a compromised public key active merely so old tokens keep working. During an incident, emergency policy must prioritize blocking forged signatures; users may need to reauthenticate.
 
-## 7. Ranh giới tin cậy và mô hình đe dọa
+## 7. Trust Boundaries and Threat Model
 
-Hai mặt phẳng tạo ra các loại tài sản và kiểu tấn công khác nhau.
+The two planes expose distinct assets and attack surfaces.
 
 ```mermaid
 flowchart TB
@@ -247,128 +247,128 @@ flowchart TB
     SESSION -->|"Token"| RESOURCE
 ```
 
-### Nếu control plane bị xâm phạm
+### If the Control Plane Is Compromised
 
-Kẻ tấn công có thể:
+An attacker can:
 
-- Hạ yêu cầu MFA hoặc cho phép phương thức yếu.
-- Thêm IdP giả, redirect URI độc hại, CA hoặc public key không tin cậy.
-- Đăng ký passkey/credential mới cho tài khoản đặc quyền.
-- Thay mapping group/role, mở rộng tenant scope hoặc tạo tài khoản admin.
-- Yêu cầu ký token bằng key có quyền rộng, hoặc thay trust configuration.
-- Xóa/giảm log hoặc tạo ngoại lệ che giấu hoạt động.
+- Lower MFA requirements or allow weak authentication methods.
+- Add rogue IdPs, malicious redirect URIs, untrusted CAs, or untrusted public keys.
+- Enroll new passkeys/credentials onto privileged accounts.
+- Alter group/role mappings, expand tenant scopes, or create admin accounts.
+- Sign tokens with broad-privilege keys or tamper with trust configuration.
+- Delete/suppress logs or carve out exceptions hiding activity.
 
-**Hậu quả:** dữ liệu được kiểm tra đúng theo policy nhưng policy đã bị thay đổi trái phép. Vì vậy, tính toàn vẹn của control plane là nền tảng cho mọi quyết định ở data plane.
+**Impact:** the data plane still enforces policy faithfully, yet the policy itself was maliciously altered. Control-plane integrity therefore underpins every data-plane decision.
 
-### Nếu data plane bị xâm phạm
+### If the Data Plane Is Compromised
 
-Kẻ tấn công có thể:
+An attacker can:
 
-- Bỏ qua kiểm tra credential/MFA hoặc trả kết quả verification giả.
-- Lấy password hash, TOTP secret, session cookie, refresh token hoặc access token trong phạm vi tiến trình.
-- Phát session/token trái phép nếu có quyền issuer.
-- Bỏ qua kiểm tra account disabled, audience hoặc authorization.
-- Sử dụng quyền KMS mà data plane được cấp để ký hoặc giải mã vượt mục đích.
-- Làm giả telemetry hoặc không ghi nhận request đáng ngờ.
+- Bypass credential/MFA verification or forge verification results.
+- Steal password hashes, TOTP secrets, session cookies, refresh tokens, or access tokens within process scope.
+- Issue unauthorized sessions/tokens if holding issuer privileges.
+- Skip account-disabled, audience, or authorization checks.
+- Misuse KMS permissions granted to the data plane to sign or decrypt beyond intended scope.
+- Forge telemetry or suppress suspicious request logging.
 
-**Hậu quả:** ngay cả policy đúng cũng không còn được thực thi. Cần bảo vệ runtime, cô lập secret, phân quyền service identity, kiểm tra độc lập tại resource server và giám sát hành vi.
+**Impact:** even sound policies cease to be enforced. Runtime hardening, secret isolation, scoped service identities, independent resource-server checks, and behavioral monitoring are essential.
 
-### Một số mối đe dọa liên mặt phẳng
+### Cross-Plane Threats
 
-| Mối đe dọa | Mặt phẳng bị ảnh hưởng | Kiểm soát |
+| Threat | Affected Plane | Control |
 | --- | --- | --- |
-| Admin phishing / session hijacking | Control plane | Phishing-resistant MFA, step-up, session binding, giới hạn quyền admin |
-| Policy tampering | Control plane → data plane | Phê duyệt, ký artifact, version monotonic, audit độc lập |
-| Config rollback | Control plane → data plane | Chống version cũ, quy trình rollback có phê duyệt |
-| Credential stuffing | Data plane | Rate limit, MFA, phát hiện abuse và phản hồi an toàn |
-| Token theft/replay | Data plane | TTL, audience, sender constraint khi phù hợp, revocation |
-| KMS privilege escalation | Giao tiếp hai mặt phẳng | Quyền theo key/action, workload identity, audit thao tác ký |
-| Event injection hoặc giả mạo disable | Control plane → data plane | Xác thực publisher, chữ ký/transport trust, schema và version |
-| Cache poisoning | Data plane | Chỉ nhận dữ liệu từ nguồn xác minh, TTL và integrity check |
-| Audit log deletion | Cả hai | Log append-only/immutable, quyền đọc ghi tách biệt, gửi ra hệ thống độc lập |
+| Admin phishing / session hijacking | Control plane | Phishing-resistant MFA, step-up, session binding, least-privilege admin rights |
+| Policy tampering | Control plane → data plane | Approvals, signed artifacts, monotonic versioning, independent audit |
+| Config rollback | Control plane → data plane | Reject stale versions, require approval for rollbacks |
+| Credential stuffing | Data plane | Rate limits, MFA, abuse detection, safe responses |
+| Token theft/replay | Data plane | TTL, audience, sender constraints where applicable, revocation |
+| KMS privilege escalation | Inter-plane interface | Per-key/per-action permissions, workload identity, signing audits |
+| Event injection or spoofed disable | Control plane → data plane | Publisher authentication, signature/transport trust, schema and version checks |
+| Cache poisoning | Data plane | Accept data only from verified sources, TTLs, integrity checks |
+| Audit log deletion | Both | Append-only/immutable logs, separated read/write roles, off-host shipping |
 
-## 8. Bảo vệ kênh giao tiếp giữa control plane và data plane
+## 8. Protecting Communication Channels Between Planes
 
-Không nên giả định hai mặt phẳng “ở cùng mạng nội bộ” thì tự động đáng tin. Các kết nối giữa chúng là **ranh giới tin cậy** cần xác thực và phân quyền.
+Never assume two planes are implicitly trusted just because they share an “internal network.” Connections between them are **trust boundaries** requiring authentication and authorization.
 
-### Workload identity và mTLS
+### Workload Identity and mTLS
 
-Mỗi service cần danh tính máy riêng, có thể xác minh qua chứng chỉ workload hoặc cơ chế workload identity. Khi data plane tải policy, nó phải chứng minh đúng service được phép nhận policy cho môi trường/tenant đó. Khi control plane gửi lệnh thu hồi, consumer phải xác minh nguồn và phạm vi.
+Every service needs a distinct machine identity verifiable via workload certificates or workload identity mechanisms. When the data plane fetches policies, it must prove it is the authorized service for that environment/tenant. When the control plane sends revocation commands, consumers must verify source and scope.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng **mTLS hoặc cơ chế tương đương** cho kết nối service-to-service khi phù hợp.
-- Không dùng chung một API key tĩnh có quyền quản trị cho tất cả node.
-- Ràng buộc quyền theo **service identity, environment, tenant, action và resource**.
-- Chỉ cho data plane đọc đúng phần policy/credential metadata cần thiết; không cho phép ghi trực tiếp policy quản trị.
-- Kiểm tra issuer/audience và quyền của service token; không chấp nhận token nội bộ chỉ vì chữ ký đúng.
-- Giới hạn outbound network; không để verifier gọi tùy ý endpoint quản trị hoặc metadata service không cần thiết.
+- Use **mTLS or equivalent mechanisms** for service-to-service links where appropriate.
+- Never share one static admin-privileged API key across all nodes.
+- Bind permissions to **service identity, environment, tenant, action, and resource**.
+- Grant the data plane read access only to required policy/credential metadata; forbid direct writes to management policies.
+- Verify issuer/audience and privileges on service tokens; never accept internal tokens based on signature alone.
+- Restrict outbound networking; prevent verifiers from making arbitrary calls to management endpoints or metadata services.
 
-### Phân tách mạng và giao diện
+### Network and Interface Separation
 
-Management API có thể nằm trong mạng quản trị riêng, yêu cầu thiết bị/identity quản trị được quản lý và không nhận request từ public ingress. Public login endpoint thuộc data plane. Cả hai vẫn cần authentication, authorization, rate limiting và logging riêng.
+Management APIs may reside in a dedicated management network requiring managed admin devices/identities and rejecting traffic from public ingress. Public login endpoints belong to the data plane. Both still need independent authentication, authorization, rate limiting, and logging.
 
-Một số tổ chức có thể dùng cùng API gateway hoặc cùng cluster, nhưng phải chứng minh được **policy route, service identity, network policy và quyền database** không cho public request đi vào chức năng quản trị.
+Some organizations share an API gateway or cluster, yet must prove via **route policies, service identities, network policies, and database permissions** that public requests can never reach management functions.
 
-## 9. Cache, độ mới và khi control plane không khả dụng
+## 9. Caching, Freshness, and Control-Plane Unavailability
 
-Data plane thường cache policy, public keys, account status hoặc credential metadata để giảm độ trễ. Cache tăng hiệu năng nhưng tạo câu hỏi: **nếu control plane thay đổi một quyết định, data plane cũ còn được phép thực thi đến bao lâu?**
+The data plane often caches policies, public keys, account states, or credential metadata to cut latency. Caching boosts performance yet raises a critical question: **after the control plane changes a decision, how long may the stale data plane keep enforcing the old one?**
 
-### Phân loại dữ liệu theo tính nhạy cảm
+### Classifying Data by Sensitivity
 
-| Dữ liệu | Có thể cache? | Điều cần kiểm soát |
+| Data | Cacheable? | Controls Required |
 | --- | --- | --- |
-| Policy đăng nhập ít thay đổi | Có, với version và thời hạn | Max staleness, atomic reload, audit version đang chạy |
-| Public key xác minh token | Có | JWKS refresh, key ID, xử lý key mới và key bị compromise |
-| Trạng thái account ACTIVE/DISABLED | Tùy độ nhạy và SLA | Invalidation, TTL ngắn, version, kiểm tra tại điểm nhạy cảm |
-| Trạng thái credential bị revoke | Tùy kiến trúc | Tốc độ lan truyền, denylist/introspection, fail behavior |
-| Private key ký token | Không phân phối như cache cấu hình | KMS/HSM, không export, quyền ký tối thiểu |
-| TOTP secret/password hash | Chỉ truy cập qua kho credential có bảo vệ | Không nhân bản tùy tiện; phân quyền và mã hóa |
+| Infrequently changing login policies | Yes, with version and expiration | Max staleness, atomic reload, audit running version |
+| Token verification public keys | Yes | JWKS refresh, key IDs, handling new and compromised keys |
+| `ACTIVE`/`DISABLED` account status | Depends on sensitivity and SLA | Invalidation, short TTL, versioning, live checks at sensitive points |
+| Revoked credential state | Depends on architecture | Propagation speed, denylist/introspection, failure behavior |
+| Token signing private keys | Never distributed as config caches | KMS/HSM, non-exportable, minimal signing rights |
+| TOTP secrets/password hashes | Accessed only via protected credential store | No arbitrary replication; strict access controls and encryption |
 
-### Ba tình huống mất kết nối
+### Three Disconnection Scenarios
 
-**A. Control plane tạm ngừng, data plane đang có policy hợp lệ**
+**A. Control plane temporarily down while data plane holds a valid policy**
 
-- Có thể tiếp tục phục vụ trong giới hạn **last-known-good** và thời gian stale tối đa đã định.
-- Không tự động chấp nhận cấu hình mới không xác minh được.
-- Theo dõi tuổi policy, cảnh báo trước khi vượt ngưỡng và có kế hoạch xử lý khi hết thời hạn.
+- Continue serving within verified **last-known-good** bounds and defined maximum staleness.
+- Never automatically accept unverified new configurations.
+- Monitor policy age, alert before limits expire, and plan behavior once bounds are exceeded.
 
-**B. Data plane không thể xác minh trạng thái account hoặc credential**
+**B. Data plane cannot verify account or credential status**
 
-- Với hành động có hậu quả cao, thường nên **fail closed**: từ chối hoặc yêu cầu phương thức dự phòng được phê duyệt.
-- Không biến lỗi backend thành “account active” mặc định.
-- Với chức năng ít nhạy cảm, có thể có chính sách suy giảm có giới hạn, nhưng phải định nghĩa rõ tài nguyên nào và thời gian nào được phép.
+- For high-impact actions, typically **fail closed**: deny or require an approved fallback method.
+- Never turn a backend lookup error into a default `"account active"` assumption.
+- Low-sensitivity features may use bounded degraded modes, explicitly defining eligible resources and durations.
 
-**C. Khóa ký hoặc trust anchor bị nghi compromise**
+**C. Signing key or trust anchor suspected compromised**
 
-- Không dựa vào cache cũ một cách vô thời hạn chỉ để duy trì sẵn sàng.
-- Có kênh khẩn cấp để phân phối thông tin thu hồi, khóa data plane hoặc chặn issuer/key cụ thể.
-- Khi không thể xác minh được trạng thái compromise, các hành động nhạy cảm cần chọn chính sách từ chối an toàn.
+- Never rely indefinitely on stale caches merely to preserve availability.
+- Maintain emergency channels to distribute revocation status, lock data-plane components, or block specific issuers/keys.
+- When compromise status cannot be verified, sensitive actions must opt for safe denial policies.
 
-### Ma trận quyết định fail-open/fail-closed
+### Fail-Open / Fail-Closed Decision Matrix
 
-| Tình huống | Hành động thường phù hợp | Lý do |
+| Scenario | Typically Appropriate Action | Rationale |
 | --- | --- | --- |
-| Không tải được policy mới, bản cũ còn hạn và đã xác minh | Dùng last-known-good theo giới hạn | Duy trì khả năng phục vụ có kiểm soát |
-| Policy đã vượt max staleness | Từ chối thao tác nhạy cảm hoặc dùng quy trình dự phòng đã phê duyệt | Không thực thi policy quá cũ |
-| Không tra được account status cho API chuyển tiền | Fail closed | Tránh chấp nhận tài khoản đã bị disable |
-| Không tra được trạng thái revoke của key đang bị nghi lộ | Fail closed với issuer/key liên quan | Chữ ký giả có thể được chấp nhận nếu tin cache cũ |
-| Telemetry collector tạm lỗi nhưng verifier vẫn hoạt động | Theo policy vận hành có buffer an toàn và cảnh báo | Không phải mọi lỗi logging đều giống lỗi verification; vẫn cần tránh mất audit bắt buộc |
+| Unable to fetch new policy; old verified policy still within bounds | Use last-known-good within limits | Preserves controlled availability |
+| Policy exceeds maximum staleness | Block sensitive actions or use approved fallback | Avoids enforcing overly stale rules |
+| Cannot check account status for money-transfer API | Fail closed | Prevents accepting disabled accounts |
+| Cannot verify revocation status of a suspected leaked key | Fail closed for affected issuer/key | Forged signatures could be accepted if trusting stale cache |
+| Telemetry collector temporarily down while verifier works | Follow operational policy with safe buffering and alerts | Not every logging fault matches a verification fault; still prevent silent loss of mandatory audits |
 
-Không có một câu trả lời fail-open/fail-closed cho mọi request. Phải phân loại theo **tài sản, hậu quả, độ nhạy, nguồn dữ liệu và SLA**, sau đó kiểm thử chính xác hành vi khi phụ thuộc bị lỗi.
+There is no single fail-open/fail-closed answer for all requests. Classify by **asset, impact, sensitivity, data source, and SLA**, then thoroughly test dependency failure behaviors.
 
-## 10. Thu hồi và thay đổi trạng thái xuyên hai mặt phẳng
+## 10. Cross-Plane Revocation and State Changes
 
-Khi admin disable tài khoản hoặc thu hồi credential, control plane ghi nhận quyết định. Data plane phải áp dụng nó lên những gì đang được sử dụng:
+When an admin disables an account or revokes a credential, the control plane commits the decision. The data plane must apply it across everything currently in flight:
 
-1. Tài khoản không được bắt đầu authentication mới.
-2. Verifier không chấp nhận credential đã revoke hoặc credential thuộc tài khoản disabled.
-3. Token issuer dừng phát hành/refresh token cho subject đó.
-4. Session store và resource server thu hồi hoặc kiểm tra trạng thái của session/token hiện có.
-5. Dịch vụ downstream xử lý job, delegated access và service credential được gắn với tài khoản theo policy.
-6. Mỗi consumer xác nhận đã áp dụng version mới; backlog và lỗi xử lý được giám sát.
+1. The account cannot start new authentications.
+2. Verifiers reject revoked credentials or credentials belonging to disabled accounts.
+3. Token issuers halt minting/refreshing tokens for that subject.
+4. Session stores and resource servers revoke or check active sessions/tokens.
+5. Downstream jobs, delegated access, and account-bound service credentials are handled per policy.
+6. Every consumer acknowledges the new version; processing backlogs and errors are monitored.
 
-### Event-driven propagation
+### Event-Driven Propagation
 
 ```mermaid
 sequenceDiagram
@@ -383,170 +383,170 @@ sequenceDiagram
     CP->>Bus: Publish ACCOUNT_DISABLED v52
     Bus-->>V: Event v52
     Bus-->>R: Event v52
-    V->>V: Chặn login/refresh, revoke sessions
-    R->>R: Cập nhật cache / deny state
+    V->>V: Block login/refresh, revoke sessions
+    R->>R: Update cache / deny state
     V-->>CP: ACK applied_version=52
     R-->>CP: ACK applied_version=52
 ```
 
-Event bus giúp lan truyền nhanh nhưng **không nên là nguồn chân lý duy nhất**. Consumer có thể offline, event có thể đến trùng hoặc sai thứ tự. Cần:
+An event bus accelerates propagation yet **should not be the sole source of truth**. Consumers may go offline, and events can arrive duplicated or out of order. Required safeguards:
 
-- Transactional outbox hoặc cơ chế đảm bảo sự kiện không mất sau commit.
-- Consumer idempotent, so sánh status_version để bỏ qua event cũ.
-- Retry/backoff, dead-letter queue, cảnh báo backlog và công cụ reconcile.
-- Resource server kiểm tra nguồn trạng thái có thẩm quyền ở các điểm nhạy cảm theo SLA.
-- Audit ghi rõ **thời điểm yêu cầu**, **thời điểm từng consumer áp dụng** và **thời điểm thực tế bắt đầu chặn**.
+- Transactional outbox or equivalent mechanism guaranteeing events are not lost after commit.
+- Idempotent consumers comparing `status_version` to discard stale events.
+- Retry/backoff, dead-letter queues, backlog alerts, and reconciliation jobs.
+- Resource servers checking authoritative state at sensitive boundaries per SLA.
+- Audits recording **request time**, **per-consumer application time**, and **actual enforcement cutoff time**.
 
-### Không khôi phục token cũ khi re-enable
+### Do Not Restore Old Tokens on Re-Enable
 
-Khi tài khoản được kích hoạt lại, không nên mặc định session/token đã thu hồi được sống lại. Re-enable là quyết định control plane; người dùng thường phải xác thực lại để tạo ngữ cảnh mới. Nếu credential bị nghi lộ, cần đăng ký lại hoặc xoay vòng theo quy trình an toàn.
+When an account is re-enabled, previously revoked sessions/tokens should not automatically come back to life. Re-enabling is a control-plane decision; users typically must reauthenticate to establish a fresh context. If credentials were suspected compromised, require re-enrollment or rotation via secure workflows.
 
-## 11. Phân quyền control plane và data plane
+## 11. Control-Plane and Data-Plane Authorization
 
-Nguyên tắc **least privilege** phải áp dụng cả người dùng lẫn service:
+**Least privilege** applies equally to human users and services:
 
-| Principal | Quyền nên có | Quyền không nên có mặc định |
+| Principal | Permissions It Should Have | Permissions It Should Not Have by Default |
 | --- | --- | --- |
-| Public user | Gửi login request, sử dụng session của chính mình | Sửa policy, tạo admin, đọc credential người khác |
-| Resource API | Xác minh token và gọi đúng policy decision | Thay trust anchor, thêm IdP hoặc reset MFA admin |
-| Authentication verifier | Đọc credential metadata cần thiết, kiểm tra bằng chứng, yêu cầu KMS operation được phép | Tự sửa role, disable audit hoặc xuất private signing key |
-| Policy publisher | Phát hành policy đã được phê duyệt | Đọc password/TOTP secret hoặc gọi API nghiệp vụ thay user |
-| IAM operator | Quản lý identity/credential trong phạm vi được giao | Toàn quyền trên mọi tenant và mọi key |
-| KMS administrator | Quản trị key lifecycle theo nhiệm vụ | Tùy tiện sử dụng key ký thay ứng dụng mà không có audit |
-| Break-glass operator | Khôi phục dịch vụ trong điều kiện khẩn cấp, có giới hạn | Quyền thường trực không giám sát |
+| Public user | Submit login requests, use own sessions | Edit policies, create admins, read other users' credentials |
+| Resource API | Verify tokens and query policy decisions | Alter trust anchors, add IdPs, reset admin MFA |
+| Authentication verifier | Read required credential metadata, check proof, invoke permitted KMS ops | Self-modify roles, disable audits, export private signing keys |
+| Policy publisher | Publish approved policies | Read passwords/TOTP secrets, call business APIs as users |
+| IAM operator | Manage identities/credentials within assigned scope | Unrestricted access across all tenants and all keys |
+| KMS administrator | Administer key lifecycles per assignment | Arbitrarily sign application payloads without audits |
+| Break-glass operator | Recover services under bounded emergency conditions | Standing unmonitored privileges |
 
-Tách vai trò (separation of duties) có thể yêu cầu người tạo thay đổi không phải người phê duyệt; người quản lý key không tự ý triển khai policy; người vận hành không xóa audit về chính hành động của mình.
+Separation of duties may require that the person proposing a change cannot approve it; key managers cannot unilaterally deploy policies; and operators cannot delete audit trails of their own actions.
 
-Với hệ thống nhiều tenant, mọi thao tác quản trị phải ràng buộc **tenant context** phía server. Không tin tenantId trong body nếu principal không có quyền trên tenant đó. Data plane cũng phải kiểm tra tenant khi ánh xạ credential, session, issuer và resource.
+In multi-tenant systems, every management action must bind **tenant context** server-side. Never trust `tenantId` in a request body unless the principal is authorized for that tenant. The data plane must likewise check tenant scope when mapping credentials, sessions, issuers, and resources.
 
-## 12. Quan sát, audit và đo mức độ thực thi
+## 12. Observability, Auditing, and Measuring Enforcement
 
-Một policy tồn tại trong control plane chưa có nghĩa tất cả data plane node đang áp dụng đúng policy. Cần đo **độ lệch giữa điều đã cấu hình và điều thực sự được thực thi**.
+A policy existing in the control plane does not guarantee every data-plane node enforces it accurately. You must measure **drift between configured state and runtime enforcement**.
 
-### Sự kiện gợi ý
+### Suggested Audit Events
 
-| Event / trường | Mục đích |
+| Event / Field | Purpose |
 | --- | --- |
-| policy_change_requested | Ai yêu cầu, phạm vi, lý do và change ID |
-| policy_change_approved | Người phê duyệt, bước xác thực tăng cường, version |
-| policy_published | Version, hash/artifact reference, issuer và thời điểm |
-| policy_applied | Data plane node/service nào áp dụng version nào, thời điểm |
-| policy_apply_failed | Lý do schema/signature/version/transport hoặc lỗi runtime |
-| key_created/rotated/revoked | Audit vòng đời key, key ID và lý do |
-| credential_enrolled/revoked | Thay đổi credential theo account reference |
-| auth_verification_result | Phương thức, kết quả, reason code, transaction reference |
-| token_issued/rejected | Issuer/key ID/audience/scope và kết quả theo policy |
-| account_disable_propagation | Version và ACK của các consumer |
+| `policy_change_requested` | Requester, scope, justification, and change ID |
+| `policy_change_approved` | Approver, step-up verification, version |
+| `policy_published` | Version, hash/artifact reference, issuer, timestamp |
+| `policy_applied` | Which data-plane node/service applied which version, timestamp |
+| `policy_apply_failed` | Schema/signature/version/transport reason or runtime error |
+| `key_created`/`rotated`/`revoked` | Key lifecycle audit, key ID, and reason |
+| `credential_enrolled`/`revoked` | Credential updates by account reference |
+| `auth_verification_result` | Method, outcome, reason code, transaction reference |
+| `token_issued`/`rejected` | Issuer/key ID/audience/scope and policy outcome |
+| `account_disable_propagation` | Version and consumer ACKs |
 
-Không ghi mật khẩu, OTP, TOTP seed, private key, session cookie hoặc token thô vào audit. Sử dụng định danh tham chiếu có kiểm soát; giới hạn quyền đọc log, bảo vệ tính toàn vẹn và lưu trữ phù hợp.
+Never write passwords, OTPs, TOTP seeds, private keys, session cookies, or raw tokens to audit logs. Use controlled reference identifiers, restrict log read access, protect integrity, and retain appropriately.
 
-### Chỉ số vận hành
+### Operational Metrics
 
-- **Policy convergence time:** Thời gian từ lúc publish policy tới khi tất cả node/consumer trong phạm vi xác nhận đã áp dụng version mới.
-- **Policy version drift:** Số node đang chạy version khác với version được phê duyệt hiện hành.
-- **Stale policy exposure:** Số request nhạy cảm được xử lý bằng policy đã vượt ngưỡng stale tối đa.
-- **Revocation propagation latency:** Thời gian từ commit revoke/disable tới khi verifier và resource API từ chối credential/phiên liên quan.
-- **Unauthorized management attempts:** Số yêu cầu control plane bị từ chối do thiếu quyền hoặc sai tenant.
-- **Key usage anomaly:** Tần suất hoặc nguồn sử dụng key lệch khỏi baseline.
-- **Data-plane policy violation:** Số quyết định truy cập không đáp ứng policy đã phát hành nhưng vẫn được cho phép.
-- **Control-plane availability / change failure rate:** Đánh giá khả năng quản lý thay đổi; phải theo dõi cùng độ mới policy để không che giấu rủi ro stale.
+- **Policy convergence time:** duration from policy publish until all in-scope nodes/consumers acknowledge the new version.
+- **Policy version drift:** count of nodes running a version different from the currently approved one.
+- **Stale policy exposure:** count of sensitive requests handled under policies past maximum staleness.
+- **Revocation propagation latency:** elapsed time from committing revoke/disable until verifiers and resource APIs reject related credentials/sessions.
+- **Unauthorized management attempts:** count of control-plane requests rejected for missing privileges or wrong tenant.
+- **Key usage anomaly:** signing rate or caller deviations from baseline.
+- **Data-plane policy violation:** count of access decisions violating published policy yet permitted.
+- **Control-plane availability / change failure rate:** evaluates change management health; track alongside policy freshness so stale risks aren't hidden.
 
-Ví dụ: nếu 100 node data plane nhận policy version 108 nhưng 4 node vẫn chạy version 106 sau thời hạn hội tụ đã cam kết, dashboard cần báo **4 node drift** và xác định request nhạy cảm nào còn đi qua chúng. Không thể báo “policy đã triển khai thành công” chỉ vì control plane trả HTTP 200 cho lệnh publish.
+Example: if 100 data-plane nodes receive policy version 108 yet 4 nodes remain on version 106 past the committed convergence window, dashboards should flag **4 drifted nodes** and identify which sensitive requests still hit them. Never declare “policy deployed” just because the control plane returned HTTP `200` on publish.
 
-## 13. Tình huống thiết kế: thay đổi policy MFA toàn doanh nghiệp
+## 13. Design Scenario: Enterprise-Wide MFA Policy Change
 
-Một doanh nghiệp có 3 thành phần:
+An enterprise operates three components:
 
-- **IAM Admin Console:** nơi quản trị viên thay đổi policy MFA.
-- **Authentication Cluster:** xử lý login, WebAuthn, TOTP và phát session.
-- **Business APIs:** kiểm tra access token trước khi cho xem dữ liệu hoặc duyệt hoàn tiền.
+- **IAM Admin Console:** where admins edit MFA policies.
+- **Authentication Cluster:** handles login, WebAuthn, TOTP, and session issuance.
+- **Business APIs:** validate access tokens before revealing data or approving refunds.
 
-Quản trị viên muốn yêu cầu **passkey hoặc MFA chống phishing** cho mọi tài khoản quản trị. Một bản cập nhật policy bị gửi nhầm tenant và một node Authentication Cluster chưa nhận version mới.
+An admin wants to mandate **passkeys or phishing-resistant MFA** for all administrator accounts. One policy update is accidentally targeted at the wrong tenant, and one Authentication Cluster node fails to receive the new version.
 
-### Những lỗi có thể xảy ra
+### Failure Modes That Can Occur
 
-1. Node cũ tiếp tục cho phép password + SMS OTP, tạo ra một nhánh xác thực yếu.
-2. Tenant khác bị áp policy ngoài ý định, gây lockout hoặc làm thay đổi assurance.
-3. Admin thay đổi cấu hình mà không có step-up/approval, làm kẻ chiếm session quản trị có thể hạ policy.
-4. Business API chỉ tin JWT chữ ký hợp lệ, không kiểm tra account status hoặc scope; một token cũ tiếp tục truy cập.
-5. Không có telemetry theo node/version nên nhóm vận hành không phát hiện cấu hình drift.
+1. The stale node keeps permitting password + SMS OTP, leaving a weak authentication branch open.
+2. Another tenant receives the unintended policy, causing lockouts or altering assurance behavior.
+3. Admins alter configurations without step-up/approval, letting a hijacked admin session downgrade policy.
+4. Business APIs trust any validly signed JWT without checking account status or scope; old tokens retain access.
+5. Without per-node/version telemetry, operations misses the configuration drift.
 
-### Cách thiết kế lại
+### Redesigning Safely
 
-1. Admin xác thực chống phishing và được kiểm tra quyền trên đúng tenant.
-2. Thay đổi policy được validate, phê duyệt, tạo version và ký bằng cơ chế phát hành tin cậy.
-3. Mỗi node xác minh chữ ký, tenant, version và schema trước khi áp dụng atomically.
-4. Node chưa nhận policy mới được đánh dấu stale; nếu vượt ngưỡng, không xử lý login quản trị theo policy cũ.
-5. Business APIs kiểm tra issuer, audience, scope, trạng thái tài khoản và các điều kiện truy cập cần thiết.
-6. Dashboard đối chiếu version mong đợi với version từng node, cảnh báo drift và lưu audit độc lập.
-7. Rollback nếu cần phải là thay đổi mới có phê duyệt; không đưa trở lại một policy yếu hoặc key đã bị compromise.
+1. Admins authenticate with phishing-resistant MFA and are authorized strictly on the target tenant.
+2. Policy edits undergo validation, approval, versioning, and signing by a trusted publisher.
+3. Each node verifies signature, tenant, version, and schema prior to atomic activation.
+4. Nodes lacking the new policy are marked stale; past the staleness threshold, they refuse admin logins under the old policy.
+5. Business APIs check issuer, audience, scope, account status, and required access conditions.
+6. Dashboards reconcile expected vs. actual per-node versions, alert on drift, and emit independent audits.
+7. Any required rollback is executed as a newly approved change; never silently revert to weak policies or compromised keys.
 
-### Sơ đồ quyết định tại data plane
+### Data-Plane Decision Flow
 
 ```mermaid
 flowchart TD
-    A["Request đăng nhập / API"] --> B["Xác định tenant và principal"]
-    B --> C{"Policy artifact hợp lệ?"}
-    C -- "Không" --> X["Từ chối hoặc degraded mode được phê duyệt"]
-    C -- "Có" --> D{"Version còn trong giới hạn freshness?"}
-    D -- "Không" --> X
-    D -- "Có" --> E["Kiểm tra credential/token và trạng thái account"]
-    E --> F{"Bằng chứng và policy đạt?"}
-    F -- "Không" --> Y["Deny / step-up"]
-    F -- "Có" --> G["Kiểm tra quyền tài nguyên"]
-    G --> H{"Được phép?"}
-    H -- "Không" --> Y
-    H -- "Có" --> I["Thực thi và ghi audit"]
+    A["Login / API request"] --> B["Resolve tenant and principal"]
+    B --> C{"Policy artifact valid?"}
+    C -- "No" --> X["Reject or approved degraded mode"]
+    C -- "Yes" --> D{"Version within freshness bound?"}
+    D -- "No" --> X
+    D -- "Yes" --> E["Verify credential/token and account status"]
+    E --> F{"Proof and policy satisfied?"}
+    F -- "No" --> Y["Deny / step-up"]
+    F -- "Yes" --> G["Check resource permissions"]
+    G --> H{"Allowed?"}
+    H -- "No" --> Y
+    H -- "Yes" --> I["Execute and write audit"]
 ```
 
-## 14. Bộ kiểm thử chấp nhận
+## 14. Acceptance Test Suite
 
-| Trường hợp | Cách thử | Kết quả kỳ vọng |
+| Case | How to Test | Expected Result |
 | --- | --- | --- |
-| **Public login gọi management API** | Gửi request tạo IdP/policy bằng session user thường | Bị từ chối; không thay đổi cấu hình |
-| **Admin sai tenant** | Admin tenant A thay policy tenant B | Bị từ chối ở server |
-| **Policy artifact sai chữ ký** | Sửa một trường sau khi ký | Data plane từ chối và ghi reason code |
-| **Policy version cũ** | Gửi lại version đã bị supersede | Bị từ chối hoặc xử lý theo quy trình rollback có thẩm quyền |
-| **Policy sai schema** | Đặt TTL âm hoặc danh sách phương thức rỗng trái policy | Không publish/không activate |
-| **Node nhận event trùng** | Phát lại cùng version | Consumer idempotent, không gây tác dụng phụ |
-| **Event sai thứ tự** | Gửi version 108 rồi 107 | Node không rollback ngoài ý muốn |
-| **Control plane tạm mất kết nối** | Ngắt management channel | Data plane dùng last-known-good trong giới hạn hoặc degraded mode đã định |
-| **Policy quá stale** | Giữ node ở version cũ quá max staleness | Chặn hành động nhạy cảm/cảnh báo theo policy |
-| **KMS key bị revoke** | Đánh dấu key compromised | Ngừng ký bằng key; resource server xử lý token liên quan theo quy trình khẩn cấp |
-| **Data plane bị thiếu quyền KMS** | Thu hồi quyền ký của service | Ký thất bại an toàn, không fallback sang private key hard-code |
-| **Account disable propagation** | Disable tài khoản khi có session/JWT đang tồn tại | Login/refresh/API bị chặn theo SLA |
-| **Cache invalidation thất bại** | Làm mất event hoặc giữ cache ACTIVE | Reconcile phát hiện drift; điểm nhạy cảm không tiếp tục tin dữ liệu cũ vô hạn |
-| **Audit tampering** | Thử xóa log bởi operator thực hiện thay đổi | Bị ngăn hoặc có bản ghi độc lập phát hiện |
-| **Policy enforcement drift** | Một node cố tình bỏ MFA | Kiểm thử/telemetry phát hiện node vi phạm |
+| **Public login calls management API** | Send request to create IdP/policy with regular user session | Rejected; configuration unchanged |
+| **Wrong-tenant admin** | Tenant A admin tries editing tenant B policy | Rejected server-side |
+| **Policy artifact with invalid signature** | Tamper with a field after signing | Data plane rejects and logs reason code |
+| **Stale policy version** | Replay a superseded version | Rejected or handled strictly via authorized rollback |
+| **Invalid policy schema** | Set negative TTL or empty allowed methods violating policy | Blocked from publishing/activating |
+| **Node receives duplicate event** | Replay the same version | Consumer is idempotent with zero side effects |
+| **Out-of-order events** | Deliver version 108 then 107 | Node does not unexpectedly roll back |
+| **Control plane temporarily unreachable** | Sever management channel | Data plane uses last-known-good within bounds or defined degraded mode |
+| **Overly stale policy** | Pin node on old version past max staleness | Sensitive actions blocked/alerted per policy |
+| **KMS key revoked** | Mark key compromised | Stop signing with key; resource servers handle existing tokens per emergency procedure |
+| **Data plane loses KMS access** | Revoke service signing rights | Signing fails safely without falling back to hardcoded private keys |
+| **Account disable propagation** | Disable account while active sessions/JWTs exist | Login/refresh/APIs blocked within SLA |
+| **Cache invalidation failure** | Drop event or leave cache `ACTIVE` | Reconciliation detects drift; sensitive endpoints do not trust stale state indefinitely |
+| **Audit tampering** | Operator who made a change tries deleting logs | Prevented or detected via independent log store |
+| **Policy enforcement drift** | One node intentionally skips MFA | Tests/telemetry catch non-compliant node |
 
-Kiểm thử nên bao gồm **đường thành công và đường lỗi**, nhiều node, nhiều tenant, event lặp, event sai thứ tự và tình huống cạnh tranh. Chỉ kiểm tra API management trả thành công là chưa đủ để chứng minh data plane đã thực thi.
+Testing should cover **both happy paths and failure modes**, multi-node, multi-tenant, duplicate events, out-of-order events, and race conditions. A management API returning success alone does not prove data-plane enforcement.
 
-## 15. Checklist thiết kế control plane và data plane
+## 15. Control-Plane and Data-Plane Design Checklist
 
-- **Ranh giới:** Những thao tác nào thay đổi cấu hình có thẩm quyền? Những thao tác nào xử lý request runtime? Có API hoặc database nào bị dùng chung quyền quá rộng không?
-- **Identity:** Admin, user và service có danh tính riêng, xác thực phù hợp và quyền tối thiểu không?
-- **Policy:** Policy có schema, semantic validation, version, signer, tenant scope và quy trình phê duyệt không?
-- **Phân phối:** Data plane có xác minh nguồn, chữ ký, version, thời hạn và áp dụng atomically không?
-- **Credential/key:** Password hash, TOTP secret, public/private key, certificate và KMS operation có vòng đời và quyền riêng không?
-- **Runtime:** Data plane có kiểm tra credential, challenge, token, trạng thái account và quyền tại đúng điểm không?
-- **Revocation:** Disable/revoke có propagation, ACK, retry, reconcile và SLA rõ không?
-- **Cache/failure:** Có max staleness, last-known-good, fail-open/fail-closed theo mức rủi ro và emergency kill switch không?
-- **Isolation:** Management API có tách ingress/network/identity khỏi public login không? Service-to-service có mTLS/workload identity không?
-- **Audit:** Có log bất biến/độc lập cho thay đổi policy, key, credential và quyết định truy cập không?
-- **Monitoring:** Có policy drift, stale exposure, revocation latency và key usage anomaly không?
-- **Testing:** Có kiểm thử cross-tenant, rollback, event injection, node stale, KMS failure và bypass policy không?
+- **Boundaries:** Which operations mutate authoritative config? Which process runtime requests? Do any APIs or databases share overly broad privileges?
+- **Identity:** Do admins, users, and services have distinct identities, appropriate authentication, and least privilege?
+- **Policy:** Do policies enforce schema, semantic validation, versioning, signing, tenant scope, and approval workflows?
+- **Distribution:** Does the data plane verify source, signature, version, expiration, and activate atomically?
+- **Credentials/keys:** Do password hashes, TOTP secrets, public/private keys, certificates, and KMS operations have separate lifecycles and permissions?
+- **Runtime:** Does the data plane verify credentials, challenges, tokens, account status, and permissions at the right boundaries?
+- **Revocation:** Do disable/revoke flows have propagation, ACKs, retries, reconciliation, and explicit SLAs?
+- **Caching/failures:** Are max staleness, last-known-good, risk-aligned fail-open/fail-closed rules, and emergency kill switches defined?
+- **Isolation:** Are management APIs separated from public login ingress/networks/identities? Does service-to-service use mTLS/workload identity?
+- **Auditing:** Are immutable/independent logs kept for policy, key, credential changes, and access decisions?
+- **Monitoring:** Are policy drift, stale exposure, revocation latency, and key usage anomalies tracked?
+- **Testing:** Are cross-tenant, rollback, event injection, stale node, KMS failure, and policy bypass cases tested?
 
-### Câu hỏi tự kiểm tra
+### Self-Assessment Questions
 
-1. Vì sao control plane có ít request hơn nhưng một lần bị chiếm có thể gây tác động rộng hơn data plane?
-2. Đăng ký passkey thuộc control plane hay data plane? Hãy chỉ ra phần thực thi ceremony và phần quản lý vòng đời credential.
-3. Nếu data plane đang chạy policy version 106 trong khi control plane đã phát hành version 108, cần kiểm tra những yếu tố nào trước khi cho phép request nhạy cảm?
-4. Tại sao ký policy artifact và kiểm tra version không thay thế việc xác minh schema/ý nghĩa của policy?
-5. Khi khóa ký JWT bị compromise, vì sao giữ public key cũ trong cache vô thời hạn là nguy hiểm?
-6. Nếu control plane ngừng hoạt động, data plane có nên dừng mọi request không? Hãy phân tích theo last-known-good, max staleness và loại tài nguyên.
-7. Làm sao chứng minh một lệnh disable đã có hiệu lực trên tất cả resource API chứ không chỉ được ghi vào database?
-8. Vì sao workload identity và mTLS không tự thay thế authorization cho service gọi API?
+1. Why does the control plane receive fewer requests yet pose a broader impact if compromised than the data plane?
+2. Does passkey enrollment belong to the control plane or data plane? Point out ceremony execution vs. credential lifecycle management.
+3. If the data plane runs policy version 106 while the control plane published version 108, what checks are needed before allowing sensitive requests?
+4. Why do signing policy artifacts and checking versions not replace schema/semantic validation?
+5. When a JWT signing key is compromised, why is retaining the old public key in cache indefinitely dangerous?
+6. If the control plane goes down, should the data plane halt every request? Analyze using last-known-good, max staleness, and resource types.
+7. How do you prove an account disable command took effect across every resource API rather than merely being written to a database?
+8. Why do workload identity and mTLS not replace API authorization for service-to-service calls?
 
-## Kết luận
+## Conclusion
 
-**Control plane quản lý danh tính, credential, policy, trust và vòng đời khóa; data plane kiểm chứng bằng chứng và thực thi các quyết định đó trong request thực tế.** Phân tách hai mặt phẳng giúp giới hạn quyền, giảm đường đi từ public login tới chức năng quản trị và làm rõ trách nhiệm khi cấu hình thay đổi. Nhưng ranh giới này chỉ có tác dụng khi policy được xác thực nguồn, version hóa, phân phối nguyên tử; data plane kiểm tra đúng credential, trạng thái account, token và quyền; còn revocation, cache, key rotation và lỗi kết nối đều có hành vi đã định nghĩa. Một hệ thống an toàn phải chứng minh được **cấu hình được phê duyệt đã đến đúng nơi, được thực thi đúng phiên bản và không có request nào được cho qua chỉ vì một thành phần khác đã tin nó**.
+**The control plane governs identities, credentials, policies, trust, and key lifecycles; the data plane verifies proof and enforces those decisions on live requests.** Separating the two planes constrains privileges, closes paths from public login to admin functions, and clarifies accountability when configurations change. Yet this boundary works only when policies are source-authenticated, versioned, and atomically distributed; the data plane validates credentials, account status, tokens, and permissions; and revocation, caching, key rotation, and connectivity failures all have defined behaviors. A secure system must prove that **approved configurations reached the right places, run at the right versions, and never let requests bypass checks merely because another component trusted them**.

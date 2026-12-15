@@ -1,67 +1,67 @@
 # API schema validation
 
-## Mục tiêu
+## Objectives
 
-API schema validation là quá trình kiểm tra request và response có tuân theo hợp đồng dữ liệu mà API công bố hay không. Schema xác định cấu trúc, kiểu dữ liệu, trường bắt buộc, giới hạn, định dạng và quan hệ giữa các trường. Khi server xác thực schema nghiêm ngặt, dữ liệu không hợp lệ được chặn sớm, giảm nguy cơ lỗi parser, injection, mass assignment, xử lý ngoài dự kiến và rò rỉ dữ liệu qua response.
+API schema validation is the process of verifying whether requests and responses conform to the data contract published by an API. A schema defines structure, data types, required fields, bounds, formats, and relationships among fields. When the server strictly enforces schema validation, invalid data is blocked early, reducing risks of parser bugs, injection, mass assignment, unintended processing, and response data leakage.
 
-Schema validation là một lớp trong kiểm soát API. Nó cần kết hợp với authentication, authorization, kiểm tra nghiệp vụ, giới hạn tài nguyên và xử lý lỗi an toàn. Một request hợp lệ theo schema vẫn có thể không được phép đối với người gọi hoặc không hợp lệ theo trạng thái nghiệp vụ. Ngược lại, một response đúng schema không tự chứng minh người dùng chỉ nhận được dữ liệu mà họ được quyền xem.
+Schema validation is one layer of API controls. It must work alongside authentication, authorization, business validation, resource limits, and safe error handling. A schema-valid request may still be unauthorized for the caller or invalid under current business state. Conversely, a schema-valid response does not prove a user receives only data they are authorized to view.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-- Thiết kế schema rõ ràng cho request, response và các phiên bản API.
-- Áp dụng kiểm tra kiểu, trường, định dạng, giới hạn và cấu trúc lồng nhau.
-- Triển khai validation ở đúng ranh giới và xử lý lỗi nhất quán.
-- Phòng tránh mass assignment, dữ liệu dư thừa và các trường hợp parser không nhất quán.
-- Kiểm thử schema bằng dữ liệu hợp lệ, không hợp lệ, biên và kiểm tra tương thích.
+- Design clear schemas for requests, responses, and API versions.
+- Apply checks for types, fields, formats, bounds, and nested structures.
+- Implement validation at the right boundaries and handle errors consistently.
+- Prevent mass assignment, excess data, and parser inconsistencies.
+- Test schemas using valid, invalid, boundary, and compatibility checks.
 
-## 1. Vai trò của schema validation
+## 1. Role of schema validation
 
-API nhận dữ liệu từ client, đối tác, service nội bộ và job tự động. Không nên tin rằng caller luôn gửi đúng cấu trúc hoặc tuân thủ tài liệu. Client có thể lỗi thời, bị sửa đổi hoặc gửi trường ngoài dự kiến. Một integration có thể gửi giá trị null, kiểu dữ liệu khác hoặc object quá sâu. Nếu ứng dụng chỉ kiểm tra ở giao diện, người gọi có thể bỏ qua giao diện và gửi request trực tiếp.
+APIs receive data from clients, partners, internal services, and automated jobs. Never assume callers always send the right structure or follow documentation. Clients may be outdated, tampered with, or send unexpected fields. An integration may send null values, different data types, or overly deep objects. If an application validates only in the UI, callers can bypass the UI and send requests directly.
 
-Schema validation giúp tạo hợp đồng có thể thực thi giữa producer và consumer. Nó làm rõ:
+Schema validation creates an enforceable contract between producer and consumer. It clarifies:
 
-- Những trường nào được chấp nhận và trường nào bắt buộc.
-- Kiểu dữ liệu, định dạng, độ dài, miền giá trị và số phần tử.
-- Object lồng nhau, cấu trúc mảng và các biến thể hợp lệ.
-- Phiên bản schema và quy tắc tương thích khi API thay đổi.
-- Cấu trúc response được phép trả về cho từng operation.
+- Which fields are accepted and which are required.
+- Data types, formats, lengths, value ranges, and element counts.
+- Nested objects, array structures, and valid variants.
+- Schema versions and compatibility rules when the API evolves.
+- Permitted response structures for each operation.
 
-Đặt validation ở server hoặc lớp tin cậy gần server. Client-side validation hữu ích cho trải nghiệm người dùng nhưng không phải ranh giới bảo mật. API gateway có thể kiểm tra một số điều kiện tổng quát, nhưng logic trong ứng dụng vẫn phải xác minh dữ liệu trước khi sử dụng.
+Place validation on the server or a trusted layer close to the server. Client-side validation helps user experience but is not a security boundary. API gateways can enforce general conditions, yet application logic must still validate data before using it.
 
-## 2. Phân biệt schema, nghiệp vụ và quyền truy cập
+## 2. Distinguishing schema, business logic, and access control
 
-Ba lớp kiểm tra trả lời các câu hỏi khác nhau:
+Three validation layers answer different questions:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| Schema validation | Dữ liệu có đúng cấu trúc và miền giá trị không? | `quantity` là số nguyên dương và không vượt giới hạn |
-| Business validation | Dữ liệu có hợp lệ trong trạng thái nghiệp vụ hiện tại không? | Sản phẩm còn hàng và đơn hàng chưa bị khóa |
-| Authorization | Người gọi có được thực hiện hành động trên tài nguyên này không? | Người dùng chỉ sửa hồ sơ thuộc tenant của họ |
+| Schema validation | Does data match structure and value domains? | `quantity` is a positive integer within bounds |
+| Business validation | Is data valid in the current business state? | Product is in stock and order is not locked |
+| Authorization | Is the caller allowed to perform this action on this resource? | User may edit only profiles within their tenant |
 
-Không thay thế một lớp bằng lớp khác. Schema có thể yêu cầu `accountId` nhưng không thể chứng minh caller có quyền truy cập account đó. Business validation có thể kiểm tra trạng thái đơn hàng nhưng vẫn cần xác thực kiểu và kích thước dữ liệu trước khi chạy logic. Authorization cần được thực hiện ở mỗi operation và object liên quan.
+Never substitute one layer for another. A schema can require `accountId` but cannot prove the caller owns that account. Business validation can check order state yet still needs type and size checks before running logic. Authorization must be enforced per operation and object involved.
 
-## 3. Thiết kế schema theo nguyên tắc tối thiểu
+## 3. Designing schemas by least privilege
 
-Mỗi operation nên có schema riêng cho request và response. Chỉ chấp nhận trường cần thiết cho nghiệp vụ; tránh nhận một object rộng rồi chuyển trực tiếp vào model hoặc database. Các trường nhạy cảm như `role`, `ownerId`, `tenantId`, `isAdmin`, `priceOverride` hoặc trạng thái nội bộ cần được server kiểm soát, không nhận từ caller nếu không có lý do và policy rõ ràng.
+Each operation should have dedicated schemas for requests and responses. Accept only fields needed for business logic; avoid accepting a broad object and passing it straight into models or databases. Sensitive fields such as `role`, `ownerId`, `tenantId`, `isAdmin`, `priceOverride`, or internal states must be server-controlled and never accepted from callers without explicit justification and policy.
 
-Một schema tốt cần quy định:
+A good schema specifies:
 
-- **Type:** string, integer, number, boolean, object, array hoặc kiểu cụ thể của giao thức.
-- **Required:** trường bắt buộc và cách xử lý khi thiếu.
-- **Nullability:** trường có được phép nhận `null` hay không; phân biệt với trường không xuất hiện.
-- **Length/range:** giới hạn độ dài chuỗi, giá trị số và số phần tử.
-- **Format:** email, date-time, UUID hoặc định dạng nghiệp vụ đã được xác định.
-- **Pattern:** mẫu ký tự khi thực sự cần; tránh biểu thức quá phức tạp gây tiêu thụ CPU.
-- **Object shape:** thuộc tính được phép, object lồng nhau và xử lý trường không biết.
-- **Array shape:** kiểu phần tử, số lượng, tính duy nhất và giới hạn lồng nhau.
-- **Enum/constant:** tập giá trị hợp lệ cho trạng thái hoặc loại dữ liệu.
-- **Composition:** quy tắc cho biến thể như `oneOf`, `anyOf` hoặc `allOf` khi cần.
+- **Type:** string, integer, number, boolean, object, array, or protocol-specific type.
+- **Required:** mandatory fields and handling when absent.
+- **Nullability:** whether a field may accept `null`; distinguish from an omitted field.
+- **Length/range:** string lengths, numeric ranges, and element count limits.
+- **Format:** email, date-time, UUID, or defined business formats.
+- **Pattern:** character patterns only when truly needed; avoid overly complex expressions causing high CPU usage.
+- **Object shape:** allowed properties, nested objects, and unknown-field handling.
+- **Array shape:** element types, item counts, uniqueness, and nesting limits.
+- **Enum/constant:** valid value sets for states or data types.
+- **Composition:** rules for variants such as `oneOf`, `anyOf`, or `allOf` when needed.
 
-Giới hạn phải dựa trên yêu cầu thực tế. Một trường ghi chú có thể cần độ dài lớn hơn trường mã định danh; một mảng batch cần giới hạn số phần tử; một object lồng nhau cần giới hạn độ sâu. Không đặt giới hạn vô hạn cho chuỗi, mảng, file metadata hoặc object do caller kiểm soát.
+Limits must reflect actual requirements. A notes field may need greater length than an identifier; a batch array needs item-count caps; a nested object needs depth limits. Never leave strings, arrays, file metadata, or caller-controlled objects unbounded.
 
-## 4. Ví dụ schema cho request
+## 4. Request schema example
 
-Ví dụ JSON Schema minh họa một request tạo địa chỉ giao hàng:
+JSON Schema example illustrating a shipping address creation request:
 
 ```json
 {
@@ -92,130 +92,130 @@ Ví dụ JSON Schema minh họa một request tạo địa chỉ giao hàng:
 }
 ```
 
-Ví dụ này chỉ chấp nhận các trường đã khai báo và giới hạn độ dài. Trong hệ thống thực tế, kiểm tra thêm quy tắc quốc gia, chuẩn hóa Unicode và điều kiện nghiệp vụ. Không xem regex hai ký tự là bằng chứng đầy đủ rằng mã quốc gia tồn tại hoặc được hỗ trợ.
+This example accepts only declared fields and bounds lengths. In real systems, also check country-specific rules, Unicode normalization, and business constraints. Do not treat a two-character regex as sufficient proof that a country code exists or is supported.
 
-Với OpenAPI, mô tả schema tại từng operation và response code. Đảm bảo contract được dùng trong review, sinh client, test và runtime validation. Với protobuf hoặc gRPC, định nghĩa message và quy tắc tương thích; nhớ rằng một số ràng buộc nghiệp vụ cần validator bổ sung ngoài kiểu cơ bản của giao thức.
+With OpenAPI, define schemas per operation and response code. Ensure the contract drives reviews, client generation, tests, and runtime validation. With protobuf or gRPC, define messages and compatibility rules; remember that certain business constraints require extra validators beyond basic protocol types.
 
-## 5. Trường không biết và mass assignment
+## 5. Unknown fields and mass assignment
 
-Trường không nằm trong schema có thể bị xử lý theo một trong ba cách: từ chối, bỏ qua hoặc lưu giữ. Đối với API nhận dữ liệu có tác động bảo mật, từ chối trường không biết thường giúp phát hiện client sai hợp đồng và giảm nguy cơ trường ngoài dự kiến bị bind vào model. Nếu cần tương thích ngược và bỏ qua trường mới, phải bảo đảm bộ binding không tự động ánh xạ trường đó vào thuộc tính nhạy cảm.
+Fields absent from a schema can be handled in one of three ways: rejected, ignored, or preserved. For APIs receiving security-impacting data, rejecting unknown fields catches out-of-contract clients early and reduces risk of unexpected fields binding to models. If backward compatibility requires ignoring new fields, ensure the binder never maps those fields to sensitive properties automatically.
 
-Mass assignment xảy ra khi ứng dụng gán toàn bộ thuộc tính của request vào object nội bộ mà không chọn lọc. Caller có thể gửi thêm trường điều khiển như owner, role, trạng thái, giá hoặc cờ nội bộ. Phòng tránh bằng cách dùng DTO/input model riêng, allowlist trường được phép ghi và ánh xạ thủ công sang model miền. Không dựa vào việc giao diện không hiển thị trường đó.
+Mass assignment occurs when an application binds all request properties directly onto an internal object without filtering. Callers can inject control fields such as owner, role, status, price, or internal flags. Prevent this by using dedicated DTOs/input models, writable-field allowlists, and explicit mapping to domain models. Never rely on the UI not displaying those fields.
 
-Kiểm tra các trường lồng nhau và mảng object. Một trường nhạy cảm có thể bị gửi trong object con, phần tử mảng hoặc biến thể polymorphic. Quy tắc `additionalProperties: false` cần được áp dụng đúng tại các object liên quan; chỉ đặt ở object gốc không tự động đóng mọi object con.
+Inspect nested fields and arrays of objects. Sensitive fields can be sent inside child objects, array elements, or polymorphic variants. Rules like `additionalProperties: false` must be applied at every relevant nested object; setting it only at the root does not automatically lock down child objects.
 
-## 6. Xử lý kiểu dữ liệu và parser nhất quán
+## 6. Consistent data type and parser handling
 
-Các parser khác nhau có thể diễn giải dữ liệu không giống nhau. Xác định rõ cách xử lý:
+Different parsers may interpret data differently. Explicitly define handling for:
 
-- Trường bị lặp trong JSON hoặc form encoding.
-- Số nguyên, số thực, giá trị quá lớn và độ chính xác tiền tệ.
-- Chuỗi Unicode, ký tự null, khoảng trắng và chuẩn hóa.
-- `null`, trường thiếu và chuỗi rỗng.
-- Content-Type, charset, encoding và body rỗng.
-- Mảng lồng nhau, object lồng sâu và tham chiếu schema đệ quy.
-- Timestamp, timezone, định dạng ngày và giá trị enum không nhận diện.
+- Duplicate keys in JSON or form encoding.
+- Integers, floats, oversized numbers, and currency precision.
+- Unicode strings, null bytes, whitespace, and normalization.
+- `null`, missing fields, and empty strings.
+- Content-Type, charset, encoding, and empty bodies.
+- Nested arrays, deeply nested objects, and recursive schema references.
+- Timestamps, timezones, date formats, and unrecognized enum values.
 
-Tránh chuyển đổi âm thầm từ chuỗi sang số hoặc từ số thực sang số nguyên nếu điều đó làm thay đổi ý nghĩa. Với tiền tệ, dùng biểu diễn số thập phân hoặc đơn vị nhỏ nhất được quy định, không dùng floating point thiếu kiểm soát. Từ chối payload vượt giới hạn độ sâu, kích thước hoặc thời gian parse.
+Avoid silent coercions from strings to numbers or floats to integers if that alters meaning. For currency, use fixed-point decimal representations or defined smallest units rather than uncontrolled floating point. Reject payloads exceeding depth, size, or parse-time limits.
 
-Nếu API hỗ trợ JSON, XML, multipart hoặc nhiều content type, mỗi parser cần có policy rõ ràng. Không cho phép gateway và ứng dụng diễn giải cùng một request thành hai cấu trúc khác nhau. Từ chối Content-Type không hỗ trợ và xác minh charset theo hợp đồng.
+If an API supports JSON, XML, multipart, or multiple content types, each parser needs an explicit policy. Never let gateways and applications parse the same request into two different structures. Reject unsupported Content-Types and validate charsets per contract.
 
-## 7. Validation response và chống lộ dữ liệu
+## 7. Response validation and preventing data exposure
 
-Schema response giúp kiểm tra cấu trúc dữ liệu được trả ra và phát hiện trường ngoài dự kiến. Thiết kế response DTO riêng cho từng vai trò hoặc operation. Không serialize trực tiếp database entity nếu entity chứa trường nội bộ, secret, token, flag quản trị hoặc dữ liệu không thuộc quyền người gọi.
+Response schemas verify returned data structures and catch unexpected fields. Design separate response DTOs per role or operation. Never serialize database entities directly if entities hold internal fields, secrets, tokens, admin flags, or data outside the caller's permissions.
 
-Định nghĩa response schema cho các trạng thái thành công và lỗi. Lỗi nên có mã ổn định, thông điệp không tiết lộ stack trace, query, đường dẫn nội bộ hoặc secret. Kiểm tra response ở test hoặc runtime tùy yêu cầu; với dữ liệu nhạy cảm, có thể bổ sung policy lọc trường và kiểm tra theo role/tenant.
+Define response schemas for both success and error states. Errors should have stable codes and messages that avoid leaking stack traces, queries, internal paths, or secrets. Validate responses in tests or runtime as needed; for sensitive data, add field-filtering policies and role/tenant checks.
 
-Response validation đặc biệt hữu ích ở ranh giới giữa service. Nếu một service bắt đầu trả thêm trường, consumer có thể vô tình lưu hoặc truyền tiếp dữ liệu nhạy cảm. Contract test giúp phát hiện thay đổi đó trước khi phát hành.
+Response validation is especially valuable at service-to-service boundaries. If a service begins returning an extra field, a consumer might inadvertently store or forward sensitive data. Contract tests catch such changes before release.
 
-## 8. Đặt validation ở đúng lớp
+## 8. Placing validation at the right layers
 
-Một thiết kế thường có nhiều lớp:
+An architecture typically has multiple layers:
 
-| Lớp | Trách nhiệm phù hợp | Giới hạn |
+| Layer | Appropriate responsibility | Limitations |
 |---|---|---|
-| API gateway | Content-Type, kích thước body, một số schema và rate limit | Không thay thế validation nghiệp vụ trong service |
-| Application boundary | Validate request trước khi dùng dữ liệu | Cần thống nhất với schema và parser của gateway |
-| Domain layer | Invariant và quy tắc nghiệp vụ | Không nên nhận input chưa được chuẩn hóa |
-| Service-to-service client | Kiểm tra contract request/response | Cần versioning và xử lý lỗi upstream |
-| CI/contract tests | Phát hiện drift và tương thích trước release | Không chứng minh mọi runtime request đều hợp lệ |
+| API gateway | Content-Type, body size, general schemas, and rate limits | Does not replace business validation inside services |
+| Application boundary | Validate requests before using data | Must align with gateway schemas and parsers |
+| Domain layer | Invariants and business rules | Should not receive unnormalized input |
+| Service-to-service client | Validate request/response contracts | Requires versioning and upstream error handling |
+| CI/contract tests | Detect drift and compatibility before release | Does not prove all runtime requests are valid |
 
-Thực hiện validation sớm trước khi ghi dữ liệu, gọi downstream hoặc thực hiện side effect. Với streaming hoặc upload lớn, xác thực header và giới hạn trước, sau đó kiểm tra từng phần theo cơ chế phù hợp. Không đọc toàn bộ body vào bộ nhớ nếu kích thước có thể lớn; dùng streaming parser và giới hạn tài nguyên.
+Perform validation early before writing data, calling downstreams, or triggering side effects. For streaming or large uploads, validate headers and limits first, then validate chunks via appropriate mechanisms. Do not buffer entire bodies in memory when sizes can be large; use streaming parsers and resource bounds.
 
-## 9. Phản hồi lỗi validation
+## 9. Validation error responses
 
-Khi request không hợp lệ, trả mã trạng thái và định dạng lỗi nhất quán. Có thể dùng HTTP 400 cho dữ liệu sai cú pháp hoặc không đạt schema; 415 cho media type không hỗ trợ; 413 cho body quá lớn; và 422 khi cú pháp hợp lệ nhưng nội dung không đáp ứng quy tắc xử lý theo thiết kế API. Chọn quy ước nhất quán và mô tả trong contract.
+When a request is invalid, return consistent status codes and error formats. Use HTTP 400 for malformed syntax or schema failures; 415 for unsupported media types; 413 for oversized bodies; and 422 when syntax is valid but content fails processing rules per API design. Pick a consistent convention and document it in the contract.
 
-Thông báo lỗi nên chỉ ra trường hoặc quy tắc bị vi phạm ở mức đủ giúp caller sửa request. Tránh trả stack trace, đường dẫn file, tên lớp nội bộ, truy vấn database hoặc giá trị bí mật. Không phản hồi lại toàn bộ payload nếu nó có thể chứa thông tin nhạy cảm. Log nội bộ cần correlation ID và chi tiết phù hợp, có kiểm soát truy cập.
+Error messages should indicate the violated field or rule sufficiently to help callers fix requests. Avoid returning stack traces, file paths, internal class names, database queries, or secret values. Do not echo back full payloads if they may contain sensitive information. Internal logs need correlation IDs and appropriate detail under access control.
 
-## 10. Versioning và thay đổi schema
+## 10. Schema versioning and changes
 
-Schema thay đổi có thể phá vỡ consumer hoặc mở rộng bề mặt tấn công. Phân loại thay đổi:
+Schema changes can break consumers or expand the attack surface. Classify changes:
 
-- **Thường tương thích:** thêm trường response tùy chọn có kiểm soát, nếu consumer chấp nhận trường chưa biết.
-- **Có nguy cơ phá vỡ:** đổi kiểu, đổi tên, xóa trường, đổi ý nghĩa, thay enum hoặc siết validation.
-- **Có tác động bảo mật:** thêm trường điều khiển, mở rộng dữ liệu response, thay đổi authorization context hoặc cho phép object rộng hơn.
+- **Usually compatible:** adding optional response fields in a controlled manner, if consumers tolerate unknown fields.
+- **Potentially breaking:** changing types, renaming, removing fields, altering semantics, changing enums, or tightening validation.
+- **Security-impacting:** adding control fields, expanding response data, altering authorization context, or permitting broader objects.
 
-Không mặc định thêm trường luôn an toàn. Với request, thêm trường mới có thể tạo đường mass assignment nếu binder tự động ánh xạ. Với response, thêm trường có thể tiết lộ thông tin hoặc làm consumer ghi dữ liệu nhạy cảm. Dùng versioning, contract test và kế hoạch deprecation; theo dõi consumer trước khi loại bỏ schema cũ.
+Do not assume adding fields is always safe. On requests, adding fields can open mass assignment paths if binders auto-map properties. On responses, adding fields can leak data or cause consumers to persist sensitive attributes. Use versioning, contract tests, and deprecation plans; monitor consumers before retiring older schemas.
 
-Quản lý schema như mã nguồn: review thay đổi, kiểm tra diff, gắn version và lưu bằng chứng. Nếu dùng schema registry, kiểm soát quyền publish và quy tắc compatibility. Chặn phát hành khi schema mới vi phạm policy hoặc không tương thích với consumer quan trọng.
+Manage schemas as source code: review changes, inspect diffs, tag versions, and store evidence. If using a schema registry, control publish permissions and compatibility rules. Block releases when new schemas violate policies or break critical consumers.
 
-## 11. Kế hoạch kiểm thử schema
+## 11. Schema testing plan
 
-Kiểm thử gồm dữ liệu hợp lệ, không hợp lệ và giá trị biên. Ma trận gợi ý:
+Testing includes valid, invalid, and boundary inputs. Suggested matrix:
 
-| Mã | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected result |
 |---|---|---|
-| S01 | Request hợp lệ với mọi trường bắt buộc | Được xử lý theo nghiệp vụ |
-| S02 | Thiếu trường bắt buộc | Bị từ chối với lỗi validation rõ ràng |
-| S03 | Sai kiểu dữ liệu | Bị từ chối; không tự ép kiểu gây thay đổi ý nghĩa |
-| S04 | Trường không được khai báo | Bị từ chối hoặc bỏ qua theo policy đã định; không bind vào model |
-| S05 | Chuỗi vượt maxLength | Bị từ chối trước khi lưu hoặc xử lý |
-| S06 | Số nằm ngoài min/max | Bị từ chối |
-| S07 | Giá trị null khi schema không cho phép | Bị từ chối |
-| S08 | Object lồng sâu hoặc mảng quá lớn | Bị chặn theo giới hạn tài nguyên |
-| S09 | Content-Type không hỗ trợ | Trả lỗi media type phù hợp |
-| S10 | Trường nhạy cảm như role/owner được gửi từ client | Không được gán vào model hoặc thay đổi quyền |
-| S11 | Response có trường ngoài schema | Test phát hiện; trường nhạy cảm không được phát ra |
-| S12 | Schema mới thay đổi kiểu hoặc enum | Contract test phát hiện incompatibility |
+| S01 | Valid request with all required fields | Processed per business logic |
+| S02 | Missing required field | Rejected with clear validation error |
+| S03 | Wrong data type | Rejected; no silent coercion altering meaning |
+| S04 | Undeclared field | Rejected or ignored per defined policy; not bound to model |
+| S05 | String exceeding maxLength | Rejected before storage or processing |
+| S06 | Number outside min/max | Rejected |
+| S07 | Null value when schema forbids it | Rejected |
+| S08 | Deeply nested object or oversized array | Blocked by resource limits |
+| S09 | Unsupported Content-Type | Returns appropriate media type error |
+| S10 | Sensitive fields like role/owner sent by client | Not bound to model or allowed to alter permissions |
+| S11 | Response contains out-of-schema field | Test catches it; sensitive field is not emitted |
+| S12 | New schema alters type or enum | Contract test flags incompatibility |
 
-Bổ sung property-based testing hoặc fuzzing có giới hạn để tạo nhiều biến thể dữ liệu quanh schema. Đặt giới hạn thời gian, kích thước và số trường hợp; chạy trong môi trường kiểm thử. Tạo regression test cho mọi lỗi đã phát hiện.
+Supplement with property-based testing or bounded fuzzing to generate diverse inputs around schemas. Set bounds on duration, size, and test counts; run in test environments. Add regression tests for every bug discovered.
 
-## 12. Ví dụ: API cập nhật hồ sơ người dùng
+## 12. Example: user profile update API
 
-Một API nhận object cập nhật hồ sơ với các trường `displayName`, `phone` và `notificationPreference`. Phiên bản cũ bind trực tiếp toàn bộ JSON vào entity người dùng. Trong quá trình review, nhóm phát hiện entity còn có `role`, `tenantId` và `accountStatus`.
+An API accepts a profile update object with `displayName`, `phone`, and `notificationPreference`. An older version bound the entire JSON directly onto the user entity. During review, the team discovered the entity also contained `role`, `tenantId`, and `accountStatus`.
 
-Nhóm tạo request DTO chỉ chứa ba trường được phép, đặt giới hạn độ dài và enum cho notification preference, từ chối trường không biết và kiểm tra quyền truy cập object theo tenant. Domain layer xác minh số điện thoại theo quy tắc nghiệp vụ. Response DTO chỉ trả display name, phone đã được phép hiển thị và trạng thái preference. Contract test xác nhận caller không thể thay đổi role hoặc tenant, kể cả khi gửi các trường đó trong object lồng nhau.
+The team created a request DTO containing only the three permitted fields, enforced length limits and an enum for notification preference, rejected unknown fields, and verified object access permissions by tenant. The domain layer validated the phone number per business rules. The response DTO returned only display name, permitted phone number, and preference status. Contract tests confirmed callers could not modify role or tenant, even when sending them inside nested objects.
 
-Sau triển khai, nhóm kiểm tra log validation, response schema và các client cũ. Nếu client cần trường mới, thay đổi được phát hành theo version và review quyền dữ liệu trước khi mở rộng contract.
+Post-deployment, the team monitored validation logs, response schemas, and legacy clients. Whenever clients need new fields, changes are released under versioning with data permission reviews prior to expanding the contract.
 
-## 13. Lỗi thường gặp
+## 13. Common mistakes
 
-- **Chỉ validate ở client:** request trực tiếp có thể bỏ qua kiểm tra. Validate ở server trước khi xử lý.
-- **Schema quá rộng:** object nhận mọi thuộc tính và tăng nguy cơ mass assignment. Dùng allowlist và DTO riêng.
-- **Chỉ kiểm tra kiểu:** bỏ qua độ dài, range, enum, depth và số phần tử. Đặt giới hạn tài nguyên.
-- **Nhầm schema với authorization:** dữ liệu đúng định dạng vẫn có thể truy cập sai object. Kiểm tra quyền riêng.
-- **Không kiểm tra response:** service có thể vô tình trả trường nội bộ. Dùng response DTO và contract test.
-- **Parser không nhất quán:** gateway và ứng dụng hiểu payload khác nhau. Chuẩn hóa parser và content type.
-- **Bật additionalProperties quá rộng:** trường lạ có thể đi vào model. Từ chối hoặc bỏ qua theo policy rõ ràng.
-- **Thay đổi schema không có version:** consumer cũ lỗi hoặc hành vi bị đổi âm thầm. Dùng compatibility check và deprecation.
-- **Lỗi trả quá nhiều chi tiết:** có thể lộ cấu trúc nội bộ. Dùng thông báo ổn định và log nội bộ có kiểm soát.
+- **Validating only on the client:** direct requests bypass checks. Validate on the server before processing.
+- **Overly broad schemas:** objects accept any property, increasing mass assignment risk. Use allowlists and dedicated DTOs.
+- **Checking only types:** omits length, range, enum, depth, and element counts. Enforce resource bounds.
+- **Confusing schema with authorization:** well-formed data can still target unauthorized objects. Enforce permissions separately.
+- **Not validating responses:** services can accidentally return internal fields. Use response DTOs and contract tests.
+- **Inconsistent parsers:** gateways and applications interpret payloads differently. Standardize parsers and content types.
+- **Leaving additionalProperties overly permissive:** unknown fields can enter models. Reject or ignore per explicit policy.
+- **Changing schemas without versioning:** older consumers break or behavior shifts silently. Use compatibility checks and deprecation.
+- **Verbose error messages:** can disclose internal structure. Use stable messages and controlled internal logs.
 
-## 14. Checklist API schema validation
+## 14. API schema validation checklist
 
-- [ ] Có schema riêng cho request và response của từng operation.
-- [ ] Quy định type, required, nullability, format, enum và giới hạn.
-- [ ] Đóng object hoặc allowlist trường được phép theo policy.
-- [ ] Dùng DTO riêng và ngăn mass assignment trường nhạy cảm.
-- [ ] Giới hạn body size, array length, object depth và thời gian parse.
-- [ ] Thống nhất parser, Content-Type và quy tắc chuyển đổi kiểu.
-- [ ] Validate ở server trước khi thực hiện side effect.
-- [ ] Kiểm tra business rule và authorization riêng với schema.
-- [ ] Xác minh response không chứa trường ngoài quyền hoặc ngoài contract.
-- [ ] Có versioning, compatibility test và kế hoạch deprecation.
-- [ ] Có test dữ liệu hợp lệ, sai kiểu, biên, trường lạ và trường nhạy cảm.
-- [ ] Lưu schema version, kết quả test, owner và bằng chứng phát hành.
+- [ ] Dedicated request and response schemas exist for every operation.
+- [ ] Types, required status, nullability, formats, enums, and bounds are specified.
+- [ ] Objects are closed or permitted fields are allowlisted per policy.
+- [ ] Dedicated DTOs are used and mass assignment of sensitive fields is prevented.
+- [ ] Body size, array length, object depth, and parse time are bounded.
+- [ ] Parsers, Content-Type, and type-coercion rules are consistent.
+- [ ] Server-side validation runs before side effects.
+- [ ] Business rules and authorization are enforced separately from schemas.
+- [ ] Responses are verified not to contain out-of-permission or out-of-contract fields.
+- [ ] Versioning, compatibility tests, and deprecation plans are in place.
+- [ ] Tests cover valid data, wrong types, boundaries, unknown fields, and sensitive fields.
+- [ ] Schema versions, test results, owners, and release evidence are stored.
 
-## Kết luận
+## Conclusion
 
-API schema validation tạo hợp đồng dữ liệu có thể thực thi và giảm rủi ro từ request không hợp lệ, trường ngoài dự kiến, parser không nhất quán và response dư thừa. Thiết kế tốt cần schema tối thiểu, giới hạn rõ, DTO tách biệt, kiểm tra ở server, response contract và versioning có kiểm soát. Kết hợp schema với business validation, authorization và kiểm thử tương thích giúp API giữ được hành vi an toàn khi hệ thống thay đổi.
+API schema validation creates an enforceable data contract and reduces risks from invalid requests, unexpected fields, inconsistent parsers, and excess response data. Good design relies on minimal schemas, explicit bounds, separated DTOs, server-side checks, response contracts, and controlled versioning. Combining schemas with business validation, authorization, and compatibility testing helps APIs maintain safe behavior as systems evolve.

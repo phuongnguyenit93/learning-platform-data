@@ -1,342 +1,342 @@
-# Risk signal trong Risk-based access: Thu thập, đánh giá và sử dụng tín hiệu rủi ro để kiểm soát truy cập
+# Risk Signals in Risk-based Access: Collecting, Evaluating, and Using Risk Signals for Access Control
 
-**Risk signal** (*tín hiệu rủi ro*) là một thông tin quan sát hoặc kết quả phân tích có thể giúp hệ thống đánh giá **nguy cơ gắn với danh tính, phiên xác thực, thiết bị, mạng, hành động, tài nguyên hoặc ngữ cảnh truy cập**. Tín hiệu có thể là sự kiện thực tế như “đăng nhập vừa thất bại nhiều lần”, thuộc tính đã xác minh như “thiết bị không đạt chính sách quản lý”, hoặc nhận định từ một mô hình như “mẫu hoạt động khác thường”.
+A **risk signal** is an observation or analytical output that helps a system assess **threats associated with an identity, authentication session, device, network, action, resource, or access context**. A signal may be an observed fact such as "multiple consecutive failed logins," a verified attribute such as "device does not meet management policy," or an inference from a model such as "unusual activity pattern."
 
-Trong **risk-based access** (truy cập dựa trên rủi ro), tín hiệu **không phải** là quyết định cuối cùng. Một địa chỉ IP nằm trong danh sách đáng ngờ có thể nâng mức thận trọng; một phiên từ thiết bị được quản lý có thể giảm một phần lo ngại; một thao tác xóa dữ liệu nhạy cảm có thể yêu cầu kiểm soát mạnh hơn thao tác xem dashboard công khai. Hệ thống phải **kết hợp tín hiệu với chính sách, độ tin cậy, thời gian hiệu lực và quyền được cấp** để lựa chọn hành động phù hợp.
+In **risk-based access**, a signal is **not** the final decision. An IP address on a suspicious list may raise caution; a session from a managed device may reduce some concern; deleting sensitive data may require stronger controls than viewing a public dashboard. The system must **combine signals with policy, confidence, validity windows, and granted entitlements** to choose an appropriate action.
 
-Ví dụ, Lan dùng tài khoản công việc để đăng nhập ứng dụng kế toán từ thiết bị công ty. Trong vài phút, hệ thống thấy hai yêu cầu: đọc báo cáo nội bộ và thay đổi thông tin tài khoản ngân hàng nhà cung cấp. Cả hai đến từ cùng một IP, nhưng thao tác thứ hai **có rủi ro nghiệp vụ cao hơn**, nên có thể yêu cầu xác minh bổ sung và phê duyệt độc lập. **Tín hiệu rủi ro** mô tả bối cảnh; **authorization/SoD** vẫn phải ngăn một người tự tạo và duyệt thay đổi trái quy định, ngay cả khi mọi tín hiệu xác thực đều “sạch”.
+For example, Lan uses her corporate account to log into an accounting application from a company device. Within minutes, the system sees two requests: reading an internal report and modifying a supplier's bank account details. Both originate from the same IP, yet the second operation **carries higher business risk**, so it may require additional verification and independent approval. **Risk signals** describe the context; **authorization/SoD** must still prevent one person from both creating and approving an unauthorized change, even when all authentication signals are "clean."
 
-Bài thuộc chương **Risk-based access** của module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Module nghiên cứu **quản lý vòng đời danh tính trong IAM theo Joiner–Mover–Leaver**, từ xác minh, tạo tài khoản và cấp quyền tới rà soát, thu hồi khi đổi vai trò; kết nối **IdP, SSO, SCIM, RBAC/ABAC, service account, kiểm toán và giảm quyền truy cập tồn dư**. Risk signal giúp phát hiện thay đổi đáng ngờ trong các giai đoạn đó, bổ sung quyết định theo thời điểm nhưng **không thay thế việc cấp và thu hồi quyền dựa trên căn cứ hợp lệ**.
+This lesson belongs to the **Risk-based access** chapter of the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` module. The module covers **IAM identity lifecycle management across Joiner–Mover–Leaver**, from verification, account creation, and entitlement granting to review and revocation upon role changes; connecting **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reducing residual access**. Risk signals help detect suspicious changes across those stages, augmenting point-in-time decisions, but **never replace granting and revoking permissions based on valid authority**.
 
-Sau bài học, bạn có thể nhận diện các nhóm risk signal; đánh giá **nguồn gốc, độ mới, chất lượng và khả năng giả mạo**; thiết kế pipeline thu thập–chuẩn hóa–tương quan–đánh giá; phân biệt tín hiệu với risk score và policy decision; xây dựng phản ứng **step-up MFA, giới hạn quyền, chặn hoặc điều tra** theo mức rủi ro; xử lý false positive và tín hiệu thiếu; tích hợp vào JML, IdP/SSO/SCIM, authorization và service identity; đồng thời thiết kế audit, KPI và bộ kiểm thử thực tế.
+After this lesson, you will be able to identify risk signal categories; evaluate **provenance, freshness, quality, and spoofability**; design a collection–normalization–correlation–evaluation pipeline; distinguish signals from risk scores and policy decisions; build **step-up MFA, access restriction, blocking, or investigation** responses by risk level; handle false positives and missing signals; integrate with JML, IdP/SSO/SCIM, authorization, and service identities; and design audits, KPIs, and practical test suites.
 
-> **Nguyên tắc cốt lõi:** Một risk signal chỉ là **bằng chứng có độ tin cậy và thời hạn xác định**. Không chuyển trực tiếp tín hiệu đơn lẻ thành kết luận “người dùng bị xâm nhập”, không tự cấp quyền chỉ vì risk score thấp, và không bỏ qua kiểm soát nghiệp vụ vì authentication đã thành công.
+> **Core principle:** A risk signal is merely **evidence with defined confidence and validity period**. Never convert a single signal directly into a conclusion that "the user is compromised," never auto-grant permissions solely because a risk score is low, and never bypass business controls just because authentication succeeded.
 
-## 1. Risk signal, risk score và access decision khác nhau như thế nào?
+## 1. How do risk signals, risk scores, and access decisions differ?
 
-Ba khái niệm thường bị dùng lẫn:
+Three concepts are frequently conflated:
 
-| Thành phần | Định nghĩa | Ví dụ |
+| Component | Definition | Example |
 | --- | --- | --- |
-| **Risk signal** | Quan sát/thuộc tính/nhận định về một yếu tố rủi ro | `deviceManaged=false` |
-| **Risk feature** | Biến được chuẩn hóa để hệ thống đánh giá | `deviceAssurance=LOW` |
-| **Risk score/level** | Kết quả tổng hợp đánh giá tại một thời điểm | `riskLevel=HIGH` |
-| **Policy decision** | Hành động bảo mật dựa trên rủi ro, entitlement và policy | `STEP_UP_REQUIRED` |
-| **Enforcement outcome** | PEP/IdP/API thực thi quyết định | Yêu cầu xác thực mạnh rồi cho phép, hoặc Deny |
-| **Business outcome** | Kết quả giao dịch sau authorization | Thay đổi nhà cung cấp được duyệt và commit |
+| **Risk signal** | Observation/attribute/assessment about a risk factor | `deviceManaged=false` |
+| **Risk feature** | Normalized variable for system evaluation | `deviceAssurance=LOW` |
+| **Risk score/level** | Aggregated evaluation output at a point in time | `riskLevel=HIGH` |
+| **Policy decision** | Security action based on risk, entitlement, and policy | `STEP_UP_REQUIRED` |
+| **Enforcement outcome** | PEP/IdP/API executing the decision | Require strong auth then allow, or Deny |
+| **Business outcome** | Transaction result after authorization | Supplier change approved and committed |
 
-Ví dụ:
+Example:
 
 ```text
-Tín hiệu:
-  - Thiết bị chưa được quản lý
-  - Đăng nhập từ network mới
-  - Hành động định thay đổi dữ liệu tài chính
+Signals:
+  - Unmanaged device
+  - Sign-in from new network
+  - Action attempting to modify financial data
 
-Đánh giá:
+Evaluation:
   - Risk level: HIGH
   - Confidence: MEDIUM
   - Policy version: access-risk-v12
 
-Quyết định:
-  - Yêu cầu step-up bằng phương thức chống phishing
-  - Bắt buộc phê duyệt độc lập của nghiệp vụ
-  - Không tự động cấp thêm permission
+Decision:
+  - Require step-up via phishing-resistant method
+  - Mandate independent business approval
+  - Do not auto-grant additional permissions
 
-Kết quả:
-  - Step-up thành công
-  - Nhưng người dùng không có quyền chỉnh thông tin ngân hàng
-  - API trả Deny
+Outcome:
+  - Step-up succeeds
+  - But user lacks permission to edit bank details
+  - API returns Deny
 ```
 
-**Risk thấp không tạo quyền mới. Risk cao không tự chứng minh một hành vi gian lận.** Entitlement là điều kiện nền tảng; risk-based controls là lớp quyết định bổ sung.
+**Low risk does not create new permissions. High risk does not by itself prove fraud.** Entitlement is the foundational requirement; risk-based controls form an additional decision layer.
 
-### 1.1. Authentication risk và transaction risk
+### 1.1. Authentication risk and transaction risk
 
-- **Authentication risk:** xác suất/nguy cơ một lần xác thực không thực sự do chủ thể hợp lệ thực hiện.
-- **Session risk:** nguy cơ trong phiên đang hoạt động, chẳng hạn session bất thường hoặc bị chiếm đoạt.
-- **Authorization/access risk:** nguy cơ của việc cho phép một principal thực hiện action trên resource ở ngữ cảnh cụ thể.
-- **Transaction risk:** tác động và dấu hiệu bất thường của giao dịch nghiệp vụ, ví dụ thay đổi tài khoản nhận tiền hoặc export dữ liệu số lượng lớn.
-- **Lifecycle risk:** nguy cơ do quyền không còn căn cứ khi Joiner–Mover–Leaver hoặc provisioning drift.
-- **Workload risk:** nguy cơ từ service principal, credential, workload posture và trust configuration.
+- **Authentication risk:** probability/risk that an authentication attempt is not performed by the legitimate subject.
+- **Session risk:** risk within an active session, such as session anomalies or hijacking.
+- **Authorization/access risk:** risk of allowing a principal to execute an action on a resource in a specific context.
+- **Transaction risk:** impact and anomaly indicators of a business transaction, such as changing a payout bank account or bulk exporting data.
+- **Lifecycle risk:** risk from stale permissions lacking valid basis during Joiner–Mover–Leaver or provisioning drift.
+- **Workload risk:** risk from service principals, credentials, workload posture, and trust configuration.
 
-Hệ thống tốt không gom tất cả thành một điểm “người dùng có nguy cơ cao” rồi áp y hệt lên mọi hành động.
+A well-designed system does not collapse everything into a single "high-risk user" score applied identically to every action.
 
-## 2. Tại sao chỉ dùng RBAC/ABAC tĩnh có thể chưa đủ?
+## 2. Why can static RBAC/ABAC alone be insufficient?
 
-RBAC trả lời chủ thể thuộc role nào. ABAC/PBAC cho phép xét thuộc tính subject, resource và environment. Nhưng nhiều nguy cơ **thay đổi theo thời gian**:
+RBAC answers which roles a subject holds. ABAC/PBAC allows evaluating subject, resource, and environment attributes. Yet many threats **change over time**:
 
-- Thiết bị được quản lý hôm qua có thể hôm nay bị đánh dấu mất an toàn.
-- Account có thể vừa bị phát hiện đăng nhập qua credential đã lộ.
-- Session đã được cấp token trước khi HR phát Leaver.
-- Một user có quyền đọc dữ liệu nhưng bắt đầu export khối lượng bất thường.
-- Service principal có thể vừa tạo credential mới ngoài quy trình.
-- Access request được phê duyệt đúng nhưng nguồn IP hiện bị lạm dụng.
+- A device managed yesterday may be flagged unsafe today.
+- An account may have just shown logins using leaked credentials.
+- A session may have been issued tokens before HR published a Leaver event.
+- A user with read permission begins exporting abnormal volumes.
+- A service principal may have created a new credential outside workflow.
+- An access request was properly approved, yet the source IP is currently abused.
 
-Risk signal cung cấp dữ liệu để hệ thống **tái đánh giá theo phiên, hành động và sự kiện**, thay vì chỉ dựa vào role/group tại thời điểm đăng nhập.
+Risk signals provide data so the system can **re-evaluate per session, action, and event**, rather than relying solely on roles/groups at sign-in time.
 
-### 2.1. Ví dụ hai yêu cầu cùng role
+### 2.1. Example of two requests with the same role
 
-| Thuộc tính | Request A | Request B |
+| Attribute | Request A | Request B |
 | --- | --- | --- |
 | User role | `finance-reader` | `finance-reader` |
-| Tài nguyên | Báo cáo nội bộ | Báo cáo nội bộ |
-| Thiết bị | Công ty quản lý, posture đạt | Thiết bị lạ |
-| Phiên MFA | Vừa xác thực mạnh | MFA cũ, assurance thấp |
-| Mạng | Môi trường quen thuộc | ASN/proxy chưa được xác minh |
-| Dữ liệu cần truy xuất | Một báo cáo | Export nhiều tài liệu |
-| Kết quả có thể phù hợp | Permit theo policy | Step-up, giới hạn export hoặc review |
+| Resource | Internal report | Internal report |
+| Device | Corporate managed, compliant posture | Unfamiliar device |
+| MFA session | Recently strong-authenticated | Old MFA, low assurance |
+| Network | Familiar environment | Unverified ASN/proxy |
+| Data requested | One report | Bulk export of many documents |
+| Potentially appropriate outcome | Permit per policy | Step-up, restrict export, or review |
 
-**Cả hai vẫn phải được kiểm tra authorization resource-level**. Risk signal không hợp thức hóa quyền `finance-reader` đối với tenant không được phép.
+**Both still require resource-level authorization checks**. Risk signals do not legitimize `finance-reader` access for an unauthorized tenant.
 
-## 3. Phân loại tín hiệu rủi ro
+## 3. Classification of risk signals
 
-Có thể nhóm thành nhiều họ, nhưng không nên giới hạn chỉ IP và vị trí địa lý.
+Signals can be grouped into multiple families and should not be limited to IP and geolocation alone.
 
-| Nhóm | Tín hiệu ví dụ | Điều cần nhớ |
+| Group | Example signals | Key reminders |
 | --- | --- | --- |
-| **Identity/account** | Account mới tạo, password reset, vừa được nâng role, Leaver pending | Sự kiện lifecycle không tự là compromise |
-| **Authentication** | Nhiều lần thất bại, đăng nhập lạ, MFA reset, phishing-resistant MFA | Thành công MFA không chứng minh mọi hành động hợp lệ |
-| **Credential** | Key bị lộ, token replay suspected, secret rotation overdue | Credential status phải kiểm tra từ nguồn đáng tin |
-| **Device posture** | Managed/unmanaged, patch level, device compliance, EDR alert | Device signal có thể stale/không chính xác |
-| **Network/IP** | IP reputation, proxy/Tor/VPN signal, ASN mới, nguồn bất thường | NAT/VPN hợp pháp có thể gây cảnh báo sai |
-| **Geo/travel** | Vùng truy cập mới, tốc độ di chuyển phi thực tế | GeoIP chỉ là ước lượng; cần xem VPN/proxy |
-| **Behavior/UEBA** | Mẫu truy cập hiếm, giờ hoạt động khác thường, download spike | Mô hình dễ ảnh hưởng bởi thay đổi công việc |
-| **Application/resource** | Dữ liệu nhạy cảm, hành động admin, cross-tenant request | Risk của action khác risk của identity |
-| **Authorization/SoD** | Self-approval, role conflict, direct grant ngoài IGA | Có thể là hard deny theo policy, không chỉ cộng điểm |
-| **Session/context** | Session mới, token age, device binding thất bại, assurance xuống thấp | Cần xét token/session lifecycle và caching |
-| **Threat intelligence** | IOC, domain/IP độc hại, credential exposure alert | Dữ liệu có thể sai hoặc hết hạn |
-| **Workload/service** | CI job từ nhánh lạ, cloud key tạo ngoài chuẩn, trust mở rộng | Không phải mọi identity đều có MFA tương tác |
-| **Control health** | IdP/EDR/SIEM đang lỗi, dữ liệu không đầy đủ | Không đồng nhất thiếu tín hiệu với “an toàn” |
-| **Business transaction** | Sửa tài khoản ngân hàng, vượt hạn mức, thay người phê duyệt | Cần chính sách nghiệp vụ độc lập |
+| **Identity/account** | Newly created account, password reset, recent role elevation, pending Leaver | Lifecycle events are not compromise by themselves |
+| **Authentication** | Multiple failures, unfamiliar sign-in, MFA reset, phishing-resistant MFA | MFA success does not prove every action is legitimate |
+| **Credential** | Exposed key, suspected token replay, overdue secret rotation | Credential status must be checked from a trusted source |
+| **Device posture** | Managed/unmanaged, patch level, device compliance, EDR alert | Device signals can be stale or inaccurate |
+| **Network/IP** | IP reputation, proxy/Tor/VPN signal, new ASN, unusual source | Legitimate NAT/VPN can cause false alerts |
+| **Geo/travel** | New access region, physically implausible travel speed | GeoIP is only an estimate; check VPN/proxy |
+| **Behavior/UEBA** | Rare access pattern, unusual hours, download spike | Models are easily skewed by job changes |
+| **Application/resource** | Sensitive data, admin action, cross-tenant request | Action risk differs from identity risk |
+| **Authorization/SoD** | Self-approval, role conflict, direct grant outside IGA | May be a policy hard deny, not just points added |
+| **Session/context** | New session, token age, failed device binding, downgraded assurance | Consider token/session lifecycle and caching |
+| **Threat intelligence** | IOC, malicious domain/IP, credential exposure alert | Data can be wrong or expired |
+| **Workload/service** | CI job from unusual branch, non-standard cloud key creation, broadened trust | Not all identities have interactive MFA |
+| **Control health** | IdP/EDR/SIEM failing, incomplete data | Never equate missing signals with "safe" |
+| **Business transaction** | Bank account edit, exceeding limit, changing approver | Requires independent business policy |
 
-## 4. Tín hiệu liên quan danh tính và vòng đời
+## 4. Identity- and lifecycle-related signals
 
-Một account không tồn tại ngoài thời gian. JML và entitlement changes có thể làm biến đổi ngữ cảnh rủi ro:
+An account does not exist outside of time. JML and entitlement changes alter the risk context:
 
-- Joiner vừa được tạo account, chưa hoàn thành enrollment bắt buộc.
-- Mover chuyển từ role maker sang checker nhưng direct grant cũ chưa được thu hồi.
-- Leaver có hiệu lực nhưng target account vẫn enabled.
-- User được cấp role admin ngoài access request.
-- Một privileged group membership vừa bị thay đổi.
-- Account được phục hồi sau disable mà thiếu approval.
-- Owner của service identity đã nghỉ, credential không được rotate.
+- A Joiner's account was just created, not yet completing mandatory enrollment.
+- A Mover switched from maker to checker role, yet the old direct grant was not revoked.
+- A Leaver took effect, yet the target account remains enabled.
+- A user received an admin role outside an access request.
+- A privileged group membership was recently modified.
+- An account was re-enabled after disable without approval.
+- The owner of a service identity departed, and credentials were not rotated.
 
-### 4.1. Phân biệt trạng thái có thẩm quyền và suy đoán
+### 4.1. Distinguishing authoritative state from heuristics
 
-**HR Leaver effective** có thể là **trạng thái lifecycle có thẩm quyền** bắt buộc chặn quyền theo policy. Nó không nên chỉ tăng risk score một chút rồi vẫn cho đăng nhập nếu nghĩa vụ offboarding yêu cầu Deny.
+**HR Leaver effective** can be an **authoritative lifecycle state** requiring access denial per policy. It should not merely nudge a risk score slightly higher and still permit sign-in if offboarding obligations require Deny.
 
-Tương tự:
-- SoD violation đã được policy xác định có thể là **hard constraint**.
-- Role ngoài scope có thể bị từ chối độc lập với điểm rủi ro.
-- User chưa được provisioning hợp lệ thì không thể dùng “risk thấp” để được cấp quyền.
+Similarly:
+- Policy-defined SoD violations can be **hard constraints**.
+- Out-of-scope roles can be denied independently of risk scores.
+- A user not validly provisioned cannot use "low risk" to be granted permissions.
 
-Risk-based access là **kiểm soát bổ sung**, không được biến điều kiện bắt buộc thành lựa chọn tùy điểm.
+Risk-based access is an **additive control** and must never turn mandatory conditions into score-weighted options.
 
-### 4.2. Dữ liệu JML phải có phiên bản
+### 4.2. JML data must be versioned
 
-Một event `Mover approved` đến sau khi Leaver đã có hiệu lực không được kích hoạt lại quyền. Pipeline risk signal cần giữ:
-- `identityId` ổn định.
+A `Mover approved` event arriving after a Leaver has taken effect must not reactivate permissions. The risk signal pipeline must retain:
+- Stable `identityId`.
 - `sourceEventId`, `effectiveAt`.
-- Version/generation quan hệ nhân sự.
-- Mốc xử lý và nguồn.
-- Trạng thái hiện hành có thẩm quyền.
+- HR relationship version/generation.
+- Processing timestamp and source.
+- Current authoritative state.
 
-## 5. Authentication signals: Password, SSO và MFA
+## 5. Authentication signals: Password, SSO, and MFA
 
-Các tín hiệu phổ biến:
+Common signals:
 
-| Signal | Quan sát | Cách hiểu phù hợp |
+| Signal | Observation | Appropriate interpretation |
 | --- | --- | --- |
-| `failedLoginBurst` | Nhiều login failure trong thời gian ngắn | Có thể password spray, user quên mật khẩu, lỗi client |
-| `newAuthenticatorEnrolled` | Thêm factor mới | Có thể onboarding hợp lệ hoặc takeover |
-| `recentMfaReset` | Reset factor gần đây | Cần xem approval và phương thức recovery |
-| `phishingResistantMfa` | Phiên vừa đạt assurance mạnh | Giảm một số rủi ro, không miễn kiểm tra quyền |
-| `sessionAge` | Thời gian từ lần xác thực | Cần xem action sensitivity và policy |
-| `idpSignInRisk` | IdP phát hiện dấu hiệu bất thường | Là kết quả nguồn, cần provenance/confidence |
-| `tokenReplaySuspected` | Dấu hiệu token được tái sử dụng bất thường | Cần containment và xác minh |
-| `federationTrustChanged` | Issuer/trust policy thay đổi | Có thể hợp lệ nhưng cần thẩm định |
+| `failedLoginBurst` | Many login failures in a short window | Could be password spray, forgotten password, client bug |
+| `newAuthenticatorEnrolled` | New factor added | Could be legitimate onboarding or takeover |
+| `recentMfaReset` | Recent factor reset | Check approvals and recovery method |
+| `phishingResistantMfa` | Session recently achieved strong assurance | Reduces certain risks; does not waive permission checks |
+| `sessionAge` | Time since authentication | Evaluate against action sensitivity and policy |
+| `idpSignInRisk` | IdP detected anomaly signs | Source output; requires provenance/confidence |
+| `tokenReplaySuspected` | Signs of abnormal token reuse | Requires containment and verification |
+| `federationTrustChanged` | Issuer/trust policy altered | May be valid but requires validation |
 
-### 5.1. MFA không phải thuốc chữa mọi rủi ro
+### 5.1. MFA is not a cure-all for every risk
 
-Nếu người dùng vừa bị chiếm session, yêu cầu step-up có thể hữu ích tùy cơ chế ràng buộc, nhưng:
-- Attacker có thể thực hiện MFA fatigue.
-- Factor reset có thể bị lạm dụng.
-- Một session cookie bị đánh cắp có thể bỏ qua luồng login nếu backend không enforce lại.
-- Xác thực thành công không cho phép bypass SoD hoặc resource authorization.
+If a user's session was just hijacked, requesting step-up can help depending on binding mechanisms, however:
+- Attackers can perform MFA fatigue.
+- Factor reset can be abused.
+- A stolen session cookie can bypass the login flow if the backend does not re-enforce.
+- Successful authentication does not allow bypassing SoD or resource authorization.
 
-Với hành động rủi ro cao, ưu tiên **phương thức chống phishing và xác thực gắn với ngữ cảnh** khi có thể; không dùng OTP lặp lại vô hạn như cách phản ứng mặc định.
+For high-risk actions, prioritize **phishing-resistant methods and context-bound authentication** where possible; do not use unlimited repeated OTP prompts as the default response.
 
-### 5.2. Risk signal ở IdP và API không đồng nhất
+### 5.2. Risk signals at IdP and API are not identical
 
-IdP có thể biết đăng nhập từ thiết bị mới; API có thể biết user đang export dữ liệu nhạy cảm. Cần liên kết nhưng không để API tin một risk label do client tự cung cấp.
+The IdP may know about logins from a new device; the API knows the user is exporting sensitive data. Correlation is needed, without letting the API trust a self-supplied risk label from the client.
 
-## 6. Device posture và độ tin cậy của thiết bị
+## 6. Device posture and device trustworthiness
 
-Các tín hiệu có thể gồm:
-- Thiết bị đã đăng ký/được quản lý.
-- Thiết bị đáp ứng compliance policy.
-- Mã hóa ổ đĩa, screen lock, phiên bản OS/patch.
-- EDR có cảnh báo malware.
-- Certificate/attestation hợp lệ.
-- Device identifier liên kết với phiên.
+Signals may include:
+- Registered/managed device.
+- Device meets compliance policy.
+- Disk encryption, screen lock, OS/patch version.
+- EDR malware alerts.
+- Valid certificate/attestation.
+- Device identifier bound to session.
 
-**Device ID là định danh, không phải bằng chứng thiết bị luôn an toàn.** Posture có thể đổi sau lần đánh giá; nguồn dữ liệu có thể offline hoặc báo chậm.
+**A Device ID is an identifier, not proof the device is always safe.** Posture can change after evaluation; data sources may go offline or report late.
 
 ### 6.1. Device freshness
 
-Ví dụ:
-- 09:00: MDM báo device COMPLIANT.
-- 09:10: EDR phát hiện suspicious process.
-- 09:12: App nhận request privilege escalation.
+Example:
+- 09:00: MDM reports device COMPLIANT.
+- 09:10: EDR detects a suspicious process.
+- 09:12: App receives a privilege escalation request.
 
-Nếu hệ thống chỉ cache COMPLIANT từ 09:00 và bỏ cảnh báo EDR, quyết định có thể thiếu thông tin quan trọng. Mỗi signal cần **observedAt, validUntil/TTL và chính sách xử lý khi stale**.
+If the system merely caches COMPLIANT from 09:00 and misses the EDR alert, the decision may lack critical information. Every signal needs **observedAt, validUntil/TTL, and a staleness handling policy**.
 
-### 6.2. Không phân biệt đối xử bằng loại thiết bị đơn giản
+### 6.2. Avoid simplistic discrimination by device type
 
-Một thiết bị cá nhân không mặc định là malware; một thiết bị công ty không mặc định an toàn tuyệt đối. Policy có thể yêu cầu managed device cho **resource nhạy cảm**, nhưng phải giải thích bằng rủi ro và phương án truy cập hợp lệ, không suy đoán về con người từ nhãn thiết bị.
+A personal device does not default to malware; a corporate device does not default to absolute safety. Policies may require managed devices for **sensitive resources**, but should justify this by risk and provide valid access alternatives rather than judging the person from the device label.
 
-## 7. Network, IP reputation và địa lý
+## 7. Network, IP reputation, and geography
 
-Tín hiệu mạng có thể hỗ trợ phát hiện:
-- IP được biết đang phát tán tấn công.
-- Proxy/VPN/Tor exit node theo nguồn phân loại.
-- ASN/đường mạng khác thường.
-- Đăng nhập từ vùng chưa từng quan sát.
-- Hành vi truy cập từ nhiều IP trái với device/session binding.
+Network signals can help detect:
+- IPs known to originate attacks.
+- Proxy/VPN/Tor exit nodes per classification feeds.
+- Unusual ASN/network paths.
+- Logins from previously unobserved regions.
+- Access across multiple IPs contradicting device/session binding.
 
-### 7.1. GeoIP có sai số
+### 7.1. GeoIP has margins of error
 
-Vị trí suy ra từ IP có thể đại diện:
-- Điểm thoát VPN.
-- Cloud proxy.
-- Nhà cung cấp di động.
-- NAT tập trung.
-- Vị trí đăng ký IP, không phải thiết bị vật lý.
+Location inferred from an IP may represent:
+- A VPN exit point.
+- A cloud proxy.
+- A mobile carrier.
+- Centralized NAT.
+- IP registration location, not the physical device.
 
-Do đó **không kết luận “người này đang ở quốc gia X” chỉ dựa vào GeoIP**. Cần mô tả đó là *location estimate* kèm nguồn, thời điểm và confidence.
+Therefore **never conclude "this person is in country X" from GeoIP alone**. Represent it as a *location estimate* with source, timestamp, and confidence.
 
 ### 7.2. Impossible travel
 
-Một hệ thống có thể tính **tốc độ di chuyển suy ra** giữa hai login:
+A system can compute **implied travel speed** between two logins:
 
 \[
 v = \frac{d(\text{location}_1,\text{location}_2)}{\Delta t}
 \]
 
-Trong đó `d` là khoảng cách ước lượng và `Δt` là chênh lệch thời gian. Nếu tốc độ vượt ngưỡng tương ứng với policy, có thể phát `impossibleTravelSuspected`.
+Where `d` is estimated distance and `Δt` is time difference. If speed exceeds a policy threshold, `impossibleTravelSuspected` may be emitted.
 
-**Nhưng ngưỡng này không thể dùng như kết luận chắc chắn**, vì:
-- IP geolocation có thể sai.
-- User đang dùng VPN hoặc proxy.
-- Hai login có thể qua cùng SSO broker nhưng log ghi IP trung gian.
-- Có thể có service automation dùng account không đúng cách.
-- Độ lệch đồng hồ và ingest delay làm sai thứ tự sự kiện.
+**However, this threshold cannot serve as conclusive proof**, because:
+- IP geolocation can be wrong.
+- The user may be using a VPN or proxy.
+- Both logins may traverse the same SSO broker while logs capture an intermediary IP.
+- Misused service automation may run under the account.
+- Clock skew and ingest delay can reorder events.
 
-Tín hiệu cần được kết hợp với **device binding, session lineage, known corporate egress, MFA và activity pattern**.
+The signal must be combined with **device binding, session lineage, known corporate egress, MFA, and activity patterns**.
 
-### 7.3. IP reputation là tín hiệu có thời hạn
+### 7.3. IP reputation is a time-bounded signal
 
-Một IP có thể đổi chủ hoặc đổi mức rủi ro. IOC không nên có TTL vô hạn; phải lưu feed source, version, confidence và observedAt.
+An IP can change owners or risk levels. IOCs should not have infinite TTLs; store feed source, version, confidence, and observedAt.
 
-## 8. Hành vi người dùng và UEBA
+## 8. User behavior and UEBA
 
-**User and Entity Behavior Analytics (UEBA)** tìm sai khác giữa hoạt động hiện tại và baseline. Ví dụ:
-- Số lượng resource truy xuất tăng mạnh.
-- Lần đầu truy cập một nhóm dữ liệu.
-- Download lớn ngoài thời gian thường thấy.
-- Hành vi admin sau nhiều tháng chỉ đọc.
-- Nhiều API 403/404 trên các object khác nhau.
-- Trình tự gọi API hiếm gặp.
-- Một account/service identity hoạt động đồng thời ở các vùng khác nhau.
+**User and Entity Behavior Analytics (UEBA)** looks for deviations between current activity and baselines. Examples:
+- Sharp spike in accessed resources.
+- First-time access to a data group.
+- Large downloads outside typical hours.
+- Admin behavior after months of read-only use.
+- Multiple API 403/404s across different objects.
+- Rare API call sequences.
+- One account/service identity active simultaneously in different regions.
 
-### 8.1. “Bất thường” không bằng “độc hại”
+### 8.1. "Anomalous" does not equal "malicious"
 
-Một nhân viên mới Joiner, Mover hoặc tham gia incident có thể hành động khác trước. Điều này làm mô hình báo anomaly dù công việc hợp lệ. Cần:
-- Baseline theo vai trò/workload và giai đoạn.
-- Context từ lịch thay đổi, change ticket, on-call roster.
-- Mức độ nghiêm trọng của action/resource.
-- Cơ chế nhận feedback sau triage.
-- Đánh giá drift và thay đổi mô hình.
+A new Joiner, Mover, or incident responder may act differently than before, causing models to flag anomalies despite legitimate work. Needed:
+- Role/workload- and phase-appropriate baselines.
+- Context from change calendars, change tickets, and on-call rosters.
+- Severity/impact of the action/resource.
+- Post-triage feedback mechanisms.
+- Evaluation of drift and model updates.
 
 ### 8.2. Cold start
 
-User mới hoặc ứng dụng mới chưa có lịch sử. Không thể coi **không có baseline** là “risk thấp” hoặc “risk cao” một cách máy móc. Nên dùng policy theo role, device, authentication assurance và resource sensitivity trong giai đoạn cold start.
+New users or new applications lack history. **Absence of a baseline** cannot be mechanically treated as "low risk" or "high risk". Policies during cold start should lean on role, device, authentication assurance, and resource sensitivity.
 
 ### 8.3. Avoid feedback loops
 
-Nếu mô hình tự dùng “đã bị chặn bởi risk engine” làm nhãn xác nhận attacker, nó có thể tự củng cố lỗi. Ground truth nên dựa trên **kết luận điều tra và tín hiệu độc lập**, có mức chắc chắn rõ.
+If a model treats "blocked by risk engine" as a confirmed attacker label, it can reinforce its own errors. Ground truth should come from **verified investigation conclusions and independent signals** with clear certainty levels.
 
-## 9. Resource và transaction risk: Mức tác động của hành động
+## 9. Resource and transaction risk: Impact of the action
 
-Rủi ro không chỉ phụ thuộc “ai đang gọi” mà còn “muốn làm gì”.
+Risk depends not just on "who is calling" but also on "what they want to do."
 
-| Action | Nguy cơ/tác động | Kiểm soát thường cân nhắc |
+| Action | Risk/impact | Controls typically considered |
 | --- | --- | --- |
-| Xem dashboard ít nhạy cảm | Thấp | Authentication, authorization cơ sở |
-| Đọc dữ liệu nhân sự nhạy cảm | Cao hơn | Managed device, MFA assurance phù hợp |
-| Export hàng loạt | Có thể cao | Step-up, quota, anomaly detection |
-| Sửa tài khoản ngân hàng nhà cung cấp | Cao | Transaction verification, approval độc lập |
-| Đổi role admin | Cao | PAM/JIT, resource owner approval |
-| Revoke credential của hệ thống | Cao | Dual control hoặc policy khẩn có audit |
-| Disable audit logging | Rất nhạy cảm | Hard deny hoặc quy trình đặc biệt |
-| Khôi phục production | Tác động lớn | Change/incident approval, JIT scope |
+| View low-sensitivity dashboard | Low | Baseline authentication and authorization |
+| Read sensitive HR data | Higher | Managed device, appropriate MFA assurance |
+| Bulk export | Potentially high | Step-up, quotas, anomaly detection |
+| Edit supplier bank account | High | Transaction verification, independent approval |
+| Change admin role | High | PAM/JIT, resource owner approval |
+| Revoke system credentials | High | Dual control or audited emergency procedure |
+| Disable audit logging | Very sensitive | Hard deny or special procedure |
+| Production restore | Major impact | Change/incident approval, JIT scope |
 
-### 9.1. Resource sensitivity phải có nguồn đáng tin
+### 9.1. Resource sensitivity must come from a trusted source
 
-Client không được tự khai `resource.classification=PUBLIC` để giảm risk. Dữ liệu classification phải từ **resource registry, data catalog hoặc hệ thống chính sách có thẩm quyền**.
+Clients must not self-declare `resource.classification=PUBLIC` to lower risk. Classification data must come from an **authoritative resource registry, data catalog, or policy system**.
 
-### 9.2. Transaction SoD là rào cản cứng
+### 9.2. Transaction SoD is a hard barrier
 
-Nếu Bình đã tạo phiếu thanh toán, risk score “LOW” không được cho Bình tự duyệt cùng phiếu khi chính sách maker-checker cấm điều đó. **SoD và business authorization cần được enforced độc lập**.
+If Binh created a payment voucher, a "LOW" risk score must not let Binh self-approve that same voucher when maker-checker policy forbids it. **SoD and business authorization must be enforced independently**.
 
-## 10. Tín hiệu risk cho service identity và non-human account
+## 10. Risk signals for service identities and non-human accounts
 
-Danh tính máy thường không có vị trí cá nhân hoặc MFA tương tác. Các tín hiệu phù hợp hơn gồm:
+Machine identities usually lack personal location or interactive MFA. More suitable signals include:
 
-- Service principal vừa được tạo ngoài IaC hoặc workflow đăng ký.
-- Key/certificate sắp hết hạn hoặc rotation quá hạn.
-- API key bị phát hiện trong repository/log.
-- Workload federation trust có subject/audience rộng bất thường.
-- Token được phát từ repository/branch không hợp lệ.
-- Kubernetes ServiceAccount dùng ngoài namespace được dự kiến.
-- CI/CD job dùng production credential từ pipeline thử nghiệm.
-- Workload tăng đột ngột quyền cloud IAM.
-- Service identity có owner Leaver hoặc workload đã decommission.
-- API pattern lệch mục đích: collector read-only bắt đầu gọi delete.
-- Một key được dùng từ nhiều workload không khai báo.
-- App-only token thực thi hành động theo user không có quyền.
+- Service principal newly created outside IaC or registration workflows.
+- Expiring keys/certificates or overdue rotation.
+- API key detected in a repository/log.
+- Workload federation trust with abnormally broad subject/audience.
+- Token issued from an unauthorized repository/branch.
+- Kubernetes ServiceAccount used outside expected namespace.
+- CI/CD job using production credentials from a test pipeline.
+- Sudden escalation of cloud IAM permissions on a workload.
+- Service identity with a Leaver owner or decommissioned workload.
+- API pattern deviating from purpose: read-only collector starts calling delete.
+- A key used across multiple undeclared workloads.
+- App-only token acting on behalf of an unauthorized user.
 
-### 10.1. Phân biệt credential và principal
+### 10.1. Distinguishing credentials from principals
 
-Một principal có thể có nhiều API keys. Key A bị nghi lộ không có nghĩa principal khác mặc định cũng bị lộ, nhưng cần đánh giá:
-- Tất cả credentials và consumers của principal.
-- Quyền gán cho principal.
-- Token/session dẫn xuất.
-- Owner và workload.
-- Có thể tách/revoke key nào mà không phá dịch vụ.
+One principal may have multiple API keys. Suspected exposure of Key A does not automatically mean other keys or principals are compromised, yet requires evaluating:
+- All credentials and consumers of the principal.
+- Permissions assigned to the principal.
+- Derived tokens/sessions.
+- Owner and workload.
+- Which key can be isolated/revoked without breaking service.
 
-### 10.2. Không dùng “impossible travel” cho robot theo logic người
+### 10.2. Do not apply human "impossible travel" logic to bots
 
-Một workload chạy nhiều region cùng lúc có thể là bình thường. Với service identity, baseline nên theo **deployment topology, expected issuer, pipeline identity và resource scope**, không theo quãng đường di chuyển của nhân viên.
+A workload running concurrently across multiple regions can be completely normal. For service identities, baselines should follow **deployment topology, expected issuer, pipeline identity, and resource scope**, rather than employee travel distance.
 
-### 10.3. Workload attestation có giới hạn
+### 10.3. Limitations of workload attestation
 
-Token OIDC hợp lệ từ CI có thể chứng minh nguồn phát token theo trust policy, nhưng không tự bảo đảm mã trong job an toàn hoặc permission không quá rộng. Cần kiểm tra repository/environment, artifact provenance và approval khi action nhạy cảm.
+A valid OIDC token from CI can prove token origin per trust policy, but does not guarantee job code is safe or permissions are not overly broad. Verify repository/environment, artifact provenance, and approvals for sensitive actions.
 
-## 11. Thu thập và chuẩn hóa risk signal
+## 11. Collecting and normalizing risk signals
 
-Một risk engine có thể nhận dữ liệu từ:
+A risk engine can ingest data from:
 - HRIS/lifecycle.
 - IdP/SSO, MFA.
 - MDM/EDR.
 - SIEM/threat intelligence.
-- API gateway và application audit.
-- IGA/entitlement registry.
+- API gateways and application audits.
+- IGA/entitlement registries.
 - PAM/JIT.
-- Cloud IAM và secret manager.
-- CI/CD/workload platform.
-- Resource catalog/data classification.
+- Cloud IAM and secret managers.
+- CI/CD/workload platforms.
+- Resource catalogs/data classification.
 
 ```mermaid
 flowchart LR
@@ -356,49 +356,49 @@ flowchart LR
     AUD --> F[Review and tuning]
 ```
 
-### 11.1. Mỗi nguồn có thẩm quyền khác nhau
+### 11.1. Each source has different authority
 
-| Thuộc tính | Nguồn nên ưu tiên | Cảnh báo |
+| Attribute | Preferred source | Warning |
 | --- | --- | --- |
-| HR relationship/effective date | HRIS hoặc lifecycle registry đã duyệt | Không dùng địa chỉ email như trạng thái HR |
-| Authentication assurance | IdP/authenticator có thẩm quyền | Không nhận từ client body |
-| Device compliance | MDM/EDR đã xác thực | Posture có thể stale |
-| Threat indicators | Feed được đánh giá, SOC analysis | IOC có false positive |
+| HR relationship/effective date | Approved HRIS or lifecycle registry | Do not use email address as HR status |
+| Authentication assurance | Authoritative IdP/authenticator | Do not accept from client body |
+| Device compliance | Verified MDM/EDR | Posture can be stale |
+| Threat indicators | Evaluated feeds, SOC analysis | IOCs have false positives |
 | Roles/entitlements | IAM/target grants | Desired ≠ effective |
-| Resource sensitivity | Data/resource catalog | Không tin query param |
-| Business approval | Workflow approval/case registry | Ticket ID do client gửi chưa chứng minh approval |
-| API activity | PEP/resource server audit | Chưa chắc có mọi endpoint |
-| Workload trust | Cloud IAM/CI issuer/registry | Không chỉ tin tên repository |
-| Risk engine health | Monitoring/control-plane telemetry | Thiếu dữ liệu không là risk thấp |
+| Resource sensitivity | Data/resource catalog | Do not trust query params |
+| Business approval | Approval workflow/case registry | Client-sent Ticket ID does not prove approval |
+| API activity | PEP/resource server audit | May not cover every endpoint |
+| Workload trust | Cloud IAM/CI issuer/registry | Do not trust repository name alone |
+| Risk engine health | Monitoring/control-plane telemetry | Missing data is not low risk |
 
-### 11.2. Risk signal không phải raw data dump
+### 11.2. Risk signals are not raw data dumps
 
-Không gửi toàn bộ HR record, EDR process tree hoặc raw request body tới risk engine chỉ để tính một thuộc tính. Có thể gửi **normalized signal** và **reference** tới nguồn được bảo vệ, kết hợp phân quyền và retention phù hợp.
+Do not send entire HR records, EDR process trees, or raw request bodies to a risk engine just to compute one attribute. Send **normalized signals** and **references** to protected sources, combined with proper access controls and retention.
 
-## 12. Mô hình dữ liệu risk signal
+## 12. Risk signal data model
 
-Một signal record nên có **ngữ nghĩa, phạm vi, nguồn gốc, thời gian, độ tin cậy**:
+A signal record should capture **semantics, scope, provenance, time, and confidence**:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `signalId` | ID duy nhất để dedupe/audit |
-| `signalType` | Loại tín hiệu có định nghĩa rõ |
-| `subjectRef` | Human/service identity ID ổn định |
-| `sessionId / requestId` | Phạm vi phiên hoặc yêu cầu |
-| `deviceRef / workloadRef` | Nguồn device/workload nếu phù hợp |
-| `resourceRef` | Tài nguyên liên quan |
-| `sourceSystem` | Nguồn phát có thẩm quyền |
-| `observedAt` | Khi sự kiện thực sự quan sát |
-| `ingestedAt` | Khi nhận vào pipeline |
-| `validUntil` | Giới hạn dùng signal trong quyết định |
-| `severity / confidence` | Mức rủi ro gợi ý và độ chắc chắn |
-| `sourceTrustLevel` | Độ tin cậy được gán cho nguồn |
-| `evidenceRef` | Tham chiếu tới bằng chứng, không chứa secret |
-| `schemaVersion` | Phiên bản hợp đồng dữ liệu |
-| `correlationId` | Liên kết sự kiện |
-| `evaluationContext` | Thiết bị/tenant/env/case scope được phép sử dụng |
+| `signalId` | Unique ID for dedupe/audit |
+| `signalType` | Clearly defined signal type |
+| `subjectRef` | Stable human/service identity ID |
+| `sessionId / requestId` | Session or request scope |
+| `deviceRef / workloadRef` | Device/workload source if applicable |
+| `resourceRef` | Related resource |
+| `sourceSystem` | Authoritative emitting source |
+| `observedAt` | When event was actually observed |
+| `ingestedAt` | When received into pipeline |
+| `validUntil` | Limit for using signal in decisions |
+| `severity / confidence` | Suggested risk level and certainty |
+| `sourceTrustLevel` | Trust level assigned to source |
+| `evidenceRef` | Reference to evidence, without secrets |
+| `schemaVersion` | Data contract version |
+| `correlationId` | Event linkage |
+| `evaluationContext` | Permitted device/tenant/env/case scope |
 
-### 12.1. JSON minh họa
+### 12.1. Illustrative JSON
 
 ```json
 {
@@ -419,151 +419,151 @@ Một signal record nên có **ngữ nghĩa, phạm vi, nguồn gốc, thời gi
 }
 ```
 
-Dữ liệu và TTL đều **minh họa**, không phải quy định hay mặc định chuẩn. Thời hạn rủi ro của MFA reset phải được chọn theo threat model, risk appetite và kết quả đánh giá thực tế.
+Both the data and TTL are **illustrative**, not rules or standard defaults. The risk validity window for an MFA reset must be chosen based on threat model, risk appetite, and actual evaluation results.
 
-### 12.2. Không để client tự chọn risk
+### 12.2. Do not let clients choose their own risk
 
-Một HTTP header như `X-Risk-Level: LOW` từ client không thể là nguồn tin cậy. Risk claims nếu được truyền giữa gateway và backend cần có **kênh tin cậy, kiểm tra issuer/audience/expiry hoặc chứng thực thích hợp**, và không cho client chèn đè.
+An HTTP header like `X-Risk-Level: LOW` from a client cannot be a trusted source. Risk claims passed between gateway and backend require **trusted channels, signed tokens with proper `issuer/audience/expiry`, or equivalent trust verification**, preventing client injection or override.
 
-## 13. Chất lượng tín hiệu: Freshness, confidence, coverage
+## 13. Signal quality: Freshness, confidence, and coverage
 
-Ba câu hỏi không thể bỏ qua:
+Three questions cannot be skipped:
 
-1. **Freshness:** Tín hiệu còn phản ánh tình trạng hiện tại không?
-2. **Confidence:** Tín hiệu được xác nhận tới mức nào?
-3. **Coverage:** Hệ thống đã quan sát đủ nguồn cần thiết chưa?
+1. **Freshness:** Does the signal still reflect current state?
+2. **Confidence:** To what degree is the signal confirmed?
+3. **Coverage:** Has the system observed enough required sources?
 
-| Tình huống | Diễn giải phù hợp |
+| Situation | Appropriate interpretation |
 | --- | --- |
-| EDR báo COMPLIANT 2 ngày trước | Có thể stale; không dùng như posture hiện tại |
-| GeoIP báo quốc gia mới | Confidence không tuyệt đối |
-| IdP xác nhận user DISABLED | Trạng thái có thẩm quyền cho identity |
-| SIEM không thấy attack event | Có thể thiếu log, không đồng nghĩa an toàn |
-| Threat intel indicator chưa cập nhật | Cần xem TTL/feed freshness |
-| SCIM revoke requested nhưng target timeout | Không rõ effective access |
-| Ứng dụng không báo session activity | UNKNOWN thay vì “no active session” |
-| Device vừa bị quarantine | Cần cập nhật ngay signal store/policy cache |
+| EDR reported COMPLIANT 2 days ago | Likely stale; do not use as current posture |
+| GeoIP reports a new country | Confidence is not absolute |
+| IdP confirms user DISABLED | Authoritative identity state |
+| SIEM shows no attack events | Could be missing logs, not necessarily safe |
+| Threat intel indicator un-updated | Check TTL/feed freshness |
+| SCIM revoke requested but target timed out | Effective access is unknown |
+| App does not report session activity | UNKNOWN rather than "no active session" |
+| Device just quarantined | Immediately update signal store/policy cache |
 
-### 13.1. Signal state khi thiếu hoặc quá hạn
+### 13.1. Signal states when missing or expired
 
-Có thể dùng:
+Can use:
 
-- `PRESENT_VALID`: hiện có và còn đủ điều kiện sử dụng.
-- `PRESENT_STALE`: có dữ liệu nhưng quá hạn.
-- `MISSING_EXPECTED`: đáng lẽ phải có nhưng chưa nhận.
-- `NOT_APPLICABLE`: không phù hợp loại subject/action.
-- `SOURCE_UNAVAILABLE`: connector/nguồn lỗi.
-- `CONFLICTING`: nhiều nguồn có kết quả đối nghịch.
-- `UNVERIFIED`: chưa xác minh provenance.
+- `PRESENT_VALID`: present and eligible for use.
+- `PRESENT_STALE`: data exists but is expired.
+- `MISSING_EXPECTED`: expected but not yet received.
+- `NOT_APPLICABLE`: inapplicable to subject/action type.
+- `SOURCE_UNAVAILABLE`: connector/source failure.
+- `CONFLICTING`: multiple sources yield contradictory results.
+- `UNVERIFIED`: provenance not verified.
 
-**MISSING không nên được mã hóa thành “0 điểm rủi ro” theo mặc định**. Nó là trạng thái riêng cần policy xử lý.
+**MISSING must not be encoded as "0 risk points" by default**. It is a distinct state requiring policy handling.
 
-### 13.2. Confidence không giống severity
+### 13.2. Confidence is not severity
 
-Một feed báo “IP có liên hệ với botnet” có thể rất nghiêm trọng nếu đúng, nhưng confidence thấp. Ngược lại, “thiết bị chưa đạt một yêu cầu patch nhỏ” có thể confidence cao nhưng tác động thấp với resource ít nhạy cảm.
+A feed reporting "IP linked to botnet" could be very severe if true, yet have low confidence. Conversely, "device missing a minor patch" might have high confidence yet low impact for low-sensitivity resources.
 
-## 14. Thời hạn hiệu lực và giảm trọng số theo thời gian
+## 14. Validity periods and time decay
 
-Nhiều signals giảm giá trị theo thời gian:
-- Đăng nhập từ mạng lạ hôm nay khác mạng lạ một năm trước.
-- Password reset hôm qua khác password reset cách sáu tháng.
-- IOC được cập nhật mỗi giờ có TTL khác HR Leaver.
-- Device posture cần xác minh liên tục hơn role catalog.
+Many signals lose value over time:
+- Login from an unfamiliar network today differs from one a year ago.
+- Password reset yesterday differs from one six months ago.
+- An hourly updated IOC has a different TTL than an HR Leaver.
+- Device posture requires more continuous verification than a role catalog.
 
-Một mô hình tham khảo cho **signal tạm thời**:
+A reference model for **transient signals**:
 
 \[
 w_{\text{effective}}(t) = w_0 \cdot e^{-\lambda (t-t_0)}
 \]
 
-Với `w0` là trọng số ban đầu, `t0` là mốc quan sát, `λ` là tham số decay được hiệu chỉnh. Đây là **ví dụ toán học**, không phải công thức chuẩn cho mọi rủi ro.
+Where `w0` is initial weight, `t0` is observation time, and `λ` is a calibrated decay parameter. This is a **mathematical example**, not a universal formula for all risks.
 
-**Không áp decay để làm nhẹ hard constraint** như Leaver đã có hiệu lực, credential đã revoked hoặc role không được phép. Các điều kiện đó phải được đánh giá theo **trạng thái hiện hành**, không tự “hết rủi ro” vì thời gian trôi qua.
+**Do not apply decay to soften hard constraints** such as an effective Leaver, revoked credential, or disallowed role. Those conditions must be evaluated on **current state**, never "expiring their risk" as time passes.
 
 ### 14.1. Temporal validity
 
-Có thể cần cả:
-- `observedAt`: khi hiện tượng xảy ra.
-- `validFrom/validUntil`: cửa sổ có ý nghĩa.
-- `ingestedAt`: khi hệ thống biết.
-- `effectiveAt`: khi HR/policy có hiệu lực.
-- `evaluatedAt`: thời điểm quyết định.
+May require all of:
+- `observedAt`: when the phenomenon occurred.
+- `validFrom/validUntil`: meaningful validity window.
+- `ingestedAt`: when the system learned of it.
+- `effectiveAt`: when HR/policy takes effect.
+- `evaluatedAt`: decision time.
 
-Không chỉ dựa vào thứ tự sự kiện đến queue; các nguồn có thể gửi trễ hoặc đảo thứ tự.
+Do not rely solely on queue arrival order; sources can deliver late or out of order.
 
-## 15. Kết hợp tín hiệu: Tránh cộng điểm máy móc
+## 15. Combining signals: Avoiding mechanical point addition
 
-Một ví dụ scoring **minh họa để học**:
+An **illustrative scoring example for learning**:
 
-| Feature | Điểm gợi ý |
+| Feature | Suggested points |
 | --- | ---: |
-| Session vừa được xác thực mạnh từ managed device | 0 |
-| Nguồn IP mới chưa được xác nhận | +15 |
+| Session recently strongly authenticated from managed device | 0 |
+| Unverified new source IP | +15 |
 | Recent MFA reset | +25 |
-| Device posture không đáp ứng policy | +30 |
-| Privileged action trên production | +20 |
-| Tín hiệu credential exposure có confidence cao | +50 |
+| Device posture fails policy | +30 |
+| Privileged action on production | +20 |
+| High-confidence credential exposure signal | +50 |
 
-Nếu tổng từ 0–100, risk engine có thể ánh xạ:
+If summed from 0–100, a risk engine might map:
 - 0–29: LOW.
 - 30–59: MEDIUM.
 - 60–79: HIGH.
 - 80–100: CRITICAL.
 
-**Các số và ngưỡng trên chỉ minh họa cơ chế**, không đủ cơ sở đưa thẳng vào production. Các tín hiệu có quan hệ với nhau, ảnh hưởng khác nhau theo action và cần calibration bằng dữ liệu thực.
+**These numbers and thresholds only illustrate the mechanism** and are insufficient for direct production use. Signals correlate with one another, affect actions differently, and need calibration with real data.
 
-### 15.1. Đếm trùng tín hiệu có cùng nguyên nhân
+### 15.1. Double-counting signals with the same root cause
 
-Ví dụ:
-- IP mới.
-- Quốc gia mới.
-- ASN mới.
+Example:
+- New IP.
+- New country.
+- New ASN.
 - Impossible travel.
 
-Cả bốn có thể do **một VPN mới**. Cộng đủ điểm như bốn bằng chứng độc lập sẽ phóng đại risk. Nên nhóm theo **causal origin**, xét tương quan và sử dụng nguồn bổ sung như device binding.
+All four may stem from **a single new VPN**. Adding full points as four independent pieces of evidence exaggerates risk. Group by **causal origin**, account for correlation, and use supplementary sources like device binding.
 
-### 15.2. Không lấy trung bình khi tồn tại điều kiện cấm
+### 15.2. Do not average when prohibiting conditions exist
 
-Nếu user Leaver đã có hiệu lực và account phải disable, mười tín hiệu “trusted device” không được làm trung bình thành Permit. Nên thiết kế:
-1. Kiểm tra **hard deny/eligibility**.
-2. Kiểm tra subject/resource/action authorization.
-3. Đánh giá contextual risk trong trường hợp còn đủ điều kiện.
-4. Áp controls như step-up/limit/review.
+If a Leaver user is effective and the account must be disabled, ten "trusted device" signals must not average out to Permit. Design order:
+1. Check **hard deny/eligibility**.
+2. Check subject/resource/action authorization.
+3. Evaluate contextual risk when still eligible.
+4. Apply controls like step-up/limit/review.
 
 ### 15.3. Calibration
 
-Điểm 80 không tự có nghĩa “80% xác suất bị tấn công”. Muốn diễn giải xác suất cần **mô hình được hiệu chuẩn**, validation dataset, metric và cách kiểm thử phù hợp. Mức LOW/MEDIUM/HIGH có thể chỉ là **nhãn policy**.
+A score of 80 does not automatically mean "80% probability of attack." Probability interpretation requires a **calibrated model**, validation datasets, metrics, and proper testing. Levels LOW/MEDIUM/HIGH may simply be **policy labels**.
 
-## 16. Từ tín hiệu tới quyết định: Policy và hành động
+## 16. From signals to decisions: Policies and actions
 
-Một risk policy nên rõ cả **subject eligibility, entitlement, resource sensitivity, confidence và risk level**.
+A risk policy should clarify **subject eligibility, entitlement, resource sensitivity, confidence, and risk level**.
 
-| Điều kiện | Hành động có thể phù hợp | Lưu ý |
+| Condition | Potentially appropriate action | Notes |
 | --- | --- | --- |
-| Không có entitlement | **Deny** | Không xem điểm rủi ro để “bù quyền” |
-| User Leaver đã có hiệu lực | **Deny / revoke** theo policy | Lifecycle constraint |
-| Risk thấp, action thông thường | Permit nếu authorized | Vẫn audit và resource check |
-| Risk trung bình, session assurance thấp | Step-up MFA | Xem rủi ro và khả năng MFA |
-| Device posture không đạt, data nhạy cảm | Chặn hoặc chỉ cho limited mode | Không phải lúc nào MFA đủ |
-| Risk cao + hành động privileged | Deny, JIT/reapproval hoặc SOC review | Theo risk appetite |
-| Credential exposure confirmed | Revoke/contain session | Không chỉ gửi cảnh báo |
-| SoD hard conflict | Deny và finding | Không thể bỏ qua vì risk thấp |
-| Source risk unavailable | Policy fallback theo sensitivity | Không mặc định Permit |
-| Emergency recovery được ủy quyền | Luồng break-glass riêng có audit | Không bypass tự do |
+| Missing entitlement | **Deny** | Do not check risk score to "compensate permissions" |
+| Effective Leaver user | **Deny / revoke** per policy | Lifecycle constraint |
+| Low risk, normal action | Permit if authorized | Still audit and check resources |
+| Medium risk, low session assurance | Step-up MFA | Assess risk and MFA capability |
+| Non-compliant device posture, sensitive data | Block or limited mode only | MFA is not always enough |
+| High risk + privileged action | Deny, JIT/reapproval, or SOC review | Per risk appetite |
+| Confirmed credential exposure | Revoke/contain session | Do not merely alert |
+| Hard SoD conflict | Deny and log finding | Cannot bypass due to low risk |
+| Risk source unavailable | Policy fallback per sensitivity | Do not default to Permit |
+| Authorized emergency recovery | Dedicated audited break-glass flow | No arbitrary bypass |
 
-### 16.1. “Step-up” là một kết quả, không phải permission
+### 16.1. "Step-up" is an outcome, not a permission
 
-**Step-up MFA** xác minh assurance cao hơn. Sau step-up thành công, backend **vẫn phải kiểm tra entitlement, tenant và SoD**. Nếu user không có quyền, không được Permit.
+**Step-up MFA** verifies higher assurance. After step-up succeeds, the backend **must still verify entitlement, tenant, and SoD**. If the user lacks permission, do not Permit.
 
-### 16.2. Adaptive authentication khác dynamic authorization
+### 16.2. Adaptive authentication differs from dynamic authorization
 
-- **Adaptive authentication:** thay đổi yêu cầu xác thực theo risk.
-- **Dynamic authorization:** có thể đổi quyết định cho một action/resource tại mỗi request hoặc thời điểm.
-- **Continuous access evaluation:** tái đánh giá khi session đang tồn tại hoặc khi có sự kiện quan trọng, tùy khả năng IdP/API.
+- **Adaptive authentication:** changes authentication requirements based on risk.
+- **Dynamic authorization:** can change the decision for an action/resource per request or point in time.
+- **Continuous access evaluation:** re-evaluates while a session exists or upon key events, depending on IdP/API capabilities.
 
-Không coi logout/step-up của IdP tự làm mọi access token đã cấp mất hiệu lực ở API.
+Do not assume an IdP logout/step-up automatically invalidates every already-issued access token at APIs.
 
-## 17. Kiến trúc PDP/PEP với Risk Signal Service
+## 17. PDP/PEP architecture with a Risk Signal Service
 
 ```mermaid
 sequenceDiagram
@@ -594,41 +594,41 @@ sequenceDiagram
     PEP->>AUD: Event and policy outcome without secrets
 ```
 
-### 17.1. Nếu risk service lỗi thì sao?
+### 17.1. What if the risk service fails?
 
-Policy cần quy định theo loại action:
-- Với **quyền admin/financial/secret**, có thể chặn hoặc yêu cầu quy trình bảo đảm bổ sung khi thiếu tín hiệu bắt buộc.
-- Với **resource ít nhạy cảm**, có thể dùng fallback có giới hạn, TTL ngắn và audit.
-- Với **dịch vụ cứu hộ thiết yếu**, phải có break-glass route an toàn, được kiểm soát và hậu kiểm.
+Policy must specify behavior by action type:
+- For **admin/financial/secret permissions**, block or require extra assurance workflows when mandatory signals are missing.
+- For **low-sensitivity resources**, bounded fallbacks with short TTL and auditing may be used.
+- For **essential emergency services**, secure, controlled, and post-audited break-glass routes must exist.
 
-**Không có một lựa chọn fail-open/fail-closed tuyệt đối đúng cho mọi hành động**. Tuy nhiên, không được bỏ mọi authorization chỉ vì risk engine không sẵn sàng.
+**There is no single fail-open/fail-closed choice universally right for every action**. However, authorization must never be dropped simply because the risk engine is unavailable.
 
-### 17.2. Chống spoofing trusted context
+### 17.2. Preventing trusted context spoofing
 
-Chỉ trust risk claims được tạo bởi dịch vụ có thẩm quyền qua kết nối bảo vệ, token được ký với `issuer/audience/expiry` đúng hoặc cơ chế truyền tin tương đương. Client không được tự đặt `riskLevel=LOW` hoặc `deviceCompliant=true` rồi được backend tin.
+Only trust risk claims produced by an authoritative service over a protected connection, signed tokens with proper `issuer/audience/expiry`, or equivalent trusted channels. Clients must never set `riskLevel=LOW` or `deviceCompliant=true` and be trusted by the backend.
 
-## 18. Xử lý tín hiệu mâu thuẫn
+## 18. Handling conflicting signals
 
-Ví dụ:
-- MDM báo thiết bị COMPLIANT.
-- EDR báo malware suspicious.
-- IdP ghi session MFA mạnh.
-- Risk feed ghi source IP bất thường.
+Example:
+- MDM reports device COMPLIANT.
+- EDR reports suspicious malware.
+- IdP records strong MFA session.
+- Risk feed notes unusual source IP.
 
-Không đơn giản chọn “nguồn mới nhất” mà bỏ qua **authority và semantics**. Cần:
-1. Xác minh device/session linkage.
-2. So timestamp và phạm vi của từng nguồn.
-3. Đánh giá nguồn nào có thẩm quyền cho thuộc tính nào.
-4. Phân biệt trạng thái device compliance với detection alert.
-5. Ghi `CONFLICTING` nếu chưa giải quyết.
-6. Áp policy dự phòng cho action/resource nhạy cảm.
-7. Mở finding với owner để điều tra dữ liệu.
+Do not simply pick the "newest source" while ignoring **authority and semantics**. Required steps:
+1. Verify device/session linkage.
+2. Compare timestamps and scope of each source.
+3. Determine which source is authoritative for which attribute.
+4. Distinguish device compliance state from detection alerts.
+5. Mark `CONFLICTING` if unresolved.
+6. Apply fallback policy for sensitive actions/resources.
+7. Open a finding with the owner to investigate the data.
 
-**Không “tự trấn an” bằng một tín hiệu tốt để phủ nhận mọi tín hiệu xấu** nếu chúng đo các chiều khác nhau.
+**Do not "reassure yourself" with one good signal to override all bad signals** when they measure different dimensions.
 
-## 19. Quy trình normalize và evaluate có kiểm soát
+## 19. Controlled normalization and evaluation pipeline
 
-Một pipeline hợp lý:
+A sound pipeline:
 
 ```text
 Raw sources
@@ -647,15 +647,15 @@ Enforcement at IdP, gateway or application
    ↓ audit, triage, safe feedback
 ```
 
-### 19.1. Một event không nên được áp cho mọi account có tên giống nhau
+### 19.1. One event should not apply to every account with a similar name
 
-Dùng **canonical identity ID** và native ID có security boundary. Email hoặc display name có thể đổi/tái sử dụng. Device, session và workload bindings phải có nguồn tin cậy, tránh áp signal của người này cho người khác.
+Use **canonical identity IDs** and native IDs with security boundaries. Emails or display names can change/be recycled. Device, session, and workload bindings need trusted sources to avoid attributing one person's signal to another.
 
 ### 19.2. Deduplication
 
-Sự kiện có thể đến nhiều lần qua SIEM và IdP. Deduplicate dựa trên event/source ID và version khi đủ tin cậy. Không xóa các event khác nhau chỉ vì cùng action, vì hai lần thất bại thực sự là hai tín hiệu.
+Events may arrive multiple times via SIEM and IdP. Deduplicate based on event/source ID and version when trustworthy. Do not drop distinct events solely because they share the same action, as two actual failures represent two signals.
 
-## 20. Ví dụ schema của một lần đánh giá rủi ro
+## 20. Example schema of a risk evaluation
 
 ```yaml
 riskEvaluationId: risk-eval-20261123-0901
@@ -701,11 +701,11 @@ decision:
   policyRef: risk-access-policy-v12
 ```
 
-**Đây là YAML minh họa, không phải schema chuẩn**. Không log raw access tokens, password, session cookie, biometric data hay dữ liệu riêng tư thừa. Một hệ thống thật cần định nghĩa trạng thái post-step-up và kết quả cuối tách khỏi quyết định bước đầu.
+**This is illustrative YAML, not a standard schema**. Do not log raw access tokens, passwords, session cookies, biometric data, or unnecessary private data. Real systems need post-step-up states and final outcomes distinct from the initial decision.
 
-## 21. Ví dụ quyết định theo rule, không biến rule thành “AI phán quyết”
+## 21. Rule-based decision example, avoiding "AI verdict"
 
-Có thể dùng policy-as-code/rule engine để có giải thích rõ:
+Policy-as-code/rule engines can provide clear explainability:
 
 ```text
 evaluateAccess(context):
@@ -748,609 +748,609 @@ evaluateAccess(context):
     return PERMIT_WITH_AUDIT("AUTHORIZED_AND_ACCEPTABLE_RISK")
 ```
 
-**Đây là giả mã mô tả kiến trúc**, không dùng thẳng trong production. Kết quả `STEP_UP_OR_REVIEW` cần được thực thi bằng workflow có trạng thái và approval cụ thể. Sau step-up phải **tái đánh giá current policy**; không dùng kết quả cũ làm token cấp quyền vĩnh viễn.
+**This is architectural pseudocode**, not for direct production use. Outcomes like `STEP_UP_OR_REVIEW` must be executed via stateful workflows with concrete approvals. After step-up, **re-evaluate current policy**; do not treat old results as permanent grant tokens.
 
-### 21.1. Bắt buộc có chính sách cho các tín hiệu không áp dụng
+### 21.1. Policies for non-applicable signals are mandatory
 
-Với service principal, không có device GPS hay human MFA có thể là **NOT_APPLICABLE** chứ không phải data source hỏng. Policy phải chọn signal set theo loại subject/workload.
+For a service principal, lacking device GPS or human MFA may be **NOT_APPLICABLE** rather than a broken data source. Policies must select signal sets by subject/workload type.
 
-## 22. Step-up MFA, hạn quyền và session control
+## 22. Step-up MFA, access restriction, and session control
 
-Một số kết quả dựa trên risk:
+Risk-based outcomes:
 
-| Kết quả | Hệ quả thực thi |
+| Outcome | Enforcement consequence |
 | --- | --- |
-| `PERMIT` | Cho action nếu đủ quyền; audit |
-| `STEP_UP` | Yêu cầu chứng minh assurance cao hơn; evaluate lại |
-| `LIMITED_ACCESS` | Chỉ một tập action/resource hẹp, khi chính sách cho |
-| `READ_ONLY_MODE` | Ngăn write/delete nhưng vẫn cho chức năng cần thiết |
-| `DENY` | Chặn request/action |
-| `REVOKE_SESSION` | Chấm dứt session được định danh theo khả năng |
-| `CONTAIN_CREDENTIAL` | Revoke/disable key hoặc token, mở incident |
-| `REVIEW_REQUIRED` | Chờ người có thẩm quyền phê duyệt |
-| `ALERT_ONLY` | Ghi nhận/cảnh báo, không thay quyết định |
-| `EMERGENCY_FLOW` | Sử dụng đường kiểm soát khẩn đặc biệt |
+| `PERMIT` | Allow action if entitled; audit |
+| `STEP_UP` | Require higher assurance proof; re-evaluate |
+| `LIMITED_ACCESS` | Narrow set of actions/resources only, when allowed by policy |
+| `READ_ONLY_MODE` | Block writes/deletes while keeping essential functionality |
+| `DENY` | Block request/action |
+| `REVOKE_SESSION` | Terminate identified session as supported |
+| `CONTAIN_CREDENTIAL` | Revoke/disable key or token, open incident |
+| `REVIEW_REQUIRED` | Await authorized human approval |
+| `ALERT_ONLY` | Record/alert without changing decision |
+| `EMERGENCY_FLOW` | Use dedicated emergency control path |
 
-### 22.1. Điểm quan trọng về access token
+### 22.1. Critical point about access tokens
 
-Nếu access token tự chứa chứa role/claims được API xác minh offline, cập nhật risk score ở IdP có thể **không thay đổi token đó ngay**. Có thể cần:
-- Introspection hoặc server-side session state.
-- Policy enforcement tại API.
-- Token expiry phù hợp.
-- Revocation/deny list theo khả năng.
-- Continuous evaluation hooks nếu nền tảng hỗ trợ.
+If a self-contained access token carries roles/claims verified offline by APIs, updating a risk score at the IdP may **not immediately alter that token**. Potentially required:
+- Introspection or server-side session state.
+- Policy enforcement at the API.
+- Appropriate token expiry.
+- Revocation/deny lists where supported.
+- Continuous evaluation hooks if supported by the platform.
 
-**Không tuyên bố “đã block user” chỉ vì IdP risk level=HIGH** khi resource server vẫn Permit token cũ.
+**Do not claim "user blocked" just because IdP risk level=HIGH** while the resource server still Permits old tokens.
 
-### 22.2. Không gây vòng lặp challenge vô tận
+### 22.2. Avoiding endless challenge loops
 
-Nếu step-up thành công nhưng signal “new network” vẫn giữ risk HIGH, không nên liên tục yêu cầu người dùng MFA mỗi request. Cần policy về **fresh assurance, action sensitivity, challenge cooldown và decision TTL**. Tuy nhiên, cooldown không được vô hiệu các hard constraints mới.
+If step-up succeeds yet a "new network" signal keeps risk HIGH, do not repeatedly prompt the user for MFA on every request. Policy should cover **fresh assurance, action sensitivity, challenge cooldowns, and decision TTLs**. However, cooldowns must never override new hard constraints.
 
-## 23. Risk signal và Joiner
+## 23. Risk signals and Joiners
 
-Với Joiner:
-- Account mới chưa có lịch sử hành vi (**cold start**).
-- MFA enrollment mới.
-- Chưa có device compliance history.
-- Role được cấp lần đầu.
-- Identity proofing có outcome và độ tin cậy riêng.
-- Ngày bắt đầu công việc chưa có hiệu lực.
+For Joiners:
+- New account has no behavioral history (**cold start**).
+- New MFA enrollment.
+- No device compliance history yet.
+- Roles granted for the first time.
+- Identity proofing has its own outcome and confidence.
+- Employment start date not yet effective.
 
-### 23.1. Không gán “suspicious” chỉ vì là người mới
+### 23.1. Do not flag "suspicious" just for being new
 
-Một user mới truy cập hệ thống mới là bình thường. Có thể dựa vào:
+It is normal for a new user to access new systems. Rely on:
 - HR effective date.
-- Phương thức xác minh/activation.
+- Verification/activation method.
 - Managed device.
-- Định nghĩa role baseline.
+- Baseline role definitions.
 - Resource sensitivity.
-- Thời hạn onboarding.
+- Onboarding period.
 
-Nếu `employmentStartAt` chưa đến, cấp quyền phải dựa trên **lifecycle eligibility**, không cần dùng risk model để đoán.
+If `employmentStartAt` has not arrived, granting permissions must follow **lifecycle eligibility**, not risk-model guesses.
 
-### 23.2. Joiner provisioning có race condition
+### 23.2. Joiner provisioning race conditions
 
-Nếu IdP đã phát session nhưng SCIM chưa hoàn tất cập nhật role, cần:
-- Trạng thái `PENDING_PROVISIONING`.
-- Không tự grant rộng từ risk thấp.
+If the IdP issued a session while SCIM has not finished updating roles, apply:
+- `PENDING_PROVISIONING` status.
+- No auto-granting broad permissions from low risk.
 - Audit target readback.
-- Yêu cầu step-up hoặc chặn action cho tới khi entitlement hợp lệ, tùy policy.
+- Require step-up or block actions until entitlements are valid, per policy.
 
-## 24. Risk signal và Mover
+## 24. Risk signals and Movers
 
-Mover có thể tạo:
-- Tổ hợp role cũ/mới vi phạm SoD.
-- Session cũ giữ claim về role trước.
-- Direct SaaS grant chưa bị xóa.
-- User truy cập data của phòng ban cũ.
-- Workload/owner permissions chưa được cập nhật.
+Movers can create:
+- Combinations of old/new roles violating SoD.
+- Old sessions retaining claims for previous roles.
+- Unremoved direct SaaS grants.
+- Users accessing data of former departments.
+- Unupdated workload/owner permissions.
 
-Ví dụ Bình đổi từ Maker sang Checker:
-1. HR có `effectiveAt`.
-2. IAM tính desired entitlements mới.
-3. Quyền Maker cũ phải được thu hồi theo chính sách.
-4. IdP group được gỡ nhưng DB/SaaS direct grant còn.
-5. Risk signal `ENTITLEMENT_DRIFT_AFTER_MOVER` được phát.
-6. API/SoD vẫn phải Deny self-approval.
-7. Workflow khắc phục và readback target cho kết quả `VERIFIED_REVOKED`.
+Example of Binh switching from Maker to Checker:
+1. HR has `effectiveAt`.
+2. IAM computes new desired entitlements.
+3. Old Maker permissions must be revoked per policy.
+4. IdP group is removed, yet DB/SaaS direct grant remains.
+5. Risk signal `ENTITLEMENT_DRIFT_AFTER_MOVER` is emitted.
+6. API/SoD must still Deny self-approval.
+7. Remediation workflow and target readback produce `VERIFIED_REVOKED`.
 
-**Đây không chỉ là login risk**. Một người hoàn toàn hợp lệ vẫn có thể gây rủi ro do quyền tồn dư sau Mover.
+**This is not merely login risk**. A completely legitimate user still poses risks from residual permissions after a Mover event.
 
-## 25. Risk signal và Leaver
+## 25. Risk signals and Leavers
 
-Leaver phát sự kiện có thẩm quyền:
+Leavers emit authoritative events:
 - Employment relationship terminated.
 - Account disable expected.
-- PAM/IdP sessions cần kết thúc.
-- Refresh token/API key/PAT cần xử lý theo loại.
-- Target service/DB/SaaS accounts cần deprovision.
-- Mọi privileged action sau mốc Leaver đáng kiểm tra.
+- PAM/IdP sessions need termination.
+- Refresh tokens/API keys/PATs need handling by type.
+- Target service/DB/SaaS accounts need deprovisioning.
+- Any privileged action after the Leaver timestamp merits inspection.
 
-### 25.1. Không biến Leaver thành một điểm rủi ro “có thể bù”
+### 25.1. Do not turn Leaver into a "compensatable" risk score
 
-Khi policy quy định nhân viên đã hết quan hệ không còn quyền, đây là **hard deny condition**. Mười tín hiệu tốt như managed device, IP quen thuộc và MFA thành công không làm khôi phục eligibility.
+When policy mandates departed employees no longer have access, it is a **hard deny condition**. Ten positive signals like managed device, familiar IP, and successful MFA cannot restore eligibility.
 
-### 25.2. Leaver và session tồn dư
+### 25.2. Leavers and residual sessions
 
-Một tín hiệu `POST_LEAVER_ACCESS_ATTEMPT` có thể nâng mức nghi vấn nhưng cần phân biệt:
-- User cố đăng nhập.
-- Job dùng PAT cũ.
-- Session/token cũ vẫn được API chấp nhận.
-- Backend có account riêng tiếp tục hoạt động hợp lệ.
+A `POST_LEAVER_ACCESS_ATTEMPT` signal raises suspicion, but requires distinguishing:
+- User attempting to sign in.
+- Job using an old PAT.
+- Old session/token still accepted by APIs.
+- Backend having a separate account legitimately continuing operations.
 
-**Đừng kết luận người Leaver trực tiếp truy cập chỉ từ key do họ tạo**. Cần mapping credential–principal–workload–consumer và log request.
+**Do not conclude the Leaver directly accessed systems solely from a key they created**. Map credential–principal–workload–consumer and request logs.
 
-## 26. Risk signal và access request/access review
+## 26. Risk signals and access requests / access reviews
 
-Risk có thể được đánh giá ở nhiều thời điểm:
-- Khi xin quyền.
-- Trước khi phê duyệt quyền nhạy cảm.
-- Khi active JIT role.
-- Khi phiên dùng quyền.
-- Khi đến hạn access review.
-- Khi role/target có thay đổi.
+Risk can be evaluated at multiple points:
+- When requesting permissions.
+- Before approving sensitive permissions.
+- When activating a JIT role.
+- When a session uses permissions.
+- When an access review comes due.
+- When roles/targets change.
 
-Ví dụ request production admin từ account có MFA reset bất thường nên:
-- Kiểm tra policy và entitlement.
-- Yêu cầu approver độc lập.
-- Có thể yêu cầu MFA assurance mạnh hơn.
-- Giới hạn thời gian và scope.
-- Lưu audit; không tự gắn label fraud cho user.
+For example, a production admin request from an account with an unusual MFA reset should:
+- Check policy and entitlement.
+- Require an independent approver.
+- Possibly require stronger MFA assurance.
+- Restrict duration and scope.
+- Save audits without auto-labeling the user fraudulent.
 
-### 26.1. Risk không thay reviewer
+### 26.1. Risk does not replace reviewers
 
-Risk engine có thể đưa **risk explanation** để người duyệt cân nhắc; không nên tự chuyển “risk thấp” thành approval của resource owner nếu quy trình yêu cầu phê duyệt.
+A risk engine can provide **risk explanations** for reviewers to consider; it should not automatically turn "low risk" into resource owner approval if the process requires approval.
 
-### 26.2. Risk sau recertification
+### 26.2. Risk after recertification
 
-Nếu reviewer KEEP một role nhưng sau đó có Leaver hoặc credential compromise, quyết định KEEP cũ không được **tái cấp quyền**. Policy phải kiểm tra trạng thái hiện hành và version trước provisioning.
+If a reviewer KEEPs a role, yet a Leaver or credential compromise occurs afterward, the old KEEP decision must not **re-provision permissions**. Policies must check current state and version before provisioning.
 
-## 27. Tín hiệu đặc quyền, PAM/JIT và break-glass
+## 27. Privileged signals, PAM/JIT, and break-glass
 
-Với privileged access, các signals quan trọng:
-- Request JIT ngoài on-call schedule.
-- Activation từ unmanaged device.
-- MFA bị reset gần thời điểm yêu cầu admin.
-- Admin role vừa bị cấp thủ công.
-- Session thực thi command ngoài scope.
-- Target vault credential checkout từ đường bất thường.
-- Role không được thu hồi sau TTL.
-- Một session admin mở trực tiếp ngoài PAM.
-- Break-glass được dùng lặp lại cho công việc thông thường.
+For privileged access, key signals include:
+- JIT request outside on-call schedule.
+- Activation from an unmanaged device.
+- MFA reset shortly before requesting admin.
+- Admin role recently granted manually.
+- Session executing commands outside scope.
+- Target vault credential checkout from an unusual path.
+- Role not revoked after TTL.
+- Admin session opened directly outside PAM.
+- Break-glass used repeatedly for routine work.
 
-### 27.1. Risk không được chặn cứu hộ theo thiết kế một cách mù quáng
+### 27.1. Risk must not blindly block designed recovery
 
-Khi IdP/EDR gặp sự cố, device compliance hoặc risk feed có thể không sẵn. Nếu hệ thống chặn mọi access, đội vận hành có thể không khôi phục được dịch vụ.
+When IdP/EDR suffers an outage, device compliance or risk feeds may be unavailable. If the system blocks all access, operations cannot recover services.
 
-Nên thiết kế **emergency flow được phê duyệt trước**, gồm:
-- Recovery identity độc lập khi cần.
-- Dual control/escrow phù hợp.
-- Phạm vi và time window.
-- Log thủ công/đệm nếu SIEM chưa hoạt động.
+Design a **pre-approved emergency flow**, including:
+- Independent recovery identities when needed.
+- Appropriate dual control/escrow.
+- Scope and time window.
+- Manual/buffered logging if SIEM is down.
 - Post-use review.
-- Thu hồi/rotate credential sau sử dụng.
+- Revoke/rotate credentials after use.
 
-**Break-glass không phải “bỏ qua mọi chính sách khi risk service lỗi”**. Nó là workflow rủi ro cao với kiểm soát bù trừ.
+**Break-glass does not mean "ignore all policies when the risk service fails"**. It is a high-risk workflow with compensating controls.
 
-## 28. Xử lý false positive và false negative
+## 28. Handling false positives and false negatives
 
-| Khái niệm | Ví dụ | Hậu quả |
+| Concept | Example | Consequence |
 | --- | --- | --- |
-| **False positive** | Corporate VPN làm phát impossible travel | User hợp lệ bị chặn/step-up quá nhiều |
-| **False negative** | Token bị đánh cắp nhưng hoạt động từ IP quen | Request nguy hiểm được Permit |
-| **Data gap** | MDM offline, risk engine coi thiếu là OK | Đánh giá thiếu rủi ro |
-| **Concept drift** | Đội chuyển sang remote work, model vẫn học office pattern cũ | Tăng cảnh báo không hữu ích |
-| **Adversarial behavior** | Attacker dùng proxy hợp pháp để giảm dấu hiệu | Né một số rules |
-| **Feedback bias** | Chỉ case bị chặn mới được điều tra | Không đo được lỗi trên traffic Permit |
+| **False positive** | Corporate VPN triggers impossible travel | Legitimate users overly blocked/stepped-up |
+| **False negative** | Stolen token operates from familiar IP | Dangerous request Permitted |
+| **Data gap** | MDM offline, risk engine treats missing as OK | Risk underestimated |
+| **Concept drift** | Team shifts to remote work while model learns old office pattern | Unhelpful alert spikes |
+| **Adversarial behavior** | Attacker uses legitimate proxy to lower signals | Evades some rules |
+| **Feedback bias** | Only blocked cases are investigated | Errors on Permitted traffic go unmeasured |
 
-### 28.1. Cơ chế giải thích và kháng nghị
+### 28.1. Explanation and appeal mechanisms
 
-Với access bị hạn chế bởi risk signal:
-- Cho user biết bước xác minh/khôi phục phù hợp, không tiết lộ chi tiết có thể giúp bypass.
-- Có kênh hỗ trợ/appeal khi không thể dùng factor/device.
-- Ghi reason codes nội bộ và decision version.
-- Phân loại incident thực sự với tín hiệu sai.
-- Sửa baseline/nguồn theo bằng chứng.
+For access restricted by risk signals:
+- Inform users of appropriate verification/recovery steps without exposing details enabling bypass.
+- Provide support/appeal channels when factors/devices are unavailable.
+- Log internal reason codes and decision versions.
+- Separate real incidents from erroneous signals.
+- Adjust baselines/sources based on evidence.
 
-### 28.2. Đánh giá công bằng và quyền riêng tư
+### 28.2. Fairness and privacy assessment
 
-Không sử dụng trực tiếp hay gián tiếp thuộc tính nhạy cảm của cá nhân để tạo hạn chế truy cập không có căn cứ. Đánh giá hệ thống với các tình huống hợp pháp như:
-- Nhân viên làm việc từ xa.
-- Người dùng thường xuyên đi công tác.
-- Hệ thống sử dụng VPN.
-- Người dùng mới chưa có lịch sử.
-- Thiết bị hỗ trợ khả năng tiếp cận khác nhau.
+Do not directly or indirectly use sensitive personal attributes to create unfounded access restrictions. Evaluate the system against legitimate scenarios such as:
+- Remote workers.
+- Frequent business travelers.
+- Systems using VPNs.
+- New users lacking history.
+- Different assistive accessibility devices.
 
-**Risk signal phải gắn với nhu cầu bảo mật xác đáng, không suy đoán phẩm chất cá nhân**.
+**Risk signals must tie to justifiable security needs, not assumptions about personal traits.**
 
-## 29. Độ an toàn của nguồn tín hiệu: Spoofing, poisoning và trust boundary
+## 29. Security of signal sources: Spoofing, poisoning, and trust boundaries
 
-Một attacker có thể:
-- Chèn header `X-Device-Managed: true`.
-- Gửi request với `userRisk=LOW` trong JSON.
-- Tạo event giả qua webhook không kiểm chữ ký.
-- Làm mất log của hành vi thật.
-- Sửa timestamp để một IOC trông đã hết hạn.
-- Lạm dụng API thay đổi risk policy.
-- Poison baseline bằng nhiều hoạt động “bình thường giả”.
-- Dùng compromised connector credentials để phát signal xanh.
+An attacker may:
+- Inject header `X-Device-Managed: true`.
+- Send requests with `userRisk=LOW` in JSON.
+- Forge events via unsigned webhooks.
+- Drop logs of real behavior.
+- Alter timestamps to make an IOC appear expired.
+- Abuse APIs to alter risk policies.
+- Poison baselines with steady "fake normal" activity.
+- Use compromised connector credentials to emit green signals.
 
-Phòng vệ:
-1. Xác thực producer và bảo vệ transport.
-2. Validate schema, issuer, signature hoặc cơ chế chứng thực thích hợp.
-3. Kiểm tra source authorization cho signal type.
-4. Chống replay bằng event ID, timestamp và nonce khi cần.
-5. Không tin principal/resource được client tự khai.
-6. Kiểm soát quyền sửa signal store, policy và model.
-7. Ghi immutable/tamper-evident audit khi cần.
-8. Monitor collector health và dropped events.
-9. Đối soát nguồn độc lập với signal nhạy cảm.
-10. Có incident flow khi risk pipeline bị compromise.
+Defenses:
+1. Authenticate producers and protect transport.
+2. Validate schema, issuer, signatures, or appropriate attestation mechanisms.
+3. Verify source authorization per signal type.
+4. Prevent replay using event IDs, timestamps, and nonces as needed.
+5. Never trust client-asserted principals/resources.
+6. Control modification rights to signal stores, policies, and models.
+7. Maintain immutable/tamper-evident audits where required.
+8. Monitor collector health and dropped events.
+9. Cross-check independent sources for sensitive signals.
+10. Maintain an incident flow if the risk pipeline is compromised.
 
-### 29.1. Không tự động dùng output risk model làm ground truth
+### 29.1. Do not automatically use risk model outputs as ground truth
 
-Nếu model tự sinh nhãn rồi dùng nhãn đó để huấn luyện vòng sau mà không review, attacker hoặc dữ liệu nhiễu có thể củng cố bias. Cần **feedback đã được xác minh, versioning và giám sát drift**.
+If a model auto-generates labels and retrains on them without review, attackers or noise can reinforce bias. Require **verified feedback, versioning, and drift monitoring**.
 
-## 30. Dữ liệu cá nhân và retention của risk signal
+## 30. Personal data and retention of risk signals
 
-Risk signals có thể chứa:
-- IP, device ID, geolocation ước lượng.
-- Lịch sử đăng nhập.
-- Hoạt động ứng dụng.
-- Thông tin hợp đồng/lifecycle.
+Risk signals may contain:
+- IPs, device IDs, estimated geolocation.
+- Login history.
+- Application activity.
+- Contract/lifecycle details.
 - Security incident labels.
-- Behavioral anomaly score.
+- Behavioral anomaly scores.
 
-Cần:
-- Chỉ thu những trường cần cho policy và điều tra.
-- Phân quyền theo need-to-know.
-- Ghi purposes rõ.
-- Không lưu raw password/token/OTP/cookie.
-- Quy định retention của **raw events, features, scores, decisions và audit evidence** riêng.
-- Xem xét quy định bảo vệ dữ liệu và hợp đồng áp dụng với Legal/Privacy.
-- Có cơ chế xử lý dữ liệu sai hoặc lịch sử cần điều chỉnh, không sửa im lặng audit.
-- Ghi audit những người đã xem/export dữ liệu.
+Requirements:
+- Collect only fields needed for policy and investigation.
+- Restrict access on a need-to-know basis.
+- Document explicit purposes.
+- Never store raw passwords/tokens/OTPs/cookies.
+- Define separate retention schedules for **raw events, features, scores, decisions, and audit evidence**.
+- Review applicable data protection rules and contracts with Legal/Privacy.
+- Maintain mechanisms to handle inaccurate data or historical corrections without silently altering audits.
+- Audit who viewed/exported the data.
 
-### 30.1. Feature store không phải nơi giữ mọi log mãi mãi
+### 30.1. A feature store is not a forever log archive
 
-Một risk feature như `failedLoginCountLast10Minutes` có thể hết giá trị sau cửa sổ ngắn, trong khi audit về **quyết định Deny đã áp và policy version** có thể cần retention lâu hơn vì mục đích điều tra. Không áp chung một TTL thiếu căn cứ.
+A risk feature like `failedLoginCountLast10Minutes` may lose value after a short window, whereas audits of **enforced Deny decisions and policy versions** may require longer retention for investigations. Avoid applying one arbitrary TTL uniformly.
 
-### 30.2. Pseudonymization vẫn có thể cho phép liên kết
+### 30.2. Pseudonymization can still permit linkage
 
-Nếu feature store giữ mã thay tên nhưng có bảng map về người thật, nó vẫn phải được bảo vệ theo yêu cầu dữ liệu có thể liên kết lại. Không gọi đó là dữ liệu “vô danh tuyệt đối”.
+If a feature store holds substitute IDs alongside a mapping table to real people, it must still be protected under linkable-data requirements. Never call it "absolutely anonymous" data.
 
-## 31. Risk evaluation audit và khả năng giải thích
+## 31. Risk evaluation auditing and explainability
 
-Một decision quan trọng nên lưu:
+A significant decision should record:
 - `riskEvaluationId`.
 - Principal/session/request/resource IDs.
-- Evaluation time và action.
-- Signal IDs/types đã sử dụng.
+- Evaluation time and action.
+- Signal IDs/types used.
 - Source freshness/coverage/confidence.
-- Risk level/score (nếu có) và model/rule version.
+- Risk level/score (if any) and model/rule version.
 - Policy version.
-- Hard constraints được áp.
+- Hard constraints applied.
 - Decision: Permit/Step-up/Deny/Limit/Review.
-- Enforcement outcome tại PEP.
-- Post-step-up re-evaluation nếu có.
+- Enforcement outcome at PEP.
+- Post-step-up re-evaluation if applicable.
 - Case/incident/finding correlation.
-- Có thể dùng **evidence references** thay raw payload.
+- May use **evidence references** instead of raw payloads.
 
-### 31.1. Không log nhạy cảm để dễ debug
+### 31.1. Do not log sensitive data for debugging convenience
 
-Tránh raw:
-- Access token, refresh token, API key.
-- Password, OTP/TOTP seed, passkey private key.
-- Session cookie.
-- Dữ liệu HR đầy đủ.
-- Location precision cao không cần thiết.
-- Request body chứa thông tin tài chính/PII ngoài mục đích.
+Avoid raw:
+- Access tokens, refresh tokens, API keys.
+- Passwords, OTP/TOTP seeds, passkey private keys.
+- Session cookies.
+- Full HR records.
+- Unnecessarily high-precision location.
+- Request bodies holding out-of-purpose financial/PII data.
 
-### 31.2. Quyết định “Permit” không chứng minh business commit
+### 31.2. A "Permit" decision does not prove a business commit
 
-Một API có thể được Permit bởi PDP nhưng transaction fail hoặc bị block bởi business rule. Khi điều tra phải nối **policy decision, PEP action và business result** thay vì chỉ một event.
+An API may be Permitted by the PDP yet fail or be blocked by business rules. During investigation, link **policy decision, PEP action, and business result** instead of relying on a single event.
 
-## 32. Chống sử dụng risk signal để mở rộng quyền
+## 32. Guarding against using risk signals to expand permissions
 
-Một sai lầm nguy hiểm: “Risk thấp nên tự grant privilege theo context”. Risk-based access nên làm việc trong **trần quyền đã được phê duyệt**.
+A dangerous mistake: "Low risk, so automatically grant contextual privileges." Risk-based access must operate within **the ceiling of approved permissions**.
 
-| Tình huống | Xử lý đúng |
+| Situation | Proper handling |
 | --- | --- |
-| User không có `payments.approve` | Deny dù risk thấp |
-| Role `report-reader` có, nhưng request cross-tenant | Deny theo resource authorization |
-| Credential lộ, role vẫn còn | Contain/revoke credential, không chỉ cộng risk |
-| HR Leaver đã có hiệu lực | Deny và deprovision |
-| Access request đã hết hạn | Không tái kích hoạt vì IP quen |
-| Self-approval trái SoD | Deny theo nghiệp vụ |
-| JIT role chưa có activation hợp lệ | Không tự active khi device trusted |
-| Service key chỉ staging | Không cho production vì risk thấp |
+| User lacks `payments.approve` | Deny even on low risk |
+| Holds `report-reader`, but cross-tenant request | Deny per resource authorization |
+| Credential exposed, role remains | Contain/revoke credential, not just add risk |
+| HR Leaver effective | Deny and deprovision |
+| Access request expired | Do not reactivate due to familiar IP |
+| Self-approval violating SoD | Deny per business rules |
+| JIT role lacks valid activation | Do not auto-activate on trusted device |
+| Staging-only service key | Do not allow in production on low risk |
 
-**Low-risk là điều kiện bảo mật thuận lợi, không phải approval, role assignment hoặc entitlement source.**
+**Low-risk is a favorable security condition, not an approval, role assignment, or entitlement source.**
 
-## 33. Tình huống thực tế 1: “Impossible travel” do VPN
+## 33. Real-world scenario 1: "Impossible travel" caused by VPN
 
-Lan đăng nhập IdP lúc 09:00 từ mạng gia đình; 09:05 có login ghi nhận tại một quốc gia khác. Risk engine gắn `IMPOSSIBLE_TRAVEL` và chuyển HIGH.
+Lan logs into the IdP at 09:00 from a home network; at 09:05 a login is logged from another country. The risk engine flags `IMPOSSIBLE_TRAVEL` and raises HIGH.
 
-Điều tra có thêm:
-- Hai request dùng cùng managed device và session hợp lệ.
-- Lần thứ hai qua VPN doanh nghiệp.
-- GeoIP của VPN là điểm egress ở nước khác.
-- Không có EDR alert hoặc hành động bất thường.
-- MFA mới vừa được thực hiện.
+Further investigation shows:
+- Both requests used the same managed device and valid session.
+- The second traversed the corporate VPN.
+- The VPN's GeoIP egress sits in another country.
+- No EDR alerts or abnormal actions exist.
+- Fresh MFA was just completed.
 
-**Kết luận:** tín hiệu vị trí cần được giải thích theo network architecture. Không nên auto-tag Lan là compromised vĩnh viễn. Có thể yêu cầu step-up theo risk policy trong lúc xác minh, sau đó cập nhật known egress list/baseline và audit lý do.
+**Conclusion:** location signals must be interpreted alongside network architecture. Do not auto-tag Lan permanently as compromised. Step-up may be required per risk policy while verifying, then update the known egress list/baseline and audit the rationale.
 
-**Bài học:** IP/geo estimate có giá trị cảnh báo nhưng phải kèm provenance, confidence, device/session context và feedback.
+**Lesson:** IP/geo estimates have alerting value but require provenance, confidence, device/session context, and feedback.
 
-## 34. Tình huống thực tế 2: Mover còn quyền cũ dù đăng nhập an toàn
+## 34. Real-world scenario 2: Mover retains old permissions despite secure login
 
-Bình chuyển từ Finance Maker sang Audit Reviewer. Trong 2 giờ đầu sau Mover, IdP đã gỡ group cũ nhưng SaaS vẫn giữ direct role Maker.
+Binh moves from Finance Maker to Audit Reviewer. During the first 2 hours post-Mover, the IdP removed the old group, yet the SaaS still retains a direct Maker role.
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| `HR_MOVER_EFFECTIVE` | Role cũ không còn phù hợp |
-| `IDP_ROLE_REMOVED` | Desired/group thay đổi |
-| `TARGET_DIRECT_GRANT_PRESENT` | Quyền target còn tồn dư |
-| `SESSION_MFA_STRONG` | Authentication có assurance cao |
-| `SOD_CONFLICT` | Có rủi ro quyền chồng |
-| `API_MAKER_ACTION_ATTEMPT` | Có action cần kiểm tra |
+| `HR_MOVER_EFFECTIVE` | Old role is no longer appropriate |
+| `IDP_ROLE_REMOVED` | Desired/group state changed |
+| `TARGET_DIRECT_GRANT_PRESENT` | Target permission still lingers |
+| `SESSION_MFA_STRONG` | Authentication has high assurance |
+| `SOD_CONFLICT` | Risk of overlapping permissions |
+| `API_MAKER_ACTION_ATTEMPT` | Action requiring inspection |
 
-Không được cho thao tác Maker vì “MFA đã tốt và IP quen”. Cần áp **authorization/SoD Deny**, thu hồi direct grant, xử lý session và verify target.
+Do not permit Maker operations just because "MFA was strong and IP is familiar." Enforce **authorization/SoD Deny**, revoke the direct grant, handle the session, and verify the target.
 
-**Bài học:** Risk signal của lifecycle và entitlement drift có thể quan trọng hơn login anomaly, nhưng hành động thu hồi phải dựa trên policy có thẩm quyền.
+**Lesson:** Lifecycle and entitlement drift signals can outweigh login anomalies, yet revocation actions must rely on authoritative policy.
 
-## 35. Tình huống thực tế 3: API key của workload xuất hiện từ pipeline lạ
+## 35. Real-world scenario 3: Workload API key appears from an unfamiliar pipeline
 
-Service principal `deploy-orders-prod` thường nhận short-lived token từ CI protected production environment. Bỗng thấy token exchange từ một branch không được duyệt.
+Service principal `deploy-orders-prod` normally receives short-lived tokens from a protected production CI environment. Suddenly a token exchange occurs from an unapproved branch.
 
-Dấu hiệu:
-- Issuer hợp lệ nhưng subject claim khác trust scope dự kiến.
-- Job run không có production approval.
-- Key/secret mới được tạo ngoài IaC.
-- Request có hành động deploy production.
-- Resource target là cluster quan trọng.
+Indicators:
+- Valid issuer, yet subject claim differs from expected trust scope.
+- Job run lacks production approval.
+- New key/secret created outside IaC.
+- Request performs a production deploy action.
+- Target resource is a critical cluster.
 
-Hướng xử lý:
-1. Kiểm tra trust issuer/subject/audience và policy version.
-2. Chặn token exchange không hợp lệ tại provider.
-3. Kiểm tra access token/session đã phát.
-4. Revoke/rotate credentials khi cần.
-5. Đối soát audit, CI run, artifact và deployment outcome.
-6. Thu hẹp trust conditions và role scope.
-7. Mở incident nếu có bằng chứng lạm dụng.
-8. Không dùng step-up MFA của người dùng để giải quyết một workflow app-only.
+Handling steps:
+1. Check trust issuer/subject/audience and policy version.
+2. Block the invalid token exchange at the provider.
+3. Inspect issued access tokens/sessions.
+4. Revoke/rotate credentials as needed.
+5. Reconcile audits, CI runs, artifacts, and deployment outcomes.
+6. Tighten trust conditions and role scope.
+7. Open an incident if evidence of abuse exists.
+8. Do not use human user step-up MFA to resolve an app-only workflow.
 
-**Bài học:** Service identity cần risk signals về workload provenance và credential lifecycle, không chỉ network/geolocation.
+**Lesson:** Service identities need risk signals covering workload provenance and credential lifecycle, not merely network/geolocation.
 
-## 36. Tình huống thực tế 4: Risk service lỗi khi thực hiện giao dịch nhạy cảm
+## 36. Real-world scenario 4: Risk service fails during a sensitive transaction
 
-Một API tài chính được bảo vệ bằng risk evaluation. Trong sự cố mạng, device signal service timeout. User có role `payment-maker` và đang tạo giao dịch.
+A financial API is protected by risk evaluation. During a network incident, the device signal service times out. A user holding `payment-maker` is creating a transaction.
 
-Thiết kế yếu:
-- Map timeout thành `deviceRisk=0`.
-- Cho phép tất cả transaction.
-- Không audit missing data.
+Weak design:
+- Map timeout to `deviceRisk=0`.
+- Allow all transactions.
+- Omit auditing missing data.
 
-Thiết kế tốt hơn:
-- Ghi `SOURCE_UNAVAILABLE` và policy fallback.
-- Kiểm tra base entitlement/SoD bắt buộc.
-- Với action nhạy cảm, có thể chặn, giảm chức năng hoặc yêu cầu approval bảo đảm hơn theo chính sách.
-- Có circuit breaker và giới hạn thời gian chờ.
-- Audit dependency failure.
-- Theo dõi SLA, khôi phục nguồn và re-evaluate khi thích hợp.
+Better design:
+- Log `SOURCE_UNAVAILABLE` and apply fallback policy.
+- Check mandatory base entitlements/SoD.
+- For sensitive actions, block, reduce functionality, or require stronger assurance/approval per policy.
+- Implement circuit breakers and wait time limits.
+- Audit dependency failures.
+- Monitor SLAs, restore sources, and re-evaluate as appropriate.
 
-**Bài học:** Thiếu tín hiệu là **độ bất định**, không phải bằng chứng an toàn.
+**Lesson:** Missing signals represent **uncertainty**, not proof of safety.
 
-## 37. Tình huống thực tế 5: MFA reset rồi yêu cầu admin role
+## 37. Real-world scenario 5: MFA reset followed by admin role request
 
-Một người dùng vừa reset factor do mất điện thoại, sau đó xin JIT production admin.
+A user just reset their factor due to a lost phone, then requests JIT production admin.
 
-Các risk signals:
+Risk signals:
 - `RECENT_MFA_FACTOR_RESET`.
 - `NEW_DEVICE`.
 - `PRIVILEGED_ACCESS_REQUEST`.
 - `INCIDENT_TICKET_PRESENT`.
 - `PAM_APPROVAL_PENDING`.
 
-Có thể:
-1. Xác minh recovery process hợp lệ và actor.
-2. Yêu cầu phương thức assurance phù hợp.
-3. Không grant admin trước khi có approval JIT/owner cần thiết.
-4. Giới hạn resource scope và thời gian.
-5. Ghi session/audit theo policy.
-6. Khi hết nhiệm vụ, revoke/verify và post-use review.
+Actions:
+1. Verify legitimate recovery process and actor.
+2. Require appropriate assurance method.
+3. Do not grant admin before required JIT/owner approval.
+4. Bound resource scope and duration.
+5. Record sessions/audits per policy.
+6. Upon task completion, revoke/verify and run post-use review.
 
-**Bài học:** Signal làm tăng cường kiểm tra; không thay căn cứ cấp quyền.
+**Lesson:** Signals heighten scrutiny; they do not replace grant authority.
 
-## 38. Tình huống thực tế 6: Threat intel báo IP xấu nhưng device và session ổn
+## 38. Real-world scenario 6: Threat intel flags bad IP while device and session look stable
 
-Một security feed gắn IP có dấu hiệu nguy hiểm. IdP thấy device managed, token mới và user đang đọc dữ liệu ít nhạy cảm.
+A security feed flags an IP as suspicious. The IdP sees a managed device, fresh token, and the user reading low-sensitivity data.
 
-Điều tra thấy:
-- IP là NAT gateway dùng chung.
-- Threat intel entry từ vài tuần trước, chưa được xác nhận mới.
-- Không thấy action ngoài scope trong log có coverage tốt.
-- Không có session anomaly.
+Investigation finds:
+- The IP is a shared NAT gateway.
+- The threat intel entry is weeks old with no fresh confirmation.
+- No out-of-scope actions appear in well-covered logs.
+- No session anomalies exist.
 
-Không nên coi kết quả feed là bằng chứng đã bị compromise. Hệ thống có thể:
-- Áp step-up có cân nhắc sensitivity nếu policy yêu cầu.
-- Kiểm tra feed freshness, confidence, ASN và use-case.
-- Cập nhật triage/allowlisting có kiểm soát, có thời hạn.
-- Theo dõi tiếp thay vì khóa toàn bộ công việc.
+Do not treat the feed hit as proof of compromise. The system can:
+- Apply step-up factoring sensitivity if required by policy.
+- Check feed freshness, confidence, ASN, and use case.
+- Update triage/allowlisting in a controlled, time-bounded way.
+- Continue monitoring rather than blocking all work.
 
-**Bài học:** Tín hiệu phải được kiểm tra trong **ngữ cảnh và theo thời hạn**, không đối xử tất cả IOC như sự thật vĩnh viễn.
+**Lesson:** Signals must be checked in **context and within validity bounds**, never treating every IOC as eternal truth.
 
-## 39. Ma trận kiểm thử Risk signal
+## 39. Risk signal test matrix
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| User có entitlement và signals bình thường | Permit theo resource policy |
-| User không có entitlement, risk LOW | Deny |
-| Leaver effective, device COMPLIANT | Deny/deprovision theo policy |
-| Mover còn direct grant cũ | Drift signal và enforce policy/revoke |
-| Self-approval trái SoD | Deny bất kể risk |
-| MFA vừa reset + yêu cầu admin | Step-up/approval theo policy |
-| Recent MFA phishing-resistant | Assurance được xét, không bypass authorization |
-| IdP risk label từ client header | Bị bỏ qua/từ chối |
-| Signal schema sai | Quarantine/validation error |
-| Event nguồn không có chữ ký/cơ chế tin cậy | Không gắn authority |
-| Event ID trùng do retry | Dedupe đúng, không cộng đôi |
-| Hai event thực sự giống nhau | Không xóa nhầm |
-| Timestamp trong tương lai bất thường | Validate/flag anomaly |
-| Signal quá TTL | STALE, không dùng như CURRENT |
-| MDM không phản hồi | SOURCE_UNAVAILABLE theo policy |
-| Device signal không áp dụng với service principal | NOT_APPLICABLE |
-| SIEM không có log vì collector lỗi | Không suy thành LOW |
-| GeoIP qua VPN hợp lệ | Kiểm tra context, giảm false positive |
-| IP feed hết hạn | Không dùng làm IOC hiện hành vô thời hạn |
-| Bốn geo/network signals cùng một nguyên nhân | Tránh cộng điểm trùng |
-| Token JWT còn hạn sau đổi risk | API enforcement vẫn xét state/policy |
-| Step-up thành công nhưng resource không thuộc user | Deny |
-| Step-up thành công nhưng SoD conflict | Deny |
-| Session assurance thấp với resource nhạy cảm | Challenge phù hợp |
-| Repeat challenge sau step-up hợp lệ | Không vòng lặp challenge vô tận |
-| Risk HIGH khi PAM/IdP outage | Recovery flow có kiểm soát |
-| Branch lạ xin token production | Workload trust/policy Deny |
-| Workload dùng key ngoài inventory | Risk finding + owner review |
-| Service principal owner Leaver | Chuyển owner/rotate theo rủi ro |
-| Credential exposure confirmed | Revoke/contain và verify |
-| Risk feed compromised/poisoned | Bảo vệ nguồn và cách ly tín hiệu |
-| Policy version mới áp hành động cũ | Historical decisions giữ version gốc |
-| Cloud resource classification thiếu | UNKNOWN và fallback theo sensitivity |
-| Resource do client tự khai PUBLIC | Không tin metadata client |
-| Một client tự đặt `riskScore=0` | Không được dùng |
-| High-confidence nhưng low-impact signal | Phân biệt confidence với severity |
-| Low-confidence high-impact feed | Escalate/verify tùy policy |
-| Device posture stale sau EDR alert | Không tiếp tục coi COMPLIANT hiện hành |
-| API payment có role nhưng thiếu checker | Business authorization Deny |
-| Risk model dùng nhãn chặn làm ground truth | Tránh feedback bias |
-| Risk service timeout | Chính sách fallback, audit và SLA |
-| Cache policy không cập nhật sau Leaver | Chặn decision stale |
-| Event Mover cũ đến sau Leaver | Không regrant |
-| Data export audit chứa raw token | Redact/incident xử lý |
-| Cross-tenant resource request | Deny theo tenant scope |
-| “Impossible travel” user mới chưa có baseline | Không suy attack nếu thiếu dữ liệu |
-| Different device but same IP | Không gộp các sessions vô căn cứ |
-| No device GPS on workload | Không biến thành human risk |
-| Risk explanation có secret | Chặn trước khi log/response |
-| SOC review xác nhận false positive | Feedback có provenance/approval |
-| Risk engine vô hiệu quyền đang phục hồi hợp lệ | Điều tra policy/fail-mode, không bypass tự do |
+| Entitled user with normal signals | Permit per resource policy |
+| Unentitled user, risk LOW | Deny |
+| Effective Leaver, device COMPLIANT | Deny/deprovision per policy |
+| Mover with lingering direct grant | Drift signal and enforce policy/revoke |
+| Self-approval violating SoD | Deny regardless of risk |
+| Recent MFA reset + admin request | Step-up/approval per policy |
+| Recent phishing-resistant MFA | Assurance considered; does not bypass authorization |
+| IdP risk label from client header | Ignored/rejected |
+| Malformed signal schema | Quarantine/validation error |
+| Unsigned/untrusted source event | Do not attach authority |
+| Duplicate event ID from retry | Properly deduped, not double-counted |
+| Two genuinely distinct identical events | Not erroneously dropped |
+| Abnormally future timestamp | Validate/flag anomaly |
+| Signal past TTL | STALE, not used as CURRENT |
+| MDM unresponsive | SOURCE_UNAVAILABLE per policy |
+| Device signal inapplicable to service principal | NOT_APPLICABLE |
+| SIEM lacks logs due to collector failure | Do not infer LOW |
+| GeoIP via legitimate VPN | Check context, reduce false positives |
+| Expired IP feed | Do not use indefinitely as current IOC |
+| Four geo/network signals from one root cause | Avoid duplicate scoring |
+| Valid unexpired JWT after risk change | API enforcement still checks state/policy |
+| Step-up succeeded but resource does not belong to user | Deny |
+| Step-up succeeded but SoD conflict | Deny |
+| Low session assurance on sensitive resource | Appropriate challenge |
+| Repeated challenge after valid step-up | No endless challenge loop |
+| HIGH risk during PAM/IdP outage | Controlled recovery flow |
+| Unfamiliar branch requests production token | Workload trust/policy Deny |
+| Workload uses out-of-inventory key | Risk finding + owner review |
+| Service principal owner Leaver | Transfer owner/rotate per risk |
+| Confirmed credential exposure | Revoke/contain and verify |
+| Compromised/poisoned risk feed | Protect source and isolate signals |
+| New policy version applied to historical action | Historical decisions keep original version |
+| Missing cloud resource classification | UNKNOWN and fallback per sensitivity |
+| Client self-declares resource PUBLIC | Do not trust client metadata |
+| Client sets `riskScore=0` | Rejected/ignored |
+| High-confidence but low-impact signal | Distinguish confidence from severity |
+| Low-confidence high-impact feed | Escalate/verify per policy |
+| Stale device posture after EDR alert | Stop treating as currently COMPLIANT |
+| Payment API has role but lacks checker | Business authorization Deny |
+| Risk model uses block labels as ground truth | Prevent feedback bias |
+| Risk service timeout | Fallback policy, audit, and SLA |
+| Policy cache un-updated after Leaver | Block stale decisions |
+| Old Mover event arrives after Leaver | Do not regrant |
+| Data export audit contains raw token | Redact/incident handling |
+| Cross-tenant resource request | Deny per tenant scope |
+| "Impossible travel" for new user without baseline | Do not infer attack lacking data |
+| Different devices sharing same IP | Do not merge sessions without basis |
+| Missing device GPS on workload | Do not convert into human risk |
+| Risk explanation contains secret | Block before logging/response |
+| SOC review confirms false positive | Feedback with provenance/approval |
+| Risk engine disables legitimate recovery access | Investigate policy/fail-mode, no arbitrary bypass |
 
-**Bộ kiểm thử phải kiểm tra cả tín hiệu đúng, sai, thiếu, quá hạn, giả mạo và mâu thuẫn**, cùng với khả năng PEP thực thi quyết định trên resource.
+**Test suites must exercise valid, invalid, missing, expired, spoofed, and conflicting signals**, alongside PEP enforcement verification at the resource.
 
-## 40. KPI và vận hành Risk signal
+## 40. KPIs and operating risk signals
 
-| KPI | Ý nghĩa |
+| KPI | Meaning |
 | --- | --- |
-| **Signal source coverage** | Bao nhiêu IdP/EDR/API/workload sources đang cung cấp dữ liệu |
-| **Freshness/latency** | Thời gian từ quan sát tới khả năng đánh giá |
-| **Missing mandatory signals** | Tần suất dữ liệu cần thiết không sẵn |
-| **Conflicting signals** | Chất lượng correlation và dữ liệu |
-| **False positive rate** | Quyết định cản trở truy cập hợp lệ |
-| **False negative findings** | Trường hợp rủi ro bỏ sót qua điều tra |
-| **Step-up completion rate** | Khả năng user hoàn thành kiểm soát |
-| **Step-up abandonment/support load** | Tác động usability và khả năng tiếp cận |
-| **Challenge loop rate** | Lỗi policy lặp xác thực |
-| **Risk-driven deny rate** | Số request bị chặn vì điều kiện rủi ro |
-| **Privilege misuse detection lag** | Trễ phát hiện hành động đáng ngờ |
-| **Post-Leaver access attempts** | Access sau mốc offboarding |
-| **Mover residual entitlement findings** | Quyền cũ tồn sau chuyển vai trò |
-| **Unmanaged privileged service credentials** | Rủi ro từ non-human identities |
-| **Policy drift/override rate** | Mức thay đổi hoặc bypass không chuẩn |
-| **Model/rule calibration quality** | Mức tương quan giữa nhãn và kết quả điều tra |
-| **Appeal/exception closure** | Thời gian xử lý cảnh báo sai |
-| **Audit decision completeness** | Tỷ lệ decision có signal IDs, policy, outcome |
-| **Enforcement coverage** | Bao nhiêu API/PEP thực sự dùng risk decision |
-| **Time to contain compromised credential** | Khả năng giảm quyền sau xác minh |
-| **Break-glass post-use review** | Tỷ lệ hậu kiểm truy cập khẩn |
+| **Signal source coverage** | How many IdP/EDR/API/workload sources supply data |
+| **Freshness/latency** | Time from observation to evaluation availability |
+| **Missing mandatory signals** | Frequency of required data unavailability |
+| **Conflicting signals** | Correlation and data quality |
+| **False positive rate** | Decisions obstructing legitimate access |
+| **False negative findings** | Missed risky cases found via investigation |
+| **Step-up completion rate** | User ability to complete controls |
+| **Step-up abandonment/support load** | Usability and accessibility impact |
+| **Challenge loop rate** | Policy bugs causing repeated authentication |
+| **Risk-driven deny rate** | Requests blocked due to risk conditions |
+| **Privilege misuse detection lag** | Delay detecting suspicious actions |
+| **Post-Leaver access attempts** | Access after offboarding timestamp |
+| **Mover residual entitlement findings** | Old permissions lingering post-role change |
+| **Unmanaged privileged service credentials** | Risks from non-human identities |
+| **Policy drift/override rate** | Rate of non-standard changes or bypasses |
+| **Model/rule calibration quality** | Alignment between labels and investigation outcomes |
+| **Appeal/exception closure** | Resolution time for false alerts |
+| **Audit decision completeness** | Share of decisions with signal IDs, policy, outcomes |
+| **Enforcement coverage** | How many APIs/PEPs actually use risk decisions |
+| **Time to contain compromised credential** | Speed reducing access after verification |
+| **Break-glass post-use review** | Rate of post-event emergency access reviews |
 
-### 40.1. Đừng chỉ tối ưu số lượng Deny
+### 40.1. Do not optimize solely for Deny count
 
-Một hệ thống chặn tất cả request sẽ có tỷ lệ “không cho request nguy hiểm” cao nhưng **không đáp ứng vận hành**. Cần đánh giá cả bảo mật, business impact, false positive, latency và privacy.
+A system blocking all requests achieves a high "dangerous request block rate" yet **fails operational needs**. Evaluate security, business impact, false positives, latency, and privacy together.
 
-### 40.2. Chất lượng ground truth
+### 40.2. Ground truth quality
 
-Tỷ lệ false positive/negative có thể khó đo chính xác vì không thể điều tra toàn bộ traffic. Cần khai báo **mẫu kiểm tra, nhãn confirmed/suspected và độ bao phủ**, không báo chỉ số như xác suất chắc chắn khi dữ liệu thiếu.
+False positive/negative rates are hard to measure accurately because all traffic cannot be investigated. Declare **test samples, confirmed/suspected labels, and coverage**, rather than reporting metrics as certain probabilities when data is incomplete.
 
-## 41. Checklist thiết kế và triển khai Risk signal
+## 41. Risk signal design and implementation checklist
 
-1. Đã phân biệt **risk signal, risk score/level, policy decision và enforcement outcome** chưa?
-2. Các hard constraints như Leaver, entitlement và SoD có được enforce **trước hoặc độc lập** với risk score không?
-3. Có danh mục signal types và ngữ nghĩa rõ theo **human, workload, device, network, resource, session, transaction** không?
-4. Mỗi signal có source, observedAt, ingestedAt, validUntil và confidence không?
-5. Có xác thực nguồn/provenance, chống header spoofing và webhook replay không?
-6. Có phân biệt severity với confidence và authority không?
-7. Có biết source nào có thẩm quyền cho HR/device/role/resource không?
-8. Có xử lý stale, missing, conflicting, not applicable và source unavailable khác nhau không?
-9. Có tránh dùng GeoIP/IP reputation như dữ liệu chính xác tuyệt đối không?
-10. Có tránh double-counting các signals có chung nguyên nhân không?
-11. Có baseline riêng cho user mới, Mover, remote worker và service workload không?
-12. Có policy/action sensitivity và data classification từ nguồn đáng tin không?
-13. Risk score có được hiệu chỉnh và không bị hiểu nhầm như xác suất chưa được kiểm chứng không?
-14. Có workflow step-up thích hợp và tái đánh giá authorization sau challenge không?
-15. Có ngăn vòng lặp MFA và xử lý user không thể hoàn tất challenge không?
-16. IdP và resource server có đồng bộ rủi ro đủ cho token/session đang tồn tại không?
-17. Có TTL cho cached risk/decision và invalidation sau revoke/Leaver không?
-18. Có phản ứng mạnh với credential compromise thay vì chỉ cộng điểm không?
-19. Risk service outage có fallback riêng cho low-risk, privileged và emergency tasks không?
-20. Có audit đầy đủ signal IDs, policy version, evaluation time, outcome, PEP result không?
-21. Có redaction để tránh raw token, password, OTP, private key, PII thừa trong logs không?
-22. Có bảo vệ feature store và retention schedule cho raw events/features/decisions không?
-23. Có luồng SOC triage, appeal/false-positive feedback và review policy không?
-24. JML events có trigger review/containment quyền tồn dư ở target không?
-25. Có signal coverage cho service principals, cloud keys, CI pipelines và workload federation không?
-26. Có đánh giá model drift, source compromise và attack/adversarial manipulation không?
-27. Có kiểm thử Permit đúng scope, Deny ngoài scope và step-up trên resource quan trọng không?
-28. Có evidence rằng **PEP thực sự thực thi** risk decision chứ không chỉ dashboard hiển thị HIGH không?
-29. Có phân biệt observed action và business transaction commit trong điều tra không?
-30. Có thể giải thích **tín hiệu nào, từ nguồn nào, còn hiệu lực khi nào, dẫn tới quyết định gì và ai chịu trách nhiệm** không?
+1. Have **risk signals, risk scores/levels, policy decisions, and enforcement outcomes** been clearly separated?
+2. Are hard constraints like Leaver, entitlements, and SoD enforced **before or independently** of risk scores?
+3. Is there a catalog of signal types with clear semantics across **human, workload, device, network, resource, session, and transaction**?
+4. Does each signal have source, observedAt, ingestedAt, validUntil, and confidence?
+5. Is source/provenance authentication in place against header spoofing and webhook replay?
+6. Are severity, confidence, and authority distinguished?
+7. Is it clear which source is authoritative for HR/device/role/resource?
+8. Are stale, missing, conflicting, not-applicable, and source-unavailable handled distinctly?
+9. Do policies avoid treating GeoIP/IP reputation as absolute accuracy?
+10. Is double-counting signals with a common root cause prevented?
+11. Are separate baselines defined for new users, Movers, remote workers, and service workloads?
+12. Do action/resource sensitivities and data classifications come from trusted sources?
+13. Are risk scores calibrated and not mistaken for unverified probabilities?
+14. Are proper step-up workflows and post-challenge authorization re-evaluations in place?
+15. Are MFA loops prevented and users unable to complete challenges supported?
+16. Do IdP and resource servers synchronize risk sufficiently for existing tokens/sessions?
+17. Are TTLs defined for cached risks/decisions alongside invalidation on revoke/Leaver?
+18. Are strong responses configured for credential compromise rather than merely adding points?
+19. Does a risk service outage have separate fallbacks for low-risk, privileged, and emergency tasks?
+20. Do audits capture signal IDs, policy versions, evaluation times, outcomes, and PEP results?
+21. Is redaction active to prevent raw tokens, passwords, OTPs, private keys, and excess PII in logs?
+22. Is the feature store protected with distinct retention schedules for raw events/features/decisions?
+23. Do workflows exist for SOC triage, appeal/false-positive feedback, and policy review?
+24. Do JML events trigger review/containment of residual target permissions?
+25. Does signal coverage include service principals, cloud keys, CI pipelines, and workload federation?
+26. Are model drift, source compromise, and adversarial manipulation evaluated?
+27. Are tests verifying in-scope Permits, out-of-scope Denies, and step-ups on critical resources?
+28. Is there evidence that **PEPs actually enforce** risk decisions rather than dashboards merely displaying HIGH?
+29. Are observed actions distinguished from business transaction commits during investigations?
+30. Can you explain **which signals, from which sources, valid when, led to which decision, and who is accountable**?
 
-## 42. Câu hỏi tự kiểm tra
+## 42. Self-check questions
 
-**Câu 1.** Risk signal có phải là risk score hoặc kết luận account đã bị chiếm đoạt không?
+**Question 1.** Is a risk signal the same as a risk score or a conclusion that an account is compromised?
 
-**Trả lời:** Không. Signal là quan sát/nhận định có nguồn, phạm vi và độ tin cậy. Risk score tổng hợp tín hiệu; kết luận compromise cần bằng chứng/điều tra, còn access decision do policy quyết định.
+**Answer:** No. A signal is an observation/assessment with a source, scope, and confidence. A risk score aggregates signals; concluding compromise requires evidence/investigation, and access decisions belong to policy.
 
-**Câu 2.** Người dùng có risk LOW nhưng không có quyền `finance.approve`. Có thể cho approve không?
+**Question 2.** A user has LOW risk yet lacks `finance.approve` permission. Can they be allowed to approve?
 
-**Trả lời:** Không. Risk thấp không tạo entitlement. API phải Deny theo authorization.
+**Answer:** No. Low risk does not create entitlements. The API must Deny per authorization.
 
-**Câu 3.** Một IdP cho biết đăng nhập từ quốc gia mới. Có chắc người dùng đi đến quốc gia đó không?
+**Question 3.** An IdP reports a sign-in from a new country. Is the user definitely in that country?
 
-**Trả lời:** Không. GeoIP có sai số và có thể phản ánh VPN/proxy/NAT; phải xét device, session, network và nguồn dữ liệu.
+**Answer:** No. GeoIP has errors and can reflect VPN/proxy/NAT; evaluate device, session, network, and data sources.
 
-**Câu 4.** EDR không gửi tín hiệu trong 2 giờ. Có thể cho `deviceRisk=LOW` không?
+**Question 4.** EDR has sent no signals for 2 hours. Can we set `deviceRisk=LOW`?
 
-**Trả lời:** Không tự động. Ghi SOURCE_UNAVAILABLE hoặc STALE, chọn fallback theo resource sensitivity và policy.
+**Answer:** Not automatically. Record SOURCE_UNAVAILABLE or STALE, and select a fallback per resource sensitivity and policy.
 
-**Câu 5.** MFA thành công có cho phép người tạo tự phê duyệt giao dịch khi SoD cấm không?
+**Question 5.** Does successful MFA allow a creator to self-approve a transaction when SoD forbids it?
 
-**Trả lời:** Không. MFA là authentication assurance, không thay policy SoD hoặc business authorization.
+**Answer:** No. MFA is authentication assurance; it does not replace SoD policy or business authorization.
 
-**Câu 6.** Vì sao phải tính risk theo action/resource thay vì chỉ một điểm cho người dùng?
+**Question 6.** Why must risk be evaluated per action/resource instead of a single score per user?
 
-**Trả lời:** Đọc dashboard và sửa IAM policy có tác động rất khác nhau, dù cùng user/session. Risk và yêu cầu kiểm soát phải xét **transaction sensitivity và resource context**.
+**Answer:** Reading a dashboard and editing an IAM policy have vastly different impacts even with the same user/session. Risk and control requirements must consider **transaction sensitivity and resource context**.
 
-**Câu 7.** Recent MFA reset là tín hiệu rủi ro, vậy mọi lần reset là tấn công?
+**Question 7.** Recent MFA reset is a risk signal—does every reset mean an attack?
 
-**Trả lời:** Không. Reset có thể hợp lệ khi mất thiết bị; cần xem approval, recovery method, signal khác và behavior.
+**Answer:** No. Resets can be legitimate when a device is lost; inspect approvals, recovery methods, other signals, and behavior.
 
-**Câu 8.** User Leaver có managed device và IP quen thuộc. Risk engine có thể giảm điểm rồi cho đăng nhập không?
+**Question 8.** A Leaver user has a managed device and familiar IP. Can the risk engine lower the score and permit sign-in?
 
-**Trả lời:** Không nếu policy yêu cầu chặn khi Leaver có hiệu lực. Đây là hard lifecycle constraint độc lập với các signal tốt.
+**Answer:** No, if policy requires blocking once Leaver is effective. This is a hard lifecycle constraint independent of positive signals.
 
-**Câu 9.** Service principal có nên dùng impossible travel như user không?
+**Question 9.** Should service principals use impossible travel like human users?
 
-**Trả lời:** Không mặc định. Workload có thể chạy multi-region hợp lệ; nên dùng deployment/workload provenance, trust issuer, credential lifecycle và action/resource scope.
+**Answer:** Not by default. Workloads legitimately run multi-region; use deployment/workload provenance, trust issuers, credential lifecycles, and action/resource scopes.
 
-**Câu 10.** Tại sao bốn network anomalies có thể không mạnh bằng bốn nguồn độc lập?
+**Question 10.** Why might four network anomalies be weaker than four independent sources?
 
-**Trả lời:** Chúng có thể cùng xuất phát từ một VPN hoặc proxy, nên cộng điểm độc lập gây overcount. Cần correlation/causal grouping.
+**Answer:** They may share a single VPN or proxy root cause, so scoring them independently causes overcounting. Correlation/causal grouping is needed.
 
-**Câu 11.** Một API token đã được cấp trước khi IdP gắn user HIGH risk. Có chắc token bị chặn ngay không?
+**Question 11.** An API token was issued before the IdP flagged the user HIGH risk. Is the token guaranteed to be blocked immediately?
 
-**Trả lời:** Không. Phụ thuộc API có kiểm policy/session state, introspection, TTL hoặc revocation control. Phải xác minh effective access ở resource server.
+**Answer:** No. It depends on whether the API checks policy/session state, introspection, TTL, or revocation controls. Effective access must be verified at the resource server.
 
-**Câu 12.** MDM nói COMPLIANT nhưng EDR báo malware. Chọn tín hiệu nào?
+**Question 12.** MDM says COMPLIANT while EDR reports malware. Which signal wins?
 
-**Trả lời:** Xác minh nguồn, thời gian, thiết bị và semantics; không đơn giản “tín hiệu mới nhất thắng”. Có thể đánh dấu CONFLICTING và áp fallback rủi ro theo action.
+**Answer:** Verify sources, timestamps, device, and semantics; do not blindly let "newest signal wins." Mark CONFLICTING if needed and apply risk-based fallback per action.
 
-**Câu 13.** Step-up MFA thành công có nghĩa phải Permit mọi yêu cầu sau đó?
+**Question 13.** Does successful step-up MFA mean every subsequent request must be Permitted?
 
-**Trả lời:** Không. Phải tái kiểm tra entitlement, tenant, SoD và current security state. Fresh MFA không cấp role mới.
+**Answer:** No. Entitlements, tenant, SoD, and current security state must be re-checked. Fresh MFA does not grant new roles.
 
-**Câu 14.** Tại sao risk engine phải lưu policy/model version và signal IDs trong audit?
+**Question 14.** Why must a risk engine store policy/model versions and signal IDs in audits?
 
-**Trả lời:** Để tái dựng vì sao một decision được đưa ra tại thời điểm đó, kiểm tra chất lượng nguồn, phục vụ review và phân biệt policy hiện tại với policy lịch sử.
+**Answer:** To reconstruct why a decision was made at that time, check source quality, support reviews, and distinguish current policy from historical policy.
 
-**Câu 15.** Nếu user liên tục bị challenge dù MFA đúng, vấn đề có thể ở đâu?
+**Question 15.** If a user is repeatedly challenged despite passing MFA, where might the bug lie?
 
-**Trả lời:** Step-up state/assurance TTL không được lưu hoặc policy cứ coi cùng signal là risk chưa được xử lý. Cần thiết kế challenge cooldown và re-evaluation, không làm lỏng hard constraints.
+**Answer:** Step-up state/assurance TTL is not persisted, or policy keeps treating the same signal as unresolved risk. Design challenge cooldowns and re-evaluation without relaxing hard constraints.
 
-**Câu 16.** Có thể dùng risk signal để tự cấp quyền admin khi có incident không?
+**Question 16.** Can risk signals be used to auto-grant admin permissions during an incident?
 
-**Trả lời:** Không. Emergency/JIT access phải có workflow, eligibility, approval/dual control và audit riêng. Risk là dữ liệu để điều chỉnh kiểm soát, không phải nguồn cấp admin.
+**Answer:** No. Emergency/JIT access requires dedicated workflows, eligibility, approval/dual control, and auditing. Risk informs control adjustments, not admin provisioning.
 
-## Kết luận
+## Conclusion
 
-**Risk signal là lớp quan sát giúp truy cập dựa trên rủi ro phản ứng với bối cảnh biến đổi liên tục, nhưng không phải một phép phán quyết độc lập về con người hay một cách cấp quyền.** Hệ thống phải thu thập tín hiệu từ **IdP/SSO/MFA, HR/JML, device, network, threat intel, API/authorization, PAM và service workload** theo **provenance, freshness, confidence, coverage**; đối soát và tránh trùng đếm, thiếu dữ liệu hay nguồn giả mạo. Sau đó chính sách mới quyết định **Permit, step-up, limited access, Deny hoặc điều tra** theo action/resource sensitivity, entitlement, SoD và trạng thái vòng đời hiện hành. Những ràng buộc bắt buộc như **Leaver có hiệu lực, permission không tồn tại, credential đã revoke và transaction SoD** không được “bù” bằng tín hiệu risk thấp. Kiểm tra thực thi ở PEP, quản trị token/session cache, bảo vệ dữ liệu cá nhân, audit quyết định và xử lý false positives là phần thiết yếu. Kết hợp với **Joiner–Mover–Leaver, SCIM, RBAC/ABAC/PBAC, JIT và non-human account** cho phép tổ chức **giảm truy cập tồn dư và phát hiện bất thường đúng bối cảnh mà vẫn giữ khả năng vận hành, minh bạch và kiểm soát được**.
+**Risk signals form the observation layer enabling risk-based access to respond to continuously shifting contexts, yet they are neither independent verdicts on people nor a permission-granting mechanism.** Systems must ingest signals from **IdP/SSO/MFA, HR/JML, devices, networks, threat intel, APIs/authorization, PAM, and service workloads** tracking **provenance, freshness, confidence, and coverage**; reconciling and avoiding double-counting, missing-data assumptions, or spoofed sources. Policy then decides **Permit, step-up, limited access, Deny, or investigation** based on action/resource sensitivity, entitlements, SoD, and current lifecycle state. Mandatory constraints such as **effective Leaver, absent permissions, revoked credentials, and transaction SoD** must never be "offset" by low-risk signals. Verifying PEP enforcement, governing token/session caches, protecting personal data, auditing decisions, and handling false positives are essential. Combined with **Joiner–Mover–Leaver, SCIM, RBAC/ABAC/PBAC, JIT, and non-human accounts**, organizations can **reduce residual access and detect context-aware anomalies while maintaining operability, transparency, and control**.

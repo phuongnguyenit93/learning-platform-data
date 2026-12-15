@@ -1,54 +1,54 @@
-# Delete search index: Xóa dữ liệu tìm kiếm có kiểm chứng, không để tái xuất hiện
+# Delete search index: Verifiable Removal of Search Data Without Resurrection
 
-> **Chương:** Data deletion  
-> **Chủ đề:** Delete search index  
-> **Bối cảnh:** Trong mô-đun SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION, người học thiết kế phân loại và tối thiểu hóa dữ liệu từ kiểm kê, nhãn nhạy cảm, mục đích và phạm vi chia sẻ đến masking, retention, xóa, bảo vệ log, bản sao và dữ liệu thử nghiệm. Bài này đi sâu vào **xóa tài liệu hoặc cả chỉ mục tìm kiếm, xử lý bản sao dẫn xuất và chống tái lập dữ liệu đã phải loại bỏ**.
+> **Chapter:** Data deletion  
+> **Topic:** Delete search index  
+> **Context:** In the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, learners design data classification and minimization from inventory, sensitivity labels, purposes, and sharing scope through masking, retention, deletion, and protection of logs, copies, and test data. This lesson dives into **deleting documents or entire search indexes, handling derived copies, and preventing removed data from being re-indexed**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **delete document from index, remove field, delete by query, drop whole index, expire search data, revoke search access** và **secure disposal**.
-2. Giải thích sự khác biệt giữa **biến mất khỏi kết quả truy vấn**, **đánh dấu xóa/không còn khả kiến**, **thu hồi dung lượng khi segment merge**, **xóa bản snapshot** và **xóa vật lý có bằng chứng**.
-3. Kiểm kê dữ liệu tìm kiếm có thể nằm tại **inverted index, stored fields, doc values, term vectors, highlight cache, suggest index, search-as-you-type, vector index, OCR text, embeddings, replicas, snapshots và external search provider**.
-4. Thiết kế **deletion request/decision, retention và preservation hold**, mapping chính xác tenant–asset–document–index, action scope và dữ liệu phải giữ riêng.
-5. Dùng **deletion ledger/tombstone, event versioning, CDC, outbox, reindex filter, read fence và consumer reconciliation** để chặn index bị tái nạp sau khi xóa.
-6. Đọc các ví dụ REST API tìm kiếm, SQL, Java/Spring Boot và pseudo policy; hiểu những ví dụ không thay thế hợp đồng phiên bản của từng sản phẩm.
-7. Phân biệt **xác nhận request thành công**, **search visibility được kiểm tra**, **bản sao đã được đối soát** và **cam kết physical erasure**.
-8. Viết test âm tính cross-tenant, retry, race, alias swap, snapshot restore, vector search, OCR và quyền truy cập để kiểm chứng deletion.
-9. Đưa ra kế hoạch xóa search index thực tế cho một hệ thống hồ sơ giao vận, có owner, per-target evidence, hạn chế residual risk và follow-up.
+1. Distinguish **delete document from index, remove field, delete by query, drop whole index, expire search data, revoke search access**, and **secure disposal**.
+2. Explain the difference between **disappearing from query results**, **marking deleted / no longer visible**, **reclaiming space during segment merges**, **deleting snapshots**, and **evidenced physical erasure**.
+3. Inventory search data residing in **inverted indexes, stored fields, doc values, term vectors, highlight caches, suggest indexes, search-as-you-type, vector indexes, OCR text, embeddings, replicas, snapshots, and external search providers**.
+4. Design **deletion requests/decisions, retention, and preservation holds**, accurately mapping tenant–asset–document–index, action scope, and data that must be retained separately.
+5. Use **deletion ledgers/tombstones, event versioning, CDC, outboxes, reindex filters, read fences, and consumer reconciliation** to prevent indexes from re-ingesting deleted data.
+6. Read REST search API, SQL, Java/Spring Boot, and pseudo-policy examples while understanding these do not replace version-specific contracts of individual products.
+7. Distinguish **request acknowledgment**, **verified search visibility**, **reconciled copies**, and **physical erasure commitments**.
+8. Write negative tests for cross-tenant access, retries, races, alias swaps, snapshot restores, vector search, OCR, and access rights to verify deletion.
+9. Produce a practical search-index deletion plan for a shipping records system with owners, per-target evidence, limited residual risk, and follow-up.
 
-## 1. “Delete search index” chính xác là xóa điều gì?
+## 1. What Exactly Does "Delete Search Index" Delete?
 
-Thuật ngữ **Delete search index** có thể mang nhiều nghĩa trong cuộc thảo luận kỹ thuật:
+The term **Delete search index** can carry several meanings in engineering discussions:
 
-- **Xóa một document khỏi một index cụ thể:** một bản ghi không còn xuất hiện khi query index đó sau điều kiện visibility có hiệu lực.
-- **Xóa mọi bản index của một record/subject:** nhiều document, nhiều index versions, aliases, tenants, partitions và derived text/vector copies phải được xử lý.
-- **Loại một field khỏi tài liệu được tìm kiếm:** sửa mapping/projection và xây lại những document bị ảnh hưởng; không chỉ ẩn field ở UI.
-- **Xóa cả index:** tháo toàn bộ cấu trúc index, tài liệu và metadata thuộc một physical index cụ thể theo cơ chế engine.
-- **Hết hạn một search dataset:** ngừng phục vụ, quản lý retention và disposition của index, replicas, snapshots, caches và external copies.
-- **Chặn quyền tìm kiếm:** không cho actor hoặc service query những bản đang tồn tại, **không đồng nghĩa** đã xóa index.
+- **Deleting a document from a specific index:** a record no longer appears when querying that index once visibility conditions take effect.
+- **Deleting all indexed copies of a record/subject:** multiple documents, index versions, aliases, tenants, partitions, and derived text/vector copies must be handled.
+- **Removing a field from searchable documents:** updating mappings/projections and rebuilding affected documents, rather than merely hiding the field in the UI.
+- **Dropping an entire index:** removing the full index structure, documents, and metadata of a specific physical index per engine mechanics.
+- **Expiring a search dataset:** stopping serving and governing retention and disposition across indexes, replicas, snapshots, caches, and external copies.
+- **Revoking search permissions:** blocking actors or services from querying existing entries, which **does not equal** deleting the index.
 
-Trong vận hành, nếu yêu cầu “xóa khách hàng A khỏi tìm kiếm” mà đội kỹ thuật chỉ chạy lệnh delete trên một index alias hiện tại, kết quả có thể sai: bản A còn trong **index phiên bản cũ, vector store, autocomplete, audit search, snapshot hoặc index đang được backfill**.
+In operations, if a request says "delete customer A from search" and engineers only run a delete against one current index alias, the outcome may fail: A's data remains in **legacy index versions, vector stores, autocomplete, audit search, snapshots, or an index currently backfilling**.
 
-**Trước khi chạy lệnh, phải chốt scope ở mức business asset, data subject/cohort, tenant, fields, copies, retention và điều kiện xác minh.**
+**Before running commands, lock down scope by business asset, data subject/cohort, tenant, fields, copies, retention, and verification criteria.**
 
-### 1.1. Kết quả mong muốn có thể khác nhau
+### 1.1. Desired Outcomes Can Differ
 
-| Yêu cầu nghiệp vụ | Target kỹ thuật | Điều cần chứng minh |
+| Business Request | Technical Target | What Must Be Proven |
 | --- | --- | --- |
-| “Không còn thấy số liên hệ trên tìm kiếm” | Field projection, source pipeline, search indices | Raw field không còn searchable/returnable theo policy |
-| “Xóa hồ sơ X khỏi tính năng tra cứu” | All searchable documents/aliases/cache của X | Không còn truy xuất X qua các đường tìm kiếm được duyệt |
-| “Ngừng chức năng search cũ” | Specific physical index + consumers | Index không còn được phục vụ, không có job tái tạo trái policy |
-| “Xóa dữ liệu hết retention” | Source + indices + copies có liên quan | Disposition per target theo retention/hold |
-| “Hạn chế tạm vì đang tranh chấp” | Read access + writes vào search projection | Không mở raw usage, nhưng không phá chứng cứ được giữ hợp lệ |
-| “Đảm bảo không thể khôi phục dữ liệu nhạy cảm” | Keys, segments, replicas, snapshots, external copies | Phải đánh giá phương pháp/khả năng chứng minh, không suy từ một DELETE |
+| "Stop showing contact phone in search" | Field projection, source pipeline, search indexes | Raw field no longer searchable/returnable per policy |
+| "Delete profile X from lookup" | All searchable documents/aliases/caches of X | X no longer retrievable via approved search paths |
+| "Retire legacy search feature" | Specific physical index + consumers | Index no longer served; no job recreates it out of policy |
+| "Delete expired retention data" | Source + related indexes + copies | Per-target disposition aligned with retention/holds |
+| "Temporarily restrict during dispute" | Read access + writes to search projection | Stop raw usage without destroying validly held evidence |
+| "Ensure sensitive data cannot be recovered" | Keys, segments, replicas, snapshots, external copies | Must assess methods/provability, not infer from a single DELETE |
 
-## 2. Vì sao search index là một bản sao dữ liệu cần quản trị?
+## 2. Why Is a Search Index a Governed Data Copy?
 
-Một search engine thường **chuyển nội dung gốc thành cấu trúc phục vụ truy vấn**: token, postings, stored fields, doc values, term vectors, điểm vector và các bản tối ưu cho tìm kiếm. Đây là **dữ liệu dẫn xuất**, không phải một cache vô hại chỉ vì không thấy toàn bộ plaintext trong giao diện.
+A search engine **transforms source content into query-optimized structures**: tokens, postings, stored fields, doc values, term vectors, vector points, and search structures. These are **derived data**, not a harmless cache merely because full plaintext isn't visible in the UI.
 
-Ví dụ nguồn Order Service có địa chỉ, ghi chú và chứng từ giao hàng. Search pipeline có thể tạo:
+For example, an Order Service source holds addresses, notes, and delivery documents. The search pipeline may generate:
 
 ~~~text
 DB orders
@@ -66,99 +66,99 @@ DB orders
   -> search snapshots / replicas
 ~~~
 
-Chỉ xóa row trong DB nguồn có thể không xóa các bản tìm kiếm nếu connector đã ngừng, event bị mất, quyền thiếu hoặc job reindex đọc snapshot cũ.
+Deleting only the source DB row can leave search copies untouched if a connector stopped, events dropped, permissions failed, or reindex jobs read old snapshots.
 
-### 2.1. Những dữ liệu vẫn có thể nhạy cảm sau biến đổi
+### 2.1. Data Can Remain Sensitive After Transformation
 
-- **Tokenized terms:** một từ hiếm trong tên/địa chỉ có thể góp phần nhận diện.
-- **Keyword/facet:** số điện thoại, email, mã case hoặc trạng thái có thể xuất hiện ở term dictionary.
-- **Autocomplete/suggest:** chuỗi tiền tố đã được lập chỉ mục có thể tiết lộ tên, ID hoặc địa chỉ.
-- **Stored field / _source tương đương:** có thể giữ nguyên raw JSON để trả hit hoặc highlight.
-- **Doc values/aggregations:** có thể dùng các giá trị trước đó ngay cả khi không hiển thị source.
-- **OCR text và snippet:** bản văn của PDF/ảnh gốc, có thể nhạy cảm như tài liệu gốc.
-- **Embeddings:** không nhất thiết lưu nguyên câu chữ nhưng vẫn có thể mang thông tin liên kết hoặc suy luận.
-- **Metadata:** tenantRef, subjectRef, hồ sơ liên quan, thời gian và vị trí lưu có thể nhạy cảm.
+- **Tokenized terms:** a rare word in a name/address can contribute to identification.
+- **Keywords/facets:** phone numbers, emails, case IDs, or statuses may appear in term dictionaries.
+- **Autocomplete/suggest:** indexed prefix strings can reveal names, IDs, or addresses.
+- **Stored fields / `_source` equivalents:** may hold full raw JSON for hits or highlights.
+- **Doc values/aggregations:** may expose prior values even when source is omitted.
+- **OCR text and snippets:** extracted text of PDFs/images can be as sensitive as original documents.
+- **Embeddings:** do not store verbatim text yet can still carry linkable or inferable signals.
+- **Metadata:** `tenantRef`, `subjectRef`, linked records, timestamps, and storage locations can be sensitive.
 
-Không tự gắn nhãn **Public** cho search data chỉ vì đã tokenize hoặc vectorize.
+Never auto-label search data **Public** simply because it has been tokenized or vectorized.
 
-## 3. Threat model cho thao tác xóa chỉ mục
+## 3. Threat Model for Index Deletion Operations
 
-| Rủi ro | Ví dụ | Mục tiêu kiểm soát |
+| Risk | Example | Control Objective |
 | --- | --- | --- |
-| Search API trả dữ liệu đã hết mục đích | Courier đã hoàn thành chuyến vẫn tìm ra phone | Read deny và index cleanup |
-| Delete sai tenant | Bulk query không có tenant filter | Scope và authorization bắt buộc |
-| Delete thiếu bản sao | Index mới xóa, index cũ vẫn query trực tiếp | Inventory physical indices và aliases |
-| Reindex làm dữ liệu sống lại | Backfill từ snapshot cũ | Tombstone/ledger và revalidation |
-| CDC event đến sai thứ tự | Delete rồi upsert cũ | Version fence/ordering |
-| Snapshots giữ dữ liệu cũ | Restore index cũ phục vụ raw | Restore reconciliation |
-| Cache/suggest độc lập | Main search đã sạch, autocomplete còn PII | Per-target verification |
-| Vector/RAG còn chunks | Search keyword trống nhưng semantic search trả đoạn cũ | Delete vector + chunks + provider |
-| Soft delete bị hiểu là secure erase | Hit biến mất nhưng bytes trong segment còn | Không tuyên bố xóa vật lý ngay |
-| Quyền query trực tiếp | UI ẩn nhưng BI/DB client vẫn đọc | PEP/IAM/ACL |
-| Deletion job quá quyền | Một request giả xóa toàn tenant | Phê duyệt, scope, separation of duties |
-| Evidence chứa raw | Ticket xóa đính kèm JSON/ảnh | EvidenceRef, metadata-only |
-| Delete phá dữ liệu cần giữ | Preservation hold trên chứng từ | Retention/hold evaluation |
-| External search provider còn bản copy | Index nội bộ đã xóa nhưng SaaS chưa xác nhận | Per-provider status và follow-up |
+| Search API returns expired-purpose data | Courier who finished trip still looks up phone | Read deny and index cleanup |
+| Cross-tenant wrong delete | Bulk query missing tenant filter | Mandatory scope and authorization |
+| Incomplete copy deletion | New index cleared, old index still directly queried | Inventory physical indexes and aliases |
+| Reindex resurrects data | Backfill from old snapshot | Tombstones/ledger and revalidation |
+| Out-of-order CDC events | Delete followed by stale upsert | Version fences/ordering |
+| Snapshots retain old data | Old index restored to serve raw | Restore reconciliation |
+| Independent caches/suggest | Main search clean, autocomplete retains PII | Per-target verification |
+| Vector/RAG keeps chunks | Keyword search empty while semantic search returns old excerpt | Delete vectors + chunks + provider copies |
+| Soft delete mistaken for secure erase | Hits vanish while bytes stay in segments | Never claim immediate physical wipe |
+| Direct query access | UI hides while BI/DB client still queries | PEP/IAM/ACLs |
+| Overprivileged deletion job | Forged request deletes entire tenant | Approvals, scoping, separation of duties |
+| Evidence contains raw data | Deletion ticket attaches JSON/images | `EvidenceRef`, metadata-only |
+| Deletion destroys retained data | Preservation hold on documents | Retention/hold evaluation |
+| External search provider keeps copy | Internal index cleared, SaaS unconfirmed | Per-provider status and follow-up |
 
-**Điểm bảo vệ:** Không cho dữ liệu phải loại bỏ **được query hoặc được tái lập trái quyết định**, đồng thời không phá dữ liệu đang cần giữ theo nghĩa vụ/căn cứ đã được xác minh.
+**Protection objective:** Prevent data slated for removal from **being queried or re-ingested against decisions**, while never destroying data required to be kept under verified obligations/grounds.
 
-## 4. Lập inventory các search targets trước khi xóa
+## 4. Inventorying Search Targets Before Deletion
 
-Một yêu cầu xóa nên được ánh xạ từ business identifier sang **mọi representation có khả năng tìm kiếm**:
+A deletion request should map from business identifiers to **every searchable representation**:
 
-| Thuộc tính | Ví dụ minh họa | Vai trò |
+| Attribute | Illustrative Example | Role |
 | --- | --- | --- |
-| sourceAssetRef | ORDER-DEMO-041 | Nguồn nghiệp vụ |
-| tenantRef | TENANT-DEMO-1 | Phạm vi bất biến từ server |
-| subjectScopeRef | CUSTOMER-DEMO-013 | Nhóm chủ thể/record cần xử lý |
-| searchDocumentRefs | TENANT-1:ORDER-041, CHUNK-... | ID index theo source |
-| physicalIndexRefs | order-search-v3, order-search-v4 | Phân biệt version |
-| readAliasRefs | order-search-read | Đường query công khai |
-| writeAliasRefs | order-search-write | Đường ingest |
-| auxiliaryRefs | order-suggest, document-ocr | Suggester/OCR |
-| vectorCollectionRefs | delivery-semantic-v2 | Chunks/embeddings |
-| snapshotRefs | search-snapshot-... | Bản dự phòng |
-| externalRecipients | partner-search-provider | Bản do bên khác quản lý |
-| retentionPolicyRef | approved-contact-lifecycle | Điều kiện disposition |
-| holdRefs | EVIDENCE-HOLD-DEMO | Không xóa phần được giữ |
-| deletionDecisionRef | DEC-DELETE-DEMO-029 | Quyết định có thẩm quyền |
-| lineageVersion | GRAPH-2026-DEMO | Phiên bản inventory |
+| `sourceAssetRef` | `ORDER-DEMO-041` | Business source |
+| `tenantRef` | `TENANT-DEMO-1` | Immutable server-resolved scope |
+| `subjectScopeRef` | `CUSTOMER-DEMO-013` | Subject/record group to process |
+| `searchDocumentRefs` | `TENANT-1:ORDER-041`, `CHUNK-...` | Index IDs derived from source |
+| `physicalIndexRefs` | `order-search-v3`, `order-search-v4` | Version distinction |
+| `readAliasRefs` | `order-search-read` | Public query path |
+| `writeAliasRefs` | `order-search-write` | Ingestion path |
+| `auxiliaryRefs` | `order-suggest`, `document-ocr` | Suggester/OCR |
+| `vectorCollectionRefs` | `delivery-semantic-v2` | Chunks/embeddings |
+| `snapshotRefs` | `search-snapshot-...` | Backup copies |
+| `externalRecipients` | `partner-search-provider` | Externally managed copies |
+| `retentionPolicyRef` | `approved-contact-lifecycle` | Disposition conditions |
+| `holdRefs` | `EVIDENCE-HOLD-DEMO` | Preserve held portions |
+| `deletionDecisionRef` | `DEC-DELETE-DEMO-029` | Authoritative decision |
+| `lineageVersion` | `GRAPH-2026-DEMO` | Inventory version |
 
-### 4.1. Một source record có thể thành nhiều search documents
+### 4.1. One Source Record Can Become Many Search Documents
 
-Một PDF được chia thành 20 đoạn để tìm kiếm ngữ nghĩa: xóa **documentRef của PDF** trong chỉ mục metadata chưa xóa **20 chunkRef**. Một order còn có bản history, version, suggestions và search trong data warehouse. Scope phải bao gồm **one-to-many mapping**.
+A PDF split into 20 chunks for semantic search: deleting the PDF's `documentRef` in a metadata index does not delete **the 20 `chunkRef`s**. An order may also have history, versions, suggestions, and search copies in a data warehouse. Scope must capture **one-to-many mappings**.
 
-### 4.2. Không quét hoặc export tất cả raw data để dựng inventory
+### 4.2. Do Not Scan or Export All Raw Data to Build Inventory
 
-Dùng **metadata/lineage/documentRef**. Không tạo một CSV chứa toàn bộ plaintext trong ticket để chuẩn bị xóa; điều đó tạo thêm bản copy trái mục đích minimization.
+Use **metadata/lineage/`documentRef`**. Never generate a CSV of all plaintext inside a ticket to prepare for deletion; doing so creates extra copies against minimization goals.
 
-## 5. Ngữ nghĩa xóa: Visibility, logical deletion và physical disposal
+## 5. Deletion Semantics: Visibility, Logical Deletion, and Physical Disposal
 
-Cần phân biệt các lớp kết quả:
+Distinguish outcome tiers:
 
-| Mức | Điều đã có | Chưa thể kết luận |
+| Tier | What Has Occurred | What Cannot Yet Be Concluded |
 | --- | --- | --- |
-| **REQUEST_ACCEPTED** | Engine/API nhận yêu cầu | Document đã biến mất khỏi search |
-| **OPERATION_APPLIED** | Delete/update được engine xử lý theo API | Tất cả shards/consumers/copies đã đối soát |
-| **NOT_SEARCHABLE_VERIFIED** | Các query kiểm tra theo scope không tìm được ở serving path | Raw bytes đã bị xóa vật lý |
-| **COPY_TARGET_RECONCILED** | Một target/alias/replica/index được kiểm chứng | Backup/partner/vector khác đã xóa |
-| **STORAGE_RECLAIMED_OR_DISPOSED** | Cơ chế engine/storage báo thu hồi hoặc xử lý dữ liệu theo target | Mọi dấu vết vật lý không thể phục hồi trong mọi tầng |
-| **CRYPTO_ERASURE_ASSESSED** | Key scope và bản sao được kiểm tra | Xóa plaintext đã tải hoặc key còn ở nơi khác |
-| **END_TO_END_VERIFIED_WITH_SCOPE** | Từng target thuộc phạm vi được chỉ định có evidence | Những hệ thống nằm ngoài inventory hoặc kiểm soát |
+| **REQUEST_ACCEPTED** | Engine/API accepted request | Document disappeared from search |
+| **OPERATION_APPLIED** | Delete/update processed by engine per API | All shards/consumers/copies reconciled |
+| **NOT_SEARCHABLE_VERIFIED** | Scoped probe queries find nothing on serving paths | Raw bytes physically erased |
+| **COPY_TARGET_RECONCILED** | Specific target/alias/replica/index verified | Backups/partners/other vectors deleted |
+| **STORAGE_RECLAIMED_OR_DISPOSED** | Engine/storage mechanism reports space reclaimed or handled per target | All physical traces unrecoverable across every layer |
+| **CRYPTO_ERASURE_ASSESSED** | Key scope and copies inspected | Downloaded plaintext or keys elsewhere deleted |
+| **END_TO_END_VERIFIED_WITH_SCOPE** | Each target in designated scope has evidence | Systems outside inventory or control |
 
-**Search hit biến mất là một bằng chứng hữu ích cho output visibility, không phải bằng chứng secure wipe của ổ đĩa.**
+**Disappearing from search hits is useful evidence for output visibility, not proof of secure disk wiping.**
 
-### 5.1. Eventual consistency
+### 5.1. Eventual Consistency
 
-Search engine có thể xử lý delete nhưng **searcher đang giữ view cũ** cho đến khi refresh/commit theo cơ chế riêng. Một API report thành công và một request query ngay tức khắc trả hit có thể cùng xảy ra mà không nhất thiết là bug. Cần thiết kế **read-side containment ngay**, thời điểm refresh phù hợp và lặp kiểm tra cho mọi đường serving.
+Search engines may process deletes while **searchers still hold an older view** until refresh/commit per engine mechanics. An API reporting success and an immediate query returning a hit can happen concurrently without necessarily being a bug. Design **immediate read-side containment**, appropriate refresh timing, and repeated checks across all serving paths.
 
-### 5.2. Không dùng cache “không thấy nữa” làm chứng minh xóa
+### 5.2. Do Not Use "Filter Hides It" as Proof of Deletion
 
-Nếu một request trả zero hits vì filter mới, bản ghi có thể vẫn tồn tại ở index và bị query trực tiếp qua đường khác. Test nên dùng **canary/authorized admin probe** và kiểm tra index inventory trong boundary an toàn, không lộ dữ liệu cho user.
+If a request returns zero hits because of a new query filter, the record may still sit in the index and be directly queried via another path. Verification should use **canary/authorized admin probes** and index inventory inspection within a safe boundary, without exposing data to users.
 
-## 6. Indexing architecture và những đường khiến dữ liệu tái xuất hiện
+## 6. Indexing Architecture and Paths That Cause Data Reappearance
 
-Một mô hình thường gặp:
+A common pattern:
 
 ~~~mermaid
 flowchart TD
@@ -184,126 +184,126 @@ flowchart TD
     N --> F
 ~~~
 
-**Deletion decision phải ảnh hưởng cả writer, reader, backfill và restore**. Một lệnh DELETE trực tiếp là không đủ khi hệ thống khác vẫn có quyền/logic index lại document cũ.
+**Deletion decisions must govern writers, readers, backfills, and restores.** A direct `DELETE` command is inadequate when other systems retain authority/logic to re-index old documents.
 
-### 6.1. Nguồn sự thật của deletion
+### 6.1. Source of Truth for Deletion
 
-Đối với mỗi business asset, cần một **deletion/tombstone ledger** hoặc trạng thái có thẩm quyền cho biết record có được phục vụ/tái lập chỉ mục hay không. Search index là **projection**, không phải nguồn quyết định retention hoặc quyền.
+Every business asset needs an authoritative **deletion/tombstone ledger** or state indicating whether records may be served or re-indexed. The search index is a **projection**, not the source of retention or authorization decisions.
 
-### 6.2. “Không nhìn thấy” phải được áp cả trong thời gian chờ
+### 6.2. "Not Visible" Must Also Apply During Pending Cleanup
 
-Khi một yêu cầu xóa đã có quyết định hợp lệ, search API có thể dùng **read fence** theo subject/record/tenant để tạm chặn trả kết quả trước khi index cleanup hoàn tất. Fence này phải ở boundary đáng tin, có tính tới **pagination, counts, facets, highlights, suggestions và vector retrieval**, không chỉ filter một danh sách hits.
+Once a deletion decision takes effect, the search API can enforce a **read fence** by subject/record/tenant to block returning results before index cleanup finishes. This fence must sit at a trusted boundary and cover **pagination, counts, facets, highlights, suggestions, and vector retrieval**, not merely post-filtering a hit list.
 
-## 7. Trigger xóa: Khi nào cần phát một quyết định?
+## 7. Deletion Triggers: When Must a Decision Be Issued?
 
-Các trigger minh họa:
+Illustrative triggers:
 
-- **Retention eligibility** đạt mốc theo policy và không có hold ngăn disposition.
-- **End of purpose:** mục đích lập chỉ mục cũ đã kết thúc hoặc consumer không còn cần raw.
-- **Data subject request** được xác minh và áp dụng theo khuôn khổ/quy trình có liên quan.
-- **Correction/unlink:** field hoặc tài liệu gắn sai chủ thể phải được sửa/xóa projection cũ.
-- **Classification review:** chỉ mục đang chứa field nhạy cảm không nên searchable.
-- **Access revoke:** đôi khi chỉ cần ngăn truy vấn; **không tự đồng nghĩa xóa bản gốc**.
-- **Migration/index retirement:** index cũ không còn được phục vụ và đã đối soát bản copy.
-- **Contract/vendor exit:** phải xử lý search data ở provider theo thỏa thuận/phạm vi.
-- **DLP/incident finding:** index chứa raw secrets, log payload hoặc tài liệu không được phép.
-- **Source record deleted:** cần propagate deletion sang mọi derived indexes.
-- **Test environment cleanup:** xóa dữ liệu giả/bản copy production ngoài scope được phép.
+- **Retention eligibility** reached per policy with no holds blocking disposition.
+- **End of purpose:** prior indexing purpose ended or consumers no longer need raw fields.
+- **Verified data subject request** applicable under relevant frameworks/processes.
+- **Correction/unlinking:** fields or documents bound to the wrong subject require projection update/removal.
+- **Classification review:** index holds sensitive fields that should not be searchable.
+- **Access revocation:** sometimes querying only needs blocking; **not automatically equivalent to deleting originals**.
+- **Migration/index retirement:** old index no longer served and copies reconciled.
+- **Contract/vendor exit:** search data at providers must be handled per agreement/scope.
+- **DLP/incident finding:** index contains raw secrets, log payloads, or unauthorized documents.
+- **Source record deleted:** must propagate deletion to all derived indexes.
+- **Test environment cleanup:** remove synthetic data or out-of-scope production copies.
 
-### 7.1. Không suy quyết định từ cờ “expired” đơn lẻ
+### 7.1. Do Not Infer Decisions from an Isolated "Expired" Flag
 
-Một record đến hạn baseline retention nhưng có **preservation hold hợp lệ** không được xóa phần thuộc hold. Một bản raw cần ngừng phục vụ search vì task kết thúc vẫn có thể phải được giữ trong archive hạn quyền theo mục đích khác. Quyết định cần **purpose, retention, hold, source scope, approver và policy version**.
+A record past baseline retention under a **valid preservation hold** must not have its held scope deleted. Raw copies no longer served in search because a task ended may still need retention in an access-restricted archive for another purpose. Decisions require **purpose, retention, holds, source scope, approver, and policy version**.
 
-## 8. Authorization trước khi xóa search data
+## 8. Authorization Before Deleting Search Data
 
-Một tác vụ xóa có thể gây hại lớn nếu actor chọn sai tenant hoặc index:
+A deletion operation can cause major damage if an actor targets the wrong tenant or index:
 
-| Quyền | Được làm gì? | Không nên mặc định |
+| Permission | What It Permits | Should Not Grant by Default |
 | --- | --- | --- |
-| Request disposal | Đề xuất xóa theo case/asset có quyền | Không trực tiếp xóa toàn cluster |
-| Approve scoped deletion | Phê duyệt theo owner/purpose/hold | Không tự approve hành động của chính mình khi cần separation |
-| Delete source record | Xóa ở nguồn theo policy | Không cấp quyền search cluster admin |
-| Delete search document | Xóa document IDs đúng tenant/index | Không delete by wildcard |
-| Drop physical index | Xóa index cụ thể khi decommission | Không cho user nghiệp vụ quyết định |
-| Delete snapshots | Xử lý backup theo policy chuyên biệt | Không xóa chứng cứ bị hold |
-| Verify target | Kiểm tra outcome qua test/query có quyền | Không cần raw export toàn index |
+| Request disposal | Propose deletion for authorized case/asset | Directly deleting entire cluster |
+| Approve scoped deletion | Approve per owner/purpose/holds | Self-approving when separation is required |
+| Delete source record | Delete at source per policy | Search cluster admin rights |
+| Delete search document | Delete document IDs in exact tenant/index | Delete by wildcard |
+| Drop physical index | Delete concrete index during decommissioning | Business users deciding unilaterally |
+| Delete snapshots | Handle backups per specialized policy | Deleting held evidence |
+| Verify target | Verify outcomes via authorized tests/queries | Full raw export of entire index |
 
-### 8.1. Tenant/record mapping phải server-side
+### 8.1. Tenant/Record Mapping Must Be Server-Side
 
-Không nhận một danh sách ID client tự khai rồi gọi bulk DELETE mà bỏ qua scope. Tính document IDs và physical index mapping từ **trusted inventory**, kiểm tra tenant/purpose/hold và ký/ghi version cho quyết định.
+Never accept a client-supplied ID list and fire bulk `DELETE` without verifying scope. Resolve document IDs and physical index mappings from **trusted inventory**, check tenant/purpose/holds, and sign/version the decision.
 
-### 8.2. Xóa không phải là một cách thay thế masking
+### 8.2. Deletion Is Not a Substitute for Masking
 
-Nếu Support chỉ không được thấy phone, trước hết cần **read authorization/field projection**; xóa toàn index có thể gây hỏng chức năng hợp lệ khác. Chỉ xóa field/document khi policy disposal hoặc minimization thực sự yêu cầu.
+If Support simply shouldn't see phone numbers, start with **read authorization / field projection**; deleting the entire index breaks legitimate functionality. Delete fields/documents only when disposal or minimization policies genuinely require it.
 
-## 9. Xóa một document theo ID
+## 9. Deleting a Document by ID
 
-Một index thường hỗ trợ xóa theo **document ID**. Đây là phương án phù hợp khi đã biết chính xác ánh xạ từ source record sang index document.
+Indexes typically support deleting by **document ID**. This is suitable when the exact mapping from source record to index document is known.
 
-Điểm cần quản lý:
+Points to manage:
 
-1. ID phải **ổn định và tách tenant/nguồn**.
-2. Nếu một source tạo nhiều docs, cần tìm và xóa **tất cả child/chunk/suggest docs**.
-3. Engine có thể trả **not found** nếu document không có ở target; cần phân biệt không tồn tại với lỗi endpoint/index.
-4. Không suy từ 200/404 rằng aliases/index versions khác đã sạch.
-5. Phải quyết định refresh/search visibility và query recheck.
-6. Tránh concurrent upsert sau delete do worker cũ.
+1. IDs must be **stable and isolated by tenant/source**.
+2. If one source creates multiple docs, find and delete **all child/chunk/suggest docs**.
+3. Engines may return **not found** if absent at the target; distinguish absence from endpoint/index errors.
+4. Do not infer from 200/404 that other aliases/index versions are clean.
+5. Account for refresh/search visibility and query rechecks.
+6. Prevent concurrent upserts after deletion from stale workers.
 
-### 9.1. Ví dụ REST tìm kiếm (minh họa)
+### 9.1. Illustrative Search REST Example
 
-Các request dưới đây minh họa kiểu API của những search engines hỗ trợ REST tương tự Elasticsearch/OpenSearch. **Cú pháp, response, refresh và privileges phải kiểm tra theo sản phẩm/phiên bản triển khai trước khi dùng. Không chạy trên production chỉ dựa vào đoạn ví dụ.**
+The request below illustrates REST API patterns common in search engines like Elasticsearch/OpenSearch. **Verify exact syntax, responses, refresh behavior, and privileges against your deployed product/version before use. Never run in production based solely on examples.**
 
 ~~~http
-# Document ID được server xác định từ trusted asset mapping.
-# Index concrete name được duyệt, không dùng wildcard.
+# Document ID resolved server-side from trusted asset mapping.
+# Approved concrete index name; never use wildcards.
 DELETE /orders-search-v4/_doc/TENANT-DEMO-1%3AORDER-DEMO-041?refresh=wait_for
 ~~~
 
-**refresh=wait_for** (nơi engine hỗ trợ) nhằm chờ điều kiện search visibility thích hợp của thao tác. Nó **không xóa bytes trên mọi snapshot** và không bảo đảm mọi consumer khác đã đồng bộ. Nếu refresh gây chờ lâu hoặc cấu hình không hỗ trợ, phải có timeout/verification/fallback, không biến lỗi thành ALLOW.
+`refresh=wait_for` (where supported) waits for search visibility conditions of the operation. It **does not erase bytes in all snapshots** and does not guarantee other consumers synced. If refresh delays or is unsupported, implement timeouts/verification/fallbacks rather than failing open to ALLOW.
 
-### 9.2. “Document not found” là kết quả có ngữ cảnh
+### 9.2. "Document Not Found" Is Contextual
 
-Một 404 có thể là **document chưa được index**, đã bị xóa, routing sai, index/alias khác hoặc request tới target không đúng. Đối soát bằng inventory, document mapping và các targets liên quan; không ghi VERIFIED tất cả chỉ nhờ một 404.
+A 404 may mean **not yet indexed**, already deleted, wrong routing, different index/alias, or request sent to the wrong target. Reconcile against inventory, document mappings, and related targets; never mark everything VERIFIED based on one 404.
 
-## 10. Xóa field khỏi chỉ mục: Không chỉ đổi mapping/UI
+## 10. Removing a Field from an Index: More Than Changing Mapping/UI
 
-Một yêu cầu “đừng lưu recipientPhone trong search” thường cần:
+A requirement "stop storing `recipientPhone` in search" usually requires:
 
-- Bỏ field khỏi **ingestion projection/source event** để không nhận giá trị mới.
-- Sửa mapping/template, transform, stored source hoặc index config để field không được index/return ngoài quyền.
-- Xử lý **document cũ**, có thể cần update/reindex, tùy cơ chế engine và cách field đã được lưu.
-- Kiểm tra analyzer token, term vectors, doc values, highlight, synonym/suggest và bản search phụ.
-- Kiểm tra **OCR/free text** chứa cùng số dù field phone đã bị bỏ.
-- Chặn query/raw output trong lúc reindex hoàn tất.
-- Xử lý index version cũ, snapshot và consumer copies theo policy.
+- Removing the field from **ingestion projections/source events** so new values aren't ingested.
+- Updating mappings/templates, transforms, stored source, or index config so the field is neither indexed nor returned out of scope.
+- Handling **existing documents**, potentially needing updates/reindexing depending on engine mechanics and how the field was stored.
+- Checking analyzer tokens, term vectors, doc values, highlights, synonyms/suggestions, and secondary search stores.
+- Checking **OCR/free text** that might still hold the same number even after removing the phone field.
+- Blocking raw queries/outputs while reindexing completes.
+- Handling old index generations, snapshots, and consumer copies per policy.
 
-### 10.1. Chỉ tắt hiển thị không loại khỏi inverted index
+### 10.1. Hiding Display Output Does Not Remove from Inverted Indexes
 
-Một API response có thể lọc _source hoặc chỉ trả status, nhưng field đã index vẫn có thể ảnh hưởng query, filter, score, facet hoặc autocomplete. **Một danh sách field không trả về không chứng minh field không còn searchable**.
+An API response might filter `_source` or return only status, yet an indexed field can still affect queries, filters, scores, facets, or autocomplete. **A response omitting a field does not prove it is no longer searchable.**
 
-### 10.2. Phải chứng minh schema và dữ liệu sau migration
+### 10.2. Prove Schema and Data After Migration
 
-Một pipeline mới không còn emit phone nhưng tài liệu cũ vẫn chứa phone. Tối thiểu cần quyết định **update/reindex existing documents, delete old index generation, alias switch và verify**. Không sửa mapping rồi gọi hoàn tất khi bytes/index cũ chưa được xem xét.
+A new pipeline may stop emitting phones while old documents still hold them. At minimum, decide on **updating/reindexing existing documents, deleting old index generations, switching aliases, and verifying**. Never update a mapping and declare completion while old bytes/indexes remain unaddressed.
 
-## 11. Xóa một tập documents bằng query (delete by query)
+## 11. Deleting a Set of Documents by Query (Delete by Query)
 
-Khi không có danh sách ID rõ hoặc cần xử lý một cohort lớn, search engine có thể hỗ trợ **delete by query**. Đây là thao tác rủi ro cao nếu query thiếu tenant, trạng thái hoặc nhầm kiểu dữ liệu.
+When an explicit ID list is unavailable or a large cohort needs cleanup, search engines may support **delete by query**. This is a high-risk operation if queries omit tenants, states, or mismatch data types.
 
-### 11.1. Nguyên tắc an toàn
+### 11.1. Safety Principles
 
-- **Preflight**: truy vấn đếm và xác minh sample **metadata** có quyền, không export raw.
-- Dùng **tenantRef, asset/copy refs, policy version và approved cohort**.
-- Có guardrails **max expected matches**, index allowlist, shard/routing theo yêu cầu engine.
-- Tách **preview/dry-run logic** khỏi hành động thật; count không tự chứng minh query sẽ xóa chính xác tập ấy khi dữ liệu đổi.
-- Cân nhắc biến động concurrent writes và cơ chế **snapshot/version conflicts**.
-- Xử lý async task, batches, throttling, partial failures, canceled tasks và retries.
-- Lưu per-index/per-target outcome; **không gộp tổng deleted=N** thành xong hết nguồn/bản copy.
-- Duy trì **read fence và tombstone** để ngăn ingest lại.
+- **Preflight:** query counts and inspect authorized **metadata** samples without exporting raw payloads.
+- Require `tenantRef`, asset/copy refs, policy version, and approved cohort.
+- Enforce guardrails: **max expected matches**, index allowlists, and routing/sharding per engine needs.
+- Separate **preview/dry-run logic** from live execution; counts do not guarantee exact matches if data mutates concurrently.
+- Account for concurrent writes and **snapshot/version conflicts**.
+- Handle async tasks, batching, throttling, partial failures, canceled tasks, and retries.
+- Record per-index/per-target outcomes; **never collapse `deleted=N` into "source and copies all finished."**
+- Maintain **read fences and tombstones** to block re-ingestion.
 
 ### 11.2. Pseudo REST
 
 ~~~http
-# Minh họa loại API; KHÔNG chạy trước khi review query và index.
+# Illustrative API style; DO NOT run before reviewing query and index.
 POST /orders-search-v4/_delete_by_query?refresh=true
 Content-Type: application/json
 
@@ -319,54 +319,54 @@ Content-Type: application/json
 }
 ~~~
 
-Định dạng field **.keyword** chỉ là ví dụ mapping, không đảm bảo có ở index thực. **Không coi filter shipmentLifecycle do chính tài liệu cũ tự mang là thẩm quyền xóa**; phải có approved cohort/ledger độc lập và precondition. Một hệ thống có thể không cho phép delete-by-query hoặc có semantics khác; cần đọc tài liệu đúng phiên bản trước khi dùng.
+The `.keyword` suffix is only a mapping example and is not guaranteed on real indexes. **Never treat a `shipmentLifecycle` field carried inside the old document itself as deletion authority**; require an independent approved cohort/ledger and preconditions. Some engines disallow delete-by-query or define different semantics; read your exact version's documentation before use.
 
-### 11.3. Partial failure và version conflicts
+### 11.3. Partial Failures and Version Conflicts
 
-Một task có thể xóa được một phần rồi gặp conflict, timeout hoặc node failure. Sau khi task trả status, kiểm tra **failures, version conflicts, total, deleted, retries, throttling** nếu engine hỗ trợ, rồi chạy reconciliation với inventory hiện hành. Không suy từ HTTP 200 rằng mọi ID đã được xử lý.
+A task may delete part of the set and hit conflicts, timeouts, or node failures. After task completion, inspect **failures, version conflicts, total, deleted, retries, and throttling** where supported, then reconcile against current inventory. Never infer all IDs succeeded from HTTP 200.
 
-## 12. Xóa cả physical index
+## 12. Dropping an Entire Physical Index
 
-**Delete an index** khác với **Delete documents in an index**. Xóa cả index có thể hợp lý khi:
+**Delete an index** differs from **Delete documents in an index**. Dropping an entire index can be appropriate when:
 
-- Index là **dataset/generation chuyên biệt đã hết vòng đời**, không còn consumer hợp lệ.
-- Migration sang index mới đã đối soát, generation cũ không cần cho rollback.
-- Một môi trường test tạm đã hết nhiệm vụ.
-- Một index được tạo chỉ cho một export/cohort có retention riêng.
-- Chính sách dispose cả search dataset được phê duyệt, không có preservation hold trên scope liên quan.
+- The index is a **dedicated dataset/generation at end of lifecycle** with no valid consumers left.
+- Migration to a new index has reconciled and the old generation is unneeded for rollback.
+- A temporary test environment finished its task.
+- An index was built solely for an export/cohort with separate retention.
+- Disposing of the entire search dataset is approved and no preservation holds cover its scope.
 
-### 12.1. Preflight bắt buộc
+### 12.1. Mandatory Preflight
 
-1. Xác định **concrete index name**, UUID/generation, tenant/scope và owner.
-2. Kiểm tra **read/write alias, API consumers, jobs, dashboards, direct query clients**.
-3. Kiểm tra dữ liệu cần giữ, retention exception, hold và dependencies.
-4. Kiểm tra snapshot/restore/rollback requirements.
-5. Ngăn writers, pause/backfill hoặc chuyển write alias theo plan.
-6. Kiểm tra search/read side không còn cần index; có fallback an toàn.
-7. Có quyền phê duyệt/hành động của đúng principal.
-8. Ghi evidence baseline, expected outcome và runbook rollback phù hợp.
-9. Chỉ định phương án xử lý **replicas, snapshots và external copies**.
-10. Sau thực hiện, xác minh index không còn được serving và không có job tự dựng lại trái policy.
+1. Identify the **concrete index name**, UUID/generation, tenant/scope, and owner.
+2. Check **read/write aliases, API consumers, jobs, dashboards, and direct query clients**.
+3. Check retained data, retention exceptions, holds, and dependencies.
+4. Check snapshot/restore/rollback requirements.
+5. Stop writers, pause/backfill, or switch write aliases per plan.
+6. Verify search/read side no longer needs the index and has safe fallbacks.
+7. Obtain approval/execution permissions for the exact principal.
+8. Record baseline evidence, expected outcomes, and appropriate rollback runbooks.
+9. Specify handling for **replicas, snapshots, and external copies**.
+10. Post-execution, verify the index is no longer served and no job rebuilds it against policy.
 
-### 12.2. Lệnh minh họa mang tính phá hủy
+### 12.2. Illustrative Destructive Command
 
 ~~~http
-# Ví dụ CHỈ để đọc và thảo luận, không thực thi trực tiếp.
-# Index name phải là concrete index đã được approve.
+# Example FOR READING AND DISCUSSION ONLY, do not execute directly.
+# Index name must be an approved concrete index.
 DELETE /orders-search-v3-retired
 ~~~
 
-Đây là thao tác có thể gây **mất chức năng tìm kiếm trên toàn index** và phá dữ liệu cần giữ nếu scope sai. Không chạy DELETE với wildcard, alias hoặc pattern không được đánh giá; bảo vệ endpoint destructive operations theo cấu hình engine.
+This operation can **break search across an entire index** and destroy required data if scoped wrongly. Never run `DELETE` with wildcards, aliases, or unevaluated patterns; lock down destructive endpoints per engine config.
 
-### 12.3. Drop index không tự xoá snapshot
+### 12.3. Dropping an Index Does Not Delete Snapshots
 
-Nhiều hệ thống có snapshots/backup riêng; xóa index khỏi cluster đang phục vụ **không đồng nghĩa xóa snapshot**. Cần chính sách retention, ownership và verification riêng cho kho backup, có xét hold/khả năng phục hồi.
+Many platforms maintain separate snapshots/backups; deleting an index from an active cluster **does not delete snapshots**. Maintain separate retention, ownership, and verification for backup stores, considering holds and recoverability.
 
-## 13. Aliases, generations, index patterns và hidden indices
+## 13. Aliases, Generations, Index Patterns, and Hidden Indexes
 
-Search platforms có thể dùng **read alias, write alias, rollover và nhiều index generations**. Khi truy vấn đi qua alias, việc xóa một physical index có thể bỏ sót bản cũ hoặc phá đường query hiện tại.
+Search platforms often use **read aliases, write aliases, rollovers, and multiple index generations**. When queries route through aliases, deleting one physical index may miss older versions or break live queries.
 
-Ví dụ:
+Example:
 
 ~~~text
 orders-read
@@ -380,21 +380,21 @@ archive-read
   -> orders-v1   (legacy special access)
 ~~~
 
-Một record có thể xuất hiện ở **v3 lẫn v4** khi reindex dần. Xóa ở v4 không đủ nếu v3 còn được query; xóa v3 không an toàn nếu một consumer vẫn cần dữ liệu hợp lệ ở đó.
+A record might appear in **both v3 and v4** during gradual reindexing. Deleting in v4 is insufficient if v3 remains queryable; deleting v3 is unsafe if a consumer still relies on valid records there.
 
-### 13.1. Review alias là review quyền và dữ liệu
+### 13.1. Reviewing Aliases Means Reviewing Access and Data
 
-- Query nào có quyền gọi concrete index trực tiếp, bỏ qua alias?
-- Có **hidden/system indexes, rollover backups, temporary reindex targets** không?
-- Alias swap có atomicity theo engine và client caching như thế nào?
-- Các consumer chạy search qua alias cũ hoặc query index cụ thể?
-- Có cross-cluster search/replication hoặc partner mirror không?
+- Which queries can call concrete indexes directly, bypassing aliases?
+- Are there **hidden/system indexes, rollover backups, or temporary reindex targets**?
+- How do alias swaps achieve atomicity per engine and client caching?
+- Are consumers searching via legacy aliases or concrete index names?
+- Are there cross-cluster search/replication links or partner mirrors?
 
-Không tự suy “đã ngừng write” từ việc chuyển write alias; worker cũ hoặc direct client có thể vẫn ghi index cũ.
+Do not assume "writes stopped" just because a write alias switched; stale workers or direct clients may keep writing to the old index.
 
-### 13.2. Decommission một index generation
+### 13.2. Decommissioning an Index Generation
 
-Một quy trình điển hình:
+A typical flow:
 
 ~~~text
 Discover index generations + consumers
@@ -408,34 +408,34 @@ Discover index generations + consumers
  -> Prevent accidental restore/rebuild of retired generation
 ~~~
 
-## 14. Lucene-style segments và giới hạn “xóa vật lý ngay”
+## 14. Lucene-Style Segments and Limits of "Immediate Physical Wipe"
 
-Trong nhiều search engines dựa trên cấu trúc **segment bất biến** như Lucene, thao tác xóa document có thể **đánh dấu document không còn live đối với searcher**; dữ liệu liên quan có thể vẫn hiện diện trong các segment hoặc file storage cho tới khi cơ chế merge/cleanup dọn các bản cũ.
+In search engines built on **immutable segment structures** such as Lucene, deleting a document may **mark it as no longer live to searchers**; associated data can remain inside segments or storage files until merge/cleanup processes reclaim old versions.
 
-Những điều cần phân biệt:
+Key distinctions:
 
-- **Refresh:** thay đổi được phản ánh cho truy vấn phù hợp, theo cơ chế engine.
-- **Flush/commit:** liên quan độ bền/ghi trạng thái, không đồng nghĩa secure wiping.
-- **Segment merge/compaction:** có thể loại dữ liệu của tài liệu đã xóa khỏi segment mới; thời điểm và hiệu quả tùy engine.
-- **Replica recovery/translog:** các đường ghi/phục hồi riêng cần đánh giá.
-- **Snapshot/storage layer:** có thể giữ byte cũ ngay cả khi segment mới không còn document.
-- **Filesystem/SSD/object lifecycle:** thu hồi tệp logic không tự là bảo đảm overwrite vật lý hay không thể phục hồi.
+- **Refresh:** changes become visible to appropriate queries per engine mechanics.
+- **Flush/commit:** relates to durability/state persistence, not secure wiping.
+- **Segment merge/compaction:** can omit deleted documents' data from new segments; timing and completeness depend on engine.
+- **Replica recovery/translogs:** separate write/recovery paths requiring assessment.
+- **Snapshot/storage layers:** may retain old bytes even after new segments drop the document.
+- **Filesystem/SSD/object lifecycles:** logical file reclamation does not guarantee physical overwriting or unrecoverability.
 
-### 14.1. Force merge không phải nút “xóa an toàn”
+### 14.1. Force Merge Is Not a "Secure Erase" Button
 
-Một số engine có API force merge hoặc expunge deletes. Việc chạy trên index vẫn ghi nhiều dữ liệu có thể **tốn IO, tăng disk usage, ảnh hưởng vận hành và không xóa snapshots/backups**. Không dùng force merge làm bước bắt buộc cho mọi yêu cầu xóa, và càng không tuyên bố “cryptographic secure erase” từ một API compaction.
+Some engines offer force-merge or expunge-deletes APIs. Running them on actively written indexes can **consume heavy I/O, spike disk usage, degrade availability, and still leave snapshots/backups intact**. Never treat force merge as a mandatory step for every deletion, and never claim "cryptographic secure erase" from a compaction API.
 
-### 14.2. Cần mô tả đúng phạm vi bảo đảm
+### 14.2. State Assurance Scope Accurately
 
-Một tuyên bố phù hợp hơn là:
+A better statement is:
 
-**“Document không còn xuất hiện ở những search endpoints/indices đã được kiểm chứng, các bản sao ngoài index được theo dõi theo retention; trạng thái physical storage được đánh giá riêng theo engine và hạ tầng.”**
+**"The document no longer appears in verified search endpoints/indexes; non-index copies are tracked per retention; physical storage state is assessed separately per engine and infrastructure."**
 
-## 15. Xóa dữ liệu ở vector search và RAG
+## 15. Deleting Data in Vector Search and RAG
 
-Một hệ thống tìm kiếm ngữ nghĩa có thể tạo **embedding vector và raw text chunks** ở hệ thống khác với keyword index. Xóa keyword index **không tự xóa vector store**.
+Semantic search systems often store **embedding vectors and raw text chunks** separately from keyword indexes. Deleting from the keyword index **does not automatically delete from the vector store**.
 
-Một tài liệu có thể sinh:
+One document can produce:
 
 ~~~text
 documentRef = DOC-DEMO-031
@@ -448,73 +448,73 @@ documentRef = DOC-DEMO-031
   conversation context -> retrieved snippets
 ~~~
 
-### 15.1. Các target riêng
+### 15.1. Separate Targets
 
-- Vector documents/points trong collection.
-- Chunk text/payload/metadata lưu cùng vector hoặc ở document store.
-- Hybrid search kết hợp keyword và vector.
-- Search cache/retrieval cache/semantic cache.
-- Reranker snapshots, query logs và traces có excerpt.
-- Embedding ingestion jobs đang pending.
-- Provider-side caches/data retention theo hợp đồng.
-- Index backups và restore artifacts.
+- Vector documents/points inside collections.
+- Chunk text/payloads/metadata stored alongside vectors or in a document store.
+- Hybrid search combining keyword and vector indexes.
+- Search caches / retrieval caches / semantic caches.
+- Reranker snapshots, query logs, and traces holding excerpts.
+- Pending embedding ingestion jobs.
+- Provider-side caches/data retention per contract.
+- Index backups and restore artifacts.
 
-### 15.2. Xóa vector không tự làm embedding không còn nhạy cảm
+### 15.2. Deleting Vectors Does Not Make Embeddings Non-Sensitive
 
-Vector có thể không dễ đảo ngược nhưng vẫn liên kết với tài liệu hoặc chứa tín hiệu nhạy cảm. Nếu policy yêu cầu xóa bản dẫn xuất, phải xem vector như một **derived data asset**, không bỏ qua vì không phải plaintext.
+Vectors may not be trivially reversible yet remain linked to documents or carry sensitive signals. Where policy requires deleting derived copies, treat vectors as **derived data assets** rather than ignoring them as non-plaintext.
 
-### 15.3. RAG có thể tái xuất dữ liệu từ nguồn khác
+### 15.3. RAG Can Re-Expose Data from Other Sources
 
-Ngay cả khi vector đã xóa, model còn có thể nhận cùng đoạn từ **document index, conversation history hoặc tool output**. Cần review retrieval authorization, source document, prompts, logs và downstream copies theo lineage; không hứa việc xóa search index sẽ xóa dữ liệu khỏi mọi mô hình hoặc mọi câu trả lời đã phát.
+Even after vectors are deleted, a model might still pull identical excerpts from **document indexes, conversation history, or tool outputs**. Review retrieval authorization, source documents, prompts, logs, and downstream copies by lineage; never promise that deleting a search index removes data from every model or already-generated answer.
 
-## 16. OCR, attachments, autocomplete và search suggestions
+## 16. OCR, Attachments, Autocomplete, and Search Suggestions
 
-Một PDF/ảnh có thể tạo nhiều lớp:
+A single PDF/image can generate multiple layers:
 
-| Representation | Dữ liệu | Xóa cần đánh giá |
+| Representation | Data | Deletion Needs Assessment |
 | --- | --- | --- |
-| Original object | PDF/ảnh chứa text/metadata/EXIF | Object lifecycle riêng |
-| Extracted OCR | Chuỗi văn bản từ ảnh | OCR index/document store |
-| Thumbnail/preview | Hình ảnh bản thu nhỏ | Preview cache và CDN |
+| Original object | PDF/image with text/metadata/EXIF | Separate object lifecycle |
+| Extracted OCR | Text extracted from images | OCR index/document store |
+| Thumbnail/preview | Reduced image copy | Preview caches and CDN |
 | Inverted index | Tokens/postings | Keyword index documents |
-| Autocomplete index | Prefixes, suggest payloads | Suggest index và response cache |
-| Highlight/snippet | Đoạn text đã cắt từ tài liệu | Search response/cache và viewer |
-| Named entity index | Người, địa chỉ, số liên hệ | Extracted entities và facets |
-| Vector index | Embeddings + chunk refs | Vector collection/metadata |
-| Logs/traces | Query terms, snippets hoặc failures | Observability retention |
+| Autocomplete index | Prefixes, suggest payloads | Suggest index and response caches |
+| Highlight/snippet | Excerpted document text | Search responses/caches and viewers |
+| Named entity index | People, addresses, contact numbers | Extracted entities and facets |
+| Vector index | Embeddings + chunk refs | Vector collections/metadata |
+| Logs/traces | Query terms, snippets, or failures | Observability retention |
 
-**Xóa file gốc không tự xóa OCR text**. Ngược lại xóa OCR index không tự xóa bản PDF hoặc URL đã cấp; phải quyết định theo asset/copy.
+**Deleting the original file does not automatically delete OCR text.** Conversely, deleting the OCR index does not remove the PDF or issued URLs; decide per asset/copy.
 
-### 16.1. Không kiểm tra chỉ bằng từ khóa dễ đoán
+### 16.1. Do Not Verify Using Only Predictable Keywords
 
-Một bản bị xóa có thể không hiển thị trong query full-text cụ thể nhưng vẫn có thể tìm theo recordRef, filters, vector similarity, autocomplete hoặc cached highlights. Verification cần **đường kiểm tra cho từng representation** với quyền hợp lệ.
+A deleted record may disappear from one specific full-text query yet remain discoverable via `recordRef`, filters, vector similarity, autocomplete, or cached highlights. Verification requires **authorized probes across every representation**.
 
-## 17. Read-side containment: Chặn phục vụ trước khi xóa hoàn tất
+## 17. Read-Side Containment: Blocking Serving Before Deletion Completes
 
-Khi một quyết định xóa có hiệu lực, có thể có độ trễ từ worker đến search engine. Một hệ thống cần ngăn lộ dữ liệu ngay trong giai đoạn này.
+Once a deletion decision takes effect, propagation lag can exist between workers and search engines. Systems must prevent data leakage during this gap.
 
-Các biện pháp tùy kiến trúc:
+Architectural controls depending on design:
 
-1. **Record/subject suppression ledger** ở tầng ứng dụng, được kiểm tra trước khi trả hit hoặc document details.
-2. **Tenant/field authorization** tại Search API, kể cả highlight, facets và suggestions.
-3. **Cache invalidation** cho key liên quan; tránh dùng shared cache raw.
-4. Tạm **disable serving của index generation** trong tình huống nghiêm trọng.
-5. **Write fence** từ indexing pipeline chặn mọi upsert có sourceVersion cũ hoặc tombstone đã có hiệu lực.
-6. **Download/document viewer PEP** không cho phép truy cập raw file theo link chỉ vì search hit bị ẩn.
+1. **Record/subject suppression ledger** at the application tier, checked before returning hits or document details.
+2. **Tenant/field authorization** at the Search API, including highlights, facets, and suggestions.
+3. **Cache invalidation** for affected keys; avoid raw shared caches.
+4. Temporarily **disabling serving of an index generation** in severe incidents.
+5. **Write fences** in indexing pipelines rejecting upserts with stale `sourceVersion` or active tombstones.
+6. **Download/document viewer PEPs** blocking raw file links even when search hits are hidden.
 
-### 17.1. Không chỉ lọc hits sau khi query
+### 17.1. Do Not Merely Filter Hits Post-Query
 
-Nếu ứng dụng gọi search engine để lấy raw hits, sau đó loại vài document trước khi hiển thị, dữ liệu có thể rò qua **facets, hit counts, sorting, autocomplete, highlights, debug logs hoặc query traces**. Chọn cách thiết kế **authorized query/filter và output projection** phù hợp; containment cần bao trùm các tín hiệu suy luận.
+If an app queries the search engine for raw hits and drops several documents before rendering, data can still leak via **facets, hit counts, sorting, autocomplete, highlights, debug logs, or query traces**. Design **authorized queries/filters and output projections** appropriately; containment must cover inference side channels.
 
-### 17.2. Fence cũng phải có nguồn hiệu lực
+### 17.2. Fences Must Have an Authoritative Source
 
-Không dùng một danh sách khóa tạm trong bộ nhớ của một instance rồi coi đã chặn toàn cluster. Thiết kế theo **trusted deletion state, version, cache TTL/invalidation, availability và đo stale-read window**. Nếu fence không sẵn sàng đối với dữ liệu rủi ro cao, policy phải có fail-safe phù hợp mà không tự cấp raw.
+Never rely on an in-memory blocklist on one instance and consider the whole cluster protected. Build around **trusted deletion state, versions, cache TTL/invalidation, availability, and measured stale-read windows**. For high-risk data, if the fence is unavailable, fail safe without serving raw fields.
 
-## 18. Tombstone và deletion ledger chống “hồi sinh” tài liệu
+## 18. Tombstones and Deletion Ledgers to Block Document "Resurrection"
 
-**Tombstone** là một trạng thái có thẩm quyền báo rằng một asset/document **không được phép được index hoặc phục vụ lại** theo phạm vi quyết định hiện hành. Tombstone nên được quản lý tại **source/ledger tin cậy**, không chỉ dưới dạng một document trong search index sắp bị xóa.
+A **tombstone** is an authoritative status declaring that an asset/document **must not be re-indexed or served** within the active decision's scope. Tombstones should be governed in a **trusted source/ledger**, not solely as a document inside the search index about to be deleted.
 
-Một deletion ledger có thể ghi:
+A deletion ledger may record:
 
 ~~~json
 {
@@ -536,46 +536,46 @@ Một deletion ledger có thể ghi:
 }
 ~~~
 
-Mẫu dữ liệu không chứa plaintext, real token hoặc key; timestamp và ID chỉ minh họa. Với quyết định chỉ xóa **một field**, tombstone phải cho phép những field hợp lệ khác tiếp tục phục vụ; không áp document-wide deny nếu nó gây mất chức năng không cần thiết.
+This sample holds no plaintext, real tokens, or keys; timestamps and IDs are illustrative. For **field-only deletion decisions**, tombstones should let other valid fields keep serving rather than imposing a document-wide block that breaks needed functionality.
 
-### 18.1. Đừng để một delete event bị coi là update dữ liệu bình thường
+### 18.1. Do Not Treat a Delete Event Like a Normal Data Update
 
-Một event thông thường như **OrderUpdated(status=COMPLETED)** có thể khiến worker xây lại toàn bộ document từ source và tái nạp phone vào index. Pipeline phải kiểm tra **effective deletion state và field allowlist** trước mọi upsert.
+A routine event like `OrderUpdated(status=COMPLETED)` might cause a worker to rebuild the entire document from source and re-ingest phone numbers into the index. Pipelines must check **effective deletion state and field allowlists** before every upsert.
 
-### 18.2. Tombstone phải tồn tại đủ lâu để chặn replay
+### 18.2. Tombstones Must Survive Long Enough to Block Replays
 
-Nếu tombstone hết hạn sớm nhưng một source snapshot/backfill cũ vẫn có thể được phát lại, dữ liệu có thể hồi sinh. Vòng đời tombstone/manifest cần dựa **replay windows, snapshot retention, producer/consumer contracts và sự tồn tại của nguồn**, không tùy tiện xóa sau một số ngày. Ledger cũng có retention, quyền và privacy scope riêng.
+If tombstones expire early while old source snapshots/backfills can still replay, data can resurrect. Tombstone/manifest lifecycles must account for **replay windows, snapshot retention, producer/consumer contracts, and source lifetime**, rather than deleting after an arbitrary number of days. Ledgers also carry their own retention, permissions, and privacy scope.
 
-### 18.3. Không cho mọi actor tạo tombstone
+### 18.3. Do Not Let Arbitrary Actors Create Tombstones
 
-Một tombstone sai có thể làm mất khả năng tìm kiếm hợp lệ hoặc ẩn chứng cứ. Quyền tạo/approve/delete tombstone phải dựa decision service có thẩm quyền, hỗ trợ rollback có kiểm soát khi kết luận được sửa.
+A bogus tombstone can break valid search or conceal evidence. Authority to create/approve/delete tombstones belongs to an authoritative decision service, supporting controlled rollback when decisions are corrected.
 
-## 19. CDC và event ordering: Delete trước, update cũ đến sau
+## 19. CDC and Event Ordering: Delete First, Stale Update Arrives Later
 
-Giả sử source event có thứ tự logic:
+Suppose source events have logical ordering:
 
 ~~~text
 sourceVersion=21  OrderUpdated(phone=...)
 sourceVersion=22  OrderDeletedOrSearchRestricted
 sourceVersion=23  RetentionDecisionConfirmed
 
-Consumer nhận theo mạng/queue:
+Consumer receives over network/queue:
   v22 -> v21 -> v23
 ~~~
 
-Nếu worker xử lý v22 (xóa), sau đó v21 (upsert) mà không kiểm tra version, search document bị tạo lại trái chính sách.
+If the worker processes v22 (delete), then v21 (upsert) without version checks, the search document is recreated out of policy.
 
-### 19.1. Quy tắc tối thiểu
+### 19.1. Minimal Rules
 
-- Mỗi asset có **sourceVersion/sequence** hoặc monotonic decision version đáng tin.
-- Delete decision có thứ tự quyền ưu tiên rõ ràng; **stale upsert** không được hồi sinh field.
-- Consumer lưu **last applied version** hoặc consult ledger trước write.
-- Repeated delete **idempotent**.
-- Không xóa tombstone ngay khi index trả 404.
-- Khi event delivery thiếu thứ tự, recheck nguồn/ledger tại thời điểm apply.
-- Nếu delete và correction xảy ra cùng lúc, phải có **quy tắc business hợp lệ** để xử lý conflict, không chỉ last-writer-wins theo wall-clock.
+- Every asset carries a trusted `sourceVersion`/sequence or monotonic decision version.
+- Delete decisions have explicit precedence; **stale upserts** must never resurrect fields.
+- Consumers store **last applied version** or consult the ledger prior to writing.
+- Repeated deletes are **idempotent**.
+- Do not remove tombstones immediately when an index returns 404.
+- When event delivery arrives out of order, recheck source/ledger at apply time.
+- If delete and correction occur concurrently, enforce **valid business rules** for conflict resolution, not wall-clock last-writer-wins.
 
-### 19.2. Pseudo consumer
+### 19.2. Consumer Pseudocode
 
 ~~~text
 onIndexEvent(event):
@@ -601,117 +601,117 @@ onIndexEvent(event):
     state.recordAppliedVersion(event.version)
 ~~~
 
-Đây là **mô tả nghiệp vụ**, không phải code có sẵn. Quan hệ giữa sourceVersion và decisionVersion phải được thiết kế tường minh; không so hai bộ đếm độc lập như một trục thời gian duy nhất. Nếu event version và decision version khác nguồn, dùng **ledger consultation + watermark/fence** thay so số giản đơn.
+This is a **business-logic description**, not production-ready code. The relationship between `sourceVersion` and `decisionVersion` must be explicitly designed; never compare two independent counters as a single timeline. When event versions and decision versions come from separate sources, use **ledger consultation + watermarks/fences** rather than naive numeric comparison.
 
-### 19.3. Không dựa vào timestamp từ client
+### 19.3. Do Not Rely on Client Timestamps
 
-Client có thể gửi occurredAt cũ/mới hoặc clock sai. Việc quyết định ai được phép tái index phải dựa **phiên bản/commit sequence từ nguồn tin cậy**, không chỉ so createdAt do client cung cấp.
+Clients can send stale/future `occurredAt` values or suffer clock skew. Decisions on re-indexing eligibility must use **trusted source commit sequences/versions**, not client-provided `createdAt` alone.
 
-## 20. Race, retry, throttling và tính idempotent
+## 20. Races, Retries, Throttling, and Idempotency
 
-Các race điển hình:
+Typical races:
 
-| Race | Tác hại | Kiểm soát |
+| Race | Harm | Control |
 | --- | --- | --- |
-| Delete chạy trong khi upsert đang pending | Document hồi sinh | Tombstone + version/read fence |
-| Worker retry task xóa | Duplicate operation và audit noise | Idempotency key, per-target state |
-| Delete-by-query đang chạy, write tiếp tục | Dataset không sạch hết | Chặn writes hoặc reconciliation loop |
-| Alias swap trong lúc xóa | Xóa sai generation hoặc bỏ sót generation | Pin physical indices/version và precondition |
-| Query chạy trước refresh | Hit cũ còn được trả | Read fence + visibility verification |
-| Snapshot restore sau xóa | Data cũ trở lại | Restore reconciliation |
-| Bulk task bị timeout nhưng vẫn chạy | Retry có thể đè trạng thái | TaskRef, poll/reconcile, không chạy mù |
-| Consumer cache update muộn | Stale response/counter/suggest | Invalidate theo policy version |
-| Hold xuất hiện sau khi schedule delete | Xóa dữ liệu cần bảo toàn | Recheck hold ngay trước destructive action |
-| Hold bị release sau khi deny | Data phải được xử lý theo retention mới | Recompute disposition, không restore mù |
+| Delete runs while upsert is pending | Document resurrects | Tombstone + version/read fence |
+| Worker retries delete task | Duplicate operations and audit noise | Idempotency keys, per-target state |
+| Delete-by-query runs while writes continue | Dataset remains dirty | Pause writes or reconciliation loop |
+| Alias swap during deletion | Wrong generation deleted or missed | Pin concrete physical indexes/versions and preconditions |
+| Query runs before refresh | Stale hits returned | Read fence + visibility verification |
+| Snapshot restored post-delete | Old data returns | Restore reconciliation |
+| Bulk task times out yet keeps running | Retries overwrite state | `TaskRef`, poll/reconcile, never retry blindly |
+| Consumer cache updates late | Stale responses/counts/suggestions | Invalidate by policy version |
+| Hold placed after deletion scheduled | Destroys preserved evidence | Recheck holds right before destructive action |
+| Hold released after denial | Data needs new retention handling | Recompute disposition; never blindly restore |
 
-### 20.1. Xử lý retry an toàn
+### 20.1. Handling Retries Safely
 
-Một request có thể đã áp delete thành công nhưng response bị mất. Khi retry, engine có thể trả **not found**. Đó có thể là kết quả bình thường, nhưng worker vẫn phải xác nhận **đúng index/tenant/document IDs**. **Not found không tự là bằng chứng xóa mọi target**.
+A request may apply deletion while the response drops. On retry, the engine may return **not found**. That can be normal, yet the worker must verify **exact index/tenant/document IDs**. **Not found is not automatically proof across all targets.**
 
-### 20.2. Throttling và bảo vệ cluster
+### 20.2. Throttling and Cluster Protection
 
-Bulk delete hoặc force merge có thể ảnh hưởng IO, CPU, indexing và SLA search. Cần chia lô, giới hạn concurrency, backoff, giám sát disk watermark, giữ read fence và theo dõi progress. Với yêu cầu quyền riêng tư cấp bách, **quy trình containment** phải bảo vệ trước khi việc dọn storage hoàn tất.
+Bulk deletes or force merges can impact I/O, CPU, indexing, and search SLAs. Batch operations, bound concurrency, use backoff, monitor disk watermarks, keep read fences active, and track progress. For urgent privacy requests, **containment workflows** must protect serving before storage cleanup finishes.
 
-## 21. Reindex, backfill, alias swap và migration
+## 21. Reindexing, Backfills, Alias Swaps, and Migrations
 
-Đây là nguồn **tái lập dữ liệu đã xóa** đặc biệt phổ biến.
+This is an especially common source of **resurrecting deleted data**.
 
 ~~~text
-T0: Source snapshot cũ có raw field phone
-T1: Quyết định xóa phone khỏi search projection
-T2: Index V4 được làm sạch và API không trả phone
-T3: Reindex V5 bắt đầu từ snapshot T0
-T4: V5 chứa lại phone vì pipeline thiếu deletion ledger
-T5: Read alias chuyển sang V5 -> dữ liệu xuất hiện trở lại
+T0: Old source snapshot holds raw phone field
+T1: Decision removes phone from search projection
+T2: Index V4 cleaned and API no longer returns phone
+T3: Reindex V5 starts from snapshot T0
+T4: V5 regains phone because pipeline lacks deletion ledger
+T5: Read alias switches to V5 -> deleted data reappears
 ~~~
 
-### 21.1. Quy trình an toàn khi reindex
+### 21.1. Safe Reindex Workflow
 
-1. Chốt **target index generation**, owner, data category và mapping.
-2. Cập nhật **projection schema**: loại field không còn được phép index.
-3. Tải **deletion ledger và policy hiện hành** trước khi tạo mỗi document.
-4. Nguồn snapshot có thể cũ; không coi dữ liệu trong snapshot là đang được phép.
-5. Không mở V5 cho search trước khi chạy **reconciliation trên toàn approved deletion set**.
-6. Quét/test **doc IDs, raw field presence, autocomplete, vector chunks và OCR**.
-7. Chỉ swap alias sau quality/auth/delete gates.
-8. Không để direct queries tiếp tục đọc V4 trái policy.
-9. Đặt điều kiện retire V4 và snapshots, không xóa nếu còn hold.
-10. Ghi version/watermark của tombstone ledger đã áp vào V5.
+1. Lock down **target index generation**, owner, data category, and mapping.
+2. Update **projection schema**: strip fields no longer permitted for indexing.
+3. Load **current deletion ledger and policies** before building each document.
+4. Source snapshots may be stale; never treat snapshot records as automatically authorized.
+5. Do not open V5 to search before running **reconciliation across the entire approved deletion set**.
+6. Scan/test **doc IDs, raw field presence, autocomplete, vector chunks, and OCR**.
+7. Swap aliases only after quality/auth/delete gates pass.
+8. Block direct queries from reading V4 out of policy.
+9. Set conditions for retiring V4 and snapshots; never delete if holds remain.
+10. Record the tombstone ledger version/watermark applied to V5.
 
-### 21.2. Không lấy zero hits trên alias làm bằng chứng mọi generation đã sạch
+### 21.2. Do Not Use Zero Hits on an Alias as Proof All Generations Are Clean
 
-Alias có thể đã trỏ V5 nên V4 không còn nằm trong query thường; nhưng V4 có thể tồn tại cho rollback hoặc direct query. Nó cần quyền/retention riêng. Quyết định xoá phải phân biệt **serving index** và **retired physical copies**.
+An alias may already point to V5 so V4 disappears from routine queries; yet V4 may persist for rollback or direct queries. It needs separate permissions/retention. Deletion decisions must distinguish **serving indexes** from **retired physical copies**.
 
-## 22. Replicas, cross-cluster search và external index providers
+## 22. Replicas, Cross-Cluster Search, and External Index Providers
 
-Một search deployment có thể có:
+A search deployment may include:
 
-- Primary và replica shards/instances.
-- Cross-cluster search qua môi trường khác.
-- Remote replication/mirror phục vụ analytics.
-- Index ở khu vực/pháp nhân khác theo chính sách.
-- SaaS search provider giữ bản index riêng.
-- CDN/API caching và search suggestion services.
-- Client offline cache, mobile search và browser storage.
+- Primary and replica shards/instances.
+- Cross-cluster search across environments.
+- Remote replication/mirrors for analytics.
+- Regional/legal-entity indexes per policy.
+- SaaS search providers holding separate indexes.
+- CDN/API caching and search suggestion services.
+- Offline client caches, mobile search, and browser storage.
 
-### 22.1. Không suy tất cả replicas đều đồng bộ từ một response
+### 22.1. Do Not Infer All Replicas Synced from One Response
 
-Engine thường cung cấp cơ chế replication/ack; nhưng **khả năng chứng minh thực tế phụ thuộc topology, consistency model và endpoint**. Đối với yêu cầu nhạy cảm, dùng read fence ở serving API và kiểm tra health/replication/recovery. Không chạy query ở một node rồi tuyên bố toàn bộ hệ thống đã xử lý.
+Engines often provide replication/ack settings, yet **actual provability depends on topology, consistency models, and endpoints**. For sensitive requests, enforce read fences at the serving API and verify health/replication/recovery. Never query one node and claim the entire system is clean.
 
-### 22.2. Đối tác và SaaS cần trạng thái riêng
+### 22.2. Partners and SaaS Require Separate Statuses
 
 ~~~text
 REQUESTED -> ACKNOWLEDGED -> APPLIED -> VERIFIED
                        \-> FAILED / UNKNOWN
 ~~~
 
-ACK của provider có thể chỉ là nhận request, không chứng minh đã dọn backup hoặc các bản forward. Ghi rõ **phương thức xác minh, phạm vi cam kết, thời hạn và giới hạn dữ liệu ngoài quyền quan sát**. Không yêu cầu provider gửi raw tài liệu về để chứng minh xóa nếu có thể dùng metadata/attestation phù hợp.
+A provider ACK may only confirm request receipt, not cleanup of backups or forwarded copies. Document **verification method, commitment scope, deadlines, and visibility limits**. Do not ask providers to send raw documents back to prove deletion when metadata/attestations suffice.
 
-## 23. Retention, preservation hold và quyết định xóa chỉ mục
+## 23. Retention, Preservation Holds, and Index Deletion Decisions
 
-Không phải dữ liệu không còn phục vụ search đều phải bị xóa khỏi mọi kho ngay, và không phải dữ liệu cần giữ chứng cứ đều cần tiếp tục **searchable**.
+Not all data removed from search must be deleted from every store immediately, and not all evidence requiring retention must remain **searchable**.
 
-| Trạng thái | Khả năng áp dụng | Tránh nhầm lẫn |
+| State | Applicability | Pitfall to Avoid |
 | --- | --- | --- |
-| Purpose search kết thúc | Remove from search + revoke query | Source/evidence có thể còn retention riêng |
-| Retention hết, không hold | Dispose index/derived copies theo policy | Không bỏ sót source và backup |
-| Preservation hold có hiệu lực | Preserve đúng artifact/version/scope | Không tự giữ mọi derived index/actor query |
-| Data accuracy dispute | Restrict/rectify projection | Không xóa chứng cứ gốc nếu cần review |
-| Subject record unlink | Delete/rebuild affected search docs | Không nhầm identity mapping |
-| Dataset decommission | Drop index generation sau duyệt | Phải review dependencies, snapshots |
-| Key compromise | Restrict search/decrypt + incident handling | Rewrap KEK không đủ nếu DEK đã lộ |
+| Search purpose ended | Remove from search + revoke queries | Source/evidence may retain separate retention |
+| Retention expired, no hold | Dispose indexes/derived copies per policy | Do not miss sources and backups |
+| Active preservation hold | Preserve exact artifact/version/scope | Do not auto-keep all derived indexes/actor queries |
+| Data accuracy dispute | Restrict/rectify projection | Do not delete original evidence if review needed |
+| Subject record unlinked | Delete/rebuild affected search docs | Do not confuse identity mappings |
+| Dataset decommissioned | Drop index generation after approval | Review dependencies and snapshots |
+| Key compromise | Restrict search/decryption + incident handling | Rewrapping KEK insufficient if DEK exposed |
 
-### 23.1. Hold có thể tác động khác nhau lên source và search projection
+### 23.1. Holds Can Affect Sources and Search Projections Differently
 
-Ví dụ một chứng từ phải được giữ trong vault vì tranh chấp. Không vì thế mà phải để **OCR text searchable cho mọi nhân viên**. Có thể giữ bản gốc đúng quyền và loại bản sao search không còn cần. Ngược lại, nếu hold bao gồm bản index như chứng cứ kỹ thuật của sự kiện, phải được xác nhận phạm vi trước khi xóa.
+Suppose a document must remain in a vault due to a dispute. That does not mean **OCR text must stay searchable by all employees**. Keep the original under proper access controls while removing unneeded search copies. Conversely, if the hold explicitly covers the index as technical evidence, confirm scope before deleting.
 
-### 23.2. Cần recheck trước hành động khó đảo ngược
+### 23.2. Recheck Before Hard-to-Reverse Actions
 
-Từ lúc approved deletion tới lúc worker chạy, một hold mới có thể xuất hiện. Phải kiểm tra **effective hold và policy version** ngay trước drop index/destroy key/dispose backup, không dựa approval đã cũ.
+Between deletion approval and worker execution, a new hold can appear. Verify **effective holds and policy versions** immediately before dropping indexes/destroying keys/disposing backups rather than relying on stale approvals.
 
-## 24. Hợp đồng deletion job và trạng thái theo từng target
+## 24. Deletion Job Contracts and Per-Target Statuses
 
-Một deletion job cần tách **điều kiện ra quyết định** và **kết quả thực thi**.
+A deletion job must separate **decision conditions** from **execution outcomes**.
 
 ~~~json
 {
@@ -749,9 +749,9 @@ Một deletion job cần tách **điều kiện ra quyết định** và **kết
 }
 ~~~
 
-Một phần target đã verified không đủ để đặt **overallStatus=COMPLETED**. JSON là minh họa; phải có auth, schema/version, validation, content-free logging và retention cho chính ledger.
+Partial verification of some targets is insufficient to set `overallStatus=COMPLETED`. This JSON is illustrative; production needs auth, schema/version validation, content-free logging, and retention for the ledger itself.
 
-### 24.1. State machine
+### 24.1. State Machine
 
 ~~~text
 REQUESTED
@@ -766,7 +766,7 @@ REQUESTED
  -> COPIES_RECONCILING
  -> VERIFIED_CLOSED
 
-Nhánh:
+Branches:
   DENIED
   NEEDS_OWNER
   BLOCKED_BY_HOLD
@@ -778,21 +778,21 @@ Nhánh:
   REOPENED_AFTER_REINDEX_OR_RESTORE
 ~~~
 
-### 24.2. Mốc thời gian khác nhau
+### 24.2. Distinct Timestamps
 
-- **requestedAt:** người/hệ thống đề xuất.
-- **decisionEffectiveAt:** quyết định hợp lệ bắt đầu.
-- **suppressionAt:** read fence đã có hiệu lực.
-- **deleteAcceptedAt:** engine nhận thao tác.
-- **searchVerifiedAt:** search serving check đạt.
-- **copyReconciledAt:** target/copy được đối soát.
-- **closedAt:** scope được đóng với evidence.
+- `requestedAt`: requester/system proposed.
+- `decisionEffectiveAt`: valid decision took effect.
+- `suppressionAt`: read fence active.
+- `deleteAcceptedAt`: engine accepted operation.
+- `searchVerifiedAt`: search serving check passed.
+- `copyReconciledAt`: targets/copies reconciled.
+- `closedAt`: scope closed with evidence.
 
-Không gộp tất cả thành **deletedAt** rồi suy sai mức bảo đảm.
+Never merge all of these into one `deletedAt` and misstate assurance levels.
 
-## 25. Policy-as-code: Xóa search data theo nhãn và purpose
+## 25. Policy-as-Code: Deleting Search Data by Label and Purpose
 
-Pseudo YAML dưới đây chỉ phục vụ học tập, **không phải chính sách vendor có thể chạy trực tiếp**:
+This pseudo-YAML is for study only, **not an executable vendor policy**:
 
 ~~~yaml
 policy_id: search_index_disposition
@@ -865,13 +865,13 @@ governance:
   evidence_retention_ref: approved_search_deletion_audit
 ~~~
 
-### 25.1. Policy cần liên kết enforcement thật
+### 25.1. Policies Must Bind to Real Enforcement
 
-Mỗi rule phải được triển khai ở **source service, indexing worker, search PEP, cluster credentials, snapshot management và external connectors**. File YAML không tự xóa hay chặn search; review cần chứng minh target nào đã áp policy.
+Every rule must be enforced across **source services, indexing workers, search PEPs, cluster credentials, snapshot management, and external connectors**. A YAML file neither deletes nor blocks search on its own; reviews must prove which targets enforce the policy.
 
-## 26. Java/Spring Boot: Orchestrator cho search deletion
+## 26. Java/Spring Boot: Search Deletion Orchestrator
 
-Đây là **code minh họa kiến trúc**, dùng các interface domain giả định; không phải dự án Spring Boot hoàn chỉnh. Service **không nhận raw SQL/query/physical index wildcard từ client**.
+This is **architectural illustrative code** using hypothetical domain interfaces; it is not a complete Spring Boot project. The service **never accepts raw SQL/queries/physical index wildcards from clients**.
 
 ~~~java
 import java.util.List;
@@ -936,18 +936,18 @@ public final class SearchDeletionService {
             AuthenticatedActor actor,
             SearchDeletionRequest input) {
 
-        // Policy xác minh tenant, asset, actor, hold, retention.
+        // Policy verifies tenant, asset, actor, holds, and retention.
         ApprovedSearchScope scope =
                 policy.requireApprovedScope(actor, input);
 
-        // Read/write fence dựa decision ledger có hiệu lực.
+        // Read/write fence backed by effective decision ledger.
         ledger.enforceReadAndWriteFence(scope);
 
-        // Mỗi target phải có owner, preconditions,
-        // outcome, retry và verifier độc lập.
+        // Each target needs an owner, preconditions,
+        // outcome, retries, and an independent verifier.
         targets.dispatchIdempotently(scope);
 
-        // Không tự báo tất cả đã bị xóa sau dispatch.
+        // Never report everything deleted upon dispatch.
         return new SearchDeletionResult(
             scope.decisionRef(),
             SearchDeletionTargetState.DELETE_DISPATCHED);
@@ -955,15 +955,15 @@ public final class SearchDeletionService {
 }
 ~~~
 
-**AuthenticatedActor, SearchDeletionPolicy, SearchSuppressionLedger và SearchTargetDispatcher** là các kiểu giả định cần hiện thực. Production phải thêm transactional outbox, policy/hold recheck, target state machine, idempotency, backoff, ACL, timeout và audit. Những hành động như **DROP INDEX hoặc DESTROY KEY** phải có quyền/phê duyệt riêng, không cấp toàn cluster cho service này.
+`AuthenticatedActor`, `SearchDeletionPolicy`, `SearchSuppressionLedger`, and `SearchTargetDispatcher` are hypothetical types needing implementation. Production requires transactional outboxes, policy/hold rechecks, target state machines, idempotency, backoff, ACLs, timeouts, and auditing. Operations like **DROP INDEX or DESTROY KEY** require separate privileges/approvals and must not be granted cluster-wide to this service.
 
-### 26.1. Delete API không nên trả raw document để xác nhận
+### 26.1. Delete APIs Should Not Return Raw Documents as Confirmation
 
-Một API có thể trả **requestRef/targetRefs/state**. Không đưa plaintext, attachment hoặc OCR text vào response hoặc log. Một response HTTP 202 Accepted chỉ chứng minh job được nhận, không xác nhận toàn bộ dữ liệu đã xóa.
+An API can return `requestRef`/`targetRefs`/`state`. Never include plaintext, attachments, or OCR text in responses or logs. An HTTP `202 Accepted` proves only job intake, not total data deletion.
 
-## 27. SQL ledger và optimistic locking
+## 27. SQL Ledger and Optimistic Locking
 
-Schema minh họa:
+Illustrative schema:
 
 ~~~text
 search_deletion_requests(
@@ -989,11 +989,11 @@ search_deletion_audit(
 )
 ~~~
 
-### 27.1. Chuyển trạng thái an toàn
+### 27.1. Safe State Transitions
 
 ~~~sql
--- Pseudo SQL. Actor, scope và target ownership phải được
--- xác minh ở service và datastore theo kiến trúc.
+-- Pseudo SQL. Actor, scope, and target ownership must be
+-- verified in the service and datastore per architecture.
 UPDATE search_deletion_targets
 SET state = :next_state,
     attempt_count = attempt_count + 1
@@ -1003,57 +1003,57 @@ WHERE target_ref = :approved_target_ref
   AND :valid_state_transition = TRUE;
 ~~~
 
-Không cho client tự gửi **:valid_state_transition=true**. Giá trị phải đến từ engine có quyền, kiểm tra version/authority; ví dụ chưa bao gồm một cột version trong bảng target, hệ thống thực tế cần bổ sung **optimistic concurrency/locking phù hợp**.
+Never let clients supply `:valid_state_transition=true`. Values must come from an authorized engine checking versions/authority; the snippet omits a version column on the target table, so real systems must add **appropriate optimistic concurrency/locking**.
 
-### 27.2. Không nhầm database tombstone với engine tombstone
+### 27.2. Do Not Confuse Database Tombstones with Engine Tombstones
 
-**Search deletion tombstone** trong ledger là quyết định nghiệp vụ chặn reindex. **Tombstone/deleted bit** nội bộ search engine là chi tiết storage. Hai thứ có mục đích và vòng đời khác nhau; xóa internal tombstone sau merge không được làm mất business deletion decision.
+A **search deletion tombstone** in the ledger is a business decision blocking re-indexing. An internal search-engine **tombstone/deleted bit** is a storage detail. The two have different purposes and lifecycles; purging internal tombstones during merges must never erase the business deletion decision.
 
-## 28. Verification: Chứng minh kết quả ở từng mức
+## 28. Verification: Proving Outcomes at Each Level
 
-Một phương pháp kiểm tra nên có ít nhất:
+A verification method should cover at least:
 
-1. **Decision check:** đúng asset/tenant/field, policy version, hold và approver.
-2. **Writer check:** source/CDC/backfill không còn tạo document hoặc field bị cấm.
-3. **Search visibility check:** query theo document ID và các search endpoints trả không có nội dung phải xóa.
-4. **Representation check:** term/suggest/field/aggregate/highlight/OCR/vector không còn trả raw theo scope.
-5. **Alias/index version check:** mọi generation và concrete-index path có quyền được xem xét.
-6. **Replica/cross-cluster check:** paths phục vụ khác được đối soát theo topology.
-7. **Cache check:** no stale raw response ở app/CDN/semantic cache.
-8. **External target check:** partner/provider status ghi ACK/APPLIED/VERIFIED rõ.
-9. **Backup/restore check:** snapshot có retention, deletion manifest được reapply trước serving.
-10. **Physical disposal assessment:** mô tả giới hạn của engine/storage/crypto; không suy từ zero hits.
-11. **Evidence:** ghi verifier, method, scope, timestamp, index generation và trạng thái.
-12. **Recheck:** thử lại sau refresh/reindex/restore hoặc khi có incident trigger.
+1. **Decision check:** exact asset/tenant/fields, policy version, holds, and approver.
+2. **Writer check:** sources/CDC/backfills no longer emit prohibited documents or fields.
+3. **Search visibility check:** queries by document ID and search endpoints return no prohibited content.
+4. **Representation check:** terms/suggest/fields/aggregates/highlights/OCR/vectors no longer return out-of-scope raw values.
+5. **Alias/index version check:** all generations and authorized concrete-index paths examined.
+6. **Replica/cross-cluster check:** alternate serving paths reconciled per topology.
+7. **Cache check:** no stale raw responses in app/CDN/semantic caches.
+8. **External target check:** partner/provider statuses record `ACK`/`APPLIED`/`VERIFIED` clearly.
+9. **Backup/restore check:** snapshots follow retention and deletion manifests reapply before serving.
+10. **Physical disposal assessment:** documents engine/storage/crypto limits; never inferred from zero hits.
+11. **Evidence:** records verifier, method, scope, timestamp, index generation, and status.
+12. **Recheck:** re-test after refreshes/reindexes/restores or incident triggers.
 
-### 28.1. Search verification không nên tạo leakage
+### 28.1. Search Verification Must Not Create Leakage
 
-Không đưa số điện thoại thật vào query logs của dashboard test để kiểm tra “đã xóa chưa”. Có thể kiểm tra bằng **assetRef/documentRef/metadata và synthetic fixtures** trong boundary được phép; nếu phải xem raw evidence, dùng quyền reviewer riêng.
+Do not put real phone numbers into test dashboard query logs to check "is it gone?" Verify with `assetRef`/`documentRef`/metadata and synthetic fixtures within authorized boundaries; if raw evidence inspection is needed, use a dedicated reviewer role.
 
-### 28.2. Verifier cần độc lập tương đối
+### 28.2. Verifiers Need Relative Independence
 
-Job xóa vừa gọi API DELETE rồi tự đặt verified=true mà không query/kiểm tra target là thiếu bằng chứng. Một verifier có thể chạy qua **đường phục vụ thực** và kiểm tra per-target state; tách quyền/evidence theo mức rủi ro.
+A deletion job that calls `DELETE` and immediately sets `verified=true` without querying/inspecting the target lacks evidence. A verifier should probe through **actual serving paths** and check per-target states, separating privileges/evidence by risk.
 
-### 28.3. “Zero hits” cũng có giới hạn
+### 28.3. "Zero Hits" Also Has Limits
 
-Zero hits có thể do user thiếu quyền, alias sai, query sai field, refresh chưa chạy hoặc data đã được lọc trước search. Phải dùng **trusted known mapping** và cả **negative verification** ở nơi cần. Không dùng zero hits như chứng cứ duy nhất để hứa secure erase.
+Zero hits can happen because the user lacked permissions, queried the wrong alias or field, refresh hadn't run, or data was filtered pre-search. Use **trusted known mappings** plus **negative verification** where needed. Never treat zero hits as sole proof promising secure erase.
 
-## 29. Search snapshots, backup và disaster recovery
+## 29. Search Snapshots, Backups, and Disaster Recovery
 
-Một snapshot cũ có thể chứa đủ thông tin để **khôi phục index và query lại document đã xóa**.
+An old snapshot can hold enough state to **restore an index and serve deleted documents again**.
 
-Các câu hỏi:
+Questions to ask:
 
-- Snapshot nào chứa index generation/documents trước deletion?
-- Nó có retention được duyệt, hold hay bảo toàn riêng không?
-- Khả năng xóa snapshot theo scope/per-index/per-file ở engine là gì?
-- Thao tác xóa snapshot có ảnh hưởng tính phục hồi hợp lệ khác không?
-- Key material để restore/index decrypt được giữ ở đâu?
-- Có inventory về cross-region snapshot copies không?
-- Khi restore, tombstone ledger/retention decisions được nạp lại thế nào?
-- Có cấm serving search trước khi **reapply deletion manifests** không?
+- Which snapshots contain index generations/documents predating deletion?
+- Do they carry approved retention, holds, or separate preservation?
+- What are the engine's snapshot deletion capabilities per scope/index/file?
+- Could deleting snapshots impact other valid recovery needs?
+- Where is key material for restoring/decrypting indexes kept?
+- Is there an inventory of cross-region snapshot copies?
+- Upon restore, how are tombstone ledgers/retention decisions re-loaded?
+- Is serving search blocked until **deletion manifests are reapplied**?
 
-### 29.1. Restore runbook
+### 29.1. Restore Runbook
 
 ~~~text
 Restore search snapshot to isolated environment
@@ -1067,129 +1067,129 @@ Restore search snapshot to isolated environment
  -> Allow serving only after gates pass
 ~~~
 
-Không phục hồi một snapshot cũ trực tiếp vào public search endpoint rồi mới bắt đầu kiểm tra data leakage. **Restore reconciliation** là một phần của yêu cầu xóa, không phải công việc hậu kiểm tùy chọn.
+Never restore an old snapshot straight onto a public search endpoint and check for leaks afterward. **Restore reconciliation** is part of the deletion requirement, not optional post-verification.
 
-### 29.2. Bản sao bất biến
+### 29.2. Immutable Copies
 
-Khi không thể xóa từng record trong backup, cần **kiểm soát truy cập, expiration plan, biện pháp ngăn serving từ restore và evidence về lifecycle**. Không tuyên bố xóa vật lý ngay hoặc hủy khóa mù quáng khi còn nghĩa vụ giữ bản backup hợp lệ.
+When per-record deletion inside backups is impossible, enforce **access controls, expiration plans, restore-serving safeguards, and lifecycle evidence**. Never claim immediate physical deletion or blindly destroy keys while valid backup obligations remain.
 
-## 30. Monitoring, SLA và cảnh báo tái xuất hiện
+## 30. Monitoring, SLAs, and Resurrection Alerts
 
-| Metric | Mục tiêu quan sát | Cẩn trọng |
+| Metric | Observation Goal | Caution |
 | --- | --- | --- |
-| Approved deletions pending | Bao nhiêu quyết định chưa được xử lý? | Đếm per-target, không chỉ request |
-| Time to read suppression | Mất bao lâu để ngăn phục vụ raw? | Không phải thời gian physical wipe |
-| Time to search visibility verification | Bao lâu query không còn hit? | Theo endpoint/index, có refresh delays |
-| Target deletion failure rate | Target nào retry/partial thường xuyên? | Khác unauthorized request |
-| Stale upsert rejected | Tombstone fence chặn bao nhiêu event cũ? | Nhiều event có thể chỉ là replay bình thường |
-| Reindex resurrection findings | Có doc bị tạo lại sau approved delete? | Cần ưu tiên điều tra |
-| Retired generations outstanding | Index cũ nào vẫn tồn tại? | Có thể cần giữ đúng retention |
-| Unknown copy locations | Lineage/copy inventory có blind spots? | Không coi no alerts là an toàn |
-| Vector/OCR cleanup coverage | Có xóa mọi dẫn xuất liên quan? | Không lấy keyword index làm đại diện |
-| Cache invalidation failures | Search UI/API có stale raw? | Test qua serving path |
-| Snapshot restore regressions | Restore có phục vụ dữ liệu quá hạn? | Diễn tập riêng biệt |
-| Deletion approval conflicts | Holds/purposes chưa phân xử? | Không ép xóa khi chưa có authority |
-| External deletion pending | Provider chưa xác minh target? | ACK khác VERIFIED |
-| Raw values in deletion logs | Job có tạo data leaks mới? | Scanner có false negatives |
-| Cluster IO/latency during delete | Tác động tới chức năng search hợp lệ? | Không giảm an toàn để tối ưu mù |
-| Evidence quality | Bao nhiêu target có method/version được ghi? | Không tối ưu bằng tick “done” |
+| Approved deletions pending | How many decisions remain unprocessed? | Count per-target, not just requests |
+| Time to read suppression | How long to block serving raw values? | Not physical wipe time |
+| Time to search visibility verification | How long until queries return no hits? | Per endpoint/index; account for refresh delays |
+| Target deletion failure rate | Which targets frequently retry/partial? | Distinct from unauthorized requests |
+| Stale upserts rejected | How many old events did tombstone fence block? | High counts may be normal replay |
+| Reindex resurrection findings | Were docs recreated after approved delete? | High-priority investigation |
+| Retired generations outstanding | Which legacy indexes still exist? | May validly remain under retention |
+| Unknown copy locations | Blind spots in lineage/copy inventory? | Never treat zero alerts as safe |
+| Vector/OCR cleanup coverage | Were all derived copies removed? | Do not let keyword index represent everything |
+| Cache invalidation failures | Does Search UI/API hold stale raw data? | Test via serving paths |
+| Snapshot restore regressions | Did restore serve expired data? | Separate drill required |
+| Deletion approval conflicts | Unresolved holds/purposes? | Never force delete without authority |
+| External deletion pending | Providers unverified per target? | ACK differs from VERIFIED |
+| Raw values in deletion logs | Did jobs create new leaks? | Scanners can have false negatives |
+| Cluster I/O/latency during delete | Impact on legitimate search? | Never lower safety to optimize blindly |
+| Evidence quality | How many targets log method/version? | Do not optimize for ticking "done" |
 
-### 30.1. Dùng mục tiêu khác nhau cho các mức kết quả
+### 30.1. Use Different Targets for Different Outcome Levels
 
-Có thể đặt **thời gian ngăn serving** ngắn hơn thời gian **đối soát snapshot/physical storage** theo rủi ro. Không thể lấy SLA “zero hits” để chứng minh mọi bytes đã bị xóa. Các mốc cụ thể phải được đặt bởi chính sách và khả năng hệ thống, không bịa thời hạn pháp lý chung.
+You can set a tighter target for **time to block serving** than for **snapshot/physical storage reconciliation** based on risk. Never use a "zero hits" SLA to claim all bytes were erased. Concrete thresholds must reflect policy and system capabilities rather than inventing universal legal deadlines.
 
-## 31. Bộ kiểm thử end-to-end
+## 31. End-to-End Test Suite
 
-| Test | Kết quả mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| Delete một document đúng tenant/index | Không query được ở đúng scope sau visibility gate |
-| Client giả tenant hoặc documentRef khác | Authorization DENY, không xóa dữ liệu ngoài scope |
-| Delete một field khỏi search | Field không còn indexed/returned theo các paths đã duyệt |
-| Xóa field khỏi API nhưng chưa reindex | Test phát hiện legacy indexed values |
-| Delete-by-query sai tenant filter | Preflight/guardrail ngăn |
-| Bulk delete bị partial failure | Request PARTIAL, retry và reconciliation per target |
-| Một doc có nhiều chunk/vector | Xóa đủ child mappings |
-| OCR text vẫn trong index phụ | Không coi task hoàn tất |
-| Autocomplete còn prefix cũ | Test phát hiện leakage |
-| Facet/count/sort dùng giá trị cũ | Không lộ qua query side channel |
-| Read fence trước refresh | Không trả raw ở serving path |
-| Một replica/search node chậm | Không tự coi toàn cluster verified |
-| Index version V3 và V4 cùng hoạt động | Xóa đúng docs trên mọi target có liên quan |
-| Direct query index V3 sau alias swap | Không trả dữ liệu ngoài policy |
-| Reindex từ snapshot cũ | Tombstone ngăn resurrect |
-| CDC nhận delete trước update cũ | Stale update không tạo lại doc |
-| Worker crash rồi retry | Idempotency; không đánh dấu sai |
-| Delete task timeout nhưng còn chạy | Poll/reconcile, không retry gây nhầm trạng thái |
-| New hold xuất hiện trước drop index | Precondition chặn destructive action |
-| Hold chỉ một document trong index | Không drop index có tài liệu cần giữ |
-| Retention của nguồn vẫn hợp lệ | Có thể loại search projection nhưng không phá source |
-| Deletion request được client tự approve | Từ chối nếu thiếu thẩm quyền |
-| Snapshot cũ restored | Reapply deletion ledger trước serving |
-| Crypto key retired quá sớm | Ngăn phá dữ liệu phải giữ và restore hợp lệ |
-| External provider chỉ ACK | PENDING verification, không overall VERIFIED |
-| No search hit do query sai | Verifier không ghi pass giả |
-| Log deletion request chứa raw phone | Kiểm thử phát hiện và xử lý |
-| Search alias được đổi concurrent | Pin generation/version, revalidate |
-| Sửa record bị gắn nhầm identity | Xóa projection cũ và dựng projection đúng |
-| Test staging từ production snapshot | Chặn key/PII sao chép không được duyệt |
-| Cache/CDN giữ raw snippet | Invalidate và test response |
-| User có đường direct DB/BI read | Không nhầm xóa search với revoke mọi nơi |
-| Retired whole index drop | No serving dependency/hold, physical index absent theo engine |
-| Search engine restart/restore after delete | Không hồi sinh dữ liệu cần xóa |
-| Query cancellation trong job | Theo dõi partial và target retries |
-| Unscannable or unknown metadata | Review/restrict, không tự coi sạch |
+| Delete document with valid tenant/index | Unqueryable within scope after visibility gate |
+| Client spoofs tenant or foreign `documentRef` | Authorization DENY; out-of-scope data untouched |
+| Delete field from search | Field no longer indexed/returned across approved paths |
+| Field removed from API without reindex | Test detects legacy indexed values |
+| Delete-by-query missing tenant filter | Blocked by preflight/guardrails |
+| Bulk delete hits partial failure | Request PARTIAL; per-target retries and reconciliation |
+| One doc has multiple chunks/vectors | All child mappings deleted |
+| OCR text remains in secondary index | Task not marked complete |
+| Autocomplete keeps old prefix | Test detects leakage |
+| Facets/counts/sorts use old values | No leak via query side channels |
+| Read fence before refresh | Serving paths return no raw values |
+| One replica/search node slow | Whole cluster not marked verified |
+| Index V3 and V4 both active | Docs deleted across all relevant targets |
+| Direct query to V3 after alias swap | No out-of-policy data returned |
+| Reindex from old snapshot | Tombstones prevent resurrection |
+| CDC receives delete before old update | Stale update does not recreate doc |
+| Worker crashes then retries | Idempotent; no wrong markings |
+| Delete task times out yet keeps running | Polls/reconciles instead of blind retries causing state errors |
+| New hold arrives before drop index | Precondition blocks destructive action |
+| Hold on one doc in index | Index holding retained docs not dropped |
+| Source retention remains valid | Can remove search projection without harming source |
+| Client self-approves deletion request | Rejected lacking authority |
+| Old snapshot restored | Deletion ledger reapplied prior to serving |
+| Crypto key retired too early | Blocked from breaking retained data and valid restores |
+| External provider only ACKs | Verification PENDING, not overall VERIFIED |
+| Zero hits due to wrong query | Verifier does not record false pass |
+| Deletion request log holds raw phone | Test detects and remediates |
+| Search alias swapped concurrently | Concrete generation/version pinned and revalidated |
+| Fix record linked to wrong identity | Old projection deleted and accurate projection built |
+| Test staging from production snapshot | Unapproved key/PII copies blocked |
+| Cache/CDN keeps raw snippet | Invalidated and response verified |
+| User has direct DB/BI read path | Deleting search not confused with revoking everywhere |
+| Retired whole index dropped | No serving dependencies/holds; physical index absent per engine |
+| Search engine restarts/restores post-delete | Deleted data does not resurrect |
+| Query cancellation mid-job | Partial state tracked and target retried |
+| Unscannable or unknown metadata | Reviewed/restricted, never auto-marked clean |
 
 ### 31.1. Given–When–Then
 
 ~~~text
 Given:
-  - tenant A có ORDER-041 đã có quyết định loại contact khỏi search
-  - tenant B có ORDER-041 với ID nghiệp vụ tương tự
+  - Tenant A has ORDER-041 with decision to remove contact from search
+  - Tenant B has ORDER-041 with matching business ID
 When:
-  - deletion worker xử lý target mapping từ tenant A
+  - Deletion worker processes target mappings for Tenant A
 Then:
-  - mọi search representation liên quan tenant A được xử lý
-  - không xóa hoặc làm lộ record tenant B
-  - audit ghi tenant/asset refs và method, không ghi phone
+  - All search representations linked to Tenant A are processed
+  - Tenant B records are neither deleted nor disclosed
+  - Audit logs tenant/asset refs and method, without phone numbers
 
 Given:
-  - delete ở index V4 đã được áp
-  - indexer nhận event update V3 cũ qua CDC
+  - Deletion applied on index V4
+  - Indexer receives stale update event from V3 via CDC
 When:
-  - worker định upsert từ source snapshot cũ
+  - Worker attempts upsert from old source snapshot
 Then:
-  - tombstone/decision ledger từ chối nội dung bị cấm
-  - không tái xuất raw field vào search hoặc vector index
-  - có metric stale_upsert_rejected
+  - Tombstone/decision ledger rejects prohibited content
+  - Raw fields are not re-emitted to search or vector indexes
+  - stale_upsert_rejected metric increments
 
 Given:
-  - main keyword index trả zero hits
-  - suggest index và OCR chunks còn bản cũ
+  - Main keyword index returns zero hits
+  - Suggest index and OCR chunks still hold old copies
 When:
-  - verifier đánh giá toàn bộ request
+  - Verifier evaluates the overall request
 Then:
   - overallStatus = PARTIAL_EXECUTION
-  - lập target jobs cho suggest và OCR
-  - không báo xóa toàn bộ đã VERIFIED
+  - Target jobs created for suggest and OCR
+  - Full deletion is not reported VERIFIED
 
 Given:
-  - snapshot tạo trước deletion được restore để DR
+  - Pre-deletion snapshot restored for DR
 When:
-  - chuẩn bị mở search phục vụ người dùng
+  - Preparing to open search to users
 Then:
-  - load ledger/retention/hold hiệu lực
-  - reconcile/de-index suppressed records
-  - test API, suggestions, vector paths
-  - chỉ mở serving sau khi policy gates đạt
+  - Load effective ledger/retention/holds
+  - Reconcile/de-index suppressed records
+  - Test API, suggestions, and vector paths
+  - Open serving only after policy gates pass
 ~~~
 
-### 31.2. Test data và negative probes
+### 31.2. Test Data and Negative Probes
 
-Ưu tiên **synthetic docs** mang token giả và tenant/subject refs không có thật. Dùng test fixtures cho index old/new generations, out-of-order CDC, OCR chunks, vector points, alias swap và snapshot restore; không đưa raw khách hàng vào CI/search logs chỉ để kiểm thử deletion.
+Prefer **synthetic docs** with fake tokens and non-existent tenant/subject refs. Use test fixtures covering old/new index generations, out-of-order CDC, OCR chunks, vector points, alias swaps, and snapshot restores; never put real customer data into CI/search logs just to test deletion.
 
-## 32. Case study: Loại dữ liệu giao vận khỏi chỉ mục tìm kiếm
+## 32. Case Study: Removing Shipping Data from Search Indexes
 
-Một hệ thống thương mại có dữ liệu:
+A commerce system stores:
 
 ~~~text
 orders(
@@ -1220,22 +1220,22 @@ search_deletion_targets(
 )
 ~~~
 
-### 32.1. Bối cảnh
+### 32.1. Context
 
-- Service Order sử dụng application-level encryption cho phone/address tại DB.
-- Search index **orders-v3** và **orders-v4** chứa source projection cũ có phone/address cho Support.
-- Notification chỉ cần status, nhưng có event cũ gồm full OrderEntity.
-- Chứng từ PDF có OCR text/index và embeddings cho RAG hỗ trợ nội bộ.
-- Support không còn quyền raw một số trường sau khi case đóng.
-- Courier có thể tra cứu đơn đã giao xong nếu API chưa kiểm tra effective assignment.
-- Search alias đang đọc V4; V3 còn được phép direct query cho một dashboard cũ.
-- Một job backfill V5 lấy snapshot cũ, chưa tích hợp deletion ledger.
-- Autocomplete index giữ prefixes từ địa chỉ/recipientNote.
-- Một snapshot của V3 có dữ liệu cũ; restore rehearsal chưa dùng deletion manifest.
-- Một số chứng từ có preservation hold đã được kiểm chứng.
-- Data owner quyết định **ngừng index raw contact và xóa search projections không còn purpose**, nhưng vẫn giữ đúng chứng từ cần thiết trong vault theo policy.
+- Order Service uses application-level encryption for phone/address in the DB.
+- Search indexes **orders-v3** and **orders-v4** contain old source projections with phone/address for Support.
+- Notification only needs status, yet legacy events contain the full `OrderEntity`.
+- PDF documents have OCR text/indexes and embeddings for internal support RAG.
+- Support loses raw access to certain fields once a case closes.
+- Couriers can look up completed orders if APIs skip effective assignment checks.
+- Search alias reads V4; V3 still allows direct queries from a legacy dashboard.
+- A V5 backfill job reads an old snapshot without deletion ledger integration.
+- Autocomplete index stores prefixes from addresses/`recipientNote`.
+- A V3 snapshot contains stale data; restore rehearsals omit deletion manifests.
+- Certain documents carry verified preservation holds.
+- The data owner decides to **stop indexing raw contacts and delete search projections past purpose**, while retaining required documents in the vault per policy.
 
-### 32.2. Asset graph tối thiểu
+### 32.2. Minimal Asset Graph
 
 ~~~mermaid
 flowchart TD
@@ -1259,42 +1259,42 @@ flowchart TD
     I --> M
 ~~~
 
-### 32.3. Quyết định scoped
+### 32.3. Scoped Decisions
 
-| Asset/representation | Quyết định | Lưu ý |
+| Asset/Representation | Decision | Notes |
 | --- | --- | --- |
-| DB order source | Retain/restrict theo business purpose/retention | Không xóa mù khi search purpose hết |
-| V3/V4 raw contact field | Remove from searchable projection | Không chỉ che field trong UI |
-| V5 backfill | Apply tombstones + new minimal projection | Chặn tái sinh |
-| Suggest index | Delete contact/address suggestions | Kiểm tra autocomplete |
-| OCR text index | Xóa/giới hạn theo document scope và hold | Không phá chứng từ phải giữ |
-| Vector chunks | Delete wrong/expired derived chunks | Cần mapping một nguồn → nhiều chunks |
-| Support Search API | Read fence + field/record authorization | Chống stale queries |
-| Export/BI | Rà soát riêng ngoài search | Xóa index không đủ |
-| V3 snapshot | Retention/restore reconciliation | Không tự tuyên bố đã xóa backup |
-| External provider | Notify/request/reconcile | ACK khác VERIFIED |
+| DB order source | Retain/restrict per business purpose/retention | Do not delete blindly when search purpose ends |
+| V3/V4 raw contact fields | Remove from searchable projection | Do not merely hide in UI |
+| V5 backfill | Apply tombstones + new minimal projection | Prevent resurrection |
+| Suggest index | Delete contact/address suggestions | Verify autocomplete |
+| OCR text index | Delete/restrict per document scope and holds | Do not destroy retained records |
+| Vector chunks | Delete stale/expired derived chunks | Requires one-source → many-chunks mapping |
+| Support Search API | Read fence + field/record authorization | Block stale queries |
+| Export/BI | Review separately outside search | Clearing indexes is insufficient |
+| V3 snapshot | Retention/restore reconciliation | Do not falsely report backup deleted |
+| External provider | Notify/request/reconcile | ACK differs from VERIFIED |
 
-### 32.4. Runbook triển khai
+### 32.4. Implementation Runbook
 
-1. Xác minh **approved decision, data owner, source/purpose, tenant, hold**.
-2. Chốt **asset graph snapshot** và target generations, document/chunk IDs.
-3. Bật **read suppression** trên Search API, suggestions và RAG paths liên quan.
-4. Ghi quyết định vào deletion ledger; áp **write fences** cho CDC/backfill/replay.
-5. Sửa producer/projection để raw contact không được gửi vào search index mới.
-6. Với document cũ, dùng **delete/update/reindex** đúng phương pháp và quyền.
-7. Đánh giá V3 có thể drop toàn index hay phải xử lý từng tài liệu vì còn consumer/hold.
-8. Rà lại V4, V5, autocomplete, OCR, vector collection với mapping per asset.
-9. Kiểm tra job trạng thái theo target; xử lý version conflicts, retries và partial failures.
-10. Xác minh query search bằng trusted documentRef, không query raw phone trong log.
-11. Test highlights, facet/count, suggestions, semantic retrieval và direct-index queries.
-12. Kiểm tra snapshot backup policy; thiết kế **restore gate** dựa deletion ledger.
-13. Với PDF có hold, preserve đúng source evidence nhưng **không mặc định để OCR searchable rộng**.
-14. Đối soát logs, exports, BI và partner copies trong workflow disposition riêng.
-15. Ghi bằng chứng VERIFIED/PENDING theo từng target, audit metadata-only.
-16. Chạy reindex từ snapshot synthetic để kiểm tra không resurrect.
-17. Đóng request chỉ khi scope được xác minh, hoặc ghi rõ PARTIAL và follow-up.
+1. Verify **approved decision, data owner, source/purpose, tenant, and holds**.
+2. Snapshot the **asset graph** and target generations, document/chunk IDs.
+3. Enable **read suppression** across relevant Search APIs, suggestions, and RAG paths.
+4. Record decisions in the deletion ledger; enforce **write fences** on CDC/backfills/replays.
+5. Fix producers/projections so raw contacts stop flowing to new search indexes.
+6. For legacy docs, execute **delete/update/reindex** with valid methods and authority.
+7. Assess whether V3 can be dropped wholesale or needs per-doc handling due to active consumers/holds.
+8. Reconcile V4, V5, autocomplete, OCR, and vector collections via per-asset mappings.
+9. Monitor per-target job states; handle version conflicts, retries, and partial failures.
+10. Verify search queries using trusted `documentRef`s, never logging raw phone queries.
+11. Test highlights, facets/counts, suggestions, semantic retrieval, and direct-index queries.
+12. Review snapshot backup policies; implement a **restore gate** backed by the deletion ledger.
+13. For held PDFs, preserve exact source evidence without **leaving OCR broadly searchable by default**.
+14. Reconcile logs, exports, BI, and partner copies in separate disposition workflows.
+15. Record per-target `VERIFIED`/`PENDING` evidence with metadata-only auditing.
+16. Run a synthetic-snapshot reindex to verify zero resurrection.
+17. Close requests only when scope is verified, or explicitly record `PARTIAL` and follow-up.
 
-### 32.5. Evidence sau thao tác
+### 32.5. Post-Operation Evidence
 
 ~~~json
 {
@@ -1332,123 +1332,121 @@ flowchart TD
 }
 ~~~
 
-Việc một snapshot còn retention hợp lệ **không phải tự động vi phạm**, nhưng phải có giới hạn quyền, expiry và restore controls. Không gán overall VERIFIED nếu V3 và semantic chunks còn PENDING.
+Snapshots kept under valid retention are **not automatic violations**, yet require access restrictions, expiry, and restore controls. Never set overall `VERIFIED` while V3 and semantic chunks remain pending.
 
-### 32.6. Tiêu chí nghiệm thu
+### 32.6. Acceptance Criteria
 
-- Tất cả search outputs không còn phát raw fields ngoài purpose/permissions.
-- Tombstone/ledger ngăn old CDC events tái index data bị cấm.
-- V3/V4/V5 generations và aliases được quản lý/đối soát.
-- Autocomplete, OCR và vector search được kiểm tra riêng.
-- Không drop index có dữ liệu/consumer/hold cần giữ chưa review.
-- Source raw data còn retention được bảo vệ, không tiếp tục search rộng.
-- Backup snapshot/restore không làm xuất hiện lại hồ sơ đã phải loại.
-- Worker deletion có scope, idempotency, audit và privilege separation.
-- Evidence per target đủ để phân biệt NOT_SEARCHABLE với physical disposal.
-- Không có raw data mới trong ticket, logs hoặc test fixtures.
-- Các target ngoài quyền quan sát được ghi PENDING/UNKNOWN trung thực.
+- All search outputs stop returning raw fields beyond purpose/permissions.
+- Tombstones/ledgers prevent legacy CDC events from re-indexing prohibited data.
+- V3/V4/V5 generations and aliases are governed and reconciled.
+- Autocomplete, OCR, and vector search are checked individually.
+- No index holding data/consumers/holds requiring retention is dropped unreviewed.
+- Retained raw source data is protected rather than left broadly searchable.
+- Backup snapshots/restores never re-expose removed profiles.
+- Deletion workers enforce scope, idempotency, auditing, and privilege separation.
+- Per-target evidence cleanly separates `NOT_SEARCHABLE` from physical disposal.
+- No new raw data enters tickets, logs, or test fixtures.
+- Unobservable targets are truthfully marked `PENDING`/`UNKNOWN`.
 
-### 32.7. Bài tập cho người học
+### 32.7. Learner Exercises
 
-1. Sự khác biệt giữa **delete document**, **delete index**, **remove field** là gì?
-2. Vì sao một document bị xóa khỏi kết quả tìm kiếm chưa chắc đã bị xóa khỏi segment/snapshot?
-3. Một nguồn PDF sinh 30 chunks, làm sao lập mapping xóa đúng toàn bộ?
-4. Khi nào deletion tombstone nên tồn tại lâu hơn index document?
-5. Vì sao xóa field ở API response không đủ cho inverted index?
-6. Nếu index V4 sạch nhưng V3 còn query trực tiếp, trạng thái tổng thể là gì?
-7. Delete-by-query có rủi ro gì khi thiếu tenant filter?
-8. Làm sao chặn upsert cũ sau delete khi CDC event đến sai thứ tự?
-9. Vì sao một index cũ có hold không được drop mù quáng?
-10. Làm sao bảo đảm reindex V5 không tái nạp phone?
-11. Chỉ số refresh=wait_for có chứng minh physical wipe không?
-12. Khi xóa keyword index, vector index có tự sạch không?
-13. Restore snapshot có cần áp deletion manifest trước serving không?
-14. Làm sao test zero hits mà không ghi raw PII vào query logs?
-15. Vì sao ACK provider không đồng nghĩa mọi bản sao đã được xóa?
+1. What is the difference between **delete document**, **delete index**, and **remove field**?
+2. Why does removing a document from search results not prove removal from segments/snapshots?
+3. If one PDF produces 30 chunks, how do you map deletion across all of them?
+4. When should a deletion tombstone outlive the index document?
+5. Why is stripping a field from API responses insufficient for inverted indexes?
+6. If V4 is clean while V3 remains directly queryable, what is the overall status?
+7. What risks arise from delete-by-query missing a tenant filter?
+8. How do you block stale upserts after delete when CDC events arrive out of order?
+9. Why must an old index with a hold not be dropped blindly?
+10. How do you ensure a V5 reindex does not re-ingest phone numbers?
+11. Does `refresh=wait_for` prove physical wipe?
+12. Does deleting a keyword index automatically clear vector indexes?
+13. Must snapshot restores apply deletion manifests before serving?
+14. How do you verify zero hits without logging raw PII in query logs?
+15. Why does a provider ACK not mean all copies were deleted?
 
-## 33. Sai lầm thường gặp
+## 33. Common Mistakes
 
-**Sai lầm 1 — “DELETE trả 200 nghĩa dữ liệu đã biến mất khỏi mọi nơi.”**  
-Response API là một bằng chứng có scope; cần query visibility, copy reconciliation và restore controls.
+**Mistake 1 — "DELETE returned 200 means data disappeared everywhere."**  
+API responses are scoped evidence; query visibility, copy reconciliation, and restore controls are needed.
 
-**Sai lầm 2 — “Một lần query zero hits nghĩa secure wipe.”**  
-Zero hits không chứng minh bytes trong segment, replica, filesystem hoặc snapshot đã được xử lý vật lý.
+**Mistake 2 — "One zero-hit query equals secure wipe."**  
+Zero hits do not prove bytes in segments, replicas, filesystems, or snapshots were physically disposed.
 
-**Sai lầm 3 — “Xóa source DB là index tự sạch.”**  
-CDC/job có thể mất event hoặc còn backlog; phải verify search targets.
+**Mistake 3 — "Deleting source DB cleans indexes automatically."**  
+CDC/jobs can drop events or lag; verify search targets directly.
 
-**Sai lầm 4 — “Chỉ cần xóa index version hiện tại.”**  
-Legacy index, alias, suggest, vector, OCR và direct query có thể còn bản.
+**Mistake 4 — "Just delete the current index version."**  
+Legacy indexes, aliases, suggest, vectors, OCR, and direct queries may keep copies.
 
-**Sai lầm 5 — “Tắt field ở DTO là xóa khỏi index.”**  
-Term dictionary, facets, stored fields, highlights và direct queries có thể vẫn dùng giá trị.
+**Mistake 5 — "Omit field from DTO to delete from index."**  
+Term dictionaries, facets, stored fields, highlights, and direct queries may still use the values.
 
-**Sai lầm 6 — “Chỉ cần force merge là secure erase.”**  
-Compaction không tự xóa snapshot hoặc chứng minh storage overwrite và có thể làm cluster quá tải.
+**Mistake 6 — "Just run force merge for secure erase."**  
+Compaction neither deletes snapshots nor proves storage overwrites, and can overload clusters.
 
-**Sai lầm 7 — “Một 404 chứng minh toàn hệ thống đã xóa.”**  
-Có thể sai index/routing/documentId hoặc mới không có ở một target.
+**Mistake 7 — "One 404 proves system-wide deletion."**  
+Could be wrong index/routing/`documentId` or simply absent on one target.
 
-**Sai lầm 8 — “Delete event xử lý xong thì bỏ tombstone.”**  
-Backfill/restore có thể tạo lại dữ liệu; cần ledger fence còn hiệu lực.
+**Mistake 8 — "Drop tombstones once delete event finishes."**  
+Backfills/restores can recreate data; keep active ledger fences.
 
-**Sai lầm 9 — “Last-write-wins theo timestamp client là đủ.”**  
-Clock/race/event ordering có thể khiến update cũ ghi lại dữ liệu.
+**Mistake 9 — "Client-timestamp last-write-wins is enough."**  
+Clocks/races/reordering allow stale updates to overwrite deletions.
 
-**Sai lầm 10 — “Vector không lưu plaintext nên không cần xóa.”**  
-Vector/chunks/metadata có thể chứa dữ liệu dẫn xuất cần quản trị riêng.
+**Mistake 10 — "Vectors store no plaintext so they need no deletion."**  
+Vectors/chunks/metadata represent derived data requiring dedicated governance.
 
-**Sai lầm 11 — “Xóa search data phải xóa luôn chứng từ nguồn.”**  
-Một chứng từ có thể còn nghĩa vụ giữ; search access và preservation khác nhau.
+**Mistake 11 — "Deleting search data requires deleting source documents."**  
+Documents may carry retention obligations; search access and preservation differ.
 
-**Sai lầm 12 — “Backup được mã hóa thì không liên quan.”**  
-Restore có thể hồi sinh docs, alias và grants cũ; cần reconciliation.
+**Mistake 12 — "Encrypted backups are irrelevant."**  
+Restores can bring back old docs, aliases, and grants; reconciliation is needed.
 
-**Sai lầm 13 — “Xóa cả index dễ hơn kiểm tra scope.”**  
-Drop index có thể phá dữ liệu/consumer khác, ảnh hưởng availability và preservation.
+**Mistake 13 — "Dropping the whole index is easier than checking scope."**  
+Dropping indexes can destroy others' data/consumers, breaking availability and preservation.
 
-**Sai lầm 14 — “Job completed = toàn bộ deletion verified.”**  
-Partial target, stale cache và external copies phải được ghi rõ.
+**Mistake 14 — "Job completed = all deletion verified."**  
+Partial targets, stale caches, and external copies must be reported clearly.
 
-**Sai lầm 15 — “Log raw document giúp dễ chứng minh deletion.”**  
-Đây là bản sao mới; ưu tiên metadata/evidenceRef có quyền.
+**Mistake 15 — "Logging raw documents helps prove deletion."**  
+That creates new copies; use authorized metadata/`evidenceRef`.
 
-## 34. Checklist triển khai Delete search index
+## 34. Delete Search Index Implementation Checklist
 
-- **Scope:** Quyết định rõ document/field/cohort/whole index, tenant/subject/asset/version.
-- **Authority:** Có owner, policy, retention/hold review, approver và quyền riêng cho destructive operations.
-- **Inventory:** Source, mappings, aliases, physical generations, search representations.
-- **Lineage:** Suggest/autocomplete/OCR/vector/chunks/preview và external provider.
-- **Purpose:** Searchable data còn cần không? Có thể giữ status/aggregate thay raw?
-- **Classification:** Label/category/unknown conflict được xử lý theo policy.
-- **Read access:** PEP và tenant/field authorization, read fence trước eventual cleanup.
-- **Write access:** Tombstone/ledger áp cho CDC, ETL, reindex, backfill, retry.
-- **IDs:** Trusted document mapping, không dùng raw PII làm ID/query log.
-- **Delete by ID:** Có đủ child IDs và đúng target/routing.
-- **Delete by query:** Preflight tenant filter, expected scope, partial failures, throttling.
-- **Delete whole index:** Chỉ concrete generation được duyệt, không wildcard tùy tiện.
-- **Alias:** Read/write aliases, direct query, rollover và migration được đối soát.
-- **Visibility:** Refresh semantics được hiểu đúng; zero hits có method/scope.
-- **Physical storage:** Segment merge/replica/snapshot không bị nhầm với instant secure wipe.
-- **Vector/OCR:** Per-derived-asset deletion và query verification.
-- **Cache:** CDN, query cache, suggest/highlight/semantic caches được xử lý.
-- **Snapshot:** Backup retention, key access và restore gate được đánh giá.
-- **External:** Partner ACK/APPLIED/VERIFIED tách biệt.
-- **Concurrency:** Versioning, idempotency, last-write/race và source updates.
-- **Holds:** Recheck trước destructive actions, giữ chứng cứ đúng scope.
-- **Governance:** Separation of duties, blast-radius guardrails.
-- **Metrics:** Time to suppress, deletion backlog, PENDING, resurrected docs.
-- **Audit:** Metadata-only, không log raw phone/address/document.
-- **Tests:** Cross-tenant, CDC order, alias swap, legacy index, vector, restore.
-- **Evidence:** Outcome per target, không gộp pending thành verified.
-- **Closure:** Kết luận theo phạm vi và nêu rõ residual risks.
+- **Scope:** Clearly decide document/field/cohort/whole index, tenant/subject/asset/version.
+- **Authority:** Defined owner, policy, retention/hold review, approver, and separate privileges for destructive actions.
+- **Inventory:** Sources, mappings, aliases, physical generations, and search representations.
+- **Lineage:** Suggest/autocomplete/OCR/vectors/chunks/previews and external providers.
+- **Purpose:** Is searchable data still needed? Can statuses/aggregates replace raw fields?
+- **Classification:** Labels/categories/unknown conflicts handled per policy.
+- **Read access:** PEP and tenant/field authorization, read fences before eventual cleanup.
+- **Write access:** Tombstones/ledgers enforced across CDC, ETL, reindexes, backfills, retries.
+- **IDs:** Trusted document mappings; never use raw PII as IDs or in query logs.
+- **Delete by ID:** Includes all child IDs and exact targets/routing.
+- **Delete by query:** Preflight tenant filters, expected scope, partial failures, throttling.
+- **Delete whole index:** Approved concrete generations only; no arbitrary wildcards.
+- **Aliases:** Read/write aliases, direct queries, rollovers, and migrations reconciled.
+- **Visibility:** Refresh semantics understood; zero hits bound to method/scope.
+- **Physical storage:** Segment merges/replicas/snapshots never mistaken for instant secure wipe.
+- **Vectors/OCR:** Per-derived-asset deletion and query verification.
+- **Caches:** CDNs, query caches, suggest/highlight/semantic caches handled.
+- **Snapshots:** Backup retention, key access, and restore gates evaluated.
+- **External:** Partner `ACK`/`APPLIED`/`VERIFIED` separated.
+- **Concurrency:** Versioning, idempotency, last-write/races, and source updates.
+- **Holds:** Rechecked before destructive actions; evidence preserved in exact scope.
+- **Governance:** Separation of duties and blast-radius guardrails.
+- **Metrics:** Time to suppress, deletion backlogs, `PENDING`, resurrected docs.
+- **Audit:** Metadata-only; never log raw phones/addresses/documents.
+- **Tests:** Cross-tenant, CDC ordering, alias swaps, legacy indexes, vectors, restores.
+- **Evidence:** Per-target outcomes; never merge pending into verified.
+- **Closure:** Scoped conclusions explicitly noting residual risks.
 
-## 35. Tổng kết
+## 35. Summary
 
-**Delete search index** không đơn giản là gọi DELETE trên một endpoint. Trong hệ thống dữ liệu phân tán, search có thể giữ **stored fields, tokens, suggestions, OCR text, vector embeddings, replicas, aliases, snapshots và các bản copy bên thứ ba**. Một document biến mất khỏi kết quả tìm kiếm không đồng nghĩa dữ liệu đã được loại khỏi mọi storage hoặc không thể phục hồi.
+**Delete search index** is never as simple as calling `DELETE` on one endpoint. In distributed data systems, search can hold **stored fields, tokens, suggestions, OCR text, vector embeddings, replicas, aliases, snapshots, and third-party copies**. A document vanishing from search results does not mean data left all storage or became unrecoverable.
 
-Chuỗi thực hành là **xác minh quyền và điều kiện retention/hold → chốt scope asset/tenant/field/index và lineage → chặn phục vụ qua read fence → ghi deletion ledger/tombstone → xóa hoặc dựng lại các index projections theo target → ngăn stale CDC/backfill/reindex → kiểm tra query visibility cùng suggest/OCR/vector → đối soát aliases, replicas, snapshots, external copies và restore → lưu evidence theo mức bảo đảm → tiếp tục xử lý PENDING hoặc đóng VERIFIED trong scope đã chứng minh**.
+The practical sequence is: **verify authority and retention/hold conditions → lock asset/tenant/field/index scope and lineage → block serving via read fences → record deletion ledger/tombstones → delete or rebuild index projections per target → prevent stale CDC/backfill/reindexing → verify query visibility alongside suggest/OCR/vectors → reconcile aliases, replicas, snapshots, external copies, and restores → record evidence by assurance tier → continue handling `PENDING` or close `VERIFIED` within proven scope**.
 
-Một kết quả tốt phải **vừa bảo vệ ngay đầu ra tìm kiếm, vừa ngăn dữ liệu đã loại xuất hiện lại và không phá những dữ liệu cần bảo toàn hợp lệ**. Báo cáo cần phân biệt trung thực giữa **đã nhận lệnh xóa, không còn searchable, đã đối soát bản sao và xóa vật lý có bằng chứng**, thay vì gộp tất cả thành một dấu hoàn thành.
-
-
+A solid outcome must **protect search outputs immediately, prevent removed data from reappearing, and avoid destroying validly retained records**. Reporting should truthfully distinguish **delete command accepted, no longer searchable, copies reconciled, and evidenced physical disposal**, rather than collapsing everything into one checkmark.

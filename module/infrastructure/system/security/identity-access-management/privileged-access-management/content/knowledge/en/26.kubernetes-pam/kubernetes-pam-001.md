@@ -1,194 +1,194 @@
 # Cluster-admin role
 
-Một kỹ sư cần xem log của một Pod nhưng được cấp một kubeconfig có quyền quản trị toàn cụm. Một pipeline chỉ triển khai vào một namespace nhưng ServiceAccount của nó lại được gắn với `cluster-admin`. Hai quyết định này giúp công việc ban đầu chạy nhanh, nhưng biến lỗi thao tác hoặc credential bị lộ thành sự cố có thể ảnh hưởng nhiều ứng dụng.
+An engineer needs to view the logs of a Pod but is issued a kubeconfig with cluster-wide administrative privileges. A pipeline only deploys into a single namespace, yet its ServiceAccount is bound to `cluster-admin`. These two decisions make initial work move faster, but turn an operational mistake or a leaked credential into an incident that can affect many applications.
 
-Trong Privileged Access Management (PAM), `cluster-admin` cần được coi là đặc quyền có phạm vi tác động lớn. Quản trị tốt không chỉ là biết ai có một role tên như vậy, mà còn phải xác định họ nhận quyền qua đường nào, được dùng khi nào, có thể tạo thêm quyền gì và làm sao thu hồi sau nhiệm vụ.
+In Privileged Access Management (PAM), `cluster-admin` must be treated as a privilege with a broad blast radius. Good governance is not only knowing who holds a role with that name, but also identifying which paths grant them privileges, when they may use them, what additional privileges they can create, and how to revoke them after the task.
 
-Bài học giải thích ý nghĩa của `cluster-admin` trong Kubernetes RBAC và cách quản trị quyền này theo least privilege, JIT/JEA, vòng đời credential và bằng chứng kiểm toán. Những ví dụ manifest và lệnh dưới đây dành cho việc học trên môi trường được phép; tên cluster, namespace và nhóm đều là minh họa.
+This lesson explains the meaning of `cluster-admin` in Kubernetes RBAC and how to govern this privilege according to least privilege, JIT/JEA, credential lifecycle, and audit evidence. The example manifests and commands below are for learning in an authorized environment; cluster names, namespaces, and groups are illustrative.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt ClusterRole, ClusterRoleBinding, RoleBinding và role có tên `cluster-admin`.
-- Đánh giá quyền quản trị thực tế của người dùng, nhóm và ServiceAccount.
-- Nhận diện những đường đạt đặc quyền tương đương dù không xuất hiện tên `cluster-admin`.
-- Thiết kế quyền theo nhiệm vụ thay cho cấp quyền quản trị toàn cụm.
-- Đưa cấp quyền tạm thời, bảo quản credential, audit và thu hồi vào cùng quy trình.
-- Kiểm chứng quyền bằng kiểm tra có mục tiêu và yêu cầu thực tế, thay vì chỉ nhìn một manifest.
+- Distinguish ClusterRole, ClusterRoleBinding, RoleBinding, and the role named `cluster-admin`.
+- Evaluate the effective administrative privileges of users, groups, and ServiceAccounts.
+- Identify paths that achieve equivalent privileges even when the name `cluster-admin` does not appear.
+- Design task-scoped permissions instead of granting cluster-wide administrative privileges.
+- Bring temporary privilege elevation, credential protection, auditing, and revocation into a single workflow.
+- Verify privileges with targeted checks and real requests, rather than looking at a single manifest.
 
-## 2. Hiểu đúng tên và đối tượng RBAC
+## 2. Correctly understanding RBAC names and objects
 
-`ClusterRole` là một loại đối tượng mô tả quyền. `cluster-admin` là tên một ClusterRole mặc định có quyền rất rộng. Không phải mọi ClusterRole đều là quyền quản trị; một ClusterRole tự định nghĩa có thể chỉ cho phép đọc một vài loại tài nguyên.
+`ClusterRole` is an object kind that describes permissions. `cluster-admin` is the name of a default ClusterRole with very broad permissions. Not every ClusterRole is an administrative privilege; a custom ClusterRole may only allow reading a few resource types.
 
-RoleBinding hoặc ClusterRoleBinding liên kết tập quyền với subject như User, Group hoặc ServiceAccount. Vì vậy, chỉ có định nghĩa role không cho biết ai được sử dụng role đó.
+A RoleBinding or ClusterRoleBinding associates a permission set with a subject such as a User, Group, or ServiceAccount. Therefore, a role definition alone does not tell you who is allowed to use that role.
 
-Theo tài liệu Kubernetes, binding ở cấp cụm tới `cluster-admin` trao khả năng quản trị tài nguyên trên toàn cụm; RoleBinding áp dụng quyền theo phạm vi namespace của binding. RBAC cộng các quyền được cấp và không có rule từ chối để trừ quyền đã nhận. [Tài liệu RBAC Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+According to Kubernetes documentation, a cluster-level binding to `cluster-admin` grants the ability to administer resources across the entire cluster; a RoleBinding applies permissions within the scope of the binding's namespace. RBAC is additive and has no deny rules to subtract permissions already received. [Kubernetes RBAC documentation](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Có thể đọc quan hệ theo hướng:
+The relationship can be read in this direction:
 
 ```text
-Credential được xác thực
+Authenticated credential
          |
          v
-Username, groups hoặc ServiceAccount
+Username, groups, or ServiceAccount
          |
          v
-Các binding áp dụng cho subject
+Bindings applying to the subject
          |
          v
-Các role được tham chiếu
+Referenced roles
          |
          v
-Quyền RBAC trên tài nguyên và phạm vi cụ thể
+RBAC permissions on specific resources and scopes
 ```
 
-### 2.1. Tại sao phải kiểm tra binding?
+### 2.1. Why inspect the binding?
 
-Giả sử hai nhóm cùng tham chiếu một ClusterRole đọc Pod:
+Suppose two groups both reference a ClusterRole that reads Pods:
 
-- Nhóm A nhận qua RoleBinding ở namespace `billing-prod`.
-- Nhóm B nhận qua ClusterRoleBinding.
+- Group A receives it via a RoleBinding in the `billing-prod` namespace.
+- Group B receives it via a ClusterRoleBinding.
 
-Định nghĩa quyền giống nhau nhưng phạm vi áp dụng khác nhau. Do đó, câu “nhóm này có một ClusterRole” chưa đủ để kết luận quyền rộng hay hẹp.
+The permission definition is identical, but the applied scope is different. Thus, the statement "this group has a ClusterRole" is not enough to conclude whether the permissions are broad or narrow.
 
-RoleBinding không làm tài nguyên cấp cụm trở thành tài nguyên namespace. Khi phân tích quyền trên Node, ClusterRole hoặc đối tượng cấp cụm khác, phải xem đúng đường cấp quyền cho loại tài nguyên đó.
+A RoleBinding does not turn a cluster-scoped resource into a namespaced resource. When analyzing permissions on Nodes, ClusterRoles, or other cluster-scoped objects, you must inspect the exact grant path for that resource type.
 
-### 2.2. Tên có thể gây hiểu nhầm
+### 2.2. Names can be misleading
 
-Một role tên `support-reader` vẫn có thể chứa quyền rộng. Một role tùy chỉnh không tên `cluster-admin` cũng có thể cấp wildcard đối với nhiều API.
+A role named `support-reader` can still contain broad permissions. A custom role not named `cluster-admin` can also grant wildcards across many APIs.
 
-Ngược lại, một principal không xuất hiện trực tiếp trong binding vẫn có thể nhận quyền qua nhóm mà hệ thống xác thực cung cấp.
+Conversely, a principal that does not appear directly in a binding can still receive permissions through a group provided by the authentication system.
 
-Cần kiểm tra nội dung, subject, nguồn nhóm và phạm vi. Không phân loại chỉ từ tên role, tên người dùng hoặc nhãn “read-only” trong tài liệu nội bộ.
+You must inspect the contents, subjects, group sources, and scope. Do not classify based solely on role names, usernames, or a "read-only" label in internal documentation.
 
-## 3. Phạm vi tác động của quyền quản trị toàn cụm
+## 3. Blast radius of cluster-wide administrative privileges
 
-Một người có quyền quản trị API rộng có thể tác động nhiều lớp:
+Someone with broad API administrative permissions can impact multiple layers:
 
-| Lớp | Ví dụ tác động cần xem xét |
+| Layer | Example impacts to consider |
 | --- | --- |
-| Workload | Thay image, lệnh chạy, cấu hình Pod hoặc đối tượng tạo Pod |
-| Dữ liệu cấu hình | Đọc hoặc sửa Secret, ConfigMap theo quyền hiệu lực |
-| Phân quyền | Thay role, binding, ServiceAccount hoặc đường ủy quyền |
-| Vận hành cụm | Tác động tài nguyên cấp cụm và nhiều namespace |
-| Cơ chế kiểm soát | Thay cấu hình admission hoặc controller nếu có quyền tương ứng |
-| Chuỗi cung ứng | Thay các thành phần tự động triển khai và duy trì tài nguyên |
-| Bằng chứng | Tác động những thành phần thu thập log nằm trong phạm vi kiểm soát |
+| Workload | Change the image, command, Pod configuration, or objects that create Pods |
+| Configuration data | Read or modify Secrets and ConfigMaps according to effective permissions |
+| Authorization | Modify roles, bindings, ServiceAccounts, or delegation paths |
+| Cluster operations | Affect cluster-scoped resources and multiple namespaces |
+| Control mechanisms | Modify admission or controller configurations if corresponding permissions exist |
+| Supply chain | Modify components that automatically deploy and maintain resources |
+| Evidence | Affect log-collection components within the scope of control |
 
-Không phải mọi hành động đều chắc chắn thành công trong mọi cụm. Cấu hình admission, quyền ở hệ thống bên ngoài và đặc điểm dịch vụ Kubernetes được quản lý có thể đặt thêm giới hạn.
+Not every action is guaranteed to succeed in every cluster. Admission configurations, permissions in external systems, and characteristics of managed Kubernetes services may impose additional limits.
 
-Điều cần hiểu là một quyền rộng tạo nhiều lựa chọn tác động và nhiều cơ hội tạo quyền tồn dư. Vì vậy, rủi ro không chỉ là “có thể xóa một Deployment”.
+What must be understood is that a broad privilege creates many impact options and many opportunities to create residual permissions. Therefore, the risk is not merely "being able to delete a Deployment."
 
-### 3.1. Quyền Kubernetes và quyền cloud là hai lớp khác nhau
+### 3.1. Kubernetes permissions and cloud permissions are two different layers
 
-Quản trị API Kubernetes không tự động có nghĩa sở hữu tài khoản cloud. Ngược lại, một principal cloud có quyền quản lý cụm hoặc ánh xạ truy cập có thể tạo đường vào Kubernetes.
+Administering the Kubernetes API does not automatically mean owning the cloud account. Conversely, a cloud principal with cluster management or access-mapping permissions can create a path into Kubernetes.
 
-Khi đánh giá một cụm trên cloud, cần xem cả:
+When evaluating a cluster on the cloud, you must examine all of the following:
 
-- Danh tính và quyền truy cập control plane Kubernetes.
-- Cơ chế cloud ánh xạ principal vào cụm.
-- Quyền sửa cấu hình cluster hoặc phục hồi đường quản trị.
-- Danh tính workload liên kết với hệ thống cloud.
-- Quyền đối với node, lưu trữ, backup và khóa mã hóa.
+- Identities and permissions accessing the Kubernetes control plane.
+- Cloud mechanisms mapping principals into the cluster.
+- Permissions to modify cluster configuration or recover administrative paths.
+- Workload identities linked to cloud systems.
+- Permissions on nodes, storage, backups, and encryption keys.
 
-Một nhóm không có ClusterRoleBinding trực tiếp chưa chứng minh họ không thể đạt quyền quản trị nếu còn kiểm soát một đường cấp quyền khác.
+A group without a direct ClusterRoleBinding does not prove it cannot obtain administrative privileges if it still controls another grant path.
 
-### 3.2. Quyền trong container không phải cùng một khái niệm
+### 3.2. In-container privileges are not the same concept
 
-User `root` bên trong container không phải tên gọi khác của `cluster-admin`.
+The `root` user inside a container is not another name for `cluster-admin`.
 
-Rủi ro phụ thuộc cấu hình Pod, mount, danh tính workload, quyền truy cập node và những kiểm soát khác. Một Pod không chạy root vẫn có thể rất nhạy cảm nếu cầm token ServiceAccount quyền cao. Một tài khoản quản trị cụm cũng không nên được đánh giá chỉ bằng user ID của container mà nó tạo.
+Risk depends on Pod configuration, mounts, workload identity, node access permissions, and other controls. A Pod not running as root can still be very sensitive if it holds a high-privilege ServiceAccount token. Likewise, a cluster administrator account should not be evaluated solely by the container user ID it creates.
 
-Phân tích PAM cần nối danh tính API với khả năng thực thi và dữ liệu có thể tiếp cận, thay vì đồng nhất mọi khái niệm “admin”.
+PAM analysis must connect the API identity to execution capabilities and accessible data, rather than equating every concept of "admin."
 
-## 4. Xác thực, phân quyền và admission
+## 4. Authentication, authorization, and admission
 
-Ba câu hỏi cần được tách rõ:
+Three questions must be separated clearly:
 
-1. **Xác thực:** request thuộc principal nào?
-2. **Phân quyền:** principal đó có được yêu cầu hành động trên tài nguyên tương ứng không?
-3. **Admission và kiểm tra liên quan:** nội dung thao tác có đáp ứng các điều kiện áp dụng không?
+1. **Authentication:** Which principal does the request belong to?
+2. **Authorization:** Is that principal allowed to request the action on the corresponding resource?
+3. **Admission and related checks:** Does the operation content satisfy the applicable conditions?
 
-Trong Kubernetes, admission diễn ra sau khi request đã được cho phép ở bước authorization. Vì vậy, một quyết định authorization cho phép không bảo đảm mọi nội dung thay đổi đều được chấp nhận. [Mô hình authorization Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
+In Kubernetes, admission occurs after the request has been allowed at the authorization step. Therefore, an authorization allow decision does not guarantee that every change payload will be accepted. [Kubernetes authorization model](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
 
-### 4.1. Không dùng admission để hợp thức hóa quyền quá rộng
+### 4.1. Do not use admission to justify overly broad permissions
 
-Một tổ chức có thể có policy chặn một số cấu hình Pod rủi ro. Điều đó không phải lý do để cấp `cluster-admin` cho mọi pipeline.
+An organization may have a policy blocking certain risky Pod configurations. That is not a reason to grant `cluster-admin` to every pipeline.
 
-Cần xem ai có thể sửa policy, binding, controller hoặc cấu hình áp dụng của chính kiểm soát đó. Một biện pháp bảo vệ mà principal được bảo vệ có thể tự vô hiệu hóa có giới hạn rõ ràng.
+You must check who can modify the policy, bindings, controllers, or enforcement configuration of that control itself. A safeguard that the protected principal can disable on its own has clear limits.
 
-### 4.2. Một lỗi Forbidden cần được phân tích đúng lớp
+### 4.2. A Forbidden error must be analyzed at the right layer
 
-Khi người dùng gặp lỗi, hãy xác định:
+When a user encounters an error, determine:
 
-- Credential có được xác thực không?
-- Username và groups thực tế là gì?
-- Cluster và namespace đích có đúng không?
-- Hành động và subresource nào đang bị kiểm tra?
-- Quyền nào còn thiếu cho nhiệm vụ hợp lệ?
-- Có policy hoặc cơ chế khác gây từ chối không?
+- Was the credential authenticated?
+- What are the actual username and groups?
+- Are the target cluster and namespace correct?
+- Which action and subresource are being checked?
+- Which permission is missing for the legitimate task?
+- Is there a policy or another mechanism causing the denial?
 
-Không phản ứng với mọi lỗi bằng cách thêm `cluster-admin`. Một lỗi đọc log có thể chỉ cần quyền thích hợp cho subresource log; quyền quản trị toàn cụm làm mất cơ hội xác định yêu cầu thật.
+Do not react to every error by adding `cluster-admin`. A log-reading error might only need the appropriate permission for the log subresource; cluster-wide administrative privileges take away the opportunity to determine the true requirement.
 
-## 5. Vì sao PAM phải quản trị cả đường tương đương?
+## 5. Why must PAM also govern equivalent paths?
 
-Tìm kiếm binding tham chiếu `cluster-admin` là bước kiểm kê hữu ích, nhưng chưa đủ.
+Searching for bindings referencing `cluster-admin` is a useful inventory step, but it is not enough.
 
-Một principal có thể có khả năng rất mạnh thông qua:
+A principal can have very strong capabilities through:
 
-- Role tùy chỉnh chứa nhiều wildcard.
-- Khả năng gán hoặc sửa quyền ngoài phạm vi dự kiến.
-- Quyền giả danh principal có quyền cao.
-- Khả năng tạo workload sử dụng một ServiceAccount nhạy cảm.
-- Quyền sửa một controller chạy bằng danh tính quyền cao.
-- Quyền ghi vào nguồn cấu hình mà GitOps controller có đặc quyền sẽ áp dụng.
-- Quyền cấp credential hoặc điều khiển thành phần xác thực theo một đường khác.
+- A custom role containing many wildcards.
+- The ability to assign or modify permissions beyond the intended scope.
+- Impersonation permissions for a high-privilege principal.
+- The ability to create workloads using a sensitive ServiceAccount.
+- Permission to modify a controller running under a high-privilege identity.
+- Write access to configuration sources that a privileged GitOps controller will apply.
+- Permission to issue credentials or control authentication components through another path.
 
-Đây là các đường cần phân tích theo cấu hình thực tế, không phải khẳng định mỗi quyền trong danh sách luôn dẫn tới quản trị toàn cụm.
+These are paths to analyze against the actual configuration, rather than claiming every permission in the list always leads to cluster-wide administration.
 
-### 5.1. Quyền quản lý RBAC có cơ chế chống tự nâng quyền, nhưng vẫn nhạy cảm
+### 5.1. RBAC management permissions have anti-escalation checks, but remain sensitive
 
-Kubernetes có các kiểm tra khi tạo hoặc sửa role và binding. Các verb như `escalate` và `bind` liên quan tới việc cho phép vượt những kiểm tra tương ứng. Vì vậy, phải xem cả quyền thao tác đối tượng RBAC lẫn quyền đặc biệt được cấp; không kết luận rằng chỉ cần tạo RoleBinding là luôn có thể tự gắn mọi quyền. [Các giới hạn tạo role và binding](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#privilege-escalation-prevention-and-bootstrapping).
+Kubernetes has checks when creating or modifying roles and bindings. Verbs such as `escalate` and `bind` relate to allowing those corresponding checks to be bypassed. Therefore, you must examine both permissions to manipulate RBAC objects and special verbs granted; do not conclude that merely creating a RoleBinding always allows binding any arbitrary permission. [Role and binding creation limits](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#privilege-escalation-prevention-and-bootstrapping).
 
-Đối với PAM, quyền ủy quyền là một loại đặc quyền. Khi cấp cho hệ thống tự động, cần xác định nó được gán role nào, cho subject nào, ở phạm vi nào và theo bằng chứng phê duyệt nào.
+For PAM, delegation permission is a form of privilege. When granted to an automated system, you must determine which roles it may assign, to which subjects, in which scope, and under which approval evidence.
 
-### 5.2. Nhóm system:masters cần đánh giá riêng
+### 5.2. The system:masters group requires separate evaluation
 
-Kubernetes cảnh báo rằng thành viên `system:masters` có thể vượt kiểm tra RBAC; gỡ RoleBinding hoặc ClusterRoleBinding không thu hồi được khả năng đó. Không coi nhóm này chỉ là một nhóm thông thường đang được gắn role rộng. [Thực hành RBAC an toàn](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+Kubernetes warns that members of `system:masters` can bypass RBAC checks; removing a RoleBinding or ClusterRoleBinding does not revoke that capability. Do not treat this group merely as an ordinary group bound to a broad role. [RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
 
-Vì vậy, không đưa người dùng hoặc credential vận hành thông thường vào nhóm này để thuận tiện. Nếu tồn tại trong đường bootstrap hoặc phục hồi, phải bảo vệ credential và hiểu cơ chế chấm dứt khả năng sử dụng của nó.
+Therefore, do not place ordinary users or operational credentials into this group for convenience. If it exists in a bootstrap or recovery path, you must protect the credential and understand the mechanism to terminate its usability.
 
-### 5.3. Controller và GitOps
+### 5.3. Controllers and GitOps
 
-Nếu controller có quyền rất rộng, người được sửa cấu hình mà controller tin cậy có thể khiến controller thực hiện thay đổi thay mình.
+If a controller has very broad permissions, someone allowed to modify configurations trusted by the controller can cause the controller to make changes on their behalf.
 
-Cần kiểm tra nguồn repository, nhánh được áp dụng, người được sửa manifest, cơ chế review và phạm vi controller. Quyền merge vào một thư mục quản trị có thể quan trọng không kém một binding trực tiếp.
+You must check the source repository, applied branch, who is allowed to modify manifests, review mechanisms, and controller scope. Permission to merge into an administrative directory can be as critical as a direct binding.
 
-Khi thu hồi một grant, cũng phải kiểm tra nguồn khai báo. Một binding bị xóa bằng tay có thể được controller tạo lại nếu cấu hình mong muốn vẫn chứa nó.
+When revoking a grant, you must also inspect the declarative source. A binding deleted manually can be recreated by the controller if the desired state still contains it.
 
-## 6. Kiểm kê quyền hiệu lực
+## 6. Inventorying effective permissions
 
-Một danh mục đặc quyền nên nối được từ người hoặc workload tới mọi đường cấp quyền liên quan.
+A privilege inventory should trace from a person or workload to all relevant grant paths.
 
-### 6.1. Thông tin cần lưu
+### 6.1. Information to record
 
-| Thành phần | Nội dung cần xác định |
+| Component | Content to identify |
 | --- | --- |
-| Cluster | Định danh ổn định, môi trường, chủ sở hữu |
-| Principal | Người dùng, nhóm, ServiceAccount hoặc danh tính quản trị khác |
-| Nguồn xác thực | IdP, credential workload, chứng thư hoặc cơ chế được cấu hình |
-| Binding | Tên, loại, namespace nếu có và subject |
-| Role | Nội dung quyền và nguồn quản lý cấu hình |
-| Mục đích | Nhiệm vụ cần quyền, người chịu trách nhiệm |
-| Vòng đời | Thường trực hay tạm thời, cơ chế hết hạn và thu hồi |
-| Bằng chứng | Hồ sơ cấp quyền, kiểm tra, audit sử dụng |
+| Cluster | Stable identifier, environment, owner |
+| Principal | User, group, ServiceAccount, or other administrative identity |
+| Authentication source | IdP, workload credential, certificate, or configured mechanism |
+| Binding | Name, kind, namespace if applicable, and subjects |
+| Role | Permission contents and configuration management source |
+| Purpose | Task requiring the permission, accountable person |
+| Lifecycle | Standing or temporary, expiration and revocation mechanism |
+| Evidence | Grant record, verification, usage audit |
 
-Không lưu token, private key hoặc kubeconfig chứa credential vào bảng kiểm kê chỉ để liên kết danh tính.
+Do not store tokens, private keys, or kubeconfigs containing credentials in the inventory table just to link identities.
 
-### 6.2. Một số lệnh đọc phục vụ kiểm tra
+### 6.2. Some read commands for inspection
 
-Các lệnh sau là ví dụ cho người có quyền kiểm kê trên môi trường học tập `lab-pam`:
+The following commands are examples for someone with inventory permissions in the `lab-pam` learning environment:
 
 ```bash
 kubectl --context=lab-pam get clusterrole cluster-admin -o yaml
@@ -196,42 +196,42 @@ kubectl --context=lab-pam get clusterrolebindings -o yaml
 kubectl --context=lab-pam get rolebindings --all-namespaces -o yaml
 ```
 
-Chúng giúp đọc cấu hình RBAC đang hiện diện. Kết quả vẫn cần được liên kết với nhóm thực tế, role tùy chỉnh, nguồn GitOps và cơ chế xác thực.
+They help read the RBAC configuration present. The results still need to be correlated with actual groups, custom roles, GitOps sources, and authentication mechanisms.
 
-Không đưa mọi kết quả kiểm kê vào kênh công khai. Tên nhóm, principal và cấu trúc quyền cũng có thể là thông tin nội bộ nhạy cảm.
+Do not post all inventory results in public channels. Group names, principals, and permission structures can also be sensitive internal information.
 
-### 6.3. Đừng sửa role mặc định để xử lý một grant
+### 6.3. Do not edit default roles to address a single grant
 
-Nếu vấn đề là một nhóm đang được cấp quá rộng, cần xem đúng binding hoặc nguồn cấp quyền của nhóm đó. Sửa định nghĩa `cluster-admin` có thể tác động nhiều principal và không phải cách thông thường để giới hạn một người.
+If the issue is that a group is granted overly broad access, you must inspect that group's exact binding or grant source. Editing the `cluster-admin` definition can affect many principals and is not the standard way to restrict a single person.
 
-Những đối tượng mặc định còn có hành vi quản lý riêng của Kubernetes. Thay đổi cần được đánh giá cùng cấu hình cụm, thay vì coi chúng là một policy nội bộ có thể chỉnh tùy ý.
+Default objects also have Kubernetes-specific management behavior. Changes must be evaluated together with cluster configuration, rather than treating them as an internal policy editable at will.
 
-## 7. Thiết kế quyền theo công việc
+## 7. Designing job-scoped permissions
 
-Trước khi chọn role, viết nhiệm vụ thành câu cụ thể:
+Before choosing a role, write the task as a concrete sentence:
 
-> Người trực cần xem trạng thái Pod và log của ứng dụng billing trong namespace billing-prod để xử lý một incident.
+> The on-call engineer needs to view Pod status and logs for the billing application in the billing-prod namespace to handle an incident.
 
-Câu đó không yêu cầu quản lý Node, Secret của ứng dụng khác, admission hoặc RBAC toàn cụm.
+That sentence does not require managing Nodes, other applications' Secrets, admission, or cluster-wide RBAC.
 
-Một cách phân tách:
+A way to decompose this:
 
-| Nhiệm vụ | Phạm vi quyền để bắt đầu thiết kế |
+| Task | Permission scope to start designing |
 | --- | --- |
-| Quan sát tình trạng ứng dụng | Đọc đối tượng và log cần thiết trong namespace được giao |
-| Thay đổi bản triển khai | Sửa những workload được phân công với các ràng buộc triển khai tương ứng |
-| Điều chỉnh số replica | Quyền phù hợp với thao tác scale, không mặc định toàn bộ quyền sửa Pod |
-| Xử lý mạng ứng dụng | Tài nguyên mạng cần thiết trong phạm vi ứng dụng |
-| Quản trị thành phần cụm | Quyền cấp cụm cho nhóm platform theo nhiệm vụ được duyệt |
-| Phục hồi cấu hình phân quyền | Đường quản trị nhạy cảm, có kiểm soát và bằng chứng riêng |
+| Observe application health | Read necessary objects and logs in the assigned namespace |
+| Modify deployments | Modify assigned workloads with corresponding deployment constraints |
+| Adjust replica counts | Permissions suited to scaling operations, not default full Pod-editing permissions |
+| Handle application networking | Necessary networking resources within the application scope |
+| Administer cluster components | Cluster-level permissions for the platform team per approved tasks |
+| Recover authorization configuration | Sensitive administrative path with separate controls and evidence |
 
-Bảng chỉ là điểm xuất phát. Ví dụ, quyền thay workload có thể cho phép lựa chọn image, danh tính hoặc mount; cần đánh giá khả năng tiếp cận dữ liệu và quyền của workload sau thay đổi.
+The table is only a starting point. For example, permission to modify a workload may allow choosing an image, identity, or mount; you must evaluate data accessibility and the workload's privileges after the change.
 
-JEA trong bối cảnh này nghĩa là cung cấp chức năng quản trị vừa đủ. Không chỉ giảm số dòng policy mà phải giảm những hành động và phạm vi có thể tác động thực tế.
+JEA in this context means providing just enough administrative capability. Not only reducing policy line count, but reducing the actual actions and scope that can be impacted.
 
-### 7.1. Ví dụ quyền quan sát trong một namespace
+### 7.1. Example of observation permissions in one namespace
 
-Manifest dưới đây mô tả role riêng cho mục đích học tập, với nhóm `team:billing:observe` đã được hệ thống xác thực ánh xạ đúng:
+The manifest below describes a dedicated role for learning purposes, with the `team:billing:observe` group properly mapped by the authentication system:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -262,101 +262,101 @@ subjects:
     name: team:billing:observe
 ```
 
-Ví dụ này không cấp thêm quyền đọc Secret, mở shell trong Pod hoặc sửa binding. Điều đó không có nghĩa một subject đã có quyền rộng từ nơi khác sẽ bị giới hạn lại bởi role này.
+This example does not grant extra permissions to read Secrets, open a shell inside a Pod, or modify bindings. That does not mean a subject who already has broad permissions from elsewhere will be restricted by this role.
 
-Log và thông tin Pod vẫn có thể chứa dữ liệu nhạy cảm. Khi cấp quyền đọc, cần phân loại nội dung và giới hạn người nhận phù hợp, không đánh đồng “chỉ đọc” với “không có rủi ro”.
+Logs and Pod information can still contain sensitive data. When granting read permissions, you must classify the content and limit recipients appropriately, rather than equating "read-only" with "risk-free."
 
-### 7.2. Namespace không thay thế toàn bộ mô hình cách ly
+### 7.2. Namespaces do not replace the full isolation model
 
-Một namespace là phạm vi quản lý quan trọng, nhưng phải xem các đường tiếp cận qua ServiceAccount, workload, controller, tài nguyên dùng chung và quyền cấp cụm.
+A namespace is an important management scope, but you must inspect access paths through ServiceAccounts, workloads, controllers, shared resources, and cluster-level permissions.
 
-Nếu nhiều tenant không tin cậy lẫn nhau, cần đánh giá yêu cầu cách ly rộng hơn. Không dùng một RoleBinding hẹp làm bằng chứng duy nhất rằng mọi dữ liệu và đường thực thi giữa tenant đã được tách.
+If multiple mutually untrusted tenants exist, broader isolation requirements must be evaluated. Do not use a narrow RoleBinding as the sole evidence that all data and execution paths between tenants have been separated.
 
-## 8. Tách quyền của người và workload
+## 8. Separating human and workload permissions
 
-### 8.1. Người dùng cần danh tính có thể quy trách nhiệm
+### 8.1. Users need accountable identities
 
-Tránh phát một kubeconfig quản trị chung cho toàn đội. Khi nhiều người cùng sử dụng một principal, audit của API khó phân biệt người thực hiện nếu không có cơ chế liên kết bổ sung đáng tin cậy.
+Avoid distributing a shared administrative kubeconfig to the entire team. When multiple people use the same principal, API audits struggle to distinguish the actor without a reliable supplementary correlation mechanism.
 
-Ưu tiên danh tính cá nhân qua cơ chế xác thực được quản trị. PAM cần nối được người yêu cầu, phê duyệt, thời hạn và hoạt động thực tế.
+Prefer individual identities through a managed authentication mechanism. PAM must link the requester, approval, duration, and actual activity.
 
-Kubeconfig là cấu hình truy cập có thể chứa hoặc tham chiếu credential. Tên file `read-only.yaml` không chứng minh quyền bên trong; cũng không được coi file đó là tài liệu vô hại có thể gửi tùy ý.
+A kubeconfig is an access configuration that can contain or reference credentials. A filename `read-only.yaml` does not prove the permissions inside; nor should that file be treated as harmless documentation that can be shared freely.
 
-### 8.2. ServiceAccount theo mục đích
+### 8.2. Purpose-built ServiceAccounts
 
-Một pipeline triển khai billing không cần dùng danh tính khẩn cấp của quản trị viên cụm. Dùng principal riêng để có thể giới hạn và thu hồi theo công việc.
+A billing deployment pipeline does not need to use the cluster administrator's emergency identity. Use a dedicated principal so it can be scoped and revoked per job.
 
-Kubernetes hỗ trợ token ServiceAccount có thời hạn và cơ chế token được chiếu vào Pod; token dài hạn có rủi ro khi bị lộ. Chọn cơ chế phù hợp với workload thay vì sao chép một token quản trị tồn tại lâu vào CI. [Danh tính ServiceAccount](https://kubernetes.io/docs/concepts/security/service-accounts/).
+Kubernetes supports time-bound ServiceAccount tokens and mechanisms for projecting tokens into Pods; long-lived tokens carry risk if leaked. Choose the mechanism suited to the workload instead of copying a long-lived administrative token into CI. [ServiceAccount identities](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Credential ngắn hạn không làm một quyền quá rộng trở thành least privilege. Trong thời gian còn hiệu lực, token vẫn có thể thực hiện những hành động được cấp cho principal.
+A short-lived credential does not turn an overly broad permission into least privilege. While valid, the token can still perform any action granted to the principal.
 
-### 8.3. Vai trò của vault
+### 8.3. The role of a vault
 
-Vault hoặc kho bí mật có thể bảo vệ credential, kiểm soát checkout và hỗ trợ vòng đời. Nhưng cất một credential `cluster-admin` trong vault không tự thu hẹp quyền của nó.
+A vault or secret store can protect credentials, control checkouts, and support lifecycle management. However, storing a `cluster-admin` credential in a vault does not automatically narrow its permissions.
 
-Cần biết ai có thể lấy credential, ai có thể thay policy vault, secret được đưa tới đâu và người nhận có thể tạo credential hoặc binding khác trong phiên hay không. Phải quản trị cả nơi bảo quản lẫn quyền thực thi trên cluster.
+You need to know who can retrieve the credential, who can modify vault policies, where the secret is delivered, and whether the recipient can create other credentials or bindings during the session. Both the storage location and the execution permissions on the cluster must be governed.
 
-## 9. Khi nào thực sự cần cluster-admin?
+## 9. When is cluster-admin actually needed?
 
-Có những nhiệm vụ quản trị cụm không thể hoàn thành bằng quyền vận hành namespace. Ví dụ, phục hồi một cấu hình RBAC cấp cụm hoặc xử lý thành phần platform có phạm vi rộng có thể cần quyền quản trị cao.
+There are cluster administration tasks that cannot be completed with namespace operational permissions. For example, recovering a cluster-level RBAC configuration or handling a broad-scope platform component may require high administrative privileges.
 
-Quyết định cấp quyền nên trả lời:
+The grant decision should answer:
 
-1. Hành động cụ thể là gì?
-2. Vì sao quyền hiện tại không đủ?
-3. Một role chức năng hẹp hơn có đáp ứng được không?
-4. Những cluster và tài nguyên nào bị tác động?
-5. Ai thực hiện, ai duyệt và thời hạn bao lâu?
-6. Cách kiểm tra và kết thúc quyền là gì?
+1. What is the specific action?
+2. Why are current permissions insufficient?
+3. Can a narrower functional role satisfy it?
+4. Which clusters and resources are impacted?
+5. Who executes, who approves, and for what duration?
+6. How are permissions verified and terminated?
 
-Không cần biến mọi nhiệm vụ thành một role mới nếu chi phí quản trị vượt lợi ích. Nhưng việc chọn quyền rộng phải có căn cứ từ nhiệm vụ và phạm vi tác động, không từ sự tiện lợi của một kubeconfig có sẵn.
+There is no need to turn every task into a new role if management overhead outweighs the benefit. However, choosing a broad permission must be justified by the task and blast radius, not by the convenience of an existing kubeconfig.
 
-### 9.1. Tách công việc hằng ngày khỏi công việc quản trị cụm
+### 9.1. Separating daily work from cluster administration
 
-Người thuộc đội platform vẫn có thể sử dụng danh tính quyền thấp cho quan sát thường ngày và nâng quyền khi thực hiện nhiệm vụ cụm.
+Platform team members can still use low-privilege identities for routine observation and elevate privileges when performing cluster tasks.
 
-Cách này giảm nguy cơ một lệnh sai ngữ cảnh hoặc một script không được xem xét chạy ngay với toàn bộ đặc quyền. Người quản trị không nên phải giữ mọi terminal ở trạng thái quyền cao để làm việc bình thường.
+This reduces the risk that a mistyped-context command or an unreviewed script immediately runs with full privileges. Administrators should not have to keep every terminal in an elevated state for normal work.
 
-### 9.2. Công cụ thực hiện tác vụ hẹp
+### 9.2. Tools for executing narrow tasks
 
-Một tác vụ thường xuyên có thể được cung cấp qua công cụ quản trị hẹp, chẳng hạn yêu cầu điều chỉnh một tham số đã được kiểm tra hoặc khởi động một quy trình phục hồi được định nghĩa.
+A routine task can be exposed through a narrow administrative tool, such as requesting an adjustment to a validated parameter or triggering a defined recovery workflow.
 
-Khi đó, backend của công cụ vẫn là principal đặc quyền. Cần xác thực người yêu cầu, kiểm tra phạm vi phía server và không cho client truyền manifest hoặc lệnh tùy ý để biến chức năng hẹp thành quyền quản trị tổng quát.
+In that case, the tool's backend is still a privileged principal. You must authenticate the requester, validate scope on the server side, and prevent clients from passing arbitrary manifests or commands that turn a narrow function into general administrative control.
 
-Công cụ cũng cần audit liên kết người yêu cầu với principal thực thi. Chỉ ghi “controller đã sửa tài nguyên” chưa đủ để biết ai đã khởi phát.
+The tool must also emit audits linking the requester to the executing principal. Simply logging "the controller modified the resource" is not enough to know who initiated it.
 
-## 10. Cấp quyền JIT với vòng đời rõ ràng
+## 10. JIT provisioning with a clear lifecycle
 
-Một luồng tham khảo:
+A reference flow:
 
 ```text
-Người yêu cầu
+Requester
      |
      v
-Xác minh nhiệm vụ, cluster và phạm vi
+Verify task, cluster, and scope
      |
      v
-Phê duyệt theo mức tác động
+Approve based on impact level
      |
      v
-Cấp grant hoặc binding phù hợp
+Issue appropriate grant or binding
      |
      v
-Theo dõi sử dụng trong thời hạn
+Monitor usage within window
      |
      v
-Thu hồi và kiểm tra quyền còn lại
+Revoke and verify remaining permissions
 ```
 
-Các thông tin cần gắn với một yêu cầu gồm chủ thể nhận quyền, cluster, tập quyền, lý do, hồ sơ thay đổi hoặc sự cố, thời điểm bắt đầu và hết hạn.
+Information to attach to a request includes the receiving subject, cluster, permission set, reason, change or incident record, start time, and expiration time.
 
-Một mã ticket chỉ là tham chiếu. Server hoặc người có thẩm quyền phải xác minh tình trạng và phạm vi phê duyệt, không tin một trường `approved: true` do client gửi.
+A ticket ID is only a reference. The server or an authorized person must verify approval status and scope, rather than trusting an `approved: true` field sent by the client.
 
-### 10.1. Binding chuẩn không tự có TTL chỉ vì ghi annotation
+### 10.1. Standard bindings do not automatically get a TTL just by adding annotations
 
-Schema ClusterRoleBinding chuẩn có thông tin metadata, roleRef và subjects; một annotation tự đặt về thời hạn không tự tạo cơ chế thu hồi. Muốn quyền hết hạn cần có thành phần thực thi vòng đời và kiểm tra việc thu hồi thực tế. [API ClusterRoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/rbac/cluster-role-binding-v1/).
+The standard ClusterRoleBinding schema has metadata, roleRef, and subjects; a self-defined annotation for an expiration time does not create a revocation mechanism. For permissions to expire, a component must enforce the lifecycle and verify actual revocation. [ClusterRoleBinding API](https://kubernetes.io/docs/reference/kubernetes-api/rbac/cluster-role-binding-v1/).
 
-Ví dụ sau chỉ là **metadata minh họa**, không phải grant hoàn chỉnh:
+The following example is only **illustrative metadata**, not a complete grant:
 
 ```yaml
 metadata:
@@ -365,29 +365,29 @@ metadata:
     access.example.org/expires-at: "2026-01-12T04:00:00Z"
 ```
 
-Nếu không có controller hoặc cơ chế quản lý tương ứng, thời điểm này chỉ là dữ liệu. Không báo cáo rằng quyền tự hết hạn khi chưa kiểm chứng hành vi đó.
+Without a corresponding controller or management mechanism, this timestamp is just data. Do not report that permissions expire automatically without verifying that behavior.
 
-### 10.2. Thành phần cấp quyền cũng là đặc quyền
+### 10.2. The provisioning component is also privileged
 
-Một broker được phép cấp quyền cao có thể trở thành điểm ảnh hưởng lớn. Cần bảo vệ danh tính của broker, đầu vào, nguồn phê duyệt và quyền sửa cấu hình.
+A broker allowed to grant high privileges can become a major point of impact. You must protect the broker's identity, inputs, approval sources, and permissions to modify configuration.
 
-Không giả định policy RBAC đơn giản có thể giới hạn mọi trường bên trong một binding, chẳng hạn chính xác subject nào được thêm. Nếu thiết kế cần ràng buộc nội dung yêu cầu, phải có lớp thực thi phù hợp và được kiểm tra.
+Do not assume a simple RBAC policy can restrict every field inside a binding, such as the exact subjects allowed to be added. If the design requires constraining request contents, an appropriate enforcement layer must exist and be tested.
 
-Cần giám sát grant đã hết hạn mà chưa thu hồi, lỗi controller và cấu hình khai báo có thể tạo lại grant. Một job chạy định kỳ không đủ nếu không ai phát hiện khi nó ngừng chạy.
+You must monitor expired grants that have not been revoked, controller failures, and declarative configurations that could recreate grants. A periodic job is not enough if nobody detects when it stops running.
 
-### 10.3. Thời hạn credential và thời hạn quyền khác nhau
+### 10.3. Credential lifetime and permission lifetime differ
 
-Credential xác thực principal và binding cấp quyền cho principal là hai phần khác nhau.
+The credential authenticating a principal and the binding granting permissions to that principal are two separate parts.
 
-Token còn hạn có thể không còn quyền cũ nếu đường cấp quyền đã được gỡ đúng cách. Ngược lại, một binding còn tồn tại có thể lại trao quyền khi chủ thể có credential mới hoặc quay lại nhóm tương ứng.
+An unexpired token may no longer hold old permissions if the grant path has been properly removed. Conversely, an existing binding can grant permissions again when the subject obtains a new credential or rejoins the corresponding group.
 
-Thiết kế JIT cần quản lý cả hai vòng đời, cộng thêm những phiên hoặc credential được tạo trong lúc có quyền cao.
+JIT design must manage both lifecycles, plus any sessions or credentials created while elevated privileges were held.
 
-## 11. Kiểm tra quyền bằng can-i và yêu cầu thực tế
+## 11. Verifying permissions with can-i and real requests
 
-`kubectl auth can-i` giúp kiểm tra một hành động theo ngữ cảnh yêu cầu. Tùy chọn giả danh yêu cầu quyền impersonation tương ứng; kiểm tra dưới một tên khác không tự chứng minh chuỗi đăng nhập của người đó hoạt động đúng. [Tham chiếu kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+`kubectl auth can-i` helps check an action within the request context. Impersonation options require corresponding impersonation permissions; testing under another name does not prove that person's login chain works properly. [kubectl auth can-i reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-Ví dụ kiểm tra chủ thể hiện tại trên môi trường học tập:
+Example checking the current subject in a learning environment:
 
 ```bash
 kubectl --context=lab-pam auth can-i list pods --namespace=billing-prod
@@ -396,229 +396,228 @@ kubectl --context=lab-pam auth can-i get secrets --namespace=billing-prod
 kubectl --context=lab-pam auth can-i create clusterrolebindings.rbac.authorization.k8s.io
 ```
 
-Trong thiết kế observer ở phần trước, hai kiểm tra đầu dự kiến được cho phép; hai kiểm tra sau dự kiến không được cho phép **nếu principal không có quyền bổ sung từ đường khác**.
+In the observer design above, the first two checks are expected to be allowed; the last two are expected to be denied **if the principal has no additional permissions from another path**.
 
-### 11.1. Kiểm tra từng hành động quan trọng
+### 11.1. Check each critical action
 
-Không chỉ hỏi một câu quá rộng rồi coi như đã hiểu mọi quyền.
+Do not ask one overly broad question and assume you understand all permissions.
 
-Nên xây dựng danh sách theo nhiệm vụ:
+Build a task-based checklist:
 
-- Có đọc được nguồn cần thiết không?
-- Có vượt sang namespace khác không?
-- Có đọc được Secret không?
-- Có quyền trên subresource nhạy cảm không?
-- Có thể sửa role, binding hoặc đối tượng cấp cụm không?
-- Có thể tạo hoặc sửa workload dùng danh tính mạnh hơn không?
+- Can it read the necessary resources?
+- Can it cross into other namespaces?
+- Can it read Secrets?
+- Does it have permissions on sensitive subresources?
+- Can it modify roles, bindings, or cluster-scoped objects?
+- Can it create or modify workloads using a stronger identity?
 
-Kết quả kiểm tra authorization không thay thế việc thử hành vi phù hợp ở môi trường được phép. Một request có thể còn bị admission từ chối; một thao tác nhiều bước có thể cần nhiều API hơn dự kiến.
+Authorization check results do not replace testing appropriate behavior in an authorized environment. A request may still be rejected by admission; a multi-step operation may require more APIs than expected.
 
-### 11.2. Kiểm tra cả xác thực
+### 11.2. Also verify authentication
 
-Giả danh subject trong phép thử có thể hữu ích cho quản trị viên, nhưng cần mô tả đúng groups và ngữ cảnh áp dụng.
+Impersonating a subject in tests can be useful for administrators, but it must accurately reflect the applicable groups and context.
 
-Một phép thử dùng tên người nhưng thiếu nhóm mà token thật cung cấp có thể cho kết quả khác hoạt động thực tế. Ngược lại, tự đưa thêm một nhóm đặc quyền vào phép thử không chứng minh người đó thực sự thuộc nhóm.
+A test using a username without the groups provided by a real token may produce results different from actual operation. Conversely, manually adding a privileged group to a test does not prove the person actually belongs to that group.
 
-Cần có kiểm tra bằng đường đăng nhập thật cho những trường hợp quan trọng. Không cấp thêm quyền impersonation cho người dùng chỉ để họ tự chạy một bài kiểm tra được viết cho quản trị viên.
+Critical cases must be tested through the real login path. Do not grant users extra impersonation permissions just so they can run a test written for administrators.
 
-### 11.3. Giữ đúng cluster và ngữ cảnh
+### 11.3. Keep cluster and context accurate
 
-Chỉ định context trong bài thử giúp giảm nhầm lẫn, nhưng tên context vẫn là cấu hình phía client. Người vận hành cần biết nó trỏ tới đích nào và dùng principal nào.
+Specifying a context in tests reduces confusion, but the context name is still a client-side configuration. Operators must know which target it points to and which principal it uses.
 
-Không xác minh bằng cách in credential thô. Không sao chép kết quả cấu hình có token hoặc private key vào hồ sơ kiểm thử.
+Do not verify by printing raw credentials. Do not copy configuration output containing tokens or private keys into test records.
 
-## 12. Thu hồi quyền: phải xét những gì?
+## 12. Revoking permissions: what must be considered?
 
-Một phiên có quyền cao có thể tạo những thứ tồn tại sau khi binding ban đầu bị gỡ.
+A high-privilege session can create things that persist after the initial binding is removed.
 
-### 12.1. Quyền cấp trực tiếp và quyền gián tiếp
+### 12.1. Direct and indirect permissions
 
-Khi kết thúc nhiệm vụ:
+When ending a task:
 
-- Gỡ hoặc kết thúc grant tạm thời đúng nguồn quản lý.
-- Đối chiếu các binding khác của principal và nhóm.
-- Kiểm tra thay đổi role hoặc nhóm liên quan.
-- Xem xét principal, credential và đường ủy quyền mới được tạo.
-- Kiểm tra cấu hình GitOps không khôi phục grant ngoài ý muốn.
-- Thử lại các hành động quan trọng theo danh tính và ngữ cảnh phù hợp.
+- Remove or end the temporary grant at the proper management source.
+- Cross-check other bindings for the principal and groups.
+- Check changes to related roles or groups.
+- Review newly created principals, credentials, and delegation paths.
+- Verify that GitOps configurations do not unintentionally restore the grant.
+- Retest critical actions under the appropriate identity and context.
 
-Một role quyền thấp mới không trừ quyền từ role cao còn tồn tại. Nếu một người vẫn thuộc nhóm đặc quyền, xóa binding mang tên cá nhân của họ có thể chưa có tác dụng mong muốn.
+A new low-privilege role does not subtract permissions from an existing high-privilege role. If a person still belongs to a privileged group, deleting a binding bearing their individual name may not have the intended effect.
 
-### 12.2. Credential và phiên đang tồn tại
+### 12.2. Existing credentials and sessions
 
-Các cơ chế xác thực có hành vi hết hạn và thu hồi khác nhau. Vô hiệu hóa tài khoản ở IdP không nên được coi là bằng chứng rằng mọi credential đã cấp đều không thể dùng ngay.
+Authentication mechanisms have different expiration and revocation behaviors. Disabling an account in the IdP should not be taken as proof that all issued credentials immediately become unusable.
 
-Cần biết credential nào đang được dùng, nơi nào xác minh, thời hạn và các bước xử lý khi lộ. Với private key hoặc credential có khả năng truy cập đặc biệt, phải có kế hoạch ứng phó theo cơ chế cụm thực tế.
+You need to know which credentials are in use, where they are verified, their lifetimes, and response steps upon compromise. For private keys or credentials with special access capabilities, there must be a response plan aligned with actual cluster mechanisms.
 
-Không mặc định Kubernetes có một đối tượng User để xóa là giải quyết mọi cơ chế xác thực.
+Do not assume Kubernetes has a User object that, once deleted, resolves every authentication mechanism.
 
-### 12.3. Kết nối và công việc đã bắt đầu
+### 12.3. Already-started connections and jobs
 
-Một request authorization mới bị từ chối không chứng minh mọi kết nối đang mở hoặc tác vụ đã tạo đều bị dừng.
+A newly denied authorization request does not prove every open connection or created task has stopped.
 
-Cần xét phiên tương tác, luồng theo dõi, tiến trình trong workload và job được khởi phát trong thời gian có quyền. Việc chấm dứt những hoạt động này phải được thiết kế và xác minh theo cơ chế thực tế, không suy ra chỉ từ việc gỡ binding.
+You must consider interactive sessions, watch streams, processes inside workloads, and jobs triggered during the privileged window. Terminating these activities must be designed and verified according to actual mechanisms, rather than inferred solely from removing a binding.
 
-### 12.4. Tồn dư trên cluster và hệ thống bên ngoài
+### 12.4. Residuals on the cluster and external systems
 
-Quyền cao có thể tạo bản sao Secret, thay image, thay controller hoặc cấp credential cho hệ thống khác. Thu hồi quyền Kubernetes không kéo lại một secret đã được đọc hay tự hoàn nguyên một thay đổi đã thực hiện.
+High privileges can copy Secrets, change images, modify controllers, or issue credentials for other systems. Revoking Kubernetes permissions does not pull back a Secret that was already read or automatically revert a change already made.
 
-Nếu nghi bị lạm dụng, xử lý cả dữ liệu, workload, danh tính liên quan và bằng chứng. Không kết thúc điều tra chỉ vì principal ban đầu không còn `cluster-admin`.
+If abuse is suspected, handle the data, workloads, related identities, and evidence. Do not end an investigation solely because the original principal no longer holds `cluster-admin`.
 
-## 13. Audit và bằng chứng sử dụng
+## 13. Auditing and usage evidence
 
-Một chuỗi bằng chứng cần nối được:
+An evidence chain must connect:
 
 ```text
-Người / workload yêu cầu
-  → phê duyệt và grant
-  → danh tính API
-  → thao tác trên đối tượng
-  → kết quả
-  → thu hồi và hậu kiểm
+Requesting person / workload
+  → approval and grant
+  → API identity
+  → operations on objects
+  → outcome
+  → revocation and post-review
 ```
 
-Audit Kubernetes có các mức ghi khác nhau; metadata của request khác với việc ghi cả request hoặc response body. Cần chọn phạm vi phù hợp, nhất là khi thao tác có thể chứa Secret hoặc dữ liệu nhạy cảm. [Audit Kubernetes](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
+Kubernetes auditing has different recording levels; request metadata differs from recording full request or response bodies. Choose an appropriate scope, especially when operations may involve Secrets or sensitive data. [Kubernetes Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
 
-### 13.1. Những hoạt động nên chú ý
+### 13.1. Activities to watch closely
 
-Các tín hiệu quan trọng có thể gồm:
+Important signals may include:
 
-- Tạo hoặc sửa binding tới quyền quản trị rộng.
-- Sửa nội dung role quyền cao.
-- Cấp quyền cho nhóm hoặc ServiceAccount ngoài mục đích.
-- Tạo credential hoặc principal trong một phiên quản trị.
-- Sử dụng impersonation ngoài quy trình được duyệt.
-- Đọc dữ liệu nhạy cảm hoặc tác động nhiều namespace bất thường.
-- Sửa controller, admission hoặc thành phần thu thập bằng chứng.
-- Sử dụng credential phục hồi ngoài một sự cố đã xác nhận.
+- Creating or modifying bindings to broad administrative permissions.
+- Modifying the contents of high-privilege roles.
+- Granting permissions to groups or ServiceAccounts outside their intended purpose.
+- Creating credentials or principals during an administrative session.
+- Using impersonation outside an approved workflow.
+- Reading sensitive data or unusually impacting multiple namespaces.
+- Modifying controllers, admission, or evidence-collection components.
+- Using recovery credentials outside a confirmed incident.
 
-Tín hiệu cần được đối chiếu với công việc hợp lệ. Một quản trị viên xử lý sự cố có thể thực hiện nhiều thao tác; nhiệm vụ là xác minh phạm vi và trách nhiệm, không chỉ đếm số request.
+Signals must be reconciled against legitimate work. An administrator handling an incident may perform many operations; the task is to verify scope and accountability, not merely count requests.
 
-### 13.2. Bảo vệ bằng chứng
+### 13.2. Protecting evidence
 
-Một collector chạy trong cluster có thể chịu tác động từ người quản trị cluster. Cần đánh giá đường đưa audit ra nơi lưu, quyền tại đích và khả năng thay đổi cấu hình thu thập.
+A collector running inside a cluster may be affected by cluster administrators. Evaluate the path delivering audits to storage, permissions at the destination, and the ability to alter collection configuration.
 
-Tách miền quản trị hoặc nơi bảo quản bằng chứng có thể giúp giảm khả năng một principal che giấu toàn bộ hoạt động. Mức tách biệt cần xét cả quyền cloud, kho lưu, khóa mã hóa và tài khoản cấp cao.
+Separating administrative domains or evidence custody can help reduce a principal's ability to hide all activity. The degree of separation must consider cloud permissions, storage repositories, encryption keys, and high-level accounts.
 
-Không mô tả audit API là bản ghi đầy đủ của mọi lệnh chạy bên trong container. Muốn quan sát hoạt động thực thi cần các lớp phù hợp với mục tiêu, đồng thời kiểm soát dữ liệu nhạy cảm có thể xuất hiện trong bản ghi.
+Do not describe the API audit as a complete record of every command run inside a container. Observing execution activity requires layers suited to the goal while controlling sensitive data that may appear in logs.
 
-### 13.3. Liên kết với PAM
+### 13.3. Linking with PAM
 
-Hồ sơ PAM nên ghi cluster, principal nhận quyền, role hoặc grant, người duyệt, thời hạn và bằng chứng thu hồi.
+PAM records should record the cluster, receiving principal, role or grant, approver, duration, and revocation evidence.
 
-Nếu broker thực hiện thay đổi bằng ServiceAccount của nó, cần lưu liên kết tới người khởi phát. Audit chỉ thấy danh tính broker mà không có bằng chứng liên kết sẽ làm giảm khả năng quy trách nhiệm.
+If a broker performs changes using its ServiceAccount, a link to the initiator must be stored. An audit showing only the broker's identity without linking evidence weakens accountability.
 
-## 14. Quyền phục hồi và break-glass
+## 14. Recovery privileges and break-glass
 
-Đường phục hồi có thể cần quyền quản trị cao khi chính RBAC hoặc cổng truy cập bình thường gặp sự cố.
+A recovery path may require high administrative privileges when RBAC itself or normal access gateways fail.
 
-Thiết kế cần trả lời:
+The design must answer:
 
-- Tình huống nào được kích hoạt?
-- Danh tính và credential nằm ở đâu?
-- Có phụ thuộc vào hệ thống đang hỏng không?
-- Ai nhận quyền và ai giám sát?
-- Thao tác phục hồi nào được phép?
-- Làm sao ghi bằng chứng và khôi phục trạng thái bảo quản?
+- Under which situations is it activated?
+- Where do the identity and credential reside?
+- Does it depend on the failing system?
+- Who receives permissions and who supervises?
+- Which recovery operations are allowed?
+- How is evidence recorded and custody restored?
 
-Không dùng credential phục hồi cho triển khai hằng ngày. Nếu một credential có khả năng đặc biệt, chẳng hạn đi qua đường không thể thu hồi chỉ bằng binding, phải ghi rõ giới hạn đó trong phương án bảo quản và ứng phó.
+Do not use recovery credentials for daily deployments. If a credential has special capabilities, such as passing through a path that cannot be revoked solely by bindings, that limitation must be explicitly documented in the custody and response plan.
 
-Định kỳ kiểm tra khả năng phục hồi bằng kịch bản được phép. Đăng nhập được chưa đủ; cần xác nhận có thể thực hiện nhiệm vụ phục hồi đại diện và có thể kết thúc quyền theo thiết kế.
+Periodically test recovery capability using authorized scenarios. Being able to log in is not enough; confirm you can perform representative recovery tasks and terminate permissions as designed.
 
-## 15. Tình huống thực hành: pipeline triển khai có quyền toàn cụm
+## 15. Practical scenario: deployment pipeline with cluster-wide privileges
 
-Một doanh nghiệp có ba namespace: billing, inventory và platform. Pipeline billing dùng ServiceAccount được gắn với `cluster-admin` vì trước đây manifest triển khai từng gặp lỗi Forbidden.
+An enterprise has three namespaces: billing, inventory, and platform. The billing pipeline uses a ServiceAccount bound to `cluster-admin` because deployment manifests previously encountered Forbidden errors.
 
-### 15.1. Phân tích yêu cầu thật
+### 15.1. Analyzing real requirements
 
-Nhiệm vụ của pipeline là cập nhật workload billing theo cấu hình đã review. Cần liệt kê chính xác loại tài nguyên, hành động và namespace mà quy trình sử dụng.
+The pipeline's task is to update billing workloads according to reviewed configurations. List the exact resource types, actions, and namespaces the workflow uses.
 
-Phân biệt:
+Distinguish between:
 
-- Triển khai ứng dụng thông thường.
-- Cài đặt hoặc thay đổi thành phần cấp cụm.
-- Tạo danh tính và cấp quyền cho workload.
-- Quản trị namespace hoặc chính sách dùng chung.
+- Routine application deployment.
+- Installing or modifying cluster-level components.
+- Creating identities and granting permissions for workloads.
+- Administering namespaces or shared policies.
 
-Nếu một đợt triển khai ứng dụng đồng thời sửa RBAC cấp cụm, cần đánh giá việc tách trách nhiệm. Không giữ quyền toàn cụm cho pipeline chỉ vì một file quản trị từng được đặt chung thư mục.
+If an application deployment also modifies cluster-level RBAC, evaluate separation of duties. Do not retain cluster-wide privileges for a pipeline just because an administrative file was once placed in the same directory.
 
-### 15.2. Thiết kế thay thế
+### 15.2. Alternative design
 
-Có thể dùng principal triển khai riêng cho billing, cấp những quyền thực sự cần trong phạm vi tương ứng và kiểm soát nội dung workload.
+You can use a dedicated deployment principal for billing, grant only the permissions genuinely needed in the corresponding scope, and control workload contents.
 
-Các tài nguyên platform được quản trị bởi đường thay đổi riêng. Quyền sửa repository, secret của CI và cấu hình runner cũng phải được xem xét vì chúng ảnh hưởng tới principal triển khai.
+Platform resources are governed by a separate change path. Permissions to modify repositories, CI secrets, and runner configurations must also be reviewed because they affect the deployment principal.
 
-Khi thay manifest, kiểm tra khả năng sử dụng ServiceAccount khác, mount dữ liệu và tác động của image. Một role chỉ sửa Deployment vẫn cần được đánh giá theo những gì Deployment đó có thể tạo ra.
+When modifying manifests, check the ability to use other ServiceAccounts, data mounts, and image impact. A role that only edits Deployments still needs to be evaluated based on what those Deployments can create.
 
-### 15.3. Chuyển đổi có kiểm chứng
+### 15.3. Verified transition
 
-1. Ghi lại đường quyền và credential hiện tại.
-2. Tạo thiết kế quyền mới dựa trên nhiệm vụ đã xác định.
-3. Thử triển khai trên môi trường và tài nguyên được phép.
-4. Kiểm tra các hành động ngoài phạm vi bị từ chối.
-5. Cập nhật cấu hình nguồn để không tái tạo quyền cũ.
-6. Thu hồi binding rộng và xử lý credential theo nhu cầu.
-7. Theo dõi các lần từ chối, nhiệm vụ thất bại và dấu hiệu quyền còn sót.
+1. Document current permission paths and credentials.
+2. Create a new permission design based on identified tasks.
+3. Test deployment in an authorized environment and on authorized resources.
+4. Verify that out-of-scope actions are denied.
+5. Update source configurations so old permissions are not recreated.
+6. Revoke broad bindings and handle credentials as needed.
+7. Monitor denials, failed tasks, and signs of residual permissions.
 
-Không cần sao chép credential `cluster-admin` sang runner mới để thử role hẹp. Giữ riêng ngữ cảnh kiểm tra và ngữ cảnh quản trị thay đổi để kết quả có ý nghĩa.
+There is no need to copy the `cluster-admin` credential to the new runner to test the narrow role. Keep the test context and change-management context separate so results are meaningful.
 
-## 16. Bộ kiểm tra nghiệm thu
+## 16. Acceptance test suite
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What must be proven |
 | --- | --- |
-| Observer đọc Pod và log đúng namespace | Hoàn thành nhiệm vụ hợp lệ |
-| Observer đọc Secret hoặc mở shell | Không có quyền ngoài thiết kế |
-| Người dùng đổi namespace hoặc cluster đích | Không mang quyền vượt sang phạm vi chưa được cấp |
-| Subject nhận thêm một binding qua nhóm | Kiểm kê phát hiện quyền cộng thêm |
-| Role tùy chỉnh được thêm wildcard | Thay đổi được nhận diện và đánh giá |
-| Người quản lý RBAC thử vượt phạm vi ủy quyền | Cơ chế kiểm soát hoạt động đúng |
-| Pipeline chọn ServiceAccount nhạy cảm | Ràng buộc thiết kế ngăn hoặc kiểm soát được hành vi |
-| Người sửa nguồn GitOps của controller mạnh | Quyền đối với nguồn cấu hình được quản trị tương ứng |
-| Grant JIT hết hạn | Cơ chế thu hồi thực sự chạy và có bằng chứng |
-| Controller thu hồi gặp lỗi | Có phát hiện, xử lý và giới hạn rủi ro đã biết |
-| Binding bị gỡ nhưng nguồn khai báo còn grant | Không để quyền được tạo lại ngoài ý muốn |
-| Phiên hoặc tác vụ đã mở trước thu hồi | Được xử lý theo cơ chế kết thúc đã thiết kế |
-| Người giữ credential phục hồi dùng ngoài sự cố | Có tín hiệu và quy trình điều tra |
-| Người quản trị sửa đường audit | Có kiểm soát và bằng chứng phù hợp |
-| Hậu kiểm sau dùng quyền cao | Phát hiện binding, credential hoặc workload tồn dư |
+| Observer reads Pods and logs in the right namespace | Completes legitimate task |
+| Observer reads Secrets or opens a shell | Has no permissions beyond design |
+| User switches target namespace or cluster | Does not carry permissions over to ungranted scopes |
+| Subject receives an extra binding via a group | Inventory detects additive permissions |
+| Custom role has a wildcard added | Change is identified and evaluated |
+| RBAC manager attempts to exceed delegation scope | Control mechanism works properly |
+| Pipeline selects a sensitive ServiceAccount | Design constraints prevent or control the behavior |
+| User edits GitOps source of a powerful controller | Permissions on configuration sources are governed accordingly |
+| JIT grant expires | Revocation mechanism actually runs and leaves evidence |
+| Revocation controller fails | Detection, handling, and known risk limits exist |
+| Binding removed while declarative source still has grant | Prevents unintended recreation of permissions |
+| Session or task opened before revocation | Handled according to designed termination mechanism |
+| Recovery credential holder uses it outside an incident | Signals and investigation workflow exist |
+| Administrator modifies audit pipeline | Appropriate controls and evidence exist |
+| Post-review after high-privilege usage | Detects residual bindings, credentials, or workloads |
 
-Các phép thử phải phù hợp quyền được giao. Dùng môi trường học tập hoặc tài nguyên thử nghiệm cho những hành động có tác động. Không cần xóa đối tượng thật hay đọc Secret thật để chứng minh thiết kế phân quyền.
+Tests must align with assigned permissions. Use a learning environment or test resources for impactful actions. There is no need to delete real objects or read real Secrets to prove an authorization design.
 
-## 17. Bài tập tự áp dụng
+## 17. Self-applied exercise
 
-Bạn nhận một cụm có các tình trạng sau:
+You inherit a cluster with the following conditions:
 
-- Nhóm hỗ trợ được gắn `cluster-admin` để xem log.
-- Pipeline billing dùng chung kubeconfig với quản trị viên.
-- Một controller GitOps có quyền cao, nhưng nhiều người được sửa repository của nó.
-- Grant tạm thời được ghi annotation hết hạn mà chưa có thành phần thu hồi.
-- Đội vận hành chỉ kiểm tra quyền bằng tên người giả định, chưa thử đường đăng nhập thật.
+- The support group is bound to `cluster-admin` to view logs.
+- The billing pipeline shares a kubeconfig with administrators.
+- A GitOps controller has high privileges, yet many people can modify its repository.
+- Temporary grants carry an expiration annotation without a revocation component.
+- Operations only checks permissions using assumed usernames, without testing the real login path.
 
-Hãy lập phương án xử lý:
+Create a remediation plan:
 
-1. Vẽ các đường từ người và workload tới quyền hiệu lực.
-2. Chỉ ra nhiệm vụ nào cần quyền namespace và nhiệm vụ nào cần cấp cụm.
-3. Tách danh tính, credential và quyền theo mục đích.
-4. Thiết kế cấp quyền tạm thời có cơ chế thu hồi kiểm chứng được.
-5. Nêu các phép thử tích cực và các yêu cầu phải bị từ chối.
-6. Xác định bằng chứng để nối người khởi phát với API thực thi.
-7. Chỉ ra những tồn dư cần kiểm tra sau phiên quyền cao.
+1. Map paths from humans and workloads to effective permissions.
+2. Identify which tasks need namespace permissions and which need cluster-level permissions.
+3. Separate identities, credentials, and permissions by purpose.
+4. Design temporary privilege grants with a verifiable revocation mechanism.
+5. Specify positive tests and requests that must be denied.
+6. Identify evidence to link the initiator to API execution.
+7. Point out residuals to check after an elevated-privilege session.
 
-Một đáp án tốt phải giải thích quyền đến từ đâu và được thực thi ở đâu. Chỉ đổi tên role hoặc cất kubeconfig vào vault chưa giải quyết trọn vẹn bài toán.
+A good answer explains where permissions come from and where they are enforced. Simply renaming a role or storing a kubeconfig in a vault does not fully solve the problem.
 
-## 18. Tiêu chí hoàn thành
+## 18. Completion criteria
 
-Việc quản trị `cluster-admin` đạt mục tiêu khi có thể chứng minh:
+`cluster-admin` governance meets its objective when you can demonstrate:
 
-- Hiểu role, binding, subject và phạm vi thay vì chỉ tìm tên quyền.
-- Kiểm kê cả quyền trực tiếp lẫn nhóm, controller, GitOps và đường quản trị bên ngoài.
-- Quyền thường ngày được thiết kế theo nhiệm vụ và dữ liệu cần tiếp cận.
-- Người và workload sử dụng danh tính, credential có chủ sở hữu rõ ràng.
-- Quyền quản trị cao chỉ được cấp với căn cứ, phạm vi và vòng đời phù hợp.
-- JIT có cơ chế thực thi thời hạn, phát hiện lỗi và kiểm chứng thu hồi.
-- Audit liên kết được yêu cầu, principal, thao tác, kết quả và việc đóng quyền.
-- Đường phục hồi được bảo quản, diễn tập và tách khỏi vận hành thông thường.
-- Kiểm tra cuối phiên bao phủ quyền, credential, kết nối và thay đổi tồn dư.
+- Understanding roles, bindings, subjects, and scope rather than merely searching for a permission name.
+- Inventorying direct permissions as well as groups, controllers, GitOps, and external management paths.
+- Routine permissions designed around tasks and required data access.
+- Humans and workloads using identities and credentials with clear ownership.
+- High administrative privileges granted only with justification, scope, and an appropriate lifecycle.
+- JIT enforcing time limits, detecting failures, and verifying revocation.
+- Audits linking requests, principals, operations, outcomes, and permission closure.
+- Recovery paths safeguarded, rehearsed, and separated from routine operations.
+- End-of-session checks covering permissions, credentials, connections, and residual changes.
 
-`cluster-admin` là một năng lực quản trị lớn của Kubernetes. Đưa nó vào PAM nghĩa là làm rõ ai có thể sử dụng năng lực đó, vì nhiệm vụ gì, trong phạm vi nào và bằng chứng nào cho thấy quyền đã được kết thúc. Đó là cơ sở để vừa giữ khả năng vận hành cụm, vừa giảm tác động khi con người, workload hoặc credential gặp sự cố.
-
+`cluster-admin` is a major administrative capability of Kubernetes. Bringing it under PAM means making clear who can use that capability, for what task, in what scope, and what evidence shows that the privilege has ended. That is the foundation for maintaining cluster operability while reducing impact when humans, workloads, or credentials encounter an incident.

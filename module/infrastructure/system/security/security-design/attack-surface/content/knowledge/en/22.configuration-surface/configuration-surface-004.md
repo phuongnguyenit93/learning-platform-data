@@ -1,75 +1,75 @@
 # Secret reference
 
-Secret reference là định danh hoặc đường dẫn mà ứng dụng, workload hay hệ thống cấu hình dùng để tìm và lấy một secret từ nguồn quản lý tập trung tại thời điểm cần sử dụng. Reference thường chỉ ra provider, namespace, secret name, key và có thể cả version hoặc stage. Giá trị bí mật thực tế như password, API token, private key, certificate hoặc connection credential được lưu trong secret manager, vault, cloud secret service hay hệ thống tương đương.
+A secret reference is an identifier or path that an application, workload, or configuration system uses to locate and retrieve a secret from a centralized management source at the time it is needed. A reference typically specifies the provider, namespace, secret name, key, and possibly a version or stage. The actual secret values—such as passwords, API tokens, private keys, certificates, or connection credentials—are stored in a secret manager, vault, cloud secret service, or equivalent system.
 
-Trong configuration attack surface, secret reference là điểm nối giữa cấu hình và quyền truy cập bí mật. Cấu hình có thể không chứa secret value nhưng vẫn quyết định workload nào được phép lấy secret nào, từ môi trường nào, vào thời điểm nào và bằng identity nào. Reference sai, bị thay đổi hoặc được phân giải bằng quyền quá rộng có thể khiến ứng dụng lấy nhầm secret production, đọc credential của tenant khác hoặc làm lộ thông tin về hệ thống nội bộ.
+Within the configuration attack surface, a secret reference is the bridge between configuration and access to secrets. Configuration may not contain the secret value itself, yet still determines which workload is allowed to retrieve which secret, from which environment, at what time, and using which identity. A wrong, modified, or overly broadly resolved reference can cause an application to pull the wrong production secret, read another tenant's credentials, or expose information about internal systems.
 
-Mục tiêu là tách secret value khỏi cấu hình, chuẩn hóa reference, xác minh nguồn và phạm vi, dùng workload identity với quyền tối thiểu, kiểm soát version/rotation, bảo vệ quá trình resolve và theo dõi việc sử dụng. Inventory cần liên kết reference với consumer, secret owner, provider, environment, key/version, access identity, purpose, rotation policy và bằng chứng xác minh.
+The goal is to separate secret values from configuration, standardize references, verify sources and scope, use workload identities with least privilege, control versions and rotation, protect the resolution process, and monitor usage. The inventory must link references to consumers, secret owners, providers, environments, keys/versions, access identities, purposes, rotation policies, and verification evidence.
 
-## 1. Secret reference là gì?
+## 1. What is a secret reference?
 
-Secret reference là một giá trị cấu hình không nhạy cảm hoặc ít nhạy cảm hơn secret value, dùng để định vị secret trong một hệ thống quản lý bí mật. Ứng dụng đọc reference rồi gọi SDK, API, agent hoặc platform integration để lấy giá trị theo quyền của workload.
+A secret reference is a non-sensitive—or less sensitive than the secret value—configuration value used to locate a secret inside a secret management system. The application reads the reference and invokes an SDK, API, agent, or platform integration to retrieve the value under the workload's permissions.
 
-Ví dụ khái niệm:
+Conceptual examples:
 
-- Tên secret trong vault: `payments/prod/database-password`.
-- ARN hoặc resource identifier của cloud secret.
-- Secret name và key trong Kubernetes Secret.
-- Path và field trong hệ thống quản lý certificate.
-- Reference đến credential ngắn hạn được cấp động.
-- URI nội bộ do nền tảng ứng dụng định nghĩa để resolver biết provider và resource.
+- Secret name in a vault: `payments/prod/database-password`.
+- ARN or resource identifier of a cloud secret.
+- Secret name and key in a Kubernetes Secret.
+- Path and field in a certificate management system.
+- Reference to dynamically issued short-lived credentials.
+- Internal URI defined by an application platform so a resolver knows the provider and resource.
 
-Không có một cú pháp URI secret thống nhất cho mọi provider. Mỗi nền tảng có quy tắc tên, version, alias, namespace và quyền riêng. Cần dùng đúng định dạng được provider hoặc application platform hỗ trợ.
+There is no unified secret URI syntax across all providers. Each platform has its own naming, version, alias, namespace, and permission rules. Use the exact format supported by the provider or application platform.
 
-Secret reference có thể được lưu trong file YAML, environment variable, deployment manifest, IaC, database configuration, CI variable, command parameter hoặc service registry. Bản thân reference thường không đủ để lấy secret; workload còn cần identity được xác thực và quyền truy cập hợp lệ.
+Secret references may be stored in YAML files, environment variables, deployment manifests, IaC, database configurations, CI variables, command parameters, or service registries. A reference alone is normally insufficient to fetch a secret; the workload also needs an authenticated identity and valid access permissions.
 
-## 2. Phân biệt secret reference, secret value và secret metadata
+## 2. Distinguishing secret references, secret values, and secret metadata
 
-Ba loại dữ liệu này cần được phân loại riêng:
+These three data types must be classified separately:
 
-| Loại | Ví dụ | Cách bảo vệ |
+| Type | Example | Protection |
 |---|---|---|
-| Secret value | Password, API token, private key, client secret | Không commit/log; lưu trong secret manager; hạn chế đọc |
-| Secret reference | Provider, path, secret name, key/version | Quản lý như cấu hình; giới hạn disclosure và quyền sửa |
-| Secret metadata | Owner, purpose, rotation date, classification, audit state | Quản lý trong inventory/catalog; bảo vệ theo độ nhạy |
+| Secret value | Password, API token, private key, client secret | Do not commit/log; store in secret manager; restrict reads |
+| Secret reference | Provider, path, secret name, key/version | Manage as configuration; limit disclosure and modification permissions |
+| Secret metadata | Owner, purpose, rotation date, classification, audit state | Manage in inventory/catalog; protect according to sensitivity |
 
-Reference thường không phải credential để xác thực, nhưng có thể tiết lộ tên hệ thống, môi trường, tenant, service hoặc chức năng nghiệp vụ. Ví dụ, một path chứa `prod/payroll/database-admin` có thể tiết lộ thông tin kiến trúc dù không chứa password.
+References are generally not credentials used for authentication, yet they can reveal system names, environments, tenants, services, or business functions. For instance, a path containing `prod/payroll/database-admin` can reveal architectural details even without containing a password.
 
-Không đưa secret value vào field mang tên `secretRef`, `secretPath` hoặc `vaultKey`. Cũng không coi reference là dữ liệu công khai tuyệt đối; hạn chế ai có thể xem và thay đổi metadata nhạy cảm.
+Do not place secret values in fields named `secretRef`, `secretPath`, or `vaultKey`. Nor should references be treated as strictly public data; limit who can view and modify sensitive metadata.
 
-## 3. Secret reference nằm ở đâu trong configuration attack surface?
+## 3. Where do secret references sit in the configuration attack surface?
 
-Reference có thể xuất hiện trong nhiều lớp cấu hình:
+References can appear across many configuration layers:
 
-| Vị trí | Ví dụ | Rủi ro |
+| Location | Example | Risk |
 |---|---|---|
-| Application config | File YAML/TOML/JSON trỏ đến secret | Reference bị đổi hoặc lấy nhầm environment |
-| Environment variable | `DB_PASSWORD_REF` hoặc `SECRET_URI` | Log/dump môi trường làm lộ metadata |
-| Deployment manifest | Secret name/key trong Pod spec | Pod có thể mount nhầm secret |
-| CI/CD pipeline | Reference đến signing token hoặc deploy key | Pipeline identity quá quyền |
-| IaC | Resource ID hoặc secret data source | State/config có thể lộ value hoặc path |
-| Container platform | Secret volume/env injection | Runtime process và node access |
-| Service mesh/sidecar | Certificate hoặc workload credential reference | Sai identity hoặc mount path |
-| Database/config store | Secret pointer trong record | Unauthorized reference update |
-| Feature/config service | Dynamic secret selector | Config control plane có thể chuyển hướng |
-| Local development | Reference đến dev credential | Developer vô tình truy cập production |
+| Application config | YAML/TOML/JSON files pointing to secrets | Reference modified or fetching wrong environment |
+| Environment variable | `DB_PASSWORD_REF` or `SECRET_URI` | Environment logs/dumps expose metadata |
+| Deployment manifest | Secret name/key in Pod spec | Pod may mount the wrong secret |
+| CI/CD pipeline | Reference to signing token or deploy key | Pipeline identity is over-privileged |
+| IaC | Resource ID or secret data source | State/config may expose values or paths |
+| Container platform | Secret volume/env injection | Runtime process and node access |
+| Service mesh/sidecar | Certificate or workload credential reference | Wrong identity or mount path |
+| Database/config store | Secret pointer in a record | Unauthorized reference update |
+| Feature/config service | Dynamic secret selector | Config control plane can redirect |
+| Local development | Reference to dev credentials | Developer accidentally accesses production |
 
-Một reference có thể được copy qua nhiều lớp. Cần biết nguồn chuẩn (source of truth), ai được sửa, resolver nào xử lý và workload nào thực sự nhận giá trị.
+A reference may be copied across multiple layers. It is necessary to know the source of truth, who can modify it, which resolver processes it, and which workload actually receives the value.
 
-## 4. Luồng resolve secret
+## 4. Secret resolution flow
 
-Một quy trình thường có các bước:
+A typical flow includes these steps:
 
-1. Workload tải cấu hình có chứa secret reference.
-2. Resolver xác định provider, namespace, secret name, key và version.
-3. Workload xác thực với provider bằng workload identity hoặc credential được cấp.
-4. Provider kiểm tra policy và quyết định cho phép truy cập.
-5. Provider trả secret value hoặc credential ngắn hạn.
-6. Workload đưa giá trị vào nơi sử dụng, ví dụ client library, memory hoặc file mount.
-7. Workload refresh/rotate khi version hoặc lease thay đổi.
-8. Audit event ghi nhận identity, resource, thời điểm và kết quả truy cập.
+1. The workload loads configuration containing a secret reference.
+2. The resolver identifies the provider, namespace, secret name, key, and version.
+3. The workload authenticates to the provider using a workload identity or provisioned credential.
+4. The provider evaluates policy and decides whether to allow access.
+5. The provider returns the secret value or a short-lived credential.
+6. The workload passes the value to its point of use, such as a client library, memory, or file mount.
+7. The workload refreshes/rotates when versions or leases change.
+8. Audit events record the identity, resource, timestamp, and access outcome.
 
-Ranh giới bảo mật tồn tại ở cả bước đọc cấu hình, xác thực identity, phân giải reference, trả value, truyền value đến process và refresh. Bảo vệ secret manager nhưng để config writer có thể thay reference sang resource khác vẫn tạo ra đường truy cập không mong muốn.
+Security boundaries exist at reading configuration, authenticating identity, resolving the reference, returning the value, delivering the value to the process, and refreshing. Protecting the secret manager while letting a config writer redirect a reference to another resource still creates an unintended access path.
 
 ```mermaid
 flowchart TD
@@ -85,245 +85,245 @@ flowchart TD
     R --> L
 ```
 
-## 5. Cấu trúc của một reference
+## 5. Structure of a reference
 
-Tùy hệ thống, reference có thể gồm một số thành phần:
+Depending on the system, a reference may include several components:
 
-- **Provider:** secret manager hoặc backend chịu trách nhiệm lưu trữ.
-- **Account/project/tenant:** ranh giới quản trị hoặc billing.
-- **Namespace/region:** vùng hoặc không gian tên.
-- **Secret path/name:** định danh secret.
-- **Key/field:** trường cụ thể bên trong secret object.
-- **Version/stage:** phiên bản hoặc alias đang được sử dụng.
-- **Format:** kiểu dữ liệu, encoding hoặc certificate bundle.
-- **Resolution mode:** resolve tại deploy, startup hay runtime.
+- **Provider:** secret manager or backend responsible for storage.
+- **Account/project/tenant:** administrative or billing boundary.
+- **Namespace/region:** region or namespace.
+- **Secret path/name:** secret identifier.
+- **Key/field:** specific field inside a secret object.
+- **Version/stage:** version or alias currently in use.
+- **Format:** data type, encoding, or certificate bundle.
+- **Resolution mode:** resolved at deploy time, startup, or runtime.
 
-Ví dụ minh họa, không phải cú pháp chuẩn của provider:
+Illustrative example, not a standard provider syntax:
 
 ```text
 secretref://provider/project/namespace/secret-name?key=username&version=7
 ```
 
-Reference nên đủ rõ để xác định resource nhưng không mang secret value, token xác thực hoặc tham số tùy ý có thể làm resolver thực thi lệnh. Parser phải validate từng thành phần theo schema của provider.
+References should be clear enough to identify the resource without carrying secret values, authentication tokens, or arbitrary parameters that could cause the resolver to execute commands. Parsers must validate each component against the provider schema.
 
-## 6. Naming convention và canonical reference
+## 6. Naming conventions and canonical references
 
-Tên secret nên dễ hiểu, ổn định và phản ánh owner, application, environment, purpose hoặc data classification mà không đưa thông tin nhạy cảm không cần thiết vào tên.
+Secret names should be clear, stable, and reflect owner, application, environment, purpose, or data classification without embedding unnecessary sensitive information in the name.
 
-Một quy ước có thể gồm:
+A convention might look like:
 
 ```text
 <organization>/<application>/<environment>/<purpose>/<credential-type>
 ```
 
-Ví dụ minh họa:
+Illustrative examples:
 
 - `platform/orders/prod/database/readonly`
 - `platform/orders/staging/external-api/client-credential`
 - `security/build/prod/signing/certificate`
 
-Quy ước thực tế phụ thuộc giới hạn của provider. Tránh tên mơ hồ như `password`, `secret1`, `new-token` hoặc `prod-final2`; chúng khó inventory và dễ bị dùng nhầm.
+Actual conventions depend on provider limits. Avoid ambiguous names like `password`, `secret1`, `new-token`, or `prod-final2`; they are hard to inventory and prone to misuse.
 
-Mỗi reference cần có một canonical form. Nếu hệ thống cho phép alias, path tương đối, tên viết tắt hoặc nhiều kiểu URI, chuẩn hóa trước khi kiểm tra policy và audit để tránh bypass do biểu diễn khác nhau.
+Every reference needs a canonical form. If a system permits aliases, relative paths, abbreviations, or multiple URI forms, canonicalize before checking policies and auditing to prevent bypasses via alternative representations.
 
-## 7. Environment và tenant separation
+## 7. Environment and tenant separation
 
-Reference phải chỉ rõ môi trường và phạm vi tenant. Một deployment staging không nên lấy secret production chỉ vì reference bị copy từ manifest khác.
+References must explicitly indicate environment and tenant scope. A staging deployment must not retrieve a production secret simply because a reference was copied from another manifest.
 
-Kiểm soát:
+Controls:
 
-- Tách secret namespace hoặc account theo dev, test, staging và production khi phù hợp.
-- Dùng identity riêng cho mỗi application/environment.
-- Policy phải ràng buộc secret resource với workload/environment được phép.
-- Không cho dev identity đọc secret production.
-- Tách tenant secret và kiểm tra tenant context ở backend.
-- Tránh wildcard path bao phủ nhiều environment.
-- Kiểm tra alias như `current` không trỏ nhầm giữa môi trường.
-- Review mọi thay đổi reference trong deployment manifest.
+- Separate secret namespaces or accounts across dev, test, staging, and production where appropriate.
+- Use dedicated identities per application/environment.
+- Policies must bind secret resources to authorized workloads/environments.
+- Do not allow dev identities to read production secrets.
+- Separate tenant secrets and validate tenant context on the backend.
+- Avoid wildcard paths spanning multiple environments.
+- Verify aliases like `current` do not mispoint across environments.
+- Review every reference change in deployment manifests.
 
-Không dựa vào tên `prod` trong path như một biện pháp bảo vệ. Quyền provider phải enforce ranh giới; reference chỉ mô tả resource được yêu cầu.
+Do not rely on `prod` in a path name as a security control. Provider permissions must enforce boundaries; references merely describe the requested resource.
 
-## 8. Workload identity và xác thực với secret provider
+## 8. Workload identity and authenticating to the secret provider
 
-Workload identity cho phép ứng dụng xác thực với secret provider bằng danh tính của workload, thường thông qua federation, service account, managed identity hoặc cơ chế tương đương. Điều này giảm nhu cầu lưu credential dài hạn trong config.
+Workload identity enables an application to authenticate to a secret provider using the workload's own identity, usually via federation, service accounts, managed identities, or equivalent mechanisms. This reduces the need to store long-lived credentials in config.
 
-Nguyên tắc:
+Principles:
 
-- Mỗi workload có identity riêng hoặc nhóm workload có cùng trust boundary.
-- Ưu tiên token ngắn hạn và tự động cấp phát.
-- Giới hạn audience, issuer, subject và thời hạn token.
-- Ràng buộc identity với namespace, service account, repository hoặc deployment environment.
-- Không dùng personal access token của developer trong production.
-- Không chia sẻ một identity đọc toàn bộ vault cho nhiều ứng dụng.
-- Thu hồi identity khi workload ngừng hoạt động.
-- Audit role assumption và provider access.
+- Each workload has its own identity, or groups of workloads share the same trust boundary.
+- Prefer short-lived, automatically provisioned tokens.
+- Restrict token audience, issuer, subject, and lifetime.
+- Bind identities to namespaces, service accounts, repositories, or deployment environments.
+- Never use developer personal access tokens in production.
+- Never share one identity that reads the entire vault across multiple applications.
+- Revoke identities when workloads are decommissioned.
+- Audit role assumptions and provider accesses.
 
-Workload identity giải quyết xác thực; nó không tự quyết định secret nào nên được đọc. Cần policy authorization chi tiết trên từng secret hoặc nhóm secret.
+Workload identity solves authentication; it does not automatically decide which secrets should be read. Granular authorization policies per secret or secret group remain necessary.
 
-## 9. Authorization và least privilege
+## 9. Authorization and least privilege
 
-Policy cần giới hạn workload được phép đọc đúng secret, key và version cần thiết. Một ứng dụng chỉ cần password read-only của database không nên có quyền đọc signing key hoặc credential quản trị.
+Policies must restrict a workload to reading only the exact secrets, keys, and versions needed. An application needing only a read-only database password should not have permission to read signing keys or administrative credentials.
 
-Rà soát:
+Review:
 
-- Principal nào có thể resolve reference?
-- Quyền là read secret, list secret, update, delete hay manage policy?
-- Có thể đọc toàn bộ secret object hay chỉ một key?
-- Identity có quyền enumerate tên secret không?
-- Có quyền thay đổi alias/version không?
-- Có thể impersonate workload khác không?
-- Policy có giới hạn project, namespace, environment và resource tag không?
-- Có quyền khẩn cấp được kiểm soát riêng không?
+- Which principal can resolve the reference?
+- Are permissions read secret, list secret, update, delete, or manage policy?
+- Can it read the entire secret object or only one key?
+- Does the identity have permission to enumerate secret names?
+- Does it have permission to change aliases/versions?
+- Can it impersonate another workload?
+- Does the policy constrain project, namespace, environment, and resource tags?
+- Are emergency permissions controlled separately?
 
-Tách quyền `read`, `list`, `write`, `rotate`, `delete`, `manage-policy` nếu provider hỗ trợ. Hạn chế quyền list vì việc liệt kê tên secret có thể tiết lộ cấu trúc hệ thống.
+Separate `read`, `list`, `write`, `rotate`, `delete`, and `manage-policy` permissions if supported by the provider. Restrict `list` permissions because enumerating secret names can disclose system structure.
 
-## 10. Reference substitution và confused deputy
+## 10. Reference substitution and confused deputy
 
-Nếu attacker có thể sửa reference trong config, họ có thể yêu cầu resolver lấy secret khác. Nếu resolver dùng identity mạnh của chính nó, ứng dụng có thể vô tình trở thành confused deputy: nó dùng quyền của mình để đọc resource mà người sửa config không có quyền trực tiếp đọc.
+If an attacker can alter a reference in config, they can instruct the resolver to fetch a different secret. If the resolver uses its own powerful identity, the application can inadvertently act as a confused deputy: using its own privileges to read a resource the config editor had no direct permission to read.
 
-Ví dụ, một service chỉ được phép đọc `orders/prod/db-readonly`. Nếu config writer thay reference thành `payments/prod/admin-key` và resolver có quyền toàn vault, service có thể lấy secret ngoài phạm vi.
+For example, a service is only supposed to read `orders/prod/db-readonly`. If a config writer changes the reference to `payments/prod/admin-key` and the resolver has vault-wide permissions, the service can retrieve out-of-scope secrets.
 
-Biện pháp:
+Mitigations:
 
-- Ràng buộc provider policy với workload identity và resource scope.
-- Validate reference theo allowlist hoặc schema được phê duyệt.
-- Không để người dùng cuối điều khiển secret path.
-- Không dùng một resolver identity có quyền rộng cho mọi workload.
-- Review reference change như thay đổi quyền truy cập.
-- Ghi audit cả actor sửa config và workload resolve.
-- Kiểm tra tenant/environment ownership trước khi resolve.
+- Bind provider policies to workload identities and resource scopes.
+- Validate references against approved allowlists or schemas.
+- Never let end users control secret paths.
+- Never use a single resolver identity with broad privileges across all workloads.
+- Review reference changes like access permission changes.
+- Audit both the actor modifying config and the workload resolving it.
+- Verify tenant/environment ownership before resolution.
 
-Authorization của provider phải là lớp quyết định cuối cùng. Kiểm tra chuỗi reference ở application là lớp bổ sung, không thay thế policy phía provider.
+Provider authorization must be the final decision layer. Checking reference strings in the application is an additional layer, not a replacement for provider-side policy.
 
-## 11. Reference validation và parser safety
+## 11. Reference validation and parser safety
 
-Reference có thể đến từ file cấu hình, database, environment variable, API hoặc config service. Nếu parser xử lý lỏng lẻo, attacker có thể lợi dụng path traversal, encoding ambiguity, alias hoặc scheme bất thường.
+References can come from config files, databases, environment variables, APIs, or config services. If parsers handle them loosely, attackers can exploit path traversal, encoding ambiguity, aliases, or unusual schemes.
 
-Kiểm soát:
+Controls:
 
-- Chấp nhận scheme/provider đã khai báo; từ chối scheme không biết.
-- Validate account, namespace, path, key và version theo schema.
-- Chặn path traversal, ký tự điều khiển và delimiter không hợp lệ.
-- Canonicalize trước khi so sánh allowlist.
-- Không cho reference chứa shell expression, template execution hoặc URL fetch tùy ý.
-- Giới hạn độ dài, nesting và số lần resolve.
-- Không follow redirect đến provider/host khác nếu chưa được policy cho phép.
-- Trả lỗi rõ ở mức vận hành nhưng không tiết lộ secret hoặc nội dung nhạy cảm.
+- Accept declared schemes/providers; reject unknown schemes.
+- Validate account, namespace, path, key, and version against schemas.
+- Block path traversal, control characters, and invalid delimiters.
+- Canonicalize before comparing against allowlists.
+- Disallow shell expressions, template execution, or arbitrary URL fetches inside references.
+- Limit length, nesting, and resolution depth.
+- Do not follow redirects to other providers/hosts unless permitted by policy.
+- Return operationally clear errors without disclosing secrets or sensitive contents.
 
-Không ghép reference thành command hoặc URL tùy ý. Dùng SDK/provider API với tham số riêng và xác minh resource identity trước khi đọc.
+Never concatenate references into arbitrary commands or URLs. Use provider SDKs/APIs with discrete parameters and verify resource identity before reading.
 
-## 12. Version pinning, alias và stage
+## 12. Version pinning, aliases, and stages
 
-Secret manager có thể hỗ trợ version cụ thể hoặc alias như `current`, `latest`, `active`, `previous` hay stage tùy provider.
+Secret managers may support specific versions or aliases such as `current`, `latest`, `active`, `previous`, or provider-specific stages.
 
-Hai cách phổ biến:
+Two common approaches:
 
-- **Pin version:** workload yêu cầu một version xác định. Hữu ích cho rollout có kiểm soát và reproducibility, nhưng cần quy trình cập nhật reference khi rotate.
-- **Resolve alias/stage:** workload lấy version đang được provider đánh dấu. Thuận tiện cho rotation nhưng cần kiểm soát thay đổi alias và cache refresh.
+- **Pin version:** the workload requests a specific version. Useful for controlled rollouts and reproducibility, but requires a process to update references on rotation.
+- **Resolve alias/stage:** the workload fetches whichever version the provider currently marks. Convenient for rotation but requires controlling alias updates and cache refreshes.
 
-Rà soát:
+Review:
 
-- Reference dùng version cụ thể hay alias?
-- Ai có quyền di chuyển alias?
-- Alias có thể trỏ về version cũ hoặc sai environment không?
-- Workload có refresh khi alias thay đổi không?
-- Có thể rollback về version trước trong giới hạn an toàn không?
-- Audit có ghi version thực tế đã được resolve không?
+- Does the reference use a pinned version or an alias?
+- Who is authorized to move aliases?
+- Can an alias point to an old version or wrong environment?
+- Does the workload refresh when an alias changes?
+- Can it roll back safely to a prior version within policy limits?
+- Do audits log the exact resolved version?
 
-Không dùng `latest` một cách mù quáng. Cần hiểu semantics của provider, caching và thời điểm ứng dụng nhận version mới.
+Do not use `latest` blindly. Understand provider semantics, caching, and when the application picks up new versions.
 
-## 13. Secret rotation và cập nhật reference
+## 13. Secret rotation and updating references
 
-Rotation thay đổi secret value hoặc tạo version mới để giảm thời gian credential có thể bị lạm dụng. Reference cần được thiết kế để consumer có thể nhận credential mới mà không gây outage.
+Rotation changes secret values or creates new versions to limit how long credentials can be abused. References must be designed so consumers can receive new credentials without causing outages.
 
-Một quy trình rotation thường gồm:
+A typical rotation workflow:
 
-1. Tạo credential mới hoặc version mới.
-2. Cấp quyền sử dụng cho workload và kiểm tra kết nối.
-3. Cập nhật alias/reference hoặc triển khai consumer sang version mới.
-4. Theo dõi consumer đã chuyển và xác nhận hoạt động.
-5. Thu hồi credential cũ sau overlap window đã định.
-6. Cập nhật inventory, expiry và audit evidence.
+1. Create a new credential or version.
+2. Grant usage permissions to the workload and verify connectivity.
+3. Update aliases/references or deploy consumers to the new version.
+4. Monitor consumers switching over and confirm operation.
+5. Revoke the old credential after a defined overlap window.
+6. Update inventory, expiry, and audit evidence.
 
-Với hệ thống không hỗ trợ hai credential đồng thời, cần phối hợp lịch deploy và downtime. Không thu hồi credential cũ trước khi xác minh mọi consumer đã chuyển.
+For systems that do not support two concurrent credentials, coordinate deployment schedules and maintenance windows. Never revoke old credentials before verifying all consumers have transitioned.
 
-Reference có thể giữ nguyên khi alias được cập nhật, hoặc phải thay version ID nếu pin cứng. Rotation plan cần ghi rõ cách hoạt động này.
+References can stay unchanged when aliases update, or require updating version IDs if hard-pinned. Rotation plans must document how this operates.
 
-## 14. Dynamic secret và short-lived credential
+## 14. Dynamic secrets and short-lived credentials
 
-Một số provider có thể tạo credential theo yêu cầu, ví dụ database user tạm thời, cloud token hoặc certificate có TTL. Reference khi đó chỉ ra role/policy hoặc engine cấp credential, không trỏ đến một password cố định.
+Some providers generate credentials on demand, such as temporary database users, cloud tokens, or certificates with TTLs. The reference then points to a role/policy or credential-issuing engine rather than a static password.
 
-Lợi ích:
+Benefits:
 
-- Giảm tuổi thọ credential.
-- Giới hạn thời gian sử dụng sau khi workload bị compromise.
-- Có thể gắn credential với lease và audit.
-- Hỗ trợ thu hồi hoặc hết hạn tự động.
+- Reduces credential lifespan.
+- Limits usage window after workload compromise.
+- Ties credentials to leases and audits.
+- Supports automatic revocation or expiration.
 
-Rủi ro:
+Risks:
 
-- Workload không refresh trước khi lease hết hạn.
-- Job dài hơn TTL và bị gián đoạn giữa chừng.
-- Pool connection giữ credential cũ sau rotation.
-- Nhiều replica cùng dùng một lease không đúng cách.
-- Renewal identity có quyền quá rộng.
+- Workloads failing to refresh before lease expiration.
+- Jobs outliving TTLs and failing mid-execution.
+- Connection pools retaining old credentials after rotation.
+- Multiple replicas sharing one lease improperly.
+- Overly broad permissions on the renewal identity.
 
-Ứng dụng cần xử lý lease expiry, renewal, connection pool rotation và graceful reconnect. TTL phải phù hợp với thời gian tác vụ và khả năng refresh.
+Applications must handle lease expiration, renewal, connection pool rotation, and graceful reconnection. TTLs must align with task durations and refresh capabilities.
 
-## 15. Runtime resolution và thời điểm inject
+## 15. Runtime resolution and injection timing
 
-Secret có thể được resolve ở nhiều thời điểm:
+Secrets can be resolved at multiple stages:
 
-- **Deploy time:** pipeline lấy secret rồi ghi vào deployment artifact hoặc manifest.
-- **Startup time:** ứng dụng lấy secret khi khởi động.
-- **Runtime on demand:** ứng dụng resolve khi cần và có thể refresh.
-- **Sidecar/agent:** agent lấy secret và cung cấp qua file/socket được bảo vệ.
-- **CSI/volume integration:** platform mount secret vào filesystem.
-- **Environment injection:** platform đặt secret vào environment của process.
+- **Deploy time:** pipeline fetches secrets and writes them into deployment artifacts or manifests.
+- **Startup time:** application fetches secrets on boot.
+- **Runtime on demand:** application resolves when needed and can refresh.
+- **Sidecar/agent:** agent fetches secrets and supplies them over protected files/sockets.
+- **CSI/volume integration:** platform mounts secrets into the filesystem.
+- **Environment injection:** platform places secrets into the process environment.
 
-Mỗi cách có trade-off về rotation, cache, exposure và availability. Deploy-time injection dễ làm secret nằm trong artifact hoặc log; environment variable có thể xuất hiện trong dump; file mount cần permission và lifecycle; runtime API cần xử lý outage và refresh.
+Each approach carries trade-offs in rotation, caching, exposure, and availability. Deploy-time injection risks placing secrets in artifacts or logs; environment variables can appear in dumps; file mounts require permissions and lifecycle management; runtime APIs must handle outages and refreshes.
 
-Chọn cơ chế theo threat model, platform và yêu cầu rotation. Không có một phương thức phù hợp cho mọi workload.
+Choose mechanisms based on threat model, platform, and rotation needs. No single method fits every workload.
 
-## 16. Environment variable và command-line exposure
+## 16. Environment variable and command-line exposure
 
-Environment variable là cách phổ biến để truyền secret đến process nhưng có thể bị lộ qua diagnostic dump, crash report, child process, process inspection hoặc logging không cẩn thận. Command-line argument còn có thể xuất hiện trong process list, audit log và shell history.
+Environment variables are a common way to pass secrets to processes, yet can leak via diagnostic dumps, crash reports, child processes, process inspection, or careless logging. Command-line arguments can additionally appear in process lists, audit logs, and shell history.
 
-Nguyên tắc:
+Principles:
 
-- Ưu tiên SDK hoặc file/socket mount được bảo vệ nếu phù hợp.
-- Không truyền secret value qua command-line argument.
-- Hạn chế quyền đọc process environment.
-- Không log toàn bộ environment hoặc cấu hình đã resolved.
-- Không cho child process thừa hưởng secret nếu không cần.
-- Redact diagnostic và crash dump.
-- Dọn temporary file và bảo vệ permission.
-- Giữ secret trong memory trong thời gian tối thiểu cần thiết.
+- Prefer SDKs or protected file/socket mounts when appropriate.
+- Never pass secret values via command-line arguments.
+- Restrict permissions to read process environments.
+- Never log full environments or resolved configs.
+- Do not let child processes inherit secrets unnecessarily.
+- Redact diagnostics and crash dumps.
+- Clean up temporary files and protect permissions.
+- Retain secrets in memory for the minimum duration needed.
 
-Environment variable có thể phù hợp với một số runtime, nhưng cần đánh giá ai có thể inspect process và cách ứng dụng tạo log.
+Environment variables may suit certain runtimes, but evaluate who can inspect processes and how the application generates logs.
 
-## 17. File mount, volume và sidecar
+## 17. File mounts, volumes, and sidecars
 
-Secret provider có thể cung cấp secret qua file mount, CSI driver, agent hoặc sidecar. Cách này tránh đưa value trực tiếp vào manifest nhưng tạo thêm filesystem và process boundary.
+Secret providers can supply secrets via file mounts, CSI drivers, agents, or sidecars. This avoids putting values directly in manifests but introduces additional filesystem and process boundaries.
 
-Rà soát:
+Review:
 
-- File được mount ở path nào và permission là gì?
-- User/group của application có thể đọc file không?
-- Có thể đọc file từ container khác hoặc host không?
-- File có được cập nhật khi version thay đổi không?
-- Ứng dụng có reload file mà không restart không?
-- Sidecar/agent có identity và quyền riêng không?
-- Temporary copy có bị lưu vào image, volume persistent hoặc backup không?
-- Symlink/path replacement có thể dẫn đến file khác không?
+- At what path are files mounted and with what permissions?
+- Can the application user/group read the files?
+- Can other containers or the host read the files?
+- Do files update when versions change?
+- Does the application reload files without restarting?
+- Do sidecars/agents have separate identities and permissions?
+- Can temporary copies be saved into images, persistent volumes, or backups?
+- Can symlinks/path replacements redirect to other files?
 
-Mount read-only khi phù hợp, giới hạn file mode, tránh mount toàn bộ secret store và không để file chứa secret trong workspace dùng chung.
+Mount read-only where appropriate, restrict file modes, avoid mounting the entire secret store, and never place secret files in shared workspaces.
 
-## 18. Kubernetes Secret reference
+## 18. Kubernetes Secret references
 
-Kubernetes cho phép Pod tham chiếu Secret qua environment variable, `envFrom`, volume mount hoặc projected volume. Một số hệ thống dùng External Secrets Operator, Secrets Store CSI Driver hoặc integration riêng để đồng bộ secret từ provider bên ngoài.
+Kubernetes lets Pods reference Secrets via environment variables, `envFrom`, volume mounts, or projected volumes. Some systems use External Secrets Operator, Secrets Store CSI Driver, or custom integrations to sync secrets from external providers.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```yaml
 apiVersion: v1
@@ -344,227 +344,227 @@ spec:
               key: password
 ```
 
-Đây là reference đến Kubernetes Secret object và key, không phải secret value. Cần bảo vệ:
+This is a reference to a Kubernetes Secret object and key, not the secret value. Protect:
 
-- RBAC quyền `get`, `list`, `watch`, `create`, `update` và `delete` trên Secret.
-- Service account của Pod và quyền của kubelet/node.
-- Encryption at rest cho dữ liệu Secret trong etcd.
-- Network/API access đến Kubernetes control plane.
-- Admission policy và namespace separation.
-- Secret volume/env exposure trong container.
-- Cơ chế sync/rotation từ external provider.
+- RBAC permissions `get`, `list`, `watch`, `create`, `update`, and `delete` on Secrets.
+- Pod service accounts and kubelet/node permissions.
+- Encryption at rest for Secret data in etcd.
+- Network/API access to the Kubernetes control plane.
+- Admission policies and namespace separation.
+- Secret volume/env exposure inside containers.
+- Sync/rotation mechanisms from external providers.
 
-Kubernetes Secret được encode Base64 trong biểu diễn API; Base64 không phải encryption. Cần bật encryption at rest theo cấu hình cluster và giới hạn quyền đọc. Không đưa secret value trực tiếp vào manifest được commit.
+Kubernetes Secrets are Base64-encoded in the API representation; Base64 is not encryption. Enable encryption at rest per cluster configuration and restrict read permissions. Never put secret values directly into committed manifests.
 
-## 19. External Secrets và provider integration
+## 19. External Secrets and provider integrations
 
-External Secrets Operator hoặc integration tương tự có thể đọc secret từ cloud vault và tạo Kubernetes Secret. Cấu hình thường có `SecretStore`/`ClusterSecretStore`, `ExternalSecret`, remote key, property và refresh interval.
+External Secrets Operator or similar integrations read secrets from cloud vaults and create Kubernetes Secrets. Configurations typically include `SecretStore`/`ClusterSecretStore`, `ExternalSecret`, remote key, property, and refresh interval.
 
-Rà soát:
+Review:
 
-- Store identity dùng workload identity hay credential tĩnh?
-- Store có phạm vi namespace/tenant rõ không?
-- External reference có thể trỏ đến secret ngoài environment không?
-- Ai có quyền sửa `ExternalSecret`, `SecretStore` và service account?
-- Refresh interval có phù hợp rotation không?
-- Secret object được tạo có owner reference và cleanup policy không?
-- Provider outage ảnh hưởng Pod đang chạy và Pod mới ra sao?
-- Audit có liên kết external secret name với Kubernetes object không?
+- Does the store identity use workload identity or static credentials?
+- Does the store have a clear namespace/tenant scope?
+- Can external references point to secrets outside the environment?
+- Who has permission to modify `ExternalSecret`, `SecretStore`, and service accounts?
+- Does the refresh interval align with rotation?
+- Do created Secret objects have owner references and cleanup policies?
+- How does a provider outage affect running Pods and new Pods?
+- Do audits link external secret names to Kubernetes objects?
 
-`ClusterSecretStore` có thể tạo phạm vi dùng chung rộng hơn store theo namespace. Cần kiểm tra RBAC và policy để một namespace không thể dùng store đó đọc secret ngoài quyền.
+`ClusterSecretStore` can create a broader shared scope than namespace-scoped stores. Review RBAC and policies so one namespace cannot use that store to read unauthorized secrets.
 
-## 20. Cloud secret manager và vault reference
+## 20. Cloud secret managers and vault references
 
-Cloud provider và vault thường dùng resource identifier, project/account, region, secret name và version. Identity workload được cấp quyền qua IAM hoặc policy engine.
+Cloud providers and vaults typically use resource identifiers, projects/accounts, regions, secret names, and versions. Workload identities are granted permissions via IAM or policy engines.
 
-Thực hành:
+Practices:
 
-- Dùng managed/workload identity thay vì access key dài hạn.
-- Tách project/account và role theo environment.
-- Giới hạn quyền `get` hoặc `access` trên resource cần thiết.
-- Tránh cấp `list` hoặc `admin` cho runtime nếu không cần.
-- Dùng resource ID đầy đủ để tránh ambiguity.
-- Bảo vệ alias/stage và version update bằng approval/audit.
-- Bật audit log và cảnh báo truy cập bất thường.
-- Xác minh region, replication và data residency theo policy.
+- Use managed/workload identities instead of long-lived access keys.
+- Separate projects/accounts and roles by environment.
+- Restrict `get` or `access` permissions to necessary resources.
+- Avoid granting `list` or `admin` to runtimes unless needed.
+- Use full resource IDs to prevent ambiguity.
+- Protect alias/stage and version updates with approvals/audits.
+- Enable audit logging and alert on anomalous access.
+- Verify region, replication, and data residency per policy.
 
-Không hardcode provider credential trong application config để đọc secret manager. Workload nên xác thực bằng identity được nền tảng cấp và chỉ được đọc reference đã phê duyệt.
+Never hardcode provider credentials in application config to read the secret manager. Workloads should authenticate using platform-issued identities and only read approved references.
 
-## 21. CI/CD và build-time secret reference
+## 21. CI/CD and build-time secret references
 
-Pipeline có thể resolve secret để ký artifact, publish package, deploy hoặc truy cập registry. Build job không tin cậy có thể thực thi script trước khi secret được dùng.
+Pipelines may resolve secrets to sign artifacts, publish packages, deploy, or access registries. Untrusted build jobs can execute scripts before secrets are used.
 
-Kiểm soát:
+Controls:
 
-- Tách workflow pull request khỏi release/deploy workflow.
-- Chỉ resolve secret sau approval và trên protected branch khi cần.
-- Dùng OIDC/workload federation cho cloud secret manager.
-- Giới hạn token theo repository, branch, environment và audience.
-- Không expose secret trong step cài dependency hoặc chạy code bên ngoài.
-- Tách signing, publish và deploy identity.
-- Không upload artifact chứa secret đã resolve.
-- Redact log và bảo vệ build cache.
-- Audit ai đã sửa secret reference trong pipeline.
+- Separate pull request workflows from release/deploy workflows.
+- Resolve secrets only after approval and on protected branches where required.
+- Use OIDC/workload federation for cloud secret managers.
+- Scope tokens by repository, branch, environment, and audience.
+- Never expose secrets in steps installing dependencies or running external code.
+- Separate signing, publishing, and deployment identities.
+- Never upload artifacts containing resolved secrets.
+- Redact logs and protect build caches.
+- Audit who modified secret references in pipelines.
 
-Reference trong pipeline cũng là một dependency bảo mật. Người có quyền sửa pipeline có thể chuyển reference sang secret khác nếu identity của job đủ quyền.
+References in pipelines are also a security dependency. Anyone authorized to modify a pipeline can switch a reference to another secret if the job identity has sufficient privileges.
 
-## 22. IaC và secret reference trong cấu hình hạ tầng
+## 22. IaC and secret references in infrastructure config
 
-Terraform, Pulumi, CloudFormation, Helm và các công cụ IaC có thể tham chiếu secret provider. Cần phân biệt data source chỉ đọc secret, resource quản lý metadata và resource có thể chứa secret value.
+Terraform, Pulumi, CloudFormation, Helm, and IaC tools can reference secret providers. Distinguish read-only data sources, resources managing metadata, and resources capable of storing secret values.
 
-Rà soát:
+Review:
 
-- IaC state có lưu secret value hay chỉ reference?
-- Provider có đánh dấu field là sensitive nhưng vẫn ghi vào state không?
-- State backend có encryption, access control và locking không?
-- Plan output hoặc debug log có thể hiển thị secret không?
-- Secret reference có bị render thành plaintext trong manifest không?
-- Ai có quyền đọc state và sửa data source?
-- Có thể dùng workload identity/runtime resolve thay cho deploy-time fetch không?
+- Does IaC state store secret values or only references?
+- Does the provider mark a field as `sensitive` yet still write it into state?
+- Does the state backend have encryption, access controls, and locking?
+- Can plan output or debug logs display secrets?
+- Are secret references rendered as plaintext into manifests?
+- Who has permission to read state and modify data sources?
+- Can workload identity/runtime resolution replace deploy-time fetching?
 
-Thuộc tính `sensitive` thường giúp ẩn output ở giao diện nhưng không nhất thiết ngăn giá trị được lưu trong state. Cần đọc semantics của provider và bảo vệ state backend như dữ liệu nhạy cảm nếu có secret value.
+The `sensitive` attribute typically hides output in UIs/consoles without necessarily preventing values from being saved in state. Read provider semantics and protect state backends as sensitive data if secret values are present.
 
-## 23. Local development và developer workstation
+## 23. Local development and developer workstations
 
-Developer cần secret để chạy ứng dụng cục bộ, nhưng reference production không nên được dùng tự động trên máy cá nhân.
+Developers need secrets to run applications locally, yet production references must not be used automatically on personal machines.
 
-Biện pháp:
+Measures:
 
-- Cung cấp dev secret riêng và dữ liệu giả lập.
-- Dùng developer identity với quyền read-only và scope hẹp.
-- Không cấp production credential cho local build/test thông thường.
-- Lưu reference trong cấu hình local không commit hoặc dùng developer portal.
-- Không ghi secret vào `.env` được commit, shell history hoặc editor backup.
-- Dùng secret manager CLI có session ngắn hạn khi phù hợp.
-- Có hướng dẫn revoke credential local và xử lý laptop bị mất.
-- Phân biệt local, test, staging và production reference rõ ràng.
+- Provide dedicated dev secrets and synthetic data.
+- Use developer identities with read-only permissions and narrow scopes.
+- Never grant production credentials for routine local builds/tests.
+- Store references in uncommitted local configs or via a developer portal.
+- Never write secrets into committed `.env` files, shell history, or editor backups.
+- Use secret manager CLIs with short-lived sessions where appropriate.
+- Maintain procedures to revoke local credentials and handle lost laptops.
+- Clearly distinguish local, test, staging, and production references.
 
-Không chia sẻ file `.env` có secret qua chat hoặc repository. Nếu cần cấu hình mẫu, commit file template chỉ chứa tên biến và placeholder.
+Never share `.env` files containing secrets over chat or repositories. If a template config is needed, commit a template file containing only variable names and placeholders.
 
-## 24. Reference trong config service và database
+## 24. References in config services and databases
 
-Một số hệ thống lưu secret reference trong database hoặc configuration service để thay đổi mà không deploy lại ứng dụng. Điều này tạo thêm quyền có thể chuyển hướng secret resolution.
+Some systems store secret references in databases or configuration services to allow changes without redeploying applications. This introduces another permission capable of redirecting secret resolution.
 
-Rà soát:
+Review:
 
-- Ai có quyền sửa reference record?
-- Thay đổi có approval/version history không?
-- Reference có validate theo schema và allowlist không?
-- Config cache có giữ reference cũ sau revoke không?
-- Tenant có thể thay reference của tenant khác không?
-- API cập nhật config có xác thực actor và scope không?
-- Audit có lưu before/after reference và consumer không?
-- Có rollback về reference đã xác minh không?
+- Who is authorized to modify reference records?
+- Do changes have approval/version history?
+- Are references validated against schemas and allowlists?
+- Do config caches retain old references after revocation?
+- Can a tenant alter another tenant's references?
+- Does the config update API authenticate actors and scopes?
+- Do audits save before/after references and consumers?
+- Is rollback to verified references available?
 
-Nếu config service có thể thay reference runtime, bảo vệ nó như một control plane có khả năng cấp quyền gián tiếp. Không cho user-facing API ghi tùy ý vào secret reference.
+If a config service can modify runtime references, protect it like a control plane capable of indirectly granting privileges. Never let user-facing APIs write arbitrarily to secret references.
 
-## 25. Cache, refresh và stale reference
+## 25. Caching, refresh, and stale references
 
-Ứng dụng có thể cache secret value để giảm latency và phụ thuộc provider. Cache tạo câu hỏi về thời gian sống, rotation, revocation và nơi lưu.
+Applications may cache secret values to reduce latency and provider dependency. Caching raises questions about lifetimes, rotation, revocation, and storage locations.
 
-Thiết kế:
+Design:
 
-- Xác định TTL và refresh strategy theo loại secret.
-- Không cache lâu hơn thời gian cho phép của credential.
-- Xử lý version/alias change và invalidation.
-- Không ghi cache xuống disk nếu không cần.
-- Nếu cần disk cache, mã hóa và giới hạn permission/retention.
-- Phân tách cache theo workload và tenant.
-- Không chia sẻ cached value giữa identity khác nhau.
-- Có hành vi rõ khi provider timeout hoặc rate limit.
+- Define TTLs and refresh strategies per secret type.
+- Never cache longer than the allowed credential lifetime.
+- Handle version/alias changes and invalidation.
+- Avoid writing caches to disk unless necessary.
+- If disk caching is needed, encrypt and restrict permissions/retention.
+- Partition caches by workload and tenant.
+- Never share cached values across distinct identities.
+- Define clear behavior when providers time out or rate-limit.
 
-Stale reference và stale value là hai vấn đề khác nhau. Reference có thể trỏ đúng secret nhưng cache giữ credential đã rotate; hoặc cache mới nhưng reference trỏ nhầm resource. Theo dõi cả version resolved và tuổi cache.
+Stale references and stale values are two distinct problems. A reference may point to the correct secret while the cache retains a rotated credential; or the cache is fresh while the reference points to the wrong resource. Monitor both resolved versions and cache age.
 
-## 26. Provider outage, fallback và availability
+## 26. Provider outages, fallbacks, and availability
 
-Secret manager có thể bị outage, throttling, DNS failure hoặc authorization failure. Workload cần hành vi xác định khi không thể resolve secret.
+Secret managers can experience outages, throttling, DNS failures, or authorization failures. Workloads need deterministic behavior when unable to resolve secrets.
 
-Nguyên tắc:
+Principles:
 
-- Xác định secret nào bắt buộc để khởi động và secret nào chỉ cần cho chức năng tùy chọn.
-- Retry có backoff và jitter; tránh retry storm.
-- Không fallback sang secret khác hoặc environment khác.
-- Chỉ dùng cached credential theo TTL và policy đã xác định.
-- Không ghi secret vào config tạm để né outage.
-- Phân biệt lỗi authentication, authorization, not found, timeout và provider unavailable.
-- Có alert cho resolution failure và cache age.
-- Có runbook khôi phục và quy trình rotate sau sự cố.
+- Identify which secrets are required for startup and which are only for optional features.
+- Retry with backoff and jitter; avoid retry storms.
+- Never fall back to another secret or another environment.
+- Only use cached credentials within defined TTLs and policies.
+- Never write secrets into temporary configs to work around outages.
+- Distinguish authentication, authorization, not found, timeout, and provider unavailable errors.
+- Alert on resolution failures and cache age.
+- Maintain recovery runbooks and post-incident rotation procedures.
 
-Fail closed không có nghĩa mọi chức năng phải dừng ngay; cần xác định theo tác động. Tuy nhiên, không được tự động dùng credential rộng hơn hoặc credential của môi trường khác để duy trì availability.
+Fail closed does not mean every feature must halt immediately; determine behavior by impact. However, never automatically switch to broader credentials or credentials from another environment to preserve availability.
 
-## 27. Secret reference injection và configuration tampering
+## 27. Secret reference injection and configuration tampering
 
-Attacker có thể thay reference trong file, environment, database, deployment manifest, CI variable hoặc remote config. Họ có thể chuyển ứng dụng sang secret của service khác hoặc trỏ tới một provider/endpoint giả.
+Attackers can alter references in files, environments, databases, deployment manifests, CI variables, or remote configs. They may redirect an application to another service's secret or point to a spoofed provider/endpoint.
 
-Biện pháp:
+Mitigations:
 
-- Bảo vệ source of truth và branch chứa config.
-- Review reference changes như thay đổi IAM/resource access.
-- Ký hoặc kiểm tra integrity của config artifact khi phù hợp.
-- Dùng schema validation và allowlist provider/resource.
-- Giới hạn quyền config writer tách khỏi quyền secret reader.
-- Không cho client/user tự cung cấp secret path.
-- Ghi audit actor, commit, deployment và resolved resource.
-- Alert khi reference đổi environment, provider hoặc namespace.
+- Protect sources of truth and branches containing configs.
+- Review reference changes like IAM/resource access changes.
+- Sign or verify integrity of config artifacts where appropriate.
+- Enforce schema validation and provider/resource allowlists.
+- Separate config writer permissions from secret reader permissions.
+- Never allow clients/users to supply secret paths directly.
+- Audit actor, commit, deployment, and resolved resource.
+- Alert when references change environment, provider, or namespace.
 
-Một reference hợp lệ về cú pháp vẫn có thể sai về ownership. Cần kiểm tra quan hệ giữa workload, secret owner, purpose và environment.
+A syntactically valid reference can still violate ownership. Validate relationships between workload, secret owner, purpose, and environment.
 
-## 28. Logging, tracing và error handling
+## 28. Logging, tracing, and error handling
 
-Resolution flow có thể tạo log từ application, SDK, sidecar, provider và CI. Log hữu ích để điều tra nhưng có thể tiết lộ secret value hoặc metadata nhạy cảm.
+Resolution flows can produce logs from applications, SDKs, sidecars, providers, and CI. Logs help troubleshooting but can expose secret values or sensitive metadata.
 
-Nên ghi:
+Recommended to log:
 
-- Workload identity và application/environment.
-- Provider/resource identifier đã được chuẩn hóa ở mức phù hợp.
-- Version/stage được resolve.
-- Timestamp, request ID và kết quả allow/deny.
-- Cache hit/miss, refresh và latency.
-- Actor hoặc change reference liên quan đến config update.
-- Error category và provider request ID.
+- Workload identity and application/environment.
+- Appropriately normalized provider/resource identifier.
+- Resolved version/stage.
+- Timestamp, request ID, and allow/deny outcome.
+- Cache hit/miss, refresh, and latency.
+- Actor or change reference associated with config updates.
+- Error category and provider request ID.
 
-Không ghi secret value, token, private key, full connection string hoặc response body chứa secret. Tránh error message phản hồi raw provider payload. Với reference nhạy cảm, có thể hash hoặc mask một phần identifier trong log tập trung.
+Never log secret values, tokens, private keys, full connection strings, or response bodies containing secrets. Avoid error messages echoing raw provider payloads. For sensitive references, partially hash or mask identifiers in centralized logs.
 
-## 29. Audit và change management
+## 29. Auditing and change management
 
-Audit cần liên kết việc sửa reference với việc resolve và sử dụng secret.
+Audits must correlate reference modifications with secret resolution and usage.
 
-Sự kiện nên theo dõi:
+Events to track:
 
 - Secret reference create/update/delete.
-- Provider, namespace, path, key và version change.
-- Identity/role grant, revoke và impersonation.
-- Secret read/access, denied access và enumeration.
-- Alias/stage move và version rotation.
-- External secret sync và Kubernetes Secret update.
-- Config deployment, rollback và emergency override.
-- Secret manager policy, replication và retention change.
-- Secret expiry, lease renewal và revoke.
+- Provider, namespace, path, key, and version changes.
+- Identity/role grants, revocations, and impersonation.
+- Secret reads/accesses, denied accesses, and enumeration.
+- Alias/stage moves and version rotations.
+- External secret syncs and Kubernetes Secret updates.
+- Config deployments, rollbacks, and emergency overrides.
+- Secret manager policy, replication, and retention changes.
+- Secret expirations, lease renewals, and revocations.
 
-Một thay đổi production reference nên có owner, purpose, ticket/approval, expected consumer, environment, rollback và verification. Quyền sửa reference không tự động bao gồm quyền đọc secret value.
+A production reference change should have an owner, purpose, ticket/approval, expected consumer, environment, rollback, and verification. Permission to modify a reference must not automatically include permission to read the secret value.
 
-## 30. Inventory cho secret reference
+## 30. Inventory for secret references
 
-Inventory nên quản lý reference và quan hệ giữa workload, identity, provider và secret owner. Không lưu secret value trong inventory.
+The inventory should manage references and relationships among workloads, identities, providers, and secret owners. Never store secret values in the inventory.
 
-| Nhóm trường | Trường gợi ý | Mục đích |
+| Field group | Suggested fields | Purpose |
 |---|---|---|
-| Định danh | Reference ID, canonical path, provider | Nhận diện reference |
-| Secret | Secret name, key, version/stage | Xác định resource |
-| Ownership | Secret owner, consumer owner, contact | Giao trách nhiệm |
-| Purpose | Database, API, signing, certificate | Giải thích nhu cầu |
-| Environment | Account/project, namespace, region | Phân tách môi trường |
-| Consumer | Application, job, Pod, pipeline | Xác định nơi sử dụng |
-| Identity | Workload principal, role, audience | Kiểm soát quyền |
-| Authorization | Allowed actions, resource scope | Xác minh least privilege |
-| Resolution | Startup/runtime, SDK/agent/mount | Hiểu luồng resolve |
-| Lifecycle | Rotation, TTL, expiry, cache policy | Quản lý vòng đời |
-| Reliability | Provider dependency, fallback, refresh | Đánh giá availability |
-| Governance | Approval, source config, audit reference | Truy vết thay đổi |
-| Sensitivity | Metadata classification, disclosure level | Giới hạn visibility |
-| Evidence | Last verified, observed_at, test date | Xác minh hiện trạng |
+| Identification | Reference ID, canonical path, provider | Identify reference |
+| Secret | Secret name, key, version/stage | Identify resource |
+| Ownership | Secret owner, consumer owner, contact | Assign accountability |
+| Purpose | Database, API, signing, certificate | Explain business need |
+| Environment | Account/project, namespace, region | Separate environments |
+| Consumer | Application, job, Pod, pipeline | Identify where used |
+| Identity | Workload principal, role, audience | Control permissions |
+| Authorization | Allowed actions, resource scope | Verify least privilege |
+| Resolution | Startup/runtime, SDK/agent/mount | Understand resolution flow |
+| Lifecycle | Rotation, TTL, expiry, cache policy | Manage lifecycle |
+| Reliability | Provider dependency, fallback, refresh | Assess availability |
+| Governance | Approval, source config, audit reference | Trace changes |
+| Sensitivity | Metadata classification, disclosure level | Limit visibility |
+| Evidence | Last verified, observed_at, test date | Verify current state |
 
-Ví dụ bản ghi:
+Example record:
 
 ```yaml
 reference_id: orders-db-readonly
@@ -598,165 +598,165 @@ audit:
   provider_access_logging: enabled
 ```
 
-Các giá trị chỉ minh họa. Không ghi secret value, token, private key hoặc raw credential vào inventory; chỉ lưu reference và metadata cần thiết.
+Values are illustrative only. Never record secret values, tokens, private keys, or raw credentials in the inventory; store only references and required metadata.
 
-## 31. Kiểm thử secret reference có phạm vi
+## 31. Scoped secret reference testing
 
-Kiểm thử cần xác định provider, reference, workload identity, environment và thao tác được phép. Dùng secret canary không có quyền thực tế hoặc fixture trong vault thử nghiệm.
+Testing must define the provider, reference, workload identity, environment, and permitted actions. Use canary secrets without real privileges or fixtures in a test vault.
 
-Kế hoạch nên ghi:
+Test plans should record:
 
-- Provider/account/project/namespace nằm trong scope.
-- Reference ID và consumer cụ thể.
-- Workload identity và quyền dự kiến.
-- Environment và secret classification.
-- Read-only access hoặc thay đổi thử nghiệm được phép.
-- Version/alias, cache TTL và refresh behavior.
-- Không đọc/copy secret production hoặc secret ngoài scope.
-- Giới hạn request rate, thời gian và số lần resolve.
-- Điều kiện dừng, owner, rollback và contact.
-- Audit reference và cách lưu bằng chứng không chứa value.
+- Providers/accounts/projects/namespaces in scope.
+- Specific reference IDs and consumers.
+- Workload identities and expected permissions.
+- Environments and secret classifications.
+- Read-only access or permitted test changes.
+- Version/alias, cache TTL, and refresh behavior.
+- Prohibition on reading/copying production secrets or out-of-scope secrets.
+- Request rate, duration, and resolution count limits.
+- Stop conditions, owners, rollbacks, and contacts.
+- Audit references and how to store evidence without values.
 
-Các bước xác minh an toàn:
+Safe verification steps:
 
-1. Đối chiếu reference với inventory, owner, purpose và environment.
-2. Kiểm tra parser/schema, canonicalization và provider allowlist.
-3. Xác minh workload identity và resource-level authorization.
-4. Thử denied access với identity không thuộc scope bằng secret canary.
-5. Kiểm tra config writer không thể chuyển reference sang resource khác ngoài policy.
-6. Xác minh secret value không xuất hiện trong log, command line, artifact hoặc cache.
-7. Kiểm tra rotation/alias refresh và xử lý version cũ trong môi trường thử nghiệm.
-8. Kiểm tra provider timeout, throttling và fallback behavior.
-9. Xác minh file mount/environment permission và consumer reload.
-10. Kiểm tra audit liên kết actor, reference, workload và version.
-11. Sau khắc phục, lặp lại test và cập nhật inventory.
+1. Reconcile references against inventory, owners, purposes, and environments.
+2. Check parser/schema, canonicalization, and provider allowlists.
+3. Verify workload identities and resource-level authorization.
+4. Test denied access with out-of-scope identities using canary secrets.
+5. Verify config writers cannot redirect references to out-of-policy resources.
+6. Confirm secret values never appear in logs, command lines, artifacts, or caches.
+7. Test rotation/alias refresh and stale version handling in test environments.
+8. Test provider timeouts, throttling, and fallback behavior.
+9. Verify file mount/environment permissions and consumer reloads.
+10. Verify audits link actors, references, workloads, and versions.
+11. After remediation, repeat tests and update the inventory.
 
-Không thử đọc secret production không thuộc scope, không thay alias production hoặc revoke credential thật trong bài kiểm thử thông thường. Dùng provider sandbox và canary secret không có quyền truy cập dữ liệu.
+Do not attempt to read out-of-scope production secrets, alter production aliases, or revoke real credentials in routine testing. Use provider sandboxes and unprivileged canary secrets.
 
-## 32. Ứng phó khi secret reference bị thay đổi hoặc resolve sai
+## 32. Responding when a secret reference is altered or misresolved
 
-Khi phát hiện workload đọc nhầm secret, reference bị sửa hoặc identity truy cập resource bất thường, cần xác định cả reference change và secret value có thể đã bị lộ.
+When detecting that a workload read the wrong secret, a reference was modified, or an identity accessed an unusual resource, assess both the reference change and potential secret value exposure.
 
-Quy trình:
+Procedure:
 
-1. Xác định reference, provider, resource, version, consumer và thời điểm.
-2. Bảo toàn config history, deployment record, provider audit và identity log.
-3. Xác định actor đã sửa reference và workload nào đã resolve.
-4. Ngăn lần resolve tiếp theo bằng cách rollback config hoặc disable reference theo runbook.
-5. Thu hồi/rotate secret nếu value có thể đã bị truy cập trái phép.
-6. Thu hồi token/session hoặc identity bị compromise.
-7. Kiểm tra log, cache, environment, mounted file, artifact và downstream connection.
-8. Xác định dữ liệu hoặc dịch vụ có thể bị truy cập bằng credential đó.
-9. Khôi phục reference đã xác minh và kiểm tra authorization ở provider.
-10. Rebuild/redeploy workload nếu runtime hoặc host có dấu hiệu bị compromise.
-11. Cập nhật inventory, policy, alert và review quyền config writer.
+1. Identify reference, provider, resource, version, consumer, and timestamp.
+2. Preserve config history, deployment records, provider audits, and identity logs.
+3. Identify the actor that altered the reference and which workloads resolved it.
+4. Prevent subsequent resolutions by rolling back config or disabling the reference per runbook.
+5. Revoke/rotate secrets if values may have been accessed without authorization.
+6. Revoke compromised tokens/sessions or identities.
+7. Inspect logs, caches, environments, mounted files, artifacts, and downstream connections.
+8. Determine which data or services could have been accessed with that credential.
+9. Restore verified references and check provider-side authorization.
+10. Rebuild/redeploy workloads if runtimes or hosts show signs of compromise.
+11. Update inventory, policies, alerts, and review config writer permissions.
 
-Không chỉ sửa path về giá trị cũ nếu attacker vẫn kiểm soát config source hoặc alias. Cần xử lý identity, quyền sửa, cache và mọi nơi secret value có thể đã bị sao chép.
+Do not merely revert the path to its old value if an attacker still controls the config source or alias. Address identities, write permissions, caches, and everywhere the secret value might have been copied.
 
-## 33. Ưu tiên rủi ro và chỉ số quản lý
+## 33. Risk prioritization and management metrics
 
-Ưu tiên dựa trên độ nhạy của secret, quyền workload, phạm vi consumer, khả năng thay reference và hành vi khi provider lỗi.
+Prioritize based on secret sensitivity, workload permissions, consumer scope, ability to alter references, and behavior on provider errors.
 
-| Yếu tố | Câu hỏi đánh giá |
+| Factor | Assessment question |
 |---|---|
-| Sensitivity | Reference dẫn đến password thường, signing key hay admin credential? |
-| Scope | Workload có thể đọc đúng một secret hay cả namespace/vault? |
-| Identity | Identity có gắn riêng với workload và environment không? |
-| Config integrity | Ai có thể sửa reference và có approval/audit không? |
-| Resolution | Secret được lấy lúc deploy, startup hay runtime? |
-| Version | Có pin version/alias và rotation behavior rõ không? |
-| Exposure | Value có thể xuất hiện trong log, env, file, cache hoặc artifact không? |
-| Availability | Provider outage, TTL và refresh được xử lý ra sao? |
-| Tenant boundary | Có thể resolve secret của tenant/environment khác không? |
-| Evidence | Có truy vết actor, reference, identity và version không? |
+| Sensitivity | Does the reference point to an ordinary password, signing key, or admin credential? |
+| Scope | Can the workload read one exact secret or an entire namespace/vault? |
+| Identity | Is the identity bound specifically to the workload and environment? |
+| Config integrity | Who can edit the reference and are approvals/audits enforced? |
+| Resolution | Are secrets fetched at deploy, startup, or runtime? |
+| Version | Are version pinning/aliases and rotation behavior clearly defined? |
+| Exposure | Can values appear in logs, env, files, caches, or artifacts? |
+| Availability | How are provider outages, TTLs, and refreshes handled? |
+| Tenant boundary | Can secrets of another tenant/environment be resolved? |
+| Evidence | Are actor, reference, identity, and version traceable? |
 
-Các trường hợp thường cần ưu tiên cao:
+Cases typically requiring high priority:
 
-- Resolver identity có quyền đọc toàn bộ vault hoặc nhiều tenant.
-- Người sửa config có thể chuyển reference sang signing/admin secret.
-- Dev/staging workload có thể resolve production reference.
-- Secret value được inject vào log, command line hoặc artifact.
-- Alias có thể bị đổi mà không audit hoặc approval.
-- Credential dài hạn không có rotation hoặc expiry.
-- Cache giữ secret đã revoke ngoài TTL cho phép.
-- External secret integration có quyền cluster-wide không cần thiết.
-- IaC state hoặc deployment output chứa secret value.
+- Resolver identity has permission to read the entire vault or multiple tenants.
+- Config editors can redirect references to signing/admin secrets.
+- Dev/staging workloads can resolve production references.
+- Secret values are injected into logs, command lines, or artifacts.
+- Aliases can be changed without audit or approval.
+- Long-lived credentials lack rotation or expiration.
+- Caches retain revoked secrets beyond allowed TTLs.
+- External secret integrations have unnecessary cluster-wide permissions.
+- IaC state or deployment outputs contain secret values.
 
-Chỉ số có thể theo dõi:
+Metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ reference có owner, purpose và consumer | Đo inventory coverage |
-| Tỷ lệ workload dùng workload identity | Đo giảm credential tĩnh |
-| Số principal có quyền đọc rộng hơn resource cần thiết | Theo dõi overprivilege |
-| Tỷ lệ reference gắn đúng environment/tenant | Đo separation |
-| Tỷ lệ secret có rotation/expiry policy | Đo lifecycle governance |
-| Số reference change có approval và audit | Đo change control |
-| Tỷ lệ consumer refresh sau rotation trong SLA | Đo rotation readiness |
-| Số secret value xuất hiện trong log/artifact | Phát hiện exposure |
-| Tỷ lệ provider access được gắn với workload identity | Đo traceability |
-| Thời gian revoke/rotate sau incident | Đo containment |
+| Percentage of references with owner, purpose, and consumer | Measures inventory coverage |
+| Percentage of workloads using workload identity | Measures static credential reduction |
+| Number of principals with read permissions broader than needed | Tracks overprivilege |
+| Percentage of references bound to correct environment/tenant | Measures separation |
+| Percentage of secrets with rotation/expiry policies | Measures lifecycle governance |
+| Number of reference changes with approval and audit | Measures change control |
+| Percentage of consumers refreshing within SLA after rotation | Measures rotation readiness |
+| Number of secret values appearing in logs/artifacts | Detects exposure |
+| Percentage of provider accesses linked to workload identities | Measures traceability |
+| Time to revoke/rotate after an incident | Measures containment |
 
-Mỗi chỉ số cần định nghĩa phạm vi, mẫu số, nguồn dữ liệu và chu kỳ. Không đánh giá an toàn chỉ bằng số secret nằm trong vault; cần xét quyền resolve, nơi value được inject và cách consumer refresh.
+Each metric needs a defined scope, denominator, data source, and cadence. Do not measure security merely by the count of secrets inside a vault; evaluate resolution permissions, injection destinations, and consumer refresh mechanics.
 
-## 34. Ví dụ thực hành: reference database credential cho service
+## 34. Practical example: database credential reference for a service
 
-Một service `orders-api` cần password read-only để truy cập database production. Ban đầu, password được lưu trong file `.env` của repository. Nhóm chuyển value sang secret manager và thêm reference trong deployment config. Trong lần review tiếp theo, họ phát hiện resolver dùng một service identity có quyền đọc toàn bộ vault, reference có alias `current`, và ứng dụng chỉ đọc secret khi startup nên không nhận credential mới sau rotation.
+A service `orders-api` needs a read-only password to access the production database. Initially, the password was stored in a `.env` file in the repository. The team moved the value into a secret manager and added a reference in the deployment config. During the next review, they found the resolver used a service identity with vault-wide read access, the reference used the alias `current`, and the application only read the secret at startup so it failed to receive new credentials after rotation.
 
-| Quan sát | Rủi ro | Hướng xử lý |
+| Observation | Risk | Remediation |
 |---|---|---|
-| Resolver identity đọc toàn vault | Config substitution có thể lấy secret của service khác | Giới hạn quyền vào đúng resource |
-| Alias `current` không có change alert | Có thể bị đổi âm thầm | Audit/approval và alert cho alias move |
-| Ứng dụng chỉ resolve lúc startup | Credential cũ tiếp tục được dùng | Thiết kế refresh/restart có kiểm soát |
-| `.env` cũ còn trong Git history | Credential có thể vẫn bị lộ | Rotate password và kiểm tra lịch sử/artifact |
-| Không có owner/reference inventory | Khó xác định consumer khi rotation | Ghi owner, purpose, consumer và review date |
+| Resolver identity reads entire vault | Config substitution can fetch secrets of other services | Restrict permissions to exact resource |
+| Alias `current` lacks change alerts | Could be silently redirected | Approvals/audits and alerts on alias moves |
+| Application resolves only at startup | Stale credentials continue to be used | Design controlled refresh/restart |
+| Old `.env` remains in Git history | Credential may still be exposed | Rotate password and audit history/artifacts |
+| Missing owner/reference inventory | Hard to identify consumers during rotation | Record owner, purpose, consumer, and review date |
 
-Nhóm thu hồi password cũ, cấp credential mới, giới hạn workload identity chỉ đọc secret cụ thể, chuyển sang runtime SDK, bổ sung refresh strategy và audit. Kiểm thử staging xác nhận identity khác bị từ chối, reference không thể đổi sang secret của service khác và rotation được nhận trong thời gian mục tiêu.
+The team revoked the old password, issued a new credential, restricted the workload identity to reading only the specific secret, switched to the runtime SDK, and added a refresh strategy and auditing. Staging tests confirmed other identities were denied, references could not be pointed to other services' secrets, and rotations took effect within target SLAs.
 
-Ví dụ cho thấy việc chuyển secret value vào vault chỉ giải quyết một phần. Reference, identity, authorization, cache và consumer lifecycle cần được quản lý đồng bộ.
+This example shows that moving secret values into a vault solves only part of the problem. References, identities, authorization, caches, and consumer lifecycles must be managed together.
 
-## 35. Sai lầm thường gặp
+## 35. Common mistakes
 
-- **Coi reference là secret value:** đưa password vào field `secretRef` hoặc commit plaintext.
-- **Coi reference hoàn toàn công khai:** để lộ path tiết lộ tenant, service và môi trường.
-- **Dùng một resolver identity cho toàn hệ thống:** tăng blast radius và nguy cơ confused deputy.
-- **Dựa vào path để enforce quyền:** tên có `prod` không thay thế IAM policy.
-- **Cho user điều khiển secret path:** mở đường reference substitution.
-- **Dùng alias không có audit:** khó xác định version thực tế workload đã dùng.
-- **Pin version nhưng quên rotation:** workload tiếp tục dùng credential cũ.
-- **Dùng latest mà không hiểu cache:** các replica có thể nhận version khác nhau.
-- **Đưa secret vào command line hoặc debug log:** tạo thêm nơi rò rỉ.
-- **Coi Base64 là encryption:** Kubernetes Secret cần encryption at rest và RBAC.
-- **Cho external secret store dùng cluster-wide không giới hạn:** mở rộng quyền giữa namespace.
-- **Giả định sensitive trong IaC không lưu state:** state có thể vẫn chứa secret value.
-- **Không xử lý provider outage:** retry storm hoặc fallback sang credential sai.
-- **Không cập nhật consumer inventory:** rotation có thể làm dịch vụ ngừng hoạt động.
-- **Chỉ sửa reference sau incident:** quên rotate value và thu hồi identity đã bị lộ.
+- **Treating references as secret values:** putting passwords in `secretRef` fields or committing plaintext.
+- **Treating references as completely public:** exposing paths that disclose tenants, services, and environments.
+- **Using one resolver identity system-wide:** increases blast radius and confused deputy risks.
+- **Relying on paths to enforce permissions:** having `prod` in a name does not replace IAM policies.
+- **Letting users control secret paths:** opens paths to reference substitution.
+- **Using aliases without auditing:** makes it hard to know which version a workload actually used.
+- **Pinning versions while forgetting rotation:** workloads keep using stale credentials.
+- **Using `latest` without understanding caching:** replicas may receive differing versions.
+- **Putting secrets in command lines or debug logs:** creates additional leakage points.
+- **Treating Base64 as encryption:** Kubernetes Secrets need encryption at rest and RBAC.
+- **Giving external secret stores unrestricted cluster-wide permissions:** widens cross-namespace access.
+- **Assuming `sensitive` in IaC keeps values out of state:** state may still store secret values.
+- **Not handling provider outages:** causes retry storms or fallbacks to wrong credentials.
+- **Not updating consumer inventories:** rotation can cause service outages.
+- **Fixing only the reference after an incident:** forgetting to rotate values and revoke exposed identities.
 
-## 36. Checklist quản lý secret reference
+## 36. Secret reference management checklist
 
-- [ ] Secret value được lưu trong secret manager/vault hoặc cơ chế quản lý bí mật phù hợp.
-- [ ] Reference và secret value được phân biệt trong schema, tài liệu và inventory.
-- [ ] Reference có canonical form, provider, namespace, path, key và version rõ ràng.
-- [ ] Reference không chứa secret value, token hoặc credential xác thực.
-- [ ] Mỗi reference có owner, purpose, consumer và environment.
-- [ ] Workload dùng identity riêng hoặc theo trust boundary rõ ràng.
-- [ ] Authorization giới hạn theo resource/key và action tối thiểu.
-- [ ] Dev, staging, production và tenant được phân tách bằng policy.
-- [ ] Config writer không thể tùy ý chuyển reference sang resource ngoài scope.
-- [ ] Parser validate scheme, path, key, version và canonicalization.
-- [ ] Version/alias strategy và rotation behavior được xác định.
-- [ ] Consumer refresh hoặc restart an toàn khi secret thay đổi.
-- [ ] Dynamic credential có TTL, renewal và expiry handling.
-- [ ] Environment, file mount, sidecar và cache có permission/retention phù hợp.
-- [ ] Kubernetes Secret được bảo vệ bằng RBAC và encryption at rest.
-- [ ] External secret integration có namespace/store scope và identity phù hợp.
-- [ ] CI/CD và IaC không đưa secret value vào log, artifact hoặc state không bảo vệ.
-- [ ] Provider outage, throttling và fallback được kiểm thử.
-- [ ] Audit bao phủ reference change, identity, resolve, version và denied access.
-- [ ] Secret value không xuất hiện trong command line, debug log hoặc telemetry.
-- [ ] Có runbook revoke/rotate và xác định consumer khi reference sai.
-- [ ] Kiểm thử dùng provider sandbox/canary, không đọc secret production ngoài scope.
-- [ ] Inventory có evidence, review date, exception và lifecycle status.
+- [ ] Secret values are stored in a secret manager/vault or appropriate secret management mechanism.
+- [ ] References and secret values are separated in schemas, documentation, and inventories.
+- [ ] References have explicit canonical forms, providers, namespaces, paths, keys, and versions.
+- [ ] References contain no secret values, tokens, or authentication credentials.
+- [ ] Every reference has an owner, purpose, consumer, and environment.
+- [ ] Workloads use dedicated identities or explicit trust boundaries.
+- [ ] Authorization is scoped to minimal resources/keys and actions.
+- [ ] Dev, staging, production, and tenants are separated by policy.
+- [ ] Config writers cannot arbitrarily redirect references to out-of-scope resources.
+- [ ] Parsers validate schemes, paths, keys, versions, and canonicalization.
+- [ ] Version/alias strategies and rotation behaviors are defined.
+- [ ] Consumers refresh or restart safely when secrets change.
+- [ ] Dynamic credentials have TTL, renewal, and expiry handling.
+- [ ] Environments, file mounts, sidecars, and caches have proper permissions and retention.
+- [ ] Kubernetes Secrets are protected with RBAC and encryption at rest.
+- [ ] External secret integrations have proper namespace/store scopes and identities.
+- [ ] CI/CD and IaC do not leak secret values into logs, artifacts, or unprotected state.
+- [ ] Provider outages, throttling, and fallbacks are tested.
+- [ ] Audits cover reference changes, identities, resolutions, versions, and denied accesses.
+- [ ] Secret values never appear in command lines, debug logs, or telemetry.
+- [ ] Runbooks exist to revoke/rotate and identify consumers when references are wrong.
+- [ ] Tests use provider sandboxes/canaries without reading out-of-scope production secrets.
+- [ ] Inventories track evidence, review dates, exceptions, and lifecycle statuses.
 
-Secret reference là một thành phần cấu hình có thể quyết định workload được tiếp cận bí mật nào. Khi tổ chức chuẩn hóa reference, gắn nó với workload identity và resource-level authorization, kiểm soát thay đổi, version, rotation, cache và quá trình inject, secret manager có thể cung cấp credential đúng phạm vi mà không biến cấu hình thành đường vòng vượt quyền hoặc làm lộ bí mật.
+A secret reference is a configuration component that determines which secrets a workload can access. When organizations standardize references, bind them to workload identities and resource-level authorization, control changes, versions, rotation, caching, and injection processes, secret managers can supply properly scoped credentials without turning configuration into a privilege bypass or secret leakage path.

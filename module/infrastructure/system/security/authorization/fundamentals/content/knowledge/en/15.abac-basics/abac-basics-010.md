@@ -1,64 +1,64 @@
-# ABAC so với RBAC: chọn mô hình phân quyền theo vai trò hay thuộc tính?
+# ABAC vs. RBAC: choosing role-based or attribute-based authorization
 
-Giả sử An và Bình đều có role `editor` trong hệ thống quản lý tài liệu. Theo quy tắc RBAC cơ bản, cả hai có permission `document:update`. Tuy nhiên, An phụ trách dự án A, Bình phụ trách dự án B; tài liệu của dự án A chỉ cho người thuộc nhóm A chỉnh sửa, chưa bị khóa và vẫn nằm trong tenant đang làm việc. Nếu chỉ kiểm tra role `editor`, hệ thống có thể cho Bình sửa nhầm tài liệu A. **Attribute-Based Access Control (ABAC)** cho phép diễn đạt các điều kiện cụ thể đó bằng **thuộc tính của chủ thể, hành động, tài nguyên và ngữ cảnh**.
+Suppose An and Bình both hold the `editor` role in a document management system. Under basic RBAC rules, both hold the `document:update` permission. However, An is assigned to project A and Bình to project B; project A documents allow edits only by project A members, while unlocked, and within the active tenant. Checking only the `editor` role could let Bình mistakenly edit project A's document. **Attribute-Based Access Control (ABAC)** lets us express those specific conditions using **attributes of the subject, action, resource, and context**.
 
-**Role-Based Access Control (RBAC)** và **ABAC** đều nhằm trả lời câu hỏi **ai được thực hiện hành động nào trên tài nguyên nào**. Khác biệt chủ yếu nằm ở **căn cứ ra quyết định**: RBAC dùng các role và permission gắn với role, còn ABAC đánh giá policy dựa trên tổ hợp thuộc tính. Trên thực tế, nhiều sản phẩm kết hợp cả hai: **role định nghĩa quyền nền, thuộc tính giới hạn việc sử dụng quyền trên yêu cầu cụ thể**.
+Both **Role-Based Access Control (RBAC)** and **ABAC** answer **who may perform which action on which resource**. The primary difference lies in **the basis for the decision**: RBAC relies on roles and permissions attached to roles, whereas ABAC evaluates policies over combinations of attributes. In practice, many products combine both: **roles define baseline permissions, while attributes constrain how those permissions apply to a specific request**.
 
-Bài **ABAC so với RBAC** nằm trong chương **ABAC nền tảng** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Ta dùng mô hình **subject – action – resource – context**, phân biệt authentication với authorization, xem xét RBAC/ABAC theo đối tượng và tenant, thực thi ở server, quản trị policy, kiểm toán và kiểm thử lỗ hổng truy cập.
+The **ABAC vs. RBAC** lesson sits in the **ABAC Basics** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. We use the **subject – action – resource – context** model, distinguish authentication from authorization, examine object- and tenant-level RBAC/ABAC, server-side enforcement, policy governance, auditing, and access-control vulnerability testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích RBAC và ABAC bằng cùng một ví dụ, phân biệt **role**, **permission** và **attribute**.
-2. So sánh độ linh hoạt, tính dễ quản trị, sự phụ thuộc dữ liệu, tính dễ giải thích và rủi ro của hai mô hình.
-3. Chỉ ra trường hợp RBAC đơn thuần là đủ, trường hợp cần ABAC và lý do nên dùng **hybrid RBAC + ABAC**.
-4. Viết policy theo thuộc tính subject, action, resource, context với **ràng buộc tenant và đối tượng**.
-5. Thiết kế kiểm tra ở server, nguồn thuộc tính đáng tin cậy, xử lý lỗi **fail closed**, audit và ma trận kiểm thử các trường hợp vượt quyền.
+1. Explain RBAC and ABAC using the same example, distinguishing **role**, **permission**, and **attribute**.
+2. Compare flexibility, manageability, data dependencies, explainability, and operational risks of both models.
+3. Identify when pure RBAC suffices, when ABAC is needed, and why **hybrid RBAC + ABAC** is often preferred.
+4. Author policies over subject, action, resource, and context attributes with **tenant and object constraints**.
+5. Design server-side enforcement, trusted attribute sources, **fail closed** error handling, audits, and privilege-escalation test matrices.
 
-## 2. RBAC là gì?
+## 2. What is RBAC?
 
-**RBAC** (*Role-Based Access Control*) cấp quyền dựa trên vai trò. Quản trị viên gắn permission vào role, rồi gán role cho user trong phạm vi phù hợp:
+**RBAC** (*Role-Based Access Control*) grants access based on roles. Administrators attach permissions to roles, then assign roles to users within an appropriate scope:
 
 ```text
-User An  --được gán--> Role editor --chứa--> document:read
-                                      \----> document:update
+User An   --assigned--> Role editor --contains--> document:read
+                                     \----------> document:update
 
-User Bình --được gán--> Role viewer --chứa--> document:read
+User Bình --assigned--> Role viewer --contains--> document:read
 ```
 
-Với một ứng dụng đa tenant, phải nói rõ role **có hiệu lực ở đâu**: An có thể là `editor` tại `T1` nhưng chỉ là `viewer` tại `T2`. `editor` trong `T1` không tạo ra quyền `document:update` trên dữ liệu `T2`.
+In a multi-tenant application, you must specify **where** a role takes effect: An may be an `editor` in `T1` yet only a `viewer` in `T2`. An `editor` role in `T1` does not confer `document:update` on `T2` data.
 
-Một phép kiểm tra RBAC nền đơn giản:
+A simple baseline RBAC check:
 
 ```text
 hasPermission(subject, "document:update", tenantOf(resource))
-= tồn tại một role assignment đang hiệu lực trong tenant đó
-  mà role có permission "document:update".
+= there exists an active role assignment in that tenant
+  whose role includes permission "document:update".
 ```
 
-**Ưu điểm:** phù hợp cơ cấu nhiệm vụ ổn định như `viewer`, `editor`, `finance_approver`; cấp quyền hàng loạt dễ, tương đối dễ giải thích và kiểm toán. **Giới hạn:** chỉ biết permission từ role chưa đủ phân biệt chủ sở hữu của một bản ghi, trạng thái tài liệu, bộ phận, độ nhạy cảm hoặc thời gian MFA.
+**Strengths:** fits stable job functions such as `viewer`, `editor`, and `finance_approver`; easy bulk provisioning, relatively easy to explain and audit. **Limitations:** role-derived permissions alone cannot distinguish record ownership, document state, department, sensitivity, or MFA recency.
 
-### 2.1. Role có permission không tự chứng minh quyền đối tượng
+### 2.1. A role holding a permission does not prove object-level access
 
-Ví dụ `editor` được cấp `document:update`. Nếu yêu cầu là sửa `DOC-42` của tenant khác hoặc tài liệu đang bị khóa, việc cho phép chỉ vì thấy role `editor` tạo ra nguy cơ **IDOR/BOLA** và truy cập xuyên tenant. Một hệ thống dựa trên RBAC hoàn toàn vẫn **có thể** bổ sung các kiểm tra đối tượng ở code, nhưng lúc ấy quyết định thực tế đã vượt ngoài phép đối chiếu role-permission thuần túy.
+Suppose `editor` is granted `document:update`. If a request targets `DOC-42` belonging to another tenant or a locked document, allowing it merely upon seeing `editor` introduces **IDOR/BOLA** and cross-tenant exposure risks. An RBAC-based system **can** add object checks in application code, at which point the actual decision has moved beyond pure role-permission matching.
 
-### 2.2. Khi nào RBAC đơn giản là phù hợp?
+### 2.2. When is simple RBAC appropriate?
 
-RBAC thường đủ làm **lớp cấp quyền nền** cho thao tác có phạm vi dễ định nghĩa, chẳng hạn ai được mở trang quản trị nội bộ hoặc ai được thao tác trong một ứng dụng không có phân quyền theo bản ghi. Ngay cả khi dùng RBAC, hệ thống vẫn phải thực hiện authentication, kiểm tra hiệu lực assignment, tenant và deny-by-default.
+RBAC often works well as a **baseline authorization layer** for operations with clean boundaries, such as who may open an internal admin page or operate in an app without per-record access control. Even with RBAC, the system must still enforce authentication, assignment validity, tenant boundaries, and deny-by-default.
 
-## 3. ABAC là gì?
+## 3. What is ABAC?
 
-**ABAC** (*Attribute-Based Access Control*) đánh giá policy dùng thuộc tính của nhiều thành phần trong **một yêu cầu cụ thể**:
+**ABAC** (*Attribute-Based Access Control*) evaluates policies using attributes across multiple components of **a specific request**:
 
-| Nhóm thuộc tính | Ví dụ | Vai trò trong quyết định |
+| Attribute group | Examples | Role in the decision |
 | --- | --- | --- |
-| **Subject** | `id`, `tenantMembership`, `department`, `projectIds`, `clearance`, trạng thái tài khoản | Người gọi là ai và có quan hệ công việc nào? |
-| **Action** | `document:read`, `document:update`, `invoice:approve`, mức rủi ro operation | Hành vi đang yêu cầu là gì? |
-| **Resource** | `tenantId`, `ownerId`, `projectId`, `classification`, `status`, `locked` | Đối tượng nào bị tác động và có đặc tính gì? |
-| **Environment/context** | Thời gian server, bằng chứng MFA, trạng thái phiên, nguồn truy cập đáng tin cậy | Điều kiện hiện tại có đáp ứng chính sách? |
+| **Subject** | `id`, `tenantMembership`, `department`, `projectIds`, `clearance`, account status | Who is the caller and what work relationships do they have? |
+| **Action** | `document:read`, `document:update`, `invoice:approve`, operation risk level | What operation is being requested? |
+| **Resource** | `tenantId`, `ownerId`, `projectId`, `classification`, `status`, `locked` | Which object is targeted and what are its properties? |
+| **Environment/context** | Server clock, MFA evidence, session state, trusted access source | Do current conditions satisfy policy? |
 
-Một policy ABAC mẫu cho thao tác sửa:
+Sample ABAC policy for edits:
 
 ```text
 ALLOW document:update IF
@@ -72,45 +72,45 @@ ALLOW document:update IF
 OTHERWISE DENY
 ```
 
-Trong ví dụ, cùng một user có thể **được sửa tài liệu của dự án A** nhưng **không được sửa tài liệu dự án B** dù không thay đổi role. Khi tài liệu chuyển sang trạng thái `published`, quyết định cũng đổi mà không cần tạo thêm role mới.
+In this example, the same user may **edit project A documents** yet **not project B documents** without any role change. When a document transitions to `published`, the decision also flips without creating a new role.
 
-**ABAC không đồng nghĩa chỉ kiểm tra thuộc tính do client gửi.** `subject.editableProjectIds` phải được xác minh từ nguồn quản lý membership; `resource.tenantId`, `projectId`, `status` phải đến từ repository server; thời điểm hiện tại và MFA phải có nguồn đáng tin cậy. Nếu thuộc tính bắt buộc thiếu hoặc sai schema, không tự suy ra `true`.
+**ABAC does not mean blindly checking client-sent attributes.** `subject.editableProjectIds` must be verified from a membership source; `resource.tenantId`, `projectId`, and `status` must come from the server repository; current time and MFA must come from trusted sources. If required attributes are missing or fail schema checks, never default to `true`.
 
-### 3.1. Mô hình so sánh bằng cùng một yêu cầu
+### 3.1. Comparing both models on the same request
 
 ```mermaid
 flowchart TD
-    A[An yêu cầu sửa DOC-42] --> B{RBAC: có role editor và permission update?}
-    B -->|Không| X[DENY]
-    B -->|Có| C{ABAC: tenant, project, trạng thái và context hợp lệ?}
-    C -->|Không| X
-    C -->|Có| D[ALLOW]
+    A[An requests to edit DOC-42] --> B{RBAC: has editor role and update permission?}
+    B -->|No| X[DENY]
+    B -->|Yes| C{ABAC: valid tenant, project, state, and context?}
+    C -->|No| X
+    C -->|Yes| D[ALLOW]
 ```
 
-Đây là mô hình **hybrid RBAC + ABAC**. Nếu dùng RBAC độc lập, sau bước kiểm tra permission có thể chưa đủ điều kiện an toàn để kết luận `ALLOW`. Nếu dùng ABAC độc lập, policy có thể quyết định qua thuộc tính công việc mà không cần bảng role-permission, nhưng vẫn phải kiểm soát rõ nguồn dữ liệu và ngữ nghĩa cho phép.
+This is a **hybrid RBAC + ABAC** model. With standalone RBAC, passing the permission check may not satisfy all safety conditions required for `ALLOW`. With standalone ABAC, policies can decide directly from work attributes without role-permission tables, though data provenance and allow semantics must still be tightly controlled.
 
-## 4. Bảng so sánh RBAC và ABAC
+## 4. Comparison table: RBAC vs. ABAC
 
-| Tiêu chí | RBAC | ABAC |
+| Criterion | RBAC | ABAC |
 | --- | --- | --- |
-| **Căn cứ chính** | Role assignment và permission gắn role | Policy điều kiện trên subject, action, resource, context |
-| **Cấp quyền theo chức năng** | Rất thuận tiện: `viewer`, `editor`, `approver` | Có thể biểu diễn theo thuộc tính chức năng, nhưng phức tạp hơn nếu chỉ cần vài role |
-| **Giới hạn từng bản ghi** | Cần ACL hoặc điều kiện bổ sung ngoài role nền | Biểu đạt trực tiếp qua `ownerId`, `projectId`, `classification`, tenant |
-| **Giới hạn theo trạng thái và thời điểm** | Không phải thế mạnh của phép gán role-permission đơn thuần | Diễn đạt qua policy `status`, `locked`, MFA, thời gian |
-| **Thêm ngoại lệ theo ngữ cảnh** | Dễ dẫn đến nhiều role hoặc kiểm tra rải rác trong code | Linh hoạt, không nhất thiết sinh role mới cho mỗi tổ hợp |
-| **Quản trị ban đầu** | Dễ hình dung đối với tổ chức có nhóm nhiệm vụ rõ | Cần catalog thuộc tính, data ownership, policy và kiểm thử |
-| **Giải thích quyết định** | Thường dễ truy vết qua `user → role → permission` | Cần chỉ ra điều kiện nào đạt/không đạt, nguồn và phiên bản thuộc tính |
-| **Dữ liệu runtime** | Phụ thuộc role/membership và hiệu lực grant | Phụ thuộc thêm nhiều thuộc tính subject/resource/environment và độ tươi |
-| **Rủi ro vận hành** | Role quá rộng, role explosion, privilege creep | Attribute poisoning, dữ liệu thiếu/stale, policy phức tạp hoặc mâu thuẫn |
-| **Mở rộng cho tenant đa dạng** | Gắn role theo tenant; điều kiện đặc biệt có thể khó quản lý | Dễ mô tả chính sách khác nhau theo thuộc tính tenant/resource nếu thiết kế đúng |
+| **Primary basis** | Role assignments and role-bound permissions | Conditional policies over subject, action, resource, and context |
+| **Functional access control** | Very convenient: `viewer`, `editor`, `approver` | Expressible via functional attributes, though heavier if only a few roles suffice |
+| **Per-record constraints** | Requires ACLs or extra checks outside baseline roles | Expressed directly via `ownerId`, `projectId`, `classification`, tenant |
+| **State- and time-based limits** | Not a natural strength of plain role-permission assignments | Expressed via policy over `status`, `locked`, MFA, time |
+| **Adding contextual exceptions** | Tends to cause role proliferation or scattered code checks | Flexible without minting a new role per combination |
+| **Initial governance** | Easy to grasp for organizations with clear job groups | Requires attribute catalog, data ownership, policies, and testing |
+| **Decision explainability** | Typically straightforward trace: `user → role → permission` | Must show which conditions passed/failed and attribute sources/versions |
+| **Runtime data dependencies** | Depends on roles/memberships and grant validity | Also depends on subject/resource/environment attributes and freshness |
+| **Operational risks** | Over-broad roles, role explosion, privilege creep | Attribute poisoning, missing/stale data, complex or conflicting policies |
+| **Multi-tenant scaling** | Tenant-scoped roles; per-tenant variations can grow unwieldy | Cleanly expresses per-tenant/resource policy rules when well-designed |
 
-**Không có mô hình nào tự động an toàn hơn trong mọi trường hợp.** RBAC triển khai đúng với ranh giới tài nguyên có thể an toàn; ABAC triển khai sai với thuộc tính do client tự khai có thể nguy hiểm hơn. Kết quả phụ thuộc vào **độ đúng của policy, nguồn dữ liệu và việc thực thi ở server**.
+**Neither model is automatically safer in all cases.** Properly implemented RBAC with resource boundaries can be secure; poorly implemented ABAC using client-asserted attributes can be far riskier. Safety depends on **policy correctness, data sources, and server-side enforcement**.
 
-## 5. Ví dụ minh họa xuyên suốt: hai editor, hai dự án
+## 5. Running example: two editors, two projects
 
-Giả sử tenant `T1` có dự án `A` và `B`. An và Bình đều có role `editor` trong `T1`. An phụ trách dự án `A`; Bình phụ trách dự án `B`.
+Suppose tenant `T1` has projects `A` and `B`. An and Bình both hold the `editor` role in `T1`. An oversees project `A`; Bình oversees project `B`.
 
-| Tài liệu | Tenant | Dự án | Owner | Trạng thái |
+| Document | Tenant | Project | Owner | Status |
 | --- | --- | --- | --- | --- |
 | `DOC-A1` | `T1` | `A` | An | `draft` |
 | `DOC-A2` | `T1` | `A` | Bình | `draft` |
@@ -118,37 +118,37 @@ Giả sử tenant `T1` có dự án `A` và `B`. An và Bình đều có role `e
 | `DOC-A3` | `T1` | `A` | An | `published` |
 | `DOC-C1` | `T2` | `A` | An | `draft` |
 
-Chính sách nghiệp vụ minh họa: role `editor` cho permission `document:update` trong tenant đang được cấp; nhưng thao tác sửa chỉ được phép khi user là **thành viên dự án có quyền sửa**, tài liệu ở trạng thái `draft`, chưa khóa, và không vượt tenant. Không bắt buộc phải là owner trong policy này, do hai thành viên dự án có thể cùng biên tập.
+Illustrative business policy: the `editor` role grants `document:update` within its assigned tenant; however, editing is permitted only when the user is a **project member with edit rights**, the document is `draft`, unlocked, and within the tenant. Ownership is not mandatory in this policy, allowing project teammates to collaborate.
 
-| Yêu cầu | Chỉ xét role `editor` trong `T1` | RBAC + ABAC đầy đủ | Lý do |
+| Request | Role `editor` in `T1` only | Full RBAC + ABAC | Reason |
 | --- | --- | --- | --- |
-| An sửa `DOC-A1` | Quyền nền có | **ALLOW** | Đúng tenant, có quyền dự án A, draft |
-| An sửa `DOC-A2` | Quyền nền có | **ALLOW** | Khác owner nhưng được phân công dự án A |
-| An sửa `DOC-B1` | Quyền nền có | **DENY** | Không có quyền sửa dự án B |
-| An sửa `DOC-A3` | Quyền nền có | **DENY** | Đã `published` |
-| An sửa `DOC-C1` | Không có permission theo `T2` | **DENY** | Role ở `T1` không áp dụng `T2` |
-| Bình sửa `DOC-B1` | Quyền nền có | **ALLOW** | Đúng dự án B, draft |
+| An edits `DOC-A1` | Baseline permission present | **ALLOW** | Right tenant, project A permission, draft |
+| An edits `DOC-A2` | Baseline permission present | **ALLOW** | Different owner, yet assigned to project A |
+| An edits `DOC-B1` | Baseline permission present | **DENY** | Lacks edit permission on project B |
+| An edits `DOC-A3` | Baseline permission present | **DENY** | Already `published` |
+| An edits `DOC-C1` | No permission in `T2` | **DENY** | `T1` role does not apply in `T2` |
+| Bình edits `DOC-B1` | Baseline permission present | **ALLOW** | Right project B, draft |
 
-Ở đây, **owner** và **project membership** là hai quan hệ khác nhau. Không phải tài liệu nào của người khác cũng bị cấm sửa: chính sách ABAC quyết định ai được cộng tác trên tài liệu. Ngược lại, chỉ có `ownerId` khớp cũng không cho phép vượt tenant hoặc bỏ qua trạng thái `published`.
+Here, **owner** and **project membership** are distinct relationships. Not every document owned by someone else is off-limits: ABAC policy defines who may collaborate. Conversely, matching `ownerId` alone never justifies crossing tenants or bypassing `published` state.
 
-### 5.1. Trường hợp ABAC còn quan trọng hơn role
+### 5.1. When ABAC matters even more than roles
 
-Giả sử hệ thống bổ sung trường `classification` (`standard`/`restricted`) và yêu cầu muốn export bản `restricted` phải có cấp độ bảo mật được xác minh. Tạo nhiều role như `editor_A_restricted_night_shift` cho mỗi điều kiện sẽ làm bùng nổ số role. Có thể giữ role chức năng và biểu đạt thuộc tính/ràng buộc trong policy, chẳng hạn:
+Suppose the system adds a `classification` field (`standard`/`restricted`) and requires verified security clearance to export `restricted` documents. Creating dedicated roles like `editor_A_restricted_night_shift` for every combination causes role explosion. Instead, keep functional roles and express attribute constraints in policy, for example:
 
 ```text
 ALLOW document:export WHEN
-    subject có permission document:export trong resource.tenantId
-    AND subject được đọc resource
+    subject has document:export permission in resource.tenantId
+    AND subject may read resource
     AND subject.clearance >= resource.requiredClearance
     AND subject.mfaVerifiedRecently = true
     AND resource.exportAllowed = true
 ```
 
-Các thuộc tính `clearance`, `requiredClearance` và bằng chứng MFA phải có **quy tắc so sánh, nguồn quản trị và thời gian hiệu lực rõ ràng**. Không tự giả định rằng `restricted` luôn chỉ cần so sánh chuỗi hoặc chỉ cần một MFA gần đây.
+`clearance`, `requiredClearance`, and MFA evidence must have **explicit comparison rules, authoritative sources, and validity windows**. Never assume `restricted` always reduces to a simple string comparison or a single recent MFA check.
 
-## 6. Kết hợp RBAC và ABAC theo cách không mở rộng quyền
+## 6. Combining RBAC and ABAC without widening access
 
-Một cách phổ biến là dùng phép giao điều kiện:
+A common pattern uses conjunction (AND) of conditions:
 
 ```text
 ALLOW = HasRolePermission
@@ -157,20 +157,20 @@ ALLOW = HasRolePermission
         AND ResourceStateAllowed
         AND EnvironmentRequirementsSatisfied
 
-Mọi điều kiện bắt buộc không đạt hoặc không thể xác minh -> DENY / chặn
+Any required condition unmet or unverifiable -> DENY / block
 ```
 
-**Cảnh báo về toán tử OR:** Biểu thức `hasRolePermission(...) OR abacCondition(...)` có thể khiến một nhánh bỏ qua ranh giới tenant hoặc chính sách cấm của nhánh kia. OR chỉ phù hợp khi mỗi nhánh cấp quyền được **chủ động định nghĩa**, tự đáp ứng đầy đủ các bất biến bảo mật bắt buộc; không dùng OR chỉ để tăng tỷ lệ cho phép.
+**Warning about the OR operator:** `hasRolePermission(...) OR abacCondition(...)` can let one branch bypass tenant boundaries or the other branch's restrictions. OR is safe only when each allow branch is **intentionally defined** and independently satisfies all mandatory security invariants—never use OR merely to raise allow rates.
 
-Ví dụ sai:
+Faulty example:
 
 ```ts
-// KHÔNG AN TOÀN: role editor là đủ để bỏ qua tenant và object policy.
+// UNSAFE: editor role alone bypasses tenant and object policy.
 return subject.roles.includes("editor") ||
   (subject.tenantId === document.tenantId && subject.id === document.ownerId);
 ```
 
-Ví dụ tốt hơn cho trường hợp biên tập theo dự án:
+Better example for project-based editing:
 
 ```text
 sameTenant AND hasRolePermission("document:update")
@@ -178,11 +178,11 @@ AND canEditProject(resource.projectId)
 AND resource.status = draft AND NOT resource.locked
 ```
 
-**Quy tắc `DENY` tường minh và thuật toán kết hợp policy** cần được thiết kế riêng nếu có nhiều bộ policy (deny-overrides, first-applicable, biểu thức conjunction...). Quyền từ role hoặc thuộc tính không được tự thắng một ràng buộc cấm bắt buộc như không vượt tenant.
+**Explicit `DENY` rules and policy combining algorithms** need dedicated design when multiple policies exist (deny-overrides, first-applicable, conjunctions, etc.). Role or attribute permissions must never automatically override mandatory prohibitions like tenant isolation.
 
-## 7. Ví dụ TypeScript: cùng yêu cầu, hai phép đánh giá
+## 7. TypeScript example: same request, two evaluations
 
-Ví dụ sau đặt một **RBAC baseline** cạnh **hybrid RBAC + ABAC**. Mô hình tối giản dùng `viewer` và `editor` với permission theo tenant; hệ thống thật có thể có nhiều role, ACL, deny rule và nguồn dữ liệu khác.
+The following places an **RBAC baseline** alongside **hybrid RBAC + ABAC**. This minimal model uses `viewer` and `editor` with tenant-scoped permissions; production systems may involve more roles, ACLs, deny rules, and attribute sources.
 
 ```ts
 type Action = "document:read" | "document:update";
@@ -224,8 +224,8 @@ function getMembership(subject: Subject, tenantId: string): Membership | null {
   return subject.memberships.find(m => m.active && m.tenantId === tenantId) ?? null;
 }
 
-// Chỉ xét role-permission nền. KHÔNG dùng hàm này làm điểm kiểm tra cuối
-// cho API đọc/sửa tài liệu khi hệ thống cần project/object/tenant policy.
+// Evaluates baseline role-permission only. NEVER use this as the final check
+// for document read/update APIs when project/object/tenant policies apply.
 function hasRbacPermission(
   subject: Subject,
   action: Action,
@@ -252,8 +252,8 @@ function authorizeWithRbacAndAbac(
   }
   if (resource.status === "archived") return deny("DOCUMENT_ARCHIVED");
 
-  // Chính sách đọc minh họa: tài liệu tenant được đọc bởi người có read;
-  // tài liệu private chỉ người sở hữu có permission read mới được xem.
+  // Illustrative read policy: tenant-visible docs are readable with read permission;
+  // private docs are viewable only by the owner with read permission.
   if (action === "document:read") {
     if (resource.visibility !== "tenant" && resource.ownerId !== subject.id) {
       return deny("PRIVATE_OBJECT_ACCESS_DENIED");
@@ -261,7 +261,7 @@ function authorizeWithRbacAndAbac(
     return { effect: "ALLOW" };
   }
 
-  // Quyền sửa dùng thuộc tính dự án thay vì chỉ role editor.
+  // Edit permission uses project attribute rather than editor role alone.
   if (action === "document:update") {
     if (!membership.editableProjectIds.includes(resource.projectId)) {
       return deny("PROJECT_ACCESS_DENIED");
@@ -276,9 +276,9 @@ function authorizeWithRbacAndAbac(
 }
 ```
 
-**Giải thích:** `hasRbacPermission()` chỉ chứng minh user có quyền nền `document:update` **trong tenant của tài liệu**. `authorizeWithRbacAndAbac()` tiếp tục xét dự án và trạng thái khi sửa. Một user có role `editor` không thuộc dự án B sẽ bị từ chối sửa `DOC-B1` dù RBAC baseline trả `true`.
+**Explanation:** `hasRbacPermission()` proves only that the user holds baseline `document:update` **in the document's tenant**. `authorizeWithRbacAndAbac()` further checks project and state for edits. An `editor` outside project B will be denied edits to `DOC-B1` even though the RBAC baseline returns `true`.
 
-### 7.1. Thử các tình huống
+### 7.1. Testing scenarios
 
 ```ts
 const an: Subject = {
@@ -295,7 +295,7 @@ const doc: Document = {
 };
 
 hasRbacPermission(an, "document:update", doc);
-// true: role editor trong T1 chứa permission document:update.
+// true: editor role in T1 includes document:update permission.
 
 authorizeWithRbacAndAbac(an, "document:update", doc);
 // { effect: "ALLOW" }
@@ -310,55 +310,55 @@ authorizeWithRbacAndAbac(an, "document:update", { ...doc, tenantId: "T2" });
 // { effect: "DENY", reason: "NO_ACTIVE_TENANT_MEMBERSHIP" }
 ```
 
-**Giả định bảo mật:** `Subject` và `Document` phải được tạo từ các nguồn **server đã xác minh**, không từ dữ liệu người gọi có thể tự sửa. Trong triển khai thật, nếu ứng dụng cho user **nhiều role** trong cùng tenant thì phải định nghĩa cách kết hợp các role hợp lệ, chứ không tùy ý lấy role đầu tiên. Mô hình này chỉ minh họa phép so sánh RBAC/ABAC, không có nghĩa mọi ứng dụng nên cho mọi editor trong cùng dự án sửa bất kỳ tài liệu nào; nếu cần ràng buộc owner/ACL/classification, phải bổ sung vào policy.
+**Security assumptions:** `Subject` and `Document` must be constructed from **server-verified** sources, never from caller-modifiable input. In production, if a user can hold **multiple roles** in the same tenant, define how valid roles combine rather than arbitrarily picking the first one. This model only illustrates the RBAC/ABAC comparison and does not imply every app should let all project editors edit any document; add owner/ACL/classification constraints when required.
 
-### 7.2. Tại sao phải validate thuộc tính ở runtime?
+### 7.2. Why validate attributes at runtime?
 
-TypeScript type chỉ hỗ trợ kiểm tra trong quá trình phát triển. Dữ liệu từ JSON, database, cache hoặc message queue có thể sai schema trong runtime. Nếu `editableProjectIds` bị thiếu, không được coi đó là “tất cả dự án”; nếu `resource.tenantId` rỗng, không được bỏ qua tenant check.
+TypeScript types assist only during development. Data from JSON, databases, caches, or message queues can violate schemas at runtime. If `editableProjectIds` is missing, never treat it as “all projects”; if `resource.tenantId` is empty, never skip the tenant check.
 
 ```ts
-// KHÔNG AN TOÀN: nếu resource.tenantId thiếu, bỏ qua kiểm tra tenant.
+// UNSAFE: if resource.tenantId is missing, skips tenant check.
 if (!resource.tenantId || membership.tenantId === resource.tenantId) {
   return { effect: "ALLOW" };
 }
 
-// An toàn hơn: không cấp quyền khi thuộc tính bắt buộc không hợp lệ.
+// Safer: do not grant access when required attribute is invalid.
 if (typeof resource.tenantId !== "string" || !resource.tenantId) {
   return { effect: "DENY", reason: "INVALID_RESOURCE_TENANT" };
 }
 ```
 
-Đối với dịch vụ policy hỗ trợ `INDETERMINATE`, việc không đọc được dữ liệu hoặc không xác minh được schema có thể trả **INDETERMINATE**, nhưng **PEP phải chặn** chứ không chuyển thành `PERMIT`.
+For policy engines supporting `INDETERMINATE`, failing to read data or validate schemas may return **INDETERMINATE**, yet **the PEP must block** rather than converting it to `PERMIT`.
 
-## 8. PEP, PDP, PAP, PIP trong RBAC và ABAC
+## 8. PEP, PDP, PAP, and PIP in RBAC and ABAC
 
-Trong cả hai mô hình, server cần một **Policy Enforcement Point (PEP)** chặn và thực thi quyết định. **Policy Decision Point (PDP)** là nơi đánh giá policy; **Policy Administration Point (PAP)** quản lý policy/version; **Policy Information Point (PIP)** cung cấp thuộc tính tin cậy.
+In both models, the server needs a **Policy Enforcement Point (PEP)** to intercept and enforce decisions. The **Policy Decision Point (PDP)** evaluates policies; the **Policy Administration Point (PAP)** manages policies/versions; the **Policy Information Point (PIP)** provides trustworthy attributes.
 
-| Thành phần | Trong RBAC | Trong ABAC/hybrid |
+| Component | In RBAC | In ABAC / hybrid |
 | --- | --- | --- |
-| **PEP** | Chặn API khi không có permission phù hợp | Chặn API trừ khi mọi điều kiện RBAC+ABAC bắt buộc đạt |
-| **PDP** | Giải role assignment và permission | Đánh giá rule theo subject/action/resource/environment |
-| **PAP** | Quản lý role–permission mapping, quy tắc gán role | Quản lý các biểu thức điều kiện, scope, phiên bản và thuật toán kết hợp |
-| **PIP** | Cung cấp role/membership còn hiệu lực | Cung cấp thêm owner, project, classification, trạng thái, MFA, thời gian |
+| **PEP** | Blocks API calls lacking required permission | Blocks API calls unless all mandatory RBAC+ABAC conditions pass |
+| **PDP** | Resolves role assignments and permissions | Evaluates rules over subject/action/resource/environment |
+| **PAP** | Manages role–permission mappings and role-assignment rules | Manages condition expressions, scopes, versions, and combining algorithms |
+| **PIP** | Supplies active roles/memberships | Also supplies owner, project, classification, state, MFA, and time |
 
 ```mermaid
 flowchart TD
-    A[API request] --> B[Authentication: xác minh principal]
-    B --> C[PEP: xác định action và resource]
+    A[API request] --> B[Authentication: verify principal]
+    B --> C[PEP: identify action and resource]
     C --> D[PIP: membership, resource attributes, context]
     D --> E[PDP: RBAC + ABAC policy]
-    F[PAP: policy và version đã phát hành] --> E
-    E --> G{PERMIT hợp lệ?}
-    G -->|Không hoặc lỗi| H[PEP chặn, audit]
-    G -->|Có| I[PEP thực thi theo phạm vi và nghĩa vụ]
+    F[PAP: published policies and versions] --> E
+    E --> G{Valid PERMIT?}
+    G -->|No or error| H[PEP blocks, audits]
+    G -->|Yes| I[PEP executes within scope and obligations]
 ```
 
-Một PIP hoặc PDP lỗi có thể khiến ABAC không đánh giá được; **không được cho phép chỉ vì không lấy được `ownerId` hay `projectId`**. Với RBAC cũng tương tự: nếu không truy vấn được role/membership đang hiệu lực, không tự giả định có role `viewer` hoặc `admin`.
+A PIP or PDP failure can leave ABAC unable to evaluate; **never grant access simply because `ownerId` or `projectId` failed to load**. The same holds for RBAC: if active roles/memberships cannot be queried, never assume `viewer` or `admin`.
 
-### 8.1. API server phải kiểm tra thực tế, không chỉ ẩn nút UI
+### 8.1. API server must check on the backend, not merely hide UI buttons
 
 ```ts
-// Pseudocode: middleware, repository và audit do ứng dụng định nghĩa.
+// Pseudocode: middleware, repository, and audit defined by application.
 app.patch("/tenants/:tenantId/documents/:id", requireAuthentication,
   async (req, res) => {
     const principal = await identity.loadVerifiedSubject(req.auth.userId);
@@ -373,113 +373,113 @@ app.patch("/tenants/:tenantId/documents/:id", requireAuthentication,
     await auditDecision(req.auth.userId, resource.id, decision);
     if (decision.effect !== "ALLOW") return res.sendStatus(403);
 
-    // Chỉ sửa trường được phép, kiểm tra trạng thái tại thời điểm commit.
+    // Edit allowed fields only; verify state at commit time.
     return documents.updateDraftConditionally(resource, req.body, res);
   });
 ```
 
-Đây là **mã giả tích hợp**, không phải một service chạy độc lập. Dù API có endpoint `PATCH`, user không được tự sửa `tenantId`, `projectId`, `ownerId` hoặc trạng thái phê duyệt nếu các thuộc tính đó cần quy trình riêng. `updateDraftConditionally()` phải có allowlist field và kiểm tra đồng thời để ngăn **mass assignment** và **time-of-check to time-of-use (TOCTOU)**. Các API list/search/bulk, tải file, GraphQL, worker cũng cần cùng ranh giới kiểm tra.
+This is **integration pseudocode**, not a standalone service. Even on a `PATCH` endpoint, users must not be allowed to modify `tenantId`, `projectId`, `ownerId`, or approval state when those require separate workflows. `updateDraftConditionally()` needs a field allowlist and concurrency checks to prevent **mass assignment** and **time-of-check to time-of-use (TOCTOU)**. List/search/bulk APIs, file downloads, GraphQL, and background workers all require equivalent enforcement boundaries.
 
-## 9. Ưu điểm, hạn chế và rủi ro khi dùng ABAC
+## 9. Strengths, limitations, and risks of ABAC
 
-### 9.1. Vì sao ABAC giúp tránh role explosion?
+### 9.1. Why does ABAC prevent role explosion?
 
-Nếu tổ chức có 12 phòng ban, 5 mức dữ liệu và 3 môi trường, tạo role riêng cho từng tổ hợp có thể tạo ra nhiều role khó hiểu. Thay vì `editor_sales_restricted`, `editor_hr_standard`, `editor_finance_internal`, có thể dùng role `editor` và policy dựa trên `subject.department`, `resource.department`, `subject.clearance`, `resource.classification`.
+If an organization has 12 departments, 5 data sensitivity levels, and 3 environments, creating a dedicated role for every combination produces confusing role sprawl. Instead of `editor_sales_restricted`, `editor_hr_standard`, and `editor_finance_internal`, you can keep the `editor` role and write policies over `subject.department`, `resource.department`, `subject.clearance`, and `resource.classification`.
 
-**Nhưng không nên lạm dụng ABAC:** mỗi điều kiện bổ sung làm tăng yêu cầu thu thập/duy trì dữ liệu và khả năng xuất hiện lỗi. Với ứng dụng nhỏ có vài chức năng cố định, RBAC đơn giản cùng vài kiểm tra object-level có thể dễ vận hành hơn.
+**Yet do not overuse ABAC:** every added condition increases attribute collection/maintenance overhead and potential bug surface. For small apps with a few fixed capabilities, simple RBAC plus a few object-level checks may be easier to operate.
 
-### 9.2. Attribute poisoning: khi nguồn thuộc tính không đáng tin cậy
+### 9.2. Attribute poisoning: when attribute sources are untrusted
 
-Một lỗ hổng điển hình là dùng `req.body.department`, `X-Tenant-Id` hoặc `role` từ header client làm căn cứ **cho phép**. Kẻ tấn công có thể tự đổi thuộc tính để qua policy.
+A classic vulnerability is using `req.body.department`, `X-Tenant-Id`, or `role` from client headers as grounds to **allow** access. Attackers can forge those attributes to satisfy the policy.
 
-| Thuộc tính | Nguồn nên tin | Không nên tin như bằng chứng quyền |
+| Attribute | Source to trust | Do not trust as permission evidence |
 | --- | --- | --- |
-| `subject.id` | Principal đã được authentication xác thực | `userId` tự khai trong body |
-| `membership`, `role`, `projectIds` | IAM/directory, bảng membership/grant có kiểm soát | Header `X-Role`, `X-Project-Ids` của client |
-| `resource.tenantId`, `ownerId`, `classification` | Database/repository server | `tenantId`, `ownerId` trong payload sửa tài liệu |
-| Thời gian, MFA | Đồng hồ server, bằng chứng phiên/IdP đã kiểm chứng | `mfaFresh=true` từ client |
-| Chính sách có hiệu lực | PAP/policy registry được quản trị và version hóa | Cấu hình do người dùng gửi kèm request |
+| `subject.id` | Authentication-verified principal | Self-declared `userId` in body |
+| `membership`, `role`, `projectIds` | IAM/directory, controlled membership/grant tables | Client headers `X-Role`, `X-Project-Ids` |
+| `resource.tenantId`, `ownerId`, `classification` | Server database/repository | `tenantId`, `ownerId` inside edit payload |
+| Time, MFA | Server clock, verified session/IdP evidence | `mfaFresh=true` from client |
+| Active policy | Governed, versioned PAP/policy registry | Configuration sent along with user request |
 
-Hệ thống phải phân biệt **dữ liệu client yêu cầu** (ví dụ ID dự án mục tiêu) với **dữ liệu server xác minh** (user thực sự được tham gia dự án hay không).
+Systems must distinguish **client-requested parameters** (e.g., target project ID) from **server-verified facts** (whether the user actually belongs to that project).
 
-### 9.3. Dữ liệu stale và chi phí đánh giá
+### 9.3. Stale data and evaluation cost
 
-ABAC có thể cần nhiều thuộc tính hơn RBAC thuần, nên phải cân nhắc hiệu năng và độ mới: membership dự án bị thu hồi, classification thay đổi, tài liệu được khóa, MFA hết hạn. Nếu cache một quyết định `PERMIT`, key/TTL/invalidation phải xét subject, action, resource, tenant, policy version và các thuộc tính ảnh hưởng. Một `PERMIT` dựa trên phiên bản cũ không được mặc nhiên dùng sau thay đổi bảo mật.
+ABAC can require more attributes than pure RBAC, demanding attention to performance and freshness: revoked project memberships, changed classifications, locked documents, expired MFA. When caching a `PERMIT`, keys/TTLs/invalidation must account for subject, action, resource, tenant, policy version, and relevant attributes. A `PERMIT` computed on an old version must not automatically stay valid after security-relevant changes.
 
-Với thao tác ghi, kết quả đánh giá tại thời điểm `t1` có thể không còn đúng khi cập nhật DB tại `t2`. Transaction, optimistic concurrency, conditional update hoặc kiểm tra lại tại thời điểm commit giúp ngăn race condition. Không chỉ tối ưu bằng cách bỏ kiểm tra ở batch/background job.
+For writes, an evaluation valid at `t1` may no longer hold at DB update time `t2`. Transactions, optimistic concurrency, conditional updates, or commit-time re-checks prevent race conditions. Never optimize by skipping checks in batch or background jobs.
 
-### 9.4. Rule mâu thuẫn và khả năng giải thích
+### 9.4. Conflicting rules and explainability
 
-ABAC thường có nhiều rule: policy cho nhóm dự án, policy cấm export dữ liệu `restricted`, policy tenant, policy MFA. Cần định nghĩa rõ **thuật toán kết hợp**; không để một `PERMIT` từ rule dự án vượt một `DENY` bắt buộc từ policy bảo vệ dữ liệu.
+ABAC often involves multiple rules: project-team policies, policies forbidding export of `restricted` data, tenant policies, MFA policies. Define a clear **combining algorithm**; never let a project-rule `PERMIT` override a mandatory data-protection `DENY`.
 
-Audit nên nêu lý do `PROJECT_ACCESS_DENIED`, `TENANT_MISMATCH`, `MFA_REQUIRED`, `RESOURCE_LOCKED` và policy version, thay vì chỉ log `denied=true`. Tuy nhiên, không nên trả toàn bộ lý do nội bộ cho client nếu nó có thể tiết lộ tài nguyên private hoặc cấu trúc policy.
+Audits should record reasons like `PROJECT_ACCESS_DENIED`, `TENANT_MISMATCH`, `MFA_REQUIRED`, `RESOURCE_LOCKED`, and policy version rather than merely `denied=true`. However, avoid returning full internal reasons to clients if doing so leaks private resource existence or policy structure.
 
-## 10. Chọn RBAC, ABAC hay kết hợp?
+## 10. Choosing RBAC, ABAC, or hybrid?
 
-| Bối cảnh | Thiết kế thường phù hợp | Lý do |
+| Context | Usually suitable design | Reason |
 | --- | --- | --- |
-| Hệ thống vài nhóm công việc, action cố định | **RBAC nền** và kiểm tra đối tượng cần thiết | Dễ cấp role, ít policy động |
-| Nhiều dự án, người cùng role nhưng phạm vi dữ liệu khác nhau | **Hybrid RBAC + ABAC/ACL** | Role cấp quyền hành động, thuộc tính giới hạn dự án/đối tượng |
-| Dữ liệu phân loại nhạy cảm, MFA, thời điểm, trạng thái workflow | **Hybrid hoặc ABAC mạnh** | Quyết định phụ thuộc ngữ cảnh, không thể chỉ xét role |
-| Một số rule hoàn toàn dựa trên quan hệ thuộc tính | **ABAC** | Không cần sinh role cho mọi tổ hợp tài nguyên/ngữ cảnh |
-| Multi-tenant với role theo khách hàng | **RBAC theo tenant + kiểm tra tenant/resource** | Không áp role tenant này sang tenant khác |
-| Hệ thống có ACL chia sẻ tài liệu theo từng user | **RBAC/ABAC + ACL hoặc ReBAC phù hợp** | Quan hệ chia sẻ cụ thể không nhất thiết biến thành role mới |
+| System with few job roles and fixed actions | **Baseline RBAC** with necessary object checks | Easy role assignment, minimal dynamic policy |
+| Multiple projects where users share a role but differ in data scope | **Hybrid RBAC + ABAC/ACL** | Roles grant action capability; attributes scope projects/objects |
+| Sensitive classifications, MFA, time windows, workflow states | **Hybrid or strong ABAC** | Decisions depend on context, not role alone |
+| Rules driven entirely by attribute relationships | **ABAC** | Avoids minting roles for every resource/context combination |
+| Multi-tenant with per-customer roles | **Tenant-scoped RBAC + tenant/resource checks** | Prevents roles in one tenant from leaking to another |
+| Per-user document sharing ACLs | **RBAC/ABAC + ACL or suitable ReBAC** | Specific sharing links need not become new roles |
 
-**ReBAC** (*Relationship-Based Access Control*) mô tả quyền thông qua quan hệ giữa subject và resource (ví dụ member–project–document). Nó có thể bổ sung cho cả RBAC và ABAC. Không cần đưa mọi vấn đề quan hệ đối tượng vào role; quan trọng là mô hình có ngữ nghĩa rõ và có thể kiểm tra nhất quán ở server.
+**ReBAC** (*Relationship-Based Access Control*) models permissions via relationships between subjects and resources (e.g., member–project–document). It can complement both RBAC and ABAC. You do not need to force every object-relationship problem into roles; what matters is a model with crisp semantics that can be checked consistently on the server.
 
-### 10.1. Lộ trình chuyển từ RBAC đơn giản sang hybrid
+### 10.1. Migration path from simple RBAC to hybrid
 
-1. **Liệt kê action và role đang cấp:** `document:read`, `document:update`, `document:export`, `role:assign`, ...; tìm role quá rộng.
-2. **Xác định điều kiện ngoài role:** tenant, owner, project membership, classification, trạng thái, MFA, thời hạn.
-3. **Chọn nguồn dữ liệu có thẩm quyền:** PIP/repository nào trả các thuộc tính, ai được thay đổi chúng, độ mới cần đạt.
-4. **Viết policy và deny-by-default:** role permission là điều kiện nền; điều kiện object/tenant là rào bảo mật bắt buộc.
-5. **So sánh quyết định cũ/mới:** trong môi trường test hoặc shadow evaluation có kiểm soát; rà soát mọi thay đổi `ALLOW → DENY` và đặc biệt `DENY → ALLOW`.
-6. **Phát hành có version và cập nhật PEP/PDP:** kiểm soát phân phối policy, cache và sự thay đổi quyền đang hiệu lực.
-7. **Kiểm thử, audit và rà soát định kỳ:** test case tích cực/tiêu cực, lỗi thuộc tính, truy cập chéo tenant, thu hồi, TOCTOU, bulk và job nền.
+1. **Inventory existing actions and granted roles:** `document:read`, `document:update`, `document:export`, `role:assign`, ...; identify overly broad roles.
+2. **Identify conditions beyond roles:** tenant, owner, project membership, classification, state, MFA, expiration.
+3. **Select authoritative data sources:** which PIPs/repositories serve attributes, who may modify them, and required freshness.
+4. **Author policies and deny-by-default:** role permissions act as baseline conditions; object/tenant constraints act as mandatory security barriers.
+5. **Compare old vs. new decisions:** in test or controlled shadow evaluation; review every `ALLOW → DENY` flip and especially `DENY → ALLOW`.
+6. **Release with versioning and update PEP/PDP:** govern policy rollout, caching, and live permission transitions.
+7. **Test, audit, and review periodically:** positive/negative cases, attribute failures, cross-tenant attempts, revocations, TOCTOU, bulk, and background jobs.
 
-**Tránh “nâng cấp” bằng cách chỉ thêm `if (resource.projectId)` trước khi dùng role cũ.** Điều kiện sai hoặc thiếu dữ liệu có thể làm lỗ hổng nghiêm trọng hơn. Mọi nhánh phải có semantics rõ ràng, kiểm chứng giá trị ở runtime và xác định hành động khi không đủ dữ liệu.
+**Avoid “upgrading” merely by slapping `if (resource.projectId)` in front of old role checks.** Faulty conditions or missing data can worsen vulnerabilities. Every branch needs clear semantics, runtime validation, and defined behavior when data is insufficient.
 
-## 11. Ma trận kiểm thử RBAC so với ABAC
+## 11. Test matrix: RBAC vs. ABAC
 
-| Ca kiểm thử | Role/permission | Thuộc tính/ngữ cảnh | Kết quả hybrid |
+| Test case | Role/permission | Attributes/context | Hybrid outcome |
 | --- | --- | --- | --- |
-| Editor dự án A sửa bản nháp A | Có `document:update` | Đúng tenant, thuộc dự án, draft | **ALLOW** |
-| Editor dự án A sửa bản nháp B | Có `document:update` | Không có quyền dự án B | **DENY** |
-| Editor dự án A sửa bản đã published | Có `document:update` | `status=published` | **DENY** |
-| Viewer trong tenant sửa tài liệu mình sở hữu | Không có `document:update` | Owner trùng user | **DENY** |
-| Editor của T1 sửa tài liệu T2 | Role chỉ thuộc T1 | `resource.tenantId=T2` | **DENY** |
-| Editor inactive | Role từng được cấp | `subject.active=false` | **DENY** |
-| User bị gỡ khỏi dự án | Role editor còn đó | Membership dự án không còn | **DENY** |
-| User thiếu role editor nhưng nằm trong dự án A | Không có permission update | Dự án đúng | **DENY** theo hybrid đã định nghĩa |
-| Tài liệu private của người khác | Có permission read | Owner khác, visibility private | **DENY** |
-| Editor sửa dự án A đang khóa | Có permission update | `locked=true` | **DENY** |
-| PIP không tải được projectIds | Có permission update | Không biết quyền dự án | **Không thực thi** (fail closed) |
-| Thiếu `resource.tenantId` | Có role editor | Thuộc tính bắt buộc sai schema | **Không thực thi** |
-| Header giả mạo role editor | Viewer thật | Header client khai `editor` | **DENY** |
-| Body giả mạo ownerId | Có role nhưng không có quyền đối tượng | Client thay `ownerId` | **DENY** |
-| Cập nhật role/attribute | Token/cache còn dữ liệu cũ | Quyền bị thu hồi | Không dùng permit stale trái chính sách |
-| Export tài liệu restricted | Có permission export | Chính sách classification cấm | **DENY** |
-| MFA quá cũ | Có permission export | Bằng chứng MFA không đạt ngưỡng | **DENY** |
-| Action mới chưa cấp | Role cũ không chứa action | Resource hợp lệ | **DENY** theo mặc định |
-| API bỏ PEP | Role và attribute policy đều đúng | Endpoint gọi thẳng repository | Integration test phải phát hiện bypass |
-| Bulk operation trộn tenant | Có role tại T1 | Có tài liệu của T2 trong danh sách | Không trả/sửa dữ liệu trái quyền |
-| TOCTOU | Có permit khi bản nháp chưa khóa | DB khóa tài liệu trước commit | Conditional update/transaction chặn ghi |
+| Project A editor edits A draft | Has `document:update` | Right tenant, project member, draft | **ALLOW** |
+| Project A editor edits B draft | Has `document:update` | Lacks project B permission | **DENY** |
+| Project A editor edits published doc | Has `document:update` | `status=published` | **DENY** |
+| Tenant viewer edits own document | Lacks `document:update` | Owner matches user | **DENY** |
+| T1 editor edits T2 document | Role scoped to T1 only | `resource.tenantId=T2` | **DENY** |
+| Inactive editor | Role previously assigned | `subject.active=false` | **DENY** |
+| User removed from project | Editor role still present | Project membership gone | **DENY** |
+| User lacks editor role but is in project A | Lacks update permission | Right project | **DENY** under defined hybrid |
+| Another user's private document | Has read permission | Different owner, private visibility | **DENY** |
+| Editor edits locked project A doc | Has update permission | `locked=true` | **DENY** |
+| PIP fails to load `projectIds` | Has update permission | Project access unknown | **Do not execute** (fail closed) |
+| Missing `resource.tenantId` | Has editor role | Required attribute fails schema | **Do not execute** |
+| Spoofed editor role header | Real viewer | Client header asserts `editor` | **DENY** |
+| Spoofed `ownerId` in body | Has role, lacks object permission | Client alters `ownerId` | **DENY** |
+| Role/attribute updated | Token/cache holds stale data | Permission revoked | Never honor stale permit against policy |
+| Export restricted document | Has export permission | Classification policy forbids | **DENY** |
+| Stale MFA | Has export permission | MFA evidence fails threshold | **DENY** |
+| New ungranted action | Old role lacks action | Valid resource | **DENY** by default |
+| API bypasses PEP | Both role and attribute policies valid | Endpoint calls repository directly | Integration test must catch bypass |
+| Bulk operation mixes tenants | Has role in T1 | List contains T2 document | Never return/mutate unauthorized data |
+| TOCTOU | Permit issued while draft unlocked | DB locks doc before commit | Conditional update/transaction blocks write |
 
-**Unit test** kiểm tra role-permission mapping, rule thuộc tính và kết hợp policy. **Integration test** phải kiểm tra endpoint thật, authentication, PIP/database, cache, GraphQL, background worker và hệ quả đọc/ghi. Đừng chỉ assert rằng API trả `403`; hãy chứng minh dữ liệu trái quyền **không bị trả ra hoặc cập nhật**.
+**Unit tests** check role-permission mappings, attribute rules, and policy combining. **Integration tests** must test real endpoints, authentication, PIP/database, caches, GraphQL, background workers, and read/write side effects. Do not merely assert the API returns `403`; prove unauthorized data **is neither returned nor modified**.
 
-### Bài tập tình huống
+### Scenario exercise
 
-Lan và Bình đều là `editor` trong tenant `T1`. Lan có quyền sửa dự án `A`; Bình có quyền sửa dự án `B`. `DOC-1` thuộc `A`, đang là `draft`; `DOC-2` thuộc `B`, cũng là `draft`; `DOC-3` thuộc `A` nhưng đã `published`. Lan còn có role `viewer` ở `T2`.
+Lan and Bình are both `editor` in tenant `T1`. Lan has edit rights in project `A`; Bình has edit rights in project `B`. `DOC-1` belongs to `A` and is `draft`; `DOC-2` belongs to `B` and is also `draft`; `DOC-3` belongs to `A` yet is `published`. Lan also holds the `viewer` role in `T2`.
 
-**Câu hỏi:** Nếu chỉ kiểm tra role `editor` trong `T1`, Lan có thể bị cấp thừa quyền ở đâu? Với hybrid RBAC + ABAC, Lan có được sửa `DOC-1`, `DOC-2`, `DOC-3` và tài liệu ở `T2` không? Nếu dịch vụ PIP không tải được danh sách dự án của Lan thì phải xử lý ra sao?
+**Question:** If only the `editor` role in `T1` is checked, where could Lan receive excessive access? With hybrid RBAC + ABAC, may Lan edit `DOC-1`, `DOC-2`, `DOC-3`, and documents in `T2`? If the PIP fails to load Lan's project list, how must the system respond?
 
-**Đáp án:** Kiểm tra role đơn thuần có nguy cơ cho Lan sửa cả `DOC-2` và `DOC-3`, dù không thuộc dự án B hoặc tài liệu đã published. Với hybrid: `DOC-1` **ALLOW** nếu các điều kiện khác đạt; `DOC-2` **DENY** vì không có quyền dự án B; `DOC-3` **DENY** vì sai trạng thái; tài liệu ở `T2` **DENY** đối với update vì role của Lan tại đó chỉ là `viewer`. Nếu PIP lỗi, server **không được suy ra Lan có quyền tất cả dự án**; PDP có thể trả `INDETERMINATE` và PEP phải chặn.
+**Answer:** Checking the role alone risks letting Lan edit both `DOC-2` and `DOC-3`, even though she lacks project B access and `DOC-3` is published. With hybrid: `DOC-1` is **ALLOW** if other conditions hold; `DOC-2` is **DENY** due to lacking project B access; `DOC-3` is **DENY** due to state; documents in `T2` are **DENY** for updates since Lan's role there is only `viewer`. If the PIP fails, the server **must not assume Lan has access to all projects**; the PDP may return `INDETERMINATE` and the PEP must block.
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-- **RBAC** dựa trên role và permission gắn với role; **ABAC** dựa trên thuộc tính của **subject, action, resource, environment/context** để đánh giá policy.
-- **RBAC phù hợp cấp quyền nền theo nhiệm vụ**; **ABAC phù hợp giới hạn theo tenant, dự án, owner, classification, trạng thái và MFA**. Hai mô hình thường được kết hợp.
-- **Role có permission là điều kiện cần nhưng không luôn đủ**: mọi ranh giới object-level, tenant và deny rule bắt buộc vẫn phải được thực thi trên server.
-- **ABAC không tự an toàn hơn RBAC** nếu thuộc tính thiếu, cũ hoặc do client giả mạo. Nguồn thuộc tính, policy version, cache và cách xử lý lỗi quyết định độ tin cậy.
-- **Hybrid nên diễn đạt điều kiện bắt buộc rõ ràng**, tránh phép OR làm role vượt policy đối tượng hoặc tenant; khi không có quyết định hợp lệ thì **deny by default/fail closed**.
-- **Quản trị và kiểm thử cả policy lẫn hành vi API thật** để phát hiện vượt quyền, IDOR/BOLA, truy cập xuyên tenant, mass assignment, TOCTOU và tác vụ hàng loạt bỏ qua kiểm tra.
+- **RBAC** relies on roles and role-bound permissions; **ABAC** evaluates policies over **subject, action, resource, and environment/context** attributes.
+- **RBAC fits baseline job-function permissions**; **ABAC fits constraints by tenant, project, owner, classification, state, and MFA**. Both models are commonly combined.
+- **Holding a role permission is necessary but not always sufficient**: all object-level, tenant, and mandatory deny boundaries must still be enforced on the server.
+- **ABAC is not inherently safer than RBAC** if attributes are missing, stale, or client-spoofed. Attribute sources, policy versions, caches, and error handling govern trustworthiness.
+- **Hybrid designs should express mandatory conditions explicitly**, avoiding OR clauses that let roles bypass object or tenant policies; without a valid decision, **deny by default / fail closed**.
+- **Govern and test both policies and actual API behavior** to catch privilege escalation, IDOR/BOLA, cross-tenant access, mass assignment, TOCTOU, and unguarded bulk operations.

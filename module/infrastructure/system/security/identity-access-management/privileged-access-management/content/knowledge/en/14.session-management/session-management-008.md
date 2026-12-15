@@ -1,187 +1,187 @@
 # Session approval state
 
-## 1. Trạng thái phê duyệt phiên có nghĩa là gì?
+## 1. What does session approval state mean?
 
-Session approval state mô tả tình trạng của một yêu cầu xin sử dụng phiên đặc quyền trong hệ thống quản lý truy cập đặc quyền (Privileged Access Management, PAM). Trạng thái cho biết yêu cầu đang chờ quyết định, đã đáp ứng điều kiện phê duyệt, bị từ chối, bị hủy, hết hiệu lực hay bị thu hồi theo mô hình đã định nghĩa.
+Session approval state describes the status of a request to use a privileged session in a Privileged Access Management (PAM) system. Status indicates whether the request is awaiting a decision, has satisfied approval conditions, was denied, canceled, expired, or revoked under a defined model.
 
-Một nhãn “Approved” chưa đủ để cho phép mở phiên ngay trong mọi hoàn cảnh. Người hưởng quyền có thể đã bị vô hiệu hóa, cửa sổ kích hoạt đã hết, grant đã được dùng hoặc yêu cầu recording chưa đáp ứng. Các điều kiện hiện hành vẫn phải được kiểm tra tại điểm thực thi.
+An "Approved" label alone is insufficient to allow opening a session in every circumstance. The beneficiary may have been disabled, the activation window may have expired, the grant may have been consumed, or recording requirements may be unmet. Current conditions must still be verified at the enforcement point.
 
-Ví dụ, kỹ sư được duyệt một phiên chẩn đoán cơ sở dữ liệu production trong 20 phút. Quyết định đó không cho phép đổi sang một tài khoản có quyền ghi, mở nhiều phiên ngoài số lần cho phép hoặc tiếp tục thao tác sau thời hạn quyền thực tế. Trạng thái phải gắn với một nội dung yêu cầu cụ thể và các giới hạn có thể thực thi.
+For example, an engineer is approved for a 20-minute production database diagnostic session. That decision does not permit switching to a write-capable account, opening more sessions than allowed, or continuing past the actual entitlement expiry. State must bind to specific request content and enforceable bounds.
 
-Bài học thuộc chương Session management, tập trung vào tài khoản quản trị, danh tính dịch vụ và hạ tầng nhạy cảm. Mục tiêu là quản lý trạng thái phê duyệt để hỗ trợ least privilege, JIT/JEA, sử dụng credential qua vault, giám sát phiên và bằng chứng phục vụ kiểm toán, ứng phó sự cố.
+This lesson belongs to the Session management chapter, focusing on administrative accounts, service identities, and sensitive infrastructure. The goal is managing approval state to support least privilege, JIT/JEA, vault-mediated credential usage, session monitoring, and evidence for auditing and incident response.
 
-Các tên trạng thái, sơ đồ và payload trong bài là mô hình tham khảo, không phải API hoặc quy tắc mặc định của một sản phẩm PAM cụ thể.
+State names, diagrams, and payloads in this lesson are reference models, not APIs or default rules of any specific PAM product.
 
-## 2. Tách ba vòng đời liên quan
+## 2. Separating three related lifecycles
 
-Không nên dùng một cột trạng thái duy nhất để biểu diễn cả phê duyệt lẫn hoạt động của phiên.
+Never use a single status column to represent both approval and live session activity.
 
-| Vòng đời | Câu hỏi chính | Trạng thái minh họa |
+| Lifecycle | Primary question | Illustrative states |
 |---|---|---|
-| Yêu cầu phê duyệt | Nội dung này đã được quyết định thế nào? | `PENDING`, `APPROVED`, `DENIED`, `CANCELLED`, `EXPIRED`, `REVOKED` |
-| Grant hoặc quyền kích hoạt | Còn được bắt đầu phiên theo phạm vi nào? | `AVAILABLE`, `RESERVED`, `CONSUMED`, `EXPIRED`, `REVOKED` |
-| Phiên thực tế | Đường truy cập đã mở và đã dừng thật chưa? | `STARTING`, `ACTIVE`, `START_FAILED`, `STOP_REQUESTED`, `CLOSED`, `UNKNOWN` |
+| Approval request | How was this content decided? | `PENDING`, `APPROVED`, `DENIED`, `CANCELLED`, `EXPIRED`, `REVOKED` |
+| Grant or activation right | Can a session still start, and under what scope? | `AVAILABLE`, `RESERVED`, `CONSUMED`, `EXPIRED`, `REVOKED` |
+| Actual session | Has the access path actually opened and stopped? | `STARTING`, `ACTIVE`, `START_FAILED`, `STOP_REQUESTED`, `CLOSED`, `UNKNOWN` |
 
-Một yêu cầu có thể đã được duyệt nhưng chưa có phiên. Một grant có thể đã được giữ chỗ trong lúc broker kết nối tới đích. Một phiên có thể đang chờ xác nhận kết thúc dù quyết định thu hồi đã được lưu.
+A request may be approved with no session yet. A grant may be reserved while the broker connects to the target. A session may await termination confirmation even though revocation was already stored.
 
-Lịch sử quyết định cũng khác trạng thái hiện hành. “Đã được hai người phê duyệt lúc 09:03” vẫn là sự kiện đúng sau khi quyền bị thu hồi lúc 09:09. Không xóa hoặc sửa các phiếu cũ để làm như chưa có phê duyệt; thêm sự kiện thu hồi và cập nhật phần trạng thái chịu ảnh hưởng.
+Decision history also differs from current state. "Approved by two approvers at 09:03" remains a true historical event even after privileges are revoked at 09:09. Never delete or edit old records to pretend approval never happened; append a revocation event and update impacted state portions.
 
-Trong bài, `EXPIRED` của yêu cầu đã được duyệt có thể biểu thị hết cửa sổ bắt đầu phiên mới. Hạn kết thúc một phiên đã mở được quản lý riêng trong lease hoặc quyền thực thi. Vì vậy, cần định nghĩa ngữ nghĩa từng loại hết hạn, tránh dùng một nhãn chung gây hiểu nhầm.
+In this lesson, `EXPIRED` on an approved request can signify expiration of the window to start a new session. Ending an already-open session is governed separately in its lease or enforcement entitlement. Therefore, define each expiration type's semantics to avoid misleading generic labels.
 
-## 3. Mô hình trạng thái của yêu cầu
+## 3. Request state model
 
-### 3.1. Các trạng thái cơ bản
+### 3.1. Base states
 
-| Trạng thái | Ý nghĩa trong mô hình tham khảo | Có thể tự dùng để mở phiên không? |
+| State | Meaning in reference model | Can it open a session on its own? |
 |---|---|---|
-| `DRAFT` | Nội dung chưa được gửi vào luồng quyết định | Không |
-| `PENDING` | Đang chờ đủ quyết định và điều kiện chính sách | Không |
-| `APPROVED` | Đủ điều kiện phê duyệt cho đúng phiên bản nội dung | Vẫn phải kiểm tra grant, thời gian và ngữ cảnh |
-| `DENIED` | Quy tắc từ chối đã có hiệu lực | Không |
-| `CANCELLED` | Yêu cầu bị hủy theo quyền được phép | Không |
-| `EXPIRED` | Hết hạn chờ hoặc hết hiệu lực kích hoạt theo loại hạn đã định nghĩa | Không mở mới dựa trên yêu cầu đã hết hiệu lực |
-| `REVOKED` | Quyền phê duyệt còn hiệu lực đã bị thu hồi theo quy trình | Không; phiên liên quan cần xử lý riêng |
+| `DRAFT` | Content not yet submitted to decision flow | No |
+| `PENDING` | Awaiting sufficient decisions and policy conditions | No |
+| `APPROVED` | Approval conditions met for exact content version | Must still check grant, time, and context |
+| `DENIED` | Denial rule took effect | No |
+| `CANCELLED` | Request canceled per authorized rights | No |
+| `EXPIRED` | Wait limit or activation validity expired per defined limit type | Cannot start new sessions from expired request |
+| `REVOKED` | Active approval revoked per procedure | No; linked sessions need separate handling |
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING: Gửi yêu cầu hợp lệ
-    DRAFT --> CANCELLED: Hủy bản nháp
-    PENDING --> APPROVED: Đủ quyết định và điều kiện
-    PENDING --> DENIED: Quy tắc từ chối có hiệu lực
-    PENDING --> CANCELLED: Hủy theo quyền
-    PENDING --> EXPIRED: Hết hạn chờ
-    APPROVED --> REVOKED: Thu hồi khi quyền còn hiệu lực
-    APPROVED --> EXPIRED: Hết cửa sổ kích hoạt
+    DRAFT --> PENDING: Submit valid request
+    DRAFT --> CANCELLED: Cancel draft
+    PENDING --> APPROVED: Decisions and conditions met
+    PENDING --> DENIED: Denial rule takes effect
+    PENDING --> CANCELLED: Authorized cancellation
+    PENDING --> EXPIRED: Wait limit expired
+    APPROVED --> REVOKED: Revoked while still valid
+    APPROVED --> EXPIRED: Activation window expired
 ```
 
-Sơ đồ mô tả vòng đời một phiên bản yêu cầu. Nó không đưa `ACTIVE` vào cùng luồng vì `ACTIVE` thuộc phiên thực tế. Sản phẩm có thể dùng tên khác, nhưng phải giữ rõ các ý nghĩa và điều kiện chuyển.
+The diagram describes the lifecycle of one request version. It excludes `ACTIVE` because `ACTIVE` belongs to the actual session. Products may use different names, but must preserve clear meanings and transition conditions.
 
-### 3.2. Chuyển trạng thái phải có quyền và điều kiện
+### 3.2. Transitions require authority and conditions
 
-| Chuyển trạng thái | Bên có thể thực hiện theo policy | Điều kiện quan trọng |
+| Transition | Authorized party per policy | Key conditions |
 |---|---|---|
-| `DRAFT -> PENDING` | Người yêu cầu hoặc tác nhân được giao | Nội dung hợp lệ, có quyền gửi, phạm vi được chuẩn hóa |
-| `PENDING -> APPROVED` | Dịch vụ tổng hợp quyết định | Đủ phiếu hợp lệ, đúng quy tắc, chưa hết hạn |
-| `PENDING -> DENIED` | Dịch vụ theo quyết định từ chối hợp lệ | Đúng thẩm quyền và ngữ nghĩa từ chối của policy |
-| `PENDING -> CANCELLED` | Người yêu cầu hoặc vai trò được phép | Chưa chốt trạng thái khác, có điều kiện chống xung đột |
-| `PENDING -> EXPIRED` | Cơ chế thời gian của hệ thống | Hết hạn phía máy chủ, không dựa vào giờ client |
-| `APPROVED -> REVOKED` | Chủ thể có quyền thu hồi | Đúng yêu cầu, lý do và phạm vi tác động |
-| `APPROVED -> EXPIRED` | Cơ chế thời gian hoặc kiểm tra hiệu lực | Hết cửa sổ bắt đầu mới đã định nghĩa |
+| `DRAFT -> PENDING` | Requester or delegated agent | Valid content, submission rights, normalized scope |
+| `PENDING -> APPROVED` | Decision aggregation service | Sufficient valid votes, matching rules, not expired |
+| `PENDING -> DENIED` | Service per valid denial decision | Valid authority and policy denial semantics |
+| `PENDING -> CANCELLED` | Requester or authorized role | No terminal state finalized yet, conflict protection |
+| `PENDING -> EXPIRED` | System timing mechanism | Server-side expiration, never based on client clock |
+| `APPROVED -> REVOKED` | Subject with revocation rights | Valid request, reason, and impact scope |
+| `APPROVED -> EXPIRED` | Timing mechanism or validity check | Defined new-start window elapsed |
 
-Các trạng thái kết thúc của một phiên bản không tự quay về `PENDING` hoặc `APPROVED` khi có thông báo cũ đến. Nếu cần xin lại, tạo yêu cầu hoặc phiên bản mới và đánh giá quyền hiện hành.
+Terminal states of a version do not revert to `PENDING` or `APPROVED` when stale notifications arrive. To request again, create a new request or version and evaluate current permissions.
 
-Nếu cửa sổ kích hoạt đã hết nhưng còn phiên đang chạy hợp lệ, một lệnh thu hồi vẫn cần tác động tới grant hoặc lease của phiên đó. Không cần làm sống lại trạng thái yêu cầu đã hết hạn để thực thi thu hồi, và không được bỏ qua phiên chỉ vì đơn gốc không còn mở mới được.
+If the activation window expired while a valid running session remains, a revocation command must still affect that session's grant or lease. Do not resurrect an expired request state to execute revocation, and never skip a running session simply because the original request can no longer open new sessions.
 
-## 4. Nội dung được phê duyệt phải được ràng buộc
+## 4. Approved content must be bound
 
-Trạng thái phê duyệt chỉ có ý nghĩa khi biết chính xác nội dung đã được duyệt.
+Approval state is meaningful only when the exact approved content is known.
 
-| Nhóm thuộc tính | Nội dung cần ràng buộc |
+| Attribute group | Content to bind |
 |---|---|
-| Danh tính | Người khởi tạo, người hưởng quyền, loại chủ thể và tenant |
-| Đích | ID tài nguyên, môi trường, tài khoản hoặc mẫu vai trò đích |
-| Tác vụ | Giao thức, giới hạn quyền, lệnh hoặc nhóm thao tác được phép |
-| Thời gian | Hạn chờ, cửa sổ kích hoạt, thời lượng và hạn kết thúc tuyệt đối nếu có |
-| Số lần dùng | Số lần kích hoạt và phạm vi phiên được tạo |
-| Bằng chứng | Yêu cầu recording, policy reference và các điều kiện bắt buộc |
-| Nghiệp vụ | Lý do, incident hoặc change reference đã được kiểm tra theo policy |
+| Identity | Initiator, beneficiary, subject type, and tenant |
+| Target | Resource ID, environment, account, or target role template |
+| Task | Protocol, privilege limits, permitted commands or action groups |
+| Time | Wait limit, activation window, duration, and absolute cutoff if any |
+| Usage count | Activation count and created session scope |
+| Evidence | Recording requirements, policy reference, and mandatory obligations |
+| Business context | Justification, incident, or change reference checked per policy |
 
-Sau khi gửi duyệt, phần xác định quyền nên bất biến theo phiên bản. Đổi tài nguyên, người hưởng quyền, vai trò, khoảng thời gian hoặc phạm vi tác vụ cần đánh giá lại bằng một phiên bản hoặc yêu cầu mới. Phiếu của nội dung cũ không tự chuyển sang nội dung rộng hơn.
+Once submitted for approval, authorization-defining parts should be immutable per version. Changing resource, beneficiary, role, time window, or task scope requires re-evaluation via a new version or request. Votes for an older version must not carry over to a broader scope.
 
-ID tài nguyên, quan hệ chủ sở hữu và thuộc tính bảo mật phải được xác minh phía máy chủ. Không để người gọi tự đổi nhãn production thành test rồi được áp dụng quy tắc nhẹ hơn. Digest của nội dung chuẩn hóa có thể hỗ trợ ràng buộc, nhưng không thay thế nguồn dữ liệu có thẩm quyền và kiểm tra quyền.
+Resource IDs, ownership relationships, and security attributes must be verified server-side. Never let callers swap a production tag for test to qualify for lighter rules. Digests of canonicalized content can support binding, but do not replace authoritative data sources and permission checks.
 
-## 5. Phiếu phê duyệt và quy tắc chốt trạng thái
+## 5. Approval votes and finalization rules
 
-### 5.1. Đếm đúng người và đúng nhóm
+### 5.1. Counting distinct humans and groups accurately
 
-Một yêu cầu có thể cần chủ tài nguyên và người trực an ninh cùng chấp thuận, hoặc cần một số phiếu trong các nhóm được xác định. Policy phải nêu rõ số lượng, vai trò, điều kiện độc lập và tác động của một phiếu từ chối.
+A request may require both a resource owner and an on-call security approver, or a quorum within designated groups. Policy must specify counts, roles, independence conditions, and the effect of a denial vote.
 
-Không đếm số lần bấm nút như số người duyệt. Một người có hai tài khoản hoặc cùng thuộc hai nhóm không đương nhiên đáp ứng yêu cầu hai người độc lập. Cần ánh xạ danh tính phù hợp và kiểm tra xung đột với cả người khởi tạo lẫn người hưởng quyền.
+Do not count button clicks as distinct approvers. One person holding two accounts or belonging to two groups does not automatically satisfy an independent two-person requirement. Proper identity mapping and conflict checks against both initiator and beneficiary are required.
 
-Mỗi quyết định gắn với actor, tenant, request reference, phiên bản nội dung, thời điểm và căn cứ thẩm quyền. Nếu có ủy quyền, ghi cả người thực hiện và phạm vi ủy quyền. Không chỉ kiểm tra một nhãn `approver` chung mà bỏ qua tài nguyên, môi trường và loại tác vụ.
+Each decision binds to actor, tenant, request reference, content version, timestamp, and authority basis. Where delegation exists, record both the acting person and delegation scope. Never check only a generic `approver` tag while ignoring resource, environment, and task type.
 
-### 5.2. Các quy tắc cần định nghĩa trước
+### 5.2. Rules to define upfront
 
-| Quy tắc | Câu hỏi cần trả lời |
+| Rule | Question to answer |
 |---|---|
-| Quorum | Cần bao nhiêu danh tính hợp lệ và những nhóm nào? |
-| Tự duyệt | Ai bị loại do là người yêu cầu, người hưởng quyền hoặc có quan hệ xung đột? |
-| Từ chối | Một phiếu có quyền phủ quyết hay cần một điều kiện tổng hợp khác? |
-| Chốt quyết định | Chốt ngay khi đủ quorum hay chờ một cửa sổ hoặc nhóm bắt buộc? |
-| Đổi hoặc rút phiếu | Có được làm khi còn `PENDING` không, và được ghi thành sự kiện nào? |
-| Thay đổi thẩm quyền | Phiếu cũ còn được tính thế nào nếu người duyệt đổi vai trò hoặc policy đổi? |
-| Tự động theo policy | Những tác vụ nào không cần phiếu con người và phải ghi căn cứ gì? |
+| Quorum | How many valid identities and which groups are needed? |
+| Self-approval | Who is disqualified as requester, beneficiary, or conflicted party? |
+| Denial | Does a single vote veto, or is a different aggregation rule needed? |
+| Finalization | Finalize immediately upon quorum, or wait for a window or mandatory group? |
+| Changing or withdrawing votes | Allowed while `PENDING`, and how recorded as events? |
+| Authority changes | How do prior votes count if an approver changes roles or policy changes? |
+| Policy auto-approval | Which tasks need no human votes and what basis must be logged? |
 
-Nếu cho phép đổi phiếu khi còn chờ, giữ lịch sử bằng sự kiện mới và tính lại tập phiếu có hiệu lực; không xóa dấu vết. Sau khi yêu cầu đã chốt, tác động an toàn thường cần một lệnh thu hồi có quyền riêng, thay vì sửa một phiếu cũ để ngầm đảo kết quả.
+If vote changes are allowed while pending, keep history via new events and recompute the active vote set; never delete trails. Once finalized, safe intervention typically requires a separate revocation command with its own rights, rather than editing an old vote to silently flip results.
 
-Quyết định tự động phải được ghi đúng là do policy cùng phiên bản và ngữ cảnh đánh giá. Không tạo actor giả như thể một người đã phê duyệt. Với yêu cầu vẫn cần người duyệt, timeout hoặc không có người phản hồi không tự trở thành chấp thuận.
+Automated decisions must explicitly be recorded as policy-driven with policy version and evaluation context. Never invent a fake actor pretending a human approved it. Where human approval is required, timeouts or lack of response never turn into approval.
 
-## 6. Từ `APPROVED` đến quyền mở phiên
+## 6. From `APPROVED` to session-start rights
 
-### 6.1. Kiểm tra ở thời điểm kích hoạt
+### 6.1. Checks at activation time
 
-Khi người hưởng quyền bắt đầu phiên, broker hoặc điểm thực thi cần kiểm tra:
+When the beneficiary starts a session, the broker or enforcement point must verify:
 
-1. Danh tính bên gọi, người hưởng quyền và tenant đã được xác thực, đúng quan hệ với grant.
-2. Request version, phạm vi tài nguyên, tài khoản hoặc vai trò và tác vụ khớp nội dung đã duyệt.
-3. Trạng thái hiệu lực còn cho phép, chưa thu hồi và chưa vượt cửa sổ kích hoạt.
-4. Số lần kích hoạt, điều kiện thiết bị, mức xác thực và policy hiện hành đáp ứng yêu cầu.
-5. Các điều kiện bắt buộc như recording, connector và giới hạn phiên có thể được thực thi.
+1. Caller identity, beneficiary, and tenant are authenticated and properly bound to the grant.
+2. Request version, resource scope, account or role, and task match approved content.
+3. Active status still permits use, unrevoked, and within the activation window.
+4. Usage count, device posture, authentication assurance, and current policy meet requirements.
+5. Mandatory conditions such as recording, connectors, and session bounds can be enforced.
 
-Một phê duyệt thường ràng buộc tài khoản hoặc vai trò và phạm vi quyền, không phải lời hứa dùng một bản sao mật khẩu cũ. Nếu credential đã rotate nhưng tài khoản và phạm vi không đổi, broker cần dùng phiên bản đang được phép theo mô hình vault và ghi lại phiên bản thực dùng. Nếu thiết kế có pin credential version, vẫn phải kiểm tra quyền và hiệu lực đích của nó.
+An approval usually binds an account or role and privilege scope, not a promise to reuse a stale password copy. If credentials rotated while account and scope remained unchanged, the broker must use the currently permitted version per vault design and record the version actually used. Where designs pin credential versions, target validity and rights must still be checked.
 
-Một token grant có chữ ký bảo vệ nội dung theo mô hình khóa, nhưng không tự giải quyết thu hồi ngay hoặc giới hạn số lần dùng. Cần kiểm tra trạng thái hoặc cơ chế thực thi tương đương; thông điệp đã ký từ lúc trước không bảo đảm quyền vẫn còn hiện hành.
+Signed grant tokens protect payload integrity under a key model, yet do not solve instant revocation or usage-count enforcement on their own. State checks or equivalent enforcement mechanisms are required; a previously signed message does not guarantee rights remain current.
 
-### 6.2. Phân biệt các hạn thời gian
+### 6.2. Distinguishing time limits
 
-| Hạn | Áp dụng cho việc gì? |
+| Limit | What does it govern? |
 |---|---|
-| Hạn chờ quyết định | Đến lúc nào yêu cầu còn được chốt phê duyệt? |
-| Thời điểm sớm nhất được kích hoạt | Phiên có thể bắt đầu từ lúc nào? |
-| Hạn kích hoạt | Sau lúc nào không được bắt đầu phiên mới? |
-| Thời lượng phiên tối đa | Mỗi lần kích hoạt được sử dụng bao lâu theo mốc bắt đầu đã định nghĩa? |
-| Hạn quyền tuyệt đối | Sau lúc nào quyền đang dùng cũng phải kết thúc? |
+| Decision wait limit | Until when can the request still finalize approval? |
+| Earliest activation time | From when can a session start? |
+| Activation deadline | After when can no new session start? |
+| Maximum session duration | How long can each activation run from its defined start milestone? |
+| Absolute entitlement cutoff | After when must active usage also stop? |
 
-Cần định nghĩa mốc bắt đầu thời lượng ở phía máy chủ. Ví dụ, nếu chọn thời điểm chấp nhận kích hoạt làm mốc, thời gian thiết lập kết nối cũng nằm trong ngân sách đó. Không để reconnect hoặc heartbeat tự đặt lại đồng hồ.
+Define duration start milestones server-side. For example, if activation acceptance is chosen as the start milestone, connection setup time counts inside that budget. Never let reconnects or heartbeats reset the clock.
 
-Một công thức minh họa là:
+An illustrative formula is:
 
 ```text
 session_deadline = min(
     activation_accepted_at + session_max_duration,
     absolute_access_deadline,
-    các hạn quyền thực thi khác có áp dụng
+    other applicable enforceable entitlement limits
 )
 ```
 
-Hạn kích hoạt không tự nằm trong công thức này nếu nó chỉ giới hạn thời điểm bắt đầu. Nếu tổ chức muốn mọi hoạt động cũng dừng tại mốc đó, phải ràng buộc nó thành hạn quyền thực tế, không chỉ ghi một nhãn trong request.
+Activation deadlines do not automatically belong in this formula if they only bound start times. If an organization wants all activity to stop at that timestamp too, bind it as an actual entitlement cutoff rather than just a request label.
 
-Thời gian phải được đánh giá bằng nguồn phía máy chủ có độ tin cậy phù hợp. Worker định kỳ chưa cập nhật nhãn `EXPIRED` không cho phép bỏ qua kiểm tra hạn ở API quyết định hoặc mở phiên.
+Time must be evaluated using a suitably trusted server-side source. A periodic worker lagging behind in updating an `EXPIRED` label must never allow bypassing expiry checks in decision or session-start APIs.
 
-### 6.3. Grant một lần và retry
+### 6.3. Single-use grants and retries
 
-Với grant chỉ cho một lần kích hoạt, có thể dùng luồng:
+For grants allowing only one activation, a flow can follow:
 
 ```text
 AVAILABLE -> RESERVED -> CONSUMED
     |           |
-    +-> EXPIRED +-> xử lý kết quả kích hoạt có điều phối
+    +-> EXPIRED +-> handle coordinated activation outcome
 ```
 
-Giữ chỗ grant và ghi activation ID phải là thao tác nguyên tử. Nếu hai tab hoặc hai broker mở đồng thời, chỉ một lần kích hoạt mới được nhận quyền sử dụng. Lần thử lại hợp lệ theo cùng khóa phải nối với operation đó, không tạo thêm phiên.
+Reserving the grant and recording the activation ID must be atomic. If two tabs or two brokers open simultaneously, only one activation may receive usage rights. Valid retries under the same key must attach to that operation, never spawn an extra session.
 
-Nếu không biết đích đã tạo phiên hay chưa, giữ trạng thái chưa biết và đối soát theo activation hoặc session reference. Không tự đưa grant về `AVAILABLE` chỉ vì client mất phản hồi. Khi đích không hỗ trợ tạo và đối soát theo cách idempotent, phải ghi nhận giới hạn và có quy trình xử lý trước khi tuyên bố không thể tạo phiên trùng.
+If it is unknown whether the target created a session, hold an unknown state and reconcile by activation or session reference. Never flip the grant back to `AVAILABLE` just because the client timed out. Where targets lack idempotent creation and reconciliation, record that limitation and provide handling procedures before claiming duplicate sessions cannot occur.
 
-Nếu một lần mở thất bại rõ ràng, chính sách phải định nghĩa số lần dùng đã bị tiêu thụ hay còn được thử trong cùng activation. Một lần kích hoạt mới cần quyền hiện hành, không được tự cấp lại vì còn thấy request `APPROVED`.
+If a startup fails unambiguously, policy must specify whether usage count was consumed or retries remain within the same activation. A fresh activation needs current authorization, never auto-reissued simply because the request still reads `APPROVED`.
 
-## 7. Chuyển trạng thái nguyên tử và xử lý cạnh tranh
+## 7. Atomic state transitions and concurrency handling
 
-### 7.1. Điều kiện tại điểm chốt
+### 7.1. Conditions at the commit point
 
-Việc nhận quyết định, tính quorum và cập nhật trạng thái phải được điều phối để không có hai kết quả mâu thuẫn cùng được coi là hiện hành. Có thể dùng khóa hàng hoặc cập nhật có điều kiện theo revision, với ràng buộc phù hợp ở kho dữ liệu.
+Receiving decisions, evaluating quorum, and updating state must be coordinated so two conflicting results never become active simultaneously. Row locks or revision-conditioned updates with suitable store constraints can be used.
 
-Mã giả sau minh họa cách kiểm soát một lệnh mới:
+The pseudocode below illustrates controlling a new command:
 
 ```text
 apply_decision(principal, request_ref, version, command, expected_revision):
@@ -200,128 +200,128 @@ apply_decision(principal, request_ref, version, command, expected_revision):
     commit
 ```
 
-Hạn thời gian và điều kiện trạng thái cần đúng tại điểm chốt theo ngữ nghĩa hệ thống. Một quyết định được client gửi trước hạn nhưng đến lúc xử lý đã quá hạn không tự được tính hợp lệ chỉ dựa vào giờ trên client.
+Time limits and state conditions must hold at commit time under system semantics. A decision submitted by a client before expiration that reaches processing afterward must not count as valid solely from client timestamps.
 
-Retry cần khóa chống trùng gắn actor, tenant, request version và nội dung lệnh. Cùng khóa và cùng lệnh có thể trả lại kết quả đã lưu theo quyền đọc phù hợp; không tạo thêm phiếu. Cùng khóa với nội dung khác phải bị xử lý như xung đột, không đổi ý nghĩa một quyết định đã ghi.
+Retries need idempotency keys bound to actor, tenant, request version, and command content. Same key with same command can return the stored outcome under appropriate read rights; never add another vote. Same key with different content must be handled as a conflict, never altering a recorded decision's meaning.
 
-### 7.2. Những cuộc đua cần xử lý rõ
+### 7.2. Races requiring explicit handling
 
-| Cạnh tranh | Quy tắc cần có |
+| Race | Required rule |
 |---|---|
-| Hai người duyệt cùng lúc | Tính lại từ phiếu hợp lệ đã lưu, không chỉ cộng bộ đếm client |
-| Duyệt và hết hạn | Kiểm tra thời gian tại điểm chốt; không để tác vụ đến muộn mở lại đơn |
-| Hủy và duyệt | Chỉ một chuyển hợp lệ từ trạng thái hiện hành, bên còn lại nhận kết quả rõ |
-| Đủ quorum và một từ chối đồng thời | Áp dụng quy tắc chốt, quyền phủ quyết và thứ tự được định nghĩa |
-| Thu hồi và mở phiên | Kiểm soát grant nguyên tử, xử lý phiên đã hoặc đang được tạo |
-| Policy đổi trong khi yêu cầu đang chờ | Xác định điều kiện cần đánh giá lại; không âm thầm áp dụng phạm vi cũ rộng hơn |
+| Two approvers act simultaneously | Recompute from persisted valid votes rather than adding client counters |
+| Approval and expiration | Check time at commit point; never let delayed jobs reopen requests |
+| Cancellation and approval | Only one valid transition from current state; other receives clear outcome |
+| Quorum met concurrently with denial | Apply defined finalization, veto, and ordering rules |
+| Revocation and session start | Atomic grant control; handle sessions already created or in flight |
+| Policy changes while request pending | Specify conditions requiring re-evaluation; never silently keep broader old scope |
 
-Nếu thiết kế chốt ngay khi đủ quorum, một lệnh từ chối đến sau khi đã chốt không thể tự được coi là phiếu trong `PENDING`. Cần phản hồi trạng thái hiện hành và, nếu người đó có thẩm quyền, dùng lệnh thu hồi riêng. Nếu tổ chức cần mọi quyền phủ quyết trong một cửa sổ vẫn có tác động, phải thiết kế giai đoạn chốt hoặc cơ chế thu hồi tương ứng, không giả định thứ tự mạng sẽ giải quyết ý định đó.
+If designing immediate finalization upon quorum, a denial arriving afterward cannot count as a vote inside `PENDING`. Return current state and, if authorized, use a separate revocation command. If an organization requires any veto within a window to take effect, design a commit phase or corresponding revocation mechanism rather than relying on network ordering.
 
-### 7.3. Sự kiện cũ không được làm sống lại quyền
+### 7.3. Stale events must never resurrect privileges
 
-Hàng đợi và thông báo có thể lặp hoặc sai thứ tự. Gắn event ID, request version và state revision có thể giúp nhận diện dữ liệu cũ. Bên nhận vẫn cần kiểm tra nguồn và trạng thái có thẩm quyền khi thực thi.
+Queues and notifications can duplicate or reorder messages. Attaching event IDs, request versions, and state revisions helps detect stale data. Receivers must still check authoritative source and state upon execution.
 
-Một sự kiện `APPROVED` cũ đến sau `REVOKED` không được tạo grant mới hoặc mở phiên. Không dùng việc nhận email, webhook hay một phiên bản số do bên gọi tự khai báo như quyền vượt kiểm tra hiện hành.
+An old `APPROVED` event arriving after `REVOKED` must never issue new grants or open sessions. Never treat receiving an email, webhook, or caller-asserted version number as authority to bypass live checks.
 
-## 8. Thu hồi, phiên đang chạy và gia hạn
+## 8. Revocation, active sessions, and renewal
 
-### 8.1. Thu hồi là quyết định, đóng phiên là kết quả thực thi
+### 8.1. Revocation is a decision; session closure is an enforcement outcome
 
-Khi có lệnh thu hồi hợp lệ, hệ thống cần ngăn kích hoạt mới và xác định grant, activation, lease hoặc phiên liên quan. Phạm vi phải theo các tham chiếu có thẩm quyền, không chỉ theo một tên tài khoản đích có thể đang được nhiều người dùng chung.
+Upon a valid revocation command, block new activations and locate linked grants, activations, leases, or sessions. Scope must follow authoritative references, not just a target account name potentially shared by multiple people.
 
-Nếu thu hồi được lưu trước khi grant được nhận quyền sử dụng, thao tác kích hoạt phải bị từ chối. Nếu activation đã được chấp nhận trước đó, có thể có kết nối đang được tạo hoặc phiên đã active; phải xử lý nhánh này bằng kiểm tra trạng thái và lệnh kết thúc phù hợp.
+If revocation persists before the grant receives usage rights, activation attempts must be denied. If activation was already accepted beforehand, a connection may be initializing or active; handle that branch via state checks and appropriate termination commands.
 
 ```text
-Quyết định thu hồi được ghi
-    -> chặn lần kích hoạt mới
-    -> đánh dấu grant hoặc lease chịu ảnh hưởng
-    -> gửi và kiểm tra yêu cầu dừng tại điểm thực thi
-    -> xác nhận kết quả từng phiên
-    -> đối soát quyền và credential liên quan theo chính sách
+Revocation decision recorded
+    -> block new activations
+    -> mark impacted grant or lease
+    -> send and verify stop request at enforcement point
+    -> confirm per-session outcomes
+    -> reconcile related privileges and credentials per policy
 ```
 
-Không có bảo đảm thu hồi tức thì chỉ nhờ một sự kiện bất đồng bộ. Thiết kế cần nêu độ trễ phát hiện, cách kiểm tra trạng thái hoặc lease, hành vi khi mất kết nối và nơi thực thi kết thúc. Broker không được xem grant cũ là hợp lệ vô hạn khi không kiểm tra được điều kiện bắt buộc.
+An asynchronous event alone does not guarantee instant revocation. Designs must specify detection latency, state or lease checking, disconnected behavior, and where termination executes. Brokers must never treat old grants as indefinitely valid when mandatory conditions cannot be verified.
 
-Khi đã yêu cầu dừng nhưng chưa xác nhận, trạng thái như `STOP_REQUESTED` hoặc `UNKNOWN` là cần thiết. Không ghi `CLOSED` chỉ vì API trả đã nhận lệnh hoặc trình duyệt của người dùng biến mất.
+Once stop is requested but unconfirmed, states like `STOP_REQUESTED` or `UNKNOWN` are required. Never mark `CLOSED` simply because an API acknowledged the command or the user's browser disappeared.
 
-### 8.2. Quyền thực tế có thể nằm ngoài một kết nối
+### 8.2. Real privileges can outlive one connection
 
-Đóng transport không tự chấm dứt mọi tiến trình nền, tác vụ đã lên lịch hoặc token được tạo trước đó. Cần mô hình thực thi phù hợp loại phiên và tác vụ, với phạm vi dọn quyền hoặc kết thúc được phép. Không dùng tên tài khoản chung để dừng hàng loạt công việc không liên quan.
+Closing transport does not end all background processes, scheduled tasks, or previously issued tokens. Execution models must match session and task types, with authorized privilege cleanup or termination scope. Never use a shared account name to kill batches of unrelated work.
 
-Tương tự, thu hồi grant PAM không làm mật khẩu đã được người dùng lấy ra mất hiệu lực. Nếu có nguy cơ credential đã lộ hoặc policy yêu cầu, cần rotation, thu hồi trên đích và kiểm soát đường đi vòng. Không suy ra việc xóa grant đồng nghĩa đã xóa mọi bản sao secret.
+Similarly, revoking a PAM grant does not invalidate a password the user already retrieved. Where credential exposure is possible or policy dictates, perform rotation, target-side revocation, and bypass-path control. Never assume deleting a grant erased all secret copies.
 
-Least privilege và JEA giúp giảm quyền có thể phát sinh trong một phiên. Recording và audit hỗ trợ truy vết, nhưng không thay việc thực thi giới hạn tác vụ và thời gian ở broker, agent hoặc hệ thống đích.
+Least privilege and JEA shrink what privileges can arise inside a session. Recording and auditing assist traceability, but do not replace enforcing task and time limits at the broker, agent, or target system.
 
-### 8.3. Gia hạn không tự kế thừa phê duyệt vô hạn
+### 8.3. Renewal does not inherit infinite approval
 
-Một phiên đang chạy cần được gia hạn qua một quyết định có phạm vi và thời hạn rõ. Có thể dùng yêu cầu gia hạn liên kết với phiên hoặc một yêu cầu mới theo thiết kế, nhưng phải giữ nguyên lịch sử quyền cũ.
+An active session needs extension via a decision with explicit scope and duration. Designs may use a session-linked renewal request or a new request while preserving prior entitlement history.
 
-Khi gia hạn còn chờ, quyền hiện tại chỉ kéo dài tới hạn đã có. Không đổi phiên `ACTIVE` thành `PENDING` rồi để nó tiếp tục không có hạn, cũng không tự kéo deadline mỗi khi có heartbeat hoặc reconnect.
+While renewal is pending, existing rights extend only to the current deadline. Never switch an `ACTIVE` session to `PENDING` and let it run unbounded, nor push deadlines forward on every heartbeat or reconnect.
 
-Nếu yêu cầu gia hạn bị từ chối, quyền cũ có thể tiếp tục tới deadline cũ nếu policy không có quyết định thu hồi riêng. Từ chối quyền trong tương lai và thu hồi quyền đang có là hai tác động khác nhau, cần biểu diễn rõ.
+If a renewal request is denied, prior rights can run until the original deadline unless policy issues a separate revocation decision. Denying future rights and revoking current rights are two distinct effects that must be represented clearly.
 
-Thay tài nguyên, người hưởng quyền, tài khoản hoặc phạm vi quyền không nên bị che dưới tên “gia hạn thời gian”. Phải đánh giá lại nội dung; nếu điểm thực thi không thể áp dụng an toàn trong cùng phiên, cần một phiên mới được cho phép. Không tự chuyển sang quyền rộng hơn chỉ vì phiên ban đầu từng được duyệt.
+Changing resources, beneficiaries, accounts, or privilege scopes must not hide under "time extension". Re-evaluate content; if enforcement points cannot apply changes safely within the same session, require a newly authorized session. Never silently expand privileges merely because the initial session was approved.
 
-## 9. Lỗi hạ tầng và cách hiển thị trạng thái
+## 9. Infrastructure failures and state presentation
 
-### 9.1. Không gán nhầm lỗi vận hành thành quyết định từ chối
+### 9.1. Do not misclassify operational errors as policy denials
 
-| Sự cố hoặc điều kiện | Trạng thái cần phản ánh |
+| Failure or condition | State to reflect |
 |---|---|
-| Không gửi được thông báo | Yêu cầu vẫn ở trạng thái quyết định thật; thông báo lỗi là thông tin riêng |
-| Người dùng mất phản hồi sau bấm duyệt | Đọc lại kết quả có thẩm quyền theo request và khóa chống trùng |
-| Đã duyệt nhưng recording bắt buộc chưa sẵn sàng | Phê duyệt vẫn có lịch sử; kích hoạt bị chặn hoặc chờ theo policy |
-| Vault không cấp được credential | Lỗi hoặc chờ ở activation, không tự biến phiếu thành `DENIED` |
-| Không biết đích đã tạo phiên chưa | Activation cần đối soát, không tự cấp lại grant một lần |
-| Projection hoặc giao diện còn dữ liệu cũ | Hiển thị độ mới, lấy lại trạng thái; API hành động vẫn kiểm tra trạng thái thật |
-| Worker hết hạn chưa chạy | Quyền vẫn hết theo thời gian thực tại điểm thực thi |
-| Policy không xác minh được | Chưa thực hiện hành động cần điều kiện đó theo chính sách, không tự duyệt |
+| Notification delivery fails | Request keeps true decision state; notification failure tracked separately |
+| User loses response after clicking approve | Re-read authoritative result by request and idempotency key |
+| Approved, but mandatory recording unavailable | Approval keeps history; activation blocked or queued per policy |
+| Vault fails to issue credential | Activation fails or waits; never flips approval votes to `DENIED` |
+| Unclear if target created session | Activation requires reconciliation; never auto-reissues single-use grant |
+| Projection or UI shows stale data | Show freshness, refresh state; action APIs still verify live state |
+| Expiration worker has not run yet | Privileges still expire in real time at enforcement points |
+| Policy cannot be verified | Do not execute actions needing that condition per policy; never auto-approve |
 
-`DENIED` nên biểu thị một kết quả từ chối nghiệp vụ hoặc chính sách theo mô hình, không là nhãn chung cho mọi lỗi mạng. Phân biệt này giúp người trực biết cần xin lại quyền, sửa hạ tầng hay đối soát một phiên có thể đã được tạo.
+`DENIED` should represent a business or policy denial outcome in the model, not a catch-all label for every network error. This distinction tells responders whether to reapply, fix infrastructure, or reconcile a potentially created session.
 
-Nếu có break-glass, cần một đường quyền riêng với danh tính, lý do, thời hạn, phạm vi và bằng chứng. Không sửa một yêu cầu bị từ chối hoặc hết hạn thành `APPROVED` để che việc sử dụng ngoại lệ. Timeout không tự tạo quyền khẩn cấp.
+Where break-glass exists, it requires a separate privilege path with identity, reason, duration, scope, and evidence. Never alter a denied or expired request to `APPROVED` to disguise exception usage. Timeouts never auto-create emergency privileges.
 
-### 9.2. Giao diện phải thể hiện điều người dùng có thể làm
+### 9.2. UI must accurately show what users can do
 
-Một màn hình có thể trình bày đồng thời:
+A screen may display concurrently:
 
-- Quyết định của yêu cầu: đang chờ nhóm nào, đã duyệt hay vì sao kết thúc theo phạm vi được phép xem.
-- Hiệu lực kích hoạt: cửa sổ bắt đầu, số lần còn lại và điều kiện có thể kiểm tra được.
-- Trạng thái phiên: chưa mở, đang mở, active, đang dừng hoặc đã xác nhận đóng.
-- Hạn quyền thực tế và trạng thái yêu cầu gia hạn nếu có.
+- Request decision: which group is pending, approved, or why it ended within permitted viewing scope.
+- Activation validity: start window, remaining usage count, and verifiable conditions.
+- Session state: unstarted, starting, active, stopping, or confirmed closed.
+- Effective entitlement cutoff and renewal request status if present.
 
-Ví dụ, “Đã thu hồi quyền, đang chờ xác nhận đóng phiên” truyền đạt chính xác hơn một huy hiệu xanh `APPROVED` bên cạnh phiên đang chạy. Cũng không nên hiển thị chỉ “Expired” mà khiến người dùng hiểu phiên hợp lệ đã mở chắc chắn bị đóng, trong khi hạn đó chỉ áp dụng cho bắt đầu mới.
+For example, "Privileges revoked, awaiting session closure confirmation" communicates reality more accurately than a green `APPROVED` badge next to an active session. Nor show only "Expired" if it misleads users into assuming an already-open valid session definitely closed when that cutoff only governed new starts.
 
-Các nút duyệt, hủy, bắt đầu, thu hồi và gia hạn chỉ xuất hiện theo khả năng giao diện biết, nhưng máy chủ phải kiểm tra lại. Link thông báo không được thực hiện quyết định chỉ bằng việc được mở hoặc tải trước; người dùng cần được xác thực và thao tác theo luồng được bảo vệ.
+Approve, cancel, start, revoke, and renew buttons appear per UI knowledge, yet servers must re-verify. Notification links must never execute decisions merely by being opened or prefetched; users must authenticate and act through protected flows.
 
-Lý do, danh tính người duyệt và metadata có thể nhạy cảm. Quyền đọc trạng thái của một tenant không cho phép dò request ID của tenant khác hoặc xem dữ liệu quyết định ngoài phạm vi.
+Justifications, approver identities, and metadata can be sensitive. Read permission for one tenant's status must not allow probing another tenant's request IDs or reading out-of-scope decision data.
 
-## 10. Ví dụ: hai người duyệt một phiên chẩn đoán
+## 10. Example: two approvers for a diagnostic session
 
-Giả sử kỹ sư xin một phiên chẩn đoán production. Policy yêu cầu chủ dịch vụ và người trực an ninh là hai danh tính độc lập, không phải người khởi tạo hoặc người hưởng quyền. Yêu cầu chỉ cho một lần kích hoạt, vai trò chẩn đoán và recording bắt buộc.
+Suppose an engineer requests a production diagnostic session. Policy requires a service owner and an on-call security approver as two independent identities, neither being the initiator nor beneficiary. The request allows one activation, diagnostic role, and mandatory recording.
 
-Các mốc được định nghĩa:
+Defined milestones:
 
-| Mốc | Giá trị minh họa |
+| Milestone | Illustrative value |
 |---|---|
-| Gửi yêu cầu | 09:00 |
-| Chủ dịch vụ duyệt | 09:02 |
-| Người trực an ninh duyệt | 09:03 |
-| Cửa sổ kích hoạt | Từ 09:03, trước 09:10 |
-| Thời lượng tối đa | 20 phút từ thời điểm chấp nhận kích hoạt |
-| Hạn quyền tuyệt đối | 09:25 |
+| Request submitted | 09:00 |
+| Service owner approves | 09:02 |
+| Security on-call approves | 09:03 |
+| Activation window | From 09:03, before 09:10 |
+| Maximum duration | 20 minutes from activation acceptance |
+| Absolute entitlement cutoff | 09:25 |
 
-Sau phiếu lúc 09:02, trạng thái vẫn là `PENDING` vì thiếu nhóm bắt buộc. Sau phiếu lúc 09:03, dịch vụ chốt `APPROVED` và tạo khả năng kích hoạt theo policy. Việc gửi lại cùng lệnh duyệt không thêm một phiếu thứ ba hoặc tăng số lần mở phiên.
+After the 09:02 vote, status remains `PENDING` because a mandatory group is missing. After the 09:03 vote, the service finalizes `APPROVED` and creates activation capability per policy. Resending the same approval command neither adds a third vote nor increases allowed session starts.
 
-### 10.1. Nhánh không có thu hồi
+### 10.1. Branch without revocation
 
-Kỹ sư kích hoạt lúc 09:08. Nếu mọi kiểm tra đạt, deadline là thời điểm sớm hơn giữa 09:28 và 09:25, tức 09:25. Lúc 09:10, yêu cầu không còn cho phép bắt đầu mới, nhưng phiên đã được chấp nhận vẫn có lease theo deadline 09:25 trong mô hình này.
+The engineer activates at 09:08. If all checks pass, the deadline is the earlier of 09:28 and 09:25, namely 09:25. At 09:10, the request no longer permits new starts, yet the already-accepted session holds a lease with deadline 09:25 in this model.
 
-Một lần bắt đầu mới lúc 09:10 hoặc muộn hơn phải bị từ chối theo quy tắc “trước 09:10”. Không dựa vào việc UI chưa cập nhật `EXPIRED`. Reconnect không tạo thêm 20 phút hoặc mở một activation độc lập ngoài giới hạn một lần.
+A fresh start attempt at 09:10 or later must be rejected under the "before 09:10" rule. Never rely on whether the UI updated to `EXPIRED`. Reconnects neither grant another 20 minutes nor open an independent activation past the single-use limit.
 
-### 10.2. Nhánh thu hồi lúc 09:09
+### 10.2. Branch with revocation at 09:09
 
-Trong một nhánh khác, người có thẩm quyền thu hồi lúc 09:09. Dịch vụ lưu quyết định và chặn mở mới, đánh dấu grant hoặc lease, yêu cầu broker kết thúc phiên. Trạng thái minh họa trong lúc chờ có thể là:
+In another branch, an authorized actor revokes at 09:09. The service stores the decision, blocks new starts, marks the grant or lease, and instructs the broker to end the session. Illustrative state while awaiting confirmation may be:
 
 ```json
 {
@@ -340,99 +340,98 @@ Trong một nhánh khác, người có thẩm quyền thu hồi lúc 09:09. Dị
 }
 ```
 
-Đây là metadata giả, không phải API của một sản phẩm và không chứa token grant sử dụng được hay credential. Nó diễn tả việc quyền đã bị thu hồi nhưng kết quả đóng chưa được xác nhận. Khi có bằng chứng kết thúc theo phạm vi thực thi, mới chuyển phiên sang `CLOSED`.
+This is synthetic metadata, not a product API, and contains no usable grant tokens or credentials. It expresses that privileges were revoked while closure confirmation remains unverified. Only once termination evidence matches enforcement scope does the session move to `CLOSED`.
 
-Hai phiếu chấp thuận trước đó vẫn được giữ trong lịch sử. Thu hồi không biến chúng thành phiếu từ chối, không xóa người đã duyệt và không bảo đảm mọi tác vụ bên ngoài phạm vi kết nối đã tự dừng.
+The two earlier approval votes remain preserved in history. Revocation neither turns them into denial votes, erases approvers, nor guarantees tasks outside connection scope stopped on their own.
 
-### 10.3. Thay đổi phạm vi trong lúc chờ
+### 10.3. Scope change while pending
 
-Nếu trước khi chốt, kỹ sư đổi vai trò từ chẩn đoán sang quản trị có quyền ghi, nội dung mới cần được đánh giá và duyệt lại. Phiếu cho phiên bản cũ không được tự ghép vào phiên bản mới để đạt quorum. Nếu thay đổi sau khi đã có grant, grant cũ không được dùng để mở phạm vi mới.
+If before finalization the engineer changes the role from diagnostic to write-capable admin, the new content must be re-evaluated and re-approved. Votes on the prior version must not combine into the new version toward quorum. If changed after a grant existed, the old grant must not open the new scope.
 
-## 11. Bằng chứng và quan sát trạng thái
+## 11. Evidence and state observability
 
-Một hồ sơ truy vết cần nối được request reference, phiên bản nội dung, policy, từng phiếu, trạng thái trước và sau, grant, activation cùng phiên thực tế. Không chỉ lưu một trường `approved_by` cuối cùng rồi mất các quyết định và thay đổi trước đó.
+An audit trail must link request reference, content version, policy, each vote, before/after states, grant, activation, and actual session. Never save only a final `approved_by` field and discard prior decisions and changes.
 
-Các trường hữu ích gồm:
+Useful fields include:
 
-- Event ID, tenant, request reference, request version và state revision do hệ thống quản lý.
-- Actor thực hiện, loại danh tính, căn cứ thẩm quyền hoặc ủy quyền, thời điểm phía máy chủ.
-- Lệnh hoặc quyết định, trạng thái trước và sau, mã lý do và kết quả chấp nhận hoặc từ chối lệnh.
-- Phiên bản policy, nội dung được ràng buộc và các điều kiện thời gian liên quan.
-- Grant, activation, session và recording reference khi sự kiện có liên quan.
-- Kết quả thực thi thu hồi, yêu cầu đóng, xác nhận đóng hoặc trạng thái chưa biết.
+- System-managed event ID, tenant, request reference, request version, and state revision.
+- Acting actor, identity type, authority or delegation basis, server-side timestamp.
+- Command or decision, prior and new state, reason code, and command acceptance or rejection result.
+- Policy version, bound content, and related timing conditions.
+- Grant, activation, session, and recording references where relevant.
+- Revocation enforcement outcomes, stop requests, closure confirmations, or unknown states.
 
-Bảo vệ lịch sử khỏi sửa xóa trái phép theo mô hình lưu trữ và quyền quản trị đã chọn. Projection phục vụ giao diện cần có cách đối soát với nguồn trạng thái hoặc lịch sử có thẩm quyền. Một bản ghi audit do người có quyền rộng có thể sửa không tự trở thành bằng chứng bất biến chỉ vì được gọi là audit.
+Protect history from unauthorized edits or deletion per chosen storage and admin-privilege models. UI projections need reconciliation against authoritative state or history. An audit log editable by broadly privileged users does not become immutable evidence merely by being named audit.
 
-Không ghi credential, secret từ vault, token grant có thể sử dụng hoặc dữ liệu xác thực bổ sung vào log. Lý do yêu cầu và nội dung phiên cũng có thể nhạy cảm; quyền xem trạng thái, quyết định và recording cần theo phạm vi cụ thể.
+Do not log credentials, vault secrets, usable grant tokens, or supplemental authentication material. Request justifications and session contents can also be sensitive; read permissions for status, decisions, and recordings need exact scoping.
 
-Theo dõi thời gian chờ theo nhóm, yêu cầu sắp hết hạn, lệnh bị từ chối do xung đột, activation thất bại, sự kiện chậm và phiên đang chờ đóng sau thu hồi. Tách tỷ lệ bị từ chối phê duyệt khỏi tỷ lệ mở phiên thất bại để biết vấn đề thuộc quyết định quyền hay vận hành.
+Monitor wait times by group, requests nearing expiry, conflict-rejected commands, failed activations, delayed events, and sessions awaiting closure post-revocation. Separate approval-denial rates from session-start failure rates to distinguish authorization issues from operational issues.
 
-Mốc “thu hồi đã được ghi” khác “phiên đã xác nhận đóng”. Nếu báo thời gian xử lý, cần nêu đang đo tới mốc nào. Một số liệu chỉ tới bước gửi lệnh không thể chứng minh độ trễ chấm dứt quyền thực tế.
+"Revocation recorded" differs from "session confirmed closed". When reporting handling times, state which milestone is measured. Metrics stopping at command dispatch cannot prove real privilege-cessation latency.
 
-## 12. Ma trận kiểm tra trạng thái
+## 12. State verification matrix
 
-Thực hiện bằng danh tính, tài nguyên và credential lab trong phạm vi được phép. Kiểm tra cả trạng thái lưu và kết quả ở điểm thực thi, không chỉ nhãn trên giao diện.
+Run using lab identities, resources, and credentials within authorized scope. Inspect both persisted state and enforcement-point outcomes, not just UI labels.
 
-| Tình huống | Hành vi cần đạt | Bằng chứng cần xem |
+| Scenario | Required behavior | Evidence to inspect |
 |---|---|---|
-| Có một phiếu nhưng thiếu nhóm bắt buộc | Giữ `PENDING`, chưa cấp quyền kích hoạt | Tập phiếu hợp lệ và rule đánh giá |
-| Một người dùng hai tài khoản hoặc hai vai trò | Không tự đáp ứng yêu cầu hai người độc lập | Ánh xạ danh tính và kiểm tra xung đột |
-| Người yêu cầu hoặc người hưởng quyền tự duyệt | Bị xử lý theo quy tắc phân tách trách nhiệm | Quyết định phía máy chủ và actor thực |
-| Client gửi lại cùng lệnh duyệt | Không thêm phiếu hoặc đổi nội dung đã ghi | Khóa chống trùng và event đã lưu |
-| Cùng khóa nhưng nội dung lệnh khác | Nhận xung đột, không viết lại ý nghĩa quyết định | Payload được ràng buộc và kết quả |
-| Hai người duyệt đồng thời | Một trạng thái tổng hợp nhất quán | Revision, phiếu và rule tại điểm chốt |
-| Duyệt và từ chối cạnh tranh | Áp dụng quy tắc chốt hoặc phủ quyết đã định nghĩa | Thứ tự hợp lệ, kết quả lệnh và lịch sử |
-| Quyết định được xử lý sau deadline | Không duyệt chỉ vì giờ gửi ở client còn trước hạn | Thời gian máy chủ và điều kiện giao dịch |
-| Hủy hoặc từ chối đã chốt, sự kiện approve cũ đến | Không mở lại trạng thái kết thúc | State revision và kiểm tra hiệu lực |
-| Thay nội dung sau khi có phiếu | Không tái dùng phiếu cũ cho phạm vi mới | Request version và binding của quyết định |
-| Hai tab đổi một grant một lần | Không tạo hai activation mới ngoài giới hạn | Bản ghi giữ chỗ, khóa chống trùng và phiên đích |
-| Mất phản hồi khi tạo phiên | Không tự trả grant về khả dụng | Operation đang chờ, kết quả đối soát đích |
-| Recording bắt buộc chưa sẵn sàng | Chặn kích hoạt theo policy, không giả quyết định nghiệp vụ mới | Approval và activation có trạng thái riêng |
-| Vault hoặc mạng đích lỗi sau khi được duyệt | Giữ đúng lịch sử quyết định, ghi lỗi vận hành ở activation | Request, grant và kết quả mở phiên |
-| Thu hồi trước khi nhận quyền dùng grant | Không mở phiên mới | Thứ tự ở nguồn có thẩm quyền và quyết định broker |
-| Thu hồi sau khi activation đã được nhận | Chặn mở mới, xử lý phiên đang tạo hoặc đang chạy | Lease, yêu cầu dừng và kết quả thực thi |
-| Lệnh đóng chưa được đích xác nhận | Không báo chắc chắn `CLOSED` | Trạng thái chờ hoặc chưa biết và bằng chứng đích |
-| Hết cửa sổ bắt đầu, phiên cũ còn lease hợp lệ | Không mở mới; xử lý phiên cũ theo hạn thực tế | Hai loại deadline và trạng thái phiên |
-| Gia hạn còn chờ khi hạn cũ tới | Không tự kéo dài vì heartbeat hoặc request đang chờ | Deadline cũ, quyết định mới và enforcement |
-| Người tenant A dùng request hoặc grant B | Không đọc hoặc thực thi ngoài quyền | Kiểm tra tenant, object và phản hồi không tiết lộ thừa |
+| One vote present, mandatory group missing | Stays `PENDING`; no activation rights issued | Valid vote set and evaluation rules |
+| One person using two accounts or two roles | Does not satisfy two-independent-person rule | Identity mapping and conflict checks |
+| Requester or beneficiary self-approves | Handled per separation-of-duties rules | Server decision and actual actor |
+| Client resends identical approval command | Does not add vote or alter recorded content | Idempotency key and persisted events |
+| Same key with different command payload | Detects conflict; never rewrites decision meaning | Bound payload and outcome |
+| Two approvers vote concurrently | One consistent aggregated state | Revision, votes, and commit-point rules |
+| Competing approval and denial | Applies defined finalization or veto rule | Valid ordering, command outcome, and history |
+| Decision processed after deadline | Does not approve solely from client send time | Server time and transaction conditions |
+| Canceled/denied finalized; stale approve event arrives | Does not reopen terminal state | State revision and validity checks |
+| Content changed after receiving votes | Old votes not reused for new scope | Request version and decision binding |
+| Two tabs redeem single-use grant | Does not create two new activations past limit | Reservation record, idempotency key, and target session |
+| Response lost during session creation | Does not automatically return grant to available | Pending operation and target reconciliation outcome |
+| Mandatory recording unready | Blocks activation per policy; no fake business decision | Separate approval and activation states |
+| Vault or target network fails post-approval | Preserves decision history; logs operational error at activation | Request, grant, and session-open outcome |
+| Revoked before redeeming grant | Does not open new session | Ordering at authoritative source and broker decision |
+| Revoked after activation accepted | Blocks new opens; handles creating or active sessions | Lease, stop request, and enforcement outcome |
+| Close command unconfirmed by target | Does not assert `CLOSED` | Pending/unknown state and target evidence |
+| Start window expired while old session holds valid lease | No new starts; old session follows actual cutoff | Both deadlines and session state |
+| Renewal pending when old deadline hits | Does not auto-extend via heartbeat or pending request | Old deadline, new decision, and enforcement |
+| Tenant A user accesses B's request or grant | Cannot read or execute outside rights | Tenant/object checks and non-leaking responses |
 
-Với race giữa thu hồi và kích hoạt, kiểm tra cả hai thứ tự chốt, cùng tình huống đích đã tạo phiên nhưng broker chưa nhận phản hồi. Với thời gian, dùng nguồn thời gian có thể mô phỏng trong lab để kiểm tra đúng biên; không thay giờ production để thử.
+For races between revocation and activation, test both commit orders plus cases where the target created a session before the broker got a response. For timing, use simulatable clocks in lab to test exact boundaries; never alter production clocks to test.
 
-Một phép thử đạt ở API chưa chứng minh phiên đích đã dừng hoặc credential không thể dùng trực tiếp. Cần kiểm tra điểm thực thi, đường đi vòng và quyền ngoài phiên theo phạm vi thiết kế. Những phần chưa quan sát được phải được ghi nhận như giới hạn, không chuyển thành trạng thái thành công suy đoán.
+An API test pass does not prove target sessions stopped or credentials cannot be used directly. Inspect enforcement points, bypass paths, and out-of-session rights per design scope. Unobserved portions must be documented as limits rather than turned into speculative passes.
 
-## 13. Tiêu chí nghiệm thu
+## 13. Acceptance criteria
 
-Có thể dùng checklist sau cho thiết kế session approval state:
+Use the following checklist for session approval state design:
 
-- [ ] Mỗi trạng thái có ý nghĩa, chủ thể được thực hiện, điều kiện chuyển và trạng thái kết thúc rõ ràng.
-- [ ] Yêu cầu, grant, activation và phiên thực tế được phân biệt; lịch sử quyết định không bị sửa để che thu hồi hoặc lỗi vận hành.
-- [ ] Nội dung xác định quyền được ràng buộc theo phiên bản; thay đổi phạm vi cần đánh giá lại.
-- [ ] Quorum, phân tách trách nhiệm, ủy quyền, quyền phủ quyết và thời điểm chốt được định nghĩa.
-- [ ] Phiếu hợp lệ được kiểm tra theo danh tính và thẩm quyền, không đếm số lần bấm hay tài khoản như số người độc lập.
-- [ ] Cập nhật cạnh tranh và idempotency ngăn quyết định trùng, ghi đè âm thầm hoặc mở lại trạng thái đã kết thúc.
-- [ ] Hạn chờ, cửa sổ kích hoạt, thời lượng phiên và hạn quyền tuyệt đối có ngữ nghĩa riêng, được kiểm tra phía máy chủ.
-- [ ] Điểm kích hoạt kiểm tra lại phạm vi, grant, số lần dùng, policy và các điều kiện bắt buộc.
-- [ ] Activation có cách xử lý kết quả chưa biết và đối soát; không giả định đúng một lần trên nhiều hệ thống chỉ nhờ giao dịch cục bộ.
-- [ ] Thu hồi có đường thực thi và xác nhận; độ trễ, mất kết nối và tác vụ ngoài phiên được nêu rõ.
-- [ ] Gia hạn không tự kéo dài quyền hiện tại, không che thay đổi vai trò hoặc tài nguyên dưới một yêu cầu thời gian.
-- [ ] Sự kiện, projection, giao diện và thông báo không được dùng để bỏ qua nguồn trạng thái có thẩm quyền.
-- [ ] Audit, recording reference và các kết quả thực thi được liên kết mà không chứa secret hoặc grant token sử dụng được.
-- [ ] Break-glass và mọi ngoại lệ có bản ghi cùng phạm vi riêng, không sửa lịch sử thành phê duyệt bình thường.
+- [ ] Each state has clear meaning, authorized actors, transition conditions, and terminal states.
+- [ ] Request, grant, activation, and actual session are separated; decision history is never altered to mask revocations or operational errors.
+- [ ] Authorization-defining content is version-bound; scope changes require re-evaluation.
+- [ ] Quorum, separation of duties, delegation, veto rights, and finalization timing are defined.
+- [ ] Valid votes are verified by identity and authority, not counting clicks or accounts as independent humans.
+- [ ] Concurrency controls and idempotency prevent duplicate decisions, silent overwrites, or reopening terminal states.
+- [ ] Wait limits, activation windows, session durations, and absolute privilege cutoffs have distinct semantics enforced server-side.
+- [ ] Activation points recheck scope, grant, usage count, policy, and mandatory conditions.
+- [ ] Activation handles unknown outcomes and reconciliation; never assumes exactly-once across multiple systems via local transactions alone.
+- [ ] Revocation has an execution and confirmation path; latency, disconnects, and out-of-session tasks are stated explicitly.
+- [ ] Renewals neither auto-extend current rights nor disguise role/resource changes under a time request.
+- [ ] Events, projections, UIs, and notifications cannot bypass authoritative state sources.
+- [ ] Audits, recording references, and enforcement outcomes are linked without storing secrets or usable grant tokens.
+- [ ] Break-glass and all exceptions have separate records and scopes, never rewriting history as normal approvals.
 
-Nếu chỉ xác nhận được quyết định mà chưa xác nhận kết thúc phiên, báo đúng hai mốc. “Grant đã thu hồi, phiên đang chờ xác nhận đóng” là kết quả cần được tiếp tục đối soát, không phải hoàn tất quyền thực tế.
+When only the decision is confirmed without confirming session closure, report both milestones accurately. "Grant revoked, session awaiting closure confirmation" is an open item requiring reconciliation, not completion of real privilege removal.
 
-## 14. Bài thực hành thiết kế
+## 14. Design exercise
 
-Thiết kế một yêu cầu chẩn đoán production với hai nhóm duyệt độc lập, một lần kích hoạt và recording bắt buộc. Dùng dữ liệu giả, không sử dụng credential thật.
+Design a production diagnostic request with two independent approval groups, one activation, and mandatory recording. Use synthetic data; never use real credentials.
 
-1. Vẽ state machine của phiên bản yêu cầu, sau đó vẽ riêng vòng đời grant và phiên. Chỉ ra actor cùng điều kiện cho từng chuyển quan trọng.
-2. Lập bảng nội dung bất biến: người hưởng quyền, tenant, tài nguyên, vai trò, giao thức, thời gian và yêu cầu bằng chứng.
-3. Định nghĩa quorum, quyền từ chối và hành vi khi quyết định từ chối đến sau khi đã chốt. Nêu lệnh nào cần quyền thu hồi riêng.
-4. Tính deadline cho activation lúc 09:08, thời lượng tối đa 20 phút và hạn quyền 09:25; giải thích vì sao cửa sổ bắt đầu hết lúc 09:10 không tự có cùng ý nghĩa.
-5. Mô tả hai broker cùng đổi grant một lần, gồm khóa chống trùng và tình huống mất phản hồi sau khi đích đã tạo phiên.
-6. Mô tả thu hồi trước và sau activation; nêu bằng chứng cần trước khi kết luận phiên đã đóng.
-7. Thiết kế gia hạn còn chờ khi deadline cũ tới, cùng hành vi nếu yêu cầu mới đổi từ chẩn đoán sang quyền ghi.
-8. Lập bộ sự kiện audit đủ tái hiện quyết định, hiệu lực grant và kết quả thực thi mà không ghi secret.
+1. Draw the state machine for a request version, then separately draw grant and session lifecycles. Indicate actors and conditions for key transitions.
+2. Build an immutable content table: beneficiary, tenant, resource, role, protocol, timing, and evidence obligations.
+3. Define quorum, denial rights, and behavior when a denial arrives post-finalization. Specify which commands require separate revocation rights.
+4. Compute deadlines for activation at 09:08, max duration 20 minutes, and entitlement cutoff 09:25; explain why the start window ending at 09:10 does not carry the same meaning.
+5. Describe two brokers redeeming a single-use grant concurrently, including idempotency keys and lost response after the target created a session.
+6. Describe revocation before and after activation; specify required evidence before concluding the session closed.
+7. Design a renewal still pending when the old deadline arrives, plus behavior if the new request switches from diagnostic to write privileges.
+8. Define audit events sufficient to reconstruct decisions, grant validity, and enforcement outcomes without logging secrets.
 
-Đầu ra cần cho biết tại mỗi thời điểm ai còn được làm gì, dựa trên nội dung và quyết định nào, và thành phần nào thực thi giới hạn đó. Khi các câu hỏi này có câu trả lời rõ, trạng thái phê duyệt mới có thể hỗ trợ quản lý phiên đặc quyền một cách nhất quán.
-
+Output must show at any instant who may still do what, based on which content and decision, and which component enforces that limit. Once those questions have clear answers, approval state can consistently support privileged session management.

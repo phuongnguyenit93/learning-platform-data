@@ -1,71 +1,71 @@
 # Cryptographic key rotation
 
-## 1. Xoay khóa trong hệ thống khôi phục tài khoản
+## 1. Key rotation in an account recovery system
 
-Cryptographic key rotation là việc chuyển sang vật liệu khóa mới theo một chính sách rõ ràng, đồng thời quản lý khả năng xử lý dữ liệu đã được bảo vệ bằng khóa cũ. Trong account recovery, thay khóa thiếu kế hoạch có thể khiến liên kết khôi phục hợp lệ bị từ chối, grant tạm không kiểm chứng được hoặc payload chờ gửi không giải mã được.
+Cryptographic key rotation is the transition to new key material according to an explicit policy while managing the ability to process data protected by older keys. In account recovery, unplanned key changes can cause valid recovery links to be rejected, temporary grants to become unverifiable, or queued delivery payloads to fail decryption.
 
-Ngược lại, giữ khóa cũ được chấp nhận vô hạn làm giảm giá trị của việc xoay khóa. Nếu khóa đã bị lộ, chỉ bắt đầu cấp token bằng khóa mới không ngăn kẻ tấn công tiếp tục tạo token giả bằng khóa cũ còn được verifier tin cậy.
+Conversely, keeping old keys accepted indefinitely reduces the value of rotating keys. If a key has been compromised, merely starting to issue tokens with a new key does not prevent an attacker from continuing to forge tokens with the old key still trusted by verifiers.
 
-Vì vậy, cần tách ba quyết định: dùng khóa nào để tạo dữ liệu mới, khóa nào còn được phép kiểm chứng hoặc giải mã dữ liệu cũ, và lúc nào một phiên bản phải bị thu hồi hoặc hủy. Các trạng thái và cấu hình trong bài là mô hình minh họa cho một dịch vụ recovery, không phải tên trạng thái bắt buộc của mọi KMS.
+Therefore, three decisions must be separated: which key is used to create new data, which keys remain allowed to verify or decrypt legacy data, and when a version must be revoked or destroyed. The states and configurations in this article form an illustrative model for a recovery service, not mandatory state names across all KMS implementations.
 
-## 2. Xác định đúng loại khóa cần xoay
+## 2. Identifying the exact key type to rotate
 
-Không phải mọi bí mật trong luồng recovery đều là cùng một loại khóa:
+Not every secret in a recovery flow is the same type of key:
 
-| Loại | Ví dụ sử dụng | Ảnh hưởng khi đổi khóa |
+| Type | Usage example | Impact when changing keys |
 | --- | --- | --- |
-| Khóa HMAC | Tạo verifier có khóa cho token opaque hoặc mã khôi phục | Token cũ cần đúng phiên bản khóa để kiểm chứng |
-| Cặp khóa ký | Ký recovery grant có cấu trúc | Verifier cần public key đúng; private key mới dùng cho cấp mới |
-| Khóa mã hóa dữ liệu, DEK | Bảo vệ payload gửi token hoặc tài liệu nhạy cảm | Ciphertext cũ còn cần DEK tương ứng |
-| Khóa bọc khóa, KEK | Bọc DEK trong envelope encryption | Có thể cần bọc lại DEK trước khi bỏ KEK cũ |
-| Khóa mã hóa cookie recovery | Bảo vệ trạng thái phiên hạn chế | Các instance phải xử lý được cookie trong cửa sổ chuyển tiếp |
+| HMAC key | Create keyed verifiers for opaque tokens or recovery codes | Old tokens require the matching key version for verification |
+| Signing key pair | Sign structured recovery grants | Verifiers need the right public key; the new private key is used for new issuance |
+| Data encryption key, DEK | Protect token delivery payloads or sensitive documents | Existing ciphertexts still require the corresponding DEK |
+| Key-wrapping key, KEK | Wrap DEKs in envelope encryption | DEKs may need re-wrapping before retiring the old KEK |
+| Recovery cookie encryption key | Protect restricted session state | Instances must handle cookies across the transition window |
 
-Token ngẫu nhiên của từng yêu cầu là một credential riêng. Gửi lại token không tự xoay khóa HMAC dùng chung. Tương tự, SHA-256 không khóa dùng làm verifier của token entropy cao không có một secret key để xoay; đổi hàm băm là thay scheme lưu trữ.
+Each request's random token is a distinct credential. Re-sending a token does not rotate a shared HMAC key. Similarly, unkeyed SHA-256 used as a verifier for high-entropy tokens has no secret key to rotate; changing the hash function is changing the storage scheme.
 
-Nên tách khóa theo mục đích và môi trường. Khóa ký grant recovery không nên đồng thời dùng ký access token đăng nhập, tính HMAC token hoặc mã hóa nội dung email. Nếu một khóa phục vụ quá nhiều nhiệm vụ, thu hồi nó sẽ ảnh hưởng rộng và khó xác định phạm vi dữ liệu liên quan.
+Keys should be separated by purpose and environment. A key signing recovery grants should not simultaneously sign login access tokens, compute token HMACs, or encrypt email contents. If one key serves too many duties, revoking it creates broad impact and makes scoping related data difficult.
 
-## 3. Metadata và vòng đời của một phiên bản khóa
+## 3. Metadata and lifecycle of a key version
 
-Một bản ghi quản lý phiên bản có thể gồm:
+A version management record may contain:
 
 ```text
-key_id                  : định danh phiên bản cụ thể
-purpose                 : nhiệm vụ được phép
-algorithm               : thuật toán theo chính sách máy chủ
-material_reference      : tham chiếu tới khóa trong kho quản lý
-issue_state             : có được tạo dữ liệu mới không
-accept_state            : có được xử lý dữ liệu cũ không
-issue_started_at        : thời điểm bắt đầu dùng để cấp mới
-issue_stopped_at        : thời điểm đã thực sự dừng cấp mới
-accept_not_after        : mốc kết thúc chấp nhận theo chính sách
-policy_revision         : phiên bản cấu hình quản trị
+key_id                  : specific version identifier
+purpose                 : permitted duty
+algorithm               : algorithm per server policy
+material_reference      : reference to the key in the managed store
+issue_state             : whether creating new data is permitted
+accept_state            : whether processing legacy data is permitted
+issue_started_at        : timestamp when use for new issuance started
+issue_stopped_at        : timestamp when new issuance actually stopped
+accept_not_after        : policy cutoff timestamp for acceptance
+policy_revision         : administrative configuration version
 ```
 
-Metadata không chứa private key, khóa HMAC hay khóa giải mã thô. `key_id` là định danh có thể xuất hiện trong token hoặc bản ghi; biết nó không cấp quyền đọc vật liệu khóa.
+Metadata does not contain raw private keys, HMAC keys, or decryption keys. `key_id` is an identifier that may appear in tokens or records; knowing it grants no permission to read key material.
 
-Một vòng đời minh họa:
+An illustrative lifecycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PREPARED
-    PREPARED --> PRIMARY: bắt đầu cấp mới
-    PRIMARY --> OLD_DATA_ONLY: ngừng cấp mới
-    OLD_DATA_ONLY --> DISABLED: kết thúc chấp nhận
-    DISABLED --> DESTROYED: không còn phụ thuộc cần bảo vệ
-    PREPARED --> REVOKED: bị lộ hoặc không còn tin cậy
-    PRIMARY --> REVOKED: sự cố khóa
-    OLD_DATA_ONLY --> REVOKED: sự cố khóa
+    PREPARED --> PRIMARY: start new issuance
+    PRIMARY --> OLD_DATA_ONLY: stop new issuance
+    OLD_DATA_ONLY --> DISABLED: end acceptance
+    DISABLED --> DESTROYED: no dependencies remain to protect
+    PREPARED --> REVOKED: compromised or no longer trusted
+    PRIMARY --> REVOKED: key incident
+    OLD_DATA_ONLY --> REVOKED: key incident
 ```
 
-`OLD_DATA_ONLY` có nghĩa khác theo loại khóa: kiểm chữ ký cũ, tính lại HMAC cho verifier cũ hoặc giải mã ciphertext cũ. Với HMAC, bên có khóa để kiểm chứng cũng có khả năng tính MAC mới; hạn chế “chỉ kiểm” là chính sách của ứng dụng hoặc dịch vụ mật mã, không phải thuộc tính bất đối xứng tự có.
+`OLD_DATA_ONLY` means different things by key type: verifying legacy signatures, recomputing HMAC for legacy verifiers, or decrypting legacy ciphertexts. With HMAC, any party holding the key to verify also has the ability to compute new MACs; a "verify-only" restriction is an application or cryptographic-service policy, not an inherent asymmetric property.
 
-Với chữ ký bất đối xứng, public key phục vụ kiểm chứng không cần có bí mật như private key. Dữ liệu ký cũ có thể cần public key để xác minh phục vụ audit lâu hơn thời gian một token được phép cấp quyền recovery. Phải phân biệt hai mục đích sử dụng đó.
+With asymmetric signatures, the public key used for verification does not need the same secrecy as the private key. Legacy signed data may need the public key for audit verification longer than a token is permitted to grant recovery privileges. Those two uses must be distinguished.
 
-## 4. Chọn thời hạn sử dụng khóa và cửa sổ chuyển tiếp
+## 4. Choosing key lifetimes and transition windows
 
-Cryptoperiod là khoảng thời gian khóa được cho phép sử dụng cho nhiệm vụ nhất định. OWASP khuyến nghị xác định nó theo thuật toán, độ mạnh khóa, môi trường, mô hình đe dọa và độ nhạy dữ liệu; không có một số ngày duy nhất phù hợp mọi khóa. Khối lượng sử dụng cũng cần được xét cùng lịch thời gian. [Nguồn: OWASP Key Management — Cryptoperiods and Rotation](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html#cryptoperiods-and-rotation).
+A cryptoperiod is the time span during which a key is authorized for a specific duty. OWASP recommends determining it based on algorithm, key strength, environment, threat model, and data sensitivity; no single day count suits every key. Usage volume should also be evaluated alongside the calendar schedule. [Source: OWASP Key Management — Cryptoperiods and Rotation](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html#cryptoperiods-and-rotation).
 
-Với khóa bảo vệ token sống ngắn và chưa có dấu hiệu bị lộ, có thể tính mốc chuyển tiếp từ lần cấp cũ cuối cùng thực sự được phép:
+For keys protecting short-lived tokens with no sign of compromise, the transition cutoff can be calculated from the last legacy issuance actually permitted:
 
 ```text
 old_key_accept_not_after = last_old_issue_time
@@ -73,36 +73,36 @@ old_key_accept_not_after = last_old_issue_time
                           + permitted_clock_skew
 ```
 
-Đây là mốc quản lý khóa, không thay thế kiểm tra `exp` hay `expires_at` của từng token. Không kéo dài token chỉ vì khóa vẫn còn trong cửa sổ chấp nhận. Khoảng sai lệch đồng hồ phải được định nghĩa nhất quán, không cộng lặp lại ở nhiều tầng.
+This is a key-management cutoff, not a replacement for checking each token's `exp` or `expires_at`. Do not extend a token merely because its key remains inside the acceptance window. Clock skew allowance must be defined consistently rather than added repeatedly across layers.
 
-Ví dụ, nếu lần cấp bằng K1 cuối cùng là `09:00:00Z`, hạn token tối đa là 10 phút và hệ thống cho sai lệch 30 giây, mốc chấp nhận K1 có thể là `09:10:30Z`. Các giá trị chỉ minh họa. Nếu một instance cũ còn cấp K1 lúc `09:04`, giả định “đã dừng từ 09:00” không còn đúng và phải được xử lý như sai lệch triển khai.
+For example, if the last issuance using K1 was at `09:00:00Z`, maximum token lifetime is 10 minutes, and the system allows 30 seconds of clock skew, K1's acceptance cutoff might be `09:10:30Z`. These values are illustrative only. If an old instance still issues with K1 at `09:04`, the assumption "stopped at 09:00" no longer holds and must be treated as a deployment discrepancy.
 
-Đối với khóa giải mã payload hoặc bọc DEK, TTL token không đủ quyết định thời điểm bỏ khóa: bản ghi, hàng đợi và backup có thể còn cần khả năng đọc dữ liệu. Cửa sổ này phải được tính theo phụ thuộc dữ liệu thực tế.
+For payload-decryption keys or DEK-wrapping keys, token TTL alone is insufficient to decide when to retire the key: records, queues, and backups may still need read access. This window must be calculated from actual data dependencies.
 
-## 5. Quy trình xoay định kỳ: chuẩn bị đọc trước, chuyển ghi sau
+## 5. Routine rotation workflow: prepare reads first, switch writes second
 
-Một đợt xoay có kế hoạch từ K1 sang K2 có thể gồm:
+A planned rotation from K1 to K2 can include:
 
-1. Tạo K2 bằng cơ chế mật mã phù hợp trong KMS/HSM hoặc kho khóa được quản lý; cấp quyền đúng cho từng workload.
-2. Phân phối metadata và khả năng kiểm chứng hoặc giải mã K2 đến các thành phần cần dùng, trong khi K1 vẫn cấp dữ liệu mới.
-3. Xác nhận các instance sẵn sàng xử lý K2 và nạp cấu hình cùng revision phù hợp.
-4. Chuyển khóa cấp mới sang K2; mọi token hoặc ciphertext mới ghi đúng phiên bản thực sự đã dùng.
-5. Ngăn instance cũ tiếp tục cấp K1, rồi theo dõi lượng dữ liệu K1 còn hoạt động.
-6. Kết thúc chấp nhận K1 khi đủ điều kiện theo loại khóa; sau đó mới xét hủy vật liệu không còn cần.
+1. Create K2 using an appropriate cryptographic mechanism in KMS/HSM or a managed key store; assign proper permissions per workload.
+2. Distribute K2 metadata and verification or decryption capability to components that need it, while K1 continues issuing new data.
+3. Confirm instances are ready to handle K2 and have loaded the configuration at the appropriate revision.
+4. Switch new issuance to K2; every new token or ciphertext records the exact version actually used.
+5. Prevent old instances from continuing to issue K1, then monitor the volume of K1 data still active.
+6. End acceptance of K1 once conditions for that key type are met; only then consider destroying unneeded material.
 
-Đảo thứ tự, cho issuer dùng K2 trước khi verifier biết K2, có thể khiến người dùng nhận token mới mà không tiếp tục recovery được. Chuyển ghi thành công cũng chưa chứng minh toàn bộ dữ liệu cũ đã được di chuyển.
+Reversing the order—letting issuers use K2 before verifiers know K2—can leave users receiving new tokens that cannot complete recovery. Switching writes successfully also does not prove all legacy data has been migrated.
 
 ```text
-Giai đoạn A: cấp K1; đọc K1 và K2 đã chuẩn bị
-Giai đoạn B: cấp K2; đọc K2 và K1 trong cửa sổ được phép
-Giai đoạn C: cấp K2; dừng dùng K1 cho quyền recovery
+Phase A: issue K1; read K1 and prepared K2
+Phase B: issue K2; read K2 and K1 within permitted window
+Phase C: issue K2; stop using K1 for recovery privileges
 ```
 
-“Đọc K1 và K2” ở đây chỉ áp dụng cho đúng purpose và thuật toán cho phép. Nó không có nghĩa thử mọi khóa của toàn hệ thống hoặc chấp nhận mọi token có một chữ ký kiểm tra được.
+"Read K1 and K2" here applies only to the permitted purpose and algorithm. It does not mean trying every key system-wide or accepting any token carrying a verifiable signature.
 
-## 6. Gắn phiên bản khóa đúng với thao tác mật mã
+## 6. Binding the exact key version to cryptographic operations
 
-Cấu hình minh họa cho verifier token HMAC:
+Illustrative configuration for an HMAC token verifier:
 
 ```yaml
 policyRevision: 42
@@ -117,39 +117,39 @@ acceptedKeys:
     acceptNotAfter: '2026-11-23T09:10:30Z'
 ```
 
-`null` trong ví dụ nghĩa là chưa lên lịch ngừng chấp nhận theo cấu hình này, không phải được dùng vô hạn hoặc bỏ qua trạng thái thu hồi. Khóa vẫn phải ở trạng thái được phép trong chính sách hiện hành.
+`null` in the example means acceptance cessation has not yet been scheduled under this configuration—not that the key can be used forever or bypass revocation state. The key must still remain in a permitted state under current policy.
 
-Một lỗi tinh tế xảy ra khi ứng dụng đọc alias “current” thành K1, rồi alias đổi sang K2 trước thao tác ký. Nếu token ghi `kid=K1` nhưng thao tác mật mã thực sự dùng K2, token mới sẽ không kiểm chứng được như dự kiến.
+A subtle bug occurs when an application resolves the "current" alias to K1, and the alias switches to K2 before the signing call runs. If the token records `kid=K1` while the cryptographic operation actually uses K2, the new token will fail verification as expected.
 
-Ứng dụng cần giữ một snapshot nhất quán của key ID, thuật toán và tham chiếu phiên bản cụ thể cho thao tác. Nếu API mật mã trả lại phiên bản thực tế đã dùng, metadata lưu cùng kết quả phải khớp với phiên bản đó. Không ghi lại alias có thể đổi như thể nó là định danh phiên bản bất biến.
+The application must hold a consistent snapshot of key ID, algorithm, and specific version reference for the operation. If the cryptographic API returns the actual version used, metadata stored with the result must match that version. Do not record a mutable alias as if it were an immutable version identifier.
 
-Với token opaque, lưu `key_version` cùng verifier trong bản ghi máy chủ. Với dữ liệu mã hóa, lưu định danh phiên bản khóa hoặc envelope metadata theo định dạng được hỗ trợ. Nếu không có thông tin này, lần xoay tiếp theo dễ dẫn tới thử nhiều khóa hoặc mất khả năng đọc dữ liệu cũ.
+For opaque tokens, store `key_version` alongside the verifier in the server record. For encrypted data, store the key version identifier or envelope metadata in the supported format. Without this information, the next rotation easily leads to trial-and-error across multiple keys or loss of ability to read legacy data.
 
-## 7. Xoay khóa HMAC của verifier token
+## 7. Rotating HMAC keys for token verifiers
 
-Giả sử bản ghi lưu:
+Suppose a record stores:
 
 ```text
 transaction_id = R1
 key_version = recovery-hmac-v1
 verifier = HMAC(K1, canonical_context || secret)
-expires_at = thời hạn đã cấp
+expires_at = issued expiration
 status = ISSUED
 ```
 
-Sau khi chuyển cấp mới sang K2, bản ghi này vẫn cần K1 nếu còn được chấp nhận. Không thể tính `HMAC(K2, secret)` chỉ từ verifier cũ, vì hệ thống không giữ `secret`. Tính HMAC của verifier cũ bằng K2 là một scheme khác, không phải thay thế tương đương.
+After switching new issuance to K2, this record still needs K1 if it remains accepted. You cannot compute `HMAC(K2, secret)` solely from the old verifier, because the system does not keep `secret`. Computing an HMAC of the old verifier with K2 is a different scheme, not an equivalent replacement.
 
-Với token sống ngắn, có thể cho token K1 đi hết cửa sổ hợp lệ rồi dọn bản ghi. Khi token được trình hợp lệ trong thời gian chuyển tiếp, hệ thống có thể tiêu thụ nó và cấp grant mới bằng K2 theo đúng quy trình; không tự gia hạn quyền gốc.
+For short-lived tokens, K1 tokens can be allowed to age out of their validity window and then have their records cleaned up. When a token is validly presented during the transition window, the system can consume it and issue a new grant using K2 per workflow; do not automatically extend the original privilege.
 
-Mô hình selector và secret giúp máy chủ tìm đúng hàng trước, đọc phiên bản khóa đã lưu rồi kiểm chứng secret. Nếu lookup trực tiếp bằng HMAC mà không có selector hoặc ngữ cảnh chọn hàng, cần thiết kế cách tìm trong một tập phiên bản hữu hạn đã được phép; không thử mọi khóa lịch sử trên mọi request.
+The selector-and-secret model lets the server locate the right row first, read the stored key version, and then verify the secret. If looking up directly by HMAC without a selector or row-selecting context, design the lookup over a bounded set of permitted versions rather than trying every historical key on every request.
 
-Nếu token dùng verifier SHA-256 không khóa, việc thay khóa HMAC của nhóm khác không buộc token đó phải được băm lại. Cần inventory đúng để không làm vô hiệu toàn bộ recovery chỉ vì tên cấu hình chung chung là `TOKEN_KEY`.
+If tokens use unkeyed SHA-256 verifiers, rotating an HMAC key in another group does not require re-hashing those tokens. Maintain an accurate inventory so a generic config name like `TOKEN_KEY` does not inadvertently invalidate all recovery flows.
 
-## 8. Chọn khóa và kiểm tra recovery grant được ký
+## 8. Selecting keys and verifying signed recovery grants
 
-`kid` trong header token giúp chọn khóa, nhưng trước khi kiểm chữ ký nó vẫn là dữ liệu không đáng tin. Verifier chỉ dùng nó tra cứu trong tập khóa đã được cấu hình cho đúng issuer và loại grant. Không biến `kid` thành đường dẫn tệp, câu SQL nối chuỗi hoặc URL để tải khóa tùy ý.
+`kid` in a token header helps select a key, yet before signature verification it remains untrusted data. Verifiers use it only to look up within the configured key set for the right issuer and grant type. Never turn `kid` into a file path, concatenated SQL query, or URL to fetch arbitrary keys.
 
-Một luồng kiểm chứng minh họa:
+An illustrative verification flow:
 
 ```text
 parse bounded token structure
@@ -163,90 +163,90 @@ check purpose, recovery transaction, grant state and one-time-use rules
 perform only the authorized recovery step atomically
 ```
 
-Không dùng giá trị `alg` người gửi khai để tự chọn một thuật toán yếu hơn, hoặc lấy public key của một cặp bất đối xứng làm khóa HMAC. Chữ ký đúng bằng K1 không làm một access token đăng nhập trở thành recovery grant.
+Do not use a sender-supplied `alg` value to pick a weaker algorithm, or treat the public key of an asymmetric pair as an HMAC key. A valid signature under K1 does not turn a login access token into a recovery grant.
 
-RFC 8725 yêu cầu kiểm soát thuật toán, kiểm tra issuer/audience theo profile và tránh nhầm giữa các loại JWT; tài liệu cũng cảnh báo dữ liệu header phục vụ tìm khóa có thể dẫn đến injection hoặc SSRF nếu dùng thiếu kiểm soát. [Nguồn: RFC 8725, mục 3.1 và 3.8–3.12](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
+RFC 8725 requires controlling algorithms, validating issuer/audience by profile, and avoiding confusion between JWT types; it also warns that header data used for key lookup can lead to injection or SSRF if handled without proper controls. [Source: RFC 8725, sections 3.1 and 3.8–3.12](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
 
-Sau xoay khóa, token đã hết hạn, bị dùng hoặc bị thu hồi vẫn phải bị từ chối. Thêm K2 vào trust set không được xóa các kiểm tra trạng thái máy chủ hoặc đặt lại dấu dùng một lần.
+After key rotation, expired, used, or revoked tokens must still be rejected. Adding K2 to the trust set must never clear server-side state checks or reset single-use markers.
 
-## 9. Xoay khóa mã hóa không tự chuyển đổi ciphertext
+## 9. Rotating encryption keys does not automatically re-encrypt ciphertexts
 
-Với payload email có token thô hoặc dữ liệu xác minh cần lưu mã hóa, bản ghi cũ vẫn có thể phụ thuộc K1 sau khi dữ liệu mới chuyển sang K2. Có hai hướng xử lý theo nhu cầu:
+For email payloads containing raw tokens or verification data stored encrypted, legacy records may still depend on K1 after new data shifts to K2. Two approaches address this depending on needs:
 
-| Hướng | Cách thực hiện | Điều kiện giữ khóa cũ |
+| Approach | Execution | Condition for keeping the old key |
 | --- | --- | --- |
-| Chờ dữ liệu hết nhu cầu lưu | Dữ liệu mới dùng K2; dữ liệu K1 được đọc trong thời gian cho phép rồi dọn | K1 còn cần cho đến khi các phụ thuộc kết thúc |
-| Chuyển đổi dữ liệu còn cần | Đọc bằng phiên bản cũ, mã hóa hoặc bọc lại bằng phiên bản mới | K1 còn cần đến khi chuyển đổi và khả năng phục hồi được giải quyết |
+| Wait until data retention expires | New data uses K2; K1 data is read during the permitted window and then purged | K1 remains needed until dependencies end |
+| Migrate still-needed data | Read using the old version, re-encrypt or re-wrap using the new version | K1 remains needed until migration and recoverability are resolved |
 
-Trong envelope encryption, bọc lại DEK bằng KEK mới không thay DEK đang mã hóa dữ liệu. Vì vậy, thao tác đó không đặt lại giới hạn sử dụng hay xử lý một DEK đã bị lộ. Muốn thay DEK bảo vệ ciphertext hiện có cần mã hóa lại dữ liệu theo thiết kế thích hợp. [Nguồn: OWASP Key Management — Envelope Encryption](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html#cryptoperiods-and-rotation).
+In envelope encryption, re-wrapping a DEK with a new KEK does not change the DEK encrypting the data. Thus, that operation does not reset usage limits or remediate a compromised DEK. Changing the DEK protecting existing ciphertexts requires re-encrypting the data under an appropriate design. [Source: OWASP Key Management — Envelope Encryption](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html#cryptoperiods-and-rotation).
 
-Dùng API và định dạng mã hóa đã được thiết kế đúng; khi mã hóa lại phải tuân thủ yêu cầu nonce/IV của thuật toán và bảo vệ metadata liên quan bằng cơ chế xác thực phù hợp. Không tự bỏ xác thực ciphertext để cứu các bản ghi đang lỗi trong quá trình xoay.
+Use properly designed encryption APIs and formats; when re-encrypting, obey the algorithm's nonce/IV requirements and protect associated metadata with an appropriate authentication mechanism. Do not disable ciphertext authentication to salvage failing records during rotation.
 
-Cần kiểm tra chính xác hành vi nhà cung cấp. Ví dụ, Cloud KMS nêu rõ xoay khóa không tự mã hóa lại dữ liệu, không tự vô hiệu hoặc xóa các phiên bản cũ; hủy phiên bản còn dùng có thể gây mất dữ liệu. [Nguồn: Google Cloud KMS — Key rotation](https://docs.cloud.google.com/kms/docs/key-rotation#after_you_rotate_keys).
+Verify exact provider behavior. For example, Cloud KMS states clearly that key rotation does not automatically re-encrypt data and does not automatically disable or destroy old versions; destroying a version still in use can cause data loss. [Source: Google Cloud KMS — Key rotation](https://docs.cloud.google.com/kms/docs/key-rotation#after_you_rotate_keys).
 
-Chuyển đổi nên theo lô, có trạng thái và điều kiện phiên bản để retry không ghi đè dữ liệu vừa được thay đổi. Chỉ dọn bản cũ khi bản mới được lưu thành công theo hợp đồng phục hồi, không xóa trước rồi thử mã hóa sau.
+Migrations should be batched, stateful, and version-conditional so retries do not overwrite newly updated data. Clean up old copies only after the new copy is safely persisted under the recovery contract—never delete first and attempt encryption afterward.
 
-## 10. Khóa nghi bị lộ cần thu hồi khẩn cấp
+## 10. Keys suspected of compromise require emergency revocation
 
-Xoay định kỳ thường có thời gian chuyển tiếp để duy trì token cũ hợp lệ. Khi khóa ký hoặc HMAC đã bị lộ, giữ thời gian chuyển tiếp như bình thường có thể tiếp tục chấp nhận dữ liệu do kẻ tấn công tạo.
+Routine rotation typically includes a transition window to keep legacy tokens valid. When a signing or HMAC key is compromised, keeping a normal transition window can allow continued acceptance of attacker-forged data.
 
-Một quy trình ứng phó cần bao quát:
+An incident response workflow must cover:
 
-1. Xác định phiên bản khóa, mục đích và dữ liệu chịu ảnh hưởng; chặn nguồn tiếp tục lộ hoặc sử dụng khóa trái phép.
-2. Ngừng cấp bằng khóa đó và đưa trạng thái thu hồi tới mọi thành phần đang ra quyết định tin cậy.
-3. Tạo khóa thay thế qua môi trường và quyền truy cập đã được xử lý nguyên nhân sự cố.
-4. Vô hiệu token, grant hoặc quyền bị ảnh hưởng theo khả năng của giao thức; yêu cầu người dùng bắt đầu lại bước xác minh khi cần.
-5. Xem xét các thay đổi tài khoản đã thực hiện trong khoảng bị ảnh hưởng và xử lý theo quy trình khôi phục sự cố.
+1. Identify the key version, purpose, and affected data; block the source of ongoing exposure or unauthorized key use.
+2. Stop issuing with that key and push the revocation state to every component making trust decisions.
+3. Create a replacement key through an environment and access path whose root cause has been remediated.
+4. Invalidate affected tokens, grants, or privileges as the protocol allows; require users to restart verification steps where necessary.
+5. Review account changes made during the affected window and handle them under incident recovery procedures.
 
-OWASP yêu cầu thu hồi bí mật có khả năng đã bị xâm phạm và bảo đảm hệ thống có thể nhận biết trạng thái thu hồi; đây là việc khác với chỉ tạo một secret mới. [Nguồn: OWASP Secrets Management — Revocation và Remediation](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html#92-remediation).
+OWASP requires revoking potentially compromised secrets and ensuring systems can recognize revocation state; this differs from merely generating a new secret. [Source: OWASP Secrets Management — Revocation and Remediation](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html#92-remediation).
 
-Vô hiệu khóa trong KMS không tự làm mọi verifier quên khóa đã cache. Với chữ ký bất đối xứng, verifier có public key thường không gọi KMS khi kiểm chữ ký; token cũ vẫn có thể được chấp nhận nếu chính sách của verifier chưa loại khóa bị thu hồi. Với HMAC đã được xuất vào bộ nhớ, việc chặn đọc khóa mới cũng không xóa bản sao đang có.
+Disabling a key in KMS does not automatically cause every verifier to forget cached keys. With asymmetric signatures, verifiers holding public keys often do not call KMS during verification; old tokens may still be accepted if the verifier's policy has not excluded the revoked key. With HMAC keys exported into memory, blocking new key reads also does not erase copies already held.
 
-Do đó, phải có đường cập nhật trạng thái tin cậy và giới hạn độ cũ của cấu hình ở verifier. Xóa khóa khỏi một trang cấu hình hoặc đổi alias là chưa đủ bằng chứng đã ngăn chấp nhận.
+Consequently, there must be a path to update trust state and bound configuration staleness at verifiers. Deleting a key from one configuration page or changing an alias is not sufficient proof that acceptance has stopped.
 
-Xoay khóa mã hóa sau khi bị lộ không lấy lại tính bí mật của ciphertext mà kẻ tấn công đã sao chép cùng khóa. Nó bảo vệ các thao tác tương lai theo phạm vi mới; dữ liệu cũ đã lộ cần được đánh giá riêng.
+Rotating an encryption key after compromise does not restore confidentiality for ciphertexts an attacker already copied alongside the key. It protects future operations within the new scope; previously exposed data must be evaluated separately.
 
-## 11. Cache, mất KMS và rollback triển khai
+## 11. Caching, KMS outages, and deployment rollbacks
 
-| Tình huống | Hành vi phù hợp |
+| Scenario | Appropriate behavior |
 | --- | --- |
-| Token có key ID chưa được phép | Từ chối; không tự tải khóa từ địa chỉ người gửi cung cấp |
-| Một instance chưa biết K2 | Xử lý lệch cấu hình, không bỏ kiểm chứng hoặc quay sang khóa tùy ý |
-| KMS lỗi tạm thời khi cấp mới | Báo lỗi tạm thời hoặc retry có giới hạn, không sinh khóa mặc định |
-| Có snapshot khóa được cache hợp lệ | Chỉ dùng trong phạm vi tuổi cache và chính sách thu hồi đã thiết kế |
-| Cache quá cũ hoặc không biết trạng thái tin cậy cần thiết | Không tiếp tục thao tác bảo mật dựa trên suy đoán |
-| Cần rollback mã ứng dụng | Giữ metadata và trạng thái thu hồi hiện hành; không phục hồi khóa bị lộ |
+| Token carries an unauthorized key ID | Reject; do not fetch keys from a sender-supplied address |
+| An instance does not yet know K2 | Handle configuration skew; do not skip verification or fall back to an arbitrary key |
+| Temporary KMS error during new issuance | Report temporary error or bounded retry; do not generate a default key |
+| Valid cached key snapshot exists | Use only within the designed cache lifetime and revocation policy |
+| Cache is too stale or required trust state is unknown | Do not proceed with security operations based on guesswork |
+| Application code rollback is needed | Preserve current metadata and revocation state; do not restore compromised keys |
 
-Dùng khóa cache để tăng khả dụng là quyết định cần đi kèm thời gian sống, cơ chế thu hồi và phạm vi quyền. Không gọi nó là fail-safe nếu cache cho phép một khóa bị thu hồi tiếp tục hoạt động không giới hạn.
+Using cached keys for availability is a decision that must carry a time-to-live, revocation mechanism, and privilege scope. Do not call it fail-safe if caching allows a revoked key to remain active without limits.
 
-Rollback từ bản triển khai K2 về mã cũ không được âm thầm cho K1 cấp token mới trở lại. Phần mềm cần hiểu cấu hình hiện tại, hoặc triển khai phải chặn instance không đáp ứng revision tối thiểu. Rollback code và rollback quyết định tin cậy là hai thao tác khác nhau.
+Rolling back from a K2 deployment to older code must not silently let K1 issue new tokens again. Software must understand current configuration, or deployment controls must block instances failing to meet the minimum revision. Rolling back code and rolling back trust decisions are two distinct operations.
 
-Mỗi tiến trình có thể giữ các thao tác đang chạy khi cấu hình đổi. Cần xác định mốc ngừng cấp và cách chặn các thao tác cũ sau mốc đó. Không chỉ quan sát một alias đã đổi rồi suy rằng không còn instance hoặc công việc nền dùng K1.
+Each process may have in-flight operations when configuration changes. Define the issuance-stop boundary and how stale operations are blocked past that point. Do not just observe that an alias changed and assume no instance or background job still uses K1.
 
-## 12. Khi nào được bỏ khóa cũ?
+## 12. When can an old key be retired?
 
-Trước khi bỏ vật liệu khóa, cần phân biệt không còn cấp mới, không còn chấp nhận cho recovery và không còn dữ liệu cần giải mã. Ba trạng thái này không nhất thiết xảy ra cùng lúc.
+Before retiring key material, distinguish no longer issuing new data, no longer accepting for recovery, and no longer having data to decrypt. These three states do not necessarily occur at the same time.
 
-Các phụ thuộc có thể gồm token còn hạn, grant đang ở bước tiếp theo, payload trong outbox, dead-letter queue, bản sao dữ liệu và backup cần phục hồi. Một bản ghi đã chuyển sang K2 trên DB chính không chứng minh mọi bản sao K1 đã biến mất.
+Dependencies may include unexpired tokens, grants at subsequent steps, payloads in outboxes, dead-letter queues, data replicas, and backups needing restoration. A record migrated to K2 in the primary DB does not prove every K1 copy has disappeared.
 
-Với khóa ký, có thể bỏ private key sau khi không còn nhu cầu ký theo chính sách, trong khi public key được lưu cho việc kiểm chứng audit. Điều đó không buộc verifier tiếp tục cấp quyền từ token K1 ngoài thời hạn đã cho phép.
+For signing keys, the private key may be retired once no longer needed for signing per policy, while the public key is kept for audit verification. That does not oblige verifiers to keep granting recovery privileges from K1 tokens past their permitted lifetime.
 
-Với khóa giải mã, hủy khóa khi vẫn cần đọc backup có thể làm mất khả năng phục hồi. Ngược lại, giữ một khóa đã bị lộ chỉ để tránh lỗi phục hồi không loại bỏ sự cố. Phải lựa chọn phương án phục hồi dữ liệu và cô lập quyền truy cập theo kế hoạch cụ thể.
+For decryption keys, destroying a key while backups still need reading can break disaster recovery. Conversely, keeping a compromised key solely to avoid recovery errors does not eliminate the incident. Choose a data recovery plan and isolate access privileges under a specific plan.
 
-Khôi phục snapshot cấu hình cũ không được làm khóa bị thu hồi trở lại trạng thái tin cậy. Khi phục hồi dịch vụ, đối chiếu revision, danh sách thu hồi và thời hạn với nguồn quản trị còn đáng tin trước khi mở lại luồng recovery.
+Restoring an old configuration snapshot must never return a revoked key to a trusted state. When restoring a service, reconcile revisions, revocation lists, and lifetimes against an authoritative administrative source before reopening the recovery flow.
 
-## 13. Dấu vết và chỉ số cần quan sát
+## 13. Trails and metrics to observe
 
-Audit của đợt xoay có thể ghi key ID và purpose, revision chính sách, chủ thể thực hiện, thời điểm tạo/chuyển cấp mới/thu hồi, cùng kết quả triển khai ở từng thành phần. Không ghi vật liệu khóa, token thô, verifier hoặc nội dung đã giải mã.
+Rotation audits can record key ID and purpose, policy revision, acting principal, timestamps of creation/issuance-switch/revocation, and rollout status per component. Never log key material, raw tokens, verifiers, or decrypted contents.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Số thao tác cấp mới theo key ID; đặc biệt là thao tác dùng K1 sau mốc ngừng cấp.
-- Số lần kiểm chứng dữ liệu cũ thành công, key ID không biết và khóa đã bị thu hồi bị trình lại.
-- Độ trễ phân phối chính sách, tuổi cache và số instance chưa đạt revision cần thiết.
-- Lỗi KMS/HSM, lỗi quyền, lỗi kiểm chứng hoặc giải mã trong lúc chuyển phiên bản.
-- Lượng dữ liệu còn phụ thuộc khóa cũ và tiến độ chuyển đổi theo lô.
+- New issuance count by key ID, especially any operations using K1 after its issuance-stop cutoff.
+- Counts of successful legacy-data verifications, unknown key IDs, and re-presented revoked keys.
+- Policy propagation lag, cache age, and count of instances below the required revision.
+- KMS/HSM errors, permission errors, and verification or decryption failures during version transitions.
+- Volume of data still dependent on old keys and batch migration progress.
 
-Dùng key ID trong metric theo tập phiên bản được quản lý, tránh tạo nhãn không giới hạn từ `kid` người gọi tự gửi. Một lượng lớn key ID lạ cần được kiểm soát ở parser, lookup và rate limit thay vì kéo theo nhiều lần gọi kho khóa.
+Use key IDs in metrics across the managed version set; avoid creating unbounded label cardinality from caller-supplied `kid` values. Large volumes of unknown key IDs must be controlled at the parser, lookup, and rate limiter rather than triggering repeated calls to the key store.
 
-Một đợt xoay thành công cần thể hiện đúng hành vi: dữ liệu mới dùng khóa mới, dữ liệu cũ chỉ hoạt động trong phạm vi còn được phép, khóa bị thu hồi không tiếp tục cấp quyền và dữ liệu cần giữ vẫn đọc được theo chính sách. Việc nhìn thấy K2 tồn tại trong kho khóa mới chỉ là một phần của kết quả đó.
+A successful rotation exhibits the right behavior: new data uses the new key, legacy data works only within permitted bounds, revoked keys stop granting privileges, and data requiring retention remains readable per policy. Seeing K2 exist in the key store is only one piece of that outcome.

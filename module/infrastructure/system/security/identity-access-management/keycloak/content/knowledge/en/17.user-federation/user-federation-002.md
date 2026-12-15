@@ -1,156 +1,156 @@
-# Kết nối LDAP hoặc Active Directory
+# Connecting LDAP or Active Directory
 
-Một tổ chức đã quản lý nhân viên và mật khẩu trong LDAP hoặc Active Directory thường không muốn tạo thêm một kho tài khoản độc lập cho từng ứng dụng. Keycloak có thể kết nối kho người dùng đó qua **User Federation**, sau đó cung cấp đăng nhập OIDC hoặc SAML cho các ứng dụng.
+An organization that already manages employees and passwords in LDAP or Active Directory usually does not want to create another independent account store for each application. Keycloak can connect to that user store via **User Federation**, and then provide OIDC or SAML login for applications.
 
-Cấu hình thành công không chỉ là mở được cổng LDAP. Hệ thống cần tìm đúng người dùng, xác thực bằng cơ chế phù hợp, nhận diện ổn định khi tài khoản đổi tên, bảo vệ credential và xử lý thay đổi hoặc sự cố của directory.
+A successful configuration is not just opening the LDAP port. The system must locate the right users, authenticate via an appropriate mechanism, maintain stable identification when an account is renamed, protect credentials, and handle directory changes or outages.
 
-Bài học thuộc chương **User federation** của `SECURITY_IDENTITY_ACCESS_MANAGEMENT_KEYCLOAK`. Nội dung tập trung vào directory, giao thức và vận hành danh tính dùng chung, không phụ thuộc Java, Spring hay framework của ứng dụng.
+This lesson belongs to the **User federation** chapter of `SECURITY_IDENTITY_ACCESS_MANAGEMENT_KEYCLOAK`. Its content focuses on directories, protocols, and shared identity operations, independent of Java, Spring, or application frameworks.
 
-## 1. Hiểu đúng quan hệ giữa LDAP, AD và Keycloak
+## 1. Understanding the Relationship Between LDAP, AD, and Keycloak
 
-**LDAP** là giao thức truy cập directory. **Active Directory Domain Services** là dịch vụ directory của Microsoft có hỗ trợ LDAP cùng nhiều khả năng khác. Vì vậy, kết nối AD bằng LDAP không đồng nghĩa đã cấu hình mọi khả năng đăng nhập Windows hoặc Kerberos.
+**LDAP** is a directory access protocol. **Active Directory Domain Services** is Microsoft's directory service that supports LDAP along with many other capabilities. Therefore, connecting to AD over LDAP does not mean all Windows login or Kerberos capabilities have been configured.
 
-Trong mô hình federation phổ biến:
+In a common federation model:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> A[Ứng dụng]
+    U[User] --> A[Application]
     A --> K[Keycloak]
-    K --> L[LDAP hoặc Active Directory]
+    K --> L[LDAP or Active Directory]
     L --> K
-    K --> T[Kết quả OIDC hoặc SAML]
+    K --> T[OIDC or SAML Result]
     T --> A
 ```
 
-Keycloak tra cứu người dùng và phối hợp xác thực với directory. Ứng dụng tiếp tục tin cậy Keycloak theo OIDC/SAML; ứng dụng không cần tự biết Users DN, tài khoản bind hoặc mật khẩu dịch vụ LDAP.
+Keycloak looks up users and coordinates authentication with the directory. Applications continue to trust Keycloak over OIDC/SAML; applications do not need to know the Users DN, bind account, or LDAP service password themselves.
 
-Cần phân biệt với identity brokering:
+Distinguish this from identity brokering:
 
-| Mô hình | Keycloak kết nối tới đâu? | Hành trình điển hình |
+| Model | What Does Keycloak Connect To? | Typical Journey |
 |---|---|---|
-| User federation LDAP/AD | Directory và dữ liệu người dùng | Người dùng tương tác với flow Keycloak, backend làm việc với LDAP |
-| Identity brokering | IdP phát hành kết quả xác thực OIDC/SAML | Trình duyệt được chuyển đến IdP, kết quả quay về broker |
+| LDAP/AD user federation | Directory and user data | User interacts with Keycloak's flow; backend communicates with LDAP |
+| Identity brokering | IdP issuing OIDC/SAML authentication results | Browser is redirected to the IdP; result returns to the broker |
 
-Nếu doanh nghiệp muốn toàn bộ việc xác thực diễn ra tại IdP hiện có, brokering có thể phù hợp hơn việc Keycloak trực tiếp nhận mật khẩu để xác thực LDAP. Chọn theo ranh giới trách nhiệm, yêu cầu MFA, phiên và chính sách của tổ chức.
+If the enterprise wants all authentication to occur at an existing IdP, brokering may be more appropriate than having Keycloak directly accept passwords for LDAP authentication. Choose based on responsibility boundaries, MFA requirements, sessions, and organizational policy.
 
-## 2. Thống nhất quyền sở hữu dữ liệu trước khi kết nối
+## 2. Agree on Data Ownership Before Connecting
 
-Trước khi nhập host và Bind DN, cần trả lời:
+Before entering a host and Bind DN, answer:
 
-- LDAP/AD có phải nguồn có thẩm quyền cho username, email và trạng thái tài khoản không?
-- Keycloak chỉ đọc hay được phép sửa hồ sơ và mật khẩu?
-- Người dùng mới được tạo ở directory hay tại Keycloak?
-- Group nào chỉ là dữ liệu tổ chức, group nào ảnh hưởng quyền ứng dụng?
-- Tài khoản bị khóa, hết hạn hoặc bị xóa phải mất quyền trong thời gian nào?
-- Có cho phép tài khoản local trùng username/email với tài khoản directory không?
-- Khi directory không truy cập được, hành vi phiên và đăng nhập mới là gì?
+- Is LDAP/AD the authoritative source for username, email, and account status?
+- Should Keycloak only read, or is it allowed to modify profiles and passwords?
+- Are new users created in the directory or in Keycloak?
+- Which groups are purely organizational data, and which groups affect application permissions?
+- Within what timeframe must a locked, expired, or deleted account lose access?
+- Are local accounts allowed to duplicate usernames/emails of directory accounts?
+- When the directory is unreachable, what is the behavior for existing sessions and new logins?
 
-Một bảng trách nhiệm đơn giản:
+A simple responsibility table:
 
-| Dữ liệu/chức năng | Nguồn đề xuất trong ví dụ đọc trước |
+| Data/Function | Proposed Source in Read-First Example |
 |---|---|
-| Mật khẩu doanh nghiệp | Directory |
-| Username và định danh directory | Directory |
-| Tên, email công việc | Directory theo mapper |
-| Role riêng của ứng dụng học tập | Quy trình phân quyền được quản trị |
-| MFA bổ sung tại Keycloak | Authentication flow và credential theo thiết kế |
-| Hồ sơ không có trong directory | Xác định có lưu local được không theo chế độ federation |
+| Corporate password | Directory |
+| Username and directory identifier | Directory |
+| Name, work email | Directory via mappers |
+| Roles specific to the learning app | Governed authorization workflow |
+| Additional MFA in Keycloak | Authentication flow and credentials per design |
+| Profiles not present in directory | Determine whether local storage is allowed per federation mode |
 
-Không coi một lần import người dùng là đã chuyển toàn bộ quyền sở hữu sang Keycloak. Cũng không coi việc directory có group tên `admin` là lý do cấp quyền quản trị realm.
+Do not treat a user import as transferring full ownership to Keycloak. Nor should you treat a directory group named `admin` as a reason to grant realm admin privileges.
 
-## 3. Các khái niệm LDAP cần biết
+## 3. Essential LDAP Concepts
 
-### 3.1. DN, RDN và phạm vi tìm kiếm
+### 3.1. DN, RDN, and Search Scope
 
-**Distinguished Name**, viết tắt DN, chỉ vị trí của entry trong cây directory. Ví dụ:
+**Distinguished Name**, abbreviated DN, indicates an entry's location in the directory tree. Example:
 
 ```text
 CN=Linh Nguyen,OU=Learning,OU=People,DC=example,DC=com
 ```
 
-Trong đó, phần đầu là một RDN của entry trong container cha. Một Users DN có thể là:
+In this example, the first component is an RDN of the entry within its parent container. A Users DN might be:
 
 ```text
 OU=Learning,OU=People,DC=example,DC=com
 ```
 
-Search scope quyết định tìm ở một mức hay cả cây con. Cấu hình subtree quá rộng có thể kéo vào tài khoản dịch vụ, tài khoản kiểm thử hoặc người dùng ngoài phạm vi ứng dụng. Cấu hình một mức quá hẹp có thể bỏ sót người nằm trong OU con.
+Search scope determines whether to search one level or the entire subtree. A subtree configuration that is too broad can pull in service accounts, test accounts, or users outside the application's scope. A one-level configuration that is too narrow can miss people in child OUs.
 
-### 3.2. Username không phải định danh bất biến
+### 3.2. Username Is Not an Immutable Identifier
 
-Username là cách người dùng được tìm hoặc đăng nhập theo cấu hình. RDN là thành phần tên trong cây. UUID attribute là cách nhận diện entry ổn định qua những thay đổi được directory hỗ trợ.
+Username is how a user is searched or logs in per configuration. RDN is the naming component in the tree. The UUID attribute is the way to identify an entry stably across directory-supported changes.
 
-Với AD, `objectGUID` giữ nguyên khi một object được đổi tên hoặc di chuyển trong forest; DN có thể thay đổi theo vị trí. Nếu object bị xóa rồi tạo lại, không coi object mới là object cũ chỉ vì username giống nhau. [Microsoft: Object Names and Identities](https://learn.microsoft.com/en-us/windows/win32/ad/object-names-and-identities).
+With AD, `objectGUID` remains unchanged when an object is renamed or moved within a forest; DN can change with location. If an object is deleted and recreated, do not treat the new object as the old object merely because the username is the same. [Microsoft: Object Names and Identities](https://learn.microsoft.com/en-us/windows/win32/ad/object-names-and-identities).
 
-Một số lựa chọn thường gặp:
+Some common choices:
 
-| Thuộc tính | AD trong một cấu hình thông dụng | LDAP khác, tùy schema |
+| Attribute | AD in a Common Configuration | Other LDAP, Schema-Dependent |
 |---|---|---|
-| Username LDAP attribute | `sAMAccountName` hoặc thuộc tính đã chọn theo chính sách | Ví dụ `uid` |
-| RDN LDAP attribute | Thường là `cn` với user AD | Có thể là `uid` hoặc `cn` |
-| UUID LDAP attribute | `objectGUID` | Ví dụ `entryUUID` khi server cung cấp |
-| Email | Thường là `mail` nếu được quản trị | Theo schema và mapper thực tế |
+| Username LDAP attribute | `sAMAccountName` or policy-selected attribute | For example `uid` |
+| RDN LDAP attribute | Usually `cn` for AD users | Can be `uid` or `cn` |
+| UUID LDAP attribute | `objectGUID` | For example `entryUUID` when provided by server |
+| Email | Usually `mail` if governed | Per actual schema and mappers |
 
-Bảng là ví dụ, không phải bộ giá trị dùng cho mọi directory. Chọn vendor phù hợp giúp Keycloak đề xuất một số cấu hình, nhưng vẫn cần đối chiếu schema và dữ liệu thực.
+This table is an example, not a universal value set for every directory. Choosing the right vendor helps Keycloak suggest some defaults, but you still need to verify against the actual schema and data.
 
-### 3.3. Bind dịch vụ và xác thực người dùng
+### 3.3. Service Bind and User Authentication
 
-Tài khoản **bind dịch vụ** giúp Keycloak đọc hoặc thực hiện thao tác directory trong phạm vi được cấp. Nó khác với tài khoản người dùng đang đăng nhập.
+The **service bind** account enables Keycloak to read or perform directory operations within its granted scope. It is distinct from the account of the user logging in.
 
-Một cơ chế xác thực mật khẩu thông dụng là dùng tài khoản dịch vụ để tìm entry, sau đó kiểm tra credential người dùng qua directory theo provider. Việc bind dịch vụ thành công chưa chứng minh người dùng cụ thể được tìm thấy hoặc mật khẩu của họ được chấp nhận.
+A common password authentication mechanism uses the service account to find the entry, then verifies the user's credentials against the directory via the provider. A successful service bind does not prove a specific user was found or that their password was accepted.
 
-Không dùng tài khoản quản trị toàn domain làm bind account chỉ vì một hướng dẫn thử nghiệm sử dụng nó. Cấp quyền đọc cần thiết cho phạm vi người dùng và thuộc tính; chỉ cấp quyền ghi khi thiết kế thực sự yêu cầu.
+Do not use a domain-wide admin account as the bind account just because a lab tutorial used it. Grant the necessary read permissions for the user scope and attributes; only grant write permissions when the design actually requires them.
 
-## 4. Bảo vệ đường kết nối bằng TLS
+## 4. Protecting the Connection Path with TLS
 
-Có hai cách kết nối thường gặp:
+There are two common connection approaches:
 
-- **LDAPS:** bắt đầu kết nối TLS trực tiếp, thường dùng URL `ldaps://...:636`.
-- **LDAP với StartTLS:** bắt đầu bằng LDAP rồi nâng cấp kết nối sang TLS theo cấu hình hai bên.
+- **LDAPS:** starts a TLS connection directly, typically using URL `ldaps://...:636`.
+- **LDAP with StartTLS:** starts with LDAP and then upgrades the connection to TLS per both sides' configuration.
 
-Cần chọn đúng cơ chế server hỗ trợ. Không bật StartTLS trên một kết nối TLS trực tiếp chỉ vì muốn “mã hóa hai lần”. Port, giao thức và tùy chọn phải khớp.
+You must choose the mechanism the server actually supports. Do not enable StartTLS on a direct TLS connection just to "encrypt twice." Port, protocol, and options must match.
 
-Ví dụ URL cho một directory thử nghiệm:
+Example URL for a test directory:
 
 ```text
 ldaps://dc1.example.com:636
 ```
 
-Các kiểm tra cần có:
+Required checks:
 
-1. Node Keycloak phân giải được hostname và đi tới đúng endpoint.
-2. Chứng thư hợp lệ cho hostname sử dụng.
-3. Chuỗi chứng thư được tin cậy theo cấu hình Keycloak.
-4. Cơ chế TLS và bind phù hợp với chính sách directory.
-5. Mọi node có cùng khả năng kết nối và nguồn chứng thư cần thiết.
+1. Keycloak nodes can resolve the hostname and reach the correct endpoint.
+2. The certificate is valid for the hostname being used.
+3. The certificate chain is trusted per Keycloak's configuration.
+4. The TLS and bind mechanisms match directory policy.
+5. Every node has the same connectivity and required certificate sources.
 
-Keycloak cung cấp cơ chế cấu hình chứng thư tin cậy cho các kết nối ra ngoài; cần dùng cách phù hợp với phiên bản triển khai. [Configuring trusted certificates](https://www.keycloak.org/server/keycloak-truststore).
+Keycloak provides mechanisms to configure trusted certificates for outbound connections; use the approach appropriate for your deployment version. [Configuring trusted certificates](https://www.keycloak.org/server/keycloak-truststore).
 
-Không chữa lỗi trust bằng cách tắt kiểm tra hostname hoặc chấp nhận mọi chứng thư. Nếu dùng CA nội bộ, phân phối CA và quản lý vòng đời của nó theo quy trình vận hành.
+Do not fix trust errors by disabling hostname verification or accepting all certificates. If using an internal CA, distribute the CA and manage its lifecycle according to operational procedures.
 
-Với AD, các chính sách LDAP signing và yêu cầu bảo mật liên quan có thể làm client dùng cơ chế không phù hợp bị từ chối. Đối chiếu chính sách domain controller và chọn cấu hình an toàn tương thích, thay vì nới lỏng chính sách của cả domain chỉ để kết nối được. [Microsoft: LDAP signing](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/enable-ldap-signing-in-windows-server).
+With AD, LDAP signing policies and related security requirements can cause clients using incompatible mechanisms to be rejected. Cross-check domain controller policies and choose a compatible secure configuration rather than relaxing domain-wide policies just to connect. [Microsoft: LDAP signing](https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/enable-ldap-signing-in-windows-server).
 
-## 5. Tạo LDAP provider trong Keycloak
+## 5. Creating an LDAP Provider in Keycloak
 
-Trong realm thử nghiệm, vào **User Federation** và thêm provider LDAP. Tên hoặc cách nhóm trường trong Admin Console có thể khác giữa các phiên bản; các quyết định cấu hình vẫn cần được kiểm tra đầy đủ.
+In a test realm, go to **User Federation** and add an LDAP provider. Field names or groupings in the Admin Console may vary across versions; configuration decisions still need full verification.
 
-### 5.1. Nhóm kết nối và xác thực
+### 5.1. Connection and Authentication Group
 
-| Trường | Ý nghĩa | Ví dụ minh họa |
+| Field | Meaning | Illustrative Example |
 |---|---|---|
-| Vendor | Đặc điểm server để chọn hành vi phù hợp | Active Directory |
-| Connection URL | Endpoint directory | `ldaps://dc1.example.com:636` |
-| Bind Type | Cơ chế bind theo thiết kế | Simple khi dùng tài khoản/mật khẩu trên TLS |
-| Bind DN | Tài khoản dịch vụ được cấp quyền | `CN=svc-keycloak-read,OU=ServiceAccounts,DC=example,DC=com` |
-| Bind Credential | Credential của tài khoản dịch vụ | Nhập theo quy trình secret, không ghi vào tài liệu |
-| Connection/Read Timeout | Giới hạn chờ kết nối hoặc đọc | Chọn theo độ trễ và yêu cầu vận hành |
-| Connection Pooling | Tái sử dụng kết nối theo khả năng provider | Kiểm thử với hạ tầng và failover thực tế |
+| Vendor | Server characteristics to select appropriate behavior | Active Directory |
+| Connection URL | Directory endpoint | `ldaps://dc1.example.com:636` |
+| Bind Type | Bind mechanism per design | Simple when using username/password over TLS |
+| Bind DN | Service account granted permissions | `CN=svc-keycloak-read,OU=ServiceAccounts,DC=example,DC=com` |
+| Bind Credential | Service account credential | Entered via secret workflow, not recorded in documentation |
+| Connection/Read Timeout | Wait limits for connection or reads | Chosen based on latency and operational requirements |
+| Connection Pooling | Connection reuse per provider capability | Tested against real infrastructure and failover |
 
-Khi thay secret, cần kiểm tra việc phân phối và vòng đời kết nối trên mọi node. Không coi việc ô mật khẩu vẫn hiển thị dấu che là bằng chứng credential mới đã được lưu hoặc sử dụng đúng.
+When rotating secrets, verify distribution and connection lifecycle across all nodes. Do not treat masked dots in a password box as proof that a new credential was saved or is actively used.
 
-### 5.2. Nhóm tìm kiếm và dữ liệu
+### 5.2. Search and Data Group
 
-Ví dụ cấu hình đọc trước cho một nhánh AD:
+Illustrative read-first configuration example for an AD branch:
 
 ```text
 Vendor: Active Directory
@@ -160,186 +160,186 @@ Username LDAP attribute: sAMAccountName
 RDN LDAP attribute: cn
 UUID LDAP attribute: objectGUID
 Search Scope: Subtree
-Import Users: chọn có chủ đích theo yêu cầu dữ liệu local
-Sync Registrations: OFF trong ví dụ chỉ đọc
+Import Users: chosen intentionally based on local data requirements
+Sync Registrations: OFF in the read-only example
 ```
 
-Đây là bảng giá trị minh họa để thảo luận, không phải file import cho Admin API. Users DN và thuộc tính phải khớp directory thực tế của môi trường thử nghiệm.
+This is an illustrative value list for discussion, not an Admin API import file. Users DN and attributes must match the actual test environment directory.
 
-Cần kiểm tra User Object Classes theo schema. Một object tồn tại trong OU chưa chắc thuộc loại user mà provider đang tìm. Ngược lại, một filter quá rộng có thể bao gồm entry không nên đăng nhập vào realm.
+Check User Object Classes against the schema. An object existing in an OU is not guaranteed to be the user type the provider is searching for. Conversely, an overly broad filter can include entries that should not log in to the realm.
 
-### 5.3. Lọc tập người dùng
+### 5.3. Filtering the User Set
 
-Nếu phạm vi cần dựa vào nhóm AD, một custom user filter có thể sử dụng thuộc tính phù hợp. Ví dụ chỉ minh họa điều kiện trực tiếp:
+If scope must rely on an AD group, a custom user filter can use an appropriate attribute. Example illustrating only direct membership conditions:
 
 ```text
 (memberOf=CN=Learning-Users,OU=Groups,DC=example,DC=com)
 ```
 
-Cần xác nhận group và thuộc tính tồn tại, quyền đọc đủ và ý nghĩa membership phù hợp. Điều kiện `memberOf` trực tiếp không tự chứng minh đã xử lý mọi loại nhóm lồng nhau. Với LDAP khác AD, thuộc tính và cơ chế membership có thể khác.
+Verify that the group and attribute exist, read permissions are sufficient, and membership semantics are appropriate. A direct `memberOf` condition does not automatically prove nested groups are handled. For non-AD LDAP, attributes and membership mechanisms may differ.
 
-Filter cấu hình không thay cho role hoặc chính sách phân quyền đối với từng tài nguyên. Nó xác định tập entry mà provider xem xét trong phạm vi tích hợp.
+Provider filters do not replace roles or resource-level authorization policies. They define the set of entries the provider considers within the integration scope.
 
-Không nối trực tiếp giá trị người dùng vào filter tự viết. Cú pháp escape của LDAP filter khác với escape DN; các ký tự đặc biệt phải được xử lý đúng ngữ cảnh. [RFC 4515: LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html).
+Never concatenate raw user input directly into a custom filter. LDAP filter escaping syntax differs from DN escaping; special characters must be handled in the proper context. [RFC 4515: LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html).
 
-## 6. Chọn Edit Mode và Import Users ngay từ đầu
+## 6. Choosing Edit Mode and Import Users from the Start
 
-### 6.1. Edit Mode quyết định đường ghi
+### 6.1. Edit Mode Determines the Write Path
 
-| Chế độ | Ý nghĩa thiết kế | Điều cần kiểm tra |
+| Mode | Design Meaning | What to Verify |
 |---|---|---|
-| `READ_ONLY` | Không cho sửa dữ liệu/credential được quản lý theo chế độ đọc của LDAP provider | Giao diện cập nhật hồ sơ hoặc mật khẩu không được tạo kỳ vọng sai |
-| `WRITABLE` | Các thay đổi được hỗ trợ có thể ghi về LDAP | Quyền ghi, schema, chính sách mật khẩu và khả năng hoàn tác |
-| `UNSYNCED` | Các thay đổi có thể được giữ ở local thay vì ghi về directory theo cấu hình | Nguồn dữ liệu tách nhau và hành vi credential local |
+| `READ_ONLY` | Does not allow modifying data/credentials managed under the LDAP provider's read mode | Profile or password update UI must not create false expectations |
+| `WRITABLE` | Supported changes can be written back to LDAP | Write permissions, schema, password policy, and rollback capability |
+| `UNSYNCED` | Changes can be kept locally instead of writing back to the directory per configuration | Divergent data sources and local credential behavior |
 
-Trong triển khai mới, một cấu hình đọc trước thường giúp kiểm tra schema, phạm vi và xác thực trước khi thêm quyền ghi. Nếu yêu cầu sản phẩm cần ghi ngay, vẫn phải có môi trường và dữ liệu thử đủ để kiểm tra tác động.
+In new deployments, a read-first configuration usually helps validate schema, scope, and authentication before adding write permissions. If product requirements demand writes immediately, there must still be sufficient test environments and data to verify the impact.
 
-Không coi `UNSYNCED` là lựa chọn chỉ ảnh hưởng tên hiển thị. Nó có thể thay đổi nơi quản lý dữ liệu và credential, vì vậy cần chính sách riêng thay vì vô tình tạo thêm đường xác thực cục bộ.
+Do not treat `UNSYNCED` as an option that only affects display names. It can change where data and credentials are managed, so it requires an explicit policy rather than accidentally creating an extra local authentication path.
 
-Keycloak tạo mapper ban đầu dựa trên vendor, edit mode và import setting. Đổi chế độ sau đó không tự bảo đảm mọi mapper cũ được chuyển sang ý nghĩa mới. [Edit mode và mapper của LDAP provider](https://www.keycloak.org/docs/latest/server_admin/#_ldap).
+Keycloak creates initial mappers based on vendor, edit mode, and import settings. Changing the mode afterward does not guarantee all existing mappers switch to the new semantics. [Edit mode and mappers of the LDAP provider](https://www.keycloak.org/docs/latest/server_admin/#_ldap).
 
-### 6.2. Import Users không phải sao chép mật khẩu
+### 6.2. Import Users Is Not Copying Passwords
 
-Import có thể tạo biểu diễn người dùng và liên kết trong kho local để Keycloak sử dụng các khả năng phù hợp. Trong mô hình xác thực mật khẩu bằng directory, việc import hồ sơ không có nghĩa Keycloak đã tải toàn bộ password hash về để đăng nhập ngoại tuyến.
+Importing can create a user representation and link in the local store so Keycloak can use appropriate capabilities. In directory-based password authentication, importing profiles does not mean Keycloak downloaded all password hashes for offline login.
 
-Cần xem riêng các lựa chọn tạo hoặc thay credential local, đặc biệt khi dùng chế độ không đồng bộ. Không kết luận mọi tài khoản federation luôn có cùng hành vi chỉ từ một toggle import.
+Evaluate options for creating or changing local credentials separately, especially when using unsynced mode. Do not conclude all federated accounts share identical behavior from a single import toggle.
 
-Khi tắt import, khả năng lưu thuộc tính không có trong LDAP và một số chức năng dựa vào dữ liệu local bị giới hạn theo provider và phiên bản. Kiểm tra yêu cầu thực tế của profile, required actions và credential thay vì coi đây chỉ là lựa chọn tiết kiệm dung lượng.
+When import is disabled, the ability to store attributes absent from LDAP and some features relying on local data are restricted depending on provider and version. Check actual requirements for profiles, required actions, and credentials instead of treating this solely as a storage-saving option.
 
-### 6.3. Sync Registrations là một quyết định riêng
+### 6.3. Sync Registrations Is a Separate Decision
 
-Cho phép tạo người dùng tại Keycloak và ghi về LDAP là chức năng khác với cho phép sửa hồ sơ người dùng đã tồn tại. Cần biết entry mới sẽ được tạo ở nhánh nào, có thuộc tính bắt buộc nào và tài khoản bind có quyền gì.
+Allowing user creation in Keycloak and writing it to LDAP is a different function from allowing profile edits for existing users. You must know which branch new entries are created in, which mandatory attributes exist, and what permissions the bind account holds.
 
-Không bật Sync Registrations để làm nút đăng ký hiển thị đúng mà chưa có quy trình quản trị người dùng trong directory. Với AD doanh nghiệp, việc cấp tài khoản thường gắn với hệ thống nhân sự và quy trình ngoài Keycloak.
+Do not enable Sync Registrations just to make a registration button display properly without a user governance workflow in the directory. In enterprise AD, account provisioning is typically tied to HR systems and workflows outside Keycloak.
 
-## 7. Kiểm tra theo lớp, không chỉ bấm Test Connection
+## 7. Layered Testing, Not Just Clicking Test Connection
 
-### 7.1. Kết nối
+### 7.1. Connectivity
 
-Dùng **Test connection** như một tín hiệu chẩn đoán ban đầu theo khả năng của phiên bản. Không coi kết quả đó là bằng chứng đã kiểm tra toàn bộ TLS, quyền đọc, search filter và mật khẩu người dùng.
+Use **Test connection** as an initial diagnostic signal per your version's capabilities. Do not treat its result as proof that all TLS, read permissions, search filters, and user passwords have been verified.
 
-Nếu thất bại, kiểm tra từ đúng đường mạng của Keycloak: DNS, port, firewall, giao thức và endpoint. Một LDAP host truy cập được từ máy quản trị chưa chắc truy cập được từ container hoặc node chạy Keycloak.
+If it fails, check from Keycloak's actual network path: DNS, port, firewall, protocol, and endpoint. An LDAP host reachable from an admin workstation is not guaranteed to be reachable from a container or node running Keycloak.
 
-### 7.2. Bind dịch vụ
+### 7.2. Service Bind
 
-Dùng **Test authentication** để kiểm tra cấu hình bind theo chức năng của phiên bản đang dùng. Khi thay đổi URL hoặc secret, bảo đảm trạng thái cấu hình được lưu và thử đúng theo giao diện của bản triển khai.
+Use **Test authentication** to verify bind configuration per the deployed version's functionality. When changing URLs or secrets, ensure the configuration state is saved and tested accurately via the deployment's interface.
 
-Bind dịch vụ thành công vẫn chưa chứng minh tài khoản dịch vụ đọc được đúng Users DN và mọi thuộc tính cần thiết. Cần tiếp tục tìm một tập người dùng kiểm thử đã biết.
+A successful service bind still does not prove the service account can read the intended Users DN and all necessary attributes. Proceed to look up a set of known test users.
 
-### 7.3. Tìm người dùng và mapper
+### 7.3. User Lookup and Mappers
 
-Kiểm tra một số tài khoản đại diện:
+Test several representative accounts:
 
-- Người dùng nằm trực tiếp trong Users DN.
-- Người dùng trong OU con khi dùng subtree.
-- Người ngoài phạm vi filter.
-- Người thiếu email hoặc có ký tự quốc tế trong tên.
-- Người bị đổi tên hoặc chuyển OU trong phạm vi được thiết kế.
+- A user directly inside Users DN.
+- A user in a child OU when using subtree scope.
+- A user outside the filter scope.
+- A user missing an email or having international characters in their name.
+- A user who was renamed or moved between OUs within the designed scope.
 
-Đối chiếu username, user ID liên kết, tên, email và dữ liệu cần thiết. Không tự gộp tài khoản local với tài khoản LDAP chỉ vì email trùng.
+Cross-check username, linked user ID, name, email, and required data. Do not automatically merge a local account with an LDAP account merely because emails match.
 
-### 7.4. Đăng nhập bằng tài khoản người dùng
+### 7.4. Logging In with a User Account
 
-Thử đăng nhập đúng và sai mật khẩu qua một client thử nghiệm OIDC hoặc SAML. Kiểm tra cả trạng thái tài khoản tại directory và các bước MFA/required action của Keycloak nếu có.
+Test both valid and invalid passwords through a test OIDC or SAML client. Check both directory account status and Keycloak MFA/required action steps if present.
 
-Một lần bind dịch vụ thành công không thay thế ca này. Đồng thời, một lần đăng nhập thành công cũng chưa kiểm tra việc khóa tài khoản hoặc đổi mật khẩu tại directory.
+A successful service bind does not replace this test case. Likewise, one successful login does not test account locking or password changes in the directory.
 
-### 7.5. Chỉ kiểm tra ghi khi được thiết kế cho phép
+### 7.5. Only Test Writes When Allowed by Design
 
-Với `WRITABLE`, dùng tài khoản thử để kiểm tra thay đổi từng thuộc tính và mật khẩu. Xác nhận dữ liệu tại directory sau thao tác, không chỉ nhìn màn hình Keycloak báo thành công.
+With `WRITABLE`, use a test account to test changing individual attributes and passwords. Verify data in the directory after the operation, rather than just looking at Keycloak's success screen.
 
-Với AD, thay đổi mật khẩu và cập nhật thuộc tính có thể chịu quyền và chính sách khác nhau. Cần cấp đúng quyền được ủy nhiệm và dùng kết nối an toàn, không mở rộng tài khoản bind thành quản trị domain.
+With AD, password changes and attribute updates may be subject to different permissions and policies. Grant the proper delegated permissions and use a secure connection; do not elevate the bind account to domain admin.
 
-## 8. Đồng bộ, cache và vòng đời tài khoản
+## 8. Synchronization, Caching, and Account Lifecycle
 
-Đồng bộ toàn bộ hoặc đồng bộ thay đổi giúp cập nhật biểu diễn local theo cơ chế được hỗ trợ. Chúng không tự giải quyết mọi thay đổi group, xóa tài khoản hoặc thu hồi phiên theo cùng một thời hạn.
+Full sync or changed-users sync updates local representations per supported mechanisms. They do not automatically resolve all group changes, account deletions, or session revocations within the same timeframe.
 
-Trước khi đồng bộ diện rộng:
+Before wide synchronization:
 
-1. Xác minh Users DN, search scope và filter bằng tập nhỏ.
-2. Kiểm tra key định danh ổn định và xung đột username/email.
-3. Hiểu mapper đang đọc/ghi từ đâu.
-4. Kiểm tra khả năng phân trang, giới hạn server và tải dự kiến.
-5. Đánh giá cách xử lý người dùng không còn tìm thấy.
-6. Có phương án đối chiếu số lượng và dữ liệu sau đồng bộ.
+1. Verify Users DN, search scope, and filters on a small subset.
+2. Check the stable identifier key and username/email conflicts.
+3. Understand where mappers read from and write to.
+4. Check pagination capabilities, server limits, and expected load.
+5. Evaluate how missing users are handled.
+6. Have a reconciliation plan for counts and data after sync.
 
-Đặc biệt thận trọng với tùy chọn xóa hoặc vô hiệu hóa người dùng không còn hợp lệ. Một Users DN gõ sai hoặc quyền đọc bị thay đổi có thể khiến nhiều tài khoản trông như biến mất dù directory vẫn còn dữ liệu.
+Be especially careful with options to delete or disable invalid/missing users. A mistyped Users DN or changed read permission can make many accounts appear to vanish even though the directory still holds the data.
 
-Cache có thể làm việc kiểm thử thay đổi trạng thái cho kết quả khác nhau giữa các lần. Khi khóa hoặc xóa người dùng tại directory, đo thời điểm Keycloak và ứng dụng phản ánh thay đổi theo cấu hình, gồm cả phiên và token đã cấp.
+Caching can cause status-change tests to produce different results across attempts. When locking or deleting a user in the directory, measure when Keycloak and applications reflect the change per configuration, including existing sessions and issued tokens.
 
-Không mặc định tắt tài khoản tại AD sẽ ngay lập tức vô hiệu mọi access token đã được Keycloak ký. Nếu có yêu cầu thu hồi trong thời gian ngắn, cần thiết kế và kiểm thử quản trị phiên, vòng đời token và điểm thực thi API tương ứng.
+Do not assume disabling an account in AD immediately invalidates every access token already signed by Keycloak. If short-timeframe revocation is required, design and test session management, token lifecycles, and corresponding API enforcement points.
 
-## 9. Các lưu ý riêng khi kết nối Active Directory
+## 9. Specific Considerations When Connecting Active Directory
 
-### 9.1. Tên đăng nhập và nhiều domain
+### 9.1. Login Names and Multiple Domains
 
-`sAMAccountName`, UPN và email có mục đích khác nhau. Không mặc định `linh`, `linh@corp.example` và địa chỉ email là các giá trị luôn tương đương.
+`sAMAccountName`, UPN, and email serve different purposes. Do not assume `linh`, `linh@corp.example`, and an email address are always equivalent values.
 
-Nếu kết nối nhiều domain hoặc nhiều provider, xác định trước cách xử lý trùng username. Priority tìm kiếm không nên trở thành cách ngẫu nhiên chọn tài khoản của người này thay cho người khác.
+If connecting multiple domains or multiple providers, decide upfront how username collisions are handled. Search priority should not become a random way of picking one person's account instead of another's.
 
-Không thêm domain controller của một directory độc lập làm “máy dự phòng” của provider khác chỉ vì nó có các username giống nhau. Định danh entry và chính sách có thể hoàn toàn khác.
+Do not add a domain controller from an independent directory as a "failover server" for another provider merely because it has similar usernames. Entry identifiers and policies can be completely different.
 
-### 9.2. Trạng thái tài khoản cần được kiểm thử
+### 9.2. Account States Must Be Tested
 
-AD có các trạng thái như vô hiệu hóa, khóa, hết hạn mật khẩu hoặc yêu cầu đổi mật khẩu. Cần xem provider, mapper và authentication flow đang xử lý từng trường hợp thế nào.
+AD has states such as disabled, locked out, password expired, or password change required. Examine how the provider, mappers, and authentication flow handle each case.
 
-Không suy ra chỉ cần map một cờ `enabled` là đã bao phủ toàn bộ vòng đời tài khoản. Cũng không sao chép một mã lỗi từ log rồi hiển thị trực tiếp mọi chi tiết directory cho người dùng công khai.
+Do not deduce that mapping an `enabled` flag covers the entire account lifecycle. Also do not copy an error code from logs and display raw directory details to public users.
 
-### 9.3. Group không tự là quyền ứng dụng
+### 9.3. Groups Are Not Automatically Application Permissions
 
-Group AD có thể phục vụ phân phối thư, cấu trúc tổ chức hoặc cấp quyền trong một hệ thống khác. Nếu dùng group mapper để đưa dữ liệu vào Keycloak, cần chọn phạm vi, quy tắc membership và tên đích.
+AD groups may serve mail distribution, organizational structure, or authorization in another system. If using a group mapper to bring data into Keycloak, choose the scope, membership rules, and target names.
 
-Chỉ ánh xạ những group có hợp đồng phân quyền rõ ràng. Không biến mọi tên group thành realm role và không để một group của người dùng thông thường cấp quyền quản trị nền tảng.
+Only map groups that have a clear authorization contract. Do not turn every group name into a realm role, and do not let a regular user group grant platform admin rights.
 
-### 9.4. Kerberos là một thiết kế bổ sung
+### 9.4. Kerberos Is an Additional Design
 
-Kết nối LDAP tới AD không tự tạo đăng nhập liền mạch từ phiên Windows. Nếu cần Kerberos/SPNEGO, phải có cấu hình, danh tính dịch vụ, môi trường client và bài kiểm thử riêng.
+Connecting LDAP to AD does not automatically create seamless login from Windows sessions. If Kerberos/SPNEGO is needed, dedicated configuration, service identities, client environments, and test cases are required.
 
-Không bật một tùy chọn Kerberos chỉ để xử lý lỗi bind LDAP mà chưa xác định cơ chế xác thực mong muốn.
+Do not enable a Kerberos option just to work around an LDAP bind error without defining the desired authentication mechanism.
 
-## 10. Tính sẵn sàng cao và xử lý lỗi
+## 10. High Availability and Error Handling
 
-Nếu phiên bản và thiết kế dùng nhiều URL LDAP để failover, các endpoint phải là replica của cùng directory và giữ nhất quán định danh entry. Không dùng các bản dữ liệu độc lập có UUID khác nhau làm đường dự phòng cho cùng tập người dùng.
+If the version and design use multiple LDAP URLs for failover, the endpoints must be replicas of the same directory and keep entry identifiers consistent. Do not use independent data stores with different UUIDs as fallback paths for the same user population.
 
-Cần kiểm tra cả kết nối mới và kết nối đã tồn tại khi một server bị dừng. Một cơ chế failover ở lúc tạo kết nối không bảo đảm thao tác đang thực hiện sẽ tự chuyển và thành công.
+Test both new connections and existing connections when one server stops. A failover mechanism during connection creation does not guarantee an in-flight operation will switch and succeed automatically.
 
-Các nhóm lỗi thường gặp:
+Common error categories:
 
-| Dấu hiệu | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to Check |
 |---|---|
-| Không kết nối được | DNS, port, firewall, timeout, host hoặc giao thức sai |
-| TLS thất bại | Hostname, chứng thư, CA, trust hoặc cấu hình StartTLS/LDAPS |
-| Bind dịch vụ thất bại | DN, secret, trạng thái tài khoản dịch vụ, chính sách LDAP |
-| Bind được nhưng không thấy user | Users DN, scope, filter, object class hoặc quyền đọc |
-| Tìm thấy user nhưng đăng nhập thất bại | Credential, trạng thái account, thuộc tính username và cơ chế xác thực |
-| Đồng bộ thiếu hoặc chậm | Phân trang, giới hạn server, filter, tải và quyền đọc |
-| Lúc được lúc không | Node, replica, cache, nguồn secret hoặc đường mạng khác nhau |
-| Hồ sơ không sửa được | Edit mode, mapper, quyền ghi và schema |
-| User đổi tên thành tài khoản mới ngoài ý muốn | UUID mapping hoặc quy tắc nhận diện sai |
+| Cannot connect | DNS, port, firewall, timeout, wrong host or protocol |
+| TLS failure | Hostname, certificate, CA, trust, or StartTLS/LDAPS config |
+| Service bind failure | DN, secret, service account status, LDAP policy |
+| Bind succeeds but users not found | Users DN, scope, filter, object class, or read permissions |
+| User found but login fails | Credentials, account status, username attribute, and auth mechanism |
+| Incomplete or slow sync | Pagination, server limits, filter, load, and read permissions |
+| Intermittent failures | Different nodes, replicas, caches, secret sources, or network paths |
+| Profile cannot be edited | Edit mode, mappers, write permissions, and schema |
+| Renamed user unexpectedly becomes a new account | UUID mapping or incorrect identification rules |
 
-Không khắc phục outage bằng cách bỏ TLS, mở anonymous bind rộng hơn hoặc tạo local password hàng loạt. Cơ chế dự phòng và tài khoản quản trị khẩn cấp cần được chuẩn bị, kiểm soát và thử trước.
+Do not work around outages by disabling TLS, opening broad anonymous bind, or mass-creating local passwords. Fallback mechanisms and break-glass admin accounts must be prepared, controlled, and tested beforehand.
 
-Khi ghi log, tránh password, bind credential và dữ liệu directory vượt nhu cầu. Thông tin tìm kiếm hoặc DN có thể chứa dữ liệu cá nhân; giới hạn quyền xem và thời hạn lưu theo thiết kế vận hành.
+When logging, avoid passwords, bind credentials, and directory data beyond what is needed. Search queries or DNs may contain personal data; restrict view permissions and retention periods per operational design.
 
-## 11. Bộ ca kiểm thử trước khi mở rộng phạm vi
+## 11. Pre-Expansion Test Suite
 
-| Ca thử | Điều cần xác minh |
+| Test Case | What to Verify |
 |---|---|
-| Người dùng hợp lệ trong đúng nhánh | Được tìm và đăng nhập đúng tài khoản |
-| Người ngoài filter hoặc OU | Không tự lọt vào tập federation đã thiết kế |
-| Sai mật khẩu | Không đăng nhập và không thay đổi trạng thái tài khoản ngoài chính sách |
-| Bind account hết hạn/đổi secret | Lỗi có thể chẩn đoán; khôi phục đúng trên các node |
-| Chứng thư không hợp lệ | Kết nối bị từ chối, không tự hạ bảo mật |
-| Email thiếu hoặc username có ký tự đặc biệt | Không gây ánh xạ sai hoặc lỗi filter không kiểm soát |
-| Trùng email/username với local hoặc provider khác | Không gộp hoặc chọn nhầm tài khoản |
-| Đổi tên hoặc chuyển OU | Giữ đúng quan hệ định danh trong phạm vi được hỗ trợ |
-| Khóa/vô hiệu/xóa người dùng | Hành vi đăng nhập, cache và phiên đúng thời hạn yêu cầu |
-| READ_ONLY | Không ghi dữ liệu LDAP ngoài thiết kế |
-| WRITABLE khi có sử dụng | Chỉ thuộc tính và thao tác được cấp quyền mới được ghi |
-| Đồng bộ diện rộng | Số lượng, phân trang và trạng thái thiếu người dùng được đối chiếu |
-| Một replica hoặc node gặp lỗi | Failover không đổi danh tính hoặc tạo tài khoản trùng |
-| Group thay đổi | Quyền được cập nhật theo cơ chế và thời hạn đã thống nhất |
+| Valid user in the right branch | Found and logs in with the right account |
+| User outside filter or OU | Does not slip into the designed federation set |
+| Wrong password | Does not log in and does not alter account state outside policy |
+| Bind account expired/secret rotated | Diagnosable error; recovers properly across nodes |
+| Invalid certificate | Connection rejected, does not silently downgrade security |
+| Missing email or username with special chars | Does not cause mis-mapping or unhandled filter errors |
+| Duplicate email/username with local or other provider | Does not merge or select the wrong account |
+| Rename or OU move | Preserves identity linkage within supported scope |
+| Lock/disable/delete user | Login, cache, and session behavior meet required timeframes |
+| READ_ONLY | Does not write LDAP data outside design |
+| WRITABLE when used | Only authorized attributes and operations are written |
+| Wide synchronization | Counts, pagination, and missing-user status reconciled |
+| One replica or node fails | Failover does not change identity or create duplicate accounts |
+| Group membership change | Permissions update per agreed mechanism and timeframe |
 
-Không chỉ xác minh “có token”. Đối chiếu subject, hồ sơ, quyền và tài khoản nội bộ của người đăng nhập. Đối với tác động tới directory, kiểm tra dữ liệu ở nguồn có thẩm quyền.
+Do not just verify "got a token." Cross-check the subject, profile, permissions, and internal account of the signed-in user. For directory impacts, verify data in the authoritative source.
 
-Bài thực hành là xây một provider chỉ đọc cho một nhánh nhỏ của LDAP/AD, kiểm tra một tài khoản hợp lệ, một tài khoản ngoài phạm vi và một tài khoản bị vô hiệu. Tiếp theo, lập bảng nguồn dữ liệu cho từng thuộc tính và mô tả điều gì xảy ra khi directory tạm mất kết nối. Chỉ mở rộng tới toàn bộ người dùng khi đã giải thích được cả đường đăng nhập thành công lẫn cách xử lý sai định danh, lỗi kết nối và thay đổi vòng đời tài khoản.
+The lab exercise is to build a read-only provider for a small LDAP/AD branch, testing one valid account, one out-of-scope account, and one disabled account. Next, create a data-source table for each attribute and describe what happens when the directory temporarily loses connectivity. Only expand to the full user population once you can explain both the successful login path and how identity errors, connectivity failures, and account lifecycle changes are handled.

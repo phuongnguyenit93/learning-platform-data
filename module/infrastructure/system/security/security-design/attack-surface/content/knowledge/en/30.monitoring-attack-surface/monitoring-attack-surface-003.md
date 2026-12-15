@@ -1,67 +1,67 @@
-# Certificate change monitoring: giám sát thay đổi chứng thư và trust chain
+# Certificate change monitoring: monitoring certificate and trust chain changes
 
-**Certificate change monitoring** là hoạt động theo dõi việc phát hành, gia hạn, thay thế, thu hồi, cài đặt và thay đổi cấu hình certificate trong hệ thống. Mục tiêu là phát hiện certificate mới hoặc thay đổi bất thường trước khi nó tạo ra đường tin cậy trái phép, giả mạo endpoint, mở rộng quyền xác thực hoặc làm gián đoạn dịch vụ.
+**Certificate change monitoring** is the activity of tracking the issuance, renewal, replacement, revocation, installation, and configuration changes of certificates in a system. The goal is to detect new certificates or anomalous changes before they create unauthorized trust paths, spoof endpoints, expand authentication privileges, or disrupt services.
 
-Certificate được dùng cho TLS server/client, mutual TLS, workload identity, VPN, SSH certificate authority, code signing, email signing, device identity và nhiều cơ chế xác thực khác. Một certificate mới có thể hợp lệ về mặt kỹ thuật nhưng vẫn không được tổ chức phê duyệt. Ví dụ, certificate có Subject Alternative Name (SAN) mới có thể mở rộng hostname được tin cậy; certificate từ CA lạ có thể được cài vào trust store; certificate mTLS mới có thể cho phép workload giả mạo service identity; certificate code signing mới có thể được dùng để ký artifact không được phê duyệt.
+Certificates are used for TLS servers/clients, mutual TLS, workload identity, VPNs, SSH certificate authorities, code signing, email signing, device identity, and many other authentication mechanisms. A new certificate may be technically valid yet still unapproved by the organization. For example, a certificate with a new Subject Alternative Name (SAN) can expand trusted hostnames; a certificate from an unfamiliar CA can be installed into a trust store; a new mTLS certificate can allow a workload to impersonate a service identity; or a new code-signing certificate can be used to sign unapproved artifacts.
 
-Monitoring cần quan sát cả certificate object lẫn thay đổi trong trust chain: CA, key, trust store, issuance policy, enrollment profile, certificate binding, DNS, endpoint và identity mapping. Chỉ theo dõi ngày hết hạn sẽ bỏ sót thay đổi có chủ đích hoặc trái phép.
+Monitoring must observe both certificate objects and changes across the trust chain: CAs, keys, trust stores, issuance policies, enrollment profiles, certificate bindings, DNS, endpoints, and identity mappings. Tracking expiration dates alone misses intentional or unauthorized modifications.
 
-## 1. Certificate trong bề mặt tấn công
+## 1. Certificates in the attack surface
 
-Certificate là một phần của trust infrastructure. Nó liên kết public key với identity hoặc purpose theo một trust model. Certificate thường được xác minh cùng chain, validity, key usage, name constraints, policy và trust anchor.
+Certificates are part of the trust infrastructure. They bind a public key to an identity or purpose under a trust model. Certificates are typically verified alongside their chain, validity, key usage, name constraints, policies, and trust anchors.
 
-Các loại certificate cần kiểm kê:
+Certificate types to inventory:
 
-- TLS server certificate cho public/private endpoint.
-- Client certificate dùng trong mTLS.
-- Workload/service identity certificate.
-- VPN và network access certificate.
-- User/device certificate.
-- SSH host/user certificate và SSH CA.
-- Code signing và package signing certificate.
-- Firmware/update signing certificate.
-- Email signing/encryption certificate.
-- Internal CA và intermediate CA certificate.
-- Certificate cho database, broker, service mesh và control plane.
+- TLS server certificates for public/private endpoints.
+- Client certificates used in mTLS.
+- Workload/service identity certificates.
+- VPN and network access certificates.
+- User/device certificates.
+- SSH host/user certificates and SSH CAs.
+- Code-signing and package-signing certificates.
+- Firmware/update-signing certificates.
+- Email signing/encryption certificates.
+- Internal CA and intermediate CA certificates.
+- Certificates for databases, brokers, service meshes, and control planes.
 
-Một certificate có thể được dùng ở nhiều endpoint hoặc nhiều environment. Cần biết chính xác certificate được gắn vào đâu, ai có quyền sử dụng private key và hệ thống nào tin CA phát hành.
+A certificate may be used across multiple endpoints or environments. You need to know exactly where a certificate is bound, who has permission to use its private key, and which systems trust the issuing CA.
 
-### 1.1. Vì sao certificate change là security event?
+### 1.1. Why is a certificate change a security event?
 
-Thay đổi certificate có thể:
+A certificate change can:
 
-- Thêm hostname hoặc service identity mới.
-- Cho phép một principal mới xác thực với workload.
-- Thay CA hoặc trust anchor.
-- Mở rộng key usage hoặc extended key usage.
-- Thay thuật toán, key size hoặc signature algorithm.
-- Thay thời hạn, policy hoặc revocation behavior.
-- Thay certificate binding trên load balancer/API gateway.
-- Cài certificate vào trust store của nhiều máy.
-- Tạo khả năng ký code hoặc firmware.
-- Làm mất khả năng xác minh do revoke/expire sai.
-- Gây outage nếu renewal hoặc chain sai.
+- Add new hostnames or service identities.
+- Allow a new principal to authenticate to a workload.
+- Change the CA or trust anchor.
+- Expand key usage or extended key usage.
+- Change algorithms, key sizes, or signature algorithms.
+- Alter validity periods, policies, or revocation behavior.
+- Change the certificate binding on a load balancer/API gateway.
+- Install a certificate into trust stores across many machines.
+- Enable code or firmware signing capabilities.
+- Break verification due to improper revocation/expiration.
+- Cause outages if renewal or chaining fails.
 
-Monitoring cần phân biệt thay đổi được phê duyệt với thay đổi ngoài quy trình, đồng thời phát hiện các thay đổi có impact dù certificate vẫn còn hiệu lực.
+Monitoring needs to distinguish approved changes from out-of-process changes while detecting impactful modifications even when the certificate remains valid.
 
-### 1.2. Certificate, key và trust store
+### 1.2. Certificate, key, and trust store
 
-Ba đối tượng này có quan hệ nhưng khác nhau:
+These objects are related but distinct:
 
-| Đối tượng | Vai trò | Rủi ro thay đổi |
+| Object | Role | Change risk |
 |---|---|---|
-| Certificate | Public identity và key binding | SAN, issuer, validity hoặc usage sai |
-| Private key | Chứng minh possession của identity | Lộ key hoặc key bị thay |
-| Trust store | Xác định CA/certificate được tin cậy | Thêm trust anchor trái phép |
-| CA policy | Quy định ai được cấp certificate nào | Enrollment mở rộng ngoài scope |
-| Binding | Gắn certificate vào endpoint/service | Endpoint dùng certificate không đúng |
-| Revocation data | Trạng thái certificate | Revocation không được kiểm tra hoặc bị giả mạo |
+| Certificate | Public identity and key binding | Incorrect SAN, issuer, validity, or usage |
+| Private key | Proves possession of identity | Key compromise or key replacement |
+| Trust store | Defines trusted CAs/certificates | Unauthorized trust anchor added |
+| CA policy | Governs who can obtain which certificates | Enrollment expanded out of scope |
+| Binding | Attaches a certificate to an endpoint/service | Endpoint serves the wrong certificate |
+| Revocation data | Certificate status | Revocation unchecked or spoofed |
 
-Theo dõi certificate mà không theo dõi private key, CA policy và trust store sẽ tạo khoảng trống trong trust chain.
+Monitoring certificates without monitoring private keys, CA policies, and trust stores leaves gaps in the trust chain.
 
-## 2. Mô hình trust chain và vòng đời certificate
+## 2. Trust chain model and certificate lifecycle
 
-Certificate thường được phát hành từ root CA hoặc intermediate CA, phân phối đến endpoint, sau đó được client xác minh theo trust store và policy.
+Certificates are typically issued by a root CA or intermediate CA, distributed to endpoints, and then verified by clients against trust stores and policies.
 
 ~~~mermaid
 flowchart LR
@@ -81,487 +81,487 @@ flowchart LR
     J --> K[Alert and response]
 ~~~
 
-Các trust boundary:
+Trust boundaries include:
 
-- Identity provider đến certificate enrollment.
-- Enrollment agent đến CA.
-- Root CA đến intermediate CA.
-- CA đến certificate repository.
-- Key vault/HSM đến application hoặc endpoint.
-- Deployment controller đến load balancer/service.
-- Trust store update đến client/workload.
-- Revocation service đến verifier.
-- External CA/ACME provider đến domain control.
+- Identity provider to certificate enrollment.
+- Enrollment agent to CA.
+- Root CA to intermediate CA.
+- CA to certificate repository.
+- Key vault/HSM to application or endpoint.
+- Deployment controller to load balancer/service.
+- Trust store update to client/workload.
+- Revocation service to verifier.
+- External CA/ACME provider to domain control.
 
-Mỗi boundary cần owner, identity, approval, audit, policy và cách thu hồi.
+Each boundary requires an owner, identity, approval, auditing, policy, and a revocation path.
 
-### 2.1. Inventory và certificate registry
+### 2.1. Inventory and certificate registry
 
-Mỗi certificate record nên có:
+Each certificate record should include:
 
-- Certificate fingerprint và serial number.
-- Subject, SAN và issuer.
-- Public key algorithm, size/curve và signature algorithm.
+- Certificate fingerprint and serial number.
+- Subject, SAN, and issuer.
+- Public key algorithm, size/curve, and signature algorithm.
 - Not Before/Not After.
-- Key usage và extended key usage.
-- CA chain và trust anchor.
-- Environment, account, region và endpoint binding.
-- Private key location/reference, không lưu private key trong inventory.
-- Owner, purpose và enrollment profile.
-- Renewal method và automation identity.
-- Revocation status và evidence source.
-- Last observed, last changed và next review.
+- Key usage and extended key usage.
+- CA chain and trust anchor.
+- Environment, account, region, and endpoint binding.
+- Private key location/reference (do not store private keys in the inventory).
+- Owner, purpose, and enrollment profile.
+- Renewal method and automation identity.
+- Revocation status and evidence source.
+- Last observed, last changed, and next review.
 
-Inventory cần hợp nhất từ CA, cloud certificate manager, load balancer, Kubernetes secret, service mesh, endpoint agent, HSM/KMS, DNS và certificate transparency.
+The inventory must consolidate data from CAs, cloud certificate managers, load balancers, Kubernetes secrets, service meshes, endpoint agents, HSM/KMS, DNS, and certificate transparency.
 
 ### 2.2. Effective certificate state
 
-Certificate trong repository có thể khác certificate đang được endpoint phục vụ. Load balancer, proxy, ingress hoặc application có thể chưa reload sau khi cập nhật.
+The certificate in a repository may differ from the certificate currently served by an endpoint. Load balancers, proxies, ingresses, or applications may not have reloaded after an update.
 
-Quan sát cả:
+Observe all of the following:
 
-- Certificate được CA cấp.
-- Certificate lưu trong secret manager.
-- Certificate gắn trong deployment config.
-- Certificate thực tế endpoint trả về.
-- Chain và trust store phía client.
-- Certificate được process/runtime load.
-- Certificate đang dùng trong mTLS hoặc signing operation.
+- Certificate issued by the CA.
+- Certificate stored in the secret manager.
+- Certificate referenced in deployment configuration.
+- Actual certificate returned by the endpoint.
+- Client-side chain and trust store.
+- Certificate loaded by the process/runtime.
+- Certificate actively used in mTLS or signing operations.
 
-Không kết luận rotation thành công chỉ vì file mới đã được upload.
+Do not conclude a rotation succeeded merely because a new file was uploaded.
 
-## 3. Nguồn dữ liệu để theo dõi certificate change
+## 3. Data sources for tracking certificate changes
 
-Kết hợp nguồn phát hành, nguồn lưu trữ, nguồn triển khai và nguồn quan sát bên ngoài.
+Combine issuance, storage, deployment, and external observation sources.
 
-| Nguồn | Thay đổi có thể phát hiện |
+| Source | Detectable changes |
 |---|---|
-| CA audit log | Request, issue, renew, revoke, policy change |
-| ACME provider | Order, challenge, issuance, renewal |
-| Certificate transparency | Public certificate mới được phát hành |
-| Cloud certificate manager | Create, import, bind, delete, renew |
-| HSM/KMS | Key create, import, rotate, export attempt, usage |
-| Secret manager | Certificate/key secret update và access |
-| Load balancer/API gateway | Listener certificate binding |
-| Kubernetes | Secret, ingress và service mesh certificate |
-| Endpoint telemetry | Certificate thực tế đang phục vụ |
-| DNS | Domain ownership và challenge record |
-| Trust store inventory | CA/certificate được thêm hoặc xóa |
-| Code signing service | Signing identity và certificate use |
-| Device/MDM | Certificate enrollment và installation |
-| CMDB/service catalog | Owner, purpose và expected binding |
+| CA audit log | Requests, issuances, renewals, revocations, policy changes |
+| ACME provider | Orders, challenges, issuances, renewals |
+| Certificate transparency | Newly issued public certificates |
+| Cloud certificate manager | Creations, imports, bindings, deletions, renewals |
+| HSM/KMS | Key creation, import, rotation, export attempts, usage |
+| Secret manager | Certificate/key secret updates and accesses |
+| Load balancer/API gateway | Listener certificate bindings |
+| Kubernetes | Secret, ingress, and service mesh certificates |
+| Endpoint telemetry | Actual certificates being served |
+| DNS | Domain ownership and challenge records |
+| Trust store inventory | Added or removed CAs/certificates |
+| Code signing service | Signing identities and certificate usage |
+| Device/MDM | Certificate enrollment and installation |
+| CMDB/service catalog | Owners, purposes, and expected bindings |
 
 ### 3.1. Certificate Transparency
 
-Certificate Transparency (CT) log giúp quan sát certificate public được phát hành cho domain. Có thể phát hiện SAN mới, issuer lạ hoặc certificate phát hành ngoài quy trình nội bộ.
+Certificate Transparency (CT) logs enable observation of public certificates issued for a domain. They can detect new SANs, unfamiliar issuers, or certificates issued outside internal workflows.
 
-CT không bao phủ mọi certificate private/internal. Nó cũng không tự chứng minh certificate đang được sử dụng hoặc private key bị lộ. Cần correlation với DNS, CA audit, endpoint scan và ownership.
+CT does not cover all private/internal certificates. Nor does it prove a certificate is in use or that a private key is compromised. Correlate with DNS, CA audits, endpoint scans, and ownership.
 
-### 3.2. CA và enrollment audit
+### 3.2. CA and enrollment audits
 
-CA audit là nguồn quan trọng để biết ai yêu cầu certificate, enrollment profile nào được dùng, approver nào phê duyệt và CA nào phát hành. Theo dõi cả thay đổi policy, template, permissions, RA/registration authority và auto-enrollment.
+CA audits are a critical source to identify who requested a certificate, which enrollment profile was used, which approver authorized it, and which CA issued it. Also monitor changes to policies, templates, permissions, RA/registration authorities, and auto-enrollment.
 
 ### 3.3. Endpoint observation
 
-Quan sát certificate thực tế từ endpoint ở các vantage point phù hợp. Ghi fingerprint, chain, SAN, issuer, validity và binding. So sánh với registry đã phê duyệt.
+Observe actual certificates from endpoints at appropriate vantage points. Record fingerprint, chain, SAN, issuer, validity, and binding. Compare against the approved registry.
 
-Đối với internal endpoint, dùng scanner/agent trong network được phép hoặc telemetry từ service mesh/load balancer. Một lần TLS scan không thể bao phủ mọi listener, SNI hoặc client-auth configuration.
+For internal endpoints, use scanners/agents within authorized networks or telemetry from the service mesh/load balancer. A single TLS scan cannot cover all listeners, SNI mappings, or client-auth configurations.
 
-## 4. Phân loại certificate change
+## 4. Classifying certificate changes
 
-Không phải mọi thay đổi đều có cùng rủi ro. Chuẩn hóa event theo loại:
+Not all changes carry the same risk. Normalize events by type:
 
-- **New issuance:** certificate mới được phát hành.
-- **Renewal:** certificate mới thay certificate sắp hết hạn.
-- **Reissue:** cấp lại do thay SAN, key hoặc metadata.
-- **Replacement:** đổi certificate binding trên endpoint.
-- **Revocation:** certificate bị thu hồi.
-- **Trust-store update:** CA/certificate được thêm hoặc xóa.
-- **CA hierarchy change:** root/intermediate hoặc cross-sign thay đổi.
-- **Key change:** tạo, rotate, import hoặc revoke key.
-- **Policy change:** enrollment template, EKU hoặc issuance condition thay đổi.
-- **Unexpected observation:** endpoint trả certificate khác inventory.
-- **Expiry event:** certificate sắp hết hạn hoặc đã hết hạn.
-- **Failed validation:** chain, name, usage hoặc revocation check thất bại.
+- **New issuance:** a new certificate is issued.
+- **Renewal:** a new certificate replaces an expiring one.
+- **Reissue:** reissued due to SAN, key, or metadata changes.
+- **Replacement:** certificate binding changed on an endpoint.
+- **Revocation:** certificate is revoked.
+- **Trust-store update:** a CA/certificate is added or removed.
+- **CA hierarchy change:** root/intermediate or cross-signing changes.
+- **Key change:** key creation, rotation, import, or revocation.
+- **Policy change:** enrollment template, EKU, or issuance conditions change.
+- **Unexpected observation:** endpoint returns a certificate differing from inventory.
+- **Expiry event:** certificate is approaching expiration or has expired.
+- **Failed validation:** chain, name, usage, or revocation check fails.
 
-### 4.1. Expected và unexpected change
+### 4.1. Expected and unexpected changes
 
-Expected change cần có ticket/change record, owner, environment, fingerprint kỳ vọng, thời gian và target binding. Unexpected change là thay đổi không khớp baseline hoặc không có evidence phê duyệt.
+Expected changes require a ticket/change record, owner, environment, expected fingerprint, timing, and target binding. Unexpected changes are changes that do not match the baseline or lack approval evidence.
 
-Một certificate mới có thể được phát hành tự động bởi ACME hoặc managed service. Tự động không có nghĩa không cần monitoring; cần policy xác định issuer, domain, key type, validity và binding được chấp nhận.
+A new certificate may be issued automatically by ACME or a managed service. Automation does not eliminate the need for monitoring; policies must define acceptable issuers, domains, key types, validities, and bindings.
 
 ### 4.2. Risk context
 
-Đánh giá change theo:
+Evaluate changes by:
 
-- Public hay private exposure.
-- Identity/service được certificate đại diện.
-- SAN và wildcard scope.
+- Public versus private exposure.
+- Identity/service represented by the certificate.
+- SAN and wildcard scope.
 - CA/issuer trust.
-- Key usage và EKU.
-- Key algorithm và strength.
+- Key usage and EKU.
+- Key algorithm and strength.
 - Private key storage/exportability.
 - Endpoint criticality.
-- Consumer và blast radius.
-- Audit và revocation capability.
+- Consumers and blast radius.
+- Audit and revocation capabilities.
 
-## 5. Giám sát Subject, SAN và domain scope
+## 5. Monitoring Subject, SAN, and domain scope
 
-Subject và Subject Alternative Name xác định identity mà certificate có thể đại diện. SAN thay đổi có thể mở rộng phạm vi hostname được xác thực.
+Subject and Subject Alternative Names define the identities a certificate can represent. SAN changes can expand the scope of authenticated hostnames.
 
-Theo dõi:
+Monitor:
 
-- Hostname mới hoặc bị xóa.
-- Wildcard SAN.
-- Internal hostname xuất hiện trong public certificate.
-- Domain không thuộc ownership của tổ chức.
-- SAN vượt phạm vi service/tenant.
-- Certificate có nhiều hostname không liên quan.
-- CN/SAN mismatch.
-- Domain alias hoặc subdomain cũ.
-- SAN trùng lặp giữa môi trường production và non-production.
+- Added or removed hostnames.
+- Wildcard SANs.
+- Internal hostnames appearing in public certificates.
+- Domains outside the organization's ownership.
+- SANs exceeding service/tenant boundaries.
+- Certificates containing multiple unrelated hostnames.
+- CN/SAN mismatches.
+- Domain aliases or legacy subdomains.
+- SAN overlap between production and non-production environments.
 
-Không chỉ so sánh common name. Client hiện đại thường xác minh hostname qua SAN. Baseline cần lưu toàn bộ SAN đã chuẩn hóa.
+Do not compare only the common name. Modern clients typically verify hostnames via SANs. Baselines must store all normalized SANs.
 
-### 5.1. Wildcard certificate
+### 5.1. Wildcard certificates
 
-Wildcard có thể bao phủ nhiều subdomain. Đánh giá phạm vi thực tế, nơi private key được phân phối và khả năng dùng key ở service khác. Một wildcard key dùng chung cho nhiều workload có blast radius lớn.
+Wildcards can cover many subdomains. Assess actual scope, where the private key is distributed, and whether the key could be used by other services. A wildcard key shared across many workloads has a large blast radius.
 
-### 5.2. Domain validation và DNS control
+### 5.2. Domain validation and DNS control
 
-ACME/domain validation thường phụ thuộc DNS hoặc HTTP challenge. Quyền sửa DNS có thể ảnh hưởng đến khả năng phát hành certificate. Theo dõi thay đổi TXT challenge, DNS API token, delegated zone và validation method.
+ACME/domain validation often relies on DNS or HTTP challenges. Permissions to modify DNS can affect the ability to issue certificates. Monitor TXT challenge changes, DNS API tokens, delegated zones, and validation methods.
 
-Không coi certificate hợp lệ là bằng chứng người yêu cầu có quyền nội bộ với service. CA chỉ xác minh điều kiện theo policy của mình.
+Do not treat a valid certificate as proof that the requester has internal authorization for a service. The CA only verifies conditions according to its own policy.
 
-## 6. Giám sát issuer, CA chain và trust anchor
+## 6. Monitoring issuer, CA chain, and trust anchors
 
-Issuer change có thể làm client tin một CA khác hoặc thay đổi đường xác minh.
+Issuer changes can cause clients to trust a different CA or alter the verification path.
 
-Kiểm tra:
+Check:
 
-- Issuer DN và issuer key identifier.
-- Root/intermediate CA.
-- Cross-sign và chain path.
-- Certificate policy OID.
+- Issuer DN and issuer key identifier.
+- Root/intermediate CAs.
+- Cross-signing and chain paths.
+- Certificate policy OIDs.
 - Name constraints.
-- Path length constraint.
-- Trust anchor và root store.
-- Certificate pinning hoặc private trust bundle.
-- CA migration và cross-organization trust.
+- Path length constraints.
+- Trust anchors and root stores.
+- Certificate pinning or private trust bundles.
+- CA migrations and cross-organization trusts.
 
-Alert khi certificate cho endpoint critical được phát hành từ issuer không nằm trong allowlist hoặc chain thay đổi ngoài kế hoạch.
+Alert when a certificate for a critical endpoint is issued by an issuer not on the allowlist or when the chain changes unexpectedly.
 
-### 6.1. Intermediate CA
+### 6.1. Intermediate CAs
 
-Intermediate CA có thể cấp nhiều certificate. Nếu key intermediate bị compromise, phạm vi ảnh hưởng có thể rộng. Theo dõi issuance volume, enrollment profile, policy change và key usage của intermediate.
+An intermediate CA can issue many certificates. If an intermediate key is compromised, the impact can be wide. Monitor issuance volume, enrollment profiles, policy changes, and key usage of intermediates.
 
-### 6.2. Trust store change
+### 6.2. Trust store changes
 
-Thêm CA vào trust store có thể khiến nhiều certificate mới được chấp nhận. Giám sát trust bundle, operating system root store, Java truststore, browser trust store, container image và application-specific CA bundle.
+Adding a CA to a trust store can cause many new certificates to be accepted. Monitor trust bundles, OS root stores, Java truststores, browser trust stores, container images, and application-specific CA bundles.
 
-Trust store update cần source, approval, version, distribution evidence và rollback plan.
+Trust store updates require a source, approval, version, distribution evidence, and rollback plan.
 
-## 7. Giám sát public key và cryptographic parameters
+## 7. Monitoring public keys and cryptographic parameters
 
-Certificate chứa public key và thông tin thuật toán. Thay đổi key/algorithm có thể là rotation hợp lệ hoặc dấu hiệu key replacement ngoài dự kiến.
+Certificates contain public keys and algorithm metadata. Key/algorithm changes may reflect legitimate rotation or unexpected key replacement.
 
-Theo dõi:
+Monitor:
 
 - Public key fingerprint.
-- RSA key size hoặc EC curve.
+- RSA key size or EC curve.
 - Signature algorithm.
-- Key usage và extended key usage.
+- Key usage and extended key usage.
 - Basic constraints.
-- Certificate policy.
-- Key identifier và serial number.
-- Hardware-backed versus software key.
-- Exportability và key access policy.
+- Certificate policies.
+- Key identifiers and serial numbers.
+- Hardware-backed versus software keys.
+- Exportability and key access policies.
 
-Không lưu private key trong monitoring event. Dùng key reference, HSM/KMS identifier hoặc public key fingerprint.
+Do not store private keys in monitoring events. Use key references, HSM/KMS identifiers, or public key fingerprints.
 
 ### 7.1. Key reuse
 
-Cùng một key được dùng cho nhiều certificate hoặc nhiều purpose làm tăng blast radius. Tách key theo service, environment và purpose khi phù hợp. Theo dõi việc một public key xuất hiện ở nhiều certificate không liên quan.
+Reusing the same key across multiple certificates or purposes increases blast radius. Separate keys by service, environment, and purpose where appropriate. Monitor for the same public key appearing across unrelated certificates.
 
-### 7.2. Weak algorithm và downgrade
+### 7.2. Weak algorithms and downgrades
 
-Alert khi certificate mới dùng thuật toán hoặc key size không đạt baseline. Theo dõi thay đổi TLS protocol/cipher policy cùng certificate binding vì downgrade có thể xảy ra ở cấu hình endpoint dù certificate không đổi.
+Alert when a new certificate uses an algorithm or key size below baseline. Monitor TLS protocol/cipher policy changes alongside certificate bindings because downgrades can occur in endpoint configuration even when the certificate does not change.
 
-## 8. Giám sát issuance và enrollment policy
+## 8. Monitoring issuance and enrollment policies
 
-CA enrollment policy quyết định ai có thể yêu cầu loại certificate nào. Policy thay đổi có thể mở rộng quyền cấp certificate cho principal không được phép.
+CA enrollment policies determine who can request which types of certificates. Policy changes can grant issuance authority to unauthorized principals.
 
-Theo dõi:
+Monitor:
 
-- Enrollment template/profile.
-- Allowed requester/group.
-- Approval requirement.
-- SAN supply permission.
-- Subject supply permission.
+- Enrollment templates/profiles.
+- Allowed requesters/groups.
+- Approval requirements.
+- SAN supply permissions.
+- Subject supply permissions.
 - EKU/key usage.
-- Validity period.
+- Validity periods.
 - Key exportability.
 - Auto-enrollment scope.
-- CA administrator và RA role.
-- ACME account và DNS challenge permission.
-- API credential và automation identity.
+- CA administrator and RA roles.
+- ACME accounts and DNS challenge permissions.
+- API credentials and automation identities.
 
-### 8.1. SAN supply và identity impersonation
+### 8.1. SAN supply and identity impersonation
 
-Nếu requester có thể tự cung cấp SAN hoặc subject cho certificate nhạy cảm, họ có thể yêu cầu identity ngoài phạm vi. Giới hạn requester, template và name constraint; audit mọi SAN khác baseline.
+If a requester can supply arbitrary SANs or subjects for sensitive certificates, they may request out-of-scope identities. Restrict requesters, templates, and name constraints; audit any SAN differing from the baseline.
 
 ### 8.2. Auto-enrollment
 
-Auto-enrollment giúp vận hành nhưng có thể phân phối certificate rộng nếu group/policy sai. Theo dõi thay đổi group membership, GPO/MDM profile, enrollment scope và số lượng certificate phát hành.
+Auto-enrollment aids operations but can distribute certificates broadly if groups/policies are misconfigured. Monitor group membership changes, GPO/MDM profiles, enrollment scope, and issuance volume.
 
 ### 8.3. ACME automation
 
-Theo dõi ACME account creation, order, challenge, authorization và certificate issuance. Bảo vệ account key, DNS API token và renewal automation. Phát hiện issuance volume hoặc hostname bất thường.
+Monitor ACME account creation, orders, challenges, authorizations, and certificate issuance. Protect account keys, DNS API tokens, and renewal automation. Detect abnormal issuance volumes or hostnames.
 
-## 9. Certificate binding và endpoint drift
+## 9. Certificate binding and endpoint drift
 
-Certificate có thể được gắn vào load balancer, API gateway, ingress, web server, service mesh hoặc application. Thay binding là thay đổi security-sensitive.
+Certificates can be bound to load balancers, API gateways, ingresses, web servers, service meshes, or applications. Changing bindings is security-sensitive.
 
-Kiểm tra:
+Check:
 
-- Listener/hostname binding.
-- SNI mapping.
-- TLS termination point.
+- Listener/hostname bindings.
+- SNI mappings.
+- TLS termination points.
 - Backend re-encryption.
-- mTLS client CA list.
-- Service mesh identity.
-- Secret reference.
-- Deployment revision.
-- Rollback version.
-- Endpoint thực tế sau reload.
+- mTLS client CA lists.
+- Service mesh identities.
+- Secret references.
+- Deployment revisions.
+- Rollback versions.
+- Actual endpoint behavior after reload.
 
-### 9.1. SNI và multi-tenant listener
+### 9.1. SNI and multi-tenant listeners
 
-Một listener có thể phục vụ nhiều hostname và certificate theo SNI. Kiểm tra mapping hostname-to-certificate, default certificate và behavior khi SNI thiếu hoặc không khớp. Certificate default không nên vô tình phục vụ hostname ngoài scope.
+One listener can serve multiple hostnames and certificates via SNI. Check hostname-to-certificate mappings, the default certificate, and behavior when SNI is missing or mismatched. A default certificate should not inadvertently serve out-of-scope hostnames.
 
 ### 9.2. mTLS
 
-Với mTLS, theo dõi cả server certificate và client CA/trust policy. Thay đổi trusted client CA có thể cho phép workload hoặc client mới xác thực. Kiểm tra certificate-to-identity mapping, SPIFFE/SVID hoặc subject mapping theo kiến trúc.
+For mTLS, monitor both server certificates and client CA/trust policies. Changes to trusted client CAs can allow new workloads or clients to authenticate. Check certificate-to-identity mappings, SPIFFE/SVID, or subject mappings per the architecture.
 
 ### 9.3. Endpoint drift
 
-So sánh certificate fingerprint thực tế với registry và deployment config. Nếu endpoint trả certificate khác, xác định đó là rollout đang diễn ra, stale cache, load balancer node drift hay unauthorized binding change.
+Compare actual endpoint certificate fingerprints with the registry and deployment configuration. If an endpoint returns a different certificate, determine whether it is an in-progress rollout, stale cache, load balancer node drift, or an unauthorized binding change.
 
-## 10. Giám sát renewal, expiry và revocation
+## 10. Monitoring renewal, expiry, and revocation
 
-Expiry monitoring giúp tránh outage; revocation monitoring giúp ngăn certificate bị compromise tiếp tục được chấp nhận.
+Expiry monitoring helps prevent outages; revocation monitoring helps prevent compromised certificates from continuing to be accepted.
 
-Theo dõi:
+Monitor:
 
 - Days to expiry.
 - Renewal success/failure.
 - Certificate chain validity.
 - OCSP/CRL availability.
-- Revocation status và timestamp.
+- Revocation status and timestamps.
 - Client revocation checking behavior.
-- Renewal identity và automation log.
-- Certificate cũ còn được dùng sau rotation.
-- Certificate mới chưa được binding.
-- Overlap window và rollback.
+- Renewal identities and automation logs.
+- Old certificates still in use after rotation.
+- New certificates not yet bound.
+- Overlap windows and rollbacks.
 
 ### 10.1. Renewal failure
 
-Renewal có thể lỗi do DNS challenge, rate limit CA, permission, clock skew hoặc secret hết hạn. Alert đủ sớm để sửa trước expiry. Không tự động gia hạn bằng cách bỏ verification hoặc chấp nhận certificate từ issuer bất kỳ.
+Renewals can fail due to DNS challenges, CA rate limits, permissions, clock skew, or expired secrets. Alert early enough to fix before expiration. Never auto-renew by disabling verification or accepting certificates from arbitrary issuers.
 
 ### 10.2. Revocation
 
-Khi revoke, xác minh endpoint, client và workload thực sự ngừng chấp nhận certificate. Một số client có thể không kiểm tra revocation hoặc cache OCSP/CRL. Cần kiểm tra behavior thực tế và kế hoạch thu hồi session/credential liên quan.
+Upon revocation, verify that endpoints, clients, and workloads actually stop accepting the certificate. Some clients may skip revocation checks or cache OCSP/CRL responses. Check actual verifier behavior and plan revocation of related sessions/credentials.
 
 ### 10.3. Emergency revocation
 
-Khi key compromise, cần biết certificate nào dùng key đó, endpoint nào đang bind và client nào tin. Registry nên hỗ trợ tra cứu theo fingerprint, public key hash, serial, issuer và owner để khoanh vùng nhanh.
+During key compromise, you need to know which certificates use that key, which endpoints bind them, and which clients trust them. The registry should support lookups by fingerprint, public key hash, serial, issuer, and owner for rapid scoping.
 
-## 11. Giám sát trust store và certificate distribution
+## 11. Monitoring trust stores and certificate distribution
 
-Certificate có thể được phân phối qua:
+Certificates can be distributed via:
 
-- OS root store.
-- Java/application truststore.
-- Container base image.
-- Kubernetes secret/config.
-- Service mesh control plane.
+- OS root stores.
+- Java/application truststores.
+- Container base images.
+- Kubernetes secrets/configs.
+- Service mesh control planes.
 - MDM/device management.
-- Browser policy.
-- VPN client profile.
-- Application bundle hoặc firmware.
+- Browser policies.
+- VPN client profiles.
+- Application bundles or firmware.
 
-Theo dõi version và digest của trust bundle. Alert khi CA mới được thêm, CA bị xóa, certificate pin thay đổi hoặc distribution target vượt phạm vi.
+Track trust bundle versions and digests. Alert when a new CA is added, a CA is removed, certificate pins change, or distribution targets exceed scope.
 
-Không cho một application tự tải trust bundle từ URL chưa xác minh. Trust update cần signature/integrity, version và rollback.
+Do not allow an application to download trust bundles from unverified URLs. Trust updates require signatures/integrity checks, versioning, and rollback.
 
-## 12. Certificate Transparency và external observation
+## 12. Certificate Transparency and external observation
 
-CT log cung cấp quan sát độc lập về public certificate issuance. Có thể phát hiện:
+CT logs provide independent visibility into public certificate issuance. They can detect:
 
-- SAN mới ngoài inventory.
-- Certificate cho subdomain cũ.
-- Issuer không mong đợi.
-- Certificate phát hành trong thời gian không có change.
-- Certificate wildcard mở rộng scope.
-- Certificate lặp lại với key bất thường.
+- New SANs outside the inventory.
+- Certificates for legacy subdomains.
+- Unexpected issuers.
+- Certificates issued during windows with no changes.
+- Wildcard certificates expanding scope.
+- Repeated certificates with unusual keys.
 
-Correlation với DNS ownership, CA audit, certificate registry và change record. CT không bao phủ certificate private/internal và có thể có độ trễ hoặc dữ liệu thiếu theo hệ thống quan sát.
+Correlate with DNS ownership, CA audits, the certificate registry, and change records. CT does not cover private/internal certificates and may experience latency or missing data depending on the observation system.
 
-## 13. Phát hiện certificate anomaly
+## 13. Detecting certificate anomalies
 
-Một số tín hiệu:
+Signals include:
 
-- Issuer mới cho production hostname.
-- SAN thêm domain ngoài ownership.
-- Public key fingerprint thay đổi không có change record.
-- Certificate có EKU/key usage khác baseline.
-- Certificate lifetime khác policy.
-- Wildcard certificate mới.
-- Certificate phát hành từ CA không được phê duyệt.
-- Enrollment profile cho phép requester rộng hơn.
-- Trust store có root/intermediate mới.
-- mTLS client CA list thay đổi.
-- Certificate binding thay đổi trên load balancer.
-- Renewal thất bại lặp lại.
-- Revoked certificate vẫn được endpoint phục vụ.
-- Signing certificate mới được dùng ngoài release workflow.
+- A new issuer for a production hostname.
+- A SAN adding an unowned domain.
+- Public key fingerprint changing without a change record.
+- Certificate EKU/key usage differing from baseline.
+- Certificate lifetime differing from policy.
+- New wildcard certificates.
+- Certificates issued by an unapproved CA.
+- Enrollment profile allowing broader requesters.
+- New root/intermediate added to a trust store.
+- mTLS client CA list modified.
+- Certificate binding changed on a load balancer.
+- Repeated renewal failures.
+- Revoked certificate still served by an endpoint.
+- New signing certificate used outside release workflows.
 
-### 13.1. Baseline và allowlist
+### 13.1. Baselines and allowlists
 
-Baseline cần theo service/environment và purpose. Không dùng một allowlist issuer chung cho mọi certificate. Ví dụ, code signing, public TLS và internal mTLS có trust policy khác nhau.
+Baselines must be scoped by service/environment and purpose. Do not use a single shared issuer allowlist for all certificates. For example, code signing, public TLS, and internal mTLS have different trust policies.
 
 ### 13.2. Change correlation
 
-Kết hợp certificate event với deployment, DNS, IAM, secret manager, CA audit và change ticket. Một fingerprint mới sau deployment có approval có thể là expected; cùng fingerprint xuất hiện trên hostname lạ hoặc issuer không rõ cần điều tra.
+Combine certificate events with deployments, DNS, IAM, secret managers, CA audits, and change tickets. A new fingerprint following an approved deployment may be expected; the same fingerprint appearing on an unfamiliar hostname or unknown issuer requires investigation.
 
 ### 13.3. Anomaly scoring
 
-Có thể chấm điểm theo issuer novelty, SAN expansion, key change, requester identity, endpoint criticality, timing và approval status. Anomaly score hỗ trợ triage nhưng không thay thế xác minh evidence.
+Scoring can consider issuer novelty, SAN expansion, key changes, requester identity, endpoint criticality, timing, and approval status. Anomaly scores assist triage but do not replace evidence verification.
 
-## 14. Logging và monitoring event schema
+## 14. Logging and monitoring event schema
 
-Mỗi event nên có:
+Each event should include:
 
 - Event type: issue, renew, bind, revoke, trust update.
-- Certificate fingerprint và serial.
-- Subject/SAN/issuer đã chuẩn hóa.
-- Public key fingerprint và algorithm.
+- Certificate fingerprint and serial.
+- Normalized Subject/SAN/issuer.
+- Public key fingerprint and algorithm.
 - Key usage/EKU.
 - Validity interval.
 - CA/enrollment profile.
 - Requester/approver identity.
 - Target endpoint/service.
-- Source system và environment.
+- Source system and environment.
 - Change ticket/reference.
-- Timestamp, event ID và result.
-- Evidence source và confidence.
+- Timestamp, event ID, and result.
+- Evidence source and confidence.
 
-Không ghi private key, PFX password, token hoặc secret. Nếu cần liên kết key, dùng key ID hoặc HSM/KMS reference.
+Do not log private keys, PFX passwords, tokens, or secrets. If key linkage is needed, use a key ID or HSM/KMS reference.
 
-## 15. Response khi phát hiện certificate change bất thường
+## 15. Response when an anomalous certificate change is detected
 
-1. Xác định certificate fingerprint, serial, issuer và SAN.
-2. Xác định endpoint/service và environment bị ảnh hưởng.
-3. Kiểm tra CA audit, requester, approver và enrollment profile.
-4. Đối chiếu change ticket, deployment và DNS event.
-5. Xác định private key location và khả năng compromise.
-6. Tìm certificate khác dùng cùng public key.
-7. Kiểm tra endpoint thực tế và trust store client.
-8. Cô lập hoặc gỡ binding theo incident/change process.
-9. Revoke certificate và xử lý cache/revocation propagation.
-10. Rotate/reissue bằng identity và key đã xác minh.
-11. Kiểm tra client, workload và integration đã nhận certificate mới.
-12. Lưu evidence và cập nhật inventory/baseline.
+1. Identify certificate fingerprint, serial, issuer, and SAN.
+2. Identify affected endpoints/services and environments.
+3. Check CA audits, requester, approver, and enrollment profile.
+4. Cross-check change tickets, deployments, and DNS events.
+5. Determine private key location and potential compromise.
+6. Find other certificates sharing the same public key.
+7. Check actual endpoints and client trust stores.
+8. Isolate or remove bindings per incident/change process.
+9. Revoke the certificate and handle cache/revocation propagation.
+10. Rotate/reissue using a verified identity and key.
+11. Verify clients, workloads, and integrations have received the new certificate.
+12. Retain evidence and update inventory/baseline.
 
-Không chỉ xóa certificate khỏi một secret store nếu endpoint hoặc client vẫn đang dùng nó. Response cần xử lý cả binding, trust store, session và credential phụ thuộc.
+Do not simply delete a certificate from one secret store while endpoints or clients still use it. Response must address bindings, trust stores, sessions, and dependent credentials.
 
-### 15.1. Khi CA bị compromise
+### 15.1. When a CA is compromised
 
-Đánh giá toàn bộ certificate do CA/intermediate đó phát hành trong cửa sổ rủi ro. Cần phối hợp trust-store update, revoke/reissue, endpoint binding và client compatibility. Root/CA trust change có thể ảnh hưởng rộng hơn một service.
+Assess all certificates issued by that CA/intermediate within the risk window. Coordinate trust-store updates, revocations/reissuances, endpoint bindings, and client compatibility. Root/CA trust changes can affect more than a single service.
 
-### 15.2. Khi private key bị compromise
+### 15.2. When a private key is compromised
 
-Xác định mọi certificate dùng key, nơi key được lưu, process có quyền đọc và bản sao backup. Revoke/reissue với key mới; kiểm tra log truy cập HSM/KMS/secret store và loại bỏ bản sao không còn cần.
+Identify every certificate using the key, where the key is stored, processes permitted to read it, and backup copies. Revoke/reissue with a new key; inspect HSM/KMS/secret store access logs and remove unneeded copies.
 
-## 16. Governance và change management
+## 16. Governance and change management
 
-Certificate change cần owner, purpose và approval theo mức độ ảnh hưởng.
+Certificate changes require an owner, purpose, and approval commensurate with impact.
 
-Change record nên có:
+Change records should include:
 
 - Certificate/endpoint ID.
 - Old/new fingerprint.
-- Issuer và SAN trước/sau.
-- Key algorithm và usage.
+- Before/after issuer and SAN.
+- Key algorithm and usage.
 - Target environment.
-- Requester và approver.
+- Requester and approver.
 - Reason/ticket.
-- Effective time và rollback.
+- Effective time and rollback.
 - Verification evidence.
 - Monitoring window.
 
-Tách quyền CA administrator, enrollment requester, key custodian, deployment operator và trust-store administrator khi phù hợp. Không để một principal tự yêu cầu, phê duyệt, ký, triển khai và xóa audit của certificate change.
+Separate permissions among CA administrator, enrollment requester, key custodian, deployment operator, and trust-store administrator where appropriate. Never let a single principal request, approve, sign, deploy, and delete audits for a certificate change.
 
-## 17. Kiểm thử Certificate change monitoring có phạm vi
+## 17. Scoped testing of certificate change monitoring
 
-Các bước kiểm thử:
+Testing steps:
 
-1. Đối chiếu certificate inventory với CA và cloud manager.
-2. So sánh fingerprint endpoint thực tế với baseline.
-3. Kiểm tra SAN/issuer/key change alert bằng test certificate.
-4. Xác minh CA audit ghi requester và approver.
-5. Kiểm tra enrollment policy và SAN supply restriction.
-6. Thử trust-store change trong môi trường test.
-7. Kiểm tra mTLS client CA update và identity mapping.
-8. Xác minh renewal failure alert trước expiry.
-9. Thử revoke và xác nhận verifier xử lý đúng.
-10. Kiểm tra CT alert cho public domain trong scope.
-11. Correlate event với deployment/change ticket.
-12. Xác minh không log private key hoặc secret.
-13. Kiểm tra response runbook và rollback.
-14. Đối chiếu alert với endpoint thật sau thay đổi.
+1. Reconcile the certificate inventory with CAs and cloud managers.
+2. Compare actual endpoint fingerprints against the baseline.
+3. Test SAN/issuer/key change alerts using a test certificate.
+4. Verify CA audits record requester and approver.
+5. Test enrollment policies and SAN supply restrictions.
+6. Test trust-store changes in a test environment.
+7. Test mTLS client CA updates and identity mappings.
+8. Verify renewal failure alerts prior to expiration.
+9. Test revocation and confirm verifiers handle it properly.
+10. Check CT alerts for public domains in scope.
+11. Correlate events with deployment/change tickets.
+12. Verify no private keys or secrets are logged.
+13. Test response runbooks and rollbacks.
+14. Compare alerts against live endpoints after changes.
 
-Dùng test CA/key và staging endpoint. Không revoke certificate production hoặc thay trust anchor thật chỉ để kiểm thử.
+Use test CAs/keys and staging endpoints. Do not revoke production certificates or alter live trust anchors solely for testing.
 
-### 17.1. Negative test
+### 17.1. Negative tests
 
-Tạo test certificate với SAN/issuer không được phép hoặc thử bind certificate sai environment. Monitoring cần phát hiện hoặc policy enforcement cần từ chối. Kiểm tra cả event bị từ chối để chứng minh audit có ghi nhận.
+Create a test certificate with an unauthorized SAN/issuer or attempt to bind a certificate to the wrong environment. Monitoring must detect it or policy enforcement must deny it. Verify denied events as well to prove auditing captures them.
 
 ### 17.2. Evidence
 
-Lưu certificate metadata, fingerprint, CA event, endpoint observation, trust-store version, change ticket, alert và kết quả verification. Không lưu private key hoặc password vào report.
+Retain certificate metadata, fingerprints, CA events, endpoint observations, trust-store versions, change tickets, alerts, and verification results. Do not store private keys or passwords in reports.
 
-## 18. Attack path thường gặp
+## 18. Common attack paths
 
-| Điểm bắt đầu | Điều kiện yếu | Đường tác động |
+| Starting point | Weak condition | Impact path |
 |---|---|---|
-| CA enrollment policy | Requester có thể tự đặt SAN | Cấp certificate cho hostname ngoài quyền |
-| DNS API token bị lộ | Domain validation không kiểm soát | Phát hành certificate cho subdomain |
-| Trust store update | CA mới được thêm không review | Tin certificate do CA ngoài kiểm soát |
-| mTLS client CA change | Trust policy mở rộng | Workload giả mạo service identity |
-| Signing key compromise | Key dùng chung hoặc exportable | Ký artifact trái phép |
-| Wildcard certificate | Private key phân phối rộng | Chiếm nhiều hostname cùng lúc |
-| Load balancer binding | Certificate bị thay không audit | Endpoint dùng identity không mong đợi |
-| Revocation gap | Client không kiểm tra revoke | Certificate bị compromise vẫn được chấp nhận |
-| Renewal automation | Credential ACME rộng | Issuance hoặc DNS change ngoài scope |
-| Legacy trust bundle | CA cũ còn được tin | Trust chain không còn phù hợp |
+| CA enrollment policy | Requester can specify arbitrary SANs | Issues certificates for unauthorized hostnames |
+| Compromised DNS API token | Uncontrolled domain validation | Issues certificates for subdomains |
+| Trust store update | New CA added without review | Trusts certificates from an uncontrolled CA |
+| mTLS client CA change | Trust policy expanded | Workload impersonates service identity |
+| Signing key compromise | Shared or exportable key | Signs unauthorized artifacts |
+| Wildcard certificate | Private key widely distributed | Compromises multiple hostnames simultaneously |
+| Load balancer binding | Certificate replaced without audit | Endpoint uses unexpected identity |
+| Revocation gap | Clients skip revocation checks | Compromised certificate remains accepted |
+| Renewal automation | Broad ACME credentials | Out-of-scope issuance or DNS changes |
+| Legacy trust bundle | Old CA still trusted | Trust chain no longer appropriate |
 
-## 19. Ưu tiên remediation
+## 19. Remediation prioritization
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý |
+| Finding | Potential impact | Remediation approach |
 |---|---|---|
-| Certificate mới không change record | Identity hoặc endpoint giả mạo | Xác minh issuer, requester và binding |
-| SAN ngoài ownership | Mở rộng identity scope | Revoke/reissue và siết enrollment |
-| Private key exportable | Key theft | HSM/KMS, non-exportable key |
-| Trust anchor mới không review | Trust expansion | Review, approve và version trust bundle |
-| mTLS CA list quá rộng | Service impersonation | Thu hẹp CA và identity mapping |
-| Revoked cert vẫn được dùng | Credential compromise kéo dài | Kiểm tra revocation propagation |
-| Renewal không monitor | Outage hoặc fallback yếu | Alert sớm và test automation |
-| Certificate binding drift | Endpoint identity mismatch | Verify runtime và audit deployment |
+| New certificate without change record | Spoofed identity or endpoint | Verify issuer, requester, and binding |
+| Out-of-ownership SAN | Identity scope expansion | Revoke/reissue and tighten enrollment |
+| Exportable private key | Key theft | Use HSM/KMS, non-exportable keys |
+| Unreviewed new trust anchor | Trust expansion | Review, approve, and version trust bundles |
+| Overly broad mTLS CA list | Service impersonation | Narrow CAs and identity mappings |
+| Revoked cert still in use | Prolonged credential compromise | Check revocation propagation |
+| Unmonitored renewals | Outage or weak fallback | Alert early and test automation |
+| Certificate binding drift | Endpoint identity mismatch | Verify runtime and audit deployments |
 
-Ưu tiên cao với CA, signing key, root/intermediate trust, wildcard certificate, mTLS trust và public production endpoint.
+Assign high priority to CAs, signing keys, root/intermediate trusts, wildcard certificates, mTLS trusts, and public production endpoints.
 
-## 20. Ví dụ certificate inventory
+## 20. Certificate inventory example
 
 ~~~yaml
 certificate:
@@ -597,9 +597,9 @@ certificate:
     revocation_check: required
 ~~~
 
-Inventory chỉ chứa reference đến private key, không chứa key material. Các giá trị fingerprint, serial và thời hạn phải lấy từ certificate thực tế.
+The inventory contains only references to private keys, not key material. Fingerprint, serial, and validity values must come from the actual certificate.
 
-## 21. Ví dụ certificate change event
+## 21. Certificate change event example
 
 ~~~json
 {
@@ -629,45 +629,44 @@ Inventory chỉ chứa reference đến private key, không chứa key material.
 }
 ~~~
 
-Event thực tế cần được ký hoặc bảo vệ integrity theo hệ thống logging. Không coi trường approval do caller tự gửi là bằng chứng phê duyệt nếu chưa đối chiếu change system.
+Actual events must be signed or integrity-protected per the logging system. Do not treat a caller-supplied approval field as proof of approval without cross-checking the change system.
 
-## 22. Vòng đời Certificate change monitoring
+## 22. Certificate change monitoring lifecycle
 
-1. **Inventory:** thu thập certificate, key reference, CA, binding và owner.
-2. **Baseline:** ghi fingerprint, SAN, issuer, usage và trust chain.
-3. **Ingest:** thu CA, ACME, HSM/KMS, registry và endpoint event.
-4. **Normalize:** chuẩn hóa fingerprint, serial, SAN và identity.
-5. **Correlate:** nối change event với deployment, DNS và approval.
-6. **Detect:** cảnh báo issuer/SAN/key/trust drift.
-7. **Triage:** xác minh expected hoặc unexpected change.
-8. **Respond:** revoke, rotate, reissue và sửa binding nếu cần.
-9. **Verify:** kiểm tra endpoint và client trust state.
-10. **Review:** cập nhật policy, owner và baseline.
+1. **Inventory:** collect certificates, key references, CAs, bindings, and owners.
+2. **Baseline:** record fingerprints, SANs, issuers, usage, and trust chains.
+3. **Ingest:** collect CA, ACME, HSM/KMS, registry, and endpoint events.
+4. **Normalize:** standardize fingerprints, serials, SANs, and identities.
+5. **Correlate:** link change events with deployments, DNS, and approvals.
+6. **Detect:** alert on issuer/SAN/key/trust drift.
+7. **Triage:** verify expected versus unexpected changes.
+8. **Respond:** revoke, rotate, reissue, and fix bindings if necessary.
+9. **Verify:** check endpoint and client trust state.
+10. **Review:** update policies, owners, and baselines.
 
-## 23. Checklist Certificate change monitoring
+## 23. Certificate change monitoring checklist
 
-- [ ] Đã inventory certificate theo endpoint, environment và purpose.
-- [ ] Đã ghi fingerprint, serial, SAN, issuer và key usage.
-- [ ] Private key chỉ được lưu dưới dạng reference trong inventory.
-- [ ] Đã inventory root/intermediate CA và trust store.
-- [ ] Đã giám sát CA issuance, renewal, reissue và revocation.
-- [ ] Đã giám sát enrollment template, requester và SAN supply permission.
-- [ ] Đã giám sát ACME account, DNS challenge và automation credential.
-- [ ] Đã theo dõi certificate thực tế được endpoint phục vụ.
-- [ ] Đã phát hiện issuer, SAN, key algorithm và fingerprint drift.
-- [ ] Đã theo dõi mTLS client CA và identity mapping.
-- [ ] Đã theo dõi trust-store và CA bundle change.
-- [ ] Đã correlation với DNS, deployment và change ticket.
-- [ ] Đã cấu hình expiry/renewal failure alert.
-- [ ] Đã kiểm tra revocation propagation và verifier behavior.
-- [ ] Đã có response cho CA/key compromise.
-- [ ] Alert có owner, evidence và confidence.
-- [ ] Monitoring không ghi private key hoặc secret.
-- [ ] Có test certificate và staging để kiểm thử change detection.
-- [ ] Có runbook revoke/reissue/rollback.
-- [ ] Inventory và baseline được cập nhật sau change đã duyệt.
+- [ ] Certificates are inventoried by endpoint, environment, and purpose.
+- [ ] Fingerprints, serials, SANs, issuers, and key usages are recorded.
+- [ ] Private keys are stored only as references in the inventory.
+- [ ] Root/intermediate CAs and trust stores are inventoried.
+- [ ] CA issuance, renewal, reissue, and revocation are monitored.
+- [ ] Enrollment templates, requesters, and SAN supply permissions are monitored.
+- [ ] ACME accounts, DNS challenges, and automation credentials are monitored.
+- [ ] Actual certificates served by endpoints are tracked.
+- [ ] Issuer, SAN, key algorithm, and fingerprint drift are detected.
+- [ ] mTLS client CAs and identity mappings are tracked.
+- [ ] Trust-store and CA bundle changes are tracked.
+- [ ] Events are correlated with DNS, deployments, and change tickets.
+- [ ] Expiry/renewal failure alerts are configured.
+- [ ] Revocation propagation and verifier behavior are checked.
+- [ ] Responses exist for CA/key compromise.
+- [ ] Alerts include owner, evidence, and confidence.
+- [ ] Monitoring does not log private keys or secrets.
+- [ ] Test certificates and staging are available for change-detection testing.
+- [ ] Revoke/reissue/rollback runbooks exist.
+- [ ] Inventory and baselines are updated after approved changes.
 
-## Kết luận
+## Conclusion
 
-Certificate change monitoring bảo vệ trust chain bằng cách theo dõi certificate, private-key reference, CA, enrollment policy, trust store, endpoint binding và trạng thái xác minh thực tế. Chỉ theo dõi expiry là chưa đủ; cần phát hiện SAN, issuer, key, trust anchor và mTLS policy thay đổi ngoài dự kiến. Kết hợp CA audit, CT, ACME, HSM/KMS, secret manager, cloud control plane và endpoint observation để correlation với owner, deployment và approval. Khi có bất thường, xác định phạm vi certificate/key, revoke hoặc reissue theo quy trình, kiểm tra trust propagation và xác minh endpoint thực tế. Monitoring có inventory, baseline, evidence và response rõ ràng giúp phát hiện sớm việc mở rộng trust hoặc sử dụng certificate trái phép.
-
+Certificate change monitoring protects the trust chain by tracking certificates, private-key references, CAs, enrollment policies, trust stores, endpoint bindings, and actual verification states. Tracking expiration alone is insufficient; unexpected changes to SANs, issuers, keys, trust anchors, and mTLS policies must be detected. Combine CA audits, CT, ACME, HSM/KMS, secret managers, the cloud control plane, and endpoint observation to correlate with owners, deployments, and approvals. When anomalies occur, scope affected certificates/keys, revoke or reissue per process, verify trust propagation, and inspect live endpoints. Monitoring with clear inventory, baselines, evidence, and responses helps detect unauthorized trust expansion or certificate misuse early.

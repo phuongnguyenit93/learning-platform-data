@@ -1,95 +1,95 @@
-# Thay đổi scope yêu cầu consent lại
+# Scope Changes Require Re-Consent
 
-Một ứng dụng quản lý đơn hàng `shop-web` được người dùng cho phép **đọc đơn hàng** trong lần đăng nhập đầu tiên:
-
-~~~text
-OIDC client:              shop-web
-User:                     user-742
-Resource:                 orders-api
-Scopes đã được cho phép:  openid profile orders:read
-Scopes trong access token: openid profile orders:read (minh họa)
-~~~
-
-Sau khi bổ sung tính năng “hủy đơn”, đội phát triển sửa authorization request thành `scope=openid profile orders:read orders:cancel`. Liệu Authorization Server (AS)/OpenID Provider (OP) có được im lặng cấp thêm `orders:cancel` vì người dùng đã từng consent cho `orders:read`? **Không thể chỉ dựa vào lần consent cũ.** Quyền mới cần được kiểm theo policy và **có thể phải yêu cầu người dùng đồng ý lại** trước khi grant được mở rộng. Ngược lại, nếu lần sau client chỉ xin `orders:read` — một phạm vi nhỏ hơn — việc hiển thị lại màn hình đồng ý không tự động là yêu cầu của OAuth 2.0.
-
-**Nguyên tắc cốt lõi:** *Consent là quyết định có ngữ cảnh, không phải một dấu `approved=true` áp dụng vĩnh viễn cho mọi scope*. Khi client yêu cầu **quyền mới hoặc quyền có tác động khác** ngoài những gì đã được cho phép, AS phải đánh giá lại authorization và các điều kiện consent. **OAuth 2.0 không quy định cứ chuỗi scope thay đổi là bắt buộc hiển thị một màn hình consent.** Quy định cụ thể phụ thuộc grant, cách quản trị quyền, chính sách rủi ro, consent/administrative approval hiện có và profile như OpenID Connect.
-
-Bài thuộc chương **Consent** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung kết hợp mô hình tin cậy và vòng đời token bảo mật, access/refresh token, JWT/opaque token, xác thực–phân quyền OAuth 2.0/OIDC, scope, audience, việc phát hành/thu hồi token và phòng chống token bị đánh cắp hoặc phát lại.
-
-## 1. Mục tiêu học tập
-
-Sau bài này, bạn có thể:
-
-1. Giải thích **scope được yêu cầu**, **scope client được phép xin**, **scope đã được consent/ủy quyền** và **scope AS thực sự cấp** khác nhau thế nào.
-2. Phân biệt **scope mở rộng**, **scope thu hẹp**, **scope thay tên** và **thay đổi ngữ nghĩa quyền** để quyết định khi nào cần consent/approval mới.
-3. Mô tả cách Authorization Code + PKCE và OIDC hỗ trợ **incremental authorization/consent** khi ứng dụng bổ sung tính năng.
-4. Hiểu vai trò `scope`, `prompt=consent`, `prompt=none`, `offline_access` và `consent_required` trong ngữ cảnh OIDC.
-5. Thiết kế consent record theo **subject, client, scope, resource/audience, tenant, purpose, policy version** thay vì một cờ boolean dùng chung.
-6. Mô tả điều AS **không được** làm khi Refresh Token Grant hoặc Client Credentials Grant cố xin quyền ngoài grant.
-7. Phân tích thay đổi consent tác động đến access JWT, opaque token, refresh token, revocation, caching và Resource Server như thế nào.
-8. Đề xuất mô hình UX xin quyền từng bước, sự đồng ý có thông tin, quyền từ chối và cách kiểm chứng chính sách.
-9. Áp dụng pseudocode và ví dụ Java/Spring Security cho quyết định cấp scope, consent/reconsent và authorization.
-10. Xây dựng ma trận kiểm thử bảo mật khi scope/resource/tenant thay đổi và ngăn privilege escalation.
-
-## 2. Consent là gì và không phải gì?
-
-### 2.1. Consent trong OAuth 2.0/OIDC
-
-**Consent** là một cơ chế giúp **Resource Owner** (thường là end user) biết và, theo chính sách, chấp nhận phạm vi truy cập mà một **OAuth client** yêu cầu đối với tài nguyên được bảo vệ. Authorization Server có thể hỏi người dùng, dựa trên quyết định đã được ghi nhận, hoặc áp dụng quyền đã được **quản trị/chấp thuận từ trước** theo mô hình phù hợp.
-
-Ví dụ:
+An order management application `shop-web` was authorized by a user to **read orders** during initial login:
 
 ~~~text
-Ứng dụng ShopWeb muốn:
-  [x] Xem hồ sơ cơ bản: profile
-  [x] Xem đơn hàng: orders:read
-  [ ] Hủy đơn hàng: orders:cancel
-
-Quyết định:
-  Đã cho phép: profile, orders:read
-  Chưa cho phép: orders:cancel
+OIDC client:               shop-web
+User:                      user-742
+Resource:                  orders-api
+Consented scopes:          openid profile orders:read
+Scopes in access token:    openid profile orders:read (illustrative)
 ~~~
 
-Dấu chọn là mô hình UX minh họa, **không phải yêu cầu giao diện duy nhất của OAuth**. AS/OP phải biết quyền nào đã được cấp, cho client nào, ở ngữ cảnh nào và liệu có cần tương tác mới không.
+After adding an "order cancellation" feature, developers update the authorization request to `scope=openid profile orders:read orders:cancel`. May the Authorization Server (AS)/OpenID Provider (OP) silently grant `orders:cancel` simply because the user previously consented to `orders:read`? **Not on the basis of old consent alone.** New permissions must be checked against policy and **may require fresh user consent** before the grant expands. Conversely, if the client later requests only `orders:read`—a narrower scope—re-displaying the consent screen is not automatically required by OAuth 2.0.
 
-### 2.2. Consent, authentication và authorization khác nhau
+**Core principle:** *Consent is a contextual decision, not a permanent `approved=true` flag covering all future scopes.* Whenever a client requests **new permissions or permissions with different impact** beyond what was authorized, the AS must re-evaluate authorization and consent conditions. **OAuth 2.0 does not mandate showing a consent screen every time the scope string changes.** Exact rules depend on the grant, permission governance, risk policy, existing consent/administrative approvals, and profiles such as OpenID Connect.
 
-| Khái niệm | Câu hỏi nó giải quyết | Không đồng nghĩa với |
+This lesson belongs to the **Consent** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. It integrates the trust model and lifecycle of secure tokens, access/refresh tokens, JWT/opaque tokens, OAuth 2.0/OIDC authentication–authorization, scopes, audiences, token issuance/revocation, and preventing stolen or replayed tokens.
+
+## 1. Learning Objectives
+
+After this lesson, you will be able to:
+
+1. Explain how **requested scopes**, **scopes a client may ask for**, **consented/authorized scopes**, and **scopes actually issued by the AS** differ.
+2. Distinguish **scope expansion**, **scope narrowing**, **scope renaming**, and **permission semantic changes** to decide when fresh consent/approval is needed.
+3. Describe how Authorization Code + PKCE and OIDC support **incremental authorization/consent** as apps add features.
+4. Understand the roles of `scope`, `prompt=consent`, `prompt=none`, `offline_access`, and `consent_required` in OIDC contexts.
+5. Design consent records keyed by **subject, client, scope, resource/audience, tenant, purpose, and policy version** instead of a shared boolean flag.
+6. Describe what the AS **must never do** when Refresh Token Grants or Client Credentials Grants attempt to request scopes outside the grant.
+7. Analyze how consent changes impact access JWTs, opaque tokens, refresh tokens, revocation, caching, and Resource Servers.
+8. Propose UX patterns for incremental permission requests, informed consent, right of refusal, and policy verification.
+9. Apply pseudocode and Java/Spring Security examples for scope issuance, consent/re-consent, and authorization decisions.
+10. Build a security test matrix covering scope/resource/tenant changes and preventing privilege escalation.
+
+## 2. What Consent Is and What It Is Not
+
+### 2.1. Consent in OAuth 2.0/OIDC
+
+**Consent** is a mechanism enabling a **Resource Owner** (usually the end user) to know and, per policy, approve the access scope requested by an **OAuth client** against protected resources. The Authorization Server may prompt the user, rely on a recorded decision, or apply **pre-authorized/administrative** permissions under an appropriate model.
+
+Example:
+
+~~~text
+ShopWeb requests:
+  [x] View basic profile: profile
+  [x] View orders: orders:read
+  [ ] Cancel orders: orders:cancel
+
+Decision:
+  Permitted: profile, orders:read
+  Not permitted: orders:cancel
+~~~
+
+Checkboxes illustrate a UX model, **not OAuth's sole UI requirement**. The AS/OP must track which rights were granted, to which client, in which context, and whether fresh interaction is required.
+
+### 2.2. Consent, Authentication, and Authorization Differ
+
+| Concept | Question It Resolves | Not Equivalent To |
 |---|---|---|
-| **Authentication** | Người dùng này là ai, được xác minh theo assurance nào? | Đồng ý cho một ứng dụng đọc/hủy đơn. |
-| **Consent** | Người dùng/chủ thể có thẩm quyền đã cho phép client xin loại truy cập nào, theo chính sách? | Quyền mặc định trên mọi đối tượng/tenant. |
-| **Client authentication** | Client confidential có chứng minh danh tính bằng secret/key/cert tại token endpoint không? | Người dùng đã cho phép scope mới. |
-| **Grant/authorization** | AS cho phép scope/resource nào cho client và principal theo các điều kiện của hệ thống? | Luôn phải hiện consent UI, hoặc chỉ cần consent UI. |
-| **Access token validation** | RS có chấp nhận token này về issuer, audience, expiry, purpose, scope không? | Consent còn hiệu lực mãi hoặc có quyền trên mọi bản ghi. |
-| **Object-level authorization** | Principal có quyền thực hiện hành động cụ thể trên bản ghi/tenant này không? | Chỉ có `scope=orders:read` là đủ. |
+| **Authentication** | Who is this user, verified at what assurance? | Agreeing to let an app read/cancel orders. |
+| **Consent** | Which types of access did the user/authorized principal permit this client to seek, per policy? | Default rights across all objects/tenants. |
+| **Client authentication** | Did the confidential client prove its identity via secret/key/cert at the token endpoint? | The user approving new scopes. |
+| **Grant/authorization** | Which scopes/resources does the AS allow for this client and principal under system conditions? | Always showing consent UI, or needing only consent UI. |
+| **Access token validation** | Does the RS accept this token for issuer, audience, expiry, purpose, and scope? | Consent staying valid forever or granting access to all records. |
+| **Object-level authorization** | Does the principal hold permission for this specific action on this record/tenant? | Merely having `scope=orders:read`. |
 
-Một màn hình ghi “Đồng ý” không thể hợp thức hóa quyền mà user **không có**. Nếu user không được hủy đơn của tenant khác, ngay cả consent cho `orders:cancel` cũng không vượt object-level policy.
+A screen saying "Allow" cannot legitimize permissions the user **lacks**. If the user cannot cancel orders in another tenant, even consent for `orders:cancel` cannot override object-level policy.
 
-### 2.3. Consent không nhất thiết là UI popup
+### 2.3. Consent Does Not Always Mean a UI Popup
 
-Các hệ thống có thể dùng:
+Systems can employ:
 
-- **Explicit interactive consent:** người dùng chọn đồng ý khi xin quyền mới.
-- **Previously recorded consent:** đã có quyết định hợp lệ cho chính client/scope/resource đó.
-- **Administrative/organizational approval:** người có thẩm quyền cấp quyền cho ứng dụng trong môi trường tổ chức.
-- **Pre-arranged service authorization:** với một số grant máy–máy, quyền được cấu hình trước thay vì consent tương tác của end user.
-- **Policy-based omission:** AS có thể không yêu cầu nhắc lại khi đã có cơ sở hợp lệ và đủ theo profile/chính sách.
+- **Explicit interactive consent:** user chooses to agree when new permissions are requested.
+- **Previously recorded consent:** valid decision already exists for that exact client/scope/resource.
+- **Administrative/organizational approval:** authorized administrator grants permissions for the app in an enterprise environment.
+- **Pre-arranged service authorization:** for certain machine-to-machine grants, permissions are preconfigured rather than interactive end-user consent.
+- **Policy-based omission:** AS skips re-prompting when a valid, sufficient basis exists under profile/policy.
 
-**Điểm bất biến không phải “luôn có popup”, mà là AS không được tự phát quyền không được ủy quyền.**
+**The invariant is not "always show a popup", but that the AS must never issue un-authorized permissions.**
 
-## 3. Năm tập quyền cần phân biệt
+## 3. Five Permission Sets to Distinguish
 
-Một yêu cầu OAuth có thể đi qua nhiều lớp kiểm:
+An OAuth request may pass through several validation layers:
 
 ~~~text
-CLIENT_REGISTERED_SCOPES  = scope client đăng ký có thể yêu cầu
-REQUESTED_SCOPES          = scope trong authorization request hiện tại
-ALREADY_CONSENTED_SCOPES  = scope còn hiệu lực đã được cho phép trong ngữ cảnh
-CURRENT_POLICY_ALLOWED    = quyền user/organization/client hiện còn được cấp
-ISSUED_SCOPES             = scope cuối cùng ghi vào token hoặc token metadata
+CLIENT_REGISTERED_SCOPES  = scopes the client is registered to request
+REQUESTED_SCOPES          = scopes in the current authorization request
+ALREADY_CONSENTED_SCOPES  = active scopes previously approved in this context
+CURRENT_POLICY_ALLOWED    = permissions user/organization/client currently hold
+ISSUED_SCOPES             = final scopes written into the token or token metadata
 ~~~
 
-Đối với resource/audience cụ thể, một mô hình bảo thủ:
+For a specific resource/audience, a conservative model:
 
 ~~~text
 ISSUED_SCOPES ⊆ REQUESTED_SCOPES
@@ -98,9 +98,9 @@ ISSUED_SCOPES ⊆ CURRENT_POLICY_ALLOWED
 ISSUED_SCOPES ⊆ valid authorization/consent outcome
 ~~~
 
-Đây là **bất biến mô hình minh họa**; hợp đồng thực tế có thể có default scopes, alias/canonical scopes, resource-specific semantics hoặc các extension. Điểm chính: **AS phải kiểm mọi lớp ràng buộc**. Không thể lấy union toàn bộ các scopes user từng có và tự gán vào token.
+This is an **illustrative model invariant**; real contracts may involve default scopes, aliases/canonical scopes, resource-specific semantics, or extensions. The essence: **the AS must check every constraint layer**. It cannot take the union of every scope a user ever held and dump it into the token.
 
-### 3.1. Một ví dụ tập hợp
+### 3.1. A Set Example
 
 ~~~text
 Client: shop-web
@@ -123,9 +123,9 @@ Potential NEW permission:
   {orders:cancel}
 ~~~
 
-`orders:cancel` **được client đăng ký** và **user có thể có quyền**, nhưng vẫn **chưa có consent/authorization outcome** cho client trong ví dụ. Chính sách có thể yêu cầu user đồng ý hoặc một approval phù hợp; AS không thể cấp đơn giản chỉ vì scope nằm trong registration.
+`orders:cancel` is **registered for the client** and **within the user's permissions**, yet still **lacks a consent/authorization outcome** for the client here. Policy may require user agreement or an appropriate approval; the AS cannot grant it simply because the scope sits in registration.
 
-### 3.2. Không gộp scope của nhiều Resource Server
+### 3.2. Never Mix Scopes Across Multiple Resource Servers
 
 ~~~text
 orders-api:
@@ -137,34 +137,34 @@ payments-api:
   payments:refund
 ~~~
 
-`scope=read` hoặc cùng tên `admin` ở hai resource **không nhất thiết có cùng nghĩa**. AS cần policy theo **resource/audience** (ví dụ RFC 8707 Resource Indicators) và client/tenant/grant. Consent cho xem đơn hàng **không mặc định** là consent đọc thông tin thanh toán.
+`scope=read` or identical `admin` names across two resources **do not necessarily share the same meaning**. The AS needs policies keyed by **resource/audience** (e.g., RFC 8707 Resource Indicators) and client/tenant/grant. Consent to view orders **is not by default** consent to read payment details.
 
-### 3.3. Scope là chuỗi nhưng ý nghĩa là hợp đồng
+### 3.3. Scopes Are Strings, Yet Semantics Are a Contract
 
-Chuỗi scope có thể được thay tên, chia tách hoặc mở rộng nghĩa khi phát triển phiên bản mới. Ví dụ v1 `orders:manage` chỉ cho phép sửa ghi chú; v2 lại bao gồm hoàn tiền. Nếu AS xem hai chuỗi giống nhau và “consent cũ vẫn đủ”, user có thể bị cấp **quyền mạnh hơn điều họ đã hiểu**.
+Scope strings may be renamed, split, or widened in new releases. For example, v1 `orders:manage` only edited notes; v2 adds issuing refunds. If the AS sees matching strings and thinks "old consent suffices", users silently grant **far stronger rights than they understood**.
 
-Do đó cần quản trị **scope catalog, semantic version/permission mapping, purpose** và migration. Reconsent có thể cần **ngay cả khi chuỗi scope không đổi**, nếu ý nghĩa hoặc xử lý dữ liệu thay đổi đáng kể theo policy.
+Hence govern **scope catalogs, semantic versioning/permission mappings, purposes**, and migrations. Re-consent may be required **even when the scope string stays identical** if permission impact or data handling changes materially per policy.
 
-## 4. Những thay đổi scope nào cần đánh giá lại consent?
+## 4. Which Scope Changes Require Re-Evaluating Consent?
 
-| Thay đổi | Ví dụ | Cách xử lý nguyên tắc |
+| Change | Example | Principled Handling |
 |---|---|---|
-| **Thêm scope mới nhạy cảm** | `orders:read` → thêm `orders:cancel` | Không âm thầm cấp; kiểm policy và xin consent/approval mới khi yêu cầu. |
-| **Thêm scope dữ liệu cá nhân** | `openid profile` → thêm `email phone` | Cân nhắc minh bạch mục đích, consent và privacy policy. |
-| **Chỉ giảm scope** | `orders:read orders:cancel` → chỉ `orders:read` | Thường không cần xin thêm quyền; có thể phát token hẹp hơn. |
-| **Yêu cầu lại cùng scope đã consent còn hiệu lực** | `orders:read` → `orders:read` | Có thể tái sử dụng consent nếu phù hợp client/resource/tenant/policy, trừ khi buộc tương tác lại. |
-| **Thêm resource/audience khác** | `orders-api` → thêm `payments-api` | Re-evaluate grant/consent theo resource; không mặc định một scope áp dụng mọi API. |
-| **Đổi client identity** | `shop-web` → `partner-analytics` | Consent cũ cho shop-web không phải consent cho partner. |
-| **Đổi tenant/organization context** | Beta → Anpha | Kiểm consent và quyền tổ chức riêng, tránh cross-tenant escalation. |
-| **Đổi mục đích dữ liệu** | Đọc email để gửi hóa đơn → dùng cho marketing | Có thể cần consent mới dù scope string giống nhau, theo chính sách và pháp luật áp dụng. |
-| **Đổi ngữ nghĩa scope** | `reports:read` mở rộng để đọc PII nhạy cảm | Version hóa quyền và đánh giá consent lại. |
-| **Consent bị thu hồi/hết hạn** | Người dùng rút `orders:read` | Không dùng grant cũ; không cấp access token mới theo scope đã bị thu hồi. |
-| **Policy buộc prompt lại** | Reauthentication/consent renewal theo rủi ro | Áp policy ngay cả khi scopes không đổi. |
-| **Mở rộng client registration** | AS admin thêm `payments:refund` vào allowlist | **Không tự đồng nghĩa** người dùng đã đồng ý quyền mới. |
+| **Adding sensitive new scope** | `orders:read` → add `orders:cancel` | Never grant silently; check policy and ask new consent/approval when required. |
+| **Adding personal data scope** | `openid profile` → add `email phone` | Consider purpose transparency, consent, and privacy policy. |
+| **Narrowing scopes only** | `orders:read orders:cancel` → only `orders:read` | Usually requires no new approval; may issue a narrower token. |
+| **Re-requesting identical consented scopes still valid** | `orders:read` → `orders:read` | May reuse consent if client/resource/tenant/policy match, unless re-interaction is forced. |
+| **Adding another resource/audience** | `orders-api` → add `payments-api` | Re-evaluate grant/consent per resource; never assume one scope spans all APIs. |
+| **Changing client identity** | `shop-web` → `partner-analytics` | Old consent for shop-web is not consent for partner. |
+| **Switching tenant/organization context** | Beta → Anpha | Verify tenant-specific consent and org rights separately, preventing cross-tenant escalation. |
+| **Changing data purpose** | Reading email for invoices → using it for marketing | May require fresh consent despite identical scope string, under policy and applicable law. |
+| **Changing scope semantics** | `reports:read` expanded to expose sensitive PII | Version permissions and re-evaluate consent. |
+| **Consent revoked/expired** | User withdrew `orders:read` | Stop using old grant; refuse issuing new access tokens for withdrawn scopes. |
+| **Policy forces re-prompt** | Risk-based reauthentication/consent renewal | Enforce policy even when scopes didn't change. |
+| **Expanding client registration** | AS admin adds `payments:refund` to allowlist | **Does not mean** users agreed to the new permission. |
 
-**Kết luận:** Phải **đánh giá lại** khi ngữ cảnh hoặc quyền thay đổi. **Có phải hiển thị consent mới** hay không phụ thuộc phương thức approval hợp lệ và profile; **không được mở rộng grant trái phép**.
+**Conclusion:** Always **re-evaluate** when context or permissions change. **Whether a new consent screen must appear** depends on valid approval mechanisms and profiles; **never expand grants without authorization**.
 
-### 4.1. So sánh bằng tập hợp, không bằng thứ tự chuỗi
+### 4.1. Compare as Sets, Not String Order
 
 ~~~text
 Previously approved: "openid profile email"
@@ -174,19 +174,19 @@ As sets:
   {openid, profile, email} == {email, openid, profile}
 ~~~
 
-Đổi thứ tự biểu diễn scope **không tạo scope mới**. Một AS/authorization service nên parse token scope thành tập và đối chiếu với catalog thay vì dùng so sánh raw string để hiện consent vô cớ.
+Reordering scope strings **creates no new scopes**. An AS/authorization service should parse scope strings into sets and normalize against a catalog rather than doing raw string comparisons that trigger needless re-prompts.
 
-### 4.2. Scope alias cần mapping có kiểm soát
+### 4.2. Scope Aliases Need Controlled Mapping
 
-Nếu `order.read` và `orders:read` thực sự là alias cùng quyền, AS có thể canonicalize theo **server-owned mapping**, không dựa vào chuỗi client tự định nghĩa. Nếu không chắc alias có cùng ngữ nghĩa, xử lý như thay đổi quyền cần review/authorization mới.
+If `order.read` and `orders:read` truly alias the exact same permission, the AS can canonicalize using a **server-owned mapping**, never trusting client-defined equivalence. When uncertain whether aliases share identical semantics, treat it as a permission change requiring review/fresh authorization.
 
-### 4.3. “Cấp ít hơn” khác “tự mặc định thêm quyền”
+### 4.3. "Granting Less" Differs from "Assuming Extra Permissions"
 
-AS có thể cấp subset được phép và client phải tôn trọng `scope` thực tế trong token/response; việc app hiển thị “tính năng hủy đơn đã bật” dựa trên *requested scopes* thay vì **granted scopes** sẽ khiến ứng dụng xử lý sai hoặc bị bypass ở backend nếu cũng tin UI.
+The AS may grant a permitted subset, and the client must honor the actual `scope` in the token/response; displaying "order cancellation enabled" based on *requested scopes* instead of **granted scopes** breaks client logic or opens backend bypasses if the backend trusts UI state.
 
-## 5. Quy trình Authorization Code + PKCE khi xin thêm scope
+## 5. Authorization Code + PKCE Flow When Requesting Extra Scopes
 
-Giả sử user đã dùng `shop-web` với `orders:read`, sau đó bấm nút “Hủy đơn”. Đây là điểm tự nhiên để **incremental authorization** — chỉ xin quyền mạnh hơn khi thật sự cần.
+Suppose the user already uses `shop-web` with `orders:read`, then clicks "Cancel order". This is the natural point for **incremental authorization**—requesting stronger permissions only when truly needed.
 
 ~~~mermaid
 sequenceDiagram
@@ -198,38 +198,38 @@ sequenceDiagram
     participant DB as Consent + Grant Store
     participant RS as Orders API
 
-    U->>B: Bấm Xem đơn hàng
-    B->>C: Bắt đầu authorization
+    U->>B: Click View orders
+    B->>C: Start authorization
     C->>AS: /authorize scope=openid orders:read + state, PKCE
-    AS->>DB: Kiểm policy và consent
-    AS-->>B: Consent nếu cần và redirect code
+    AS->>DB: Check policy and consent
+    AS-->>B: Consent if needed and redirect code
     B->>C: Callback code/state
     C->>AS: POST /token code + verifier
     AS-->>C: Access A1 scope=orders:read
 
-    U->>B: Bấm Hủy đơn hàng
-    B->>C: Yêu cầu tính năng mới
+    U->>B: Click Cancel order
+    B->>C: Request new feature
     C->>AS: /authorize scope=openid orders:read orders:cancel
-    AS->>DB: Kiểm scope mới, user, tenant, client và consent
-    AS-->>U: Xin đồng ý quyền mới nếu policy yêu cầu
-    U-->>AS: Đồng ý hoặc từ chối
-    alt Quyền mới được cấp hợp lệ
-      AS->>DB: Lưu consent/grant theo ngữ cảnh
-      AS-->>B: Redirect authorization code mới
+    AS->>DB: Check new scope, user, tenant, client, and consent
+    AS-->>U: Ask consent for new permission if policy requires
+    U-->>AS: Allow or deny
+    alt New permission validly granted
+      AS->>DB: Save contextual consent/grant
+      AS-->>B: Redirect new authorization code
       B->>C: Callback state/code
-      C->>AS: Token request với PKCE/client auth
-      AS-->>C: Access A2 có scopes thực tế được cấp
-      C->>RS: Hủy đơn với A2 và quyền trên bản ghi
-      RS-->>C: Cho phép hoặc từ chối theo policy
-    else Không có quyền/không đồng ý
-      AS-->>B: Authorization error hoặc grant hẹp theo contract
-      C-->>B: Không bật tính năng hủy đơn
+      C->>AS: Token request with PKCE/client auth
+      AS-->>C: Access A2 with actually granted scopes
+      C->>RS: Cancel order with A2 and record permissions
+      RS-->>C: Allow or deny per policy
+    else Lacks permission/denied
+      AS-->>B: Authorization error or narrow grant per contract
+      C-->>B: Keep cancel feature disabled
     end
 ~~~
 
-Mermaid biểu thị một **quy trình hợp lệ điển hình**, không bắt buộc mọi OP luôn có màn hình consent. Quyết định cuối cùng phải được AS kiểm; Resource Server vẫn phải kiểm **scope, audience, expiry và object-level authorization**.
+This Mermaid diagram depicts a **typical valid workflow**, without requiring every OP to always display a consent screen. Final decisions must be verified by the AS; the Resource Server still enforces **scope, audience, expiry, and object-level authorization**.
 
-### 5.1. Authorization request ban đầu
+### 5.1. Initial Authorization Request
 
 ~~~http
 GET /oauth2/authorize?response_type=code&
@@ -242,9 +242,9 @@ GET /oauth2/authorize?response_type=code&
 Host: login.example.com
 ~~~
 
-Ví dụ xuống dòng để dễ đọc; thực tế phải encode thành **một HTTPS URL hợp lệ**. `state` và `code_verifier` phải gắn một authorization transaction; không dùng lại verifier hoặc state cố định.
+Line-wrapped for readability; in practice encode into **one valid HTTPS URL**. `state` and `code_verifier` must bind to a single authorization transaction; never reuse verifiers or static states.
 
-### 5.2. Xin thêm quyền tại điểm sử dụng
+### 5.2. Requesting Extra Permissions at Point of Use
 
 ~~~http
 GET /oauth2/authorize?response_type=code&
@@ -257,31 +257,31 @@ GET /oauth2/authorize?response_type=code&
 Host: login.example.com
 ~~~
 
-**Đây là một authorization request mới**. AS kiểm consent và policy hiện hành, không dùng một access token cũ rồi thêm `scope` vào request tới Resource Server để “nâng quyền”.
+**This is a new authorization request.** The AS checks current consent and policy, never taking an old access token and appending `scope` onto Resource Server requests to "elevate privileges".
 
-### 5.3. Nếu user từ chối thì sao?
+### 5.3. What If the User Denies?
 
-Ứng dụng phải chấp nhận khả năng quyền mới không được cấp:
+The application must accept that the new permission was withheld:
 
-- Không giả vờ `orders:cancel` đã được chấp thuận.
-- Không gửi token `orders:read` tới API hủy đơn rồi hy vọng API bỏ kiểm.
-- Giữ những chức năng cũ **chỉ khi grant/session cũ vẫn hợp lệ**.
-- Có thể giải thích lý do xin quyền, cung cấp lựa chọn hủy thao tác hoặc thử lại khi user chủ động.
-- Không tạo vòng lặp redirect consent liên tục để ép user chấp thuận.
+- Never pretend `orders:cancel` was granted.
+- Never send an `orders:read` token to the cancel API hoping the API skips checks.
+- Retain prior features **only while old grants/sessions remain valid**.
+- Explain why the permission was requested and allow cancelling or retrying upon explicit user action.
+- Never trap users in continuous consent redirect loops to coerce approval.
 
-Một request bị từ chối có thể trả authorization error như `access_denied`. Nếu AS phát phạm vi hẹp hơn trong trường hợp được protocol/provider hỗ trợ, client phải kiểm **phạm vi được cấp thực tế** và không bật chức năng chưa được cấp.
+A denied request may return an authorization error like `access_denied`. If the AS issues a narrower subset where supported by protocol/provider, the client must inspect **actually granted scopes** and keep ungranted features off.
 
-### 5.4. Consent thay đổi không tự làm user xác thực lại
+### 5.4. Consent Changes Do Not Reauthenticate the User
 
-Việc hỏi “Cho phép ứng dụng hủy đơn?” khác hỏi “Hãy xác minh lại bằng MFA trước khi hủy đơn”. Một hệ thống có thể cần **cả consent và step-up authentication** cho hành động có rủi ro; consent không phải proof user vừa nhập MFA.
+Asking "Allow app to cancel orders?" differs from "Verify again with MFA before cancelling." A system may require **both consent and step-up authentication** for high-risk actions; consent is not proof the user just completed MFA.
 
-## 6. `prompt=consent` và `prompt=none` trong OIDC
+## 6. `prompt=consent` and `prompt=none` in OIDC
 
-**OpenID Connect Core** định nghĩa tham số `prompt` trong authentication request. Nó có thể thay đổi cách OP tương tác với End-User, nhưng không được dùng để bỏ qua kiểm authorization.
+**OpenID Connect Core** defines the `prompt` parameter in authentication requests. It alters how the OP interacts with the End-User, yet must never be used to bypass authorization checks.
 
-### 6.1. `prompt=consent`: yêu cầu tương tác consent
+### 6.1. `prompt=consent`: Requesting Consent Interaction
 
-Một OIDC request minh họa:
+An illustrative OIDC request:
 
 ~~~http
 GET /authorize?response_type=code&
@@ -295,13 +295,13 @@ GET /authorize?response_type=code&
 Host: login.example.com
 ~~~
 
-`prompt=consent` yêu cầu OP nhắc người dùng consent theo OIDC. **Không có nghĩa OP phải cấp mọi scope** hoặc user bắt buộc đồng ý; quyền vẫn phụ thuộc policy, consent và các giới hạn khác.
+`prompt=consent` asks the OP to prompt the user for consent per OIDC. **It does not force the OP to grant every scope** or force the user to agree; permissions still depend on policy, consent, and other limits.
 
-Khi phạm vi mới cần người dùng quyết định, OP có thể hiển thị consent theo policy **ngay cả khi không có `prompt=consent`**, nếu request chứa quyền chưa được cho phép.
+When new permissions require user decision, the OP may show consent per policy **even without `prompt=consent`**, whenever the request includes unapproved rights.
 
-### 6.2. `prompt=none`: không được tương tác
+### 6.2. `prompt=none`: No Interaction Allowed
 
-`prompt=none` yêu cầu OP **không hiển thị UI đăng nhập hoặc consent**. Nếu authorization request cần tương tác mới, OP phải trả lỗi thích hợp, ví dụ `consent_required` hoặc `login_required` theo ngữ cảnh OIDC, thay vì âm thầm chấp thuận quyền mới.
+`prompt=none` directs the OP **not to display login or consent UI**. If the authorization request needs new interaction, the OP must return an appropriate error such as `consent_required` or `login_required` per OIDC context, rather than silently approving new permissions.
 
 ~~~text
 Current consent:
@@ -316,15 +316,15 @@ If policy requires new consent:
   -> return an authorization error (e.g., consent_required)
 ~~~
 
-Client nên xử lý bằng **luồng authorization tương tác do user khởi tạo**, không retry `prompt=none` vô hạn hoặc fallback sang Client Credentials để xin email của user.
+Clients should respond with a **user-initiated interactive authorization flow**, never looping `prompt=none` infinitely or falling back to Client Credentials to fetch the user's email.
 
-### 6.3. Lưu ý `prompt=consent` không đồng nghĩa “scope mới”
+### 6.3. Note That `prompt=consent` Does Not Equal "New Scope"
 
-AS/OP có thể yêu cầu user consent lại **ngay cả khi scope không đổi** (ví dụ chính sách recertification hoặc `prompt=consent`). Ngược lại, một quyền mới có thể được cấp trên cơ sở một **administrative approval hợp lệ** nếu policy/profile cho phép, mà không cần bắt user thấy popup.
+The AS/OP can require user re-consent **even when scopes didn't change** (e.g., recertification policies or `prompt=consent`). Conversely, a new permission might be granted via a **valid administrative approval** if policy/profile allows, without forcing users through a popup.
 
-### 6.4. `offline_access` cần quan tâm riêng
+### 6.4. `offline_access` Requires Dedicated Attention
 
-Trong OIDC, `offline_access` liên quan yêu cầu có khả năng truy cập khi user không còn hiện diện, thường thông qua **refresh token** được OP cấp theo điều kiện. Nó **không chỉ là thêm một trường hồ sơ**.
+In OIDC, `offline_access` signals a request for access when the user is no longer present, typically via an OP-issued **refresh token** subject to conditions. It **is not just adding another profile field**.
 
 ~~~text
 Original request:
@@ -334,20 +334,20 @@ Updated request:
   scope = openid profile offline_access
 ~~~
 
-Điều này có thể thay đổi đáng kể vòng đời quyền. Theo OIDC Core, việc xin `offline_access` có các quy tắc consent đặc thù, bao gồm yêu cầu `prompt=consent` trong các trường hợp được quy định hoặc điều kiện phù hợp cho việc thu thập consent; OP phải tuân theo chi tiết chuẩn và chính sách. **Không hiểu rằng chỉ cần nối `offline_access` là AS bắt buộc phát refresh token**.
+This can substantially change the permission lifecycle. Under OIDC Core, requesting `offline_access` carries specific consent rules, including requiring `prompt=consent` in specified circumstances or equivalent conditions for obtaining consent; the OP must follow spec details and policy. **Never assume simply appending `offline_access` forces the AS to issue a refresh token.**
 
-### 6.5. `max_age` và `auth_time` không thay consent
+### 6.5. `max_age` and `auth_time` Do Not Replace Consent
 
-`max_age` liên quan độ mới của user authentication; `auth_time` ghi thời điểm user được xác thực theo OIDC. Đây không phải bản ghi consent. Một lần người dùng reauthenticate **không tự cấp thêm `payments:refund`**, và một lần consent mới **không tự chứng minh user vừa MFA**.
+`max_age` governs user authentication recency; `auth_time` records when the user authenticated under OIDC. Neither is a consent record. Reauthenticating **does not grant `payments:refund`**, and fresh consent **does not prove recent MFA**.
 
-## 7. Consent record phải gắn đúng ngữ cảnh
+## 7. Consent Records Must Bind to the Exact Context
 
-Một cờ toàn cục `consent_accepted=true` là quá yếu cho hệ thống đa client, đa resource hoặc nhiều tenant. Tối thiểu, hệ thống cần biết **ai cho phép, cho ứng dụng nào, quyền gì, trong phạm vi nào, theo policy phiên bản nào**.
+A global flag `consent_accepted=true` is far too weak for multi-client, multi-resource, or multi-tenant systems. At minimum, track **who allowed, for which app, which permissions, within what scope, under which policy version**.
 
-### 7.1. Một cấu trúc logic minh họa
+### 7.1. An Illustrative Logical Structure
 
 ~~~yaml
-# CHỈ LÀ SCHEMA MINH HỌA, KHÔNG PHẢI CẤU HÌNH CHẠY ĐƯỢC.
+# ILLUSTRATIVE SCHEMA ONLY, NOT RUNNABLE CONFIGURATION.
 consentRecord:
   issuer: https://login.example.com
   subjectRef: user-742
@@ -369,22 +369,22 @@ consentRecord:
   revision: 7
 ~~~
 
-Các trường `tenantId`, `purposeIds`, `policyVersion`, thời hạn và `decisionSource` **không phải trường bắt buộc trong OAuth token response**, mà là metadata quản trị consent/authorization theo thiết kế. Không đưa PII/thông tin grant không cần thiết vào access JWT chỉ để lưu consent record.
+Fields like `tenantId`, `purposeIds`, `policyVersion`, expiry, and `decisionSource` **are not mandatory in OAuth token responses**, but are consent/authorization governance metadata by design. Avoid stuffing PII/unnecessary grant metadata into access JWTs solely to store consent records.
 
-### 7.2. Identity key: không ghép user bằng email
+### 7.2. Identity Keys: Never Match Users by Email
 
-Trong OIDC, danh tính bên ngoài nên gắn với **trusted issuer + `sub`** (có thể còn subject/sector/client context theo thiết kế). Email, số điện thoại và `preferred_username` có thể thay đổi hoặc tái sử dụng.
+In OIDC, external identities should bind to **trusted issuer + `sub`** (potentially with subject/sector/client context per design). Email, phone number, and `preferred_username` can change or be reassigned.
 
 ~~~text
 unsafeConsentKey = email
 betterConsentContext = (issuer, stableSubject, clientId, resource, tenant)
 ~~~
 
-Nếu cùng email nhưng đến từ issuer khác, consent ở OP A **không tự áp dụng** cho OP B. Cũng không được dùng consent của user A cho user B chỉ vì chung tenant hoặc thiết bị.
+Even with the same email, consent at OP A **does not apply** to OP B if issuers differ. Nor may user A's consent apply to user B just for sharing a tenant or device.
 
-### 7.3. Version hóa ngữ nghĩa scope
+### 7.3. Versioning Scope Semantics
 
-Một catalog có thể gắn `orders:cancel` với:
+A catalog may associate `orders:cancel` with:
 
 ~~~yaml
 permission:
@@ -398,20 +398,20 @@ permission:
   requiresRecentAuthentication: true
 ~~~
 
-Đây là **policy ví dụ**; yêu cầu recent authentication độc lập với consent. Khi thay đổi version có tác động đáng kể, AS cần quyết định **consent cũ có đủ** hay phải gia hạn, migration, hoặc reset grant.
+This is an **example policy**; recent authentication is independent of consent. When a version bump introduces significant impact, the AS decides whether **old consent suffices** or requires renewal, migration, or grant reset.
 
-### 7.4. Lưu consent an toàn
+### 7.4. Storing Consent Safely
 
-- Truy cập/ghi consent record theo **trusted user identity, client/grant, resource và tenant**; không nhận `subjectRef` do client tự chọn như authority.
-- Dùng transaction/versioning để tránh lost update và race giữa hai consent screens.
-- Lưu audit tối thiểu: ai quyết định, thời gian, client, scopes trước/sau, nguồn approval và policy version; không ghi raw token/client secret.
-- Có revocation/expiry và đường chỉnh sửa quyền đã cấp.
-- Hạn chế retention và PII theo chính sách.
-- Có thể phải phân biệt **user consent** với **admin consent**; quyền tổ chức được cấp không nên giả vờ user riêng lẻ đã bấm “Đồng ý”.
+- Read/write consent records by **trusted user identity, client/grant, resource, and tenant**; never treat client-supplied `subjectRef` as authoritative.
+- Use transactions/versioning to prevent lost updates and races between two consent screens.
+- Log minimal audits: who decided, timestamp, client, before/after scopes, approval source, and policy version; exclude raw tokens/client secrets.
+- Support revocation/expiry and paths to edit granted permissions.
+- Bound retention and PII per policy.
+- Distinguish **user consent** from **admin consent**; org-granted permissions must never pretend an individual user clicked "Allow".
 
-## 8. Đánh giá lại scope bằng nguyên tắc least privilege
+## 8. Re-Evaluating Scopes Under Least Privilege
 
-Một Authorization Server cần đánh giá yêu cầu trong ngữ cảnh, ví dụ:
+An Authorization Server evaluates requests in context, for example:
 
 ~~~text
 originalRequest = {openid, profile, orders:read}
@@ -429,16 +429,16 @@ if newRequestedScopes is not empty:
         request informed consent before issuing new scope
 ~~~
 
-Nhưng **hiệu tập hợp không đủ cho mọi trường hợp**. Phải đánh giá lại nếu:
+Yet **set difference alone is insufficient for all cases**. Re-evaluate whenever:
 
-- Consent hết hạn hoặc bị thu hồi.
-- Client identity, issuer, resource/audience, tenant hoặc mục đích đã thay đổi.
-- Scope cũ bị sửa ngữ nghĩa.
-- Quyền thực tế của user đã giảm.
-- Chính sách buộc hỏi lại hoặc step-up.
-- Grant/session/approval không còn phù hợp.
+- Consent expired or was revoked.
+- Client identity, issuer, resource/audience, tenant, or purpose changed.
+- Old scope semantics changed.
+- User's effective permissions shrank.
+- Policy forces re-prompting or step-up.
+- Grant/session/approval is no longer suitable.
 
-### 8.1. Quyền cấp cuối cùng không vượt quyết định cho phép
+### 8.1. Final Granted Permissions Never Exceed Approved Decisions
 
 ~~~text
 requested           = {orders:read, orders:cancel}
@@ -448,24 +448,24 @@ consentOutcome      = {orders:read}
 issuedToOrdersApi   = {orders:read}
 ~~~
 
-Nếu user từ chối `orders:cancel`, token không được có `orders:cancel`, kể cả registration/client secret/user role có chứa quyền đó. AS có thể từ chối cả flow hoặc cấp subset **khi hợp đồng cụ thể cho phép**; client phải xử lý đúng.
+If the user denied `orders:cancel`, the token must omit `orders:cancel`, even if registration/client secret/user role permit it. The AS can reject the whole flow or issue a subset **when the specific contract allows**; clients must handle either cleanly.
 
-### 8.2. Không xin mọi scope từ đầu chỉ để khỏi hiện consent sau này
+### 8.2. Never Request Every Scope Upfront Just to Avoid Later Consent
 
-Ứng dụng có thể cố xin `orders:cancel payments:refund profile email phone address` ngay ở login đầu tiên để tránh consent screen sau. Điều này gây:
+Apps sometimes try demanding `orders:cancel payments:refund profile email phone address` on initial login to avoid future consent screens. This causes:
 
-- Quyền/PII được xin trước khi có nhu cầu thực tế.
-- User khó hiểu mục đích và có thể chấp thuận một gói quyền quá rộng.
-- Access token nếu bị đánh cắp có **blast radius lớn hơn**.
-- Khó thu hồi một nhóm quyền riêng mà không ảnh hưởng chức năng khác.
+- Permissions/PII requested before any real need exists.
+- Users struggle to grasp purpose and may blindly accept an overbroad bundle.
+- Stolen access tokens carry a **larger blast radius**.
+- Harder to revoke one permission group without breaking unrelated features.
 
-**Incremental authorization** giúp xin đúng quyền tại điểm người dùng kích hoạt chức năng, và làm rõ ngữ cảnh.
+**Incremental authorization** requests exact rights when the user activates the feature, clarifying context.
 
-## 9. Sự khác biệt giữa authorization request và token request
+## 9. Differences Between Authorization Requests and Token Requests
 
-### 9.1. Token endpoint không phải màn hình xin consent
+### 9.1. The Token Endpoint Is Not a Consent Prompt
 
-Trong Authorization Code flow, việc user được yêu cầu consent (nếu có) thường xảy ra trong **authorization interaction** ở OP/AS. Sau đó client đổi authorization code tại **token endpoint**:
+In the Authorization Code flow, user consent prompting (if any) occurs during **authorization interaction** at the OP/AS. Afterward, the client exchanges the authorization code at the **token endpoint**:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -479,11 +479,11 @@ redirect_uri=https%3A%2F%2Fshop.example.com%2Fcallback&
 code_verifier=VERIFIER_BOUND_TO_CODE
 ~~~
 
-AS phải gắn code với client/redirect/PKCE và **grant đã được phê duyệt**. Không để client gửi thêm `scope=orders:cancel` vào token request rồi tự phát quyền mới chỉ vì client đã xác thực.
+The AS must bind the code to client/redirect/PKCE and the **approved grant**. Never let clients append `scope=orders:cancel` to the token request and mint new rights merely because the client authenticated.
 
-### 9.2. Access token phản ánh granted scope, không chỉ requested scope
+### 9.2. Access Tokens Reflect Granted Scopes, Not Merely Requested Scopes
 
-Một response minh họa:
+An illustrative response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -499,15 +499,15 @@ Pragma: no-cache
 }
 ~~~
 
-Theo RFC 6749, trường `scope` phải được trả về khi phạm vi đã cấp **khác phạm vi được yêu cầu** (và có thể xuất hiện trong các trường hợp khác tùy provider). Client nên lưu **quyền thực tế** được cấp theo protocol/profile và không dựa vào màn hình UI đã render trước đó.
+Per RFC 6749, the `scope` field must be returned when granted scope **differs from requested scope** (and may appear in other cases per provider). Clients should store **actual permissions** granted under protocol/profile rather than trusting previously rendered UI screens.
 
-### 9.3. Không nhầm ID token với consent outcome
+### 9.3. Never Confuse ID Tokens with Consent Outcomes
 
-OIDC ID token có `sub`, `iss`, `aud` và các claims xác thực; nó **không tự là danh sách đầy đủ consent cho từng Resource Server**. Một ID token `aud=shop-web` không phải quyền được phép gọi Orders API. Access token cùng AS phát vẫn phải có audience và scope phù hợp.
+An OIDC ID token carries `sub`, `iss`, `aud`, and authentication claims; it **is not a complete consent list for every Resource Server**. An ID token with `aud=shop-web` gives no authority to call Orders API. Access tokens from the same AS still need the right audience and scope.
 
-## 10. Refresh Token Grant không thể dùng để xin scope ngoài grant
+## 10. Refresh Token Grants Cannot Request Scopes Outside the Grant
 
-Sau khi user đã consent `orders:read`, BFF có thể giữ refresh token để xin access token mới. Nếu BFF thử:
+Once a user approves `orders:read`, a BFF can hold a refresh token to mint new access tokens. If the BFF attempts:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -520,13 +520,13 @@ refresh_token=R1_READ_ONLY_EXAMPLE&
 scope=orders%3Aread%20orders%3Acancel
 ~~~
 
-thì nó **không tự có quyền `orders:cancel`**. Theo **RFC 6749 `6**, scope tùy chọn trong refresh request **không được chứa phạm vi ngoài scope đã cấp ban đầu**. AS phải từ chối việc mở rộng trái phép, hoặc xử lý scope theo policy/chuẩn phù hợp; không chỉ copy `scope` mà client muốn vào access token.
+it **does not gain `orders:cancel`**. Per **RFC 6749 §6**, the optional scope in a refresh request **must not include scopes outside those originally granted**. The AS must reject unauthorized expansion or constrain scopes per policy/spec—never blindly copying client-desired `scope` into the access token.
 
-### 10.1. Khi muốn thêm quyền phải làm gì?
+### 10.1. What Must Happen to Add Permissions?
 
-Cần một **authorization request mới** theo flow phù hợp để AS kiểm user/client/grant/tenant/resource và, khi chính sách yêu cầu, xin **consent/approval mới**. Grant mới hoặc grant đã được cập nhật đúng cách mới có thể cấp quyền bổ sung. **Không giả định refresh token cũ được tự động nâng quyền** khi một authorization transaction khác thành công.
+Initiate a **new authorization request** via an appropriate flow so the AS checks user/client/grant/tenant/resource and, where policy requires, requests **fresh consent/approval**. Only a new or properly updated grant can supply additional permissions. **Never assume an older refresh token automatically upgrades** when another authorization transaction succeeds.
 
-### 10.2. Downscoping khi refresh
+### 10.2. Downscoping During Refresh
 
 ~~~text
 Original grant:
@@ -539,19 +539,19 @@ Possible issued access token:
   scope=orders:read
 ~~~
 
-Việc giảm scope không đòi quyền bổ sung, nhưng AS vẫn kiểm client, grant, token validity, user status, consent revocation và current policy. Một refresh token bị revoke **không thể được cứu** bằng request scope hẹp hơn.
+Reducing scopes needs no extra permissions, yet the AS still checks client, grant, token validity, user status, consent revocation, and current policy. A revoked refresh token **cannot be rescued** by requesting a narrower scope.
 
-### 10.3. Refresh token rotation khác consent renewal
+### 10.3. Refresh Token Rotation Differs from Consent Renewal
 
-Refresh token rotation phát R2 thay R1, có thể phát hiện replay của R1 đã spent. **Đây là bảo vệ credential**, không phải hành vi user đồng ý một scope mới. Đồng ý thêm quyền cũng không chứng minh R1 chưa bị đánh cắp. Không gửi refresh token tới UserInfo hoặc Orders API; nó dành cho **AS token endpoint**.
+Refresh token rotation issues R2 in place of R1 and can detect replay of spent R1. **This is credential protection**, not a user consenting to a new scope. Approving extra permissions also does not prove R1 wasn't stolen. Never send refresh tokens to UserInfo or Orders API; they belong exclusively at the **AS token endpoint**.
 
-### 10.4. Access token JWT cũ không tự đổi scope
+### 10.4. Old JWT Access Tokens Do Not Mutate Scope
 
-Nếu A1 chứa `scope=orders:read`, AS nhận consent mới cho `orders:cancel` không làm claim trong A1 tự thay đổi. Client phải nhận **access token mới** được AS cấp đúng quyền; Resource Server kiểm token thực tế, không đọc flag consent từ UI.
+If A1 carries `scope=orders:read`, the AS receiving new consent for `orders:cancel` does not alter A1's claims. The client must acquire a **new access token** issued by the AS with updated rights; the Resource Server checks actual tokens rather than reading UI consent flags.
 
-## 11. Client Credentials: không có end user để “consent lại” theo mặc định
+## 11. Client Credentials: No End User to "Re-Consent" by Default
 
-Một công việc máy–máy dùng `grant_type=client_credentials` được cấp quyền của **dịch vụ**, không phải bằng chứng user đang hiện diện.
+A machine-to-machine job using `grant_type=client_credentials` receives **service** rights, not proof of user presence.
 
 ~~~text
 Client:          billing-worker
@@ -561,51 +561,51 @@ Existing scope:  invoices:read
 Requested next:  invoices:read invoices:write
 ~~~
 
-Để bổ sung `invoices:write`, AS cần kiểm client registration, permission policy, tenant, resource và **administrative/organizational approval** nếu có. Không thể chỉ thấy client secret hợp lệ rồi cấp quyền mới.
+To add `invoices:write`, the AS must verify client registration, permission policy, tenant, resource, and **administrative/organizational approval** where applicable. Valid client secrets alone never justify granting new rights.
 
-**Có thể không có consent UI của end user** trong trường hợp này. Chủ thể có thẩm quyền quản trị service grant phải phê duyệt phù hợp và có audit; đừng gắn nhãn “user đã consent” cho một hành động chỉ được admin/service policy chấp thuận.
+**There may be no end-user consent UI** here. Authorized administrators governing service grants must approve properly with audits; never label an admin/service policy grant as "user consented".
 
-RFC 6749 nêu refresh token **SHOULD NOT** được phát trong Client Credentials Grant. Confidential client thường xin access token mới bằng chính client authentication khi token hết hạn; phương thức ấy **không tự mở rộng scopes**.
+RFC 6749 notes refresh tokens **SHOULD NOT** be issued in Client Credentials Grants. Confidential clients simply re-authenticate at the token endpoint when tokens expire; that mechanism **never auto-expands scopes**.
 
-## 12. Thêm Resource Server hoặc audience cũng cần đánh giá
+## 12. Adding a Resource Server or Audience Also Requires Evaluation
 
-### 12.1. Cùng tên scope ở hai API có thể mang nghĩa khác
+### 12.1. Identical Scope Names Across Two APIs May Mean Different Things
 
 ~~~text
 Resource orders-api:
-  scope=read -> đọc đơn hàng
+  scope=read -> read orders
 
 Resource payments-api:
-  scope=read -> đọc thông tin thanh toán
+  scope=read -> read payment details
 ~~~
 
-Consent `read` cho Orders **không tự là consent `read` cho Payments**. Một consent model chỉ lưu danh sách scope strings mà **không có resource/audience/purpose context** có thể dẫn tới cross-resource privilege escalation.
+Consent for `read` on Orders **does not equal consent for `read` on Payments**. A consent model storing bare scope strings **without resource/audience/purpose context** risks cross-resource privilege escalation.
 
 ### 12.2. RFC 8707 Resource Indicators
 
-Khi AS hỗ trợ, authorization request có thể chỉ rõ:
+Where supported by the AS, authorization requests can specify:
 
 ~~~text
 resource=https://api.example.com/orders
 scope=orders:read
 ~~~
 
-Nếu client muốn đổi thành:
+If the client changes to:
 
 ~~~text
 resource=https://api.example.com/payments
 scope=payments:read
 ~~~
 
-AS phải kiểm grant/consent cho resource mới, đăng ký client, user/tenant permissions và policy. **`aud` là quyết định phát hành của AS** theo mapping resource; nó không nhất thiết bằng đúng chuỗi `resource` từng ký tự.
+the AS must evaluate grant/consent for the new resource, client registration, user/tenant permissions, and policy. **`aud` is an AS issuance decision** from resource mapping; it need not match the `resource` string character-for-character.
 
-### 12.3. Multi-audience làm tăng blast radius
+### 12.3. Multi-Audience Tokens Widen Blast Radius
 
-Một bearer token được chấp nhận ở nhiều API có thể bị lộ ở một nơi rồi bị replay ở nơi khác. AS nên cân nhắc resource-specific access tokens, TTL hợp lý, least privilege và thông tin consent rõ **API nào** sẽ nhận quyền.
+A bearer token accepted across multiple APIs can leak at one service and be replayed at the others. The AS should prefer resource-specific access tokens, sound TTLs, least privilege, and clear consent disclosures showing **which APIs** receive access.
 
-## 13. Consent nhiều tenant và administrative approval
+## 13. Multi-Tenant Consent and Administrative Approval
 
-Giả sử:
+Suppose:
 
 ~~~text
 Issuer:     https://login.example.com
@@ -620,70 +620,70 @@ New request:
   tenant-anpha, reports:read
 ~~~
 
-Không được tái sử dụng consent tenant Beta để mở quyền tenant Anpha. AS phải xác minh subject, membership, tổ chức, role, tenant-specific approval, client và resource; RS tiếp tục kiểm tenant/object-level authorization.
+Consent for tenant Beta must never be reused to unlock tenant Anpha. The AS must verify subject, membership, organization, roles, tenant-specific approval, client, and resource; the RS continues enforcing tenant/object-level authorization.
 
-| Tình huống | Cơ sở cho phép có thể phù hợp | Không được suy diễn |
+| Situation | Potentially Valid Authorization Basis | What Must Not Be Inferred |
 |---|---|---|
-| User đồng ý chia sẻ email cơ bản | User consent theo OIDC/OP policy. | Quyền tenant admin. |
-| Admin Beta cho SaaS đọc báo cáo Beta | Admin consent có authority cho Beta. | Quyền Anpha. |
-| Admin cấp service grant cho `billing-worker` | Organizational/service policy. | User cụ thể vừa consent. |
-| User có consent nhưng không có quyền xóa báo cáo | Không cấp scope/action vượt user permissions. | Consent biến user thành superuser. |
-| Client mới muốn lại scope cũ của client khác | Cần consent/approval riêng theo client. | Consent cũ chuyển giao được chỉ nhờ tên app giống nhau. |
+| User agrees to share basic email | User consent per OIDC/OP policy. | Tenant admin rights. |
+| Beta admin lets SaaS read Beta reports | Admin consent with Beta authority. | Access to Anpha. |
+| Admin grants service rights to `billing-worker` | Organizational/service policy. | Specific user consented. |
+| User consents yet lacks report delete permission | Never issue scopes/actions exceeding user permissions. | Consent turns user into superuser. |
+| New client wants old scopes from another client | Separate per-client consent/approval needed. | Old consent transfers just for sharing an app name. |
 
-### 13.1. Chỉ lưu tenant ID không tạo ranh giới bảo mật
+### 13.1. Storing Tenant ID Alone Creates No Security Boundary
 
-Request `X-Tenant-Id: tenant-anpha` do caller gửi không phải bằng chứng được quyền tenant đó. AS/RS kiểm tenant context từ **principal/grant/policy đáng tin**, không tự chấp nhận tenant claim trong request.
+Caller-sent `X-Tenant-Id: tenant-anpha` headers are not proof of tenant rights. AS/RS verify tenant context from **trusted principal/grant/policy**, never blindly trusting request tenant claims.
 
-### 13.2. Consent không thay object-level authorization
+### 13.2. Consent Does Not Replace Object-Level Authorization
 
-Ngay cả khi user đã consent `reports:read` cho Beta, họ có thể chỉ được xem một số báo cáo. Resource Server còn phải kiểm ownership, ACL và data classification cho **từng bản ghi**. Consent là một lớp trong permission model, không tự cho tất cả dữ liệu.
+Even after consenting to `reports:read` in Beta, a user may only view certain reports. The Resource Server still checks ownership, ACLs, and data classification for **every record**. Consent is one layer in the permission model, never blank access to all data.
 
-## 14. Thu hồi consent và token đã cấp
+## 14. Consent Revocation and Already-Issued Tokens
 
-### 14.1. Thu hồi hôm nay không tự sửa JWT hôm qua
+### 14.1. Revoking Today Does Not Mutate Yesterday's JWT
 
 ~~~text
-09:55  AS phát A1, scope=orders:read orders:cancel, exp=10:10.
-10:00  User rút consent cho orders:cancel.
-10:01  Client thử refresh grant cũ.
-10:02  Orders API nhận A1 vẫn còn thời gian sử dụng.
-10:10  A1 tự hết hạn.
+09:55  AS issues A1, scope=orders:read orders:cancel, exp=10:10.
+10:00  User revokes consent for orders:cancel.
+10:01  Client attempts refreshing old grant.
+10:02  Orders API accepts unexpired A1.
+10:10  A1 expires naturally.
 ~~~
 
-**AS:** ngăn cấp token mới với quyền đã bị thu hồi, cập nhật/revoke grant/refresh token family theo policy.
+**AS:** blocks minting new tokens with withdrawn rights and updates/revokes grants/refresh token families per policy.
 
-**RS:** Nếu chỉ validate JWT cục bộ, A1 **có thể còn được chấp nhận** đến `exp`. Muốn chặn tức thời cần state/denylist/token-version check hoặc kiến trúc tương đương. Với opaque access token, introspection có thể báo inactive nhưng caching vẫn có độ trễ.
+**RS:** If validating JWTs locally only, A1 **may stay accepted** until `exp`. Instant cut-off requires state/denylist/token-version checks or equivalent design. With opaque access tokens, introspection reports inactive, though caching still introduces lag.
 
-**Không hứa rút consent có hiệu lực tức thì ở mọi API** khi hệ thống chưa có cơ chế revoke token còn hiệu lực.
+**Never promise consent revocation takes effect immediately across all APIs** without mechanisms actually revoking active tokens.
 
 ### 14.2. RFC 7009 Token Revocation
 
-**RFC 7009** mô tả endpoint để client yêu cầu thu hồi token tại AS. Tác động đến token khác trong grant phụ thuộc profile/provider và cách RS kiểm trạng thái. API nghiệp vụ không tự thu hồi refresh grant chỉ vì UI báo “đã bỏ quyền”.
+**RFC 7009** defines an endpoint for clients to revoke tokens at the AS. Effects on other tokens in the grant depend on profile/provider and RS state checks. Business APIs never revoke refresh grants merely because the UI says "permission removed".
 
-### 14.3. Refresh token khi consent bị rút
+### 14.3. Refresh Tokens When Consent Is Withdrawn
 
-AS có thể:
+The AS may:
 
-- Revoke refresh grant/family, yêu cầu authorization mới.
-- Giữ grant hẹp và chỉ phát scope còn được phép nếu protocol/policy cho phép.
-- Dùng grants/families riêng theo resource hoặc nhóm scope.
-- Áp absolute/idle expiry và rotation/reuse detection độc lập.
+- Revoke the refresh grant/family, requiring fresh authorization.
+- Keep a narrowed grant issuing only remaining permitted scopes if protocol/policy allows.
+- Maintain separate grants/families per resource or scope group.
+- Enforce independent absolute/idle expiry and rotation/reuse detection.
 
-Client không được tiếp tục gửi một refresh token đã revoke hoặc lấy UserInfo/role cache cũ để khôi phục quyền.
+Clients must stop presenting revoked refresh tokens or using stale UserInfo/role caches to restore rights.
 
-### 14.4. Consent và session cũng không đồng nhất
+### 14.4. Consent and Sessions Are Also Distinct
 
-User vẫn có thể **đăng nhập tại OP** nhưng đã rút consent của một ứng dụng. Ngược lại, user logout khỏi web/BFF chưa chắc AS grant đã bị revoke. ID token, access token, refresh token, browser session và consent record có **vòng đời khác nhau**.
+Users can remain **signed into the OP** after revoking an app's consent. Conversely, logging out of web/BFF does not necessarily revoke AS grants. ID tokens, access tokens, refresh tokens, browser sessions, and consent records all have **separate lifecycles**.
 
-### 14.5. Sự kiện thu hồi phải đi qua cache
+### 14.5. Revocation Events Must Propagate Through Caches
 
-Consent cache của AS, token introspection cache, Resource Server permission cache và frontend feature flags có thể lưu thông tin cũ. Thiết kế cần TTL, invalidation và **fail-closed semantics** theo rủi ro, không chỉ xóa nút UI rồi coi quyền đã bị thu hồi ở backend.
+AS consent caches, token introspection caches, Resource Server permission caches, and frontend feature flags may hold stale data. Design TTLs, invalidation, and **fail-closed semantics** matched to risk rather than removing a UI button and assuming backend permissions vanished.
 
-## 15. Consent UI: rõ ý nghĩa, đúng thời điểm, chấp nhận từ chối
+## 15. Consent UI: Clear Meaning, Right Timing, Respecting Denial
 
-### 15.1. Trình bày sự thay đổi chứ không chỉ scope string
+### 15.1. Present What Changed, Not Just Scope Strings
 
-**Khó hiểu:**
+**Confusing:**
 
 ~~~text
 ShopWeb requests:
@@ -691,41 +691,41 @@ ShopWeb requests:
   [Allow]
 ~~~
 
-**Dễ hiểu hơn:**
+**Clearer:**
 
 ~~~text
-ShopWeb đã được phép:
-  - Xem những đơn hàng bạn có quyền đọc.
+ShopWeb is already permitted to:
+  - View orders you have permission to read.
 
-ShopWeb yêu cầu thêm:
-  - Hủy những đơn hàng bạn có quyền hủy.
-  - Duy trì quyền truy cập khi bạn không mở ứng dụng
-    (nếu offline_access được xin và thực sự có tác dụng này).
+ShopWeb additionally requests:
+  - Cancel orders you have permission to cancel.
+  - Maintain access when you are not using the app
+    (when offline_access is requested and has this effect).
 
-[Cho phép quyền bổ sung] [Không cho phép]
+[Allow additional permissions] [Do not allow]
 ~~~
 
-Thông tin phải phản ánh **scope thực, resource, mục đích và thời hạn** theo policy, không giấu quyền ghi/xóa đằng sau “truy cập tài khoản”.
+Disclosures must reflect **real scopes, resources, purposes, and durations** per policy, never hiding write/delete rights behind "account access".
 
-### 15.2. Incremental authorization tốt hơn xin mọi scope ngay ở login
+### 15.2. Incremental Authorization Beats Demanding Every Scope at Login
 
-Nếu người dùng mới muốn xem đơn, không cần xin `payments:refund`, `orders:cancel`, `phone` và `address` trước khi tính năng được dùng. Xin ít scope giúp giảm PII và **blast radius khi access token bị lộ**.
+If a user only wants to view orders, avoid asking for `payments:refund`, `orders:cancel`, `phone`, and `address` before those features are touched. Requesting fewer scopes limits PII exposure and **blast radius if access tokens leak**.
 
-Tuy vậy, không biến incremental consent thành trải nghiệm bị làm phiền liên tục. AS nên tái sử dụng **consent còn hiệu lực đúng ngữ cảnh**, chỉ hiển thị lại khi có lý do chính đáng hoặc `prompt`/policy yêu cầu.
+Still, never turn incremental consent into constant nagging. The AS should reuse **valid contextual consent**, re-prompting only for sound reasons or when `prompt`/policy demands it.
 
-### 15.3. Consent screen là bề mặt bảo mật
+### 15.3. Consent Screens Are Security Surfaces
 
-- Bind quyết định với authorization transaction, client ID, redirect URI, user/session, scopes và resource.
-- Có CSRF protection, clickjacking protection và giao diện nhận biết client đáng tin.
-- Không dùng form hidden field `approvedScopes` do browser tự sửa làm authority nếu chưa validate server-side.
-- Kiểm version và trạng thái consent; không để request cũ ghi đè quyết định revoke mới.
-- Từ chối là hợp lệ: không ép loop hoặc âm thầm xin qua grant khác.
+- Bind decisions to authorization transaction, client ID, redirect URI, user/session, scopes, and resource.
+- Enforce CSRF protection, clickjacking protection, and trustworthy client branding.
+- Never treat browser-modifiable hidden `approvedScopes` fields as authoritative without server validation.
+- Check consent version and status; never let stale requests overwrite recent revocations.
+- Denial is valid: no coercive loops or covertly trying another grant.
 
-### 15.4. Consent khác reauthentication và MFA
+### 15.4. Consent Differs from Reauthentication and MFA
 
-Việc hỏi “cho phép hủy đơn” **không tự chứng minh** user đã thực hiện MFA gần đây. Một thao tác nhạy cảm có thể cần **cả consent và step-up authentication**; kiểm `auth_time`, `acr`/`amr` theo profile chứ không coi `prompt=consent` là MFA.
+Prompting "Allow app to cancel orders?" does not prove the user recently completed MFA. Sensitive actions may demand **both consent and step-up authentication**; verify `auth_time`, `acr`/`amr` per profile rather than treating `prompt=consent` as MFA.
 
-## 16. Luồng quyết định phía Authorization Server
+## 16. Decision Flow at the Authorization Server
 
 ~~~mermaid
 flowchart TD
@@ -753,9 +753,9 @@ flowchart TD
     P --> Q[Issue code or token within approved grant]
 ~~~
 
-Trong OIDC với `prompt=none`, nếu bắt buộc tương tác, AS **không hiển thị UI** mà trả authorization error thích hợp như `consent_required`. Sơ đồ là logic học tập, không định nghĩa mọi HTTP error hoặc quy trình admin consent.
+In OIDC with `prompt=none`, when interaction is required, the AS **shows no UI** and returns an appropriate authorization error like `consent_required`. This diagram represents educational logic and does not define every HTTP error or admin consent workflow.
 
-### 16.1. Pseudocode xác định quyền mới
+### 16.1. Pseudocode Determining Whether New Consent Is Needed
 
 ~~~text
 function evaluateConsentNeed(request, verifiedUser, client):
@@ -804,9 +804,9 @@ function evaluateConsentNeed(request, verifiedUser, client):
     )
 ~~~
 
-Pseudocode không thay implementation chuẩn OAuth/OIDC. Thực tế cần xử lý client registration, redirect matching, user authentication, CSRF/state/PKCE, exact errors, atomic code usage và consent concurrency. **`verifiedUser` phải đến từ authentication đáng tin, không từ `request.user_id`.**
+Pseudocode does not replace standard OAuth/OIDC implementations. Real systems handle client registration, redirect matching, user authentication, CSRF/state/PKCE, exact errors, atomic code consumption, and consent concurrency. **`verifiedUser` must come from trusted authentication, never `request.user_id`.**
 
-### 16.2. Consent race: hai tab và revoke đồng thời
+### 16.2. Consent Race: Two Tabs and Concurrent Revocation
 
 ~~~text
 Tab A: user approves orders:read.
@@ -814,15 +814,15 @@ Tab B: user approves orders:read orders:cancel.
 Tab C: user revokes orders:cancel.
 ~~~
 
-Consent store cần revision/compare-and-set/transaction để không mất update, và policy xác định precedence giữa **approval mới** với **revocation mới hơn**. Không chỉ dùng last-write-wins trên record không có version; đừng gộp mọi consent thành union rồi làm quyền bị revoke sống lại.
+The consent store needs revisions/compare-and-set/transactions to prevent lost updates, and policy must establish precedence between **newer approvals** and **more recent revocations**. Never rely on unversioned last-write-wins or unioning all consents in ways that resurrect revoked rights.
 
-## 17. Java: tính toán scope mới và quyết định có cần consent lại
+## 17. Java: Computing New Scopes and Deciding Whether Re-Consent Is Needed
 
-Một authorization service có thể tách phép kiểm quyền thành **pure policy function** để dễ kiểm thử, nhưng đừng nhầm phép tính scope với toàn bộ OAuth Authorization Server.
+An authorization service can isolate permission checks into a **pure policy function** for testability, yet never mistake scope math for a full OAuth Authorization Server.
 
-### 17.1. Java 17: quyết định consent
+### 17.1. Java 17: Consent Decision
 
-Ví dụ sử dụng `Set` để tránh nhầm **thứ tự scope string** với **sự thay đổi quyền**:
+Using `Set` avoids confusing **scope string order** with **permission changes**:
 
 ~~~java
 import java.util.HashSet;
@@ -853,7 +853,7 @@ public final class ScopeConsentPolicy {
         Objects.requireNonNull(principalAllowedScopes);
         Objects.requireNonNull(consentedScopes);
 
-        // "prompt=none" không được kết hợp với prompt khác theo OIDC.
+        // "prompt=none" must not be combined with other prompts per OIDC.
         if (promptConsent && promptNone) {
             throw new IllegalArgumentException("invalid_prompt_combination");
         }
@@ -880,23 +880,23 @@ public final class ScopeConsentPolicy {
 }
 ~~~
 
-### 17.2. Giải thích phạm vi của hàm
+### 17.2. Explaining Function Boundaries
 
-Hàm trên **chỉ minh họa policy tiêu biểu**: nếu client/user chưa được quyền, reject; nếu consent record còn phù hợp và cover scopes, có thể reuse; nếu cần consent mới và `prompt=none`, phải xử lý lỗi không tương tác.
+This function **merely illustrates typical policy**: reject if client/user lack permission; reuse if consent record fits and covers scopes; if new consent is needed under `prompt=none`, handle non-interactive failure.
 
-**Không phải mọi application đều buộc gọi consent UI khi có scope mới:** Nếu có **valid noninteractive administrative authorization** hoặc profile/policy cho phép, thuật toán hoàn chỉnh sẽ xét thêm nguồn approval đó trước khi chọn UI. Hàm ở trên cố tình **không mô hình hóa** admin approval để người học nhìn rõ trường hợp user consent.
+**Not every app forces consent UI on a new scope:** if a **valid noninteractive administrative authorization** or profile/policy applies, a full algorithm checks that approval source before choosing UI. The function above intentionally **omits** admin approval so learners see user consent mechanics clearly.
 
-Bộ gọi còn phải bảo đảm:
+Callers must also ensure:
 
-- `consentContextStillValid` đến từ **issuer, subject, client, resource, tenant, purpose, policy version, expiry và revoke state đã xác minh**, không phải boolean từ request browser.
-- `principalAllowedScopes` do AS/authorization backend tính, không copy role do client gửi.
-- `requestedScopes` phải parse từ request chuẩn, kiểm naming và canonical scope semantics.
-- Phương thức không phát token; AS vẫn phải xác thực user, client, redirect URI, PKCE/grant và xác minh kết quả tương tác.
-- `SHOW_INTERACTIVE_CONSENT` chưa đồng nghĩa user đã đồng ý; **chỉ quyết định sau khi user thực sự cho phép** mới cập nhật grant.
-- `REJECT_NOT_PERMITTED` là mã nội bộ; OAuth/OIDC error response cụ thể cần tuân giao thức.
-- **Thay đổi ý nghĩa cùng một tên scope** phải được phản ánh bằng `consentContextStillValid=false` hoặc policy/version mới.
+- `consentContextStillValid` derives from **verified issuer, subject, client, resource, tenant, purpose, policy version, expiry, and revocation status**, not a browser boolean.
+- `principalAllowedScopes` is computed by AS/authorization backend, never copied from client-sent roles.
+- `requestedScopes` is parsed from validated requests, checking naming and canonical semantics.
+- This method issues no tokens; AS still verifies user, client, redirect URI, PKCE/grant, and interactive outcomes.
+- `SHOW_INTERACTIVE_CONSENT` does not mean user agreed; **grants update only after genuine user approval**.
+- `REJECT_NOT_PERMITTED` is an internal code; actual OAuth/OIDC errors must follow protocol specs.
+- **Semantic changes to an existing scope name** must yield `consentContextStillValid=false` or a new policy/version.
 
-### 17.3. Ví dụ kết quả
+### 17.3. Example Outputs
 
 ~~~text
 registered = {openid, profile, orders:read, orders:cancel}
@@ -925,13 +925,13 @@ requested = {openid, profile, payments:refund}
   -> REJECT_NOT_PERMITTED
 ~~~
 
-Khi resource hoặc tenant thay đổi, **không được giữ `context valid=true`** chỉ vì cùng một tập scope string.
+When resource or tenant changes, **never keep `context valid=true`** merely for sharing identical scope strings.
 
-## 18. Spring Authorization Server: consent lưu ở đâu?
+## 18. Spring Authorization Server: Where Is Consent Stored?
 
-Hệ sinh thái Java có thể sử dụng **Spring Authorization Server** để xử lý OAuth 2.0/OIDC authorization, client registration và consent. Bài này minh họa **khái niệm cấu hình**, không thay security filter chain hoặc authorization endpoint của một AS hoàn chỉnh.
+Java ecosystems can use **Spring Authorization Server** to handle OAuth 2.0/OIDC authorization, client registration, and consent. This section illustrates **configuration concepts**, not replacing a full AS security filter chain or authorization endpoint.
 
-### 18.1. Registration yêu cầu PKCE và consent
+### 18.1. Registration Requiring PKCE and Consent
 
 ~~~java
 import java.util.UUID;
@@ -973,13 +973,13 @@ public final class RegisteredClientExample {
 }
 ~~~
 
-**`requireAuthorizationConsent(true)` không có nghĩa user đã consent tất cả scopes được đăng ký.** Nó cấu hình AS yêu cầu xử lý consent theo framework. Một record consent có thể cho `orders:read` và **chưa** cho `orders:cancel`, dù client registration liệt kê cả hai.
+**`requireAuthorizationConsent(true)` does not mean the user consented to every registered scope.** It configures the AS to enforce framework consent handling. A consent record may approve `orders:read` and **not yet** `orders:cancel`, even though registration lists both.
 
-**`requireProofKey(true)` liên quan PKCE**, bảo vệ Authorization Code flow; nó không thay user consent, client authentication hoặc Object-Level Authorization.
+**`requireProofKey(true)` governs PKCE**, protecting Authorization Code flows; it replaces neither user consent, client authentication, nor Object-Level Authorization.
 
-### 18.2. Vì sao scope trong RegisteredClient chưa đủ?
+### 18.2. Why Scopes in `RegisteredClient` Are Insufficient
 
-Một `RegisteredClient` chỉ biểu diễn **client có thể yêu cầu scope nào**. Quyền token thực sự được cấp cần đi qua:
+A `RegisteredClient` merely expresses **which scopes the client may request**. Actually granted token rights must pass through:
 
 ~~~text
 RegisteredClient scopes
@@ -990,11 +990,11 @@ RegisteredClient scopes
     -> authorized scopes in grant/token
 ~~~
 
-Nếu thêm `orders:cancel` vào builder sau deploy, client chỉ mới được **phép xin** scope đó — không tự có consent của user. Đừng chuyển `client.getScopes()` thành `JWT.scope` mà bỏ các lớp kiểm.
+If `orders:cancel` is added to the builder after deployment, the client is merely **allowed to request** it—not endowed with user consent. Never copy `client.getScopes()` into `JWT.scope` skipping intermediate checks.
 
-### 18.3. Authorization consent service
+### 18.3. Authorization Consent Service
 
-Spring Authorization Server cung cấp abstraction **`OAuth2AuthorizationConsentService`** để lưu và tra consent của một registered client/principal. Triển khai có thể dùng in-memory cho test hoặc persistent store cho production.
+Spring Authorization Server provides **`OAuth2AuthorizationConsentService`** to save and look up consent per registered client/principal. Implementations can use in-memory stores for testing or persistent stores for production.
 
 Conceptual flow:
 
@@ -1008,19 +1008,19 @@ authorization request arrives
   -> continue authorization code issuance
 ~~~
 
-**Lưu ý multi-tenant:** consent service mặc định không thay bạn quản lý mọi metadata như **resource, tenant, purpose, scope semantic version, expiry hoặc consent revocation**. Một hệ thống B2B có thể cần custom repository/authorization policy hoặc mô hình grant bổ sung để đảm bảo không dùng consent Beta cho Anpha. Không dựa chỉ vào một record theo client/principal nếu quyền thực tế có nhiều tài nguyên hoặc nhiều mục đích.
+**Multi-tenant caveat:** the default consent service does not manage metadata like **resource, tenant, purpose, scope semantic version, expiry, or consent revocation** out of the box. B2B systems may need custom repositories/authorization policies or supplemental grant models to prevent Beta consent leaking into Anpha. Never rely solely on a client/principal record when permissions span multiple resources or purposes.
 
-### 18.4. Production cần registration ổn định
+### 18.4. Production Needs Stable Registrations
 
-`UUID.randomUUID()` trong đoạn minh họa là ID tạm khi dựng một bản ghi; production nên có **client registration ID ổn định trong persistent repository**, không tạo lại record mỗi lần AS restart rồi làm sai consent/grant mapping. `encodedSecret` phải do server chuẩn bị bằng password encoder/secret management thích hợp; raw client secret thuộc confidential client, **không đưa cho browser**.
+`UUID.randomUUID()` above is a temporary ID when instantiating an example record; production needs **stable client registration IDs in a persistent repository**, rather than regenerating records on AS restart and breaking consent/grant mappings. `encodedSecret` must be prepared server-side via an appropriate password encoder/secret manager; raw client secrets belong to confidential clients, **never sent to browsers**.
 
-### 18.5. Consent UI trong Spring phải đi cùng server-side validation
+### 18.5. Consent UI in Spring Must Pair with Server-Side Validation
 
-Nếu custom UI lấy danh sách scopes và quyết định user, AS phải đối chiếu scopes user đã chọn với **request/registration/policy trên server** trước khi lưu `OAuth2AuthorizationConsent`. Không tin hidden form fields hoặc session ID do caller sửa được. Dùng CSRF protection và ràng buộc authorization request/transaction để tránh scope injection.
+If a custom UI collects scope selections and user decisions, the AS must reconcile user-chosen scopes against **server-side request/registration/policy** before saving `OAuth2AuthorizationConsent`. Distrust hidden form fields or caller-editable session IDs. Enforce CSRF protection and bind authorization requests/transactions to prevent scope injection.
 
-### 18.6. Spring Resource Server vẫn kiểm token riêng
+### 18.6. Spring Resource Server Still Validates Tokens Independently
 
-Ví dụ một endpoint hủy đơn chỉ nhận token đủ quyền:
+Example order-cancellation endpoint accepting only adequately scoped tokens:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -1039,97 +1039,97 @@ public class OrdersController {
     @PreAuthorize("hasAuthority('SCOPE_orders:cancel')")
     @PostMapping("/orders/{orderId}/cancel")
     public void cancel(@PathVariable String orderId) {
-        // Scope chỉ là lớp đầu tiên.
-        // Ứng dụng phải kiểm owner/tenant/status của đơn hiện tại.
+        // Scope is only the first layer.
+        // The app must check owner/tenant/status of the current order.
         ordersPolicy.requireCancelPermission(orderId);
         ordersPolicy.cancel(orderId);
     }
 }
 ~~~
 
-`OrdersPolicy` là hợp đồng nghiệp vụ minh họa, chưa triển khai trong bài. Trong thực tế, cấu hình bảo mật phải bật method security (`@EnableMethodSecurity`), Resource Server JWT/opaque validation, issuer/audience/expiry/token type và principal/tenant mapping. **Spring expression `hasAuthority` chỉ kiểm authority đã map**, không tự xác minh người dùng có quyền hủy đúng order.
+`OrdersPolicy` is an illustrative business contract not implemented here. In production, security config must enable method security (`@EnableMethodSecurity`), Resource Server JWT/opaque validation, issuer/audience/expiry/token type checks, and principal/tenant mapping. **Spring's `hasAuthority` checks only mapped authorities**, not whether the user owns the right to cancel that exact order.
 
-### 18.7. Một thay đổi scope không biến access token thành “có consent vĩnh viễn”
+### 18.7. A Scope Change Never Makes an Access Token "Permanently Consented"
 
-Resource Server phải dùng scope/token hiện tại; nếu cần tác động revoke tức thì, thêm state/denylist/policy check. Không yêu cầu `orders:cancel` từ UI rồi cho backend bypass check dựa trên cookie `consentApproved`.
+The Resource Server must enforce current scopes/tokens; if immediate revocation is needed, add state/denylist/policy checks. Never ask for `orders:cancel` in UI and let backends skip checks based on a `consentApproved` cookie.
 
-## 19. Lỗi OAuth/OIDC và xử lý ở client
+## 19. OAuth/OIDC Errors and Client Handling
 
-### 19.1. Những lỗi thường gặp
+### 19.1. Common Errors
 
-| Tình huống | Error/đặc tả có thể áp dụng | Client nên xử lý |
+| Situation | Applicable Error/Spec | How Clients Should Handle |
 |---|---|---|
-| User từ chối quyền mới | `access_denied` ở authorization endpoint. | Không bật tính năng cần scope đó; giữ scope cũ nếu grant còn hợp lệ. |
-| `prompt=none` nhưng cần user consent | `consent_required` theo OIDC. | Bắt đầu authorization tương tác khi user chủ động, không retry silent vô hạn. |
-| `prompt=none` nhưng user chưa có phiên login | `login_required` theo OIDC. | Thực hiện login nếu cần, không giả vờ consent. |
-| Xin scope không hợp lệ/vượt policy | `invalid_scope` hoặc lỗi profile tương ứng. | Sửa request hoặc xin grant hợp lệ, không tự bypass. |
-| Resource indicator không được AS cho phép | `invalid_target` theo RFC 8707 khi được hỗ trợ. | Không tự đổi audience, xử lý resource grant. |
-| Client bị chặn grant hoặc authentication sai | `unauthorized_client`/`invalid_client` theo nơi phát sinh. | Kiểm registration/credentials, không downgrade authentication. |
-| Refresh token xin thêm scope ngoài grant | `invalid_scope`/`invalid_grant` theo ngữ cảnh. | Quay lại authorization flow mới; không retry refresh để leo thang. |
-| Access token cũ thiếu scope khi gọi API | HTTP `403`, Bearer `insufficient_scope` nếu đúng profile. | Xin quyền qua authorization flow hợp lệ, không gửi scope trong API query. |
-| Access token hết hạn/revoked | HTTP `401`, Bearer `invalid_token` khi phù hợp. | Refresh hoặc reauthorize theo policy; không dùng token cũ mãi. |
-| Consent record bị revoke/hết hạn | AS yêu cầu approval mới hoặc từ chối. | Hủy/graceful degradation, không dùng cached `approved=true`. |
+| User denies new permission | `access_denied` at authorization endpoint. | Leave features needing that scope off; preserve old scopes if prior grant remains valid. |
+| `prompt=none` yet user consent needed | `consent_required` per OIDC. | Start interactive authorization upon explicit user action; no infinite silent retries. |
+| `prompt=none` yet user lacks login session | `login_required` per OIDC. | Perform login if needed; never fabricate consent. |
+| Requested scope invalid/over policy | `invalid_scope` or matching profile error. | Fix request or seek valid grant; never bypass. |
+| Resource indicator disallowed by AS | `invalid_target` per RFC 8707 where supported. | Do not swap audiences; handle resource grant. |
+| Client blocked from grant or bad auth | `unauthorized_client`/`invalid_client` per source. | Fix registration/credentials; never downgrade auth. |
+| Refresh token asks for scope outside grant | `invalid_scope`/`invalid_grant` per context. | Return to a new authorization flow; never retry refresh to escalate. |
+| Old access token lacks scope on API call | HTTP `403`, Bearer `insufficient_scope` if profile matches. | Request permission via valid authorization flow; never pass scope in API queries. |
+| Expired/revoked access token | HTTP `401`, Bearer `invalid_token` where appropriate. | Refresh or reauthorize per policy; never reuse stale tokens forever. |
+| Consent record revoked/expired | AS requires fresh approval or denies. | Cancel/gracefully degrade; never trust cached `approved=true`. |
 
-Mã lỗi cụ thể và status HTTP phụ thuộc **endpoint** (authorization, token hay Resource Server), profile và provider; bảng không có ý nghĩa tất cả lỗi luôn trả cùng JSON. Với redirect-based authorization errors, AS thường trả qua redirect URI theo OAuth/OIDC khi an toàn và hợp lệ.
+Exact error codes and HTTP statuses depend on **endpoint** (authorization, token, or Resource Server), profile, and provider; the table does not imply all errors share one JSON format. For redirect-based authorization errors, the AS normally responds via the redirect URI per OAuth/OIDC when safe and valid.
 
-### 19.2. Không nhầm `consent_required` và `invalid_scope`
+### 19.2. Do Not Confuse `consent_required` and `invalid_scope`
 
-- **`consent_required`** trong OIDC có thể nghĩa là có một yêu cầu mà OP chỉ giải quyết được khi tương tác xin consent, nhưng client đã yêu cầu không được hiển thị UI.
-- **`invalid_scope`** có thể nghĩa scope được yêu cầu không hợp lệ, sai cách viết hoặc không thể cấp theo quy tắc.
-- **`access_denied`** thường biểu thị Resource Owner hoặc AS từ chối authorization.
+- **`consent_required`** in OIDC typically means the OP can only resolve the request via interactive consent, yet the client forbade displaying UI.
+- **`invalid_scope`** means the requested scope is invalid, malformed, or disallowed under rules.
+- **`access_denied`** indicates the Resource Owner or AS denied authorization.
 
-Không tự làm một loop cứ tăng scope hoặc bỏ `prompt=none` cho đến khi token trả thành công mà không xét rủi ro/ý định người dùng.
+Never build a loop widening scopes or stripping `prompt=none` until a token succeeds without considering risk and user intent.
 
-### 19.3. Client phải đọc granted scope trong response
+### 19.3. Clients Must Read Granted Scopes in Responses
 
-Nếu AS trả access token chỉ có `orders:read`, client không được lập tức enable “Cancel order” vì *trước đó đã yêu cầu `orders:cancel`*. Với JWT, có thể dùng authorized-client/token metadata đáng tin theo profile; với opaque token, RS kiểm bằng introspection. **Không tự decode JWT chưa xác minh để quyết định quyền**.
+If the AS returns an access token with only `orders:read`, the client must not enable "Cancel order" just because *it previously asked for `orders:cancel`*. With JWTs, use trusted authorized-client/token metadata per profile; with opaque tokens, the RS checks via introspection. **Never self-decode unverified JWTs to decide permissions.**
 
-### 19.4. Lỗi consent không cho phép fallback sang Client Credentials
+### 19.4. Consent Failures Never Permit Falling Back to Client Credentials
 
-Nếu browser user từ chối `payments:refund`, BFF **không được âm thầm dùng client_credentials của chính backend rồi giả `user_id`** để thực hiện hoàn tiền. Service permissions là một authority khác và phải có endpoint/grant/policy riêng; không được dùng làm lối đi vòng user consent.
+If a browser user denies `payments:refund`, the BFF **must not silently use backend `client_credentials` while spoofing `user_id`** to issue the refund. Service permissions are a distinct authority requiring separate endpoints/grants/policies, never a bypass around user consent.
 
-## 20. Threat model: lỗi khiến phạm vi quyền bị mở rộng
+## 20. Threat Model: Flaws Causing Scope Expansion
 
-| Sai lầm hoặc kiểu tấn công | Hậu quả | Biện pháp |
+| Mistake or Attack Vector | Consequence | Mitigation |
 |---|---|---|
-| **Copy requested scopes vào token** | Client xin `admin` rồi được cấp dù chưa có quyền. | AS xác minh registration, policy và consent outcome. |
-| **Lưu duy nhất `consent=true`** | Một lần đồng ý thành quyền cho mọi scope về sau. | Consent record theo scope, client, issuer/sub, resource, tenant, purpose và version. |
-| **Dùng consent client A cho client B** | Ứng dụng khác thừa hưởng quyền cũ. | Bind consent với registered client identity. |
-| **Scope cùng tên ở hai audiences** | `read` của Orders mở sang Payments. | Resource-specific grant/consent và audience validation. |
-| **Không version scope semantics** | Consent cũ “đọc báo cáo” mở thành đọc PII. | Scope catalog version và quyết định reconsent. |
-| **Consent vượt user permissions** | User không có quyền xóa nhưng “đồng ý” thành admin. | AS kiểm quyền subject/tenant; RS kiểm object-level authorization. |
-| **`prompt=none` bị bỏ qua** | AS âm thầm cấp thêm scope cần UI. | Nếu cần interaction, trả lỗi OIDC phù hợp. |
-| **`prompt=consent` bị lạm dụng** | Client ép user đồng ý qua vòng lặp. | Cho phép từ chối, rate limit, UX rõ ràng. |
-| **Refresh token xin scope mới** | R1 read-only đổi thành access token admin. | Không vượt grant gốc theo RFC 6749 `6. |
-| **Client Credentials vượt user consent** | BFF dùng service token giả user sau khi user từ chối. | User grant và service permission riêng, không impersonate tùy ý. |
-| **Form consent tin hidden fields** | Browser tự đổi `approvedScopes`. | Server-side scope validation, CSRF và transaction binding. |
-| **Consent UI clickjacking/CSRF** | Quyền bị cấp ngoài ý chí user. | Anti-CSRF, CSP/frame protection và request correlation. |
-| **Consent cache không gắn tenant** | Beta được dùng vào Anpha. | Cache keys theo subject/client/resource/tenant/policy. |
-| **Revoke không cập nhật grant** | Token mới vẫn chứa quyền đã rút. | Invalidate AS grant/consent cache, re-evaluate issuance. |
-| **JWT cũ còn hạn** | RS vẫn cho phép sau khi consent bị revoke. | TTL/state/denylist/introspection theo risk/SLA. |
-| **Race hai consent transactions** | Ghi đè revoke bằng approval cũ. | Version/CAS/transaction và conflict policy. |
-| **Consent key chỉ là email** | Email đổi/tái sử dụng, quyền gắn sai user. | Trusted issuer + verified subject. |
-| **UI mô tả khác scope thực** | User thấy “đọc” nhưng cấp quyền “xóa”. | Review scope-to-text mapping và contract tests. |
-| **Log raw access token/code trong consent flow** | Credential leakage qua APM/trace. | Log metadata allowlist, scrub tại nguồn. |
-| **Scope đủ nhưng đối tượng không thuộc user** | BOLA/IDOR hoặc cross-tenant access. | Resource Server kiểm ACL/ownership và tenant. |
+| **Copying requested scopes into tokens** | Client asks `admin` and receives it unvetted. | AS verifies registration, policy, and consent outcome. |
+| **Storing only `consent=true`** | One approval opens every future scope. | Consent records bound by scope, client, issuer/sub, resource, tenant, purpose, and version. |
+| **Using client A's consent for client B** | Another app inherits old privileges. | Bind consent to registered client identity. |
+| **Identical scope names across two audiences** | Orders `read` opens Payments. | Resource-specific grants/consent and audience validation. |
+| **Unversioned scope semantics** | Old "read reports" consent widens to reading PII. | Version scope catalog and trigger re-consent evaluation. |
+| **Consent exceeding user permissions** | User lacking delete rights "consents" into admin. | AS checks subject/tenant rights; RS enforces object-level authorization. |
+| **Ignoring `prompt=none`** | AS silently grants scopes needing UI. | When interaction is required, return proper OIDC error. |
+| **Abusing `prompt=consent`** | Client loops to wear down user into accepting. | Honor denial, rate-limit, clear UX. |
+| **Refresh token asking new scopes** | Read-only R1 exchanges for admin access token. | Never exceed original grant per RFC 6749 §6. |
+| **Client Credentials bypassing user consent** | BFF uses service token posing as user post-denial. | Separate user grants and service rights; no arbitrary impersonation. |
+| **Consent form trusting hidden fields** | Browser alters `approvedScopes`. | Server-side scope validation, CSRF, and transaction binding. |
+| **Consent UI clickjacking/CSRF** | Rights granted against user's will. | Anti-CSRF, CSP/frame protections, and request correlation. |
+| **Consent cache missing tenant** | Beta approval leaks into Anpha. | Cache keys span subject/client/resource/tenant/policy. |
+| **Revoke fails to update grant** | New tokens keep withdrawn rights. | Invalidate AS grant/consent caches; re-evaluate issuance. |
+| **Unexpired old JWTs** | RS allows access post-consent-revocation. | TTL/state/denylist/introspection per risk/SLA. |
+| **Race across two consent transactions** | Stale approval overwrites revocation. | Versioning/CAS/transactions and conflict precedence. |
+| **Consent keyed only by email** | Email changed/reused; rights misbound. | Trusted issuer + verified subject. |
+| **UI copy mismatches actual scope** | User sees "read" yet grants "delete". | Review scope-to-text mappings and contract tests. |
+| **Logging raw access tokens/codes in consent flow** | Credential leaks via APM/traces. | Allowlisted log metadata, scrub at source. |
+| **Valid scope yet object belongs to another user** | BOLA/IDOR or cross-tenant access. | Resource Server checks ACL/ownership and tenant. |
 
-### 20.1. Giả mạo client và consent phishing
+### 20.1. Client Impersonation and Consent Phishing
 
-Attacker có thể đăng ký OAuth client với tên/logo giống ứng dụng thật. User nhìn thấy màn hình consent và nghĩ đang cấp quyền cho ứng dụng hợp pháp. AS cần kiểm **registered redirect URI, verified publisher/client identity khi hỗ trợ**, hiển thị scope/resources rõ và hạn chế open redirect.
+Attackers can register OAuth clients mimicking real apps' names/logos. Users see a genuine consent screen and believe they are authorizing the legitimate app. The AS must enforce **registered redirect URIs, verified publisher/client identities where supported**, transparent scopes/resources, and block open redirects.
 
-### 20.2. Consent fatigue không phải tính năng
+### 20.2. Consent Fatigue Is Not a Feature
 
-Nhắc consent lặp lại cho các quyền rộng, không liên quan tính năng có thể làm user bấm “Cho phép” theo thói quen. Xin quyền lúc cần (incremental authorization), giải thích tác động và có nút từ chối thật là thiết kế tốt hơn.
+Repeatedly prompting consent for broad permissions unrelated to current actions trains users to click "Allow" blindly. Requesting permissions at need (incremental authorization), explaining impact, and providing genuine refusal options is far stronger design.
 
-### 20.3. Consent không bảo vệ bearer token khỏi bị lấy
+### 20.3. Consent Does Not Protect Bearer Tokens from Theft
 
-Ngay cả consent hợp lệ, access token bị lộ qua log, XSS hoặc hệ thống lưu trữ vẫn có thể bị replay khi còn hiệu lực. Kết hợp **TTL ngắn, audience/scope tối thiểu, token storage an toàn, sender constraints nếu áp dụng và revocation strategy**.
+Even after valid consent, access tokens leaked via logs, XSS, or storage remain replayable until expiry. Combine **short TTLs, minimal audiences/scopes, secure token storage, sender constraints where applicable, and revocation strategies**.
 
-## 21. Audit và giám sát các thay đổi consent
+## 21. Auditing and Monitoring Consent Changes
 
-Một sự kiện consent phải trả lời: **ai cho phép, cho client nào, scope/resource/tenant nào, khi nào và dựa trên policy nào?**
+A consent event must answer: **who permitted, for which client, which scope/resource/tenant, when, and under which policy?**
 
-### 21.1. Audit event minh họa
+### 21.1. Illustrative Audit Event
 
 ~~~json
 {
@@ -1149,9 +1149,9 @@ Một sự kiện consent phải trả lời: **ai cho phép, cho client nào, s
 }
 ~~~
 
-Ngay cả `subject_ref`, `tenant_ref`, danh sách scope cũng có thể là dữ liệu liên kết user và có tính nhạy cảm. Thiết lập RBAC, retention và chỉ ghi dữ liệu tối thiểu. **Không** log access/refresh token, authorization code, client secret, session cookie hoặc raw authorization header.
+Even `subject_ref`, `tenant_ref`, and scope lists can correlate to users and carry sensitivity. Enforce RBAC, retention, and data minimization. **Never** log access/refresh tokens, authorization codes, client secrets, session cookies, or raw authorization headers.
 
-### 21.2. Phân biệt sự kiện theo nguồn quyền
+### 21.2. Distinguishing Events by Authority Source
 
 ~~~text
 CONSENT_REQUESTED
@@ -1167,9 +1167,9 @@ GRANT_REVOKED
 TOKEN_REVOKED
 ~~~
 
-**Admin approval không phải user consent**: hai nguồn cần nhãn khác nhau, nhất là khi xử lý quyền tổ chức và quyền dịch vụ.
+**Admin approval is not user consent**: use distinct labels, especially across organizational and service permissions.
 
-### 21.3. Metrics không chứa user/token ID
+### 21.3. Metrics Must Exclude User/Token IDs
 
 ~~~text
 oauth_consent_decision_total{result=approved|denied|error}
@@ -1180,22 +1180,22 @@ oauth_consent_store_conflict_total
 oauth_grant_revocation_total
 ~~~
 
-Không dùng raw email, subject, access token, refresh token hoặc grant family làm metric labels. Theo dõi số lần consent tăng bất thường sau deploy, silent authorization loops và scope mismatch giữa request với token.
+Never put raw emails, subjects, access tokens, refresh tokens, or grant families into metric labels. Watch for consent spikes post-deploy, silent authorization loops, and mismatches between requested and issued scopes.
 
-### 21.4. Sự cố: token có `orders:cancel` mà consent chưa có
+### 21.4. Incident: Token Carries `orders:cancel` Without Prior Consent
 
-1. So sánh `requested_scopes`, `granted_scopes` và `issued_scopes`.
-2. Kiểm client registration vừa thay đổi.
-3. Kiểm authorization policy và scope semantic mapping/version.
-4. Xác minh consent/approval có nguồn hợp lệ và đúng tenant/resource.
-5. Kiểm AS có copy registration scopes vào token hay không.
-6. Kiểm refresh token có bị dùng để mở rộng grant trái phép không.
-7. Đánh giá revoke JWT/opaque tokens đã cấp sai và API calls bị ảnh hưởng.
-8. Sửa server policy và thêm regression tests.
+1. Compare `requested_scopes`, `granted_scopes`, and `issued_scopes`.
+2. Inspect recent client registration changes.
+3. Check authorization policies and scope semantic mappings/versions.
+4. Verify consent/approval sources and matching tenant/resource.
+5. Check whether the AS blindly copied registration scopes into tokens.
+6. Check whether refresh tokens were abused to expand grants illegally.
+7. Assess revoking misissued JWT/opaque tokens and affected API calls.
+8. Fix server policies and add regression tests.
 
-**Ẩn nút hủy đơn ở UI không sửa được JWT được cấp sai scope**. Ranh giới quyết định phải nằm ở AS và RS.
+**Hiding the cancel button in UI cannot fix an over-scoped JWT.** Decision boundaries must live at the AS and RS.
 
-## 22. Kiểm thử consent và reconsent
+## 22. Testing Consent and Re-Consent
 
 ### 22.1. Fixture
 
@@ -1219,38 +1219,38 @@ Newly requested:
   orders:cancel
 ~~~
 
-Mỗi test dùng dữ liệu và authorization code riêng để tránh nhầm code đã dùng/revoked với case đang kiểm.
+Give each test independent data and authorization codes to avoid mixing spent/revoked codes with the active test case.
 
-| Test | Thao tác | Kỳ vọng |
+| Test | Action | Expectation |
 |---|---|---|
-| Same scopes, consent còn hạn | Xin lại `orders:read`. | Có thể reuse consent theo policy. |
-| Chỉ thay thứ tự scope | `profile openid orders:read`. | Không coi là scope mới. |
-| Thêm scope nhạy cảm | Xin `orders:cancel` chưa consent. | AS đánh giá permission/consent; không tự phát quyền. |
-| User đồng ý scope mới | Quyết định được lưu theo transaction hợp lệ. | Có thể phát scope nếu mọi policy cho phép. |
-| User từ chối | Consent interaction trả denied. | Không cấp scope mới, error/subset theo contract. |
-| Scope mới, `prompt=none` | AS không thể silent grant khi cần consent. | `consent_required` hoặc lỗi phù hợp, không hiển thị UI. |
-| Same scope, `prompt=consent` | Yêu cầu tương tác rõ. | OP xử lý prompt đúng OIDC, không cấp ngoài policy. |
-| Downscope | Chỉ xin `orders:read` từ grant rộng hơn. | Không tăng quyền; không yêu cầu consent mới chỉ vì giảm scope. |
-| Client chưa đăng ký quyền | Thêm `orders:cancel` ngoài allowlist. | Không phát quyền dù user có role. |
-| User không có quyền | User chỉ được đọc nhưng muốn cancel. | Không phát cancel dù click consent. |
-| Consent thuộc client khác | Dùng record `shop-mobile` cho `shop-web`. | Không reuse chéo client. |
-| Consent thuộc issuer khác | Cùng email nhưng issuer khác. | Không reuse. |
-| Consent thuộc user khác | B lấy record của A. | Không reuse. |
-| Tenant khác | Consent Beta cho request Anpha. | Không cấp quyền Anpha theo consent Beta. |
-| Audience khác | Consent Orders cho Payments. | Không cấp Payments theo consent Orders. |
-| Scope semantics v2 mạnh hơn v1 | Cùng string, policy version đổi. | Re-evaluate consent/approval. |
-| Consent bị revoke hoặc hết hạn | Record không active. | Không dùng để cấp token mới. |
-| Admin approval hợp lệ | Có authority tổ chức được xác minh. | Có thể cấp theo policy, không ghi giả user consent. |
-| Browser sửa form | `approvedScopes=payments:refund`. | AS chặn scope injection/CSRF. |
-| Race và revoke | Tab cũ lưu approval sau revoke mới. | Versioning không hồi sinh quyền bị rút. |
-| Refresh request xin scope ngoài grant | R1 read-only xin cancel. | Không mở rộng grant. |
-| Client Credentials tự thêm quyền | Service secret hợp lệ, chưa có approval. | Không cấp permission mới. |
-| JWT cũ sau revoke | JWT valid nhưng consent vừa bị rút. | Kiểm behavior theo TTL/state policy, không giả định instant revocation. |
-| Opaque token cache sau revoke | Introspection cache stale. | Kiểm freshness/invalidation policy. |
-| BOLA | User có read scope nhưng đọc order tenant khác. | RS từ chối. |
-| Token bị log trong consent UI | Canary access token trong APM. | Test thất bại nếu secret xuất hiện. |
+| Same scopes, unexpired consent | Re-request `orders:read`. | May reuse consent per policy. |
+| Scope order changed only | `profile openid orders:read`. | Not treated as a new scope. |
+| Added sensitive scope | Request unconsented `orders:cancel`. | AS checks permission/consent; never auto-issues. |
+| User approves new scope | Decision persisted under valid transaction. | May issue scope if all policies permit. |
+| User denies | Consent interaction returns denied. | Issues no new scope; error/subset per contract. |
+| New scope, `prompt=none` | AS cannot silently grant when consent needed. | `consent_required` or appropriate error; no UI shown. |
+| Same scope, `prompt=consent` | Explicit interaction requested. | OP honors prompt per OIDC, never exceeding policy. |
+| Downscope | Request only `orders:read` from broader grant. | No escalation; no re-consent forced just for narrowing. |
+| Client unregistered for permission | Add `orders:cancel` outside allowlist. | Never issued even if user holds role. |
+| User lacks permission | User can only read yet tries cancel. | Never issued despite consent click. |
+| Consent from another client | Use `shop-mobile` record for `shop-web`. | No cross-client reuse. |
+| Consent from another issuer | Same email yet different issuer. | No reuse. |
+| Consent from another user | B uses A's record. | No reuse. |
+| Different tenant | Beta consent for Anpha request. | Never grants Anpha rights from Beta consent. |
+| Different audience | Orders consent for Payments. | Never grants Payments from Orders consent. |
+| v2 scope semantics stronger than v1 | Same string, policy version bumped. | Re-evaluate consent/approval. |
+| Revoked or expired consent | Inactive record. | Never used to issue new tokens. |
+| Valid admin approval | Verified organizational authority. | May issue per policy; never mislogged as user consent. |
+| Browser tampers form | `approvedScopes=payments:refund`. | AS blocks scope injection/CSRF. |
+| Race with revocation | Stale tab saves approval after newer revoke. | Versioning prevents reviving withdrawn rights. |
+| Refresh requests scope outside grant | Read-only R1 asks for cancel. | Never expands grant. |
+| Client Credentials self-adds rights | Valid service secret without approval. | Never issues new permission. |
+| Old JWT after revocation | Valid JWT yet consent just withdrawn. | Verify behavior per TTL/state policy; never assume instant revocation. |
+| Opaque token cache post-revoke | Stale introspection cache. | Verify freshness/invalidation policy. |
+| BOLA | User with read scope reads another tenant's order. | RS denies. |
+| Token logged in consent UI | Canary access token in APM. | Test fails if secret appears. |
 
-### 22.2. Pseudocode tests
+### 22.2. Test Pseudocode
 
 ~~~text
 test "new scope needs valid authorization outcome":
@@ -1283,20 +1283,20 @@ test "revocation wins against stale save":
     assert currentGrant(ordersCancel) is not active
 ~~~
 
-Đây là pseudocode để thiết kế tests. Integration tests thật phải đi qua token endpoint/AS, signed JWT hoặc opaque token metadata, persistence, concurrency và RS permission enforcement.
+This is pseudocode for designing tests. Real integration tests must run through the token endpoint/AS, signed JWTs or opaque token metadata, persistence, concurrency, and RS permission enforcement.
 
-## 23. Bài tập tình huống có đáp án
+## 23. Case Exercises with Answers
 
-### Bài 1 — Đổi thứ tự scope
+### Exercise 1 — Reordered Scopes
 
 ~~~text
 Consent active: openid profile email
 New request:    email openid profile
 ~~~
 
-**Đáp án:** Không phải scope mới chỉ vì thứ tự đổi; nếu consent vẫn hợp lệ, không thay resource/client/tenant/purpose và policy không bắt tương tác, có thể reuse.
+**Answer:** Not a new scope merely from reordering; if consent remains valid without resource/client/tenant/purpose changes and policy skips interaction, it may be reused.
 
-### Bài 2 — Thêm quyền hủy đơn
+### Exercise 2 — Adding Cancel Permission
 
 ~~~text
 Old consent: orders:read
@@ -1304,95 +1304,94 @@ New request: orders:read orders:cancel
 User role: can cancel owned orders
 ~~~
 
-**Đáp án:** Role cho biết user **có thể** hủy trong giới hạn quyền, không tự là consent cho client xin `orders:cancel`. Nếu policy cần consent, phải xin và kiểm decision. RS vẫn phải xác minh ownership/trạng thái đơn khi thực hiện.
+**Answer:** Role indicates the user **may** cancel within their rights, not consent for the client to gain `orders:cancel`. If policy requires consent, prompt and verify the decision. The RS still must verify ownership/order status at execution time.
 
-### Bài 3 — Cùng scope, đổi resource
+### Exercise 3 — Same Scope, Changed Resource
 
 ~~~text
 Old: resource=orders-api; scope=read
 New: resource=payments-api; scope=read
 ~~~
 
-**Đáp án:** Không tái sử dụng consent chỉ vì tên `read` giống nhau. Đánh giá resource permissions, client allowlist, audience và consent/approval riêng.
+**Answer:** Never reuse consent just because the name `read` matches. Evaluate resource permissions, client allowlist, audience, and dedicated consent/approval.
 
-### Bài 4 — Consent bị revoke, access JWT còn hạn
+### Exercise 4 — Consent Revoked, Unexpired Access JWT
 
-User rút `orders:cancel` lúc 10:00. JWT A1 có scope đó và `exp=10:10`; RS chỉ kiểm signature/expiry offline.
+User withdraws `orders:cancel` at 10:00. JWT A1 carries that scope with `exp=10:10`; RS checks only signature/expiry offline.
 
-**Đáp án:** Không bảo đảm RS từ chối từ 10:00. Muốn hiệu lực nhanh cần denylist/token version/state checks hoặc token TTL/introspection design phù hợp. AS phải không phát token mới với scope đã rút.
+**Answer:** RS is not guaranteed to reject starting at 10:00. Immediate effect requires denylists/token versions/state checks or appropriate token TTL/introspection design. The AS must stop minting new tokens with the withdrawn scope.
 
-### Bài 5 — `prompt=none` gặp scope mới
+### Exercise 5 — `prompt=none` Meets New Scope
 
-Client xin `orders:cancel` nhưng chưa consent và `prompt=none`.
+Client asks for unconsented `orders:cancel` with `prompt=none`.
 
-**Đáp án:** OP không được hiển thị UI; nếu tương tác bắt buộc, trả lỗi OIDC như `consent_required`. Client khởi động flow tương tác khi user chọn tính năng, không tự nâng quyền.
+**Answer:** OP must not display UI; if interaction is mandatory, return an OIDC error like `consent_required`. Client triggers an interactive flow when the user invokes the feature, never self-elevating.
 
-### Bài 6 — Admin đồng ý cho service
+### Exercise 6 — Admin Approves for Service
 
-`billing-worker` được tổ chức Beta cho `invoices:read`, muốn `invoices:write`.
+`billing-worker` received `invoices:read` from org Beta and wants `invoices:write`.
 
-**Đáp án:** Đây có thể là organizational admin approval của service grant, không nhất thiết popup user consent. AS cần kiểm authority admin, tenant, scopes/resources và audit; client secret không tự trao quyền viết.
+**Answer:** This may use organizational admin approval of a service grant rather than an end-user consent popup. AS verifies admin authority, tenant, scopes/resources, and audits; client secrets never confer write permissions automatically.
 
-### Bài 7 — Scope giữ tên nhưng đổi nghĩa
+### Exercise 7 — Scope Keeps Name Yet Changes Meaning
 
-`reports:read` ban đầu chỉ đọc số liệu tổng hợp. Bản mới cho phép đọc dữ liệu cá nhân chi tiết.
+`reports:read` originally read aggregated statistics. The new release exposes detailed personal data.
 
-**Đáp án:** Không chỉ so tên scope. Cần version/purpose review và đánh giá lại consent/approval khi tác động quyền thay đổi, theo policy và quy định áp dụng.
+**Answer:** Never compare scope names alone. Perform version/purpose review and re-evaluate consent/approval when permission impact changes, per policy and applicable regulations.
 
-### Bài 8 — Client xin quyền rồi lại dùng access token cũ
+### Exercise 8 — Client Asks Permission Then Reuses Old Access Token
 
-Frontend hiện “Đã đồng ý hủy đơn”, nhưng access token chỉ có `orders:read`.
+Frontend shows "Order cancellation approved", yet the access token carries only `orders:read`.
 
-**Đáp án:** Không bật quyền hủy ở backend. Phải nhận **token mới** có granted scope hợp lệ, RS còn kiểm object-level permission. UI toast không thay JWT claims/grant.
+**Answer:** Never enable cancellation on the backend. Require a **new token** carrying valid granted scopes, and the RS still enforces object-level permissions. UI toasts never replace JWT claims/grants.
 
-## 24. Checklist triển khai
+## 24. Implementation Checklist
 
-- [ ] Phân biệt requested, registered, consented/approved, currently allowed và issued scopes.
-- [ ] Consent không là một cờ toàn cục dùng cho mọi quyền và mọi thời điểm.
-- [ ] Scope parsing/canonicalization dùng catalog phía AS; thay thứ tự chuỗi không tạo quyền mới.
-- [ ] Thêm scope có tác động mới phải được đánh giá consent/approval và policy trước khi cấp.
-- [ ] Giảm scope không bị xem là escalation chỉ vì raw string khác.
-- [ ] Đổi issuer, client, resource/audience, tenant, purpose hoặc scope semantics cần đánh giá lại context.
-- [ ] AS kiểm quyền user/organization; consent không biến người thiếu quyền thành admin.
-- [ ] Incremental authorization đi qua flow phù hợp, thường Authorization Code + PKCE.
-- [ ] OIDC `prompt=consent` và `prompt=none` được xử lý đúng, không silent grant quyền cần UI.
-- [ ] `offline_access`/refresh-token issuance được đánh giá riêng theo OIDC/AS policy.
-- [ ] Refresh Token Grant không tăng scope ngoài grant gốc; cần authorization mới hợp lệ cho scope mới.
-- [ ] Client Credentials có service/admin approval riêng, không giả end-user consent.
-- [ ] Consent record gắn issuer, subject, client, scopes, resource, tenant, purpose, version, expiry và revoke status theo mô hình.
-- [ ] Consent UI có thông tin quyền bổ sung rõ ràng, CSRF/clickjacking protection và quyền từ chối thật.
-- [ ] Atomic consent storage với revision/transaction không phục hồi quyền đã revoke qua race.
-- [ ] AS phát token trong authorized scopes/audiences, không copy requested scopes tùy ý.
-- [ ] Client dùng granted scopes thực tế; không dựa trên UI/ID token làm phép chứng minh quyền API.
-- [ ] RS kiểm access token issuer, audience, expiry, purpose, scope và quyền bản ghi/tenant.
-- [ ] Thu hồi consent ngăn phát token mới; có SLA/cơ chế xử lý JWT/opaque tokens đang còn hiệu lực.
-- [ ] Access/refresh token không bị lộ qua browser log, APM, URL hoặc consent audit.
-- [ ] Audit sự thay đổi theo subject/client/resource/tenant/policy và phân biệt admin vs user approval.
-- [ ] Có tests cho new scope, downscope, changed audience, wrong client/issuer/tenant, revoke, `prompt=none`, refresh escalation và BOLA.
-- [ ] Thiếu bằng chứng authorization hợp lệ thì **fail closed**.
+- [ ] Separate requested, registered, consented/approved, currently allowed, and issued scopes.
+- [ ] Consent is never a single global flag valid for all permissions and all times.
+- [ ] Scope parsing/canonicalization uses an AS-side catalog; reordering strings creates no new permissions.
+- [ ] Adding impactful scopes triggers consent/approval and policy evaluation before issuance.
+- [ ] Narrowing scopes is not misclassified as escalation just because the raw string differs.
+- [ ] Changing issuer, client, resource/audience, tenant, purpose, or scope semantics triggers context re-evaluation.
+- [ ] AS enforces user/organization authority; consent never turns an unauthorized user into an admin.
+- [ ] Incremental authorization uses proper flows, typically Authorization Code + PKCE.
+- [ ] OIDC `prompt=consent` and `prompt=none` are handled properly without silently granting UI-required rights.
+- [ ] `offline_access`/refresh-token issuance is evaluated independently per OIDC/AS policy.
+- [ ] Refresh Token Grants never expand scopes beyond the original grant; fresh authorization is required for new rights.
+- [ ] Client Credentials uses dedicated service/admin approval, never masquerading as end-user consent.
+- [ ] Consent records bind issuer, subject, client, scopes, resource, tenant, purpose, version, expiry, and revocation status per model.
+- [ ] Consent UI clearly discloses added rights, enforces CSRF/clickjacking protection, and respects real refusal.
+- [ ] Atomic consent persistence with revisions/transactions prevents races from reviving revoked rights.
+- [ ] AS issues tokens within authorized scopes/audiences, never copying requested scopes blindly.
+- [ ] Clients rely on actual granted scopes; never using UI state or ID tokens as API permission proof.
+- [ ] RS validates access token issuer, audience, expiry, purpose, scope, and record/tenant permissions.
+- [ ] Consent revocation stops new token issuance; clear SLAs/mechanisms cover live JWT/opaque tokens.
+- [ ] Access/refresh tokens never leak via browser logs, APM, URLs, or consent audits.
+- [ ] Audit changes by subject/client/resource/tenant/policy, distinguishing admin vs. user approvals.
+- [ ] Test new scopes, downscoping, changed audiences, wrong client/issuer/tenant, revocation, `prompt=none`, refresh escalation, and BOLA.
+- [ ] Missing valid authorization evidence always **fails closed**.
 
-**Ghi nhớ:** **Thay đổi scope cần đánh giá lại authorization và consent, nhưng không phải mọi thay đổi chuỗi đều bắt buộc hiện lại màn hình đồng ý.** Thêm quyền, thay mục đích, đổi resource/tenant/client hoặc đổi ngữ nghĩa scope có thể cần approval/reconsent mới; giảm scope thường không cần thêm quyền. **Refresh token không phải đường nâng quyền**, và Resource Server vẫn phải kiểm token cùng quyền trên tài nguyên ngay cả sau khi user đã consent.
+**Takeaway:** **Scope changes require re-evaluating authorization and consent, yet not every string variation forces re-displaying a consent screen.** Adding permissions, shifting purposes, changing resource/tenant/client, or altering scope semantics may require fresh approval/re-consent; narrowing scopes usually requires no extra permission. **Refresh tokens are never an escalation path**, and the Resource Server still must validate tokens and resource permissions even after user consent.
 
-## 25. Tài liệu chuẩn tham khảo
+## 25. Standards References
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** `3.3` scope, `4.1` authorization code, `4.4` client credentials, `6` refreshing an access token và token-response `scope`.
-- **OpenID Connect Core 1.0:** `prompt=consent`, `prompt=none`, `consent_required`, `offline_access` và mối quan hệ authentication/consent.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** authorization security, PKCE, tokens và replay.
-- **RFC 7636 — Proof Key for Code Exchange (PKCE):** ràng buộc authorization code trong flow yêu cầu scope mới.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** resource/audience scoping và policy.
-- **RFC 9396 — OAuth 2.0 Rich Authorization Requests:** `authorization_details` cho quyền cần biểu diễn hơn scope strings.
-- **RFC 9126 — OAuth 2.0 Pushed Authorization Requests (PAR):** cơ chế đẩy authorization request bảo vệ bối cảnh tham số.
-- **RFC 9101 — JWT-Secured Authorization Request (JAR):** ràng buộc integrity của request parameters.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** `scope`, `aud`, `client_id` và RS validation.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** `3.3` scope, `4.1` authorization code, `4.4` client credentials, `6` refreshing an access token, and token-response `scope`.
+- **OpenID Connect Core 1.0:** `prompt=consent`, `prompt=none`, `consent_required`, `offline_access`, and the authentication/consent relationship.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** authorization security, PKCE, tokens, and replay.
+- **RFC 7636 — Proof Key for Code Exchange (PKCE):** binding authorization codes in flows requesting new scopes.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** resource/audience scoping and policy.
+- **RFC 9396 — OAuth 2.0 Rich Authorization Requests:** `authorization_details` for permissions needing more expressiveness than scope strings.
+- **RFC 9126 — OAuth 2.0 Pushed Authorization Requests (PAR):** pushing authorization requests to protect parameter integrity.
+- **RFC 9101 — JWT-Secured Authorization Request (JAR):** binding integrity of request parameters.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** `scope`, `aud`, `client_id`, and RS validation.
 - **RFC 7519 — JSON Web Token (JWT):** `iss`, `sub`, `aud`, `exp`, `iat`.
-- **RFC 8725 — JWT Best Current Practices:** issuer/audience validation và token substitution.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** active state/metadata của opaque access token.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** revoke grants/tokens sau consent changes.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** `insufficient_scope`, `invalid_token` và bảo vệ bearer credential.
+- **RFC 8725 — JWT Best Current Practices:** issuer/audience validation and token substitution.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** active status/metadata of opaque access tokens.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** revoking grants/tokens after consent changes.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** `insufficient_scope`, `invalid_token`, and bearer credential protection.
 - **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** sender-constrained tokens.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** client authentication và token binding.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** client authentication and token binding.
 - **OWASP OAuth 2.0 Cheat Sheet / Authorization Cheat Sheet:** least privilege, token handling, redirect/consent-related threats.
-- **OWASP API Security Top 10:** Broken Object Level Authorization và Broken Function Level Authorization.
-- **Spring Authorization Server Reference:** `RegisteredClient`, `ClientSettings.requireAuthorizationConsent`, `OAuth2AuthorizationConsentService` và consent UI.
-- **Spring Security OAuth2 Client / Resource Server Reference:** authorized-client scopes, JWT/opaque token validation và permission enforcement.
-
+- **OWASP API Security Top 10:** Broken Object Level Authorization and Broken Function Level Authorization.
+- **Spring Authorization Server Reference:** `RegisteredClient`, `ClientSettings.requireAuthorizationConsent`, `OAuth2AuthorizationConsentService`, and consent UI.
+- **Spring Security OAuth2 Client / Resource Server Reference:** authorized-client scopes, JWT/opaque token validation, and permission enforcement.

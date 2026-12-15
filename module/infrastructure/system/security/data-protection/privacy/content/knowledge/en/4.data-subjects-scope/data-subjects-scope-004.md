@@ -1,262 +1,262 @@
-# Người đại diện và người được ủy quyền
+# Representatives and Authorized Persons
 
-Trong chương **Chủ thể và phạm vi dữ liệu** của học phần **SECURITY_DATA_PROTECTION_PRIVACY**, việc xác định “dữ liệu của ai?” chỉ là bước đầu. Khi một người khác thay mặt chủ thể dữ liệu liên hệ với tổ chức, bài toán trở thành: **người đó là ai, họ có căn cứ đại diện hay được ủy quyền hợp lệ không, họ được thực hiện hành vi nào, trong thời gian và điều kiện nào?**
+In the **Data Subjects and Scope** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, identifying “whose data is this?” is only the first step. When another person contacts the organization on behalf of a data subject, the problem becomes: **who is that person, do they have grounds for legal representation or valid authorization, what actions may they perform, for how long, and under what conditions?**
 
-Một phụ huynh hỏi về dữ liệu học tập của con, người giám hộ hỗ trợ người được giám hộ thực hiện quyền, hoặc học viên trưởng thành ủy quyền cho một người hỗ trợ lấy bản sao hồ sơ đều là tình huống có thật. Nếu từ chối mọi trường hợp đại diện, tổ chức có thể cản trở việc thực hiện quyền của chủ thể dữ liệu. Nếu chấp nhận mọi lời khẳng định “tôi là người nhà”, tổ chức có thể tiết lộ hoặc xóa dữ liệu trái phép.
+A parent asking about a child's learning data, a guardian assisting a ward in exercising rights, or an adult learner authorizing a helper to obtain a record copy are all real scenarios. Refusing all representation cases can obstruct a data subject's ability to exercise rights. Accepting every claim of “I'm family” can cause unauthorized disclosure or deletion of data.
 
-Bài học đặt **người đại diện** và **người được ủy quyền** trong vòng đời bảo vệ dữ liệu cá nhân: xác định mục đích, giới hạn thu thập, thông báo minh bạch, tiếp nhận yêu cầu quyền của chủ thể dữ liệu, quản lý chia sẻ, lưu giữ và xóa, cùng với đánh giá tác động quyền riêng tư theo nguyên tắc **Privacy by Design**.
+This lesson places **representatives** and **authorized persons** within the personal data protection lifecycle: purpose specification, collection limitation, transparent notices, handling data subject rights requests, sharing management, retention and deletion, and privacy impact assessment following **Privacy by Design** principles.
 
-> **Nguyên tắc cốt lõi:** Quan hệ thân thuộc, chức danh hoặc quyền truy cập hệ thống không tự động tạo ra quyền đại diện đầy đủ. Mỗi yêu cầu cần xác minh **danh tính — căn cứ thẩm quyền — phạm vi hành động — hiệu lực tại thời điểm xử lý**.
+> **Core principle:** Kinship, job titles, or system access privileges do not automatically confer full representation authority. Every request must verify **identity — basis of authority — scope of action — validity at the time of processing**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **chủ thể dữ liệu**, **người đại diện theo pháp luật**, **người đại diện theo ủy quyền**, **người hỗ trợ** và **người được cấp quyền truy cập nghiệp vụ**.
-2. Nhận diện khi nào một người có thể hành động thay người khác và tại sao quan hệ gia đình hoặc vai trò công việc không đủ để chứng minh thẩm quyền.
-3. Xây dựng quy trình xác minh một yêu cầu xem, sửa, xóa hoặc chia sẻ dữ liệu được gửi qua người đại diện/người được ủy quyền.
-4. Thiết kế quyền truy cập và nhật ký truy vết theo nguyên tắc tối thiểu, có hiệu lực thời gian, có thể thu hồi.
-5. Giải quyết các tình huống nhạy cảm liên quan đến trẻ em, người cần hỗ trợ, tranh chấp quyền đại diện và nhiều chủ thể dữ liệu trong cùng hồ sơ.
-6. Liên hệ đại diện/ủy quyền với **Privacy by Design**, minh bạch, quyền của chủ thể dữ liệu, lịch lưu giữ, quản lý chia sẻ và đánh giá tác động quyền riêng tư.
+1. Distinguish **data subjects**, **legal representatives**, **authorized representatives**, **support helpers**, and **users granted business access**.
+2. Identify when a person can act on another's behalf and why family relationships or work roles do not suffice to prove authority.
+3. Build a verification workflow for a request to view, correct, delete, or share data submitted through a representative/authorized person.
+4. Design access permissions and audit logs following least-privilege, time-bound, and revocable principles.
+5. Resolve sensitive scenarios involving children, people needing assistance, representation disputes, and multiple data subjects within the same record.
+6. Connect representation/authorization with **Privacy by Design**, transparency, data subject rights, retention schedules, sharing management, and privacy impact assessment.
 
-## 2. Những khái niệm cần phân biệt
+## 2. Concepts to distinguish
 
-### 2.1. Chủ thể dữ liệu và người hành động thay mặt
+### 2.1. Data subjects and people acting on their behalf
 
-**Chủ thể dữ liệu** (data subject) là cá nhân mà dữ liệu cá nhân liên quan đến, khi được nhận diện hoặc có thể nhận diện theo phạm vi pháp luật áp dụng. Việc một người khác điền biểu mẫu, thanh toán phí hay đứng tên hợp đồng không tự động làm người đó trở thành chủ thể của mọi dữ liệu trong hồ sơ.
+**A data subject** is the individual to whom personal data relates, when identified or identifiable under applicable law. Another person filling out a form, paying a fee, or signing a contract does not automatically make that person the subject of all data in the record.
 
-Trong ví dụ về nền tảng học tập:
+In the learning platform example:
 
-- Lịch sử học, kết quả kiểm tra và lựa chọn riêng tư của học viên A là dữ liệu liên quan đến A.
-- Tên, số điện thoại và chứng cứ ủy quyền của người B được A ủy quyền có thể đồng thời là dữ liệu cá nhân của B.
-- Một hồ sơ có thông tin của cả A và B đòi hỏi xem xét quyền của **từng người**, không đơn giản coi “chủ tài khoản” sở hữu tất cả dữ liệu.
+- Learning history, test scores, and privacy choices of learner A are data relating to A.
+- Name, phone number, and authorization evidence of person B authorized by A may simultaneously be personal data of B.
+- A record containing information of both A and B requires examining **each person's** rights, rather than simply assuming the “account owner” owns all data.
 
-**Người đại diện** là người có căn cứ để thực hiện một hoặc một số hành vi nhân danh chủ thể dữ liệu. Căn cứ đó có thể phát sinh theo pháp luật/quyết định có hiệu lực hoặc theo sự ủy quyền hợp lệ của chủ thể dữ liệu, tùy hệ thống pháp luật và hoàn cảnh.
+**A representative** is someone with grounds to perform one or more actions on behalf of the data subject. Those grounds may arise under applicable law/effective legal decisions or through valid authorization by the data subject, depending on the legal system and circumstances.
 
-**Người được ủy quyền** là người được giao thực hiện những hành vi cụ thể trong phạm vi ủy quyền hợp lệ. Không có quy tắc chung rằng người được ủy quyền luôn có thể đồng ý cho mọi mục đích xử lý, truy cập mọi dữ liệu hoặc xóa mọi hồ sơ.
+**An authorized person** is someone entrusted to perform specific actions within the scope of valid authorization. There is no universal rule that an authorized person can always consent to any processing purpose, access all data, or delete all records.
 
-### 2.2. Bảng so sánh vai trò
+### 2.2. Role comparison table
 
-| Vai trò | Căn cứ điển hình | Được làm gì? | Điều cần kiểm tra |
-| --- | --- | --- | --- |
-| **Chủ thể dữ liệu** | Dữ liệu liên quan đến chính cá nhân đó. | Trực tiếp thực hiện các quyền áp dụng cho mình. | Xác minh đúng người, loại quyền và điều kiện pháp lý tương ứng. |
-| **Người đại diện theo pháp luật** | Quan hệ, tình trạng pháp lý hoặc quyết định có hiệu lực được pháp luật công nhận. | Hành động trong phạm vi mà pháp luật cho phép. | Căn cứ đại diện, hiệu lực, giới hạn thẩm quyền, lợi ích và quyền của người được đại diện. |
-| **Người đại diện theo ủy quyền / người được ủy quyền** | Sự ủy quyền hợp lệ của người có quyền ủy quyền. | Thực hiện hành vi nằm trong phạm vi, mục đích, thời hạn và điều kiện ủy quyền. | Danh tính bên ủy quyền/bên nhận, sự hợp lệ, tính cụ thể, trạng thái còn hiệu lực. |
-| **Người hỗ trợ** | Đề nghị giúp đỡ, hỗ trợ kỹ thuật hoặc giao tiếp; có thể không có ủy quyền đại diện. | Hỗ trợ chuẩn bị hồ sơ, giải thích, thao tác theo cách được phép. | Việc hỗ trợ có bao gồm quyền nhận dữ liệu hay ra quyết định không? |
-| **Nhân viên được phân quyền** | Quyền nghiệp vụ do tổ chức cấp cho tài khoản. | Truy cập để thực hiện nhiệm vụ đã được phê duyệt. | Vai trò nội bộ không phải căn cứ nhân danh chủ thể dữ liệu để quyết định mục đích mới. |
-| **Đơn vị xử lý dữ liệu theo hợp đồng** | Vai trò và chỉ dẫn xử lý được xác định theo quan hệ với tổ chức. | Xử lý dữ liệu trong phạm vi nhiệm vụ và chỉ dẫn hợp lệ. | Không đồng nhất bên xử lý dữ liệu với người đại diện của cá nhân. |
+| Role | Typical basis | What can they do? | What must be checked? |
+|---|---|---|---|
+| **Data subject** | Data relates to that individual themselves. | Directly exercise rights applicable to them. | Verify the right person, right type, and corresponding legal conditions. |
+| **Legal representative** | Relationship, legal status, or effective decision recognized by law. | Act within the scope permitted by law. | Basis of representation, validity, authority limits, interests and rights of the represented person. |
+| **Authorized representative / authorized person** | Valid authorization from someone with authority to delegate. | Perform actions within the authorized scope, purpose, period, and conditions. | Identity of delegator/delegatee, validity, specificity, active status. |
+| **Support helper** | Request for help, technical or communication assistance; may lack representation authority. | Assist in preparing requests, explaining, or operating in permitted ways. | Does assistance include the right to receive data or make decisions? |
+| **Authorized employee** | Business permissions granted by the organization to an account. | Access to perform approved duties. | Internal role is not grounds to act on behalf of the data subject to decide new purposes. |
+| **Contractual data processor** | Processing role and instructions defined by relationship with the organization. | Process data within assigned duties and valid instructions. | Do not equate a data processor with an individual's representative. |
 
-**Ví dụ phân biệt:** Nhân viên trung tâm hỗ trợ có quyền đọc trạng thái khóa học để xử lý sự cố. Quyền nghiệp vụ ấy **không có nghĩa** họ được nhân danh học viên đồng ý cho nhận quảng cáo, rút lại lựa chọn riêng tư hoặc yêu cầu xóa tài khoản. Đó là các hành động với **vai trò và căn cứ khác nhau**.
+**Distinguishing example:** A support center employee has permission to read course status to troubleshoot an issue. That operational privilege **does not mean** they can consent on a learner's behalf to receive ads, revoke privacy choices, or request account deletion. Those are actions with **different roles and bases**.
 
-### 2.3. Đại diện theo pháp luật và đại diện theo ủy quyền
+### 2.3. Legal representation and authorized representation
 
-Hai hình thức có thể đưa đến kết quả “một người thực hiện yêu cầu thay người khác”, nhưng cách xác minh khác nhau:
+Both forms can result in “one person submitting a request for another”, but verification differs:
 
-- Với **đại diện theo pháp luật**, cần xác định trường hợp nào luật công nhận tư cách đại diện; có thể yêu cầu bằng chứng phù hợp về quan hệ, quyết định hoặc tình trạng pháp lý, nếu cần.
-- Với **đại diện theo ủy quyền**, cần biết **ai trao quyền, trao quyền gì, có điều kiện nào và quyền còn hiệu lực không**.
-- Một người có thể có quan hệ với chủ thể dữ liệu nhưng **không có thẩm quyền đối với yêu cầu cụ thể**; ngược lại, người không có quan hệ gia đình có thể được ủy quyền hợp lệ trong phạm vi nhất định.
+- For **legal representation**, determine when law recognizes representative status; appropriate evidence of relationship, legal decision, or status may be requested if needed.
+- For **authorized representation**, determine **who granted authority, what authority was granted, any conditions, and whether it remains valid**.
+- A person may have a relationship with the data subject yet **lack authority for the specific request**; conversely, someone without family ties may be validly authorized within a defined scope.
 
-Các độ tuổi, khả năng tự thực hiện quyền, điều kiện xác lập ủy quyền, biểu mẫu và bằng chứng hợp lệ **phụ thuộc pháp luật hiện hành và từng tình huống**. Bài học này mô tả khung quản trị quyền riêng tư và vận hành; không thay thế việc xác định quy định cụ thể tại nơi xử lý.
+Ages, capacity to exercise rights independently, conditions for establishing authorization, forms, and valid evidence **depend on current law and each situation**. This lesson describes a privacy governance and operational framework; it does not replace determining specific regulations at the place of processing.
 
-## 3. Bốn phép kiểm tra trước khi chấp nhận yêu cầu
+## 3. Four checks before accepting a request
 
-Hãy hình dung một yêu cầu: “Tôi đại diện cho học viên A. Hãy gửi toàn bộ lịch sử hoạt động của A vào email của tôi.” Hệ thống cần trả lời **bốn nhóm câu hỏi**, không chỉ yêu cầu người gửi đăng nhập.
+Imagine a request: “I represent learner A. Please send A's entire activity history to my email.” The system must answer **four groups of questions**, not merely require the sender to log in.
 
-### 3.1. Danh tính: Người yêu cầu là ai?
+### 3.1. Identity: Who is the requester?
 
-Có thể xác minh bằng phương thức xác thực tài khoản, liên hệ qua kênh đã được thiết lập, hoặc tài liệu nhận diện phù hợp mức rủi ro. Nếu dùng tài liệu, phải giới hạn những trường thực sự cần thiết và bảo vệ chúng trong lúc truyền, lưu giữ và xóa.
+Verify via account authentication, contacting an established channel, or identification documents proportionate to risk. If using documents, limit to strictly necessary fields and protect them during transit, retention, and deletion.
 
-Không nên yêu cầu bản chụp giấy tờ đầy đủ cho mọi yêu cầu nhỏ khi có cách xác minh tương đương, ít xâm lấn hơn. Ngược lại, việc yêu cầu xuất toàn bộ dữ liệu nhạy cảm hoặc xóa tài khoản thường cần mức bảo đảm cao hơn thay đổi tùy chọn giao diện.
+Do not demand full document scans for every minor request when an equivalent, less intrusive verification method exists. Conversely, requesting export of all sensitive data or account deletion usually requires higher assurance than changing UI preferences.
 
-### 3.2. Căn cứ thẩm quyền: Vì sao họ được hành động?
+### 3.2. Basis of authority: Why can they act?
 
-Một lời tự giới thiệu “tôi là mẹ”, “tôi quản lý lớp”, “tôi trả tiền” hoặc “tôi đang cầm điện thoại” chưa đủ. Tùy trường hợp, tổ chức cần căn cứ hợp lệ về đại diện theo pháp luật hoặc hồ sơ ủy quyền do người có quyền lập.
+A self-introduction like “I'm the mother”, “I manage the class”, “I pay the bill”, or “I'm holding the phone” is not enough. Depending on the case, the organization needs valid grounds for legal representation or an authorization record established by an entitled person.
 
-Cần kiểm tra cả **người trao quyền có đủ thẩm quyền trao quyền đó không**. Một người chỉ được ủy quyền nhận thông báo không mặc nhiên có quyền ủy quyền lại cho bên thứ ba.
+Also check **whether the delegator had sufficient authority to grant that power**. Someone authorized solely to receive notifications does not automatically have the right to sub-delegate to a third party.
 
-### 3.3. Phạm vi: Hành động nào được phép?
+### 3.3. Scope: Which actions are permitted?
 
-Đừng gom tất cả thao tác thành quyền “quản lý hộ”. Một ủy quyền có thể chỉ cho phép:
+Do not bundle all actions into “manage on behalf of”. An authorization might only allow:
 
-- Nhận thông báo về tiến độ học.
-- Gửi yêu cầu sửa một kết quả bị ghi sai.
-- Nhận bản sao một nhóm hồ sơ được xác định.
-- Nộp yêu cầu xóa một loại dữ liệu nhất định, **nếu phạm vi ủy quyền và điều kiện xử lý cho phép**.
+- Receiving notifications about learning progress.
+- Submitting a request to correct a misrecorded result.
+- Receiving a copy of a defined group of records.
+- Submitting a deletion request for a specific data category, **if the authorization scope and processing conditions permit**.
 
-Ngay cả với người đại diện theo pháp luật, quyền đối với từng loại dữ liệu hoặc từng hành vi vẫn cần được xem xét theo quy định và lợi ích của người được đại diện.
+Even for legal representatives, authority over each data type or action still needs review against regulations and the represented person's interests.
 
-### 3.4. Hiệu lực và hoàn cảnh: Quyền có còn đúng tại thời điểm này?
+### 3.4. Validity and context: Does the authority still hold right now?
 
-Kiểm tra thời điểm bắt đầu, thời điểm hết hạn, tình trạng thu hồi hoặc chấm dứt, điều kiện thực hiện, tranh chấp có thông tin đáng tin cậy và sự thay đổi trong khả năng tự thực hiện quyền của chủ thể dữ liệu.
+Check start date, expiration date, revocation or termination status, execution conditions, credible dispute reports, and changes in the data subject's capacity to exercise rights directly.
 
-Một ủy quyền từng hợp lệ **không bảo đảm tiếp tục hợp lệ mãi mãi**. Những thao tác kéo dài hoặc lặp lại cần kiểm tra hiệu lực ngay trước khi thực thi, đặc biệt khi có yêu cầu mới, thay đổi phạm vi hoặc dữ liệu nhạy cảm.
+A once-valid authorization **is not guaranteed to stay valid forever**. Ongoing or repeated actions must re-check validity right before execution, especially when new requests, scope changes, or sensitive data arise.
 
-Có thể ghi nhớ bằng công thức vận hành:
+Remember this via an operational formula:
 
 ~~~text
-Cho phép hành động thay mặt =
-    Xác minh đúng người gửi
-  + Có căn cứ đại diện/ủy quyền hợp lệ
-  + Hành động và loại dữ liệu nằm trong phạm vi
-  + Quyền còn hiệu lực tại thời điểm xử lý
-  + Điều kiện pháp lý/riêng tư của yêu cầu được đáp ứng
+Permit acting on behalf =
+    Verified sender identity
+  + Valid basis of representation / authorization
+  + Action and data type within scope
+  + Authority still valid at processing time
+  + Legal / privacy conditions of the request satisfied
 ~~~
 
-Dấu cộng ở đây chỉ các điều kiện cần xét đồng thời, **không phải công thức pháp lý tự động**. Nếu thiếu bằng chứng, nên chuyển sang xác minh bổ sung hoặc xử lý bằng kênh phù hợp thay vì tiết lộ dữ liệu ngay.
+The plus signs indicate conditions to check together, **not an automatic legal formula**. If evidence is missing, escalate for supplemental verification or handle via an appropriate channel instead of disclosing data immediately.
 
-## 4. Không nhầm ủy quyền với đồng ý xử lý dữ liệu
+## 4. Do not confuse authorization with consent to process data
 
-Trong quyền riêng tư, **ủy quyền đại diện** và **sự đồng ý cho một hoạt động xử lý dữ liệu** là hai vấn đề khác nhau:
+In privacy, **representation authorization** and **consent for a data processing activity** are two distinct issues:
 
-- **Ủy quyền** xác định một người có được thực hiện hành vi nào thay người khác hay không.
-- **Đồng ý xử lý dữ liệu**, khi được sử dụng làm cơ sở theo luật áp dụng, liên quan đến **mục đích, loại dữ liệu, chủ thể xử lý, cách thực hiện, lựa chọn và các điều kiện hợp lệ** của hoạt động xử lý.
-- Một người đã được ủy quyền **nộp đơn yêu cầu truy cập** không tự động được quyền đồng ý cho việc **chia sẻ dữ liệu sang đối tác tiếp thị**.
-- Tổ chức không nên giả định mọi hoạt động xử lý dữ liệu cá nhân đều bắt buộc dựa trên đồng ý; cơ sở pháp lý và các quyền liên quan phụ thuộc từng hoạt động và luật áp dụng.
-- Nếu việc đại diện đưa ra hoặc rút lại lựa chọn riêng tư được luật và phạm vi thẩm quyền cho phép, hệ thống phải xác minh đúng **người đại diện, mục đích và hành vi cụ thể**.
+- **Authorization** determines whether someone may perform a given action on another person's behalf.
+- **Consent to process data**, when used as a legal basis under applicable law, concerns **purpose, data types, processing party, execution method, choice, and validity conditions** of the processing activity.
+- Someone authorized to **submit an access request** does not automatically gain authority to consent to **sharing data with a marketing partner**.
+- Organizations must not assume every personal data processing activity must rely on consent; legal bases and related rights depend on each activity and applicable law.
+- If a representative is permitted by law and authority scope to give or withdraw privacy choices, the system must accurately verify **the representative, purpose, and specific action**.
 
-Một thao tác được người đại diện hợp lệ thực hiện cũng không xóa bỏ trách nhiệm của tổ chức về **minh bạch, tối thiểu hóa dữ liệu, bảo mật, giới hạn mục đích và giải quyết yêu cầu**.
+An action performed by a valid representative also does not erase the organization's duties regarding **transparency, data minimization, security, purpose limitation, and request resolution**.
 
-**Ví dụ:** A ủy quyền B nhận bản sao chứng chỉ. B không vì thế có quyền đăng ký A vào chương trình quảng cáo. Bản sao chứng chỉ gửi cho B vẫn là một hoạt động tiết lộ dữ liệu cần đúng phạm vi, kênh an toàn và bằng chứng xử lý phù hợp.
+**Example:** A authorizes B to pick up a certificate copy. B does not thereby gain the right to enroll A in promotional campaigns. Sending the certificate copy to B remains a data disclosure requiring proper scope, secure channels, and appropriate processing records.
 
-## 5. Tình huống cần chú ý theo nhóm chủ thể
+## 5. Situations needing care by subject group
 
-### 5.1. Trẻ em và người chưa thành niên
+### 5.1. Children and minors
 
-Trẻ em có quyền riêng tư đối với dữ liệu liên quan đến mình. Cha mẹ, người giám hộ hoặc người đại diện khác có thể có vai trò thực hiện một số hành vi theo pháp luật, nhưng **phạm vi và điều kiện phụ thuộc độ tuổi, mức độ trưởng thành, loại dữ liệu, hoàn cảnh và luật áp dụng**.
+Children hold privacy rights regarding data relating to them. Parents, guardians, or other representatives may have roles in performing certain actions under law, yet **scope and conditions depend on age, maturity, data type, circumstances, and applicable law**.
 
-Ví dụ, người chăm sóc muốn xem tình trạng hoàn thành bài học của trẻ để hỗ trợ học tập. Mục đích có thể hợp lý, nhưng không đồng nghĩa họ được xem mọi cuộc trao đổi riêng tư của trẻ, nội dung hỗ trợ tâm lý, thông tin của bạn học hoặc dữ liệu không cần thiết.
+For example, a caregiver wants to check a child's lesson completion status to support learning. The purpose may be reasonable, yet does not mean they may view all of the child's private conversations, psychological support content, classmates' info, or unnecessary data.
 
-Những câu hỏi cần đặt ra:
+Questions to ask:
 
-1. Ai là người được pháp luật công nhận có thẩm quyền trong tình huống này?
-2. Có giới hạn hoặc tranh chấp nào về quyền đại diện hay quyền tiếp cận dữ liệu không?
-3. Việc tiết lộ có phù hợp **lợi ích và quyền của trẻ** không?
-4. Có thể cung cấp bản tóm tắt tiến độ thay vì toàn bộ lịch sử chi tiết không?
-5. Trẻ có quyền được biết, bày tỏ ý kiến hoặc trực tiếp thực hiện quyền trong hoàn cảnh này không?
+1. Who is legally recognized as having authority in this situation?
+2. Are there limits or disputes regarding representation or data access rights?
+3. Does disclosure align with **the child's best interests and rights**?
+4. Can a progress summary be provided instead of the entire detailed history?
+5. Does the child have the right to know, express views, or directly exercise rights in this circumstance?
 
-Không nên thiết lập một ngưỡng tuổi dùng cho mọi quốc gia hoặc mọi loại dữ liệu nếu chưa xác minh luật áp dụng. Khi không đủ chắc chắn, chuyển trường hợp cho quy trình đánh giá chuyên trách và giới hạn dữ liệu tiết lộ trong lúc chờ kết luận.
+Do not configure a single age threshold across every country or data type without verifying applicable law. When uncertain, escalate to a specialized review workflow and restrict disclosed data pending conclusion.
 
-### 5.2. Người cần hỗ trợ trong việc thực hiện quyền
+### 5.2. People needing assistance to exercise rights
 
-Người lớn tuổi, người khuyết tật, người gặp rào cản ngôn ngữ hay người cần hỗ trợ giao tiếp **không tự động mất khả năng tự quyết**. Tổ chức nên tạo điều kiện tiếp cận: giao diện dễ sử dụng, biểu mẫu phù hợp, kênh hỗ trợ, khả năng thực hiện trực tiếp và cơ chế ủy quyền khi hợp lệ.
+Older adults, persons with disabilities, people facing language barriers, or people needing communication support **do not automatically lose self-determination capacity**. Organizations should facilitate accessibility: usable UIs, suitable forms, support channels, direct execution options, and valid authorization mechanisms.
 
-**Người hỗ trợ giao tiếp** có thể giúp đọc hoặc điền yêu cầu mà không cần nhận dữ liệu chi tiết hoặc quyết định thay. Chỉ khi có căn cứ hợp lệ mới mở rộng thành quyền đại diện đối với hành vi tương ứng.
+**A communication helper** may assist in reading or filling out a request without needing to receive detailed data or decide on someone's behalf. Only with valid grounds does it expand into representation authority for the corresponding action.
 
-Nếu pháp luật xác định cơ chế đại diện hoặc giám hộ trong hoàn cảnh đặc biệt, cần kiểm tra giới hạn quyền và bảo vệ lợi ích của người được đại diện. Không nên suy diễn tư cách đại diện chỉ từ tình trạng sức khỏe, khả năng vận động hoặc mối quan hệ gia đình.
+If law establishes representation or guardianship mechanisms in special circumstances, verify authority limits and protect the represented person's interests. Do not infer representative status solely from health conditions, mobility, or family ties.
 
-### 5.3. Người thân, vợ/chồng hoặc người cùng thanh toán
+### 5.3. Relatives, spouses, or co-payers
 
-Việc là vợ/chồng, anh/chị/em, bạn đời, người cùng địa chỉ hoặc người trả phí dịch vụ **không tự động tạo quyền truy cập toàn bộ dữ liệu cá nhân** của người còn lại.
+Being a spouse, sibling, partner, co-resident, or service payer **does not automatically confer access to all personal data** of the other person.
 
-Ví dụ: người B thanh toán học phí cho A và muốn xem điểm số của A. Hệ thống cần xác định có căn cứ pháp lý hoặc ủy quyền thích hợp hay không. Có thể phát hành **biên lai khoản thanh toán của B** mà không tiết lộ kết quả học tập của A, tùy thông tin và vai trò của từng người.
+For example: B pays tuition for A and wants to view A's grades. The system must determine whether a suitable legal basis or authorization exists. A **payment receipt for B** may be issued without disclosing A's academic results, depending on each person's information and role.
 
-### 5.4. Hồ sơ có nhiều người liên quan
+### 5.4. Records involving multiple people
 
-Một email hỗ trợ có thể chứa thông tin của cả học viên, người hướng dẫn và bạn cùng lớp; dữ liệu gia đình cũng có thể đồng thời liên quan đến nhiều cá nhân. Người đại diện cho A không mặc nhiên được nhận toàn bộ dữ liệu của B và C.
+A support email may contain info of the learner, instructor, and classmates; family data may also relate to multiple individuals at once. A representative for A does not by default receive all data of B and C.
 
-Cần xem xét từng trường dữ liệu, che hoặc tách thông tin của người khác, kiểm tra khả năng tác động đến quyền riêng tư của họ và áp dụng ngoại lệ hợp lệ.
+Examine each data field, redact or separate others' info, check potential impact on their privacy rights, and apply valid exceptions.
 
-### 5.5. Đại diện tổ chức và đại diện cá nhân
+### 5.5. Organizational representatives and individual representatives
 
-Người ký hợp đồng thay mặt công ty có thể được phép điều hành tài khoản doanh nghiệp, nhưng **không đồng nghĩa họ đại diện cho quyền riêng tư cá nhân của mọi nhân viên hoặc khách hàng** trong hệ thống.
+Someone signing a contract on a company's behalf may be permitted to manage the corporate account, yet **that does not mean they represent the personal privacy rights of every employee or customer** in the system.
 
-Quyền quản trị tài khoản công ty, nhiệm vụ nhân sự và quyền thực hiện yêu cầu của chủ thể dữ liệu phải được mô hình hóa riêng. Một tài khoản quản trị không nên có sẵn chức năng xuất hồ sơ nhạy cảm của mọi người nếu nhiệm vụ không yêu cầu.
+Corporate account admin privileges, HR duties, and exercising data subject requests must be modeled separately. An admin account should not automatically include an export button for everyone's sensitive files unless duties require it.
 
-### 5.6. Chủ thể dữ liệu đã qua đời hoặc không thể liên hệ
+### 5.6. Deceased or unreachable data subjects
 
-Quyền và thủ tục liên quan đến dữ liệu của người đã qua đời, người mất tích hoặc hoàn cảnh không thể liên hệ **khác nhau giữa các hệ thống pháp luật và loại dữ liệu**. Không nên áp dụng máy móc quyền của người còn sống hoặc mặc định rằng bất kỳ người thân nào cũng có thẩm quyền. Cần chuyển trường hợp đến quy trình xem xét cơ sở pháp lý và phạm vi phù hợp.
+Rights and procedures regarding data of deceased persons, missing persons, or unreachable situations **vary across legal systems and data types**. Do not mechanically apply living persons' rights or assume any relative holds authority. Escalate cases to a workflow that reviews appropriate legal bases and scope.
 
-## 6. Thiết kế quy trình tiếp nhận yêu cầu thông qua đại diện
+## 6. Designing the request intake workflow through representatives
 
-### 6.1. Quy trình đề xuất
+### 6.1. Recommended workflow
 
 ~~~mermaid
 flowchart TD
-    A["Tiếp nhận yêu cầu đại diện / ủy quyền"] --> B["Ghi nhận loại hành động và phạm vi dữ liệu"]
-    B --> C["Xác minh danh tính người gửi"]
-    C --> D{"Xác minh đạt mức cần thiết?"}
-    D -- "Chưa" --> V["Yêu cầu bổ sung qua kênh an toàn"]
+    A["Receive representative / authorized request"] --> B["Log action type and data scope"]
+    B --> C["Verify sender identity"]
+    C --> D{"Verification meets required level?"}
+    D -- "Not yet" --> V["Request supplement via secure channel"]
     V --> C
-    D -- "Đạt" --> E["Xác định căn cứ và chứng cứ thẩm quyền"]
-    E --> F{"Căn cứ hợp lệ và còn hiệu lực?"}
-    F -- "Chưa rõ" --> G["Chuyển thẩm định / yêu cầu chứng cứ phù hợp"]
-    F -- "Không" --> H["Từ chối có giải thích phù hợp, không tiết lộ dữ liệu"]
+    D -- "Passed" --> E["Determine basis and evidence of authority"]
+    E --> F{"Basis valid and still effective?"}
+    F -- "Unclear" --> G["Escalate for review / request suitable evidence"]
+    F -- "No" --> H["Deny with appropriate explanation, no data disclosed"]
     G --> F
-    F -- "Có" --> I{"Hành động nằm trong phạm vi?"}
-    I -- "Không" --> H
-    I -- "Có" --> J["Xét điều kiện quyền và dữ liệu của người khác"]
-    J --> K{"Đủ điều kiện thực hiện?"}
-    K -- "Không hoặc có ngoại lệ" --> L["Xử lý giới hạn / phản hồi theo quy trình"]
-    K -- "Có" --> M["Thực hiện trong phạm vi tối thiểu"]
-    M --> N["Ghi nhận và chuyển kết quả an toàn"]
-    N --> O["Cập nhật trạng thái, thông báo phù hợp, áp dụng lưu giữ / xóa"]
+    F -- "Yes" --> I{"Action within scope?"}
+    I -- "No" --> H
+    I -- "Yes" --> J["Check rights conditions and others' data"]
+    J --> K{"Eligible for fulfillment?"}
+    K -- "No or exception applies" --> L["Process with limits / respond per workflow"]
+    K -- "Yes" --> M["Fulfill within minimal scope"]
+    M --> N["Log and deliver outcome securely"]
+    N --> O["Update status, notify appropriately, apply retention / deletion"]
 ~~~
 
-Đây là **luồng tham khảo**, không phải thuật toán quyết định pháp lý. Các bước xác minh, quyền được thực hiện, thời hạn phản hồi và ngoại lệ cần phù hợp quy định đang áp dụng và chính sách tổ chức.
+This is a **reference flow**, not a legal decision algorithm. Verification steps, exercisable rights, response deadlines, and exceptions must align with applicable regulations and organizational policies.
 
-### 6.2. Thu thông tin nào là đủ?
+### 6.2. How much information is enough to collect?
 
-Một yêu cầu qua đại diện có thể cần:
+A request via a representative may need:
 
-| Thông tin | Mục đích | Cách giảm thu thập |
-| --- | --- | --- |
-| Định danh tham chiếu đến chủ thể dữ liệu | Tìm đúng hồ sơ, tránh xử lý nhầm người. | Dùng mã hồ sơ hoặc tài khoản; hạn chế yêu cầu lặp lại số định danh nhạy cảm. |
-| Định danh và kênh liên hệ của người yêu cầu | Xác thực và trả kết quả. | Dùng kênh đã xác minh; không lưu nhiều phương thức liên hệ nếu không cần. |
-| Loại căn cứ đại diện | Chọn cách xác minh thích hợp. | Chỉ thu tài liệu liên quan đến trường hợp cụ thể. |
-| Chứng cứ thẩm quyền | Kiểm tra mối quan hệ/căn cứ, phạm vi và hiệu lực. | Ghi nhận kết quả xác minh, có thể che thông tin không cần hoặc không giữ bản gốc nếu không có lý do hợp lệ. |
-| Hành vi và nhóm dữ liệu được yêu cầu | Giới hạn phạm vi xử lý. | Chọn rõ “xem thông tin X”, “đính chính Y” thay vì “toàn bộ mọi dữ liệu”. |
-| Thời hạn và tình trạng thu hồi | Ngăn sử dụng quyền đã hết hiệu lực. | Giữ trạng thái và dấu thời gian cần thiết; tự chặn khi hết hạn. |
-| Kết quả xử lý | Truy vết và giải quyết thắc mắc. | Nhật ký chỉ ghi thông tin cần chứng minh việc thực hiện; bảo vệ chính nhật ký. |
+| Information | Purpose | How to minimize collection |
+|---|---|---|
+| Reference identifier to data subject | Locate right record, avoid acting on wrong person. | Use record or account ID; avoid repeatedly demanding sensitive ID numbers. |
+| Requester identifier and contact channel | Authenticate and return outcome. | Use verified channel; do not store multiple contact methods needlessly. |
+| Representation basis type | Select appropriate verification method. | Collect only documents relevant to the specific case. |
+| Evidence of authority | Check relationship/basis, scope, and validity. | Record verification result; allow redacting unneeded info or avoid keeping originals without valid reason. |
+| Requested action and data categories | Limit processing scope. | Select specific “view info X”, “rectify Y” instead of “all data”. |
+| Validity period and revocation status | Prevent use of expired authority. | Keep needed status and timestamps; auto-block upon expiry. |
+| Processing outcome | Traceability and resolving inquiries. | Logs record only info needed to prove fulfillment; protect the logs themselves. |
 
-**Không nên thu quá nhiều giấy tờ chỉ vì muốn “chắc chắn hơn”.** Việc gửi bản chụp giấy tờ qua email thông thường, lưu vô hạn hoặc cho nhiều nhân viên tải về có thể tạo thêm rủi ro quyền riêng tư lớn hơn giá trị xác minh mang lại.
+**Do not over-collect documents merely to “feel safer”.** Sending document scans over ordinary email, keeping them indefinitely, or letting many staff download them can create greater privacy risk than the verification value gained.
 
-### 6.3. Phân loại mức rủi ro theo hành vi
+### 6.3. Risk classification by action
 
-Không phải yêu cầu nào cũng cần cùng một mức kiểm tra. Ví dụ:
+Not every request needs the same level of scrutiny. For example:
 
-| Loại yêu cầu | Rủi ro tiêu biểu | Điểm kiểm soát |
-| --- | --- | --- |
-| Hỏi về thủ tục và cách gửi yêu cầu | Thấp nếu không tiết lộ dữ liệu cá nhân. | Có thể cung cấp thông tin công khai mà không cần xác minh thẩm quyền. |
-| Nhận thông báo tiến độ giới hạn | Có thể lộ kết quả học tập. | Kiểm tra quyền nhận đúng nhóm thông tin, dùng kênh an toàn. |
-| Nhận bản sao dữ liệu cá nhân | Rò rỉ quy mô lớn hoặc thông tin nhạy cảm. | Xác minh thẩm quyền chặt chẽ hơn, kiểm tra phạm vi từng loại dữ liệu, giới hạn bản xuất. |
-| Đính chính dữ liệu | Thay đổi hồ sơ, có thể ảnh hưởng quyền lợi. | Xác minh quyền yêu cầu, bằng chứng về dữ liệu sai, cơ chế truy vết. |
-| Xóa hoặc ngừng xử lý | Có thể làm mất khả năng truy cập, ảnh hưởng nghĩa vụ lưu giữ. | Xác minh phạm vi thẩm quyền, điều kiện pháp lý, ngoại lệ và tác động trước khi xử lý. |
-| Đồng ý mục đích mới, chia sẻ bên thứ ba | Tăng nơi nhận dữ liệu hoặc phạm vi xử lý. | Đánh giá cơ sở xử lý, phạm vi đại diện, lựa chọn hợp lệ và thông báo mới. |
+| Request type | Typical risk | Control points |
+|---|---|---|
+| Asking about procedures and how to submit a request | Low if no personal data is disclosed. | Can provide public guidance without verifying authority. |
+| Receiving limited progress notices | May expose learning results. | Verify right to receive that exact info group; use secure channel. |
+| Receiving a copy of personal data | Large-scale leak or sensitive info exposure. | Stricter authority verification, check scope per data type, limit exports. |
+| Rectifying data | Alters records, may affect entitlements. | Verify request authority, evidence of inaccuracy, audit trail. |
+| Deletion or stopping processing | May cause loss of access, affect retention obligations. | Verify authority scope, legal conditions, exceptions, and impact before acting. |
+| Consenting to new purpose, third-party sharing | Increases data recipients or processing scope. | Assess processing basis, representation scope, valid choice, and new notice. |
 
-Khi bằng chứng không đạt, **không mặc định từ chối vĩnh viễn** nếu có thể xác minh bổ sung phù hợp. Ngược lại, không gửi dữ liệu trước rồi mới kiểm tra quyền sau.
+When evidence falls short, **do not default to permanent rejection** if appropriate supplemental verification is possible. Conversely, never send data first and check authority later.
 
-## 7. Mô hình quyền đại diện trong hệ thống
+## 7. Modeling representation rights in the system
 
-Một cách triển khai thực tế là tách **người thao tác** (actor) khỏi **chủ thể dữ liệu** (subject), và tách **mối quan hệ đại diện** khỏi **quyền truy cập từng tài nguyên**.
+A practical implementation separates the **actor** from the **data subject**, and separates the **representation relationship** from **per-resource access permissions**.
 
-### 7.1. Các đối tượng nên được mô hình hóa
+### 7.1. Entities to model
 
-- **Actor:** tài khoản thực hiện yêu cầu, ví dụ B.
-- **Subject:** người mà dữ liệu liên quan đến, ví dụ A.
-- **Authority:** căn cứ đại diện theo pháp luật hoặc ủy quyền, kèm loại, phạm vi, hiệu lực và kết quả xác minh.
-- **Action:** hành động cụ thể như `view_progress`, `request_correction` hoặc `export_certificate`.
-- **Resource:** dữ liệu hoặc nhóm dữ liệu cụ thể; không dùng cờ `all_personal_data` theo mặc định.
-- **Decision:** kết quả kiểm tra tại thời điểm thực hiện.
-- **Audit:** dấu vết tối thiểu cần thiết về ai làm gì, cho ai, trên cơ sở nào, lúc nào.
+- **Actor:** the account performing the request, e.g., B.
+- **Subject:** the person to whom the data relates, e.g., A.
+- **Authority:** legal or authorized representation basis, with type, scope, validity, and verification result.
+- **Action:** specific action such as `view_progress`, `request_correction`, or `export_certificate`.
+- **Resource:** specific data or data group; do not use an `all_personal_data` flag by default.
+- **Decision:** check result at execution time.
+- **Audit:** minimal necessary trail of who did what, for whom, on what basis, and when.
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ~~~mermaid
 flowchart LR
-    B["Actor: B"] --> A["Căn cứ đại diện / ủy quyền"]
+    B["Actor: B"] --> A["Representation / authorization basis"]
     A --> S["Subject: A"]
-    A --> P["Phạm vi, thời hạn, trạng thái"]
-    B --> R["Yêu cầu hành động trên tài nguyên"]
-    R --> C["Bộ kiểm tra quyền và điều kiện"]
+    A --> P["Scope, period, status"]
+    B --> R["Action request on resource"]
+    R --> C["Permission and condition checker"]
     P --> C
     S --> C
-    C --> D["Cho phép trong phạm vi / yêu cầu thêm / từ chối"]
-    C --> L["Nhật ký quyết định được bảo vệ"]
+    C --> D["Allow within scope / require more / deny"]
+    C --> L["Protected decision log"]
 ~~~
 
-### 7.2. Đặc tả quyền minh họa
+### 7.2. Illustrative permission specification
 
-Ví dụ dưới đây là **cấu trúc dữ liệu minh họa**, không phải bằng chứng pháp lý, không phải mẫu hợp đồng và không thể dùng trực tiếp để kết luận quyền hợp lệ:
+The example below is an **illustrative data structure**, not legal proof, not a contract template, and cannot be used directly to conclude valid authority:
 
 ~~~yaml
 delegation_id: del_8f2c
@@ -281,11 +281,11 @@ allowed_channels:
 status: active
 ~~~
 
-Trong thiết kế thực tế, phải xác minh căn cứ bằng quy trình được phê duyệt, xử lý múi giờ/hiệu lực chính xác, ngăn sửa quyền không được phép và bảo vệ `evidence_ref`. Trường `status: active` trong ví dụ **không đủ** để cho phép yêu cầu nếu đã có thông tin hết hiệu lực hoặc điều kiện pháp lý khác.
+In real design, the basis must be verified via an approved process, timezones/validity handled accurately, unauthorized permission edits prevented, and `evidence_ref` protected. The `status: active` field in the example is **not sufficient** to allow a request if expiration info or other legal conditions apply.
 
-### 7.3. Kiểm tra tại thời điểm thao tác
+### 7.3. Checking at action time
 
-Đoạn mã giả giúp mô tả *những loại điều kiện cần kiểm tra*, không thay thế kiểm tra chính sách pháp lý:
+Pseudocode illustrates *the types of conditions to check*, not replacing legal policy checks:
 
 ~~~text
 function evaluateRepresentativeRequest(actor, subject, action, resource, now):
@@ -312,98 +312,98 @@ function evaluateRepresentativeRequest(actor, subject, action, resource, now):
     return AUTHORIZE_SCOPED_ACTION(resource)
 ~~~
 
-Bước kiểm tra **mục đích, quyền và điều kiện xử lý** là độc lập với việc chứng minh đại diện. Người đại diện có quyền gửi yêu cầu không có nghĩa mọi yêu cầu đều bắt buộc được chấp thuận.
+Checking **purpose, rights, and processing conditions** is independent of proving representation. A representative having authority to submit a request does not mean every request must automatically be approved.
 
-### 7.4. Kỹ thuật kiểm soát nên phối hợp
+### 7.4. Technical controls to combine
 
-- **Kiểm soát theo vai trò** (RBAC) xác định nhóm chức năng; **kiểm soát theo thuộc tính** (ABAC) xét thời gian, hành vi, tài nguyên; **kiểm soát theo quan hệ** (ReBAC) hỗ trợ quan hệ B đại diện A trong phạm vi nhất định.
-- Quyền phải được kiểm tra **phía máy chủ** cho từng thao tác và từng bản ghi; ẩn nút trên giao diện là chưa đủ.
-- Mỗi phiên cần thể hiện rõ “Đang thao tác thay mặt A” để tránh nhầm chủ thể.
-- Không đưa dữ liệu nhạy cảm hoặc tài liệu ủy quyền vào URL, log ứng dụng thông thường, công cụ phân tích không liên quan hoặc thông báo lỗi.
-- Với hành vi rủi ro cao, có thể áp dụng xác thực lại, xác minh bổ sung, tách người phê duyệt và kênh thông báo phù hợp.
-- Khi hết hạn hoặc thu hồi, phải vô hiệu hóa quyền truy cập còn tồn tại, liên kết chia sẻ, mã truy cập dài hạn và tác vụ đang chờ trong phạm vi khả thi/được yêu cầu.
-- Kiểm tra định kỳ quyền còn hiệu lực và phát hiện thao tác ngoài phạm vi.
+- **Role-based access control** (RBAC) defines functional groups; **attribute-based access control** (ABAC) evaluates time, action, resource; **relationship-based access control** (ReBAC) supports B representing A within a defined scope.
+- Permissions must be checked **server-side** for every action and every record; hiding UI buttons is insufficient.
+- Each session should clearly show “Acting on behalf of A” to avoid subject mix-ups.
+- Never put sensitive data or authorization documents into URLs, routine application logs, unrelated analytics tools, or error messages.
+- For high-risk actions, apply re-authentication, supplemental verification, separation of approvers, and suitable notification channels.
+- Upon expiry or revocation, invalidate lingering access, sharing links, long-lived tokens, and pending jobs where feasible/required.
+- Periodically review active permissions and detect out-of-scope actions.
 
-**Lưu ý kỹ thuật:** “người đang đăng nhập” và “người được dữ liệu mô tả” là hai trường khác nhau. Những lỗi chỉ kiểm tra `isLoggedIn == true` hoặc chỉ so sánh một `account_id` có thể khiến đại diện truy cập nhầm người, hoặc khiến người dùng A truy cập dữ liệu của B bằng cách thay mã tham chiếu.
+**Technical note:** “logged-in user” and “person described by the data” are two distinct fields. Bugs that only check `isLoggedIn == true` or compare a single `account_id` can let a representative access the wrong person, or let user A access B's data by swapping a reference ID.
 
-## 8. Thu hồi, hết hạn và thay đổi tư cách đại diện
+## 8. Revocation, expiration, and changes in representative status
 
-Quyền đại diện có thể chấm dứt theo ủy quyền, thời hạn, sự thay đổi căn cứ pháp lý hoặc sự kiện khác được luật áp dụng công nhận. Cần quản lý **trạng thái hiện tại**, không chỉ lưu bản tài liệu từng được phê duyệt.
+Representation authority can end per authorization terms, time limits, changes in legal grounds, or other events recognized by applicable law. Manage **current state**, not merely storing a once-approved document.
 
-Một vòng đời minh họa:
+An illustrative lifecycle:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Pending: Gửi đề nghị
-    Pending --> Active: Xác minh hợp lệ
-    Pending --> Rejected: Không đủ căn cứ
-    Active --> Expired: Hết thời hạn
-    Active --> Revoked: Thu hồi / chấm dứt hợp lệ
-    Active --> Suspended: Cần xác minh lại / có tranh chấp
-    Suspended --> Active: Xác minh lại đạt
-    Suspended --> Revoked: Xác nhận chấm dứt
+    [*] --> Pending: Submit proposal
+    Pending --> Active: Verified valid
+    Pending --> Rejected: Insufficient basis
+    Active --> Expired: Period ended
+    Active --> Revoked: Valid revocation / termination
+    Active --> Suspended: Needs re-verification / dispute
+    Suspended --> Active: Re-verification passed
+    Suspended --> Revoked: Confirmed termination
     Rejected --> [*]
     Expired --> [*]
     Revoked --> [*]
 ~~~
 
-Một số nguyên tắc vận hành:
+Operational principles:
 
-1. **Đăng ký và phê duyệt:** ghi nhận phạm vi, hiệu lực, cách xác minh, thông tin liên hệ và kênh thực hiện.
-2. **Thay đổi phạm vi:** yêu cầu quyền mới cần có căn cứ mới hoặc xác minh lại; không tự mở rộng từ việc đã được chấp nhận một lần.
-3. **Thu hồi/chấm dứt:** áp dụng đến cổng người dùng, API, token, lịch xuất dữ liệu và người nhận nội bộ có liên quan.
-4. **Tranh chấp:** có trạng thái chờ xác minh; hạn chế hành động có thể gây hại trong khi vẫn bảo đảm quyền hợp lệ của các bên.
-5. **Lưu dấu vết:** lưu kết quả quyết định và bằng chứng cần thiết trong thời hạn phù hợp; giới hạn truy cập hồ sơ đã hết hiệu lực.
-6. **Xem xét hành động quá khứ:** việc thu hồi không tự động làm các hành động trước đây trở thành trái phép; cần đánh giá theo thời điểm, căn cứ và yêu cầu cụ thể. Hành động mới phải tuân trạng thái mới.
+1. **Registration and approval:** record scope, validity, verification method, contact info, and execution channels.
+2. **Scope changes:** new permission requests need a new basis or re-verification; never auto-expand from a prior approval.
+3. **Revocation / termination:** propagate to user portals, APIs, tokens, scheduled exports, and relevant internal recipients.
+4. **Disputes:** have a pending-verification state; restrict potentially harmful actions while safeguarding valid rights of parties.
+5. **Audit trail:** keep decision outcomes and needed evidence for an appropriate period; restrict access to expired records.
+6. **Reviewing past actions:** revocation does not automatically make prior actions unlawful; evaluate by timestamp, basis, and specific request. New actions must obey the new state.
 
-Khi chủ thể dữ liệu trực tiếp gửi yêu cầu mâu thuẫn với yêu cầu của người đại diện, không nên giải quyết bằng quy tắc “ai gửi trước” hoặc “ai đang có mật khẩu”. Cần xác định quyền tự quyết, căn cứ đại diện, giới hạn pháp lý và rủi ro đối với cá nhân; nếu cần, chuyển người phụ trách phù hợp xử lý.
+When the data subject directly submits a request conflicting with a representative's request, do not resolve it via “whoever submitted first” or “whoever has the password”. Determine autonomy rights, representation basis, legal limits, and risk to the individual; if needed, escalate to the appropriate owner.
 
-## 9. Bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu đại diện
+## 9. Protecting privacy across the entire representation data lifecycle
 
-Bản thân quá trình xác minh ủy quyền tạo ra **dữ liệu cá nhân mới** của cả người đại diện và người được đại diện: danh tính, mối quan hệ, chứng cứ pháp lý, lịch sử yêu cầu và kết quả xác minh. Do đó, không thể chỉ bảo vệ dữ liệu của chủ thể mà bỏ qua hồ sơ đại diện.
+The authorization verification process itself creates **new personal data** for both the representative and the represented person: identity, relationship, legal evidence, request history, and verification outcomes. Thus, one cannot protect only the subject's data while neglecting representation records.
 
-| Giai đoạn | Câu hỏi quyền riêng tư | Biện pháp |
-| --- | --- | --- |
-| **Xác định mục đích** | Thu bằng chứng để xác minh hành vi nào? | Giới hạn mục đích xác minh và thực hiện yêu cầu; không dùng hồ sơ ủy quyền cho tiếp thị hoặc phân tích hành vi nếu không có căn cứ phù hợp. |
-| **Thu thập** | Có cần toàn bộ tài liệu gốc hay chỉ cần phần chứng minh hiệu lực? | Thu tối thiểu, cho phép che trường không liên quan khi phù hợp, dùng kênh an toàn. |
-| **Thông báo** | Ai cần được biết về dữ liệu được thu và cách dùng? | Cung cấp thông báo rõ ràng cho chủ thể dữ liệu và người đại diện theo phạm vi áp dụng; giải thích quy trình quyền. |
-| **Xác minh** | Làm sao tránh giả mạo mà không thu quá mức? | Áp dụng mức xác minh theo rủi ro, tách thông tin chứng minh khỏi quyền thao tác thường ngày. |
-| **Sử dụng** | Dữ liệu có được xử lý đúng hành vi đã được cho phép? | Kiểm tra phạm vi/tình trạng tại thời điểm sử dụng, giới hạn dữ liệu trả về. |
-| **Chia sẻ** | Kết quả được gửi cho ai? | Xác định đúng người nhận và kênh, che dữ liệu của người khác, không tự chuyển quyền nhận cho bên thứ ba. |
-| **Lưu giữ** | Chứng cứ và nhật ký còn cần bao lâu? | Có lịch giữ riêng cho yêu cầu, chứng cứ, bản xuất và nhật ký; phân quyền truy cập. |
-| **Thu hồi/xóa** | Khi hết quyền, còn đường truy cập hoặc bản sao nào? | Vô hiệu quyền và liên kết; xử lý tài liệu/bản sao khi hết căn cứ giữ, theo ngoại lệ hợp lệ. |
-| **Đánh giá** | Quy trình có tạo rủi ro cho trẻ em hoặc người yếu thế không? | Thực hiện đánh giá tác động phù hợp, kiểm tra định kỳ, sửa điểm yếu. |
+| Stage | Privacy question | Measures |
+|---|---|---|
+| **Purpose specification** | For which action is verification evidence collected? | Limit purpose to verifying and fulfilling requests; do not use authorization files for marketing or behavioral analytics without an appropriate basis. |
+| **Collection** | Is the full original document needed, or only the part proving validity? | Collect minimally, allow redacting unrelated fields when suitable, use secure channels. |
+| **Notice** | Who needs to know about collected data and its use? | Provide clear notices to the data subject and representative per applicable scope; explain rights workflows. |
+| **Verification** | How to prevent impersonation without over-collecting? | Apply risk-based verification; separate proof info from everyday operational permissions. |
+| **Use** | Is data processed strictly for authorized actions? | Check scope/status at usage time; limit returned data. |
+| **Sharing** | To whom are outcomes sent? | Verify right recipient and channel, redact others' data, do not auto-forward receipt rights to third parties. |
+| **Retention** | How long are evidence and logs still needed? | Have separate retention schedules for requests, evidence, exports, and logs; control access permissions. |
+| **Revocation / deletion** | When authority ends, what access paths or copies remain? | Invalidate permissions and links; dispose of documents/copies once retention grounds expire, subject to valid exceptions. |
+| **Assessment** | Does the workflow pose risks to children or vulnerable people? | Conduct appropriate impact assessments, periodic checks, and fix weaknesses. |
 
-Đừng dùng yêu cầu “giữ lịch sử để kiểm toán” làm lý do mặc định lưu **toàn bộ bản chụp giấy tờ không thời hạn**. Nhật ký quyết định có thể cần thiết, nhưng tài liệu gốc, dữ liệu nhạy cảm và tệp đính kèm phải có đánh giá riêng về sự cần thiết và lịch lưu.
+Do not use “keeping history for audit” as an excuse to store **full ID document scans indefinitely**. Decision logs may be necessary, but original documents, sensitive data, and attachments require separate necessity and retention reviews.
 
-## 10. Ví dụ xuyên suốt: phụ huynh đề nghị xem dữ liệu học tập của trẻ
+## 10. End-to-end example: parent requesting to view a child's learning data
 
-Một nền tảng giáo dục có dữ liệu tiến độ, điểm kiểm tra, trao đổi với trợ giảng và phiếu phản hồi học tập. Một người liên hệ tự giới thiệu là phụ huynh của học viên M, muốn tải “toàn bộ hồ sơ” về máy.
+An educational platform stores progress, quiz scores, TA conversations, and learning feedback forms. A contact introduces themselves as learner M's parent and wants to download the “entire file” to their device.
 
-### 10.1. Phân tích yêu cầu
+### 10.1. Request analysis
 
-Trước hết, hệ thống cần phân biệt:
+First, the system must distinguish:
 
-- **Mục đích:** hỗ trợ việc học của M, nhận kết quả học tập hoặc giải quyết một lỗi cụ thể?
-- **Danh tính người gửi:** người gửi đã được xác minh như thế nào?
-- **Căn cứ đại diện:** vai trò phụ huynh/người giám hộ có được công nhận và còn hiệu lực cho hành động này theo luật áp dụng không?
-- **Phạm vi dữ liệu:** chỉ tiến độ và kết quả hay cả trao đổi riêng tư, thông tin nhạy cảm, dữ liệu của bạn học?
-- **Lợi ích và quyền của M:** có giới hạn theo tuổi, hoàn cảnh, sự an toàn, quyền riêng tư hoặc cơ chế M được biết/tham gia không?
-- **Kênh trả kết quả:** có thể cung cấp thông tin giới hạn trong cổng đã xác thực thay vì gửi file không kiểm soát qua email không?
+- **Purpose:** supporting M's learning, obtaining academic results, or resolving a specific error?
+- **Sender identity:** how has the sender been verified?
+- **Representation basis:** is the parent/guardian role recognized and still valid for this action under applicable law?
+- **Data scope:** only progress and scores, or also private conversations, sensitive info, and classmates' data?
+- **M's interests and rights:** are there limits by age, circumstances, safety, privacy, or mechanisms for M to know/participate?
+- **Delivery channel:** can limited info be provided inside an authenticated portal instead of emailing uncontrolled files?
 
-### 10.2. Các lựa chọn xử lý
+### 10.2. Handling options
 
-| Yêu cầu cụ thể | Phương án xem xét |
-| --- | --- |
-| “Xin hướng dẫn cách nhận bảng tổng kết học tập.” | Cung cấp hướng dẫn công khai; không cần tiết lộ dữ liệu của M. |
-| “Xin xem các bài đã hoàn thành của M.” | Kiểm tra tư cách và phạm vi; nếu đủ điều kiện, chỉ cung cấp trường liên quan trên kênh an toàn. |
-| “Xin xem toàn bộ trao đổi riêng tư của M với trợ giảng.” | Đánh giá riêng quyền của M, tính nhạy cảm, dữ liệu của người khác và giới hạn pháp lý; không tự gộp vào quyền xem tiến độ. |
-| “Xin thay M đồng ý gửi dữ liệu cho công ty quảng cáo.” | Kiểm tra thẩm quyền đối với **mục đích xử lý mới**, căn cứ xử lý, minh bạch và quyền của M; không suy quyền từ vai trò phụ huynh. |
-| “Xin xóa mọi thông tin của M ngay lập tức.” | Xem xét điều kiện yêu cầu, ngoại lệ lưu giữ, quyền đại diện và hệ quả dữ liệu; không hứa xóa vô điều kiện. |
+| Specific request | Option to consider |
+|---|---|
+| “Please send instructions on getting the learning summary.” | Provide public guidance; no need to disclose M's data. |
+| “Please let me view M's completed lessons.” | Verify status and scope; if eligible, provide only relevant fields over a secure channel. |
+| “Please let me view all of M's private chats with TAs.” | Separately assess M's rights, sensitivity, others' data, and legal limits; do not auto-bundle into progress-viewing rights. |
+| “Please let me consent on M's behalf to send data to an ad company.” | Verify authority for the **new processing purpose**, basis, transparency, and M's rights; do not infer power from parental status. |
+| “Please delete all of M's information immediately.” | Review request eligibility, retention exceptions, representation authority, and data impact; do not promise unconditional deletion. |
 
-### 10.3. Dữ liệu trả về theo mức tối thiểu
+### 10.3. Minimal returned data
 
-Nếu chỉ có căn cứ và nhu cầu xem **tổng kết tiến độ**, một dữ liệu trả về minh họa có thể là:
+If grounds and need exist solely to view a **progress summary**, an illustrative response payload might be:
 
 ~~~json
 {
@@ -415,150 +415,150 @@ Nếu chỉ có căn cứ và nhu cầu xem **tổng kết tiến độ**, một
 }
 ~~~
 
-Không cần tự động kèm toàn bộ log truy cập, nội dung nhắn tin, định vị hoặc hồ sơ của học viên khác. Việc chọn trường trả về vẫn phải căn cứ đúng phạm vi và điều kiện pháp lý đã xác minh, thay vì mặc định bản tổng kết luôn được tiết lộ.
+There is no need to automatically attach all access logs, chat messages, location, or other learners' records. Choosing returned fields must still follow verified scope and legal conditions, rather than assuming a summary is always disclosable.
 
-### 10.4. Nếu tư cách đại diện thay đổi?
+### 10.4. What if representative status changes?
 
-Giả sử sau khi phê duyệt, tổ chức nhận được thông tin có căn cứ rằng quyền đại diện đã thay đổi hoặc có tranh chấp. Hệ thống cần có cách **tạm ngừng hành động rủi ro**, xác minh tình trạng hiện tại, cập nhật phạm vi, hủy những liên kết chia sẻ không còn phù hợp và ghi nhận kết quả.
+Suppose after approval, the organization receives grounded notice that representation authority changed or is disputed. The system needs a way to **pause risky actions**, verify current status, update scope, invalidate stale sharing links, and log the outcome.
 
-Không nên tiếp tục cho truy cập chỉ vì người này từng nhận bảng tổng kết. Đồng thời, không tự phán đoán tính hợp lệ của tranh chấp từ một tin nhắn một chiều; cần quy trình xem xét với chứng cứ và người phụ trách thích hợp.
+Do not keep granting access merely because this person previously received summaries. Simultaneously, do not unilaterally judge a dispute's validity from a one-sided message; use a review workflow with evidence and an appropriate owner.
 
-## 11. Ví dụ thứ hai: học viên trưởng thành ủy quyền nhận chứng chỉ
+## 11. Second example: adult learner authorizing certificate pickup
 
-Học viên A trưởng thành muốn người B hỗ trợ thủ tục nhận bản sao chứng chỉ do A đang ở xa.
+Adult learner A wants person B to assist in obtaining a certificate copy because A is away.
 
-Một cách thiết kế quyền tối thiểu:
+A least-privilege permission design:
 
-1. A xác thực với nền tảng bằng phương thức phù hợp.
-2. A lập yêu cầu ủy quyền B **nhận một bản sao chứng chỉ cụ thể**, xác định thời hạn ngắn và kênh nhận.
-3. Hệ thống xác minh B, ghi nhận căn cứ và phạm vi, gửi thông báo hoặc tạo cơ chế kiểm tra cho A khi an toàn và phù hợp.
-4. B nhận đúng tài liệu được cho phép qua cổng an toàn; không có quyền xem kết quả chi tiết, xóa tài khoản hoặc đồng ý xử lý dữ liệu cho mục đích khác.
-5. Sau khi hết hạn hoặc bị thu hồi, quyền truy cập của B bị vô hiệu; chứng cứ và nhật ký được xử lý theo lịch lưu giữ.
+1. A authenticates with the platform using an appropriate method.
+2. A creates an authorization request for B to **receive one specific certificate copy**, setting a short validity window and delivery channel.
+3. The system verifies B, logs basis and scope, and notifies or provides a check mechanism to A when safe and appropriate.
+4. B receives the exact permitted document via a secure portal; B has no right to view detailed scores, delete the account, or consent to data processing for other purposes.
+5. Upon expiry or revocation, B's access is disabled; evidence and logs are handled per the retention schedule.
 
-Điều quan trọng là **không chia sẻ mật khẩu của A cho B**. Hệ thống cần cơ chế ủy quyền riêng, phân biệt tài khoản của người thao tác với người sở hữu dữ liệu, để có thể thu hồi và truy vết.
+Crucially, **do not share A's password with B**. The system needs a separate delegation mechanism distinguishing the actor's account from the data owner so access can be revoked and traced.
 
-Một thông báo xác nhận rõ ràng cho A có thể là:
+A clear confirmation notice to A could read:
 
-> “Bạn đang cho phép B nhận bản sao chứng chỉ của khóa học X qua cổng an toàn, có hiệu lực đến ngày được ghi tại bước xác nhận. Việc ủy quyền này không bao gồm xem các hồ sơ khác, thay đổi lựa chọn riêng tư hoặc xóa tài khoản. Bạn có thể xem và thu hồi quyền tại trang quản lý ủy quyền, tùy các điều kiện áp dụng.”
+> “You are allowing B to receive a copy of your certificate for Course X via the secure portal, valid until the date shown at confirmation. This authorization does not include viewing other records, changing privacy preferences, or deleting your account. You can view and revoke permissions on the authorizations management page, subject to applicable conditions.”
 
-Đây là **mẫu minh họa**, chỉ được sử dụng khi phản ánh chính xác chức năng thực tế và yêu cầu pháp lý liên quan.
+This is an **illustrative template**, used only when accurately reflecting actual functionality and relevant legal requirements.
 
-## 12. Các rủi ro bảo mật và quyền riêng tư thường gặp
+## 12. Common security and privacy risks
 
-### 12.1. Giả mạo hoặc lừa đảo trong yêu cầu đại diện
+### 12.1. Impersonation or fraud in representation requests
 
-Kẻ tấn công có thể giả làm người thân, gửi tài liệu bị chỉnh sửa hoặc chiếm kênh liên hệ để nhận bản sao dữ liệu.
+Attackers may pose as relatives, submit altered documents, or hijack contact channels to obtain data copies.
 
-**Kiểm soát:** xác minh theo mức rủi ro; kênh đối chiếu độc lập khi phù hợp; kiểm tra hiệu lực chứng cứ; xác thực bổ sung trước xuất dữ liệu nhạy cảm; phân tách nhiệm vụ với trường hợp phức tạp.
+**Controls:** risk-based verification; independent cross-check channels when appropriate; validating evidence authenticity; step-up authentication before exporting sensitive data; separation of duties for complex cases.
 
-### 12.2. Quyền quá rộng hoặc dùng lại cho mục đích khác
+### 12.2. Over-broad permissions or reuse for other purposes
 
-Một quyền “xem tiến độ” bị tái sử dụng thành “xem mọi hồ sơ”, hoặc quyền nhận tài liệu được dùng để chấp nhận tiếp thị.
+A “view progress” permission gets reused to “view all records”, or document pickup rights get used to accept marketing.
 
-**Kiểm soát:** mô hình quyền theo **hành động + nhóm dữ liệu + mục đích + thời hạn**; chặn mặc định khi không có điều kiện phù hợp; kiểm tra quyền tại API và bộ xử lý nền.
+**Controls:** model permissions by **action + data group + purpose + duration**; deny by default when conditions fail; enforce permission checks in APIs and background workers.
 
-### 12.3. Quyền đã hết hiệu lực nhưng phiên còn mở
+### 12.3. Expired authority with still-open sessions
 
-Đường dẫn tải dữ liệu, token, kết nối đối tác hoặc tác vụ xuất file có thể tiếp tục hoạt động sau khi thu hồi.
+Download links, tokens, partner connections, or export jobs may keep running after revocation.
 
-**Kiểm soát:** kiểm tra trạng thái quyền tại thời điểm sử dụng, hạn sử dụng ngắn và khả năng thu hồi liên kết; xử lý các tác vụ đã xếp hàng và kiểm tra bản xuất còn lưu.
+**Controls:** check authority status at usage time, short expirations and revocable links; handle queued jobs and inspect stored exports.
 
-### 12.4. Xử lý yêu cầu liên quan đến trẻ em bằng quy tắc quá đơn giản
+### 12.4. Handling child-related requests with overly simplistic rules
 
-Ví dụ: hệ thống cấp toàn quyền xem mọi tin nhắn cho bất kỳ ai chọn vai trò “cha/mẹ” trong biểu mẫu.
+For example: granting full read access to all messages to anyone selecting “parent” on a form.
 
-**Kiểm soát:** phân loại loại dữ liệu, xác minh căn cứ theo ngữ cảnh, cân nhắc lợi ích và quyền của trẻ, cơ chế chuyển người phụ trách khi có xung đột hoặc thông tin nhạy cảm.
+**Controls:** classify data types, verify basis by context, consider the child's interests and rights, escalation workflow for conflicts or sensitive info.
 
-### 12.5. Rò rỉ từ hồ sơ chứng minh thẩm quyền
+### 12.5. Leaks from authority-proof files
 
-Bản chụp giấy tờ chứng minh quan hệ có thể chứa số định danh, địa chỉ và thông tin của người thứ ba.
+Scans of relationship documents may contain ID numbers, addresses, and third-party info.
 
-**Kiểm soát:** cổng tải lên an toàn, giới hạn loại tài liệu, che phần không cần, phân quyền riêng, không đưa vào log/đính kèm email phổ biến, lịch xóa rõ ràng.
+**Controls:** secure upload portal, restrict file types, redact unneeded sections, dedicated permissions, keep out of routine logs/common email attachments, clear deletion schedule.
 
-### 12.6. Nhầm lẫn người thực hiện và chủ thể dữ liệu trong nhật ký
+### 12.6. Mixing up actor and data subject in logs
 
-Nếu log chỉ ghi “A tải dữ liệu” trong khi thực tế B thực hiện thay A, hệ thống không thể chứng minh ai đã nhận dữ liệu hoặc xử lý tranh chấp.
+If logs only record “A downloaded data” when B actually acted for A, the system cannot prove who received the data or resolve disputes.
 
-**Kiểm soát:** nhật ký lưu **actor, subject, action, resource scope, authority reference, time, decision** ở mức cần thiết; giữ bí mật nhật ký và xác định thời hạn lưu.
+**Controls:** logs record **actor, subject, action, resource scope, authority reference, time, decision** at necessary detail; keep logs confidential and define retention periods.
 
-## 13. Khi nào cần đánh giá tác động quyền riêng tư?
+## 13. When is a privacy impact assessment needed?
 
-Một chức năng ủy quyền đơn giản, phạm vi nhỏ vẫn cần quản lý rủi ro. Đặc biệt nên xem xét **đánh giá tác động quyền riêng tư** (PIA/DPIA theo khung áp dụng) khi hệ thống:
+Even a simple, small-scope delegation feature needs risk management. Especially consider a **privacy impact assessment** (PIA/DPIA under the applicable framework) when the system:
 
-- Cho người đại diện xem hoặc xuất dữ liệu nhạy cảm, hồ sơ trẻ em hoặc nhiều dữ liệu liên kết.
-- Cho phép nhiều cấp ủy quyền, ủy quyền lại hoặc kết nối đối tác.
-- Cho phép đại diện thực hiện hành vi có tác động lớn như xóa tài khoản, thay đổi lựa chọn riêng tư hoặc đưa ra quyết định liên quan đến quyền lợi.
-- Xác minh qua giấy tờ nhận dạng, sinh trắc học hoặc thông tin quan hệ cá nhân.
-- Xử lý yêu cầu tại nhiều hệ thống/địa bàn, khó đồng bộ trạng thái thu hồi hoặc xóa.
-- Có xung đột giữa nhiều người cùng khẳng định quyền đại diện hoặc rủi ro đối với cá nhân cần bảo vệ đặc biệt.
+- Lets representatives view or export sensitive data, children's records, or extensive linked data.
+- Allows multi-level delegation, sub-delegation, or partner connections.
+- Lets representatives execute high-impact actions like account deletion, changing privacy choices, or making entitlement-affecting decisions.
+- Verifies via ID documents, biometrics, or personal relationship details.
+- Handles requests across multiple systems/jurisdictions, making revocation or deletion status hard to sync.
+- Involves conflicts among multiple people claiming representation or risks to individuals needing special protection.
 
-Một bản đánh giá hữu ích nên trả lời: mục đích và tính cần thiết; dữ liệu và người có liên quan; rủi ro giả mạo, tiết lộ, cưỡng ép và sử dụng vượt phạm vi; tác động có thể xảy ra; biện pháp giảm thiểu; chủ sở hữu rủi ro; cách theo dõi và điều kiện phát hành. Ngưỡng bắt buộc, thời hạn và thủ tục chính thức phụ thuộc quy định áp dụng.
+A useful assessment should answer: purpose and necessity; data and people involved; risks of impersonation, exposure, coercion, and scope creep; potential impacts; mitigations; risk owner; monitoring method; and release criteria. Mandatory thresholds, timelines, and formal procedures depend on applicable regulations.
 
-**Đánh giá tác động không thay thế kiểm tra từng yêu cầu.** Một chức năng đã được chấp thuận ở cấp sản phẩm vẫn phải kiểm tra thẩm quyền cụ thể khi B yêu cầu dữ liệu của A.
+**An impact assessment does not replace per-request verification.** A feature approved at the product level must still verify specific authority when B requests A's data.
 
-## 14. Tình huống luyện tập
+## 14. Practice scenarios
 
-### Tình huống 1 — Người thân yêu cầu bản sao dữ liệu
+### Scenario 1 — A relative requests a data copy
 
-Chị của học viên A liên hệ bộ phận hỗ trợ, nói A đang bận nên chị cần tải toàn bộ lịch sử học. Chị biết ngày sinh và email của A nhưng không cung cấp được căn cứ đại diện hay ủy quyền phù hợp.
+Learner A's sister contacts support, saying A is busy so she needs to download the entire learning history. She knows A's birth date and email but provides no valid representation or authorization basis.
 
-**Câu hỏi:** Có nên gửi bản sao dữ liệu không?
+**Question:** Should the data copy be sent?
 
-**Gợi ý trả lời:** Chưa đủ căn cứ. Biết thông tin cá nhân của A và có quan hệ gia đình không chứng minh quyền nhận dữ liệu. Có thể hướng dẫn A trực tiếp thực hiện hoặc cấp ủy quyền hợp lệ, chọn cách xác minh cân xứng. Không tiết lộ dữ liệu trước khi kiểm tra.
+**Suggested answer:** Insufficient grounds. Knowing A's personal details and having a family relationship do not prove the right to receive data. Guide A to act directly or grant valid authorization, choosing proportionate verification. Do not disclose data before checking.
 
-### Tình huống 2 — Ủy quyền nhận chứng chỉ bị mở rộng
+### Scenario 2 — Authorization to pick up a certificate is expanded
 
-A ủy quyền B nhận chứng chỉ khóa X. B sau đó đề nghị xóa mọi lịch sử học của A và tắt thông báo riêng tư của A.
+A authorizes B to pick up Course X's certificate. B later asks to delete all of A's learning history and turn off A's privacy notifications.
 
-**Câu hỏi:** Ủy quyền ban đầu có đủ không?
+**Question:** Is the initial authorization enough?
 
-**Gợi ý trả lời:** Không. Phạm vi “nhận chứng chỉ khóa X” không tự bao gồm quyền yêu cầu xóa dữ liệu hoặc thay đổi lựa chọn. Cần xem xét căn cứ và thẩm quyền riêng cho hành vi mới, cùng điều kiện áp dụng của từng quyền.
+**Suggested answer:** No. The scope “pick up Course X's certificate” does not include authority to request data deletion or change preferences. Assess separate basis and authority for the new action, alongside eligibility conditions of each right.
 
-### Tình huống 3 — Quyền đại diện từng hợp lệ nhưng đã thay đổi
+### Scenario 3 — Formerly valid representation authority has changed
 
-Một người giám hộ từng có quyền xem hồ sơ học tập. Sau thay đổi tình trạng pháp lý, người này vẫn đăng nhập vào cổng cũ và xuất dữ liệu của chủ thể.
+A guardian previously had permission to view academic records. After a change in legal status, this person still logs into the old portal and exports the subject's data.
 
-**Câu hỏi:** Thiếu kiểm soát nào?
+**Question:** Which control is missing?
 
-**Gợi ý trả lời:** Hệ thống chỉ kiểm tra tư cách tại thời điểm cấp quyền, chưa quản lý hiệu lực và trạng thái thay đổi. Cần cơ chế cập nhật, xác minh lại, chặn truy cập đã hết căn cứ, xử lý token/liên kết và ghi nhận sự cố nếu có.
+**Suggested answer:** The system checked status only at grant time and failed to manage ongoing validity and state changes. Add mechanisms to update, re-verify, block access lacking basis, invalidate tokens/links, and log incidents if any.
 
-### Tình huống 4 — Hỗ trợ thao tác khác với đại diện
+### Scenario 4 — Operational assistance differs from representation
 
-Học viên C cần người D giúp điền biểu mẫu vì không quen công nghệ. D muốn nhận luôn bản sao mọi hồ sơ qua email cá nhân.
+Learner C needs person D's help filling out a form due to unfamiliarity with tech. D asks to also receive copies of all records via personal email.
 
-**Câu hỏi:** Từ vai trò hỗ trợ có thể suy ra quyền nhận dữ liệu không?
+**Question:** Can a right to receive data be inferred from an assistance role?
 
-**Gợi ý trả lời:** Không. Có thể hỗ trợ C thao tác trong phạm vi được phép, nhưng việc gửi bản sao cho D là hoạt động tiết lộ dữ liệu riêng, cần căn cứ và phạm vi hợp lệ. Có thể ưu tiên gửi kết quả trực tiếp cho C qua kênh an toàn.
+**Suggested answer:** No. Assistance in operating may proceed within permitted scope, but sending copies to D is a separate data disclosure requiring valid basis and scope. Prioritize sending outcomes directly to C over a secure channel.
 
-### Tình huống 5 — Đại diện trẻ em và dữ liệu của người thứ ba
+### Scenario 5 — Child's representative and third-party data
 
-Một phụ huynh có căn cứ phù hợp để nhận bản tổng kết học tập của trẻ, nhưng yêu cầu xuất cả nhóm trò chuyện có thông tin của nhiều học sinh khác.
+A parent has valid grounds to receive a child's learning summary, yet demands exporting a group chat containing info of many other students.
 
-**Câu hỏi:** Có thể trả toàn bộ tệp không?
+**Question:** Can the whole file be returned?
 
-**Gợi ý trả lời:** Không mặc định. Cần xác định phạm vi quyền đối với dữ liệu của trẻ và các giới hạn liên quan; thông tin của người khác phải được đánh giá và che/tách khi phù hợp. Bản tổng kết đáp ứng mục đích có thể là lựa chọn ít xâm lấn hơn.
+**Suggested answer:** Not by default. Determine the scope of rights over the child's data and related limits; others' info must be evaluated and redacted/separated when appropriate. A summary meeting the purpose may be a less intrusive option.
 
-## 15. Danh sách kiểm tra trước khi triển khai
+## 15. Pre-deployment checklist
 
-Đối với một quy trình hoặc tính năng cho phép người khác hành động thay chủ thể dữ liệu, nhóm phát triển có thể dùng danh sách sau:
+For a workflow or feature allowing others to act on behalf of a data subject, the development team can use this list:
 
-- [ ] Đã xác định rõ **actor** và **subject**, không nhập nhằng với chủ tài khoản hoặc người thanh toán.
-- [ ] Đã phân biệt đại diện theo pháp luật, đại diện theo ủy quyền và người chỉ hỗ trợ thao tác.
-- [ ] Có cách kiểm tra danh tính và căn cứ thẩm quyền theo mức rủi ro, không thu giấy tờ quá mức cần thiết.
-- [ ] Quyền được mô tả theo **hành động, loại dữ liệu, mục đích, thời hạn và điều kiện**.
-- [ ] Việc tiếp nhận quyền đại diện không tự động trở thành đồng ý cho mục đích xử lý khác.
-- [ ] Có quy trình riêng cho trẻ em, trường hợp cần bảo vệ đặc biệt, tranh chấp thẩm quyền và hồ sơ nhiều chủ thể.
-- [ ] Có kiểm tra phía máy chủ tại thời điểm hành động, có khả năng hết hạn, thu hồi và xác minh lại.
-- [ ] Có cơ chế cung cấp kết quả an toàn, giới hạn bản xuất và che thông tin của người khác.
-- [ ] Thông báo quyền riêng tư nêu rõ việc thu và sử dụng bằng chứng đại diện, quyền áp dụng và kênh liên hệ.
-- [ ] Có lịch lưu giữ và xóa riêng cho chứng cứ, kết quả xử lý, nhật ký, bản xuất và bản sao lưu.
-- [ ] Nhật ký đủ truy vết người thao tác, người được đại diện và căn cứ xử lý mà không chứa dữ liệu nhạy cảm không cần thiết.
-- [ ] Đã đánh giá tác động quyền riêng tư ở mức phù hợp và xác định người chịu trách nhiệm xử lý ngoại lệ.
+- [ ] Clearly identified **actor** and **subject**, without conflating with account owner or payer.
+- [ ] Distinguished legal representation, authorized representation, and operational-assistance helpers.
+- [ ] Provided risk-based verification of identity and authority basis without over-collecting documents.
+- [ ] Described permissions by **action, data category, purpose, duration, and conditions**.
+- [ ] Ensured accepting representation does not automatically become consent for another processing purpose.
+- [ ] Established dedicated flows for children, special-protection cases, authority disputes, and multi-subject records.
+- [ ] Enforced server-side checks at action time, supporting expiration, revocation, and re-verification.
+- [ ] Built secure result delivery, limited exports, and redaction of others' info.
+- [ ] Updated privacy notices explaining collection and use of representation evidence, applicable rights, and contact channels.
+- [ ] Set separate retention and deletion schedules for evidence, processing results, logs, exports, and backups.
+- [ ] Ensured logs trace actor, represented subject, and processing basis without unnecessary sensitive data.
+- [ ] Conducted a proportionate privacy impact assessment and assigned an exception-handling owner.
 
-## 16. Ghi nhớ
+## 16. Key takeaways
 
-**Người đại diện theo pháp luật** thực hiện hành vi trong phạm vi thẩm quyền được pháp luật công nhận; **người đại diện theo ủy quyền/người được ủy quyền** thực hiện những hành vi nằm trong ủy quyền hợp lệ. Người thân, nhân viên có quyền nghiệp vụ và người hỗ trợ thao tác không tự động có quyền đại diện cho chủ thể dữ liệu.
+**Legal representatives** act within authority recognized by law; **authorized representatives / authorized persons** perform actions within valid authorization. Relatives, employees with operational permissions, and technical helpers do not automatically hold authority to represent a data subject.
 
-Muốn giải quyết đúng một yêu cầu, tổ chức phải kiểm tra **danh tính — căn cứ — phạm vi — hiệu lực**, rồi xét thêm **điều kiện pháp lý và quyền riêng tư** của hành động cụ thể. Cách tiếp cận **Privacy by Design** đòi hỏi giới hạn dữ liệu được cung cấp, minh bạch về quá trình xác minh, quản lý chia sẻ, xử lý thu hồi, lưu giữ và xóa cả hồ sơ ủy quyền.
+To resolve a request properly, an organization must check **identity — basis — scope — validity**, then examine **legal and privacy conditions** of the specific action. A **Privacy by Design** approach requires limiting provided data, transparency on verification, sharing controls, handling revocation, and retaining/deleting authorization records too.
 
-**Bảo vệ quyền riêng tư vừa là cho phép chủ thể dữ liệu thực hiện quyền qua cơ chế đại diện phù hợp, vừa là ngăn người không có thẩm quyền sử dụng cơ chế đó để tiếp cận hoặc thay đổi dữ liệu của người khác.**
+**Protecting privacy means both enabling data subjects to exercise rights through appropriate representation mechanisms and preventing unauthorized people from abusing those mechanisms to access or alter another person's data.**

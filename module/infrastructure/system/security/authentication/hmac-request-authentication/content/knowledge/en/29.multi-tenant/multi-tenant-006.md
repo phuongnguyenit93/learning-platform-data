@@ -1,15 +1,15 @@
-# Tenant rotation
+# Tenant Rotation
 
-## 1. Tenant rotation trong hệ thống HMAC là gì?
+## 1. What Is Tenant Rotation in an HMAC System?
 
-Một nền tảng API **multi-tenant** có thể phục vụ nhiều tổ chức độc lập trên cùng cụm gateway, verifier, database và secret manager. Mỗi tenant có thể đăng ký **nhiều client applications**; từng application ký HTTP request bằng **shared secret của riêng credential**.
+A **multi-tenant** API platform can serve many independent organizations on the same gateway cluster, verifiers, databases, and secret manager. Each tenant can register **multiple client applications**; each application signs HTTP requests with **its credential's own shared secret**.
 
-**Tenant rotation** là quy trình **thay/thu hồi các HMAC credential thuộc một tenant theo chính sách tập trung**, đồng thời giữ nguyên keysets và quyền của những tenant không nằm trong phạm vi chiến dịch.
+**Tenant rotation** is the process of **replacing or revoking HMAC credentials belonging to a single tenant under a centralized policy**, while leaving keysets and permissions of tenants outside the campaign untouched.
 
 ```text
-Nền tảng HMAC API
+HMAC API Platform
 |
-+-- tenant-42 (tổ chức A)
++-- tenant-42 (Organization A)
 |   |
 |   +-- client-api     -> k-2026-10 (VERIFY_ONLY)
 |   |                  -> k-2026-11 (CURRENT_SIGNER)
@@ -17,48 +17,48 @@ Nền tảng HMAC API
 |   +-- client-batch   -> k-2026-10 (VERIFY_ONLY)
 |                      -> k-2026-11 (CURRENT_SIGNER)
 |
-+-- tenant-99 (tổ chức B)
++-- tenant-99 (Organization B)
     |
-    +-- client-api     -> k-2026-11 (CURRENT_SIGNER, KEY KHÁC)
+    +-- client-api     -> k-2026-11 (CURRENT_SIGNER, DIFFERENT KEY)
 ```
 
-Ở ví dụ này, **tenant-42** đang xoay khóa cho hai client, còn **tenant-99** không thay đổi. Hai tenant thậm chí dùng chung chuỗi `client-api` và `k-2026-11`, nhưng **không được dùng nhầm key material, identity hoặc quyền** của nhau.
+In this example, **tenant-42** is rotating keys for two clients while **tenant-99** remains unchanged. The two tenants even reuse the literal strings `client-api` and `k-2026-11`, yet they **must never confuse each other's key material, identity, or permissions**.
 
-Bài **“Tenant rotation”**, thuộc chương **Multi-tenant** của mô-đun **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`**, hướng tới thiết kế xác thực HTTP request bằng HMAC với shared secret và canonical request gồm phương thức, URI, headers hoặc body theo hợp đồng ký; xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt xác thực với phân quyền.
+The **"Tenant rotation"** lesson, in the **Multi-tenant** chapter of module **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`**, focuses on designing HTTP request authentication with HMAC using a shared secret and a canonical request covering method, URI, headers, or body per the signing contract; verifying signatures, preventing replay with timestamps/nonces, managing key rotation, testing proxies/gateways, and separating authentication from authorization.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-- Phân biệt **tenant**, **client**, **credential**, **key version**, **authenticated principal** và **business resource**.
-- Nhận diện vì sao **tenant-wide rotation campaign** không đồng nghĩa với một shared secret dùng cho mọi client trong tenant.
-- Thiết kế namespace/key resolver theo `(tenantId, clientId, environment, purpose, keyId)`, chống cross-tenant key confusion.
-- Ràng buộc tenant identity, client ID và key ID vào **canonical request đã ký**.
-- Điều phối nhiều child rotations an toàn: provisioning, proof-of-possession, cutover, grace, revoke và rollback.
-- Bảo vệ **atomic state transition trong từng keyset** và quản lý trạng thái chiến dịch nhiều client.
-- Kiểm thử Java 17, HMAC SHA-256, timestamp/nonce, cache, multi-region, gateway, IAM và authorization.
-- Xây dựng runbook cho planned rotation và emergency tenant compromise.
+- Distinguish **tenant**, **client**, **credential**, **key version**, **authenticated principal**, and **business resource**.
+- Recognize why a **tenant-wide rotation campaign** does not imply sharing one secret across all clients of a tenant.
+- Design a namespace/key resolver keyed by `(tenantId, clientId, environment, purpose, keyId)` to prevent cross-tenant key confusion.
+- Bind tenant identity, client ID, and key ID into the **signed canonical request**.
+- Orchestrate multiple child rotations safely: provisioning, proof-of-possession, cutover, grace, revocation, and rollback.
+- Protect **atomic state transitions within each keyset** and manage multi-client campaign state.
+- Test Java 17, HMAC-SHA-256, timestamps/nonces, caches, multi-region setups, gateways, IAM, and authorization.
+- Build runbooks for planned rotation and emergency tenant compromise.
 
-**Bất biến cao nhất:** rotation của tenant-42 **không được** sử dụng khóa của tenant-99, sửa keyset của tenant-99 hoặc cấp quyền đọc resource tenant-99 cho một principal đã được xác thực ở tenant-42.
+**Highest invariant:** rotating `tenant-42` **must never** use `tenant-99`'s keys, alter `tenant-99`'s keyset, or grant a principal authenticated for `tenant-42` read access to `tenant-99` resources.
 
-## 2. Phân biệt tenant, client, keyset và principal
+## 2. Distinguishing Tenant, Client, Keyset, and Principal
 
-Các khái niệm này thường bị gộp vào từ “customer”, tạo lỗi thiết kế:
+These concepts are often lumped together under "customer," causing design flaws:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| Tenant | `tenant-42` | Phạm vi tổ chức, isolation và chính sách |
-| Client/application | `client-api` | Một sender được tenant đăng ký |
-| Credential | `tenant-42/client-api/k-2026-11` | Một phiên bản shared secret và metadata |
-| Keyset | Danh sách A/B của `client-api` | Các key versions trong cùng sender scope |
-| Principal | `svc-payments-42` | Danh tính được xác nhận sau kiểm HMAC |
-| Business resource | `merchantId=m-42` | Tài nguyên được kiểm authorization |
-| Rotation campaign | `rot-tenant-42-2026-11` | Một yêu cầu điều phối thay nhiều credentials |
-| Child rotation | `client-api:A→B` | Một state transition của một keyset |
+| Tenant | `tenant-42` | Organizational, isolation, and policy scope |
+| Client/application | `client-api` | A sender registered by a tenant |
+| Credential | `tenant-42/client-api/k-2026-11` | One shared secret version and its metadata |
+| Keyset | List A/B for `client-api` | Key versions within the same sender scope |
+| Principal | `svc-payments-42` | Identity confirmed after HMAC verification |
+| Business resource | `merchantId=m-42` | Resource subject to authorization |
+| Rotation campaign | `rot-tenant-42-2026-11` | A request coordinating replacement of multiple credentials |
+| Child rotation | `client-api:A→B` | A state transition of one keyset |
 
-Một tenant **có thể có nhiều client**, và một tên client bên ngoài **có thể trùng** giữa các tenants. Vì vậy, một `clientId` không mặc nhiên định danh duy nhất một principal trên toàn bộ nền tảng.
+A tenant **can have multiple clients**, and an external client name **can collide** across tenants. Therefore, a `clientId` does not inherently uniquely identify a principal platform-wide.
 
-### 2.1. “Tenant rotation” có hai kiến trúc khác nhau
+### 2.1. "Tenant Rotation" Has Two Distinct Architectures
 
-**Mô hình A: per-client secret trong mỗi tenant (mặc định bài này).**
+**Model A: per-client secret within each tenant (default in this lesson).**
 
 ```text
 tenant-42/client-api    -> secret-A, secret-B
@@ -66,15 +66,15 @@ tenant-42/client-batch  -> secret-C, secret-D
 tenant-99/client-api    -> secret-E
 ```
 
-Chiến dịch tenant-42 cần **nhiều child rotations**. Đây là lựa chọn nên ưu tiên nếu các clients cần identity, audit và khả năng thu hồi độc lập.
+A `tenant-42` campaign requires **multiple child rotations**. This is the preferred choice when clients need independent identities, audits, and revocation.
 
-**Mô hình B: đúng một tenant-level caller/credential.**
+**Model B: strictly one tenant-level caller/credential.**
 
-Nếu cả tenant chỉ có một gateway/backend sender đáng tin ký cho toàn tổ chức, có thể có một keyset cấp tenant. Tuy nhiên đó là **một principal được phép ký thay tenant** với quyền hạn rõ; không phải mặc định phát cùng raw secret cho nhiều clients độc lập.
+If an entire tenant has only one trusted gateway/backend sender signing for the whole organization, a tenant-level keyset may exist. However, that represents **one principal authorized to sign for the tenant** with clear privileges—not issuing the same raw secret to multiple independent clients by default.
 
-Nếu nhiều ứng dụng cùng biết **một tenant-wide secret**, bất kỳ ứng dụng bị lộ secret nào cũng có thể tạo MAC thay ứng dụng khác nếu authorization không có cơ chế bổ sung. Phạm vi lộ lên đến **cả tenant**. Phải có threat model và giới hạn quyền tương ứng.
+If multiple applications share **one tenant-wide secret**, any application that leaks it can generate valid MACs impersonating any other application unless additional authorization controls exist. Exposure expands to **the entire tenant**, requiring a dedicated threat model and permission boundaries.
 
-### 2.2. Tenant ID trong request chưa phải danh tính đã xác thực
+### 2.2. Tenant ID in a Request Is Not Yet an Authenticated Identity
 
 ```http
 X-Tenant-Id: tenant-42
@@ -82,35 +82,35 @@ X-Client-Id: client-api
 X-Key-Id: k-2026-11
 ```
 
-Ba header này **đều do caller khai** và **chưa được tin** trước khi MAC khớp. Chúng chỉ giúp giới hạn key lookup. Verifier cần key record của đúng tenant/client và chỉ thiết lập authenticated principal sau khi kiểm đầy đủ signature.
+All three headers are **caller-asserted** and **untrusted** until the MAC matches. They only narrow key lookup. The verifier needs the key record for the exact tenant/client and establishes the authenticated principal only after full signature verification.
 
-## 3. Threat model riêng của tenant rotation
+## 3. Threat Model Specific to Tenant Rotation
 
-Một số rủi ro tăng mạnh khi nhiều tenant chia sẻ hạ tầng:
+Several risks intensify when multiple tenants share infrastructure:
 
-| Mối đe dọa | Tình huống | Hàng rào bảo vệ |
+| Threat | Scenario | Defense |
 | --- | --- | --- |
-| **Cross-tenant key lookup** | Hai tenants cùng `client-api/k-2026-11` | Scope đầy đủ trong catalog và cache |
-| **Tenant spoofing** | Caller thay `X-Tenant-Id` sau khi ký | Bind tenant ID vào canonical MAC và kiểm record ownership |
-| **Tenant routing confusion** | Header nói tenant-42, path là tenant-99 | Từ chối mismatch trước business operation |
-| **Global key reuse** | Một secret được cấp cho tất cả tenants | Mỗi credential key material độc lập |
-| **Cross-tenant operator action** | Admin tenant-42 rotate key tenant-99 | RBAC/ABAC theo target tenant |
-| **Campaign mass failure** | Đổi mọi child key ngay lập tức | Canary, quotas, retry, grace, staged rollout |
-| **Mixed-tenant cache collision** | Cache keyed chỉ bằng `keyId` | Namespace tenant/client/purpose/key version |
-| **Stale revoke** | Region còn chấp nhận secret lộ | Revocation SLA, invalidation hoặc stronger checks |
-| **KMS confused deputy** | Secret locator lấy trực tiếp từ tenant header | Trusted catalog + IAM scoped reads |
-| **Replica race** | Hai regions kích hoạt hai current keys cùng scope | Conditional update, fencing/single authority |
-| **Tenant membership drift** | Client mới đăng ký khi campaign đang chạy | Snapshot + event handling/late-join policy |
-| **Replay cross-key** | Cùng nonce dùng lại với key B sau A | Replay scope theo stable authenticated identity |
-| **Idempotency cross-key** | Retry sau rotation thành operation mới | Business idempotency không scope theo key ID |
-| **Tenant data leakage** | HMAC tenant-42 hợp lệ nhưng đọc merchant tenant-99 | Business authorization sau authentication |
-| **Backup restores old key** | Snapshot khôi phục revoked key là active | Authoritative revocation ledger/reconciliation |
+| **Cross-tenant key lookup** | Two tenants share `client-api/k-2026-11` | Full scope in catalog and caches |
+| **Tenant spoofing** | Caller edits `X-Tenant-Id` after signing | Bind tenant ID in canonical MAC and check record ownership |
+| **Tenant routing confusion** | Header says `tenant-42`, path says `tenant-99` | Reject mismatch before business operations |
+| **Global key reuse** | One secret issued to all tenants | Independent key material per credential |
+| **Cross-tenant operator action** | `tenant-42` admin rotates `tenant-99`'s key | RBAC/ABAC scoped to target tenant |
+| **Campaign mass failure** | Swapping every child key simultaneously | Canaries, quotas, retries, grace, staged rollout |
+| **Mixed-tenant cache collision** | Cache keyed only by `keyId` | Namespace by tenant/client/purpose/key version |
+| **Stale revocation** | Region still accepts leaked secret | Revocation SLA, invalidation, or stronger checks |
+| **KMS confused deputy** | Secret locator built directly from tenant header | Trusted catalog + IAM-scoped reads |
+| **Replica race** | Two regions activate two current keys for one scope | Conditional updates, fencing / single authority |
+| **Tenant membership drift** | New client registers mid-campaign | Snapshots + event handling / late-join policy |
+| **Cross-key replay** | Same nonce reused with key B after A | Replay scoped by stable authenticated identity |
+| **Cross-key idempotency** | Retry after rotation treated as new operation | Business idempotency never scoped by key ID |
+| **Tenant data leakage** | Valid `tenant-42` HMAC reads `tenant-99` merchant | Business authorization after authentication |
+| **Backup restores old key** | Snapshot restores revoked key as active | Authoritative revocation ledger / reconciliation |
 
-Một secret HMAC bị lộ vẫn có thể ký **request mới** với timestamp và nonce chưa dùng. Replay protection không cứu được key compromise; phải **revoke key đó** theo policy.
+A compromised HMAC secret can still sign **new requests** with unused timestamps and nonces. Replay protection does not cure key compromise; you must **revoke that key** per policy.
 
-## 4. Mô hình tenant scope cần ràng buộc những gì?
+## 4. What Must the Tenant Scope Model Bind?
 
-Trong bài, chọn **namespace rõ ràng**:
+This lesson adopts an **explicit namespace**:
 
 ```text
 KeyScope = (
@@ -131,7 +131,7 @@ KeyVersion = (
 )
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 (tenant-42, client-api, PRODUCTION, PAYMENT_REQUEST_AUTH, k-2026-11)
@@ -139,35 +139,35 @@ Ví dụ:
 (tenant-99, client-api, PRODUCTION, PAYMENT_REQUEST_AUTH, k-2026-11)
 ```
 
-**Ba tuples khác nhau** dù key ID có thể trùng. Catalog phải trả **record sở hữu đúng scope**, không dùng key ID riêng lẻ làm authority.
+**Three distinct tuples** even though the key ID matches. The catalog must return **the record owning that exact scope**, never using a standalone key ID as authority.
 
-### 4.1. Client ID chỉ unique trong tenant
+### 4.1. Client IDs Unique Only Within a Tenant
 
-Nếu sản phẩm quy định `clientId` global-unique thì metadata có thể rút gọn về mặt indexing, nhưng verifier **vẫn phải kiểm** key record thuộc đúng tenant và purpose của request.
+Even if a product mandates globally unique `clientId` values (allowing simpler indexing), the verifier **must still check** that the key record belongs to the request's exact tenant and purpose.
 
-Không dùng `Map<String, byte[]> secretByKeyId` cho nhiều tenants. Một cache đúng phải có ít nhất:
+Never use `Map<String, byte[]> secretByKeyId` across multiple tenants. A proper cache key includes at least:
 
 ```text
 cacheKey = (tenantId, clientId, environment,
             purpose, keyId, immutableKeyVersion)
 ```
 
-### 4.2. Environment và purpose do server quyết định
+### 4.2. Environment and Purpose Decided by the Server
 
-Ví dụ endpoint payment production cần:
+For example, a production payment endpoint requires:
 
 ```text
 environment = PRODUCTION
 purpose = PAYMENT_REQUEST_AUTH
 ```
 
-Không cho client tự đặt `X-Environment: staging` rồi khiến production verifier tìm khóa staging, hoặc `X-Purpose: admin` để tra secret dùng cho nhiệm vụ khác. Những scope đó lấy từ **server route/service config đã tin**.
+Never let clients set `X-Environment: staging` to make the production verifier look up staging keys, or `X-Purpose: admin` to fetch keys provisioned for another role. Those scopes come from **trusted server route/service config**.
 
-### 4.3. Tenant từ URL hoặc Host có tự đáng tin không?
+### 4.3. Is the Tenant from URL or Host Inherently Trustworthy?
 
-URL/path/host mà caller chọn **vẫn là dữ liệu client điều khiển**. Tuy nhiên có thể dùng chúng làm **routing input** nếu HTTP stack/gateway phân tích đúng và verifier **ràng buộc path/host đã canonicalize với tenant ID đã ký và owner của key**.
+URL/path/host values chosen by the caller **remain client-controlled data**. Still, they can serve as **routing inputs** if the HTTP stack/gateway parses them safely and the verifier **binds the canonicalized path/host to the signed tenant ID and key owner**.
 
-Quy trình:
+Flow:
 
 ```text
 Public route /v1/tenants/tenant-42/payments
@@ -179,11 +179,11 @@ Public route /v1/tenants/tenant-42/payments
   -> authorize resource ownership in tenant-42
 ```
 
-Đừng coi việc route match là **đã xác thực tenant**; route chỉ chọn target, MAC và authorization mới bảo đảm danh tính/được phép thao tác.
+Do not treat a route match as **authenticated tenant identity**; the route only selects the target, while MAC and authorization enforce identity and permission.
 
-## 5. Tenant-wide campaign không đồng nghĩa một transaction toàn tenant
+## 5. A Tenant-Wide Campaign Does Not Mean One Tenant-Wide Transaction
 
-Có thể có 100 clients trong tenant-42. Một chiến dịch thay key cần xử lý **100 child rotations**, mỗi cái có sender rollout, secret delivery, approval và grace riêng.
+`tenant-42` may have 100 clients. A key rotation campaign must handle **100 child rotations**, each with its own sender rollout, secret delivery, approval, and grace window.
 
 ```mermaid
 flowchart TD
@@ -194,51 +194,51 @@ flowchart TD
     B --> E[Child progress/audit]
     C --> E
     D --> E
-    E --> F{Tất cả child rotations hoàn tất?}
-    F -- Chưa --> G[Retry/reconcile/alert per client]
+    E --> F{All child rotations complete?}
+    F -- No --> G[Retry/reconcile/alert per client]
     G --> E
-    F -- Rồi --> H[Campaign COMPLETED]
+    F -- Yes --> H[Campaign COMPLETED]
 ```
 
-**Bất biến:** trong **mỗi client scope**, current signer được chuyển **atomic**; nhưng **không thể tự hứa có một transaction nguyên tử** cho toàn bộ tenant, tất cả secret stores, sender applications và hai regions.
+**Invariant:** within **each client scope**, the current signer swaps **atomically**; however, **you cannot assume a single atomic transaction** spanning the whole tenant, all secret stores, sender applications, and two regions.
 
-Nếu yêu cầu “mọi client phải ngừng key cũ tại cùng một thời điểm” là bắt buộc, cần một **tenant policy barrier** authoritative (ví dụ tenant-wide minimum accepted key epoch / explicit revoke set) và chuẩn bị rủi ro availability. Đó là một chính sách khác, phải thiết kế/test riêng.
+If policy mandates "every client stops using the old key at the exact same instant," an authoritative **tenant policy barrier** (such as a tenant-wide minimum accepted key epoch or explicit revocation set) is required, along with accepting availability trade-offs. That is a distinct policy that must be designed and tested separately.
 
-### 5.1. Campaign state và child state là hai thứ khác nhau
+### 5.1. Campaign State and Child State Are Separate
 
-| Campaign state | Ý nghĩa |
+| Campaign State | Meaning |
 | --- | --- |
-| `PLANNED` | Đã nhận yêu cầu, chưa thực hiện |
-| `PREPARING` | Lấy snapshot clients và provision key versions |
-| `ROLLING_OUT` | Một số clients đã cutover |
-| `GRACE` | Current key mới chạy, old keys được verify theo policy |
-| `PARTIAL_FAILED` | Một số child operations lỗi, cần reconcile |
-| `COMPLETED` | Tất cả target clients hoàn tất theo exit criteria |
-| `CANCELLED` | Không tạo thêm child actions; các child đã kích hoạt cần chính sách riêng |
-| `EMERGENCY_REVOKE` | Ưu tiên vô hiệu key bị compromise |
+| `PLANNED` | Request received, not yet started |
+| `PREPARING` | Taking client snapshot and provisioning key versions |
+| `ROLLING_OUT` | Some clients have cut over |
+| `GRACE` | New current keys active; old keys verified per policy |
+| `PARTIAL_FAILED` | Some child operations failed; requires reconciliation |
+| `COMPLETED` | All target clients met exit criteria |
+| `CANCELLED` | No new child actions spawned; already active children need explicit policy |
+| `EMERGENCY_REVOKE` | Prioritizes invalidating compromised keys |
 
-Một campaign `COMPLETED` **không chứng minh** tất cả nodes đều nhận revocation nếu chưa có acceptance/propagation tests. Nên có exit criteria rõ về caches, telemetry và chính sách grace.
+A `COMPLETED` campaign **does not prove** every node received revocations unless acceptance/propagation tests confirm it. Define clear exit criteria covering caches, telemetry, and grace policies.
 
-### 5.2. Chọn target clients theo snapshot hay động?
+### 5.2. Snapshot Target Clients or Dynamic Discovery?
 
-Nếu campaign chọn các client đang ACTIVE tại thời điểm bắt đầu:
+If a campaign snapshots clients `ACTIVE` at start time:
 
 ```text
 snapshot at T0: client-api, client-batch
-T1: tenant-42 đăng ký client-new
+T1: tenant-42 registers client-new
 ```
 
-Cần chính sách cho **late joiners**:
+You need a policy for **late joiners**:
 
-- Client-new chỉ được provision **key thuộc policy/epoch mới**.
-- Hoặc thêm một child rotation cho nó vào campaign, có kiểm soát.
-- Không vô tình cho client-new nhận “secret cũ” vì catalog mặc định trỏ tenant-wide key cũ.
+- `client-new` is provisioned **only with a key from the new policy/epoch**.
+- Or a controlled child rotation is added to the campaign for it.
+- Never accidentally hand `client-new` an "old secret" because a catalog default still points to an old tenant-wide key.
 
-Nên lưu **campaign membership snapshot, generation/epoch và events sau T0** để reconcile.
+Store the **campaign membership snapshot, generation/epoch, and post-T0 events** for reconciliation.
 
-## 6. Key version lifecycle trong từng tenant-client scope
+## 6. Key Version Lifecycle Within Each Tenant–Client Scope
 
-Profile minh họa:
+Illustrative profile:
 
 ```mermaid
 flowchart LR
@@ -252,18 +252,18 @@ flowchart LR
     V -- compromised --> X
 ```
 
-| Key state | Được sender chọn ký request mới? | Verifier dùng key đó để accept? |
+| Key State | Can Sender Pick It to Sign New Requests? | Does Verifier Accept It? |
 | --- | --- | --- |
-| `PENDING` | Không | Không |
-| `READY` | Không | Không theo profile này |
-| `CURRENT_SIGNER` | Có nếu valid | Có nếu valid |
-| `VERIFY_ONLY` | Không theo signing policy | Có trong grace window |
-| `EXPIRED` | Không | Không |
-| `REVOKED` | Không | **Không**, kể cả trong grace |
+| `PENDING` | No | No |
+| `READY` | No | No under this profile |
+| `CURRENT_SIGNER` | Yes if valid | Yes if valid |
+| `VERIFY_ONLY` | No per signing policy | Yes during grace window |
+| `EXPIRED` | No | No |
+| `REVOKED` | No | **No**, even during grace |
 
-### 6.1. Current signing key và verify-eligible key khác nhau
+### 6.1. Current Signing Key vs Verify-Eligible Keys
 
-Trong cutover:
+During cutover:
 
 ```text
 tenant-42/client-api
@@ -274,20 +274,20 @@ new signing selection: k-2026-11
 accepted for verification (grace): k-2026-10, k-2026-11
 ```
 
-`VERIFY_ONLY` **không ngăn** người biết secret cũ tự tính MAC mới trong khi server còn cho verify. Vì vậy grace phải giới hạn và **không phù hợp** khi key cũ xác nhận bị lộ.
+`VERIFY_ONLY` **does not stop** someone holding the old secret from computing new MACs while the server still verifies it. Therefore grace periods must be bounded and **inappropriate when the old key is confirmed compromised**.
 
-### 6.2. Key window và request freshness là hai điều kiện riêng
+### 6.2. Key Window and Request Freshness Are Two Separate Conditions
 
 ```text
 key eligible:   verifyFrom <= serverNow < verifyUntil
 request fresh:  serverNow - 300 <= signedTimestamp <= serverNow + 60
 ```
 
-Đừng đánh giá hiệu lực key bằng signed timestamp. Kể cả MAC đúng và request còn freshness-valid, một key **đã REVOKED hoặc qua verifyUntil** vẫn bị từ chối tại thời điểm verifier ra quyết định.
+Never evaluate key validity using the signed timestamp. Even with a valid MAC and a freshness-valid request, a key that is **`REVOKED` or past `verifyUntil`** is rejected at the verifier's decision time.
 
-## 7. Quy trình planned tenant rotation: khóa cũ A → khóa mới B
+## 7. Planned Tenant Rotation Workflow: Old Key A → New Key B
 
-Ví dụ tenant-42 có hai clients `client-api` và `client-batch`. Mỗi client được cấp **secret mới riêng**:
+Suppose `tenant-42` has two clients `client-api` and `client-batch`. Each client receives its **own new secret**:
 
 ```text
 tenant-42/client-api:
@@ -299,51 +299,51 @@ tenant-42/client-batch:
   D = k-2026-11  -> CURRENT_SIGNER
 
 tenant-99/client-api:
-  E = k-2026-11  -> CURRENT_SIGNER (không đổi)
+  E = k-2026-11  -> CURRENT_SIGNER (unchanged)
 ```
 
-Một kế hoạch an toàn:
+A safe plan:
 
-1. **Authorize operator** được phép thao tác trên `tenant-42`, không được target tenant-99.
-2. Tạo `rotationCampaignId` ổn định; snapshot danh sách client/scopes.
-3. Với **từng child scope**, tạo key ID/version mới và **raw secret 32 byte từ CSPRNG**.
-4. Lưu secret B/D trong secret manager với **trusted tenant-scoped locator**.
-5. Ghi key catalog ở `PENDING/READY`; không ACTIVE trước khi material/readiness hợp lệ.
-6. Deliver secret đến **đúng sender** của child scope qua kênh bảo vệ, kiểm enrollment hoặc acknowledgement.
-7. Prewarm/verifier readiness theo region, kiểm HMAC golden/canary signatures.
-8. **Atomic CAS** cho từng child current signer A→B, C→D; chuyển old key sang VERIFY_ONLY.
-9. Client apps lần lượt ký request mới bằng B/D; server chấp nhận old keys trong grace có deadline.
-10. Theo dõi old-key request rate, bad MAC và key lookup errors theo tenant/client.
-11. Hết grace, expire/revoke A/C và invalidate caches ở mọi verifier nodes.
-12. Reconcile campaign child states; chỉ đánh dấu COMPLETED khi exit criteria đạt.
+1. **Authorize operator** to act on `tenant-42`, disallowed from targeting `tenant-99`.
+2. Create a stable `rotationCampaignId`; snapshot client list and scopes.
+3. For **each child scope**, generate a new key ID/version and a **32-byte raw secret from a CSPRNG**.
+4. Store secrets B/D in the secret manager with **trusted tenant-scoped locators**.
+5. Record keys in catalog as `PENDING/READY`; never `ACTIVE` before material/readiness checks pass.
+6. Deliver each secret to **the exact sender** of that child scope over a protected channel, verifying enrollment or acknowledgement.
+7. Prewarm/verify verifier readiness per region using golden/canary HMAC signatures.
+8. Execute **atomic CAS** per child current signer `A→B`, `C→D`, transitioning old keys to `VERIFY_ONLY`.
+9. Client apps sequentially switch to signing new requests with B/D; server accepts old keys within bounded grace.
+10. Monitor old-key request rates, bad MACs, and key lookup errors by tenant/client.
+11. After grace ends, expire/revoke A/C and invalidate caches across all verifier nodes.
+12. Reconcile campaign child states; mark `COMPLETED` only when exit criteria pass.
 
-### 7.1. Vì sao không “rotate tất cả cùng lúc” bằng một UPDATE?
+### 7.1. Why Not "Rotate Everything at Once" with One `UPDATE`?
 
 ```sql
--- ANTI-PATTERN: cập nhật mù quáng toàn bộ bảng.
+-- ANTI-PATTERN: blindly updating the entire table.
 UPDATE hmac_key_version
 SET state = 'REVOKED'
 WHERE state = 'CURRENT_SIGNER';
 ```
 
-Thiếu `tenant_id`, `environment`, `purpose` và `key version` sẽ revoke **mọi tenant**, có thể làm sập API toàn hệ thống.
+Omitting `tenant_id`, `environment`, `purpose`, and `key_version` revokes **every tenant**, potentially taking down the entire API.
 
-Ngay cả khi `WHERE tenant_id='tenant-42'`, revoke toàn bộ old key trước khi apps nhận secret mới vẫn có thể gây downtime lớn. Hãy dùng **staged child operations** và tenant-specific policy rõ.
+Even with `WHERE tenant_id='tenant-42'`, revoking all old keys before apps receive new secrets can cause a major outage. Use **staged child operations** and explicit tenant-specific policies.
 
-### 7.2. Không ghi đè secret trong cùng key ID
+### 7.2. Never Overwrite the Secret Under the Same Key ID
 
-Nếu client-api dùng A mà server thay bytes của A bằng B dưới cùng `keyId`, sender chưa nhận B vẫn ký A, HMAC mismatch. Đúng là **key ID/version mới, immutable secret locator và timeline chuyển đổi**.
+If `client-api` uses A while the server overwrites A's bytes with B under the same `keyId`, senders that have not yet picked up B still sign with A and hit HMAC mismatches. Use **a new key ID/version, an immutable secret locator, and a cutover timeline**.
 
-### 7.3. Readiness không có nghĩa mọi sender đã chuyển
+### 7.3. Server Readiness Does Not Mean All Senders Have Switched
 
-Ngay khi key B đã được provision trên server, một vài client workers có thể vẫn dùng A. Cần grace và telemetry; không giả định catalog CAS đồng thời cập nhật được tất cả sender processes bên ngoài.
+Even once key B is provisioned on the server, some client workers may still use A. Grace windows and telemetry are required; never assume a catalog CAS simultaneously updates every external sender process.
 
-## 8. Tenant-specific catalog và authoritative current pointer
+## 8. Tenant-Specific Catalog and Authoritative Current Pointer
 
-Một thiết kế quan hệ tách **key version** khỏi **current selection**:
+A relational design separating **key versions** from **current selection**:
 
 ```sql
--- Pseudo-SQL; chọn kiểu dữ liệu/migration theo DB thực tế.
+-- Pseudo-SQL; adapt data types and migrations to your actual DB.
 CREATE TABLE tenant_hmac_key_version (
     tenant_id        VARCHAR(100) NOT NULL,
     client_id        VARCHAR(100) NOT NULL,
@@ -372,24 +372,24 @@ CREATE TABLE tenant_hmac_signing_scope (
 );
 ```
 
-**Production cần thêm** foreign keys/composite ownership, tenant membership checks, indexes, algorithm constraints, UTC time types, audit/outbox, secret reference version, revocation ledger, transaction isolation và authorization cho admin operations.
+**Production also needs** foreign keys/composite ownership, tenant membership checks, indexes, algorithm constraints, UTC time types, audit/outboxes, secret reference versions, a revocation ledger, transaction isolation, and admin authorization.
 
-**Không** lưu raw shared secret plaintext ở catalog. Dùng secret reference hoặc crypto-service MAC handle.
+**Never** store raw plaintext shared secrets in the catalog. Use secret references or crypto-service MAC handles.
 
-### 8.1. Bất biến catalog
+### 8.1. Catalog Invariants
 
-Với mỗi `(tenantId,clientId,environment,purpose)`:
+For every `(tenantId, clientId, environment, purpose)`:
 
-- Tối đa **một authoritative current signing pointer**.
-- Pointer trỏ đúng `keyId` thuộc scope và `CURRENT_SIGNER`, còn đủ điều kiện verify.
-- Các `VERIFY_ONLY` keys có grace deadline rõ.
-- `PENDING/READY/REVOKED` không được verify production request.
-- Key material theo version **không bị thay trong cùng key ID**.
-- Campaign state không được coi là source of truth thay key catalog/secret store.
+- At most **one authoritative current signing pointer**.
+- The pointer references a `keyId` belonging to that scope in `CURRENT_SIGNER` state and eligible to verify.
+- `VERIFY_ONLY` keys have explicit grace deadlines.
+- `PENDING`/`READY`/`REVOKED` keys never verify production requests.
+- Key material for a version **is never mutated under the same key ID**.
+- Campaign state must never replace the key catalog/secret store as source of truth.
 
-### 8.2. CAS cho từng scope, không khóa toàn bộ tenants
+### 8.2. Per-Scope CAS, Without Locking Other Tenants
 
-Ví dụ update khi expected current A và expected scope version 12:
+Example update expecting current A and scope version 12:
 
 ```sql
 UPDATE tenant_hmac_signing_scope
@@ -403,26 +403,26 @@ WHERE tenant_id = :tenant_id
   AND scope_version = :expected_version;
 ```
 
-Nếu updated rows = **0**, phải kiểm conflict/reconciliation, không retry bằng **last-write-wins**.
+If updated rows = **0**, check conflict/reconciliation rather than retrying with **last-write-wins**.
 
-Mutation cần diễn ra trong transaction cùng việc đổi trạng thái old/new key hoặc cơ chế current-pointer authoritative có consistency tương đương. **CAS trên scope tenant-42/client-api** không được vô tình khóa/đổi `tenant-99/client-api`.
+The mutation must occur in the same transaction as updating the old/new key states, or via an authoritative current-pointer mechanism with equivalent consistency. **CAS on `tenant-42/client-api` must never lock or alter `tenant-99/client-api`**.
 
-### 8.3. Concurrent campaigns trong một tenant
+### 8.3. Concurrent Campaigns Within One Tenant
 
-Giả sử operator P và Q cùng tạo campaigns:
+Suppose operators P and Q launch campaigns simultaneously:
 
 ```text
 P: tenant-42/client-api A -> B, expected scopeVersion=12
 Q: tenant-42/client-api A -> C, expected scopeVersion=12
 ```
 
-Chỉ một CAS thắng. Operation thua **không tự hồi phục bằng cách ghi đè** key đã được công bố. Cần đọc lại current pointer và chọn abort/reconcile/approval.
+Only one CAS wins. The losing operation **must not "self-heal" by overwriting** the published key. Re-read the current pointer and abort, reconcile, or seek approval.
 
-Hai child rotations **khác client scopes** có thể chạy đồng thời nếu backend/secret manager quotas cho phép. Không nhất thiết dùng global lock cho toàn campaign.
+Two child rotations for **different client scopes** can run concurrently if backend/secret-manager quotas allow. A global lock across the entire campaign is not strictly necessary.
 
-## 9. Transaction boundary giữa database, secret manager và sender
+## 9. Transaction Boundaries Between Database, Secret Manager, and Sender
 
-Một rotation child liên quan ít nhất:
+A single child rotation touches at least:
 
 ```text
 Catalog metadata DB
@@ -436,23 +436,23 @@ Catalog metadata DB
    +-- rotation campaign/audit ledger
 ```
 
-Một SQL transaction **không** bao trùm secret manager, người nhận key hay cache của mọi region.
+One SQL transaction **cannot** span the secret manager, key recipients, and caches in every region.
 
-### 9.1. Các failure points
+### 9.1. Failure Points
 
-| Điểm lỗi | Trạng thái quan sát | Cách khôi phục |
+| Failure Point | Observed State | Recovery |
 | --- | --- | --- |
-| Crash sau PENDING insert, trước secret put | Catalog có key không có material | Retry idempotent hoặc cleanup/FAILED |
-| Secret put thành công, catalog update fail | Orphan secret B | Reconcile theo operation ID/trusted locator |
-| Secret delivered, ack mất | Không rõ client đã nhận | Challenge/reenrollment/reissue policy |
-| CAS commit, response mất | Không rõ cutover thắng chưa | Tra current pointer + operation journal |
-| B CURRENT trên catalog, cache region chưa cập nhật | Region reject B | Retry/fail closed, invalidate/prewarm |
-| A REVOKED, cache node stale | Node có nguy cơ accept A | Strong invalidate/fencing/quarantine theo SLA |
-| Campaign cancel sau vài child cutovers | Tenant ở trạng thái hỗn hợp | Giữ completed child state, không rollback mù quáng |
+| Crash after `PENDING` insert, before secret put | Catalog has key with no material | Idempotent retry or cleanup/`FAILED` |
+| Secret put succeeds, catalog update fails | Orphan secret B | Reconcile via operation ID / trusted locator |
+| Secret delivered, ack lost | Unknown if client received it | Challenge/reenrollment/reissue policy |
+| CAS commits, response lost | Unknown if cutover won | Query current pointer + operation journal |
+| B `CURRENT` in catalog, region cache stale | Region rejects B | Retry/fail closed, invalidate/prewarm |
+| A `REVOKED`, stale cache node | Node risks accepting A | Strong invalidation/fencing/quarantine per SLA |
+| Campaign cancelled after some child cutovers | Tenant in mixed state | Keep completed child states; never blindly roll back |
 
-### 9.2. Idempotency của rotation operation
+### 9.2. Idempotency of Rotation Operations
 
-Dùng `rotationCampaignId` cho chiến dịch và `childRotationId` cho mỗi scope:
+Use `rotationCampaignId` for the campaign and `childRotationId` for each scope:
 
 ```text
 campaignId = rot-tenant-42-202611
@@ -462,21 +462,21 @@ Unique(tenantId, campaignId)
 Unique(tenantId, childId)
 ```
 
-Khi HTTP control-plane API timeout, retry **cùng operation ID** để đọc trạng thái và tiếp tục bước idempotent. Không tự sinh key C/D mới mỗi lần retry nếu key B đã được provision.
+When the HTTP control-plane API times out, retry with **the same operation ID** to read state and resume the idempotent step. Never generate a brand-new key C/D on every retry if key B was already provisioned.
 
-Đối với secret delivery thất lạc, không nên cho GET plaintext secret vô hạn; có thể dùng escrow có kiểm soát/hạn hoặc revoke pending key và tạo mới.
+For lost secret deliveries, avoid exposing unlimited plaintext `GET secret` endpoints; use bounded escrow or revoke the pending key and generate a new one.
 
-### 9.3. Không có “all-or-nothing” mặc định cho một tenant campaign
+### 9.3. No Default "All-or-Nothing" for a Tenant Campaign
 
-Khi 100 clients đã rotate 99 thành công, 1 thất bại, rollback toàn bộ có thể **gây nhiều rủi ro hơn**. Một lựa chọn là trạng thái `PARTIAL_FAILED`, ghi rõ child nào chưa cutover và tiếp tục/reconcile riêng.
+When 99 of 100 clients succeed and 1 fails, rolling back all 99 can **introduce more risk**. One option is `PARTIAL_FAILED`, recording which child did not cut over and reconciling it separately.
 
-Nếu compliance đòi tenant-wide cutoff đồng thời, cần **tenant-wide authoritative deny-before epoch** hoặc revoke list có consistency phù hợp, cùng kế hoạch availability; không suy luận khả năng đó chỉ từ campaign flag.
+If compliance requires simultaneous tenant-wide cutoff, use an **authoritative tenant-wide deny-before epoch** or revocation list with matching consistency and an availability plan; never assume a campaign flag provides that by itself.
 
-## 10. Secret storage và quyền quản trị đa tenant
+## 10. Secret Storage and Multi-Tenant Admin Permissions
 
-### 10.1. Mỗi credential nên có secret material riêng
+### 10.1. Each Credential Should Have Its Own Secret Material
 
-**Khuyến nghị mặc định:** raw HMAC key của `tenant-42/client-api` khác hoàn toàn `tenant-42/client-batch` và `tenant-99/client-api`.
+**Default recommendation:** the raw HMAC key for `tenant-42/client-api` is completely distinct from `tenant-42/client-batch` and `tenant-99/client-api`.
 
 ```text
 vault://production/tenant-42/client-api/k-2026-11   -> random key B
@@ -484,19 +484,19 @@ vault://production/tenant-42/client-batch/k-2026-11 -> random key C
 vault://production/tenant-99/client-api/k-2026-11   -> random key D
 ```
 
-Những paths chỉ là **ví dụ secret references**, không phải chuỗi user được phép đưa trực tiếp vào API đọc secret. Catalog server-side phải tạo/duyệt locator; IAM workload identity giới hạn truy cập.
+These paths are only **illustrative secret references**, never strings a user can pass directly to a secret-read API. The server-side catalog creates/approves locators, and workload IAM restricts access.
 
-### 10.2. Có nên sinh HMAC keys từ một tenant master key?
+### 10.2. Should HMAC Keys Be Derived from a Tenant Master Key?
 
-Có thể tồn tại thiết kế derivation qua **HKDF với context/salt/info được phân tách**, nhưng đó là **một giao thức/kiến trúc cần threat model riêng**. Nếu tenant master bị lộ, nhiều derived child keys có thể bị ảnh hưởng; quyền xoay độc lập client trở nên khó.
+Derivation designs using **HKDF with separated context/salt/info** exist, yet constitute **a separate protocol/architecture needing its own threat model**. If the tenant master leaks, many derived child keys are exposed, and independent per-client rotation becomes harder.
 
-Không tự lấy `HMAC(tenantRoot, clientId)` rồi coi là mô hình chuẩn mà không đánh giá key separation, lifecycle và khả năng revoke. **Để học multi-tenant isolation rõ nhất, bài dùng key bytes độc lập do CSPRNG sinh cho từng credential version.**
+Never improvise `HMAC(tenantRoot, clientId)` as a standard pattern without analyzing key separation, lifecycle, and revocation. **To illustrate multi-tenant isolation most clearly, this lesson uses independent CSPRNG-generated key bytes per credential version.**
 
 ### 10.3. Operator RBAC/ABAC
 
-Một admin tenant-42 có thể yêu cầu rotation các clients của tenant-42 **trong quyền được cấp**, không được rotate tenant-99 dù biết key IDs.
+An admin of `tenant-42` may request rotation for `tenant-42`'s clients **within granted permissions**, and must never rotate `tenant-99` even if knowing its key IDs.
 
-Ví dụ:
+Example:
 
 ```text
 operatorPrincipal = admin-tenant-42
@@ -508,22 +508,22 @@ authorize(operation=ROTATE_HMAC_CREDENTIAL,
   -> DENY
 ```
 
-Phải kiểm authorization **trước khi sinh secret hoặc tạo child job**, không chỉ kiểm trong UI nút bấm.
+Enforce authorization **before generating secrets or spawning child jobs**, not merely by hiding a UI button.
 
-### 10.4. IAM của secret manager
+### 10.4. Secret Manager IAM
 
-- Provisioning workload chỉ được `create/rotate` key thuộc approved tenant scope.
-- Verifier workload chỉ được read/use secrets cần cho service, không được export toàn bộ tenant keys ra logs.
-- Analytics/support không được đọc raw key.
-- CI unit tests dùng **public fixtures**, không dùng production credentials.
-- Secret manager/Vault/KMS phải audit mọi key access và rotation.
-- Nếu HSM giữ non-exportable HMAC secret, cần giải thích **bên sender nhận được cùng key bằng cách nào**; non-exportable server-generated key không tự xuất hiện trong client.
+- Provisioning workloads may only `create/rotate` keys within approved tenant scopes.
+- Verifier workloads may only read/use secrets needed for their service, never exporting all tenant keys to logs.
+- Analytics/support cannot read raw keys.
+- CI unit tests use **public fixtures**, never production credentials.
+- Secret manager/Vault/KMS must audit all key accesses and rotations.
+- If an HSM holds a non-exportable HMAC secret, explain **how the sender obtains the same key**; a non-exportable server-generated key does not magically appear on the client.
 
-## 11. Ràng buộc tenant identity vào canonical HMAC request
+## 11. Binding Tenant Identity into the Canonical HMAC Request
 
-Nếu chỉ ký body mà không ký tenant/path/credential metadata, một request có thể bị chuyển giữa tenants hoặc clients có cùng định danh ngoài ý muốn.
+Signing only the body without signing tenant/path/credential metadata allows a request to be shifted unintentionally across tenants or clients sharing identifiers.
 
-Profile minh họa:
+Illustrative profile:
 
 ```http
 POST /v1/tenants/tenant-42/payments?merchantId=m-42 HTTP/1.1
@@ -538,7 +538,7 @@ X-Signature: <base64-hmac-sha256>
 {"orderId":"O-42","amountMinor":250000,"currency":"VND"}
 ```
 
-Các phần được ký:
+Signed components:
 
 ```text
 HMAC-TENANT-ROTATION-V1
@@ -554,30 +554,30 @@ x-nonce:AAAAAAAAAAAAAAAAAAAAAA
 <hex-lowercase-SHA256(raw-body-bytes)>
 ```
 
-**Chính xác 11 dòng**, nối bằng LF (`\n`), **không có LF cuối**. Đây là **hợp đồng riêng được công bố**, không phải canonical format tự động của HTTP.
+**Exactly 11 lines**, joined by LF (`\n`), **with no trailing LF**. This is a **published custom contract**, not an automatic HTTP canonical format.
 
-### 11.1. Tenant ID xuất hiện hai nơi có ý nghĩa gì?
+### 11.1. What Does Having Tenant ID in Two Places Mean?
 
-- `/v1/tenants/tenant-42/payments`: URL target chứa tenant route.
-- `X-Tenant-Id: tenant-42`: signed metadata để chọn credential realm.
+- `/v1/tenants/tenant-42/payments`: URL target containing the tenant route.
+- `X-Tenant-Id: tenant-42`: signed metadata selecting the credential realm.
 
-Server yêu cầu **route tenant ID và signed tenant ID khớp nhau**. Nếu đổi route sang tenant-99 mà giữ MAC cũ, canonical bytes sẽ khác. Nếu đổi cả route/header và ký lại bằng key tenant-42, catalog của tenant-99 không được dùng key tenant-42; sau khi xác thực vẫn phải kiểm quyền tenant/resource.
+The server requires **the route tenant ID and signed tenant ID to match**. Changing the route to `tenant-99` while keeping the old MAC alters canonical bytes. Changing both route and header and re-signing with `tenant-42`'s key fails because `tenant-99`'s catalog must not accept `tenant-42`'s key; after authentication, tenant/resource authorization still runs.
 
-### 11.2. Không ký nguyên header Signature
+### 11.2. Do Not Sign the Signature Header Itself
 
-HMAC tag là **output**, không đưa `X-Signature` vào chính message dùng tính tag. Nhưng phải ràng buộc **tenant ID, client ID, key ID, method, raw target, signed headers, timestamp/nonce và raw body hash** theo contract.
+The HMAC tag is the **output**; never feed `X-Signature` into the input message used to compute it. However, **tenant ID, client ID, key ID, method, raw target, signed headers, timestamp/nonce, and raw body hash** must be bound per contract.
 
-### 11.3. Proxy/gateway là trust boundary
+### 11.3. Proxy/Gateway as a Trust Boundary
 
-Nếu gateway rewrite path từ `/v1/tenants/tenant-42/payments` thành `/internal/payments` **trước khi backend verify**, backend cần nguồn metadata về **public raw path đáng tin** từ gateway hoặc verify tại ingress trước khi rewrite.
+If the gateway rewrites `/v1/tenants/tenant-42/payments` to `/internal/payments` **before the backend verifies**, the backend needs a **trusted, tamper-proof source of the public raw path** from the gateway—or verification must occur at ingress prior to rewriting.
 
-Không dùng `X-Original-URI` hay `X-Authenticated-Tenant` từ Internet làm nguồn “đã verify” nếu gateway chưa xóa/re-sign/bảo vệ nó.
+Never treat Internet-supplied `X-Original-URI` or `X-Authenticated-Tenant` as "verified" unless the gateway strips, re-signs, or otherwise protects them.
 
-## 12. Golden HMAC vectors cho hai tenants
+## 12. Golden HMAC Vectors for Two Tenants
 
-Để kiểm tra byte chính tắc và tenant isolation, dùng **bốn fixture key công khai, chỉ dành cho unit test**. **Không dùng keys/timestamp/nonce này trong production.**
+To verify canonical bytes and tenant isolation, use **four public fixture keys reserved strictly for unit testing**. **Never use these keys, timestamp, or nonce in production.**
 
-**Chung:**
+**Common parameters:**
 
 ```text
 Algorithm:         HmacSHA256
@@ -589,31 +589,31 @@ Canonical:         11 LF-delimited lines, no trailing LF
 Body bytes:        UTF-8 exactly 56 bytes (no final newline)
 ```
 
-Body của tenant-42:
+Body for `tenant-42`:
 
 ```json
 {"orderId":"O-42","amountMinor":250000,"currency":"VND"}
 ```
 
-SHA-256 body lowercase hex:
+Body SHA-256 lowercase hex:
 
 ```text
 eaeb86c57439a64c80d023bc882535c45ebfcabb7617add8d2a628637faab41a
 ```
 
-Body của tenant-99:
+Body for `tenant-99`:
 
 ```json
 {"orderId":"O-99","amountMinor":250000,"currency":"VND"}
 ```
 
-SHA-256 body lowercase hex:
+Body SHA-256 lowercase hex:
 
 ```text
 da4f7bca238d4e349f4664bcfb90255256afd3f5a690610bfade335f41a37f3a
 ```
 
-### 12.1. tenant-42 / client-api / old key A
+### 12.1. `tenant-42 / client-api / old key A`
 
 ```text
 Tenant:     tenant-42
@@ -633,7 +633,7 @@ Full tag Base64 Basic padded:
 ZxisYWQBWmm46FScHB4WJJaUCmaTLN7LLvWWXIvxhUQ=
 ```
 
-### 12.2. tenant-42 / client-api / new key B
+### 12.2. `tenant-42 / client-api / new key B`
 
 ```text
 Tenant:     tenant-42
@@ -653,7 +653,7 @@ Full tag Base64 Basic padded:
 JzGFagKkcLV1aydmAPHLMgf0GyIhxihvMrleu+x1mhQ=
 ```
 
-### 12.3. tenant-42 / client-batch / new key C
+### 12.3. `tenant-42 / client-batch / new key C`
 
 ```text
 Tenant:     tenant-42
@@ -673,7 +673,7 @@ Full tag Base64 Basic padded:
 uwTWewPyupopMuceXiqe4Vb1qmBu9bdixkIOtF+bZt0=
 ```
 
-### 12.4. tenant-99 / client-api / key D với cùng text key ID
+### 12.4. `tenant-99 / client-api / key D` with Identical Textual Key ID
 
 ```text
 Tenant:     tenant-99
@@ -693,28 +693,28 @@ Full tag Base64 Basic padded:
 p/dVK0oby0hP+a09pDxsPnv/PjTC65ErQEgVdDwKk4c=
 ```
 
-**Cô lập lỗi secret lookup:** nếu dùng **secret B của tenant-42** với **canonical request tenant-99/client-api**, expected tag test-only sẽ là:
+**Isolating secret-lookup bugs:** if **secret B of `tenant-42`** is applied to **`tenant-99/client-api`'s canonical request**, the test-only expected tag is:
 
 ```text
 grbB1PEKJg3qZtEoBBopDmvcwMXUiYS36HsjtgqJID8=
 ```
 
-Giá trị này **khác** signature D và phải bị từ chối bởi tenant-99 verifier. Thực tế, resolver chuẩn **không được cấp B cho tenant-99 ngay từ đầu**.
+This **differs** from signature D and must be rejected by `tenant-99`'s verifier. In practice, a proper resolver **must never return B for `tenant-99` in the first place**.
 
-### 12.5. Ý nghĩa của vectors
+### 12.5. Summary of Vectors
 
-| Fixture | Tenant | Client | Key ID | Canonical length | HMAC Base64 |
+| Fixture | Tenant | Client | Key ID | Canonical Length | HMAC Base64 |
 | --- | --- | --- | --- | ---: | --- |
 | A | `tenant-42` | `client-api` | `k-2026-10` | 282 | `ZxisYWQBWmm46FScHB4WJJaUCmaTLN7LLvWWXIvxhUQ=` |
 | B | `tenant-42` | `client-api` | `k-2026-11` | 282 | `JzGFagKkcLV1aydmAPHLMgf0GyIhxihvMrleu+x1mhQ=` |
 | C | `tenant-42` | `client-batch` | `k-2026-11` | 284 | `uwTWewPyupopMuceXiqe4Vb1qmBu9bdixkIOtF+bZt0=` |
 | D | `tenant-99` | `client-api` | `k-2026-11` | 282 | `p/dVK0oby0hP+a09pDxsPnv/PjTC65ErQEgVdDwKk4c=` |
 
-Các vectors được **tính độc lập** từ raw byte arrays và chuỗi canonical. Chúng chứng minh tính tất định của MAC và giúp phát hiện sai key/encoding; **không tự chứng minh** freshness, key activation, replay protection hoặc quyền merchant.
+These vectors were **computed independently** from raw byte arrays and canonical strings. They verify MAC determinism and detect key/encoding mismatches; they **do not by themselves verify** freshness, key activation, replay protection, or merchant authorization.
 
-## 13. Java 17: record scope, key version và chính sách verify
+## 13. Java 17: Scope Record, Key Version, and Verification Policy
 
-Mỗi credential cần mang **tenant scope** trong kiểu dữ liệu, không chỉ mang key ID rời rạc:
+Each credential must carry **tenant scope** in its data type rather than a bare key ID:
 
 ```java
 import java.time.Instant;
@@ -796,15 +796,15 @@ public final class TenantCredentialPolicyV1 {
 }
 ```
 
-### 13.1. Dùng server clock, không dùng signed timestamp để kéo dài tuổi key
+### 13.1. Use the Server Clock, Never the Signed Timestamp to Extend Key Lifetime
 
-`canVerify` nhận `Instant serverNow`. Timestamp của request sẽ được kiểm **ở bước freshness riêng**. Dù request có HMAC hợp lệ với một timestamp cũ, nó không làm key đã revoked/expired có hiệu lực lại.
+`canVerify` takes `Instant serverNow`. The request timestamp is checked **in a separate freshness step**. Even if a request has a valid HMAC with an older timestamp, it cannot revive a revoked or expired key.
 
-### 13.2. Không dùng raw tenant ID làm key vật lý
+### 13.2. Never Use a Raw Tenant ID as a Physical Key Path
 
-`Scope` chỉ cung cấp **metadata được kiểm cú pháp**. Việc tra secret material phải đi qua trusted catalog và IAM. Nếu ghép `tenantId + "/keys/" + keyId` để tự truy cập Vault mà không kiểm owner, attacker có thể khai tenant khác và biến verifier thành confused deputy.
+`Scope` provides only **syntax-checked metadata**. Fetching secret material must go through the trusted catalog and IAM. Concatenating `tenantId + "/keys/" + keyId` to hit Vault directly without checking ownership lets an attacker supply another tenant and turn the verifier into a confused deputy.
 
-### 13.3. Selector cho một current signer
+### 13.3. Selector for a Current Signer
 
 ```java
 import java.time.Clock;
@@ -853,11 +853,11 @@ public final class TenantSignerSelectionV1 {
 }
 ```
 
-Nếu tenant-42 đang đổi key mà tenant-99 vẫn dùng key ID cùng tên, selector của tenant-42 **không bao giờ** chọn record của tenant-99. Một current key trong mỗi scope là invariant của policy này; hệ thống cho nhiều active signing keys phải định nghĩa selector riêng thay vì chọn tùy tiện.
+If `tenant-42` is rotating keys while `tenant-99` uses a key ID of the same name, `tenant-42`'s selector **will never** select `tenant-99`'s record. One current key per scope is an invariant of this policy; systems allowing multiple active signing keys must define an explicit selector rather than picking arbitrarily.
 
-## 14. Java 17: canonical request với tenant ID được bảo vệ
+## 14. Java 17: Canonical Request with Protected Tenant ID
 
-Profile `HMAC-TENANT-ROTATION-V1` dùng đúng 11 dòng. Ví dụ triển khai kiểm một endpoint minh họa, **không phải thư viện canonicalization chung cho mọi URI**.
+The `HMAC-TENANT-ROTATION-V1` profile uses exactly 11 lines. The implementation validates one illustrative endpoint, **not a general canonicalization library for arbitrary URIs**.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -1000,8 +1000,8 @@ public final class TenantHmacV1 {
             return false;
         }
 
-        // Decode + re-encode để bảo đảm đúng profile
-        // Base64 Basic padded canonical.
+        // Decode + re-encode to ensure canonical
+        // Base64 Basic padded format per profile.
         if (supplied.length != 32
                 || !Base64.getEncoder()
                     .encodeToString(supplied)
@@ -1014,23 +1014,22 @@ public final class TenantHmacV1 {
 }
 ```
 
-### 14.1. Ranh giới trách nhiệm của class
+### 14.1. Responsibility Boundaries of the Class
 
-- `TenantHmacV1` không parse HTTP wire framing; ingress phải **reject duplicate signed headers**, CRLF/header smuggling, noncanonical public path/query và body size overflow.
-- `publicRawPath` của `Request` phải đến từ **request target thực nhận** hoặc metadata đã được gateway bảo vệ, không phải một header giả mạo.
-- `tenantId` của request phải khớp tenant route; trong profile này, `canonicalBytes` kiểm bằng so sánh với path cố định.
-- `HmacSHA256` dùng raw secret **32 byte**, không dùng các ký tự của text Base64 secret làm key.
-- `matchesFullTag` chỉ nhận **full 32-byte HMAC SHA-256** đã encode bằng Base64 Basic padded chính tắc; không chấp nhận Base64URL/MIME/truncated tag.
-- Khi server nhận request có body bytes khác client đã ký, SHA-256 body khác và MAC phải sai.
+- `TenantHmacV1` does not parse HTTP wire framing; ingress must **reject duplicate signed headers**, CRLF/header smuggling, non-canonical public paths/queries, and body size overflows.
+- `Request.publicRawPath` must come from the **actual received request target** or gateway-protected metadata, never a spoofed header.
+- `tenantId` in the request must match the tenant route; in this profile, `canonicalBytes` checks it against the fixed path.
+- `HmacSHA256` uses the **32-byte** raw secret, not the characters of a Base64-encoded secret string.
+- `matchesFullTag` accepts only a **full 32-byte HMAC-SHA-256** encoded in canonical padded Base64 Basic; Base64URL, MIME, and truncated tags are rejected.
+- When the server receives body bytes differing from what the client signed, body SHA-256 differs and the MAC must fail.
 
-**Sang phần tiếp theo**, verifier dùng catalog theo tenant scope, key policy và replay store để quyết định request có thực sự được xác thực hay không.
+**Moving to the next section**, the verifier uses the tenant-scoped catalog, key policy, and replay store to decide whether the request is truly authenticated.
 
+## 15. Java 17: Verifier Looks Up the Exact Tenant Key Before Verifying HMAC
 
-## 15. Java 17: verifier tra đúng tenant key rồi xác minh HMAC
+A multi-tenant verifier **must not** select a key by `keyId` alone, or fetch another tenant's secret to "retry if the signature fails."
 
-Một verifier multi-tenant **không được** chọn key bằng `keyId` đơn lẻ, hoặc tự lấy secret của một tenant khác để “thử lại nếu chữ ký sai”.
-
-Ports cho ví dụ:
+Ports for the example:
 
 ```java
 import java.util.Optional;
@@ -1040,7 +1039,7 @@ public final class TenantVerifierPortsV1 {
 
     @FunctionalInterface
     public interface Catalog {
-        // Lookup theo exact scope và keyId, không có global fallback.
+        // Lookup by exact scope and keyId; no global fallback.
         Optional<TenantCredentialPolicyV1.KeyVersion> find(
                 TenantCredentialPolicyV1.Scope scope,
                 String keyId);
@@ -1048,14 +1047,14 @@ public final class TenantVerifierPortsV1 {
 
     @FunctionalInterface
     public interface SecretStore {
-        // Return owned raw 32-byte key. Throw khi unavailable.
-        // Locator phải đến từ catalog đã tin, không từ HTTP.
+        // Return owned raw 32-byte key. Throw when unavailable.
+        // Locator must come from trusted catalog, never HTTP.
         byte[] readOwned(String trustedSecretLocator);
     }
 
     @FunctionalInterface
     public interface ReplayStore {
-        // Atomic insert-if-absent trên tất cả verifier nodes.
+        // Atomic insert-if-absent across all verifier nodes.
         boolean reserveOnce(String tenantId,
                 String authenticatedPrincipal,
                 String nonce, long ttlSeconds);
@@ -1063,7 +1062,7 @@ public final class TenantVerifierPortsV1 {
 }
 ```
 
-Verifier kiểm HMAC, key state, freshness và nonce:
+Verifier checking HMAC, key state, freshness, and nonce:
 
 ```java
 import java.security.GeneralSecurityException;
@@ -1100,8 +1099,8 @@ public final class TenantVerifierV1 {
                     "Missing verifier dependency");
         }
 
-        // HTTP adapter phải lấy signed fields từ request thực nhận,
-        // reject duplicate/malformed headers trước khi gọi đây.
+        // HTTP adapter must extract signed fields from actual received
+        // request and reject duplicate/malformed headers beforehand.
         final byte[] canonical;
         try {
             canonical = TenantHmacV1.canonicalBytes(req);
@@ -1110,9 +1109,9 @@ public final class TenantVerifierV1 {
         }
 
         Instant now = clock.instant();
-        // Tenant ID đến từ route đã kiểm và signed header
-        // phải trùng route qua canonicalBytes().
-        // Environment/purpose là server-derived constants.
+        // Tenant ID comes from validated route, and signed header
+        // must match route via canonicalBytes().
+        // Environment/purpose are server-derived constants.
         var scope = new TenantCredentialPolicyV1.Scope(
                 req.tenantId(), req.clientId(),
                 "PRODUCTION", "PAYMENT_REQUEST_AUTH");
@@ -1128,7 +1127,7 @@ public final class TenantVerifierV1 {
             return Optional.empty();
         }
 
-        // Key material độc lập của đúng tenant/client/key version.
+        // Independent key material of exact tenant/client/key version.
         byte[] secret = secrets.readOwned(
                 key.trustedSecretLocator());
         if (secret == null) {
@@ -1141,7 +1140,7 @@ public final class TenantVerifierV1 {
             expectedTag = TenantHmacV1.hmacSha256(
                     secret, canonical);
         } finally {
-            // Best-effort zeroization; JVM có thể giữ copies.
+            // Best-effort zeroization; JVM may retain copies.
             Arrays.fill(secret, (byte) 0);
         }
 
@@ -1150,8 +1149,8 @@ public final class TenantVerifierV1 {
             return Optional.empty();
         }
 
-        // Timestamp đã được đưa vào MAC. Không dùng nó làm
-        // server clock để kéo dài key verifyUntil/revocation.
+        // Timestamp is already in the MAC. Do NOT treat it as
+        // server clock to extend key verifyUntil/revocation.
         long signedSeconds = Long.parseLong(
                 req.timestampSeconds());
         long nowSeconds = now.getEpochSecond();
@@ -1183,8 +1182,8 @@ public final class TenantVerifierV1 {
             return Optional.empty();
         }
 
-        // Chỉ sau HMAC/freshness/replay mới trả principal.
-        // Authorization merchant/resource là bước SAU.
+        // Return principal ONLY after HMAC/freshness/replay.
+        // Merchant/resource authorization happens AFTERWARD.
         return Optional.of(new AuthContext(
                 scope.tenantId(),
                 key.authenticatedPrincipal(),
@@ -1193,31 +1192,31 @@ public final class TenantVerifierV1 {
 }
 ```
 
-### 15.1. Vì sao không cho keyId lựa chọn key ở tenant bất kỳ?
+### 15.1. Why Not Let `keyId` Select a Key from Any Tenant?
 
-Với request `tenant-42/client-api/k-2026-11`, catalog phải trả **key B của tenant-42**, không trả D của tenant-99. Nếu key B không có hoặc secret store đang lỗi, request **bị từ chối hoặc fail closed**, không thử các key cùng tên ở nơi khác.
+For a request `tenant-42/client-api/k-2026-11`, the catalog must return **`tenant-42`'s key B**, never `tenant-99`'s D. If key B is missing or the secret store is down, the request **is rejected or fails closed**, never trying identically named keys elsewhere.
 
-Đó là lý do method `Catalog.find` nhận **Scope + keyId**, không nhận `String keyId` đơn lẻ.
+That is why `Catalog.find` takes **`Scope + keyId`**, not a bare `String keyId`.
 
-### 15.2. Tại sao trả AuthContext chứa tenant ID?
+### 15.2. Why Return `AuthContext` Containing Tenant ID?
 
-Một principal ID có thể là chuỗi opaque hoặc có namespace riêng. Security context nên mang **tenant ID đã được xác thực cùng principal** để tầng sau có đủ dữ liệu cho tenant authorization, audit và replay namespace.
+A principal ID can be an opaque string or live in its own namespace. The security context should carry **the authenticated tenant ID alongside the principal** so downstream layers have everything required for tenant authorization, auditing, and replay namespacing.
 
-Không dùng `req.tenantId()` như authenticated tenant chỉ vì nó xuất hiện trong header; chỉ sau khi `verifyAndReserve` thành công mới được công bố context.
+Never treat `req.tenantId()` as the authenticated tenant merely because it arrived in a header; publish the context only after `verifyAndReserve` succeeds.
 
-### 15.3. Các giới hạn cố ý của demo
+### 15.3. Intentional Limitations of the Demo
 
-- Input `TenantHmacV1.Request` phải được xây dựng bởi **HTTP adapter đáng tin**, giữ public raw path/URI/header/body chính xác.
-- Server và gateway phải từ chối **duplicate `X-Tenant-Id`, `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, `X-Nonce` hoặc signature headers**.
-- `Scope` được đóng chặt với `PRODUCTION/PAYMENT_REQUEST_AUTH`; hệ thống nhiều purpose cần map policy từ route, không nhận tự do từ Internet.
-- `KeyVersion` chỉ minh họa state; production cần revocation ledger và cache-consistency contract.
-- Secret store/hệ thống MAC lỗi phải **throw/fail closed**, không return default secret hay accept.
-- `ReplayStore` phải **atomic** và dùng chung giữa nodes/regions theo consistency policy.
-- `AuthContext` không cấp quyền payment: authorization phải kiểm merchant thuộc tenant và principal có scope phù hợp.
+- Input `TenantHmacV1.Request` must be constructed by a **trusted HTTP adapter** preserving exact public raw path/URI/headers/body.
+- Servers and gateways must reject **duplicate `X-Tenant-Id`, `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`, or signature headers**.
+- `Scope` is locked to `PRODUCTION/PAYMENT_REQUEST_AUTH`; multi-purpose systems must map policy from routes rather than accepting arbitrary purposes from the Internet.
+- `KeyVersion` only illustrates states; production needs a revocation ledger and cache-consistency contract.
+- Secret store or MAC system failures must **throw/fail closed**, never returning a default secret or accepting.
+- `ReplayStore` must be **atomic** and shared across nodes/regions under a consistency policy.
+- `AuthContext` does not authorize payments: authorization must verify that the merchant belongs to the tenant and the principal holds the right scope.
 
-## 16. Java 17 + JUnit 5: kiểm golden vectors đa tenant
+## 16. Java 17 + JUnit 5: Testing Multi-Tenant Golden Vectors
 
-Unit tests cần cố định raw bytes, body và canonical contract. Không dùng secret production và không phụ thuộc thời gian hệ thống.
+Unit tests must pin raw bytes, body, and canonical contracts. Never use production secrets or rely on system wall-clock time.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1350,22 +1349,22 @@ class TenantHmacGoldenV1Test {
 }
 ```
 
-**Giới hạn:** test HMAC thuần chỉ chứng minh bytes/algorithm/encoding. Nó **không chứng minh** catalog thật có tenant isolation hoặc secret manager IAM đúng; những điều đó cần integration tests.
+**Limitation:** pure HMAC tests prove only bytes/algorithms/encodings. They **do not prove** that the real catalog enforces tenant isolation or that Secret Manager IAM is correct; those require integration tests.
 
-### 16.1. Test tampering tenant ID
+### 16.1. Testing Tenant ID Tampering
 
-Một request đã ký với:
+A request signed with:
 
 ```text
 /v1/tenants/tenant-42/payments
 tenant-id:tenant-42
 ```
 
-bị đổi cả path và header sang `tenant-99` **nhưng giữ signature cũ** phải bị từ chối. Nếu attacker có secret của tenant-42, họ có thể tính lại MAC cho nội dung mới, nhưng **resolver của tenant-99 không được trả key tenant-42**; authorization tiếp tục giới hạn resource ownership.
+whose path and header are both changed to `tenant-99` **while keeping the old signature** must be rejected. If an attacker holds `tenant-42`'s secret, they can recompute the MAC for the new payload, yet **`tenant-99`'s resolver must never return `tenant-42`'s key**; authorization further restricts resource ownership.
 
-## 17. JUnit 5: kiểm đúng tenant scope và state
+## 17. JUnit 5: Verifying Exact Tenant Scope and State
 
-Đây là unit test cho code policy/selector, chưa phải database transaction test.
+These are unit tests for policy/selector code, not database transaction tests.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1465,7 +1464,7 @@ class TenantCredentialPolicyV1Test {
                 "tenant-42", "client-api", "PRODUCTION",
                 "PAYMENT_REQUEST_AUTH");
 
-        // Catalog giả cố ý trả record từ tenant khác.
+        // Fake catalog intentionally returns record from another tenant.
         TenantVerifierPortsV1.Catalog catalog =
                 (scope, keyId) -> Optional.of(foreign);
 
@@ -1473,34 +1472,34 @@ class TenantCredentialPolicyV1Test {
         assertTrue(found.isPresent());
 
         assertNotEquals(requested, found.orElseThrow().scope());
-        // Verifier phải reject trước SecretStore.readOwned().
+        // Verifier must reject before calling SecretStore.readOwned().
     }
 }
 ```
 
-Đặc biệt với test `wrongTenantCatalogRecordMustBeRejected`, cần có **integration test thực tế** gọi `TenantVerifierV1.verifyAndReserve` và xác nhận **secret store chưa bị gọi**, thay vì chỉ kiểm record scope không bằng nhau.
+In particular, for `wrongTenantCatalogRecordMustBeRejected`, add an **actual integration test** calling `TenantVerifierV1.verifyAndReserve` and asserting that **`SecretStore` was never invoked**, rather than only asserting unequal record scopes.
 
-### 17.1. Test input lỗi và negative security paths
+### 17.1. Testing Invalid Inputs and Negative Security Paths
 
-Thêm cases:
+Add cases:
 
-- `X-Tenant-Id` không trùng public URL path.
-- Cùng `clientId/keyId` nhưng tenant khác trả record khác.
-- Key `PENDING/READY/REVOKED` có MAC toán học đúng vẫn phải reject.
-- Tenant-42 key ID không tồn tại: **không fallback** sang tenant-99.
-- `X-Tenant-Id` bị sửa nhưng giữ chữ ký.
-- Base64 HMAC thiếu padding hoặc là truncated tag.
-- Timestamp hết hạn hoặc ở future vượt policy.
-- Nonce Base64URL sai canonical format.
-- Replay đã lưu cùng nonce/tenant/principal.
-- HTTP adapter nhận duplicate signed headers.
-- Secret store timeout, catalog outage hoặc replay store outage.
+- `X-Tenant-Id` disagrees with public URL path.
+- Identical `clientId/keyId` for a different tenant returns a distinct record.
+- `PENDING`/`READY`/`REVOKED` key with mathematically valid MAC is still rejected.
+- Nonexistent `tenant-42` key ID: **no fallback** to `tenant-99`.
+- Modified `X-Tenant-Id` retaining original signature.
+- Base64 HMAC missing padding or truncated tag.
+- Expired timestamp or future timestamp beyond policy.
+- Non-canonical Base64URL nonce.
+- Replay already stored for same nonce/tenant/principal.
+- HTTP adapter receiving duplicate signed headers.
+- Secret store timeout, catalog outage, or replay store outage.
 
-## 18. Nonce replay scope phải có tenant ID
+## 18. Nonce Replay Scope Must Include Tenant ID
 
-Trong hệ thống multi-tenant, cùng một principal ID dạng ngắn (ví dụ `svc-api`) có thể xuất hiện ở hai tenants. Nếu replay cache chỉ keyed bằng `nonce` hoặc `principalId + nonce` mà principal không global-unique, request tenant-42 có thể vô tình chặn tenant-99.
+In a multi-tenant system, the same short principal ID (e.g., `svc-api`) can exist across two tenants. If the replay cache is keyed only by `nonce` or `principalId + nonce` when principal IDs are not globally unique, `tenant-42` requests could accidentally block `tenant-99`.
 
-Ví dụ replay identity:
+Example replay identity:
 
 ```text
 ReplayKey = (
@@ -1511,11 +1510,11 @@ ReplayKey = (
 )
 ```
 
-**Không** cần thêm key ID nếu policy yêu cầu nonce **single-use xuyên rotation** của cùng principal trong cùng tenant; nếu thêm key ID, nonce có thể được dùng lại khi chuyển A→B.
+**Do not** include key ID if policy requires nonces to remain **single-use across rotation** for the same principal within the same tenant; adding key ID would allow a nonce to be reused across `A→B`.
 
-### 18.1. TTL replay cần tính theo timestamp window
+### 18.1. Replay TTL Must Match the Timestamp Window
 
-Với past window 300 giây, future skew 60 giây và safety margin 60 giây:
+With a 300-second past window, 60-second future skew, and 60-second safety margin:
 
 ```text
 serverNow=1000
@@ -1525,17 +1524,17 @@ remaining=360
 TTL=420 seconds
 ```
 
-Không dùng TTL bằng “thời gian sống của tenant credential” (có thể hàng tháng) hoặc bằng tenant campaign deadline. Nonce TTL là để chặn **request replay trong cửa sổ timestamp**.
+Never set TTL equal to "tenant credential lifetime" (which can be months) or to the tenant campaign deadline. Nonce TTL exists to block **request replay within the timestamp window**.
 
-### 18.2. Vì sao reserve nonce sau HMAC?
+### 18.2. Why Reserve the Nonce After HMAC?
 
-Nếu kẻ tấn công chỉ biết tenant ID/client ID/nonce nhưng không biết secret, họ vẫn có thể gửi request giả nhằm chiếm chỗ nonce nếu server reserve trước khi so MAC.
+If an attacker knows only the tenant ID, client ID, and nonce without knowing the secret, they could send forged requests to pre-occupy nonces if the server reserves before checking the MAC.
 
-Thứ tự:
+Order:
 
 ```text
 strict parse/format + optional timestamp precheck
-  -> lookup key candidate trong đúng tenant
+  -> lookup key candidate within exact tenant
   -> compute and compare HMAC
   -> validate timestamp freshness
   -> atomic reserve nonce under authenticated tenant/principal
@@ -1543,67 +1542,67 @@ strict parse/format + optional timestamp precheck
   -> authorize resource
 ```
 
-**Không** ghi nonce hay tạo business side effect cho request chưa chứng minh nắm secret.
+**Never** record a nonce or create business side effects for a request that has not proven possession of the secret.
 
-### 18.3. Clock skew và nhiều regions
+### 18.3. Clock Skew and Multiple Regions
 
-Replay store phải dùng **atomic insert-if-absent** và consistency phù hợp giữa các verifier regions. Local in-memory maps không đủ trong cluster nhận cùng signed request. Nếu Redis/DB failover làm mất nonce state sớm, replay có thể đi qua dù HMAC đúng; policy tác vụ nhạy cảm phải **fail closed** khi không bảo đảm được replay uniqueness.
+The replay store must use **atomic insert-if-absent** with consistency appropriate across verifier regions. Local in-memory maps do not suffice in a cluster receiving the same signed request. If Redis/DB failover loses nonce state prematurely, replays can succeed despite valid HMACs; policies for sensitive operations must **fail closed** when replay uniqueness cannot be guaranteed.
 
-## 19. Tenant rotation và business idempotency
+## 19. Tenant Rotation and Business Idempotency
 
-Giả sử tenant-42/client-api thực hiện một payment, bị timeout, rồi retry sau khi key A→B.
+Suppose `tenant-42/client-api` sends a payment, hits a timeout, and retries after key rotation `A→B`.
 
-| Trường | Attempt A | Retry B | Ý nghĩa |
+| Field | Attempt A | Retry B | Meaning |
 | --- | --- | --- | --- |
-| Tenant | `tenant-42` | `tenant-42` | Business owner ổn định |
-| Authenticated principal | `svc-payments-42` | `svc-payments-42` | Danh tính vẫn như cũ |
+| Tenant | `tenant-42` | `tenant-42` | Stable business owner |
+| Authenticated principal | `svc-payments-42` | `svc-payments-42` | Identity unchanged |
 | Key ID | `k-2026-10` | `k-2026-11` | Rotation version |
-| HMAC key bytes | Secret A | Secret B | Material độc lập |
-| Timestamp | T1 | T2 | Mới cho từng attempt |
-| Nonce | N1 | N2 | Mới cho từng attempt |
-| Signature | HMAC(A,C1) | HMAC(B,C2) | Tính lại |
-| Idempotency-Key | `PAY-O42` | `PAY-O42` | Giữ nguyên cùng business intent |
-| Merchant | `m-42` | `m-42` | Resource không đổi |
+| HMAC key bytes | Secret A | Secret B | Independent key material |
+| Timestamp | `T1` | `T2` | Fresh per attempt |
+| Nonce | `N1` | `N2` | Fresh per attempt |
+| Signature | `HMAC(A, C1)` | `HMAC(B, C2)` | Recomputed |
+| `Idempotency-Key` | `PAY-O42` | `PAY-O42` | Constant for the same business intent |
+| Merchant | `m-42` | `m-42` | Resource unchanged |
 
-**Business idempotency scope** nên gắn với **tenant + authenticated principal/operation + Idempotency-Key**, hoặc scope chính thức của API; **không scope theo key ID**. Nếu retry đổi credential mà tạo transaction mới, rotation đã làm hỏng bảo đảm idempotency.
+**Business idempotency scope** should tie to **`tenant + authenticated principal/operation + Idempotency-Key`**, or the API's official scope—**never keyed by key ID**. If a retry under a rotated credential creates a new transaction, rotation has broken idempotency.
 
-### 19.1. Cached response không vượt qua authentication/authorization
+### 19.1. Cached Responses Never Bypass Authentication or Authorization
 
-Tenant-99 không được dùng một `Idempotency-Key` đoán được của tenant-42 để đọc cached payment. Dù idempotency hit, hệ thống vẫn phải **xác thực caller** và **ủy quyền đọc kết quả** trong tenant scope trước khi trả response.
+`tenant-99` must not use a guessed `Idempotency-Key` of `tenant-42` to read a cached payment. Even on an idempotency hit, the system must **authenticate the caller** and **authorize reading the outcome** within the tenant scope before returning a response.
 
-### 19.2. HMAC và idempotency không thay thế nhau
+### 19.2. HMAC and Idempotency Do Not Replace Each Other
 
-- **HMAC** chứng minh bên gửi biết secret và toàn vẹn dữ liệu đã ký.
-- **Timestamp/nonce** giới hạn replay cùng HTTP attempt.
-- **Idempotency** tránh tác dụng phụ lặp cho cùng business intent.
-- **Authorization** giới hạn principal trên tenant/merchant/resource.
+- **HMAC** proves the sender knows the secret and protects signed data integrity.
+- **Timestamp/nonce** limits replay of the same HTTP attempt.
+- **Idempotency** prevents duplicate side effects for the same business intent.
+- **Authorization** restricts the principal to permitted tenants/merchants/resources.
 
-Không coi HMAC đúng là quyền tạo payment cho merchant thuộc tenant khác.
+Never treat a valid HMAC as permission to create a payment for a merchant in another tenant.
 
-## 20. Tenant migration, đổi ownership và sự khác biệt với rotation
+## 20. Tenant Migration, Ownership Transfer, and How It Differs from Rotation
 
-Một tình huống dễ nhầm:
+An easily confused scenario:
 
 ```text
-Client client-api chuyển từ tenant-42 sang tenant-99
+Client client-api moves from tenant-42 to tenant-99
 ```
 
-Đây có thể là **tenant migration/ownership transfer**, không chỉ đơn giản là rotation key cùng tenant.
+This is a **tenant migration / ownership transfer**, not simple key rotation within the same tenant.
 
-Những câu hỏi bắt buộc:
+Mandatory questions:
 
-- Client identity có tiếp tục đại diện cùng business principal không?
-- Có thể chuyển secret cũ sang tenant mới không? **Không nên mặc định**, vì secret cũ thuộc trust domain cũ.
-- Những business resources nào được chuyển? Ai cấp quyền?
-- Nonce, idempotency ledger, audit logs của tenant cũ có còn áp dụng?
-- Gateway routing/hostname/public path có thay đổi không?
-- Có cần cấp **credential mới trong tenant đích** và revoke credential ở tenant nguồn?
+- Does the client identity continue representing the same business principal?
+- Can the old secret move to the new tenant? **No by default**, since the old secret belongs to the old trust domain.
+- Which business resources transfer? Who approves?
+- Do old nonces, idempotency ledgers, and audit logs still apply?
+- Do gateway routing, hostnames, or public paths change?
+- Should **a new credential in the target tenant** be issued and the source tenant credential revoked?
 
-**Khuyến nghị thiết kế:** coi ownership transfer là workflow riêng có authorization và audit; thường **cấp key mới cho tenant đích**, xác minh đúng principal/resource, tránh copy raw secret cũ qua tenant boundary chỉ vì cùng client ID text.
+**Design recommendation:** treat ownership transfer as a dedicated workflow with authorization and auditing; typically **issue a new key in the target tenant**, verify the exact principal/resources, and avoid copying raw old secrets across a tenant boundary merely because the `clientId` text matches.
 
-### 20.1. Tenant suspension và tenant-wide emergency revoke
+### 20.1. Tenant Suspension and Tenant-Wide Emergency Revocation
 
-Một tenant có thể bị tạm đình chỉ vì abuse/compliance. Nếu policy yêu cầu **toàn bộ tenant bị chặn ngay**, từng child rotation chưa chắc đủ nhanh. Có thể cần một **tenant-level authoritative deny/suspension check** trước khi accept một principal của tenant đó.
+A tenant may be suspended due to abuse or compliance. If policy requires **blocking the entire tenant immediately**, individual child rotations may be too slow. An **authoritative tenant-level deny/suspension check** may be needed before accepting any principal for that tenant.
 
 ```text
 HMAC valid using key B
@@ -1612,17 +1611,17 @@ tenant state = SUSPENDED
 -> platform policy/business authorization DENIES operation
 ```
 
-Không ghi đè secret global hoặc xóa hàng nghìn records mù quáng để biểu diễn tenant suspension. Thiết kế phải rõ **suspension policy** so với **credential revoke policy** và mức nhất quán cần đạt.
+Never overwrite a global secret or blindly delete thousands of records to represent tenant suspension. Clearly separate **suspension policy** from **credential revocation policy** and their required consistency guarantees.
 
-### 20.2. Tenant master key và nhiều derived keys
+### 20.2. Tenant Master Key and Derived Keys
 
-Nếu kiến trúc có tenant root key sinh các child HMAC keys, compromise tenant root có thể làm lộ quyền tạo nhiều child credentials. Khi đó tenant rotation có thể là **xoay root + rederive tất cả child keys**, rủi ro cao hơn so với per-client independent CSPRNG keys.
+If an architecture uses a tenant root key to derive child HMAC keys, compromising the tenant root exposes the ability to forge many child credentials. Tenant rotation may then require **rotating the root + re-deriving all child keys**, carrying higher risk than independent per-client CSPRNG keys.
 
-Không trộn mô hình này vào example per-client keys mà không nêu rõ blast radius, key derivation contract và provisioning API.
+Do not mix this model into per-client key examples without explicitly documenting blast radius, key derivation contracts, and provisioning APIs.
 
-## 21. Gateway, HTTP/2, reverse proxy và signed tenant identity
+## 21. Gateways, HTTP/2, Reverse Proxies, and Signed Tenant Identity
 
-HMAC đúng secret vẫn có thể fail khi proxy làm thay đổi request trước verifier:
+An HMAC with the right secret can still fail if a proxy alters the request before verification:
 
 ```text
 Client signer
@@ -1639,15 +1638,15 @@ API Gateway (public path: /v1/tenants/tenant-42/payments)
 Backend (internal path: /payments)
 ```
 
-### 21.1. Chọn ranh giới verify
+### 21.1. Choosing the Verification Boundary
 
-**Phương án A — Verify ở gateway** trước rewrite: gateway dựng canonical request theo public URI/body/signed headers và so HMAC; backend tin **một identity assertion nội bộ đã được bảo vệ**, không tin header giả mạo của Internet.
+**Option A — Verify at the gateway** before rewriting: the gateway builds the canonical request from the public URI/body/signed headers and verifies HMAC; the backend trusts a **protected internal identity assertion**, ignoring forged Internet headers.
 
-**Phương án B — Verify ở backend**: gateway phải chuyển metadata public request target một cách **xác thực và không thể bị client tự giả mạo**; backend không lấy `X-Original-URI` client tự gửi như sự thật.
+**Option B — Verify at the backend**: the gateway must forward the public request target metadata in a way that is **authenticated and unspoofable by clients**; the backend must never trust a client-supplied `X-Original-URI` as truth.
 
-### 21.2. Duplicate headers và tenant ambiguity
+### 21.2. Duplicate Headers and Tenant Ambiguity
 
-Các input sau cần bị từ chối ở HTTP adapter:
+Reject these inputs at the HTTP adapter:
 
 ```http
 X-Tenant-Id: tenant-42
@@ -1664,56 +1663,56 @@ X-Key-Id: k-2026-10
 X-Key-Id: k-2026-11
 ```
 
-Tên field HTTP case-insensitive. Đừng cho gateway chọn first value còn backend chọn last value; một lớp có thể verify tenant-42 trong khi lớp khác xử lý tenant-99. Phải kiểm **đúng một giá trị theo contract** và không dùng header merging ngầm định.
+HTTP field names are case-insensitive. Never let the gateway pick the first value while the backend picks the last; one layer could verify `tenant-42` while another processes `tenant-99`. Enforce **exactly one value per contract** with no implicit header merging.
 
-### 21.3. HTTP/2 lowercases field names, không lowercases values
+### 21.3. HTTP/2 Lowercases Field Names, Not Values
 
-Trong HTTP/2, tên field thường ở dạng lowercase; verifier phải nhận diện đúng `x-tenant-id`/`x-client-id`. Nhưng **client/key IDs và Base64 signature values** có thể case-sensitive; không lowercase toàn bộ value.
+In HTTP/2, field names are lowercase; the verifier must recognize `x-tenant-id`/`x-client-id`. However, **client/key IDs and Base64 signature values** can be case-sensitive; never lowercase values wholesale.
 
-### 21.4. Double verification và double nonce reservation
+### 21.4. Double Verification and Double Nonce Reservation
 
-Nếu gateway vừa verify+reserve nonce rồi backend lại chạy cùng verifier với replay store chung, request hợp lệ sẽ bị đánh dấu replay ở backend. Cần có **một authentication boundary rõ** hoặc proof internal được backend tin sau khi gateway xác minh; tránh hai nơi **consume cùng nonce** không có phối hợp.
+If the gateway verifies and reserves the nonce and then the backend runs the same verifier against a shared replay store, valid requests will be flagged as replays at the backend. Establish **one clear authentication boundary** or an internal proof trusted by the backend after gateway verification; avoid two uncoordinated places **consuming the same nonce**.
 
-## 22. Cache, multi-region và revocation SLO
+## 22. Caching, Multi-Region, and Revocation SLOs
 
-### 22.1. Cache ownership key không đủ nếu state stale
+### 22.1. Caching Key Ownership Is Not Enough If State Is Stale
 
 ```text
-Cache key đúng:
+Correct cache key:
   (tenant-42, client-api, PRODUCTION,
    PAYMENT_REQUEST_AUTH, k-2026-11, immutableVersion)
 
-Nhưng cache value:
-  state=READY (cũ)
-  khi catalog đã CURRENT_SIGNER
+Yet cached value:
+  state=READY (stale)
+  while catalog is already CURRENT_SIGNER
 ```
 
-Một region có thể từ chối key B hợp lệ. Ngược lại, cache giữ A `VERIFY_ONLY` sau khi catalog đã revoke A có thể cho request nguy hiểm đi qua.
+A region may reject valid key B. Conversely, a cache holding A as `VERIFY_ONLY` after the catalog revoked A can let dangerous requests pass.
 
-Cần versioning, short TTL, invalidation event và policy **fail closed** khi không xác minh được key state đủ mới.
+Use versioning, short TTLs, invalidation events, and a **fail-closed** policy when key state freshness cannot be confirmed.
 
-### 22.2. Cross-tenant cache pollution
+### 22.2. Cross-Tenant Cache Pollution
 
-Nếu cache chỉ keyed bằng `keyId=k-2026-11`, request tenant-99 có thể nhận secret B của tenant-42. HMAC mismatch chỉ là biểu hiện nhẹ hơn; nếu identity mapping cũng nhầm, có thể tạo cross-tenant authorization flaw.
+If a cache is keyed solely by `keyId=k-2026-11`, a `tenant-99` request might pull `tenant-42`'s secret B. An HMAC mismatch is the mild outcome; if the identity mapping is also confused, a cross-tenant authorization flaw can result.
 
-Test phải kiểm **tất cả cache layers**: metadata cache, secret material cache, KMS reference cache, signer-side cache và gateway policy cache.
+Test **every cache layer**: metadata caches, secret material caches, KMS reference caches, signer-side caches, and gateway policy caches.
 
-### 22.3. Multi-region campaign không có global atomicity mặc định
+### 22.3. Multi-Region Campaigns Lack Automatic Global Atomicity
 
-Một campaign có thể đang `ROLLING_OUT` trong region A nhưng region B chưa prewarm key B. Cần:
+A campaign may be `ROLLING_OUT` in region A while region B has not prewarmed key B. You need:
 
-- Quy định writer/authority cho current pointer và revocation.
-- Phân phối secret/key metadata trước khi client traffic tăng.
-- Quản lý region-specific readiness.
-- Đo propagation lag per tenant/child key.
-- Đặt revocation SLO cho trường hợp compromised key.
-- Không cho outdated replicas override authoritative newer version.
+- A designated writer/authority for current pointers and revocations.
+- Secret/key metadata distribution before client traffic ramps up.
+- Per-region readiness management.
+- Propagation lag measurements per tenant/child key.
+- A revocation SLO for compromised keys.
+- Protection against outdated replicas overwriting newer authoritative versions.
 
-Không nói “revoke ngay lập tức” nếu cache TTL 30 phút và không có invalidation/fencing.
+Never claim "instant revocation" with a 30-minute cache TTL and no invalidation/fencing.
 
-### 22.4. KMS/Vault outage
+### 22.4. KMS/Vault Outage
 
-Khi secret store unavailable và không có key material hợp lệ trong cache:
+When the secret store is unavailable and no valid key material is cached:
 
 ```text
 cannot verify MAC
@@ -1721,68 +1720,68 @@ cannot verify MAC
 -> no business operation
 ```
 
-Một policy cho phép cache failover phải ghi rõ giới hạn staleness/revocation risk. Không dùng default key hay bỏ qua HMAC để tránh 5xx.
+Any policy permitting cache failover must document staleness and revocation-risk bounds. Never fall back to a default key or skip HMAC to avoid 5xx errors.
 
-## 23. Planned campaign và incident response theo tenant
+## 23. Planned Campaigns and Tenant Incident Response
 
-### 23.1. Planned rotation
+### 23.1. Planned Rotation
 
 ```text
 tenant-42:
-  child client-api   A -> B (grace 24h theo policy)
-  child client-batch C -> D (grace 12h theo policy)
+  child client-api   A -> B (24h grace per policy)
+  child client-batch C -> D (12h grace per policy)
 
 tenant-99:
   no action
 ```
 
-Các grace durations ở đây chỉ là **ví dụ lựa chọn vận hành**, không phải chuẩn chung hay bảo đảm chống replay. Thời gian phải dựa trên rollout, network delays, partner SLA và mức nhạy cảm của operation.
+These grace durations are only **illustrative operational choices**, not universal standards or anti-replay guarantees. Pick durations based on rollout speed, network delays, partner SLAs, and operation sensitivity.
 
-### 23.2. Emergency compromise của một client
+### 23.2. Emergency Compromise of One Client
 
-Nếu chỉ `tenant-42/client-api` lộ key A, có thể revoke A của child đó, để `tenant-42/client-batch` và tenant-99 hoạt động bình thường — **nếu** secret material/IAM được cách ly đúng và không có dấu hiệu xâm nhập rộng hơn.
+If only `tenant-42/client-api` leaked key A, you can revoke A for that child while `tenant-42/client-batch` and `tenant-99` keep running—**provided** secret material/IAM are properly isolated and there are no signs of wider intrusion.
 
-### 23.3. Compromise toàn tenant
+### 23.3. Compromise of an Entire Tenant
 
-Nếu attacker chiếm quyền root IAM/Vault partition của tenant-42, có thể phải revoke **nhiều credentials** trong tenant-42, vô hiệu access paths, kiểm toàn bộ key material đã bị đọc và cấp lại qua kênh mới.
+If an attacker compromises `tenant-42`'s root IAM/Vault partition, you may need to revoke **multiple credentials** in `tenant-42`, disable access paths, audit all accessed key material, and re-provision over a fresh channel.
 
-Không mặc định dùng grace dài cho key xác nhận compromised. Nếu cần tenant-wide deny authoritative, kích hoạt theo incident runbook trước khi lần lượt provision child credentials mới.
+Never apply a long grace period by default to a confirmed compromised key. If an authoritative tenant-wide deny is needed, trigger it per the incident runbook before provisioning new child credentials one by one.
 
-### 23.4. Rollback có giới hạn
+### 23.4. Bounded Rollback
 
-Nếu B lỗi configuration nhưng A chưa compromise và policy vẫn cho phép, có thể rollback A theo **CAS, audit và phối hợp sender**. Không hồi sinh key A đã bị revoke vì compromise; hãy cấp key C mới.
+If B has a configuration error while A is uncompromised and still permitted by policy, you can roll back to A via **CAS, auditing, and sender coordination**. Never resurrect a key A revoked due to compromise; provision a brand-new key C instead.
 
-### 23.5. Backup không được hồi sinh credential
+### 23.5. Backups Must Not Resurrect Credentials
 
-Restore catalog snapshot cũ có thể đưa `REVOKED` về `CURRENT_SIGNER`. Cần authoritative revocation ledger, post-restore reconciliation và integration tests bảo đảm restore/failover không vô tình chấp nhận compromised keys.
+Restoring an old catalog snapshot can revert `REVOKED` back to `CURRENT_SIGNER`. Maintain an authoritative revocation ledger, post-restore reconciliation, and integration tests ensuring restores/failovers never accidentally re-accept compromised keys.
 
-## 24. Monitoring và audit theo tenant
+## 24. Per-Tenant Monitoring and Auditing
 
-Một campaign nhiều clients phải có khả năng trả lời **ai chưa chuyển, key nào còn được dùng và tenant khác có bị ảnh hưởng không**.
+A multi-client campaign must be able to answer **who has not migrated, which keys are still in use, and whether other tenants are impacted**.
 
-Các tín hiệu có thể ghi:
+Signals to record:
 
-| Metric/audit | Mục tiêu |
+| Metric / Audit | Purpose |
 | --- | --- |
-| `tenant_rotation_campaigns_total` | Campaign được tạo/completed/partial_failed |
-| `tenant_rotation_children_pending` | Số child scopes chưa cutover |
-| `hmac_verify_by_key_state_total` | Current/verify-only/revoked attempts |
-| `hmac_bad_mac_total` | Signature mismatch trước/sau rotation |
-| `hmac_unknown_key_total` | Key lookup failure theo route/service |
-| `secret_store_lookup_latency` | KMS/Vault latency/availability |
-| `key_cache_invalidation_lag_seconds` | Stale cache/revocation SLA |
-| `old_key_traffic_rate` | Clients còn ký A trong grace |
-| `replay_reject_total` | Nonce reuse theo region |
+| `tenant_rotation_campaigns_total` | Campaigns created / completed / `partial_failed` |
+| `tenant_rotation_children_pending` | Child scopes not yet cut over |
+| `hmac_verify_by_key_state_total` | Attempts against `current` / `verify-only` / `revoked` |
+| `hmac_bad_mac_total` | Signature mismatches before/after rotation |
+| `hmac_unknown_key_total` | Key lookup failures by route/service |
+| `secret_store_lookup_latency` | KMS/Vault latency and availability |
+| `key_cache_invalidation_lag_seconds` | Stale cache / revocation SLA tracking |
+| `old_key_traffic_rate` | Clients still signing with A during grace |
+| `replay_reject_total` | Nonce reuse by region |
 | `tenant_authorization_denied_total` | Cross-tenant access attempts |
-| `rotation_cas_conflict_total` | Concurrent changes trong cùng scope |
+| `rotation_cas_conflict_total` | Concurrent modifications within the same scope |
 
-**Cardinality và privacy:** không nhất thiết đưa raw tenantId/clientId làm Prometheus labels trên mọi request nếu số tenants rất lớn. Dùng aggregated metrics, audit logs có quyền hạn và mapping opaque IDs theo policy.
+**Cardinality and privacy:** avoid putting raw `tenantId`/`clientId` as Prometheus labels on every request when tenant counts are large. Use aggregated metrics, access-controlled audit logs, and opaque ID mappings per policy.
 
-**Không log:** raw HMAC secrets, Base64/hex secrets, full expected MAC, secret manager tokens hay toàn bộ signed requests có thể còn replay-valid.
+**Never log:** raw HMAC secrets, Base64/hex secrets, full expected MACs, secret manager tokens, or complete signed requests that may still be replay-valid.
 
-### 24.1. Audit event của rotation
+### 24.1. Rotation Audit Event
 
-Một record minh họa:
+Illustrative record:
 
 ```json
 {
@@ -1799,213 +1798,211 @@ Một record minh họa:
 }
 ```
 
-Không chứa secret material. Event này cũng không chứng minh mọi sender đã chuyển hoặc mọi region đã invalidated cache; cần metrics/ack độc lập.
+Contains no secret material. This event also does not prove every sender has switched or every region has invalidated caches; independent metrics and acknowledgements are required.
 
-## 25. Ma trận kiểm thử multi-tenant rotation
+## 25. Multi-Tenant Rotation Test Matrix
 
-### 25.1. Unit tests cho scope, canonical và key policy
+### 25.1. Unit Tests for Scope, Canonicalization, and Key Policy
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| U01 | Tenant-42/client-api old VERIFY_ONLY/new CURRENT | Selector chọn new; verifier có thể dùng old trong grace |
-| U02 | Tenant-99/client-api dùng cùng key ID text | Không trùng key record/secret của tenant-42 |
-| U03 | Tenant-42/client-batch có cùng key ID new | Scope có client ID, không trùng client-api |
-| U04 | Hai CURRENT_SIGNER trong một scope | Fail closed, không chọn ngẫu nhiên |
-| U05 | Không có CURRENT_SIGNER | Không dùng VERIFY_ONLY để ký request mới |
-| U06 | PENDING/READY key có MAC toán học đúng | Không verify business request |
-| U07 | REVOKED key vẫn trong verify time window | Không verify |
-| U08 | `serverNow == verifyFrom` | Theo policy inclusive start |
+| U01 | `tenant-42/client-api` old `VERIFY_ONLY` / new `CURRENT` | Selector picks new; verifier accepts old during grace |
+| U02 | `tenant-99/client-api` uses same textual key ID | Does not collide with `tenant-42`'s key record or secret |
+| U03 | `tenant-42/client-batch` shares new key ID | Scope includes client ID; distinct from `client-api` |
+| U04 | Two `CURRENT_SIGNER` keys in one scope | Fails closed; never picks randomly |
+| U05 | No `CURRENT_SIGNER` present | Never uses `VERIFY_ONLY` to sign new requests |
+| U06 | `PENDING`/`READY` key with mathematically valid MAC | Never verifies business requests |
+| U07 | `REVOKED` key still within verify time window | Never verifies |
+| U08 | `serverNow == verifyFrom` | Inclusive start per policy |
 | U09 | `serverNow == verifyUntil` | Reject exclusive end |
-| U10 | Tenant header không khớp public path | Reject |
-| U11 | Tenant ID thay trong canonical | MAC đổi hoặc lookup reject |
-| U12 | Client ID thay nhưng key ID giữ | MAC đổi hoặc lookup reject |
-| U13 | Key ID thay sau khi ký | MAC đổi hoặc lookup reject |
-| U14 | Body bytes hoặc raw query thay | MAC mismatch |
-| U15 | Base64 Basic signature sai padding | Reject |
+| U10 | Tenant header mismatches public path | Reject |
+| U11 | Tenant ID modified in canonical input | MAC changes or lookup rejects |
+| U12 | Client ID modified while key ID kept | MAC changes or lookup rejects |
+| U13 | Key ID modified after signing | MAC changes or lookup rejects |
+| U14 | Body bytes or raw query altered | MAC mismatch |
+| U15 | Base64 Basic signature wrong padding | Reject |
 | U16 | Truncated 16-byte HMAC tag | Reject |
-| U17 | Noncanonical Base64URL nonce | Reject |
-| U18 | Timestamp/nonce sửa giữ signature | MAC mismatch |
-| U19 | Golden vectors A/B/C/D | Expected Base64 tags khớp |
-| U20 | Foreign secret B ký tenant-99 | Không khớp MAC expected của key D |
-| U21 | Scope khác environment/purpose | Không lookup được key |
-| U22 | Key resolver trả metadata scope khác | Reject trước secret read |
+| U17 | Non-canonical Base64URL nonce | Reject |
+| U18 | Timestamp/nonce altered while keeping signature | MAC mismatch |
+| U19 | Golden vectors A/B/C/D | Expected Base64 tags match |
+| U20 | Foreign secret B signs `tenant-99` | Does not match expected MAC for key D |
+| U21 | Scope with wrong environment/purpose | Lookup finds no key |
+| U22 | Key resolver returns metadata for a different scope | Reject before secret read |
 
-### 25.2. Integration/security tests cho workflow và tenant isolation
+### 25.2. Integration/Security Tests for Workflows and Tenant Isolation
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| I01 | Admin tenant-42 rotate tenant-99 | Authorization deny trước key generation |
-| I02 | Campaign tenant-42 và tenant-99 song song | Độc lập, không global state overwrite |
-| I03 | Hai campaigns cùng tenant/client scope | Một CAS thắng, cái còn lại conflict |
-| I04 | Hai child rotations khác client cùng tenant | Không overwrite nhau |
-| I05 | Campaign snapshot rồi client mới join | Late-join policy được áp dụng |
-| I06 | Secret B lưu thành công, catalog update fail | Orphan reconciliation, chưa ACTIVE |
-| I07 | Catalog READY nhưng secret B chưa tồn tại | Không activate/verify B |
-| I08 | Delivery response mất | Idempotent operation, không expose GET secret vô hạn |
-| I09 | CAS cutover commit nhưng response mất | Retry operation ID đọc lại authoritative state |
-| I10 | Region 2 chưa đọc được key mới B | Fail closed, rollout/prewarm xử lý |
-| I11 | Region 2 vẫn verify A đã revoked | Test phát hiện vi phạm revocation SLA |
-| I12 | Cache keyed chỉ theo key ID | Test phát hiện cross-tenant contamination |
-| I13 | Tenant-42 valid MAC nhưng merchant tenant-99 | Authorization deny |
-| I14 | Tenant ID header và public route khác | HTTP adapter từ chối |
-| I15 | Duplicate Tenant/Client/Key headers | Từ chối không first/last wins |
-| I16 | Gateway rewrite signed URL/body | MAC fail nếu contract không hỗ trợ |
-| I17 | Gateway verify rồi backend reserve nonce lần hai | Test phát hiện double-consumption |
-| I18 | Replay N1 key A rồi key B cùng principal | Reject khi nonce policy single-use xuyên rotation |
-| I19 | Nonce N1 dùng ở hai principals khác nhau | Không collision nếu replay scope đúng |
-| I20 | Retry payment A→B cùng Idempotency-Key | Một business operation |
-| I21 | Tenant-99 dùng Idempotency-Key tenant-42 | Không đọc result tenant-42 |
-| I22 | KMS/Vault unavailable | Không bypass HMAC |
-| I23 | Replay store unavailable/timeout | Không thực hiện business |
-| I24 | Backup restore stale key A revoked | Không tái kích hoạt A |
-| I25 | Tenant-42 emergency suspension | Tenant-wide policy deny theo SLO |
-| I26 | Cross-tenant secret manager IAM read | IAM từ chối khi không có quyền |
-| I27 | HSM quota trong campaign 100 clients | Throttling/retry có kiểm soát, không fail open |
-| I28 | Clock skew ở mốc verifyUntil | Theo server clock/consistency policy |
-| I29 | Tenant migration giữ client ID text | New tenant ownership/key enrollment, không tái dùng key cũ mặc nhiên |
-| I30 | Old A traffic sau grace deadline | Không chấp nhận, alert/hỗ trợ client |
+| I01 | `tenant-42` admin rotates `tenant-99` | Authorization denies before key generation |
+| I02 | `tenant-42` and `tenant-99` campaigns in parallel | Independent; no global state overwrite |
+| I03 | Two campaigns on same tenant/client scope | One CAS wins, the other conflicts |
+| I04 | Two child rotations for different clients of same tenant | Do not overwrite each other |
+| I05 | Campaign snapshots then new client joins | Late-join policy applies |
+| I06 | Secret B saved, catalog update fails | Orphan reconciliation; not yet `ACTIVE` |
+| I07 | Catalog `READY` while secret B missing | Cannot activate/verify B |
+| I08 | Delivery response lost | Idempotent operation; never expose unlimited `GET` secret |
+| I09 | CAS cutover commits yet response lost | Operation ID retry reads authoritative state |
+| I10 | Region 2 cannot yet read new key B | Fails closed; rollout/prewarm resolves |
+| I11 | Region 2 still verifies revoked A | Test detects revocation SLA violation |
+| I12 | Cache keyed only by key ID | Test detects cross-tenant contamination |
+| I13 | `tenant-42` valid MAC targeting `tenant-99` merchant | Authorization denies |
+| I14 | Header tenant ID and public route differ | HTTP adapter rejects |
+| I15 | Duplicate Tenant/Client/Key headers | Rejected without first/last wins |
+| I16 | Gateway rewrites signed URL/body | MAC fails unless supported by contract |
+| I17 | Gateway verifies and backend reserves nonce a second time | Test catches double-consumption |
+| I18 | Replay `N1` with key A then key B for same principal | Rejected under cross-rotation single-use nonce policy |
+| I19 | Nonce `N1` used by two distinct principals | No collision when replay scope is proper |
+| I20 | Payment retry `A→B` with same `Idempotency-Key` | Single business operation |
+| I21 | `tenant-99` uses `tenant-42`'s `Idempotency-Key` | Cannot read `tenant-42`'s result |
+| I22 | KMS/Vault unavailable | No HMAC bypass |
+| I23 | Replay store unavailable/timeout | No business execution |
+| I24 | Backup restore with stale revoked key A | Does not reactivate A |
+| I25 | `tenant-42` emergency suspension | Tenant-wide policy denial within SLO |
+| I26 | Cross-tenant secret manager IAM read | IAM denies when unauthorized |
+| I27 | HSM quota hit during 100-client campaign | Controlled throttling/retries; never fail open |
+| I28 | Clock skew at `verifyUntil` boundary | Obeys server clock/consistency policy |
+| I29 | Tenant migration keeps textual client ID | New tenant ownership/key enrollment; never reuse old key silently |
+| I30 | Old A traffic after grace deadline | Rejected; alert/support client |
 
-### 25.3. Fault injection theo từng giai đoạn
+### 25.3. Fault Injection Across Stages
 
 ```text
-F1. Sau ghi campaign, trước khi snapshot clients
-F2. Sau insert PENDING B, trước secret-store put
-F3. Sau secret-store put, trước catalog READY
-F4. Sau delivery B, trước client acknowledgement
-F5. Sau ack, trước CAS cutover
-F6. Sau CAS commit, trước trả response tới operator
-F7. Cache region B chưa nhận state CURRENT_SIGNER
-F8. Emergency revoke A, một node dùng metadata stale
-F9. Restore snapshot trước revoke
-F10. Client mới join giữa chiến dịch
+F1. After recording campaign, before snapshotting clients
+F2. After inserting PENDING B, before secret-store put
+F3. After secret-store put, before catalog READY
+F4. After delivering B, before client acknowledgement
+F5. After ack, before CAS cutover
+F6. After CAS commit, before returning response to operator
+F7. Region B cache has not received CURRENT_SIGNER state
+F8. Emergency revoke A while one node uses stale metadata
+F9. Snapshot restored from before revocation
+F10. New client joins mid-campaign
 F11. Two tenants share clientId/keyId text in cache
-F12. Gateway rewrite tenant route sau khi client ký
+F12. Gateway rewrites tenant route after client signs
 ```
 
-Với mỗi fault, xác nhận: **tenant nào bị ảnh hưởng**, **key nào verify-eligible**, có fail open không, có rò secret/key giữa tenants không, tác dụng phụ nghiệp vụ có nhân đôi không và campaign có thể reconcile thế nào.
+For each fault, verify: **which tenant is affected**, **which keys are verify-eligible**, whether anything failed open, whether secrets/keys leaked across tenants, whether business side effects duplicated, and how the campaign reconciles.
 
-## 26. Runbook vận hành tenant rotation
+## 26. Tenant Rotation Operations Runbook
 
-Một runbook cho tenant có hàng chục hoặc hàng trăm clients:
+Runbook for a tenant with dozens or hundreds of clients:
 
-1. **Xác nhận quyền operator** với target tenant, environment và purpose.
-2. Tạo `rotationCampaignId` idempotent; ghi lý do, deadline và approval.
-3. Snapshot child client scopes; định nghĩa late-join policy và rate limits.
-4. Kiểm current signer, key owners, secret manager readiness, Vault/KMS quotas và IAM.
-5. Provision **key material mới độc lập cho từng child**; lưu secret và metadata PENDING/READY.
-6. Delivery qua kênh bảo vệ cho từng client sender; thu acknowledgement hoặc enrollment proof.
-7. Kiểm canary HMAC trước cutover, prewarm verifier fleets và tenant-specific caches.
-8. Thực hiện CAS current A→B **theo từng scope**, old key VERIFY_ONLY với grace deadline.
-9. Theo dõi key A/B traffic, bad MAC, replay, authorization errors và region parity.
-10. Reconcile child scopes lỗi, không rollback các child thành công một cách mù quáng.
-11. Hết grace, expire/revoke old keys và kiểm **mọi region từ chối** request ký bằng A.
-12. Kiểm tenant-99 và các tenants ngoài campaign **không bị đổi state**.
-13. Xác nhận no open child rotation, no stale cache vi phạm SLA, audit đầy đủ rồi mark COMPLETED.
-14. Nếu phát hiện compromise, chuyển sang **emergency revoke** thay vì giữ planned grace.
-15. Lưu tài liệu incident/rollback/troubleshooting **không chứa raw secret**.
+1. **Confirm operator permissions** for target tenant, environment, and purpose.
+2. Create an idempotent `rotationCampaignId`; record reason, deadline, and approval.
+3. Snapshot child client scopes; define late-join policy and rate limits.
+4. Check current signers, key owners, secret manager readiness, Vault/KMS quotas, and IAM.
+5. Provision **independent new key material per child**; save secrets and `PENDING/READY` metadata.
+6. Deliver over a protected channel to each client sender; collect acknowledgements or enrollment proofs.
+7. Run canary HMAC checks before cutover; prewarm verifier fleets and tenant-specific caches.
+8. Execute CAS current `A→B` **per scope**, placing old keys in `VERIFY_ONLY` with a grace deadline.
+9. Monitor key A/B traffic, bad MACs, replays, authorization errors, and regional parity.
+10. Reconcile failed child scopes without blindly rolling back successful children.
+11. After grace ends, expire/revoke old keys and confirm **every region rejects** requests signed with A.
+12. Verify `tenant-99` and non-campaign tenants **had zero state changes**.
+13. Confirm zero open child rotations, zero stale caches violating SLA, complete audits, and mark `COMPLETED`.
+14. If compromise is detected, switch to **emergency revocation** rather than keeping planned grace.
+15. Store incident/rollback/troubleshooting documentation **without raw secrets**.
 
-### 26.1. Checklist code review
+### 26.1. Code Review Checklist
 
-- [ ] Key catalog có scope `tenantId, clientId, environment, purpose, keyId`.
-- [ ] Sender độc lập có key material riêng; không một tenant-global secret mặc định.
-- [ ] `X-Tenant-Id`/`X-Client-Id`/`X-Key-Id` là untrusted lookup hints trước HMAC.
-- [ ] Signed canonical request ràng buộc public path/tenant ID/client ID/key ID và raw body hash.
-- [ ] Tenant header, route tenant và trusted key record owner **phải khớp**.
-- [ ] Current key pointer/CAS được cập nhật **theo child client scope**.
-- [ ] Campaign trạng thái nhiều clients không bị nhầm với một transaction toàn tenant.
-- [ ] Client mới join khi campaign đang chạy có chính sách key epoch rõ.
-- [ ] Secret lookup dùng trusted catalog locator và IAM theo tenant scope.
-- [ ] Cache không keyed chỉ theo key ID; có immutable version/revocation staleness checks.
-- [ ] Planned grace có deadline; compromised key được revoke khẩn cấp.
-- [ ] Không có fallback secret hoặc legacy HMAC algorithm khi key lookup fail.
-- [ ] Full HMAC-SHA-256 tag 32 bytes và Base64 Basic canonical, so bằng `MessageDigest.isEqual`.
-- [ ] Timestamp và nonce được ký; nonce atomic theo tenant/authenticated principal.
-- [ ] Key rotation không đổi business Idempotency-Key cho cùng intent.
-- [ ] Authorization merchant/resource kiểm độc lập và không rò cross-tenant cached result.
-- [ ] Gateway không tin client-supplied identity assertion hoặc public raw URI giả mạo.
-- [ ] Unit golden vectors, tenant isolation, CAS concurrency, multi-region revocation và failure tests đều có.
-- [ ] Log/audit không tiết lộ raw secrets, Base64 secret hoặc expected HMAC đầy đủ.
+- [ ] Key catalog is scoped by `tenantId, clientId, environment, purpose, keyId`.
+- [ ] Independent senders have distinct key material; no default tenant-global secret.
+- [ ] `X-Tenant-Id`/`X-Client-Id`/`X-Key-Id` are untrusted lookup hints before HMAC.
+- [ ] Signed canonical request binds public path, tenant ID, client ID, key ID, and raw body hash.
+- [ ] Tenant header, route tenant, and trusted key record owner **must match**.
+- [ ] Current key pointer/CAS updates **per child client scope**.
+- [ ] Multi-client campaign state is never mistaken for a tenant-wide atomic transaction.
+- [ ] New clients joining mid-campaign follow an explicit key-epoch policy.
+- [ ] Secret lookup uses trusted catalog locators and tenant-scoped IAM.
+- [ ] Caches are never keyed solely by key ID; include immutable version and revocation staleness checks.
+- [ ] Planned grace has a deadline; compromised keys are revoked immediately.
+- [ ] No fallback secrets or legacy HMAC algorithms on key lookup failure.
+- [ ] Full 32-byte HMAC-SHA-256 tag and canonical Base64 Basic compared via `MessageDigest.isEqual`.
+- [ ] Timestamp and nonce are signed; nonces are atomic per tenant/authenticated principal.
+- [ ] Key rotation never changes business `Idempotency-Key` for the same intent.
+- [ ] Merchant/resource authorization runs independently and never leaks cross-tenant cached results.
+- [ ] Gateway distrusts client-supplied identity assertions and forged public raw URIs.
+- [ ] Unit golden vectors, tenant isolation, CAS concurrency, multi-region revocation, and failure tests all exist.
+- [ ] Logs/audits never expose raw secrets, Base64 secrets, or full expected HMACs.
 
-## 27. Bài tập thực hành: rotation tenant-42 trong nền tảng 500 tenants
+## 27. Practice Exercise: Rotating `tenant-42` in a 500-Tenant Platform
 
-Bạn quản trị API thanh toán có **500 tenants**. Mỗi tenant có 3–50 client applications. Hạ tầng dùng hai regions, gateway, secret manager, key catalog, replay store và payment idempotency ledger.
+You administer a payment API with **500 tenants**. Each tenant has 3–50 client applications. The infrastructure runs two regions, a gateway, a secret manager, a key catalog, a replay store, and a payment idempotency ledger.
 
-Tình huống: tenant-42 chuẩn bị rotation trong khi tenant-99 không thay đổi; cả hai đều có client tên `client-api` và key ID text `k-2026-11`.
+Scenario: `tenant-42` is preparing to rotate while `tenant-99` stays unchanged; both have a client named `client-api` and textual key ID `k-2026-11`.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Tenant khác client như thế nào? Vì sao một tenant có thể cần nhiều child rotations?
-2. Vì sao không phát cùng HMAC secret cho mọi client trong tenant-42?
-3. Hai tenants có thể dùng cùng chuỗi `clientId/keyId` không? Resolver cần khóa tra nào?
-4. Một request tự khai `X-Tenant-Id: tenant-42` có chứng minh tenant identity chưa?
-5. Vì sao phải ký cả tenant ID và public request path?
-6. Nếu path là tenant-99 nhưng header tenant-42, verifier nên làm gì?
-7. Có nên cho `X-Secret-Path` từ Internet điều khiển Vault lookup không?
-8. `CURRENT_SIGNER` khác `VERIFY_ONLY` ra sao?
-9. Vì sao một secret có trong Vault không có nghĩa nó đã ACTIVE?
-10. Rotation campaign 100 clients có thể hoàn tất trong một transaction SQL duy nhất không?
-11. Nếu 99 child rotations thành công và 1 thất bại, có nên rollback tất cả không?
-12. Client mới join tenant giữa campaign phải tuân theo policy nào?
-13. Hai operators cùng CAS current A→B/C cho một client, kết quả hợp lệ là gì?
-14. Hai tenants rotate song song có cần một global lock không?
-15. Nếu secret B đã lưu nhưng catalog update thất bại, xử lý orphan thế nào?
-16. Nếu operator retry request sau timeout, vì sao cần rotationOperationId?
-17. Grace có nên áp dụng cho key xác nhận compromised không?
-18. Key A bị revoke nhưng cache còn state VERIFY_ONLY, nguy cơ gì?
-19. Full tag HMAC-SHA-256 có bao nhiêu byte? Base64 Basic padded bao nhiêu chars?
-20. Nếu client-42 dùng key A rồi B, nonce replay key nên chứa key ID không?
-21. Replay store có chặn attacker đã có secret tạo request với nonce mới không?
-22. Retry payment qua rotation cần đổi các trường authentication nào và giữ business key nào?
-23. HMAC của tenant-42 hợp lệ nhưng merchant thuộc tenant-99; tầng nào từ chối?
-24. HMAC golden tag của tenant-99/client-api/key D trong ví dụ là gì?
-25. HTTP/2 lowercase header names có làm lowercase tenant/key IDs không?
-26. Gateway rewrite path sau signing: nên verify ở đâu hoặc chuyển metadata ra sao?
-27. Tenant root key khác per-client random keys về blast radius thế nào?
-28. Nếu tenant-42 bị suspend, có cần chờ từng child key expire mới ngăn operation không?
-29. Integration test nào chứng minh tenant-99 không bị thay đổi sau campaign tenant-42?
-30. Trong restore backup, làm sao ngăn revoked key A được đánh dấu CURRENT trở lại?
+1. How does a tenant differ from a client? Why might one tenant need multiple child rotations?
+2. Why not issue the same HMAC secret to every client in `tenant-42`?
+3. Can two tenants share the same `clientId/keyId` strings? What lookup key does the resolver need?
+4. Does a request claiming `X-Tenant-Id: tenant-42` prove tenant identity?
+5. Why must both the tenant ID and the public request path be signed?
+6. If the path says `tenant-99` while the header says `tenant-42`, what should the verifier do?
+7. Should `X-Secret-Path` from the Internet drive Vault lookups?
+8. How does `CURRENT_SIGNER` differ from `VERIFY_ONLY`?
+9. Why does a secret existing in Vault not mean it is `ACTIVE`?
+10. Can a 100-client rotation campaign complete in a single SQL transaction?
+11. If 99 child rotations succeed and 1 fails, should you roll back all 99?
+12. What policy must a client joining the tenant mid-campaign follow?
+13. Two operators run CAS `A→B` and `A→C` on the same client; what is the valid outcome?
+14. Do two tenants rotating concurrently need a global lock?
+15. If secret B is saved yet the catalog update fails, how do you handle the orphan?
+16. If an operator retries a request after a timeout, why is `rotationOperationId` needed?
+17. Should grace periods apply to a confirmed compromised key?
+18. Key A is revoked while a cache still holds `VERIFY_ONLY`; what is the risk?
+19. How many bytes is a full HMAC-SHA-256 tag? How many chars in padded Base64 Basic?
+20. If `client-42` switches from key A to B, should the nonce replay key include the key ID?
+21. Does the replay store stop an attacker who already holds the secret from sending a request with a new nonce?
+22. When retrying a payment across rotation, which authentication fields change and which business key stays constant?
+23. `tenant-42` HMAC is valid yet the merchant belongs to `tenant-99`; which layer rejects?
+24. What is the golden HMAC tag for `tenant-99/client-api/key D` in the example?
+25. Does HTTP/2 lowercasing header names also lowercase tenant/key IDs?
+26. Gateway rewrites the path after signing: where should verification happen or how should metadata be passed?
+27. How does a tenant root key differ from per-client random keys in blast radius?
+28. If `tenant-42` is suspended, must you wait for every child key to expire before blocking operations?
+29. Which integration test proves `tenant-99` was unaltered after `tenant-42`'s campaign?
+30. During a backup restore, how do you stop revoked key A from being marked `CURRENT` again?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. Tenant là trust/ownership domain; client là sender; mỗi client có keyset riêng.
-2. Secret chung làm một client compromise lan ra cả tenant.
-3. Có nếu namespace hỗ trợ; lookup theo tenant/client/environment/purpose/keyId.
-4. Chưa; header chỉ là lookup hint trước MAC.
-5. Ràng buộc identity và target vào MAC, chống substitution.
-6. Reject mismatch theo contract.
-7. Không; chỉ dùng trusted catalog/secret manager policy.
-8. Current ký/verify; verify-only chỉ verify trong grace.
-9. Cần metadata READY/activation, validity và readiness.
-10. Không bao trùm client apps, secret store và regions.
-11. Không mặc định; reconcile theo từng child, campaign PARTIAL_FAILED.
-12. Late-join policy/epoch mới hoặc child rotation bổ sung.
-13. Một CAS thành công; cái còn lại conflict.
-14. Không mặc định; nên scope locks theo tenant/client, quản lý quotas riêng.
-15. Reconciliation/idempotent put và cleanup, không ACTIVE.
-16. Tránh tạo key mới liên tục hoặc ghi đè state sau commit.
-17. Không; emergency revoke theo policy.
-18. Node có thể accept key lộ, vi phạm revocation SLO.
-19. 32 bytes, 44 ký tự Base64 Basic padded.
-20. Không nếu policy nonce single-use theo tenant/principal xuyên key rotation.
-21. Không; attacker có secret tạo MAC mới với nonce mới.
-22. Key ID/secret/timestamp/nonce/signature đổi; giữ Idempotency-Key cho cùng intent.
-23. Business authorization, không phải parser HMAC.
+1. A tenant is the trust/ownership domain; a client is a sender; each client has its own keyset.
+2. A shared secret allows compromise of one client to spread across the whole tenant.
+3. Yes, if the namespace supports it; look up by `tenant/client/environment/purpose/keyId`.
+4. No; the header is only a lookup hint before MAC verification.
+5. Binds identity and target into the MAC, preventing substitution.
+6. Reject the mismatch per contract.
+7. No; use only trusted catalog/secret manager policies.
+8. `CURRENT` signs and verifies; `VERIFY_ONLY` only verifies during grace.
+9. `READY`/activation metadata, validity intervals, and readiness are required.
+10. No; a SQL transaction cannot span client apps, secret stores, and regions.
+11. Not by default; reconcile per child with campaign state `PARTIAL_FAILED`.
+12. Late-join policy / new epoch or an additional child rotation.
+13. One CAS succeeds; the other conflicts.
+14. Not by default; scope locks by tenant/client and manage quotas separately.
+15. Reconcile / idempotent put and cleanup; do not mark `ACTIVE`.
+16. Prevents generating endless new keys or overwriting post-commit state.
+17. No; emergency revocation per policy.
+18. Nodes may accept the leaked key, violating the revocation SLO.
+19. 32 bytes; 44 padded Base64 Basic characters.
+20. No, if policy requires single-use nonces per tenant/principal across key rotation.
+21. No; an attacker with the secret computes a new MAC with a fresh nonce.
+22. Key ID, secret, timestamp, nonce, and signature change; `Idempotency-Key` stays the same for the same intent.
+23. Business authorization, not the HMAC parser.
 24. `p/dVK0oby0hP+a09pDxsPnv/PjTC65ErQEgVdDwKk4c=`.
-25. Không; field names case-insensitive, values theo contract.
-26. Verify trước rewrite hoặc dùng protected metadata từ gateway.
-27. Root compromise ảnh hưởng nhiều derived credentials; per-client key giới hạn phạm vi.
-28. Có thể dùng tenant-wide authoritative deny/suspension policy riêng.
-29. So authoritative key catalog/status và HMAC acceptance tenant-99 trước/sau.
-30. Revocation ledger/reconciliation và post-restore tests.
+25. No; field names are case-insensitive while values obey the contract.
+26. Verify before rewriting or pass protected metadata from the gateway.
+27. Root compromise impacts many derived credentials; per-client keys limit scope.
+28. You can enforce a separate authoritative tenant-wide deny/suspension policy.
+29. Compare authoritative key catalog/status and `tenant-99` HMAC acceptance before and after.
+30. Authoritative revocation ledger/reconciliation and post-restore tests.
 
-## 28. Tổng kết
+## 28. Summary
 
-**Tenant rotation** là điều phối thay HMAC credentials **trong một tenant**, không phải thay một global secret cho toàn hệ thống. Trong mô hình nhiều client mỗi tenant, campaign cần quản lý **nhiều child rotations**: mỗi client có key material/key ID mới, current selection riêng, grace và revocation lifecycle có kiểm soát. Rotation tenant-42 **không được** ảnh hưởng tenant-99 dù hai tenants dùng cùng text `clientId/keyId`.
+**Tenant rotation** coordinates replacing HMAC credentials **within a single tenant**, not swapping one global secret system-wide. In a multi-client-per-tenant model, a campaign orchestrates **multiple child rotations**: each client receives new key material/key ID, its own current selection, grace, and controlled revocation lifecycle. Rotating `tenant-42` **must never** affect `tenant-99`, even when both tenants share identical textual `clientId/keyId` values.
 
-Một thiết kế đáng tin cậy cần **tenant-aware key catalog/secret manager/cache**, quyền operator theo tenant, current pointer với atomic CAS, reconciliation giữa DB và Vault/KMS, chiến lược late-join, multi-region propagation và revocation SLO. Không nhầm campaign state với transaction nguyên tử trên toàn tenant hoặc với quyền truy cập nghiệp vụ.
+A trustworthy design requires a **tenant-aware key catalog, secret manager, and caches**, per-tenant operator permissions, atomic CAS on current pointers, reconciliation between DB and Vault/KMS, a late-join strategy, multi-region propagation, and a revocation SLO. Never mistake campaign state for a tenant-wide atomic transaction or for business access permissions.
 
-Trên mỗi HTTP request, verifier phải ràng buộc **tenant ID + client ID + key ID + method + public URI + signed headers + body bytes** vào canonical HMAC; chọn đúng secret của tenant/client, so full HMAC-SHA-256, kiểm timestamp/nonce atomic rồi mới thiết lập authenticated tenant/principal. **Authorization và business idempotency** tiếp tục độc lập với key rotation.
+On every HTTP request, the verifier must bind **tenant ID + client ID + key ID + method + public URI + signed headers + body bytes** into the canonical HMAC, select the exact secret of that tenant/client, compare the full HMAC-SHA-256 tag, check timestamp and atomic nonce, and only then establish the authenticated tenant/principal. **Authorization and business idempotency** remain independent of key rotation.
 
-Bằng chứng kỹ thuật không chỉ là một MAC đúng: cần **golden vectors, test cross-tenant key confusion, concurrency CAS, replay/idempotency, gateway ambiguity, cache/revoke propagation và incident drills**. Những phép thử ấy bảo đảm việc thay khóa của một tenant vẫn giữ nguyên các ranh giới bảo mật của toàn nền tảng.
-
-
+Technical proof goes beyond one valid MAC: it requires **golden vectors, cross-tenant key confusion tests, CAS concurrency tests, replay/idempotency tests, gateway ambiguity checks, cache/revocation propagation checks, and incident drills**. Those tests ensure that rotating one tenant's keys preserves every security boundary across the platform.

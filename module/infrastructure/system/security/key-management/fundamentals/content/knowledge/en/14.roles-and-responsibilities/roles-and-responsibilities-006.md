@@ -1,207 +1,207 @@
-# Developer responsibility – Trách nhiệm của lập trình viên trong quản lý khóa mật mã
+# Developer responsibility – The developer's duties in cryptographic key management
 
-**Developer responsibility (trách nhiệm của lập trình viên)** trong quản lý khóa mật mã là tập hợp những quyết định và hành động mà người phát triển phần mềm phải thực hiện để ứng dụng **tạo, nhận, sử dụng, bảo vệ, thay thế và ngừng sử dụng khóa một cách an toàn**. Developer thường không trực tiếp vận hành HSM, cấp quyền root trên KMS hoặc quyết định tiêu hủy khóa của toàn tổ chức, nhưng chính **mã ứng dụng, cấu hình tích hợp và luồng nghiệp vụ** quyết định khóa có bị dùng sai, lộ qua log, tái sử dụng nonce hay truy cập nhầm dữ liệu giữa các tenant hay không.
+**Developer responsibility** in cryptographic key management is the set of decisions and actions a software engineer must take so an application **creates, receives, uses, protects, replaces, and retires keys safely**. Developers typically do not operate HSM hardware directly, grant root KMS permissions, or approve organization-wide key destruction; however, **application code, integration configurations, and business workflows** determine whether keys are misused, leaked in logs, suffer nonce reuse, or cross tenant boundaries.
 
-Bài thuộc chương **Vai trò và trách nhiệm** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**. Trách nhiệm của developer phải gắn với vòng đời **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**, đồng thời kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+This lesson belongs to the **Roles and responsibilities** chapter of **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**. Developer duties must align with the lifecycle **generate → provision → store → use → rotate → revoke → destroy**, connecting symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing.
 
-> **Nguyên tắc:** **KMS/HSM bảo vệ và thực thi một phần chính sách đối với khóa; developer chịu trách nhiệm tích hợp đúng và bảo vệ ngữ cảnh sử dụng.** Có KMS không làm ứng dụng tự động an toàn nếu ứng dụng cấp quyền sai tenant, chấp nhận public key giả, dùng AES-GCM sai nonce hoặc ghi DEK ra log.
+> **Principle:** **KMS/HSM protects keys and enforces part of the policy; the developer is responsible for proper integration and protecting the usage context.** Having KMS does not automatically make an application secure if the application authorizes the wrong tenant, trusts forged public keys, reuses AES-GCM nonces, or logs DEKs.
 
-## 1. Ranh giới trách nhiệm: developer làm gì, phối hợp với ai?
+## 1. Responsibility boundaries: what do developers do and with whom do they coordinate?
 
-Quản lý khóa là **trách nhiệm chia sẻ có phân định**. Nếu mọi đội đều cho rằng đội khác đã lo phần khóa, một lỗ hổng có thể xuất hiện ở vùng giao nhau giữa ứng dụng và hạ tầng.
+Key management is a **shared responsibility with clear boundaries**. When every team assumes another team handles the keys, vulnerabilities appear in the seam between application and infrastructure.
 
-| Vai trò | Trách nhiệm điển hình | Developer cần phối hợp ở đâu? |
+| Role | Typical responsibilities | Where developers must coordinate |
 | --- | --- | --- |
-| **Developer / application owner** | Xác định dữ liệu cần bảo vệ; chọn cách dùng thư viện/API; gắn khóa với tenant, purpose và object; xử lý lỗi; không log secret; triển khai migration và kiểm thử. | Cung cấp yêu cầu mật mã, thay đổi ứng dụng, kiểm thử khả năng đọc dữ liệu cũ. |
-| **Security / cryptography architect** | Định nghĩa thuật toán được phép, key length, cryptoperiod, threat model, ngoại lệ và tiêu chí đánh giá. | Review thiết kế, chuẩn hóa giao thức, chấp nhận rủi ro. |
-| **KMS/HSM / platform team** | Vận hành dịch vụ quản lý khóa, availability, IAM, backup/recovery, giám sát, key rotation capability. | Cấp key references, quyền API, chính sách về key usage và thay khóa. |
-| **IAM / identity team** | Danh tính workload, token/chứng chỉ, cấp quyền và vòng đời principal. | Dùng workload identity đúng môi trường; không nhúng credential cố định. |
-| **SRE / operations** | Triển khai cấu hình, metrics, runbook, incident response, DR và rollback. | Phối hợp canary, alert, timeout, caching, kiểm thử phục hồi. |
-| **Data / business owner** | Phân loại dữ liệu, retention, phạm vi tenant và quyền nghiệp vụ. | Xác nhận ai được giải mã, lưu giữ bao lâu, có cần xóa bằng mật mã không. |
-| **Auditor / compliance** | Kiểm tra bằng chứng và việc thực thi chính sách. | Cung cấp log metadata không nhạy cảm, kiểm tra truy xuất và thay đổi. |
+| **Developer / application owner** | Identify data to protect; select library/API usage; bind keys to tenant, purpose, and object; handle errors; never log secrets; implement migrations and tests. | Provide cryptographic requirements, app changes, legacy data read tests. |
+| **Security / cryptography architect** | Define approved algorithms, key lengths, cryptoperiods, threat models, exceptions, and review criteria. | Design reviews, protocol standardization, risk acceptance. |
+| **KMS/HSM / platform team** | Operate key management service, availability, IAM, backup/recovery, monitoring, key rotation capability. | Supply key references, API permissions, key usage policies, and key replacement. |
+| **IAM / identity team** | Workload identities, tokens/certificates, grants, principal lifecycles. | Use environment-specific workload identities; never embed static credentials. |
+| **SRE / operations** | Deploy configs, metrics, runbooks, incident response, DR, and rollbacks. | Coordinate canaries, alerts, timeouts, caching, recovery drills. |
+| **Data / business owner** | Data classification, retention, tenant scope, and business permissions. | Confirm who may decrypt, retention duration, and crypto-erasure needs. |
+| **Auditor / compliance** | Verify evidence and policy enforcement. | Supply non-sensitive metadata logs; verify traceability and changes. |
 
-**Developer không tự quyết định được** việc một KEK cần hủy ngay, một root key được xuất hay một chứng chỉ có đủ giá trị pháp lý hay không. Nhưng developer phải biết **ai là owner, cách xin phê duyệt, và ứng dụng cần thay đổi gì** khi người có thẩm quyền đưa ra quyết định.
+**Developers cannot unilaterally decide** whether a KEK must be destroyed immediately, whether a root key may be exported, or whether a certificate carries legal standing. However, developers must know **who the owner is, how to request approval, and what the application must change** once authorized owners decide.
 
-### 1.1. Phân biệt responsibility, accountability và ownership
+### 1.1. Distinguishing responsibility, accountability, and ownership
 
-- **Responsibility – người thực hiện:** viết code, cấu hình, kiểm thử và vận hành một bước cụ thể.
-- **Accountability – người chịu trách nhiệm cuối:** phê duyệt hoặc chịu trách nhiệm kết quả theo cơ cấu tổ chức.
-- **Ownership – chủ quản tài sản/khóa:** xác định mục đích, phạm vi, retention và đường liên hệ khi có sự cố.
+- **Responsibility – execution:** writing code, configuring integrations, testing, and operating specific steps.
+- **Accountability – final decision owner:** approving or owning final outcomes per organizational structure.
+- **Ownership – asset/key steward:** defining purpose, scope, retention, and incident contacts.
 
-Một task có thể cần nhiều bên **tham gia**, nhưng nên có **một đầu mối có thẩm quyền cho quyết định quan trọng**, chẳng hạn cho phép production signing key chuyển sang phiên bản mới hoặc cho hủy KEK tiền nhiệm.
+A task may involve many **contributors**, yet critical decisions—such as promoting a production signing key or destroying a predecessor KEK—need **one clear accountable authority**.
 
-## 2. Developer bắt đầu từ yêu cầu bảo mật và threat model
+## 2. Developers start from security requirements and threat modeling
 
-Trước khi thêm `Cipher.getInstance(...)` hay gọi KMS, developer phải xác định **bảo vệ cái gì và chống đối tượng tấn công nào**.
+Before adding `Cipher.getInstance(...)` or calling KMS, the developer must identify **what is being protected and against which threats**.
 
-Một bảng câu hỏi tối thiểu:
+Minimum checklist of questions:
 
-1. **Dữ liệu nào cần bí mật?** Mật khẩu, PII, thông tin thanh toán, API secret, dữ liệu tài chính hay bản ghi khác?
-2. **Tính chất nào cần?** Confidentiality, integrity, authentication, chống replay, non-repudiation hay availability?
-3. **Ai được phép dùng?** Workload nào, tenant nào, người dùng nào; quyền **Decrypt/Sign/Unwrap** có tách biệt không?
-4. **Khóa nằm ở đâu?** KMS/HSM non-exportable, secret manager, bộ nhớ tạm hay cấu hình ứng dụng?
-5. **Có bao nhiêu bản sao?** Database, cache, queue, backup, logs, tracing, CI artifacts?
-6. **Làm sao luân chuyển khóa?** Hỗ trợ key ID, version, predecessor, đọc dữ liệu cũ và migrate không?
-7. **Mất hoặc lộ khóa gây hậu quả gì?** Mất khả năng đọc dữ liệu, giả mạo chữ ký, đọc chéo tenant?
-8. **Cần bảo vệ trong bao lâu?** Dữ liệu vài phút, vài năm hay chữ ký phải được kiểm tra dài hạn?
+1. **Which data needs confidentiality?** Passwords, PII, payment details, API secrets, financial data, or other records?
+2. **Which properties are required?** Confidentiality, integrity, authentication, replay resistance, non-repudiation, or availability?
+3. **Who is permitted to use the key?** Which workload, tenant, or user; are **Decrypt/Sign/Unwrap** separated?
+4. **Where does the key live?** Non-exportable KMS/HSM, secret manager, ephemeral memory, or application config?
+5. **How many copies exist?** Databases, caches, queues, backups, logs, tracing, CI artifacts?
+6. **How will keys rotate?** Are key IDs, versions, predecessors, legacy reads, and migrations supported?
+7. **What happens if a key is lost or exposed?** Loss of data readability, forged signatures, cross-tenant reads?
+8. **How long must protection last?** Minutes, years, or long-term verifiable signatures?
 
-Các câu trả lời quyết định **mô hình key management**, không phải developer chọn khóa theo ví dụ trên mạng rồi cố gắn vào mọi nơi.
+The answers dictate the **key management model**—rather than copying a snippet online and forcing one key pattern everywhere.
 
-### 2.1. Phân biệt mã hóa, chữ ký số, MAC và password hashing
+### 2.1. Distinguishing encryption, digital signatures, MAC, and password hashing
 
-| Bài toán | Primitive/giao thức phù hợp | Lỗi phổ biến developer cần tránh |
+| Problem | Suitable primitive/protocol | Common developer mistakes to avoid |
 | --- | --- | --- |
-| Bảo mật và toàn vẹn dữ liệu lưu trữ | AEAD như **AES-GCM** cùng DEK/KEK và nonce phù hợp. | Dùng AES/ECB, reuse nonce GCM, không xác thực tag, dùng khóa cố định chung. |
-| Xác thực nguồn một sự kiện/phát hành | **Digital signature** Ed25519, ECDSA hoặc RSA-PSS theo giao thức. | Bỏ qua kiểm tra nguồn public key, xác minh chữ ký nhưng không kiểm tra quyền nghiệp vụ. |
-| Xác thực thông điệp giữa các bên cùng biết secret | **HMAC/KMAC** với key usage riêng. | Dùng hash thuần thay MAC hoặc dùng chung secret với mục đích khác. |
-| Lưu mật khẩu người dùng | **Argon2id/scrypt/bcrypt/PBKDF2** với salt và work factor thích hợp. | Dùng SHA-256(password) trực tiếp; coi password hash là khóa AES. |
-| Thiết lập khóa phiên liên dịch vụ | **TLS 1.3/mTLS** hoặc giao thức AKE được đánh giá. | Tự ghép X25519 + AES-GCM mà thiếu xác thực đối tác. |
-| Dẫn xuất khóa theo mục đích từ vật liệu phù hợp | **HKDF/KDF chuẩn** với domain separation. | Tự nối chuỗi secret hoặc dùng HKDF trực tiếp như password-hashing chống đoán ngoại tuyến. |
+| Confidentiality & integrity of stored data | AEAD such as **AES-GCM** with DEK/KEK and proper nonces. | Using AES/ECB, reusing GCM nonces, skipping tag checks, sharing fixed keys. |
+| Source authentication of an event/release | **Digital signatures** (Ed25519, ECDSA, RSA-PSS) per protocol. | Skipping public-key origin checks, verifying signature without business authorization. |
+| Message authentication between secret-sharing parties | **HMAC/KMAC** with dedicated key usage. | Using plain hash instead of MAC, or sharing secrets across purposes. |
+| Storing user passwords | **Argon2id/scrypt/bcrypt/PBKDF2** with salt and proper work factor. | Using plain SHA-256(password); treating password hashes as AES keys. |
+| Service-to-service session key establishment | **TLS 1.3/mTLS** or vetted AKE protocols. | Hand-rolling X25519 + AES-GCM without peer authentication. |
+| Purpose-specific key derivation from suitable material | **Standard HKDF/KDF** with domain separation. | Concatenating secret strings or using HKDF directly as offline-resistant password hashing. |
 
-**Không tự xây crypto primitive.** Một developer nên dùng thư viện/provider đã được tổ chức cho phép và kiểm tra **hợp đồng API, xử lý lỗi, định dạng dữ liệu, key usage, khả năng tương thích**.
+**Never roll your own crypto primitives.** Developers should use organization-approved libraries/providers and verify **API contracts, error handling, data formats, key usage, and compatibility**.
 
-## 3. Trách nhiệm của developer theo từng giai đoạn vòng đời khóa
+## 3. Developer responsibilities across key lifecycle phases
 
-| Giai đoạn | Developer phải thực hiện | Bên cần phối hợp | Rủi ro nếu bỏ qua |
+| Phase | What developers must do | Collaborating parties | Risk if skipped |
 | --- | --- | --- | --- |
-| **Tạo (generate)** | Yêu cầu API sinh khóa chuẩn; dùng **CSPRNG** phù hợp; xác định purpose, algorithm, key size và scope. | Security, KMS/HSM team. | Khóa yếu, seed đoán được hoặc dùng khóa sai mục đích. |
-| **Cấp phát/đăng ký** | Dùng **key reference** từ nguồn tin cậy; gắn owner/tenant/environment; không hard-code key material. | IAM, platform, key registry. | Ứng dụng lấy nhầm khóa hoặc đăng ký public key giả. |
-| **Lưu trữ** | Không lưu private/secret key trong source, image, plaintext config, log; hạn chế thời gian giữ DEK trong RAM. | Platform, secret manager, KMS. | Lộ secret qua Git, dump, backup hoặc hệ thống quan sát. |
-| **Sử dụng** | Chọn đúng API, nonce, AAD, key usage; kiểm tra quyền trước khi Decrypt/Sign; xử lý lỗi fail closed. | Security, data owner. | Sửa dữ liệu không bị phát hiện; leo thang quyền; lộ chéo tenant. |
-| **Xoay vòng** | Có key ID/version, tương thích đọc bản cũ, migration/rewrap/re-encrypt, canary và rollback có kiểm soát. | KMS, SRE, data owner. | Dữ liệu không giải mã được; chữ ký mới bị consumer từ chối. |
-| **Thu hồi/vô hiệu hóa** | Ngừng gọi khóa bị lộ; invalidation cache/session; cập nhật trust và key mapping; xử lý lỗi rõ ràng. | Security response, IAM, platform. | Khóa compromise vẫn được sử dụng hoặc tin cậy. |
-| **Hủy** | Kiểm kê ciphertext/backups và các dependency do ứng dụng quản lý; xác minh migration trước khi xóa. | Owner, security, KMS, operations. | Mất dữ liệu vĩnh viễn hoặc tuyên bố hủy khi còn bản sao. |
+| **Generate** | Invoke standard key-gen APIs; use proper **CSPRNG**; specify purpose, algorithm, key size, and scope. | Security, KMS/HSM team. | Weak keys, predictable seeds, or wrong-purpose keys. |
+| **Provision/register** | Use **key references** from trusted sources; attach owner/tenant/environment; never hardcode key material. | IAM, platform, key registry. | App grabs wrong key or trusts forged public key. |
+| **Store** | Keep private/secret keys out of source, images, plaintext configs, logs; limit DEK lifetime in RAM. | Platform, secret manager, KMS. | Secrets leak via Git, dumps, backups, or observability. |
+| **Use** | Pick right API, nonce, AAD, key usage; check authorization before Decrypt/Sign; fail closed on errors. | Security, data owner. | Undetected tampering; privilege escalation; cross-tenant leaks. |
+| **Rotate** | Support key ID/version, old-version read compatibility, migration/rewrap/re-encrypt, canary, controlled rollback. | KMS, SRE, data owner. | Unreadable data; new signatures rejected by consumers. |
+| **Revoke/disable** | Stop calling exposed keys; invalidate caches/sessions; update trust and key mappings; surface clear errors. | Security response, IAM, platform. | Compromised keys continue to be used or trusted. |
+| **Destroy** | Inventory app-managed ciphertexts/backups and dependencies; confirm migration before deletion. | Owner, security, KMS, operations. | Permanent data loss or claiming destruction while copies remain. |
 
-**Developer không được tự hủy mọi key cũ ngay khi deployment mới thành công.** Ví dụ một DEK phiên bản cũ có thể vẫn cần để giải mã archive; còn một private key ký đã retire có thể không cần giữ để xác minh chữ ký cũ, nhưng **public key và bằng chứng trust lịch sử** vẫn phải được bảo quản theo chính sách.
+**Developers must never delete all old keys as soon as a new deployment succeeds.** For example, an older DEK version may still be required to decrypt archives; a retired signing private key may not be needed to verify old signatures, yet **its public key and historical trust evidence** must still be retained per policy.
 
-## 4. Thiết kế đúng ranh giới khóa: DEK, KEK và key reference
+## 4. Designing proper key boundaries: DEK, KEK, and key references
 
-Trong **envelope encryption**, developer thường không cần nhìn thấy **KEK (Key Encryption Key)**. KMS/HSM giữ hoặc sử dụng KEK, còn ứng dụng sử dụng một **DEK (Data Encryption Key)** để mã hóa dữ liệu và lưu **wrapped DEK**.
+In **envelope encryption**, developers typically never see the **KEK (Key Encryption Key)**. KMS/HSM holds or operates the KEK, while the application uses a **DEK (Data Encryption Key)** to encrypt data and stores the **wrapped DEK**.
 
 ~~~mermaid
 flowchart TD
-    REQ["Ứng dụng đã xác thực workload + kiểm tra quyền tenant"] --> KMS["KMS GenerateDataKey theo KEK ID/context"]
-    KMS --> DEK["DEK rõ tạm thời trong bộ nhớ ứng dụng"]
+    REQ["App authenticates workload + checks tenant permissions"] --> KMS["KMS GenerateDataKey by KEK ID/context"]
+    KMS --> DEK["Ephemeral plaintext DEK in app memory"]
     KMS --> WRAPPED["Wrapped DEK + key reference"]
-    REQ --> DATA["Plaintext được phép xử lý"]
-    DEK --> GCM["AES-GCM: nonce + AAD + dữ liệu"]
+    REQ --> DATA["Authorized plaintext"]
+    DEK --> GCM["AES-GCM: nonce + AAD + data"]
     DATA --> GCM
     GCM --> STORE["Ciphertext + tag + nonce + wrapped DEK + key ID"]
     WRAPPED --> STORE
-    STORE --> READ["Đọc bản ghi đã cấp quyền"]
-    READ --> UNWRAP["KMS Decrypt/Unwrap với context đúng"]
-    UNWRAP --> GCM_READ["AES-GCM verify tag và giải mã"]
+    STORE --> READ["Read authorized record"]
+    READ --> UNWRAP["KMS Decrypt/Unwrap with matching context"]
+    UNWRAP --> GCM_READ["AES-GCM verify tag and decrypt"]
 ~~~
 
-**Điểm phân quyền quan trọng:** Developer phải kiểm tra **người dùng/workload có quyền trên đối tượng dữ liệu hay không trước khi gọi KMS**, không chỉ xem lệnh KMS Decrypt trả về thành công.
+**Critical authorization point:** Developers must verify **whether the user/workload is authorized on the target data object before calling KMS**, rather than treating a successful KMS Decrypt call as proof of access rights.
 
-### 4.1. Những dữ liệu cần đi cùng ciphertext
+### 4.1. Metadata that must accompany ciphertext
 
-- **Thuật toán và phiên bản định dạng**, ví dụ envelope-v1/AES-GCM.
-- **Nonce/IV** và authentication tag theo format AEAD.
-- **Wrapped DEK** cùng **KEK key reference**, khi API/provider yêu cầu.
-- **Key material version** hoặc cách truy đúng thế hệ vật liệu khóa mà provider hỗ trợ.
-- **Encryption context / AAD** ràng buộc **tenant, object, purpose** và những trường quan trọng.
-- **Metadata có tính toàn vẹn**, tránh attacker thay tenant/key references mà verifier không kiểm tra.
+- **Algorithm and format version**, e.g., envelope-v1/AES-GCM.
+- **Nonce/IV** and authentication tag matching the AEAD format.
+- **Wrapped DEK** plus **KEK key reference**, when required by the API/provider.
+- **Key material version** or provider-supported pointer to the exact key generation.
+- **Encryption context / AAD** binding **tenant, object, purpose**, and critical fields.
+- **Integrity-protected metadata** so attackers cannot swap tenant/key references unnoticed by verifiers.
 
-Một số KMS tự nhúng key reference hoặc vật liệu version trong encrypted blob; developer phải tuân theo cách dùng của nhà cung cấp, **không tự suy rằng mọi KMS decrypt bằng alias hoặc version ID giống nhau**.
+Some KMS providers embed key references or material versions inside their encrypted blob; developers must follow provider conventions rather than **assuming every KMS decrypts using identical aliases or version IDs**.
 
-### 4.2. Phân biệt kiểm soát ở KMS và kiểm soát nghiệp vụ
+### 4.2. Distinguishing KMS controls from business controls
 
-| Lớp | Câu hỏi kiểm tra | Ví dụ |
+| Layer | Question checked | Example |
 | --- | --- | --- |
-| **KMS/IAM** | Workload nào có thể gọi GenerateDataKey, Encrypt, Decrypt, Sign, Unwrap trên key ID? | billing-prod có Decrypt KEK billing; analytics-dev không có. |
-| **Encryption context/AAD** | Dữ liệu được gắn với tenant, object và purpose nào? | tenant=A, object=invoice-123. |
-| **Application authorization** | Caller hiện tại có quyền đọc invoice-123 của tenant A không? | User X chỉ có quyền với tenant A. |
-| **Database/object ACL** | Có thể lấy ciphertext của đối tượng nào? | Query đã lọc tenant và quyền sở hữu. |
-| **Audit** | Ai được cho phép/từ chối, key ID nào được dùng, kết quả ra sao? | Không log plaintext hoặc DEK. |
+| **KMS/IAM** | Which workload can call GenerateDataKey, Encrypt, Decrypt, Sign, Unwrap on this key ID? | billing-prod can Decrypt billing KEK; analytics-dev cannot. |
+| **Encryption context/AAD** | Which tenant, object, and purpose is the data bound to? | tenant=A, object=invoice-123. |
+| **Application authorization** | Is the current caller permitted to read invoice-123 of tenant A? | User X belongs only to tenant A. |
+| **Database/object ACL** | Which object ciphertexts may be fetched? | Query filters by tenant and ownership. |
+| **Audit** | Who was allowed/denied, which key ID ran, what happened? | Never log plaintext or DEKs. |
 
-**KMS chỉ biết workload được cấp quyền và ngữ cảnh được truyền cho nó theo policy**. Nếu developer tùy ý đặt `tenantId` do attacker cung cấp, KMS có thể thực hiện phép toán phù hợp với **tham số sai**. Cần liên kết ngữ cảnh đó với **định danh đã xác thực và đối tượng thực trong database**.
+**KMS only sees the authorized workload and the context passed to it under policy.** If a developer blindly forwards an attacker-supplied `tenantId`, KMS will happily operate on **the wrong parameters**. Context must be bound to **authenticated identities and verified database objects**.
 
-## 5. Quản lý khóa an toàn trong mã nguồn và pipeline
+## 5. Secure key management in source code and pipelines
 
-### 5.1. Không lưu key material trong code hoặc cấu hình triển khai
+### 5.1. Never store key material in code or deployment configs
 
-Tránh các mẫu:
+Avoid these anti-patterns:
 
 ~~~java
-// SAI: khóa cố định trong source code và chia sẻ cho mọi deployment.
+// WRONG: hardcoded key in source code shared across deployments.
 byte[] aesKey = "1234567890abcdef1234567890abcdef".getBytes();
 
-// SAI: random không dành cho mật mã.
+// WRONG: non-cryptographic PRNG.
 java.util.Random weakRandom = new java.util.Random(12345);
 
-// SAI: secret xuất ra log.
+// WRONG: printing secret to logs.
 logger.info("data-key = {}", secretKeyBytes);
 ~~~
 
-Trong sản xuất:
+In production:
 
-- Chỉ giữ **KMS key ID/ARN/reference, secret reference và metadata không phải secret** trong cấu hình được phép.
-- Sử dụng **workload identity** ngắn hạn hoặc cơ chế xác thực được platform cấp thay vì access key lâu dài nhúng vào image.
-- Không commit private key, keystore password hoặc secret vào Git, container layers, test fixture dùng chung, tài liệu và pull request.
-- Nếu cần **secret manager**, lấy secret qua API đã phân quyền, giới hạn cache và không truyền secret sang công cụ tracing/log.
-- Phân biệt **mật khẩu cấu hình**, **API token**, **khóa ký** và **khóa mã hóa**; không cùng một secret cho nhiều purpose.
+- Store only **KMS key IDs/ARNs/references, secret references, and non-secret metadata** in approved configs.
+- Use short-lived **workload identities** or platform-issued authentication instead of long-lived access keys baked into images.
+- Never commit private keys, keystore passwords, or secrets into Git, container layers, shared test fixtures, docs, or pull requests.
+- When using a **secret manager**, fetch secrets via authorized APIs, bound caching, and keep secrets out of tracing/logging.
+- Distinguish **configuration passwords**, **API tokens**, **signing keys**, and **encryption keys**; never share one secret across purposes.
 
-**Biến môi trường không phải một kho bí mật tự thân.** Một số nền tảng dùng environment injection như đường phân phối bí mật được quản lý, nhưng secret vẫn có thể lộ qua process dump, cấu hình debug, lỗi in environment hoặc quyền quan sát container. Phải hiểu threat model của runtime.
+**Environment variables are not an inherently secure secret store.** Platforms may inject secrets via environment variables as a delivery mechanism, yet secrets can still leak through process dumps, debug endpoints, environment printing on crash, or container inspection permissions. Understand your runtime threat model.
 
-### 5.2. Quyền và môi trường
+### 5.2. Permissions and environments
 
-Áp dụng **least privilege**:
+Apply **least privilege**:
 
-- Dev, test và production **không dùng chung** KEK, private signing key hoặc dữ liệu thật nếu không có lý do và phê duyệt đặc biệt.
-- Workload chỉ có quyền API cần thiết: một verifier thường chỉ cần public key/Verify, không cần Sign.
-- Dịch vụ mã hóa dữ liệu không tự có quyền **DeleteKey**, **ScheduleKeyDeletion**, **ExportKey** hoặc thay chính sách root.
-- Tách quyền **Sign/Decrypt/Unwrap** khỏi quyền **tạo/duyệt/hủy** key material khi thích hợp.
-- Không cho user-input chọn tùy ý **key ID, algorithm, issuer, certificate URL** hay KMS endpoint.
-- Phân vùng scope theo tenant và ứng dụng; giới hạn cross-account/cross-region phù hợp.
+- Dev, test, and production **must never share** KEKs, private signing keys, or real data without special justification and approval.
+- Workloads receive only necessary API permissions: verifiers usually need only public keys/Verify, never Sign.
+- Data encryption services must not hold **DeleteKey**, **ScheduleKeyDeletion**, **ExportKey**, or root policy admin rights.
+- Separate **Sign/Decrypt/Unwrap** permissions from permissions to **create/approve/destroy** key material where appropriate.
+- Never allow user input to arbitrarily select **key ID, algorithm, issuer, certificate URL**, or KMS endpoint.
+- Partition scope by tenant and application; restrict cross-account/cross-region access appropriately.
 
-**Non-exportable private key** không có nghĩa bất khả lạm dụng: một workload bị chiếm quyền nhưng có **Sign** vẫn có thể ký dữ liệu giả. Developer phải giới hạn **điều kiện được gửi dữ liệu để ký** và đưa policy vào đúng điểm quyết định.
+**A non-exportable private key is not immune to misuse:** a compromised workload holding **Sign** can still sign forged payloads. Developers must restrict **conditions under which data may be submitted for signing** and place policy checks at authoritative decision points.
 
-## 6. Cách dùng API mật mã mà developer phải chịu trách nhiệm
+## 6. Proper use of cryptographic APIs under developer responsibility
 
-### 6.1. AES-GCM: nonce, AAD, tag và giới hạn khóa
+### 6.1. AES-GCM: nonces, AAD, tags, and key limits
 
-**AES-GCM** vừa mã hóa vừa xác thực ciphertext. Developer phải:
+**AES-GCM** provides both encryption and ciphertext authentication. Developers must:
 
-1. Dùng API chuẩn như `AES/GCM/NoPadding`, không tự triển khai GCM.
-2. **Không tái dùng cùng nonce dưới cùng key**. Với nonce ngẫu nhiên 96 bit, quản lý số lần mã hóa theo key và collision budget; với quy mô lớn cần chiến lược nonce/counter bền vững.
-3. Xác định **AAD** nhất quán ở cả lúc encrypt/decrypt, ví dụ domain, tenant và object ID từ dữ liệu đã xác thực.
-4. **Không bỏ qua authentication tag** hoặc coi plaintext đã được giải mã là đáng tin trước khi kiểm tra tag.
-5. Dùng **key usage/lifetime** phù hợp; rotation không thay thế việc kiểm soát reuse key + nonce.
-6. Chỉ triển khai dữ liệu sau khi giải mã/tag hợp lệ và kiểm tra quyền nghiệp vụ.
+1. Use standard APIs such as `AES/GCM/NoPadding`; never implement GCM manually.
+2. **Never reuse the same nonce under the same key.** With random 96-bit nonces, enforce per-key invocation counts and collision budgets; at large scale, use a durable nonce/counter strategy.
+3. Supply consistent **AAD** during both encrypt and decrypt, such as domain, tenant, and object ID from authenticated sources.
+4. **Never skip the authentication tag** or treat decrypted bytes as trustworthy before tag verification succeeds.
+5. Enforce appropriate **key usage/lifetime**; rotation does not replace controlling `(key, nonce)` reuse.
+6. Act on decrypted data only after tag verification and business authorization succeed.
 
-**Nonce không cần bí mật nhưng cần tuân thủ quy tắc duy nhất theo key.** Một nonce tốt không chữa được việc ứng dụng tái sử dụng DEK/KEK sai purpose.
+**Nonces need not be secret, yet uniqueness per key is mandatory.** A good nonce cannot rescue an application that misuses DEKs/KEKs across invalid purposes.
 
-### 6.2. Chữ ký số: kiểm tra public key trước phép Verify
+### 6.2. Digital signatures: validate the public key before Verify
 
-Với **Ed25519/ECDSA/RSA-PSS**, developer có trách nhiệm:
+For **Ed25519/ECDSA/RSA-PSS**, developers are responsible for:
 
-- Ký **đúng bytes** của thông điệp và các trường mang ý nghĩa nghiệp vụ; dùng canonical format hoặc một định dạng có quy tắc rõ.
-- Kiểm tra **issuer, audience, purpose, key usage và key ID** qua registry/JWKS/PKI đã được cấu hình tin cậy.
-- Không tự chấp nhận public key do request đưa vào mà thiếu cơ chế xác thực danh tính.
-- Không suy “chữ ký hợp lệ” thành “người ký được phép làm mọi hành động”; vẫn phải kiểm tra authorization và chống replay.
-- Khi rotate, cho verifier biết **public key mới trước**, giữ cửa sổ tin khóa cũ theo policy và xử lý khóa bị lộ riêng.
-- Không ghi **private key/seed ký** trong audit.
+- Signing **the exact bytes** of messages and business-meaningful fields using canonical encoding or an unambiguous format.
+- Verifying **issuer, audience, purpose, key usage, and key ID** against a trusted registry/JWKS/PKI.
+- Never trusting a public key embedded directly in an incoming request without identity verification.
+- Never conflating "valid signature" with "signer is authorized for every action"; still check business authorization and replay protection.
+- During rotation, distribute the **new public key to verifiers first**, maintain old-key trust windows per policy, and handle compromised keys separately.
+- Never log **signing private keys or seeds** in audits.
 
-Với release artifacts, cần **xác minh digest và chữ ký/provenance trước khi triển khai**; một chữ ký đúng bằng khóa tin cậy không tự bảo đảm build pipeline chưa bị chiếm quyền.
+For release artifacts, **verify digests and signatures/provenance before deployment**; a valid signature from a trusted key does not alone prove the build pipeline itself wasn't compromised.
 
-### 6.3. Password KDF và key derivation
+### 6.3. Password KDFs and key derivation
 
-- **Password hashing:** chọn Argon2id hoặc giải pháp đã phê duyệt khác; lưu salt, thuật toán và work factor để nâng cấp.
-- **HKDF:** dùng với vật liệu khóa phù hợp, chẳng hạn shared secret X25519/ECDH, để tạo các key theo purpose; **không thay password hashing chậm** cho mật khẩu yếu.
-- **Salt:** thường công khai và được tạo phù hợp; **pepper** là secret cần quản lý riêng nếu thiết kế sử dụng.
-- **Domain separation:** không dùng cùng key/đầu ra cho HMAC, AES và signing bằng các thao tác tùy tiện.
-- **CSPRNG:** dùng `SecureRandom` hoặc API sinh khóa từ provider/KMS; không dùng `Math.random()`, `Random` hay timestamp làm seed.
+- **Password hashing:** use Argon2id or another approved algorithm; store salt, algorithm, and work factor to support future upgrades.
+- **HKDF:** use on high-entropy key material such as X25519/ECDH shared secrets to derive purpose-specific keys; **never replace slow password hashing** for weak human passwords.
+- **Salt:** usually public and properly generated; **pepper** is a secret managed separately if the design employs one.
+- **Domain separation:** never share the same key/output arbitrarily across HMAC, AES, and signing.
+- **CSPRNG:** use `SecureRandom` or provider/KMS key generation APIs; never seed with `Math.random()`, `Random`, or timestamps.
 
-## 7. Ví dụ Java 17: developer tích hợp envelope encryption đúng ranh giới
+## 7. Java 17 example: developer integrating envelope encryption at the right boundary
 
-Ví dụ sau minh họa **code ứng dụng** xử lý dữ liệu hóa đơn bằng AES-GCM với **DEK do KMS cấp**. Một giao diện nhỏ `KmsKeyClient` mô tả hai thao tác:
+The following example illustrates **application code** protecting invoice data via AES-GCM with **KMS-issued DEKs**. A minimal `KmsKeyClient` interface models two operations:
 
-- **generateDataKey:** KMS tạo DEK mới, trả một bản **DEK rõ tạm thời** cho ứng dụng cùng **wrapped DEK**.
-- **decryptDataKey:** KMS kiểm tra quyền và context, giải bọc DEK phục vụ giải mã một bản ghi đã được phép truy cập.
+- **generateDataKey:** KMS creates a new DEK and returns a **temporary plaintext DEK** plus a **wrapped DEK**.
+- **decryptDataKey:** KMS checks permissions and context, then unwraps the DEK to decrypt an authorized record.
 
-Adapter KMS thực tế **không có trong ví dụ**; developer phải dùng SDK của nhà cung cấp và không tự tạo cơ chế wrap giả. Mỗi lần **encrypt** ở ví dụ dùng một **DEK mới**, giảm nguy cơ reuse nonce theo cùng DEK, nhưng vẫn cần bảo vệ nonce và giới hạn sử dụng theo chính sách.
+A real KMS adapter **is omitted here**; developers must use their provider's SDK and never invent mock wrapping. Each **encrypt** call here uses a **fresh DEK**, reducing nonce-reuse risk per DEK, yet nonces and usage limits still must follow policy.
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -222,8 +222,8 @@ public final class DeveloperKeyHandlingExample {
     private static final int GCM_NONCE_BYTES = 12;
     private static final int GCM_TAG_BITS = 128;
 
-    // Trong production: adapter xác thực qua workload identity,
-    // IAM policy giới hạn keyId và encryption context.
+    // In production: adapter authenticates via workload identity;
+    // IAM policies constrain keyId and encryption context.
     public interface KmsKeyClient {
         DataKey generateDataKey(
                 String keyId, Map<String, String> context) throws Exception;
@@ -241,7 +241,7 @@ public final class DeveloperKeyHandlingExample {
 
     private static Map<String, String> context(
             String tenantId, String invoiceId) {
-        // Caller phải kiểm tra quyền tenant/invoice trước đó!
+        // Caller must verify tenant/invoice permissions beforehand!
         return Map.of("purpose", "billing-invoice-v1",
                 "tenant", tenantId, "invoice", invoiceId);
     }
@@ -270,7 +270,7 @@ public final class DeveloperKeyHandlingExample {
             throw new IllegalArgumentException("Invalid invoice identity");
         }
 
-        // Kiểm tra authorization nghiệp vụ trước khi gọi hàm này.
+        // Verify business authorization before calling this method.
         DataKey dataKey = kms.generateDataKey(
                 APPROVED_KEK, context(tenantId, invoiceId));
         if (dataKey == null || dataKey.plaintextDek() == null
@@ -292,8 +292,8 @@ public final class DeveloperKeyHandlingExample {
             cipher.updateAAD(aad(tenantId, invoiceId));
             byte[] encrypted = cipher.doFinal(plaintext);
 
-            // Chỉ persist khi encrypt/doFinal hoàn tất thành công.
-            // Wrapped DEK và context phải được lưu đúng bản ghi.
+            // Persist only after encrypt/doFinal completes successfully.
+            // Wrapped DEK and context must stay bound to the right record.
             return new EncryptedInvoice(
                     tenantId, invoiceId, APPROVED_KEK,
                     dataKey.wrappedDek().clone(), nonce, encrypted);
@@ -309,9 +309,9 @@ public final class DeveloperKeyHandlingExample {
         Objects.requireNonNull(kms);
         Objects.requireNonNull(record);
 
-        // Không để bản ghi DB tự đổi tenant/keyId tùy ý.
-        // Application authorization phải xác minh user/workload
-        // được đọc chính invoice này trước khi gọi decrypt.
+        // Never let DB records swap tenant/keyId arbitrarily.
+        // Application authorization must confirm user/workload may
+        // read this exact invoice before calling decrypt.
         if (!Objects.equals(authenticatedTenant, record.tenantId())
                 || !Objects.equals(expectedInvoiceId, record.invoiceId())
                 || !APPROVED_KEK.equals(record.kekId())
@@ -337,7 +337,7 @@ public final class DeveloperKeyHandlingExample {
                     new GCMParameterSpec(GCM_TAG_BITS, record.nonce()));
             cipher.updateAAD(aad(authenticatedTenant, expectedInvoiceId));
 
-            // doFinal kiểm tra authentication tag; lỗi phải fail closed.
+            // doFinal verifies the authentication tag; errors fail closed.
             return cipher.doFinal(record.ciphertextWithTag());
         } finally {
             Arrays.fill(plaintextDek, (byte) 0);
@@ -348,158 +348,158 @@ public final class DeveloperKeyHandlingExample {
 }
 ~~~
 
-### 7.1. Phần nào là trách nhiệm của developer trong ví dụ?
+### 7.1. Which parts are the developer's responsibility in the example?
 
-1. **Chọn API chuẩn:** JCA `AES/GCM/NoPadding`, nonce 96 bit, tag 128 bit, không tự viết thuật toán mã hóa.
-2. **Phân biệt KEK và DEK:** ứng dụng nhận DEK rõ trong RAM tạm thời; **không xuất KEK** khỏi KMS.
-3. **Dùng key reference có cấu hình:** `APPROVED_KEK` là mã định danh, **không phải bytes khóa**. Production nên lấy reference này từ cấu hình được bảo vệ và gắn với môi trường/tenant.
-4. **Ràng buộc ngữ cảnh:** cùng tenant/invoice/purpose được đưa vào KMS context và AEAD AAD; encoding AAD dùng **prefix độ dài** để tránh ghép chuỗi mơ hồ.
-5. **Không tin record chưa kiểm soát:** mã từ chối key ID không được phép, tenant/object mismatch và trường dữ liệu sai định dạng.
-6. **Bắt buộc authorization trước hàm:** quyền đọc hóa đơn phải được kiểm tra bằng nguồn danh tính tin cậy; hàm ví dụ **không tự thực hiện toàn bộ phân quyền**.
-7. **Xử lý fail closed:** khi KMS hoặc authentication tag lỗi, code trả lỗi; không bỏ qua lỗi hay trả dữ liệu chưa xác thực.
-8. **Giảm thời gian sống của DEK:** xóa mảng DEK tạm thời trong `finally`. Việc này **không bảo đảm zeroization toàn bộ bản sao trong JVM/provider**, nhưng tránh giữ tham chiếu không cần thiết.
+1. **Selecting standard APIs:** JCA `AES/GCM/NoPadding`, 96-bit nonce, 128-bit tag, without writing custom encryption algorithms.
+2. **Separating KEK and DEK:** the app handles ephemeral plaintext DEKs in RAM and **never exports the KEK** from KMS.
+3. **Using configured key references:** `APPROVED_KEK` is an identifier, **not key bytes**. Production should load this reference from protected config tied to environment/tenant.
+4. **Context binding:** the same tenant/invoice/purpose feed both KMS context and AEAD AAD; AAD encoding uses **length prefixes** to avoid ambiguous string concatenation.
+5. **Distrusting unvalidated records:** the code rejects unauthorized key IDs, tenant/object mismatches, and malformed fields.
+6. **Enforcing authorization beforehand:** invoice read authorization must be verified via trusted identity sources; this helper **does not perform full authorization itself**.
+7. **Failing closed:** on KMS or authentication tag errors, the code throws immediately without returning unauthenticated data.
+8. **Reducing DEK lifetime:** zeroes the temporary DEK array in `finally`. While this **does not guarantee zeroization of all JVM/provider internal copies**, it avoids lingering references.
 
-### 7.2. Những điểm còn thiếu trước khi dùng production
+### 7.2. What is still missing before production use
 
-Ví dụ chỉ là **mảnh ghép ứng dụng**, chưa phải hệ thống hoàn chỉnh. Cần bổ sung:
+This example is only an **application fragment**, not a complete system. Add:
 
-- **KMS adapter thật:** xác thực workload, timeout, retry có giới hạn, kiểm tra response/key ID, IAM/encryption context policies và audit provider.
-- **Schema và version:** định dạng ciphertext, algorithm ID, key version/predecessor, migration giữa KEK và DEK; ví dụ ghim một KEK để dạy trust boundary.
-- **Validation lớn hơn:** giới hạn độ dài input, wrapped key, số bản ghi đồng thời, rate limit để giảm DoS và chi phí KMS.
-- **Truy vấn dữ liệu có quyền:** không dùng `invoiceId` do caller nhập mà bỏ qua kiểm tra rằng nó thuộc tenant đã được xác thực.
-- **Mã hóa dữ liệu nhiều lần:** ví dụ sinh DEK mới cho từng record; hệ thống khác cần policy về nonce uniqueness, DEK caching và giới hạn số lượt mã hóa theo key.
-- **Giảm bản sao secret:** các record/mảng có thể bị mutable; production nên dùng dữ liệu immutable/copy phòng thủ ở các ranh giới API.
-- **Ghi dữ liệu nguyên tử:** không ghi ciphertext mà bỏ quên wrapped DEK, nonce hoặc metadata.
-- **Xử lý sự cố và DR:** restore test, backup dependencies, quyền Decrypt theo version cũ, giám sát key usage.
-- **Kiểm thử tích hợp:** adapter giả lập trong test không thay thế kiểm tra IAM/policy và dữ liệu thật trên môi trường được phép.
+- **Real KMS adapter:** workload authentication, timeouts, bounded retries, response/key ID verification, IAM/encryption context policies, and provider auditing.
+- **Schema and versioning:** ciphertext format, algorithm IDs, key versions/predecessors, migration across KEKs and DEKs; the sample pins one KEK to demonstrate the trust boundary.
+- **Stronger validation:** limits on input length, wrapped key size, concurrent records, and rate limits to mitigate DoS and KMS cost spikes.
+- **Authorized data queries:** never accept a caller-supplied `invoiceId` without confirming it belongs to the authenticated tenant.
+- **Multi-encryption workloads:** this example generates a fresh DEK per record; other architectures need nonce uniqueness, DEK caching, and per-key encryption limits.
+- **Minimizing secret copies:** records/arrays may be mutable; production should use immutable types or defensive copies at API boundaries.
+- **Atomic persistence:** never store ciphertext without also persisting its wrapped DEK, nonce, and metadata.
+- **Incident handling and DR:** restore drills, backup dependencies, Decrypt rights on old versions, and key usage monitoring.
+- **Integration tests:** mocked adapters in unit tests do not replace real IAM/policy verification in authorized environments.
 
-**Lưu ý đặc biệt:** Với KMS hỗ trợ **encryption context**, cách kết hợp context vào thao tác tạo/giải bọc DEK phụ thuộc API nhà cung cấp; không mặc định mọi KMS hỗ trợ map key-value hay cùng cách xác thực context.
+**Special note:** For KMS services supporting **encryption context**, how context binds into DEK generation/unwrapping depends on the provider API; do not assume every KMS supports key-value maps or validates context identically.
 
-## 8. Developer phải thiết kế rotation từ đầu
+## 8. Developers must design for rotation from day one
 
-Một trong những trách nhiệm quan trọng nhất là **không khiến hệ thống phụ thuộc vào một key ID không thể thay đổi**.
+One of the most important responsibilities is **never coupling the system to an immutable key ID**.
 
-### 8.1. Rotation của KEK và DEK
+### 8.1. KEK and DEK rotation
 
-| Tình huống | Developer cần hỗ trợ | Điều không được làm |
+| Scenario | What developers must support | What must never be done |
 | --- | --- | --- |
-| **Đổi KEK** | Dữ liệu lưu wrapped DEK và tham chiếu đủ để unwrap bằng khóa/phiên bản còn hợp lệ; có thể rewrap. | Đổi alias rồi xóa ngay KEK cũ khi backup còn phụ thuộc. |
-| **Đổi DEK** | Tạo vật liệu DEK mới, migrate/re-encrypt ciphertext hoặc dùng policy đa phiên bản. | Chỉ sửa trường version trong DB mà vẫn giữ ciphertext cũ rồi coi đã thay khóa. |
-| **Đổi signing key** | Công bố public key mới cho consumer trước khi ký mới; hỗ trợ verify bản cũ có hạn. | Dùng `kid` do request tự khai để tin bất kỳ public key nào. |
-| **Đổi TLS identity** | Cập nhật chứng chỉ, trust chain, hostname/service identity và client compatibility. | Tắt certificate verification để “tránh lỗi” trong rollout. |
-| **Thu hồi khóa bị lộ** | Ngừng thao tác mới, đánh giá dữ liệu/chữ ký/phiên và cập nhật trust, cache. | Chỉ rotate alias mà không xử lý khóa compromise hoặc dữ liệu cũ. |
+| **Changing KEK** | Data stores wrapped DEKs and enough references to unwrap with valid keys/versions; supports rewrap. | Swap alias and immediately delete old KEK while backups depend on it. |
+| **Changing DEK** | Generate new DEK material, migrate/re-encrypt ciphertexts, or enforce multi-version policy. | Merely bump a DB version column while keeping old ciphertext and claiming rotation. |
+| **Changing signing key** | Publish new public key to consumers before signing; support bounded old-version verification. | Trust arbitrary public keys via caller-supplied `kid`. |
+| **Changing TLS identity** | Update certificates, trust chains, hostname/service identities, and client compatibility. | Disable certificate verification to "avoid rollout errors." |
+| **Revoking exposed key** | Halt new operations, assess affected data/signatures/sessions, update trust and caches. | Merely rotate an alias without handling the compromised key or legacy data. |
 
-### 8.2. Trình tự rollout mẫu
+### 8.2. Sample rollout sequence
 
 ~~~mermaid
 flowchart TD
-    P["Security/owner duyệt rotation"] --> CREATE["Platform/KMS tạo key version mới"]
-    CREATE --> REGISTER["Registry ghi owner, purpose, version, predecessor"]
-    REGISTER --> READY["Dev kiểm tra read compatibility, consumer readiness"]
-    READY --> SWITCH["Bật single-write / signing bằng version mới"]
-    SWITCH --> MIGRATE["Rewrap/re-encrypt hoặc duy trì read cũ theo policy"]
-    MIGRATE --> VERIFY["Đối soát ciphertext, backups, trust và audit"]
-    VERIFY --> RETIRE["Retire quyền tạo mới của version cũ"]
-    RETIRE --> DESTROY["Chỉ hủy khi không còn dependency và có phê duyệt"]
+    P["Security/owner approves rotation"] --> CREATE["Platform/KMS creates new key version"]
+    CREATE --> REGISTER["Registry records owner, purpose, version, predecessor"]
+    REGISTER --> READY["Dev verifies read compatibility and consumer readiness"]
+    READY --> SWITCH["Enable single-write / signing on new version"]
+    SWITCH --> MIGRATE["Rewrap/re-encrypt or retain legacy read per policy"]
+    MIGRATE --> VERIFY["Reconcile ciphertexts, backups, trust, and audits"]
+    VERIFY --> RETIRE["Retire new-creation permissions on old version"]
+    RETIRE --> DESTROY["Destroy only when dependencies clear and approved"]
 ~~~
 
-Rollback ứng dụng **không đồng nghĩa rollback vật liệu khóa**. Nếu bản mới đã mã hóa dữ liệu bằng DEK v2, bản cũ chỉ biết v1 sẽ không thể đọc dữ liệu đó. Developer cần kiểm tra **backward/forward compatibility**, chốt schema version và sử dụng canary/feature flag có giới hạn.
+Application rollback **does not equal key material rollback**. If the newer release already encrypted records under DEK v2, an older release that only understands v1 cannot read them. Developers must verify **backward/forward compatibility**, lock down schema versions, and use bounded canaries/feature flags.
 
-### 8.3. Trong sự cố khóa bị nghi lộ
+### 8.3. During a suspected key compromise
 
-Khi phát hiện key material hoặc workload credential có dấu hiệu compromise, developer phải phối hợp để:
+When key material or workload credentials show signs of compromise, developers must coordinate to:
 
-1. **Ngừng đường lộ:** tắt debug log, thu hồi credential, hạn chế thao tác Sign/Decrypt/Unwrap theo quyết định của owner/security.
-2. **Khoanh vùng:** xác định key ID/version, tenant, dữ liệu hoặc chữ ký bị ảnh hưởng và các instance đã sử dụng khóa.
-3. **Chuyển sang khóa mới:** dùng đường triển khai và rotation đã được thử, không tái sử dụng khóa nghi lộ.
-4. **Xử lý dữ liệu quá khứ:** re-encrypt khi DEK đã lộ, cập nhật trust khi signing key lộ, thu hồi session/token thích hợp.
-5. **Đối soát cache/backup:** đảm bảo bản sao bí mật và khóa cũ không bị vô tình kích hoạt lại.
-6. **Bằng chứng:** lưu event IDs, actor, key reference, policy version, kết quả; không công bố secret vào ticket.
+1. **Stop the leak:** turn off debug logging, revoke credentials, restrict Sign/Decrypt/Unwrap operations per owner/security decisions.
+2. **Contain:** identify affected key IDs/versions, tenants, data or signatures, and instances that used the key.
+3. **Cut over to a new key:** use tested deployment and rotation paths; never reuse a suspected compromised key.
+4. **Remediate historical data:** re-encrypt if DEKs leaked, update trust if signing keys leaked, revoke affected sessions/tokens.
+5. **Reconcile caches/backups:** ensure secret copies and old keys cannot be inadvertently reactivated.
+6. **Evidence:** preserve event IDs, actors, key references, policy versions, and outcomes without pasting secrets into tickets.
 
-**Không có phép gọi `rotate()` thần kỳ để chữa mọi hậu quả đã xảy ra.** Đổi KEK không làm dữ liệu mã hóa bởi DEK bị lộ trở lại bí mật.
+**There is no magical `rotate()` call that erases past damage.** Swapping a KEK does not restore confidentiality to data encrypted under an already-exposed DEK.
 
-## 9. Trách nhiệm khi xử lý lỗi và chống lạm dụng
+## 9. Responsibilities in error handling and abuse prevention
 
-Mã mật mã cần tuân thủ **fail closed** với lỗi xác thực hoặc lỗi policy. Developer phải phân biệt **lỗi vận hành** (KMS timeout) và **lỗi bảo mật** (tag sai, signature sai, truy cập không được phép), nhưng không rò rỉ quá nhiều chi tiết cho caller.
+Cryptographic code must **fail closed** on authentication or policy errors. Developers must distinguish **operational errors** (KMS timeout) from **security failures** (bad tag, bad signature, unauthorized access) without leaking excessive detail to callers.
 
-| Tình huống | Ứng xử an toàn |
+| Situation | Safe handling |
 | --- | --- |
-| **AES-GCM tag sai** | Từ chối plaintext; không trả dữ liệu giải mã chưa xác thực. |
-| **Chữ ký số không hợp lệ** | Từ chối yêu cầu; không thử ngẫu nhiên public key ngoài trust store. |
-| **KMS AccessDenied** | Từ chối; không fallback sang key hard-code/local secret. |
-| **KMS timeout** | Retry có giới hạn và backoff theo policy, tránh nhân bản yêu cầu không kiểm soát. |
-| **Không tìm thấy key version** | Báo lỗi có thể xử lý/điều tra; không tự thử mọi khóa của tenant khác. |
-| **Encryption context không khớp** | Từ chối; đối chiếu identity và object binding. |
-| **Thông điệp replay** | Kiểm tra event ID, expiry, nonce nghiệp vụ, sequence/idempotency. |
-| **Log/debug exception** | Ghi mã lỗi, key ID và trace ID phù hợp; không ghi DEK, plaintext, seed hoặc token. |
-| **Load tăng đột biến** | Rate limit, concurrency limits và cảnh báo KMS cost/latency; không bỏ bảo vệ để tăng throughput. |
+| **AES-GCM tag mismatch** | Reject plaintext; never return unauthenticated decrypted output. |
+| **Invalid digital signature** | Reject request; never cycle through random public keys outside the trust store. |
+| **KMS AccessDenied** | Deny request; never fall back to a hardcoded/local secret key. |
+| **KMS timeout** | Bounded retries with backoff per policy, avoiding uncontrolled request amplification. |
+| **Key version not found** | Report actionable/investigable error; never try other tenants' keys. |
+| **Encryption context mismatch** | Deny request; reconcile identity and object binding. |
+| **Replayed message** | Check event ID, expiry, business nonce, sequence/idempotency. |
+| **Debug/exception logs** | Log error code, key ID, and trace ID; never log DEK, plaintext, seed, or token. |
+| **Traffic spike** | Apply rate limits, concurrency caps, and KMS cost/latency alerts; never drop protections for throughput. |
 
-### 9.1. Caching và performance
+### 9.1. Caching and performance
 
-**Không nên tắt mã hóa để đạt hiệu năng**. Khi cần giảm KMS calls:
+**Never disable encryption for performance.** When KMS calls must be reduced:
 
-- Đánh giá tính hợp lệ của **data key caching** do SDK/provider hỗ trợ hoặc theo thiết kế đã review.
-- Giới hạn **thời gian sống, số bytes, số lượt mã hóa và scope tenant/purpose** của mỗi cached key.
-- Quản lý nonce uniqueness **trên cùng DEK** khi nhiều instance cùng sử dụng dữ liệu cache.
-- Xử lý **cache invalidation** khi revoke/rotate, không để một key compromise tiếp tục được dùng lâu.
-- Phân biệt **cache public key dùng Verify** với **cache private/secret key**: mức rủi ro không giống nhau.
+- Evaluate SDK/provider-supported **data key caching** or a reviewed cache design.
+- Bound **TTL, byte count, encryption count, and tenant/purpose scope** per cached key.
+- Enforce nonce uniqueness **across the same DEK** when multiple instances or threads share cached material.
+- Implement **cache invalidation** upon revocation/rotation so a compromised key does not remain active.
+- Distinguish **caching public keys for Verify** from **caching private/secret keys**: their risk profiles differ sharply.
 
-Không sao chép DEK vào một distributed cache không được đánh giá chỉ vì giảm latency. KMS cost là ràng buộc vận hành, không phải lý do tự mở rộng quyền secret.
+Never copy a DEK into an unvetted distributed cache merely to shave latency. KMS cost is an operational constraint, not a license to expand secret exposure.
 
-## 10. Kiểm thử và code review trách nhiệm mật mã
+## 10. Testing and code review for cryptographic responsibilities
 
-Developer cần biến yêu cầu bảo mật thành **test cases có thể lặp lại**. Unit test “encrypt xong decrypt được” chỉ chứng minh đường chạy thuận, chưa đủ phát hiện sai sót.
+Developers must turn security requirements into **repeatable test cases**. A unit test asserting "encrypt then decrypt works" proves only the happy path and misses critical flaws.
 
-| Bài kiểm tra | Kỳ vọng |
+| Test case | Expected behavior |
 | --- | --- |
-| Ciphertext bị sửa một byte | AES-GCM phải từ chối bằng lỗi xác thực. |
-| Nonce hoặc AAD bị thay | Decrypt thất bại; không chấp nhận context sai. |
-| Tenant khác đọc ciphertext | Authorization từ chối **trước** khi KMS Decrypt. |
-| Key ID do client tự chọn | Không được dùng ngoài allowlist/trust policy. |
-| KMS trả AccessDenied | Không fallback về khóa mặc định. |
-| Rotate KEK từ v1 sang v2 | Dữ liệu mới được ghi đúng version, dữ liệu cũ còn đọc theo policy. |
-| DEK bị thay trong wrapped metadata | Decrypt không thể trả plaintext không được xác thực. |
-| Signing key mới S2 | Consumer đã nhận public key S2 trước khi signer bắt đầu dùng. |
-| Signing key cũ bị revoke | Các yêu cầu mới bị từ chối theo trust policy. |
-| Workload credential dev truy cập KMS prod | IAM phải từ chối. |
-| Đăng nhập dùng KDF | Work factor/salt được lưu đúng; không có password/raw key trong log. |
-| Audit log | Có metadata đủ điều tra; không rò DEK, private key, plaintext. |
-| DR restore | Metadata/backup và đúng key versions được phục hồi với quyền hiện hành. |
-| Concurrency cao | Giới hạn KMS/cryptography workload, không gây cạn RAM/CPU không kiểm soát. |
+| One byte flipped in ciphertext | AES-GCM fails with authentication error. |
+| Nonce or AAD modified | Decrypt fails; mismatched context rejected. |
+| Different tenant reads ciphertext | Authorization rejects **before** KMS Decrypt. |
+| Client supplies arbitrary key ID | Blocked outside allowlist/trust policy. |
+| KMS returns AccessDenied | Never falls back to a default key. |
+| KEK rotated from v1 to v2 | New records use v2; legacy records still read per policy. |
+| DEK swapped in wrapped metadata | Decrypt never returns unauthenticated plaintext. |
+| New signing key S2 | Consumers receive public key S2 before signer switches. |
+| Old signing key revoked | New requests rejected per trust policy. |
+| Dev workload credentials call prod KMS | IAM denies access. |
+| Password login uses KDF | Work factor/salt stored properly; no passwords/raw keys in logs. |
+| Audit log | Captures investigative metadata without leaking DEKs, private keys, or plaintext. |
+| DR restore | Metadata/backups and exact key versions recover under current permissions. |
+| High concurrency | Bounds KMS/crypto load without exhausting RAM/CPU. |
 
-### 10.1. Checklist khi review pull request
+### 10.1. Pull request review checklist
 
-- **Đúng mục đích khóa:** có reuse cùng key cho nhiều purpose mà không có thiết kế được đánh giá không?
-- **Đúng định dạng:** có version/algorithm/key reference/AAD rõ không?
-- **Không dùng crypto yếu:** có ECB, tự băm mật khẩu, predictable RNG, ECDSA nonce tự tạo sai không?
-- **Không lộ secret:** có in raw key, plaintext hoặc credential ra exception/log/trace không?
-- **Bảo vệ trust:** có xác minh certificate/JWKS/issuer/hostname và ràng buộc tenant không?
-- **KMS policy:** service có quyền quá rộng không? Có mặc định dùng production key khi chạy local test không?
-- **Khả năng xoay:** có thể đọc dữ liệu bản cũ, thay version, rollback ứng dụng và xử lý revoke không?
-- **Failure handling:** mọi lỗi xác thực/giải mã có từ chối an toàn không?
-- **Testing:** có negative tests, concurrency tests và tích hợp KMS được phép không?
-- **Observability:** có đo lỗi/latency và audit mà không tiết lộ secret không?
+- **Key purpose:** is one key reused across multiple purposes without an evaluated design?
+- **Data format:** are version, algorithm, key reference, and AAD explicit?
+- **No weak crypto:** any ECB, custom password hashing, predictable RNG, or flawed custom ECDSA nonces?
+- **No secret leaks:** do exceptions, logs, or traces print raw keys, plaintext, or credentials?
+- **Trust protection:** are certificates/JWKS/issuers/hostnames verified and tenants bound?
+- **KMS policy:** does the service hold overly broad rights? Can local tests accidentally hit production keys?
+- **Rotatability:** can legacy records be read, versions swapped, apps rolled back, and keys revoked?
+- **Failure handling:** do all authentication/decryption errors fail closed?
+- **Testing:** are negative tests, concurrency tests, and authorized KMS integration tests included?
+- **Observability:** are errors/latency tracked and audited without exposing secrets?
 
-Tài liệu chuẩn, threat model và review bảo mật cần được cập nhật khi **thuật toán, SDK, KMS provider hoặc giao thức** thay đổi. Thay một tên API không tự bảo đảm tương đương hành vi bảo mật.
+Standards docs, threat models, and security reviews must be updated whenever **algorithms, SDKs, KMS providers, or protocols** change. Swapping an API method name does not guarantee equivalent security properties.
 
-## 11. Trách nhiệm trong CI/CD và chuỗi cung ứng phần mềm
+## 11. Responsibilities in CI/CD and the software supply chain
 
-Developer không chỉ bảo vệ secret khi service chạy mà còn trong **quy trình build, test và deploy**:
+Developers protect secrets not only at runtime, but across **build, test, and deployment pipelines**:
 
-1. **CI credentials:** dùng danh tính runner tạm thời, giới hạn repository/branch/environment được phép gọi KMS.
-2. **Không chứa production key trong unit tests:** dùng test keys riêng, dữ liệu giả hoặc adapter mock an toàn.
-3. **Bảo vệ release signing:** chỉ workflow đã phê duyệt có quyền Sign bằng khóa release; gắn commit, artifact digest và approval theo policy.
-4. **Review dependency:** crypto library, SDK KMS và provider phải có phiên bản được duy trì, đánh giá thay đổi API.
-5. **Secret scanning:** ngăn private key/credential bị đưa lên Git, artifact, image và log; khi lộ phải **revoke/rotate**, không chỉ xóa commit hiển thị.
-6. **Cấu hình theo môi trường:** production không tự fallback sang local keystore không được quản lý nếu KMS thiếu.
-7. **IaC/IAM review:** quyền trong infrastructure-as-code cần được kiểm tra cùng code ứng dụng.
-8. **Triển khai canary:** theo dõi decrypt failures, signature verification, key version usage và consumer readiness khi xoay khóa.
+1. **CI credentials:** use ephemeral runner identities scoped to allowed repositories, branches, and environments for KMS calls.
+2. **No production keys in unit tests:** use dedicated test keys, synthetic data, or safe mock adapters.
+3. **Protect release signing:** only approved workflows may Sign with release keys; bind commits, artifact digests, and policy approvals.
+4. **Dependency reviews:** keep crypto libraries, KMS SDKs, and providers maintained; evaluate API changes.
+5. **Secret scanning:** block private keys/credentials from Git, artifacts, images, and logs; upon exposure, **revoke/rotate** rather than merely deleting visible commits.
+6. **Environment-specific config:** production must never fall back to an unmanaged local keystore if KMS is unavailable.
+7. **IaC/IAM reviews:** infrastructure-as-code permissions must be reviewed alongside application code.
+8. **Canary deployments:** watch decrypt failures, signature verification, key version usage, and consumer readiness during rotation.
 
-**Ký artifact không tự chứng minh build an toàn**. Developer phải bảo vệ nguồn, workflow và provenance; verifier cần kiểm tra artifact digest, danh tính signer và release policy.
+**Signing an artifact does not prove the build was secure.** Developers must protect source, workflows, and provenance; verifiers must check artifact digests, signer identities, and release policies.
 
-## 12. Audit và observability: ghi đủ để điều tra nhưng không lộ khóa
+## 12. Audit and observability: logging enough to investigate without exposing keys
 
-Một log hữu ích có thể gồm:
+A useful log event might look like:
 
 ~~~json
 {
@@ -516,132 +516,132 @@ Một log hữu ích có thể gồm:
 }
 ~~~
 
-Đây là **ví dụ định dạng sự kiện**, không phải log thật. Việc ghi tên tenant/key ID cần theo **phân loại dữ liệu, retention và quyền truy cập** tương ứng.
+This is an **illustrative event format**, not a literal log requirement. Recording tenant names or key IDs must follow **data classification, retention, and access-control** rules.
 
-Developer nên xây:
+Developers should build:
 
-- **Sự kiện nghiệp vụ được phép:** actor/workload, key ID/version, operation, kết quả, thời gian và quyết định authorization.
-- **Metrics tổng hợp:** decrypt failure rate, KMS latency/timeouts, error codes, số lượng key version đang dùng, rotation readiness.
-- **Trace an toàn:** correlation ID để theo đường lỗi mà không truyền secret, plaintext hay token vào span attributes.
-- **Cảnh báo:** tăng đột biến Sign/Decrypt, sử dụng key đã retired, consumer chưa cập nhật public key, lỗi tag hoặc bất thường theo tenant.
-- **Kiểm soát log:** tránh lưu vô thời hạn, giảm PII và phân quyền xem; audit trail cần có biện pháp chống sửa đổi phù hợp.
+- **Authorized business events:** actor/workload, key ID/version, operation, outcome, timestamp, and authorization decision.
+- **Aggregate metrics:** decrypt failure rate, KMS latency/timeouts, error codes, active key versions in use, rotation readiness.
+- **Safe tracing:** correlation IDs to trace failures without pushing secrets, plaintext, or tokens into span attributes.
+- **Alerts:** spikes in Sign/Decrypt, retired key calls, consumers missing updated public keys, tag errors, or per-tenant anomalies.
+- **Log controls:** avoid indefinite retention, minimize PII, and restrict viewer access; audit trails need tamper-resistance.
 
-**Không log:** raw DEK/KEK, private key, session key, seed, password, full token, plaintext nhạy cảm hoặc bản dump cấu hình chứa credential. Hash một secret rồi log giá trị hash cũng cần cân nhắc: có thể tạo dấu vết liên kết hoặc hỗ trợ đoán secret nếu không thiết kế đúng.
+**Never log:** raw DEKs/KEKs, private keys, session keys, seeds, passwords, full tokens, sensitive plaintext, or config dumps containing credentials. Even hashing a secret and logging the hash warrants caution: it can create correlatable identifiers or enable offline guessing if poorly designed.
 
-### 12.1. Truy vết lỗi không làm rò dữ liệu
+### 12.1. Tracing errors without leaking data
 
-Thông báo công khai nên có mức đủ dùng, chẳng hạn **“không thể xác minh hoặc giải mã dữ liệu”** cho caller không đáng tin, còn hệ thống nội bộ ghi **reason code** sau khi đã lọc. Không gửi stack trace của crypto provider, raw ciphertext hoặc KMS response chứa dữ liệu nhạy cảm về phía client.
+External responses to untrusted callers should stay appropriately generic, such as **"unable to verify or decrypt data"**, while internal systems record sanitized **reason codes**. Never return crypto provider stack traces, raw ciphertexts, or sensitive KMS responses to clients.
 
-## 13. Tình huống thực tế: trách nhiệm developer tại nền tảng thanh toán
+## 13. Real-world scenario: developer responsibilities in a payment platform
 
-Giả sử hệ thống có **Order Service**, **Billing Service**, **Payment Service** và **Ledger Service**.
+Suppose a platform includes **Order Service**, **Billing Service**, **Payment Service**, and **Ledger Service**.
 
-### 13.1. Billing Service mã hóa dữ liệu hóa đơn
+### 13.1. Billing Service encrypting invoice data
 
-**Yêu cầu:** mỗi tenant không được đọc dữ liệu tenant khác; dữ liệu hóa đơn phải còn phục hồi được sau khi KMS rotate KEK.
+**Requirement:** tenants must never read each other's data; invoice data must remain recoverable after KMS KEK rotation.
 
-Developer của Billing Service cần:
+Billing Service developers must:
 
-1. Xác định **owner, tenant, invoice ID, data classification** cùng security/data team.
-2. Dùng **DEK** để mã hóa bằng AES-GCM; KMS quản lý KEK, không nhúng raw key.
-3. Ràng buộc tenant/invoice/purpose trong **encryption context và AAD**.
-4. Kiểm tra caller có quyền với invoice trước khi unwrap DEK.
-5. Lưu đầy đủ **wrapped DEK, nonce/tag, key ID/version và schema**.
-6. Viết migration từ KEK v3 → v4, kiểm thử đọc bản mã cũ, kể cả backup.
-7. Ghi audit key ID, workload, operation và kết quả; không ghi plaintext.
-8. Khi nghi DEK lộ, hỗ trợ đánh giá **re-encrypt bằng DEK mới**, không chỉ rewrap.
+1. Define **owner, tenant, invoice ID, and data classification** with security/data teams.
+2. Encrypt with **DEKs** via AES-GCM while KMS manages the KEK; never embed raw keys.
+3. Bind tenant/invoice/purpose into **encryption context and AAD**.
+4. Verify the caller's invoice authorization before unwrapping the DEK.
+5. Persist complete **wrapped DEK, nonce/tag, key ID/version, and schema**.
+6. Implement KEK v3 → v4 migration and test reading old ciphertexts, including backups.
+7. Audit key ID, workload, operation, and outcome without logging plaintext.
+8. Upon suspected DEK exposure, support evaluating **re-encryption with a new DEK**, not merely rewrapping.
 
-### 13.2. Payment Service ký sự kiện, Ledger Service xác minh
+### 13.2. Payment Service signs events; Ledger Service verifies
 
-Developer của Payment Service cần:
+Payment Service developers must:
 
-1. Ký đúng **event ID, issuer, audience, tenant, amount, currency, timestamp/purpose** theo định dạng thống nhất.
-2. Gọi KMS/HSM Sign bằng **key reference** và quyền đã được giới hạn, không xuất private key.
-3. Không coi Sign thành công là bằng chứng mọi nghiệp vụ đã được phê duyệt.
+1. Sign exact **event ID, issuer, audience, tenant, amount, currency, timestamp/purpose** in a canonical format.
+2. Call KMS/HSM Sign using a **key reference** and scoped permissions without exporting private keys.
+3. Never treat a successful Sign call as proof that business approvals occurred.
 
-Developer của Ledger Service cần:
+Ledger Service developers must:
 
-1. Nhận **public key S1/S2** từ trust store/JWKS đã ghim issuer và thuật toán.
-2. Verify chữ ký trên **đúng bytes**, từ chối signature sai.
-3. Kiểm tra **quyền ký nghiệp vụ, tenant và replay/idempotency**.
-4. Hỗ trợ cửa sổ chuyển tiếp S1 → S2 theo policy và xử lý khi một khóa bị revoke.
+1. Fetch **public keys S1/S2** from a trust store/JWKS pinned by issuer and algorithm.
+2. Verify signatures over **exact bytes** and reject invalid signatures.
+3. Check **business signing authority, tenant, and replay/idempotency**.
+4. Support the S1 → S2 transition window per policy and handle key revocation.
 
-**Hệ quả:** nếu Ledger chỉ kiểm chữ ký mà bỏ qua event ID, một sự kiện thanh toán từng hợp lệ có thể bị gửi lại và ghi sổ hai lần. Đây là lỗi **ứng dụng/giao thức**, không phải lỗi toán học của Ed25519.
+**Consequence:** if Ledger checks only the signature and skips event IDs, an old legitimate payment event can be replayed and booked twice. That is an **application/protocol flaw**, not a mathematical flaw in Ed25519.
 
-### 13.3. Sự cố giả định
+### 13.3. Hypothetical incident
 
-Một developer vô tình bật debug logging ghi **wrapped DEK và dữ liệu hóa đơn**. Wrapped DEK thường không bí mật như DEK rõ, nhưng log vẫn có thể chứa **ciphertext, context và PII** và mở rộng bề mặt rủi ro. Nếu log chứa cả **plaintext DEK** hoặc quyền KMS bị lạm dụng, hậu quả lớn hơn nhiều.
+A developer accidentally enables debug logging that writes **wrapped DEKs and invoice records**. Wrapped DEKs are not as sensitive as plaintext DEKs, yet logs may still expose **ciphertexts, context, and PII**, widening the risk surface. If logs contain **plaintext DEKs** or KMS credentials are abused, the impact is far worse.
 
-Khi phát hiện, developer cần phối hợp:
+Once detected, the developer must coordinate to:
 
-- Ngừng việc log và kiểm soát truy cập hệ thống chứa log.
-- Xác định log có **secret rõ, ciphertext hay metadata** để phân loại sự cố chính xác.
-- Đánh giá kho log, retention, backups và người đã truy cập.
-- Thực hiện thu hồi/xoay/re-encrypt khi security/data owner yêu cầu theo mức ảnh hưởng.
-- Bổ sung tests và linter/secret scanning thích hợp để tránh tái diễn.
+- Stop the logging and restrict access to the log store.
+- Determine whether logs hold **plaintext secrets, ciphertexts, or metadata** to classify the incident accurately.
+- Assess log stores, retention, backups, and who accessed them.
+- Execute revocation/rotation/re-encryption as required by security/data owners based on impact.
+- Add tests and linters/secret scanning to prevent recurrence.
 
-## 14. Sai lầm thường gặp và cách khắc phục
+## 14. Common mistakes and mitigations
 
-| Sai lầm của developer | Hậu quả | Biện pháp |
+| Developer mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| “KMS đã an toàn nên code không cần kiểm tra tenant” | Lộ dữ liệu chéo tenant khi workload có quyền Decrypt rộng. | Authorization trước KMS và context được gắn với identity đã xác thực. |
-| Hard-code raw AES key, HMAC key hoặc private key | Lộ bí mật qua Git/image và khó rotate. | KMS/HSM/secret manager và key reference đúng môi trường. |
-| Sinh key/token bằng `Random` hoặc timestamp | Giá trị có thể dự đoán. | SecureRandom/provider/KMS đúng mục đích. |
-| Dùng AES-GCM nhưng tái sử dụng key + nonce | Có thể phá bảo mật và tính toàn vẹn. | Quản lý nonce uniqueness, key usage limits hoặc DEK mới. |
-| Dùng chung key AES cho Sign/MAC/Encrypt | Sai primitive, tăng tác động khi một secret lộ. | Tách purpose và key usage; dùng thuật toán đúng. |
-| Bỏ qua GCM tag hoặc chữ ký sai để “không gián đoạn” | Chấp nhận dữ liệu bị sửa hoặc giả mạo. | Fail closed và cơ chế retry/vận hành riêng. |
-| Lấy public key/issuer theo URL không tin cậy trong token | Chấp nhận chữ ký kẻ tấn công. | Trust store/JWKS ghim nguồn và allowlist thuật toán. |
-| Không có key ID/version bên ciphertext | Mất khả năng đọc dữ liệu sau rotation. | Metadata có version, read compatibility và migration. |
-| Chuyển signing key trước khi verifier cập nhật | Các consumer từ chối chữ ký mới. | Công bố public key mới, xác minh readiness trước switch. |
-| Tắt TLS hostname verification để sửa lỗi | Có thể kết nối endpoint giả qua kênh vẫn được mã hóa. | Sửa trust chain/identity thay vì tắt bảo vệ. |
-| Log DEK, plaintext, token hoặc provider response nhạy cảm | Tăng phạm vi rò rỉ. | Structured logging đã lọc và review trước triển khai. |
-| Cấp quyền KMS `*` cho mọi service | Một workload bị chiếm quyền ảnh hưởng toàn hệ thống. | Least privilege, IAM conditions và tách môi trường. |
-| Catch crypto exception rồi trả dữ liệu mặc định | Che giấu việc kiểm tra integrity thất bại. | Phân loại lỗi an toàn, từ chối hoặc cách ly bản ghi. |
-| Chỉ viết test encrypt/decrypt thành công | Không thấy lỗi tampering, tenant isolation, rotation. | Negative tests, integration tests, restore và chaos scenarios. |
-| Chỉ đổi KEK khi DEK đã bị lộ | Dữ liệu cũ vẫn có thể bị đọc. | Phân tích phạm vi, thay DEK/re-encrypt khi cần. |
-| Xóa private key/KEK vì “không còn dùng” | Có thể mất dữ liệu hoặc khả năng ký/xác minh lịch sử. | Inventory dependencies, retention, phê duyệt trước hủy. |
-| Dùng cùng test/prod key để đơn giản hóa | Test có thể làm lộ production hoặc gây thao tác sai. | Phân tách khóa, môi trường và workload identities. |
+| "KMS is secure so code doesn't need tenant checks" | Cross-tenant data leaks when workload has broad Decrypt access. | Authorize before KMS and bind context to authenticated identity. |
+| Hardcoding raw AES, HMAC, or private keys | Secrets leak via Git/images and are hard to rotate. | KMS/HSM/secret manager and environment-specific key references. |
+| Generating keys/tokens from `Random` or timestamps | Predictable values. | Purpose-appropriate SecureRandom/provider/KMS. |
+| Using AES-GCM while reusing key + nonce | Can break confidentiality and integrity. | Enforce nonce uniqueness, usage limits, or fresh DEKs. |
+| Reusing an AES key across Sign/MAC/Encrypt | Wrong primitive; widens blast radius on leak. | Separate purposes and key usage; pick proper algorithms. |
+| Ignoring invalid GCM tags or signatures "to stay up" | Accepts tampered or forged data. | Fail closed with separate retry/operational handling. |
+| Fetching public keys/issuers from untrusted URLs in tokens | Accepts attacker-controlled signatures. | Pinned trust store/JWKS and algorithm allowlists. |
+| Omitting key ID/version alongside ciphertext | Data becomes unreadable post-rotation. | Versioned metadata, read compatibility, and migration. |
+| Switching signing key before verifiers update | Consumers reject valid new signatures. | Publish new public key and verify readiness before switch. |
+| Disabling TLS hostname verification to fix errors | Connects to impostor endpoints over encrypted channels. | Fix trust chain/identity instead of disabling checks. |
+| Logging DEKs, plaintext, tokens, or sensitive provider payloads | Expands secret exposure. | Filtered structured logging reviewed pre-release. |
+| Granting `kms:*` permissions to all services | One compromised workload threatens the whole system. | Least privilege, IAM conditions, environment isolation. |
+| Catching crypto exceptions and returning default values | Masks integrity verification failures. | Safe error classification, rejection, or record quarantine. |
+| Writing only happy-path encrypt/decrypt tests | Misses tampering, tenant isolation, and rotation bugs. | Negative tests, integration tests, restore, and chaos drills. |
+| Rotating only KEK when a DEK is exposed | Old data remains readable. | Analyze scope, replace DEK/re-encrypt as needed. |
+| Deleting private keys/KEKs because "no longer used" | Loses historical data or signing/verification capability. | Dependency inventory, retention, approval before deletion. |
+| Sharing test/prod keys for simplicity | Tests can expose prod or trigger unintended changes. | Separate keys, environments, and workload identities. |
 
-## 15. Checklist trước khi giao một tính năng dùng mật mã
+## 15. Checklist before shipping a feature using cryptography
 
-Trước khi đánh dấu một pull request hoặc service là sẵn sàng, developer có thể tự kiểm tra:
+Before marking a pull request or service ready, developers can verify:
 
-1. **Mục đích:** dữ liệu và thuộc tính bảo mật đã được nêu rõ trong threat model chưa?
-2. **Thuật toán:** sử dụng primitive/giao thức/thư viện được phép, không tự triển khai không?
-3. **Key ownership:** owner, tenant, environment và key usage được xác định chưa?
-4. **Nguồn khóa:** khóa sinh bằng CSPRNG/KMS đúng; không hard-code secret hoặc seed yếu chứ?
-5. **Custody:** private key/KEK ở đâu, có non-exportable hoặc phương án khác theo chính sách?
-6. **Authorization:** caller có được kiểm tra quyền đối tượng **trước khi gọi Decrypt/Sign** không?
-7. **Trust:** public key/chứng chỉ có được xác thực theo issuer/identity/thuật toán không?
-8. **Nonce/AAD:** AEAD có quản lý unique nonce, ràng buộc context và kiểm tra tag không?
-9. **Key separation:** DEK, KEK, signing key, MAC key và session key có mục đích riêng không?
-10. **Metadata:** ciphertext/signature có đủ key ID, version, schema, nonce, wrapped DEK và context cần thiết không?
-11. **Rotation:** có thể chuyển sang key mới mà vẫn đọc/xác minh dữ liệu lịch sử theo policy không?
-12. **Revocation:** có thể từ chối khóa compromise, xóa cache và cập nhật trust không?
-13. **Deletion:** đã có dependency mapping và kiểm tra backup trước destroy/crypto-shredding chưa?
-14. **Failure handling:** signature sai, GCM tag sai, KMS timeout/AccessDenied đều được xử lý an toàn chứ?
-15. **Logs/metrics:** có audit metadata đủ điều tra nhưng không chứa raw secret, plaintext hoặc token không?
-16. **CI/CD:** build, release và IaC không lộ key; runner có quyền hạn chế không?
-17. **Tests:** có unit, negative, integration và migration/restore tests phù hợp không?
-18. **Collaboration:** security, platform, data owner và SRE đã review các phần thuộc trách nhiệm của họ chưa?
+1. **Purpose:** are data assets and required security properties documented in the threat model?
+2. **Algorithms:** are only approved primitives/protocols/libraries used, with no custom crypto?
+3. **Key ownership:** are owner, tenant, environment, and key usage defined?
+4. **Key source:** are keys generated via CSPRNG/KMS without hardcoded secrets or weak seeds?
+5. **Custody:** where do private keys/KEKs reside, and are non-exportable or policy-compliant controls enforced?
+6. **Authorization:** are caller permissions on target objects checked **before calling Decrypt/Sign**?
+7. **Trust:** are public keys/certificates validated by issuer/identity/algorithm?
+8. **Nonce/AAD:** does AEAD enforce unique nonces, bind context, and check tags?
+9. **Key separation:** do DEKs, KEKs, signing keys, MAC keys, and session keys have distinct purposes?
+10. **Metadata:** do ciphertexts/signatures carry required key IDs, versions, schemas, nonces, wrapped DEKs, and context?
+11. **Rotation:** can the system switch to new keys while reading/verifying historical data per policy?
+12. **Revocation:** can compromised keys be rejected, caches cleared, and trust updated?
+13. **Deletion:** are dependency mappings and backups checked before destruction/crypto-shredding?
+14. **Failure handling:** do bad signatures, bad GCM tags, and KMS timeouts/AccessDenied fail safely?
+15. **Logs/metrics:** does audit metadata support investigation without containing raw secrets, plaintext, or tokens?
+16. **CI/CD:** do builds, releases, and IaC avoid key leaks and restrict runner privileges?
+17. **Tests:** are appropriate unit, negative, integration, and migration/restore tests present?
+18. **Collaboration:** have security, platform, data owners, and SRE reviewed their areas of responsibility?
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao có KMS/HSM không đủ bảo đảm code ứng dụng sử dụng khóa đúng?
-2. **Developer**, **security architect**, **KMS administrator** và **data owner** khác nhau về trách nhiệm nào?
-3. Tại sao phải kiểm tra authorization theo tenant trước khi gọi KMS Decrypt?
-4. DEK khác KEK về mục đích và vị trí xuất hiện trong bộ nhớ ứng dụng ra sao?
-5. Tại sao AES-GCM cần quản lý **nonce duy nhất theo key** dù nonce không cần bí mật?
-6. Sử dụng encryption context/AAD có thể giúp tránh tráo bản ghi thế nào? Nó có thay authorization không?
-7. Vì sao `kid` hoặc public key do request gửi không tự chứng minh danh tính signer?
-8. Khi chuyển signing key S1 sang S2, developer phía signer và verifier phải phối hợp trình tự nào?
-9. Nếu DEK bị lộ, rotate KEK rồi rewrap cùng DEK có đủ bảo vệ ciphertext cũ không?
-10. Khi cache DEK để giảm chi phí KMS, những giới hạn nào phải được áp dụng?
-11. Một test encrypt/decrypt thành công chứng minh được gì, và còn thiếu những negative tests nào?
-12. Tại sao rollback ứng dụng có thể khó nếu dữ liệu mới đã mã hóa bằng key version mới?
-13. Nếu KMS AccessDenied, ứng dụng có được dùng khóa mặc định hard-code để tiếp tục xử lý không?
-14. Có thể log những metadata nào về thao tác Decrypt/Sign mà không làm lộ vật liệu khóa?
-15. Vì sao người viết code cần cung cấp inventory về ciphertext/backups trước khi đội vận hành hủy khóa?
-16. Một chữ ký số hợp lệ có tự bảo đảm giao dịch được phép và không bị replay không?
+1. Why does having KMS/HSM not automatically ensure application code uses keys safely?
+2. How do **developer**, **security architect**, **KMS administrator**, and **data owner** differ in responsibilities?
+3. Why must tenant authorization be checked before calling KMS Decrypt?
+4. How do DEKs and KEKs differ in purpose and in where they appear in application memory?
+5. Why does AES-GCM require **unique nonces per key** even though nonces need not be secret?
+6. How does encryption context/AAD prevent record swapping, and why does it not replace authorization?
+7. Why do `kid` or public keys carried in a request fail to prove signer identity on their own?
+8. When rotating a signing key from S1 to S2, what sequence must signer and verifier developers follow?
+9. If a DEK is exposed, is rotating the KEK and rewrapping the same DEK enough to protect old ciphertexts?
+10. When caching DEKs to cut KMS costs, what bounds must be enforced?
+11. What does a happy-path encrypt/decrypt test prove, and which negative tests are missing?
+12. Why can rolling back an application be hard once new data is encrypted with a newer key version?
+13. If KMS returns AccessDenied, may the application fall back to a hardcoded default key to continue processing?
+14. Which metadata can be logged about Decrypt/Sign operations without leaking key material?
+15. Why must developers supply an inventory of ciphertexts/backups before operations destroys a key?
+16. Does a valid digital signature guarantee the transaction is authorized and not replayed?
 
-**Ghi nhớ:** **Developer responsibility** không phải là tự quản trị tất cả khóa, mà là **thiết kế đúng ranh giới tin cậy, tích hợp API mật mã chuẩn, kiểm tra phân quyền, bảo vệ secret và quản lý metadata/nonce/key version, xử lý lỗi an toàn, hỗ trợ rotation/revocation và tạo bằng chứng kiểm toán**. Kết hợp với **security, IAM, SRE, KMS/HSM và data owner**, trách nhiệm này giúp hệ thống bảo vệ khóa từ lúc tạo đến khi hủy mà không rò bí mật, chấp nhận thao tác trái phép hoặc mất khả năng khôi phục dữ liệu.
+**Key takeaway:** **Developer responsibility** is not managing every key alone, but **designing sound trust boundaries, integrating standard cryptographic APIs, enforcing authorization, safeguarding secrets, managing metadata/nonces/key versions, failing closed on errors, supporting rotation/revocation, and producing audit evidence**. Together with **security, IAM, SRE, KMS/HSM, and data owners**, this responsibility ensures keys stay protected from generation to destruction without leaking secrets, accepting unauthorized operations, or losing recoverability.

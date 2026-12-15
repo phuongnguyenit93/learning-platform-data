@@ -1,147 +1,147 @@
-# Debug setting: kiểm soát cấu hình gỡ lỗi và bề mặt tấn công
+# Debug setting: controlling debug configuration and attack surface
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của debug setting trong phát triển, kiểm thử và vận hành ứng dụng.
-- Nhận diện các cấu hình debug làm lộ thông tin hoặc mở thêm điểm vào.
-- Phân biệt debug mode, diagnostic endpoint, verbose logging, source map và remote debugging.
-- Thiết kế cấu hình riêng theo môi trường với nguyên tắc secure by default.
-- Kiểm soát quyền bật, tắt và thay đổi debug setting.
-- Giảm nguy cơ lộ secret, dữ liệu cá nhân, stack trace và thông tin nội bộ.
-- Tích hợp kiểm tra debug setting vào build, deployment và runtime monitoring.
-- Xác minh cấu hình thực tế và xử lý khi phát hiện debug mode bị bật ngoài dự kiến.
+- Explain the role of debug settings in application development, testing, and operations.
+- Identify debug configurations that expose information or open additional entry points.
+- Distinguish debug mode, diagnostic endpoints, verbose logging, source maps, and remote debugging.
+- Design environment-specific configurations following secure-by-default principles.
+- Control permissions to enable, disable, and modify debug settings.
+- Reduce the risk of exposing secrets, personal data, stack traces, and internal details.
+- Integrate debug setting checks into builds, deployments, and runtime monitoring.
+- Verify effective configurations and respond when debug mode is found enabled unexpectedly.
 
-## 2. Debug setting là gì?
+## 2. What are debug settings?
 
-### 2.1. Khái niệm
+### 2.1. Concept
 
-Debug setting là nhóm cấu hình điều khiển khả năng quan sát, chẩn đoán và gỡ lỗi của ứng dụng hoặc hạ tầng. Chúng giúp developer và operator hiểu ứng dụng đang thực hiện điều gì, vì sao một request thất bại hoặc trạng thái nội bộ thay đổi như thế nào.
+Debug settings are configuration options controlling the observability, diagnostics, and debugging capabilities of an application or infrastructure. They help developers and operators understand what an application is doing, why a request failed, or how internal state changes.
 
-Các debug setting thường gặp:
+Common debug settings:
 
-- Bật chế độ debug của framework hoặc runtime.
-- Hiển thị stack trace và exception detail.
-- Bật verbose logging hoặc request/response logging.
-- Publish source map và debug symbol.
-- Mở diagnostic endpoint hoặc health detail.
-- Cho phép remote debugger hoặc profiling agent.
-- Bật SQL query logging.
-- Hiển thị environment variable hoặc runtime configuration.
-- Bật feature flag hoặc test route để chẩn đoán.
-- Cho phép actuator, admin console hoặc management interface.
+- Enabling debug mode in frameworks or runtimes.
+- Returning stack traces and exception details.
+- Enabling verbose logging or request/response logging.
+- Publishing source maps and debug symbols.
+- Exposing diagnostic endpoints or health details.
+- Allowing remote debuggers or profiling agents.
+- Enabling SQL query logging.
+- Displaying environment variables or runtime configuration.
+- Enabling feature flags or test routes for diagnostics.
+- Exposing actuators, admin consoles, or management interfaces.
 
-Những chức năng này có thể tiết lộ thông tin về cấu trúc ứng dụng, đường dẫn file, thư viện, phiên bản, truy vấn, token hoặc dữ liệu người dùng. Một số chức năng còn mở thêm cổng, endpoint hoặc quyền truy cập.
+These capabilities can reveal application structure, file paths, libraries, versions, queries, tokens, or user data. Some also open extra ports, endpoints, or access paths.
 
-### 2.2. Debug không đồng nghĩa với một công tắc duy nhất
+### 2.2. Debugging is not a single switch
 
-Một ứng dụng có thể tắt biến DEBUG nhưng vẫn:
+An application may disable the `DEBUG` variable while still:
 
-- Trả stack trace chi tiết khi exception.
-- Ghi request body vào log.
-- Publish source map chứa source code.
-- Mở management endpoint trên interface public.
-- Cho phép remote profiling agent.
-- Ghi SQL parameter có chứa dữ liệu nhạy cảm.
-- Bật test route do cấu hình khác điều khiển.
+- Returning detailed stack traces on exceptions.
+- Writing request bodies into logs.
+- Publishing source maps containing source code.
+- Exposing management endpoints on public interfaces.
+- Allowing remote profiling agents.
+- Logging SQL parameters containing sensitive data.
+- Enabling test routes controlled by other settings.
 
-Vì vậy, cần kiểm kê từng setting và đường quan sát, xác định nguồn cấu hình hiệu lực và kiểm tra trạng thái runtime.
+Therefore, every setting and observation path must be inventoried, effective config sources identified, and runtime state verified.
 
-### 2.3. Debug setting trong vòng đời ứng dụng
+### 2.3. Debug settings across the application lifecycle
 
-| Môi trường | Mục đích debug | Kiểm soát cần có |
+| Environment | Debugging purpose | Required controls |
 |---|---|---|
-| Local development | Gỡ lỗi trực tiếp | Dữ liệu giả, chỉ bind local, secret dev |
-| Shared development | Phối hợp nhóm | Authentication, audit, log redaction |
-| Test / QA | Chẩn đoán lỗi kiểm thử | Dataset kiểm soát, quyền giới hạn |
-| Preview | Xem thay đổi theo PR | Không cấp debug quyền rộng, TTL và access policy |
-| Staging | Kiểm tra gần production | Cấu hình gần production, diagnostic có kiểm soát |
-| Production | Chẩn đoán sự cố | Tắt debug public, bật diagnostic có phê duyệt và thời hạn |
+| Local development | Direct debugging | Dummy data, localhost-only binding, dev secrets |
+| Shared development | Team collaboration | Authentication, auditing, log redaction |
+| Test / QA | Diagnosing test failures | Controlled datasets, restricted permissions |
+| Preview | Reviewing PR changes | No broad debug privileges, TTLs, and access policies |
+| Staging | Pre-production verification | Production-like config, controlled diagnostics |
+| Production | Incident diagnosis | Public debug disabled, approved time-bound diagnostics |
 
-Production vẫn cần khả năng quan sát. Mục tiêu là duy trì telemetry và diagnostic an toàn, đồng thời giới hạn thông tin nhạy cảm và quyền truy cập.
+Production still needs observability. The goal is maintaining safe telemetry and diagnostics while limiting sensitive data and access permissions.
 
-## 3. Bối cảnh ví dụ
+## 3. Example scenario
 
-### 3.1. Ứng dụng giả định
+### 3.1. Hypothetical application
 
-Công ty NovaPay vận hành API thanh toán và cổng quản trị. Một đợt triển khai mới gây lỗi xác nhận giao dịch. Đội phát triển đề nghị bật debug mode để thu thập thêm thông tin.
+NovaPay operates a payment API and an administrative portal. A recent deployment caused transaction confirmation errors. The development team requested enabling debug mode to gather more data.
 
-Ứng dụng gồm:
+The application comprises:
 
 - Public API gateway.
-- Payment API và transaction service.
+- Payment API and transaction service.
 - Admin portal.
 - Identity provider.
-- Database và message queue.
+- Database and message queue.
 - Centralized logging.
-- Kubernetes workload.
-- CI/CD pipeline và configuration store.
-- Monitoring dashboard và diagnostic endpoint.
+- Kubernetes workloads.
+- CI/CD pipelines and configuration store.
+- Monitoring dashboards and diagnostic endpoints.
 
-Một số cấu hình hiện tại:
+Current configuration observations:
 
-- Debug flag được đọc từ biến môi trường.
-- Khi debug bật, API trả stack trace trong response.
-- Request logging có thể ghi body.
-- Management endpoint được publish qua ingress.
-- Một số source map được upload lên static asset server.
-- Operator có thể thay đổi setting qua config store.
+- Debug flag is read from an environment variable.
+- When debug is on, the API returns stack traces in responses.
+- Request logging can record bodies.
+- Management endpoints are published through ingress.
+- Some source maps are uploaded to the static asset server.
+- Operators can modify settings via the config store.
 
-### 3.2. Rủi ro được phát hiện
+### 3.2. Discovered risks
 
-1. Debug flag của một workload production đang bật.
-2. Stack trace hiển thị đường dẫn source và tên dependency.
-3. Request log ghi một phần thông tin xác thực.
-4. Management endpoint có thể truy cập từ mạng rộng.
-5. Không có audit rõ ràng về người thay đổi debug setting.
-6. Không có TTL tự động khi bật diagnostic tạm thời.
+1. A production workload's debug flag is currently enabled.
+2. Stack traces display source paths and dependency names.
+3. Request logs capture portions of authentication data.
+4. Management endpoints are reachable from broad networks.
+5. No clear audit exists showing who modified debug settings.
+6. Temporarily enabled diagnostics have no automatic TTL.
 
-### 3.3. Mục tiêu xử lý
+### 3.3. Remediation goals
 
-- Giữ đủ thông tin để chẩn đoán lỗi giao dịch.
-- Ngăn người dùng public nhận thông tin nội bộ.
-- Không ghi secret hoặc dữ liệu nhạy cảm vào log.
-- Giới hạn quyền bật diagnostic.
-- Có thời hạn, owner và audit cho thay đổi tạm thời.
-- Có thể xác minh trạng thái thực tế sau khi rollback hoặc hết hạn.
+- Retain sufficient information to diagnose transaction errors.
+- Prevent public users from receiving internal details.
+- Keep secrets and sensitive data out of logs.
+- Restrict permissions to enable diagnostics.
+- Enforce expiration, ownership, and auditing on temporary changes.
+- Verify effective state after rollbacks or expirations.
 
-## 4. Bước 1 — Kiểm kê debug surface
+## 4. Step 1 — Inventory the debug surface
 
-### 4.1. Các nhóm cấu hình cần kiểm tra
+### 4.1. Configuration groups to inspect
 
-| Nhóm | Ví dụ | Rủi ro |
+| Group | Example | Risk |
 |---|---|---|
-| Runtime mode | DEBUG, development mode | Hiển thị thông tin nội bộ |
-| Error handling | Verbose exception, stack trace | Lộ file path, query và dependency |
-| Logging | Request/response body, SQL log | Lộ token, dữ liệu cá nhân |
-| Diagnostic endpoint | Actuator, metrics detail, config endpoint | Lộ cấu hình và trạng thái nội bộ |
-| Remote debug | Debug port, profiler listener | Mở đường truy cập trực tiếp |
-| Source map | JavaScript source map | Lộ source và cấu trúc ứng dụng |
-| Test feature | Test route, mock mode | Bỏ qua luồng bảo vệ hoặc tạo hành vi giả |
-| Admin setting | Runtime config console | Thay đổi setting trái phép |
-| Infrastructure | Cloud debug agent, node diagnostic | Mở rộng quyền ở control plane |
+| Runtime mode | DEBUG, development mode | Exposing internal information |
+| Error handling | Verbose exceptions, stack traces | Revealing file paths, queries, and dependencies |
+| Logging | Request/response bodies, SQL logs | Exposing tokens, personal data |
+| Diagnostic endpoints | Actuator, detailed metrics, config endpoints | Exposing configuration and internal state |
+| Remote debug | Debug ports, profiler listeners | Opening direct access paths |
+| Source maps | JavaScript source maps | Revealing source code and application structure |
+| Test features | Test routes, mock modes | Bypassing security flows or creating fake behavior |
+| Admin settings | Runtime config consoles | Unauthorized setting modifications |
+| Infrastructure | Cloud debug agents, node diagnostics | Expanding control-plane privileges |
 
-### 4.2. Nguồn cấu hình
+### 4.2. Configuration sources
 
-Kiểm tra nơi setting được định nghĩa và nơi giá trị cuối cùng được áp dụng:
+Inspect where settings are defined and where final values take effect:
 
-- Source code và default value.
-- File config theo môi trường.
-- Environment variable.
-- Secret hoặc configuration store.
-- Helm values, manifest và deployment template.
-- Container image và build argument.
-- Feature flag platform.
-- Runtime admin console.
-- Framework hoặc application server default.
-- Sidecar, agent và observability collector.
+- Source code and default values.
+- Environment-specific config files.
+- Environment variables.
+- Secret or configuration stores.
+- Helm values, manifests, and deployment templates.
+- Container images and build arguments.
+- Feature flag platforms.
+- Runtime admin consoles.
+- Framework or application server defaults.
+- Sidecars, agents, and observability collectors.
 
-Giá trị trong repository không luôn là giá trị runtime. Environment variable, config store hoặc command-line argument có thể ghi đè default. Cần xác minh effective configuration tại workload.
+Values in a repository are not always runtime values. Environment variables, config stores, or command-line arguments can override defaults. Verify effective configuration on workloads.
 
-### 4.3. Inventory mẫu
+### 4.3. Sample inventory
 
-| ID | Setting | Nguồn | Phạm vi | Owner |
+| ID | Setting | Source | Scope | Owner |
 |---|---|---|---|---|
 | DBG-01 | Runtime debug mode | Environment variable | Payment API | Application team |
 | DBG-02 | Verbose error response | Framework config | Public API | API team |
@@ -151,330 +151,330 @@ Giá trị trong repository không luôn là giá trị runtime. Environment var
 | DBG-06 | Source map publish | Build pipeline | Frontend | Web team |
 | DBG-07 | SQL parameter logging | ORM config | Transaction service | Data team |
 
-Inventory cần có environment, current value, allowed value, source of truth, access policy, expiry nếu tạm bật và bằng chứng kiểm tra.
+The inventory should include environment, current value, allowed values, source of truth, access policy, expiration if temporarily enabled, and inspection evidence.
 
-## 5. Bước 2 — Phân tích attack path
+## 5. Step 2 — Analyze attack paths
 
-### 5.1. Stack trace bị trả về client
+### 5.1. Stack traces returned to clients
 
-1. Người dùng gửi request gây exception.
-2. Debug handler trả chi tiết exception trong response.
-3. Response chứa đường dẫn file, class name, framework version hoặc query.
-4. Attacker dùng thông tin để hiểu cấu trúc ứng dụng và tìm điểm yếu liên quan.
-5. Nếu exception chứa dữ liệu request hoặc secret, thông tin nhạy cảm có thể bị lộ.
+1. A user sends a request triggering an exception.
+2. The debug handler returns exception details in the response.
+3. The response contains file paths, class names, framework versions, or queries.
+4. An attacker uses the information to map application structure and identify related weaknesses.
+5. If exceptions include request data or secrets, sensitive data leaks.
 
-Control phù hợp:
+Appropriate controls:
 
-- Generic error response ở public boundary.
-- Correlation ID để tra cứu nội bộ.
-- Stack trace chỉ trong log có kiểm soát.
-- Redaction và access control cho diagnostic log.
-- Kiểm thử exception handling ở production build.
+- Generic error responses at public boundaries.
+- Correlation IDs for internal lookup.
+- Stack traces restricted to controlled logs.
+- Redaction and access controls on diagnostic logs.
+- Testing exception handling on production builds.
 
-### 5.2. Verbose logging làm lộ secret
+### 5.2. Verbose logging exposing secrets
 
-1. Debug logging ghi toàn bộ request hoặc response.
-2. Header Authorization, cookie hoặc API key đi vào log.
-3. Log được gửi tới hệ thống tập trung và lưu theo retention dài.
-4. Người có quyền xem log hoặc hệ thống downstream có thể truy cập secret.
-5. Credential bị lạm dụng ngoài phạm vi ban đầu.
+1. Debug logging records entire requests or responses.
+2. `Authorization` headers, cookies, or API keys enter logs.
+3. Logs ship to centralized systems and remain under long retention.
+4. Anyone authorized to read logs or downstream systems can access the secrets.
+5. Credentials are abused outside their original scope.
 
-Control phù hợp:
+Appropriate controls:
 
-- Allowlist trường được log.
-- Redaction tại application hoặc collector.
-- Không ghi authorization header, cookie, password và secret.
-- Giới hạn quyền xem log.
-- Kiểm tra log trước khi phát hành cấu hình mới.
+- Allowlist logged fields.
+- Redact at the application or collector layer.
+- Never log authorization headers, cookies, passwords, or secrets.
+- Restrict log viewing permissions.
+- Inspect logs before releasing new configurations.
 
-### 5.3. Diagnostic endpoint bị public
+### 5.3. Publicly exposed diagnostic endpoints
 
-1. Endpoint quản trị hoặc diagnostic được bật.
-2. Ingress hoặc service binding publish endpoint ra mạng rộng.
-3. Endpoint trả cấu hình, environment detail hoặc runtime information.
-4. Attacker thu thập thông tin và có thể thực hiện hành động nếu endpoint có chức năng thay đổi.
-5. Rủi ro tăng nếu authentication hoặc authorization yếu.
+1. Administrative or diagnostic endpoints are enabled.
+2. Ingress or service bindings expose the endpoints to wide networks.
+3. Endpoints return configuration, environment details, or runtime information.
+4. Attackers harvest information and may execute actions if endpoints support state changes.
+5. Risk amplifies if authentication or authorization is weak.
 
-Control phù hợp:
+Appropriate controls:
 
-- Không publish endpoint diagnostic ra public ingress.
-- Bind vào loopback hoặc private interface khi phù hợp.
-- Dùng access gateway hoặc private management network.
-- Authentication và role riêng.
-- Tách read-only diagnostic khỏi thao tác thay đổi.
+- Never expose diagnostic endpoints on public ingress.
+- Bind to loopback or private interfaces where appropriate.
+- Use access gateways or private management networks.
+- Separate authentication and dedicated roles.
+- Separate read-only diagnostics from mutating operations.
 
-### 5.4. Remote debugger hoặc profiler bị lộ
+### 5.4. Exposed remote debuggers or profilers
 
-1. Debug port được mở để operator attach debugger.
-2. Port được publish qua service hoặc firewall.
-3. Người không được phép kết nối tới runtime process.
-4. Tùy công cụ và quyền, họ có thể quan sát memory, thread, request hoặc tác động execution.
-5. Secret và dữ liệu đang xử lý có thể bị lộ.
+1. Debug ports are opened for operators to attach debuggers.
+2. Ports are published through services or firewalls.
+3. Unauthorized users connect to the runtime process.
+4. Depending on tools and permissions, they can inspect memory, threads, requests, or affect execution.
+5. Secrets and in-flight data can be exposed.
 
-Control phù hợp:
+Appropriate controls:
 
-- Tắt remote debugging trong production theo mặc định.
-- Không publish debug port qua Internet.
-- Dùng session truy cập quản trị có phê duyệt và audit.
-- Thời hạn ngắn, giới hạn source và operator.
-- Đóng listener và xác minh sau phiên chẩn đoán.
+- Disable remote debugging in production by default.
+- Never publish debug ports to the Internet.
+- Require authenticated, approved, and audited admin access sessions.
+- Keep sessions short-lived, restricted by source and operator.
+- Close listeners and verify after diagnostic sessions.
 
-### 5.5. Source map bị công bố ngoài dự kiến
+### 5.5. Unintended source map publication
 
-1. Build pipeline tạo source map.
-2. Source map được upload cùng static asset.
-3. Public web server phục vụ file đó.
-4. Người ngoài có thể xem source hoặc comment và cấu trúc nội bộ.
-5. Nếu bundle chứa dữ liệu nhạy cảm do build-time injection, mức ảnh hưởng tăng.
+1. Build pipelines generate source maps.
+2. Source maps get uploaded alongside static assets.
+3. Public web servers serve those files.
+4. External parties can view source code, comments, and internal structure.
+5. If bundles contain sensitive data via build-time injection, impact increases.
 
-Control phù hợp:
+Appropriate controls:
 
-- Quy định source map theo môi trường.
-- Private error monitoring upload khi cần.
-- Không nhúng secret vào frontend build.
-- Kiểm tra artifact trước khi publish.
-- Xóa hoặc giới hạn truy cập source map cũ.
+- Define source map policies per environment.
+- Upload privately to error monitoring when needed.
+- Never embed secrets into frontend builds.
+- Inspect artifacts before publishing.
+- Remove or restrict access to old source maps.
 
-## 6. Bước 3 — Thiết kế secure default
+## 6. Step 3 — Design secure defaults
 
-### 6.1. Quy tắc nền tảng
+### 6.1. Foundational rules
 
-- Debug setting mặc định tắt ở production.
-- Production build không tự chuyển sang debug khi thiếu cấu hình.
-- Cấu hình không hợp lệ phải fail closed theo policy.
-- Public error response không chứa internal detail.
-- Diagnostic endpoint không được public mặc định.
-- Remote debug chỉ bật theo quy trình ngoại lệ có thời hạn.
-- Log phải giảm thiểu dữ liệu và redaction.
-- Mọi thay đổi setting nhạy cảm phải có owner và audit.
-- CI/CD kiểm tra cấu hình trước deploy.
-- Runtime monitoring phát hiện drift.
+- Debug settings default to disabled in production.
+- Production builds never fall back to debug when config is missing.
+- Invalid configs must fail closed per policy.
+- Public error responses contain no internal details.
+- Diagnostic endpoints are never public by default.
+- Remote debugging is enabled only under time-bound exception workflows.
+- Logs must enforce data minimization and redaction.
+- Every sensitive setting change requires an owner and audit.
+- CI/CD checks configuration before deployment.
+- Runtime monitoring detects drift.
 
-### 6.2. Cấu hình theo môi trường
+### 6.2. Environment-specific configuration
 
 | Setting | Development | Test / Preview | Staging | Production |
 |---|---|---|---|---|
-| Runtime debug | Có thể bật local | Tắt hoặc giới hạn | Tắt | Tắt |
-| Verbose application log | Có kiểm soát | Theo test | Tạm thời theo phê duyệt | Tắt mặc định |
-| Detailed error to client | Local only | Không | Không | Không |
-| Diagnostic endpoint | Local/private | Private | Private | Private management only |
-| Remote debugger | Local only | Hạn chế | Ngoại lệ có thời hạn | Tắt mặc định |
-| Source map | Theo nhu cầu | Hạn chế | Private | Private upload hoặc tắt public |
-| SQL parameter log | Dữ liệu giả | Dữ liệu giả | Redacted | Tắt hoặc redacted |
+| Runtime debug | May be enabled locally | Off or restricted | Off | Off |
+| Verbose application logs | Controlled | Per tests | Temporary with approval | Off by default |
+| Detailed errors to clients | Local only | No | No | No |
+| Diagnostic endpoints | Local/private | Private | Private | Private management only |
+| Remote debugger | Local only | Restricted | Time-bound exception | Off by default |
+| Source maps | As needed | Restricted | Private | Private upload or public disabled |
+| SQL parameter logs | Dummy data | Dummy data | Redacted | Off or redacted |
 
-Không sao chép toàn bộ cấu hình development sang production. Dùng cấu hình production rõ ràng và kiểm tra giá trị hiệu lực.
+Do not copy entire development configurations to production. Maintain explicit production configurations and verify effective values.
 
-### 6.3. Fail-safe khi cấu hình thiếu hoặc lỗi
+### 6.3. Fail-safe on missing or invalid configuration
 
-Ví dụ, nếu DEBUG không được khai báo:
+For example, if `DEBUG` is undeclared:
 
-- Production phải chọn giá trị an toàn là tắt.
-- Development có thể chọn giá trị phù hợp với policy local.
-- Nếu config store không truy cập được, không tự bật diagnostic.
-- Nếu feature flag service lỗi, giữ trạng thái an toàn đã được xác định.
-- Cảnh báo khi effective value khác baseline.
+- Production must choose the safe value: disabled.
+- Development may choose values appropriate for local policy.
+- If the config store is unreachable, do not enable diagnostics automatically.
+- If the feature flag service fails, retain the defined safe state.
+- Alert when effective values differ from baselines.
 
-Không dùng chuỗi rỗng, giá trị không rõ nghĩa hoặc parse lỗi để quyết định bật debug.
+Never treat empty strings, ambiguous values, or parse errors as permission to enable debugging.
 
-## 7. Bước 4 — Bảo vệ error handling
+## 7. Step 4 — Protect error handling
 
-### 7.1. Public response và internal diagnostic
+### 7.1. Public responses vs. internal diagnostics
 
-Public response nên cung cấp:
+Public responses should provide:
 
-- Mã lỗi ổn định.
-- Thông điệp ngắn và phù hợp người dùng.
-- Correlation ID hoặc request ID.
-- Hướng dẫn liên hệ hỗ trợ nếu cần.
+- Stable error codes.
+- Brief, user-appropriate messages.
+- Correlation IDs or request IDs.
+- Support contact guidance if needed.
 
-Internal diagnostic có thể chứa:
+Internal diagnostics may contain:
 
-- Exception class.
-- Stack trace.
-- Component và build version.
-- Trace ID.
-- Request metadata đã được lọc.
-- Dependency và operation liên quan.
-- Timestamp và environment.
+- Exception classes.
+- Stack traces.
+- Components and build versions.
+- Trace IDs.
+- Filtered request metadata.
+- Related dependencies and operations.
+- Timestamps and environments.
 
-Diagnostic chỉ được ghi vào hệ thống có authentication, authorization, encryption và retention phù hợp.
+Diagnostics must only be written to systems with proper authentication, authorization, encryption, and retention.
 
-### 7.2. Ví dụ response an toàn
+### 7.2. Example safe response
 
 ~~~json
 {
   "error": {
     "code": "PAYMENT_PROCESSING_FAILED",
-    "message": "Không thể xử lý giao dịch lúc này.",
+    "message": "Unable to process transaction at this time.",
     "correlationId": "req-8f21c4"
   }
 }
 ~~~
 
-Thông tin chi tiết được tra cứu qua correlation ID trong hệ thống log có quyền truy cập phù hợp.
+Detailed information is looked up via the correlation ID inside log systems with appropriate access permissions.
 
-### 7.3. Kiểm tra exception path
+### 7.3. Verify exception paths
 
-Kiểm thử:
+Test:
 
-- Lỗi validation.
-- Lỗi database.
-- Timeout tới dependency.
-- Lỗi xác thực và authorization.
-- Lỗi parsing payload.
-- Lỗi không dự kiến.
-- Lỗi ở background worker.
+- Validation errors.
+- Database errors.
+- Dependency timeouts.
+- Authentication and authorization failures.
+- Payload parsing errors.
+- Unexpected errors.
+- Background worker failures.
 
-Mỗi trường hợp phải xác nhận response không lộ stack trace, file path, query, token hoặc dữ liệu nhạy cảm.
+Each test must verify responses expose no stack traces, file paths, queries, tokens, or sensitive data.
 
-## 8. Bước 5 — Bảo vệ logging và telemetry
+## 8. Step 5 — Protect logging and telemetry
 
-### 8.1. Thiết kế allowlist
+### 8.1. Design allowlists
 
-Chọn trường cần ghi theo mục đích:
+Select fields to log by purpose:
 
 - Timestamp.
-- Request ID và trace ID.
-- Service name và version.
-- Route template thay vì full URL có dữ liệu.
-- Status code và duration.
+- Request ID and trace ID.
+- Service name and version.
+- Route templates instead of full URLs containing data.
+- Status code and duration.
 - Error category.
-- Actor ID đã được xử lý theo policy.
-- Dependency name và outcome.
+- Actor ID processed per policy.
+- Dependency name and outcome.
 
-Tránh ghi:
+Avoid logging:
 
-- Password và reset token.
-- Authorization header và session cookie.
-- API key và signing secret.
+- Passwords and reset tokens.
+- Authorization headers and session cookies.
+- API keys and signing secrets.
 - Full payment card data.
-- Request body không cần thiết.
-- Dữ liệu cá nhân không có mục đích rõ.
-- SQL parameter chứa dữ liệu nhạy cảm.
+- Unnecessary request bodies.
+- Personal data lacking clear purpose.
+- SQL parameters containing sensitive data.
 
-### 8.2. Redaction ở nhiều lớp
+### 8.2. Layered redaction
 
-Redaction nên được áp dụng càng gần nguồn càng tốt. Collector có thể là lớp phòng vệ bổ sung, nhưng nếu application đã gửi secret vào log thì secret vẫn có thể tồn tại trong buffer, queue hoặc hệ thống trung gian.
+Apply redaction as close to the source as possible. Collectors provide defense in depth, yet if an application emits secrets into logs, secrets may linger in buffers, queues, or intermediate systems.
 
-Kiểm tra:
+Inspect:
 
-- Application logger.
+- Application loggers.
 - HTTP middleware.
-- Reverse proxy.
-- API gateway.
-- ORM và database driver.
+- Reverse proxies.
+- API gateways.
+- ORMs and database drivers.
 - Tracing instrumentation.
-- Error reporting agent.
-- CI log và build output.
+- Error reporting agents.
+- CI logs and build output.
 
-### 8.3. Quyền truy cập log
+### 8.3. Log access permissions
 
-- Chỉ cấp quyền theo team và mục đích.
-- Tách quyền xem log khỏi quyền quản trị logging platform.
-- Audit truy vấn và export log nhạy cảm.
-- Giới hạn retention và export.
-- Bảo vệ API token của logging agent.
-- Cảnh báo khi thay đổi log sink hoặc access policy.
+- Grant permissions by team and purpose.
+- Separate log viewing permissions from logging platform administration.
+- Audit queries and exports of sensitive logs.
+- Restrict retention and exports.
+- Protect logging agent API tokens.
+- Alert on changes to log sinks or access policies.
 
-## 9. Bước 6 — Bảo vệ diagnostic endpoint và remote debug
+## 9. Step 6 — Protect diagnostic endpoints and remote debugging
 
-### 9.1. Phân loại endpoint
+### 9.1. Endpoint classification
 
-| Endpoint | Dữ liệu hoặc hành động | Kiểm soát |
+| Endpoint | Data or action | Control |
 |---|---|---|
-| Liveness | Process còn hoạt động | Response tối giản |
-| Readiness | Có thể nhận traffic | Không trả secret hoặc topology chi tiết |
-| Metrics | Metric vận hành | Private scrape hoặc authenticated |
-| Health detail | Dependency và component status | Chỉ operator được phép |
+| Liveness | Process alive | Minimal response |
+| Readiness | Ready for traffic | No secrets or detailed topology |
+| Metrics | Operational metrics | Private scrape or authenticated |
+| Health detail | Dependency and component status | Authorized operators only |
 | Config view | Effective configuration | Restricted, redacted, read-only |
-| Thread / heap dump | Dữ liệu runtime nhạy cảm | Quy trình break-glass, mã hóa và retention |
-| Admin action | Thay đổi runtime | Role riêng, approval và audit |
+| Thread / heap dump | Sensitive runtime data | Break-glass workflow, encrypted, retention |
+| Admin action | Runtime modification | Dedicated role, approval, and auditing |
 
 ### 9.2. Remote debugging
 
-Remote debugger có thể cung cấp quyền quan sát rất sâu vào process. Vì vậy:
+Remote debuggers grant deep visibility into processes. Therefore:
 
-- Không bind debug listener trên public interface.
-- Không tạo port-forward lâu dài.
-- Dùng kênh quản trị đã xác thực và audit.
-- Cấp quyền theo workload, operator và thời hạn.
-- Không cho phép attach debugger vào workload nhạy cảm nếu không có phê duyệt.
-- Ghi nhận thời điểm bắt đầu và kết thúc.
-- Đóng listener và thu hồi session ngay sau khi xong.
-- Xác minh không còn listener hoặc rule tạm.
+- Never bind debug listeners on public interfaces.
+- Never maintain long-lived port-forwards.
+- Use authenticated and audited administrative channels.
+- Scope access by workload, operator, and duration.
+- Never allow attaching debuggers to sensitive workloads without approval.
+- Record start and end timestamps.
+- Close listeners and revoke sessions immediately upon completion.
+- Verify no temporary listeners or rules remain.
 
-### 9.3. Diagnostic artifact
+### 9.3. Diagnostic artifacts
 
-Heap dump, thread dump, core dump và profiler snapshot có thể chứa secret, token, dữ liệu giao dịch hoặc nội dung request. Xử lý chúng như dữ liệu nhạy cảm:
+Heap dumps, thread dumps, core dumps, and profiler snapshots can contain secrets, tokens, transaction data, or request contents. Handle them as sensitive data:
 
-- Lưu trong storage private.
-- Mã hóa khi truyền và khi lưu.
-- Giới hạn người được tải xuống.
-- Có retention ngắn theo mục đích.
-- Audit mọi lần truy cập và export.
-- Xóa theo quy trình sau khi hoàn tất điều tra.
+- Store in private storage.
+- Encrypt in transit and at rest.
+- Restrict who can download them.
+- Keep short, purpose-bound retention.
+- Audit every access and export.
+- Delete per procedure after investigation concludes.
 
-## 10. Bước 7 — Quản lý source map và debug symbol
+## 10. Step 7 — Manage source maps and debug symbols
 
-### 10.1. Source map frontend
+### 10.1. Frontend source maps
 
-Source map giúp ánh xạ minified bundle về source gốc để debug. Cần quyết định:
+Source maps translate minified bundles back to original source for debugging. Decide:
 
-- Có cần public source map không?
-- Có thể upload riêng cho error monitoring không?
-- Có chứa source hoặc comment nội bộ không?
-- Build-time variable có vô tình chứa secret không?
-- Source map cũ có được giữ sau release không?
+- Are public source maps needed?
+- Can they be uploaded privately to error monitoring instead?
+- Do they contain internal source or comments?
+- Could build-time variables accidentally embed secrets?
+- Are old source maps retained after releases?
 
-Nếu không cần public, không publish source map ra static asset công khai. Việc private upload vẫn cần quyền truy cập và retention phù hợp.
+If public exposure is unnecessary, never publish source maps to public static assets. Private uploads still require access controls and appropriate retention.
 
-### 10.2. Debug symbol cho native application
+### 10.2. Debug symbols for native applications
 
-Debug symbol giúp phân tích crash nhưng có thể tiết lộ symbol name, function và cấu trúc nội bộ. Lưu symbol trong artifact repository riêng và chỉ cấp cho nhóm vận hành được phép.
+Debug symbols aid crash analysis yet can disclose symbol names, functions, and internal structures. Store symbols in separate artifact repositories accessible only to authorized operations teams.
 
-### 10.3. Kiểm tra build artifact
+### 10.3. Inspect build artifacts
 
-Trước publish:
+Before publishing:
 
-- Quét file map và debug symbol.
-- Kiểm tra bundle không chứa secret.
-- Xác minh source map policy theo environment.
-- Kiểm tra artifact được tạo từ commit dự kiến.
-- Ghi nhận artifact digest và nơi lưu symbol.
-- Xác minh public asset server không phục vụ file ngoài policy.
+- Scan map files and debug symbols.
+- Verify bundles contain no secrets.
+- Verify source map policies per environment.
+- Confirm artifacts came from expected commits.
+- Record artifact digests and symbol storage locations.
+- Confirm public asset servers do not serve out-of-policy files.
 
-## 11. Bước 8 — Quản lý thay đổi debug setting
+## 11. Step 8 — Manage debug setting changes
 
-### 11.1. Quy trình bật diagnostic tạm thời
+### 11.1. Procedure for temporarily enabling diagnostics
 
-Một yêu cầu bật diagnostic trong production cần có:
+A request to enable diagnostics in production requires:
 
-1. Incident hoặc ticket tham chiếu.
-2. Mục đích và phạm vi cụ thể.
-3. Setting cần bật và workload chịu ảnh hưởng.
-4. Owner và approver.
-5. Mức độ dữ liệu có thể xuất hiện.
-6. Thời điểm bắt đầu và expiry.
-7. Phương án rollback.
-8. Cách xác minh sau khi tắt.
-9. Log và bằng chứng thay đổi.
+1. Reference incident or ticket.
+2. Specific purpose and scope.
+3. Target setting and affected workloads.
+4. Owner and approver.
+5. Level of data that may appear.
+6. Start time and expiration.
+7. Rollback plan.
+8. Verification method after disabling.
+9. Change logs and evidence.
 
-Không bật verbose mode toàn hệ thống nếu chỉ cần quan sát một service hoặc một request path.
+Never enable verbose mode system-wide when observing a single service or request path suffices.
 
-### 11.2. Giới hạn phạm vi
+### 11.2. Restricting scope
 
-- Chỉ bật trên instance hoặc replica cần điều tra.
-- Chỉ áp dụng cho route hoặc component cụ thể nếu công cụ hỗ trợ.
-- Dùng sampling hoặc thời lượng ngắn.
-- Không ghi body hoặc header nhạy cảm.
-- Hạn chế người truy cập diagnostic data.
-- Có kill switch để tắt nhanh.
+- Enable only on instances or replicas under investigation.
+- Limit to specific routes or components if supported by tools.
+- Use sampling or short durations.
+- Do not capture sensitive bodies or headers.
+- Restrict who can access diagnostic data.
+- Maintain a kill switch to disable rapidly.
 
-### 11.3. TTL và tự động hết hạn
+### 11.3. TTL and automatic expiration
 
-Cấu hình tạm thời phải có expiry được thực thi. Ticket hết hạn hoặc operator rời ca trực không được làm setting tiếp tục bật vô thời hạn.
+Temporary configurations must have enforced expirations. Expiring tickets or operators going off-shift must never leave settings enabled indefinitely.
 
-### 11.4. Ví dụ change record
+### 11.4. Example change record
 
 ~~~yaml
 debug_change:
@@ -496,24 +496,24 @@ debug_change:
     verify_effective_config: true
 ~~~
 
-Ví dụ chỉ minh họa hồ sơ thay đổi. Không đưa secret hoặc dữ liệu khách hàng vào change record.
+Example illustrates a change record only. Never include secrets or customer data in change records.
 
-## 12. Bước 9 — Tích hợp kiểm tra vào CI/CD
+## 12. Step 9 — Integrate checks into CI/CD
 
-### 12.1. Kiểm tra trước deploy
+### 12.1. Pre-deployment checks
 
-Pipeline có thể xác minh:
+Pipelines can verify:
 
-- Production debug flag không bật.
-- Error response không chứa stack trace.
-- Diagnostic endpoint không được publish qua public ingress.
-- Remote debug port không mở.
-- Logging config không cho phép secret field.
-- Source map theo đúng policy.
-- Container image và manifest không chứa debug tool không cần thiết.
-- Configuration diff được review.
+- Production debug flags are disabled.
+- Error responses contain no stack traces.
+- Diagnostic endpoints are not published over public ingress.
+- Remote debug ports are closed.
+- Logging configs prohibit secret fields.
+- Source maps comply with policy.
+- Container images and manifests exclude unnecessary debug tools.
+- Configuration diffs are reviewed.
 
-### 12.2. Policy kiểm tra cấu hình
+### 12.2. Configuration check policy
 
 ~~~yaml
 debug_security_policy:
@@ -536,147 +536,147 @@ debug_security_policy:
     production_secret_access: denied
 ~~~
 
-Đây là policy khái niệm. Cần chuyển thành rule phù hợp với framework, pipeline và nền tảng triển khai.
+This is a conceptual policy. Translate it into rules appropriate for your framework, pipeline, and deployment platform.
 
-### 12.3. Kiểm tra drift ở runtime
+### 12.3. Checking runtime drift
 
-CI chỉ chứng minh cấu hình trong artifact hoặc manifest tại thời điểm build. Runtime có thể bị thay đổi qua config store, console hoặc thao tác operator. Cần đối chiếu effective setting với baseline sau deploy và định kỳ.
+CI only proves configuration inside artifacts or manifests at build time. Runtimes can be altered via config stores, consoles, or operator actions. Reconcile effective settings against baselines post-deployment and periodically.
 
-## 13. Bước 10 — Giám sát và phát hiện bất thường
+## 13. Step 10 — Monitor and detect anomalies
 
-Theo dõi các sự kiện:
+Track events:
 
-- Debug flag chuyển từ false sang true.
-- Diagnostic endpoint được tạo hoặc publish.
-- Debug port hoặc listener mới xuất hiện.
-- Logging level tăng bất thường.
-- Request body logging được bật.
-- Source map được upload lên public storage.
-- Quyền xem log hoặc diagnostic artifact thay đổi.
-- Config store hoặc feature flag bị sửa ngoài change record.
-- Diagnostic setting không tự hết hạn.
-- Runtime config khác baseline.
+- Debug flags flipping from false to true.
+- Diagnostic endpoints created or published.
+- New debug ports or listeners appearing.
+- Unusual increases in logging levels.
+- Request body logging enabled.
+- Source maps uploaded to public storage.
+- Permissions to view logs or diagnostic artifacts altered.
+- Config stores or feature flags edited outside change records.
+- Diagnostic settings failing to auto-expire.
+- Runtime configs differing from baselines.
 
-Cảnh báo cần kèm service, environment, actor, source of change, timestamp và change ID. Không gửi giá trị secret hoặc payload nhạy cảm vào alert.
+Alerts should include service, environment, actor, source of change, timestamp, and change ID. Never include secret values or sensitive payloads in alerts.
 
-## 14. Bước 11 — Ứng phó khi debug setting bị bật ngoài dự kiến
+## 14. Step 11 — Responding when debug settings are enabled unexpectedly
 
-1. Xác định workload, setting, thời điểm và nguồn thay đổi.
-2. Đánh giá thông tin có thể đã được trả về client hoặc ghi vào log.
-3. Tắt debug mode hoặc diagnostic exposure theo quy trình.
-4. Chặn endpoint hoặc listener bị publish ngoài policy.
-5. Xác minh cấu hình hiệu lực sau khi tắt.
-6. Kiểm tra log, source map, dump và artifact có chứa secret hay dữ liệu nhạy cảm.
-7. Nếu credential có thể đã lộ, thu hồi và xoay vòng theo quy trình.
-8. Giữ audit và bằng chứng cần thiết.
-9. Xác định nguyên nhân: default sai, override, thao tác thủ công hay pipeline.
-10. Bổ sung policy và regression test để ngăn tái diễn.
+1. Identify workload, setting, timestamp, and source of change.
+2. Assess what information may have been returned to clients or written to logs.
+3. Disable debug mode or diagnostic exposure per procedure.
+4. Block endpoints or listeners published outside policy.
+5. Verify effective configuration after disabling.
+6. Inspect logs, source maps, dumps, and artifacts for secrets or sensitive data.
+7. If credentials may have leaked, revoke and rotate them per procedure.
+8. Preserve audits and required evidence.
+9. Identify root cause: bad default, override, manual change, or pipeline.
+10. Add policies and regression tests to prevent recurrence.
 
-Nếu log hoặc diagnostic artifact có secret, việc tắt debug không xóa được bản sao đã tồn tại. Cần đánh giá retention, quyền truy cập, export và khả năng thu hồi credential.
+If logs or diagnostic artifacts contain secrets, disabling debug does not erase existing copies. Assess retention, access permissions, exports, and credential revocation.
 
-## 15. Case study: NovaPay xử lý debug mode production
+## 15. Case study: NovaPay addressing production debug mode
 
-### 15.1. Hiện trạng
+### 15.1. Current state
 
-Payment API trả stack trace cho một số lỗi. Request logging ghi một phần header và management endpoint được publish qua ingress nội bộ rộng. Debug flag bật trên một replica để điều tra độ trễ nhưng không có expiry.
+The Payment API returned stack traces for certain errors. Request logging recorded partial headers, and management endpoints were published over broad internal ingress. A debug flag was enabled on one replica to investigate latency without an expiration.
 
-### 15.2. Phân tích
+### 15.2. Analysis
 
-- Stack trace tạo ra thông tin nội bộ trong public response.
-- Header logging có nguy cơ ghi credential.
-- Management endpoint có nhiều thông tin runtime.
-- Debug setting thiếu owner, thời hạn và audit đầy đủ.
-- Không có kiểm tra effective config sau deployment.
+- Stack traces leaked internal details in public responses.
+- Header logging risked recording credentials.
+- Management endpoints exposed excessive runtime data.
+- Debug settings lacked owners, expirations, and complete audits.
+- No post-deployment effective config checks existed.
 
-### 15.3. Biện pháp
+### 15.3. Measures
 
-- Chuyển public error response sang mã lỗi chung và correlation ID.
-- Giữ stack trace trong log private có redaction.
-- Loại bỏ authorization header và cookie khỏi log.
-- Chuyển management endpoint sang private management network.
-- Giới hạn diagnostic role và audit truy cập.
-- Tắt debug flag sau khi thu thập bằng chứng cần thiết.
-- Thêm expiry và tự động rollback cho diagnostic tạm thời.
-- Thêm CI policy và runtime drift detection.
+- Switched public error responses to generic error codes and correlation IDs.
+- Kept stack traces inside private logs with redaction.
+- Stripped authorization headers and cookies from logs.
+- Moved management endpoints to a private management network.
+- Restricted diagnostic roles and audited access.
+- Disabled the debug flag after collecting needed evidence.
+- Added expirations and automatic rollbacks for temporary diagnostics.
+- Added CI policies and runtime drift detection.
 
-### 15.4. Tiêu chí nghiệm thu
+### 15.4. Acceptance criteria
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected outcome |
 |---|---|
-| Request gây exception | Response không có stack trace |
-| Log request | Không chứa token hoặc cookie |
-| Public ingress | Không truy cập management endpoint |
-| Operator không có role | Không xem diagnostic detail |
-| Debug flag hết hạn | Tự chuyển về trạng thái an toàn |
-| Runtime config | Khớp baseline production |
-| Source map | Không public ngoài policy |
-| Thay đổi setting | Có actor, approver và audit |
+| Request triggering exception | Response contains no stack trace |
+| Request logs | Contain no tokens or cookies |
+| Public ingress | Cannot reach management endpoints |
+| Operator without role | Cannot view diagnostic details |
+| Debug flag expires | Automatically reverts to safe state |
+| Runtime config | Matches production baseline |
+| Source maps | Not public outside policy |
+| Setting change | Records actor, approver, and audit |
 
-### 15.5. Rủi ro còn lại
+### 15.5. Residual risk
 
-Diagnostic log vẫn có thể chứa thông tin nhạy cảm nếu schema hoặc redaction thay đổi. Management network và identity provider vẫn là dependency quan trọng. Cần review định kỳ, test redaction và kiểm tra quyền truy cập artifact chẩn đoán.
+Diagnostic logs can still capture sensitive data if schemas or redaction change. Management networks and identity providers remain critical dependencies. Conduct periodic reviews, redaction tests, and access audits on diagnostic artifacts.
 
-## 16. Chỉ số đánh giá
+## 16. Assessment metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Production debug compliance | Tỷ lệ workload có debug setting đúng baseline |
-| Public diagnostic exposure | Số endpoint diagnostic public ngoài policy |
-| Sensitive log findings | Số finding về secret hoặc dữ liệu nhạy cảm trong log |
-| Temporary debug expiry compliance | Tỷ lệ setting tạm thời tự hết hạn đúng |
-| Runtime config drift | Số workload khác baseline |
-| Error response disclosure | Số response chứa internal diagnostic |
-| Source map exposure | Số source map public ngoài policy |
-| Diagnostic access review | Tỷ lệ quyền diagnostic được review |
-| Debug port exposure | Số listener hoặc port debug không được phép |
+| Production debug compliance | Percentage of workloads matching baseline debug settings |
+| Public diagnostic exposure | Number of diagnostic endpoints exposed publicly outside policy |
+| Sensitive log findings | Findings of secrets or sensitive data in logs |
+| Temporary debug expiry compliance | Percentage of temporary settings auto-expiring on time |
+| Runtime config drift | Workloads differing from baseline |
+| Error response disclosure | Responses containing internal diagnostics |
+| Source map exposure | Public source maps outside policy |
+| Diagnostic access review | Percentage of diagnostic permissions reviewed |
+| Debug port exposure | Unauthorized debug listeners or ports |
 
-Chỉ số cần được đo theo workload và environment. Một tỷ lệ tổng hợp cao có thể che khuất một service payment hoặc identity có mức quan trọng rất lớn.
+Metrics must be measured per workload and environment. A high aggregate score can mask critical gaps on payment or identity services.
 
-## 17. Checklist kiểm soát debug setting
+## 17. Debug setting control checklist
 
-- [ ] Đã kiểm kê runtime debug, error handling, logging và diagnostic endpoint.
-- [ ] Đã xác định source of truth và effective value của từng setting.
-- [ ] Production debug mode mặc định tắt.
-- [ ] Public response không chứa stack trace hoặc internal detail.
-- [ ] Request logging dùng allowlist và redaction.
-- [ ] Không ghi password, token, cookie hoặc secret.
-- [ ] Diagnostic endpoint chỉ truy cập qua kênh được bảo vệ.
-- [ ] Remote debugger và profiler listener không public.
-- [ ] Source map và debug symbol được lưu theo policy.
-- [ ] Thay đổi debug setting có owner, approver và audit.
-- [ ] Diagnostic tạm thời có TTL và rollback tự động.
-- [ ] CI/CD kiểm tra cấu hình trước deploy.
-- [ ] Runtime monitoring phát hiện drift.
-- [ ] Có test cho exception, log redaction và endpoint exposure.
-- [ ] Diagnostic artifact được bảo vệ và xóa theo retention.
-- [ ] Có quy trình xử lý nếu secret đã đi vào log hoặc dump.
+- [ ] Inventoried runtime debug, error handling, logging, and diagnostic endpoints.
+- [ ] Identified sources of truth and effective values for each setting.
+- [ ] Production debug mode disabled by default.
+- [ ] Public responses contain no stack traces or internal details.
+- [ ] Request logging enforces allowlists and redaction.
+- [ ] Passwords, tokens, cookies, and secrets are never logged.
+- [ ] Diagnostic endpoints accessible only via protected channels.
+- [ ] Remote debuggers and profiler listeners not public.
+- [ ] Source maps and debug symbols stored per policy.
+- [ ] Debug setting changes have owners, approvers, and audits.
+- [ ] Temporary diagnostics enforce TTLs and automatic rollback.
+- [ ] CI/CD checks configuration before deployment.
+- [ ] Runtime monitoring detects drift.
+- [ ] Tests cover exceptions, log redaction, and endpoint exposure.
+- [ ] Diagnostic artifacts are protected and deleted per retention.
+- [ ] Procedures exist if secrets enter logs or dumps.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-check exercises
 
-**Bài tập 1 — Stack trace**
+**Exercise 1 — Stack traces**
 
-Một API production trả stack trace khi database timeout. Hãy xác định thông tin nào có thể bị lộ và đề xuất cách duy trì khả năng điều tra.
+A production API returns stack traces on database timeouts. Identify what data may leak and propose how to preserve investigative capability.
 
-Gợi ý: trả error code và correlation ID; lưu exception detail trong log private; kiểm soát quyền, retention và redaction.
+Hint: return error codes and correlation IDs; store exception details in private logs; enforce access control, retention, and redaction.
 
-**Bài tập 2 — Request logging**
+**Exercise 2 — Request logging**
 
-Một nhóm muốn ghi toàn bộ request body để điều tra lỗi thanh toán. Hãy phân tích rủi ro và thiết kế allowlist phù hợp.
+A team wants to log entire request bodies to troubleshoot payment failures. Analyze the risks and design an appropriate allowlist.
 
-Gợi ý: xác định trường cần cho chẩn đoán; loại bỏ token, cookie, thông tin thanh toán và dữ liệu cá nhân; dùng sampling và retention ngắn; test redaction.
+Hint: identify fields strictly required for diagnosis; strip tokens, cookies, payment details, and personal data; use sampling and short retention; test redaction.
 
-**Bài tập 3 — Diagnostic endpoint**
+**Exercise 3 — Diagnostic endpoints**
 
-Management endpoint chỉ được dự định cho operator nhưng ingress đang publish trong mạng rộng. Hãy đề xuất cách thu hẹp exposure và kiểm chứng.
+Management endpoints are intended only for operators, yet ingress publishes them across a wide network. Propose how to narrow exposure and verify.
 
-Gợi ý: private management network, authentication, role riêng, ingress policy, audit và kiểm tra trực tiếp từ các vùng mạng không được phép.
+Hint: private management network, authentication, dedicated roles, ingress policies, auditing, and direct testing from unauthorized network zones.
 
-**Bài tập 4 — Debug tạm thời**
+**Exercise 4 — Temporary debugging**
 
-Incident commander yêu cầu bật diagnostic sampling trong 30 phút. Hãy xác định các trường cần có trong change record và cách xác nhận setting đã tắt.
+The incident commander requests enabling diagnostic sampling for 30 minutes. Specify required fields in the change record and how to verify the setting turns off.
 
-Gợi ý: service, instance, setting, scope, owner, approver, reason, expiry, rollback, audit; đọc effective runtime config và kiểm tra listener/log level sau khi hết hạn.
+Hint: service, instance, setting, scope, owner, approver, reason, expiry, rollback, audit; read effective runtime config and inspect listeners/log levels after expiration.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Debug setting hỗ trợ chẩn đoán nhưng có thể mở thêm endpoint, listener và đường lộ thông tin. Kiểm soát hiệu quả cần kiểm kê mọi nguồn debug, đặt production ở trạng thái an toàn mặc định, tách public error response khỏi diagnostic nội bộ, giảm thiểu dữ liệu log, giới hạn quyền và thời hạn khi bật chức năng tạm thời. CI/CD giúp ngăn cấu hình sai trước deploy, còn runtime monitoring phát hiện thay đổi sau deploy. Bằng chứng về effective configuration, access audit và teardown diagnostic giúp bảo đảm khả năng gỡ lỗi vẫn được duy trì mà không tạo ra bề mặt tấn công ngoài kiểm soát.
+Debug settings aid diagnostics yet can open extra endpoints, listeners, and information leakage paths. Effective control requires inventorying every debug source, putting production in a safe default state, separating public error responses from internal diagnostics, minimizing logged data, and restricting privileges and durations when enabling temporary capabilities. CI/CD prevents misconfigurations pre-deployment, while runtime monitoring catches post-deployment changes. Evidence of effective configuration, access audits, and diagnostic teardown ensures debugging capability remains available without creating an uncontrolled attack surface.

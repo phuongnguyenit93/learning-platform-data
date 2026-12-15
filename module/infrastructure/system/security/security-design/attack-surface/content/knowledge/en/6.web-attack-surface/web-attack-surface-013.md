@@ -1,276 +1,276 @@
-# Redirect endpoint: kiểm kê và bảo vệ điểm chuyển hướng
+# Redirect endpoint: inventorying and protecting redirect endpoints
 
-**Redirect endpoint** là URL hoặc chức năng khiến trình duyệt hay ứng dụng khách chuyển từ một địa chỉ hiện tại sang địa chỉ khác. Chuyển hướng có thể được thực hiện bởi máy chủ thông qua phản hồi HTTP 3xx và header `Location`, bởi mã JavaScript, thẻ meta refresh hoặc cơ chế điều hướng của framework phía trình duyệt. Endpoint chuyển hướng thường xuất hiện trong đăng nhập, đăng xuất, xác minh email, khôi phục tài khoản, thanh toán, liên kết chiến dịch và điều hướng sau khi hoàn tất một thao tác.
+A **redirect endpoint** is a URL or feature that directs a browser or client application from its current address to another address. Redirects can be performed server-side via HTTP 3xx responses and the `Location` header, by JavaScript, meta refresh tags, or client-side framework routing. Redirect endpoints commonly appear in login, logout, email verification, account recovery, payments, campaign links, and post-action navigation.
 
-Chuyển hướng là chức năng bình thường của ứng dụng web, nhưng nó tạo ra một ranh giới tin cậy: ứng dụng quyết định người dùng sẽ đi đến đâu tiếp theo. Nếu đích đến được lấy từ dữ liệu người dùng mà không được kiểm tra đúng cách, kẻ tấn công có thể lợi dụng website đáng tin cậy để đưa người dùng đến trang không mong muốn. Lỗi này thường được gọi là **open redirect**. Trong một số luồng xác thực, chuyển hướng không được ràng buộc đúng còn có thể làm lộ mã ủy quyền, token hoặc dữ liệu phiên.
+Redirection is a normal web application feature, yet it creates a trust boundary: the application decides where the user goes next. If the destination is derived from user-supplied input without proper verification, attackers can abuse a trusted website to send users to unwanted sites—a flaw commonly called **open redirect**. In certain authentication flows, improperly constrained redirects can also expose authorization codes, tokens, or session data.
 
-**Redirect endpoint inventory** là danh mục ghi nhận các endpoint và chức năng có thể điều hướng người dùng, nguồn tạo đích đến, điều kiện kích hoạt, đích hợp lệ, cơ chế xác thực và kiểm soát, dịch vụ phụ thuộc cùng chủ sở hữu. Mục tiêu là hiểu mọi đường chuyển hướng quan trọng, xác minh đích đến được giới hạn phù hợp và theo dõi thay đổi trong suốt vòng đời ứng dụng.
+A **redirect endpoint inventory** is a catalog documenting endpoints and features capable of redirecting users, sources producing destinations, triggering conditions, valid destinations, authentication and validation controls, dependent services, and owners. The goal is to understand every significant redirect path, verify destinations are appropriately constrained, and track changes across the application lifecycle.
 
-## 1. Vì sao cần kiểm kê redirect endpoint?
+## 1. Why inventory redirect endpoints?
 
-Một ứng dụng có thể có nhiều loại chuyển hướng ở nhiều lớp khác nhau. Backend có thể trả `302` sau khi đăng nhập; reverse proxy có thể chuyển HTTP sang HTTPS; frontend có thể điều hướng sau khi gửi biểu mẫu; nhà cung cấp danh tính có thể gọi callback; hệ thống thanh toán có thể quay lại trang kết quả. Nếu chỉ kiểm kê URL trang hiển thị, những luồng này dễ bị bỏ sót.
+An application may perform several kinds of redirects across different layers. The backend may return `302` after login; a reverse proxy may redirect HTTP to HTTPS; the frontend may navigate after form submission; an identity provider may call a callback; a payment system may return to a result page. Inventorying only visible UI page URLs misses many of these flows.
 
-Kiểm kê redirect endpoint giúp tổ chức:
+Inventorying redirect endpoints helps organizations:
 
-- Nhận diện mọi điểm nhận tham số hoặc trạng thái dùng để quyết định đích chuyển hướng.
-- Phân biệt chuyển hướng nội bộ với chuyển hướng sang domain bên ngoài hoặc nhà cung cấp.
-- Phát hiện endpoint chấp nhận đích đến tùy ý hoặc kiểm tra domain không chặt.
-- Bảo vệ luồng đăng nhập, đăng xuất, OAuth/OIDC, SAML và callback giao dịch.
-- Tránh rò rỉ mã ủy quyền, token, dữ liệu cá nhân hoặc thông tin phiên qua URL và header.
-- Xác định chuỗi chuyển hướng, vòng lặp và endpoint cũ còn hoạt động.
-- Liên kết redirect với owner, API, nhà cung cấp danh tính, CDN và dịch vụ nghiệp vụ.
-- Ưu tiên sửa lỗi theo mức độ tiếp cận, dữ liệu và quyền liên quan.
+- Identify every point accepting parameters or state used to decide a redirect target.
+- Distinguish internal redirects from redirects to external domains or vendors.
+- Detect endpoints accepting arbitrary destinations or enforcing weak domain checks.
+- Protect login, logout, OAuth/OIDC, SAML, and transaction callback flows.
+- Prevent leaking authorization codes, tokens, personal data, or session details via URLs and headers.
+- Identify redirect chains, loops, and legacy endpoints still operating.
+- Link redirects to owners, APIs, identity providers, CDNs, and business services.
+- Prioritize fixes based on reachability, data sensitivity, and associated privileges.
 
-Không phải mọi chuyển hướng đến domain khác đều là lỗi. Một luồng thanh toán hoặc đăng nhập liên kết có thể cần điều hướng ra ngoài. Điều quan trọng là đích đến phải được xác định bởi cấu hình tin cậy, ràng buộc với đúng giao dịch hoặc danh tính và được kiểm tra ở phía máy chủ.
+Not every redirect to another domain is a bug. Payment flows or federated logins legitimately navigate externally. What matters is that destinations derive from trusted configuration, bind to the right transaction or identity, and are verified server-side.
 
-## 2. Các loại chuyển hướng cần đưa vào inventory
+## 2. Redirect categories to include in the inventory
 
-| Loại | Cách hoạt động | Ví dụ mục đích |
+| Category | Mechanism | Example purposes |
 |---|---|---|
-| HTTP redirect | Máy chủ trả mã 3xx và header `Location` | HTTP sang HTTPS, chuyển URL cũ sang URL mới |
-| Redirect sau đăng nhập | Ứng dụng chuyển người dùng về trang ban đầu hoặc trang mặc định | Hoàn tất đăng nhập và quay lại trang được yêu cầu |
-| Redirect sau đăng xuất | Chuyển người dùng đến trang thông báo hoặc trang chủ | Hoàn tất logout và xóa trạng thái phiên |
-| OAuth/OIDC callback | Nhà cung cấp danh tính trả kết quả đến URI đã đăng ký | Nhận authorization code hoặc kết quả xác thực |
-| SAML assertion consumer endpoint | Nhà cung cấp danh tính gửi phản hồi đến ACS URL | Hoàn tất đăng nhập liên kết SAML |
-| Email action link | Liên kết xác minh, đặt lại mật khẩu hoặc mời người dùng | Xác nhận email hoặc hoàn tất khôi phục tài khoản |
-| Payment return endpoint | Nhà cung cấp thanh toán điều hướng về ứng dụng | Hiển thị trạng thái thanh toán hoặc đơn hàng |
-| Redirect theo tham số | Đích được cung cấp qua query, form hoặc header | `next`, `returnUrl`, `continue`, `destination` |
-| Client-side navigation | JavaScript hoặc router điều hướng trong trình duyệt | Chuyển trang sau khi hoàn tất thao tác |
-| Meta refresh | Trình duyệt chuyển sau khoảng thời gian định trước | Trang thông báo chuyển sang nội dung mới |
-| Canonical / legacy redirect | Điều hướng từ hostname hoặc path cũ | Chuẩn hóa domain, phiên bản hoặc đường dẫn |
+| HTTP redirect | Server returns 3xx status and `Location` header | HTTP to HTTPS, migrating old URLs to new URLs |
+| Post-login redirect | Application sends user back to initial or default page | Completing login and returning to requested page |
+| Post-logout redirect | Sends user to notice page or home page | Completing logout and clearing session state |
+| OAuth/OIDC callback | Identity provider returns result to registered URI | Receiving authorization code or auth result |
+| SAML assertion consumer endpoint | Identity provider posts response to ACS URL | Completing SAML federated login |
+| Email action link | Verification, password reset, or user invitation links | Confirming email or completing account recovery |
+| Payment return endpoint | Payment provider navigates back to application | Displaying payment or order status |
+| Parameterized redirect | Target provided via query, form, or header | `next`, `returnUrl`, `continue`, `destination` |
+| Client-side navigation | JavaScript or router navigates in browser | Switching views after completing an operation |
+| Meta refresh | Browser navigates after a preset delay | Notice page forwarding to new content |
+| Canonical / legacy redirect | Redirecting from legacy hostname or path | Normalizing domains, versions, or paths |
 
-Một endpoint có thể thuộc nhiều loại. Ví dụ `/auth/callback` vừa là endpoint xác thực vừa là điểm nhận phản hồi từ nhà cung cấp. Nên ghi nhận chức năng, chủ thể khởi tạo và dữ liệu trao đổi thay vì chỉ phân loại theo tên path.
+One endpoint may span multiple categories. For example, `/auth/callback` is both an authentication endpoint and a provider return target. Record functionality, initiating actor, and exchanged data rather than categorizing solely by path name.
 
-## 3. Nhận diện endpoint và tham số điều hướng
+## 3. Identifying navigation endpoints and parameters
 
-Redirect endpoint có thể không có từ `redirect` trong URL. Cần tìm theo hành vi và nguồn dữ liệu được sử dụng để xây dựng đích đến.
+Redirect endpoints may not contain the word `redirect` in their URL. Search by behavior and data sources used to construct destinations.
 
-### 3.1. Các tham số thường gặp
+### 3.1. Common parameters
 
-Những tên tham số sau thường được dùng để chỉ định trang tiếp theo hoặc địa chỉ đích:
+These parameter names commonly specify the next page or destination address:
 
 - `next`, `next_url`, `return`, `returnUrl`, `return_to`.
 - `redirect`, `redirect_url`, `redirect_uri`, `destination`, `target`.
 - `continue`, `callback`, `callback_url`, `success_url`, `failure_url`.
-- `post_logout_redirect_uri`, `RelayState` hoặc tham số riêng của nhà cung cấp.
+- `post_logout_redirect_uri`, `RelayState`, or provider-specific parameters.
 
-Tên tham số chỉ là dấu hiệu tìm kiếm. Một tham số `url` có thể dùng để hiển thị liên kết, còn một trường có tên khác có thể quyết định chuyển hướng. Cần theo dõi dữ liệu từ đầu vào đến lệnh điều hướng thực tế.
+Parameter names are only search clues. A `url` parameter might merely render a display link, while a differently named field dictates redirection. Trace data from input through to actual navigation calls.
 
-### 3.2. Nguồn dữ liệu tạo đích chuyển hướng
+### 3.2. Data sources building redirect targets
 
-Đích có thể đến từ query string, form body, cookie, session, header, cấu hình tenant, bản ghi trong cơ sở dữ liệu hoặc phản hồi từ nhà cung cấp. Cần xác định nguồn nào do người dùng kiểm soát, nguồn nào được cấu hình nội bộ và cách dữ liệu được lưu giữa các bước.
+Targets can originate from query strings, form bodies, cookies, sessions, headers, tenant configs, database records, or provider responses. Identify which sources are user-controlled, which are internally configured, and how values persist across steps.
 
-Đặc biệt chú ý trường hợp ứng dụng nhận URL ban đầu, lưu vào session rồi dùng lại sau khi đăng nhập. Dữ liệu có thể đã đi qua nhiều bước trước khi được dùng trong `Location` hoặc router. Việc kiểm tra ở một màn hình đầu vào không đủ nếu dữ liệu có thể bị thay đổi hoặc được lấy từ nguồn khác trước khi chuyển hướng.
+Pay special attention when applications accept an initial URL, store it in session, and reuse it after login. Data may cross several steps before populating `Location` or a client router. Checking only on the input screen is insufficient if data can be altered or pulled from elsewhere before redirecting.
 
-### 3.3. Cách triển khai chuyển hướng
+### 3.3. Redirect implementation locations
 
-Rà soát các vị trí có thể tạo điều hướng:
+Review places capable of generating navigation:
 
-- Backend framework và helper như `redirect()`, `sendRedirect()` hoặc phản hồi 3xx.
-- Header `Location` được thiết lập trực tiếp.
-- JavaScript dùng `window.location`, `location.assign()` hoặc `location.replace()`.
-- Router phía client và callback sau khi hoàn thành form.
-- Thẻ meta refresh trong HTML.
-- Reverse proxy, web server, CDN, WAF và cấu hình rewrite.
-- Cấu hình redirect tại DNS, hosting platform hoặc dịch vụ quản lý domain.
+- Backend frameworks and helpers such as `redirect()`, `sendRedirect()`, or 3xx responses.
+- Direct setting of the `Location` header.
+- JavaScript calling `window.location`, `location.assign()`, or `location.replace()`.
+- Client-side routers and post-form-submission callbacks.
+- HTML meta refresh tags.
+- Reverse proxies, web servers, CDNs, WAFs, and rewrite rules.
+- Redirect rules at DNS, hosting platforms, or domain management services.
 
-Không chỉ tìm mã nguồn. Một số chuyển hướng được cấu hình tại hạ tầng hoặc nhà cung cấp mà repository ứng dụng không thể hiện.
+Do not inspect source code alone. Some redirects live in infrastructure or vendor configs absent from application repositories.
 
-## 4. Nguồn phát hiện và quy trình kiểm kê
+## 4. Discovery sources and inventory workflow
 
-Kết hợp nguồn mã nguồn, cấu hình, quan sát runtime và hồ sơ tích hợp để tránh bỏ sót redirect endpoint.
+Combine source code, configurations, runtime observation, and integration records to avoid missing redirect endpoints.
 
-### 4.1. Nguồn mã và cấu hình
+### 4.1. Code and configuration sources
 
-Các nguồn hữu ích gồm repository frontend/backend, router, middleware, API specification, IaC, cấu hình reverse proxy, CDN, API gateway, OAuth/OIDC client registration, SAML metadata và cấu hình nhà cung cấp thanh toán. Khi tìm kiếm mã, hãy tìm cả tên tham số lẫn lệnh điều hướng và vị trí gán `Location`.
+Useful sources include frontend/backend repositories, routers, middleware, API specs, IaC, reverse proxy configs, CDNs, API gateways, OAuth/OIDC client registrations, SAML metadata, and payment provider configs. When searching code, search both parameter names and navigation statements or `Location` assignments.
 
-### 4.2. Quan sát HTTP và trình duyệt
+### 4.2. HTTP and browser observation
 
-Trong phạm vi được phê duyệt, quan sát URL và phản hồi HTTP của các luồng hợp lệ. Ghi lại mã trạng thái, header `Location`, redirect chain, thời điểm và điều kiện kích hoạt. Với chuyển hướng phía client, theo dõi URL trước và sau thao tác cùng các request phát sinh.
+Within approved scope, observe URLs and HTTP responses of legitimate flows. Record status codes, `Location` headers, redirect chains, timestamps, and triggering conditions. For client-side redirects, track URLs before and after actions along with resulting requests.
 
-Không đưa token, mã xác thực hoặc dữ liệu cá nhân đầy đủ vào bằng chứng. Nếu URL chứa giá trị nhạy cảm, che giá trị và chỉ giữ cấu trúc tham số cần thiết.
+Never include tokens, auth codes, or full personal data in evidence. If URLs carry sensitive values, redact values and retain only needed parameter structure.
 
-### 4.3. Hồ sơ xác thực và tích hợp
+### 4.3. Authentication and integration records
 
-Đối chiếu redirect URI trong cấu hình OAuth/OIDC, ACS URL trong SAML, post-logout URI, callback thanh toán, webhook và email action link. Xác định owner nội bộ, tenant hoặc client ID liên quan, môi trường và cách thay đổi danh sách URI được phép.
+Reconcile redirect URIs in OAuth/OIDC configs, SAML ACS URLs, post-logout URIs, payment callbacks, webhooks, and email action links. Identify internal owners, associated tenants or client IDs, environments, and how allowed URI lists are updated.
 
-### 4.4. Các bước thực hiện
+### 4.4. Execution steps
 
-1. Xác nhận domain, ứng dụng, môi trường và luồng tích hợp thuộc phạm vi.
-2. Thu thập URL, route, tham số, lệnh redirect và cấu hình callback từ các nguồn được phép.
-3. Chuẩn hóa endpoint và nhóm các biến thể theo chức năng.
-4. Mô tả nguồn dữ liệu tạo đích, điều kiện kích hoạt và chủ thể nhận chuyển hướng.
-5. Ghi lại domain/path đích hợp lệ và cơ chế xác minh.
-6. Đối chiếu với luồng xác thực, thanh toán, email và dịch vụ bên thứ ba.
-7. Đánh giá khả năng chuyển hướng ngoài dự kiến và nguy cơ lộ dữ liệu.
-8. Giao owner xác minh, ưu tiên sửa và cập nhật inventory.
-9. Theo dõi thay đổi trong mã, cấu hình, đăng ký callback và hạ tầng.
+1. Confirm in-scope domains, applications, environments, and integration flows.
+2. Collect URLs, routes, parameters, redirect calls, and callback configs from authorized sources.
+3. Normalize endpoints and group variants by functionality.
+4. Document target data sources, triggering conditions, and receiving actors.
+5. Record valid target domains/paths and verification mechanisms.
+6. Reconcile against authentication, payment, email, and third-party service flows.
+7. Assess risk of unexpected redirection and data exposure.
+8. Assign owners to verify, prioritize fixes, and update the inventory.
+9. Track changes in code, configs, callback registrations, and infrastructure.
 
 ```mermaid
 flowchart TD
-    A[Phạm vi ứng dụng và domain đã xác nhận] --> B[Thu thập mã, cấu hình và endpoint]
-    B --> C[Tìm lệnh redirect và tham số đích]
-    C --> D[Liên kết nguồn dữ liệu với hành vi điều hướng]
-    D --> E[Đối chiếu allowlist và callback đã đăng ký]
-    E --> F{Đích được ràng buộc và có owner?}
-    F -->|Có| G[Đánh giá dữ liệu, quyền và redirect chain]
-    F -->|Chưa| H[Đánh dấu pending validation]
-    H --> I[Owner xác minh và bổ sung bằng chứng]
+    A[Confirmed application and domain scope] --> B[Collect code, configs, and endpoints]
+    B --> C[Find redirect calls and target parameters]
+    C --> D[Link data sources to navigation behavior]
+    D --> E[Reconcile allowlists and registered callbacks]
+    E --> F{Target bound and has owner?}
+    F -->|Yes| G[Assess data, permissions, and redirect chains]
+    F -->|No| H[Mark pending validation]
+    H --> I[Owner verifies and adds evidence]
     I --> G
-    G --> J[Ưu tiên xử lý và cập nhật inventory]
+    G --> J[Prioritize remediation and update inventory]
 ```
 
-## 5. Open redirect và các tình huống rủi ro
+## 5. Open redirect and risk scenarios
 
-Open redirect xảy ra khi ứng dụng cho phép người gọi kiểm soát đích chuyển hướng mà không giới hạn hoặc xác minh phù hợp. Người dùng có thể thấy URL bắt đầu từ domain hợp lệ, nhưng sau đó bị đưa đến một website khác do đối tượng không tin cậy kiểm soát.
+An open redirect occurs when an application lets callers control a redirect target without proper restriction or verification. Users see a URL starting with a legitimate domain yet get sent to another website controlled by an untrusted party.
 
-### 5.1. Chuyển hướng đến domain ngoài không được kiểm soát
+### 5.1. Uncontrolled redirection to external domains
 
-Một endpoint như `/redirect?url=...` có thể nhận địa chỉ tùy ý rồi trả về `Location` tương ứng. Nếu không có kiểm tra, website đáng tin cậy có thể bị dùng làm bước trung gian trong email lừa đảo, tin nhắn hoặc liên kết giả mạo. Người nhận nhìn thấy domain quen thuộc ở đầu URL và có thể ít nghi ngờ hơn.
+An endpoint such as `/redirect?url=...` might accept arbitrary addresses and emit a matching `Location` header. Without checks, a trusted site can serve as an intermediary in phishing emails, messages, or deceptive links. Recipients see a familiar domain at the start of the URL and may be less suspicious.
 
-### 5.2. Lợi dụng chuyển hướng trong luồng xác thực
+### 5.2. Abusing redirects in authentication flows
 
-OAuth/OIDC sử dụng redirect URI để gửi kết quả xác thực về ứng dụng. Nếu URI được đăng ký quá rộng hoặc so khớp không chính xác, kết quả có thể bị chuyển đến client hoặc endpoint không mong muốn. Trong một số tình huống, mã ủy quyền hoặc token có thể bị lộ, đặc biệt khi kết hợp với lỗi khác trong luồng xác thực.
+OAuth/OIDC uses redirect URIs to return authentication results to applications. If registered URIs are overly broad or matched loosely, results may be sent to unintended clients or endpoints. In certain cases, authorization codes or tokens can leak, especially when combined with other flaws in the authentication flow.
 
-Đăng ký callback cần khớp chính xác với URI đã được phê duyệt, bao gồm scheme, hostname, port và path theo quy tắc của nhà cung cấp. Tránh wildcard hoặc so khớp tiền tố rộng. Với OAuth authorization code flow, dùng PKCE và kiểm tra `state`; với OpenID Connect, xác minh `nonce` theo luồng đã triển khai. Các cơ chế này bổ sung cho việc kiểm soát redirect URI, không thay thế nó.
+Callback registrations must exactly match approved URIs, including scheme, hostname, port, and path per provider rules. Avoid wildcards or broad prefix matching. For OAuth authorization code flows, use PKCE and validate `state`; for OpenID Connect, verify `nonce` as implemented. These mechanisms complement redirect URI validation rather than replacing it.
 
-### 5.3. Rò rỉ dữ liệu qua URL và redirect chain
+### 5.3. Data leakage through URLs and redirect chains
 
-Query string hoặc fragment có thể chứa authorization code, token, email, mã giao dịch hoặc thông tin định danh. URL có thể xuất hiện trong browser history, access log, hệ thống analytics, ảnh chụp màn hình hoặc header `Referer` tùy chính sách trình duyệt và cấu hình trang.
+Query strings or fragments can contain authorization codes, tokens, emails, transaction IDs, or identifying details. URLs can appear in browser history, access logs, analytics, screenshots, or `Referer` headers depending on browser policies and page settings.
 
-Kiểm kê cần xác định dữ liệu nào đi qua từng bước, có được xóa sau khi xử lý hay không và đích tiếp theo có nhận dữ liệu không cần thiết không. Không đưa access token hoặc secret vào tham số điều hướng. Với trang xử lý dữ liệu nhạy cảm, xem xét chính sách `Referrer-Policy`, cache và log để giảm nguy cơ lộ lọt.
+The inventory must record which data traverses each step, whether it is cleared after processing, and whether subsequent destinations receive unneeded data. Never put access tokens or secrets in navigation parameters. For pages handling sensitive data, review `Referrer-Policy`, caching, and logging to reduce leakage.
 
-### 5.4. Chuỗi chuyển hướng và vòng lặp
+### 5.4. Redirect chains and loops
 
-Một URL có thể chuyển qua nhiều domain hoặc endpoint trước khi đến trang cuối. Mỗi bước có thể thêm tham số, thay đổi scheme hoặc gửi dữ liệu sang hệ thống khác. Chuỗi dài làm khó xác minh đích cuối và có thể tạo cơ hội cho việc lạm dụng một endpoint yếu.
+A URL may bounce across multiple domains or endpoints before reaching its final page. Each hop can append parameters, alter schemes, or send data to other systems. Long chains hinder verifying the final target and can open opportunities to abuse a weak intermediary endpoint.
 
-Ghi nhận toàn bộ redirect chain, giới hạn số bước hợp lý ở client khi phù hợp và tránh chuyển tiếp thông tin nhạy cảm qua các domain không cần thiết. Phát hiện vòng lặp hoặc redirect chain bất thường cần được xử lý như vấn đề độ tin cậy và vận hành.
+Document full redirect chains, cap hops cleanly on clients where appropriate, and avoid forwarding sensitive data through unnecessary domains. Redirect loops or anomalous chains should be addressed as reliability and operational issues.
 
-## 6. Kiểm soát đích chuyển hướng an toàn
+## 6. Controlling redirect destinations safely
 
-Biện pháp tốt nhất phụ thuộc vào mục đích của luồng. Nếu ứng dụng chỉ cần quay lại một trang trong cùng website, ưu tiên dùng đường dẫn tương đối nội bộ hoặc một mã trạng thái được lưu phía máy chủ. Nếu cần điều hướng sang domain ngoài, dùng danh sách đích được phê duyệt và gắn với đúng tích hợp.
+The best mitigation depends on the flow's purpose. If the application only needs to return to a page within the same website, prefer internal relative paths or server-stored state identifiers. When external navigation is required, enforce an approved destination allowlist tied to the exact integration.
 
-### 6.1. Ưu tiên đường dẫn nội bộ
+### 6.1. Prefer internal paths
 
-Với điều hướng sau đăng nhập hoặc sau thao tác, ưu tiên lưu route nội bộ đã chuẩn hóa, chẳng hạn `/account/orders`, thay vì chấp nhận URL tuyệt đối do người dùng cung cấp. Kiểm tra route phải bảo đảm không cho phép dạng protocol-relative như `//other.example`, scheme ngoài dự kiến hoặc đường dẫn bị diễn giải thành host khác.
+For post-login or post-action navigation, prefer storing normalized internal routes such as `/account/orders` instead of accepting user-supplied absolute URLs. Route checks must reject protocol-relative forms like `//other.example`, unexpected schemes, or paths parsed as external hosts.
 
-Không ghép chuỗi URL bằng cách nối hostname và dữ liệu đầu vào. Hãy dùng parser URL phù hợp với nền tảng, sau đó kiểm tra scheme, host, port, path và các thành phần liên quan theo chính sách. Xử lý canonicalization nhất quán để tránh khác biệt giữa bước kiểm tra và bước trình duyệt diễn giải.
+Never build URLs by concatenating hostnames with input strings. Use a platform-appropriate URL parser, then verify scheme, host, port, path, and related components against policy. Enforce consistent canonicalization so checking and browser interpretation never diverge.
 
-### 6.2. Dùng allowlist cho domain ngoài
+### 6.2. Enforce allowlists for external domains
 
-Nếu nghiệp vụ cần chuyển hướng sang domain khác, xác định trước danh sách hostname hợp lệ. So sánh hostname đã parse với giá trị allowlist chính xác; kiểm tra scheme HTTPS khi yêu cầu; giới hạn port và path nếu cần. Không dùng phép so khớp chuỗi kiểu `endsWith("example.com")` nếu chưa xử lý ranh giới hostname, vì tên như `notexample.com` hoặc `example.com.attacker.invalid` có thể gây nhầm lẫn.
+When business logic requires redirecting to other domains, predefine valid hostnames. Compare the parsed hostname against exact allowlist entries; enforce HTTPS where required; restrict ports and paths if needed. Never use naive string matches like `endsWith("example.com")` without checking hostname boundaries, as domains like `notexample.com` or `example.com.attacker.invalid` can bypass them.
 
-Allowlist nên gắn với mục đích và môi trường. Ví dụ callback staging không nên tự động được chấp nhận trong production. Owner cần quản lý thay đổi danh sách, có phê duyệt và lưu lịch sử.
+Allowlists should bind to purpose and environment. For example, staging callbacks must never be accepted automatically in production. Owners must manage list updates with approvals and change history.
 
-### 6.3. Xử lý URL và mã hóa nhất quán
+### 6.3. Handle URLs and encoding consistently
 
-Các biểu diễn URL có thể phức tạp do percent-encoding, ký tự Unicode/IDN, dấu chấm cuối hostname, userinfo, port, dấu gạch chéo ngược và URL lồng nhau. Kiểm tra phải dựa trên một cách parse chuẩn và cùng cách diễn giải với thành phần thực hiện redirect. Không giải mã hoặc chuẩn hóa theo nhiều bước khác nhau khiến dữ liệu sau kiểm tra có ý nghĩa khác.
+URL representations can be complex due to percent-encoding, Unicode/IDN characters, trailing dots on hostnames, userinfo, ports, backslashes, and nested URLs. Validation must rely on standard parsing matching the exact interpretation used by the redirecting component. Avoid multi-step decoding or normalization that changes meaning after checks pass.
 
-Nếu không thể xác minh đích an toàn, từ chối chuyển hướng hoặc dùng trang trung gian hiển thị domain đích để người dùng xác nhận. Không tự động chuyển tiếp giá trị chưa rõ nguồn gốc.
+If a target cannot be safely verified, deny the redirect or display an interstitial page showing the destination domain for user confirmation. Never forward unverified inputs automatically.
 
-### 6.4. Ràng buộc callback xác thực
+### 6.4. Bind authentication callbacks
 
-Với OAuth/OIDC:
+For OAuth/OIDC:
 
-- Đăng ký redirect URI chính xác cho từng client và môi trường.
-- Không chấp nhận URI do người dùng gửi nếu không khớp cấu hình đã đăng ký.
-- Tránh wildcard và quy tắc so khớp tiền tố rộng.
-- Kiểm tra `state` để liên kết phản hồi với yêu cầu bắt đầu đăng nhập.
-- Dùng PKCE cho authorization code flow theo khuyến nghị của giao thức.
-- Xác minh `nonce` trong OIDC khi áp dụng.
-- Không đưa access token hoặc secret vào URL đích.
-- Giới hạn post-logout redirect URI tương tự callback đăng nhập.
+- Register exact redirect URIs per client and environment.
+- Reject user-supplied URIs that fail to match registered configs.
+- Avoid wildcards and broad prefix-matching rules.
+- Validate `state` to bind responses to the login-initiating request.
+- Use PKCE for authorization code flows per protocol recommendations.
+- Verify `nonce` in OIDC where applicable.
+- Never place access tokens or secrets in target URLs.
+- Restrict post-logout redirect URIs just like login callbacks.
 
-Với SAML, xác minh ACS URL và cấu hình audience/recipient theo metadata tin cậy. Với thanh toán, dùng callback đã đăng ký và xác minh trạng thái giao dịch từ server-to-server hoặc chữ ký của nhà cung cấp; không coi việc trình duyệt quay lại trang “success” là bằng chứng giao dịch đã thanh toán.
+For SAML, verify ACS URLs and audience/recipient settings against trusted metadata. For payments, use registered callbacks and verify transaction status server-to-server or via provider signatures; never treat the browser returning to a "success" URL as proof of payment.
 
-### 6.5. Giảm thiểu dữ liệu và kiểm soát trình duyệt
+### 6.5. Minimize data and enforce browser controls
 
-Không truyền thông tin xác thực hoặc dữ liệu cá nhân không cần thiết qua URL. Xóa tham số tạm sau khi xử lý nếu phù hợp, đặt chính sách cache thích hợp và cấu hình `Referrer-Policy` để hạn chế chia sẻ URL nguồn. Tránh để redirect endpoint trả nội dung có thể cache nhầm hoặc lưu dữ liệu nhạy cảm trong log.
+Avoid passing credentials or unnecessary personal data in URLs. Strip temporary parameters after processing where appropriate, set proper cache policies, and configure `Referrer-Policy` to limit leaking source URLs. Ensure redirect endpoints do not emit cacheable sensitive responses or write sensitive details to logs.
 
-## 7. Các kiểm tra cần ghi nhận trong inventory
+## 7. Verification checks to record in the inventory
 
-Mỗi endpoint nên được đánh giá theo các chiều sau:
+Evaluate each endpoint across these dimensions:
 
-| Hạng mục | Câu hỏi xác minh | Bằng chứng cần lưu |
+| Item | Verification question | Evidence to store |
 |---|---|---|
-| Nguồn đích | Đích lấy từ query, body, session, cookie hay cấu hình? | Tên tham số và luồng dữ liệu, không lưu giá trị bí mật |
-| Phạm vi domain | Có thể chuyển đến domain ngoài không? | Allowlist và kết quả kiểm tra hostname |
-| Scheme và port | Có giới hạn HTTPS và port hợp lệ không? | Cấu hình và kiểm tra parser URL |
-| Path | Có giới hạn path hoặc callback cụ thể không? | Route pattern và đăng ký callback |
-| Canonicalization | Cách parse và giải mã có nhất quán không? | Quy tắc xử lý URL và kiểm thử biên |
-| Authentication | Endpoint có yêu cầu session hoặc trạng thái giao dịch hợp lệ không? | Cấu hình xác thực và luồng nghiệp vụ |
-| Authorization | Ai được phép khởi tạo hoặc thay đổi đích? | Role, scope và kiểm tra quyền |
-| State binding | Callback có gắn với phiên hoặc yêu cầu ban đầu không? | Kiểm tra `state`, PKCE, nonce hoặc mã giao dịch |
-| Data exposure | URL, query, fragment hoặc Referer có mang dữ liệu nhạy cảm không? | Mẫu đã che dữ liệu và chính sách log/header |
-| Redirect chain | Có bao nhiêu bước và domain nào được đi qua? | Chuỗi URL đã làm sạch và trạng thái HTTP |
-| Ownership | Ai quản lý endpoint và allowlist? | Service catalog, owner và lịch rà soát |
-| Lifecycle | Endpoint còn cần thiết không? | Trạng thái và ngày xác nhận gần nhất |
+| Target source | Does target come from query, body, session, cookie, or config? | Parameter name and data flow, never secret values |
+| Domain scope | Can it redirect to external domains? | Allowlist and hostname check results |
+| Scheme and port | Are HTTPS and valid ports enforced? | Configuration and URL parser checks |
+| Path | Are specific paths or callbacks restricted? | Route patterns and callback registrations |
+| Canonicalization | Are parsing and decoding consistent? | URL handling rules and boundary tests |
+| Authentication | Does the endpoint require a valid session or transaction state? | Auth configuration and business flow |
+| Authorization | Who can initiate or alter targets? | Roles, scopes, and permission checks |
+| State binding | Is the callback bound to the initiating session or request? | `state`, PKCE, `nonce`, or transaction ID checks |
+| Data exposure | Do URLs, queries, fragments, or Referer carry sensitive data? | Masked samples and log/header policies |
+| Redirect chain | How many hops and which domains are traversed? | Sanitized URL chain and HTTP statuses |
+| Ownership | Who manages the endpoint and allowlist? | Service catalog, owner, and review schedule |
+| Lifecycle | Is the endpoint still needed? | Status and most recent confirmation date |
 
-## 8. Ưu tiên phát hiện và xử lý
+## 8. Prioritizing findings and remediation
 
-Không phải mọi endpoint redirect đều có cùng mức độ rủi ro. Ưu tiên dựa trên khả năng bị người ngoài gọi, mức độ kiểm soát đích, dữ liệu được truyền và vai trò trong xác thực hoặc giao dịch.
+Not every redirect endpoint carries identical risk. Prioritize by external reachability, target controllability, transmitted data, and role in authentication or transactions.
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential impact | Initial remediation direction |
 |---|---|---|
-| Endpoint chuyển hướng đến URL tùy ý | Có thể bị dùng trong phishing hoặc điều hướng ngoài ý muốn | Thay bằng route nội bộ hoặc allowlist chính xác |
-| So khớp domain bằng chuỗi rộng | Có thể chấp nhận hostname giả mạo hoặc tên gần giống | Parse URL và so sánh hostname chính xác |
-| OAuth redirect URI wildcard | Có thể gửi kết quả xác thực đến endpoint ngoài dự kiến | Thu hẹp đăng ký callback theo client và môi trường |
-| Callback không kiểm tra state hoặc PKCE phù hợp | Có thể làm yếu liên kết giữa yêu cầu và phản hồi xác thực | Bổ sung kiểm tra theo giao thức và luồng đã triển khai |
-| URL chứa token hoặc mã nhạy cảm | Có thể lộ qua history, log hoặc Referer | Loại dữ liệu khỏi URL, giảm thiểu và che log |
-| CNAME hoặc redirect đến dịch vụ cũ | Có thể đưa người dùng đến tài sản không còn được quản lý | Owner xác minh và cập nhật hoặc ngừng endpoint |
-| Chuỗi chuyển hướng dài hoặc không rõ owner | Khó xác minh đích cuối và nơi dữ liệu được chuyển | Rút gọn chuỗi và xác định trách nhiệm từng bước |
-| Redirect sau logout không giới hạn | Có thể đưa người dùng đến domain không mong muốn | Dùng allowlist riêng cho post-logout URI |
+| Endpoint redirects to arbitrary URLs | Can be abused in phishing or unintended navigation | Replace with internal routes or exact allowlists |
+| Broad string-based domain matching | May accept spoofed or lookalike hostnames | Parse URLs and compare exact hostnames |
+| OAuth redirect URI wildcard | Can send auth results to unintended endpoints | Narrow callback registrations per client and environment |
+| Callback missing state or PKCE checks | Weakens binding between auth request and response | Add protocol-appropriate binding checks |
+| URL contains tokens or sensitive codes | May leak via history, logs, or Referer | Remove sensitive data from URLs, minimize, and redact logs |
+| CNAME or redirect to legacy service | May send users to unmaintained assets | Owner verifies and updates or retires endpoint |
+| Long redirect chain or unowned hops | Difficult to verify final target and data destinations | Shorten chain and clarify per-hop accountability |
+| Unrestricted post-logout redirect | Can send users to unwanted domains | Enforce dedicated allowlist for post-logout URIs |
 
-Một open redirect không tự động đồng nghĩa tài khoản đã bị chiếm hoặc token đã bị lộ. Báo cáo cần phân biệt điều kiện có thể bị lạm dụng với tác động đã được chứng minh, đồng thời nêu các điều kiện bổ sung nếu có.
+An open redirect does not automatically equate to account takeover or token theft. Reports should distinguish exploitable conditions from proven impact and document any preconditions required.
 
-## 9. Kiểm thử có phạm vi
+## 9. Scoped testing
 
-Việc kiểm thử redirect endpoint phải giới hạn trong domain, ứng dụng, môi trường và luồng đã được phê duyệt. Xác định người phê duyệt, thời gian, phương pháp, dữ liệu thử nghiệm và cách xử lý nếu luồng xác thực hoặc giao dịch bị ảnh hưởng.
+Testing redirect endpoints must stay within approved domains, apps, environments, and flows. Confirm approver, schedule window, methodology, test data, and fallback procedures if auth or transaction flows are disrupted.
 
-Các bước xác minh phù hợp có thể gồm:
+Safe verification steps may include:
 
-1. Kiểm tra mã nguồn và cấu hình để tìm nguồn dữ liệu, nơi tạo redirect và chính sách đích.
-2. Quan sát phản hồi 3xx và header `Location` trong luồng hợp lệ.
-3. Kiểm tra điều hướng phía client và redirect chain trong trình duyệt thử nghiệm.
-4. Dùng domain thử nghiệm do tổ chức kiểm soát để xác minh allowlist từ chối đích ngoài danh sách.
-5. Kiểm tra các trường hợp URL tương đương sau parse, mã hóa và chuẩn hóa.
-6. Xác minh callback OAuth/OIDC/SAML và post-logout URI với cấu hình được phê duyệt.
-7. Xác nhận dữ liệu nhạy cảm không xuất hiện trong URL, log, history hoặc Referer ngoài dự kiến.
-8. Ghi lại bằng chứng đã che dữ liệu và thời điểm kiểm tra.
+1. Inspect source code and configurations for data sources, redirect locations, and target policies.
+2. Observe 3xx responses and `Location` headers in legitimate flows.
+3. Trace client-side navigation and redirect chains in a test browser.
+4. Use an organization-controlled test domain to confirm the allowlist rejects unlisted targets.
+5. Test URL equivalence edge cases across parsing, encoding, and normalization.
+6. Reconcile OAuth/OIDC/SAML callbacks and post-logout URIs against approved configs.
+7. Confirm sensitive data does not appear unexpectedly in URLs, logs, history, or `Referer`.
+8. Record redacted evidence and inspection timestamps.
 
-Không dùng domain của bên thứ ba hoặc trang thu thập thông tin đăng nhập để chứng minh open redirect. Không phát tán liên kết thử nghiệm đến người dùng thật, không sử dụng token thật và không làm thay đổi callback production nếu chưa có phê duyệt riêng. Ưu tiên môi trường thử nghiệm và tài khoản kiểm thử.
+Never use third-party domains or credential-harvesting pages to demonstrate open redirects. Never distribute test links to real users, use real tokens, or alter production callbacks without explicit approval. Prefer test environments and test accounts.
 
-## 10. Vòng đời và theo dõi thay đổi
+## 10. Lifecycle and change tracking
 
-Redirect endpoint thường thay đổi khi thêm nhà cung cấp danh tính, đổi domain, triển khai chiến dịch, di chuyển ứng dụng hoặc cập nhật quy trình đăng nhập. Danh mục cần được cập nhật cùng quy trình thay đổi ứng dụng và cấu hình tích hợp.
+Redirect endpoints frequently change when adding identity providers, switching domains, launching campaigns, migrating apps, or updating login flows. Keep the catalog synchronized with application and integration change workflows.
 
-Một vòng đời tham khảo gồm:
+Reference lifecycle:
 
-1. **Đăng ký:** owner khai báo mục đích, nguồn đích, domain hợp lệ và luồng nghiệp vụ.
-2. **Thiết kế:** xác định allowlist, quy tắc parse URL, ràng buộc callback và dữ liệu được phép truyền.
-3. **Phê duyệt:** rà soát bảo mật cho luồng xác thực, thanh toán hoặc chuyển hướng ra domain ngoài.
-4. **Triển khai:** áp dụng cấu hình, kiểm tra và lưu lịch sử thay đổi.
-5. **Vận hành:** theo dõi redirect bất thường, callback lỗi, domain mới và dữ liệu nhạy cảm trong URL.
-6. **Rà soát:** xác nhận endpoint, domain, owner và tích hợp còn cần thiết.
-7. **Ngừng sử dụng:** gỡ route, callback URI, allowlist và cấu hình proxy liên quan; thu hồi token hoặc secret nếu có liên quan.
+1. **Registration:** owner declares purpose, target source, valid domains, and business flow.
+2. **Design:** define allowlists, URL parsing rules, callback binding, and allowed transmitted data.
+3. **Approval:** security review for auth, payment, or external-domain redirect flows.
+4. **Deployment:** apply configuration, verify, and log change history.
+5. **Operation:** monitor anomalous redirects, failed callbacks, new domains, and sensitive data in URLs.
+6. **Review:** confirm whether endpoints, domains, owners, and integrations remain needed.
+7. **Decommissioning:** remove routes, callback URIs, allowlists, and proxy rules; revoke related tokens or secrets if applicable.
 
-Các thay đổi cần theo dõi gồm tham số redirect mới, domain mới trong allowlist, callback URI được thêm hoặc sửa, scheme/port thay đổi, thay đổi cấu hình logout, endpoint không còn owner và redirect chain phát sinh qua nhà cung cấp mới.
+Changes to monitor include new redirect parameters, newly added allowlist domains, added/modified callback URIs, scheme/port changes, logout config changes, unowned endpoints, and redirect chains involving new providers.
 
-Chỉ số theo dõi có thể gồm:
+Tracking metrics may include:
 
-- Tỷ lệ redirect endpoint có owner và mục đích được xác nhận.
-- Tỷ lệ endpoint dùng route nội bộ hoặc allowlist được rà soát.
-- Số callback OAuth/OIDC/SAML chưa được đối chiếu với đăng ký chính thức.
-- Số endpoint có thể nhận URL ngoài danh sách được phê duyệt.
-- Số redirect chain có domain không rõ owner.
-- Thời gian xử lý endpoint redirect mới hoặc cấu hình callback ngoài quy trình.
-- Tỷ lệ endpoint quan trọng được kiểm thử theo chu kỳ.
+- Percentage of redirect endpoints with confirmed owners and purposes.
+- Percentage of endpoints enforcing reviewed internal routes or allowlists.
+- Number of OAuth/OIDC/SAML callbacks unreconciled with official registrations.
+- Number of endpoints accepting URLs outside approved lists.
+- Number of redirect chains containing domains without clear owners.
+- Time to handle new redirect endpoints or out-of-process callback configs.
+- Percentage of critical endpoints tested periodically.
 
-Chỉ số cần có phạm vi và mẫu số rõ ràng. Ví dụ, tỷ lệ callback được rà soát chỉ có ý nghĩa khi danh sách client, tenant và nhà cung cấp nằm trong phạm vi đã được xác định đầy đủ.
+Metrics require clear scope and denominators. For example, percentage of reviewed callbacks is meaningful only when clients, tenants, and providers are completely inventoried in scope.
 
-## 11. Ví dụ bản ghi redirect endpoint
+## 11. Example redirect endpoint record
 
-Ví dụ dưới đây mô tả chức năng quay lại trang sau khi đăng nhập. Giá trị chỉ nhằm minh họa cấu trúc inventory.
+The example below illustrates a post-login return flow. Values only illustrate inventory structure.
 
 ```yaml
 redirect_endpoint:
@@ -306,27 +306,27 @@ redirect_endpoint:
     validation_status: owner-confirmed
 ```
 
-Khi xác minh bản ghi, cần kiểm tra route thực sự chỉ chấp nhận đường dẫn nội bộ, dữ liệu trong session được gắn với đúng yêu cầu đăng nhập và endpoint không dùng một giá trị query khác để ghi đè đích. Nếu luồng cần domain ngoài, danh sách domain phải được khai báo riêng và xác minh theo từng tích hợp.
+During verification, confirm the route truly accepts only internal paths, session data binds to the exact login request, and the endpoint does not let another query value override the target. When external domains are needed, list them explicitly and verify per integration.
 
-## 12. Checklist kiểm kê redirect endpoint
+## 12. Redirect endpoint inventory checklist
 
-- [ ] Domain, ứng dụng, môi trường và luồng xác thực/giao dịch thuộc phạm vi đã được xác nhận.
-- [ ] Đã tìm redirect phía máy chủ, JavaScript, router, meta refresh, proxy và cấu hình nhà cung cấp.
-- [ ] Các tham số `next`, `returnUrl`, `redirect_uri`, `continue` và biến thể đã được rà soát.
-- [ ] Nguồn dữ liệu tạo đích và điều kiện kích hoạt được ghi nhận.
-- [ ] Mỗi endpoint có owner, mục đích, tài sản đích và trạng thái vòng đời.
-- [ ] Đích nội bộ được giới hạn bằng route tương đối hoặc cơ chế tương đương.
-- [ ] Domain ngoài được kiểm soát bằng allowlist chính xác và có owner.
-- [ ] URL được parse và chuẩn hóa nhất quán trước khi kiểm tra.
-- [ ] Scheme, hostname, port và path được ràng buộc theo yêu cầu.
-- [ ] OAuth/OIDC redirect URI và post-logout URI khớp cấu hình đã đăng ký.
-- [ ] State, PKCE và nonce được xác minh theo luồng áp dụng.
-- [ ] SAML ACS và callback thanh toán được đối chiếu với cấu hình tin cậy.
-- [ ] Token, mã xác thực và dữ liệu cá nhân không bị đưa vào URL không cần thiết.
-- [ ] Redirect chain, cache, log và Referrer-Policy được xem xét.
-- [ ] Kiểm thử dùng domain và tài khoản thử nghiệm thuộc phạm vi được duyệt.
-- [ ] Thay đổi endpoint, allowlist và callback được ghi nhận và rà soát định kỳ.
+- [ ] In-scope domains, apps, environments, and auth/transaction flows are confirmed.
+- [ ] Server-side, JavaScript, router, meta refresh, proxy, and vendor redirects are discovered.
+- [ ] `next`, `returnUrl`, `redirect_uri`, `continue`, and variants are reviewed.
+- [ ] Target data sources and triggering conditions are recorded.
+- [ ] Each endpoint has an owner, purpose, target asset, and lifecycle status.
+- [ ] Internal targets are constrained to relative routes or equivalent controls.
+- [ ] External domains are controlled via exact allowlists with owners.
+- [ ] URLs are parsed and normalized consistently before validation.
+- [ ] Scheme, hostname, port, and path are constrained as required.
+- [ ] OAuth/OIDC redirect URIs and post-logout URIs match registered configurations.
+- [ ] State, PKCE, and nonce are verified per applicable flow.
+- [ ] SAML ACS and payment callbacks are reconciled with trusted configurations.
+- [ ] Tokens, auth codes, and personal data are kept out of unnecessary URLs.
+- [ ] Redirect chains, caching, logging, and `Referrer-Policy` are reviewed.
+- [ ] Testing uses approved test domains and test accounts within scope.
+- [ ] Changes to endpoints, allowlists, and callbacks are tracked and reviewed periodically.
 
-## Kết luận
+## Conclusion
 
-Redirect endpoint là điểm điều khiển nơi ứng dụng quyết định người dùng hoặc trình duyệt sẽ đi đến đâu tiếp theo. Kiểm kê đầy đủ cần bao gồm chuyển hướng HTTP, điều hướng phía client, luồng xác thực, callback và cấu hình hạ tầng. Bằng cách truy vết nguồn đích, dùng route nội bộ hoặc allowlist chính xác, ràng buộc callback với đúng yêu cầu, giảm dữ liệu nhạy cảm trong URL và theo dõi thay đổi, tổ chức có thể hạn chế open redirect, bảo vệ luồng xác thực và duy trì các đường điều hướng web trong phạm vi tin cậy.
+Redirect endpoints are control points where an application decides where users or browsers navigate next. Complete inventories must cover HTTP redirects, client-side navigation, authentication flows, callbacks, and infrastructure configs. By tracing target sources, enforcing internal routes or exact allowlists, binding callbacks to exact requests, keeping sensitive data out of URLs, and monitoring changes, organizations limit open redirects, protect authentication flows, and keep web navigation paths within trusted boundaries.

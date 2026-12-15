@@ -1,118 +1,118 @@
-# Thiết kế multi-region key
+# Designing Multi-Region Keys
 
-Thiết kế multi-region key là việc tổ chức key, policy, workload identity, dữ liệu mã hóa và quy trình phục hồi để một hệ thống có thể tiếp tục bảo vệ và truy cập dữ liệu khi một vùng (region) gặp sự cố. Một thiết kế tốt phải trả lời đồng thời ba câu hỏi: key nào được dùng ở từng vùng, dữ liệu ở vùng dự phòng có thể giải mã bằng cách nào và ai được phép chuyển hệ thống sang vùng khác.
+Multi-region key design is the organization of keys, policies, workload identities, encrypted data, and recovery procedures so a system can continue protecting and accessing data when a region fails. A sound design must answer three questions simultaneously: which key is used in each region, how data in the standby region can be decrypted, and who is authorized to fail the system over to another region.
 
-Multi-region không chỉ là tạo một bản sao của key ở region thứ hai. Cần phân biệt key material replication, key object/metadata replication, policy replication, data replication và application failover. Các lớp này có thể có consistency, độ trễ và quyền quản trị khác nhau. Việc một KMS hỗ trợ multi-region key không tự động có nghĩa dữ liệu, grant, alias, audit, workload identity hoặc cấu hình ứng dụng đã sẵn sàng cho disaster recovery.
+Multi-region is not merely creating a copy of a key in a second region. You must distinguish key material replication, key object/metadata replication, policy replication, data replication, and application failover. These layers can differ in consistency, latency, and administrative authority. A KMS supporting multi-region keys does not automatically mean data, grants, aliases, audits, workload identities, or application configurations are ready for disaster recovery.
 
-Bài case study này thiết kế hệ thống mã hóa dữ liệu giao dịch ở hai region. Phần trọng tâm là lựa chọn giữa một key material dùng chung nhiều vùng và các KEK độc lập theo vùng, sau đó thiết kế envelope encryption, failover/failback, rotation, residency, access control, audit và kiểm thử. Các tên region, RTO/RPO và quy tắc bên dưới là giả định của tình huống; khi triển khai thực tế phải thay bằng capability và semantics đã xác minh của KMS/HSM đang sử dụng.
+This case study designs transaction data encryption across two regions. The core focus is choosing between shared key material across regions and independent regional KEKs, then designing envelope encryption, failover/failback, rotation, residency, access control, auditing, and testing. Region names, RTO/RPO figures, and rules below are scenario assumptions; actual implementations must substitute verified capabilities and semantics of the deployed KMS/HSM.
 
-## 1. Bối cảnh case study
+## 1. Case Study Context
 
-Công ty giả định **Orchid Commerce** vận hành nền tảng đặt hàng và thanh toán tại hai vùng:
+A hypothetical company, **Orchid Commerce**, operates an order and payment platform across two regions:
 
-- **Region A:** vùng xử lý chính của phần lớn traffic hiện tại.
-- **Region B:** vùng xử lý dự phòng, đồng thời phục vụ một phần traffic và nhận bản sao dữ liệu đã mã hóa.
+- **Region A:** primary region serving the majority of current traffic.
+- **Region B:** standby region that also serves partial traffic and receives replicated encrypted data.
 
-Hệ thống lưu dữ liệu đơn hàng, thông tin khách hàng, trạng thái thanh toán và audit metadata. Mỗi region có application cluster, database/storage, KMS endpoint và workload identity riêng. Dữ liệu được mã hóa bằng envelope encryption: ứng dụng mã hóa payload bằng Data Encryption Key (DEK), còn Key Encryption Key (KEK) trong KMS bảo vệ DEK.
+The system stores order data, customer details, payment states, and audit metadata. Each region runs its own application cluster, database/storage, KMS endpoint, and workload identities. Data is encrypted via envelope encryption: applications encrypt payloads with Data Encryption Keys (DEKs), while Key Encryption Keys (KEKs) inside KMS protect the DEKs.
 
-Sự cố cần xử lý là Region A mất kết nối kéo dài hoặc toàn vùng không khả dụng. Region B phải tiếp quản đọc/ghi trong thời gian mục tiêu mà không cần truy cập trực tiếp vào KMS của Region A.
+The scenario to address is prolonged connectivity loss or complete unavailability of Region A. Region B must take over reads and writes within target timelines without needing direct access to Region A's KMS.
 
-## 2. Yêu cầu nghiệp vụ và mục tiêu phục hồi
+## 2. Business Requirements and Recovery Objectives
 
-Các mục tiêu mẫu được thống nhất với service owner và data owner:
+Sample objectives agreed upon with service owners and data owners:
 
-| Yêu cầu | Mục tiêu của case study | Ý nghĩa thiết kế |
+| Requirement | Case Study Target | Design Implication |
 |---|---|---|
-| Availability | Region A hoặc B có thể phục vụ độc lập | Không phụ thuộc online vào một KMS endpoint duy nhất |
-| RTO | 30 phút cho luồng đơn hàng quan trọng | Key, policy, identity và ứng dụng ở B phải sẵn sàng trước incident |
-| RPO | Tối đa 5 phút cho dữ liệu đã xác nhận replicate | Bản sao ciphertext và metadata key phải đi cùng commit semantics |
-| Confidentiality | Không lưu plaintext DEK hoặc raw KEK trong database/log | Chỉ KMS/HSM và memory boundary được duyệt xử lý key material |
-| Integrity | Phát hiện ciphertext/context bị sửa | Dùng AEAD và ràng buộc AAD/encryption context |
-| Isolation | Workload Region A không mặc nhiên dùng key của Region B và ngược lại | IAM, key policy và network scope theo region |
-| Auditability | Có thể truy vết operation tại cả hai vùng | Audit event được gửi tới log destination độc lập |
-| Recovery | Failover không phụ thuộc operator lấy raw key thủ công | Pre-provision key, policy, wrapped DEK và runbook |
-| Rotation | Có thể rotate KEK mà không làm mất khả năng đọc dữ liệu cũ | Lưu key reference/version và hỗ trợ rewrap |
+| Availability | Region A or B can serve independently | No online dependency on a single KMS endpoint |
+| RTO | 30 minutes for critical order flows | Keys, policies, identities, and apps in B must be ready pre-incident |
+| RPO | Up to 5 minutes for replicated-acknowledged data | Ciphertext copies and key metadata must follow commit semantics |
+| Confidentiality | No plaintext DEKs or raw KEKs in databases/logs | Only KMS/HSM and approved memory boundaries handle key material |
+| Integrity | Detect tampered ciphertext/context | Use AEAD and bind AAD/encryption context |
+| Isolation | Region A workloads do not use Region B keys by default, and vice versa | Regional IAM, key policies, and network scoping |
+| Auditability | Operations traceable in both regions | Audit events shipped to an independent log destination |
+| Recovery | Failover does not rely on operators manually extracting raw keys | Pre-provisioned keys, policies, wrapped DEKs, and runbooks |
+| Rotation | Rotate KEKs without losing readability of older data | Persist key references/versions and support rewrapping |
 
-RTO/RPO trên là mục tiêu thiết kế, không phải bảo đảm tự động từ KMS. Phải đo thời gian failover thực tế và xác nhận database replication, application recovery, quota, identity federation cùng key service đều đáp ứng.
+The RTO/RPO above are design targets, not automatic guarantees from KMS. Measure real failover durations and confirm database replication, application recovery, quotas, identity federation, and key services all meet targets.
 
-## 3. Phân biệt các lớp replication
+## 3. Distinguishing Replication Layers
 
-Trước khi chọn kiến trúc, cần xác định “multi-region” đang nói tới lớp nào.
+Before choosing an architecture, clarify which layer "multi-region" refers to.
 
-| Lớp | Nội dung được sao chép | Câu hỏi phải xác minh |
+| Layer | What Is Replicated | Questions to Verify |
 |---|---|---|
-| Key material | Cùng material có mặt tại nhiều vùng | Có cùng cryptographic identity không? Ai quản trị replica? |
-| Key object/metadata | ID, algorithm, purpose, state, labels và version | ID có giống nhau hay mỗi vùng có ID riêng? |
-| Policy/grant | Quyền quản trị và sử dụng | Policy có tự đồng bộ hay phải triển khai riêng? |
-| Alias/reference | Tên logic trỏ tới key | Alias có global hay regional? Có thể trỏ sai vùng không? |
-| Ciphertext/data | Database, object và backup | Replication có bảo đảm transaction và metadata cùng lúc không? |
-| Wrapped DEK | DEK được bảo vệ bởi KEK | Region đích có thể unwrap envelope này không? |
-| Identity/configuration | Role, workload identity, endpoint và trust | Identity ở vùng đích có đúng scope và quyền không? |
-| Audit/telemetry | Event từ KMS/HSM và ứng dụng | Event có được chuyển tới nơi độc lập khi một region down không? |
+| Key material | Same material present across regions | Same cryptographic identity? Who administers replicas? |
+| Key object/metadata | ID, algorithm, purpose, state, labels, and version | Are IDs identical or region-specific? |
+| Policy/grants | Usage and administration permissions | Do policies auto-sync or deploy independently? |
+| Alias/reference | Logical name pointing to a key | Are aliases global or regional? Can they point cross-region by mistake? |
+| Ciphertext/data | Databases, objects, and backups | Does replication keep transactions and metadata consistent? |
+| Wrapped DEKs | DEKs protected by KEKs | Can the target region unwrap this envelope? |
+| Identity/configuration | Roles, workload identities, endpoints, and trusts | Do target-region identities hold proper scopes and permissions? |
+| Audit/telemetry | Events from KMS/HSM and applications | Are events delivered independently if one region goes down? |
 
-Một thiết kế chỉ sao chép key material mà không sao chép policy hoặc workload identity vẫn có thể không dùng được khi failover. Tương tự, database có bản sao nhưng wrapped DEK chỉ dùng được ở Region A thì dữ liệu tại Region B chưa sẵn sàng phục hồi.
+A design that replicates key material without replicating policies or workload identities can still fail during failover. Likewise, a replicated database whose wrapped DEKs work only in Region A is not ready for recovery in Region B.
 
-## 4. Hai lựa chọn chính về key material
+## 4. Two Main Choices for Key Material
 
-Có hai hướng kiến trúc phổ biến. Tên gọi và tính năng cụ thể tùy nhà cung cấp; cần kiểm tra semantics thay vì giả định mọi KMS hoạt động giống nhau.
+There are two common architectural approaches. Exact naming and capabilities vary by vendor; verify semantics rather than assuming every KMS behaves alike.
 
-### 4.1. Multi-region key dùng chung key material
+### 4.1. Multi-Region Keys Sharing Key Material
 
-Một logical key có các resource/replica tại nhiều region và các replica có cùng key material theo capability của dịch vụ. Ứng dụng có thể gọi KMS endpoint tại vùng gần nhất để thực hiện operation trên key tương ứng.
+One logical key has resources/replicas across multiple regions, and replicas share the same key material per service capability. Applications call the nearest regional KMS endpoint to perform operations on the corresponding key.
 
-Ưu điểm:
+Pros:
 
-- Ciphertext hoặc wrapped DEK được tạo ở một vùng có thể được xử lý tại vùng khác nếu dịch vụ xác nhận các replica tương thích.
-- Giảm nhu cầu rewrap dữ liệu khi failover.
-- Dễ duy trì một logical cryptographic identity cho một số use case.
-- Có thể giảm số bước chuyển đổi khi chuyển traffic giữa các vùng.
+- Ciphertext or wrapped DEKs created in one region can be processed in another if the service confirms replica compatibility.
+- Reduces the need to rewrap data during failover.
+- Simplifies maintaining one logical cryptographic identity for some use cases.
+- Can reduce transition steps when shifting traffic between regions.
 
-Đánh đổi:
+Trade-offs:
 
-- Cùng key material xuất hiện trong nhiều vùng làm tăng phạm vi ảnh hưởng khi key bị compromise.
-- Rotation, disable hoặc deletion có thể ảnh hưởng tất cả replica theo semantics dịch vụ.
-- Policy, grant, alias, state và audit có thể vẫn cần cấu hình/quản lý riêng theo vùng.
-- Yêu cầu residency hoặc sovereignty có thể không cho phép material được nhân bản sang một số vùng.
-- Khả năng hỗ trợ key type, import, asymmetric operation và HSM mode có thể khác nhau.
+- Having identical key material in multiple regions widens the blast radius of a key compromise.
+- Rotation, disablement, or deletion may affect all replicas per service semantics.
+- Policies, grants, aliases, states, and audits may still require regional configuration/management.
+- Data residency or sovereignty rules may forbid replicating material to certain regions.
+- Support for key types, imports, asymmetric operations, and HSM modes may vary.
 
-### 4.2. KEK độc lập theo region
+### 4.2. Independent Regional KEKs
 
-Mỗi vùng có KEK riêng, với material và lifecycle độc lập. DEK được wrap bằng KEK tương ứng. Nếu cần đọc dữ liệu ở vùng khác, phải có wrapped DEK phù hợp với KEK tại vùng đích hoặc có quy trình chuyển đổi được phê duyệt.
+Each region has its own KEK with independent material and lifecycle. DEKs are wrapped with the corresponding KEK. To read data in another region, either a wrapped DEK matching the destination region's KEK must exist, or an approved conversion process is required.
 
-Ưu điểm:
+Pros:
 
-- Giới hạn blast radius của compromise hoặc sai policy theo region.
-- Hỗ trợ phân vùng quyền quản trị, tenant, environment và residency tốt hơn.
-- Có thể rotate/disable một KEK mà ít ảnh hưởng trực tiếp đến vùng còn lại.
-- Dễ thiết lập owner và approval riêng theo vùng hoặc data domain.
+- Limits the blast radius of compromise or misconfigured policies to a single region.
+- Better aligns with separation of administrative privileges, tenants, environments, and residency.
+- Allows rotating/disabling one KEK with minimal direct impact on the other region.
+- Simplifies defining separate owners and approvals by region or data domain.
 
-Đánh đổi:
+Trade-offs:
 
-- Phải quản lý nhiều key reference, policy, version và rotation schedule.
-- Cần dual wrapping, rewrap hoặc re-encryption để dữ liệu replicate có thể đọc ở vùng đích.
-- Quy trình đồng bộ wrapped DEK và metadata phức tạp hơn.
-- Failover có thể thất bại nếu DEK chưa được wrap cho vùng dự phòng.
+- Requires managing more key references, policies, versions, and rotation schedules.
+- Requires dual wrapping, rewrapping, or re-encryption for replicated data to be readable in the target region.
+- Synchronization of wrapped DEKs and metadata is more complex.
+- Failover can fail if DEKs were not wrapped for the standby region.
 
-## 5. So sánh kiến trúc và quyết định cho case study
+## 5. Architecture Comparison and Decision for the Case Study
 
-| Tiêu chí | Cùng material nhiều vùng | KEK độc lập theo vùng |
+| Criterion | Shared Material Across Regions | Independent Regional KEKs |
 |---|---|---|
-| Cross-region decrypt | Đơn giản hơn nếu provider hỗ trợ replica semantics | Cần envelope đích hoặc rewrap/re-encryption |
-| Blast radius | Có thể rộng hơn vì dùng chung material | Cô lập tốt hơn theo vùng |
-| Residency | Phải chấp nhận material replication theo phạm vi provider | Dễ giới hạn material theo vùng hơn |
-| Rotation | Cần hiểu ảnh hưởng tới mọi replica | Rotation độc lập, nhưng cần quản lý nhiều version |
-| Policy management | Resource/policy có thể vẫn regional | Policy độc lập và rõ ranh giới hơn |
-| Operational complexity | Ít key material lifecycle hơn | Nhiều key và quy trình envelope hơn |
-| Disaster recovery | Ít bước rewrap hơn | Cần bảo đảm wrapped DEK ở vùng đích sẵn sàng |
-| Compromise containment | Có thể cần thay material trên nhiều vùng | Có thể cô lập một vùng nếu key không dùng chung |
+| Cross-region decrypt | Simpler if provider supports replica semantics | Requires target envelope or rewrap/re-encryption |
+| Blast radius | Potentially wider due to shared material | Stronger isolation by region |
+| Residency | Must accept material replication within provider scope | Easier to keep material within regional bounds |
+| Rotation | Must understand impact on all replicas | Independent rotation, though more versions to track |
+| Policy management | Resources/policies may still be regional | Independent policies with clearer boundaries |
+| Operational complexity | Fewer key material lifecycles | More keys and envelope workflows |
+| Disaster recovery | Fewer rewrap steps | Must guarantee target-region wrapped DEKs are ready |
+| Compromise containment | May require replacing material across regions | Can isolate one region if keys are not shared |
 
-**Quyết định của Orchid Commerce:** dùng KEK độc lập theo region cho dữ liệu giao dịch production, kết hợp dual-wrapped DEK cho các record được phép replicate sang vùng còn lại. Cách này ưu tiên blast-radius isolation và quyền quản trị riêng, đồng thời chuẩn bị sẵn envelope ở vùng dự phòng để không phải gọi KMS của vùng lỗi trong lúc failover.
+**Orchid Commerce's decision:** use independent regional KEKs for production transaction data combined with dual-wrapped DEKs for records authorized to replicate to the peer region. This prioritizes blast-radius isolation and separated governance while pre-staging standby-region envelopes so failover never calls the failed region's KMS.
 
-Quyết định này dựa trên giả định hai vùng được phê duyệt để lưu dữ liệu và wrapped DEK. Nếu yêu cầu residency cấm chuyển cả plaintext DEK, ciphertext, wrapped DEK hoặc metadata ra khỏi vùng, phải thiết kế regional isolation và data replication khác; không thể coi dual wrapping là mặc nhiên được phép.
+This decision assumes both regions are approved to store data and wrapped DEKs. If residency rules prohibit moving plaintext DEKs, ciphertext, wrapped DEKs, or metadata out of a region, design regional isolation and data replication differently; never assume dual wrapping is allowed by default.
 
-## 6. Kiến trúc mục tiêu
+## 6. Target Architecture
 
-Mỗi region có application workload, database replica, KMS endpoint và KEK riêng. Khi tạo record, ứng dụng sinh DEK trong memory, mã hóa payload bằng AEAD, sau đó tạo wrapped DEK cho cả hai region trước khi xác nhận record đã được replicate theo yêu cầu durability.
+Each region has its own application workloads, database replicas, KMS endpoints, and KEKs. When creating a record, the application generates a DEK in memory, encrypts the payload with AEAD, and produces wrapped DEKs for both regions before acknowledging cross-region durability.
 
 ```mermaid
 flowchart TB
@@ -139,33 +139,33 @@ flowchart TB
     AB -->|Application audit| LA
 ```
 
-Sơ đồ là logical architecture. Đường gọi KMS cross-region để wrap DEK phải được chấp thuận về network, data residency, latency và policy. Có thể thay bằng provider-supported re-encryption/rewrap mechanism nếu semantics đáp ứng yêu cầu; không được tự giả định cơ chế đó tồn tại.
+This diagram shows logical architecture. Cross-region KMS calls to wrap DEKs must be approved across networking, data residency, latency, and policy. Provider-supported re-encryption/rewrap mechanisms can replace direct wrapping if their semantics meet requirements; never assume such mechanisms exist without verifying.
 
-## 7. Key hierarchy và phạm vi của từng key
+## 7. Key Hierarchy and Scope of Each Key
 
-Thiết kế dùng hierarchy đơn giản:
+The design uses a straightforward hierarchy:
 
-| Key | Vị trí | Purpose | Phạm vi |
+| Key | Location | Purpose | Scope |
 |---|---|---|---|
-| KEK-A | KMS/HSM Region A | Wrap/unwrap DEK cho dữ liệu Region A | Production data domain A |
-| KEK-B | KMS/HSM Region B | Wrap/unwrap DEK cho dữ liệu Region B | Production data domain B |
-| DEK | Memory của workload trong thời gian cần thiết | Mã hóa một object/record hoặc batch nhỏ | Một record hoặc scope được định nghĩa |
-| Signing key A/B | HSM/KMS riêng theo vùng hoặc signing service | Ký artifact/transaction nếu use case cần | Purpose và issuer riêng |
-| Audit signing/integrity key | Security account hoặc audit service | Bảo vệ integrity của audit archive | Tách khỏi workload data keys |
+| KEK-A | KMS/HSM Region A | Wrap/unwrap DEKs for Region A data | Production data domain A |
+| KEK-B | KMS/HSM Region B | Wrap/unwrap DEKs for Region B data | Production data domain B |
+| DEK | Workload memory as briefly as needed | Encrypt one object/record or small batch | One record or defined scope |
+| Signing keys A/B | Regional HSM/KMS or signing service | Sign artifacts/transactions if required | Dedicated purpose and issuer |
+| Audit signing/integrity key | Security account or audit service | Protect audit archive integrity | Separated from workload data keys |
 
-Không dùng một KEK duy nhất cho cả data encryption, signing, HMAC và certificate authority. Key phải có purpose rõ, algorithm/usage phù hợp và policy tách biệt. CA root key hoặc long-lived signing key không nên tự động được nhân bản cùng cơ chế với data KEK; chúng có trust impact và ceremony riêng.
+Never reuse a single KEK across data encryption, signing, HMAC, and certificate authorities. Keys must have explicit purposes, matching algorithms/usages, and separate policies. CA root keys or long-lived signing keys should not automatically replicate via the same mechanism as data KEKs; they carry distinct trust impact and ceremonies.
 
-## 8. Envelope encryption và dual-wrapped DEK
+## 8. Envelope Encryption and Dual-Wrapped DEKs
 
-Khi ứng dụng tạo record ở Region A:
+When the application creates a record in Region A:
 
-1. Gọi KMS-A để tạo DEK theo API được hỗ trợ.
-2. Nhận plaintext DEK trong memory và wrapped DEK-A.
-3. Mã hóa payload bằng AEAD như AES-256-GCM với nonce duy nhất cho mỗi lần dùng key.
-4. Gửi plaintext DEK tới cơ chế wrap được duyệt của KMS-B để tạo wrapped DEK-B, hoặc dùng thao tác rewrap được provider hỗ trợ.
-5. Lưu ciphertext, nonce, tag, AAD metadata, wrapped DEK-A và wrapped DEK-B.
-6. Xóa plaintext DEK theo best-effort ngay sau operation.
-7. Chỉ xác nhận durability đa vùng sau khi envelope và ciphertext được commit theo transaction protocol.
+1. Call KMS-A to generate a DEK via supported APIs.
+2. Receive plaintext DEK in memory and wrapped DEK-A.
+3. Encrypt payload via AEAD such as AES-256-GCM with a key-unique nonce.
+4. Send the plaintext DEK to KMS-B's approved wrap mechanism to produce wrapped DEK-B, or use a provider-supported rewrap operation.
+5. Persist ciphertext, nonce, tag, AAD metadata, wrapped DEK-A, and wrapped DEK-B.
+6. Perform best-effort clearing of the plaintext DEK immediately after the operation.
+7. Acknowledge multi-region durability only after envelopes and ciphertext commit per the transaction protocol.
 
 ```mermaid
 sequenceDiagram
@@ -183,62 +183,62 @@ sequenceDiagram
     App->>App: Best-effort clear plaintext DEK
 ```
 
-Đây là luồng khái niệm. API `GenerateDataKey`, `Encrypt`, `ReEncrypt` hoặc HSM wrapping khác nhau theo sản phẩm. Nếu dùng KMS-B để mã hóa plaintext DEK, DEK sẽ đi qua memory của ứng dụng và network tới Region B; TLS, workload identity, memory handling và residency phải được đánh giá. Nếu không được phép chuyển DEK qua vùng, dual wrapping theo cách này không phù hợp.
+This is a conceptual flow. APIs like `GenerateDataKey`, `Encrypt`, `ReEncrypt`, or HSM wrapping differ across products. When calling KMS-B to wrap a plaintext DEK, the DEK traverses application memory and the network to Region B; TLS, workload identity, memory handling, and residency must all be evaluated. If moving DEKs across regions is prohibited, this form of dual wrapping is unsuitable.
 
-Với record được tạo ở Region B, luồng được thực hiện đối xứng: tạo DEK bằng KEK-B, mã hóa payload tại B và tạo wrapped envelope cho KEK-A trước khi record được đánh dấu replicate-complete. Cả hai chiều phải có policy riêng, quota và kiểm thử residency; không để một replication role có quyền wrap tùy ý mọi key.
+For records created in Region B, the flow mirrors symmetrically: generate the DEK under KEK-B, encrypt the payload in B, and create the wrapped envelope for KEK-A before marking the record replicate-complete. Both directions require separate policies, quotas, and residency checks; never grant a replication role permission to wrap arbitrary keys.
 
-## 9. Metadata cần lưu cùng ciphertext
+## 9. Metadata Stored Alongside Ciphertext
 
-Record đã mã hóa cần đủ metadata để giải mã đúng version trong tương lai. Metadata không được chứa plaintext key.
+Encrypted records require enough metadata to decrypt under the right version in the future. Metadata must never contain plaintext keys.
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `format_version` | Version của envelope/ciphertext schema |
+| `format_version` | Envelope/ciphertext schema version |
 | `algorithm` | AEAD algorithm/mode |
-| `nonce` | Nonce/IV dùng để mã hóa |
-| `tag` | Authentication tag nếu format lưu riêng |
-| `aad_version` | Version schema của additional authenticated data |
-| `tenant_ref` | Tenant reference đã xác minh/pseudonymized |
-| `object_ref` | ID object/record bất biến |
-| `purpose` | Mục đích mã hóa |
-| `wrapped_dek_a` | DEK được wrap bằng KEK-A |
-| `kek_ref_a` | Key ID/version/region của KEK-A |
-| `wrapped_dek_b` | DEK được wrap bằng KEK-B |
-| `kek_ref_b` | Key ID/version/region của KEK-B |
-| `created_region` | Vùng tạo record |
-| `created_at` | Thời điểm tạo theo UTC |
-| `ciphertext_checksum` | Metadata integrity/reference nếu hệ thống cần |
+| `nonce` | Nonce/IV used for encryption |
+| `tag` | Authentication tag if stored separately by format |
+| `aad_version` | Additional authenticated data schema version |
+| `tenant_ref` | Verified/pseudonymized tenant reference |
+| `object_ref` | Immutable object/record ID |
+| `purpose` | Encryption purpose |
+| `wrapped_dek_a` | DEK wrapped under KEK-A |
+| `kek_ref_a` | Key ID/version/region of KEK-A |
+| `wrapped_dek_b` | DEK wrapped under KEK-B |
+| `kek_ref_b` | Key ID/version/region of KEK-B |
+| `created_region` | Originating region |
+| `created_at` | Creation UTC timestamp |
+| `ciphertext_checksum` | Metadata integrity/reference if needed |
 
-AAD có thể bao gồm tenant, object ID, data class và format version để ngăn tráo ciphertext giữa record. AAD phải được dựng từ metadata tin cậy và tái tạo đúng khi decrypt. Không đưa password, PII không cần thiết hoặc key material vào AAD/log.
+AAD may include tenant, object ID, data classification, and format version to prevent swapping ciphertext across records. AAD must be built from trusted metadata and reconstructed identically on decryption. Never place passwords, unnecessary PII, or key material into AAD or logs.
 
-## 10. Active-active và active-passive
+## 10. Active-Active vs. Active-Passive
 
-**Active-active** cho phép cả hai vùng nhận ghi. Mỗi write cần có transaction/replication semantics để ciphertext và hai wrapped DEK được lưu nhất quán. Phải xử lý concurrent update, duplicate request, conflict resolution và idempotency. Nếu một region không wrap được DEK cho vùng kia, hệ thống phải quyết định rõ có từ chối write, ghi trạng thái chưa DR-protected hay chuyển sang degraded mode.
+**Active-active** allows both regions to accept writes. Each write needs transaction/replication semantics ensuring ciphertext and both wrapped DEKs persist consistently. Handle concurrent updates, duplicate requests, conflict resolution, and idempotency. If one region cannot wrap the DEK for the peer region, the system must explicitly decide whether to reject the write, record a non-DR-protected state, or enter degraded mode.
 
-**Active-passive** chỉ một vùng nhận write bình thường; vùng còn lại nhận replication và được kích hoạt khi failover. Mô hình này dễ kiểm soát consistency hơn nhưng vẫn phải chuẩn bị key, policy, identity, quota và endpoint ở passive region. “Passive” không có nghĩa key ở đó chưa cần kiểm thử.
+**Active-passive** routes normal writes to one region while the other receives replication and activates on failover. Consistency is easier to manage, though keys, policies, identities, quotas, and endpoints must still be maintained in the passive region. "Passive" does not mean keys there can go untested.
 
-| Tiêu chí | Active-active | Active-passive |
+| Criterion | Active-Active | Active-Passive |
 |---|---|---|
-| Write availability | Cả hai vùng | Chủ yếu một vùng |
-| Conflict handling | Phức tạp hơn | Đơn giản hơn nếu single writer |
-| Key readiness | Cả hai vùng dùng key liên tục | Passive key phải được kiểm thử định kỳ |
-| Replication lag | Cần theo dõi hai chiều | Chủ yếu theo một chiều |
-| Operational complexity | Cao | Thấp hơn nhưng failover cần orchestration |
-| Use case phù hợp | Global traffic, latency-sensitive service | Workload cần DR rõ ràng và single writer |
+| Write availability | Both regions | Primarily one region |
+| Conflict handling | More complex | Simpler with single writer |
+| Key readiness | Both regions exercise keys continuously | Passive keys must be tested periodically |
+| Replication lag | Must monitor bidirectionally | Primarily unidirectional |
+| Operational complexity | High | Lower, though failover needs orchestration |
+| Suitable use cases | Global traffic, latency-sensitive services | Workloads needing clear DR and single writer |
 
-Orchid chọn active-active cho API stateless, nhưng database có write ownership theo partition/tenant để tránh conflict. Các record chỉ được xác nhận replicated khi ciphertext cùng hai wrapped DEK đã được commit. Nếu không đáp ứng được điều kiện đó, service trả trạng thái retryable hoặc chỉ chấp nhận write theo degraded policy đã duyệt.
+Orchid selects active-active for stateless APIs, while enforcing database write ownership by partition/tenant to prevent conflicts. Records are marked replicated only once ciphertext and both wrapped DEKs are committed. When that condition cannot be satisfied, the service returns a retryable error or writes only under an approved degraded policy.
 
-## 11. Quy tắc khi một region không khả dụng
+## 11. Rules When a Region Becomes Unavailable
 
-Khi Region A mất kết nối:
+When Region A loses connectivity:
 
-1. Health controller xác minh outage qua nhiều tín hiệu, không chỉ một timeout.
-2. Incident commander hoặc failover automation được ủy quyền xác nhận chuyển traffic.
-3. Region B nhận traffic mới và dùng KEK-B để unwrap `wrapped_dek_b`.
-4. Ứng dụng kiểm tra tenant/object/purpose context và xác minh AEAD tag trước khi trả plaintext.
-5. Read/write ở B tiếp tục theo database replication state và RPO đã công bố.
-6. KMS-A không còn là dependency của đường đọc/ghi đang failover.
-7. Audit ghi rõ failover event, actor, key reference, region và policy version.
+1. Health controllers verify the outage across multiple signals rather than a single timeout.
+2. The incident commander or authorized failover automation approves shifting traffic.
+3. Region B receives new traffic and uses KEK-B to unwrap `wrapped_dek_b`.
+4. The application validates tenant/object/purpose context and verifies the AEAD tag before returning plaintext.
+5. Reads/writes in B proceed according to database replication state and published RPO.
+6. KMS-A is no longer a dependency on the failed-over read/write path.
+7. Audits record failover event, actor, key references, region, and policy version.
 
 ```mermaid
 flowchart TD
@@ -253,55 +253,55 @@ flowchart TD
     I --> J[Keep A isolated until recovery validation]
 ```
 
-Không tự động chuyển sang KEK-B nếu record không có `wrapped_dek_b`. Trường hợp envelope thiếu phải đi theo recovery/re-wrap workflow có kiểm soát hoặc trả lỗi; không thử unwrap bằng key tùy ý.
+Never automatically switch to KEK-B if a record lacks `wrapped_dek_b`. Missing envelopes must go through a controlled recovery/re-wrap workflow or return an error; never try arbitrary keys.
 
-## 12. Consistency giữa ciphertext và key metadata
+## 12. Consistency Between Ciphertext and Key Metadata
 
-Một failure mode nghiêm trọng là database replicate ciphertext trước nhưng chưa replicate wrapped DEK-B, hoặc metadata trỏ tới key version chưa tồn tại ở vùng đích.
+A severe failure mode occurs when the database replicates ciphertext before `wrapped_dek_b`, or when metadata points to a key version not yet present in the target region.
 
-Thiết kế cần:
+Design requirements:
 
-- Ghi ciphertext và envelope metadata trong cùng transaction hoặc commit protocol.
-- Có trạng thái record như `PREPARING`, `REGION_ENVELOPES_READY`, `REPLICATED` và `COMMITTED` nếu replication không atomic.
-- Không đánh dấu record DR-ready trước khi wrapped DEK của vùng đích được xác minh.
-- Dùng immutable key reference/version thay vì chỉ lưu alias có thể đổi target.
-- Dùng idempotency key cho retry tạo envelope.
-- Có reconciliation job tìm record thiếu envelope hoặc tham chiếu key không tồn tại.
-- Không xóa envelope cũ cho tới khi envelope mới đã được test và consumer migration hoàn tất.
+- Write ciphertext and envelope metadata within the same transaction or commit protocol.
+- Use record states like `PREPARING`, `REGION_ENVELOPES_READY`, `REPLICATED`, and `COMMITTED` if replication is non-atomic.
+- Never mark a record DR-ready until the target region's wrapped DEK is verified.
+- Persist immutable key references/versions rather than relying solely on mutable aliases.
+- Use idempotency keys when retrying envelope creation.
+- Run a reconciliation job to detect records missing envelopes or referencing nonexistent keys.
+- Never delete old envelopes until new ones are tested and consumer migration completes.
 
-KMS key replication và database replication là hai hệ thống khác nhau. Cần có readiness check riêng cho key version và wrapped DEK coverage.
+KMS key replication and database replication are separate systems. Maintain dedicated readiness checks for key versions and wrapped DEK coverage.
 
-## 13. Data residency và sovereignty
+## 13. Data Residency and Sovereignty
 
-Multi-region có thể xung đột với yêu cầu dữ liệu chỉ được xử lý hoặc lưu trong một lãnh thổ. Phải đánh giá toàn bộ data flow, không chỉ vị trí KMS.
+Multi-region architectures can conflict with regulations requiring data to be processed or stored within a specific jurisdiction. Evaluate the entire data flow, not just KMS placement.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Ciphertext có được phép replicate sang Region B không?
-- Wrapped DEK có được coi là dữ liệu mật mã nhạy cảm và được phép chuyển vùng không?
-- Plaintext DEK có đi qua network hoặc memory ở region khác không?
-- KMS/HSM provider lưu key material/backup/metadata tại đâu?
-- Audit log, telemetry, support snapshot và backup có thể đi ra ngoài region không?
-- Ai có thể truy cập control plane và support plane xuyên biên giới?
-- Quy định yêu cầu customer-managed key, external key store hoặc key residency cụ thể nào?
+- Is ciphertext allowed to replicate to Region B?
+- Is a wrapped DEK considered sensitive cryptographic data, and is cross-region transfer allowed?
+- Do plaintext DEKs traverse networks or memory in another region?
+- Where does the KMS/HSM provider store key material, backups, and metadata?
+- Can audit logs, telemetry, support snapshots, and backups leave the region?
+- Who can access the control plane and support plane across borders?
+- Which regulations mandate customer-managed keys, external key stores, or specific key residency?
 
-Nếu residency không cho phép chuyển wrapped DEK hoặc plaintext DEK, có thể phải giữ dữ liệu và key hoàn toàn theo region, dùng replication dữ liệu đã được phê duyệt nhưng chỉ cho phép giải mã tại region gốc, hoặc xây quy trình chuyển đổi có kiểm soát trong boundary được phép. Không tuyên bố “ciphertext không phải dữ liệu nhạy cảm” nếu chưa có đánh giá pháp lý và phân loại dữ liệu.
+If residency forbids moving wrapped DEKs or plaintext DEKs, keep data and keys strictly regional, use approved data replication that permits decryption only in the home region, or establish controlled conversion workflows inside permitted boundaries. Never claim "ciphertext is not sensitive data" without legal review and data classification.
 
-## 14. IAM và key policy theo region
+## 14. Regional IAM and Key Policies
 
-Mỗi workload chỉ được dùng key trong region/purpose được giao. Policy cần tách:
+Each workload may use only keys within its assigned region and purpose. Policies must separate:
 
-- Workload role dùng `GenerateDataKey`/`Decrypt` trên KEK cục bộ.
-- Replication/rewrap role có quyền tối thiểu để tạo wrapped envelope ở vùng đích.
-- Key administrator quản trị policy/rotation, không mặc nhiên có quyền decrypt dữ liệu.
-- Auditor chỉ đọc audit/metadata cần thiết.
-- Recovery operator có quyền break-glass theo approval và expiry.
-- Security service quản lý alert/containment tách khỏi workload role.
+- Workload roles calling `GenerateDataKey`/`Decrypt` on local KEKs.
+- Replication/rewrap roles holding minimal permissions to produce wrapped envelopes in the target region.
+- Key administrators managing policies/rotation without default data decryption rights.
+- Auditors reading only required audits/metadata.
+- Recovery operators exercising time-bound break-glass access under approval.
+- Security services managing alerts/containment separately from workload roles.
 
-Các policy cần ràng buộc principal, action, resource, region, environment và encryption context. Explicit deny nên chặn cross-environment hoặc action không đúng purpose nếu policy engine hỗ trợ. Không dùng wildcard toàn account để giải quyết lỗi failover.
+Policies should bind principal, action, resource, region, environment, and encryption context. Explicit denies should block cross-environment calls or off-purpose actions where supported by the policy engine. Never apply account-wide wildcards to resolve failover failures.
 
 ```yaml
-# Pseudo-policy minh họa, không phải cú pháp nạp trực tiếp vào KMS.
+# Illustrative pseudo-policy, not directly importable KMS syntax.
 default_effect: DENY
 rules:
   - id: region-a-orders-use
@@ -334,249 +334,249 @@ rules:
       approved_replication_job: true
 ```
 
-Policy cần được triển khai và kiểm thử riêng tại từng region. Không giả định grant hoặc identity binding tự đồng bộ cùng key material.
+Deploy and test policies independently in each region. Never assume grants or identity bindings synchronize automatically alongside key material.
 
-## 15. Network và service dependency
+## 15. Networking and Service Dependencies
 
-KMS call phải đi qua endpoint và network path được duyệt. Thiết kế cần:
+KMS calls must traverse approved endpoints and network paths. Design requirements:
 
-- Private endpoint hoặc đường kết nối phù hợp với threat model.
-- TLS và certificate validation cho mọi kết nối.
-- DNS/endpoint mapping có thể chuyển sang vùng dự phòng.
-- Egress policy chỉ cho workload gọi đúng KMS endpoint.
-- Timeout, retry, exponential backoff và jitter để tránh retry storm.
-- Circuit breaker và bounded concurrency khi KMS throttling.
-- Quota đủ cho failover load, không chỉ normal traffic.
-- Health check kiểm tra authorization/operation bằng test key, không chỉ TCP connect.
+- Private endpoints or connectivity suited to the threat model.
+- TLS and certificate validation on all connections.
+- DNS/endpoint mappings capable of shifting to the standby region.
+- Egress policies limiting workloads to approved KMS endpoints.
+- Timeouts, retries, exponential backoff, and jitter to prevent retry storms.
+- Circuit breakers and bounded concurrency during KMS throttling.
+- Quotas sized for failover peak load, not just steady-state traffic.
+- Health checks validating authorization/operations with a test key, not just TCP connectivity.
 
-Khi Region A down, Region B có thể nhận traffic gấp đôi. Cần load test KMS-B và HSM partition ở mức failover peak. Không retry vô hạn hoặc fallback sang plaintext/local key khi KMS không sẵn sàng.
+When Region A goes down, Region B may absorb double traffic. Load-test KMS-B and HSM partitions at failover peak. Never retry indefinitely or fall back to plaintext/local keys when KMS is unavailable.
 
-## 16. Rotation cho multi-region KEK
+## 16. Rotation for Multi-Region KEKs
 
-Với KEK độc lập, rotation diễn ra riêng từng region nhưng cần giữ compatibility với envelope của cả hai vùng.
+With independent KEKs, rotation executes per region while maintaining envelope compatibility across both regions.
 
-Quy trình gợi ý:
+Recommended workflow:
 
-1. Tạo version mới của KEK-A và KEK-B theo cùng change plan hoặc lịch riêng đã duyệt.
-2. Cấu hình policy và replication/rewrap role cho version mới.
-3. New writes dùng KEK version mới tại từng vùng.
-4. Rewrap DEK cũ từ KEK version cũ sang version mới trong từng vùng; không cần re-encrypt payload nếu DEK vẫn an toàn.
-5. Cập nhật metadata key reference/version theo transaction.
-6. Test decrypt canary ở cả A và B.
-7. Kiểm tra consumer coverage và không còn wrapped DEK phụ thuộc version cũ trước khi retire.
-8. Giữ key version cũ ở decrypt-only trong thời hạn retention đã duyệt.
-9. Disable/destroy version cũ theo lifecycle và evidence policy.
+1. Provision new versions of KEK-A and KEK-B under the same change plan or separate approved schedules.
+2. Configure policies and replication/rewrap roles for the new versions.
+3. Direct new writes to the new KEK versions in each region.
+4. Rewrap legacy DEKs from old KEK versions to new versions within each region; payloads need no re-encryption if DEKs remain safe.
+5. Update key reference/version metadata transactionally.
+6. Run canary decrypt tests in both A and B.
+7. Verify consumer coverage and zero remaining wrapped DEKs on old versions before retirement.
+8. Retain old key versions as decrypt-only throughout approved retention.
+9. Disable/destroy old versions per lifecycle and evidence policies.
 
-Nếu provider hỗ trợ automatic rotation, cần xác minh cách key version được chọn cho encrypt/decrypt và tác động tới replica. Automatic rotation không tự rewrap mọi DEK bên ngoài KMS, không cập nhật metadata ứng dụng và không chứng minh mọi consumer đã chuyển.
+If the provider supports automatic rotation, verify how key versions are chosen for encrypt/decrypt and how replicas behave. Automatic rotation does not automatically rewrap external DEKs, update application metadata, or prove all consumers transitioned.
 
-## 17. Compromise và blast radius
+## 17. Compromise and Blast Radius
 
-Nếu dùng chung key material nhiều region, compromise một replica có thể làm lộ khả năng sử dụng material tương ứng ở các vùng khác. Với KEK độc lập, compromise KEK-A có thể được cô lập ở A nếu policy, data flow và DEK wrapping thực sự tách biệt.
+When sharing key material across regions, compromising one replica can expose usage of that material in peer regions. With independent KEKs, a KEK-A compromise can be contained in Region A if policies, data flows, and DEK wrapping are genuinely isolated.
 
-Khi nghi ngờ compromise:
+When compromise is suspected:
 
-- Revoke workload identity/session/grant liên quan.
-- Chặn operation theo incident policy và giữ audit evidence.
-- Xác định key material có bị export hay chỉ quyền sử dụng bị chiếm.
-- Nếu KEK-A bị compromise, không rewrap DEK bằng chính KEK-A như cách khắc phục; tạo KEK-A mới và đánh giá DEK/payload.
-- Nếu DEK bị compromise, rewrap bằng KEK mới là không đủ; cần tạo DEK mới và re-encrypt dữ liệu.
-- Kiểm tra replica, backup, wrapped DEK và audit ở cả hai vùng.
-- Không tự động promote key/backup cũ sang vùng khác nếu có thể mang compromise theo.
-- Thực hiện certificate revocation hoặc signing trust update nếu asymmetric key bị ảnh hưởng.
+- Revoke affected workload identities/sessions/grants.
+- Block operations per incident policy and preserve audit evidence.
+- Determine whether key material was exported or only usage rights were hijacked.
+- If KEK-A is compromised, never rewrap DEKs with KEK-A as remediation; create a fresh KEK-A and assess DEKs/payloads.
+- If a DEK is compromised, rewrapping with a new KEK is insufficient; generate a fresh DEK and re-encrypt data.
+- Inspect replicas, backups, wrapped DEKs, and audits across both regions.
+- Never automatically promote old keys/backups to the peer region if doing so propagates compromise.
+- Perform certificate revocation or signing trust updates if asymmetric keys are impacted.
 
-## 18. Backup và disaster recovery cho key
+## 18. Key Backup and Disaster Recovery
 
-Backup của KMS/HSM phụ thuộc provider và loại key. Một số dịch vụ quản lý durability/replication; một số HSM yêu cầu backup set và security domain; một số key import có quy trình riêng. Không được giả định mọi key có thể export hoặc restore bằng file.
+KMS/HSM backups depend on the provider and key class. Some services manage durability/replication internally; some HSMs require backup sets and security domains; imported keys follow specific workflows. Never assume every key can be file-exported or restored.
 
-Runbook phải chỉ rõ:
+Runbooks must specify:
 
-- Key class nào được backup, replicate hoặc không thể backup theo semantics dịch vụ.
-- Backup location, encryption boundary, retention và access control.
-- Security domain/quorum/custodian cần thiết cho HSM restore.
-- Cách phục hồi policy, grants, alias và key reference.
-- Cách xác minh fingerprint/public key hoặc test operation sau restore.
-- RTO/RPO thực tế và owner phê duyệt.
-- Cách giữ backup của key compromised ở trạng thái cô lập để forensic.
+- Which key classes are backed up, replicated, or non-backupable per service semantics.
+- Backup locations, encryption boundaries, retention, and access controls.
+- Security domain/quorum/custodians needed for HSM restores.
+- How policies, grants, aliases, and key references are restored.
+- How to verify fingerprints/public keys or test operations post-restore.
+- Realistic RTO/RPO and approving owners.
+- How backups of compromised keys are quarantined for forensics.
 
-Multi-region replica không thay thế backup độc lập nếu thao tác xóa hoặc compromise có thể lan tới replica. Restore test phải chạy trong môi trường cô lập và không thay thế key production đang hoạt động.
+Multi-region replicas do not replace independent backups if deletions or compromises can propagate to replicas. Run restore tests in isolated environments without replacing live production keys.
 
-## 19. Audit và monitoring đa vùng
+## 19. Multi-Region Auditing and Monitoring
 
-Audit cần ghi được cả operation data plane lẫn thay đổi control plane tại từng vùng.
+Audits must capture both data-plane operations and control-plane changes in each region.
 
-Các event quan trọng:
+Critical events:
 
 - `GenerateDataKey`, `Encrypt`, `Decrypt`, `ReEncrypt`, `WrapKey`, `UnwrapKey`.
 - `CreateKey`, `ReplicateKey`, `RotateKey`, `DisableKey`, `ScheduleDeletion`.
 - Policy/grant/alias/role changes.
-- Failover/failback, region health và KMS endpoint switch.
-- Access denied, throttling, latency và quota exhaustion.
-- Restore/backup ceremony, quorum event và break-glass use.
-- Rewrap progress, envelope coverage và key version migration.
+- Failover/failback, regional health, and KMS endpoint switches.
+- Access denials, throttling, latency, and quota exhaustion.
+- Restore/backup ceremonies, quorum events, and break-glass usage.
+- Rewrap progress, envelope coverage, and key version migrations.
 
-Gửi audit tới destination độc lập với region đang phục vụ, bảo vệ integrity và retention. Mỗi event nên có actor, action, key ID/version, region, request ID, result và timestamp. Không log plaintext DEK, raw key, password, PIN hoặc payload.
+Ship audits to a destination independent of the serving region, with integrity protection and retention. Each event should carry actor, action, key ID/version, region, request ID, outcome, and timestamp. Never log plaintext DEKs, raw keys, passwords, PINs, or payloads.
 
-Monitoring cần phát hiện một vùng không phát event, event ingest trễ, key policy drift, replica/version drift và wrapped DEK coverage thấp. Không coi dashboard trống là “không có sự cố” nếu audit pipeline đang mất kết nối.
+Monitoring must detect a region ceasing to emit events, delayed event ingestion, key policy drift, replica/version drift, and low wrapped DEK coverage. Never treat an empty dashboard as "no incidents" if the audit pipeline is disconnected.
 
-## 20. Quy trình failover chi tiết
+## 20. Detailed Failover Procedure
 
-### 20.1. Trước failover
+### 20.1. Pre-Failover
 
-- Xác minh Region B có KEK enabled và policy đúng.
-- Xác minh workload identity B còn hiệu lực và có quyền trên KEK-B.
-- Kiểm tra database replica lag và số record đã đạt trạng thái `REPLICATED`.
-- Kiểm tra tỷ lệ record có `wrapped_dek_b` và key reference hợp lệ.
-- Kiểm tra KMS-B quota, latency và HSM capacity ở failover load.
-- Xác minh audit pipeline B hoạt động.
-- Xác định owner/approver và tiêu chí chuyển traffic.
+- Verify Region B has KEKs enabled and policies accurate.
+- Verify Region B workload identities are valid and authorized on KEK-B.
+- Check database replica lag and count of records in `REPLICATED` state.
+- Check percentage of records carrying `wrapped_dek_b` and valid key references.
+- Check KMS-B quotas, latency, and HSM capacity for failover peak load.
+- Verify Region B's audit pipeline is operational.
+- Confirm owners/approvers and traffic-shift criteria.
 
-### 20.2. Trong failover
+### 20.2. During Failover
 
-1. Ghi incident ID và thời điểm quyết định.
-2. Fence Region A để tránh split-brain hoặc concurrent writer ngoài kế hoạch.
-3. Chuyển traffic theo routing policy.
-4. Dùng endpoint và workload identity B.
-5. Decrypt canary record bằng wrapped DEK-B và xác minh AEAD tag/AAD.
-6. Kiểm tra read/write test, audit event và business invariant.
-7. Mở traffic theo từng bước và theo dõi RPO, error rate, latency, KMS quota.
+1. Record incident ID and decision timestamp.
+2. Fence Region A to prevent split-brain or unintended concurrent writers.
+3. Shift traffic per routing policy.
+4. Use Region B endpoints and workload identities.
+5. Decrypt a canary record using `wrapped_dek_b` and verify AEAD tag/AAD.
+6. Verify test reads/writes, audit events, and business invariants.
+7. Ramp traffic in stages while monitoring RPO, error rates, latency, and KMS quotas.
 
-### 20.3. Sau failover
+### 20.3. Post-Failover
 
-- Xác định record chưa replicate và xử lý theo RPO/business recovery.
-- Không gọi KMS-A khi region còn bị cô lập.
-- Tiếp tục write bằng KEK-B/version đang active.
-- Theo dõi envelope metadata và không tạo record chỉ có envelope A trong trạng thái DR-ready.
-- Cập nhật incident timeline, key usage và audit.
+- Identify unreplicated records and handle per RPO/business recovery.
+- Never call KMS-A while Region A remains isolated.
+- Continue writing using active KEK-B/version.
+- Monitor envelope metadata and avoid marking A-only envelope records as DR-ready.
+- Update incident timeline, key usage, and audits.
 
-## 21. Quy trình failback
+## 21. Failback Procedure
 
-Failback cần được xem là một migration có kiểm soát. Khi Region A phục hồi:
+Failback must be treated as a controlled migration. Once Region A recovers:
 
-1. Xác minh hạ tầng, KMS-A, KEK-A, policy, identity và audit đã sạch/healthy.
-2. Kiểm tra Region A có key version mới nhất và policy/grant không drift.
-3. Replicate dữ liệu phát sinh tại B về A theo database consistency protocol.
-4. Với record mới chỉ có wrapped DEK-B, tạo wrapped DEK-A trước khi A được phép đọc.
-5. Xác minh mọi record được đánh dấu DR-ready có envelope A hợp lệ.
-6. Chạy decrypt canary ở A và kiểm tra audit.
-7. Chuyển traffic theo canary, tránh hai vùng cùng ghi ngoài ownership policy.
-8. Theo dõi lỗi, latency và key version usage.
-9. Chỉ retire temporary routing/config sau khi failback hoàn tất.
+1. Verify infrastructure, KMS-A, KEK-A, policies, identities, and audits are clean/healthy.
+2. Confirm Region A has the latest key versions and zero policy/grant drift.
+3. Replicate data created in B back to A per database consistency protocols.
+4. For new records holding only `wrapped_dek_b`, create `wrapped_dek_a` before A is allowed to read them.
+5. Verify all DR-ready records possess valid Region A envelopes.
+6. Run canary decrypts in A and verify audits.
+7. Shift traffic via canary without allowing dual-region writes outside ownership policy.
+8. Monitor errors, latency, and key version usage.
+9. Retire temporary routing/config only after failback completes.
 
-Không failback chỉ vì Region A trả health check xanh. Cần xác minh key, policy, data, identity và audit đều đồng bộ.
+Never fail back solely because Region A passes a basic health check. Verify keys, policies, data, identities, and audits are synchronized.
 
-## 22. Xử lý record thiếu wrapped DEK ở vùng đích
+## 22. Handling Records Missing Target-Region Wrapped DEKs
 
-Nếu record có ciphertext và wrapped DEK-A nhưng thiếu wrapped DEK-B, Region B không thể tự giải mã bằng KEK-B. Các lựa chọn:
+If a record holds ciphertext and `wrapped_dek_a` yet lacks `wrapped_dek_b`, Region B cannot decrypt it with KEK-B. Options:
 
-- **Rewrap trước failover:** background job sử dụng KEK-A để unwrap DEK và KEK-B để wrap lại, sau đó commit envelope B.
-- **Dual-wrap khi ghi:** mọi record mới chỉ được đánh dấu replicate-complete sau khi có cả hai envelope.
-- **On-demand migration:** chỉ dùng khi Region A còn khả dụng và dữ liệu có thể được xử lý theo policy; không phù hợp làm giả định cho outage A.
-- **Không replicate record đó:** nếu residency hoặc policy cấm dual envelope, giữ record ở vùng gốc và chấp nhận recovery scope hạn chế.
+- **Pre-failover rewrap:** a background job uses KEK-A to unwrap the DEK and KEK-B to wrap it, committing envelope B.
+- **Dual-wrap on write:** new records are marked replicate-complete only after both envelopes exist.
+- **On-demand migration:** usable only while Region A remains available and policy allows; invalid as a Region A outage assumption.
+- **Skip replicating that record:** if residency or policy forbids dual envelopes, keep the record in its home region and accept bounded recovery scope.
 
-Không có giải pháp nào tự động khôi phục khả năng decrypt nếu cả KEK-A lẫn mọi backup/envelope phù hợp đều mất. Phải đưa data loss/availability limitation vào risk acceptance và business continuity plan.
+Nothing can automatically recover decryptability if KEK-A and all valid backups/envelopes are lost. Capture such data loss/availability constraints in risk acceptances and business continuity plans.
 
-## 23. Quản lý alias và key reference
+## 23. Managing Aliases and Key References
 
-Alias thuận tiện cho deployment nhưng không nên là định danh duy nhất trong ciphertext metadata. Alias có thể được chuyển sang version hoặc key khác.
+Aliases are convenient for deployment, yet must not serve as the sole identifier inside ciphertext metadata. Aliases can be repointed to different versions or keys.
 
-Khuyến nghị:
+Recommendations:
 
-- Lưu immutable key ID và version trong envelope metadata.
-- Lưu alias như metadata tiện tra cứu, không thay thế key ID.
-- Mỗi region có alias namespace rõ, ví dụ `orders-kek-active-a` và `orders-kek-active-b`.
-- Giới hạn ai được cập nhật alias target.
-- Audit mọi thay đổi alias và kiểm tra drift giữa inventory với KMS.
-- Rotation update alias sau khi version mới được test.
-- Không dùng alias của Region A trong workload Region B nếu không có explicit mapping.
+- Store immutable key IDs and versions in envelope metadata.
+- Store aliases as lookup convenience metadata only, not replacing key IDs.
+- Give each region an explicit alias namespace, e.g., `orders-kek-active-a` and `orders-kek-active-b`.
+- Restrict who can update alias targets.
+- Audit all alias changes and check for drift between inventory and KMS.
+- Update aliases during rotation only after testing the new version.
+- Never use a Region A alias from a Region B workload without an explicit mapping.
 
-## 24. Signing key và asymmetric operation trong multi-region
+## 24. Signing Keys and Asymmetric Operations in Multi-Region
 
-Không nên mặc nhiên áp thiết kế dual-wrapped DEK cho signing key. Với signing:
+Do not blindly apply dual-wrapped DEK designs to signing keys. For signing:
 
-- Nếu hai vùng dùng cùng private signing key, compromise một vùng có thể ảnh hưởng trust ở cả hai.
-- Nếu dùng signing key độc lập theo vùng, consumer cần trust public key/certificate của cả hai issuer/key identity.
-- Signature verification phải xác định đúng key ID, certificate, algorithm và timestamp.
-- Certificate chain, revocation và key usage phải được phân phối tới consumer trước failover.
-- CA root/private key nên có governance và HSM ceremony riêng; không nhân bản theo luồng data KEK thông thường.
-- Nếu chữ ký cần một global identity, có thể dùng central signing service hoặc HSM cluster được thiết kế riêng, nhưng đây là dependency availability phải được xử lý trong threat model.
+- If both regions share the same private signing key, compromising one region undermines trust in both.
+- If using independent regional signing keys, consumers must trust the public keys/certificates of both issuers/key identities.
+- Signature verification must resolve the right key ID, certificate, algorithm, and timestamp.
+- Certificate chains, revocation data, and key usage must be distributed to consumers before failover.
+- CA root/private keys require dedicated governance and HSM ceremonies; do not replicate them via standard data-KEK flows.
+- If signatures require one global identity, a central signing service or dedicated HSM cluster can be used, introducing a central availability dependency that the threat model must address.
 
-Chọn mô hình theo ý nghĩa identity, non-repudiation, certificate policy và khả năng consumer xác minh nhiều public key. Không để failover làm thay đổi signer identity mà consumer không nhận biết.
+Choose based on identity semantics, non-repudiation, certificate policy, and consumer ability to verify multiple public keys. Never let failover silently switch signer identity without consumer awareness.
 
-## 25. Thử nghiệm failover và chaos testing
+## 25. Failover and Chaos Testing
 
-Test multi-region cần chứng minh cả đường thành công lẫn các điều kiện phải fail closed.
+Multi-region testing must prove both happy paths and fail-closed conditions.
 
-| Test | Kịch bản | Kết quả mong đợi |
+| Test | Scenario | Expected Result |
 |---|---|---|
-| Region outage | KMS-A và application A không khả dụng | B đọc được record có envelope B |
-| KMS-B unavailable | B không gọi được KMS | Decrypt/write nhạy cảm fail closed, alert được gửi |
-| Missing envelope | Record không có wrapped DEK-B | B từ chối có kiểm soát, không thử key khác |
-| Wrong key reference | Metadata trỏ nhầm KEK/version | Operation thất bại và được audit |
-| Context mismatch | Tenant/object AAD không khớp | AEAD validation thất bại, không trả plaintext |
-| Policy drift | B mất quyền hoặc có grant thừa | Readiness check phát hiện trước cutover |
-| Replication lag | Ciphertext tới trước envelope | Record chưa được đánh dấu DR-ready |
-| Quota exhaustion | Failover traffic vượt quota KMS-B | Backpressure/alert, không fallback plaintext |
-| Key rotation | KEK-B đổi version trong lúc B active | Old envelopes vẫn đọc được; new writes dùng version mới |
-| Compromise | KEK-A bị nghi lộ | A bị isolate/rotate; B không promote material compromised |
-| Audit outage | Event sink không khả dụng | Buffer/alert theo policy; không mất dấu operation âm thầm |
-| Failback | A phục hồi sau thời gian B active | A nhận data và envelope mới trước khi nhận traffic |
+| Region outage | KMS-A and Application A unavailable | B reads records carrying envelope B |
+| KMS-B unavailable | B cannot reach KMS | Sensitive decrypt/write fails closed; alerts fire |
+| Missing envelope | Record lacks `wrapped_dek_b` | B fails cleanly without trying other keys |
+| Wrong key reference | Metadata points to wrong KEK/version | Operation fails and is audited |
+| Context mismatch | Tenant/object AAD mismatch | AEAD validation fails; no plaintext returned |
+| Policy drift | B lacks permission or holds extra grants | Readiness check catches before cutover |
+| Replication lag | Ciphertext arrives before envelope | Record not marked DR-ready |
+| Quota exhaustion | Failover traffic exceeds KMS-B quotas | Backpressure/alerts; no plaintext fallback |
+| Key rotation | KEK-B rotates version while B is active | Old envelopes remain readable; new writes use new version |
+| Compromise | KEK-A suspected exposed | A isolated/rotated; B never promotes compromised material |
+| Audit outage | Event sink unavailable | Buffers/alerts per policy; no silent loss |
+| Failback | A recovers after B was active | A receives new data and envelopes before serving traffic |
 
-Chaos test phải dùng test keys, test data và môi trường có approval. Không disable hoặc xóa production KEK để mô phỏng outage. Test phải ghi rõ fault injection, expected behavior, stop condition và recovery owner.
+Chaos tests must use test keys, test data, and approved environments. Never disable or delete production KEKs to simulate an outage. Tests must document fault injections, expected behaviors, stop conditions, and recovery owners.
 
-## 26. Metrics và readiness gate
+## 26. Metrics and Readiness Gates
 
-Các metric cần theo dõi theo từng region:
+Metrics to monitor per region:
 
-- KMS operation success/deny/error/throttle rate.
-- KMS latency p50/p95/p99 và quota utilization.
-- Key state, key version và policy drift.
-- Wrapped DEK coverage theo region và key version.
-- Replication lag của ciphertext và envelope metadata.
-- Số record `REPLICATED` nhưng thiếu envelope đích (mục tiêu bằng 0).
-- Failover/failback duration so với RTO.
-- Data loss/replication gap so với RPO.
-- Audit ingestion delay và event coverage.
-- Rotation progress và số consumer còn dùng version cũ.
+- KMS operation success/deny/error/throttle rates.
+- KMS latency p50/p95/p99 and quota utilization.
+- Key states, key versions, and policy drift.
+- Wrapped DEK coverage by region and key version.
+- Replication lag of ciphertext and envelope metadata.
+- Count of `REPLICATED` records missing target envelopes (target: 0).
+- Failover/failback duration versus RTO.
+- Data loss/replication gap versus RPO.
+- Audit ingestion delay and event coverage.
+- Rotation progress and counts of consumers still using prior versions.
 
-Readiness gate trước khi cho phép failover tự động:
+Readiness gates before permitting automated failover:
 
-- KEK vùng đích enabled và policy đã kiểm thử.
-- Workload identity vùng đích hoạt động.
-- Wrapped DEK coverage đạt ngưỡng yêu cầu cho dataset critical.
-- Database replica lag trong RPO.
-- KMS quota đủ failover peak.
-- Audit pipeline và alerting hoạt động.
-- Canary decrypt và business health check PASS.
+- Target-region KEKs enabled and policies tested.
+- Target-region workload identities operational.
+- Wrapped DEK coverage meets threshold for critical datasets.
+- Database replica lag within RPO.
+- KMS quotas sized for failover peak.
+- Audit pipelines and alerting operational.
+- Canary decrypt and business health checks PASS.
 
-Nếu một gate quan trọng không đạt, không tự chuyển traffic theo cơ chế “best effort” mà không thông báo giới hạn. Incident commander có thể quyết định degraded mode theo risk acceptance đã định nghĩa.
+If a critical gate fails, do not fail over on a "best effort" basis without surfacing limitations. The incident commander may authorize degraded mode per pre-defined risk acceptance.
 
-## 27. Cost và vận hành
+## 27. Cost and Operations
 
-Chi phí multi-region không chỉ gồm số key. Cần tính:
+Multi-region cost spans more than key counts. Account for:
 
-- KMS/HSM key versions và request volume ở mỗi region.
-- Thêm một lần wrap hoặc rewrap cho mỗi DEK nếu dual envelope.
-- Cross-region network và data transfer.
-- Audit storage, retention và SIEM ingestion.
-- Backup, restore drill, HSM partition và support.
-- Engineering effort cho metadata schema, migration, reconciliation và runbook.
-- Capacity dư cho failover peak, không chỉ traffic bình thường.
+- KMS/HSM key versions and request volumes per region.
+- One extra wrap or rewrap per DEK under dual envelopes.
+- Cross-region networking and data transfer.
+- Audit storage, retention, and SIEM ingestion.
+- Backups, restore drills, HSM partitions, and support.
+- Engineering effort for metadata schemas, migrations, reconciliation, and runbooks.
+- Headroom capacity for failover peaks, not merely steady-state traffic.
 
-Dual wrapping làm tăng KMS request và có thể tăng latency write. Có thể batch/reuse DEK theo data partition nếu threat model cho phép, nhưng reuse quá rộng tăng blast radius và yêu cầu nonce discipline. Đừng tối ưu chi phí bằng cách dùng một KEK global cho mọi tenant/region nếu điều đó phá vỡ isolation requirement.
+Dual wrapping increases KMS requests and can raise write latency. DEKs can be batched/reused per data partition if threat models allow, though overly broad reuse increases blast radius and demands strict nonce discipline. Never optimize cost by sharing one global KEK across all tenants/regions if doing so breaks isolation requirements.
 
-## 28. Phương án thay thế và khi nào chọn
+## 28. Alternatives and When to Choose Them
 
-| Phương án | Phù hợp khi | Hạn chế |
+| Approach | Suitable When | Limitations |
 |---|---|---|
-| Provider multi-region key cùng material | Cần cross-region decrypt đơn giản và provider bảo đảm semantics | Shared blast radius, residency và policy nuances |
-| Regional KEK độc lập + dual wrapping | Cần isolation và failover không phụ thuộc source region | Thêm KMS calls, metadata và consistency logic |
-| Regional KEK + rewrap trước DR | Dữ liệu có thể migrate trước, không cần dual wrap mọi write | Source region phải còn khả dụng trong quá trình rewrap |
-| Regional isolation, không cross-region decrypt | Có yêu cầu residency/sovereignty nghiêm ngặt | DR chỉ có thể phục hồi trong boundary được phép |
-| Central signing service | Cần một signer identity chung cho nhiều region | Tạo dependency trung tâm và yêu cầu HA riêng |
+| Provider multi-region key with shared material | Simple cross-region decrypt needed and provider guarantees semantics | Shared blast radius, residency, and policy nuances |
+| Independent regional KEKs + dual wrapping | Isolation needed and failover must not depend on source region | Extra KMS calls, metadata, and consistency logic |
+| Regional KEKs + pre-DR rewrap | Data can be migrated beforehand without dual-wrapping every write | Source region must remain available during rewrap |
+| Strict regional isolation, no cross-region decrypt | Strict residency/sovereignty requirements | DR limited to recovery inside permitted boundaries |
+| Central signing service | Single shared signer identity needed across regions | Central dependency requiring dedicated HA |
 
-Không có kiến trúc tốt nhất cho mọi hệ thống. Quyết định phụ thuộc data residency, threat model, provider capabilities, RTO/RPO, workload pattern, key type và chi phí vận hành.
+No single architecture suits every system. Decisions depend on data residency, threat model, provider capabilities, RTO/RPO, workload patterns, key types, and operational cost.
 
-## 29. Pseudo-configuration cho record envelope
+## 29. Pseudo-Configuration for Record Envelopes
 
 ```yaml
 record_encryption:
@@ -606,9 +606,9 @@ record_encryption:
     memory_lifetime: minimum_required
 ```
 
-Đây là schema minh họa cho ứng dụng, không phải cấu hình KMS có thể import. `kek_ref` trong production metadata cần được resolve tới immutable key ID/version và region, không chỉ alias.
+This is an illustrative application schema, not importable KMS configuration. `kek_ref` in production metadata must resolve to immutable key ID/version and region, not aliases alone.
 
-## 30. Pseudocode đọc dữ liệu tại region đích
+## 30. Pseudocode for Reading Data in the Target Region
 
 ```java
 // Pseudocode: interfaces and provider calls are intentionally abstract.
@@ -638,15 +638,15 @@ try {
 }
 ```
 
-Pseudocode chỉ mô tả luồng. Implementation thực tế cần bảo đảm AAD được dựng từ metadata đã xác minh, kiểm tra tag trước khi trả plaintext, xử lý exception và xóa mọi bản sao DEK có thể kiểm soát. Không ghi DEK hoặc plaintext ra log. Việc xóa byte array trong managed runtime chỉ là best-effort vì provider/JVM có thể tạo bản sao nội bộ.
+Pseudocode illustrates flow only. Actual implementations must build AAD from verified metadata, verify tags before returning plaintext, handle exceptions, and clear all controllable DEK copies. Never log DEKs or plaintext. Zeroing byte arrays in managed runtimes is best-effort because providers/JVMs may retain internal copies.
 
-## 31. RACI và quyền phê duyệt
+## 31. RACI and Approval Authority
 
-| Hoạt động | Service owner | Key admin | Security | Data owner | Recovery operator |
+| Activity | Service Owner | Key Admin | Security | Data Owner | Recovery Operator |
 |---|---|---|---|---|---|
-| Chọn kiến trúc multi-region | A/R | C | C | C | I |
+| Choose multi-region architecture | A/R | C | C | C | I |
 | Provision KEK | C | R | A | I | I |
-| Cấp workload permission | R | R | A | C | I |
+| Grant workload permissions | R | R | A | C | I |
 | Dual-wrap/rewrap workflow | R | R | C | A | I |
 | Failover | R | C | A/C | C | R |
 | Rotation | R | R | A/C | C | I |
@@ -654,71 +654,71 @@ Pseudocode chỉ mô tả luồng. Implementation thực tế cần bảo đảm
 | Destroy/retire key | C | R | A | A/C | I |
 | Audit review | C | C | A/R | I | I |
 
-RACI chỉ là ví dụ; tổ chức phải xác định người Accountable duy nhất cho từng quyết định và approval path cho emergency. Không để một principal có thể tự tạo key, tự cấp quyền, tự dùng key và xóa audit evidence.
+RACI is illustrative; organizations must establish a single Accountable person per decision and emergency approval paths. Never let one principal create keys, grant permissions, use keys, and delete audit evidence.
 
-## 32. Lỗi thường gặp trong thiết kế multi-region key
+## 32. Common Pitfalls in Multi-Region Key Design
 
-- **Chỉ replicate database:** ciphertext tới vùng đích nhưng wrapped DEK không dùng được.
-- **Cho rằng multi-region key đồng nghĩa mọi metadata đồng bộ:** policy, grant, alias và audit có semantics riêng.
-- **Dùng chung material mà không đánh giá blast radius:** compromise một vùng ảnh hưởng toàn hệ thống.
-- **Dùng KEK độc lập nhưng không dual-wrap:** failover cần source region để rewrap.
-- **Ghi nhận replicated quá sớm:** ciphertext và envelope chưa commit đồng bộ.
-- **Dùng alias làm key identity:** alias đổi target có thể làm decrypt sai key/version.
-- **Không test quota vùng đích:** failover traffic gây throttling và outage mới.
-- **Bỏ qua residency:** plaintext DEK hoặc wrapped envelope vượt biên giới không được phép.
-- **Dùng cùng key cho data encryption và signing:** purpose separation và blast radius bị phá vỡ.
-- **Không có failback plan:** vùng cũ phục hồi nhưng key version/policy/data bị drift.
-- **Không giữ old key version cho decrypt:** dữ liệu cũ không đọc được sau rotation.
-- **Tự động fallback sang key khác:** có thể che corruption hoặc context mismatch.
-- **Không có audit độc lập:** outage vùng chính làm mất cả bằng chứng vận hành.
-- **Coi replica là backup:** xóa/compromise có thể lan sang replica.
-- **Không diễn tập:** RTO/RPO chỉ là giả định trên tài liệu.
+- **Replicating only the database:** ciphertext reaches the target region, yet wrapped DEKs are unusable.
+- **Assuming multi-region keys sync all metadata automatically:** policies, grants, aliases, and audits have distinct semantics.
+- **Sharing material without assessing blast radius:** compromising one region impacts the whole system.
+- **Using independent KEKs without dual wrapping:** failover requires the source region to rewrap.
+- **Marking replicated too early:** ciphertext and envelopes have not committed together.
+- **Using aliases as key identities:** repointing aliases can cause decryption with the wrong key/version.
+- **Not load-testing target-region quotas:** failover traffic triggers throttling and secondary outages.
+- **Ignoring residency:** plaintext DEKs or wrapped envelopes cross prohibited borders.
+- **Sharing one key for data encryption and signing:** breaks purpose separation and blast-radius boundaries.
+- **Lacking a failback plan:** the old region recovers with drifted key versions/policies/data.
+- **Not retaining old key versions for decrypt:** historical data becomes unreadable post-rotation.
+- **Automatically falling back to another key:** can mask corruption or context mismatches.
+- **Lacking independent audits:** a primary-region outage wipes out operational evidence too.
+- **Treating replicas as backups:** deletions/compromises can propagate to replicas.
+- **Never rehearsing:** RTO/RPO remain paper assumptions only.
 
-## 33. Checklist triển khai
+## 33. Deployment Checklist
 
-- [ ] RTO/RPO và data residency được data owner/business owner phê duyệt.
-- [ ] Đã chọn shared-material multi-region key hay regional KEK độc lập và ghi rõ trade-off.
-- [ ] Đã xác minh semantics thực tế của KMS/HSM: key material, replica, policy, grant, alias, rotation và deletion.
-- [ ] Mỗi key có purpose, owner, algorithm, region, version và lifecycle state.
-- [ ] KEK data, signing key, HMAC key và CA key được tách purpose.
-- [ ] Envelope metadata lưu immutable key ID/version và region.
-- [ ] Ciphertext, nonce, tag, AAD và wrapped DEK được commit nhất quán.
-- [ ] Record chỉ được đánh dấu DR-ready khi có envelope hợp lệ tại vùng đích.
-- [ ] Plaintext DEK không được persist/log; memory lifetime được giảm thiểu.
-- [ ] IAM, key policy, workload identity và network endpoint được cấu hình riêng theo vùng.
-- [ ] Cross-region wrap/rewrap được phê duyệt về residency và security boundary.
-- [ ] KMS quota/latency đủ cho failover peak.
-- [ ] Audit được gửi tới destination độc lập và có integrity/retention.
-- [ ] Rotation hỗ trợ rewrap và giữ key version cũ trong thời hạn cần thiết.
-- [ ] Compromise procedure phân biệt KEK compromise và DEK compromise.
-- [ ] Backup/restore, quorum và recovery credential được kiểm thử.
-- [ ] Failover/failback runbook có approval, fencing, canary và stop condition.
-- [ ] Negative tests bao gồm missing envelope, wrong key, wrong context và cross-region denial.
-- [ ] Chaos test dùng test keys/data và không phá hủy production key.
-- [ ] Metrics bao gồm envelope coverage, replication lag, key drift, KMS quota và audit delay.
-- [ ] RACI, owner và approval cho rotation, failover, restore, disable và destruction được ghi rõ.
+- [ ] RTO/RPO and data residency approved by data/business owners.
+- [ ] Choice between shared-material multi-region keys and independent regional KEKs documented with trade-offs.
+- [ ] Actual KMS/HSM semantics verified: key material, replicas, policies, grants, aliases, rotation, and deletion.
+- [ ] Each key has purpose, owner, algorithm, region, version, and lifecycle state.
+- [ ] Data KEKs, signing keys, HMAC keys, and CA keys separated by purpose.
+- [ ] Envelope metadata stores immutable key IDs/versions and regions.
+- [ ] Ciphertext, nonces, tags, AAD, and wrapped DEKs commit consistently.
+- [ ] Records marked DR-ready only when valid target-region envelopes exist.
+- [ ] Plaintext DEKs never persisted/logged; memory lifetime minimized.
+- [ ] IAM, key policies, workload identities, and network endpoints configured per region.
+- [ ] Cross-region wrap/rewrap approved for residency and security boundaries.
+- [ ] KMS quotas/latency sized for failover peak load.
+- [ ] Audits shipped to an independent destination with integrity and retention.
+- [ ] Rotation supports rewrapping and retains prior key versions as needed.
+- [ ] Compromise procedures distinguish KEK compromise from DEK compromise.
+- [ ] Backups/restores, quorum, and recovery credentials tested.
+- [ ] Failover/failback runbooks define approvals, fencing, canary, and stop conditions.
+- [ ] Negative tests cover missing envelopes, wrong keys, wrong contexts, and cross-region denials.
+- [ ] Chaos tests use test keys/data without disrupting production keys.
+- [ ] Metrics cover envelope coverage, replication lag, key drift, KMS quotas, and audit delay.
+- [ ] RACI, owners, and approvals documented for rotation, failover, restore, disablement, and destruction.
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-1. Multi-region key khác key replication và data replication như thế nào?
-2. Vì sao ciphertext được replicate chưa đủ để vùng đích đọc dữ liệu?
-3. Shared-material multi-region key có ưu điểm và rủi ro gì?
-4. KEK độc lập theo region giới hạn blast radius ra sao?
-5. Vì sao Orchid chọn regional KEK kết hợp dual-wrapped DEK?
-6. Dual wrapping ảnh hưởng latency, cost và residency như thế nào?
-7. Metadata nào cần lưu cùng ciphertext để giải mã đúng version?
-8. Vì sao phải commit ciphertext và wrapped DEK theo cùng durability rule?
-9. Active-active khác active-passive ở consistency và failover như thế nào?
-10. Region B xử lý record thiếu wrapped DEK-B ra sao?
-11. Vì sao KMS replica không tự bảo đảm policy/grant/identity đồng bộ?
-12. Data residency cần đánh giá những luồng dữ liệu nào ngoài ciphertext?
-13. IAM và key policy nên tách workload, replication, administrator và auditor thế nào?
-14. Rotation KEK khác rotation DEK ra sao?
-15. Khi KEK compromise, vì sao cần tạo KEK mới và đánh giá DEK/payload?
-16. Khi DEK compromise, vì sao rewrap không đủ?
-17. Signing key multi-region cần cân nhắc identity và trust như thế nào?
-18. Những readiness gate nào phải đạt trước khi failover?
-19. Failback cần xử lý record chỉ có envelope của vùng B ra sao?
-20. Những test nào chứng minh RTO/RPO và key readiness thực tế?
+1. How do multi-region keys differ from key replication and data replication?
+2. Why is replicating ciphertext alone insufficient for the target region to read data?
+3. What are the pros and risks of shared-material multi-region keys?
+4. How do independent regional KEKs limit blast radius?
+5. Why did Orchid choose regional KEKs combined with dual-wrapped DEKs?
+6. How does dual wrapping affect latency, cost, and residency?
+7. Which metadata must be stored beside ciphertext to decrypt with the right version?
+8. Why must ciphertext and wrapped DEKs commit under the same durability rule?
+9. How do active-active and active-passive differ in consistency and failover?
+10. How should Region B handle records missing `wrapped_dek_b`?
+11. Why do KMS replicas not guarantee policies/grants/identities are synchronized?
+12. Which data flows beyond ciphertext must data residency evaluate?
+13. How should IAM and key policies separate workloads, replication, administrators, and auditors?
+14. How does KEK rotation differ from DEK rotation?
+15. During a KEK compromise, why must a fresh KEK be created and DEKs/payloads assessed?
+16. During a DEK compromise, why is rewrapping insufficient?
+17. What identity and trust factors must multi-region signing keys consider?
+18. Which readiness gates must pass prior to failover?
+19. How must failback handle records holding only Region B envelopes?
+20. Which tests prove actual RTO/RPO and key readiness?
 
-Thiết kế multi-region key chỉ hoàn chỉnh khi key, wrapped DEK, policy, identity, dữ liệu, audit và quy trình vận hành cùng sẵn sàng ở vùng dự phòng. Orchid chọn KEK độc lập theo region và dual-wrapped DEK để cân bằng isolation với khả năng phục hồi; quyết định này chỉ đúng khi cross-region envelope được phép, consistency được bảo đảm và failover/failback được diễn tập. Với mỗi hệ thống, cần chọn kiến trúc theo residency, blast radius, provider semantics và RTO/RPO đã được đo kiểm, không dựa vào nhãn “multi-region” của riêng KMS.
+Multi-region key design is complete only when keys, wrapped DEKs, policies, identities, data, audits, and operational workflows are all ready in the standby region. Orchid chose independent regional KEKs and dual-wrapped DEKs to balance isolation against recoverability; that decision holds only when cross-region envelopes are permitted, consistency is guaranteed, and failover/failback are rehearsed. For every system, select architecture from residency, blast radius, provider semantics, and measured RTO/RPO—never from a KMS "multi-region" label alone.

@@ -1,350 +1,350 @@
-# CSRF, clickjacking, XSS và chính sách nội dung
+# CSRF, Clickjacking, XSS, and Content Security Policy
 
-Trang đăng nhập và trang quản lý danh tính là những bề mặt mà người dùng thường nhập mật khẩu, đăng ký MFA hoặc xác nhận thay đổi nhạy cảm. Một trình duyệt đã có session cũng có thể tự gửi cookie khi đi tới các endpoint liên quan. Vì vậy, bảo vệ Keycloak trên trình duyệt cần xem xét đồng thời CSRF, clickjacking, XSS và cách trình duyệt thực thi các security header.
+Login and identity management pages are surfaces where users routinely enter passwords, enroll MFA, or confirm sensitive changes. A browser holding an active session may also automatically attach cookies when visiting related endpoints. Protecting Keycloak in the browser therefore requires addressing CSRF, clickjacking, XSS, and how browsers enforce security headers together.
 
-Bài học thuộc chương **Bảo vệ sản xuất**, tập trung vào các luồng của Keycloak, theme tùy chỉnh và ứng dụng tích hợp OIDC/SAML. Các nguyên tắc áp dụng cho mọi nền tảng ứng dụng, không phụ thuộc ngôn ngữ hoặc framework.
+This lesson belongs to the **Production Hardening** chapter and focuses on Keycloak flows, custom themes, and applications integrating via OIDC/SAML. The principles apply across all application platforms, independent of language or framework.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt hành vi mà CSRF, clickjacking và XSS khai thác.
-- Xác định vai trò của state, nonce, PKCE, cookie và các cơ chế chống giả mạo request.
-- Đọc CSP mà không nhầm `frame-src` với `frame-ancestors`.
-- Bảo vệ theme, nội dung tùy biến và trang quản trị khỏi XSS.
-- Thay đổi security header có kiểm thử để không làm hỏng OIDC, SAML hoặc chức năng iframe hợp lệ.
+- Distinguish the behaviors exploited by CSRF, clickjacking, and XSS.
+- Identify the roles of `state`, `nonce`, PKCE, cookies, and request anti-forgery mechanisms.
+- Read CSP without confusing `frame-src` and `frame-ancestors`.
+- Protect themes, custom content, and admin pages against XSS.
+- Modify security headers with testing so OIDC, SAML, or legitimate iframe functionality does not break.
 
-## 1. Ba loại tấn công, ba điều kiện khác nhau
+## 1. Three Attack Classes, Three Different Conditions
 
-| Loại | Điều kiện thường bị khai thác | Hậu quả điển hình | Lớp phòng vệ chính |
+| Type | Typically exploited condition | Typical consequence | Primary defense layer |
 |---|---|---|---|
-| CSRF | Trình duyệt gửi một request mang trạng thái xác thực mà người dùng không có chủ đích thực hiện | Thao tác tài khoản hoặc hành động trái ý người dùng | Ràng buộc request với phiên/flow, token chống CSRF, kiểm tra ngữ cảnh, SameSite phù hợp |
-| Clickjacking | Trang nhạy cảm được nhúng và che phủ trong giao diện do bên khác điều khiển | Người dùng nhấp hoặc nhập vào mục tiêu mà họ không nhận biết đúng | CSP `frame-ancestors`, X-Frame-Options khi phù hợp, thiết kế không nhúng trang nhạy cảm |
-| XSS | Dữ liệu không đáng tin trở thành mã chạy trong origin đáng tin | Đọc dữ liệu, thao tác dưới phiên hiện tại, chiếm luồng đăng nhập | Encoding theo ngữ cảnh, API DOM an toàn, kiểm soát theme/dependency và CSP |
+| CSRF | Browser sends an authenticated request the user did not intend to perform | Unintended account actions or state changes | Binding requests to session/flow, anti-CSRF tokens, context checks, appropriate `SameSite` |
+| Clickjacking | Sensitive page is embedded and overlaid inside UI controlled by another party | User clicks or types into a target they do not accurately perceive | CSP `frame-ancestors`, `X-Frame-Options` where appropriate, not embedding sensitive pages |
+| XSS | Untrusted data executes as code inside a trusted origin | Reading data, acting under current session, hijacking login flow | Context-aware encoding, safe DOM APIs, theme/dependency control, and CSP |
 
-Một lớp không thay thế toàn bộ lớp khác. Chặn iframe không tự ngăn CSRF. Một anti-CSRF token có thể không bảo vệ được trang đã bị XSS vì mã độc chạy cùng origin có thể đọc hoặc sử dụng những dữ liệu mà trang hợp lệ được dùng.
+One layer does not fully replace another. Blocking iframes does not automatically prevent CSRF. An anti-CSRF token may not protect a page compromised by XSS because malicious code running in the same origin can read or reuse what the legitimate page can access.
 
-## 2. Xác định origin và bề mặt nhạy cảm
+## 2. Identify Origins and Sensitive Surfaces
 
-Origin trình duyệt gồm scheme, hostname và port. Hai trang khác path nhưng cùng ba thành phần này thường có cùng origin; hai subdomain khác nhau là hai origin khác nhau.
+A browser origin consists of scheme, hostname, and port. Two pages with different paths sharing those three components typically share an origin; two different subdomains are two different origins.
 
-Cần phân biệt origin với site trong chính sách cookie. Hai subdomain có thể khác origin nhưng vẫn được coi là cùng site theo quy tắc trình duyệt. Vì vậy, một subdomain ít được bảo vệ không được xem là vô hại chỉ vì không phải hostname đăng nhập.
+Distinguish origin from site in cookie policies. Two subdomains can be different origins yet still be treated as same-site under browser rules. Consequently, a poorly protected subdomain must not be considered harmless simply because it is not the login hostname.
 
-Bề mặt cần xem xét trong hệ thống Keycloak gồm:
+Surfaces to examine in a Keycloak system include:
 
-- Trang đăng nhập, đăng ký, reset mật khẩu và xác minh email.
-- Các bước required action, đăng ký/xóa yếu tố xác thực và thao tác tài khoản.
-- Account Console và Admin Console.
-- Luồng identity brokering, liên kết tài khoản và đăng nhập liên kết.
-- Theme tùy chỉnh, thông điệp bản địa hóa, trường hồ sơ và nội dung từ provider.
-- Callback OIDC, SAML và trang ứng dụng xử lý phiên sau đăng nhập.
+- Login, registration, password reset, and email verification pages.
+- Required-action steps, enrolling/removing authenticators, and account actions.
+- Account Console and Admin Console.
+- Identity brokering, account linking, and federated login flows.
+- Custom themes, localized messages, profile fields, and provider-supplied content.
+- OIDC/SAML callbacks and application pages handling post-login sessions.
 
-Không chỉ kiểm tra trang login đầu tiên. Một trường hồ sơ hiển thị an toàn ở Account Console nhưng bị đưa vào HTML thô trong theme email hoặc trang quản trị tùy chỉnh vẫn cần được xử lý.
+Do not inspect only the initial login page. A profile field rendered safely in the Account Console yet interpolated into raw HTML in an email theme or custom admin page still needs proper handling.
 
-## 3. CSRF: trình duyệt mang trạng thái xác thực tới một request
+## 3. CSRF: The Browser Carries Authenticated State into a Request
 
-Một website khác có thể khiến trình duyệt gửi request tới hệ thống danh tính. Tùy loại request, cookie và chính sách trình duyệt, request có thể mang trạng thái mà nạn nhân đang có.
+Another website can cause a browser to send requests to the identity system. Depending on request type, cookies, and browser policy, that request may carry the victim's active session state.
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt đã có phiên
-    participant BAD as Trang do bên khác điều khiển
-    participant KC as Endpoint nhạy cảm
-    U->>BAD: Mở trang
-    BAD-->>U: Nội dung kích hoạt request
-    U->>KC: Request có thể mang cookie theo chính sách trình duyệt
-    Note over KC: Phải xác minh request thuộc đúng phiên và đúng flow
-    Note over KC: Cookie tồn tại chưa chứng minh ý chí thực hiện thao tác
+    participant U as Browser with active session
+    participant BAD as Third-party controlled page
+    participant KC as Sensitive endpoint
+    U->>BAD: Open page
+    BAD-->>U: Content triggering request
+    U->>KC: Request may carry cookies per browser policy
+    Note over KC: Must verify request belongs to exact session and flow
+    Note over KC: Cookie presence does not prove intent to perform action
 ```
 
-Keycloak có các cơ chế bảo vệ trong những flow được sản phẩm triển khai. Khi mở rộng theme, provider hoặc luồng xác thực, phải giữ nguyên các ràng buộc mà flow cần, thay vì chỉ sao chép phần giao diện nhìn thấy.
+Keycloak includes protections in flows implemented by the product. When extending themes, providers, or authentication flows, preserve the bindings required by the flow rather than copying only the visible UI.
 
-### Những nguyên tắc cần giữ
+### Principles to Preserve
 
-- Không thực hiện thay đổi nhạy cảm chỉ vì một request đọc thông thường đã tới endpoint.
-- Không loại bỏ trường ẩn, tham số flow hoặc cơ chế ràng buộc phiên mà form gốc cần.
-- Không tạo endpoint mở rộng nhận lệnh thay đổi rồi chỉ kiểm tra “đã có cookie”.
-- Không bỏ qua kiểm tra request/flow khi sửa lỗi tương thích.
-- Yêu cầu xác thực lại hoặc xác nhận phù hợp cho những thao tác đặc biệt nhạy cảm theo thiết kế.
+- Do not perform sensitive state changes just because a plain read request hit an endpoint.
+- Do not strip hidden fields, flow parameters, or session-binding mechanisms required by the original form.
+- Do not build an extension endpoint accepting state-changing commands while checking only "a cookie is present."
+- Do not bypass request/flow checks when troubleshooting compatibility errors.
+- Require re-authentication or appropriate confirmation for especially sensitive operations per design.
 
-Tên cookie, tham số và chi tiết kiểm tra phụ thuộc phiên bản/flow. Không hardcode cơ chế nội bộ dựa trên một mẫu quan sát ở phiên bản cũ rồi dùng nó thay cho API hoặc flow được hỗ trợ.
+Cookie names, parameters, and verification details depend on version/flow. Do not hardcode internal mechanisms observed in an older version as a substitute for supported APIs or flows.
 
-## 4. State, nonce và PKCE không phải cùng một công cụ
+## 4. State, Nonce, and PKCE Are Not the Same Tool
 
-Ứng dụng OIDC cũng phải bảo vệ phần flow thuộc trách nhiệm của mình.
+OIDC applications must also protect the portion of the flow under their responsibility.
 
-| Thành phần | Vai trò chính | Giới hạn cần nhớ |
+| Component | Primary role | Limitations to remember |
 |---|---|---|
-| `state` | Liên kết authorization response với giao dịch đăng nhập của ứng dụng và hỗ trợ chống giả mạo flow | Cần sinh, lưu, kiểm tra và ràng buộc đúng; một giá trị hằng không tạo bảo vệ hữu ích |
-| `nonce` | Liên kết ID token với yêu cầu/ngữ cảnh đăng nhập theo flow và kiểm tra việc phát lại liên quan | Không phải cơ chế chống CSRF tổng quát cho mọi API hoặc form |
-| PKCE | Ràng buộc việc đổi authorization code với bên giữ code verifier | Không làm redirect URI tùy ý hoặc callback có open redirect trở nên an toàn |
-| Anti-CSRF token của ứng dụng | Ràng buộc request thay đổi trạng thái với phiên/ngữ cảnh của ứng dụng | Không tự bảo vệ endpoint nằm ngoài phạm vi áp dụng hoặc trang đã bị XSS |
+| `state` | Binds the authorization response to the app's login transaction and helps prevent flow forgery | Must be generated, stored, validated, and bound properly; a constant value offers no useful protection |
+| `nonce` | Binds the ID token to the login request/context per flow and detects related replay | Not a general-purpose anti-CSRF mechanism for arbitrary APIs or forms |
+| PKCE | Binds authorization code exchange to the holder of the code verifier | Does not make arbitrary redirect URIs or callbacks with open redirects safe |
+| App anti-CSRF token | Binds state-changing requests to the app's session/context | Does not protect endpoints outside its scope or pages compromised by XSS |
 
-Tùy flow và thư viện, những cơ chế này được phối hợp theo yêu cầu giao thức. Nên dùng thư viện/giao thức được hỗ trợ và kiểm thử cả trường hợp response không thuộc một giao dịch đang chờ.
+Depending on flow and library, these mechanisms work together per protocol requirements. Use supported protocol libraries and test cases where a response does not belong to a pending transaction.
 
-### Login CSRF và liên kết tài khoản
+### Login CSRF and Account Linking
 
-Không chỉ các thao tác “đổi mật khẩu” mới liên quan đến CSRF. Một luồng đăng nhập hoặc liên kết identity provider sai có thể làm người dùng kết thúc trong một tài khoản không đúng dự định hoặc gắn sai danh tính.
+CSRF concerns are not limited to "change password" actions. A flawed login or identity-provider linking flow can leave a user logged into an unintended account or linked to the wrong identity.
 
-Với identity brokering và account linking, cần giữ các kiểm tra phiên, state và xác nhận danh tính mà flow yêu cầu. Không dùng một URL liên kết có thể gọi tự do từ bất kỳ ngữ cảnh nào để thực hiện thay đổi tài khoản.
+For identity brokering and account linking, preserve the session, state, and identity confirmation checks required by the flow. Never expose a linking URL callable freely from any context to modify accounts.
 
-Ứng dụng tạo phiên sau callback cũng cần kiểm tra đúng issuer, chữ ký, audience, thời gian và các điều kiện của flow; state không thay thế xác thực token.
+Applications creating sessions after callbacks must also verify issuer, signature, audience, timestamps, and flow conditions; `state` does not replace token validation.
 
-## 5. Cookie, SameSite và CORS hỗ trợ đến đâu?
+## 5. How Far Do Cookies, SameSite, and CORS Help?
 
-### Cookie
+### Cookies
 
-`Secure`, `HttpOnly`, `SameSite`, domain và path có vai trò khác nhau:
+`Secure`, `HttpOnly`, `SameSite`, domain, and path serve distinct roles:
 
-- `Secure` giới hạn việc gửi cookie theo kết nối bảo mật mà trình duyệt áp dụng.
-- `HttpOnly` ngăn JavaScript đọc trực tiếp cookie đó qua API thông thường.
-- `SameSite` ảnh hưởng việc gửi cookie trong các ngữ cảnh cross-site.
-- Domain/path ảnh hưởng phạm vi gửi cookie, nhưng không nên được xem như một ranh giới phân quyền hoàn chỉnh giữa các ứng dụng.
+- `Secure` restricts cookie transmission to secure connections as enforced by browsers.
+- `HttpOnly` prevents JavaScript from reading the cookie directly via standard APIs.
+- `SameSite` influences cookie transmission in cross-site contexts.
+- Domain/path affect cookie transmission scope, though they should not be treated as a complete authorization boundary between applications.
 
-Nếu XSS chạy trong origin nhạy cảm, `HttpOnly` vẫn không ngăn mã độc gửi thao tác mà trình duyệt tự mang cookie theo. Nó giảm một khả năng đánh cắp trực tiếp, không làm XSS mất tác động.
+If XSS runs inside a sensitive origin, `HttpOnly` still does not prevent malicious code from triggering requests to which the browser automatically attaches cookies. It reduces direct theft rather than eliminating XSS impact.
 
-Không sửa tùy tiện cookie của Keycloak tại proxy. Flow đăng nhập liên kết, callback và chức năng trình duyệt có thể phụ thuộc thuộc tính cookie phù hợp. Khi cần thay đổi, xác minh khả năng được hỗ trợ và kiểm thử các trình duyệt/flow trong phạm vi.
+Do not arbitrarily rewrite Keycloak cookies at the proxy. Federated login flows, callbacks, and browser features may depend on exact cookie attributes. When changes are needed, verify supported capabilities and test affected browsers/flows.
 
 ### SameSite
 
-SameSite là một lớp hữu ích nhưng không thay thế ràng buộc giao dịch. Các trình duyệt, phương thức request và flow có hành vi khác nhau. Những subdomain cùng site cũng có thể làm giả định “khác origin là cookie không được gửi” trở nên sai.
+`SameSite` is a useful layer, not a replacement for transaction binding. Browsers, request methods, and flows behave differently. Same-site subdomains can also invalidate the assumption that "a different origin means cookies will not be sent."
 
 ### CORS
 
-CORS chủ yếu điều khiển việc JavaScript ở origin khác được phép đọc response và các bước liên quan do trình duyệt thực thi. Nó không bảo đảm rằng mọi request gây tác động đều bị ngăn gửi đi.
+CORS primarily governs whether JavaScript on another origin can read responses and related browser-enforced steps. It does not guarantee that state-changing requests cannot be sent.
 
-Web Origins của Keycloak không phải chính sách chống CSRF tổng quát, không tự cấu hình CORS cho API nghiệp vụ và không ràng buộc một chương trình gọi HTTP ngoài trình duyệt.
+Keycloak's Web Origins is not a general anti-CSRF policy, does not configure CORS for business APIs, and does not constrain HTTP clients outside browsers.
 
-## 6. Clickjacking: hạn chế ai được nhúng trang nhạy cảm
+## 6. Clickjacking: Restrict Who Can Embed Sensitive Pages
 
-Trong clickjacking, người dùng có thể nhìn thấy nội dung do kẻ tấn công dựng lên nhưng thao tác thực tế lại rơi vào một trang nhạy cảm được nhúng bên dưới hoặc che phủ.
+In clickjacking, users see attacker-crafted content while their actual interaction hits a sensitive page embedded underneath or overlaid.
 
-Lớp phòng vệ quan trọng là chính sách được gửi trong HTTP response của trang bị nhúng:
+A key defense layer is the policy delivered in the embedded page's HTTP response:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-Chính sách trên biểu thị không cho trang được nhúng bởi ancestor nào. Một lựa chọn khác là chỉ cho những ancestor cụ thể theo nhu cầu đã đánh giá.
+This policy states the page may not be embedded by any ancestor. Another option is permitting only specific ancestors based on evaluated requirements.
 
-Ví dụ này minh họa một directive, không phải CSP hoàn chỉnh cho mọi trang Keycloak. Không áp dụng nó toàn cục trước khi kiểm tra những endpoint/chức năng thật sự cần iframe.
+This example illustrates one directive, not a complete CSP for all Keycloak pages. Do not apply it globally before checking which endpoints/features genuinely require iframes.
 
-### `frame-ancestors` khác `frame-src`
+### `frame-ancestors` Differs from `frame-src`
 
-| Directive | Câu hỏi được trả lời |
+| Directive | Question answered |
 |---|---|
-| `frame-ancestors` | Những trang/origin nào được phép nhúng trang hiện tại? |
-| `frame-src` | Trang hiện tại được phép tải frame từ nguồn nào? |
+| `frame-ancestors` | Which pages/origins are allowed to embed the current page? |
+| `frame-src` | From which sources is the current page allowed to load frames? |
 
-Đặt `frame-src 'none'` không đồng nghĩa với ngăn website khác nhúng trang hiện tại. Tương tự, cấu hình `frame-ancestors` không tự giới hạn mọi tài nguyên mà trang được tải.
+Setting `frame-src 'none'` does not prevent another website from embedding the current page. Likewise, configuring `frame-ancestors` does not restrict all resources the page itself loads.
 
-`frame-ancestors` cần được cung cấp theo cơ chế HTTP header thích hợp; không dựa vào một thẻ meta trong theme để thay thế hoàn toàn bảo vệ này.
+`frame-ancestors` must be delivered via an appropriate HTTP header mechanism; do not rely on a meta tag inside a theme to replace this protection completely.
 
 ### X-Frame-Options
 
-`X-Frame-Options` có thể hỗ trợ tương thích theo trình duyệt với các giá trị như `DENY` hoặc `SAMEORIGIN`. Cần giữ ý định nhất quán với CSP và kiểm tra đối tượng trình duyệt được hỗ trợ.
+`X-Frame-Options` can support browser compatibility with values like `DENY` or `SAMEORIGIN`. Keep its intent consistent with CSP and check target browser support.
 
-Không dựa vào một giá trị tùy ý để biểu diễn allowlist nhiều origin nếu trình duyệt không hỗ trợ nó. CSP `frame-ancestors` cung cấp mô hình chính sách phù hợp hơn cho các trường hợp cần danh sách nguồn được kiểm soát.
+Do not rely on arbitrary syntax to represent a multi-origin allowlist where browsers do not support it. CSP `frame-ancestors` provides a better policy model when a controlled list of sources is needed.
 
-### Những chức năng có thể bị ảnh hưởng
+### Features That May Be Affected
 
-Một số cơ chế kiểm tra phiên, silent SSO hoặc logout frontchannel có thể dùng iframe tùy thư viện và cấu hình. Chính sách chặn frame tuyệt đối có thể làm hỏng chúng.
+Some session-checking mechanisms, silent SSO, or frontchannel logout flows may use iframes depending on library and configuration. An absolute frame-blocking policy can break them.
 
-Không giải quyết bằng cách mở mọi trang đăng nhập/quản trị cho mọi ancestor. Hãy xác định endpoint cần nhúng, origin cần thiết và cách triển khai được phiên bản hỗ trợ. Nếu không đáp ứng được ranh giới an toàn, cân nhắc flow chuyển hướng cấp cao thay cho nhúng trang nhạy cảm.
+Do not resolve this by opening all login/admin pages to all ancestors. Identify the exact endpoint requiring embedding, necessary origins, and supported deployment options. If safe boundaries cannot be met, consider top-level redirect flows instead of embedding sensitive pages.
 
-## 7. XSS: dữ liệu không đáng tin trở thành mã
+## 7. XSS: Untrusted Data Becomes Executable Code
 
-XSS có thể phát sinh từ dữ liệu lưu bền, dữ liệu phản chiếu trong request hoặc thao tác DOM phía trình duyệt. Trong hệ thống danh tính, hậu quả có thể vượt xa việc thay một đoạn chữ trên màn hình.
+XSS can arise from stored data, reflected request data, or client-side DOM manipulation. In an identity system, consequences reach far beyond altering text on screen.
 
-Mã chạy ở origin nhạy cảm có thể đọc dữ liệu mà trang được phép đọc, điều khiển giao diện, gửi thao tác hoặc can thiệp luồng nhập credential. Vì thế, bảo vệ mật khẩu bằng HTTPS vẫn chưa đủ nếu nội dung tại trang bị chèn mã.
+Code executing in a sensitive origin can read whatever data the page can access, manipulate UI, issue actions, or intercept credential-entry flows. Protecting passwords with HTTPS is therefore insufficient if page content allows script injection.
 
-### Các nguồn cần kiểm soát
+### Sources to Control
 
-- Tên hiển thị, thuộc tính hồ sơ và giá trị từ user federation.
-- Thông điệp lỗi, tham số chuyển hướng và dữ liệu query/hash.
-- Nội dung bản địa hóa hoặc thông điệp tùy chỉnh có khả năng chứa markup.
-- Logo, đường dẫn tài nguyên và cấu hình theme.
-- Dữ liệu do provider hoặc endpoint mở rộng trả về.
-- Dependency JavaScript/CSS và artifact theme được triển khai.
+- Display names, profile attributes, and user federation values.
+- Error messages, redirect parameters, and query/hash data.
+- Localized content or custom messages capable of containing markup.
+- Logos, asset paths, and theme configurations.
+- Data returned by providers or extension endpoints.
+- Deployed JavaScript/CSS dependencies and theme artifacts.
 
-Dữ liệu đến từ LDAP, một identity provider hoặc một hệ thống nội bộ vẫn cần được xử lý theo ngữ cảnh. “Nguồn nội bộ” không đồng nghĩa nội dung an toàn để chèn thẳng vào HTML.
+Data arriving from LDAP, an external identity provider, or an internal system still requires context-appropriate handling. "Internal source" does not mean content is safe to inject directly into HTML.
 
-## 8. Bảo vệ theme và mã mở rộng
+## 8. Protecting Themes and Custom Code
 
-### Encoding đúng ngữ cảnh
+### Context-Aware Encoding
 
-Một chuỗi an toàn khi đặt trong text HTML chưa chắc an toàn khi đặt trong thuộc tính, JavaScript, CSS hoặc URL. Dùng cơ chế escaping và template API phù hợp với ngữ cảnh.
+A string safe in HTML text is not necessarily safe inside an attribute, JavaScript, CSS, or URL. Use escaping mechanisms and template APIs matched to the context.
 
-Không vô hiệu escaping chỉ để cho phép một thông điệp hiển thị đẹp. Nếu thực sự cần một tập HTML giới hạn, dùng quy trình sanitization phù hợp với tập thẻ/thuộc tính cho phép và hiểu rõ nơi sử dụng.
+Never disable escaping just to make a message look nicer. If a restricted subset of HTML is truly required, use a proper sanitization workflow with an explicit tag/attribute allowlist and understand where it is used.
 
-Đối với URL, ngoài encoding còn cần giới hạn scheme và đích phù hợp. Chuyển một URL không đáng tin vào thuộc tính bằng encoding không tự loại bỏ mọi scheme nguy hiểm hoặc đích ngoài ý muốn.
+For URLs, beyond encoding, restrict allowed schemes and destinations. Placing an untrusted URL into an attribute with encoding does not automatically remove dangerous schemes or unintended targets.
 
-### DOM an toàn
+### Safe DOM Manipulation
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```javascript
-// Dữ liệu này có thể đến từ hồ sơ hoặc nguồn ngoài.
+// This data may come from a profile or external source.
 const displayName = profile.displayName;
 const target = document.querySelector('#display-name');
 
-// Khi mục tiêu chỉ là hiển thị văn bản, dùng API tạo text.
+// When the goal is strictly displaying text, use text APIs.
 target.textContent = displayName;
 ```
 
-Không đổi sang `innerHTML` chỉ để xử lý cùng một chuỗi văn bản. Nếu cần dựng cấu trúc giao diện, tạo phần tử và gán dữ liệu theo API an toàn hoặc dùng framework/template với cơ chế escaping đúng, thay vì ghép HTML từ dữ liệu không đáng tin.
+Do not switch to `innerHTML` merely to render the same text string. When building UI structures, create elements and assign properties using safe APIs or use frameworks/templates with proper escaping instead of concatenating HTML from untrusted data.
 
-### Kiểm soát chuỗi cung ứng theme
+### Theme Supply-Chain Control
 
-Một theme hoặc provider được phép triển khai có thể thay đổi nội dung trang nhạy cảm. Cần review, kiểm soát artifact, quyền triển khai và dependency tương ứng.
+An allowed theme or provider can alter sensitive page content. Review and control artifacts, deployment permissions, and related dependencies.
 
-Hạn chế script bên thứ ba trên trang đăng nhập, tài khoản hoặc quản trị. Một script phân tích hành vi được nhúng vào trang đăng nhập có thể được thực thi trong ngữ cảnh đó; việc nó được gọi là “analytics” không làm giảm quyền của JavaScript.
+Restrict third-party scripts on login, account, or admin pages. An analytics script embedded on the login page executes inside that context; calling it "analytics" does not reduce JavaScript's privileges.
 
-Khi cập nhật Keycloak, kiểm tra lại theme tùy chỉnh để tránh giữ mã cũ không tương thích hoặc bỏ qua các thay đổi bảo vệ của sản phẩm.
+When upgrading Keycloak, re-verify custom themes to avoid retaining incompatible legacy code or bypassing product security improvements.
 
-## 9. CSP là lớp giảm tác động và giới hạn tài nguyên
+## 9. CSP Is a Mitigation Layer and Resource Constraint
 
-Content Security Policy cho trình duyệt biết loại tài nguyên nào được tải hoặc thực thi, từ nguồn nào và trong những điều kiện nào. Nó hỗ trợ giảm tác động của một số lỗi chèn nội dung, nhưng không thay thế việc sửa XSS.
+Content Security Policy tells browsers which resource types may load or execute, from which origins, and under what conditions. It helps reduce the impact of certain injection bugs, but does not replace fixing XSS.
 
-| Directive | Vai trò | Điểm cần đánh giá |
+| Directive | Role | Points to evaluate |
 |---|---|---|
-| `default-src` | Nguồn mặc định cho các loại tài nguyên có cơ chế fallback tương ứng | Không phải mọi directive đều được thay bằng fallback này |
-| `script-src` | Nguồn và điều kiện chạy script | Tránh mở rộng bằng inline/eval ngoài nhu cầu; nonce/hash phải được triển khai đúng |
-| `style-src` | Nguồn/điều kiện áp dụng style | Theme có thể có nhu cầu khác nhau; không mở rộng vô hạn để sửa lỗi giao diện |
-| `img-src`, `font-src` | Nguồn ảnh và font | Đánh giá CDN, dữ liệu động và nguồn bên thứ ba |
-| `connect-src` | Đích kết nối do API trình duyệt liên quan sử dụng | OIDC client, API và chức năng phiên có thể cần nguồn cụ thể |
-| `object-src` | Nội dung object/plugin theo phạm vi trình duyệt | Thường có thể giới hạn rất chặt khi không có nhu cầu |
-| `base-uri` | Nguồn được phép dùng cho URL cơ sở trong tài liệu | Giảm ảnh hưởng của việc chèn thẻ base |
-| `frame-src` | Nguồn frame mà trang tải | Cần khớp chức năng iframe thật sự sử dụng |
-| `frame-ancestors` | Nguồn được nhúng trang hiện tại | Lớp chống clickjacking quan trọng |
-| `form-action` | Đích được phép nhận form submission | Có thể liên quan tới OIDC form_post hoặc SAML POST sang ứng dụng |
+| `default-src` | Default source for resource types with corresponding fallback | Not every directive falls back to this |
+| `script-src` | Script sources and execution conditions | Avoid inline/eval beyond need; nonces/hashes must be implemented properly |
+| `style-src` | Style sources/application conditions | Themes may have distinct needs; do not widen indefinitely to fix styling bugs |
+| `img-src`, `font-src` | Image and font sources | Evaluate CDNs, dynamic data, and third-party sources |
+| `connect-src` | Connection targets used by relevant browser APIs | OIDC clients, APIs, and session features may require specific sources |
+| `object-src` | Object/plugin content per browser scope | Usually can be tightly restricted when unneeded |
+| `base-uri` | Permitted base URLs in document | Mitigates impact of base-tag injection |
+| `frame-src` | Frame sources loaded by the page | Must match genuinely used iframe features |
+| `frame-ancestors` | Sources allowed to embed the current page | Critical anti-clickjacking layer |
+| `form-action` | Permitted targets for form submissions | Can affect OIDC `form_post` or SAML POST to applications |
 
-Không lấy một CSP ngắn của website tĩnh rồi áp dụng toàn bộ vào Keycloak. Hệ thống danh tính có flow đa origin và nhiều loại trang.
+Do not copy a short CSP from a static website and apply it wholesale to Keycloak. Identity systems involve multi-origin flows and diverse page types.
 
-### Nonce và hash
+### Nonces and Hashes
 
-Nonce cho script cần được tạo và gắn đúng theo response và cách triển khai. Một giá trị nonce cố định được chép vào cấu hình không tạo cùng bảo vệ như nonce ngẫu nhiên theo response.
+Script nonces must be generated and attached properly per response and deployment model. A static nonce pasted into configuration does not provide the same protection as a per-response random nonce.
 
-Hash yêu cầu khớp chính xác nội dung được phép. Theme thay đổi có thể làm hash không còn đúng. Chỉ áp dụng những cơ chế mà template/runtime và quy trình build thực sự hỗ trợ, không tự thêm một chuỗi mẫu vào header rồi giả định đã hoàn tất.
+Hashes require exact matches against permitted content. Theme edits can invalidate hashes. Only adopt mechanisms genuinely supported by templates/runtime and build pipelines, rather than pasting a sample string into a header and assuming it is complete.
 
-### Cẩn thận với `form-action 'self'`
+### Watch Out for `form-action 'self'`
 
-Một chính sách chỉ cho gửi form về cùng origin có thể phù hợp với một số trang, nhưng có thể chặn form POST hợp lệ của một flow SAML hoặc OIDC dùng response mode tương ứng sang ứng dụng khác.
+A policy restricting form submissions to the same origin may fit some pages yet block legitimate form POSTs in SAML or OIDC flows using matching response modes to external applications.
 
-Cần xác định trang nào tạo form, đích nào được phép và header thực tế trên response đó. Không bỏ toàn bộ CSP khi thấy flow bị chặn; cũng không thêm mọi domain vào chính sách chỉ để một tích hợp chạy lại.
+Identify which pages generate forms, which targets are allowed, and actual headers on those responses. Never drop the entire CSP when a flow is blocked; nor should you add every domain just to get one integration working again.
 
-## 10. Cấu hình header tại Keycloak và proxy phải nhất quán
+## 10. Header Configuration at Keycloak and Proxy Must Align
 
-Keycloak có cấu hình security header ở phạm vi realm trong các phiên bản hỗ trợ tương ứng. Reverse proxy cũng có thể thêm hoặc sửa header. Cần quyết định rõ tầng nào chịu trách nhiệm và kiểm tra response cuối cùng mà trình duyệt nhận được.
+Keycloak supports realm-level security header configuration in corresponding versions. Reverse proxies can also add or modify headers. Decide clearly which layer owns responsibility and inspect the final response reaching the browser.
 
-Những lỗi thường gặp:
+Common mistakes:
 
-- Header tồn tại ở backend nhưng bị proxy bỏ hoặc thay.
-- Proxy thêm một CSP khác mà người vận hành không biết.
-- Chỉ response `200` có header, trong khi một số trang lỗi hoặc redirect liên quan không có chính sách dự kiến.
-- Một realm đã được hardening nhưng realm quản trị hoặc realm khác vẫn giữ cấu hình ngoài yêu cầu.
-- Theme mới cần nguồn tài nguyên khác nhưng không được đưa qua quy trình đánh giá.
+- Headers exist on the backend but are stripped or replaced by the proxy.
+- The proxy injects another CSP unknown to operators.
+- Only `200` responses carry headers, while related error pages or redirects lack the expected policy.
+- One realm is hardened while the admin realm or other realms retain non-compliant configs.
+- A new theme needs different asset origins yet skips security review.
 
-Nếu có nhiều CSP enforce cùng lúc, trình duyệt áp dụng các chính sách theo cơ chế của CSP; không nên giả định một header mới đơn giản ghi đè và nới header cũ. Chính sách kết hợp có thể chặn tài nguyên ngoài dự tính.
+When multiple enforcing CSP headers are present, browsers enforce policies per CSP rules; do not assume a new header simply overrides and relaxes an older one. Combined policies can block unexpected resources.
 
-Một số header bổ sung như `X-Content-Type-Options`, Referrer-Policy và HSTS có ích theo mục đích riêng. Chúng không thay thế anti-CSRF, escaping hoặc `frame-ancestors`. HSTS còn phụ thuộc thiết kế HTTPS/domain; cần triển khai với kế hoạch phù hợp, đặc biệt khi dùng tùy chọn áp dụng cho subdomain.
+Additional headers like `X-Content-Type-Options`, `Referrer-Policy`, and HSTS serve specific useful purposes. They do not replace anti-CSRF, escaping, or `frame-ancestors`. HSTS also depends on HTTPS/domain design; roll it out with an appropriate plan, especially when applying options to subdomains.
 
-## 11. Dùng Report-Only để quan sát trước khi cưỡng chế
+## 11. Use Report-Only to Observe Before Enforcing
 
-Có thể dùng `Content-Security-Policy-Report-Only` để quan sát vi phạm dự kiến trước khi bật chính sách enforce, nếu công cụ và môi trường hỗ trợ.
+`Content-Security-Policy-Report-Only` can be used to observe expected violations before enabling enforcement, where tools and environments support it.
 
-Trình tự hợp lý:
+Logical sequence:
 
-1. Kiểm kê trang, flow và nguồn tài nguyên cần thiết.
-2. Xây chính sách mục tiêu hẹp theo từng phạm vi có thể triển khai.
-3. Quan sát trong môi trường thử và các phiên kiểm thử đại diện.
-4. Phân loại vi phạm do nhu cầu hợp lệ, lỗi triển khai hoặc nội dung không mong muốn.
-5. Sửa nguồn phát sinh và chuyển sang enforce theo kế hoạch.
-6. Tiếp tục theo dõi sau cập nhật theme, thư viện hoặc cấu hình tích hợp.
+1. Inventory required pages, flows, and resource sources.
+2. Draft a narrow target policy per deployable scope.
+3. Observe in test environments and representative test sessions.
+4. Classify violations into legitimate needs, implementation bugs, or unwanted content.
+5. Fix sources and transition to enforcement per plan.
+6. Continue monitoring after theme, library, or integration updates.
 
-Report-Only không chặn hành vi bị báo cáo. Không xem việc đã có header Report-Only là đã hoàn tất phòng vệ.
+Report-Only does not block reported behavior. Never treat merely having a Report-Only header as completed defense.
 
-### Bảo vệ dữ liệu báo cáo
+### Protect Report Data
 
-Báo cáo có thể chứa URL, nguồn tài nguyên và thông tin ngữ cảnh. URL của một flow đăng nhập có thể mang tham số nhạy cảm hoặc định danh người dùng.
+Reports can contain URLs, resource origins, and contextual details. Login flow URLs may carry sensitive parameters or user identifiers.
 
-Giới hạn dữ liệu gửi ra hệ thống nhận report, áp dụng quyền truy cập/retention và tránh chuyển báo cáo tới một dịch vụ ngoài mà chưa đánh giá phạm vi thông tin. Không bật logging toàn bộ request/response chỉ để tìm một lỗi CSP.
+Limit data sent to report collectors, apply access controls/retention, and avoid forwarding reports to external services without evaluating information scope. Never turn on full request/response logging just to track down a CSP error.
 
-## 12. Ma trận kiểm thử thực tế
+## 12. Practical Test Matrix
 
-| Nhóm | Kiểm thử | Điều cần xác nhận |
+| Category | Test | What to confirm |
 |---|---|---|
-| CSRF | Response đăng nhập không thuộc giao dịch đang chờ | Ứng dụng không tạo phiên nhầm |
-| CSRF | Thao tác nhạy cảm thiếu hoặc sai ràng buộc request | Bị từ chối, không chỉ hiển thị lỗi sau khi đã đổi trạng thái |
-| Account linking | Thử flow không có đúng phiên/xác nhận cần thiết | Không liên kết sai danh tính |
-| Clickjacking | Nhúng trang login/admin từ origin kiểm thử không được phép | Trình duyệt chặn theo chính sách đã chọn |
-| Iframe hợp lệ | Chức năng kiểm tra phiên/silent flow đang bật | Hoạt động đúng hoặc có phương án thay thế đã chọn |
-| XSS | Giá trị hồ sơ có ký tự/markup kiểm thử vô hại | Hiển thị như dữ liệu hoặc được sanitization theo chính sách |
-| DOM | Dữ liệu URL đi vào giao diện tùy chỉnh | Không biến thành HTML/script ngoài ý muốn |
-| CSP | Theme tiêu chuẩn và theme tùy chỉnh | Không cần mở nguồn quá rộng để hoạt động |
-| OIDC | Login, callback, logout và response mode đang dùng | Không bị header mới làm hỏng |
-| SAML | Response POST và logout theo tích hợp | Form/đích hợp lệ không bị chặn ngoài kế hoạch |
-| Header | Qua proxy, từng realm, response lỗi liên quan | Trình duyệt nhận đúng header cuối cùng |
-| Phiên | Hết phiên, xác thực lại và MFA | Không tạo đường bỏ qua bảo vệ khi xử lý lỗi |
+| CSRF | Login response not matching pending transaction | App does not mistakenly create a session |
+| CSRF | Sensitive action missing or invalid request binding | Rejected, not merely displaying an error after mutating state |
+| Account linking | Attempt flow without proper session/confirmation | No unintended identity linking |
+| Clickjacking | Embed login/admin page from unauthorized test origin | Browser blocks per chosen policy |
+| Legitimate iframe | Enabled session-check / silent flow features | Works properly or uses chosen alternative |
+| XSS | Profile fields with harmless test markup/characters | Rendered as data or sanitized per policy |
+| DOM | URL data entering custom UI | Does not become unintended HTML/script |
+| CSP | Standard and custom themes | Does not require overly broad sources to work |
+| OIDC | Active login, callback, logout, and response modes | Not broken by new headers |
+| SAML | POST responses and logout per integration | Legitimate forms/targets not unintentionally blocked |
+| Headers | Across proxy, every realm, and related error responses | Browser receives exact final headers |
+| Sessions | Session timeout, re-auth, and MFA | Error handling creates no bypass path |
 
-Thực hiện bằng tài khoản và môi trường được phép. Với dữ liệu XSS thử nghiệm, ưu tiên marker vô hại và xác minh cấu trúc DOM/console; không lấy credential hoặc session thật để làm minh chứng.
+Execute with authorized accounts and environments. For XSS test inputs, prefer harmless markers and inspect DOM/console structure; never use real credentials or sessions as proof.
 
-### Kiểm tra “không xảy ra thay đổi”
+### Verify "No State Change Occurred"
 
-Một response `403` không đủ nếu thay đổi trạng thái đã được ghi trước đó. Với kiểm thử CSRF hoặc quyền, hãy kiểm tra kết quả thực tế của tài khoản/tài nguyên trước và sau request.
+A `403` response is insufficient if state mutation was already persisted beforehand. For CSRF or authorization tests, inspect actual account/resource state before and after the request.
 
-Tương tự, iframe trống không chắc do `frame-ancestors`; có thể là lỗi đăng nhập hoặc mạng. Cần quan sát console trình duyệt và header để xác định cơ chế thực sự chặn.
+Similarly, a blank iframe is not necessarily caused by `frame-ancestors`; it could be a login or network failure. Inspect the browser console and headers to confirm which mechanism actually blocked it.
 
-## 13. Chẩn đoán mà không làm yếu chính sách
+## 13. Diagnosing Without Weakening Policies
 
-### Theme mất giao diện sau khi thêm CSP
+### Theme Loses Styling After Adding CSP
 
-Xác định tài nguyên hoặc style cụ thể bị chặn, nguồn phát sinh và lý do cần thiết. Có thể cần chỉnh theme để bỏ inline style/script hoặc đưa tài nguyên về nguồn được kiểm soát. Tránh thêm hàng loạt wildcard chỉ để hết thông báo.
+Identify the exact blocked resource or style, its origin, and why it is needed. You may need to refactor the theme to remove inline styles/scripts or host assets from controlled origins. Avoid adding broad wildcards just to silence warnings.
 
-### SSO hoạt động ở một trình duyệt nhưng lỗi ở trình duyệt khác
+### SSO Works in One Browser but Fails in Another
 
-Kiểm tra cookie, chính sách theo dõi/third-party cookie, iframe và CSP. Không tự kết luận mọi lỗi là CORS hoặc giải quyết bằng cách cho phép mọi origin.
+Check cookies, tracking/third-party cookie policies, iframes, and CSP. Never assume every error is CORS or fix it by allowing all origins.
 
-### SAML login bị dừng ở trang chuyển tiếp
+### SAML Login Stalls on the Forwarding Page
 
-Kiểm tra console trình duyệt, `form-action`, script/style cần cho trang và endpoint nhận hợp lệ. Đối chiếu với flow SAML thực tế, không tắt chữ ký hoặc kiểm tra recipient để xử lý một lỗi trình duyệt.
+Inspect the browser console, `form-action`, scripts/styles required by the page, and valid receiving endpoints. Check against the real SAML flow rather than disabling signatures or recipient validation to resolve a browser error.
 
-### Trang có HttpOnly mà vẫn bị thao tác trái phép
+### Page Has HttpOnly Yet Unauthorized Actions Still Occur
 
-HttpOnly ngăn đọc trực tiếp cookie, không ngăn JavaScript chạy cùng origin gửi request có cookie. Điều tra XSS và những request đã phát sinh; đừng coi thuộc tính cookie là bằng chứng loại trừ XSS.
+`HttpOnly` stops direct cookie reading, not same-origin JavaScript sending requests with cookies attached. Investigate XSS and generated requests; never treat cookie flags as proof against XSS.
 
-### Web Origins hẹp nhưng vẫn có request ngoài ý muốn
+### Web Origins Is Narrow Yet Unwanted Requests Still Arrive
 
-CORS không phải lớp chặn mọi request. Kiểm tra anti-CSRF, phương thức, ràng buộc phiên, SameSite và điều kiện endpoint.
+CORS does not block all requests. Check anti-CSRF, HTTP methods, session bindings, `SameSite`, and endpoint conditions.
 
-### Đã có CSP nhưng XSS vẫn có tác động
+### CSP Is Present Yet XSS Still Has Impact
 
-Xem lại mức độ rộng của policy, script được tin, inline/eval, DOM sink và nội dung được phép. CSP là lớp giảm rủi ro; lỗ hổng chèn nội dung vẫn cần được sửa tại nguồn.
+Re-examine policy breadth, trusted scripts, inline/eval allowances, DOM sinks, and allowed content. CSP is a risk-reduction layer; injection flaws must still be fixed at the source.
 
-## 14. Ví dụ: theme đăng nhập tùy chỉnh cho nền tảng học tập
+## 14. Example: Custom Login Theme for a Learning Platform
 
-Một nền tảng muốn hiển thị tên tổ chức lấy từ nguồn cấu hình và cho phép đổi logo theo tenant. Theme ban đầu ghép tên tổ chức vào HTML, nhận URL logo tùy ý và thêm script từ nhiều CDN.
+A platform wants to display an organization name pulled from configuration and allow per-tenant logos. The initial theme interpolated the organization name into raw HTML, accepted arbitrary logo URLs, and loaded scripts from multiple CDNs.
 
-Thiết kế cải thiện:
+Improved design:
 
-- Tên tổ chức được đưa vào đúng ngữ cảnh text với escaping phù hợp.
-- Logo có nguồn và loại được giới hạn theo quy trình cấu hình, không nhận URL tùy ý từ request.
-- Script cần thiết được kiểm kê, giảm dependency và đưa qua quy trình build/review.
-- CSP được kiểm chứng với login, MFA, reset mật khẩu, identity brokering và lỗi xác thực.
-- Trang nhạy cảm không được nhúng từ origin không được phép.
-- Flow callback ở ứng dụng tiếp tục kiểm tra state/nonce/PKCE theo cấu hình thư viện và giao thức.
+- Organization name is inserted into text context with proper escaping.
+- Logos have restricted sources and types per configuration workflow, never accepting arbitrary URLs from requests.
+- Required scripts are inventoried, dependencies reduced, and routed through build/review pipelines.
+- CSP is verified across login, MFA, password reset, identity brokering, and authentication errors.
+- Sensitive pages cannot be embedded from unauthorized origins.
+- Application callback flows continue validating `state`/`nonce`/PKCE per library and protocol configuration.
 
-Khi thêm một client SAML, đội phát hiện chính sách `form-action` thử nghiệm chặn POST hợp lệ về service provider. Nhóm sửa chính sách theo phạm vi và đích thật sự cần, đồng thời giữ giới hạn những đích khác. Việc tích hợp mới không trở thành lý do bỏ toàn bộ CSP.
+When adding a SAML client, the team found a test `form-action` policy blocked legitimate POSTs to the service provider. The team refined the policy to the scope and target genuinely needed while keeping other destinations restricted. The new integration did not become an excuse to drop CSP altogether.
 
-## 15. Tiêu chí hoàn thành
+## 15. Completion Criteria
 
-Một cấu hình bảo vệ trình duyệt có thể được đánh giá qua những bằng chứng sau:
+A browser protection configuration can be evaluated against the following evidence:
 
-- Các flow nhạy cảm giữ được ràng buộc request, phiên và giao dịch cần thiết.
-- Ứng dụng OIDC thực hiện đầy đủ kiểm tra thuộc trách nhiệm của mình.
-- Trang nhạy cảm có chính sách nhúng phù hợp, được kiểm thử trên response cuối cùng.
-- Theme và mã mở rộng không đưa dữ liệu không đáng tin vào ngữ cảnh thực thi ngoài ý muốn.
-- CSP phản ánh nguồn tài nguyên và flow thật, không dựa vào wildcard để bỏ qua lỗi.
-- Report-Only và logging không làm lộ dữ liệu của phiên đăng nhập.
-- OIDC, SAML, MFA, account linking và chức năng iframe trong phạm vi vẫn hoạt động đúng.
-- Cập nhật Keycloak/theme/dependency có bước kiểm tra lại các lớp bảo vệ.
+- Sensitive flows preserve necessary request, session, and transaction bindings.
+- OIDC applications perform all checks under their responsibility.
+- Sensitive pages carry appropriate embedding policies verified on final responses.
+- Themes and extensions do not place untrusted data into unintended execution contexts.
+- CSP reflects actual resource origins and flows rather than using wildcards to ignore errors.
+- Report-Only and logging do not leak login session data.
+- In-scope OIDC, SAML, MFA, account linking, and iframe features continue working properly.
+- Keycloak/theme/dependency updates include re-verification of protective layers.
 
-Bảo vệ hiệu quả xuất phát từ việc hiểu request nào được tin, nội dung nào được thực thi và trang nào được phép nhúng. CSRF protection, chống clickjacking, xử lý XSS và CSP cần phối hợp trong cùng một thiết kế, với kiểm chứng cả hành vi bị chặn lẫn flow hợp lệ.
+Effective protection comes from understanding which requests are trusted, which content executes, and which pages may be embedded. CSRF protection, anti-clickjacking, XSS defenses, and CSP must work together in one design, verified for both blocked behavior and valid flows.

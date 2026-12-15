@@ -1,215 +1,215 @@
-# OIDC federation trong quản lý vòng đời danh tính IAM
+# OIDC Federation in IAM Identity Lifecycle Management
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **OpenID Connect (OIDC) federation** là gì, nó khác đăng nhập cục bộ, OAuth 2.0 authorization, SSO và account provisioning như thế nào.
-- Nhận diện các vai trò **OpenID Provider (OP/IdP)**, **Relying Party (RP/OIDC client)**, người dùng, ứng dụng và tài nguyên API; mô tả quan hệ tin cậy giữa chúng.
-- Trình bày luồng **Authorization Code Flow kết hợp PKCE**, các bước khám phá cấu hình, chuyển hướng đăng nhập, trao đổi mã và kiểm tra ID token.
-- Phân biệt **ID token, access token, refresh token, phiên RP và phiên IdP**; xác định điều gì phải được kiểm tra trước khi ứng dụng tin vào danh tính được liên kết.
-- Thiết kế an toàn việc **ánh xạ issuer + subject, account linking, claim, group/role, RBAC/ABAC** khi sử dụng một hoặc nhiều IdP.
-- Liên hệ OIDC federation với **Joiner–Mover–Leaver (JML), SCIM, IdP, SSO, xác minh danh tính, service/workload identity, đối soát và kiểm toán**, tránh duy trì quyền truy cập tồn dư.
-- Nhận biết các rủi ro phổ biến: sai issuer/audience, mã đăng nhập bị đánh cắp, login CSRF, nhầm tài khoản, token replay, logout không toàn diện và tin tưởng claim không đúng nguồn.
+- Explain what **OpenID Connect (OIDC) federation** is and how it differs from local login, OAuth 2.0 authorization, SSO, and account provisioning.
+- Identify the roles of **OpenID Provider (OP/IdP)**, **Relying Party (RP/OIDC client)**, users, applications, and API resources; describe the trust relationships among them.
+- Outline the **Authorization Code Flow with PKCE**, configuration discovery, login redirects, code exchange, and ID token validation steps.
+- Distinguish **ID token, access token, refresh token, RP session, and IdP session**; identify what must be checked before an application trusts a federated identity.
+- Design secure **issuer + subject mapping, account linking, claims, groups/roles, and RBAC/ABAC** when using one or multiple IdPs.
+- Connect OIDC federation with **Joiner–Mover–Leaver (JML), SCIM, IdP, SSO, identity verification, service/workload identity, reconciliation, and auditing** to avoid retaining residual access.
+- Recognize common risks: wrong issuer/audience, intercepted authorization codes, login CSRF, account confusion, token replay, incomplete logout, and trusting claims from non-authoritative sources.
 
-## 1. OIDC federation là gì?
+## 1. What Is OIDC Federation?
 
-**OIDC federation** là cách một ứng dụng hoặc hệ thống **dựa vào một nhà cung cấp định danh được tin cậy** để xác thực người dùng thông qua **OpenID Connect**, thay vì tự quản lý toàn bộ quy trình đăng nhập và thông tin xác thực. Kết quả xác thực có thể được chuyển đến ứng dụng trong một **ID token**, cùng các thông tin cần thiết để thiết lập phiên ứng dụng.
+**OIDC federation** is how an application or system **relies on a trusted identity provider** to authenticate users via **OpenID Connect**, rather than managing the entire login flow and credentials itself. Authentication results can be delivered to the application in an **ID token**, alongside details required to establish an application session.
 
-Trong một môi trường doanh nghiệp, nhân viên có thể đăng nhập vào cổng báo cáo, công cụ phát triển và ứng dụng SaaS qua cùng một **Identity Provider (IdP)**. Ứng dụng chỉ cần biết nó có quan hệ tin cậy hợp lệ với IdP nào, cách xác minh kết quả và cách ánh xạ chủ thể đã đăng nhập với account cùng quyền của ứng dụng.
+In an enterprise environment, employees can sign in to reporting portals, developer tools, and SaaS applications via the same **Identity Provider (IdP)**. Each application only needs to know which IdPs it has a valid trust relationship with, how to validate results, and how to map the authenticated subject to application accounts and permissions.
 
-Từ **federation** nhấn mạnh **quan hệ tin cậy vượt qua ranh giới quản lý danh tính**: một bên xác thực và đưa ra thông tin về người dùng, bên còn lại kiểm tra thông tin đó và quyết định có thiết lập phiên hay cho phép truy cập hay không. Quan hệ này có thể tồn tại giữa doanh nghiệp với ứng dụng SaaS, giữa hai tổ chức hoặc giữa một ứng dụng với nhiều IdP.
+The term **federation** emphasizes a **trust relationship crossing identity management boundaries**: one party authenticates and asserts information about the user, while the other party verifies that information and decides whether to establish a session or permit access. This relationship can exist between an enterprise and a SaaS app, between two organizations, or between one app and multiple IdPs.
 
-**OIDC là một lớp xác thực danh tính xây trên các cơ chế của OAuth 2.0.** OAuth 2.0 tập trung vào việc ủy quyền truy cập tài nguyên; OIDC bổ sung các thành phần như **ID token** để RP có thể xác định kết quả xác thực của người dùng.
+**OIDC is an identity authentication layer built on top of OAuth 2.0 mechanisms.** OAuth 2.0 focuses on delegating access to resources; OIDC adds elements such as the **ID token** so an RP can verify user authentication outcomes.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, OIDC federation kết nối quá trình **xác minh và kích hoạt danh tính ở Joiner**, thay đổi thuộc tính/quyền ở **Mover** và chặn hoặc thu hồi truy cập ở **Leaver**. Tuy nhiên, OIDC **không tự quản lý vòng đời tài khoản ở ứng dụng đích**; các cơ chế như **SCIM/API, RBAC/ABAC, access review và reconciliation** vẫn cần được thiết kế riêng.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, OIDC federation connects **identity verification and activation in Joiner**, attribute/permission updates in **Mover**, and access blocking or revocation in **Leaver**. However, OIDC **does not automatically manage account lifecycles at target apps**; mechanisms like **SCIM/APIs, RBAC/ABAC, access reviews, and reconciliation** must still be designed separately.
 
-### 1.1. Một ví dụ ngắn
+### 1.1. A Brief Example
 
-Công ty dùng IdP doanh nghiệp, nhân viên truy cập ứng dụng quản lý hóa đơn:
+A company uses a corporate IdP, and an employee accesses an invoice management app:
 
-1. Ứng dụng phát hiện chưa có phiên đăng nhập hợp lệ.
-2. Ứng dụng chuyển trình duyệt tới IdP qua luồng OIDC phù hợp.
-3. IdP xác thực nhân viên theo chính sách, có thể yêu cầu MFA.
-4. Ứng dụng nhận authorization code qua redirect URI đã đăng ký, đổi code lấy các token qua kênh được bảo vệ.
-5. Ứng dụng xác minh **ID token**, xác định đúng chủ thể và tạo phiên của riêng nó.
-6. Khi người dùng mở hóa đơn, ứng dụng kiểm tra **role, thuộc tính và quyền truy cập thực tế**.
+1. The app detects no valid login session exists.
+2. The app redirects the browser to the IdP via an appropriate OIDC flow.
+3. The IdP authenticates the employee per policy, potentially requiring MFA.
+4. The app receives an authorization code at its registered redirect URI and exchanges the code for tokens over a protected channel.
+5. The app validates the **ID token**, resolves the exact subject, and creates its own session.
+6. When the user opens an invoice, the app checks **roles, attributes, and effective permissions**.
 
-**Bước 5 chỉ xác nhận một danh tính đã đăng nhập đáng tin theo hợp đồng liên kết.** Nó không chứng minh người dùng có quyền đọc mọi hóa đơn ở bước 6.
+**Step 5 only confirms a reliably authenticated identity under the federation contract.** It does not prove the user is authorized to read all invoices in Step 6.
 
-## 2. Phân biệt federation, SSO, authentication và provisioning
+## 2. Distinguishing Federation, SSO, Authentication, and Provisioning
 
-| Khái niệm | Câu hỏi chính | Liên quan tới OIDC |
+| Concept | Core Question | Relation to OIDC |
 | --- | --- | --- |
-| **Authentication** | Người dùng có chứng minh được mình kiểm soát phương thức xác thực đã đăng ký không? | IdP thực hiện và công bố kết quả xác thực |
-| **Federation** | Một ứng dụng có thể tin kết quả xác thực từ miền danh tính khác bằng cách nào? | RP kiểm chứng token/thông tin từ OP đã được thiết lập tin cậy |
-| **Single Sign-On (SSO)** | Một lần đăng nhập ở IdP có giúp người dùng vào nhiều ứng dụng không? | Có thể đạt SSO khi các RP cùng dựa vào phiên IdP |
-| **OAuth 2.0 authorization** | Một client được quyền gọi API với phạm vi nào? | Access token và scope phục vụ authorization tới resource server |
-| **OIDC authentication** | RP biết chủ thể được xác thực là ai qua IdP bằng cách nào? | ID token cùng yêu cầu và kiểm chứng theo OIDC |
-| **Identity proofing** | Danh tính trong hồ sơ có được xác minh đủ tin cậy không? | Là bước thiết lập danh tính trước hoặc ngoài lúc đăng nhập |
-| **Provisioning** | Tài khoản/nhóm/quyền được tạo, đổi, vô hiệu hóa tại ứng dụng thế nào? | SCIM/API hoặc quy trình khác; không do OIDC tự đảm nhận |
-| **Authorization** | Sau khi xác thực, người dùng được thao tác với tài nguyên gì? | RBAC/ABAC và policy ở ứng dụng/API |
-| **Reconciliation** | Account và quyền thực tế có khớp trạng thái được phép không? | Kiểm tra độc lập với việc người dùng đã đăng nhập thành công |
+| **Authentication** | Did the user prove control over a registered authentication method? | Performed by the IdP, which publishes the authentication outcome |
+| **Federation** | How can an application trust authentication results from another identity domain? | RP validates tokens/data from an OP with established trust |
+| **Single Sign-On (SSO)** | Does one IdP sign-in let the user enter multiple applications? | Achievable when multiple RPs rely on the same IdP session |
+| **OAuth 2.0 authorization** | Within what scope is a client permitted to call an API? | Access tokens and scopes serve authorization at resource servers |
+| **OIDC authentication** | How does an RP know who authenticated via the IdP? | ID token plus requests and validations per OIDC |
+| **Identity proofing** | Was the identity on file verified with sufficient trust? | Step establishing identity prior to or outside login time |
+| **Provisioning** | How are accounts/groups/rights created, changed, and deactivated at apps? | SCIM/APIs or other workflows; not handled natively by OIDC |
+| **Authorization** | After authentication, what resources can the user operate on? | RBAC/ABAC and policies at the application/API |
+| **Reconciliation** | Do actual accounts and rights match allowed state? | Independent check separate from prior successful login |
 
-**OIDC federation có thể tạo trải nghiệm SSO, nhưng hai khái niệm không hoàn toàn đồng nhất.** Một ứng dụng có thể dùng OIDC với một IdP riêng mà không có SSO liên ứng dụng; một môi trường SSO khác có thể dùng giao thức federation không phải OIDC.
+**OIDC federation can create an SSO experience, yet the two concepts are not identical.** One app can use OIDC with a dedicated IdP without cross-app SSO; another SSO environment might use a non-OIDC federation protocol.
 
-**OIDC authentication không đồng nghĩa provisioning.** Một ứng dụng có thể tạo tài khoản khi đăng nhập đầu tiên (*Just-in-Time provisioning*) nếu có cấu hình, nhưng khả năng này là **hành vi của ứng dụng**, không phải nghĩa vụ tự động của mọi triển khai OIDC.
+**OIDC authentication does not equate to provisioning.** An app may create an account on first login (*Just-in-Time provisioning*) if configured, but this capability is **application behavior**, not an automatic obligation of every OIDC deployment.
 
-## 3. Các vai trò và ranh giới tin cậy
+## 3. Roles and Trust Boundaries
 
-| Vai trò | Trách nhiệm | Thông tin không nên tự suy diễn |
+| Role | Responsibility | What Should Not Be Assumed |
 | --- | --- | --- |
-| **End User / Subject** | Người cần đăng nhập | Có tài khoản IdP không tự chứng minh còn quan hệ làm việc |
-| **OpenID Provider (OP/IdP)** | Xác thực và phát hành ID token cho RP | Không nhất thiết là nguồn có thẩm quyền về mọi quyền nghiệp vụ |
-| **Relying Party (RP/OIDC client)** | Yêu cầu đăng nhập, kiểm tra kết quả, tạo phiên | Không được tin token chỉ vì trông giống JWT |
-| **Authorization Server** | Cung cấp authorization endpoint và token endpoint | Không phải mọi access token đều là JWT |
-| **Resource Server / API** | Thực thi truy cập dựa trên access token và policy | Không nên chấp nhận ID token như access token |
-| **HRIS / nguồn hợp đồng** | Quản lý dữ liệu nhân sự, trạng thái, ngày hiệu lực | Không tự chứng minh phiên SSO hiện tại còn hợp lệ |
-| **IGA/Identity Registry** | Liên kết identity, quản trị vòng đời và phê duyệt | Không thể giả định mọi ứng dụng đã thu hồi account |
-| **Ứng dụng đích** | Account, phiên, role và entitlement tại tài nguyên của nó | Group ở IdP không tự đồng nghĩa quyền hiệu lực tại đây |
+| **End User / Subject** | Person needing to sign in | Having an IdP account does not prove an active work relationship |
+| **OpenID Provider (OP/IdP)** | Authenticates and issues ID tokens to RPs | Not necessarily authoritative for all business permissions |
+| **Relying Party (RP/OIDC client)** | Requests login, validates results, creates sessions | Must never trust tokens merely because they look like JWTs |
+| **Authorization Server** | Provides authorization and token endpoints | Not every access token is a JWT |
+| **Resource Server / API** | Enforces access based on access tokens and policies | Must not accept ID tokens as access tokens |
+| **HRIS / contract source** | Manages personnel data, status, effective dates | Does not inherently prove a current SSO session is valid |
+| **IGA/Identity Registry** | Links identities, governs lifecycle and approvals | Cannot assume every app has revoked accounts |
+| **Target application** | Accounts, sessions, roles, and entitlements on its resources | IdP groups do not equate to effective rights here |
 
-**OP** và **RP** là hai bên của quan hệ OIDC. Một doanh nghiệp có thể vận hành OP nội bộ, dùng dịch vụ IdP được quản lý, hoặc tin cậy IdP của đối tác theo hợp đồng kỹ thuật và chính sách.
+**OP** and **RP** are the two sides of an OIDC relationship. An enterprise may operate an internal OP, use a managed IdP service, or trust a partner IdP under technical and policy contracts.
 
-### 3.1. Ranh giới cần bảo vệ
+### 3.1. Boundaries to Protect
 
-- **Trình duyệt ↔ RP:** phiên ứng dụng, cookie, redirect, chống CSRF và session fixation.
-- **RP ↔ OP:** client registration, issuer, metadata, token endpoint, client authentication và trust configuration.
-- **OP ↔ Người dùng:** phương thức xác thực, MFA, recovery và bảo vệ phiên IdP.
-- **RP ↔ API:** access token đúng audience/scope, authorization thực tế và kiểm soát tài nguyên.
-- **HRIS/IGA ↔ OP/ứng dụng:** dữ liệu danh tính, lifecycle state và provisioning; đây không phải mặc nhiên là đường trao đổi OIDC.
+- **Browser ↔ RP:** app sessions, cookies, redirects, CSRF and session fixation defenses.
+- **RP ↔ OP:** client registration, issuer, metadata, token endpoint, client authentication, and trust configuration.
+- **OP ↔ User:** authentication methods, MFA, recovery, and IdP session protection.
+- **RP ↔ API:** access tokens with exact audience/scope, actual authorization, and resource controls.
+- **HRIS/IGA ↔ OP/apps:** identity data, lifecycle state, and provisioning; this is not inherently an OIDC exchange path.
 
-Không bên nào nên vượt quá phạm vi tin cậy: OP có thể khẳng định **người dùng được xác thực**, nhưng chỉ ứng dụng/tài nguyên mới quyết định **hành động nào được phép** dựa trên chính sách hiện hành.
+Neither party should exceed its trust scope: the OP can assert **the user was authenticated**, yet only the app/resource decides **which actions are permitted** under current policies.
 
-## 4. Kiến trúc OIDC federation cho doanh nghiệp
+## 4. Enterprise OIDC Federation Architecture
 
 ~~~mermaid
 flowchart LR
-    HR["HRIS / nguồn hợp đồng"] --> IGA["Identity registry / IGA"]
-    IGA -->|"Provision / cập nhật / revoke"| IdP["OpenID Provider / IdP"]
-    IGA -->|"SCIM/API và entitlement"| App["Relying Party / SaaS"]
-    User["Người dùng"] -->|"Mở ứng dụng"| App
+    HR["HRIS / contract source"] --> IGA["Identity registry / IGA"]
+    IGA -->|"Provision / update / revoke"| IdP["OpenID Provider / IdP"]
+    IGA -->|"SCIM/API and entitlements"| App["Relying Party / SaaS"]
+    User["User"] -->|"Open app"| App
     App -->|"Authorization request"| IdP
-    IdP -->|"Xác thực, MFA"| User
-    IdP -->|"Code / token response qua luồng tin cậy"| App
-    App -->|"Access token đúng scope"| API["Resource Server / API"]
+    IdP -->|"Authenticate, MFA"| User
+    IdP -->|"Code / token response via trusted flow"| App
+    App -->|"Access token with proper scope"| API["Resource Server / API"]
     IGA -->|"RBAC/ABAC policy, approval"| App
-    App --> OBS["Audit và observed access"]
+    App --> OBS["Audit and observed access"]
     IdP --> OBS
     API --> OBS
     OBS --> REC["Reconciliation"]
     REC --> IGA
 ~~~
 
-Sơ đồ minh họa những **đường logic**; authorization code có thể qua trình duyệt, còn việc đổi code ở token endpoint thường thực hiện trên kênh back-channel của client phù hợp. Token và user data phải được bảo vệ theo từng môi trường triển khai.
+The diagram illustrates **logical paths**; the authorization code may pass through the browser, while code exchange at the token endpoint normally occurs over a suitable client's back channel. Tokens and user data must be protected according to each deployment environment.
 
-**Hai đường độc lập quan trọng:**
+**Two critical independent paths:**
 
-1. **Federation/authentication path:** RP ↔ OP xác định ai đang đăng nhập theo giao thức.
-2. **Lifecycle/provisioning path:** HRIS/IGA ↔ IdP/ứng dụng kiểm soát ai đáng lẽ có account và quyền nào.
+1. **Federation/authentication path:** RP ↔ OP determines who is signing in per protocol.
+2. **Lifecycle/provisioning path:** HRIS/IGA ↔ IdP/apps controls who should hold which accounts and permissions.
 
-Nếu chỉ xây federation path mà bỏ lifecycle path, người dùng đã nghỉ vẫn có thể giữ local account hoặc session tại ứng dụng.
+Building only the federation path while neglecting the lifecycle path leaves departed users holding local accounts or sessions in applications.
 
-## 5. Thiết lập quan hệ tin cậy OIDC
+## 5. Establishing an OIDC Trust Relationship
 
-Trước khi một RP cho phép đăng nhập, cần cấu hình và quản trị quan hệ với OP.
+Before an RP permits sign-in, its relationship with the OP must be configured and governed.
 
-### 5.1. Các thành phần cấu hình
+### 5.1. Configuration Components
 
-| Cấu hình | Ý nghĩa | Kiểm soát |
+| Configuration | Meaning | Control |
 | --- | --- | --- |
-| **Issuer URL (iss)** | Định danh chính xác của OP | So khớp issuer trong metadata và ID token theo quy tắc OIDC |
-| **Client ID** | Định danh RP tại OP | Đăng ký đúng client/tenant |
-| **Client secret hoặc phương thức xác thực client** | Cách confidential client xác thực với token endpoint | Bảo vệ secret/khóa; public client không dùng secret như bằng chứng bí mật |
-| **Redirect URI** | Nơi RP nhận kết quả authorization | Đăng ký và so khớp chặt; không dùng redirect mở |
-| **Authorization endpoint** | Điểm bắt đầu yêu cầu authorization | Lấy từ cấu hình tin cậy |
-| **Token endpoint** | Điểm đổi authorization code lấy token | Kênh TLS, client authentication nếu cần |
-| **JWKS URI** | Nơi lấy khóa công khai xác minh chữ ký | Ràng buộc với OP tin cậy, quản lý rotation |
-| **Scopes** | Những phạm vi dữ liệu/quyền yêu cầu | Dùng openid để kích hoạt OIDC; giảm yêu cầu claim không cần |
-| **Claim mapping** | Cách ánh xạ subject/email/group/attribute | Phân biệt định danh với dữ liệu hiển thị và quyền |
-| **Logout / session policy** | Cách kết thúc phiên và chặn truy cập | Không giả định logout liên ứng dụng tự hoạt động |
+| **Issuer URL (iss)** | Exact identifier of the OP | Match issuer in metadata and ID token per OIDC rules |
+| **Client ID** | RP identifier at the OP | Register per exact client/tenant |
+| **Client secret or client auth method** | How confidential clients authenticate to token endpoint | Protect secrets/keys; public clients must not use secrets as proof of confidentiality |
+| **Redirect URI** | Where RP receives authorization results | Register and match strictly; disallow open redirects |
+| **Authorization endpoint** | Starting point for authorization requests | Obtained from trusted configuration |
+| **Token endpoint** | Endpoint to exchange authorization code for tokens | TLS channel, client authentication if needed |
+| **JWKS URI** | Location to fetch public keys for signature validation | Bound to trusted OP; manage rotation |
+| **Scopes** | Data/access scopes requested | Use openid to trigger OIDC; minimize unnecessary claim requests |
+| **Claim mapping** | How subject/email/groups/attributes map | Separate identity from display data and permissions |
+| **Logout / session policy** | How sessions end and access is blocked | Do not assume cross-app logout works automatically |
 
-Một RP có thể dùng **OIDC Discovery** từ tài liệu metadata của OP, thường tại đường dẫn chuẩn dựa trên **.well-known/openid-configuration**, để lấy endpoint, thuật toán hỗ trợ và các capability. Không nên lấy endpoint hoặc JWKS từ tham số tùy ý do người dùng chưa tin cậy cung cấp.
+An RP can use **OIDC Discovery** from the OP's metadata document—typically at a standard path based on **.well-known/openid-configuration**—to obtain endpoints, supported algorithms, and capabilities. Never load endpoints or JWKS from arbitrary parameters supplied by untrusted users.
 
-### 5.2. Những bước vận hành quan hệ tin cậy
+### 5.2. Operational Steps for the Trust Relationship
 
-1. Chọn OP được tổ chức **chấp thuận** và xác định phạm vi người dùng/tenant được phép.
-2. Đăng ký RP với redirect URI chính xác và loại client phù hợp (public/confidential).
-3. Cấu hình **Authorization Code Flow + PKCE** theo loại client và thư viện được chấp nhận.
-4. Kiểm tra issuer, metadata, thuật toán/ký số và cơ chế cập nhật khóa.
-5. Định nghĩa **issuer + subject** là cơ sở liên kết danh tính; xác định cách xử lý pairwise subject.
-6. Chỉ cho phép scopes/claims cần thiết, có hợp đồng về nguồn và độ mới của thuộc tính.
-7. Xác định login, reauthentication, step-up, phiên, logout và xử lý lỗi.
-8. Thiết kế nguồn account/entitlement ngoài đăng nhập như SCIM, API hoặc JIT có kiểm soát.
-9. Có quy trình giám sát, kiểm toán, thay đổi cấu hình và ngừng tin cậy OP khi cần.
+1. Select an OP **approved** by the organization and define permitted user/tenant scope.
+2. Register the RP with exact redirect URIs and appropriate client type (public/confidential).
+3. Configure **Authorization Code Flow + PKCE** according to client type and approved libraries.
+4. Validate issuer, metadata, signing algorithms, and key update mechanisms.
+5. Define **issuer + subject** as the basis for identity linking; define how pairwise subjects are handled.
+6. Permit only necessary scopes/claims, with contracts covering attribute provenance and freshness.
+7. Define login, reauthentication, step-up, sessions, logout, and error handling.
+8. Design account/entitlement sources outside login such as SCIM, APIs, or controlled JIT.
+9. Maintain monitoring, auditing, configuration change workflows, and procedures to untrust an OP when needed.
 
-**Đăng ký client thành công không đồng nghĩa một đối tác đã đáp ứng yêu cầu identity proofing hay bảo mật của doanh nghiệp.** Độ tin cậy nghiệp vụ phải được đánh giá và thể hiện trong chính sách.
+**Successful client registration does not mean a partner meets enterprise identity proofing or security requirements.** Business trust must be evaluated and codified in policy.
 
-## 6. Authorization Code Flow + PKCE cho đăng nhập OIDC
+## 6. Authorization Code Flow + PKCE for OIDC Login
 
-Với ứng dụng web/mobile hiện đại, luồng **Authorization Code Flow** kết hợp **PKCE (Proof Key for Code Exchange)** thường được ưu tiên so với việc đưa token trực tiếp qua front channel. Luồng cụ thể và cách xác thực client còn phụ thuộc mô hình ứng dụng.
+For modern web/mobile apps, **Authorization Code Flow** combined with **PKCE (Proof Key for Code Exchange)** is generally preferred over delivering tokens directly via the front channel. Specific flows and client authentication also depend on the application model.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant RP as Relying Party
-    participant B as Trình duyệt
+    participant B as Browser
     participant OP as OpenID Provider
 
-    U->>RP: Truy cập ứng dụng
-    RP->>RP: Tạo state, nonce, PKCE verifier/challenge
-    RP-->>B: Redirect tới authorization endpoint
+    U->>RP: Access application
+    RP->>RP: Generate state, nonce, PKCE verifier/challenge
+    RP-->>B: Redirect to authorization endpoint
     B->>OP: Request scope=openid, code_challenge
-    OP->>U: Xác thực, MFA nếu cần
-    U-->>OP: Hoàn thành xác thực
-    OP-->>B: Redirect về RP với authorization code và state
-    B->>RP: Chuyển code và state
-    RP->>RP: Xác minh state và redirect context
-    RP->>OP: Đổi code + code_verifier (và client auth nếu cần)
-    OP-->>RP: ID token + access token (tùy scopes)
-    RP->>RP: Xác minh ID token, nonce, issuer, audience, exp
-    RP-->>U: Thiết lập phiên đăng nhập RP
+    OP->>U: Authenticate, MFA if needed
+    U-->>OP: Complete authentication
+    OP-->>B: Redirect back to RP with authorization code and state
+    B->>RP: Forward code and state
+    RP->>RP: Verify state and redirect context
+    RP->>OP: Exchange code + code_verifier (and client auth if needed)
+    OP-->>RP: ID token + access token (per scopes)
+    RP->>RP: Verify ID token, nonce, issuer, audience, exp
+    RP-->>U: Establish RP login session
 ~~~
 
-### 6.1. Bước 1 – Tạo yêu cầu
+### 6.1. Step 1 – Create Request
 
-RP tạo các giá trị ngẫu nhiên và liên kết chúng với phiên đăng nhập bắt đầu từ phía ứng dụng:
+The RP generates random values and binds them to the application-initiated login session:
 
-- **state:** gắn response với yêu cầu ban đầu, giúp chống login CSRF và lẫn yêu cầu.
-- **nonce:** ràng buộc ID token với yêu cầu xác thực nếu dùng; RP kiểm tra claim nonce theo yêu cầu đã phát.
-- **code_verifier:** giá trị bí mật ngẫu nhiên chỉ được client biết trong transaction PKCE.
-- **code_challenge:** thường tính theo S256 từ code_verifier và gửi ở authorization request.
-- **redirect_uri:** URL đã được đăng ký cho client/OP.
+- **state:** ties the response to the initial request, helping prevent login CSRF and request mix-ups.
+- **nonce:** binds the ID token to the authentication request if used; the RP matches the nonce claim against the value sent.
+- **code_verifier:** random secret value known solely to the client during the PKCE transaction.
+- **code_challenge:** typically computed with S256 from code_verifier and sent in the authorization request.
+- **redirect_uri:** URL registered for the client/OP.
 
-Trong OIDC, **scope chứa openid** là dấu hiệu của yêu cầu xác thực OIDC; các scope khác như profile, email chỉ nên yêu cầu khi cần.
+In OIDC, **scope containing openid** signals an OIDC authentication request; additional scopes like profile or email should be requested only when needed.
 
-### 6.2. Bước 2 – Người dùng xác thực ở OP
+### 6.2. Step 2 – User Authenticates at OP
 
-OP áp chính sách xác thực, có thể tận dụng phiên SSO có sẵn hoặc yêu cầu xác thực lại/step-up. RP không nên tự suy ra **mức MFA** từ việc có redirect thành công; nếu ứng dụng cần assurance/freshness cụ thể, phải sử dụng tín hiệu/contract thích hợp và **kiểm tra kết quả trả về**.
+The OP applies authentication policies, potentially reusing an existing SSO session or demanding reauthentication/step-up. The RP must not infer **MFA strength** solely from a successful redirect; if the app requires specific assurance/freshness, use proper signals/contracts and **verify the returned claims**.
 
-### 6.3. Bước 3 – Nhận code và đổi lấy token
+### 6.3. Step 3 – Receive Code and Exchange for Tokens
 
-OP trả authorization code về redirect URI qua trình duyệt. RP kiểm tra state, sau đó gửi code tới token endpoint cùng code_verifier và cơ chế xác thực client khi áp dụng.
+The OP returns the authorization code to the redirect URI via the browser. The RP checks state, then posts the code to the token endpoint alongside code_verifier and client authentication when applicable.
 
-**PKCE bảo vệ khỏi một số dạng đánh cắp/chặn mã authorization code** nhờ yêu cầu bên đổi code chứng minh có code_verifier. PKCE không thay thế việc kiểm tra issuer, redirect URI, state, TLS, ID token hoặc account linking.
+**PKCE protects against certain forms of authorization code interception/theft** by requiring the exchanging party to prove possession of code_verifier. PKCE does not replace validating issuer, redirect URI, state, TLS, ID token, or account linking.
 
-### 6.4. Bước 4 – Xác minh kết quả và tạo phiên
+### 6.4. Step 4 – Verify Results and Create Session
 
-RP xác minh ID token theo profile OIDC trước khi tạo phiên đáng tin:
+The RP validates the ID token per OIDC profile before establishing a trusted session:
 
-- Token đến từ **issuer được chấp thuận** và đúng tenant/OP của transaction.
-- **Chữ ký/thuật toán** được hỗ trợ và đúng khóa tin cậy.
-- **Audience** chứa đúng client ID; khi có nhiều audience, kiểm tra các quy tắc liên quan đến authorized party (azp) theo OIDC.
-- **exp, iat, nbf nếu có** và các giới hạn thời gian phù hợp.
-- **nonce** khớp nếu đã gửi; auth_time và assurance claim nếu policy yêu cầu.
-- **Subject (sub)** tồn tại và được liên kết đúng với identity của ứng dụng.
-- Kết quả thuộc đúng authorization flow ban đầu, không bị dùng lại cho phiên khác.
+- Token originates from an **approved issuer** and exact tenant/OP for the transaction.
+- **Signature/algorithm** is supported and verified with the right trusted key.
+- **Audience** contains the exact client ID; when multiple audiences exist, check authorized party (azp) rules per OIDC.
+- **exp, iat, nbf if present** and time limits are valid.
+- **nonce** matches if sent; auth_time and assurance claims if required by policy.
+- **Subject (sub)** is present and linked properly to an application identity.
+- Result belongs to the original authorization flow, not reused across sessions.
 
-Sau đó RP tạo phiên của riêng mình với cookie/cơ chế được bảo vệ; **ID token không phải session cookie tự động**, và thời gian hết hạn ID token không luôn bằng thời hạn phiên ứng dụng.
+The RP then creates its own session with protected cookies/mechanisms; **the ID token is not an automatic session cookie**, and ID token expiration does not always equal application session lifetime.
 
-## 7. Ví dụ yêu cầu OIDC và token
+## 7. OIDC Request and Token Examples
 
-### 7.1. Authorization request minh họa
+### 7.1. Illustrative Authorization Request
 
 ~~~text
 GET https://idp.example.com/authorize
@@ -223,9 +223,9 @@ GET https://idp.example.com/authorize
   &code_challenge_method=S256
 ~~~
 
-Đây là **hình dạng yêu cầu minh họa**, không có giá trị chạy trực tiếp. URL, client ID, state, nonce và challenge phải được cấu hình/sinh an toàn trong triển khai thật. OP có thể yêu cầu thêm tham số theo hợp đồng đã thỏa thuận.
+This is an **illustrative request shape**, not live executable values. URL, client ID, state, nonce, and challenge must be configured/generated securely in real deployments. An OP may require additional parameters under agreement.
 
-### 7.2. Một payload ID token minh họa
+### 7.2. Illustrative ID Token Payload
 
 ~~~json
 {
@@ -242,11 +242,11 @@ GET https://idp.example.com/authorize
 }
 ~~~
 
-Đây là **payload JSON ví dụ**, không phải token đã ký và cũng không chứng minh một OP nào đạt mức bảo đảm nhất định. Một ID token thật thường là JWT có cấu trúc header, payload và chữ ký; kiểm tra payload hiển thị **không thay thế xác minh chữ ký**.
+This is an **example JSON payload**, not a signed token, nor proof that any OP achieves a given assurance level. A real ID token is typically a JWT with header, payload, and signature; inspecting a decoded payload **never replaces signature verification**.
 
-**Lưu ý:** email có thể đổi, email_verified có thể phản ánh việc OP đã xác minh quyền kiểm soát email theo quy trình của OP, nhưng **không chứng minh quan hệ làm việc, quyền ở công ty hay việc hai account thuộc cùng một người**. Không dùng email làm khóa định danh duy nhất khi linking.
+**Note:** email can change, and email_verified reflects that the OP verified email control under its own workflow, **not proving an employment relationship, company permissions, or that two accounts belong to the same person**. Never use email as the sole identifier key when linking.
 
-### 7.3. Pseudocode xác minh và liên kết
+### 7.3. Verification and Linking Pseudocode
 
 ~~~text
 function completeOidcLogin(callback, browserSession):
@@ -283,44 +283,44 @@ function completeOidcLogin(callback, browserSession):
     auditAuthenticationAndLinkingOutcome()
 ~~~
 
-Đây là **mã giả giáo dục**, không phải triển khai OIDC hoàn chỉnh. Hệ thống sản xuất nên dùng **OIDC library đã được kiểm chứng** và cấu hình chặt, không tự viết trình xác minh JWT/giao thức từ đầu. Cần xử lý CSRF, code reuse, đồng hồ, cache JWKS, client authentication, network timeout và thông báo lỗi an toàn.
+This is **educational pseudocode**, not a complete OIDC implementation. Production systems should use a **vetted OIDC library** configured strictly, never rolling custom JWT/protocol validators from scratch. CSRF, code reuse, clocks, JWKS caching, client authentication, network timeouts, and safe error messages must all be handled.
 
-## 8. ID token, access token, refresh token và session khác nhau thế nào?
+## 8. How Do ID Tokens, Access Tokens, Refresh Tokens, and Sessions Differ?
 
-| Thành phần | Dành cho ai / mục đích | Điều cần kiểm soát |
+| Component | Intended For / Purpose | Controls Required |
 | --- | --- | --- |
-| **ID token** | RP biết kết quả xác thực danh tính người dùng từ OP | iss, aud, signature, thời hạn, sub, nonce, auth_time/assurance nếu dùng |
-| **Access token** | Client gọi API/resource server theo phạm vi cấp | Audience, scope/permission, expiry, xác minh tại API; có thể opaque |
-| **Refresh token** | Client yêu cầu token mới theo chính sách OP | Lưu trữ an toàn, rotation/revoke khi hỗ trợ, rủi ro lộ token |
-| **RP session** | Ứng dụng duy trì trạng thái đăng nhập của người dùng | Cookie, TTL, revocation, CSRF, kiểm quyền hiện hành |
-| **OP/IdP session** | IdP biết người dùng đã xác thực và có thể phục vụ SSO | Timeout, step-up, logout, chính sách thiết bị và bảo mật |
-| **SCIM account state** | User/group resource của ứng dụng quản lý tài khoản | Không tự phản ánh tuổi phiên hoặc mọi API token |
-| **Role/entitlement** | Quyền nghiệp vụ tại ứng dụng/API | RBAC/ABAC, approval, nguồn và kiểm tra drift |
+| **ID token** | RP learns user authentication outcome from OP | iss, aud, signature, expiry, sub, nonce, auth_time/assurance if used |
+| **Access token** | Client calls APIs/resource servers within granted scope | Audience, scope/permissions, expiry, API validation; may be opaque |
+| **Refresh token** | Client requests new tokens per OP policy | Secure storage, rotation/revocation when supported, leak risk |
+| **RP session** | App maintains user's logged-in state | Cookies, TTL, revocation, CSRF, current permission checks |
+| **OP/IdP session** | IdP knows user authenticated and can serve SSO | Timeouts, step-up, logout, device and security policies |
+| **SCIM account state** | User/group resources in account-managing apps | Does not automatically reflect session age or all API tokens |
+| **Role/entitlement** | Business permissions at apps/APIs | RBAC/ABAC, approvals, provenance, and drift checks |
 
-### 8.1. ID token không phải access token
+### 8.1. ID Tokens Are Not Access Tokens
 
-Một API không nên dùng **ID token dành cho RP** làm căn cứ ủy quyền gọi API nếu không có thiết kế đặc biệt và kiểm chứng phù hợp. Resource server cần xác minh **access token dành cho chính API** và áp chính sách trên tài nguyên.
+An API must not treat an **ID token intended for an RP** as authorization to call the API without special design and validation. Resource servers must validate **access tokens intended for the API itself** and enforce policies on resources.
 
-Ngay cả khi cả hai được mã hóa dưới dạng JWT, **mục đích và audience khác nhau**. Việc token có định dạng JWT không biến nó thành loại token phù hợp cho mọi endpoint.
+Even when both are encoded as JWTs, **their purpose and audience differ**. Sharing the JWT format does not make a token valid for every endpoint.
 
-### 8.2. Hết hạn token không đồng nghĩa logout tức thì
+### 8.2. Token Expiration Does Not Mean Instant Logout
 
-- ID token hết hạn: RP không nên dùng nó như bằng chứng mới vô hạn; nhưng một phiên ứng dụng được tạo hợp lệ trước đó có thể vẫn tồn tại theo chính sách RP.
-- Access token hết hạn: API từ chối token đó khi kiểm tra; refresh token hoặc phiên khác có thể cho phép lấy token mới.
-- IdP disabled: chặn một số đăng nhập/cấp token mới, nhưng **không mặc nhiên xóa mọi phiên/tokens đã phát ở tất cả ứng dụng**.
-- SCIM User.active = false: vô hiệu hóa user ở phạm vi provider hỗ trợ; không tự xử lý mọi phiên hoặc quyền cục bộ.
+- Expired ID token: RP should not treat it as infinitely fresh proof; however, a previously created valid app session may persist per RP policy.
+- Expired access token: API rejects that token upon validation; refresh tokens or another session may allow obtaining a new one.
+- IdP disabled: blocks certain new logins/token issuances, yet **does not automatically purge all issued sessions/tokens across all apps**.
+- SCIM User.active = false: disables the user within provider-supported scope; does not automatically handle all sessions or local rights.
 
-Bởi vậy, **Leaver** phải có chiến lược riêng cho account, entitlement, session và token.
+Therefore, **Leavers** require dedicated strategies for accounts, entitlements, sessions, and tokens.
 
-## 9. Account linking: dùng issuer + subject, không dùng email
+## 9. Account Linking: Use Issuer + Subject, Not Email
 
-**Account linking** là quá trình gắn danh tính được OP khẳng định với account/identity mà ứng dụng đang quản lý. Đây là một trong những bước nhạy cảm nhất của federation.
+**Account linking** binds the identity asserted by the OP to an account/identity managed by the application. It is one of the most sensitive steps in federation.
 
-### 9.1. Khóa liên kết an toàn
+### 9.1. Safe Linking Keys
 
-Trong OIDC, **sub (subject identifier)** là định danh chủ thể do OP phát hành. Nó cần được diễn giải **trong phạm vi issuer (iss)**. Hai OP khác nhau có thể phát cùng giá trị sub cho hai người hoàn toàn khác nhau.
+In OIDC, **sub (subject identifier)** is the subject identifier issued by the OP. It must be interpreted **within the scope of the issuer (iss)**. Two different OPs can emit the same sub value for two completely different people.
 
-Một khóa liên kết thường cần dạng:
+A linking key typically takes the form:
 
 ~~~text
 externalIdentityKey = (
@@ -334,49 +334,49 @@ linkedTo:
   linkStatus          = VERIFIED
 ~~~
 
-**Không dùng chỉ sub, chỉ email hoặc chỉ domain để merge account.** Tên người dùng và email có thể thay đổi, bị tái sử dụng hoặc do OP khác xác minh theo tiêu chí khác.
+**Never merge accounts using sub alone, email alone, or domain alone.** Usernames and emails can change, be recycled, or be verified by another OP under different standards.
 
-### 9.2. Public và pairwise subject
+### 9.2. Public and Pairwise Subjects
 
-Một số OP hỗ trợ **pairwise subject identifiers**: cùng một người có thể được cấp các giá trị sub khác nhau cho những RP hoặc nhóm RP khác nhau nhằm giảm khả năng liên kết hoạt động giữa các ứng dụng.
+Some OPs support **pairwise subject identifiers**: the same person receives different sub values for different RPs or RP groups to reduce cross-app tracking.
 
-Vì vậy, không nên kỳ vọng một giá trị sub của ứng dụng A luôn dùng được để tìm account ứng dụng B. Doanh nghiệp cần **identity registry và bản đồ linking** được thiết lập theo nguồn/tenant, với các bằng chứng cần thiết.
+Consequently, do not expect a sub value from App A to always locate an account in App B. The enterprise needs an **identity registry and linking map** established per source/tenant, with necessary evidence.
 
-### 9.3. First login và JIT provisioning
+### 9.3. First Login and JIT Provisioning
 
-Ở lần đăng nhập đầu tiên, RP có thể:
+At first login, an RP can:
 
-1. Từ chối và yêu cầu account được provision trước qua SCIM/API.
-2. Tạo account **Just-in-Time (JIT)** nếu hợp đồng và chính sách cho phép.
-3. Yêu cầu luồng xác minh liên kết thủ công hoặc có phê duyệt khi không thể xác định chắc chắn chủ thể.
+1. Reject and require accounts to be pre-provisioned via SCIM/APIs.
+2. Create an account **Just-in-Time (JIT)** if permitted by contract and policy.
+3. Require a manual or approved link verification workflow when the subject cannot be determined with certainty.
 
-Một JIT flow an toàn nên kiểm tra **issuer được phép, sub, điều kiện nghiệp vụ, workerType, trạng thái quan hệ làm việc, tenant, policy và quyền tối thiểu**. Không tự cấp role Admin chỉ vì ID token chứa địa chỉ email với domain nội bộ.
+A safe JIT flow should verify **allowed issuer, sub, business conditions, workerType, employment relationship state, tenant, policy, and least privilege**. Never auto-grant Admin roles simply because the ID token contains an internal-domain email address.
 
-### 9.4. Rehire và email được cấp lại
+### 9.4. Rehires and Reassigned Emails
 
-Nhân viên A nghỉ việc, email được cấp lại cho nhân viên B. Nếu RP tìm account theo email, B có thể bị liên kết nhầm tài khoản của A, thừa hưởng role hoặc dữ liệu cũ.
+Employee A leaves, and their email is reassigned to Employee B. If an RP looks up accounts by email, B could be mistakenly linked to A's account, inheriting old roles or data.
 
-Cần dùng identityId ổn định, lịch sử quan hệ làm việc, mapping issuer+sub và quy trình JML. Khi rehire, quyết định tái sử dụng account phải dựa trên **xác minh đúng chủ thể và policy hiện hành**, không tự động mở quyền trước đó.
+Use a stable identityId, work relationship history, issuer+sub mappings, and JML processes. Upon rehire, decisions to reuse accounts must rely on **verifying the exact subject and current policy**, never automatically re-opening prior privileges.
 
-## 10. Claims, thuộc tính và RBAC/ABAC trong federation
+## 10. Claims, Attributes, and RBAC/ABAC in Federation
 
-OIDC có các claim danh tính như sub và, tùy phạm vi yêu cầu/cấu hình, name, email, email_verified; môi trường doanh nghiệp có thể cung cấp thêm nhóm, vai trò hoặc thuộc tính tổ chức qua cơ chế riêng.
+OIDC includes identity claims like sub and, depending on requested scopes/config, name, email, email_verified; enterprise environments may add groups, roles, or organizational attributes via dedicated mechanisms.
 
-**OIDC không bắt buộc một schema nhóm/role doanh nghiệp thống nhất giữa mọi IdP.** Nếu RP dựa trên claim nhóm, phải có **hợp đồng rõ** về tên, nguồn, ngữ nghĩa, thời gian cập nhật và cách xử lý khi claim thiếu.
+**OIDC does not mandate a uniform enterprise group/role schema across all IdPs.** If an RP relies on group claims, there must be a **clear contract** defining names, provenance, semantics, update frequency, and how missing claims are handled.
 
-| Claim hoặc thuộc tính | Có thể dùng để | Cần tránh |
+| Claim or Attribute | Can Be Used To | Avoid |
 | --- | --- | --- |
-| **iss + sub** | Xác định và liên kết subject từ OP | Suy luận quyền nghiệp vụ chỉ từ subject |
-| **email** | Hiển thị/liên hệ theo mục đích được phép | Dùng làm khóa account hoặc chứng cứ nhân viên ACTIVE |
-| **email_verified** | Nhận biết OP đã xác nhận email theo quy trình của mình | Coi là proofing danh tính ngoài đời hoặc quyền công ty |
-| **name, preferred_username** | Hiển thị hoặc hỗ trợ người dùng | Dùng để merge account tự động |
-| **groups/roles (custom)** | Là đầu vào authorization nếu hợp đồng cho phép | Giả định nhóm ở mọi OP mang cùng quyền |
-| **department/organization** | Là đầu vào ABAC có kiểm soát | Tin thuộc tính cũ trong token khi Mover |
-| **acr/amr/auth_time** | Đánh giá assurance và freshness | Tin nhãn phương thức mà không xác minh ngữ nghĩa |
+| **iss + sub** | Identify and link subjects from OP | Inferring business permissions solely from subject |
+| **email** | Display/contact for permitted purposes | Using as account key or proof of ACTIVE employee |
+| **email_verified** | Note OP confirmed email under its workflow | Treating as real-world identity proofing or company rights |
+| **name, preferred_username** | UI display or user assistance | Automatic account merging |
+| **groups/roles (custom)** | Authorization input if contract permits | Assuming groups across OPs carry identical rights |
+| **department/organization** | Controlled ABAC input | Trusting stale attributes in tokens after Mover |
+| **acr/amr/auth_time** | Assess assurance and freshness | Trusting method labels without verifying semantics |
 
-### 10.1. Từ claim đến quyền
+### 10.1. From Claims to Permissions
 
-Một chính sách minh họa:
+An illustrative policy:
 
 ~~~text
 PERMIT invoice.read WHEN
@@ -388,104 +388,104 @@ PERMIT invoice.read WHEN
 ELSE DENY
 ~~~
 
-Đây chỉ là **mã giả**, không phải ngôn ngữ chuẩn của OIDC/RBAC/ABAC. Ứng dụng phải quản lý nguồn, độ mới và thứ bậc policy; **claim có nhóm Finance không đồng nghĩa mọi hóa đơn đều được đọc**.
+This is **pseudocode**, not standard OIDC/RBAC/ABAC syntax. Applications must govern provenance, freshness, and policy precedence; **having a Finance group claim does not mean every invoice can be read**.
 
-### 10.2. Role đến từ đâu?
+### 10.2. Where Do Roles Come From?
 
-Có hai lựa chọn phổ biến:
+Two common options exist:
 
-- **Role do ứng dụng quản lý:** OIDC cung cấp xác thực, còn role được provision qua SCIM/API hoặc phê duyệt nội bộ.
-- **Role dẫn xuất từ IdP claim:** ứng dụng ánh xạ group/claim đáng tin sang role, nhưng phải theo dõi mapping, quyền thực tế và sự kiện thay đổi.
+- **Application-managed roles:** OIDC provides authentication, while roles are provisioned via SCIM/APIs or internal approvals.
+- **Roles derived from IdP claims:** the app maps trusted groups/claims to roles, but must monitor mappings, effective permissions, and change events.
 
-Hai cách có thể cùng tồn tại, nhưng cần quy định **nguồn có thẩm quyền cho từng entitlement** để tránh một hệ thống gỡ quyền rồi hệ thống khác cấp lại vì dữ liệu cũ.
+Both can coexist, yet an **authoritative source for each entitlement** must be defined so one system does not revoke a role only for another system to re-grant it from stale data.
 
-## 11. Federation trong vòng đời Joiner–Mover–Leaver
+## 11. Federation in the Joiner–Mover–Leaver Lifecycle
 
-### 11.1. Joiner: xác minh, tạo account và đăng nhập lần đầu
+### 11.1. Joiner: Verify, Create Account, and First Login
 
-Một Joiner an toàn thường đi qua:
+A secure Joiner typically passes through:
 
-1. HRIS/nguồn hợp đồng xác nhận quan hệ việc làm, ngày bắt đầu và người quản lý.
-2. Identity proofing thiết lập đủ tin cậy rằng đúng chủ thể được gắn với hồ sơ.
-3. Identity registry tạo hoặc liên kết **identityId ổn định**.
-4. IdP tạo/kích hoạt account và đăng ký authenticator phù hợp, ví dụ MFA/passkey.
-5. RP được đăng ký trust với IdP; ứng dụng tạo account qua SCIM/API hoặc JIT có kiểm soát.
-6. Quyền được tính theo RBAC/ABAC, least privilege, SoD và approval.
-7. Reconciliation xác minh account và entitlement thực tế, không chỉ kiểm tra đăng nhập OIDC.
+1. HRIS/contract source confirms work relationship, start date, and manager.
+2. Identity proofing establishes sufficient trust that the right person is bound to the record.
+3. Identity registry creates or links a **stable identityId**.
+4. IdP creates/activates the account and enrolls appropriate authenticators, e.g., MFA/passkeys.
+5. RP trust is registered with the IdP; the app creates accounts via SCIM/APIs or controlled JIT.
+6. Permissions are calculated per RBAC/ABAC, least privilege, SoD, and approvals.
+7. Reconciliation verifies actual accounts and entitlements, not just OIDC login success.
 
-**OIDC login có thể thành công trước khi quyền nghiệp vụ được provision hoàn chỉnh.** Ứng dụng cần hiển thị trạng thái thiếu quyền/đang chờ, không cấp tạm đặc quyền để che lỗi tích hợp.
+**OIDC login may succeed before business permissions are fully provisioned.** Apps should display a missing-access/pending status rather than granting temporary elevated access to mask integration errors.
 
-### 11.2. Mover: claim mới và quyền cũ
+### 11.2. Mover: New Claims and Old Permissions
 
-Nhân viên chuyển từ Support sang Finance; employment status có thể vẫn ACTIVE. Khi đó:
+An employee moves from Support to Finance; employment status may remain ACTIVE. Then:
 
-- HRIS cập nhật department/manager/job.
-- IGA tính lại desired entitlements và yêu cầu gỡ quyền Support.
-- IdP có thể thay group hoặc claim, ứng dụng có thể cập nhật SCIM/API.
-- Token được phát trước Mover có thể còn claim cũ cho tới khi hết hạn/được thay thế.
-- Session tại RP có thể giữ cache role hoặc quyền cũ nếu không có cơ chế kiểm tra lại.
-- Reconciliation đối soát các entitlement, role trực tiếp và khả năng phiên tồn dư.
+- HRIS updates department/manager/job.
+- IGA recalculates desired entitlements and requests removing Support rights.
+- IdP may change groups or claims; apps may update via SCIM/APIs.
+- Tokens minted prior to Mover may still contain old claims until expiration/replacement.
+- RP sessions may hold cached old roles or permissions without re-check mechanisms.
+- Reconciliation verifies entitlements, direct roles, and residual session exposure.
 
-**Chỉ cập nhật claim ở IdP không đảm bảo role cũ trong ứng dụng đã mất.** Khi chuyển vai trò đặc quyền, có thể cần hủy phiên hoặc yêu cầu đăng nhập lại/step-up, nhưng phải **gỡ entitlement** theo đúng vòng đời.
+**Updating claims at the IdP does not ensure old roles inside applications are gone.** On privileged transitions, destroying sessions or demanding re-login/step-up may be needed, alongside **revoking entitlements** per lifecycle.
 
-### 11.3. Leaver: federation không tự chấm dứt mọi phiên
+### 11.3. Leaver: Federation Does Not Automatically End All Sessions
 
-Khi HRIS/nguồn hợp đồng xác nhận nghỉ việc có hiệu lực:
+When HRIS/contract source confirms an effective departure:
 
-1. Điều phối Leaver chặn đường đăng nhập mới ở IdP theo chính sách.
-2. Thu hồi quyền và vô hiệu hóa account tại ứng dụng bằng SCIM/API hoặc quy trình phù hợp.
-3. Xử lý refresh token, session, khóa, chứng chỉ hoặc API key theo khả năng từng hệ thống.
-4. Kiểm tra RP session độc lập có còn hợp lệ và còn cho phép API không.
-5. Đối soát desired/observed state, ghi lỗi và tiếp tục remediation.
-6. Giữ audit chứng minh thời điểm yêu cầu, áp dụng và xác minh thu hồi.
+1. Leaver orchestration blocks new logins at the IdP per policy.
+2. Revoke permissions and disable accounts at applications via SCIM/APIs or appropriate workflows.
+3. Handle refresh tokens, sessions, keys, certificates, or API keys per each system's capabilities.
+4. Check whether independent RP sessions remain valid and still authorize API calls.
+5. Reconcile desired/observed state, log errors, and continue remediation.
+6. Retain audits proving request, enforcement, and revocation verification timestamps.
 
-**Một IdP account bị disabled không thể được coi là bằng chứng mọi RP đã logout tức thời.** Một ứng dụng có thể duy trì phiên riêng, token đã phát còn hạn hoặc quyền local. Khi cần dừng ngay, cần kiểm soát session/revocation rõ ràng, thời hạn token phù hợp và kiểm tra trạng thái quyền hiện hành tại backend.
+**A disabled IdP account cannot be taken as proof every RP logged out immediately.** An app may maintain independent sessions, unexpired issued tokens, or local rights. When immediate cutoff is needed, explicit session/revocation controls, bounded token lifetimes, and backend status re-checks are required.
 
-### 11.4. Tạm nghỉ, khóa bảo mật và rehire
+### 11.4. Leave of Absence, Security Locks, and Rehires
 
-- **Tạm nghỉ:** nguồn nhân sự vẫn có thể ghi quan hệ làm việc hợp lệ nhưng quyền nhạy cảm cần hạn chế; không mặc định mọi ON_LEAVE là Leaver.
-- **Khóa do sự cố:** HRIS ACTIVE không được tự mở lại tài khoản bị chặn do an ninh.
-- **Rehire:** có thể liên kết lại identity nếu xác minh đúng người, nhưng không tự kích hoạt role/token cũ; entitlement phải tính mới.
-- **Nhiều quan hệ làm việc:** một người kết thúc quan hệ A nhưng còn hợp đồng B; cần đánh giá quyền theo relationship thay vì vô hiệu hóa toàn bộ khi không thích hợp.
+- **Leave of absence:** HR may still record a valid work relationship while sensitive rights should be restricted; do not default every ON_LEAVE to Leaver.
+- **Security lock:** HRIS ACTIVE must never auto-unlock an account blocked for security reasons.
+- **Rehire:** the identity can be re-linked if verified as the right person, without auto-reactivating old roles/tokens; entitlements must be calculated anew.
+- **Multiple work relationships:** a person ends Relationship A while keeping Contract B; evaluate permissions per relationship rather than disabling everything inappropriately.
 
-## 12. Session, logout và thu hồi trong federation
+## 12. Sessions, Logout, and Revocation in Federation
 
-Trong OIDC federation, có thể tồn tại ít nhất **phiên IdP**, **phiên RP** và **token truy cập API**. Chúng có lifecycle khác nhau.
+In OIDC federation, at least **IdP sessions**, **RP sessions**, and **API access tokens** can exist. Each has a different lifecycle.
 
-### 12.1. Những kiểu logout cần phân biệt
+### 12.1. Logout Types to Distinguish
 
-| Hành động | Mục tiêu | Giới hạn |
+| Action | Objective | Limitations |
 | --- | --- | --- |
-| **Local RP logout** | Xóa/vô hiệu hóa phiên tại một ứng dụng | Không tự đăng xuất khỏi IdP hoặc mọi RP |
-| **RP-Initiated Logout** | RP đề nghị OP kết thúc phiên OP theo tính năng được hỗ trợ | Phụ thuộc capability và cấu hình OP |
-| **Front-channel logout** | Thông báo qua trình duyệt tới RP tham gia | Phụ thuộc trình duyệt, cookie và cơ chế tích hợp |
-| **Back-channel logout** | OP gửi thông báo server-to-server tới RP hỗ trợ | RP phải kiểm chứng và xử lý logout token |
-| **Token revocation** | Thu hồi token khi hệ thống hỗ trợ | Token self-contained có thể vẫn được chấp nhận cho tới hạn nếu API không có cơ chế kiểm tra lại |
-| **Ứng dụng deprovision** | Vô hiệu hóa account/role tại đích | Không đảm bảo mọi token/session bị loại bỏ |
-| **Session TTL ngắn** | Hạn chế cửa sổ truy cập khi không có revocation tức thời | Chỉ là biện pháp giảm rủi ro, không thay thế thu hồi theo chính sách |
+| **Local RP logout** | Deletes/invalidates session in one application | Does not automatically log out of IdP or other RPs |
+| **RP-Initiated Logout** | RP asks OP to end OP session per supported features | Depends on OP capabilities and config |
+| **Front-channel logout** | Browser-based notification to participating RPs | Depends on browser, cookies, and integration mechanisms |
+| **Back-channel logout** | OP sends server-to-server notification to supporting RPs | RP must validate and process logout tokens |
+| **Token revocation** | Revokes tokens when system supports it | Self-contained tokens may remain accepted until expiry unless API checks state |
+| **App deprovisioning** | Disables accounts/roles at target | Does not guarantee all tokens/sessions are eliminated |
+| **Short session TTL** | Limits access window lacking instant revocation | Risk mitigation only, not a replacement for policy revocation |
 
-Không phải mọi OP và RP đều hỗ trợ tất cả hình thức logout. Thiết kế phải khảo sát **khả năng thực tế của từng bên**, không chỉ dựa vào thuật ngữ trong tài liệu giao thức.
+Not every OP and RP supports all logout forms. Designs must verify **actual capabilities on each side**, rather than relying solely on protocol spec terminology.
 
-### 12.2. Nếu logout không truyền được thì sao?
+### 12.2. What If Logout Does Not Propagate?
 
-Một RP không xử lý back-channel logout có thể tiếp tục cho phép phiên cũ. Hệ thống nên có biện pháp:
+An RP that does not handle back-channel logout may keep allowing old sessions. Systems should implement measures:
 
-- Kiểm tra account/entitlement hiện hành trước tác vụ nhạy cảm.
-- Dùng phiên và access token có tuổi thọ phù hợp rủi ro.
-- Hỗ trợ revoke/terminate session tại RP khi có tích hợp.
-- Có thể chủ động kiểm tra tình trạng phiên hoặc token tại nguồn phù hợp theo kiến trúc.
-- Ghi ngoại lệ và xử lý thủ công khi đích không hỗ trợ thu hồi tự động.
-- Định kỳ đối soát account, role, token/phiên có thể quan sát.
+- Check current account/entitlements before sensitive operations.
+- Use risk-appropriate session and access token lifetimes.
+- Support revoking/terminating sessions at the RP where integrated.
+- Proactively verify session or token status at appropriate sources per architecture.
+- Log exceptions and handle manually when targets lack automated revocation.
+- Periodically reconcile observable accounts, roles, and tokens/sessions.
 
-**Không gọi kết thúc phiên thành công khi chỉ gửi thông báo logout nhưng RP chưa có bằng chứng đã xử lý.**
+**Never report session termination succeeded simply because a logout message was sent without evidence the RP processed it.**
 
-## 13. Federation với nhiều IdP và tổ chức đối tác
+## 13. Federation with Multiple IdPs and Partner Organizations
 
-Một ứng dụng có thể chấp nhận đăng nhập từ **IdP doanh nghiệp**, **IdP của đối tác**, hoặc một số OP khác theo chính sách. Điều này tăng tính linh hoạt nhưng cũng mở thêm ranh giới tin cậy.
+An application may accept sign-ins from a **corporate IdP**, **partner IdPs**, or other OPs per policy. This boosts flexibility while opening more trust boundaries.
 
-### 13.1. Mỗi issuer là một miền tin cậy
+### 13.1. Each Issuer Is a Trust Domain
 
-Ví dụ hai OP có thể cùng phát subject có giá trị giống nhau:
+For example, two OPs could issue identical subject values:
 
 ~~~text
 Issuer A:
@@ -496,257 +496,257 @@ Issuer B:
   iss = https://identity.partner-b.example
   sub = user-1007
 
-Hai external identities khác nhau.
-Không được gộp chỉ vì sub hoặc email trùng nhau.
+Two distinct external identities.
+Never merge solely because sub or email match.
 ~~~
 
-RP phải **gắn transaction đăng nhập với issuer được chọn**, kiểm tra response đến đúng OP và không bị mix-up khi nhiều authorization server cùng được cấu hình.
+The RP must **bind the login transaction to the selected issuer**, verifying responses come from the exact OP and avoiding mix-ups when multiple authorization servers are configured.
 
-### 13.2. Tài khoản đối tác và B2B federation
+### 13.2. Partner Accounts and B2B Federation
 
-Với đối tác, doanh nghiệp nên có:
+For partners, enterprises should establish:
 
-- Hợp đồng trust và phạm vi người dùng/tenant được phép.
-- Chủ thể hoặc sponsor chịu trách nhiệm về quyền truy cập bên RP.
-- Phương pháp account linking đủ tin cậy; không chỉ email domain.
-- Yêu cầu proofing và assurance phù hợp với tài nguyên.
-- Ngày bắt đầu/kết thúc hợp đồng và cách đối tác thông báo Leaver.
-- Cơ chế review định kỳ hoặc thu hồi khi nguồn đối tác trễ dữ liệu.
-- Giới hạn quyền theo tổ chức, dự án, tài nguyên, tránh một tenant nhìn dữ liệu tenant khác.
+- Trust contracts and permitted user/tenant scope.
+- Principal or sponsor accountable for access on the RP side.
+- Reliable account linking; never email domain alone.
+- Proofing and assurance requirements matched to resources.
+- Contract start/end dates and how partners notify Leavers.
+- Periodic reviews or revocation when partner sources lag.
+- Permission boundaries by organization, project, and resource, preventing one tenant from viewing another's data.
 
-**Federation làm giảm việc RP phải quản lý mật khẩu của đối tác**, nhưng không chuyển toàn bộ trách nhiệm authorization và offboarding cho IdP đối tác. Đội IAM vẫn cần owner và khả năng thu hồi quyền phía mình.
+**Federation reduces RP management of partner passwords**, yet does not shift all authorization and offboarding responsibility to the partner IdP. IAM teams still need owners and local revocation controls.
 
-### 13.3. Thay đổi nhà cung cấp danh tính
+### 13.3. Changing Identity Providers
 
-Khi chuyển OP, issuer/sub thường thay đổi. Không nên tự merge account bằng email rồi xóa liên kết cũ. Cần migration plan:
+When switching OPs, issuer/sub typically change. Never auto-merge accounts by email and drop old links. A migration plan is required:
 
-1. Kiểm kê RP, client và account mapping hiện tại.
-2. Xây dựng bằng chứng liên kết chủ thể giữa OP cũ/mới từ nguồn có thẩm quyền.
-3. Chạy song song có kiểm soát, gắn account link mới và xác minh quyền.
-4. Vô hiệu hóa trust/credentials cũ theo lịch sau khi xác minh.
-5. Kiểm tra logout/session, JML event và quyền tồn dư.
-6. Lưu audit và cơ chế rollback không khôi phục quyền không hợp lệ.
+1. Inventory RPs, clients, and current account mappings.
+2. Build subject-linking evidence between old/new OPs from authoritative sources.
+3. Run controlled parallel operation, attach new account links, and verify permissions.
+4. Disable old trusts/credentials on schedule after verification.
+5. Verify logout/sessions, JML events, and residual permissions.
+6. Retain audits and safe rollback mechanisms that do not restore invalid access.
 
-## 14. Step-up và mức bảo đảm qua OIDC
+## 14. Step-Up and Assurance Levels via OIDC
 
-OIDC có thể hỗ trợ RP yêu cầu **mức hoặc ngữ cảnh xác thực** theo cơ chế của OP, ví dụ một số tham số/claim:
+OIDC can let RPs request **authentication levels or contexts** per OP mechanisms, such as certain parameters/claims:
 
-| Tín hiệu | Ý nghĩa | Điều cần chú ý |
+| Signal | Meaning | Watch Out For |
 | --- | --- | --- |
-| **acr** | Authentication Context Class Reference | Giá trị do OP khẳng định; nghĩa cụ thể cần contract |
-| **amr** | Các phương thức xác thực đã dùng | Không mặc nhiên đủ để suy ra phishing resistance |
-| **auth_time** | Thời điểm xác thực | Kiểm tra độ mới theo policy |
-| **acr_values** | Các giá trị ACR RP muốn OP áp dụng | Yêu cầu không phải bằng chứng OP đã thực thi |
-| **max_age** | Tuổi xác thực tối đa chấp nhận được | Có thể yêu cầu reauthentication nhưng không tự nâng phương thức |
-| **prompt=login** | Yêu cầu OP xác thực lại | Không đồng nghĩa MFA mạnh hơn |
+| **acr** | Authentication Context Class Reference | Value asserted by OP; exact meaning needs a contract |
+| **amr** | Authentication methods used | Not inherently sufficient to infer phishing resistance |
+| **auth_time** | Time of authentication | Check freshness per policy |
+| **acr_values** | ACR values RP requests OP to apply | A request is not proof the OP enforced it |
+| **max_age** | Maximum acceptable authentication age | Can demand reauthentication without upgrading method |
+| **prompt=login** | Asks OP to reauthenticate | Not synonymous with stronger MFA |
 
-Ví dụ RP có thể yêu cầu một context phù hợp trước thao tác quản trị; sau đó **kiểm tra kết quả thực** và xác minh role vẫn hợp lệ. Nếu người dùng vừa Leaver, step-up thành công **không làm họ được quyền truy cập trở lại**.
+For example, an RP can demand an appropriate context prior to admin operations, then **verify the actual returned claim** and confirm the role remains valid. If the user just became a Leaver, passing step-up **does not restore access**.
 
-**Step-up là điều kiện thực thi quyền đã được phê duyệt**, không thay thế authorization. Một ứng dụng có role Admin sai cần sửa role/provisioning và reconciliation, không chỉ đặt thêm hộp thoại MFA.
+**Step-up is a condition for exercising approved permissions**, not a substitute for authorization. An app granting wrong Admin roles needs role/provisioning fixes and reconciliation, not just adding an extra MFA prompt.
 
-## 15. Rủi ro và biện pháp bảo vệ OIDC federation
+## 15. Risks and Protections in OIDC Federation
 
-| Rủi ro | Cơ chế gây lỗi | Kiểm soát |
+| Risk | Failure Mechanism | Control |
 | --- | --- | --- |
-| **Tin sai issuer** | RP chấp nhận token từ OP không được phép | Allowlist issuer, kiểm metadata và iss chính xác |
-| **Sai audience** | ID token dành cho client khác được chấp nhận | Kiểm aud và azp khi áp dụng |
-| **Bỏ qua xác minh chữ ký/thuật toán** | JWT bị sửa hoặc dùng thuật toán không mong muốn | Thư viện OIDC tin cậy, allowlist thuật toán, khóa theo OP |
-| **JWKS bị thay nguồn** | Lấy khóa xác minh từ URL chưa đáng tin | Ràng buộc JWKS với metadata OP đã tin cậy |
-| **Authorization code bị chặn** | Kẻ tấn công đổi code lấy token | PKCE, TLS, bảo vệ redirect và client auth phù hợp |
-| **Login CSRF / session swapping** | Callback bị liên kết với phiên không phải bên yêu cầu | state, session binding, nonce và cookie bảo vệ |
-| **Open redirect** | Redirect tới URL do kẻ tấn công điều khiển | Exact redirect registration, không dùng redirect tùy ý |
-| **Mix-up giữa nhiều OP** | RP nhầm response OP A với OP B | Ràng buộc issuer/transaction, xử lý multi-OP chuẩn |
-| **Account takeover do email** | Gắn account cũ cho người có email được tái sử dụng | Link issuer+sub, xác minh và review ngoại lệ |
-| **Tin group claim quá mức** | Claim bị hiểu sai hoặc stale | Policy, role mapping có owner, recheck và reconcile |
-| **Token bị lộ trong browser/log** | Token xuất hiện ở URL, log hoặc local storage không an toàn | Authorization code flow, server-side handling, lưu trữ bảo vệ |
-| **Phiên RP còn sau Leaver** | RP không nhận logout/deprovision | Session control, revoke, TTL và kiểm quyền hiện hành |
-| **IdP account ACTIVE làm mở khóa bảo mật** | Đồng bộ trạng thái ghi đè security block | Tách policy chặn bảo mật khỏi HR lifecycle |
-| **Recovery yếu** | Kẻ tấn công chiếm tài khoản IdP rồi đăng nhập RP | Recovery/proofing, MFA phù hợp, cảnh báo |
-| **Trust OP/connector không có owner** | Cấu hình lỗi thời, client secret không rotate | Inventory, owner, expiration, review và decommission |
+| **Trusting wrong issuer** | RP accepts tokens from unapproved OP | Issuer allowlist, metadata and exact iss checks |
+| **Wrong audience** | ID token meant for another client accepted | Validate aud and azp where applicable |
+| **Skipping signature/alg checks** | JWT modified or uses undesired algorithm | Trusted OIDC library, algorithm allowlist, OP-scoped keys |
+| **JWKS source hijacked** | Fetching verification keys from untrusted URL | Bind JWKS to trusted OP metadata |
+| **Authorization code intercepted** | Attacker exchanges code for tokens | PKCE, TLS, redirect protection, proper client auth |
+| **Login CSRF / session swapping** | Callback binds to session other than requester | state, session binding, nonce, and protected cookies |
+| **Open redirect** | Redirecting to attacker-controlled URL | Exact redirect registration; disallow arbitrary redirects |
+| **Mix-up across multiple OPs** | RP confuses OP A response for OP B | Bind issuer/transaction; standard multi-OP handling |
+| **Email-based account takeover** | Linking old account to someone with recycled email | Link issuer+sub; verify and review exceptions |
+| **Over-trusting group claims** | Claims misinterpreted or stale | Policies, owned role mappings, rechecks, reconciliation |
+| **Token leaked in browser/logs** | Tokens appear in URLs, logs, or unsafe local storage | Authorization code flow, server-side handling, protected storage |
+| **RP session persists after Leaver** | RP misses logout/deprovision | Session controls, revocation, TTL, current permission checks |
+| **IdP ACTIVE unlocks security lock** | Status sync overwrites security block | Separate security blocks from HR lifecycle |
+| **Weak recovery** | Attacker hijacks IdP account then logs into RP | Recovery/proofing, strong MFA, alerts |
+| **Ownerless OP/connector trust** | Stale config, unrotated client secrets | Inventory, owners, expirations, reviews, decommission |
 
-### 15.1. Không tự viết lại trình xác minh giao thức
+### 15.1. Do Not Rewrite Protocol Validators
 
-Đối với ứng dụng thực tế, sử dụng thư viện OIDC/OAuth được bảo trì phù hợp môi trường, áp cấu hình **issuer, client ID, redirect, TLS, state/nonce, PKCE** và xử lý lỗi theo mô hình tài liệu của thư viện.
+For real-world applications, use maintained OIDC/OAuth libraries tailored to your environment, enforce **issuer, client ID, redirects, TLS, state/nonce, PKCE**, and handle errors per library docs.
 
-Các đoạn mã giả trong bài nhằm giải thích kiến trúc. Tự xử lý JWT bằng cách chỉ decode base64, hoặc chỉ kiểm một claim rồi tạo phiên, là **không an toàn**.
+Pseudocode snippets in this lesson illustrate architecture. Handling JWTs yourself by merely base64-decoding or checking one claim before creating a session is **insecure**.
 
-### 15.2. Chống lộ token và dữ liệu cá nhân
+### 15.2. Preventing Token and Personal Data Leakage
 
-Token có thể chứa claim nhận dạng và đôi khi thuộc tính nghiệp vụ. Không ghi **ID/access/refresh token, client secret, code_verifier, khóa riêng, cookie phiên** vào log hoặc ticket. Hạn chế claim được chia sẻ theo mục đích và quy tắc bảo vệ dữ liệu.
+Tokens may hold identifying claims and sometimes business attributes. Never log **ID/access/refresh tokens, client secrets, code_verifiers, private keys, or session cookies** in logs or tickets. Minimize shared claims per purpose and data protection rules.
 
-**JWT được mã hóa dạng base64url và ký không đồng nghĩa nội dung đã được mã hóa bí mật.** Những bên đọc được token có thể giải mã phần payload nếu token không được mã hóa theo cơ chế bảo mật riêng.
+**Base64url-encoded and signed JWTs do not mean contents are encrypted.** Any party able to read the token can decode the payload unless encrypted by a separate security mechanism.
 
-## 16. Tài khoản dịch vụ, workload identity và OIDC federation
+## 16. Service Accounts, Workload Identity, and OIDC Federation
 
-OIDC ban đầu thường được dùng cho **xác thực người dùng** ở RP, nhưng trong hạ tầng cloud/CI/CD, một số nền tảng dùng **OIDC token do issuer tin cậy phát hành** để thiết lập federation cho workload với cơ chế trao đổi lấy credential đích ngắn hạn.
+OIDC originally targeted **user authentication** at RPs, yet in cloud/CI/CD infrastructure, platforms use **OIDC tokens issued by trusted issuers** to establish workload federation exchanged for short-lived target credentials.
 
-Đây là trường hợp cần phân biệt với luồng người dùng trình duyệt:
+This must be distinguished from browser user flows:
 
-| Trường hợp | Subject | Mục tiêu | Kiểm soát đặc thù |
+| Case | Subject | Goal | Specific Controls |
 | --- | --- | --- | --- |
-| **Người dùng đăng nhập RP** | Human identity | Xác thực người dùng và lập phiên ứng dụng | MFA/passkey, account linking, JML |
-| **CI/CD workload federation** | Job/pipeline/workload identity | Chứng minh workload từ môi trường tin cậy để xin credential API/cloud | Issuer, aud, subject/claims, repo/environment, TTL |
-| **Service account truyền thống** | Principal phi con người | Gọi API không tương tác | Owner, secret/key rotation, scope và revocation |
+| **User signing into RP** | Human identity | Authenticate user and create app session | MFA/passkey, account linking, JML |
+| **CI/CD workload federation** | Job/pipeline/workload identity | Prove workload in trusted environment to request API/cloud credentials | Issuer, aud, subject/claims, repo/environment, TTL |
+| **Traditional service account** | Non-human principal | Non-interactive API calls | Owner, secret/key rotation, scope, and revocation |
 
-Không nên coi một **OIDC ID token cho người dùng** là credential có quyền quản trị cloud hoặc API, cũng không dùng OTP nhân viên trong pipeline. Workload federation phải được **nền tảng đích hỗ trợ và cấu hình trust theo issuer/audience/subject cụ thể**, kèm điều kiện môi trường và vai trò tối thiểu.
+Do not treat a **human OIDC ID token** as cloud/API admin credentials, nor put employee OTPs in pipelines. Workload federation must be **supported by the target platform and trust-configured per exact issuer/audience/subject**, with environment constraints and least-privilege roles.
 
-### 16.1. Ví dụ thiết kế workload federation
+### 16.1. Workload Federation Design Example
 
-Một pipeline triển khai có thể nhận token do nền tảng CI/CD phát hành. Nền tảng cloud chỉ tin token nếu:
+A deployment pipeline may receive tokens minted by a CI/CD platform. The cloud platform trusts the token only if:
 
-- **Issuer** đúng bên đã cấu hình.
-- **Audience** dành cho dịch vụ nhận credential.
-- **Subject/claims** khớp repository, branch, environment và job được cho phép.
-- Token còn hiệu lực, chữ ký hợp lệ và không bị dùng sai audience.
-- Role cloud được gán cho workload có **scope hẹp**, thời hạn ngắn và audit.
-- Nguồn pipeline, người quản trị repo và quyền sửa workflow được bảo vệ.
+- **Issuer** matches the configured party.
+- **Audience** targets the credential-issuing service.
+- **Subject/claims** match permitted repository, branch, environment, and job.
+- Token is unexpired, validly signed, and not misused across audiences.
+- Cloud role assigned to the workload has **narrow scope**, short lifetime, and auditing.
+- Pipeline sources, repo admins, and workflow edit permissions are protected.
 
-Nếu nhân viên phụ trách pipeline Mover/Leaver, IAM cần **chuyển ownership, gỡ quyền quản trị của người đó và kiểm tra trust/credential của workload**, thay vì xóa workload vẫn phục vụ sản xuất.
+If an engineer maintaining a pipeline undergoes Mover/Leaver, IAM must **transfer ownership, remove that person's admin rights, and verify workload trust/credentials**, rather than deleting workloads still serving production.
 
-## 17. Kiểm toán và đối soát federation
+## 17. Auditing and Reconciling Federation
 
-### 17.1. Dữ liệu cần có trong audit trail
+### 17.1. Data Needed in the Audit Trail
 
-| Nhóm | Trường/bằng chứng thường cần | Mục đích |
+| Category | Fields / Evidence Commonly Needed | Purpose |
 | --- | --- | --- |
-| **Trust configuration** | issuer, clientId, policy/trust version | Xác định RP tin OP nào tại thời điểm đó |
-| **Login request** | request/correlation ID, thời điểm, redirect, loại flow | Truy lại chuỗi giao thức mà không lưu secret |
-| **Kết quả xác thực** | issuer, subject reference, auth_time, assurance có thể kiểm chứng | Biết ai đã xác thực và theo chính sách nào |
-| **Account linking** | internal identityId, RP accountId, method, review | Truy lại quyết định gắn danh tính |
-| **Authorization** | role/entitlement, policy version, resource, decision | Giải thích vì sao được hoặc bị từ chối |
-| **JML event** | nguồn HRIS, relationship, effectiveAt, version | Liên kết với ngày gia nhập/đổi vai trò/nghỉ việc |
-| **Provisioning** | SCIM/API request, trạng thái, targetAccountId | Kiểm tra quyền được áp dụng |
-| **Session/logout** | session reference, logout/revoke request và kết quả | Đánh giá khả năng truy cập sau Leaver |
-| **Reconciliation** | desired/observed, verifiedAt, gaps và owner | Phát hiện quyền tồn dư hoặc account mồ côi |
+| **Trust configuration** | issuer, clientId, policy/trust version | Identify which OP the RP trusted at that time |
+| **Login request** | request/correlation ID, timestamp, redirect, flow type | Trace protocol chain without storing secrets |
+| **Authentication outcome** | issuer, subject ref, auth_time, verifiable assurance | Know who authenticated and under what policy |
+| **Account linking** | internal identityId, RP accountId, method, review | Trace identity binding decisions |
+| **Authorization** | role/entitlement, policy version, resource, decision | Explain why access was allowed or denied |
+| **JML event** | HRIS source, relationship, effectiveAt, version | Connect to join/role-change/departure dates |
+| **Provisioning** | SCIM/API request, status, targetAccountId | Verify permissions applied |
+| **Session/logout** | session reference, logout/revoke request and result | Assess post-Leaver accessibility |
+| **Reconciliation** | desired/observed, verifiedAt, gaps, and owner | Detect residual rights or orphan accounts |
 
-Không lưu token thô, cookie, mã authorization hoặc bí mật client. Với subject trong log, có thể dùng ID hoặc tham chiếu nội bộ được bảo vệ để giảm lan truyền dữ liệu cá nhân.
+Never store raw tokens, cookies, authorization codes, or client secrets. For subjects in logs, use IDs or protected internal references to minimize personal data sprawl.
 
-### 17.2. Những câu hỏi đối soát quan trọng
+### 17.2. Key Reconciliation Questions
 
-- Account RP nào không còn identity/owner hợp lệ?
-- Có ứng dụng nào sử dụng issuer/tenant ngoài allowlist không?
-- Người đã Leaver còn local account, role hoặc phiên RP hoạt động không?
-- Người Mover còn group/entitlement cũ ở ứng dụng dù claim IdP đã cập nhật không?
-- RP nào không hỗ trợ logout/revocation nhưng chứa dữ liệu nhạy cảm?
-- Account nào được tạo qua JIT nhưng không có trong inventory IGA?
-- Có claim nhóm/role nào dẫn đến quyền ngoài approval hoặc xung đột SoD?
-- Service/workload trust nào còn hoạt động dù owner hoặc pipeline đã ngừng?
+- Which RP accounts lack a valid identity/owner?
+- Are any apps using issuers/tenants outside the allowlist?
+- Do any Leavers retain active local accounts, roles, or RP sessions?
+- Do any Movers retain old app groups/entitlements despite updated IdP claims?
+- Which RPs lack logout/revocation support yet hold sensitive data?
+- Which accounts were JIT-created without appearing in IGA inventory?
+- Do any group/role claims yield unapproved permissions or SoD conflicts?
+- Which service/workload trusts stay active despite retired owners or pipelines?
 
-**Reconciliation là cách kiểm tra trạng thái thật, không chỉ ghi nhận rằng đăng nhập OIDC trước đó thành công.**
+**Reconciliation inspects actual state, not merely noting that prior OIDC sign-ins succeeded.**
 
-## 18. Tình huống thực tế: một doanh nghiệp, hai IdP và ba giai đoạn JML
+## 18. Practical Scenario: One Enterprise, Two IdPs, and Three JML Phases
 
-Giả sử doanh nghiệp sử dụng **IdP-A** cho nhân viên, **IdP-B** của đối tác cho nhà thầu. Ứng dụng báo cáo chấp nhận cả hai issuer, nhưng mọi quyền dữ liệu đều phải do bộ phận quản lý tài nguyên phê duyệt.
+Suppose an enterprise uses **IdP-A** for employees and partner **IdP-B** for contractors. A reporting application accepts both issuers, yet all data permissions must be approved by the resource-owning team.
 
-### 18.1. Joiner: nhà thầu bắt đầu làm việc
+### 18.1. Joiner: Contractor Starts Work
 
-Một nhà thầu mới có hồ sơ hợp đồng và sponsor. IdP-B xác thực thành công và phát ID token. RP kiểm issuer+sub, nhưng không tìm thấy account link:
+A new contractor has a contract record and sponsor. IdP-B authenticates successfully and issues an ID token. The RP checks issuer+sub and finds no account link:
 
-- RP không tự tạo account FinanceAdmin dựa trên email đối tác.
-- IGA kiểm tra sponsor, hợp đồng, ngày hiệu lực, proofing/assurance theo policy.
-- Account JIT (nếu được phép) hoặc SCIM/API tạo user với quyền tối thiểu.
-- RP liên kết issuer+sub với identity và kiểm tra đúng tenant.
-- Reconciliation xác minh role/report access đúng scope và ngày hết hạn.
+- The RP does not auto-create a FinanceAdmin account based on partner email.
+- IGA verifies sponsor, contract, effective date, and proofing/assurance per policy.
+- JIT (if permitted) or SCIM/API creates a user with least privilege.
+- The RP links issuer+sub to the identity and checks the right tenant.
+- Reconciliation verifies role/report access matches scope and expiration.
 
-### 18.2. Mover: nhân viên đổi phòng ban
+### 18.2. Mover: Employee Changes Department
 
-Nhân viên ở IdP-A chuyển Support sang Finance. IdP cập nhật claim department, nhưng RP còn phiên cũ và role SupportReader cục bộ:
+An employee in IdP-A transfers from Support to Finance. The IdP updates the department claim, yet the RP holds an old session and local SupportReader role:
 
-- IGA tính desired mới và yêu cầu gỡ SupportReader.
-- RP không được dùng claim hoặc local cache cũ để tiếp tục cho đọc dữ liệu Support.
-- Nếu thao tác Finance nhạy cảm, ứng dụng có thể yêu cầu step-up, nhưng vẫn phải kiểm entitlement mới.
-- Reconciliation phát hiện EXTRA_ACCESS nếu role cũ còn tồn tại, tiếp tục remediation.
+- IGA computes new desired state and requests removing SupportReader.
+- The RP must not rely on stale claims or local caches to keep granting Support reads.
+- If Finance tasks are sensitive, the app can require step-up while still verifying new entitlements.
+- Reconciliation flags EXTRA_ACCESS if old roles persist and triggers remediation.
 
-### 18.3. Leaver: nhà thầu hết hạn
+### 18.3. Leaver: Contractor Expires
 
-Hợp đồng nhà thầu hết hiệu lực. Doanh nghiệp ngừng quyền RP theo hợp đồng, kể cả khi IdP-B chưa khóa account:
+The contractor's agreement expires. The enterprise terminates RP permissions per contract, even if IdP-B has not locked the account:
 
-- IGA vô hiệu hóa/thu hồi tài khoản và role của ứng dụng theo policy.
-- Phiên RP đã tạo trước đó được chặn/thu hồi theo khả năng hệ thống.
-- OP đối tác có thể vẫn cho người dùng đăng nhập các dịch vụ khác của họ; điều đó **không phải căn cứ** để RP của doanh nghiệp cấp tiếp quyền.
-- Đối soát xác nhận tài khoản, entitlement và đường truy cập liên quan đã được xử lý.
+- IGA deactivates/revokes app accounts and roles per policy.
+- Previously created RP sessions are blocked/revoked per system capability.
+- The partner OP might still allow that user into their other services; that **is no basis** for the enterprise's RP to keep granting access.
+- Reconciliation confirms related accounts, entitlements, and access paths are handled.
 
-**Bài học:** OP xác thực chủ thể, nhưng tổ chức sở hữu tài nguyên vẫn phải quyết định **chủ thể còn cơ sở nghiệp vụ và quyền truy cập hay không**.
+**Lesson:** the OP authenticates the subject, yet the resource-owning organization must still decide **whether the subject retains a business basis and access rights**.
 
-## 19. Chỉ số vận hành OIDC federation
+## 19. OIDC Federation Operational Metrics
 
-| Chỉ số | Điều cần theo dõi | Giá trị |
+| Metric | What to Track | Value |
 | --- | --- | --- |
-| **Federated login success/failure** | Kết quả theo issuer, RP và loại lỗi | Phát hiện cấu hình sai, gián đoạn |
-| **ID token validation errors** | Sai iss, aud, nonce, signature, expiry | Theo dõi trust và nguy cơ tấn công |
-| **Account-linking exception rate** | RP không tìm được link hoặc link mơ hồ | Giảm nhầm chủ thể và JIT account trùng |
-| **JIT/SCIM provisioning mismatch** | Login thành công nhưng account/role chưa đúng | Theo dõi khoảng cách auth–provisioning |
-| **Claim freshness/drift** | Thuộc tính IdP/RP khác nguồn có thẩm quyền | Phát hiện quyền cũ sau Mover |
-| **Leaver session residual** | Người đã nghỉ còn phiên/role trong scope | Giảm quyền tồn dư |
-| **Logout propagation coverage** | RP nào có cơ chế và bằng chứng logout | Nhận biết giới hạn thu hồi |
-| **Unknown issuer/client count** | Trust không có owner hoặc không được phê duyệt | Giảm shadow federation |
-| **Trust/secret rotation compliance** | Client secret, key và owner theo chính sách | Giảm cấu hình lỗi thời |
-| **Workload federation owner coverage** | Trust workload có người/nhóm chịu trách nhiệm | Ngăn principal phi con người mồ côi |
+| **Federated login success/failure** | Outcomes by issuer, RP, and error type | Detect misconfigurations and outages |
+| **ID token validation errors** | Bad iss, aud, nonce, signature, expiry | Monitor trust and attack risks |
+| **Account-linking exception rate** | RP cannot find link or finds ambiguous links | Reduce subject mix-ups and duplicate JIT accounts |
+| **JIT/SCIM provisioning mismatch** | Login succeeds while account/role is wrong | Track auth–provisioning gaps |
+| **Claim freshness/drift** | IdP/RP attributes diverge from authoritative source | Catch stale Mover permissions |
+| **Leaver session residual** | Departed users retain in-scope sessions/roles | Reduce residual access |
+| **Logout propagation coverage** | Which RPs have logout mechanisms and proof | Recognize revocation limits |
+| **Unknown issuer/client count** | Ownerless or unapproved trusts | Curb shadow federation |
+| **Trust/secret rotation compliance** | Client secrets, keys, and owners per policy | Reduce stale configs |
+| **Workload federation owner coverage** | Workload trusts with accountable person/team | Prevent orphan non-human principals |
 
-Không nên coi tỷ lệ đăng nhập thành công cao là bằng chứng governance tốt. Một RP có thể đăng nhập trơn tru nhưng vẫn cấp quyền sai hoặc không thu hồi khi Leaver.
+Never equate high login success rates with good governance. An RP can sign users in smoothly while granting wrong rights or failing to revoke on Leaver.
 
-## 20. Bảng kiểm tra khi thiết kế OIDC federation
+## 20. Design Checklist for OIDC Federation
 
-| Câu hỏi kiểm tra | Bằng chứng mong đợi |
+| Check Question | Expected Evidence |
 | --- | --- |
-| OP/issuer có được doanh nghiệp chấp thuận không? | Trust inventory, owner, phạm vi tenant |
-| Client và redirect URI có đăng ký đúng không? | Client ID và redirect allowlist chính xác |
-| Có dùng luồng phù hợp cùng PKCE không? | Authorization Code + PKCE theo mô hình client |
-| Có kiểm tra state, nonce và transaction binding không? | Dữ liệu ngẫu nhiên ở server, replay/CSRF controls |
-| Có xác minh ID token bằng thư viện tin cậy không? | Issuer, signature, aud/azp, exp, nonce và policy |
-| JWKS/discovery có bị lấy từ nguồn tùy ý không? | Metadata gắn OP allowlist, kiểm soát rotation |
-| Có phân biệt ID token, access token và RP session không? | Audience/scope và lưu token đúng mục đích |
-| Có link issuer+sub thay vì email không? | Account map, chính sách pairwise/reuse/rehire |
-| Có quản lý đa OP và mix-up không? | Issuer gắn với transaction và tenant |
-| Role/group claim có nghĩa thống nhất không? | Contract, nguồn, TTL và policy mapping |
-| Có kiểm tra authorization ở backend/API không? | RBAC/ABAC, SoD, approval và scope tài nguyên |
-| Có thiết kế SCIM/API/JIT riêng OIDC không? | Provisioning ownership, tránh account trùng |
-| Có xử lý Joiner với proofing và effectiveAt không? | Identity link, ngày bắt đầu, quyền tối thiểu |
-| Mover có gỡ quyền cũ/đổi phiên không? | Desired vs observed và session controls |
-| Leaver có chặn RP access độc lập IdP không? | Account, token, phiên và reconciliation evidence |
-| Có hiểu logout protocol được hỗ trợ thực tế không? | RP-Initiated/front-/back-channel capability |
-| Có chính sách step-up cho quyền nhạy cảm không? | Assurance, freshness và recheck authorization |
-| Danh tính workload có vòng đời riêng không? | Issuer/audience/subject trust, owner, TTL |
-| Audit có đủ phục vụ điều tra mà không chứa token không? | Correlation ID, nguồn, quyết định, verifiedAt |
-| Có thể phát hiện trust lỗi thời và shadow RP không? | Inventory, monitoring, review và decommission |
+| Are OP/issuers approved by the enterprise? | Trust inventory, owners, tenant scope |
+| Are clients and redirect URIs registered accurately? | Exact Client IDs and redirect allowlists |
+| Is an appropriate flow used with PKCE? | Authorization Code + PKCE per client model |
+| Are state, nonce, and transaction binding verified? | Server-side random values, replay/CSRF controls |
+| Is the ID token validated with a trusted library? | Issuer, signature, aud/azp, exp, nonce, and policy |
+| Are JWKS/discovery prevented from arbitrary sources? | Metadata tied to OP allowlist, rotation controls |
+| Are ID token, access token, and RP session separated? | Scoped audience/scope and purpose-bound token storage |
+| Is issuer+sub linked instead of email? | Account map, pairwise/reuse/rehire policies |
+| Are multi-OP and mix-up risks managed? | Issuer bound to transaction and tenant |
+| Do role/group claims have uniform semantics? | Contracts, provenance, TTL, and policy mappings |
+| Is authorization checked at backend/APIs? | RBAC/ABAC, SoD, approvals, and resource scope |
+| Is SCIM/API/JIT designed independently of OIDC? | Provisioning ownership, avoiding duplicate accounts |
+| Is Joiner handled with proofing and effectiveAt? | Identity link, start date, least privilege |
+| Does Mover revoke old rights/refresh sessions? | Desired vs. observed and session controls |
+| Does Leaver block RP access independently of IdP? | Account, token, session, and reconciliation evidence |
+| Are actually supported logout protocols understood? | RP-Initiated/front-/back-channel capability |
+| Are step-up policies set for sensitive rights? | Assurance, freshness, and authorization rechecks |
+| Do workload identities have distinct lifecycles? | Issuer/audience/subject trust, owner, TTL |
+| Does auditing support investigations without tokens? | Correlation IDs, sources, decisions, verifiedAt |
+| Can stale trusts and shadow RPs be detected? | Inventory, monitoring, reviews, and decommission |
 
-## 21. Những nhầm lẫn thường gặp
+## 21. Common Misconceptions
 
-1. **“OIDC là OAuth 2.0, nên access token chính là ID token.”** Hai loại có mục đích và audience khác nhau.
-2. **“Ứng dụng đã dùng OIDC thì không cần SCIM/provisioning.”** OIDC xác thực; quyền/tài khoản ở đích cần quản lý riêng.
-3. **“SSO đăng nhập thành công nghĩa là người đó còn làm việc.”** RP phải kết hợp trạng thái nghiệp vụ và chính sách hiện hành.
-4. **“Chỉ cần decode JWT là đã xác minh.”** Phải kiểm chữ ký, issuer, audience, thời hạn và ràng buộc giao thức.
-5. **“Email đã verified là định danh ổn định.”** Email có thể đổi/tái sử dụng; linking nên dựa issuer+sub và bằng chứng.
-6. **“sub duy nhất trên toàn thế giới.”** sub có ý nghĩa trong phạm vi issuer và có thể pairwise theo RP.
-7. **“OIDC chỉ cần redirect và nhận token; không cần state hay PKCE.”** Phải bảo vệ transaction, CSRF và code interception.
-8. **“ID token hết hạn là RP đã logout.”** RP session có lifecycle riêng.
-9. **“Khóa IdP là mọi SaaS tự kết thúc phiên.”** Logout/deprovision có giới hạn và cần đối soát.
-10. **“Đổi group IdP thì role ứng dụng tự đúng ngay.”** Claim cũ, cache và quyền local có thể tồn tại.
-11. **“OIDC claim nhóm đủ để cấp role admin.”** Cần RBAC/ABAC, SoD và approval.
-12. **“Workload federation giống đăng nhập trình duyệt của nhân viên.”** Workload có issuer/audience/subject và vòng đời khác.
-13. **“Nhà thầu đăng nhập được bằng IdP của họ nghĩa là RP phải cấp quyền.”** Ứng dụng doanh nghiệp vẫn kiểm hợp đồng và entitlement.
-14. **“Một RP login đúng thì toàn bộ federation đã an toàn.”** Cần inventory các OP/RP, token validation, logout và governance đầu cuối.
+1. **"OIDC is OAuth 2.0, so an access token is an ID token."** The two have distinct purposes and audiences.
+2. **"An app using OIDC doesn't need SCIM/provisioning."** OIDC authenticates; target permissions/accounts require separate management.
+3. **"Successful SSO login means the person is still employed."** The RP must combine business status and current policies.
+4. **"Decoding a JWT verifies it."** Signatures, issuer, audience, expiry, and protocol constraints must be verified.
+5. **"A verified email is a stable identifier."** Emails change/recycle; linking should rely on issuer+sub and evidence.
+6. **"sub is globally unique everywhere."** sub is meaningful within an issuer scope and can be pairwise per RP.
+7. **"OIDC just needs redirects and tokens; no state or PKCE needed."** Transactions, CSRF, and code interception must be mitigated.
+8. **"When the ID token expires, the RP is logged out."** RP sessions have their own lifecycle.
+9. **"Locking the IdP automatically ends sessions in all SaaS apps."** Logout/deprovisioning has limits and needs reconciliation.
+10. **"Changing an IdP group fixes app roles instantly."** Stale claims, caches, and local grants may persist.
+11. **"An OIDC group claim suffices to grant admin roles."** RBAC/ABAC, SoD, and approvals are needed.
+12. **"Workload federation is identical to employee browser login."** Workloads have different issuers/audiences/subjects and lifecycles.
+13. **"A contractor signing in via their IdP means the RP must grant access."** Enterprise apps still check contracts and entitlements.
+14. **"If one RP logs in cleanly, the entire federation is secure."** OP/RP inventories, token validation, logout, and end-to-end governance are all required.
 
-## 22. Câu hỏi tự đánh giá
+## 22. Self-Assessment Questions
 
-1. OIDC federation khác SSO và SCIM provisioning ở điểm nào? Vì sao cần đủ cả ba trong nhiều doanh nghiệp?
-2. OP/IdP và RP có trách nhiệm gì? Resource server khác RP ra sao?
-3. Trình bày các bước Authorization Code Flow + PKCE và vai trò của state, nonce, code_verifier.
-4. Vì sao cần kiểm iss, aud và chữ ký của ID token, không chỉ tin payload đã decode?
-5. Khác nhau giữa ID token, access token, refresh token, RP session và OP session là gì?
-6. Vì sao cặp issuer+sub phù hợp làm khóa linking hơn email? Pairwise subject ảnh hưởng ra sao?
-7. Nếu ứng dụng có nhiều IdP, điều gì ngăn response từ IdP-B bị xử lý như IdP-A?
-8. Khi HRIS thay department nhưng RP vẫn có token và role cũ, những bước Mover nào cần thực hiện?
-9. Một nhân viên đã Leaver nhưng còn local RP session. Khóa IdP có chắc dừng ngay mọi truy cập không?
-10. OIDC có tự quyết định quyền tài chính theo RBAC/ABAC không? Ai chịu trách nhiệm approval và SoD?
-11. Nếu ứng dụng hỗ trợ JIT provisioning, cần kiểm tra gì để tránh account takeover hoặc role quá rộng?
-12. auth_time, acr và amr hỗ trợ step-up thế nào? Vì sao không thể suy ra kết quả chỉ từ acr_values?
-13. Khi dùng OIDC workload token để xin credential cloud, cần kiểm issuer, audience, subject và điều kiện workload nào?
-14. Những dấu vết kiểm toán nào chứng minh đã ngừng truy cập của một nhà thầu dùng IdP đối tác?
-15. Nêu ba dấu hiệu cho thấy federation vẫn đăng nhập được nhưng quản trị vòng đời danh tính chưa an toàn.
+1. How does OIDC federation differ from SSO and SCIM provisioning? Why do many enterprises need all three?
+2. What are the responsibilities of OP/IdP and RP? How does a Resource Server differ from an RP?
+3. Walk through Authorization Code Flow + PKCE and the roles of state, nonce, and code_verifier.
+4. Why check iss, aud, and the ID token's signature instead of just trusting a decoded payload?
+5. What distinguishes ID tokens, access tokens, refresh tokens, RP sessions, and OP sessions?
+6. Why is issuer+sub better suited as a linking key than email? How do pairwise subjects affect this?
+7. If an app supports multiple IdPs, what stops a response from IdP-B from being processed as IdP-A?
+8. When HRIS changes a department while the RP retains stale tokens and roles, what Mover steps are needed?
+9. An employee is a Leaver yet retains a local RP session. Does locking the IdP guarantee immediate stoppage of all access?
+10. Does OIDC automatically decide financial rights under RBAC/ABAC? Who owns approvals and SoD?
+11. If an app supports JIT provisioning, what checks prevent account takeover or overly broad roles?
+12. How do auth_time, acr, and amr assist step-up? Why can outcomes not be inferred solely from acr_values?
+13. When using an OIDC workload token to obtain cloud credentials, which issuer, audience, subject, and workload conditions must be verified?
+14. What audit trails prove access termination for a contractor using a partner IdP?
+15. Name three signs indicating federation still logs users in while identity lifecycle governance is unsafe.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-**OIDC federation** cho phép một **Relying Party** dựa vào kết quả xác thực từ **OpenID Provider** đã được tin cậy. Để an toàn, RP phải thiết lập **issuer/client/redirect trust** rõ ràng, dùng luồng phù hợp như **Authorization Code + PKCE**, kiểm tra chặt **state, nonce, ID token, issuer, audience, chữ ký và thời hạn**, đồng thời liên kết tài khoản bằng **issuer + sub** thay vì email đơn thuần.
+**OIDC federation** enables a **Relying Party** to rely on authentication results from a trusted **OpenID Provider**. To remain secure, the RP must establish clear **issuer/client/redirect trust**, use appropriate flows like **Authorization Code + PKCE**, strictly verify **state, nonce, ID token, issuer, audience, signature, and expiration**, and link accounts via **issuer + sub** rather than plain email.
 
-Trong vòng đời **Joiner–Mover–Leaver**, OIDC/SSO hỗ trợ xác thực, còn **HRIS/identity proofing** xác lập chủ thể và quan hệ nghiệp vụ, **SCIM/API/JIT có kiểm soát** quản lý tài khoản, **RBAC/ABAC** quyết định quyền, **audit và reconciliation** kiểm tra thực thi. Khi người dùng đổi vai trò hoặc nghỉ việc, phải xử lý **entitlement, local account, token và session** theo khả năng thực tế; **IdP logout hoặc disabled không tự chứng minh mọi ứng dụng đã mất quyền truy cập**. Danh tính dịch vụ và workload federation cần quy tắc issuer/audience/subject, owner và vòng đời riêng.
+Across the **Joiner–Mover–Leaver** lifecycle, OIDC/SSO handles authentication, while **HRIS/identity proofing** establishes subjects and business relationships, **SCIM/APIs/controlled JIT** manage accounts, **RBAC/ABAC** decide permissions, and **auditing and reconciliation** verify enforcement. When users change roles or depart, **entitlements, local accounts, tokens, and sessions** must be addressed within actual capabilities; **IdP logout or disablement does not automatically prove all applications lost access**. Service identities and workload federation require dedicated issuer/audience/subject rules, owners, and lifecycles.

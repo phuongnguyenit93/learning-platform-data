@@ -1,146 +1,146 @@
-# Cryptoperiod là gì
+# What is a Cryptoperiod
 
-> **Chương:** Cryptoperiod và rotation  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — Nền tảng quản lý khóa mật mã
+> **Chapter:** Cryptoperiods and rotation  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — Cryptographic Key Management Fundamentals
 
-## 1. Cryptoperiod là gì?
+## 1. What is a Cryptoperiod?
 
-**Cryptoperiod** là **khoảng thời gian một khóa mật mã được cho phép sử dụng bởi các chủ thể đã được ủy quyền cho những thao tác mật mã được quy định**. Khái niệm này giúp tổ chức trả lời: *Khóa được dùng để bảo vệ dữ liệu mới đến lúc nào? Khi nào ngừng dùng khóa đó? Có được tiếp tục dùng để giải mã, unwrap hoặc xác minh dữ liệu cũ không?*
+A **cryptoperiod** is **the time span during which a cryptographic key is authorized for use by authorized entities for specified cryptographic operations**. This concept helps an organization answer: *Until when is a key allowed to protect new data? When must use of that key stop? Can it continue to be used to decrypt, unwrap, or verify old data?*
 
-Trong quản lý khóa, câu hỏi quan trọng không chỉ là **khóa mạnh bao nhiêu bit** mà còn là **dùng bao lâu, cho việc gì, với lượng dữ liệu bao nhiêu và dưới những điều kiện tin cậy nào**. Một khóa AES-256 sinh từ CSPRNG vẫn có thể trở thành rủi ro khi bị tái sử dụng không kiểm soát, lưu quá lâu, bị lộ qua ứng dụng hoặc tiếp tục sử dụng sau khi chính sách/thuật toán thay đổi.
+In key management, the important question is not only **how many bits strong a key is**, but also **how long it is used, for what purpose, with how much data, and under what trust conditions**. An AES-256 key generated from a CSPRNG can still become a risk when reused without control, stored for too long, exposed through an application, or kept in use after policies or algorithms change.
 
-Theo cách phân chia thường dùng trong hướng dẫn quản lý khóa như **NIST SP 800-57**, cryptoperiod có thể được mô tả bằng **originator-usage period** (thời kỳ được phép dùng khóa để áp dụng bảo vệ mật mã mới) và **recipient-usage period** (thời kỳ được phép dùng khóa để xử lý/bỏ lớp bảo vệ đã tồn tại), với ý nghĩa cụ thể tùy loại khóa và thao tác.
+Following the common division used in key management guidance such as **NIST SP 800-57**, a cryptoperiod can be described by an **originator-usage period** (the period during which the key is allowed to apply new cryptographic protection) and a **recipient-usage period** (the period during which the key is allowed to process or remove existing protection), with exact semantics depending on the key type and operation.
 
-**Ví dụ:** một KEK `orders-kek/v4` có thể:
+**Example:** a KEK `orders-kek/v4` can:
 
-- Được **sinh ngày 01/12/2026** nhưng chỉ **kích hoạt ngày 05/12/2026**.
-- Được phép **wrap các DEK mới** từ ngày 05/12/2026 đến trước ngày 05/03/2027.
-- Sau đó **không được wrap DEK mới**, nhưng có thể còn được **unwrap DEK cũ** đến trước ngày 05/09/2027 để phục vụ rewrap, restore và dữ liệu lịch sử, nếu key state/provider/policy cho phép.
-- Bị **revoke ngay lập tức** nếu có bằng chứng lộ khóa, bất kể ngày hết hạn kế hoạch.
-- Được **hủy** chỉ khi đã xử lý các phụ thuộc, backup/retention và yêu cầu pháp lý, hoặc có quyết định crypto-erasure chủ đích.
+- Be **generated on 2026-12-01** but only **activated on 2026-12-05**.
+- Be allowed to **wrap new DEKs** from 2026-12-05 until before 2027-03-05.
+- Thereafter **not be allowed to wrap new DEKs**, yet still be allowed to **unwrap old DEKs** until before 2027-09-05 to support rewrapping, restores, and historical data, if key state/provider/policy permits.
+- Be **revoked immediately** if there is evidence of key compromise, regardless of the scheduled expiration date.
+- Be **destroyed** only after dependencies, backup/retention, and legal requirements have been addressed, or upon an intentional crypto-erasure decision.
 
-Như vậy, **cryptoperiod không đơn giản là “key có tuổi thọ 90 ngày”**, cũng không phải cứ hết hạn là xóa khóa ngay.
+Thus, **a cryptoperiod is not simply "a key has a 90-day lifetime"**, nor does expiration automatically mean deleting the key immediately.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Nêu được định nghĩa cryptoperiod và vì sao cần giới hạn thời gian dùng khóa.
-2. Phân biệt **originator/recipient usage**, ngày sinh, ngày kích hoạt, thời hạn chứng thư, data retention, rotation và revocation.
-3. Chọn cryptoperiod theo **key class, algorithm, purpose, threat model, lượng sử dụng, HSM/KMS, backup và tác động sự cố**.
-4. Thiết kế state machine và **policy gate** kiểm tra thời gian, key state, operation, tenant và quyền trước khi dùng khóa.
-5. Hiểu **tại sao rotation không tự xóa mọi nguy cơ**, và khi nào phải rewrap hoặc re-encrypt.
-6. Áp dụng ví dụ **Java 17**, metadata key inventory, kiểm toán, runbook và câu hỏi tự kiểm tra.
+1. State the definition of a cryptoperiod and why key usage duration must be bounded.
+2. Distinguish **originator/recipient usage**, generation date, activation date, certificate validity, data retention, rotation, and revocation.
+3. Choose a cryptoperiod based on **key class, algorithm, purpose, threat model, usage volume, HSM/KMS, backup, and incident impact**.
+4. Design a state machine and **policy gate** that checks time, key state, operation, tenant, and permissions before using a key.
+5. Understand **why rotation does not automatically eliminate all risks**, and when to rewrap or re-encrypt.
+6. Apply a **Java 17** example, key inventory metadata, auditing, runbooks, and self-check questions.
 
-## 2. Vì sao khóa mật mã cần có cryptoperiod?
+## 2. Why Do Cryptographic Keys Need a Cryptoperiod?
 
-### 2.1. Giới hạn cửa sổ bị lộ và lạm dụng
+### 2.1. Limiting the Exposure and Abuse Window
 
-Một secret key tồn tại càng lâu, càng có nhiều cơ hội bị lộ qua **memory dump, log, nhầm quyền IAM, snapshot, key export, backup, thiết bị bị chiếm hoặc người nội bộ lạm quyền**. Việc thay vật liệu khóa có kế hoạch giúp giới hạn **quá trình phát sinh dữ liệu mới phụ thuộc khóa cũ**, nhưng không tự làm dữ liệu cũ trở nên an toàn khi key cũ đã bị lộ.
+The longer a secret key exists, the more opportunities there are for exposure via **memory dumps, logs, misconfigured IAM permissions, snapshots, key exports, backups, compromised hosts, or insider abuse**. Planned replacement of key material helps limit **the ongoing generation of new data dependent on an old key**, though it does not retroactively make old data safe once the old key has already been exposed.
 
-**Cryptoperiod là biện pháp giảm rủi ro, không phải bằng chứng khóa chưa từng bị compromise.** Một khóa dùng 1 giờ vẫn có thể lộ ngay phút đầu.
+**A cryptoperiod is a risk-reduction measure, not proof that a key has never been compromised.** A key used for 1 hour can still be leaked in the first minute.
 
-### 2.2. Giới hạn lượng sử dụng và giới hạn thuật toán
+### 2.2. Limiting Usage Volume and Algorithm Bounds
 
-Một số scheme có **usage limits**: lượng dữ liệu được mã hóa, số message, số operation hoặc yêu cầu **không tái sử dụng nonce**. Ví dụ, AES-GCM yêu cầu không lặp lại cặp **(key, nonce)** trong các lần mã hóa độc lập; việc đạt đến ngưỡng nonce/usage đã được thiết kế có thể bắt buộc rotate **sớm hơn ngày hết hạn trên lịch**.
+Some schemes have **usage limits**: amount of encrypted data, number of messages, number of operations, or a requirement **never to reuse a nonce**. For example, AES-GCM requires never repeating a **(key, nonce)** pair across independent encryptions; reaching the designed nonce/usage threshold can force rotation **earlier than the scheduled calendar expiration date**.
 
-**Không có quy tắc “AES-256 an toàn nên có thể dùng vô hạn”.** Thời gian và lượng sử dụng là hai chiều khác nhau của chính sách.
+**There is no rule that "AES-256 is secure so it can be used indefinitely."** Time and usage volume are two distinct dimensions of policy.
 
-### 2.3. Đáp ứng thay đổi về hệ thống và niềm tin
+### 2.3. Responding to System and Trust Changes
 
-Chính sách có thể phải đổi khi:
+Policy may have to change when:
 
-- Thuật toán, key size hoặc provider không còn được phê duyệt.
-- HSM firmware/KMS configuration phát hiện lỗi.
-- Recipient hoặc workload bị offboard, mất quyền hoặc đổi trust domain.
-- Tenant chuyển vùng dữ liệu hoặc thay data classification.
-- Một key version bị nghi compromise dù chưa đến lịch rotate.
+- An algorithm, key size, or provider is no longer approved.
+- A flaw is discovered in HSM firmware or KMS configuration.
+- A recipient or workload is offboarded, loses authorization, or changes trust domain.
+- A tenant changes data residency or data classification.
+- A key version is suspected of compromise even before the scheduled rotation date.
 
-### 2.4. Tránh khóa vĩnh viễn bị bỏ quên
+### 2.4. Avoiding Permanently Forgotten Keys
 
-Nếu không theo dõi cryptoperiod, một secret có thể tồn tại nhiều năm dưới tên `current-key`; không còn ai biết key owner, phạm vi, backup hay số bản mã phụ thuộc. Đặt **thời hạn + owner + cảnh báo + rotation plan** giúp biến quản lý khóa thành một quy trình có thể kiểm tra.
+Without tracking cryptoperiods, a secret can persist for years under the name `current-key`, with no one knowing the key owner, scope, backups, or how many ciphertexts depend on it. Setting **expiration + owner + alerts + rotation plan** turns key management into an auditable process.
 
-## 3. Phân biệt các khái niệm thời gian liên quan
+## 3. Distinguishing Related Time Concepts
 
-| Thuật ngữ | Ý nghĩa | Có đồng nghĩa cryptoperiod không? |
+| Term | Meaning | Synonymous with cryptoperiod? |
 | --- | --- | --- |
-| **`generatedAt` / creation time** | Thời điểm key material được tạo | Không; khóa có thể chưa active |
-| **`importedAt`** | Thời điểm vật liệu được nhập vào KMS/HSM | Không; nguồn tạo có thể ở nơi khác và sớm hơn |
-| **`activationAt`** | Thời điểm sớm nhất khóa được phép hoạt động theo policy | Một ranh giới có thể dùng để bắt đầu cryptoperiod |
-| **Originator-usage period** | Khoảng được áp bảo vệ mới: encrypt, wrap, MAC/sign mới… | Một thành phần thường dùng của cryptoperiod |
-| **Recipient-usage period** | Khoảng được xử lý/bỏ bảo vệ cũ: decrypt, unwrap, verify… | Một thành phần thường dùng; semantics phụ thuộc operation |
-| **`newUseUntil`** | Mốc chấm dứt **tạo bảo vệ mới** theo policy nội bộ | Mốc kết thúc originator use trong thiết kế này |
-| **`oldUseUntil`** | Mốc chấm dứt use cũ theo policy, nếu có | Mốc kết thúc recipient use trong thiết kế này |
-| **Rotation** | Chuyển sang **key material/version mới** cho use mới | Một hành động, không phải khoảng thời gian |
-| **Retirement/deactivation** | Ngừng use mới hoặc ngừng một nhóm operation | Một trạng thái/hành động lifecycle |
-| **Revocation** | Rút quyền hoặc niềm tin vì sự cố/điều kiện | Có thể xảy ra trước lịch cryptoperiod |
-| **Destruction** | Hủy key material theo semantics và evidence thích hợp | Không tự được phép khi new-use period kết thúc |
-| **Data retention** | Thời gian cần giữ dữ liệu | Có thể dài hơn nhiều cryptoperiod |
-| **Certificate validity** | `notBefore/notAfter` của một chứng thư X.509 | Không đồng nghĩa thời gian key được phép ký mới |
-| **Session/token TTL** | Thời hạn phiên, token hoặc grant | Khác thời hạn key vật liệu; có thể ngắn hơn |
+| **`generatedAt` / creation time** | Time when the key material was created | No; the key may not yet be active |
+| **`importedAt`** | Time when the material was imported into the KMS/HSM | No; the generation source may be elsewhere and earlier |
+| **`activationAt`** | Earliest time the key is permitted to operate under policy | One boundary that can be used to start a cryptoperiod |
+| **Originator-usage period** | Period for applying new protection: encrypt, wrap, MAC/sign new data… | A commonly used component of a cryptoperiod |
+| **Recipient-usage period** | Period for processing/removing old protection: decrypt, unwrap, verify… | A commonly used component; semantics depend on operation |
+| **`newUseUntil`** | Cutoff for **creating new protection** under internal policy | End boundary of originator use in this design |
+| **`oldUseUntil`** | Cutoff for old use under policy, if applicable | End boundary of recipient use in this design |
+| **Rotation** | Switching to **new key material/version** for new use | An action, not a time interval |
+| **Retirement/deactivation** | Stopping new use or stopping a group of operations | A lifecycle state/action |
+| **Revocation** | Withdrawing authorization or trust due to an incident or condition | Can occur before the scheduled cryptoperiod |
+| **Destruction** | Destroying key material per appropriate semantics and evidence | Not automatically permitted when the new-use period ends |
+| **Data retention** | Duration for which data must be retained | Can be much longer than the cryptoperiod |
+| **Certificate validity** | `notBefore/notAfter` of an X.509 certificate | Not synonymous with the time a key is allowed to sign new data |
+| **Session/token TTL** | Lifetime of a session, token, or grant | Different from key material lifetime; may be shorter |
 
-### 3.1. Một khóa có thể hết hạn tạo bảo vệ mới nhưng vẫn cần tồn tại
+### 3.1. A Key Can Expire for New Protection Yet Still Need to Exist
 
-Một DEK mã hóa tài liệu hôm qua có thể tiếp tục cần để giải mã sau 5 năm nếu hồ sơ có retention 5 năm. Điều đó **không có nghĩa DEK nên được dùng để mã hóa mọi tài liệu mới trong suốt 5 năm**.
+A DEK that encrypted a document yesterday may still be needed to decrypt it 5 years later if the record has a 5-year retention requirement. That **does not mean the DEK should be used to encrypt every new document for 5 years**.
 
-Một KEK có thể dừng wrap mới sau 3 tháng nhưng phải hỗ trợ unwrap wrapped DEK cũ cho đến khi hoàn tất migration và bảo đảm restore. **Cryptoperiod của thao tác mới khác yêu cầu tồn tại của khóa cho việc đọc dữ liệu cũ.**
+A KEK may stop wrapping new DEKs after 3 months yet must support unwrapping old wrapped DEKs until migration completes and restore capability is assured. **The cryptoperiod for new operations differs from the key retention requirement for reading old data.**
 
-### 3.2. Cryptoperiod không tự tính từ `createdAt`
+### 3.2. Cryptoperiods Are Not Automatically Calculated from `createdAt`
 
-Một khóa có thể được **pre-generate** rồi giữ `PRE_ACTIVE` một thời gian để chuẩn bị rollout. Vì vậy, `createdAt + duration` không tự là `newUseUntil` nếu policy định nghĩa thời kỳ bắt đầu từ `activationAt` hay sự kiện khác.
+A key can be **pre-generated** and held in `PRE_ACTIVE` for a while to prepare rollout. Therefore, `createdAt + duration` is not automatically `newUseUntil` if policy defines the period starting from `activationAt` or another event.
 
-### 3.3. Dữ liệu còn giữ không bắt buộc private key còn online
+### 3.3. Retained Data Does Not Require Keeping the Private Key Online
 
-Đối với chữ ký số, **public key/chứng thư và thông tin xác minh lịch sử** có thể được giữ lâu để verify, trong khi **private signing key** đã bị retire/hủy theo chính sách. Không dùng việc “còn verify chữ ký lịch sử” làm lý do để giữ private signing key luôn có quyền `Sign`.
+For digital signatures, the **public key/certificate and historical verification information** can be retained long-term for verification while the **private signing key** is retired/destroyed per policy. Do not use "still verifying historical signatures" as an excuse to keep a private signing key permanently enabled with `Sign` permission.
 
-## 4. Originator-usage period và recipient-usage period
+## 4. Originator-Usage Period and Recipient-Usage Period
 
-Đây là cặp khái niệm quan trọng nhất của bài.
+This is the most important pair of concepts in this lesson.
 
-### 4.1. Originator-usage period: được tạo bảo vệ mới khi nào?
+### 4.1. Originator-Usage Period: When Can New Protection Be Created?
 
-Tùy key purpose:
+Depending on key purpose:
 
-- **AES DEK:** được phép mã hóa thêm plaintext mới bằng DEK.
-- **KEK:** được phép wrap thêm DEK mới.
-- **HMAC key:** được phép tạo MAC mới.
-- **Private signing key:** được phép tạo chữ ký mới.
-- **Key agreement key:** được phép tham gia những lần thiết lập khóa mới theo profile.
+- **AES DEK:** allowed to encrypt additional new plaintext with the DEK.
+- **KEK:** allowed to wrap additional new DEKs.
+- **HMAC key:** allowed to generate new MACs.
+- **Private signing key:** allowed to generate new signatures.
+- **Key agreement key:** allowed to participate in new key establishments per profile.
 
-Sau khi kết thúc, hệ thống **không được tạo thêm sản phẩm mật mã mới dưới key version đó**, ngay cả khi khóa vẫn tồn tại để xử lý dữ liệu lịch sử.
+Once it ends, the system **must not create any additional cryptographic outputs under that key version**, even if the key still exists to process historical data.
 
-### 4.2. Recipient-usage period: được xử lý bảo vệ cũ khi nào?
+### 4.2. Recipient-Usage Period: When Can Old Protection Be Processed?
 
-Tùy loại khóa:
+Depending on key type:
 
-- **AES DEK:** được phép giải mã những ciphertext cũ đã được bảo vệ hợp lệ.
-- **KEK:** được phép unwrap những DEK cũ.
-- **HMAC key:** có thể được phép verify MAC cũ.
-- **Asymmetric verification:** dùng public key được tin để xác minh chữ ký lịch sử theo chính sách ký số/PKI.
+- **AES DEK:** allowed to decrypt valid old ciphertexts.
+- **KEK:** allowed to unwrap old DEKs.
+- **HMAC key:** may be allowed to verify old MACs.
+- **Asymmetric verification:** use the trusted public key to verify historical signatures per digital signature/PKI policy.
 
-**Không máy móc áp dụng hai period giống hệt cho mọi khóa.** Key agreement ephemeral có vòng đời rất ngắn; một signing public key có thể được lưu để verify lịch sử sau khi private key ngừng ký; một provider có thể không phân biệt `Wrap` và `Unwrap` trong key status `Disabled`.
+**Do not mechanically apply identical two-phase periods to every key.** Ephemeral key agreement keys have very short lifetimes; a signing public key may be kept for historical verification after the private key stops signing; a provider may not distinguish `Wrap` and `Unwrap` under a `Disabled` key status.
 
-### 4.3. Minh họa timeline
+### 4.3. Timeline Illustration
 
 ~~~mermaid
 gantt
-    title Ví dụ KEK: thời kỳ wrap mới và unwrap cũ
+    title KEK Example: New-Wrap and Old-Unwrap Periods
     dateFormat YYYY-MM-DD
     axisFormat %Y-%m
     section Key v4
     PRE_ACTIVE          :a1, 2026-12-01, 4d
     WRAP_NEW + UNWRAP   :active, a2, 2026-12-05, 90d
-    UNWRAP_OLD (nếu policy cho phép) :a3, after a2, 184d
+    UNWRAP_OLD (if policy allows) :a3, after a2, 184d
     section Successor
-    Chuẩn bị KEK v5     :b1, 2027-02-15, 18d
-    KEK v5 wrap mới     :active, b2, 2027-03-05, 180d
+    Prepare KEK v5      :b1, 2027-02-15, 18d
+    KEK v5 new wraps    :active, b2, 2027-03-05, 180d
 ~~~
 
-Các mốc và độ dài trong sơ đồ là **ví dụ chính sách giả định**, không phải hạn chuẩn áp dụng cho mọi khóa. Khi key bị compromise, không tiếp tục `UNWRAP_OLD` chỉ vì vẫn còn trong khoảng kế hoạch; cần incident response.
+The milestones and durations in the diagram are **hypothetical policy examples**, not standard limits applicable to every key. When a key is compromised, do not continue `UNWRAP_OLD` simply because it is still within the planned window; incident response is required.
 
-### 4.4. Khoảng thời gian nửa mở
+### 4.4. Half-Open Intervals
 
-Một cách định nghĩa thuận tiện cho policy là:
+A convenient way to define this in policy is:
 
 \[
 \mathrm{originatorAllowed}(t)\iff
@@ -152,350 +152,350 @@ Một cách định nghĩa thuận tiện cho policy là:
   activationAt\leq t<oldUseUntil
 \]
 
-Với quy ước này, thao tác **tại đúng `newUseUntil` đã bị từ chối**. Nhưng hai công thức chỉ thể hiện **thời gian**. Việc cho phép thực tế còn phụ thuộc **key state, identity/IAM, tenant/purpose, provider state, revocation, usage counters và policy revision**.
+Under this convention, an operation **at the exact `newUseUntil` instant is already denied**. However, these two formulas express only **time**. Actual authorization also depends on **key state, identity/IAM, tenant/purpose, provider state, revocation, usage counters, and policy revision**.
 
-## 5. Cryptoperiod là một thuộc tính chính sách, không phải một con số chung
+## 5. A Cryptoperiod Is a Policy Attribute, Not a Universal Number
 
-Không có một thời hạn duy nhất phù hợp cho mọi khóa, mọi hệ thống. Việc chọn khoảng thời gian phải dựa trên **loại khóa, thuật toán, lượng sử dụng, thời gian bảo vệ cần thiết, khả năng rotation, mức độ nhạy cảm và các yêu cầu tổ chức/chuẩn áp dụng**.
+There is no single duration suitable for every key and every system. Selecting the period must be based on **key type, algorithm, usage volume, required protection duration, rotation capability, sensitivity level, and applicable organizational/standard requirements**.
 
-### 5.1. Các yếu tố thường làm period ngắn hơn
+### 5.1. Factors That Typically Shorten the Period
 
-- Key được dùng để **bảo vệ dữ liệu nhạy cảm cao**, có ảnh hưởng lớn khi lộ.
-- Rất nhiều message/data được mã hóa hoặc ký dưới cùng key.
-- Key xuất hiện dạng rõ ở nhiều host/process hoặc bên thứ ba.
-- Có nguy cơ dùng lại nonce, vượt quota/usage limit hoặc keying material bị lộ qua side channel.
-- Môi trường dễ bị xâm nhập hoặc nhiều người/quy trình có quyền key operations.
-- Thuật toán/provider/thiết bị sắp hết hỗ trợ hay có dấu hiệu bị suy yếu.
-- Có khả năng rotate tự động với chi phí thấp.
+- The key is used to **protect highly sensitive data** with severe impact if compromised.
+- Very large numbers of messages/data are encrypted or signed under the same key.
+- The key appears in plaintext across many hosts/processes or third parties.
+- There is risk of nonce reuse, exceeding quotas/usage limits, or side-channel leakage of keying material.
+- The environment is high-risk for intrusion, or many people/processes have key-operation privileges.
+- The algorithm/provider/hardware is nearing end-of-support or showing signs of weakness.
+- Automated rotation is feasible at low operational cost.
 
-### 5.2. Các yếu tố làm recipient period dài hơn nhưng không kéo dài originator period
+### 5.2. Factors That Lengthen the Recipient Period Without Extending the Originator Period
 
-- Dữ liệu ciphertext cần **lưu giữ/khôi phục trong nhiều năm**.
-- Backup/snapshot/archives có `wrapped DEK` dưới key version cũ.
-- Chữ ký số lịch sử cần được xác minh sau nhiều năm.
-- Có giai đoạn chuyển đổi hoặc offboarding dài, yêu cầu đọc tài liệu cũ.
+- Ciphertext data must be **retained/restored for many years**.
+- Backups/snapshots/archives hold `wrapped DEK` blobs under an old key version.
+- Historical digital signatures must remain verifiable years later.
+- There is a long transition or offboarding phase requiring reading old documents.
 
-**Đừng vì retention dài mà cho phép encrypt/sign/wrap mới bằng một key mãi mãi.** Thay vào đó, giữ **khả năng xử lý lịch sử có kiểm soát**, hoặc rewrap/re-encrypt khi thích hợp.
+**Do not allow new encryption/signing/wrapping with a key forever just because data retention is long.** Instead, preserve **controlled historical processing capability**, or rewrap/re-encrypt when appropriate.
 
-### 5.3. Độ tin cậy thực tế của HSM/KMS
+### 5.3. Realistic Assurance of HSM/KMS
 
-Một KEK non-extractable trong HSM có thể giảm rủi ro raw-key export, nhưng **API `Unwrap` vẫn có thể bị lạm dụng**. Do đó độ dài cryptoperiod còn phụ thuộc IAM, audit, approval, isolation, provider assurances và khả năng revoke nhanh.
+A non-extractable KEK in an HSM reduces raw-key export risk, but **the `Unwrap` API can still be abused**. Therefore, cryptoperiod length also depends on IAM, auditing, approvals, isolation, provider assurances, and rapid revocation capability.
 
-**FIPS validation không tự định ra hạn dùng khóa**, cũng không chứng minh mọi ứng dụng/gateway bên ngoài HSM đều tuân thủ.
+**FIPS validation does not by itself dictate a key's expiration period**, nor does it prove that every external application or gateway outside the HSM complies.
 
-## 6. Cryptoperiod theo loại khóa
+## 6. Cryptoperiod by Key Class
 
-| Loại khóa | Originator use | Recipient/old use | Điểm cần quyết định |
+| Key Class | Originator Use | Recipient/Old Use | Key Decisions |
 | --- | --- | --- | --- |
-| **DEK AES-GCM** | Mã hóa dữ liệu mới trong scope cho phép | Giải mã ciphertext lịch sử | Nonce uniqueness, usage limits, dữ liệu phụ thuộc, re-encrypt |
-| **KEK / wrapping key** | Wrap DEK mới | Unwrap DEK cũ để đọc/rewrap/restore | Wrapped DEK count, backup, policy provider |
-| **HMAC key** | Tạo MAC cho thông điệp/token mới | Verify MAC của thông điệp/token cũ | TTL token/message, replay, key ID/version |
-| **Private signing key** | Ký mới | Thường không cần để verify; private key có thể retire | PKI, authorization, signature timestamps, compromise |
-| **Public verification key** | Không tự ký; dùng verify theo trust policy | Verify chữ ký hiện tại/lịch sử khi tin cậy | Certificate status, key binding, revocation, LTV |
-| **Session traffic key** | Mã hóa/MAC trong phiên/epoch hợp lệ | Giải mã đúng phiên/epoch khi còn cần | Nonce/sequence limits, rekey, forward secrecy |
-| **Long-term key agreement key** | Thiết lập secret mới theo profile | Xử lý/khôi phục phiên theo protocol, nếu có | Peer authentication, reuse và compromise |
-| **Ephemeral (EC)DHE key** | Một handshake hoặc phạm vi rất hẹp | Thường không lưu dài hạn | Xóa best-effort, transcript binding |
-| **Device PSK** | Bảo vệ/khởi tạo phiên trong phạm vi thiết bị | Verify/decrypt giao thức cũ khi policy cho phép | Device offboarding, unique PSK, mass rotation |
-| **Password-derived key / pepper** | Bảo vệ secret mới theo thiết kế | Kiểm tra/khôi phục dữ liệu cũ cho migration | KDF, password lifetime, pepper rotation |
-| **Root CA/private root key** | Ký chứng thư mới theo chính sách | Verify chains dùng public trust anchor | Ceremonies, HSM, issuance windows, trust retirement |
-| **Root KEK/backup wrapping key** | Wrap key cấp dưới/backup mới | Restore được backup cũ | Blast radius, quorum, archival và DR |
+| **AES-GCM DEK** | Encrypt new data within allowed scope | Decrypt historical ciphertext | Nonce uniqueness, usage limits, dependent data, re-encryption |
+| **KEK / wrapping key** | Wrap new DEKs | Unwrap old DEKs to read/rewrap/restore | Wrapped DEK count, backups, provider policy |
+| **HMAC key** | Generate MAC for new messages/tokens | Verify MAC of old messages/tokens | Token/message TTL, replay, key ID/version |
+| **Private signing key** | Sign new artifacts | Typically not needed to verify; private key can retire | PKI, authorization, signature timestamps, compromise |
+| **Public verification key** | Does not sign; used to verify per trust policy | Verify current/historical signatures while trusted | Certificate status, key binding, revocation, LTV |
+| **Session traffic key** | Encrypt/MAC within valid session/epoch | Decrypt for the matching session/epoch while needed | Nonce/sequence limits, rekey, forward secrecy |
+| **Long-term key agreement key** | Establish new secrets per profile | Process/recover session per protocol, if any | Peer authentication, reuse, and compromise |
+| **Ephemeral (EC)DHE key** | Single handshake or very narrow scope | Usually not retained long-term | Best-effort deletion, transcript binding |
+| **Device PSK** | Protect/initialize sessions within device scope | Verify/decrypt old protocol if policy allows | Device offboarding, unique PSK, mass rotation |
+| **Password-derived key / pepper** | Protect new secrets per design | Check/recover old data for migration | KDF, password lifetime, pepper rotation |
+| **Root CA / private root key** | Sign new certificates per policy | Verify chains using public trust anchor | Ceremonies, HSM, issuance windows, trust retirement |
+| **Root KEK / backup wrapping key** | Wrap subordinate keys / new backups | Restore old backups | Blast radius, quorum, archival, and DR |
 
-### 6.1. Không đánh đồng tất cả key class với “rotation 90 ngày”
+### 6.1. Do Not Equate All Key Classes with "90-Day Rotation"
 
-Một **ephemeral TLS traffic key** có thể chỉ dùng trong một phiên; một **private CA key** có quy trình key ceremony và trust lifetime riêng; một **DEK per-object** có thể mã hóa đúng một đối tượng và không cần tạo bảo vệ mới nữa. Dán một con số lên tất cả sẽ bỏ qua rủi ro thực tế.
+An **ephemeral TLS traffic key** may be used for only a single session; a **private CA key** has its own key ceremony and trust lifetime; a **per-object DEK** may encrypt exactly one object and never need to create new protection again. Slapping one number onto everything ignores real-world risk.
 
-### 6.2. Thời gian bảo vệ dữ liệu có thể vượt thời gian dùng khóa để mã hóa
+### 6.2. Data Protection Lifetime Can Exceed Key Encryption Lifetime
 
-Nếu một tài liệu được mã hóa năm 2026 và phải giữ đến 2033, hệ thống cần chiến lược cho DEK/KEK và key versions để còn đọc trong những năm tiếp theo. Cryptoperiod **không đồng nghĩa** “mã hóa mất tác dụng” khi hết new-use period; ciphertext có thể vẫn được bảo vệ bởi khóa đã retire, với rủi ro cần quản trị.
+If a document is encrypted in 2026 and must be retained until 2033, the system needs a strategy for DEKs/KEKs and key versions so it remains readable in subsequent years. Cryptoperiod **does not mean** "encryption stops working" when the new-use period ends; ciphertext may remain protected by a retired key, with risks that must be governed.
 
-## 7. Thời gian không đủ: giới hạn sử dụng, nonce và số thao tác
+## 7. Time Is Not Enough: Usage, Nonce, and Operation Limits
 
-Thiết kế chỉ dựa trên `now < expiry` có thể không an toàn nếu một key được dùng **quá nhiều lần** trong khoảng thời gian ngắn.
+A design relying solely on `now < expiry` can be unsafe if a key is used **too many times** within a short interval.
 
-### 7.1. Nonce uniqueness dưới cùng DEK
+### 7.1. Nonce Uniqueness Under the Same DEK
 
-AES-GCM yêu cầu tránh tái sử dụng **(key, nonce)**. Với 96-bit nonce ngẫu nhiên và `q` lần mã hóa độc lập, xác suất va chạm xấp xỉ, trong miền gần đúng thích hợp:
+AES-GCM requires avoiding reuse of **(key, nonce)**. With random 96-bit nonces and `q` independent encryptions, the collision probability is approximately, within the appropriate approximation domain:
 
 \[
 P_{\mathrm{collision}}\approx\frac{q(q-1)}{2^{97}}
 \]
 
-Đây là **mô hình birthday bound đơn giản**, không phải bảo đảm về an toàn tổng thể của AES-GCM. Hệ thống thực tế cần xét **giới hạn scheme, IV construction, tag length, tổng khối dữ liệu, entropy source, number of encryptions và khuyến nghị kỹ thuật áp dụng**. Nếu dùng counter, phải chống trùng giữa node/instance/restore.
+This is a **simple birthday-bound model**, not an overall security guarantee for AES-GCM. Real systems must consider **scheme limits, IV construction, tag length, total data volume, entropy source, number of encryptions, and applicable technical recommendations**. If using counters, collisions across nodes, instances, and restores must be prevented.
 
-**Kết luận:** khi đạt usage/nonce budget, rotate DEK ngay, **không chờ đến ngày hết hạn**.
+**Conclusion:** when the usage/nonce budget is reached, rotate the DEK immediately; **do not wait for the calendar expiration date**.
 
-### 7.2. Signing, MAC và operation quotas
+### 7.2. Signing, MAC, and Operation Quotas
 
-Một key ký số/HMAC có thể có operation count hoặc exposure risk threshold; một KMS có quota/tốc độ gọi API. Hệ thống nên theo dõi:
+A signing/HMAC key may have an operation count or exposure-risk threshold; a KMS has API rate/call quotas. Systems should track:
 
 - `encryptOperations` / `wrappedDekCount` / `signOperations`.
-- `messagesOrBytesProtected` theo profile mật mã.
-- `nonceAllocationState` hoặc chỉ báo nguy cơ trùng.
-- Key material usage từ provider audit khi có.
-- `lastUsedAt` và mức sai lệch giữa usage từ ứng dụng và KMS.
+- `messagesOrBytesProtected` per cryptographic profile.
+- `nonceAllocationState` or collision-risk indicators.
+- Key material usage from provider audits where available.
+- `lastUsedAt` and divergence between application-side usage and KMS usage.
 
-**Quota của KMS để điều tiết tải không tự bằng cryptographic usage limit**. Có thể cần cả hai loại.
+**A KMS quota for load throttling is not automatically a cryptographic usage limit.** Both may be necessary.
 
-### 7.3. Policy có nhiều điều kiện kết thúc
+### 7.3. Policy with Multiple Termination Conditions
 
-Một rule thực dụng:
+A practical rule:
 
 ~~~text
-STOP_NEW_USE(key) nếu xảy ra BẤT KỲ:
+STOP_NEW_USE(key) if ANY occurs:
  - now >= newUseUntil;
- - key state không còn ACTIVE;
+ - key state is no longer ACTIVE;
  - compromise/revocation;
- - đạt usage/nonce limit;
- - algorithm/provider/key size không còn được duyệt;
- - thiếu owner/policy approval hoặc tenant/purpose mismatch.
+ - usage/nonce limit reached;
+ - algorithm/provider/key size is no longer approved;
+ - missing owner/policy approval or tenant/purpose mismatch.
 ~~~
 
-Không dùng một **cờ `expired=false`** để bỏ qua các điều kiện còn lại.
+Do not use a single **`expired=false` flag** to bypass the remaining conditions.
 
-## 8. Các mốc thời gian trong key lifecycle
+## 8. Milestones in the Key Lifecycle
 
-Một key có thể đi qua nhiều trạng thái độc lập với thời hạn:
+A key can pass through multiple states independent of expiration time:
 
 ~~~mermaid
 flowchart TD
     Need[Key owner + policy + cryptoperiod] --> Generate[GENERATE / IMPORT]
     Generate --> Register[INVENTORY + provenance + approval]
     Register --> Pre[PRE_ACTIVE / pending activation]
-    Pre --> Active[ACTIVE: đúng operation, thời gian, usage]
-    Active --> Retired[RETIRED: ngừng new-use]
+    Pre --> Active[ACTIVE: valid operation, time, usage]
+    Active --> Retired[RETIRED: stop new-use]
     Active --> Suspended[SUSPENDED / COMPROMISED]
-    Retired --> Recover[UNWRAP/DECRYPT OLD nếu policy cho phép]
+    Retired --> Recover[UNWRAP/DECRYPT OLD if policy allows]
     Suspended --> Incident[Incident response + impact assessment]
-    Recover --> Dependencies[Kiểm tra ciphertext, wrapped DEK, backup]
+    Recover --> Dependencies[Check ciphertexts, wrapped DEKs, backups]
     Incident --> Dependencies
-    Dependencies --> Destroy[DESTROYED khi đủ điều kiện]
-    Active --> Rotation[ROTATION: tạo successor mới]
+    Dependencies --> Destroy[DESTROYED when conditions are met]
+    Active --> Rotation[ROTATION: create new successor]
     Rotation --> Register
 ~~~
 
 ### 8.1. PRE_ACTIVE
 
-Khóa đã được sinh và đăng ký nhưng **chưa được phép phục vụ operation mới**. Đây là thời điểm chuẩn bị key distribution, thử nghiệm quyền, public key/JWKS, certificates và HSM replication.
+The key has been generated and registered, but **is not yet permitted to serve new operations**. This is the phase to prepare key distribution, test permissions, public keys/JWKS, certificates, and HSM replication.
 
 ### 8.2. ACTIVE
 
-Khóa chỉ được dùng khi **cả policy time gate, key state và IAM/operation authorization** đều cho phép. Ví dụ, private signing key đang active cho `Sign` mới không đồng nghĩa nó được phép `Decrypt` hoặc `Export`.
+The key may only be used when **the policy time gate, key state, and IAM/operation authorization** all permit it. For example, a private signing key that is active for new `Sign` operations does not mean it is permitted for `Decrypt` or `Export`.
 
 ### 8.3. RETIRED
 
-Trong mô hình bài này, `RETIRED` nghĩa là **cấm tạo bảo vệ mới**, nhưng **có thể được phép xử lý dữ liệu cũ** theo policy. Đây là mô hình nghiệp vụ/registry, không phải API state chung của mọi KMS.
+In this lesson's model, `RETIRED` means **creating new protection is prohibited**, while **processing old data may be permitted** per policy. This is a business/registry model, not a universal API state across all KMS providers.
 
 ### 8.4. SUSPENDED/REVOKED/COMPROMISED
 
-Nếu key bị nghi lộ, cần **chặn hoặc giới hạn operation tùy sự cố** và đánh giá dữ liệu/recipient bị ảnh hưởng. Không tự dùng period kế hoạch để “cho phép unwrap đến cuối quý” khi rủi ro raw-key compromise chưa được xử lý.
+If a key is suspected of compromise, operations must be **blocked or restricted according to the incident** and affected data/recipients assessed. Do not automatically use the planned period to "allow unwrap until quarter-end" while raw-key compromise risk remains unaddressed.
 
 ### 8.5. DESTROYED
 
-Key material bị hủy theo bằng chứng và semantics provider. Hủy khóa có thể khiến dữ liệu không thể giải mã; trước thao tác phải xét **wrapped DEK, backup, legal hold, recovery, certificate/trust dependencies và approval**.
+Key material is destroyed with appropriate evidence and provider semantics. Destroying a key can render data unrecoverable; beforehand, **wrapped DEKs, backups, legal holds, recovery, certificate/trust dependencies, and approvals** must be evaluated.
 
-## 9. Cryptoperiod khác rotation như thế nào?
+## 9. How Does Cryptoperiod Differ from Rotation?
 
-**Cryptoperiod là chính sách về khoảng được phép dùng khóa**; **rotation là hành động chuyển sang key material/version mới**. Hai khái niệm gắn với nhau nhưng không đồng nghĩa.
+**Cryptoperiod is the policy governing the permitted usage window of a key**; **rotation is the action of transitioning to new key material/version**. The two concepts are linked, not synonymous.
 
-### 9.1. Rotation đúng nghĩa
+### 9.1. Proper Rotation
 
-Một lần rotation thông thường gồm:
+A typical rotation includes:
 
-1. **Sinh key material mới** trong vùng được duyệt bằng CSPRNG/KMS/HSM.
-2. Gán **key ID/version** mới, owner, purpose, policy, cryptoperiod và audit references.
-3. Chuẩn bị IAM, backup/DR, dependent services/recipient và activate.
-4. Chuyển `primaryForNewUse` từ version cũ sang mới.
-5. Cấm new-use version cũ khi hết thời kỳ.
-6. Xử lý ciphertext/wrapped DEK/tokens/chữ ký cũ theo recipient period và migration plan.
-7. Retire/destroy version cũ khi không còn phụ thuộc hoặc có quyết định khác hợp lệ.
+1. **Generate new key material** within an approved boundary using a CSPRNG/KMS/HSM.
+2. Assign a new **key ID/version**, owner, purpose, policy, cryptoperiod, and audit references.
+3. Prepare IAM, backup/DR, dependent services/recipients, and activate.
+4. Switch `primaryForNewUse` from the old version to the new one.
+5. Prohibit new-use on the old version when its period ends.
+6. Handle old ciphertexts/wrapped DEKs/tokens/signatures per the recipient period and migration plan.
+7. Retire/destroy the old version once no valid dependencies remain or another valid decision applies.
 
-**Đổi alias `current`, đổi tên biến hoặc cập nhật `createdAt` không làm thay key material**.
+**Renaming the `current` alias, renaming a variable, or updating `createdAt` does not replace key material.**
 
-### 9.2. Rotation định kỳ khác emergency rotation
+### 9.2. Scheduled Rotation vs. Emergency Rotation
 
-**Scheduled rotation:** dựa trên cryptoperiod, usage và kế hoạch để giảm rủi ro chủ động. **Emergency rotation:** do nghi lộ khóa, sai cấu hình entropy, provider compromise, key loss hoặc thu hồi trust; có thể cần **re-encrypt** và sự cố pháp lý/incident response, không chỉ đặt key mới cho dữ liệu tương lai.
+**Scheduled rotation:** based on cryptoperiod, usage, and planning to proactively reduce risk. **Emergency rotation:** triggered by suspected key compromise, entropy misconfiguration, provider compromise, key loss, or trust revocation; may require **re-encryption** and incident/legal response, not merely setting a new key for future data.
 
-### 9.3. Rotation không đảo ngược dữ liệu đã lộ
+### 9.3. Rotation Does Not Undo Exposed Data
 
-Nếu attacker đã có **DEK và ciphertext**, thay KEK mới hoặc chỉ rewrap DEK **không thu hồi** bản raw DEK đó. Nếu attacker có KEK cũ và bản wrapped DEK cũ, họ vẫn có thể unwrap ngoại tuyến. Khi key material có thể đã lộ, đánh giá **DEK mới + re-encrypt**, dữ liệu bị truy xuất và những bản backup/ciphertext đã bị sao chép.
+If an attacker already holds the **DEK and ciphertext**, switching to a new KEK or merely rewrapping the DEK **does not revoke** that raw DEK copy. If the attacker holds the old KEK and an old wrapped DEK, they can still unwrap offline. When key material may have been exposed, evaluate **new DEK + re-encryption**, accessed data, and copied backups/ciphertexts.
 
-## 10. Ví dụ timeline KEK, DEK và backup
+## 10. Example Timeline: KEK, DEK, and Backups
 
-Giả sử một hệ thống lưu hồ sơ thanh toán lâu dài. KEK `payments-kek/v4` được tạo ngày **01/12/2026**, active ngày **05/12/2026**.
+Suppose a system stores long-term payment records. KEK `payments-kek/v4` is created on **2026-12-01** and activated on **2026-12-05**.
 
-| Thời điểm giả định | Sự kiện | Việc được phép |
+| Hypothetical Timestamp | Event | Permitted Actions |
 | --- | --- | --- |
-| **01/12/2026** | Sinh KEK `v4` ở HSM/KMS | Chỉ provisioning/pre-active |
-| **05/12/2026** | Kích hoạt `v4` | Wrap DEK mới và unwrap DEK cũ theo quyền |
-| **15/02/2027** | Sinh successor `v5` | Chuẩn bị grant, audit, backup, canary |
-| **05/03/2027** | Chuyển primary sang `v5` | `v4` không wrap mới; có thể unwrap cũ |
-| **03–08/2027** | Rewrap các DEK đang được `v4` bảo vệ | Đọc theo key version đúng, di chuyển có kiểm chứng |
-| **05/09/2027** | Kế hoạch đóng old-use của `v4` | Chỉ đóng nếu ciphertext, backup/retention đã được xử lý |
-| **Sau dependency sign-off** | Hủy `v4` theo policy | Không còn quyền hoặc vật liệu cũ |
+| **2026-12-01** | Generate KEK `v4` in HSM/KMS | Provisioning/pre-active only |
+| **2026-12-05** | Activate `v4` | Wrap new DEKs and unwrap old DEKs per authorization |
+| **2027-02-15** | Generate successor `v5` | Prepare grants, audit, backups, canary |
+| **2027-03-05** | Switch primary to `v5` | `v4` cannot wrap new; may unwrap old |
+| **2027-03 to 2027-08** | Rewrap DEKs protected by `v4` | Read using exact key version, verified migration |
+| **2027-09-05** | Planned end of `v4` old-use | Close only if ciphertexts and backup/retention are handled |
+| **After dependency sign-off** | Destroy `v4` per policy | No remaining permissions or old material |
 
-### 10.1. Một thực tế quan trọng: backup có thể sống lâu hơn kế hoạch
+### 10.1. An Important Reality: Backups Can Outlive the Plan
 
-Nếu bản backup năm 2026 chứa `wrappedDEK=Wrap(KEK_v4, DEK_A)`, hủy `KEK_v4` trước khi backup có thể được restore bằng kế hoạch thay thế sẽ làm mất khả năng giải mã bản sao lưu. **Cryptoperiod không cho phép bỏ qua sự tồn tại của backup**.
+If a 2026 backup contains `wrappedDEK=Wrap(KEK_v4, DEK_A)`, destroying `KEK_v4` before the backup can be restored via an alternative plan will lose the ability to decrypt the backup. **A cryptoperiod does not justify ignoring the existence of backups.**
 
-### 10.2. “Hết old-use” có nghĩa gì nếu còn bản mã cũ?
+### 10.2. What Does "Old-Use Ended" Mean If Old Ciphertexts Remain?
 
-Trong một hệ thống được quản trị đúng, tới `oldUseUntil` phải có **migration/rewrap/re-encrypt hoàn tất, một quyết định không cần dữ liệu cũ nữa, hoặc một ngoại lệ được phê duyệt**. Không đơn giản chạy cron xóa khóa đúng ngày mà không có dependency preflight.
+In a properly governed system, by `oldUseUntil` there must be **completed migration/rewrap/re-encryption, a decision that the old data is no longer needed, or an approved exception**. You do not simply run a cron job to delete the key on that date without a dependency preflight.
 
-### 10.3. Data retention và cryptoperiod là hai trục độc lập
+### 10.3. Data Retention and Cryptoperiod Are Two Independent Axes
 
-Một bảng hóa đơn có thể giữ **7 năm**, trong khi KEK wrap mới chỉ được dùng **vài tháng theo policy giả định**. Việc quản lý nhiều key versions và rewrap cho phép vừa giới hạn new-use, vừa đáp ứng retention. Không có thời lượng ví dụ nào ở đây là “khuyến nghị chuẩn 90/180 ngày” cho mọi tổ chức.
+An invoice table may be retained for **7 years**, while a KEK wraps new DEKs for only **a few months per hypothetical policy**. Managing multiple key versions and rewrapping allows bounding new-use while still meeting retention. None of the example durations here constitute a "universal 90/180-day standard recommendation" for all organizations.
 
-## 11. Envelope encryption: cryptoperiod ở hai tầng khóa
+## 11. Envelope Encryption: Cryptoperiods at Two Key Tiers
 
-Trong **envelope encryption**, DEK mã hóa dữ liệu, KEK wrap DEK. Vì có **hai tầng**, phải quản trị **hai cryptoperiod và các phụ thuộc riêng**.
+In **envelope encryption**, a DEK encrypts data and a KEK wraps the DEK. Because there are **two tiers**, **two separate cryptoperiods and dependencies** must be governed.
 
 ~~~mermaid
 sequenceDiagram
     participant Data as Data service
     participant Policy as Policy/IAM
-    participant KMS as KMS/HSM giữ KEK
+    participant KMS as KMS/HSM holding KEK
     participant Store as Database
     Data->>Policy: Check tenant/purpose + DEK/KEK new-use policy
     Policy-->>Data: Allow encrypt + active KEK version
     Data->>Data: Generate DEK + AEAD Encrypt, unique nonce
-    Data->>KMS: Wrap DEK bằng KEK v5
+    Data->>KMS: Wrap DEK with KEK v5
     KMS-->>Data: Wrapped DEK + provider key ref
     Data->>Store: Ciphertext/tag/nonce + wrapped DEK + KEK version
-    Note over Data,Store: DEK mới có thể ngừng encrypt ngay sau 1 object
-    Data->>Policy: Sau này check read authz + old-use policy
+    Note over Data,Store: New DEK may stop encrypting after 1 object
+    Data->>Policy: Later check read authz + old-use policy
     Policy-->>Data: Allow decrypt old data
-    Data->>KMS: Unwrap đúng KEK version của record
-    KMS-->>Data: DEK hoặc protected operation theo API
+    Data->>KMS: Unwrap using record's exact KEK version
+    KMS-->>Data: DEK or protected operation per API
     Data->>Data: AEAD Decrypt + verify tag/AAD
 ~~~
 
-### 11.1. DEK cryptoperiod theo scope
+### 11.1. DEK Cryptoperiod by Scope
 
-Một **DEK per-object** có thể được tạo và dùng encrypt đúng một đối tượng, sau đó không cần được phép encrypt mới nữa; **recipient/decrypt period** phụ thuộc retention của đối tượng. Một **DEK per-tenant** dùng chung nhiều bản ghi thường cần giới hạn thời gian, operation count, lượng dữ liệu và nonce strategy chặt hơn.
+A **per-object DEK** can be generated and used to encrypt exactly one object, after which it never needs permission for new encryption; its **recipient/decrypt period** depends on the object's retention. A **per-tenant DEK** shared across many records usually requires tighter time limits, operation counts, data volume bounds, and nonce strategy.
 
-### 11.2. KEK cryptoperiod theo wrapping
+### 11.2. KEK Cryptoperiod for Wrapping
 
-KEK `v4` có thể hết hạn **wrap DEK mới** nhưng cần **unwrap DEK cũ** cho migration. Trong nhiều KMS, key state `Disabled` có thể chặn **cả wrap lẫn unwrap**, vì vậy không dùng `Disable` như cách mô phỏng “decrypt-only” nếu provider không hỗ trợ. Thay vào đó có thể điều khiển **operation-level policy và primary version**, kết hợp trạng thái thật của provider.
+KEK `v4` may expire for **wrapping new DEKs** while still needing to **unwrap old DEKs** for migration. In many KMS systems, the `Disabled` key state blocks **both wrap and unwrap**, so do not use `Disable` to simulate "decrypt-only" if the provider does not support it. Instead, enforce **operation-level policy and primary version**, combined with actual provider state.
 
-### 11.3. Rewrap khác re-encrypt
+### 11.3. Rewrap vs. Re-Encrypt
 
 ~~~text
-REWRAP (KEK rotation, DEK vẫn được tin cậy)
-  ciphertext = AEAD_Encrypt(DEK_old, data)   // giữ nguyên
-  wrappedDEK = Wrap(KEK_new, DEK_old)        // đổi lớp KEK
+REWRAP (KEK rotation, DEK still trusted)
+  ciphertext = AEAD_Encrypt(DEK_old, data)   // unchanged
+  wrappedDEK = Wrap(KEK_new, DEK_old)        // change KEK layer
 
-RE-ENCRYPT (DEK rotation hoặc compromised DEK)
+RE-ENCRYPT (DEK rotation or compromised DEK)
   DEK_new <- CSPRNG/KMS
   ciphertextNew = AEAD_Encrypt(DEK_new, data, nonceNew)
   wrappedDEKNew = Wrap(KEK_new, DEK_new)
 ~~~
 
-**Rewrap không làm DEK cũ mạnh hơn**. Nếu DEK bị lộ hoặc entropy yếu, thay KEK và rewrap chưa xử lý nguy cơ đó.
+**Rewrapping does not make an old DEK stronger.** If the DEK was exposed or had weak entropy, changing the KEK and rewrapping does not remediate that risk.
 
-## 12. Cryptoperiod và chữ ký số, chứng thư, PKI
+## 12. Cryptoperiod and Digital Signatures, Certificates, and PKI
 
-Đối với **private signing key**, originator period là khoảng được phép tạo **chữ ký mới**. Sau khi khóa ngừng ký, **public verification key** có thể tiếp tục được dùng để xác minh chữ ký lịch sử theo trust policy.
+For a **private signing key**, the originator period is the window during which **new signatures** may be created. Once the key stops signing, the **public verification key** can continue to be used to verify historical signatures per trust policy.
 
-### 12.1. Phân biệt các mốc của PKI
+### 12.1. Distinguishing PKI Milestones
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| `keyGeneratedAt` | Private/public key pair được sinh |
-| `signingActivationAt` | Bắt đầu cho phép `Sign` mới theo signing service policy |
-| `certificate.notBefore` | Chứng thư bắt đầu hiệu lực theo X.509 |
-| `certificate.notAfter` | Chứng thư hết thời hạn hiệu lực |
-| `signingNewUseUntil` | Private key ngừng ký mới |
-| `certificateRevokedAt` | Chứng thư bị thu hồi theo CA mechanism |
-| `trustedTimestampAt` | Bằng chứng thời gian được gắn với chữ ký trong scheme phù hợp |
-| `verificationTime` | Thời điểm bên nhận kiểm tra chữ ký/trust chain |
+| `keyGeneratedAt` | Private/public key pair was generated |
+| `signingActivationAt` | Start of permission for new `Sign` under signing service policy |
+| `certificate.notBefore` | Certificate validity start per X.509 |
+| `certificate.notAfter` | Certificate validity expiration |
+| `signingNewUseUntil` | Private key stops signing new items |
+| `certificateRevokedAt` | Certificate revoked via CA mechanism |
+| `trustedTimestampAt` | Time evidence bound to the signature in an appropriate scheme |
+| `verificationTime` | Time when the relying party validates the signature/trust chain |
 
-**`certificate.notAfter` không đồng nghĩa khóa riêng bị hủy**; nó cũng không tự giải quyết việc **xác minh chữ ký được tạo trước thời hạn**, đặc biệt khi certificate đã hết hạn tại thời điểm kiểm tra.
+**`certificate.notAfter` does not mean the private key is destroyed**; nor does it automatically solve **verifying signatures created before expiration**, especially when the certificate has already expired at verification time.
 
-### 12.2. Một chữ ký verify đúng chưa chứng minh được ký đúng hạn
+### 12.2. A Valid Signature Verification Does Not Prove Timely Signing
 
-`Signature.verify() == true` chỉ cho biết **chữ ký toán học phù hợp với public key và dữ liệu** trong scheme được dùng. Nó **không tự chứng minh** chữ ký được tạo lúc nào, signer có được ủy quyền hay chứng thư không bị revoke. Với chữ ký cần bảo vệ lịch sử dài hạn, xem xét **trusted timestamp, validation data, certificate chain, CRL/OCSP, key usage, archival validation và chính sách pháp lý**.
+`Signature.verify() == true` only tells you **the signature mathematically matches the public key and data** under the scheme used. It **does not prove** when the signature was created, whether the signer was authorized, or whether the certificate was unrevoked. For signatures needing long-term historical protection, consider **trusted timestamps, validation data, certificate chains, CRL/OCSP, key usage, archival validation, and legal policy**.
 
-### 12.3. HMAC và token phiên bản cũ
+### 12.3. HMAC and Legacy-Version Tokens
 
-Một HMAC key được phép tạo token mới đến `newUseUntil`, sau đó có thể còn được dùng **verify các token cũ** đến khi token TTL cuối cùng hết. Nếu dùng một key cho JWT HS256 hoặc API token HMAC:
+An HMAC key may generate new tokens until `newUseUntil`, and then remain usable to **verify old tokens** until the last token TTL expires. When using a key for HS256 JWTs or HMAC API tokens:
 
-- Token phải có **key ID/version** hoặc cách định tuyến đáng tin.
-- Signer không được ký token mới bằng version retired.
-- Verifier chỉ chấp nhận version cũ trong **recipient period, token exp, issuer/audience và revocation policy**.
-- Nếu key bị compromise, không tiếp tục verify như bình thường chỉ vì token TTL chưa hết.
+- Tokens must carry a **key ID/version** or reliable routing mechanism.
+- Signers must not sign new tokens with a retired version.
+- Verifiers accept old versions only within the **recipient period, token `exp`, issuer/audience, and revocation policy**.
+- If the key is compromised, do not keep verifying normally just because token TTLs have not expired.
 
-**JWT token expiry không phải cryptoperiod của signing key.** Hai mốc phải được kiểm tra độc lập.
+**JWT token expiry is not the signing key's cryptoperiod.** Both boundaries must be checked independently.
 
-## 13. Cryptoperiod của session, TLS và key agreement
+## 13. Cryptoperiod for Sessions, TLS, and Key Agreement
 
-Khóa dùng trong giao thức phiên có **thời gian sống và usage limits khác** khóa lưu trữ lâu dài.
+Keys used in session protocols have **different lifetimes and usage limits** from long-term storage keys.
 
-### 13.1. Session traffic key
+### 13.1. Session Traffic Keys
 
-Trong TLS 1.3, traffic secrets/keys được dẫn xuất theo **key schedule chuẩn**; thay đổi keying material có thể xảy ra khi handshake/new connection hoặc cơ chế key update. Các giới hạn của AEAD, nonce/sequence và giao thức có thể yêu cầu **key update/rekey trước khi hết thời gian phiên**.
+In TLS 1.3, traffic secrets/keys are derived via a **standard key schedule**; keying material changes can occur on handshake/new connection or via key update mechanisms. AEAD, nonce/sequence, and protocol limits may require **key update/rekey before session timeout**.
 
-Không tự chọn “mỗi 90 ngày thay TLS traffic key” cho một phiên dài mà bỏ qua **record/sequence limits**. Dùng TLS stack được duy trì và policy kiểm soát phiên/algorithm phù hợp.
+Do not arbitrarily pick "rotate TLS traffic keys every 90 days" for a long-lived session while ignoring **record/sequence limits**. Use a maintained TLS stack and appropriate session/algorithm policies.
 
-### 13.2. Ephemeral ECDHE/X25519 keys
+### 13.2. Ephemeral ECDHE/X25519 Keys
 
-Một private key ephemeral có thể chỉ được dùng trong một lần handshake hoặc phạm vi giao thức rất hẹp. Nó có thể **không được lưu dài hạn trong central key inventory** từng phiên; tổ chức có thể ghi protocol/provider profile, session policy và audit cần thiết mà không log raw session key.
+An ephemeral private key may be used for only one handshake or a very narrow protocol scope. It may **not be stored long-term in a central key inventory** per session; an organization can record the protocol/provider profile, session policy, and necessary audit without logging raw session keys.
 
-### 13.3. Key agreement không tự xác thực peer
+### 13.3. Key Agreement Does Not Authenticate Peers by Itself
 
-Nếu ECDH public key không được xác thực, MITM vẫn có thể tấn công dù key agreement key sống rất ngắn. Cryptoperiod phải đi cùng **peer authentication, transcript binding, KDF/key separation và key usage**.
+If an ECDH public key is not authenticated, MITM attacks remain possible even if the key-agreement key is short-lived. Cryptoperiods must be paired with **peer authentication, transcript binding, KDF/key separation, and key usage**.
 
-### 13.4. PSK và khóa thiết bị
+### 13.4. PSKs and Device Keys
 
-Một PSK lưu trên thiết bị IoT có thể sống nhiều tháng/năm vì logistics thay thế, nhưng **không thể lấy độ khó rotate làm lý do mặc định sử dụng mãi mãi**. Cần xác định per-device scope, rekey protocol, firmware/attestation, expiry, offboarding và kế hoạch sự cố. Một PSK chung cho hàng nghìn thiết bị khiến revocation và incident blast radius lớn hơn nhiều.
+A PSK stored on an IoT device might live for months or years due to replacement logistics, but **rotation difficulty cannot be an excuse for default indefinite use**. Define per-device scope, rekey protocol, firmware/attestation, expiry, offboarding, and an incident plan. Sharing one PSK across thousands of devices makes revocation and incident blast radius much larger.
 
-## 14. Khi key material được tạo, cấp phát, lưu và sử dụng ở nhiều nơi
+## 14. When Key Material Is Generated, Distributed, Stored, and Used Across Multiple Places
 
-**Cryptoperiod thuộc về material/version và operation/policy cụ thể**, không đơn thuần thuộc tên alias hoặc vị trí file.
+**A cryptoperiod belongs to specific material/version and operations/policy**, not merely an alias name or file path.
 
-### 14.1. Nguồn sinh và thời điểm tạo
+### 14.1. Generation Source and Creation Time
 
-Một khóa được sinh trong HSM ngày 01/12, import sang KMS khác ngày 03/12, active ngày 05/12. Các mốc **generatedAt, importedAt, activationAt** phải được phân biệt. Không ghi `importedAt` là “thời điểm sinh ở KMS đích” nếu vật liệu đã tồn tại ở nguồn trước đó.
+A key generated in an HSM on Dec 1, imported into another KMS on Dec 3, and activated on Dec 5 must have **generatedAt, importedAt, and activationAt** distinguished. Do not record `importedAt` as "time generated in target KMS" if the material already existed earlier at the source.
 
-### 14.2. Phân phối và recipient
+### 14.2. Distribution and Recipients
 
-Một recipient có thể được cấp wrapped DEK hoặc KMS grant trong khoảng được phép. **Recipient authorization expiry** có thể ngắn hơn hoặc độc lập với key cryptoperiod. Sau offboarding, việc key còn active không có nghĩa recipient còn quyền.
+A recipient may be issued a wrapped DEK or KMS grant within an allowed window. **Recipient authorization expiry** may be shorter than or independent of the key cryptoperiod. After offboarding, the fact that a key is still active does not mean the recipient still has permission.
 
-**Revocation của grant/certificate không xóa raw DEK mà recipient đã nhận**, cũng không xóa ciphertext đã sao chép. Khi cần ngăn truy cập tương lai, xét DEK mới/re-encrypt và quyền dữ liệu.
+**Revoking a grant or certificate does not erase a raw DEK the recipient already received**, nor does it erase copied ciphertexts. When future access must be prevented, consider a new DEK/re-encryption and data access controls.
 
-### 14.3. Bộ nhớ, cache và snapshot
+### 14.3. Memory, Cache, and Snapshots
 
-Key material có thể tồn tại trong RAM ứng dụng ngay cả sau khi key state đổi sang retired. Có cache, các window drift và vùng nhớ provider/native library. Chính sách cần TTL/caching scope, zeroization best-effort, security logs và kế hoạch invalidation. **Không coi `state=RETIRED` trong database là đã xóa mọi bản sao secret**.
+Key material can remain in application RAM even after the key state transitions to retired. Caches, drift windows, and provider/native library memory exist. Policy needs TTL/caching scope, best-effort zeroization, security logs, and an invalidation plan. **Do not assume `state=RETIRED` in a database means all copies of the secret are gone.**
 
-### 14.4. Ranh giới HSM/KMS
+### 14.4. HSM/KMS Boundaries
 
-Nếu KEK được tạo và giữ trong HSM dưới thuộc tính non-extractable, tổ chức vẫn phải theo dõi **quyền gọi `Wrap/Unwrap`**, pin/session principal, operator approval và key usage. Với HSM/managed KMS, cần xác minh **provider operation được hỗ trợ** trước khi tuyên bố có khả năng “wrap mới cấm, unwrap cũ vẫn được”.
+If a KEK is generated and kept in an HSM as non-extractable, the organization must still monitor **`Wrap/Unwrap` call permissions**, PIN/session principals, operator approvals, and key usage. With an HSM or managed KMS, verify **supported provider operations** before claiming "new wraps blocked, old unwraps still allowed."
 
-## 15. Thiết kế chính sách cryptoperiod có thể thực thi
+## 15. Designing an Enforceable Cryptoperiod Policy
 
-Một tài liệu chính sách ghi “KEK rotate 90 ngày” sẽ chưa đủ nếu không chỉ rõ **mốc bắt đầu, hành động bị chặn, điều kiện ngoại lệ, người chịu trách nhiệm và đường thực thi**.
+A policy document stating "KEK rotates every 90 days" is insufficient if it omits **start time, blocked actions, exception conditions, accountable owners, and enforcement paths**.
 
-### 15.1. Một policy tối thiểu
+### 15.1. Minimum Policy Attributes
 
-| Thuộc tính | Ví dụ | Lý do |
+| Attribute | Example | Rationale |
 | --- | --- | --- |
-| `keyId`, `version` | `billing-kek/v4` | Áp đúng vật liệu thay vì alias |
-| `keyClass` | `KEK` | Phân biệt KEK/DEK/signing/HMAC |
-| `owner` | `payments-security` | Trách nhiệm quyết định/rotation |
-| `tenantScope` | `production/tenant-42` | Tránh dùng xuyên tenant |
-| `algorithm/profile` | `AES-256-KW` | Scheme và strength được duyệt |
+| `keyId`, `version` | `billing-kek/v4` | Target exact material rather than alias |
+| `keyClass` | `KEK` | Distinguish KEK/DEK/signing/HMAC |
+| `owner` | `payments-security` | Accountability for decisions/rotation |
+| `tenantScope` | `production/tenant-42` | Prevent cross-tenant usage |
+| `algorithm/profile` | `AES-256-KW` | Approved scheme and strength |
 | `generatedAt` | `2026-12-01T00:00:00Z` | Provenance |
-| `activationAt` | `2026-12-05T00:00:00Z` | Bắt đầu được dùng |
-| `newUseUntil` | `2027-03-05T00:00:00Z` | Kết thúc `WRAP_NEW` |
-| `oldUseUntil` | `2027-09-05T00:00:00Z` | Kết thúc `UNWRAP_OLD` theo kế hoạch |
-| `maxNewUseOperations` | Giá trị từ risk/algorithm profile | Chặn quá giới hạn dù chưa hết thời gian |
+| `activationAt` | `2026-12-05T00:00:00Z` | Start of authorized use |
+| `newUseUntil` | `2027-03-05T00:00:00Z` | End of `WRAP_NEW` |
+| `oldUseUntil` | `2027-09-05T00:00:00Z` | Planned end of `UNWRAP_OLD` |
+| `maxNewUseOperations` | Value from risk/algorithm profile | Stop over-limit use before time expires |
 | `allowedOperations` | `WRAP_NEW`, `UNWRAP_OLD` | Key usage separation |
-| `lifecycleState` | `ACTIVE` / `RETIRED` / ... | Chặn thao tác theo trạng thái |
-| `policyRevision` | `42` | Chống dùng cấu hình stale |
-| `providerRef` | KMS key version reference | Liên kết key thực thi và evidence |
-| `rotationOwner/planRef` | Quy trình được phê duyệt | Không đến hạn mới tìm người xử lý |
-| `dependencySummary` | Wrapped DEK/backups | Preflight trước retire/destroy |
+| `lifecycleState` | `ACTIVE` / `RETIRED` / ... | State-based operation gating |
+| `policyRevision` | `42` | Guard against stale configuration |
+| `providerRef` | KMS key version reference | Link execution key and evidence |
+| `rotationOwner/planRef` | Approved procedure | Avoid scrambling to find owners at expiration |
+| `dependencySummary` | Wrapped DEKs/backups | Preflight before retire/destroy |
 
-### 15.2. JSON mẫu
+### 15.2. Sample JSON
 
 ~~~json
 {
@@ -520,29 +520,29 @@ Một tài liệu chính sách ghi “KEK rotate 90 ngày” sẽ chưa đủ n�
 }
 ~~~
 
-Đây là **schema minh họa**, không phải định dạng KMS tiêu chuẩn. Key reference `kms://example/...` là placeholder. `maxNewUseOperations` chỉ minh họa một **hạn mức do tổ chức đặt**; không phải giới hạn mật mã phổ quát của AES-KW.
+This is an **illustrative schema**, not a standard KMS format. The key reference `kms://example/...` is a placeholder. `maxNewUseOperations` merely illustrates an **organization-defined cap**, not a universal cryptographic bound of AES-KW.
 
-Tại thời điểm bài được soạn (28/11/2026), khóa mẫu còn **PRE_ACTIVE**, vì ngày sinh/kích hoạt đều nằm trong tương lai. Không dùng nhãn `ACTIVE` chỉ vì bản ghi inventory đã được tạo.
+At the time this lesson was authored (2026-11-28), the sample key is still **PRE_ACTIVE**, because both its generation and activation dates are in the future. Do not label a key `ACTIVE` merely because an inventory record was created.
 
-### 15.3. Các bất biến của policy
+### 15.3. Policy Invariants
 
-- `activationAt < newUseUntil <= oldUseUntil` trong **mô hình hai giai đoạn** này. Có loại khóa không có recipient period theo cách đó; cần schema phù hợp riêng.
-- `keyId/version` và `providerKeyRef` phải cùng trỏ tới một vật liệu thực tế.
-- Khi key `COMPROMISED/REVOKED/DESTROYED`, không có thời gian kế hoạch nào tự cho phép `Unwrap`.
-- Khi chính sách thay đổi, phải ghi **revision và approval**, không âm thầm sửa lịch sử.
-- Quá trình dùng key phải có **authenticated principal, tenant/resource/purpose authorization** ngoài mốc thời gian.
-- `createdAt` không được ghi đè bởi `importedAt` hoặc timestamp của inventory.
-- `oldUseUntil` không được kéo dài vô hạn chỉ vì “backup để đó” mà không có data owner/retention review.
+- `activationAt < newUseUntil <= oldUseUntil` in this **two-phase model**. Some key types do not have a recipient period in that form and need an appropriate schema.
+- `keyId/version` and `providerKeyRef` must point to the same actual material.
+- When a key is `COMPROMISED/REVOKED/DESTROYED`, no planned period automatically authorizes `Unwrap`.
+- When policy changes, **revision and approval** must be recorded rather than silently rewriting history.
+- Key usage requires **authenticated principal, tenant/resource/purpose authorization** in addition to time bounds.
+- `createdAt` must not be overwritten by `importedAt` or inventory ingestion timestamps.
+- `oldUseUntil` must not be extended indefinitely just because "backups are lying around" without data-owner/retention review.
 
-### 15.4. Tách policy hiện tại và lịch sử
+### 15.4. Separating Current Policy from History
 
-Một policy có thể được sửa sau khi review; không nên sửa `newUseUntil` cũ trong log như thể hạn đó **luôn tồn tại**. Lưu **append-only policy history/event**, người duyệt, lý do và effective time; inventory hiện tại chỉ là view của trạng thái đã được phê duyệt.
+A policy may be amended after review; never overwrite an old `newUseUntil` in logs as if that deadline had **always existed**. Store **append-only policy history/events** with approver, reason, and effective time; the current inventory is only a view of the approved state.
 
-## 16. Enforce cryptoperiod ở đâu?
+## 16. Where Should Cryptoperiods Be Enforced?
 
-**Policy viết trong wiki không bảo vệ khóa nếu đường thực thi bỏ qua nó.** Cần xác định ranh giới có thể ngăn phép mật mã thực sự.
+**A policy written in a wiki does not protect keys if the execution path bypasses it.** Identify the boundaries that can genuinely block cryptographic operations.
 
-### 16.1. Ba lớp kiểm soát
+### 16.1. Three Layers of Control
 
 ~~~mermaid
 flowchart LR
@@ -557,40 +557,40 @@ flowchart LR
     Monitor[Alerts on expiry/usage/compromise] --> Inventory
 ~~~
 
-1. **Application authorization:** caller có quyền với dữ liệu/tenant/resource nào?
-2. **Key operation policy gate:** key version được phép cho `Encrypt/Wrap/Sign` hay `Decrypt/Unwrap/Verify` tại thời điểm đó, còn usage budget và state không?
-3. **KMS/HSM IAM/provider controls:** principal có quyền operation và key còn usable ở provider không?
+1. **Application authorization:** which data/tenant/resource does the caller have permission for?
+2. **Key operation policy gate:** is the key version permitted for `Encrypt/Wrap/Sign` or `Decrypt/Unwrap/Verify` at that time, with remaining usage budget and valid state?
+3. **KMS/HSM IAM/provider controls:** does the principal have operation permission and is the key still usable at the provider?
 
-**Một trong ba lớp không được thay thế toàn bộ hai lớp còn lại.** KMS có thể không hiểu bản ghi hóa đơn của user; application có thể không biết raw KEK đã bị HSM revoke; registry có thể bị stale nếu client cache.
+**Any single layer cannot fully replace the other two.** The KMS may not understand user invoice records; the application may not know the raw KEK was revoked at the HSM; the registry can go stale if clients cache it.
 
-### 16.2. Provider có thể không có đúng khái niệm originator/recipient period
+### 16.2. Providers May Not Match Originator/Recipient Period Semantics
 
-Một KMS key ở trạng thái `Disabled` có thể từ chối **cả `Encrypt` lẫn `Decrypt`**. Nếu muốn nghỉ tạo ciphertext mới nhưng vẫn giải mã dữ liệu cũ, cần **thiết kế application policy, IAM/grants hoặc separate key versions** theo capability được vendor hỗ trợ. Đừng giả định API có chế độ `UNWRAP_ONLY` khi tài liệu nhà cung cấp không xác nhận.
+A KMS key in the `Disabled` state may reject **both `Encrypt` and `Decrypt`**. To retire new ciphertext creation while still decrypting old data, **design application policy, IAM/grants, or separate key versions** according to vendor-supported capabilities. Do not assume an API has an `UNWRAP_ONLY` mode unless vendor documentation confirms it.
 
-### 16.3. Ngăn đường bypass
+### 16.3. Preventing Bypass Paths
 
-Nếu mọi request đi qua API gateway nhưng một service account khác có quyền gọi KMS trực tiếp, attacker có thể bỏ qua policy gate ứng dụng. Với operation rủi ro cao:
+If all requests pass through an API gateway but another service account has direct KMS permissions, an attacker could bypass the application policy gate. For high-risk operations:
 
-- Chỉ **execution broker/principal được duyệt** có quyền KMS.
-- Tách `Wrap`, `Unwrap`, `Sign`, `Delete`, `Export` theo least privilege.
-- Áp key policy/grants/conditions ở provider khi hỗ trợ.
-- Audit trực tiếp tại KMS/HSM để phát hiện operation không qua broker.
-- Hành động thay policy, kéo dài period, export/root key và destroy có **separation of duties/quorum approval** theo risk tier.
+- Only **approved execution brokers/principals** have KMS permissions.
+- Separate `Wrap`, `Unwrap`, `Sign`, `Delete`, and `Export` under least privilege.
+- Apply provider-level key policies, grants, and conditions where supported.
+- Audit directly at the KMS/HSM to detect operations that did not go through the broker.
+- Policy changes, period extensions, root-key exports, and destruction require **separation of duties / quorum approval** per risk tier.
 
-## 17. Java 17: kiểm tra cryptoperiod trước khi Wrap/Unwrap
+## 17. Java 17: Checking Cryptoperiod Before Wrap/Unwrap
 
-Ví dụ sau tạo một **policy gate tự chứa**, minh họa lý do thời gian không đủ. Đoạn mã **không tự sinh, xuất hoặc unwrap secret**: nó quyết định xem **một yêu cầu dùng KEK version cụ thể** có được phép đi tiếp đến KMS/HSM hay không.
+The following example builds a **self-contained policy gate**, illustrating why time alone is insufficient. The code **does not generate, export, or unwrap secrets**: it decides whether **a request to use a specific KEK version** is permitted to proceed to the KMS/HSM.
 
-Nó kiểm tra:
+It checks:
 
-- `Clock/Instant` theo UTC, khoảng **nửa mở**.
-- Key state `ACTIVE` hoặc `RETIRED` theo operation.
-- `WRAP_NEW` bị từ chối tại/qua `newUseUntil`.
-- `UNWRAP_OLD` chỉ được phép trong `oldUseUntil` và khi key **không compromised**.
-- Tenant, identity/authorization, provider state, operation allowlist và **usage budget**.
-- Không cho phép `WRAP_NEW` khi key đã `RETIRED`.
+- `Clock/Instant` in UTC, **half-open** intervals.
+- Key state `ACTIVE` or `RETIRED` according to operation.
+- `WRAP_NEW` denied at/after `newUseUntil`.
+- `UNWRAP_OLD` permitted only before `oldUseUntil` and while the key is **not compromised**.
+- Tenant, identity/authorization, provider state, operation allowlist, and **usage budget**.
+- `WRAP_NEW` disallowed once the key is `RETIRED`.
 
-**Cảnh báo triển khai:** cờ `authenticated/authorized` trong mẫu là **kết quả giả lập từ security context đáng tin**, không được lấy nguyên từ request của client. Counter và trạng thái trong ví dụ **không có giao dịch phân tán**, nên production phải dùng enforcement atomically/race-safe tại KMS/broker/DB và audit.
+**Implementation warning:** the `authenticated/authorized` flags in the sample are **simulated results from a trusted security context**, never taken directly from a client request. Counters and state in the example **lack distributed transactions**, so production must use atomic/race-safe enforcement at the KMS/broker/DB plus auditing.
 
 ~~~java
 import java.time.Clock;
@@ -638,8 +638,8 @@ public final class CryptoperiodPolicyDemo {
         }
     }
 
-    // Giá trị authenticated/authorized phải đến từ auth service,
-    // không phải field người dùng tự khai.
+    // authenticated/authorized values must come from the auth service,
+    // not user-supplied fields.
     record UseRequest(
             String requestedKeyId,
             String requestedKeyVersion,
@@ -701,7 +701,7 @@ public final class CryptoperiodPolicyDemo {
             return Decision.allow();
         }
 
-        // UNWRAP_OLD: ACTIVE hoặc RETIRED đều có thể theo policy.
+        // UNWRAP_OLD: ACTIVE or RETIRED may both be permitted per policy.
         if (!now.isBefore(key.oldUseUntil())) {
             return Decision.deny("OLD_USE_PERIOD_ENDED");
         }
@@ -712,13 +712,13 @@ public final class CryptoperiodPolicyDemo {
             KeyPolicy key, UseRequest req, Clock clock) {
         Decision decision = evaluate(key, req, clock.instant());
         if (!decision.allowed()) {
-            // Nội bộ có thể audit reasonCode; bên ngoài trả lỗi tối thiểu.
+            // Internally audit reasonCode; externally return minimal error.
             throw new SecurityException(
                     "Cryptoperiod/key policy denied: "
                     + decision.reasonCode());
         }
-        // Ở hệ thống thật: kiểm tra IAM/provider/key state gần thao tác;
-        // chỉ sau đó broker mới gọi KMS/HSM đúng key version.
+        // In a real system: verify IAM/provider/key state close to execution;
+        // only then does the broker call KMS/HSM with the exact key version.
     }
 
     static void expectAllowed(
@@ -780,7 +780,7 @@ public final class CryptoperiodPolicyDemo {
                 Operation.UNWRAP_OLD, true, true);
         expectAllowed(active, wrongTenant, "2027-01-10T00:00:00Z", false);
 
-        // Clock injection hỗ trợ test tại đúng mốc boundary.
+        // Clock injection supports testing at the exact boundary.
         Clock boundaryClock = Clock.fixed(
                 Instant.parse("2027-03-05T00:00:00Z"),
                 java.time.ZoneOffset.UTC);
@@ -788,7 +788,7 @@ public final class CryptoperiodPolicyDemo {
             requireAllowed(active, wrap, boundaryClock);
             throw new AssertionError("Boundary wrap was accepted");
         } catch (SecurityException expected) {
-            // PASS: policy từ chối wrap tại đúng newUseUntil.
+            // PASS: policy denies wrap at exact newUseUntil.
         }
 
         System.out.println("Cryptoperiod policy demo: PASS");
@@ -796,47 +796,47 @@ public final class CryptoperiodPolicyDemo {
 }
 ~~~
 
-### 17.1. Cách chạy và đọc kết quả
+### 17.1. Running and Reading Results
 
-Đặt phần Java vào file `CryptoperiodPolicyDemo.java` trong môi trường học tập Java 17 và biên dịch/chạy như một class độc lập. Không cần cài KMS/HSM vì **code chỉ đánh giá metadata/quyết định**, không truy cập raw key.
+Save the Java code into `CryptoperiodPolicyDemo.java` in a Java 17 learning environment and compile/run it as a standalone class. No KMS/HSM installation is needed because **the code only evaluates metadata/decisions** without accessing raw keys.
 
-Khi chạy, các kiểm tra mong đợi đều đạt và in:
+When run, all expected checks pass and print:
 
 ~~~text
 Cryptoperiod policy demo: PASS
 ~~~
 
-### 17.2. Giới hạn quan trọng của demo
+### 17.2. Important Limitations of the Demo
 
-1. **Không là hệ thống authorization production.** Boolean `authorized` phải do **IAM/resource policy** cấp và xác thực; không bao giờ do client tự gửi.
-2. **Không atomic usage accounting.** Hai worker có thể cùng thấy `current=999` và đều cho phép wrap nếu counter chỉ đọc từ cache. Production cần **reserve/increment atomically**, giới hạn ở provider/broker khi có thể và reconciliation.
-3. **Provider state có thể đổi giữa check và use.** Cần kiểm tra tại nơi thực thi và chặn bypass trực tiếp tới KMS.
-4. **Reason code nội bộ có thể nhạy cảm**. Không làm lộ tồn tại/không tồn tại của key version hay tenant cho caller không được ủy quyền.
-5. **Không mô hình hóa mọi key class.** VERIFY với public key, TLS traffic key và HMAC có semantics khác. Cần policy riêng, không ép mọi khóa vào hai thao tác `WRAP/UNWRAP`.
-6. **Không xử lý distributed clock uncertainty** ngoài dùng `Instant` và `Clock`. Cần time synchronization và kiểm tra clock drift.
-7. **Không sửa key state thật trong KMS/HSM**; policy gate là lớp ứng dụng, cần IAM/HSM enforcement bổ sung.
+1. **Not a production authorization system.** The boolean `authorized` must be granted and verified by **IAM/resource policy**; never supplied by the client.
+2. **Not atomic usage accounting.** Two workers could both see `current=999` and allow wrapping if counters are only read from cache. Production needs **atomic reserve/increment**, provider/broker enforcement where available, and reconciliation.
+3. **Provider state can change between check and use.** Verify at the execution boundary and block direct bypasses to the KMS.
+4. **Internal reason codes can be sensitive.** Do not disclose the existence/non-existence of a key version or tenant to unauthorized callers.
+5. **Does not model every key class.** Public-key `VERIFY`, TLS traffic keys, and HMAC have different semantics. Use dedicated policies rather than forcing every key into two `WRAP/UNWRAP` operations.
+6. **Does not address distributed clock uncertainty** beyond using `Instant` and `Clock`. Time synchronization and clock-drift monitoring are required.
+7. **Does not modify real key state in a KMS/HSM**; the policy gate is an application layer and requires additional IAM/HSM enforcement.
 
-### 17.3. Các ca kiểm thử cần bổ sung khi triển khai
+### 17.3. Additional Test Cases Needed for Implementation
 
-Ngoài boundary:
+Beyond the boundaries:
 
-- Token/key ID đúng nhưng **key version khác**.
-- Principal chưa xác thực hoặc đã revoke IAM.
-- Operation `EXPORT` hoặc `DELETE` bị cấm.
-- Provider disabled dù registry báo ACTIVE.
-- Current usage bằng max usage.
+- Valid key ID/token but **different key version**.
+- Unauthenticated principal or revoked IAM permissions.
+- Prohibited `EXPORT` or `DELETE` operations.
+- Provider disabled even though the registry says `ACTIVE`.
+- Current usage equal to max usage.
 - Key status `SUSPENDED`, `COMPROMISED`, `DESTROYED`.
-- Chính sách stale revision hoặc key generation/import chưa được duyệt.
-- Retry/timeouts khi operation vừa được xử lý ở provider.
-- Clock skew giữa gateway, worker và KMS audit.
+- Stale policy revision or unapproved key generation/import.
+- Retries/timeouts when an operation was just processed by the provider.
+- Clock skew between gateway, workers, and KMS audit logs.
 
-## 18. Đồng hồ, UTC và ranh giới thời gian trong hệ phân tán
+## 18. Clocks, UTC, and Time Boundaries in Distributed Systems
 
-Cryptoperiod chỉ có ý nghĩa nếu hệ thống hiểu **chính xác thời điểm nào được tính là hợp lệ**.
+A cryptoperiod is meaningful only if the system agrees on **the exact instant considered valid**.
 
-### 18.1. Dùng `Instant`/UTC
+### 18.1. Use `Instant`/UTC
 
-Ghi các mốc theo ISO 8601 UTC:
+Record timestamps in ISO 8601 UTC:
 
 ~~~text
 activationAt  = 2026-12-05T00:00:00Z
@@ -844,25 +844,25 @@ newUseUntil   = 2027-03-05T00:00:00Z
 oldUseUntil   = 2027-09-05T00:00:00Z
 ~~~
 
-Không dùng `2027-03-05 07:00` mà không ghi timezone trong hệ thống nhiều vùng. Java `LocalDateTime` không mang offset/timezone; `Instant` phù hợp hơn để so sánh thời điểm tuyệt đối.
+Do not use `2027-03-05 07:00` without a timezone in multi-region systems. Java `LocalDateTime` carries no offset/timezone; `Instant` is better suited for comparing absolute points in time.
 
-### 18.2. Clock skew và timestamp source
+### 18.2. Clock Skew and Timestamp Source
 
-Hai node có thể khác nhau vài mili-giây hoặc vài giây. Nếu đúng biên `newUseUntil`, một node cho phép còn node khác từ chối, dẫn tới **enforcement không nhất quán**. Cần time synchronization, drift alerts và quyết định rõ **trusted clock source ở enforcement point**. Không dựa vào timestamp do caller có thể tự gửi.
+Two nodes can differ by milliseconds or seconds. Right on the `newUseUntil` boundary, one node may allow while another denies, causing **inconsistent enforcement**. Synchronize time, monitor drift alerts, and define a clear **trusted clock source at the enforcement point**. Do not rely on caller-supplied timestamps.
 
-### 18.3. Đo khoảng thời gian khác xác định deadline
+### 18.3. Measuring Elapsed Durations vs. Determining Deadlines
 
-Monotonic clock thích hợp để đo **elapsed duration trong cùng tiến trình**; nó không đại diện cho lịch UTC trên nhiều máy. Có thể dùng monotonic time trong timeout/retry, nhưng **deadline cryptoperiod** phải dựa trên nguồn thời gian được xác thực/quản trị thích hợp.
+A monotonic clock is appropriate for measuring **elapsed duration within the same process**; it does not represent UTC calendar time across machines. Monotonic time can be used for timeouts/retries, whereas **cryptoperiod deadlines** must rely on an appropriately authenticated/governed time source.
 
-### 18.4. Không dùng grace period tùy tiện
+### 18.4. No Arbitrary Grace Periods
 
-Một số hệ thống cần buffer để xử lý clock drift hoặc rollout, nhưng **không tự cộng 5 phút sau `newUseUntil` để tiếp tục ký/wrap**. Nếu cần grace period, phải được định nghĩa rõ trong policy, phê duyệt theo risk tier và thực thi nhất quán; với key compromise thì không áp grace theo lịch.
+Some systems need a buffer for clock drift or rollout, but **never silently add 5 minutes after `newUseUntil` to keep signing/wrapping**. If a grace period is needed, it must be explicitly defined in policy, approved per risk tier, and enforced consistently; in a key compromise, scheduled grace does not apply.
 
-## 19. Automation và kế hoạch rotation trước khi hết hạn
+## 19. Automation and Pre-Expiration Rotation Planning
 
-Một thiết kế chỉ cảnh báo **đúng ngày hết cryptoperiod** thường quá muộn, vì còn phải tạo successor, cấp IAM, phân phối public key, migrate dữ liệu và test restore.
+A design that only alerts **on the exact day a cryptoperiod expires** is usually too late, because generating a successor, granting IAM permissions, distributing public keys, migrating data, and testing restores still remain.
 
-### 19.1. Các mốc chuẩn bị
+### 19.1. Preparation Milestones
 
 ~~~mermaid
 flowchart LR
@@ -876,47 +876,47 @@ flowchart LR
     Retire --> Destroy[Destroy when dependencies permit]
 ~~~
 
-Một workflow thực tế cần owner, approval, migration window, rollback plan, canary và liên kết audit. Hạn triển khai successor nên được tính **trước `newUseUntil` đủ lâu để hoàn thành bước bắt buộc**; không có một khoảng “trước 7 ngày” phù hợp cho mọi key class.
+A real workflow needs an owner, approvals, a migration window, a rollback plan, a canary, and audit links. Successor deployment lead time should be calculated **far enough ahead of `newUseUntil` to complete required steps**; no single "7 days ahead" lead time fits every key class.
 
-### 19.2. Event-driven rotation
+### 19.2. Event-Driven Rotation
 
-Ngoài lịch định kỳ, có thể kích hoạt rotate sớm khi:
+Beyond scheduled dates, early rotation may be triggered when:
 
-- Usage/nonce threshold đã đạt.
-- HSM/KMS key rotation policy hoặc crypto profile thay đổi.
-- Provider/firmware có cảnh báo liên quan đến sinh khóa.
-- Owner/tenant boundary thay, recipient bị offboard.
-- Anomaly và compromise được xác nhận.
+- A usage/nonce threshold is reached.
+- HSM/KMS key rotation policy or cryptographic profile changes.
+- A provider/firmware advisory affects key generation.
+- Owner/tenant boundaries change, or a recipient is offboarded.
+- An anomaly or compromise is confirmed.
 
-### 19.3. Idempotency và rollback
+### 19.3. Idempotency and Rollback
 
-Rotation job có thể bị retry sau timeout. Cần:
+A rotation job may be retried after a timeout. Ensure:
 
-- `rotationOperationId` và exact old/new key refs.
-- Key creation API idempotency khi provider hỗ trợ; nếu không, reconcile key objects trước retry.
-- **CAS/transaction** khi cập nhật `primaryForNewUse`, wrapped DEK và metadata version.
-- Canary decrypt/verify mới và cũ.
-- Kế hoạch rollback không quay lại **key đã revoked/compromised**.
+- A `rotationOperationId` and exact old/new key refs.
+- Idempotent key creation APIs where provider-supported; otherwise reconcile key objects before retrying.
+- **CAS/transactions** when updating `primaryForNewUse`, wrapped DEKs, and metadata versions.
+- Canary decrypt/verify for both new and old versions.
+- A rollback plan that never reverts to a **revoked/compromised key**.
 
-## 20. Key inventory và audit cho cryptoperiod
+## 20. Key Inventory and Auditing for Cryptoperiods
 
-Quản trị cryptoperiod đòi hỏi một inventory đủ để trả lời: **version nào được phép làm gì vào thời điểm nào, đã dùng bao nhiêu, ai là owner và data nào còn phụ thuộc**.
+Cryptoperiod governance requires an inventory capable of answering: **which version is allowed to do what at what time, how much has it been used, who owns it, and what data still depends on it**.
 
-### 20.1. Trường inventory quan trọng
+### 20.1. Key Inventory Fields
 
-| Nhóm | Ví dụ | Ý nghĩa |
+| Group | Examples | Meaning |
 | --- | --- | --- |
-| Key identity | `keyId`, `version`, `keyClass` | Chính xác material |
-| Source | `generationMethod`, `providerKeyRef`, `generatedAt` | Provenance và security boundary |
-| Purpose | `algorithm`, `allowedOperations`, `tenantScope` | Scope mật mã |
+| Key identity | `keyId`, `version`, `keyClass` | Exact material |
+| Source | `generationMethod`, `providerKeyRef`, `generatedAt` | Provenance and security boundary |
+| Purpose | `algorithm`, `allowedOperations`, `tenantScope` | Cryptographic scope |
 | Time | `activationAt`, `newUseUntil`, `oldUseUntil` | Usage periods |
-| State | `PRE_ACTIVE/ACTIVE/RETIRED/REVOKED/DESTROYED` | Enforce lifecycle |
-| Usage | `wrapCount`, `encryptCount`, `lastUsedAt` | Limits và anomaly |
-| Governance | `ownerTeam`, `policyRevision`, `approvalRef` | Trách nhiệm/kiểm soát |
+| State | `PRE_ACTIVE/ACTIVE/RETIRED/REVOKED/DESTROYED` | Lifecycle enforcement |
+| Usage | `wrapCount`, `encryptCount`, `lastUsedAt` | Limits and anomalies |
+| Governance | `ownerTeam`, `policyRevision`, `approvalRef` | Accountability/controls |
 | Dependencies | `wrappedDekCount`, `backupRefs`, `consumers` | Rewrap/restore/destruction |
-| Evidence | `providerAuditRef`, `rotationPlanRef` | Kiểm toán |
+| Evidence | `providerAuditRef`, `rotationPlanRef` | Auditing |
 
-### 20.2. Event audit mẫu
+### 20.2. Sample Audit Event
 
 ~~~json
 {
@@ -936,292 +936,292 @@ Quản trị cryptoperiod đòi hỏi một inventory đủ để trả lời: *
 }
 ~~~
 
-**Đây là ví dụ**, không phải log chuẩn của nhà cung cấp. Log thực tế không được tự khẳng định provider đã từ chối thao tác nếu chỉ có lớp application từ chối; tách `APPLICATION_POLICY_DENIED` và `PROVIDER_DENIED` theo nguồn evidence.
+**This is an example**, not a vendor-standard log format. Real logs must not claim the provider denied an operation if only the application layer denied it; separate `APPLICATION_POLICY_DENIED` from `PROVIDER_DENIED` according to evidence source.
 
-### 20.3. Không ghi key material vào log
+### 20.3. Do Not Log Key Material
 
-Audit chỉ cần **key reference/version, principal, operation, scope, timestamp, policy revision, outcome**. **Không log raw DEK, KEK, private key, seed, HMAC key, PSK, bearer token hoặc plaintext**. Ngay cả metadata tenant/key path có thể nhạy cảm và cần access control.
+Audits only need **key reference/version, principal, operation, scope, timestamp, policy revision, and outcome**. **Do not log raw DEKs, KEKs, private keys, seeds, HMAC keys, PSKs, bearer tokens, or plaintext.** Even tenant/key path metadata can be sensitive and requires access control.
 
-### 20.4. Integrity của lịch sử
+### 20.4. Integrity of History
 
-Nếu kẻ tấn công sửa được `newUseUntil` và audit, họ có thể hợp thức hóa việc dùng khóa cũ. Cần **append-only hoặc tamper-evident audit**, phân quyền sửa policy/timestamp, độc lập provider logs và kiểm tra revision. Một digest SHA-256 lưu cùng event **không tự làm log bất biến** nếu attacker sửa được cả hai.
+If an attacker can alter `newUseUntil` and the audit log, they can legitimize use of an old key. Require **append-only or tamper-evident auditing**, access control over policy/timestamp edits, independent provider logs, and revision checks. Storing a SHA-256 digest alongside an event **does not make a log immutable** if an attacker can modify both.
 
-## 21. Những metric và cảnh báo nên theo dõi
+## 21. Metrics and Alerts to Monitor
 
-| Metric / cảnh báo | Ý nghĩa |
+| Metric / Alert | Meaning |
 | --- | --- |
-| `keysWithoutOwner` | Không rõ ai chịu trách nhiệm rotation |
-| `keysMissingCryptoperiod` | Không có thời hạn/hard limits rõ |
-| `newUseDeadlineSoon` | Sắp hết thời gian encrypt/wrap/sign mới |
-| `successorNotReady` | Key mới chưa provision/IAM/activate |
-| `newUseAfterDeadline` | Bằng chứng vi phạm chính sách |
-| `oldUseAfterDeadline` | Operation cũ vượt period |
-| `revokedKeyUsed` | Có bypass hoặc policy stale |
-| `usageThresholdNear` | Sắp vượt operation/nonce/keying limits |
-| `unexpectedProviderKeyState` | Inventory và KMS/HSM không nhất quán |
-| `oldKeyCiphertextDependencies` | Còn nhiều record/DEK/backup dùng key cũ |
-| `rewrapOrReencryptBacklog` | Migration chậm hoặc thất bại |
-| `restoreFailureWithOldKey` | Backup không đọc được sau rotation |
-| `rotationApprovalOverdue` | Quorum/owner chưa duyệt kịp |
-| `cryptoperiodPolicyDrift` | Sai revision/clock/IAM giữa node |
+| `keysWithoutOwner` | Unclear who is responsible for rotation |
+| `keysMissingCryptoperiod` | No clear deadlines or hard limits |
+| `newUseDeadlineSoon` | Approaching end of new encrypt/wrap/sign window |
+| `successorNotReady` | New key not yet provisioned/IAM-granted/activated |
+| `newUseAfterDeadline` | Evidence of policy violation |
+| `oldUseAfterDeadline` | Old-use operation beyond permitted period |
+| `revokedKeyUsed` | Bypass or stale policy |
+| `usageThresholdNear` | Approaching operation/nonce/keying limits |
+| `unexpectedProviderKeyState` | Inventory and KMS/HSM out of sync |
+| `oldKeyCiphertextDependencies` | Many records/DEKs/backups still using old key |
+| `rewrapOrReencryptBacklog` | Migration slow or failing |
+| `restoreFailureWithOldKey` | Backups unreadable after rotation |
+| `rotationApprovalOverdue` | Quorum/owner approval lagging |
+| `cryptoperiodPolicyDrift` | Revision/clock/IAM mismatch across nodes |
 
-### 21.1. Tại sao cảnh báo “còn 3 ngày” chưa đủ?
+### 21.1. Why a "3 Days Left" Alert Is Insufficient
 
-Một root CA key hoặc KEK bảo vệ hàng tỷ DEK có thể cần **nhiều bước chuẩn bị/kiểm thử**; một DEK per-object có thể rotate gần như tức thì. Alert lead time phải dựa trên **migration time, impact, failure budget và tổ chức vận hành**, không cứng nhắc cho mọi loại key.
+A root CA key or a KEK protecting billions of DEKs may require **many preparation/testing steps**; a per-object DEK can rotate almost instantaneously. Alert lead times must be based on **migration duration, impact, error budget, and operational structure**, not hardcoded for all key types.
 
-### 21.2. Dữ liệu từ đâu?
+### 21.2. Where Does the Data Come From?
 
-Ứng dụng có thể ghi `policyGateDecision`, KMS/HSM ghi actual operation, inventory lưu key state, database lưu key version của ciphertext. Đối chiếu các nguồn này thay vì tin tuyệt đối vào một counter tự tăng trong app.
+The application can log `policyGateDecision`, the KMS/HSM logs actual operations, the inventory stores key state, and the database stores ciphertext key versions. Cross-check these sources rather than blindly trusting an in-app incremented counter.
 
-## 22. Khi cryptoperiod bị vượt quá hoặc key bị compromise
+## 22. When a Cryptoperiod Is Exceeded or a Key Is Compromised
 
-Một key có thể bị dùng ngoài cryptoperiod do **đường bypass, deployment stale, clock lỗi, admin grant rộng hoặc thao tác thủ công**. Phân loại sự cố trước khi hành động.
+A key may be used beyond its cryptoperiod due to **a bypass path, stale deployment, clock error, overly broad admin grants, or manual intervention**. Classify the incident before acting.
 
-### 22.1. Trường hợp dùng sau `newUseUntil`
+### 22.1. Use After `newUseUntil`
 
-1. **Chặn new-use** tại broker và provider theo khả năng.
-2. Xác định **key ID/version, operation, thời gian, principal, số bản mã/tài liệu** được tạo trái policy.
-3. Kiểm tra **clock skew**, policy revision, bypass IAM và lỗi state transition.
-4. Sinh/activate successor nếu chưa có, không chuyển ngầm sang thuật toán hoặc key yếu.
-5. Đánh giá cần rewrap/re-encrypt hay tạo chữ ký lại những đối tượng đã được tạo sai hạn hay không.
-6. Khắc phục rule, kiểm thử boundary và audit độc lập.
+1. **Block new-use** at the broker and provider as supported.
+2. Identify **key ID/version, operation, timestamps, principal, and number of ciphertexts/documents** created in violation of policy.
+3. Check **clock skew**, policy revisions, IAM bypasses, and state-transition bugs.
+4. Generate/activate a successor if none exists, without silently switching to a weak algorithm or key.
+5. Evaluate whether objects created past the deadline need rewrapping, re-encryption, or re-signing.
+6. Fix rules, add boundary tests, and run an independent audit.
 
-Vi phạm period **không tự đồng nghĩa plaintext bị lộ**; mức độ sự cố phụ thuộc nguyên nhân, mật mã, lượng use và threat model.
+A period violation **does not automatically mean plaintext was leaked**; severity depends on cause, cryptography, usage volume, and threat model.
 
-### 22.2. Trường hợp raw KEK bị lộ
+### 22.2. Raw KEK Compromise
 
-Nếu attacker có KEK cũ và các wrapped DEK cũ, họ vẫn có thể unwrap ngoại tuyến ngay cả sau khi hệ thống **rewrap bản hiện tại**. Đánh giá **DEK bị ảnh hưởng, ciphertext và backup đã bị sao chép, data access**, thay DEK/re-encrypt khi risk yêu cầu. **Rotation không xóa byte đối thủ đã thu thập**.
+If an attacker holds the old KEK and old wrapped DEKs, they can unwrap offline even after the system **rewraps current records**. Assess **affected DEKs, copied ciphertexts and backups, and data access**, and rotate DEKs/re-encrypt when risk requires. **Rotation does not erase bytes an adversary has already collected.**
 
-### 22.3. Trường hợp private signing key bị lộ
+### 22.3. Private Signing Key Compromise
 
-Không chỉ ngừng ký mới. Cần **revoke/replace trust**, xác định những chữ ký nào có thể đã bị giả mạo, kiểm tra PKI/certificate status, trusted timestamps và thông báo các verifier/recipient liên quan.
+Do not merely stop signing new items. **Revoke/replace trust**, determine which signatures may have been forged, check PKI/certificate status and trusted timestamps, and notify affected verifiers/recipients.
 
-### 22.4. Trường hợp KMS API credential bị chiếm
+### 22.4. Compromised KMS API Credentials
 
-Private/secret key có thể vẫn non-extractable, nhưng attacker có thể gọi **`Decrypt/Unwrap/Sign`** dưới quyền hợp lệ. Revoke principal/grants/session, đối chiếu provider audit, xác định DEK/plaintext/chữ ký đã được trả ra và đánh giá thay key/data theo phạm vi thực tế.
+Private/secret keys may remain non-extractable, yet an attacker can call **`Decrypt/Unwrap/Sign`** under valid permissions. Revoke the principal/grants/sessions, reconcile provider audits, identify returned DEKs/plaintexts/signatures, and evaluate key/data rotation according to actual scope.
 
-### 22.5. Không xóa key sớm để che lỗi
+### 22.5. Do Not Delete Keys Early to Hide Mistakes
 
-Hủy key cũ ngay khi phát hiện dùng sai hạn có thể làm mất chứng cứ hoặc mất dữ liệu còn cần. Containment nên **ngừng operation, cô lập principal, giữ audit**, sau đó quyết định xử lý phụ thuộc và hủy theo runbook/approval.
+Destroying an old key immediately upon discovering out-of-policy usage can destroy forensic evidence or data still needed. Containment should **halt operations, isolate the principal, and preserve audits**, then resolve dependencies and destroy per runbook/approval.
 
-## 23. Backup, disaster recovery và cryptographic erasure
+## 23. Backups, Disaster Recovery, and Cryptographic Erasure
 
-**Cryptoperiod policy** và **retention/DR policy** phải được thiết kế cùng nhau.
+**Cryptoperiod policy** and **retention/DR policy** must be designed together.
 
-### 23.1. Restore test là điều kiện trước destruction
+### 23.1. Restore Testing Is a Prerequisite for Destruction
 
-Khi hủy KEK cũ, cần kiểm tra:
+When destroying an old KEK, check:
 
-- Database/backup/snapshot còn **wrapped DEK** dưới key version đó không?
-- KMS/HSM key object có được replicate/import/restore vào DR region theo cơ chế được hỗ trợ không?
-- Key attributes/permissions có giống môi trường chính không?
-- Chứng thư/private signing key hoặc root key có bản sao archive hợp lệ không?
-- `Decrypt/Unwrap/Verify` với dữ liệu cũ có được kiểm thử theo policy không?
-- Có legal hold và thời hạn lưu chứng cứ cần giữ không?
+- Do databases/backups/snapshots still hold **wrapped DEKs** under that key version?
+- Is the KMS/HSM key object replicated/imported/restored into the DR region via a supported mechanism?
+- Do key attributes/permissions match the primary environment?
+- Do certificates/private signing keys or root keys have valid archive copies?
+- Has `Decrypt/Unwrap/Verify` on old data been tested per policy?
+- Are there legal holds and evidence retention periods to preserve?
 
-**Một restore rehearsal thất bại là tín hiệu dừng destruction**, không phải lý do tự export raw KEK ra file.
+**A failed restore rehearsal is a signal to halt destruction**, not a reason to export a raw KEK to a file.
 
-### 23.2. Đừng nhầm availability với lifetime
+### 23.2. Do Not Confuse Availability with Lifetime
 
-Một key có thể đã `RETIRED` nhưng cần tồn tại trong backup/restore boundary; nó không nhất thiết phải **online cho mọi workload**. Tùy provider, có thể dùng archive/recovery controls, tách role và hạn chế operation để giảm exposure.
+A key may be `RETIRED` yet still need to exist within the backup/restore boundary; it does not necessarily need to stay **online for every workload**. Depending on the provider, archival/recovery controls, role separation, and operation restrictions can reduce exposure.
 
-### 23.3. Crypto-erasure
+### 23.3. Crypto-Erasure
 
-**Cryptographic erasure** là làm mất khả năng giải mã dữ liệu bằng cách hủy key material cần thiết, với điều kiện **không còn bản sao key/DEK/plaintext có thể khôi phục**. Hủy một KEK trong KMS không chứng minh erasure nếu raw DEK đã nằm trong backup, RAM dump, export hoặc attacker giữ bản sao.
+**Cryptographic erasure** renders data unreadable by destroying the required key material, assuming **no recoverable copies of the key/DEK/plaintext remain**. Deleting a KEK in KMS does not prove erasure if raw DEKs exist in backups, RAM dumps, exports, or attacker-held copies.
 
-**Hủy key là hành động có thể không đảo ngược.** Cần dependency inventory, data owner approval, key custodian, audit evidence và **quorum approval** theo risk tier khi có tác động rộng.
+**Key destruction can be irreversible.** It requires a dependency inventory, data-owner approval, key custodian, audit evidence, and **quorum approval** per risk tier when impact is broad.
 
-## 24. Case study: quản lý cryptoperiod cho hệ thống hóa đơn đa tenant
+## 24. Case Study: Cryptoperiod Management for a Multi-Tenant Invoicing System
 
-Giả sử một SaaS cung cấp dịch vụ hóa đơn cho **300 tenant**. Dữ liệu nhạy cảm được mã hóa bằng DEK riêng theo đối tượng và bọc bởi **KEK theo tenant** trong managed KMS. Hệ thống cần đáp ứng retention dài, có DR/backup ở nhiều vùng và giảm tác động khi một workload bị chiếm.
+Suppose a SaaS provides invoicing for **300 tenants**. Sensitive data is encrypted with per-object DEKs wrapped by **per-tenant KEKs** in a managed KMS. The system must meet long retention requirements, support multi-region DR/backups, and limit blast radius if one workload is compromised.
 
-### Giai đoạn A — Khảo sát trạng thái ban đầu
+### Phase A — Assessing the Initial State
 
-Nhóm bảo mật phát hiện:
+The security team discovers:
 
-- Logical key `invoices-kek` có nhiều aliases nhưng inventory không giữ **exact key version**.
-- Ứng dụng gọi `GenerateDataKey` từ một KEK đã tồn tại hơn hai năm.
-- Không có owner rõ cho kế hoạch rotation, dù dữ liệu mới liên tục được mã hóa.
-- Backup có wrapped DEK cũ nhưng không có **restore rehearsal** gần đây.
-- Policy ứng dụng chỉ kiểm tra `isEnabled`, không kiểm tra `newUseUntil`.
-- KMS IAM cấp quyền `Decrypt` quá rộng cho một service dùng chung.
+- Logical key `invoices-kek` has multiple aliases, but the inventory does not track **exact key versions**.
+- The application calls `GenerateDataKey` using a KEK that has existed for over two years.
+- There is no clear owner for the rotation plan, even though new data is continually encrypted.
+- Backups contain old wrapped DEKs, with no recent **restore rehearsal**.
+- Application policy checks only `isEnabled`, not `newUseUntil`.
+- KMS IAM grants overly broad `Decrypt` permissions to a shared service.
 
-Mặc dù tất cả key nằm trong KMS, hệ thống vẫn thiếu **cryptoperiod enforcement** và **dependency mapping**.
+Although all keys live in KMS, the system lacks **cryptoperiod enforcement** and **dependency mapping**.
 
-### Giai đoạn B — Đặt policy theo key class và tenant
+### Phase B — Setting Policies by Key Class and Tenant
 
-Key owner và Data owner định nghĩa:
+The Key Owner and Data Owner define:
 
-- **DEK per-object:** dùng encrypt một payload; lưu wrapped DEK, version, nonce/AAD và ciphertext. Không reuse DEK để mã hóa tài liệu mới ngoài scope.
-- **KEK per-tenant:** có thời điểm bắt đầu `WRAP_NEW`, kết thúc `WRAP_NEW`, giai đoạn `UNWRAP_OLD` cho migration và backup, kèm usage threshold.
-- **Signing key** (nếu có): có originator sign period, public verification trust và certificate lifecycle riêng.
-- **KMS principal:** chỉ những workload đã được ủy quyền mới có quyền `Wrap/Unwrap` cho đúng tenant/purpose.
-- **Audit:** mỗi operation ghi exact key ID/version, principal, tenant và policy revision; không ghi raw key.
+- **Per-object DEK:** used to encrypt one payload; stores wrapped DEK, version, nonce/AAD, and ciphertext. Never reuse a DEK to encrypt new documents out of scope.
+- **Per-tenant KEK:** defines start of `WRAP_NEW`, end of `WRAP_NEW`, an `UNWRAP_OLD` phase for migration and backups, plus a usage threshold.
+- **Signing key** (if present): separate originator sign period, public verification trust, and certificate lifecycle.
+- **KMS principals:** only authorized workloads have `Wrap/Unwrap` for the exact tenant/purpose.
+- **Audit:** every operation logs exact key ID/version, principal, tenant, and policy revision; never raw keys.
 
-Các mốc thời gian do **risk model và migration constraints** quyết định, không sao chép một con số “90 ngày” từ hệ thống khác.
+Timelines are driven by the **risk model and migration constraints**, not copied as "90 days" from another system.
 
-### Giai đoạn C — Chuẩn bị successor
+### Phase C — Preparing the Successor
 
-Nhóm vận hành sinh KEK `tenant-A/v5` trong KMS/HSM boundary được duyệt; xác minh algorithm, entropy/provenance, export policy, IAM, key state, audit và backup path. Key mới được gắn trạng thái **PRE_ACTIVE**, chưa nhận dữ liệu production.
+Operations generates KEK `tenant-A/v5` within the approved KMS/HSM boundary and verifies algorithm, entropy/provenance, export policy, IAM, key state, audit, and backup path. The new key is placed in **PRE_ACTIVE**, receiving no production traffic yet.
 
-Tại thời điểm được phê duyệt, key được kích hoạt cho `WRAP_NEW`, và ứng dụng chuyển **primary key version** theo tenant. Hệ thống không thay đổi key IDs của những record cũ.
+At the approved time, the key is activated for `WRAP_NEW`, and the application switches the tenant's **primary key version**. The system leaves key IDs on old records untouched.
 
-### Giai đoạn D — Rewrap có kiểm soát
+### Phase D — Controlled Rewrapping
 
-Worker đọc các DEK còn được bọc bởi `tenant-A/v4` và dùng KMS API phù hợp để rewrap dưới `v5`:
+Workers read DEKs still wrapped by `tenant-A/v4` and use the appropriate KMS API to rewrap them under `v5`:
 
 ~~~text
-Trước:
+Before:
   Data ciphertext = AEAD_Encrypt(DEK_A, invoice_123)
   Wrapped DEK     = Wrap(KEK_v4, DEK_A)
 
-Sau khi rewrap:
-  Data ciphertext = AEAD_Encrypt(DEK_A, invoice_123)  // không đổi
+After rewrap:
+  Data ciphertext = AEAD_Encrypt(DEK_A, invoice_123)  // unchanged
   Wrapped DEK     = Wrap(KEK_v5, DEK_A)
 ~~~
 
-Job cập nhật **wrapped DEK + KEK version + metadata** trong cùng transaction với **optimistic concurrency guard**; có checkpoint và retry không ghi đè. Khi migration đang chạy, version `v4` được phép **`UNWRAP_OLD`** theo policy nếu không có nghi compromise; `WRAP_NEW` đã bị cấm.
+The job updates **wrapped DEK + KEK version + metadata** in the same transaction with an **optimistic concurrency guard**, checkpointing, and non-overwriting retries. While migration runs, `v4` is allowed for **`UNWRAP_OLD`** per policy if no compromise is suspected; `WRAP_NEW` is prohibited.
 
-### Giai đoạn E — Kiểm tra backup và DR
+### Phase E — Checking Backups and DR
 
-Một snapshot cũ vẫn chứa wrapped DEK dưới `v4`. Nhóm **không hủy `v4`** chỉ vì toàn bộ record trên primary DB đã rewrap xong. Họ kiểm tra khả năng restore, data retention, archive migration và quyền truy cập lịch sử; nếu không thể thay backup cũ, phải có quyết định rõ về cách giữ key cũ an toàn hoặc thay retention plan.
+An old snapshot still holds wrapped DEKs under `v4`. The team **does not destroy `v4`** just because 100% of records in the primary DB have been rewrapped. They verify restore capability, data retention, archive migration, and historical access permissions; if old backups cannot be rewritten, they document a clear decision on safely retaining the old key or updating the retention plan.
 
-### Giai đoạn F — Xử lý sự cố giả định
+### Phase F — Handling a Hypothetical Incident
 
-Một tháng sau, IAM audit phát hiện credential có quyền `Unwrap` tenant A bị lạm dụng. Security:
+One month later, an IAM audit detects abuse of a credential with `Unwrap` permission for tenant A. Security:
 
-1. Chặn principal/grants và endpoint liên quan.
-2. Xem actual KMS operations thay vì chỉ app logs.
-3. Xác định key versions/DEK nào đã được unwrap và dữ liệu tương ứng.
-4. Nếu DEK có thể đã bị lộ, tạo DEK mới và **re-encrypt** các đối tượng theo phạm vi cần thiết.
-5. Không tuyên bố “rotate KEK là đã khắc phục toàn bộ” nếu attacker có raw DEK hoặc ciphertext cũ.
+1. Blocks the principal/grants and related endpoints.
+2. Inspects actual KMS operations rather than relying solely on app logs.
+3. Identifies which key versions/DEKs were unwrapped and the corresponding data.
+4. If DEKs may have been exposed, generates new DEKs and **re-encrypts** the required objects.
+5. Does not claim "rotating the KEK fixed everything" if an attacker obtained raw DEKs or old ciphertexts.
 
-**Bài học case study:** cryptoperiod là **một chính sách được thực thi trên key/version/operation, gắn với dữ liệu và quyền thực tế**. Một ngày hết hạn đơn lẻ, hoặc một nhãn `rotated=true`, không đủ chứng minh an toàn.
+**Case study takeaway:** a cryptoperiod is **an enforceable policy on keys/versions/operations, bound to real data and real permissions**. A single expiration date or a `rotated=true` flag is not proof of security.
 
-## 25. Những sai lầm thường gặp
+## 25. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| Coi cryptoperiod = tuổi khóa từ `createdAt` | Khóa chưa active cũng bị tính use sai | Xác định `activationAt` và policy semantics |
-| Chỉ lưu một trường `expiresAt` | Không phân biệt encrypt-new với decrypt-old | Originator/recipient usage theo key class |
-| Coi ngày hết hạn là ngày tự xóa key | Có thể không đọc được backup/ciphertext | Dependency preflight và kế hoạch destruction |
-| Dùng chung “rotation 90 ngày” cho tất cả keys | Sai nhu cầu/signing/backup/ephemeral | Risk/usage/algorithm-specific periods |
-| Cho phép encrypt mới bằng key retired | Tăng số bản mã phụ thuộc key cũ | Chặn `WRAP_NEW/ENCRYPT_NEW` ở enforcement point |
-| Coi `Disabled` trong KMS nghĩa là decrypt-only | Restore/unwrapping có thể bị chặn | Xác minh semantics provider trước rollout |
-| Chỉ kiểm tra `now < newUseUntil` | Bỏ qua revoked/tenant/operation/state | Combine time, IAM, state, usage budget |
-| Dựa vào clock do client gửi | Có thể backdate và vượt policy | Trusted server/KMS time, UTC và drift monitoring |
-| Cộng grace period ngầm sau deadline | Vượt cryptoperiod được duyệt | Chính sách ngoại lệ rõ, không tự gia hạn |
-| Dùng key quá usage/nonce limit dù chưa hết ngày | Rủi ro mật mã lớn | Usage gates và rotate theo ngưỡng |
-| Một nonce bị reuse dưới cùng AES-GCM key | Rủi ro bảo mật nghiêm trọng | Uniqueness strategy, rekey khi gần giới hạn |
-| Đổi alias mà không tạo material mới | “Rotation” giả, risk không đổi | Key generation/version mới |
-| Ghi key version chỉ trong cache | Không decrypt được record cũ sau cutover | Lưu exact version/provider key ref với ciphertext |
-| Chỉ rewrap DEK khi DEK bị lộ | Attacker vẫn giải mã được | DEK mới + re-encrypt khi cần |
-| KEK lộ, rewrap nhưng không xét blob cũ attacker đã lấy | Lộ dữ liệu vẫn tiếp diễn | Incident impact/DEK assessment |
-| KMS principal có quyền unwrap mọi tenant | Confused deputy, blast radius | IAM/resource auth, tenant isolation |
-| HSM non-extractable nên không cần audit | API misuse không bị phát hiện | Audit actual `Sign/Decrypt/Unwrap` |
-| Chính sách chỉ nằm trong wiki | Caller bypass, key vẫn bị dùng sai hạn | Gate ở service/broker/provider và negative tests |
-| Chỉ có một counter local cho usage limits | Race condition nhiều node | Atomic accounting/provider enforcement |
-| Đến hạn mới bắt đầu chuẩn bị successor | Outage hoặc kéo dài trái phép | Alert/rotation plan trước deadline |
-| Xóa KEK cũ khi DB chính rewrap 100% | Backup/DR có thể vô dụng | Dependency scan, archive và restore rehearsal |
-| Coi `Signature.verify()` chứng minh thời điểm ký | Chấp nhận chữ ký giả hoặc sai niềm tin | Timestamp/certificate/revocation/trust policy |
-| Không giữ public key cũ cho verify lịch sử | Không xác minh được giao dịch cũ | Public trust/retention độc lập private key |
-| Một `policyRevision` có thể bị sửa không log | Khó xác minh ai kéo dài cryptoperiod | Append-only policy history/quorum |
-| Log raw KEK/DEK để điều tra | Tạo thêm sự cố lộ secret | Chỉ log metadata và provider evidence |
+| Treating cryptoperiod = key age from `createdAt` | Inactive keys get miscounted for usage | Define `activationAt` and policy semantics |
+| Storing only a single `expiresAt` field | Cannot distinguish encrypt-new from decrypt-old | Originator/recipient usage per key class |
+| Treating expiration date as auto-delete date | Backups/ciphertexts can become unreadable | Dependency preflight and destruction plan |
+| Applying a blanket "90-day rotation" to all keys | Mismatches signing/backup/ephemeral needs | Risk/usage/algorithm-specific periods |
+| Allowing new encryption with a retired key | Grows ciphertexts tied to old key | Block `WRAP_NEW/ENCRYPT_NEW` at enforcement point |
+| Assuming KMS `Disabled` means decrypt-only | Restores/unwrapping may be blocked | Verify provider semantics before rollout |
+| Checking only `now < newUseUntil` | Ignores revoked/tenant/operation/state | Combine time, IAM, state, and usage budget |
+| Relying on client-sent clocks | Can backdate and bypass policy | Trusted server/KMS time, UTC, and drift monitoring |
+| Silently adding a grace period past the deadline | Violates approved cryptoperiod | Explicit exception policy, no silent extension |
+| Using a key past usage/nonce limits before expiry | Severe cryptographic risk | Usage gates and threshold-based rotation |
+| Reusing a nonce under the same AES-GCM key | Severe security failure | Uniqueness strategy, rekey near limits |
+| Changing an alias without creating new material | Fake "rotation", unchanged risk | New key generation/version |
+| Storing key version only in cache | Cannot decrypt old records after cutover | Persist exact version/provider key ref with ciphertext |
+| Only rewrapping a compromised DEK | Attacker can still decrypt | New DEK + re-encryption as needed |
+| KEK exposed, rewrapping without checking stolen blobs | Data exposure continues | Incident impact/DEK assessment |
+| KMS principal can unwrap across all tenants | Confused deputy, large blast radius | IAM/resource auth, tenant isolation |
+| Non-extractable HSM so no audit needed | API misuse goes undetected | Audit actual `Sign/Decrypt/Unwrap` calls |
+| Policy exists only in a wiki | Callers bypass, key used past deadline | Gates at service/broker/provider + negative tests |
+| Local-only counter for usage limits | Race conditions across nodes | Atomic accounting / provider enforcement |
+| Preparing successor only at expiration | Outages or unauthorized extensions | Alerts/rotation plan ahead of deadline |
+| Deleting old KEK when primary DB is 100% rewrapped | Backups/DR may become useless | Dependency scan, archives, and restore rehearsal |
+| Assuming `Signature.verify()` proves signing time | Accepting forged or untrusted signatures | Timestamps/certificates/revocation/trust policy |
+| Dropping old public keys for historical verification | Unable to verify old transactions | Public trust/retention independent of private key |
+| Allowing unlogged edits to `policyRevision` | Hard to audit who extended a cryptoperiod | Append-only policy history / quorum |
+| Logging raw KEKs/DEKs during debugging | Creates another secret exposure incident | Log metadata and provider evidence only |
 
-## 26. Checklist triển khai cryptoperiod trong production
+## 26. Production Cryptoperiod Implementation Checklist
 
-- [ ] Đã định nghĩa **cryptoperiod** theo key material/version và các operation được phép?
-- [ ] Có phân biệt **originator-usage** và **recipient-usage** với semantics phù hợp từng key class?
-- [ ] Đã phân biệt **creation/import, activation, new-use end, old-use end, retirement, revocation, destruction**?
-- [ ] Không dùng một duration chung không qua threat modeling cho mọi DEK, KEK, signing, HMAC, PSK và session key?
-- [ ] Có chọn thời gian theo **risk, data lifetime, algorithm/provider, key exposure, operation volume và policy**?
-- [ ] Các usage/nonce/message limits có thể khiến key ngừng dùng **trước expiry calendar**?
-- [ ] Với AES-GCM, đã bảo đảm **nonce uniqueness** và xử lý multi-node/VM snapshot/restart?
-- [ ] Key inventory giữ **exact key ID/version**, owner, purpose, tenant scope, generation provenance và provider reference?
-- [ ] Timestamp theo **UTC/`Instant`**, khoảng nửa mở và clock synchronization đủ tin cậy?
-- [ ] Chặn `WRAP_NEW/ENCRYPT_NEW/SIGN_NEW` đúng **tại `newUseUntil`**, không cộng grace tùy tiện?
-- [ ] `UNWRAP_OLD/DECRYPT_OLD/VERIFY_OLD` được quản lý **riêng và phù hợp key state/provider/trust policy**?
-- [ ] Nếu key `COMPROMISED/REVOKED`, đã ngừng operation theo runbook **bất kể còn thời gian kế hoạch**?
-- [ ] Application có **resource authorization**, IAM least privilege và policy gate không bị bypass bởi direct KMS calls?
-- [ ] KMS/HSM key state/grants thực tế được đối chiếu, không giả định `Disabled` là decrypt-only?
-- [ ] Có logic kiểm soát **operation count/usage budget** atomically cho workload phân tán?
-- [ ] Có **rotation plan** và successor được pre-generate/test trước deadline?
-- [ ] Cutover primary key version **không làm mất key reference của dữ liệu cũ**?
-- [ ] Đã chọn **rewrap KEK** hoặc **DEK mới + re-encrypt** theo tình trạng compromise thực tế?
-- [ ] Signing key rotation có xét **PKI/JWKS/public verifier, certificate validity, revocation và timestamp lịch sử**?
-- [ ] TLS/session/PSK có **protocol-specific rekey/epoch/record limits** thay vì period áp cứng?
-- [ ] Backups, archives, snapshots, wrapped DEK và dữ liệu cần retention đã được inventory trước retire/destroy?
-- [ ] Có **restore rehearsal** chứng minh old ciphertext còn đọc được theo policy?
-- [ ] Key owner/Data owner/Security/KMS custodian có trách nhiệm và approval/quorum rõ cho root key/destruction?
-- [ ] Có **break-glass containment** để revoke khi nguy hiểm, không phụ thuộc quorum hủy vĩnh viễn?
-- [ ] Audit chứa `keyId/version`, operation, principal, policy revision, timestamp, outcome nhưng **không raw key/plaintext**?
-- [ ] Có metric/alert cho **deadline sắp tới, usage threshold, new-use trái hạn, old dependency backlog và restore failures**?
-- [ ] Có negative tests: trước activation, đúng deadline, sau deadline, wrong tenant, revoked state, stale policy, provider disabled?
-- [ ] Đã kiểm tra idempotency, CAS, timeout và concurrency khi rotation/re-encrypt?
-- [ ] Mọi ngoại lệ kéo dài thời kỳ use phải có **lý do, người duyệt, TTL và audit**, không chỉnh timestamp ngầm?
+- [ ] Defined **cryptoperiod** per key material/version and permitted operations?
+- [ ] Separated **originator-usage** and **recipient-usage** with semantics suited to each key class?
+- [ ] Distinguished **creation/import, activation, new-use end, old-use end, retirement, revocation, and destruction**?
+- [ ] Avoided applying one generic duration without threat modeling across DEKs, KEKs, signing, HMAC, PSKs, and session keys?
+- [ ] Selected durations based on **risk, data lifetime, algorithm/provider, key exposure, operation volume, and policy**?
+- [ ] Can usage/nonce/message limits halt key use **before the calendar expiration**?
+- [ ] For AES-GCM, ensured **nonce uniqueness** and handled multi-node/VM snapshot/restart cases?
+- [ ] Does key inventory retain **exact key ID/version**, owner, purpose, tenant scope, generation provenance, and provider reference?
+- [ ] Are timestamps in **UTC/`Instant`**, half-open intervals, with sufficiently reliable clock synchronization?
+- [ ] Are `WRAP_NEW/ENCRYPT_NEW/SIGN_NEW` blocked **right at `newUseUntil`**, without arbitrary grace periods?
+- [ ] Are `UNWRAP_OLD/DECRYPT_OLD/VERIFY_OLD` governed **separately and consistently with key state/provider/trust policy**?
+- [ ] If a key is `COMPROMISED/REVOKED`, do operations stop per runbook **regardless of remaining planned time**?
+- [ ] Does the application enforce **resource authorization**, least-privilege IAM, and a policy gate not bypassable by direct KMS calls?
+- [ ] Are actual KMS/HSM key states and grants reconciled rather than assuming `Disabled` means decrypt-only?
+- [ ] Is there atomic **operation count/usage budget** enforcement for distributed workloads?
+- [ ] Is there a **rotation plan** with successor pre-generation/testing ahead of the deadline?
+- [ ] Does cutting over the primary key version **preserve key references for old data**?
+- [ ] Was **KEK rewrap** vs. **new DEK + re-encryption** chosen based on actual compromise status?
+- [ ] Does signing-key rotation account for **PKI/JWKS/public verifiers, certificate validity, revocation, and historical timestamps**?
+- [ ] Do TLS/session/PSK keys have **protocol-specific rekey/epoch/record limits** rather than an arbitrary fixed period?
+- [ ] Were backups, archives, snapshots, wrapped DEKs, and retained data inventoried before retirement/destruction?
+- [ ] Is there a **restore rehearsal** proving old ciphertexts remain readable under policy?
+- [ ] Do Key Owner, Data Owner, Security, and KMS Custodian have clear responsibilities and approval/quorum for root keys/destruction?
+- [ ] Is there **break-glass containment** to revoke during emergencies without depending on permanent-destruction quorum?
+- [ ] Do audit logs capture `keyId/version`, operation, principal, policy revision, timestamp, and outcome **without raw keys/plaintext**?
+- [ ] Are there metrics/alerts for **upcoming deadlines, usage thresholds, out-of-policy new-use, old dependency backlogs, and restore failures**?
+- [ ] Are there negative tests for pre-activation, exact deadline, post-deadline, wrong tenant, revoked state, stale policy, and disabled provider?
+- [ ] Were idempotency, CAS, timeouts, and concurrency tested during rotation/re-encryption?
+- [ ] Does every period-extension exception have a **reason, approver, TTL, and audit**, without silently editing timestamps?
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-**1. Cryptoperiod là gì?**  
-Là khoảng thời gian một key version được phép dùng bởi chủ thể đã được ủy quyền cho các cryptographic operations nhất định. Nó không phải tuổi thọ vật lý của khóa hoặc ngày xóa file.
+**1. What is a cryptoperiod?**  
+It is the time interval during which a key version is authorized for use by authorized entities for specific cryptographic operations. It is neither the physical lifespan of a key nor a file deletion date.
 
-**2. Originator-usage period khác recipient-usage period thế nào?**  
-Originator period cho phép **tạo bảo vệ mới** như encrypt/wrap/sign; recipient period cho phép **xử lý bảo vệ cũ** như decrypt/unwrap/verify, khi key class và trust policy cho phép.
+**2. How does the originator-usage period differ from the recipient-usage period?**  
+The originator period permits **creating new protection** such as encrypt/wrap/sign; the recipient period permits **processing old protection** such as decrypt/unwrap/verify, when key class and trust policy allow.
 
-**3. Vì sao khóa hết `newUseUntil` không nên bị xóa ngay?**  
-Ciphertext, wrapped DEK, backup và dữ liệu lịch sử có thể vẫn cần unwrap/decrypt. Phải kiểm tra dependencies và migration/retention trước destruction.
+**3. Why should a key past `newUseUntil` not be deleted immediately?**  
+Ciphertexts, wrapped DEKs, backups, and historical data may still require unwrapping/decryption. Dependencies and migration/retention must be checked before destruction.
 
-**4. Khóa sinh ngày 1/12 nhưng active ngày 5/12 thì cryptoperiod có tự bắt đầu ngày 1/12 không?**  
-Không. Phải dựa trên **định nghĩa chính sách** và `activationAt`/các sự kiện được phê duyệt, không mặc định lấy creation time.
+**4. If a key is generated on Dec 1 and activated on Dec 5, does its cryptoperiod automatically begin on Dec 1?**  
+No. It must follow the **policy definition** and `activationAt`/approved events, not default to creation time.
 
-**5. Có thể dùng một cryptoperiod 90 ngày cho mọi key không?**  
-Không nên. DEK per-object, KEK, root CA key, HMAC token key và ephemeral TLS key có rủi ro, operation/usage và thời hạn xử lý cũ khác nhau.
+**5. Can a single 90-day cryptoperiod be used for every key?**  
+It should not be. Per-object DEKs, KEKs, root CA keys, HMAC token keys, and ephemeral TLS keys have different risks, operations/usage, and historical-processing lifetimes.
 
-**6. Tại sao key AES-GCM có thể phải rotate trước deadline?**  
-Vì nonce uniqueness, message/byte/operation limits và rủi ro hiện tại có thể buộc ngừng dùng sớm hơn thời gian trên lịch.
+**6. Why might an AES-GCM key need to rotate before its scheduled deadline?**  
+Because nonce uniqueness, message/byte/operation limits, and active risks can force retirement earlier than the calendar schedule.
 
-**7. `now == newUseUntil` thì có được `WRAP_NEW` không nếu dùng interval nửa mở?**  
-Không. Với `activationAt <= now < newUseUntil`, đúng endpoint đã ở ngoài originator period.
+**7. If using a half-open interval, is `WRAP_NEW` permitted when `now == newUseUntil`?**  
+No. With `activationAt <= now < newUseUntil`, the exact endpoint is already outside the originator period.
 
-**8. KMS key Disabled có luôn được phép Decrypt Old nhưng cấm Encrypt New không?**  
-Không. Nhiều provider chặn tất cả operations khi Disabled. Cần kiểm tra capability và áp operation policy phù hợp.
+**8. Does a `Disabled` KMS key always allow Decrypt Old while blocking Encrypt New?**  
+No. Many providers block all operations when Disabled. Verify capabilities and apply an appropriate operation policy.
 
-**9. Rotation có phải chỉ đổi alias từ `v4` sang `v5`?**  
-Không. Rotation đúng nghĩa phải có **key material/version mới**, lifecycle, cutover, dependency management và audit.
+**9. Is rotation just switching an alias from `v4` to `v5`?**  
+No. True rotation requires **new key material/version**, lifecycle management, cutover, dependency management, and auditing.
 
-**10. Khi KEK hết hạn wrap mới, có thể dùng nó unwrap các DEK cũ không?**  
-Có thể **nếu** còn trong recipient period, không compromised, có quyền và provider hỗ trợ. Không mặc định mọi trạng thái đều cho phép.
+**10. When a KEK expires for wrapping new DEKs, can it still unwrap old DEKs?**  
+Possibly, **if** it is still within its recipient period, uncompromised, authorized, and supported by the provider. Do not assume every state allows it.
 
-**11. Rewrap DEK khi thay KEK có cần mã hóa lại data ciphertext không?**  
-Thường không nếu DEK vẫn tin cậy; chỉ lớp wrapped DEK thay. Nhưng nếu DEK bị lộ hoặc phải đổi AAD/algorithm/data key, có thể cần re-encrypt.
+**11. When rotating a KEK and rewrapping DEKs, must data ciphertexts be re-encrypted?**  
+Usually not if the DEK remains trusted; only the wrapped DEK layer changes. However, if the DEK was exposed or the AAD/algorithm/data key must change, re-encryption may be required.
 
-**12. Nếu raw KEK và bản wrapped DEK cũ đã bị lấy, chỉ rewrap bản mới đủ chưa?**  
-Không. Attacker có thể unwrap bản cũ ngoại tuyến. Cần đánh giá DEK mới/re-encrypt và ảnh hưởng dữ liệu đã bị sao chép.
+**12. If the raw KEK and old wrapped DEKs were stolen, is rewrapping current records enough?**  
+No. The attacker can unwrap the old copies offline. Evaluate new DEKs/re-encryption and the impact of copied data.
 
-**13. Tại sao `Signature.verify()==true` chưa đủ chứng minh chữ ký được tạo trong signing period?**  
-Phép verify toán học không chứng minh thời điểm/authorization. Có thể cần trusted timestamp, chain, certificate validity và revocation policy.
+**13. Why is `Signature.verify()==true` insufficient to prove a signature was created within the signing period?**  
+Mathematical verification does not prove signing time or authorization. Trusted timestamps, chains, certificate validity, and revocation policies may be needed.
 
-**14. JWT `exp` có phải cryptoperiod của HMAC signing key không?**  
-Không. `exp` thuộc token cụ thể. Signing key có khoảng tạo token mới và khoảng verify cũ riêng, kết hợp issuer/audience/revocation.
+**14. Is JWT `exp` the cryptoperiod of the HMAC signing key?**  
+No. `exp` belongs to a specific token. The signing key has its own window for issuing new tokens and verifying old ones, combined with issuer/audience/revocation checks.
 
-**15. Nếu worker kiểm tra counter dưới max rồi gọi KMS, có chắc không vượt usage budget không?**  
-Không khi nhiều worker chạy đồng thời. Cần reservation/increment **atomically** hoặc enforcement tại nơi thực thi phù hợp.
+**15. If a worker checks that a counter is below max before calling KMS, is the usage budget guaranteed not to be exceeded?**  
+Not when multiple workers run concurrently. **Atomic reservation/increment** or enforcement at the execution point is required.
 
-**16. Vì sao dùng clock của client cho cryptoperiod nguy hiểm?**  
-Client có thể tự backdate/forward-date hoặc bị lệch giờ. Dùng thời gian từ enforcement service/provider đáng tin, đồng bộ clock và audit.
+**16. Why is using the client's clock for cryptoperiod checks dangerous?**  
+A client can backdate/forward-date or suffer clock drift. Use time from a trusted enforcement service/provider, with clock synchronization and auditing.
 
-**17. Một KEK còn phục vụ backup có cần luôn online với quyền `Wrap` không?**  
-Không nhất thiết. Có thể giữ khả năng recovery/unwrap được kiểm soát theo capability/provider, đồng thời ngăn tạo bảo vệ mới.
+**17. Must a KEK retained for backups stay online with `Wrap` permission?**  
+Not necessarily. Recovery/unwrap capability can be retained under provider/capability controls while preventing new protection creation.
 
-**18. Khi khóa bị nghi compromise trước `newUseUntil`, có được tiếp tục dùng đến hết kỳ không?**  
-Không. Containment và incident response có thể yêu cầu ngừng ngay; cryptoperiod kế hoạch không vượt quyền đánh giá an ninh.
+**18. When a key is suspected of compromise before `newUseUntil`, can it keep being used until the period ends?**  
+No. Containment and incident response may require immediate halt; a planned cryptoperiod never overrides security assessment.
 
-**19. Có nên hủy key khi rotation job báo rewrap 100% trên primary DB?**  
-Chưa đủ. Cần kiểm tra backup/archives/replicas, trạng thái dữ liệu lịch sử và restore rehearsal.
+**19. Should a key be destroyed once a rotation job reports 100% rewrapped on the primary DB?**  
+Not yet. Check backups/archives/replicas, historical data state, and run a restore rehearsal.
 
-**20. Một cryptoperiod policy tốt phải được đặt ở đâu?**  
-Trong governance/inventory **và tại enforcement point** (application/broker/KMS/HSM/IAM phù hợp), có audit, tests và kiểm soát bypass.
+**20. Where must a good cryptoperiod policy live?**  
+In governance/inventory **and at enforcement points** (application/broker/KMS/HSM/IAM as appropriate), with auditing, tests, and bypass controls.
 
-## Ghi nhớ
+## Takeaways
 
-**Cryptoperiod là khoảng được phép sử dụng một khóa mật mã cho những thao tác cụ thể, không đơn thuần là ngày hết hạn của key file.** Hãy tách **originator-usage** (tạo bảo vệ mới) và **recipient-usage** (xử lý bảo vệ cũ) theo đúng key class, đồng thời phân biệt **ngày sinh, activation, rotation, retirement, revocation, certificate validity, backup retention và destruction**. Cryptoperiod phải dựa trên **rủi ro, thuật toán, usage/nonce limits, cách quản lý DEK–KEK, PKI/signing/TLS, KMS/HSM và dữ liệu phụ thuộc** — không áp một thời lượng cho mọi khóa. Trong production, cần có **key inventory/version rõ, policy gate thực thi bằng UTC/clock đáng tin, IAM và tenant authorization, atomic usage controls, successor preparation, rewrap/re-encrypt đúng tình huống, audit, restore tests và incident response**. Nguyên tắc cuối cùng là: **ngừng tạo bảo vệ mới đúng hạn, duy trì xử lý dữ liệu cũ chỉ khi còn được phép và thật sự cần, và không hủy khóa trước khi hiểu hết hậu quả của việc mất nó**.
+**A cryptoperiod is the authorized time span for using a cryptographic key for specific operations, not merely a key-file expiration date.** Separate **originator-usage** (creating new protection) from **recipient-usage** (processing old protection) per key class, and distinguish **generation date, activation, rotation, retirement, revocation, certificate validity, backup retention, and destruction**. Cryptoperiods must be grounded in **risk, algorithms, usage/nonce limits, DEK–KEK management, PKI/signing/TLS, KMS/HSM semantics, and data dependencies** — never one duration applied blindly to all keys. In production, enforce them with **clear key inventory/versions, policy gates driven by UTC/trusted clocks, IAM and tenant authorization, atomic usage controls, successor preparation, context-appropriate rewrap/re-encrypt, audits, restore tests, and incident response**. The closing rule is: **stop creating new protection on time, retain old-data processing only while authorized and genuinely needed, and never destroy a key before understanding every consequence of losing it**.

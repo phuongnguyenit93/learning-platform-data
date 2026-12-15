@@ -1,247 +1,247 @@
 # Credential exposure monitoring
 
-## Mục tiêu
+## Objectives
 
-Credential như password, API key, access token, refresh token, private key, certificate và secret của service account cho phép người hoặc workload chứng minh danh tính và truy cập tài nguyên. Khi credential xuất hiện trong source code, log, artifact, ticket, image, thiết bị hoặc kho lưu trữ không được bảo vệ, người không có thẩm quyền có thể sử dụng nó để chiếm quyền truy cập. Một credential bị lộ có thể mở rộng đường tấn công từ một repository hoặc endpoint đến nhiều service và dữ liệu khác.
+Credentials such as passwords, API keys, access tokens, refresh tokens, private keys, certificates, and service account secrets allow users or workloads to prove identity and access resources. When a credential appears in source code, logs, artifacts, tickets, images, devices, or unprotected storage, unauthorized parties can use it to gain access. A single exposed credential can extend an attack path from one repository or endpoint to numerous other services and datasets.
 
-Credential exposure monitoring là hoạt động phát hiện dấu hiệu credential xuất hiện ngoài vị trí được phép, đánh giá khả năng còn hiệu lực và phạm vi quyền, sau đó phối hợp thu hồi, xoay vòng và điều tra việc sử dụng. Chương trình cần kết hợp secret scanning với telemetry từ identity provider, cloud audit, CI/CD, repository, endpoint và hệ thống lưu trữ.
+Credential exposure monitoring is the activity of detecting signs that credentials appear outside authorized locations, assessing their validity and permission scope, and coordinating revocation, rotation, and usage investigation. The program must combine secret scanning with telemetry from identity providers, cloud audits, CI/CD, repositories, endpoints, and storage systems.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận diện nơi credential có thể bị lộ trong vòng đời phát triển và vận hành.
-- Thiết lập nguồn dữ liệu và quy tắc phát hiện credential exposure.
-- Phân loại phát hiện theo loại credential, trạng thái, quyền và mức phơi lộ.
-- Xử lý credential bị lộ an toàn, hạn chế lan truyền và điều tra việc sử dụng.
-- Đo lường độ bao phủ, thời gian phát hiện và hiệu quả xoay vòng.
+- Identify where credentials can be exposed across development and operations lifecycles.
+- Establish data sources and detection rules for credential exposure.
+- Classify detections by credential type, status, permissions, and exposure level.
+- Handle exposed credentials safely, limit spread, and investigate usage.
+- Measure coverage, detection latency, and rotation effectiveness.
 
-## 1. Credential exposure là rủi ro của bề mặt tấn công
+## 1. Credential exposure as an attack surface risk
 
-Credential tạo liên kết tin cậy giữa người dùng, ứng dụng, service và tài nguyên. Credential bị lộ có thể cho phép kẻ tấn công bỏ qua một số bước kiểm soát ban đầu, giả mạo workload hoặc sử dụng quyền đã được cấp. Mức độ tác động phụ thuộc vào loại credential, thời hạn, scope, audience, quyền, điều kiện mạng và khả năng thu hồi.
+Credentials establish trust links between users, applications, services, and resources. An exposed credential can allow attackers to bypass initial controls, impersonate workloads, or exercise granted permissions. Impact depends on credential type, lifetime, scope, audience, permissions, network conditions, and revocability.
 
-Credential có thể bị lộ qua nhiều con đường:
+Credentials can leak through many channels:
 
-| Vị trí | Ví dụ | Rủi ro |
+| Location | Examples | Risk |
 |---|---|---|
-| Source code | API key hoặc private key được commit | Credential có thể tồn tại trong lịch sử Git và fork |
-| Repository metadata | Pull request, issue, snippet hoặc CI log | Nội dung có thể được chia sẻ rộng hoặc lưu lâu |
-| CI/CD | Variable, build log, artifact và runner workspace | Token có thể bị lộ trong quá trình build/deploy |
-| Container/image | File cấu hình, layer hoặc environment | Secret có thể còn trong image đã phân phối |
-| Application log | Authorization header, URL query hoặc exception | Secret bị nhân bản vào hệ thống log và bản sao lưu |
-| Cloud/configuration | User data, template, state file hoặc snapshot | Credential có thể lộ qua quyền đọc cấu hình |
-| Client/device | Mobile app, desktop config, browser storage | Secret được phân phối đến môi trường không tin cậy |
-| Ticket/chat/document | Nội dung trao đổi, ảnh chụp hoặc tệp đính kèm | Credential bị sao chép sang nhiều nơi |
-| Backup/export | Dump, archive hoặc bản sao cũ | Credential vẫn tồn tại sau khi đã xóa bản chính |
-| Third-party integration | Webhook secret, partner key hoặc SaaS token | Phạm vi lộ có thể vượt khỏi hệ thống nội bộ |
+| Source code | Committed API key or private key | Credentials may persist in Git history and forks |
+| Repository metadata | Pull requests, issues, snippets, or CI logs | Content may be widely shared or retained long-term |
+| CI/CD | Variables, build logs, artifacts, and runner workspaces | Tokens can be exposed during build/deploy |
+| Containers/images | Config files, layers, or environment variables | Secrets may remain inside distributed images |
+| Application logs | Authorization headers, URL queries, or exceptions | Secrets get replicated into logging systems and backups |
+| Cloud/configuration | User data, templates, state files, or snapshots | Credentials may be exposed via configuration read permissions |
+| Clients/devices | Mobile apps, desktop configs, browser storage | Secrets distributed into untrusted environments |
+| Tickets/chat/docs | Discussions, screenshots, or attachments | Credentials copied across multiple locations |
+| Backups/exports | Dumps, archives, or old copies | Credentials persist after the primary copy is deleted |
+| Third-party integrations | Webhook secrets, partner keys, or SaaS tokens | Exposure scope may extend beyond internal systems |
 
-Không phải mọi chuỗi trông giống secret đều là credential đang hoạt động. Chương trình cần xác minh ngữ cảnh và trạng thái mà không làm lộ thêm giá trị bí mật.
+Not every string resembling a secret is an active credential. The program must verify context and status without leaking secret values further.
 
-## 2. Xác định loại credential và mức tác động
+## 2. Identifying credential types and impact levels
 
-Phân loại credential để hiểu cách xác minh và xử lý:
+Classify credentials to determine verification and handling procedures:
 
-| Loại | Đặc điểm cần ghi nhận |
+| Type | Attributes to record |
 |---|---|
-| User password | Tài khoản, trạng thái, MFA, lần đổi gần nhất và chính sách đăng nhập |
-| API key | Provider, project, scope, quota, thời hạn và khả năng revoke |
-| Access token | Issuer, audience, scope, subject, expiry và trạng thái phiên |
-| Refresh token | Khả năng tạo access token mới và cơ chế rotation/reuse detection |
-| Service account credential | Workload, role, tài nguyên và thời hạn credential |
-| SSH/private key | Principal, certificate/CA, nơi cài public key và quyền tương ứng |
-| TLS/client certificate | Subject, issuer, SAN, thời hạn và mục đích sử dụng |
-| Signing/encryption key | Hệ thống phụ thuộc, key version, khả năng thay thế và tác động dữ liệu |
-| Webhook/shared secret | Đối tác, endpoint, chữ ký, replay protection và quy trình đổi secret |
+| User password | Account, status, MFA, last changed, and sign-in policies |
+| API key | Provider, project, scope, quota, expiry, and revocability |
+| Access token | Issuer, audience, scope, subject, expiry, and session state |
+| Refresh token | Ability to mint new access tokens and rotation/reuse detection |
+| Service account credential | Workload, role, resources, and credential lifetime |
+| SSH/private key | Principal, certificate/CA, where public keys are installed, and permissions |
+| TLS/client certificate | Subject, issuer, SAN, expiry, and intended purpose |
+| Signing/encryption key | Dependent systems, key version, replaceability, and data impact |
+| Webhook/shared secret | Partner, endpoint, signature, replay protection, and secret-rotation workflow |
 
-Đánh giá rủi ro dựa trên:
+Assess risk based on:
 
-- Credential có còn hiệu lực hoặc có thể được đổi mới không.
-- Quyền truy cập, scope, role, audience và tài nguyên có thể chạm tới.
-- Credential có thuộc tài khoản đặc quyền, production hoặc hệ thống trọng yếu không.
-- Vị trí lộ có public, chia sẻ nội bộ rộng hay chỉ trong kho kiểm soát.
-- Thời gian credential có thể đã bị truy cập và số bản sao có thể tồn tại.
-- Có dấu hiệu sử dụng bất thường trước hoặc sau thời điểm phát hiện không.
-- Khả năng thu hồi, xoay vòng và chuyển workload sang credential mới.
+- Whether the credential is still active or renewable.
+- Access permissions, scopes, roles, audiences, and reachable resources.
+- Whether the credential belongs to a privileged account, production, or a critical system.
+- Whether the exposure location is public, broadly shared internally, or within a controlled store.
+- How long the credential may have been accessible and how many copies might exist.
+- Whether anomalous usage appears before or after detection.
+- Ability to revoke, rotate, and transition workloads to new credentials.
 
-Một token có thời hạn ngắn vẫn có thể gây tác động lớn trong thời gian còn hiệu lực. Một private key không thể revoke theo cách của API key có thể đòi hỏi thay certificate, key pair hoặc trust chain. Vì vậy, loại credential quyết định quy trình xử lý.
+A short-lived token can still cause major damage while valid. A private key that cannot be revoked like an API key may require replacing certificates, key pairs, or trust chains. Therefore, credential type dictates the response workflow.
 
-## 3. Thiết lập phạm vi và nguồn dữ liệu
+## 3. Defining scope and data sources
 
-Lập danh sách nơi credential được tạo, lưu, truyền và sử dụng. Phạm vi có thể gồm repository, organization, package registry, CI/CD, artifact store, container registry, cloud account, secret manager, log platform, endpoint, backup, ticketing và dịch vụ bên thứ ba.
+Inventory where credentials are created, stored, transmitted, and used. Scope may cover repositories, organizations, package registries, CI/CD, artifact stores, container registries, cloud accounts, secret managers, log platforms, endpoints, backups, ticketing, and third-party services.
 
-Nguồn dữ liệu nên kết hợp:
+Data sources to combine:
 
-| Nguồn | Tín hiệu phát hiện |
+| Source | Detection signals |
 |---|---|
-| Secret scanning repository | Chuỗi có định dạng key/token, entropy cao và mẫu provider |
-| Git history | Credential trong commit cũ, branch, tag hoặc file đã xóa |
-| CI/CD audit | Secret variable mới, log chứa token hoặc job truy cập secret bất thường |
-| Artifact/container scanning | Secret trong filesystem, image layer, package hoặc build output |
-| Log/DLP scanning | Credential trong application log, trace, ticket hoặc file chia sẻ |
-| Secret manager audit | Secret được đọc, export, thay đổi policy hoặc tạo phiên truy cập mới |
-| Identity/provider audit | Token/key được tạo, dùng, đổi scope, rotate hoặc revoke |
-| Cloud audit | Principal sử dụng credential từ IP, region hoặc workload bất thường |
-| Endpoint/EDR | File credential, process access hoặc hành vi thu thập secret đáng ngờ |
-| External exposure monitoring | Credential của tổ chức xuất hiện trong nguồn public được phép theo dõi |
+| Repository secret scanning | Key/token format strings, high entropy, and provider patterns |
+| Git history | Credentials in past commits, branches, tags, or deleted files |
+| CI/CD audits | New secret variables, logs containing tokens, or jobs accessing secrets abnormally |
+| Artifact/container scanning | Secrets in filesystems, image layers, packages, or build outputs |
+| Log/DLP scanning | Credentials in application logs, traces, tickets, or shared files |
+| Secret manager audits | Secrets read, exported, policy-changed, or new access sessions created |
+| Identity/provider audits | Tokens/keys created, used, re-scoped, rotated, or revoked |
+| Cloud audits | Principals using credentials from unusual IPs, regions, or workloads |
+| Endpoint/EDR | Credential files, process access, or suspicious secret-harvesting behavior |
+| External exposure monitoring | Organizational credentials appearing in authorized public sources |
 
-Xác định chủ sở hữu, tần suất, retention, phạm vi quét và giới hạn quyền cho mỗi nguồn. Không quét dữ liệu của bên thứ ba ngoài phạm vi được phép. Với repository public hoặc dịch vụ ngoài tổ chức, chỉ dùng nguồn và phương pháp mà tổ chức có quyền theo dõi.
+Assign an owner, frequency, retention, scan scope, and permission limits to each source. Do not scan third-party data outside authorized boundaries. For public repositories or external services, use only sources and methods the organization is authorized to monitor.
 
-## 4. Phát hiện credential exposure
+## 4. Detecting credential exposure
 
-Kết hợp nhiều phương pháp để giảm false positive:
+Combine multiple methods to reduce false positives:
 
-- **Pattern/signature matching:** nhận diện cấu trúc key, token, private key header hoặc credential format của provider.
-- **Entropy/context:** tìm chuỗi ngẫu nhiên cao trong trường có tên như `secret`, `token`, `password` hoặc `authorization`.
-- **File/content inspection:** kiểm tra source, config, environment dump, archive, image layer và log.
-- **Provider validation:** nếu provider hỗ trợ, xác minh metadata hoặc trạng thái credential bằng API an toàn, tránh sử dụng credential để thực hiện hành động nghiệp vụ.
-- **Usage correlation:** đối chiếu thời điểm lộ với audit log đăng nhập, token issuance, API call và thay đổi quyền.
-- **Historical search:** tìm commit, artifact, cache và bản sao có thể còn giữ credential đã xóa khỏi bản hiện tại.
+- **Pattern/signature matching:** recognize key structures, tokens, private key headers, or provider credential formats.
+- **Entropy/context:** find high-randomness strings in fields named `secret`, `token`, `password`, or `authorization`.
+- **File/content inspection:** check source, configs, environment dumps, archives, image layers, and logs.
+- **Provider validation:** if supported by the provider, verify credential metadata or status via safe APIs without using the credential for business actions.
+- **Usage correlation:** cross-check exposure timestamps against login audit logs, token issuances, API calls, and permission changes.
+- **Historical search:** search commits, artifacts, caches, and copies that may retain credentials deleted from current versions.
 
-Không chỉ tìm secret trong file có tên rõ ràng. Credential có thể được nối chuỗi, encode, chia nhỏ hoặc nằm trong URL, header, command line và metadata. Tuy nhiên, không nên giải mã hoặc kiểm tra nội dung theo cách tạo thêm bản sao không cần thiết. Quy tắc phát hiện phải được thử nghiệm trên dữ liệu mẫu và có cơ chế đánh dấu false positive.
+Do not look for secrets only in obviously named files. Credentials can be concatenated, encoded, split, or embedded in URLs, headers, command lines, and metadata. However, do not decode or inspect contents in ways that create extra unneeded copies. Detection rules must be tested on sample data with false-positive tagging mechanisms.
 
-Khi phát hiện, chỉ lưu fingerprint, loại credential, nguồn, vị trí, thời điểm và một phần định danh đã che. Không đưa toàn bộ giá trị secret vào alert, ticket, chat hoặc log của scanner. Hạn chế quyền truy cập bằng chứng vì chính báo cáo phát hiện cũng có thể trở thành nơi lộ credential.
+Upon detection, store only a fingerprint, credential type, source, location, timestamp, and a masked partial identifier. Never put the full secret value into alerts, tickets, chat, or scanner logs. Restrict access to evidence because detection reports themselves can become credential leak vectors.
 
-## 5. Thiết kế cảnh báo có ngữ cảnh
+## 5. Designing contextual alerts
 
-Một alert credential exposure nên có:
+A credential exposure alert should contain:
 
-- Mã phát hiện và loại credential.
-- Nguồn lộ: repository, commit, file, artifact, log hoặc hệ thống khác.
-- Owner của repository, service, account hoặc integration.
-- Thời điểm đầu tiên và lần cuối quan sát.
-- Trạng thái xác minh: pattern-only, provider-confirmed, expired, revoked hoặc unknown.
-- Mức quyền, scope, environment và tài nguyên có thể truy cập.
-- Mức phơi lộ của nguồn và số bản sao có thể tồn tại.
-- Dấu hiệu sử dụng bất thường và liên kết audit evidence.
-- Hướng xử lý, người chịu trách nhiệm và thời hạn mục tiêu.
+- Detection ID and credential type.
+- Leak source: repository, commit, file, artifact, log, or other system.
+- Owner of the repository, service, account, or integration.
+- First-seen and last-seen timestamps.
+- Verification status: pattern-only, provider-confirmed, expired, revoked, or unknown.
+- Privilege level, scope, environment, and reachable resources.
+- Exposure level of the source and potential copy count.
+- Indicators of anomalous usage and links to audit evidence.
+- Remediation guidance, assignee, and target deadline.
 
-Không đưa secret value vào alert. Nếu cần người xử lý truy cập bằng chứng gốc, dùng kho bảo mật có audit và quyền hạn chế. Alert cần có correlation ID để liên kết scanner, identity provider, cloud audit và incident case.
+Never include secret values in alerts. If responders need access to raw evidence, use an audited, access-restricted vault. Alerts need correlation IDs linking scanners, identity providers, cloud audits, and incident cases.
 
-Phân loại ưu tiên:
+Priority classification:
 
-| Mức | Tình huống điển hình | Hành động ban đầu |
+| Level | Typical situation | Initial action |
 |---|---|---|
-| Critical | Credential production đặc quyền, signing key hoặc token có dấu hiệu đang bị lạm dụng | Kích hoạt ứng phó khẩn, thu hồi/khóa theo runbook và xác định phạm vi |
-| High | Credential còn hiệu lực xuất hiện trong nguồn public hoặc repository chia sẻ rộng | Xác minh nhanh, thu hồi hoặc rotate, kiểm tra audit usage |
-| Medium | Credential có scope hạn chế trong vùng nội bộ được kiểm soát | Giao owner xử lý theo SLA, xác minh trạng thái và bản sao |
-| Low/Review | Mẫu giả, test value hoặc credential đã hết hạn và có bằng chứng | Xác minh false positive, lưu lý do và theo dõi nếu còn bản sao |
+| Critical | Privileged production credential, signing key, or token showing signs of abuse | Trigger emergency response, revoke/lock per runbook, and determine scope |
+| High | Active credential appearing in public sources or broadly shared repositories | Verify rapidly, revoke or rotate, inspect audit usage |
+| Medium | Scoped credential inside a controlled internal zone | Assign owner within SLA, verify status and copies |
+| Low/Review | False pattern, test value, or proven expired credential | Verify false positive, record rationale, monitor if copies remain |
 
-Mức ưu tiên cuối cùng cần dựa trên quyền và bằng chứng. Credential không rõ trạng thái không được mặc định là đã hết hiệu lực.
+Final priority must rest on privileges and evidence. Never assume an unknown-status credential has expired.
 
-## 6. Quy trình xử lý khi credential bị lộ
+## 6. Handling workflow when credentials are exposed
 
-Xử lý credential cần hạn chế thời gian kẻ tấn công có thể sử dụng và ngăn secret lan truyền thêm. Quy trình cơ bản:
+Credential handling must limit the window an attacker can use the secret and stop further propagation. Core workflow:
 
-1. **Xác nhận:** kiểm tra loại credential, nguồn lộ, owner và khả năng còn hiệu lực. Không sao chép secret sang kênh trao đổi.
-2. **Đánh giá phạm vi:** xác định quyền, tài nguyên, workload, môi trường và hệ thống phụ thuộc.
-3. **Containment:** thu hồi, khóa, vô hiệu hóa hoặc giới hạn credential theo runbook; ưu tiên hành động khẩn với credential đặc quyền đang bị lạm dụng.
-4. **Rotation:** tạo credential mới qua secret manager hoặc quy trình được kiểm soát; cập nhật consumer hợp lệ.
-5. **Remove exposure:** xóa secret khỏi nguồn hiện tại và các vị trí sao chép có thể kiểm soát; làm sạch history/artifact theo quy trình phù hợp.
-6. **Investigate:** rà soát audit log, API usage, login, token issuance, data access và thay đổi quyền trong khoảng thời gian liên quan.
-7. **Verify:** xác nhận credential cũ không còn dùng được, workload hợp lệ hoạt động với credential mới và không còn bản sao chưa xử lý.
-8. **Close:** lưu bằng chứng, owner, thời điểm, quyết định và kết quả kiểm tra.
+1. **Confirm:** check credential type, leak source, owner, and potential validity. Do not copy the secret into communication channels.
+2. **Assess scope:** identify permissions, resources, workloads, environments, and dependent systems.
+3. **Containment:** revoke, lock, disable, or restrict the credential per runbook; prioritize emergency action for abused privileged credentials.
+4. **Rotation:** generate a new credential via a secret manager or controlled workflow; update legitimate consumers.
+5. **Remove exposure:** purge the secret from the current source and controllable copies; scrub history/artifacts per appropriate procedure.
+6. **Investigate:** review audit logs, API usage, logins, token issuances, data accesses, and permission changes across the relevant window.
+7. **Verify:** confirm the old credential no longer works, legitimate workloads run on the new credential, and no unhandled copies remain.
+8. **Close:** retain evidence, owner, timestamp, decision, and verification results.
 
-Xóa secret khỏi commit mới nhất không làm credential cũ mất hiệu lực. Git history, fork, cache, artifact, log và backup có thể vẫn giữ giá trị bí mật. Việc xóa lịch sử cần phối hợp với người quản lý repository và consumer; thu hồi/rotate credential vẫn là biện pháp trọng yếu.
+Deleting a secret from the latest commit does not invalidate the old credential. Git history, forks, caches, artifacts, logs, and backups can still hold the secret value. History cleanup must be coordinated with repository managers and consumers; revocation/rotation remains the primary control.
 
-## 7. Rotation và quản lý phụ thuộc
+## 7. Rotation and dependency management
 
-Rotation phải tính đến mọi consumer. Trước khi thay credential, xác định service, job, integration, region và môi trường đang dùng nó. Dùng quy trình cập nhật có thể kiểm soát để tránh downtime hoặc tạo credential mới với quyền rộng hơn cần thiết.
+Rotation must account for all consumers. Before replacing a credential, identify every service, job, integration, region, and environment using it. Use a controlled rollout workflow to prevent downtime or provisioning new credentials with broader permissions than needed.
 
-Một quy trình rotation an toàn gồm:
+A safe rotation workflow includes:
 
-- Tạo credential mới với scope tối thiểu và thời hạn phù hợp.
-- Lưu vào secret manager được phê duyệt, kiểm soát quyền đọc và audit.
-- Cập nhật consumer theo từng nhóm hoặc dùng giai đoạn overlap ngắn nếu provider hỗ trợ.
-- Kiểm tra hoạt động hợp lệ bằng health check và telemetry.
-- Thu hồi credential cũ sau khi xác nhận consumer đã chuyển đổi.
-- Xác minh credential cũ bị từ chối và không còn request sử dụng nó.
-- Cập nhật inventory, owner, expiry và lịch rotation.
+- Creating a new credential with least-privilege scope and appropriate lifetime.
+- Storing it in an approved secret manager with read access controls and auditing.
+- Updating consumers in batches or using a short overlap window if supported by the provider.
+- Verifying legitimate operation via health checks and telemetry.
+- Revoking the old credential after confirming consumers have transitioned.
+- Verifying the old credential is rejected and no requests still attempt to use it.
+- Updating inventory, owner, expiry, and rotation schedules.
 
-Với signing key, encryption key hoặc certificate có nhiều phụ thuộc, lập kế hoạch thay thế theo trust chain và dữ liệu đã được bảo vệ. Không thu hồi một khóa mã hóa trước khi đánh giá khả năng giải mã dữ liệu hiện có và kế hoạch re-encryption. Nếu nghi ngờ khóa ký bị lộ, đánh giá artifact/chữ ký đã phát hành trong khoảng thời gian liên quan.
+For signing keys, encryption keys, or certificates with broad dependencies, plan replacement around trust chains and protected data. Never revoke an encryption key before assessing decryption needs for existing data and planning re-encryption. If a signing key is suspected compromised, audit artifacts/signatures issued within the relevant window.
 
-## 8. Tương quan với hành vi sử dụng credential
+## 8. Correlating with credential usage behavior
 
-Phát hiện chuỗi bí mật mới chỉ cho biết có khả năng lộ. Để đánh giá tác động, tương quan với hoạt động identity và resource:
+Detecting a secret string only indicates potential exposure. To assess impact, correlate with identity and resource activity:
 
-- Đăng nhập từ IP, thiết bị, region hoặc ASN không thường gặp.
-- Token được cấp hoặc refresh ngoài lịch vận hành.
-- API call mới, scope tăng hoặc truy cập resource ngoài chức năng.
-- Tạo principal, key, certificate hoặc role mới.
-- Đọc/export dữ liệu lớn, truy cập secret khác hoặc thay đổi policy.
-- Sử dụng credential sau thời điểm secret được commit, chia sẻ hoặc phát hiện.
-- Nhiều credential cùng owner hoặc cùng repository xuất hiện trong một sự kiện.
+- Sign-ins from unusual IPs, devices, regions, or ASNs.
+- Tokens issued or refreshed outside operational schedules.
+- New API calls, expanded scopes, or accesses to out-of-function resources.
+- Creation of new principals, keys, certificates, or roles.
+- Bulk data reads/exports, accesses to other secrets, or policy changes.
+- Credential usage following commit, sharing, or detection timestamps.
+- Multiple credentials from the same owner or repository appearing in one event.
 
-Không kết luận xâm nhập chỉ từ một địa chỉ IP lạ. Dùng danh tính, device posture, workload identity, request context, change window và hành vi trước đó để đánh giá. Đồng bộ thời gian giữa nguồn log để tái dựng chính xác trình tự sự kiện.
+Do not conclude compromise solely from an unfamiliar IP address. Use identity, device posture, workload identity, request context, change windows, and prior behavior to evaluate. Synchronize timestamps across log sources to reconstruct accurate event sequences.
 
-## 9. Phòng ngừa và giảm phạm vi lộ
+## 9. Prevention and blast-radius reduction
 
-Credential exposure monitoring cần đi cùng kiểm soát phòng ngừa:
+Credential exposure monitoring must pair with preventive controls:
 
-- Dùng secret manager hoặc workload identity thay cho hardcode.
-- Cấp credential ngắn hạn, scope tối thiểu và audience cụ thể khi nền tảng hỗ trợ.
-- Bật secret scanning trước commit và ở server-side repository.
-- Chặn commit hoặc build khi phát hiện credential có khả năng hoạt động, kèm quy trình false positive.
-- Mask secret trong CI/CD log, command output, trace và exception.
-- Không đưa secret vào client bundle, mobile binary, public image hoặc URL.
-- Giới hạn quyền đọc variable, runner, artifact và secret store.
-- Dùng credential riêng cho từng service/environment để giảm blast radius.
-- Theo dõi expiry, rotation và owner; xóa credential không còn dùng.
-- Đào tạo nhóm phát triển về xử lý secret và quy trình báo cáo lộ lọt.
+- Use secret managers or workload identity instead of hardcoding.
+- Issue short-lived, least-privilege, audience-scoped credentials where platforms support them.
+- Enable secret scanning pre-commit and server-side on repositories.
+- Block commits or builds when potentially active secrets are detected, with a false-positive workflow.
+- Mask secrets in CI/CD logs, command outputs, traces, and exceptions.
+- Never embed secrets in client bundles, mobile binaries, public images, or URLs.
+- Restrict read access to variables, runners, artifacts, and secret stores.
+- Use dedicated credentials per service/environment to limit blast radius.
+- Track expiry, rotation, and owners; delete unused credentials.
+- Train development teams on secret handling and leak reporting workflows.
 
-Nếu một credential phải được phân phối đến client không tin cậy, xem lại mô hình thiết kế: dùng backend mediation, token ngắn hạn hoặc quyền giới hạn theo user/resource thay cho secret dùng chung. Không có scanner nào thay thế được việc giảm số nơi credential xuất hiện.
+If a credential must be distributed to untrusted clients, revisit the architecture: use backend mediation, short-lived tokens, or user/resource-scoped permissions instead of shared secrets. No scanner can substitute for reducing the number of places credentials exist.
 
-## 10. Ví dụ: API key bị commit vào repository
+## 10. Example: API key committed to a repository
 
-Một developer commit file cấu hình có chứa API key của service production vào repository nội bộ. Secret scanner phát hiện mẫu provider và tạo alert với repository, commit ID, file path, owner và fingerprint đã che. Identity audit cho thấy key được dùng từ một địa chỉ IP chưa từng xuất hiện sau thời điểm commit.
+A developer commits a configuration file containing a production service API key into an internal repository. The secret scanner detects the provider pattern and raises an alert with the repository, commit ID, file path, owner, and masked fingerprint. Identity audits reveal the key was used from a previously unseen IP address after the commit timestamp.
 
-Đội ứng phó xác minh key thuộc production và có quyền đọc dữ liệu khách hàng. Owner phối hợp thu hồi key, tạo key mới có scope hẹp hơn trong secret manager và cập nhật service consumer. Đội bảo mật rà soát API call, truy cập dữ liệu và thay đổi quyền từ thời điểm credential có thể bị lộ; đồng thời tìm key trong Git history, fork, CI log và artifact. Repository được cập nhật để bỏ secret, nhưng việc xóa lịch sử không được coi là thay thế cho thu hồi key.
+Responders verify the key belongs to production with read access to customer data. The owner coordinates revoking the key, issuing a narrower-scoped key in the secret manager, and updating consuming services. Security inspects API calls, data accesses, and permission changes since potential exposure, while searching Git history, forks, CI logs, and artifacts for the key. The repository is updated to remove the secret, though history cleanup is not treated as a substitute for key revocation.
 
-Sau rotation, nhóm kiểm tra key cũ bị từ chối, service hợp lệ hoạt động bằng key mới và không còn consumer nào dùng credential cũ. Pipeline được bổ sung secret scanning ở pull request và server-side, còn alert được liên kết với incident record để theo dõi hành động phòng ngừa.
+Post-rotation, the team verifies the old key is rejected, legitimate services work with the new key, and no consumers remain on the old credential. The pipeline adds secret scanning at pull requests and server-side, and the alert is linked to an incident record to track preventive follow-ups.
 
-## 11. Chỉ số vận hành
+## 11. Operational metrics
 
-Theo dõi hiệu quả bằng các chỉ số có phạm vi và mẫu số rõ ràng:
+Track effectiveness using metrics with clear scopes and denominators:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Secret scanning coverage | Tỷ lệ repository, branch, image và pipeline nằm trong phạm vi quét |
-| Credential owner coverage | Tỷ lệ credential được quản lý có owner và mục đích |
-| Detection latency | Thời gian từ khi credential xuất hiện đến khi được phát hiện |
-| Revocation/rotation time | Thời gian từ xác nhận exposure đến khi credential cũ mất hiệu lực |
-| Active exposure count | Số credential còn hiệu lực được xác nhận xuất hiện ngoài vị trí được phép |
-| Historical exposure count | Số phát hiện cũ còn bản sao trong history, artifact hoặc backup |
-| Usage investigation coverage | Tỷ lệ incident có rà soát audit usage và resource access |
-| False positive rate | Tỷ lệ phát hiện được xác nhận là mẫu giả hoặc không phải credential |
-| Expired credential count | Số credential hết hạn hoặc không còn dùng nhưng chưa được thu hồi |
+| Secret scanning coverage | Percentage of repositories, branches, images, and pipelines in scanning scope |
+| Credential owner coverage | Percentage of managed credentials with an owner and purpose |
+| Detection latency | Time from when a credential appears to when it is detected |
+| Revocation/rotation time | Time from exposure confirmation to invalidation of the old credential |
+| Active exposure count | Number of active credentials confirmed outside authorized locations |
+| Historical exposure count | Number of past detections with remaining copies in history, artifacts, or backups |
+| Usage investigation coverage | Percentage of incidents with reviewed audit usage and resource access |
+| False positive rate | Percentage of detections confirmed as false patterns or non-credentials |
+| Expired credential count | Number of expired or unused credentials not yet revoked |
 
-Không tối ưu bằng cách chỉ giảm số alert. Theo dõi cả độ bao phủ nguồn, phát hiện bị bỏ sót, thời gian thu hồi và tỷ lệ credential không có owner. Kiểm tra mẫu alert đã đóng để bảo đảm secret value không bị ghi vào ticket hoặc log.
+Do not optimize solely by lowering alert counts. Also track source coverage, missed detections, revocation speed, and unowned credential ratios. Sample closed alerts to confirm secret values were never written into tickets or logs.
 
-## 12. Những lỗi thường gặp
+## 12. Common mistakes
 
-- **Chỉ quét nhánh hiện tại:** bỏ sót secret trong Git history, fork, tag và artifact. Mở rộng kiểm tra theo phạm vi được phép.
-- **Xóa secret nhưng không rotate:** credential vẫn có thể được sử dụng. Thu hồi hoặc vô hiệu hóa và xác minh trạng thái.
-- **Đưa giá trị secret vào alert:** tạo thêm nơi lộ. Chỉ lưu fingerprint, metadata và liên kết đến kho bằng chứng hạn chế.
-- **Chỉ dựa vào regex:** bỏ sót định dạng mới hoặc tạo false positive. Kết hợp pattern, context, provider metadata và owner review.
-- **Không kiểm tra usage:** bỏ sót hành vi truy cập sau khi lộ. Tương quan identity, API và data audit.
-- **Rotate mà không tìm consumer:** gây gián đoạn hoặc để lại credential cũ ở workload khác. Lập inventory phụ thuộc trước khi đóng vòng rotation.
-- **Chỉ xóa file khỏi repository:** secret có thể còn trong log, image, cache, fork và backup. Xác định và xử lý các bản sao.
-- **Dùng một credential cho nhiều môi trường:** làm tăng phạm vi ảnh hưởng. Tách credential theo service, environment và mục đích.
-- **Không giám sát scanner:** nguồn quét bị lỗi tạo điểm mù. Theo dõi sức khỏe và độ bao phủ của pipeline.
-- **Coi credential hết hạn là không còn rủi ro:** bản sao khác hoặc refresh mechanism có thể còn hiệu lực. Xác minh trạng thái ở provider.
+- **Scanning only the current branch:** misses secrets in Git history, forks, tags, and artifacts. Expand checks across authorized scope.
+- **Deleting secrets without rotating:** credentials may still remain usable. Revoke or disable and verify state.
+- **Putting secret values into alerts:** creates another leak location. Store only fingerprints, metadata, and links to a restricted evidence vault.
+- **Relying solely on regex:** misses new formats or produces false positives. Combine patterns, context, provider metadata, and owner reviews.
+- **Not checking usage:** misses post-leak access activity. Correlate identity, API, and data audits.
+- **Rotating without finding consumers:** causes outages or leaves old credentials on other workloads. Inventory dependencies before closing rotation.
+- **Removing files only from repositories:** secrets may persist in logs, images, caches, forks, and backups. Identify and clean up copies.
+- **Sharing one credential across environments:** enlarges blast radius. Separate credentials by service, environment, and purpose.
+- **Not monitoring scanners:** failing scan feeds create blind spots. Monitor pipeline health and coverage.
+- **Assuming expired credentials carry no risk:** copies or refresh mechanisms may still grant validity. Verify status with the provider.
 
-## 13. Checklist credential exposure monitoring
+## 13. Credential exposure monitoring checklist
 
-- [ ] Lập inventory loại credential, owner, scope, expiry và consumer.
-- [ ] Xác định repository, CI/CD, image, log, cloud, endpoint, backup và third-party source.
-- [ ] Bật secret scanning cho code, history, artifact và container trong phạm vi.
-- [ ] Thu thập audit từ secret manager, identity provider, cloud và API provider.
-- [ ] Phát hiện theo pattern, context và provider metadata; kiểm soát false positive.
-- [ ] Không đưa secret value vào alert, log hoặc ticket.
-- [ ] Ưu tiên credential production, đặc quyền, public exposure và dấu hiệu bị lạm dụng.
-- [ ] Có runbook xác nhận, containment, revoke, rotate, investigate và verify.
-- [ ] Tìm bản sao trong history, fork, artifact, log, cache và backup.
-- [ ] Xác minh credential cũ không còn hiệu lực và consumer đã chuyển đổi.
-- [ ] Cập nhật inventory, owner, expiry và quy trình phòng ngừa.
-- [ ] Theo dõi coverage, detection latency, rotation time và usage investigation.
+- [ ] Inventory credential types, owners, scopes, expiries, and consumers.
+- [ ] Identify repositories, CI/CD, images, logs, cloud, endpoints, backups, and third-party sources.
+- [ ] Enable secret scanning for code, history, artifacts, and containers within scope.
+- [ ] Collect audits from secret managers, identity providers, cloud, and API providers.
+- [ ] Detect via patterns, context, and provider metadata; control false positives.
+- [ ] Never include secret values in alerts, logs, or tickets.
+- [ ] Prioritize production credentials, privileged credentials, public exposures, and signs of abuse.
+- [ ] Maintain runbooks for confirmation, containment, revocation, rotation, investigation, and verification.
+- [ ] Search for copies in history, forks, artifacts, logs, caches, and backups.
+- [ ] Verify old credentials are invalidated and consumers have transitioned.
+- [ ] Update inventory, owners, expiries, and preventive controls.
+- [ ] Track coverage, detection latency, rotation time, and usage investigations.
 
-## Kết luận
+## Conclusion
 
-Credential exposure monitoring giúp phát hiện sớm bí mật xuất hiện ngoài vị trí được phép và giới hạn tác động khi credential có thể bị sử dụng trái phép. Chương trình hiệu quả kết hợp secret scanning với audit identity, cloud, CI/CD và runtime; đánh giá quyền cùng phạm vi phụ thuộc; sau đó thu hồi, xoay vòng, tìm bản sao và điều tra việc sử dụng. Bảo vệ giá trị bí mật trong chính quy trình phát hiện và duy trì inventory có owner giúp giảm nguy cơ một lần lộ credential trở thành đường tấn công kéo dài.
+Credential exposure monitoring catches secrets appearing outside authorized locations early and limits impact when credentials may be misused. An effective program combines secret scanning with identity, cloud, CI/CD, and runtime audits; evaluates permissions and dependency scopes; and executes revocation, rotation, copy cleanup, and usage investigation. Protecting secret values within the detection workflow itself and maintaining an owner-backed inventory reduces the chance a single leak becomes a prolonged attack path.

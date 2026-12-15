@@ -1,104 +1,104 @@
-# Phiên bản lược đồ claims và tương thích với bên sử dụng
+# Claims Schema Versioning and Consumer Compatibility
 
-## 1. Vì sao cần quản lý phiên bản lược đồ claims?
+## 1. Why Manage Claims Schema Versions?
 
-Một **JSON Web Token (JWT)** mang tập claims mà issuer phát hành theo một hợp đồng nhất định. Consumer dựa trên hợp đồng đó để đọc định danh, audience, thời hạn, ngữ cảnh và thông tin quyền. Khi hệ thống phát triển, hợp đồng có thể thay đổi: thêm claim, bỏ claim, đổi kiểu dữ liệu, thu hẹp tập giá trị hoặc thay đổi ý nghĩa của một claim đang tồn tại.
+A **JSON Web Token (JWT)** carries a set of claims issued by an issuer under a specific contract. Consumers rely on that contract to read identifiers, audiences, lifetimes, context, and permission data. As systems evolve, the contract may change: adding claims, removing claims, changing data types, narrowing value sets, or altering the meaning of an existing claim.
 
-Nếu issuer và consumer triển khai thay đổi ở những thời điểm khác nhau, chúng có thể không còn hiểu token theo cùng một cách. Ví dụ:
+If issuers and consumers deploy changes at different times, they may no longer interpret tokens identically. For example:
 
-- Issuer bắt đầu phát hành `tenant_id` nhưng consumer cũ chỉ biết `organization_id`.
-- Issuer đổi `roles` từ chuỗi sang mảng, trong khi consumer cũ chỉ xử lý chuỗi.
-- Consumer mới yêu cầu claim `account_status`, nhưng token cũ chưa có trường này.
-- Issuer giữ nguyên tên `role` nhưng đổi ý nghĩa từ vai trò toàn hệ thống sang vai trò trong một tenant.
+- The issuer starts emitting `tenant_id`, while legacy consumers only recognize `organization_id`.
+- The issuer changes `roles` from a string to an array, while legacy consumers only handle strings.
+- New consumers require an `account_status` claim, which older tokens do not yet contain.
+- The issuer keeps the name `role` but changes its meaning from a system-wide role to a single-tenant role.
 
-Những thay đổi này có thể làm gián đoạn dịch vụ hoặc tạo lỗi phân quyền nếu consumer tự suy diễn cách chuyển đổi. **Phiên bản lược đồ claims (claims schema version)** giúp issuer và consumer xác định bộ quy tắc cấu trúc, kiểu dữ liệu và ngữ nghĩa nào đang áp dụng.
+Such changes can cause service disruptions or authorization bugs if consumers guess how to convert values. **Claims schema versioning** helps issuers and consumers identify which structural, data-type, and semantic rules apply.
 
-JWT không có một trường phiên bản lược đồ chung bắt buộc cho mọi ứng dụng. RFC 7519 định nghĩa định dạng JWT và các registered claims, còn phiên bản hợp đồng claims thường do token profile hoặc hệ thống tự quy định. Không nên nhầm phiên bản hợp đồng claims với phiên bản của chuẩn JWT.
+JWT does not have a single universal schema-version field mandatory for all applications. RFC 7519 defines the JWT format and registered claims, while claims contract versioning is typically managed by the token profile or system itself. Do not confuse the claims contract version with the version of the JWT standard.
 
-## 2. Phân biệt phiên bản JWT, token profile và schema claims
+## 2. Distinguishing JWT Version, Token Profile, and Claims Schema
 
-Ba khái niệm có liên quan nhưng không đồng nghĩa:
+Three related concepts that are not synonymous:
 
-| Khái niệm | Mô tả | Ví dụ |
+| Concept | Description | Example |
 | --- | --- | --- |
-| **JWT specification** | Định dạng và quy tắc nền được mô tả trong tiêu chuẩn JWT | RFC 7519 |
-| **Token profile** | Quy tắc sử dụng JWT cho một mục đích/giao thức cụ thể, gồm loại token, header, claims và validation | JWT access token theo RFC 9068 |
-| **Claims schema version** | Phiên bản hợp đồng cấu trúc và ngữ nghĩa claims do profile/hệ thống quản lý | Schema access token nội bộ phiên bản 2 |
+| **JWT specification** | Format and foundational rules described in the JWT standard | RFC 7519 |
+| **Token profile** | Rules for using JWT for a specific purpose/protocol, covering token type, header, claims, and validation | JWT access token per RFC 9068 |
+| **Claims schema version** | Version of the claims structural and semantic contract managed by the profile/system | Internal access token schema version 2 |
 
-Một hệ thống có thể cập nhật schema từ phiên bản 1 lên phiên bản 2 mà vẫn sử dụng cùng định dạng JWT và cùng thuật toán ký. Ngược lại, việc thay đổi thuật toán hoặc khóa ký không nhất thiết làm schema claims đổi phiên bản.
+A system can update its schema from version 1 to version 2 while still using the same JWT format and signing algorithm. Conversely, changing the signing algorithm or key does not necessarily change the claims schema version.
 
-Ví dụ, JWT header có thể chứa `typ` để chỉ loại nội dung/token theo profile. Với JWT access token theo RFC 9068, giá trị `at+jwt` được dùng để nhận diện loại token. `typ` không mặc nhiên là trường phiên bản schema claims. Chỉ dùng header hoặc claim làm dấu phiên bản khi hợp đồng đã quy định rõ ý nghĩa của nó.
+For example, a JWT header may contain `typ` to indicate content/token type per profile. For JWT access tokens per RFC 9068, the value `at+jwt` identifies the token type. `typ` is not automatically a claims schema version field. Use a header or claim as a version marker only when the contract explicitly defines its meaning.
 
-## 3. Những thay đổi cần đánh giá tương thích
+## 3. Changes Requiring Compatibility Assessment
 
-Không phải mọi thay đổi đều có mức ảnh hưởng giống nhau. Trước khi sửa schema, cần đánh giá cả **cấu trúc** lẫn **ngữ nghĩa**.
+Not every change carries the same impact. Before modifying a schema, evaluate both **structure** and **semantics**.
 
-### 3.1. Thay đổi thường có thể tương thích
+### 3.1. Generally Compatible Changes
 
-Một thay đổi có thể tương thích nếu consumer hiện tại vẫn đọc và xử lý token mới theo cách an toàn:
+A change may be compatible if existing consumers can still read and process new tokens safely:
 
-- Thêm một claim tùy chọn mới mà consumer cũ cho phép bỏ qua claim chưa biết.
-- Bổ sung một giá trị metadata không ảnh hưởng quyết định bảo mật.
-- Mở rộng tài liệu hoặc mô tả mà không đổi tên, kiểu và ý nghĩa claim.
-- Thêm một giá trị mới vào một trường mà mọi consumer liên quan đã được thiết kế để xử lý giá trị chưa biết an toàn.
+- Adding a new optional claim when older consumers are allowed to ignore unknown claims.
+- Adding a metadata value that does not affect security decisions.
+- Expanding documentation or descriptions without changing claim names, types, or meanings.
+- Adding a new value to a field where all relevant consumers are designed to handle unknown values safely.
 
-Tuy nhiên, **thêm optional claim không luôn tương thích**. Consumer dùng schema nghiêm ngặt với `additionalProperties: false` có thể từ chối token có trường mới. Một consumer có thể bỏ qua claim lạ ở phiên bản cũ, nhưng consumer khác lại yêu cầu allowlist chính xác. Phải kiểm tra hành vi thực tế của từng consumer.
+However, **adding an optional claim is not always compatible**. Consumers using strict schemas with `additionalProperties: false` may reject tokens containing new fields. One consumer might ignore unknown claims in older versions, while another enforces a strict allowlist. Verify the actual behavior of every consumer.
 
-### 3.2. Thay đổi thường không tương thích
+### 3.2. Generally Incompatible Changes
 
-Các thay đổi sau thường làm token cũ hoặc consumer cũ không còn đáp ứng hợp đồng:
+The following changes typically break compatibility for older tokens or older consumers:
 
-- Thêm một claim mới vào danh sách bắt buộc.
-- Xóa claim mà consumer đang yêu cầu.
-- Đổi kiểu dữ liệu, ví dụ string thành number hoặc object thành array.
-- Đổi cấu trúc object lồng nhau hoặc kiểu phần tử trong array.
-- Đổi định dạng, đơn vị hoặc miền giá trị theo cách consumer cũ không hiểu.
-- Đổi ngữ nghĩa nhưng giữ nguyên tên claim.
-- Thu hẹp enum khiến một giá trị trước đây hợp lệ bị từ chối.
-- Đổi tên claim mà không có cơ chế chuyển đổi.
+- Adding a new claim to the required list.
+- Removing a claim that consumers still require.
+- Changing data type, e.g., string to number or object to array.
+- Changing nested object structure or array element types.
+- Changing format, units, or value domain in ways legacy consumers do not understand.
+- Changing semantics while keeping the same claim name.
+- Narrowing an enum so previously valid values are rejected.
+- Renaming a claim without a transition mechanism.
 
-Đặc biệt, **đổi ngữ nghĩa là thay đổi không tương thích ngay cả khi tên và kiểu dữ liệu không đổi**. Ví dụ `tenant_id` trước đây là tenant đang chọn, sau đó lại biểu thị tenant sở hữu tài khoản. Consumer cũ vẫn đọc được chuỗi nhưng có thể áp dụng sai ranh giới dữ liệu.
+In particular, **changing semantics is an incompatible change even when name and data type remain unchanged**. For example, `tenant_id` previously meant the selected tenant and later represents the account-owning tenant. Older consumers can still parse the string, yet may enforce the wrong data boundary.
 
-### 3.3. Bảng phân loại thay đổi
+### 3.3. Change Classification Table
 
-| Thay đổi | Rủi ro | Cách xử lý khuyến nghị |
+| Change | Risk | Recommended Handling |
 | --- | --- | --- |
-| Thêm optional claim | Consumer strict có thể từ chối | Kiểm tra unknown-claim policy; triển khai consumer hỗ trợ trước |
-| Thêm required claim | Token cũ thiếu trường | Tạo profile/schema mới và rollout theo giai đoạn |
-| Bỏ optional claim | Consumer có thể vẫn phụ thuộc | Kiểm tra usage, ngừng phát hành theo lộ trình |
-| Bỏ required claim | Consumer có thể mong đợi dữ liệu | Cập nhật hợp đồng và consumer; không bỏ âm thầm |
-| Đổi string thành array | Parser cũ sai kiểu | Dùng claim mới hoặc phiên bản schema mới |
-| Thêm giá trị enum | Consumer có thể dùng switch/allowlist đóng | Xác định cách xử lý giá trị lạ; cập nhật consumer trước |
-| Bỏ giá trị enum | Token cũ có thể không còn hợp lệ | Chờ token cũ hết hạn và xử lý dữ liệu chuyển tiếp |
-| Đổi ý nghĩa claim | Có nguy cơ sai quyền dù schema vẫn hợp lệ | Tên mới hoặc profile mới; không tái định nghĩa tại chỗ |
-| Đổi tên claim | Consumer cũ không tìm thấy | Giai đoạn dual-read/dual-write có kiểm soát |
-| Tăng kích thước/danh sách claim | Vượt giới hạn header hoặc parser | Đánh giá giới hạn và tối ưu payload |
+| Add optional claim | Strict consumers may reject | Check unknown-claim policy; deploy supporting consumers first |
+| Add required claim | Legacy tokens lack the field | Create a new profile/schema and roll out in phases |
+| Remove optional claim | Consumers may still depend on it | Audit usage and deprecate on a schedule |
+| Remove required claim | Consumers may expect the data | Update contract and consumers; never remove silently |
+| Change string to array | Legacy parsers fail on type | Use a new claim or new schema version |
+| Add enum value | Consumers may use closed switches/allowlists | Define handling for unknown values; update consumers first |
+| Remove enum value | Legacy tokens may become invalid | Wait for legacy tokens to expire and migrate data |
+| Change claim semantics | Risk of wrong permissions despite valid schema | New name or new profile; never redefine in place |
+| Rename claim | Legacy consumers cannot find it | Controlled dual-read/dual-write phase |
+| Increase claim size/list length | Exceeds header or parser limits | Assess limits and optimize payload |
 
-## 4. Backward compatibility và forward compatibility
+## 4. Backward Compatibility and Forward Compatibility
 
-Các thuật ngữ backward/forward compatibility đôi khi được dùng theo góc nhìn khác nhau. Để tránh mơ hồ, hãy nêu rõ **ai là phiên bản cũ, ai là phiên bản mới và token nào đang được xử lý**.
+The terms backward and forward compatibility are sometimes used from different perspectives. To avoid ambiguity, specify **who is the older version, who is the newer version, and which token is being processed**.
 
-Trong bài này:
+In this lesson:
 
-- **Consumer cũ với token mới:** consumer đã triển khai trước đó có thể xử lý token do issuer mới phát hành hay không?
-- **Consumer mới với token cũ:** consumer vừa nâng cấp có thể xử lý token còn hiệu lực do issuer cũ phát hành hay không?
+- **Old consumer with new token:** can previously deployed consumers process tokens issued by the new issuer?
+- **New consumer with old token:** can newly upgraded consumers process still-valid tokens issued by the old issuer?
 
-Hai chiều cần được kiểm thử riêng. Một thay đổi có thể hoạt động ở chiều này nhưng hỏng ở chiều còn lại.
+Both directions must be tested separately. A change can work in one direction and fail in the other.
 
-### 4.1. Ma trận issuer/consumer
+### 4.1. Issuer/Consumer Matrix
 
-| Issuer | Consumer | Câu hỏi cần xác minh |
+| Issuer | Consumer | Question to Verify |
 | --- | --- | --- |
-| Cũ | Cũ | Hành vi nền trước khi thay đổi |
-| Mới | Cũ | Consumer cũ có chấp nhận claim mới/giá trị mới không? |
-| Cũ | Mới | Consumer mới có hỗ trợ token cũ trong thời gian chuyển đổi không? |
-| Mới | Mới | Hai bên có cùng áp dụng schema mới không? |
+| Old | Old | Baseline behavior before changes |
+| New | Old | Does the old consumer accept new claims/values? |
+| Old | New | Does the new consumer support old tokens during transition? |
+| New | New | Do both sides enforce the new schema consistently? |
 
-Không chỉ kiểm thử một cặp issuer/consumer mới nhất. Trong thời gian rollout, các tổ hợp cũ/mới có thể cùng hoạt động vì token đã phát hành còn hạn và nhiều API chưa được cập nhật đồng thời.
+Do not test only the newest issuer/consumer pair. During rollout, old/new combinations can run concurrently because issued tokens remain valid until expiry and multiple APIs are rarely upgraded simultaneously.
 
-### 4.2. Ví dụ thêm claim
+### 4.2. Example: Adding a Claim
 
-Schema phiên bản 1 có:
+Schema version 1 has:
 
 ```json
 {
@@ -110,7 +110,7 @@ Schema phiên bản 1 có:
 }
 ```
 
-Phiên bản 2 thêm claim tùy chọn `account_tier`:
+Version 2 adds an optional `account_tier` claim:
 
 ```json
 {
@@ -123,15 +123,15 @@ Phiên bản 2 thêm claim tùy chọn `account_tier`:
 }
 ```
 
-Consumer cũ chỉ tương thích nếu nó chấp nhận claim bổ sung và không từ chối token do schema strict. Consumer mới phải tiếp tục xử lý token cũ khi `account_tier` vắng mặt, nếu profile quy định claim này là optional. Nếu một thao tác mới thực sự cần `account_tier`, thao tác đó phải kiểm tra sự hiện diện và tính hợp lệ riêng.
+Old consumers are compatible only if they accept supplemental claims and do not reject tokens via strict schemas. New consumers must continue processing old tokens when `account_tier` is absent, if the profile defines this claim as optional. If a new operation genuinely requires `account_tier`, that operation must check presence and validity separately.
 
-## 5. Cách định danh phiên bản schema
+## 5. How to Identify Schema Versions
 
-Không có một cách duy nhất phù hợp mọi kiến trúc. Hãy chọn một cách rõ ràng, ổn định và được ràng buộc với issuer, audience cùng loại token.
+No single method fits every architecture. Choose one that is clear, stable, and bound to issuer, audience, and token type.
 
-### 5.1. Cấu hình schema theo issuer và audience
+### 5.1. Configuring Schema by Issuer and Audience
 
-Consumer có thể cấu hình sẵn rằng:
+A consumer can preconfigure:
 
 ```text
 issuer: https://identity.example.org
@@ -140,17 +140,17 @@ token_profile: orders-access-token
 schema_version: 2
 ```
 
-Ưu điểm:
+Advantages:
 
-- Không cần thêm claim phiên bản vào mọi token.
-- Consumer kiểm soát được profile nào được phép cho từng issuer/audience.
-- Không phải dựa vào giá trị phiên bản do bên phát hành tùy ý đưa vào payload.
+- No need to add a version claim to every token.
+- The consumer controls which profiles are allowed per issuer/audience.
+- Avoids relying on version values placed arbitrarily into the payload by an issuer.
 
-Hạn chế là cần quản lý cấu hình đồng bộ giữa các consumer và có kế hoạch khi một issuer phát hành nhiều profile khác nhau.
+The trade-off is needing synchronized configuration across consumers and a plan when one issuer emits multiple profiles.
 
-### 5.2. Claim phiên bản được định nghĩa trong hợp đồng
+### 5.2. Contract-Defined Version Claim
 
-Một hệ thống có thể định nghĩa custom claim để thể hiện phiên bản:
+A system may define a custom claim to express the version:
 
 ```json
 {
@@ -162,68 +162,68 @@ Một hệ thống có thể định nghĩa custom claim để thể hiện phi�
 }
 ```
 
-Tên claim và giá trị `2` chỉ là quy ước minh họa. JWT không định nghĩa một claim phiên bản schema chung tên `version`, `ver` hay `schema_version` cho mọi ứng dụng.
+The claim name and value `2` are illustrative conventions. JWT does not define a universal schema-version claim named `version`, `ver`, or `schema_version` for all applications.
 
-Nếu sử dụng claim phiên bản:
+If using a version claim:
 
-- Định nghĩa tên, kiểu dữ liệu, tập giá trị và ý nghĩa trong hợp đồng.
-- Quy định phiên bản nào áp dụng cho issuer, audience và loại token nào.
-- Xác minh chữ ký và các ràng buộc token trước khi tin claim phiên bản trong payload.
-- Chỉ ánh xạ giá trị phiên bản vào một schema nằm trong allowlist cấu hình.
-- Từ chối phiên bản không hỗ trợ hoặc không phù hợp với issuer/audience.
+- Define the name, data type, value set, and semantics in the contract.
+- Specify which versions apply to which issuers, audiences, and token types.
+- Verify signature and token constraints before trusting the version claim in the payload.
+- Map the version value only to a schema within a configured allowlist.
+- Reject unsupported versions or versions inappropriate for the issuer/audience.
 
-Không cho một claim phiên bản chưa được xác minh lựa chọn schema lỏng hơn để bỏ qua kiểm tra bảo mật. Consumer có thể phân tích JSON cơ bản trước khi xác minh, nhưng không dùng giá trị đó để đưa ra quyết định tin cậy.
+Never allow an unverified version claim to select a looser schema to bypass security checks. A consumer may perform basic JSON parsing before verification, but never use that value to make trust decisions.
 
-### 5.3. Phân biệt claim phiên bản với JOSE header
+### 5.3. Distinguishing Version Claims from JOSE Headers
 
-JOSE header có các tham số như `alg`, `kid`, `typ`. Chúng phục vụ xử lý và nhận diện token theo cơ chế JOSE/profile. `typ` có thể giúp phân biệt loại token, nhưng không tự động là phiên bản schema claims.
+JOSE headers have parameters such as `alg`, `kid`, and `typ`. They serve token processing and identification under JOSE/profile mechanisms. `typ` can help distinguish token types, yet it is not automatically a claims schema version.
 
-Header được đọc trước khi xác minh để biết cách tiến hành xác minh, vì vậy các giá trị trong header ban đầu vẫn là dữ liệu chưa tin cậy. Thuật toán và khóa được phép phải lấy từ cấu hình tin cậy, không để token tùy ý chọn. Sau khi xác minh, consumer mới sử dụng thông tin header đã được bảo vệ theo profile.
+Headers are read before verification to determine how to verify, so initial header values remain untrusted data. Allowed algorithms and keys must come from trusted configuration, not arbitrary selection by the token. Only after verification may the consumer use header information protected by the profile.
 
-Không nhầm `kid` (định danh khóa) với phiên bản schema; xoay khóa ký không đồng nghĩa thay đổi hợp đồng claims.
+Do not confuse `kid` (key identifier) with schema version; rotating signing keys does not change the claims contract.
 
-### 5.4. Chọn schema khi thiếu marker
+### 5.4. Selecting a Schema When No Marker Is Present
 
-Nếu token cũ không có claim phiên bản, consumer cần một quy tắc rõ ràng để nhận diện profile cũ, chẳng hạn cấu hình issuer/audience/loại token và thời hạn chuyển đổi. Không đoán phiên bản dựa trên việc “token có vẻ chứa trường nào”.
+If legacy tokens lack a version claim, the consumer needs an explicit rule to identify the legacy profile, such as issuer/audience/token-type configuration and transition deadlines. Never guess the version based on "which fields the token appears to contain."
 
-Nếu nhiều schema cùng chấp nhận một cấu trúc nhưng có ý nghĩa bảo mật khác nhau, consumer phải có cách phân biệt đáng tin cậy hoặc từ chối token mơ hồ.
+If multiple schemas accept the same structure with different security semantics, the consumer must have a reliable way to distinguish them or reject ambiguous tokens.
 
-## 6. Chiến lược rollout khi thay đổi schema
+## 6. Rollout Strategies for Schema Changes
 
-### 6.1. Thêm claim optional mới
+### 6.1. Adding a New Optional Claim
 
-Đây thường là thay đổi dễ triển khai hơn, nếu consumer cũ được phép bỏ qua claim lạ.
+This is usually easier to deploy if legacy consumers are permitted to ignore unknown claims.
 
-Trình tự gợi ý:
+Suggested sequence:
 
-1. Công bố hợp đồng claim mới, kiểu dữ liệu và ngữ nghĩa.
-2. Kiểm tra consumer hiện tại có từ chối unknown claim hay không.
-3. Cập nhật consumer để chấp nhận claim mới nhưng không phụ thuộc bắt buộc vào nó.
-4. Kiểm thử token cũ và token mới.
-5. Cập nhật issuer để bắt đầu phát hành claim.
-6. Chỉ bật chức năng phụ thuộc claim sau khi consumer cần thiết đã sẵn sàng.
+1. Publish the new claim contract, data type, and semantics.
+2. Check whether current consumers reject unknown claims.
+3. Update consumers to accept the new claim without hard-depending on it.
+4. Test old and new tokens.
+5. Update the issuer to start emitting the claim.
+6. Enable features depending on the claim only after required consumers are ready.
 
-Nếu consumer cũ dùng schema đóng, phải cập nhật hoặc định tuyến token theo profile trước khi issuer phát hành claim mới.
+If legacy consumers use closed schemas, update them or route tokens by profile before the issuer emits the new claim.
 
-### 6.2. Thêm claim required mới
+### 6.2. Adding a New Required Claim
 
-Không thể phát hành ngay claim mới rồi đồng thời yêu cầu mọi consumer cũ phải có nó. Một quy trình chuyển đổi an toàn:
+One cannot immediately emit a new claim and simultaneously require all existing consumers to enforce it. A safe transition process:
 
-1. Định nghĩa schema/profile phiên bản mới.
-2. Cập nhật consumer để hỗ trợ cả profile cũ và mới, mỗi profile có validation rõ ràng.
-3. Triển khai consumer mới trước, xác nhận các phiên bản đã sẵn sàng.
-4. Cập nhật issuer để phát hành token theo profile mới cho audience/consumer tương ứng.
-5. Theo dõi tỷ lệ token cũ/mới và lỗi validation.
-6. Chờ token cũ hết hạn, cộng khoảng clock skew và thời gian cache/propagation cần thiết.
-7. Ngừng chấp nhận profile cũ khi không còn consumer hoặc token hợp lệ cần hỗ trợ.
+1. Define the new profile/schema version.
+2. Update consumers to support both old and new profiles, each with explicit validation.
+3. Deploy updated consumers first and verify readiness.
+4. Update the issuer to issue tokens under the new profile for target audiences/consumers.
+5. Monitor old/new token ratios and validation errors.
+6. Wait for old tokens to expire, plus clock skew and needed cache/propagation buffers.
+7. Retire acceptance of the old profile once no valid consumers or tokens remain to support.
 
-Nếu không thể hỗ trợ song song, cần một thời điểm chuyển đổi có kiểm soát và chấp nhận khả năng gián đoạn đã được đánh giá.
+If parallel support is impossible, schedule a controlled cutover window with assessed disruption impact.
 
-### 6.3. Đổi tên hoặc đổi kiểu claim
+### 6.3. Renaming or Changing a Claim's Type
 
-Giả sử phiên bản 1 dùng `roles` là chuỗi, phiên bản 2 cần mảng chuỗi. Không nên đổi kiểu tại chỗ trong khi consumer cũ vẫn đang chạy.
+Suppose version 1 uses `roles` as a string, and version 2 needs an array of strings. Do not change the type in place while legacy consumers are still running.
 
-Có thể dùng claim mới trong giai đoạn chuyển tiếp:
+A new claim can be used during transition:
 
 ```json
 {
@@ -232,121 +232,121 @@ Có thể dùng claim mới trong giai đoạn chuyển tiếp:
 }
 ```
 
-Ví dụ trên chỉ minh họa kỹ thuật chuyển đổi. Hợp đồng phải chỉ rõ claim nào là nguồn chuẩn, cách xử lý khi hai giá trị không khớp và thời điểm dừng claim cũ. Không để mỗi consumer tự chọn giá trị ưu tiên.
+The example above illustrates only the transition technique. The contract must specify which claim is authoritative, how to handle mismatches between the two values, and when the legacy claim stops. Never let each consumer independently pick which value wins.
 
-### 6.4. Loại bỏ schema cũ
+### 6.4. Retiring an Old Schema
 
-Chỉ ngừng hỗ trợ schema cũ khi:
+Stop supporting an old schema only when:
 
-- Issuer đã ngừng phát hành token cũ.
-- Token cũ đã hết hạn hoặc được thu hồi theo cơ chế tin cậy.
-- Cache, hàng đợi hoặc thành phần trung gian không còn giữ token cũ cần xử lý.
-- Các consumer liên quan đã chuyển sang profile mới.
-- Log và metric không còn ghi nhận việc sử dụng hợp lệ của schema cũ trong khoảng theo dõi đã định.
+- The issuer has stopped issuing legacy tokens.
+- Legacy tokens have expired or been revoked via a trusted mechanism.
+- Caches, queues, or intermediaries no longer hold legacy tokens requiring processing.
+- Relevant consumers have migrated to the new profile.
+- Logs and metrics no longer show legitimate usage of the legacy schema over a defined observation window.
 
-Không xóa validation cũ chỉ vì issuer đã triển khai bản mới; access token đã phát hành vẫn có thể còn hiệu lực.
+Do not delete legacy validation the moment the issuer deploys the new version; already-issued access tokens may still be valid.
 
-## 7. Chiến lược đọc/ghi song song (dual-read và dual-write)
+## 7. Parallel Read/Write Strategies (Dual-Read and Dual-Write)
 
-### 7.1. Dual-read
+### 7.1. Dual-Read
 
-Consumer tạm thời hỗ trợ cả tên claim cũ và mới:
+Consumers temporarily support both the old and new claim names:
 
-- Nếu chỉ có claim cũ, chuyển đổi theo quy tắc đã định.
-- Nếu chỉ có claim mới, dùng claim mới.
-- Nếu cả hai cùng có và tương đương, chấp nhận theo quy tắc.
-- Nếu cả hai cùng có nhưng mâu thuẫn, từ chối token hoặc áp dụng hành vi lỗi được hợp đồng quy định.
+- If only the old claim is present, convert according to defined rules.
+- If only the new claim is present, use the new claim.
+- If both are present and equivalent, accept per rules.
+- If both are present and conflict, reject the token or apply the contract-defined error behavior.
 
-Không dùng fallback kiểu “thử trường mới, nếu sai thì dùng trường cũ” cho claims đặc quyền mà không xác định rõ trường hợp sai. Cách đó có thể che giấu dữ liệu mâu thuẫn.
+Do not use a "try new field, if invalid fall back to old field" pattern for privileged claims without explicitly handling error cases. That can mask conflicting data.
 
-### 7.2. Dual-write
+### 7.2. Dual-Write
 
-Issuer có thể phát hành cả claim cũ và mới trong giai đoạn tương thích. Chỉ làm vậy khi:
+The issuer can emit both old and new claims during a compatibility period. Do so only when:
 
-- Hai trường có ánh xạ xác định và cùng nguồn dữ liệu có thẩm quyền.
-- Không có khả năng tạo hai giá trị mâu thuẫn.
-- Consumer cũ và mới đều hiểu cách xử lý.
-- Có thời điểm dừng phát hành claim cũ.
+- Both fields have a deterministic mapping and share the same authoritative data source.
+- There is no possibility of generating conflicting values.
+- Both old and new consumers know how to handle them.
+- There is a scheduled date to stop emitting the old claim.
 
-Dual-write kéo dài làm tăng kích thước token và nguy cơ drift. Hãy đặt ngày kết thúc, metric theo dõi và điều kiện gỡ bỏ rõ ràng.
+Prolonged dual-write increases token size and drift risk. Set clear end dates, tracking metrics, and removal criteria.
 
-### 7.3. Không thay đổi ngữ nghĩa dưới cùng một tên
+### 7.3. Never Change Semantics Under the Same Name
 
-Nếu claim cũ và mới có ngữ nghĩa khác nhau, không dual-write cùng một tên hoặc ánh xạ chúng như thể tương đương. Dùng tên riêng hoặc profile riêng để consumer không diễn giải nhầm. Thay đổi ý nghĩa của claim đặc quyền là thay đổi bảo mật, cần đánh giá và kiểm thử như một thay đổi breaking.
+If old and new claims have different semantics, never dual-write under the same name or map them as if equivalent. Use distinct names or separate profiles so consumers do not misinterpret them. Changing the semantics of a privileged claim is a security change requiring review and testing as a breaking change.
 
-## 8. Quản lý nhiều issuer và nhiều consumer
+## 8. Managing Multiple Issuers and Multiple Consumers
 
-Một hệ thống lớn có thể nhận token từ nhiều issuer, và mỗi issuer có thể phát hành token cho nhiều audience. Không nên giả định tất cả đều dùng cùng một schema chỉ vì cùng là JWT.
+A large system may accept tokens from multiple issuers, and each issuer may emit tokens for multiple audiences. Never assume all of them share the same schema simply because all are JWTs.
 
-Hãy quản lý hợp đồng theo một tổ hợp rõ ràng:
+Manage contracts by explicit combinations:
 
-| Thành phần | Câu hỏi quản lý |
+| Component | Governance Question |
 | --- | --- |
-| Issuer (`iss`) | Bên nào được phép phát hành token và claims nào? |
-| Audience (`aud`) | Consumer/resource server nào được phép nhận? |
-| Token type/profile | Access token, ID token hay loại token chuyên biệt nào? |
-| Schema version | Cấu trúc và ngữ nghĩa claims nào đang áp dụng? |
-| Signing keys | Khóa nào được phép xác minh token của issuer? |
-| Validation policy | Claims nào required, optional, conditional và giá trị nào hợp lệ? |
+| Issuer (`iss`) | Which party is allowed to issue tokens and which claims? |
+| Audience (`aud`) | Which consumers/resource servers are allowed to receive them? |
+| Token type/profile | Access token, ID token, or specialized token type? |
+| Schema version | Which structural and semantic claims rules apply? |
+| Signing keys | Which keys are authorized to verify tokens from this issuer? |
+| Validation policy | Which claims are required, optional, conditional, and which values are valid? |
 
-Ví dụ, cùng một issuer có thể phát hành access token cho API đơn hàng và API thanh toán. Hai API có thể cần tập claim khác nhau. Một claim `payment_limit` không nên được chấp nhận ở API đơn hàng chỉ vì issuer cũng phát hành claim đó cho API thanh toán.
+For example, the same issuer might issue access tokens for the orders API and the payments API. Those two APIs may need different claim sets. A `payment_limit` claim should not be accepted at the orders API merely because the issuer also emits it for the payments API.
 
-Consumer nên dùng cấu hình allowlist gắn với issuer, audience và profile để xác định schema được chấp nhận. Không chọn schema chỉ dựa trên tên claim tùy biến hoặc dữ liệu client gửi.
+Consumers should use an allowlist configuration bound to issuer, audience, and profile to determine the accepted schema. Never select a schema based solely on custom claim names or client-supplied data.
 
-## 9. Token còn hạn trong thời gian chuyển đổi
+## 9. Unexpired Tokens During Transitions
 
-JWT là dữ liệu đã phát hành và ký tại một thời điểm. Khi issuer nâng schema, token cũ không tự thay đổi. Một consumer mới có thể tiếp tục nhận token cũ cho đến khi hết hạn, trừ khi có cơ chế thu hồi hoặc giới hạn khác.
+A JWT is data issued and signed at a point in time. When an issuer upgrades its schema, existing tokens do not transform automatically. A new consumer can continue receiving legacy tokens until they expire, unless a revocation or bounding mechanism is in place.
 
-Khi lập kế hoạch chuyển đổi, cần tính đến:
+When planning a migration, account for:
 
-- Thời hạn sống tối đa của access token cũ.
-- Clock skew được cho phép khi kiểm tra `exp` và `nbf`.
-- Thời gian cache token ở client, gateway hoặc dịch vụ trung gian.
-- Thời gian đồng bộ cấu hình và khóa giữa các consumer.
-- Khả năng refresh token tạo access token theo profile mới.
-- Cơ chế thu hồi hoặc introspection nếu cần chấm dứt token trước hạn.
+- Maximum lifetime of legacy access tokens.
+- Allowed clock skew when checking `exp` and `nbf`.
+- Token caching duration at clients, gateways, or intermediaries.
+- Configuration and key synchronization time across consumers.
+- Whether refresh tokens generate access tokens under the new profile.
+- Revocation or introspection mechanisms if tokens must terminate early.
 
-Không dùng `iat` hoặc một claim phiên bản do client kiểm soát để tự động tin token cũ hơn. Việc chấp nhận schema cũ phải nằm trong chính sách có thời hạn và ràng buộc với issuer/audience cụ thể.
+Never use `iat` or a client-controlled version claim to automatically trust older tokens. Acceptance of a legacy schema must stay within a time-bounded policy bound to specific issuers/audiences.
 
-## 10. Schema versioning và key rotation là hai việc khác nhau
+## 10. Schema Versioning and Key Rotation Are Separate Concerns
 
-Hai thay đổi thường diễn ra gần nhau nhưng cần được quản lý riêng:
+These two changes often occur near each other, yet must be managed independently:
 
-| Thay đổi | Ảnh hưởng chính | Cách kiểm soát |
+| Change | Primary Impact | Control Mechanism |
 | --- | --- | --- |
-| Schema versioning | Tên, kiểu, required/optional, ý nghĩa claims | Profile/schema registry, rollout consumer/issuer, tương thích token cũ |
-| Key rotation | Khóa ký dùng để tạo/xác minh token | JWKS/key distribution, `kid`, overlap khóa cũ/mới, thu hồi khóa bị xâm phạm |
+| Schema versioning | Claim names, types, required/optional, semantics | Profile/schema registry, consumer/issuer rollout, legacy token compatibility |
+| Key rotation | Signing keys used to create/verify tokens | JWKS/key distribution, `kid`, old/new key overlap, revocation of compromised keys |
 
-Có thể xoay khóa mà không đổi schema. Cũng có thể đổi schema mà vẫn ký bằng khóa hiện tại. Nếu thực hiện đồng thời, hãy kiểm thử cả hai chiều: token schema cũ ký bằng khóa cũ và token schema mới ký bằng khóa mới trong giai đoạn overlap.
+Keys can be rotated without changing the schema. The schema can be changed while still signing with the current key. If done concurrently, test both combinations during the overlap window: legacy-schema tokens signed with the old key and new-schema tokens signed with the new key.
 
-Không dùng `kid` để biểu thị schema version; `kid` nhận diện khóa. Không coi việc thay khóa là cách thu hồi mọi token cũ nếu hệ thống vẫn chấp nhận khóa cũ trong thời gian chuyển tiếp.
+Never use `kid` to indicate schema version; `kid` identifies keys. Do not treat key rotation as a way to revoke all legacy tokens if the system still accepts the old key during an overlap window.
 
-## 11. Kiểm thử tương thích trước khi phát hành
+## 11. Compatibility Testing Before Release
 
-Một bộ kiểm thử schema versioning nên bao gồm:
+A schema versioning test suite should include:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 | --- | --- |
-| Issuer cũ phát hành token cũ, consumer cũ nhận | Hoạt động như baseline |
-| Issuer mới thêm optional claim, consumer cũ nhận | Chấp nhận nếu unknown-claim policy cho phép |
-| Issuer mới phát hành schema mới, consumer mới nhận | Validation và xử lý đúng |
-| Consumer mới nhận token cũ | Hỗ trợ trong thời gian chuyển đổi nếu profile cũ còn được phép |
-| Token thiếu claim mới nhưng profile cũ hợp lệ | Không từ chối nhầm theo schema mới |
-| Token schema mới thiếu claim required mới | Từ chối |
-| Claim đổi kiểu dữ liệu | Không tự ép kiểu hoặc diễn giải khác |
-| Claim cũ và mới cùng có nhưng mâu thuẫn | Từ chối hoặc xử lý theo quy tắc chuyển đổi rõ ràng |
-| Claim phiên bản không được hỗ trợ | Từ chối an toàn |
-| Claim phiên bản đến từ token sai chữ ký | Không dùng nó để chọn schema tin cậy |
-| Token đúng schema nhưng sai issuer/audience | Từ chối |
-| Token cũ còn hạn sau khi issuer nâng cấp | Xử lý theo chính sách overlap đã định |
-| Token cũ hết hạn hoặc bị thu hồi | Từ chối theo quy tắc thời gian/trạng thái |
-| Schema mới làm token tăng kích thước | Vẫn nằm trong giới hạn truyền tải/parser |
+| Old issuer emits old token, old consumer receives | Works as baseline |
+| New issuer adds optional claim, old consumer receives | Accepted if unknown-claim policy permits |
+| New issuer emits new schema, new consumer receives | Validates and processes properly |
+| New consumer receives old token | Supported during transition if old profile remains permitted |
+| Token lacks new claim while old profile is valid | Not mistakenly rejected against new schema |
+| New-schema token lacks new required claim | Rejected |
+| Claim changes data type | No automatic type coercion or alternate interpretation |
+| Old and new claims both present with conflicting values | Rejected or handled per explicit transition rules |
+| Unsupported version claim | Safely rejected |
+| Version claim from token with invalid signature | Not used to select a trusted schema |
+| Schema-valid token with wrong issuer/audience | Rejected |
+| Unexpired old token after issuer upgrade | Handled per defined overlap policy |
+| Expired or revoked old token | Rejected per time/state rules |
+| New schema increases token size | Remains within transport/parser limits |
 
-Nên kiểm thử bằng token đã ký trong môi trường kiểm thử, không chỉ kiểm tra JSON payload độc lập. Đồng thời kiểm tra metric và log để nhận diện consumer nào còn sử dụng schema cũ.
+Test with signed tokens in a test environment rather than validating standalone JSON payloads only. Also monitor metrics and logs to identify which consumers still use the legacy schema.
 
-## 12. Ví dụ triển khai chuyển từ schema 1 sang schema 2
+## 12. Example Deployment: Migrating from Schema 1 to Schema 2
 
-Giả sử schema 1 có:
+Suppose schema 1 contains:
 
 ```json
 {
@@ -359,7 +359,7 @@ Giả sử schema 1 có:
 }
 ```
 
-Schema 2 chuẩn hóa `roles` thành mảng và bổ sung claim phiên bản theo namespace:
+Schema 2 standardizes `roles` into an array and adds a namespaced version claim:
 
 ```json
 {
@@ -373,62 +373,62 @@ Schema 2 chuẩn hóa `roles` thành mảng và bổ sung claim phiên bản the
 }
 ```
 
-Lộ trình có thể gồm:
+A rollout roadmap can include:
 
-1. Công bố schema 2 và quy tắc ánh xạ `roles` cũ sang mảng.
-2. Triển khai consumer có thể đọc schema 1 và schema 2, với validation riêng cho từng phiên bản.
-3. Kiểm thử token schema 1, schema 2 và trường hợp version marker sai/không hỗ trợ.
-4. Bật issuer phát hành schema 2 theo audience hoặc nhóm consumer đã sẵn sàng.
-5. Theo dõi số lượng token schema 1 còn được chấp nhận và lỗi của consumer.
-6. Chờ token schema 1 hết hạn, tính cả clock skew và cache.
-7. Ngừng phát hành và sau đó ngừng chấp nhận schema 1 theo chính sách đã công bố.
+1. Publish schema 2 and the mapping rule converting old `roles` to an array.
+2. Deploy consumers capable of reading schema 1 and schema 2, with separate validation per version.
+3. Test schema 1 tokens, schema 2 tokens, and invalid/unsupported version markers.
+4. Enable the issuer to emit schema 2 per audience or ready consumer group.
+5. Monitor remaining accepted schema 1 token volume and consumer errors.
+6. Wait for schema 1 tokens to expire, accounting for clock skew and caching.
+7. Stop issuing and then stop accepting schema 1 according to published policy.
 
-Nếu token trong giai đoạn chuyển tiếp chứa cả `roles` cũ và mới, issuer phải tạo hai giá trị từ cùng một nguồn có thẩm quyền. Consumer phải từ chối nếu hai giá trị không tương đương theo quy tắc ánh xạ. Không tự chọn giá trị có nhiều quyền hơn.
+If transition tokens contain both old and new `roles`, the issuer must generate both values from the same authoritative source. Consumers must reject the token if the two values are not equivalent under the mapping rules. Never pick whichever value grants broader permissions.
 
-## 13. Những lỗi thường gặp
+## 13. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Pitfall | Consequence | Prevention |
 | --- | --- | --- |
-| Nghĩ JWT có sẵn claim version chuẩn | Các bên tự hiểu `ver` hoặc `version` khác nhau | Định nghĩa profile/version claim rõ ràng |
-| Thêm required claim ngay lập tức | Consumer/token cũ bị từ chối | Rollout song song và có thời gian overlap |
-| Chỉ kiểm thử issuer mới với consumer mới | Bỏ sót tổ hợp cũ/mới đang chạy thực tế | Kiểm thử ma trận issuer/consumer |
-| Đổi kiểu nhưng giữ tên claim | Consumer có thể parse sai hoặc ép kiểu nguy hiểm | Claim mới hoặc schema version mới |
-| Đổi ngữ nghĩa nhưng giữ nguyên tên | Quyết định phân quyền sai mà không có lỗi parse | Định nghĩa tên/profile mới |
-| Tin version marker trước khi xác minh token | Kẻ tấn công có thể chọn schema yếu hơn | Chỉ dùng marker sau xác minh và allowlist |
-| Dùng `kid` làm schema version | Trộn lẫn vòng đời khóa với hợp đồng dữ liệu | Quản lý key rotation và schema version riêng |
-| Xóa schema cũ ngay khi issuer nâng cấp | Token cũ còn hạn bị từ chối bất ngờ | Chờ hết hạn/thu hồi và theo dõi usage |
-| Dual-write không có ngày kết thúc | Payload phình to, logic phức tạp và drift | Đặt tiêu chí và thời điểm gỡ bỏ |
-| Mặc định claim mới khi bị thiếu | Có thể cấp quyền hoặc ngữ cảnh sai | Fail closed với dữ liệu cần cho bảo mật |
+| Assuming JWT has a built-in standard version claim | Parties interpret `ver` or `version` differently | Explicitly define profile/version claims |
+| Adding a required claim immediately | Old consumers/tokens get rejected | Roll out in parallel with overlap window |
+| Testing only new issuer with new consumer | Misses old/new combinations running in production | Test the full issuer/consumer matrix |
+| Changing type while keeping claim name | Consumers may misparse or dangerously coerce types | Use a new claim or new schema version |
+| Changing semantics while keeping name | Wrong authorization decisions without parse errors | Define a new name/profile |
+| Trusting version marker before verifying token | Attackers may select a weaker schema | Use marker only after verification and allowlist check |
+| Using `kid` as schema version | Mixes key lifecycle with data contract | Manage key rotation and schema versions separately |
+| Deleting old schema the moment issuer upgrades | Valid unexpired tokens get rejected unexpectedly | Wait for expiry/revocation and monitor usage |
+| Dual-write with no end date | Bloated payloads, complex logic, and drift | Set explicit removal criteria and dates |
+| Defaulting new claim when missing | May assign wrong permissions or context | Fail closed on security-relevant data |
 
-## 14. Tình huống tự kiểm tra
+## 14. Self-Check Scenario
 
-Một issuer đang phát hành schema 1, trong đó `roles` là chuỗi. Hệ thống muốn chuyển sang schema 2, trong đó `roles` là mảng chuỗi. Một số consumer đã nâng cấp, một số consumer cũ vẫn đang chạy. Access token có thời hạn tối đa 10 phút.
+An issuer currently emits schema 1, where `roles` is a string. The system wants to migrate to schema 2, where `roles` is an array of strings. Some consumers have upgraded, while some legacy consumers are still running. Access tokens have a maximum lifetime of 10 minutes.
 
-**Câu hỏi 1:** Issuer có thể đổi ngay `roles` thành mảng cho tất cả consumer không?
+**Question 1:** Can the issuer immediately change `roles` to an array for all consumers?
 
-**Trả lời:** Không nếu consumer cũ vẫn mong đợi chuỗi. Cần triển khai consumer hỗ trợ schema 2 trước hoặc định tuyến profile theo audience/consumer; sau đó mới chuyển issuer.
+**Answer:** No, if legacy consumers still expect a string. Deploy consumers supporting schema 2 first or route profiles by audience/consumer; only then switch the issuer.
 
-**Câu hỏi 2:** Consumer mới có nên tiếp tục nhận token schema 1 không?
+**Question 2:** Should new consumers continue accepting schema 1 tokens?
 
-**Trả lời:** Có thể, nếu schema 1 vẫn nằm trong danh sách profile được chấp nhận và validation riêng cho schema 1 còn được duy trì trong thời gian chuyển đổi. Không được dùng schema 2 để diễn giải token schema 1 theo kiểu ép kiểu.
+**Answer:** Yes, if schema 1 remains in the accepted profiles list and separate validation for schema 1 is maintained during the transition window. Do not use schema 2 with type coercion to interpret schema 1 tokens.
 
-**Câu hỏi 3:** Một token có `profile_version = "99"` nhưng chữ ký chưa được xác minh. Consumer có nên chọn schema 99 để parse và xử lý không?
+**Question 3:** A token has `profile_version = "99"`, but its signature has not been verified. Should the consumer select schema 99 to parse and process it?
 
-**Trả lời:** Không. Marker chưa được xác minh là dữ liệu không đáng tin. Consumer chỉ chọn schema từ cấu hình tin cậy và marker đã được xác minh; phiên bản không hỗ trợ phải bị từ chối.
+**Answer:** No. An unverified marker is untrusted data. Consumers select schemas only from trusted configuration and verified markers; unsupported versions must be rejected.
 
-**Câu hỏi 4:** Sau khi issuer ngừng phát hành schema 1, có thể xóa ngay validation schema 1 không?
+**Question 4:** After the issuer stops issuing schema 1, can schema 1 validation be deleted immediately?
 
-**Trả lời:** Không. Token schema 1 đã phát hành có thể vẫn còn hạn hoặc đang được cache. Chỉ ngừng hỗ trợ khi token cũ đã hết hạn/thu hồi và consumer không còn cần xử lý chúng.
+**Answer:** No. Already-issued schema 1 tokens may still be unexpired or cached. Retire support only after legacy tokens have expired/been revoked and consumers no longer need to process them.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-Phiên bản schema claims là phiên bản của **hợp đồng dữ liệu và ngữ nghĩa** giữa issuer với consumer. Hãy phân loại thay đổi trước khi triển khai, xác định rõ issuer/audience/token profile áp dụng, kiểm thử cả consumer cũ với token mới lẫn consumer mới với token cũ, và dành thời gian overlap cho token đã phát hành.
+Claims schema versioning is the versioning of the **data and semantic contract** between issuers and consumers. Classify changes before deploying, bind applicable issuers/audiences/token profiles, test both old consumers with new tokens and new consumers with old tokens, and allow an overlap window for already-issued tokens.
 
-Ưu tiên thay đổi bổ sung có kiểm soát khi consumer có thể bỏ qua claim mới an toàn. Với thay đổi kiểu, tên, required hoặc ngữ nghĩa, dùng profile/schema version mới và rollout theo giai đoạn. **Không để token cũ bị diễn giải theo schema mới chỉ vì tên claim vẫn giống nhau.**
+Prefer controlled additive changes when consumers can safely ignore new claims. For type, name, requiredness, or semantic changes, use a new profile/schema version and phased rollout. **Never let legacy tokens be interpreted under a new schema simply because the claim names look the same.**
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT, Claims Set và registered claims.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành xác minh issuer, audience, thuật toán và phân biệt loại token.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): ví dụ về token profile và quy tắc claims/header của access token.
-- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): kiểu dữ liệu và cấu trúc JSON.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure, Claims Set, and registered claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): practices for verifying issuer, audience, algorithms, and distinguishing token types.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): example of a token profile and access token claims/header rules.
+- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): JSON data types and structure.

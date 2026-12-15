@@ -1,113 +1,113 @@
-# Kiểm thử consent với công cụ trình duyệt
+# Testing consent with browser tools
 
-> **Chương:** Cookie, tracking và analytics  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư xuyên suốt vòng đời dữ liệu cá nhân, từ mục đích xử lý, giảm thu thập, thông báo minh bạch và quyền của chủ thể dữ liệu đến Privacy by Design, chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Cookies, tracking, and analytics  
+> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — protecting privacy across the entire personal data lifecycle, from processing purposes, collection minimization, transparent notice, and data subject rights to Privacy by Design, sharing, retention, data deletion, and privacy impact assessments.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Xác định chính xác **consent cần kiểm thử cho mục đích nào**: analytics, đo lường, cá nhân hóa, quảng cáo hay chức năng thiết yếu.
-2. Dùng **Developer Tools** của trình duyệt để xem cookie, storage, request, response, thẻ script, iframe và các dấu vết có thể phản ánh hoạt động tracking.
-3. Kiểm tra các trạng thái **chưa chọn, từ chối, chấp nhận có chọn lọc, chấp nhận, đổi ý và thu hồi** trên phiên trình duyệt sạch.
-4. Phân biệt **không thấy cookie** với **không có hoạt động theo dõi**, nhận biết giới hạn của DevTools và các trường hợp cần kiểm tra server-side.
-5. Thiết kế ma trận kiểm thử, bằng chứng có thể tái lập và kiểm thử tự động để phát hiện hồi quy.
-6. Liên hệ việc kiểm thử consent với **Privacy by Design**, quản lý dữ liệu thu thập, chia sẻ bên thứ ba, lưu giữ, xóa và quyền của chủ thể dữ liệu.
+1. Identify accurately **which purposes consent must be tested for**: analytics, measurement, personalization, advertising, or essential functionality.
+2. Use browser **Developer Tools** to inspect cookies, storage, requests, responses, script tags, iframes, and traces that may reflect tracking activity.
+3. Test states of **undecided, rejected, selectively accepted, accepted, changed mind, and withdrawn** on a clean browser session.
+4. Distinguish **seeing no cookies** from **having no tracking activity**, recognizing DevTools limitations and cases requiring server-side verification.
+5. Design test matrices, reproducible evidence, and automated tests to catch regressions.
+6. Connect consent testing to **Privacy by Design**, collected data governance, third-party sharing, retention, deletion, and data subject rights.
 
-## 2. Consent được kiểm thử là hành vi kỹ thuật, không chỉ là một banner
+## 2. Consent is tested as technical behavior, not just a banner
 
-Trên một website, thông báo cookie có thể hỏi người dùng có đồng ý cho một số **mục đích xử lý** hay không. Một màn hình được thiết kế đẹp vẫn có thể không bảo vệ quyền riêng tư nếu SDK analytics, pixel quảng cáo hoặc mã theo dõi đã hoạt động trước khi người dùng lựa chọn.
+On a website, a cookie notice may ask users whether they consent to certain **processing purposes**. A well-designed screen still fails to protect privacy if analytics SDKs, ad pixels, or tracking code already run before the user chooses.
 
-Trong bài này, **consent** là quyết định hoặc lựa chọn quyền riêng tư liên quan đến các hoạt động được hệ thống phân loại; yêu cầu pháp lý cụ thể về đồng ý, từ chối, rút lại và trường hợp miễn trừ phụ thuộc **quốc gia, mục đích, công nghệ và quy định áp dụng**. Không mặc định mọi cookie đều cần sự đồng ý, cũng không mặc định mọi tracking đều được phép nếu chỉ ghi trong chính sách riêng tư.
+In this lesson, **consent** refers to a privacy decision or choice regarding activities classified by the system; exact legal requirements for consent, refusal, withdrawal, and exemptions depend on **country, purpose, technology, and applicable regulations**. Do not assume every cookie requires consent, nor assume all tracking is permitted simply by mentioning it in a privacy policy.
 
-Kiểm thử cần trả lời các câu hỏi quan sát được:
+Testing must answer observable questions:
 
-- Khi người dùng **chưa đưa ra lựa chọn**, có hoạt động tùy chọn nào được khởi tạo, ghi storage hoặc gửi request không?
-- Khi người dùng **từ chối**, ứng dụng có tránh các hoạt động thuộc nhóm đã từ chối, đồng thời giữ được chức năng thiết yếu?
-- Khi người dùng **chấp nhận riêng analytics nhưng từ chối marketing**, mỗi nhóm có thực sự được thực thi độc lập?
-- Khi người dùng **rút lại**, hệ thống có chặn xử lý tiếp theo và thực hiện quy trình thích hợp đối với dữ liệu đã thu thập hay không?
-- Lựa chọn có được ghi nhận và áp dụng nhất quán trên các trang, tab, iframe, bản tải lại và thời điểm hết hạn không?
-- Có bằng chứng được kiểm tra tại **trình duyệt, mạng và nơi xử lý** thay vì chỉ nhìn nút bấm hoặc nội dung banner không?
+- When the user has **not yet made a choice**, are any optional activities initialized, written to storage, or sending requests?
+- When the user **rejects**, does the application avoid rejected-group activities while preserving essential functionality?
+- When the user **accepts analytics only while rejecting marketing**, is each category genuinely enforced independently?
+- When the user **withdraws**, does the system block subsequent processing and execute the appropriate procedure for previously collected data?
+- Are choices recorded and applied consistently across pages, tabs, iframes, reloads, and expiration boundaries?
+- Is evidence verified across **browser, network, and processing points** rather than merely looking at buttons or banner copy?
 
-**Lưu ý nền tảng:** Tên gọi “cookie consent” đôi khi quá hẹp. Tracking còn có thể dùng localStorage, IndexedDB, beacon, pixel, SDK, fingerprinting hoặc đo lường phía máy chủ. Vì vậy hãy kiểm thử **mục đích xử lý và luồng dữ liệu**, không chỉ sự xuất hiện của cookie.
+**Foundational note:** The label "cookie consent" is sometimes too narrow. Tracking can also use `localStorage`, IndexedDB, beacons, pixels, SDKs, fingerprinting, or server-side measurement. Always test **processing purposes and data flows**, not only the presence of cookies.
 
-## 3. Phân loại công nghệ và mục đích trước khi bắt đầu
+## 3. Classify technologies and purposes before starting
 
-Trước khi mở công cụ trình duyệt, nhóm sản phẩm, bảo mật và quyền riêng tư cần lập một bảng kiểm kê phù hợp với triển khai thực tế:
+Before opening browser tools, product, security, and privacy teams should compile an inventory matching the live implementation:
 
-| Loại hoạt động | Ví dụ | Câu hỏi kiểm thử |
+| Activity type | Examples | Testing questions |
 |---|---|---|
-| **Thiết yếu cho chức năng đã yêu cầu** | Cookie phiên đăng nhập, chống CSRF, giữ giỏ hàng cần thiết | Có thật sự cần cho chức năng hay bị xếp nhầm? Có thu thập thêm mục đích không? |
-| **Analytics / đo lường** | Sự kiện xem trang, phân tích chuyển đổi, đo hiệu năng sản phẩm | Khi chưa được phép, SDK có gửi event hoặc nhận diện người dùng không? |
-| **Marketing / quảng cáo** | Pixel đo quảng cáo, tạo tệp đối tượng, remarketing | Request hoặc định danh quảng cáo có xuất hiện trước consent phù hợp không? |
-| **Cá nhân hóa tùy chọn** | Gợi ý hành vi, ghi nhớ sở thích ngoài tính năng thiết yếu | Việc lưu và dùng hồ sơ có khớp lựa chọn của người dùng không? |
-| **Nội dung bên thứ ba** | Video nhúng, bản đồ, widget mạng xã hội | Có tự tải tài nguyên bên thứ ba và gửi định danh trước khi người dùng kích hoạt không? |
-| **Bảo mật / chống gian lận** | Đánh giá rủi ro đăng nhập, phát hiện lạm dụng | Cần xét mục đích, tính cần thiết, cơ sở xử lý và phạm vi dữ liệu thay vì gắn nhãn “thiết yếu” tùy tiện. |
+| **Essential for requested functionality** | Login session cookie, CSRF defense, essential cart persistence | Is it genuinely necessary for the function or misclassified? Does it collect for extra purposes? |
+| **Analytics / measurement** | Page view events, conversion analysis, product performance metrics | When not yet permitted, does the SDK emit events or identify users? |
+| **Marketing / advertising** | Ad measurement pixels, audience building, remarketing | Do ad requests or identifiers appear before appropriate consent? |
+| **Optional personalization** | Behavioral recommendations, remembering preferences beyond essential features | Does storing and using profiles match user choices? |
+| **Third-party content** | Embedded videos, maps, social widgets | Does it auto-load third-party resources and send IDs before user activation? |
+| **Security / anti-fraud** | Login risk scoring, abuse detection | Evaluate purpose, necessity, legal basis, and data scope instead of arbitrarily labeling "essential." |
 
-Danh sách này là ví dụ để **lập inventory**, không phải kết luận pháp lý cho từng công cụ. Một nhà cung cấp có thể phục vụ nhiều mục đích và cần cấu hình khác nhau cho từng tính năng.
+This list is an example for **building an inventory**, not a legal conclusion per tool. One vendor may serve multiple purposes and require distinct configurations per feature.
 
-Với mỗi mục, ghi ít nhất: **tên SDK hoặc script**, loại dữ liệu, mục đích, điều kiện được kích hoạt, đối tác nhận dữ liệu, host/endpoint dự kiến, nơi lưu, thời hạn lưu và người chịu trách nhiệm. Nếu không biết website đang tích hợp những gì, việc chỉ mở tab Cookies rồi tìm một tên cookie quen thuộc sẽ không đủ.
+For each item, record at least: **SDK or script name**, data types, purpose, activation conditions, receiving partners, expected hosts/endpoints, storage location, retention period, and responsible owner. Without knowing what the website integrates, merely opening the Cookies tab and looking for one familiar cookie name will not suffice.
 
-## 4. Chuẩn bị môi trường kiểm thử có thể tái lập
+## 4. Preparing a reproducible test environment
 
-Kiểm thử trên một trình duyệt đã dùng hằng ngày dễ bị sai lệch: cookie và localStorage từ lần trước, cache, session vẫn hoạt động, tiện ích chặn quảng cáo, trạng thái đăng nhập hoặc cơ chế bảo vệ tracking của trình duyệt có thể làm kết quả khác nhau.
+Testing on a daily-driver browser easily skews results: leftover cookies and `localStorage`, caches, active sessions, ad blockers, login state, or browser anti-tracking defenses can alter outcomes.
 
-### 4.1. Thiết lập phiên sạch
+### 4.1. Setting up a clean session
 
-1. Chọn **môi trường kiểm thử và tài khoản giả**, không dùng dữ liệu cá nhân thật nếu không cần.
-2. Mở **hồ sơ trình duyệt thử nghiệm riêng** hoặc một browser context mới. Incognito/private mode giúp giảm dữ liệu tồn tại, nhưng không thay thế việc kiểm tra trạng thái sạch và cấu hình trình duyệt.
-3. Tắt hoặc ghi nhận các extension có khả năng chặn request; ghi rõ chế độ chống tracking mặc định của trình duyệt.
-4. Mở Developer Tools trước khi điều hướng tới trang cần kiểm thử.
-5. Trong **Network**, bật ghi request; cân nhắc `Preserve log` để giữ dấu vết qua điều hướng và `Disable cache` khi DevTools mở để quan sát request. Lưu ý việc tắt cache thay đổi điều kiện sử dụng thực.
-6. Vào **Application → Storage** trên Chromium hoặc khu vực Storage tương ứng của trình duyệt khác để kiểm tra cookie và các kho dữ liệu.
-7. Tải mới trang từ phiên thật sự sạch; ghi lại thời điểm bắt đầu, URL, trạng thái đăng nhập và consent.
+1. Choose a **test environment and mock accounts**, avoiding real personal data whenever unnecessary.
+2. Open a **dedicated test browser profile** or a fresh browser context. Incognito/private mode reduces leftover data, yet does not replace checking clean state and browser settings.
+3. Disable or document extensions capable of blocking requests; record the browser's default anti-tracking mode.
+4. Open Developer Tools before navigating to the page under test.
+5. In **Network**, enable request recording; consider `Preserve log` to retain traces across navigations and `Disable cache` while DevTools is open to observe requests. Note that disabling cache changes real-world usage conditions.
+6. Go to **Application → Storage** in Chromium or the equivalent Storage panel in other browsers to inspect cookies and data stores.
+7. Load the page fresh from a truly clean session; log start time, URL, login state, and consent state.
 
-Tên panel và vị trí nút có thể khác nhau tùy trình duyệt, phiên bản, thiết bị hoặc giao diện bản địa hóa. Đối chiếu chức năng tương ứng thay vì phụ thuộc tuyệt đối vào một nhãn menu.
+Panel names and button locations vary by browser, version, device, or localized UI. Match the underlying functionality rather than relying rigidly on one menu label.
 
-### 4.2. Đừng chỉ xóa cookie
+### 4.2. Do not clear cookies alone
 
-Kiểm tra hoặc làm sạch đúng phạm vi thử nghiệm các nơi sau:
+Inspect or clean the following locations within appropriate test scope:
 
-- **Cookies:** cookie của origin hiện tại và cookie liên quan đến domain/iframe bên thứ ba khi trình duyệt cho phép.
-- **Local Storage, Session Storage, IndexedDB:** nơi CMP (nền tảng quản lý consent) và SDK có thể lưu trạng thái, ID hoặc hàng đợi sự kiện.
-- **Cache Storage và Service Workers:** có thể giữ tài nguyên, yêu cầu và cơ chế chạy trong nền.
-- **Bộ nhớ trạng thái ứng dụng / server-side profile:** lựa chọn có thể được lưu ở backend theo tài khoản; làm sạch phía trình duyệt chưa chắc đặt hệ thống về trạng thái “chưa chọn”.
-- **Bản ghi analytics ở server hoặc ở vendor:** cần kiểm tra riêng, vì không xóa được chỉ bằng thao tác trên trình duyệt.
+- **Cookies:** cookies for the current origin and cookies tied to third-party domains/iframes where browser allows.
+- **Local Storage, Session Storage, IndexedDB:** where CMPs and SDKs can store states, IDs, or event queues.
+- **Cache Storage and Service Workers:** can retain resources, requests, and background execution logic.
+- **App state store / server-side profile:** choices may be stored on the backend by account; clearing the browser may not reset the system to "undecided."
+- **Analytics records on server or at vendor:** must be verified separately, as browser actions alone cannot delete them.
 
-**Không dùng nút “Clear site data” làm bằng chứng rằng dữ liệu phía nhà cung cấp đã bị xóa.** Thao tác này chỉ giúp đặt lại phần dữ liệu trong phạm vi mà trình duyệt quản lý, với các giới hạn riêng.
+**Do not use "Clear site data" as proof that vendor-side data was deleted.** That action only resets data managed within the browser, subject to its own limits.
 
-## 5. Công cụ cần dùng trong DevTools
+## 5. Tools to use in DevTools
 
-| Công cụ | Quan sát được | Giới hạn cần nhớ |
+| Tool | What can be observed | Limitations to remember |
 |---|---|---|
-| **Network** | Request, URL, phương thức, status, initiator, timing, request/response header và đôi khi payload. | Không chứng minh chắc rằng không có xử lý ở phía máy chủ hoặc chưa có request bị chặn ngoài tầm quan sát. |
-| **Application / Storage** | Cookies, Local/Session Storage, IndexedDB, service worker, cache. | Không thấy cookie không đồng nghĩa không có theo dõi; storage bên thứ ba có thể bị phân vùng/giới hạn. |
-| **Sources / Debugger** | Script đã tải, call stack, điểm khởi tạo SDK, breakpoint, mã thực thi. | Script được tải không nhất thiết đã thực hiện hoạt động tracking; cần xét hành vi. |
-| **Console** | Log lỗi, cảnh báo, trạng thái kiểm thử khi được ứng dụng cung cấp có kiểm soát. | Không coi mọi thông điệp console là dữ liệu đáng tin cậy; tránh in token hoặc PII khi debug. |
-| **Elements / DOM** | Banner, nút, thuộc tính, script hoặc iframe được chèn vào trang. | Một banner hiện đúng không chứng minh consent được thực thi đúng. |
-| **Performance / Timing** | Thời điểm hoạt động mạng hoặc JS tương quan với hành động consent. | Số liệu timing có thể chịu ảnh hưởng cache, batching hoặc tải nền. |
+| **Network** | Requests, URLs, methods, status, initiator, timing, request/response headers, and sometimes payloads. | Does not prove zero server-side processing or that requests were not blocked outside observation. |
+| **Application / Storage** | Cookies, Local/Session Storage, IndexedDB, service workers, caches. | Seeing no cookies does not mean zero tracking; third-party storage may be partitioned/restricted. |
+| **Sources / Debugger** | Loaded scripts, call stacks, SDK initialization points, breakpoints, executable code. | A loaded script has not necessarily performed tracking yet; check actual behavior. |
+| **Console** | Error logs, warnings, test state when controlledly surfaced by the app. | Do not treat all console messages as authoritative; avoid printing tokens or PII while debugging. |
+| **Elements / DOM** | Banners, buttons, attributes, injected scripts, or iframes. | A correctly rendered banner does not prove consent is enforced properly. |
+| **Performance / Timing** | Timing of network or JS activity relative to consent actions. | Timing figures can be affected by caching, batching, or background loading. |
 
-**Mẹo thực hành:** Trong Network, quan sát cả `Fetch/XHR`, `Doc`, `JS`, `Img`, `Other` và các request do `sendBeacon` tạo ra. Không chỉ lọc “XHR”: một pixel `<img>` vẫn có thể truyền thông tin qua URL; một SDK có thể gửi `fetch` hoặc beacon; một iframe có thể phát sinh nhiều request riêng.
+**Practical tip:** In Network, watch `Fetch/XHR`, `Doc`, `JS`, `Img`, `Other`, and requests generated by `sendBeacon`. Do not filter only by "XHR": an `<img>` pixel can still pass data via URL; an SDK can use `fetch` or beacon; an iframe can spawn multiple separate requests.
 
-## 6. Kịch bản 1: trước khi người dùng lựa chọn
+## 6. Scenario 1: before the user makes a choice
 
-Đây thường là kiểm thử quan trọng nhất khi hệ thống yêu cầu consent trước một hoạt động tùy chọn.
+This is often the most critical test when a system requires consent before an optional activity.
 
-**Điều kiện:** Phiên sạch, không có lựa chọn còn hiệu lực; đã nắm danh sách công cụ analytics/marketing cần chặn trước khi được phép.
+**Preconditions:** Clean session, no active choice; possess the list of analytics/marketing tools that must stay blocked until permitted.
 
-**Các bước:**
+**Steps:**
 
-1. Mở Network và Storage, ghi request từ thời điểm truy cập đầu tiên.
-2. Tải trang lần đầu, **chưa bấm** nút nào trên banner.
-3. Chờ ứng dụng đạt trạng thái khởi tạo theo tiêu chí xác định trước (ví dụ giao diện đã tải xong, các SDK có cơ hội khởi chạy); không chỉ dựa vào mốc `DOMContentLoaded` nếu có script tải trễ.
-4. Tương tác nhẹ với chức năng không đòi hỏi tracking tùy chọn: cuộn trang, mở menu, điều hướng nội bộ nếu phù hợp.
-5. Trong Network, lọc theo host của các vendor và đối chiếu **toàn bộ request quan sát được**, gồm request tài nguyên, beacon và chuyển hướng.
-6. Kiểm tra Cookies, Local Storage, IndexedDB và mọi cơ chế lưu ID tracking liên quan.
-7. Ghi kết luận theo từng mục đích: analytics, marketing, cá nhân hóa, nội dung bên thứ ba.
+1. Open Network and Storage, recording requests from the very first navigation.
+2. Load the page for the first time, **without clicking** any button on the banner.
+3. Wait for the app to reach initialization completion per predefined criteria (e.g., UI settled, SDKs had a chance to boot); do not rely solely on `DOMContentLoaded` if scripts lazy-load.
+4. Perform light interactions not requiring optional tracking: scroll, open menus, navigate internally if appropriate.
+5. In Network, filter by vendor hosts and review **every observed request**, including resource fetches, beacons, and redirects.
+6. Inspect Cookies, Local Storage, IndexedDB, and any related tracking ID stores.
+7. Record conclusions per purpose: analytics, marketing, personalization, third-party content.
 
-**Kết quả mong đợi:** Các hoạt động mà hệ thống xác định phải chờ lựa chọn sẽ không tạo việc thu thập/gửi/lưu dữ liệu trái với trạng thái hiện tại. Tài nguyên thiết yếu có thể vẫn tải nếu đáp ứng điều kiện áp dụng; đừng đánh đồng mọi request bên thứ ba với vi phạm.
+**Expected result:** Activities that must wait for choice do not collect/send/store data contrary to current state. Essential resources may still load if applicable conditions are met; do not equate every third-party request with a violation.
 
-Ví dụ log kiểm thử:
+Example test log:
 
 ~~~text
 Case: C-01, Fresh visit, no choice
@@ -120,26 +120,26 @@ Essential session cookie: present, documented as necessary
 Result: PASS within observed scope
 ~~~
 
-**Cần phân biệt:** “Không quan sát thấy request” là **kết quả trong điều kiện và cửa sổ kiểm thử**, không phải chứng nhận hệ thống tuyệt đối không theo dõi. Nếu SDK có cơ chế batch 30 giây hoặc chỉ gửi ở trang khác, cần mở rộng phạm vi thử.
+**Distinction to keep in mind:** "No requests observed" is **a finding within test conditions and window**, not an absolute certification of zero tracking. If an SDK batches every 30 seconds or fires only on another page, expand the test scope.
 
-## 7. Kịch bản 2: từ chối các mục đích tùy chọn
+## 7. Scenario 2: rejecting optional purposes
 
-Kiểm thử nút **“Từ chối”** phải xác nhận **hành vi sau lựa chọn**, không dừng ở việc thấy banner biến mất.
+Testing the **"Reject"** button must confirm **post-choice behavior**, not stop at seeing the banner disappear.
 
-1. Mở phiên sạch, để banner xuất hiện.
-2. Bấm “Từ chối” hoặc lựa chọn tương đương trong giao diện.
-3. Kiểm tra trạng thái consent được lưu theo thiết kế; tránh mở rộng nội dung token/trạng thái vào log thử nghiệm.
-4. Điều hướng qua các trang liên quan, thực hiện hành động có thể phát analytics như xem sản phẩm hoặc bắt đầu quy trình thanh toán bằng dữ liệu giả.
-5. Quan sát request gửi tới những vendor thuộc mục đích bị từ chối; kiểm tra việc ghi nhận định danh tùy chọn trong storage.
-6. Tải lại trang và mở tab mới trong cùng phiên thử; xác minh lựa chọn từ chối vẫn được áp dụng theo chính sách.
-7. Nếu người dùng đăng nhập, kiểm tra tác động khi chuyển trạng thái đăng nhập hoặc dùng nhiều thiết bị, theo đặc tả đồng bộ consent.
+1. Open a clean session so the banner appears.
+2. Click "Reject" or the equivalent UI option.
+3. Verify consent state is stored per design; avoid exposing token/state details in test logs.
+4. Navigate across relevant pages and perform actions that would trigger analytics—such as viewing products or starting checkout—with dummy data.
+5. Watch for requests to vendors of rejected purposes; check for optional identifier writes in storage.
+6. Reload the page and open a new tab in the same test session; verify rejection persists per policy.
+7. If the user logs in, test effects across login transitions or multiple devices per the consent-sync specification.
 
-**Kỳ vọng:** Người dùng vẫn sử dụng được chức năng thiết yếu; việc từ chối không vô tình bị diễn giải như chấp nhận. Nếu vẫn có request tới endpoint của vendor, cần điều tra **nội dung và mục đích xử lý**: có thể là tải tài nguyên cần thiết, gửi trạng thái đồng ý/từ chối theo cấu hình, hoặc hành vi tracking thực sự. Tên miền xuất hiện một mình chưa đủ để kết luận.
+**Expectation:** Users can still use essential functionality; rejection is never inadvertently interpreted as acceptance. If requests still go to a vendor endpoint, investigate **content and processing purpose**: it may be loading an essential asset, transmitting consent/rejection state per config, or actual tracking. A domain appearing alone is insufficient for a conclusion.
 
-### 7.1. Một lỗi triển khai phổ biến
+### 7.1. A common implementation bug
 
 ~~~js
-// Cách sai: luôn khởi tạo analytics, dù consent chưa được phép.
+// Wrong: always initializes analytics even before consent is granted.
 loadAnalyticsSdk();
 const consent = readConsent();
 if (consent.analytics) {
@@ -147,9 +147,9 @@ if (consent.analytics) {
 }
 ~~~
 
-SDK có thể đã ghi ID hoặc phát request ngay trong quá trình khởi tạo, trước khi điều kiện `consent.analytics` được kiểm tra.
+The SDK may already write IDs or fire requests during initialization, before `consent.analytics` is checked.
 
-Hướng thiết kế thường dễ kiểm soát hơn:
+An approach that is usually easier to control:
 
 ~~~js
 const consent = readConsent(); // "undecided", "granted", "denied"...
@@ -160,27 +160,27 @@ if (consent.analytics === "granted") {
 }
 ~~~
 
-Đây là **mẫu khái niệm**, không bao quát mọi giải pháp Consent Mode hoặc SDK có chế độ mặc định bị hạn chế. Nếu dựa vào chế độ hạn chế của vendor, phải đánh giá thực tế **payload, endpoint, lưu trữ, điều kiện pháp lý và tính năng được kích hoạt**, không mặc nhiên coi tên cấu hình là bảo đảm tuân thủ.
+This is a **conceptual pattern**, not covering every Consent Mode or SDK offering restricted default modes. If relying on a vendor's restricted mode, evaluate live **payloads, endpoints, storage, legal conditions, and active features**, rather than assuming a setting name guarantees compliance.
 
-## 8. Kịch bản 3: chấp nhận từng mục đích
+## 8. Scenario 3: accepting per purpose
 
-Một website có thể cho phép người dùng chấp nhận analytics nhưng từ chối quảng cáo. Phân nhóm sẽ vô nghĩa nếu backend hoặc tag manager kích hoạt mọi SDK khi nhận được bất kỳ trạng thái “cho phép” nào.
+A website may let users accept analytics while rejecting advertising. Categorization becomes meaningless if the backend or tag manager activates all SDKs upon seeing any "allowed" status.
 
-| Lựa chọn thử | Analytics | Marketing | Kỳ vọng kiểm thử |
+| Test choice | Analytics | Marketing | Test expectation |
 |---|---|---|---|
-| Chưa chọn | Chưa được phép | Chưa được phép | Hoạt động tùy chọn bị hạn chế theo chính sách đã xác định. |
-| Từ chối tất cả | Từ chối | Từ chối | Không khởi tạo hoặc sử dụng hoạt động tracking thuộc hai mục đích bị từ chối. |
-| Chỉ analytics | Đồng ý | Từ chối | Có thể gửi sự kiện analytics được phép; không gửi hoạt động marketing bị từ chối. |
-| Chỉ marketing | Từ chối | Đồng ý | Tùy thiết kế, chỉ hoạt động đúng mục đích đã được phép. |
-| Đồng ý tất cả | Đồng ý | Đồng ý | Có thể chạy các hoạt động đã công bố, trong phạm vi dữ liệu và thời gian được phép. |
+| Undecided | Not yet permitted | Not yet permitted | Optional activities restricted per defined policy. |
+| Reject all | Rejected | Rejected | Do not initialize or run tracking for either rejected purpose. |
+| Analytics only | Consented | Rejected | May send allowed analytics events; send no rejected marketing activity. |
+| Marketing only | Rejected | Consented | Depending on design, run only the permitted purpose. |
+| Accept all | Consented | Consented | May run disclosed activities within permitted data and duration bounds. |
 
-**Các bước:** Với mỗi tổ hợp, dùng một trạng thái xuất phát xác định; ghi request từ đầu, chọn đúng mục, tiếp tục thực hiện cùng tập thao tác. Đối chiếu kết quả với bản đồ mục đích–SDK–endpoint, không dựa vào một cookie duy nhất.
+**Steps:** For each combination, start from a defined baseline state; capture requests from the start, pick the exact option, and repeat the same set of interactions. Cross-check results against the purpose–SDK–endpoint map rather than relying on a single cookie.
 
-Đặc biệt chú ý **tag manager** và các vendor dùng chung SDK: một SDK hoặc tag có thể phục vụ nhiều mục đích, nhưng phần dữ liệu và cơ chế truyền phải được cấu hình theo lựa chọn thực tế.
+Pay close attention to **tag managers** and vendors sharing SDKs: a single SDK or tag may serve multiple purposes, so data fields and transmission must be configured per actual choice.
 
-### 8.1. Kiểm tra payload, không chỉ host
+### 8.1. Inspect payloads, not just hosts
 
-Request tới một host có thể gồm:
+A request to a host might contain:
 
 ~~~text
 POST /collect
@@ -193,110 +193,110 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là ví dụ hư cấu để đọc cấu trúc, không đại diện cho một vendor cụ thể. Khi phân tích, kiểm tra `client_id`, `user_id`, URL, referrer, IP (thường do máy chủ nhận được), thời điểm, thông tin thiết bị và dữ liệu tùy chọn. Không chia sẻ HAR hoặc bản chụp nguyên payload chứa dữ liệu thật ra ngoài môi trường thử nghiệm.
+This is a fictional structural example, not representing a specific vendor. When analyzing, check `client_id`, `user_id`, URL, referrer, IP (usually received by the server), timestamp, device info, and optional fields. Never share raw HAR files or full payload captures containing real data outside the test environment.
 
-## 9. Kịch bản 4: rút lại consent và thay đổi lựa chọn
+## 9. Scenario 4: withdrawing consent and changing choices
 
-Người dùng có thể đã đồng ý rồi đổi ý. Kiểm thử phải bao gồm **từ thời điểm rút lại trở đi** và cách xử lý dữ liệu đã thu thập.
+Users may consent and then change their mind. Testing must cover **from the moment of withdrawal onward** and how previously collected data is handled.
 
-### 9.1. Quy trình thực hành
+### 9.1. Practical workflow
 
-1. Khởi tạo phiên sạch; đồng ý analytics và xác nhận có hoạt động được phép.
-2. Mở phần **Cài đặt quyền riêng tư / Cookie settings** mà người dùng có thể tiếp cận theo thiết kế.
-3. Tắt analytics hoặc bấm “Rút lại đồng ý”; xác minh quyết định được ghi nhận.
-4. Phát sinh những thao tác mà trước đó tạo event: xem trang, tìm kiếm, thêm vào giỏ.
-5. Kiểm tra không còn phát sinh hoạt động analytics thuộc phạm vi bị rút lại sau thời điểm lựa chọn có hiệu lực.
-6. Xem xét cookie và storage liên quan: có được xóa, vô hiệu hóa hoặc xử lý theo cơ chế tương ứng không?
-7. Tải lại trang, mở tab mới và thử luồng điều hướng; xác minh lựa chọn tiếp tục được tôn trọng.
-8. Đối chiếu với backend và vendor: có quy trình xử lý dữ liệu đã thu thập trước khi rút lại theo nghĩa vụ áp dụng không?
+1. Start a clean session; consent to analytics and confirm permitted activity runs.
+2. Open **Privacy Settings / Cookie Settings** accessible to the user as designed.
+3. Disable analytics or click "Withdraw consent"; verify the decision is recorded.
+4. Perform actions that previously triggered events: view pages, search, add to cart.
+5. Verify no further analytics activity occurs within the withdrawn scope after the choice takes effect.
+6. Check related cookies and storage: are they deleted, disabled, or handled per the corresponding mechanism?
+7. Reload the page, open a new tab, and test navigation flows; verify the choice continues to be respected.
+8. Cross-check backend and vendors: is there a workflow handling data collected before withdrawal per applicable obligations?
 
-**Phân biệt hai vấn đề:** Chặn tracking trong tương lai **không đồng nghĩa** dữ liệu đã thu thập trước đó được xóa. Việc xóa, giữ lại, hạn chế xử lý hoặc ngoại lệ tùy vào quyền và nghĩa vụ áp dụng; cần có quy trình riêng thay vì chỉ gọi `document.cookie`.
+**Distinguish two issues:** Blocking future tracking **does not mean** previously collected data was deleted. Deletion, retention, processing restriction, or exemptions depend on applicable rights and obligations; a separate workflow is needed beyond calling `document.cookie`.
 
-### 9.2. Lỗi thường gặp khi rút lại
+### 9.2. Common bugs on withdrawal
 
-- Chỉ đổi giao diện toggle, nhưng SDK vẫn chạy trong bộ nhớ.
-- Tắt tag manager sau khi tag đã gửi dữ liệu; SDK còn hàng đợi sự kiện.
-- Xóa một cookie trong khi ID còn nằm ở Local Storage, IndexedDB hoặc storage phía vendor.
-- Khi tải lại trang, trạng thái mặc định tự chuyển từ “từ chối” sang “đồng ý”.
-- Luồng consent trên web và ứng dụng di động không nhất quán.
-- Sau rút lại, các sự kiện được lưu tạm từ trước lại bị gửi khi mạng hoạt động.
+- Toggling the UI only while the SDK keeps running in memory.
+- Disabling the tag manager after tags already dispatched; SDK retains an event queue.
+- Deleting one cookie while IDs remain in Local Storage, IndexedDB, or vendor storage.
+- On page reload, default state resets from "rejected" to "consented."
+- Inconsistent consent flows between web and mobile app.
+- After withdrawal, cached events from earlier get flushed once connectivity returns.
 
-Để kiểm tra lỗi cuối, thử điều kiện mạng offline/online, tab chạy nền và điều hướng lại nếu sản phẩm có cơ chế hàng đợi hoặc retry.
+To test the last bug, test offline/online transitions, background tabs, and re-navigation if the product uses queues or retries.
 
-## 10. Đọc Network: một request có ý nghĩa gì?
+## 10. Reading Network: what does a request mean?
 
-Một cách điều tra có hệ thống là xem **thời điểm, bên nhận, nguồn tạo, mục đích và nội dung truyền**.
+A systematic investigation examines **timing, recipient, initiator, purpose, and transmitted content**.
 
-### 10.1. Quy trình với một request đáng ngờ
+### 10.1. Workflow for a suspicious request
 
-1. Trong Network, chọn request và ghi **timestamp** so với thao tác consent.
-2. Xem **Request URL, method, status, initiator, redirect chain**. Chuỗi chuyển hướng có thể dẫn qua nhiều domain.
-3. Xem **Request Headers** (đặc biệt `Cookie`, `Referer`, các header do app thêm), **Query String Parameters** và **Request Payload**.
-4. Xem **Response Headers** (`Set-Cookie`, chính sách cache, redirect), khi trình duyệt cung cấp.
-5. Xem tab **Initiator** hoặc call stack nếu có, truy ngược tới script/tag khởi phát.
-6. Đối chiếu request với danh mục vendor và mục đích đã lập trước.
-7. Xác minh có request xảy ra trước banner, trước click, sau click, sau rút lại hay do timer chạy trễ.
-8. Nếu thiếu căn cứ, xem mã cấu hình tag manager hoặc log phía máy chủ được phân quyền để xác định hoạt động thực tế.
+1. In Network, select the request and note its **timestamp** relative to consent actions.
+2. Inspect **Request URL, method, status, initiator, redirect chain**. Redirect chains can hop across multiple domains.
+3. Inspect **Request Headers** (especially `Cookie`, `Referer`, app-added headers), **Query String Parameters**, and **Request Payload**.
+4. Inspect **Response Headers** (`Set-Cookie`, cache policies, redirects), where exposed by the browser.
+5. Check the **Initiator** tab or call stack if available, tracing back to the originating script/tag.
+6. Cross-reference the request against the pre-compiled vendor and purpose inventory.
+7. Verify whether the request fired before the banner, before a click, after a click, after withdrawal, or from a delayed timer.
+8. If evidence is inconclusive, inspect tag manager configs or authorized server-side logs to confirm actual behavior.
 
-Một request `200 OK` không chứng minh “consent hợp lệ”; một request bị `blocked` bởi trình duyệt cũng không chứng minh ứng dụng đã thực thi đúng lựa chọn của người dùng. Phải xét **vì sao** request có hoặc không xảy ra.
+A `200 OK` request does not prove "valid consent"; a request marked `blocked` by the browser also does not prove the app enforced user choice properly. Always check **why** a request did or did not occur.
 
-### 10.2. Các trường hợp quan sát dễ nhầm
+### 10.2. Easily misinterpreted observations
 
-| Điều quan sát | Không thể kết luận ngay | Cần kiểm tra thêm |
+| Observation | Cannot immediately conclude | Further checks needed |
 |---|---|---|
-| Không xuất hiện analytics cookie | Không có tracking. | Fetch/beacon, định danh trong storage khác, server-side forwarding. |
-| Có tải JavaScript của vendor | Dữ liệu cá nhân chắc chắn đã được gửi. | SDK khởi tạo hay chỉ tải code; request khác, cookie, payload. |
-| Có request tới host vendor | Hệ thống chắc chắn vi phạm consent. | Mục đích, payload, trạng thái, cơ sở xử lý và cấu hình vendor. |
-| Có cookie `HttpOnly` | Cookie luôn thiết yếu hoặc an toàn về consent. | Tác dụng thực tế, mục đích, thời điểm ghi, bên nhận. |
-| Không thấy request trên DevTools | Không có xử lý ở backend. | Proxy, tag server-side, collector và bản ghi nhận của nhà cung cấp. |
-| Không thấy banner trên phiên đang dùng | Trang không có cơ chế consent. | Consent đã lưu, vùng pháp lý, thử nghiệm A/B, thiết bị và cài đặt trình duyệt. |
+| No analytics cookie appears | Zero tracking. | Fetch/beacon, IDs in other storage, server-side forwarding. |
+| Vendor JavaScript loaded | Personal data was definitely sent. | Whether SDK initialized or merely loaded code; other requests, cookies, payloads. |
+| Request sent to vendor host | System definitely violated consent. | Purpose, payload, state, legal basis, and vendor configuration. |
+| `HttpOnly` cookie present | Cookie is always essential or consent-safe. | Actual effect, purpose, write timing, recipients. |
+| No requests visible in DevTools | Zero backend processing. | Proxies, server-side tags, collectors, and vendor ingestion records. |
+| No banner visible in current session | Site lacks a consent mechanism. | Saved consent, jurisdiction, A/B test, device, and browser settings. |
 
-## 11. Kiểm tra Cookies và các kho dữ liệu trình duyệt
+## 11. Inspecting Cookies and browser data stores
 
-### 11.1. Cookie
+### 11.1. Cookies
 
-Trong **Application/Storage → Cookies**, chú ý:
+In **Application/Storage → Cookies**, check:
 
-- **Name và Value:** Chỉ ghi giá trị giả hoặc đã giảm chi tiết trong bằng chứng kiểm thử.
-- **Domain và Path:** Cookie được gửi theo phạm vi nào, có bao phủ nhiều subdomain không?
-- **Expires / Max-Age:** Cookie phiên hay thời hạn dài; thời hạn có phù hợp mục đích đã công bố không?
-- **SameSite:** Cách browser hạn chế cookie trong một số bối cảnh cross-site.
-- **Secure:** Cookie chỉ được gửi qua kết nối HTTPS khi áp dụng thuộc tính này.
-- **HttpOnly:** Ngăn JavaScript trên trang đọc cookie bằng `document.cookie`; vẫn có thể gửi qua HTTP request phù hợp.
-- **Partitioned hoặc cơ chế phân vùng storage:** Có thể thay đổi cách cookie bên thứ ba hoạt động; phụ thuộc trình duyệt và hỗ trợ.
-- **Thời điểm tạo và cập nhật:** So với các thao tác đồng ý/từ chối/rút lại.
+- **Name and Value:** Record only dummy or redacted values in test evidence.
+- **Domain and Path:** What scope is the cookie sent to; does it span multiple subdomains?
+- **Expires / Max-Age:** Session cookie or long-lived; does duration match disclosed purpose?
+- **SameSite:** How the browser restricts cookies in certain cross-site contexts.
+- **Secure:** Cookie sent only over HTTPS connections when this attribute applies.
+- **HttpOnly:** Prevents page JavaScript from reading via `document.cookie`; can still be sent via matching HTTP requests.
+- **Partitioned or storage partitioning:** May change how third-party cookies behave; depends on browser and support.
+- **Creation and update timestamps:** Relative to accept/reject/withdraw actions.
 
-Các thuộc tính như `Secure`, `HttpOnly`, `SameSite` hỗ trợ bảo mật và kiểm soát trình duyệt, **không tự thay thế quyết định consent và mục đích sử dụng**.
+Attributes like `Secure`, `HttpOnly`, and `SameSite` support security and browser controls; **they do not replace consent and purpose decisions**.
 
-### 11.2. Local Storage, Session Storage và IndexedDB
+### 11.2. Local Storage, Session Storage, and IndexedDB
 
-Một số CMP và SDK lưu lựa chọn, ID hoặc dữ liệu chờ gửi tại đây. Tìm những key được mô tả trong tài liệu tích hợp, đồng thời xem các entry mới xuất hiện sau từng hành động. Không mặc định một key có tên “consent” cho thấy chính sách được thực thi đúng: giá trị có thể cũ, bị parser hiểu sai, hoặc không được tất cả SDK tôn trọng.
+Some CMPs and SDKs store preferences, IDs, or queued data here. Look for keys documented in integration guides, as well as new entries appearing after each action. Do not assume a key named "consent" proves policy enforcement: the value might be stale, misparsed, or ignored by some SDKs.
 
-### 11.3. Service Worker và cache
+### 11.3. Service Workers and caches
 
-Service Worker có thể can thiệp request và lưu dữ liệu ngoài luồng trang đơn giản. Khi quan sát không khớp với Network, kiểm tra worker đang kiểm soát trang hay không, cache và hàng đợi background sync nếu có. Cẩn thận: **bỏ qua hoặc tắt service worker** giúp cô lập nguyên nhân nhưng có thể làm khác hành vi thực tế; cần một lượt kiểm thử giữ nguyên cấu hình người dùng bình thường.
+Service Workers can intercept requests and store data outside simple page flows. When observations mismatch Network, check whether a worker controls the page, plus caches and background sync queues if any. Caution: **bypassing or disabling service workers** helps isolate causes, yet alters real behavior; run one test pass preserving normal user configuration.
 
-## 12. Kiểm thử nội dung nhúng và phía bên thứ ba
+## 12. Testing embedded content and third-party elements
 
-Video, bản đồ, mạng xã hội và widget chat có thể tạo request ngay khi iframe được tải, dù người dùng chưa tương tác với nội dung. Nếu thuộc tính dữ liệu hoặc hành vi yêu cầu lựa chọn trước, thiết kế có thể dùng **placeholder** và chỉ tạo iframe sau khi đủ điều kiện.
+Videos, maps, social widgets, and chat widgets can generate requests as soon as an iframe loads, even before the user interacts. If data properties or behavior require prior choice, the design can use a **placeholder** and create the iframe only once conditions are met.
 
-Ví dụ cấu trúc ý tưởng:
+Illustrative conceptual structure:
 
 ~~~text
-Trước lựa chọn:
-[Video chưa được tải] [Xem thông tin riêng tư] [Cho phép tải video]
+Before choice:
+[Video not yet loaded] [View privacy details] [Allow loading video]
 
-Sau khi người dùng chấp nhận phù hợp:
-[iframe video được tạo và tải]
+After user appropriately accepts:
+[Video iframe created and loaded]
 ~~~
 
-**Cần kiểm tra:** `iframe.src`, request khi render, cookie của domain bên thứ ba, chuyển hướng, chế độ nhúng “tăng cường quyền riêng tư” của nhà cung cấp, script tự động tạo iframe và hành vi khi người dùng thu hồi.
+**What to check:** `iframe.src`, requests on render, third-party domain cookies, redirects, vendor "privacy-enhanced" embed modes, scripts auto-creating iframes, and behavior when the user withdraws.
 
-Nếu một iframe cần thiết cho dịch vụ được người dùng chủ động yêu cầu, quyết định thiết kế có thể khác. Hãy phân tích **mục đích và điều kiện xử lý** thay vì áp dụng máy móc “không có bất kỳ request bên thứ ba nào”.
+If an iframe is essential for a service actively requested by the user, design decisions may differ. Analyze **purpose and processing conditions** rather than mechanically applying "zero third-party requests."
 
-## 13. Giới hạn của thử nghiệm chỉ ở phía trình duyệt
+## 13. Limitations of browser-only testing
 
-Một ứng dụng có thể gửi event tới **server của chính mình**, sau đó server mới chuyển dữ liệu tới nền tảng analytics hoặc quảng cáo. Khi đó, Network của người dùng chỉ thấy request first-party như:
+An application can send events to **its own server**, which then forwards data to analytics or ad platforms. In that case, the user's Network panel shows only a first-party request such as:
 
 ~~~text
 POST https://app.example.test/events
@@ -306,32 +306,32 @@ POST https://app.example.test/events
 }
 ~~~
 
-Đây là ví dụ giả định. Việc host là first-party **không chứng minh** dữ liệu không được chuyển đi. Để kiểm tra đầy đủ:
+This is a hypothetical example. A first-party host **does not prove** data is not forwarded onward. To verify fully:
 
-1. Xác định endpoint nhận sự kiện và mã xử lý phía máy chủ.
-2. Kiểm tra điều kiện consent được truyền, xác nhận và áp dụng tại server trước khi chuyển tiếp.
-3. Quan sát log hoặc bộ thu test có quyền, sử dụng event giả và không kèm dữ liệu người thật.
-4. Xác minh vendor nào nhận event trước/sau lựa chọn, dữ liệu nào được gửi, cơ chế retry/hàng đợi và thời điểm ngừng gửi sau thu hồi.
-5. Kiểm tra luồng gửi theo batch, job bất đồng bộ hoặc message queue, không chỉ request trực tiếp từ browser.
+1. Identify event-ingestion endpoints and server-side processing code.
+2. Check how consent conditions are passed, validated, and enforced on the server before forwarding.
+3. Inspect authorized logs or test collectors using dummy events and no real user data.
+4. Verify which vendors receive events before/after choices, what data is sent, retry/queue logic, and when sending stops after revocation.
+5. Check batch jobs, async jobs, or message queues, not only direct browser requests.
 
-**DevTools cung cấp chứng cứ mạnh về hành vi phía client, nhưng không đủ để kết luận toàn bộ hành vi tracking server-side.** Cần phối hợp chủ sở hữu backend, tag manager và bên quản lý vendor khi hệ thống dùng đo lường phía máy chủ.
+**DevTools provides strong evidence of client-side behavior, yet is insufficient to conclude on all server-side tracking.** Coordinate with backend owners, tag manager owners, and vendor admins when server-side measurement is used.
 
-## 14. Tự động hóa bằng Playwright
+## 14. Automating with Playwright
 
-Tự động hóa có ích cho **kiểm thử hồi quy**: khi sửa banner, thay SDK, thêm thẻ marketing hoặc đổi tag manager, có thể phát hiện việc gửi sự kiện trái trạng thái consent.
+Automation helps with **regression testing**: when editing banners, swapping SDKs, adding marketing tags, or changing tag managers, it catches events firing contrary to consent state.
 
-### 14.1. Nguyên tắc của một kiểm thử đáng tin cậy
+### 14.1. Principles for a reliable test
 
-- Tạo **browser context mới** cho từng kịch bản; trạng thái tài khoản trên server cũng phải được đặt lại trong môi trường thử khi cần.
-- Gắn listener **trước khi điều hướng** để quan sát request từ giây đầu tiên.
-- Kiểm tra **host, loại request và payload** theo danh sách đã duyệt; không chỉ tìm chuỗi `analytics` trong URL.
-- Đồng bộ hóa bằng tín hiệu **ứng dụng và SDK đã hoàn tất khởi tạo**; nếu chỉ kiểm tra ngay sau nút click, các request gửi trễ có thể bị bỏ sót.
-- Thử tiếp qua điều hướng, tương tác và tải lại; kết hợp kiểm tra cookie/storage và trạng thái phía server.
-- Không coi một kiểm thử front-end duy nhất là chứng nhận quyền riêng tư toàn hệ thống.
+- Create a **fresh browser context** for each scenario; server-side account state in the test environment must also reset when needed.
+- Attach listeners **before navigating** so requests from the very first millisecond are captured.
+- Check **host, request type, and payload** against an approved list; do not just search for the string `analytics` in URLs.
+- Synchronize on a signal that **the app and SDKs have finished initializing**; checking immediately after a click risks missing delayed requests.
+- Continue testing across navigations, interactions, and reloads; combine with cookie/storage and server-side checks.
+- Never treat a single front-end test as system-wide privacy certification.
 
-### 14.2. Ví dụ: từ chối analytics/marketing không gửi request
+### 14.2. Example: rejecting analytics/marketing sends no requests
 
-Đoạn mã sau là **mẫu Playwright TypeScript**, dùng domain và selector hư cấu. Để chạy, hệ thống thử nghiệm cần cung cấp nút và `data-testid` tương ứng. Danh sách host cần được thay bằng inventory vendor thực tế; chính sách sản phẩm xác định yêu cầu nào thực sự phải bị ngăn.
+The snippet below is a **Playwright TypeScript template**, using fictional domains and selectors. To run it, the test system must expose matching buttons and `data-testid` attributes. Replace the host list with your actual vendor inventory; product policy determines which requests must actually be blocked.
 
 ~~~ts
 import { test, expect } from "@playwright/test";
@@ -341,7 +341,7 @@ const optionalHosts = new Set([
   "ads.vendor.example",
 ]);
 
-test("không gửi tracking tùy chọn khi chưa consent và sau từ chối", async ({
+test("does not send optional tracking before consent and after rejection", async ({
   browser,
 }) => {
   const context = await browser.newContext({
@@ -350,7 +350,7 @@ test("không gửi tracking tùy chọn khi chưa consent và sau từ chối", 
 
   const observedOptionalRequests: string[] = [];
 
-  // Bắt sự kiện trước khi page.goto để không bỏ lỡ request đầu tiên.
+  // Attach listener before page.goto so the first request is never missed.
   context.on("request", (request) => {
     const url = new URL(request.url());
     if (optionalHosts.has(url.hostname)) {
@@ -361,20 +361,20 @@ test("không gửi tracking tùy chọn khi chưa consent và sau từ chối", 
   const page = await context.newPage();
   await page.goto("http://localhost:3000");
 
-  // Marker do ứng dụng kiểm thử cung cấp: tất cả nhánh khởi tạo
-  // cần kiểm tra đã hoàn thành, kể cả lazy-load chính.
+  // Marker provided by test app: all initialization branches
+  // under test have completed, including main lazy-loads.
   await expect(page.getByTestId("telemetry-boot-complete")).toBeVisible();
-  await expect(page.getByRole("dialog", { name: /cookie|quyền riêng tư/i }))
+  await expect(page.getByRole("dialog", { name: /cookie|privacy/i }))
     .toBeVisible();
 
   expect(observedOptionalRequests).toEqual([]);
 
-  await page.getByRole("button", { name: /từ chối tùy chọn/i }).click();
+  await page.getByRole("button", { name: /reject optional/i }).click();
   await expect(page.getByTestId("consent-saved")).toBeVisible();
 
-  // Tạo hành động có khả năng phát sự kiện; chờ các tác vụ thử nghiệm
-  // kết thúc theo tín hiệu của ứng dụng, không chỉ chờ một khoảng tùy ý.
-  await page.getByRole("link", { name: /sản phẩm/i }).click();
+  // Trigger an action likely to emit events; wait for test tasks
+  // to settle via app signals rather than arbitrary fixed sleeps.
+  await page.getByRole("link", { name: /products/i }).click();
   await expect(page.getByTestId("telemetry-boot-complete")).toBeVisible();
   expect(observedOptionalRequests).toEqual([]);
 
@@ -382,154 +382,154 @@ test("không gửi tracking tùy chọn khi chưa consent và sau từ chối", 
 });
 ~~~
 
-**Giới hạn của mẫu:** Đây là khung minh họa, chưa bao phủ việc ghi localStorage/IndexedDB, request cùng domain first-party, beacon trễ, nội dung request, chuyển hướng qua vendor, sự kiện gửi từ backend hay mọi hành vi của service worker. `telemetry-boot-complete` phải là marker đáng tin cậy do ứng dụng cung cấp trong môi trường thử nghiệm; một marker hiện quá sớm làm test qua sai. Không dùng host ví dụ này làm dữ liệu sản xuất.
+**Template limitations:** This is an illustrative skeleton, not yet covering `localStorage`/IndexedDB writes, same-domain first-party requests, delayed beacons, request contents, vendor redirects, backend-emitted events, or all service worker behavior. `telemetry-boot-complete` must be a reliable marker provided by the app in test environments; a marker appearing too early causes false passes. Do not use these example hosts as production data.
 
-### 14.3. Mở rộng ma trận tự động
+### 14.3. Expanding the automation matrix
 
-Một bộ test thực tế nên có:
+A practical test suite should cover:
 
-| Test ID | Trạng thái | Thao tác | Điều cần khẳng định |
+| Test ID | State | Action | What to assert |
 |---|---|---|---|
-| C-01 | Fresh / chưa chọn | Mở trang và tương tác cơ bản | Không có hoạt động tracking tùy chọn trái chính sách. |
-| C-02 | Từ chối tất cả | Điều hướng, tải lại | Không gửi event thuộc mục đích từ chối; chức năng thiết yếu vẫn hoạt động. |
-| C-03 | Chỉ analytics | Tạo sự kiện trang | Analytics được phép; marketing không được phép. |
-| C-04 | Chỉ marketing | Tạo sự kiện trang | Hoạt động đúng với mục đích đã được chấp nhận. |
-| C-05 | Chấp nhận tất cả | Tạo hành động hợp lệ | Sự kiện theo thiết kế; không gửi trường ngoài mục đích. |
-| C-06 | Đã chấp nhận rồi rút lại | Phát sinh sự kiện mới, tải lại | Không tiếp tục gửi hoạt động đã bị thu hồi. |
-| C-07 | Trạng thái đã lưu | Mở tab mới / đăng nhập / chuyển trang | Áp dụng lựa chọn theo đặc tả. |
-| C-08 | Cookie hoặc storage hỏng/hết hạn | Tải trang | Không tự mặc định đồng ý do lỗi parse. |
-| C-09 | Mạng lỗi / offline / retry | Kết nối lại sau từ chối | Không “xả hàng đợi” sự kiện đã không còn được phép. |
-| C-10 | Nội dung nhúng / iframe | Chưa cho phép và sau cho phép | Chỉ tải, truyền, lưu dữ liệu theo điều kiện áp dụng. |
+| C-01 | Fresh / undecided | Open page and basic interactions | No optional tracking violating policy. |
+| C-02 | Reject all | Navigate, reload | No events for rejected purposes; essential features work. |
+| C-03 | Analytics only | Trigger page events | Analytics allowed; marketing disallowed. |
+| C-04 | Marketing only | Trigger page events | Operates strictly per accepted purpose. |
+| C-05 | Accept all | Trigger valid actions | Events match design; no out-of-purpose fields sent. |
+| C-06 | Accepted then withdrawn | Trigger new events, reload | Revoked activities stop transmitting. |
+| C-07 | Saved state | Open new tab / log in / switch pages | Choice applied per specification. |
+| C-08 | Corrupted/expired consent cookie or storage | Load page | Never defaults to consent due to parse error. |
+| C-09 | Network error / offline / retry | Reconnect after rejection | Does not "flush queue" of no-longer-permitted events. |
+| C-10 | Embedded content / iframe | Before permission and after permission | Loads, transmits, and stores data only per applicable conditions. |
 
-### 14.4. Kết hợp kiểm thử thủ công và tự động
+### 14.4. Combining manual and automated testing
 
-Test tự động tốt để phát hiện **thay đổi bất ngờ**; kiểm thử thủ công bằng DevTools giúp hiểu nguyên nhân, request ngoài inventory và tác động của cấu hình trình duyệt. Nên chạy trên ít nhất một cấu hình Chromium và, khi sản phẩm yêu cầu, trên các trình duyệt/thiết bị chính của người dùng. Nhớ kiểm thử **cả trường hợp bị chặn bởi trình duyệt và trường hợp không bị chặn** để phân biệt quyền riêng tư do ứng dụng thực thi với hành vi mặc định của browser.
+Automated tests excel at catching **unexpected changes**; manual testing in DevTools helps uncover root causes, requests outside the inventory, and browser-setting effects. Run on at least one Chromium configuration and, when product requirements call for it, on major user browsers/devices. Remember to test **both with browser blocking enabled and disabled** to distinguish app-enforced privacy from default browser behavior.
 
-## 15. Trường hợp đặc biệt và bẫy kiểm thử
+## 15. Edge cases and testing pitfalls
 
-### 15.1. Banner phụ thuộc khu vực địa lý
+### 15.1. Geo-dependent banners
 
-Có hệ thống hiển thị khác nhau theo khu vực hoặc cơ sở xử lý. Hãy ghi rõ khu vực giả lập, IP thử nghiệm, cấu hình server, ngôn ngữ và phiên bản banner. Không suy luận từ việc banner không hiện ở một IP rằng hệ thống không thu thập dữ liệu.
+Some systems display differently by region or legal basis. Record the simulated region, test IP, server configuration, language, and banner version. Do not infer from a banner not appearing on one IP that the system collects zero data.
 
-### 15.2. Global Privacy Control (GPC) và tín hiệu trình duyệt khác
+### 15.2. Global Privacy Control (GPC) and other browser signals
 
-Một số trình duyệt hoặc extension phát tín hiệu thể hiện lựa chọn quyền riêng tư như **Global Privacy Control**. Việc phải phản hồi ra sao phụ thuộc luật áp dụng và cấu hình sản phẩm. Nếu hệ thống tuyên bố hỗ trợ, kiểm tra request header/tín hiệu theo tài liệu, trạng thái lựa chọn trên giao diện và thực thi ở client/server. Không mặc nhiên coi GPC là thay thế phổ quát cho mọi hình thức đồng ý.
+Some browsers or extensions send privacy preference signals like **Global Privacy Control**. How a system must respond depends on applicable law and product configuration. If the system claims support, verify request headers/signals against docs, UI choice state, and client/server enforcement. Do not assume GPC universally replaces all forms of consent.
 
-### 15.3. Consent có thời hạn và phiên bản
+### 15.3. Consent expiration and versioning
 
-Khi mục đích xử lý, danh sách vendor hoặc chính sách thay đổi, có thể cần cập nhật trạng thái hoặc yêu cầu lựa chọn mới theo quy định áp dụng. Kiểm thử các bản ghi consent đã hết hạn, schema thay đổi và giá trị không parse được. **Lỗi định dạng** không được khiến hệ thống tự nới quyền xử lý tùy chọn.
+When processing purposes, vendor lists, or policies change, state updates or new choices may be needed under applicable rules. Test expired consent records, changed schemas, and unparseable values. **Format errors** must never cause the system to relax optional processing permissions.
 
-### 15.4. CMP và tag manager tải theo thứ tự bất đồng bộ
+### 15.4. Asynchronous CMP and tag manager loading order
 
-Nếu SDK chạy trước khi CMP trả trạng thái, có thể có request ngoài mong đợi trong vài mili giây đầu. Capture phải bắt đầu trước `goto`, đồng thời thử mạng nhanh/chậm, cache nóng/lạnh và độ trễ tải script khác nhau để phát hiện race condition.
+If an SDK runs before the CMP returns state, unintended requests can fire in the first few milliseconds. Start capturing before `goto`, and test fast/slow networks, warm/cold caches, and varying script load latencies to uncover race conditions.
 
-### 15.5. Trình duyệt chủ động chặn third-party cookie
+### 15.5. Browsers actively blocking third-party cookies
 
-Nếu Chrome/Firefox/Safari hoặc extension đã chặn một loại cookie, việc cookie không được ghi **không chứng minh** hệ thống đã chặn SDK khi không có consent. Có thể request vẫn gửi metadata, hoặc browser bảo vệ người dùng thay ứng dụng. Ghi rõ trạng thái bảo vệ tracking, phân vùng cookie và các hạn chế hiện hành trong môi trường thử nghiệm.
+If Chrome/Firefox/Safari or an extension already blocks a cookie class, a cookie not being written **does not prove** the system blocked the SDK without consent. Requests might still send metadata, or the browser protected the user instead of the app. Document tracking protection settings, cookie partitioning, and active restrictions in the test environment.
 
-### 15.6. Event được gửi từ backend hoặc qua server-side tag manager
+### 15.6. Events sent from backend or server-side tag manager
 
-Trong trường hợp đó, không thể kết luận chỉ bằng `Application → Cookies`. Cần kiểm thử luồng truyền consent state, điều kiện forward ở backend và dữ liệu nhận tại điểm đích bằng môi trường được kiểm soát.
+In that case, `Application → Cookies` alone is inconclusive. Test consent-state propagation, backend forwarding conditions, and data received at the destination in a controlled environment.
 
-## 16. Ghi nhận bằng chứng mà không tạo thêm rủi ro quyền riêng tư
+## 16. Recording evidence without creating new privacy risks
 
-Một bài kiểm thử consent thường tạo HAR, screenshot, video hoặc trace DevTools. Chính **bằng chứng kiểm thử** có thể chứa cookie phiên, email, ID thiết bị, URL chứa token và payload tracking.
+Consent testing often produces HAR files, screenshots, videos, or DevTools traces. **Test evidence itself** can contain session cookies, emails, device IDs, token-bearing URLs, and tracking payloads.
 
-Mẫu hồ sơ tối thiểu:
+Minimal record template:
 
 ~~~text
 Test ID: C-03
-Build: staging-2026.11.x (minh họa)
-Browser/version: ghi cụ thể
-Mode: profile thử nghiệm sạch, extension: không
-Region/config: cấu hình kiểm thử đã chọn
-Account: tài khoản giả, không ghi token
+Build: staging-2026.11.x (illustrative)
+Browser/version: specify exact
+Mode: clean test profile, extensions: none
+Region/config: selected test configuration
+Account: dummy account, do not log tokens
 Initial consent: undecided
 Action: consent analytics=true, marketing=false
-Observed analytics endpoint: [host đã duyệt]
+Observed analytics endpoint: [approved host]
 Observed marketing endpoint: none within covered window
-Storage: chỉ các key đã xác nhận được phép
+Storage: only confirmed permitted keys
 Backend forwarding: verified / not verified / not applicable
 Result: PASS / FAIL / NEEDS INVESTIGATION
-Evidence: HAR đã loại dữ liệu nhạy cảm, ảnh chụp đã giảm chi tiết
+Evidence: sanitized HAR, redacted/minimal screenshots
 Owner / timestamp / ticket: ...
 ~~~
 
-**Bảo vệ bằng chứng:** Tránh tải HAR gốc hoặc video chứa PII lên nơi chia sẻ rộng. Chỉ lưu thông tin đủ để tái lập, áp dụng quyền truy cập, thời hạn lưu và quy trình xóa thích hợp. Khi kiểm thử bên thứ ba, dùng tài khoản/văn bản/địa chỉ giả và endpoint sandbox nếu có; không gửi dữ liệu khách hàng thật để “xem pixel có chạy không”.
+**Protecting evidence:** Avoid uploading raw HARs or PII-containing videos to broad shared spaces. Store only enough detail to reproduce, enforce access controls, retention periods, and appropriate deletion workflows. When testing third parties, use dummy accounts/text/addresses and sandbox endpoints if available; never send real customer data just to "see if the pixel fires."
 
-## 17. Quy trình điều tra khi phát hiện một request đáng ngờ
+## 17. Investigation workflow when a suspicious request is found
 
-Ví dụ, trong trạng thái “Từ chối marketing”, Network vẫn ghi nhận một request sau khi tải trang.
+For example, in the "Reject marketing" state, Network still captures a request after page load.
 
-1. **Xác nhận thời điểm:** Request xảy ra trước lựa chọn, sau từ chối hay từ cache/bản ghi của lần thử cũ?
-2. **Xác định bên nhận:** Kiểm tra host, chuỗi redirect và quan hệ với vendor nào.
-3. **Phân tích nội dung:** Có mang ID, URL trang, event, dữ liệu tài khoản, referrer, thông tin thiết bị hoặc cookie không?
-4. **Truy nguồn:** Initiator là script/tag nào, được kích hoạt bởi mục đích nào, chạy trước hay sau khi CMP trả trạng thái?
-5. **Phân biệt cấu hình:** Vendor có chế độ hạn chế nào? Có bằng chứng từ tài liệu cấu hình và payload thực tế hay chỉ dựa vào tên mode?
-6. **Kiểm tra backend:** Có forwarding hoặc hàng đợi tiếp tục gửi sự kiện không? Đối chiếu theo dữ liệu thử nghiệm giả.
-7. **Sửa tận nguồn:** Điều chỉnh điều kiện khởi tạo tag, consent propagation, trigger hoặc cơ chế xóa/hủy hàng đợi; cập nhật inventory và test hồi quy.
-8. **Đánh giá tác động:** Nếu đã xảy ra thu thập trái chính sách, báo cho người phụ trách quyền riêng tư/an ninh theo quy trình của tổ chức để xác định phạm vi và xử lý cần thiết.
+1. **Confirm timing:** Did the request happen before choice, after rejection, or from an older cache/record?
+2. **Identify recipient:** Inspect host, redirect chain, and vendor relationship.
+3. **Analyze content:** Does it carry IDs, page URL, events, account data, referrer, device info, or cookies?
+4. **Trace origin:** Which script/tag was the initiator, which purpose triggered it, and did it run before or after the CMP returned state?
+5. **Check configuration modes:** What restricted modes does the vendor have? Is there evidence from config docs and live payloads rather than trusting a mode name?
+6. **Check backend:** Is forwarding or a queue continuing to send events? Cross-check using dummy test data.
+7. **Fix at the root:** Adjust tag init conditions, consent propagation, triggers, or queue clearing/cancellation; update inventory and regression tests.
+8. **Assess impact:** If unauthorized collection occurred, notify privacy/security leads per organizational procedure to scope and remediate.
 
-**Không nên “sửa” bằng cách chỉ ẩn request khỏi màn hình kiểm thử.** Lỗi cần được xử lý tại luồng phát sinh hoặc tại điểm chuyển tiếp dữ liệu.
+**Do not "fix" by merely hiding the request from the test view.** Bugs must be fixed at the emission flow or data forwarding point.
 
-## 18. Tình huống thực hành: kiểm thử trang thương mại điện tử
+## 18. Practical case study: testing an e-commerce site
 
-Một cửa hàng trực tuyến giả định có CMP với ba nhóm:
+A hypothetical online store has a CMP with three categories:
 
-- **Thiết yếu:** đăng nhập, giỏ hàng và phiên giao dịch.
-- **Analytics:** đo lượt xem và tương tác với danh sách sản phẩm.
-- **Marketing:** đo quảng cáo và hành vi remarketing.
+- **Essential:** login, shopping cart, and transaction sessions.
+- **Analytics:** measuring views and interactions with product listings.
+- **Marketing:** measuring ads and remarketing behavior.
 
-**Yêu cầu:** Người dùng vào trang sản phẩm lần đầu, không chọn consent; sau đó chỉ chấp nhận analytics. Cuối cùng, người dùng đổi ý và từ chối tất cả nhóm tùy chọn.
+**Requirement:** A user visits a product page for the first time without choosing consent; then accepts analytics only. Finally, the user changes their mind and rejects all optional categories.
 
-### Bước 1: Trước lựa chọn
+### Step 1: Before choosing
 
-Kiểm tra request danh mục, tài nguyên giao diện và cookie phiên cần thiết. Các tag marketing/analytics thuộc loại cần chờ đồng ý không được thu thập/gửi/lưu trái với chính sách. Lưu capture Network bắt đầu từ điều hướng đầu tiên.
+Inspect catalog requests, UI assets, and essential session cookies. Marketing/analytics tags that must wait for consent must not collect/send/store contrary to policy. Save the Network capture starting from the initial navigation.
 
-### Bước 2: Chỉ bật analytics
+### Step 2: Enable analytics only
 
-Bật analytics trong cài đặt. Mở sản phẩm và chuyển sang sản phẩm khác. Đối chiếu request với inventory: sự kiện analytics được phép xuất hiện, nhưng quảng cáo/remarketing không được tự bật. Kiểm tra `client_id`, `user_id`, URL và các field được gửi có cần thiết không.
+Enable analytics in settings. Open a product and switch to another product. Match requests against the inventory: permitted analytics events appear, while advertising/remarketing does not auto-enable. Verify whether `client_id`, `user_id`, URLs, and transmitted fields are necessary.
 
-### Bước 3: Rút lại
+### Step 3: Withdraw
 
-Tắt analytics. Tiếp tục điều hướng sản phẩm; kiểm tra không còn phát sinh hoạt động đã bị thu hồi, kể cả request gửi muộn sau khi offline/online hoặc sau khi reload. Kiểm tra dữ liệu đã lưu và quy trình backend/vendor theo thiết kế.
+Disable analytics. Continue browsing products; confirm revoked activity stops firing, including delayed requests after offline/online or reload. Verify stored data and backend/vendor workflows per design.
 
-### Bước 4: Báo cáo
+### Step 4: Report
 
-Ghi PASS/FAIL theo từng mục đích và từng trạng thái. Nếu phát hiện lỗi, đính kèm request mẫu đã loại dữ liệu nhạy cảm, timestamp, initiator, trạng thái consent, phiên bản build, mức độ ảnh hưởng và bước tái lập. Tạo test tự động để tránh lỗi quay lại khi thêm chiến dịch mới.
+Record PASS/FAIL per purpose and state. For failures, attach sanitized sample requests, timestamps, initiators, consent state, build version, impact severity, and reproduction steps. Add automated tests so bugs do not recur when adding new campaigns.
 
-## 19. Checklist kiểm thử trước khi phát hành
+## 19. Pre-release testing checklist
 
-- [ ] Có inventory cookie, SDK, pixel, iframe, storage, endpoint và mục đích của từng hoạt động.
-- [ ] Đã xác định trạng thái consent dự kiến cho từng khu vực và ngữ cảnh sản phẩm cần kiểm tra.
-- [ ] Capture bắt đầu trước khi tải trang trên một phiên trình duyệt sạch.
-- [ ] Đã kiểm tra trạng thái **chưa chọn** và **từ chối**, bao gồm tương tác/tải lại.
-- [ ] Đã kiểm tra đồng ý theo từng mục đích, không chỉ nút “Chấp nhận tất cả”.
-- [ ] Đã kiểm tra **thay đổi và rút lại** lựa chọn, bao gồm event trễ và retry khi liên quan.
-- [ ] Đã kiểm tra Network `Fetch/XHR`, image/pixel, beacon, script, iframe và redirect.
-- [ ] Đã kiểm tra Cookies, Local/Session Storage, IndexedDB và service worker nếu liên quan.
-- [ ] Đã xem **payload/initiator**, không kết luận chỉ từ tên cookie hoặc host.
-- [ ] Đã kiểm tra sự khác biệt do extension, cấu hình chặn tracking và cache.
-- [ ] Đã kiểm tra luồng server-side forwarding bằng dữ liệu thử nghiệm khi có.
-- [ ] Đã kiểm tra chế độ hết hạn, cookie consent lỗi, đổi tài khoản, đổi tab/trình duyệt theo phạm vi sản phẩm.
-- [ ] Đã kiểm thử chức năng thiết yếu vẫn chạy khi người dùng từ chối tùy chọn.
-- [ ] Đã có bằng chứng và báo cáo giảm thiểu dữ liệu, phân quyền và giới hạn lưu giữ.
-- [ ] Đã chuyển lỗi thành test hồi quy và cập nhật inventory khi thêm vendor/SDK mới.
+- [ ] Inventory exists covering cookies, SDKs, pixels, iframes, storage, endpoints, and each activity's purpose.
+- [ ] Expected consent states defined per region and product context under test.
+- [ ] Capture begins before page load on a clean browser session.
+- [ ] Tested **undecided** and **rejected** states, including interactions/reloads.
+- [ ] Tested per-purpose consent, not only the "Accept all" button.
+- [ ] Tested **changing and withdrawing** choices, including delayed events and retries where applicable.
+- [ ] Checked Network `Fetch/XHR`, image/pixel, beacon, script, iframe, and redirects.
+- [ ] Checked Cookies, Local/Session Storage, IndexedDB, and service workers where relevant.
+- [ ] Inspected **payload/initiator**, without concluding solely from cookie names or hosts.
+- [ ] Checked differences caused by extensions, tracking-blocking settings, and caches.
+- [ ] Verified server-side forwarding flows with test data where present.
+- [ ] Tested expiration modes, corrupted consent cookies, account switches, and cross-tab/cross-browser behavior per product scope.
+- [ ] Verified essential functionality still runs when users reject optional purposes.
+- [ ] Documented evidence and reports minimizing sensitive data, enforcing authorization and retention limits.
+- [ ] Converted bugs into regression tests and updated inventory when adding new vendors/SDKs.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-**Kiểm thử consent không phải kiểm tra xem banner có xuất hiện hay cookie có biến mất.** Cần đối chiếu lựa chọn của người dùng với những gì trình duyệt và hệ thống thực sự **lưu, đọc, gửi và tiếp tục xử lý**. DevTools giúp quan sát Network và Storage theo từng thời điểm; Playwright giúp kiểm tra hồi quy ở nhiều trạng thái; kiểm tra backend/vendor bổ sung phần mà trình duyệt không nhìn thấy.
+**Consent testing is not checking whether a banner appears or whether cookies disappear.** Compare user choices against what the browser and system actually **store, read, send, and continue processing**. DevTools reveals Network and Storage state at each moment; Playwright guards regressions across states; backend/vendor verification covers what the browser cannot see.
 
-Nguyên tắc xuyên suốt là Privacy by Design: xác định mục đích trước, chỉ thu thập dữ liệu cần thiết, kiểm soát theo lựa chọn phù hợp, minh bạch với người dùng, tôn trọng thay đổi và rút lại, bảo vệ dữ liệu được chia sẻ và có quy trình lưu giữ/xóa theo nghĩa vụ áp dụng.
+The overarching principle is Privacy by Design: specify purpose first, collect only necessary data, gate by appropriate choice, be transparent with users, respect changes and withdrawals, protect shared data, and maintain retention/deletion processes per applicable obligations.
 
-### Tài liệu tham khảo và thực hành thêm
+### References and further practice
 
-- **Chrome DevTools — Network panel:** quan sát request, initiator, response, payload, timing và xuất HAR. https://developer.chrome.com/docs/devtools/network/
-- **Chrome DevTools — Application panel:** xem và quản lý cookie, storage, cache, service worker. https://developer.chrome.com/docs/devtools/application/
-- **MDN — HTTP cookies:** khái niệm cookie và các thuộc tính `SameSite`, `Secure`, `HttpOnly`. https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies
-- **MDN — Web Storage API:** cách hoạt động của localStorage và sessionStorage. https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API
-- **Playwright — Network:** quan sát request và response trong bài kiểm thử. https://playwright.dev/docs/network
-- **Playwright — Browser contexts:** tạo môi trường trình duyệt độc lập cho từng kịch bản. https://playwright.dev/docs/browser-contexts
-- **Global Privacy Control — trang dự án:** thông tin về tín hiệu lựa chọn quyền riêng tư. https://globalprivacycontrol.org/
+- **Chrome DevTools — Network panel:** inspecting requests, initiators, responses, payloads, timing, and exporting HARs. https://developer.chrome.com/docs/devtools/network/
+- **Chrome DevTools — Application panel:** viewing and managing cookies, storage, caches, and service workers. https://developer.chrome.com/docs/devtools/application/
+- **MDN — HTTP cookies:** cookie concepts and `SameSite`, `Secure`, `HttpOnly` attributes. https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies
+- **MDN — Web Storage API:** how `localStorage` and `sessionStorage` work. https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API
+- **Playwright — Network:** observing requests and responses in tests. https://playwright.dev/docs/network
+- **Playwright — Browser contexts:** creating isolated browser environments per scenario. https://playwright.dev/docs/browser-contexts
+- **Global Privacy Control — project site:** information on the privacy preference signal. https://globalprivacycontrol.org/
 
-Các tài liệu trên hướng dẫn kỹ thuật hoặc mô tả cơ chế liên quan. Kết luận tuân thủ cần dựa vào mục đích xử lý, chính sách triển khai, quy định hiện hành của khu vực áp dụng và kết quả đánh giá thực tế.
+These resources provide technical guidance or describe related mechanisms. Compliance conclusions must rest on processing purposes, deployment policies, current laws of the applicable jurisdiction, and actual assessment results.

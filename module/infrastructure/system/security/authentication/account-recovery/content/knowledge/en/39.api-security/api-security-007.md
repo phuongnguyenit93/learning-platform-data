@@ -1,235 +1,235 @@
-# Recovery API compatibility: Tương thích khi tiến hóa API khôi phục tài khoản
+# Recovery API compatibility
 
-API khôi phục tài khoản thường phục vụ nhiều thế hệ client cùng lúc: website vừa cập nhật, ứng dụng mobile chưa được nâng cấp và tích hợp của đối tác có lịch phát hành riêng. Khi bổ sung phương thức xác minh, thay định dạng token hoặc điều chỉnh hành trình khôi phục, một thay đổi nhỏ ở API có thể khiến người dùng mất đường lấy lại tài khoản.
+Account recovery APIs often serve multiple generations of clients at the same time: newly updated websites, un-upgraded mobile apps, and partner integrations with independent release schedules. When adding verification methods, changing token formats, or adjusting the recovery journey, a small API change can leave users unable to regain access to their accounts.
 
-Tuy nhiên, duy trì tương thích không có nghĩa tiếp tục cho phép một cách khôi phục đã không còn đủ an toàn. Thiết kế cần giữ ổn định hợp đồng có thể hỗ trợ, đồng thời bảo đảm client cũ không trở thành đường vòng để bỏ qua chính sách bảo mật hiện hành.
+However, maintaining compatibility does not mean continuing to permit a recovery method that is no longer sufficiently secure. The design must keep supportable contracts stable while ensuring legacy clients do not become a bypass around current security policies.
 
-Bài học này trình bày cách quản lý hợp đồng, phiên bản, token và quá trình chuyển đổi của API khôi phục mật khẩu, MFA, passkey và thiết bị xác thực.
+This lesson covers how to manage contracts, versions, tokens, and transitions for APIs recovering passwords, MFA, passkeys, and authenticator devices.
 
-## 1. Tương thích có nhiều lớp
+## 1. Compatibility has multiple layers
 
-Một client gửi được request tới máy chủ mới chưa chắc đã tương thích đầy đủ.
+A client that can send a request to a new server is not necessarily fully compatible.
 
-| Lớp tương thích | Điều cần giữ | Ví dụ thay đổi có thể gây lỗi |
+| Compatibility layer | What must be preserved | Example change that can break |
 | --- | --- | --- |
-| Thư viện hoặc mã nguồn | Client vẫn dùng được SDK theo hợp đồng đã công bố | Đổi tên hàm hoặc kiểu tham số |
-| Truyền dữ liệu | Request và response vẫn được giải mã đúng | Đổi một field từ chuỗi sang object |
-| Ngữ nghĩa | Client vẫn hiểu đúng kết quả và hành động tiếp theo | Dùng cùng trạng thái thành công cho cả “đã tiếp nhận” và “đã khôi phục” |
-| Quy trình | Các bước cũ còn có đường tiếp tục hợp lệ | Thêm bước xác minh nhưng client không biết cách hiển thị |
-| Ràng buộc bảo mật | Mọi phiên bản đều tuân thủ quyền và trạng thái cần thiết | V1 bỏ qua bằng chứng bổ sung mà V2 yêu cầu |
+| Library or source | Clients still compile/work with the SDK per published contract | Renaming a function or parameter type |
+| Wire format | Requests and responses decode properly | Changing a field from string to object |
+| Semantics | Clients still understand outcomes and next actions correctly | Using the same success state for both “accepted” and “recovered” |
+| Workflow | Legacy flows still have a valid continuation path | Adding a verification step the client cannot display |
+| Security invariants | Every version enforces required permissions and states | V1 skipping extra evidence required by V2 |
 
-Google AIP-180 phân biệt source, wire và semantic compatibility. Có thể dùng cách phân loại đó để phân tích API khôi phục, nhưng đây là hướng dẫn của hệ sinh thái Google, không phải yêu cầu bắt buộc cho mọi API. Xem [AIP-180: Backwards compatibility](https://google.aip.dev/180).
+Google AIP-180 distinguishes source, wire, and semantic compatibility. That taxonomy can be used to analyze recovery APIs, though it is guidance from the Google ecosystem rather than a mandatory requirement for all APIs. See [AIP-180: Backwards compatibility](https://google.aip.dev/180).
 
-Hai lỗi đối lập cần tránh:
+Two opposite mistakes to avoid:
 
-- Chỉ quan tâm JSON còn đọc được, trong khi client hiểu sai quyền hoặc trạng thái.
-- Giữ mọi hành vi cũ bằng cách cho phép người gọi chọn một phiên bản có yêu cầu xác minh yếu hơn.
+- Caring only that JSON remains readable while clients misinterpret permissions or states.
+- Preserving all old behaviors by letting callers choose a version with weaker verification requirements.
 
-Một thiết kế có thể cần từ chối an toàn trên client quá cũ và hướng dẫn người dùng chuyển sang một hành trình được hỗ trợ. Điều đó cần được nhìn nhận là thay đổi ảnh hưởng người dùng, không được che giấu bằng phản hồi thành công giả.
+A design may need to reject overly old clients safely and direct users to a supported journey. That must be treated as a user-impacting change, never masked with fake success responses.
 
-## 2. Xác định các ràng buộc không được nới theo phiên bản
+## 2. Identify constraints that must not be relaxed per version
 
-Trước khi thiết kế V2, cần xác định những điều phải luôn đúng ở cả V1 và V2.
+Before designing V2, identify what must always hold true across both V1 and V2.
 
-| Ràng buộc | Hệ quả đối với tương thích |
+| Constraint | Implication for compatibility |
 | --- | --- |
-| Chưa đủ bằng chứng thì chưa được thay đổi tài khoản | Adapter cho client cũ không được tự coi bước mới là đã hoàn tất |
-| Quyền gắn với đúng tài khoản, mục đích và giao dịch | Không lấy accountId từ body để ghi đè đích đã xác minh |
-| Token hoặc quyền dùng một lần không được phát lại | Đổi phiên bản endpoint không tạo một lần sử dụng mới |
-| Hết hạn và thu hồi có hiệu lực ở mọi đường vào | Không để V1 tiếp tục nhận token mà V2 đã từ chối |
-| Phản hồi công khai hạn chế dò tài khoản | Bản cũ cũng không trả chi tiết tài khoản chỉ để giữ giao diện cũ |
-| Chính sách MFA và passkey không bị bỏ qua | Client thiếu khả năng phải chuyển luồng hoặc dừng an toàn |
-| Phiên khôi phục có phạm vi giới hạn | Không cấp phiên đăng nhập toàn quyền chỉ vì client cũ mong chờ |
+| Do not modify accounts without sufficient evidence | Adapters for old clients must not treat a new step as already completed |
+| Permissions bind to exact account, purpose, and transaction | Do not take `accountId` from the body to override the verified target |
+| Single-use tokens or grants must not be replayed | Changing endpoint versions does not create a fresh use |
+| Expiration and revocation apply at every ingress | Do not let V1 accept a token that V2 already rejected |
+| Public responses limit account enumeration | Legacy versions must not leak account details just to preserve old UIs |
+| MFA and passkey policies are not bypassed | Clients lacking capability must switch flows or stop safely |
+| Recovery sessions have restricted scope | Do not issue a full login session just because an old client expects one |
 
-Các nguyên tắc như phản hồi nhất quán, token có thời hạn và dùng một lần cũng được nêu trong [OWASP: Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). Khi áp dụng cho MFA hoặc passkey, hệ thống còn cần chính sách xác minh phù hợp với thao tác đó.
+Principles such as consistent responses and time-limited, single-use tokens are also noted in [OWASP: Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). When applied to MFA or passkeys, the system also needs verification policies tailored to that operation.
 
-Một phiên bản API cũ là một dạng hợp đồng giao tiếp được hỗ trợ, không phải một chính sách bảo mật do người gọi tùy chọn.
+An older API version is a supported communication contract, not a caller-selectable security policy.
 
-## 3. Phân loại thay đổi trước khi sửa hợp đồng
+## 3. Classify changes before modifying the contract
 
-### Thay đổi có thể tương thích
+### Potentially compatible changes
 
-Bổ sung một field response không bắt buộc có thể tương thích nếu client được thiết kế và tài liệu cho phép bỏ qua field chưa biết.
+Adding an optional response field can be compatible if clients are designed and documented to ignore unknown fields.
 
-Ví dụ response ban đầu:
+Example initial response:
 
 ~~~json
 {
-  "requestId": "REQUEST_ID_MINH_HOA",
+  "requestId": "EXAMPLE_REQUEST_ID",
   "state": "PROOF_PENDING"
 }
 ~~~
 
-Response bổ sung:
+Extended response:
 
 ~~~json
 {
-  "requestId": "REQUEST_ID_MINH_HOA",
+  "requestId": "EXAMPLE_REQUEST_ID",
   "state": "PROOF_PENDING",
   "helpUrl": "https://accounts.example.com/recovery/help"
 }
 ~~~
 
-Không thể kết luận thay đổi luôn an toàn chỉ vì field mới là tùy chọn. Một SDK dùng bộ giải mã quá chặt vẫn có thể lỗi; một client khác có thể tự điều hướng tới helpUrl mà không áp dụng quy tắc đích đến. Cần biết hợp đồng và cách tiêu thụ thực tế.
+A change cannot be assumed safe merely because a new field is optional. An SDK using an overly strict deserializer can still fail; another client might automatically navigate to `helpUrl` without applying destination rules. Understand the contract and actual consumption patterns.
 
-Những thay đổi khác thường cần xem xét gồm thêm endpoint mới, bổ sung thông tin không nhạy cảm và mở rộng tài liệu. Việc thêm dữ liệu vẫn không được làm lộ trạng thái tài khoản cho người chưa có quyền biết.
+Other changes often worth evaluating include adding new endpoints, appending non-sensitive metadata, and expanding documentation. Adding data must still never disclose account status to callers unauthorized to know.
 
-### Thay đổi thường gây phá vỡ
+### Commonly breaking changes
 
-| Thay đổi | Vấn đề có thể xuất hiện |
+| Change | Potential issue |
 | --- | --- |
-| Đổi tên recoveryToken thành credential | Client cũ tiếp tục gửi field cũ |
-| Đổi expiresIn từ giây sang mili giây | Client tính sai thời hạn |
-| Thêm field request bắt buộc | Client cũ không gửi được dữ liệu cần thiết |
-| Đổi 200 hoàn tất thành 202 đang xử lý | Client có thể hiển thị đã khôi phục khi việc chưa xong |
-| Thêm trạng thái WAITING_REVIEW | Client không biết nên chờ, dừng hay tiếp tục |
-| Thay định dạng token nhưng giữ bộ phân tích cũ | Client cắt ngắn hoặc kiểm tra định dạng sai |
-| Yêu cầu bước xác minh bổ sung | Client cũ không có giao diện hoặc cơ chế để hoàn tất |
+| Renaming `recoveryToken` to `credential` | Old clients keep sending the old field |
+| Changing `expiresIn` from seconds to milliseconds | Clients miscalculate deadlines |
+| Adding a required request field | Old clients cannot send the needed data |
+| Changing 200 completed to 202 processing | Clients may display “recovered” before work finishes |
+| Adding a `WAITING_REVIEW` state | Clients do not know whether to wait, stop, or continue |
+| Changing token format while keeping old validators | Clients truncate or misvalidate format |
+| Requiring an extra verification step | Old clients lack UI or mechanism to complete it |
 
-Đặc biệt, mở rộng một enum không luôn là thay đổi tương thích. Client cũ có thể dùng nhánh mặc định sai hoặc không giải mã được giá trị mới.
+In particular, extending an enum is not always compatible. Old clients may hit an incorrect default branch or fail to decode the new value.
 
-Các trạng thái không nhận diện được phải dẫn đến hành vi thận trọng: chưa cho phép thao tác nhạy cảm và cung cấp đường tiếp tục phù hợp. Không ánh xạ mọi trạng thái lạ thành SUCCESS.
+Unrecognized states must lead to cautious behavior: disallow sensitive operations and provide an appropriate continuation path. Never map arbitrary unknown states to `SUCCESS`.
 
-### Không “bù” field bảo mật bằng giá trị mặc định dễ dãi
+### Do not “pad” security fields with permissive defaults
 
-Giả sử V2 yêu cầu xác minh bổ sung trước khi thay MFA. Không thể làm V1 tương thích bằng quy tắc:
+Suppose V2 requires additional verification before replacing MFA. V1 cannot be made compatible with a rule such as:
 
 ~~~text
-Nếu client không gửi additionalProof:
+If client does not send additionalProof:
     additionalProofPassed = true
 ~~~
 
-Máy chủ cần xác định bằng chứng đã được kiểm tra từ trạng thái tin cậy của giao dịch. Thiếu dữ liệu cần thiết thì hành trình chưa đủ điều kiện, dù client thuộc phiên bản nào.
+The server must determine verified evidence from the transaction's trusted state. When required evidence is absent, the journey is not yet eligible, regardless of client version.
 
-## 4. Dùng adapter để giữ hình dạng cũ, dùng chung lõi nghiệp vụ
+## 4. Use adapters to keep old shapes while sharing the business core
 
-Một lựa chọn kiến trúc là tách bộ chuyển đổi hợp đồng khỏi logic khôi phục.
+One architectural option is separating contract adapters from recovery logic.
 
 ~~~mermaid
 flowchart LR
-    C1[Client V1] --> A1[Adapter hợp đồng V1]
-    C2[Client V2] --> A2[Adapter hợp đồng V2]
-    A1 --> S[Dịch vụ khôi phục dùng chung]
+    C1[Client V1] --> A1[V1 Contract Adapter]
+    C2[Client V2] --> A2[V2 Contract Adapter]
+    A1 --> S[Shared Recovery Service]
     A2 --> S
-    S --> P[Chính sách xác minh và cấp quyền]
-    S --> T[Kho giao dịch và trạng thái token]
-    S --> R[Thu hồi phiên và thông báo]
+    S --> P[Verification and Authorization Policy]
+    S --> T[Transaction and Token State Store]
+    S --> R[Session Revocation and Notifications]
 ~~~
 
-Adapter có nhiệm vụ:
+An adapter is responsible for:
 
-- Kiểm tra request theo đúng schema của phiên bản.
-- Chuyển tên field và cấu trúc sang lệnh nghiệp vụ nội bộ.
-- Ánh xạ kết quả sang response cũ khi ý nghĩa vẫn chính xác.
-- Từ chối hoặc hướng dẫn chuyển luồng khi hợp đồng cũ không biểu diễn được yêu cầu mới.
+- Validating requests against the version's exact schema.
+- Translating field names and structures into internal business commands.
+- Mapping outcomes back to the legacy response when semantics remain accurate.
+- Rejecting or guiding a flow switch when the legacy contract cannot express the new requirement.
 
-Adapter không có nhiệm vụ tạo ra bằng chứng xác minh, mở rộng quyền hoặc tự khôi phục một token đã hết hiệu lực.
+An adapter is not responsible for fabricating verification evidence, expanding permissions, or reviving an expired token.
 
-### Ví dụ chuyển đổi request
+### Request translation example
 
-V1 nhận:
+V1 accepts:
 
 ~~~json
 {
-  "token": "RECOVERY_CREDENTIAL_MINH_HOA",
-  "password": "MAT_KHAU_MOI_MINH_HOA"
+  "token": "EXAMPLE_RECOVERY_CREDENTIAL",
+  "password": "EXAMPLE_NEW_PASSWORD"
 }
 ~~~
 
-V2 nhận:
+V2 accepts:
 
 ~~~json
 {
-  "recoveryCredential": "RECOVERY_CREDENTIAL_MINH_HOA",
-  "newPassword": "MAT_KHAU_MOI_MINH_HOA"
+  "recoveryCredential": "EXAMPLE_RECOVERY_CREDENTIAL",
+  "newPassword": "EXAMPLE_NEW_PASSWORD"
 }
 ~~~
 
-Cả hai có thể được chuyển thành một lệnh nội bộ:
+Both can be translated into a single internal command:
 
 ~~~text
 CompletePasswordRecovery(
-    credential = credential lấy từ field được quy định,
-    newPassword = mật khẩu nhận nguyên vẹn
+    credential = credential taken from the specified field,
+    newPassword = password received verbatim
 )
 ~~~
 
-Dịch vụ chung xác thực credential, tìm giao dịch, kiểm tra mục đích, quyền, thời hạn và trạng thái dùng một lần. Adapter chỉ đổi cách diễn đạt.
+The shared service authenticates the credential, locates the transaction, and checks purpose, permissions, expiration, and single-use state. The adapter only changes phrasing.
 
-Không trim, đổi chữ hoa thường hoặc tự chuẩn hóa mật khẩu trong quá trình chuyển đổi. Nếu hệ thống có quy tắc xử lý mật khẩu, đó phải là một phần chính sách rõ ràng và nhất quán với đăng nhập.
+Do not trim, change case, or auto-normalize passwords during translation. If the system has password handling rules, they must be an explicit part of policy consistent with sign-in.
 
-### Không nhận mọi dạng field bằng một bộ giải mã mơ hồ
+### Do not accept every field variant with an ambiguous parser
 
-Nếu một endpoint đồng thời nhận token và recoveryCredential, cần quy tắc rõ cho trường hợp cả hai cùng xuất hiện. Có thể từ chối tổ hợp không hợp lệ thay vì chọn ngẫu nhiên hoặc tùy thứ tự giải mã.
+If an endpoint accepts both `token` and `recoveryCredential`, define clear rules for when both appear together. Reject invalid combinations rather than choosing randomly or by parser order.
 
-Chính sách với field không biết trong command nên được xác định riêng. Việc client được phép bỏ qua field response mới không có nghĩa máy chủ phải chấp nhận mọi field request, nhất là các field có vẻ điều khiển quyền như verified hoặc skipMfa.
+Policies for unknown fields in commands should be defined separately. Allowing clients to ignore new response fields does not mean the server must accept arbitrary request fields, especially fields that appear to control permissions such as `verified` or `skipMfa`.
 
-## 5. Tách phiên bản API, phiên bản token và chính sách xác minh
+## 5. Separate API version, token version, and verification policy
 
-Ba loại phiên bản này có mục đích khác nhau:
+These three version dimensions serve different purposes:
 
-| Loại phiên bản | Kiểm soát điều gì? | Nguồn quyết định |
+| Version type | What does it control? | Source of truth |
 | --- | --- | --- |
-| Phiên bản API | Hình dạng request, response và quy trình giao tiếp | Hợp đồng endpoint hoặc cơ chế thương lượng đã công bố |
-| Phiên bản token | Cách xác thực và diễn giải credential được hỗ trợ | Bộ xác thực tin cậy và metadata phát hành |
-| Phiên bản chính sách | Điều kiện bằng chứng, quyền và xử lý rủi ro | Máy chủ và cấu hình chính sách được quản lý |
+| API version | Request/response shapes and interaction flow | Endpoint contract or published negotiation mechanism |
+| Token version | How supported credentials are validated and interpreted | Trusted verifier and issuance metadata |
+| Policy version | Evidence requirements, permissions, and risk handling | Server and managed policy configuration |
 
-Một request tới /v1 không làm token được dùng lại, không đổi mục đích của token và không tự đưa chính sách xác minh về thời điểm V1 được phát hành.
+A request to `/v1` does not make a token reusable, does not alter the token's purpose, and does not revert verification policy to when V1 was released.
 
-### Dùng một nguồn chuẩn cho trạng thái giao dịch
+### Use a single source of truth for transaction state
 
-Nếu cùng một credential được hỗ trợ qua cả hai adapter, việc tiêu thụ phải đi vào cùng trạng thái nghiệp vụ:
+If the same credential is supported across both adapters, consumption must update the same business state:
 
 ~~~text
 POST /v1/recovery/password
     credential = C
-    -> giao dịch T hoàn tất, C bị tiêu thụ
+    -> transaction T completes, C is consumed
 
 POST /v2/recovery/password
     credential = C
-    -> không được thay đổi tài khoản lần thứ hai
+    -> must not modify the account a second time
 ~~~
 
-Không lưu cờ used riêng theo phiên bản endpoint. Tương tự, giới hạn số lần thử bằng chứng phải xét phạm vi tài khoản, giao dịch hoặc các chiều rủi ro cần thiết; đổi đường dẫn API không được cấp lại một ngân sách thử độc lập ngoài thiết kế.
+Do not store separate `used` flags per endpoint version. Likewise, evidence attempt limits must consider account, transaction, or required risk scopes; changing the API path must not grant an unintended independent attempt budget.
 
-### Chuyển đổi định dạng credential
+### Transitioning credential formats
 
-Nếu V2 dùng định dạng mới, máy chủ cần quy định rõ:
+If V2 introduces a new format, the server must explicitly define:
 
-1. Credential cũ còn được chấp nhận trong điều kiện và thời hạn nào.
-2. Endpoint nào được nhận loại credential nào.
-3. Cách phát hiện loại token mà không tin một field tự khai báo của client.
-4. Cách thu hồi hoặc tiêu thụ có hiệu lực trên mọi bộ xác thực liên quan.
-5. Hành vi khi gặp phiên bản token không được hỗ trợ.
+1. Under what conditions and deadlines legacy credentials remain accepted.
+2. Which endpoints may accept which credential types.
+3. How token types are detected without trusting a client-asserted field.
+4. How revocation or consumption takes effect across all relevant verifiers.
+5. Behavior when encountering an unsupported token version.
 
-Không thử lần lượt nhiều bộ xác thực cho tới khi một bộ dễ dãi chấp nhận. Mỗi loại credential cần quy tắc nhận diện và xác thực đủ rõ để tránh nhầm token đăng nhập với token khôi phục.
+Do not try multiple verifiers sequentially until a permissive one accepts. Each credential type needs clear identification and validation rules to avoid confusing login tokens with recovery tokens.
 
-Nếu có cơ chế đổi credential cũ sang mới, việc đổi phải kiểm tra quyền hiện có và trạng thái giao dịch. Không kéo dài thời hạn, khôi phục lượt sử dụng hoặc cấp thêm scope chỉ vì credential được đóng gói lại.
+If a mechanism converts legacy credentials to new ones, the exchange must verify current permissions and transaction state. Never extend expiration, restore uses, or add scopes merely because a credential was repackaged.
 
-### Giao dịch đang dở khi chính sách đổi
+### In-flight transactions when policy changes
 
-Một bản ghi policyVersion có thể giúp truy vết quyết định trước đó, nhưng không bắt buộc máy chủ phải tiếp tục thực hiện một chính sách đã bị thu hồi vì rủi ro.
+A `policyVersion` record can help audit prior decisions, but does not obligate the server to keep executing a policy that was revoked due to risk.
 
-Thiết kế cần nói rõ khi nào giao dịch đang dở được tiếp tục, khi nào phải bổ sung bằng chứng và khi nào phải bắt đầu lại. Không để lựa chọn này trở thành hành vi ngầm phụ thuộc vào endpoint mà client gọi sau cùng.
+The design must state when an in-flight transaction can proceed, when additional evidence is required, and when it must restart. Do not let this choice become implicit behavior depending on which endpoint the client calls last.
 
-## 6. Versioning và thương lượng khả năng
+## 6. Versioning and capability negotiation
 
-Một cách versioning dễ quan sát là đặt major version vào đường dẫn:
+An observable versioning approach places the major version in the path:
 
 ~~~text
 POST /v1/recovery/requests
 POST /v2/recovery/requests
 ~~~
 
-Google AIP-185 dùng major version cho API của Google và mô tả việc có khoảng chuyển tiếp giữa các phiên bản. Đây là một nguồn tham khảo cho cách tổ chức hợp đồng, không bắt buộc mọi hệ thống phải chọn cùng chiến lược. Xem [AIP-185: API Versioning](https://google.aip.dev/185).
+Google AIP-185 uses major versions for Google APIs and describes transition windows between versions. This is a reference for organizing contracts, not a requirement that every system adopt the same strategy. See [AIP-185: API Versioning](https://google.aip.dev/185).
 
-Có thể chọn versioning bằng media type hoặc một cơ chế khác, nhưng cần công bố rõ và tránh để version bị suy đoán từ nhiều tín hiệu mâu thuẫn.
+Versioning via media types or another mechanism can be chosen, provided it is clearly published and avoids guessing versions from conflicting signals.
 
-Nếu dùng media type, Content-Type mô tả nội dung request, còn Accept biểu đạt dạng response client có thể nhận. Khi không hỗ trợ, các mã như 415 hoặc 406 có ý nghĩa tương ứng trong HTTP; không âm thầm giải mã theo một schema khác rồi thực hiện thay đổi tài khoản. Xem [RFC 9110: HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html).
+When using media types, `Content-Type` describes the request payload while `Accept` expresses response formats the client can receive. When unsupported, codes such as `415` or `406` carry specific HTTP semantics; never silently decode under a different schema and then modify the account. See [RFC 9110: HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html).
 
-### Khả năng client là thông tin giao tiếp, không phải bằng chứng
+### Client capabilities are communication metadata, not evidence
 
-Client có thể khai báo rằng nó hỗ trợ một số hành động:
+A client may declare that it supports certain actions:
 
 ~~~json
 {
@@ -240,23 +240,23 @@ Client có thể khai báo rằng nó hỗ trợ một số hành động:
 }
 ~~~
 
-Máy chủ có thể dùng thông tin đó để chọn cách trình bày hoặc đường tiếp tục. Nó không được dùng khai báo này để kết luận người dùng đã xác minh hoặc giảm yêu cầu bảo mật.
+The server may use that information to choose presentation or a continuation path. It must never use this declaration to conclude the user is verified or to lower security requirements.
 
-Ví dụ, client không hỗ trợ bước bổ sung có thể được hướng tới trang khôi phục do hệ thống quản lý. Việc chuyển giao phải bảo vệ quyền giao dịch, dùng đích đã xác định và không phát tán credential dài hạn qua URL.
+For example, a client that cannot handle an extra step can be directed to a system-hosted recovery page. The handoff must protect transaction authority, use an established destination, and avoid leaking long-lived credentials in URLs.
 
-Một User-Agent hoặc số phiên bản ứng dụng không phải bằng chứng rằng người gọi đang dùng phần mềm đáng tin. Kẻ tấn công có thể tự gửi các giá trị này.
+A `User-Agent` or app version number is not proof that the caller is running trusted software. Attackers can supply these values themselves.
 
-### Không tự động fallback sau mọi lỗi
+### Do not automatically fall back after arbitrary errors
 
-Client không nên hiểu 401, 403 hoặc 429 là tín hiệu thử lại cùng thao tác trên V1. Các lỗi xác thực, cấp quyền và hạn chế lạm dụng không phải lời mời tìm endpoint có chính sách yếu hơn.
+Clients must not interpret `401`, `403`, or `429` as signals to retry the same operation on V1. Authentication, authorization, and anti-abuse errors are not invitations to seek an endpoint with weaker policy.
 
-Nếu hệ thống hỗ trợ một đường chuyển phiên bản hợp lệ, điều kiện chuyển phải được xác định trong hợp đồng và vẫn đi qua cùng kiểm soát nghiệp vụ.
+If the system supports a valid version-switching path, transition conditions must be defined in the contract and still pass through the same business controls.
 
-## 7. Thay đổi trạng thái và xử lý retry
+## 7. State changes and retry handling
 
-Một thay đổi từ khôi phục đồng bộ sang xử lý bất đồng bộ có thể ảnh hưởng trực tiếp đến ngữ nghĩa.
+Changing from synchronous recovery to asynchronous processing directly affects semantics.
 
-V1 có thể trả:
+V1 might return:
 
 ~~~json
 {
@@ -264,7 +264,7 @@ V1 có thể trả:
 }
 ~~~
 
-Trong khi V2 có thể cần:
+While V2 might need:
 
 ~~~json
 {
@@ -273,36 +273,36 @@ Trong khi V2 có thể cần:
 }
 ~~~
 
-Không thể ánh xạ PENDING thành COMPLETED chỉ để client cũ không lỗi. Nếu V1 không có cách biểu diễn trạng thái chờ, cần thiết kế phản hồi an toàn hoặc chuyển người dùng sang hành trình phù hợp; không tuyên bố đã khôi phục.
+`PENDING` must never be mapped to `COMPLETED` merely so legacy clients do not error. If V1 has no way to represent a waiting state, design a safe response or move the user to an appropriate journey; never claim recovery succeeded.
 
-Các mã lỗi nghiệp vụ ổn định nên tách khỏi câu chữ hiển thị. Client không nên phân tích chuỗi thông báo để quyết định đã đủ quyền thay MFA hay chưa.
+Stable business error codes should be decoupled from display text. Clients should not parse message strings to decide whether they hold sufficient authority to replace MFA.
 
-### Retry qua nhiều phiên bản
+### Retries across multiple versions
 
-Kết nối có thể bị ngắt sau khi máy chủ đã đổi mật khẩu. Client thử lại qua endpoint khác vẫn phải chịu ràng buộc dùng một lần của cùng giao dịch.
+A connection can drop after the server has already changed the password. A client retrying via another endpoint must still face the single-use constraint of the same transaction.
 
-Nếu có idempotency key, phạm vi của nó cần gắn với chủ thể hoặc quyền đã xác thực, giao dịch và thao tác nghiệp vụ. Đừng để chỉ việc đổi /v1 thành /v2 làm mất khả năng nhận diện cùng một lần hoàn tất.
+If an idempotency key is present, its scope should bind to the authenticated principal or authorization, transaction, and business operation. Do not let merely switching `/v1` to `/v2` lose recognition of the same completion attempt.
 
-Việc so sánh payload cho idempotency phải dựa trên ý nghĩa đã được giải mã hợp lệ. Không được “chuẩn hóa” làm thay đổi mật khẩu hoặc bằng chứng mà người dùng gửi.
+Payload comparison for idempotency must compare validly decoded semantics. Do not “normalize” in ways that alter passwords or evidence submitted by the user.
 
-Cũng không trả lại credential đã dùng trong một response được lưu để phục vụ retry. Kết quả được cung cấp lại chỉ nên chứa dữ liệu tối thiểu mà người gọi vẫn có quyền nhận.
+Nor should consumed credentials be returned inside a stored response for retry serving. Re-served results should contain only minimal data the caller is still authorized to receive.
 
-## 8. Ngừng hỗ trợ phiên bản cũ một cách rõ ràng
+## 8. Retiring older versions explicitly
 
-Một kế hoạch chuyển đổi cần xác định:
+A transition plan must identify:
 
-- Những client và đối tác còn sử dụng hợp đồng cũ.
-- Chức năng nào còn tương thích được bằng adapter.
-- Thay đổi nào yêu cầu cập nhật client hoặc chuyển sang giao diện khác.
-- Cách xử lý giao dịch và credential đang còn hiệu lực.
-- Mốc ngừng nhận yêu cầu mới và cách kết thúc hành trình đang dở.
-- Kênh thông báo và tài liệu chuyển đổi.
+- Which clients and partners still use the legacy contract.
+- Which features remain compatible via adapters.
+- Which changes require client updates or switching to another interface.
+- How active transactions and valid credentials are handled.
+- Cutoff dates for accepting new requests and how in-flight journeys conclude.
+- Communication channels and migration documentation.
 
-Có thể dùng Deprecation để báo tài nguyên đã hoặc sẽ bị đánh dấu ngừng khuyến nghị sử dụng, đồng thời liên kết tới hướng dẫn. RFC 9745 quy định giá trị ngày theo Structured Fields. Xem [RFC 9745: Deprecation](https://www.rfc-editor.org/rfc/rfc9745.html).
+`Deprecation` can indicate that a resource is or will be marked discouraged, while linking to guidance. RFC 9745 specifies Structured Fields date values. See [RFC 9745: Deprecation](https://www.rfc-editor.org/rfc/rfc9745.html).
 
-Sunset biểu đạt thời điểm tài nguyên dự kiến không còn đáp ứng như trước; nó có mục đích khác với thông báo deprecation. Xem [RFC 8594: Sunset](https://www.rfc-editor.org/rfc/rfc8594.html).
+`Sunset` expresses when a resource is expected to stop responding as before; it serves a different purpose than a deprecation notice. See [RFC 8594: Sunset](https://www.rfc-editor.org/rfc/rfc8594.html).
 
-Ví dụ header với các mốc hoàn toàn minh họa:
+Header example with purely illustrative dates:
 
 ~~~http
 Deprecation: @1893456000
@@ -311,23 +311,22 @@ Link: <https://developer.example.com/recovery/migrate-v2>; rel="deprecation"; ty
 Cache-Control: no-store
 ~~~
 
-Trong ví dụ, Deprecation tương ứng ngày 01/01/2030 UTC, còn Sunset là ngày 01/07/2030 UTC. Khi dùng cả hai, mốc Sunset không được sớm hơn mốc Deprecation theo RFC 9745.
+In the example, `Deprecation` corresponds to 2030-01-01 UTC and `Sunset` to 2030-07-01 UTC. When using both, `Sunset` must not be earlier than `Deprecation` per RFC 9745.
 
-Header là tín hiệu cho client và nhà phát triển, không phải bảo đảm mọi ứng dụng cũ sẽ đọc nó. Cần có cách truyền thông phù hợp với các bên sử dụng thực tế.
+Headers are signals to clients and developers, not a guarantee that every legacy app reads them. Appropriate outreach to actual consumers is required.
 
-Sau khi ngừng hỗ trợ, phản hồi của endpoint cũ phải nhất quán và không làm lộ tài khoản tồn tại hay không. Không chuyển tiếp bí mật tới một đích mới tùy ý, và không giữ một endpoint bỏ qua xác minh chỉ để “client cũ vẫn chạy”.
+After retirement, legacy endpoint responses must be consistent and must not reveal whether accounts exist. Do not forward secrets to an arbitrary new destination, and do not keep an endpoint that skips verification just so “old clients still run.”
 
-## 9. Triển khai chuyển tiếp và rollback không làm sống lại quyền
+## 9. Rolling out transitions and rollbacks without reviving authority
 
-Trong giai đoạn chuyển đổi, adapter V1 và V2 có thể chạy song song trên cùng lõi nghiệp vụ. Cần quản lý tương thích giữa các phiên bản máy chủ nữa, vì một đợt triển khai có thể tạm thời chứa cả node cũ lẫn node mới.
+During transition, V1 and V2 adapters can run side by side over the same business core. Compatibility across server versions must also be managed, as a deployment may temporarily contain both old and new nodes.
 
-Một hướng tổ chức là mở rộng cấu trúc lưu trữ để cả hai thế hệ máy chủ cùng đọc được, chuyển dần cách sử dụng, rồi mới loại cấu trúc cũ khi không còn bên phụ thuộc. Với dữ liệu xác minh và quyền, mọi quy tắc mặc định trong quá trình chuyển đổi cần được xác định rõ.
+One approach is expanding storage structures so both server generations can read them, gradually migrating usage, and removing old structures only once no dependents remain. For verification and authorization data, all default rules during transition must be explicitly defined.
 
-Rollback phần mềm không được đồng nghĩa rollback trạng thái bảo mật. Không phục hồi snapshot khiến token đã dùng trở lại chưa dùng, không xóa dấu thu hồi và không giảm số lần thử đã ghi nhận.
+Software rollback must never mean rolling back security state. Do not restore snapshots that turn consumed tokens back into unused ones, erase revocation markers, or reduce recorded attempt counts.
 
-Nếu máy chủ cũ không hiểu trạng thái bảo mật mới, việc đưa nó trở lại phục vụ giao dịch đó có thể không an toàn. Khi đó cần giới hạn rollback hoặc giữ giao dịch ngoài phạm vi xử lý của node không đủ khả năng.
+If an older server version does not understand a new security state, routing that transaction back to it may be unsafe. In that case, restrict rollbacks or keep those transactions outside nodes lacking the capability.
 
-Dữ liệu vận hành phục vụ chuyển đổi có thể gồm phiên bản API, loại client đã khai báo, số lượng yêu cầu và mã lỗi không nhạy cảm. Không cần thu token, mật khẩu hay mã dự phòng để biết client nào đang gặp vấn đề tương thích.
+Operational data supporting migration can include API version, declared client type, request counts, and non-sensitive error codes. There is no need to capture tokens, passwords, or backup codes to learn which clients face compatibility issues.
 
-Một API khôi phục có khả năng tiến hóa tốt cho phép nhiều hợp đồng giao tiếp cùng tồn tại trong thời gian cần thiết, nhưng chỉ có các quyết định quyền được kiểm soát nhất quán. Khi hợp đồng cũ không còn biểu diễn được yêu cầu an toàn, hệ thống phải cung cấp đường chuyển đổi rõ ràng thay vì làm yếu bước xác minh.
-
+An evolvable recovery API allows multiple communication contracts to coexist for as long as needed, while keeping authorization decisions consistently controlled. When a legacy contract can no longer express security requirements, the system must provide a clear transition path instead of weakening verification.

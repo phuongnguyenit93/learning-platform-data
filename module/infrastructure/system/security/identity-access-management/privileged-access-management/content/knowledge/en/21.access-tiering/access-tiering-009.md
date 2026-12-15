@@ -1,338 +1,338 @@
-# Không dùng identity tier cao ở tier thấp
+# Do not use high-tier identities in lower tiers
 
-## 1. Nguyên tắc cần bảo vệ
+## 1. The principle to protect
 
-Trong mô hình phân tầng quản trị, một danh tính có quyền kiểm soát hệ thống nhạy cảm không nên được sử dụng trên môi trường có mức tin cậy thấp hơn.
+In an administrative tiering model, an identity with permissions to control sensitive systems should not be used in an environment with a lower trust level.
 
-Lý do không chỉ là người quản trị có thể thao tác nhầm. Khi một danh tính đặc quyền được dùng trên một endpoint, tùy cơ chế xác thực, endpoint hoặc thành phần trung gian có thể tiếp xúc với credential, token, phiên hay khả năng sử dụng danh tính đó.
+The reason is not merely that an administrator might make a mistake. When a privileged identity is used on an endpoint, depending on authentication mechanisms, that endpoint or intermediate component may be exposed to credentials, tokens, sessions, or the capability to use that identity.
 
-Nếu môi trường này bị kiểm soát, ảnh hưởng có thể vượt xa tài nguyên mà người quản trị đang sửa.
+If that environment is compromised, the impact can extend far beyond the resource the administrator was fixing.
 
-Ví dụ:
+For example:
 
-- Tài khoản quản trị danh tính được dùng để đăng nhập một máy chủ ứng dụng thông thường.
-- Tài khoản quản trị máy chủ được dùng để sửa lỗi trên laptop người dùng.
-- Credential của tài khoản kiểm soát PAM được đưa vào một script chạy trên máy hỗ trợ.
-- Phiên đám mây có quyền cao được mở trong trình duyệt dùng cho công việc thường ngày.
+- An identity administration account is used to log onto an ordinary application server.
+- A server administration account is used to fix an issue on a user's laptop.
+- Credentials of a PAM-controlling account are embedded in a script running on a support machine.
+- A high-privilege cloud session is opened inside a browser used for daily work.
 
-Trong PAM, mục tiêu của nguyên tắc là giữ ranh giới giữa các vùng quản trị: cấp đúng danh tính, đúng quyền và đúng đường truy cập cho từng nhiệm vụ, thay vì mang một danh tính quyền cao đi khắp hệ thống.
+In PAM, the goal of this principle is maintaining boundaries between administrative zones: granting the right identity, right permissions, and right access path for each task, rather than carrying one high-privilege identity across the entire system.
 
-Bài học sử dụng một mô hình minh họa quen thuộc:
+This lesson uses a familiar illustrative model:
 
-| Tầng | Phạm vi minh họa |
+| Tier | Illustrative scope |
 |---|---|
-| Tier 0 | Danh tính và các thành phần có thể kiểm soát nền tảng tin cậy |
-| Tier 1 | Máy chủ, nền tảng và ứng dụng theo phân loại của tổ chức |
-| Tier 2 | Máy trạm người dùng và công việc hỗ trợ endpoint |
+| Tier 0 | Identities and components capable of controlling the trust foundation |
+| Tier 1 | Servers, platforms, and applications per organizational classification |
+| Tier 2 | User workstations and endpoint support work |
 
-Trong mô hình này, Tier 0 nhạy cảm hơn Tier 2; số lớn hơn không có nghĩa quyền cao hơn. Các tổ chức có thể có mô hình khác hoặc nhiều vùng độc lập. Cần dùng ranh giới tin cậy đã được xác định, không áp dụng một phép so sánh số một cách máy móc.
+In this model, Tier 0 is more sensitive than Tier 2; a higher number does not mean higher privilege. Organizations may use different models or multiple independent zones. Rely on defined trust boundaries rather than applying numeric comparisons mechanically.
 
-## 2. Vì sao dùng identity quyền cao trên môi trường thấp hơn nguy hiểm?
+## 2. Why using high-privilege identities in lower environments is dangerous
 
-### 2.1. Danh tính có phạm vi lớn hơn nhiệm vụ
+### 2.1. Identity scope exceeds the task
 
-Giả sử người vận hành cần restart một dịch vụ trên máy chủ ứng dụng. Nếu họ dùng tài khoản có quyền thay đổi hệ thống danh tính, khả năng của tài khoản vượt xa công việc.
+Suppose an operator needs to restart a service on an application server. If they use an account with permissions to modify the identity system, the account's capabilities far exceed the work.
 
-Một sự cố trên máy chủ đó có thể trở thành sự cố của danh tính có phạm vi toàn tổ chức. Người quản trị chỉ định làm một việc nhỏ không giới hạn được những gì tài khoản bị lạm dụng có thể làm.
+An incident on that server can turn into an incident involving an organization-wide identity. The administrator intending a minor task cannot constrain what an abused account can do.
 
-Least privilege cần áp dụng cả vào **danh tính được chọn**, không chỉ vào ý định của người dùng.
+Least privilege must apply to the **chosen identity**, not merely the user's intent.
 
-### 2.2. Không phải chỉ mật khẩu mới đáng bảo vệ
+### 2.2. Passwords are not the only thing worth protecting
 
-Các đối tượng có thể bị phơi nhiễm hoặc lạm dụng gồm:
+Objects that can be exposed or abused include:
 
-| Đối tượng | Rủi ro cần xem xét |
+| Object | Risk to evaluate |
 |---|---|
-| Mật khẩu hoặc bí mật dùng lại | Có thể được dùng ở tài nguyên khác trong phạm vi tài khoản |
-| Private key hoặc quyền sử dụng khóa | Có thể hỗ trợ xác thực trái phép theo khả năng cơ chế |
-| Ticket hoặc token | Có thể cho phép gọi dịch vụ mà không nhập lại mật khẩu |
-| Cookie phiên | Có thể duy trì một phiên ứng dụng còn hiệu lực |
-| Phiên quản trị đang mở | Có thể bị điều khiển hoặc sử dụng để thực hiện hành động |
-| Credential đã checkout | Có thể tồn tại ngoài đường kiểm soát của PAM |
-| File cấu hình, lịch sử và log | Có thể giữ lại bí mật hoặc thông tin hỗ trợ sử dụng quyền |
+| Reusable password or secret | May be usable on other resources within the account's scope |
+| Private key or key-usage right | May assist unauthorized authentication per mechanism capability |
+| Ticket or token | May allow calling services without re-entering passwords |
+| Session cookie | May sustain an active application session |
+| Open administrative session | May be hijacked or used to execute actions |
+| Checked-out credential | May persist outside PAM's control path |
+| Configuration files, history, and logs | May retain secrets or details aiding privilege use |
 
-Mức phơi nhiễm cụ thể phụ thuộc giao thức và cấu hình. Không nên khẳng định mọi kiểu đăng nhập đều gửi cùng một loại bí mật tới đích. Nhưng cũng không được suy ra rằng không gửi mật khẩu đồng nghĩa không có rủi ro phiên hoặc token.
+Specific exposure depends on protocol and configuration. One should not claim every logon type sends the same kind of secret to the target. Yet neither should one conclude that not sending a password means zero session or token risk.
 
-### 2.3. MFA không giải quyết mọi rủi ro sau đăng nhập
+### 2.3. MFA does not solve all post-login risks
 
-MFA bảo vệ bước xác thực theo cơ chế được lựa chọn. Sau khi phiên đã được tạo, endpoint bị ảnh hưởng có thể tìm cách tác động tới phiên hoặc hành động của người dùng.
+MFA protects the authentication step per chosen mechanism. Once a session is created, a compromised endpoint may attempt to influence the session or the user's actions.
 
-Một khóa được bảo vệ bằng phần cứng có thể khó bị lấy ra, nhưng môi trường điều khiển vẫn có thể bị lạm dụng để yêu cầu sử dụng khóa hoặc thực hiện hành động qua phiên.
+A hardware-protected key may be hard to extract, yet the controlling environment can still be abused to request key usage or execute actions through the session.
 
-Do đó, “tài khoản có MFA” không phải lý do đủ để cho phép dùng tài khoản đó trên mọi endpoint.
+Therefore, “the account has MFA” is insufficient reason to allow using that account on arbitrary endpoints.
 
-### 2.4. Phơi nhiễm có thể tồn tại sau khi người dùng rời đi
+### 2.4. Exposure can persist after the user leaves
 
-Đăng xuất không bảo đảm mọi token, cache hoặc quyền đã phát sinh đều biến mất. Một số đối tượng có vòng đời riêng và cần cơ chế thu hồi tương ứng.
+Signing out does not guarantee all tokens, caches, or created permissions disappear. Some objects have independent lifecycles and require corresponding revocation mechanisms.
 
-Nếu đã dùng danh tính quyền cao trên môi trường không phù hợp, chỉ đóng cửa sổ kết nối không đủ cơ sở để kết luận rủi ro đã hết.
+If a high-privilege identity was used in an inappropriate environment, merely closing the connection window provides insufficient grounds to conclude the risk has ended.
 
-## 3. Tier là quan hệ kiểm soát, không chỉ là loại tài sản
+## 3. Tiers are control relationships, not just asset types
 
-### 3.1. Phân loại theo khả năng ảnh hưởng
+### 3.1. Classifying by impact capability
 
-Một hệ thống có thể không mang tên “identity” nhưng vẫn kiểm soát thành phần Tier 0.
+A system may not bear the name “identity” and still control a Tier 0 component.
 
-Ví dụ:
+For example:
 
-- Nền tảng có thể thay đổi máy ảo chạy dịch vụ danh tính.
-- Hệ thống sao lưu có thể khôi phục hoặc thay thế thành phần tin cậy.
-- Nền tảng triển khai có thể đẩy mã tới PAW quản trị danh tính.
-- Công cụ quản lý có thể sửa policy hoặc credential của PAM.
-- Hệ thống quản lý khóa hoặc phát hành chứng thư có thể tạo danh tính được tin cậy.
+- A platform capable of modifying virtual machines running identity services.
+- A backup system capable of restoring or replacing trusted components.
+- A deployment platform capable of pushing code to identity-administration PAWs.
+- A management tool capable of modifying PAM policies or credentials.
+- A key-management or certificate-issuance system capable of creating trusted identities.
 
-Phải đánh giá các quan hệ đó khi phân tầng. Không coi một máy là Tier 1 chỉ vì nó là máy chủ thông thường nếu quyền trên nó có thể điều khiển nền tảng Tier 0.
+These relationships must be evaluated during tiering. Do not treat a machine as Tier 1 merely because it is an ordinary server if permissions on it can control the Tier 0 platform.
 
-### 3.2. Một PAW không tự thuộc Tier 2
+### 3.2. A PAW is not automatically Tier 2
 
-PAW là máy trạm về hình thức, nhưng mức tin cậy phụ thuộc công việc quản trị nó phục vụ và ai có thể điều khiển nó.
+A PAW is a workstation in form, yet its trust level depends on the administrative work it serves and who can control it.
 
-Nếu một tài khoản hỗ trợ Tier 2 có thể điều khiển PAW dùng cho Tier 0, ranh giới đã có một đường vượt tầng.
+If a Tier 2 support account can control a PAW used for Tier 0, the boundary already has a cross-tier path.
 
-Cần xem cả:
+Also examine:
 
-- Người có quyền quản trị cục bộ.
-- Nền tảng quản lý thiết bị.
-- Quyền điều khiển từ xa.
-- Kho phần mềm và script.
-- Nguồn cấu hình.
-- Cơ chế cập nhật và phục hồi.
+- Who holds local administrative permissions.
+- The device management platform.
+- Remote control permissions.
+- Software and script repositories.
+- Configuration sources.
+- Update and recovery mechanisms.
 
-### 3.3. Không đồng nhất kết nối mạng với đăng nhập đặc quyền
+### 3.3. Do not equate network connectivity with privileged login
 
-Nguyên tắc phân tầng không có nghĩa cấm mọi gói tin hoặc mọi luồng dữ liệu giữa các tầng.
+Tiering principles do not mean banning every packet or data flow across tiers.
 
-DNS, thời gian, thu thập log hoặc các dịch vụ khác có thể có luồng cần thiết. Phải đánh giá quyền và dữ liệu của từng luồng, đặc biệt khả năng cấp lệnh, thay đổi cấu hình hoặc sử dụng credential.
+DNS, time, log collection, or other services may have necessary flows. Permissions and data of each flow must be evaluated, especially capabilities to issue commands, alter configuration, or use credentials.
 
-Điều cần ngăn trong bài học là việc đưa danh tính và khả năng quản trị vượt ranh giới tin cậy ngoài chính sách, không phải áp dụng một khẩu hiệu thay cho thiết kế hệ thống.
+What this lesson seeks to prevent is bringing identities and administrative capabilities across trust boundaries outside policy—not applying a slogan in place of system design.
 
-## 4. Tách danh tính theo nhiệm vụ và nơi sử dụng
+## 4. Separating identities by duty and usage location
 
-### 4.1. Một người có thể có nhiều danh tính quản trị
+### 4.1. One person can hold multiple administrative identities
 
-Ví dụ:
+Example:
 
 ~~~text
-ha.work             → công việc thường ngày
-ha.support.t2       → hỗ trợ máy trạm trong phạm vi
-ha.server.t1        → quản trị máy chủ được giao
-ha.identity.t0      → quản trị nền tảng danh tính được giao
+ha.work             → daily work
+ha.support.t2       → workstation support within scope
+ha.server.t1        → assigned server administration
+ha.identity.t0      → assigned identity-platform administration
 ~~~
 
-Các tên chỉ minh họa. Để có ranh giới thực tế cần:
+Names are illustrative only. Real boundaries require:
 
-- Grant và role khác nhau.
-- Phạm vi tài nguyên rõ ràng.
-- Giới hạn nơi sử dụng.
-- Chính sách xác thực phù hợp.
-- Quản lý phiên và credential.
-- Nguồn quản trị được chấp nhận.
-- Giám sát và thu hồi.
+- Distinct grants and roles.
+- Clear resource scopes.
+- Usage-location restrictions.
+- Appropriate authentication policies.
+- Session and credential management.
+- Approved administrative sources.
+- Monitoring and revocation.
 
-Chỉ thêm hậu tố vào tên mà giữ nguyên quyền và cách sử dụng không tạo ra phân tầng.
+Simply appending suffixes to names while keeping permissions and usage identical does not create tiering.
 
-### 4.2. Không dùng identity tầng cao để làm việc tầng thấp vì tiện
+### 4.2. Do not use high-tier identities for lower-tier work out of convenience
 
-Một người đủ thẩm quyền trên nhiều tầng vẫn chọn danh tính phù hợp cho từng công việc.
+Someone authorized across multiple tiers still chooses the right identity for each task.
 
-Nếu cần sửa laptop, dùng đường hỗ trợ và danh tính Tier 2 được giao. Nếu cần sửa máy chủ ứng dụng, dùng danh tính và đường Tier 1 tương ứng.
+To fix a laptop, use the assigned Tier 2 support path and identity. To fix an application server, use the corresponding Tier 1 identity and path.
 
-Không nên dùng danh tính Tier 0 cho tất cả công việc chỉ vì tài khoản đó “chắc chắn đủ quyền”.
+Do not use a Tier 0 identity for all tasks simply because that account is “guaranteed to have enough permissions”.
 
-### 4.3. Cùng một principal với role khác nhau cần được đánh giá kỹ
+### 4.3. The same principal with different roles requires careful evaluation
 
-Trong một số kiến trúc, một principal có nhiều role hoặc quyền đủ điều kiện kích hoạt. Việc chọn một role ít quyền hơn cho một phiên chưa tự giải quyết mọi rủi ro đối với principal có khả năng nhận quyền cao hơn.
+In some architectures, one principal holds multiple roles or eligible privileges. Selecting a lower-privilege role for one session does not automatically resolve all risks for a principal capable of receiving higher privileges.
 
-Cần đánh giá:
+Evaluate:
 
-- Principal còn quyền hoặc eligibility nào khác.
-- Token được phát hành có scope gì.
-- Có thể kích hoạt thêm quyền từ cùng phiên không.
-- Yếu tố và đường khôi phục nào điều khiển principal.
-- Credential bị lộ có thể được dùng lại ở đâu.
-- Các ràng buộc có thực thi độc lập không.
+- Which other permissions or eligibility the principal holds.
+- What scope issued tokens carry.
+- Whether additional privileges can be activated from the same session.
+- Which factors and recovery paths control the principal.
+- Where compromised credentials can be reused.
+- Whether constraints enforce independently.
 
-Trong mô hình yêu cầu tách danh tính theo tầng, một nhãn role trong giao diện không tự tương đương với các danh tính đã được cách ly.
+In models requiring tier-separated identities, a role label in the UI is not automatically equivalent to isolated identities.
 
-### 4.4. Bảo vệ yếu tố và đường khôi phục
+### 4.4. Protecting factors and recovery paths
 
-Không dùng lại mật khẩu giữa các danh tính khác tầng. Nếu một bí mật bị lộ ở tầng thấp, nó không nên mở ra tài khoản tầng cao.
+Do not reuse passwords across identities in different tiers. If a secret is exposed in a lower tier, it must not unlock higher-tier accounts.
 
-Với authenticator phần cứng có thể chứa nhiều credential, cần đánh giá cách sử dụng, chính sách xác minh và rủi ro chung; không mặc nhiên kết luận cùng một thiết bị vật lý luôn phá vỡ hoặc luôn đáp ứng phân tầng.
+For hardware authenticators capable of holding multiple credentials, evaluate usage, verification policies, and shared risks; do not automatically conclude one physical device always breaks or always satisfies tiering.
 
-Đường reset mật khẩu, thay MFA hoặc khôi phục tài khoản tầng cao cũng phải được bảo vệ. Nếu người quản trị tầng thấp có thể chiếm lại tài khoản tầng cao qua hỗ trợ, việc tách tài khoản ở luồng đăng nhập chính chưa đủ.
+Password reset, MFA replacement, or recovery paths of higher-tier accounts must also be protected. If lower-tier administrators can take over higher-tier accounts via support flows, separating accounts in the primary sign-in flow is insufficient.
 
-## 5. Xác định nguồn, danh tính, đích và action cùng lúc
+## 5. Identifying source, identity, target, and action together
 
-Một quyết định truy cập nên xét đầy đủ:
+An access decision should evaluate all of:
 
 ~~~text
-Môi trường nguồn
-    + danh tính sử dụng
+Source environment
+    + identity used
     + action
-    + tài nguyên đích
-    + phương thức truy cập
-    + điều kiện và thời gian
+    + target resource
+    + access method
+    + conditions and time
 ~~~
 
-Chỉ kiểm tra danh tính hoặc chỉ kiểm tra thiết bị là chưa đủ.
+Checking only the identity or only the device is insufficient.
 
-### 5.1. Ma trận minh họa
+### 5.1. Illustrative matrix
 
-| Nguồn | Danh tính | Đích và công việc | Hướng quyết định |
+| Source | Identity | Target and task | Decision direction |
 |---|---|---|---|
-| PAW được chấp nhận cho quản trị danh tính | Tier 0 | Hệ thống danh tính thuộc phạm vi | Có thể cho phép khi đủ mọi điều kiện |
-| PAW được chấp nhận cho quản trị danh tính | Tier 0 | Sửa máy chủ ứng dụng thông thường | Dùng danh tính và tuyến phù hợp công việc, không mang identity Tier 0 sang |
-| Môi trường quản trị máy chủ được chấp nhận | Tier 1 | Máy chủ được giao | Có thể cho phép trong phạm vi |
-| Laptop công việc thường ngày | Tier 1 | Mở phiên quản trị máy chủ | Không tự được phép chỉ vì tài khoản đủ quyền |
-| Môi trường hỗ trợ được chấp nhận | Tier 2 | Máy trạm người dùng thuộc phạm vi | Có thể cho phép action hỗ trợ được giao |
-| Môi trường hỗ trợ | Tier 2 | Reset yếu tố của tài khoản Tier 0 | Từ chối ngoài thẩm quyền |
+| Approved PAW for identity administration | Tier 0 | In-scope identity system | May permit when all conditions are met |
+| Approved PAW for identity administration | Tier 0 | Fix ordinary application server | Use identity and route suited to task; do not carry Tier 0 identity over |
+| Approved server administration environment | Tier 1 | Assigned server | May permit within scope |
+| Daily work laptop | Tier 1 | Open server administration session | Not automatically permitted solely because account has rights |
+| Approved support environment | Tier 2 | In-scope user workstation | May permit assigned support action |
+| Support environment | Tier 2 | Reset factors of Tier 0 account | Deny outside authority |
 
-“Có thể cho phép” không phải quyền mặc định. Vẫn cần MFA, entitlement, phê duyệt, cửa sổ và các điều kiện khác theo chính sách.
+“May permit” is not a default right. MFA, entitlement, approval, window, and other policy conditions remain required.
 
-### 5.2. Nguồn tin cậy cao không làm mọi danh tính và tác vụ phù hợp
+### 5.2. High-trust source does not make all identities and tasks suitable
 
-Một PAW quan trọng không nên trở thành nơi thực hiện mọi công việc ít tin cậy hơn chỉ vì máy được bảo vệ tốt.
+A critical PAW should not become the place to execute all lower-trust tasks merely because the machine is well protected.
 
-Nội dung từ hệ thống tầng thấp, công cụ và dữ liệu nhận về vẫn có thể tạo rủi ro cho môi trường nguồn. Cần giới hạn tập tác vụ, công cụ và luồng dữ liệu theo mục đích của PAW.
+Content from lower-tier systems, tools, and retrieved data can still pose risks to the source environment. Constrain tasks, tools, and data flows to the PAW's purpose.
 
-### 5.3. Thiếu phân loại không được tự hiểu là an toàn
+### 5.3. Missing classification must not be assumed safe
 
-Nếu chưa biết tài nguyên thuộc vùng nào hoặc ai kiểm soát nguồn, cần xác minh trước khi cấp quyền nhạy cảm.
+If a resource's zone or source controller is unknown, verify before granting sensitive privileges.
 
-Không đưa tài nguyên mới vào phạm vi rộng chỉ vì chưa có nhãn hoặc vì tên của nó giống một máy đã được chấp nhận.
+Do not fold new resources into a broad scope simply because they lack labels or their name resembles an approved machine.
 
-## 6. Thực thi ranh giới trên nhiều lớp
+## 6. Enforcing boundaries across multiple layers
 
-### 6.1. Quyền hiệu lực
+### 6.1. Effective permissions
 
-Cần loại bỏ các grant làm tài khoản tầng cao có thể được dùng rộng ngoài phạm vi hoặc tài khoản tầng thấp có thể điều khiển tài nguyên tầng cao.
+Remove grants that allow higher-tier accounts to be used broadly out of scope or allow lower-tier accounts to control higher-tier resources.
 
-Kiểm tra:
+Inspect:
 
-- Nhóm trực tiếp và lồng nhau.
-- Role trong các nền tảng khác.
-- Quyền ủy quyền.
-- Quyền reset hoặc phát hành credential.
-- Quyền sửa policy, script và automation.
-- Quyền thay phạm vi thiết bị hoặc phân loại.
+- Direct and nested groups.
+- Roles in other platforms.
+- Delegated permissions.
+- Credential reset or issuance rights.
+- Policy, script, and automation modification rights.
+- Device scope or classification modification rights.
 
-Một chính sách đăng nhập có thể giảm phơi nhiễm, nhưng không thay thế việc sửa quyền sai.
+A sign-in policy can reduce exposure yet does not replace fixing incorrect permissions.
 
-### 6.2. Giới hạn kiểu sử dụng danh tính
+### 6.2. Restricting identity usage types
 
-Một hệ thống có thể có nhiều cách sử dụng tài khoản:
+A system can have multiple ways to use an account:
 
-- Đăng nhập tương tác.
+- Interactive logon.
 - Remote desktop.
-- Truy cập mạng.
-- Chạy dịch vụ.
-- Tác vụ theo lịch.
-- API hoặc công cụ quản trị.
-- Luồng môi giới qua PAM.
+- Network access.
+- Running services.
+- Scheduled tasks.
+- APIs or administrative tools.
+- PAM-brokered flows.
 
-Chặn một loại không tự chặn các loại còn lại. Cần ánh xạ chính sách sang các cơ chế mà hệ điều hành, ứng dụng và nền tảng danh tính thực sự hỗ trợ.
+Blocking one type does not automatically block the rest. Map policies to mechanisms that the OS, applications, and identity platforms actually enforce.
 
-Không chỉ thử một giao diện rồi kết luận tài khoản đã bị chặn ở mọi đường.
+Do not test only one interface and conclude the account is blocked on all paths.
 
-### 6.3. Mạng và nguồn quản trị
+### 6.3. Network and administrative sources
 
-Giới hạn đường tới tài nguyên đặc quyền giúp giảm bề mặt truy cập. Tuy nhiên, địa chỉ IP hoặc vị trí mạng không tự chứng minh danh tính và trạng thái endpoint.
+Restricting paths to privileged resources reduces the access surface. However, an IP address or network location does not by itself prove identity and endpoint state.
 
-Cần phối hợp nguồn quản trị được chấp nhận, xác thực, quyền và phương thức kết nối. Không tin một header client tự khai rằng thiết bị thuộc tầng được phép.
+Combine approved administrative sources, authentication, permissions, and connection methods. Do not trust a self-declared client header claiming a device belongs to an allowed tier.
 
-### 6.4. Hệ thống đích vẫn cần thực thi
+### 6.4. Target systems still need enforcement
 
-Nếu portal từ chối nhưng tài khoản vẫn đăng nhập trực tiếp được, ranh giới chưa bao phủ đường trực tiếp đó.
+If a portal denies access yet the account can still log in directly, the boundary does not cover that direct path.
 
-Các kiểm soát cần phù hợp ở IdP, PAM, gateway, hệ điều hành hoặc ứng dụng đích. Phải biết điểm nào chịu trách nhiệm chặn điều gì.
+Controls must align across IdP, PAM, gateway, OS, or target application. Know which point is responsible for blocking what.
 
-### 6.5. Chính sách thay đổi và phiên hiện hữu
+### 6.5. Policy changes and existing sessions
 
-Khi loại bỏ quyền hoặc đổi phân loại, cần xử lý phiên và token đã tồn tại. Không giả định cập nhật một group làm mọi phiên cũ mất hiệu lực ngay.
+When removing privileges or changing classifications, handle existing sessions and tokens. Do not assume updating a group immediately invalidates all old sessions.
 
-Phải xác định cơ chế thu hồi, thời hạn, độ trễ và cách xác minh kết quả trên điểm thực thi.
+Define revocation mechanisms, lifetimes, latency, and how results are verified at enforcement points.
 
-## 7. Thiết kế PAM để không làm cầu nối sai tầng
+## 7. Designing PAM so it does not bridge wrong tiers
 
-### 7.1. Chọn đúng danh tính đích
+### 7.1. Selecting the right target identity
 
-Khi người dùng mở yêu cầu, PAM cần cấp action hoặc credential phù hợp tài nguyên đích.
+When a user submits a request, PAM must provide actions or credentials suited to the target resource.
 
-Ví dụ, restart một dịch vụ Tier 1 nên dùng một khả năng giới hạn hoặc tài khoản kỹ thuật đủ quyền trên dịch vụ đó. Không dùng credential quản trị danh tính Tier 0 làm credential chung cho mọi máy.
+For example, restarting a Tier 1 service should use a constrained capability or technical account with sufficient permissions on that service. Do not use Tier 0 identity-administration credentials as a universal credential for every machine.
 
-Không đưa danh tính quyền cao xuống đích chỉ vì PAM giữ bí mật và người dùng không nhìn thấy. Hệ thống đích vẫn tiếp xúc với một hình thức xác thực hoặc phiên có phạm vi cần đánh giá.
+Do not push a high-privilege identity down to a target simply because PAM holds the secret and the user cannot see it. The target system is still exposed to a form of authentication or session whose scope requires evaluation.
 
-### 7.2. Tách người thao tác với tài khoản kỹ thuật nhưng giữ quy trách nhiệm
+### 7.2. Separating operator from technical account while keeping accountability
 
-Một phiên có thể gồm:
+A session may consist of:
 
 ~~~text
-Danh tính cá nhân phù hợp nhiệm vụ
-    → request và phê duyệt
-    → entitlement theo action hoặc role
-    → tài khoản kỹ thuật phù hợp đích
-    → phiên hoặc tác vụ thực tế
+Task-appropriate individual identity
+    → request and approval
+    → action- or role-based entitlement
+    → target-appropriate technical account
+    → actual session or task
 ~~~
 
-Cần giữ liên kết này để biết ai làm gì mà không buộc phải dùng cùng một tài khoản cá nhân có quyền rộng trên mọi tầng.
+Preserve this linkage to know who did what without forcing a single broadly privileged personal account across every tier.
 
-Nếu hệ thống đích chỉ thấy tài khoản kỹ thuật, không ghi như thể nó đã trực tiếp xác thực người dùng cá nhân.
+If the target system only sees the technical account, do not log as if it directly authenticated the individual user.
 
-### 7.3. Bảo vệ gateway và thành phần giữ credential
+### 7.3. Protecting gateways and credential-holding components
 
-Một gateway có thể mở phiên hoặc dùng credential tầng cao là một thành phần nhạy cảm.
+A gateway able to open sessions or use high-tier credentials is a sensitive component.
 
-Nếu một nhóm quản trị tầng thấp có thể thay mã, cấu hình hoặc đọc bí mật của gateway đó, họ có thể tác động tới khả năng quản trị tầng cao.
+If a lower-tier administrative group can alter code, configuration, or read secrets of that gateway, they can affect high-tier administrative capabilities.
 
-Tách gateway theo tầng có thể hỗ trợ, nhưng không đủ nếu cùng một nền tảng quản lý yếu vẫn điều khiển mọi gateway. Phải đánh giá cả nguồn cập nhật, backup, automation và quyền cấu hình.
+Separating gateways by tier can help, yet is insufficient if the same weak management platform still controls all gateways. Update sources, backups, automation, and configuration permissions must all be evaluated.
 
-### 7.4. Portal dùng chung không xóa ranh giới nhiệm vụ
+### 7.4. Shared portals do not erase task boundaries
 
-Một portal có thể phục vụ nhiều vùng quản trị. Cần kiểm tra role, principal, yêu cầu và credential theo từng tác vụ, không mặc định một lần đăng nhập bằng danh tính quyền cao bao phủ mọi công việc thấp hơn.
+One portal can serve multiple administrative zones. Verify roles, principals, requests, and credentials per task rather than assuming one login with a high-privilege identity covers all lower work.
 
-Cách tổ chức cụ thể phụ thuộc kiến trúc, nhưng mục tiêu phải giữ được: không dùng danh tính quyền cao như tài khoản làm việc chung và không đưa credential của nó tới đích ngoài phạm vi.
+Specific organization depends on architecture, yet the goal must hold: do not use high-privilege identities as general-purpose work accounts and do not push their credentials to out-of-scope targets.
 
-### 7.5. Credential checkout cần được giới hạn
+### 7.5. Credential checkout must be restricted
 
-Nếu cho xem hoặc sao chép credential, khả năng kiểm soát đường sử dụng giảm đi. Cần xác định người dùng có thể dùng bí mật đó từ đâu và trên tài nguyên nào.
+If viewing or copying credentials is allowed, control over usage paths diminishes. Define where users may use that secret and on which resources.
 
-Ưu tiên phiên hoặc tác vụ được môi giới khi phù hợp. Nếu phải tiết lộ, cần quản lý thời gian, mục đích, việc đổi hoặc thu hồi và bằng chứng sử dụng.
+Prefer brokered sessions or tasks where appropriate. If disclosure is unavoidable, manage duration, purpose, rotation or revocation, and usage evidence.
 
-## 8. Automation cũng phải tuân thủ ranh giới
+## 8. Automation must also obey boundaries
 
-### 8.1. Không dùng tài khoản quản trị con người trong script tầng thấp
+### 8.1. Do not use human administrative accounts in lower-tier scripts
 
-Một script chạy trên máy hỗ trợ không nên giữ credential của quản trị viên nền tảng danh tính để gọi một thao tác.
+A script running on a support machine should not hold an identity-platform administrator's credentials to invoke an operation.
 
-Cần dùng danh tính workload riêng với:
+Use a dedicated workload identity with:
 
-- Action cụ thể.
-- Tài nguyên cụ thể.
-- Credential hoặc token có vòng đời phù hợp.
-- Điều kiện phát hành và sử dụng.
-- Khả năng thu hồi.
-- Bằng chứng người hoặc quy trình đã tạo tác vụ.
+- Specific actions.
+- Specific resources.
+- Credentials or tokens with an appropriate lifecycle.
+- Issuance and usage conditions.
+- Revocation capability.
+- Evidence of the human or process that created the task.
 
-Chỉ đổi tài khoản thành tên service không làm quyền trở nên an toàn.
+Merely renaming an account to a service name does not make permissions safe.
 
-### 8.2. Tách khả năng gọi tác vụ với khả năng sửa tác vụ
+### 8.2. Separating task invocation from task editing
 
-Một người có thể được phép yêu cầu một tác vụ khôi phục đã đóng gói nhưng không được sửa mã của tác vụ đó.
+Someone may be allowed to request a packaged recovery task without being allowed to edit that task's code.
 
-Nếu người gọi có thể thay script chạy dưới danh tính tầng cao, giới hạn ở màn hình yêu cầu sẽ mất ý nghĩa.
+If callers can modify scripts executing under a high-tier identity, restrictions on the request screen lose meaning.
 
-Cần quản trị nguồn mã, runner, tham số và triển khai theo mức tác động thực tế.
+Govern code sources, runners, parameters, and deployments commensurate with actual impact.
 
-### 8.3. Xác minh luồng được ủy quyền
+### 8.3. Verifying delegated flows
 
-Một dịch vụ trung gian có quyền cao không nên làm mọi điều theo dữ liệu người gọi gửi. Nó phải kiểm tra danh tính khởi tạo, action, đích và điều kiện.
+A highly privileged intermediary service should not do anything dictated by caller-supplied data. It must verify initiating identity, action, target, and conditions.
 
-Luồng automation giữa các vùng có thể được thiết kế có kiểm soát, nhưng không phải ngoại lệ mặc định cho việc dùng lại credential quyền cao.
+Cross-zone automation flows can be designed under control, yet are not a default exception for reusing high-privilege credentials.
 
-## 9. Chính sách và logic minh họa
+## 9. Illustrative policy and logic
 
-Cấu hình sau chỉ diễn tả ý định, không phải cú pháp của một sản phẩm:
+The configuration below expresses intent only, not syntax of a specific product:
 
 ~~~yaml
 administrative_identity_boundary:
@@ -368,7 +368,7 @@ administrative_identity_boundary:
     exclude_reusable_secrets: true
 ~~~
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 authorize_administrative_access(connection, request):
@@ -402,145 +402,145 @@ authorize_administrative_access(connection, request):
     return bounded_access_decision(actor, target_identity, action, target)
 ~~~
 
-Logic cần dựa trên quan hệ đã quản trị, không chỉ so sánh hai số tier do client gửi. Quyết định phải được ràng buộc với thao tác thực tế và kiểm tra lại khi các điều kiện thay đổi.
+Logic must rely on governed relationships, not merely comparing two tier numbers sent by clients. Decisions must bind to actual operations and be re-evaluated when conditions change.
 
 ~~~mermaid
 flowchart TD
-    A[Yêu cầu quản trị] --> B[Xác định nguồn, danh tính, action và đích]
-    B --> C[Tra phân loại và quan hệ tin cậy có thẩm quyền]
-    C --> D{Làm phơi nhiễm identity tầng cao ở vùng thấp hơn?}
-    D -- Có --> E[Từ chối và chuyển sang danh tính hoặc tuyến đúng nhiệm vụ]
-    D -- Không --> F[Kiểm tra entitlement, phê duyệt, xác thực và thời gian]
-    F --> G{Đủ điều kiện?}
-    G -- Không --> H[Từ chối và ghi lý do]
-    G -- Có --> I[Cấp phiên hoặc tác vụ có giới hạn]
-    I --> J[Giám sát, kết thúc và xác minh thu hồi]
+    A[Administrative request] --> B[Identify source, identity, action, and target]
+    B --> C[Query authoritative classification and trust relationship]
+    C --> D{Exposes high-tier identity in lower zone?}
+    D -- Yes --> E[Deny and route to task-appropriate identity or path]
+    D -- No --> F[Check entitlement, approval, authentication, and time]
+    F --> G{Eligible?}
+    G -- No --> H[Deny and record reason]
+    G -- Yes --> I[Grant bounded session or task]
+    I --> J[Monitor, terminate, and verify revocation]
 ~~~
 
-## 10. Ngoại lệ và break-glass
+## 10. Exceptions and break-glass
 
-### 10.1. Sự cố không tự xóa ranh giới
+### 10.1. Incidents do not automatically erase boundaries
 
-Một lỗi xác thực, một tài khoản thiếu quyền hoặc áp lực thời gian không tự cho phép dùng tài khoản mạnh nhất trên môi trường thấp hơn.
+An authentication failure, an under-privileged account, or time pressure does not automatically allow using the strongest account in a lower environment.
 
-Cần có tuyến khẩn cấp được chuẩn bị, xác định danh tính, tài nguyên, action, phương thức, thời hạn và thẩm quyền kích hoạt.
+Prepared emergency routes are needed, specifying identity, resources, actions, methods, duration, and activation authority.
 
-Ưu tiên giữ phạm vi phù hợp với công việc, ngay cả khi quy trình phê duyệt thông thường không khả dụng.
+Prioritize keeping scope matched to the work, even when normal approval workflows are unavailable.
 
-### 10.2. Ngoại lệ có rủi ro phải được gọi đúng tên
+### 10.2. Risk-bearing exceptions must be named accurately
 
-Nếu một tình huống bắt buộc tạo phơi nhiễm ngoài mô hình, cần ghi rõ:
+If a situation forces out-of-model exposure, explicitly record:
 
-- Vì sao tuyến an toàn hơn không dùng được.
-- Danh tính và tài nguyên nào liên quan.
-- Rủi ro và biện pháp giảm thiểu.
-- Người có thẩm quyền.
-- Khoảng thời gian.
-- Kế hoạch kết thúc và xử lý credential, phiên.
-- Hậu kiểm và biện pháp tránh lặp lại.
+- Why safer routes cannot be used.
+- Which identities and resources are involved.
+- Risks and mitigations.
+- Authorized approver.
+- Time window.
+- Closure plan and handling of credentials and sessions.
+- Post-review and measures to prevent recurrence.
 
-Không coi một ngoại lệ đã được ghi nhận là chứng minh rủi ro không còn. Phải thực hiện các bước kết thúc tương ứng.
+Do not treat a logged exception as proof the risk is gone. Corresponding closure steps must be carried out.
 
-### 10.3. Không tạo lịch sử giả
+### 10.3. Do not fabricate history
 
-Phê duyệt hoặc hậu kiểm sau sự cố cần ghi đúng thời điểm và cơ sở thẩm quyền. Không ghi lùi ngày để làm như đã có phê duyệt thường trước khi sử dụng.
+Post-incident approvals or reviews must record exact timestamps and authority bases. Do not backdate records to appear as prior normal approval before use.
 
-Break-glass dùng lặp lại cho công việc có thể dự kiến là dấu hiệu cần cải thiện đường vận hành, không phải lý do biến ngoại lệ thành quyền thường trực.
+Repeated break-glass usage for predictable work signals operational paths need improvement, not justification to convert exceptions into standing privileges.
 
-## 11. Phát hiện và xử lý việc dùng sai tầng
+## 11. Detecting and handling cross-tier misuse
 
-### 11.1. Bằng chứng cần liên kết
+### 11.1. Evidence to link
 
-Cần quan sát được:
+Observability must capture:
 
-- Danh tính và phạm vi quản trị của nó.
-- Thiết bị hoặc môi trường nguồn.
-- Tài nguyên đích và phiên bản phân loại.
-- Kiểu đăng nhập hoặc phương thức truy cập.
-- Action và quyền đã dùng.
-- Request, phê duyệt và cửa sổ.
-- Tài khoản kỹ thuật trên đích nếu có.
-- Kết quả, phiên và trạng thái thu hồi.
+- Identity and its administrative scope.
+- Source device or environment.
+- Target resource and classification version.
+- Logon type or access method.
+- Action and permissions used.
+- Request, approval, and window.
+- Technical account on target if applicable.
+- Outcome, session, and revocation status.
 
-Không chỉ tìm tên tài khoản có hậu tố t0. Một tài khoản không có tên đặc biệt vẫn có thể có quyền quản trị nền tảng tin cậy.
+Do not search only for account names ending in `t0`. An account without a special name can still hold trust-platform administrative rights.
 
-### 11.2. Tín hiệu đáng điều tra
+### 11.2. Signals worth investigating
 
-Ví dụ:
+Examples:
 
-- Danh tính Tier 0 xuất hiện trên máy chủ không thuộc phạm vi.
-- Tài khoản quản trị máy chủ được dùng trên laptop người dùng.
-- Credential tầng cao được checkout từ một môi trường nguồn không phù hợp.
-- Một công cụ hỗ trợ có quyền sửa PAW nhạy cảm.
-- Một script tầng thấp gọi tác vụ bằng credential quản trị rộng.
-- Nhiều phiên khác tầng tồn tại trong cùng môi trường không được chấp nhận.
-- Chính sách phân loại hoặc tuyến PAM đổi ngay trước lần truy cập.
+- Tier 0 identity appearing on an out-of-scope server.
+- Server administration account used on a user laptop.
+- High-tier credentials checked out from an inappropriate source environment.
+- A support tool holding rights to edit sensitive PAWs.
+- A lower-tier script invoking tasks using broad administrative credentials.
+- Multiple cross-tier sessions coexisting inside a non-compliant environment.
+- Classification policies or PAM routes altered right before access.
 
-Một sự kiện đăng nhập không tự chứng minh đã lộ mọi bí mật. Nó cho thấy cần xác định bằng chứng và phạm vi phơi nhiễm thực tế.
+A sign-in event does not by itself prove all secrets were exposed. It indicates evidence and actual exposure scope must be determined.
 
-### 11.3. Khi đã có phơi nhiễm
+### 11.3. When exposure has occurred
 
-Theo quy trình ứng phó, có thể cần:
+Per response procedures, it may be necessary to:
 
-1. Dừng việc sử dụng sai và bảo vệ bằng chứng.
-2. Chuyển điều phối sang môi trường còn đáng tin cậy.
-3. Xác định credential, token và phiên có thể bị ảnh hưởng.
-4. Thu hồi quyền hoặc phiên liên quan theo khả năng thực thi.
-5. Thay hoặc vô hiệu hóa bí mật khi cần.
-6. Kiểm tra hành động đã xảy ra trên tài nguyên khác.
-7. Xử lý endpoint và nguyên nhân tạo đường vượt tầng.
-8. Xác minh khôi phục trước khi sử dụng lại.
+1. Halt misuse and preserve evidence.
+2. Shift coordination to a still-trusted environment.
+3. Identify potentially affected credentials, tokens, and sessions.
+4. Revoke related privileges or sessions per enforcement capability.
+5. Replace or disable secrets when needed.
+6. Inspect actions that occurred on other resources.
+7. Remediate endpoints and root causes creating the cross-tier path.
+8. Verify recovery prior to reuse.
 
-Đổi mật khẩu không tự bảo đảm token hoặc phiên cũ đã hết hiệu lực. Cần kiểm tra từng lớp liên quan.
+Changing a password does not automatically guarantee old tokens or sessions have expired. Each related layer must be checked.
 
-Không mặc định xóa máy ngay nếu việc đó làm mất bằng chứng cần thiết; phối hợp giữa khoanh vùng, điều tra và khôi phục theo quy trình.
+Do not immediately wipe machines by default if doing so destroys needed evidence; coordinate containment, investigation, and recovery per procedure.
 
-## 12. Tình huống: quản trị viên máy chủ hỗ trợ một laptop
+## 12. Scenario: a server administrator supports a laptop
 
-Một người đồng thời làm vận hành máy chủ và hỗ trợ endpoint. Họ có tài khoản quản trị Tier 1 và danh tính hỗ trợ Tier 2.
+One person performs both server operations and endpoint support. They hold a Tier 1 administrative account and a Tier 2 support identity.
 
-Laptop người dùng gặp lỗi ứng dụng. Tài khoản hỗ trợ thiếu một action sửa chữa, còn tài khoản Tier 1 có quyền rộng hơn.
+A user laptop encounters an application error. The support account lacks one remediation action, whereas the Tier 1 account holds broader permissions.
 
-Cách xử lý không phù hợp là đăng nhập tài khoản Tier 1 trên laptop để vượt lỗi. Phạm vi công việc là Tier 2, nhưng danh tính bị đưa vào máy có khả năng tác động tới nhiều máy chủ.
+The inappropriate response is logging into the Tier 1 account on the laptop to bypass the error. The job's scope is Tier 2, yet the identity is introduced onto a machine capable of affecting many servers.
 
-Một quy trình phù hợp hơn:
+A better workflow:
 
-1. Xác minh đúng laptop và phạm vi hỗ trợ.
-2. Dùng danh tính Tier 2 từ môi trường được chấp nhận.
-3. Yêu cầu action bổ sung hoặc quyền cục bộ JIT đúng thiết bị nếu cần.
-4. Nhận quyết định có thẩm quyền theo chính sách.
-5. Thực hiện qua đường PAM hoặc tác vụ được quản lý.
-6. Ghi kết quả và kết thúc quyền.
-7. Giữ tài khoản Tier 1 trong môi trường và công việc quản trị máy chủ.
+1. Verify the exact laptop and support scope.
+2. Use the Tier 2 identity from an approved environment.
+3. Request the additional action or device-specific JIT local rights if needed.
+4. Obtain an authorized decision per policy.
+5. Execute via PAM path or managed task.
+6. Record outcome and terminate privileges.
+7. Keep the Tier 1 account within server administration environments and tasks.
 
-Nếu laptop là PAW của quản trị viên danh tính, tài nguyên cần được phân loại lại hoặc chuyển đúng tuyến. Không tiếp tục luồng Tier 2 chỉ vì inventory đang ghi “workstation”.
+If the laptop is an identity administrator's PAW, the resource must be reclassified or routed properly. Do not continue the Tier 2 flow merely because inventory currently reads “workstation”.
 
-Nếu người vận hành đã dùng tài khoản Tier 1 trước khi phát hiện, hồ sơ cần ghi sự kiện thực tế và đánh giá phơi nhiễm. Không chỉ đổi nhãn request rồi coi như ranh giới chưa bị vi phạm.
+If the operator already used the Tier 1 account before detection, records must capture the actual event and assess exposure. Do not merely relabel the request and pretend the boundary was never crossed.
 
-## 13. Triển khai và kiểm chứng
+## 13. Rollout and verification
 
-Trước khi áp dụng chặn rộng, cần lập bản đồ danh tính, quyền hiệu lực, tài nguyên và đường sử dụng. Những tài khoản dịch vụ hoặc automation đang dùng sai có thể tạo phụ thuộc cần xử lý.
+Before applying broad blocks, map identities, effective permissions, resources, and usage paths. Misused service accounts or automation may create dependencies requiring remediation.
 
-Một lộ trình thực tế có thể gồm quan sát, sửa quyền và đường làm việc, thử trên phạm vi đại diện, rồi mở rộng. Phải chuẩn bị tuyến khôi phục phù hợp để tránh mất đường quản trị hợp lệ.
+A practical roadmap may include observing, fixing permissions and work paths, piloting on a representative scope, and then expanding. Suitable recovery paths must be prepared to avoid locking out legitimate administration.
 
-| Ca kiểm thử | Kết quả cần đạt |
+| Test case | Required outcome |
 |---|---|
-| Identity Tier 0 tới máy chủ ứng dụng ngoài phạm vi | Bị chặn theo chính sách |
-| Identity Tier 1 tới máy trạm người dùng | Không được dùng như tài khoản hỗ trợ |
-| Người có nhiều danh tính chọn sai tài khoản | Được chặn hoặc hướng về tuyến đúng nhiệm vụ |
-| Nguồn không được quản lý tự khai là PAW | Không được tin như bằng chứng |
-| Tài nguyên thiếu phân loại | Không tự được cấp quyền nhạy cảm |
-| PAW nhạy cảm bị gắn nhãn máy thường | Được phát hiện qua quan hệ điều khiển và kiểm soát phân loại |
-| Tài khoản có quyền qua group lồng nhau | Được đánh giá theo quyền hiệu lực |
-| Đường tương tác bị chặn nhưng API hoặc tác vụ khác còn mở | Các đường liên quan được kiểm tra và xử lý |
-| PAM chọn credential quá mạnh cho tác vụ thấp | Không thực hiện ngoài phạm vi đã thiết kế |
-| Người tầng thấp sửa gateway hoặc runner tầng cao | Bị chặn bởi ranh giới quản trị |
-| Một script dùng credential người quản trị rộng | Được phát hiện và chuyển sang danh tính workload phù hợp |
-| Role hoặc classification thay đổi khi phiên đang mở | Có xử lý phiên và quyền theo cơ chế đã công bố |
-| Reset mật khẩu hoặc MFA của identity tầng cao | Không thuộc quyền hỗ trợ tầng thấp ngoài thẩm quyền |
-| Ngoại lệ hết hạn | Không tiếp tục mở quyền theo ngoại lệ cũ |
-| Thu hồi credential sau phơi nhiễm | Xác minh cả token, phiên và quyền liên quan |
-| Log được kiểm tra | Có nguồn, principal, đích và phương thức; không lộ bí mật |
-| Đường khẩn cấp được diễn tập | Dùng được và không trở thành đường quản trị thường ngày |
+| Tier 0 identity to out-of-scope application server | Blocked per policy |
+| Tier 1 identity to user workstation | Not used as a support account |
+| Person with multiple identities chooses wrong account | Blocked or guided to task-appropriate route |
+| Unmanaged source self-declares as PAW | Not trusted as evidence |
+| Resource lacks classification | Not automatically granted sensitive privileges |
+| Sensitive PAW labeled as standard machine | Detected via control relationships and classification controls |
+| Account holds rights via nested groups | Evaluated by effective permissions |
+| Interactive path blocked while API or other task remains open | Related paths inspected and addressed |
+| PAM selects overly strong credential for low task | Not executed outside designed scope |
+| Lower-tier person edits high-tier gateway or runner | Blocked by administrative boundary |
+| Script uses broad human administrative credential | Detected and migrated to appropriate workload identity |
+| Role or classification changes while session is open | Session and permissions handled per published mechanism |
+| Password or MFA reset of high-tier identity | Outside lower-tier support authority |
+| Exception expires | No further access opened under old exception |
+| Credential revocation post-exposure | Verify tokens, sessions, and related permissions alike |
+| Logs inspected | Contain source, principal, target, and method; expose no secrets |
+| Emergency path rehearsed | Usable and does not become a routine administrative path |
 
-Nguyên tắc không dùng identity tier cao ở tier thấp bảo vệ phạm vi ảnh hưởng của danh tính, không chỉ trật tự đặt tên tài khoản. Ranh giới có hiệu lực khi danh tính, môi trường nguồn, tài nguyên, action và đường thực thi đều phù hợp nhiệm vụ, đồng thời mọi phơi nhiễm hoặc ngoại lệ được xử lý đến khi quyền thực tế đã được kiểm soát.
+The principle of not using high-tier identities in lower tiers protects the identity's blast radius, not merely account naming order. Boundaries take effect when identity, source environment, resource, action, and execution path all match the duty, while every exposure or exception is managed until actual permissions are under control.

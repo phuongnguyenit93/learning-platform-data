@@ -1,54 +1,54 @@
-# Gateway authentication — Xác thực request tại cổng API
+# Gateway authentication — Authenticating requests at the API gateway
 
-Một ứng dụng di động gọi API qua một API gateway. Gateway tiếp nhận HTTPS, định tuyến request tới các service phía sau và áp dụng giới hạn lưu lượng. Nếu gateway chỉ kiểm tra rằng request có header Authorization mà không xác minh token, bất kỳ client nào cũng có thể tự gửi một chuỗi giả. Nếu gateway xác minh token nhưng chuyển nguyên các header X-User, X-Role do client gửi tới backend, attacker có thể giả danh người dùng khác. Nếu backend có thể truy cập trực tiếp từ Internet, attacker còn có thể bỏ qua gateway hoàn toàn.
+A mobile application calls APIs through an API gateway. The gateway terminates HTTPS, routes requests to backend services, and applies rate limits. If the gateway merely checks whether a request contains an `Authorization` header without verifying the token, any client can supply a forged string. If the gateway verifies the token but forwards client-sent `X-User` and `X-Role` headers untouched to the backend, an attacker can impersonate another user. If the backend is directly reachable from the Internet, an attacker can bypass the gateway altogether.
 
-**Gateway authentication** là việc xác minh danh tính của client, workload hoặc người dùng tại API gateway trước khi request được chuyển tiếp tới upstream. Gateway có thể xác minh API key, OAuth access token, JWT, opaque token hoặc client certificate; sau đó gắn kết quả xác minh vào ngữ cảnh request nội bộ theo một cơ chế đáng tin cậy.
+**Gateway authentication** is the verification of client, workload, or user identity at the API gateway before forwarding a request upstream. The gateway can validate API keys, OAuth access tokens, JWTs, opaque tokens, or client certificates, and then attach the verified identity to internal request context using a trustworthy mechanism.
 
-Gateway là một điểm thực thi quan trọng ở ranh giới API, nhưng xác thực tại gateway không thay thế mọi quyết định bảo mật ở backend. Gateway có thể xác minh caller và áp dụng policy chung; backend vẫn cần kiểm tra quyền trên đối tượng, trạng thái nghiệp vụ, tenant và hành động cụ thể. Nếu backend không thể tin cậy đường truyền hoặc metadata từ gateway, danh tính đã xác minh có thể bị giả mạo trên chặng tiếp theo.
+The gateway is a critical enforcement point at the API boundary, yet gateway authentication does not replace all backend security decisions. The gateway can verify the caller and apply shared policies; the backend must still enforce object-level permissions, business state, tenant isolation, and specific actions. If the backend cannot trust the transport channel or metadata from the gateway, verified identity can be spoofed on the next hop.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, bài học này giúp người học thiết kế xác thực tại API gateway, phân biệt API key với access token và mTLS, kiểm tra JWT/opaque token đúng cách, bảo vệ header identity propagation, thiết lập trust giữa gateway và upstream, xử lý multi-tenant, cache/revocation, lỗi xác thực và vận hành key an toàn. Mục tiêu là tạo một ranh giới xác thực rõ ràng từ client tới API mà không làm suy yếu kiểm soát ở các service phía sau.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, this lesson equips learners to design API gateway authentication, distinguish API keys from access tokens and mTLS, properly validate JWTs/opaque tokens, protect identity header propagation, establish gateway-to-upstream trust, handle multi-tenancy, manage caching/revocation, handle auth errors, and operate keys safely. The goal is a clear authentication boundary from client to API without weakening downstream service controls.
 
-## 1. Gateway authentication là gì?
+## 1. What is gateway authentication?
 
-API gateway thường đứng trước một hoặc nhiều API service. Nó có thể kết thúc TLS, xác minh credential, định tuyến, áp dụng rate limit, ghi access log và chuyển tiếp request. Trong vai trò authentication enforcement point, gateway cần trả lời:
+An API gateway typically sits in front of one or more API services. It may terminate TLS, verify credentials, route requests, enforce rate limits, write access logs, and forward traffic. Acting as an authentication enforcement point, the gateway must answer:
 
-- Ai đang gọi API: user, ứng dụng, service hay workload?
-- Bằng chứng xác thực có hợp lệ và được phát hành bởi issuer tin cậy không?
-- Credential có dành cho API này không?
-- Credential còn hiệu lực, chưa bị thu hồi và đáp ứng phương thức được yêu cầu không?
-- Danh tính đã xác minh sẽ được truyền tới upstream như thế nào?
-- Backend có thể xác minh request thực sự đến từ gateway tin cậy không?
+- Who is calling the API: a user, application, service, or workload?
+- Is the authentication evidence valid and issued by a trusted issuer?
+- Is the credential intended for this API?
+- Is the credential still valid, unrevoked, and compliant with the required method?
+- How will verified identity be propagated upstream?
+- Can the backend verify the request truly came from a trusted gateway?
 
-Gateway authentication không chỉ là “có token hay không”. Một request phải được kiểm tra theo trust configuration và policy trước khi được chấp nhận.
+Gateway authentication is never simply "is a token present?". Every request must be validated against trust configuration and policy before acceptance.
 
-### 1.1. Phân biệt authentication và authorization
+### 1.1. Distinguishing authentication and authorization
 
-| Hoạt động | Câu hỏi | Ví dụ |
+| Activity | Question | Example |
 | --- | --- | --- |
-| Authentication | Caller là ai hoặc chứng minh quyền kiểm soát credential nào? | Xác minh JWT, introspect opaque token, kiểm tra client certificate |
-| Coarse-grained authorization | Caller có quyền gọi API hoặc nhóm endpoint này không? | Scope invoice.read, role billing-service |
-| Resource authorization | Caller có quyền với bản ghi/tài nguyên cụ thể không? | User A chỉ đọc invoice thuộc tenant A |
-| Business policy | Hành động có hợp lệ theo trạng thái nghiệp vụ không? | Không cho sửa hóa đơn đã khóa |
+| Authentication | Who is the caller or which credential possession is proved? | Verify JWT, introspect opaque token, validate client certificate |
+| Coarse-grained authorization | Is the caller permitted to call this API or endpoint group? | Scope `invoice.read`, role `billing-service` |
+| Resource authorization | Is the caller permitted on this specific record/resource? | User A reads only invoices belonging to tenant A |
+| Business policy | Is the action valid given the business state? | Disallow editing a locked invoice |
 
-Gateway có thể thực hiện authentication và một phần authorization tổng quát. Backend thường có ngữ cảnh dữ liệu và business rules để quyết định resource authorization. Không coi việc token hợp lệ là bằng chứng caller được phép đọc mọi object.
+The gateway can handle authentication and coarse-grained authorization. The backend typically holds the data context and business rules needed for resource authorization. Never treat a valid token as proof that the caller may read every object.
 
-### 1.2. Gateway là điểm thực thi, không phải nguồn danh tính
+### 1.2. The gateway is an enforcement point, not an identity source
 
-Gateway xác minh credential được phát hành bởi identity provider, authorization server, CA hoặc một nguồn tin cậy khác. Gateway không tự biến header do client khai thành danh tính đáng tin.
+The gateway verifies credentials issued by an identity provider, authorization server, CA, or other trusted authority. The gateway never turns client-asserted headers into trusted identity.
 
-Ví dụ, client gửi X-User-Id: admin không làm caller trở thành admin. Gateway phải bỏ header identity do client tự gửi, xác minh credential thực, rồi tạo metadata nội bộ theo hợp đồng bảo mật. Backend chỉ tin metadata đó khi request đến qua một kênh gateway đã xác thực.
+For example, a client sending `X-User-Id: admin` does not make the caller an admin. The gateway must strip client-supplied identity headers, verify the real credential, and generate internal metadata under a security contract. The backend trusts that metadata only when requests arrive over an authenticated gateway channel.
 
-## 2. Ranh giới tin cậy và kiến trúc
+## 2. Trust boundaries and architecture
 
-Một kiến trúc phổ biến có các thành phần:
+A typical architecture includes:
 
-- **External client:** browser, mobile app, partner hoặc service bên ngoài.
-- **Edge/load balancer:** tiếp nhận kết nối, lọc lưu lượng và chuyển request tới gateway.
-- **API gateway:** xác minh credential, áp dụng policy chung và định tuyến.
-- **Identity provider / authorization server:** phát hành token, quản lý client và cung cấp introspection/JWKS.
-- **Upstream API:** thực hiện nghiệp vụ và kiểm tra quyền trên tài nguyên.
-- **Internal service mesh:** bảo vệ kết nối east-west giữa các workload.
-- **Audit/monitoring:** ghi nhận kết quả xác thực, policy và request reference.
+- **External client:** browser, mobile app, partner, or external service.
+- **Edge/load balancer:** accepts connections, filters traffic, and forwards requests to the gateway.
+- **API gateway:** verifies credentials, enforces shared policies, and routes traffic.
+- **Identity provider / authorization server:** issues tokens, manages clients, and provides introspection/JWKS.
+- **Upstream API:** executes business logic and enforces resource permissions.
+- **Internal service mesh:** secures east-west communication between workloads.
+- **Audit/monitoring:** records authentication outcomes, policy decisions, and request references.
 
 ~~~mermaid
 flowchart LR
@@ -61,207 +61,207 @@ flowchart LR
     U --> A
 ~~~
 
-Các ranh giới cần được xác định:
+Required boundaries:
 
-1. Client không đáng tin; mọi header, query, body và credential đều cần validate.
-2. Gateway chỉ tin issuer, CA, JWKS endpoint và introspection endpoint đã cấu hình.
-3. Upstream chỉ tin identity metadata đến từ gateway đã xác thực, không tin header có cùng tên từ bất kỳ nguồn nào.
-4. Network policy phải ngăn client bên ngoài truy cập trực tiếp upstream nếu kiến trúc yêu cầu gateway là điểm vào duy nhất.
-5. Gateway-to-upstream cần TLS, thường là mTLS trong môi trường có nhiều workload hoặc rủi ro cao.
-6. Mỗi upstream vẫn xác minh quyền trên resource và tenant.
+1. Clients are untrusted; every header, query, body, and credential must be validated.
+2. The gateway trusts only configured issuers, CAs, JWKS endpoints, and introspection endpoints.
+3. Upstreams trust identity metadata only from authenticated gateways, never identically named headers from arbitrary sources.
+4. Network policies must prevent external clients from reaching upstreams directly when the gateway is the sole entry point.
+5. Gateway-to-upstream requires TLS, typically mTLS in multi-workload or high-risk environments.
+6. Every upstream still verifies resource and tenant permissions.
 
-### 2.1. Không để lộ upstream bypass
+### 2.1. Prevent upstream bypass
 
-Nếu gateway kiểm tra token nhưng service backend có public ingress riêng, attacker có thể gọi trực tiếp backend và bỏ qua gateway policy. Cần:
+If the gateway checks tokens while a backend service retains a separate public ingress, attackers can call the backend directly and bypass gateway policies. You must:
 
-- Đặt upstream trong private network hoặc chỉ cho phép ingress từ gateway/service mesh.
-- Dùng firewall, security group, Kubernetes NetworkPolicy hoặc cơ chế tương đương.
-- Xác thực gateway ở chặng upstream bằng mTLS hoặc workload identity.
-- Không xem địa chỉ IP nội bộ là bằng chứng xác thực.
-- Kiểm thử đường truy cập trực tiếp, alternate hostname, port và ingress controller.
+- Place upstreams on private networks or allow ingress exclusively from the gateway/service mesh.
+- Use firewalls, security groups, Kubernetes `NetworkPolicy`, or equivalent controls.
+- Authenticate the gateway at the upstream hop using mTLS or workload identity.
+- Never treat an internal IP address as proof of authentication.
+- Test direct paths, alternate hostnames, ports, and ingress controllers.
 
-Một kiến trúc có gateway nhưng vẫn để backend mở công khai không có ranh giới xác thực rõ.
+An architecture with a gateway that leaves backends publicly exposed lacks a clear authentication boundary.
 
-## 3. Chọn cơ chế xác thực tại gateway
+## 3. Choosing authentication mechanisms at the gateway
 
-Không có một cơ chế phù hợp cho mọi caller. Chọn theo loại client, mức assurance, khả năng quản lý credential và nhu cầu delegation.
+No single mechanism fits every caller. Choose based on client type, assurance level, credential manageability, and delegation needs.
 
-| Cơ chế | Caller thường gặp | Điểm mạnh | Hạn chế |
+| Mechanism | Typical callers | Strengths | Limitations |
 | --- | --- | --- | --- |
-| API key | Partner integration, service đơn giản hoặc định danh ứng dụng | Dễ cấp, dễ phân biệt client/project | Thường là bearer secret; không tự biểu diễn user hoặc scope chi tiết |
-| OAuth 2.0 access token | User-facing app, partner, service-to-service | Scope, audience, issuer và lifetime rõ | Cần quản lý issuer, token lifecycle và validation |
-| JWT access token | API cần xác minh cục bộ | Có thể kiểm tra chữ ký/claims không cần introspection mỗi request | Revocation tức thời khó; token bearer vẫn có thể bị đánh cắp |
-| Opaque access token | API cần trạng thái tập trung | Introspection có thể cập nhật trạng thái nhanh | Phụ thuộc authorization server hoặc cache |
-| mTLS client certificate | Partner/service/workload | Xác minh possession của private key tại tầng TLS | PKI, rotation và mapping identity cần quản lý |
-| DPoP hoặc sender-constrained token | Client có khả năng giữ key riêng | Giảm khả năng sử dụng token bị copy độc lập | Gateway phải kiểm tra proof và replay state |
+| API key | Partner integrations, simple services, or app identification | Easy to issue, distinguishes clients/projects | Usually a bearer secret; does not natively represent users or fine-grained scopes |
+| OAuth 2.0 access token | User-facing apps, partners, service-to-service | Explicit scopes, audience, issuer, and lifetime | Requires issuer, token lifecycle, and validation management |
+| JWT access token | APIs needing local verification | Signature/claims checked without per-request introspection | Immediate revocation is hard; bearer tokens remain stealable |
+| Opaque access token | APIs requiring centralized state | Introspection reflects state changes rapidly | Depends on authorization server or cache |
+| mTLS client certificate | Partners/services/workloads | Proves private key possession at TLS layer | Requires PKI, rotation, and identity mapping management |
+| DPoP or sender-constrained token | Clients capable of holding private keys | Reduces standalone reuse of copied tokens | Gateway must validate proofs and replay state |
 
-### 3.1. API key
+### 3.1. API keys
 
-API key thường định danh một ứng dụng, project hoặc partner. Nó không mặc nhiên xác minh người dùng cuối. Nếu key là bearer secret, ai lấy được key đều có thể dùng nó trong phạm vi quyền được cấp.
+An API key usually identifies an application, project, or partner. It does not inherently authenticate end users. When keys are bearer secrets, anyone obtaining the key can use it within its granted permissions.
 
-Khi dùng API key:
+When using API keys:
 
-- Sinh bằng CSPRNG với entropy đủ cao.
-- Lưu hash/HMAC hoặc bản tham chiếu an toàn phía server; không lưu raw key nếu không cần.
-- Gắn key với client, tenant, environment, scope và quota.
-- Có expiry hoặc rotation policy; hỗ trợ overlap ngắn khi chuyển key.
-- Cho phép revoke và theo dõi lần sử dụng cuối.
-- Chỉ truyền qua HTTPS trong header chuyên dụng; không đặt trong URL.
-- Không ghi raw key vào access log, tracing hoặc analytics.
-- Không dùng một key chung cho nhiều ứng dụng, developer hoặc môi trường.
+- Generate with a CSPRNG and high entropy.
+- Store hashes/HMACs or secure references server-side; avoid storing raw keys unnecessarily.
+- Bind keys to client, tenant, environment, scope, and quota.
+- Set expiry or rotation policies; support brief overlap during key transitions.
+- Support revocation and track last-used timestamps.
+- Transmit only over HTTPS in a dedicated header; never put keys in URLs.
+- Never write raw keys to access logs, traces, or analytics.
+- Never share a single key across multiple apps, developers, or environments.
 
-API key có thể phù hợp để nhận diện client và áp quota, nhưng nếu API cần xác thực user, delegation, audience hoặc assurance thì dùng OAuth/OIDC hoặc cơ chế phù hợp hơn. Không biến API key thành một mật khẩu user thay thế.
+API keys suit client identification and quota enforcement, but if an API needs user authentication, delegation, audiences, or assurance, use OAuth/OIDC or an appropriate alternative. Never treat an API key as a substitute user password.
 
-### 3.2. OAuth 2.0 access token
+### 3.2. OAuth 2.0 access tokens
 
-Gateway có thể nhận access token do authorization server phát hành. Với user-facing API, token có thể đại diện user và client; với service-to-service, token có thể đại diện workload/service principal.
+The gateway may accept access tokens issued by an authorization server. For user-facing APIs, tokens represent user and client; for service-to-service, tokens represent workload/service principals.
 
-Gateway cần xác minh:
+The gateway must verify:
 
-- Issuer đúng với trust configuration.
-- Audience dành cho API hoặc resource tương ứng.
-- Token còn hiệu lực theo exp và nbf.
-- Chữ ký hợp lệ nếu token là JWT.
-- Scope/role đáp ứng endpoint policy.
-- Client/tenant/subject phù hợp với API.
-- Sender binding nếu token được ràng buộc với certificate hoặc DPoP key.
+- Issuer matches trust configuration.
+- Audience matches the target API or resource.
+- Token is valid according to `exp` and `nbf`.
+- Signature is valid if the token is a JWT.
+- Scopes/roles satisfy endpoint policy.
+- Client/tenant/subject fit the API.
+- Sender binding if bound to a certificate or DPoP key.
 
-Không nhận ID token thay cho access token chỉ vì cả hai đều là JWT. ID token được phát hành để client xác minh kết quả đăng nhập; access token được phát hành để resource server truy cập API. Cần kiểm tra token type, audience và profile theo protocol.
+Never accept an ID token in place of an access token simply because both are JWTs. ID tokens are issued for clients to verify login results; access tokens are issued for resource servers to authorize API access. Verify token type, audience, and profile per protocol.
 
-### 3.3. JWT và opaque token
+### 3.3. JWT and opaque tokens
 
-JWT có thể được xác minh tại gateway bằng public key đã tin cậy. Opaque token cần introspection hoặc tra cứu state. Cả hai đều cần kiểm tra audience, expiry, scope và trạng thái caller.
+JWTs can be verified at the gateway using trusted public keys. Opaque tokens require introspection or state lookup. Both require verifying audience, expiry, scope, and caller status.
 
-JWT thường không được mã hóa. Payload có thể đọc được bởi người sở hữu token; không đưa secret hoặc PII không cần thiết vào claims. Chữ ký JWT bảo vệ integrity/authenticity của token, không tự chống replay hay ngăn bearer token bị copy.
+JWTs are typically unencrypted. Anyone holding the token can read its payload; avoid placing secrets or unnecessary PII in claims. A JWT signature protects token integrity/authenticity, not against replay or bearer theft.
 
-## 4. Xác minh JWT access token đúng cách
+## 4. Properly validating JWT access tokens
 
-Khi gateway nhận JWT, không chỉ decode phần header/payload rồi tin claims. Gateway phải xác minh chữ ký và toàn bộ điều kiện của token profile.
+When the gateway receives a JWT, never merely decode the header/payload and trust claims. The gateway must verify the signature and all token profile conditions.
 
-### 4.1. Các kiểm tra cần thiết
+### 4.1. Required checks
 
-1. Chỉ chấp nhận thuật toán nằm trong allowlist của issuer/client policy.
-2. Lấy signing key từ JWKS endpoint đã cấu hình hoặc cache tin cậy.
-3. Dùng kid để chọn key phù hợp; không tải URL tùy ý từ token header.
-4. Xác minh chữ ký trên nguyên token.
-5. Kiểm tra iss thuộc issuer được phép.
-6. Kiểm tra aud khớp chính xác API/resource này.
-7. Kiểm tra exp, nbf và clock skew nhỏ.
-8. Kiểm tra token type/profile để không nhầm ID token, refresh token hoặc JWT khác.
-9. Kiểm tra scope/roles, client, tenant và subject theo endpoint policy.
-10. Kiểm tra cnf/certificate/DPoP binding nếu token sender-constrained.
+1. Accept only algorithms in the issuer/client policy allowlist.
+2. Fetch signing keys from the configured JWKS endpoint or trusted cache.
+3. Use `kid` to select the right key; never fetch arbitrary URLs from token headers.
+4. Verify the signature over the entire token.
+5. Check `iss` matches allowed issuers.
+6. Check `aud` matches this exact API/resource.
+7. Check `exp`, `nbf`, and a small clock skew.
+8. Check token type/profile so ID tokens, refresh tokens, or other JWTs are not confused.
+9. Check scopes/roles, client, tenant, and subject against endpoint policy.
+10. Check `cnf`/certificate/DPoP binding if the token is sender-constrained.
 
-Không chấp nhận alg=none, thuật toán ngoài policy hoặc key được lấy từ URL do token tự khai. Không dùng cùng một validation rule quá rộng cho mọi loại JWT trong hệ thống.
+Reject `alg=none`, out-of-policy algorithms, and keys fetched from token-declared URLs. Do not share one overly broad validation rule across all JWT types in the system.
 
-### 4.2. JWKS và key rotation
+### 4.2. JWKS and key rotation
 
-Authorization server có thể xoay signing key. Gateway cần:
+Authorization servers rotate signing keys. The gateway must:
 
-- Cache JWKS với TTL hợp lý và hỗ trợ refresh khi gặp kid mới.
-- Chỉ lấy JWKS từ endpoint đã cấu hình, qua TLS và trust chain hợp lệ.
-- Có timeout, retry/backoff và bảo vệ chống request storm khi nhiều request cùng gặp key mới.
-- Duy trì overlap giữa key cũ và key mới đủ để token hợp lệ cũ hết hạn.
-- Không xóa key cũ quá sớm nếu còn token hợp lệ được ký bằng key đó.
-- Khi key bị compromise, có quy trình khẩn cấp để loại key khỏi trust và từ chối token tương ứng.
+- Cache JWKS with a reasonable TTL and support refresh when encountering a new `kid`.
+- Fetch JWKS only from configured endpoints over TLS with valid trust chains.
+- Implement timeouts, retries/backoff, and protection against request storms when many requests encounter a new key.
+- Maintain overlap between old and new keys long enough for existing valid tokens to expire.
+- Avoid removing old keys prematurely while valid tokens signed by them remain active.
+- Maintain an emergency procedure to untrust compromised keys and reject corresponding tokens.
 
-Không cho mỗi request kid không biết kích hoạt một lần fetch JWKS không giới hạn; attacker có thể gây DoS cho issuer hoặc gateway. Dùng single-flight, cooldown và giới hạn refresh.
+Do not let every request with an unknown `kid` trigger an unbounded JWKS fetch; attackers can DoS the issuer or gateway. Use single-flight coalescing, cooldowns, and refresh limits.
 
-### 4.3. Claim và policy
+### 4.3. Claims and policy
 
-| Claim | Vai trò | Lưu ý tại gateway |
+| Claim | Role | Gateway considerations |
 | --- | --- | --- |
-| iss | Issuer | Exact allowlist |
-| sub | Subject | Ánh xạ principal, không tự suy role từ chuỗi |
-| aud | Resource được phép nhận | Kiểm tra audience API |
-| exp / nbf | Thời hạn | Kiểm tra bằng server clock |
-| scope | Quyền OAuth | Parse theo profile, không substring match |
-| client_id / azp | Client | Ràng buộc với registration khi áp dụng |
-| tenant | Tenant/realm | Kiểm tra tenant được API hỗ trợ |
-| jti | Token identifier | Dùng audit/denylist khi có state; không tự chống replay |
-| cnf | Confirmation key | Kiểm tra proof-of-possession tương ứng |
+| `iss` | Issuer | Exact allowlist |
+| `sub` | Subject | Map to principal; never infer roles from string contents |
+| `aud` | Intended resource | Verify API audience |
+| `exp` / `nbf` | Validity period | Check against server clock |
+| `scope` | OAuth permissions | Parse per profile; no substring matching |
+| `client_id` / `azp` | Client | Bind to registration where applicable |
+| `tenant` | Tenant/realm | Verify tenant is supported by the API |
+| `jti` | Token identifier | Use for audit/denylist when stateful; does not prevent replay alone |
+| `cnf` | Confirmation key | Verify corresponding proof-of-possession |
 
-Không chấp nhận tenant từ query/header để ghi đè tenant đã xác minh trong token hoặc identity mapping. Nếu user có quyền trên nhiều tenant, phải có policy chọn tenant rõ và backend vẫn kiểm tra resource thuộc tenant đó.
+Never accept a tenant from a query parameter or header to override the verified tenant from the token or identity mapping. If a user belongs to multiple tenants, enforce an explicit tenant-selection policy and ensure the backend checks resource tenant ownership.
 
-## 5. Opaque token và introspection
+## 5. Opaque tokens and introspection
 
-Opaque token không chứa claims có thể tự xác minh. Gateway gửi token tới introspection endpoint đã cấu hình và nhận kết quả như active, scope, client_id, sub, aud hoặc expiry tùy profile.
+Opaque tokens contain no locally verifiable claims. The gateway sends the token to a configured introspection endpoint and receives fields such as `active`, `scope`, `client_id`, `sub`, `aud`, or expiry per profile.
 
-Gateway cần:
+The gateway must:
 
-- Xác thực chính gateway với introspection endpoint.
-- Chỉ gọi endpoint tin cậy qua TLS.
-- Kiểm tra active=true.
-- Kiểm tra audience, scope, client, subject và tenant theo policy.
-- Đặt timeout và giới hạn concurrency.
-- Không gửi token tới endpoint do client chọn.
-- Cache kết quả theo token fingerprint trong thời gian phù hợp với expiry/revocation policy.
+- Authenticate itself to the introspection endpoint.
+- Call only trusted endpoints over TLS.
+- Verify `active=true`.
+- Verify audience, scope, client, subject, and tenant per policy.
+- Enforce timeouts and concurrency limits.
+- Never send tokens to client-chosen endpoints.
+- Cache results keyed by token fingerprint within expiry/revocation policy bounds.
 
-### 5.1. Cache introspection và revocation
+### 5.1. Introspection caching and revocation
 
-Cache lâu làm giảm tải authorization server nhưng có thể tiếp tục chấp nhận token đã bị revoke. Cache ngắn giúp revocation nhanh hơn nhưng tăng latency và phụ thuộc hệ thống trung tâm. Chọn TTL theo rủi ro:
+Long caches reduce authorization server load but risk continuing to accept revoked tokens. Short caches speed up revocation visibility at the cost of higher latency and central dependency. Choose TTLs by risk:
 
-- Token có quyền cao hoặc thao tác nhạy cảm: cache rất ngắn hoặc introspect thường xuyên.
-- API đọc ít rủi ro: có thể cache lâu hơn trong giới hạn token expiry và policy.
-- Khi có revoke event, invalidate cache liên quan nếu kiến trúc hỗ trợ.
-- Khi introspection unavailable, không mặc định coi token là active.
+- High-privilege tokens or sensitive operations: very short cache or frequent introspection.
+- Low-risk read APIs: longer caching allowed within token expiry and policy bounds.
+- Trigger cache invalidation on revocation events if supported by the architecture.
+- When introspection is unavailable, never default to treating tokens as active.
 
-Không cache chỉ theo raw token ở loggable key. Dùng hash/fingerprint an toàn, tránh để token xuất hiện trong cache diagnostics.
+Never cache using raw tokens in loggable keys. Use secure hashes/fingerprints so tokens never surface in cache diagnostics.
 
-## 6. Xác thực bằng mTLS tại gateway
+## 6. mTLS authentication at the gateway
 
-mTLS yêu cầu cả client và server trình bày certificate trong TLS handshake. Gateway có thể dùng client certificate để xác minh partner hoặc workload.
+mTLS requires both client and server to present certificates during the TLS handshake. The gateway can use client certificates to authenticate partners or workloads.
 
-Gateway cần kiểm tra:
+The gateway must verify:
 
-- Certificate chain tới CA/trust bundle được cấu hình.
-- Thời hạn notBefore/notAfter.
-- Key usage và extended key usage phù hợp cho client authentication.
-- SAN/URI/DNS identity được ánh xạ tới partner hoặc workload principal.
-- Certificate serial/fingerprint không bị revoke hoặc denylist.
-- Trust domain/CA không quá rộng.
+- Certificate chain to a configured CA/trust bundle.
+- Validity dates `notBefore`/`notAfter`.
+- Appropriate Key Usage and Extended Key Usage for client authentication.
+- SAN/URI/DNS identity mapped to a partner or workload principal.
+- Certificate serial/fingerprint not revoked or denylisted.
+- Trust domain/CA scope is not overly broad.
 
-Chỉ kiểm tra certificate chain là chưa đủ. Một certificate hợp lệ của workload A không có nghĩa nó được phép gọi mọi API hoặc giả danh workload B.
+Validating the certificate chain alone is insufficient. A valid certificate for workload A does not grant permission to call every API or impersonate workload B.
 
-### 6.1. TLS termination và client identity
+### 6.1. TLS termination and client identity
 
-Gateway thường kết thúc TLS từ client rồi mở TLS khác tới upstream. Khi đó:
+Gateways typically terminate client TLS and open a separate TLS connection upstream. In that setup:
 
-- Gateway xác minh client certificate ở chặng ngoài.
-- Gateway ánh xạ certificate identity thành principal đã xác minh.
-- Gateway mở mTLS tới upstream bằng identity của gateway.
-- Gateway truyền client principal qua một metadata channel đã được bảo vệ và có nguồn gốc xác thực.
-- Backend chỉ chấp nhận metadata đó từ gateway identity được phép.
+- The gateway verifies the client certificate on the outer leg.
+- The gateway maps the certificate identity to a verified principal.
+- The gateway establishes mTLS upstream using the gateway's own identity.
+- The gateway passes the client principal via a protected, source-authenticated metadata channel.
+- The backend accepts that metadata only from authorized gateway identities.
 
-Không chuyển tiếp raw header X-Client-Cert rồi để backend tin nó nếu client có thể tự gửi cùng header. Nếu cần chuyển certificate identity, dùng header nội bộ được gateway ghi đè, ký assertion hoặc một giao thức identity propagation đã định nghĩa.
+Never forward raw `X-Client-Cert` headers and trust them in the backend if clients can send the same header. If certificate identity must be passed, use gateway-overwritten internal headers, signed assertions, or a defined identity propagation protocol.
 
-## 7. API key, OAuth và mTLS: chọn theo use case
+## 7. API keys, OAuth, and mTLS: choosing by use case
 
-| Use case | Cơ chế thường phù hợp | Ghi chú |
+| Use case | Typically suitable mechanism | Notes |
 | --- | --- | --- |
-| Public API cho ứng dụng người dùng | OAuth/OIDC access token | User authentication thực hiện tại IdP; gateway xác minh access token |
-| Partner server-to-server | OAuth client credentials, mTLS hoặc cả hai | Client identity, audience và scope riêng |
-| Workload nội bộ trong cluster | Workload identity, mTLS/SPIFFE hoặc token exchange | Tránh static secret dùng chung |
-| API đơn giản có quota theo project | API key kết hợp policy bổ sung | Không coi API key là danh tính user |
-| API tài chính/đặc quyền | OAuth token có scope hẹp, mTLS/DPoP, step-up phù hợp | Defense in depth và audit |
-| Webhook inbound | Signature + timestamp/event ID hoặc mTLS | Chống replay và xử lý idempotency |
+| Public API for user applications | OAuth/OIDC access tokens | User authentication occurs at IdP; gateway validates access tokens |
+| Partner server-to-server | OAuth client credentials, mTLS, or both | Dedicated client identity, audience, and scope |
+| Internal cluster workloads | Workload identity, mTLS/SPIFFE, or token exchange | Avoid shared static secrets |
+| Simple project-quota API | API key plus supplementary policy | Never treat API keys as user identity |
+| Financial/privileged API | Narrow-scope OAuth token, mTLS/DPoP, appropriate step-up | Defense in depth and auditing |
+| Inbound webhooks | Signature + timestamp/event ID or mTLS | Replay protection and idempotent handling |
 
-Có thể kết hợp cơ chế. Ví dụ, gateway yêu cầu access token và mTLS client certificate: token cho biết subject/scope/audience; certificate chứng minh client đang nắm private key đã bind. Khi kết hợp, phải xác minh binding giữa token và certificate, không chỉ yêu cầu hai credential độc lập.
+Mechanisms can be combined. For example, a gateway may require an access token and an mTLS client certificate: the token specifies subject/scope/audience, while the certificate proves possession of the bound private key. When combining, verify the binding between token and certificate rather than merely checking two independent credentials.
 
-## 8. Header identity propagation tới upstream
+## 8. Propagating header identity upstream
 
-Sau khi xác minh caller, gateway có thể cần truyền identity tới backend. Đây là khu vực dễ mắc lỗi vì header HTTP do client kiểm soát nếu không được làm sạch.
+After verifying the caller, the gateway often needs to pass identity to the backend. This is error-prone because HTTP headers are client-controlled unless sanitized.
 
-### 8.1. Nguyên tắc
+### 8.1. Principles
 
-1. Xóa hoặc ghi đè mọi header identity do client có thể tự gửi, ví dụ X-Authenticated-User, X-User-Id, X-Roles, X-Tenant-Id, X-Client-Cert.
-2. Chỉ tạo metadata mới từ principal đã xác minh và policy mapping phía gateway.
-3. Bảo vệ gateway-to-upstream bằng mTLS hoặc private network kết hợp workload identity.
-4. Backend chỉ tin header identity khi kết nối được xác thực là từ gateway đúng.
-5. Không cho phép upstream truy cập trực tiếp từ client không tin cậy.
-6. Giới hạn nội dung header, encoding và số lượng role/scope để tránh header injection hoặc request smuggling.
-7. Không truyền raw access token tới mọi upstream nếu không cần.
+1. Strip or overwrite any identity headers a client could forge, such as `X-Authenticated-User`, `X-User-Id`, `X-Roles`, `X-Tenant-Id`, `X-Client-Cert`.
+2. Generate new metadata strictly from the verified principal and gateway policy mapping.
+3. Protect gateway-to-upstream traffic with mTLS or a private network paired with workload identity.
+4. Backends trust identity headers only when the connection is authenticated as coming from a valid gateway.
+5. Disallow direct upstream access from untrusted clients.
+6. Bound header contents, encoding, and role/scope counts to prevent header injection or request smuggling.
+7. Avoid passing raw access tokens to every upstream unnecessarily.
 
-Ví dụ metadata nội bộ:
+Example internal metadata:
 
 ~~~http
 X-Authenticated-Subject: user-opaque-482
@@ -272,124 +272,124 @@ X-Authentication-Method: oauth2
 X-Authentication-Context: ctx-opaque-91
 ~~~
 
-Các tên header trên chỉ là ví dụ. Chúng chỉ đáng tin nếu gateway luôn xóa giá trị từ client, ghi giá trị đã xác minh, bảo vệ chặng upstream và backend xác minh caller là gateway. Nếu một service có thể nhận request từ nhiều gateway hoặc service khác, cần xác định allowlist identity rõ ràng.
+These header names are illustrative only. They are trustworthy only if the gateway always strips client values, writes verified values, protects the upstream leg, and the backend verifies the caller is the gateway. If a service receives requests from multiple gateways or services, enforce an explicit identity allowlist.
 
-### 8.2. Truyền identity bằng token nội bộ
+### 8.2. Propagating identity via internal tokens
 
-Thay vì header rời rạc, gateway có thể:
+Instead of discrete headers, the gateway can:
 
-- Dùng token exchange để đổi external access token thành token nội bộ có audience của upstream.
-- Phát signed identity assertion ngắn hạn cho upstream.
-- Dùng service mesh/workload identity để xác thực gateway, kết hợp metadata request đã ký hoặc gắn với context.
+- Use token exchange to trade an external access token for an internal token scoped to the upstream audience.
+- Issue short-lived signed identity assertions for upstreams.
+- Use service mesh/workload identity to authenticate the gateway alongside signed or context-bound request metadata.
 
-Token nội bộ cần có issuer, audience, subject, expiry, scope và policy rõ. Không tự ký JWT bằng một secret chung mà mọi service đều biết; nếu service nào cũng có thể ký thì service đó có thể giả danh mọi principal.
+Internal tokens need explicit issuer, audience, subject, expiry, scope, and policy. Never sign JWTs with a shared secret known to every service; if any service can sign tokens, any compromised service can impersonate every principal.
 
-### 8.3. Không chuyển tiếp token tùy tiện
+### 8.3. Never forward tokens indiscriminately
 
-External access token có audience dành cho gateway/API A không nên tự động được chuyển tiếp tới service B, C và D. Việc chuyển tiếp làm tăng blast radius nếu một downstream service bị compromise và có thể tạo confused deputy. Dùng token exchange hoặc credential riêng theo audience; chỉ chuyển token gốc khi protocol và trust model cho phép rõ ràng.
+An external access token whose audience is the gateway/API A should not automatically be forwarded to services B, C, and D. Forwarding expands the blast radius if a downstream service is compromised and can enable confused deputy attacks. Use token exchange or audience-specific credentials; forward the original token only when the protocol and trust model explicitly permit it.
 
 ## 9. Gateway-to-upstream authentication
 
-Xác minh client ở edge chỉ giải quyết chặng client-to-gateway. Gateway cũng cần xác thực với upstream để backend biết request đến từ gateway/workload được phép.
+Verifying the client at the edge addresses only the client-to-gateway leg. The gateway must also authenticate to the upstream so the backend knows requests come from an authorized gateway/workload.
 
-Các lựa chọn:
+Options:
 
-- mTLS với certificate riêng cho gateway workload.
-- Service mesh identity/SPIFFE SVID.
-- OAuth client credentials token có audience của upstream.
-- Signed assertion nội bộ với key được quản lý và TTL ngắn.
+- mTLS with a dedicated certificate for the gateway workload.
+- Service mesh identity / SPIFFE SVID.
+- OAuth client credentials token with the upstream's audience.
+- Short-lived internal signed assertions with managed keys.
 
-Backend nên:
+The backend should:
 
-- Xác minh gateway principal.
-- Chỉ nhận route hoặc client identity được phép.
-- Xác minh identity metadata được gateway tạo theo contract.
-- Áp dụng authorization theo resource và business state.
-- Ghi nhận cả caller gốc và gateway actor để audit.
+- Verify the gateway principal.
+- Accept only permitted routes or client identities.
+- Validate gateway-generated identity metadata per contract.
+- Enforce resource and business-state authorization.
+- Log both original caller and gateway actor for auditing.
 
-Nếu gateway gọi upstream bằng một service account chung, backend có thể chỉ thấy gateway mà không phân biệt end-user. Khi cần user-level audit/authorization, truyền subject đã xác minh theo một cơ chế integrity-protected; phân biệt rõ subject là user và actor là gateway/service.
+If the gateway calls an upstream using a shared service account, the backend may see only the gateway without distinguishing end users. When user-level audit/authorization is needed, pass the verified subject via an integrity-protected mechanism, keeping user subject distinct from gateway/service actor.
 
-## 10. Multi-tenant và audience isolation
+## 10. Multi-tenancy and audience isolation
 
-Gateway đa tenant cần ngăn token hoặc API key của tenant A truy cập dữ liệu tenant B.
+Multi-tenant gateways must prevent tokens or API keys belonging to tenant A from accessing tenant B's data.
 
-Kiểm soát:
+Controls:
 
-- Token/API key phải gắn tenant hoặc client registration rõ.
-- Kiểm tra audience và issuer trước khi định tuyến.
-- Route và upstream mapping không được cho client tự chọn tenant nội bộ.
-- Tenant từ token cần được kiểm tra với resource và route.
-- Không cache authorization result chỉ theo subject nếu tenant/scope khác nhau.
-- Không chia sẻ API key giữa tenant.
-- Backend thực hiện object-level tenant authorization.
-- Log/audit giữ tenant reference nhất quán để điều tra.
+- Bind tokens/API keys explicitly to tenants or client registrations.
+- Validate audience and issuer before routing.
+- Never allow clients to select internal tenants via routes or upstream mappings.
+- Validate token tenant against the target resource and route.
+- Never cache authorization results keyed solely by subject across differing tenants/scopes.
+- Never share API keys across tenants.
+- Enforce object-level tenant authorization in the backend.
+- Record consistent tenant references in logs/audits for investigation.
 
-Một request có token hợp lệ của tenant A nhưng URL chứa /tenants/B/... phải bị từ chối nếu principal không có quyền với tenant B. Không dựa vào route prefix do client gửi để quyết định tenant.
+A request with a valid tenant A token targeting `/tenants/B/...` must be rejected unless the principal is authorized for tenant B. Never rely on client-sent route prefixes to establish tenant context.
 
-## 11. Lỗi xác thực và response contract
+## 11. Authentication errors and response contracts
 
-Gateway cần trả response nhất quán, không tiết lộ quá nhiều chi tiết về token hoặc account.
+The gateway must return consistent responses without leaking excessive details about tokens or accounts.
 
-| Tình huống | Response thường dùng | Ghi chú |
+| Scenario | Typical response | Notes |
 | --- | --- | --- |
-| Không có credential khi endpoint yêu cầu | 401 Unauthorized | Có thể trả WWW-Authenticate phù hợp |
-| Token sai chữ ký/format | 401 Unauthorized | Không trả chi tiết key hoặc claim |
-| Token hết hạn/issuer không hợp lệ | 401 Unauthorized | Client cần lấy credential mới hoặc xử lý lỗi |
-| Token hợp lệ nhưng thiếu scope | 403 Forbidden | Authentication thành công, authorization không đạt |
-| API key không hợp lệ/revoked | 401 Unauthorized | Không tiết lộ key có tồn tại hay không |
-| Client certificate không được tin cậy | TLS handshake fail hoặc từ chối theo thiết kế | Không hạ xuống password fallback ngoài ý muốn |
-| Introspection/issuer timeout | 503 Service Unavailable hoặc lỗi policy phù hợp | Không coi lỗi dependency là token hợp lệ |
-| Rate limit | 429 Too Many Requests | Có thể kèm Retry-After |
-| Upstream không sẵn sàng | 502/503 tùy gateway contract | Không nhầm với lỗi credential |
+| Missing credential on protected endpoint | 401 Unauthorized | May include appropriate `WWW-Authenticate` |
+| Invalid token signature/format | 401 Unauthorized | Never disclose key or claim details |
+| Expired token/invalid issuer | 401 Unauthorized | Client must refresh credentials or handle error |
+| Valid token missing scope | 403 Forbidden | Authentication succeeded, authorization failed |
+| Invalid/revoked API key | 401 Unauthorized | Never reveal whether key exists |
+| Untrusted client certificate | TLS handshake failure or policy rejection | Never silently downgrade to password fallback |
+| Introspection/issuer timeout | 503 Service Unavailable or policy error | Never treat dependency failures as valid tokens |
+| Rate limit | 429 Too Many Requests | May include `Retry-After` |
+| Upstream unavailable | 502/503 per gateway contract | Do not confuse with credential errors |
 
-Không trả stack trace, signing key, raw claims nhạy cảm, introspection response đầy đủ hoặc lý do nội bộ chi tiết. Phân biệt 401 và 403 giúp client hiểu credential chưa được chấp nhận hay caller không có quyền.
+Never return stack traces, signing keys, full sensitive claims, complete introspection payloads, or detailed internal rejection logic. Distinguishing 401 from 403 tells clients whether credentials were rejected or permissions were insufficient.
 
-### 11.1. CORS không phải authentication
+### 11.1. CORS is not authentication
 
-CORS là policy của browser quyết định JavaScript từ origin nào được đọc response. CORS không xác minh danh tính caller và không chặn mọi client ngoài browser. Không dùng CORS allowlist thay cho token validation, mTLS hoặc authorization.
+CORS is a browser policy determining which origin's JavaScript may read responses. CORS does not authenticate callers or block non-browser clients. Never substitute a CORS allowlist for token validation, mTLS, or authorization.
 
-### 11.2. CSRF và cookie-based API
+### 11.2. CSRF and cookie-based APIs
 
-Nếu browser tự gửi session cookie tới gateway, các endpoint thay đổi trạng thái cần CSRF protection phù hợp. Bearer token được JavaScript gắn vào Authorization header có mô hình CSRF khác nhưng vẫn có rủi ro XSS/token theft. Không coi SameSite cookie là kiểm soát duy nhất trong mọi flow.
+If browsers automatically send session cookies to the gateway, state-changing endpoints require appropriate CSRF protections. Bearer tokens attached to the `Authorization` header by JavaScript carry a different CSRF profile but still face XSS/token theft risks. Never treat `SameSite` cookies as the sole control across all flows.
 
-## 12. Rate limiting, abuse controls và pre-authentication
+## 12. Rate limiting, abuse controls, and pre-authentication
 
-Gateway có thể áp rate limit trước và sau authentication:
+Gateways can apply rate limits before and after authentication:
 
-- Trước authentication: giới hạn theo nguồn mạng, kết nối, kích thước request và endpoint để bảo vệ tài nguyên.
-- Sau authentication: giới hạn theo client, subject, tenant, scope, route hoặc operation.
-- Với endpoint cấp token, recovery hoặc introspection: dùng policy riêng để chống enumeration, brute force và DoS.
+- Pre-authentication: throttle by network source, connection, request size, and endpoint to protect resources.
+- Post-authentication: throttle by client, subject, tenant, scope, route, or operation.
+- For token issuance, recovery, or introspection endpoints: apply dedicated policies to prevent enumeration, brute force, and DoS.
 
-Không chỉ rate limit theo IP vì NAT, proxy và mobile carrier có thể gom nhiều người dùng hợp lệ. Cũng không chỉ rate limit theo subject vì attacker có thể thử nhiều account. Kết hợp nhiều chiều và baseline.
+Do not rate-limit solely by IP because NAT, proxies, and mobile carriers group many legitimate users. Nor solely by subject because attackers can spray across many accounts. Combine multiple dimensions and baselines.
 
-Rate limit không thay thế authentication. Một request dưới ngưỡng rate limit vẫn phải có credential hợp lệ nếu endpoint yêu cầu.
+Rate limiting does not replace authentication. A request below the rate limit still needs valid credentials if the endpoint requires them.
 
-## 13. Cache, availability và fail-closed behavior
+## 13. Caching, availability, and fail-closed behavior
 
-Gateway có thể cache JWKS, introspection result, API key metadata và policy để giảm latency. Cache cần được thiết kế theo rủi ro:
+Gateways can cache JWKS, introspection results, API key metadata, and policies to reduce latency. Caches must reflect risk:
 
-- JWKS cache chỉ từ issuer tin cậy, có refresh và key rotation overlap.
-- Introspection cache không vượt expiry token và phải phù hợp revocation SLA.
-- API key metadata cache có cơ chế invalidate khi key bị revoke.
-- Authorization cache phải chứa tenant, audience, scope và resource context cần thiết.
-- Cache key không chứa raw token hoặc secret dễ lộ trong diagnostics.
-- Có single-flight và backoff để tránh thundering herd.
+- JWKS caches only from trusted issuers, with refresh and rotation overlap.
+- Introspection caches never exceed token expiry and must satisfy revocation SLAs.
+- API key metadata caches must invalidate upon key revocation.
+- Authorization caches must key on tenant, audience, scope, and necessary resource context.
+- Cache keys must never expose raw tokens or secrets in diagnostics.
+- Use single-flight coalescing and backoff to prevent thundering herds.
 
-Nếu identity provider/introspection unavailable:
+If the identity provider/introspection is unavailable:
 
-- Không tự động chấp nhận token chưa từng xác minh hoặc token không rõ trạng thái.
-- Có thể dùng JWT đã verify và còn hiệu lực nếu policy cho phép xác minh offline.
-- Không dùng opaque token stale vượt TTL cache đã định nghĩa cho endpoint nhạy cảm.
-- Trả lỗi tạm thời nếu không thể đưa ra quyết định tin cậy.
-- Ghi metrics và alert dependency failure.
+- Never automatically accept unverified or unknown-state tokens.
+- Valid, previously verified JWTs may still be accepted if policy allows offline verification.
+- Never serve stale opaque tokens beyond defined cache TTLs for sensitive endpoints.
+- Return temporary errors when a trustworthy decision cannot be reached.
+- Emit metrics and alerts for dependency failures.
 
-Fail closed không có nghĩa mọi outage đều phải chặn mọi endpoint. Có thể định nghĩa public health endpoint hoặc tài nguyên ít rủi ro riêng, nhưng không được để degraded mode mở quyền ngoài policy.
+Fail-closed does not require blocking every endpoint during every outage. Public health endpoints or low-risk resources can be defined separately, provided degraded modes never widen access beyond policy.
 
-## 14. Java/Spring: kiểm tra token ở gateway
+## 14. Java/Spring: validating tokens at the gateway
 
-Ví dụ dưới đây minh họa ý tưởng với Spring Cloud Gateway và Spring Security Resource Server. Tên cấu hình, phiên bản dependency và cách triển khai cần khớp ứng dụng thực tế; ưu tiên thư viện chuẩn đã được duy trì thay vì tự viết JWT parser.
+The examples below illustrate concepts using Spring Cloud Gateway and Spring Security Resource Server. Configuration keys, dependency versions, and implementations must match your actual application; prefer maintained standard libraries over custom JWT parsers.
 
-### 14.1. Cấu hình resource server
+### 14.1. Resource server configuration
 
 ~~~yaml
 spring:
@@ -400,9 +400,9 @@ spring:
           issuer-uri: https://id.example.org/realms/prod
 ~~~
 
-Issuer configuration giúp framework discovery metadata/JWKS theo issuer đã cấu hình. Vẫn cần thêm audience validator, scope mapping và policy phù hợp với API.
+Configuring `issuer-uri` enables discovery of metadata/JWKS for the trusted issuer. You still must add an audience validator, scope mappings, and API-appropriate policies.
 
-### 14.2. Audience validator minh họa
+### 14.2. Illustrative audience validator
 
 ~~~java
 OAuth2TokenValidator<Jwt> audienceValidator(String expectedAudience) {
@@ -420,17 +420,17 @@ OAuth2TokenValidator<Jwt> audienceValidator(String expectedAudience) {
 }
 ~~~
 
-Kết hợp validator này với issuer/time validators của framework, algorithm allowlist, scope mapping và sender-binding validator nếu dùng DPoP/mTLS. Không thay toàn bộ validation mặc định bằng một validator chỉ kiểm tra audience.
+Combine this validator with the framework's issuer/timestamp validators, algorithm allowlists, scope mappings, and sender-binding validators when using DPoP/mTLS. Never replace all default validation with an audience-only validator.
 
-### 14.3. Gateway filter và identity propagation
+### 14.3. Gateway filter and identity propagation
 
-Pseudocode filter:
+Filter pseudocode:
 
 ~~~java
 public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
     ServerHttpRequest original = exchange.getRequest();
 
-    // Loại bỏ header identity do external client tự gửi.
+    // Strip identity headers self-sent by external clients.
     ServerHttpRequest sanitized = original.mutate()
         .headers(headers -> {
             headers.remove("X-Authenticated-Subject");
@@ -459,138 +459,138 @@ public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
 }
 ~~~
 
-Đây là pseudocode để minh họa thứ tự xử lý. Production cần:
+This pseudocode illustrates execution order. In production:
 
-- Chạy authentication trong security filter chain chuẩn và xử lý 401/403 đúng contract.
-- Chỉ tạo principal sau khi credential đã được xác minh đầy đủ.
-- Dùng mTLS/workload identity trên gateway-to-upstream; nếu backend có thể bị gọi trực tiếp thì header không đáng tin.
-- Hạn chế scope/claim được truyền và tránh header quá dài.
-- Không ghi raw token vào log.
-- Không để filter tùy ý chuyển tiếp header từ client có tên trùng metadata nội bộ.
-- Backend vẫn kiểm tra resource authorization và tenant ownership.
+- Run authentication within the standard security filter chain and handle 401/403 per contract.
+- Construct the principal only after full credential verification.
+- Enforce mTLS/workload identity gateway-to-upstream; if the backend can be reached directly, headers cannot be trusted.
+- Limit propagated scopes/claims and avoid oversized headers.
+- Never log raw tokens.
+- Never let filters arbitrarily forward client headers matching internal metadata names.
+- Backend must still enforce resource authorization and tenant ownership.
 
-### 14.4. Không tự triển khai JWT verification thủ công
+### 14.4. Never implement manual JWT verification
 
-Một JWT parser tự viết dễ bỏ sót algorithm confusion, key rotation, issuer, audience, expiry, token type và canonicalization. Dùng Spring Security Resource Server hoặc thư viện JOSE/OAuth đã được duy trì; cấu hình rõ issuer, audience, allowed algorithms và clock skew. Unit test cần xác minh cả token hợp lệ lẫn các trường hợp sai.
+Hand-rolled JWT parsers easily miss algorithm confusion, key rotation, issuer, audience, expiry, token type, and canonicalization checks. Use Spring Security Resource Server or a maintained JOSE/OAuth library; explicitly configure issuer, audience, allowed algorithms, and clock skew. Unit tests must validate both valid tokens and malformed/invalid cases.
 
-## 15. Audit và monitoring tại gateway
+## 15. Auditing and monitoring at the gateway
 
-Gateway là vị trí phù hợp để ghi nhận kết quả authentication và policy, nhưng log không được chứa credential.
+The gateway is well positioned to log authentication and policy outcomes, provided logs never contain credentials.
 
-### Trường audit
+### Audit fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Request/correlation ID | Liên kết edge, gateway và upstream |
-| Timestamp | Điều tra theo thời gian |
-| Client/subject reference | Principal đã xác minh, pseudonymize khi cần |
-| Tenant reference | Phân tích tenant isolation |
+| Request/correlation ID | Correlate edge, gateway, and upstream |
+| Timestamp | Time-based investigation |
+| Client/subject reference | Verified principal, pseudonymized if needed |
+| Tenant reference | Analyze tenant isolation |
 | Authentication method | API key, OAuth, JWT, mTLS, DPoP |
-| Issuer/audience/key ID | Xác định trust configuration |
-| Route/resource/action | Biết API nào được gọi |
+| Issuer/audience/key ID | Identify trust configuration |
+| Route/resource/action | Identify which API was invoked |
 | Outcome/reason code | Success, invalid token, expired, scope denied |
-| Upstream identity | Gateway principal hoặc service mesh identity |
-| Policy version | Tái dựng quyết định đã áp dụng |
+| Upstream identity | Gateway principal or service mesh identity |
+| Policy version | Reconstruct the applied decision |
 
-Không ghi Authorization header, API key, raw JWT, opaque token, private key, client secret, cookie hoặc DPoP proof đầy đủ. Có thể ghi token fingerprint/jti đã được xử lý an toàn nếu cần correlation, nhưng không biến fingerprint thành bearer secret.
+Never log `Authorization` headers, API keys, raw JWTs, opaque tokens, private keys, client secrets, cookies, or full DPoP proofs. Safely derived token fingerprints/`jti` values may be logged for correlation without turning fingerprints into bearer secrets.
 
-### Metrics và alert
+### Metrics and alerts
 
-- Authentication success/failure theo route, client, tenant và method.
-- Token signature/issuer/audience/expiry failure.
-- API key invalid/revoked và rotation event.
-- mTLS handshake failure, certificate expiry và SAN mismatch.
-- Introspection latency/failure và cache hit/miss.
-- JWKS refresh, unknown kid và signing-key rollover.
-- 401/403 spike theo client hoặc tenant.
-- Header spoof attempt và direct-to-upstream access.
-- Sender-binding/DPoP replay failure.
-- Gateway-to-upstream mTLS failure và identity mapping error.
+- Authentication success/failure by route, client, tenant, and method.
+- Token signature/issuer/audience/expiry failures.
+- Invalid/revoked API keys and rotation events.
+- mTLS handshake failures, certificate expirations, and SAN mismatches.
+- Introspection latency/failures and cache hit/miss rates.
+- JWKS refreshes, unknown `kid` counts, and signing-key rollovers.
+- 401/403 spikes by client or tenant.
+- Header spoofing attempts and direct-to-upstream access attempts.
+- Sender-binding/DPoP replay failures.
+- Gateway-to-upstream mTLS failures and identity mapping errors.
 
-Không tạo metric label có raw user ID, email, token hoặc request ID không giới hạn cardinality. Dùng aggregate label và trace reference có kiểm soát.
+Never create unbounded-cardinality metric labels containing raw user IDs, emails, tokens, or request IDs. Use aggregate labels and controlled trace references.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common design mistakes
 
-| Lỗi | Hậu quả | Cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ kiểm tra có header Authorization | Token giả vẫn được chuyển tiếp | Verify credential theo protocol |
-| Decode JWT nhưng không verify chữ ký | Attacker tự tạo claims | Dùng resource server validator chuẩn |
-| Không kiểm tra audience | Token của API khác được dùng tại gateway | Exact audience validation |
-| Chấp nhận ID token làm access token | Token sai mục đích được dùng để gọi API | Kiểm tra token type/profile và audience |
-| Tin X-User/X-Role từ client | User/role spoofing | Strip client headers, tạo metadata sau authentication |
-| Backend mở public ingress | Bypass gateway | Network isolation và mTLS gateway-to-upstream |
-| Gateway-to-upstream không xác thực | Caller nội bộ giả gateway | mTLS/workload identity |
-| Chuyển tiếp external bearer token tới mọi service | Tăng blast radius, confused deputy | Token exchange hoặc token audience riêng |
-| Cache introspection quá lâu | Token revoked vẫn được chấp nhận | TTL theo revocation SLA và invalidate |
-| JWKS fetch không giới hạn | DoS khi kid lạ | Trusted URL, single-flight, cooldown |
-| Chỉ dùng API key cho user authentication | Không có user identity/assurance rõ | OAuth/OIDC hoặc cơ chế user auth |
-| API key dùng chung nhiều tenant | Khó revoke và audit, cross-tenant impact | Key riêng theo client/tenant/environment |
-| Tin IP nội bộ là identity | Lateral movement hoặc bypass | Workload identity và mTLS |
-| CORS được xem là authentication | Non-browser client bỏ qua được | Credential validation độc lập |
-| Gateway làm mọi authorization | Bỏ sót object-level/business policy | Backend kiểm tra resource và tenant |
-| Log raw token để debug | Rò rỉ bearer credential | Redaction và safe correlation |
+| Checking only that `Authorization` exists | Forged tokens forwarded upstream | Verify credentials per protocol |
+| Decoding JWT without signature verification | Attackers forge claims | Use standard resource server validators |
+| Skipping audience validation | Tokens from other APIs accepted at gateway | Exact audience validation |
+| Accepting ID tokens as access tokens | Misused token types call APIs | Check token type/profile and audience |
+| Trusting client `X-User`/`X-Role` headers | User/role spoofing | Strip client headers; generate metadata after auth |
+| Exposing backend on public ingress | Gateway bypass | Network isolation and gateway-to-upstream mTLS |
+| Unauthenticated gateway-to-upstream | Internal callers spoof gateway | mTLS/workload identity |
+| Forwarding external bearer tokens everywhere | Larger blast radius, confused deputy | Token exchange or audience-specific tokens |
+| Caching introspection too long | Revoked tokens remain accepted | TTL aligned to revocation SLA plus invalidation |
+| Unbounded JWKS fetches | DoS on unknown `kid` | Trusted URL, single-flight, cooldown |
+| Relying solely on API keys for user auth | No clear user identity/assurance | OAuth/OIDC or proper user auth |
+| Sharing API keys across tenants | Poor revocation/audit, cross-tenant impact | Dedicated keys per client/tenant/environment |
+| Treating internal IPs as identity | Lateral movement or bypass | Workload identity and mTLS |
+| Treating CORS as authentication | Non-browser clients bypass it | Independent credential validation |
+| Putting all authorization in gateway | Object-level/business policies missed | Backend checks resources and tenants |
+| Logging raw tokens for debugging | Bearer credential leakage | Redaction and safe correlation |
 
-## 17. Ma trận kiểm thử gateway authentication
+## 17. Gateway authentication test matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Request không có credential tới route bảo vệ | 401 |
-| JWT hợp lệ, issuer/audience đúng và scope đủ | Cho phép tới bước authorization/backend |
-| JWT chữ ký sai | 401 |
-| JWT dùng thuật toán ngoài allowlist | 401 |
-| JWT có issuer không tin cậy | 401 |
-| JWT có audience của API khác | 401 |
-| ID token được gửi thay access token | Từ chối theo token profile |
-| JWT hết hạn hoặc chưa tới nbf | 401 |
-| Token hợp lệ nhưng thiếu scope | 403 |
-| Opaque token inactive | 401 |
-| Introspection endpoint timeout | Không coi token là active; trả lỗi theo availability policy |
-| Token bị revoke và cache đã invalidate/hết TTL | Từ chối |
-| API key hợp lệ của tenant A gọi resource tenant B | Backend/gateway policy từ chối |
-| API key đã revoke | 401 |
-| Client gửi X-Authenticated-Subject giả | Gateway strip và không chuyển giá trị giả |
-| Client gửi X-Authenticated-Tenant giả | Gateway strip; tenant lấy từ identity/policy tin cậy |
-| Client certificate chain không tin cậy | TLS/authentication fail |
-| Certificate SAN không map tới client được phép | Từ chối |
-| Certificate hết hạn hoặc bị revoke | Từ chối theo PKI policy |
-| DPoP proof sai method/URI hoặc replay | Từ chối |
-| JWKS có kid mới hợp lệ | Refresh có giới hạn và verify thành công |
-| Token có kid ngẫu nhiên liên tục | Không tạo fetch storm |
-| Gateway gửi request tới upstream bằng mTLS | Upstream xác minh đúng gateway identity |
-| Client gọi trực tiếp upstream | Network/authentication policy chặn |
-| Upstream nhận header identity từ nguồn không phải gateway | Không tin hoặc từ chối |
-| Backend user có scope nhưng không sở hữu object | Resource authorization từ chối |
-| Browser dùng cookie session gọi mutation thiếu CSRF | Từ chối theo CSRF policy |
-| Log được kiểm tra | Không có raw API key, JWT, cookie hoặc secret |
-| Gateway restart hoặc cache flush | Không tự động mở quyền; refresh trust data an toàn |
+| Uncredentialed request to protected route | 401 |
+| Valid JWT, matching issuer/audience, sufficient scope | Proceeds to authorization/backend |
+| Invalid JWT signature | 401 |
+| JWT using disallowed algorithm | 401 |
+| JWT from untrusted issuer | 401 |
+| JWT with another API's audience | 401 |
+| ID token sent instead of access token | Rejected per token profile |
+| Expired JWT or before `nbf` | 401 |
+| Valid token missing scope | 403 |
+| Inactive opaque token | 401 |
+| Introspection endpoint timeout | Not treated as active; returns error per availability policy |
+| Revoked token after cache invalidation/TTL expiry | Rejected |
+| Valid tenant A API key calling tenant B resource | Rejected by backend/gateway policy |
+| Revoked API key | 401 |
+| Client sends spoofed `X-Authenticated-Subject` | Stripped by gateway and not forwarded |
+| Client sends spoofed `X-Authenticated-Tenant` | Stripped by gateway; tenant resolved from trusted identity/policy |
+| Untrusted client certificate chain | TLS/authentication failure |
+| Certificate SAN does not map to allowed client | Rejected |
+| Expired or revoked certificate | Rejected per PKI policy |
+| DPoP proof with wrong method/URI or replay | Rejected |
+| JWKS with valid new `kid` | Rate-limited refresh and verification succeed |
+| Flood of tokens with random `kid` values | No fetch storm triggered |
+| Gateway calls upstream over mTLS | Upstream verifies exact gateway identity |
+| Client calls upstream directly | Blocked by network/authentication policy |
+| Upstream receives identity headers from non-gateway source | Untrusted or rejected |
+| Backend user has scope but does not own object | Rejected by resource authorization |
+| Browser cookie session calls mutation missing CSRF | Rejected per CSRF policy |
+| Logs inspected | No raw API keys, JWTs, cookies, or secrets |
+| Gateway restart or cache flush | Does not fail open; safely refreshes trust state |
 
-### Tình huống thực hành
+### Practical scenario
 
-Một gateway xác minh chữ ký JWT nhưng không kiểm tra audience. Sau đó gateway chuyển các header X-User-Id, X-Role nhận từ client tới upstream. Backend chỉ kiểm tra X-Role=admin và đang có public ingress dự phòng. Attacker gửi JWT hợp lệ của một API khác, thêm header admin giả và gọi trực tiếp backend qua ingress dự phòng.
+A gateway verifies JWT signatures but skips audience validation. It then forwards client-received `X-User-Id` and `X-Role` headers upstream. The backend checks only `X-Role=admin` and still exposes a fallback public ingress. An attacker sends a valid JWT issued for a different API, injects a fake admin header, and hits the backend directly via the fallback ingress.
 
-**Yêu cầu:** xác định mọi ranh giới bị phá vỡ và đề xuất sửa.
+**Task:** identify every broken boundary and propose fixes.
 
-**Hướng phân tích:**
+**Analysis guide:**
 
-1. Gateway cần kiểm tra issuer, audience chính xác, expiry, token type, scope, tenant và chữ ký theo policy; token của API khác phải bị từ chối.
-2. Gateway strip mọi identity header từ client trước authentication, rồi chỉ tạo metadata từ principal đã xác minh.
-3. Backend không được coi X-Role đơn lẻ là bằng chứng; cần xác thực gateway qua mTLS/workload identity và kiểm tra nguồn metadata.
-4. Đóng public ingress dự phòng hoặc bảo vệ nó bằng cùng trust policy; không để đường bypass.
-5. Backend kiểm tra resource authorization, tenant ownership và business state thay vì chỉ dựa vào role chung.
-6. Chỉ truyền external token tới upstream khi audience và delegation policy cho phép; cân nhắc token exchange.
-7. Bổ sung test spoofed headers, wrong audience, direct upstream access và object-level authorization.
-8. Ghi audit caller gốc, gateway actor, route, audience và kết quả policy mà không log raw token.
+1. The gateway must validate issuer, exact audience, expiry, token type, scope, tenant, and signature per policy; tokens from other APIs must be rejected.
+2. The gateway must strip all client-supplied identity headers before authentication and generate metadata solely from verified principals.
+3. The backend must never accept a standalone `X-Role` header as proof; it must authenticate the gateway via mTLS/workload identity and verify metadata provenance.
+4. Close the fallback public ingress or enforce the identical trust policy; eliminate bypass paths.
+5. The backend must enforce resource authorization, tenant ownership, and business state rather than relying on a coarse role.
+6. Forward external tokens upstream only when audience and delegation policies permit; consider token exchange.
+7. Add tests for spoofed headers, wrong audience, direct upstream access, and object-level authorization.
+8. Audit original caller, gateway actor, route, audience, and policy outcomes without logging raw tokens.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. **Gateway authentication chứng minh điều gì?** Nó xác minh caller/client/workload dựa trên credential và trust configuration; không tự chứng minh caller được phép với mọi resource.
-2. **API key có phải user authentication không?** Thông thường không; nó thường định danh ứng dụng hoặc project và là bearer secret.
-3. **Vì sao phải kiểm tra audience?** Để token được cấp cho resource này không bị dùng ở API khác.
-4. **Decode JWT có đủ không?** Không. Phải xác minh chữ ký, issuer, audience, expiry, token type và policy claims.
-5. **Gateway có thể tin X-User-Id do client gửi không?** Không. Phải strip header đó và tạo lại từ principal đã xác minh.
-6. **Vì sao cần mTLS gateway-to-upstream?** Để backend xác minh caller thực sự là gateway/workload được phép và giảm khả năng bypass bằng header giả.
-7. **Gateway có thay backend authorization không?** Không. Backend vẫn kiểm tra quyền trên object, tenant và business state.
-8. **Introspection cache quá lâu gây rủi ro gì?** Token đã revoke có thể tiếp tục được chấp nhận cho đến khi cache hết hạn.
-9. **Có nên chuyển tiếp access token của client tới mọi upstream?** Không. Dùng audience riêng hoặc token exchange khi cần delegation.
+1. **What does gateway authentication prove?** It verifies the caller/client/workload using credentials and trust configuration; it does not prove the caller is authorized on every resource.
+2. **Is an API key user authentication?** Typically no; it identifies an application or project and acts as a bearer secret.
+3. **Why must audience be checked?** So tokens issued for one resource cannot be reused against another API.
+4. **Is decoding a JWT sufficient?** No. You must verify signature, issuer, audience, expiry, token type, and policy claims.
+5. **Can the gateway trust client-sent `X-User-Id`?** No. It must strip that header and reconstruct it from the verified principal.
+6. **Why is gateway-to-upstream mTLS needed?** So the backend verifies requests actually arrive from an authorized gateway/workload and cannot be bypassed with forged headers.
+7. **Does the gateway replace backend authorization?** No. The backend still checks object, tenant, and business-state permissions.
+8. **What risk arises from caching introspection too long?** Revoked tokens may continue to be accepted until cache expiration.
+9. **Should client access tokens be forwarded to every upstream?** No. Use dedicated audiences or token exchange when delegation is needed.
 
-**Ghi nhớ:** Gateway authentication là một phần của chuỗi trust từ client tới API. Xác minh credential theo đúng protocol, kiểm tra issuer/audience/expiry/scope và sender binding khi có; strip header identity do client gửi; bảo vệ gateway-to-upstream bằng mTLS/workload identity; đóng đường bypass; và để backend tiếp tục kiểm tra quyền trên tài nguyên. Gateway xác minh caller, còn toàn hệ thống phải bảo vệ đúng hành động và đúng dữ liệu.
+**Key takeaways:** Gateway authentication is one link in the trust chain from client to API. Verify credentials per protocol, validate issuer/audience/expiry/scope and sender bindings where applicable, strip client-sent identity headers, protect gateway-to-upstream hops with mTLS/workload identity, close bypass paths, and let backends enforce resource authorization. The gateway verifies the caller, while the entire system protects the actions and data.

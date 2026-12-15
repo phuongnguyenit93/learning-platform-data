@@ -1,388 +1,388 @@
-# Kiểm soát đường truyền và định dạng
+# Transport and Format Controls
 
-Một trường đối tác yêu cầu nền tảng học tập gửi kết quả kiểm tra của học viên. Nhóm vận hành xuất một tệp Excel chứa họ tên, email, điểm, nội dung bài làm, ghi chú hỗ trợ và mã học viên; nén ZIP có mật khẩu rồi gửi qua email cho đầu mối từng làm việc với trường. Trong quá trình này, email có thể chuyển nhầm người, mật khẩu có thể được gửi cùng kênh, tệp có thể chứa cột ẩn, dữ liệu ngoài phạm vi và các ô công thức do đầu vào không tin cậy. **Tệp được “mã hóa” nhưng việc tiết lộ dữ liệu vẫn có thể sai người nhận, sai mục đích, sai phạm vi hoặc chứa nội dung không an toàn.**
+A partner school asks the learning platform to send learners' quiz results. Operations exports an Excel file containing full names, emails, grades, submission contents, support notes, and student IDs; compresses it into a password-protected ZIP; and emails it to a contact who previously worked with the school. Along the way, the email can be sent to the wrong person, the password might travel in the same channel, and the file may hide extra columns, out-of-scope data, and formula cells populated from untrusted inputs. **The file is "encrypted," yet disclosure can still hit the wrong recipient, serve the wrong purpose, exceed scope, or carry unsafe content.**
 
-Một tình huống khác: kỹ sư dùng HTTPS và API token hợp lệ để gửi JSON từ `learning_service` sang nhà cung cấp phân tích. Payload dùng `SELECT *` từ bảng học viên, tự mang theo một trường ghi chú sức khỏe vừa được thêm. TLS bảo vệ đường truyền khỏi nghe lén thích hợp, **không bảo đảm rằng dữ liệu được phép chia sẻ, đúng schema, đúng quyền, không bị lưu trong log hoặc không được dùng sai mục đích tại đích**.
+Another scenario: an engineer uses HTTPS and a valid API token to send JSON from `learning_service` to an analytics vendor. The payload uses `SELECT *` on the learner table, silently carrying a newly added health-note field. TLS protects transit against eavesdropping, **without guaranteeing that the data is authorized for sharing, conforms to schema, fits permissions, avoids logs, or avoids misuse at the destination**.
 
-Bài thuộc chương **Chia sẻ và tiết lộ dữ liệu** của module **SECURITY_DATA_PROTECTION_PRIVACY**, tập trung vào **kiểm soát đường truyền và định dạng** khi cung cấp dữ liệu cá nhân cho bộ phận nội bộ, đối tác, processor, controller khác hoặc chính chủ thể dữ liệu. Chủ đề liên hệ với xác định mục đích, giảm thu thập, Privacy by Design, thông báo minh bạch, lựa chọn/đồng ý khi áp dụng, giới hạn truy cập, lưu giữ/xóa và đánh giá tác động quyền riêng tư trong **toàn bộ vòng đời dữ liệu**.
+This lesson belongs to the **Data Sharing and Disclosure** chapter of module **SECURITY_DATA_PROTECTION_PRIVACY**, focusing on **transport and format controls** when supplying personal data to internal teams, partners, processors, other controllers, or data subjects themselves. It links to purpose specification, collection minimization, Privacy by Design, transparent notice, choices/consent where applicable, access limits, retention/deletion, and privacy impact assessments across the **entire data lifecycle**.
 
-> **Nguyên tắc:** Một lần chia sẻ chỉ đạt yêu cầu khi **đúng cơ sở/mục đích, đúng nguồn và người nhận, đúng trường và đối tượng dữ liệu, đúng kênh/định dạng, đúng bảo vệ kỹ thuật, đúng vòng đời**. **HTTPS, SFTP, file ZIP có mật khẩu, PDF hoặc CSV đều chỉ giải quyết một phần**; không phương tiện nào tự hợp thức hóa việc chia sẻ.
+> **Principle:** A share meets requirements only with **right basis/purpose, right source and recipient, right fields and subjects, right channel/format, right technical safeguards, and right lifecycle**. **HTTPS, SFTP, password-protected ZIPs, PDFs, or CSVs each solve only a slice**; no mechanism alone legitimizes sharing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **kiểm soát đường truyền** với **kiểm soát định dạng và nội dung**, nhận diện phần nào thuộc tính bí mật, toàn vẹn, xác thực, khả dụng và quyền riêng tư.
-2. Mô tả luồng chia sẻ `source → transform → approve → transmit → receive → use → retain/delete`, nêu rõ các ranh giới tin cậy và điểm kiểm soát.
-3. Kiểm tra mục đích, vai trò bên gửi/bên nhận, điều kiện pháp lý, phạm vi đồng ý hoặc ngoại lệ khi áp dụng **trước khi truyền**.
-4. Chọn kênh phù hợp cho API HTTPS, webhook, SFTP, upload portal, email, liên kết tải, message broker, warehouse share và luồng xuất dữ liệu cho chủ thể.
-5. Giải thích TLS, mTLS, OAuth/short-lived token, chữ ký yêu cầu, checksum, chữ ký số, mã hóa đầu-cuối, chống replay, xác thực đối tác và quản lý khóa.
-6. Thiết kế allowlist schema, field projection, phân loại dữ liệu, kiểm tra MIME/file signature và giới hạn kích thước/độ sâu.
-7. Nhận diện rủi ro riêng của CSV/XLSX, PDF, JSON/XML, ZIP, Parquet và các tệp có metadata, trường ẩn, công thức, macro hoặc payload lồng nhau.
-8. Thiết kế quy trình export/download bảo vệ tenant, đối tượng, trường dữ liệu, người nhận, thời hạn link, quyền hủy và audit tối thiểu.
-9. Theo dõi bản sao ở đầu nhận, bên xử lý, cache, queue, log, kho tạm và backup; phối hợp yêu cầu truy cập, sửa, hạn chế và xóa khi áp dụng.
-10. Kiểm thử đường sai: gửi nhầm người, sai chứng thư, payload thừa, replay webhook, CSV injection, ZIP bomb, cross-tenant, link hết hạn và vendor không xác minh xóa.
+1. Separate **transport controls** from **format and content controls**, identifying confidentiality, integrity, authenticity, availability, and privacy properties.
+2. Describe the `source → transform → approve → transmit → receive → use → retain/delete` flow, noting trust boundaries and control points.
+3. Verify purposes, sender/recipient roles, legal conditions, and consent/exception scopes where applicable **prior to transmission**.
+4. Select appropriate channels across HTTPS APIs, webhooks, SFTP, upload portals, email, download links, message brokers, warehouse shares, and subject-rights exports.
+5. Explain TLS, mTLS, OAuth/short-lived tokens, request signatures, checksums, digital signatures, end-to-end encryption, anti-replay, partner authentication, and key management.
+6. Design schema allowlists, field projections, data classification, MIME/file-signature checks, and size/depth caps.
+7. Identify format-specific hazards in CSV/XLSX, PDF, JSON/XML, ZIP, Parquet, and files holding metadata, hidden fields, formulas, macros, or nested payloads.
+8. Design export/download workflows protecting tenants, subjects, fields, recipients, link expirations, revocation, and minimal audits.
+9. Track copies at destinations, processors, caches, queues, logs, staging stores, and backups; coordinate access, rectification, restriction, and erasure requests where applicable.
+10. Test failure paths: misdirected deliveries, invalid certificates, excess payloads, webhook replays, CSV injection, ZIP bombs, cross-tenant leaks, expired links, and unverified vendor deletion.
 
-## 2. “Đường truyền” và “định dạng” là hai lớp khác nhau
+## 2. "Transport" and "Format" Are Two Distinct Layers
 
-**Đường truyền** (*transport/channel*) trả lời: dữ liệu đi từ đâu đến đâu, qua phương thức nào, chủ thể kỹ thuật nào đang gửi/nhận, được bảo vệ chống nghe lén/sửa đổi/giả mạo ra sao, ai có thể truy cập bản sao trên đường đi.
+**Transport/channel** answers: where data travels from and to, over which protocol, which technical principals send/receive, how it is protected from interception/tampering/spoofing, and who can access copies along the path.
 
-**Định dạng** (*format/representation*) trả lời: dữ liệu được biểu diễn bằng cấu trúc nào, những trường và metadata nào nằm trong nội dung, kiểu dữ liệu có đáng tin không, có dữ liệu ẩn/đính kèm hay nội dung có thể gây thực thi khi mở bằng công cụ khác không.
+**Format/representation** answers: what structure represents the data, which fields and metadata live inside, whether data types are trustworthy, and whether hidden data, attachments, or executable content exist when opened by another tool.
 
-| Câu hỏi | Kiểm soát đường truyền | Kiểm soát định dạng |
+| Question | Transport Controls | Format Controls |
 | --- | --- | --- |
-| Bên nhận có đúng là đối tác được duyệt? | Xác thực endpoint, định danh tổ chức, mTLS/token | Metadata recipient/dataset phù hợp, không tự tin tên file |
-| Dữ liệu có bị nghe lén hoặc sửa giữa đường? | TLS, xác minh certificate, integrity, bảo vệ link | Hash/chữ ký dữ liệu khi cần đối chiếu toàn vẹn đầu-cuối |
-| Có gửi sai trường không? | Channel không tự kiểm soát được | Schema allowlist, projection, redact, validation |
-| Có lộ dữ liệu ẩn không? | Không | Sheet ẩn, PDF metadata, JSON nested field, ZIP file phụ |
-| Người nhận có truy cập sau khi quyền hết hạn? | Token/URL expiry, revoke, access gate | Bản sao đã tải cần retention và nghĩa vụ riêng |
-| Có thể đưa dữ liệu ngoài scope vào ứng dụng người nhận? | Hạn chế recipient, gateway | Content-type, parser, safe serialization |
-| Có giảm dữ liệu tối thiểu không? | Không phải thuộc tính của HTTPS | Field selection, aggregation, identity scope |
+| Is the recipient the approved partner? | Endpoint auth, entity identity, mTLS/tokens | Appropriate recipient/dataset metadata; do not trust filenames |
+| Can data be eavesdropped or altered in transit? | TLS, cert validation, integrity, link protection | Data hashes/signatures when end-to-end integrity check needed |
+| Are wrong fields being sent? | Channels do not enforce this alone | Schema allowlists, projection, redaction, validation |
+| Is hidden data exposed? | No | Hidden sheets, PDF metadata, nested JSON, extra ZIP entries |
+| Can recipients access after expiry? | Token/URL expiry, revocation, access gates | Downloaded copies require retention and separate duties |
+| Could out-of-scope inputs harm recipient apps? | Restrict recipients, gateways | Content-types, strict parsers, safe serialization |
+| Is data minimized to the bare minimum? | Not a property of HTTPS | Field selection, aggregation, identity scoping |
 
-**An toàn truyền tải ≠ hợp lệ về quyền riêng tư**. Một tệp sạch về virus cũng chưa chắc được phép chia sẻ; một payload đúng mục đích vẫn cần kênh an toàn.
+**Transport security ≠ privacy compliance.** A malware-free file is not automatically authorized for sharing; a purpose-fit payload still needs a secure channel.
 
-## 3. Các dạng chia sẻ cần phân biệt
+## 3. Distinguishing Types of Sharing
 
-Một “người nhận” có thể là người trong tổ chức, đơn vị pháp lý khác, nhà cung cấp theo chỉ dẫn hoặc chính chủ thể dữ liệu.
+A "recipient" may be internal staff, another legal entity, a vendor processing on instructions, or the data subject themselves.
 
-| Luồng | Ví dụ | Điểm cần xác định |
+| Flow | Example | What Must Be Determined |
 | --- | --- | --- |
-| Nội bộ cùng tổ chức | Học vụ gửi danh sách đúng lớp cho người phụ trách | Role, purpose, tenant, field, retention |
-| Giữa các tổ chức | Trường chuyển điểm sang đơn vị cấp chứng chỉ | Vai trò của từng bên, điều kiện cung cấp/tiếp nhận |
-| Tổ chức → processor | Nền tảng gửi email dịch vụ qua nhà cung cấp | Chỉ dẫn, hợp đồng, subprocessor, xóa dữ liệu |
-| Controller → controller khác | Chuyển kết quả cho bên tuyển dụng dùng riêng | Mục đích, căn cứ, thông báo và nghĩa vụ độc lập |
-| Tổ chức → chủ thể | Trả bản sao theo yêu cầu quyền | Xác minh, phạm vi cá nhân, thông tin người khác |
-| Tổ chức → hệ thống phân tích/AI | Điểm, sự kiện, prompt, feature | Mục đích mới, dữ liệu tối thiểu, model/vendor |
-| Dịch vụ → dịch vụ cùng tổ chức | Event chuyển từ learning sang warehouse | Service identity, purpose binding, schema/consumer |
-| Backup/migration | Di chuyển data center và bản sao | Region, retention, quyền quản trị, đích và restore |
+| Internal within organization | Academic ops sends assigned class roster to instructor | Role, purpose, tenant, fields, retention |
+| Cross-organization | School transfers grades to certification body | Each party's role, disclosure/receipt conditions |
+| Organization → processor | Platform sends service emails via provider | Instructions, contracts, subprocessors, erasure |
+| Controller → another controller | Passing outcomes to recruiters for independent use | Purpose, basis, notice, independent obligations |
+| Organization → data subject | Returning copy upon rights request | Verification, personal scope, third-party info |
+| Organization → analytics/AI | Grades, events, prompts, features | New purpose, minimal data, model/vendor |
+| Service → service within org | Events flowing from learning to warehouse | Service identity, purpose binding, schema/consumers |
+| Backups/migrations | Data center moves and copies | Region, retention, admin access, targets, restores |
 
-**Một nhãn “nội bộ” không tự đủ**: tài khoản BI, thư mục chia sẻ và email công ty vẫn có thể khiến dữ liệu cá nhân đến người không có nhiệm vụ. **Một nhãn “processor” cũng không đủ** nếu nhà cung cấp quyết định dùng dữ liệu cho mục đích riêng.
+**"Internal" alone is insufficient:** BI accounts, shared folders, and corporate email can still expose personal data to staff lacking a task. **"Processor" alone is insufficient** if the vendor uses data for its own purposes.
 
-## 4. Khung pháp lý và nghĩa vụ nền tảng
+## 4. Legal Frameworks and Foundational Duties
 
-### 4.1. Việt Nam
+### 4.1. Vietnam
 
-**Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15** có hiệu lực từ **01/01/2026**, cùng **Nghị định 356/2025/NĐ-CP** hướng dẫn thi hành, là những nguồn quan trọng khi đánh giá hoạt động chia sẻ và tiết lộ dữ liệu cá nhân ở Việt Nam. Những khía cạnh cần đối chiếu theo hoạt động cụ thể:
+The **Personal Data Protection Law No. 91/2025/QH15**, effective **January 1, 2026**, together with **Decree 356/2025/ND-CP** guiding implementation, are key references when assessing personal data sharing and disclosure in Vietnam. Aspects to cross-check per specific activity:
 
-- Mục đích, phạm vi và điều kiện xử lý dữ liệu; sự đồng ý khi là điều kiện áp dụng, đồng ý theo từng mục đích và khả năng chứng minh.
-- Quy định về **cung cấp dữ liệu cá nhân cho tổ chức/cá nhân khác**, bao gồm những trường hợp cần sự đồng ý và những trường hợp có quy định pháp luật khác áp dụng.
-- Quyền chủ thể và trách nhiệm của các bên khi dữ liệu được chuyển, lưu giữ, sử dụng hoặc thực hiện quyền.
-- Yêu cầu bảo vệ dữ liệu theo tính chất/nhóm dữ liệu, hoạt động liên quan dữ liệu nhạy cảm, trẻ em và bối cảnh đặc thù.
-- Đánh giá tác động xử lý/chuyển dữ liệu khi nghĩa vụ thực tế phát sinh; biện pháp kỹ thuật, tổ chức và quản lý bên nhận.
+- Purpose, scope, and processing conditions; consent where applicable, purpose-specific consent, and demonstrability.
+- Rules on **providing personal data to other organizations/individuals**, including cases requiring consent and cases governed by other statutory provisions.
+- Subject rights and party obligations when data is transferred, stored, used, or rights are exercised.
+- Data protection duties aligned with data nature/categories, activities involving sensitive data, children, and special contexts.
+- Processing/transfer impact assessments when statutory duties arise; technical, organizational, and recipient-management measures.
 
-**Điều 9, Điều 15 và Điều 19** của Luật là các điểm cần tra cứu về sự đồng ý, cung cấp dữ liệu và các trường hợp xử lý không cần đồng ý theo điều kiện tương ứng. **Không được suy rằng mọi hoạt động chia sẻ đều phải xin lại consent**, cũng không được mặc định có hợp đồng hoặc dùng HTTPS thì được miễn điều kiện cần thiết. Phải phân loại rõ việc chia sẻ nào, bên nào, hoạt động và luật nào áp dụng.
+**Articles 9, 15, and 19** of the Law are key points to check regarding consent, data provision, and processing cases not requiring consent under applicable conditions. **Never assume every share requires re-obtaining consent**, nor assume a contract or HTTPS waives required conditions. Classify clearly which share, which parties, which activity, and which laws apply.
 
 ### 4.2. GDPR
 
-Khi **GDPR** thuộc phạm vi áp dụng, cần đánh giá theo trường hợp:
+When the **GDPR** falls within scope, evaluate per case:
 
-- **Điều 5**: hợp pháp, công bằng, minh bạch, giới hạn mục đích, dữ liệu tối thiểu, chính xác, lưu giữ có giới hạn, toàn vẹn/bảo mật và trách nhiệm giải trình.
-- **Điều 6** (và **Điều 9** với nhóm dữ liệu đặc biệt khi liên quan): căn cứ/điều kiện cho hoạt động xử lý.
-- **Điều 13–14**: nghĩa vụ thông tin về bên nhận/nhóm bên nhận, mục đích và các nội dung liên quan.
-- **Điều 25, 32**: Privacy by Design/Default, biện pháp kỹ thuật và tổ chức phù hợp rủi ro.
-- **Điều 26, 28**: phân định nghĩa vụ giữa các controller cùng quyết định và hợp đồng với processor theo trường hợp.
-- **Điều 33–34**: nghĩa vụ liên quan thông báo vi phạm dữ liệu cá nhân khi điều kiện áp dụng.
-- **Chương V**: chuyển dữ liệu cá nhân ra ngoài EEA trong trường hợp thuộc phạm vi.
+- **Article 5**: lawfulness, fairness, transparency, purpose limitation, data minimization, accuracy, storage limitation, integrity/confidentiality, and accountability.
+- **Article 6** (and **Article 9** for special categories where relevant): lawful bases/conditions for processing.
+- **Articles 13–14**: information duties regarding recipients/categories of recipients, purposes, and related details.
+- **Articles 25, 32**: Privacy by Design/Default, risk-appropriate technical and organizational measures.
+- **Articles 26, 28**: allocation of duties among joint controllers and contracts with processors as applicable.
+- **Articles 33–34**: personal data breach notification duties where conditions apply.
+- **Chapter V**: transfers of personal data outside the EEA where in scope.
 
-**GDPR và luật Việt Nam không đồng nhất** về điều kiện, phạm vi hay thủ tục. Các kiểm soát TLS, schema và DLP giúp giảm rủi ro kỹ thuật **nhưng không thay căn cứ pháp lý, hợp đồng hoặc hồ sơ đánh giá tác động**.
+**GDPR and Vietnamese law are not identical** in conditions, scope, or procedures. TLS, schemas, and DLP controls reduce technical risk **without replacing lawful bases, contracts, or impact assessments**.
 
-### 4.3. Chuẩn thực hành kỹ thuật
+### 4.3. Technical Practice Standards
 
-- **RFC 8446 (TLS 1.3):** bảo vệ truyền thông bằng phiên mã hóa được xác thực.
-- **NIST SP 800-52 Rev. 2:** hướng dẫn sử dụng và cấu hình TLS phù hợp bối cảnh hệ thống.
-- **OWASP API Security Top 10** và các cheat sheet về transport layer, file upload, API authorization: giảm rủi ro xác thực sai, object-level access, xử lý file và lộ dữ liệu.
-- **NIST Privacy Framework:** khung quản lý rủi ro quyền riêng tư trong vòng đời dữ liệu.
+- **RFC 8446 (TLS 1.3):** protecting communications via authenticated encrypted sessions.
+- **NIST SP 800-52 Rev. 2:** guidance on selecting and configuring TLS appropriately.
+- **OWASP API Security Top 10** and cheat sheets on transport layers, file uploads, and API authorization: mitigating broken auth, object-level access flaws, file handling risks, and data exposure.
+- **NIST Privacy Framework:** lifecycle privacy risk management framework.
 
-Đây là **tham chiếu kỹ thuật**, không phải quy tắc khẳng định mọi hệ thống bắt buộc cùng một cipher, định dạng hay công cụ.
+These are **technical references**, not mandates claiming every system must enforce identical ciphers, formats, or tools.
 
-## 5. Mô hình đầu-cuối: chia sẻ là một *workflow*, không là “Send” một lần
+## 5. End-to-End Model: Sharing Is a *Workflow*, Not a One-Click "Send"
 
 ```mermaid
 flowchart TD
-    A["Đề xuất chia sẻ: business purpose + recipient"] --> B["Legal / Privacy / Data Owner Review"]
-    B --> C{"Điều kiện xử lý và phạm vi đã rõ?"}
-    C -->|"Chưa"| D["Không gửi; bổ sung căn cứ hoặc thu hẹp phạm vi"]
-    C -->|"Có"| E["Lọc người, tenant, trường, thời gian"]
-    E --> F["Serialize an toàn theo schema có version"]
-    F --> G["Quét/kiểm tra payload, độ nhạy, integrity"]
-    G --> H["Chọn kênh + xác thực người nhận"]
-    H --> I["Truyền có mã hóa/xác thực/chống replay phù hợp"]
-    I --> J["Đích xác minh người gửi và kiểm tra nội dung"]
-    J --> K["Lưu/chỉ dùng đúng mục đích, retention, access"]
-    K --> L["Đối soát nhận, audit tối thiểu, rights/expiry"]
-    L --> M["Trả/xóa/hạn chế khi kết thúc theo điều kiện"]
+    A["Sharing proposal: business purpose + recipient"] --> B["Legal / Privacy / Data Owner Review"]
+    B --> C{"Processing conditions and scope clear?"}
+    C -->|"Not yet"| D["Do not send; supplement basis or narrow scope"]
+    C -->|"Yes"| E["Filter subjects, tenant, fields, timeframe"]
+    E --> F["Serialize safely per versioned schema"]
+    F --> G["Scan/validate payload, sensitivity, integrity"]
+    G --> H["Select channel + authenticate recipient"]
+    H --> I["Transmit with appropriate encryption/auth/anti-replay"]
+    I --> J["Target verifies sender and validates content"]
+    J --> K["Store/use strictly for purpose, retention, access"]
+    K --> L["Reconcile receipt, minimal audit, rights/expiry"]
+    L --> M["Return/delete/restrict on end per conditions"]
 ```
 
-### 5.1. Những điểm bắt buộc phải có owner
+### 5.1. Mandatory Ownership Points
 
-1. **Data owner** chịu trách nhiệm tập dữ liệu và độ chính xác.
-2. **Business/purpose owner** giải thích mục đích và nhu cầu chia sẻ.
-3. **Privacy/Legal** đánh giá điều kiện pháp lý và quyền khi liên quan.
-4. **Security/Engineering** thiết kế và thực thi kênh, schema, authorization, logs.
-5. **Receiving owner / vendor owner** chịu trách nhiệm đích nhận, hợp đồng, sử dụng, retention.
-6. **Support/DSAR owner** điều phối khi cá nhân yêu cầu truy cập/sửa/xóa/hạn chế.
-7. **Operations/SRE** giám sát availability, chuyển giao và xử lý lỗi mà không lấy quyền truy cập nội dung mặc định.
+1. **Data owner** accountable for datasets and accuracy.
+2. **Business/purpose owner** justifies sharing purpose and need.
+3. **Privacy/Legal** evaluates legal conditions and rights where relevant.
+4. **Security/Engineering** designs and enforces channels, schemas, authorization, and logs.
+5. **Receiving owner / vendor owner** accountable for target, contracts, usage, and retention.
+6. **Support/DSAR owner** coordinates when individuals request access/rectification/erasure/restriction.
+7. **Operations/SRE** monitors availability, delivery, and errors without default content viewing access.
 
-Một tổ chức nhỏ có thể gộp chức danh, nhưng không được để một việc chuyển dữ liệu **không ai kiểm soát nội dung và nơi đến**.
+Small organizations may combine titles, yet never leave a transfer **with nobody governing its content and destination**.
 
-## 6. Sáu cổng kiểm soát trước khi gửi
+## 6. Six Pre-Send Control Gates
 
-| Cổng | Câu hỏi cần trả lời | Bằng chứng gợi ý |
+| Gate | Question to Answer | Suggested Evidence |
 | --- | --- | --- |
-| **Purpose/legality** | Mục đích, điều kiện và bên nhận được đánh giá chưa? | Review reference, scope, phiên bản notice/consent khi áp dụng |
-| **Recipient/role** | Đích nhận là ai, ở đâu, vai trò gì, có quyền không? | Registry đối tác, hợp đồng, tenant/role, recipient ID |
-| **Minimization** | Đã loại trường/bản ghi/metadata thừa chưa? | Field allowlist, dataset snapshot schema, sample synthetic |
-| **Content/format** | Định dạng, encode, file, metadata có an toàn không? | Schema validation, malware/content scans, checksum |
-| **Transport/auth** | Kênh, chứng thư, khóa/token, expiry, anti-replay đạt không? | Protocol policy, endpoint identity, client/server test |
-| **Lifecycle/evidence** | Người nhận giữ bao lâu, xử lý quyền và sự cố thế nào? | Retention, DSAR contact, audit/ack và offboarding |
+| **Purpose/legality** | Are purpose, conditions, and recipient evaluated? | Review reference, scope, notice/consent versions if applicable |
+| **Recipient/role** | Who/where is the target, in what role, with what authority? | Partner registry, contracts, tenant/role, recipient ID |
+| **Minimization** | Are excess fields/records/metadata stripped? | Field allowlist, dataset snapshot schema, synthetic sample |
+| **Content/format** | Are format, encoding, file, and metadata safe? | Schema validation, malware/content scans, checksum |
+| **Transport/auth** | Do channel, certs, keys/tokens, expiry, anti-replay pass? | Protocol policy, endpoint identity, client/server tests |
+| **Lifecycle/evidence** | How long kept, how are rights and incidents handled? | Retention, DSAR contact, audits/ACKs, offboarding |
 
-**Một kiểm soát mạnh không bù được một kiểm soát thiếu.** Ví dụ chữ ký số không sửa được việc ký **tệp chứa cột sức khỏe ngoài mục đích**.
+**A strong control cannot compensate for a missing control.** For instance, a digital signature does not fix signing a **file containing out-of-purpose health columns**.
 
-## 7. Mối đe dọa cần mô hình hóa theo từng đoạn
+## 7. Threat Modeling Across Every Segment
 
-| Giai đoạn | Mối đe dọa | Biện pháp |
+| Stage | Threat | Countermeasure |
 | --- | --- | --- |
-| Chuẩn bị dữ liệu | Chọn nhầm lớp/tenant, export thừa cột | Source authorization, projection, approval |
-| Serialize | Trường mới tự lọt vào JSON/CSV | Allowlist và contract version |
-| Lưu tạm | File plaintext trên shared drive | Storage access, encryption, TTL |
-| Xác định đích | Email/URL giả, sai người nhận | Recipient registry, xác minh ngoài băng khi cần |
-| Kết nối | MITM, chứng thư sai, downgrade | TLS đúng cấu hình, hostname verification |
-| Xác thực ứng dụng | API key lộ, role quá rộng | Scoped short-lived tokens, mTLS khi phù hợp |
-| Message/webhook | Giả mạo, replay, thứ tự sai | Signatures, timestamps, nonce/idempotency |
-| Nội dung file | CSV injection, macro, file giả MIME | Content validation, format-aware sanitization |
-| Đích nhận | Log payload, truy cập rộng, chuyển tiếp | Processing restrictions, DPA/contract, audit |
-| Sau nhận | Giữ mãi, dùng sai mục đích, không phối hợp xóa | Retention, lineage, DSAR/reconciliation |
-| Khôi phục | Backup đưa lại dữ liệu đã hạn chế/xóa | Restore rights replay và kiểm tra hồi phục |
+| Data prep | Wrong class/tenant picked, excess columns exported | Source authorization, projection, approvals |
+| Serialization | New columns leak into JSON/CSV | Allowlists and contract versioning |
+| Staging | Plaintext files on shared drives | Storage access, encryption, TTLs |
+| Target resolution | Spoofed email/URL, wrong recipient | Recipient registry, out-of-band verification where needed |
+| Connection | MITM, invalid cert, downgrade | Hardened TLS, hostname verification |
+| App auth | Leaked API keys, overly broad roles | Scoped short-lived tokens, mTLS where suitable |
+| Messages/webhooks | Forgery, replays, misordering | Signatures, timestamps, nonces/idempotency |
+| File content | CSV injection, macros, spoofed MIME | Content validation, format-aware sanitization |
+| Destination | Payload logging, broad access, forwarding | Processing limits, DPA/contracts, audits |
+| Post-receipt | Kept forever, purpose misuse, uncoordinated erasure | Retention, lineage, DSAR/reconciliation |
+| Recovery | Backups restore restricted/erased data | Restore rights replay and recovery checks |
 
-**Threat model phải có người bị ảnh hưởng.** Không chỉ hỏi “attacker đọc được không?”, còn hỏi “người nhận hợp pháp có thể dùng dữ liệu ngoài mục đích, lộ dữ liệu người khác hay giữ quá lâu không?”.
+**Threat models must center affected individuals.** Ask not only "can an attacker read it?", but also "could an authorized recipient misuse it, leak others' data, or retain it too long?"
 
-## 8. Xác thực đúng **bên nhận** trước khi mã hóa/truyền
+## 8. Authenticate the Exact **Recipient** Before Encrypting/Transmitting
 
-Một channel dùng TLS không giải quyết trường hợp bạn gửi an toàn tới **nhầm đối tác**.
+A TLS channel does not fix safely transmitting data to the **wrong partner**.
 
-Các biện pháp:
+Measures:
 
-- **Recipient registry:** ID tổ chức pháp lý, vai trò, mục đích, endpoint/domain, đầu mối, thỏa thuận, hạn rà soát.
-- **Allowlist endpoint phù hợp:** không cho người gọi tự điền URL tùy ý khi gửi payload nhạy cảm.
-- **Out-of-band verification:** khi thêm hoặc đổi endpoint/email cho dữ liệu rủi ro cao, xác minh qua kênh đáng tin khác, không chỉ tin email yêu cầu thay.
-- **Tenant binding:** một job export của Trường A không được đổi người nhận sang Trường B.
-- **Domain/IP:** kiểm tra domain và certificate chain/hostname; IP allowlist là lớp bổ sung, không thay xác thực danh tính.
-- **Cơ chế change approval:** đổi webhook URL, vendor region, khóa, subprocessor hoặc tài khoản nhận phải qua review phù hợp.
-- **Phân loại đích:** email dịch vụ, CRM, đối tác học vụ, AI API không dùng chung quyền “external_share”.
+- **Recipient registry:** legal entity ID, role, purpose, endpoint/domain, contact, agreement, review date.
+- **Endpoint allowlists:** never let callers type arbitrary URLs for sensitive payloads.
+- **Out-of-band verification:** when adding or changing high-risk endpoints/emails, verify via a separate trusted channel rather than trusting one email request.
+- **Tenant binding:** an export job for School A must never switch recipients to School B.
+- **Domain/IP:** verify domain and certificate chain/hostname; IP allowlists add defense-in-depth rather than replacing identity verification.
+- **Change approvals:** changing webhook URLs, vendor regions, keys, subprocessors, or receiving accounts requires appropriate review.
+- **Target separation:** service email, CRM, academic partners, and AI APIs must not share a generic `external_share` permission.
 
-Không đưa thông tin cá nhân vào query parameter URL để tiện xác thực: URL thường nằm trong log, history, proxy, referrer và công cụ giám sát.
+Never place personal data in URL query parameters for convenience: URLs surface in logs, history, proxies, referrers, and monitoring tools.
 
-## 9. HTTPS và TLS: kênh mã hóa nhưng cần xác thực đúng
+## 9. HTTPS and TLS: Encrypted Channels Still Require Proper Validation
 
-**TLS (Transport Layer Security)** bảo vệ dữ liệu **trên chặng kết nối**, cung cấp các thuộc tính bảo mật như bí mật và toàn vẹn với cấu hình phù hợp. Với HTTPS, ứng dụng cần xác thực server certificate và hostname theo chuỗi tin cậy.
+**TLS (Transport Layer Security)** protects data **over a network hop**, providing confidentiality and integrity under proper configuration. With HTTPS, clients must validate server certificates and hostnames against trusted chains.
 
-### 9.1. Những điều cần làm
+### 9.1. Essential Practices
 
-- Ưu tiên **TLS 1.3** khi hệ sinh thái hỗ trợ; khi cần TLS 1.2, cấu hình phiên bản/cipher phù hợp chính sách và hướng dẫn hiện hành, loại bỏ cấu hình yếu/không hỗ trợ.
-- Bật **certificate verification và hostname validation** ở mọi client.
-- Bảo vệ khóa máy chủ, tự động gia hạn certificate và giám sát lỗi/expiry.
-- Không gửi dữ liệu nhạy cảm qua HTTP plaintext rồi redirect sau.
-- Không tắt kiểm tra chứng thư trong production bằng các cờ kiểu `verify=false`.
-- Kiểm tra proxy, load balancer, TLS termination và kết nối từ proxy tới service sau termination.
-- Đặt API auth và object authorization **ở tầng ứng dụng**, không chỉ dựa vào TLS.
-- Không đặt token, email, ID cá nhân hoặc dữ liệu nhạy cảm trong URL nếu có cách phù hợp hơn.
+- Prefer **TLS 1.3** where ecosystems support it; when TLS 1.2 is needed, configure policy-compliant versions/ciphers and disable weak/unsupported configurations.
+- Enable **certificate verification and hostname validation** in every client.
+- Protect server private keys, automate certificate renewal, and monitor errors/expiry.
+- Never send sensitive data over plaintext HTTP before redirecting.
+- Never disable certificate checks in production using flags like `verify=false`.
+- Audit proxies, load balancers, TLS termination, and internal hops after termination.
+- Enforce API auth and object authorization **at the application layer**, never relying solely on TLS.
+- Avoid putting tokens, emails, personal IDs, or sensitive data in URLs where better alternatives exist.
 
-### 9.2. TLS kết thúc ở đâu?
+### 9.2. Where Does TLS Terminate?
 
 ```mermaid
 flowchart LR
     C["Client"] -->|"HTTPS/TLS"| L["Ingress / Load Balancer"]
-    L -->|"Kết nối nội bộ cũng phải được bảo vệ phù hợp"| S["Application Service"]
-    S -->|"mTLS/TLS khi cần"| V["Vendor API"]
-    S --> LOG["Audit/Trace: không ghi payload thừa"]
+    L -->|"Internal hops must also be protected appropriately"| S["Application Service"]
+    S -->|"mTLS/TLS where needed"| V["Vendor API"]
+    S --> LOG["Audit/Trace: do not log excess payloads"]
 ```
 
-Khi TLS kết thúc ở load balancer, payload có thể xuất hiện tại proxy, WAF, log hoặc đường nội bộ khác. Cần đánh giá **mọi hop**, không suy rằng một biểu tượng ổ khóa trên trình duyệt bảo vệ end-to-end đến database hoặc vendor.
+When TLS terminates at a load balancer, payloads can appear at proxies, WAFs, logs, or internal links. Assess **every hop**, never assuming a browser padlock guarantees end-to-end protection down to databases or vendors.
 
-### 9.3. Mã hóa đường truyền khác mã hóa đầu-cuối
+### 9.3. Transport Encryption Differs from End-to-End Encryption
 
-TLS bảo vệ giữa hai endpoint TLS của một chặng. **End-to-end payload encryption**, nếu cần, có thể bảo vệ nội dung khỏi các trung gian mà không có khóa giải mã. Nhưng nếu bên nhận không đủ quyền sử dụng dữ liệu, mã hóa đầu-cuối cũng không hợp thức hóa việc nhận. **Quản trị khóa** (người giữ, luân chuyển, thu hồi, khôi phục) là một phần bắt buộc của thiết kế.
+TLS protects between two TLS endpoints of one hop. **End-to-end payload encryption**, where required, protects content from intermediaries lacking decryption keys. Yet if the recipient lacks authorization to use the data, end-to-end encryption does not legitimize receipt. **Key governance** (custody, rotation, revocation, recovery) is mandatory in design.
 
-## 10. mTLS, OAuth và API credentials: mỗi kỹ thuật có vai trò
+## 10. mTLS, OAuth, and API Credentials: Each Technique Has a Role
 
-| Biện pháp | Cung cấp gì | Không tự cung cấp |
+| Measure | What It Provides | What It Does Not Provide |
 | --- | --- | --- |
-| TLS server-authenticated | Bảo vệ kênh và xác thực server | Quyền từng bản ghi hoặc mục đích |
-| **mTLS** | Xác thực cả hai đầu TLS khi thiết kế đúng | Tự suy ra client được đọc mọi data |
-| OAuth 2.0 token | Ủy quyền ứng dụng theo scope và lifetime | Căn cứ pháp lý để xử lý dữ liệu |
-| JWT (được xác thực đúng) | Claims về principal/scopes | Quyền cập nhật theo từng bản ghi hoặc consent mới |
-| HMAC request signature | Xác thực payload khi hai bên giữ khóa phù hợp | Bảo mật nội dung nếu không mã hóa |
-| Digital signature | Xác thực và kiểm tra tính toàn vẹn khi triển khai đúng | Dữ liệu được phép chia sẻ |
-| IP allowlist | Giảm bề mặt kết nối từ nguồn | Danh tính ứng dụng hoặc data scope |
-| VPN/private link | Tách đường đi khỏi internet công cộng | Field minimization, DSAR hoặc recipient legitimacy |
+| Server-authenticated TLS | Channel protection and server auth | Per-record permissions or purpose |
+| **mTLS** | Mutual TLS endpoint authentication when properly designed | Implied client rights to read all data |
+| OAuth 2.0 tokens | Application authorization via scopes and lifetimes | Lawful basis to process data |
+| JWT (properly verified) | Claims on principal/scopes | Per-record update rights or fresh consent |
+| HMAC request signature | Payload authentication with shared keys | Content confidentiality without encryption |
+| Digital signature | Authenticity and integrity checks when properly deployed | Authority to share the underlying data |
+| IP allowlist | Reduces connection surface by origin | App identity or data scope |
+| VPN/private link | Isolates path from public Internet | Field minimization, DSARs, or recipient legitimacy |
 
-### 10.1. Token cần scope theo mục đích và tài nguyên
+### 10.1. Tokens Need Purpose- and Resource-Bound Scopes
 
-Ví dụ service gửi thông báo học tập cần quyền `notification.send_course_update`, không dùng token `read_all_students_and_grades`. Access token nên có lifetime ngắn theo bối cảnh, chỉ cấp cho client/recipient cần thiết; refresh token và secret cần bảo vệ và luân chuyển.
+For example, a study-alert service needs `notification.send_course_update`, not `read_all_students_and_grades`. Access tokens should carry context-appropriate short lifetimes issued strictly to needed clients/recipients; refresh tokens and secrets must be protected and rotated.
 
-**Token hợp lệ nhưng chưa đủ:** nếu một API trả mọi hồ sơ theo `studentId` mà không kiểm tra chủ thể/tenant, token chỉ xác minh người gọi, không chặn Broken Object Level Authorization (BOLA).
+**Valid tokens are insufficient:** if an API returns any profile by `studentId` without checking subject/tenant, tokens authenticate the caller without blocking Broken Object Level Authorization (BOLA).
 
-## 11. Webhook: chống giả mạo, phát lại và gửi sai nguồn
+## 11. Webhooks: Preventing Spoofing, Replays, and Wrong Origins
 
-Webhook hữu ích để bên xử lý thông báo trạng thái yêu cầu xóa, thay đổi ghi danh hay hoàn tất chứng chỉ. Nhưng URL webhook thường bị scan; kẻ tấn công hoặc một nguồn cấu hình sai có thể gửi lại event cũ.
+Webhooks are handy when processors notify of erasure status, enrollment changes, or certificate issuance. Yet webhook URLs get scanned; attackers or misconfigured senders can replay stale events.
 
-### 11.1. Luồng nhận an toàn
+### 11.1. Safe Intake Flow
 
-1. Chỉ nhận tại endpoint cho đối tác đã duyệt, không tự đăng ký gửi toàn bộ dữ liệu nhạy cảm.
-2. Xác minh TLS/certificate và nguồn tin cậy.
-3. Giới hạn dung lượng request, content-type, tốc độ và cấu trúc.
-4. Kiểm tra **chữ ký trên raw body**, sử dụng khóa phù hợp; không parse rồi serialize lại trước khi kiểm tra nếu sẽ làm thay đổi bytes ký.
-5. Kiểm tra timestamp với cửa sổ thời gian được cấu hình và nonce/event ID để giảm replay.
-6. Đối chiếu source ID/tenant/purpose, schema version, loại sự kiện.
-7. Dùng idempotency key để tránh tạo bản ghi trùng khi retry.
-8. Không coi `ErasureRequested` là `ErasureCompleted`; kiểm tra loại event và bằng chứng.
-9. Ghi log tối thiểu, không lưu toàn payload vào error log.
-10. Từ chối/đưa xử lý lỗi có hạn, không trả thông tin cá nhân của bên khác trong response.
+1. Accept only on endpoints for approved partners; never auto-register broad sensitive feeds.
+2. Verify TLS/certificates and trusted origins.
+3. Cap request sizes, content-types, rates, and structural depth.
+4. Check **raw-body signatures** using proper keys; never parse and re-serialize before verifying if doing so alters signed bytes.
+5. Check timestamps against configured windows plus nonces/event IDs to curb replays.
+6. Match source ID/tenant/purpose, schema version, and event type.
+7. Use idempotency keys to avoid duplicate records upon retries.
+8. Never equate `ErasureRequested` with `ErasureCompleted`; inspect event types and evidence.
+9. Log minimally; never dump full payloads into error logs.
+10. Reject/handle errors safely without returning others' personal info in responses.
 
-### 11.2. Chữ ký không thay thế phép xem phạm vi
+### 11.2. Signatures Do Not Replace Scope Checks
 
-Một webhook được ký hợp lệ bởi đối tác A vẫn có thể chứa sự kiện của tenant B do lỗi phía họ. Gateway phải kiểm tra **cả tính xác thực nguồn lẫn hợp lệ của tài nguyên/tenant**, không chỉ HMAC pass.
+A webhook validly signed by Partner A might still carry Tenant B's event due to partner bugs. Gateways must verify **both origin authenticity and resource/tenant validity**, not merely HMAC pass.
 
-## 12. SFTP và file transfer: mã hóa kênh không kiểm tra nội dung
+## 12. SFTP and File Transfers: Channel Encryption Does Not Inspect Content
 
-**SFTP chạy trên SSH** khác với FTP plaintext và không đồng nghĩa FTPS. Dùng SFTP cần xác thực host key và giới hạn tài khoản theo thư mục/chức năng.
+**SFTP runs over SSH**, differing from plaintext FTP and distinct from FTPS. SFTP requires verifying host keys and confining accounts to directories/actions.
 
 Checklist:
 
-- Xác minh **SSH host key fingerprint** từ nguồn tin cậy khi thiết lập/đổi host.
-- Dùng tài khoản/service key riêng theo đối tác; quyền upload/download tối thiểu.
-- Cách ly thư mục mỗi đối tác và mỗi tenant; không dùng một thư mục share công cộng.
-- Giới hạn loại file, dung lượng, số lượng, tên và đường dẫn.
-- Áp dụng antivirus/content scanning và allowlist schema trước import.
-- Có atomic rename/manifest hoặc giao thức đánh dấu hoàn tất để không đọc file đang ghi dở.
-- Tạo checksum/manifest khi cần xác nhận tệp nhận đủ và không lẫn bản.
-- Đặt TTL cho file staging, dữ liệu lỗi và bản sao.
-- Đối soát ack bên nhận **khác** với kết luận đã xử lý nghiệp vụ.
+- Verify **SSH host key fingerprints** from trusted sources on setup/host change.
+- Use dedicated accounts/service keys per partner with minimal upload/download permissions.
+- Isolate directories per partner and per tenant; never use one shared public folder.
+- Limit file types, sizes, counts, names, and paths.
+- Apply antivirus/content scanning and schema allowlists before ingestion.
+- Use atomic renames/manifests or completion markers so partial uploads are never read prematurely.
+- Generate checksums/manifests when verifying complete, unmixed batch delivery.
+- Set TTLs on staging files, failed files, and copies.
+- Reconcile recipient ACKs **separately** from concluding business processing succeeded.
 
-### 12.1. Mã hóa tệp bổ sung
+### 12.1. Additional File Encryption
 
-Nếu một file cần mã hóa **ở mức payload**, có thể sử dụng giải pháp mật mã phù hợp (ví dụ cơ chế mã hóa bằng khóa công khai, envelope encryption được quản trị đúng). Nhưng phải quản lý recipient key, rotation, thời hạn truy cập và kênh trao khóa; **không dùng file ZIP có mật khẩu yếu làm giải pháp duy nhất cho dữ liệu rủi ro cao**, và không gửi mật khẩu cùng email như thói quen.
+Where files require **payload-level encryption**, use sound cryptographic solutions (such as properly governed public-key or envelope encryption). Manage recipient keys, rotation, access expiry, and key-exchange paths; **never rely on weak-password ZIPs alone for high-risk data**, and never email passwords alongside files out of habit.
 
-## 13. Email: kênh tiện nhưng dễ sai người và tạo bản sao
+## 13. Email: Convenient Channel Prone to Misdelivery and Copying
 
-Email có thể được truyền bằng TLS giữa máy chủ nếu được cấu hình, nhưng **không tự bảo đảm nội dung chỉ có người nhận dự kiến đọc được**, cũng không tự xóa bản đính kèm ở hộp thư trung gian.
+Email can use server-to-server TLS when configured, yet **does not guarantee only intended recipients read contents**, nor delete attachments in intermediate mailboxes.
 
-### 13.1. Kiểm soát với dữ liệu cá nhân
+### 13.1. Controls for Personal Data
 
-- Kiểm tra người nhận bằng danh bạ/recipient registry, đặc biệt khi autocomplete tên tương tự.
-- Giảm trường, giới hạn phạm vi và dùng báo cáo tổng hợp nếu đủ.
-- Tránh CC/BCC làm lộ danh sách liên hệ ngoài mục đích.
-- Với tài liệu rủi ro cao, ưu tiên cổng tải được xác thực và có hạn thay vì đính kèm trực tiếp.
-- Xác minh địa chỉ đích mới hoặc thay đổi bất thường qua kênh thứ hai theo mức rủi ro.
-- Nếu bắt buộc gửi file, chọn bảo vệ nội dung/kênh phù hợp và quản lý khóa độc lập.
-- Không đặt dữ liệu nhạy cảm trong **subject**, tên file hoặc phần preview.
-- Áp dụng chính sách email forwarding, retention, DLP và xử lý gửi nhầm.
-- Bản sao trên mail server, thiết bị người nhận và archive phải nằm trong đánh giá vòng đời.
+- Verify recipients via directories/recipient registries, especially when autocomplete suggests lookalike names.
+- Minimize fields, limit scope, and use aggregate reports where sufficient.
+- Avoid CC/BCC exposing contact lists beyond purpose.
+- For high-risk documents, prefer authenticated time-bound download portals over direct attachments.
+- Verify new or unusual destination addresses via a second channel proportional to risk.
+- When files must be sent, apply content/channel protections and separate key management.
+- Never place sensitive details in **subjects**, filenames, or previews.
+- Enforce email forwarding, retention, DLP, and misdelivery policies.
+- Include copies on mail servers, recipient devices, and archives in lifecycle assessments.
 
-**Bấm “Recall message” không phải bằng chứng mọi bên nhận đã mất quyền đọc**. Khi gửi sai, thực hiện quy trình sự cố: giới hạn tác động, xác định dữ liệu và bên nhận, đánh giá nghĩa vụ pháp lý và khắc phục, thay vì chỉ nhờ xóa email.
+**Clicking "Recall message" is no proof recipients lost read access.** Upon misdelivery, follow incident procedures: contain impact, identify data and recipients, assess legal duties, and remediate rather than merely asking recipients to delete.
 
-## 14. Cổng tải, object storage và liên kết có chữ ký
+## 14. Download Portals, Object Storage, and Signed Links
 
-Một cách khác là đặt file trong kho tạm quản lý, người nhận tải qua cổng có xác thực.
+Another approach places files in managed staging storage, letting recipients download via an authenticated portal.
 
 ```mermaid
 flowchart TD
     A["Approved export request"] --> B["Field/tenant/recipient check"]
-    B --> C["Tạo file tối thiểu, mã hóa và TTL"]
+    B --> C["Generate minimal file, encrypt, and set TTL"]
     C --> D["Object storage: private ACL"]
-    D --> E["Portal: xác thực người tải và authorization"]
-    E --> F{"Đúng người + còn hiệu lực + approval?"}
-    F -->|"Không"| G["Deny + minimal audit"]
-    F -->|"Có"| H["One-time/short-lived download capability"]
+    D --> E["Portal: authenticate downloader and authorize"]
+    E --> F{"Right person + valid + approved?"}
+    F -->|"No"| G["Deny + minimal audit"]
+    F -->|"Yes"| H["One-time/short-lived download capability"]
     H --> I["Download + checksum/manifest"]
-    I --> J["Dọn file tạm và kiểm tra retention"]
+    I --> J["Clean temp files and verify retention"]
 ```
 
-### 14.1. Signed URL không có nghĩa “chỉ đúng người” nếu là bearer link
+### 14.1. Signed URLs Do Not Mean "Right Person Only" If Bearer Links
 
-Một URL có chữ ký thường là **bearer capability**: ai có link còn hiệu lực có thể tải nếu kho không kiểm tra thêm danh tính. Trong trường hợp nhạy cảm, cần **cổng xác thực, recipient binding, TTL ngắn và kiểm soát lộ link**. Khi tạo URL:
+A signed URL is often a **bearer capability**: anyone holding an unexpired link can download if storage skips extra identity checks. For sensitive cases, require **authenticated portals, recipient binding, short TTLs, and link-leak controls**. When generating URLs:
 
-- Không ghi URL vào log/chat/ticket/analytics.
-- Giới hạn object/path, method, expiry và headers theo khả năng nền tảng.
-- Không dùng prefix public bucket cho file chứa dữ liệu cá nhân.
-- Không thay quyền file bằng tên UUID khó đoán.
-- Không tự nhúng email hay mã cá nhân vào URL hoặc path.
-- Xóa object tạm theo retention, kể cả link đã hết hạn.
-- Không tuyên bố thu hồi được **bản sao đã tải** khi chỉ revoke URL.
+- Never log URLs into logs/chats/tickets/analytics.
+- Constrain objects/paths, HTTP methods, expiries, and headers per platform capabilities.
+- Never use public bucket prefixes for personal data files.
+- Never substitute hard-to-guess UUID filenames for file authorization.
+- Never embed emails or personal IDs into URLs or paths.
+- Delete temp objects per retention even after links expire.
+- Never claim **downloaded copies** were retracted merely by revoking URLs.
 
-### 14.2. Dùng tệp tạm theo tác vụ, không dùng file dùng chung
+### 14.2. Use Per-Task Temp Files, Never Overwritten Shared Files
 
-Một file `all_students_latest.csv` được ghi đè hằng ngày vừa tăng nguy cơ dùng sai phiên bản, vừa khiến một link cũ có thể trỏ đến dữ liệu **mới và rộng hơn**. Nên bind mỗi export với immutable job ID, schema version, scope và recipient riêng.
+A file `all_students_latest.csv` overwritten daily raises version-mismatch risks and can let older links point to **newer, broader data**. Bind each export to an immutable job ID, schema version, scope, and specific recipient.
 
-## 15. Event bus, queue và streaming: đường truyền ít thấy trên UI
+## 15. Event Buses, Queues, and Streaming: Channels Rarely Seen in UI
 
-Hệ thống event có thể gửi dữ liệu cá nhân qua Kafka, Pub/Sub, SQS hoặc nền tảng tương tự. TLS là một lớp; cần kiểm tra **producer identity, topic ACL, consumer groups, retention, DLQ, replay và hợp đồng schema**.
+Event systems transmit personal data across Kafka, Pub/Sub, SQS, or similar platforms. TLS is one layer; check **producer identity, topic ACLs, consumer groups, retention, DLQs, replays, and schema contracts**.
 
-| Đối tượng | Kiểm soát |
+| Component | Control |
 | --- | --- |
-| Producer | Chỉ phát event được duyệt và đúng nhóm trường |
-| Topic/stream | Quyền publish/subscribe theo nhóm và purpose |
-| Consumer | Quyền đọc đúng event/tenant, không mặc định broadcast |
-| Payload | Loại bỏ email, token, bài nộp và dữ liệu nhạy cảm khi không cần |
-| Dead-letter queue | Quyền hẹp, TTL, không giữ payload lỗi vô hạn |
-| Replay | Respect consent/rights state và policy version |
-| Observability | Log event ID, status; không log full body mặc định |
-| Downstream | Không tự thêm consumer AI/CRM vào luồng học vụ |
-| Retention | Thời hạn event và snapshot riêng theo mục đích |
+| Producer | Emit only approved events and approved field sets |
+| Topic/stream | Publish/subscribe ACLs per group and purpose |
+| Consumer | Read access scoped to exact events/tenants; no default broadcast |
+| Payload | Strip emails, tokens, submissions, and sensitive data when unneeded |
+| Dead-letter queue | Narrow access, TTLs; never retain failed payloads forever |
+| Replay | Respect consent/rights state and policy version |
+| Observability | Log event IDs and statuses; omit full bodies by default |
+| Downstream | Never let AI/CRM consumers auto-subscribe to academic streams |
+| Retention | Separate event and snapshot durations per purpose |
 
-### 15.1. Topic phân tách chưa đủ nếu event chứa trường thừa
+### 15.1. Separating Topics Fails If Events Carry Excess Fields
 
-Một topic `course_metrics` có ACL hẹp nhưng payload lại chứa email, lịch sử điểm và nội dung bài nộp; consumer vẫn nhận nhiều hơn nhu cầu. Cần **kiểm soát nội dung ở producer** và **schema allowlist ở cả consumer**, không chỉ ACL.
+A `course_metrics` topic with tight ACLs still over-exposes if payloads carry emails, grade histories, and submission text. Enforce **content limits at producers** and **schema allowlists at consumers**, not ACLs alone.
 
-## 16. Ranh giới nhiều tenant và nơi xử lý dữ liệu
+## 16. Multi-Tenant Boundaries and Processing Locations
 
-Một trường A được cấp file của trường A, không có quyền lấy bảng điểm trường B. Ở kiến trúc nhiều tenant, lỗi có thể xuất hiện trong:
+School A gets School A's files, never School B's gradebooks. In multi-tenant architectures, bugs arise from:
 
-- Query chọn dữ liệu có `tenantId` lấy từ tham số client.
-- Job batch ghép danh sách ID từ nhiều tenant.
-- Object key, folder hoặc URL thiếu tenant scoping.
-- Cache/signed URL dùng cùng key cho hai người nhận.
-- Event subscription không lọc tenant.
-- Tài khoản vendor có quyền toàn bộ các tổ chức.
-- Tệp ZIP chứa nhiều thư mục tenant vô tình được nén chung.
+- Queries trusting client-supplied `tenantId`.
+- Batch jobs merging IDs across tenants.
+- Object keys, folders, or URLs lacking tenant scoping.
+- Caches/signed URLs reusing keys across two recipients.
+- Event subscriptions missing tenant filters.
+- Vendor accounts holding cross-organization privileges.
+- ZIP archives accidentally compressing multiple tenant folders together.
 
-**Tenant kiểm tra ở backend và điểm lấy dữ liệu**, không chỉ tên file hoặc metadata khai báo. Không dùng email làm ID duy nhất xuyên tenant. Nếu chuyển dữ liệu qua cloud hoặc người nhận ở nước khác, cần đánh giá **pháp luật và điều kiện chuyển dữ liệu**, kể cả backup, truy cập từ xa và subprocessor, không chỉ dựa trên vị trí endpoint đầu tiên.
+**Verify tenants at backend and data-retrieval layers**, not merely filenames or declared metadata. Never use email as a sole cross-tenant key. When moving data via clouds or overseas recipients, evaluate **laws and transfer conditions**, including backups, remote access, and subprocessors—not solely the first endpoint's location.
 
-## 17. *Content minimization*: bỏ trường thừa trước khi serialize
+## 17. *Content Minimization*: Stripping Excess Fields Before Serialization
 
-Nếu mục đích là **thông báo lịch thi**, có thể chỉ cần một địa chỉ liên hệ cần thiết, khóa và mốc lịch. Không cần đưa điểm các năm, ngày sinh đầy đủ hoặc nội dung ghi chú hỗ trợ vào payload.
+If the purpose is **exam schedule notifications**, a needed contact address, course, and schedule timestamp may suffice. Omit prior years' grades, full birth dates, or support notes from payloads.
 
-| Trường nguồn | Gửi để thông báo lịch thi? | Quyết định minh họa |
+| Source Field | Send for Exam Alert? | Illustrative Decision |
 | --- | --- | --- |
-| `recipient_ref` theo scope | Có thể cần | ID ngắn theo tenant/mục đích |
-| `contact_email` | Có thể cần tùy kênh | Chỉ khi điều kiện/khả năng gửi phù hợp |
-| `exam_datetime` | Cần | Trường cốt lõi |
-| `course_ref` | Có thể cần | Mã nội bộ không tiết lộ quá nhiều |
-| `full_date_of_birth` | Không đương nhiên | Loại khỏi export |
-| `previous_scores` | Không cần | Loại |
-| `health_notes` | Không cần | Không serialize |
-| `support_ticket_text` | Không cần | Không serialize |
-| `marketing_profile` | Khác mục đích | Không được dùng theo mặc định |
-| `consent_evidence_raw` | Không cần gửi | Giữ reference ở hệ thống kiểm soát nếu áp dụng |
+| Scoped `recipient_ref` | May be needed | Short tenant/purpose-scoped ID |
+| `contact_email` | May be needed by channel | Only if conditions/delivery fit |
+| `exam_datetime` | Needed | Core field |
+| `course_ref` | May be needed | Internal code avoiding excessive exposure |
+| `full_date_of_birth` | Not automatically | Omit from export |
+| `previous_scores` | Unneeded | Omit |
+| `health_notes` | Unneeded | Do not serialize |
+| `support_ticket_text` | Unneeded | Do not serialize |
+| `marketing_profile` | Different purpose | Prohibited by default |
+| `consent_evidence_raw` | No need to transmit | Keep reference in control system where applicable |
 
-### 17.1. Trường mới trong DB không được tự tràn sang tệp
+### 17.1. New DB Columns Must Never Spill into Files
 
-Không viết `SELECT *` rồi `JSON.stringify(row)` hoặc export một object đầy đủ với ý nghĩ “frontend sẽ bỏ trường thừa”. **Serializer phải chọn đúng cột/kiểu dữ liệu**, schema phải từ chối field lạ, và regression tests phải kiểm tra payload thực tế sau khi schema nguồn thay đổi.
+Never write `SELECT *` then `JSON.stringify(row)` or export full objects assuming "the frontend drops extra fields." **Serializers must select exact columns/types**, schemas must reject unknown fields, and regression tests must inspect actual payloads after source schema changes.
 
-## 18. Định dạng JSON: cấu trúc rõ nhưng vẫn có thể *over-share*
+## 18. JSON Format: Clear Structure, Still Prone to *Over-Sharing*
 
-JSON thường thấy trong REST API, webhook và message payload. Các điểm cần bảo vệ:
+JSON dominates REST APIs, webhooks, and message payloads. Guard against:
 
-- **Schema contract có version:** danh sách trường, kiểu, giới hạn độ dài, enum, nested depth, max items và behavior với field không biết.
-- **Unknown fields:** từ chối hoặc xử lý fail-safe tùy contract; không tự đưa vào dynamic map rồi lưu.
-- **Đường nhạy cảm lồng nhau:** `student.profile.contact.phone`, `metadata.notes` hoặc `debug.rawRequest` thường bị bỏ quên.
-- **Khóa định danh:** tránh gắn ID/PII ở URL, log hoặc headers không cần.
-- **Numbers/dates:** timestamp timezone rõ, tránh nhầm đơn vị điểm và sửa hồ sơ sai.
-- **Unicode/encoding:** thống nhất UTF-8, kiểm tra ký tự điều khiển và invalid encoding theo parser.
-- **JSON arrays lớn:** giới hạn batch và pagination; đừng để một token xem một hồ sơ thành quyền tải danh sách.
-- **Client-supplied purpose/tenant:** chỉ là yêu cầu, phải xác minh ở backend.
+- **Versioned schema contracts:** field lists, types, length caps, enums, nesting depth, max items, and unknown-field behavior.
+- **Unknown fields:** reject or handle fail-safe per contract; never ingest into dynamic maps and store blindly.
+- **Nested sensitive paths:** `student.profile.contact.phone`, `metadata.notes`, or `debug.rawRequest` are easily missed.
+- **Identifier keys:** avoid exposing IDs/PII in URLs, logs, or unnecessary headers.
+- **Numbers/dates:** explicit timezones, avoiding unit confusion and corrupt record updates.
+- **Unicode/encoding:** standardize UTF-8, inspect control chars and invalid encodings per parser.
+- **Large JSON arrays:** cap batches and paginate; never let a single-record token pull full rosters.
+- **Client-supplied purpose/tenant:** treat as unverified requests requiring backend checks.
 
-### 18.1. JSON Schema minh họa có allowlist
+### 18.1. Illustrative Allowlist JSON Schema
 
 ```json
 {
@@ -405,269 +405,269 @@ JSON thường thấy trong REST API, webhook và message payload. Các điểm 
 }
 ```
 
-**Giới hạn:** JSON Schema không tự xác định lawful basis, người nhận, quyền object hoặc consent; nhiều validator cần cấu hình **format validation** thực sự thay vì chỉ coi `format` là annotation. Mỗi API vẫn phải kiểm tra tenant/purpose và nội dung được duyệt. Không dùng schema metadata do client gửi để quyết định mình được phép đọc thêm cột nào.
+**Limitations:** JSON Schema does not determine lawful basis, recipients, object permissions, or consent; many validators require enabling **format validation** explicitly rather than treating `format` as an annotation. Every API must still check tenant/purpose and approved content. Never let client-sent schema metadata dictate readable columns.
 
-## 19. CSV và TSV: *text* nhưng không luôn an toàn khi mở
+## 19. CSV and TSV: *Text* Is Not Always Safe When Opened
 
-CSV/TSV đơn giản để trao đổi bảng, nhưng thường bị mở bằng spreadsheet và xử lý bởi parser khác nhau. Rủi ro gồm:
+CSV/TSV cleanly exchanges tables, yet users open them in spreadsheets and diverse parsers. Risks include:
 
-- **CSV formula injection:** một ô bắt đầu bằng ký tự mà phần mềm bảng tính diễn giải như công thức (ví dụ `=`, `+`, `-`, `@`), hoặc có ký tự điều khiển/khoảng trắng khiến biện pháp lọc ngây thơ bị vượt qua.
-- **Delimiter confusion:** dấu phẩy, chấm phẩy, tab hoặc xuống dòng trong nội dung dẫn đến tách cột sai nếu không quote đúng.
-- **Encoding issues:** BOM, UTF-8, mã ký tự khác khiến tên/địa chỉ bị lỗi hoặc ghép sai người.
-- **Spreadsheet type inference:** mã học viên có zero đầu, số dài, ngày tháng hoặc mã khoa học bị chuyển kiểu.
-- **Headers ngoài contract:** cột mới như `health_note` được nhập mà không review.
-- **Dữ liệu người khác:** ghi chú tự do chứa thông tin liên quan nhiều cá nhân.
-- **File extension giả:** `grades.csv.exe` hoặc file nội dung khác mang đuôi CSV.
-- **Không có provenance:** file mất nguồn, thời điểm, điều kiện chia sẻ.
+- **CSV formula injection:** cells starting with characters spreadsheets parse as formulas (e.g., `=`, `+`, `-`, `@`), or control/whitespace chars bypassing naive filters.
+- **Delimiter confusion:** commas, semicolons, tabs, or newlines in values shifting columns if improperly quoted.
+- **Encoding issues:** BOM, UTF-8, or charset mismatches garbling names/addresses or mis-joining people.
+- **Spreadsheet type inference:** leading zeros stripped from student IDs, long numbers rounded, or dates coerced.
+- **Out-of-contract headers:** newly added columns like `health_note` imported unreviewed.
+- **Third-party data:** free-text notes mentioning multiple individuals.
+- **Spoofed file extensions:** `grades.csv.exe` or other formats disguised with `.csv`.
+- **Missing provenance:** file loses origin, timestamp, and sharing conditions.
 
-### 19.1. Quy tắc xuất CSV
+### 19.1. CSV Export Rules
 
-1. Chọn cột được phép **trước** khi tạo file.
-2. Dùng thư viện CSV có quote/escape đúng theo dialect thống nhất; không tự nối chuỗi bằng dấu phẩy.
-3. Dùng UTF-8 và hướng dẫn công cụ nhận đúng encoding, delimiter, kiểu cột.
-4. Bảo toàn mã định danh kiểu **text** để tránh mất số 0 đầu hoặc tự đổi ngày/kiểu.
-5. Khi target là Excel/Sheets, dùng **phòng vệ formula-injection phù hợp ứng dụng đích**, kiểm tra xử lý prefix, tab/control, quote và kết quả mở thực tế; không coi HTML escape hoặc thêm dấu nháy một cách máy móc là bảo đảm.
-6. Coi bản CSV là **dữ liệu không tin cậy** ở đầu nhận; không thực thi công thức.
-7. Không đặt thông tin cá nhân trong tên file, log upload hoặc manifest công khai.
-8. Kiểm tra mọi dòng/cột đúng tenant, trường và mục đích, không chỉ header.
+1. Select allowed columns **before** generating the file.
+2. Use a CSV library handling quoting/escaping under a consistent dialect; never concatenate strings with commas.
+3. Use UTF-8 and specify encoding, delimiters, and column types for consuming tools.
+4. Preserve identifiers as **text** so leading zeros or dates are not mangled.
+5. When Excel/Sheets is the target, apply **formula-injection defenses suited to target apps**, checking prefixes, tabs/controls, quoting, and live open behavior; never assume HTML escaping or blindly prepending an apostrophe works universally.
+6. Treat incoming CSVs as **untrusted data** at receivers; disable formula execution.
+7. Never place personal data in filenames, upload logs, or public manifests.
+8. Verify every row and column matches tenant, fields, and purpose—not just headers.
 
-**CSV hợp lệ cú pháp không đồng nghĩa dữ liệu đúng scope hoặc an toàn khi mở trong bảng tính.** Chạy test với các phiên bản công cụ nhận, không chỉ test rằng parser trả về đúng số cột.
+**Syntactically valid CSV does not mean in-scope data or spreadsheet safety.** Test with target spreadsheet versions rather than only checking parser column counts.
 
-## 20. Excel/XLSX: sheet, công thức, macro, liên kết và dữ liệu ẩn
+## 20. Excel/XLSX: Sheets, Formulas, Macros, Links, and Hidden Data
 
-Một tệp `.xlsx` có thể gồm nhiều sheet, cả những sheet bị ẩn, tên cột tùy ý, metadata, công thức, liên kết ngoài, comment, tên người sửa hoặc nội dung ngoài vùng đang nhìn thấy. Đừng chỉ nhìn bản preview để kết luận file không chứa dữ liệu cá nhân.
+An `.xlsx` file can hold multiple sheets (including hidden ones), arbitrary column names, metadata, formulas, external links, comments, author histories, and out-of-view cells. Never inspect only a visual preview to conclude a file contains no personal data.
 
-### 20.1. Kiểm tra trước khi xuất/nhận
+### 20.1. Pre-Export / Pre-Intake Checks
 
-| Đối tượng | Rủi ro | Kiểm soát |
+| Element | Risk | Control |
 | --- | --- | --- |
-| Hidden/very hidden sheets | Bảng khác vẫn chứa hồ sơ cá nhân | Rà và loại sheet ngoài scope |
-| Hidden rows/columns | Dữ liệu vẫn nằm trong file | Loại cột/hàng bằng thao tác dữ liệu, không chỉ ẩn |
-| Formula cells | Tham chiếu dữ liệu, nội dung nguy hiểm khi mở | Chỉ xuất value cần thiết; disable/escape khi phù hợp |
-| External links/connections | Gọi tới nguồn ngoài hoặc chứa connection info | Loại/bất hoạt liên kết không cần |
-| Pivot caches/charts | Bản sao dữ liệu ở cache | Rà dữ liệu kèm và nguồn pivot |
-| Comments/notes | Ghi chú cá nhân, PII | Loại hoặc giảm trong phạm vi cho phép |
-| Document properties | Tên tác giả, account, path | Scrub metadata phù hợp |
-| Macro-enabled files | Nội dung có thể chạy khi người nhận mở | Tránh dùng mặc định; chỉ chấp nhận theo quy trình |
-| Duplicate tab copies | Dữ liệu của tenant khác còn trong workbook | Kiểm kê từng sheet, không tin tên file |
-| Type coercion | Số 0 đầu/ID dài bị đổi | Dùng cell type text có kiểm chứng |
+| Hidden/very hidden sheets | Extra tabs hold personal profiles | Audit and strip out-of-scope sheets |
+| Hidden rows/columns | Data remains inside file | Remove rows/columns from data, do not merely hide |
+| Formula cells | Reference external data or dangerous open behavior | Export static values needed; disable/escape where appropriate |
+| External links/connections | Call external sources or expose connection info | Strip/disable unneeded connections |
+| Pivot caches/charts | Cached copies of underlying rows | Inspect embedded data and pivot sources |
+| Comments/notes | Personal remarks, PII | Strip or minimize within permitted scope |
+| Document properties | Author names, accounts, file paths | Scrub metadata appropriately |
+| Macro-enabled files | Executable code runs when opened | Avoid by default; accept only via controlled processes |
+| Duplicate tab copies | Another tenant's data left in workbook | Audit every sheet; never trust filenames |
+| Type coercion | Leading zeros/long IDs corrupted | Enforce verified text cell types |
 
-**Đổi đuôi file .xlsm sang .xlsx không phải phương pháp quét macro hoặc làm sạch nội dung.** Dùng công cụ đọc/ghi tin cậy, quy tắc chấp nhận định dạng và kiểm tra nội dung file thực tế.
+**Renaming `.xlsm` to `.xlsx` does not scan for macros or clean content.** Use reliable read/write libraries, strict format acceptance rules, and real file-content inspection.
 
-### 20.2. Ví dụ sai lầm thường gặp
+### 20.2. Common Mistake Example
 
-Nhân viên học vụ xóa một sheet “Nội dung nhạy cảm” bằng thao tác *Hide* để không hiện khi gửi cho trường. Đó chỉ là thay đổi giao diện; dữ liệu vẫn có thể đọc khi unhide hoặc dùng thư viện parse. **Cần tạo workbook mới từ các trường được phép**, không gửi nguyên file rồi che bớt.
+An academic coordinator hides a "Sensitive Notes" sheet using *Hide* before emailing a school. That is purely a UI toggle; data remains readable via Unhide or parsers. **Build a fresh workbook from allowed fields**, rather than copying full files and hiding parts.
 
-## 21. PDF và tài liệu: nhìn thấy ít hơn những gì file chứa
+## 21. PDFs and Documents: Seeing Less Than What the File Holds
 
-Một PDF báo cáo có thể chứa:
+A PDF report can contain:
 
-- Trang không liên quan nhưng bị bỏ sót;
-- Chú thích, bookmarks, attachment, embedded files;
-- Metadata tác giả, phần mềm, đường dẫn hoặc thời gian;
-- Text có thể copy được đằng sau lớp hình ảnh;
-- Nội dung vẫn tìm được sau khi vẽ hình chữ nhật đen che lên;
-- Font, form fields, hidden layers hoặc các revision của cấu trúc PDF;
-- Mã QR/đường liên kết lộ ID hoặc token;
-- Chữ ký số/timestamp cần xác minh khi tính toàn vẹn quan trọng.
+- Overlooked unrelated pages;
+- Annotations, bookmarks, attachments, embedded files;
+- Author, software, path, or timestamp metadata;
+- Extractable text sitting behind image overlays;
+- Searchable content underneath black rectangles;
+- Fonts, form fields, hidden layers, or incremental PDF revisions;
+- QR codes/links exposing IDs or tokens;
+- Digital signatures/timestamps needing verification when integrity matters.
 
-### 21.1. Redaction phải loại nội dung, không chỉ che hình
+### 21.1. Redaction Must Remove Content, Not Just Mask Visually
 
-**Phản mẫu:** vẽ hình chữ nhật màu đen lên số định danh trong PDF và xuất lại. Text có thể vẫn tồn tại, tìm được hoặc copy được. **Quy trình redaction đúng** phải loại bỏ nội dung nhạy cảm khỏi cấu trúc file, xử lý metadata/attachment liên quan và kiểm tra lại cả hiển thị lẫn lớp văn bản/đối tượng bằng công cụ thích hợp.
+**Anti-pattern:** drawing black rectangles over ID numbers in a PDF and saving. Underlying text often remains searchable and copyable. **Proper redaction** strips sensitive content from underlying PDF structures, scrubs related metadata/attachments, and re-verifies both visual rendering and text/object extraction with appropriate tools.
 
-Nếu PDF có chữ ký số, việc sửa hoặc redaction có thể khiến chữ ký cũ không còn xác minh được; cần có quy trình tạo bản phù hợp và giải thích trạng thái xác nhận. Không tự thay chứng từ gốc đang cần bảo toàn bằng một file đã chỉnh mà không quản lý nguồn.
+If a PDF is digitally signed, editing or redacting invalidates the old signature; establish proper workflows to issue clean versions and explain verification status. Never alter an original document required for preservation without managing provenance.
 
-### 21.2. Chuyển PDF thành ảnh không tự làm hết dữ liệu cá nhân
+### 21.2. Converting PDF to Images Does Not Eliminate Personal Data
 
-Hình ảnh vẫn có nội dung nhận diện, mã QR, hình mặt hoặc bảng điểm. Một trang bị chụp thành ảnh có thể cần cùng mục đích, quyền và retention. OCR hoặc AI parser là hoạt động xử lý tiếp; nếu đưa lên vendor, phải đánh giá luồng mới.
+Images still hold identifiable content, QR codes, faces, or grade tables. Rasterized pages still require the same purpose, permissions, and retention. OCR or AI parsing constitutes further processing; if sent to a vendor, assess the new flow.
 
-## 22. XML và định dạng có cấu trúc phức tạp
+## 22. XML and Complex Structured Formats
 
-Một số hệ thống học vụ hoặc cổng trao đổi văn bản dùng XML. Cần kiểm tra:
+Some academic systems or document exchanges use XML. Verify:
 
-- Schema XSD **không tự thay kiểm tra quyền** và field minimization;
-- Không bật external entity hoặc network resolution không cần: **XXE** có thể khiến parser truy cập tài nguyên ngoài dự kiến;
-- Giới hạn kích thước, số node, nesting, entity expansion để giảm DoS;
-- Dùng parser an toàn, không tự xây XML bằng nối chuỗi;
-- Tránh giải mã HTML/XML theo nhiều lớp khiến nội dung vượt filter;
-- Có allowlist namespace/element/attribute theo contract;
-- Không tin file extension hoặc MIME do bên gửi khai báo;
-- Khi ký XML, phải quan tâm canonicalization và vùng dữ liệu thực sự được ký, tránh nhầm một phần ký với toàn tài liệu.
+- XSD schemas **do not replace authorization** or field minimization;
+- Disable unneeded external entities or network resolution: **XXE** lets parsers access unintended resources;
+- Limit size, node counts, nesting depth, and entity expansion to curb DoS;
+- Use hardened parsers; never build XML via string concatenation;
+- Prevent multi-layer HTML/XML decoding bypasses;
+- Enforce namespace/element/attribute allowlists per contract;
+- Never trust sender-declared extensions or MIME types;
+- When signing XML, verify canonicalization and exact signed subtrees to avoid partial-signing confusion.
 
-**Ví dụ:** Một tệp `result.xml` có trường `<student privateNote="...">` ở attribute ngoài schema cũ; nếu importer chỉ đọc những phần cần nhưng vẫn lưu toàn bộ raw blob không thời hạn, dữ liệu thừa vẫn bị thu và có thể rò rỉ.
+**Example:** A `result.xml` carries `<student privateNote="...">` outside legacy schemas; if an importer parses needed tags yet stores the full raw blob indefinitely, excess data is still captured and exposed.
 
-## 23. ZIP, archive và file nhị phân
+## 23. ZIP, Archives, and Binary Files
 
-Nén tệp có thể tiết kiệm băng thông nhưng tạo bề mặt tấn công:
+Compressing files saves bandwidth yet introduces attack surface:
 
-| Vấn đề | Ví dụ | Kiểm soát |
+| Issue | Example | Control |
 | --- | --- | --- |
-| Zip Slip/path traversal | Entry `../../private/file` | Chuẩn hóa và kiểm tra path sau giải nén trong sandbox |
-| Archive bomb | File nhỏ giải nén thành khối lượng khổng lồ | Giới hạn uncompressed total bytes, số entry, tỉ lệ, độ sâu |
-| Nested archive | ZIP bên trong ZIP nhiều tầng | Giới hạn recursion và loại file được phép |
-| Symlink/hardlink | Entry dẫn ra ngoài thư mục | Không follow đường dẫn không được cho phép |
-| Encrypted archive | Không quét được nội dung nếu không giải mã | Quy trình nhận khóa và scan sau giải mã hợp lệ |
-| Executable disguised | File `grades.pdf.exe` | MIME/magic byte và allowlist, không tin tên |
-| Duplicate names | Hai entry tên giống nhau | Quy tắc collision rõ, tránh ghi đè |
-| Permission bits | Khôi phục file có quyền mở rộng | Áp quyền được kiểm soát, không kế thừa máy gửi |
-| Hidden metadata | Tên file chứa người, lớp, ID | Sanitization và manifest giảm dữ liệu |
-| Parser vulnerabilities | Thư viện giải nén lỗi | Dependency updates và sandbox |
+| Zip Slip/path traversal | Entry `../../private/file` | Normalize and validate extracted paths inside sandboxes |
+| Archive bomb | Small archive expanding enormously | Cap uncompressed bytes, entry count, ratio, depth |
+| Nested archives | ZIP inside ZIP multiple levels | Limit recursion and allowed file types |
+| Symlinks/hardlinks | Entries pointing outside folder | Never follow unauthorized links |
+| Encrypted archives | Cannot scan content while encrypted | Key-intake workflow and scan after valid decryption |
+| Disguised executables | File `grades.pdf.exe` | Verify MIME/magic bytes and allowlist; ignore names |
+| Duplicate names | Two entries sharing one name | Explicit collision rules preventing overwrites |
+| Permission bits | Restoring overly permissive file modes | Apply controlled permissions; ignore sender bits |
+| Hidden metadata | Filenames holding names, classes, IDs | Sanitize and use data-minimized manifests |
+| Parser vulnerabilities | Buggy decompression libraries | Patch dependencies and sandbox |
 
-### 23.1. Quy trình an toàn
+### 23.1. Safe Processing Flow
 
-Chỉ giải nén **sau khi** kiểm tra quyền nhận file, giới hạn đầu vào và xử lý nội dung trong vùng cách ly phù hợp; thiết lập quota CPU/disk/time, không có quyền ghi vào đường dẫn hệ thống và không thực thi file. Scan malware/sensitive data khi đã có khả năng đọc hợp pháp; không giữ cả archive và nội dung đã giải nén vô thời hạn chỉ vì thuận tiện.
+Decompress **only after** verifying receipt permissions, input caps, and isolating in a sandbox; enforce CPU/disk/time quotas without system write access or execution privileges. Scan for malware and sensitive data once lawfully readable; never keep both archives and extracted contents forever out of convenience.
 
-**File ZIP có mật khẩu không thể thay thế quyền chia sẻ:** người có mật khẩu vẫn có thể đọc mọi file trong ZIP, bao gồm những người không thuộc scope nếu gói chứa nhiều tenant.
+**Password-protected ZIPs do not replace sharing permissions:** anyone holding the password can read every file inside, including other tenants' files if bundled together.
 
-## 24. Parquet, Avro, ORC và chia sẻ dữ liệu phân tích
+## 24. Parquet, Avro, ORC, and Analytics Data Sharing
 
-Định dạng cột/binary thường chứa schema, row groups, metadata hoặc thống kê cột. Một file Parquet có thể chứa **nhiều hàng và cột nhạy cảm hơn kết quả truy vấn hiển thị**, đặc biệt khi export trực tiếp từ warehouse.
+Columnar/binary formats carry schemas, row groups, metadata, and column statistics. A Parquet file can retain **more sensitive rows and columns than displayed query results**, especially when exported straight from warehouses.
 
-Các kiểm soát:
+Controls:
 
-- Đọc schema thực tế, không chỉ tên bảng/view.
-- Chỉ export field whitelist và hàng thuộc đúng tenant, purpose, kỳ.
-- Kiểm tra row group/statistics metadata có thể làm lộ thông tin ngoài mong muốn khi file được chia sẻ.
-- Không mặc định pseudonym là anonymized; xem khả năng nối với crosswalk.
-- Kiểm tra schema evolution: cột mới không tự được cấp cho mọi consumer.
-- Giới hạn quyền đọc object bucket và query API; role “analyst read” không tự là quyền xuất file.
-- Kiểm tra file có nén/mã hóa và lớp bảo vệ thực tế; format binary **không đồng nghĩa mã hóa**.
-- Quản lý snapshot, file version, compaction, vacuum, retention và deletion semantics của lakehouse.
-- Không nhầm kết quả “đã xóa row trong catalog” với mọi object vật lý và backup đã được xử lý.
-- Phân biệt chia sẻ bảng qua warehouse với chia sẻ bản copy không thể thu hồi.
+- Inspect actual file schemas, not just table/view names.
+- Export only allowlisted fields and rows matching tenant, purpose, and period.
+- Check whether row-group/statistics metadata leaks unintended details when shared.
+- Never equate pseudonymized with anonymized; assess crosswalk linkage.
+- Govern schema evolution: new columns must not auto-flow to all consumers.
+- Limit bucket read permissions and query APIs; "analyst read" does not grant file export.
+- Verify actual compression/encryption; binary format **does not mean encrypted**.
+- Manage lakehouse snapshots, file versions, compaction, vacuuming, retention, and deletion semantics.
+- Never confuse "row deleted in catalog" with purging every physical object and backup.
+- Distinguish sharing warehouse tables from sharing unretractable file copies.
 
-### 24.1. Cẩn trọng với đối tượng phân tích có khả năng suy luận
+### 24.1. Watch Out for Inference in Analytics Targets
 
-Báo cáo aggregate của nhóm chỉ có hai học viên có thể tiết lộ điểm theo hoàn cảnh dù không chứa ID. Tùy rủi ro cần ngưỡng nhóm, review truy vấn chồng lấp hoặc kỹ thuật bảo vệ thống kê phù hợp. **Không coi một file không có trường email là file vô danh chắc chắn.**
+An aggregate report for a cohort of two learners can still reveal grades contextually despite lacking IDs. Apply cohort thresholds, overlapping-query reviews, or statistical disclosure controls per risk. **Never declare a file anonymous simply because it lacks an email column.**
 
-## 25. Format allowlist và Content-Type không được tin một mình
+## 25. Format Allowlists and Content-Types Cannot Be Trusted Alone
 
-Một file upload có thể có:
+An uploaded file may have:
 
-- Tên `marks.csv` nhưng nội dung là ZIP hoặc executable;
-- Header `Content-Type: application/pdf` do client tự điền dù bytes không phải PDF;
-- Hai phần mở rộng, Unicode confusable hoặc path traversal;
-- Nội dung đa định dạng (*polyglot*) mà mỗi parser hiểu khác nhau;
-- Kích thước trên header khác kích thước thực;
-- MIME khai báo đúng nhưng chứa macro/script/attachment nguy hiểm;
-- File được parse đúng nhưng dữ liệu không hợp pháp về mục đích.
+- Filename `marks.csv` while holding a ZIP or executable;
+- Client-supplied `Content-Type: application/pdf` when bytes are not PDF;
+- Double extensions, Unicode confusables, or path traversals;
+- Polyglot content parsed differently by distinct tools;
+- Declared header size differing from actual size;
+- Valid MIME carrying macros/scripts/unsafe attachments;
+- Validly parsed data whose processing purpose is unlawful.
 
-### 25.1. Những lớp kiểm tra ở đầu gửi và đầu nhận
+### 25.1. Sender and Receiver Inspection Layers
 
-1. **Business intake policy:** file này có được phép gửi/nhận cho mục đích này không?
-2. **Protocol:** method, endpoint, authentication, signature và content length.
-3. **Size/quantity limits:** bytes, số trang, số dòng, số cột, số entry, nesting, decompression.
-4. **Extension + MIME + magic bytes:** phối hợp dấu hiệu, không tin một trường.
-5. **Parser strictness:** an toàn với encoding, overflow, unknown fields, external entity và lỗi.
-6. **Schema field-level:** kiểu, cột, tenant, ID, nguồn và độ mới.
-7. **Content security:** malware, công thức, active content, metadata/attachment, sensitive data.
-8. **Storage:** quarantine hợp lệ, encryption/ACL, TTL, không công khai.
-9. **Post-validation release:** chỉ chuyển dữ liệu đã pass vào sink/mục đích được duyệt.
-10. **Audit/result:** chỉ ghi status/metadata cần, tránh sao chép nội dung vào log.
+1. **Business intake policy:** is this file permitted for this purpose?
+2. **Protocol:** method, endpoint, authentication, signature, content length.
+3. **Size/quantity limits:** bytes, pages, rows, columns, entries, nesting, decompression.
+4. **Extension + MIME + magic bytes:** combine signals; trust no single indicator.
+5. **Strict parsing:** handle encoding, overflows, unknown fields, external entities, and errors safely.
+6. **Field-level schema:** types, columns, tenant, IDs, sources, freshness.
+7. **Content security:** malware, formulas, active content, metadata/attachments, sensitive data.
+8. **Storage:** governed quarantine, encryption/ACL, TTL, non-public.
+9. **Post-validation release:** pass only validated data into approved sinks/purposes.
+10. **Audit/outcomes:** log status/metadata needed without copying content into logs.
 
-**Quarantine vẫn là một hình thức lưu/xử lý**, cần điều kiện hợp pháp để nhận và kiểm tra. Nếu nguồn không đủ điều kiện, không dùng “quarantine vĩnh viễn” làm lý do nhận về trước rồi xem sau.
+**Quarantine is still storage/processing**, requiring valid conditions to receive and inspect. If the source lacks conditions, never use "permanent quarantine" as an excuse to ingest first and decide later.
 
-## 26. Toàn vẹn và tính xác thực: checksum, MAC và chữ ký
+## 26. Integrity and Authenticity: Checksums, MACs, and Signatures
 
-Các thuật ngữ này không giống nhau:
+These terms are not interchangeable:
 
-| Công cụ | Điều có thể kiểm tra | Giới hạn |
+| Tool | What It Verifies | Limitation |
 | --- | --- | --- |
-| Checksum/cryptographic hash | Bytes file có giống giá trị đối chiếu không | Nếu attacker thay được cả file và hash, không xác minh nguồn |
-| HMAC/MAC | Toàn vẹn và tính xác thực giữa bên giữ secret | Quản lý secret, luân chuyển, không tự chứng minh mục đích |
-| Chữ ký số | Tính toàn vẹn và liên kết với khóa ký đã tin cậy | Phải xác minh chứng thư/khóa và phạm vi bytes được ký |
-| TLS | Tính bí mật/toàn vẹn của một phiên truyền phù hợp | Không bảo vệ khi file đã nằm ở nguồn/đích |
-| Hash trong manifest | Đối chiếu file nhận đủ phiên bản | Manifest phải được bảo vệ và gắn với batch/tenant |
-| Timestamp + nonce | Giảm replay, phân biệt request cũ | Cần cửa sổ hiệu lực, trạng thái nonce/idempotency |
-| Application ACK | Bên nhận xác nhận một giai đoạn | Không tự chứng minh đã dùng đúng purpose hay xóa |
+| Checksum/cryptographic hash | File bytes match reference digest | If attacker alters both file and hash, no origin proof |
+| HMAC/MAC | Integrity and authenticity between secret holders | Key management, rotation; does not prove purpose |
+| Digital signature | Integrity and binding to trusted signing key | Must validate cert/key and exact signed byte scope |
+| TLS | Confidentiality/integrity of one valid transit session | Does not protect files resting at source/destination |
+| Hash in manifest | Verifies complete batch version received | Manifest itself needs protection and batch/tenant binding |
+| Timestamp + nonce | Reduces replays, separates stale requests | Requires validity window and nonce/idempotency tracking |
+| Application ACK | Recipient confirms one stage | Does not prove proper purpose use or deletion |
 
-### 26.1. Khi nào dùng manifest?
+### 26.1. When to Use Manifests
 
-Với batch chứng chỉ được chuyển mỗi đêm, một **manifest** có thể chứa `batchId`, nguồn, người nhận, purpose ID, schema version, số file, số dòng, digest, timestamp và chính sách/phiên bản. Không cần ghi họ tên/email học viên vào tên file hay manifest khi có cách tham chiếu đủ dùng.
+For nightly certificate batches, a **manifest** can record `batchId`, source, recipient, purpose ID, schema version, file count, row count, digest, timestamp, and policy/version. Avoid placing learner names/emails in filenames or manifests when opaque references suffice.
 
-Quy trình:
+Workflow:
 
-1. Bên gửi tạo file theo schema và scope đã duyệt.
-2. Bên gửi tính digest của **bytes thực** và ký manifest nếu yêu cầu tính xác thực đầu-cuối.
-3. Bên nhận xác minh nguồn/khóa, manifest, timestamp và idempotency.
-4. Bên nhận tính lại digest, đối chiếu số file/row/schema, từ chối lệch.
-5. Chỉ ghi vào hệ thống đích sau validation; trả ACK theo các trạng thái nhận, kiểm tra và xử lý **riêng biệt**.
+1. Sender builds files matching approved schema and scope.
+2. Sender hashes **actual bytes** and signs the manifest if end-to-end authenticity is required.
+3. Receiver verifies origin/keys, manifest, timestamp, and idempotency.
+4. Receiver recomputes digests, checks file/row/schema counts, and rejects mismatches.
+5. Ingest into target systems only after validation; return separate ACKs for receipt, validation, and processing.
 
-**Hash một file có chứa dữ liệu trái mục đích không làm file đó được phép chia sẻ**. Chữ ký bảo đảm “ai ký bytes này” theo mô hình tin cậy, không bảo đảm người ký có thẩm quyền pháp lý để tiết lộ dữ liệu.
+**Hashing a file holding out-of-purpose data does not authorize sharing it.** Signatures prove "who signed these bytes" under a trust model, not legal authority to disclose data.
 
-## 27. Mã hóa nội dung và quản trị khóa
+## 27. Content Encryption and Key Governance
 
-Mã hóa bản tin/file có thể giúp bảo vệ khi dữ liệu bị lộ trong lưu tạm hoặc vận chuyển qua nhiều bên trung gian. Cần thiết kế:
+Message/file encryption protects data if exposed in temporary storage or across multiple intermediaries. Design:
 
-- **Mô hình khóa:** mỗi đối tác/loại file/mục đích có cơ chế phù hợp, không dùng một mật khẩu chung cho mọi export.
-- **Người có quyền giải mã:** chỉ recipient được phép, xác minh danh tính và giữ key.
-- **Rotation/revocation:** khóa hết hạn, người nhận rời đơn vị hoặc credential lộ được xử lý thế nào.
-- **Key storage:** KMS/HSM hoặc kho khóa phù hợp, không hardcode trong source, wiki hay log.
-- **Authenticated encryption:** dùng thuật toán/cơ chế được đánh giá để phát hiện sửa đổi, không tự xây mật mã mới.
-- **Envelope encryption:** tách data encryption key và key-encryption key khi thích hợp.
-- **Backup/recovery:** dữ liệu và khóa cần được bảo vệ; nếu mất khóa có thể mất khả năng khôi phục.
-- **Scope:** không lấy “mã hóa toàn bộ file” làm thay thế field minimization hoặc quyền từng đối tượng.
+- **Key model:** match partners/file types/purposes rather than reusing one shared password across all exports.
+- **Decryption authority:** strictly authorized recipients with verified identity and key custody.
+- **Rotation/revocation:** handle expired keys, departed staff, or compromised credentials.
+- **Key storage:** KMS/HSM or dedicated vaults—never hardcode in source, wikis, or logs.
+- **Authenticated encryption:** use vetted algorithms/modes detecting tampering; never roll custom crypto.
+- **Envelope encryption:** separate data encryption keys and key-encryption keys where suitable.
+- **Backup/recovery:** protect both data and keys; losing keys loses recovery capability.
+- **Scope:** never substitute "full-file encryption" for field minimization or object permissions.
 
-**Không dùng thuật toán lỗi thời hoặc mật khẩu do tên trường/ngày sinh tạo thành**. Nếu phải truyền mật khẩu để mở file, kênh trao đổi và xác minh người nhận phải độc lập/phù hợp với rủi ro; không gửi cùng file trong cùng cuộc hội thoại mà không có bảo đảm bổ sung.
+**Avoid obsolete algorithms or passwords derived from field names/birth dates.** When passwords must be transmitted to open files, use an independent channel and recipient verification commensurate with risk; avoid sending passwords inside the same conversation as the file without extra safeguards.
 
-### 27.1. Không lẫn encryption với anonymization
+### 27.1. Do Not Confuse Encryption with Anonymization
 
-Người có khóa vẫn giải mã được hồ sơ, nên dữ liệu đã mã hóa **vẫn có thể là dữ liệu cá nhân** và chịu nghĩa vụ tương ứng. Pseudonymization cũng không tự tương đương anonymization nếu còn đường liên kết tới danh tính.
+Parties holding keys can decrypt records, so encrypted data **can remain personal data** carrying full duties. Pseudonymization also does not equal anonymization while linkage paths to identity remain.
 
-## 28. Malware scanning, DLP và kiểm tra nội dung nhạy cảm
+## 28. Malware Scanning, DLP, and Sensitive Content Checks
 
-**Malware scanning** phát hiện một số tệp độc hại; **DLP (Data Loss Prevention)** hỗ trợ nhận diện/chặn luồng tiết lộ dữ liệu trái chính sách. Không công cụ nào tự chứng minh mục đích hợp lệ hoặc không có dữ liệu bị lộ.
+**Malware scanners** catch malicious files; **DLP (Data Loss Prevention)** helps spot/block out-of-policy disclosures. No tool alone proves valid purpose or zero leakage.
 
-| Kiểm soát | Có thể làm gì | Điểm mù |
+| Control | What It Does | Blind Spots |
 | --- | --- | --- |
-| Antivirus/malware scanner | Phát hiện mẫu/hoạt động nguy hiểm | Mã độc mới, file mã hóa chưa giải mã |
-| Content type/magic | Phát hiện mismatch cơ bản | File hợp định dạng vẫn có dữ liệu thừa |
-| DLP pattern matching | Nhận dạng ID, email, token, số theo pattern | False positive/negative, không hiểu mọi ngữ cảnh |
-| Data classification/labels | Định hướng policy và tuyến chia sẻ | Nhãn sai hoặc không được cưỡng chế |
-| Schema allowlist | Chặn trường ngoài contract | Giá trị trong trường hợp lệ vẫn có thể sai scope |
-| Egress proxy | Kiểm soát domain/endpoint outbound | Payload bên trong không luôn đọc/hiểu được |
-| Human review có giới hạn | Phân tích ngoại lệ và ngữ cảnh | Người review cũng có thể tiếp cận PII ngoài nhu cầu |
-| Runtime tests | Chứng minh payload và recipient thật | Chỉ bao phủ kịch bản được thử |
+| Antivirus/malware scanner | Detects known malicious patterns/actions | Novel malware, undecrypted encrypted files |
+| Content type/magic | Catches basic mismatches | Format-valid files still hold excess data |
+| DLP pattern matching | Detects IDs, emails, tokens, numbers by pattern | False positives/negatives, misses context |
+| Data classification/labels | Guides policies and sharing routes | Mislabeling or unenforced labels |
+| Schema allowlist | Blocks out-of-contract fields | Valid field types can still be wrong scope |
+| Egress proxy | Governs outbound domains/endpoints | Encrypted/opaque payloads not always inspectable |
+| Scoped human review | Analyzes exceptions and context | Reviewers themselves may view excess PII |
+| Runtime tests | Proves live payloads and recipients | Covers only tested scenarios |
 
-### 28.1. Không tạo thêm lộ dữ liệu khi dùng scanner
+### 28.1. Do Not Create New Leaks via Scanners
 
-Nếu đưa file thật lên một dịch vụ quét bên ngoài, đó **cũng là một luồng chia sẻ dữ liệu**. Cần đánh giá nhà cung cấp, vai trò, dữ liệu nào được gửi, retention và địa điểm xử lý. Khi có thể, dùng scanner do tổ chức quản lý, scan ở vùng được phép và chỉ đưa mẫu tối thiểu/giả lập vào kiểm thử.
+Uploading real files to an external scanning service **is itself a data-sharing flow**. Assess the vendor, role, sent data, retention, and processing location. Where possible, run organization-managed scanners in approved regions and use minimal/synthetic samples for testing.
 
-## 29. Xử lý lỗi, retry và quan sát hệ thống
+## 29. Error Handling, Retries, and Observability
 
-Lỗi transfer là nơi thường xuất hiện rò rỉ: service log nguyên HTTP request body, exception in JSON, file path chứa email hoặc nội dung CSV để debug.
+Transfer errors frequently cause leaks: services log raw HTTP request bodies, exceptions dump JSON, or file paths expose emails/CSV lines while debugging.
 
-### 29.1. Log nên có gì?
+### 29.1. What Should Logs Contain?
 
-| Có thể hữu ích | Tránh theo mặc định |
+| Useful to Log | Avoid Logging by Default |
 | --- | --- |
 | Transfer ID, batch/job ID | Full CSV/JSON/PDF |
-| Sender/recipient registry reference | API token, key, signed URL |
-| Purpose ID, policy/schema version | Full name/email/ID cá nhân không cần |
-| Kênh và trạng thái xác minh | Certificate private key, passphrase |
-| Số bản ghi/bytes được xử lý | Raw support note, health data |
-| Digest/manifest ref nếu cần | File đính kèm hoặc dump memory |
-| Thời điểm, retry count, error category | Header Authorization, cookie |
-| Trạng thái từng đích theo quy trình | Nội dung dữ liệu của người khác trong lỗi |
+| Sender/recipient registry references | API tokens, keys, signed URLs |
+| Purpose ID, policy/schema version | Unneeded full names/emails/personal IDs |
+| Channel and verification status | Private keys, passphrases |
+| Record/byte counts processed | Raw support notes, health data |
+| Digest/manifest ref if needed | Attachments or memory dumps |
+| Timestamps, retry counts, error categories | `Authorization` headers, cookies |
+| Per-target workflow status | Others' data contents inside error messages |
 
-Một digest của file không thay thế nguyên tắc giảm dữ liệu: với dataset nhỏ/đoán được, hash có thể hỗ trợ suy luận. Cần đánh giá mục đích, quyền truy cập và retention của bằng chứng.
+A file digest does not waive data-reduction principles: on small/predictable datasets, hashes can aid inference. Assess purpose, access permissions, and retention for evidence too.
 
-### 29.2. Retry phải idempotent và không làm rộng phạm vi
+### 29.2. Retries Must Be Idempotent and Never Widen Scope
 
-Khi gửi lại batch sau timeout:
+When resending a batch after timeout:
 
-- Chỉ retry đúng **batch, version, recipient và purpose** đã duyệt.
-- Không tự đổi endpoint sang host khác “cho chạy được”.
-- Không xóa validation để tránh lỗi.
-- Dùng idempotency key/nonce để tránh ghi trùng.
-- Re-check token/policy/consent/rights theo điều kiện tại thời điểm chạy.
-- Không giữ full payload trong DLQ vô thời hạn.
-- Phân biệt transport ACK, validation ACK và business processing ACK.
-- Khi bị từ chối vì pháp lý/purpose, **không retry tự động liên tục** như lỗi mạng.
+- Retry only the approved **batch, version, recipient, and purpose**.
+- Never switch endpoints to another host just "to make it work."
+- Never strip validation to bypass errors.
+- Use idempotency keys/nonces to prevent duplicate writes.
+- Re-check tokens/policies/consent/rights against runtime conditions.
+- Never retain full payloads in DLQs indefinitely.
+- Separate transport ACKs, validation ACKs, and business processing ACKs.
+- When rejected for legal/purpose reasons, **do not auto-retry continuously** like a network blip.
 
-## 30. Data contract chia sẻ có ràng buộc kênh và định dạng
+## 30. Channel- and Format-Bound Data-Sharing Contracts
 
-Một hợp đồng dữ liệu giúp tránh tình trạng các nhóm tự chọn file/phương thức gửi, thêm cột hoặc thay người nhận mà không review.
+A data contract prevents teams from arbitrarily picking formats/channels, adding columns, or swapping recipients without review.
 
 ```yaml
 shareContractId: exam-schedule-disclosure-v2
@@ -729,11 +729,11 @@ governance:
     - retention_change
 ```
 
-**Đây là cấu hình giả lập**, không phải bằng chứng đã đủ căn cứ pháp lý. Tập policy thực phải nằm ở nơi có kiểm soát, có người phê duyệt và phiên bản; không cho bên gửi tự chỉnh `approvalStatus` hoặc `recipientIdentityRef` trong request để tự tạo quyền.
+**This is a synthetic configuration**, not proof of lawful basis. Live policies must sit in controlled, versioned stores with authorized approvers; never let senders supply `approvalStatus` or `recipientIdentityRef` in requests to self-authorize.
 
-## 31. Ví dụ TypeScript: kiểm tra trước khi truyền
+## 31. TypeScript Example: Pre-Transmission Validation
 
-Một sender nên chỉ phát payload sau khi đã có **quyết định hợp lệ từ registry tin cậy**. Hàm sau minh họa **kiểm tra kỹ thuật** cho kênh, người nhận, tenant, purpose, format và trường dữ liệu; **không tự đưa ra kết luận pháp lý**.
+Senders should emit payloads only after obtaining a **valid decision from a trusted registry**. This function illustrates **technical checks** across channel, recipient, tenant, purpose, format, and fields; **it makes no legal conclusions**.
 
 ```ts
 type ShareContract = {
@@ -806,20 +806,20 @@ function validateShareScope(
 }
 ```
 
-### 31.1. Điều ví dụ này chưa làm
+### 31.1. What This Example Does Not Yet Do
 
-- Không xác minh **điều kiện pháp lý** cho nội dung hoặc quyền của chủ thể; đó là review và policy riêng.
-- Không xác minh identity của recipient qua TLS/OAuth; `recipientId` phải được bind bởi endpoint registry tin cậy.
-- Không đọc payload và đảm bảo các key thực tế trùng `request.fields`. Phải parse/serialize theo schema được duyệt, kiểm tra **bytes cuối cùng**.
-- Không kiểm tra row-level/tenant trong nguồn dữ liệu, trạng thái consent hoặc rights tại thời điểm sử dụng.
-- Không kiểm tra checksum, ký số, retry, payload size, token scope, log, thời hạn file hay virus; cần các lớp khác.
-- Không áp dụng trực tiếp cho export nhiều tenant; những trường hợp đó cần review riêng và phân vùng batch.
-- Chữ `approved` trong biến ví dụ không thể được client tự cung cấp; production cần server-side registry có audit.
-- Quyền view một record không tự thành quyền export toàn dataset.
+- Does not verify **legal conditions** for contents or subject rights; those require separate reviews and policies.
+- Does not authenticate recipient identity via TLS/OAuth; `recipientId` must bind via trusted endpoint registries.
+- Does not inspect actual payloads to ensure keys match `request.fields`. Parse/serialize per approved schemas, checking **final bytes**.
+- Does not verify row/tenant scope in data sources, live consent states, or rights at use time.
+- Does not handle checksums, digital signatures, retries, payload sizes, token scopes, logs, file TTLs, or malware scans; those require additional layers.
+- Does not directly govern multi-tenant exports; those need separate review and batch isolation.
+- `approved` in this sample cannot be supplied by clients; production needs audited server-side registries.
+- View permissions on one record never grant bulk dataset export.
 
-**Mục tiêu:** người học hiểu **nơi đặt chốt** và những phần cần tích hợp, không nhầm đoạn code với thư viện mật mã hoặc giải pháp pháp lý sẵn sàng dùng.
+**Goal:** learners see **where to place gates** and what must integrate, without mistaking sample code for a production crypto library or legal solution.
 
-## 32. Ví dụ Vitest: kiểm tra từ chối sai kênh và nội dung
+## 32. Vitest Example: Verifying Denial of Wrong Channels and Contents
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -912,413 +912,411 @@ describe("secure disclosure scope", () => {
 });
 ```
 
-Các bài test là **ví dụ minh họa, không được khẳng định đã chạy**. Trong triển khai, cần thêm integration tests cho endpoint/certificate và identity thật, serialization cuối cùng, tenant query, data minimization, mime/parser, CSV injection, signed URL, malware/quarantine, vendor acknowledgement và quyền chủ thể xuyên hệ thống.
+These tests are **illustrative examples, not claimed as executed**. In real implementations, add integration tests covering live endpoints/certificates and identities, final serialization, tenant queries, minimization, MIME/parsers, CSV injection, signed URLs, malware/quarantine, vendor acknowledgements, and cross-system subject rights.
 
-## 33. Sau khi nhận: dùng, lưu, chia sẻ lại và thực hiện quyền
+## 33. Post-Receipt: Use, Retention, Onward Sharing, and Rights Fulfillment
 
-Một lần truyền thành công **chưa kết thúc nghĩa vụ bảo vệ dữ liệu**. Đích có thể lưu vào database, cache, logs, file staging, warehouse, gửi cho subprocessor, tạo AI feature hoặc snapshot. Các bản sao cần quản lý theo cùng **phạm vi mục đích và vai trò thực tế**, với điều kiện và retention của từng hoạt động.
+A successful transfer **does not end data protection obligations**. Destinations may store data in databases, caches, logs, staging files, warehouses, pass to subprocessors, build AI features, or snapshot backups. Govern copies under the same **purpose scope and actual roles**, applying per-activity conditions and retention.
 
-| Giai đoạn tại đích | Câu hỏi cần trả lời | Bằng chứng |
+| Stage at Destination | Question to Answer | Evidence |
 | --- | --- | --- |
-| Receive | Bên nhận xác thực đúng nguồn và scope chưa? | Verified receipt ID |
-| Validate | Schema, checksum, tenant, data class và purpose đúng chưa? | Validation status |
-| Import | Dữ liệu chỉ vào hệ thống đã duyệt chưa? | Sink mapping, job status |
-| Use | Có consumer mới dùng ngoài mục đích không? | Access/purpose policy |
-| Retain | File, log, backup giữ theo rule nào? | Retention policy/version |
-| Change | Dữ liệu sửa/consent đổi có được đồng bộ không? | Versioned event và reconciliation |
-| Rights | Ai thực hiện truy cập, cung cấp, sửa, hạn chế, phản đối, xóa? | Workflow/trạng thái từng bên |
-| End | Hết mục đích hoặc hợp đồng thì trả/xóa/hạn chế thế nào? | Confirmation/verification theo scope |
+| Receive | Did recipient authenticate exact origin and scope? | Verified receipt ID |
+| Validate | Do schema, checksum, tenant, data class, and purpose match? | Validation status |
+| Import | Did data enter only approved systems? | Sink mapping, job status |
+| Use | Are new consumers using it out of purpose? | Access/purpose policy |
+| Retain | Which rule governs files, logs, and backups? | Retention policy/version |
+| Change | Are corrections/consent updates synced? | Versioned events and reconciliation |
+| Rights | Who handles access, provision, rectification, restriction, objection, erasure? | Per-party workflows/statuses |
+| End | When purpose/contract ends, how are return/deletion/restriction handled? | Scope-bound confirmation/verification |
 
-### 33.1. Không nhầm ba mức xác nhận
+### 33.1. Do Not Confuse Three Acknowledgement Levels
 
-- **Transport ACK:** bytes đã đến endpoint hoặc máy chủ.
-- **Validation ACK:** nội dung được xác minh theo schema, checksum, nguồn và điều kiện kỹ thuật.
-- **Processing ACK:** bản ghi đã được nhận vào chức năng nghiệp vụ theo scope.
-- **Lifecycle/rights completion:** các yêu cầu liên quan vòng đời/quyền đã được xử lý và đối soát ở những nơi phải thực hiện.
+- **Transport ACK:** bytes reached the endpoint or server.
+- **Validation ACK:** contents verified against schema, checksum, origin, and technical rules.
+- **Processing ACK:** records ingested into business functions within scope.
+- **Lifecycle/rights completion:** lifecycle/rights requests executed and reconciled where required.
 
-Nếu vendor báo “HTTP 200” nhưng chưa xác minh schema, không kết luận dữ liệu đã được xử lý đúng. Nếu vendor trả “Deletion request received”, không kết luận **đã xóa xong**.
+If a vendor returns "HTTP 200" without schema checks, do not conclude data was processed cleanly. If a vendor returns "Deletion request received," do not conclude **deletion is done**.
 
-### 33.2. Sửa và xóa sau khi chuyển
+### 33.2. Post-Transfer Rectification and Erasure
 
-Ví dụ một trường gửi bản sao chứng chỉ có tên học viên viết sai. Khi thông tin được đính chính, cần xác định ai có quyền sửa nguồn, bên nhận nào phải cập nhật, có nghĩa vụ giữ bản lịch sử không và cách đối soát. Nếu chủ thể yêu cầu xóa dữ liệu được gửi để quảng cáo, phải phân biệt hoạt động có thể phải dừng với chứng từ học vụ còn lý do xử lý độc lập. **Không có một lệnh “undo transfer” phổ quát**: file đã tải có thể tồn tại; quản trị bên nhận và hợp đồng phối hợp là thiết yếu.
+Suppose a school sent certificate copies containing misspelled learner names. Upon correction, clarify who may edit the source, which recipients must update, whether historical retention duties apply, and how to reconcile. If a subject requests erasing data sent for marketing, separate activities that must halt from academic records retained under independent grounds. **There is no universal "undo transfer" button**: downloaded files may persist; recipient governance and cooperation agreements are essential.
 
-### 33.3. Backup, DLQ và replay
+### 33.3. Backups, DLQs, and Replays
 
-Trong hệ thống sự kiện, một quyền xóa được phê duyệt có thể đã xóa row tại nguồn nhưng **DLQ/replay job** sau đó gửi lại bản cũ cho bên nhận. Cần có version/tombstone/restriction guard ở điểm xuất và điểm nhập, cùng quy trình restore áp dụng lại các quyết định quyền có hiệu lực. **Lưu một cờ deleted ở DB chính không tự vô hiệu dữ liệu trong file đã xuất hoặc backup của processor.**
+In event-driven systems, an approved erasure may delete rows at source while a **DLQ/replay job** later resends stale records to recipients. Enforce version/tombstone/restriction guards at export and import points, plus restore processes re-applying active rights decisions. **Setting a `deleted` flag in the primary DB does not invalidate exported files or processor backups.**
 
-## 34. Xử lý sự cố gửi sai người, sai payload hoặc sai kênh
+## 34. Responding to Misdirected Recipients, Wrong Payloads, or Wrong Channels
 
-Một sự cố chia sẻ có thể đến từ nhầm email, sai endpoint, đường truyền plaintext, file không được làm sạch, key lộ hoặc recipient chuyển tiếp ngoài mục đích. Nên có runbook theo **mức tác động đối với người bị ảnh hưởng**, không chỉ mức độ nghiêm trọng kỹ thuật.
+Sharing incidents arise from wrong emails, wrong endpoints, plaintext channels, uncleaned files, leaked keys, or recipients forwarding out of purpose. Maintain runbooks graded by **impact on affected individuals**, not solely technical severity.
 
-### 34.1. Các bước phản ứng
+### 34.1. Response Steps
 
-1. **Phát hiện và báo cáo sớm:** người phát hiện ghi thời điểm, transfer/job ID, bên nhận theo registry, loại dữ liệu và tín hiệu sai; không đăng nguyên file vào kênh công khai.
-2. **Giới hạn tác động:** tạm dừng luồng, thu hồi token/link nếu phù hợp, chặn consumer, yêu cầu bên nhận không sử dụng/chia sẻ tiếp theo quy trình.
-3. **Bảo toàn bằng chứng tối thiểu:** policy version, checksum/manifest, bytes/số bản ghi, endpoint, trạng thái download/recipient acknowledgement; không tự ý xóa chứng cứ cần cho điều tra.
-4. **Xác định phạm vi:** bao nhiêu người, loại dữ liệu, người nhận thật, có file đã tải/forward, có thông tin trẻ em/nhạy cảm không.
-5. **Đánh giá nghĩa vụ:** Privacy/Legal/Security xem mức rủi ro và thời hạn/điều kiện thông báo theo luật thực sự áp dụng. Nhân viên không tự kết luận nghĩa vụ chỉ vì “đã xin bên nhận xóa”.
-6. **Khắc phục:** sửa data contract, endpoint registry, sender/recipient validation, export permission, UI xác nhận hoặc kênh gửi.
-7. **Phối hợp sau sự cố:** lấy trạng thái xử lý và bằng chứng từ bên nhận, theo dõi hành động còn mở.
-8. **Diễn tập lại:** kiểm thử tình huống tương tự bằng dữ liệu giả lập và cập nhật chương trình đào tạo.
+1. **Early detection and reporting:** discoverer logs timestamp, transfer/job ID, registry recipient, data categories, and symptoms; never post raw files in public channels.
+2. **Contain impact:** pause flows, revoke tokens/links where appropriate, block consumers, instruct recipients to halt use/onward sharing per procedure.
+3. **Preserve minimal evidence:** policy versions, checksums/manifests, bytes/row counts, endpoints, download/recipient acknowledgement statuses; never delete evidence needed for investigation.
+4. **Determine scope:** count of people, data categories, actual recipients, downloaded/forwarded files, children/sensitive data.
+5. **Assess obligations:** Privacy/Legal/Security evaluate risk and statutory notification timelines/conditions under actual applicable law. Staff must never dismiss obligations merely because "we asked the recipient to delete."
+6. **Remediate:** fix data contracts, endpoint registries, sender/recipient validation, export permissions, confirmation UIs, or delivery channels.
+7. **Post-incident follow-up:** gather processing statuses and evidence from recipients; track open actions.
+8. **Re-drill:** test equivalent scenarios with synthetic data and update training.
 
-### 34.2. Không hứa điều không chứng minh được
+### 34.2. Never Promise What Cannot Be Proven
 
-Có thể ghi nhận “đã thu hồi quyền truy cập link” khi đúng; **không nên nói “không ai đã đọc file”** nếu chưa có bằng chứng phù hợp. Ngay cả khi provider có access log, log không phải bảo đảm tuyệt đối rằng dữ liệu chưa được xem qua các đường khác. Báo cáo trung thực về phạm vi đã biết, điều chưa rõ và hành động tiếp theo.
+You may report "link access revoked" when true; **never state "nobody read the file"** without solid evidence. Even with provider access logs, logs rarely prove data was unseen via other routes. Report honestly on known scope, unknowns, and next steps.
 
-## 35. Release gate và kiểm soát liên tục
+## 35. Release Gates and Continuous Controls
 
-### 35.1. Những thay đổi phải kích hoạt đánh giá lại
+### 35.1. Changes That Must Trigger Re-Evaluation
 
-- Thêm cột, độ nhạy, loại đối tượng hoặc số lượng dữ liệu.
-- Đổi người nhận, webhook URL, email hộp thư, region hoặc subprocessor.
-- Chuyển format từ aggregate JSON sang CSV raw/Excel.
-- Bật field mới trong API response hoặc nested object.
-- Chuyển từ báo cáo chất lượng sang AI/marketing/đối tác khác.
-- Tăng retention của staging, topic, file, log hoặc object storage.
-- Thay authentication/token, TLS termination, certificate, secrets hoặc key.
-- Thay thiết kế consent, quyền hoặc dữ liệu chủ thể có trạng thái đặc biệt.
-- Bật chức năng export/download/file forwarding mới.
-- Di chuyển từ SFTP sang cloud shared bucket hoặc từ portal sang email.
-- Đổi parser/serializer, spreadsheet library, archive utility, API gateway.
-- Phát hiện export lặp, lỗi tenant, false-negative DLP hoặc incident.
+- Adding columns, sensitivity, subject types, or data volume.
+- Changing recipients, webhook URLs, mail addresses, regions, or subprocessors.
+- Switching formats from aggregate JSON to raw CSV/Excel.
+- Exposing new fields in API responses or nested objects.
+- Pivoting from quality reports to AI/marketing/other partners.
+- Extending retention in staging, topics, files, logs, or object storage.
+- Changing authentication/tokens, TLS termination, certificates, secrets, or keys.
+- Changing consent, rights designs, or special-status subject data.
+- Enabling new export/download/file-forwarding features.
+- Moving from SFTP to cloud shared buckets or from portals to email.
+- Upgrading parsers/serializers, spreadsheet libraries, archive tools, or API gateways.
+- Detecting repeated exports, tenant bugs, DLP false negatives, or incidents.
 
-### 35.2. Các cổng trong CI/CD và runtime
+### 35.2. CI/CD and Runtime Gates
 
-| Cấp kiểm thử | Nên phát hiện | Ví dụ |
+| Test Level | What It Should Catch | Example |
 | --- | --- | --- |
-| Static/schema review | Trường/format mới, code serialize toàn object | PR diff và data contract |
-| Unit | Purpose/tenant/recipient/field checks | Hàm từ chối sai scope |
-| API integration | TLS/auth, response và endpoint | Network payload đúng whitelist |
-| File integration | CSV/Excel/PDF/ZIP thật | Không có dữ liệu ẩn, formula execution risk |
-| Object storage | ACL, signed URL expiry, link sharing | Chỉ đúng principal tải |
-| Event/queue | ACL, replay, DLQ, retry | Không phát lại dữ liệu bị hạn chế |
-| Vendor sandbox | Schema contract, ACK và errors | Bên nhận không log full payload |
-| Restore/tabletop | Rights/retention và incident | Quyền vẫn hiệu lực sau snapshot |
-| Production monitoring | Schema/purpose drift, key expiry | Alert/tạm dừng khi vi phạm |
+| Static/schema review | New fields/formats, full-object serialization | PR diffs and data contracts |
+| Unit | Purpose/tenant/recipient/field checks | Functions rejecting bad scopes |
+| API integration | TLS/auth, responses, and endpoints | Network payloads match allowlist |
+| File integration | Real CSV/Excel/PDF/ZIP outputs | No hidden data, formula execution risk |
+| Object storage | ACLs, signed URL expiry, link sharing | Only exact principal downloads |
+| Event/queue | ACLs, replays, DLQs, retries | No re-emission of restricted data |
+| Vendor sandbox | Schema contracts, ACKs, and errors | Receiver avoids logging full payloads |
+| Restore/tabletop | Rights/retention and incidents | Permissions hold post-snapshot |
+| Production monitoring | Schema/purpose drift, key expiry | Alerts/pauses upon violation |
 
-**Không chạy thử an ninh trên hồ sơ cá nhân thật khi không có điều kiện và biện pháp phù hợp.** Ưu tiên synthetic data, tenant giả lập, tài khoản kiểm thử và contract fixture. Nếu cần kiểm thử trên production, phải có scope và biện pháp giảm rủi ro riêng.
+**Never test security on real personal records without valid conditions and safeguards.** Prefer synthetic data, mock tenants, test accounts, and contract fixtures. If production verification is ever needed, establish dedicated scope and risk-reduction safeguards.
 
-## 36. Ma trận kiểm thử kiểm soát đường truyền và định dạng
+## 36. Transport and Format Controls Test Matrix
 
-Các tình huống sau dùng làm danh mục kiểm thử cho người học và đội triển khai; **không phải tất cả đều áp dụng nguyên vẹn cho mọi kênh**.
+The scenarios below serve as a test catalog for learners and engineering teams; **not every item applies identically to every channel**.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| SHARE-01 | Truyền file chứa email qua HTTP plaintext | Từ chối theo transport policy |
-| SHARE-02 | HTTPS dùng chứng thư không tin cậy | Client không bỏ qua certificate validation |
-| SHARE-03 | Certificate hợp lệ cho domain khác | Hostname mismatch bị từ chối |
-| SHARE-04 | Client cấu hình `verify=false` để “sửa lỗi” | Test/config review báo lỗi |
-| SHARE-05 | TLS kết thúc ở proxy, chặng sau không được bảo vệ phù hợp | Review và giảm rủi ro đoạn nội bộ |
-| SHARE-06 | mTLS client hợp lệ nhưng không được cấp quyền dataset | Application authorization từ chối |
-| SHARE-07 | Token API còn hiệu lực nhưng scope không cho export | Từ chối action-level |
-| SHARE-08 | Token/service account của tenant A gọi dữ liệu B | Backend chặn cross-tenant |
-| SHARE-09 | Tên đối tác trong request khác recipient registry | Từ chối/chuyển review |
-| SHARE-10 | Người vận hành tự thay webhook URL sang host lạ | Change approval/endpoint allowlist chặn |
-| SHARE-11 | Đối tác đổi email người nhận sau phê duyệt | Khóa recipient và reapproval khi cần |
-| SHARE-12 | File mã hóa nhưng chứa trường sức khỏe ngoài mục đích | Field/purpose validation fail |
-| SHARE-13 | HMAC header bị sửa sau khi ký | Signature verification fail |
-| SHARE-14 | HMAC đúng nhưng tenant trong event sai | Tenant/business gate fail |
-| SHARE-15 | Gửi lại webhook cùng event ID | Idempotency không tạo bản ghi lặp |
-| SHARE-16 | Replay event cũ với timestamp ngoài cửa sổ | Anti-replay từ chối |
-| SHARE-17 | Parser serialize lại JSON trước khi verify raw-body HMAC | Kiểm tra đúng bytes và phát hiện mismatch |
-| SHARE-18 | Tên file có traversal `../` | Từ chối/chuẩn hóa an toàn |
-| SHARE-19 | SFTP host key bị thay bất ngờ | Không tự bỏ qua host identity |
-| SHARE-20 | SFTP account của đối tác A đọc thư mục B | ACL/chroot hoặc isolation chặn |
-| SHARE-21 | Batch chưa upload xong được ETL import | Manifest/atomic completion ngăn |
-| SHARE-22 | File import bị đổi bytes nhưng manifest cũ | Digest/signature đối chiếu thất bại |
-| SHARE-23 | Bên gửi gửi hash trong cùng kênh không được xác thực | Không coi hash đơn lẻ là proof of origin |
-| SHARE-24 | Email autocomplete chọn người ngoài hợp đồng | Recipient verification và cảnh báo/chặn |
-| SHARE-25 | Mật khẩu ZIP gửi cùng email đính kèm | Policy yêu cầu cơ chế bảo vệ phù hợp hơn |
-| SHARE-26 | CC lộ email của nhiều học viên | Không gửi danh sách ngoài phạm vi |
-| SHARE-27 | File chứa PII được gửi tới mailbox chung rộng quyền | Recipient/access review fail |
-| SHARE-28 | Signed URL sống lâu hơn hợp đồng cho phép | Expiry/cleanup policy fail |
-| SHARE-29 | Signed URL được chuyển tiếp cho người khác | Cân nhắc portal auth/recipient binding |
-| SHARE-30 | Đã revoke link nhưng người nhận tải file trước đó | Không tuyên bố đã thu hồi bản sao đã tải |
-| SHARE-31 | Object bucket mặc định public | Storage ACL test fail |
-| SHARE-32 | Link URL chứa email học viên/query token | Không ghi PII/secret vào URL |
-| SHARE-33 | JSON serializer tự gửi cột `healthNotes` mới | Unknown-field allowlist chặn |
-| SHARE-34 | JSON có nested `debug.rawRequest` nhạy cảm | Schema/content review phát hiện |
-| SHARE-35 | Client khai purpose hợp lệ nhưng backend không xác minh | Deny trusted-purpose mismatch |
-| SHARE-36 | Batch export có ID từ hai tenant | Xác minh từng record, không chỉ header |
-| SHARE-37 | CSV chứa giá trị bắt đầu bằng `=` khi mở bảng tính | Không cho thực thi công thức từ data không tin cậy |
-| SHARE-38 | CSV có newline/quote/delimiter trong trường | Parser round-trip đúng cột và dữ liệu |
-| SHARE-39 | Mã học viên có số 0 đầu bị spreadsheet làm mất | Xuất/nhập text không sai định danh |
-| SHARE-40 | CSV thiếu encoding contract | Không tự nhập sai tên hoặc ghép người |
-| SHARE-41 | Excel có hidden sheet của trường khác | Không gửi file chứa sheet ngoài scope |
-| SHARE-42 | Workbook chứa liên kết ngoài/pivot cache nhạy cảm | Loại/giới hạn nội dung không cần |
-| SHARE-43 | File `.xlsm` có macro nhưng đổi tên `.xlsx` | Nhận dạng nội dung, không tin extension |
-| SHARE-44 | PDF dùng hình chữ nhật che số định danh | Redaction text/object check fail |
-| SHARE-45 | PDF còn attachment/metadata chứa email và tên riêng | Metadata/attachment scan phát hiện |
-| SHARE-46 | PDF chữ ký số mất hiệu lực sau thay đổi | Không tuyên bố chữ ký cũ còn hợp lệ |
-| SHARE-47 | XML parser bật external entity | Parser hardening test fail |
-| SHARE-48 | XML có element/attribute ngoài XSD cho phép | Từ chối hoặc xử lý an toàn theo contract |
-| SHARE-49 | ZIP chứa `../../outside.txt` | Giải nén sandbox không viết ra ngoài |
-| SHARE-50 | ZIP nhỏ nhưng giải nén gấp nhiều lần quota | Giới hạn uncompressed size/recursion |
-| SHARE-51 | Archive có executable disguised | File allowlist/content scan chặn |
-| SHARE-52 | Parquet export theo view nhưng file chứa cột raw thêm | Kiểm tra schema/row groups và scope |
-| SHARE-53 | Dữ liệu giả danh được gọi là vô danh tuyệt đối | Đánh giá linkability và mapping |
-| SHARE-54 | Dashboard aggregate nhóm chỉ một học viên | Disclosure guard chặn suy luận |
-| SHARE-55 | Data contract đổi từ tổng hợp sang row-level mà không review | Schema/purpose change gate chặn |
-| SHARE-56 | Event consumer mới là marketing CRM | Không tự cho đọc topic học vụ |
-| SHARE-57 | DLQ giữ payload cá nhân vô thời hạn | TTL/ACL và cleanup test fail |
-| SHARE-58 | Log ghi nguyên Authorization header hoặc signed URL | Redaction test fail |
-| SHARE-59 | Retry tự đổi endpoint sau lỗi mạng | Không cho failover sang đích chưa duyệt |
-| SHARE-60 | Vendor ACK HTTP 200 nhưng schema lỗi | Không coi business processing thành công |
-| SHARE-61 | Vendor báo đã nhận yêu cầu xóa, chưa xác nhận hoàn tất | Rights workflow còn pending |
-| SHARE-62 | Restore khôi phục file đã xử lý quyền xóa | Rights reapply/reconciliation |
-| SHARE-63 | Học viên A yêu cầu bản sao, export cả bài nhóm của B | Loại/bảo vệ thông tin người khác |
-| SHARE-64 | Có certificate ký nhưng chữ ký không phủ file phụ | Kiểm tra phạm vi chữ ký/manifest |
-| SHARE-65 | Người nhận chuyển file sang AI vendor ngoài thỏa thuận | Downstream-use governance chặn/khắc phục |
-| SHARE-66 | Cloud storage region/remote support đổi | Đánh giá khu vực và điều kiện chuyển dữ liệu |
-| SHARE-67 | File scanner ngoài tổ chức nhận bản nhạy cảm không review | Chặn/đánh giá riêng processor và mục đích |
-| SHARE-68 | Người dùng có quyền view nhưng gọi export toàn kho | Export authorization riêng, volume và purpose |
-| SHARE-69 | Content-Type khai PDF nhưng bytes khác | MIME/magic/parser verification |
-| SHARE-70 | Công cụ trả lỗi đầy đủ nội dung file gửi | Error response/log minimization |
-| SHARE-71 | File upload đúng schema nhưng chứa dữ liệu trẻ em ngoài scope | Legal/data-class gate không cho dùng |
-| SHARE-72 | Signed URL được ghi vào telemetry ứng dụng | Scanner/logging phát hiện capability leak |
+| SHARE-01 | Transmit file with emails over plaintext HTTP | Rejected by transport policy |
+| SHARE-02 | HTTPS uses untrusted certificate | Client refuses to skip certificate validation |
+| SHARE-03 | Valid certificate issued for another domain | Hostname mismatch rejected |
+| SHARE-04 | Client sets `verify=false` to "fix errors" | Test/config review fails |
+| SHARE-05 | TLS terminates at proxy; next hop unprotected properly | Reviewed and internal segment hardened |
+| SHARE-06 | Valid mTLS client lacks dataset permissions | Application authorization denies |
+| SHARE-07 | Active API token lacks export scope | Action-level denial |
+| SHARE-08 | Tenant A token/service account requests Tenant B data | Backend blocks cross-tenant |
+| SHARE-09 | Partner name in request differs from recipient registry | Denied/routed to review |
+| SHARE-10 | Operator swaps webhook URL to unknown host | Change approval/endpoint allowlist blocks |
+| SHARE-11 | Partner changes recipient email post-approval | Recipient locked; re-approval needed |
+| SHARE-12 | Encrypted file carries out-of-purpose health fields | Field/purpose validation fails |
+| SHARE-13 | HMAC header altered after signing | Signature verification fails |
+| SHARE-14 | Valid HMAC yet wrong tenant inside event | Tenant/business gate fails |
+| SHARE-15 | Webhook resent with identical event ID | Idempotency prevents duplicate records |
+| SHARE-16 | Stale event replayed with out-of-window timestamp | Anti-replay rejects |
+| SHARE-17 | Parser re-serializes JSON before verifying raw-body HMAC | Exact bytes checked; mismatch detected |
+| SHARE-18 | Filename contains `../` traversal | Rejected/safely normalized |
+| SHARE-19 | SFTP host key changes unexpectedly | Never blindly ignore host identity |
+| SHARE-20 | Partner A's SFTP account reads Folder B | ACL/chroot or isolation blocks |
+| SHARE-21 | Incomplete batch upload ingested by ETL | Manifest/atomic completion blocks |
+| SHARE-22 | Imported file bytes altered against old manifest | Digest/signature check fails |
+| SHARE-23 | Sender delivers hash over same unauthenticated channel | Single hash not accepted as proof of origin |
+| SHARE-24 | Email autocomplete selects out-of-contract person | Recipient verification warns/blocks |
+| SHARE-25 | ZIP password sent inside same attached email | Policy requires stronger separate mechanism |
+| SHARE-26 | CC leaks multiple learners' emails | Out-of-scope lists never sent |
+| SHARE-27 | PII file sent to broadly accessible shared mailbox | Recipient/access review fails |
+| SHARE-28 | Signed URL outlives contractual window | Expiry/cleanup policy fails |
+| SHARE-29 | Signed URL forwarded to another person | Evaluate portal auth/recipient binding |
+| SHARE-30 | Link revoked after recipient already downloaded | Do not claim downloaded copies retracted |
+| SHARE-31 | Object bucket public by default | Storage ACL test fails |
+| SHARE-32 | Link URL holds learner email/query token | Never put PII/secrets in URLs |
+| SHARE-33 | JSON serializer auto-emits new `healthNotes` column | Unknown-field allowlist blocks |
+| SHARE-34 | JSON carries nested sensitive `debug.rawRequest` | Schema/content review catches |
+| SHARE-35 | Client claims valid purpose without backend verification | Deny trusted-purpose mismatch |
+| SHARE-36 | Batch export mixes IDs from two tenants | Every record checked, not just header |
+| SHARE-37 | CSV contains value starting with `=` opened in spreadsheet | Prevent unintended formula execution from untrusted data |
+| SHARE-38 | CSV contains newlines/quotes/delimiters in fields | Parser round-trips columns and data cleanly |
+| SHARE-39 | Leading zero in learner ID stripped by spreadsheet | Export/import as text preserves identifiers |
+| SHARE-40 | CSV lacks encoding contract | Prevents garbled names or mis-merges |
+| SHARE-41 | Excel holds hidden sheet from another school | Never send files with out-of-scope sheets |
+| SHARE-42 | Workbook holds external links/sensitive pivot caches | Strip/restrict unneeded contents |
+| SHARE-43 | `.xlsm` with macros renamed to `.xlsx` | Inspect actual content, never trust extension |
+| SHARE-44 | PDF covers ID numbers with black rectangles | Redaction text/object check fails |
+| SHARE-45 | PDF retains attachments/metadata with emails and names | Metadata/attachment scan catches |
+| SHARE-46 | PDF digital signature invalidated after edits | Never claim old signature stays valid |
+| SHARE-47 | XML parser enables external entities | Parser hardening test fails |
+| SHARE-48 | XML contains elements/attributes outside allowed XSD | Rejected or safely handled per contract |
+| SHARE-49 | ZIP contains `../../outside.txt` | Sandboxed extraction writes nothing outside |
+| SHARE-50 | Tiny ZIP decompresses past quota | Uncompressed size/recursion caps enforce |
+| SHARE-51 | Archive contains disguised executable | File allowlist/content scan blocks |
+| SHARE-52 | Parquet exported from view retains extra raw columns | Inspect schema/row groups and scope |
+| SHARE-53 | Pseudonymous data called strictly anonymous | Assess linkability and mapping |
+| SHARE-54 | Dashboard aggregate cohort holds one learner | Disclosure guard blocks inference |
+| SHARE-55 | Data contract shifts from aggregate to row-level unreviewed | Schema/purpose change gate blocks |
+| SHARE-56 | New event consumer is marketing CRM | Denied auto-access to academic topics |
+| SHARE-57 | DLQ keeps personal payloads indefinitely | TTL/ACL and cleanup tests fail |
+| SHARE-58 | Logs print raw `Authorization` headers or signed URLs | Redaction test fails |
+| SHARE-59 | Retry auto-fails over to another URL on network error | Block failover to unapproved targets |
+| SHARE-60 | Vendor ACKs HTTP 200 despite schema error | Never mark business processing succeeded |
+| SHARE-61 | Vendor reports deletion received, completion unconfirmed | Rights workflow stays pending |
+| SHARE-62 | Restore brings back erased file | Rights reapply/reconciliation |
+| SHARE-63 | Learner A requests copy; export includes B's group work | Strip/protect others' info |
+| SHARE-64 | Signing cert present yet signature omits extra files | Verify signature/manifest scope |
+| SHARE-65 | Recipient forwards file to unagreed AI vendor | Downstream-use governance blocks/remediates |
+| SHARE-66 | Cloud storage region/remote support changes | Re-assess jurisdiction and transfer conditions |
+| SHARE-67 | External scanner receives sensitive files unreviewed | Block/assess separate processor and purpose |
+| SHARE-68 | View user triggers full-warehouse export | Separate export authz, volume, and purpose |
+| SHARE-69 | `Content-Type` claims PDF yet bytes differ | MIME/magic/parser verification |
+| SHARE-70 | Tool returns errors containing full file contents | Error response/log minimization |
+| SHARE-71 | Valid-schema upload holds out-of-scope children's data | Legal/data-class gate blocks use |
+| SHARE-72 | Signed URL logged into app telemetry | Scanner/logging catches capability leak |
 
-### 36.1. Kỳ vọng đối với bộ test
+### 36.1. Expectations for the Test Suite
 
-Mỗi case nên có **dữ liệu giả lập, actor, recipient, source, tenant, purpose, loại dữ liệu, transport, format, policy/schema version, thao tác, expected result, evidence và owner**. Cần kiểm tra **cả bytes/file thật và downstream**, không chỉ trạng thái HTTP 200. Một test qua được ở nguồn không đủ nếu người nhận lưu bản sao ngoài scope.
+Each case should specify **synthetic data, actor, recipient, source, tenant, purpose, data category, transport, format, policy/schema version, action, expected outcome, evidence, and owner**. Inspect **both actual bytes/files and downstream**, not just HTTP 200 status. Passing at source is insufficient if recipients store out-of-scope copies.
 
-## 37. Case study xuyên suốt: chuyển kết quả thi cho đơn vị cấp chứng chỉ
+## 37. End-to-End Case Study: Transferring Exam Results to a Certification Body
 
-### 37.1. Bối cảnh
+### 37.1. Context
 
-Nền tảng A quản lý học viên của ba trường X, Y, Z. Sau kỳ thi cuối khóa, A phải cung cấp cho tổ chức C dữ liệu cần để đối chiếu chứng chỉ. Hệ thống hiện có:
+Platform A manages learners across three schools: X, Y, and Z. After final exams, A must provide Organization C with data needed to reconcile certificates. Current services:
 
-- `identity_service`: tài khoản, email, số điện thoại;
-- `assessment_service`: điểm, mã bài thi, kết luận đạt/chưa đạt;
-- `submission_store`: bài làm, file, ảnh;
-- `support_service`: ticket, trong đó có ghi chú nhạy cảm;
-- `event_bus`: trạng thái thi;
-- `export_worker`: tạo CSV/XLSX/PDF/ZIP;
-- `portal_storage`: file tạm và signed URL;
-- `certificate_partner_api`: endpoint HTTPS của đơn vị C;
-- `rights_orchestrator`: xử lý sửa, cung cấp và xóa dữ liệu theo điều kiện.
+- `identity_service`: accounts, emails, phone numbers;
+- `assessment_service`: grades, exam IDs, pass/fail outcomes;
+- `submission_store`: assignments, files, images;
+- `support_service`: tickets, including sensitive notes;
+- `event_bus`: exam statuses;
+- `export_worker`: creates CSV/XLSX/PDF/ZIP;
+- `portal_storage`: temp files and signed URLs;
+- `certificate_partner_api`: Organization C's HTTPS endpoint;
+- `rights_orchestrator`: handles rectification, provision, and erasure per conditions.
 
-Một nhân viên học vụ muốn “gửi hết cho chắc” và lấy `SELECT *` từ ba bảng, tạo Excel có sheet ẩn chứa ghi chú hỗ trợ, nén ZIP bằng mật khẩu. Ban đầu file được gửi qua email đính kèm. Một đồng nghiệp đề xuất dùng API HTTPS với token của bên C nhưng chưa định nghĩa schema; một người khác muốn thêm marketing CRM vào luồng để quảng cáo chứng chỉ.
+An academic coordinator wants to "send everything just to be safe," runs `SELECT *` across three tables, builds an Excel workbook with a hidden sheet holding support notes, and zips it with a password. Initially the file goes as an email attachment. A colleague suggests an HTTPS API using C's token without defining a schema; another wants to hook Marketing CRM into the flow to advertise certificates.
 
-### 37.2. Phân loại trước khi chọn kênh
+### 37.2. Pre-Channel Classification
 
-| Câu hỏi | Cần làm rõ |
+| Question | What Needs Clarification |
 | --- | --- |
-| Mục đích thật | Xác minh/cấp chứng chỉ, không mặc định quảng cáo |
-| Vai trò A và C | Ai quyết định mục đích và lưu giữ, ai là processor/controller? |
-| Dữ liệu cần | ID theo scope, kết quả đủ, trạng thái/phiên bản và chứng chỉ nếu cần |
-| Dữ liệu không cần | Ghi chú hỗ trợ, ngày sinh đầy đủ, sức khỏe, bài làm chi tiết nếu không cần |
-| Nhóm chủ thể | Người học thuộc trường nào, có trẻ em/nhạy cảm không? |
-| Điều kiện xử lý | Quyền chuyển và quyền tiếp nhận theo luật, thỏa thuận, notice |
-| Người nhận | Endpoint/tài khoản C đã được duyệt, có thay đổi gần đây không? |
-| Kênh | API có hợp đồng schema hay portal có quyền và TTL, không gửi tùy tiện |
-| Format | JSON whitelist hoặc file cấu trúc tối thiểu, không copy workbook gốc |
-| Vòng đời | Khi sửa điểm/thu hồi chứng chỉ, C nhận cập nhật và xử lý thế nào? |
+| True purpose | Verify/issue certificates, not default advertising |
+| Roles of A and C | Who determines purpose and retention; who is processor/controller? |
+| Needed data | Scoped IDs, pass results, status/version, and certificates if needed |
+| Unneeded data | Support notes, full DOB, health info, granular assignments if unneeded |
+| Subject groups | Which schools' learners; are children/sensitive groups present? |
+| Processing conditions | Authority to transfer and receive under law, agreements, notices |
+| Recipients | Approved C endpoints/accounts; any recent changes? |
+| Channel | Schema-contracted API or permissioned TTL portal; no ad-hoc sends |
+| Format | Allowlisted JSON or minimal structured file; never copy raw workbooks |
+| Lifecycle | When grades change or certificates revoke, how does C sync and handle? |
 
-### 37.3. Kiến trúc đề xuất
+### 37.3. Proposed Architecture
 
 ```mermaid
 flowchart TD
     S["Assessment Source of Truth"] --> P["Purpose/Legal/Recipient Gate"]
-    P --> Q{"Scope đã được duyệt?"}
-    Q -->|"Không"| STOP["Từ chối hoặc yêu cầu thu hẹp"]
-    Q -->|"Có"| E["Extractor: đúng trường + đúng tenant"]
+    P --> Q{"Scope approved?"}
+    Q -->|"No"| STOP["Deny or require narrowing"]
+    Q -->|"Yes"| E["Extractor: exact fields + exact tenant"]
     E --> V["Schema/quality/format validation"]
-    V --> C["Checksum/manifest + log tối thiểu"]
-    C --> T["HTTPS có auth hoặc portal/SFTP phù hợp"]
+    V --> C["Checksum/manifest + minimal logs"]
+    C --> T["Authenticated HTTPS or suitable portal/SFTP"]
     T --> R["Recipient C: verify auth + schema + digest"]
-    R --> ACK["Receive/validate/process ACK riêng"]
+    R --> ACK["Separate receive/validate/process ACKs"]
     R --> DB[("Certificate Records with retention")]
     DB --> RIGHTS["Correction/rights synchronization"]
     RIGHTS --> S
-    ACK --> AUD["Reconciliation và audit"]
+    ACK --> AUD["Reconciliation and audit"]
     RIGHTS --> AUD
 ```
 
-### 37.4. So sánh ba lựa chọn
+### 37.4. Comparing Three Options
 
-**Phương án 1 — Excel nén ZIP gửi email:** Có thể gây lỗi người nhận, sheet ẩn, macro/formula, mật khẩu và bản sao hộp thư. Chỉ cân nhắc nếu mục đích, dữ liệu, người nhận, format, cơ chế bảo vệ và chính sách thật sự cho phép; không là phương án mặc định “chắc chắn an toàn”.
+**Option 1 — Password-protected Excel ZIP via email:** Risks misdelivery, hidden sheets, macros/formulas, weak passwords, and mailbox copies. Consider only if purpose, data, recipient, format, safeguards, and policy genuinely permit; never default to it as "guaranteed safe."
 
-**Phương án 2 — Portal riêng, file tải có hạn:** Cho phép xác thực người nhận và quản lý file tạm tốt hơn. Vẫn cần kiểm tra **nội dung file, link bị chuyển tiếp, bản đã tải, người nhận và retention**.
+**Option 2 — Dedicated portal with expiring downloads:** Improves recipient authentication and temp-file governance. Still verify **file contents, forwarded links, downloaded copies, recipients, and retention**.
 
-**Phương án 3 — API HTTPS với JSON schema whitelist:** Dễ tự động hóa, kiểm tra identity, purpose, tenant và chất lượng theo record. Vẫn cần token scope, field allowlist, rate limit, chứng cứ nhận và quyền ở bên C. **Một API gửi đúng JSON không tự bảo đảm nơi nhận không chuyển tiếp ngoài mục đích.**
+**Option 3 — HTTPS API with allowlisted JSON schema:** Simplifies automation and per-record checks on identity, purpose, tenant, and quality. Still requires token scopes, field allowlists, rate limits, delivery evidence, and rights governance at C. **An API sending clean JSON does not guarantee the destination avoids out-of-purpose forwarding.**
 
-### 37.5. Bộ chấp nhận trước go-live
+### 37.5. Go-Live Acceptance Criteria
 
-1. Test nguồn dữ liệu X/Y/Z tách rõ; không có hồ sơ của trường khác.
-2. File/API chỉ chứa trường được chứng minh cần cho chứng chỉ.
-3. Không có ghi chú sức khỏe, nội dung bài làm, cột ẩn hoặc metadata không cần.
-4. Kiểm tra điều kiện chia sẻ và thông tin minh bạch theo luật áp dụng.
-5. Đích được xác thực/có trong registry, cùng mục đích và format đã duyệt.
-6. TLS và chứng thư được xác minh qua mọi hop liên quan; token được scope và xoay vòng.
-7. Manifest/digest/ACK chứng minh bản nhận đúng bytes/phiên bản khi cần.
-8. Không có CSV formula injection hoặc PDF redaction lỗi khi format đó được dùng.
-9. Không có log nguyên payload, mật khẩu, link hoặc token trong hệ thống.
-10. Có test chỉnh sửa điểm, thu hồi chứng chỉ và đồng bộ quyền theo phạm vi.
-11. File tạm, DLQ, vendor và backup có retention và cleanup.
-12. Marketing/AI không thể subscribe hay tái sử dụng file theo mục đích chưa được duyệt.
-13. Có điều kiện dừng khi nguồn/recipient/schema thay đổi hoặc test fail.
-14. Sự cố gửi nhầm có đầu mối và runbook, không hứa có thể thu hồi mọi bản đã tải.
+1. Tests prove X/Y/Z sources isolate cleanly; zero profiles from other schools.
+2. Files/APIs carry only fields proven necessary for certificates.
+3. No health notes, assignment contents, hidden columns, or unneeded metadata.
+4. Sharing conditions and transparent notices verified under applicable law.
+5. Destinations authenticated/registered with approved purpose and format.
+6. TLS and certificates validated across all relevant hops; tokens scoped and rotated.
+7. Manifests/digests/ACKs verify exact bytes/versions where needed.
+8. Zero CSV formula injection or broken PDF redaction when those formats are used.
+9. Zero raw payloads, passwords, links, or tokens in system logs.
+10. Tested grade corrections, certificate revocations, and scoped rights sync.
+11. Temp files, DLQs, vendors, and backups have retention and cleanup.
+12. Marketing/AI barred from subscribing or reusing files under unapproved purposes.
+13. Stop triggers exist when source/recipient/schema changes or tests fail.
+14. Misdelivery incidents have contacts and runbooks without promising retraction of all downloaded copies.
 
-**Tiêu chuẩn kết luận:** “Đã chuyển thành công” chỉ đúng cho giai đoạn transport. “Chia sẻ đáp ứng kiểm soát” cần có **bằng chứng trước truyền, khi truyền, tại đầu nhận và sau khi tiếp nhận**, cùng hạn chế/rủi ro còn lại được ghi nhận.
+**Conclusion standard:** "Transferred successfully" covers only transport. "Control-compliant sharing" requires **evidence pre-transfer, in-transfer, at destination, and post-receipt**, with documented residual risks/limitations.
 
-## 38. Những phản mẫu phổ biến
+## 38. Common Anti-Patterns
 
-| Phản mẫu | Vì sao sai | Biện pháp thay thế |
+| Anti-Pattern | Why Wrong | Better Alternative |
 | --- | --- | --- |
-| “Có HTTPS là đủ” | Không kiểm tra purpose, nội dung, người nhận | Legal/purpose/recipient + schema/transport gate |
-| “Mã hóa ZIP rồi gửi ai cũng được” | Người nhận và phạm vi vẫn có thể sai | Recipient authorization và field minimization |
-| “Mật khẩu cùng email cho tiện” | Mất lợi ích tách kênh và xác minh | Kênh trao khóa được bảo vệ phù hợp |
-| “Tên file chứa tenant nên đúng tenant” | Tên là metadata dễ giả | Tenant từ backend/source query |
-| “Đổi đuôi thành PDF là an toàn” | Nội dung/metadata/attachment vẫn còn | Format-aware validation |
-| “Ẩn sheet Excel là đã xóa dữ liệu” | Bytes vẫn chứa sheet/cột | Tạo file mới từ whitelist |
-| “Che chữ bằng ô màu trong PDF” | Text/đối tượng vẫn có thể đọc | Redaction đúng và xác minh |
-| “CSV chỉ là text, không thể nguy hiểm” | Spreadsheet có thể diễn giải công thức | Format-specific sanitization và test |
-| “JSON có TLS nên có thể SELECT *” | TLS không giảm payload | Explicit DTO/schema và reject unknown |
-| “Content-Type do browser gửi là đáng tin” | Client có thể giả | Magic bytes, parser và chính sách |
-| “Chỉ scan virus là đủ” | Sai purpose/field không phải malware | Kiểm tra privacy và schema riêng |
-| “Có checksum nghĩa là bên nhận đáng tin” | Hash không xác thực nguồn nếu không bảo vệ | Signature/MAC và recipient review |
-| “Webhook có HMAC thì tin mọi event” | Nội dung ký vẫn có thể sai tenant/role | Object/purpose/rights validation |
-| “Vendor HTTP 200 là đã xóa dữ liệu” | 200 có thể là receipt | Business/lifecycle ACK riêng |
-| “Signed URL hết hạn là file đã xóa” | Object/bản tải vẫn còn | Object TTL + downstream governance |
-| “Read-only warehouse không xuất được” | SELECT có thể tạo bản sao | Export/egress policy |
-| “Quarantine cho phép nhận dữ liệu bất kỳ” | Nhận/lưu cũng là xử lý | Condition gate trước tiếp nhận |
-| “Đã ẩn email nên Parquet vô danh” | Có token/metadata và khả năng liên kết | Linkability review |
-| “Kỹ sư đặt secret vào log để debug” | Log mở đường lộ mới | Safe logging và secrets management |
-| “Lỗi mạng thì retry sang URL khác” | Có thể đổi người nhận/region | Fail closed; approved endpoint list |
-| “Báo gửi nhầm qua email công cộng kèm file” | Làm lộ thêm bản sao | Incident channel có kiểm soát |
+| "HTTPS is enough" | Checks neither purpose, content, nor recipient | Legal/purpose/recipient + schema/transport gates |
+| "Encrypt ZIP and send to anyone" | Recipients and scope can still be wrong | Recipient authorization and field minimization |
+| "Password in same email for convenience" | Defeats channel separation and verification | Proportionately protected separate key channel |
+| "Filename holds tenant so tenant is right" | Filenames are spoofable metadata | Derive tenant from backend/source queries |
+| "Save-as PDF makes it safe" | Underlying content/metadata/attachments remain | Format-aware validation |
+| "Hiding Excel sheet deletes data" | Underlying bytes still hold sheets/columns | Generate fresh files from allowlists |
+| "Black boxes cover text in PDF" | Text/objects remain extractable | True redaction and verification |
+| "CSV is just text, harmless" | Spreadsheets can evaluate formulas | Format-specific sanitization and testing |
+| "JSON uses TLS so `SELECT *` is fine" | TLS does not minimize payloads | Explicit DTOs/schemas and reject unknown fields |
+| "Browser-sent `Content-Type` is trustworthy" | Clients can forge headers | Magic bytes, parsers, and policies |
+| "Virus scanning alone suffices" | Wrong purposes/fields are not malware | Separate privacy and schema checks |
+| "Checksum means trusted sender" | Hashes do not authenticate origin alone | Signatures/MACs and recipient reviews |
+| "Webhook has HMAC so trust all events" | Signed payloads can still hold wrong tenant/role | Object/purpose/rights validation |
+| "Vendor HTTP 200 means data deleted" | 200 may only mean receipt | Separate business/lifecycle ACKs |
+| "Signed URL expired means file deleted" | Objects/downloaded copies persist | Object TTLs + downstream governance |
+| "Read-only warehouse cannot export" | `SELECT` can still create copies | Export/egress policies |
+| "Quarantine permits receiving any data" | Receiving/storing is still processing | Condition gates before ingestion |
+| "Dropped email so Parquet is anonymous" | Tokens/metadata and linkage remain | Linkability reviews |
+| "Engineer logs secrets to debug" | Logs open new exposure paths | Safe logging and secrets management |
+| "Network error retries to another URL" | Can switch recipients/regions | Fail closed; approved endpoint lists |
+| "Report misdelivery via public email with attachment" | Spreads even more copies | Controlled incident channels |
 
-## 39. Checklist kiểm soát đường truyền và định dạng
+## 39. Transport and Format Controls Checklist
 
-- [ ] Đã xác định mục đích, điều kiện xử lý, nguồn và những người bị ảnh hưởng.
-- [ ] Đã phân định vai trò, trách nhiệm bên gửi/bên nhận và bên xử lý tiếp theo.
-- [ ] Có recipient registry, endpoint/địa chỉ nhận được xác minh; thay đổi đích có review.
-- [ ] Thông báo, sự đồng ý hoặc ngoại lệ có bằng chứng khi điều kiện áp dụng đòi hỏi.
-- [ ] Có field/record/time/tenant allowlist; **không** xuất full object hoặc `SELECT *` mặc định.
-- [ ] Có data contract/version, schema, format, content-type, kích thước và retention.
-- [ ] Có kiểm tra nhóm dữ liệu nhạy cảm, trẻ em và thông tin người thứ ba khi liên quan.
-- [ ] Lựa chọn kênh HTTPS/SFTP/portal/queue/email theo rủi ro và nhiệm vụ.
-- [ ] Client xác minh certificate/hostname, không bỏ qua TLS validation.
-- [ ] Đã đánh giá TLS termination và đường hop sau proxy/load balancer.
-- [ ] Token/credential được scope theo service, mục đích, người nhận, thời hạn; secret không nằm trong log.
-- [ ] Với webhook, raw-body signature, timestamp, replay/idempotency và tenant policy được áp dụng khi cần.
-- [ ] Với SFTP, host key, user isolation, quyền thư mục và batch completion được kiểm tra.
-- [ ] Với email, địa chỉ/CC/BCC được xác minh; không lộ thông tin ở subject/filename.
-- [ ] Với signed URL, object private, người tải đúng scope, TTL ngắn và cleanup tệp tạm.
-- [ ] Không nhầm revoke URL với thu hồi bản sao đã tải.
-- [ ] API/JSON kiểm tra schema field và nested data, không tin purpose/tenant từ client.
-- [ ] CSV/TSV xử lý encoding, delimiter, type inference, formula injection.
-- [ ] XLSX kiểm tra hidden sheets/rows, comments, formulas, external links, metadata.
-- [ ] PDF redaction xóa nội dung thực, kiểm tra attachments/metadata và chữ ký khi có.
-- [ ] XML dùng parser an toàn, giới hạn external entities, nesting và schema.
-- [ ] ZIP/archive kiểm tra đường dẫn, kích thước sau giải nén, số entry, symlinks.
-- [ ] Parquet/Avro/ORC xuất đúng schema, quyền object, thống kê metadata và retention.
-- [ ] Có kiểm tra hash/signature/manifest theo yêu cầu integrity và nguồn tin cậy.
-- [ ] Có cơ chế mã hóa payload/file và quản trị khóa khi cần, không tự làm mật mã.
-- [ ] File staging/quarantine và dữ liệu giải nén có TTL, least privilege và quét phù hợp.
-- [ ] DLP/malware scanner không tạo thêm luồng chia sẻ không được review.
-- [ ] Log, lỗi, retry và DLQ không lưu full payload/token/link ngoài nhu cầu.
-- [ ] Phân biệt transport receipt, validation, processing và rights completion.
-- [ ] Có lineage/bên nhận/retention để xử lý sửa, hạn chế, phản đối, xóa khi áp dụng.
-- [ ] Có kiểm tra restore/replay không làm dữ liệu bị hạn chế/xóa quay lại.
-- [ ] Có runbook sự cố gửi nhầm, đầu mối, cách giảm tác động và đánh giá thông báo.
-- [ ] Có test negative theo channel, file content, actor, tenant, purpose và recipient.
-- [ ] Có giám sát khi schema, URL, certificate, region, recipient hoặc format đổi.
-- [ ] Bằng chứng audit đủ giải trình, không chép lại toàn bộ dữ liệu cá nhân.
+- [ ] Purpose, processing conditions, sources, and affected individuals determined.
+- [ ] Roles and responsibilities allocated across sender, recipients, and onward processors.
+- [ ] Recipient registry and verified endpoints/addresses maintained; destination changes reviewed.
+- [ ] Notices, consent, or exceptions evidenced where applicable conditions require.
+- [ ] Field/record/time/tenant allowlists enforced; **never** export full objects or `SELECT *` by default.
+- [ ] Data contracts/versions, schemas, formats, content-types, sizes, and retention defined.
+- [ ] Sensitive categories, children, and third-party info checked where relevant.
+- [ ] HTTPS/SFTP/portal/queue/email channel chosen per risk and task.
+- [ ] Clients validate certificates/hostnames; never bypass TLS checks.
+- [ ] TLS termination and post-proxy internal hops assessed.
+- [ ] Tokens/credentials scoped by service, purpose, recipient, duration; secrets absent from logs.
+- [ ] For webhooks, raw-body signatures, timestamps, replay/idempotency, and tenant policies enforced where needed.
+- [ ] For SFTP, host keys, user isolation, folder permissions, and batch completion verified.
+- [ ] For email, addresses/CC/BCC verified; no sensitive details in subjects/filenames.
+- [ ] For signed URLs, private objects, scoped downloaders, short TTLs, and temp-file cleanup enforced.
+- [ ] Never confuse URL revocation with deleting downloaded copies.
+- [ ] API/JSON validates schema fields and nested data; never trusts client-supplied purposes/tenants.
+- [ ] CSV/TSV handles encoding, delimiters, type inference, and formula injection.
+- [ ] XLSX inspects hidden sheets/rows, comments, formulas, external links, and metadata.
+- [ ] PDF redaction removes real underlying content; checks attachments/metadata and signatures where present.
+- [ ] XML uses hardened parsers limiting external entities, nesting, and schemas.
+- [ ] ZIP/archives verify paths, uncompressed sizes, entry counts, and symlinks.
+- [ ] Parquet/Avro/ORC exports match exact schemas, object permissions, metadata stats, and retention.
+- [ ] Hashes/signatures/manifests checked per integrity and origin trust requirements.
+- [ ] Payload/file encryption and key governance active where needed without custom crypto.
+- [ ] Staging/quarantine files and extracted contents carry TTLs, least privilege, and appropriate scans.
+- [ ] DLP/malware scanners do not create unreviewed sharing flows.
+- [ ] Logs, errors, retries, and DLQs avoid storing full payloads/tokens/links beyond need.
+- [ ] Separate transport receipt, validation, processing, and rights completion.
+- [ ] Lineage/recipients/retention enable handling rectification, restriction, objection, and erasure where applicable.
+- [ ] Restores/replays verified not to resurrect restricted/erased data.
+- [ ] Misdelivery incident runbooks, contacts, impact-containment steps, and notice evaluations exist.
+- [ ] Negative tests cover channels, file contents, actors, tenants, purposes, and recipients.
+- [ ] Drift monitoring catches schema, URL, certificate, region, recipient, or format changes.
+- [ ] Audit evidence supports accountability without copying full personal data.
 
-## 40. Câu hỏi tự kiểm tra và bài tập
+## 40. Self-Check Questions and Exercises
 
-### 40.1. Câu hỏi
+### 40.1. Questions
 
-1. Vì sao HTTPS không thể chứng minh một tập dữ liệu được phép chia sẻ?
-2. Phân biệt đường truyền với định dạng bằng ví dụ gửi báo cáo chứng chỉ.
-3. Khi một đối tác đổi domain nhận webhook, những kiểm tra nào phải thực hiện?
-4. Khác biệt giữa server-authenticated TLS, mTLS, OAuth token và HMAC request signature?
-5. TLS ở ingress có bảo vệ toàn bộ đường tới vendor sau proxy không?
-6. Một bản ghi có đủ mã hóa nhưng chứa dữ liệu ngoài purpose, phải xử lý thế nào?
-7. Vì sao checksum đơn lẻ không đủ xác minh người gửi?
-8. Sự khác nhau giữa receipt ACK, validation ACK, processing ACK và erasure completion?
-9. Tại sao file CSV có thể chứa công thức nguy hiểm dù chỉ là text?
-10. Vì sao dùng “Add apostrophe” đơn giản có thể cần kiểm tra với spreadsheet đích?
-11. Điều gì khiến mã học viên có số 0 đầu bị thay đổi khi import vào Excel?
-12. Hidden sheet, pivot cache và metadata trong workbook có thể gây lộ dữ liệu nào?
-13. Vì sao hình chữ nhật đen trong PDF không tự là redaction?
-14. Những lỗi nào xảy ra nếu XML parser cho phép external entity không cần thiết?
-15. Zip Slip và ZIP bomb khác nhau ở đâu?
-16. Một Parquet không có cột email đã chắc là vô danh chưa?
-17. Signed URL có thể bị chuyển tiếp và vì sao hết hạn link không đồng nghĩa xóa file?
-18. Một exporter được quyền VIEW có tự được quyền EXPORT không?
-19. Vì sao webhook có HMAC hợp lệ vẫn cần kiểm tra tenant và purpose?
-20. Khi vendor nói “đã nhận lệnh xóa”, bước nào còn cần kiểm chứng?
-21. Retry/backfill có thể khiến một quyết định rút consent mất hiệu lực thực tế thế nào?
-22. DLP scanner có thể làm phát sinh một luồng chia sẻ dữ liệu mới ra sao?
-23. Một tên file chứa email có thể lộ dữ liệu qua những nơi nào?
-24. Khi nào nên yêu cầu ký manifest và quản lý khóa theo từng đối tác?
-25. Một báo cáo thống kê nhóm nhỏ không chứa ID có thể vẫn tiết lộ cá nhân ra sao?
-26. Tại sao file “đã được scan sạch virus” chưa chứng minh đúng mục đích?
-27. Trong một sự cố gửi nhầm, vì sao nên giữ metadata tối thiểu thay vì copy file đi điều tra?
-28. Những thay đổi nào kích hoạt lại review transport và format?
-29. Làm sao chứng minh không có trường mới rò rỉ từ serializer sau migration?
-30. Làm sao biết người nhận có thể dùng, lưu và xóa dữ liệu đúng phạm vi sau chuyển?
+1. Why can HTTPS not prove a dataset is authorized to share?
+2. Distinguish transport from format using a certificate-report example.
+3. When a partner changes its webhook domain, what checks must run?
+4. How do server-authenticated TLS, mTLS, OAuth tokens, and HMAC request signatures differ?
+5. Does ingress TLS protect the whole path to a vendor behind internal proxies?
+6. If a record is well encrypted yet holds out-of-purpose data, how must it be handled?
+7. Why is a standalone checksum insufficient to authenticate a sender?
+8. What distinguishes receipt ACK, validation ACK, processing ACK, and erasure completion?
+9. Why can a plain-text CSV carry dangerous formulas?
+10. Why should a simple "add apostrophe" rule be tested against target spreadsheets?
+11. What causes leading zeros in student IDs to vanish on Excel import?
+12. What leaks can hidden sheets, pivot caches, and metadata cause in workbooks?
+13. Why is drawing black rectangles in a PDF not redaction?
+14. What bugs arise if an XML parser permits unneeded external entities?
+15. How do Zip Slip and ZIP bombs differ?
+16. Is a Parquet file without an email column guaranteed anonymous?
+17. How can signed URLs be forwarded, and why does link expiration not delete files?
+18. Does a user with `VIEW` permission automatically hold `EXPORT` permission?
+19. Why must a webhook with a valid HMAC still undergo tenant and purpose checks?
+20. When a vendor says "deletion command received," what still requires verification?
+21. How can retries/backfills defeat a consent withdrawal in practice?
+22. How can a DLP scanner introduce a new data-sharing flow?
+23. Where can a filename containing an email leak data?
+24. When should signed manifests and per-partner key governance be required?
+25. How can a small-cohort statistical report lacking IDs still expose an individual?
+26. Why does "virus scan clean" not prove valid purpose?
+27. During a misdelivery incident, why retain minimal metadata rather than copying the file across investigations?
+28. Which changes re-trigger transport and format reviews?
+29. How do you prove no new fields leak from serializers after migrations?
+30. How do you verify recipients use, retain, and delete data within scope post-transfer?
 
-### 40.2. Bài tập tổng hợp
+### 40.2. Comprehensive Exercise
 
-Nền tảng học tập A quản lý ba trường X, Y và Z. Đơn vị C được giao xác minh chứng chỉ; nhà cung cấp M gửi thông báo qua API; bộ phận Marketing muốn dùng danh sách điểm để phân nhóm quảng cáo. Tình trạng hiện tại:
+Learning Platform A manages Schools X, Y, and Z. Organization C verifies certificates; Provider M sends alerts via API; Marketing wants grade lists for ad segmentation. Current findings:
 
-- Một workflow gửi tệp Excel có hidden sheet qua email.
-- Một luồng JSON dùng `SELECT *` từ `student_record`.
-- Một webhook nhận `CertificateValidated` nhưng không kiểm tra chữ ký và nonce.
-- Một object storage export link có thời hạn 30 ngày, ai có link đều tải được.
-- Một data lake có Parquet chứa token học viên và có bảng crosswalk riêng.
-- Một nhà cung cấp phản hồi “đã nhận yêu cầu xóa” nhưng chưa xác nhận xóa.
-- Một dịch vụ logging lưu cả Authorization header và request body.
+- One workflow emails Excel files containing hidden sheets.
+- One JSON flow runs `SELECT *` from `student_record`.
+- One webhook receives `CertificateValidated` without checking signatures or nonces.
+- One object storage export link lives 30 days and allows anyone with the link to download.
+- One data lake stores Parquet files with learner tokens alongside a separate crosswalk table.
+- One vendor replied "deletion request received" without confirming completion.
+- One logging service records both `Authorization` headers and request bodies.
 
-Hãy:
+Complete:
 
-1. Lập bản đồ **nguồn → transform → kênh → định dạng → người nhận → downstream → retention** cho từng luồng.
-2. Phân định **mục đích nào đã được xem xét, mục đích nào cần review riêng**, và vai trò các bên theo từng hoạt động.
-3. Lập **bảng field allowlist** cho dữ liệu C cần để xác minh chứng chỉ; giải thích các trường bị loại.
-4. Thiết kế kênh thay cho email workbook nguyên gốc: cổng tải hay API? Nêu tradeoff.
-5. Xây recipient registry với identity, domain, credential, purpose, region, owner và mốc review.
-6. Phác data contract YAML có schema version, format, limits, TLS/auth, ACK và retention.
-7. Viết JSON Schema cho thông báo chứng chỉ có `additionalProperties: false`, giới hạn kiểu, độ dài và trường bắt buộc.
-8. Mô tả kiểm tra raw-body signature, timestamp, nonce và idempotency cho webhook.
-9. Thiết kế kiểm tra CSV formula injection, hidden Excel sheets, PDF metadata/redaction và ZIP bomb bằng file giả lập.
-10. Viết **ít nhất 15 ca kiểm thử âm tính** cho sai endpoint, certificate, purpose, tenant, recipient, field, MIME và quyền download.
-11. Mô tả manifest/hash/chữ ký nếu batch cần bảo đảm integrity đầu-cuối; nêu rõ checksum khác bằng chứng pháp lý.
-12. Lập vòng đời file tạm, log, DLQ, warehouse và backup; xử lý xóa/hạn chế khi áp dụng.
-13. Thiết kế quy trình điều tra tình huống gửi nhầm file ngoài tenant mà không sao chép dữ liệu thêm vào chat/ticket.
-14. Đề xuất các CI checks và runtime alerts khi schema, URL, key, region hoặc consumer thay đổi.
-15. Trình bày bằng chứng nào cho thấy **người nhận, nội dung, kênh và vòng đời** đã được kiểm soát, không chỉ “API trả 200”.
+1. Map **source → transform → channel → format → recipient → downstream → retention** for each flow.
+2. Separate **assessed purposes from purposes needing separate review**, plus party roles per activity.
+3. Build a **field allowlist table** for data C needs to verify certificates; justify excluded fields.
+4. Design a replacement for emailed raw workbooks: download portal or API? State trade-offs.
+5. Build a recipient registry with identity, domain, credentials, purpose, region, owner, and review dates.
+6. Draft a YAML data contract covering schema version, format, limits, TLS/auth, ACKs, and retention.
+7. Write a JSON Schema for certificate alerts with `additionalProperties: false`, type/length caps, and required fields.
+8. Describe raw-body signature, timestamp, nonce, and idempotency checks for the webhook.
+9. Design tests for CSV formula injection, hidden Excel sheets, PDF metadata/redaction, and ZIP bombs using synthetic files.
+10. Write **at least 15 negative test cases** for wrong endpoints, certificates, purposes, tenants, recipients, fields, MIME types, and download permissions.
+11. Describe manifests/hashes/signatures if batches need end-to-end integrity; clarify how checksums differ from legal evidence.
+12. Define lifecycles for temp files, logs, DLQs, warehouses, and backups; handle erasure/restriction where applicable.
+13. Design an investigation workflow for a cross-tenant file misdelivery without copying data into chats/tickets.
+14. Propose CI checks and runtime alerts when schemas, URLs, keys, regions, or consumers change.
+15. Specify what evidence proves **recipients, contents, channels, and lifecycles** are controlled—beyond "API returned 200."
 
-**Tiêu chí đánh giá:** Kết quả phải thể hiện rõ **mục đích/điều kiện, người gửi và bên nhận, dữ liệu tối thiểu, xác thực và bảo vệ mỗi hop, định dạng đã kiểm tra, không tạo bản sao thừa, quyền chủ thể và hậu kiểm**. Không chấp nhận lập luận “đã nén ZIP/đã dùng HTTPS nên xong”.
+**Evaluation criteria:** Results must clearly address **purpose/conditions, sender and recipients, minimal data, per-hop authentication and protection, verified formats, zero excess copies, subject rights, and post-checks**. Arguments like "zipped/used HTTPS so we're done" are unacceptable.
 
-## 41. Ghi nhớ và tài liệu tham khảo
+## 41. Takeaways and References
 
-- **Kiểm soát đường truyền và định dạng là hai lớp bổ sung**, đều cần cùng với đánh giá mục đích và bên nhận.
-- **Bảo mật kênh không hợp thức hóa nội dung.** HTTPS/mTLS, SFTP, chữ ký số, ZIP có mật khẩu không chứng minh quyền chia sẻ.
-- **Dữ liệu ít nhất trước khi serialize:** chỉ gửi đúng trường, người, tenant, thời điểm và mục đích.
-- **Xác minh bên nhận và từng hop:** endpoint, certificate/host key, service identity, token scope, người tải.
-- **Định dạng cũng là bề mặt rủi ro:** CSV formula, Excel hidden sheet/macro, PDF metadata/redaction, XML XXE, ZIP path traversal/bomb, Parquet schema/metadata.
-- **Integrity có nhiều lớp:** checksum giúp đối chiếu bytes, chữ ký/HMAC giúp xác thực theo khóa; không thay đánh giá pháp lý.
-- **File tải và bên nhận tạo bản sao:** TTL link khác xóa object/bản sao đã tải; cần retention và phối hợp quyền.
-- **Quyền chủ thể đi theo luồng liên quan:** sửa, hạn chế, phản đối, rút đồng ý và xóa phải đối soát giữa nguồn, đích và bên nhận khi áp dụng.
-- **Audit tối thiểu, test âm tính, giám sát drift:** mọi luồng mới hoặc thay format/endpoint/recipient cần được xem xét lại theo mức rủi ro.
+- **Transport and format controls are two complementary layers**, both needed alongside purpose and recipient assessments.
+- **Channel security does not legitimize content.** HTTPS/mTLS, SFTP, digital signatures, and password-protected ZIPs do not prove sharing authority.
+- **Minimize data before serialization:** send only exact fields, subjects, tenants, timestamps, and purposes.
+- **Verify recipients and every hop:** endpoints, certificates/host keys, service identities, token scopes, and downloaders.
+- **Formats are attack and leak surfaces too:** CSV formulas, Excel hidden sheets/macros, PDF metadata/redaction, XML XXE, ZIP path traversal/bombs, Parquet schemas/metadata.
+- **Integrity has layers:** checksums match bytes; signatures/HMAC authenticate per keys; neither replaces legal evaluation.
+- **Downloads and recipients create copies:** link TTLs differ from deleting objects/downloaded copies; require retention and rights coordination.
+- **Subject rights follow relevant flows:** rectification, restriction, objection, withdrawal, and erasure must reconcile across sources, targets, and recipients where applicable.
+- **Minimal audits, negative tests, drift monitoring:** new flows or changes in formats/endpoints/recipients demand risk-proportionate re-review.
 
-**Nguồn chính thức và tài liệu kỹ thuật để đối chiếu:**
+**Official sources and technical references:**
 
-1. [Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15](https://vanban.chinhphu.vn/?docid=214590&pageid=27160) — đặc biệt các quy định về sự đồng ý, cung cấp dữ liệu, trường hợp xử lý không cần đồng ý và quyền chủ thể.
-2. [Nghị định 356/2025/NĐ-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160) — văn bản hướng dẫn thi hành Luật Bảo vệ dữ liệu cá nhân.
-3. [GDPR — Quy định (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/) — Điều 5–6, 9, 13–14, 25, 28, 32–34 và Chương V.
-4. [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446) — tiêu chuẩn kỹ thuật TLS 1.3.
-5. [NIST SP 800-52 Rev. 2 — Guidelines for the Selection, Configuration, and Use of TLS Implementations](https://csrc.nist.gov/pubs/sp/800/52/r2/final) — hướng dẫn lựa chọn và cấu hình TLS.
-6. [OWASP API Security Top 10](https://owasp.org/API-Security/) — rủi ro authorization và exposure trong API.
-7. [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html) — kiểm tra file, giới hạn và cách ly.
-8. [OWASP CSV Injection](https://owasp.org/www-community/attacks/CSV_Injection) — nguy cơ công thức trong phần mềm bảng tính.
-9. [OWASP XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html) — bảo vệ parser XML.
-10. [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — khung tham chiếu tự nguyện về quản trị rủi ro quyền riêng tư.
+1. [Personal Data Protection Law No. 91/2025/QH15](https://vanban.chinhphu.vn/?docid=214590&pageid=27160) — particularly provisions on consent, data provision, processing without consent, and data subject rights.
+2. [Decree 356/2025/ND-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160) — regulations guiding implementation of the Personal Data Protection Law.
+3. [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/) — Articles 5–6, 9, 13–14, 25, 28, 32–34, and Chapter V.
+4. [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446) — TLS 1.3 technical standard.
+5. [NIST SP 800-52 Rev. 2 — Guidelines for the Selection, Configuration, and Use of TLS Implementations](https://csrc.nist.gov/pubs/sp/800/52/r2/final) — guidance on selecting and configuring TLS.
+6. [OWASP API Security Top 10](https://owasp.org/API-Security/) — API authorization and exposure risks.
+7. [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html) — file validation, limits, and isolation.
+8. [OWASP CSV Injection](https://owasp.org/www-community/attacks/CSV_Injection) — formula risks in spreadsheet software.
+9. [OWASP XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html) — securing XML parsers.
+10. [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — voluntary reference framework for privacy risk governance.
 
-Đây là **bài học về thiết kế và vận hành kiểm soát**, không phải kết luận pháp lý cho một lần chuyển dữ liệu cụ thể. Các quyết định về căn cứ, mục đích, bên nhận, nhóm dữ liệu, mức mã hóa, phương thức trao đổi và nghĩa vụ sau chia sẻ phải được đối chiếu theo luật và hệ thống thực tế.
+This is a **lesson on designing and operating controls**, not a legal determination for a specific data transfer. Decisions on lawful basis, purpose, recipients, data categories, encryption levels, exchange methods, and post-sharing obligations must be verified against real laws and systems.
 
-**Câu hỏi cuối cùng trước khi bấm “Send/Export”:** “Nếu học viên hỏi **dữ liệu nào của tôi đã đi tới ai, qua kênh nào, trong định dạng nào, vì mục đích gì, ai có thể mở hoặc tải, khi nào được xóa và bằng chứng ở đâu**, hệ thống có trả lời chính xác mà không phải suy đoán không?”
-
-
+**Final check before clicking "Send/Export":** "If a learner asks **which of my data went to whom, through which channel, in what format, for what purpose, who can open or download it, when it gets deleted, and where the evidence is**, can the system answer accurately without guessing?"

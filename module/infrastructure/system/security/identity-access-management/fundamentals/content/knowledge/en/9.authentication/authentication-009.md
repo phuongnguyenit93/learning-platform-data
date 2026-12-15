@@ -1,145 +1,145 @@
 # Account lockout
 
-## 1. Account lockout giải quyết vấn đề gì?
+## 1. What problem does account lockout solve?
 
-Account lockout là cơ chế tạm dừng hoặc ngăn một đường xác thực sau những sự kiện như nhiều lần thử sai. Mục tiêu thường là giảm khả năng đoán bí mật trực tuyến. Tuy nhiên, nếu bất kỳ ai chỉ cần biết username cũng khóa được tài khoản đó vô thời hạn, cơ chế bảo vệ lại trở thành cách gây từ chối dịch vụ cho người dùng hợp lệ.
+Account lockout is a mechanism that temporarily pauses or blocks an authentication path after events such as repeated failed attempts. The usual goal is to reduce online secret-guessing capability. However, if anyone who knows a username can lock that account indefinitely, the protective mechanism becomes a denial-of-service vector against legitimate users.
 
-Ví dụ, ứng dụng có thể tạm chặn đăng nhập bằng mật khẩu sau một nhóm lần sai trong thời gian ngắn. Người dùng cần chờ, sử dụng một phương thức khác được chấp nhận hoặc hoàn tất recovery theo chính sách. Điều đó khác với việc tổ chức vô hiệu hóa tài khoản vì nhân viên đã nghỉ việc.
+For example, an application may temporarily block password login after a cluster of wrong attempts within a short span. The user must wait, use another accepted method, or complete recovery per policy. That differs from an organization disabling an account because an employee left.
 
-Một thiết kế tốt cần trả lời được: đang chặn tài khoản hay authenticator nào, đếm những lần nào, trong khoảng nào, chặn bao lâu, ai được mở và khi nào bộ đếm được đặt lại.
+A sound design must answer: which account or authenticator is being blocked, which attempts are counted, over what interval, for how long, who may unlock it, and when counters reset.
 
-## 2. Phân biệt các lớp kiểm soát
+## 2. Distinguishing control layers
 
-| Cơ chế | Đối tượng tác động | Ý nghĩa |
+| Mechanism | Target affected | Meaning |
 |---|---|---|
-| Request rate limiting | Nguồn truy cập, client, endpoint, tập lưu lượng | Giới hạn số request được tiếp nhận |
-| Login throttling | Các lần thử xác thực | Làm chậm hoặc giảm số lần kiểm tra bí mật |
-| Temporary lockout | Một đường xác thực hoặc tài khoản theo policy | Chặn thử tiếp trong thời gian nhất định |
-| Authenticator disabled | Một authenticator hoặc tập authenticator | Không được dùng lại trước khi đáp ứng quy trình phục hồi cần thiết |
-| Administrative disable | Trạng thái quản trị của tài khoản | Tài khoản không được hoạt động dù bí mật đúng |
-| Incident containment | Danh tính, credential, phiên hoặc hệ thống liên quan | Chặn truy cập khi có nghi ngờ/hiện tượng bị chiếm |
+| Request rate limiting | Source, client, endpoint, traffic slice | Limits how many requests are accepted |
+| Login throttling | Authentication attempts | Slows down or reduces secret-checking attempts |
+| Temporary lockout | One authentication path or account per policy | Blocks further attempts for a set duration |
+| Authenticator disabled | One authenticator or set of authenticators | Cannot be reused until required recovery workflow passes |
+| Administrative disable | Administrative status of the account | Account cannot operate even with a valid secret |
+| Incident containment | Identity, credential, session, or related systems | Blocks access upon suspected or confirmed compromise |
 
-Các lớp có thể phối hợp, nhưng không nên dùng chung một cờ `locked=true` cho tất cả. Nếu chỉ có một cờ, thao tác “mở khóa sau thử sai” có thể vô tình bật lại tài khoản đã bị offboard.
+Layers can work together, but do not share a single `locked=true` flag for everything. If there is only one flag, an “unlock after failed attempts” action might accidentally re-enable an offboarded account.
 
-Tương tự, khóa đăng nhập mới không tự hủy các phiên đang có. Muốn kết thúc phiên hoặc thu hồi token phải có cơ chế và chính sách tương ứng, không suy ra từ trạng thái bộ đếm password.
+Similarly, locking new logins does not automatically terminate active sessions. Terminating sessions or revoking tokens requires dedicated mechanisms and policies, never inferred from password counter states.
 
-## 3. Ba tham số cơ bản và phạm vi áp dụng
+## 3. Three core parameters and scope
 
-OWASP nêu ba quyết định quan trọng khi thiết kế lockout: ngưỡng số lần sai, cửa sổ quan sát và thời gian khóa. Bộ đếm cần gắn với tài khoản, không chỉ IP, để tránh việc đổi nguồn truy cập làm mất dấu các lần thử. [OWASP Authentication — Account Lockout](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#account-lockout)
+OWASP highlights three key decisions when designing lockout: failure threshold, observation window, and lockout duration. Counters must tie to the account, not solely IP, so changing access sources does not erase attempt tracking. [OWASP Authentication — Account Lockout](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#account-lockout)
 
-### 3.1. Ngưỡng thử sai
+### 3.1. Failure threshold
 
-Cần quy định chính xác hành vi tại biên. Với ngưỡng 5 trong một policy mẫu, lần sai thứ năm được ghi nhận rồi kích hoạt cooldown; request tiếp theo không tiếp tục được kiểm tra mật khẩu trong thời gian đó.
+Define exact boundary behavior. With a threshold of 5 in a sample policy, the fifth failure is recorded and triggers cooldown; the next request does not proceed to password checking during that window.
 
-Không dùng các câu mơ hồ như “cho phép 5 lần” mà không biết lần thứ năm hay thứ sáu sẽ bị chặn. Khi có request đồng thời, còn phải quy định số lượt đang xác minh được tính vào khả năng tiếp nhận thế nào.
+Avoid vague phrasing like “allow 5 tries” without knowing whether the fifth or sixth attempt gets blocked. Under concurrent requests, also specify how in-flight verifications count toward admission capacity.
 
-### 3.2. Cửa sổ quan sát
+### 3.2. Observation window
 
-Một cửa sổ cố định chia thời gian thành các đoạn; cửa sổ trượt xét các sự kiện gần thời điểm hiện tại. Hai cơ chế có hành vi khác nhau ở ranh giới phút.
+A fixed window divides time into discrete intervals; a sliding window evaluates events relative to the current moment. The two behave differently at minute boundaries.
 
-Ví dụ, người dùng nhập sai ba lần ngay trước ranh giới cửa sổ cố định và ba lần ngay sau đó có thể không đạt ngưỡng 5 trong bất kỳ đoạn nào. Một cửa sổ trượt 10 phút có thể ghi nhận đủ sáu lần gần nhau. Chọn mô hình nào cần được ghi rõ để lập trình và kiểm thử nhất quán.
+For example, a user entering three wrong attempts right before a fixed-window boundary and three right after might never hit a threshold of 5 in either bucket. A 10-minute sliding window captures all six close together. Document whichever model is chosen so coding and testing align.
 
-### 3.3. Thời gian khóa
+### 3.3. Lockout duration
 
-Thời gian có thể cố định hoặc tăng dần khi sự kiện lặp lại. Nếu dùng backoff tăng dần, phải có giới hạn và điều kiện giảm/reset. Không để mỗi request bị chặn lại kéo thời điểm hết khóa ra xa hơn mà không có chủ đích; cách đó cho phép kẻ tấn công giữ người dùng trong trạng thái khóa bằng lưu lượng rẻ.
+Duration may be fixed or increase progressively on repeated lockouts. If using progressive backoff, enforce a cap and clear decay/reset rules. Do not let every blocked request push the unlock timestamp further out unintentionally; that lets an attacker keep a user locked out with cheap traffic.
 
-### 3.4. Khóa tài khoản hay khóa phương thức?
+### 3.4. Locking the account or locking the method?
 
-Nếu chỉ mật khẩu bị nhắm tới, sản phẩm có thể chọn chặn đường password nhưng vẫn cho phép một phương thức độc lập đáp ứng policy. Đây không phải “cho đi vòng” nếu phương thức đó thực sự đã được đăng ký và được chấp nhận cho mức xác thực yêu cầu.
+If only the password is targeted, the product may block the password path while still allowing an independent method that satisfies policy. That is not a “bypass” if the alternate method is legitimately enrolled and accepted for the required authentication level.
 
-Ngược lại, không được dùng một phương thức yếu hơn để bỏ qua kiểm soát của một tài khoản đặc quyền. Phải phân biệt phương thức đăng nhập thay thế được phép với recovery hoặc ngoại lệ cần phê duyệt.
+Conversely, never use a weaker method to bypass controls on a privileged account. Distinguish permitted alternative login methods from recovery or exceptions requiring approval.
 
-## 4. Hiểu đúng giới hạn thử sai của NIST
+## 4. Understanding NIST's consecutive-attempt limits
 
-NIST SP 800-63B-4 quy định giới hạn thử sai liên tiếp đối với authenticator cụ thể trên tài khoản khi yêu cầu chống đoán trực tuyến áp dụng. Giới hạn chung không quá 100 là trần, có ngoại lệ theo loại authenticator; không phải khuyến nghị mọi sản phẩm nên cho đúng 100 lần sai. Khi chạm giới hạn vô hiệu hóa, authenticator cần được gắn lại theo quy trình để dùng về sau. [NIST SP 800-63B-4 — Rate Limiting](https://pages.nist.gov/800-63-4/sp800-63b.html#rate-limiting)
+NIST SP 800-63B-4 specifies consecutive failed-attempt limits per specific authenticator on an account where online guessing protection applies. The general cap of no more than 100 is a ceiling with authenticator-specific exceptions, not a recommendation that every product allow exactly 100 failures. Upon hitting the disablement limit, the authenticator must be rebound via procedure before reuse. [NIST SP 800-63B-4 — Rate Limiting](https://pages.nist.gov/800-63-4/sp800-63b.html#rate-limiting)
 
-Một cooldown 60 giây và việc vô hiệu hóa authenticator tại giới hạn cuối cùng là hai tầng khác nhau. Nếu hết cooldown lại xóa toàn bộ lịch sử liên tiếp, hệ thống có thể cho thử vô hạn qua nhiều chu kỳ mà chưa thực hiện ý nghĩa của tầng thứ hai.
+A 60-second cooldown and disabling the authenticator at the final threshold are two separate tiers. If cooldown expiration erases all consecutive failure history, the system could allow unlimited guesses across cycles without enforcing the second tier's intent.
 
-Không đồng nhất giới hạn tại máy chủ với số lần nhập PIN sai để mở khóa cục bộ một authenticator. Chúng có vị trí thực thi, loại bí mật và yêu cầu riêng.
+Do not equate server-side limits with local PIN failure limits for unlocking an authenticator device. They differ in enforcement point, secret type, and requirements.
 
-Bài học sử dụng một policy mẫu để giải thích thiết kế, không tuyên bố chỉ cần áp dụng các con số trong ví dụ là đã đáp ứng toàn bộ hướng dẫn NIST hoặc mọi yêu cầu của một tổ chức.
+This lesson uses a sample policy to explain design, without claiming that merely adopting the example numbers satisfies all NIST guidelines or every organizational requirement.
 
-## 5. Một policy minh họa có hai tầng bộ đếm
+## 5. An illustrative two-tier counter policy
 
-Ứng dụng Expense sử dụng mật khẩu và MFA. Nhóm chọn policy sau cho đường xác minh mật khẩu:
+The Expense application uses passwords and MFA. The team picks the following policy for the password verification path:
 
-| Thành phần | Quyết định của ví dụ |
+| Component | Example decision |
 |---|---|
-| Phạm vi | Đúng account và password authenticator trong một identity realm |
-| Ngưỡng ngắn hạn | 5 lần xác minh mật khẩu sai trong cửa sổ trượt 10 phút |
-| Cooldown lần đầu | 60 giây |
-| Cooldown lặp trong 60 phút | Lần tiếp theo 5 phút, sau đó tối đa 15 phút |
-| Khi hết cooldown | Mở lại khả năng thử theo policy, bắt đầu nhóm ngắn hạn mới |
-| Bộ đếm liên tiếp | Không tự xóa khi cooldown kết thúc |
-| Giới hạn liên tiếp mẫu | 20 lần sai thì vô hiệu hóa password authenticator, yêu cầu recovery/thiết lập lại hợp lệ |
-| Request đã bị chặn | Không tính như một lần xác minh mật khẩu sai mới và không kéo dài cooldown hiện tại |
-| Thành công hợp lệ | Reset bộ đếm liên quan theo quy tắc đã xác định, không bật lại trạng thái quản trị |
+| Scope | Specific account and password authenticator within one identity realm |
+| Short-term threshold | 5 failed password verifications in a 10-minute sliding window |
+| Initial cooldown | 60 seconds |
+| Repeated cooldown within 60 minutes | Next time 5 minutes, then capped at 15 minutes |
+| On cooldown expiration | Re-open attempts per policy, start a fresh short-term batch |
+| Consecutive counter | Does not auto-clear when cooldown ends |
+| Sample consecutive limit | 20 failures disable the password authenticator, requiring valid recovery/re-enrollment |
+| Already-blocked request | Does not count as a new password failure and does not extend current cooldown |
+| Valid success | Resets relevant counters per defined rules; never re-enables administrative disablement |
 
-Mọi con số là lựa chọn phục vụ ví dụ. Cần điều chỉnh theo loại người dùng, authenticator, nguy cơ và vận hành thực tế.
+All numbers are illustrative choices. Tune them to user population, authenticator type, threat model, and operational realities.
 
-Tầng ngắn hạn hạn chế nhịp đoán. Tầng liên tiếp giữ giới hạn tổng thể khi chưa có thành công đủ điều kiện hoặc phục hồi hợp lệ. Khi đạt ngưỡng cuối cùng, không dùng một timer thông thường để tự đưa authenticator trở lại hoạt động.
+The short-term tier throttles guessing cadence. The consecutive tier caps total guesses absent qualifying success or valid recovery. Once the final threshold is reached, do not use a plain timer to automatically re-enable the authenticator.
 
-“Bắt đầu nhóm ngắn hạn mới” ở ví dụ nghĩa là xóa các lần sai của nhóm đã gây cooldown sau khi cooldown kết thúc. Nó không xóa `consecutiveFailures`. Các sự kiện lockout trong 60 phút dùng để chọn backoff cũng được quản lý riêng.
+“Start a fresh short-term batch” in the example means clearing the failures from the batch that triggered cooldown once cooldown ends. It does not clear `consecutiveFailures`. Lockout events within 60 minutes used to pick backoff are also managed separately.
 
-### 5.1. Timeline minh họa
+### 5.1. Illustrative timeline
 
 ```text
-09:00:00  Password sai lần 1
-09:00:10  Password sai lần 2
-09:00:20  Password sai lần 3
-09:00:30  Password sai lần 4
-09:00:40  Password sai lần 5 -> cooldown đến 09:01:40
-09:01:00  Request tới -> bị chặn, không kiểm tra password
-09:01:40  Có thể tiếp nhận lại theo policy
-           Bộ đếm ngắn hạn bắt đầu nhóm mới
-           consecutiveFailures vẫn là 5
+09:00:00  Wrong password #1
+09:00:10  Wrong password #2
+09:00:20  Wrong password #3
+09:00:30  Wrong password #4
+09:00:40  Wrong password #5 -> cooldown until 09:01:40
+09:01:00  Request arrives -> blocked, password not checked
+09:01:40  Eligible again per policy
+           Short-term counter starts fresh batch
+           consecutiveFailures remains 5
 ```
 
-Nếu người dùng tiếp tục sai, cooldown sau có thể dài hơn. Nếu lần sai thứ 20 đạt giới hạn liên tiếp, trạng thái chuyển sang yêu cầu phục hồi; hết 15 phút không tự mở nó.
+If the user keeps failing, later cooldowns can be longer. If the 20th failure hits the consecutive limit, state transitions to requiring recovery; waiting 15 minutes does not unlock it automatically.
 
-### 5.2. Không đếm lẫn lỗi của các yếu tố
+### 5.2. Do not mix failure counts across factors
 
-Password sai và OTP sai thuộc các phép xác minh khác nhau. Khi password đúng nhưng OTP sai, phải ghi nhận đúng yếu tố thất bại, không cộng bừa vào cả hai.
+Wrong password and wrong OTP belong to distinct verifications. When the password succeeds but the OTP fails, record the failure on the right factor rather than incrementing both indiscriminately.
 
-Ngược lại, cũng không đặt lại bộ đếm OTP chỉ vì request vừa vượt qua password. Nếu làm vậy, một người đã biết password có thể thử OTP nhiều lần bằng cách khởi động lại luồng.
+Conversely, do not reset the OTP counter merely because a request just passed the password step. Otherwise, someone who already knows the password can guess OTPs repeatedly by restarting the flow.
 
-Trong policy mẫu, việc reset bộ đếm sau đăng nhập được thực hiện khi luồng yêu cầu đã hoàn tất, theo các authenticator thực sự được dùng và điều kiện bảo đảm của policy. Không dùng một request bất kỳ trong phiên cũ làm “đăng nhập thành công” để reset mọi bộ đếm.
+In the sample policy, post-login counter resets happen when the required flow completes, keyed to the authenticators actually used and policy assurance rules. Do not treat any arbitrary request in an old session as a “successful login” to reset all counters.
 
-## 6. Khóa chính xác đối tượng và các đường đăng nhập
+## 6. Keying accurately on targets and login paths
 
-### 6.1. Gắn bộ đếm với danh tính chuẩn
+### 6.1. Bind counters to canonical identity
 
-Username, email và bí danh có thể cùng trỏ tới một tài khoản. Sau khi phân giải định danh hợp lệ, các đường đó cần áp dụng cùng policy cho cùng authenticator. Nếu bộ đếm chỉ dùng chuỗi client nhập, kẻ tấn công có thể thay bí danh hoặc cách viết để tạo nhiều ngân sách thử sai.
+Username, email, and aliases may all point to one account. After valid identifier resolution, those paths must apply the same policy to the same authenticator. If counters use raw client-entered strings, an attacker can swap aliases or casing to create multiple guessing budgets.
 
-Một khóa nội bộ có thể gồm:
+An internal key might look like:
 
 ```text
 identityRealm + accountId + authenticatorRecordId
 ```
 
-Cách chuẩn hóa định danh phải theo quy tắc của hệ thống. Không tự lowercase mọi định danh hoặc dùng email toàn cục để gộp tài khoản thuộc các realm khác nhau.
+Identifier normalization must follow system rules. Never blindly lowercase every identifier or use global emails to merge accounts across different realms.
 
-Đối với username không tồn tại, vẫn cần kiểm soát lạm dụng đầu vào và tránh phân biệt tài khoản qua phản hồi. Không tạo một bản ghi tài khoản thật cho mỗi chuỗi giả, cũng không cho phép số lượng khóa limiter tăng vô hạn mà không có cơ chế quản lý tài nguyên.
+For non-existent usernames, still control input abuse and avoid distinguishing accounts in responses. Do not create real account records for every fake string, nor let limiter key cardinality grow unboundedly without resource management.
 
-### 6.2. Bao phủ mọi endpoint thực sự xác minh bí mật
+### 6.2. Cover every endpoint that actually verifies secrets
 
-Giao diện web, ứng dụng di động, endpoint cũ và bước reauthentication có thể cùng xác minh một password. Nếu một đường không tham gia bộ đếm chung, nó có thể trở thành đường thử thay thế.
+Web UIs, mobile apps, legacy endpoints, and reauthentication steps may all verify the same password. If one path skips the shared counter, it becomes an alternate guessing path.
 
-Cần lập bảng ánh xạ endpoint tới verifier và khóa trạng thái. Có thể có rate limit riêng cho từng endpoint, nhưng việc chia endpoint không nên vô tình tạo thêm ngân sách đoán cùng một bí mật.
+Map endpoints to verifiers and state keys. Individual endpoints can have separate rate limits, yet splitting endpoints must not inadvertently grant extra guessing budget against the same secret.
 
-Với SSO, xác minh có thể nằm ở IdP thay vì ứng dụng. Ứng dụng không thể biết một password sai tại IdP nếu giao thức không cung cấp sự kiện phù hợp. Cần xác định thành phần sở hữu lockout và những đường local login còn tồn tại, thay vì tạo hai bộ đếm không phản ánh cùng luồng.
+With SSO, verification may live at the IdP rather than the application. The application cannot know about wrong passwords at the IdP unless the protocol emits appropriate events. Identify who owns lockout and which local login paths still exist, rather than building two counters that fail to reflect the same flow.
 
-### 6.3. Không chỉ dựa vào IP
+### 6.3. Do not rely solely on IP
 
-Nhiều người có thể dùng chung IP do NAT; một người dùng di động có thể đổi IP; kẻ tấn công có thể dùng nhiều nguồn. Vì vậy, giới hạn theo nguồn cần phối hợp với trạng thái theo danh tính và tín hiệu tổng thể.
+Multiple people may share an IP behind NAT; mobile users change IPs; attackers use many sources. Therefore, source limits must coordinate with identity-scoped state and aggregate signals.
 
-Không tin trực tiếp header như `X-Forwarded-For` từ mọi client. Nếu hạ tầng dùng proxy, chỉ lấy thông tin nguồn theo cấu hình chuỗi proxy đáng tin cậy. Sai nguồn truy cập làm limiter và bằng chứng điều tra mất ý nghĩa.
+Never blindly trust headers like `X-Forwarded-For` from every client. Behind proxies, extract source info strictly per trusted proxy chain configuration. Wrong source attribution renders limiters and investigative evidence meaningless.
 
-## 7. Quản lý trạng thái và tính đồng thời
+## 7. State management and concurrency
 
-### 7.1. Trạng thái cần đủ tách biệt
+### 7.1. State must stay cleanly separated
 
-Ví dụ bản ghi điều khiển thử sai:
+Example attempt-control record:
 
 ```yaml
 identityRealm: workforce-example
@@ -157,19 +157,19 @@ authenticatorStatus: ACTIVE
 stateVersion: 21
 ```
 
-Đây là schema khái niệm, không phải yêu cầu lưu mọi timestamp trong một YAML thực. Cấu trúc lưu cần có giới hạn kích thước, thao tác nguyên tử và chính sách thời gian phù hợp.
+This is a conceptual schema, not a requirement to store all timestamps in a literal YAML file. Storage structures need bounded size, atomic operations, and appropriate time policies.
 
-Trạng thái quản trị như `accountStatus=OFFBOARDED` thuộc đối tượng riêng. Một thao tác reset cooldown không được sửa nó.
+Administrative states like `accountStatus=OFFBOARDED` belong to a separate object. A cooldown reset operation must not modify it.
 
-### 7.2. Tránh kiểu đọc rồi ghi không nguyên tử
+### 7.2. Avoid non-atomic read-then-write patterns
 
-Giả sử hai node cùng đọc `failedCount=4`, cùng xác minh sai rồi cùng ghi `failedCount=5`. Hai phép thử thực tế chỉ được tính thành một. Nếu nhiều request đã vượt kiểm tra “chưa khóa” trước khi bộ đếm tăng, số lần đoán còn có thể vượt ngưỡng.
+Suppose two nodes both read `failedCount=4`, both verify a wrong password, and both write `failedCount=5`. Two real guesses only counted as one. If multiple requests pass the “not locked” check before incrementing, guesses can exceed the threshold.
 
-Không chỉ cần tăng nguyên tử; cần điều phối việc tiếp nhận và hoàn tất attempt. Một lựa chọn đơn giản cho ví dụ là tối đa một phép xác minh password đang xử lý cho một authenticator tại một thời điểm. Những request khác bị trì hoãn hoặc từ chối theo policy, không giữ kết nối vô hạn.
+Atomic incrementing alone is not enough; coordinate admission and attempt completion. One simple option in the example is allowing at most one in-flight password verification per authenticator at a time. Other requests are delayed or rejected per policy without holding connections open indefinitely.
 
-Không nên giữ một transaction database dài chỉ để chờ hàm password hashing tốn tài nguyên. Có thể dùng permit/reservation ngắn hạn và bước commit kết quả nguyên tử, có phiên bản và cách xử lý worker lỗi.
+Do not hold a long database transaction open just waiting for expensive password hashing. Use short-lived permits/reservations and an atomic versioned commit step with handling for failed workers.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```java
 LoginResult tryPassword(LoginContext context, char[] candidate) {
@@ -195,119 +195,119 @@ LoginResult tryPassword(LoginContext context, char[] candidate) {
 }
 ```
 
-Các kiểu và hàm là pseudocode thiết kế, không phải implementation hoàn chỉnh. `admitAndReserve` phải xét cooldown, trạng thái authenticator, account, ngân sách và số lượt đang chạy bằng cơ chế phối hợp phù hợp.
+Types and methods are design pseudocode, not a complete implementation. `admitAndReserve` must evaluate cooldown, authenticator status, account status, budget, and in-flight slots using an appropriate coordination mechanism.
 
-`commitVerification` cần xác nhận permit còn hiệu lực, đúng credential/state version và không bị xử lý lặp. Nếu mật khẩu đã reset, tài khoản đã offboard hoặc policy đã chuyển trạng thái trong khi hash đang tính, kết quả cũ không được tự cấp quyền tiếp tục.
+`commitVerification` must confirm the permit is still valid, matches the credential/state version, and has not been double-processed. If the password was reset, the account offboarded, or policy transitioned while hashing ran, stale results must not grant continuation.
 
-Một verifier timeout không đồng nghĩa mật khẩu sai. Attempt chưa biết kết quả cần được reconcile hoặc xử lý theo chính sách rõ ràng; không giải phóng ngân sách vô điều kiện rồi tiếp tục cho xác minh vô hạn. Đồng thời không ghi người dùng nhập sai chỉ vì hạ tầng gặp lỗi.
+A verifier timeout does not mean wrong password. Indeterminate attempts must be reconciled or handled per clear policy; do not release budget unconditionally to allow unlimited retries. At the same time, do not log user password mistakes merely due to infrastructure faults.
 
-### 7.3. Nhiều node cần cùng nhìn một trạng thái hiệu lực
+### 7.3. Multiple nodes must see a single effective state
 
-Bộ đếm trong RAM từng instance cho phép việc chuyển node hoặc restart làm thay đổi ngân sách. Trạng thái authoritative cần có khả năng phối hợp phù hợp giữa các node, bao gồm tính nhất quán và hành vi khi failover.
+Per-instance in-memory counters allow node switching or restarts to alter budgets. Authoritative state needs suitable multi-node coordination, including consistency and failover behavior.
 
-TTL có thể hữu ích cho bucket ngắn hạn, nhưng không được làm biến mất trạng thái vô hiệu hóa authenticator hoặc bộ đếm liên tiếp đang cần giữ. Snapshot cũ và replica trễ cũng không được dùng để cấp lại khả năng xác minh khi node khác đã ghi khóa.
+TTLs help for short-term buckets, but must never cause authenticator disablement or retained consecutive counters to vanish. Stale snapshots and lagging replicas must also not grant verification capacity after another node recorded a lock.
 
-Nếu kho điều khiển thử sai bị lỗi, không mặc định bỏ qua mọi kiểm soát. Định nghĩa trước phương án từ chối tạm thời hoặc chế độ suy giảm có giới hạn được đánh giá phù hợp; ghi nhận tác động vận hành và cảnh báo.
+If the attempt-control store fails, do not bypass all controls by default. Predefine temporary denial or a bounded degraded mode evaluated as appropriate; record operational impact and alert.
 
-## 8. Giảm nguy cơ kẻ tấn công khóa người dùng hợp lệ
+## 8. Reducing the risk of attackers locking out legitimate users
 
-Lockout phải cân bằng chống đoán và khả năng sử dụng. OWASP WSTG đặt cả hai mục tiêu trong việc đánh giá cơ chế khóa tài khoản. [OWASP WSTG — Weak Lock Out Mechanism](https://wstg.owasp.org/latest/4-Web_Application_Security_Testing/04-Authentication/03-Weak_Lock_Out_Mechanism/)
+Lockout must balance anti-guessing with usability. OWASP WSTG places both objectives in evaluating lockout mechanisms. [OWASP WSTG — Weak Lock Out Mechanism](https://wstg.owasp.org/latest/4-Web_Application_Security_Testing/04-Authentication/03-Weak_Lock_Out_Mechanism/)
 
-Một số quyết định thiết kế có ích:
+Helpful design choices:
 
-- Chặn hoặc làm chậm nguồn lạm dụng trước khi nó liên tục tiêu thụ ngân sách của nhiều tài khoản.
-- Dùng cooldown có giới hạn, không kéo dài chỉ vì request đã bị chặn.
-- Có phương thức xác thực thay thế hoặc recovery phù hợp cho chủ tài khoản.
-- Phát hiện việc nhiều tài khoản bị thử cùng mẫu để xử lý spraying, không chỉ từng người riêng lẻ.
-- Hạn chế luồng thông báo và yêu cầu hỗ trợ bị spam theo mỗi lần sai.
+- Block or throttle abusive sources before they continuously drain budgets across many accounts.
+- Use bounded cooldowns that do not extend merely due to already-blocked requests.
+- Offer alternative authentication methods or appropriate recovery for account owners.
+- Detect many accounts being tried with the same pattern to handle spraying, not just single targets.
+- Limit notification and support request flows from being spammed per failed attempt.
 
-Chúng làm giảm nguy cơ nhưng không loại bỏ hoàn toàn việc kẻ tấn công gây lockout. Nếu hệ thống cho phép thử công khai một username đã biết, cần đánh giá cả kịch bản kẻ xấu chỉ muốn tiêu thụ ngân sách chứ không muốn đoán đúng.
+These mitigate risk without completely eliminating attacker-induced lockouts. If the system allows publicly trying a known username, evaluate scenarios where an adversary only wants to exhaust budget rather than guess right.
 
-CAPTCHA hoặc tín hiệu thiết bị có thể là một lớp bổ sung, không phải bằng chứng danh tính thay cho MFA. Một thiết bị được nhận diện trước cũng không phải lý do xóa bộ đếm toàn cục một cách không giới hạn.
+CAPTCHA or device signals can serve as an added layer, not identity proof replacing MFA. Nor is a previously recognized device reason to clear global counters unboundedly.
 
-Đối với tài khoản quản trị, tránh cả hai cực đoan: không có kiểm soát thử sai, hoặc khóa duy nhất đường vận hành mà không có recovery. Nếu có tài khoản khẩn cấp, cần cơ chế bảo vệ, giám sát và kiểm thử riêng, không phải một cờ bỏ qua mọi kiểm soát.
+For administrative accounts, avoid both extremes: zero attempt controls, or locking the sole operational path without recovery. If emergency (break-glass) accounts exist, give them dedicated protection, monitoring, and testing—not a flag bypassing all controls.
 
-## 9. Mở khóa và account recovery
+## 9. Unlocking and account recovery
 
-### 9.1. Hết cooldown
+### 9.1. Cooldown expiration
 
-Trong ví dụ, khi hết `cooldownUntil`, hệ thống có thể tiếp nhận lại attempt theo policy và làm mới nhóm ngắn hạn. Nó không tự đổi `authenticatorStatus=DISABLED` về active, cũng không bật lại tài khoản bị vô hiệu hóa quản trị.
+In the example, once `cooldownUntil` passes, the system can resume admitting attempts per policy and reset the short-term batch. It does not automatically switch `authenticatorStatus=DISABLED` back to active, nor re-enable an administratively disabled account.
 
-Giao diện cần hỗ trợ người dùng biết cách tiếp tục mà không công khai quá nhiều trạng thái tài khoản cho một người chưa xác thực. Thông tin chi tiết có thể được cung cấp trong kênh hoặc ngữ cảnh đã xác nhận quyền kiểm soát.
+The UI should guide the user on how to proceed without publicly disclosing too much account state to an unauthenticated caller. Detailed info can be shared over a verified channel or context.
 
-### 9.2. Tự phục vụ qua bằng chứng phù hợp
+### 9.2. Self-service via appropriate evidence
 
-Người dùng có thể dùng phương thức khác hoặc quy trình recovery được chấp nhận. Bằng chứng cần gắn với đúng account, mục đích và thời hạn. Không chỉ cần biết username rồi gọi `POST /unlock` là xóa trạng thái.
+Users can use an alternate method or accepted recovery workflow. Evidence must bind to the exact account, purpose, and expiration. Simply knowing a username and calling `POST /unlock` must not wipe state.
 
-Một yêu cầu “quên mật khẩu” chưa được xác minh không phải một lần nhập password sai và không được tự khóa tài khoản. OWASP cảnh báo việc khóa tài khoản theo lạm dụng forgot-password có thể bị dùng để gây từ chối dịch vụ. [OWASP Forgot Password — Account Lockout](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-lockout)
+An unverified “forgot password” request is not a failed password attempt and must not automatically lock the account. OWASP warns that locking accounts via forgot-password abuse can be exploited for denial of service. [OWASP Forgot Password — Account Lockout](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-lockout)
 
-Reset thành công cần định nghĩa rõ thay đổi credential và trạng thái thử sai của credential liên quan. Nó không được bỏ qua việc tài khoản bị offboard, không tự reset mọi yếu tố MFA và không tự phục hồi tất cả các phiên.
+Successful reset must clearly define changes to credentials and attempt state of the relevant credential. It must not bypass account offboarding, automatically wipe all MFA factors, or restore all sessions.
 
-### 9.3. Mở qua hỗ trợ hoặc quản trị
+### 9.3. Unlocking via support or administration
 
-Người xử lý cần quyền phù hợp, xác thực mạnh theo policy, phạm vi quản trị đúng realm/tenant và hồ sơ lý do. Audit phải cho biết ai mở cho ai, đã xác minh gì và trạng thái nào được thay đổi.
+Handlers need appropriate authorization, strong authentication per policy, exact realm/tenant scope, and a documented reason. Audits must show who unlocked for whom, what was verified, and which state changed.
 
-Thao tác mở cooldown, thiết lập lại một authenticator và bật lại tài khoản là ba quyền khác nhau. Đừng tạo một nút “Unlock” thực hiện đồng thời cả ba mà không có phân biệt.
+Clearing a cooldown, resetting an authenticator, and re-enabling an account are three distinct permissions. Never build one “Unlock” button performing all three indiscriminately.
 
-Nếu một tài khoản liên tục bị khóa vì ứng dụng cũ đang gửi mật khẩu sai trong nền, chỉ mở đi mở lại sẽ không sửa được nguyên nhân. Cần tìm client, credential cũ hoặc cấu hình automation gây ra lưu lượng đó.
+If an account keeps getting locked because an old app sends wrong passwords in the background, repeatedly unlocking will not fix the root cause. Locate the client, stale credential, or automation config generating that traffic.
 
-## 10. Phản hồi, phiên và quan sát vận hành
+## 10. Responses, sessions, and operational observability
 
-### 10.1. Tránh lộ tài khoản qua trạng thái khóa
+### 10.1. Avoid leaking accounts via lock status
 
-Thông báo “tài khoản tồn tại nhưng đã bị khóa đến 09:30” có thể tiết lộ danh tính hợp lệ. Đồng thời, thông báo quá mơ hồ trong mọi kênh có thể làm người dùng không biết cách phục hồi.
+Messages like “account exists and is locked until 09:30” disclose valid identities. Conversely, overly vague messages across every channel can leave real users unable to recover.
 
-Thiết kế phản hồi theo mức tin cậy của ngữ cảnh. Ở endpoint công khai, tránh khác biệt đơn giản giữa username giả, password sai và cooldown. Xét cả HTTP status, thời gian, redirect và trường `Retry-After`; header này không nên vô tình trở thành API tra trạng thái tài khoản.
+Tailor responses to context trust. On public endpoints, avoid trivial differences between fake usernames, wrong passwords, and cooldowns. Check HTTP status, timing, redirects, and `Retry-After`; that header must not inadvertently become an account-status lookup API.
 
-Có thể công bố thông tin chờ ở mức tổng quát phù hợp, còn chi tiết tài khoản và hướng dẫn riêng qua kênh đã được xác nhận. Không tuyên bố chỉ một câu lỗi chung là đã giải quyết mọi kênh account enumeration.
+General waiting guidance can be exposed at an appropriate level, while account-specific details and instructions go through verified channels. Never claim a single generic error string solves every account enumeration channel.
 
-### 10.2. Không suy ra phiên hiện tại đã bị chiếm
+### 10.2. Do not assume the active session is compromised
 
-Nhiều request password sai có thể do người ngoài cố khóa người dùng. Nếu mỗi lần như vậy lại đăng xuất mọi phiên hợp lệ, kẻ tấn công có thêm cách gây gián đoạn.
+Many failed password requests can come from an outsider trying to lock out the user. Logging out all valid sessions every time gives attackers another way to disrupt users.
 
-Policy có thể chọn giữ phiên đang có khi chỉ cooldown đường login, nhưng yêu cầu reauthentication cho thao tác nhạy cảm. Khi có bằng chứng chiếm tài khoản, incident policy có thể yêu cầu thu hồi phiên và credential. Hai quyết định cần có lý do và điểm thực thi riêng.
+Policy may keep active sessions when only the login path is in cooldown, while requiring reauthentication for sensitive operations. When compromise evidence exists, incident policy may mandate revoking sessions and credentials. The two decisions need separate rationales and enforcement points.
 
-### 10.3. Ghi đúng sự kiện và đo cả tác dụng phụ
+### 10.3. Log proper events and measure side effects
 
-Theo dõi các nhóm riêng: request bị limiter chặn, phép xác minh sai, cooldown mới, authenticator bị vô hiệu hóa, mở qua recovery và lỗi hạ tầng. Không gộp tất cả thành “login failed”.
+Track separate groups: requests blocked by limiters, failed verifications, new cooldowns, disabled authenticators, recovery unlocks, and infrastructure errors. Never lump everything into “login failed”.
 
-Chỉ số hữu ích gồm số tài khoản bị ảnh hưởng, thời gian người dùng hợp lệ bị chặn, số lần recovery, tỷ lệ false positive, mẫu nguồn truy cập và số lần chạm giới hạn cuối cùng. Giảm số lần login thành công của kẻ tấn công là mục tiêu, nhưng số người dùng hợp lệ phải gọi hỗ trợ cũng là một tín hiệu thiết kế.
+Useful metrics include affected accounts, time legitimate users spent blocked, recovery volume, false-positive rate, access source patterns, and final-limit hits. Reducing successful attacker logins is the goal, yet the volume of legitimate users calling support is also a key design signal.
 
-Log nên chứa định danh nội bộ phù hợp, realm, authenticator reference, reason code, thời gian, policy version và correlation ID. Không ghi mật khẩu, OTP, reset token hoặc cookie phiên. Thông báo bảo mật cần gộp sự kiện và giới hạn tốc độ để không trở thành nguồn spam.
+Logs should include suitable internal identifiers, realm, authenticator reference, reason code, timestamp, policy version, and correlation ID. Never log passwords, OTPs, reset tokens, or session cookies. Security alerts should batch events and rate-limit themselves so they do not become a spam source.
 
-## 11. Thiết kế kiểm thử bằng thời gian có thể điều khiển
+## 11. Designing tests with controllable time
 
-Dùng tài khoản lab và đồng hồ kiểm thử thay vì phải chờ thực nhiều phút. Với cơ chế phân tán, bổ sung các bài thử qua nhiều node và các tình huống lỗi kho trạng thái. Không chạy thử khóa tài khoản của người thật ngoài phạm vi được phép.
+Use lab accounts and a test clock instead of waiting real minutes. For distributed mechanisms, add multi-node tests and state-store failure scenarios. Never test lockouts against real user accounts outside authorized scope.
 
-| ID | Tình huống | Kết quả cần chứng minh |
+| ID | Scenario | What must be proven |
 |---|---|---|
-| LK-01 | Sai 4 lần trong cửa sổ, sau đó sai lần thứ 5 | Lần thứ 5 kích hoạt cooldown đúng ngưỡng |
-| LK-02 | Gửi tiếp trong cooldown | Không xác minh password mới; không kéo dài hạn khóa |
-| LK-03 | Tới đúng thời điểm hết cooldown | Có hành vi biên đã định nghĩa; không reset bộ đếm liên tiếp |
-| LK-04 | Các lần sai nằm hai phía ranh giới phút | Phù hợp mô hình cửa sổ trượt đã chọn |
-| LK-05 | Đổi IP nhưng vẫn cùng account | Không nhận một ngân sách password hoàn toàn mới |
-| LK-06 | Đổi email/username alias của cùng account | Cùng policy và trạng thái thử sai |
-| LK-07 | Cùng username ở hai realm khác nhau | Không khóa nhầm tài khoản thuộc realm khác |
-| LK-08 | Request đồng thời tới nhiều node | Không mất phép đếm hoặc vượt ngân sách do race |
-| LK-09 | Restart hoặc failover trong cooldown | Không tự bỏ trạng thái hiệu lực |
-| LK-10 | Password đúng nhưng OTP sai nhiều lần | Không reset ngân sách OTP bằng việc khởi động lại password |
-| LK-11 | Đạt giới hạn liên tiếp mẫu 20 lần | Password authenticator bị vô hiệu hóa; timer thường không mở lại |
-| LK-12 | Account bị offboard khi verification đang chạy | Kết quả đến muộn không tạo phiên hoạt động |
-| LK-13 | Credential reset đồng thời với kết quả password cũ | Không cấp quyền từ verifier/version cũ |
-| LK-14 | Request malformed hoặc verifier timeout | Không ghi sai thành password mismatch; vẫn có chống lạm dụng |
-| LK-15 | Chỉ gửi yêu cầu quên mật khẩu | Không tự khóa hoặc mở account |
-| LK-16 | Mở cooldown cho account đã bị disable quản trị | Trạng thái disable quản trị được giữ nguyên |
-| LK-17 | Đối chiếu username giả và account đang cooldown | Không có kênh phản hồi đơn giản làm lộ trạng thái |
-| LK-18 | Kho trạng thái thử sai tạm lỗi | Thực hiện đúng chế độ lỗi đã công bố, có bằng chứng và cảnh báo |
+| LK-01 | 4 failures in window, then 5th failure | 5th failure triggers cooldown at exact threshold |
+| LK-02 | Submitting during cooldown | Password is not re-verified; lock duration is not extended |
+| LK-03 | Reaching exact cooldown expiration | Defined boundary behavior executes; consecutive counter does not reset |
+| LK-04 | Failures straddling a minute boundary | Matches chosen sliding-window model |
+| LK-05 | Changing IP while targeting same account | Does not receive a brand-new password budget |
+| LK-06 | Switching email/username alias of same account | Shares same policy and attempt state |
+| LK-07 | Same username in two different realms | Does not mistakenly lock account in the other realm |
+| LK-08 | Concurrent requests across multiple nodes | No lost counts or budget bypass due to races |
+| LK-09 | Restart or failover during cooldown | Effective state is not dropped |
+| LK-10 | Valid password but repeated wrong OTPs | Restarting password step does not reset OTP budget |
+| LK-11 | Reaching sample 20 consecutive failures | Password authenticator disabled; regular timer does not reopen |
+| LK-12 | Account offboarded while verification is in flight | Late result does not create an active session |
+| LK-13 | Credential reset concurrent with old password check | Old verifier/version does not grant access |
+| LK-14 | Malformed request or verifier timeout | Not logged as password mismatch; anti-abuse still holds |
+| LK-15 | Only submitting forgot-password request | Does not automatically lock or unlock account |
+| LK-16 | Clearing cooldown on administratively disabled account | Administrative disable status remains preserved |
+| LK-17 | Comparing fake username and account in cooldown | No trivial response channel leaks state |
+| LK-18 | Attempt-control state store temporarily failing | Executes published failure mode with evidence and alert |
 
-Với mỗi ca, kiểm tra số lần verifier thực sự được gọi, trạng thái trước/sau, phiên có được tạo không và các sự kiện audit. Một HTTP lỗi không chứng minh request đã bị chặn trước khi kiểm tra bí mật; một trường `locked=true` cũng không chứng minh mọi endpoint đã thực thi nó.
+For each case, check how many times the verifier actually ran, before/after state, whether a session was created, and audit events. An HTTP error alone does not prove a request was blocked prior to secret checking; nor does a `locked=true` field prove every endpoint enforces it.
 
-Bảng là yêu cầu cho kiểm thử sản phẩm khi triển khai, không phải tuyên bố các phép thử đó đã được chạy trong bài Knowledge này.
+This table lists product testing requirements for implementation, not claims that these tests were run inside this Knowledge article.
 
-## 12. Bài tập vận dụng
+## 12. Applied exercise
 
-Hãy thiết kế lockout cho một dịch vụ có ba node, hỗ trợ password rồi TOTP và có thêm passkey làm phương thức đăng nhập khác. Quy định phạm vi bộ đếm, điều kiện reset, cooldown, giới hạn cuối cùng và đường recovery.
+Design lockout for a three-node service supporting password plus TOTP, as well as passkeys as an alternative login method. Define counter scope, reset conditions, cooldowns, final limits, and recovery paths.
 
-Mô tả cách xử lý hai request password đồng thời ở sát ngưỡng, một lần OTP sai sau password đúng và việc account bị offboard trong lúc verification chưa hoàn tất. Bổ sung kịch bản kẻ tấn công chỉ muốn khóa một tài khoản đã biết, cùng cách đo ảnh hưởng lên người dùng hợp lệ.
+Describe handling two concurrent password requests right at the threshold, a wrong OTP after a valid password, and an account being offboarded while verification is unfinished. Add a scenario where an attacker only seeks to lock a known account, along with how to measure impact on legitimate users.
 
-Thiết kế cần chứng minh được giới hạn số phép đoán, không để endpoint phụ hoặc node khác cấp thêm ngân sách, đồng thời không biến thao tác mở khóa kỹ thuật thành quyền bật lại danh tính đã bị vô hiệu hóa. Chính sách rõ ràng, trạng thái tách biệt và bằng chứng tại điểm xác minh là cơ sở để đánh giá cơ chế lockout.
+The design must prove it bounds guesses, prevents secondary endpoints or other nodes from granting extra budget, and never turns a technical unlock action into permission to re-enable a disabled identity. Clear policy, separated state, and verification-point evidence form the basis for evaluating a lockout mechanism.

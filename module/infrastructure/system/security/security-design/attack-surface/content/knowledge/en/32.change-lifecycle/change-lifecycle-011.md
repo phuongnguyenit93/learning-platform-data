@@ -1,203 +1,203 @@
 # Remove stale DNS
 
-## Bối cảnh
+## Context
 
-DNS là lớp định tuyến tên miền tới địa chỉ hoặc dịch vụ. Trong quá trình phát triển, triển khai, di chuyển và ngừng hệ thống, bản ghi DNS thường được tạo nhanh nhưng ít được rà soát khi tài sản bị thay thế. Một hostname cũ có thể tiếp tục trỏ tới IP đã được cấp lại, một CNAME có thể trỏ tới dịch vụ cloud đã bị xóa, hoặc một bản ghi wildcard có thể mở rộng phạm vi phân giải ngoài dự kiến.
+DNS is the layer that routes domain names to addresses or services. During development, deployment, migration, and system retirement, DNS records are often created quickly yet rarely reviewed when assets are replaced. An old hostname may keep pointing to a reassigned IP, a CNAME may point to a deleted cloud service, or a wildcard record may expand resolution scope unexpectedly.
 
-Stale DNS là bản ghi không còn phục vụ mục đích hiện tại, không còn chủ sở hữu hoặc không còn khớp với vòng đời tài sản. Một trường hợp nguy hiểm là dangling DNS: bản ghi vẫn trỏ tới tài nguyên đích không còn được chủ sở hữu kiểm soát. Kẻ tấn công có thể đăng ký hoặc tạo lại tài nguyên đích theo cơ chế của nhà cung cấp, sau đó phục vụ nội dung dưới hostname hợp pháp của tổ chức. Rủi ro này thường được gọi là subdomain takeover.
+Stale DNS refers to records that no longer serve a current purpose, lack an owner, or no longer match the asset lifecycle. A dangerous subset is dangling DNS: a record still pointing to a target resource no longer controlled by the owner. Attackers can register or recreate the target resource via provider mechanisms and serve content under the organization's legitimate hostname. This risk is commonly called subdomain takeover.
 
-Loại bỏ bản ghi cũ giúp thu hẹp bề mặt tấn công, tránh định tuyến tới tài sản không còn quản lý và giảm khả năng chiếm quyền hostname. Tuy nhiên, xóa DNS có thể làm gián đoạn ứng dụng, email, xác minh tên miền hoặc tích hợp của đối tác. Vì vậy, cần xác minh trạng thái bản ghi, chủ sở hữu và phụ thuộc trước khi thay đổi; sau thay đổi phải kiểm tra kết quả trên máy chủ DNS có thẩm quyền và theo dõi ảnh hưởng trong thời gian phù hợp với TTL.
+Removing old records shrinks the attack surface, avoids routing to unmanaged assets, and reduces hostname hijacking risk. However, deleting DNS can disrupt applications, email, domain verification, or partner integrations. Therefore, record state, owner, and dependencies must be verified before changing; after changes, verify results on authoritative DNS servers and monitor impact over a timeframe suited to the TTL.
 
-## Kết quả cần đạt
+## Learning outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện bản ghi DNS cũ, không có chủ sở hữu và bản ghi trỏ tới tài nguyên không còn được kiểm soát.
-- Phân biệt stale DNS với dangling DNS và hiểu nguy cơ subdomain takeover.
-- Thu thập bằng chứng, xác định phụ thuộc và đánh giá tác động trước khi xóa.
-- Lập trình tự ngừng dịch vụ, loại bỏ bản ghi và giải phóng tài nguyên an toàn.
-- Xác minh thay đổi, xử lý cache DNS và ngăn bản ghi cũ tái xuất hiện.
+- Identify stale, unowned DNS records and records pointing to uncontrolled resources.
+- Distinguish stale DNS from dangling DNS and understand subdomain takeover risks.
+- Collect evidence, identify dependencies, and assess impact before deletion.
+- Sequence service shutdown, record removal, and safe resource release.
+- Verify changes, account for DNS caching, and prevent stale records from reappearing.
 
-## 1. DNS nằm trong bề mặt tấn công như thế nào?
+## 1. How does DNS sit within the attack surface?
 
-Một tên miền có thể dẫn tới website, API, cổng quản trị, VPN, hệ thống email, dịch vụ xác minh hoặc nền tảng của nhà cung cấp. Mỗi bản ghi công khai là một phần của bản đồ truy cập. Bản ghi cũ có thể tiết lộ tên hệ thống nội bộ, tạo đường dẫn tới tài nguyên không còn được bảo vệ hoặc khiến người dùng kết nối tới đích không mong muốn.
+A domain name can lead to websites, APIs, management portals, VPNs, email systems, verification services, or vendor platforms. Every public record is part of the access map. Stale records can leak internal system names, create paths to unprotected resources, or send users to unintended destinations.
 
-Một số loại bản ghi thường cần rà soát:
+Common record types to review:
 
-| Loại bản ghi | Chức năng | Rủi ro khi lỗi thời |
+| Record type | Function | Risks when outdated |
 |---|---|---|
-| A / AAAA | Ánh xạ hostname tới địa chỉ IPv4 / IPv6 | Trỏ tới IP cũ, IP được cấp lại hoặc dịch vụ không còn thuộc tổ chức |
-| CNAME | Bí danh trỏ tới hostname khác | Đích cloud hoặc SaaS đã bị xóa nhưng alias vẫn còn |
-| NS | Chỉ định máy chủ DNS có thẩm quyền cho zone hoặc delegation | Delegation cũ có thể chuyển quyền kiểm soát một nhánh tên miền |
-| MX | Chỉ định máy chủ nhận email | Email có thể đi tới hệ thống cũ hoặc nhà cung cấp không còn được quản lý |
-| TXT | Lưu dữ liệu xác minh, SPF, DKIM, DMARC và thông tin tích hợp | Token xác minh cũ hoặc chính sách email lỗi thời có thể tồn tại lâu |
-| SRV | Công bố dịch vụ và cổng | Client có thể tiếp tục tìm tới dịch vụ đã ngừng |
-| CAA | Giới hạn tổ chức phát hành chứng thư | Chính sách cũ có thể không còn phản ánh nhà cung cấp được phép |
-| PTR | Ánh xạ địa chỉ IP về hostname | Reverse DNS sai lệch có thể ảnh hưởng kiểm tra và vận hành |
+| A / AAAA | Maps hostname to IPv4 / IPv6 address | Points to old IP, reassigned IP, or service no longer owned by the organization |
+| CNAME | Alias pointing to another hostname | Cloud or SaaS target deleted while alias remains |
+| NS | Specifies authoritative DNS servers for a zone or delegation | Old delegation can hand over control of a domain branch |
+| MX | Specifies mail-receiving servers | Email may route to legacy systems or unmanaged providers |
+| TXT | Stores verification data, SPF, DKIM, DMARC, and integration info | Old verification tokens or outdated email policies can linger |
+| SRV | Publishes services and ports | Clients may keep seeking retired services |
+| CAA | Restricts certificate authorities allowed to issue certificates | Old policy may no longer reflect authorized providers |
+| PTR | Maps IP address back to hostname | Misaligned reverse DNS can affect checks and operations |
 
-Không phải mọi bản ghi cũ đều có thể xóa ngay. Một TXT có thể được dùng để chứng minh quyền sở hữu cho một nhà cung cấp; một MX có thể phục vụ luồng email chuyển tiếp; một NS có thể là delegation của zone con vẫn hoạt động. Cần xác định mục đích trước khi thay đổi.
+Not every stale record can be deleted immediately. A TXT record may prove ownership to a vendor; an MX record may support a forwarding mail flow; an NS record may delegate an active child zone. Determine purpose before making changes.
 
-## 2. Phân biệt stale record và dangling record
+## 2. Distinguishing stale records and dangling records
 
-**Stale record** là bản ghi không còn cần thiết hoặc thông tin đích không còn khớp với thiết kế hiện tại. Ví dụ, tên `old-api.example.com` vẫn trỏ tới máy chủ đã ngừng vận hành. Nếu máy chủ đã được thu hồi và IP được trả lại pool, bản ghi có thể dẫn người dùng tới một chủ thể khác trong tương lai.
+A **stale record** is a record no longer needed or whose target info no longer matches the current design. For instance, `old-api.example.com` still points to a decommissioned server. If the server is retired and the IP returned to the pool, the record may route users to another party in the future.
 
-**Dangling record** là bản ghi tham chiếu tới đích không còn tồn tại hoặc không còn được tổ chức kiểm soát, trong khi bản ghi DNS vẫn được công bố. Ví dụ, CNAME trỏ tới một ứng dụng trên nền tảng SaaS đã bị xóa. Nếu nền tảng cho phép người khác đăng ký lại định danh tương ứng, kẻ tấn công có thể chiếm đích và phục vụ nội dung dưới hostname của tổ chức.
+A **dangling record** is a record referencing a target that no longer exists or is no longer controlled by the organization while the DNS record remains published. For example, a CNAME points to a SaaS platform app that was deleted. If the platform lets others register the same identifier, an attacker can claim the target and serve content under the organization's hostname.
 
-**Subdomain takeover** xảy ra khi kẻ tấn công chiếm được tài nguyên đích của một bản ghi dangling và khiến hostname thuộc tổ chức trỏ tới nội dung do họ kiểm soát. Tùy ứng dụng, hậu quả có thể gồm phishing dưới tên miền đáng tin cậy, phát tán nội dung độc hại, thu thập thông tin xác thực, lạm dụng cookie hoặc vượt qua một số cơ chế tin cậy dựa trên hostname.
+**Subdomain takeover** occurs when an attacker claims the target resource of a dangling record and makes the organization's hostname point to attacker-controlled content. Depending on the application, consequences include phishing under a trusted domain, serving malicious content, harvesting credentials, abusing cookies, or bypassing hostname-based trust controls.
 
-Một bản ghi trả về NXDOMAIN không tự động chứng minh rằng bản ghi cha đã an toàn. Cần kiểm tra chuỗi CNAME, delegation, wildcard, trạng thái tài nguyên ở nhà cung cấp và khả năng một bên khác đăng ký lại đích. Ngược lại, một đích đang phản hồi cũng không chứng minh nó thuộc quyền kiểm soát của tổ chức; cần đối chiếu chủ sở hữu và tài khoản nhà cung cấp.
+A record returning NXDOMAIN does not automatically prove the parent record is safe. Inspect the CNAME chain, delegations, wildcards, provider resource state, and whether another party can re-register the target. Conversely, a responding target does not prove it is under organizational control; reconcile owner and provider accounts.
 
-## 3. Phát hiện bản ghi cần xem xét
+## 3. Detecting records requiring review
 
-Nguồn kiểm kê nên kết hợp:
+Inventory sources should combine:
 
-- Zone file và cấu hình DNS có thẩm quyền từ từng nhà cung cấp.
-- Danh sách tên miền đã đăng ký, subdomain và delegation.
-- CMDB hoặc inventory liên kết hostname với ứng dụng, IP, cloud resource và chủ sở hữu.
-- Cloud inventory, cấu hình load balancer, storage, CDN, container ingress và dịch vụ SaaS.
-- DNS query log, resolver log, web access log và telemetry ứng dụng.
-- Hồ sơ thay đổi, ticket triển khai, kế hoạch di chuyển và biên bản ngừng dịch vụ.
-- Kết quả rà soát bề mặt Internet và dữ liệu chứng thư số.
+- Zone files and authoritative DNS configurations from each provider.
+- Lists of registered domains, subdomains, and delegations.
+- CMDB or inventories linking hostnames to apps, IPs, cloud resources, and owners.
+- Cloud inventories, load balancer configs, storage, CDNs, container ingresses, and SaaS services.
+- DNS query logs, resolver logs, web access logs, and application telemetry.
+- Change records, deployment tickets, migration plans, and retirement records.
+- Internet surface scan results and digital certificate data.
 
-So sánh bản ghi với tài sản hiện hữu để tìm các trường hợp: không có chủ sở hữu, đích không phân giải, đích trả lỗi của nhà cung cấp, IP không còn thuộc tổ chức, CNAME trỏ tới tài nguyên đã xóa, NS trỏ tới máy chủ không còn quản lý hoặc tên miền không có hoạt động trong thời gian dài.
+Compare records against current assets to find cases such as: missing owner, unresolvable target, target returning provider error pages, IP no longer belonging to the organization, CNAME pointing to deleted resources, NS pointing to unmanaged servers, or hostnames inactive for long periods.
 
-Không dùng riêng việc “không thấy truy vấn gần đây” để kết luận bản ghi không còn cần thiết. Một dịch vụ khẩn cấp, hệ thống theo mùa hoặc tích hợp ít sử dụng có thể không có lưu lượng trong thời gian quan sát. Cần kết hợp dữ liệu vận hành với xác nhận của chủ sở hữu.
+Do not rely solely on "no recent queries observed" to conclude a record is unneeded. An emergency service, seasonal system, or rarely used integration may generate zero traffic during the observation window. Combine operational data with owner confirmation.
 
-## 4. Xác minh và đánh giá tác động
+## 4. Verification and impact assessment
 
-Với mỗi bản ghi ứng viên, thu thập các thông tin sau:
+For each candidate record, gather:
 
-1. Tên đầy đủ, loại bản ghi, giá trị, TTL, zone và máy chủ DNS có thẩm quyền.
-2. Chủ sở hữu kỹ thuật, ứng dụng, môi trường và mục đích nghiệp vụ.
-3. Tài nguyên đích, tài khoản cloud hoặc nhà cung cấp sở hữu tài nguyên đó.
-4. Trạng thái tài nguyên: đang hoạt động, đã ngừng, đã xóa, hết hạn hay không xác định.
-5. Lưu lượng và client phụ thuộc, bao gồm client nội bộ, đối tác và tác vụ tự động.
-6. Quan hệ với chứng thư TLS, email, SSO, xác minh tên miền và các bản ghi liên quan.
-7. Bằng chứng cho thấy đích có thể bị bên khác đăng ký hoặc kiểm soát lại.
+1. Full name, record type, value, TTL, zone, and authoritative DNS servers.
+2. Technical owner, application, environment, and business purpose.
+3. Target resource and the cloud account or provider owning that resource.
+4. Resource state: active, stopped, deleted, expired, or unknown.
+5. Traffic and dependent clients, including internal clients, partners, and automated jobs.
+6. Relationships to TLS certificates, email, SSO, domain verification, and related records.
+7. Evidence of whether the target can be re-registered or controlled by another party.
 
-Kiểm tra từ máy chủ DNS có thẩm quyền để phân biệt dữ liệu gốc với kết quả cache của resolver. Lần theo CNAME đến đích cuối cùng, xác định nhà cung cấp và kiểm tra trạng thái tài nguyên qua kênh quản trị được tổ chức ủy quyền. Không thử đăng ký hoặc chiếm tài nguyên của bên thứ ba để “xác minh” takeover; dùng bằng chứng cấu hình, trạng thái tài khoản và quy trình xác minh an toàn của nhà cung cấp.
+Query authoritative DNS servers to distinguish source data from resolver caches. Trace CNAMEs to the final target, identify the provider, and check resource state through organization-authorized management channels. Never attempt to register or claim third-party resources to "verify" takeover; use configuration evidence, account status, and provider-approved verification processes.
 
-Đánh giá tác động theo phạm vi tên miền, loại dịch vụ, lượng người dùng, dữ liệu và mức tin cậy mà hostname có được. Bản ghi trỏ tới cổng đăng nhập hoặc API có thể tạo tác động lớn hơn một hostname thử nghiệm không được sử dụng. Một bản ghi MX hoặc NS có thể ảnh hưởng nhiều hệ thống hơn một A record đơn lẻ.
+Assess impact by domain scope, service type, user volume, data, and hostname trust level. A record pointing to a login portal or API may carry higher impact than an unused test hostname. An MX or NS record may affect more systems than a single A record.
 
-## 5. Lập kế hoạch loại bỏ an toàn
+## 5. Planning safe removal
 
-Trước khi xóa, xác nhận rằng chủ sở hữu dịch vụ đã chấp thuận và các client phụ thuộc có kế hoạch chuyển đổi. Đối với dịch vụ đang được ngừng theo lịch, lập thứ tự thay đổi rõ ràng:
+Before deleting, confirm service owner approval and migration plans for dependent clients. For scheduled service retirements, define a clear change sequence:
 
-1. Xác định client, tích hợp, chứng thư, redirect, email và automation đang dùng hostname.
-2. Thông báo thời điểm thay đổi và cung cấp hostname thay thế nếu cần.
-3. Chuyển client sang đích mới hoặc ngừng truy cập theo kế hoạch.
-4. Xác minh lưu lượng tới hostname cũ đã giảm về mức chấp nhận được và không còn phụ thuộc quan trọng.
-5. Xóa bản ghi DNS cũ khỏi zone có thẩm quyền.
-6. Xác minh câu trả lời DNS và theo dõi lỗi sau thay đổi.
-7. Chỉ giải phóng tài nguyên đích sau khi đã loại bỏ tham chiếu DNS có thể cho phép người khác chiếm lại hostname.
+1. Identify clients, integrations, certificates, redirects, email, and automation using the hostname.
+2. Communicate the change window and provide replacement hostnames if needed.
+3. Migrate clients to the new target or halt access per plan.
+4. Verify traffic to the old hostname has dropped to acceptable levels with no critical dependencies remaining.
+5. Delete the old DNS record from the authoritative zone.
+6. Verify DNS answers and monitor post-change errors.
+7. Release target resources only after removing DNS references that could allow others to reclaim the hostname.
 
-Trình tự có thể khác với bản ghi dangling đã được xác nhận. Nếu CNAME đang trỏ tới tài nguyên bên ngoài không còn được kiểm soát và có nguy cơ takeover, hãy ưu tiên gỡ tham chiếu DNS theo quy trình ứng phó thay đổi khẩn cấp, sau đó hoàn tất điều tra và cập nhật hồ sơ. Không trì hoãn việc loại bỏ một đường takeover đã xác nhận chỉ để chờ chu kỳ bảo trì thông thường.
+The sequence may differ for confirmed dangling records. If a CNAME points to an uncontrolled external resource posing takeover risk, prioritize removing the DNS reference via emergency change procedures, then complete investigation and record updates. Do not delay removing a confirmed takeover path merely to wait for a standard maintenance window.
 
-Với bản ghi đang hoạt động nhưng cần di chuyển, có thể giảm TTL trước thời điểm chuyển đổi để rút ngắn thời gian cache giữ giá trị cũ. Việc giảm TTL cần thực hiện đủ sớm để resolver nhận TTL mới trước khi đổi bản ghi. TTL thấp không xóa cache đã được lưu theo TTL trước đó và không bảo đảm mọi client tuân thủ chuẩn DNS.
+For active records undergoing migration, lower the TTL before cutover to shorten how long caches hold old values. Lower the TTL early enough for resolvers to pick up the new TTL before changing the record. A low TTL does not clear caches already stored under the prior TTL and does not guarantee every client obeys DNS standards.
 
-## 6. Thực hiện thay đổi và kiểm soát quyền
+## 6. Executing changes and access control
 
-Thay đổi phải đi qua tài khoản quản trị DNS được bảo vệ MFA, quyền tối thiểu và quy trình phê duyệt phù hợp. Ghi nhận zone, record set, giá trị cũ, giá trị mới, người yêu cầu, người phê duyệt, thời điểm và lý do. Với thay đổi tự động, lưu phiên bản cấu hình hoặc commit để có thể truy nguyên.
+Changes must go through MFA-protected DNS admin accounts with least privilege and proper approval workflows. Record the zone, record set, old value, new value, requester, approver, timestamp, and rationale. For automated changes, retain configuration versions or commits for traceability.
 
-Trước khi xóa, xuất hoặc lưu bản ghi hiện tại theo cơ chế quản lý cấu hình của tổ chức. Xác định kế hoạch rollback nếu phát hiện phụ thuộc bị bỏ sót. Không khôi phục lại một CNAME dangling tới tài nguyên có thể bị bên khác chiếm; trong trường hợp đó, rollback phải dùng đích đã được xác minh thuộc quyền kiểm soát của tổ chức.
+Before deletion, export or back up current records using the organization's configuration management mechanism. Define a rollback plan if missed dependencies emerge. Never restore a dangling CNAME pointing to a resource claimable by another party; in that case, rollback must use a verified target under organizational control.
 
-Nếu cần xóa nhiều bản ghi, chia thành nhóm theo zone, ứng dụng hoặc chủ sở hữu. Thực hiện theo từng đợt, xác minh sau mỗi đợt và giữ khả năng dừng khi có lỗi. Các bản ghi NS, MX, TXT xác minh tên miền và CAA thường có tác động rộng; yêu cầu rà soát kỹ hơn trước khi thay đổi.
+If deleting many records, group them by zone, application, or owner. Execute in batches, verify after each batch, and retain stop capability on errors. NS, MX, domain-verification TXT, and CAA records often carry broad impact; require deeper review before modifying.
 
-## 7. Xác minh sau khi xóa
+## 7. Post-deletion verification
 
-Sau thay đổi, kiểm tra ít nhất:
+After the change, verify at least:
 
-- Máy chủ DNS có thẩm quyền không còn trả về bản ghi đã xóa.
-- Các resolver quan trọng trả kết quả phù hợp sau khi cache hết hạn.
-- Chuỗi CNAME hoặc delegation không còn trỏ tới tài nguyên không được kiểm soát.
-- Ứng dụng, API, email, xác minh tên miền và tích hợp phụ thuộc vẫn hoạt động theo thiết kế.
-- Không xuất hiện hostname thay thế hoặc bản ghi tự động được tái tạo ngoài dự kiến.
-- Log ứng dụng, DNS và giám sát không cho thấy lỗi tăng bất thường.
+- Authoritative DNS servers no longer return the deleted record.
+- Key resolvers return expected results after caches expire.
+- CNAME chains or delegations no longer point to uncontrolled resources.
+- Applications, APIs, email, domain verifications, and dependent integrations operate as designed.
+- No replacement hostnames or automated records are unexpectedly recreated.
+- Application, DNS, and monitoring logs show no abnormal error spikes.
 
-Lưu ý rằng xóa bản ghi khỏi zone không làm mất hiệu lực ngay mọi cache. Resolver có thể giữ câu trả lời cũ tới khi TTL hết hạn; một số client có thể cache lâu hơn hoặc dùng DNS riêng. Theo dõi trong khoảng thời gian phù hợp với TTL trước và sau thay đổi, mức quan trọng của dịch vụ và hành vi client.
+Note that deleting a record from a zone does not immediately invalidate all caches. Resolvers may retain old answers until TTL expiry; some clients cache longer or use private DNS. Monitor for a period suited to the pre-/post-change TTL, service criticality, and client behavior.
 
-Nếu phát hiện gián đoạn, xác định nguyên nhân trước khi khôi phục. Có thể cần khôi phục một bản ghi hợp lệ, cập nhật client hoặc sửa cấu hình ứng dụng. Không khôi phục một tham chiếu dangling chỉ để làm dịch vụ phản hồi tạm thời.
+If disruption occurs, determine root cause before restoring. You may need to restore a valid record, update clients, or fix application configs. Never restore a dangling reference just to make a service respond temporarily.
 
-## 8. Ngăn stale DNS tái xuất hiện
+## 8. Preventing stale DNS from reappearing
 
-DNS cần được quản lý cùng vòng đời tài sản. Khi tạo hostname, yêu cầu metadata gồm chủ sở hữu, ứng dụng, môi trường, mục đích, tài nguyên đích và ngày rà soát. Khi tạo hoặc xóa tài nguyên cloud, pipeline cần kiểm tra các record phụ thuộc. Khi ngừng dịch vụ, checklist decommission phải có bước xử lý DNS, chứng thư, redirect, secrets và inventory.
+DNS must be managed alongside the asset lifecycle. When creating a hostname, require metadata including owner, application, environment, purpose, target resource, and review date. When creating or deleting cloud resources, pipelines should check dependent records. When retiring a service, the decommission checklist must cover DNS, certificates, redirects, secrets, and inventory.
 
-Các biện pháp phòng ngừa hữu ích:
+Useful preventive measures:
 
-- Quản lý zone dưới dạng cấu hình có phiên bản và kiểm soát thay đổi.
-- Tự động phát hiện record không khớp với cloud inventory hoặc tài khoản nhà cung cấp.
-- Gắn nhãn chủ sở hữu và thời hạn rà soát cho hostname tạm thời.
-- Kiểm tra dangling CNAME và delegation định kỳ.
-- Giới hạn quyền tạo, sửa và xóa bản ghi; bật audit log.
-- Tích hợp DNS với quy trình cấp phát và thu hồi tài nguyên.
-- Rà soát wildcard record và các bản ghi dùng cho xác minh tên miền.
-- Có cảnh báo khi đích của record bị xóa hoặc chuyển quyền sở hữu.
+- Manage zones as versioned configurations under change control.
+- Automatically detect records mismatched with cloud inventories or provider accounts.
+- Tag temporary hostnames with owners and review deadlines.
+- Periodically check for dangling CNAMEs and delegations.
+- Restrict permissions to create, modify, and delete records; enable audit logging.
+- Integrate DNS into resource provisioning and decommissioning workflows.
+- Review wildcard records and domain-verification records.
+- Alert when a record's target is deleted or changes ownership.
 
-Không nên xóa tự động chỉ dựa trên tuổi bản ghi hoặc không có query log. Tự động hóa nên tạo ứng viên, thu thập bằng chứng và yêu cầu xác nhận theo chính sách. Chỉ tự động xóa khi tổ chức có quy tắc rõ, phạm vi nhỏ, khả năng rollback an toàn và đã kiểm thử trên loại bản ghi tương ứng.
+Do not auto-delete records based solely on record age or absence of query logs. Automation should surface candidates, gather evidence, and require confirmation per policy. Auto-delete only when the organization has clear rules, narrow scope, safe rollback, and tested handling for that record type.
 
-## 9. Ví dụ: CNAME tới dịch vụ đã ngừng
+## 9. Example: CNAME to a retired service
 
-Một nhóm sản phẩm tạo `preview.example.com` dưới dạng CNAME trỏ tới một ứng dụng preview trên nền tảng SaaS. Sau khi dự án kết thúc, nhóm xóa ứng dụng ở nhà cung cấp nhưng quên xóa CNAME. Zone DNS vẫn công bố alias. Một bên khác có thể tạo tài nguyên mới với định danh tương ứng nếu nhà cung cấp cho phép đăng ký lại.
+A product team created `preview.example.com` as a CNAME pointing to a preview app on a SaaS platform. When the project ended, the team deleted the app at the provider but forgot to remove the CNAME. The DNS zone still published the alias. Another party could create a new resource with that identifier if the provider allowed re-registration.
 
-Đội bảo mật phát hiện đích trả về trạng thái không còn được cấu hình. Họ đối chiếu inventory, xác nhận chủ sở hữu dự án và kiểm tra tài khoản SaaS để xác nhận ứng dụng đã bị xóa. Vì hostname không còn mục đích sử dụng và có nguy cơ takeover, đội DNS gỡ CNAME theo quy trình khẩn cấp, xác minh authoritative answer và kiểm tra các resolver quan trọng. Sau đó, họ cập nhật inventory, đóng ticket với bằng chứng và bổ sung kiểm tra dangling CNAME vào quy trình decommission.
+The security team detected the target returning an unconfigured state. They checked inventory, confirmed the project owner, and checked the SaaS account to confirm the app was deleted. Because the hostname had no remaining purpose and posed a takeover risk, the DNS team removed the CNAME under an emergency workflow, verified authoritative answers, and checked key resolvers. They then updated inventory, closed the ticket with evidence, and added dangling-CNAME checks to the decommission process.
 
-Nếu hostname vẫn được sử dụng bởi một nhóm khác, đội xử lý phải xác minh phụ thuộc và chuyển dịch vụ sang đích được kiểm soát trước khi hoàn tất thay đổi. Không coi việc một nhóm dự án đã ngừng hoạt động là bằng chứng rằng hostname không còn người dùng.
+If the hostname were still used by another team, responders would need to verify dependencies and move the service to a controlled target before completing the change. Never treat a project team shutting down as proof that a hostname has no remaining users.
 
-## 10. Bằng chứng và chỉ số vận hành
+## 10. Evidence and operational metrics
 
-Mỗi bản ghi được xử lý nên lưu: tên và loại record, zone, giá trị trước/sau, TTL, tài nguyên đích, chủ sở hữu, nguồn phát hiện, bằng chứng trạng thái đích, đánh giá tác động, phê duyệt, thời gian thay đổi, kết quả authoritative lookup và kết quả theo dõi sau thay đổi.
+For each processed record, retain: record name and type, zone, before/after values, TTL, target resource, owner, discovery source, target state evidence, impact assessment, approval, change timestamp, authoritative lookup results, and post-change monitoring results.
 
-Theo dõi các chỉ số sau:
+Track these metrics:
 
-- Số bản ghi không có chủ sở hữu hoặc không gắn với tài sản trong inventory.
-- Số dangling CNAME, delegation hoặc record trỏ tới tài nguyên đã xóa.
-- Thời gian từ phát hiện tới xác nhận và loại bỏ dangling record.
-- Tỷ lệ thay đổi DNS có chủ sở hữu, phê duyệt và bằng chứng sau xử lý.
-- Số lần gián đoạn do xóa nhầm bản ghi và thời gian khôi phục.
-- Tỷ lệ record tạm thời được rà soát hoặc tự động hết hạn đúng quy trình.
-- Số tài nguyên cloud được giải phóng khi vẫn còn DNS tham chiếu.
+- Number of records without an owner or unlinked to an inventory asset.
+- Number of dangling CNAMEs, delegations, or records pointing to deleted resources.
+- Time from detection to confirmation and removal of dangling records.
+- Percentage of DNS changes with owner, approval, and post-change evidence.
+- Number of outages caused by accidental record deletion and recovery time.
+- Percentage of temporary records reviewed or expired on schedule.
+- Number of cloud resources released while DNS references still exist.
 
-Chỉ số không nên khuyến khích xóa càng nhiều càng tốt. Mục tiêu là giảm bản ghi không còn cần thiết mà không làm hỏng dịch vụ hợp lệ. Theo dõi cả số lượng stale record giảm và số sự cố do thay đổi để đánh giá chất lượng.
+Metrics should not incentivize deleting as many records as possible. The goal is reducing unneeded records without breaking legitimate services. Track both stale record reduction and change-induced incidents to assess quality.
 
-## 11. Sai lầm thường gặp
+## 11. Common mistakes
 
-**Xóa theo tuổi bản ghi.** Bản ghi lâu năm vẫn có thể phục vụ hệ thống quan trọng. Cần xác nhận chủ sở hữu, phụ thuộc và lưu lượng.
+**Deleting by record age.** Long-standing records may still serve critical systems. Confirm owner, dependencies, and traffic.
 
-**Chỉ kiểm tra phân giải DNS.** Một CNAME có thể phân giải nhưng đích vẫn do bên khác kiểm soát. Cần xác minh quyền sở hữu tài nguyên tại nhà cung cấp.
+**Checking only DNS resolution.** A CNAME may resolve while its target is controlled by someone else. Verify resource ownership at the provider.
 
-**Giải phóng tài nguyên trước khi gỡ DNS.** Nếu hostname còn trỏ tới tài nguyên cloud hoặc SaaS đã được giải phóng, người khác có thể đăng ký lại đích và chiếm hostname.
+**Releasing resources before removing DNS.** If a hostname still points to a released cloud or SaaS resource, someone else can re-register the target and hijack the hostname.
 
-**Tin rằng TTL bằng thời gian lan truyền chính xác.** Resolver và client có thể cache khác nhau. Phải xác minh trên nhiều resolver và theo dõi ứng dụng.
+**Assuming TTL equals exact propagation time.** Resolvers and clients cache differently. Verify across multiple resolvers and monitor applications.
 
-**Không quản lý bản ghi tự động.** Pipeline có thể tạo lại record sau khi đội vận hành xóa thủ công. Cần sửa nguồn cấu hình hoặc quy trình cấp phát.
+**Not managing automated records.** Pipelines may recreate records after manual deletion by operations. Fix the configuration source or provisioning workflow.
 
-## 12. Checklist loại bỏ
+## 12. Removal checklist
 
-- [ ] Bản ghi đã được đối chiếu với zone có thẩm quyền và inventory.
-- [ ] Chủ sở hữu, mục đích và phụ thuộc của hostname đã được xác minh.
-- [ ] Tài nguyên đích và quyền kiểm soát tại nhà cung cấp đã được kiểm tra.
-- [ ] Nguy cơ dangling DNS hoặc subdomain takeover đã được đánh giá.
-- [ ] Các client và tích hợp phụ thuộc có kế hoạch chuyển đổi hoặc ngừng.
-- [ ] Thay đổi có phê duyệt, bản ghi giá trị cũ và phương án rollback an toàn.
-- [ ] Bản ghi đã được xóa trước khi giải phóng tài nguyên có thể bị chiếm lại.
-- [ ] Authoritative DNS và resolver quan trọng đã được kiểm tra sau thay đổi.
-- [ ] Ứng dụng, email, chứng thư và tích hợp liên quan đã được giám sát.
-- [ ] Inventory, tài liệu và quy trình decommission đã được cập nhật.
+- [ ] Record reconciled against authoritative zone and inventory.
+- [ ] Hostname owner, purpose, and dependencies verified.
+- [ ] Target resource and provider control verified.
+- [ ] Risk of dangling DNS or subdomain takeover assessed.
+- [ ] Dependent clients and integrations have migration or shutdown plans.
+- [ ] Change has approval, saved prior values, and safe rollback plan.
+- [ ] Record deleted before releasing resources that could be reclaimed.
+- [ ] Authoritative DNS and key resolvers verified post-change.
+- [ ] Related applications, email, certificates, and integrations monitored.
+- [ ] Inventory, documentation, and decommission process updated.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Một tổ chức rà soát zone công khai và tìm thấy ba bản ghi: `old-api.example.com` là A record trỏ tới IP cloud đã trả về pool; `files.example.com` là CNAME tới một dịch vụ lưu trữ SaaS đã bị xóa; `mail.example.com` là MX record không có query log trong 45 ngày. Cả ba bản ghi đều không có chủ sở hữu rõ ràng trong inventory.
+An organization reviews its public zone and finds three records: `old-api.example.com` is an A record pointing to a cloud IP returned to the pool; `files.example.com` is a CNAME to a deleted SaaS storage service; `mail.example.com` is an MX record with no query logs in 45 days. None of the three records has a clear owner in the inventory.
 
-Hãy lập kế hoạch xử lý:
+Create an action plan:
 
-1. Xác định nguồn dữ liệu cần kiểm tra cho từng bản ghi và cách xác minh quyền kiểm soát đích.
-2. Phân tích rủi ro nếu IP được cấp lại hoặc tài nguyên SaaS có thể được đăng ký lại.
-3. Xác định thông tin cần có trước khi quyết định với MX record.
-4. Sắp xếp thứ tự xử lý, người chịu trách nhiệm, cách thông báo và phương án rollback.
-5. Viết các bước xác minh sau khi xóa và cách cập nhật quy trình decommission.
+1. Identify data sources to check for each record and how to verify target control.
+2. Analyze risks if the IP is reassigned or the SaaS resource can be re-registered.
+3. Determine information needed before deciding on the MX record.
+4. Order the handling steps, accountable owners, communications, and rollback plan.
+5. Write post-deletion verification steps and how to update the decommission process.
 
-Không kết luận rằng MX đã lỗi thời chỉ vì không có query log. Hãy tìm xác nhận từ chủ sở hữu email, nhà cung cấp và cấu hình mail flow trước khi thay đổi. Với hai record trỏ tới tài nguyên không còn được kiểm soát, ưu tiên xác minh và loại bỏ tham chiếu có nguy cơ takeover.
+Do not conclude the MX record is stale solely due to zero query logs. Seek confirmation from the email owner, provider, and mail flow configs before changing. For the two records pointing to uncontrolled resources, prioritize verifying and removing references posing takeover risk.
 
-## Kết luận
+## Conclusion
 
-Loại bỏ stale DNS là một phần của quản lý vòng đời tài sản và giảm bề mặt tấn công. Hãy kiểm kê record từ nguồn có thẩm quyền, xác minh đích và phụ thuộc, xử lý dangling record kịp thời, phối hợp thứ tự gỡ DNS với giải phóng tài nguyên, rồi kiểm tra kết quả sau thay đổi. Gắn chủ sở hữu và kiểm tra DNS vào quy trình cấp phát, di chuyển và ngừng dịch vụ để tránh các tham chiếu cũ quay trở lại.
+Removing stale DNS is part of asset lifecycle management and attack surface reduction. Inventory records from authoritative sources, verify targets and dependencies, address dangling records promptly, coordinate DNS removal order with resource release, and verify post-change outcomes. Embed ownership and DNS checks into provisioning, migration, and decommissioning workflows to keep stale references from returning.

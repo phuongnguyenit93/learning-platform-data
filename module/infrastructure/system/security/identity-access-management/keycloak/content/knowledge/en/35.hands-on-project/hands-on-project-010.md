@@ -1,82 +1,82 @@
-# Kiểm thử đăng xuất trên nhiều ứng dụng
+# Testing Logout Across Multiple Applications
 
-## Mục tiêu thực hành
+## Lab Objectives
 
-Một người dùng có thể dùng cùng phiên Keycloak để vào nhiều ứng dụng. Khi họ chọn đăng xuất tại ứng dụng A, cần xác định chính xác điều gì xảy ra với phiên SSO, trạng thái của ứng dụng B và token mà một API đang chấp nhận. Ba kết quả này không nhất thiết thay đổi cùng lúc.
+A user may access multiple applications using the same Keycloak SSO session. When they log out from application A, you must determine precisely what happens to the SSO session, application B's state, and tokens accepted by an API. Those three outcomes do not necessarily change at the same moment.
 
-Trong bài này, bạn xây dựng lab gồm hai ứng dụng trình duyệt OIDC và một API kiểm tra JWT. Sau đó, bạn kiểm thử logout local, logout tại Keycloak, phát hiện logout ở ứng dụng còn lại, hiệu lực refresh và thời hạn của access token đã cấp. Một phần mở rộng trình bày cách kiểm thử front-channel và backchannel logout khi có ứng dụng backend hỗ trợ.
+In this lab, you build an environment with two browser OIDC applications and one JWT-verifying API. You will test local logout, Keycloak logout, logout detection in the second app, refresh validity, and lifetimes of issued access tokens. An extension section explains how to test front-channel and backchannel logout when backend-backed apps are available.
 
-Lab dùng JavaScript để tạo môi trường nhỏ, có thể chạy trên nhiều hệ điều hành. Các kết luận dựa trên giao thức, ranh giới phiên và điểm thực thi quyền; không phụ thuộc Java, Spring Security hoặc framework backend cụ thể.
+The lab uses JavaScript to provide a lightweight cross-platform setup. Conclusions rest on protocols, session boundaries, and enforcement points, independent of Java, Spring Security, or specific backend frameworks.
 
-## 1. Xác định hợp đồng đăng xuất trước khi thử
+## 1. Defining the Logout Contract Before Testing
 
-“Đăng xuất mọi ứng dụng” có thể mang nhiều ý nghĩa:
+"Log out of all applications" can mean several different things:
 
-| Lớp | Trạng thái cần quan sát | Ví dụ |
+| Layer | State to Observe | Example |
 | --- | --- | --- |
-| Ứng dụng khởi tạo | Token hoặc phiên local của A | A không còn hiển thị trạng thái đăng nhập |
-| Keycloak SSO | Phiên trình duyệt tại realm | B không lấy được token mới từ phiên SSO đã kết thúc |
-| Ứng dụng khác | Trạng thái local của B | B nhận biết logout và dừng tác vụ yêu cầu đăng nhập |
-| API | Quyết định với token đã cấp | Token bị từ chối theo thời hạn hoặc cơ chế thu hồi của API |
-| Thiết bị khác | Phiên khác của cùng người dùng | Có bị kết thúc hay được giữ lại theo phạm vi thao tác? |
-| IdP ngoài | Phiên upstream nếu có broker | Có tiếp tục tạo đăng nhập mới mà không hỏi mật khẩu? |
+| Initiating app | A's local tokens or session | A no longer shows signed-in state |
+| Keycloak SSO | Realm browser session | B cannot mint new tokens from the terminated SSO session |
+| Other apps | B's local state | B detects logout and stops authenticated operations |
+| API | Decision on already-issued tokens | Token rejected per expiration or API revocation mechanism |
+| Other devices | Other sessions of the same user | Terminated or preserved per operation scope? |
+| External IdP | Upstream session if brokered | Continues auto-logging in without prompting for password? |
 
-Ví dụ hợp đồng của một sản phẩm có thể là:
+An example product contract might state:
 
-> Logout thông thường kết thúc phiên SSO hiện tại và ngăn refresh từ phiên đó. Các ứng dụng phát hiện thay đổi bằng cơ chế được cấu hình. API xác minh JWT cục bộ còn chấp nhận access token hợp lệ tới khi hết hạn. Đăng xuất mọi thiết bị là thao tác riêng.
+> Standard logout ends the current SSO session and prevents refreshing from it. Applications detect the change via configured mechanisms. APIs performing local JWT verification continue accepting valid access tokens until expiration. Logging out all devices is a separate operation.
 
-Một sản phẩm khác có thể yêu cầu API từ chối ngay sau logout. Khi đó, phải có cơ chế thực thi bổ sung và bằng chứng tại API; chỉ rút ngắn thời hạn token hoặc đổi chữ trên giao diện không đáp ứng yêu cầu tức thời.
+Another product might require APIs to reject tokens immediately upon logout. That requires additional enforcement mechanisms and proof at the API; simply shortening token lifespans or changing UI labels does not satisfy an immediate-revocation requirement.
 
-Đối với lab cơ bản, ta chủ động chọn API xác minh JWT cục bộ, không kiểm tra trạng thái phiên tại Keycloak. Điều này giúp quan sát rõ giới hạn của logout đối với access token còn hạn.
+For the baseline lab, we deliberately configure the API for local JWT verification without querying Keycloak session state. This clearly exposes the boundaries of logout with respect to unexpired access tokens.
 
-## 2. Mô hình lab
+## 2. Lab Model
 
 ```mermaid
 flowchart LR
-    U[Trình duyệt cùng profile] --> A[Ứng dụng A :8401]
-    U --> B[Ứng dụng B :8402]
+    U[Browser sharing profile] --> A[App A :8401]
+    U --> B[App B :8402]
     A --> K[Keycloak realm logout-lab]
     B --> K
     A --> R[API :8500]
     B --> R
-    R --> J[JWKS của Keycloak]
+    R --> J[Keycloak JWKS]
 ```
 
-Hai ứng dụng dùng hai client khác nhau:
+The two apps use two distinct clients:
 
 ```text
-Realm:       logout-lab
-Client A:    logout-app-a
-Client B:    logout-app-b
+Realm:        logout-lab
+Client A:     logout-app-a
+Client B:     logout-app-b
 API audience: logout-lab-api
 
-Ứng dụng A:  http://127.0.0.1:8401/
-Ứng dụng B:  http://127.0.0.1:8402/
-API:         http://127.0.0.1:8500/protected
+App A:        http://127.0.0.1:8401/
+App B:        http://127.0.0.1:8402/
+API:          http://127.0.0.1:8500/protected
 
-Issuer local:
+Local issuer:
 http://127.0.0.1:8080/realms/logout-lab
 ```
 
-Client khác nhau giúp phát hiện lỗi cấu hình và hành vi trên từng ứng dụng. Mở hai tab của cùng một client không thay thế đầy đủ cho ca kiểm thử nhiều ứng dụng.
+Separate clients help uncover per-application configuration bugs and behaviors. Opening two tabs of the same client does not substitute for multi-application logout testing.
 
-Tất cả địa chỉ HTTP ở đây thuộc môi trường loopback trên máy học tập. Khi chuyển sang mạng thật, cấu hình HTTPS và tên miền đúng cho Keycloak, ứng dụng và API. Không dùng dev server của lab làm máy chủ production.
+All HTTP addresses here belong to a local loopback learning setup. When deploying to real networks, configure HTTPS and proper hostnames for Keycloak, apps, and APIs. Never use lab dev servers in production.
 
-## 3. Chuẩn bị realm và client
+## 3. Preparing Realm and Clients
 
-### 3.1. Tài khoản và thời hạn
+### 3.1. Accounts and Lifetimes
 
-Tạo realm `logout-lab` cùng một tài khoản thử `learner01`. Hoàn tất required action trước khi đo logout. Tạo thêm `learner02` nếu muốn kiểm tra logout của người này không ảnh hưởng người khác.
+Create realm `logout-lab` and a test account `learner01`. Complete any required actions before measuring logout. Create a second user `learner02` if verifying one user's logout leaves other users unaffected.
 
-Để ca đo ngắn, có thể đặt Access Token Lifespan khoảng 2 phút trong realm lab, còn SSO Session Idle/Max dài hơn, chẳng hạn đủ cho một buổi thực hành. Ghi lại giá trị thực tế; 2 phút là lựa chọn của bài, không phải khuyến nghị chung cho mọi hệ thống.
+To keep tests brisk, set Access Token Lifespan to around 2 minutes in the lab realm while keeping SSO Session Idle/Max longer, such as covering a lab session. Record actual values; 2 minutes is a lab choice, not a universal production recommendation.
 
-API mẫu dùng `clockTolerance=0`, nên token bị từ chối khi hết hạn theo đồng hồ của máy chạy API. Đồng bộ thời gian trước khi đánh giá độ trễ.
+The sample API sets `clockTolerance=0`, so tokens are rejected once expired per the API host's clock. Sync clocks before evaluating delays.
 
-### 3.2. Cấu hình A và B
+### 3.2. Configuring App A and App B
 
-Tạo hai public client OIDC:
+Create two public OIDC clients:
 
-| Cấu hình | logout-app-a | logout-app-b |
+| Setting | `logout-app-a` | `logout-app-b` |
 | --- | --- | --- |
 | Client authentication | Off | Off |
 | Standard Flow | On | On |
@@ -86,31 +86,31 @@ Tạo hai public client OIDC:
 | Valid Redirect URIs | `http://127.0.0.1:8401/` | `http://127.0.0.1:8402/` |
 | Valid Post Logout Redirect URIs | `http://127.0.0.1:8401/` | `http://127.0.0.1:8402/` |
 | Web Origins | `http://127.0.0.1:8401` | `http://127.0.0.1:8402` |
-| Front Channel Logout | Off cho phần lab cơ bản | Off cho phần lab cơ bản |
-| Backchannel Logout URL | Để trống | Để trống |
-| Admin URL | Để trống | Để trống |
+| Front Channel Logout | Off for baseline lab | Off for baseline lab |
+| Backchannel Logout URL | Empty | Empty |
+| Admin URL | Empty | Empty |
 
-Hai SPA không có kho phiên backend để nhận backchannel logout. Không đặt Backchannel Logout URL trỏ tới trang HTML và mong nó tự hủy token nằm trong một tab trình duyệt.
+Two SPAs lack backend session stores to receive backchannel logouts. Do not point a Backchannel Logout URL at an HTML page expecting it to destroy tokens sitting in a browser tab.
 
-Trong lab, ứng dụng khởi tạo logout qua adapter. Cơ chế phát hiện logout của ứng dụng còn lại sẽ được bật/tắt có chủ ý để kiểm thử. Các cơ chế logout trong Keycloak được mô tả ở [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/).
+In this lab, applications initiate logout via the adapter. The second app's logout-detection mechanism will be toggled deliberately during tests. Logout mechanisms in Keycloak are described in the [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/).
 
-### 3.3. Audience của API
+### 3.3. API Audience
 
-Tạo client định danh API `logout-lab-api`; không cần bật flow cấp token cho client API này. Tạo một client scope OIDC, ví dụ `logout-lab-api-audience`, với mapper kiểu **Audience**:
+Create API-identifying client `logout-lab-api`; no token-issuing flows need enabling on this client. Create an OIDC client scope, e.g. `logout-lab-api-audience`, with an **Audience** mapper:
 
 - Included Client Audience: `logout-lab-api`.
 - Add to access token: On.
 - Add to ID token: Off.
 
-Gán scope đó làm default client scope cho cả A và B. API mẫu sẽ yêu cầu `aud` chứa `logout-lab-api`, không chấp nhận một JWT chỉ vì có chữ ký hợp lệ.
+Assign that scope as a default client scope on both A and B. The sample API requires `aud` to contain `logout-lab-api` rather than accepting any JWT solely because it has a valid signature.
 
-Giữ thuật toán ký access token là `RS256` để khớp hồ sơ API mẫu. Nếu triển khai chọn thuật toán khác, phải điều chỉnh tập thuật toán được tin cậy có chủ ý.
+Keep the access token signature algorithm as `RS256` to match the sample API profile. If choosing another algorithm, adjust the API's trusted algorithm list intentionally.
 
-## 4. Tạo hai ứng dụng bằng cùng một bộ mã
+## 4. Building Both Apps from One Codebase
 
-Bạn cần Node.js và npm tương thích với Vite cùng các thư viện sử dụng. Vite hiện công bố yêu cầu Node.js 20.19+ hoặc 22.12+; nên chọn một nhánh runtime còn được hỗ trợ và lưu phiên bản thực tế. Xem [hướng dẫn Vite](https://vite.dev/guide/).
+You need Node.js and npm compatible with Vite and the chosen libraries. Vite currently specifies Node.js 20.19+ or 22.12+; pick a supported runtime branch and record exact versions. See the [Vite guide](https://vite.dev/guide/).
 
-Trong một thư mục thực hành mới, chạy:
+In a fresh lab directory, run:
 
 ```text
 npm init -y
@@ -118,13 +118,13 @@ npm install keycloak-js jose
 npm install --save-dev vite
 ```
 
-Giữ `package-lock.json` để tái tạo bằng `npm ci`. Không lưu token hoặc thông tin xác thực người dùng vào các file dự án.
+Preserve `package-lock.json` to reproduce via `npm ci`. Never save tokens or user credentials inside project files.
 
-### 4.1. File index.html
+### 4.1. `index.html`
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -132,27 +132,27 @@ Giữ `package-lock.json` để tái tạo bằng `npm ci`. Không lưu token ho
 </head>
 <body>
   <h1 id="title">Logout lab</h1>
-  <p>Mỗi nút chỉ thực hiện một hành động để quan sát độc lập.</p>
-  <button id="login">Đăng nhập</button>
-  <button id="local">Xóa trạng thái local</button>
-  <button id="global">Đăng xuất tại Keycloak</button>
-  <button id="refresh">Bắt buộc refresh</button>
-  <button id="capture">Giữ access token thử trong bộ nhớ</button>
-  <button id="current-api">Gọi API bằng token hiện tại</button>
-  <button id="held-api">Gọi API bằng token đã giữ</button>
-  <button id="drop">Xóa token thử đã giữ</button>
-  <h2>Trạng thái</h2>
+  <p>Each button executes one isolated action for clear observation.</p>
+  <button id="login">Log in</button>
+  <button id="local">Clear local state</button>
+  <button id="global">Log out at Keycloak</button>
+  <button id="refresh">Force refresh</button>
+  <button id="capture">Hold test access token in memory</button>
+  <button id="current-api">Call API with current token</button>
+  <button id="held-api">Call API with held token</button>
+  <button id="drop">Clear held test token</button>
+  <h2>Status</h2>
   <pre id="status"></pre>
-  <h2>Sự kiện</h2>
+  <h2>Events</h2>
   <pre id="events"></pre>
   <script type="module" src="/main.js"></script>
 </body>
 </html>
 ```
 
-### 4.2. File main.js
+### 4.2. `main.js`
 
-Sửa `KEYCLOAK_URL` nếu instance lab không chạy tại URL mặc định. Giữ biến `MONITOR_SESSION=false` trong vòng thử đầu tiên.
+Update `KEYCLOAK_URL` if your lab instance runs at another URL. Keep `MONITOR_SESSION=false` during the first test round.
 
 ```javascript
 import Keycloak from 'keycloak-js';
@@ -166,7 +166,7 @@ const clients = {
   '8402': 'logout-app-b'
 };
 const clientId = clients[location.port];
-if (!clientId) throw new Error('Chỉ chạy ứng dụng trên cổng lab đã đăng ký.');
+if (!clientId) throw new Error('Run app only on registered lab ports.');
 const home = `${location.origin}/`;
 const keycloak = new Keycloak({
   url: KEYCLOAK_URL,
@@ -198,7 +198,7 @@ function render() {
   }, null, 2);
 }
 
-// Không ghi JWT, refresh token hoặc URL callback vào phần sự kiện.
+// Never write JWTs, refresh tokens, or callback URLs into the event log.
 keycloak.onAuthSuccess = () => { record('AUTH_SUCCESS'); render(); };
 keycloak.onAuthLogout = () => { record('AUTH_LOGOUT_DETECTED'); render(); };
 keycloak.onAuthRefreshSuccess = () => { record('REFRESH_SUCCESS'); render(); };
@@ -280,15 +280,15 @@ render();
 setInterval(render, 1000);
 ```
 
-Các nút gọi API chủ ý không tự refresh trước khi gửi. Nhờ đó, bạn có thể tách kết quả xác minh access token khỏi kết quả refresh tại Keycloak. Đây là công cụ quan sát lab; ứng dụng thực tế cần luồng xử lý hết hạn và lỗi xác thực phù hợp.
+API buttons intentionally do not auto-refresh before sending requests. This cleanly separates access token validation from Keycloak refresh outcomes. This is a lab observation tool; real applications need proper token expiration and auth-failure handling.
 
-Token thử được giữ độc lập trong bộ nhớ để mô phỏng một bản sao token đã cấp. Nó không được ghi ra giao diện, console, localStorage hay sessionStorage. Khi adapter xóa trạng thái, bản sao thử vẫn có thể tồn tại tới khi bạn chọn xóa hoặc đóng/reload tab; điều này chỉ dành cho kiểm thử hiện vật còn hạn.
+The held test token stays strictly in memory to simulate a captured copy of an issued token. It is never written to UI, console, `localStorage`, or `sessionStorage`. When the adapter clears its state, the test copy remains until explicitly dropped or the tab reloads/closes; this is strictly for testing unexpired token artifacts.
 
-Các API `logout`, `clearToken`, `updateToken` và giới hạn session status iframe được mô tả trong [Keycloak JavaScript adapter](https://www.keycloak.org/securing-apps/javascript-adapter).
+`logout`, `clearToken`, `updateToken`, and session-status iframe limitations are described in the [Keycloak JavaScript adapter](https://www.keycloak.org/securing-apps/javascript-adapter).
 
-## 5. Tạo API kiểm tra access token
+## 5. Building the Token-Verifying API
 
-Tạo `api.mjs` trong cùng thư mục:
+Create `api.mjs` in the same directory:
 
 ```javascript
 import { createServer } from 'node:http';
@@ -308,7 +308,7 @@ if ((issuerUrl.protocol !== 'https:' && !localHttp)
     || issuerUrl.search || issuerUrl.hash
     || issuerUrl.username || issuerUrl.password
     || ISSUER.endsWith('/')) {
-  throw new Error('Cấu hình issuer lab không hợp lệ.');
+  throw new Error('Invalid lab issuer configuration.');
 }
 const keys = createRemoteJWKSet(
   new URL(`${ISSUER}/protocol/openid-connect/certs`),
@@ -358,223 +358,223 @@ const server = createServer(async (request, response) => {
   }
 });
 server.listen(8500, '127.0.0.1', () => {
-  console.log('API lab đang lắng nghe trên loopback :8500');
+  console.log('Lab API listening on loopback :8500');
 });
 ```
 
-API lấy khóa từ issuer được cấu hình trước. Nó không gọi introspection, không biết session Keycloak còn hay không và không có danh sách thu hồi. `jwtVerify` kiểm tra chữ ký và các ràng buộc JWT được truyền vào; xem [tài liệu jose](https://github.com/panva/jose/blob/main/docs/jwt/verify/functions/jwtVerify.md).
+The API fetches keys from the preconfigured issuer. It makes no introspection calls, does not know whether the Keycloak session still exists, and maintains no revocation list. `jwtVerify` verifies signature and supplied JWT constraints; see the [jose documentation](https://github.com/panva/jose/blob/main/docs/jwt/verify/functions/jwtVerify.md).
 
-Do đó, access token còn hạn có thể tiếp tục được chấp nhận sau khi phiên SSO đã kết thúc. Đây là hành vi dự kiến của API mẫu, không phải lỗi của phép thử hoặc bằng chứng rằng Keycloak chưa logout.
+Consequently, unexpired access tokens may continue to be accepted after the SSO session ends. That is expected behavior of the sample API, not a test defect or proof that Keycloak failed to log out.
 
-API này chỉ dùng cho quan sát xác thực token. Nó không có dữ liệu nghiệp vụ, role gate hoặc chính sách phân quyền đối tượng.
+This API is solely for observing token validation. It contains no business data, role gates, or object-level authorization policies.
 
-## 6. Khởi chạy và thiết lập baseline
+## 6. Starting Processes and Establishing Baseline
 
-Mở ba terminal tại thư mục lab.
+Open three terminals in the lab directory.
 
-Terminal API:
+API terminal:
 
 ```text
 node api.mjs
 ```
 
-Terminal ứng dụng A:
+App A terminal:
 
 ```text
 npx vite --host 127.0.0.1 --port 8401 --strictPort
 ```
 
-Terminal ứng dụng B:
+App B terminal:
 
 ```text
 npx vite --host 127.0.0.1 --port 8402 --strictPort
 ```
 
-Nếu thay issuer trong frontend, đồng bộ `KC_LAB_ISSUER` của API. Ví dụ PowerShell:
+If changing the frontend issuer, update `KC_LAB_ISSUER` on the API to match. PowerShell example:
 
 ```powershell
 $env:KC_LAB_ISSUER = 'https://sso.lab.example/realms/logout-lab'
 node .\api.mjs
 ```
 
-Dùng cùng một browser profile:
+Using a single browser profile:
 
-1. Mở A và đăng nhập `learner01`.
-2. Mở B; B phải nhận được đăng nhập qua SSO mà không cần nhập lại credential nếu không có điều kiện xác thực bổ sung.
-3. Gọi API từ A và B; cả hai phải trả HTTP `200`.
-4. Tại B, chọn giữ access token thử và ghi thời gian còn lại.
-5. Kiểm tra phiên tương ứng tại Keycloak, xác nhận cả client A và B thuộc phạm vi phiên đang thử.
+1. Open A and sign in as `learner01`.
+2. Open B; B should acquire login via SSO without re-prompting for credentials unless extra auth conditions apply.
+3. Call the API from both A and B; both must return HTTP `200`.
+4. In B, click Hold test access token in memory and note remaining lifetime.
+5. Inspect the active session in Keycloak, confirming both client A and client B belong to the session under test.
 
-Nếu API chưa trả `200` trước logout, chưa bắt đầu đánh giá logout. Sửa issuer, audience, thuật toán, CORS hoặc token hết hạn trước. Một lỗi audience có sẵn không phải bằng chứng logout hiệu lực.
+If the API does not return `200` before logout, do not evaluate logout yet. Fix issuer, audience, algorithm, CORS, or expired tokens first. A pre-existing audience failure is not evidence of effective logout.
 
-## 7. Ca L01: chỉ xóa trạng thái local của A
+## 7. Case L01: Clearing Local State Only in App A
 
-Giữ `MONITOR_SESSION=false`.
+Keep `MONITOR_SESSION=false`.
 
-1. Từ baseline, chọn **Xóa trạng thái local** tại A.
-2. Quan sát A chuyển sang `authenticated=false`.
-3. Tại B, bắt buộc refresh và gọi API bằng token hiện tại.
-4. Tại A, chọn đăng nhập lại.
+1. From baseline, click **Clear local state** in A.
+2. Observe A transitions to `authenticated=false`.
+3. In B, click Force refresh and call API with current token.
+4. In A, click Log in again.
 
-Kết quả mong muốn:
+Expected results:
 
-- B vẫn refresh được và gọi API thành công.
-- A có thể nhận đăng nhập SSO trở lại nếu phiên Keycloak vẫn còn.
-- Thao tác xóa local không tự kết thúc phiên SSO.
+- B still refreshes and calls the API successfully.
+- A can regain SSO login automatically while the Keycloak session remains alive.
+- Clearing local state does not end the SSO session.
 
-Đây là một ca kiểm tra phân biệt hành vi. Một nút có chữ “Logout” nhưng chỉ gọi `clearToken()` hoặc xóa cookie ứng dụng không thể được mô tả là đăng xuất SSO trên toàn hệ thống.
+This test distinguishes behaviors. A button labeled "Logout" that only invokes `clearToken()` or deletes app cookies cannot be described as system-wide SSO logout.
 
-## 8. Ca L02: logout tại Keycloak từ A, quan sát B
+## 8. Case L02: Keycloak Logout from A, Observing B
 
-Tạo lại baseline; tại B giữ một token còn đủ thời hạn.
+Re-establish baseline; hold an unexpired token with ample remaining lifetime in B.
 
-1. Từ A, chọn **Đăng xuất tại Keycloak**.
-2. Hoàn tất mọi trang xác nhận mà Keycloak hiển thị theo cấu hình.
-3. Chờ quay về A hoặc dùng liên kết quay lại ứng dụng nếu Keycloak hiển thị trang hoàn tất.
-4. Quan sát A không còn đăng nhập sau khởi tạo `check-sso`.
-5. Không reload B ngay; ghi lại trạng thái hiện tại của nó.
-6. Tại B, gọi API bằng token đã giữ trong khi token vẫn còn hạn.
-7. Tại B, chọn **Bắt buộc refresh**.
-8. Chờ token đã giữ hết hạn rồi gọi API bằng bản sao đó một lần nữa.
+1. From A, click **Log out at Keycloak**.
+2. Complete any confirmation pages Keycloak displays per configuration.
+3. Wait for redirect back to A, or follow the return link if Keycloak displays a confirmation screen.
+4. Observe A is no longer signed in after `check-sso` initialization.
+5. Do not reload B yet; record its current UI state.
+6. In B, call the API with the held token while it remains unexpired.
+7. In B, click **Force refresh**.
+8. Wait until the held token expires, then call the API with that held copy again.
 
-Kết quả cần phân loại:
+Results to classify:
 
-| Quan sát | Kết quả dự kiến của cấu hình lab |
+| Observation | Expected Outcome for Lab Config |
 | --- | --- |
-| Phiên SSO tương ứng tại Keycloak | Đã kết thúc |
-| Trạng thái B trước khi có kiểm tra mới | Có thể vẫn đang hiển thị đăng nhập |
-| API với token đã giữ, chưa hết hạn | Có thể tiếp tục `200`; API mẫu chỉ xác minh JWT |
-| Refresh cưỡng bức của B | Thất bại vì phiên liên quan không còn |
-| Trạng thái local B sau xử lý refresh thất bại | Được xóa bởi mã lab |
-| API với token đã giữ sau `exp` | `401` |
+| Corresponding SSO session in Keycloak | Terminated |
+| B's state prior to a fresh check | May still display signed-in |
+| API with unexpired held token | May continue returning `200`; sample API only verifies JWT |
+| Forced refresh on B | Fails because the underlying session is gone |
+| B's local state after refresh failure handling | Cleared by lab code |
+| API with held token past `exp` | `401` |
 
-Adapter có thể báo thay đổi trạng thái khi nó thực hiện kiểm tra hoặc xử lý refresh. Tại vòng này, tắt session iframe giúp tránh việc B tự phát hiện logout trước khi bạn quan sát.
+The adapter updates state when performing checks or handling refreshes. Keeping the session iframe disabled in this round prevents B from auto-detecting logout before you inspect it.
 
-Phải dùng `updateToken(-1)` cho phép thử refresh. Một lệnh `updateToken(5)` có thể thấy token còn đủ hạn rồi không gửi request refresh; kết quả đó không chứng minh phiên SSO còn hoạt động.
+You must use `updateToken(-1)` for the refresh test. `updateToken(5)` can observe the token still has sufficient validity and skip sending a refresh request; that outcome would not prove the SSO session is still active.
 
-Luồng do A khởi tạo tương ứng RP-Initiated Logout. Đích quay lại sau logout phải nằm trong tập được client cho phép. Tham khảo [OpenID Connect RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html).
+The flow initiated by A corresponds to RP-Initiated Logout. The post-logout destination must belong to the client's allowed set. See [OpenID Connect RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html).
 
-### Dừng ở đâu mới được gọi là đạt?
+### Where Does Compliance Stop?
 
-Nếu hợp đồng của hệ thống chấp nhận token JWT còn hiệu lực tới khi hết hạn, ghi rõ cửa sổ này trong kết quả. Nếu yêu cầu là chặn API ngay sau logout, kết quả `200` sau logout là chưa đáp ứng yêu cầu, dù nó đúng với thiết kế API mẫu.
+If your system's contract permits JWTs to remain valid until expiration, record that window explicitly in results. If the requirement is blocking the API immediately upon logout, a `200` response after logout fails that requirement even though it matches the sample API's design.
 
-Muốn yêu cầu tức thời, cần thiết kế cơ chế như tra cứu trạng thái, phiên server hoặc thu hồi tại điểm thực thi. Khi thay thiết kế, kiểm thử cả cache và mọi instance API liên quan; không dùng một kết quả refresh thất bại để suy ra API đã chặn token cũ.
+Immediate revocation requires mechanisms such as status lookups, server sessions, or enforcement-point revocation. When changing designs, test caches and every API instance; never infer from a failed refresh that the API blocked old tokens.
 
-## 9. Ca L03: bật theo dõi phiên ở ứng dụng
+## 9. Case L03: Enabling Session Monitoring in Apps
 
-Sửa `MONITOR_SESSION=true` trong `main.js`, reload cả A và B rồi tạo baseline mới. Không sửa file trong lúc đang đo ca khác vì dev server có thể reload trang và làm mất bản sao token thử.
+Set `MONITOR_SESSION=true` in `main.js`, reload both A and B, and establish a fresh baseline. Never edit files mid-test as the dev server may hot-reload and discard held memory tokens.
 
-1. Đăng nhập A rồi B bằng cùng browser profile.
-2. Tại B, giữ token thử nếu cần kiểm tra lại API.
-3. Logout tại Keycloak từ A.
-4. Quan sát sự kiện và thời gian B đổi trạng thái.
-5. Ghi browser, phiên bản, topology hostname và chính sách cookie.
+1. Sign in to A then B within the same browser profile.
+2. In B, hold a test token if re-testing the API.
+3. Log out at Keycloak from A.
+4. Observe events and how quickly B updates state.
+5. Record browser, version, hostname topology, and cookie policies.
 
-Nếu session status iframe được hỗ trợ, B có thể phát hiện logout mà không đợi người dùng bấm refresh. Nếu browser hạn chế cookie/tracking hoặc cơ chế iframe không khả dụng, hành vi có thể chuyển sang dựa vào token/refresh.
+Where the session-status iframe is supported, B can detect logout without waiting for a user-triggered refresh. Where browsers restrict third-party cookies/tracking or iframes fail, behavior may fall back to token/refresh detection.
 
-Không cam kết rằng `checkLoginIframeInterval=5` đồng nghĩa mọi browser đều logout trong đúng 5 giây. Khả năng chạy iframe, tab nền bị giảm tần suất thực thi và điều kiện browser đều ảnh hưởng. Đo trên các browser nằm trong phạm vi hỗ trợ sản phẩm.
+Do not promise that `checkLoginIframeInterval=5` means every browser logs out in exactly 5 seconds. Iframe execution constraints, background-tab throttling, and browser policies all impact timing. Measure across every browser in your product's support matrix.
 
-Cơ chế session status iframe của adapter và OIDC Front-Channel Logout là hai cơ chế khác nhau. Không gọi mọi việc có iframe là “front-channel logout đã được kiểm thử”.
+The adapter's session-status iframe and OIDC Front-Channel Logout are two separate mechanisms. Never label iframe polling as "front-channel logout tested."
 
-## 10. Ca L04: nhiều phiên trình duyệt và logout mọi thiết bị
+## 10. Case L04: Multiple Browser Profiles and All-Device Logout
 
-Dùng browser profile thứ hai, không chia sẻ cookie với profile thứ nhất. Đăng nhập cùng `learner01` tại A/B trong cả hai profile. Ghi nhận hai phiên độc lập ở Keycloak.
+Open a second browser profile sharing no cookies with the first. Sign in as the same `learner01` in A/B across both profiles. Observe two independent sessions in Keycloak.
 
-Thực hiện hai phép thử riêng:
+Run two distinct experiments:
 
-### Logout thông thường trong profile thứ nhất
+### Standard Logout in the First Profile
 
-Logout từ A ở profile thứ nhất. Kiểm tra profile này và profile còn lại bằng refresh cưỡng bức.
+Log out from A in the first profile. Check both profiles via forced refresh.
 
-Phạm vi dự kiến của logout thông thường là phiên được xác định trong giao dịch tương ứng; không tự coi đây là lệnh kết thúc mọi phiên của tài khoản. Ghi hành vi thực tế và đối chiếu với chính sách của phiên bản/cấu hình đang dùng.
+The expected scope of standard logout is the session bound to that transaction; do not assume it terminates all sessions for the account. Record actual behavior and verify against your version/configuration policy.
 
-### Logout toàn bộ phiên của tài khoản
+### Logging Out All Sessions for the Account
 
-Tạo lại các phiên rồi dùng thao tác quản trị kết thúc các phiên của `learner01` trong realm lab. Không dùng thao tác logout toàn realm nếu mục tiêu chỉ là một tài khoản.
+Re-establish both sessions, then use the administrative action to terminate all sessions for `learner01` in the lab realm. Never use realm-wide logout-all when targeting a single account.
 
-Kiểm tra:
+Verify:
 
-- Refresh trong cả hai browser profile của `learner01` thất bại.
-- Ứng dụng xử lý thất bại và xóa trạng thái phù hợp.
-- Phiên của `learner02`, nếu có, không bị kết thúc ngoài phạm vi.
-- Token JWT đã cấp vẫn được đánh giá theo cơ chế của API; logout mọi phiên không tự thêm tra cứu trạng thái vào API mẫu.
+- Refreshes fail in both browser profiles for `learner01`.
+- Apps handle failures and clear local state properly.
+- Sessions belonging to `learner02`, if any, remain untouched outside scope.
+- Issued JWTs continue being evaluated per the API's validation model; logging out all sessions does not add state lookups to the sample API.
 
-Một lệnh quản trị trả thành công là bằng chứng thao tác được tiếp nhận. Kết quả tại từng ứng dụng mới chứng minh tác động quan sát được.
+An administrative command returning success only proves the request was accepted. Application-level checks prove the observable impact.
 
-## 11. Mở rộng: kiểm thử backchannel logout với ứng dụng backend
+## 11. Extension: Testing Backchannel Logout with Backend Apps
 
-Phần này cần hai ứng dụng backend có session server và hỗ trợ OIDC Back-Channel Logout. Hai SPA của lab cơ bản không đáp ứng điều kiện đó. Không tuyên bố đã kiểm thử backchannel chỉ vì đã chạy thành công phần SPA.
+This section requires two backend applications maintaining server-side sessions and supporting OIDC Back-Channel Logout. The two SPAs in the basic lab do not meet that requirement. Never claim backchannel logout is tested merely because the SPA lab passed.
 
-### 11.1. Chuẩn bị đường nhận logout
+### 11.1. Preparing the Logout Receiver
 
-Với mỗi backend:
+For each backend:
 
-- Lưu quan hệ giữa phiên local và issuer cùng `sid`/`sub` phù hợp khi đăng nhập.
-- Có endpoint nhận `POST` form chứa `logout_token` theo giao thức.
-- Xác minh logout token rồi hủy đúng phiên local.
-- Để endpoint tới được từ Keycloak qua mạng; địa chỉ loopback của container Keycloak không phải loopback của máy ứng dụng.
-- Cấu hình **Backchannel Logout URL** đúng endpoint, tắt Front Channel Logout để chọn cơ chế phù hợp trong cấu hình client Keycloak.
-- Nếu yêu cầu định danh phiên bằng `sid`, cấu hình và kiểm tra hai bên thống nhất về claim này.
+- Store the mapping between local sessions and issuer plus `sid`/`sub` at login.
+- Expose a `POST` form endpoint receiving `logout_token` per protocol.
+- Verify the logout token before invalidating the matching local session.
+- Ensure Keycloak can reach the endpoint over the network; `localhost` inside a Keycloak container is not the app machine's loopback.
+- Configure **Backchannel Logout URL** to the exact endpoint, and disable Front Channel Logout to select the desired mechanism in Keycloak client settings.
+- If identifying sessions by `sid`, configure and verify both sides agree on this claim.
 
-Các bước xác minh token phải theo [OpenID Connect Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html): chữ ký, issuer, audience, thời điểm phát hành, claim sự kiện logout, định danh phiên/người dùng, điều kiện không có nonce và kiểm soát replay theo hồ sơ thực thi. Không nhận một ID token bình thường như lệnh logout chỉ vì cùng được Keycloak ký.
+Token verification must follow [OpenID Connect Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html): signature, issuer, audience, issued-at, logout event claim, session/user identifier, absence of nonce, and replay protection per implementation profile. Never accept an ordinary ID token as a logout command merely because Keycloak signed it.
 
-Đường nhận backchannel không có cookie phiên của browser. Nó phải dùng nội dung đã xác minh để xác định phiên cần hủy. Khi nhận cùng yêu cầu hợp lệ nhiều lần, tác động phải an toàn và không hủy nhầm phiên khác.
+Backchannel requests carry no browser session cookies. The endpoint must use verified token contents to locate the session to destroy. Receiving the same valid request multiple times must be idempotent and never destroy unrelated sessions.
 
-### 11.2. Bộ ca thử backend
+### 11.2. Backend Test Suite
 
-| Ca | Hành động | Điều phải quan sát |
+| Case | Action | Observation Required |
 | --- | --- | --- |
-| B01 | Logout tại A khi cả A/B có phiên local | B nhận logout token, phiên B bị vô hiệu hóa |
-| B02 | Đóng tab B trước khi logout tại A | Backend B vẫn xử lý thông báo mà không cần tab mở |
-| B03 | Logout tài khoản thử từ Admin Console | Các backend trong phạm vi nhận và thực thi logout phù hợp |
-| B04 | Giữ cookie phiên B cũ rồi gọi tài nguyên | Cookie không còn truy cập được phiên đã bị hủy |
-| B05 | Chặn đường mạng tới endpoint B trong lab | Phát hiện lỗi lan truyền; không báo toàn bộ ứng dụng đã logout |
-| B06 | Gửi hiện vật thử sai chữ ký/issuer/audience | Endpoint từ chối, không tác động phiên hợp lệ |
-| B07 | Có hai phiên hoặc hai người dùng | Chỉ hủy đúng phạm vi định danh của logout token |
+| B01 | Log out at A while both A and B hold local sessions | B receives logout token; B's session is invalidated |
+| B02 | Close tab B before logging out at A | Backend B still processes notification without an open tab |
+| B03 | Log out test account from Admin Console | Scoped backends receive and execute logout properly |
+| B04 | Keep old B session cookie and call protected resource | Cookie can no longer access the destroyed session |
+| B05 | Block network route to B's endpoint in lab | Propagation failure is detected; do not report all apps logged out |
+| B06 | Send forged artifact with bad signature/issuer/audience | Endpoint rejects; valid sessions remain unaffected |
+| B07 | Two concurrent sessions or two users exist | Destroys strictly the session identified in the logout token |
 
-Đối với B04, việc cookie vẫn còn trong browser không tự làm ca thất bại. Backchannel không trực tiếp xóa cookie trong browser; điều cần chứng minh là server đã từ chối cookie đó vì phiên tương ứng không còn hiệu lực.
+For B04, the cookie still sitting in the browser does not fail the test. Backchannel logout does not clear browser cookies directly; what must be proven is that the server rejects the cookie because its backing session is invalid.
 
-HTTP `200` từ endpoint nhận logout chưa đủ nếu mã chỉ ghi log rồi bỏ qua. Phải gọi tài nguyên bảo vệ bằng cookie phiên cũ để kiểm tra hiệu lực thực tế. Không giả định Keycloak tự retry vô hạn hoặc mọi ứng dụng đã nhận thông báo khi một endpoint tạm mất kết nối; đo và vận hành theo cơ chế triển khai thực tế.
+An HTTP `200` from the logout endpoint is insufficient if the handler merely logs and ignores it. You must call a protected resource using the old session cookie to prove actual invalidation. Do not assume Keycloak retries infinitely or that every app received notice when an endpoint is briefly unreachable; measure and operate per real implementation mechanics.
 
-## 12. Mở rộng: kiểm thử front-channel logout
+## 12. Extension: Testing Front-Channel Logout
 
-Với client thực sự hỗ trợ front-channel logout, cấu hình URL tiếp nhận đúng giao thức. Endpoint đó cần hủy trạng thái ứng dụng theo thiết kế khi được browser tải, đồng thời kiểm tra các giá trị issuer/session khi được sử dụng.
+For clients genuinely supporting front-channel logout, configure the receiving URL per specification. That endpoint must destroy app state as designed when loaded by the browser, checking issuer/session parameters if used.
 
-Bộ thử cần có:
+The test suite should cover:
 
-1. Logout bình thường, để trang logout hoàn tất đầy đủ.
-2. Đóng browser sớm trong quá trình logout.
-3. Browser bật chính sách hạn chế nội dung/cookie của bên thứ ba.
-4. CSP, `frame-ancestors` hoặc header liên quan ngăn việc nhúng endpoint.
-5. Tài nguyên bảo vệ được gọi lại sau thông báo.
+1. Normal logout allowing the logout page to finish completely.
+2. Closing the browser prematurely during logout.
+3. Browsers enforcing strict third-party cookie/content restrictions.
+4. CSP, `frame-ancestors`, or headers blocking iframe embedding.
+5. Re-calling protected resources after notification.
 
-Khi browser không thể tải iframe hoặc truyền ngữ cảnh cần thiết, phiên local có thể chưa bị kết thúc như mong muốn. Quan sát network, log phía ứng dụng và kết quả tài nguyên; một iframe HTTP `200` không chứng minh đúng phiên đã bị hủy.
+When browsers fail to load the iframe or omit required context, local sessions may survive unintentionally. Inspect network traces, app logs, and resource outcomes; an HTTP `200` iframe load does not prove the right session was destroyed.
 
-Không nới lỏng CSP trên toàn hệ thống chỉ để ca thử chuyển xanh. Điều chỉnh thiết kế và phạm vi tin cậy cần thiết. Tham khảo [OpenID Connect Front-Channel Logout](https://openid.net/specs/openid-connect-frontchannel-1_0.html).
+Never weaken CSP globally just to turn a test green. Adjust design and trust scopes properly. See [OpenID Connect Front-Channel Logout](https://openid.net/specs/openid-connect-frontchannel-1_0.html).
 
-## 13. Tình huống có IdP ngoài hoặc SAML
+## 13. Scenarios with External IdPs or SAML
 
-Nếu Keycloak dùng IdP ngoài, logout ở realm ứng dụng và logout ở IdP là hai trạng thái cần quan sát riêng. Sau logout, người dùng có thể đăng nhập lại ngay nhờ phiên upstream còn sống. Đây có thể là một giao dịch SSO mới, không phải phiên Keycloak cũ chưa bị hủy.
+When Keycloak federates with an external IdP, logout in the application realm and logout at the IdP are distinct states to observe separately. After logout, a user might immediately sign back in via an active upstream session. That can be a brand-new SSO transaction rather than an unrevoked old Keycloak session.
 
-Để phân biệt, ghi lại thời điểm và định danh phiên phù hợp trước/sau, quan sát một yêu cầu authorization mới và kiểm tra cấu hình logout tới IdP. Không chỉ dựa vào việc browser có hỏi mật khẩu hay không.
+To distinguish them, record timestamps and session identifiers before and after, inspect fresh authorization requests, and verify IdP logout configuration. Never rely solely on whether the browser prompts for a password.
 
-Nếu tập ứng dụng có cả SAML service provider, thêm ca riêng cho SAML Single Logout và phiên local của service provider. Kết quả logout của hai client OIDC không chứng minh SAML SLO đã hoạt động. Chứng thư, endpoint, binding và mức hỗ trợ của từng SP/IdP đều phải nằm trong phạm vi thử tương ứng.
+If your application set includes SAML service providers, add separate tests for SAML Single Logout and SP local sessions. Passing OIDC logout across two clients proves nothing about SAML SLO. Certificates, endpoints, bindings, and per-SP/IdP support must each be tested within scope.
 
-Offline access cũng cần ca riêng. Không yêu cầu scope `offline_access` trong lab cơ bản; không suy ra mọi offline token đã bị thu hồi chỉ từ kết quả refresh của phiên trình duyệt thường.
+Offline access also requires separate tests. Do not request `offline_access` in the basic lab; never infer that all offline tokens are revoked solely from normal browser-session refresh results.
 
-## 14. Ghi bằng chứng và đo thời gian lan truyền
+## 14. Recording Evidence and Measuring Propagation Time
 
-Với mỗi lần thử, ghi ít nhất:
+For each test run, record at minimum:
 
-- Browser/profile, phiên bản và chính sách cookie.
-- Client tham gia và cơ chế logout đã bật.
-- Phạm vi thao tác: local, phiên SSO hiện tại hay mọi phiên của một tài khoản.
-- Thời điểm phát lệnh, thời điểm Keycloak xử lý và thời điểm ứng dụng phát hiện.
-- Kết quả refresh và kết quả tài nguyên bằng hiện vật cũ.
-- Thời điểm hết hạn access token liên quan.
-- Thành phần chưa kiểm tra được hoặc bị lỗi trước khi tới nhánh cần thử.
+- Browser/profile, version, and cookie policy.
+- Participating clients and enabled logout mechanisms.
+- Operation scope: local, current SSO session, or all sessions for an account.
+- Command issuance time, Keycloak processing time, and app detection time.
+- Refresh outcomes and resource calls using old token artifacts.
+- Relevant access token expiration timestamps.
+- Untested components or failures occurring prior to reaching the branch under test.
 
-Mẫu báo cáo:
+Sample report:
 
 ```yaml
 testId: L02
@@ -591,25 +591,25 @@ apiValidationMode: local-jwt
 result: PASS_FOR_DECLARED_LAB_CONTRACT
 ```
 
-Mẫu này mô tả hợp đồng của lab. Nếu yêu cầu sản phẩm là thu hồi API tức thời, cùng quan sát `capturedTokenBeforeExpiry: accepted` phải dẫn tới kết luận chưa đạt yêu cầu đó.
+This template reflects the lab's declared contract. If product requirements demand immediate API revocation, the same observation `capturedTokenBeforeExpiry: accepted` must yield a failure against that requirement.
 
-Dùng alias cho người dùng/phiên khi chia sẻ bằng chứng. Không lưu JWT, refresh token, logout token nguyên bản, cookie hoặc secret vào báo cáo. Có thể dùng mã ca và correlation ID an toàn để nối log giữa các thành phần.
+Use aliases for users and sessions when sharing evidence. Never store raw JWTs, refresh tokens, logout tokens, cookies, or secrets in reports. Use test IDs and safe correlation IDs to link logs across components.
 
-## 15. Ma trận hoàn thành
+## 15. Completion Matrix
 
-| Kiểm tra | Câu hỏi quyết định |
+| Check | Deciding Question |
 | --- | --- |
-| Local logout | Đã chứng minh xóa local khác với kết thúc SSO? |
-| Logout từ A | Phiên Keycloak đúng phạm vi đã kết thúc? |
-| Ứng dụng B | B phát hiện bằng cơ chế nào và sau bao lâu? |
-| Refresh | Đã cưỡng bức một lần refresh thực sự, thay vì kiểm tra token còn hạn? |
-| Access token cũ | API thực sự chấp nhận/từ chối khi nào? |
-| Nhiều profile | Đã phân biệt phiên hiện tại với mọi phiên của tài khoản? |
-| Người dùng khác | Có giữ đúng ranh giới tác động? |
-| Browser hạn chế iframe | Có ghi rõ giới hạn hỗ trợ và cơ chế thay thế? |
-| Backend nếu có | Phiên server bị hủy, cookie cũ không còn truy cập được? |
-| SAML/IdP ngoài nếu có | Có ca riêng, thay vì suy luận từ kết quả OIDC? |
+| Local logout | Proved local clearing differs from ending SSO? |
+| Logout from A | Scoped Keycloak session terminated? |
+| App B | Which mechanism detected logout and after how long? |
+| Refresh | Forced an actual refresh rather than checking local token validity? |
+| Old access token | When did the API actually accept vs reject it? |
+| Multiple profiles | Distinguished current session from all account sessions? |
+| Other users | Maintained strict impact boundaries? |
+| Iframe-restricted browsers | Documented support limits and fallback behavior? |
+| Backends if present | Server session destroyed; old cookie no longer grants access? |
+| SAML/external IdP if present | Tested explicitly rather than inferred from OIDC? |
 
-Bàn giao cấu hình client, mã lab, phiên bản dependency và bảng kết quả đã loại bỏ dữ liệu nhạy cảm. Phần front-channel, backchannel, SAML hoặc IdP ngoài chỉ được ghi là đã kiểm thử khi đã có thành phần phù hợp và đã chạy các ca tương ứng.
+Deliver client configs, lab code, dependency versions, and a redacted results table. Mark front-channel, backchannel, SAML, or external IdP coverage as tested only when matching components exist and their tests have run.
 
-Kết thúc bằng việc xóa token thử đang giữ, đóng các browser context thử, dừng ba tiến trình lab và xử lý client/tài khoản thử theo quy định môi trường. Nếu đã rút ngắn thời hạn token trong realm dùng chung, khôi phục cấu hình đã được duyệt và ghi lại thay đổi.
+Finish by clearing held test tokens, closing test browser contexts, stopping the three lab processes, and cleaning up test clients/accounts per environment rules. If token lifespans were shortened in a shared realm, restore approved values and document the change.

@@ -1,111 +1,111 @@
-# Pod: kiểm kê và bảo vệ bề mặt tấn công của Kubernetes Pod
+# Pod: inventorying and securing the Kubernetes Pod attack surface
 
-**Pod** là đơn vị triển khai nhỏ nhất mà Kubernetes lập lịch và quản lý. Một Pod chứa một hoặc nhiều container chạy cùng nhau, chia sẻ địa chỉ IP và network namespace; chúng có thể chia sẻ volume được khai báo trong Pod spec. Pod có vòng đời riêng, được gắn với một node tại một thời điểm và thường được tạo, thay thế bởi controller như Deployment, StatefulSet, DaemonSet, Job hoặc CronJob.
+A **Pod** is the smallest deployable unit that Kubernetes schedules and manages. A Pod contains one or more containers running together, sharing an IP address and network namespace; they can share volumes declared in the Pod spec. A Pod has its own lifecycle, is bound to one node at a time, and is typically created and replaced by controllers such as Deployment, StatefulSet, DaemonSet, Job, or CronJob.
 
-Trong quản lý bề mặt tấn công container và Kubernetes, **Pod** là ranh giới triển khai và một phần của ranh giới bảo mật workload. Pod kết nối image, container runtime, service account, volume, network policy, node, namespace và quyền truy cập API. Một Pod có thể nhận lưu lượng từ Service/Ingress, gọi dịch vụ nội bộ, đọc Secret, ghi dữ liệu vào volume hoặc tương tác với Kubernetes API. Vì vậy, cần kiểm kê cả Pod đang chạy lẫn template của workload controller tạo ra nó.
+In container and Kubernetes attack surface management, a **Pod** is the deployment boundary and part of the workload security boundary. A Pod connects images, the container runtime, service accounts, volumes, network policies, nodes, namespaces, and API access privileges. A Pod can receive traffic from a Service/Ingress, call internal services, read Secrets, write data to volumes, or interact with the Kubernetes API. Therefore, both running Pods and the templates of the workload controllers that create them must be inventoried.
 
-Pod không phải một ranh giới cô lập tuyệt đối. Các container trong cùng Pod chia sẻ network namespace; nếu được cấu hình, chúng có thể chia sẻ process namespace và volume. Tất cả container trên node vẫn dựa vào kernel của node và cơ chế cô lập của container runtime. Cấu hình `privileged`, host namespace, `hostPath`, capability nguy hiểm hoặc quyền service account rộng có thể làm tăng tác động vượt khỏi container. Bảo vệ Pod cần kết hợp cấu hình workload, IAM/RBAC, network segmentation, image supply chain, node hardening và giám sát runtime.
+A Pod is not an absolute isolation boundary. Containers within the same Pod share a network namespace; if configured, they can share a process namespace and volumes. All containers on a node still rely on the node's kernel and the container runtime's isolation mechanisms. Configurations such as `privileged`, host namespaces, `hostPath`, dangerous capabilities, or overly broad service account permissions can extend impact beyond the container. Securing Pods requires combining workload configuration, IAM/RBAC, network segmentation, image supply chain, node hardening, and runtime monitoring.
 
-## 1. Pod trong kiến trúc Kubernetes
+## 1. Pods in Kubernetes architecture
 
-Pod gom một hoặc nhiều container có quan hệ vận hành chặt chẽ thành một đơn vị. Kubernetes lập lịch Pod lên node; kubelet trên node yêu cầu container runtime tạo sandbox và chạy các container. Pod có địa chỉ IP riêng trong mạng cluster và các container trong cùng Pod có thể giao tiếp qua `localhost`.
+A Pod groups one or more tightly coupled containers operationally into a single unit. Kubernetes schedules Pods onto nodes; kubelet on the node instructs the container runtime to create the sandbox and run the containers. A Pod has its own IP address in the cluster network, and containers in the same Pod can communicate over `localhost`.
 
-Các thành phần chính:
+Key components:
 
-- **Pod spec:** mô tả container, image, command, port, volume, service account, security context, resource request/limit và các thuộc tính scheduling.
-- **Container:** tiến trình ứng dụng hoặc sidecar chạy trong Pod.
-- **Pod sandbox:** môi trường mạng và runtime cần thiết để các container cùng Pod hoạt động.
-- **Volume:** vùng lưu trữ được mount vào một hoặc nhiều container trong Pod.
-- **Service account:** danh tính Kubernetes mà workload có thể dùng khi gọi Kubernetes API hoặc tích hợp workload identity.
-- **Node:** máy vật lý hoặc máy ảo chạy Pod và cung cấp kernel, kubelet, container runtime.
-- **Controller:** đối tượng quản lý số lượng và vòng đời Pod, chẳng hạn Deployment hoặc StatefulSet.
+- **Pod spec:** describes containers, images, commands, ports, volumes, service account, security context, resource requests/limits, and scheduling attributes.
+- **Container:** application or sidecar process running inside the Pod.
+- **Pod sandbox:** network and runtime environment required for containers in the same Pod to operate.
+- **Volume:** storage area mounted into one or more containers in the Pod.
+- **Service account:** Kubernetes identity a workload can use when calling the Kubernetes API or integrating with workload identity.
+- **Node:** physical or virtual machine running Pods and providing the kernel, kubelet, and container runtime.
+- **Controller:** object managing Pod count and lifecycle, such as a Deployment or StatefulSet.
 
-### 1.1. Pod và container không giống nhau
+### 1.1. Pods and containers are not the same
 
-| Thành phần | Phạm vi | Ý nghĩa bảo mật |
+| Component | Scope | Security significance |
 |---|---|---|
-| Container | Một tiến trình/nhóm tiến trình và filesystem view riêng | Cần giới hạn user, capability, filesystem và resource |
-| Pod | Một hoặc nhiều container cùng network namespace và vòng đời | Cần xem xét tương tác giữa container, volume và service account |
-| Node | Kernel, kubelet, runtime và các Pod được lập lịch trên máy | Lỗi cô lập hoặc quyền host có thể ảnh hưởng nhiều Pod |
-| Namespace | Phạm vi tổ chức và một số policy/RBAC của Kubernetes | Không phải ranh giới kernel hoặc network tự động |
-| Cluster | Control plane, node, API và tài nguyên cluster | Quyền cluster-wide hoặc compromise control plane có phạm vi lớn |
+| Container | A process/process group with its own filesystem view | Must restrict user, capabilities, filesystem, and resources |
+| Pod | One or more containers sharing a network namespace and lifecycle | Must evaluate interactions among containers, volumes, and service accounts |
+| Node | Kernel, kubelet, runtime, and Pods scheduled on the machine | Isolation flaws or host privileges can affect multiple Pods |
+| Namespace | Organizational scope and certain Kubernetes policies/RBAC | Not an automatic kernel or network boundary |
+| Cluster | Control plane, nodes, API, and cluster resources | Cluster-wide permissions or control-plane compromise have broad scope |
 
-Container trong cùng Pod không có network namespace độc lập như hai Pod riêng biệt. Chúng dùng chung IP và port space nên hai container không thể cùng bind một địa chỉ/port giống nhau trong cùng network namespace. Chúng có thể gọi nhau qua `localhost`. Volume chỉ được chia sẻ khi Pod spec mount cùng volume vào các container; filesystem root của mỗi container vẫn được cấu hình riêng.
+Containers in the same Pod do not have independent network namespaces like two separate Pods. They share an IP and port space, so two containers cannot bind the same address/port in the same network namespace. They can call each other over `localhost`. Volumes are shared only when the Pod spec mounts the same volume into multiple containers; each container's root filesystem remains configured separately.
 
-Process namespace không nhất thiết được chia sẻ mặc định. Thuộc tính `shareProcessNamespace` có thể làm các container nhìn thấy process của nhau trong Pod; cần bật khi có lý do rõ ràng và đánh giá dữ liệu trong `/proc` cùng quyền signal/debug.
+The process namespace is not necessarily shared by default. The `shareProcessNamespace` attribute allows containers to see each other's processes in the Pod; enable it only with clear justification and evaluate `/proc` data as well as signal/debug permissions.
 
-### 1.2. Pod là đối tượng ngắn hạn
+### 1.2. Pods are ephemeral objects
 
-Pod có thể bị xóa và tạo lại khi rollout, reschedule, node failure hoặc autoscaling. Tên Pod và IP có thể thay đổi; UID nhận diện một instance cụ thể. Vì vậy, inventory không nên chỉ ghi tên Pod tại một thời điểm. Cần liên kết Pod với owner reference, workload controller, namespace, label, revision, image digest và node.
+Pods can be deleted and recreated during rollouts, rescheduling, node failures, or autoscaling. Pod names and IPs can change; the UID identifies a specific instance. Therefore, an inventory should not record only a Pod name at a single point in time. Link Pods to owner references, workload controllers, namespaces, labels, revisions, image digests, and nodes.
 
-Đánh giá cả:
+Assess all of the following:
 
-- Pod template trong Deployment/StatefulSet/DaemonSet/Job/CronJob.
-- Pod instance thực tế đang chạy.
-- Init container, sidecar và ephemeral debug container.
-- Job hoặc Pod chạy một lần, có thể không còn tồn tại khi kiểm tra sau đó.
-- Pod cũ hoặc ReplicaSet revision cũ còn có thể được khởi chạy lại.
+- Pod templates in Deployments/StatefulSets/DaemonSets/Jobs/CronJobs.
+- Actual running Pod instances.
+- Init containers, sidecars, and ephemeral debug containers.
+- One-off Jobs or Pods that may no longer exist during later inspection.
+- Old Pods or old ReplicaSet revisions that could still be scaled or re-launched.
 
-## 2. Pod như một phần của attack surface
+## 2. Pods as part of the attack surface
 
-Pod có thể bị tác động từ nhiều hướng: request của ứng dụng, event, dữ liệu volume, image, cấu hình runtime, quyền API và node. Một lỗi ở một lớp có thể tạo đường tấn công đến lớp khác.
+A Pod can be impacted from multiple directions: application requests, events, volume data, images, runtime configuration, API permissions, and nodes. A flaw in one layer can create an attack path to another layer.
 
-Ví dụ các đường tác động:
+Examples of impact paths:
 
-- Request độc hại khai thác lỗ hổng ứng dụng trong container rồi đọc token service account được mount.
-- Container bị chiếm quyền có thể truy cập volume dùng chung với sidecar hoặc init container.
-- Pod có `hostPath` trỏ đến runtime socket hoặc thư mục nhạy cảm có thể mở rộng quyền lên node.
-- Pod dùng `hostNetwork` hoặc host namespace có thể tương tác trực tiếp hơn với tài nguyên của node.
-- Workload chạy với service account có RBAC rộng có thể đọc Secret hoặc sửa tài nguyên Kubernetes.
-- Image hoặc dependency bị xâm phạm đưa mã độc vào Pod dù manifest có vẻ hợp lệ.
-- Pod không có NetworkPolicy phù hợp có thể kết nối đến database, metadata endpoint hoặc dịch vụ quản trị không cần thiết.
-- Resource limit thiếu có thể khiến workload tiêu thụ CPU, memory, PID hoặc ephemeral storage của node.
+- A malicious request exploits an application vulnerability inside a container and reads a mounted service account token.
+- A compromised container accesses a volume shared with a sidecar or init container.
+- A Pod with `hostPath` pointing to a runtime socket or sensitive directory escalates privileges to the node.
+- A Pod using `hostNetwork` or host namespaces interacts more directly with node resources.
+- A workload running with a service account that has broad RBAC reads Secrets or modifies Kubernetes resources.
+- A compromised image or dependency introduces malicious code into a Pod despite an apparently valid manifest.
+- A Pod without an appropriate `NetworkPolicy` connects to databases, metadata endpoints, or administrative services unnecessarily.
+- Missing resource limits allow a workload to exhaust node CPU, memory, PIDs, or ephemeral storage.
 
-Kiểm kê cần nhìn Pod trong ngữ cảnh: ai tạo nó, image đến từ đâu, node nào chạy, danh tính nào được gắn, nó giao tiếp với ai và dữ liệu nào được mount.
+Inventorying must view a Pod in context: who created it, where the image came from, which node runs it, which identity is attached, whom it communicates with, and what data is mounted.
 
-## 3. Kiểm kê Pod và workload controller
+## 3. Inventorying Pods and workload controllers
 
-Nên có bản ghi cho workload controller và quan sát các Pod instance được tạo ra. Controller template thường là nguồn cấu hình bền vững; Pod instance cho biết trạng thái runtime thực tế.
+Maintain records for workload controllers and observe the Pod instances they create. The controller template is usually the durable configuration source; the Pod instance shows the actual runtime state.
 
-| Nhóm | Trường cần ghi nhận | Câu hỏi cần trả lời |
+| Group | Fields to record | Questions to answer |
 |---|---|---|
-| Định danh | Cluster, namespace, Pod name, UID | Pod thuộc cluster và namespace nào? |
-| Ownership | Owner reference, controller, workload revision | Đối tượng nào tạo và thay thế Pod? |
-| Scheduling | Node, node pool, zone, taint/toleration, affinity | Pod chạy trên hạ tầng nào? |
-| Container | Container name, image, digest, command, args | Mã nào đang chạy và từ nguồn nào? |
-| Lifecycle | Init, app, sidecar, ephemeral container | Có những container nào và mục đích gì? |
-| Identity | Service account, automount token, workload identity | Pod có thể đại diện cho principal nào? |
-| Security context | runAsUser, capabilities, seccomp, privileged | Tiến trình có quyền gì trong container/host? |
-| Host integration | hostNetwork, hostPID, hostIPC, hostPath, hostPort | Pod có chia sẻ tài nguyên host không? |
-| Storage | Volume type, source, mountPath, readOnly | Dữ liệu nào được đọc/ghi? |
-| Network | Pod IP, labels, Services, ingress/egress policy | Pod có thể giao tiếp với ai? |
-| Secrets | Secret references, projected tokens, env vars | Bí mật nào được đưa vào runtime? |
-| Resources | Requests, limits, ephemeral storage, QoS | Pod có thể tiêu thụ bao nhiêu tài nguyên? |
-| Runtime | RuntimeClass, container runtime, node version | Cơ chế cô lập nào đang được dùng? |
-| Policy | Pod Security Admission, admission policy, NetworkPolicy | Pod có vượt qua baseline bảo mật không? |
-| Operations | Probe, restart, termination, rollout strategy | Hành vi vận hành có tạo rủi ro không? |
-| Observability | Audit, logs, events, runtime alerts | Có thể phát hiện và truy vết không? |
-| Ownership | Team, application, criticality, lifecycle | Ai chịu trách nhiệm và Pod còn cần không? |
+| Identification | Cluster, namespace, Pod name, UID | Which cluster and namespace does the Pod belong to? |
+| Ownership | Owner reference, controller, workload revision | Which object creates and replaces the Pod? |
+| Scheduling | Node, node pool, zone, taints/tolerations, affinity | Which infrastructure does the Pod run on? |
+| Container | Container name, image, digest, command, args | Which code is running and from which source? |
+| Lifecycle | Init, app, sidecar, ephemeral containers | Which containers exist and for what purpose? |
+| Identity | Service account, automount token, workload identity | Which principal can the Pod represent? |
+| Security context | `runAsUser`, capabilities, seccomp, `privileged` | What privileges does the process have in the container/host? |
+| Host integration | `hostNetwork`, `hostPID`, `hostIPC`, `hostPath`, `hostPort` | Does the Pod share host resources? |
+| Storage | Volume type, source, `mountPath`, `readOnly` | Which data is read/written? |
+| Network | Pod IP, labels, Services, ingress/egress policies | Whom can the Pod communicate with? |
+| Secrets | Secret references, projected tokens, env vars | Which secrets are passed into runtime? |
+| Resources | Requests, limits, ephemeral storage, QoS | How many resources can the Pod consume? |
+| Runtime | `RuntimeClass`, container runtime, node version | Which isolation mechanism is used? |
+| Policy | Pod Security Admission, admission policies, `NetworkPolicy` | Does the Pod pass the security baseline? |
+| Operations | Probes, restarts, termination, rollout strategy | Does operational behavior introduce risk? |
+| Observability | Audits, logs, events, runtime alerts | Can activity be detected and traced? |
+| Ownership | Team, application, criticality, lifecycle | Who is responsible and is the Pod still needed? |
 
-### 3.1. Nguồn dữ liệu inventory
+### 3.1. Inventory data sources
 
-Kết hợp:
+Combine:
 
-- Kubernetes API và workload manifests đã triển khai.
-- GitOps/IaC repository và release pipeline.
-- Container registry, image digest, signature và SBOM.
-- Admission controller và Pod Security Admission configuration.
-- RBAC, service account, RoleBinding và ClusterRoleBinding.
-- NetworkPolicy, Service, Ingress/Gateway và CNI configuration.
-- Node inventory, kubelet, container runtime và RuntimeClass.
-- Cloud IAM, workload identity và secret manager.
-- Audit log, runtime detection, metrics và cluster events.
+- Kubernetes API and deployed workload manifests.
+- GitOps/IaC repositories and release pipelines.
+- Container registry, image digests, signatures, and SBOMs.
+- Admission controllers and Pod Security Admission configuration.
+- RBAC, service accounts, `RoleBinding`, and `ClusterRoleBinding`.
+- `NetworkPolicy`, Services, Ingress/Gateway, and CNI configuration.
+- Node inventory, kubelet, container runtime, and `RuntimeClass`.
+- Cloud IAM, workload identity, and secret managers.
+- Audit logs, runtime detection, metrics, and cluster events.
 
-Không chỉ đọc YAML trong repository. Manifest có thể khác cấu hình đã apply; mutating admission webhook có thể thêm sidecar hoặc volume; controller có thể tạo Pod khác với instance đã quan sát. Đối chiếu desired state với live state và ghi nhận thay đổi do admission/mutation.
+Do not read only YAML in the repository. Manifests can differ from applied configurations; mutating admission webhooks can inject sidecars or volumes; controllers can produce Pods differing from observed instances. Reconcile desired state against live state and record changes caused by admission/mutation.
 
-### 3.2. Các lệnh quan sát chỉ đọc
+### 3.2. Read-only inspection commands
 
-Trong cluster và namespace thuộc phạm vi, có thể dùng các lệnh sau để quan sát Pod:
+Within an in-scope cluster and namespace, the following commands can inspect Pods:
 
 ```bash
 kubectl get pods -A -o wide
@@ -113,139 +113,139 @@ kubectl get pod <pod-name> -n <namespace> -o yaml
 kubectl describe pod <pod-name> -n <namespace>
 ```
 
-Để xem workload controller:
+To inspect workload controllers:
 
 ```bash
 kubectl get deployments,statefulsets,daemonsets,jobs,cronjobs -A
 kubectl get rs -n <namespace>
 ```
 
-Các lệnh này đọc trạng thái cluster; quyền hiển thị phụ thuộc RBAC. Output có thể chứa tên Secret reference, image registry, annotation hoặc thông tin nội bộ. Không đưa nguyên output vào ticket/log công khai. Không dùng `kubectl exec`, `debug`, `port-forward` hoặc tạo Pod thử nghiệm nếu chưa được phê duyệt vì các thao tác đó có thể thay đổi trạng thái hoặc mở đường truy cập.
+These commands read cluster state; visible output depends on RBAC. Output may include Secret reference names, image registries, annotations, or internal information. Do not paste full output into public tickets/logs. Do not run `kubectl exec`, `debug`, `port-forward`, or create test Pods without approval, as those actions can alter state or open access paths.
 
-## 4. Ranh giới cô lập của Pod
+## 4. Pod isolation boundaries
 
-Kubernetes dựa vào Linux namespaces, cgroups, capabilities, seccomp, LSM và container runtime để cô lập workload. Các cơ chế này giảm khả năng một container ảnh hưởng đến host hoặc workload khác, nhưng không biến container thành máy ảo có kernel riêng.
+Kubernetes relies on Linux namespaces, cgroups, capabilities, seccomp, LSMs, and the container runtime to isolate workloads. These mechanisms reduce the ability of a container to affect the host or other workloads, but do not turn a container into a virtual machine with its own kernel.
 
-### 4.1. Chia sẻ trong cùng Pod
+### 4.1. Sharing within the same Pod
 
-- Các container chia sẻ network namespace, Pod IP và port space.
-- Các container có thể giao tiếp qua `localhost`.
-- Volume được khai báo có thể được mount vào một hoặc nhiều container.
-- Process namespace chỉ được chia sẻ khi cấu hình cho phép, ví dụ `shareProcessNamespace: true`.
-- Container vẫn có filesystem root và security context riêng, nhưng quyền truy cập vào volume dùng chung phụ thuộc mount và permission.
+- Containers share a network namespace, Pod IP, and port space.
+- Containers can communicate over `localhost`.
+- Declared volumes can be mounted into one or more containers.
+- The process namespace is shared only when configured, e.g., `shareProcessNamespace: true`.
+- Containers still have separate root filesystems and security contexts, though access to shared volumes depends on mounts and permissions.
 
-Sidecar có thể đọc hoặc ghi dữ liệu của ứng dụng nếu cùng mount volume. Một container bị xâm phạm có thể gọi cổng localhost của container khác trong Pod. Vì vậy, không nên đặt container có mức tin cậy khác nhau vào cùng Pod nếu chúng không cần chia sẻ network/volume hoặc có thể tác động lẫn nhau.
+A sidecar can read or write application data if both mount the same volume. A compromised container can call localhost ports of another container in the Pod. Therefore, avoid placing containers with different trust levels in the same Pod if they do not need to share networking/volumes or could impact one another.
 
-### 4.2. Ranh giới giữa Pod và node
+### 4.2. Boundary between Pod and node
 
-Container chia sẻ kernel của node. Một lỗ hổng kernel hoặc runtime có thể ảnh hưởng nhiều workload. Cấu hình host namespace, privileged mode, device access và hostPath có thể làm giảm mạnh hiệu lực cô lập.
+Containers share the node's kernel. A kernel or runtime vulnerability can affect multiple workloads. Host namespaces, privileged mode, device access, and `hostPath` can sharply degrade isolation effectiveness.
 
-Với workload đa tenant hoặc xử lý dữ liệu rất nhạy cảm, cân nhắc:
+For multi-tenant workloads or workloads processing highly sensitive data, consider:
 
-- Tách node pool hoặc cluster theo mức tin cậy.
-- Dùng RuntimeClass với sandbox runtime như gVisor hoặc Kata Containers khi tương thích và được vận hành đúng.
-- Hạn chế workload không tin cậy chạy chung node với workload đặc quyền.
-- Không cho workload thông thường chạy trên control-plane node.
-- Dùng node taint/label và admission policy để giới hạn placement.
+- Separating node pools or clusters by trust level.
+- Using `RuntimeClass` with a sandbox runtime such as gVisor or Kata Containers when compatible and properly operated.
+- Restricting untrusted workloads from sharing nodes with privileged workloads.
+- Preventing ordinary workloads from running on control-plane nodes.
+- Using node taints/labels and admission policies to restrict placement.
 
-Runtime sandbox không thay thế patching, RBAC, network policy và least privilege. Cần xác minh runtime class thực sự được node hỗ trợ và được Pod sử dụng.
+Runtime sandboxes do not replace patching, RBAC, network policies, and least privilege. Verify that the runtime class is genuinely supported by nodes and used by the Pod.
 
-### 4.3. Namespace không phải ranh giới bảo mật hoàn chỉnh
+### 4.3. Namespaces are not complete security boundaries
 
-Kubernetes Namespace giúp tổ chức tài nguyên, áp dụng quota, policy và RBAC theo phạm vi. Nhưng Namespace không tự động tạo kernel riêng, network isolation hoặc tách biệt Secret. Pod trong các namespace khác nhau có thể giao tiếp nếu network policy cho phép; service account và cluster-scoped permission vẫn có thể tạo đường vượt phạm vi.
+A Kubernetes Namespace helps organize resources and scope quotas, policies, and RBAC. However, a Namespace does not automatically create an isolated kernel, network isolation, or Secret isolation. Pods in different namespaces can communicate if network policies allow; service accounts and cluster-scoped permissions can still create cross-boundary paths.
 
-Với multi-tenancy, cần phối hợp namespace isolation, RBAC, Pod Security Admission, NetworkPolicy, quota, node separation và policy cho storage/secret. Với tenant có mức tin cậy khác biệt lớn, cluster riêng hoặc tài khoản cloud riêng có thể phù hợp hơn.
+For multi-tenancy, combine namespace isolation, RBAC, Pod Security Admission, `NetworkPolicy`, quotas, node separation, and storage/secret policies. For tenants with large trust differences, separate clusters or separate cloud accounts may be more appropriate.
 
-## 5. Service account và quyền Kubernetes API
+## 5. Service accounts and Kubernetes API privileges
 
-Mỗi Pod có thể chạy dưới một Kubernetes service account. Nếu token được mount và Pod có thể kết nối API server, tiến trình trong container có thể sử dụng token đó để thực hiện các hành động mà RBAC cho phép.
+Each Pod can run under a Kubernetes service account. If a token is mounted and the Pod can reach the API server, processes in the container can use that token to perform actions permitted by RBAC.
 
-### 5.1. Nguyên tắc service account
+### 5.1. Service account principles
 
-- Dùng service account riêng cho workload hoặc nhóm chức năng có cùng quyền.
-- Không dùng `default` service account với quyền rộng.
-- Tắt tự động mount token nếu ứng dụng không cần gọi Kubernetes API:
+- Use a dedicated service account per workload or functional group sharing the same permissions.
+- Do not use the `default` service account with broad permissions.
+- Disable automatic token mounting if the application does not need to call the Kubernetes API:
 
 ```yaml
 spec:
   automountServiceAccountToken: false
 ```
 
-- Nếu cần API access, dùng projected service account token ngắn hạn với audience và thời hạn phù hợp theo nền tảng.
-- Chỉ cấp Role/RoleBinding trong namespace cần thiết; tránh ClusterRoleBinding rộng.
-- Không cấp quyền `create pods`, `pods/exec`, `pods/attach`, `pods/portforward`, `secrets`, `serviceaccounts/token` hoặc quyền sửa RBAC nếu workload không cần.
-- Kiểm tra quyền thực tế của service account và các binding kế thừa.
+- If API access is needed, use short-lived projected service account tokens with an appropriate audience and expiration supported by the platform.
+- Grant `Role`/`RoleBinding` only in required namespaces; avoid broad `ClusterRoleBinding`.
+- Do not grant `create pods`, `pods/exec`, `pods/attach`, `pods/portforward`, `secrets`, `serviceaccounts/token`, or RBAC modification rights unless needed by the workload.
+- Inspect effective permissions of the service account and inherited bindings.
 
-Quyền tạo Pod trong một namespace có thể tạo đường truy cập đến tài nguyên mà người dùng không được đọc trực tiếp, ví dụ bằng cách tạo workload gắn Secret hoặc dùng service account đã có quyền trong namespace đó. Do vậy, quyền `create` trên Pod/Deployment cần được đánh giá như một quyền có thể dẫn đến thực thi workload, không chỉ là quyền tạo một object thông thường.
+Permission to create Pods in a namespace can open access to resources the user cannot read directly—for example, by creating a workload that mounts a Secret or uses an already privileged service account in that namespace. Consequently, `create` permissions on Pods/Deployments must be evaluated as permissions that can lead to workload execution, not just ordinary object creation.
 
-### 5.2. Workload identity cho cloud service
+### 5.2. Workload identity for cloud services
 
-Nếu Pod cần truy cập cloud API, ưu tiên workload identity hoặc cơ chế federation do nền tảng hỗ trợ thay cho access key tĩnh. Gắn danh tính theo service account, namespace và workload cụ thể; giới hạn audience, resource và action. Không mount credential dùng chung cho cả node hoặc toàn cluster.
+If a Pod needs to access cloud APIs, prefer workload identity or platform-supported federation over static access keys. Bind the identity to a specific service account, namespace, and workload; limit audience, resources, and actions. Do not mount shared credentials across an entire node or cluster.
 
-Rà soát cả đường truy cập metadata service của cloud VM. Nếu Pod có thể gọi metadata endpoint của node, nó có thể nhận credential node tùy cấu hình. Dùng cơ chế bảo vệ metadata, network policy/egress controls và workload identity đúng chuẩn; không dựa vào việc ứng dụng “không biết URL metadata”.
+Also review paths to the cloud VM metadata service. If a Pod can call the node's metadata endpoint, it may obtain node credentials depending on configuration. Use metadata protection mechanisms, network policies/egress controls, and proper workload identity rather than relying on the application "not knowing the metadata URL."
 
-### 5.3. Kiểm tra quyền service account
+### 5.3. Checking service account permissions
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Pod dùng service account nào và token có được mount không?
-- Token có audience và expiry phù hợp không?
-- Service account có RoleBinding hoặc ClusterRoleBinding nào?
-- Có thể đọc Secret, tạo Pod, exec vào Pod hoặc sửa workload khác không?
-- Có thể sửa NetworkPolicy, RoleBinding, admission config hoặc node resource không?
-- Workload identity cloud ánh xạ đến principal nào và có quyền gì?
+- Which service account does the Pod use and is a token mounted?
+- Does the token have an appropriate audience and expiry?
+- Which `RoleBinding` or `ClusterRoleBinding` applies to the service account?
+- Can it read Secrets, create Pods, exec into Pods, or modify other workloads?
+- Can it modify `NetworkPolicy`, `RoleBinding`, admission configs, or node resources?
+- Which principal does the cloud workload identity map to, and what permissions does it hold?
 
-## 6. Security context và quyền của container
+## 6. Security context and container privileges
 
-Security context xác định một phần quyền và thuộc tính bảo mật của Pod/container. Có thuộc tính ở cấp Pod và thuộc tính chỉ áp dụng cho từng container. Cần xem cả hai cấp vì container có thể override một số thiết lập.
+The security context defines part of the privileges and security attributes of a Pod/container. Some attributes exist at the Pod level and others apply only per container. Inspect both levels because a container can override certain settings.
 
-### 6.1. Chạy bằng user không đặc quyền
+### 6.1. Running as an unprivileged user
 
-Ưu tiên chạy tiến trình bằng UID/GID không phải root. Có thể đặt `runAsNonRoot: true`, `runAsUser` và `runAsGroup` ở cấp Pod hoặc container. Image cần được xây dựng để hỗ trợ user đó, thư mục ứng dụng và volume cần có permission phù hợp.
+Prefer running processes under a non-root UID/GID. Set `runAsNonRoot: true`, `runAsUser`, and `runAsGroup` at the Pod or container level. The image must be built to support that user, and application directories and volumes must have suitable permissions.
 
-Không giả định `runAsNonRoot` tự động giải quyết mọi quyền host. Root trong container thông thường không đồng nghĩa root trên host, nhưng vẫn có thể gây rủi ro nếu có capability, privileged mode, hostPath hoặc lỗ hổng runtime/kernel.
+Do not assume `runAsNonRoot` automatically solves all host privilege issues. Standard container root is not equivalent to host root, yet can still pose risk if combined with capabilities, privileged mode, `hostPath`, or runtime/kernel vulnerabilities.
 
-### 6.2. Tắt privilege escalation và giảm Linux capabilities
+### 6.2. Disabling privilege escalation and dropping Linux capabilities
 
-Với container không cần đặc quyền:
+For containers not requiring special privileges:
 
-- Đặt `allowPrivilegeEscalation: false`.
-- Drop toàn bộ Linux capabilities bằng `capabilities.drop: ["ALL"]`.
-- Chỉ thêm lại capability cụ thể nếu có yêu cầu được phê duyệt.
-- Tránh `CAP_SYS_ADMIN`, `CAP_SYS_PTRACE`, `CAP_NET_ADMIN` và capability có tác động rộng nếu không thật sự cần.
-- Không đặt `privileged: true` cho workload thông thường.
+- Set `allowPrivilegeEscalation: false`.
+- Drop all Linux capabilities via `capabilities.drop: ["ALL"]`.
+- Add back only specific capabilities with approved justification.
+- Avoid `CAP_SYS_ADMIN`, `CAP_SYS_PTRACE`, `CAP_NET_ADMIN`, and broad capabilities unless genuinely required.
+- Do not set `privileged: true` for ordinary workloads.
 
-`allowPrivilegeEscalation: false` ngăn một số đường nâng quyền qua setuid/setgid hoặc file capability, nhưng không thay thế việc giảm capability và chạy non-root.
+`allowPrivilegeEscalation: false` prevents certain elevation paths via setuid/setgid or file capabilities, but does not replace dropping capabilities and running non-root.
 
 ### 6.3. Read-only root filesystem
 
-`readOnlyRootFilesystem: true` giúp ngăn ứng dụng sửa filesystem root của container trong runtime. Nếu ứng dụng cần ghi tệp tạm, mount một `emptyDir` riêng vào đúng thư mục cần thiết và đặt giới hạn dung lượng. Không chuyển toàn bộ root filesystem sang writable chỉ để giải quyết một thư mục tạm.
+`readOnlyRootFilesystem: true` helps prevent an application from modifying the container's root filesystem at runtime. If the application needs to write temporary files, mount a dedicated `emptyDir` at the exact directory needed and set a size limit. Do not make the entire root filesystem writable just for one temporary directory.
 
-### 6.4. Seccomp và Linux Security Modules
+### 6.4. Seccomp and Linux Security Modules
 
-Ưu tiên `seccompProfile: RuntimeDefault` nếu runtime hỗ trợ. Seccomp giới hạn syscall mà tiến trình có thể gọi. AppArmor hoặc SELinux có thể bổ sung policy cho thao tác filesystem/process theo cấu hình node. Tính khả dụng và cách khai báo phụ thuộc Kubernetes version, runtime và hệ điều hành; cần kiểm tra cluster thực tế.
+Prefer `seccompProfile: RuntimeDefault` when supported by the runtime. Seccomp restricts which syscalls a process may invoke. AppArmor or SELinux can add filesystem/process operation policies per node configuration. Availability and declaration syntax depend on Kubernetes version, runtime, and OS; verify against the actual cluster.
 
-### 6.5. Các thuộc tính host cần tránh
+### 6.5. Host attributes to avoid
 
-| Thuộc tính | Tác động | Hướng xử lý |
+| Attribute | Impact | Remediation direction |
 |---|---|---|
-| `privileged: true` | Cấp quyền gần với host và mở rộng device/capability access | Không dùng cho ứng dụng thông thường; tách workload đặc quyền |
-| `hostNetwork: true` | Pod dùng network namespace của node | Chỉ dùng khi có lý do vận hành cụ thể và giới hạn node/source |
-| `hostPID: true` | Pod có thể nhìn thấy process của host | Tránh; nếu cần agent đặc quyền phải có policy riêng |
-| `hostIPC: true` | Chia sẻ IPC namespace của host | Tránh cho workload thông thường |
-| `hostPath` | Mount đường dẫn filesystem của node | Tránh; nếu bắt buộc, giới hạn path, read-only và node pool |
-| `hostPort` | Bind port trực tiếp trên node | Tránh nếu Service/Ingress có thể đáp ứng |
-| `shareProcessNamespace: true` | Container trong Pod có thể nhìn thấy process của nhau | Chỉ bật khi sidecar cần phối hợp và được đánh giá |
+| `privileged: true` | Grants near-host privileges and broad device/capability access | Do not use for standard applications; isolate privileged workloads |
+| `hostNetwork: true` | Pod uses the node's network namespace | Use only for specific operational reasons and restrict nodes/sources |
+| `hostPID: true` | Pod can see host processes | Avoid; if needed for a privileged agent, enforce a dedicated policy |
+| `hostIPC: true` | Shares the host's IPC namespace | Avoid for standard workloads |
+| `hostPath` | Mounts a node filesystem path | Avoid; if mandatory, restrict path, read-only, and node pool |
+| `hostPort` | Binds a port directly on the node | Avoid if Service/Ingress can satisfy the requirement |
+| `shareProcessNamespace: true` | Containers in the Pod can see each other's processes | Enable only when sidecars must coordinate and after evaluation |
 
-## 7. Pod Security Standards và admission policy
+## 7. Pod Security Standards and admission policies
 
-Pod Security Standards (PSS) định nghĩa các mức kiểm soát cấu hình Pod phổ biến. Pod Security Admission (PSA) là cơ chế admission tích hợp trong Kubernetes để áp dụng các mức này theo namespace. Ba mức thường được nhắc đến:
+Pod Security Standards (PSS) define common levels of Pod configuration controls. Pod Security Admission (PSA) is Kubernetes's built-in admission mechanism to enforce these levels per namespace. The three standard levels are:
 
-- **Privileged:** không áp dụng các hạn chế PSS; dành cho workload cần quyền rộng và phải được quản lý rất chặt.
-- **Baseline:** ngăn nhiều cấu hình privilege escalation phổ biến, nhưng vẫn cho phép một số cấu hình cần thiết cho workload thông thường.
-- **Restricted:** áp dụng tập hạn chế chặt hơn, khuyến khích non-root, seccomp, giảm capabilities và các thuộc tính an toàn.
+- **Privileged:** applies no PSS restrictions; intended for workloads requiring broad privileges that must be tightly governed.
+- **Baseline:** prevents common known privilege escalation configurations while still allowing configurations needed by typical workloads.
+- **Restricted:** applies a stricter set of restrictions, encouraging non-root, seccomp, dropped capabilities, and safe defaults.
 
-Có thể cấu hình namespace labels để enforce, audit và warn theo mức phù hợp. Ví dụ minh họa:
+Namespace labels can be configured for `enforce`, `audit`, and `warn` at the desired level. Illustrative example:
 
 ```yaml
 apiVersion: v1
@@ -258,89 +258,89 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
 ```
 
-Trước khi enforce, rà soát workload hiện có và xử lý các ngoại lệ. Label version có thể được pin theo phiên bản Kubernetes để tránh thay đổi hành vi ngoài dự kiến khi cluster nâng cấp. PSA/PSS là baseline cho Pod spec, không bao phủ mọi rủi ro của ứng dụng, RBAC, image, network, secret hoặc node.
+Before enforcing, review existing workloads and address exceptions. Label versions can be pinned to a Kubernetes version to avoid unexpected behavior changes during cluster upgrades. PSA/PSS provides a baseline for the Pod spec; it does not cover all risks in applications, RBAC, images, networks, secrets, or nodes.
 
-### 7.1. Admission control bổ sung
+### 7.1. Additional admission controls
 
-Có thể dùng policy engine như ValidatingAdmissionPolicy, Gatekeeper hoặc Kyverno để áp dụng yêu cầu riêng: image registry được phép, image digest, signature verification, cấm hostPath, cấm privileged, yêu cầu resource limit, service account cụ thể hoặc volume read-only. Chọn một cơ chế có owner và quy trình thay đổi rõ ràng; tránh nhiều policy chồng chéo nhưng không ai chịu trách nhiệm.
+Policy engines such as ValidatingAdmissionPolicy, Gatekeeper, or Kyverno can enforce custom requirements: approved image registries, image digests, signature verification, forbidding `hostPath`, forbidding `privileged`, requiring resource limits, specific service accounts, or read-only volumes. Choose a mechanism with a clear owner and change process; avoid overlapping policies where nobody owns accountability.
 
-Admission policy cần được kiểm tra ở cả create và update, đồng thời xem xét subresource hoặc controller có thể tạo Pod. Nếu policy chỉ kiểm tra Deployment nhưng không kiểm tra Pod thực tế, một loại workload khác có thể đi vòng.
+Admission policies should be tested on both create and update, and also evaluated against subresources or controllers that create Pods. If a policy checks only Deployments without checking actual Pods, another workload type could bypass it.
 
-## 8. Image và chuỗi cung ứng container
+## 8. Images and the container supply chain
 
-Pod chạy image được tham chiếu trong Pod spec. Nếu image bị thay đổi, lấy từ registry không đáng tin hoặc chứa dependency độc hại, cấu hình Pod tốt vẫn có thể chạy mã không an toàn.
+A Pod runs the image referenced in the Pod spec. If the image is altered, pulled from an untrusted registry, or contains malicious dependencies, even a well-configured Pod can run unsafe code.
 
-Kiểm soát nên có:
+Controls to have:
 
-- Dùng registry được tổ chức quản lý và allowlist repository.
-- Pin image bằng digest (`@sha256:...`) để xác định nội dung bất biến; tránh tag `latest` cho workload production.
-- Xác minh chữ ký image và provenance theo quy trình của tổ chức.
-- Tạo SBOM và quét lỗ hổng cho image/base image.
-- Dùng build pipeline có identity riêng, quyền tối thiểu và bảo vệ artifact.
-- Hạn chế quyền push vào production repository.
-- Quản lý imagePullSecret an toàn nếu registry cần xác thực; không nhúng credential trong manifest công khai.
-- Cập nhật base image và runtime dependencies, có quy trình rebuild/redeploy.
-- Xác minh image thực tế của Pod khớp với digest được phê duyệt.
+- Use organization-managed registries and repository allowlists.
+- Pin images by digest (`@sha256:...`) to specify immutable content; avoid the `latest` tag for production workloads.
+- Verify image signatures and provenance per organizational process.
+- Generate SBOMs and scan images/base images for vulnerabilities.
+- Use build pipelines with dedicated identities, least privilege, and artifact protection.
+- Restrict push permissions to production repositories.
+- Manage `imagePullSecret` securely when registries require authentication; do not embed credentials in public manifests.
+- Update base images and runtime dependencies with a rebuild/redeploy process.
+- Verify the Pod's actual running image matches the approved digest.
 
-`imagePullPolicy: Always` không thay thế pin digest hoặc signature verification. Tag có thể trỏ đến nội dung khác giữa các lần pull; digest giúp gắn workload với nội dung cụ thể. Registry, admission và runtime cần phối hợp để bảo đảm image được phê duyệt là image thực sự chạy.
+`imagePullPolicy: Always` does not replace digest pinning or signature verification. A tag can point to different content between pulls; a digest binds the workload to specific content. Registry, admission, and runtime must work together to ensure the approved image is what actually runs.
 
-### 8.1. Init container và sidecar
+### 8.1. Init containers and sidecars
 
-Init container chạy trước container ứng dụng theo thứ tự khai báo và có thể chuẩn bị dữ liệu, permission hoặc cấu hình. Sidecar chạy cùng Pod để hỗ trợ logging, proxy, telemetry hoặc service mesh. Cả hai đều là code được thực thi và cần kiểm kê image, quyền, network, volume mount và resource limit.
+Init containers run before application containers in declared order and can prepare data, permissions, or configurations. Sidecars run alongside the Pod to support logging, proxying, telemetry, or service mesh. Both execute code and must have their images, privileges, networking, volume mounts, and resource limits inventoried.
 
-Không cấp cho sidecar quyền rộng hơn ứng dụng nếu không cần. Nếu sidecar mount volume chứa dữ liệu nhạy cảm, xem xét liệu sidecar có thực sự cần đọc/ghi toàn bộ nội dung không. Init container có thể để lại dữ liệu hoặc file permission mà container chính sử dụng; đánh giá cả quá trình khởi tạo.
+Do not grant a sidecar broader privileges than the application unless necessary. If a sidecar mounts a volume containing sensitive data, examine whether it truly needs to read/write all contents. Init containers can leave behind files or file permissions used by the main container; evaluate the entire initialization flow.
 
-### 8.2. Ephemeral container và debug
+### 8.2. Ephemeral containers and debugging
 
-Ephemeral container hỗ trợ debug Pod đang chạy và có thể được thêm qua subresource `ephemeralcontainers`. Quyền này nhạy cảm vì người có thể inject công cụ debug vào workload, quan sát process hoặc truy cập volume tùy cấu hình. Giới hạn quyền `update` trên `pods/ephemeralcontainers`, ghi audit và dùng quy trình break-glass có thời hạn.
+Ephemeral containers assist with debugging running Pods and can be added via the `ephemeralcontainers` subresource. This permission is sensitive because someone can inject debugging tools into a workload, observe processes, or access volumes depending on configuration. Restrict `update` permission on `pods/ephemeralcontainers`, log audits, and use time-bound break-glass procedures.
 
-## 9. Volume, filesystem và Secret
+## 9. Volumes, filesystems, and Secrets
 
-Volume có thể là `emptyDir`, ConfigMap, Secret, PersistentVolumeClaim, CSI volume, projected volume hoặc hostPath. Mỗi loại có nguồn, quyền và vòng đời khác nhau.
+Volumes can be `emptyDir`, `ConfigMap`, `Secret`, `PersistentVolumeClaim`, CSI volumes, projected volumes, or `hostPath`. Each type has different sources, permissions, and lifecycles.
 
-| Loại volume | Mục đích | Rủi ro/kiểm soát |
+| Volume type | Purpose | Risks/controls |
 |---|---|---|
-| `emptyDir` | Dữ liệu tạm trong vòng đời Pod | Giới hạn dung lượng; có thể dùng memory-backed nhưng cần tính vào memory |
-| ConfigMap | Cấu hình không bí mật | Không lưu password/token; giới hạn quyền và nội dung |
-| Secret | Credential, key hoặc dữ liệu nhạy cảm | RBAC, encryption at rest, mount tối thiểu và rotation |
-| PVC/PV | Dữ liệu bền vững | Access mode, storage class, encryption, snapshot và tenant separation |
-| CSI | Storage hoặc secret integration qua driver | Kiểm tra driver, node plugin, quyền và supply chain |
-| Projected | Gộp service account token/config/downward API | Giới hạn audience, expiry và các trường được chiếu |
-| `hostPath` | Truy cập filesystem node | Rủi ro host compromise; tránh hoặc giới hạn cực chặt |
+| `emptyDir` | Temporary data for the Pod lifecycle | Set size limits; can be memory-backed but counts toward memory |
+| `ConfigMap` | Non-secret configuration | Do not store passwords/tokens; restrict permissions and contents |
+| `Secret` | Credentials, keys, or sensitive data | RBAC, encryption at rest, minimal mounts, and rotation |
+| `PVC/PV` | Persistent data | Access modes, storage class, encryption, snapshots, and tenant separation |
+| `CSI` | Storage or secret integration via driver | Check driver, node plugin, privileges, and supply chain |
+| `Projected` | Combines service account tokens/configs/downward API | Restrict audience, expiry, and projected fields |
+| `hostPath` | Accesses node filesystem | Host compromise risk; avoid or restrict tightly |
 
-### 9.1. Secret trong Pod
+### 9.1. Secrets in Pods
 
-Kubernetes Secret không nên được xem là an toàn chỉ vì giá trị hiển thị dạng Base64 trong manifest. Base64 là encoding, không phải encryption. Cần bật encryption at rest cho datastore theo khả năng của cluster, giới hạn RBAC đọc Secret, bảo vệ backup/etcd và audit thao tác truy cập.
+Kubernetes Secrets should not be considered secure merely because values appear Base64-encoded in manifests. Base64 is encoding, not encryption. Enable encryption at rest for the datastore per cluster capabilities, restrict RBAC to read Secrets, protect etcd/backups, and audit access operations.
 
-Chỉ mount Secret cần thiết vào container cần dùng. Tránh đưa secret vào mọi container qua `envFrom`; biến môi trường có thể bị lộ qua debug, crash dump hoặc công cụ chẩn đoán. Nếu dùng volume, mount vào path cụ thể và read-only. Không ghi secret ra log hoặc image layer. Cân nhắc external secret manager/CSI provider với workload identity và rotation.
+Mount only required Secrets into the containers that need them. Avoid injecting secrets into all containers via `envFrom`; environment variables can be exposed through debugging, crash dumps, or diagnostic tools. When using volumes, mount to a specific path and read-only. Never write secrets to logs or image layers. Consider an external secret manager/CSI provider with workload identity and rotation.
 
-### 9.2. Mount và quyền filesystem
+### 9.2. Mounts and filesystem permissions
 
-- Mount volume read-only khi ứng dụng chỉ cần đọc.
-- Không mount cùng volume nhạy cảm vào sidecar nếu không cần.
-- Tránh mount `/`, `/etc`, `/var/run` hoặc runtime socket của host.
-- Kiểm tra `fsGroup`, UID/GID, mode và quyền ghi thực tế.
-- Giới hạn `emptyDir` bằng `sizeLimit` và resource quota phù hợp.
-- Không dùng mount propagation rộng nếu không có lý do rõ ràng.
+- Mount volumes read-only when the application only needs to read.
+- Do not mount the same sensitive volume into a sidecar unless needed.
+- Avoid mounting `/`, `/etc`, `/var/run`, or host runtime sockets.
+- Verify `fsGroup`, UID/GID, modes, and actual write permissions.
+- Limit `emptyDir` with `sizeLimit` and appropriate resource quotas.
+- Do not use broad mount propagation without clear justification.
 
-## 10. Network exposure và NetworkPolicy
+## 10. Network exposure and NetworkPolicy
 
-Pod có Pod IP trong mạng cluster. `containerPort` trong manifest chủ yếu mô tả cổng ứng dụng và hỗ trợ một số cơ chế cấu hình; tự khai báo `containerPort` không tự mở port ra Internet. Việc công bố phụ thuộc Service, Ingress/Gateway, load balancer, hostPort và network routing.
+A Pod has a Pod IP in the cluster network. `containerPort` in the manifest mainly describes the application port and supports certain configuration mechanisms; declaring `containerPort` alone does not expose the port to the Internet. Exposure depends on Services, Ingress/Gateway, load balancers, `hostPort`, and network routing.
 
-Kiểm kê cần xác định:
+Inventory must identify:
 
-- Service nào chọn Pod qua label selector.
-- Ingress/Gateway hoặc load balancer route đến Service nào.
-- Có dùng `hostPort`, `hostNetwork`, NodePort hoặc LoadBalancer không.
-- Pod nhận lưu lượng từ namespace, workload hoặc external source nào.
-- Pod được phép gọi database, DNS, metadata endpoint và API nội bộ nào.
-- NetworkPolicy có được CNI thực thi hay không.
+- Which Services select the Pod via label selectors.
+- Which Ingress/Gateway or load balancers route to those Services.
+- Whether `hostPort`, `hostNetwork`, `NodePort`, or `LoadBalancer` are used.
+- Which namespaces, workloads, or external sources the Pod receives traffic from.
+- Which databases, DNS, metadata endpoints, and internal APIs the Pod is permitted to call.
+- Whether `NetworkPolicy` is actually enforced by the CNI.
 
-### 10.1. Default deny và allowlist
+### 10.1. Default deny and allowlists
 
-NetworkPolicy có thể giới hạn ingress/egress ở lớp L3/L4 theo Pod/namespace selector và IP block. Một chiến lược phổ biến là default deny cho namespace/workload, sau đó mở đúng luồng cần thiết. Cần kiểm tra CNI hỗ trợ và thực thi NetworkPolicy; chỉ tạo resource không bảo đảm dataplane đang enforce.
+`NetworkPolicy` can restrict ingress/egress at L3/L4 by Pod/namespace selector and IP block. A common strategy is default-deny per namespace/workload, then explicitly opening required flows. Verify the CNI supports and enforces `NetworkPolicy`; creating the resource alone does not guarantee dataplane enforcement.
 
-Ví dụ minh họa policy chỉ cho phép gateway gọi API Pod trên TCP 8080 và cho API gọi DNS cùng database. Label selector và namespace label phải khớp với cluster thực tế:
+Illustrative example policy allowing only the gateway to call the API Pod on TCP 8080 and allowing the API to call DNS and the database. Label selectors and namespace labels must match the real cluster:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -391,86 +391,86 @@ spec:
           port: 5432
 ```
 
-Đây là ví dụ policy theo selector; tên label DNS và cách CNI xử lý cần được xác minh trong cluster. Một số hệ thống DNS chạy ngoài Pod selector thông thường hoặc dùng node-local DNS. Policy này cũng không tự tạo TLS, xác thực ứng dụng hoặc authorization dữ liệu. Cần kết hợp mTLS/service identity và kiểm soát ở tầng ứng dụng khi phù hợp.
+This is a selector-based policy example; DNS label names and CNI handling must be verified in the cluster. Some DNS setups run outside standard Pod selectors or use node-local DNS. This policy also does not create TLS, application authentication, or data authorization. Combine with mTLS/service identity and application-layer controls where appropriate.
 
-### 10.2. Egress và metadata service
+### 10.2. Egress and metadata services
 
-Pod có thể gọi các địa chỉ nội bộ hoặc metadata endpoint nếu route cho phép. Đặc biệt, ứng dụng có chức năng fetch URL, webhook proxy hoặc image importer cần bảo vệ SSRF. Giới hạn egress đến destination cần thiết; chặn loopback/link-local/private range nếu không phải đích hợp lệ; kiểm tra DNS resolution và redirect. Không để Pod thông thường truy cập metadata endpoint của node nếu không cần.
+Pods can call internal addresses or metadata endpoints if routing permits. In particular, applications with URL fetching, webhook proxying, or image importing require SSRF protection. Restrict egress to needed destinations; block loopback/link-local/private ranges if not legitimate targets; validate DNS resolution and redirects. Prevent ordinary Pods from accessing the node metadata endpoint unnecessarily.
 
-## 11. Scheduling, node placement và runtime class
+## 11. Scheduling, node placement, and runtime classes
 
-Pod spec có thể điều khiển vị trí chạy thông qua `nodeSelector`, node affinity, pod affinity/anti-affinity, taints/tolerations và topology spread. Những thuộc tính này ảnh hưởng đến ranh giới tin cậy vì Pod có thể được đặt lên node có phần cứng, quyền hoặc workload khác biệt.
+A Pod spec can control placement via `nodeSelector`, node affinity, pod affinity/anti-affinity, taints/tolerations, and topology spread. These attributes affect trust boundaries because a Pod could be scheduled onto nodes with different hardware, privileges, or co-located workloads.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Pod có thể được lập lịch lên node pool nào?
-- Có label node nào do workload hoặc tenant có thể tự gán không?
-- Taint/toleration có bị dùng để đưa workload không tin cậy vào node đặc quyền không?
-- Workload có chạy trên control-plane node hoặc node chứa dữ liệu nhạy cảm không?
-- RuntimeClass có được hỗ trợ và thực sự áp dụng không?
-- Có tách node pool cho workload privileged, storage, ingress hoặc multi-tenant không?
-- Pod disruption, eviction và rescheduling có tạo ra đường chạy trên node khác mức tin cậy không?
+- Which node pools can the Pod be scheduled onto?
+- Are there node labels that workloads or tenants can self-assign?
+- Can taints/tolerations be used to place untrusted workloads onto privileged nodes?
+- Do workloads run on control-plane nodes or nodes holding sensitive data?
+- Is `RuntimeClass` supported and actually applied?
+- Are node pools separated for privileged, storage, ingress, or multi-tenant workloads?
+- Could Pod disruption, eviction, or rescheduling cause execution on a node of a different trust level?
 
-Không tin label do người dùng workload tự kiểm soát để quyết định node bảo mật. Label node quan trọng nên được quản lý bởi control plane/operator có quyền và được bảo vệ bằng admission/RBAC. Với workload nhạy cảm, dùng node label/taint riêng và policy ngăn người không có quyền sửa scheduling constraints.
+Do not trust labels controlled by workload users to make security placement decisions. Sensitive node labels should be managed by privileged control-plane/operator identities and protected by admission/RBAC. For sensitive workloads, use dedicated node labels/taints and policies preventing unauthorized edits to scheduling constraints.
 
-## 12. Resource limits và khả năng sẵn sàng
+## 12. Resource limits and availability
 
-Pod không có request/limit phù hợp có thể ảnh hưởng node và workload khác. Một container có thể tiêu thụ CPU, memory, PID, ephemeral storage hoặc tạo quá nhiều log/connection.
+Pods without proper requests/limits can affect the node and co-located workloads. A container can exhaust CPU, memory, PIDs, ephemeral storage, or generate excessive logs/connections.
 
-Các kiểm soát cần có:
+Controls to have:
 
-- CPU và memory requests để scheduler tính toán tài nguyên.
-- CPU và memory limits phù hợp với profile ứng dụng.
-- Ephemeral storage request/limit cho dữ liệu tạm và log trên node.
-- PID limit ở runtime/node khi nền tảng hỗ trợ.
-- Namespace ResourceQuota và LimitRange.
-- Giới hạn concurrency, queue depth và connection đến downstream.
-- Timeout, retry và circuit breaker để tránh khuếch đại lỗi.
-- Readiness/liveness/startup probe được thiết kế đúng mục đích.
+- CPU and memory requests so the scheduler accounts for resources.
+- CPU and memory limits aligned with the application profile.
+- Ephemeral storage requests/limits for temporary data and logs on the node.
+- PID limits at the runtime/node level when supported by the platform.
+- Namespace `ResourceQuota` and `LimitRange`.
+- Limits on concurrency, queue depth, and downstream connections.
+- Timeouts, retries, and circuit breakers to prevent error amplification.
+- Properly designed readiness/liveness/startup probes.
 
-CPU limit quá thấp có thể gây throttling; memory limit quá thấp có thể khiến container bị OOMKilled. Ngược lại, không có giới hạn có thể cho phép một workload ảnh hưởng node. Đặt ngưỡng dựa trên quan sát và tải dự kiến, không sao chép cùng giá trị cho mọi Pod.
+CPU limits set too low can cause throttling; memory limits set too low can trigger `OOMKilled`. Conversely, absent limits can allow one workload to degrade the node. Set thresholds based on observation and expected load rather than copying identical values for every Pod.
 
-### 12.1. Probe và lifecycle hook
+### 12.1. Probes and lifecycle hooks
 
-Readiness probe quyết định Pod có nhận traffic qua Service hay không; liveness probe giúp phát hiện tiến trình không còn hoạt động đúng; startup probe dành cho ứng dụng khởi động lâu. Cấu hình probe sai có thể tạo restart loop hoặc đưa Pod chưa sẵn sàng vào phục vụ. Lifecycle hook và termination grace period cần được kiểm tra để tránh xử lý request dở dang, mất dữ liệu hoặc bỏ qua bước cleanup.
+Readiness probes determine whether a Pod receives traffic via a Service; liveness probes detect stalled processes; startup probes protect slow-starting applications. Misconfigured probes can cause restart loops or route traffic to unready Pods. Review lifecycle hooks and termination grace periods to avoid dropping in-flight requests, losing data, or skipping cleanup steps.
 
-## 13. Observability và runtime detection
+## 13. Observability and runtime detection
 
-Kubernetes audit log ghi lại request đến API server, còn container log và runtime telemetry cho biết hoạt động của workload. Cần kết hợp để truy vết ai tạo Pod, ai sửa spec, image nào chạy và hành động nào xảy ra trong container.
+Kubernetes audit logs record requests to the API server, while container logs and runtime telemetry capture workload activity. Combine them to trace who created a Pod, who modified the spec, which image ran, and what actions occurred inside the container.
 
-Sự kiện nên theo dõi:
+Events to monitor:
 
-- Tạo, sửa, xóa Pod và workload controller.
-- Thay đổi service account, RoleBinding, ClusterRoleBinding và Secret reference.
-- Pod chạy privileged, hostNetwork, hostPID, hostPath hoặc capability bất thường.
-- Image registry/digest mới hoặc image không có signature/provenance.
-- Thêm ephemeral container, exec, attach hoặc port-forward.
-- Pod được schedule lên node pool nhạy cảm hoặc node không dự kiến.
-- Network connection bất thường, DNS query lạ và egress đến metadata/private admin endpoint.
-- Process, file, binary hoặc syscall bất thường theo runtime detection policy.
-- OOMKilled, restart loop, eviction, CPU/memory/ephemeral storage tăng bất thường.
-- Pod Security Admission hoặc admission policy từ chối cấu hình.
+- Create, update, delete of Pods and workload controllers.
+- Changes to service accounts, `RoleBinding`, `ClusterRoleBinding`, and Secret references.
+- Pods running `privileged`, `hostNetwork`, `hostPID`, `hostPath`, or unusual capabilities.
+- New image registries/digests or images lacking signatures/provenance.
+- Adding ephemeral containers, `exec`, `attach`, or `port-forward`.
+- Pods scheduled onto sensitive node pools or unexpected nodes.
+- Anomalous network connections, strange DNS queries, and egress to metadata/private admin endpoints.
+- Anomalous processes, files, binaries, or syscalls per runtime detection policies.
+- `OOMKilled`, restart loops, evictions, and anomalous CPU/memory/ephemeral storage spikes.
+- Pod Security Admission or admission policy rejections.
 
-Log cần liên kết Pod UID, namespace, owner workload, node, container ID, image digest và request/audit identity. Không log token service account, Secret value hoặc payload nhạy cảm. Bảo vệ log tập trung khỏi bị xóa bởi quyền trong Pod.
+Logs should correlate Pod UID, namespace, owner workload, node, container ID, image digest, and request/audit identity. Do not log service account tokens, Secret values, or sensitive payloads. Protect centralized logs against deletion by privileges inside Pods.
 
-## 14. Attack path thường gặp
+## 14. Common attack paths
 
-| Điểm bắt đầu | Điều kiện yếu | Đường tác động có thể xảy ra |
+| Entry point | Weak condition | Potential impact path |
 |---|---|---|
-| Ứng dụng nhận request độc hại | Lỗ hổng ứng dụng và token service account được mount | Chiếm tiến trình → dùng token → gọi Kubernetes API theo RBAC |
-| Container trong Pod bị chiếm | Volume chia sẻ chứa dữ liệu hoặc socket nhạy cảm | Truy cập dữ liệu sidecar hoặc điều khiển thành phần khác trong Pod |
-| Pod được phép tạo tùy ý | Admission yếu và namespace chứa Secret/service account nhạy cảm | Tạo Pod mới → mount Secret hoặc dùng service account có quyền |
-| Container privileged | Host namespace/device/capability rộng | Từ container tác động đến node hoặc workload khác |
-| HostPath mount runtime socket | Container có quyền truy cập socket | Gửi lệnh đến container runtime và ảnh hưởng workload trên node |
-| Image bị xâm phạm | Registry/build pipeline không được bảo vệ | Mã độc chạy với quyền và network của Pod |
-| NetworkPolicy thiếu | Pod có thể truy cập dịch vụ nội bộ không cần thiết | Di chuyển ngang đến database, admin API hoặc metadata endpoint |
-| Node kernel/runtime yếu | Pod có thể khai thác lỗ hổng runtime/kernel | Vượt ranh giới container đến node và các workload khác |
+| Application receives malicious request | App vulnerability and mounted service account token | Compromise process → use token → call Kubernetes API per RBAC |
+| Container in Pod compromised | Shared volume holds sensitive data or socket | Access sidecar data or control another component in the Pod |
+| Arbitrary Pod creation allowed | Weak admission and namespace holds sensitive Secrets/SAs | Create new Pod → mount Secret or use privileged service account |
+| Privileged container | Broad host namespaces/devices/capabilities | From container, impact node or other workloads |
+| `hostPath` mounts runtime socket | Container has access to socket | Send commands to container runtime and affect workloads on node |
+| Compromised image | Unprotected registry/build pipeline | Malicious code executes with Pod's privileges and network |
+| Missing `NetworkPolicy` | Pod can reach unnecessary internal services | Lateral movement to databases, admin APIs, or metadata endpoints |
+| Weak node kernel/runtime | Pod exploits runtime/kernel flaw | Escape container boundary to node and other workloads |
 
-Đây là các đường tấn công có điều kiện, không phải kết quả tự động của việc chạy Pod. Khi đánh giá, cần xác minh từng mắt xích: quyền tạo workload, admission, token/Secret, runtime, network route, node placement và khả năng truy cập tài nguyên.
+These are conditional attack paths, not automatic consequences of running a Pod. When assessing, verify each link: workload creation rights, admission, tokens/Secrets, runtime, network routes, node placement, and resource reachability.
 
-## 15. Ví dụ Pod với cấu hình bảo mật cơ bản
+## 15. Example Pod with baseline security configuration
 
-Ví dụ sau minh họa một Pod ứng dụng không cần gọi Kubernetes API, chạy non-root, giảm capability, dùng seccomp mặc định, root filesystem read-only và giới hạn tài nguyên. Image digest, UID/GID, probe và đường dẫn cần được thay bằng giá trị phù hợp với ứng dụng thật.
+The following example illustrates an application Pod that does not need to call the Kubernetes API, runs non-root, drops capabilities, uses default seccomp, has a read-only root filesystem, and sets resource limits. Image digest, UID/GID, probes, and paths must be replaced with values fitting the real application.
 
 ```yaml
 apiVersion: v1
@@ -544,19 +544,19 @@ spec:
         sizeLimit: 128Mi
 ```
 
-Điểm cần xác minh:
+Points to verify:
 
-- Service account `payments-api-runtime` không có quyền rộng; token không tự mount vì ứng dụng không cần Kubernetes API.
-- Image được pin bằng digest đã phê duyệt và registry được tin cậy.
-- Image thực sự hỗ trợ UID/GID 10001 và ghi được vào volume `/tmp`.
-- Không có privileged, host namespace, hostPath hoặc hostPort.
-- Runtime hỗ trợ `RuntimeDefault` seccomp và policy admission cho phép cấu hình.
-- Resource limits/probes phù hợp với profile thực tế; endpoint health không tiết lộ thông tin nhạy cảm.
-- NetworkPolicy giới hạn ingress/egress theo đúng luồng nghiệp vụ.
+- Service account `payments-api-runtime` lacks broad privileges; token is not auto-mounted since the app does not need the Kubernetes API.
+- Image is pinned by approved digest from a trusted registry.
+- Image genuinely supports UID/GID `10001` and can write to `/tmp` volume.
+- No `privileged`, host namespaces, `hostPath`, or `hostPort`.
+- Runtime supports `RuntimeDefault` seccomp and admission policy permits the configuration.
+- Resource limits/probes match the actual profile; health endpoints do not expose sensitive data.
+- `NetworkPolicy` restricts ingress/egress to intended business flows.
 
-## 16. Ví dụ bản ghi Pod attack surface
+## 16. Pod attack surface record example
 
-Inventory nên lưu cả cấu hình mong muốn và trạng thái runtime. Ví dụ YAML sau mô tả các thuộc tính quan trọng của một workload:
+Inventory should capture both desired configuration and runtime state. The following YAML illustrates key attributes of a workload:
 
 ```yaml
 pod_attack_surface:
@@ -615,92 +615,92 @@ pod_attack_surface:
     last_reviewed: "2026-11-28"
 ```
 
-Các giá trị chỉ minh họa cấu trúc inventory. Cần xác minh `network_policy_enforced` từ CNI thực tế, `image_signature_verification` từ admission/runtime policy và `pod_security_standard` từ namespace labels/admission configuration, không chỉ dựa vào trường khai báo trong hồ sơ.
+Values illustrate inventory structure only. Verify `network_policy_enforced` from the actual CNI, `image_signature_verification` from admission/runtime policy, and `pod_security_standard` from namespace labels/admission configuration rather than relying solely on declared inventory fields.
 
-## 17. Kiểm thử Pod security có phạm vi
+## 17. Scoped Pod security testing
 
-Kiểm thử phải giới hạn theo cluster, namespace, workload, node pool và tài khoản được phê duyệt. Bắt đầu bằng đọc manifest, admission policy và RBAC; chỉ thực hiện thao tác runtime hoặc thay đổi workload trong môi trường thử nghiệm.
+Testing must be restricted to approved clusters, namespaces, workloads, node pools, and accounts. Start by reading manifests, admission policies, and RBAC; only perform runtime operations or workload modifications in test environments.
 
-Các bước xác minh phù hợp:
+Appropriate verification steps:
 
-1. Đối chiếu Pod instance với controller template, revision và image digest.
-2. Kiểm tra service account, automount token, RoleBinding và quyền thực tế.
-3. Xác minh Pod Security Admission và admission policy có chặn cấu hình privileged/hostPath ngoài policy.
-4. Kiểm tra runAsNonRoot, user/group, capabilities, privilege escalation, seccomp và read-only root filesystem.
-5. Kiểm tra hostNetwork, hostPID, hostIPC, hostPath, hostPort, device và runtime socket.
-6. Rà soát volume mount, Secret reference, projected token, fsGroup và quyền ghi.
-7. Xác minh image registry, digest, signature, SBOM và kết quả scan.
-8. Kiểm tra Service, Ingress/Gateway, NetworkPolicy và egress từ Pod theo scope.
-9. Xác minh resource request/limit, quota, probe, retry và hành vi khi OOM/eviction.
-10. Kiểm tra node placement, RuntimeClass và mức cô lập phù hợp với loại workload.
-11. Rà soát quyền exec/attach/port-forward/ephemeralcontainers và audit log.
-12. Xác minh log không chứa Secret, token hoặc payload nhạy cảm.
+1. Reconcile Pod instances against controller templates, revisions, and image digests.
+2. Check service accounts, token automounting, `RoleBinding`, and effective permissions.
+3. Verify Pod Security Admission and admission policies block out-of-policy `privileged`/`hostPath` configs.
+4. Check `runAsNonRoot`, user/group, capabilities, privilege escalation, seccomp, and read-only root filesystem.
+5. Check `hostNetwork`, `hostPID`, `hostIPC`, `hostPath`, `hostPort`, devices, and runtime sockets.
+6. Review volume mounts, Secret references, projected tokens, `fsGroup`, and write permissions.
+7. Verify image registry, digest, signature, SBOM, and scan results.
+8. Verify Services, Ingress/Gateway, `NetworkPolicy`, and Pod egress within scope.
+9. Verify resource requests/limits, quotas, probes, retries, and OOM/eviction behavior.
+10. Check node placement, `RuntimeClass`, and isolation appropriate to the workload type.
+11. Review `exec`/`attach`/`port-forward`/`ephemeralcontainers` permissions and audit logs.
+12. Verify logs contain no Secrets, tokens, or sensitive payloads.
 
-Không tạo Pod privileged, mount host filesystem hoặc thử khai thác container escape trên production. Dùng fixture và cluster lab được phê duyệt để xác minh admission, runtime isolation và NetworkPolicy. Không chạy `kubectl exec` hoặc debug container trên workload của tenant khác nếu chưa có quyền và mục đích cụ thể.
+Do not create privileged Pods, mount host filesystems, or attempt container escape exploits in production. Use fixtures and approved lab clusters to verify admission, runtime isolation, and `NetworkPolicy`. Do not run `kubectl exec` or debug containers on another tenant's workload without explicit authorization and purpose.
 
-## 18. Ưu tiên phát hiện và hướng xử lý
+## 18. Prioritizing findings and remediation direction
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential impact | Initial remediation direction |
 |---|---|---|
-| Container chạy privileged | Có thể tác động sâu đến node và thiết bị | Loại bỏ; tách workload đặc quyền và áp policy riêng |
-| `hostPath` trỏ đến host root hoặc runtime socket | Truy cập filesystem/runtime của node | Thay bằng volume phù hợp; nếu bắt buộc, giới hạn path và quyền |
-| `hostNetwork`, `hostPID` hoặc `hostIPC` không cần thiết | Giảm cô lập giữa Pod và node | Tắt và dùng Service/volume/network riêng |
-| Service account token tự mount nhưng không cần | Tăng cơ hội đánh cắp token khi container bị chiếm | `automountServiceAccountToken: false` hoặc projected token tối thiểu |
-| Service account có quyền cluster-wide | Compromise Pod có thể ảnh hưởng nhiều namespace/tài nguyên | RBAC least privilege, RoleBinding hẹp và tách identity |
-| Người dùng có quyền tạo Pod tùy ý | Có thể mount Secret hoặc chọn service account trong namespace | Hạn chế create workload và enforce admission policy |
-| Root filesystem writable, chạy root và capability rộng | Tăng khả năng thay đổi môi trường và tác động khi bị khai thác | Non-root, read-only rootfs, drop capabilities và seccomp |
-| Image dùng tag mutable hoặc registry không tin cậy | Nội dung chạy có thể thay đổi hoặc bị xâm phạm | Pin digest, signature/provenance và registry allowlist |
-| NetworkPolicy thiếu hoặc CNI không enforce | Pod có thể kết nối rộng đến tài nguyên nội bộ | Default deny, allowlist và xác minh dataplane |
-| Secret mount vào mọi container | Sidecar hoặc container phụ có thể đọc credential không cần thiết | Mount tối thiểu theo container và rotation |
-| Không có resource limit | Một Pod có thể gây cạn tài nguyên node | Requests/limits, quota và giám sát |
-| Ephemeral container/exec không được kiểm soát | Có thể quan sát hoặc can thiệp workload | RBAC hẹp, approval, audit và thời hạn |
-| Workload không tin cậy chạy chung node nhạy cảm | Tăng tác động nếu có lỗi kernel/runtime | Tách node pool hoặc dùng sandbox runtime phù hợp |
+| Container runs `privileged` | Can deeply impact node and devices | Remove; isolate privileged workloads with dedicated policy |
+| `hostPath` points to host root or runtime socket | Access to node filesystem/runtime | Replace with appropriate volume; if mandatory, restrict path and rights |
+| Unnecessary `hostNetwork`, `hostPID`, or `hostIPC` | Reduces isolation between Pod and node | Disable and use dedicated Service/volume/network |
+| Service account token auto-mounted unnecessarily | Increases token theft opportunity on container compromise | `automountServiceAccountToken: false` or minimal projected token |
+| Service account holds cluster-wide permissions | Pod compromise can impact multiple namespaces/resources | RBAC least privilege, narrow `RoleBinding`, and identity separation |
+| Users can create arbitrary Pods | Can mount Secrets or pick service accounts in the namespace | Restrict workload creation and enforce admission policies |
+| Writable root filesystem, running as root, broad capabilities | Increases ability to modify environment and post-exploit impact | Non-root, read-only rootfs, drop capabilities, and seccomp |
+| Image uses mutable tag or untrusted registry | Running code can change or be compromised | Pin digest, signature/provenance, and registry allowlist |
+| Missing `NetworkPolicy` or CNI does not enforce | Pod can connect broadly to internal resources | Default deny, allowlist, and dataplane verification |
+| Secrets mounted into every container | Sidecar or helper container can read unneeded credentials | Minimal per-container mounts and rotation |
+| Missing resource limits | One Pod can exhaust node resources | Requests/limits, quotas, and monitoring |
+| Uncontrolled ephemeral containers/`exec` | Can observe or tamper with workloads | Narrow RBAC, approvals, audits, and time limits |
+| Untrusted workloads co-located on sensitive nodes | Amplifies impact of kernel/runtime bugs | Separate node pools or use appropriate sandbox runtime |
 
-Ưu tiên cao với Pod có quyền host, service account mạnh, Secret nhạy cảm, network reachability rộng hoặc chạy trên node chứa workload quan trọng. Một cấu hình non-root đơn lẻ không đủ để đánh giá an toàn; cần xem toàn bộ Pod spec, RBAC, image, network và node boundary.
+Prioritize Pods with host privileges, powerful service accounts, sensitive Secrets, broad network reachability, or placement on nodes holding critical workloads. A non-root setting alone is insufficient to judge safety; review the entire Pod spec, RBAC, image, network, and node boundary.
 
-## 19. Vòng đời và quản lý ngoại lệ
+## 19. Lifecycle and exception management
 
-Pod thay đổi thường xuyên, do đó kiểm soát cần gắn với template và pipeline thay vì chỉ kiểm tra một instance. Khi workload thay đổi image, service account, volume, port, security context hoặc node placement, cần rà soát lại attack surface.
+Pods change frequently, so controls must bind to templates and pipelines rather than checking only a single instance. Re-evaluate the attack surface whenever a workload changes images, service accounts, volumes, ports, security contexts, or node placement.
 
-Một vòng đời tham khảo:
+A reference lifecycle:
 
-1. **Đăng ký:** xác định owner, namespace, workload controller, dữ liệu và mức criticality.
-2. **Thiết kế:** chọn image, service account, security context, volume, network và resource profile.
-3. **Rà soát:** kiểm tra RBAC, admission, supply chain, node placement và downstream access.
-4. **Phê duyệt:** xem xét ngoại lệ privileged, hostPath, host namespace, token hoặc quyền rộng.
-5. **Triển khai:** áp manifest qua pipeline/GitOps có kiểm soát và lưu revision.
-6. **Vận hành:** giám sát Pod runtime, image digest, node, network và audit event.
-7. **Rà soát định kỳ:** đối chiếu desired/live state và loại bỏ quyền/volume không còn cần.
-8. **Ngừng sử dụng:** scale down/xóa workload, thu hồi service account/Secret/RBAC và dọn tài nguyên liên quan.
+1. **Registration:** identify owner, namespace, workload controller, data, and criticality level.
+2. **Design:** select image, service account, security context, volumes, network, and resource profile.
+3. **Review:** check RBAC, admission, supply chain, node placement, and downstream access.
+4. **Approval:** review exceptions for `privileged`, `hostPath`, host namespaces, tokens, or broad permissions.
+5. **Deployment:** apply manifests via controlled pipeline/GitOps and store revisions.
+6. **Operations:** monitor Pod runtime, image digests, nodes, networking, and audit events.
+7. **Periodic review:** reconcile desired/live state and remove obsolete permissions/volumes.
+8. **Decommissioning:** scale down/delete workload, revoke service accounts/Secrets/RBAC, and clean up related resources.
 
-Ngoại lệ cần có Pod/workload cụ thể, lý do kỹ thuật, owner, phạm vi node/namespace, kiểm soát thay thế, ngày hết hạn và audit. Tránh policy cho phép privileged hoặc hostPath trên toàn cluster chỉ vì một DaemonSet cần truy cập host.
+Exceptions must specify the exact Pod/workload, technical justification, owner, node/namespace scope, compensating controls, expiration date, and auditing. Avoid cluster-wide policies allowing `privileged` or `hostPath` merely because a single DaemonSet needs host access.
 
-Các thay đổi cần kích hoạt rà soát gồm thêm container/sidecar, image registry hoặc digest mới, service account mới, quyền RBAC mở rộng, volume/Secret mount mới, host namespace bật, NetworkPolicy thay đổi, RuntimeClass thay đổi và node pool mới.
+Changes that should trigger a review include adding containers/sidecars, new image registries or digests, new service accounts, expanded RBAC permissions, new volume/Secret mounts, enabling host namespaces, `NetworkPolicy` changes, `RuntimeClass` changes, and new node pools.
 
-## 20. Checklist kiểm kê Pod
+## 20. Pod inventory checklist
 
-- [ ] Đã kiểm kê Pod instance và workload controller tạo ra nó.
-- [ ] Có cluster, namespace, owner, UID, revision, node và image digest.
-- [ ] Đã liệt kê app container, init container, sidecar và ephemeral container.
-- [ ] Hiểu rõ container nào chia sẻ network namespace, volume và process namespace.
-- [ ] Service account riêng, RBAC tối thiểu và token không tự mount nếu không cần.
-- [ ] Quyền tạo Pod, exec, attach, port-forward và ephemeralcontainers được giới hạn.
-- [ ] Workload identity cloud được ánh xạ hẹp và không dùng credential tĩnh rộng.
-- [ ] Container chạy non-root khi có thể, privilege escalation tắt và capabilities được drop.
-- [ ] `readOnlyRootFilesystem` bật khi ứng dụng hỗ trợ; writable path được mount riêng.
-- [ ] Seccomp RuntimeDefault và LSM policy được áp dụng theo khả năng runtime.
-- [ ] Không dùng privileged, hostNetwork, hostPID, hostIPC, hostPath hoặc hostPort ngoài ngoại lệ.
-- [ ] Pod Security Admission/PSS và admission policy được enforce ở namespace phù hợp.
-- [ ] Image đến từ registry được phép, pin digest và có quy trình signature/SBOM/scan.
-- [ ] Volume và Secret mount theo nguyên tắc tối thiểu; encryption at rest và RBAC được kiểm tra.
-- [ ] Service, Ingress/Gateway và NetworkPolicy giới hạn ingress/egress; CNI thực sự enforce.
-- [ ] Node placement và RuntimeClass phù hợp với mức tin cậy của workload.
-- [ ] CPU, memory, ephemeral storage, PID và concurrency có giới hạn phù hợp.
-- [ ] Probe, retry, termination và lifecycle hook không gây gián đoạn hoặc xử lý sai.
-- [ ] Audit log, runtime monitoring và alert bao phủ thay đổi spec cùng hành vi bất thường.
-- [ ] Kiểm thử được thực hiện trong cluster/namespace/node thuộc phạm vi phê duyệt.
-- [ ] Ngoại lệ có owner, lý do, kiểm soát thay thế và thời hạn.
+- [ ] Inventoried Pod instances and the workload controllers that create them.
+- [ ] Recorded cluster, namespace, owner, UID, revision, node, and image digest.
+- [ ] Listed app containers, init containers, sidecars, and ephemeral containers.
+- [ ] Understood which containers share network namespace, volumes, and process namespace.
+- [ ] Dedicated service account, minimal RBAC, and token not auto-mounted when unneeded.
+- [ ] Pod creation, `exec`, `attach`, `port-forward`, and `ephemeralcontainers` rights restricted.
+- [ ] Cloud workload identity narrowly mapped without broad static credentials.
+- [ ] Containers run non-root when possible, privilege escalation disabled, and capabilities dropped.
+- [ ] `readOnlyRootFilesystem` enabled when supported; writable paths mounted separately.
+- [ ] Seccomp `RuntimeDefault` and LSM policies applied per runtime capability.
+- [ ] No `privileged`, `hostNetwork`, `hostPID`, `hostIPC`, `hostPath`, or `hostPort` outside exceptions.
+- [ ] Pod Security Admission/PSS and admission policies enforced in appropriate namespaces.
+- [ ] Images from permitted registries, pinned by digest, with signature/SBOM/scan processes.
+- [ ] Volumes and Secret mounts follow least privilege; encryption at rest and RBAC checked.
+- [ ] Services, Ingress/Gateway, and `NetworkPolicy` restrict ingress/egress; CNI actually enforces.
+- [ ] Node placement and `RuntimeClass` match workload trust level.
+- [ ] CPU, memory, ephemeral storage, PIDs, and concurrency have appropriate limits.
+- [ ] Probes, retries, termination, and lifecycle hooks do not cause disruption or mishandling.
+- [ ] Audit logs, runtime monitoring, and alerts cover spec changes and anomalous behavior.
+- [ ] Testing conducted within approved cluster/namespace/node scope.
+- [ ] Exceptions have owners, justification, compensating controls, and expirations.
 
-## Kết luận
+## Conclusion
 
-Pod là đơn vị triển khai quan trọng của Kubernetes và kết nối nhiều ranh giới bảo mật: image, container, service account, volume, network, node và control plane. Kiểm kê cần theo dõi cả workload template lẫn Pod instance, phân biệt quyền invoke/API với quyền execution, hiểu rõ các tài nguyên được chia sẻ và xác minh cấu hình thực tế. Non-root, capability tối thiểu, seccomp, read-only filesystem, Pod Security Admission, image digest/signature, Secret mount tối thiểu, NetworkPolicy và resource limits giúp giảm bề mặt tấn công. Với workload đặc quyền hoặc đa tenant, cần tách node/runtime phù hợp và quản lý ngoại lệ theo vòng đời. Khi mọi Pod có owner, danh tính, đường mạng, nguồn image và bằng chứng kiểm soát rõ ràng, tổ chức có thể giảm nguy cơ một container bị xâm phạm trở thành đường đi đến node, namespace hoặc tài nguyên cloud khác.
+The Pod is Kubernetes's core deployment unit and connects multiple security boundaries: image, container, service account, volume, network, node, and control plane. Inventorying must track both workload templates and Pod instances, distinguish invoke/API permissions from execution permissions, understand shared resources, and verify live configuration. Non-root execution, minimal capabilities, seccomp, read-only filesystems, Pod Security Admission, image digests/signatures, minimal Secret mounts, `NetworkPolicy`, and resource limits shrink the attack surface. For privileged or multi-tenant workloads, separate nodes/runtimes appropriately and manage exceptions across the lifecycle. When every Pod has a clear owner, identity, network path, image origin, and control evidence, organizations reduce the risk of a compromised container becoming a path to nodes, namespaces, or other cloud resources.

@@ -1,107 +1,107 @@
-# Provisioning theo group trong IAM
+# Group-Based Provisioning in IAM
 
-> **Chương:** Account provisioning  
-> **Bài:** Provisioning theo group (*group-based provisioning*)  
+> **Chapter:** Account provisioning  
+> **Lesson:** Group-based provisioning  
 > **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`  
-> **Bối cảnh:** Quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**, từ cấp tài khoản và quyền đến điều chỉnh, thu hồi, rà soát. Nội dung kết nối **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và giảm quyền truy cập tồn dư.
+> **Context:** Identity lifecycle management along **Joiner–Mover–Leaver (JML)**, from provisioning accounts and access to adjustment, revocation, and review. The content connects **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and reducing residual access.
 
-## 1. Provisioning theo group giải quyết vấn đề gì?
+## 1. What Problem Does Group-Based Provisioning Solve?
 
-Một công ty dùng email, CRM, hệ thống nhân sự, kho tài liệu, hệ thống kế toán và nhiều ứng dụng SaaS. Khi có nhân viên mới, quản trị viên có thể tạo tài khoản tại từng ứng dụng và gán quyền bằng tay. Cách này dễ dẫn đến cấp thiếu, cấp nhầm, khó thu hồi và không biết nguồn nào đã cấp quyền.
+A company uses email, CRM, HR systems, document repositories, accounting systems, and multiple SaaS applications. When a new employee joins, administrators could create accounts in each application and assign permissions manually. That approach easily leads to under-provisioning, misassignment, difficult revocation, and uncertainty over which source granted the access.
 
-**Provisioning theo group** là phương pháp sử dụng **tư cách thành viên của nhóm (group membership)** làm tín hiệu để tự động tạo hoặc kích hoạt tài khoản, gán vai trò/quyền trong ứng dụng đích, đồng thời cập nhật hoặc thu hồi chúng khi thành viên thay đổi. Group có thể do quản trị viên cấp theo quy trình, hoặc được tính từ thuộc tính danh tính đáng tin cậy theo chính sách.
+**Group-based provisioning** is the method of using **group membership** as a signal to automatically create or activate accounts, assign roles/permissions in target applications, and update or revoke them when membership changes. Groups may be assigned by administrators through a workflow, or computed from trusted identity attributes according to policy.
 
-Ví dụ, nhân viên Mai thuộc bộ phận chăm sóc khách hàng, chi nhánh Hà Nội:
+For example, employee Mai belongs to customer support at the Hanoi branch:
 
-- Group `app-crm-users` biểu diễn ai cần được cấp tài khoản CRM.
-- Group `crm-support-hanoi` biểu diễn ai được thao tác trên nghiệp vụ chăm sóc khách hàng ở Hà Nội.
-- Group `crm-export-approvers` chỉ dành cho người đã được duyệt quyền xuất dữ liệu nhạy cảm.
+- Group `app-crm-users` represents who needs a CRM account provisioned.
+- Group `crm-support-hanoi` represents who can act on customer support operations in Hanoi.
+- Group `crm-export-approvers` is reserved only for people approved to export sensitive data.
 
-Khi Mai được thêm vào các group phù hợp, IAM có thể đồng bộ account và membership sang CRM. Khi Mai đổi vị trí, membership cũ được đánh giá lại. Nếu Mai không còn cần CRM, hệ thống phải thu hồi quyền/khả năng truy cập theo chính sách. Quyết định được ghi nhận từ **sự kiện, chính sách, nguồn nhóm và trạng thái thực tế tại hệ thống đích**.
+When Mai is added to the appropriate groups, IAM can synchronize the account and memberships to CRM. When Mai changes positions, old memberships are re-evaluated. If Mai no longer needs CRM, the system must revoke permissions/access capabilities per policy. Decisions are recorded from **events, policies, group sources, and actual state at target systems**.
 
-Group-based provisioning giúp giảm thao tác lặp nhưng **không tự bảo đảm** phân quyền đúng. Hiệu quả phụ thuộc vào ai quản lý group, group có ý nghĩa gì, nhóm được ánh xạ sang quyền nào và connector có thực thi/đối soát chính xác hay không.
+Group-based provisioning reduces repetitive work but **does not automatically guarantee** accurate authorization. Effectiveness depends on who manages groups, what groups signify, which permissions groups map to, and whether connectors execute/reconcile accurately.
 
-## 2. Phân biệt group, role, entitlement và account
+## 2. Distinguishing Group, Role, Entitlement, and Account
 
-| Đối tượng | Vai trò trong provisioning | Ví dụ |
+| Object | Role in Provisioning | Example |
 |---|---|---|
-| **Identity** | Danh tính gốc cần quản lý vòng đời | Nhân viên Mai, nhà thầu Nam, workload `invoice-worker` |
-| **Account** | Biểu diễn danh tính tại hệ thống đích | Tài khoản của Mai trong CRM |
-| **Group** | Tập chủ thể được quản lý với membership | `app-crm-users`, `crm-support-hanoi` |
-| **Role** | Tập năng lực được một hệ thống định nghĩa | `crm.viewer`, `crm.editor` |
-| **Entitlement** | Đơn vị quyền hoặc grant cụ thể | Quyền `customer.read` trên tenant `hanoi` |
-| **Attribute** | Dữ liệu mô tả chủ thể/tài nguyên để tính chính sách | `department=support`, `region=north` |
-| **Provisioning rule** | Quy tắc nối sự kiện/membership sang tác vụ đích | Group `app-crm-users` → tạo account CRM |
-| **Target mapping** | Quy tắc ánh xạ group sang role/group/quyền trong ứng dụng | Group nguồn `crm-support-hanoi` → role `support` cùng phạm vi vùng |
-| **Approval** | Quyết định của người có thẩm quyền với quyền nhạy cảm | Chủ dữ liệu duyệt việc xuất toàn bộ khách hàng |
+| **Identity** | Root identity requiring lifecycle governance | Employee Mai, contractor Nam, workload `invoice-worker` |
+| **Account** | Identity representation at a target system | Mai's account in CRM |
+| **Group** | Managed set of subjects with membership | `app-crm-users`, `crm-support-hanoi` |
+| **Role** | Set of capabilities defined by a system | `crm.viewer`, `crm.editor` |
+| **Entitlement** | Specific permission unit or grant | `customer.read` permission on tenant `hanoi` |
+| **Attribute** | Data describing subject/resource to evaluate policy | `department=support`, `region=north` |
+| **Provisioning rule** | Rule connecting event/membership to target task | Group `app-crm-users` → create CRM account |
+| **Target mapping** | Rule mapping group to role/group/permission inside app | Source group `crm-support-hanoi` → `support` role with matching region scope |
+| **Approval** | Decision of an authorized person for sensitive rights | Data owner approves exporting all customers |
 
-Một **group không phải role** về bản chất. Group là tập thành viên; role là cách biểu diễn năng lực hoặc trách nhiệm trong hệ thống. Trong triển khai cụ thể, việc là thành viên group có thể dẫn đến role assignment, nhưng cần một quy tắc ánh xạ rõ ràng.
+A **group is not a role** by nature. A group is a collection of members; a role is a representation of capability or responsibility in a system. In a concrete implementation, group membership can lead to role assignment, but an explicit mapping rule is required.
 
-Tương tự, **có account không đồng nghĩa có entitlement**. CRM có thể đã tạo user nhưng chưa gán role; người dùng đăng nhập được mà không xem được tài liệu. Ngược lại, một user bị xóa khỏi group IdP vẫn có thể giữ local role được gán thủ công trong SaaS.
+Similarly, **having an account does not mean having entitlements**. CRM may have created the user without assigning a role yet; the user can sign in yet cannot view documents. Conversely, a user removed from an IdP group might still retain a local role manually assigned inside SaaS.
 
-### 2.1. Hai ý nghĩa phổ biến của group
+### 2.1. Two Common Uses of Groups
 
-Group có thể được sử dụng theo hai lớp:
+Groups can be used across two layers:
 
-1. **Group để quyết định provisioning:** ai được tạo account hoặc được đưa vào phạm vi quản lý của một ứng dụng.
-2. **Group để cấp quyền nghiệp vụ:** user có role/permission hoặc phạm vi dữ liệu nào trong ứng dụng.
+1. **Groups to decide provisioning:** who gets an account created or enters the management scope of an application.
+2. **Groups to grant business permissions:** which roles/permissions or data scopes a user holds inside the application.
 
-Không nên buộc hai lớp này trùng nhau. Ví dụ, `app-crm-users` là điều kiện được tạo account, còn `crm-support-hanoi` dùng để giới hạn tính năng và khu vực. Có account CRM không tự động cho phép xuất danh sách khách hàng.
+Do not force these two layers to be identical. For example, `app-crm-users` is the condition to create an account, whereas `crm-support-hanoi` restricts features and region. Having a CRM account does not automatically allow exporting customer lists.
 
-### 2.2. Group trong IdP và group tại SaaS không nhất thiết là một
+### 2.2. IdP Groups and SaaS Groups Are Not Necessarily One and the Same
 
-Một doanh nghiệp có thể có nhóm `crm-support-hanoi` trong IdP, nhưng SaaS lại dùng nhóm nội bộ `SupportNorth`. IAM cần một **mapping có quản lý**, tránh dựa hoàn toàn vào trùng tên hiển thị.
+An enterprise may have group `crm-support-hanoi` in the IdP, while SaaS uses internal group `SupportNorth`. IAM needs a **governed mapping**, avoiding total reliance on matching display names.
 
-Đặc biệt, group ID ổn định thường đáng tin hơn một tên nhóm có thể bị đổi. Khi một group được đổi tên hoặc di chuyển, hệ thống phải kiểm tra tác động lên connector và các mapping hiện hành.
+In particular, stable group IDs are generally more reliable than mutable group names. When a group is renamed or moved, the system must check impact on connectors and active mappings.
 
-## 3. Kiến trúc tham chiếu cho provisioning theo group
+## 3. Reference Architecture for Group-Based Provisioning
 
 ~~~mermaid
 flowchart TD
-    HR[HRIS / hợp đồng: nguồn danh tính có thẩm quyền] --> EV[Sự kiện Joiner, Mover, Leaver]
+    HR[HRIS / contract: authoritative identity source] --> EV[Joiner, Mover, Leaver events]
     EV --> IAM[IAM lifecycle / Identity Governance]
-    IAM --> RULE[Chính sách tính group và duyệt ngoại lệ]
-    OWNER[Chủ dữ liệu / chủ ứng dụng] --> RULE
+    IAM --> RULE[Group computation policy and exception approval]
+    OWNER[Data owner / application owner] --> RULE
     RULE --> IDP[IdP / Directory: membership, user, group]
-    IDP --> CONN[Provisioning connector: SCIM / API / tác vụ thủ công]
-    CONN --> APP[SaaS / hệ thống nội bộ]
-    APP --> CHECK[Readback trạng thái account, group, role]
-    CHECK -->|Khớp| AUDIT[Audit / bằng chứng kết thúc]
-    CHECK -->|Lệch hoặc lỗi| REPAIR[Ticket, cảnh báo, retry có kiểm soát]
+    IDP --> CONN[Provisioning connector: SCIM / API / manual task]
+    CONN --> APP[SaaS / internal systems]
+    APP --> CHECK[Readback account, group, role state]
+    CHECK -->|Matches| AUDIT[Audit / closure evidence]
+    CHECK -->|Drift or error| REPAIR[Ticket, alert, controlled retry]
     REPAIR --> CONN
 ~~~
 
-> Trong sơ đồ, mỗi khối thể hiện **chức năng**, không nhất thiết là một sản phẩm riêng. Có tổ chức tính membership ngay trong IdP, tổ chức khác dùng bộ máy governance riêng. Hệ thống đích có thể hỗ trợ SCIM hoặc chỉ có API riêng.
+> In the diagram, each block represents a **function**, not necessarily a separate product. Some organizations compute memberships directly inside the IdP, while others use a dedicated governance engine. Target systems may support SCIM or only custom APIs.
 
-Một luồng thông thường gồm các bước:
+A typical flow includes these steps:
 
-1. Hệ thống có thẩm quyền phát sự kiện hoặc thuộc tính danh tính mới.
-2. Chính sách xác định danh tính có đủ điều kiện tham gia group nào; ngoại lệ được phê duyệt riêng.
-3. IAM/IdP tính membership và phát sinh sự kiện bổ sung hoặc loại bỏ thành viên.
-4. Provisioning engine xác định ứng dụng nào cần account và role/group nào phải thay đổi.
-5. Connector thực thi đến hệ thống đích; thao tác có thể bất đồng bộ.
-6. IAM đối soát account, membership và quyền hiệu lực, phát hiện phần còn thiếu hoặc quyền tồn dư.
-7. Mỗi quyết định được gắn với event ID, owner, approval, kết quả và thời điểm.
+1. The authoritative source emits an event or new identity attributes.
+2. Policies determine which groups the identity is eligible to join; exceptions are approved separately.
+3. IAM/IdP computes membership and emits member addition or removal events.
+4. The provisioning engine determines which apps need accounts and which roles/groups must change.
+5. Connectors execute against target systems; operations may be asynchronous.
+6. IAM reconciles accounts, memberships, and effective permissions, detecting missing items or residual access.
+7. Every decision is tied to an event ID, owner, approval, outcome, and timestamp.
 
-**Điểm mấu chốt:** thay đổi group trong IdP là một bước, còn **cấp/thu hồi quyền thực tế tại ứng dụng** là kết quả cần chứng minh.
+**Key takeaway:** changing a group in the IdP is one step, while **granting/revoking actual permissions at the application** is the outcome that must be proven.
 
-## 4. Các loại group và cách quản lý membership
+## 4. Group Types and Membership Management
 
-### 4.1. Group tĩnh do người có thẩm quyền quản lý
+### 4.1. Static Groups Managed by Authorized People
 
-Một quản trị viên hoặc chủ ứng dụng phê duyệt ai được vào `crm-export-approvers`. Đây là group phù hợp khi quyền nhạy cảm đòi hỏi quyết định riêng, không thể suy ra chỉ từ chức danh.
+An administrator or application owner approves who enters `crm-export-approvers`. This group type fits sensitive permissions requiring individual decisions that cannot be inferred solely from job titles.
 
-Điều kiện quản lý:
+Governance conditions:
 
-- Có owner, mục đích, hệ thống đích, mức nhạy cảm và lịch rà soát.
-- Thêm/gỡ thành viên theo ticket hoặc workflow có căn cứ.
-- Ghi nhận người yêu cầu, người duyệt, người thực thi và ngày hiệu lực.
-- Thành viên tạm thời có ngày hết hạn, được thu hồi khi hết hạn.
-- Có cơ chế xử lý khi owner rời tổ chức hoặc group không còn dùng.
+- Has an owner, purpose, target system, sensitivity level, and review schedule.
+- Add/remove members via justified tickets or workflows.
+- Record requester, approver, executor, and effective date.
+- Temporary members have expiration dates and are revoked upon expiry.
+- Mechanism exists to handle an owner leaving the organization or a group becoming obsolete.
 
-### 4.2. Group động theo thuộc tính
+### 4.2. Attribute-Based Dynamic Groups
 
-Một group có thể tính thành viên từ điều kiện:
+A group can compute members from conditions:
 
 ~~~text
 group: crm-support-hanoi
@@ -116,13 +116,13 @@ exclude if:
   identity.suspended == true
 ~~~
 
-Đây là **pseudocode minh họa**, không phải cú pháp policy được hỗ trợ sẵn bởi mọi IdP. Thuộc tính phải đến từ nguồn đáng tin; không nên cho user tự thay `department` hoặc `region` để nhận quyền.
+This is **illustrative pseudocode**, not policy syntax supported out of the box by every IdP. Attributes must come from trusted sources; users should not be able to self-edit `department` or `region` to gain permissions.
 
-Rủi ro của group động nằm ở chất lượng dữ liệu. Nếu HRIS cập nhật region chậm, membership có thể chậm thay đổi. Nếu một thuộc tính bị nhập sai, nhiều quyền có thể được cấp nhầm đồng thời. Cần kiểm tra chất lượng nguồn, thời điểm hiệu lực và điều kiện loại trừ.
+The risk of dynamic groups lies in data quality. If HRIS updates regions slowly, membership updates lag. If an attribute is mistyped, many permissions may be misgranted simultaneously. Check source quality, effective time, and exclusion rules.
 
-### 4.3. Nhóm lồng nhau (nested groups)
+### 4.3. Nested Groups
 
-Giả sử:
+Suppose:
 
 ~~~text
 all-customer-support
@@ -130,50 +130,50 @@ all-customer-support
   └─ customer-support-danang
 ~~~
 
-Nếu ứng dụng được cấp theo group cha, thành viên nhóm con **có thể** thừa hưởng quyền, nhưng chỉ khi hệ thống IAM/connector/target thực sự hỗ trợ ngữ nghĩa membership lồng nhau phù hợp. Không nên mặc định SCIM hay mọi SaaS tự mở rộng nested groups.
+If an application is provisioned by the parent group, child-group members **may** inherit permissions, but only if the IAM/connector/target system truly supports appropriate nested membership semantics. Do not assume SCIM or every SaaS automatically flattens nested groups.
 
-Nested group gây khó khi kiểm toán: nhân viên không có direct membership với group quyền cao nhưng vẫn nhận quyền theo đường kế thừa. Cần tính **effective membership**, xác định nguồn quyền và giới hạn độ sâu hoặc vòng tham chiếu nếu nền tảng yêu cầu.
+Nested groups complicate auditing: an employee lacks direct membership in a high-privilege group yet receives permissions via inheritance. Compute **effective membership**, identify permission provenance, and limit depth or circular references if required by the platform.
 
-### 4.4. Group hỗn hợp hoặc ngoại lệ
+### 4.4. Hybrid or Exception Groups
 
-Group động có thể loại trừ một số thành viên hoặc hỗ trợ ngoại lệ có phê duyệt. Khi thiết kế:
+Dynamic groups may exclude certain members or support approved exceptions. When designing:
 
-- Quy định thứ tự ưu tiên giữa dynamic rule, manual assignment, deny policy và exception.
-- Không cho một thao tác đồng bộ tự động ghi đè quyết định thu hồi khẩn cấp.
-- Buộc ngoại lệ có owner, thời hạn và lý do có thể kiểm toán.
-- Nếu group bắt nguồn từ cơ sở nhân sự, thay đổi nguồn phải được đánh giá trước khi áp dụng diện rộng.
+- Define precedence among dynamic rules, manual assignments, deny policies, and exceptions.
+- Do not let an automated sync overwrite an emergency revocation decision.
+- Require exceptions to have an owner, duration, and auditable reason.
+- If a group originates from HR data, evaluate source changes before broad application.
 
-## 5. Joiner: cấp account và entitlement từ membership
+## 5. Joiner: Provisioning Accounts and Entitlements from Membership
 
-Giả sử doanh nghiệp tuyển Lan vào bộ phận hỗ trợ khách hàng ở Hà Nội. Sự kiện Joiner bắt đầu khi nguồn nhân sự xác nhận bản ghi hợp lệ, trạng thái và ngày bắt đầu.
+Suppose the enterprise hires Lan into customer support in Hanoi. The Joiner event begins when the HR source confirms a valid record, status, and start date.
 
-### 5.1. Luồng Joiner chuẩn
+### 5.1. Standard Joiner Flow
 
-1. **Xác minh danh tính:** có identity ID ổn định, không tạo trùng, có owner và ngày hiệu lực.
-2. **Tính group cơ sở:** xác định `employee-base` và nhóm dành cho ứng dụng cần thiết theo vị trí.
-3. **Đánh giá quyền nhạy cảm:** group `crm-export-approvers` không tự động được cấp chỉ vì Lan thuộc phòng ban support.
-4. **Tạo account/đăng ký SSO:** provisioning engine xử lý account CRM, gán hoặc đồng bộ group cần thiết.
-5. **Gán quyền:** connector map group đến role hoặc entitlement thực tế, theo khả năng của CRM.
-6. **Đảm bảo ngày hiệu lực:** có thể chuẩn bị trước account nhưng chỉ cho truy cập theo chính sách và thời điểm hợp lệ.
-7. **Xác minh:** đăng nhập và thao tác hợp lệ hoạt động; chức năng ngoài quyền bị từ chối.
-8. **Lưu bằng chứng:** event, trạng thái account, role, thời điểm, approval và kết quả readback.
+1. **Verify identity:** stable identity ID, no duplicates, owner and effective date present.
+2. **Compute baseline groups:** determine `employee-base` and groups for required applications based on position.
+3. **Evaluate sensitive access:** `crm-export-approvers` is not auto-granted merely because Lan belongs to the support department.
+4. **Create account/register SSO:** the provisioning engine handles the CRM account, assigning or syncing required groups.
+5. **Grant permissions:** connector maps groups to actual roles or entitlements per CRM capabilities.
+6. **Enforce effective date:** accounts may be pre-created, but access is only permitted per policy and valid timing.
+7. **Verify:** valid sign-in and authorized operations succeed; out-of-scope functions are denied.
+8. **Persist evidence:** event, account status, roles, timestamps, approvals, and readback results.
 
-### 5.2. Ví dụ mapping cấp account và quyền
+### 5.2. Example Mapping for Account and Permission Provisioning
 
-| Group nguồn | Điều kiện tham gia | Hành động provisioning | Quyền đích |
+| Source Group | Membership Condition | Provisioning Action | Target Permissions |
 |---|---|---|---|
-| `app-crm-users` | Công việc yêu cầu CRM | Tạo/kích hoạt tài khoản CRM | Quyền vào ứng dụng, chưa mặc nhiên có quyền cao |
-| `crm-support-hanoi` | Nhân viên support thuộc Hà Nội | Cập nhật membership/role trong CRM | Xử lý ticket khách hàng đúng phạm vi Hà Nội |
-| `crm-report-viewer` | Có yêu cầu báo cáo được duyệt | Gán role xem báo cáo | Chỉ đọc báo cáo phù hợp |
-| `crm-export-approvers` | Chủ dữ liệu phê duyệt có thời hạn | Gán quyền xuất nhạy cảm | Xuất dữ liệu trong phạm vi, hạn sử dụng đã duyệt |
+| `app-crm-users` | Job requires CRM | Create/activate CRM account | Access to enter app; does not imply elevated rights |
+| `crm-support-hanoi` | Support employee in Hanoi | Update membership/role in CRM | Handle customer tickets strictly within Hanoi scope |
+| `crm-report-viewer` | Approved reporting request | Assign report-viewing role | Read appropriate reports only |
+| `crm-export-approvers` | Data owner time-bound approval | Assign sensitive export permission | Export data within approved scope and duration |
 
-Đây là mô hình nghiệp vụ. Connector có thể chỉ đồng bộ User/Group; ứng dụng đích cần cấu hình role mapping riêng để membership biến thành quyền. Hệ thống không có cơ chế group-to-role tự động có thể cần API đặc thù hoặc thao tác có xác nhận.
+This is a business model. The connector might only sync Users/Groups; the target app needs separate role mapping configuration to turn membership into permissions. Systems lacking automatic group-to-role mapping may need dedicated APIs or verified manual tasks.
 
-### 5.3. SCIM dùng ở bước nào?
+### 5.3. Where Is SCIM Used?
 
-**SCIM (System for Cross-domain Identity Management)** hỗ trợ trao đổi dữ liệu danh tính giữa các hệ thống tương thích. Một triển khai điển hình sử dụng endpoint tài nguyên `/Users` và `/Groups` để tạo/cập nhật user, group và membership theo khả năng provider.
+**SCIM (System for Cross-domain Identity Management)** supports exchanging identity data between compatible systems. A typical deployment uses `/Users` and `/Groups` resource endpoints to create/update users, groups, and memberships per provider capabilities.
 
-Group SCIM có thể được biểu diễn khái niệm như sau:
+A SCIM Group can be conceptually represented as:
 
 ~~~json
 {
@@ -190,83 +190,83 @@ Group SCIM có thể được biểu diễn khái niệm như sau:
 }
 ~~~
 
-Đoạn JSON chỉ minh họa cấu trúc tài nguyên Group; `value` phải là định danh phù hợp của user trong hệ thống đích. Trên thực tế, việc thêm thành viên thường dùng API create/update/PATCH theo capability provider, với quy tắc đồng bộ và xử lý lỗi cụ thể.
+This JSON only illustrates the Group resource structure; `value` must be the appropriate identifier of the user in the target system. In practice, adding members typically uses create/update/PATCH APIs per provider capability, with specific sync and error-handling rules.
 
-**SCIM không đồng nghĩa SSO.** SCIM có thể tạo/tắt account hoặc cập nhật membership, còn SSO giúp user xác thực vào ứng dụng. Một ứng dụng đã có SSO nhưng thiếu provisioning vẫn có thể giữ tài khoản cục bộ hoặc group riêng cần quản lý bổ sung.
+**SCIM does not equal SSO.** SCIM can create/disable accounts or update memberships, whereas SSO helps users authenticate into applications. An app with SSO yet lacking provisioning may still retain local accounts or separate groups requiring additional management.
 
-## 6. Mover: thay đổi group phải gỡ đúng quyền cũ
+## 6. Mover: Group Changes Must Remove Old Permissions Accurately
 
-Mover diễn ra khi Lan đổi phòng ban, khu vực, dự án, vai trò hoặc thời hạn hợp đồng. Với group-based provisioning, hệ thống cần tính lại membership và **quyền hiệu lực** sau sự kiện.
+Mover occurs when Lan changes departments, regions, projects, roles, or contract duration. With group-based provisioning, the system must recalculate memberships and **effective permissions** after the event.
 
-### 6.1. Tình huống chuyển chi nhánh
+### 6.1. Branch Transfer Scenario
 
-Lan chuyển từ Hà Nội sang Đà Nẵng:
+Lan transfers from Hanoi to Da Nang:
 
-| Trạng thái | Group Hà Nội | Group Đà Nẵng | Quyền hiệu lực mong đợi |
-|---|---:|---:|---|
-| Trước Mover | Có | Không | Xem và xử lý dữ liệu thuộc Hà Nội |
-| Sau Mover đúng | Không | Có | Chỉ quyền phù hợp Đà Nẵng |
-| Sau Mover sai | Có | Có | Có khả năng truy cập dữ liệu cả hai khu vực |
+| State | Hanoi Group | Da Nang Group | Expected Effective Permissions |
+|---|---|---|---:|
+| Before Mover | Yes | No | View and handle data belonging to Hanoi |
+| Proper post-Mover | No | Yes | Only permissions appropriate for Da Nang |
+| Faulty post-Mover | Yes | Yes | Capable of accessing data in both regions |
 
-Một engine chỉ *add* group mới mà không *remove* group cũ sẽ tích lũy quyền. Đây là **quyền truy cập tồn dư (residual access)**.
+An engine that only *adds* new groups without *removing* old ones accumulates permissions. This is **residual access**.
 
-Khi có bàn giao thực sự, quyền cũ có thể giữ tạm nhưng phải có **lý do, phê duyệt, phạm vi hẹp và ngày hết hạn**. Không để group `crm-support-hanoi` tồn tại vô thời hạn vì sợ gián đoạn công việc.
+When genuine handover is needed, old permissions may be temporarily retained only with **justification, approval, narrow scope, and an expiration date**. Never leave `crm-support-hanoi` indefinitely out of fear of work disruption.
 
-### 6.2. Quyền nhóm không phải nguồn duy nhất
+### 6.2. Groups Are Not the Sole Source of Permissions
 
-Giả sử Lan không còn thuộc group xuất dữ liệu, nhưng từng được một quản trị viên CRM cấp quyền `export-all` trực tiếp. Sau Mover, xóa membership chưa đủ: direct grant có thể giữ quyền hiệu lực.
+Suppose Lan no longer belongs to the data-export group, yet a CRM administrator once granted her `export-all` directly. After Mover, removing membership is not enough: the direct grant can keep effective permission alive.
 
-IAM phải kiểm tra:
+IAM must check:
 
-- Direct membership và membership từ nested group.
-- Dynamic rule có tái thêm Lan vào group sau khi xóa thủ công không.
-- Local role hoặc role mapping khác đang cấp quyền tương đương.
-- Group/quyền từ tenant khác hoặc ứng dụng tích hợp.
-- Token, session hoặc cache còn phản ánh quyền cũ.
-- Ngoại lệ/JIT permission còn hiệu lực.
+- Direct memberships and memberships from nested groups.
+- Whether a dynamic rule re-adds Lan to the group after manual removal.
+- Local roles or other role mappings granting equivalent permissions.
+- Groups/permissions from another tenant or integrated application.
+- Tokens, sessions, or caches still reflecting old permissions.
+- Active exceptions or JIT permissions.
 
-Đối soát tốt cần nhận diện **con đường cấp quyền (entitlement provenance)**, không chỉ danh sách group ở IdP.
+Good reconciliation must identify **entitlement provenance**, not merely the group list in the IdP.
 
-### 6.3. Kiểm tra xung đột nhiệm vụ (SoD)
+### 6.3. Segregation of Duties (SoD) Checks
 
-Giả sử vai trò cũ cho Lan quyền tạo yêu cầu thanh toán, vai trò mới cho Lan quyền phê duyệt. Nếu chính sách yêu cầu tách hai nhiệm vụ, workflow không nên chỉ thêm `finance-approver` vào Lan. Cần kiểm tra *Separation of Duties (SoD)* và có quyết định xử lý trước khi quyền xung đột có hiệu lực.
+Suppose the old role gave Lan permission to create payment requests, and the new role gives Lan approval rights. If policy requires separating these two duties, the workflow should not simply add `finance-approver` to Lan. *Segregation of Duties (SoD)* must be evaluated and resolved before conflicting permissions take effect.
 
-Lưu ý: với một số quy trình, SoD phải kiểm tra **ở mức giao dịch**, ví dụ một người không được duyệt chính yêu cầu do mình tạo, dù người đó có cả hai vai trò theo chính sách kiểm soát bù trừ đã duyệt.
+Note: for some workflows, SoD must be enforced **at the transaction level**, e.g., a person cannot approve a request they created themselves, even if they hold both roles under an approved compensating control policy.
 
-### 6.4. Thứ tự áp dụng khi Mover
+### 6.4. Application Ordering During Mover
 
-Không có một thứ tự grant/revoke chung cho mọi tình huống:
+There is no single grant/revoke ordering for every situation:
 
-- Quyền nhạy cảm có xung đột SoD: ưu tiên xử lý quyền cũ trước hoặc đồng thời theo chính sách.
-- Chuyển giao cần duy trì hoạt động: có thể dùng cửa sổ chồng lấn ngắn, có TTL và phê duyệt.
-- Connector lỗi giữa chừng: trạng thái phải là **PARTIAL**, ghi rõ ứng dụng nào chưa đồng bộ và người xử lý.
+- Sensitive permissions with SoD conflicts: prioritize handling old permissions first or simultaneously per policy.
+- Handovers needing operational continuity: a short overlap window with TTL and approval may be used.
+- Connector fails mid-way: status must be **PARTIAL**, recording which app is out of sync and the handler.
 
-Sự kiện phải gắn thời điểm hiệu lực; việc đổi group ngay khi nhận thông báo Mover tương lai có thể cho phép truy cập dữ liệu trước khi nhiệm vụ mới bắt đầu.
+Events must carry effective timestamps; changing groups immediately upon receiving a future Mover notice could allow data access before the new duties start.
 
-## 7. Leaver: vô hiệu hóa identity và thu hồi các đường truy cập liên quan
+## 7. Leaver: Disabling Identity and Revoking Related Access Paths
 
-Khi Lan nghỉ việc, hệ thống có thể xóa Lan khỏi `employee-base` cùng các group ứng dụng hoặc đánh dấu identity inactive. Tuy nhiên, **gỡ membership không tự chấm dứt mọi khả năng truy cập**.
+When Lan leaves employment, the system may remove Lan from `employee-base` and application groups or mark the identity inactive. However, **removing memberships does not automatically terminate all access capabilities**.
 
-Một quy trình Leaver cần:
+A Leaver process requires:
 
-1. Xác minh sự kiện kết thúc và thời điểm hiệu lực từ nguồn có thẩm quyền.
-2. Chặn đăng nhập mới tại IdP/SSO theo chính sách.
-3. Loại bỏ quyền nhóm, role và entitlement tại các ứng dụng; điều chỉnh tài khoản qua SCIM/API nếu provider hỗ trợ.
-4. Tìm direct grants, tài khoản cục bộ và group không thuộc nguồn đồng bộ.
-5. Thu hồi phiên, refresh token, API key và credential liên quan theo khả năng từng hệ thống.
-6. Chuyển giao ownership của tài liệu, tiến trình và nhóm nếu Lan đang giữ vai trò chủ trì.
-7. Đọc lại trạng thái account và effective permissions tại từng đích; xử lý connector chưa xác nhận.
-8. Ghi bằng chứng, trạng thái cuối và ngoại lệ còn mở.
+1. Verify the termination event and effective time from the authoritative source.
+2. Block new sign-ins at IdP/SSO per policy.
+3. Remove group rights, roles, and entitlements in applications; adjust accounts via SCIM/API if supported by the provider.
+4. Locate direct grants, local accounts, and unsynchronized groups.
+5. Revoke sessions, refresh tokens, API keys, and related credentials per each system's capabilities.
+6. Transfer ownership of documents, workflows, and groups if Lan held an owner role.
+7. Read back account state and effective permissions at each target; handle unconfirmed connectors.
+8. Record evidence, final state, and open exceptions.
 
-**Chặn tài khoản IdP không bảo đảm** tất cả SaaS tự hủy session hiện hành. SCIM `active=false` (nếu provider thực thi) thường biểu thị vô hiệu hóa account theo nghĩa API, nhưng cách phiên/token bị ảnh hưởng vẫn phụ thuộc ứng dụng.
+**Blocking the IdP account does not guarantee** all SaaS apps automatically kill active sessions. SCIM `active=false` (if implemented by the provider) usually represents disabling the account in the API sense, yet how sessions/tokens are affected still depends on the application.
 
-Cần phân biệt **disable** để chặn truy cập với **delete** theo chính sách lưu giữ và phụ thuộc dữ liệu. Không xóa account khi vẫn cần chuyển giao dữ liệu hoặc bảo toàn chứng cứ, trừ khi chính sách và yêu cầu áp dụng quy định khác.
+Distinguish **disable** to block access from **delete** per data retention and dependency policies. Do not delete an account when data handover or evidence preservation is still required, unless governing policies and requirements dictate otherwise.
 
-## 8. RBAC, ABAC và group-based provisioning
+## 8. RBAC, ABAC, and Group-Based Provisioning
 
-### 8.1. Group là công cụ gán vai trò cho RBAC
+### 8.1. Groups as a Role-Assignment Vehicle for RBAC
 
-**Role-Based Access Control (RBAC)** định nghĩa vai trò và tập quyền; membership trong group có thể là cách điều phối role assignment.
+**Role-Based Access Control (RBAC)** defines roles and permission sets; group membership can orchestrate role assignments.
 
 ~~~text
 Group: crm-support-hanoi
@@ -279,113 +279,113 @@ Group: crm-report-viewer
   -> Allowed actions: report.read
 ~~~
 
-Các giá trị là ví dụ; tên group không chứng minh role mapping thực tế. IAM cần sở hữu cấu hình ánh xạ, kiểm soát cập nhật và phát hiện mapping không còn dùng.
+Values are examples; group names do not prove actual role mappings. IAM must own mapping configurations, govern updates, and detect obsolete mappings.
 
-### 8.2. ABAC không chỉ là một loại group động
+### 8.2. ABAC Is Not Merely Another Type of Dynamic Group
 
-**Attribute-Based Access Control (ABAC)** quyết định dựa trên thuộc tính subject, resource, action và môi trường. Ví dụ:
+**Attribute-Based Access Control (ABAC)** decides based on subject, resource, action, and environment attributes. Example:
 
 ~~~text
-ALLOW nếu:
+ALLOW if:
   subject.status == "ACTIVE"
   AND subject.department == "customer-support"
   AND subject.region == resource.region
   AND action IN ["ticket.read", "ticket.update"]
   AND resource.classification != "restricted"
 
-DENY nếu các điều kiện trên không thỏa
+DENY if the above conditions are not satisfied
 ~~~
 
-Khác biệt quan trọng:
+Important difference:
 
-- **Dynamic group:** tính membership theo dữ liệu thuộc tính tại một thời điểm; membership có thể được đồng bộ sang SaaS và trở nên chậm cập nhật.
-- **ABAC tại API:** có thể xét thuộc tính mới nhất ở mỗi request nếu thiết kế hỗ trợ, không nhất thiết cần group tương ứng cho từng vùng dữ liệu.
+- **Dynamic group:** computes membership from attribute data at a point in time; membership may sync to SaaS and lag behind updates.
+- **ABAC at API:** can evaluate the freshest attributes on every request if designed to do so, without necessarily needing a corresponding group for every data region.
 
-Cùng một tổ chức có thể dùng dynamic group để **provision account** và dùng ABAC để **giới hạn dữ liệu theo tenant**. Không tạo hàng nghìn group chỉ để thay thế kiểm tra quyền dữ liệu có thể thực hiện trực tiếp tại API.
+The same organization may use dynamic groups to **provision accounts** and ABAC to **restrict data by tenant**. Do not create thousands of groups merely to replace data-level permission checks that can be enforced directly at the API.
 
-### 8.3. Phân quyền theo group không bỏ qua kiểm tra ở API
+### 8.3. Group-Based Authorization Does Not Skip API Checks
 
-Giả sử nhân viên nằm trong group `crm-support-hanoi`. API nhận yêu cầu xem hồ sơ `customerId=987`, nhưng hồ sơ thuộc chi nhánh khác. Nếu API chỉ kiểm tra group mà không kiểm tra chi nhánh trên dữ liệu thật, nhân viên có thể xem thông tin trái phạm vi.
+Suppose an employee is in group `crm-support-hanoi`. The API receives a request to view `customerId=987`, yet that record belongs to a different branch. If the API only checks group membership without checking the branch on the actual data, the employee can view out-of-scope information.
 
-Vì vậy, **group/role chỉ cung cấp một phần thông tin**; điểm thực thi quyền phải kiểm tra action và resource thực tế cùng điều kiện áp dụng.
+Thus, **groups/roles only supply part of the information**; the authorization enforcement point must check the actual action and resource along with applicable conditions.
 
-## 9. Thiết kế an toàn cho group và mapping
+## 9. Secure Design for Groups and Mappings
 
-### 9.1. Đặt group theo mục đích và ranh giới quyền
+### 9.1. Naming Groups by Purpose and Permission Boundaries
 
-Những nguyên tắc thực hành:
+Practical principles:
 
-- Dùng tên thể hiện ứng dụng, môi trường, mức quyền và phạm vi khi phù hợp.
-- Duy trì ID ổn định; không lấy tên hiển thị làm khóa duy nhất.
-- Không dùng một group `all-users-admin` cho nhiều hệ thống có mức rủi ro khác nhau.
-- Tách group **đủ điều kiện truy cập ứng dụng** khỏi group **có quyền nhạy cảm**.
-- Tách production và staging nếu ranh giới tin cậy/quyền khác nhau.
-- Mỗi mapping cần owner, ngày áp dụng, lý do và quy trình thay đổi.
+- Use names indicating application, environment, privilege level, and scope where appropriate.
+- Maintain stable IDs; do not use display names as the sole key.
+- Do not use a single `all-users-admin` group across multiple systems with different risk profiles.
+- Separate **app-access-eligibility** groups from **sensitive-privilege** groups.
+- Separate production and staging if trust/permission boundaries differ.
+- Every mapping needs an owner, effective date, justification, and change process.
 
-### 9.2. Tránh group sprawl
+### 9.2. Avoiding Group Sprawl
 
-**Group sprawl** là hiện tượng số nhóm tăng nhanh nhưng ý nghĩa chồng lấn hoặc không còn được quản trị. Ví dụ, một dự án tạo `sales-read-2024`, `sales-read-v2` và `sales-read-temp`, nhưng cả ba còn cấp quyền sau khi dự án kết thúc.
+**Group sprawl** is the rapid proliferation of groups with overlapping or ungoverned meanings. For example, a project creates `sales-read-2024`, `sales-read-v2`, and `sales-read-temp`, yet all three continue granting access after the project ends.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Lập danh mục group và mapping đi kèm owner, purpose, target và review date.
-- Áp dụng quy trình tạo/đổi/xóa group; không cho phép tùy tiện đặt tên gần trùng.
-- Tách group vĩnh viễn theo công việc khỏi ngoại lệ có TTL.
-- Phát hiện group không thành viên, không hệ thống đích, không owner hoặc không hoạt động.
-- Trước khi xóa group, kiểm tra ứng dụng/phụ thuộc có còn sử dụng hay không.
+- Maintain a group and mapping catalog with owner, purpose, target, and review date.
+- Apply a process for creating/changing/deleting groups; disallow arbitrary near-duplicate naming.
+- Separate permanent job-function groups from TTL-bound exceptions.
+- Detect empty groups, targetless groups, ownerless groups, or inactive groups.
+- Before deleting a group, verify whether any application/dependency still uses it.
 
-### 9.3. Dùng group quyền cao có kiểm soát
+### 9.3. Controlling High-Privilege Groups
 
-Với group cấp quyền admin, cần xem xét **Privileged Access Management (PAM)** hoặc **Just-In-Time (JIT)**:
+For groups granting admin rights, consider **Privileged Access Management (PAM)** or **Just-In-Time (JIT)**:
 
-- Người yêu cầu nêu tác vụ và thời gian sử dụng.
-- Quyền được duyệt theo chính sách và phạm vi cụ thể.
-- Chỉ thêm membership có thời hạn hoặc kích hoạt role tương ứng đúng lúc.
-- Hết hạn thì loại khỏi group, thu hồi/kiểm tra phiên và quyền thực tế.
-- Audit ghi lại ai kích hoạt, thời gian, tài nguyên và thao tác liên quan.
+- Requester specifies task and usage duration.
+- Access is approved per policy and specific scope.
+- Add time-bound membership or activate the corresponding role only at the needed moment.
+- Upon expiry, remove from group and revoke/verify actual sessions and permissions.
+- Audit logs record who activated, when, which resources, and related actions.
 
-Việc xóa người khỏi group JIT **chưa chứng minh** session đặc quyền đã chấm dứt ở hệ thống đích.
+Removing someone from a JIT group **does not prove** the privileged session has terminated at the target system.
 
-### 9.4. Phân tách trách nhiệm quản lý group
+### 9.4. Separating Duties in Group Management
 
-Người tạo group, người phê duyệt group nhạy cảm, người cấu hình mapping và người kiểm toán có thể cần vai trò khác nhau. Một quản trị viên có khả năng kỹ thuật sửa membership không mặc nhiên nên có quyền tự cấp cho mình mọi đặc quyền mà không có kiểm soát.
+Group creators, sensitive-group approvers, mapping configurators, and auditors may require separate roles. An admin with technical ability to edit memberships should not implicitly be allowed to grant themselves every privilege without controls.
 
-## 10. SCIM và ứng dụng đích: các giới hạn cần thiết kế trước
+## 10. SCIM and Target Applications: Limits to Design For Upfront
 
-Không phải connector nào cũng hỗ trợ group theo cùng cách.
+Not all connectors support groups in the same way.
 
-| Tình huống | Khả năng gặp phải | Cách xử lý |
+| Scenario | Potential Issue | Handling |
 |---|---|---|
-| App nhận User nhưng không hỗ trợ Group | Account tạo được, membership không đồng bộ | Dùng mapping role/API khác hoặc tác vụ có xác nhận |
-| App chỉ nhận group được chỉ định | Người ở nhóm ngoài phạm vi không được sync | Xác minh danh sách group/assignment và người không có account |
-| Nested group không tự mở rộng | Thành viên gián tiếp không được cấp quyền | Tính effective membership ở nguồn nếu mô hình và connector cho phép |
-| Group được đổi tên | Mapping theo tên bị lệch | Dùng ID ổn định hoặc quản lý thay đổi mapping có readback |
-| Local grants không do connector quản lý | Gỡ group nguồn nhưng quyền ở SaaS vẫn còn | Rà soát entitlement thực tế và xử lý quyền ngoài phạm vi connector |
-| Token/session không bị thu hồi | Tài khoản/role đổi nhưng phiên cũ vẫn dùng được | Xem khả năng revoke, tuổi token, session control và kiểm chứng |
-| Provider áp dụng bất đồng bộ | API nhận lệnh nhưng quyền chưa đổi | Dùng trạng thái pending, retry/backoff và đối soát |
-| Connector giới hạn số lượng/nhịp | Lỗi khi cập nhật hàng loạt | Queue, batch, quota control, retry có giới hạn và cảnh báo |
+| App accepts User but lacks Group support | Account created, membership out of sync | Use another role/API mapping or verified task |
+| App only accepts designated groups | People in out-of-scope groups are not synced | Verify group/assignment list and users lacking accounts |
+| Nested groups do not auto-flatten | Indirect members do not receive permissions | Compute effective membership at source if model and connector allow |
+| Group is renamed | Name-based mapping drifts | Use stable IDs or govern mapping changes with readback |
+| Local grants unmanaged by connector | Source group removed yet SaaS permissions remain | Review actual entitlements and handle out-of-connector rights |
+| Tokens/sessions unrevoked | Account/role changed yet old sessions still work | Review revocation capability, token age, session controls, and verify |
+| Provider applies asynchronously | API accepts command yet permissions haven't updated | Use pending state, retry/backoff, and reconciliation |
+| Connector rate/batch limits | Errors during bulk updates | Queues, batching, quota control, bounded retries, and alerts |
 
-Một số hệ thống dùng “group push” như luồng đồng bộ đối tượng nhóm, một số dùng **assignment group** chỉ để chọn người được provisioning. Hai cơ chế này không đương nhiên tương đương. Cần kiểm tra rõ **nhóm nào tạo account, nhóm nào được đồng bộ sang đích và nhóm nào thực sự gán role**.
+Some systems use "group push" as a group-object sync flow, while others use **assignment groups** solely to select users for provisioning. These two mechanisms are not automatically equivalent. Verify explicitly **which groups create accounts, which sync to targets, and which actually assign roles**.
 
-### 10.1. Không đồng bộ quyền khi nguồn chưa đủ tin cậy
+### 10.1. Do Not Sync Permissions When the Source Is Unreliable
 
-Khi HRIS thay đổi thuộc tính từ `region=HN` sang rỗng, không nên lập tức suy đoán region mặc định `ALL`. Một giá trị thiếu có thể cần giữ trạng thái `PENDING_REVIEW`, áp dụng chính sách deny cho quyền nhạy cảm hoặc yêu cầu xác minh nguồn. Hành vi phải được thiết kế trước và nhất quán, nhất là với group động có quyền truy cập dữ liệu lớn.
+When HRIS changes an attribute from `region=HN` to empty, do not immediately default to `ALL` regions. A missing value may require holding `PENDING_REVIEW`, applying a deny policy for sensitive rights, or demanding source verification. Behavior must be designed upfront and consistently, especially for dynamic groups governing large data access.
 
-### 10.2. Nhận sự kiện trùng và không đúng thứ tự
+### 10.2. Handling Duplicate and Out-of-Order Events
 
-Giả sử sự kiện Mover đổi Lan sang Đà Nẵng đến sau sự kiện Leaver do độ trễ hàng đợi. Nếu hệ thống tự chạy Mover cũ để thêm `crm-support-danang`, tài khoản đã thu hồi có thể được cấp quyền trở lại.
+Suppose a Mover event transferring Lan to Da Nang arrives after a Leaver event due to queue delay. If the system runs the stale Mover to add `crm-support-danang`, the revoked account might be re-granted access.
 
-Cần có:
+Requirements:
 
-- ID sự kiện, thời điểm hiệu lực và phiên bản trạng thái danh tính.
-- Quy tắc không cấp quyền cho identity đã kết thúc trừ khi có quy trình khôi phục hợp lệ.
-- Idempotency để xử lý sự kiện lặp không thêm group hai lần hoặc tạo account trùng.
-- Kiểm tra trạng thái hiện tại trước khi retry những yêu cầu cũ.
-- Readback tại đích sau mỗi đợt đồng bộ.
+- Event ID, effective time, and identity state version.
+- Rule forbidding granting access to a terminated identity unless a valid reinstatement workflow exists.
+- Idempotency so duplicate events do not double-add groups or create duplicate accounts.
+- Check current state before retrying stale requests.
+- Readback at target after each sync wave.
 
-## 11. Ví dụ end-to-end: một nhân viên đi qua Joiner–Mover–Leaver
+## 11. End-to-End Example: An Employee Moving Through Joiner–Mover–Leaver
 
-Giả sử công ty có ba nhóm:
+Suppose the company has three groups:
 
 ~~~text
 app-crm-users
@@ -393,79 +393,79 @@ crm-support-hanoi
 crm-support-danang
 ~~~
 
-Quy định: người làm support được dùng CRM; quyền dữ liệu dựa trên chi nhánh đang phụ trách.
+Rule: support staff use CRM; data permissions depend on the assigned branch.
 
 ### 11.1. Joiner
 
-**Sự kiện:** Ngày 01/12, Lan bắt đầu làm việc tại chi nhánh Hà Nội.
+**Event:** On December 1, Lan starts working at the Hanoi branch.
 
-- Nguồn nhân sự phát danh tính `emp-0218`, `department=support`, `region=HN`, `status=active` đúng ngày hiệu lực.
-- Chính sách đưa Lan vào `app-crm-users` và `crm-support-hanoi`.
-- Connector tạo tài khoản CRM nếu chưa có, đồng bộ group/role theo khả năng ứng dụng.
-- IAM đối soát Lan có thể xử lý ticket Hà Nội và không được đọc ticket Đà Nẵng.
+- HR source emits identity `emp-0218`, `department=support`, `region=HN`, `status=active` on the effective date.
+- Policy places Lan into `app-crm-users` and `crm-support-hanoi`.
+- Connector creates CRM account if absent, syncing groups/roles per app capability.
+- IAM reconciles that Lan can handle Hanoi tickets and cannot read Da Nang tickets.
 
 ### 11.2. Mover
 
-**Sự kiện:** Ngày 01/03, Lan chuyển sang Đà Nẵng.
+**Event:** On March 1, Lan transfers to Da Nang.
 
-| Giai đoạn | app-crm-users | crm-support-hanoi | crm-support-danang |
+| Phase | app-crm-users | crm-support-hanoi | crm-support-danang |
 |---|---|---|---|
-| Trước Mover | Có | Có | Không |
-| Trạng thái đích | Có | Không | Có |
-| Nếu xử lý lỗi | Có | Có | Có |
+| Before Mover | Yes | Yes | No |
+| Target state | Yes | No | Yes |
+| If error handling fails | Yes | Yes | Yes |
 
-Quy trình đúng loại bỏ membership Hà Nội, cấp Đà Nẵng, kiểm tra quyền qua API và giải quyết cache/token còn mang dữ liệu quyền cũ nếu có. Tài khoản CRM vẫn tồn tại vì Lan tiếp tục cần ứng dụng.
+The correct process removes Hanoi membership, grants Da Nang, verifies permissions via API, and resolves caches/tokens carrying old permission data if any. The CRM account persists because Lan continues needing the application.
 
 ### 11.3. Leaver
 
-**Sự kiện:** Ngày 15/05, Lan kết thúc hợp đồng.
+**Event:** On May 15, Lan's contract ends.
 
-- Identity được đưa vào trạng thái không còn hiệu lực.
-- Hệ thống thu hồi membership, tắt account CRM theo chính sách và connector.
-- Kiểm tra không có local grant, session hoặc token còn đường truy cập trái chính sách.
-- Đối soát mọi ứng dụng thuộc phạm vi Lan từng sử dụng, không chỉ CRM.
-- Lưu bằng chứng theo event ID và người chịu trách nhiệm.
+- Identity transitions to an invalid/terminated state.
+- System revokes memberships, disables the CRM account per policy and connector.
+- Verify no local grants, sessions, or tokens preserve out-of-policy access paths.
+- Reconcile all applications Lan previously used, not just CRM.
+- Persist evidence keyed by event ID and accountable handler.
 
-### 11.4. Bảng kết quả kiểm tra
+### 11.4. Verification Results Matrix
 
-| Kiểm tra | Expected | Điều cần xác minh |
+| Check | Expected | What to Verify |
 |---|---|---|
-| Sau Joiner | Có CRM account | Tồn tại đúng một account gắn `emp-0218` |
-| Sau Joiner | Chỉ có quyền khu vực Hà Nội | Quyền trong API không vượt tenant/region |
-| Sau Mover | Không còn quyền Hà Nội | Gỡ membership và direct grant liên quan |
-| Sau Mover | Có quyền Đà Nẵng | Quyền mới đã được cấp và cho phép thao tác hợp lệ |
-| Sau Leaver | Không còn truy cập CRM | Account, session/token và local permissions theo khả năng hệ thống |
-| Sau Leaver | Có dấu vết | Sự kiện, lệnh, người duyệt, kết quả và readback |
+| Post-Joiner | Has CRM account | Exactly one account bound to `emp-0218` exists |
+| Post-Joiner | Only Hanoi regional rights | API permissions do not cross tenant/region |
+| Post-Mover | No Hanoi rights remaining | Membership and related direct grants removed |
+| Post-Mover | Has Da Nang rights | New rights granted and permit valid operations |
+| Post-Leaver | No CRM access remaining | Account, sessions/tokens, and local permissions per system capabilities |
+| Post-Leaver | Audit trail exists | Event, commands, approver, results, and readback |
 
-## 12. Account provisioning theo group cho ứng dụng và tài khoản dịch vụ
+## 12. Group-Based Account Provisioning for Applications and Service Accounts
 
-Group thường được liên hệ với user, nhưng một số hệ thống còn quản lý service account hoặc workload principal bằng group/role để cấp quyền. Cần xác định rõ nguồn thẩm quyền:
+Groups are commonly associated with human users, yet some systems also manage service accounts or workload principals using groups/roles to grant permissions. Authoritative sources must be clearly defined:
 
-- Nhân viên có sự kiện vòng đời từ HRIS.
-- Service principal có sự kiện từ danh mục ứng dụng, deployment, CI/CD hoặc hệ thống sở hữu workload.
-- User và service principal không nên mặc nhiên dùng chung group có quyền cao.
-- Mỗi tài khoản dịch vụ cần owner kỹ thuật/nghiệp vụ, mục đích và ngày rà soát.
-- Khi dịch vụ chuyển từ staging sang production, đánh giá group/role và trust theo ranh giới môi trường.
-- Khi dịch vụ ngừng sử dụng, thu hồi group, API key, secret, certificate và quyền còn ở hệ thống đích.
+- Employees get lifecycle events from HRIS.
+- Service principals get events from application catalogs, deployments, CI/CD, or workload-owning systems.
+- Users and service principals should not arbitrarily share high-privilege groups.
+- Each service account needs a technical/business owner, purpose, and review date.
+- When a service promotes from staging to production, evaluate groups/roles and trust along environment boundaries.
+- When a service is decommissioned, revoke groups, API keys, secrets, certificates, and remaining target permissions.
 
-Group cấp quyền cho workload nên giới hạn tài nguyên và thời hạn theo nhu cầu. Một **service account** không có con người đăng nhập vẫn có thể tích lũy quyền và trở thành mục tiêu khi credential bị lộ.
+Groups granting permissions to workloads should restrict resources and durations to actual needs. A **service account** without human sign-in can still accumulate permissions and become a target if credentials leak.
 
-## 13. Kiểm toán và đối soát quyền theo group
+## 13. Auditing and Reconciling Group-Based Permissions
 
-### 13.1. Nguồn quyền cần có khả năng truy vết
+### 13.1. Permission Sources Must Be Traceable
 
-Khi kiểm toán hỏi “Tại sao Lan có quyền `crm.export`?”, hệ thống lý tưởng có thể trả lời:
+When an auditor asks "Why does Lan have the `crm.export` permission?", an ideal system can answer:
 
-- Lan là identity nào và hiện có trạng thái hợp lệ không.
-- Quyền được cấp từ group nào, thuộc tính nào hoặc approval nào.
-- Group do ai quản lý và rule mapping nào tạo ra entitlement.
-- Quyền phát sinh lúc nào, có hết hạn hay không.
-- Hệ thống đích nào đã xác nhận quyền được cấp.
-- Có đường cấp quyền khác như direct assignment hoặc nested membership không.
+- Which identity Lan is and whether she is currently in a valid state.
+- From which group, attribute, or approval the permission was granted.
+- Who manages that group and which mapping rule produced the entitlement.
+- When the permission originated and whether it expires.
+- Which target system confirmed the permission was granted.
+- Whether alternative grant paths exist, such as direct assignments or nested memberships.
 
-Không lưu secret, token thô hoặc dữ liệu cá nhân không cần thiết vào nhật ký chỉ để phục vụ audit.
+Do not store raw secrets, raw tokens, or unnecessary personal data in logs solely for audit purposes.
 
-### 13.2. Ví dụ bản ghi thay đổi group
+### 13.2. Example Group Change Record
 
 ~~~json
 {
@@ -483,88 +483,88 @@ Không lưu secret, token thô hoặc dữ liệu cá nhân không cần thiết
 }
 ~~~
 
-Đây là **schema minh họa**. `executionStatus=SUCCESS` chỉ phản ánh thao tác đã thực hiện; `verificationStatus` vẫn chờ cho đến khi có bằng chứng quyền thực tế ở CRM. Không nên đánh dấu `CONFIRMED_REVOKED` nếu chưa đối soát.
+This is an **illustrative schema**. `executionStatus=SUCCESS` only reflects that the operation ran; `verificationStatus` remains pending until evidence of actual permissions at CRM is obtained. Do not mark `CONFIRMED_REVOKED` without reconciling.
 
-### 13.3. Chỉ số hiệu quả
+### 13.3. Effectiveness Metrics
 
-| Chỉ số | Ý nghĩa | Sai lầm khi đo |
+| Metric | Meaning | Measurement Mistake |
 |---|---|---|
-| Tỷ lệ user được provisioning đúng hạn | Joiner có account/quyền cần thiết theo ngày hiệu lực | Chỉ đo “đã gửi yêu cầu”, không kiểm tra app |
-| Thời gian thu hồi quyền nhóm | Từ lúc Mover/Leaver có hiệu lực đến khi xác minh | Lấy thời gian xóa nhóm nguồn làm thời gian kết thúc |
-| Số entitlement tồn dư | Quyền có tại đích mà không còn căn cứ | Bỏ qua direct grants, nested groups, local accounts |
-| Tỷ lệ mapping có owner | Group-to-target mapping được quản trị | Chỉ đếm group có tên mà không xét owner |
-| Số ngoại lệ hết hạn chưa xử lý | Quyền cấp tạm còn tồn tại quá hạn | Không phân biệt đã duyệt với đã thực thu hồi |
-| Tỷ lệ đồng bộ có readback | Connector thay đổi thành công và đích được kiểm chứng | Đếm phản hồi API là trạng thái cuối |
-| Số group không có mục đích/chủ | Dấu hiệu group sprawl | Xóa ngay mà không rà soát phụ thuộc |
+| On-time user provisioning rate | Joiners have needed accounts/rights by effective date | Measuring only "request sent" without checking app |
+| Group permission revocation time | From Mover/Leaver effective time until verified | Using source group deletion time as completion time |
+| Residual entitlements count | Target permissions lacking current justification | Ignoring direct grants, nested groups, local accounts |
+| Ownered mapping rate | Group-to-target mappings under governance | Counting named groups without checking owners |
+| Unresolved expired exceptions | Temporary grants persisting past expiry | Failing to distinguish approved from actually revoked |
+| Sync rate with readback | Connector changed successfully and target verified | Counting API response as final state |
+| Purposeless/ownerless groups | Sign of group sprawl | Deleting immediately without checking dependencies |
 
-Đặt mục tiêu thời gian theo độ nhạy cảm tài nguyên và quy định của tổ chức, không giả định một SLA phù hợp với mọi loại quyền.
+Set timing targets according to resource sensitivity and organizational regulations, rather than assuming one SLA fits all permission types.
 
-## 14. Các tình huống lỗi thường gặp
+## 14. Common Failure Scenarios
 
-### 14.1. Người dùng bị gỡ group nhưng vẫn xem được dữ liệu
+### 14.1. User Removed from Group Yet Still Views Data
 
-**Nguyên nhân có thể:** membership lồng nhau, direct grant, role local, token cũ hoặc cache.  
-**Xử lý:** xác định nguồn quyền, tính effective membership, truy vấn quyền tại ứng dụng, xử lý phiên và xác minh hành động bị từ chối khi không còn hợp lệ.
+**Possible causes:** nested membership, direct grant, local role, stale token, or cache.  
+**Handling:** identify permission provenance, compute effective membership, query permissions at the application, handle sessions, and verify actions are denied when no longer valid.
 
-### 14.2. Thành viên group được tạo nhưng không có account
+### 14.2. Group Member Created Without an Account
 
-**Nguyên nhân có thể:** group chỉ dùng để gán role, chưa nằm trong phạm vi application assignment; connector lỗi hoặc app chưa hỗ trợ provisioning user.  
-**Xử lý:** kiểm tra mapping group, assignment scope, phản hồi SCIM/API và trạng thái user tại đích. Không đánh đồng group membership với account đã được tạo.
+**Possible causes:** group only assigns roles and is outside application assignment scope; connector failed or app does not support user provisioning.  
+**Handling:** check group mappings, assignment scope, SCIM/API responses, and target user status. Do not equate group membership with an account having been created.
 
-### 14.3. Chuyển chi nhánh xong lại được thêm về group cũ
+### 14.3. Re-Added to Old Group After Branch Transfer
 
-**Nguyên nhân có thể:** dynamic rule đọc dữ liệu HRIS chưa cập nhật, cache thuộc tính hoặc còn một nguồn gán membership khác.  
-**Xử lý:** điều tra source of truth và thứ tự sự kiện; sửa rule và đối soát quyền sau khi dữ liệu nguồn ổn định.
+**Possible causes:** dynamic rule reading un-updated HRIS data, attribute cache, or another membership assignment source remains.  
+**Handling:** investigate source of truth and event ordering; fix rule and reconcile permissions once source data stabilizes.
 
-### 14.4. Cấp lại quyền sau khi người dùng đã nghỉ việc
+### 14.4. Permissions Re-Granted After User Left
 
-**Nguyên nhân có thể:** job retry sự kiện Joiner/Mover cũ, sự kiện đến sai thứ tự hoặc rule chưa xét trạng thái Leaver.  
-**Xử lý:** dùng event version, policy chặn cấp quyền cho identity đã kết thúc và readback account đích.
+**Possible causes:** job retried stale Joiner/Mover event, events arrived out of order, or rule ignores Leaver state.  
+**Handling:** use event versions, policy blocking grants to terminated identities, and target account readback.
 
-### 14.5. Group cấp quyền admin cho một ứng dụng nhưng không rõ ai sở hữu
+### 14.5. Group Granting App Admin Rights Lacks Clear Ownership
 
-**Nguyên nhân:** group được tạo ad hoc, owner đổi vai trò hoặc dự án kết thúc.  
-**Xử lý:** xác minh mục đích và owner, rà soát thành viên, phân quyền tối thiểu, áp dụng PAM/JIT nếu phù hợp, xử lý group không còn cần.
+**Cause:** group created ad hoc, owner changed roles, or project ended.  
+**Handling:** verify purpose and owner, review members, apply least privilege, apply PAM/JIT if appropriate, and decommission unneeded groups.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Tình huống A:** Nhân viên mới nằm trong group `app-finance-users` nhưng không thể đọc báo cáo. Có phải provisioning thất bại hoàn toàn?
+**Scenario A:** A new employee is in the `app-finance-users` group yet cannot read reports. Has provisioning completely failed?
 
-**Gợi ý:** Chưa chắc. Có thể account được tạo đúng nhưng role/entitlement đọc báo cáo chưa được cấp hoặc chưa được đồng bộ. Cần kiểm tra cả account và quyền ở hệ thống đích.
+**Hint:** Not necessarily. The account may have been created properly while the report-reader role/entitlement was not yet granted or synced. Check both account and permissions at the target system.
 
-**Tình huống B:** Sau khi chuyển phòng ban, người dùng bị xóa khỏi group `sales` nhưng vẫn xuất được báo cáo bán hàng.
+**Scenario B:** After transferring departments, a user was removed from the `sales` group yet can still export sales reports.
 
-**Gợi ý:** Kiểm tra nested groups, direct grants, role nội bộ, token và session. Kết luận thu hồi chỉ dựa trên group nguồn là chưa đủ.
+**Hint:** Check nested groups, direct grants, internal roles, tokens, and sessions. Concluding revocation solely from the source group is insufficient.
 
-**Tình huống C:** Một group động lấy `department=finance` từ thuộc tính có thể do user tự cập nhật.
+**Scenario C:** A dynamic group pulls `department=finance` from an attribute users can update themselves.
 
-**Gợi ý:** Đây là lỗ hổng nguồn thuộc tính: quyền nhạy cảm có thể bị tự cấp. Thuộc tính làm căn cứ IAM cần nguồn có thẩm quyền và kiểm soát thay đổi.
+**Hint:** This is an attribute-source vulnerability: sensitive permissions can be self-granted. Attributes serving as IAM grounds require authoritative sources and change controls.
 
-**Tình huống D:** IAM gửi lệnh SCIM thêm nhóm thành công nhưng app chưa hiện membership sau hai phút.
+**Scenario D:** IAM sends a SCIM group-addition command successfully, yet the app does not show membership after two minutes.
 
-**Gợi ý:** Đừng đánh dấu hoàn tất theo phản hồi gửi lệnh. Kiểm tra tính bất đồng bộ, retry phù hợp, đọc lại trạng thái đích và phản ánh PENDING/PARTIAL đúng thực tế.
+**Hint:** Do not mark complete from the command-dispatch response. Check asynchronous behavior, retry appropriately, read back target state, and accurately reflect PENDING/PARTIAL.
 
-**Tình huống E:** Một bot dùng quyền production dựa trên group vốn dành cho nhân viên.
+**Scenario E:** A bot exercises production permissions based on a group originally meant for employees.
 
-**Gợi ý:** Đánh giá tách group và principal theo workload, owner, môi trường, TTL/credential, audit và nguồn kích hoạt vòng đời riêng.
+**Hint:** Evaluate separating groups and principals by workload, owner, environment, TTL/credentials, auditing, and dedicated lifecycle triggers.
 
-## 16. Checklist triển khai provisioning theo group
+## 16. Group-Based Provisioning Deployment Checklist
 
-Trước khi triển khai một luồng mới, kiểm tra các câu hỏi sau:
+Before deploying a new flow, check the following questions:
 
-1. **Nguồn danh tính:** HRIS/hợp đồng/danh mục workload nào có thẩm quyền và cung cấp ID ổn định?
-2. **Ngữ nghĩa group:** group dùng để tạo account, đồng bộ membership hay cấp role? Có phân biệt rõ?
-3. **Ownership:** ai sở hữu group, mapping và entitlement đích; ai duyệt quyền nhạy cảm?
-4. **Membership:** group tĩnh/động/lồng nhau được tính thế nào và thuộc tính có đáng tin không?
-5. **Ngày hiệu lực:** Joiner, Mover, Leaver có cập nhật membership đúng thời điểm không?
-6. **RBAC/ABAC:** role/permission và điều kiện trên tài nguyên được thực thi ở đâu?
-7. **Least privilege/SoD:** group có cấp dư quyền hoặc tạo xung đột nhiệm vụ không?
-8. **SSO/SCIM:** xác thực, provisioning user và đồng bộ group được tách đúng chức năng chưa?
-9. **Connector:** hệ thống đích có hỗ trợ group, nested membership và role mapping cần thiết không?
-10. **Quyền tồn dư:** đã kiểm tra direct grant, local role, credential, token, session và đường cấp quyền khác chưa?
-11. **Lỗi đồng bộ:** có idempotency, thứ tự sự kiện, retry, PENDING/PARTIAL và escalation không?
-12. **Readback:** trạng thái account và quyền thực tế tại từng đích đã được xác minh chưa?
-13. **Audit:** có truy được event, policy, approval, group, connector và kết quả cuối không?
-14. **Rà soát:** có lịch đánh giá group/mapping, owner và ngoại lệ hết hạn không?
+1. **Identity sources:** Which HRIS/contract/workload catalog is authoritative and supplies stable IDs?
+2. **Group semantics:** Is the group used to create accounts, sync memberships, or grant roles? Are they clearly distinguished?
+3. **Ownership:** Who owns groups, mappings, and target entitlements; who approves sensitive permissions?
+4. **Membership:** How are static/dynamic/nested groups computed and are attributes trustworthy?
+5. **Effective dates:** Do Joiner, Mover, and Leaver update memberships at the exact effective times?
+6. **RBAC/ABAC:** Where are roles/permissions and resource conditions enforced?
+7. **Least privilege/SoD:** Do groups over-grant permissions or create segregation-of-duties conflicts?
+8. **SSO/SCIM:** Are authentication, user provisioning, and group sync properly separated by function?
+9. **Connectors:** Does the target system support required groups, nested memberships, and role mappings?
+10. **Residual access:** Have direct grants, local roles, credentials, tokens, sessions, and alternative grant paths been checked?
+11. **Sync errors:** Are idempotency, event ordering, retries, PENDING/PARTIAL states, and escalation in place?
+12. **Readback:** Have actual account states and permissions at each target been verified?
+13. **Audit:** Can events, policies, approvals, groups, connectors, and final outcomes be traced?
+14. **Reviews:** Is there a schedule to review groups/mappings, owners, and expired exceptions?
 
-**Ghi nhớ:** Provisioning theo group dùng **membership làm tín hiệu điều phối tài khoản và quyền**, giúp tự động hóa IAM theo vòng đời **Joiner–Mover–Leaver**. Sự an toàn phụ thuộc vào nguồn danh tính có thẩm quyền, group/mapping rõ ý nghĩa, RBAC/ABAC đúng phạm vi, phối hợp IdP–SCIM–ứng dụng và bước **đối soát quyền thực tế**. Mỗi lần thêm nhóm phải có căn cứ; mỗi lần đổi vai trò hoặc kết thúc quan hệ phải tìm và thu hồi cả quyền truy cập tồn dư ngoài group.
+**Remember:** Group-based provisioning uses **membership as an orchestration signal for accounts and permissions**, automating IAM along the **Joiner–Mover–Leaver** lifecycle. Security relies on authoritative identity sources, clearly defined groups/mappings, properly scoped RBAC/ABAC, coordination across IdP–SCIM–applications, and **actual-permission reconciliation**. Every group addition requires justification; every role change or relationship termination must locate and revoke residual access outside groups as well.

@@ -1,59 +1,59 @@
-# Key custodian: người giám hộ khóa mật mã trong hệ thống key inventory
+# Key Custodian: Safeguarding Cryptographic Keys in a Key Inventory System
 
-## 1. Vì sao cần key custodian?
+## 1. Why Do We Need a Key Custodian?
 
-Giả sử một doanh nghiệp có ba loại khóa quan trọng:
+Suppose an enterprise has three critical types of keys:
 
-- **KEK** (*Key Encryption Key*) trong HSM/KMS dùng bảo vệ nhiều **DEK** của dữ liệu khách hàng.
-- **Private signing key** dùng ký bản phát hành ứng dụng Java và thông điệp đối tác.
-- **Khóa HMAC** dùng xác thực sự kiện giữa các dịch vụ.
+- **KEK** (*Key Encryption Key*) in an HSM/KMS protecting multiple **DEKs** for customer data.
+- **Private signing key** used to sign Java application releases and partner messages.
+- **HMAC key** used to authenticate events between services.
 
-Từng khóa có mã định danh và thuật toán rõ ràng, nhưng không ai trả lời chính xác được:
+Each key has a clear identifier and algorithm, yet no one can accurately answer:
 
-> Ai chịu trách nhiệm giám hộ khóa? Ai được phê duyệt việc cấp quyền, thay khóa, xuất/nhập hay hủy khóa? Nếu người quản trị nghỉ việc, nhà cung cấp KMS gặp sự cố hoặc cần khôi phục bản sao, ai có quyền và quy trình nào được phép thực hiện?
+> Who is responsible for safeguarding the key? Who approves granting permissions, rotating, importing/exporting, or destroying the key? If an administrator leaves, the KMS provider experiences an outage, or a backup copy must be restored, who is authorized and which procedure applies?
 
-Những lỗ hổng này không nằm ở AES, HMAC hay RSA. Chúng là **lỗ hổng quản trị và trách nhiệm đối với vật liệu khóa**.
+These gaps do not lie in AES, HMAC, or RSA. They are **governance and accountability gaps over key material**.
 
-**Key custodian** là **người, nhóm hoặc vai trò được giao trách nhiệm giữ gìn sự kiểm soát an toàn đối với một khóa mật mã hoặc phương tiện bảo vệ khóa**, theo chính sách tổ chức. Trong nhiều hệ thống, custodian chịu trách nhiệm thực thi hoặc phối hợp các hoạt động **tiếp nhận, bảo quản, kiểm soát truy cập, sao lưu/khôi phục, bàn giao, đối soát, xử lý sự cố và hủy khóa**, nhưng **không mặc nhiên** là người sở hữu dữ liệu, người phê duyệt mọi hành động hay người được phép dùng khóa để giải mã/ký.
+A **key custodian** is a **person, team, or role assigned the responsibility of maintaining secure control over a cryptographic key or its protection boundary**, per organizational policy. In many systems, the custodian executes or coordinates **onboarding, safekeeping, access control, backup/recovery, handover, reconciliation, incident handling, and key destruction**, yet is **not implicitly** the data owner, the sole approver of every action, or someone permitted to use the key to decrypt or sign data.
 
-Điểm mấu chốt:
+Key point:
 
-> **Custody là trách nhiệm bảo quản và kiểm soát, không tự đồng nghĩa quyền biết raw key, quyền sử dụng mọi thao tác mật mã hoặc quyền quyết định mục đích của khóa.**
+> **Custody is the responsibility of safekeeping and control; it does not automatically grant permission to view raw keys, invoke all cryptographic operations, or unilaterally decide the key's purpose.**
 
-Trong **key inventory** (sổ kiểm kê khóa), trường **custodian** giúp gắn một khóa với trách nhiệm vận hành cụ thể. Nếu không có trách nhiệm này, các hoạt động rotation, thu hồi, kiểm toán hoặc khôi phục thường bị đứt gãy khi có thay đổi nhân sự hay môi trường triển khai.
+In a **key inventory**, the **custodian** field anchors a key to concrete operational accountability. Without this accountability, rotation, revocation, auditing, or recovery workflows often break down across staffing or deployment changes.
 
-### Một tình huống cụ thể
+### A Concrete Scenario
 
-Một service đã bị chiếm quyền và có khả năng gọi **KMS Decrypt** trên tất cả DEK. Dù KEK trong HSM là **non-exportable**, attacker vẫn có thể yêu cầu giải mã qua API nếu quyền được cấp quá rộng.
+A service is compromised and gains the ability to call **KMS Decrypt** across all DEKs. Even though the KEK inside the HSM is **non-exportable**, an attacker can still request decryption via the API if permissions were granted too broadly.
 
-Trong tình huống này, custodian phải giúp bảo đảm **key policy, grant, danh tính workload, cảnh báo và quy trình thu hồi** được kiểm soát. Chỉ phát biểu “khóa nằm trong HSM nên đã an toàn” là thiếu một nửa bức tranh.
+In this situation, the custodian must ensure **key policies, grants, workload identities, alerts, and revocation procedures** are strictly controlled. Simply stating "the key is in an HSM so it's safe" misses half the picture.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **key custodian** và phân biệt với **key owner, key administrator, key user, security officer và auditor**.
-2. Xác định những trường **inventory metadata** cần có để truy vết trách nhiệm giám hộ mà **không lưu secret trong inventory**.
-3. Hiểu **custody model**: khóa trong HSM/KMS, kho bí mật, offline storage, bản backup hoặc thiết bị phần cứng.
-4. Áp dụng **least privilege, separation of duties, dual control, split knowledge và quorum** phù hợp.
-5. Thiết kế quy trình **đăng ký custodian, tiếp nhận, thay người phụ trách, sử dụng, sao lưu, rotation, thu hồi và hủy khóa**.
-6. Phân biệt **giám hộ key material** với **phê duyệt sử dụng key** và **quyền nghiệp vụ trên dữ liệu**.
-7. Nhận diện các sự cố: custodian nghỉ việc, mất recovery shares, lộ backup, lạm dụng quyền KMS, key không có owner, xóa khóa trước thời hạn.
-8. Đọc ví dụ **Java 17** mô hình hóa key inventory và kiểm soát quyền trước thao tác; hiểu tại sao logic ứng dụng không thay IAM/KMS/HSM thật.
-9. Đề xuất các bằng chứng kiểm toán, chỉ số và quy trình ứng phó cho hệ thống quản lý khóa.
+1. Explain **key custodian** and distinguish it from **key owner, key administrator, key user, security officer, and auditor**.
+2. Identify which **inventory metadata** fields are needed to trace custodial accountability **without storing secrets in the inventory**.
+3. Understand **custody models**: keys in HSM/KMS, secret vaults, offline storage, backups, or hardware devices.
+4. Appropriately apply **least privilege, separation of duties, dual control, split knowledge, and quorum**.
+5. Design workflows for **custodian registration, onboarding, handover, usage, backup, rotation, revocation, and destruction**.
+6. Separate **custody of key material** from **approving key usage** and **business authorization over data**.
+7. Recognize operational incidents: custodian departure, lost recovery shares, leaked backups, KMS privilege abuse, ownerless keys, and premature key deletion.
+8. Read a **Java 17** example modeling key inventory and pre-operation policy gates, and understand why application logic does not replace real IAM/KMS/HSM enforcement.
+9. Recommend audit evidence, metrics, and response procedures for a key management system.
 
-## 2. Key custodian nằm ở đâu trong key inventory?
+## 2. Where Does Key Custodian Sit in a Key Inventory?
 
-**Key inventory** là danh mục có kiểm soát các khóa tồn tại trong hệ thống: chúng dùng vào việc gì, do ai chịu trách nhiệm, được giữ ở đâu, đang ở phiên bản/trạng thái nào và còn phụ thuộc dữ liệu nào.
+A **key inventory** is a controlled catalog of keys existing in a system: what they are used for, who is accountable, where they are kept, what version/state they are in, and what data still depends on them.
 
-Một bản ghi inventory thường **chỉ chứa metadata**, không phải byte bí mật của khóa.
+An inventory record typically **contains only metadata**, never the secret bytes of the key.
 
 ~~~text
 Key inventory
   ├─ Key ID / version
   ├─ Key type / algorithm / purpose
-  ├─ Owner (người chịu trách nhiệm nghiệp vụ)
-  ├─ Custodian (bộ phận chịu trách nhiệm giám hộ)
+  ├─ Owner (business accountability)
+  ├─ Custodian (custodial operations team)
   ├─ Storage / KMS-HSM reference
   ├─ Access policy / principals / key usage
   ├─ Lifecycle state / cryptoperiod
@@ -62,136 +62,136 @@ Key inventory
   └─ Audit evidence / approval references
 ~~~
 
-### 2.1. Custodian và key owner khác nhau như thế nào?
+### 2.1. How Custodian and Key Owner Differ
 
-**Key owner** chịu trách nhiệm xác định **mục đích, rủi ro, dữ liệu và chính sách** của khóa. Ví dụ, bộ phận thanh toán xác định một signing key chỉ được ký **payment settlement manifest**.
+The **key owner** is accountable for defining the key's **purpose, risk tolerance, protected data, and policy**. For instance, the payments division specifies that a signing key may sign only **payment settlement manifests**.
 
-**Key custodian** chịu trách nhiệm bảo vệ và vận hành khóa theo chính sách đã được phê duyệt. Ví dụ, đội quản lý HSM bảo đảm private key nằm trong đúng partition, không xuất được, chỉ principal đã cấp phép gọi Sign, có key recovery policy và audit.
+The **key custodian** is accountable for protecting and operating the key under approved policies. For instance, the HSM operations team ensures the private key stays in the right partition, remains non-exportable, permits `Sign` calls only from authorized principals, and has a key recovery policy and audit logging.
 
-| Nội dung | Key owner | Key custodian |
+| Aspect | Key Owner | Key Custodian |
 | --- | --- | --- |
-| Xác định khóa bảo vệ dữ liệu/nghiệp vụ nào | **Chịu trách nhiệm chính** | Tư vấn khả năng kỹ thuật |
-| Chấp nhận rủi ro và phê duyệt mục đích/cryptoperiod | Theo chính sách tổ chức | Thực thi và báo cáo |
-| Giữ vật liệu khóa hoặc giám hộ ranh giới lưu trữ | Không mặc nhiên | **Trách nhiệm trọng tâm** |
-| Đề xuất/thi hành backup, recovery và rotation | Phê duyệt yêu cầu/rủi ro | Tổ chức thực hiện theo quyền được giao |
-| Cấp quyền Decrypt/Sign/Unwrap | Phê duyệt quyền nghiệp vụ theo quy trình | Áp đặt policy/grant sau phê duyệt |
-| Khôi phục khi mất khóa | Quyết định yêu cầu và tác động nghiệp vụ | Điều phối thao tác/đối soát theo runbook |
-| Trả lời audit về ownership | Có | Có, đối với custody và bằng chứng vận hành |
+| Define which data/business workflow the key protects | **Primary accountability** | Advises on technical feasibility |
+| Accept risk and approve purpose/cryptoperiod | Per organizational policy | Executes and reports |
+| Hold key material or safeguard storage boundaries | Not by default | **Core responsibility** |
+| Propose/execute backup, recovery, and rotation | Approves requests and risk | Organizes execution under granted privileges |
+| Grant Decrypt/Sign/Unwrap permissions | Approves business access per workflow | Enforces policies/grants after approval |
+| Recover from key loss | Decides business requirement and impact | Coordinates technical steps/reconciliation per runbook |
+| Answer audits regarding ownership | Yes | Yes, for custody and operational evidence |
 
-**Không có quy tắc toàn cầu yêu cầu hai vai trò luôn là hai con người khác nhau.** Nhưng với khóa rủi ro cao, **tách trách nhiệm** giữa người phê duyệt và người có khả năng thao tác kỹ thuật giúp giảm nguy cơ một cá nhân tự phê duyệt, thực hiện và che giấu hành động.
+**There is no universal rule requiring the two roles to always be two different people.** However, for high-risk keys, **separating duties** between the approver and the technical operator reduces the risk of one individual self-approving, executing, and concealing actions.
 
-### 2.2. Custodian khác key administrator, key user và auditor
+### 2.2. Custodian vs. Key Administrator, Key User, and Auditor
 
-| Vai trò | Trách nhiệm thường gặp | Không nên tự có |
+| Role | Typical Responsibilities | Should Not Automatically Possess |
 | --- | --- | --- |
-| **Key owner** | Mục tiêu bảo vệ, data classification, policy, chấp thuận thay đổi | Mặc định xuất private key/DEK |
-| **Key custodian** | Bảo quản, kiểm soát quy trình custody, bàn giao, backup/recovery, đối soát | Quyền tự quyết định mọi mục đích của khóa |
-| **Key administrator** | Thực hiện thao tác quản trị theo ticket/approval: create, grant, rotate, disable | Quyền giải mã toàn bộ dữ liệu chỉ vì là admin |
-| **Key user / workload** | Thực hiện **Encrypt, Decrypt, Sign, Verify, MAC, Wrap** trong phạm vi ứng dụng | Quyền đổi key policy/hủy khóa |
-| **Security officer / approver** | Phê duyệt thay đổi nhạy cảm, giám sát tuân thủ và phân tách nhiệm vụ | Raw key material nếu không cần |
-| **Auditor** | Đối soát inventory với system log, policy, bằng chứng lifecycle | Quyền Sign/Decrypt/Unwrap hoặc sửa audit log |
-| **Recovery operator** | Phục hồi theo quy trình khẩn cấp đã duyệt | Quyền thường trực vô hạn với mọi khóa |
+| **Key owner** | Protection goals, data classification, policy, change approvals | Default export of private keys/DEKs |
+| **Key custodian** | Safekeeping, custody procedures, handovers, backup/recovery, reconciliation | Unilateral authority to change all key purposes |
+| **Key administrator** | Executes admin tasks per ticket/approval: create, grant, rotate, disable | Blanket decryption of all data simply for being admin |
+| **Key user / workload** | Executes **Encrypt, Decrypt, Sign, Verify, MAC, Wrap** within app scope | Authority to modify key policies or destroy keys |
+| **Security officer / approver** | Approves sensitive changes, monitors compliance and separation of duties | Raw key material unless strictly required |
+| **Auditor** | Reconciles inventory against system logs, policies, and lifecycle evidence | Permission to Sign/Decrypt/Unwrap or alter audit logs |
+| **Recovery operator** | Performs recovery under approved emergency procedures | Permanent unbounded access to all keys |
 
-Một cá nhân có thể kiêm vai trò ở tổ chức nhỏ, nhưng quyền **phê duyệt, thực thi, xác nhận độc lập và xóa bằng chứng** không nên gom vào một tài khoản khi rủi ro yêu cầu kiểm soát chéo.
+One person may combine roles in small organizations, yet permissions to **approve, execute, independently verify, and delete evidence** must never be concentrated in one account when risk requires cross-checks.
 
-### 2.3. Custodian là cá nhân hay nhóm?
+### 2.3. Is the Custodian an Individual or a Team?
 
-Trong inventory, nên ghi rõ:
+In the inventory, record clearly:
 
-- **Custodian team/role** chịu trách nhiệm lâu dài, ví dụ \`crypto-operations\`.
-- **Primary custodian** và **backup custodian** được chỉ định trong hệ thống phân quyền (có thể thay đổi theo nhân sự).
-- **Manager/escalation path**, thời hạn trực hoặc cơ chế chuyển giao.
-- **Ticket/approval reference** cho các thay đổi custody.
+- **Custodian team/role** bearing durable accountability, e.g., `crypto-operations`.
+- **Primary custodian** and **backup custodian** designated in the authorization directory (updating as personnel change).
+- **Manager/escalation path**, on-call schedule, or transfer mechanism.
+- **Ticket/approval reference** for custody changes.
 
-Không nên chỉ ghi một địa chỉ email cá nhân rồi xem như đã có khả năng vận hành bền vững. Người nghỉ việc, đổi nhóm hoặc hết quyền truy cập cần được **cập nhật inventory và IAM cùng lúc**.
+Never list a single personal email address and consider operational continuity solved. When staff leave, change teams, or lose access, **update both the inventory and IAM simultaneously**.
 
-Thông tin liên hệ có thể nằm trong hệ thống quản trị nhân sự/ticket riêng; inventory chỉ cần tham chiếu đủ để truy vết. Hạn chế nhân bản dữ liệu cá nhân không cần thiết.
+Personal contact details can reside in HR/ticketing directories; the inventory needs only durable references for traceability. Minimize unnecessary replication of personal data.
 
-## 3. Các mô hình custody của khóa
+## 3. Key Custody Models
 
-“Giữ khóa” có nhiều cấp độ. Không phải mọi custodian đều **nhìn thấy plaintext key**.
+"Holding a key" spans multiple levels. Not every custodian **sees plaintext keys**.
 
-### 3.1. KMS/HSM managed custody
+### 3.1. KMS/HSM Managed Custody
 
-Đây là mô hình quan trọng trong hệ thống doanh nghiệp:
+This is the primary model in enterprise systems:
 
-- **KMS/HSM** giữ hoặc quản lý **KEK, private signing key, HMAC key** và các khóa khác theo khả năng của nền tảng.
-- Key có thể được đánh dấu **non-exportable** ở mức tính năng hoặc chính sách.
-- **Custodian** duy trì trạng thái, policy, grants, quy trình backup/recovery và xử lý sự cố.
-- **Workload** được cấp quyền gọi các API cụ thể, ví dụ GenerateDataKey, Encrypt, Decrypt, Sign, VerifyMac, Wrap/Unwrap.
-- **Audit** ghi key ID, principal, action, kết quả và policy change.
+- **KMS/HSM** holds or manages **KEKs, private signing keys, HMAC keys**, and other keys as supported by the platform.
+- Keys can be flagged **non-exportable** at the feature or policy layer.
+- **Custodian** maintains key state, policies, grants, backup/recovery procedures, and incident handling.
+- **Workload** is granted permission to call specific APIs such as `GenerateDataKey`, `Encrypt`, `Decrypt`, `Sign`, `VerifyMac`, or `Wrap/Unwrap`.
+- **Audit** logs key ID, principal, action, outcome, and policy changes.
 
-**Non-exportable không có nghĩa không thể bị lạm dụng.** Nếu principal có quyền Sign rộng, nó vẫn có thể yêu cầu ký nội dung giả. Nếu có quyền Decrypt/Unwrap rộng, nó có thể nhận plaintext hoặc DEK thông qua API dù không xuất được **KEK**.
+**Non-exportable does not mean impossible to abuse.** A principal with broad `Sign` access can still request forged signatures. A principal with broad `Decrypt/Unwrap` access can still obtain plaintext or DEKs via APIs without ever exporting the **KEK**.
 
-### 3.2. Custody trong software keystore hoặc secret manager
+### 3.2. Custody in Software Keystores or Secret Managers
 
-Một khóa có thể được lưu trong **keystore, secret manager hoặc môi trường runtime** thay vì HSM.
+A key may live in a **keystore, secret manager, or runtime environment** instead of an HSM.
 
-Rủi ro tăng khi:
+Risk increases when:
 
-- Khóa được export dưới dạng \`byte[]\`, PEM private key hoặc environment variable.
-- Secret được ghi vào crash dump, log, file cấu hình hoặc image container.
-- Backup sao chép khóa rõ mà không có ranh giới mã hóa/ủy quyền độc lập.
-- Một tài khoản CI/CD có thể đọc tất cả bí mật của production.
+- Keys are exported as `byte[]`, PEM private keys, or environment variables.
+- Secrets end up in crash dumps, logs, config files, or container images.
+- Backups copy plaintext keys without independent encryption or authorization boundaries.
+- A CI/CD account can read all production secrets.
 
-Custodian cần kiểm soát **secret source, quyền đọc, luồng phân phối, log/backup, retention và rotation**, không chỉ nơi lưu ở trạng thái nghỉ.
+The custodian must govern **secret sources, read permissions, distribution flows, logs/backups, retention, and rotation**—not only resting storage.
 
-### 3.3. Offline hoặc physical custody
+### 3.3. Offline or Physical Custody
 
-Với một số tổ chức, root keys, HSM recovery materials hoặc emergency shares được bảo quản **offline**:
+In some organizations, root keys, HSM recovery materials, or emergency shares are stored **offline**:
 
-- Thiết bị/hardware token trong kho có kiểm soát.
-- Recovery shares thuộc các custodian độc lập.
-- Bản backup mã hóa, niêm phong hoặc phương tiện vật lý có mã nhận diện.
-- Sổ giao nhận, người nhận và người chứng kiến.
+- Hardware tokens/devices inside controlled vaults.
+- Recovery shares held by independent custodians.
+- Encrypted backups, tamper-evident seals, or serialized physical media.
+- Chain-of-custody ledgers recording recipients and witnesses.
 
-Cần tính tới:
+Considerations include:
 
-- Kiểm soát vào kho, người giữ, tamper evidence.
-- Danh sách phương tiện được phép, số seri, thời điểm niêm phong.
-- Phân tách địa điểm để tránh một sự cố phá hủy mọi bản sao.
-- Khả năng khôi phục có kiểm chứng, thay vì chỉ tin “có bản backup”.
-- Các giới hạn pháp lý/quy định dữ liệu và xuất khẩu khóa nếu áp dụng.
+- Physical vault access controls, holders, and tamper evidence.
+- Authorized media inventories, serial numbers, and sealing timestamps.
+- Geographic separation so one disaster cannot destroy every copy.
+- Verified recoverability, rather than merely assuming "a backup exists."
+- Applicable legal, data-residency, or key-export regulations.
 
-### 3.4. Custody không nên được suy từ tên nhà cung cấp
+### 3.4. Custody Must Not Be Inferred from Vendor Name
 
-Một hệ thống dùng “cloud KMS” không tự nói rằng **ai chịu trách nhiệm** từng phần:
+Using a "cloud KMS" does not automatically clarify **who is accountable** for each piece:
 
-| Câu hỏi | Cần xác định rõ |
+| Question | Must Be Explicitly Defined |
 | --- | --- |
-| Ai vận hành phần cứng HSM và hạ tầng? | Có thể là nhà cung cấp dịch vụ |
-| Ai được thay IAM grants và key policy? | Nhóm/tài khoản của tổ chức hoặc nhà cung cấp, tùy cấu hình |
-| Ai sở hữu rủi ro và quyết định cryptoperiod? | Key owner/security policy của tổ chức |
-| Ai quản lý recovery/ticket/đối soát? | Custodian được chỉ định |
-| Ai có thể gọi Decrypt/Sign? | Các workload/principal do policy cho phép |
-| Ai audit việc sử dụng? | Security/auditor và hệ thống ghi log |
+| Who operates the HSM hardware and infrastructure? | Often the cloud/service provider |
+| Who can modify IAM grants and key policies? | Organization teams/accounts or provider, depending on setup |
+| Who owns risk and determines cryptoperiods? | The organization's key owner / security policy |
+| Who manages recovery, tickets, and reconciliation? | Designated internal custodian |
+| Who can invoke Decrypt/Sign? | Policy-authorized workloads/principals |
+| Who audits usage? | Security/auditors and logging infrastructure |
 
-Đừng đưa tên nhà cung cấp vào trường **custodian** rồi bỏ trống trách nhiệm nội bộ. Mô hình trách nhiệm chia sẻ phải được diễn đạt cụ thể trong inventory và quy trình.
+Never put a cloud vendor's name in the **custodian** field and leave internal accountability blank. Shared responsibility models must be spelled out concretely in both inventory and procedures.
 
-## 4. Thiết kế key inventory record có custodian
+## 4. Designing Key Inventory Records with Custodian
 
-### 4.1. Dữ liệu cần ghi
+### 4.1. Data to Capture
 
-Một bản ghi inventory nên đủ để người vận hành trả lời:
+An inventory record should enable operators to answer:
 
-**Khóa nào? Dùng làm gì? Thuộc ai? Ai bảo quản? Ở đâu? Ai dùng được? Ở trạng thái nào? Khi nào cần rotate/hủy? Backup nào còn phụ thuộc?**
+**Which key? Used for what? Owned by whom? Safeguarded by whom? Stored where? Usable by whom? In what state? When to rotate/destroy? Which backups still depend on it?**
 
-| Nhóm metadata | Trường minh họa | Vai trò custodian |
+| Metadata Group | Illustrative Fields | Custodian's Role |
 | --- | --- | --- |
-| **Identity** | key ID, key version, alias, provider resource reference | Đối chiếu đúng vật liệu và phiên bản |
-| **Classification** | symmetric/asymmetric/HMAC/root, algorithm, key size | Bảo đảm loại khóa dùng đúng primitive |
-| **Business** | service, data classification, environment, tenant scope, purpose | Liên hệ owner và quyền ứng dụng |
-| **Governance** | ownerTeam, custodianTeam, backupCustodian, escalation | Không để khóa vô chủ/vô giám hộ |
-| **Usage** | allowed operations, principals, grant/policy reference | Giám sát phân quyền tối thiểu |
-| **Storage** | HSM/KMS/keystore reference, region/partition, exportability | Bảo vệ nơi lưu và vật liệu khóa |
-| **Lifecycle** | creation/activation/expiry, state, rotate date, retirement | Thực hiện chuyển trạng thái đúng lúc |
-| **Recovery** | backup reference, recovery policy, quorum, restore test date | Bảo đảm có thể phục hồi hoặc biết rõ không thể |
-| **Dependency** | wrapped DEKs, datasets, signing verifiers, certificates | Tránh hủy khóa khi còn dữ liệu phụ thuộc |
-| **Evidence** | change ticket, approval IDs, audit log references | Chứng minh thay đổi được cho phép |
+| **Identity** | key ID, key version, alias, provider resource reference | Reconcile exact material and version |
+| **Classification** | symmetric/asymmetric/HMAC/root, algorithm, key size | Ensure key type matches primitive |
+| **Business** | service, data classification, environment, tenant scope, purpose | Coordinate with owners and app permissions |
+| **Governance** | ownerTeam, custodianTeam, backupCustodian, escalation | Prevent ownerless or unguarded keys |
+| **Usage** | allowed operations, principals, grant/policy reference | Enforce least-privilege grants |
+| **Storage** | HSM/KMS/keystore reference, region/partition, exportability | Protect storage location and key material |
+| **Lifecycle** | creation/activation/expiry, state, rotate date, retirement | Execute timely state transitions |
+| **Recovery** | backup reference, recovery policy, quorum, restore test date | Ensure recoverability or explicitly document non-recoverability |
+| **Dependency** | wrapped DEKs, datasets, signing verifiers, certificates | Prevent destroying keys with live dependencies |
+| **Evidence** | change ticket, approval IDs, audit log references | Prove changes were authorized |
 
-Có thể thêm trường **custodyMode** để phân biệt \`HSM_MANAGED\`, \`KMS_MANAGED\`, \`SOFTWARE_KEYSTORE\`, \`OFFLINE_RECOVERY\` hoặc mô hình khác. Danh sách này là **quy ước minh họa**, không phải các giá trị tiêu chuẩn bắt buộc.
+You can add a `custodyMode` field distinguishing `HSM_MANAGED`, `KMS_MANAGED`, `SOFTWARE_KEYSTORE`, `OFFLINE_RECOVERY`, or similar models. These values are **illustrative conventions**, not mandatory universal enums.
 
-### 4.2. Bản ghi inventory minh họa
+### 4.2. Illustrative Inventory Record
 
 ~~~json
 {
@@ -222,75 +222,75 @@ Có thể thêm trường **custodyMode** để phân biệt \`HSM_MANAGED\`, \`
 }
 ~~~
 
-Tất cả giá trị trong record chỉ là **ví dụ dữ liệu giả định**. Các trường định danh **không phải raw key, password, recovery share hay token**.
+All values in this record are **fictitious example data**. Identifiers are **not raw keys, passwords, recovery shares, or tokens**.
 
-**Không lưu trong inventory:**
+**Never store in the inventory:**
 
-- AES raw key, KEK/DEK dạng rõ, HMAC secret.
-- Private signing key PEM, HSM root secret hoặc recovery share.
-- Password, passphrase, pepper hoặc token truy cập.
-- Dữ liệu khách hàng hoặc plaintext được bảo vệ bởi key.
-- File backup có chứa key material dưới dạng dễ đọc.
+- Raw AES keys, plaintext KEKs/DEKs, HMAC secrets.
+- Private signing key PEMs, HSM root secrets, or recovery shares.
+- Passwords, passphrases, peppers, or access tokens.
+- Customer data or plaintext protected by the key.
+- Backup files containing readable key material.
 
-Một key ID không phải bí mật mật mã, nhưng vẫn có thể là **thông tin cấu trúc nội bộ**. Áp dụng quyền đọc inventory phù hợp, tránh công khai sơ đồ hạ tầng không cần thiết.
+A key ID is not a cryptographic secret, yet it can still reveal **internal infrastructure topology**. Enforce appropriate read access on the inventory to avoid needlessly exposing architectural maps.
 
-### 4.3. Một khóa có thể có nhiều custodian?
+### 4.3. Can a Key Have Multiple Custodians?
 
-Một số trường hợp có thể cần:
+Some cases call for multiple roles:
 
-- **Primary custodian:** chịu trách nhiệm chính về khóa.
-- **Backup/secondary custodian:** bảo đảm khả năng vận hành khi primary vắng mặt.
-- **Separate recovery custodians:** mỗi người giữ một phần recovery theo cơ chế chia sẻ bí mật hoặc nhận nhiệm vụ độc lập.
-- **Provider custodian:** phạm vi nhà cung cấp vận hành hạ tầng theo hợp đồng.
+- **Primary custodian:** primary operational accountability for the key.
+- **Backup/secondary custodian:** ensures continuity when the primary is unavailable.
+- **Separate recovery custodians:** each holds a distinct recovery share under secret-sharing or independent custody.
+- **Provider custodian:** scope where the vendor operates underlying infrastructure per contract.
 
-Nhưng phải rõ **ai accountable**, ai được giao hành động, ai xác minh độc lập. Nếu nhiều nhóm đều ghi “đồng phụ trách” mà không có người quyết định/escalation, thực chất khóa vẫn có thể trở nên vô chủ.
+However, clearly define **who is accountable**, who executes actions, and who independently verifies. If multiple teams are listed as "co-custodians" with no decision or escalation owner, the key can effectively become orphaned.
 
-## 5. Chain of custody: chuỗi trách nhiệm bàn giao khóa
+## 5. Chain of Custody
 
-**Chain of custody** là khả năng truy vết khóa hoặc vật liệu khôi phục đã ở dưới sự kiểm soát của chủ thể nào, qua các lần chuyển giao và trong điều kiện nào.
+**Chain of custody** is the ability to trace which entity controlled a key or recovery material, across every transfer and under what conditions.
 
-Nó đặc biệt quan trọng đối với:
+It is especially critical for:
 
-- Khóa được nhập vào HSM từ nguồn ngoài.
-- Root/KEK backup và recovery shares.
-- Hardware tokens, smart cards, offline storage.
-- Thay key custodian do chuyển bộ phận, nghỉ việc hoặc thay nhà cung cấp.
-- Điều tra nghi ngờ truy cập trái phép hoặc mất khóa.
+- Keys imported into an HSM from external sources.
+- Root/KEK backups and recovery shares.
+- Hardware tokens, smart cards, and offline media.
+- Custodian changes due to transfers, departures, or provider migrations.
+- Investigations into suspected unauthorized access or key loss.
 
-### 5.1. Quy trình tiếp nhận ban đầu
+### 5.1. Initial Onboarding Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Owner đề nghị đưa khóa vào quản lý"] --> B["Xác định purpose, classification, rủi ro"]
-    B --> C["Chỉ định primary và backup custodian"]
-    C --> D["Phê duyệt key creation/import theo policy"]
-    D --> E["Tạo hoặc import trong ranh giới tin cậy"]
-    E --> F["Đối chiếu key ID, usage, exportability, state"]
-    F --> G["Ghi inventory + custody/approval evidence"]
-    G --> H["Kiểm tra IAM grants, audit và recovery plan"]
-    H --> I["Kích hoạt theo phê duyệt"]
+    A["Owner requests bringing key under management"] --> B["Define purpose, classification, risk"]
+    B --> C["Assign primary and backup custodian"]
+    C --> D["Approve key creation/import per policy"]
+    D --> E["Generate or import inside trust boundary"]
+    E --> F["Verify key ID, usage, exportability, state"]
+    F --> G["Record inventory + custody/approval evidence"]
+    G --> H["Verify IAM grants, audit, and recovery plan"]
+    H --> I["Activate upon approval"]
 ~~~
 
-Với khóa **non-exportable** được tạo trong KMS/HSM, custodian thường **không cầm raw key**. Chuỗi custody khi đó là **chuỗi kiểm soát policy và hệ thống**: ai được phép tạo, dùng, thay, xóa khóa, và các bằng chứng từ KMS/IAM/audit.
+For **non-exportable** keys generated inside a KMS/HSM, custodians typically **never handle raw key bytes**. The chain of custody is then the **chain of policy and system control**: who was authorized to create, use, alter, or delete the key, backed by KMS/IAM/audit evidence.
 
-### 5.2. Quy trình bàn giao custodianship
+### 5.2. Custodianship Handover Workflow
 
-Khi thay người/nhóm chịu trách nhiệm:
+When changing the accountable person/team:
 
-1. Xác định **key ID/version, owner, mục đích, mức độ nhạy cảm và trạng thái**.
-2. Owner hoặc người có thẩm quyền phê duyệt **custodian mới** theo quy trình.
-3. Đối chiếu **danh sách quyền** và các đường quản trị trong KMS/HSM, secret manager, ticketing, vault và hệ thống recovery.
-4. Cấp quyền mới ở mức tối thiểu theo phân quyền; kiểm tra khả năng thực thi đúng runbook.
-5. Thu hồi **role, token, physical access, smart card hoặc recovery credential** của custodian cũ khi không còn cần.
-6. Đối soát inventory: primary/backup, escalation, location/partition, key policy version, approval reference.
-7. Ghi audit ai bàn giao, ai nhận, thời điểm và bằng chứng kiểm tra.
-8. Kiểm tra một lần nữa xem **custodian cũ có còn quyền vận hành** qua nhóm IAM kế thừa, service account chia sẻ hoặc token dài hạn không.
+1. Identify **key ID/version, owner, purpose, sensitivity, and current state**.
+2. The owner or authorized approver approves the **new custodian** per policy.
+3. Reconcile **permissions lists** and administrative paths across KMS/HSM, secret managers, ticketing, vaults, and recovery systems.
+4. Grant least-privilege access to the new custodian; verify runbook execution readiness.
+5. Revoke **roles, tokens, physical access, smart cards, or recovery credentials** of the outgoing custodian once no longer needed.
+6. Update the inventory: primary/backup, escalation, location/partition, key policy version, and approval reference.
+7. Log audit details: who handed over, who accepted, timestamp, and verification evidence.
+8. Double-check whether the **former custodian retains operational access** via inherited IAM groups, shared service accounts, or long-lived tokens.
 
-**Chỉ đổi tên trường \`custodianTeam\` trong JSON chưa phải bàn giao hoàn tất.** Quyền truy cập thực tế và recovery materials phải chuyển theo cùng quy trình.
+**Simply changing `custodianTeam` in JSON does not complete a handover.** Actual access rights and recovery materials must transfer in the same controlled process.
 
-### 5.3. Custody log nên ghi gì?
+### 5.3. What Should a Custody Log Record?
 
-Một bản ghi sự kiện có thể gồm:
+An event record may include:
 
 ~~~json
 {
@@ -305,118 +305,118 @@ Một bản ghi sự kiện có thể gồm:
 }
 ~~~
 
-Đây là ví dụ cấu trúc sự kiện, không yêu cầu ghi danh tính cá nhân đầy đủ hoặc nội dung khóa. Trong hệ thống thật, sự kiện cần **bằng chứng từ nguồn xác thực**, có độ bền/tính toàn vẹn phù hợp; không coi một bản ghi JSON do bất kỳ client nào tự gửi là audit đã đáng tin.
+This is an example event structure and does not mandate full personal identities or key contents. In production, events require **authenticated-source evidence** with integrity and durability; never treat an arbitrary client-submitted JSON payload as trustworthy audit evidence.
 
-### 5.4. Kiểm tra định kỳ custody
+### 5.4. Periodic Custody Checks
 
-Custodian hoặc auditor nên đối chiếu:
+Custodians or auditors should reconcile:
 
-- Key inventory có khớp khóa thực tế trong KMS/HSM không?
-- Có khóa **orphan** không có owner/custodian?
-- Có key đã disabled/destroyed nhưng inventory vẫn ACTIVE?
-- Có key mới được tạo thủ công ngoài quy trình đăng ký?
-- Có IAM grants tạm thời chưa thu hồi?
-- Có backup/recovery shares không còn custodian hợp lệ?
-- Có key cần rotate hoặc review policy nhưng quá hạn?
-- Có người đã nghỉ việc vẫn có quyền console, API hoặc vật lý không?
+- Does the key inventory match live keys in KMS/HSM?
+- Are there **orphan** keys missing an owner or custodian?
+- Are keys disabled/destroyed in provider yet still marked ACTIVE in inventory?
+- Were new keys created manually outside registration workflows?
+- Are temporary IAM grants still lingering unrevoked?
+- Are backup/recovery shares lacking active valid custodians?
+- Are keys overdue for rotation or policy review?
+- Do departed personnel still hold console, API, or physical access?
 
-Việc đối soát không cần phải xuất raw key từ HSM; thường chỉ cần **metadata, access policy, status và audit evidence**.
+Reconciliation never requires exporting raw keys from an HSM; it relies on **metadata, access policies, status, and audit evidence**.
 
-## 6. Separation of duties, dual control và split knowledge
+## 6. Separation of Duties, Dual Control, and Split Knowledge
 
-Đối với khóa rủi ro cao, không nên để một cá nhân có thể **tự đề xuất, tự phê duyệt, tự xuất khóa và xóa dấu vết**.
+For high-risk keys, no single individual should be able to **propose, approve, export a key, and erase traces**.
 
-### 6.1. Separation of duties (SoD)
+### 6.1. Separation of Duties (SoD)
 
-**Separation of duties** là tách các quyền có khả năng xung đột:
+**Separation of duties** splits conflicting privileges:
 
-- Owner phê duyệt mục đích và quyền.
-- Custodian tổ chức bảo quản và quản trị theo yêu cầu đã được duyệt.
-- Workload chỉ gọi đúng crypto operation.
-- Auditor kiểm tra bằng chứng mà không sửa key policy/audit log.
+- Owner approves purpose and access boundaries.
+- Custodian safeguards and administers per approved requests.
+- Workloads invoke only authorized crypto operations.
+- Auditors inspect evidence without modifying key policies or audit logs.
 
-Ví dụ, tài khoản dùng để **Sign release** không nên đồng thời có quyền **thay public verification key/trust store của verifier** và **xóa audit log**, nếu có thể thiết kế tách vai trò.
+For example, the account that **signs releases** should not also hold permission to **swap the verifier's public verification key/trust store** and **delete audit logs** wherever roles can be separated.
 
-### 6.2. Dual control (kiểm soát hai bên)
+### 6.2. Dual Control
 
-**Dual control** thường yêu cầu **hai chủ thể độc lập** tham gia một hoạt động nhạy cảm, như:
+**Dual control** typically requires **two independent actors** for sensitive operations, such as:
 
-- Tạo/import root signing key hoặc KEK cấp cao.
-- Phê duyệt thay key policy cho phép export/Decrypt rộng.
-- Khôi phục HSM từ backup hoặc kích hoạt recovery.
-- Hủy vĩnh viễn khóa còn phụ thuộc dữ liệu.
-- Chuyển giao custody ngoài quy trình thông thường.
+- Creating/importing root signing keys or top-tier KEKs.
+- Approving key policy updates enabling export or broad Decrypt access.
+- Restoring an HSM from backup or triggering emergency recovery.
+- Permanently destroying keys that still have data dependencies.
+- Out-of-band custody transfers.
 
-Ví dụ một thay đổi cần **owner approval + custodian execution**, và có thể có security approval thứ hai theo mức độ rủi ro.
+For example, a change may require **owner approval + custodian execution**, plus a second security sign-off depending on risk tier.
 
-**Hai người cùng biết một password chung rồi lần lượt nhập không mặc nhiên là dual control có hiệu lực.** Phải bảo đảm tính độc lập của approval, khó vượt qua quy trình và có log kiểm tra.
+**Two people sharing one common password and typing it sequentially is not effective dual control.** Independence of approvals, resistance to bypass, and auditable verification must hold.
 
-### 6.3. Split knowledge và quorum
+### 6.3. Split Knowledge and Quorum
 
-**Split knowledge** chia bí mật hoặc quyền khôi phục thành các phần mà mỗi bên chỉ có **một phần không đủ** để tái tạo secret. Một cơ chế **threshold secret sharing** có thể yêu cầu **m trong n** phần hợp lệ để khôi phục.
+**Split knowledge** divides a secret or recovery authority into parts so no single party holds **enough to reconstruct the secret**. **Threshold secret sharing** can require **m of n** valid shares to recover.
 
 ~~~text
-Recovery material cấp cao
+High-level recovery material
        |
-   Secret-sharing theo thiết kế được phê duyệt
+   Approved secret-sharing scheme
        |
        +--> Share 1: Custodian A
        +--> Share 2: Custodian B
        +--> Share 3: Custodian C
 
-Chính sách ví dụ: cần 2 trong 3 share mới có thể phục hồi.
+Example policy: requires 2 of 3 shares to recover.
 ~~~
 
-**Quorum** cũng có thể được áp dụng dưới dạng **đa chữ ký/phê duyệt** mà không xuất hoặc phân chia raw key. Hai mô hình này **không đồng nghĩa**:
+**Quorum** can also operate via **multi-signature approvals** without exporting or splitting raw keys. These two models are **not synonymous**:
 
-| Cơ chế | Đối tượng được chia/tách | Cần lưu ý |
+| Mechanism | What Is Split / Divided? | Key Considerations |
 | --- | --- | --- |
-| **Dual approval** | Quyền phê duyệt một hành động | Phải kiểm tra độc lập và chống cùng tài khoản tự duyệt |
-| **Quorum of operators** | Quyền kích hoạt thao tác nhạy cảm | Có thể do HSM/approval system hỗ trợ, tùy provider |
-| **Secret sharing (m-of-n)** | Vật liệu khôi phục bí mật | Cần thuật toán chuẩn, lưu shares riêng và có kiểm thử |
-| **Multi-person physical access** | Quyền tiếp cận thiết bị/phương tiện | Không tự chứng minh raw key không bị sao chép |
+| **Dual approval** | Authority to approve an action | Must verify independence and block self-approval |
+| **Quorum of operators** | Authority to trigger sensitive operations | Supported natively by some HSMs/approval systems |
+| **Secret sharing (m-of-n)** | Secret recovery material | Requires standard algorithms, separate share storage, and testing |
+| **Multi-person physical access** | Physical entry to devices/media | Does not by itself prove raw keys were not copied |
 
-**Không tự chia key bằng cách cắt 32 byte thành nhiều đoạn rồi coi đó là một secret-sharing scheme chuẩn.** Việc mất một đoạn có thể làm không thể khôi phục; việc chia cơ học còn thiếu những tính chất mong muốn của lược đồ ngưỡng. Dùng cơ chế chuẩn do HSM/nhà cung cấp hoặc thiết kế được phê duyệt hỗ trợ.
+**Never split a key by slicing 32 bytes into chunks and calling it standard secret sharing.** Losing one slice prevents recovery, and naive byte splitting lacks the security properties of true threshold schemes. Use standardized HSM/vendor-supported mechanisms or vetted designs.
 
-### 6.4. Kiểm soát recovery shares
+### 6.4. Governing Recovery Shares
 
-Nếu dùng recovery shares, custodian phải đảm bảo:
+When using recovery shares, custodians must ensure:
 
-1. Mỗi share được gắn mã định danh, owner, thời gian cấp phát, cách bảo vệ và người nhận.
-2. Các share được giữ **độc lập** theo địa điểm/người/quyền truy cập, tránh mọi share cùng nằm trong một vault mà một tài khoản mở được.
-3. Có lịch **rotate/replace/revoke** khi custodian nghỉ việc hoặc nghi ngờ share bị lộ.
-4. Có quy trình **khôi phục có kiểm soát và kiểm thử định kỳ**.
-5. Không chụp ảnh/gửi share qua chat/email/log/clipboard không an toàn.
-6. Chỉ ghi metadata và bằng chứng vận hành trong inventory, **không ghi giá trị share**.
-7. Có phương án khi một share bị hỏng hoặc không thể truy cập nhưng vẫn trong ngưỡng khôi phục.
+1. Every share is cataloged with identifier, owner, issuance time, protection method, and holder.
+2. Shares are stored **independently** across locations, holders, and access controls—never placing all shares in a vault one account can unlock.
+3. A **rotate/replace/revoke** schedule applies whenever a custodian leaves or a share is suspected compromised.
+4. A **controlled recovery procedure and periodic testing** exist.
+5. Shares are never photographed or sent over chat, email, logs, or insecure clipboards.
+6. Only metadata and operational evidence go into the inventory—**never share values**.
+7. A contingency plan exists if one share is damaged or unreachable while remaining within threshold.
 
-### 6.5. Kiểm soát quá mức cũng có rủi ro vận hành
+### 6.5. Over-Control Carries Operational Risk
 
-Nếu phục hồi một hệ thống quan trọng cần bốn custodian nhưng chỉ có ba người có thể liên hệ trong kỳ nghỉ, dịch vụ có thể dừng lâu dù khóa chưa bị lộ.
+If recovering a critical system requires four custodians yet only three are reachable during a holiday, downtime can drag on even when no key was compromised.
 
-Thiết kế phải cân bằng:
+Designs must balance:
 
-- **Security:** ngăn một người tự ý khôi phục/xuất/hủy khóa.
-- **Availability:** có đủ số người/quyền trong tình huống khẩn cấp.
-- **Accountability:** ai đã tham gia, ai xác nhận và bằng chứng gì được ghi.
-- **Recovery testability:** có thể chứng minh phục hồi thành công mà không làm lộ raw key.
+- **Security:** prevent one person from unilaterally recovering, exporting, or destroying keys.
+- **Availability:** ensure enough authorized people/quorum members can respond in emergencies.
+- **Accountability:** track who participated, who verified, and what evidence was captured.
+- **Recovery testability:** prove recovery works without exposing raw keys.
 
-Không nên duy trì một “break-glass master key” không được kiểm kê và không có audit để giải quyết nguy cơ sẵn sàng.
+Never keep an uninventoried, unaudited "break-glass master key" as a shortcut for availability.
 
-## 7. Key ceremony: custodian làm gì tại những hoạt động nhạy cảm?
+## 7. Key Ceremony: The Custodian's Role in Sensitive Operations
 
-**Key ceremony** là một quy trình có chuẩn bị và kiểm soát để tạo, nhập, kích hoạt, sao lưu, phục hồi, chuyển giao hoặc hủy vật liệu khóa có giá trị đặc biệt cao. Không phải mọi khóa DEK ngắn hạn đều cần ceremony thủ công; hãy chọn theo **phân loại khóa và chính sách rủi ro**.
+A **key ceremony** is a prepared, controlled procedure to generate, import, activate, back up, recover, transfer, or destroy exceptionally high-value key material. Short-lived DEKs do not require manual ceremonies; apply ceremonies proportionally to **key classification and risk policy**.
 
-### 7.1. Trước ceremony
+### 7.1. Before the Ceremony
 
-- Owner nêu **mục đích, dữ liệu bị ảnh hưởng, thuật toán, key length, lifetime và yêu cầu khôi phục**.
-- Custodian xác định **HSM partition, key attributes, exportability, policy và máy/trạm được dùng**.
-- Chỉ định **operators, approvers, witnesses** và kiểm tra xung đột vai trò.
-- Kiểm tra thiết bị, firmware/hạ tầng theo chính sách và trạng thái audit.
-- Chuẩn bị **runbook, ticket, kế hoạch rollback/abort** và cách xử lý khi bước nào đó thất bại.
-- Xác nhận có thể ghi **key ID/fingerprint của public key** hoặc metadata mà không ghi raw secret.
+- Owner specifies **purpose, affected data, algorithm, key length, lifetime, and recovery requirements**.
+- Custodian defines **HSM partition, key attributes, exportability, policy, and authorized workstations**.
+- Designate **operators, approvers, and witnesses**, checking for role conflicts.
+- Verify hardware, firmware/infrastructure compliance, and audit logging status.
+- Prepare the **runbook, ticket, rollback/abort plan**, and failure handling steps.
+- Confirm that **key IDs/public-key fingerprints** and metadata can be recorded without capturing raw secrets.
 
-### 7.2. Trong ceremony
+### 7.2. During the Ceremony
 
 ~~~mermaid
 sequenceDiagram
@@ -425,58 +425,58 @@ sequenceDiagram
     participant A as Independent approver
     participant H as HSM/KMS
     participant L as Audit log
-    O->>A: Yêu cầu tạo/import khóa rủi ro cao
-    A-->>C: Approval và phạm vi thao tác
-    C->>H: Thực hiện theo runbook đã duyệt
+    O->>A: Request high-risk key creation/import
+    A-->>C: Approval and operation scope
+    C->>H: Execute per approved runbook
     H-->>C: Key reference + key attributes
-    C->>C: Kiểm tra state, exportability, allowed operations
-    C->>L: Ghi ticket, key ID, actor, policy và kết quả
-    C-->>O: Bàn giao key reference và trạng thái
-    Note over O,H: Raw key hoặc recovery shares không đưa vào ticket/log
+    C->>C: Verify state, exportability, allowed operations
+    C->>L: Log ticket, key ID, actor, policy, and outcome
+    C-->>O: Hand over key reference and status
+    Note over O,H: Raw keys or recovery shares never enter tickets/logs
 ~~~
 
-Nếu HSM dùng quorum hoặc smart cards, từng operator chỉ thực hiện phần được phân công. Khi thất bại hoặc có bất thường, **dừng và xử lý theo runbook**, không tự bỏ qua kiểm soát hay chuyển raw key qua kênh khác.
+If the HSM enforces quorum or smart cards, each operator performs only their assigned steps. On failure or anomaly, **halt and follow the runbook**—never bypass controls or transfer raw keys over side channels.
 
-### 7.3. Sau ceremony
+### 7.3. After the Ceremony
 
-- Đối chiếu inventory với khóa thực tế ở HSM/KMS.
-- Kiểm tra **allowed operations**, IAM grants, cryptoperiod, version và backup/recovery metadata.
-- Xác nhận actor không có quyền tạm thời ngoài phạm vi sau khi kết thúc.
-- Ghi **evidence references** và người phê duyệt, người thực hiện, người xác nhận độc lập.
-- Thông báo owner rằng khóa đã **ready for activation**, không tự dùng khóa trước khi chấp thuận.
-- Đánh giá root/KEK/signing key có cần **backup hoặc restore test** theo chính sách không.
+- Reconcile inventory against live HSM/KMS keys.
+- Verify **allowed operations**, IAM grants, cryptoperiod, version, and backup/recovery metadata.
+- Confirm actors retain no lingering elevated permissions afterward.
+- Record **evidence references** alongside approvers, operators, and independent witnesses.
+- Notify the owner that the key is **ready for activation**; do not use it before formal sign-off.
+- Evaluate whether root/KEK/signing keys need **backup or restore tests** per policy.
 
-**Certificate/verification key có thể công khai**, nhưng việc đưa một public key mới vào trust store phải được kiểm soát như thay đổi bảo mật. Attacker không cần private key thật nếu có thể khiến verifier tin một public key giả do mình tạo.
+**Certificates and verification keys may be public**, yet adding a new public key to a trust store must still be controlled like a security change. An attacker does not need the real private key if they can trick a verifier into trusting a forged public key they planted.
 
-## 8. Custodian trong sử dụng khóa và IAM
+## 8. Custodian in Key Usage and IAM
 
-Giai đoạn sử dụng khóa (*Use key*) thường thuộc **workload**. Custodian phải đảm bảo workload chỉ được làm đúng chức năng.
+The *Use key* phase primarily belongs to **workloads**. Custodians must ensure workloads can perform only their authorized functions.
 
-### 8.1. Ma trận quyền minh họa
+### 8.1. Illustrative Permission Matrix
 
-| Vai trò | Encrypt / GenerateDataKey | Decrypt / Unwrap | Sign | Quản trị key policy | Xem audit |
+| Role | Encrypt / GenerateDataKey | Decrypt / Unwrap | Sign | Manage Key Policy | View Audit |
 | --- | --- | --- | --- | --- | --- |
-| **Billing writer** | Có trong phạm vi dữ liệu được phép | Không mặc định | Không | Không | Metadata hạn chế |
-| **Billing reader** | Không mặc định | Chỉ record/tenant đã cấp quyền | Không | Không | Metadata hạn chế |
-| **Release signer** | Không | Không | Chỉ signing key theo purpose và approval | Không | Kết quả Sign của mình |
-| **Key custodian** | Không mặc định | Không mặc định | Không mặc định | Theo ticket, quyền hẹp, có SoD | Metadata custody |
-| **Key owner** | Không mặc định | Không mặc định | Không mặc định | Phê duyệt chính sách | Trạng thái/rủi ro |
-| **Security auditor** | Không | Không | Không | Không | Read-only có kiểm soát |
+| **Billing writer** | Yes, within permitted data scope | No by default | No | No | Limited metadata |
+| **Billing reader** | No by default | Only authorized records/tenants | No | No | Limited metadata |
+| **Release signer** | No | No | Only signing key per purpose & approval | No | Own Sign outcomes |
+| **Key custodian** | No by default | No by default | No by default | Ticket-scoped, narrow, with SoD | Custody metadata |
+| **Key owner** | No by default | No by default | No by default | Approves policy | Status/risk |
+| **Security auditor** | No | No | No | No | Controlled read-only |
 
-Một key custodian **không nên nhận Decrypt, GenerateMac, Sign hoặc Export** chỉ vì “phải trông nom khóa”. Nếu nhiệm vụ thật cần thao tác đó, phải có quyền **riêng theo tác vụ, môi trường, thời hạn và approval**.
+A key custodian **should not receive Decrypt, GenerateMac, Sign, or Export** merely for "watching over the key." If an operational task genuinely requires such access, grant **task-scoped, environment-scoped, time-bound, approved** privileges separately.
 
-### 8.2. KMS policy và IAM là hai lớp
+### 8.2. KMS Policy and IAM Are Distinct Layers
 
-- **IAM / identity:** principal nào đang yêu cầu thao tác.
-- **Key policy / resource grants:** principal đó được dùng **key ID/version** với action nào.
-- **Business authorization:** principal được phép hành động trên **tenant, invoice, user, release manifest** cụ thể hay không.
-- **Custody governance:** ai phê duyệt cấp quyền, ai thực thi thay đổi, ai đối soát định kỳ.
+- **IAM / identity:** which principal is requesting the operation.
+- **Key policy / resource grants:** which actions that principal may perform on a specific **key ID/version**.
+- **Business authorization:** whether that principal may act on a specific **tenant, invoice, user, or release manifest**.
+- **Custody governance:** who approves permissions, who executes changes, and who reconciles periodically.
 
-**Một lệnh KMS Decrypt thành công không chứng minh người gọi được phép đọc dữ liệu của mọi tenant.** KMS có thể không biết ownership của bản ghi; tầng ứng dụng phải kiểm tra thêm.
+**A successful KMS Decrypt call does not prove the caller is authorized to read every tenant's data.** The KMS may have no knowledge of record ownership; the application layer must enforce it.
 
-### 8.3. KMS encryption context và AAD
+### 8.3. KMS Encryption Context and AAD
 
-Với một số KMS, **encryption context** được cung cấp khi encrypt/decrypt/wrap để ràng buộc với metadata như service, environment hoặc tenant. Đây có thể là cơ sở thêm cho điều kiện truy cập.
+Some KMSes accept an **encryption context** on encrypt/decrypt/wrap calls to bind metadata like service, environment, or tenant. This can serve as an additional access condition.
 
 ~~~json
 {
@@ -487,166 +487,166 @@ Với một số KMS, **encryption context** được cung cấp khi encrypt/dec
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- Context **thường không phải bí mật**, có thể xuất hiện trong audit log; không đưa password/token vào.
-- Context phải lấy từ **ngữ cảnh đáng tin**, không chỉ từ JSON do client nhập.
-- **KMS context bảo vệ lớp wrapped DEK không thay thế AAD của AES-GCM ở tầng dữ liệu**.
-- Tính năng và cách ràng buộc context **phụ thuộc provider/key type**, không áp dụng một API tưởng tượng cho mọi KMS.
+- Context is **typically not secret** and may appear in audit logs; never put passwords or tokens inside it.
+- Context must come from **verified trusted context**, never raw client-supplied JSON.
+- **KMS context protecting a wrapped DEK does not replace AES-GCM AAD at the data layer.**
+- Support and enforcement semantics **depend on the provider/key type**; never assume an imagined API works uniformly across all KMSes.
 
-Custodian phải biết **policy nào sử dụng context** và có thể giải thích luồng **Encrypt/Decrypt/Unwrap** đúng ngữ cảnh khi audit.
+Custodians must know **which policies rely on context** and explain the exact **Encrypt/Decrypt/Unwrap** context flow during audits.
 
-### 8.4. Signing key và verification key
+### 8.4. Signing Keys and Verification Keys
 
-Private signing key có thể được bảo vệ trong HSM, trong khi public verification key được phân phối tới client.
+Private signing keys may stay protected inside an HSM while public verification keys are distributed to clients.
 
-Custodian cần quản lý:
+Custodians must manage:
 
-- Phạm vi và quyền **Sign** theo purpose.
-- Public key/certificate được công bố, **key ID, version, trust source**.
-- Quy trình **rotate và revoke signing key** và cập nhật verifier.
-- Nguy cơ **key substitution**, khi public verification key bị tráo trong trust store.
-- Các bản manifest hoặc token đã ký dưới phiên bản cũ còn cần xác minh lịch sử.
+- Scope and **Sign** permissions per purpose.
+- Published public keys/certificates, **key IDs, versions, and trust sources**.
+- **Signing key rotation and revocation** workflows and verifier updates.
+- **Key substitution** risks, where a trust store's public verification key gets swapped.
+- Historical manifests or tokens signed under older versions that still require verification.
 
-**Key custodian không mặc định là “người ký nghiệp vụ”.** Người được phê duyệt ký thông điệp phải chịu kiểm tra nghiệp vụ trước khi tạo chữ ký; một HSM chỉ đảm bảo khóa được dùng theo API và policy được cấu hình, không kiểm chứng mọi nội dung có hợp lệ về kinh doanh hay không.
+**The key custodian is not implicitly the "business signer."** Content approvers must validate business payloads prior to signing; an HSM guarantees only that the key obeys configured APIs and policies, not that every signed message is business-valid.
 
-### 8.5. Tầng mật mã không thay thế tenant authorization
+### 8.5. Cryptography Does Not Replace Tenant Authorization
 
-Ngay cả khi HSM giữ key non-exportable, nếu ứng dụng giải mã dữ liệu dưới KEK chung cho nhiều tenant, custodian cần phối hợp **owner và đội ứng dụng** để kiểm tra:
+Even when an HSM keeps a key non-exportable, if an app decrypts multi-tenant data under a shared KEK, the custodian must collaborate with **owners and application teams** to verify:
 
-1. Principal xác thực đúng.
-2. Tenant/resource được phân quyền.
-3. Key ID và KMS context được chọn đúng.
-4. AAD của AES-GCM có ràng buộc record/tenant khi phù hợp.
-5. Không sử dụng dữ liệu trước khi xác minh authentication tag.
-6. Audit phản ánh thao tác và đối tượng, không làm lộ secret.
+1. Proper principal authentication.
+2. Tenant/resource authorization.
+3. Correct key ID and KMS context selection.
+4. AES-GCM AAD binding record/tenant where appropriate.
+5. Never consuming plaintext before authentication tag verification.
+6. Audit trails capturing operations and targets without leaking secrets.
 
-Một custodian chỉ quan sát số lượng calls KMS mà không đối soát **purpose và business policy** sẽ bỏ qua nhiều tình huống key misuse.
+A custodian monitoring only KMS call counts without reconciling **purpose and business policy** will miss many key-misuse scenarios.
 
-## 9. Backup, escrow và khả năng khôi phục
+## 9. Backup, Escrow, and Recoverability
 
-### 9.1. Backup key material không giống backup dữ liệu
+### 9.1. Backing Up Key Material Differs from Backing Up Data
 
-Một hệ thống có backup ciphertext đầy đủ nhưng **mất KEK/DEK cần thiết** có thể không thể khôi phục plaintext. Custodian phải quản lý **dependencies** giữa khóa và dữ liệu.
+A system can have complete ciphertext backups yet fail to recover plaintext if **required KEKs/DEKs are lost**. Custodians must manage **dependencies** between keys and data.
 
-| Thành phần | Cần giữ để phục hồi? | Rủi ro nếu thiếu |
+| Component | Needed for Recovery? | Risk If Missing |
 | --- | --- | --- |
-| **Ciphertext + tag** | Có | Mất nội dung đã mã hóa |
-| **Data nonce/IV và AAD/schema metadata** | Có khi cơ chế yêu cầu | Không giải mã/xác thực đúng |
-| **Wrapped DEK** | Có trong envelope encryption | Không còn đường mở DEK |
-| **KEK/key version** | Có nếu wrapped DEK phụ thuộc | Mất khả năng unwrap |
-| **KMS encryption context** | Cần tái tạo chính xác theo API | KMS từ chối giải bọc |
-| **Backup/recovery material của khóa** | Tùy custody model | Có thể không thể tái lập khóa cần thiết |
-| **Trust/certificate evidence cho chữ ký** | Có thể cần với hồ sơ dài hạn | Không xác minh được danh tính/trạng thái khi ký |
-| **Approval/runbook references** | Có ích để phục hồi có kiểm soát | Không truy vết được thao tác khẩn cấp |
+| **Ciphertext + tag** | Yes | Loss of encrypted content |
+| **Data nonce/IV and AAD/schema metadata** | Yes when required by mechanism | Cannot decrypt or authenticate |
+| **Wrapped DEK** | Yes in envelope encryption | No path to unwrap DEK |
+| **KEK/key version** | Yes if wrapped DEK depends on it | Cannot unwrap |
+| **KMS encryption context** | Must be reconstructed accurately per API | KMS rejects unwrap |
+| **Key backup/recovery material** | Depends on custody model | May be unable to re-establish required keys |
+| **Trust/certificate evidence for signatures** | May be required for long-term records | Cannot verify signer identity/status at signing time |
+| **Approval/runbook references** | Essential for controlled recovery | Emergency actions lack traceability |
 
-**Key backup không đồng nghĩa export raw key.** Nhiều nền tảng cung cấp backup/replication trong ranh giới quản lý hoặc có hạn chế rất cụ thể. Một key non-exportable có thể không thể sao lưu bằng cách người dùng tự lấy byte; đừng tự ý đổi exportability để backup.
+**Key backup does not mean exporting raw keys.** Many platforms provide managed backup/replication within governed boundaries or impose strict limits. A non-exportable key cannot simply be backed up by dumping bytes; never alter exportability just to take backups.
 
-### 9.2. Escrow và recovery phải có chính sách
+### 9.2. Escrow and Recovery Require Policy
 
-**Key escrow** là mô hình một chủ thể/điểm tin cậy được giữ khả năng khôi phục hoặc truy cập khóa theo điều kiện quy định. Không phải hệ thống nào cũng chấp nhận escrow, nhất là khi mô hình **zero-knowledge** yêu cầu nhà cung cấp không thể giải mã dữ liệu.
+**Key escrow** allows a trusted entity/mechanism to retain recovery or access capability under defined rules. Not every architecture allows escrow—especially **zero-knowledge** models designed so providers cannot decrypt user data.
 
-Trước khi thiết kế recovery, owner/custodian phải thống nhất:
+Before designing recovery, owners and custodians must agree on:
 
-- Ai có quyền khởi tạo recovery và ai phê duyệt?
-- Recovery có cần quorum không?
-- Recovery materials nằm ở đâu, được bảo vệ bằng gì?
-- Có giữ được tính bí mật tenant hoặc ranh giới pháp lý không?
-- Mất một custodian hoặc một site có làm không thể khôi phục không?
-- Các bản sao backup/escrow tồn tại bao lâu và bị hủy theo quy tắc nào?
-- Có thể thu hồi đường recovery cũ khi nghi bị lộ không?
+- Who can initiate recovery and who approves it?
+- Does recovery require a quorum?
+- Where do recovery materials live and how are they protected?
+- Are tenant confidentiality and legal boundaries preserved?
+- Could losing one custodian or one site block recovery?
+- How long do backup/escrow copies live and how are they destroyed?
+- Can legacy recovery paths be revoked if suspected compromised?
 
-Không tạo một **master password** nằm trong source code cho phép mở mọi DEK mà không được kiểm kê và kiểm soát.
+Never embed an uninventoried, uncontrolled **master password** in source code able to unlock every DEK.
 
-### 9.3. Restore test cần kiểm tra cả khóa
+### 9.3. Restore Tests Must Verify Keys Too
 
-Một bài kiểm tra khôi phục thực tế phải xác minh:
+A realistic restore test must confirm:
 
-1. Tài nguyên backup được lấy từ đúng phiên bản/kho.
-2. KMS/HSM key ID và state có sẵn theo chính sách.
-3. Wrapped DEK được unwrap bằng **đúng KEK và context**.
-4. Ciphertext được giải mã với đúng nonce, tag và AAD.
-5. Dữ liệu khôi phục đúng nội dung/metadata và không truy cập nhầm tenant.
-6. Các recovery operations được audit.
-7. Những quyền tạm thời dùng trong restore được thu hồi sau diễn tập.
+1. Backup resources come from the right version/store.
+2. KMS/HSM key IDs and states are available per policy.
+3. Wrapped DEKs unwrap using the **exact KEK and context**.
+4. Ciphertexts decrypt with the right nonce, tag, and AAD.
+5. Recovered data matches original contents/metadata without cross-tenant leaks.
+6. Recovery operations are audited.
+7. Temporary restore privileges are revoked after the drill.
 
-**Hash của file backup khớp không chứng minh có thể giải mã được nó.** Hash chỉ cho biết byte backup không khác bản tham chiếu; còn phải có khóa và ngữ cảnh xác thực hợp lệ.
+**A matching hash on a backup file does not prove it can be decrypted.** A hash proves only that backup bytes match a reference; valid keys and authenticated context are still required.
 
-## 10. Rotation, thu hồi và hủy: custodian phải làm gì?
+## 10. Rotation, Revocation, and Destruction: The Custodian's Duties
 
-### 10.1. Rotation là nhiều quy trình khác nhau
+### 10.1. Rotation Covers Distinct Processes
 
-| Loại khóa | Rotation thường tác động | Vai trò custodian |
+| Key Type | Typical Impact of Rotation | Custodian's Role |
 | --- | --- | --- |
-| **KEK** | Thay khóa dùng wrap/unwrap DEK; có thể cần rewrap | Theo dõi version, grants, phụ thuộc backup, thực hiện theo approval |
-| **DEK** | Tạo DEK mới, có thể re-encrypt dữ liệu | Hợp tác owner/ứng dụng, theo dõi key usage và migration |
-| **Private signing key** | Chuyển signer sang key mới; công bố public verification key mới | Kiểm soát trust distribution, chồng lấp, thu hồi key cũ |
-| **HMAC key** | GenerateMac bằng key mới; verify key cũ có giới hạn | Quản lý key IDs, cửa sổ xác minh, chống replay |
-| **Root/IKM** | Ảnh hưởng nhiều derived keys | Kiểm kê blast radius, kế hoạch di chuyển theo domain |
-| **TLS certificate/signing credential** | Xác thực kết nối tương lai | Phối hợp trust/cert lifecycle, không nhầm với DEK database |
+| **KEK** | Changes wrapping/unwrapping key; may require rewrap | Track versions, grants, backup dependencies; execute per approval |
+| **DEK** | Creates new DEK; may require data re-encryption | Partner with owner/app; track usage and migration |
+| **Private signing key** | Switches signer to new key; publishes new verification key | Manage trust distribution, overlap, and old-key retirement |
+| **HMAC key** | Generates MAC with new key; verifies old key within bounded window | Manage key IDs, verification windows, replay prevention |
+| **Root/IKM** | Impacts many derived keys | Inventory blast radius, coordinate domain-by-domain migration |
+| **TLS cert/signing credential** | Authenticates future connections | Coordinate trust/cert lifecycle; never confuse with DB DEKs |
 
-Đừng yêu cầu “rotate tất cả khóa” mà không biết khóa nào có **state, usage, dependencies và phương án migration** khác nhau.
+Never mandate "rotate all keys" without understanding how **state, usage, dependencies, and migration paths** differ across key types.
 
-### 10.2. Rewrap khác re-encrypt
+### 10.2. Rewrap Differs from Re-Encrypt
 
 ~~~text
-Dữ liệu cũ:
+Legacy data:
   plaintext --DEK-v1--> ciphertext-v1
   DEK-v1 --KEK-v1--> wrapped-DEK-v1
 
-Chỉ rewrap:
+Rewrap only:
   DEK-v1 --KEK-v2--> wrapped-DEK-v2
-  ciphertext-v1 vẫn có thể giữ nguyên
+  ciphertext-v1 can remain unchanged
 
 Re-encrypt:
-  plaintext --DEK-v2 + nonce mới--> ciphertext-v2
+  plaintext --DEK-v2 + new nonce--> ciphertext-v2
   DEK-v2 --KEK-v2--> wrapped-DEK-v2
 ~~~
 
-Custodian có trách nhiệm bảo đảm **đường sử dụng khóa cũ không bị xóa quá sớm** khi dữ liệu/backups còn phụ thuộc, nhưng cũng không giữ quyền Encrypt/Sign cũ vô hạn khi chính sách đã ngừng cho tạo dữ liệu mới.
+Custodians must ensure **legacy decryption paths are not removed prematurely** while data or backups still depend on them, while also not leaving legacy Encrypt/Sign permissions open indefinitely after policy stops new usage.
 
-Một số tổ chức thiết kế trạng thái **decrypt-only/verify-only** trong tầng policy cho khóa cũ. Khả năng native của KMS/HSM có thể khác nhau; cần ánh xạ đúng.
+Some organizations implement **decrypt-only/verify-only** states at the policy layer for older keys. Native KMS/HSM support varies; map states accurately.
 
-### 10.3. Thu hồi khi nghi khóa bị lộ
+### 10.3. Revocation on Suspected Compromise
 
-Phải phân biệt:
+Distinguish clearly:
 
-- **Key material compromise:** attacker lấy được raw DEK/KEK/HMAC/private key.
-- **Key usage compromise:** attacker có quyền gọi Decrypt/Sign/Unwrap qua API.
-- **Custodian account compromise:** attacker có thể thay grants/policy/rotation/recovery.
-- **Recovery share compromise:** một phần hoặc đủ phần phục hồi bị lộ.
-- **Trust compromise:** public verification key hoặc trust anchor bị tráo.
+- **Key material compromise:** attacker obtained raw DEK/KEK/HMAC/private key bytes.
+- **Key usage compromise:** attacker gained permission to invoke Decrypt/Sign/Unwrap APIs.
+- **Custodian account compromise:** attacker can alter grants, policies, rotation, or recovery.
+- **Recovery share compromise:** one or enough threshold shares leaked.
+- **Trust compromise:** public verification key or trust anchor was substituted.
 
-Mỗi trường hợp cần kế hoạch khác nhau. Việc khóa **non-exportable** không loại bỏ nguy cơ **lộ quyền sử dụng**.
+Each demands a distinct response plan. A **non-exportable** key does not eliminate **key usage compromise**.
 
-### 10.4. Hủy khóa là thao tác có thể không đảo ngược
+### 10.4. Key Destruction May Be Irreversible
 
-Trước khi destroy hoặc schedule deletion:
+Before destroying or scheduling deletion:
 
-1. Owner xác nhận **retention và nhu cầu khôi phục** đã hoàn tất.
-2. Custodian kiểm kê mọi **wrapped DEK, ciphertext, backup và key version** còn phụ thuộc.
-3. Auditor hoặc approver độc lập kiểm tra bằng chứng.
-4. Đảm bảo key đã ngừng dùng cho dữ liệu/chữ ký mới.
-5. Đối soát migration/rewrap/re-encrypt và restore test khi thích hợp.
-6. Thực hiện theo policy về **duyệt xóa, thời gian chờ, quorum, retention**.
-7. Ghi nhật ký kết quả và cập nhật inventory.
-8. Xem xét các bản sao recovery materials có còn phải hủy riêng hay không.
+1. Owner confirms **retention and recovery needs** are satisfied.
+2. Custodian inventories all dependent **wrapped DEKs, ciphertexts, backups, and key versions**.
+3. An auditor or independent approver reviews the evidence.
+4. Confirm the key has ceased creating new data or signatures.
+5. Reconcile migration/rewrap/re-encrypt status and restore tests as appropriate.
+6. Follow policy on **deletion approvals, waiting periods, quorum, and retention**.
+7. Log outcomes and update the inventory.
+8. Check whether copies of recovery materials must be destroyed separately.
 
-Không hủy KEK chỉ vì **ứng dụng đã có KEK mới**. Backup nhiều năm trước vẫn có thể chứa DEK được bọc bằng KEK cũ.
+Never destroy a KEK merely because **the app already switched to a new KEK**. Years-old backups may still contain DEKs wrapped under the old KEK.
 
-## 11. Ví dụ Java 17: inventory và policy gate trước khi dùng khóa
+## 11. Java 17 Example: Inventory and Pre-Operation Policy Gate
 
-Ví dụ này mô hình hóa **key custodian như một vai trò giám hộ và thực thi thay đổi có phê duyệt**. Nó không chứa bất kỳ **raw key** nào và không yêu cầu SDK KMS cụ thể.
+This example models the **key custodian as a custodial role executing approved changes**. It contains **no raw keys** and requires no specific KMS SDK.
 
-Mục tiêu là chứng minh:
+Goals demonstrated:
 
-- **Metadata của khóa** có owner, custodian, purpose, tenant scope, state và allowed operations.
-- **Key custodian** có thể được phép **Rotate** sau approval, nhưng không mặc định được phép Decrypt dữ liệu.
-- **Application writer/reader** có quyền thao tác khác nhau theo key state và tenant.
-- **Auditor** có thể xem metadata nhưng không thể thực hiện crypto operation.
-- **Export** bị từ chối với key được khai báo non-exportable.
+- **Key metadata** tracks owner, custodian, purpose, tenant scope, state, and allowed operations.
+- **Key custodian** may **Rotate** after approval, yet cannot decrypt data by default.
+- **Application writer/reader** permissions vary by key state and tenant.
+- **Auditor** can inspect metadata but cannot execute crypto operations.
+- **Export** is denied on keys declared non-exportable.
 
-> **Giả định then chốt:** \`Principal\` và \`ApprovalEvidence\` trong ví dụ **đã được xác thực từ hệ thống identity/approval đáng tin**. Không được lấy role hoặc approval từ JSON do client tự khai rồi tin là thật. Trong production, phải thực thi chính sách tại **IAM/KMS/HSM** cùng với business authorization; một phép kiểm tra Java bên ngoài KMS không thể tự khóa một credential có quyền gọi KMS trực tiếp.
+> **Key assumption:** `Principal` and `ApprovalEvidence` in this example come **authenticated from trusted identity/approval systems**. Never read roles or approvals from client-supplied JSON and trust them. In production, enforce policy inside **IAM/KMS/HSM** alongside business authorization; a Java check outside the KMS cannot stop a credential that already holds direct KMS permissions.
 
 ~~~java
 import java.util.EnumSet;
@@ -689,8 +689,8 @@ public final class KeyCustodianPolicyDemo {
         }
     }
 
-    // Trong thực tế, approval phải đến từ workflow được xác thực;
-    // không lấy object này trực tiếp từ request chưa tin cậy.
+    // In production, approvals must come from an authenticated workflow;
+    // never accept this object directly from an untrusted request.
     record ApprovalEvidence(
             String keyId, Operation operation,
             String approvedByPrincipal, Role approvedByRole,
@@ -725,7 +725,7 @@ public final class KeyCustodianPolicyDemo {
             deny();
         }
 
-        // Khóa non-exportable không được xuất vật liệu từ policy demo.
+        // Non-exportable keys must not export material per demo policy.
         if (operation == Operation.EXPORT && !key.exportable()) {
             deny();
         }
@@ -750,7 +750,7 @@ public final class KeyCustodianPolicyDemo {
                         || !key.tenantScope().equals(actor.tenant())) {
                     deny();
                 }
-                // READ_ONLY chỉ cho phép dùng để đọc dữ liệu cũ.
+                // READ_ONLY permits reading historical data only.
                 if (key.state() != State.ACTIVE
                         && key.state() != State.READ_ONLY) {
                     deny();
@@ -764,7 +764,7 @@ public final class KeyCustodianPolicyDemo {
                 }
             }
 
-            case EXPORT -> deny(); // Demo cấm mọi thao tác export.
+            case EXPORT -> deny(); // Demo forbids all export operations.
         }
     }
 
@@ -824,7 +824,7 @@ public final class KeyCustodianPolicyDemo {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Writer encrypt: ALLOWED
@@ -835,277 +835,277 @@ Custodian rotate approved: ALLOWED
 Auditor export: DENIED
 ~~~
 
-### 11.1. Code thể hiện điều gì?
+### 11.1. What the Code Demonstrates
 
-1. **Inventory metadata không chứa secret**: \`kmsReference\` chỉ là một định danh tham chiếu.
-2. **Owner và custodian là hai vai trò**: owner có thể phê duyệt, custodian thực thi rotation nếu có approval độc lập.
-3. **Role custodian không cho phép Decrypt**: quản trị an toàn khóa khác quyền đọc dữ liệu.
-4. **Tenant isolation**: reader tenant B không dùng key của tenant A.
-5. **Key state**: \`READ_ONLY\` chỉ cho phép Decrypt theo policy demo; không Encrypt mới.
-6. **Non-exportable**: export bị chặn trong policy; production còn phải cấu hình HSM/KMS thật sự không cho xuất khóa.
-7. **Fail closed**: mặc định từ chối nếu chưa có điều kiện đủ.
-8. **Metadata bất biến ở cấp record**: \`Set.copyOf\` giảm nguy cơ caller sửa allowed operations sau khi tạo đối tượng.
+1. **Inventory metadata contains no secrets**: `kmsReference` is only a reference identifier.
+2. **Owner and custodian are separate roles**: owner approves, custodian executes rotation only with independent approval.
+3. **Custodian role cannot Decrypt**: safeguarding keys differs from reading business data.
+4. **Tenant isolation**: tenant B's reader cannot use tenant A's key.
+5. **Key state**: `READ_ONLY` allows Decrypt per demo policy; blocks new Encrypt.
+6. **Non-exportable**: export is blocked in policy; production must also configure HSM/KMS to prevent key extraction.
+7. **Fail closed**: denies by default unless all conditions are met.
+8. **Record-level metadata immutability**: `Set.copyOf` prevents callers from mutating `allowedOperations` after construction.
 
-### 11.2. Giới hạn bắt buộc ghi nhớ
+### 11.2. Essential Limitations to Remember
 
-- \`ApprovalEvidence.valid\` chỉ là **cờ mô phỏng**. Trong production phải có **approval artifact được xác minh**, gắn actor, key, operation, thời hạn, ticket, trạng thái sử dụng và chống replay; không tin \`valid=true\` do caller gửi.
-- Ví dụ không nối với **KMS SDK** và không chặn ai đã có credential KMS riêng gọi trực tiếp API. Các kiểm tra thực tế phải được **củng cố bằng IAM/key policy/grants**.
-- Ví dụ không có **authorization theo invoice ID**, context/AAD, quota, rate limit hoặc cơ chế phân quyền thực của nhà cung cấp.
-- \`READ_ONLY\` là trạng thái **tầng ứng dụng minh họa**, không phải trạng thái native chung của mọi KMS.
-- Demo không thực hiện rotation thật, không cập nhật inventory và không phát audit record đáng tin.
-- Demo không phân biệt key version và từng thao tác crypto chi tiết; phải mở rộng theo use case thực và tránh dùng chuỗi key ID từ input chưa tin cậy để truy cập khóa khác.
+- `ApprovalEvidence.valid` is only a **simulated flag**. Production requires a **verified approval artifact** bound to actor, key, operation, expiration, ticket, usage state, and anti-replay; never trust `valid=true` supplied by a caller.
+- The example does not connect to a **KMS SDK** and cannot stop someone holding direct KMS credentials from calling the API. Real controls must be **enforced by IAM/key policies/grants**.
+- The example omits **per-invoice ID authorization**, context/AAD, quotas, rate limits, and provider-native authorization mechanisms.
+- `READ_ONLY` is an **illustrative application-layer state**, not a universal native KMS state.
+- The demo does not perform real rotation, update inventory, or emit trustworthy audit records.
+- The demo does not model key versions or granular crypto operations; extend per real use case and never use untrusted input key IDs to reach other keys.
 
-Không dùng \`KeyCustodianPolicyDemo\` như một **thư viện bảo mật production**. Nó chỉ minh họa những điều kiện nên xuất hiện trước khi hệ thống gọi API KMS/HSM.
+Never use `KeyCustodianPolicyDemo` as a **production security library**. It only illustrates the checks that should precede KMS/HSM API calls.
 
-## 12. Audit và bằng chứng kiểm soát custody
+## 12. Auditing and Evidence of Custody Controls
 
-Một custodian tốt phải có khả năng giải thích **đã làm gì, theo phê duyệt nào, trên khóa nào, khi nào và trong điều kiện ra sao**.
+A capable custodian must be able to explain **what was done, under which approval, on which key, when, and under what conditions**.
 
-### 12.1. Tối thiểu nên audit những sự kiện nào?
+### 12.1. Minimum Events to Audit
 
-| Nhóm sự kiện | Ví dụ |
+| Event Group | Examples |
 | --- | --- |
-| **Key registration** | Key được tạo/import, ai phê duyệt, ai giám hộ |
-| **Custody assignment/transfer** | Chỉ định/thay primary, backup và recovery custodian |
-| **Access change** | Tạo/sửa grant, role, policy, service principal |
+| **Key registration** | Key created/imported, who approved, who holds custody |
+| **Custody assignment/transfer** | Assigning/changing primary, backup, and recovery custodians |
+| **Access change** | Creating/modifying grants, roles, policies, service principals |
 | **Crypto use** | GenerateDataKey, Encrypt, Decrypt, Sign, VerifyMac, Unwrap |
 | **Lifecycle change** | Enable/Disable, rotate, retire, schedule deletion, destroy |
-| **Recovery** | Bắt đầu, phê duyệt, quorum, restore test, kết quả |
-| **Incident** | AccessDenied bất thường, usage anomaly, nghi lộ key/credential |
-| **Inventory reconciliation** | Khóa thiếu metadata, orphan, trạng thái thực tế sai inventory |
+| **Recovery** | Initiation, approval, quorum, restore tests, outcomes |
+| **Incident** | Unusual AccessDenied, usage anomalies, suspected key/credential compromise |
+| **Inventory reconciliation** | Keys missing metadata, orphans, live state diverging from inventory |
 
-Log thường nên chứa **timestamp, key ID/version, principal, action, policy/approval reference, request ID, kết quả và metadata tối thiểu cần thiết**.
+Logs should typically record **timestamp, key ID/version, principal, action, policy/approval reference, request ID, outcome, and minimal necessary metadata**.
 
-**Không log** raw key, DEK/KEK rõ, private signing key, HMAC secret, recovery shares, password, token hay plaintext nhạy cảm. KMS encryption context có thể xuất hiện trong audit; tránh chứa dữ liệu mật trong context.
+**Never log** raw keys, plaintext DEKs/KEKs, private signing keys, HMAC secrets, recovery shares, passwords, tokens, or sensitive plaintext. KMS encryption context may appear in audits; keep confidential data out of context.
 
-### 12.2. Audit log cũng cần custodian và integrity
+### 12.2. Audit Logs Also Need Custody and Integrity
 
-Nếu attacker có quyền Decrypt hoặc thay key policy và đồng thời xóa log, hệ thống khó điều tra được phạm vi thiệt hại. Cần:
+If an attacker holds `Decrypt` or `UpdatePolicy` rights and can also erase logs, determining blast radius becomes extremely difficult. Enforce:
 
-- Đường ghi log riêng hoặc kho audit có chính sách bảo vệ chống sửa/xóa trái phép.
-- Tách quyền vận hành khóa với quyền quản trị retention/audit.
-- Giới hạn người xem log vì một số metadata vẫn nhạy cảm.
-- Đồng bộ thời gian, correlation IDs và retention theo rủi ro/quy định.
-- Đối soát log KMS/HSM với **ticket, inventory và IAM changes**.
-- Kiểm tra định kỳ quá hạn review/rotation và quyền đã cấp.
+- Dedicated log pipelines or audit stores protected against unauthorized modification/deletion.
+- Separation between key administration rights and audit/retention administration rights.
+- Restricted log viewing permissions because even metadata can be sensitive.
+- Synchronized timestamps, correlation IDs, and risk/compliance-aligned retention.
+- Reconciling KMS/HSM logs against **tickets, inventory, and IAM changes**.
+- Periodic monitoring of overdue reviews/rotations and granted privileges.
 
-**Audit trail không phải cơ chế ngăn chặn trực tiếp**: phải có policy/IAM thực thi trước thao tác. Audit phục vụ phát hiện, truy vết và cải tiến.
+**Audit trails are not direct preventive controls**: policies and IAM must enforce limits prior to execution. Auditing supports detection, forensics, and continuous improvement.
 
-### 12.3. Chỉ số quản trị đáng theo dõi
+### 12.3. Governance Metrics Worth Tracking
 
-- Tỷ lệ khóa **có owner/custodian hợp lệ** trong tổng số khóa.
-- Số khóa **orphan**, không có recovery plan hoặc quá hạn review.
-- Số key/grants **khác biệt giữa inventory và KMS/HSM**.
-- Số lần custody transfer nhưng quyền custodian cũ chưa được thu hồi.
-- Số khóa sắp hết cryptoperiod hoặc đang dùng ngoài chính sách.
-- Tỷ lệ **restore test thành công** của những khóa/datasets phải khôi phục.
-- Số lần sử dụng **break-glass** và thời gian thu hồi quyền sau đó.
-- Số lượng policy/grant changes thiếu approval độc lập.
-- Tỷ lệ Key Usage Errors, AccessDenied, Sign/Decrypt bất thường và key import không qua quy trình.
+- Percentage of keys with **valid owners and custodians**.
+- Count of **orphan** keys, keys lacking recovery plans, or keys overdue for review.
+- Count of keys/grants **diverging between inventory and KMS/HSM**.
+- Number of custody transfers where the outgoing custodian's permissions remained unrevoked.
+- Count of keys nearing end of cryptoperiod or operating outside policy.
+- **Restore test success rate** across keys/datasets requiring recoverability.
+- Frequency of **break-glass** usage and time to revoke temporary access.
+- Number of policy/grant changes lacking independent approval.
+- Rates of Key Usage Errors, AccessDenied, anomalous Sign/Decrypt, and unapproved key imports.
 
-Không đặt mục tiêu “mọi khóa đều có backup” nếu có khóa phiên ephemeral hoặc khóa không thể export/không cần phục hồi. Mục tiêu đúng là **mọi khóa có policy phục hồi/hủy phù hợp với purpose**.
+Do not target "every key has a raw backup" if your system has ephemeral session keys or non-exportable keys that must not be backed up raw. The right target is **every key has a recovery/destruction policy suited to its purpose**.
 
-## 13. Kịch bản thực tế: đổi custodian của một KEK production
+## 13. Practical Scenario: Changing the Custodian of a Production KEK
 
-### Bối cảnh
+### Context
 
-Một KEK tên **billing-kek-prod-v3** dùng bọc hàng triệu DEK. Primary custodian trước đây thuộc đội CryptoOps; nhân sự phụ trách chuyển sang bộ phận khác. Key owner muốn chuyển custody sang nhóm **Security Platform** mà không làm gián đoạn PaymentService.
+A KEK named **billing-kek-prod-v3** wraps millions of DEKs. Its primary custodian belonged to CryptoOps; the assigned engineer is moving to another department. The key owner wants to transfer custody to **Security Platform** without disrupting `PaymentService`.
 
-### Phương án an toàn
+### Safe Execution Plan
 
-1. **Owner xác nhận phạm vi:** KEK thuộc dữ liệu nào, key state/version, criticality, cryptoperiod và backup.
-2. **Chỉ định custodian mới** và người dự phòng; tạo ticket có phê duyệt.
-3. **Kiểm kê quyền cũ:** console, KMS key policy, IAM groups, service accounts, break-glass credentials và recovery materials.
-4. **Cấp quyền mới có giới hạn:** custodian mới có quyền quản lý cần thiết, **không tự có quyền Unwrap mọi DEK**.
-5. **Kiểm tra trạng thái và khôi phục:** xác minh key vẫn non-exportable, DEK cũ còn unwrap được bởi workload được phép, backup/recovery plan còn hợp lệ.
-6. **Thu hồi quyền custodian cũ:** xóa nhóm/quyền quản trị, thu hồi token/smart card, thay recovery share nếu chính sách yêu cầu.
-7. **Cập nhật inventory:** owner, custodian, backup, escalation, approvalRef, reviewDueAt và ngày bàn giao.
-8. **Audit độc lập:** security/auditor đối chiếu policy hiện tại với ticket và hồ sơ inventory.
-9. **Theo dõi hậu chuyển giao:** phát hiện lạm dụng Decrypt/Unwrap, AccessDenied bất thường và lỗi vận hành.
+1. **Owner confirms scope:** which data the KEK protects, key state/version, criticality, cryptoperiod, and backups.
+2. **Designate new custodian** and alternate; open an approved ticket.
+3. **Inventory legacy access:** console access, KMS key policies, IAM groups, service accounts, break-glass credentials, and recovery materials.
+4. **Grant bounded new permissions:** new custodian receives necessary management permissions, **not implicit Unwrap over all DEKs**.
+5. **Verify state and recovery:** confirm key remains non-exportable, authorized workloads still unwrap old DEKs, and backup/recovery plans remain valid.
+6. **Revoke outgoing custodian permissions:** remove admin groups/rights, revoke tokens/smart cards, replace recovery shares if policy requires.
+7. **Update inventory:** owner, custodian, backup, escalation, `approvalRef`, `reviewDueAt`, and handover date.
+8. **Independent audit:** security/auditor reconciles live policy against the ticket and inventory record.
+9. **Post-transfer monitoring:** watch for Decrypt/Unwrap abuse, unexpected AccessDenied, and operational regressions.
 
 ~~~mermaid
 flowchart TD
-    A["Owner phê duyệt chuyển custody"] --> B["Đối soát khóa và các grants hiện tại"]
-    B --> C["Cấp quyền custodian mới có giới hạn"]
-    C --> D["Kiểm tra state, recovery, khả năng dùng đúng"]
-    D --> E["Thu hồi quyền custodian cũ"]
-    E --> F["Cập nhật inventory và chain-of-custody evidence"]
-    F --> G["Auditor xác nhận độc lập"]
-    G --> H["Giám sát thay đổi và đóng ticket"]
+    A["Owner approves custody transfer"] --> B["Reconcile key and current grants"]
+    B --> C["Grant bounded permissions to new custodian"]
+    C --> D["Verify state, recovery, proper usage"]
+    D --> E["Revoke outgoing custodian permissions"]
+    E --> F["Update inventory and chain-of-custody evidence"]
+    F --> G["Auditor independently verifies"]
+    G --> H["Monitor changes and close ticket"]
 ~~~
 
-### Những quyết định cần tránh
+### Decisions to Avoid
 
-**Không nên xuất KEK ra file rồi đưa cho nhóm mới** chỉ vì thay custodian. Nếu KEK nằm trong KMS/HSM và không xuất được, chuyển giao nên diễn ra bằng **quyền và trách nhiệm**, không phải sao chép byte khóa.
+**Never export the KEK to a file and hand it to the new team** simply because custody changed. If the KEK resides non-exportably in KMS/HSM, transfer happens through **permissions and accountability**, not copying key bytes.
 
-**Không nên rotate KEK bắt buộc trong mọi lần thay custodian** nếu không có dấu hiệu lộ khóa hoặc chính sách yêu cầu. Đôi khi chuyển quyền quản trị là đủ; tuy nhiên nếu custodian cũ giữ **recovery shares hoặc secret có thể sử dụng ngoài IAM**, cần đánh giá rotate/reconstitute phù hợp.
+**Do not mandate KEK rotation on every custody change** absent compromise indicators or policy requirements. Transferring administrative access is often enough; however, if the outgoing custodian held **recovery shares or secrets usable outside IAM**, evaluate appropriate rotation/reconstitution.
 
-**Không nên khóa quyền KMS của ứng dụng đọc/ghi** khi chỉ đang thu hồi quyền quản trị custodian cũ, trừ khi chính sách ứng phó sự cố yêu cầu. Phân biệt principal vận hành và principal nghiệp vụ.
+**Do not disable KMS permissions for read/write application workloads** while revoking only the outgoing custodian's admin rights, unless incident response requires it. Distinguish operational principals from business principals.
 
-## 14. Tình huống sự cố: custodian bị chiếm tài khoản
+## 14. Incident Scenario: Compromised Custodian Account
 
-Một tài khoản của key custodian bị attacker chiếm. Trong log có những yêu cầu thay grants và xem metadata của KEK. Chưa có bằng chứng raw KEK bị export.
+A key custodian's account is compromised by an attacker. Logs show requests to modify grants and inspect KEK metadata. There is no evidence the raw KEK was exported.
 
-### 14.1. Những câu hỏi phải trả lời
+### 14.1. Questions That Must Be Answered
 
-- Tài khoản có quyền **thêm IAM grant Decrypt/Sign/Unwrap** không?
-- Attacker có thể tạo **service principal** hoặc đổi policy để gián tiếp dùng khóa không?
-- Có thể truy cập backup/recovery material, hardware token hoặc vault không?
-- Có những thao tác KMS nào đã thực thi, thành công hay bị từ chối?
-- Có ứng dụng hoặc tenant nào đã bị thêm quyền không?
-- HSM có thực sự non-exportable và policy đã được bảo toàn không?
-- Có key/version/alias nào bị đổi dẫn tới ứng dụng dùng sai khóa?
-- Có thể xóa/sửa audit logs từ cùng tài khoản không?
-- Các phiên đăng nhập/token còn hiệu lực ở hệ thống phụ nào?
+- Did the account hold permission to **add IAM grants for Decrypt/Sign/Unwrap**?
+- Could the attacker create a **service principal** or alter policies to use the key indirectly?
+- Did they access backup/recovery materials, hardware tokens, or vaults?
+- Which KMS operations succeeded or were denied?
+- Were any applications or tenants newly granted permissions?
+- Is the HSM truly non-exportable and was the policy intact?
+- Were any keys/versions/aliases repointed, causing applications to pick the wrong key?
+- Could the same account delete or alter audit logs?
+- Which sessions/tokens remain valid in secondary systems?
 
-### 14.2. Hướng xử lý
+### 14.2. Response Steps
 
-1. **Vô hiệu hóa và thu hồi session/credential** của tài khoản nghi vấn.
-2. **Đóng băng những thay đổi key policy** rủi ro cao trong phạm vi cần điều tra.
-3. Bảo vệ audit log, lịch sử IAM grants và key inventory snapshots.
-4. Đối soát permissions/key states/aliases với cấu hình được phê duyệt.
-5. Thu hồi grants bất thường; đánh giá **Decrypt/Unwrap/Sign** đã có thể xảy ra.
-6. Kiểm tra recovery shares, backup, certificate/trust và các custodian phụ thuộc.
-7. Quyết định **rotation/rekey/re-encrypt** dựa trên **loại khóa và mức độ xâm phạm**, không chỉ dựa vào việc raw key có xuất được hay không.
-8. Cập nhật custodian/approval chain, tách nhiệm vụ và sửa quy trình bị lợi dụng.
-9. Kiểm thử hoạt động, audit và recovery sau xử lý.
+1. **Disable and revoke active sessions/credentials** of the suspected account.
+2. **Freeze high-risk key policy changes** within the investigation boundary.
+3. Preserve audit logs, IAM grant history, and key inventory snapshots.
+4. Reconcile permissions, key states, and aliases against approved baselines.
+5. Revoke suspicious grants; assess what **Decrypt/Unwrap/Sign** calls could have occurred.
+6. Inspect recovery shares, backups, certificates/trust stores, and dependent custodians.
+7. Decide on **rotation/rekey/re-encrypt** based on **key type and exposure scope**, not solely on whether raw bytes were exportable.
+8. Update custodian/approval chains, enforce separation of duties, and patch the exploited process.
+9. Verify live operations, audits, and recovery afterward.
 
-**Non-exportable key không loại trừ key usage compromise.** Attacker có thể không biết byte KEK nhưng vẫn dùng chính API để lấy plaintext DEK hoặc tạo chữ ký giả nếu đã có quyền.
+**Non-exportable keys do not rule out key usage compromise.** An attacker may never learn KEK bytes yet still invoke the API to extract plaintext DEKs or forge signatures if they granted themselves access.
 
-### 14.3. Phân biệt rò rỉ vật liệu và rò rỉ quyền
+### 14.3. Distinguishing Material Compromise from Permission Compromise
 
-| Sự cố | Có thể ảnh hưởng | Biện pháp điển hình |
+| Incident | Potential Impact | Typical Response |
 | --- | --- | --- |
-| **Raw DEK bị lộ** | Dữ liệu mã hóa dưới DEK | Tạo DEK mới/re-encrypt, điều tra các bản sao |
-| **Raw KEK bị lộ** | Wrapped DEKs có thể bị giải | Thay KEK, đánh giá thay DEK và dữ liệu liên quan |
-| **Quyền KMS Unwrap bị chiếm** | Có thể truy xuất DEK qua API | Thu hồi quyền, phân tích key use logs và dữ liệu đã bị đọc |
-| **Private signing key bị lộ** | Tạo chữ ký giả và giả mạo danh tính | Revoke/rotate, thông báo verifier, đánh giá artifacts |
-| **Quyền Sign bị chiếm** | Chữ ký giả vẫn tạo được dù key không xuất | Disable grant, điều tra các chữ ký đã tạo |
-| **Recovery shares bị lộ** | Có thể tái tạo khóa nếu đủ ngưỡng | Thay shares/khóa theo policy, rà soát mọi custodian |
-| **Trust store bị sửa** | Tin public verification key giả | Khôi phục trust, audit các nội dung đã verify |
-| **Key bị xóa nhầm** | Mất dữ liệu/khả năng giải mã | Khôi phục theo backup khả dụng hoặc xử lý mất dữ liệu |
+| **Raw DEK exposed** | Data encrypted under that DEK | Generate new DEK / re-encrypt; investigate copies |
+| **Raw KEK exposed** | Wrapped DEKs can be unwrapped | Replace KEK; assess replacing DEKs and affected data |
+| **KMS Unwrap permission hijacked** | DEKs can be retrieved via API | Revoke access; analyze key-use logs and accessed data |
+| **Private signing key exposed** | Forged signatures and identity spoofing | Revoke/rotate; notify verifiers; assess artifacts |
+| **Sign permission hijacked** | Forged signatures still possible even if non-exportable | Disable grant; investigate issued signatures |
+| **Recovery shares exposed** | Key can be reconstructed if threshold met | Replace shares/keys per policy; review all custodians |
+| **Trust store altered** | Verifiers trust forged public keys | Restore trust; audit verified contents |
+| **Key accidentally deleted** | Data loss / inability to decrypt | Restore from valid backups or manage data loss |
 
-## 15. Những sai lầm thường gặp về key custodian
+## 15. Common Key Custodian Mistakes
 
-| Sai lầm | Vì sao nguy hiểm? | Phòng ngừa |
+| Mistake | Why It Is Dangerous | Prevention |
 | --- | --- | --- |
-| **Không ghi custodian trong inventory** | Không ai chịu trách nhiệm recovery/rotation | Bắt buộc custodian và backup theo criticality |
-| **Custodian đồng thời có mọi quyền Decrypt/Sign** | Một tài khoản bị chiếm ảnh hưởng nhiều dữ liệu | SoD, least privilege, duty-specific grants |
-| **Nhầm owner với custodian** | Quyết định nghiệp vụ và bảo quản không rõ | RACI/trách nhiệm cụ thể |
-| **Chỉ ghi tên custodian, không thu hồi IAM của người cũ** | Quyền cũ vẫn tồn tại | Quy trình bàn giao có đối soát thực tế |
-| **Lưu raw key/recovery share trong inventory** | Inventory bị lộ đồng nghĩa lộ khóa | Chỉ lưu metadata và references |
-| **Coi key non-exportable là không thể bị lạm dụng** | API Decrypt/Sign vẫn có thể bị lợi dụng | Kiểm soát key usage, audit, business authorization |
-| **Một custodian giữ toàn bộ recovery shares** | Mất split knowledge/quorum | Giữ riêng độc lập và kiểm tra quyền |
-| **Tự chia raw key theo cách ad hoc** | Không có bảo đảm secret-sharing phù hợp | Dùng cơ chế chuẩn được phê duyệt |
-| **Không thử restore** | Backup có thể vô dụng khi sự cố | Diễn tập recovery thực tế cả key và ciphertext |
-| **Chỉ rotate key, không cập nhật inventory** | Ghi sai version/state/dependencies | Tự động đối soát metadata |
-| **Xóa KEK cũ quá sớm** | Backup/dữ liệu cũ không mở được | Dependency mapping và approval trước hủy |
-| **Cho client chọn key ID tùy ý** | Lạm dụng key tenant khác | Chọn key theo trusted policy và identity |
-| **Không phân biệt KMS policy với quyền nghiệp vụ** | Decrypt hợp lệ nhưng truy cập sai tenant | IAM + authorization + AAD |
-| **Cho key admin tự xóa audit logs** | Khó điều tra lạm dụng | Tách quyền audit và kho log chống sửa |
-| **Mọi thay đổi đều qua shared admin account** | Mất danh tính thực hiện và SoD | Individual identities, approvals và session logging |
-| **Không có kế hoạch khi primary nghỉ việc** | Key trở thành operational single point of failure | Backup custodian và succession process |
-| **Coi fingerprint/public key được gửi bất kỳ là đáng tin** | Có thể ký giả và tự cung cấp verification key | Trust store/certificate/JWKS được quản lý |
-| **Không kiểm tra cryptoperiod** | Dùng key cũ để tạo ciphertext/chữ ký mới | Lifecycle state và policy tương ứng |
+| **Omitting custodian from inventory** | Nobody accountable for recovery/rotation | Mandate custodian and backup per criticality |
+| **Custodian also holds all Decrypt/Sign rights** | One compromised account exposes broad data | SoD, least privilege, duty-specific grants |
+| **Confusing owner with custodian** | Business decisions and safekeeping blur | Explicit RACI and roles |
+| **Updating custodian name without revoking old IAM** | Legacy privileges persist | Handover workflow with live reconciliation |
+| **Storing raw keys/recovery shares in inventory** | Inventory breach equals full key breach | Store only metadata and references |
+| **Assuming non-exportable means unabusable** | Decrypt/Sign APIs can still be abused | Usage controls, audit, business authorization |
+| **One custodian holding all recovery shares** | Defeats split knowledge and quorum | Separate storage and independent access controls |
+| **Ad-hoc splitting of raw keys** | Lacks proper threshold secret-sharing guarantees | Use approved standardized mechanisms |
+| **Never testing restores** | Backups may fail during real incidents | Realistic recovery drills covering keys and ciphertexts |
+| **Rotating keys without updating inventory** | Stale versions, states, and dependencies | Automated metadata reconciliation |
+| **Deleting old KEKs too early** | Legacy backups/data become unrecoverable | Dependency mapping and pre-destruction approvals |
+| **Letting clients pick arbitrary key IDs** | Access to other tenants' keys | Select keys from trusted policy and identity |
+| **Equating KMS policy with business authorization** | Valid Decrypt on wrong tenant's data | IAM + app authorization + AAD |
+| **Allowing key admins to delete audit logs** | Conceals abuse during investigations | Separate audit privileges and tamper-evident logs |
+| **Routing all changes through a shared admin account** | Destroys individual accountability and SoD | Individual identities, approvals, session logging |
+| **No succession plan when primary leaves** | Key becomes an operational single point of failure | Backup custodian and succession workflow |
+| **Trusting arbitrary submitted fingerprints/public keys** | Forged signatures paired with attacker verification keys | Managed trust stores, certificates, and JWKS |
+| **Ignoring cryptoperiods** | Old keys keep protecting new ciphertexts/signatures | Lifecycle state and enforced expiration policies |
 
-## 16. Checklist triển khai key custodian
+## 16. Key Custodian Implementation Checklist
 
-1. **Key inventory:** mọi key có ID/version, purpose, algorithm, environment và storage reference chưa?
-2. **Ownership:** owner chịu trách nhiệm nghiệp vụ đã được chỉ định và chấp nhận chưa?
-3. **Custodianship:** có primary custodian, backup/escalation và tình trạng vai trò còn hiệu lực?
-4. **Custody mode:** key ở KMS/HSM, keystore, vault hay offline backup? Ai có quyền với từng ranh giới?
-5. **Material vs reference:** inventory không chứa raw key, private key, token hay recovery share?
-6. **Key policy:** allowed operations, principals và grants có được ghi nhận/tham chiếu?
-7. **Separation of duties:** owner, executor, approver, auditor có xung đột quyền nguy hiểm không?
-8. **Dual control:** thao tác root/KEK/signing key rủi ro cao có approval độc lập theo policy?
-9. **Split knowledge/quorum:** nếu có recovery shares, mỗi share được giữ độc lập và khôi phục theo cơ chế chuẩn?
-10. **Key ceremony:** hoạt động tạo/import/recovery/hủy có runbook, actor, kiểm soát và bằng chứng?
-11. **Access review:** quyền của custodian cũ và tài khoản nghỉ việc đã được thu hồi?
-12. **Key state:** inventory khớp Enabled/Disabled/PendingDeletion và key version thật?
-13. **Cryptoperiod:** có theo dõi activation, expiry, rotate/review deadline, decrypt-only khi thích hợp?
-14. **Business authorization:** quyền Decrypt/Sign/Unwrap được kiểm tra cùng tenant/resource và purpose?
-15. **Context:** encryption context/KMS grants/AAD có lấy từ nguồn tin cậy, không chỉ metadata do client gửi?
-16. **Backup/restore:** có recovery plan, key dependencies và kết quả restore test cho data at rest?
-17. **Secret hygiene:** raw DEK/KEK, private key và recovery shares không đi vào log, chat, CI secrets hay inventory?
-18. **Monitoring:** có cảnh báo policy change, grant mới, action bất thường, orphan keys và quá hạn review?
-19. **Incident response:** đã phân biệt key material compromise với key usage/policy compromise?
-20. **Revocation:** có thể tắt nhanh quyền principal, thay key/trust và kiểm tra ảnh hưởng?
-21. **Destruction:** có inventory dependency, phê duyệt hủy, retention và xác nhận độc lập?
-22. **Handoff:** đổi custodian có cập nhật cả registry, IAM, recovery materials và audit?
-23. **Audit integrity:** người quản trị khóa không thể đơn phương xóa bằng chứng lạm dụng?
-24. **Testing:** có mô phỏng người nghỉ việc, backup custodian vắng mặt, mất share, sai tenant, restore và rotation?
-25. **Governance:** owner/custodian có lịch rà soát chính sách và giải quyết quyền quá rộng?
+1. **Key inventory:** Does every key list ID/version, purpose, algorithm, environment, and storage reference?
+2. **Ownership:** Has a business-accountable owner been assigned and accepted responsibility?
+3. **Custodianship:** Are primary custodian, backup/escalation, and active status established?
+4. **Custody mode:** Is the key in KMS/HSM, keystore, vault, or offline backup? Who accesses each boundary?
+5. **Material vs. reference:** Is the inventory free of raw keys, private keys, tokens, and recovery shares?
+6. **Key policy:** Are allowed operations, principals, and grants recorded or referenced?
+7. **Separation of duties:** Are owner, executor, approver, and auditor free of dangerous privilege conflicts?
+8. **Dual control:** Do high-risk root/KEK/signing operations require independent approval per policy?
+9. **Split knowledge/quorum:** If recovery shares exist, are they stored independently and reconstructed via standard mechanisms?
+10. **Key ceremony:** Do creation/import/recovery/destruction events follow runbooks with actors, controls, and evidence?
+11. **Access review:** Have outgoing custodians' and departed employees' privileges been revoked?
+12. **Key state:** Does inventory match actual Enabled/Disabled/PendingDeletion and key versions?
+13. **Cryptoperiod:** Are activation, expiry, rotation/review deadlines, and decrypt-only states tracked?
+14. **Business authorization:** Are Decrypt/Sign/Unwrap checked against tenant/resource and purpose?
+15. **Context:** Do encryption context, KMS grants, and AAD come from trusted sources rather than raw client input?
+16. **Backup/restore:** Are recovery plans, key dependencies, and data-at-rest restore test results documented?
+17. **Secret hygiene:** Are raw DEKs/KEKs, private keys, and recovery shares kept out of logs, chat, CI secrets, and inventory?
+18. **Monitoring:** Are alerts active for policy changes, new grants, anomalous calls, orphan keys, and overdue reviews?
+19. **Incident response:** Does the plan distinguish key-material compromise from key-usage/policy compromise?
+20. **Revocation:** Can you rapidly disable principal access, swap keys/trust, and assess impact?
+21. **Destruction:** Are dependency inventory, destruction approval, retention, and independent verification enforced?
+22. **Handoff:** Do custodian changes update registry, IAM, recovery materials, and audits together?
+23. **Audit integrity:** Are key administrators blocked from unilaterally deleting abuse evidence?
+24. **Testing:** Have you simulated staff departure, missing backup custodians, lost shares, cross-tenant attempts, restores, and rotations?
+25. **Governance:** Do owners and custodians run periodic policy reviews and prune excessive grants?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** Key custodian có mặc định được phép Decrypt tất cả dữ liệu dùng khóa mà họ đang quản lý không?
+**Q1.** Is a key custodian permitted by default to Decrypt all data using keys they manage?
 
-**Đáp án:** Không. Custodian chịu trách nhiệm **bảo quản và kiểm soát**. Quyền Decrypt/Sign/Unwrap phải theo IAM và nhiệm vụ cụ thể, không tự đến từ nhãn custodian.
+**Answer:** No. The custodian's role is **safekeeping and control**. Decrypt/Sign/Unwrap permissions must follow IAM and specific operational needs, never coming automatically from the custodian label.
 
-**Câu 2.** Key owner và key custodian khác nhau ở điều gì quan trọng nhất?
+**Q2.** What is the most important distinction between a key owner and a key custodian?
 
-**Đáp án:** Owner chịu trách nhiệm **mục đích, chính sách và rủi ro nghiệp vụ** của khóa; custodian chịu trách nhiệm **giám hộ và vận hành an toàn** theo chính sách đã phê duyệt. Có thể cần tách vai trò để giảm xung đột quyền.
+**Answer:** The owner is accountable for the key's **business purpose, policy, and risk**; the custodian is accountable for **secure custody and operations** under approved policies. Separating them reduces privilege conflicts.
 
-**Câu 3.** Vì sao inventory nên ghi \`kmsReference\` thay vì raw KEK hoặc private signing key?
+**Q3.** Why should inventory store `kmsReference` rather than raw KEKs or private signing keys?
 
-**Đáp án:** Inventory giúp truy vết quản lý, không phải kho lưu bí mật. Ghi raw key sẽ khiến người có quyền xem inventory có thể dùng hoặc sao chép key material, phá ranh giới bảo vệ KMS/HSM.
+**Answer:** Inventory is for governance traceability, not secret storage. Storing raw keys lets anyone with inventory read access copy or misuse key material, defeating KMS/HSM protection boundaries.
 
-**Câu 4.** Một HSM lưu KEK ở dạng non-exportable. Nếu attacker chiếm principal có quyền Unwrap, dữ liệu có an toàn tuyệt đối không?
+**Q4.** An HSM stores a KEK as non-exportable. If an attacker compromises a principal with `Unwrap`, is data completely safe?
 
-**Đáp án:** Không. Attacker có thể lạm dụng API Unwrap/Decrypt để lấy DEK hoặc plaintext tùy kiến trúc, dù không bao giờ xuất được KEK. Cần least privilege, giám sát, thu hồi grants và kiểm tra quyền nghiệp vụ.
+**Answer:** No. Depending on the architecture, the attacker can abuse `Unwrap/Decrypt` APIs to obtain DEKs or plaintext without ever exporting the KEK. Least privilege, monitoring, grant revocation, and business authorization are still vital.
 
-**Câu 5.** Tại sao thay \`custodianTeam\` trong inventory chưa đủ để hoàn tất bàn giao?
+**Q5.** Why isn't updating `custodianTeam` in the inventory enough to complete a handover?
 
-**Đáp án:** Custodian cũ có thể vẫn giữ IAM grants, token, smart cards hoặc recovery shares. Bàn giao chỉ hoàn tất khi cập nhật/truy hồi quyền thực tế, kiểm tra kế hoạch recovery và ghi bằng chứng.
+**Answer:** The outgoing custodian may still retain IAM grants, tokens, smart cards, or recovery shares. Handover completes only when actual access is updated/revoked, recovery plans are verified, and evidence is logged.
 
-**Câu 6.** Dual control và split knowledge có giống nhau không?
+**Q6.** Are dual control and split knowledge the same thing?
 
-**Đáp án:** Không. Dual control yêu cầu **nhiều chủ thể độc lập cho phép/thực hiện hành động**; split knowledge chia bí mật sao cho một chủ thể không đủ tái tạo toàn bộ. Một thiết kế có thể dùng một hoặc cả hai.
+**Answer:** No. Dual control requires **multiple independent actors to authorize/execute an action**; split knowledge divides a secret so no single party can reconstruct the whole. A design may employ either or both.
 
-**Câu 7.** Vì sao không nên dùng cách cắt đôi một AES key rồi đưa mỗi nửa cho một người và gọi đó là “threshold secret sharing” chuẩn?
+**Q7.** Why shouldn't you split an AES key in half, hand each half to a person, and call it standard "threshold secret sharing"?
 
-**Đáp án:** Việc cắt byte chỉ chia vật liệu cơ học, thiếu các thuộc tính của một lược đồ ngưỡng được thiết kế/kiểm chứng. Nó cũng tạo rủi ro mất dữ liệu khi một phần không có mặt. Dùng cơ chế được chuẩn hóa hoặc hỗ trợ bởi HSM.
+**Answer:** Slicing bytes merely splits material mechanically without the security properties of a vetted threshold scheme, and losing either half makes recovery impossible. Use standardized or HSM-supported schemes.
 
-**Câu 8.** Có backup ciphertext và SHA-256 kiểm tra khớp. Nếu đã hủy KEK duy nhất dùng unwrap DEK thì có khôi phục được không?
+**Q8.** You have a ciphertext backup whose SHA-256 hash matches. If the sole KEK needed to unwrap its DEK was destroyed, can you restore it?
 
-**Đáp án:** Không bảo đảm, có thể không thể. Hash xác nhận byte backup, không khôi phục được vật liệu khóa đã mất. Cần bảo vệ key dependencies và thử restore cả DEK/KEK/context.
+**Answer:** Not reliably—often impossible. A hash verifies backup bytes, not key recovery. Protect key dependencies and test restoring DEKs, KEKs, and context together.
 
-**Câu 9.** Rotation KEK có bắt buộc re-encrypt toàn bộ dữ liệu bằng DEK mới không?
+**Q9.** Does KEK rotation force re-encrypting all data under a new DEK?
 
-**Đáp án:** Không. Có thể **rewrap cùng DEK** bằng KEK mới mà không đổi ciphertext dữ liệu. Nếu DEK hoặc dữ liệu đã bị lộ, cần đánh giá re-encrypt riêng.
+**Answer:** No. You can **rewrap the same DEK** under a new KEK without touching data ciphertexts. Re-encryption is evaluated separately if the DEK or data was compromised.
 
-**Câu 10.** Custodian nghỉ việc. Nếu IAM role đã bị xóa nhưng họ còn recovery share offline thì đã thu hồi đầy đủ quyền chưa?
+**Q10.** A custodian leaves the organization. If their IAM role was deleted yet they still possess an offline recovery share, has access been fully revoked?
 
-**Đáp án:** Chưa chắc. Phải đánh giá **recovery material**, các shares/quorum còn lại, quy trình thay share hoặc tạo lại khóa nếu chính sách yêu cầu, và đối soát toàn bộ quyền truy cập.
+**Answer:** Not necessarily. Evaluate **recovery materials**, remaining shares/quorums, share rotation or re-keying per policy, and reconcile all access paths.
 
-**Câu 11.** Key custodian có thể tự phê duyệt, tự thực hiện hủy root key và xóa audit log không?
+**Q11.** Should a key custodian be able to self-approve and execute root key destruction and delete audit logs?
 
-**Đáp án:** Không nên trong thiết kế có yêu cầu kiểm soát chéo. Hủy khóa cấp cao thường cần owner/security approval, operator thực thi có giới hạn và bằng chứng audit độc lập; mất root có thể không phục hồi được.
+**Answer:** Never in systems requiring cross-checks. Destroying high-tier keys typically requires owner/security approval, scoped operator execution, and independent audit evidence; losing a root key can be unrecoverable.
 
-**Câu 12.** Nếu private signing key nằm trong KMS/HSM thì có cần quản lý public verification key và trust store không?
+**Q12.** If a private signing key sits inside a KMS/HSM, do you still need to manage public verification keys and trust stores?
 
-**Đáp án:** Có. Bên nhận cần dùng **public key được xác thực đúng issuer/purpose**. Kẻ tấn công không cần lấy signing key thật nếu có thể thay public verification key mà verifier tin.
+**Answer:** Yes. Verifiers need **public keys authenticated for the right issuer/purpose**. An attacker does not need the real signing key if they can swap the public key in the verifier's trust store.
 
-**Câu 13.** Key custodian nên dùng metric “tất cả các key có raw backup” hay “mọi key có recovery/destruction policy phù hợp”?
+**Q13.** Should a key custodian target "all keys have raw backups" or "all keys have an appropriate recovery/destruction policy"?
 
-**Đáp án:** Vế thứ hai phù hợp hơn. Một số khóa như ephemeral session keys không nên/không cần backup; nhiều khóa non-exportable không thể sao lưu raw. Quan trọng là rủi ro, khả năng phục hồi và chính sách của **từng loại khóa**.
+**Answer:** The latter. Ephemeral session keys should not be backed up, and many non-exportable keys cannot be backed up raw. What matters is matching risk, recoverability, and policy to **each key type**.
 
-**Câu 14.** Một principal có quyền dùng DEK nhưng không có quyền đọc hóa đơn của tenant B. KMS Decrypt trả thành công cho bản ghi B. Ứng dụng có được trả plaintext không?
+**Q14.** A principal has KMS permission on a DEK, yet lacks business authorization to read tenant B's invoices. KMS Decrypt succeeds on record B. May the app return plaintext?
 
-**Đáp án:** Không. KMS/IAM có thể xác thực quyền dùng key nhưng không biết mọi quyền nghiệp vụ của record. Ứng dụng vẫn phải kiểm tra principal–tenant–resource và AAD/context đúng.
+**Answer:** No. KMS/IAM verifies key access, not every record-level business rule. The application must still verify principal–tenant–resource authorization and valid AAD/context.
 
-**Câu 15.** Vai trò custodian phải làm gì khi phát hiện một signing key đã hết cryptoperiod nhưng vẫn được dùng tạo chữ ký mới?
+**Q15.** What must a custodian do upon discovering a signing key past its cryptoperiod is still creating new signatures?
 
-**Đáp án:** Kiểm tra policy và owner, ngăn tiếp tục Sign trái thời hạn, chuyển signer sang key được phép, đánh giá chữ ký đã phát hành, cập nhật inventory/trust và ghi audit/incident theo mức độ.
+**Answer:** Check policy and owner, block out-of-policy `Sign` calls, shift the signer to an authorized key, evaluate issued signatures, update inventory/trust, and log an audit/incident per severity.
 
-**Câu 16.** Khi nghi tài khoản custodian bị chiếm nhưng chưa thấy raw key export, có thể kết luận “không có compromise” không?
+**Q16.** When a custodian account is suspected compromised yet no raw key export appears in logs, can you conclude "no compromise occurred"?
 
-**Đáp án:** Không. Attacker có thể đã thay grants, gọi API Sign/Unwrap, sửa trust hoặc chạm vào recovery materials. Cần điều tra **key usage/policy compromise**, không chỉ raw key compromise.
+**Answer:** No. An attacker could have altered grants, called Sign/Unwrap APIs, tampered with trust stores, or touched recovery materials. Investigate **key usage and policy compromise**, not just raw key exfiltration.
 
-## Kết luận
+## Conclusion
 
-**Key custodian là vai trò giám hộ và kiểm soát trách nhiệm đối với khóa mật mã**, giúp key inventory trở thành một công cụ vận hành chứ không chỉ là danh sách key IDs. Một khóa được bảo vệ an toàn đòi hỏi **owner rõ ràng, custodian có trách nhiệm, lưu trữ đúng ranh giới, phân quyền thao tác tối thiểu và có bằng chứng kiểm toán**.
+**A key custodian is the operational guardian and controller of accountability for cryptographic keys**, turning a key inventory into a living governance tool rather than a passive list of IDs. Secure key management requires a **clear owner, accountable custodian, proper storage boundaries, least-privilege operation rights, and verifiable audit evidence**.
 
-Trong hệ thống Java dùng **KMS/HSM, DEK/KEK, chữ ký số, HMAC, key agreement và envelope encryption**, custodian không nhất thiết được đọc raw key. Họ phải bảo đảm **chuỗi custody, IAM grants, dual control khi cần, recovery, rotation, thu hồi, hủy và audit** được duy trì qua thay đổi nhân sự, ứng dụng và phiên bản khóa.
+In Java systems utilizing **KMS/HSM, DEK/KEK, digital signatures, HMAC, key agreement, and envelope encryption**, custodians rarely need to read raw keys. Their mandate is to sustain **chain of custody, IAM grants, dual control where needed, recovery, rotation, revocation, destruction, and audits** across changing staff, applications, and key versions.
 
-**Giữ khóa an toàn không chỉ là không làm lộ byte của khóa; đó còn là biết ai chịu trách nhiệm, ai có thể sử dụng quyền mật mã, ai được phép thay đổi kiểm soát và làm thế nào chứng minh mọi bước trong vòng đời đã được thực hiện đúng.**
+**Keeping keys safe is not just keeping key bytes secret; it is knowing who is accountable, who holds cryptographic usage rights, who can change controls, and how to prove every lifecycle step was executed properly.**

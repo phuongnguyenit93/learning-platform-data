@@ -1,214 +1,214 @@
-# Review thư viện
+# Library Review
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể đánh giá một thư viện password hashing trước khi đưa vào hệ thống, xác định bằng chứng cần xem xét về bảo mật và khả năng bảo trì, kiểm tra tính tương thích với dữ liệu hash hiện có, và lập kế hoạch nâng cấp thư viện an toàn. Bạn cũng biết cách ghi lại quyết định chấp nhận, chấp nhận có điều kiện hoặc từ chối một thư viện.
+After this lesson, you will be able to evaluate a password hashing library before introducing it into a system, identify the evidence needed for security and maintainability review, verify compatibility with existing hash data, and plan a safe library upgrade. You will also know how to document a decision to accept, conditionally accept, or reject a library.
 
-Trong module SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING, thư viện là một phần trực tiếp của ranh giới bảo mật. Một thư viện tốt giúp triển khai đúng Argon2id, bcrypt, scrypt hoặc PBKDF2, tạo salt, mã hóa tham số và xác minh mật khẩu nhất quán. Một thư viện lỗi thời, không được duy trì hoặc có API dễ dùng sai có thể làm suy yếu toàn bộ chính sách dù ứng dụng đã chọn thuật toán phù hợp.
+In the SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING module, the library is a direct part of the security boundary. A good library correctly implements Argon2id, bcrypt, scrypt, or PBKDF2, generates salts, encodes parameters, and verifies passwords consistently. An outdated, unmaintained library, or one with an error-prone API, can undermine the entire policy even if the application chose an appropriate algorithm.
 
-## 1. Vì sao phải review thư viện password hashing?
+## 1. Why Review a Password Hashing Library?
 
-Ứng dụng thường không tự cài đặt thuật toán mật mã. Nó gọi thư viện để tạo hash và xác minh mật khẩu. Thư viện chịu trách nhiệm triển khai thuật toán, tạo hoặc xử lý salt, mã hóa tham số, kiểm tra định dạng, xử lý lỗi và có thể cả việc gọi mã native bên dưới.
+Applications generally do not implement cryptographic algorithms themselves. They call a library to generate hashes and verify passwords. The library is responsible for algorithm implementation, generating or handling salts, encoding parameters, validating formats, handling errors, and potentially invoking underlying native code.
 
-Một thư viện cần được xem xét vì các lý do sau:
+A library must be reviewed for the following reasons:
 
-- Lỗi triển khai có thể khiến thuật toán không hoạt động như đặc tả.
-- API cấp thấp có thể khiến ứng dụng dùng salt cố định, tham số yếu hoặc phép so sánh không an toàn.
-- Một bản phát hành có lỗ hổng có thể ảnh hưởng tới mọi dịch vụ đang dùng nó.
-- Thư viện ngừng duy trì có thể không nhận bản vá khi phát hiện lỗi mới.
-- Định dạng hash riêng có thể gây khó khăn khi đổi ngôn ngữ, đổi nền tảng hoặc nâng cấp thư viện.
-- Mã native, dependency bắc cầu hoặc gói giả mạo có thể mở rộng bề mặt tấn công.
-- Hành vi xử lý đầu vào dài, Unicode và tham số được mã hóa trong hash có thể khác nhau giữa các thư viện.
+- Implementation bugs can prevent the algorithm from behaving according to specification.
+- Low-level APIs can lead applications to use static salts, weak parameters, or unsafe comparisons.
+- A vulnerable release can affect every service using it.
+- An unmaintained library may not receive patches when new bugs are discovered.
+- Custom hash formats can create friction when switching languages, changing platforms, or upgrading libraries.
+- Native code, transitive dependencies, or typosquatted packages can expand the attack surface.
+- Handling of long inputs, Unicode, and parameters encoded in hashes can vary across libraries.
 
-Review thư viện không chỉ là đọc số phiên bản hoặc xem số lượt tải. Cần kiểm tra nguồn gốc, lịch sử bảo trì, API, cấu hình, tương thích, kết quả kiểm thử và hiệu năng trên hạ tầng thực tế. Kết quả review phải gắn với một phiên bản cụ thể, một môi trường cụ thể và một mục đích sử dụng cụ thể.
+Reviewing a library is not just reading a version number or checking download counts. You must inspect provenance, maintenance history, APIs, configuration, compatibility, test results, and performance on real infrastructure. Review results must be tied to a specific version, a specific environment, and a specific intended use.
 
-## 2. Xác định chính xác thư viện và phạm vi phụ thuộc
+## 2. Accurately Identifying the Library and Dependency Scope
 
-Trước khi đánh giá, lập danh sách thành phần thực sự tham gia vào đường đi của mật khẩu. Một ứng dụng có thể gọi wrapper cấp cao, wrapper lại gọi binding native, rồi binding sử dụng thư viện hệ thống. Nếu chỉ ghi tên package trực tiếp trong manifest, bạn có thể bỏ sót thành phần thực thi thuật toán.
+Before evaluating, list the components that actually participate in the password path. An application may call a high-level wrapper, which calls a native binding, which in turn uses a system library. If you only record the direct package name in the manifest, you may miss the component executing the algorithm.
 
-Inventory nên ghi:
+The inventory should record:
 
-| Thông tin | Cần ghi nhận |
+| Information | What to record |
 |---|---|
-| Tên package | Tên chính xác trong registry của hệ sinh thái |
-| Phiên bản | Phiên bản đang dùng và phiên bản dự kiến review |
-| Nhà phát hành | Tổ chức hoặc maintainer chính thức |
-| Nguồn package | Registry, repository hoặc kho artifact nội bộ |
-| Ngôn ngữ và runtime | Ví dụ Java, Go, Rust, Python, Node.js hoặc .NET |
-| Thành phần thực thi | Mã thuần, binding native, thư viện hệ thống hoặc wrapper |
-| Dependency bắc cầu | Các package và thư viện được kéo vào |
-| Dịch vụ sử dụng | Các ứng dụng, worker, API hoặc job có gọi thư viện |
-| Mục đích sử dụng | Tạo hash, xác minh, đọc định dạng cũ hay migration |
-| Chủ sở hữu | Nhóm chịu trách nhiệm cập nhật và xử lý cảnh báo |
+| Package name | Exact name in the ecosystem registry |
+| Version | Currently used version and version under review |
+| Publisher | Official organization or maintainer |
+| Package source | Registry, repository, or internal artifact repository |
+| Language and runtime | For example, Java, Go, Rust, Python, Node.js, or .NET |
+| Execution component | Pure managed code, native binding, system library, or wrapper |
+| Transitive dependencies | Packages and libraries pulled in |
+| Consuming services | Applications, workers, APIs, or jobs calling the library |
+| Intended purpose | Hashing, verification, reading old formats, or migration |
+| Owner | Team responsible for updates and handling advisories |
 
-Đừng giả định hai package có tên gần giống nhau là cùng một dự án. Kiểm tra tên tổ chức, repository chính thức, namespace, chữ ký hoặc provenance nếu có. Cẩn trọng với package ít người dùng, tên gần giống thư viện phổ biến, bản fork không rõ nguồn hoặc wrapper tự thêm định dạng riêng.
+Do not assume two packages with similar names belong to the same project. Verify the organization name, official repository, namespace, signatures, or provenance if available. Be cautious with low-adoption packages, names resembling popular libraries, forks of unclear origin, or wrappers that introduce custom formats.
 
-Cần phân biệt thư viện trực tiếp và dependency bắc cầu. Ví dụ, package ứng dụng có thể gọi API Argon2id nhưng phụ thuộc một native library cũ; lỗ hổng trong thành phần native vẫn có thể ảnh hưởng tới ứng dụng. Lưu Software Bill of Materials (SBOM) hoặc danh sách dependency tương đương để biết các thành phần nào có mặt trong bản phát hành.
+Distinguish between direct libraries and transitive dependencies. For example, an application package may call an Argon2id API while depending on an outdated native library; a vulnerability in the native component can still affect the application. Retain a Software Bill of Materials (SBOM) or equivalent dependency list to know which components are present in the release.
 
-## 3. Tiêu chí chọn thư viện
+## 3. Library Selection Criteria
 
-Thư viện password hashing cần đáp ứng các tiêu chí kỹ thuật và vận hành. Không có một điểm số đơn lẻ thay thế được đánh giá rủi ro.
+A password hashing library must meet technical and operational criteria. No single score replaces risk assessment.
 
-| Tiêu chí | Câu hỏi review | Dấu hiệu chấp nhận |
+| Criterion | Review question | Acceptance indicator |
 |---|---|---|
-| Thuật toán | Có hỗ trợ thuật toán password hashing được chính sách cho phép không? | Hỗ trợ đúng biến thể và định dạng cần dùng |
-| API | Có API hash/verify cấp cao không? | Ứng dụng không phải tự quản lý các bước mật mã dễ sai |
-| Salt | Salt có được sinh tự động bằng nguồn ngẫu nhiên phù hợp không? | Salt mới cho mỗi lần tạo hash |
-| Tham số | Có thể đặt và đọc lại tham số một cách rõ ràng không? | Policy có thể được cấu hình và kiểm tra |
-| Định dạng | Hash có mang đủ thông tin để xác minh không? | Có thể nhận diện thuật toán, phiên bản, tham số, salt và digest |
-| Xác minh | Có API verify được khuyến nghị không? | Không cần tự so sánh digest |
-| Giới hạn tài nguyên | Có cách giới hạn tham số và đầu vào không tin cậy không? | Không thể ép dịch vụ cấp phát tài nguyên tùy ý |
-| Bảo trì | Có maintainer, phát hành và quy trình xử lý lỗ hổng không? | Có hoạt động bảo trì và kênh thông báo bảo mật |
-| Tương thích | Có hỗ trợ định dạng đang lưu và đường nâng cấp không? | Có test vector và quy trình chuyển đổi rõ |
-| Nguồn gốc | Có thể xác minh package và artifact không? | Nguồn tải và artifact có thể truy vết |
+| Algorithm | Does it support password hashing algorithms permitted by policy? | Supports the exact variant and format required |
+| API | Does it provide high-level hash/verify APIs? | Application does not manually manage error-prone cryptographic steps |
+| Salt | Are salts generated automatically using a suitable random source? | Fresh salt for every hash generation |
+| Parameters | Can parameters be set and read back clearly? | Policy can be configured and verified |
+| Format | Does the hash carry enough information to verify? | Can identify algorithm, version, parameters, salt, and digest |
+| Verification | Is there a recommended verify API? | No need to compare digests manually |
+| Resource bounds | Is there a way to bound untrusted parameters and inputs? | Service cannot be forced to allocate arbitrary resources |
+| Maintenance | Are there active maintainers, releases, and a vulnerability process? | Active maintenance and security advisory channel |
+| Compatibility | Does it support currently stored formats and an upgrade path? | Test vectors and clear transition path exist |
+| Provenance | Can the package and artifact be verified? | Download source and artifacts are traceable |
 
-Argon2id thường là lựa chọn ưu tiên cho hệ thống mới nếu thư viện được duy trì và môi trường hỗ trợ. scrypt cũng là thuật toán memory-hard. bcrypt và PBKDF2 có thể cần thiết để tương thích với hệ thống hiện hữu hoặc yêu cầu cụ thể. Việc chọn thuật toán phải theo chính sách bảo mật và yêu cầu tuân thủ của tổ chức; review thư viện xác nhận rằng triển khai thực tế đáp ứng chính sách đó.
+Argon2id is generally the preferred choice for new systems if the library is maintained and supported by the environment. scrypt is also a memory-hard algorithm. bcrypt and PBKDF2 may be required for compatibility with existing systems or specific compliance requirements. Algorithm selection must follow the organization's security policy and compliance requirements; library review confirms that the actual implementation satisfies that policy.
 
-Không chọn thư viện chỉ vì nó hỗ trợ nhiều thuật toán. Một thư viện có API rõ, bảo trì tốt và chỉ hỗ trợ một tập thuật toán nhỏ phù hợp có thể dễ kiểm soát hơn một gói lớn có nhiều chức năng không cần thiết.
+Do not choose a library simply because it supports many algorithms. A well-maintained library with a clear API supporting only a small set of appropriate algorithms can be easier to govern than a large package with unnecessary features.
 
-## 4. Kiểm tra API và hành vi bảo mật
+## 4. Inspecting APIs and Security Behavior
 
-Ưu tiên API cấp cao có dạng tương đương `hash(password, policy)`, `verify(encoded_hash, password)` và `needs_rehash(encoded_hash, policy)`. Tên hàm thực tế phụ thuộc ngôn ngữ và thư viện. API nên giúp ứng dụng dùng đúng quy trình mà không phải tự nối thuật toán, salt, tham số và digest.
+Prefer high-level APIs equivalent to `hash(password, policy)`, `verify(encoded_hash, password)`, and `needs_rehash(encoded_hash, policy)`. Exact function names depend on the language and library. The API should guide the application through the proper workflow without manually assembling algorithms, salts, parameters, and digests.
 
-**Sinh salt.** Xác nhận thư viện tự sinh salt ngẫu nhiên mới cho mỗi hash. Không truyền salt cố định hoặc dùng ID tài khoản, timestamp, email hay giá trị cấu hình chung làm salt. Salt không cần giữ bí mật, nhưng phải đủ ngẫu nhiên và riêng cho từng bản ghi theo yêu cầu của thuật toán.
+**Salt generation.** Confirm the library generates a fresh random salt for every hash. Do not pass a fixed salt or use account ID, timestamp, email, or a shared configuration value as a salt. Salts do not need to be secret, but they must be sufficiently random and unique per record as required by the algorithm.
 
-**Mã hóa tham số.** Kiểm tra định dạng kết quả có lưu hoặc cho phép truy xuất thuật toán, phiên bản, tham số, salt và digest. Định dạng tự mô tả giúp ứng dụng xác minh hash sau khi nâng cấp thư viện hoặc chuyển sang ngôn ngữ khác. Nếu thư viện dùng định dạng riêng, phải có tài liệu và test vector rõ ràng.
+**Parameter encoding.** Verify that the output format stores or exposes the algorithm, version, parameters, salt, and digest. Self-describing formats allow the application to verify hashes after upgrading libraries or migrating languages. If the library uses a custom format, there must be clear documentation and test vectors.
 
-**Xác minh.** Dùng hàm verify được thư viện khuyến nghị. Không lấy digest ra rồi tự so sánh bằng toán tử chuỗi thông thường. API verify cần xử lý so sánh an toàn và lỗi định dạng. Xem tài liệu hoặc mã nguồn để hiểu cách thư viện xử lý mật khẩu sai, hash bị hỏng và thuật toán không được hỗ trợ.
+**Verification.** Use the verify function recommended by the library. Do not extract the digest and compare it yourself using standard string operators. The verify API must handle safe comparison and format errors. Check the documentation or source code to understand how the library handles wrong passwords, corrupted hashes, and unsupported algorithms.
 
-**Tham số đầu vào.** Một hash được lưu có thể chứa tham số chi phí. Không nên tin bất kỳ tham số nào chỉ vì nó xuất hiện trong chuỗi hash. Kẻ tấn công có thể sửa bản ghi hoặc gửi dữ liệu không tin cậy tới đường xử lý; tham số cực lớn có thể khiến ứng dụng cấp phát nhiều bộ nhớ hoặc CPU. Dùng parser của thư viện, allowlist các định dạng được hỗ trợ và đặt giới hạn tài nguyên hợp lý trước khi chạy phép xác minh.
+**Input parameters.** A stored hash can contain cost parameters. Do not trust any parameter merely because it appears in a hash string. An attacker might alter a record or send untrusted data into the processing path; extreme parameters can cause the application to allocate excessive memory or CPU. Use the library's parser, allowlist supported formats, and enforce reasonable resource limits before running verification.
 
-**Đầu vào mật khẩu.** Kiểm tra cách thư viện xử lý mật khẩu dài, byte encoding và Unicode. Một số triển khai bcrypt có giới hạn độ dài đầu vào theo byte; một số binding có thể cắt ngắn hoặc từ chối theo cách khác nhau. Phải hiểu hành vi chính xác, tránh hai mật khẩu khác nhau bị coi là giống nhau do cắt ngắn âm thầm. Nếu ứng dụng hỗ trợ Unicode, quy tắc chuẩn hóa và mã hóa phải nhất quán ở mọi luồng.
+**Password input.** Check how the library handles long passwords, byte encoding, and Unicode. Some bcrypt implementations have an input length limit in bytes; some bindings may truncate or reject differently. Understand the exact behavior to prevent two different passwords from being treated as identical due to silent truncation. If the application supports Unicode, normalization and encoding rules must be consistent across all flows.
 
-**Pepper.** Nếu ứng dụng dùng pepper, xem thư viện hỗ trợ tích hợp theo cách nào và ứng dụng có phải tự thực hiện bước bổ sung không. Pepper phải được quản lý ngoài database, có quyền truy cập, xoay vòng và kế hoạch khôi phục. Không coi việc thư viện có một tham số tên là secret là bằng chứng rằng pepper được quản lý an toàn.
+**Pepper.** If the application uses a pepper, check how the library supports integration and whether the application must perform an extra step itself. Peppers must be managed outside the database with access control, rotation, and recovery plans. Do not treat a library parameter named "secret" as proof that the pepper is managed securely.
 
-## 5. Đánh giá chất lượng triển khai mật mã
+## 5. Evaluating Cryptographic Implementation Quality
 
-Ưu tiên thư viện có lịch sử sử dụng đáng tin cậy, được xem xét bởi cộng đồng hoặc chuyên gia phù hợp, có test vector và tài liệu về giới hạn. Nếu có kiểm toán độc lập, đọc phạm vi, phiên bản được kiểm toán, ngày thực hiện và các phát hiện còn mở. Một cuộc kiểm toán cũ không tự động chứng minh phiên bản hiện tại không có lỗi.
+Prefer libraries with a trustworthy track record, reviewed by relevant communities or experts, with test vectors and documented limitations. If an independent audit exists, read its scope, audited version, date performed, and open findings. An old audit does not automatically prove the current version is bug-free.
 
-Xem xét:
+Inspect:
 
-- Test vector chính thức hoặc bộ kiểm thử tham chiếu cho thuật toán.
-- Kiểm thử sai định dạng, đầu vào rỗng, mật khẩu dài và tham số biên.
-- Kiểm thử tương thích giữa các phiên bản thư viện hoặc các ngôn ngữ.
-- Fuzz testing hoặc kiểm thử parser nếu thư viện xử lý định dạng hash từ dữ liệu lưu trữ.
-- Xử lý lỗi và thông báo có tránh làm lộ thông tin nội bộ hay không.
-- So sánh thời gian xác minh có được thực hiện theo cách phù hợp hay không.
-- Mã native và binding có được cập nhật cùng thư viện chính hay không.
+- Official test vectors or reference test suites for the algorithm.
+- Tests for malformed formats, empty inputs, long passwords, and boundary parameters.
+- Compatibility tests across library versions or languages.
+- Fuzz testing or parser tests if the library processes hash formats from stored data.
+- Whether error handling and messages avoid leaking internal details.
+- Whether verification timing comparison is implemented appropriately.
+- Whether native code and bindings are updated alongside the main library.
 
-Không tự kết luận thư viện an toàn chỉ vì repository có nhiều test. Kiểm tra test đang chạy trên phiên bản nào, test có bao phủ API ứng dụng gọi hay không, có chạy trong CI không và có kết quả gần đây không. Test của thuật toán không thay thế kiểm thử tích hợp trong ứng dụng, nơi có thể phát sinh lỗi từ cách cấu hình, lưu metadata hoặc xử lý dữ liệu.
+Do not conclude a library is safe simply because its repository has many tests. Check which version the tests run against, whether tests cover the APIs the application calls, whether they run in CI, and whether results are recent. Algorithm tests do not replace application integration tests, where bugs can arise from configuration, metadata storage, or data handling.
 
-Nếu mã nguồn công khai, việc đọc mã có thể giúp hiểu luồng xử lý nhưng không thay thế đánh giá chuyên môn về mật mã. Tránh tự sửa thuật toán hoặc thêm lớp bọc mật mã mới khi chưa có review phù hợp.
+If the source code is public, reading it helps understand the execution flow, though it does not replace specialized cryptographic review. Avoid modifying algorithms yourself or adding new cryptographic wrappers without proper review.
 
-## 6. Bảo trì, vòng đời và phản ứng lỗ hổng
+## 6. Maintenance, Lifecycle, and Vulnerability Response
 
-Một thư viện phù hợp hôm nay có thể trở thành rủi ro nếu bị bỏ bảo trì. Kiểm tra:
+A library that is suitable today can become a risk if maintenance stops. Check:
 
-- Dự án còn maintainer hoạt động và có kênh liên hệ bảo mật không?
-- Có chính sách công bố lỗ hổng và hướng dẫn báo cáo riêng tư không?
-- Phiên bản đang dùng còn được hỗ trợ không?
-- Có lịch sử bản vá bảo mật và ghi chú phát hành rõ ràng không?
-- Có cam kết tương thích hoặc chính sách deprecation không?
-- Dependency bắc cầu có còn được hỗ trợ không?
-- Có thể theo dõi thông báo CVE hoặc advisory từ nhà phát hành và registry không?
+- Does the project have active maintainers and a security contact channel?
+- Is there a vulnerability disclosure policy and private reporting instructions?
+- Is the version in use still supported?
+- Is there a history of security patches and clear release notes?
+- Are there compatibility commitments or a deprecation policy?
+- Are transitive dependencies still supported?
+- Can CVEs or advisories from the publisher and registry be tracked?
 
-Tần suất phát hành cao không đồng nghĩa chất lượng tốt, và ít phát hành không tự động có nghĩa dự án bị bỏ rơi. Hãy xem xét thời gian phản hồi vấn đề, chất lượng changelog, hoạt động review, người duy trì và tình trạng hỗ trợ của phiên bản đang dùng.
+High release frequency does not automatically mean high quality, and infrequent releases do not automatically mean abandonment. Look at issue response times, changelog quality, review activity, maintainers, and the support status of the version in use.
 
-Thiết lập chủ sở hữu theo dõi advisory. Khi có lỗ hổng, đánh giá mức độ ảnh hưởng dựa trên phiên bản, cấu hình, đường gọi API và khả năng khai thác trong môi trường thực tế. Không chỉ dựa vào điểm CVSS. Ghi lại quyết định: cập nhật ngay, giảm thiểu tạm thời, thay thế thư viện hoặc chấp nhận rủi ro trong thời hạn được phê duyệt.
+Assign an owner to track advisories. When a vulnerability arises, assess impact based on version, configuration, API call paths, and exploitability in the real environment—not just the CVSS score. Document the decision: update immediately, apply temporary mitigations, replace the library, or accept risk for an approved duration.
 
-Một thư viện không còn được hỗ trợ cần có kế hoạch loại bỏ. Kế hoạch phải tính đến định dạng hash đang lưu, khả năng xác minh tương thích, thời gian chuyển đổi và nhóm tài khoản ít hoạt động. Không gỡ thư viện cũ trước khi ứng dụng có thể xác minh hoặc xử lý hợp lệ các bản ghi cũ còn tồn tại.
+An unsupported library requires a retirement plan. The plan must account for stored hash formats, compatible verification capability, transition duration, and inactive account cohorts. Do not remove the old library before the application can validly verify or handle remaining legacy records.
 
-## 7. Kiểm tra nguồn gốc và chuỗi cung ứng phần mềm
+## 7. Verifying Provenance and the Software Supply Chain
 
-Thư viện mật mã là thành phần nhạy cảm, vì vậy phải xác minh package được lấy từ nguồn đúng và không bị thay thế.
+Cryptographic libraries are sensitive components, so packages must be verified to come from the right source without substitution.
 
-Các bước cần xem xét:
+Steps to consider:
 
-1. Xác định repository và package registry chính thức của dự án.
-2. Kiểm tra tên package, namespace, maintainer và lịch sử phát hành.
-3. Dùng lockfile để cố định phiên bản và dependency đã được giải quyết.
-4. Xác minh checksum, chữ ký hoặc provenance nếu hệ sinh thái hỗ trợ.
-5. Lưu SBOM hoặc danh sách dependency của artifact phát hành.
-6. Quét advisory và lỗ hổng trong cả dependency trực tiếp lẫn bắc cầu.
-7. Kiểm tra quy trình build, publish và quyền phát hành package.
-8. Theo dõi thay đổi bất thường trong dependency, maintainer hoặc repository.
+1. Identify the project's official repository and package registry.
+2. Verify package name, namespace, maintainers, and release history.
+3. Use a lockfile to pin versions and resolved dependencies.
+4. Verify checksums, signatures, or provenance if supported by the ecosystem.
+5. Store an SBOM or dependency list for released artifacts.
+6. Scan advisories and vulnerabilities in both direct and transitive dependencies.
+7. Check the build, publishing process, and package release permissions.
+8. Monitor for unusual changes in dependencies, maintainers, or repositories.
 
-Không cài package chỉ vì kết quả tìm kiếm đầu tiên có tên gần giống thư viện chính thức. Tránh tải binary từ nguồn không rõ, sử dụng file build không thể truy vết hoặc dùng bản fork chưa được đánh giá. Nếu thư viện có thành phần native, ghi rõ nền tảng, phiên bản binary và nguồn build; hành vi có thể khác nhau giữa Windows, Linux, macOS hoặc kiến trúc CPU.
+Do not install a package simply because it is the top search result with a name similar to the official library. Avoid downloading binaries from unknown sources, using untraceable build files, or using unevaluated forks. If the library has native components, record the platform, binary version, and build source; behavior can vary across Windows, Linux, macOS, or CPU architectures.
 
-SBOM giúp biết thành phần nào có trong artifact, nhưng không tự chứng minh package an toàn. Cần kết hợp nguồn gốc, trạng thái hỗ trợ, kết quả quét, quy trình build và kiểm tra cấu hình.
+An SBOM tells you which components are in an artifact, but does not by itself prove a package is safe. It must be combined with provenance, support status, scan results, build process checks, and configuration verification.
 
-## 8. Tương thích định dạng hash và dữ liệu hiện có
+## 8. Hash Format Compatibility and Existing Data
 
-Trước khi nâng cấp hoặc thay thư viện, phải hiểu định dạng hash đang được lưu. Một định dạng tự mô tả thường chứa tên thuật toán, phiên bản, tham số, salt và digest. Một số hệ thống dùng metadata bên ngoài hoặc định dạng riêng; khi đó cần biết chính xác cách ánh xạ.
+Before upgrading or replacing a library, understand the hash formats currently stored. A self-describing format typically contains the algorithm name, version, parameters, salt, and digest. Some systems use external metadata or custom formats; in those cases, the exact mapping must be known.
 
-Lập bảng tương thích:
+Build a compatibility matrix:
 
-| Dữ liệu hiện có | Thư viện hiện tại | Thư viện mới | Câu hỏi cần trả lời |
+| Existing data | Current library | New library | Questions to answer |
 |---|---|---|---|
-| Argon2id encoded hash | Verify được | Verify được hay không? | Phiên bản và cách giải mã định dạng có tương thích? |
-| bcrypt hash | Verify được | Verify được hay không? | Có hỗ trợ đúng prefix và giới hạn đầu vào không? |
-| scrypt hash | Verify được | Verify được hay không? | Tham số memory/time có được đọc đúng? |
-| PBKDF2 metadata riêng | Verify được | Verify được hay không? | PRF, số vòng lặp, salt và độ dài đầu ra có đầy đủ? |
-| Định dạng legacy | Có thể chỉ thư viện cũ đọc được | Có bộ chuyển đổi hoặc đường verify riêng không? | Có kế hoạch loại bỏ và kiểm soát thời hạn không? |
+| Argon2id encoded hash | Verifiable | Verifiable or not? | Are the version and format decoding compatible? |
+| bcrypt hash | Verifiable | Verifiable or not? | Are the prefix and input limits supported properly? |
+| scrypt hash | Verifiable | Verifiable or not? | Are memory/time parameters read accurately? |
+| Custom PBKDF2 metadata | Verifiable | Verifiable or not? | Are PRF, iteration count, salt, and output length complete? |
+| Legacy format | Possibly readable only by old library | Is there an adapter or separate verify path? | Is there a retirement plan and deadline control? |
 
-Dùng test vector tổng hợp để kiểm tra thư viện mới có thể xác minh các định dạng cũ. Không lấy hash production đưa vào kho test hoặc gửi cho nhà cung cấp. Có thể tạo fixture với mật khẩu giả, salt giả lập theo test và hash được tạo bởi thư viện hiện tại trong môi trường kiểm thử.
+Use synthetic test vectors to verify that the new library can verify old formats. Do not copy production hashes into test repositories or send them to vendors. Create fixtures using dummy passwords, synthetic test salts, and hashes generated by the current library in a test environment.
 
-Không thể nâng cấp hash đúng cách bằng cách lấy chuỗi hash cũ làm mật khẩu đầu vào cho thuật toán mới. Khi người dùng xác minh thành công, ứng dụng mới có mật khẩu gốc trong bộ nhớ của request để tạo hash theo chính sách mới. Vì vậy, migration thường kết hợp hỗ trợ xác minh định dạng cũ trong một thời gian với rehash on login. Tài khoản không đăng nhập cần một kế hoạch riêng.
+Hashes cannot be properly upgraded by feeding the old hash string as the password input to a new algorithm. Only when a user verifies successfully does the application have the original password in request memory to generate a hash under the new policy. Therefore, migrations usually combine temporary support for verifying old formats with rehash-on-login. Inactive accounts require a separate plan.
 
-## 9. Benchmark và kiểm tra tài nguyên
+## 9. Benchmarking and Resource Testing
 
-Một thư viện có thể đúng về chức năng nhưng không phù hợp với hạ tầng hoặc tải của dịch vụ. Benchmark phải đo trên cấu hình máy gần production và sử dụng cùng phiên bản thư viện dự kiến triển khai.
+A library may be functionally correct yet unsuitable for the service's infrastructure or load. Benchmarks must be measured on hardware configurations close to production using the exact library version planned for deployment.
 
-Đo tối thiểu:
+Measure at minimum:
 
-- Thời gian tạo hash và xác minh riêng biệt.
-- p50, p95 và p99 ở tải bình thường và tải đồng thời dự kiến.
-- CPU, bộ nhớ và số request có thể xử lý song song.
-- Hành vi khi đầu vào quá dài hoặc hash chứa tham số ngoài giới hạn.
-- Tác động của runtime, binding native và kiến trúc CPU.
-- Thời gian khởi động hoặc nạp thư viện nếu có ảnh hưởng tới autoscaling.
+- Hash generation and verification times separately.
+- p50, p95, and p99 latency under normal and expected concurrent load.
+- CPU, memory, and number of requests that can be processed in parallel.
+- Behavior when inputs are excessively long or hashes contain out-of-bounds parameters.
+- Impact of runtime, native bindings, and CPU architecture.
+- Startup or library loading time if it affects autoscaling.
 
-Với Argon2id và scrypt, đặc biệt chú ý bộ nhớ cho mỗi phép xác minh và concurrency. Với bcrypt và PBKDF2, đánh giá chi phí CPU khi tăng cost hoặc số vòng lặp. Không dùng kết quả benchmark từ máy phát triển để kết luận tải production. Ghi rõ loại máy, CPU, RAM, hệ điều hành, runtime, số request đồng thời, thời gian đo và cấu hình hash.
+For Argon2id and scrypt, pay special attention to memory per verification and concurrency. For bcrypt and PBKDF2, evaluate CPU cost as cost or iteration count increases. Do not use benchmark results from a developer machine to extrapolate production load. Record machine type, CPU, RAM, OS, runtime, concurrent requests, test duration, and hash configuration.
 
-Đặt ngưỡng tài nguyên và độ trễ cho dịch vụ. Nếu thư viện mới làm p99 tăng hoặc bộ nhớ vượt ngân sách, xem xét giới hạn concurrency, cấu hình worker, nâng cấp hạ tầng hoặc đánh giá lại phương án. Không tự ý giảm tham số bảo mật để đạt độ trễ mong muốn mà không cập nhật policy và phê duyệt rủi ro.
+Set resource and latency thresholds for the service. If a new library increases p99 or exceeds memory budgets, evaluate concurrency limits, worker configuration, infrastructure upgrades, or alternative options. Do not arbitrarily lower security parameters to achieve target latency without updating policy and obtaining risk approval.
 
-## 10. Quy trình review trước khi phê duyệt
+## 10. Pre-Approval Review Process
 
-Một quy trình review có thể thực hiện theo các bước sau:
+A review process can follow these steps:
 
-1. **Xác định nhu cầu.** Ghi thuật toán, runtime, nền tảng, định dạng hash và yêu cầu tương thích.
-2. **Xác minh nguồn.** Kiểm tra repository, maintainer, registry, chữ ký hoặc provenance.
-3. **Đánh giá bảo trì.** Kiểm tra phiên bản hỗ trợ, advisory, changelog, quy trình công bố lỗi và dependency.
-4. **Đánh giá API.** Xác nhận cách sinh salt, hash, verify, đọc tham số và xử lý lỗi.
-5. **Đánh giá bảo mật.** Xem test vector, kiểm thử parser, giới hạn tài nguyên và hành vi đầu vào.
-6. **Kiểm tra tương thích.** Dùng fixture tổng hợp đại diện cho mọi định dạng hash còn được hỗ trợ.
-7. **Benchmark.** Đo hiệu năng và tài nguyên ở tải dự kiến.
-8. **Thử tích hợp.** Chạy trên môi trường thử nghiệm với cấu hình tương tự production.
-9. **Ghi quyết định.** Chấp nhận, chấp nhận có điều kiện hoặc từ chối, kèm lý do và chủ sở hữu.
-10. **Theo dõi sau triển khai.** Theo dõi advisory, lỗi xác minh, độ trễ và kế hoạch nâng cấp.
+1. **Define requirements.** Record algorithm, runtime, platform, hash format, and compatibility requirements.
+2. **Verify provenance.** Inspect repository, maintainers, registry, signatures, or provenance.
+3. **Evaluate maintenance.** Check supported versions, advisories, changelogs, vulnerability disclosure process, and dependencies.
+4. **Evaluate API.** Confirm salt generation, hashing, verification, parameter reading, and error handling.
+5. **Evaluate security.** Inspect test vectors, parser tests, resource bounds, and input behavior.
+6. **Test compatibility.** Use synthetic fixtures representing all currently supported hash formats.
+7. **Benchmark.** Measure performance and resources under expected load.
+8. **Integration testing.** Run in a staging environment with production-like configuration.
+9. **Record decision.** Accept, accept with conditions, or reject, with rationale and owner.
+10. **Post-deployment monitoring.** Track advisories, verification errors, latency, and upgrade plans.
 
-Không cần tất cả tiêu chí đều có cùng mức trọng số. Với thư viện nằm trên đường xác minh mật khẩu, nguồn gốc, khả năng bảo trì, hành vi verify, giới hạn tài nguyên và tương thích dữ liệu là các tiêu chí quan trọng. Nếu một tiêu chí bắt buộc không đạt, không nên bù bằng điểm tốt ở tiêu chí ít quan trọng hơn.
+Not all criteria need equal weight. For libraries on the password verification path, provenance, maintainability, verification behavior, resource bounds, and data compatibility are critical criteria. If a mandatory criterion fails, do not offset it with high scores on less important criteria.
 
-## 11. Lập hồ sơ review và quyết định
+## 11. Documenting the Review and Decision
 
-Một bản ghi review nên đủ để người khác hiểu tại sao thư viện được chọn và điều kiện nào cần duy trì.
+A review record should provide enough detail for others to understand why the library was chosen and what conditions must be maintained.
 
-| Trường hồ sơ | Nội dung |
+| Record field | Content |
 |---|---|
-| Library ID | Tên package và namespace chính xác |
-| Version reviewed | Phiên bản được đánh giá |
-| Algorithm/purpose | Thuật toán và chức năng sử dụng |
-| Source/provenance | Repository, registry, chữ ký hoặc provenance |
-| Maintenance status | Maintainer, phiên bản hỗ trợ, advisory đã kiểm tra |
+| Library ID | Exact package name and namespace |
+| Version reviewed | Evaluated version |
+| Algorithm/purpose | Algorithm and intended usage |
+| Source/provenance | Repository, registry, signatures, or provenance |
+| Maintenance status | Maintainers, supported versions, checked advisories |
 | API review | Hash, verify, salt, format, error handling |
-| Compatibility | Định dạng cũ được xác minh và các trường hợp chưa hỗ trợ |
-| Benchmark | Kết quả độ trễ, CPU, bộ nhớ và concurrency |
-| Dependencies | Dependency trực tiếp, bắc cầu và SBOM |
-| Findings | Rủi ro, thiếu sót và biện pháp xử lý |
-| Decision | Accepted, accepted with conditions hoặc rejected |
-| Owner/review date | Người chịu trách nhiệm và ngày review tiếp theo |
+| Compatibility | Verified old formats and unsupported cases |
+| Benchmark | Latency, CPU, memory, and concurrency results |
+| Dependencies | Direct dependencies, transitive dependencies, and SBOM |
+| Findings | Risks, gaps, and remediation measures |
+| Decision | Accepted, accepted with conditions, or rejected |
+| Owner/review date | Responsible owner and next review date |
 
-Ví dụ quyết định:
+Decision example:
 
 ~~~text
 Library: password-hasher-wrapper
@@ -227,35 +227,35 @@ Owner: Identity Platform
 Next review: Next scheduled dependency review
 ~~~
 
-Đây chỉ là mẫu minh họa, không phải kết quả review của một package thật. Không ghi trạng thái “không có lỗ hổng” nếu chưa kiểm tra nguồn advisory, phiên bản và ngày kiểm tra. Ghi rõ giới hạn bằng chứng và các điều kiện còn mở.
+This is an illustrative template, not a review result for a real package. Do not record "no vulnerabilities" without checking advisory sources, versions, and the check date. Explicitly note evidence limitations and open conditions.
 
-## 12. Nâng cấp thư viện an toàn
+## 12. Upgrading a Library Safely
 
-Nâng cấp thư viện password hashing cần phối hợp thay đổi dependency, code, policy và dữ liệu credential.
+Upgrading a password hashing library requires coordinating changes across dependencies, code, policy, and credential data.
 
-Một kế hoạch nâng cấp nên gồm:
+An upgrade plan should include:
 
-**Lập baseline.** Ghi phiên bản thư viện hiện tại, thuật toán, định dạng hash, policy ID, số lượng bản ghi theo phiên bản và các dịch vụ sử dụng. Xác định có bản ghi nào chỉ thư viện cũ mới xác minh được không.
+**Establish a baseline.** Record the current library version, algorithm, hash format, policy ID, record counts per version, and consuming services. Identify whether any records can only be verified by the old library.
 
-**Đánh giá bản mới.** Đọc release notes, advisory, thay đổi API, thay đổi native dependency, giới hạn đầu vào và hành vi định dạng. Không giả định nâng phiên bản patch luôn không ảnh hưởng tới dữ liệu.
+**Evaluate the new release.** Read release notes, advisories, API changes, native dependency updates, input limits, and format behavior. Do not assume a patch version bump never impacts data.
 
-**Kiểm thử tương thích.** Chạy test vector tổng hợp cho tất cả định dạng còn được hỗ trợ. Kiểm tra xác minh mật khẩu đúng/sai, lỗi parse, tham số bị từ chối và hành vi với mật khẩu dài/Unicode.
+**Test compatibility.** Run synthetic test vectors for all supported formats. Check correct/incorrect password verification, parse errors, rejected parameters, and behavior with long/Unicode passwords.
 
-**Triển khai xác minh trước.** Nếu cần, phát hành phiên bản có thể xác minh cả định dạng cũ và mới trước khi bắt đầu tạo hash mới. Giữ đường xác minh cũ trong thời gian chuyển đổi đã được phê duyệt.
+**Deploy verification first.** If necessary, release a version capable of verifying both old and new formats before starting to generate new hashes. Retain the old verification path for the approved transition period.
 
-**Bật tạo hash mới.** Sau khi xác minh tương thích, chuyển đăng ký, đổi và reset mật khẩu sang policy mới. Theo dõi lỗi và hiệu năng trong rollout từng giai đoạn.
+**Enable new hash generation.** After confirming compatibility, switch registration, password change, and password reset to the new policy. Monitor errors and performance during staged rollout.
 
-**Rehash khi đăng nhập.** Sau khi mật khẩu được xác minh thành công, kiểm tra xem bản ghi có cần nâng cấp không. Tạo hash mới từ mật khẩu vừa xác minh, rồi cập nhật có điều kiện để tránh ghi đè thay đổi đồng thời. Không ghi mật khẩu hoặc hash vào log.
+**Rehash on login.** After password verification succeeds, check if the record needs upgrading. Generate a new hash from the verified password, then update conditionally to avoid overwriting concurrent changes. Do not log passwords or hashes.
 
-**Đối chiếu inventory.** Theo dõi số lượng hash theo policy cũ và mới. Chỉ gỡ hỗ trợ định dạng cũ sau khi các bản ghi còn lại đã được xử lý theo kế hoạch, bao gồm tài khoản không hoạt động.
+**Reconcile inventory.** Track hash counts under old and new policies. Only remove support for old formats after remaining records have been handled per plan, including inactive accounts.
 
-**Đóng thay đổi.** Lưu release record, kết quả kiểm thử, benchmark, inventory sau triển khai, các lỗi phát sinh và phê duyệt loại bỏ thư viện cũ.
+**Close the change.** Archive release records, test results, benchmarks, post-deployment inventory, encountered errors, and approval to retire the old library.
 
-Nếu nâng cấp để xử lý lỗ hổng nghiêm trọng, thời gian chuyển đổi cần dựa trên đánh giá rủi ro và mức độ ảnh hưởng. Có thể cần vô hiệu hóa một đường xử lý, giới hạn tính năng hoặc yêu cầu reset mật khẩu với nhóm bị ảnh hưởng. Không chờ rehash tự nhiên hoàn tất nếu lỗ hổng khiến dữ liệu hiện có có nguy cơ cao.
+If upgrading to address a critical vulnerability, the transition timeline must be based on risk assessment and impact severity. It may be necessary to disable a processing path, restrict features, or require password resets for affected cohorts. Do not wait for natural rehash completion if the vulnerability puts existing data at high risk.
 
-## 13. Ví dụ pseudocode dùng abstraction của ứng dụng
+## 13. Pseudocode Example Using Application Abstraction
 
-Ứng dụng nên cô lập thư viện cụ thể sau một abstraction nhỏ để có thể review và thay thế dependency có kiểm soát.
+Applications should isolate the specific library behind a small abstraction so dependencies can be reviewed and replaced in a controlled manner.
 
 ~~~python
 class PasswordService:
@@ -285,50 +285,50 @@ class PasswordService:
         )
 ~~~
 
-Đây là pseudocode. API thực tế phải được kiểm tra theo tài liệu thư viện. Các nguyên tắc cần giữ:
+This is pseudocode. Actual APIs must be verified against library documentation. Principles to preserve:
 
-- Chỉ dùng thư viện và phiên bản đã được phê duyệt.
-- Policy hiện tại được cấu hình tập trung và có phiên bản.
-- Hash được parse bằng API chính thức.
-- Định dạng và tham số phải thuộc tập được hỗ trợ.
-- Tham số được giới hạn trước khi chạy phép xác minh tốn tài nguyên.
-- Mật khẩu không xuất hiện trong log hoặc exception message.
-- Có thể thay thư viện sau khi chạy lại bộ kiểm thử tương thích.
+- Use only approved libraries and versions.
+- Current policy is centrally configured and versioned.
+- Hashes are parsed using official APIs.
+- Formats and parameters must belong to the supported set.
+- Parameters are bounded before running resource-intensive verification.
+- Passwords never appear in logs or exception messages.
+- The library can be swapped after re-running the compatibility test suite.
 
-Không tạo abstraction quá phức tạp hoặc tự cài đặt lại thuật toán bên trong wrapper. Mục đích là thống nhất cách gọi và policy, đồng thời làm rõ điểm phụ thuộc.
+Do not over-engineer the abstraction or re-implement algorithms inside the wrapper. The goal is to standardize invocation and policy while clarifying the dependency boundary.
 
-## 14. Tình huống thực hành: thư viện ngừng duy trì
+## 14. Practical Scenario: Unmaintained Library
 
-Một dịch vụ đang dùng thư viện hash cũ. Repository không có bản phát hành mới trong thời gian dài, maintainer không phản hồi issue bảo mật và một dependency native đã hết hỗ trợ. Dịch vụ vẫn tạo hash bcrypt và xác minh bình thường.
+A service uses an old hashing library. The repository has had no new releases for a long time, maintainers do not respond to security issues, and a native dependency has reached end-of-life. The service still generates bcrypt hashes and verifies normally.
 
-Hãy đánh giá theo các câu hỏi:
+Evaluate using these questions:
 
-1. Phiên bản hiện tại có advisory hoặc lỗi đã biết nào ảnh hưởng tới API được dùng không?
-2. Có thể xác minh nguồn gốc package và dependency native không?
-3. Định dạng hash đang lưu có được thư viện thay thế hỗ trợ không?
-4. Có test vector tổng hợp cho tất cả biến thể và tham số hiện tại không?
-5. Có thể triển khai thư viện mới theo giai đoạn, giữ verify cũ và tạo hash mới không?
-6. Những tài khoản không đăng nhập trong thời gian chuyển đổi sẽ được xử lý thế nào?
-7. Ai phê duyệt thời hạn hỗ trợ tạm thời và rủi ro còn lại?
+1. Does the current version have any advisories or known bugs affecting the APIs in use?
+2. Can package provenance and native dependencies be verified?
+3. Are stored hash formats supported by a replacement library?
+4. Do synthetic test vectors exist for all current variants and parameters?
+5. Can the new library be rolled out in phases, keeping legacy verification while creating new hashes?
+6. How will accounts that do not log in during the transition window be handled?
+7. Who approves the temporary support window and residual risk?
 
-Một kế hoạch hợp lý là chọn thư viện thay thế có nguồn gốc và bảo trì rõ ràng, kiểm tra API và định dạng, tạo bộ fixture tương thích, benchmark trên staging, triển khai khả năng verify trước, sau đó chuyển luồng tạo hash và rehash khi đăng nhập. Theo dõi inventory cho tới khi không còn bản ghi cần thư viện cũ. Nếu có lỗ hổng đang bị khai thác, bổ sung biện pháp khẩn cấp theo đánh giá ảnh hưởng và không xem migration dài hạn là biện pháp xử lý tức thời.
+A sound plan is to select a replacement library with clear provenance and active maintenance, inspect its API and format handling, build compatibility fixtures, benchmark in staging, deploy verification capability first, and then switch hash generation and rehash-on-login. Track inventory until no records require the old library. If an actively exploited vulnerability exists, add emergency mitigations based on impact assessment and do not treat long-term migration as an immediate fix.
 
-## 15. Checklist review thư viện
+## 15. Library Review Checklist
 
-- [ ] Đã xác định package, phiên bản, nhà phát hành và nguồn artifact chính xác.
-- [ ] Đã kiểm tra dependency trực tiếp, dependency bắc cầu và thành phần native.
-- [ ] Thư viện còn được duy trì và phiên bản được hỗ trợ.
-- [ ] Có kênh nhận advisory và quy trình xử lý lỗ hổng.
-- [ ] API hash/verify cấp cao được dùng theo khuyến nghị.
-- [ ] Salt được sinh ngẫu nhiên riêng cho mỗi hash.
-- [ ] Định dạng lưu trữ giữ đủ thuật toán, phiên bản, tham số, salt và digest.
-- [ ] Có giới hạn cho định dạng và tham số không tin cậy.
-- [ ] Hành vi với mật khẩu dài, Unicode và giới hạn byte đã được hiểu.
-- [ ] Có test vector và kiểm thử tương thích cho dữ liệu hiện có.
-- [ ] Đã benchmark CPU, bộ nhớ, độ trễ và concurrency.
-- [ ] Có lockfile, SBOM và bằng chứng nguồn gốc package phù hợp.
-- [ ] Có quyết định review, phát hiện, điều kiện chấp nhận và chủ sở hữu.
-- [ ] Có kế hoạch nâng cấp, rehash và xử lý tài khoản không hoạt động.
-- [ ] Có ngày review tiếp theo và sự kiện kích hoạt review sớm.
+- [ ] Exact package, version, publisher, and artifact source have been identified.
+- [ ] Direct dependencies, transitive dependencies, and native components have been checked.
+- [ ] The library is actively maintained and the version is supported.
+- [ ] An advisory feed and vulnerability response process exist.
+- [ ] High-level hash/verify APIs are used as recommended.
+- [ ] Salts are randomly generated uniquely per hash.
+- [ ] The storage format preserves complete algorithm, version, parameters, salt, and digest.
+- [ ] Limits exist for untrusted formats and parameters.
+- [ ] Behavior with long passwords, Unicode, and byte limits is understood.
+- [ ] Test vectors and compatibility tests exist for existing data.
+- [ ] CPU, memory, latency, and concurrency have been benchmarked.
+- [ ] Lockfile, SBOM, and appropriate package provenance evidence exist.
+- [ ] Review decision, findings, acceptance conditions, and owner are documented.
+- [ ] An upgrade, rehash, and inactive-account handling plan exists.
+- [ ] Next review date and early review triggers are defined.
 
-Review thư viện password hashing là hoạt động liên tục trong vòng đời ứng dụng. Mỗi lần thay phiên bản, dependency, runtime hoặc chính sách hash đều có thể ảnh hưởng đến bảo mật và khả năng xác minh dữ liệu cũ. Khi quyết định dựa trên nguồn gốc, bảo trì, API, tương thích, benchmark và bằng chứng kiểm thử, tổ chức có thể giữ thư viện đáng tin cậy và nâng cấp mà không làm gián đoạn tài khoản hiện hữu.
+Password hashing library review is a continuous activity across the application lifecycle. Any change in version, dependency, runtime, or hashing policy can affect security and the ability to verify legacy data. When decisions rely on provenance, maintenance, APIs, compatibility, benchmarks, and test evidence, organizations can keep reliable libraries and upgrade without disrupting existing accounts.

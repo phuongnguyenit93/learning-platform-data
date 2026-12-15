@@ -1,261 +1,261 @@
-# Session recording break-glass
+# Break-glass session recording
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong PAM (Privileged Access Management), break-glass là cơ chế cấp quyền đặc biệt để khôi phục hệ thống khi đường truy cập quản trị thông thường không đáp ứng được tình huống khẩn cấp. Session recording là khả năng ghi lại hoạt động diễn ra trong phiên sử dụng quyền đó. Hai cơ chế phải được thiết kế cùng nhau: người trực sự cố cần truy cập đúng lúc, còn tổ chức cần biết ai đã làm gì, trên tài sản nào và vì sao.
+In PAM (Privileged Access Management), break-glass is a mechanism granting extraordinary privileges to recover systems when normal administrative access paths cannot handle an emergency. Session recording is the capability to capture activity occurring during sessions using those privileges. Both mechanisms must be designed together: responders need timely access, while the organization needs to know who did what, on which assets, and why.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định phạm vi dữ liệu cần ghi cho một phiên break-glass và giới hạn của từng loại bằng chứng.
-- Thiết kế luồng ghi nhận phiên, từ khi kích hoạt quyền đến khi niêm phong bằng chứng.
-- Quy định cách xử lý khi recorder, kho lưu hoặc hệ thống danh tính gặp sự cố.
-- Áp dụng least privilege, JIT/JEA, phân tách nhiệm vụ và kiểm soát truy cập đối với bản ghi.
-- Đánh giá một thiết kế recording bằng các tình huống kiểm thử có tiêu chí chấp nhận rõ ràng.
+- Define the scope of data to record for a break-glass session and the limits of each evidence type.
+- Design the session recording flow from privilege activation through evidence sealing.
+- Specify handling when the recorder, storage repository, or identity system suffers an outage.
+- Apply least privilege, JIT/JEA, separation of duties, and access controls to recordings.
+- Evaluate a recording design using test scenarios with clear acceptance criteria.
 
-Bài học tập trung vào phiên truy cập khẩn cấp đối với tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Session recording không thay thế việc kiểm kê quyền, quản lý credential trong vault, luân chuyển bí mật hoặc giám sát bảo mật; nó bổ sung bằng chứng cho các kiểm soát đó.
+This lesson focuses on emergency access sessions for administrative accounts, service accounts, and sensitive infrastructure. Session recording does not replace privilege inventories, vault credential management, secret rotation, or security monitoring; it provides complementary evidence for those controls.
 
-## 1. Vì sao phiên break-glass cần được ghi nhận riêng?
+## 1. Why do break-glass sessions need dedicated recording?
 
-Giả sử một cơ sở dữ liệu gặp lỗi sau thay đổi cấu hình. SSO dùng cho truy cập quản trị cũng đang gián đoạn. Kỹ sư trực cần dùng một tài khoản khẩn cấp để sửa cấu hình và đưa dịch vụ hoạt động trở lại.
+Suppose a database fails after a configuration change. SSO for administrative access is also disrupted. The on-call engineer must use an emergency account to fix the configuration and restore service.
 
-Sau sự cố, câu hỏi không chỉ là “dịch vụ đã lên chưa”, mà còn gồm:
+After the incident, the question is not just “is the service back up?”, but also:
 
-- Ai thực sự nhận và sử dụng quyền khẩn cấp?
-- Quyền được mở trong khoảng thời gian nào và giới hạn trên những tài sản nào?
-- Người thao tác đã xem, thay đổi, sao chép hay xóa dữ liệu gì trong phạm vi quan sát được?
-- Hành động nào có liên quan đến việc phục hồi, và hành động nào cần giải trình thêm?
-- Khi phiên kết thúc, quyền còn tồn tại hay credential đã được thay thế và kiểm tra lại?
+- Who actually received and used emergency privileges?
+- During which timeframe were privileges open and to which assets were they restricted?
+- What data did the operator view, modify, copy, or delete within observable scope?
+- Which actions related to recovery, and which need further explanation?
+- Once the session ended, do privileges still persist or were credentials replaced and re-verified?
 
-Log đăng nhập chỉ chứng minh có một lần xác thực. Log vault chỉ cho biết một credential được cấp hoặc được sử dụng qua một luồng nhất định. Một video màn hình chỉ thể hiện những gì recorder nhìn thấy. Để trả lời đủ các câu hỏi trên, cần liên kết nhiều nguồn bằng chứng bằng cùng một mã sự cố và mã phiên.
+Sign-in logs only prove an authentication occurred. Vault logs only show a credential was issued or used through a given flow. A screen video only shows what the recorder saw. Answering all the questions above requires linking multiple evidence sources using the same incident ID and session ID.
 
-Đặc điểm quan trọng của recording break-glass là đường truy cập này có thể được dùng khi một phần hạ tầng giám sát đã hỏng. Do đó, recording phải có phương án suy giảm được chuẩn bị trước, thay vì chỉ hoạt động trong điều kiện bình thường.
+A crucial trait of break-glass recording is that this access path may be used when part of the monitoring infrastructure is already broken. Consequently, recording must have pre-planned degraded-mode options rather than operating only under normal conditions.
 
-## 2. Session recording bao gồm những lớp nào?
+## 2. Which layers does session recording cover?
 
-Không có một loại bản ghi duy nhất phản ánh đầy đủ mọi thao tác quản trị. Cần lựa chọn lớp ghi nhận phù hợp với giao thức và loại hoạt động.
+No single recording type reflects every administrative action completely. Select recording layers suited to the protocol and activity type.
 
-| Lớp bằng chứng | Nội dung có thể cung cấp | Giới hạn cần hiểu |
+| Evidence layer | Content it can provide | Limitations to understand |
 |---|---|---|
-| Sự kiện điều phối PAM | Người yêu cầu, lý do, người phê duyệt hoặc người làm chứng, tài sản, thời hạn, kết quả cấp quyền | Không mô tả đầy đủ hoạt động bên trong phiên |
-| Bản ghi terminal | Đầu vào/đầu ra mà cơ chế ghi terminal quan sát được, thời gian tương đối, thao tác trong shell | Không tự bao phủ mọi tiến trình nền, kết nối phụ, truyền file hoặc hoạt động trên host khác |
-| Bản ghi giao diện đồ họa | Diễn biến màn hình của phiên quản trị từ xa | Có thể chứa dữ liệu nhạy cảm; thao tác qua API hoặc kênh ngoài màn hình không được chứng minh đầy đủ |
-| Sự kiện tiến trình và audit trên đích | Tiến trình, thay đổi cấu hình, truy cập tài nguyên theo khả năng audit được bật | Có thể bị gián đoạn hoặc bị tác động bởi người có quyền cao trên đích |
-| Audit ứng dụng/API | Lệnh quản trị, yêu cầu API, đối tượng bị thay đổi, kết quả thực thi | Tùy khả năng của ứng dụng; không nên mặc định mọi API đều được ghi đủ tham số và kết quả |
-| Dữ liệu mạng và kết nối | Nguồn, đích, thời lượng, đường đi hoặc chuyển tiếp liên quan | Metadata kết nối không giải thích đầy đủ ý nghĩa nghiệp vụ của thao tác |
+| PAM orchestration events | Requester, reason, approver or witness, asset, duration, grant outcome | Does not fully describe activity inside the session |
+| Terminal recording | Input/output observed by terminal recorder, relative timing, shell interactions | Does not automatically cover background processes, secondary connections, file transfers, or activity on other hosts |
+| Graphical UI recording | On-screen progression of a remote admin session | May contain sensitive data; actions via API or off-screen channels are not fully captured |
+| Target process & audit events | Processes, config changes, resource access per enabled audit settings | May be disrupted or tampered with by highly privileged actors on the target |
+| Application/API audit | Admin commands, API calls, modified objects, execution results | Depends on application capability; do not assume every API logs full parameters and results |
+| Network & connection telemetry | Source, destination, duration, routing, or related forwarding | Connection metadata does not fully explain business intent of actions |
 
-Ví dụ, một người mở SSH qua gateway rồi dùng một đường hầm để kết nối sang máy thứ hai. Video hoặc terminal của phiên đầu có thể ghi được thao tác tạo đường hầm, nhưng chưa chắc ghi được hoạt động thực hiện trong kênh thứ hai. Nếu chính sách không cho phép kênh đó, phải hạn chế khả năng tạo kênh; không chỉ kỳ vọng recorder sẽ nhìn thấy nó.
+For example, someone opens SSH via a gateway and creates a tunnel to connect to a second host. Terminal or video recording of the first session may capture creating the tunnel, yet not necessarily capture actions taken over the second channel. If policy forbids such channels, restrict tunnel creation rather than merely expecting the recorder to see it.
 
-Với tài khoản dịch vụ, hoạt động break-glass đôi khi là đổi cấu hình, cấp quyền tạm hoặc thay credential thông qua API. Khi không có màn hình tương tác, cần dùng audit API, danh tính workload, log tác vụ và thay đổi trạng thái làm bằng chứng tương ứng. Không tạo một “video tượng trưng” rồi coi đó là bản ghi đầy đủ.
+For service accounts, break-glass activity is sometimes config updates, temporary grants, or credential changes via API. Without an interactive screen, use API audits, workload identities, job logs, and state changes as corresponding evidence. Do not create a “token video” and call it a complete recording.
 
-### Ba thuộc tính cần tách biệt
+### Three properties to keep distinct
 
-- **Gắn với danh tính:** liên kết phiên với một cá nhân hoặc workload đã được xác minh, dù tài khoản đích là tài khoản dùng chung.
-- **Tính toàn vẹn:** phát hiện được bản ghi bị thay đổi, thiếu đoạn hoặc thay thế sau khi thu thập.
-- **Tính đầy đủ trong phạm vi:** biết recorder quan sát được kênh nào, khoảng thời gian nào và có khoảng trống nào.
+- **Identity binding:** linking the session to a verified individual or workload, even when the target account is shared.
+- **Integrity:** detecting tampering, missing segments, or post-collection substitution of the recording.
+- **Completeness within scope:** knowing which channels and time ranges the recorder observed, and any gaps.
 
-Một bản ghi có chữ ký hợp lệ vẫn có thể bị thiếu đoạn ngay từ nguồn. Một video xem được từ đầu đến cuối vẫn có thể không gắn chắc chắn với người thực hiện. Không dùng một thuộc tính để suy ra hai thuộc tính còn lại.
+A recording with a valid signature could still have dropped segments at capture time. A video playable start to finish might still lack solid attribution to an individual operator. Do not infer two properties from the presence of the third.
 
-## 3. Kiến trúc tham chiếu cho recording break-glass
+## 3. Reference architecture for break-glass recording
 
-Kiến trúc nên có đường truy cập quản trị được kiểm soát, bộ thu thập bằng chứng và nơi lưu tách khỏi quyền quản trị của tài sản đích. Với hệ thống trọng yếu, cần đánh giá recorder và kho bằng chứng có phụ thuộc vào chính hệ thống đang cần khôi phục hay không.
+The architecture should include controlled admin access paths, evidence collectors, and storage separated from target asset administrative rights. For critical systems, assess whether the recorder and evidence store depend on the very system needing recovery.
 
 ```mermaid
 flowchart LR
-    O[Người trực sự cố] --> G[Gateway PAM và cấp quyền tạm]
-    I[Điều phối sự cố] --> G
-    G --> T[Tài sản đích]
-    G --> R[Recorder phiên]
-    T --> A[Audit trên đích hoặc ứng dụng]
-    R --> B[Bộ đệm mã hóa có giới hạn]
-    B --> E[Kho bằng chứng tách quyền]
+    O[On-call responder] --> G[PAM gateway and temporary grant]
+    I[Incident coordination] --> G
+    G --> T[Target asset]
+    G --> R[Session recorder]
+    T --> A[Target or application audit]
+    R --> B[Bounded encrypted buffer]
+    B --> E[Privilege-separated evidence store]
     A --> E
-    G --> M[Metadata phiên và sự kiện cấp quyền]
+    G --> M[Session metadata and grant events]
     M --> E
-    E --> V[Luồng xem lại và xuất bằng chứng]
+    E --> V[Review and evidence export flow]
 ```
 
-Sơ đồ biểu diễn trách nhiệm, không yêu cầu mọi thành phần phải là một sản phẩm riêng. Khi triển khai, cần xác nhận khả năng thực tế của gateway, recorder và từng loại kết nối.
+This diagram illustrates responsibilities; it does not mandate every box be a separate product. In deployment, verify actual capabilities of the gateway, recorder, and each connection type.
 
-### Đường điều khiển và đường bằng chứng
+### Control plane vs. evidence plane
 
-Đường điều khiển quyết định ai được truy cập, được làm gì, trong bao lâu. Đường bằng chứng thu thập và lưu dấu vết. Hai đường có thể phối hợp nhưng không nên cùng mất khả năng hoạt động chỉ vì một phụ thuộc dễ hỏng mà chưa có phương án dự phòng.
+The control plane decides who accesses what and for how long. The evidence plane collects and retains traces. Both coordinate, yet they should not both fail simultaneously due to one fragile dependency without a contingency plan.
 
-Ví dụ, kho evidence dùng cùng tài khoản quản trị và cùng miền xác thực với hệ thống bị sự cố sẽ tạo rủi ro kép: người đang khắc phục có thể sửa bằng chứng, hoặc sự cố xác thực làm cả truy cập lẫn xem lại bằng chứng cùng ngừng hoạt động.
+For instance, an evidence store sharing the same admin accounts and authentication domain as the failing system creates dual risk: the responder fixing the outage could alter evidence, or an auth outage takes down both access and evidence review.
 
-Các nguyên tắc thiết kế:
+Design principles:
 
-1. Recorder ghi về nơi mà tài khoản quản trị trên đích không có quyền sửa hoặc xóa.
-2. Tài khoản vận hành recorder có quyền tối thiểu; quản trị recorder và duyệt nội dung bản ghi là hai quyền khác nhau.
-3. Dùng mã phiên xuyên suốt giữa yêu cầu, lần cấp quyền, kết nối đích, bản ghi và sự kiện thu hồi.
-4. Nếu hỗ trợ lưu tạm, bộ đệm phải được mã hóa, có giới hạn dung lượng/thời gian và có cảnh báo khi gần đầy.
-5. Có đồng hồ đáng tin cậy, ghi nhận sai lệch thời gian và dùng số thứ tự sự kiện hoặc đoạn ghi để hỗ trợ ghép lại dòng thời gian.
-6. Chính sách khẩn cấp phải xác định trước điều kiện cho phép tiếp tục khi recording suy giảm.
+1. Recorders write to a destination that target admin accounts cannot edit or delete.
+2. Recorder operations accounts hold least privilege; administering the recorder and reviewing recording content are separate permissions.
+3. Use a consistent session ID across request, grant, target connection, recording, and revocation events.
+4. If local buffering is supported, buffers must be encrypted, capacity/time bounded, and alert when nearing full.
+5. Maintain reliable clocks, log time skew, and use event or segment sequence numbers to reconstruct timelines.
+6. Emergency policy must pre-define conditions allowing continuation when recording is degraded.
 
-## 4. Vòng đời một phiên break-glass được ghi nhận
+## 4. Lifecycle of a recorded break-glass session
 
-### 4.1. Trước khi mở phiên
+### 4.1. Before opening the session
 
-Yêu cầu break-glass cần có mã sự cố, người nhận quyền, tài sản đích, mục tiêu khôi phục, thời hạn và phạm vi thao tác. Lý do như “cần quyền admin” không đủ để đánh giá tính tương xứng. Lý do cụ thể hơn là “khôi phục cấu hình kết nối cho cụm dữ liệu A trong sự cố INC-DEMO-042”.
+Break-glass requests need an incident ID, recipient, target asset, recovery goal, duration, and action scope. Reasons like “need admin rights” are insufficient to evaluate proportionality. A more specific reason is “restore connection config for data cluster A in incident INC-DEMO-042.”
 
-PAM phải biết danh tính cá nhân ở phía trước, kể cả khi kết nối đến đích bằng tài khoản khẩn cấp dùng chung. Nếu đường xác thực thường dùng đang hỏng, danh tính và điều kiện mở đường dự phòng phải được xác minh bằng cơ chế đã được tổ chức chuẩn bị, kiểm thử và phê chuẩn từ trước. Việc có video không làm một lần cấp quyền không xác định được người sử dụng trở nên chấp nhận được.
+PAM must know the individual identity upfront, even when connecting to targets via shared emergency accounts. If the normal auth path is down, identity and backup activation conditions must be verified via mechanisms pre-built, tested, and approved by the organization. Having video does not make unattributed privilege grants acceptable.
 
-Trước khi cấp quyền, hệ thống hoặc người điều phối kiểm tra:
+Before granting access, the system or coordinator checks:
 
-- Recorder có nhận được dữ liệu của đúng giao thức không?
-- Kho lưu hoặc bộ đệm có đủ khả năng tiếp nhận phiên dự kiến không?
-- Chính sách ghi nhận hiện tại là đầy đủ hay suy giảm?
-- Người thao tác có được thông báo về việc recording và phạm vi dữ liệu có thể bị thu thập không?
-- Ai nhận cảnh báo, ai theo dõi phiên và ai duyệt lại sau sự cố?
+- Can the recorder ingest data for the exact protocol?
+- Do storage or buffers have capacity for the expected session?
+- Is current recording policy full or degraded?
+- Was the operator notified about recording and what data might be captured?
+- Who receives alerts, who monitors the session, and who reviews post-incident?
 
-### 4.2. Khi mở phiên
+### 4.2. Upon opening the session
 
-Tạo `session_id` duy nhất cho lần kết nối. Một sự cố có thể có nhiều phiên; một lần cấp quyền có thể cho phép nhiều kết nối trong phạm vi chính sách. Không dùng duy nhất mã sự cố để gom tất cả hoạt động rồi mất khả năng phân biệt từng phiên.
+Generate a unique `session_id` per connection. One incident may have multiple sessions; one grant may permit multiple connections within policy scope. Never group all activity solely under an incident ID and lose per-session distinction.
 
-Sự kiện bắt đầu cần liên kết được:
+Start events must link:
 
-- Danh tính yêu cầu và danh tính đã được xác minh.
-- Tài khoản đích, tài sản đích và tuyến kết nối.
-- Mã cấp quyền, thời điểm bắt đầu, thời điểm hết hạn và vai trò/quyền được cấp.
-- Mã sự cố, phê duyệt hoặc căn cứ kích hoạt quy trình khẩn cấp.
-- Trạng thái recorder và nơi dự kiến lưu bằng chứng.
+- Requesting identity and verified identity.
+- Target account, target asset, and connection route.
+- Grant ID, start time, expiry time, and granted roles/privileges.
+- Incident ID, approval, or emergency activation basis.
+- Recorder status and intended evidence storage destination.
 
-Nếu hỗ trợ credential injection, gateway có thể sử dụng credential từ vault mà không hiển thị bí mật cho người thao tác. Đây là cách giảm khả năng lộ bí mật, nhưng không bảo đảm bí mật sẽ không xuất hiện ở nơi khác, chẳng hạn trong file cấu hình hoặc đầu ra lệnh.
+If credential injection is supported, the gateway can use vault credentials without showing secrets to the operator. This lowers secret exposure risk, though it does not guarantee secrets will not appear elsewhere, such as in config files or command output.
 
-### 4.3. Trong phiên
+### 4.3. During the session
 
-Recording phải phản ánh hoạt động theo phạm vi đã công bố. Cùng lúc, giám sát cần theo dõi trạng thái recorder: mất kết nối tới recorder, dừng ghi, thiếu đoạn, lỗi ghi hoặc bộ đệm tăng bất thường.
+Recording must reflect activity within declared scope. Simultaneously, monitoring tracks recorder health: lost recorder connection, capture halt, dropped segments, write errors, or abnormal buffer growth.
 
-Người quan sát trực tiếp cần thấy được sự khác biệt giữa “phiên vẫn chạy” và “phiên vẫn được ghi đủ”. Một chỉ báo màu xanh của kết nối không chứng minh kho bằng chứng đang nhận dữ liệu.
+Live observers must distinguish “session running” from “session fully recorded.” A green connection indicator does not prove the evidence store is receiving data.
 
-Các thao tác vượt phạm vi như mở kênh chuyển tiếp chưa được duyệt, mở thêm đích hoặc nâng quyền cao hơn cần bị chặn hoặc tạo cảnh báo theo thiết kế. Recording cung cấp bằng chứng; JEA và giới hạn tuyến truy cập mới là những kiểm soát giảm khả năng thực hiện hành động vượt quyền.
+Out-of-scope actions like opening unapproved port forwards, pivoting to extra targets, or escalating privileges should be blocked or alerted by design. Recording provides evidence; JEA and route restrictions actually reduce the ability to perform unauthorized actions.
 
-### 4.4. Khi đóng phiên
+### 4.4. Upon closing the session
 
-Đóng cửa sổ terminal không phải luôn là kết thúc quyền khẩn cấp. Cần kiểm tra kết nối còn sống, tiến trình hoặc tác vụ dài hạn do phiên tạo ra, token tạm và quyền đã được cấp.
+Closing a terminal window does not always end emergency privileges. Check live connections, long-running processes or jobs spawned by the session, temporary tokens, and granted permissions.
 
-Sau khi người thao tác hoàn tất:
+After the operator finishes:
 
-1. Ghi sự kiện kết thúc cùng lý do: hoàn tất, hết hạn, bị ngắt hoặc lỗi kết nối.
-2. Thu hồi quyền tạm và chặn phiên mới vượt quá thời hạn.
-3. Kết thúc các phiên còn hoạt động theo chính sách, có phối hợp để tránh làm hỏng bước phục hồi đang chạy.
-4. Luân chuyển credential hoặc thu hồi token/chứng thư theo loại tài khoản và chính sách; kiểm tra phụ thuộc trước khi đổi bí mật của tài khoản dịch vụ.
-5. Xác nhận quá trình ghi đã kết thúc và các đoạn đã được chuyển đủ đến nơi lưu, hoặc đánh dấu chính xác phần còn thiếu.
-6. Gắn bản ghi với ticket, thay đổi cấu hình và báo cáo thao tác sau sự cố.
+1. Log the end event with reason: completed, expired, terminated, or connection error.
+2. Revoke temporary privileges and block new sessions past expiry.
+3. Terminate active sessions per policy, coordinating to avoid breaking in-flight recovery steps.
+4. Rotate credentials or revoke tokens/certificates per account type and policy; verify dependencies before changing service account secrets.
+5. Confirm recording stopped and all segments transferred completely, or flag exact missing parts.
+6. Attach the recording to the ticket, configuration change, and post-incident operations report.
 
-Nếu việc đổi credential chưa hoàn tất, báo cáo phải thể hiện trạng thái còn mở. Không ghi “đã đóng break-glass” chỉ vì video đã kết thúc.
+If credential rotation is incomplete, the report must show open status. Do not write “break-glass closed” merely because the video stopped.
 
-### 4.5. Sau khi phiên kết thúc
+### 4.5. After the session ends
 
-Người duyệt độc lập kiểm tra các mốc cần thiết thay vì mặc định người thao tác tự xác nhận toàn bộ phiên là đủ. Nội dung duyệt gồm tính hợp lý của việc kích hoạt, phạm vi quyền, các thay đổi thực tế, khoảng trống bằng chứng và việc thu hồi quyền.
+An independent reviewer verifies required milestones rather than assuming the operator's self-attestation suffices. Review covers activation justification, privilege scope, actual changes, evidence gaps, and privilege revocation.
 
-Kết quả có thể là chấp nhận, cần giải trình thêm, cần xử lý sai lệch hoặc chuyển điều tra. Một phiên khẩn cấp hợp lệ vẫn có thể để lại thiếu sót vận hành cần sửa mà không mặc định đó là hành vi gian lận.
+Outcomes may be accepted, require further explanation, require deviation handling, or trigger investigation. A valid emergency session may still leave operational flaws needing fixes without presuming malice.
 
-## 5. Xử lý khi recording không hoạt động
+## 5. Handling recording failures
 
-“Luôn chặn nếu không ghi được” và “khẩn cấp thì bỏ recording” đều quá đơn giản. Một quyết định phù hợp phải dựa trên mức độ ảnh hưởng của việc trì hoãn truy cập, độ nhạy của tài sản và khả năng thay thế bằng chứng.
+“Always block if recording fails” and “drop recording in emergencies” are both overly simplistic. Proper decisions weigh access delay impact, asset sensitivity, and alternative evidence options.
 
-### Ma trận quyết định minh họa
+### Illustrative decision matrix
 
-| Tình trạng | Hành vi dự kiến | Bằng chứng hoặc kiểm soát bổ sung |
+| Condition | Expected behavior | Additional evidence or controls |
 |---|---|---|
-| Recorder và kho evidence hoạt động | Mở phiên qua tuyến được ghi nhận | Theo dõi sức khỏe recorder và audit đích |
-| Kho evidence tạm không truy cập được, bộ đệm mã hóa còn khả dụng | Có thể tiếp tục theo ngưỡng chính sách | Ghi trạng thái chưa đồng bộ, cảnh báo, chuyển tiếp sau khôi phục |
-| Một recorder hỏng, tuyến dự phòng đã kiểm thử còn hoạt động | Chuyển sang tuyến dự phòng | Liên kết lần chuyển tuyến và các mã phiên tương ứng |
-| Không có recording, yêu cầu không đủ điều kiện khẩn cấp | Hoãn hoặc từ chối cấp quyền | Ghi quyết định và khôi phục tuyến kiểm soát trước |
-| Không có recording, trì hoãn gây ảnh hưởng nghiêm trọng và quy trình khẩn cấp cho phép ngoại lệ | Mở phiên suy giảm theo thẩm quyền đã quy định | Giới hạn quyền/thời gian/đích, người làm chứng nếu khả thi, audit thay thế, duyệt sau sự cố |
-| Recording hỏng giữa phiên | Phân loại hoạt động đang chạy trước khi quyết định tiếp tục hoặc kết thúc | Đánh dấu điểm mất ghi, thông báo điều phối và áp dụng phương án suy giảm |
+| Recorder and evidence store healthy | Open session via recorded route | Monitor recorder health and target auditing |
+| Evidence store temporarily unreachable; encrypted buffer available | May continue within policy thresholds | Log unsynced state, alert, forward upon recovery |
+| One recorder fails; tested backup route operational | Fail over to backup route | Link route switch and corresponding session IDs |
+| No recording; request lacks emergency qualification | Delay or deny access | Log decision and restore control path first |
+| No recording; delay causes severe impact and policy permits exception | Open degraded session per defined authority | Restrict privileges/time/targets, witness if feasible, alternate audit, post-incident review |
+| Recording breaks mid-session | Triage in-flight actions before deciding to continue or stop | Mark loss timestamp, notify coordination, apply degraded plan |
 
-Đây là khung minh họa, không phải chính sách chung cho mọi hệ thống. Tổ chức phải quyết định trước ai có thẩm quyền cho ngoại lệ, bằng chứng tối thiểu là gì và thời hạn xử lý phần thiếu ra sao.
+This is an illustrative framework, not universal policy. Organizations must decide beforehand who can grant exceptions, what minimum evidence is required, and timelines to resolve missing data.
 
-### Không ngắt mù một thao tác đang phục hồi
+### Do not blindly cut an in-progress recovery action
 
-Nếu recorder ngừng khi kỹ sư đang thực hiện một bước phục hồi có tính trạng thái, việc cắt phiên ngay có thể để lại thao tác dang dở. Cần quy định cơ chế xử lý theo loại thao tác: hoàn tất bước an toàn hiện tại rồi dừng, chuyển giám sát sang tuyến khác hoặc kết thúc ngay nếu rủi ro yêu cầu.
+If the recorder stops while an engineer executes a stateful recovery step, killing the session instantly could leave partial state. Define handling by operation type: finish the current safe step and stop, shift monitoring to an alternate route, or terminate immediately if risk demands.
 
-Người điều phối phải ghi thời điểm, lý do, người quyết định và giới hạn tiếp theo. Không để người thao tác tự âm thầm tắt recorder rồi tiếp tục với đầy đủ đặc quyền.
+Coordinators must log timestamp, reason, decision-maker, and continuing limits. Never let operators silently turn off the recorder and continue with full privileges.
 
-### Đừng biến “thiếu video” thành “không còn bằng chứng”
+### Do not turn “no video” into “no evidence”
 
-Trong chế độ suy giảm, vẫn có thể thu thập:
+In degraded mode, still collect:
 
-- Sự kiện mở quyền và xác nhận danh tính qua đường dự phòng.
-- Audit đích hoặc ứng dụng gửi ra hệ thống độc lập, nếu còn hoạt động.
-- Nhật ký thời gian và quyết định của người điều phối hoặc người làm chứng.
-- Bản thay đổi cấu hình, kết quả kiểm tra dịch vụ và các mốc khôi phục.
-- Thời điểm chính xác từng nguồn bằng chứng mất và có lại.
+- Privilege-open events and identity verification via backup path.
+- Target or application audits shipped to an independent system, if operational.
+- Timestamped logs and decisions from the coordinator or witness.
+- Config diffs, service check results, and recovery milestones.
+- Exact timestamps when each evidence source failed and recovered.
 
-Các nguồn này chỉ bổ sung cho khoảng trống, không được trình bày là tương đương hoàn toàn với recording đã mất. Không có cách “dựng lại video” một cách đáng tin cậy từ vài dòng log rồi gọi đó là bản ghi gốc.
+These supplement the gap; they must not be presented as full equivalents to lost recording. There is no reliable way to “reconstruct video” from a few log lines and call it the original recording.
 
-## 6. Tính toàn vẹn và chuỗi lưu giữ bằng chứng
+## 6. Evidence integrity and chain of custody
 
-### 6.1. Hash có ích nhưng không đủ
+### 6.1. Hashes help but are insufficient
 
-Giá trị băm giúp kiểm tra dữ liệu có thay đổi so với thời điểm tính băm hay không. Nếu người có quyền sửa file cũng có thể thay luôn giá trị băm tham chiếu, một checksum đặt cạnh video chưa tạo ra bằng chứng chống sửa đổi đáng tin cậy.
+Hash values verify whether data changed since hashing. If someone with edit access can also replace the reference hash, a checksum sitting beside a video fails to create reliable tamper-evident proof.
 
-Thiết kế mạnh hơn có thể kết hợp:
+Stronger designs combine:
 
-- Chia bản ghi thành các đoạn có số thứ tự, thời gian, kích thước và giá trị băm.
-- Lập manifest liên kết các đoạn với mã phiên và trạng thái đầy đủ/thiếu.
-- Xác thực manifest bằng chữ ký hoặc cơ chế xác thực tương đương, với khóa được quản lý tách khỏi quyền thao tác trên đích.
-- Lưu trong kho có chính sách hạn chế sửa/xóa, retention lock hoặc cơ chế bất biến phù hợp với nền tảng.
-- Ghi audit riêng cho mọi lần xem, xuất, thay retention hoặc thao tác quản trị kho evidence.
+- Splitting recordings into segments with sequence numbers, timestamps, sizes, and hashes.
+- Creating a manifest linking segments to the session ID and completeness/gap state.
+- Authenticating the manifest via signature or equivalent, with keys managed separately from target operations.
+- Storing in repositories with restricted edit/delete policies, retention locks, or platform immutability.
+- Auditing every view, export, retention change, or evidence-store admin action separately.
 
-Chữ ký xác thực nội dung được ký theo độ tin cậy của khóa và quy trình ký; nó không tự chứng minh người ghi đã quan sát toàn bộ hoạt động. Cơ chế lưu bất biến cũng cần được cấu hình và kiểm thử đúng phạm vi, không chỉ dựa vào tên tính năng của sản phẩm.
+Signatures authenticate signed content based on key and signing trustworthiness; they do not prove the recorder observed all activity. Immutability features must also be configured and tested accurately, not trusted by product feature names alone.
 
-### 6.2. Chuỗi lưu giữ cần theo dõi những gì?
+### 6.2. What must chain of custody track?
 
-Chuỗi lưu giữ bằng chứng mô tả nguồn gốc, quá trình chuyển giao và các lần truy cập có liên quan. Với một phiên break-glass, tối thiểu cần biết recorder nào tạo dữ liệu, phiên nào sinh ra nó, dữ liệu đã đi qua đâu và ai được phép xuất bản sao.
+Chain of custody describes provenance, transfers, and relevant accesses. For a break-glass session, know at minimum which recorder generated data, which session spawned it, where data traveled, and who was authorized to export copies.
 
-Khi xuất bằng chứng để điều tra, nên giữ bản gốc có kiểm soát và ghi lại:
+When exporting evidence for investigations, retain controlled originals and log:
 
-- Người yêu cầu, người chấp thuận và mục đích xuất.
-- Phạm vi thời gian, tài sản và tập dữ liệu được xuất.
-- Manifest, phiên bản công cụ cần để đọc, thông tin kiểm tra toàn vẹn và các khoảng trống đã biết.
-- Người nhận, nơi lưu bản sao và điều kiện bảo vệ tương ứng.
-- Các biến đổi đã thực hiện, chẳng hạn che thông tin trên một bản sao phục vụ xem xét.
+- Requester, approver, and export purpose.
+- Time range, assets, and exported dataset.
+- Manifest, tool versions needed to read, integrity checks, and known gaps.
+- Recipient, copy storage location, and corresponding protections.
+- Applied transformations, such as redacting sensitive data on a review copy.
 
-Không ghi đè bản gốc bằng bản đã che dữ liệu rồi vẫn dùng cùng dấu kiểm toàn vẹn. Bản đã biến đổi cần định danh riêng và liên kết rõ với nguồn.
+Never overwrite the original with a redacted copy while keeping the same integrity seal. Transformed copies need distinct IDs linked cleanly to the source.
 
-### 6.3. Thời gian không phải lúc nào cũng hoàn hảo
+### 6.3. Time is not always perfect
 
-Một dòng thời gian đáng tin cậy cần ghi múi giờ hoặc dùng timestamp có offset rõ ràng, tình trạng đồng bộ và sai lệch đã biết. Đồng thời giữ số thứ tự sự kiện để hỗ trợ xác định thứ tự khi đồng hồ không hoàn toàn khớp.
+A reliable timeline needs timezones or explicit offsets, sync status, and known clock skew. Also keep event sequence numbers to clarify ordering when clocks disagree.
 
-Ví dụ, recorder ghi lúc `09:12:05Z`, còn máy đích ghi `09:11:58Z`. Không kết luận ngay lệnh trên đích xảy ra trước khi mở phiên. Cần đối chiếu sai lệch đồng hồ, thời gian nhận log và quan hệ giữa các mã phiên. Nếu không thể xác định thứ tự chính xác, báo cáo phải nêu mức độ không chắc chắn đó.
+For example, the recorder logs `09:12:05Z`, while the target logs `09:11:58Z`. Do not immediately conclude the target command ran before the session opened. Check clock skew, ingestion times, and session ID links. If exact ordering cannot be proven, state that uncertainty in reports.
 
-## 7. Bảo vệ bí mật và dữ liệu cá nhân trong bản ghi
+## 7. Protecting secrets and personal data in recordings
 
-Session recording có thể trở thành một kho dữ liệu nhạy cảm mới. Một video quản trị cơ sở dữ liệu có thể chứa thông tin khách hàng; terminal có thể hiển thị token, khóa hoặc cấu hình kết nối. Vì vậy, bảo vệ recorder phải được coi là một phần của quản trị đặc quyền.
+Session recordings can become a new sensitive data store. A database admin video may show customer data; terminals can display tokens, keys, or connection strings. Therefore, protecting the recorder must be part of privileged governance.
 
-### 7.1. Giảm dữ liệu nhạy cảm ngay tại nguồn
+### 7.1. Minimize sensitive data at the source
 
-Ưu tiên quy trình sử dụng vault, credential injection và thao tác khôi phục có phạm vi nhỏ. Hạn chế lệnh hiển thị toàn bộ biến môi trường, nội dung file chứa bí mật hoặc dữ liệu sản xuất khi không cần cho mục tiêu khôi phục.
+Prefer vault workflows, credential injection, and narrowly scoped recovery tasks. Restrict commands that dump all environment variables, secret files, or production data unless required for recovery.
 
-Một ô nhập mật khẩu hiển thị dấu `*` không chứng minh mọi lớp recording đều không thu thập mật khẩu. Một số cơ chế ghi đầu vào có thể quan sát dữ liệu trước khi ứng dụng che nó. Cần kiểm thử với bí mật giả để xác định recorder thực sự lưu gì.
+A password prompt showing `*` does not prove every recording layer missed the password. Some input loggers capture keystrokes before the application masks them. Test with synthetic secrets to see what the recorder actually captures.
 
-Nếu dùng tính năng che dữ liệu, phải xác định che tại thời điểm thu thập, xử lý trước lưu hay chỉ che trong giao diện playback. Ba cách này tạo mức độ tiếp xúc với dữ liệu gốc khác nhau. Không hướng dẫn người vận hành tự tắt ghi hình mỗi lần thấy thông tin nhạy cảm nếu chưa có cơ chế cho phép và lưu dấu việc tạm dừng.
+If using redaction features, clarify whether masking happens at capture, pre-storage processing, or playback UI only. Those three approaches expose raw data to very different degrees. Never instruct operators to pause recording whenever seeing sensitive data without an authorized, audited pause mechanism.
 
-### 7.2. Hạn chế quyền xem và xuất
+### 7.2. Restrict viewing and exporting
 
-Có quyền quản trị hệ thống không mặc nhiên có quyền xem mọi recording. Tách các quyền sau theo nhu cầu:
+System administration privileges do not grant automatic rights to watch every recording. Separate these permissions on a need-to-know basis:
 
-| Quyền | Phạm vi phù hợp |
+| Permission | Appropriate scope |
 |---|---|
-| Xem metadata phiên | Tra cứu mã phiên, thời lượng, trạng thái recording và kết quả duyệt |
-| Xem nội dung | Chỉ phiên hoặc khoảng thời gian phục vụ nhiệm vụ đã được chấp thuận |
-| Xuất dữ liệu | Quy trình riêng, có mục đích, nơi nhận và audit |
-| Quản trị retention/kho lưu | Tách khỏi quyền sử dụng break-glass trên đích |
-| Duyệt sau sự cố | Người có trách nhiệm đánh giá và đủ độc lập với người thao tác |
+| View session metadata | Look up session IDs, duration, recording status, and review outcomes |
+| View content | Only sessions or intervals needed for an approved task |
+| Export data | Dedicated workflow with purpose, destination, and audit |
+| Retention/store admin | Separated from target break-glass usage rights |
+| Post-incident review | Accountable evaluators sufficiently independent from the operator |
 
-Có thể cấp quyền xem theo thời hạn JIT và theo phạm vi sự cố thay vì một nhóm có quyền đọc toàn bộ lịch sử. Mọi lần truy cập bản ghi cũng cần được ghi nhận.
+Viewing permissions can be granted JIT per incident instead of giving one group blanket history read access. Every recording access must also be logged.
 
-### 7.3. Retention và xóa
+### 7.3. Retention and deletion
 
-Thời gian lưu phải dựa trên chính sách tổ chức, nhu cầu điều tra, độ nhạy dữ liệu và yêu cầu áp dụng trong môi trường cụ thể. Không mặc định mọi recording đều phải lưu vô thời hạn hoặc chỉ lưu một số ngày cố định.
+Retention periods must follow organizational policy, investigative needs, data sensitivity, and environment obligations. Do not default to keeping every recording forever or a fixed arbitrary number of days.
 
-Khi có yêu cầu giữ bằng chứng cho một cuộc điều tra, áp dụng cơ chế giữ tương ứng trước khi vòng đời xóa tự động diễn ra. Khi hết thời hạn và không còn yêu cầu giữ, việc xóa phải bao phủ các bản sao do hệ thống quản lý theo khả năng và chính sách của nền tảng. Ghi nhận kết quả xử lý; không hứa có thể thu hồi mọi bản sao đã bị xuất ra ngoài phạm vi quản lý.
+When an investigation requires preservation, place legal/evidence holds before automated deletion runs. Upon expiration without holds, deletion must cover platform-managed copies per capability and policy. Log disposal outcomes; do not promise recovery of copies already exported outside managed control.
 
-## 8. Metadata mẫu cho một phiên
+## 8. Sample metadata for a session
 
-Ví dụ sau chỉ minh họa mô hình thông tin. Đây không phải schema bắt buộc của một sản phẩm PAM và không chứa credential thật.
+The example below illustrates an information model only. It is not a mandatory schema for a PAM product and contains no real credentials.
 
 ```yaml
 session_id: bg-demo-session-017
@@ -289,126 +289,126 @@ closure:
   review_state: pending
 ```
 
-Các trường cần được hiểu đúng:
+Understand the fields accurately:
 
-- `account_ref` chỉ tham chiếu tài khoản; không lưu mật khẩu hoặc token trong metadata.
-- `coverage` công bố phạm vi quan sát. `known_exclusions` không cấp phép sử dụng một tuyến ngoài kiểm soát; nó giúp người duyệt không suy diễn quá mức.
-- `upload_state: complete` chỉ cho biết tập dữ liệu dự kiến đã chuyển xong. Cần một trạng thái khác để mô tả có thiếu dữ liệu tại nguồn hay không.
-- `review_state: pending` hoàn toàn có thể đi cùng phiên đã đóng và credential đã đổi. Đóng kỹ thuật và duyệt nội dung là hai mốc riêng.
-- Nếu có khoảng trống recording, dùng trạng thái thiếu/suy giảm phù hợp và lưu khoảng thời gian, nguyên nhân, thẩm quyền quyết định; không giữ nhãn “đầy đủ” để làm đẹp báo cáo.
+- `account_ref` references the account only; never store passwords or tokens in metadata.
+- `coverage` declares observable scope. `known_exclusions` does not authorize uncontrolled routes; it keeps reviewers from over-extrapolating.
+- `upload_state: complete` only shows expected data finished transferring. A separate state describes whether source gaps occurred.
+- `review_state: pending` can cleanly coexist with closed sessions and rotated credentials. Technical closure and content review are distinct milestones.
+- When recording gaps exist, use accurate missing/degraded states storing timeframe, cause, and authorizing decision; never keep a “complete” label to polish reports.
 
-Với hệ thống thực tế, thời điểm, trạng thái và đối tượng tham chiếu cần được phát sinh hoặc kiểm chứng từ nguồn đáng tin cậy, thay vì chỉ do người thao tác tự điền sau sự cố.
+In real systems, timestamps, states, and references should be generated or verified by trusted sources rather than self-entered by the operator post-incident.
 
-## 9. Runbook vận hành
+## 9. Operations runbook
 
-### Trước sự cố: chuẩn bị và diễn tập
+### Pre-incident: preparation and drills
 
-1. Kiểm kê tài sản và các đường quản trị, gồm SSH, giao diện đồ họa, console, API và tác vụ dùng tài khoản dịch vụ.
-2. Chỉ rõ đường nào được recording, đường nào chỉ có audit thay thế và đường nào bị cấm.
-3. Kiểm thử tài khoản break-glass, tuyến xác minh danh tính dự phòng và quy trình cấp quyền có thời hạn.
-4. Kiểm thử recorder với đầu ra nhiều dữ liệu, phiên dài, kết nối gián đoạn và bí mật giả.
-5. Kiểm tra rằng người có quyền cao trên đích không có quyền sửa hoặc xóa evidence trong kho lưu.
-6. Diễn tập lỗi recorder và xác nhận người trực tìm được phương án suy giảm mà không phải tự sáng tạo quy trình.
+1. Inventory assets and administrative paths, including SSH, GUIs, consoles, APIs, and service-account jobs.
+2. Specify which paths are recorded, which rely on alternate auditing, and which are prohibited.
+3. Test break-glass accounts, backup identity verification paths, and time-bound grants.
+4. Test recorders against high-volume output, long sessions, flaky networks, and synthetic secrets.
+5. Verify highly privileged target accounts cannot edit or delete evidence in the repository.
+6. Drill recorder failures and confirm responders locate degraded plans without improvising procedures.
 
-### Trong sự cố: thao tác và giám sát
+### Mid-incident: operation and monitoring
 
-1. Ghi nhận mục tiêu khôi phục và mở mã sự cố.
-2. Xác minh người nhận quyền theo đường chính hoặc đường dự phòng đã duyệt.
-3. Cấp quyền tối thiểu với đích, thời hạn và phạm vi rõ ràng; áp dụng JIT/JEA khi hệ thống hỗ trợ.
-4. Xác nhận mã phiên, trạng thái recording và người nhận cảnh báo.
-5. Theo dõi sức khỏe recording trong lúc thực hiện khôi phục.
-6. Nếu ghi nhận suy giảm, thực hiện ma trận quyết định, ghi điểm mất dữ liệu và kiểm soát bổ sung.
-7. Khi mục tiêu hoàn tất, đóng phiên, thu hồi quyền và xử lý credential theo quy trình phù hợp.
+1. Document recovery objective and open an incident ID.
+2. Verify the privilege recipient via primary or approved backup paths.
+3. Grant minimum privileges with clear target, duration, and scope; apply JIT/JEA where supported.
+4. Confirm session ID, recording status, and alert recipients.
+5. Monitor recording health throughout recovery.
+6. If degradation occurs, follow the decision matrix, mark data-loss timestamps, and apply compensating controls.
+7. Once complete, close sessions, revoke access, and handle credentials per procedure.
 
-### Sau sự cố: xác nhận bằng chứng và duyệt
+### Post-incident: evidence verification and review
 
-1. Đối chiếu phiên đã mở với phiên đã có bản ghi hoặc lý do ngoại lệ được ghi nhận.
-2. Xác nhận các đoạn dữ liệu đã chuyển đến kho, kiểm tra manifest và trạng thái toàn vẹn.
-3. Kiểm tra quyền/token còn tồn tại và kết quả luân chuyển credential.
-4. Giao người duyệt độc lập, ghi kết luận và phần cần giải trình.
-5. Chuyển vấn đề kỹ thuật như mất đoạn, thiếu audit hoặc tuyến bypass sang công việc khắc phục có người phụ trách.
-6. Áp dụng retention hoặc yêu cầu giữ bằng chứng theo chính sách.
+1. Reconcile opened sessions against recorded sessions or logged exception rationales.
+2. Confirm segments uploaded to storage, checking manifests and integrity status.
+3. Verify residual privileges/tokens and credential rotation results.
+4. Assign an independent reviewer, logging findings and items needing clarification.
+5. Route technical issues like dropped segments, missing audits, or bypass paths to owned remediation tasks.
+6. Apply retention or evidence holds per policy.
 
-Một runbook tốt phải thực hiện được khi một phần hệ thống đang hỏng. Đừng để bản hướng dẫn khẩn cấp chỉ nằm trong chính hệ thống danh tính hoặc kho tài liệu mà sự cố làm mất truy cập.
+A good runbook must remain executable while part of the system is broken. Do not store emergency guides solely inside the identity system or document repository rendered unreachable by the incident.
 
-## 10. Tình huống thực hành: kho evidence mất kết nối giữa phiên
+## 10. Practice scenario: evidence store disconnects mid-session
 
-### Bối cảnh
+### Context
 
-Trong một môi trường thử nghiệm, kỹ sư trực đã mở phiên break-glass để sửa cấu hình kết nối. PAM ghi terminal qua recorder; audit ứng dụng cũng được gửi tới một nơi lưu độc lập. Sau tám phút, recorder không chuyển dữ liệu được đến kho evidence nhưng vẫn còn bộ đệm mã hóa.
+In a test environment, an on-call engineer opened a break-glass session to fix connection settings. PAM records the terminal via a recorder; application audits also ship to an independent store. Eight minutes in, the recorder fails to forward data to the evidence store, while its encrypted buffer remains available.
 
-### Cách phân tích
+### Analysis
 
-Trước hết, phân biệt lỗi vận chuyển và lỗi thu thập. Nếu recorder vẫn thu thập và xác nhận bộ đệm đang tăng đúng dự kiến, bằng chứng chưa đồng bộ không đồng nghĩa đã mất. Tuy nhiên, không nên chỉ dựa vào việc tiến trình recorder còn sống để kết luận thu thập vẫn tốt.
+First, distinguish transport failure from capture failure. If the recorder still captures and confirms buffer growth as expected, unsynced evidence does not mean lost evidence. However, do not rely solely on the recorder process being alive to conclude capture is healthy.
 
-Người điều phối xác nhận dung lượng còn lại, thời gian dự kiến để hoàn tất bước khôi phục và ngưỡng được chính sách cho phép. Nếu điều kiện đáp ứng, phiên có thể tiếp tục với cảnh báo đang mở. Nếu bộ đệm gần đầy, cần giảm thời gian truy cập, chuyển tuyến dự phòng hoặc chọn điểm dừng an toàn theo quy trình.
+The coordinator checks remaining capacity, estimated time to finish recovery, and policy thresholds. If met, the session may continue with an open alert. If the buffer nears capacity, shorten access duration, fail over to a backup route, or pick a safe stopping point per procedure.
 
-Khi kết nối kho khôi phục, kiểm tra dữ liệu được chuyển đủ, số thứ tự các đoạn liên tục theo tập dữ liệu dự kiến và manifest khớp. Sau đó đối chiếu với audit ứng dụng và sự kiện PAM.
+Once store connectivity returns, confirm full transfer, continuous segment sequence numbers for the expected dataset, and matching manifest. Reconcile afterward with application audits and PAM events.
 
-### Kết luận cần ghi trong báo cáo
+### Conclusion to record in the report
 
-Nếu không mất dữ liệu trong phạm vi quan sát, báo cáo có thể xác nhận đầy đủ sau khi đồng bộ và kiểm tra. Nếu một đoạn không được thu thập, phải nêu rõ khoảng trống, các nguồn thay thế và tác động đến khả năng kết luận. Không đổi tên “mất dữ liệu” thành “chậm đồng bộ” chỉ vì có một số log khác.
+If zero data was lost within observed scope, the report can confirm completeness after sync and checks. If a segment was uncaptured, state the gap, alternate sources, and impact on conclusions. Never relabel “data loss” as “sync delay” just because other logs exist.
 
-## 11. Kiểm thử thiết kế trong phòng lab
+## 11. Testing the design in a lab
 
-Dùng tài khoản, tài sản và bí mật giả trong môi trường được phép. Mục tiêu là kiểm tra tính quan sát và phản ứng của quy trình, không tác động hệ thống sản xuất.
+Use synthetic accounts, assets, and secrets in an authorized environment. The goal is testing visibility and process response without impacting production systems.
 
-| Kiểm thử | Thao tác mô phỏng | Tiêu chí chấp nhận |
+| Test | Simulated action | Acceptance criteria |
 |---|---|---|
-| Phiên bình thường | Mở phiên, xem cấu hình mẫu, sửa một giá trị thử rồi đóng | Mã người dùng, mã phiên, thời gian, thay đổi và sự kiện thu hồi liên kết được |
-| Lỗi trước khi mở phiên | Làm recorder không sẵn sàng trong lab | Quy trình chọn đúng chặn, tuyến dự phòng hoặc ngoại lệ được duyệt; có dấu vết quyết định |
-| Lỗi giữa phiên | Ngắt kết nối recorder/kho tại một mốc đã biết | Cảnh báo hoạt động, xác định được loại lỗi và khoảng trống; quyết định tiếp tục/dừng có người chịu trách nhiệm |
-| Bộ đệm gần đầy | Giới hạn bộ đệm và tạo tải ghi giả | Có cảnh báo trước ngưỡng, hành vi khi đầy đúng chính sách, không âm thầm ghi đè bằng chứng |
-| Khả năng sửa bằng chứng | Thử quyền từ tài khoản quản trị đích trên dữ liệu thử | Không sửa/xóa được kho evidence; lần thử bị từ chối được ghi nhận ở lớp phù hợp |
-| Thiếu một đoạn ghi | Bỏ một đoạn trong tập dữ liệu bản sao thử nghiệm | Kiểm tra phát hiện thiếu; hệ thống không báo phiên đầy đủ |
-| Sai lệch thời gian | Tạo log mẫu có lệch timestamp đã biết | Có thể giải thích dòng thời gian bằng offset/số thứ tự và nêu phần còn không chắc chắn |
-| Bí mật xuất hiện | Dùng chuỗi giả ở prompt và đầu ra | Biết chính xác lớp nào lưu chuỗi, lớp nào che; quyền xem/xuất được kiểm soát |
-| Hết thời hạn quyền | Để grant thử hết hạn theo kịch bản đã chuẩn bị | Phiên mới bị từ chối, phiên đang chạy được xử lý đúng chính sách và có sự kiện |
-| Xem/xuất recording | Cho người có và không có quyền thử truy cập | Quyết định truy cập đúng phạm vi; lần xem/xuất hợp lệ và lần bị từ chối có audit phù hợp |
+| Normal session | Open session, view sample config, edit one test value, close | User ID, session ID, timestamps, change, and revocation link cleanly |
+| Pre-session failure | Make recorder unavailable in lab | Workflow picks block, backup path, or approved exception; decision trace recorded |
+| Mid-session failure | Disconnect recorder/store at a known point | Alert fires, failure type and gap identified; continue/stop decision has an owner |
+| Buffer near full | Cap buffer and generate synthetic log load | Alert fires pre-threshold; full behavior matches policy without silent overwrite |
+| Evidence tampering | Test target admin rights against test evidence | Cannot edit/delete evidence store; denied attempts logged at appropriate layer |
+| Missing segment | Drop one segment from a test copy dataset | Verification catches gap; system does not report complete session |
+| Clock skew | Generate sample logs with known timestamp offset | Timeline explainable via offset/sequence numbers with uncertainty noted |
+| Secret exposure | Use synthetic strings in prompts and output | Exact knowledge of which layers store vs. mask; view/export rights controlled |
+| Privilege expiry | Let test grant expire per prepared scenario | New sessions denied; active session handled per policy with event logged |
+| View/export recording | Attempt access by authorized and unauthorized users | Access matches scope; valid and denied views/exports audited properly |
 
-Một bài kiểm thử không đạt cần chỉ rõ lỗi thuộc thu thập, vận chuyển, lưu trữ, quyền truy cập hay quy trình vận hành. Điều này giúp tránh cách khắc phục chung chung như “tăng log” trong khi nguyên nhân thực tế là một tuyến quản trị không đi qua recorder.
+A failed test must pinpoint whether the flaw lies in capture, transport, storage, access control, or operational workflow. This prevents vague fixes like “increase logging” when the real root cause is an admin route bypassing the recorder.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-### Chỉ bật recording ở gateway, bỏ sót đường quản trị khác
+### Enabling recording only at the gateway while missing other admin routes
 
-Tổ chức có video của phiên qua PAM nhưng tài khoản khẩn cấp vẫn đăng nhập trực tiếp qua console hoặc API ngoài tuyến đó. Cần kiểm kê đường truy cập, hạn chế bypass và ghi nhận các tuyến bắt buộc phải tồn tại bằng kiểm soát phù hợp.
+The organization has videos of PAM sessions while emergency accounts still sign in directly via console or APIs outside that route. Inventory access paths, block bypasses, and govern mandatory alternate routes appropriately.
 
-### Tin rằng tài khoản dùng chung vẫn có thể truy vết chỉ nhờ video
+### Believing shared accounts remain traceable via video alone
 
-Một video không đủ để phân biệt các cá nhân cùng biết credential. Cần quản lý việc cấp quyền, gắn danh tính ở đầu phiên, hạn chế tiết lộ credential và luân chuyển sau sử dụng theo chính sách.
+Video cannot distinguish individuals sharing a credential. Govern provisioning, bind identity at session start, restrict secret disclosure, and rotate post-use per policy.
 
-### Cho người thao tác toàn quyền với bản ghi của chính mình
+### Giving operators full control over their own recordings
 
-Quyền quản trị đích, quản trị recorder, xóa evidence và duyệt nội dung cùng nằm ở một người sẽ làm suy yếu khả năng kiểm tra độc lập. Phân tách các quyền và ghi audit đối với thao tác quản trị hạ tầng recording.
+Target admin, recorder admin, evidence deletion, and content review rights held by one person undermine independent inspection. Separate permissions and audit recording infrastructure admin actions.
 
-### Ghi mọi thứ nhưng không ai kiểm tra
+### Recording everything while nobody reviews
 
-Kho recording lớn không tự tạo ra khả năng phát hiện. Cần có cảnh báo về sức khỏe recorder, tiêu chí duyệt break-glass và người phụ trách xử lý sai lệch. Các mốc rủi ro cao cần được liên kết để người duyệt tìm đúng đoạn liên quan.
+Large video archives do not create detection on their own. Set recorder health alerts, break-glass review criteria, and deviation owners. Link high-risk milestones so reviewers find the relevant segments quickly.
 
-### Đánh đồng phiên đã đóng với sự cố đã được kiểm soát
+### Equating a closed session with a contained incident
 
-Recording kết thúc không chứng minh token đã hết hiệu lực, quyền đã bị thu hồi, credential đã đổi hoặc tiến trình nền đã dừng. Phải có sự kiện và kiểm tra riêng cho từng kết quả.
+Recording stopping does not prove tokens expired, privileges were revoked, credentials rotated, or background jobs stopped. Require dedicated events and checks for each outcome.
 
-### Dùng ghi hình như biện pháp thay thế least privilege
+### Using recording as a substitute for least privilege
 
-Khả năng xem lại không ngăn được mọi hậu quả của lệnh vượt quyền. Giảm quyền thường trực, giới hạn thời gian JIT, giới hạn tác vụ JEA và giới hạn đích vẫn cần được áp dụng cùng recording.
+Playback does not prevent the fallout of out-of-scope commands. Standing privilege reduction, JIT time bounds, JEA command bounds, and target limits remain necessary alongside recording.
 
-## 13. Chỉ số giúp phát hiện khoảng trống vận hành
+## 13. Metrics that reveal operational gaps
 
-Các chỉ số nên phản ánh chất lượng quan sát, không chỉ đếm số video đã lưu:
+Metrics should reflect observation quality rather than just counting stored videos:
 
-- Tỷ lệ phiên break-glass có bằng chứng đáp ứng đầy đủ phạm vi recording mà chính sách yêu cầu, kèm danh sách phiên ngoại lệ.
-- Số phiên suy giảm và tổng thời lượng khoảng trống thu thập, phân biệt với thời gian chậm chuyển dữ liệu.
-- Thời gian phát hiện recorder hỏng và thời gian xử lý việc đồng bộ còn tồn đọng.
-- Số phiên chưa được duyệt hoặc đã quá hạn duyệt theo chính sách.
-- Số quyền, token hoặc lần luân chuyển credential còn chưa xác nhận sau khi kết thúc phiên.
-- Số tuyến quản trị được phát hiện ngoài phạm vi recording/audit đã công bố.
+- Percentage of break-glass sessions with evidence meeting full policy-required recording coverage, plus exception list.
+- Count of degraded sessions and total capture gap duration, distinct from transport delay time.
+- Time to detect broken recorders and time to clear sync backlogs.
+- Count of unreviewed sessions or sessions overdue for review per policy.
+- Count of unverified privileges, tokens, or credential rotations after session end.
+- Count of admin routes discovered outside declared recording/audit coverage.
 
-Khi tính tỷ lệ, cần xác định mẫu số từ nguồn phiên truy cập hoặc sự kiện cấp quyền đủ tin cậy, không chỉ từ danh sách bản ghi đang có. Nếu chỉ đếm trên kho video, phiên không tạo được video có thể biến mất khỏi báo cáo và làm tỷ lệ đẹp hơn thực tế.
+When computing ratios, take the denominator from reliable access session or privilege grant sources, not just existing recording lists. Counting only from the video store drops failed recordings from reports and inflates metrics artificially.
 
-## 14. Điểm cần nhớ
+## 14. Key takeaways
 
-Một thiết kế session recording break-glass có giá trị khi liên kết được người sử dụng, quyền tạm, tài sản đích, thao tác và quá trình thu hồi. Bản ghi phải có phạm vi quan sát được công bố rõ, được bảo vệ khỏi sửa/xóa trái phép và có quy trình xem lại phù hợp với độ nhạy dữ liệu.
+A break-glass session recording design delivers value when it connects the user, temporary privilege, target asset, actions, and revocation process. Recordings need clearly declared observation scope, protection from unauthorized edits/deletes, and review workflows matched to data sensitivity.
 
-Tình huống recording suy giảm phải được dự kiến trước, với thẩm quyền quyết định, giới hạn truy cập và bằng chứng thay thế rõ ràng. Khi có khoảng trống, ghi nhận trung thực khoảng trống đó. Mục tiêu là hỗ trợ khôi phục hệ thống đúng lúc và giữ đủ cơ sở để kiểm tra những gì đã xảy ra trong phạm vi thực sự quan sát được.
+Degraded recording scenarios must be planned upfront with clear decision authority, access limits, and alternate evidence. When gaps occur, report them honestly. The goal is enabling timely system recovery while retaining sufficient basis to inspect what happened within genuinely observed bounds.

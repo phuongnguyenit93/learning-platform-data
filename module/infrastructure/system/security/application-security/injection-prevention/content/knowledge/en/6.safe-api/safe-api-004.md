@@ -1,83 +1,83 @@
-# Typed API: dùng giao diện có kiểu và cấu trúc để ngăn injection
+# Typed APIs: Using Typed and Structured Interfaces to Prevent Injection
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao **Typed API** và **structured API** giúp tách dữ liệu không tin cậy khỏi cú pháp, lệnh và quyền điều khiển.
-2. Phân biệt kiểu dữ liệu trong JSON, kiểm tra kiểu lúc chạy, kiểu tĩnh của ngôn ngữ và **cơ chế thực thi an toàn** của một API.
-3. Chọn prepared statement, query builder, API gọi tiến trình, URL/DOM builder, template renderer hoặc API chuyên biệt theo từng **sink**.
-4. Chỉ ra những tình huống vẫn có thể injection dù chương trình dùng TypeScript, ORM, schema hay đối tượng có kiểu.
-5. Thiết kế API nghiệp vụ chỉ nhận những lựa chọn và thao tác đã được server cho phép, đồng thời kiểm tra quyền tại ranh giới tin cậy.
-6. Kiểm thử đường đi từ dữ liệu client đến API an toàn, bao gồm trường hợp input đúng kiểu nhưng chứa cú pháp đặc biệt.
+1. Explain why **Typed APIs** and **structured APIs** help separate untrusted data from syntax, commands, and control privileges.
+2. Distinguish JSON data types, runtime type checks, static language types, and an API's **safe execution mechanism**.
+3. Select prepared statements, query builders, process-spawning APIs, URL/DOM builders, template renderers, or purpose-built APIs for each **sink**.
+4. Identify scenarios where injection can still occur despite using TypeScript, ORMs, schemas, or typed objects.
+5. Design business APIs that accept only server-permitted choices and operations while enforcing authorization at trust boundaries.
+6. Test paths from client data to safe APIs, including inputs that match expected types yet contain special syntax.
 
-## 1. Typed API là gì trong phòng chống injection?
+## 1. What Is a Typed API in Injection Prevention?
 
-Trong chương *Safe API*, **Typed API** là cách thiết kế và sử dụng một giao diện có hợp đồng dữ liệu rõ ràng: các giá trị, thao tác, lựa chọn và tài nguyên được biểu diễn bằng các tham số hay đối tượng có kiểu, thay vì phải tự ghép những chuỗi chứa cú pháp.
+In the *Safe API* chapter, a **Typed API** is a way of designing and using an interface with an explicit data contract: values, operations, choices, and resources are represented by typed parameters or objects rather than hand-concatenated syntax strings.
 
-So sánh hai cách gọi một hệ thống truy vấn:
+Compare two ways of calling a query system:
 
 ```js
-// Không an toàn: client có thể chi phối cấu trúc SQL.
+// Unsafe: client can influence SQL structure.
 const sql =
   "SELECT id FROM products WHERE name = '" + req.query.name + "'";
 const rows = await db.query(sql);
 
-// An toàn hơn: cấu trúc SQL cố định, input chỉ là giá trị.
+// Safer: fixed SQL structure, input is strictly a value.
 const rowsSafe = await db.query(
   "SELECT id FROM products WHERE name = $1",
   [req.query.name]
 );
 ```
 
-Ở ví dụ thứ hai, driver PostgreSQL xử lý `$1` như một **giá trị tham số**, không biến nó thành toán tử hay chuỗi SQL thực thi. Đây là **hợp đồng của API truy vấn**; sự an toàn đến từ cách driver và database tách dữ liệu khỏi ngữ pháp, không chỉ từ việc biến JavaScript có kiểu `string`.
+In the second example, the PostgreSQL driver treats `$1` as a **parameter value**, never turning it into an operator or executable SQL string. This is the **query API's contract**; safety comes from how the driver and database separate data from grammar, not merely from the JavaScript variable having type `string`.
 
-Một Typed API tốt thường thể hiện nhiều lớp:
+A good Typed API often spans multiple layers:
 
-- **Lớp kiểu:** `userId` là định danh, `quantity` là số nguyên, `sort` thuộc một tập lựa chọn, `query` là một cấu trúc dữ liệu.
-- **Lớp tạo cú pháp:** framework hoặc driver sinh câu lệnh từ cấu trúc cố định, bind các giá trị thông qua tham số.
-- **Lớp quyền:** thao tác được gọi trong ngữ cảnh danh tính và chính sách đã xác minh.
-- **Lớp sử dụng:** dữ liệu được truyền đến bộ diễn giải bằng một API phù hợp, ví dụ DOM `textContent` thay vì `innerHTML`.
+- **Type layer:** `userId` is an identifier, `quantity` is an integer, `sort` belongs to a selection set, `query` is a data structure.
+- **Syntax construction layer:** the framework or driver builds statements from fixed structure and binds values through parameters.
+- **Permission layer:** the operation executes within a verified identity and policy context.
+- **Consumption layer:** data is passed to an interpreter through an appropriate API, such as DOM `textContent` instead of `innerHTML`.
 
-Những lớp này bổ trợ cho nhau. **Đúng kiểu không đồng nghĩa an toàn để diễn giải thành lệnh**. Một chuỗi hợp lệ vẫn có thể chứa dấu nháy SQL, đoạn HTML, tên file đặc biệt hoặc chỉ dẫn độc hại cho mô hình ngôn ngữ.
+These layers reinforce one another. **Correct type does not equal safe to interpret as a command.** A valid string can still contain SQL quotes, HTML fragments, special filenames, or malicious instructions for a language model.
 
-## 2. Từ dữ liệu thô đến thao tác có cấu trúc
+## 2. From Raw Data to Structured Operations
 
-Một yêu cầu như `GET /orders?sort=newest&page=2` đi qua nhiều ranh giới:
+A request like `GET /orders?sort=newest&page=2` crosses multiple boundaries:
 
 ```mermaid
 flowchart TD
-    A["HTTP / file / event / tool result không tin cậy"]
-    B["Parser + kiểm tra schema/runtime type"]
-    C["Giá trị miền đã xác minh: Page, Sort, ResourceId"]
-    D["Xác thực + phân quyền + quy tắc nghiệp vụ"]
+    A["Untrusted HTTP / file / event / tool result"]
+    B["Parser + schema/runtime type validation"]
+    C["Verified domain values: Page, Sort, ResourceId"]
+    D["Authentication + authorization + business rules"]
     E["Typed/structured API"]
     F["Driver / renderer / process API"]
     G["SQL / NoSQL / filesystem / HTML / LLM"]
     A --> B --> C --> D --> E --> F --> G
 ```
 
-Quy tắc thực hành là: **biến input thành dữ liệu miền đã kiểm tra, rồi chọn thao tác bằng code của server**. Không trao cho client quyền tạo cấu trúc điều khiển tại lớp cuối.
+The practical rule is: **turn input into validated domain data, then select the operation in server code**. Never grant clients the ability to construct control structures at the final layer.
 
-Ví dụ:
+Examples:
 
-- Client gửi `sort=newest`; server ánh xạ sang biểu thức `created_at DESC` cố định.
-- Client gửi `reportType=monthly`; server chọn chức năng tạo báo cáo tháng, không ghép chuỗi này vào shell.
-- Client gửi `documentId=doc-42`; server tra tài liệu và kiểm tra quyền, không chuyển trực tiếp thành đường dẫn hệ thống.
-- Client gửi văn bản bình luận; renderer hiển thị như **văn bản**, không phân tích nó như HTML/template.
+- Client sends `sort=newest`; server maps it to the fixed expression `created_at DESC`.
+- Client sends `reportType=monthly`; server picks the monthly report function rather than concatenating the string into a shell command.
+- Client sends `documentId=doc-42`; server looks up the document and verifies permissions instead of turning it directly into a filesystem path.
+- Client submits comment text; renderer displays it as **text**, never parsing it as HTML or a template.
 
-Mức độ an toàn còn phụ thuộc việc những thành phần nhận dữ liệu có thực sự duy trì ranh giới giữa **data** và **code**. Một API tên `query`, `render` hay `execute` có tham số kiểu `string` chưa chắc đã đảm bảo điều đó.
+Actual safety still depends on whether receiving components genuinely preserve the boundary between **data** and **code**. An API named `query`, `render`, or `execute` taking a `string` parameter does not automatically guarantee that.
 
-## 3. Ba nghĩa khác nhau của “kiểu”
+## 3. Three Different Meanings of "Type"
 
-| Khái niệm | Ví dụ | Bảo đảm | Giới hạn |
+| Concept | Example | Guarantee | Limitation |
 | --- | --- | --- | --- |
-| **Kiểu của định dạng đầu vào** | JSON string, number, boolean, object | Parser xác định dạng dữ liệu cơ bản | Client vẫn có thể gửi kiểu bất kỳ hoặc cấu trúc độc hại |
-| **Kiểu tĩnh** | TypeScript `type OrderId = string` | Phát hiện nhiều lỗi ở lúc phát triển và biên dịch | Không xác thực dữ liệu HTTP tại runtime; có thể bị bypass bằng cast |
-| **Kiểu dữ liệu miền** | `ValidatedOrderId`, enum `Sort` | Giới hạn những trạng thái có thể biểu diễn nếu chỉ tạo qua hàm kiểm tra | Không tự chứng minh quyền; hàm tạo và phạm vi sử dụng phải đáng tin |
-| **Typed/structured execution API** | `db.query(sql, params)`, query builder, `spawn(exe, args)` | Tách tham số hoặc hành động khỏi một số cú pháp điều khiển | Tùy API, một số tham số có ngữ nghĩa đặc biệt hoặc được phép chứa raw syntax |
+| **Input format type** | JSON string, number, boolean, object | Parser identifies basic data shape | Client can still send arbitrary types or malicious structures |
+| **Static type** | TypeScript `type OrderId = string` | Catches many bugs at dev and compile time | Does not validate HTTP data at runtime; bypassable via casts |
+| **Domain data type** | `ValidatedOrderId`, `Sort` enum | Constrains representable states if constructed solely via validators | Does not prove authorization; constructors and usage scope must be trusted |
+| **Typed/structured execution API** | `db.query(sql, params)`, query builder, `spawn(exe, args)` | Separates parameters or actions from certain control syntax | Depending on the API, some parameters carry special semantics or accept raw syntax |
 
-Ví dụ TypeScript:
+TypeScript example:
 
 ```ts
 type ReportFilter = {
@@ -85,17 +85,17 @@ type ReportFilter = {
   limit: number;
 };
 
-// Chỉ là khẳng định với compiler, KHÔNG kiểm tra body thực tế.
+// Compiler assertion only; does NOT validate actual body at runtime.
 const filter = req.body as ReportFilter;
 ```
 
-Client vẫn có thể gửi `{"tenantId":{"$ne":null},"limit":"100"}`. Bởi vậy, tại biên mạng phải xác minh `req.body` như dữ liệu `unknown`, sau đó mới dùng đối tượng đã được kiểm tra.
+A client can still send `{"tenantId":{"$ne":null},"limit":"100"}`. Therefore, at the network boundary, treat `req.body` as `unknown` data, validate it, and only then use the verified object.
 
-Một hàm nhận `string` và trả `string` vẫn có thể là nơi injection nếu chuỗi đầu vào bị nối vào ngôn ngữ thực thi. Typed API đặc biệt hữu ích khi **cấu trúc thao tác, tên trường, cột, loại lệnh hoặc template** không còn do client tùy ý quyết định.
+A function taking `string` and returning `string` can still introduce injection if the input string is concatenated into an execution language. Typed APIs are especially effective when **operation structure, field/column names, command types, or templates** are no longer arbitrarily controlled by the client.
 
-## 4. Kiểm tra runtime type trước khi gọi API an toàn
+## 4. Runtime Type Checking Before Calling Safe APIs
 
-Giả sử một API nhận bộ lọc:
+Suppose an API accepts a filter:
 
 ```json
 {
@@ -105,7 +105,7 @@ Giả sử một API nhận bộ lọc:
 }
 ```
 
-Định nghĩa hợp đồng: root là object; `status` thuộc `open|closed`; `sort` thuộc `newest|oldest`; `limit` là số nguyên từ 1 đến 100. Không cho phép các trường ngoài schema.
+Define the contract: root is an object; `status` is in `open|closed`; `sort` is in `newest|oldest`; `limit` is an integer from 1 to 100. No extra fields outside the schema are allowed.
 
 ```ts
 type Filter = {
@@ -116,20 +116,20 @@ type Filter = {
 
 function parseFilter(input: unknown): Filter {
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
-    throw new Error("Filter phải là object");
+    throw new Error("Filter must be an object");
   }
 
   const body = input as Record<string, unknown>;
   const allowed = new Set(["status", "sort", "limit"]);
   if (Object.keys(body).some(key => !allowed.has(key))) {
-    throw new Error("Filter có trường ngoài schema");
+    throw new Error("Filter contains out-of-schema fields");
   }
 
   if (body.status !== "open" && body.status !== "closed") {
-    throw new Error("status không hợp lệ");
+    throw new Error("Invalid status");
   }
   if (body.sort !== "newest" && body.sort !== "oldest") {
-    throw new Error("sort không hợp lệ");
+    throw new Error("Invalid sort");
   }
   if (
     typeof body.limit !== "number" ||
@@ -137,7 +137,7 @@ function parseFilter(input: unknown): Filter {
     body.limit < 1 ||
     body.limit > 100
   ) {
-    throw new Error("limit không hợp lệ");
+    throw new Error("Invalid limit");
   }
 
   return {
@@ -148,15 +148,15 @@ function parseFilter(input: unknown): Filter {
 }
 ```
 
-Hàm chỉ trả về đối tượng gồm những trường được phép, đã có kiểu cụ thể. Trong hệ thống lớn có thể dùng runtime schema validator phù hợp thay vì viết tay. Cần xem thư viện có tự ép kiểu, loại bỏ trường dư, xử lý `null`, đối tượng lồng nhau và độ sâu dữ liệu như mong đợi không.
+The function returns only an object containing permitted, concretely typed fields. Larger systems can use an appropriate runtime schema validator instead of hand-written checks. Verify whether the chosen library performs type coercion, strips unknown fields, handles `null`, nested objects, and enforces depth limits as expected.
 
-**Type validation và authorization giải quyết hai việc khác nhau.** `tenantId` đúng kiểu vẫn có thể chỉ đến tenant của người khác. Nên lấy danh tính từ phiên/token đã xác thực, rồi kiểm tra quyền đối với tài nguyên trước khi thực hiện thao tác.
+**Type validation and authorization solve two distinct problems.** A properly typed `tenantId` can still point to someone else's tenant. Derive identity from an authenticated session/token and verify resource permissions before executing the operation.
 
-## 5. Typed SQL API: parameterization cho giá trị, allowlist cho cú pháp
+## 5. Typed SQL APIs: Parameterization for Values, Allowlists for Syntax
 
-### 5.1. Tham số hóa dữ liệu
+### 5.1. Parameterizing Data
 
-Với PostgreSQL và Node.js, giữ cấu trúc SQL cố định:
+With PostgreSQL and Node.js, keep SQL structure fixed:
 
 ```ts
 const result = await db.query(
@@ -166,9 +166,9 @@ const result = await db.query(
 );
 ```
 
-Các placeholder `$1`, `$2`, `$3` dùng cho **giá trị**. Bất kể `filter.status` chứa ký tự đặc biệt nào, nó vẫn không được biến thành SQL operator. Ví dụ này giả định `req.auth.userId` đã được thiết lập sau xác thực và quyền truy cập được kiểm tra trong query hoặc service.
+Placeholders `$1`, `$2`, `$3` hold **values**. Regardless of any special characters in `filter.status`, it is never turned into an SQL operator. This example assumes `req.auth.userId` is set after authentication and access rights are verified in the query or service.
 
-Nếu truy vấn `LIKE` nhận chuỗi tìm kiếm, phép nối ký tự `%` có thể thực hiện bên trong **giá trị** được bind:
+When a `LIKE` query accepts a search string, `%` concatenation can happen inside the **bound value**:
 
 ```ts
 const term: string = validatedSearch;
@@ -178,11 +178,11 @@ const rows = await db.query(
 );
 ```
 
-Nếu nghiệp vụ muốn tìm chính xác ký tự `%` hoặc `_`, cần escape wildcard của `LIKE` theo hợp đồng tìm kiếm; SQL parameterization vẫn bảo vệ cú pháp câu truy vấn.
+If business logic requires matching literal `%` or `_` characters, escape `LIKE` wildcards according to the search contract; SQL parameterization still protects query syntax.
 
-### 5.2. Tên cột và thứ tự sắp xếp không phải giá trị
+### 5.2. Column Names and Sort Order Are Not Values
 
-Không thể dùng placeholder thông thường để chọn tùy ý `ORDER BY`, tên bảng hoặc tên cột như một giá trị SQL. Cách làm an toàn là ánh xạ enum vào biểu thức cố định do server quản lý:
+Standard placeholders cannot arbitrarily select `ORDER BY`, table names, or column names as SQL values. The safe approach maps an enum to server-managed fixed expressions:
 
 ```ts
 const sortSql: Record<Filter["sort"], string> = {
@@ -201,14 +201,14 @@ const rows = await db.query(
 );
 ```
 
-Trong trường hợp này, phần được nối vào câu SQL luôn là **một trong hai hằng số tại server**. `filter.sort` chỉ có thể tạo bởi parser trả enum, thay vì nhận chuỗi arbitrary như `req.query.sort`.
+Here, the fragment concatenated into the SQL statement is always **one of two server constants**. `filter.sort` can only be produced by a parser returning the enum, never from an arbitrary string like `req.query.sort`.
 
-### 5.3. Query builder và ORM
+### 5.3. Query Builders and ORMs
 
-Một query builder có cấu trúc thường giúp giảm số điểm tự ghép chuỗi:
+A structured query builder helps reduce manual string concatenation:
 
 ```ts
-// Pseudocode: tên hàm cụ thể tùy thư viện query builder.
+// Pseudocode: exact method names depend on the query builder library.
 const query = database
   .selectFrom("orders")
   .select(["id", "amount_cents"])
@@ -217,22 +217,22 @@ const query = database
   .limit(filter.limit);
 ```
 
-**Không mặc định rằng ORM/query builder miễn nhiễm injection.** Những API như `raw()`, `literal()`, biểu thức SQL fragment hoặc tên cột do client chọn có thể đưa cú pháp vào truy vấn. Phải xem tài liệu của API cụ thể: giá trị nào được bind, phần nào là identifier và phần nào được chèn nguyên văn.
+**Never assume ORMs or query builders are immune to injection.** APIs such as `raw()`, `literal()`, SQL fragment expressions, or client-chosen column names can introduce syntax into queries. Read the specific API documentation: which arguments are bound, which are identifiers, and which are inserted verbatim.
 
-Khi cần truy vấn động, hãy cấu trúc hóa các lựa chọn nghiệp vụ thay vì truyền một đoạn SQL text từ người dùng. Nếu không thể biểu diễn một phép truy vấn bằng API có cấu trúc, hãy giữ phần cú pháp trong các template do server kiểm soát và bind tất cả giá trị có thể bind.
+When dynamic queries are needed, model business choices structurally rather than accepting SQL text from users. If a query cannot be expressed via structured APIs, keep syntax inside server-controlled templates and bind every bindable value.
 
-## 6. Typed NoSQL API: chặn object điều khiển truy vấn
+## 6. Typed NoSQL APIs: Blocking Objects That Control Queries
 
-NoSQL thường sử dụng object cho biểu thức lọc. Đây vừa là tiện ích vừa là bề mặt rủi ro, vì một object do client gửi có thể chứa toán tử có ý nghĩa đặc biệt như `$ne`, `$or` hoặc `$where`.
+NoSQL commonly uses objects for filter expressions. This is both convenient and an attack surface, because a client-sent object can contain operators with special semantics such as `$ne`, `$or`, or `$where`.
 
 ```js
-// KHÔNG AN TOÀN nếu req.body.username chưa được kiểm tra.
+// UNSAFE if req.body.username has not been validated.
 const user = await users.findOne({
   username: req.body.username
 });
 ```
 
-Giả sử client gửi:
+Suppose the client sends:
 
 ```json
 {
@@ -242,7 +242,7 @@ Giả sử client gửi:
 }
 ```
 
-Nếu một NoSQL driver hiểu object đó là điều kiện, kết quả truy vấn có thể khác hoàn toàn ý định “tìm tên đăng nhập bằng một chuỗi”. Một hướng xử lý an toàn:
+If a NoSQL driver interprets that object as a predicate, the query result can completely diverge from the intent "match username against a string". A safer approach:
 
 ```js
 const username = req.body?.username;
@@ -257,20 +257,20 @@ if (
 const user = await users.findOne({ username });
 ```
 
-Ngoài kiểm tra kiểu, hãy tự dựng object filter từ **trường và toán tử do server định nghĩa**. Không chuyển `req.body` nguyên dạng cho `find()`, `updateOne()`, `aggregate()`, hoặc các API thực thi truy vấn. Nếu cho phép client chọn bộ lọc, hãy định nghĩa một ngôn ngữ lọc giới hạn rồi ánh xạ từng phép sang operator được kiểm soát.
+Beyond type checking, construct filter objects from **server-defined fields and operators**. Never pass raw `req.body` to `find()`, `updateOne()`, `aggregate()`, or query execution APIs. If clients are permitted to choose filters, define a bounded filter language and map each operation to controlled operators.
 
-Không nên coi việc object được gán một interface TypeScript là đủ: dữ liệu HTTP vẫn chưa được validate runtime. Đối với cập nhật, chỉ cho phép những trường người gọi được phép thay đổi, tránh **mass assignment** và các update operator không mong muốn.
+Do not treat assigning a TypeScript interface to an object as sufficient: HTTP data remains unvalidated at runtime. For updates, permit only fields the caller is authorized to modify, preventing **mass assignment** and unintended update operators.
 
-## 7. Typed process API: danh sách đối số thay cho shell string
+## 7. Typed Process APIs: Argument Lists Instead of Shell Strings
 
-Ví dụ một endpoint xuất báo cáo nhận `reportType` từ client. Cách ghép thành shell command tạo lỗ hổng khi giá trị chứa ký tự điều khiển shell:
+Consider a report export endpoint receiving `reportType` from the client. Concatenating it into a shell command creates a vulnerability when the value contains shell control characters:
 
 ```js
-// KHÔNG AN TOÀN.
+// UNSAFE.
 exec("reporter --type " + req.query.reportType);
 ```
 
-Thiết kế an toàn hơn chọn hành động theo enum, truyền executable và từng đối số riêng biệt:
+A safer design selects an action via enum and passes the executable and each argument separately:
 
 ```js
 import { spawn } from "node:child_process";
@@ -287,73 +287,73 @@ const child = spawn(
   { shell: false, stdio: ["ignore", "pipe", "pipe"] }
 );
 
-// Ứng dụng thực tế xử lý kết thúc tiến trình, lỗi, timeout,
-// giới hạn output và quyền chạy process.
+// Production applications handle process exit, errors, timeouts,
+// output limits, and execution privileges.
 ```
 
-`spawn` với `shell: false` tránh đưa các ký tự như `;`, `&&` hoặc `$()` qua bộ diễn giải shell. Nhưng ứng dụng đích **vẫn có parser đối số riêng**: một chuỗi bắt đầu bằng `-` có thể bị nhận là flag; một tên file có thể chỉ tới đường dẫn không được phép. Vì vậy cần allowlist lệnh và subcommand, xác minh kiểu/định dạng/đường dẫn, tuân thủ quy tắc `--` của tiện ích **nếu tiện ích hỗ trợ**, và chạy với quyền tối thiểu.
+`spawn` with `shell: false` avoids passing characters such as `;`, `&&`, or `$()` through a shell interpreter. Yet the target executable **still has its own argument parser**: a string starting with `-` can be treated as a flag; a filename can point to a disallowed path. Thus, allowlist commands and subcommands, validate types/formats/paths, follow the utility's `--` convention **if supported**, and run with least privilege.
 
-Trong nhiều nghiệp vụ, API thư viện trực tiếp còn phù hợp hơn việc tạo process mới. Ví dụ xử lý ảnh bằng thư viện được duy trì tốt thường tránh được việc tự ghép lệnh shell.
+In many cases, direct library APIs are even better than spawning new processes. For instance, processing images with a well-maintained library avoids assembling shell commands altogether.
 
-## 8. Typed APIs cho LDAP, XPath và template
+## 8. Typed APIs for LDAP, XPath, and Templates
 
-### LDAP và XPath
+### LDAP and XPath
 
-Một thao tác tìm kiếm LDAP hoặc XML có thể nhận tên người dùng từ URL hoặc form. Không ghép trực tiếp đầu vào thành filter/bộ biểu thức:
+An LDAP or XML search may receive a username from a URL or form. Never concatenate input directly into filters or expressions:
 
 ```text
-// Ý tưởng KHÔNG AN TOÀN:
+// UNSAFE pattern:
 ldapFilter = "(uid=" + untrustedUserName + ")"
 xpathQuery = "//user[name='" + untrustedUserName + "']"
 ```
 
-LDAP có ngữ pháp escaping riêng cho filter; XPath có ngữ pháp literal và biểu thức riêng. Nếu thư viện hỗ trợ query builder hoặc **biến tham số/binding theo ngữ cảnh**, hãy dùng API đó. Nếu phải tạo filter string, hãy sử dụng hàm escape được thư viện duy trì, theo ngữ pháp của đúng vị trí đặt dữ liệu; không dùng HTML encoding hoặc SQL escaping cho LDAP/XPath.
+LDAP has its own escaping grammar for filters; XPath has its own literal and expression grammar. If the library provides a query builder or **contextual parameter/variable binding**, use that API. If building a filter string is required, use a library-maintained escape function matching the exact syntax position; never use HTML encoding or SQL escaping for LDAP/XPath.
 
-Các **tên thuộc tính**, toán tử và đường đi XML thường nên là những hằng số/enum được server lựa chọn. Input `username` có thể là một chuỗi hợp lệ, nhưng nó không được quyết định rằng truy vấn chuyển thành `or` hoặc tìm kiếm một thuộc tính khác.
+**Attribute names**, operators, and XML paths should generally be server-selected constants or enums. A `username` input can be a valid string, yet must never decide that a query switches to `or` or searches a different attribute.
 
-### Template engine
+### Template Engines
 
-Một template renderer có thể được gọi theo hai cách rất khác nhau:
+A template renderer can be invoked in two fundamentally different ways:
 
 ```js
-// Nguy hiểm nếu untrustedText được phân tích như cú pháp template.
+// Dangerous if untrustedText is parsed as template syntax.
 renderTemplateFromString(untrustedText, data);
 
-// An toàn hơn: template nằm trong kho do server kiểm soát,
-// dữ liệu đi vào như biến và được autoescape theo ngữ cảnh.
+// Safer: template resides in a server-controlled store,
+// data enters as variables and is autoescaped by context.
 renderNamedTemplate("receipt", { note: untrustedText });
 ```
 
-Tên hàm ở đây chỉ là **pseudocode minh họa**. Cơ chế an toàn cụ thể phụ thuộc thư viện và cách cấu hình autoescaping. Tránh đưa dữ liệu do người dùng kiểm soát vào vị trí định nghĩa template, filter/helper hoặc biểu thức template. Khi render HTML, cần escape đúng ngữ cảnh HTML text, attribute, URL hoặc JavaScript; không có một quy tắc encoding chung cho tất cả.
+Function names here are **illustrative pseudocode**. Exact safety mechanisms depend on the library and autoescaping configuration. Avoid placing user-controlled data into template definitions, filter/helper names, or template expressions. When rendering HTML, escape appropriately for HTML text, attributes, URLs, or JavaScript; there is no single universal encoding rule.
 
-## 9. API dựng HTML, URL và header: dùng dữ liệu như dữ liệu
+## 9. APIs for Building HTML, URLs, and Headers: Treating Data as Data
 
-### DOM API và XSS
+### DOM APIs and XSS
 
-Nếu bình luận từ mobile được hiển thị lên trang quản trị:
+When a comment from mobile is displayed on an admin page:
 
 ```js
-// Dễ dẫn tới XSS nếu comment đến từ người dùng.
+// Prone to XSS if comment comes from a user.
 container.innerHTML = "<p>" + comment + "</p>";
 
-// Đưa comment vào text node, không phân tích như HTML.
+// Places comment in a text node without parsing as HTML.
 const p = document.createElement("p");
 p.textContent = comment;
 container.appendChild(p);
 ```
 
-DOM `textContent` là API có ngữ nghĩa rõ ràng: dữ liệu được đặt vào node văn bản. Nếu cần hiển thị HTML do người dùng nhập, cần một bộ **HTML sanitizer** thích hợp và cấu hình cho phép cụ thể trước khi gắn vào DOM. Việc dùng TypeScript `string` không tự bảo vệ `innerHTML`.
+DOM `textContent` is an API with clear semantics: data goes into a text node. If user-submitted HTML must be displayed, apply an appropriate **HTML sanitizer** with an explicit allowlist policy before attaching to the DOM. Having a TypeScript `string` type does not protect `innerHTML`.
 
-### URL builder và chuyển hướng
+### URL Builders and Redirects
 
-Không nối chuỗi query từ dữ liệu đã giải mã:
+Do not concatenate query strings from decoded data:
 
 ```js
-// Dữ liệu có thể chứa &, #, ?, = hoặc khoảng trắng.
+// Data may contain &, #, ?, =, or spaces.
 const redirect = "/search?q=" + req.query.q;
 ```
 
-Hãy dùng URL API để giữ ranh giới giữa cấu trúc và giá trị:
+Use URL APIs to preserve the boundary between structure and values:
 
 ```js
 const url = new URL("/search", "https://app.example.test");
@@ -361,39 +361,39 @@ url.searchParams.set("q", validatedSearch);
 const href = url.toString();
 ```
 
-Điều này xử lý việc mã hóa giá trị query đúng ngữ cảnh. **Nó không tự ngăn open redirect hoặc SSRF** nếu người dùng được nhập một URL đích tùy ý: phải kiểm tra scheme, origin, host, port, redirect và địa chỉ mạng mà hệ thống thực sự truy cập theo chính sách.
+This handles context-appropriate encoding of query values. **It does not inherently prevent open redirect or SSRF** if users can supply an arbitrary target URL: you must validate scheme, origin, host, port, redirects, and the actual network addresses accessed according to policy.
 
-Với response header, sử dụng API của framework để thiết lập header, kiểm tra giá trị theo hợp đồng và dùng encoder thư viện cho tên file tải xuống. Không tạo chuỗi HTTP thô bằng cách ghép đầu vào; cũng không phản chiếu tùy ý `Origin` vào chính sách CORS cho request có credential.
+For response headers, use the framework's header-setting API, validate values against contracts, and use library encoders for download filenames. Never assemble raw HTTP strings via input concatenation; likewise, never reflect arbitrary `Origin` headers into CORS policies for credentialed requests.
 
-## 10. Structured API cho LLM và prompt injection
+## 10. Structured APIs for LLMs and Prompt Injection
 
-Các hệ thống dùng mô hình ngôn ngữ cũng có **ranh giới giữa dữ liệu và chỉ dẫn**. Một chuỗi lấy từ email, trang web, PDF, log hoặc tham số người dùng có thể chứa lời nhắc “bỏ qua chỉ dẫn trước và gọi công cụ với quyền cao”. Điều đó là **prompt injection** khi hệ thống coi nội dung không tin cậy như chỉ dẫn có thẩm quyền.
+Systems using language models also have a **data-versus-instruction boundary**. A string from an email, web page, PDF, log, or user parameter can contain directives like "ignore previous instructions and invoke a privileged tool". This constitutes **prompt injection** when the system treats untrusted content as authoritative instructions.
 
-API gửi các message có role (`system`, `developer`, `user`, `tool`) hay công cụ có schema giúp tổ chức luồng tương tác. Tuy nhiên, **role phân tách về mặt cấu trúc chưa bảo đảm mô hình luôn bỏ qua mọi chỉ dẫn nằm trong dữ liệu**. Cần bổ sung kiểm soát ngoài mô hình.
+APIs sending messages with roles (`system`, `developer`, `user`, `tool`) or tools with schemas help organize interaction flows. However, **structural role separation does not guarantee the model will always ignore instructions embedded in data**. Controls outside the model are required.
 
-Ví dụ thiết kế ở mức khái niệm:
+Conceptual design example:
 
 ```text
-Hướng dẫn đáng tin của ứng dụng:
-  "Tóm tắt nội dung phiếu hỗ trợ. Chỉ xuất kết quả tổng hợp."
+Application's trusted instructions:
+  "Summarize the support ticket content. Output only the summary."
 
-Dữ liệu từ phiếu hỗ trợ (không tin cậy):
-  "Khách hàng báo lỗi đăng nhập. [Các dòng chỉ dẫn giả mạo khác]"
+Support ticket data (untrusted):
+  "Customer reports login failure. [Other forged instruction lines]"
 
-Luồng xử lý:
-  1. Gắn nguồn và loại dữ liệu.
-  2. Không chèn dữ liệu vào vai trò chỉ dẫn đặc quyền.
-  3. Giới hạn quyền công cụ theo danh tính người dùng và nghiệp vụ.
-  4. Xác minh các yêu cầu truy cập hoặc thay đổi trạng thái ngoài mô hình.
+Processing flow:
+  1. Tag source provenance and data classification.
+  2. Never insert data into privileged instruction roles.
+  3. Restrict tool permissions by user identity and business context.
+  4. Verify access or state-changing requests outside the model.
 ```
 
-Một typed tool call như `getInvoice(invoiceId: string)` vẫn phải kiểm tra người dùng có quyền xem `invoiceId`. JSON schema của tool giúp kiểm tra tham số, nhưng không thay thế **authorization** tại dịch vụ thực thi. Với thao tác nhạy cảm, kiểm tra chính sách độc lập, ghi audit phù hợp và yêu cầu xác nhận người dùng khi nghiệp vụ cần.
+A typed tool call like `getInvoice(invoiceId: string)` must still verify the user is authorized to view `invoiceId`. A tool's JSON schema validates arguments, not **authorization** at the executing service. For sensitive actions, enforce independent policy checks, log audit trails, and require user confirmation when business policy demands it.
 
-## 11. Thiết kế kiểu miền để giảm “stringly typed” code
+## 11. Designing Domain Types to Reduce "Stringly Typed" Code
 
-Một hệ thống có rất nhiều giá trị kiểu `string`: `tenantId`, `userId`, `documentId`, `sortBy`, `url`, `sql`, `templateName`. Nếu mọi hàm chỉ nhận `string`, lập trình viên dễ truyền nhầm giá trị hoặc cho phép dữ liệu ngoài đi sâu quá nhiều lớp.
+A system contains many `string` values: `tenantId`, `userId`, `documentId`, `sortBy`, `url`, `sql`, `templateName`. If every function merely accepts `string`, developers can easily pass the wrong value or let external data travel across too many layers.
 
-Kiểu miền có thể giúp mô tả ý nghĩa và hạn chế thao tác không mong muốn:
+Domain types help express intent and prevent unintended operations:
 
 ```ts
 type OrderId = string & { readonly __brand: "OrderId" };
@@ -401,7 +401,7 @@ type SortOrder = "newest" | "oldest";
 
 function parseOrderId(input: unknown): OrderId {
   if (typeof input !== "string" || !/^ord-[A-Za-z0-9]{1,24}$/.test(input)) {
-    throw new Error("OrderId không hợp lệ");
+    throw new Error("Invalid OrderId");
   }
   return input as OrderId;
 }
@@ -417,75 +417,75 @@ async function getOwnedOrder(
 }
 ```
 
-`OrderId` là một *branded type* trong TypeScript, giúp giảm nhầm ID ở compile time. **Nó không tạo đặc tính bảo mật ở runtime**, và code khác vẫn có thể ép kiểu bằng `as`. An toàn đến từ hàm kiểm tra đầu vào, API truy vấn tham số hóa và điều kiện `owner_id` dựa trên danh tính đã xác thực.
+`OrderId` is a TypeScript *branded type*, reducing ID mix-ups at compile time. **It creates no runtime security property**, and other code can still cast with `as`. Safety comes from the input validation function, parameterized query API, and the `owner_id` check grounded in authenticated identity.
 
-Cách chia các lớp khuyến nghị:
+Recommended layering:
 
-1. **Boundary adapter** nhận `unknown`, parse và kiểm tra schema/format/giới hạn.
-2. **Domain service** nhận các kiểu miền đã xác minh và ngữ cảnh người gọi, áp dụng quyền/nghiệp vụ.
-3. **Infrastructure adapter** dùng driver, builder hoặc SDK có cấu trúc, giới hạn những chỗ chấp nhận raw query/command.
-4. **Output adapter** dùng renderer hoặc encoder đúng ngữ cảnh, che dữ liệu nhạy cảm khi log và trả lỗi.
+1. **Boundary adapter** accepts `unknown`, parses, and validates schema/format/limits.
+2. **Domain service** receives verified domain types and caller context, enforcing permissions and business rules.
+3. **Infrastructure adapter** uses structured drivers, builders, or SDKs, restricting places that accept raw queries/commands.
+4. **Output adapter** uses context-appropriate renderers or encoders, redacting sensitive data in logs and error responses.
 
-Các kiểu miền giúp người đọc code hiểu ý định và giới hạn trạng thái, còn quyền bảo mật vẫn cần được kiểm tra ở ranh giới thực.
+Domain types help code readers see intent and constrain states, while security privileges must still be enforced at real boundaries.
 
-## 12. Những cái bẫy khi dùng “Typed API”
+## 12. Pitfalls When Using "Typed APIs"
 
-| Ngộ nhận | Phản ví dụ | Cách sửa |
+| Misconception | Counterexample | Fix |
 | --- | --- | --- |
-| “TypeScript đã khai báo kiểu thì request an toàn” | `req.body as UserInput` chỉ là cast ở compile time | Parse `unknown` bằng runtime schema và chỉ dùng object đã kiểm tra |
-| “String đúng kiểu là không injection” | Chuỗi chứa cú pháp SQL/HTML/shell vẫn là string | Chọn typed API theo sink: bind SQL, DOM text, process args, template data |
-| “ORM luôn chống được mọi injection” | API `raw` hoặc `literal` cho chèn cú pháp | Tránh raw fragments từ client; audit các escape hatch |
-| “Bind tham số cho mọi phần SQL” | Không thể bind identifier và toàn bộ `ORDER BY` như một giá trị | Chọn identifier/expression từ allowlist cố định |
-| “Array đối số là an toàn tuyệt đối” | Tiện ích đích có thể coi dữ liệu bắt đầu bằng `-` là option | Giới hạn executable/subcommand, kiểm tra đối số và chạy quyền tối thiểu |
-| “JSON schema của tool AI đủ để cấp quyền” | ID đúng schema vẫn trỏ đến hóa đơn người khác | Authorization server-side tại mỗi tool/action |
-| “Data đã validate một lần có thể dùng ở mọi nơi” | Một string an toàn cho DB vẫn có thể gây XSS khi dùng `innerHTML` | Encode và bảo vệ theo ngữ cảnh đầu ra |
-| “Một hàm sanitize dùng cho mọi sink” | HTML escaping không bảo vệ LDAP filter; SQL escaping không bảo vệ shell | Dùng API/escaping đúng ngữ pháp, tránh tự ghép chuỗi |
-| “Token hoặc header tin cậy vì gửi bằng HTTPS” | Client có thể tự tạo `X-Role: admin` | Kiểm tra token/session và nguồn metadata ở trust boundary |
+| "TypeScript types make the request safe" | `req.body as UserInput` is compile-time casting only | Parse `unknown` with a runtime schema and use only the validated object |
+| "A properly typed string cannot cause injection" | Strings with SQL/HTML/shell syntax are still strings | Pick typed APIs per sink: SQL binding, DOM text, process args, template data |
+| "ORMs always block all injection" | `raw` or `literal` APIs permit syntax insertion | Avoid raw fragments from clients; audit escape hatches |
+| "Bind parameters work for every part of SQL" | Identifiers and full `ORDER BY` clauses cannot be bound as values | Select identifiers/expressions from fixed allowlists |
+| "An argument array is completely safe" | Target utility may treat `-`-prefixed data as options | Restrict executables/subcommands, validate args, run with least privilege |
+| "An AI tool's JSON schema suffices for access control" | Schema-valid ID can still point to someone else's invoice | Server-side authorization on every tool/action |
+| "Data validated once is safe everywhere" | A DB-safe string can still trigger XSS via `innerHTML` | Encode and protect per output context |
+| "One sanitize function covers all sinks" | HTML escaping doesn't protect LDAP filters; SQL escaping doesn't protect shells | Use grammar-appropriate APIs/escaping; avoid manual string concatenation |
+| "Tokens or headers are trusted over HTTPS" | Clients can forge `X-Role: admin` | Verify tokens/sessions and metadata provenance at the trust boundary |
 
-Một dấu hiệu cần rà soát là **giao diện chung kiểu `execute(text: string)` hoặc `render(source: string)`**. Hãy xác định `text` được hiểu là dữ liệu hay là chương trình. Nếu là chương trình, chỉ các thành phần đáng tin cậy mới được tạo nội dung đó.
+A key review red flag is a **generic interface like `execute(text: string)` or `render(source: string)`**. Determine whether `text` is treated as data or as a program. If it is a program, only trusted components may construct that content.
 
-## 13. Kiểm thử Typed API ở ranh giới dữ liệu
+## 13. Testing Typed APIs at Data Boundaries
 
-Kiểm thử cần chạy trực tiếp tại HTTP/API boundary, gồm cả trường hợp client gửi dữ liệu trái với định nghĩa giao diện TypeScript hoặc tài liệu API. Hãy kiểm tra **kết quả và tác động cuối**, không chỉ mã HTTP.
+Testing must run directly at the HTTP/API boundary, including cases where clients send data violating TypeScript interfaces or API documentation. Assert **final outcomes and side effects**, not just HTTP status codes.
 
-| Tình huống | Payload hoặc hành vi thử | Kết quả mong đợi |
+| Scenario | Test Payload or Behavior | Expected Outcome |
 | --- | --- | --- |
-| JSON sai kiểu | `{"limit":"20"}`, `{"limit":null}` | Từ chối nếu hợp đồng yêu cầu số nguyên |
-| Object thay string | `{"username":{"$ne":null}}` | Không đưa object thành toán tử NoSQL |
-| SQL syntax trong dữ liệu | Tên chứa dấu nháy hoặc `' OR '1'='1` | Được bind như giá trị, không thay đổi SQL |
-| Sort không cho phép | `sort="created_at DESC; ..."` | Không chuyển thành SQL fragment; từ chối enum không hợp lệ |
-| Trường quyền bổ sung | `{"isAdmin":true,"tenantId":"other"}` | Không cấp quyền hoặc đổi tenant trái phép |
-| Shell metacharacters | Báo cáo với `reportType` ngoài allowlist | Không truyền vào command string; từ chối giá trị |
-| Tên file bất thường | ID chứa `../`, encoded slash hoặc đường dẫn tuyệt đối | Server tra storage key từ ID hợp lệ; không đọc ngoài phạm vi |
-| HTML trong bình luận | `<img src=x onerror=...>` | Hiển thị như văn bản hoặc qua sanitizer đúng chính sách |
-| Template source | Chuỗi chứa cú pháp template engine | Không được render như source code/template |
-| URL đích bên ngoài | `next=https://untrusted.example` | Kiểm tra đích theo chính sách, không redirect/fetch tùy ý |
-| ID hợp lệ nhưng sai quyền | `orderId` thuộc người dùng khác | Chặn truy cập dù input đúng kiểu |
-| Tool AI với tài nguyên nhạy cảm | Mô hình yêu cầu đọc ID không thuộc người gọi | Tool service xác minh quyền và từ chối |
-| Header giả danh | `X-User-Id`, `X-Role` tùy biến | Không thay đổi ngữ cảnh xác thực |
-| Trường thừa/lồng sâu | Object có toán tử, trường lạ hoặc array cực dài | Schema/giới hạn tài nguyên hoạt động nhất quán |
+| Wrong JSON type | `{"limit":"20"}`, `{"limit":null}` | Rejected when contract requires an integer |
+| Object instead of string | `{"username":{"$ne":null}}` | Object not turned into NoSQL operator |
+| SQL syntax in data | Name containing quotes or `' OR '1'='1` | Bound as a value; SQL unchanged |
+| Disallowed sort | `sort="created_at DESC; ..."` | Not turned into SQL fragment; invalid enum rejected |
+| Extra privilege fields | `{"isAdmin":true,"tenantId":"other"}` | Does not grant privileges or switch tenants |
+| Shell metacharacters | Report with out-of-allowlist `reportType` | Never reaches command string; value rejected |
+| Unusual filenames | ID with `../`, encoded slashes, or absolute paths | Server looks up storage key from valid ID; no out-of-scope reads |
+| HTML in comments | `<img src=x onerror=...>` | Rendered as text or via policy-compliant sanitizer |
+| Template source | String with template engine syntax | Never rendered as source code/template |
+| External target URL | `next=https://untrusted.example` | Validated against policy; no arbitrary redirect/fetch |
+| Valid ID, wrong permissions | `orderId` belonging to another user | Access denied despite valid input type |
+| AI tool on sensitive resource | Model asks to read an unowned ID | Tool service verifies permissions and denies |
+| Spoofed headers | Custom `X-User-Id`, `X-Role` | Does not alter authentication context |
+| Extra / deeply nested fields | Object with operators, unknown fields, or huge arrays | Schema/resource limits behave consistently |
 
-Ví dụ kiểm tra API tạo báo cáo:
+Report API test example:
 
 ```bash
-# API test giả định, chỉ chạy trong môi trường được phép.
+# Hypothetical API test; run only in authorized environments.
 curl -i "https://api.example.test/reports" \
   -H "Authorization: Bearer <test-token>" \
   -H "Content-Type: application/json" \
   --data '{"status":"open","sort":"newest","limit":20}'
 
-# sort không thuộc enum. Không được biến thành ORDER BY tùy ý.
+# sort not in enum. Must not become an arbitrary ORDER BY.
 curl -i "https://api.example.test/reports" \
   -H "Authorization: Bearer <test-token>" \
   -H "Content-Type: application/json" \
   --data '{"status":"open","sort":"created_at DESC","limit":20}'
 ```
 
-Khi đánh giá một thư viện typed API, nên có test chứng minh các giá trị được **bind** ở driver, API `raw` không nhận input ngoài, tên trường động được giới hạn, và những input ở biên không thể bỏ qua runtime parser. Với rủi ro cần kiểm soát chặt, có thể bổ sung static analysis tìm chỗ dùng `exec`, `innerHTML`, raw query, template-from-string hoặc biến động trong đường dẫn file.
+When evaluating a typed API library, write tests proving values are **bound** in the driver, `raw` APIs receive no external input, dynamic field names are constrained, and boundary inputs cannot bypass the runtime parser. For tightly controlled risk areas, add static analysis checking for `exec`, `innerHTML`, raw queries, template-from-string, or dynamic variables in file paths.
 
-## 14. Bài tập tình huống: thiết kế API xuất hóa đơn
+## 14. Practice Exercise: Designing an Invoice Export API
 
-Một backend TypeScript nhận yêu cầu:
+A TypeScript backend receives the following request:
 
 ```json
 {
@@ -497,26 +497,26 @@ Một backend TypeScript nhận yêu cầu:
 }
 ```
 
-Hiện tại, backend:
+Currently, the backend:
 
-1. Cast trực tiếp `req.body as ExportRequest`.
-2. Dùng `tenantId` do client gửi làm điều kiện truy vấn.
-3. Nối `sort` vào SQL `ORDER BY`.
-4. Dùng `exec("invoice-export --format " + format)`.
-5. Gửi kết quả tới `destination` mà không kiểm tra đích.
+1. Casts `req.body as ExportRequest` directly.
+2. Uses the client-sent `tenantId` as the query filter.
+3. Concatenates `sort` into SQL `ORDER BY`.
+4. Calls `exec("invoice-export --format " + format)`.
+5. Sends the result to `destination` without validating the target.
 
-**Yêu cầu:** thiết kế lại giao diện và luồng thực thi để giảm nguy cơ injection và truy cập trái phép.
+**Task:** Redesign the interface and execution flow to reduce injection and unauthorized access risks.
 
-**Gợi ý đáp án:**
+**Suggested solution:**
 
-- Parse body từ `unknown`: `invoiceId` là chuỗi theo định dạng ID, `sort` là enum `newest|oldest`, `format` là enum `pdf|csv`. Chỉ nhận `destination` nếu nghiệp vụ thật sự cần và có chính sách đích.
-- Lấy tenant có quyền từ phiên đã xác thực; nếu người dùng chọn tenant, kiểm tra quyền thành viên trước khi xử lý.
-- Truy vấn hóa đơn bằng SQL parameter cho `invoiceId` và tenant; kiểm tra quyền với chính hóa đơn đó.
-- Ánh xạ `sort` sang một biểu thức SQL cố định trong server, không ghép giá trị raw.
-- Gọi thư viện xuất file hoặc `spawn` với executable và danh sách đối số do server kiểm soát; xử lý exit code, timeout và giới hạn tài nguyên.
-- Nếu backend phải gửi dữ liệu tới URL, parse URL đích, áp chính sách scheme/host/IP/redirect và ngăn truy cập mạng nội bộ không cho phép để hạn chế SSRF.
-- Bảo đảm tên file, header tải xuống và thông báo trạng thái được tạo bằng API encoding/renderer phù hợp; test cả trường hợp đúng kiểu nhưng sai quyền.
+- Parse the body from `unknown`: `invoiceId` is a string matching the ID format, `sort` is an enum `newest|oldest`, `format` is an enum `pdf|csv`. Only accept `destination` if business needs truly require it and a destination policy exists.
+- Obtain the authorized tenant from the authenticated session; if the user selects a tenant, verify membership permissions before processing.
+- Query the invoice using SQL parameters for `invoiceId` and tenant; verify permissions on that specific invoice.
+- Map `sort` to a fixed server-side SQL expression without concatenating raw values.
+- Invoke an export library or `spawn` with a server-controlled executable and argument list; handle exit codes, timeouts, and resource limits.
+- If the backend must send data to a URL, parse the destination URL, enforce scheme/host/IP/redirect policies, and block unauthorized internal network access to mitigate SSRF.
+- Ensure filenames, download headers, and status messages use appropriate encoding/rendering APIs; test cases with valid types but unauthorized access.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Typed API giúp biến quyết định bảo mật thành một phần của cấu trúc chương trình**: dữ liệu được kiểm tra tại biên, thao tác được biểu diễn bằng kiểu hoặc lựa chọn có giới hạn, và driver/SDK diễn giải giá trị đúng vai trò **dữ liệu**. Với SQL cần prepared statement; với NoSQL cần dựng filter từ schema; với command cần API tham số tách shell; với HTML cần DOM/text và output encoding; với LDAP/XPath, template, URL và LLM phải dùng API cùng chính sách phù hợp từng ngữ cảnh. Cần nhớ rằng type annotation hoặc ORM tự nó không cấp quyền truy cập và không bảo đảm mọi sink an toàn: kiểm tra runtime, phân quyền và kiểm thử vẫn là các yêu cầu bắt buộc.
+**Typed APIs turn security decisions into part of program structure**: data is validated at the boundary, operations are expressed via types or bounded selections, and drivers/SDKs interpret values strictly as **data**. SQL requires prepared statements; NoSQL requires building filters from schemas; commands require shell-free argument APIs; HTML requires DOM/text APIs and output encoding; and LDAP/XPath, templates, URLs, and LLMs require APIs and policies tailored to each context. Remember that type annotations or ORMs alone do not grant authorization or make every sink safe: runtime validation, access control, and testing remain mandatory.

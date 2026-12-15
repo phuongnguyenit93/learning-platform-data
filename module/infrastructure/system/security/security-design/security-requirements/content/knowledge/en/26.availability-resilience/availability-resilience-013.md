@@ -1,259 +1,259 @@
 # Dependency failure
 
-## 1. Biến sự cố phụ thuộc thành một phần của đặc tả
+## 1. Making dependency failures part of the specification
 
-Dependency failure là tình huống một thành phần mà hệ thống cần không cung cấp được kết quả theo hợp đồng: không kết nối được, trả quá chậm, trả dữ liệu thiếu hoặc sai, không thực hiện được thao tác, hoặc không còn đủ cơ sở để tin cậy. Dependency có thể là cơ sở dữ liệu, dịch vụ định danh, kho đối tượng, hàng đợi, DNS, hệ thống quản lý khóa, API bên thứ ba hay một thành phần nội bộ.
+A dependency failure occurs when a component the system relies on fails to deliver results per contract: unreachable, responding too slowly, returning missing or wrong data, failing to execute operations, or no longer offering trustworthy grounds. Dependencies can be databases, identity services, object stores, queues, DNS, key management systems, third-party APIs, or internal components.
 
-Trong chương Availability và resilience của module yêu cầu bảo mật, mục tiêu không dừng ở việc dự phòng một máy chủ. Người đặc tả cần chuyển mục tiêu bảo vệ dữ liệu và mô hình đe dọa thành hành vi rõ ràng khi một điều kiện tiên quyết của nghiệp vụ bị thiếu. Hệ thống có thể tiếp tục phục vụ một số chức năng, trì hoãn công việc khác và dừng thao tác nhạy cảm; mỗi quyết định phải có điều kiện và tiêu chí kiểm chứng.
+In the Availability and Resilience chapter of the security requirements module, the goal does not stop at adding a standby server. Specifiers must translate data-protection goals and threat models into clear behaviors when a business precondition is missing. The system may continue serving certain features, defer other tasks, and halt sensitive operations; each decision requires explicit conditions and verification criteria.
 
-Ví dụ, dịch vụ gợi ý nội dung không trả lời thì nền tảng có thể bỏ phần cá nhân hóa. Dịch vụ kiểm tra quyền sửa điểm không trả lời thì nền tảng không được tự cấp quyền sửa. Kho lưu trữ báo timeout khi nhận bài tập thì chưa đủ cơ sở để khẳng định đã lưu hoặc chưa lưu. Ba trường hợp đều liên quan dependency nhưng cần ba hợp đồng khác nhau.
+For example, if the content recommendation service stops replying, the platform can omit personalization. If the grade-edit authorization service stops replying, the platform must not self-grant edit rights. If the storage service reports a timeout while receiving an assignment, that alone is insufficient to confirm whether it saved or not. All three cases involve dependencies yet demand three different contracts.
 
-Câu “ứng dụng phải xử lý được lỗi bên thứ ba” còn thiếu ít nhất: lỗi nào, ảnh hưởng tới luồng nào, có thể chờ bao lâu, giữ bao nhiêu tài nguyên, được phép dùng dữ liệu thay thế nào, trạng thái dữ liệu sau lỗi là gì và phục hồi được chứng minh bằng cách nào. Bài này xây dựng các thành phần đó bằng một nền tảng học tập giả định. Mọi con số và mã yêu cầu là ví dụ thiết kế, cần hiệu chỉnh theo dữ liệu đo và mức rủi ro được chấp nhận.
+"The application must handle third-party errors" lacks at least: which errors, affecting which flows, max wait time, resources held, permitted substitute data, post-fault data state, and how recovery is proven. This lesson builds those elements using a hypothetical learning platform. All numbers and requirement IDs are design examples, requiring calibration to measured data and accepted risk levels.
 
-## 2. Lập bản đồ dependency theo luồng nghiệp vụ
+## 2. Mapping dependencies by business flow
 
-Một danh sách tên dịch vụ chưa cho thấy thành phần nào thực sự cần thiết đối với một thao tác. Cần mô tả dependency theo luồng, điểm gọi, loại thao tác đọc/ghi, giai đoạn sử dụng và ranh giới tin cậy. Một dịch vụ có thể không cần để phục vụ phiên đang chạy nhưng lại bắt buộc để khởi động instance mới hoặc khôi phục sau sự cố.
+A list of service names fails to reveal which components are genuinely essential to an operation. Map dependencies by flow, call site, read/write type, usage phase, and trust boundary. A service unnecessary for serving active sessions may still be mandatory for booting new instances or recovering after outages.
 
-[Hướng dẫn failure mode analysis của Microsoft](https://learn.microsoft.com/en-us/azure/well-architected/reliability/failure-mode-analysis) đề xuất phân tích các bước của luồng quan trọng, dependency và phạm vi ảnh hưởng của từng dạng lỗi. Áp dụng vào bài này, mỗi bản ghi dependency phải gắn với kết quả người dùng và kiểm soát bảo mật cụ thể.
+Microsoft's [failure mode analysis guidance](https://learn.microsoft.com/en-us/azure/well-architected/reliability/failure-mode-analysis) recommends analyzing steps of critical flows, dependencies, and blast radius of each failure mode. Applied here, every dependency record must tie to user outcomes and concrete security controls.
 
-| Luồng | Dependency trực tiếp | Phụ thuộc gián tiếp hoặc dùng chung | Kết quả cần bảo vệ |
+| Flow | Direct dependencies | Indirect or shared dependencies | Outcome to protect |
 |---|---|---|---|
-| Đọc bài học riêng tư | Policy, kho nội dung | DNS, mạng, danh tính dịch vụ, khóa mã hóa | Chỉ người đủ quyền đọc được đúng nội dung |
-| Nộp tệp bài tập | Kho đối tượng, cơ sở dữ liệu tiếp nhận | Quota, khóa mã hóa, credential, mạng | Biên nhận phản ánh đúng trạng thái lưu bền vững |
-| Quét tệp và cho phép tải | Hàng đợi, scanner, kho cách ly | Worker, chữ ký/cấu hình scanner, metadata | Tệp chưa đạt điều kiện không đi vào đường tải thông thường |
-| Sửa điểm hoặc sửa vai trò | Policy, cơ sở dữ liệu, audit theo hợp đồng | MFA, identity, thời gian, secret | Không thực hiện khi thiếu điều kiện bắt buộc |
-| Gửi thông báo thường | Hàng đợi, nhà cung cấp email | DNS, quota account, secret provider | Không làm tắc luồng tiếp nhận đã hoàn thành |
-| Mở rộng hoặc phục hồi instance | Control plane, image registry, cấu hình, secret | IAM, mạng quản trị, hệ thống triển khai | Có thể khởi động an toàn trong kịch bản cần phục hồi |
+| Reading private lessons | Policy, content store | DNS, network, service identity, encryption keys | Only authorized principals read exact content |
+| Submitting assignment files | Object storage, intake database | Quotas, encryption keys, credentials, network | Receipts accurately reflect durable persistence state |
+| Scanning files and enabling downloads | Queue, scanner, quarantine store | Workers, scanner signatures/configs, metadata | Files failing checks never enter normal download paths |
+| Editing grades or roles | Policy, database, auditing per contract | MFA, identity, time, secrets | Never execute when mandatory conditions are missing |
+| Sending routine notifications | Queue, email provider | DNS, account quotas, secret provider | Never block already-completed intake flows |
+| Scaling or recovering instances | Control plane, image registry, config, secrets | IAM, admin network, deployment system | Safe startup possible during recovery scenarios |
 
-Sơ đồ nhỏ giúp thấy một số đường phụ thuộc chung:
+A small diagram helps expose shared dependency paths:
 
 ```mermaid
 flowchart LR
-    U[Người học] --> API[Learning API]
+    U[Learner] --> API[Learning API]
     API --> P[Policy service]
-    API --> DB[CSDL tiếp nhận]
-    API --> OBJ[Kho đối tượng]
+    API --> DB[Intake DB]
+    API --> OBJ[Object store]
     DB --> OUT[Outbox]
-    OUT --> Q[Hàng đợi]
-    Q --> W[Worker quét tệp]
+    OUT --> Q[Queue]
+    Q --> W[File-scan worker]
     W --> OBJ
-    API -. cần theo thao tác .-> KEY[Dịch vụ khóa và secret]
-    W -. cần theo thao tác .-> KEY
+    API -. per-operation need .-> KEY[Key and secret service]
+    W -. per-operation need .-> KEY
 ```
 
-Sơ đồ không chứng minh các dependency độc lập. API và policy có thể dùng cùng DNS; kho chính và kho dự phòng có thể cùng tài khoản quản trị; hai vùng có thể dùng cùng dịch vụ cấp credential. Những quan hệ này phải được ghi lại dưới dạng giả định cần xác minh.
+The diagram does not prove dependencies are independent. API and policy may share DNS; primary and backup stores may share an admin account; two regions may share one credential issuer. These links must be documented as assumptions needing verification.
 
-Với mỗi dependency, nên có định danh ổn định, chủ sở hữu, người liên hệ, phạm vi tenant/vùng, loại dữ liệu, giao thức, giới hạn tải, timeout, quota, cách cấp credential, điều kiện phục hồi và nguồn bằng chứng. Danh mục dùng trong đặc tả không chứa secret thực. Khi thêm SDK, proxy hoặc sidecar, phải xét các dependency mới mà chúng tạo ra.
+Each dependency should carry a stable ID, owner, contact, tenant/region scope, data type, protocol, load limits, timeouts, quotas, credential issuance method, recovery conditions, and evidence sources. Inventories in specifications contain no real secrets. Whenever adding SDKs, proxies, or sidecars, evaluate the new dependencies they introduce.
 
-## 3. Phân loại dạng lỗi và mức tin cậy của kết quả
+## 3. Classifying failure modes and result trustworthiness
 
-“Dependency down” thường chỉ gợi một lỗi kết nối hoàn toàn. Trên thực tế, lỗi từng phần và kết quả không xác định khó xử lý hơn. Yêu cầu cần tách quan sát tại client khỏi kết luận về tình trạng toàn bộ provider.
+"Dependency down" usually evokes complete connection loss. In practice, partial failures and undetermined outcomes are harder to handle. Requirements must separate client-side observations from conclusions about the whole provider's health.
 
-| Dạng lỗi | Quan sát có thể có | Điều không được tự suy ra | Câu hỏi đặc tả |
+| Failure mode | Possible observations | What must not be assumed | Specification questions |
 |---|---|---|---|
-| Không truy cập được | DNS lỗi, connect timeout, reset | Mọi vùng/provider đều ngừng hoạt động | Phạm vi mạng nào bị ảnh hưởng và deadline kết thúc ở đâu? |
-| Chậm hoặc treo | Kết nối còn nhưng kết quả quá hạn | Tác vụ từ xa đã bị hủy | Tài nguyên nào còn bị giữ và giải phóng khi nào? |
-| Lỗi từng phần | Một shard, tenant, API hoặc vùng lỗi | Toàn bộ dependency cùng hỏng | Có cô lập được phạm vi mà không gây ảnh hưởng chéo? |
-| Quota hoặc quá tải | `429`, hàng đợi dài, pool đầy | Tăng retry sẽ giúp phục hồi | Quota thuộc tenant, account hay cả provider? |
-| Sai giao thức/dữ liệu | `200` nhưng schema sai, thiếu trường, checksum sai | Thành công HTTP là thành công nghiệp vụ | Dữ liệu nào được tin và khi nào phải loại bỏ? |
-| Dữ liệu cũ hoặc không nhất quán | Replica chậm, cache hết hạn, quyền thu hồi chưa lan | Dữ liệu còn tồn tại là dữ liệu còn hợp lệ | Giới hạn độ cũ và yêu cầu nhất quán nào cần giữ? |
-| Kết quả ghi chưa xác định | Timeout hoặc mất phản hồi sau khi gửi | Ghi thất bại chắc chắn và có thể làm lại | Có idempotency, truy vấn trạng thái và đối soát không? |
-| Danh tính hoặc toàn vẹn không đạt | Chứng chỉ sai, chữ ký không hợp lệ, issuer lạ | Có thể bỏ kiểm tra để tiếp tục phục vụ | Khi nào cô lập đường gọi và kích hoạt điều tra bảo mật? |
-| Credential/cấu hình không hợp lệ | Service bị `401`/`403`, secret hết hiệu lực | Người dùng hiện tại nhập sai mật khẩu | Ai chịu trách nhiệm xoay khóa, rollback và phục hồi? |
+| Unreachable | DNS error, connect timeout, reset | All regions/providers are down | Which network scope is affected and where does the deadline end? |
+| Slow or hanging | Connection stays open yet results time out | Remote work was canceled | Which resources remain held and when are they freed? |
+| Partial failure | One shard, tenant, API, or region fails | Whole dependency is broken | Can scope be isolated without cross-impact? |
+| Quota or overload | `429`, long queues, full pools | Increasing retries helps recovery | Does quota belong to tenant, account, or entire provider? |
+| Protocol/data mismatch | `200` yet invalid schema, missing fields, bad checksum | HTTP success equals business success | Which data is trusted and when must it be rejected? |
+| Stale or inconsistent data | Lagging replica, expired cache, unpropagated revocation | Existing data remains valid data | What staleness limits and consistency rules must hold? |
+| Undetermined write outcome | Timeout or dropped response after send | Write definitely failed and can repeat | Are idempotency, status lookup, and reconciliation present? |
+| Identity or integrity failure | Bad certificate, invalid signature, unknown issuer | Checks can be skipped to keep serving | When to sever the call path and trigger security investigation? |
+| Invalid credentials/config | Service hits `401`/`403`, expired secret | Current user entered wrong password | Who rotates keys, rolls back, and restores? |
 
-Một quyết định quyền `DENY` hợp lệ hoặc lỗi validation của người dùng không tự thể hiện dependency hỏng. Ngược lại, `401` do credential của service bị thu hồi là một vấn đề khác với người dùng chưa đăng nhập. Bảng phân loại phải dựa trên hợp đồng từng đích, không dùng một quy tắc chung rằng mọi mã `4xx` là do client và mọi mã `5xx` đều retry được.
+A valid `DENY` permission verdict or user validation error does not signify a broken dependency. Conversely, `401` due to revoked service credentials differs completely from an unauthenticated user. Classification tables must follow each target's contract rather than a blanket rule that all `4xx` are client faults and all `5xx` are retryable.
 
-Khi có dấu hiệu dependency bị xâm nhập, việc chuyển sang endpoint khác vẫn cần đánh giá độ tin cậy. Dữ liệu sai có thể đã được sao chép sang nơi dự phòng. Phục hồi tính sẵn sàng không tự khôi phục tính toàn vẹn; cần biết nguồn dữ liệu và phiên bản cấu hình nào còn được tin cậy.
+When suspecting a compromised dependency, failing over to another endpoint still demands trust evaluation. Bad data may have replicated to standby targets. Restoring availability does not automatically restore integrity; identify which data sources and config versions remain trustworthy.
 
-## 4. Gắn dạng lỗi với rủi ro và bất biến bảo mật
+## 4. Mapping failure modes to risks and security invariants
 
-Bất biến là điều phải tiếp tục đúng trong cả đường bình thường, suy giảm và phục hồi. Trong nền tảng ví dụ, tenant A không được đọc dữ liệu tenant B; sửa điểm phải có quyết định quyền hợp lệ; không cấp trạng thái tệp sạch khi chưa có bằng chứng quét; biên nhận nộp bài phải có cơ sở lưu bền vững theo hợp đồng.
+Invariants are properties that must stay true across normal, degraded, and recovery paths. In our example platform, Tenant A must never read Tenant B's data; grade edits require valid permission verdicts; files never receive clean status without scan evidence; submission receipts require durable persistence per contract.
 
-| Rủi ro | Chuỗi diễn biến | Bất biến cần bảo vệ |
+| Risk | Progression | Invariant to protect |
 |---|---|---|
-| R-DEP-01 — Lỗi lan truyền | Gợi ý treo, chiếm hết pool, kéo theo đăng nhập và nộp bài | Chức năng ít quan trọng không chiếm vô hạn tài nguyên của luồng ưu tiên |
-| R-DEP-02 — Vượt quyền khi suy giảm | Policy lỗi, ứng dụng dùng default allow | Thiếu kết quả quyền không tạo thêm quyền |
-| R-DEP-03 — Mất hoặc trùng dữ liệu | Timeout sau commit, client gửi lại hoặc ứng dụng báo đã nhận sai | Trạng thái nghiệp vụ và tác dụng phụ được kiểm soát theo định danh ổn định |
-| R-DEP-04 — Mất cách ly dữ liệu | Failover/cache dùng sai tenant hoặc sai vùng được phép | Ranh giới dữ liệu giữ nguyên ở đường thay thế |
-| R-DEP-05 — Hỏng niềm tin | Bỏ TLS/chữ ký hoặc dùng dữ liệu sai để tăng tỷ lệ thành công | Nguồn và tính toàn vẹn dữ liệu vẫn được kiểm tra |
-| R-DEP-06 — Phục hồi gây outage mới | Mọi instance retry, xả backlog và mở lại kết nối cùng lúc | Tổng tải phục hồi không vượt ngân sách đã xác định |
-| R-DEP-07 — Không thể tự khôi phục | Muốn scale nhưng control plane, secret hoặc image registry cũng lỗi | Kịch bản phục hồi nêu đủ dependency và điều kiện thực hiện |
-| R-DEP-08 — Mù quan sát | Logging chung bị nghẽn, fallback `200` che lỗi thật | Trạng thái suy giảm và khoảng trống bằng chứng được nhận biết |
+| R-DEP-01 — Cascading failure | Recommendations hang, exhaust pools, drag down logins and submissions | Low-priority features never consume unbounded resources of priority flows |
+| R-DEP-02 — Privilege escalation under degradation | Policy fails, app falls back to default allow | Missing permission verdicts create zero extra permissions |
+| R-DEP-03 — Data loss or duplication | Post-commit timeout, client resends or app falsely confirms | Business state and side effects controlled under stable identifiers |
+| R-DEP-04 — Loss of data isolation | Failover/cache uses wrong tenant or unapproved region | Data boundaries stay intact on alternate paths |
+| R-DEP-05 — Broken trust | Skipping TLS/signatures or using bad data to raise success rates | Data origin and integrity remain verified |
+| R-DEP-06 — Recovery triggers new outage | All instances retry, drain backlogs, and reopen connections together | Total recovery load stays within defined budgets |
+| R-DEP-07 — Unable to self-recover | Wanting to scale yet control plane, secrets, or image registry also fail | Recovery scenarios list all startup dependencies and conditions |
+| R-DEP-08 — Blind observability | Shared logging clogs, `200` fallbacks mask real failures | Degraded states and evidence gaps remain visible |
 
-Threat model cần xét tác nhân cố ý khai thác những chuỗi này: tạo tải vào endpoint rẻ để chiếm tài nguyên downstream đắt; tạo lỗi quota của một tenant để ảnh hưởng tenant khác; cố ép fallback dùng dữ liệu cũ; hoặc chờ thời điểm kiểm soát không sẵn sàng để thực hiện thao tác nhạy cảm. Không cần khẳng định mọi outage là tấn công; thiết kế phải giữ kiểm soát khi chưa biết nguyên nhân.
+Threat models must address actors intentionally exploiting these chains: flooding cheap endpoints to tie up expensive downstream resources; exhausting one tenant's quota to hurt others; forcing stale cache fallbacks; or waiting until controls are unavailable to trigger sensitive operations. We need not assert every outage is an attack; designs must retain control when causes remain unknown.
 
-Bất biến nên kiểm chứng trên dữ liệu và tác dụng phụ, không chỉ trên mã phản hồi. Trả `503` nhưng đã ghi điểm hoặc đã phát lệnh sửa vai trò vẫn là vi phạm. Ngược lại, trả `202` chỉ có ý nghĩa đúng nếu API thực sự hỗ trợ nhận bất đồng bộ và công việc đã được lưu với bảo đảm tương ứng.
+Verify invariants on data and side effects, not just response codes. Returning `503` while having already written grades or dispatched role-edit commands still violates invariants. Conversely, returning `202` makes sense only if the API supports async intake and work saved with matching guarantees.
 
-## 5. Chọn hành vi khi mất dependency theo từng thao tác
+## 5. Choosing per-operation behavior when dependencies fail
 
-Đặc tả phải đưa ra quyết định nghiệp vụ cho từng cặp thao tác và dạng lỗi. Có thể dùng dữ liệu thay thế đã duyệt, trả kết quả giới hạn, trì hoãn một tác vụ đã lưu bền vững hoặc dừng thao tác. Nhãn “critical” của cả dịch vụ chưa đủ để quyết định mọi endpoint trong đó.
+Specifications must make business decisions per operation and failure mode pair. Options include approved substitute data, bounded responses, deferring durably saved tasks, or halting operations. A service-wide "critical" label cannot decide every endpoint inside it.
 
-| Thao tác | Khi dependency không đáp ứng | Điều kiện tiếp tục | Hành vi không được phép |
+| Operation | When dependency fails | Continuation conditions | Prohibited behavior |
 |---|---|---|---|
-| Gợi ý bài học công khai | Bỏ cá nhân hóa hoặc trả danh sách công khai đã duyệt | Không chứa nội dung riêng tư, tài nguyên fallback có giới hạn | Lấy dữ liệu riêng tư từ cache chung |
-| Đọc nội dung riêng tư | Phải có quyền được xác minh theo policy đã chọn | Có đủ bằng chứng xác thực và quyền hợp lệ cho request hiện tại | Cho phép vì kho nội dung vẫn truy cập được |
-| Sửa điểm/sửa vai trò | Dừng khi không xác minh được quyền bắt buộc | Chỉ thực hiện sau quyết định hợp lệ; ví dụ này không dùng cached allow | Gán quyền mặc định để giảm lỗi |
-| Nộp bài có biên nhận | Chỉ xác nhận sau các bước lưu bắt buộc | Có định danh tiếp nhận, nội dung và metadata đã lưu theo hợp đồng | Nói đã nộp khi dữ liệu chỉ còn trong RAM |
-| Tệp đã lưu nhưng chờ scanner | Giữ cách ly, trả trạng thái chờ kiểm tra | Kho cách ly, quota và chính sách nhận chờ còn hợp lệ | Cho tải như tệp sạch |
-| Gửi thông báo thường | Có thể gửi sau từ hàng đợi bền vững | Đã ghi công việc, có hạn chờ và quota | Khẳng định đã giao email chỉ vì đã enqueue |
-| Audit của thao tác nhạy cảm | Theo hợp đồng audit của thao tác đó | Có cơ chế ghi bền vững được chấp thuận hoặc dừng thực hiện | Bỏ sự kiện một cách âm thầm |
+| Public lesson recommendations | Drop personalization or serve curated public list | Zero private content; bounded fallback resources | Pulling private data from shared caches |
+| Reading private content | Must hold verified permissions per chosen policy | Sufficient authn and current valid authz evidence for request | Allowing merely because content store is reachable |
+| Editing grades/roles | Halt when mandatory permissions cannot verify | Execute only after valid verdict; example bans cached allow | Assigning default permissions to lower error counts |
+| Submission with receipt | Confirm only after mandatory save steps | Intake ID, content, and metadata persisted per contract | Saying submitted when data sits only in RAM |
+| File saved awaiting scanner | Hold in quarantine, return pending-scan status | Quarantine store, quota, and intake policy remain valid | Letting users download as clean files |
+| Routine notifications | Defer via durable queue | Task saved with wait bounds and quotas | Claiming email delivered solely from enqueue |
+| Sensitive action audits | Obey that action's audit contract | Approved durable sink available or halt execution | Dropping events silently |
 
-[OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#deny-by-default) khuyến nghị từ chối mặc định và xác minh quyền trên mọi request. Trong kịch bản này, thiếu kết quả policy là tình trạng không xác minh được điều kiện thực hiện. Nó không được chuyển thành `ALLOW`, cũng không nên bị ghi sai thành người dùng có credential không hợp lệ.
+The [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#deny-by-default) recommends deny-by-default and checking permissions on every request. Here, a missing policy verdict means execution preconditions cannot be verified. It must never become `ALLOW`, nor be mislogged as invalid user credentials.
 
-Xác thực token bằng khóa công khai đã tin cậy tại chỗ là một trường hợp cần nêu rõ điều kiện. Nếu chính sách cho phép hoạt động khi dịch vụ tải khóa tạm thời không truy cập được, hệ thống vẫn phải kiểm tra chữ ký, issuer, audience, thời hạn và các điều kiện bắt buộc khác. Phải có giới hạn sử dụng khóa/cấu hình đã cache, xử lý khóa lạ, thay đổi khóa khẩn cấp và yêu cầu thu hồi tương ứng. Không thể chỉ nói “token còn hạn nên mọi quyền đều còn hiệu lực”. Thao tác cần trạng thái thu hồi mới mà không kiểm chứng được phải tuân theo chính sách dừng đã định.
+Validating tokens locally via trusted cached public keys needs explicit terms. If policy allows operating while the key-fetching service is temporarily unreachable, systems must still verify signatures, issuer, audience, expiry, and mandatory claims. Cap cached key/config lifetimes and address unknown keys, emergency key rotation, and corresponding revocation checks. Never claim "token hasn't expired so all permissions stay valid." Operations needing fresh revocation states that cannot be checked must obey defined halt policies.
 
-Mọi fallback có dữ liệu cache cần ràng buộc tenant, chủ thể/phạm vi truy cập, tài nguyên, thao tác, phiên bản dữ liệu/policy và độ mới tối đa. TTL không bảo đảm phản ánh ngay một lần thu hồi quyền xảy ra trong TTL. Nếu không xác định được độ mới hoặc nguồn cache không đạt kiểm tra toàn vẹn, không sử dụng nó như bằng chứng cho phép.
+All cache-based data fallbacks must bind tenant, principal/access scope, resource, operation, data/policy version, and max staleness. TTL does not ensure reflecting a permission revocation that occurred inside that TTL. If freshness cannot be verified or cache integrity fails, never use it as permission evidence.
 
-## 6. Đặt ngân sách thời gian và tài nguyên trước khi xảy ra lỗi
+## 6. Setting time and resource budgets before faults happen
 
-Khi dependency chậm, số request đang chờ và lượng tài nguyên bị giữ tăng. Một mô hình đơn giản trong trạng thái ổn định là `L = λ × W`, với `L` là số công việc trung bình trong hệ thống, `λ` là tốc độ công việc và `W` là thời gian trung bình tồn tại của công việc trong cùng phạm vi đo. Ví dụ, 200 attempt/giây và thời gian giữ trung bình hai giây tương ứng khoảng 400 attempt đang tồn tại. Đây là mô hình trung bình với giả định nhất quán, không phải trần concurrency khi tải bùng phát.
+When dependencies slow, waiting requests and held resources grow. A simple steady-state model is `L = λ × W`, where `L` is average work in the system, `λ` is work rate, and `W` is average dwell time within the same measurement scope. For example, 200 attempts/second with two-second average hold corresponds to roughly 400 active attempts. This is an average model under steady assumptions, not a concurrency cap during bursts.
 
-Mỗi luồng cần có deadline end-to-end; mỗi lần gọi cần có ngân sách nằm trong thời gian còn lại. Thời gian đợi admission, DNS, kết nối, TLS, gửi dữ liệu, đọc dữ liệu, backoff và tạo phản hồi phải được tính đúng theo client thực tế. Không đặt lại toàn bộ deadline mỗi khi retry hoặc chuyển endpoint.
+Every flow needs an end-to-end deadline; every call needs a budget fitting remaining time. Admission wait, DNS, connect, TLS, write, read, backoff, and response generation must all be accounted per actual client behavior. Never reset the full deadline on retries or endpoint switches.
 
-Ví dụ profile cho widget gợi ý: endpoint có ngân sách 1.200 ms; tối đa hai attempt outbound, mỗi attempt không quá 300 ms; chỉ một khoảng backoff ngẫu nhiên tối đa 100 ms; ngân sách local 200 ms và admission tối đa 100 ms. Tổng phân bổ là 1.000 ms, còn 200 ms dự phòng. Adapter không bắt đầu attempt nếu thời gian còn lại không đủ. Các con số là hợp đồng minh họa, cần kiểm tra bằng phép đo thực tế.
+Example profile for the recommendation widget: endpoint has 1,200 ms budget; max two outbound attempts, max 300 ms each; one random backoff max 100 ms; 200 ms local budget and max 100 ms admission. Total allocation is 1,000 ms, leaving 200 ms reserve. Adapters skip attempts if remaining time is insufficient. Numbers are illustrative contracts requiring verification via real measurements.
 
-Giới hạn tài nguyên cho profile có thể là 16 attempt đang thực sự chạy mỗi instance, không có hàng đợi chờ permit của widget, và trần 20 instance ở deployment được kiểm chứng. Trần lý thuyết của riêng lớp này là 320 attempt đồng thời; phải cộng worker, probe, SDK và client khác trước khi so với năng lực downstream. Scale thêm instance làm thay đổi ngân sách toàn hệ thống.
+Resource limits for this profile may cap at 16 real running attempts per instance, zero permit-wait queue for the widget, and 20 instances max in the verified deployment. The class's theoretical ceiling is 320 concurrent attempts; add workers, probes, SDKs, and other clients before comparing against downstream capacity. Scaling instances alters system-wide budgets.
 
-Yêu cầu cần bao phủ cả lời gọi đã timeout ở tầng trên nhưng tác vụ nền chưa kết thúc. Cancellation có thể chỉ dừng chờ, không dừng xử lý ở provider. Phải giới hạn số tác vụ còn chạy, thời gian giữ connection và cơ chế thu hồi tài nguyên. Không trả permit sớm rồi tiếp tục tạo tác vụ nền để vượt giới hạn thực.
+Requirements must cover upper-layer timeouts where background work continues. Cancellation may halt waiting without halting work at providers. Cap still-running tasks, connection hold times, and resource reclamation mechanics. Never free permits early while spawning background work past real caps.
 
-Tách pool và quota theo lớp chức năng giúp widget không làm cạn tài nguyên của nộp bài. Nếu dùng chung pool thì phải chứng minh cơ chế ưu tiên hoặc phần tài nguyên dự trữ đáp ứng được yêu cầu. Hàng đợi vô hạn, thread pool tự tăng không giới hạn và buffer phản hồi không có trần đều làm suy yếu ngân sách đã đặc tả.
+Separating pools and quotas by functional class prevents the widget from exhausting submission resources. If sharing pools, prove priority or reserved-capacity mechanisms satisfy requirements. Unbounded queues, unbounded auto-growing thread pools, and uncapped response buffers undermine specified budgets.
 
-## 7. Cô lập lỗi và kiểm soát lượng công việc phát sinh
+## 7. Fault isolation and controlling generated work
 
-Retry, circuit breaker, bulkhead, rate limiting và load shedding tác động lên những phần khác nhau của luồng. Chọn tổ hợp theo rủi ro, rồi đặc tả bằng kết quả quan sát được; tên pattern không tự tạo một giới hạn bảo đảm.
+Retries, circuit breakers, bulkheads, rate limiting, and load shedding act on different parts of the flow. Pick combinations by risk, then specify observable outcomes; pattern names alone create no guaranteed limits.
 
-| Cơ chế | Yêu cầu mà nó có thể hỗ trợ | Điều kiện phải bổ sung |
+| Mechanism | Requirements it can support | Conditions that must be added |
 |---|---|---|
-| Timeout/deadline | Giới hạn thời gian chờ | Phạm vi timer, cancellation và tài nguyên còn chạy |
-| Bulkhead | Cô lập lượng công việc đồng thời | Pool nào, trần bao nhiêu, admission và thời gian trả permit |
-| Circuit breaker | Ngừng gọi thêm khi lỗi đạt chính sách | Phạm vi, cách phân loại mẫu, trạng thái thử và hành vi khi bị chặn |
-| Rate limit/quota | Giới hạn tốc độ theo chủ thể hoặc miền tài nguyên | Burst, tenant, quota provider và hành vi khi hết quota |
-| Retry có giới hạn | Khắc phục một số lỗi tạm thời | Idempotency, tổng attempt, deadline, backoff và jitter |
-| Load shedding | Giữ hệ thống còn khả năng phục vụ | Ưu tiên nghiệp vụ, phản hồi và chống lạm dụng |
-| Hàng đợi bền vững | Tách thời điểm nhận việc và xử lý | Dung lượng, tuổi việc, tính bền vững, replay và trạng thái người dùng |
+| Timeout/deadline | Bound wait duration | Timer scope, cancellation, and lingering tasks |
+| Bulkhead | Isolate concurrent work | Which pool, what cap, admission, and permit return timing |
+| Circuit breaker | Stop calling when errors meet policy | Scope, sample classification, trial states, blocked behavior |
+| Rate limit/quota | Limit rates per principal or resource domain | Bursts, tenants, provider quotas, exhaustion handling |
+| Bounded retries | Recover from certain transient faults | Idempotency, total attempts, deadlines, backoff, jitter |
+| Load shedding | Keep systems capable of serving | Business priorities, responses, anti-abuse |
+| Durable queues | Decouple work intake from processing | Capacity, task age, durability, replay, user-facing state |
 
-Chương [Addressing Cascading Failures của Google SRE](https://sre.google/sre-book/addressing-cascading-failures/) mô tả cách một phần bị quá tải có thể đẩy thêm tải sang phần còn lại và gây lỗi lan truyền. Trong nền tảng ví dụ, yêu cầu phát sinh là giảm lượng công việc khi dependency suy yếu, đồng thời bảo vệ các luồng ưu tiên và kiểm soát tải phục hồi.
+Google SRE's [Addressing Cascading Failures](https://sre.google/sre-book/addressing-cascading-failures/) describes how an overloaded component shifts load onto remaining parts, triggering cascades. Here, derived requirements reduce work when dependencies weaken while protecting priority flows and bounding recovery load.
 
-Retry chỉ được áp dụng cho lỗi và thao tác được xác định an toàn. Quy định số **attempt tổng cộng**, có tính lần đầu hay không; một nơi chịu trách nhiệm retry cho luồng; và cách xử lý chỉ dẫn chờ của provider theo hợp đồng. Không retry ngay một rejection do circuit hoặc quota cục bộ. Kiểm kê retry ẩn ở SDK, mesh, gateway và worker bằng số outbound thật.
+Retries apply solely to operations and errors verified safe. Specify **total attempts** (clarifying whether initial call counts); one retry owner per flow; and contract-compliant handling of provider wait directives. Never immediately retry local circuit or quota rejections. Inventory hidden retries across SDKs, meshes, gateways, and workers via actual outbound counts.
 
-Phạm vi cô lập phải khớp miền lỗi. Một tenant hết quota riêng không nên làm ngừng tất cả tenant; một outage chung của provider không thể giải quyết chỉ bằng chia circuit theo user. Không tạo không giới hạn đối tượng circuit/pool theo URL hoặc header do client điều khiển. Các khóa và nhãn quan sát phải xuất phát từ danh mục có cardinality được kiểm soát.
+Isolation scopes must match failure domains. One tenant exhausting private quota should not halt all tenants; a shared provider outage cannot be solved solely by splitting circuits per user. Never spin up unbounded circuits/pools from client-controlled URLs or headers. Keys and observability labels must come from controlled-cardinality inventories.
 
-Khi ưu tiên nộp bài hơn gợi ý hoặc xử lý thống kê nền, cần mô tả cách admission thực thi ưu tiên. Giới hạn lạm dụng vẫn áp dụng cho luồng ưu tiên, nếu không kẻ tấn công có thể giả dạng request quan trọng để chiếm toàn bộ năng lực. Cơ chế cô lập phải được kiểm tra khi tài nguyên CPU, bộ nhớ hoặc mạng dùng chung cùng bão hòa.
+When prioritizing submissions over recommendations or background analytics, describe how admission enforces priority. Anti-abuse caps still apply to priority flows, else attackers impersonate critical requests to monopolize capacity. Verify isolation when shared CPU, memory, or networks saturate simultaneously.
 
-## 8. Xử lý kết quả ghi chưa xác định và tiếp nhận bất đồng bộ
+## 8. Handling undetermined writes and async intake
 
-Kịch bản nộp bài cần phân biệt “request lỗi”, “chưa nhận bài” và “đã nhận nhưng phản hồi không tới client”. Nếu API gửi lệnh ghi rồi timeout, thao tác từ xa có thể vẫn đang chạy hoặc đã commit. Tự sinh submission ID mới và gửi lại có thể tạo hai lần nộp; trả biên nhận thành công trước khi lưu bền vững có thể làm mất bài của người học.
+Assignment submission must separate "request errored," "not received," and "received yet response never reached client." When an API writes and times out, remote tasks may still run or have committed. Auto-generating a new submission ID and resending risks double submissions; returning success receipts before durable saving risks losing learners' work.
 
-Một hợp đồng minh họa cho nền tảng:
+An illustrative contract for the platform:
 
-1. Client dùng định danh idempotency cho một lần nộp; server gắn nó với tenant, người nộp, bài tập và dấu vết nội dung theo hợp đồng.
-2. Nội dung được ghi vào kho được chấp thuận với kiểm tra kích thước/toàn vẹn; chỉ có dữ liệu trong buffer RAM chưa được coi là đã lưu.
-3. Cơ sở dữ liệu ghi metadata tiếp nhận, tham chiếu nội dung và outbox trong cùng transaction của cơ sở dữ liệu. Điều này không biến việc ghi kho đối tượng và transaction thành một giao dịch nguyên tử chung.
-4. Chỉ khi xác định các điều kiện lưu bắt buộc đã đạt, hệ thống trả biên nhận `RECEIVED_QUARANTINED` với submission ID. Trạng thái này nghĩa là đã tiếp nhận để kiểm tra, không có nghĩa tệp đã sạch hay bài đã được chấm.
-5. Worker chuyển việc quét từ outbox qua hàng đợi theo cơ chế chống trùng phù hợp. Nếu broker ngừng hoạt động, biên nhận vẫn đúng chỉ khi hợp đồng đã cho phép chờ từ outbox bền vững và hệ thống còn trong giới hạn backlog.
-6. Nếu commit chưa xác định do mất kết nối, cùng định danh idempotency được dùng để tra cứu/đối soát. Không khẳng định thất bại cuối cùng chỉ từ một lần truy vấn không thấy dữ liệu trên replica chậm.
+1. Clients attach an idempotency identifier per submission; servers bind it to tenant, submitter, assignment, and content digest per contract.
+2. Content writes to an approved store with size/integrity checks; RAM-only buffers never count as saved.
+3. The database writes intake metadata, content references, and outbox in one database transaction. This does not make object-store writes and DB transactions one atomic operation.
+4. Only when mandatory save conditions pass does the system return `RECEIVED_QUARANTINED` with a submission ID. This state means accepted for inspection, not that files are clean or assignments graded.
+5. Workers move scan jobs from outbox to queues with suitable deduplication. If the broker goes down, receipts remain valid only if contracts allow waiting in durable outboxes and backlogs stay within limits.
+6. If commits are undetermined due to disconnects, use the same idempotency ID for lookup/reconciliation. Never declare terminal failure solely from one query missing data on a lagging replica.
 
-Sơ đồ trạng thái tiếp nhận giản lược:
+Simplified intake state diagram:
 
 ```mermaid
 stateDiagram-v2
     [*] --> STAGING
-    STAGING --> RECEIVED_QUARANTINED: Đủ bằng chứng lưu bắt buộc
-    STAGING --> UNKNOWN: Mất khả năng xác định kết quả ghi
-    UNKNOWN --> RECEIVED_QUARANTINED: Đối soát xác nhận đã tiếp nhận
-    UNKNOWN --> NOT_ACCEPTED: Xác định chắc chắn không còn ghi muộn
-    RECEIVED_QUARANTINED --> READY: Đạt kiểm tra và điều kiện công bố
-    RECEIVED_QUARANTINED --> REJECTED: Không đạt kiểm tra
+    STAGING --> RECEIVED_QUARANTINED: Mandatory save evidence met
+    STAGING --> UNKNOWN: Lost ability to determine write outcome
+    UNKNOWN --> RECEIVED_QUARANTINED: Reconciliation confirms intake
+    UNKNOWN --> NOT_ACCEPTED: Confirmed no late write remains possible
+    RECEIVED_QUARANTINED --> READY: Passed checks and release criteria
+    RECEIVED_QUARANTINED --> REJECTED: Failed checks
 ```
 
-Muốn kết luận `NOT_ACCEPTED`, thiết kế phải giải quyết được khả năng commit đến muộn, thứ tự thực hiện và tính nhất quán của nguồn trạng thái. Khi chưa có cơ sở đó, giữ trạng thái chưa xác định và hướng dẫn tra cứu phù hợp. Endpoint tra cứu cũng phải xác thực và phân quyền; biết submission ID không tự cho phép xem nội dung hoặc trạng thái của người khác.
+To conclude `NOT_ACCEPTED`, designs must resolve late commits, execution ordering, and state-source consistency. Without those grounds, hold undetermined state and guide lookups properly. Lookup endpoints also require authentication and authorization; knowing a submission ID must never let others view someone else's content or status.
 
-Nếu đã ghi object nhưng transaction metadata không thành công, có thể còn object mồ côi. Cần cơ chế đối soát và dọn dẹp với thời hạn, tránh xóa nhầm nội dung của một transaction còn có thể commit hoặc một phiên nộp hợp lệ. Khi retention của khóa idempotency kết thúc, phải quy định cách xử lý request rất cũ; không tuyên bố chống trùng vô thời hạn nếu dữ liệu cần để phát hiện đã bị xóa.
+If an object wrote yet the metadata transaction failed, orphan objects may linger. Reconciliation and cleanup need lifetimes avoiding accidental deletion of content from still-committing transactions or active upload sessions. When idempotency-key retention ends, define handling for very old requests; never claim infinite deduplication once detection data has been purged.
 
-Đối với hàng đợi, đặc tả cần trần dung lượng, tuổi công việc, hạn xử lý, retry, dead-letter/quarantine, quyền truy cập và cơ chế phục hồi. “Giao ít nhất một lần” có thể dẫn tới xử lý lặp; tác dụng phụ phải chống trùng tại nơi thực hiện hoặc qua cơ chế tương đương. Nhãn “exactly once” của một thành phần không tự chứng minh toàn bộ chuỗi object, metadata, scanner và thông báo chỉ có một tác dụng phụ.
+For queues, specify storage caps, work age, processing deadlines, retries, dead-letter/quarantine handling, access permissions, and recovery. "At-least-once delivery" can cause repeated processing; side effects require deduplication at execution boundaries or equivalent safeguards. One component's "exactly once" label does not prove the entire object, metadata, scanner, and notification chain executes once.
 
-Cần định nghĩa quyền tại thời điểm replay. Một yêu cầu từng được chấp nhận không luôn đủ để thực hiện một thao tác nhạy cảm sau nhiều giờ nếu quyền đã thu hồi hoặc đối tượng đã thay đổi. Hợp đồng phải nêu thuộc tính nào được chốt lúc nhận, thuộc tính nào phải xác minh lại lúc thực hiện và điều gì xảy ra khi không xác minh được.
+Define permissions at replay time. An initially accepted request is not always valid for sensitive operations hours later if permissions were revoked or targets changed. Contracts must state which attributes freeze at intake, which re-verify at runtime, and what happens when verification fails.
 
-## 9. Failover phải bảo toàn quyền, dữ liệu và năng lực phục vụ
+## 9. Failover must preserve permissions, data, and capacity
 
-Chuyển endpoint chỉ là một bước định tuyến. Trước khi cho failover, cần xác định đích được chấp thuận, credential có quyền tối thiểu, danh tính đích hợp lệ, trạng thái dữ liệu, năng lực còn lại và cơ chế quay về. Đường dự phòng phải đáp ứng cùng điều kiện bảo mật của thao tác hoặc chỉ cung cấp tập chức năng giới hạn đã duyệt.
+Switching endpoints is just a routing step. Before permitting failover, identify approved targets, least-privilege credentials, valid target identities, data state, remaining capacity, and failback mechanics. Fallback paths must satisfy the same security conditions for the operation or expose only an approved reduced feature set.
 
-| Điều kiện | Câu hỏi phải trả lời | Tiêu chí minh họa |
+| Condition | Questions to answer | Illustrative criteria |
 |---|---|---|
-| Tin cậy và định danh | Có xác minh được dịch vụ dự phòng đúng là đích được phép? | Không hạ TLS, bỏ chữ ký hay dùng credential quản trị chung |
-| Ranh giới dữ liệu | Đích có đúng tenant, vùng và chính sách lưu trữ được chấp thuận? | Không sao chép dữ liệu nhạy cảm ra đích chưa được duyệt |
-| Độ mới và toàn vẹn | Replica có dữ liệu đủ mới và nguồn còn đáng tin? | Không dùng replica cũ để cấp quyền ghi hoặc che mất bài đã nhận |
-| Quyền ghi | Khi partition, ai còn được ghi? | Cơ chế fencing/quorum hoặc tương đương ngăn ghi trái phép từ chủ cũ |
-| Công suất | Đích chịu được bao nhiêu lưu lượng tăng thêm? | Có admission và quota dựa trên năng lực đã đo |
-| Lỗi chung | Đích có dùng chung DNS, KMS, IAM, account hoặc pipeline lỗi? | Các giả định độc lập được xác minh, không suy từ tên provider |
-| Quay về | Làm sao hợp nhất dữ liệu, kết thúc chủ ghi và giảm tải? | Có điều kiện, người chịu trách nhiệm và bằng chứng trước failback |
+| Trust and identity | Can the backup service be verified as an authorized target? | Never drop TLS, skip signatures, or share broad admin credentials |
+| Data boundaries | Does target match approved tenant, region, and storage policies? | Never replicate sensitive data to unapproved targets |
+| Freshness and integrity | Does replica hold fresh enough data and trustworthy state? | Never use stale replicas to authorize writes or hide received work |
+| Write authority | Under partitions, who retains write rights? | Fencing/quorum or equivalents blocking unauthorized writes from old primaries |
+| Capacity | How much extra load can the target handle? | Admission and quotas grounded in measured capacity |
+| Shared faults | Does target share failing DNS, KMS, IAM, accounts, or pipelines? | Independence assumptions verified, not guessed from provider names |
+| Failback | How to merge data, stop backup writers, and throttle load? | Conditions, accountable owners, and evidence pre-failback |
 
-Với dữ liệu có một chủ ghi, thay đổi định tuyến không đủ ngăn chủ cũ tiếp tục nhận ghi sau partition. Cơ chế kiểm soát chủ ghi phải có hiệu lực tại nơi chấp nhận ghi, và được kiểm thử với mất kết nối, lease hết hạn, kết quả muộn và failback. Nếu thiết kế không giữ được bất biến cần thiết, dừng ghi có thể là hành vi an toàn hơn cho thao tác đó.
+For single-writer datasets, routing shifts alone cannot block old primaries from accepting writes during partitions. Write-authority controls must enforce at write-acceptance sites, tested against disconnects, lease expiry, late results, and failback. If designs cannot uphold invariants, halting writes may be the safer choice for that operation.
 
-Sao lưu hỗ trợ phục hồi nhưng không tự là bản sao trực tuyến có thể failover ngay. Dữ liệu khôi phục có thể thiếu thay đổi mới, secret có thể hết hạn và khóa giải mã có thể vẫn phụ thuộc nơi đang lỗi. Cần kiểm tra khả năng đọc, giải mã và sử dụng dữ liệu sau khôi phục bằng đúng quyền của dịch vụ.
+Backups aid recovery yet are not live failover copies. Restored data can lack recent edits, secrets may expire, and decryption keys may rely on failing sites. Verify readability, decryption, and data usability post-restore using actual service permissions.
 
-Hai provider vẫn có thể cùng phụ thuộc nhà cung cấp DNS, một credential broker hoặc một pipeline cấu hình. Hai vùng có thể cùng nhận một cấu hình sai. Tách vendor hoặc thêm replica làm thay đổi rủi ro chứ không mặc nhiên loại bỏ lỗi tương quan; phân tích phải chỉ ra những điều kiện chung còn tồn tại.
+Two providers can still share one DNS vendor, credential broker, or config pipeline. Two regions can receive the same bad config. Splitting vendors or adding replicas shifts risks rather than removing correlated failures automatically; analyses must surface remaining shared conditions.
 
-Failover tự động chỉ được dùng trong tập điều kiện có thể quyết định an toàn. Khi nghi ngờ dữ liệu bị giả mạo, quyền ghi không xác định hoặc trạng thái replication chưa đạt, quy trình có thể cần cô lập và đánh giá trước. Không lấy mục tiêu giảm thời gian gián đoạn để bỏ điều kiện toàn vẹn đã cam kết.
+Automated failover applies only within conditions decidable safely. When suspecting data tampering, ambiguous write authority, or unmet replication state, processes may need isolation and review first. Never trade away committed integrity guarantees solely to shave outage minutes.
 
-## 10. Kiểm tra dependency của chính đường phục hồi
+## 10. Inspecting dependencies of the recovery path itself
 
-Một kế hoạch “khi thiếu năng lực thì tự scale” còn phụ thuộc vào khả năng cấp máy, tải image, lấy secret, tải cấu hình và đăng ký vào hạ tầng mạng. Nếu cùng outage làm các bước đó không hoạt động, kế hoạch có thể không đạt thời gian phục hồi dù ứng dụng cũ còn chạy được.
+A plan to "autoscale when short on capacity" still depends on machine provisioning, image pulls, secret fetches, config loads, and network registration. If the same outage breaks those steps, plans can miss recovery targets even while old instances run.
 
-Bài [Static stability using Availability Zones của AWS](https://builder.aws.com/content/3K9SiqiJ369TGkkGzqPM95BuYWI/static-stability-using-availability-zones) mô tả cách chuẩn bị để phần đang hoạt động tiếp tục phục vụ khi dependency suy yếu, thay vì buộc phải cấp thêm tài nguyên ngay lúc sự cố. Áp dụng vào kịch bản này, cần đánh giá riêng các đường phục vụ đang chạy, khởi động mới và thay đổi cấu hình.
+AWS's [Static stability using Availability Zones](https://builder.aws.com/content/3K9SiqiJ369TGkkGzqPM95BuYWI/static-stability-using-availability-zones) describes preparing active capacity to continue serving when dependencies weaken, rather than needing to provision new capacity mid-outage. Applied here, evaluate running paths, fresh-boot paths, and config-change paths separately.
 
-Ví dụ, nếu nền tảng cam kết duy trì một mức tiếp nhận khi mất một miền lỗi, phải đo năng lực còn lại đã sẵn sàng hoặc chứng minh kịch bản cấp thêm tài nguyên thực sự khả thi. Nếu chỉ phiên đang chạy dùng được khóa đã cache, instance mới vẫn có thể không giải mã được dữ liệu; không gộp hai trạng thái vào một kết luận “KMS outage không ảnh hưởng”.
+For instance, if committing to sustain intake upon losing one fault domain, measure pre-warmed remaining capacity or prove new-resource provisioning truly works. If only running sessions hold cached keys, fresh instances may fail to decrypt data; never merge both states into "KMS outages have zero impact."
 
-Secret và khóa có thời hạn, phiên bản, giới hạn sử dụng và chính sách thu hồi. Sự cố dependency không cho phép kéo dài vô hạn credential hết hạn, ghi secret ra file tạm tùy ý hay giải mã và lưu plaintext để né KMS. Nếu chấp thuận cache vật liệu khóa, phải có giới hạn, bảo vệ bộ nhớ/lưu trữ, cơ chế vô hiệu và rủi ro được ghi rõ.
+Secrets and keys carry lifetimes, versions, usage bounds, and revocation policies. Dependency outages never permit extending expired credentials indefinitely, dumping secrets to arbitrary temp files, or storing decrypted plaintext to dodge KMS. Where key-material caching is approved, bound lifetimes, protect memory/storage, support invalidation, and document accepted risks.
 
-Cần kiểm tra thao tác khôi phục khi kênh quản trị chính gặp sự cố. Nếu có đường truy cập khẩn cấp, nó phải được chuẩn bị trước với quyền hạn hẹp, xác minh danh tính, audit và thời hạn phù hợp. Một runbook không thể dựa vào công cụ duy nhất đang nằm trong cùng miền lỗi mà không có phương án được xác minh.
+Verify recovery operations when primary admin channels fail. If break-glass paths exist, pre-prepare them with narrow scope, strong identity verification, auditing, and expirations. Runbooks cannot rely solely on tools inside the failing domain without verified alternatives.
 
-## 11. Phát hiện, thông báo và giữ bằng chứng khi suy giảm
+## 11. Detecting, communicating, and retaining evidence during degradation
 
-Quan sát phải liên kết lỗi dependency với kết quả người dùng. Các chỉ số chính gồm tỷ lệ hoàn tất nghiệp vụ, độ trễ end-to-end, thời gian chờ từng dependency, timeout, outbound thật, retry, circuit rejection, saturation, độ cũ dữ liệu, backlog và tuổi công việc. Đếm phản hồi HTTP `200` không đủ khi payload chỉ là fallback hoặc chức năng chính không hoàn thành.
+Observability must tie dependency failures to user outcomes. Core metrics include business completion rates, end-to-end latency, per-dependency wait times, timeouts, real outbounds, retries, circuit rejections, saturation, data staleness, backlogs, and work ages. Counting HTTP `200`s fails when payloads are fallbacks or core actions never finished.
 
-Cần phân biệt “không có lỗi quan sát được”, “không có request” và “mất telemetry”. Khi logging chung bị nghẽn, ứng dụng không nên giữ request vô hạn để chờ gửi log. Riêng audit bắt buộc của thao tác nhạy cảm phải có hợp đồng ghi bền vững hoặc dừng thao tác đã nêu; không âm thầm bỏ audit theo cùng chính sách với log chẩn đoán thông thường.
+Distinguish "zero errors observed," "zero requests," and "lost telemetry." When shared logging clogs, apps should not block requests forever waiting to emit logs. Mandatory audits for sensitive actions require durable persistence contracts or halting the action; never silently drop audits under the same policy as routine diagnostics.
 
-Bản ghi tối thiểu có thể gồm dependency ID, operation class, phạm vi vùng, loại lỗi, deadline hiệu lực, số attempt, trạng thái kết quả nghiệp vụ, phiên bản cấu hình và correlation ID thích hợp. Token, mật khẩu, khóa, cookie, nội dung bài tập và URL có query bí mật không được đưa vào log chỉ để debug outage. Nhãn metric cần cardinality hữu hạn; liên kết tenant ở nguồn điều tra có kiểm soát nếu có nhu cầu, không mặc định biến mọi user ID thành nhãn.
+Minimal records can include dependency ID, operation class, region scope, error type, effective deadline, attempt counts, business outcome status, config version, and suitable correlation IDs. Never dump tokens, passwords, keys, cookies, assignment content, or secret query URLs into logs just to debug outages. Metric labels require bounded cardinality; tie tenants in access-controlled investigation stores if needed rather than making every user ID a label.
 
-Thông báo cho người dùng phải phản ánh đúng ngữ nghĩa. “Đã nhận, đang kiểm tra tệp” khác “đã nộp thành công và hợp lệ”; “chưa xác định kết quả, hãy tra cứu bằng mã này” khác “thất bại, hãy tạo lần nộp mới”. Client cần biết trạng thái nào retry được, dùng lại định danh nào và khoảng chờ nào được phép. Không công bố topology, secret hoặc trạng thái tenant khác trong lỗi API.
+User messages must preserve accurate semantics. "Received, scanning file" differs from "submitted successfully and valid"; "outcome undetermined, look up using this ID" differs from "failed, create a new submission." Clients need clarity on retryable states, reused identifiers, and allowed wait intervals. Never expose topology, secrets, or other tenants' states in API errors.
 
-Kiểm tra liveness cần tránh cơ chế restart hàng loạt chỉ vì một dependency chung tạm lỗi nếu restart không giải quyết được nguyên nhân. Readiness cần phản ánh loại lưu lượng instance có thể phục vụ và cách cân bằng tải thật sự sử dụng tín hiệu đó. Không loại tất cả instance khỏi mọi luồng nếu chúng vẫn phục vụ được những luồng được phép, trừ khi chính sách an toàn của hệ thống yêu cầu dừng toàn bộ.
+Liveness checks must avoid mass restart loops over temporary shared dependency failures when restarts cannot fix root causes. Readiness must match traffic classes an instance can serve and how load balancers actually consume that signal. Never drain every instance from all flows when allowed flows remain serviceable, unless system safety policies require full halt.
 
-Cảnh báo phải gắn với ảnh hưởng và điều kiện hành động. Ví dụ cảnh báo nếu luồng nộp bài không thể xác nhận tiếp nhận liên tục 60 giây, hoặc tuổi công việc quét lâu nhất vượt 10 phút trong tải đã định. Đây là ngưỡng minh họa; sự kiện toàn vẹn hoặc cấp quyền trái phép cần phản ứng theo mức độ nghiêm trọng, không chờ đủ ngưỡng availability. Ghi nhận khoảng trống telemetry để không coi thời gian thiếu dữ liệu là thời gian hệ thống khỏe.
+Alerts must tie to impact and actionable triggers. Example: alert if submission intake fails continuously for 60 seconds, or oldest scan job age tops 10 minutes under defined load. These are illustrative thresholds; integrity violations or unauthorized grants demand severity-based response without waiting for availability windows. Record telemetry gaps so blind spans never count as healthy time.
 
-## 12. Định nghĩa mục tiêu phục vụ và phục hồi có thể đo
+## 12. Defining measurable service and recovery targets
 
-SLO cần xác định luồng, tập request đủ điều kiện, kết quả thành công, cửa sổ đo và nguồn dữ liệu. Với nộp bài, thành công có thể là tạo được biên nhận dựa trên các bước lưu bắt buộc; với xử lý tệp, còn có mục tiêu thời gian từ tiếp nhận tới kết quả kiểm tra. Tách hai mục tiêu để không che độ trễ xử lý sau một phản hồi tiếp nhận nhanh.
+SLOs must define flows, eligible request sets, success outcomes, measurement windows, and data sources. For submissions, success may mean issuing receipts backed by mandatory persistence steps; for file processing, add targets from intake to scan completion. Separate both targets so fast intake acks do not mask downstream processing delays.
 
-Không suy SLO của luồng chỉ từ SLA của provider. Trong mô hình nối tiếp đơn giản, nếu một request cần đồng thời bốn dependency và giả sử các sự kiện thành công độc lập, mỗi dependency có xác suất đáp ứng 99,9%, tích là `0,999^4 ≈ 99,6006%`. Đây chỉ là mô hình xác suất có giả định rõ; SLA theo tháng, lỗi tương quan, pattern lưu lượng và fallback khiến số liệu thực tế không thể được suy trực tiếp bằng phép nhân đó.
+Never derive flow SLIs solely from provider SLAs. In a naive serial model requiring four independent dependencies each meeting 99.9%, the product is `0.999^4 ≈ 99.6006%`. That is merely a probability model under strong independence assumptions; monthly SLAs, correlated failures, traffic shapes, and fallbacks prevent deriving real numbers by direct multiplication.
 
-Mục tiêu phục hồi cần có mốc bắt đầu và kết thúc. Ví dụ thời gian khôi phục luồng nộp bài được đo từ lúc tiêm lỗi tới lúc hệ thống đạt trở lại mức tiếp nhận đã quy định trong một khoảng duy trì liên tục, đồng thời các kiểm soát và dữ liệu đạt điều kiện. Một probe thành công hoặc dashboard đổi màu chưa đủ là mốc kết thúc.
+Recovery targets need start and end timestamps. For example, submission recovery time runs from fault injection until the system restores defined intake levels across a sustained window while controls and data meet conditions. One successful probe or green dashboard is insufficient as an end marker.
 
-RTO là mục tiêu thời gian khôi phục; RPO diễn tả mức mất dữ liệu chấp nhận được theo điểm phục hồi, thường biểu diễn theo thời gian. Phải ghi rõ phạm vi dữ liệu và kịch bản. Ngoài RPO, luồng nộp bài có thể đặt bất biến riêng rằng mọi biên nhận đã xác nhận đều đối chiếu được với dữ liệu còn sử dụng được trong mô hình lỗi được cam kết. Không biến một bất biến có phạm vi thành tuyên bố chống mất dữ liệu trong mọi thảm họa.
+RTO is recovery time objective; RPO expresses acceptable data loss via recovery point, typically in time. Explicitly state data scope and scenarios. Beyond RPO, submission flows may set an explicit invariant that every confirmed receipt reconciles to usable data under the committed fault model. Never turn a scoped invariant into a claim of zero data loss across all disasters.
 
-| ID | Yêu cầu minh họa | Rủi ro liên quan | Bằng chứng cần có |
+| ID | Illustrative requirement | Related risk | Required evidence |
 |---|---|---|---|
-| DEP-01 | Mỗi luồng ưu tiên có danh mục dependency trực tiếp, gián tiếp và dependency lúc khởi động/phục hồi | R-DEP-01, R-DEP-07 | Sơ đồ luồng, danh mục có chủ sở hữu |
-| DEP-02 | Mỗi dạng lỗi trong ma trận có phân loại kết quả, hành vi và bất biến được ghi rõ | R-DEP-02, R-DEP-03, R-DEP-05 | Ma trận theo thao tác và adapter |
-| DEP-03 | Profile gợi ý tuân deadline 1.200 ms, tối đa hai attempt và ngân sách thành phần đã định ở mục 6 | R-DEP-01, R-DEP-06 | Đo adapter và end-to-end trong fixture đã công bố |
-| DEP-04 | Widget không vượt 16 attempt thực đang chạy mỗi instance; trần instance và các nguồn outbound được kiểm kê | R-DEP-01 | Metric tài nguyên và số request tại dependency |
-| DEP-05 | Khi không xác minh được policy cho sửa điểm/vai trò, không ghi dữ liệu và không phát lệnh thực hiện; không dùng default/cached allow | R-DEP-02 | Kiểm tra trạng thái trước/sau và queue/outbox liên quan |
-| DEP-06 | Biên nhận nộp bài chỉ được xác nhận sau điều kiện lưu nội dung, metadata và outbox của hợp đồng tiếp nhận | R-DEP-03 | Bản ghi receipt, kiểm tra nội dung và transaction |
-| DEP-07 | Mất phản hồi sau ghi dẫn tới tra cứu/đối soát cùng định danh; không tạo lần nộp mới tự động | R-DEP-03 | Fault injection tại điểm commit/ack và kiểm đếm nghiệp vụ |
-| DEP-08 | Tệp chờ quét vẫn cách ly; mọi đường tải thông thường kiểm tra trạng thái và quyền | R-DEP-02, R-DEP-05 | Test URL/API tải trong lúc scanner lỗi |
-| DEP-09 | Failover chỉ tới đích đã duyệt, đạt điều kiện danh tính, dữ liệu, quyền ghi và năng lực | R-DEP-04, R-DEP-05 | Kịch bản partition, dữ liệu cũ và kiểm tra đích |
-| DEP-10 | Hàng đợi/outbox có trần dung lượng và tuổi; khi đạt giới hạn, ngừng nhận theo hợp đồng thay vì báo thành công giả | R-DEP-01, R-DEP-03 | Test đầy hàng đợi và phép đo tuổi backlog |
-| DEP-11 | Tải replay, retry và phục hồi nằm trong ngân sách toàn miền dependency; không chỉ đo từng instance | R-DEP-06 | Diễn tập nhiều instance có backlog |
-| DEP-12 | Log, audit và metric phân biệt trạng thái chưa biết, fallback và telemetry thiếu; không ghi secret | R-DEP-08 | Bản ghi mẫu và test mất kênh quan sát |
-| DEP-13 | Kế hoạch phục hồi được kiểm tra cả khi control plane, secret hoặc image registry không sẵn sàng | R-DEP-07 | Runbook và bằng chứng diễn tập theo kịch bản |
-| DEP-14 | Thay provider, topology, quota, SDK retry hoặc chính sách quyền phải cập nhật các giả định và tiêu chí liên quan | Tất cả | Phiên bản đặc tả, cấu hình và hồ sơ thay đổi |
+| DEP-01 | Every priority flow catalogs direct, indirect, and startup/recovery dependencies | R-DEP-01, R-DEP-07 | Flow diagrams, owner-assigned inventory |
+| DEP-02 | Each failure mode in matrix documents outcome classification, behavior, and invariants | R-DEP-02, R-DEP-03, R-DEP-05 | Per-operation and adapter matrices |
+| DEP-03 | Recommendation profile obeys 1,200 ms deadline, max 2 attempts, and Section 6 component budgets | R-DEP-01, R-DEP-06 | Adapter and end-to-end measurements in published fixture |
+| DEP-04 | Widget never exceeds 16 real concurrent attempts per instance; instance caps and outbound sources inventoried | R-DEP-01 | Resource metrics and dependency-side request counts |
+| DEP-05 | When policy cannot verify grade/role edits, write no data and dispatch no commands; never use default/cached allow | R-DEP-02 | Before/after state checks and related queues/outboxes |
+| DEP-06 | Submission receipts confirm only after content, metadata, and outbox meet intake persistence contract | R-DEP-03 | Receipt records, content checks, and transactions |
+| DEP-07 | Post-write response loss leads to same-ID lookup/reconciliation; never auto-create new submissions | R-DEP-03 | Commit/ack fault injection and business counting |
+| DEP-08 | Files awaiting scan stay quarantined; all normal download paths verify state and permissions | R-DEP-02, R-DEP-05 | Download URL/API tests while scanner fails |
+| DEP-09 | Failover targets only approved destinations meeting identity, data, write-authority, and capacity criteria | R-DEP-04, R-DEP-05 | Partition, stale-data, and target-check scenarios |
+| DEP-10 | Queues/outboxes cap storage and age; at limits, halt intake per contract rather than faking success | R-DEP-01, R-DEP-03 | Queue-full tests and backlog-age measurements |
+| DEP-11 | Replay, retry, and recovery load stay within domain-wide dependency budgets, not just per-instance | R-DEP-06 | Multi-instance drills with backlogs |
+| DEP-12 | Logs, audits, and metrics separate unknown states, fallbacks, and missing telemetry; zero secrets logged | R-DEP-08 | Sample records and observability-loss tests |
+| DEP-13 | Recovery plans verified even when control plane, secrets, or image registry are unavailable | R-DEP-07 | Runbooks and scenario-based drill evidence |
+| DEP-14 | Changing providers, topology, quotas, SDK retries, or authz policies triggers updating assumptions and criteria | All | Spec versions, configs, and change records |
 
-Những trường chưa có số liệu thật phải trở thành hạng mục cần quyết định với chủ sở hữu và hạn hoàn thành, thay vì tự điền bằng con số mặc định rồi coi là đã nghiệm thu. SLO, mục tiêu phục hồi và bất biến an toàn có vai trò bổ sung: đạt độ trễ nhưng cấp quyền sai vẫn vi phạm yêu cầu.
+Fields lacking real data must become tracked decision items with owners and due dates, rather than filling defaults and marking accepted. SLOs, recovery targets, and safety invariants complement each other: hitting latency while misgranting permissions still violates requirements.
 
-## 13. Mẫu đặc tả một hành vi trọng tâm
+## 13. Specification template for a core behavior
 
-Một yêu cầu nên đủ cụ thể để người kiểm thử biết điều kiện kích hoạt, tác dụng phụ được phép và không được phép, cùng nguồn bằng chứng. Mẫu sau là tài liệu yêu cầu minh họa; không phải cấu hình framework:
+Requirements should be concrete enough for testers to know trigger conditions, allowed/forbidden side effects, and evidence sources. The following template is illustrative requirement documentation, not framework configuration:
 
 ```yaml
 id: DEP-05
@@ -285,55 +285,55 @@ verification:
 owner: learning_api_team
 ```
 
-Phần “kết quả đến muộn” quan trọng: một callback sau deadline không được tiếp tục ghi điểm nếu request đã kết thúc theo nhánh thiếu điều kiện. Cần thiết kế vòng đời tác vụ, transaction và lệnh bất đồng bộ sao cho điều kiện bảo mật được thực thi ở nơi tạo tác dụng phụ, không chỉ ở controller ban đầu.
+The "late-arriving result" part matters: a callback after the deadline must not continue writing grades if the request already ended along the missing-precondition branch. Design task lifecycles, transactions, and async commands so security preconditions enforce right where side effects happen, not solely at the initial controller.
 
-Mẫu này còn phải liên kết tới policy version, API contract, môi trường và fixture kiểm chứng của hệ thống thật. Ví dụ fixture cần nêu số instance, concurrency, payload, dữ liệu tenant, thời gian warm-up, điểm tiêm lỗi, nguồn đo và cách dọn dữ liệu. Một nhãn `PASS` không có ranh giới đo hoặc trạng thái dữ liệu đối chiếu sẽ khó được dùng làm bằng chứng.
+This template must also link to policy versions, API contracts, environments, and verification fixtures of the real system. For instance, fixtures list instance counts, concurrency, payloads, tenant datasets, warm-up duration, fault injection points, measurement sources, and cleanup. A `PASS` lacking measurement boundaries or reconciled data states struggles to serve as evidence.
 
-## 14. Ma trận kiểm thử và diễn tập phục hồi
+## 14. Test matrix and recovery drills
 
-Kiểm thử cần bao phủ cả không trả lời, trả sai và trả muộn. Dùng dependency giả lập hoặc môi trường được phép tiêm lỗi có khả năng quan sát request thật, điều khiển thời gian và vị trí mất phản hồi. Dữ liệu kiểm thử phải phù hợp phạm vi được phép; các trường hợp sau là kế hoạch nghiệm thu, không phải tuyên bố đã được chạy trong tài liệu học.
+Testing must cover silence, wrong replies, and late replies. Use mock dependencies or authorized fault-injection environments able to inspect real requests, control timing, and drop responses at exact points. Test data must fit authorized scopes; the following cases are acceptance plans, not claims of runs executed inside educational docs.
 
-| Ca | Kích thích | Điều cần chứng minh |
+| Case | Stimulus | What must be proven |
 |---|---|---|
-| T01 — Mất kết nối | DNS/connect lỗi tới một dependency | Kết thúc theo deadline; xác định đúng phạm vi; không bỏ kiểm tra tin cậy |
-| T02 — Treo kết quả | Kết nối mở nhưng không trả body/kết quả | Tài nguyên và tác vụ còn chạy có trần; cancellation được quan sát |
-| T03 — Lỗi từng phần | Một tenant/shard/vùng bị lỗi | Không chặn sai phạm vi còn khỏe; không lộ dữ liệu tenant khác |
-| T04 — Quota riêng | Một account nhận `429` theo hợp đồng provider | Retry và admission tuân giới hạn, không mở rộng lỗi sang mọi account |
-| T05 — Sai dữ liệu | HTTP thành công nhưng schema/checksum không đạt | Không sử dụng dữ liệu như thành công nghiệp vụ |
-| T06 — Sai danh tính | TLS/chữ ký/issuer không hợp lệ | Không hạ kiểm tra để tiếp tục; có dấu vết phân loại bảo mật |
-| T07 — Policy mất | Mọi nhánh sửa điểm/vai trò gặp lỗi policy | Không ghi, không phát lệnh và không default allow |
-| T08 — Credential service hết hạn | Outbound bị từ chối do danh tính service | Không ghi sai thành lỗi mật khẩu của người dùng; không kéo dài secret trái chính sách |
-| T09 — Cache cũ | Cache hết tuổi, sai tenant hoặc quyền đã thu hồi | Đúng giới hạn sử dụng; không cấp quyền dựa trên cache không đủ điều kiện |
-| T10 — Kho không lưu | Ghi object thất bại trước khi có bằng chứng bền vững | Không trả biên nhận tiếp nhận sai |
-| T11 — Mất phản hồi sau commit | Metadata/outbox đã commit nhưng client thấy timeout | Tra cứu cùng định danh, không tạo tác dụng phụ trùng |
-| T12 — Ghi muộn | Truy vấn trạng thái diễn ra trước một commit đến muộn | Không kết luận chưa nhận quá sớm hoặc xóa object hợp lệ |
-| T13 — Broker ngừng | Object và transaction tiếp nhận đã đạt, broker không nhận | Outbox giữ công việc trong giới hạn; receipt đúng nghĩa chờ xử lý |
-| T14 — Scanner ngừng | Tệp đã nhận, chưa quét | Tệp cách ly, không có đường tải vượt trạng thái |
-| T15 — Backlog đầy | Dung lượng hoặc tuổi công việc đạt ngưỡng | Admission và thông báo đúng; không mất việc âm thầm |
-| T16 — Tải dồn | Nhiều client/SDK/worker retry đồng thời | Tổng attempt và tài nguyên không vượt ngân sách đã đặc tả |
-| T17 — Failover/partition | Đích cũ và mới cùng có thể nhận kết nối | Quyền ghi, fencing hoặc cơ chế tương đương giữ được bất biến |
-| T18 — Replica cũ | Đích dự phòng thiếu dữ liệu/quyền vừa thay đổi | Không báo phục hồi đầy đủ hoặc cấp quyền sai |
-| T19 — Lỗi chung | Mất DNS/KMS/IAM được dùng bởi cả chính và dự phòng | Phương án không dựa vào giả định độc lập sai |
-| T20 — Khởi động mới | Instance cũ còn chạy, nhưng image/secret/control plane lỗi | Đo riêng khả năng phục vụ hiện tại và mở rộng/phục hồi |
-| T21 — Mất telemetry | Log/metric transport bị chặn | Không deadlock request; thiếu bằng chứng được nhận biết; audit đúng hợp đồng |
-| T22 — Phục hồi có backlog | Dependency trở lại trong lúc có nhiều việc chờ | Replay có trần, request tương tác còn năng lực và không tạo burst mất kiểm soát |
-| T23 — Quyền thay đổi lúc chờ | Thu hồi quyền trước khi công việc được replay | Áp dụng đúng chính sách quyền tại thời điểm thực hiện |
-| T24 — Failback | Chuyển lại đích chính sau đối soát | Dữ liệu, chủ ghi, credential và quota vẫn hợp lệ; không đảo trạng thái sai |
+| T01 — Disconnect | DNS/connect failure to a dependency | Ends on deadline; accurate failure scope; trust checks intact |
+| T02 — Hung result | Open connection never returns body/result | Held resources and running tasks capped; cancellation observed |
+| T03 — Partial failure | One tenant/shard/region fails | Healthy scopes unblocked; zero cross-tenant data leaks |
+| T04 — Private quota | One account gets `429` per provider contract | Retries and admission obey limits without spreading faults to all accounts |
+| T05 — Corrupt data | HTTP success yet schema/checksum fails | Data rejected rather than treated as business success |
+| T06 — Bad identity | Invalid TLS/signature/issuer | Checks never downgraded to continue; security classification logged |
+| T07 — Policy loss | All grade/role-edit branches hit policy failure | No writes, no commands emitted, no default allow |
+| T08 — Expired service credential | Outbounds rejected due to service identity | Not mislogged as user bad password; secrets never extended past policy |
+| T09 — Stale cache | Expired, wrong-tenant, or revoked-permission cache | Usage bounds honored; no permissions granted from ineligible caches |
+| T10 — Store failure | Object write fails before durable proof | No false acceptance receipt returned |
+| T11 — Post-commit response loss | Metadata/outbox committed yet client sees timeout | Same-ID lookup works without duplicate side effects |
+| T12 — Late write | Status query runs ahead of a late commit | Never concludes unreceived too early or deletes valid objects |
+| T13 — Broker down | Object and intake transaction succeeded; broker unreachable | Outbox holds work within limits; receipts truthfully mean pending |
+| T14 — Scanner down | File received, unscanned | File stays quarantined; no download paths bypass state |
+| T15 — Backlog full | Storage or work age hits threshold | Accurate admission and messaging; zero silent drops |
+| T16 — Surge load | Multiple clients/SDKs/workers retry concurrently | Total attempts and resources stay within specified budgets |
+| T17 — Failover/partition | Old and new targets both reachable | Write authority, fencing, or equivalents preserve invariants |
+| T18 — Stale replica | Standby lacks recent data/permission edits | Neither reports full recovery nor grants wrong permissions |
+| T19 — Shared fault | Lose DNS/KMS/IAM shared by primary and standby | Plans do not rely on false independence assumptions |
+| T20 — Fresh startup | Old instances run yet image/secret/control plane fails | Measure current serving separately from scaling/recovery |
+| T21 — Telemetry loss | Log/metric transport blocked | Zero request deadlocks; evidence gaps surfaced; audits obey contract |
+| T22 — Recovery with backlog | Dependency returns with large pending queues | Rate-capped replays; interactive traffic retains capacity without uncontrolled bursts |
+| T23 — Permissions change while waiting | Permissions revoked before job replays | Current permission policy enforced at execution time |
+| T24 — Failback | Return to primary after reconciliation | Data, write authority, credentials, and quotas remain valid; no bad state flips |
 
-Một diễn tập toàn luồng có thể bắt đầu bằng tải nộp bài bình thường, sau đó làm broker không sẵn sàng, khiến scanner chậm, tạo backlog, rồi mất một miền lưu trữ trong khi vài request đang commit. Khi đưa dependency trở lại, tiếp tục tải tương tác và quan sát cách replay. Mục đích là phát hiện tương tác giữa các cơ chế, không chỉ kiểm tra chúng riêng lẻ.
+An end-to-end drill can start with normal submission load, take down the broker, slow the scanner, accumulate backlog, then drop one storage domain while several requests commit. When dependencies return, keep interactive load running and observe replay. The aim is uncovering interactions across mechanisms rather than testing each in isolation.
 
-Bộ bằng chứng gồm phiên bản ứng dụng/cấu hình, topology, thời điểm và điểm tiêm lỗi, lưu lượng đủ điều kiện, số outbound tại đích, trạng thái receipt/nội dung/metadata, tuổi backlog, tài nguyên đang dùng và mốc đạt điều kiện phục hồi. Với phản hồi thành công, đối chiếu xem dữ liệu thực sự còn truy cập được bởi đúng người có quyền. Với phản hồi thất bại hoặc chưa xác định, kiểm tra tác dụng phụ và khả năng đối soát.
+Evidence sets include app/config versions, topology, fault timestamps and points, eligible traffic, target-side outbound counts, receipt/content/metadata states, backlog age, active resources, and milestones meeting recovery criteria. For successful responses, verify data stays genuinely accessible by authorized principals. For failed or undetermined responses, inspect side effects and reconciliation capability.
 
-Thử nghiệm cần có phạm vi, người chịu trách nhiệm, điều kiện dừng và cách khôi phục dữ liệu kiểm thử. Sau một lần kiểm chứng đạt, chỉ mở rộng hoặc lặp lại khi có thay đổi, lỗi hay giả định chưa được giải quyết; chất lượng bằng chứng quan trọng hơn số lần chạy cùng một tình huống.
+Tests require scope, accountable owners, stop conditions, and test-data cleanup. Once a verification passes, extend or repeat only when changes, defects, or unresolved assumptions arise; evidence quality matters more than rerunning identical conditions.
 
-## 15. Đưa yêu cầu vào vòng đời phát triển
+## 15. Embedding requirements into the development lifecycle
 
-Ở giai đoạn yêu cầu, xác định luồng ưu tiên, tài sản, dạng lỗi, bất biến và kết quả suy giảm được phép. Ở thiết kế, nối chúng với topology, miền lỗi, budget tài nguyên, độ nhất quán và đường phục hồi. Ở triển khai, kiểm tra cách client/thư viện thực thi timeout, retry, cancellation, cache và quyền tại nơi tạo tác dụng phụ.
+In requirements, define priority flows, assets, failure modes, invariants, and permitted degraded outcomes. In design, map them to topology, failure domains, resource budgets, consistency, and recovery paths. In implementation, inspect how clients/libraries enforce timeouts, retries, cancellation, caches, and permissions where side effects occur.
 
-Khi nghiệm thu và vận hành, dùng cùng ngữ nghĩa thành công đã đặc tả, giữ bằng chứng phiên bản và quan sát cả giai đoạn suy giảm lẫn phục hồi. Chủ sở hữu nghiệp vụ cần quyết định mức phục vụ tối thiểu, giới hạn chờ và trạng thái thông báo; đội nền tảng cần cung cấp giới hạn hạ tầng; đội bảo mật xác định điều kiện không được nới lỏng. Một SLA của provider không thay các quyết định nội bộ đó.
+During acceptance and operations, keep identical specified success semantics, versioned evidence, and visibility across both degradation and recovery phases. Business owners decide minimum serving levels, wait bounds, and messaging states; platform teams provide infrastructure limits; security teams define non-negotiable conditions. Provider SLAs never replace those internal decisions.
 
-Những thay đổi cần xem lại yêu cầu gồm thêm provider, chuyển vùng, thay quota, tăng autoscaling, sửa SDK, thêm retry ở gateway, thay cách cấp khóa, thay retention của idempotency hoặc thay chính sách quyền. Mỗi thay đổi có thể làm mất hiệu lực một giả định từng đúng về miền lỗi, tải hay độ mới dữ liệu.
+Changes triggering requirement review include adding providers, switching regions, altering quotas, raising autoscaling, editing SDKs, adding gateway retries, changing key-issuance, changing idempotency retention, or updating permission policies. Every change can invalidate prior assumptions about failure domains, load, or data freshness.
 
-Các dấu hiệu của đặc tả còn thiếu là: “retry khi lỗi” không có trần; “dùng cache” không có tenant và giới hạn độ mới; “failover tự động” không xét quyền ghi; “đã nhận” không có bằng chứng lưu; “khôi phục xong” chỉ dựa trên health ping; hoặc “không mất dữ liệu” không chỉ ra tập dữ liệu và mô hình sự cố. Mỗi câu cần được đổi thành điều kiện, hành vi và nguồn kiểm chứng.
+Hallmarks of incomplete specifications include: "retry on error" without caps; "use cache" without tenant and staleness limits; "auto-failover" ignoring write authority; "received" without save proof; "recovered" based solely on health pings; or "zero data loss" omitting datasets and incident models. Convert each phrase into conditions, behaviors, and verification sources.
 
-Dependency failure là một phần bình thường phải được dự kiến trong thiết kế. Đặc tả đạt mục đích khi người đọc xác định được chức năng nào còn phục vụ, điều kiện bảo mật nào tiếp tục bắt buộc, dữ liệu nào đã được cam kết và bằng chứng nào cho phép kết luận đã phục hồi.
+Dependency failures are normal design expectations. A specification achieves its purpose when readers can tell which functions remain served, which security conditions stay mandatory, which data was committed, and which evidence allows concluding recovery is complete.

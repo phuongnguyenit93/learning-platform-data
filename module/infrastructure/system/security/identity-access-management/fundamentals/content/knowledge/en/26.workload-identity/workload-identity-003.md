@@ -1,41 +1,41 @@
 # Machine identity
 
-Một chương trình xử lý hóa đơn cần đọc hàng đợi, gọi dịch vụ thuế và ghi kết quả vào kho dữ liệu. Các thao tác diễn ra tự động, không có nhân viên đăng nhập trước mỗi lần gọi. Hệ thống vẫn phải xác định ai đang gọi, bằng chứng nào xác nhận danh tính ấy và chương trình được phép tác động tới những tài nguyên nào.
+An invoice-processing program needs to read a queue, call a tax service, and write results to a data store. These operations happen automatically, with no employee signing in before each call. The system must still determine who is calling, what evidence confirms that identity, and which resources the program is allowed to affect.
 
-Machine identity giải quyết phần danh tính cho các thực thể không phải con người. Trong một hệ thống IAM, danh tính này cần được cấp quyền, kiểm toán và quản lý vòng đời với trách nhiệm rõ ràng, tương tự yêu cầu quản trị danh tính người dùng nhưng phù hợp với cách máy và phần mềm hoạt động.
+Machine identity addresses the identity aspect for non-human entities. Within an IAM system, this identity must be authorized, audited, and lifecycle-managed with clear accountability, similar to user identity governance requirements but adapted to how machines and software operate.
 
-## 1. Machine identity bao gồm những gì?
+## 1. What does machine identity include?
 
-Trong bài học này, machine identity được hiểu là danh tính dùng để nhận diện và xác thực một thực thể phi con người, chẳng hạn máy chủ, thiết bị, ứng dụng, dịch vụ hoặc tác vụ tự động. Thuật ngữ giữa các nền tảng có thể khác nhau. Một cách phân loại phổ biến đặt device identity và workload identity trong nhóm machine identity; workload đại diện cho phần mềm, còn device đại diện cho thiết bị. Xem [Microsoft Learn: Workload identities, other machine identities, and human identities](https://learn.microsoft.com/en-us/entra/workload-id/workload-identities-overview#workload-identities-other-machine-identities-and-human-identities).
+In this lesson, machine identity is understood as an identity used to identify and authenticate a non-human entity, such as a server, device, application, service, or automated task. Terminology can vary across platforms. A common classification places device identity and workload identity under machine identity; workload represents software, whereas device represents hardware/devices. See [Microsoft Learn: Workload identities, other machine identities, and human identities](https://learn.microsoft.com/en-us/entra/workload-id/workload-identities-overview#workload-identities-other-machine-identities-and-human-identities).
 
-Ví dụ trong hệ thống xử lý hóa đơn:
+Example in an invoice-processing system:
 
-| Thực thể | Danh tính cần xem xét | Mục đích |
+| Entity | Identity to consider | Purpose |
 |---|---|---|
-| Máy ảo chạy ứng dụng | Danh tính instance hoặc host | Tương tác với nền tảng và dịch vụ hạ tầng |
-| Tiến trình xử lý hóa đơn | Danh tính workload | Đọc hàng đợi và ghi kết quả hóa đơn |
-| Tác vụ triển khai CI/CD | Danh tính automation | Triển khai phiên bản ứng dụng được cho phép |
-| Thiết bị quét tại kho | Danh tính thiết bị | Gửi dữ liệu từ một thiết bị đã đăng ký |
+| Virtual machine running the application | Instance or host identity | Interacting with the platform and infrastructure services |
+| Invoice-processing process | Workload identity | Reading the queue and writing invoice results |
+| CI/CD deployment task | Automation identity | Deploying authorized application versions |
+| Warehouse scanner device | Device identity | Sending data from a registered device |
 
-Một máy vật lý không nhất thiết chỉ có một danh tính phục vụ mọi mục đích. Trên cùng máy có thể có agent giám sát, ứng dụng hóa đơn và dịch vụ sao lưu, mỗi thành phần cần tập quyền riêng.
+A physical machine does not necessarily have only one identity for every purpose. The same machine may run a monitoring agent, an invoice application, and a backup service, each requiring its own permission set.
 
-Ngược lại, một workload logic có thể chạy nhiều replica. Trong SPIFFE, khái niệm workload có thể nhỏ hơn một node hoặc trải trên nhiều node. Vì vậy, workload identity không bị buộc phải đồng nhất với một máy cụ thể. Xem [SPIFFE Concepts: Workload](https://spiffe.io/docs/latest/spiffe-about/spiffe-concepts/#workload).
+Conversely, a logical workload can run multiple replicas. In SPIFFE, the workload concept can be smaller than a node or span multiple nodes. Thus, workload identity is not forced to be identical to a specific machine. See [SPIFFE Concepts: Workload](https://spiffe.io/docs/latest/spiffe-about/spiffe-concepts/#workload).
 
-## 2. Tách danh tính, credential và quyền
+## 2. Separating identity, credential, and permission
 
-Ba khái niệm này thường xuất hiện cùng nhau nhưng có vai trò khác nhau:
+These three concepts often appear together but serve different roles:
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ minh họa |
+| Concept | Question answered | Illustrative example |
 |---|---|---|
-| Identity / principal | Thực thể đang được nhận diện là ai? | `invoice-worker` trong production |
-| Credential | Thực thể chứng minh danh tính bằng gì? | Token ngắn hạn hoặc chứng thư gắn với khóa riêng |
-| Authorization policy | Danh tính đó được phép làm gì? | Chỉ đọc hàng đợi hóa đơn thuộc một phạm vi |
+| Identity / principal | Who is the entity being identified? | `invoice-worker` in production |
+| Credential | How does the entity prove its identity? | A short-lived token or a certificate bound to a private key |
+| Authorization policy | What is that identity allowed to do? | Only read the invoice queue within a specific scope |
 
-Một chuỗi định danh như `invoice-worker` có thể bị bất kỳ tiến trình nào tự khai. Credential và cơ chế xác thực giúp bên nhận kiểm tra rằng bên gọi có đủ bằng chứng để đại diện danh tính đó.
+An identifier string such as `invoice-worker` can be self-declared by any process. Credentials and the authentication mechanism enable the receiving party to verify that the caller has sufficient evidence to represent that identity.
 
-Credential có thể được thay nhiều lần mà danh tính logic vẫn giữ nguyên. Ví dụ, một dịch vụ đổi khóa và nhận chứng thư mới mỗi chu kỳ, trong khi chính sách vẫn cấp quyền cho cùng danh tính dịch vụ.
+Credentials can be rotated multiple times while the logical identity remains unchanged. For example, a service rotates its keys and receives a new certificate each cycle, while the policy continues granting permissions to the same service identity.
 
-Một bản ghi quản trị minh họa có thể như sau. Đây là dữ liệu mô tả tự đặt cho bài học, không phải schema của một sản phẩm:
+An illustrative governance record might look like the following. This is descriptive data created for the lesson, not a product schema:
 
 ```yaml
 identity: invoice-worker-production
@@ -53,202 +53,202 @@ reviewOn:
   - service-retirement
 ```
 
-Bản ghi cần có người hoặc nhóm chịu trách nhiệm dù chủ thể hoạt động là phần mềm. Khi phát hiện truy cập bất thường, tổ chức phải biết ai có quyền cô lập workload và phê duyệt thay đổi quyền của nó.
+The record must designate an accountable person or team even though the acting subject is software. When anomalous access is detected, the organization must know who has authority to isolate the workload and approve changes to its permissions.
 
-### Những dữ liệu không đủ làm bằng chứng danh tính
+### Data that is insufficient as proof of identity
 
-IP, hostname, tên container hoặc header `X-Service-Name` có thể hữu ích cho định tuyến và quan sát. Chúng không tự chứng minh bên gọi có quyền đại diện một principal. IP có thể được tái sử dụng, nhiều workload có thể cùng đi qua NAT và header có thể bị client tự đặt.
+IP addresses, hostnames, container names, or an `X-Service-Name` header can be useful for routing and observability. They do not by themselves prove the caller has the right to represent a principal. IPs can be reused, multiple workloads can share NAT, and headers can be set arbitrarily by clients.
 
-Nếu proxy truyền danh tính đã xác thực tới ứng dụng qua metadata, ứng dụng cần một kênh tin cậy với proxy và kiểm soát việc ghi đè metadata. Không coi một header xuất hiện trong HTTP request bất kỳ là bằng chứng mật mã.
+If a proxy forwards an authenticated identity to an application via metadata, the application needs a trusted channel with the proxy and controls against metadata overwriting. Do not treat an arbitrary header appearing in an HTTP request as cryptographic proof.
 
-## 3. Chọn độ chi tiết của danh tính
+## 3. Choosing identity granularity
 
-Giả sử ba chương trình cùng chạy trên một máy:
+Suppose three programs run on the same machine:
 
 ```text
-Máy chủ A
-  ├─ invoice-worker: xử lý hóa đơn
-  ├─ metrics-agent: gửi số liệu giám sát
-  └─ backup-agent: sao lưu dữ liệu
+Server A
+  ├─ invoice-worker: processes invoices
+  ├─ metrics-agent: sends monitoring metrics
+  └─ backup-agent: backs up data
 ```
 
-Nếu cả ba dùng một credential có quyền quản trị rộng, việc một agent bị chiếm quyền có thể ảnh hưởng các chức năng còn lại. Log cũng khó phân biệt chương trình nào thực sự dùng credential chung.
+If all three use a single credential with broad administrative permissions, compromising one agent could affect the remaining functions. Logs would also struggle to distinguish which program actually used the shared credential.
 
-Thiết kế có thể tách theo mục đích:
+The design can separate them by purpose:
 
-- `invoice-worker`: đọc hàng đợi đầu vào và ghi kết quả xử lý.
-- `metrics-agent`: chỉ gửi metric tới nơi tiếp nhận được chỉ định.
-- `backup-agent`: đọc dữ liệu cần sao lưu và ghi vào kho sao lưu đã giới hạn.
+- `invoice-worker`: reads the input queue and writes processing results.
+- `metrics-agent`: sends metrics only to the designated receiver.
+- `backup-agent`: reads data requiring backup and writes to a restricted backup store.
 
-Độ chi tiết phải phù hợp với ranh giới bảo mật và khả năng vận hành. Không nhất thiết tạo một principal mới cho mọi tiến trình ngắn hạn nếu các replica thực sự cùng chức năng và cùng chính sách. Tuy nhiên, các workload có quyền hoặc mức tin cậy khác nhau cần được tách để giảm phạm vi ảnh hưởng khi sự cố xảy ra.
+Granularity must fit security boundaries and operational capability. It is not necessary to create a new principal for every short-lived process if replicas truly share the same function and policy. However, workloads with different permissions or trust levels must be separated to reduce blast radius when an incident occurs.
 
-Nên phân biệt ít nhất các phạm vi có yêu cầu cách ly rõ ràng, như production và thử nghiệm, hoặc pipeline triển khai và ứng dụng đang phục vụ nghiệp vụ. Một identity của môi trường thử nghiệm không nên có quyền ghi dữ liệu production chỉ vì hai dịch vụ có cùng tên.
+At a minimum, separate scopes with clear isolation requirements, such as production and testing, or deployment pipelines and business-serving applications. An identity from a test environment must not have permission to write production data simply because two services share the same name.
 
-Nếu nhiều replica dùng chung danh tính workload, vẫn cần thông tin phiên bản chạy, instance hoặc chứng thư cụ thể trong bằng chứng kiểm toán. Principal logic giúp áp dụng chính sách; ngữ cảnh instance giúp điều tra sự kiện.
+If multiple replicas share a workload identity, audit evidence still needs information about the running version, instance, or specific certificate. The logical principal enables policy enforcement; instance context aids event investigation.
 
-## 4. Các hình thức credential thường gặp
+## 4. Common forms of credentials
 
-Machine identity không bắt buộc dùng một loại credential duy nhất. Cần chọn theo giao thức, nền tảng và khả năng bảo vệ khóa:
+Machine identities are not required to use a single credential type. Choose based on protocol, platform, and key protection capabilities:
 
-| Hình thức | Cách sử dụng điển hình | Điểm cần quản lý |
+| Form | Typical usage | Management considerations |
 |---|---|---|
-| API key hoặc bí mật chia sẻ | Ứng dụng trình bí mật theo hợp đồng dịch vụ | Lưu trữ, phạm vi quyền, rotation và nguy cơ sao chép |
-| OAuth access token | Workload dùng token để gọi API | Issuer, audience, thời hạn và quyền được cấp |
-| Chứng thư X.509 cùng khóa riêng | Xác thực bằng TLS/mTLS trong thiết kế phù hợp | Chuỗi tin cậy, danh tính trong chứng thư và bảo vệ khóa riêng |
-| SSH key hoặc SSH certificate | Xác thực host hoặc client theo vai trò SSH | Phân biệt danh tính máy chủ, tài khoản và quyền thực thi |
-| Credential tạm thời của nền tảng cloud | Ứng dụng dùng credential được nền tảng cấp | Điều kiện nhận credential, policy và cơ chế làm mới |
+| API key or shared secret | Application presents a secret per service contract | Storage, permission scope, rotation, and duplication risk |
+| OAuth access token | Workload uses token to call APIs | Issuer, audience, lifetime, and granted permissions |
+| X.509 certificate with private key | Authentication via TLS/mTLS in appropriate designs | Trust chain, identity in the certificate, and private key protection |
+| SSH key or SSH certificate | Host or client authentication by SSH role | Separating host identity, account, and execution permissions |
+| Cloud platform temporary credentials | Application uses platform-issued credentials | Issuance conditions, policy, and renewal mechanism |
 
-Chứng thư thường chứa dữ liệu công khai; phần cần giữ bí mật là khóa riêng tương ứng. Việc sao chép chứng thư công khai không tự cho phép giả mạo kết nối nếu bên tấn công không kiểm soát khóa riêng và giao thức xác thực hoạt động đúng.
+Certificates generally contain public data; the part that must stay secret is the corresponding private key. Copying a public certificate does not automatically allow forging a connection if the attacker does not control the private key and the authentication protocol works properly.
 
-Với bearer token, bên giữ token có thể sử dụng nó trong phạm vi token được chấp nhận. Credential ngắn hạn giảm khoảng thời gian khai thác khi bị lộ nhưng không làm token hết nhạy cảm.
+With a bearer token, whoever holds the token can use it while it remains accepted. Short-lived credentials reduce the exploitation window when exposed, but do not make tokens non-sensitive.
 
-Trong AWS, IAM role gắn với EC2 có thể cung cấp credential tạm thời cho ứng dụng thay cho phân phối access key dài hạn. AWS cũng lưu ý ứng dụng trên cùng instance có thể cùng chịu phạm vi role của instance, nên cần cân nhắc ranh giới workload. Xem [AWS IAM: Use an IAM role for applications on EC2](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_switch-role-ec2.html).
+In AWS, an IAM role attached to EC2 can provide temporary credentials to applications instead of distributing long-lived access keys. AWS also notes that applications on the same instance can share the scope of the instance's role, so workload boundaries must be considered. See [AWS IAM: Use an IAM role for applications on EC2](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_switch-role-ec2.html).
 
-Đây là ví dụ về khả năng của một nền tảng, không có nghĩa mọi workload phải được chạy trên EC2 hoặc mọi máy đều tự có credential an toàn mà không cần cấu hình.
+This is an example of one platform's capability; it does not mean every workload must run on EC2 or that every machine automatically has secure credentials without configuration.
 
-## 5. Bootstrap: bằng cách nào máy được nhận credential đầu tiên?
+## 5. Bootstrap: how does a machine obtain its first credential?
 
-Một dịch vụ cấp credential phải xác định ai đang yêu cầu trước khi cấp danh tính. Nếu chỉ cần khai tên `invoice-worker-production`, bất kỳ phần mềm nào cũng có thể xin quyền của dịch vụ đó.
+A credential-issuing service must determine who is requesting before issuing an identity. If simply declaring the name `invoice-worker-production` suffices, any software can request that service's permissions.
 
-Bootstrap là quá trình thiết lập quan hệ tin cậy ban đầu. Tùy môi trường, bằng chứng có thể đến từ nền tảng cloud, hệ thống điều phối, phần cứng bảo vệ khóa hoặc một quy trình đăng ký được kiểm soát.
+Bootstrap is the process of establishing initial trust. Depending on the environment, evidence can come from the cloud platform, orchestrator, hardware-backed key protection, or a controlled registration process.
 
-Trong SPIRE, node attestation xác minh node, còn workload attestation đánh giá thuộc tính của tiến trình qua nguồn tin cậy và đối chiếu với điều kiện đã đăng ký. Xem [SPIRE Concepts: Attestation](https://spiffe.io/docs/latest/spire-about/spire-concepts/#attestation).
+In SPIRE, node attestation verifies the node, while workload attestation evaluates process attributes via trusted sources and matches them against registered conditions. See [SPIRE Concepts: Attestation](https://spiffe.io/docs/latest/spire-about/spire-concepts/#attestation).
 
-Một luồng khái niệm có thể như sau:
+A conceptual flow can look like this:
 
 ```mermaid
 sequenceDiagram
     participant W as Workload
-    participant P as Nền tảng hoặc agent tin cậy
-    participant I as Hệ thống cấp danh tính
-    participant R as API tài nguyên
-    W->>P: Yêu cầu credential cho workload
-    P->>I: Bằng chứng và ngữ cảnh đã xác minh
-    I->>I: Đối chiếu điều kiện cấp danh tính
-    I-->>W: Credential có giới hạn
-    W->>R: Gọi API với bằng chứng danh tính
-    R->>R: Xác thực và kiểm tra quyền
+    participant P as Trusted platform or agent
+    participant I as Identity issuance system
+    participant R as Resource API
+    W->>P: Request credential for workload
+    P->>I: Verified evidence and context
+    I->>I: Evaluate identity issuance conditions
+    I-->>W: Scoped credential
+    W->>R: Call API with identity evidence
+    R->>R: Authenticate and check permissions
 ```
 
-Đây là sơ đồ trách nhiệm; cách chuyển credential thực tế phụ thuộc nền tảng. Hệ thống cần kiểm soát cả bên được xin danh tính lẫn bên được sửa quy tắc cấp danh tính.
+This is a responsibility diagram; actual credential delivery depends on the platform. The system must control both who can request an identity and who can modify identity issuance rules.
 
-Ví dụ, nếu một người có thể tùy ý gán workload bất kỳ vào service account đặc quyền, việc token ngắn hạn được cấp đúng kỹ thuật vẫn chưa ngăn người đó đạt quyền cao. Quyền tạo workload, chọn service account, sửa policy và truy cập credential đều là một phần của ranh giới bảo mật.
+For example, if someone can arbitrarily assign any workload to a privileged service account, technically valid issuance of short-lived tokens still does not stop that person from gaining high privileges. Permissions to create workloads, select service accounts, edit policies, and access credentials are all part of the security boundary.
 
-“Không phải tự quản lý secret dài hạn trong mã ứng dụng” cũng không có nghĩa hệ thống không còn bí mật. Khóa ký của issuer, khóa riêng và credential bootstrap vẫn cần được bảo vệ; trách nhiệm có thể chuyển sang nền tảng hoặc dịch vụ danh tính.
+“Not having to manually manage long-lived secrets in application code” also does not mean the system has no secrets left. Issuer signing keys, private keys, and bootstrap credentials still need protection; responsibility may shift to the platform or identity service.
 
-## 6. Workload identity trong Kubernetes và SPIFFE
+## 6. Workload identity in Kubernetes and SPIFFE
 
 ### Kubernetes ServiceAccount
 
-Kubernetes ServiceAccount là một loại tài khoản phi con người, có phạm vi namespace, mà Pod và các thành phần khác có thể dùng để xác thực. Quyền được cấp riêng qua cơ chế như RBAC. Kubernetes hỗ trợ token ngắn hạn thông qua TokenRequest và projected volume trong cấu hình phù hợp. Xem [Kubernetes: Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
+A Kubernetes ServiceAccount is a non-human, namespace-scoped account that Pods and other components can use to authenticate. Permissions are granted separately via mechanisms such as RBAC. Kubernetes supports short-lived tokens through TokenRequest and projected volumes when properly configured. See [Kubernetes: Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Một cấu hình danh tính minh họa cần được nhìn trong đủ ngữ cảnh:
+An illustrative identity configuration must be viewed in full context:
 
 ```text
 Cluster:        production-cluster
 Namespace:      finance
 ServiceAccount: invoice-worker
-Workload:       chương trình xử lý hóa đơn
+Workload:       invoice processing program
 ```
 
-Tên `invoice-worker` ở cluster khác hoặc namespace khác không tự là cùng một principal. Một token ServiceAccount cũng không mặc nhiên được mọi API bên ngoài cluster chấp nhận; hệ thống đích phải có quan hệ tin cậy và kiểm tra token theo hợp đồng của mình.
+The name `invoice-worker` in another cluster or another namespace is not automatically the same principal. A ServiceAccount token is also not implicitly accepted by every API outside the cluster; the target system must have a trust relationship and verify the token according to its contract.
 
-Ứng dụng nhận credential có rotation cần đọc credential mới đúng cách. Nếu chỉ đọc một token lúc khởi động và giữ mãi trong bộ nhớ, ứng dụng có thể tiếp tục gửi token cũ sau khi nền tảng đã cấp token mới.
+Applications receiving rotating credentials must read the new credential properly. Reading a token once at startup and holding it forever in memory may cause the application to keep sending the old token after the platform issues a new one.
 
-### SPIFFE ID và bằng chứng danh tính
+### SPIFFE ID and identity evidence
 
-SPIFFE phân biệt SPIFFE ID, trust domain và tài liệu có thể xác minh gọi là SVID. ID định danh workload; SVID cung cấp bằng chứng gắn với danh tính đó. Các dạng được tài liệu mô tả gồm X.509-SVID và JWT-SVID. Xem [SPIFFE Concepts](https://spiffe.io/docs/latest/spiffe-about/spiffe-concepts/).
+SPIFFE distinguishes between a SPIFFE ID, a trust domain, and a verifiable document called an SVID. The ID identifies the workload; the SVID provides evidence bound to that identity. Formats described in the documentation include X.509-SVID and JWT-SVID. See [SPIFFE Concepts](https://spiffe.io/docs/latest/spiffe-about/spiffe-concepts/).
 
-Ví dụ một SPIFFE ID:
+Example of a SPIFFE ID:
 
 ```text
 spiffe://prod.example.org/finance/invoice-worker
 ```
 
-Định danh này chỉ có ý nghĩa xác thực khi bên nhận kiểm tra bằng chứng tương ứng và chấp nhận trust domain theo cấu hình. Việc đưa nguyên chuỗi ấy vào một header không tương đương trình SVID hợp lệ.
+This identifier only carries authentication meaning when the receiving party verifies the corresponding evidence and accepts the trust domain per configuration. Putting the raw string into a header is not equivalent to presenting a valid SVID.
 
-Các mô hình này có thể kết hợp trong một kiến trúc, nhưng Kubernetes ServiceAccount, SPIFFE ID và cloud role không phải những tên gọi có thể thay thế nhau máy móc. Cần ánh xạ có kiểm soát giữa các miền danh tính khi liên kết chúng.
+These models can be combined within an architecture, but Kubernetes ServiceAccount, SPIFFE ID, and cloud role are not names that can be mechanically swapped. Controlled mapping between identity domains is required when linking them.
 
-## 7. Xác thực máy và phân quyền thao tác là hai bước
+## 7. Machine authentication and operation authorization are two steps
 
-Giả sử `invoice-worker` trình chứng thư hợp lệ qua mTLS tới API hóa đơn. Kết nối đã xác thực danh tính vẫn chưa quyết định workload có được xóa dữ liệu, đọc hóa đơn của tenant khác hay sửa quyền IAM hay không.
+Suppose `invoice-worker` presents a valid certificate over mTLS to the invoice API. A connection with an authenticated identity still does not decide whether the workload may delete data, read another tenant's invoices, or modify IAM permissions.
 
-Một policy minh họa có thể diễn đạt:
+An illustrative policy can express:
 
 ```text
 Principal: spiffe://prod.example.org/finance/invoice-worker
-Cho phép:  nhận thông điệp từ invoice-input
-Cho phép:  gửi kết quả tới invoice-result
-Giới hạn:  chỉ dữ liệu thuộc phạm vi được giao
-Không cấp: quản trị IAM hoặc cấp credential cho workload khác
+Allow:     receive messages from invoice-input
+Allow:     send results to invoice-result
+Limit:     only data within assigned scope
+Deny:      IAM administration or issuing credentials to other workloads
 ```
 
-Trong thiết kế này, tài nguyên cần kiểm tra đủ bằng chứng và điều kiện:
+In this design, the resource must verify sufficient evidence and conditions:
 
-1. Bên phát hành hoặc trust root có nằm trong cấu hình tin cậy không?
-2. Credential còn hợp lệ và có được sử dụng đúng mục đích không?
-3. Bên gọi có chứng minh quyền sử dụng credential theo giao thức không?
-4. Principal đã xác thực có được policy cho phép thao tác trên tài nguyên cụ thể không?
-5. Các điều kiện tenant, môi trường và trạng thái nghiệp vụ có đạt không?
+1. Is the issuer or trust root in the trust configuration?
+2. Is the credential still valid and used for its intended purpose?
+3. Did the caller prove authorization to use the credential according to the protocol?
+4. Does policy allow the authenticated principal to perform the operation on the specific resource?
+5. Are tenant, environment, and business-state conditions satisfied?
 
-TLS chỉ xác thực máy chủ trong một kết nối thông thường không tự xác thực client như mTLS. Ngay cả khi mTLS xác thực hai phía, ứng dụng vẫn cần quyết định principal nào được gọi endpoint nào.
+Standard TLS authenticating only the server in a normal connection does not automatically authenticate the client like mTLS. Even when mTLS authenticates both sides, the application still needs to decide which principal may call which endpoint.
 
-Nếu workload hành động thay mặt người dùng, phải xác định riêng danh tính workload và ngữ cảnh ủy quyền của người dùng. Quyền ứng dụng tự có không được dùng để bỏ qua mọi giới hạn của người dùng gọi vào ứng dụng.
+If a workload acts on behalf of a user, both the workload identity and the user authorization context must be established separately. An application's own permissions must not be used to bypass limits placed on the user calling the application.
 
-## 8. Quản lý vòng đời machine identity
+## 8. Managing the machine identity lifecycle
 
-Các workload thường được tạo và xóa tự động, nên quản trị thủ công từng credential dễ bỏ sót. Vòng đời cần gắn với vòng đời dịch vụ và hạ tầng:
+Workloads are often created and deleted automatically, so manually managing individual credentials easily leads to omissions. The lifecycle must tie into service and infrastructure lifecycles:
 
-| Giai đoạn | Công việc cần kiểm soát |
+| Stage | Tasks to control |
 |---|---|
-| Đăng ký | Xác định mục đích, chủ sở hữu, môi trường và danh tính cần cấp |
-| Cấp phát | Kiểm tra điều kiện nhận credential, đặt giới hạn quyền |
-| Hoạt động | Theo dõi truy cập, tự làm mới credential và kiểm tra lỗi |
-| Thay đổi | Xem xét lại quyền khi đổi chức năng, owner hoặc môi trường |
-| Sự cố | Cô lập workload, xử lý credential và cập nhật policy |
-| Ngừng dùng | Gỡ liên kết cấp danh tính, quyền và credential còn liên quan |
+| Registration | Define purpose, owner, environment, and identity to provision |
+| Issuance | Verify credential eligibility conditions, set permission boundaries |
+| Operation | Monitor access, auto-renew credentials, and check for errors |
+| Change | Review permissions when function, owner, or environment changes |
+| Incident | Isolate workload, handle credentials, and update policy |
+| Retirement | Remove identity issuance bindings, permissions, and related credentials |
 
-Thay credential và thu hồi identity là hai việc khác nhau. Đổi khóa có thể vẫn cho principal dùng quyền cũ. Ngừng cấp credential mới cũng chưa chắc làm credential đã phát hành mất hiệu lực ngay tại mọi bên nhận.
+Rotating a credential and revoking an identity are two different actions. Rotating a key may still allow the principal to use its old permissions. Stopping new credential issuance also does not guarantee already issued credentials become invalid immediately across all receivers.
 
-Với chứng thư hoặc token được xác minh tại chỗ, thời hạn, cơ chế kiểm tra trạng thái, cache và kết nối đã thiết lập có thể ảnh hưởng thời gian vô hiệu hóa thực tế. Cần kiểm thử kịch bản thu hồi thay vì chỉ xác nhận rằng một đối tượng đã bị xóa trong giao diện IAM.
+For certificates or tokens verified locally, lifetimes, status-checking mechanisms, caches, and established connections can affect actual invalidation timing. Revocation scenarios should be tested rather than merely confirming that an object was deleted in an IAM console.
 
-Một quy trình ứng phó có thể gồm: chặn quyền của principal ở tài nguyên, chặn khả năng xin credential mới, xử lý credential bị lộ, cô lập môi trường thực thi và điều tra các hành động trước đó. Các bước cụ thể phụ thuộc khả năng của nền tảng và mức độ sự cố.
+An incident response procedure may include: blocking the principal's permissions at resources, blocking the ability to obtain new credentials, handling exposed credentials, isolating the execution environment, and investigating prior actions. Exact steps depend on platform capabilities and incident severity.
 
-Khi chuyển owner hoặc nhóm vận hành, cần cập nhật trách nhiệm và quyền quản trị danh tính. Danh tính máy không nên trở thành tài khoản vô chủ chỉ vì nhân viên tạo nó đã nghỉ việc.
+When changing owners or operations teams, responsibility and identity governance permissions must be updated. A machine identity should not become ownerless simply because the employee who created it left the organization.
 
-## 9. Những sai lầm thường gặp
+## 9. Common mistakes
 
-| Sai lầm | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Dùng tài khoản cá nhân cho tác vụ chạy nền | Automation gắn với vòng đời và quyền của một người | Tạo principal phù hợp cho automation, có owner rõ ràng |
-| Nhúng khóa dài hạn vào image hoặc source code | Nhiều bản sao chứa credential khó kiểm soát | Tách cấp credential khỏi bản build, bảo vệ nguồn cấp |
-| Dùng chung một identity cho các dịch vụ khác chức năng | Phạm vi ảnh hưởng lớn và khó truy vết | Chia theo mục đích, quyền và ranh giới tin cậy |
-| Tin mọi request từ mạng nội bộ | Chuyển vị trí mạng thành quyền ngầm | Xác thực principal và kiểm tra policy ở nơi thực thi |
-| Coi chứng thư hợp lệ là quyền quản trị | Nhầm xác thực với phân quyền | Ánh xạ danh tính đã xác thực vào quyền cụ thể |
-| Có rotation nhưng ứng dụng không nhận credential mới | Lỗi truy cập khi credential cũ hết hạn | Kiểm tra cơ chế reload và hành vi kết nối |
-| Xóa workload nhưng giữ quyền và credential còn dùng được | Quyền truy cập tồn tại ngoài vòng đời dự kiến | Kiểm tra đầy đủ chuỗi ngừng cấp, thu hồi và gỡ quyền |
+| Using personal accounts for background tasks | Automation becomes tied to one person's lifecycle and permissions | Create a suitable principal for automation with a clear owner |
+| Embedding long-lived keys in images or source code | Multiple copies contain hard-to-control credentials | Separate credential issuance from builds; protect the issuing source |
+| Sharing one identity across services with different functions | Large blast radius and difficult traceability | Split by purpose, permissions, and trust boundaries |
+| Trusting all requests from the internal network | Turns network location into implicit privilege | Authenticate principal and enforce policy at the enforcement point |
+| Treating a valid certificate as administrative permission | Confuses authentication with authorization | Map authenticated identity to specific permissions |
+| Having rotation without the application picking up new credentials | Access failures when the old credential expires | Verify reload mechanisms and connection behavior |
+| Deleting the workload while keeping permissions and usable credentials | Access persists beyond the intended lifecycle | Verify the full chain of stopping issuance, revocation, and removing permissions |
 
-Managed identity hoặc credential ngắn hạn không làm một workload đã bị chiếm quyền trở nên vô hại. Kẻ tấn công trong tiến trình có thể dùng quyền hợp lệ của tiến trình đó. Vì vậy, quyền ít nhất, cách ly workload, bảo vệ đường cấp credential và giám sát hành vi vẫn cần hoạt động cùng nhau.
+Managed identities or short-lived credentials do not make a compromised workload harmless. An attacker inside the process can use that process's legitimate permissions. Therefore, least privilege, workload isolation, protecting credential issuance paths, and behavioral monitoring must still work together.
 
-Các secret còn tồn tại cần có phạm vi sử dụng và trách nhiệm quản lý rõ. Chỉ chuyển secret từ source code sang biến môi trường chưa giải quyết toàn bộ nguy cơ lộ qua công cụ chẩn đoán, log hoặc quyền đọc tiến trình.
+Remaining secrets need clear usage scope and management accountability. Merely moving a secret from source code to an environment variable does not eliminate risks of exposure via diagnostics, logs, or process-reading permissions.
 
-## 10. Bằng chứng kiểm toán và tự kiểm tra
+## 10. Audit evidence and self-check
 
-Một sự kiện truy cập của machine identity nên giúp trả lời được: principal nào, bằng chứng nào đã được xác thực, instance nào thực hiện, tác động tới tài nguyên nào và policy nào cho phép hoặc từ chối. Thông tin như owner, môi trường, workload version và correlation ID giúp nối sự kiện kỹ thuật với trách nhiệm vận hành.
+An access event for a machine identity should help answer: which principal, which evidence was authenticated, which instance executed, which resource was affected, and which policy allowed or denied it. Details such as owner, environment, workload version, and correlation ID connect technical events with operational accountability.
 
-Không đưa token nguyên vẹn hoặc khóa riêng vào log. Có thể dùng định danh credential không nhạy cảm, mã sự kiện và các thuộc tính cần thiết theo chính sách lưu trữ của tổ chức.
+Do not put raw tokens or private keys into logs. Non-sensitive credential identifiers, event IDs, and required attributes can be used per organizational retention policies.
 
-Với hệ thống hóa đơn, hãy kiểm tra các tình huống sau:
+For the invoice system, verify the following scenarios:
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected behavior |
 |---|---|
-| Workload đúng identity và đúng quyền nhận thông điệp | Cho phép tác vụ tương ứng |
-| Một workload khác tự khai cùng tên qua HTTP header | Không coi là đã xác thực |
-| Identity staging gọi tài nguyên production | Từ chối nếu không có quan hệ quyền được phê duyệt |
-| Credential hợp lệ nhưng thao tác ngoài policy | Từ chối thao tác |
-| Credential đã được làm mới | Ứng dụng tiếp tục dùng credential mới đúng cách |
-| Một replica bị cô lập | Có đủ dữ liệu để xác định hoạt động của replica đó |
-| Dịch vụ ngừng dùng | Khả năng nhận credential và quyền còn lại được xử lý đầy đủ |
-| Workload bị chiếm quyền nhưng credential vẫn hợp lệ | Có biện pháp hạn chế tác động và ứng phó ngoài kiểm tra credential |
+| Workload with correct identity and permission receives messages | Corresponding task is allowed |
+| Another workload self-declares the same name via HTTP header | Not treated as authenticated |
+| Staging identity calls production resource | Denied unless an approved permission relationship exists |
+| Valid credential performs an out-of-policy operation | Operation is denied |
+| Credential is renewed | Application continues using the new credential properly |
+| One replica is isolated | Sufficient data exists to identify activity from that replica |
+| Service is retired | Ability to obtain credentials and remaining permissions are fully handled |
+| Workload is compromised while credentials remain valid | Impact containment and response measures exist beyond credential checks |
 
-Machine identity có giá trị khi nối được danh tính đã xác thực với quyền tối thiểu, môi trường thực thi và một chủ sở hữu chịu trách nhiệm. Quản lý tốt mối liên hệ này giúp tự động hóa hoạt động mà vẫn kiểm soát được ai đang truy cập tài nguyên và khi nào quyền ấy phải kết thúc.
+Machine identity delivers value when an authenticated identity is connected to least-privilege permissions, an execution environment, and an accountable owner. Managing this relationship well enables operational automation while maintaining control over who accesses resources and when that access must end.

@@ -1,304 +1,304 @@
-# Xử lý đổi khóa, mất kết nối hoặc ngừng nhà cung cấp
+# Handling Key Rotation, Disconnection, or Provider Retirement
 
-Một cấu hình identity brokering có thể hoạt động bình thường nhiều tháng rồi thất bại khi IdP đổi khóa ký, chứng thư hết hạn, đường mạng bị gián đoạn hoặc nhà cung cấp bị ngừng sử dụng. Các tình huống này có biểu hiện giống nhau ở phía người dùng: **không đăng nhập được**. Tuy nhiên, cách xử lý an toàn rất khác nhau.
+An identity brokering configuration can run smoothly for months and then fail when the IdP rotates signing keys, a certificate expires, network connectivity drops, or a provider is retired. To users, all of these look identical: **unable to log in**. Yet safe remediation differs vastly across each case.
 
-Luân chuyển khóa cần một giai đoạn chuyển tiếp có kiểm soát. Mất kết nối cần khoanh vùng đúng phụ thuộc và tránh làm quá tải hệ thống. Ngừng IdP cần bảo đảm người dùng có đường truy cập thay thế mà không làm mất liên kết với dữ liệu và quyền của tài khoản cũ.
+Key rotation requires a controlled transition period. Connectivity loss requires isolating the exact dependency without overloading systems. Retiring an IdP requires ensuring users have alternative access paths without losing links to existing account data and permissions.
 
-Bài học thuộc chương **Identity brokering** của `SECURITY_IDENTITY_ACCESS_MANAGEMENT_KEYCLOAK`. Nội dung tập trung vào quan hệ tin cậy, giao thức, phiên và vận hành Keycloak có tính sẵn sàng cao; không phụ thuộc Java, Spring hay công nghệ ứng dụng.
+This lesson belongs to the **Identity brokering** chapter of `SECURITY_IDENTITY_ACCESS_MANAGEMENT_KEYCLOAK`. The content focuses on trust relationships, protocols, sessions, and high-availability Keycloak operations, independent of Java, Spring, or application technologies.
 
-## 1. Xác định đúng đối tượng đang thay đổi
+## 1. Identify the Exact Component Changing
 
-“Đổi chứng chỉ” là mô tả quá rộng. Trước khi thao tác, cần phân biệt:
+"Certificate change" is too vague. Before acting, distinguish:
 
-| Thành phần | Mục đích | Bên cần cập nhật hoặc kiểm tra |
+| Component | Purpose | Party Needing Update or Verification |
 |---|---|---|
-| Khóa ký token/assertion của upstream | Chứng minh nguồn và tính toàn vẹn của kết quả xác thực | Keycloak cần đúng khóa công khai để xác minh |
-| Chứng thư TLS của endpoint upstream | Bảo vệ kết nối HTTPS | Hạ tầng kết nối ra ngoài của Keycloak cần tin cậy chuỗi chứng thư và hostname |
-| Client secret của broker tại OIDC IdP | Xác thực Keycloak với token endpoint theo cơ chế được chọn | Keycloak và app registration tại upstream |
-| Khóa của Keycloak dùng ký yêu cầu tới upstream | Xác thực yêu cầu hoặc client assertion | Upstream cần tin đúng khóa của broker |
-| Khóa giải mã tại phía nhận | Đọc token/assertion được mã hóa | Bên nhận phải giữ private key cần thiết trong giai đoạn chuyển tiếp |
-| Khóa realm Keycloak ký kết quả cho ứng dụng | Quan hệ tin cậy giữa ứng dụng và Keycloak | Các client/API kiểm tra kết quả do Keycloak phát hành |
+| Upstream token/assertion signing key | Proves origin and integrity of auth results | Keycloak needs matching public key to verify |
+| Upstream endpoint TLS certificate | Protects HTTPS transport | Keycloak's outbound networking must trust cert chain and hostname |
+| Broker client secret at OIDC IdP | Authenticates Keycloak at token endpoint per chosen method | Keycloak and app registration upstream |
+| Keycloak key signing upstream requests | Authenticates requests or client assertions | Upstream must trust the broker's exact key |
+| Decryption key at receiving side | Reads encrypted tokens/assertions | Receiver must retain needed private key during transition |
+| Keycloak realm key signing app results | Trust relationship between apps and Keycloak | Clients/APIs validating Keycloak-issued results |
 
-Đổi khóa realm không tự sửa việc Keycloak đang không xác minh được chữ ký của IdP ngoài. Đổi secret OIDC cũng không phải cùng thao tác với đổi khóa ký token bất đối xứng của provider.
+Rotating a realm key does not fix Keycloak failing to verify an external IdP's signatures. Rotating an OIDC secret is not the same operation as rotating a provider's asymmetric token-signing key.
 
-Phân biệt này giúp chọn đúng người chịu trách nhiệm, nguồn cấu hình và tiêu chí kiểm thử.
+Making this distinction identifies the right owner, configuration source, and test criteria.
 
-## 2. Lập hồ sơ phụ thuộc cho từng provider
+## 2. Maintain a Dependency Profile per Provider
 
-Mỗi provider nên có một hồ sơ vận hành tối thiểu:
+Each provider should have a minimal operational profile:
 
-- Realm và alias đang sử dụng.
-- Issuer hoặc Entity ID được tin cậy.
-- Các endpoint đăng nhập, token, UserInfo, khóa, metadata và logout có liên quan.
-- Cách lấy khóa: JWKS, metadata SAML hay khóa/chứng thư cấu hình tĩnh.
-- Thuật toán và chính sách xác minh đang chấp nhận.
-- Cơ chế xác thực client và tham chiếu tới secret/khóa.
-- Thời hạn chứng thư, lịch luân chuyển và người liên hệ phía upstream.
-- Hành vi cache, timeout và kết nối ra ngoài theo phiên bản triển khai.
-- Các client, tổ chức, tenant và flow đang phụ thuộc provider.
-- Những nhóm người dùng chỉ có đường đăng nhập qua provider này.
-- Các chức năng dùng token upstream để gọi API ngoài, nếu có.
+- Active realm and alias.
+- Trusted Issuer or Entity ID.
+- Relevant login, token, UserInfo, key, metadata, and logout endpoints.
+- Key retrieval method: JWKS, SAML metadata, or statically configured keys/certificates.
+- Accepted algorithms and verification policies.
+- Client authentication mechanism and secret/key references.
+- Certificate expiration dates, rotation schedule, and upstream contacts.
+- Caching, timeout, and outbound connectivity behavior per deployed version.
+- Dependent clients, organizations, tenants, and flows.
+- User groups whose sole login path is this provider.
+- Features using upstream tokens to call external APIs, if any.
 
-Không lưu private key hoặc secret vào hồ sơ chia sẻ rộng rãi. Hồ sơ cần tên tham chiếu, chủ sở hữu và phiên bản cấu hình, không cần bản sao credential.
+Never store private keys or secrets in widely shared profiles. Profiles need reference names, owners, and config versions—not credential copies.
 
-Trong mô hình nhiều node, phải biết node nào có thể truy cập endpoint nào. Một lần kiểm tra từ máy quản trị không chứng minh tất cả node Keycloak có cùng DNS, trust store, firewall và nguồn secret.
+In multi-node setups, know which nodes reach which endpoints. One check from an admin workstation does not prove every Keycloak node shares identical DNS, trust stores, firewalls, and secret sources.
 
-## 3. Luân chuyển khóa ký OIDC có kế hoạch
+## 3. Planned OIDC Signing Key Rotation
 
-### 3.1. JWKS giúp công bố nhiều khóa
+### 3.1. JWKS Enables Publishing Multiple Keys
 
-Với xác minh chữ ký bất đối xứng, upstream có thể công bố tập khóa tại `jwks_uri`. Token dùng `kid` để chỉ khóa ký tương ứng. Quy trình rollover thường công bố khóa mới cùng khóa cũ, bắt đầu ký bằng khóa mới rồi giữ khóa công khai cũ đủ lâu cho giai đoạn chuyển tiếp. [OpenID Connect Core: Rotation of Asymmetric Signing Keys](https://openid.net/specs/openid-connect-core-1_0.html#RotateSigKeys).
+For asymmetric signature verification, upstream can publish a key set at `jwks_uri`. Tokens use `kid` to indicate the signing key. Rollover typically publishes the new key alongside the old key, starts signing with the new key, and keeps the old public key long enough for the transition window. [OpenID Connect Core: Rotation of Asymmetric Signing Keys](https://openid.net/specs/openid-connect-core-1_0.html#RotateSigKeys).
 
-Ví dụ vòng đời:
+Lifecycle example:
 
 ```mermaid
 flowchart LR
-    A[Chỉ khóa K1 được dùng] --> B[Công bố K1 và K2]
-    B --> C[Bắt đầu ký bằng K2]
-    C --> D[Giữ K1 để xác minh dữ liệu cũ còn hợp lệ]
-    D --> E[Loại K1 khi hết điều kiện chuyển tiếp]
+    A[Only key K1 in use] --> B[Publish K1 and K2]
+    B --> C[Start signing with K2]
+    C --> D[Retain K1 to verify valid legacy artifacts]
+    D --> E[Remove K1 once transition conditions end]
 ```
 
-Đây là quy trình cho luân chuyển bình thường. Nếu private key đã bị lộ, không mặc định giữ giai đoạn chấp nhận khóa cũ như khi bảo trì thông thường.
+This applies to normal rotation. If a private key was compromised, do not keep an acceptance window for the old key as in routine maintenance.
 
-### 3.2. Các bước phối hợp
+### 3.2. Coordination Steps
 
-1. **Xác nhận nguồn thay đổi.** Nhận lịch và thông tin từ kênh quản trị đã được xác thực, không từ một lỗi token hoặc một URL do người dùng gửi.
-2. **Kiểm tra cấu hình hiện tại.** Issuer, JWKS URL, thuật toán và cơ chế xác minh phải đúng với provider.
-3. **Công bố khóa mới trước thời điểm ký mới.** Giúp các thành phần có cơ hội thấy tập khóa mới.
-4. **Thử token ký bằng khóa mới trong môi trường đại diện.** Kiểm tra đúng issuer, audience, thời gian và thuật toán, không chỉ tìm thấy `kid`.
-5. **Kiểm tra mọi node.** Bao gồm node đang có cache và node vừa khởi động với cache lạnh.
-6. **Theo dõi sau khi upstream đổi khóa ký.** Phân biệt lỗi thiếu khóa, chữ ký sai và endpoint khóa không truy cập được.
-7. **Kết thúc giai đoạn chuyển tiếp.** Loại khóa cũ khi các artifact liên quan không còn cần được chấp nhận theo chính sách.
+1. **Confirm change source.** Obtain schedules and details via authenticated administrative channels, never from a failed token or user-supplied URL.
+2. **Verify current config.** Issuer, JWKS URL, algorithms, and verification checks must match the provider.
+3. **Publish new key before switching signing.** Gives verifiers time to observe the new key set.
+4. **Test tokens signed by new key in a representative environment.** Validate issuer, audience, timestamps, and algorithm—not just finding `kid`.
+5. **Verify across all nodes.** Include nodes with warm caches and freshly started nodes with cold caches.
+6. **Monitor after upstream switches signing.** Distinguish missing keys, bad signatures, and unreachable key endpoints.
+7. **End the transition window.** Remove the old key once related artifacts no longer need acceptance per policy.
 
-Thời gian giữ khóa cũ phải dựa trên vòng đời dữ liệu mà bên xác minh thực sự chấp nhận, sai lệch đồng hồ, phân phối cấu hình và cache. Không dùng một con số tùy ý như “giữ thêm một giờ” cho mọi provider.
+Retention duration for the old key must reflect artifact lifetimes actually accepted by verifiers, clock skew, config propagation, and caches. Avoid picking an arbitrary number like "keep one extra hour" for every provider.
 
-### 3.3. Hành vi khóa trong Keycloak
+### 3.3. Key Behavior in Keycloak
 
-Provider OIDC có thể dùng **Use JWKS URL** để tải khóa từ endpoint cấu hình, hoặc dùng khóa công khai cấu hình tĩnh. Với cấu hình tĩnh, việc upstream thay khóa đòi hỏi cập nhật phù hợp tại Keycloak. [Cấu hình OIDC Identity Provider](https://www.keycloak.org/docs/latest/server_admin/#_identity_broker_oidc).
+OIDC providers can use **Use JWKS URL** to fetch keys from a configured endpoint, or statically configured public keys. With static config, upstream key changes require corresponding updates in Keycloak. [OIDC Identity Provider Configuration](https://www.keycloak.org/docs/latest/server_admin/#_identity_broker_oidc).
 
-Nếu thiết kế cần chấp nhận đồng thời nhiều khóa nhưng cơ chế tĩnh đang dùng không biểu đạt được giai đoạn đó, cần thay đổi kế hoạch tích hợp hoặc cơ chế lấy khóa theo khả năng được hỗ trợ. Không giả định một ô chứa khóa có thể nhận bất kỳ định dạng tập khóa nào.
+If a design requires accepting multiple keys simultaneously and the active static mechanism cannot represent that window, alter the integration plan or key retrieval mechanism to a supported one. Never assume a single key input accepts arbitrary key-set formats.
 
-`kid` chỉ hỗ trợ chọn khóa; nó không phải bằng chứng tin cậy. Không lấy URL bất kỳ từ header token rồi tải khóa để chấp nhận token đó. Endpoint và issuer phải đến từ quan hệ tin cậy đã cấu hình.
+`kid` only assists key selection; it is not trust evidence. Never pull keys from an arbitrary URL inside a token header to accept that token. Endpoints and issuers must derive from configured trust relationships.
 
-Nên dùng key ID rõ ràng cho khóa mới theo khả năng của upstream. Việc thay nội dung khóa nhưng giữ nguyên định danh có thể tương tác không thuận lợi với cache và làm việc chẩn đoán khó hơn.
+Give new keys distinct key IDs per upstream capabilities. Swapping key material while reusing the exact same identifier interacts poorly with caches and complicates diagnostics.
 
-## 4. Cache khóa và tác động trong cụm Keycloak
+## 4. Key Caching and Impact in a Keycloak Cluster
 
-Một node có khóa trong cache có thể xử lý khác một node vừa khởi động. Nếu JWKS tạm lỗi, node đang có khóa phù hợp có thể vẫn xác minh được dữ liệu hợp lệ theo cơ chế đang dùng, còn node cần lấy khóa mới có thể thất bại.
+A node holding cached keys may behave differently from a newly started node. If JWKS experiences a brief outage, nodes holding matching keys can continue validating legitimate artifacts per active mechanics, while nodes needing the new key may fail.
 
-Keycloak có cấu hình public-key storage liên quan thời gian cache và khoảng cách tối thiểu giữa các lần tải khóa. Cơ chế giới hạn tải lại giúp tránh biến những yêu cầu có `kid` không tồn tại thành bão truy cập endpoint khóa. [All provider configuration: public-key-storage](https://www.keycloak.org/server/all-provider-config).
+Keycloak provides public-key storage configuration governing cache duration and minimum intervals between reloads. Reload throttling prevents requests carrying nonexistent `kid` values from turning into a request storm against the key endpoint. [All provider configuration: public-key-storage](https://www.keycloak.org/server/all-provider-config).
 
-Cần kiểm tra:
+Verify:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 |---|---|
-| Token dùng khóa đã có trong cache | Kết quả xác minh đúng và không phụ thuộc giả định sai về endpoint |
-| Token dùng khóa mới | Khóa được tải theo cơ chế hỗ trợ và chữ ký được kiểm tra |
-| Nhiều yêu cầu cùng có `kid` chưa biết | Không tạo lượng tải lại mất kiểm soát |
-| JWKS lỗi khi cache lạnh | Thất bại có kiểm soát, không bỏ qua xác minh |
-| Các node có trạng thái cache khác nhau | Hành vi hội tụ theo kế hoạch, có thể tìm node lỗi |
-| Upstream trả tập khóa sai hoặc rỗng | Không tự chấp nhận token bằng khóa tùy ý |
+| Token uses cached key | Accurate verification without false assumptions about live endpoint reachability |
+| Token uses new key | Key fetched via supported mechanism and signature verified |
+| Burst of requests with unknown `kid` | Does not trigger uncontrolled reload traffic |
+| JWKS fails with cold cache | Controlled failure without skipping verification |
+| Nodes have differing cache states | Behavior converges as planned; failing nodes identifiable |
+| Upstream returns wrong or empty key set | Never accepts tokens via arbitrary keys |
 
-Không coi việc đổi một giá trị cache là cách sửa mọi lỗi. Giảm khoảng tải lại quá thấp có thể làm tăng tải; tăng quá cao có thể làm chậm khả năng nhận thay đổi. Cần chọn theo đặc tính provider và yêu cầu vận hành.
+Do not treat tweaking a cache timeout as a universal fix. Setting reload intervals too low spikes load; setting them too high slows adoption of changes. Tune per provider traits and operational needs.
 
-Trong xử lý sự cố, không dùng khởi động lại toàn bộ cụm như thao tác đầu tiên chỉ để “xóa cache”. Nó có thể khiến mọi node cùng cần lấy khóa từ endpoint đang lỗi. Dùng cơ chế quản trị được hỗ trợ và kiểm chứng tác động của nó trong phiên bản triển khai.
+During incidents, do not restart the entire cluster as a first reflex just to "flush caches." That can force every node simultaneously to fetch keys from a struggling endpoint. Use supported administrative mechanisms and verify their effect in your deployed version.
 
-## 5. Luân chuyển chứng thư SAML
+## 5. SAML Certificate Rotation
 
-### 5.1. Kiểm tra đúng loại khóa
+### 5.1. Check the Exact Key Type
 
-Với SAML, cần biết đang đổi khóa ký của IdP, khóa ký AuthnRequest của broker hay khóa để giải mã assertion. Chúng có hướng tin cậy khác nhau.
+In SAML, know whether you are rotating the IdP's signing key, the broker's AuthnRequest signing key, or the assertion decryption key. They have different trust directions.
 
-Ví dụ, khi IdP đổi khóa ký, Keycloak cần tập chứng thư xác minh phù hợp. Khi Keycloak đổi khóa giải mã, IdP phải biết khóa công khai mới để mã hóa cho đúng bên nhận; Keycloak có thể còn cần private key cũ để đọc dữ liệu được tạo trong giai đoạn chuyển tiếp.
+For instance, when the IdP rotates signing keys, Keycloak needs the updated verification certificate set. When Keycloak rotates decryption keys, the IdP must learn the new public key to encrypt for the right recipient; Keycloak may still need the old private key to decrypt in-flight artifacts during transition.
 
-Không áp dụng nguyên xi quy trình giữ khóa công khai ký cho private key giải mã. Mục đích và điều kiện kết thúc chuyển tiếp cần được thiết kế riêng.
+Never copy public signing key retention steps verbatim onto private decryption keys. Purpose and cutover completion criteria must be designed separately.
 
-### 5.2. Metadata động và cấu hình tĩnh
+### 5.2. Dynamic Metadata and Static Configuration
 
-Trong các phiên bản hỗ trợ cấu hình tương ứng, provider SAML có thể lấy chứng thư từ metadata descriptor URL hoặc dùng danh sách **Validating X509 Certificates** khi không dùng nguồn động. Khả năng nạp lại và cache phụ thuộc cấu hình, binding và phiên bản; cần đối chiếu tài liệu của bản đang chạy. [Cấu hình SAML Identity Provider của Keycloak](https://www.keycloak.org/docs/latest/server_admin/#_saml_v2_0_identity_providers).
+In versions supporting those settings, SAML providers can fetch certificates from a metadata descriptor URL or use a **Validating X509 Certificates** list when not using dynamic sources. Refresh and caching capabilities depend on configuration, bindings, and version; check documentation for your running version. [Keycloak SAML Identity Provider Configuration](https://www.keycloak.org/docs/latest/server_admin/#_saml_v2_0_identity_providers).
 
-Các bước cho rollover khóa ký bình thường:
+Steps for normal signing key rollover:
 
-1. Lấy metadata hoặc chứng thư mới qua nguồn được tin cậy.
-2. Kiểm tra Entity ID, endpoint và khóa với chủ sở hữu IdP.
-3. Cấu hình hoặc công bố khóa mới theo cơ chế hỗ trợ, có khoảng chấp nhận chuyển tiếp phù hợp.
-4. Thử response/assertion ký bằng khóa mới.
-5. Thử cả binding và flow mà sản phẩm thực sự dùng.
-6. Đối chiếu kết quả trên các node và trạng thái cache khác nhau.
-7. Loại chứng thư cũ khi điều kiện chuyển tiếp đã kết thúc.
+1. Obtain new metadata or certificate via a trusted source.
+2. Verify Entity ID, endpoints, and keys with the IdP owner.
+3. Configure or publish the new key per supported mechanisms with an adequate overlap window.
+4. Test responses/assertions signed with the new key.
+5. Test every binding and flow the product actually uses.
+6. Compare outcomes across cluster nodes and differing cache states.
+7. Remove the old certificate once transition conditions end.
 
-Không import mù toàn bộ metadata chỉ để thay chứng thư nếu thao tác có thể đồng thời đổi endpoint hoặc entity ID ngoài ý muốn. Cần so sánh thay đổi trước khi áp dụng.
+Do not blindly re-import entire metadata just to update a certificate if that action might simultaneously alter endpoints or entity IDs unintentionally. Diff changes before applying.
 
-Một chứng thư TLS mới cho trang SSO không tự là chứng thư ký assertion mới. Cũng không nên kết luận rằng chứng thư ký trong metadata phải được tin như một chứng thư HTTPS qua cùng quy trình CA. Quan hệ tin cậy SAML cần được xác lập đúng theo thiết kế của hai bên.
+A new TLS certificate on the SSO webpage is not automatically a new assertion signing certificate. Nor should a signing certificate in metadata be assumed trusted as an HTTPS certificate through the same CA chain. SAML trust must be established per both parties' design.
 
-## 6. Khoanh vùng mất kết nối theo từng điểm giao tiếp
+## 6. Isolating Disconnections per Communication Point
 
-Một IdP có nhiều endpoint và nhiều đường mạng. “IdP đang mở được trong trình duyệt” không chứng minh Keycloak truy cập được token endpoint hoặc endpoint khóa.
+An IdP has multiple endpoints and network paths. "The IdP opens in my browser" does not prove Keycloak can reach the token endpoint or key endpoint.
 
-| Điểm lỗi | Dấu hiệu thường gặp | Hướng kiểm tra |
+| Failure Point | Common Symptoms | Direction to Check |
 |---|---|---|
-| Authorization endpoint | Không chuyển đến được trang đăng nhập ngoài | Trình duyệt, DNS công khai, URL, chính sách upstream |
-| Callback về Keycloak | Người dùng xác thực xong nhưng không trở về đúng | Redirect URI/ACS, public hostname, proxy, HTTPS |
-| Token endpoint | Có code nhưng không hoàn tất OIDC broker | Kết nối ra từ node, client authentication, timeout, quota |
-| JWKS hoặc metadata | Lỗi thiếu khóa/xác minh sau rotation | Endpoint tin cậy, DNS, TLS, nội dung và cache |
-| UserInfo hoặc API hồ sơ | Đăng nhập thiếu dữ liệu hoặc thất bại ở bước lấy hồ sơ | Scope, token upstream, quota và endpoint |
-| Logout endpoint | Đăng xuất không đồng bộ như mong muốn | Khả năng giao thức, endpoint, phiên từng lớp |
-| Hệ thống secret | Chỉ một số node không xác thực client được | Quyền truy cập, phiên bản secret, thời điểm xoay |
+| Authorization endpoint | Cannot redirect to external login page | Browser, public DNS, URL, upstream policy |
+| Callback to Keycloak | User authenticates but fails returning | Redirect URI/ACS, public hostname, proxy, HTTPS |
+| Token endpoint | Receives code yet OIDC broker fails | Outbound node connectivity, client auth, timeouts, quotas |
+| JWKS or metadata | Key/verification failures post-rotation | Trusted endpoint, DNS, TLS, payload, and cache |
+| UserInfo or profile API | Login missing data or fails fetching profile | Scopes, upstream token, quotas, and endpoint |
+| Logout endpoint | Logout does not synchronize as intended | Protocol support, endpoints, per-layer sessions |
+| Secret store | Only some nodes fail client auth | Access rights, secret versions, rotation timing |
 
-Kiểm tra kết nối bằng công cụ vận hành phù hợp từ đúng mạng và node, nhưng không đưa token hoặc secret vào lệnh dễ bị ghi lịch sử. HTTP trả được dữ liệu cũng chưa chứng minh toàn bộ giao thức xác thực hợp lệ.
+Test connectivity using proper operational tools from the right network and node, without placing tokens or secrets into commands saved in shell history. HTTP returning bytes also does not prove full authentication protocol validity.
 
-### 6.1. Timeout và retry có giới hạn
+### 6.1. Bounded Timeouts and Retries
 
-Timeout cần ngăn một provider chậm giữ tài nguyên quá lâu. Tuy nhiên, retry không phải lúc nào cũng an toàn: authorization code hoặc giao dịch một lần có thể đã được xử lý trước khi phản hồi bị mất.
+Timeouts prevent slow providers from holding resources indefinitely. However, retries are not always safe: an authorization code or single-use transaction may already have been consumed before a response dropped.
 
-Cần xác định khả năng retry cho từng loại yêu cầu, giới hạn tổng thời gian và hành vi khi kết quả không chắc chắn. Không cho trình duyệt và backend cùng lặp vô hạn, vì chúng có thể khuếch đại một sự cố nhỏ thành lượng yêu cầu lớn.
+Define retry eligibility per request type, total time budgets, and behavior under uncertain outcomes. Never let browsers and backends retry infinitely together, amplifying a small glitch into massive traffic spikes.
 
-Nếu kiến trúc thêm circuit breaker hoặc cơ chế giảm tải, ghi rõ nó nằm ở đâu và cách hồi phục. Không giả định mọi Keycloak provider tự có cùng cơ chế này.
+If architecture adds circuit breakers or load shedding, document where they live and how they recover. Never assume all Keycloak providers include identical built-in mechanisms.
 
-### 6.2. Chuyển phương thức dự phòng không được hạ chính sách
+### 6.2. Fallback Methods Must Not Lower Policy
 
-Một tài khoản chỉ liên kết với IdP A không tự có quyền đăng nhập bằng IdP B. Thêm nút B vào trang lỗi cũng không tạo ra bằng chứng liên kết tài khoản.
+An account linked only to IdP A does not automatically have permission to log in via IdP B. Adding button B on an error page does not create account-linking proof either.
 
-Phương án dự phòng cần được chuẩn bị từ trước: đường đăng nhập khác đã được chứng minh, tài khoản quản trị khẩn cấp được kiểm soát hoặc quy trình khôi phục có mức bảo đảm phù hợp. Không cấp hàng loạt mật khẩu tạm thời hay auto-link theo email để vượt qua sự cố upstream.
+Fallback paths must be prepared beforehand: another already-verified login method, tightly controlled emergency admin accounts, or recovery flows carrying adequate assurance. Never issue mass temporary passwords or email-based auto-linking to ride out an upstream outage.
 
-## 7. Phạm vi ảnh hưởng tới phiên và token đã cấp
+## 7. Impact Scope on Existing Sessions and Tokens
 
-Khi upstream mất kết nối, cần phân biệt:
+When upstream disconnects, distinguish:
 
-- Đăng nhập mới cần upstream.
-- Phiên Keycloak đã có.
-- Phiên riêng tại ứng dụng.
-- Access token do Keycloak đã phát hành.
-- Nhu cầu refresh hoặc gọi API bằng token upstream.
+- New logins requiring upstream.
+- Existing Keycloak sessions.
+- Application-local sessions.
+- Already-issued Keycloak access tokens.
+- Needs to refresh or call APIs with upstream tokens.
 
-Một access token do Keycloak ký có thể vẫn được API xác minh theo vòng đời và chính sách của nó dù upstream đang lỗi. Ngược lại, một chức năng cần gọi API của upstream có thể thất bại ngay. Hành vi refresh phiên hoặc token phải được kiểm tra theo cấu hình; không suy ra mọi đường đều gọi lại IdP ở mỗi lần.
+A Keycloak-signed access token may remain verifiable by APIs per its lifetime and policy while upstream is down. Conversely, a feature needing to call an upstream API can fail immediately. Session or token refresh behavior must be checked against actual config; do not assume every flow calls the IdP on every step.
 
-Điều này có hai hệ quả:
+This yields two consequences:
 
-1. Trong sự cố sẵn sàng thông thường, không nên tự đăng xuất mọi người chỉ vì một endpoint tạm lỗi nếu thiết kế không yêu cầu điều đó.
-2. Trong sự cố mất tin cậy, chỉ ngừng đăng nhập mới có thể chưa đủ để chặn phiên đã được tạo từ nguồn bị xâm nhập.
+1. During routine availability outages, avoid forcefully logging everyone out solely because an endpoint blips if design does not require it.
+2. During trust-loss incidents, merely halting new logins may not block active sessions created from a compromised source.
 
-Quy trình vận hành cần có quyết định riêng cho từng loại sự cố và từng nhóm tài nguyên. Việc duy trì phiên hợp lệ trong khi upstream gián đoạn là một lựa chọn chính sách, không phải bỏ qua kiểm tra token.
+Operational runbooks need distinct decisions for availability incidents versus trust incidents and across resource tiers. Keeping valid sessions alive during upstream blips is a policy choice, not bypassing token verification.
 
-## 8. Khi nghi ngờ khóa ký bị lộ
+## 8. When Signing Key Compromise Is Suspected
 
-Đây là xử lý sự cố bảo mật, khác với bảo trì theo lịch. Nếu khóa ký upstream bị lộ, dữ liệu ký bằng khóa đó có thể không còn đáng tin, dù chữ ký hợp lệ về mặt mật mã.
+This is a security incident response, distinct from scheduled maintenance. If an upstream signing key is compromised, artifacts signed by it are no longer trustworthy, even if cryptographically valid.
 
-Một quy trình cần xem xét:
+A response workflow should consider:
 
-1. Xác minh thông tin qua kênh quản trị đáng tin cậy và xác định khoảng thời gian ảnh hưởng.
-2. Tạm ngăn các đường xác thực không còn đáp ứng quan hệ tin cậy nếu cần.
-3. Thay nguồn khóa hoặc cấu hình để từ chối khóa bị ảnh hưởng theo kế hoạch xử lý.
-4. Kiểm tra cache trên toàn cụm; gỡ khóa khỏi endpoint chưa chắc mọi bên đã bỏ khóa trong cache.
-5. Đánh giá các phiên, user mới, broker link, credential và quyền được tạo hoặc thay đổi trong khoảng sự cố.
-6. Thu hồi hoặc hạn chế phiên/token theo cơ chế được hỗ trợ và chính sách ứng dụng.
-7. Khôi phục với khóa và cấu hình mới đã xác minh, rồi tiếp tục giám sát.
+1. Verify facts via trusted administrative channels and determine the exposure window.
+2. Temporarily block authentication paths no longer meeting trust conditions if needed.
+3. Update key sources or config to reject the compromised key per response plan.
+4. Check caches across the whole cluster; removing a key from an endpoint does not guarantee all verifiers dropped cached copies.
+5. Audit sessions, newly created users, broker links, credentials, and permissions created or altered during the window.
+6. Revoke or restrict sessions/tokens per supported mechanisms and application policies.
+7. Restore service with newly verified keys and config, and monitor closely.
 
-Không rollback về khóa bị lộ chỉ để giảm lỗi đăng nhập. Rollback chỉ có ý nghĩa khi cấu hình trước vẫn đáp ứng điều kiện tin cậy của tình huống hiện tại.
+Never roll back to a compromised key just to reduce login errors. Rollback only makes sense when the prior configuration still meets current trust requirements.
 
-Cần nhớ Keycloak có thể đã phát hành token riêng sau khi chấp nhận một kết quả upstream. Việc ngừng tin khóa upstream không tự sửa lại những token Keycloak đã phát hành. Các API xác minh token độc lập cũng cần được tính đến khi chọn cách dừng truy cập.
+Remember Keycloak may have minted its own tokens after accepting an upstream result. Untrusting the upstream key does not retroactively fix already-issued Keycloak tokens. Independent token-verifying APIs must be factored into access-termination plans.
 
-Nếu chỉ client secret bị lộ, phân tích theo khả năng mà secret đó cấp cho bên sử dụng. Không tự kết luận đó là cùng phạm vi với lộ private key ký token của toàn IdP; cũng không bỏ qua các token hoặc quyền đã có thể bị lấy nhờ secret.
+If only a client secret was exposed, analyze impact based on capabilities granted by that secret. Neither equate it automatically to compromising the IdP's global token-signing private key, nor ignore tokens or permissions obtainable via that secret.
 
-## 9. Ngừng một provider theo kế hoạch
+## 9. Planned Provider Retirement
 
-### 9.1. Kiểm kê trước khi tắt
+### 9.1. Inventory Before Disabling
 
-Trước ngày ngừng, cần xác định:
+Before the retirement date, identify:
 
-- Những tài khoản đang liên kết với provider.
-- Tài khoản nào chỉ có duy nhất đường đăng nhập đó.
-- Tenant, tổ chức và client nào coi provider là đường bắt buộc.
-- Default redirector, `kc_idp_hint`, trang đăng nhập và tài liệu đang tham chiếu alias.
-- Ứng dụng hoặc tác vụ đang dùng token upstream được lưu.
-- Yêu cầu lưu dữ liệu kiểm toán, hồ sơ và lịch sử tài khoản.
+- Accounts currently linked to the provider.
+- Accounts whose sole login path is that provider.
+- Tenants, organizations, and clients treating the provider as mandatory.
+- Default redirectors, `kc_idp_hint`, login pages, and docs referencing the alias.
+- Applications or jobs using stored upstream tokens.
+- Retention needs for audit logs, profiles, and account history.
 
-Không xóa người dùng chỉ vì provider bị ngừng. Người dùng còn có dữ liệu nghiệp vụ, quyền và các phương thức xác thực khác có thể cần giữ lại theo chính sách.
+Do not delete users solely because a provider retires. Users still own business data, permissions, and other authentication methods requiring retention per policy.
 
-### 9.2. Chuyển liên kết khi provider cũ còn hoạt động
+### 9.2. Migrating Links While the Old Provider Still Works
 
-Thời điểm tốt để chuyển là khi người dùng vẫn chứng minh được quyền kiểm soát tài khoản qua đường cũ. Hành trình có thể gồm:
+The best time to migrate is while users can still prove account control via the old path. Journeys can include:
 
-1. Xác thực tài khoản hiện tại bằng cơ chế được chấp nhận.
-2. Yêu cầu người dùng xác thực ở provider mới.
-3. Kiểm tra xung đột và ghi liên kết mới theo chính sách.
-4. Giữ nguyên user ID nội bộ khi mục tiêu là tiếp tục cùng tài khoản.
-5. Kiểm tra quyền và ngữ cảnh tenant sau khi đăng nhập qua đường mới.
-6. Xác nhận có đường khôi phục phù hợp trước khi gỡ đường cũ.
+1. Authenticate the existing account via an accepted mechanism.
+2. Have the user authenticate at the new provider.
+3. Check for collisions and write the new link per policy.
+4. Preserve the internal user ID when continuing the same account is intended.
+5. Verify permissions and tenant context after logging in via the new path.
+6. Confirm a valid recovery path exists before removing the old path.
 
-Không đổi issuer của một provider hiện có rồi giả định subject của nhà cung cấp mới tương ứng với subject cũ. Cùng chuỗi subject ở hai issuer có thể là hai người khác nhau. Việc thay alias hoặc app registration cũng có thể ảnh hưởng callback và liên kết.
+Never swap the issuer on an existing provider and assume the new provider's subjects match the old subjects. Identical subject strings across two issuers can belong to two different people. Changing aliases or app registrations can also affect callbacks and links.
 
-Một kế hoạch chuyển nguồn danh tính cần khóa đối chiếu có thẩm quyền hoặc bằng chứng quyền kiểm soát cả hai phía. Gộp theo email chỉ để giảm số tài khoản cần xử lý có thể tạo đường chiếm tài khoản.
+An identity migration plan needs authoritative matching keys or proof of control over both sides. Merging by email solely to shrink user counts opens account takeover paths.
 
-### 9.3. Tắt có thể hoàn tác trước khi xóa
+### 9.3. Reversible Disablement Before Deletion
 
-Khi đến ngày ngừng, ưu tiên một giai đoạn vô hiệu hóa có kiểm soát trước khi xóa cấu hình nếu chính sách cho phép. Đồng thời cập nhật mọi nơi đang hướng người dùng tới provider cũ.
+On the cutover date, prefer a controlled disablement phase before deleting configuration if policy permits. Simultaneously update all pointers directing users to the old provider.
 
-Cần phân biệt ba việc:
+Distinguish three actions:
 
-| Thao tác | Mục tiêu | Điều không nên mặc định |
+| Action | Goal | What Must Not Be Assumed |
 |---|---|---|
-| Ẩn nút đăng nhập | Điều chỉnh giao diện | Provider đã không thể được gọi bằng đường khác |
-| Vô hiệu provider | Dừng sử dụng theo cấu hình của realm | Mọi phiên/token đã phát hành đều mất hiệu lực ngay |
-| Xóa cấu hình | Loại bỏ quan hệ tích hợp khỏi cấu hình | Dữ liệu và liên kết có thể phục hồi đầy đủ bằng cách tạo lại cùng tên |
+| Hide login button | UI adjustment | Provider is unreachable via other paths |
+| Disable provider | Stops use per realm config | All already-issued sessions/tokens invalidate immediately |
+| Delete configuration | Removes integration from config | Data and links fully restore simply by recreating the same name |
 
-Trước khi xóa, kiểm tra hành vi và phương án khôi phục của đúng phiên bản triển khai. Không dựa vào giả định rằng tạo lại một provider cùng alias sẽ khôi phục mọi trạng thái trước đó.
+Before deletion, check behavior and recovery options for your exact deployed version. Never rely on assuming recreating a provider with the same alias restores all previous state.
 
-### 9.4. Hoàn tất thu hồi ở phía ngoài
+### 9.4. Complete Decommissioning Externally
 
-Sau khi người dùng và ứng dụng đã chuyển, cần xử lý app/SP registration cũ, secret, khóa riêng, quyền API và token upstream theo chính sách của hai bên. Nếu có dữ liệu cần giữ lại, hạn chế phạm vi truy cập và ghi rõ mục đích lưu.
+Once users and apps migrate, clean up old app/SP registrations, secrets, private keys, API grants, and upstream tokens per both parties' policies. If data must be retained, restrict access scope and document retention purpose.
 
-Ngừng tích hợp trong Keycloak nhưng để app registration cũ và secret còn hoạt động tại upstream có thể giữ lại một quan hệ truy cập không còn ai quản lý.
+Retiring integration inside Keycloak while leaving old app registrations and secrets active upstream leaves an unmanaged access relationship behind.
 
-## 10. Trường hợp provider ngừng đột ngột
+## 10. Sudden Provider Loss
 
-Khi không còn xác thực được ở provider cũ, việc chuyển tài khoản khó hơn vì mất một nguồn chứng minh quyền kiểm soát. Cần phân nhóm:
+When authentication at the old provider is no longer possible, migrating accounts is harder because one proof-of-control source is gone. Classify users into groups:
 
-| Nhóm tài khoản | Hướng xử lý cần xem xét |
+| Account Group | Handling to Evaluate |
 |---|---|
-| Có credential hoặc IdP khác đã được chấp nhận | Đăng nhập bằng đường còn lại, kiểm tra chính sách và liên kết mới |
-| Có nguồn provisioning doanh nghiệp có thẩm quyền | Quy trình di chuyển được kiểm soát, đối chiếu định danh và phê duyệt |
-| Chỉ có provider đã mất, còn bằng chứng khôi phục hợp lệ | Đi qua quy trình khôi phục theo mức rủi ro |
-| Không có bằng chứng đủ tin cậy | Hỗ trợ xác minh bổ sung; chưa liên kết chỉ từ email tự khai báo |
-| Tài khoản đặc quyền | Quy trình khẩn cấp chặt hơn và rà soát quyền, phiên, thay đổi |
+| Has other accepted credentials or IdPs | Log in via remaining path, verify policies and link new provider |
+| Has authoritative enterprise provisioning source | Controlled migration workflow, identifier matching, and approvals |
+| Only had lost provider, retains valid recovery evidence | Route through risk-appropriate recovery process |
+| Lacks sufficiently trustworthy evidence | Supplementary verification support; never link solely on self-asserted email |
+| Privileged accounts | Stricter emergency procedures plus audit of rights, sessions, and changes |
 
-Mục tiêu là giữ quyền truy cập cho đúng chủ thể, không phải làm mọi tài khoản đăng nhập được bằng bất kỳ cách nào. Quy trình hỗ trợ phải chống việc lợi dụng thời gian gián đoạn để yêu cầu gắn một danh tính mới vào tài khoản của người khác.
+The goal is preserving access for the legitimate owner—not getting every account logged in by any means. Support workflows must prevent attackers from exploiting an outage to attach a new identity to someone else's account.
 
-## 11. Kiểm thử thay đổi và diễn tập sự cố
+## 11. Testing Changes and Incident Drills
 
-| Ca thử | Kết quả cần xác minh |
+| Test Case | Outcome to Verify |
 |---|---|
-| Công bố khóa mới trước khi ký | Các node có thể lấy và dùng đúng khóa theo cơ chế hỗ trợ |
-| Ký bằng khóa mới khi khóa cũ còn công bố | Đăng nhập hợp lệ qua toàn cụm |
-| Loại khóa cũ sau hạn chuyển tiếp | Dữ liệu không còn được chấp nhận bằng khóa đã ngừng theo chính sách |
-| `kid` không tồn tại | Bị từ chối, không gây tải lại vô hạn |
-| JWKS lỗi với cache nóng và lạnh | Phân biệt hành vi, không bỏ qua xác minh |
-| Chứng thư SAML mới ở các binding đang dùng | Xác minh đúng, không phụ thuộc một ca POST duy nhất |
-| TLS sai hostname hoặc chuỗi không tin cậy | Kết nối bị từ chối và có dấu vết chẩn đoán |
-| Token endpoint chậm hoặc mất phản hồi | Timeout và retry không tạo vòng lặp quá tải |
-| Một node không đọc được secret mới | Phát hiện sự khác biệt thay vì coi provider lỗi ngẫu nhiên |
-| Provider bị vô hiệu | Không còn định tuyến mới ngoài dự kiến, phiên cũ được xử lý đúng chính sách |
-| Chuyển sang issuer mới có subject trùng chuỗi | Không gắn nhầm tài khoản theo subject hoặc email đơn lẻ |
-| Tài khoản chỉ có IdP cũ | Có kế hoạch trước ngày ngừng hoặc quy trình khôi phục rõ ràng |
-| Khóa bị lộ | Kịch bản khẩn cấp khác rollover thông thường và xét cả phiên đã cấp |
-| Rollback cấu hình | Chỉ thực hiện khi vẫn bảo đảm quan hệ tin cậy và không mất liên kết |
+| Publish new key before signing | Nodes fetch and use the right key via supported mechanisms |
+| Sign with new key while old key remains published | Logins succeed across the entire cluster |
+| Remove old key after transition window | Artifacts signed by retired key are no longer accepted per policy |
+| Nonexistent `kid` | Rejected without causing infinite reload storms |
+| JWKS outage with warm and cold caches | Differentiated behavior; never skips verification |
+| New SAML cert across active bindings | Validated properly without relying solely on a single POST case |
+| TLS wrong hostname or untrusted chain | Connection rejected with diagnostic trace |
+| Slow or unresponsive token endpoint | Timeouts and retries do not trigger overload loops |
+| One node cannot read new secret | Discrepancy caught instead of blaming random provider flakiness |
+| Provider disabled | No unintended new routing; old sessions handled per policy |
+| Switch to new issuer with colliding subject strings | Accounts never mis-bound by bare subject or email alone |
+| Accounts with only old IdP | Pre-retirement plan or clear recovery process exists |
+| Compromised key | Emergency playbook differs from routine rollover and covers issued sessions |
+| Config rollback | Executed only if trust conditions remain satisfied without losing links |
 
-Các ca cần ghi lại phiên bản, cấu hình, điểm tạo lỗi, trạng thái cache, node xử lý và bằng chứng cuối. Không đưa token, assertion, secret hoặc private key vào báo cáo dùng chung.
+Record version, configuration, fault injection point, cache state, handling node, and final evidence for each test. Never place tokens, assertions, secrets, or private keys into shared reports.
 
-## 12. Quan sát vận hành và điều kiện kết thúc
+## 12. Operational Observability and Completion Criteria
 
-Theo dõi lỗi theo từng giai đoạn và provider thay vì một chỉ số “đăng nhập lỗi” chung. Những phân loại hữu ích gồm: không kết nối được, TLS, client authentication, không lấy được khóa, chữ ký, issuer/audience, timeout và account linking.
+Track failures per stage and provider instead of one generic "login failed" counter. Useful categories include: unreachable, TLS, client authentication, key fetch failure, signature, issuer/audience, timeout, and account linking.
 
-Khi có thể, liên kết các sự kiện bằng mã giao dịch và dấu thời gian. Không dùng dữ liệu định danh hoặc `kid` không kiểm soát làm nhãn metric có số lượng giá trị không giới hạn.
+Where possible, correlate events with transaction IDs and timestamps. Never use unbounded identifiers or untrusted `kid` values as high-cardinality metric labels.
 
-Một đợt rotation hoặc chuyển provider chỉ nên kết thúc khi:
+A rotation or provider migration should conclude only when:
 
-- Các hành trình đại diện hoạt động trên mọi node cần thiết.
-- Cấu hình và khóa đang được chấp nhận đúng với kế hoạch.
-- Người dùng chỉ có đường đăng nhập cũ đã được xử lý theo chính sách.
-- Default provider, hint, tổ chức và tài liệu đã phản ánh trạng thái mới.
-- Secret, quyền API và quan hệ tin cậy cũ được thu hồi khi đến hạn.
-- Có dữ liệu đủ để giải thích thay đổi và phản hồi sự cố sau đó.
+- Representative journeys succeed across all required nodes.
+- Active configurations and accepted keys match the plan.
+- Users previously reliant solely on the old login path are handled per policy.
+- Default providers, hints, organizations, and docs reflect the new state.
+- Old secrets, API permissions, and trust relationships are revoked on schedule.
+- Sufficient audit trails exist to explain the change and respond to follow-on issues.
 
-Bài thực hành là lập hai runbook riêng: một cho thay khóa ký OIDC theo lịch và một cho ngừng IdP trong 30 ngày. Với mỗi runbook, ghi người chịu trách nhiệm, điều kiện bắt đầu, điểm kiểm tra, kế hoạch đối với phiên và tài khoản, điều kiện rollback và bằng chứng hoàn tất. Sau đó thêm tình huống provider cũ mất kết nối trước ngày chuyển để kiểm tra những giả định nào cần thay đổi.
+The exercise is to author two separate runbooks: one for scheduled OIDC signing key rotation and one for retiring an IdP in 30 days. For each runbook, document owners, start prerequisites, checkpoints, session/account plans, rollback criteria, and completion evidence. Then add a scenario where the old provider loses connectivity before cutover to inspect which assumptions must change.

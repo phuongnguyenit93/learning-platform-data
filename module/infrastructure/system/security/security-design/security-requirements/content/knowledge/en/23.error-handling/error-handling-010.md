@@ -1,137 +1,137 @@
 # Exception classification
 
-## 1. Phân loại exception để quyết định điều gì?
+## 1. What decisions does exception classification drive?
 
-**Exception classification** là việc chuyển một sự cố được phát hiện trong chương trình thành thông tin có cấu trúc đủ để quyết định cách phản hồi, phục hồi, ghi nhận và bảo vệ hệ thống.
+**Exception classification** is the translation of a failure detected in software into structured information sufficient to decide how to respond, recover, record, and protect the system.
 
-Một tên class như `TimeoutException` hoặc `IllegalArgumentException` chưa trả lời đủ các câu hỏi:
+A class name like `TimeoutException` or `IllegalArgumentException` does not answer enough questions:
 
-- Sự cố thuộc yêu cầu không hợp lệ, từ chối nghiệp vụ, phụ thuộc không sẵn sàng hay lỗi lập trình?
-- Thao tác đã tạo tác động chưa, hay kết quả vẫn chưa xác định?
-- Có được thử lại không, ai thử lại và trong ngân sách nào?
-- Người gọi được biết thông tin nào?
-- Cần log, metric, audit hoặc chuyển người xử lý ở mức nào?
+- Does the failure stem from an invalid request, business denial, unavailable dependency, or programming defect?
+- Did the operation already apply side effects, or is the outcome still indeterminate?
+- Should it be retried, by whom, and within what budget?
+- What information is the caller permitted to learn?
+- At what level should it be logged, metered, audited, or escalated?
 
-Nếu phân loại sai, hệ thống có thể làm nhiều hơn việc trả nhầm HTTP status. Nó có thể bỏ kiểm quyền, ghi lặp, làm lộ thông tin, dừng sai workflow hoặc che giấu sự cố đang cần điều tra.
+If misclassified, the system can do far worse than returning the wrong HTTP status. It can bypass authorization, write duplicate records, leak information, stall the wrong workflow, or mask an incident needing investigation.
 
-Trong chương Error handling của module yêu cầu bảo mật, mục tiêu là đặc tả các quyết định này bằng contract và bằng chứng kiểm thử. Taxonomy, mã lỗi và tham số trong bài là thiết kế minh họa, không phải một tiêu chuẩn đặt tên bắt buộc cho mọi ứng dụng.
+In the Error handling chapter of the security requirements module, the goal is specifying these decisions through contracts and test evidence. Taxonomies, error codes, and parameters in this lesson are illustrative designs, not a mandatory naming standard for all applications.
 
-## 2. Phân loại của Java khác với phân loại bảo mật
+## 2. Java's classification differs from security classification
 
-### 2.1. Checked, unchecked và Error
+### 2.1. Checked, unchecked, and Error
 
-Theo [Java Language Specification, Chương 11](https://docs.oracle.com/javase/specs/jls/se25/html/jls-11.html), `RuntimeException` và `Error` thuộc các nhóm unchecked; checked exception chịu kiểm tra khai báo/xử lý ở thời điểm biên dịch. `Error` được tách khỏi `Exception` để phản ánh những điều kiện mà chương trình thông thường không được kỳ vọng phục hồi như exception thông thường.
+Per the [Java Language Specification, Chapter 11](https://docs.oracle.com/javase/specs/jls/se25/html/jls-11.html), `RuntimeException` and `Error` are unchecked; checked exceptions are subject to compile-time declaration/handling checks. `Error` is separated from `Exception` to represent serious conditions from which normal programs are typically not expected to recover like ordinary exceptions.
 
-Sự phân chia này hữu ích cho contract ngôn ngữ, nhưng không quyết định trực tiếp mức rủi ro, HTTP status hoặc quyền retry.
+This division helps language-level contracts, yet does not directly determine risk level, HTTP status, or retry eligibility.
 
-| Cách phân loại | Nó mô tả điều gì? | Không tự chứng minh điều gì? |
+| Classification | What it describes | What it does not prove |
 |---|---|---|
-| Checked/unchecked | Quy tắc kiểm tra của ngôn ngữ Java | Có nguy hiểm hay không; ai có lỗi; có nên retry không |
-| Domain/technical | Sự cố thuộc nghiệp vụ hay thành phần kỹ thuật theo thiết kế | Người gọi được biết bao nhiêu; tác động đã xảy ra chưa |
-| Expected/unexpected | Có thuộc một tình huống đã được thiết kế hay không | Expected luôn ít nghiêm trọng hoặc unexpected luôn là tấn công |
-| Transient/persistent | Nhận định về khả năng điều kiện lỗi thay đổi | Thử lại thao tác có an toàn hay không |
-| Security-relevant | Sự cố có liên quan tới kiểm soát hoặc tín hiệu an toàn | Nó chắc chắn là hành vi xâm nhập |
+| Checked/unchecked | Java language checking rules | Whether risky; who is at fault; whether to retry |
+| Domain/technical | Whether failure belongs to business or technical layer per design | How much callers may know; whether effects occurred |
+| Expected/unexpected | Whether part of a designed scenario | That expected is always low-severity or unexpected is always an attack |
+| Transient/persistent | Judgment on whether failure conditions might change | Whether retrying the operation is safe |
+| Security-relevant | Failure touches security controls or signals | That it is definitely an intrusion |
 
-Ví dụ, `IllegalArgumentException` tại bước parse input đã được kiểm soát có thể liên quan một yêu cầu không hợp lệ. Cùng tên class phát sinh do gọi sai API nội bộ có thể là lỗi lập trình. Không ánh xạ mọi `IllegalArgumentException` thành lỗi của client.
+For example, `IllegalArgumentException` at controlled input parsing may relate to an invalid request. The exact same class thrown by misusing an internal API may be a programming bug. Never map every `IllegalArgumentException` to a client error.
 
-Tương tự, một nhóm exception mang ý nghĩa “transient” ở thư viện chỉ là đầu vào cho quyết định phục hồi. Nó không biết toàn bộ tác động nghiệp vụ hoặc lời gọi tới dịch vụ khác đã xảy ra.
+Similarly, a library exception labeled "transient" is only one input to recovery decisions. It knows nothing of overall business effects or external service calls already executed.
 
-### 2.2. Không dùng catch rộng để xóa ý nghĩa sự cố
+### 2.2. Never use broad catches to erase failure meaning
 
-Một boundary có thể cần xử lý exception chưa biết để tạo phản hồi an toàn, nhưng không nên bắt rộng rồi trả cùng một lỗi validation cho mọi tình huống.
+A boundary may need to catch unknown exceptions to emit a safe response, yet must not catch broadly and return the same validation error for everything.
 
-Không viết policy chung “bắt mọi `Throwable` và tiếp tục chạy bình thường”. Với lỗi tài nguyên hoặc runtime nghiêm trọng, cần quy trình của ứng dụng, runtime và hạ tầng phù hợp; việc trả được một response không chứng minh process còn đủ tin cậy để phục vụ.
+Never adopt a blanket policy to "catch all `Throwable` and keep running normally." Severe resource or runtime errors require application, runtime, and infrastructure handling; returning a response does not prove the process remains trustworthy to serve.
 
-## 3. Mô hình đe dọa khi phân loại sai
+## 3. Threat model for misclassification
 
-| Mã | Sai lệch phân loại | Hậu quả cần ngăn |
+| ID | Misclassification | Consequence to prevent |
 |---|---|---|
-| R1 | Không gọi được hệ thống phân quyền bị coi là người dùng có quyền | Fail-open, truy cập trái phép |
-| R2 | Exception kỹ thuật được chuyển nguyên sang lỗi công khai | Lộ SQL, token, stack trace, topology hoặc dữ liệu khác tenant |
-| R3 | Timeout được gắn retry mà không xét tác động | Tạo tác động lặp hoặc nhiều giao dịch |
-| R4 | Lỗi chưa biết bị gắn lỗi client hoặc lỗi nghiệp vụ thông thường | Che lỗi lập trình, hỏng dữ liệu hoặc sự cố hệ thống |
-| R5 | Từ chối truy cập thông thường luôn bị gắn là tấn công nghiêm trọng | Nhiễu cảnh báo, khó phát hiện sự cố thật |
-| R6 | Wrapper hoặc lỗi cleanup làm mất ngữ cảnh ban đầu | Phản hồi, bù trừ hoặc retry sai |
-| R7 | Cancellation/deadline bị coi là lỗi cần thử lại vô hạn | Lãng phí tài nguyên, tiếp tục xử lý ngoài ý định |
-| R8 | Các protocol hoặc worker dùng taxonomy/mapping khác nhau | Contract không nhất quán, có đường vòng bảo mật |
+| R1 | Unreachable authorization system treated as user having permission | Fail-open, unauthorized access |
+| R2 | Technical exceptions passed straight into public errors | Leaks SQL, tokens, stack traces, topology, or cross-tenant data |
+| R3 | Timeouts flagged retryable without considering effects | Duplicate effects or multiple transactions |
+| R4 | Unknown bugs tagged as client or routine business errors | Masks programming defects, data corruption, or system outages |
+| R5 | Routine access denials always tagged as critical attacks | Alert noise, burying real incidents |
+| R6 | Wrappers or cleanup errors lose original context | Wrong responses, compensations, or retries |
+| R7 | Cancellations/deadlines treated as infinitely retryable errors | Resource waste, unintended continued processing |
+| R8 | Protocols or workers use inconsistent taxonomies/mappings | Inconsistent contracts, security bypass paths |
 
-Bất biến của thiết kế minh họa:
+Illustrative design invariants:
 
-1. Không phân loại một điều kiện chưa biết thành chấp thuận quyền hoặc xác nhận thành công.
-2. Quyết định retry phải xét tác động và contract của thao tác, không chỉ tên exception.
-3. Response công khai chỉ dùng thông tin đã được duyệt theo ngữ cảnh và quyền.
-4. Chưa xác định, không có dữ liệu, bị từ chối và đã thất bại chắc chắn là các trạng thái khác nhau.
-5. Mỗi quyết định phân loại có rule, phiên bản và bằng chứng ngữ cảnh đủ để điều tra.
+1. Never classify an indeterminate condition as permission approval or confirmed success.
+2. Retry decisions must examine operation effects and contracts, not merely exception names.
+3. Public responses use only context- and permission-approved information.
+4. Unknown, absent, denied, and confirmed-failed are distinct states.
+5. Every classification decision carries rule, version, and context evidence sufficient for investigation.
 
-## 4. Dùng nhiều trục phân loại thay vì một nhãn duy nhất
+## 4. Using multiple classification axes instead of one label
 
-### 4.1. Category nội bộ
+### 4.1. Internal category
 
-Category mô tả ý nghĩa của thất bại trong ứng dụng, chẳng hạn `VALIDATION_FAILURE`, `ACCESS_DENIED` hoặc `DEPENDENCY_UNAVAILABLE`.
+Category describes the failure's meaning within the application, such as `VALIDATION_FAILURE`, `ACCESS_DENIED`, or `DEPENDENCY_UNAVAILABLE`.
 
-Đây không nhất thiết là tên class và không nhất thiết được gửi cho client. Nhiều class kỹ thuật có thể cùng thuộc một category, trong khi một class có thể được phân loại khác nhau theo nguồn phát sinh và giai đoạn xử lý.
+This need not be a class name and need not go to clients. Multiple technical classes can share a category, while one class may be classified differently depending on origin and processing phase.
 
-### 4.2. Trạng thái tác động của thao tác
+### 4.2. Operation effect outcome
 
-| Outcome minh họa | Ý nghĩa | Bằng chứng cần có |
+| Illustrative outcome | Meaning | Required evidence |
 |---|---|---|
-| `NOT_APPLIED` | Tác động thuộc phạm vi thao tác chưa được áp dụng | Bằng chứng từ giai đoạn xử lý hoặc nguồn có thẩm quyền |
-| `APPLIED` | Tác động đã được xác nhận | Kết quả bền vững hoặc xác nhận thích hợp |
-| `PARTIALLY_APPLIED` | Một số tác động đã xảy ra, một số chưa | Kết quả từng phần, ví dụ trong workflow hoặc batch |
-| `UNKNOWN` | Chưa đủ bằng chứng kết luận | Ghi rõ nguồn thiếu xác nhận và cách đối soát |
+| `NOT_APPLIED` | In-scope operation effects were not applied | Evidence from execution stage or authoritative source |
+| `APPLIED` | Effects were confirmed | Durable result or appropriate acknowledgment |
+| `PARTIALLY_APPLIED` | Some effects occurred, others did not | Partial results, e.g., in workflows or batches |
+| `UNKNOWN` | Insufficient evidence to conclude | Note missing confirmation source and reconciliation path |
 
-Outcome phải gắn với phạm vi. Rollback một transaction database cục bộ không chứng minh email chưa gửi hoặc dịch vụ thanh toán chưa xử lý. Nếu những tác động đó thuộc thao tác nghiệp vụ, không được tự gán toàn bộ là `NOT_APPLIED`.
+Outcome must match scope. Rolling back a local database transaction does not prove emails were unsent or payment services did not process. If those effects belong to the business operation, never label the whole operation `NOT_APPLIED`.
 
-`UNKNOWN` là một trạng thái có ý nghĩa, không phải giá trị cần xóa cho dashboard đẹp hơn. Nó có thể yêu cầu đối soát hoặc truy vấn trạng thái trước khi quyết định tiếp tục.
+`UNKNOWN` is a meaningful state, not a value to hide to make dashboards look prettier. It may require reconciliation or status queries before deciding next steps.
 
-### 4.3. Hành động phục hồi
+### 4.3. Recovery action
 
-Có thể dùng các hành động như:
+Actions may include:
 
-- `NO_RETRY`: không tự thử lại theo điều kiện hiện tại.
-- `CORRECT_REQUEST`: người gọi sửa input theo contract.
-- `REAUTHENTICATE`: thực hiện lại bước xác thực phù hợp.
-- `RETRY_WITHIN_BUDGET`: chỉ thử lại khi đủ điều kiện an toàn và còn ngân sách.
-- `RECONCILE_STATUS`: kiểm tra kết quả thao tác trước khi quyết định.
-- `CANCEL_OR_STOP`: dừng theo cancellation/deadline.
-- `ESCALATE`: chuyển owner xử lý vì chưa có quy tắc phục hồi an toàn.
+- `NO_RETRY`: do not auto-retry under current conditions.
+- `CORRECT_REQUEST`: caller fixes input per contract.
+- `REAUTHENTICATE`: perform appropriate re-authentication.
+- `RETRY_WITHIN_BUDGET`: retry only when safety conditions hold and budget remains.
+- `RECONCILE_STATUS`: inspect operation outcome before deciding.
+- `CANCEL_OR_STOP`: halt per cancellation/deadline.
+- `ESCALATE`: hand off to owner because no safe automated recovery rule exists.
 
-Một hành động là gợi ý của policy, không phải quyền bỏ qua kiểm soát. Retry hoặc bù trừ vẫn phải giữ tenant, danh tính, phân quyền và điều kiện nghiệp vụ.
+An action is a policy directive, not permission to skip controls. Retries or compensations must still preserve tenant, identity, authorization, and business conditions.
 
-### 4.4. Mức công bố và quan sát
+### 4.4. Disclosure and observability levels
 
-Phân loại còn cần quyết định public code, thông điệp, dữ liệu được phép, loại sự kiện và mức ưu tiên vận hành. Không gộp tất cả thành một boolean `fatal` hay `retryable`.
+Classification must also decide public code, message, permitted data, event type, and operational priority. Never collapse everything into one `fatal` or `retryable` boolean.
 
-Ví dụ, một lần từ chối quyền là sự kiện có thể cần audit nhưng không mặc nhiên cần đánh thức trực vận hành. Một chuỗi từ chối bất thường, kết hợp bằng chứng khác, có thể trở thành tín hiệu an ninh đáng chú ý.
+For example, a single permission denial may warrant audit without waking on-call engineers. An unusual burst of denials, combined with other evidence, may become a notable security signal.
 
-## 5. Taxonomy minh họa và cách dùng
+## 5. Illustrative taxonomy and usage
 
-| Category | Ví dụ ngữ cảnh | Quyết định cần đặc tả |
+| Category | Example context | Decisions to specify |
 |---|---|---|
-| `VALIDATION_FAILURE` | Input không đáp ứng schema/ràng buộc công khai | Thông tin giúp sửa, field an toàn và không retry nguyên input |
-| `AUTHENTICATION_FAILURE` | Credential không hợp lệ hoặc không đủ điều kiện | Contract xác thực, hạn chế enumeration và không lộ credential |
-| `ACCESS_DENIED` | Policy có kết quả từ chối với tài nguyên trong scope | Dừng hành động, công bố theo policy, ghi nhận phù hợp |
-| `DOMAIN_REJECTION` | Chuyển trạng thái không được phép theo nghiệp vụ | Code nghiệp vụ ổn định, không lộ cách lưu trữ |
-| `CONCURRENCY_CONFLICT` | Phiên bản tài nguyên đã thay đổi | Đọc lại/giải quyết xung đột hoặc retry có điều kiện |
-| `DEPENDENCY_UNAVAILABLE` | Phụ thuộc không sẵn sàng, mất kết nối | Fail-closed nếu phụ thuộc bảo mật; kiểm outcome trước retry |
-| `RESOURCE_LIMIT` | Vượt quota hoặc thiếu tài nguyên xử lý | Phân biệt giới hạn của người gọi với quá tải hệ thống |
-| `DATA_INTEGRITY_ANOMALY` | Dữ liệu vi phạm invariant không phải xung đột đã biết | Dừng luồng nguy hiểm, điều tra và không đổ lỗi mặc định cho client |
-| `CANCELLED_OR_DEADLINE` | Caller hủy hoặc ngân sách xử lý đã hết | Dừng/cancel theo khả năng thực tế; không tự tạo chuỗi retry mới |
-| `DEFECT_OR_UNCLASSIFIED` | Lỗi lập trình hoặc sự cố chưa có rule tin cậy | Fallback an toàn, không tự chấp thuận, có triage |
+| `VALIDATION_FAILURE` | Input violates public schema/constraints | Helpful fix info, safe fields, do not retry identical input |
+| `AUTHENTICATION_FAILURE` | Invalid or unqualified credentials | Auth contract, anti-enumeration, no credential leaks |
+| `ACCESS_DENIED` | Policy denies in-scope resource | Stop action, disclose per policy, log appropriately |
+| `DOMAIN_REJECTION` | Disallowed business state transition | Stable business code, hide storage details |
+| `CONCURRENCY_CONFLICT` | Resource version changed | Re-read/resolve conflict or conditional retry |
+| `DEPENDENCY_UNAVAILABLE` | Dependency down, connection lost | Fail closed for security dependencies; verify outcome before retry |
+| `RESOURCE_LIMIT` | Quota exceeded or processing resources scarce | Separate caller limits from system overload |
+| `DATA_INTEGRITY_ANOMALY` | Invariant broken outside known conflicts | Halt unsafe flow, investigate, do not blame client by default |
+| `CANCELLED_OR_DEADLINE` | Caller canceled or budget expired | Stop/cancel where feasible; do not spawn new retry chains |
+| `DEFECT_OR_UNCLASSIFIED` | Bug or failure lacking trusted rule | Safe fallback, no auto-allow, triage |
 
-Đây là điểm khởi đầu cho một service. Không cần tạo hàng trăm category chỉ để phản ánh từng class thư viện. Ngược lại, gộp mọi tình huống thành `SYSTEM_ERROR` làm mất thông tin cần cho các quyết định khác nhau.
+This is a starting point for a service. Avoid creating hundreds of categories just to mirror every library class. Conversely, lumping everything into `SYSTEM_ERROR` discards distinctions needed for different decisions.
 
-Một lỗi unique constraint là ví dụ cần ngữ cảnh: nó có thể thể hiện xung đột nghiệp vụ đã biết, hoặc một bất thường do bug/migration. Không ánh xạ mọi lỗi integrity thành `DOMAIN_REJECTION` và cho client biết dữ liệu đang tồn tại.
+Unique constraint errors illustrate context sensitivity: they can represent a known business conflict or a bug/migration anomaly. Never map every integrity error to `DOMAIN_REJECTION` and tell clients data already exists.
 
-Category nội bộ cũng không phải một HTTP status. Hai sự cố trong cùng category có thể cần response khác theo route, người gọi và contract; các giao thức khác có mapping riêng.
+Internal categories are also not HTTP statuses. Two failures in one category may require different responses depending on route, caller, and contract; other protocols have separate mappings.
 
-## 6. Quy trình quyết định và thứ tự rule
+## 6. Decision flow and rule ordering
 
-### 6.1. Thu thập ngữ cảnh tin cậy
+### 6.1. Gathering trusted context
 
-Classifier cần biết boundary, thao tác, giai đoạn, danh tính workload, phạm vi quyền và bằng chứng về tác động. Không lấy các giá trị quyết định như `trusted=true`, `retryable=true` hoặc category từ payload client chưa được kiểm tra.
+Classifiers need boundary, operation, phase, workload identity, permission scope, and effect evidence. Never take decision values like `trusted=true`, `retryable=true`, or categories from unverified client payloads.
 
-Ngữ cảnh hữu ích gồm:
+Useful context includes:
 
 ```text
 operation: CREATE_ENROLLMENT
@@ -143,44 +143,44 @@ deadlineState: STILL_WITHIN_BUDGET
 idempotencyProfile: ENROLLMENT_COMMAND_V2
 ```
 
-Các giá trị này do luồng xử lý thực tế tạo ra. `WAITING_FOR_COMMIT_ACK` không tự kết luận commit thất bại; nó cho classifier biết đang thiếu xác nhận ở đâu.
+These values come from actual execution tracking. `WAITING_FOR_COMMIT_ACK` does not conclude the commit failed; it tells the classifier where confirmation is missing.
 
-### 6.2. Rule cụ thể trước, fallback an toàn sau
+### 6.2. Specific rules first, safe fallback last
 
-Một quy trình có thể là:
+A workflow may be:
 
-1. Nhận biết cancellation/deadline và các điều kiện runtime cần xử lý riêng theo boundary.
-2. Xác định exception nghiệp vụ tin cậy hoặc kết quả policy đã được xác lập.
-3. Dùng adapter phù hợp để hiểu lỗi phụ thuộc và ngữ cảnh nguồn phát sinh.
-4. Đánh giá outcome theo bằng chứng, giữ `UNKNOWN` khi không đủ dữ liệu.
-5. Chọn hành động phục hồi dựa trên thao tác, quyền, deadline và idempotency.
-6. Chọn public response theo mức công bố được phép.
-7. Ghi sự kiện và bằng chứng chẩn đoán đã được kiểm soát.
-8. Nếu không có rule đáng tin cậy, dùng fallback; không tự hạ thành lỗi client hoặc cho phép tiếp tục.
+1. Recognize cancellation/deadlines and runtime conditions needing boundary-specific handling.
+2. Identify trusted business exceptions or established policy results.
+3. Use appropriate adapters to interpret dependency errors and origin context.
+4. Assess outcome from evidence, retaining `UNKNOWN` when data is insufficient.
+5. Select recovery action based on operation, permissions, deadline, and idempotency.
+6. Select public response per allowed disclosure level.
+7. Emit controlled events and diagnostic evidence.
+8. If no trusted rule matches, use fallback; never downgrade to client error or permit continuing.
 
-Thứ tự cụ thể phải phù hợp service. Yêu cầu cốt lõi là các rule có tính xác định, có phạm vi và không bị một catch rộng ở ngoài làm mất kết quả.
+Exact ordering must fit the service. The core requirement is deterministic, scoped rules that outer broad catches cannot erase.
 
-### 6.3. Không suy nghĩa bằng message tự do
+### 6.3. Never infer meaning from free-form messages
 
-Match chuỗi “denied”, “duplicate” hoặc “timeout” trong message có thể sai do ngôn ngữ, phiên bản, input hoặc nguồn phát sinh. Một `access denied` từ database credential không đồng nghĩa người dùng cuối đã bị policy từ chối.
+Substring matching for "denied," "duplicate," or "timeout" in messages can break across locales, versions, inputs, or origins. An `access denied` on a database credential does not mean the end user was denied by policy.
 
-Ưu tiên loại exception, mã cấu trúc và contract của adapter đã được kiểm chứng cho nguồn tương ứng. Nếu cần mapping riêng theo provider, lưu nó ở adapter, không lan truyền vendor code thành contract công khai.
+Prefer exception types, structured codes, and verified adapter contracts for the respective source. When provider-specific mappings are needed, isolate them inside adapters rather than leaking vendor codes into public contracts.
 
-Một input độc hại có thể xuất hiện trong message; không để nội dung đó khiến classifier đổi mức ưu tiên, mở debug hoặc tự bật retry.
+Malicious input may appear inside messages; never let that text alter classifier priority, enable debug, or trigger retries.
 
-## 7. Wrapper, cause và mô hình dữ liệu minh họa trong Java
+## 7. Wrappers, causes, and illustrative Java data model
 
-### 7.1. Không phải cause sâu nhất luôn có ý nghĩa nhất
+### 7.1. The deepest cause is not always the most meaningful
 
-Exception bất đồng bộ có thể được bọc; lỗi tài nguyên khi cleanup có thể xuất hiện dưới dạng thông tin bổ sung. Nếu chỉ lấy message ngoài cùng, có thể mất nguyên nhân hữu ích. Nếu chỉ lấy cause sâu nhất, có thể mất context nghiệp vụ ở lớp ngoài.
+Async exceptions get wrapped; cleanup resource errors appear as suppressed exceptions. Reading only the outermost message loses useful causes. Reading only the deepest cause loses outer business context.
 
-Quy tắc unwrap cần chỉ rõ wrapper nào được nhận diện, giữ metadata nào và khi nào dừng. Nếu tự duyệt đồ thị cause/suppressed, phải có giới hạn độ sâu/số node và xử lý tham chiếu lặp để tránh classifier bị treo hoặc tốn tài nguyên.
+Unwrapping rules must specify recognized wrappers, retained metadata, and stopping criteria. When traversing cause/suppressed graphs, enforce depth/node limits and cycle detection so classifiers cannot hang or exhaust resources.
 
-Không coi mọi suppressed exception là nguyên nhân chính. Lỗi đóng kết nối cần được quan sát nhưng không tự ghi đè trạng thái đã commit hay lỗi nghiệp vụ đã được xác lập.
+Never treat every suppressed exception as the primary cause. Connection-closing errors deserve observation without overwriting confirmed commit state or established business errors.
 
-### 7.2. Tách classification nội bộ khỏi response công khai
+### 7.2. Separating internal classification from public responses
 
-Ví dụ mô hình Java:
+Example Java model:
 
 ```java
 enum FailureCategory {
@@ -219,11 +219,11 @@ record PublicFailure(
 ) {}
 ```
 
-Các enum trên chỉ lấy một phần taxonomy để minh họa cấu trúc; record chưa tự kiểm mọi tổ hợp hợp lệ. Chẳng hạn, policy vẫn cần ngăn một failure có `UNKNOWN` được gắn retry không điều kiện.
+The enums show only part of a taxonomy to illustrate structure; the record does not automatically enforce all valid combinations. Policy must still prevent, say, an `UNKNOWN` failure from receiving unconditional retries.
 
-Không thêm `Throwable`, SQL, token hoặc vendor message vào `PublicFailure`. Internal record và public DTO là hai contract khác nhau, kể cả khi code có thể serialize cả hai.
+Never add `Throwable`, SQL, tokens, or vendor messages to `PublicFailure`. Internal records and public DTOs are distinct contracts even if code can serialize both.
 
-Mã giả kết nối các quyết định:
+Pseudocode connecting decisions:
 
 ```text
 handleFailure(error, trustedContext):
@@ -236,119 +236,119 @@ handleFailure(error, trustedContext):
     return serializeApprovedPublicFields(publicFailure)
 ```
 
-Thứ tự gửi response và thực hiện phục hồi phụ thuộc contract đồng bộ/bất đồng bộ. Mã giả không có nghĩa mọi retry phải được thực hiện bên trong handler HTTP hoặc phải chặn request cho đến khi đối soát xong.
+Response timing and recovery execution depend on sync/async contracts. The pseudocode does not imply all retries run inside the HTTP handler or block requests until reconciliation finishes.
 
-## 8. Cùng một timeout nhưng quyết định khác nhau
+## 8. Same timeout, different decisions
 
-### 8.1. Tình huống đăng ký khóa học
+### 8.1. Course-enrollment scenario
 
-Một lệnh đăng ký có thể đi qua xác thực, phân quyền, kiểm điều kiện, ghi dữ liệu và phát hành sự kiện. Mất thời gian chờ tại mỗi điểm có ý nghĩa khác nhau.
+An enrollment command passes through authentication, authorization, eligibility checks, persistence, and event publication. Timing out at each stage means different things.
 
-| Vị trí và bằng chứng | Category/outcome minh họa | Hành vi phù hợp |
+| Point and evidence | Illustrative category/outcome | Appropriate behavior |
 |---|---|---|
-| Chưa gửi lệnh tới phụ thuộc, có bằng chứng không có tác động nào khác | `DEPENDENCY_UNAVAILABLE` / `NOT_APPLIED` | Có thể retry trong ngân sách nếu contract cho phép |
-| Không lấy được quyết định phân quyền | Lỗi phụ thuộc bảo mật, chưa có quyết định cho phép | Không tiếp tục hành động được bảo vệ; không giả thành xác thực thành công |
-| Đang chờ xác nhận commit của lệnh ghi | `DEPENDENCY_UNAVAILABLE` / `UNKNOWN` | Đối soát bằng operation ID/idempotency contract, không gửi lại mù quáng |
-| Truy vấn đọc không có tác động nghiệp vụ bị timeout | Lỗi phụ thuộc trong thao tác đọc | Chỉ retry nếu còn ngân sách và giữ scope truy cập |
-| Client hủy sau khi dữ liệu đã được xác nhận ghi | Cancellation với outcome đã xác nhận `APPLIED` | Không suy rằng thao tác bị rollback chỉ vì caller không nhận kết quả |
-| Transaction bị hủy do xung đột, có bằng chứng rollback và không có tác động ngoài transaction | Conflict với `NOT_APPLIED` trong phạm vi đó | Có thể thử lại theo policy nghiệp vụ, giới hạn số lần |
+| Command not yet sent to dependency, evidence of no other effects | `DEPENDENCY_UNAVAILABLE` / `NOT_APPLIED` | May retry within budget if contract permits |
+| Unable to get authorization decision | Security dependency failure, no allow decision | Do not run protected action; do not fake valid auth |
+| Waiting for write commit acknowledgment | `DEPENDENCY_UNAVAILABLE` / `UNKNOWN` | Reconcile via operation ID/idempotency contract; no blind resend |
+| Side-effect-free read query timed out | Dependency failure on read operation | Retry only if budget remains and access scope holds |
+| Client canceled after write was confirmed | Cancellation with confirmed `APPLIED` outcome | Do not assume rolled back merely because caller missed response |
+| Transaction aborted on conflict with proven rollback and no external effects | Conflict with `NOT_APPLIED` in that scope | May retry per business policy within attempt limits |
 
-Bảng dùng thông tin về luồng thật và bằng chứng, không suy kết quả chỉ từ class exception. Nếu chưa biết tác động ngoài database đã xảy ra hay chưa, phải giữ sự không chắc chắn đó.
+The table relies on actual flow state and evidence rather than exception class names alone. Whenever external effects outside the database remain unknown, preserve that uncertainty.
 
-### 8.2. Tách từ chối quyền khỏi không thể quyết định quyền
+### 8.2. Separating permission denials from inability to decide
 
-`ACCESS_DENIED` nên biểu thị một quyết định từ chối đã được hệ thống quyền xác lập theo contract. Không gọi được policy service là điều kiện khác, dù cả hai có thể đều khiến thao tác bị dừng.
+`ACCESS_DENIED` should represent a denial established by the authorization system per contract. Inability to reach the policy service is a different condition, even though both stop the operation.
 
-Việc giữ khác biệt nội bộ giúp vận hành biết có người dùng thiếu quyền hay có phụ thuộc đang hỏng. Response công khai có thể được giới hạn theo policy để tránh tiết lộ ngoài nhu cầu, nhưng không được biến sự cố phụ thuộc thành chấp thuận.
+Preserving the internal distinction lets operations see whether users lack rights or a dependency is broken. Public responses may be constrained by policy to prevent unnecessary disclosure, yet dependency outages must never become allowances.
 
-Nguyên tắc fail-closed ở đây là không thực hiện hành động được bảo vệ khi thiếu điều kiện cho phép bắt buộc. Nó không đồng nghĩa mọi lỗi hệ thống phải được trả cho client như lỗi quyền của chính họ.
+Fail-closed here means not executing protected actions without mandatory allow preconditions. It does not mean returning all system errors to clients as their own permission failures.
 
-## 9. Mapping ra contract công khai là một quyết định riêng
+## 9. Mapping to public contracts is a separate decision
 
-### 9.1. Không xuất taxonomy kỹ thuật nguyên vẹn
+### 9.1. Do not export raw technical taxonomies
 
-Người gọi thường cần một code ổn định, giải thích an toàn và bước tiếp theo phù hợp. Họ không cần biết tên driver, class exception hoặc rule chẩn đoán nội bộ.
+Callers generally need a stable code, safe explanation, and valid next step. They do not need driver names, exception classes, or internal diagnostic rules.
 
-[OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html) mô tả cách trả phản hồi phù hợp cho lỗi bất ngờ và giữ chẩn đoán phía server. Với một service, điều này cần được cụ thể hóa thành catalog công khai và policy dữ liệu chẩn đoán, không chỉ một catch mặc định.
+The [OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html) describes returning suitable responses for unexpected errors while retaining server diagnostics. Within a service, concretize this as a public catalog and diagnostic data policy rather than just a default catch.
 
-Ví dụ public payload cho kết quả chưa được xác nhận:
+Example public payload for unconfirmed outcome:
 
 ```json
 {
   "code": "OPERATION_STATUS_UNCONFIRMED",
-  "message": "Chưa thể xác nhận kết quả. Vui lòng kiểm tra trạng thái bằng mã thao tác.",
+  "message": "Unable to confirm outcome yet. Please check status using the operation identifier.",
   "operationId": "operation-demo-42",
   "requestId": "request-demo-918"
 }
 ```
 
-Ví dụ chỉ phù hợp khi API thật sự có mã thao tác và đường kiểm tra trạng thái được phân quyền. Operation ID không được tự tạo quyền đọc trạng thái hoặc dữ liệu. Không công bố một hướng dẫn mà sản phẩm không thực hiện được.
+This example only fits APIs that genuinely provide operation IDs and authorized status-lookup paths. Operation IDs must never grant status or data-read rights on their own. Never publish instructions the product cannot fulfill.
 
-Không tự trả HTTP 202 cho mọi kết quả chưa biết: trạng thái chấp nhận xử lý bất đồng bộ phải phản ánh việc yêu cầu đã thực sự được tiếp nhận theo contract tương ứng. Tương tự, không khẳng định ghi thất bại chỉ vì handler đang giữ exception.
+Never blindly return HTTP 202 for every indeterminate outcome: asynchronous acceptance status must reflect actual contract acceptance. Similarly, never assert a write failed simply because a handler caught an exception.
 
-### 9.2. HTTP status không thay thế category hoặc outcome
+### 9.2. HTTP statuses do not replace categories or outcomes
 
-Với HTTP, các lựa chọn như lỗi validation 4xx, xung đột 409, lỗi server 500 hoặc phụ thuộc tạm thời không sẵn sàng 503 cần được áp theo ngữ nghĩa route. Không dùng công thức cứng “exception unchecked là 500, checked là 400”.
+For HTTP, choices like 4xx validation, 409 conflict, 500 server error, or 503 temporary dependency outage must follow route semantics. Avoid rigid formulas like "unchecked exceptions are 500, checked are 400."
 
-Nếu chọn Problem Details, [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html) cho phép mô tả lỗi theo định dạng chuẩn và extension. Nội dung vẫn phải kiểm soát: `type`, `detail` và extension không được tự chứa message, cause hay dữ liệu nhạy cảm của thư viện. Giá trị status trong body, nếu có, phải khớp status do server tạo.
+If adopting Problem Details, [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html) standardizes error descriptions and extensions. Contents still require control: `type`, `detail`, and extensions must never carry library messages, causes, or sensitive data. Body `status`, if included, must match the server's HTTP status.
 
-Một category có thể có mapping khác nhau cho HTTP, RPC hoặc job bất đồng bộ. Điều cần nhất quán là ý nghĩa, quyền công bố và chính sách phục hồi, không phải ép mọi protocol dùng cùng một con số.
+One category can map differently across HTTP, RPC, or async jobs. What must stay consistent is semantics, disclosure permissions, and recovery policies, not forcing every protocol to share one number.
 
-### 9.3. Expected không có nghĩa là được tiết lộ
+### 9.3. Expected does not mean disclosable
 
-Lỗi email trùng hoặc tài nguyên không tồn tại có thể là tình huống đã biết nhưng vẫn tạo nguy cơ enumeration. Catalog phải xét người gọi và tài nguyên trong scope.
+Duplicate-email or nonexistent-resource errors are expected scenarios that still pose enumeration risks. Catalogs must account for caller and in-scope resources.
 
-Không gửi giá trị của người khác, dữ liệu tenant khác hoặc tên constraint chỉ để giải thích vì sao nghiệp vụ bị từ chối. Một rule nội bộ càng chính xác không có nghĩa response công khai càng phải chi tiết.
+Never return another user's values, cross-tenant data, or constraint names just to explain why a business rule rejected the request. A more precise internal rule does not mean public responses should get more verbose.
 
-## 10. Từ classification tới policy phục hồi
+## 10. From classification to recovery policy
 
-### 10.1. “Transient” chưa đủ để cho phép retry
+### 10.1. "Transient" is insufficient to permit retries
 
-Một quyết định retry tối thiểu cần xét:
+A retry decision must examine at least:
 
-- Điều kiện lỗi có khả năng thay đổi trong thời gian còn lại hay không.
-- Outcome và bằng chứng về tác động thuộc toàn bộ thao tác cần bảo vệ.
-- Contract idempotency hoặc khả năng chứng minh lệnh chưa được áp dụng.
-- Quyền, tenant, credential và policy còn hiệu lực khi thử lại.
-- Deadline, số lần thử, tốc độ, mức tải và trạng thái cancellation.
+- Whether failure conditions are likely to clear within remaining time.
+- Outcome and effect evidence across the full protected operation.
+- Idempotency contracts or proof the command was not applied.
+- Whether permissions, tenant, credentials, and policies remain valid at retry time.
+- Deadlines, attempt counts, rates, load levels, and cancellation state.
 
-[RFC 9110, mục 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2) phân biệt phương thức idempotent và hạn chế tự retry request không idempotent nếu không có cơ sở an toàn tương ứng. Trong ứng dụng, cần nối nguyên tắc này với tác động nghiệp vụ cụ thể, không chỉ nhìn tên phương thức HTTP.
+[RFC 9110, Section 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2) distinguishes idempotent methods and restricts auto-retrying non-idempotent requests without corresponding safety grounds. In applications, bind this principle to concrete business effects rather than inspecting HTTP verb names alone.
 
-Backoff, jitter và giới hạn số lần có thể giúp tránh dồn tải, nhưng không sửa được một retry vốn không an toàn. Thử lại chậm hơn vẫn có thể ghi trùng nếu lệnh trước đã commit.
+Backoff, jitter, and attempt caps prevent load storms, yet cannot fix an inherently unsafe retry. Retrying more slowly still creates duplicates if the prior command committed.
 
-### 10.2. Phải có một nơi chịu trách nhiệm ngân sách
+### 10.2. One place must own the budget
 
-Nếu SDK, service, worker và gateway đều retry độc lập, số lần gọi có thể nhân lên. Contract cần chỉ rõ tầng nào được retry tình huống nào, ngân sách toàn thao tác và cách truyền deadline.
+If SDKs, services, workers, and gateways all retry independently, call counts multiply. Contracts must state which layer retries which scenarios, the end-to-end budget, and deadline propagation.
 
-Ví dụ minh họa có thể chọn tối đa 3 lần thử cho một truy vấn đọc trong ngân sách 2 giây, với điều kiện giữ nguyên scope và dừng khi caller đã hủy. Đây là tham số thiết kế của ví dụ, không phải ngưỡng mặc định cho mọi hệ thống.
+An illustrative example might allow up to 3 attempts for a read query within a 2-second budget, preserving scope and halting if the caller cancels. These are example design parameters, not universal defaults.
 
-Lệnh ghi có outcome `UNKNOWN` không tự hưởng cùng policy với truy vấn đọc. Nó có thể cần `RECONCILE_STATUS`, dùng cùng idempotency key đã ràng buộc đúng nội dung, hoặc chuyển xử lý có kiểm soát.
+Write commands with `UNKNOWN` outcomes do not inherit read-query policies. They may require `RECONCILE_STATUS`, reusing the payload-bound idempotency key, or controlled escalation.
 
-### 10.3. Cancellation, interruption và bù trừ
+### 10.3. Cancellation, interruption, and compensation
 
-Cancellation là một tín hiệu về việc không nên tiếp tục theo contract, không phải bằng chứng mọi tác động đã được hoàn tác. Cần phân biệt dừng tạo công việc mới với hủy được thao tác đang chạy ở hệ thống khác.
+Cancellation signals not to proceed per contract; it is not proof all effects were undone. Separate halting new work from canceling in-flight tasks on remote systems.
 
-Trong Java, khi xử lý interruption, không nuốt tín hiệu rồi tiếp tục retry vô hạn. Cần truyền tiếp hoặc bảo toàn tín hiệu theo contract của tầng xử lý. Một vòng phục hồi phải còn tôn trọng deadline và khả năng dừng.
+In Java, when handling interruption, never swallow the interrupt signal and loop infinitely on retries. Propagate or preserve the interrupt per layer contract. Recovery loops must still honor deadlines and stop signals.
 
-Bù trừ là một thao tác nghiệp vụ mới có thể thất bại và có quyền riêng. Không coi “đã bắt exception” là đã rollback mọi hệ thống; không dùng quyền rộng hơn hoặc bỏ kiểm tra để thực hiện bù trừ cho nhanh.
+Compensation is a new business operation that can itself fail and requires its own permissions. Never equate "caught exception" with "rolled back all systems"; never escalate privileges or bypass checks to compensate faster.
 
-## 11. Quan sát và bảo đảm classifier không tạo đường lỗi mới
+## 11. Observability and ensuring classifiers create no new leak paths
 
-### 11.1. Tách severity, security signal và category
+### 11.1. Separating severity, security signals, and category
 
-Các trường này trả lời những câu hỏi khác nhau:
+These fields answer distinct questions:
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 |---|---|
-| Category | Sự cố có ý nghĩa gì trong ứng dụng? |
-| Outcome | Tác động đã được xác nhận đến đâu? |
-| Severity | Mức ưu tiên vận hành của sự cố này là gì? |
-| Security signal | Có thông tin nào liên quan kiểm soát hoặc hành vi an toàn cần ghi nhận? |
-| Owner | Nhóm nào chịu trách nhiệm điều tra/phục hồi? |
+| Category | What does the failure mean in the application? |
+| Outcome | How far have effects been confirmed? |
+| Severity | What is the incident's operational priority? |
+| Security signal | Are there control or security-behavior facts to record? |
+| Owner | Which team owns investigation/recovery? |
 
-Một `ACCESS_DENIED` có thể là kết quả đúng của hệ thống. Một `DEPENDENCY_UNAVAILABLE` ở kho khóa hoặc hệ thống quyền có thể cần ưu tiên cao dù không có bằng chứng tấn công. Không gắn nghi phạm cho người dùng chỉ vì một dependency hỏng.
+An `ACCESS_DENIED` may be normal system enforcement. A `DEPENDENCY_UNAVAILABLE` on a key store or authorization system may warrant high priority without any sign of attack. Never brand users as attackers simply because a dependency failed.
 
-Sự kiện minh họa:
+Illustrative event:
 
 ```yaml
 eventType: FAILURE_CLASSIFIED
@@ -363,42 +363,42 @@ requestId: request-demo-918
 correlationId: trace-demo-117
 ```
 
-Dữ liệu audit không bao gồm raw input, SQL, secret hoặc toàn bộ exception message. Quyền đọc trace hoặc thông tin đối soát vẫn cần được kiểm soát; request ID không phải credential.
+Audit data excludes raw inputs, SQL, secrets, or full exception messages. Access to traces or reconciliation info still requires authorization; request IDs are not credentials.
 
-### 11.2. Đừng làm mất dấu vết bằng cách log ở mọi lớp
+### 11.2. Do not lose the trail by logging at every layer
 
-Một thất bại được ghi lặp ở repository, service, handler và worker có thể thành nhiều cảnh báo cho cùng một sự cố. Cần quy định nơi ghi sự kiện chính, nơi bổ sung context và cách tương quan.
+Logging the same failure repeatedly in repositories, services, handlers, and workers can trigger duplicate alerts for one incident. Specify where primary events emit, where context attaches, and how they correlate.
 
-Metric dùng tập category và outcome hữu hạn, không dùng từng message/stack trace làm label. Theo dõi tỷ lệ fallback có thể giúp phát hiện mapping chưa đủ, nhưng cần đánh giá tác động và bối cảnh để ưu tiên.
+Metrics use finite category and outcome sets, never individual messages or stack traces as labels. Monitoring fallback rates helps spot missing mappings, though impact and context dictate prioritization.
 
-Một lỗi nghiệp vụ lặp với số lượng bất thường cũng có thể đáng quan tâm. Không loại bỏ mọi sự kiện expected khỏi quan sát chỉ vì chúng không phải lỗi server.
+Unusual spikes in expected business errors can also matter. Do not drop all expected events from monitoring just because they are not server errors.
 
-### 11.3. Fallback của chính classifier
+### 11.3. Fallbacks for the classifier itself
 
-Classifier nên có giới hạn xử lý và phụ thuộc tối thiểu. Không gọi ngược dịch vụ vừa hỏng để quyết định có nên gọi lại nó, trừ khi đó là một quy trình phục hồi riêng có kiểm soát.
+Classifiers should have bounded execution and minimal dependencies. Never call back into the failing service to decide whether to retry it, unless as part of a separate controlled recovery flow.
 
-Nếu rule không tìm thấy, dữ liệu context thiếu hoặc policy phân loại không tải được, cần fallback an toàn. Không dùng “không phân loại được” làm lý do xác nhận quyền, báo thành công hoặc phát sinh retry vô hạn.
+When rules are missing, context is incomplete, or classification policy fails to load, fall back safely. Never turn "unclassified" into authorization approval, false success, or infinite retries.
 
-Logger hoặc serializer lỗi cũng không được làm public response rơi sang stack trace mặc định. Hành vi khi runtime không đủ tài nguyên để xử lý bình thường cần được giao rõ cho boundary và hạ tầng phù hợp.
+Logger or serializer errors must likewise never push public responses to default stack traces. Behavior when the runtime lacks resources to process normally must be assigned explicitly to outer boundaries and infrastructure.
 
-## 12. Bộ yêu cầu bảo mật mẫu có thể nghiệm thu
+## 12. Sample verifiable security requirements suite
 
-| ID | Yêu cầu | Rủi ro và bằng chứng |
+| ID | Requirement | Risk and evidence |
 |---|---|---|
-| CLASS-01 | Taxonomy tách category, outcome, recovery và mức công bố; có định nghĩa, owner và phiên bản | R3, R4; catalog cùng ví dụ/điều kiện từng trục |
-| CLASS-02 | Rule dùng ngữ cảnh tin cậy và contract nguồn; không chỉ dựa vào message hoặc nhãn client tự khai | R1, R2; ca giả metadata, đổi message và cùng class khác ngữ cảnh |
-| CLASS-03 | Không có kết quả phân quyền hợp lệ thì không thực hiện hành động được bảo vệ; từ chối và không quyết định được được phân biệt nội bộ | R1, R4; policy denial, timeout và mất phụ thuộc |
-| CLASS-04 | Outcome được gắn với bằng chứng và phạm vi tác động; thiếu xác nhận giữ `UNKNOWN` | R3, R6; mất kết nối quanh commit và workflow nhiều hệ thống |
-| CLASS-05 | Retry được cấp theo idempotency, outcome, quyền, deadline và ngân sách; không cấp chỉ vì exception transient | R3, R7; fault injection, lệnh ghi/đọc và retry nhiều tầng |
-| CLASS-06 | Wrapper được xử lý có giới hạn, giữ context cần thiết; cause/cleanup không tự ghi đè kết quả đã xác lập | R4, R6; wrapper lồng, đồ thị cause và lỗi cleanup |
-| CLASS-07 | Public response được dựng từ catalog được duyệt, không serialize exception hoặc classification nội bộ nguyên vẹn | R2; schema, canary trong message/cause và các protocol |
-| CLASS-08 | Cancellation/deadline dừng tạo retry mới theo contract; không bị chuyển thành retry không giới hạn | R7; hủy trước, trong và sau tác động |
-| CLASS-09 | Severity và security signal được xác định theo tác động/bằng chứng; không mặc định expected là vô hại hoặc denied là tấn công | R4, R5; kiểm rule sự kiện và luồng escalation |
-| CLASS-10 | Fallback cho lỗi chưa biết không fail-open, không báo thành công sai và không lộ chi tiết | R1, R2, R4; exception mới, thiếu context và classifier lỗi |
-| CLASS-11 | Các boundary đồng bộ, bất đồng bộ, transaction và giao thức dùng cùng ý nghĩa classification và contract công bố tương ứng | R6, R8; lỗi tại commit, serialization, callback, bulk và job |
-| CLASS-12 | Thay thư viện, taxonomy hoặc mapping có kiểm tra hồi quy và lịch sử rule; audit giữ bằng chứng tối thiểu có kiểm soát | R2, R4, R8; migration policy, regression và rà telemetry |
+| CLASS-01 | Taxonomy separates category, outcome, recovery, and disclosure level; has definitions, owners, and versions | R3, R4; catalog with examples/conditions per axis |
+| CLASS-02 | Rules use trusted context and source contracts; never rely solely on messages or client-supplied labels | R1, R2; spoofed metadata, altered messages, same class in varied contexts |
+| CLASS-03 | Without valid authorization decisions, do not run protected actions; denials and indeterminate states separated internally | R1, R4; policy denials, timeouts, and dependency outages |
+| CLASS-04 | Outcomes bind to evidence and effect scope; missing confirmation stays `UNKNOWN` | R3, R6; disconnects around commit and multi-system workflows |
+| CLASS-05 | Retries granted by idempotency, outcome, permissions, deadline, and budget; never solely due to transient exception | R3, R7; fault injection, writes/reads, and layered retries |
+| CLASS-06 | Wrappers unwrapped within bounds, preserving context; causes/cleanup never overwrite established outcomes | R4, R6; nested wrappers, cause graphs, and cleanup failures |
+| CLASS-07 | Public responses built from approved catalog; never serialize exceptions or internal classification verbatim | R2; schemas, canaries in messages/causes, and open protocols |
+| CLASS-08 | Cancellations/deadlines halt new retries per contract; never turn into infinite retries | R7; cancellations before, during, and after effects |
+| CLASS-09 | Severity and security signals determined by impact/evidence; never treat expected as harmless or denied as attacks by default | R4, R5; event rules and escalation flows |
+| CLASS-10 | Fallbacks for unknown errors never fail open, report false success, or leak details | R1, R2, R4; new exceptions, missing context, and broken classifier |
+| CLASS-11 | Sync, async, transaction, and protocol boundaries share classification semantics and matching public contracts | R6, R8; errors at commit, serialization, callbacks, bulk, and jobs |
+| CLASS-12 | Library, taxonomy, or mapping updates undergo regression checks and preserve rule history; audits keep minimal controlled evidence | R2, R4, R8; policy migrations, regressions, and telemetry reviews |
 
-Ví dụ đặc tả chi tiết cho retry:
+Detailed specification example for retries:
 
 ```yaml
 id: CLASS-05
@@ -422,58 +422,58 @@ evidence:
 owner: application-platform
 ```
 
-Các số liệu trên áp dụng cho phạm vi kiểm thử và điểm quyết định đã xác định. Có `ruleId` trong log không tự chứng minh rule đúng; phải đối chiếu với trạng thái thực và tác động ở nguồn có thẩm quyền.
+Metrics above apply to the defined test scope and decision points. Seeing `ruleId` in logs does not prove the rule is right; reconcile against real state and effects in authoritative sources.
 
-## 13. Ma trận kiểm thử theo thuộc tính
+## 13. Property-based test matrix
 
-Đây là tiêu chí thiết kế kiểm thử, chưa phải kết quả QA của một triển khai cụ thể. Dùng dữ liệu tổng hợp và fault injection trong môi trường có thẩm quyền.
+These are test design criteria, not QA results of a specific implementation. Use synthetic data and fault injection in authorized environments.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Input sai tại boundary validation đã thiết kế | Phân loại validation, phản hồi an toàn, không tự retry nguyên request |
-| Cùng `IllegalArgumentException` phát sinh do bug nội bộ | Không mặc định đổ lỗi cho client |
-| Policy có kết quả từ chối | Dừng hành động, category và audit theo contract |
-| Không gọi được policy service | Không cho phép; phân biệt với kết quả policy từ chối ở nội bộ |
-| Database hoặc dịch vụ lỗi trước dispatch có bằng chứng | Outcome theo bằng chứng, retry chỉ khi đủ điều kiện |
-| Mất xác nhận sau commit | Giữ chưa xác định hoặc đối soát; không tự khẳng định rollback |
-| Local transaction rollback nhưng remote side effect đã xảy ra | Không gắn toàn workflow là `NOT_APPLIED` |
-| Exception transient trên lệnh ghi không có idempotency contract | Không retry tự động chỉ theo tên class |
-| SDK, gateway và worker cùng có retry | Tổng lần thử và deadline không vượt policy toàn thao tác |
-| Caller hủy hoặc deadline hết khi đang backoff | Không tạo lần thử mới trái contract |
-| Client hủy sau tác động đã được xác nhận | Không biến cancellation thành bằng chứng chưa áp dụng |
-| Wrapper chứa exception nghiệp vụ có context quan trọng | Giữ đúng ý nghĩa; không chỉ chọn cause sâu nhất |
-| Lỗi cleanup/suppressed xuất hiện sau một kết quả đã rõ | Không tự ghi đè outcome bằng phỏng đoán |
-| Đồ thị cause dài hoặc có tham chiếu lặp được tạo trong test | Classifier kết thúc trong giới hạn và fallback an toàn |
-| Message chứa SQL, token hoặc chuỗi giống tên category | Không điều khiển classification hoặc lọt vào public response |
-| Lỗi integrity mới chưa có mapping nghiệp vụ | Không tự công bố dữ liệu trùng hoặc tên constraint |
-| Expected denial lặp bất thường | Có tín hiệu theo policy, không mặc định bỏ qua hoặc gắn tấn công cho mọi lần |
-| Lỗi xuất hiện tại commit, async callback hoặc serialization | Ý nghĩa và mức công bố vẫn nhất quán qua boundary |
-| Classifier, catalog hoặc sink chẩn đoán lỗi | Không fail-open, không lộ lỗi thứ cấp, không báo thành công sai |
-| Thay driver, wrapper hoặc phiên bản rule | Hành vi của các ca còn thuộc contract được giữ hoặc đổi có phê duyệt |
+| Bad input at designed validation boundary | Classified as validation, safe response, no auto-retry of identical request |
+| Same `IllegalArgumentException` from internal bug | Client not blamed by default |
+| Policy returns denial | Action stopped; category and audit per contract |
+| Policy service unreachable | Not permitted; distinguished internally from policy denial |
+| Database or service fails before dispatch with evidence | Outcome reflects evidence; retry only if qualified |
+| Lost acknowledgment after commit | Remains unknown or reconciles; never falsely asserts rollback |
+| Local transaction rolled back while remote side effect occurred | Entire workflow not labeled `NOT_APPLIED` |
+| Transient exception on write lacking idempotency contract | No automatic retry based solely on class name |
+| SDK, gateway, and worker all configure retries | Total attempts and deadline do not exceed end-to-end operation policy |
+| Caller cancels or deadline expires during backoff | No new attempt issued contrary to contract |
+| Client cancels after confirmed effect | Cancellation not treated as evidence of non-application |
+| Wrapper holds business exception with key context | Meaning preserved; does not blindly pick deepest cause |
+| Cleanup/suppressed error follows clear outcome | Does not overwrite outcome with guesses |
+| Deep cause graph or cyclic references generated in test | Classifier terminates within bounds and falls back safely |
+| Message contains SQL, tokens, or category-like strings | Does not hijack classification or leak into public response |
+| Unmapped new integrity error | Does not expose duplicate values or constraint names |
+| Unusual burst of expected denials | Signal emitted per policy; neither silently ignored nor labeled attacks indiscriminately |
+| Failure at commit, async callback, or serialization | Semantics and disclosure level stay consistent across boundaries |
+| Classifier, catalog, or diagnostic sink fails | Does not fail open, leak secondary errors, or falsely report success |
+| Driver, wrapper, or rule version change | In-contract case behaviors preserved or changed with approval |
 
-Bằng chứng cần bao phủ kết quả phân loại, hành động thực sự đã chạy, response công khai, trạng thái dữ liệu và sự kiện quan sát. Chỉ assert một enum trả về chưa chứng minh classifier không gây retry thừa hoặc công bố sai.
+Evidence must cover classification result, actual executed actions, public response, data state, and observed events. Asserting a returned enum alone does not prove the classifier avoided extra retries or bad disclosures.
 
-Với ca `UNKNOWN`, cần mô phỏng đúng vị trí mất xác nhận và kiểm nguồn có thẩm quyền. Một test chỉ ném timeout trước khi làm gì không chứng minh hệ thống xử lý đúng timeout sau tác động.
+For `UNKNOWN` cases, simulate lost confirmation at the exact point and verify authoritative sources. A test throwing a timeout before doing anything does not prove post-effect timeout handling.
 
-Với lỗi quyền, cần thử cả từ chối hợp lệ, không có quyết định và quyết định hết hiệu lực. Ba tình huống không được vô tình đi chung một nhánh cho phép.
+For authorization errors, test valid denials, missing decisions, and expired decisions. None of the three may accidentally share a permissive branch.
 
-## 14. Quản trị taxonomy trong vòng đời phát triển
+## 14. Governing taxonomies across the development lifecycle
 
-Mỗi rule nên có định nghĩa, nguồn exception hoặc mã phụ thuộc được nhận diện, context bắt buộc, outcome có thể kết luận, recovery được phép, public mapping, sự kiện và owner. Thay đổi một trục cần đánh giá những nơi dùng trục đó để ra quyết định.
+Each rule should define recognized exception sources or dependency codes, required context, concludable outcomes, permitted recovery, public mappings, events, and owner. Changing any axis requires assessing downstream decision consumers.
 
-Ví dụ, đổi category của một lỗi không chỉ thay tên trên dashboard. Nó có thể kích hoạt retry, đổi HTTP status hoặc làm một workflow chuyển sang bù trừ. Vì vậy, policy phân loại cần được version hóa và kiểm theo tác động, không sửa tùy ý như nhãn hiển thị.
+For example, changing an error's category does not merely rename a dashboard label. It can trigger retries, alter HTTP statuses, or route workflows into compensation. Classification policies therefore need versioning and impact review rather than ad-hoc edits like display labels.
 
-Theo dõi nhóm chưa phân loại giúp cải thiện coverage, nhưng không cố ép mọi sự cố mới vào một category cũ để giảm số liệu. Cần giữ fallback an toàn trong thời gian điều tra và bổ sung rule khi đã có đủ bằng chứng.
+Tracking unclassified items improves coverage, yet resist cramming new incidents into old categories just to shrink metrics. Keep safe fallbacks during investigation and add rules once evidence suffices.
 
-Những lỗi đặc tả thường gặp:
+Common specification mistakes:
 
-- **“Checked là lỗi client, unchecked là lỗi server.”** Nhầm quy tắc ngôn ngữ với ý nghĩa và trách nhiệm của thao tác.
-- **“Transient thì retry.”** Bỏ qua outcome, idempotency và tác động đã xảy ra.
-- **“Bị timeout nghĩa là chưa ghi.”** Nhầm không nhận được xác nhận với không có tác động.
-- **“Expected không cần quan sát.”** Bỏ qua số lượng, mẫu hành vi và sự kiện kiểm soát quan trọng.
-- **“Mọi denied đều là tấn công.”** Gây nhiễu và đánh giá sai bằng chứng.
-- **“Cause sâu nhất luôn đúng nhất.”** Làm mất ngữ cảnh nghiệp vụ, transaction hoặc wrapper.
-- **“Một catch Exception là hoàn tất.”** Chưa đặc tả fallback, phục hồi, cancellation và các boundary khác.
-- **“Code nội bộ càng chi tiết thì client càng nên thấy.”** Nhầm khả năng chẩn đoán với quyền công bố.
+- **"Checked is client error, unchecked is server error."** Confuses language rules with operation semantics and responsibility.
+- **"Transient means retry."** Ignores outcomes, idempotency, and already-applied effects.
+- **"Timeout means unrecorded."** Confuses missed confirmation with absence of effect.
+- **"Expected needs no monitoring."** Overlooks counts, patterns, and critical control events.
+- **"Every denial is an attack."** Creates noise and misreads evidence.
+- **"Deepest cause is always right."** Loses business, transaction, or wrapper context.
+- **"One catch Exception finishes the job."** Leaves fallbacks, recovery, cancellation, and other boundaries unspecified.
+- **"More detailed internal codes mean clients should see them too."** Confuses diagnostic utility with disclosure permission.
 
-Phân loại exception có giá trị khi nó dẫn tới quyết định đúng và kiểm chứng được. Một đặc tả tốt tách bản chất sự cố, trạng thái tác động, quyền phục hồi và mức công bố; giữ sự chưa biết khi thiếu bằng chứng; rồi nối từng quyết định với owner, policy và ca nghiệm thu phù hợp.
+Exception classification has value when it drives accurate, verifiable decisions. A sound specification separates failure nature, effect state, recovery authority, and disclosure level; preserves uncertainty when evidence is lacking; and links every decision to owners, policies, and acceptance tests.

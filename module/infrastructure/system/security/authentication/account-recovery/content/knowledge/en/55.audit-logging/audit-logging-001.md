@@ -1,84 +1,84 @@
-# Recovery event taxonomy — Phân loại sự kiện khôi phục tài khoản
+# Recovery event taxonomy — Classifying account recovery events
 
-## 1. Vì sao recovery cần một hệ phân loại sự kiện riêng?
+## 1. Why does recovery need a dedicated event taxonomy?
 
-Một luồng khôi phục tài khoản có thể đi qua nhiều thành phần: nhận yêu cầu, đánh giá rủi ro, phát token dùng một lần, xác minh bằng chứng, thay mật khẩu hoặc yếu tố xác thực và xử lý các session đang tồn tại. Nếu tất cả chỉ được ghi bằng thông báo “recovery success” hoặc “recovery failed”, người vận hành không biết thành công ở bước nào, điều kiện nào đã được thỏa mãn và thay đổi nào thực sự được cam kết.
+An account recovery flow can span multiple components: receiving a request, assessing risk, issuing a one-time token, verifying evidence, replacing a password or authentication factor, and handling existing sessions. If everything is recorded only as "recovery success" or "recovery failed", operators cannot tell which step succeeded, which conditions were satisfied, and what changes were actually committed.
 
-**Recovery event taxonomy** là bộ từ vựng và quy tắc dùng chung để phân loại các sự kiện đó. Nó xác định tên sự kiện, ý nghĩa, thời điểm phát, đối tượng liên quan, kết quả và những dữ liệu được phép kèm theo.
+A **recovery event taxonomy** is a shared vocabulary and set of rules for classifying those events. It defines the event name, meaning, emission point, related entities, outcome, and permitted accompanying data.
 
-Trong SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, taxonomy phải bao phủ việc mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Nó giúp trả lời các câu hỏi:
+In SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, the taxonomy must cover the loss of a password, MFA, passkey, or authenticator device. It helps answer questions such as:
 
-- Ai đã khởi tạo hoặc thực hiện hành động, và danh tính đó đã được xác thực đến mức nào?
-- Hành động thuộc yêu cầu nào, mục đích nào và tài khoản nào nếu đã xác định được?
-- Đó là yêu cầu thực hiện, quyết định của chính sách hay thay đổi đã hoàn tất?
-- Token đã được chấp nhận, bị từ chối hay không kiểm tra được vì lỗi hệ thống?
-- Credential đã thay đổi chưa? Session đã mất hiệu lực hay mới có yêu cầu thu hồi?
-- Có dấu hiệu lạm dụng, can thiệp thủ công hoặc bỏ qua quy trình hay không?
+- Who initiated or performed the action, and to what extent was that identity authenticated?
+- Which request, purpose, and account (if identified) does the action belong to?
+- Was it an execution request, a policy decision, or a completed change?
+- Was the token accepted, rejected, or unable to be verified due to a system error?
+- Has the credential changed? Have sessions been invalidated, or was revocation only requested?
+- Are there signs of abuse, manual intervention, or process bypass?
 
-OWASP khuyến nghị log ứng dụng thể hiện thời gian, nơi phát sinh, chủ thể và hành động; các thuộc tính phân loại cần được thống nhất. Bài này đề xuất một taxonomy cho recovery dựa trên nhu cầu nghiệp vụ đó. Các tên sự kiện và schema minh họa dưới đây là lựa chọn thiết kế, không phải bộ tên bắt buộc do OWASP quy định. [Nguồn: OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+OWASP recommends that application logs capture the time, origin, subject, and action; classification attributes should be consistent. This article proposes a taxonomy for recovery based on those operational needs. The event names and illustrative schemas below are design choices, not a mandatory naming set prescribed by OWASP. [Source: OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-## 2. Một sự kiện ghi nhận một sự thật có phạm vi rõ ràng
+## 2. An event records a clearly scoped fact
 
-### Phân biệt sự kiện, trạng thái, log kỹ thuật và cảnh báo
+### Distinguishing events, state, technical logs, and alerts
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| Sự kiện nghiệp vụ | recovery.token.consumed | Quyền của token đã được sử dụng theo giao dịch được xác định |
-| Trạng thái hiện tại | Recovery record đang CONSUMED | Kết quả hiện thời; không mô tả đầy đủ lịch sử |
-| Log kỹ thuật | Database connection timeout | Thông tin phục vụ chẩn đoán vận hành |
-| Tín hiệu phát hiện | Nhiều token bị từ chối trong một cửa sổ thời gian | Kết luận từ một tập dữ kiện |
-| Cảnh báo | Đội vận hành được báo về nghi vấn chiếm đoạt tài khoản | Một hành động thông báo theo quy tắc |
+| Business event | recovery.token.consumed | The token grant has been used according to the identified transaction |
+| Current state | Recovery record is CONSUMED | Current result; does not describe the full history |
+| Technical log | Database connection timeout | Information for operational diagnostics |
+| Detection signal | Multiple tokens rejected within a time window | Conclusion derived from a set of facts |
+| Alert | Operations team notified of suspected account takeover | A notification action based on rules |
 
-Có thể liên kết chúng bằng định danh, nhưng không coi chúng là cùng một loại bản ghi. Một lỗi timeout không chứng minh token sai. Một cảnh báo không chứng minh người dùng là kẻ tấn công. Một hàng trạng thái hiện tại cũng không cho biết ai đã thay đổi nó.
+They can be linked by identifiers, but should not be treated as the same type of record. A timeout error does not prove the token is invalid. An alert does not prove the user is an attacker. A current state row also does not tell who changed it.
 
-Audit event ghi nhận kết quả của thành phần có thẩm quyền tại thời điểm xảy ra. Nó hỗ trợ điều tra, nhưng không tự chứng minh mọi lời khai của người dùng là đúng hoặc mọi quyết định tự động là chính xác.
+An audit event records the result from an authoritative component at the time it occurred. It supports investigation, but does not by itself prove every user claim is true or every automated decision is accurate.
 
-### Không suy diễn vượt quá điều đã quan sát
+### Do not infer beyond what was observed
 
-Những cặp sau cần được phân biệt:
+The following pairs must be distinguished:
 
-| Điều đã biết | Điều chưa được phép kết luận |
+| What is known | What may not be concluded |
 | --- | --- |
-| Yêu cầu HTTP đã được nhận | Tài khoản tồn tại hoặc người gửi là chủ tài khoản |
-| Nhà cung cấp email nhận thông điệp | Người dùng đã nhận, đọc hoặc kiểm soát hộp thư |
-| Token khớp và còn hạn | Mọi điều kiện thay MFA hoặc passkey đã được đáp ứng |
-| Một bằng chứng được chấp nhận | Danh tính đã được xác minh đầy đủ theo toàn bộ chính sách |
-| Credential mới được đăng ký | Credential cũ đã bị thu hồi |
-| Lệnh thu hồi session được ghi bền vững | Mọi session ở dịch vụ bên ngoài đã mất hiệu lực |
-| Recovery hoàn tất | Người dùng đã đăng nhập bằng cơ chế thông thường |
-| Tín hiệu rủi ro cao | Có kết luận chắc chắn về chiếm đoạt tài khoản |
+| HTTP request was received | The account exists or the sender is the account owner |
+| Email provider accepted the message | The user received, read, or controls the mailbox |
+| Token matches and is unexpired | All conditions to replace MFA or passkey have been met |
+| One piece of evidence was accepted | Identity has been fully verified under the entire policy |
+| New credential was registered | The old credential has been revoked |
+| Session revocation command was durably recorded | All sessions in external services have lost validity |
+| Recovery completed | The user has signed in via the standard mechanism |
+| High-risk signal | A definitive conclusion of account takeover |
 
-OWASP nhấn mạnh rằng luồng khôi phục MFA không được trở thành cách vượt MFA; phương pháp phù hợp phụ thuộc vào bối cảnh ứng dụng. Taxonomy vì vậy phải ghi rõ loại bằng chứng và quyết định chính sách, thay vì dùng một nhãn “verified” chung cho mọi tình huống. [Nguồn: OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
+OWASP emphasizes that an MFA recovery flow must not become a way to bypass MFA; the appropriate method depends on the application context. The taxonomy must therefore clearly record the type of evidence and policy decision, rather than using a single generic "verified" label for all situations. [Source: OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
 
-## 3. Thiết kế các chiều phân loại độc lập
+## 3. Designing independent classification dimensions
 
-Không nên nhét mọi thông tin vào tên sự kiện. Một mô hình minh họa dùng các chiều sau:
+Not all information should be crammed into the event name. An illustrative model uses the following dimensions:
 
-| Chiều | Câu hỏi | Ví dụ |
+| Dimension | Question | Example |
 | --- | --- | --- |
-| event_type | Điều gì đã xảy ra? | recovery.token.rejected |
-| purpose | Mục tiêu của yêu cầu là gì? | PASSWORD_RESET, MFA_REPLACEMENT |
-| outcome | Kết quả của thao tác được mô tả là gì? | SUCCEEDED, DENIED, FAILED, OBSERVED |
-| reason_code | Vì sao có kết quả đó? | TOKEN_EXPIRED, POLICY_STEP_UP_REQUIRED |
-| actor | Ai thực hiện hành động? | ANONYMOUS, RECOVERY_PRINCIPAL, OPERATOR, SERVICE |
-| subject | Hành động tác động đến tài khoản nào? | Tham chiếu nội bộ đã giả danh hóa |
-| resource | Đối tượng cụ thể nào liên quan? | Recovery request, challenge, token reference |
-| decision | Quyết định chính sách là gì, nếu có? | ALLOW, STEP_UP, DENY, DEFER |
-| severity | Sự kiện cần được chú ý ở mức nào? | INFO, WARN, ERROR |
-| confidence | Độ tin cậy của một kết luận phát hiện | LOW, MEDIUM, HIGH |
+| event_type | What happened? | recovery.token.rejected |
+| purpose | What is the goal of the request? | PASSWORD_RESET, MFA_REPLACEMENT |
+| outcome | What is the result of the described operation? | SUCCEEDED, DENIED, FAILED, OBSERVED |
+| reason_code | Why did that result occur? | TOKEN_EXPIRED, POLICY_STEP_UP_REQUIRED |
+| actor | Who performed the action? | ANONYMOUS, RECOVERY_PRINCIPAL, OPERATOR, SERVICE |
+| subject | Which account is affected by the action? | Pseudonymized internal reference |
+| resource | Which specific object is involved? | Recovery request, challenge, token reference |
+| decision | What is the policy decision, if any? | ALLOW, STEP_UP, DENY, DEFER |
+| severity | At what level does the event need attention? | INFO, WARN, ERROR |
+| confidence | Confidence level of a detection conclusion | LOW, MEDIUM, HIGH |
 
-Các chiều có ý nghĩa riêng:
+The dimensions have distinct meanings:
 
-- **DENIED** nghĩa là thao tác bị từ chối theo điều kiện hoặc chính sách.
-- **FAILED** nghĩa là không thực hiện được thao tác vì lỗi xử lý hoặc phụ thuộc.
-- **OBSERVED** ghi nhận đầu vào hoặc sự việc được quan sát, chưa mang ý nghĩa cấp quyền.
-- **SUCCEEDED** chỉ khẳng định thao tác được nêu trong event_type đã thành công.
+- **DENIED** means the operation was rejected according to conditions or policy.
+- **FAILED** means the operation could not be executed due to a processing or dependency error.
+- **OBSERVED** records an observed input or occurrence, without implying authorization.
+- **SUCCEEDED** only asserts that the operation stated in `event_type` succeeded.
 
-Ví dụ, recovery.policy.evaluated có outcome = SUCCEEDED và decision = DENY là hợp lý: bộ máy chính sách đã đánh giá thành công và đưa ra quyết định từ chối. Ngược lại, recovery.credential.changed với outcome = DENIED là tổ hợp sai nghĩa; khi bị từ chối, chưa có sự kiện “credential đã thay đổi”.
+For example, `recovery.policy.evaluated` with `outcome = SUCCEEDED` and `decision = DENY` makes sense: the policy engine successfully evaluated the rules and reached a deny decision. Conversely, `recovery.credential.changed` with `outcome = DENIED` is a semantically invalid combination; when denied, no "credential changed" event has occurred.
 
-severity cũng không đồng nhất với outcome. Một token hết hạn bình thường có thể chỉ cần INFO; lỗi dịch vụ lưu trữ có thể là ERROR; hành vi dùng lại token trên một tài khoản nhạy cảm có thể tạo tín hiệu WARN hoặc cao hơn tùy chính sách.
+`severity` is also not identical to `outcome`. A normally expired token may only require `INFO`; a storage service error may be `ERROR`; token reuse on a sensitive account may generate a `WARN` or higher signal depending on policy.
 
-purpose nên là enum có giới hạn, chẳng hạn:
+`purpose` should be a bounded enum, for example:
 
 ~~~text
 PASSWORD_RESET
@@ -87,130 +87,130 @@ PASSKEY_REPLACEMENT
 AUTHENTICATOR_DEVICE_REPLACEMENT
 ~~~
 
-MFA_REPLACEMENT không tự bao gồm mọi loại passkey hoặc thiết bị. Hệ thống cần định nghĩa rõ các nhóm của mình và ghi thêm credential_kind nếu cần. Không suy loại recovery từ URL, tên màn hình hoặc loại thiết bị mà người dùng tự khai.
+`MFA_REPLACEMENT` does not automatically cover every type of passkey or device. The system must clearly define its categories and record `credential_kind` if needed. Do not infer the recovery type from the URL, screen name, or self-reported device type from the user.
 
-## 4. Danh mục sự kiện theo vòng đời
+## 4. Event catalog by lifecycle
 
-Quy tắc tên trong bài là **recovery.<đối tượng>.<sự việc>**, dùng chữ thường và dấu chấm. Tên không chứa email, ID tài khoản, ID tenant, mã lỗi nhà cung cấp hoặc biến thể tùy người dùng.
+The naming convention in this article is **recovery.<object>.<event>**, using lowercase letters and dots. Names must not contain emails, account IDs, tenant IDs, provider error codes, or user-specific variants.
 
-### Nhận yêu cầu và đánh giá chính sách
+### Request intake and policy evaluation
 
-| event_type | Thời điểm phát | Dữ liệu phân biệt quan trọng |
+| event_type | Emission point | Key distinguishing data |
 | --- | --- | --- |
-| recovery.request.received | Dịch vụ đã nhận một yêu cầu đầu vào thuộc phạm vi cần ghi nhận | attempt_id, purpose được yêu cầu, nguồn vào |
-| recovery.request.opened | Một recovery workflow thực sự được tạo và lưu thành công | recovery_id, policy_version, subject nếu xác định được |
-| recovery.request.rejected | Quyết định từ chối mở workflow đã được đưa ra | reason_code có giới hạn, policy_version |
-| recovery.policy.evaluated | Một lần đánh giá chính sách kết thúc | decision, policy_version, risk_band, evidence_summary |
-| recovery.abuse.blocked | Một biện pháp chống lạm dụng đã chặn hành động cụ thể | control_id, phạm vi kiểm soát, reason_code |
+| recovery.request.received | The service received an input request within the scope to record | attempt_id, requested purpose, input source |
+| recovery.request.opened | A recovery workflow was actually created and persisted successfully | recovery_id, policy_version, subject if identified |
+| recovery.request.rejected | A decision was made to reject opening the workflow | bounded reason_code, policy_version |
+| recovery.policy.evaluated | A policy evaluation completed | decision, policy_version, risk_band, evidence_summary |
+| recovery.abuse.blocked | An anti-abuse control blocked a specific action | control_id, control scope, reason_code |
 
-request.received dùng outcome = OBSERVED; request.opened dùng SUCCEEDED; request.rejected và abuse.blocked dùng DENIED. policy.evaluated dùng SUCCEEDED khi phép đánh giá đã hoàn tất, kể cả khi decision = DENY.
+`request.received` uses `outcome = OBSERVED`; `request.opened` uses `SUCCEEDED`; `request.rejected` and `abuse.blocked` use `DENIED`. `policy.evaluated` uses `SUCCEEDED` when the evaluation completed, even if `decision = DENY`.
 
-Một đầu vào bị chặn có thể chỉ có attempt_id mà chưa có recovery_id. Không tạo tài khoản giả hoặc workflow có thể sử dụng chỉ để điền đủ trường cho audit.
+A blocked input may only have an `attempt_id` without a `recovery_id`. Do not create dummy accounts or usable workflows just to populate all audit fields.
 
-Nếu nhiều sự kiện phản ánh các giai đoạn khác nhau của cùng một đầu vào, chúng cùng dùng attempt_id. Khi tính số yêu cầu bị chặn, cần chọn một loại sự kiện chuẩn hoặc đếm attempt_id phân biệt; không cộng mọi event DENIED thành số lần tấn công.
+If multiple events reflect different stages of the same input, they share the same `attempt_id`. When counting blocked requests, choose one canonical event type or count distinct `attempt_id`s; do not sum every `DENIED` event as the number of attacks.
 
-### Challenge, token và kênh chuyển giao
+### Challenges, tokens, and delivery channels
 
-| event_type | Thời điểm phát | Không được hiểu thành |
+| event_type | Emission point | Must not be interpreted as |
 | --- | --- | --- |
-| recovery.challenge.created | Challenge đã được lưu theo chính sách | Người dùng đã chứng minh quyền kiểm soát kênh |
-| recovery.token.issued | Token mới và metadata cần thiết đã được cam kết | Token đã đến tay người dùng |
-| recovery.delivery.requested | Yêu cầu chuyển giao đã được lưu bền vững | Nhà cung cấp đã nhận hoặc đã giao |
-| recovery.delivery.accepted | Nhà cung cấp xác nhận tiếp nhận thông điệp | Người nhận đã đọc thông điệp |
-| recovery.delivery.failed | Thành phần chịu trách nhiệm xác nhận một lỗi chuyển giao | Token không hợp lệ về mặt mật mã |
-| recovery.challenge.verified | Một challenge cụ thể được kiểm tra và chấp nhận | Toàn bộ recovery đã được phê duyệt |
-| recovery.challenge.rejected | Challenge bị từ chối theo điều kiện | Đã xác định chắc chắn danh tính người gửi |
-| recovery.token.rejected | Token bị từ chối vì điều kiện xác định | Dịch vụ đã đổi credential |
-| recovery.token.consumed | Việc dùng quyền token đã commit theo hợp đồng | Đã đăng nhập hoặc thu hồi mọi session |
+| recovery.challenge.created | Challenge has been persisted according to policy | The user has proven control of the channel |
+| recovery.token.issued | New token and required metadata have been committed | The token has reached the user |
+| recovery.delivery.requested | Delivery request has been durably persisted | The provider has accepted or delivered it |
+| recovery.delivery.accepted | Provider confirmed acceptance of the message | The recipient has read the message |
+| recovery.delivery.failed | Responsible component confirmed a delivery error | The token is cryptographically invalid |
+| recovery.challenge.verified | A specific challenge was checked and accepted | The entire recovery has been approved |
+| recovery.challenge.rejected | Challenge was rejected based on conditions | The sender's identity has been definitively determined |
+| recovery.token.rejected | Token was rejected due to a specific condition | The service has changed the credential |
+| recovery.token.consumed | Consumption of the token grant committed per contract | Signed in or all sessions revoked |
 
-token.issued cần token_ref không có khả năng sử dụng như bearer credential. Không ghi token vào audit. challenge_id, token_ref và recovery_id là các định danh khác nhau; một workflow có thể có nhiều challenge hoặc nhiều token phát lại.
+`token.issued` requires a `token_ref` that cannot be used as a bearer credential. Do not log the token into audit. `challenge_id`, `token_ref`, and `recovery_id` are distinct identifiers; one workflow may have multiple challenges or reissued tokens.
 
-Nếu chỉ có lỗi hạ tầng và chưa kết luận được token hợp lệ hay không, không phát token.rejected với reason TOKEN_INVALID. Có thể dùng recovery.operation.failed với operation = TOKEN_VALIDATION và outcome = FAILED.
+If only an infrastructure error occurred and it could not be determined whether the token is valid, do not emit `token.rejected` with reason `TOKEN_INVALID`. You can use `recovery.operation.failed` with `operation = TOKEN_VALIDATION` and `outcome = FAILED`.
 
-Nếu nhà cung cấp có xác nhận giao tới đích đáng tin cậy, hệ thống có thể bổ sung delivery.confirmed với ngữ nghĩa riêng. Không nâng cấp delivery.accepted thành “người dùng sở hữu email”.
+If the provider offers reliable destination delivery confirmation, the system can add `delivery.confirmed` with its own semantics. Do not promote `delivery.accepted` to "the user owns the email".
 
-### Bằng chứng danh tính, phê duyệt và thời gian chờ
+### Identity evidence, approval, and waiting periods
 
-| event_type | Thời điểm phát | Thuộc tính cần giữ |
+| event_type | Emission point | Attributes to retain |
 | --- | --- | --- |
-| recovery.evidence.recorded | Một bằng chứng đã được tiếp nhận hoặc ghi nhận | evidence_ref, evidence_kind, nguồn bằng chứng |
-| recovery.evidence.evaluated | Phép đánh giá bằng chứng hoàn tất | decision, evaluator_kind, rule_version |
-| recovery.review.requested | Yêu cầu xét duyệt thủ công đã được lưu | case_ref, review_policy |
-| recovery.review.decided | Người có thẩm quyền đã ra quyết định | operator_ref, decision, reason_code, approver_ref nếu cần |
-| recovery.hold.started | Quy trình đi vào thời gian chờ bắt buộc | not_before, policy_version |
-| recovery.hold.released | Điều kiện thoát thời gian chờ được xác nhận | release_basis, actor, thời điểm |
+| recovery.evidence.recorded | A piece of evidence has been received or recorded | evidence_ref, evidence_kind, evidence source |
+| recovery.evidence.evaluated | Evidence evaluation completed | decision, evaluator_kind, rule_version |
+| recovery.review.requested | Manual review request has been saved | case_ref, review_policy |
+| recovery.review.decided | Authorized person made a decision | operator_ref, decision, reason_code, approver_ref if needed |
+| recovery.hold.started | Workflow entered a mandatory waiting period | not_before, policy_version |
+| recovery.hold.released | Exit condition from the waiting period was confirmed | release_basis, actor, timestamp |
 
-Bằng chứng được ghi nhận không đồng nghĩa bằng chứng là thật. Một nhân viên chấp thuận cũng không tự biến mức xác minh thành một mức bảo đảm cao hơn. Các khái niệm như assurance_level phải gắn với một mô hình đã định nghĩa, không tự gán theo tên sự kiện.
+Recorded evidence does not mean the evidence is genuine. Approval by an operator also does not automatically elevate verification to a higher assurance level. Concepts like `assurance_level` must be tied to a defined model, not self-assigned by event name.
 
-Nếu hỗ trợ quy trình ngoại lệ, có thể thêm recovery.exception.authorized. Sự kiện phải nêu mã chính sách ngoại lệ, phạm vi được phép và người phê duyệt; không dùng một trường free-text “admin override” để che đi việc bỏ qua kiểm soát.
+If exception workflows are supported, `recovery.exception.authorized` can be added. The event must state the exception policy code, permitted scope, and approver; do not use a free-text "admin override" field to obscure control bypasses.
 
-### Thay đổi tài khoản, session và kết thúc workflow
+### Account changes, sessions, and workflow completion
 
-| event_type | Thời điểm phát | Phạm vi khẳng định |
+| event_type | Emission point | Scope of assertion |
 | --- | --- | --- |
-| recovery.credential.changed | Thay đổi credential đã commit | Loại credential và loại thay đổi |
-| recovery.authenticator.enrolled | Yếu tố mới đã được gắn thành công | Authenticator mới đã tồn tại theo hợp đồng |
-| recovery.authenticator.revoked | Yếu tố cũ đã bị vô hiệu hóa thành công | Phạm vi yếu tố bị thu hồi |
-| recovery.session_revocation.requested | Lệnh thu hồi được lưu bền vững | Công việc thu hồi đã được yêu cầu |
-| recovery.session_revocation.completed | Thành phần có thẩm quyền xác nhận hoàn tất phạm vi thu hồi | Phạm vi, cơ chế và kết quả đã xác nhận |
-| recovery.notification.requested | Thông báo bảo mật được đưa vào hàng đợi bền vững | Thông báo đã được yêu cầu |
-| recovery.flow.completed | Workflow đạt định nghĩa hoàn tất theo chính sách | Các điều kiện bắt buộc đã đáp ứng |
-| recovery.flow.closed | Workflow đóng vì hết hạn, thu hồi, hủy hoặc lý do khác | closure_reason; không mặc định thành công |
-| recovery.operation.failed | Một thao tác cụ thể không thực hiện được | operation, dependency_kind, error_class |
+| recovery.credential.changed | Credential change committed | Credential type and change kind |
+| recovery.authenticator.enrolled | New factor has been bound successfully | New authenticator exists per contract |
+| recovery.authenticator.revoked | Old factor has been deactivated successfully | Scope of revoked factors |
+| recovery.session_revocation.requested | Revocation command durably persisted | Revocation job has been requested |
+| recovery.session_revocation.completed | Authoritative component confirmed completion of revocation scope | Confirmed scope, mechanism, and result |
+| recovery.notification.requested | Security notification placed in durable queue | Notification has been requested |
+| recovery.flow.completed | Workflow reached completion definition per policy | Required conditions have been met |
+| recovery.flow.closed | Workflow closed due to expiry, revocation, cancellation, or other reason | closure_reason; does not default to success |
+| recovery.operation.failed | A specific operation could not be executed | operation, dependency_kind, error_class |
 
-credential.changed cần change_kind như PASSWORD_REPLACED, không chứa mật khẩu, hash mật khẩu hay mã khôi phục mới. Với passkey, có thể ghi credential_ref nội bộ và thao tác đã hoàn tất, không ghi dữ liệu xác thực dư thừa.
+`credential.changed` needs a `change_kind` such as `PASSWORD_REPLACED`, without containing the new password, password hash, or recovery codes. For passkeys, an internal `credential_ref` and the completed operation can be recorded without logging excess authentication data.
 
-session_revocation.completed phải nêu scope và cơ chế. Ví dụ, tăng security_epoch làm session không còn được chấp nhận tại những điểm thực thi đã kiểm tra epoch là một cơ chế khác với việc xóa tất cả session vật lý. Chỉ ghi những gì hệ thống thực sự bảo đảm.
+`session_revocation.completed` must state the scope and mechanism. For example, incrementing `security_epoch` so sessions are no longer accepted at enforcement points that check the epoch is a different mechanism from deleting all physical sessions. Only record what the system actually guarantees.
 
-flow.completed không phải một tên thay thế cho “mật khẩu vừa đổi”. Nếu chính sách bắt buộc thêm bước thu hồi session hoặc hoàn tất gắn authenticator mới, cần giữ workflow chưa hoàn tất cho đến khi điều kiện đó được đáp ứng. Thông báo không bắt buộc có thể tiếp tục được xử lý sau, nhưng sự khác biệt này phải được ghi rõ trong định nghĩa workflow.
+`flow.completed` is not an alias for "password just changed". If policy additionally requires session revocation or completing new authenticator enrollment, keep the workflow incomplete until those conditions are met. Optional notifications may continue processing afterward, but this distinction must be explicitly documented in the workflow definition.
 
-## 5. Envelope chung để liên kết các sự kiện
+## 5. Common envelope for correlating events
 
-Mỗi loại sự kiện dùng một envelope ổn định. Các trường chi tiết chỉ được xuất hiện khi loại sự kiện cho phép.
+Each event type uses a stable envelope. Detailed fields may only appear when permitted by the event type.
 
-| Trường minh họa | Vai trò và quy tắc |
+| Illustrative field | Role and rules |
 | --- | --- |
-| event_id | Định danh của sự thật được phát; giữ nguyên khi gửi lại cùng event |
-| event_type | Tên có trong registry |
-| schema_version | Phiên bản cấu trúc payload |
-| taxonomy_version | Phiên bản hợp đồng ý nghĩa của các loại sự kiện |
-| occurred_at | Thời điểm nguồn có thẩm quyền xác định sự kiện xảy ra |
-| recorded_at | Thời điểm sự kiện được ghi bền vững tại nguồn |
-| ingested_at | Thời điểm hệ thống thu thập tiếp nhận; do phía thu thập bổ sung |
-| producer | Dịch vụ, phiên bản và môi trường phát |
-| tenant_ref | Phạm vi tenant do máy chủ xác định, nếu áp dụng |
-| attempt_id | Liên kết một lần tương tác hoặc thử thực hiện |
-| recovery_id | Liên kết toàn workflow nếu đã có workflow |
-| causation_id | Sự kiện hoặc thao tác gây ra sự kiện hiện tại nếu xác định được |
-| actor | Loại chủ thể, tham chiếu và ngữ cảnh xác thực |
-| subject_ref | Tài khoản chịu tác động đã được hệ thống xác định, có thể vắng |
-| resource | Loại đối tượng cùng tham chiếu nội bộ |
-| purpose | Mục tiêu recovery đã được ràng buộc hoặc giá trị yêu cầu chưa được xác nhận |
-| outcome | Kết quả của chính thao tác được mô tả |
-| reason_code | Lý do có trong danh mục được phép của event_type |
-| policy_version | Chính sách được dùng cho quyết định liên quan |
-| record_version | Phiên bản đối tượng khi sự kiện gắn với một thay đổi trạng thái |
-| details | Các trường đã được cho phép riêng cho event_type |
+| event_id | Identifier of the emitted fact; remains unchanged when resending the same event |
+| event_type | Name registered in the registry |
+| schema_version | Payload structure version |
+| taxonomy_version | Semantic contract version of the event types |
+| occurred_at | Timestamp determined by the authoritative source when the event occurred |
+| recorded_at | Timestamp when the event was durably recorded at the source |
+| ingested_at | Timestamp when received by the collection system; added by the ingestion side |
+| producer | Emitting service, version, and environment |
+| tenant_ref | Server-determined tenant scope, if applicable |
+| attempt_id | Links a single interaction or execution attempt |
+| recovery_id | Links the entire workflow once a workflow exists |
+| causation_id | Event or operation that caused the current event, if identifiable |
+| actor | Subject type, reference, and authentication context |
+| subject_ref | System-identified affected account, may be absent |
+| resource | Object kind along with internal reference |
+| purpose | Bound recovery goal or unverified requested value |
+| outcome | Result of the specific operation described |
+| reason_code | Reason within the allowed catalog for the `event_type` |
+| policy_version | Policy used for the related decision |
+| record_version | Object version when the event is tied to a state change |
+| details | Fields specifically permitted for the `event_type` |
 
-Không bắt buộc mọi trường cho mọi event. Với request.received, purpose do người gọi yêu cầu cần được đặt dưới requested_purpose hoặc đánh dấu nguồn rõ ràng. Sau khi workflow được mở, purpose chuẩn lấy từ dữ liệu máy chủ; không ghi đè bằng giá trị mới trong request.
+Not every field is required for every event. For `request.received`, the `purpose` requested by the caller should be placed under `requested_purpose` or explicitly source-tagged. Once the workflow is opened, the canonical `purpose` comes from server data; do not overwrite it with a new value from a subsequent request.
 
-trace_id phục vụ theo dõi kỹ thuật có thể được bổ sung, nhưng không thay recovery_id hoặc event_id. Giá trị trace do bên ngoài gửi vào phải được kiểm tra; nó không chứng minh các hành động thuộc cùng một chủ thể tin cậy.
+`trace_id` for technical tracing can be added, but does not replace `recovery_id` or `event_id`. Externally supplied trace values must be validated; they do not prove actions belong to the same trusted subject.
 
-occurred_at và recorded_at có thể khác nhau. Đồng hồ giữa các dịch vụ cũng có thể lệch, nên không chỉ sắp theo timestamp để suy ra thứ tự nhân quả. record_version hỗ trợ liên kết thay đổi trên một đối tượng; nhiều sự kiện cùng transaction có thể dùng cùng version và vẫn có event_id riêng.
+`occurred_at` and `recorded_at` may differ. Clocks between services can also drift, so do not sort solely by timestamp to infer causal order. `record_version` helps correlate changes on an object; multiple events in the same transaction can share the same version while still having distinct `event_id`s.
 
-Nếu cần thứ tự tuyệt đối trong một workflow, phải định nghĩa sequence do một thành phần có thẩm quyền cấp hoặc một cơ chế tương đương. Không tự biến thứ tự nhận ở collector thành thứ tự nghiệp vụ.
+If strict ordering within a workflow is required, a sequence issued by an authoritative component or an equivalent mechanism must be defined. Do not treat ingestion order at the collector as business order.
 
-### Actor và subject là hai khái niệm khác nhau
+### Actor and subject are two distinct concepts
 
-Một người chưa đăng nhập có thể yêu cầu recovery cho một định danh đã nhập. Actor lúc đó là ANONYMOUS; tài khoản được nhập chỉ là mục tiêu khai báo, không phải danh tính đã xác thực của actor.
+An unauthenticated person may request recovery for an entered identifier. The actor at that moment is `ANONYMOUS`; the entered account is only a claimed target, not the actor's authenticated identity.
 
-Khi token hợp lệ cho phép thực hiện một hành động hẹp, có thể dùng RECOVERY_PRINCIPAL với authentication_context = RECOVERY_RESTRICTED. Điều đó không có nghĩa chủ thể đã có một session đăng nhập đầy đủ.
+When a valid token permits a narrow action, `RECOVERY_PRINCIPAL` with `authentication_context = RECOVERY_RESTRICTED` can be used. That does not mean the principal has a full sign-in session.
 
-Trong luồng hỗ trợ thủ công, cần phân biệt người khởi tạo, người phê duyệt và dịch vụ thực thi nếu cả ba đều có vai trò. Không ghi tất cả thành actor = SYSTEM rồi mất dấu trách nhiệm của người vận hành.
+In a manual support flow, distinguish the initiator, the approver, and the executing service if all three play a role. Do not record everything as `actor = SYSTEM` and lose operator accountability.
 
-## 6. Ví dụ một sự kiện từ chối token
+## 6. Example of a token rejection event
 
-Dữ liệu sau là minh họa. Các tham chiếu được tạo riêng để liên kết audit, không phải token, session cookie hoặc thông tin định danh thật.
+The following data is illustrative. References are generated specifically for audit correlation, not real tokens, session cookies, or real identifying information.
 
 ~~~json
 {
@@ -248,11 +248,11 @@ Dữ liệu sau là minh họa. Các tham chiếu được tạo riêng để li
 }
 ~~~
 
-TOKEN_ALREADY_USED chỉ được ghi khi máy chủ thực sự xác định được token tương ứng đã dùng. Nếu đầu vào không ánh xạ được tới một tài nguyên đáng tin cậy, không bịa recovery_id, subject_ref hoặc token_ref.
+`TOKEN_ALREADY_USED` may only be recorded when the server actually identifies the corresponding used token. If the input cannot be mapped to a trusted resource, do not fabricate `recovery_id`, `subject_ref`, or `token_ref`.
 
-Không dùng trực tiếp token chưa xác thực để trích một account ID rồi coi đó là tài khoản đã xác định. Trường nào do phía khách khai báo và cần được ghi lại phải có nhãn nguồn riêng, giới hạn độ dài và quyền truy cập phù hợp.
+Do not extract an account ID directly from an unverified token and treat it as an identified account. Any client-claimed field that needs to be recorded must have a separate source label, length limit, and appropriate access control.
 
-Một tập reason_code minh họa:
+An illustrative set of `reason_code` values:
 
 ~~~text
 TOKEN_INVALID
@@ -267,13 +267,13 @@ POLICY_STEP_UP_REQUIRED
 DEPENDENCY_UNAVAILABLE
 ~~~
 
-Không phải mọi mã được phép trên mọi loại sự kiện. DEPENDENCY_UNAVAILABLE hợp với operation.failed; TOKEN_ALREADY_USED hợp với token.rejected. Registry phải ràng buộc tổ hợp thay vì chấp nhận một “túi enum” dùng chung không kiểm soát.
+Not every code is allowed on every event type. `DEPENDENCY_UNAVAILABLE` fits `operation.failed`; `TOKEN_ALREADY_USED` fits `token.rejected`. The registry must constrain combinations rather than accepting an uncontrolled shared "enum bag".
 
-Lý do nội bộ có thể chi tiết hơn thông báo trả về người dùng. OWASP khuyến nghị phản hồi nhất quán cho tài khoản tồn tại và không tồn tại khi yêu cầu đặt lại mật khẩu. Audit được giới hạn truy cập có thể phục vụ điều tra, nhưng API công khai, receipt hoặc dashboard của người yêu cầu không được làm lộ các khác biệt đó. [Nguồn: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
+Internal reasons may be more detailed than the message returned to the user. OWASP recommends a consistent response for existing and non-existing accounts during a password reset request. Access-restricted audit logs can support investigations, but public APIs, receipts, or requester dashboards must not leak those differences. [Source: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
 
-## 7. Chuỗi sự kiện minh họa
+## 7. Illustrative event sequences
 
-### Đặt lại mật khẩu bằng liên kết dùng một lần
+### Password reset via one-time link
 
 ~~~text
 attempt-1:
@@ -287,11 +287,11 @@ attempt-1:
 delivery-job-1:
   recovery.delivery.accepted                SUCCEEDED
 
-attempt-2, cùng recovery_id:
+attempt-2, same recovery_id:
   recovery.challenge.verified               SUCCEEDED
   recovery.policy.evaluated                 SUCCEEDED / ALLOW
 
-transaction thay đổi tài khoản:
+account-changing transaction:
   recovery.token.consumed                   SUCCEEDED
   recovery.credential.changed               SUCCEEDED
   recovery.session_revocation.requested     SUCCEEDED
@@ -304,29 +304,29 @@ workflow:
   recovery.notification.requested           SUCCEEDED
 ~~~
 
-Đây là một thiết kế mà chính sách yêu cầu xác nhận kiểm soát session trước khi đóng workflow. Hệ thống khác có thể cam kết vô hiệu hóa bằng epoch ngay trong transaction thay credential và ghi nhận cơ chế đó trực tiếp.
+This is a design where policy requires confirmation of session control before closing the workflow. Another system might commit epoch invalidation directly inside the credential-changing transaction and record that mechanism directly.
 
-token.consumed và credential.changed trong ví dụ phát sinh từ cùng giao dịch. Collector có thể nhận chúng không theo thứ tự hiển thị, nên không diễn giải chúng như hai transaction độc lập.
+`token.consumed` and `credential.changed` in the example originate from the same transaction. The collector may receive them out of display order, so do not interpret them as two independent transactions.
 
-challenge.verified trước transaction không cấp phép bỏ qua việc kiểm tra lại quyền dùng một lần tại transaction hoàn tất. Nếu quyền bị thu hồi hoặc thay đổi epoch trong khoảng giữa, hành động thay credential phải bị từ chối và có sự kiện đúng với kết quả thực tế.
+`challenge.verified` prior to the transaction does not authorize skipping re-validation of the one-time grant in the completion transaction. If the grant is revoked or the epoch changes in between, the credential change must be rejected and emit an event matching the actual outcome.
 
-Một lần dùng lại token sau đó tạo token.rejected / TOKEN_ALREADY_USED. Nó không tạo thêm credential.changed hoặc flow.completed.
+A subsequent attempt to reuse the token produces `token.rejected / TOKEN_ALREADY_USED`. It does not emit another `credential.changed` or `flow.completed`.
 
-### Khôi phục MFA có xét duyệt thủ công
+### MFA recovery with manual review
 
-Một luồng khác có thể đi qua evidence.recorded, evidence.evaluated, review.requested, review.decided, hold.started và hold.released trước khi cho phép đăng ký yếu tố mới.
+Another flow may pass through `evidence.recorded`, `evidence.evaluated`, `review.requested`, `review.decided`, `hold.started`, and `hold.released` before allowing enrollment of a new factor.
 
-Việc nhân viên phê duyệt là một sự kiện riêng. Đăng ký authenticator mới và thu hồi authenticator cũ cũng là hai sự kiện riêng, chỉ được phát khi từng thao tác hoàn tất.
+Operator approval is a separate event. Enrolling the new authenticator and revoking the old authenticator are also two separate events, emitted only when each respective operation completes.
 
-Nếu nhà cung cấp authenticator trả timeout và chưa biết việc đăng ký có thành công hay không, ghi operation.failed với kết quả chưa xác định của thao tác. Cần đối soát theo operation_ref trước khi thực hiện lại; không suy ra “chưa đăng ký” chỉ từ timeout và không phát enrolled theo dự đoán.
+If the authenticator provider returns a timeout and it is unknown whether enrollment succeeded, record `operation.failed` with an undetermined operation outcome. Reconcile using `operation_ref` before retrying; do not infer "not enrolled" solely from the timeout and do not speculatively emit `enrolled`.
 
-Với passkey, cũng cần phân biệt bắt đầu quy trình đăng ký, xác minh kết quả đăng ký và credential mới được lưu thành công. Taxonomy recovery không thay thế bộ xác minh giao thức passkey.
+For passkeys, it is also necessary to distinguish starting the registration ceremony, verifying the registration result, and successfully persisting the new credential. The recovery taxonomy does not replace passkey protocol verification.
 
-## 8. Khi nào được phát sự kiện thành công?
+## 8. When may a success event be emitted?
 
-Tên sự kiện là một lời khẳng định. Điểm phát cần khớp với ranh giới commit hoặc xác nhận của thành phần có thẩm quyền.
+An event name is an assertion. The emission point must align with the commit boundary or confirmation from the authoritative component.
 
-Mã giả cho thao tác thay mật khẩu có thể là:
+Pseudocode for a password replacement operation might look like:
 
 ~~~text
 begin transaction
@@ -344,50 +344,50 @@ commit
 relay committed outbox records to audit collection
 ~~~
 
-Chỉ gọi logger trước commit có thể tạo sự kiện thành công cho một transaction cuối cùng bị rollback. Chỉ gửi event sau commit qua một lệnh mạng không bền vững có thể làm mất dấu vết nếu tiến trình chết ở giữa.
+Simply calling a logger before commit can produce a success event for a transaction that ultimately rolls back. Simply sending an event after commit over an unreliable network call can lose the trail if the process crashes in between.
 
-Outbox trong ví dụ giữ thay đổi nghiệp vụ và ý định phát event trong cùng transaction. Relay có thể giao nhiều lần, nên consumer cần loại trùng theo event_id. Gửi lại cùng event không được sinh event_id mới hoặc thay occurred_at.
+The outbox in the example keeps the business change and the event emission intent in the same transaction. The relay may deliver multiple times, so consumers must deduplicate by `event_id`. Resending the same event must not generate a new `event_id` or change `occurred_at`.
 
-Một lần thử nghiệp vụ mới là một sự kiện mới, có attempt_id và event_id phù hợp. Không loại bỏ nó chỉ vì recovery_id giống lần trước. Ngược lại, một HTTP retry trả lại kết quả của cùng thao tác idempotent không được bị đếm như một lần thay credential mới.
+A new business attempt is a new event with an appropriate `attempt_id` and `event_id`. Do not drop it just because `recovery_id` matches the previous attempt. Conversely, an HTTP retry returning the result of the same idempotent operation must not be counted as a new credential change.
 
-Audit event không tự trở thành nguồn cấp quyền. Handler phải quyết định từ trạng thái nghiệp vụ có thẩm quyền; không cho phép recovery chỉ vì đọc thấy một event challenge.verified trong kho log.
+Audit events do not themselves become a source of authorization. Handlers must decide based on authoritative business state; do not permit recovery merely because a `challenge.verified` event was read from the log store.
 
-Nếu kho audit trung tâm tạm ngừng hoạt động, chính sách cần xác định cơ chế đệm bền vững và giới hạn tồn đọng. Với hành động nhạy cảm, có thể yêu cầu không commit nếu không ghi được audit outbox cục bộ; không cần gắn giao dịch nghiệp vụ trực tiếp với độ sẵn sàng của một collector từ xa. Không đổi FAILED thành SUCCEEDED để che lỗi audit.
+If the central audit store is temporarily unavailable, policy must define a durable buffering mechanism and backlog limits. For sensitive actions, it may require failing the commit if the local audit outbox cannot be written; there is no need to couple the business transaction directly to the availability of a remote collector. Do not change `FAILED` to `SUCCEEDED` to hide audit errors.
 
-## 9. Dữ liệu nào không được đưa vào taxonomy payload?
+## 9. Which data must not enter the taxonomy payload?
 
-Một taxonomy tốt phải chỉ rõ dữ liệu được phép, thay vì chỉ cung cấp một trường details tùy ý.
+A good taxonomy must specify permitted data, rather than merely providing an arbitrary `details` field.
 
-Trong thiết kế của bài, payload audit thông thường loại các nhóm sau:
+In this article's design, normal audit payloads exclude the following categories:
 
-| Nhóm dữ liệu | Cách thay thế phục vụ liên kết |
+| Data category | Replacement for correlation |
 | --- | --- |
-| Raw recovery token, OTP, mã dự phòng | token_ref hoặc challenge_id độc lập |
-| Reset URL có bearer token, request body chứa bí mật | Tên endpoint hoặc loại thao tác đã chuẩn hóa |
-| Mật khẩu, hash mật khẩu, seed MFA, private key | credential_kind và change_kind |
-| Session cookie, access token, refresh token | Tham chiếu audit riêng nếu cần |
-| Toàn bộ hồ sơ định danh hoặc ảnh giấy tờ | evidence_ref trong kho riêng có kiểm soát |
-| Email hoặc số điện thoại đầy đủ | channel_kind và tham chiếu tối thiểu cần thiết |
-| Free-text từ người dùng hoặc nhà cung cấp | reason_code chuẩn hóa và error_ref tới kênh chẩn đoán được bảo vệ |
+| Raw recovery token, OTP, backup code | Independent `token_ref` or `challenge_id` |
+| Reset URL containing bearer token, request body containing secrets | Normalized endpoint name or operation type |
+| Password, password hash, MFA seed, private key | `credential_kind` and `change_kind` |
+| Session cookie, access token, refresh token | Separate audit reference if needed |
+| Full identity dossier or document images | `evidence_ref` in a separate access-controlled store |
+| Full email or phone number | `channel_kind` and minimum necessary reference |
+| Free-text from users or providers | Standardized `reason_code` and `error_ref` to a protected diagnostic channel |
 
-OWASP nêu các nhóm như token truy cập, mật khẩu, khóa và dữ liệu cá nhân nhạy cảm là thông tin thường cần loại bỏ hoặc xử lý trước khi ghi log. Những giới hạn cụ thể trong bảng là quy tắc đề xuất cho recovery audit của bài. [Nguồn: OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+OWASP identifies items such as access tokens, passwords, keys, and sensitive personal data as information that generally should be excluded or sanitized before logging. The specific restrictions in the table are proposed rules for the recovery audit in this article. [Source: OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
-Không thay raw OTP bằng hash OTP để coi là hết nhạy cảm: không gian mã nhỏ có thể cho phép dò ngoại tuyến. Cũng không dùng digest đang phục vụ xác minh token làm định danh audit mặc định; token_ref riêng tránh chia sẻ thêm vật liệu liên quan tới verifier.
+Do not replace a raw OTP with an OTP hash and assume it is no longer sensitive: a small code space can allow offline guessing. Also do not use the digest used for token verification as the default audit identifier; a separate `token_ref` avoids exposing additional verifier-related material.
 
-Nếu cần nối các yêu cầu cùng một định danh chưa có account, có thể dùng cơ chế giả danh hóa có khóa, ràng buộc theo tenant và phạm vi mục đích. Cần quản lý thời hạn liên kết và xoay khóa; đây không phải dữ liệu vô danh tuyệt đối. Hash không khóa của email dễ bị dò theo danh sách.
+If requests sharing an identifier need to be linked before an account exists, a keyed pseudonymization mechanism bound to the tenant and purpose scope can be used. Retention of linkage and key rotation must be managed; this is not absolute anonymization. Unkeyed hashes of email addresses are easily guessed against lists.
 
-IP, thông tin thiết bị và tham chiếu tài khoản vẫn có thể là dữ liệu nhạy cảm hoặc có khả năng liên kết. Chỉ thu thập mức cần thiết cho mục đích điều tra đã xác định, giới hạn quyền đọc và thời hạn lưu.
+IP addresses, device details, and account references can still be sensitive or linkable data. Collect only what is necessary for the defined investigative purpose, and restrict read access and retention duration.
 
-Tất cả trường từ nguồn không tin cậy cần giới hạn độ dài, kiểm tra enum và mã hóa theo định dạng cấu trúc. Tránh nối chuỗi để tạo log khiến ký tự xuống dòng hoặc dấu phân cách biến đầu vào thành một bản ghi audit giả.
+All fields from untrusted sources require length limits, enum validation, and structured encoding. Avoid string concatenation for logs where newlines or delimiters could turn input into a forged audit record.
 
-## 10. Registry là hợp đồng của từng loại sự kiện
+## 10. The registry is the contract for each event type
 
-Một registry minh họa có thể mô tả:
+An illustrative registry entry might describe:
 
 ~~~yaml
 eventType: recovery.token.rejected
 taxonomyVersion: 1
-description: Token bị từ chối sau khi kiểm tra điều kiện áp dụng.
+description: Token rejected after checking applicability conditions.
 allowedOutcomes:
   - DENIED
 requiredFields:
@@ -421,43 +421,43 @@ allowedDetailFields:
 dataClassification: SECURITY_RESTRICTED
 ~~~
 
-Trong registry đầy đủ, actor, producer và các object lồng nhau cũng có schema và quy tắc trường riêng. Không chỉ kiểm tra vài trường cấp cao rồi cho phép details chứa bất kỳ dữ liệu nào.
+In a complete registry, `actor`, `producer`, and nested objects also have their own schemas and field rules. Do not merely validate a few top-level fields and allow `details` to hold arbitrary data.
 
-Mỗi loại event cần có chủ sở hữu về ngữ nghĩa và điểm phát. Credential service có thẩm quyền khẳng định credential đã thay đổi; dịch vụ gửi email không có thẩm quyền khẳng định identity proofing đã hoàn tất.
+Each event type needs an owner for its semantics and emission point. The credential service is authoritative for asserting a credential changed; the email delivery service has no authority to assert identity proofing completed.
 
-Nếu cùng một sự thật được cả API và worker quan sát, cần chọn nơi phát bản ghi chuẩn. Thành phần còn lại có thể phát một sự kiện khác với vai trò rõ ràng hoặc chỉ log kỹ thuật; không tạo hai bản ghi đều mang nghĩa “credential đã thay đổi một lần”.
+If the same fact is observed by both the API and a worker, choose the canonical emission point for the primary record. The other component can emit a different event with a clear role or only a technical log; do not create two records both meaning "credential changed once".
 
-Một đầu vào hoặc event không đúng schema cần được xử lý theo chính sách lỗi. Không chuyển cả payload nhạy cảm vào dead-letter log để tiện sửa lỗi. Có thể giữ metadata tối thiểu và error_ref trong kênh được kiểm soát.
+An input or event that fails schema validation must be handled per error policy. Do not dump the entire sensitive payload into a dead-letter log for debugging convenience. Minimal metadata and an `error_ref` can be kept in a controlled channel.
 
-## 11. Version và mở rộng taxonomy
+## 11. Versioning and extending the taxonomy
 
-Tên sự kiện cần giữ ý nghĩa ổn định theo thời gian.
+Event names need to keep stable meanings over time.
 
-Thêm một trường tùy chọn có thể tương thích với consumer cũ nếu hợp đồng cho phép bỏ qua trường chưa biết. Thay “delivery.accepted” từ nghĩa “provider nhận thông điệp” sang “người nhận đọc thông điệp” là thay đổi ngữ nghĩa và cần một loại event mới hoặc phiên bản hợp đồng mới được quản lý rõ ràng.
+Adding an optional field can be compatible with older consumers if the contract allows ignoring unknown fields. Changing `delivery.accepted` from meaning "provider accepted message" to "recipient read message" is a semantic change and requires a new event type or an explicitly managed new contract version.
 
-Consumer gặp event_type hoặc taxonomy_version chưa hỗ trợ không được tự ánh xạ sang một sự kiện thành công quen thuộc. Có thể giữ bản ghi chưa diễn giải và báo lỗi tương thích mà không làm lộ payload.
+A consumer encountering an unsupported `event_type` or `taxonomy_version` must not automatically map it to a familiar success event. It can retain the uninterpreted record and report a compatibility error without leaking the payload.
 
-reason_code cũng cần được quản lý. Không dùng chuỗi exception message làm mã lý do vì nó không ổn định, dễ tăng số giá trị và có thể chứa dữ liệu nhạy cảm.
+`reason_code` must also be managed. Do not use exception message strings as reason codes because they are unstable, easily proliferate in cardinality, and may contain sensitive data.
 
-Việc thêm loại recovery mới thường mở rộng purpose và chi tiết được phép. Chỉ tạo event_type mới khi có một sự thật nghiệp vụ khác, chẳng hạn phê duyệt ngoại lệ hoặc xác nhận thu hồi một loại yếu tố có ngữ nghĩa riêng. Không tạo bốn bản sao của mọi event chỉ vì có bốn kênh vào.
+Adding a new recovery type typically extends `purpose` and permitted details. Only create a new `event_type` when there is a distinct business fact, such as authorizing an exception or confirming revocation of a factor kind with distinct semantics. Do not create four copies of every event just because there are four entry channels.
 
-## 12. Dùng taxonomy để điều tra và phát hiện lạm dụng
+## 12. Using the taxonomy for investigation and abuse detection
 
-Một số truy vấn khái niệm:
+Some conceptual queries:
 
-| Mục tiêu | Dữ kiện cần nối | Điều cần tránh |
+| Objective | Facts to correlate | What to avoid |
 | --- | --- | --- |
-| Phát hiện dùng lại quyền | token.rejected với TOKEN_ALREADY_USED theo token_ref | Đếm relay gửi trùng thành nhiều lần thử |
-| Phát hiện dò token | Nhiều attempt_id bị token.rejected trong một cửa sổ | Gắn mọi lỗi hạ tầng thành token sai |
-| Phát hiện lạm dụng help desk | review.decided hoặc exception.authorized theo operator_ref | Coi service executor là người phê duyệt |
-| Tìm session còn hiệu lực sau recovery | credential.changed, yêu cầu thu hồi và xác nhận phạm vi | Coi requested là completed |
-| Điều tra gián đoạn | operation.failed theo dependency_kind và phiên bản dịch vụ | Kết luận đó là chiếm đoạt tài khoản |
-| Theo dõi workflow bỏ dở | request.opened nhưng thiếu sự kiện kết thúc sau thời hạn hợp lý | Coi thiếu log là bằng chứng chắc chắn chưa hoàn tất |
+| Detect grant reuse | `token.rejected` with `TOKEN_ALREADY_USED` by `token_ref` | Counting relay redeliveries as multiple attempts |
+| Detect token guessing | Multiple `attempt_id`s receiving `token.rejected` within a window | Labeling all infrastructure errors as invalid tokens |
+| Detect help desk abuse | `review.decided` or `exception.authorized` by `operator_ref` | Treating the service executor as the approver |
+| Find sessions still valid after recovery | `credential.changed`, revocation request, and scope confirmation | Treating `requested` as `completed` |
+| Investigate outages | `operation.failed` by `dependency_kind` and service version | Concluding it is an account takeover |
+| Track abandoned workflows | `request.opened` missing completion events after a reasonable period | Treating missing logs as definitive proof of non-completion |
 
-Tín hiệu phát hiện nên có rule_id, rule_version, khoảng thời gian, số lượng và confidence. Tên như “nghi vấn dùng lại token” phản ánh mức độ chắc chắn tốt hơn việc gán trực tiếp “account_takeover_confirmed” từ một lần từ chối.
+Detection signals should carry `rule_id`, `rule_version`, time window, count, and `confidence`. A name like "suspected token reuse" reflects certainty better than directly assigning `account_takeover_confirmed` from a single rejection.
 
-Sự vắng mặt của event có thể do chậm thu thập, sai version hoặc mất dữ liệu. Điều tra cần đối chiếu trạng thái nghiệp vụ và tình trạng pipeline trước khi kết luận.
+The absence of an event may be due to collection delay, version mismatch, or data loss. Investigations need to cross-check business state and pipeline health before drawing conclusions.
 
-Không lấy mẫu tùy ý các sự kiện thay credential, tiêu thụ quyền, phê duyệt thủ công hoặc thu hồi quan trọng. Với đầu vào lạm dụng có khối lượng lớn, có thể thiết kế tổng hợp riêng để bảo vệ tài nguyên, nhưng phải ghi rõ cửa sổ, số lượng, phạm vi và việc chi tiết đã được lược bớt. Một bản tổng hợp không được giả dạng một lần thử đơn lẻ.
+Do not arbitrarily sample credential changes, grant consumptions, manual approvals, or critical revocations. For high-volume abusive inputs, dedicated aggregation can be designed to protect resources, provided it explicitly records the window, count, scope, and that details were omitted. An aggregated record must not masquerade as a single attempt.
 
-Taxonomy có ích khi tên sự kiện giúp người đọc biết **điều gì đã xảy ra**, envelope cho biết **ai và đối tượng nào liên quan**, còn outcome và reason_code giải thích **kết quả trong đúng phạm vi thao tác**. Những khẳng định về quyền khôi phục, trạng thái credential và session phải luôn bám vào dữ kiện đã được thành phần có thẩm quyền xác nhận.
+A taxonomy is useful when the event name tells the reader **what happened**, the envelope tells **who and which object were involved**, and `outcome` plus `reason_code` explain **the result within the exact scope of the operation**. Assertions about recovery grants, credential state, and sessions must always rest on facts confirmed by an authoritative component.

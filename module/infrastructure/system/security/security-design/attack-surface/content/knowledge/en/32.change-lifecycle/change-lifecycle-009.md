@@ -1,567 +1,567 @@
-# Retire domain: thu hồi domain an toàn trong vòng đời bề mặt tấn công
+# Retire domain: safely retiring domains in the attack surface lifecycle
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích domain retirement và phân biệt việc ngừng sử dụng domain với để domain hết hạn hoặc mất quyền kiểm soát.
-- Kiểm kê domain gốc, subdomain, DNS zone, chứng thư, dịch vụ, danh tính và tích hợp phụ thuộc.
-- Nhận diện rủi ro domain takeover, dangling DNS, subdomain takeover, giả mạo email và chiếm quyền luồng xác thực.
-- Lập kế hoạch ngừng dịch vụ, chuyển hướng, thu hồi bản ghi DNS và xử lý các phụ thuộc bên ngoài.
-- Thực hiện quy trình phê duyệt, triển khai, kiểm chứng, rollback và lưu bằng chứng.
-- Theo dõi domain sau khi retire để phát hiện tham chiếu còn sót, cấu hình tái xuất hiện hoặc nguy cơ bị bên khác đăng ký.
+- Explain domain retirement and distinguish stopping use of a domain from letting a domain expire or losing control.
+- Inventory root domains, subdomains, DNS zones, certificates, services, identities, and dependent integrations.
+- Identify risks of domain takeover, dangling DNS, subdomain takeover, email spoofing, and authentication-flow hijacking.
+- Plan service shutdown, redirects, DNS record removal, and handling of external dependencies.
+- Execute approval, implementation, verification, rollback, and evidence retention workflows.
+- Monitor a domain after retirement to detect leftover references, reappearing configurations, or third-party registration risks.
 
-## 2. Retire domain là gì?
+## 2. What is retiring a domain?
 
-**Retire domain (thu hồi domain khỏi sử dụng)** là quá trình có kiểm soát nhằm kết thúc việc sử dụng một tên miền trong hoạt động của tổ chức, đồng thời xử lý các dịch vụ, bản ghi DNS, chứng thư, danh tính, tích hợp và tham chiếu phụ thuộc vào tên miền đó.
+**Retire domain (removing a domain from active use)** is the controlled process of ending the use of a domain name in the organization's operations while handling all services, DNS records, certificates, identities, integrations, and references that depend on that domain.
 
-Domain có thể là tên miền gốc đã đăng ký, một subdomain được ủy quyền hoặc một tên miền chuyên dụng cho ứng dụng, email, API, chiến dịch hay môi trường. Việc ngừng một website không đồng nghĩa domain đã được retire: domain vẫn có thể được dùng cho email, đăng nhập SSO, API callback, xác minh quyền sở hữu, liên kết tài liệu hoặc dịch vụ của nhà cung cấp.
+A domain may be a registered root domain, a delegated subdomain, or a domain dedicated to an application, email, API, campaign, or environment. Shutting down a website does not mean the domain is retired: the domain may still be used for email, SSO login, API callbacks, ownership verification, documentation links, or vendor services.
 
-Retirement không chỉ là xóa bản ghi DNS. Một domain có thể tiếp tục được tham chiếu trong cấu hình của ứng dụng, hệ thống identity, CDN, cloud, certificate authority, SaaS, mobile app và hệ thống đối tác. Nếu xóa DNS hoặc bỏ đăng ký trước khi xử lý các phụ thuộc, tổ chức có thể gây gián đoạn hoặc tạo cơ hội cho người khác chiếm quyền domain.
+Retirement is not just deleting DNS records. A domain may continue to be referenced in application configs, identity systems, CDNs, cloud platforms, certificate authorities, SaaS apps, mobile apps, and partner systems. Deleting DNS or dropping registration before handling dependencies can cause outages or enable others to hijack the domain.
 
-Một quy trình retire an toàn phải trả lời:
+A safe retirement process must answer:
 
-- Domain và các subdomain nào thuộc phạm vi?
-- Ai sở hữu domain, tài khoản registrar và DNS?
-- Dịch vụ, người dùng, đối tác và dữ liệu nào còn phụ thuộc?
-- Có cần chuyển hướng, duy trì đăng ký hoặc giữ domain phòng vệ không?
-- Chứng thư, email, SSO, API, cookie và callback nào cần cập nhật?
-- Bản ghi hoặc dịch vụ nào có thể bị dangling và bị chiếm quyền?
-- Điều kiện nào cho phép ngừng phân giải, chuyển registrar hoặc kết thúc đăng ký?
-- Bằng chứng nào chứng minh domain đã được retire an toàn?
+- Which domains and subdomains are in scope?
+- Who owns the domain, registrar account, and DNS?
+- Which services, users, partners, and data still depend on it?
+- Should redirects, registration retention, or defensive domain holding be maintained?
+- Which certificates, email configs, SSO, APIs, cookies, and callbacks need updating?
+- Which records or services could become dangling and hijacked?
+- What conditions permit stopping resolution, transferring registrar, or ending registration?
+- What evidence proves the domain was safely retired?
 
-### 2.1. Phân biệt các trạng thái domain
+### 2.1. Distinguishing domain states
 
-| Trạng thái | Ý nghĩa | Rủi ro hoặc yêu cầu |
+| State | Meaning | Risks or requirements |
 |---|---|---|
-| Active | Đang được sử dụng cho dịch vụ hoặc nghiệp vụ | Duy trì quyền kiểm soát, DNS, chứng thư và owner |
-| Planned retirement | Đã có quyết định retire nhưng dịch vụ còn hoạt động | Lập inventory, kế hoạch phụ thuộc, ngày chuyển đổi và rollback |
-| Decommissioning | Đang chuyển dịch vụ và gỡ tham chiếu | Kiểm soát thay đổi, xác minh từng phụ thuộc |
-| Retired but retained | Không còn phục vụ nghiệp vụ nhưng tổ chức vẫn giữ đăng ký | Bảo vệ registrar, DNS và thông tin liên hệ; có thể redirect hoặc giữ vùng trống có kiểm soát |
-| Released / expired | Tổ chức không còn giữ quyền đăng ký | Có nguy cơ bên khác đăng ký và sử dụng lại domain |
-| Transferred | Quyền quản lý domain được chuyển cho chủ thể khác | Cần xác minh người nhận, phạm vi và thời điểm bàn giao |
+| Active | Currently used for services or business operations | Maintain control, DNS, certificates, and owner |
+| Planned retirement | Retirement decided, but services still operate | Build inventory, dependency plan, cutover date, and rollback |
+| Decommissioning | Migrating services and removing references | Change control, verify each dependency |
+| Retired but retained | No longer serves business, but organization keeps registration | Protect registrar, DNS, and contacts; may redirect or hold empty zone under control |
+| Released / expired | Organization no longer retains registration | Risk of another party registering and reusing the domain |
+| Transferred | Domain management transferred to another entity | Verify recipient, scope, timing, and handover record |
 
-**Retired but retained** thường an toàn hơn việc để một domain có giá trị hết hạn ngay lập tức. Quyết định giữ, chuyển giao hay giải phóng domain phải dựa trên rủi ro, yêu cầu pháp lý, hợp đồng và chiến lược thương hiệu.
+**Retired but retained** is generally safer than letting a valuable domain expire immediately. Decisions to retain, transfer, or release a domain must rely on risk, legal requirements, contracts, and brand strategy.
 
-### 2.2. Domain retirement và attack surface
+### 2.2. Domain retirement and the attack surface
 
-Domain là một định danh công khai nối nhiều thành phần: DNS, web, email, API, chứng thư, identity provider, cloud resource và bên thứ ba. Khi domain không còn được quản lý nhưng các tham chiếu vẫn tồn tại, tổ chức có thể mất một phần ranh giới tin cậy.
+A domain is a public identifier linking many components: DNS, web, email, APIs, certificates, identity providers, cloud resources, and third parties. When a domain is unmanaged while references persist, the organization can lose part of its trust boundary.
 
-Ví dụ:
+Examples:
 
-- DNS CNAME trỏ tới dịch vụ SaaS đã bị xóa. Người khác có thể đăng ký lại dịch vụ đích và tiếp quản subdomain.
-- Domain hết hạn trong khi địa chỉ email vẫn được dùng để khôi phục tài khoản.
-- OAuth redirect URI hoặc SAML endpoint cũ vẫn được tin cậy.
-- Chứng thư hoặc cấu hình CDN tiếp tục phục vụ hostname không còn owner.
-- Tài liệu, ứng dụng mobile hoặc đối tác tiếp tục gửi người dùng tới domain cũ.
+- A DNS CNAME points to a deleted SaaS service. Another party can re-register the target service and take over the subdomain.
+- A domain expires while email addresses are still used for account recovery.
+- Old OAuth redirect URIs or SAML endpoints remain trusted.
+- Certificates or CDN configs continue serving a hostname with no owner.
+- Documentation, mobile apps, or partners continue sending users to the old domain.
 
-Vì vậy, retire domain là một thay đổi bề mặt tấn công cần được quản lý như một dự án decommissioning, không phải thao tác xóa DNS đơn lẻ.
+Therefore, retiring a domain is an attack surface change that must be managed as a decommissioning project, not an isolated DNS deletion.
 
-## 3. Các rủi ro nếu retire không đúng cách
+## 3. Risks of improper retirement
 
-### 3.1. Domain expiration và domain takeover
+### 3.1. Domain expiration and domain takeover
 
-Nếu tổ chức để domain hết hạn, người khác có thể đăng ký lại sau thời gian gia hạn hoặc chu kỳ giải phóng do registrar và registry quy định. Chủ thể mới có thể kiểm soát DNS và sử dụng tên miền cho mục đích khác.
+If an organization lets a domain expire, another party can re-register it after the grace or redemption/release cycle defined by the registrar and registry. The new registrant gains control of DNS and can use the domain for other purposes.
 
-Tác động có thể gồm:
+Impacts may include:
 
-- Nhận email gửi nhầm tới địa chỉ thuộc domain cũ.
-- Tạo website giả mạo hoặc trang đăng nhập lừa đảo.
-- Tiếp nhận liên kết khôi phục tài khoản hoặc xác minh email còn hoạt động.
-- Phục vụ nội dung độc hại tại hostname cũ được người dùng tin cậy.
-- Nhận callback, webhook hoặc redirect mà ứng dụng vẫn gửi tới.
-- Tận dụng danh tiếng domain, liên kết cũ hoặc cấu hình tin cậy của đối tác.
+- Receiving misdirected emails sent to addresses at the old domain.
+- Creating spoofed websites or phishing login pages.
+- Receiving still-active account recovery or email verification links.
+- Serving malicious content at old hostnames trusted by users.
+- Receiving callbacks, webhooks, or redirects that applications still send.
+- Exploiting domain reputation, legacy links, or partner trust configurations.
 
-Không nên dựa vào việc domain đã ngừng hoạt động hoặc không còn truy cập được để kết luận domain không còn giá trị bảo mật.
+Do not conclude a domain has no security value merely because it is inactive or unreachable.
 
-### 3.2. Dangling DNS và subdomain takeover
+### 3.2. Dangling DNS and subdomain takeover
 
-Một bản ghi DNS có thể trỏ tới tài nguyên bên ngoài đã bị xóa hoặc không còn thuộc quyền kiểm soát của tổ chức. Đây là **dangling DNS reference**. Nếu dịch vụ đích cho phép người khác tạo lại tài nguyên tương ứng, họ có thể chiếm quyền phục vụ nội dung dưới subdomain của tổ chức.
+A DNS record can point to an external resource that has been deleted or is no longer controlled by the organization. This is a **dangling DNS reference**. If the target service allows others to recreate the corresponding resource, they can hijack content served under the organization's subdomain.
 
-Các ví dụ thường gặp:
+Common examples:
 
-- CNAME tới custom hostname của SaaS đã bị xóa.
-- CNAME tới website hosting, storage bucket hoặc app service không còn được sở hữu.
-- Bản ghi trỏ tới CDN, load balancer hoặc endpoint cloud đã bị gỡ.
-- Subdomain được ủy quyền tới nameserver hoặc DNS provider không còn quản lý.
-- Bản ghi A/AAAA trỏ tới địa chỉ IP đã được nhà cung cấp tái cấp cho khách hàng khác.
+- CNAME to a deleted SaaS custom hostname.
+- CNAME to a web host, storage bucket, or app service no longer owned.
+- Records pointing to a removed CDN, load balancer, or cloud endpoint.
+- Subdomain delegated to unmanaged nameservers or DNS providers.
+- A/AAAA records pointing to IP addresses reassigned by a provider to other customers.
 
-Khi retire, cần xóa hoặc cập nhật bản ghi DNS trước khi tài nguyên đích được giải phóng cho bên khác. Thứ tự thay đổi phải được xác minh với nhà cung cấp để tránh tạo khoảng thời gian dangling.
+When retiring, delete or update DNS records before releasing target resources to others. The change sequence must be verified with the provider to avoid creating a dangling window.
 
-### 3.3. Email spoofing và nhận email trái phép
+### 3.3. Email spoofing and unauthorized email receipt
 
-Domain có thể vẫn được dùng trong địa chỉ email, hệ thống gửi thư hoặc quy trình khôi phục tài khoản dù website đã ngừng hoạt động.
+A domain may still be used in email addresses, mailers, or account recovery flows even after a website shuts down.
 
-Các vấn đề cần xem xét:
+Issues to examine:
 
-- MX record còn trỏ tới mail provider.
-- SPF còn cho phép nền tảng gửi thư cũ.
-- DKIM selector và khóa ký còn tồn tại.
-- DMARC policy chưa phản ánh trạng thái cuối.
-- Email alias, forwarding và mailbox dùng cho quản trị vẫn hoạt động.
-- Tài khoản bên ngoài có thể được khôi phục qua email thuộc domain cũ.
+- MX records still pointing to mail providers.
+- SPF still permitting legacy mail-sending platforms.
+- DKIM selectors and signing keys still existing.
+- DMARC policy not reflecting the final state.
+- Email aliases, forwarding, and admin mailboxes still active.
+- External accounts recoverable via emails at the old domain.
 
-Không xóa MX hoặc đổi DMARC một cách đột ngột nếu người dùng, đối tác hoặc hệ thống vẫn cần nhận thư trong giai đoạn chuyển tiếp. Cần di chuyển mailbox, alias và cơ chế recovery trước khi ngừng domain.
+Do not abruptly delete MX or alter DMARC if users, partners, or systems still need to receive mail during a transition period. Migrate mailboxes, aliases, and recovery mechanisms before retiring the domain.
 
-### 3.4. Danh tính, SSO và xác thực
+### 3.4. Identity, SSO, and authentication
 
-Domain có thể được dùng làm định danh tổ chức hoặc endpoint trong:
+A domain may serve as an organizational identifier or endpoint in:
 
-- OpenID Connect issuer, redirect URI và logout URI.
-- SAML entity ID, assertion consumer service URL và metadata.
-- Email domain discovery và home realm discovery.
-- SCIM provisioning, webhook và directory synchronization.
-- OAuth application registration và trusted origin.
-- Liên kết tài khoản, khôi phục mật khẩu và xác minh domain.
-- Cookie domain attribute hoặc origin allowlist.
+- OpenID Connect issuers, redirect URIs, and logout URIs.
+- SAML entity IDs, assertion consumer service URLs, and metadata.
+- Email domain discovery and home realm discovery.
+- SCIM provisioning, webhooks, and directory synchronization.
+- OAuth application registrations and trusted origins.
+- Account linking, password recovery, and domain verification.
+- Cookie domain attributes or origin allowlists.
 
-Nếu retire domain trước khi cập nhật các cấu hình này, người dùng có thể không đăng nhập được hoặc hệ thống vẫn tin cậy endpoint đã mất quyền kiểm soát.
+Retiring a domain before updating these configurations can lock users out or leave systems trusting an endpoint no longer under control.
 
-### 3.5. Rủi ro vận hành và pháp lý
+### 3.5. Operational and legal risks
 
-- Bookmark, tài liệu, QR code và liên kết email cũ không còn hoạt động.
-- API client, đối tác hoặc webhook gặp lỗi.
-- Chứng thư hết hạn hoặc bị thu hồi không đúng thứ tự.
-- Dữ liệu audit và bằng chứng không còn truy xuất được.
-- Tên miền bị sử dụng lại gây nhầm lẫn thương hiệu.
-- Hợp đồng, quy định lưu trữ hoặc nghĩa vụ thông báo chưa được đáp ứng.
+- Bookmarks, documentation, QR codes, and old email links break.
+- API clients, partners, or webhooks fail.
+- Certificates expire or are revoked out of order.
+- Audit data and evidence become inaccessible.
+- Domain reuse causes brand confusion.
+- Contracts, retention rules, or notification obligations go unmet.
 
-## 4. Kiểm kê domain và các phụ thuộc
+## 4. Inventorying domains and dependencies
 
-### 4.1. Xác định phạm vi domain
+### 4.1. Defining domain scope
 
-Lập danh sách chính xác:
+Compile an accurate list of:
 
-- Domain gốc và các biến thể có đăng ký riêng.
-- Subdomain đang hoạt động và subdomain đã biết.
-- DNS zone và zone delegation.
-- Nameserver authoritative và DNS provider.
-- Domain dùng cho web, email, API, identity, marketing, support hoặc môi trường thử nghiệm.
-- Domain được đăng ký bởi công ty con, đơn vị mua lại hoặc nhà cung cấp.
-- Domain được dùng trong môi trường development, staging và production.
+- Root domains and separately registered variants.
+- Active subdomains and known subdomains.
+- DNS zones and zone delegations.
+- Authoritative nameservers and DNS providers.
+- Domains used for web, email, APIs, identity, marketing, support, or test environments.
+- Domains registered by subsidiaries, acquired units, or vendors.
+- Domains used across development, staging, and production.
 
-Không chỉ dựa vào danh sách subdomain được tìm thấy công khai. Kết hợp registrar inventory, DNS zone export, CMDB, cấu hình IaC, certificate inventory, cloud inventory và xác nhận của owner.
+Do not rely solely on publicly discovered subdomain lists. Combine registrar inventories, DNS zone exports, CMDB, IaC configs, certificate inventories, cloud inventories, and owner confirmations.
 
-### 4.2. Thuộc tính inventory cần ghi
+### 4.2. Inventory attributes to record
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Domain ID | Định danh nội bộ ổn định |
-| FQDN | Domain hoặc hostname đầy đủ |
-| Parent zone | Zone cha hoặc domain gốc |
-| Registrar | Nhà đăng ký domain |
-| Registrant / legal owner | Chủ thể đăng ký theo hồ sơ |
-| Registrar account owner | Nhóm quản lý tài khoản và quyền truy cập |
-| DNS provider | Nhà cung cấp DNS authoritative |
-| Nameservers | Danh sách nameserver hiện tại |
-| DNSSEC | Trạng thái ký zone và DS tại registrar |
-| Renewal date | Ngày gia hạn và trạng thái auto-renew |
-| Business purpose | Mục đích nghiệp vụ |
-| Service owner | Chủ sở hữu dịch vụ |
+| Domain ID | Stable internal identifier |
+| FQDN | Full domain or hostname |
+| Parent zone | Parent zone or root domain |
+| Registrar | Domain registrar |
+| Registrant / legal owner | Registered legal entity per records |
+| Registrar account owner | Team managing account and access permissions |
+| DNS provider | Authoritative DNS provider |
+| Nameservers | Current nameserver list |
+| DNSSEC | Zone signing and DS status at registrar |
+| Renewal date | Renewal date and auto-renew status |
+| Business purpose | Business purpose |
+| Service owner | Service owner |
 | Dependencies | Web, email, API, SSO, SaaS, cloud, partner |
-| Exposure | Public, private, delegated hoặc unused |
-| Data / identity impact | Dữ liệu, danh tính hoặc luồng xác thực liên quan |
-| Retirement decision | Retain, transfer, redirect hoặc release |
-| Evidence | Nguồn dữ liệu và thời điểm kiểm kê |
+| Exposure | Public, private, delegated, or unused |
+| Data / identity impact | Related data, identities, or authentication flows |
+| Retirement decision | Retain, transfer, redirect, or release |
+| Evidence | Data source and inventory timestamp |
 
-### 4.3. Khám phá phụ thuộc
+### 4.3. Discovering dependencies
 
-Kiểm tra các nguồn sau:
+Inspect the following sources:
 
-- DNS A, AAAA, CNAME, MX, TXT, NS, SRV, CAA và các bản ghi liên quan.
-- Certificate inventory, certificate transparency và cấu hình TLS.
-- Web server, reverse proxy, CDN, WAF, load balancer và custom domain.
-- OAuth/OIDC, SAML, SCIM, identity provider và ứng dụng SaaS.
-- Email gateway, mailbox, alias, SPF, DKIM và DMARC.
-- API gateway, webhook, callback, CORS và allowlist hostname.
-- Mobile app, desktop client, package, SDK và cấu hình update.
-- Tài liệu, trang trợ giúp, liên kết chiến dịch và QR code.
-- Hợp đồng, tích hợp đối tác, DNS verification và dịch vụ hỗ trợ.
-- Cloud resource, storage, hosting, static site và certificate binding.
+- DNS A, AAAA, CNAME, MX, TXT, NS, SRV, CAA, and related records.
+- Certificate inventories, certificate transparency, and TLS configurations.
+- Web servers, reverse proxies, CDNs, WAFs, load balancers, and custom domains.
+- OAuth/OIDC, SAML, SCIM, identity providers, and SaaS applications.
+- Email gateways, mailboxes, aliases, SPF, DKIM, and DMARC.
+- API gateways, webhooks, callbacks, CORS, and hostname allowlists.
+- Mobile apps, desktop clients, packages, SDKs, and update configs.
+- Documentation, help pages, campaign links, and QR codes.
+- Contracts, partner integrations, DNS verifications, and support services.
+- Cloud resources, storage, hosting, static sites, and certificate bindings.
 
-Tìm kiếm cấu hình và log phải tuân theo quyền truy cập và chính sách bảo vệ dữ liệu. Không thu thập hoặc sao chép secret chỉ để chứng minh có tham chiếu domain.
+Searching configs and logs must comply with access permissions and data protection policies. Do not collect or copy secrets just to prove a domain reference exists.
 
-### 4.4. Mẫu phụ thuộc domain
+### 4.4. Domain dependency template
 
-| Nhóm | Câu hỏi kiểm tra | Owner cần xác nhận |
+| Group | Verification questions | Owner to confirm |
 |---|---|---|
-| DNS | Bản ghi nào còn cần, bản ghi nào trỏ tới tài nguyên đã xóa? | DNS / Network |
-| Web | Hostname nào còn phục vụ, redirect nào cần duy trì? | Application |
-| Email | Mailbox, alias, MX và sender nào còn hoạt động? | Messaging / IT |
-| Identity | Redirect URI, issuer, SAML, SCIM hoặc recovery nào còn dùng? | IAM |
-| Certificates | Chứng thư nào gắn với domain và khi nào có thể thu hồi? | PKI / Platform |
-| Cloud / SaaS | Custom domain hoặc resource binding nào còn tồn tại? | Cloud / Service owner |
-| Partner | Đối tác nào cần cập nhật endpoint hoặc allowlist? | Integration owner |
-| Legal / Brand | Có nghĩa vụ giữ domain, thông báo hoặc bảo vệ thương hiệu không? | Legal / Brand |
+| DNS | Which records are still needed, and which point to deleted resources? | DNS / Network |
+| Web | Which hostnames still serve traffic, and which redirects must remain? | Application |
+| Email | Which mailboxes, aliases, MX, and senders remain active? | Messaging / IT |
+| Identity | Which redirect URIs, issuers, SAML, SCIM, or recovery flows remain in use? | IAM |
+| Certificates | Which certificates bind to the domain and when can they be revoked? | PKI / Platform |
+| Cloud / SaaS | Which custom domains or resource bindings remain? | Cloud / Service owner |
+| Partner | Which partners must update endpoints or allowlists? | Integration owner |
+| Legal / Brand | Are there domain retention, notification, or brand protection obligations? | Legal / Brand |
 
-## 5. Điều kiện trước khi phê duyệt retirement
+## 5. Prerequisites before approving retirement
 
-### 5.1. Có quyết định và owner rõ ràng
+### 5.1. Clear decision and owners
 
-Trước khi thay đổi, phải xác định:
+Before making changes, establish:
 
-- Lý do retire và phạm vi domain.
-- Chủ thể có thẩm quyền phê duyệt.
-- Business owner và technical owner.
-- Ngày ngừng dịch vụ và thời gian chuyển tiếp.
-- Quyết định giữ đăng ký, chuyển giao hay giải phóng domain.
-- Yêu cầu pháp lý, hợp đồng, thương hiệu và lưu trữ dữ liệu.
-- Kế hoạch thông báo người dùng và đối tác.
+- Reason for retirement and domain scope.
+- Approving authority.
+- Business owner and technical owner.
+- Service shutdown date and transition period.
+- Decision to retain registration, transfer, or release the domain.
+- Legal, contractual, brand, and data retention requirements.
+- User and partner communication plan.
 
-Không tự ý retire domain chỉ vì không thấy traffic trong một khoảng thời gian ngắn. Một domain có thể chỉ được dùng cho khôi phục tài khoản, báo cáo định kỳ hoặc quy trình ít xảy ra.
+Do not arbitrarily retire a domain just because no traffic is seen over a short period. A domain may be used only for account recovery, periodic reporting, or infrequent workflows.
 
-### 5.2. Kiểm tra mức độ sử dụng
+### 5.2. Checking usage levels
 
-Kết hợp:
+Combine:
 
 - DNS query logs.
-- Web, proxy, CDN và WAF access logs.
-- Email gateway và mail flow.
-- API gateway, application tracing và webhook logs.
-- Identity provider sign-in và federation logs.
-- Certificate issuance và renewal history.
-- Ticket, lịch triển khai và xác nhận từ owner.
+- Web, proxy, CDN, and WAF access logs.
+- Email gateway and mail flows.
+- API gateway, application tracing, and webhook logs.
+- Identity provider sign-in and federation logs.
+- Certificate issuance and renewal history.
+- Tickets, deployment schedules, and owner confirmations.
 
-Quan sát trong một khoảng thời gian đại diện cho chu kỳ nghiệp vụ. Một báo cáo cuối tháng hoặc job theo quý có thể không xuất hiện trong dữ liệu vài ngày.
+Observe across a timeframe representative of the business cycle. A month-end report or quarterly job may not appear in a few days of data.
 
-### 5.3. Đánh giá rủi ro và tác động
+### 5.3. Assessing risk and impact
 
-Xác định hậu quả nếu domain ngừng phân giải hoặc bị người khác đăng ký:
+Determine the consequences if the domain stops resolving or is registered by someone else:
 
-- Người dùng có bị khóa khỏi dịch vụ không?
-- Email khôi phục hoặc thông báo có bị thất lạc không?
-- Đối tác có tiếp tục gửi dữ liệu tới endpoint cũ không?
-- Có redirect URI hoặc trust relationship nào còn hiệu lực không?
-- Có thể xảy ra domain takeover hoặc nhận nhầm email không?
-- Dữ liệu, audit hoặc bằng chứng có cần giữ lại không?
-- Có thể rollback trong thời gian nào và bằng cách nào?
+- Will users be locked out of services?
+- Will recovery emails or notifications be lost?
+- Will partners continue sending data to the old endpoint?
+- Are any redirect URIs or trust relationships still active?
+- Could domain takeover or misdirected email occur?
+- Must data, audits, or evidence be retained?
+- Within what timeframe and how can rollback be performed?
 
-### 5.4. Kế hoạch thay thế và thông báo
+### 5.4. Replacement and communication plan
 
-Nếu domain được thay bằng domain mới:
+If the domain is replaced by a new domain:
 
-- Xác định hostname mới cho từng dịch vụ.
-- Cập nhật tài liệu, ứng dụng, API client và tích hợp.
-- Cập nhật DNS, chứng thư và cấu hình identity.
-- Thông báo người dùng, đối tác và nhà cung cấp.
-- Chạy song song hai domain trong thời gian chuyển tiếp khi phù hợp.
-- Định nghĩa thời điểm ngừng domain cũ và cách xử lý request còn sót.
+- Define new hostnames for each service.
+- Update documentation, applications, API clients, and integrations.
+- Update DNS, certificates, and identity configurations.
+- Notify users, partners, and vendors.
+- Run both domains in parallel during transition when appropriate.
+- Define the cutoff time for the old domain and handling of leftover requests.
 
-Không nên dùng wildcard redirect để chuyển mọi path hoặc query sang domain mới nếu chưa đánh giá open redirect, rò rỉ token và tương thích URL.
+Do not use wildcard redirects to forward all paths or query strings to the new domain without evaluating open redirects, token leakage, and URL compatibility.
 
-## 6. Quy trình retire domain theo từng giai đoạn
+## 6. Phased domain retirement process
 
-### 6.1. Giai đoạn 1 — Mở change và đóng băng phạm vi
+### 6.1. Phase 1 — Open change and freeze scope
 
-- Tạo change record với domain, subdomain và zone chính xác.
-- Ghi owner, approver, mục đích và ngày dự kiến.
-- Đánh dấu các tài sản liên quan trong inventory.
-- Tạm ngừng tạo tích hợp mới dùng domain cũ.
-- Xác định các thay đổi song song có thể ảnh hưởng DNS hoặc registrar.
-- Thiết lập kênh liên lạc và tiêu chí dừng.
+- Create a change record with exact domains, subdomains, and zones.
+- Record owner, approver, purpose, and target date.
+- Flag related assets in the inventory.
+- Freeze creation of new integrations using the old domain.
+- Identify parallel changes that could impact DNS or the registrar.
+- Establish communication channels and stop criteria.
 
-Phạm vi phải rõ để tránh xóa nhầm domain đang được dùng chung bởi nhiều ứng dụng hoặc tổ chức.
+Scope must be explicit to avoid accidentally deleting domains shared across multiple applications or entities.
 
-### 6.2. Giai đoạn 2 — Chuyển dịch dịch vụ
+### 6.2. Phase 2 — Migrate services
 
-- Triển khai hostname hoặc domain thay thế.
-- Cập nhật cấu hình ứng dụng, API, client và tài liệu.
-- Cập nhật OAuth/OIDC redirect URI, SAML metadata, SCIM và callback.
-- Cập nhật email sender, MX, alias và recovery flow.
-- Cập nhật custom domain trong CDN, cloud và SaaS.
-- Phát hành chứng thư cho domain mới và xác minh TLS.
-- Chạy kiểm thử end-to-end với các nhóm người dùng và đối tác đại diện.
+- Deploy replacement hostnames or domains.
+- Update application configs, APIs, clients, and documentation.
+- Update OAuth/OIDC redirect URIs, SAML metadata, SCIM, and callbacks.
+- Update email senders, MX, aliases, and recovery flows.
+- Update custom domains in CDNs, cloud, and SaaS.
+- Issue certificates for the new domain and verify TLS.
+- Run end-to-end tests with representative user and partner groups.
 
-Trong thời gian song song, domain cũ vẫn cần được bảo vệ và theo dõi. Không tháo DNS hoặc registrar control trước khi xác nhận các phụ thuộc đã chuyển.
+During parallel operation, keep the old domain protected and monitored. Do not remove DNS or registrar controls before confirming dependencies have migrated.
 
-### 6.3. Giai đoạn 3 — Quan sát và xử lý traffic còn sót
+### 6.3. Phase 3 — Observe and handle remaining traffic
 
-Theo dõi request và truy vấn còn tới domain cũ:
+Monitor requests and queries still arriving at the old domain:
 
-- DNS queries theo hostname và nguồn.
-- HTTP requests, status code, path và user agent.
-- Email tới mailbox hoặc MX cũ.
-- API call, webhook và callback.
-- OAuth/SAML request và sign-in failure.
-- Certificate request hoặc TLS handshake.
-- Traffic từ đối tác hoặc ứng dụng chưa cập nhật.
+- DNS queries by hostname and source.
+- HTTP requests, status codes, paths, and user agents.
+- Emails to old mailboxes or MX.
+- API calls, webhooks, and callbacks.
+- OAuth/SAML requests and sign-in failures.
+- Certificate requests or TLS handshakes.
+- Traffic from un-updated partners or applications.
 
-Phân loại request hợp lệ, bot, scan công khai và traffic không rõ nguồn. Liên hệ owner trước khi ngắt luồng có thể ảnh hưởng tới nghiệp vụ.
+Classify valid requests, bots, public scans, and unknown-source traffic. Contact owners before cutting flows that could impact business operations.
 
-### 6.4. Giai đoạn 4 — Gỡ phụ thuộc và bản ghi DNS
+### 6.4. Phase 4 — Remove dependencies and DNS records
 
-Khi đã xác nhận dịch vụ chuyển xong:
+Once service migration is confirmed complete:
 
-- Gỡ bản ghi A/AAAA/CNAME không còn cần.
-- Gỡ hoặc cập nhật MX, SPF, DKIM và DMARC theo kế hoạch email.
-- Xóa TXT verification và token xác minh không còn sử dụng.
-- Gỡ SRV, NS delegation và các record phục vụ dịch vụ cũ.
-- Kiểm tra CAA, DNSSEC và DS record trước khi thay đổi zone hoặc nameserver.
-- Xóa custom domain binding ở CDN, cloud, SaaS và hosting.
-- Gỡ hostname khỏi reverse proxy, WAF, load balancer và API gateway.
-- Xác minh không còn CNAME trỏ tới resource đã giải phóng.
+- Remove unneeded A/AAAA/CNAME records.
+- Remove or update MX, SPF, DKIM, and DMARC per the email plan.
+- Delete unused TXT verification records and validation tokens.
+- Remove SRV, NS delegations, and records serving legacy services.
+- Check CAA, DNSSEC, and DS records before modifying zones or nameservers.
+- Remove custom domain bindings in CDNs, cloud, SaaS, and hosting.
+- Remove hostnames from reverse proxies, WAFs, load balancers, and API gateways.
+- Verify no CNAMEs still point to released resources.
 
-DNS có cache và TTL. Thay đổi record không có hiệu lực đồng thời ở mọi resolver. Ghi lại TTL, thời điểm thay đổi, resolver kiểm chứng và thời gian chờ trước khi giải phóng tài nguyên đích.
+DNS involves caching and TTLs. Record changes do not take effect simultaneously across all resolvers. Document TTLs, change timestamps, verification resolvers, and wait times before releasing target resources.
 
-### 6.5. Giai đoạn 5 — Xử lý chứng thư và TLS
+### 6.5. Phase 5 — Handle certificates and TLS
 
-- Lập danh sách chứng thư chứa domain và SAN liên quan.
-- Xác định chứng thư còn dùng cho hostname khác hay không.
-- Phát hành và kiểm thử chứng thư thay thế trước khi ngừng dịch vụ cũ.
-- Thu hồi chứng thư không còn cần theo chính sách PKI.
-- Xóa certificate binding khỏi load balancer, CDN, ingress và secret store.
-- Kiểm tra CAA, ACME challenge record và quy trình gia hạn tự động.
-- Lưu bằng chứng issuance, revocation và ngày kết thúc.
+- List certificates containing the domain and related SANs.
+- Determine whether certificates still serve other hostnames.
+- Issue and test replacement certificates before shutting down old services.
+- Revoke unneeded certificates per PKI policy.
+- Remove certificate bindings from load balancers, CDNs, ingresses, and secret stores.
+- Inspect CAA, ACME challenge records, and auto-renewal processes.
+- Retain issuance, revocation, and termination date evidence.
 
-Không thu hồi chứng thư dùng chung nếu vẫn có hostname hợp lệ phụ thuộc vào nó. Chứng thư có nhiều SAN cần được đánh giá theo từng tên trước khi thu hồi.
+Do not revoke a shared certificate if valid hostnames still depend on it. Multi-SAN certificates must be evaluated per name before revocation.
 
-### 6.6. Giai đoạn 6 — Xử lý identity và email
+### 6.6. Phase 6 — Handle identity and email
 
-Đối với identity:
+For identity:
 
-- Xóa redirect URI, logout URI và trusted origin cũ sau khi xác nhận migration.
-- Cập nhật issuer, entity ID, ACS URL và SAML metadata khi cần.
-- Cập nhật SCIM endpoint, provisioning và webhook.
-- Rà soát email domain discovery, account recovery và domain verification.
-- Kiểm tra cookie Domain attribute, CORS allowlist và session scope.
-- Thu hồi trust hoặc integration cũ không còn cần thiết.
+- Remove old redirect URIs, logout URIs, and trusted origins after confirming migration.
+- Update issuers, entity IDs, ACS URLs, and SAML metadata where needed.
+- Update SCIM endpoints, provisioning, and webhooks.
+- Review email domain discovery, account recovery, and domain verification.
+- Check cookie Domain attributes, CORS allowlists, and session scopes.
+- Revoke unneeded legacy trusts or integrations.
 
-Đối với email:
+For email:
 
-- Di chuyển mailbox, alias, group và forwarding.
-- Cập nhật sender domain và dịch vụ gửi thư.
-- Xác minh SPF, DKIM và DMARC cho domain thay thế.
-- Chuyển địa chỉ khôi phục tài khoản và thông báo hệ thống.
-- Xác nhận không còn mailbox quản trị hoặc recovery phụ thuộc domain cũ.
-- Duy trì kiểm soát domain trong suốt giai đoạn chuyển tiếp.
+- Migrate mailboxes, aliases, groups, and forwarding.
+- Update sender domains and mail-sending services.
+- Verify SPF, DKIM, and DMARC for the replacement domain.
+- Switch account recovery and system notification addresses.
+- Confirm no admin or recovery mailboxes still depend on the old domain.
+- Maintain domain control throughout the transition period.
 
-Không để domain cũ mất quyền kiểm soát trong khi vẫn có quy trình password reset, email verification hoặc account recovery gửi tới domain đó.
+Never let the old domain lose control while password resets, email verifications, or account recovery flows still send to that domain.
 
-### 6.7. Giai đoạn 7 — Quyết định giữ, chuyển giao hay giải phóng
+### 6.7. Phase 7 — Decide to retain, transfer, or release
 
-Ba lựa chọn chính:
+Three primary options:
 
-| Lựa chọn | Khi phù hợp | Kiểm soát cần có |
+| Option | When appropriate | Required controls |
 |---|---|---|
-| Retain | Domain có giá trị thương hiệu, an ninh, pháp lý hoặc cần redirect | Gia hạn, MFA, registrar lock, DNS tối thiểu và owner |
-| Transfer | Domain được bàn giao cho tổ chức hoặc chủ thể khác theo thỏa thuận | Xác minh người nhận, hợp đồng, authorization code, thời điểm và biên bản |
-| Release | Domain không còn cần và rủi ro tái sử dụng đã được chấp nhận | Phê duyệt rủi ro, xử lý toàn bộ phụ thuộc, thông báo và lưu bằng chứng |
+| Retain | Domain has brand, security, legal value, or requires redirects | Renewal, MFA, registrar lock, minimal DNS, and owner |
+| Transfer | Domain handed over to another organization or entity by agreement | Recipient verification, contract, authorization code, timing, and handover record |
+| Release | Domain no longer needed and reuse risk is accepted | Risk approval, all dependencies handled, notifications, and evidence retained |
 
-Nếu giữ domain, tiếp tục bảo vệ tài khoản registrar, DNS provider, email liên hệ và phương thức khôi phục. Một domain không còn website vẫn là tài sản có giá trị và cần quản lý.
+If retaining the domain, continue protecting the registrar account, DNS provider, contact email, and recovery methods. A domain without a website remains a valuable asset requiring management.
 
-Nếu giải phóng domain, phải đánh giá nguy cơ người khác sử dụng tên miền cho phishing, nhận email hoặc giả mạo dịch vụ. Với domain có giá trị cao, tổ chức có thể cần giữ đăng ký hoặc áp dụng biện pháp bảo vệ thương hiệu theo quyết định có thẩm quyền.
+If releasing the domain, assess the risk of others using the domain for phishing, receiving email, or impersonating services. For high-value domains, the organization may need to retain registration or apply brand protection measures per authorized decision.
 
-### 6.8. Giai đoạn 8 — Đóng change và lưu bằng chứng
+### 6.8. Phase 8 — Close change and retain evidence
 
-Chỉ đóng change khi:
+Close the change only when:
 
-- Owner xác nhận các dịch vụ đã chuyển hoặc ngừng.
-- Phụ thuộc DNS, email, identity, certificate, cloud và partner đã được xử lý.
-- Không còn dangling DNS record đã biết.
-- Quyết định retain/transfer/release được phê duyệt.
-- Kiểm thử sau thay đổi đạt tiêu chí.
-- Rollback window đã kết thúc hoặc rủi ro còn lại được chấp nhận.
-- Inventory, CMDB, tài liệu và runbook được cập nhật.
-- Bằng chứng và người phê duyệt được lưu.
+- Owners confirm services have migrated or shut down.
+- DNS, email, identity, certificate, cloud, and partner dependencies are handled.
+- No known dangling DNS records remain.
+- Retain/transfer/release decision is approved.
+- Post-change tests pass criteria.
+- Rollback window has ended or residual risk is accepted.
+- Inventory, CMDB, documentation, and runbooks are updated.
+- Evidence and approvers are recorded.
 
-## 7. Các kiểm soát kỹ thuật quan trọng
+## 7. Key technical controls
 
-### 7.1. DNS và DNSSEC
+### 7.1. DNS and DNSSEC
 
-DNS là điểm thực thi trọng yếu trong domain retirement. Cần:
+DNS is a critical enforcement point in domain retirement. Ensure you:
 
-- Export zone trước khi thay đổi.
-- Ghi lại TTL và các bản ghi quan trọng.
-- Xác minh authoritative nameserver và registrar delegation.
-- Kiểm tra DNSSEC signing và DS record.
-- Không để DS tại registrar trỏ tới khóa của zone đã bị xóa hoặc thay đổi sai thứ tự.
-- Xác minh CNAME, A, AAAA và NS delegation không còn trỏ tới tài nguyên ngoài quyền kiểm soát.
-- Dùng nhiều resolver để kiểm tra trạng thái sau thay đổi.
-- Theo dõi log và truy vấn tới hostname cũ.
+- Export the zone before making changes.
+- Record TTLs and critical records.
+- Verify authoritative nameservers and registrar delegations.
+- Inspect DNSSEC signing and DS records.
+- Never leave DS records at the registrar pointing to keys of a deleted or out-of-order modified zone.
+- Verify CNAME, A, AAAA, and NS delegations no longer point to uncontrolled resources.
+- Query multiple resolvers to verify post-change state.
+- Monitor logs and queries to old hostnames.
 
-Thay đổi DNSSEC sai thứ tự có thể khiến domain bị lỗi phân giải đối với resolver thực thi validation. Cần làm theo quy trình của DNS provider và kiểm tra DS/DNSKEY trước khi gỡ hoặc chuyển zone.
+Out-of-order DNSSEC changes can break domain resolution for validating resolvers. Follow the DNS provider's procedure and check DS/DNSKEY before removing or moving a zone.
 
-### 7.2. Chống dangling DNS và subdomain takeover
+### 7.2. Preventing dangling DNS and subdomain takeover
 
-- Đối chiếu mọi CNAME với trạng thái resource đích.
-- Xác nhận resource đã được gỡ hoặc custom domain binding đã bị xóa trước khi giải phóng hostname.
-- Xóa record trỏ tới IP hoặc endpoint không còn thuộc quyền kiểm soát.
-- Rà soát NS delegation và zone con.
-- Không để wildcard record mở rộng phạm vi hostname không cần thiết.
-- Quét định kỳ record mồ côi và custom domain binding.
-- Duy trì quyền kiểm soát domain trong thời gian chờ nhà cung cấp xác nhận xóa binding.
+- Reconcile every CNAME against target resource state.
+- Confirm target resources are removed or custom domain bindings deleted before releasing hostnames.
+- Delete records pointing to IPs or endpoints no longer under organizational control.
+- Review NS delegations and child zones.
+- Do not leave wildcard records expanding hostname scope unnecessarily.
+- Periodically scan for orphaned records and custom domain bindings.
+- Maintain domain control while waiting for providers to confirm binding deletion.
 
-Không nên chỉ kiểm tra hostname trả về lỗi HTTP hoặc NXDOMAIN rồi kết luận an toàn. Một số dịch vụ chỉ có thể bị chiếm sau khi tài nguyên đích được tạo lại. Cần kiểm tra trạng thái ownership ở phía nhà cung cấp.
+Do not rely solely on a hostname returning an HTTP error or NXDOMAIN to conclude it is safe. Some services can be claimed only after the target resource is recreated. Verify ownership status on the provider side.
 
-### 7.3. HTTP redirect và HSTS
+### 7.3. HTTP redirects and HSTS
 
-Nếu giữ domain cũ để redirect:
+If retaining the old domain for redirects:
 
-- Chỉ redirect hostname và path đã xác định.
-- Dùng đích HTTPS thuộc quyền kiểm soát của tổ chức.
-- Tránh chuyển tiếp query string chứa token, mã reset hoặc dữ liệu cá nhân.
-- Chặn open redirect và không cho người dùng tự chọn URL đích.
-- Kiểm tra canonical URL, cache, CDN và redirect chain.
-- Duy trì chứng thư TLS hợp lệ trong thời gian redirect.
-- Xem xét HSTS preload và thời gian cache của trình duyệt trước khi ngừng HTTPS.
+- Redirect only defined hostnames and paths.
+- Use HTTPS targets controlled by the organization.
+- Avoid forwarding query strings containing tokens, reset codes, or personal data.
+- Block open redirects and disallow user-supplied target URLs.
+- Check canonical URLs, caches, CDNs, and redirect chains.
+- Maintain valid TLS certificates throughout the redirect period.
+- Account for HSTS preload and browser cache durations before stopping HTTPS.
 
-Redirect không phải biện pháp thay thế cho việc cập nhật client và tài liệu. Nếu domain cũ được giữ chỉ để redirect, cần tiếp tục bảo vệ registrar và DNS như một tài sản production.
+Redirects are not a substitute for updating clients and documentation. If an old domain is kept solely for redirects, continue protecting its registrar and DNS like a production asset.
 
-### 7.4. Cookie, CORS và browser trust
+### 7.4. Cookies, CORS, and browser trust
 
-- Rà soát cookie có thuộc tính Domain rộng bao phủ domain cũ hay không.
-- Thu hẹp cookie domain để không chia sẻ session ngoài phạm vi cần thiết.
-- Xóa origin cũ khỏi CORS allowlist sau khi client chuyển đổi.
-- Kiểm tra Content Security Policy, trusted origin và postMessage target.
-- Cập nhật service worker, manifest, OAuth callback và browser storage.
-- Kiểm tra cache và link cũ không giữ dữ liệu nhạy cảm.
+- Review cookies with broad Domain attributes covering the old domain.
+- Narrow cookie domains so sessions are not shared beyond necessary scope.
+- Remove old origins from CORS allowlists once clients migrate.
+- Inspect Content Security Policy, trusted origins, and postMessage targets.
+- Update service workers, manifests, OAuth callbacks, and browser storage.
+- Check that caches and old links do not retain sensitive data.
 
-Cookie hoặc origin trust còn sót có thể làm tăng tác động nếu domain cũ được đăng ký lại.
+Leftover cookie or origin trust can amplify impact if the old domain is re-registered.
 
-### 7.5. Registrar và bảo vệ quyền kiểm soát
+### 7.5. Registrar and control protection
 
-Nếu domain được giữ hoặc chuyển giao:
+If the domain is retained or transferred:
 
-- Bật MFA mạnh cho tài khoản registrar.
-- Dùng email quản trị thuộc domain độc lập, đang được bảo vệ.
-- Bật registrar lock hoặc transfer lock phù hợp.
-- Giới hạn người có quyền đổi nameserver, registrant và transfer.
-- Bật thông báo thay đổi và gia hạn.
-- Kiểm tra recovery contact không phụ thuộc domain đang retire.
-- Dùng quy trình phê duyệt hai người cho thay đổi quan trọng khi phù hợp.
-- Lưu hồ sơ đăng ký và bằng chứng bàn giao.
+- Enable strong MFA on registrar accounts.
+- Use an administrative email on an independent, protected domain.
+- Enable registrar lock or transfer lock as appropriate.
+- Restrict who can change nameservers, registrant, and transfers.
+- Enable change and renewal notifications.
+- Verify recovery contacts do not depend on the domain being retired.
+- Use dual-person approval for critical changes where appropriate.
+- Retain registration records and handover documentation.
 
-Tránh dùng mailbox thuộc chính domain sắp retire làm kênh khôi phục duy nhất cho tài khoản registrar.
+Avoid using a mailbox on the retiring domain itself as the sole recovery channel for the registrar account.
 
-## 8. Kiểm thử và xác minh sau retirement
+## 8. Post-retirement testing and verification
 
-### 8.1. Kiểm thử chức năng
+### 8.1. Functional testing
 
-- Truy cập domain mới và xác nhận TLS, redirect, nội dung và chức năng.
-- Kiểm tra đăng nhập, logout, recovery và federation.
-- Kiểm tra API, webhook, callback và tích hợp đối tác.
-- Kiểm tra gửi và nhận email trong giai đoạn chuyển đổi.
-- Kiểm tra mobile app, desktop client và tài liệu.
-- Kiểm tra link cũ và phản hồi theo chính sách đã định.
-- Xác minh không có dữ liệu hoặc token bị chuyển tiếp ngoài dự kiến.
+- Access the new domain and verify TLS, redirects, content, and functionality.
+- Test login, logout, recovery, and federation.
+- Test APIs, webhooks, callbacks, and partner integrations.
+- Test sending and receiving email during the transition period.
+- Test mobile apps, desktop clients, and documentation.
+- Check old links and responses against defined policy.
+- Verify no data or tokens are forwarded unexpectedly.
 
-### 8.2. Kiểm thử DNS và tài nguyên
+### 8.2. DNS and resource testing
 
-- Query các loại record trước và sau thay đổi.
-- Xác nhận NS delegation và DNSSEC.
-- Kiểm tra CNAME target còn được tổ chức kiểm soát hay không.
-- Kiểm tra IP đích có còn thuộc tài sản được quản lý không.
-- Xác nhận custom domain binding đã bị xóa ở SaaS, CDN và cloud.
-- Kiểm tra không có wildcard hoặc record cũ làm lộ hostname ngoài ý muốn.
+- Query all record types before and after changes.
+- Confirm NS delegations and DNSSEC.
+- Verify CNAME targets remain under organizational control.
+- Verify target IPs still belong to managed assets.
+- Confirm custom domain bindings are deleted in SaaS, CDNs, and cloud.
+- Check no wildcards or legacy records unexpectedly expose hostnames.
 
-### 8.3. Theo dõi sau change
+### 8.3. Post-change monitoring
 
-Trong thời gian giám sát sau triển khai:
+During post-deployment monitoring:
 
-- Theo dõi truy vấn DNS và request tới domain cũ.
-- Theo dõi lỗi đăng nhập, email bounce và API callback.
-- Kiểm tra alert từ certificate transparency và certificate issuance.
-- Theo dõi thay đổi registrar, nameserver và DNS record.
-- Tìm tham chiếu domain cũ trong log hoặc cấu hình được phép.
-- Theo dõi domain mới có phát sinh lỗi hoặc bị giả mạo không.
-- Ghi nhận ngoại lệ còn tồn tại và ngày review tiếp theo.
+- Monitor DNS queries and requests to the old domain.
+- Monitor login failures, email bounces, and API callbacks.
+- Watch alerts from certificate transparency and certificate issuance.
+- Track changes to registrar, nameservers, and DNS records.
+- Search permitted logs or configs for old domain references.
+- Monitor the new domain for errors or impersonation.
+- Record remaining exceptions and next review dates.
 
-### 8.4. Tiêu chí thành công
+### 8.4. Success criteria
 
-Một domain chỉ được đánh dấu retired khi đáp ứng tiêu chí phù hợp với quyết định:
+A domain is marked retired only when criteria matching the decision are satisfied:
 
-- Không còn dịch vụ nghiệp vụ phụ thuộc domain cũ, hoặc các phụ thuộc còn lại đã được phê duyệt.
-- Không còn dangling record đã biết.
-- Không còn luồng identity hoặc email recovery chưa xử lý.
-- Chứng thư và binding được xử lý đúng phạm vi.
-- Domain được giữ, chuyển giao hoặc giải phóng theo quyết định đã ghi.
-- Kiểm thử và giám sát sau change đạt yêu cầu.
-- Inventory và tài liệu được cập nhật.
+- No business services depend on the old domain, or remaining dependencies are approved.
+- No known dangling records remain.
+- No unhandled identity or email recovery flows remain.
+- Certificates and bindings are handled per SAN scope.
+- The domain is retained, transferred, or released per the recorded decision.
+- Post-change testing and monitoring meet criteria.
+- Inventory and documentation are updated.
 
-## 9. Rollback và xử lý sự cố
+## 9. Rollback and incident handling
 
-### 9.1. Điều kiện rollback
+### 9.1. Rollback conditions
 
-Rollback cần được chuẩn bị trước nếu:
+Rollback must be prepared in advance if:
 
-- Người dùng không thể đăng nhập hoặc khôi phục tài khoản.
-- Email nghiệp vụ hoặc thông báo quan trọng bị gián đoạn.
-- API, webhook hoặc đối tác không thể kết nối.
-- Redirect sai hoặc tạo vòng lặp.
-- DNSSEC hoặc DNS delegation khiến domain không phân giải.
-- Dịch vụ mới chưa sẵn sàng hoặc chứng thư không hợp lệ.
-- Có phụ thuộc quan trọng chưa được phát hiện.
+- Users cannot log in or recover accounts.
+- Critical business emails or notifications are disrupted.
+- APIs, webhooks, or partners cannot connect.
+- Redirects are incorrect or cause loops.
+- DNSSEC or DNS delegation breaks domain resolution.
+- The new service is unready or certificates are invalid.
+- Undiscovered critical dependencies emerge.
 
-### 9.2. Nguyên tắc rollback
+### 9.2. Rollback principles
 
-- Chỉ khôi phục các record và cấu hình đã lưu, không tạo wildcard mở rộng.
-- Giữ nguyên registrar control và domain registration trong rollback window.
-- Khôi phục certificate binding và endpoint theo kế hoạch đã kiểm thử.
-- Xác minh DNS propagation, TLS, identity và email sau rollback.
-- Thông báo owner và người dùng bị ảnh hưởng.
-- Ghi lại nguyên nhân, thời gian và quyết định.
-- Không giải phóng domain hoặc tài nguyên đích khi rollback vẫn còn khả năng cần thiết.
+- Restore only saved records and configs; do not create broad wildcards.
+- Preserve registrar control and domain registration throughout the rollback window.
+- Restore certificate bindings and endpoints per tested plan.
+- Verify DNS propagation, TLS, identity, and email after rollback.
+- Notify affected owners and users.
+- Record cause, timestamp, and decision.
+- Never release the domain or target resources while rollback might still be needed.
 
-Rollback DNS không phải lúc nào cũng tức thời vì resolver có thể cache record cũ. Kế hoạch cần xét TTL và thời gian propagation.
+DNS rollback is not always instantaneous because resolvers may cache old records. Plans must account for TTL and propagation time.
 
-### 9.3. Nếu phát hiện takeover hoặc dangling resource
+### 9.3. If takeover or dangling resources are discovered
 
-Nếu phát hiện hostname có thể bị bên khác chiếm:
+If a hostname may be claimable or claimed by another party:
 
-1. Không thử đăng ký hoặc tạo resource đích ngoài quy trình ứng phó.
-2. Xác định DNS record, provider và resource liên quan.
-3. Bảo toàn DNS response, timestamp, certificate và log.
-4. Chặn hoặc gỡ record nguy hiểm theo phê duyệt.
-5. Liên hệ nhà cung cấp để xác minh ownership và xử lý resource.
-6. Kiểm tra nội dung đã được phục vụ và dữ liệu có thể bị lộ.
-7. Đánh giá cookie, token, OAuth callback, email và các trust relationship liên quan.
-8. Chuyển incident response nếu có dấu hiệu phishing, credential theft hoặc dữ liệu bị truy cập.
-9. Cập nhật inventory, playbook và biện pháp phòng ngừa.
+1. Do not attempt to register or create the target resource outside the incident response process.
+2. Identify the related DNS record, provider, and resource.
+3. Preserve DNS responses, timestamps, certificates, and logs.
+4. Block or remove the dangerous record per approval.
+5. Contact the provider to verify ownership and address the resource.
+6. Inspect served content and potentially exposed data.
+7. Assess related cookies, tokens, OAuth callbacks, emails, and trust relationships.
+8. Escalate to incident response if phishing, credential theft, or data access is indicated.
+9. Update inventory, playbooks, and preventive controls.
 
-## 10. Ví dụ thực tế: retire domain cũ sau khi đổi thương hiệu
+## 10. Practical example: retiring an old domain after rebranding
 
-Một tổ chức chuyển dịch vụ từ domain cũ sang domain mới. Website chính đã chuyển nhưng domain cũ còn được dùng bởi email support, một CNAME tới nền tảng SaaS, OAuth redirect URI và chứng thư trên CDN.
+An organization migrates services from an old domain to a new domain. The main website has moved, yet the old domain is still used by support email, a CNAME to a SaaS platform, OAuth redirect URIs, and a CDN certificate.
 
-Nếu tổ chức chỉ xóa DNS và để domain hết hạn, có thể xảy ra:
+If the organization merely deletes DNS and lets the domain expire, the following could happen:
 
-- CNAME cũ trở thành dangling và bị chiếm.
-- Email gửi tới support domain bị người khác nhận sau khi domain được đăng ký lại.
-- Ứng dụng vẫn chuyển người dùng tới OAuth callback cũ.
-- Người dùng truy cập bookmark cũ thấy nội dung do bên khác kiểm soát.
+- The old CNAME becomes dangling and gets hijacked.
+- Emails sent to the old support domain are received by someone else after re-registration.
+- Applications still redirect users to the old OAuth callback.
+- Users visiting old bookmarks see third-party controlled content.
 
-Kế hoạch xử lý:
+Action plan:
 
-1. Mở change record, xác định domain cũ, subdomain, owner và ngày retire.
-2. Kiểm kê DNS, mail flow, identity provider, CDN, SaaS, certificate và đối tác.
-3. Chuyển mailbox support và recovery sang domain mới.
-4. Cập nhật OAuth redirect URI và kiểm thử login/logout.
-5. Triển khai redirect HTTPS có giới hạn cho website cũ trong giai đoạn chuyển tiếp.
-6. Xác minh và xóa custom domain binding ở SaaS trước khi gỡ CNAME.
-7. Gỡ certificate binding không còn cần, giữ chứng thư dùng chung cho hostname còn hoạt động.
-8. Theo dõi request, email và callback còn tới domain cũ.
-9. Giữ đăng ký domain cũ theo quyết định bảo vệ thương hiệu, khóa registrar và duy trì DNS tối thiểu.
-10. Đóng change sau khi owner xác nhận, kiểm thử đạt và bằng chứng được lưu.
+1. Open a change record specifying the old domain, subdomains, owner, and retirement date.
+2. Inventory DNS, mail flows, identity provider, CDN, SaaS, certificates, and partners.
+3. Migrate support and recovery mailboxes to the new domain.
+4. Update OAuth redirect URIs and test login/logout.
+5. Deploy scoped HTTPS redirects for the old website during the transition period.
+6. Verify and delete custom domain bindings at the SaaS before removing the CNAME.
+7. Remove unneeded certificate bindings while keeping shared certificates for active hostnames.
+8. Monitor requests, emails, and callbacks still reaching the old domain.
+9. Retain old domain registration for brand protection, enable registrar lock, and keep minimal DNS.
+10. Close the change after owner confirmation, passing tests, and stored evidence.
 
-Kết quả mong đợi là dịch vụ mới hoạt động, các phụ thuộc cũ được xử lý và domain cũ không bị bỏ mặc để trở thành đường tấn công.
+The expected outcome is that the new service operates properly, old dependencies are resolved, and the old domain is not abandoned to become an attack path.
 
-## 11. Hồ sơ change và bằng chứng
+## 11. Change records and evidence
 
-### 11.1. Nội dung change record
+### 11.1. Change record contents
 
-Một change record nên bao gồm:
+A change record should include:
 
-- Change ID, lý do và phạm vi domain.
-- Danh sách domain, subdomain và DNS zone.
-- Business owner, technical owner và approver.
-- Inventory phụ thuộc và nguồn xác nhận.
-- Quyết định retain, transfer, redirect hoặc release.
-- Kế hoạch chuyển dịch và thông báo.
-- Thứ tự thay đổi DNS, certificate, email, identity và cloud.
-- Thời gian thực hiện, rollback window và tiêu chí dừng.
-- Kết quả kiểm thử và giám sát.
-- Ngoại lệ còn lại, người chấp nhận và ngày review.
+- Change ID, rationale, and domain scope.
+- List of domains, subdomains, and DNS zones.
+- Business owner, technical owner, and approver.
+- Dependency inventory and confirmation sources.
+- Decision to retain, transfer, redirect, or release.
+- Migration and communication plan.
+- Sequence of DNS, certificate, email, identity, and cloud changes.
+- Execution timing, rollback window, and stop criteria.
+- Testing and monitoring results.
+- Remaining exceptions, risk acceptor, and review date.
 
-### 11.2. Mẫu hồ sơ retirement
+### 11.2. Sample retirement record
 
 ~~~yaml
 domain_retirement:
@@ -595,61 +595,61 @@ domain_retirement:
   status: pending_final_approval
 ~~~
 
-Đây là ví dụ cấu trúc minh họa. Giá trị, trường và trạng thái phải được điều chỉnh theo quy trình change management của tổ chức. Không đưa thông tin đăng nhập, authorization code hoặc private key vào change record.
+This is an illustrative schema example. Values, fields, and statuses must be tailored to the organization's change management process. Never place login credentials, authorization codes, or private keys in change records.
 
-### 11.3. Bằng chứng cần lưu
+### 11.3. Evidence to retain
 
-- DNS zone export trước và sau thay đổi.
-- Registrar và nameserver state.
-- Danh sách phụ thuộc và xác nhận owner.
-- Certificate inventory và trạng thái thu hồi.
-- Kết quả kiểm thử web, email, identity và API.
-- Log giám sát sau change.
-- Biên bản transfer hoặc quyết định retain/release.
-- Approval, rollback và ngoại lệ.
-- Inventory và tài liệu đã cập nhật.
+- Pre- and post-change DNS zone exports.
+- Registrar and nameserver state.
+- Dependency list and owner confirmations.
+- Certificate inventory and revocation status.
+- Web, email, identity, and API test results.
+- Post-change monitoring logs.
+- Transfer record or retain/release decision.
+- Approvals, rollback plan, and exceptions.
+- Updated inventory and documentation.
 
-## 12. Checklist retire domain
+## 12. Domain retirement checklist
 
-- [ ] Domain, subdomain, zone và registrar owner được xác định.
-- [ ] Có change record, approver, business owner và technical owner.
-- [ ] Đã kiểm tra mức sử dụng qua DNS, web, email, identity và API logs.
-- [ ] Đã kiểm kê phụ thuộc cloud, SaaS, CDN, certificate và đối tác.
-- [ ] Đã xác định domain thay thế hoặc quyết định giữ/chuyển/gỡ.
-- [ ] Người dùng, đối tác và nhà cung cấp được thông báo khi cần.
-- [ ] Email, mailbox, alias và recovery flow đã được xử lý.
-- [ ] OAuth, OIDC, SAML, SCIM, callback và trusted origin đã được cập nhật.
-- [ ] CNAME, A/AAAA, NS delegation và record trỏ tới resource đã giải phóng được rà soát.
-- [ ] DNSSEC và DS record được thay đổi đúng thứ tự.
-- [ ] Certificate và binding được xử lý theo phạm vi SAN.
-- [ ] Redirect, HSTS, cookie và CORS đã được đánh giá.
-- [ ] Registrar account có MFA, lock và recovery contact độc lập.
-- [ ] Quyết định retain, transfer hoặc release có phê duyệt.
-- [ ] Kiểm thử sau change và rollback đạt tiêu chí.
-- [ ] Không còn dangling DNS đã biết.
-- [ ] Inventory, tài liệu, evidence và lịch review được cập nhật.
-- [ ] Monitoring sau retirement có owner và thời hạn rõ.
+- [ ] Domain, subdomains, zone, and registrar owner are identified.
+- [ ] Change record, approver, business owner, and technical owner exist.
+- [ ] Usage has been checked via DNS, web, email, identity, and API logs.
+- [ ] Cloud, SaaS, CDN, certificate, and partner dependencies are inventoried.
+- [ ] Replacement domain or retain/transfer/release decision is defined.
+- [ ] Users, partners, and vendors are notified where needed.
+- [ ] Email, mailboxes, aliases, and recovery flows are handled.
+- [ ] OAuth, OIDC, SAML, SCIM, callbacks, and trusted origins are updated.
+- [ ] CNAME, A/AAAA, NS delegations, and records pointing to released resources are reviewed.
+- [ ] DNSSEC and DS records are changed in the proper order.
+- [ ] Certificates and bindings are handled per SAN scope.
+- [ ] Redirects, HSTS, cookies, and CORS are evaluated.
+- [ ] Registrar account has MFA, lock, and an independent recovery contact.
+- [ ] Retain, transfer, or release decision is approved.
+- [ ] Post-change tests and rollback pass criteria.
+- [ ] No known dangling DNS remains.
+- [ ] Inventory, documentation, evidence, and review schedule are updated.
+- [ ] Post-retirement monitoring has a clear owner and duration.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-**Bài tập 1 — CNAME tới SaaS đã ngừng**
+**Exercise 1 — CNAME to a retired SaaS**
 
-Một subdomain có CNAME trỏ tới dịch vụ SaaS mà tổ chức đã xóa. Hãy xác định thứ tự xử lý để tránh subdomain takeover.
+A subdomain has a CNAME pointing to a SaaS service the organization deleted. Determine the handling sequence to prevent subdomain takeover.
 
-**Gợi ý:** xác minh hostname và resource owner, kiểm tra trạng thái custom domain ở nhà cung cấp, gỡ binding hoặc resource theo quy trình, sau đó xóa CNAME và xác minh từ nhiều resolver. Không để record trỏ tới resource có thể được người khác tạo lại.
+**Hint:** verify hostname and resource owner, check custom domain status at the provider, remove the binding or resource per process, then delete the CNAME and verify from multiple resolvers. Never leave records pointing to resources that others can recreate.
 
-**Bài tập 2 — Domain cũ vẫn dùng cho khôi phục tài khoản**
+**Exercise 2 — Old domain still used for account recovery**
 
-Website đã chuyển domain nhưng email khôi phục tài khoản vẫn gửi tới domain cũ. Hãy liệt kê các bước cần hoàn thành trước khi domain được giải phóng.
+The website migrated domains, yet account recovery emails still send to the old domain. List the steps required before releasing the domain.
 
-**Gợi ý:** chuyển mailbox và địa chỉ recovery, xác minh người dùng, cập nhật identity provider và dịch vụ gửi thư, theo dõi bounce, kiểm thử quy trình khôi phục rồi mới đánh giá việc giải phóng domain.
+**Hint:** migrate mailboxes and recovery addresses, verify users, update the identity provider and mail-sending services, monitor bounces, test the recovery workflow, and only then evaluate releasing the domain.
 
-**Bài tập 3 — Quyết định retain hay release**
+**Exercise 3 — Deciding retain vs. release**
 
-Một domain chiến dịch đã ngừng hoạt động nhưng còn nhiều liên kết công khai và được dùng trong tài liệu cũ. Hãy xây dựng tiêu chí quyết định giữ, redirect, chuyển giao hoặc giải phóng.
+A campaign domain is no longer active yet still has many public links and appears in old documentation. Build criteria for deciding to retain, redirect, transfer, or release.
 
-**Gợi ý:** đánh giá thương hiệu, phishing, traffic còn sót, email, chứng thư, legal retention, chi phí duy trì, rủi ro tái đăng ký và khả năng chuyển hướng an toàn. Ghi owner, approver và ngày review.
+**Hint:** evaluate brand, phishing, remaining traffic, email, certificates, legal retention, maintenance cost, re-registration risk, and safe redirect feasibility. Record owner, approver, and review date.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Retire domain là quá trình kết thúc một định danh Internet có kiểm soát, không đơn thuần là xóa DNS hoặc để domain hết hạn. Tổ chức cần kiểm kê domain và mọi phụ thuộc, chuyển dịch vụ, xử lý email và identity, gỡ dangling DNS, quản lý chứng thư, bảo vệ registrar và quyết định rõ việc giữ, chuyển giao hay giải phóng. Kiểm thử, rollback, giám sát sau change và bằng chứng đầy đủ giúp tránh gián đoạn nghiệp vụ, domain takeover và các đường tấn công còn sót lại.
+Retiring a domain is the controlled termination of an Internet identifier—not simply deleting DNS or letting a domain expire. Organizations must inventory the domain and all dependencies, migrate services, handle email and identity, remove dangling DNS, manage certificates, protect the registrar, and make explicit retain, transfer, or release decisions. Testing, rollback, post-change monitoring, and complete evidence prevent business disruption, domain takeover, and lingering attack paths.

@@ -1,84 +1,84 @@
-# Account enumeration: ngăn rò rỉ sự tồn tại của tài khoản trong luồng xác thực
+# Account enumeration: preventing account existence leakage in authentication flows
 
-> **Chương:** Account security
+> **Chapter:** Account security
 >
-> **Học phần:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — nắm cách lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập.
+> **Module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — understand how to store and verify passwords securely against offline guessing threats, distinguish password hashing from general-purpose encryption; compare Argon2id, bcrypt, scrypt, PBKDF2; practice salting, cost factor tuning, hash upgrades, and securing login flows.
 >
-> **Mục tiêu:** Nhận diện và ngăn **account enumeration** qua phản hồi HTTP, nội dung, thời gian xử lý, luồng đăng ký/reset mật khẩu, MFA và telemetry. Biết dùng phản hồi chung, dummy password verification có giới hạn, rate limiting và quy trình khôi phục an toàn; đồng thời hiểu password hashing bảo vệ database trước dò đoán ngoại tuyến, còn account enumeration chủ yếu khai thác hành vi của ứng dụng khi xác thực trực tuyến.
+> **Goal:** Identify and prevent **account enumeration** via HTTP responses, content, processing time, registration/password reset flows, MFA, and telemetry. Know how to use generic responses, bounded dummy password verification, rate limiting, and secure recovery workflows; while understanding that password hashing protects the database against offline guessing, whereas account enumeration primarily exploits application behavior during online authentication.
 
-## 1. Account enumeration là gì?
+## 1. What is account enumeration?
 
-**Account enumeration** là hành vi xác định một định danh như email, username, số điện thoại hoặc account ID có tương ứng với tài khoản trong hệ thống hay không. Kẻ tấn công thường tự động gửi nhiều yêu cầu tới login, đăng ký, quên mật khẩu, MFA hoặc API tra cứu để thu thập danh sách tài khoản hợp lệ.
+**Account enumeration** is the act of determining whether an identifier such as an email, username, phone number, or account ID corresponds to an account in the system. Attackers often automate sending many requests to login, registration, forgot password, MFA, or lookup APIs to harvest a list of valid accounts.
 
-Ví dụ, một ứng dụng trả:
+For example, an application returns:
 
-- Email chưa đăng ký: **“Không tìm thấy tài khoản.”**
-- Email đã đăng ký nhưng sai mật khẩu: **“Mật khẩu không chính xác.”**
+- Unregistered email: **“Account not found.”**
+- Registered email with wrong password: **“Incorrect password.”**
 
-Chỉ cần quan sát phản hồi, attacker có thể phân biệt hai trường hợp mà không cần đoán được mật khẩu. Danh sách email hợp lệ sau đó có thể bị dùng cho phishing, credential stuffing, password spraying, lừa đảo hỗ trợ khách hàng hoặc nhắm vào nhân viên đặc quyền.
+Simply by observing the response, an attacker can distinguish the two cases without needing to guess the password. The list of valid emails can then be used for phishing, credential stuffing, password spraying, customer support scams, or targeting privileged employees.
 
-Enumeration không nhất thiết cần lỗi bảo mật trong KDF. Một ứng dụng có thể dùng Argon2id đúng cách nhưng vẫn làm lộ danh sách tài khoản qua **HTTP status, response body, độ dài response, thời gian, redirect, cookie, email notification hoặc telemetry public**.
+Enumeration does not necessarily require a security flaw in the KDF. An application can use Argon2id properly and still leak the account list via **HTTP status, response body, response length, timing, redirects, cookies, email notifications, or public telemetry**.
 
-### Phân biệt các rủi ro
+### Distinguishing risks
 
-| Rủi ro | Mục tiêu của attacker | Password hashing giúp gì? |
+| Risk | Attacker's goal | What does password hashing help with? |
 | --- | --- | --- |
-| **Account enumeration** | Tìm tài khoản nào tồn tại. | Không ngăn được nếu ứng dụng phản hồi khác nhau. |
-| **Credential stuffing** | Thử cặp username/password bị lộ từ dịch vụ khác. | KDF bảo vệ hash database nếu bị lấy; không ngăn password reuse ở endpoint login. |
-| **Password spraying** | Thử một vài mật khẩu phổ biến trên nhiều account. | Cost KDF tăng chi phí đoán ngoại tuyến; online cần rate limit/MFA. |
-| **Offline password cracking** | Thử đoán từ bản sao password hash. | Argon2id/scrypt/bcrypt/PBKDF2 được cấu hình đúng làm mỗi lần đoán tốn tài nguyên. |
-| **Phishing** | Lừa người dùng tiết lộ credential. | KDF không ngăn được; cần MFA chống phishing và biện pháp bảo vệ khác. |
-| **User discovery qua API** | Tra cứu profile, đơn hàng, invite, reset hoặc tổ chức. | KDF thường không liên quan; cần authorization và response policy. |
+| **Account enumeration** | Find out which accounts exist. | Cannot prevent it if the application responds differently. |
+| **Credential stuffing** | Try username/password pairs leaked from other services. | KDF protects the hash database if stolen; does not prevent password reuse at the login endpoint. |
+| **Password spraying** | Try a few common passwords across many accounts. | KDF cost increases offline guessing cost; online requires rate limiting/MFA. |
+| **Offline password cracking** | Guess passwords from a copy of password hashes. | Properly configured Argon2id/scrypt/bcrypt/PBKDF2 makes each guess resource-intensive. |
+| **Phishing** | Trick users into revealing credentials. | KDF cannot prevent it; requires phishing-resistant MFA and other protections. |
+| **User discovery via API** | Look up profiles, orders, invites, resets, or organizations. | KDF is usually unrelated; requires authorization and response policy. |
 
-**Hai lớp bảo vệ khác nhau:** password hashing bảo vệ bí mật khi database hash bị lộ; chống enumeration bảo vệ thông tin tài khoản khỏi các quan sát trực tuyến. Hệ thống cần cả hai.
+**Two different layers of defense:** password hashing protects secrets when the hash database is exposed; anti-enumeration protects account information from online observations. A system needs both.
 
-## 2. Kẻ tấn công quan sát được những gì?
+## 2. What can an attacker observe?
 
-Không chỉ nội dung thông báo. Attacker có thể gửi cùng request với nhiều định danh và so sánh các tín hiệu sau:
+It is not only message text. An attacker can send the same request with multiple identifiers and compare the following signals:
 
-| Kênh quan sát | Ví dụ rò rỉ |
+| Observation channel | Example of leakage |
 | --- | --- |
-| **HTTP status** | Tài khoản có thật trả 401, tài khoản không tồn tại trả 404. |
-| **Response body** | Một nhánh ghi “sai mật khẩu”, nhánh kia “không tìm thấy email”. |
-| **Response length/headers** | JSON có field khác nhau, Content-Length, redirect hoặc cookie khác. |
-| **Timing** | Tài khoản tồn tại chạy Argon2id verify, tài khoản không tồn tại trả ngay. |
-| **Retry/lockout** | Chỉ tài khoản thật mới bị khóa hoặc nhận 429 sau một số lần thử. |
-| **MFA challenge** | Tài khoản có MFA trả “cần OTP”, tài khoản khác trả “không tồn tại”. |
-| **Registration** | “Email đã được sử dụng” xác nhận tài khoản có thật. |
-| **Password reset** | “Email đã gửi” khác với “không có tài khoản”. |
-| **Recovery/support** | Mã lỗi, trạng thái ticket hoặc thời gian xử lý khác nhau. |
-| **Side effects** | Cookie, token, email/SMS, webhook hoặc audit event có thể quan sát/đoán được. |
+| **HTTP status** | Existing account returns 401, non-existent account returns 404. |
+| **Response body** | One branch says “wrong password”, the other says “email not found”. |
+| **Response length/headers** | JSON has different fields, different Content-Length, redirects, or cookies. |
+| **Timing** | Existing account runs Argon2id verify, non-existent account returns immediately. |
+| **Retry/lockout** | Only real accounts get locked or receive 429 after several attempts. |
+| **MFA challenge** | Account with MFA returns “OTP required”, another account returns “does not exist”. |
+| **Registration** | “Email is already in use” confirms a real account. |
+| **Password reset** | “Email sent” differs from “no account found”. |
+| **Recovery/support** | Different error codes, ticket statuses, or processing times. |
+| **Side effects** | Observable/predictable cookies, tokens, email/SMS, webhooks, or audit events. |
 
-Một hệ thống có thể dùng cùng câu thông báo nhưng vẫn rò rỉ qua status code hoặc thời gian. Vì vậy cần xem **toàn bộ observable behavior** của endpoint, không chỉ chuỗi text trên giao diện.
+A system can use the exact same message text and still leak through status codes or timing. Therefore, it is necessary to examine the **entire observable behavior** of the endpoint, not just text strings in the UI.
 
-## 3. Threat model và phạm vi bảo vệ
+## 3. Threat model and protection scope
 
-Trước khi chọn biện pháp, hãy xác định:
+Before choosing mitigations, define:
 
-- **Attacker:** người chưa đăng nhập, bot, người dùng có tài khoản bình thường, đối tác tích hợp hoặc insider có quyền hạn chế.
-- **Nguồn dữ liệu attacker biết:** danh sách email công khai, tên miền công ty, username dự đoán, dữ liệu rò rỉ từ dịch vụ khác.
-- **Endpoint có thể gọi:** login, signup, password reset, account recovery, MFA enrollment, invite acceptance, user search hoặc API public.
-- **Giới hạn quan sát:** status/body/timing, quota, CAPTCHA, email/SMS side effect, redirect và response headers.
-- **Tài khoản mục tiêu:** user thông thường, admin, service account, nhân viên, khách hàng VIP hoặc tenant cụ thể.
-- **Tác động:** phishing có mục tiêu, credential stuffing, password spraying, social engineering, lạm dụng luồng recovery hoặc dò thông tin nhân sự.
+- **Attacker:** unauthenticated user, bot, normal account user, integration partner, or insider with limited privileges.
+- **Data sources known to the attacker:** public email lists, company domains, predictable usernames, leaked data from other services.
+- **Callable endpoints:** login, signup, password reset, account recovery, MFA enrollment, invite acceptance, user search, or public APIs.
+- **Observation limits:** status/body/timing, quota, CAPTCHA, email/SMS side effects, redirects, and response headers.
+- **Target accounts:** regular users, admins, service accounts, employees, VIP customers, or specific tenants.
+- **Impact:** targeted phishing, credential stuffing, password spraying, social engineering, recovery flow abuse, or probing employee information.
 
-Không phải mọi API đều cần che giấu sự tồn tại của account trong mọi ngữ cảnh. Ví dụ, quản trị viên đã xác thực và có quyền quản lý người dùng có thể cần xem trạng thái tài khoản. Nhưng **API public hoặc luồng trước xác thực** nên có chính sách rõ ràng và không vô tình tiết lộ trạng thái qua lỗi.
+Not every API needs to hide account existence in every context. For example, an authenticated administrator authorized to manage users may need to view account status. However, **public APIs or pre-authentication flows** should have a clear policy and not accidentally disclose status through errors.
 
-### Nguyên tắc thiết kế
+### Design principles
 
-1. **Generic response:** phản hồi bên ngoài giống nhau cho các trạng thái nhạy cảm.
-2. **Comparable work:** tránh nhánh không tồn tại trả về tức thì trong khi nhánh có tài khoản chạy KDF đắt tiền.
-3. **Consistent state transitions:** không làm lộ lockout, MFA hoặc account status qua response.
-4. **Abuse resistance:** rate limit theo IP và định danh đã chuẩn hóa, quota toàn hệ thống, KDF concurrency limit.
-5. **Out-of-band delivery:** email/SMS được xử lý bất đồng bộ; không chờ gửi để quyết định response public.
-6. **Internal observability:** log/metrics phân biệt nguyên nhân bên trong nhưng không đưa chi tiết đó cho caller.
-7. **Recovery without disclosure:** người dùng thật có cách khôi phục tài khoản, nhưng attacker không biết định danh có tồn tại hay không.
+1. **Generic response:** identical external responses for sensitive states.
+2. **Comparable work:** avoid having the non-existent branch return instantaneously while the existing-account branch runs an expensive KDF.
+3. **Consistent state transitions:** do not expose lockout, MFA, or account status via responses.
+4. **Abuse resistance:** rate limiting by IP and normalized identifier, global system quota, KDF concurrency limit.
+5. **Out-of-band delivery:** email/SMS are processed asynchronously; do not wait for delivery to decide the public response.
+6. **Internal observability:** logs/metrics distinguish internal causes without exposing those details to the caller.
+7. **Recovery without disclosure:** legitimate users have a way to recover their accounts, while attackers do not know whether an identifier exists.
 
-## 4. Phản hồi chung cho login
+## 4. Generic response for login
 
-Một API login không nên cho biết username/email có tồn tại hay không.
+A login API should not reveal whether a username/email exists.
 
-### Hành vi không an toàn
+### Insecure behavior
 
 ~~~http
 POST /login
@@ -87,7 +87,7 @@ Content-Type: application/json
 {"email":"alice@example.test","password":"wrong"}
 ~~~
 
-Tài khoản có tồn tại:
+Account exists:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -96,7 +96,7 @@ Content-Type: application/json
 {"error":"INVALID_PASSWORD"}
 ~~~
 
-Tài khoản không tồn tại:
+Account does not exist:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -105,50 +105,50 @@ Content-Type: application/json
 {"error":"ACCOUNT_NOT_FOUND"}
 ~~~
 
-Attacker không cần đo timing; chỉ cần so mã lỗi.
+The attacker does not need to measure timing; simply comparing error codes suffices.
 
-### Hành vi phù hợp hơn
+### More appropriate behavior
 
 ~~~http
 HTTP/1.1 401 Unauthorized
 Content-Type: application/json
 Cache-Control: no-store
 
-{"error":"INVALID_CREDENTIALS","message":"Thông tin đăng nhập không hợp lệ."}
+{"error":"INVALID_CREDENTIALS","message":"Invalid login credentials."}
 ~~~
 
-Dùng cùng phản hồi công khai cho:
+Use the same public response for:
 
-- Account không tồn tại.
-- Password không đúng.
-- Account bị vô hiệu hóa/khóa nếu policy yêu cầu che trạng thái.
-- Credential không còn hợp lệ.
-- MFA chưa thể hoàn tất, tùy thiết kế flow và thông tin caller đã được phép biết.
+- Account does not exist.
+- Incorrect password.
+- Account is disabled/locked if policy requires hiding status.
+- Credential is no longer valid.
+- MFA cannot yet be completed, depending on flow design and information the caller is already permitted to know.
 
-**Không nhất thiết mọi lỗi kỹ thuật phải trả 401.** Nếu DB/KMS/KDF backend thực sự unavailable, dịch vụ có thể trả lỗi tạm thời chung như 503. Tuy nhiên, không để một tài khoản cụ thể trả 503 trong khi account khác trả 401 chỉ vì trạng thái account có thể được suy ra từ dependency path. Cần phân biệt lỗi dịch vụ với mismatch, nhưng không tiết lộ account existence.
+**Not every technical error must return 401.** If the DB/KMS/KDF backend is genuinely unavailable, the service may return a generic transient error such as 503. However, do not let a specific account return 503 while another returns 401 just because account state can be inferred from the dependency path. Service errors must be distinguished from mismatches, without disclosing account existence.
 
-Nếu KMS/pepper chỉ được gọi ở nhánh account có thật còn nhánh dummy không dùng KMS, một KMS outage cũng có thể tạo timing/status side channel. Khi dependency bắt buộc của dịch vụ không sẵn sàng, có thể dùng readiness/circuit breaker để áp cùng phản hồi service-unavailable cho toàn bộ nhóm request bị ảnh hưởng; hoặc thiết kế dependency path tương đương đã được review. Không để response phụ thuộc vào việc định danh có account hay không.
+If KMS/pepper is only called in the existing-account branch while the dummy branch does not use KMS, a KMS outage can also create a timing/status side channel. When a required service dependency is unavailable, readiness/circuit breakers can be used to apply the same service-unavailable response across the entire affected request group; or an equivalent reviewed dependency path can be designed. Do not let the response depend on whether an identifier has an account.
 
-### Hợp đồng response
+### Response contract
 
-- Status code, response body schema và headers phải nhất quán cho các trường hợp **credential không hợp lệ**.
-- Không trả field như account_exists, account_status, mfa_enabled hoặc password_expired trước khi caller được xác thực và có quyền biết.
-- Không đưa internal error code, SQL error, scheme/cost hash hoặc exception detail vào response public.
-- Không redirect tới các trang khác nhau theo trạng thái tài khoản nếu redirect có thể quan sát.
-- Không cache phản hồi nhạy cảm ở shared proxy; dùng Cache-Control phù hợp, thường là no-store cho auth response.
-- Nội dung bản địa hóa không được vô tình dùng câu khác nhau cho cùng nhóm lỗi.
+- Status code, response body schema, and headers must be consistent across **invalid credential** cases.
+- Do not return fields such as `account_exists`, `account_status`, `mfa_enabled`, or `password_expired` before the caller is authenticated and authorized to know.
+- Do not include internal error codes, SQL errors, hash scheme/cost, or exception details in public responses.
+- Do not redirect to different pages based on account state if redirects are observable.
+- Do not cache sensitive responses in shared proxies; use an appropriate `Cache-Control`, typically `no-store` for auth responses.
+- Localized content must not inadvertently use different phrasing for the same error group.
 
-## 5. Timing side channel: vì sao tài khoản không tồn tại thường trả lời nhanh hơn?
+## 5. Timing side channel: why do non-existent accounts often respond faster?
 
-Với account tồn tại, backend thường:
+For an existing account, the backend typically:
 
-1. Chuẩn hóa định danh.
-2. Tra credential.
-3. Đọc scheme, salt và cost.
-4. Chạy Argon2id/bcrypt/scrypt/PBKDF2 verify.
-5. Kiểm tra account state/MFA/session.
+1. Normalizes the identifier.
+2. Looks up the credential.
+3. Reads the scheme, salt, and cost.
+4. Runs Argon2id/bcrypt/scrypt/PBKDF2 verify.
+5. Checks account state/MFA/session.
 
-Với account không tồn tại, một triển khai ngây thơ có thể trả về ngay sau bước tra DB. Sự chênh lệch hàng chục hoặc hàng trăm mili giây có thể đo được qua nhiều request, dù response body giống hệt.
+For a non-existent account, a naive implementation might return immediately after the DB lookup step. A difference of tens or hundreds of milliseconds can be measured across multiple requests, even with an identical response body.
 
 ~~~mermaid
 sequenceDiagram
@@ -157,36 +157,36 @@ sequenceDiagram
     participant DB
     participant KDF
 
-    A->>API: Login với email tồn tại
+    A->>API: Login with existing email
     API->>DB: Lookup credential
-    DB-->>API: Hash có thật
+    DB-->>API: Real hash
     API->>KDF: Verify Argon2id
-    KDF-->>API: Mismatch sau khi chạy KDF
+    KDF-->>API: Mismatch after running KDF
     API-->>A: INVALID_CREDENTIALS
 
-    A->>API: Login với email không tồn tại
+    A->>API: Login with non-existent email
     API->>DB: Lookup credential
-    DB-->>API: Không có record
-    Note over API: Triển khai ngây thơ trả ngay
+    DB-->>API: No record
+    Note over API: Naive implementation returns immediately
     API-->>A: INVALID_CREDENTIALS
 ~~~
 
-Hai response có thể giống nhau về JSON nhưng timing khác nhau. Attacker có thể lặp lại, lấy median/percentile và lọc nhiễu mạng để suy luận.
+Two responses may have identical JSON but different timing. An attacker can repeat requests, take the median/percentile, and filter network noise to infer existence.
 
-### Đo timing đúng cách
+### Measuring timing properly
 
-- Dùng nhiều lần thử trong môi trường được phép và so **phân phối**, không chỉ một request.
-- So p50/p95 và khoảng tin cậy theo từng nhóm thử nghiệm; median giảm ảnh hưởng outlier nhưng không chứng minh timing-safe.
-- Thử từ nhiều mạng/region, có và không có cache warm-up.
-- Kiểm tra account hiện có với các scheme/cost khác nhau trong giai đoạn migration.
-- Kiểm tra các trường hợp account disabled/locked, email chưa xác minh và MFA enrollment.
-- Đo cả response time lẫn headers/body length/redirect; không chỉ thời gian KDF.
+- Use multiple trials in an authorized environment and compare **distributions**, not just a single request.
+- Compare p50/p95 and confidence intervals per test group; median reduces outlier impact but does not prove constant-time behavior.
+- Test from multiple networks/regions, with and without cache warm-up.
+- Test existing accounts with different schemes/costs during migration phases.
+- Test disabled/locked accounts, unverified emails, and MFA enrollment cases.
+- Measure both response time and headers/body length/redirects; not only KDF duration.
 
-Không cần thực hiện enumeration trên tài khoản người dùng thật để test; dùng **synthetic accounts và định danh giả** trong staging.
+Do not perform enumeration against real user accounts for testing; use **synthetic accounts and fake identifiers** in staging.
 
-## 6. Dummy password verification để cân bằng nhánh không tồn tại
+## 6. Dummy password verification to balance the non-existent branch
 
-Một biện pháp thường dùng là tạo sẵn một **dummy password hash** bằng KDF mục tiêu, rồi khi account không tồn tại vẫn gọi verifier với password ứng viên và dummy hash đó. Như vậy nhánh “không tìm thấy record” cũng thực hiện công việc KDF có chi phí gần tương đương profile được chọn.
+A common mitigation is to pre-generate a **dummy password hash** using the target KDF, and when an account does not exist, still invoke the verifier with the candidate password and that dummy hash. Thus, the “record not found” branch also performs KDF work at a cost roughly equivalent to the selected profile.
 
 ~~~text
 if account exists and credential is eligible:
@@ -197,21 +197,21 @@ else:
 return generic_invalid_credentials
 ~~~
 
-Dummy hash:
+The dummy hash:
 
-- Được tạo **một lần khi provisioning/deploy** bằng thư viện password hashing chuẩn.
-- Có scheme/variant và cost gần với profile xác minh phổ biến hiện hành.
-- Dùng salt ngẫu nhiên được sinh bởi thư viện khi tạo hash.
-- Không được tạo lại ngẫu nhiên cho mỗi request, vì bản thân việc tạo hash mới làm chi phí/độ trễ khác.
-- Không cần lưu mật khẩu plaintext tương ứng; chỉ cần encoded hash đã tạo sẵn.
-- Không được dùng để cấp session trong bất kỳ trường hợp nào.
-- Khi policy KDF đổi, phải cập nhật dummy profile và kiểm thử tương thích trước khi rollout.
+- Is generated **once during provisioning/deployment** using the standard password hashing library.
+- Has a scheme/variant and cost close to the current common verification profile.
+- Uses a random salt generated by the library when creating the hash.
+- Must not be randomly regenerated per request, because generating a new hash itself alters cost/latency.
+- Does not require storing the corresponding plaintext password; only the pre-generated encoded hash is needed.
+- Must never be used to issue a session under any circumstances.
+- When KDF policy changes, the dummy profile must be updated and compatibility-tested before rollout.
 
-**Dummy hash không phải credential của một user** và không nên được đưa vào bảng người dùng như một account giả có thể đăng nhập.
+**A dummy hash is not a user's credential** and should not be inserted into the users table as a fake loginable account.
 
-### Ví dụ Python với argon2-cffi
+### Python example with argon2-cffi
 
-Ví dụ sau minh họa ứng dụng chỉ sử dụng **một profile Argon2id hiện hành**. Dummy PHC được provision sẵn bằng một mật khẩu ngẫu nhiên có entropy cao; plaintext đó không được giữ lại. Encoded hash có thể được cấu hình vì nó không phải password của người dùng.
+The following example illustrates an application using only **one current Argon2id profile**. The dummy PHC is pre-provisioned with a high-entropy random password; that plaintext is not retained. The encoded hash can be configured because it is not a user's password.
 
 ~~~python
 from argon2 import PasswordHasher, Type
@@ -223,14 +223,14 @@ from argon2.exceptions import (
 
 hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB, ví dụ 64 MiB; phải benchmark.
+    memory_cost=65536,  # KiB, e.g. 64 MiB; must be benchmarked.
     parallelism=1,
     salt_len=16,
     hash_len=32,
     type=Type.ID,
 )
 
-# Được tạo offline/provisioning bằng cùng policy, không tạo mỗi request.
+# Generated offline/at provisioning with the same policy, not per request.
 DUMMY_ARGON2ID_PHC = load_validated_dummy_phc_from_config()
 
 
@@ -246,8 +246,8 @@ def verify_login_candidate(candidate_password, credential):
         and credential.profile == "current"
     )
 
-    # Account không tồn tại hoặc không được phép password-login
-    # vẫn thực hiện một phép dummy verify theo profile hiện hành.
+    # Non-existent account or password-login disallowed
+    # still performs a dummy verify under the current profile.
     encoded_hash = (
         credential.encoded_hash
         if eligible
@@ -259,71 +259,71 @@ def verify_login_candidate(candidate_password, credential):
     except VerifyMismatchError:
         matched = False
     except (InvalidHashError, VerificationError) as exc:
-        # Không chuyển lỗi backend/format thành password mismatch.
+        # Do not turn backend/format errors into password mismatch.
         raise PasswordVerifierUnavailable() from exc
 
-    # Dummy hash tuyệt đối không thể tạo ra đăng nhập thành công.
+    # Dummy hash must never produce a successful login.
     return bool(eligible and matched)
 ~~~
 
-Đây là **mẫu minh họa**, cần hoàn thiện interface repository/config/error cho ứng dụng thật. Một số điểm quan trọng:
+This is an **illustrative pattern**; repository/config/error interfaces must be completed for a real application. Key points:
 
-- Hàm load dummy hash cần xác nhận scheme là **Argon2id**, parameters nằm trong allowlist và có thể verify bằng phiên bản thư viện đang chạy.
-- Đoạn code chỉ minh họa dịch vụ có một profile Argon2id hiện hành. Nếu hệ thống vẫn cho phép credential legacy, phải dispatch verifier legacy theo allowlist và giữ đúng input profile/cost đã lưu; không dùng ví dụ này để âm thầm từ chối tài khoản legacy. Timing khác nhau giữa các profile cần được đánh giá riêng.
-- Nếu dummy PHC lỗi hoặc không tương thích, readiness/health check phải phát hiện trước khi phục vụ login.
-- Không bắt mọi exception rồi trả false; lỗi KMS/native binding/DB khác với mismatch.
-- Account locked/disabled có thể đi vào nhánh dummy theo policy để không lộ trạng thái; tuyệt đối không cấp session.
-- Không dùng ví dụ này làm bằng chứng mọi nhánh đã constant-time; DB lookup, cache, queue và mạng vẫn tạo timing variance.
+- The dummy hash loader must verify that the scheme is **Argon2id**, parameters are within the allowlist, and it can be verified by the running library version.
+- The snippet only illustrates a service with a single current Argon2id profile. If the system still allows legacy credentials, it must dispatch the legacy verifier per allowlist and preserve the exact stored input profile/cost; do not use this example to silently reject legacy accounts. Timing differences between profiles must be evaluated separately.
+- If the dummy PHC is malformed or incompatible, readiness/health checks must detect it before serving logins.
+- Do not catch all exceptions and return false; KMS/native binding/DB errors differ from a mismatch.
+- Locked/disabled accounts can enter the dummy branch per policy so status is not leaked; never issue a session.
+- Do not use this example as proof that all branches are constant-time; DB lookups, caches, queues, and networks still introduce timing variance.
 
-### Hạn chế khi hệ thống có nhiều thuật toán legacy
+### Limitations when the system has multiple legacy algorithms
 
-Trong quá trình chuyển từ bcrypt/PBKDF2/scrypt sang Argon2id, **cost giữa các credential có thể khác nhau**. Một dummy Argon2id hash không tự cân bằng hoàn toàn với một bcrypt hash nhanh hơn hoặc PBKDF2 có iteration khác. Attacker có thể suy ra profile hoặc sự tồn tại từ phân phối timing.
+During migration from bcrypt/PBKDF2/scrypt to Argon2id, **costs across credentials can differ**. An Argon2id dummy hash does not automatically balance against a faster bcrypt hash or PBKDF2 with a different iteration count. Attackers may infer profile or existence from the timing distribution.
 
-Các lựa chọn cần cân nhắc:
+Options to consider:
 
-1. **Rút ngắn thời gian tồn tại của legacy:** ưu tiên rehash-on-login khi verify thành công và có kế hoạch recovery cho tài khoản dormant.
-2. **Profile-aware workload equalization:** đánh giá các profile legacy được hỗ trợ và bổ sung công việc có giới hạn để giảm chênh lệch có thể đo; phải benchmark vì tăng KDF work cho request.
-3. **Dummy profile phù hợp:** giữ một hoặc một số dummy hash cho cohort đã định nghĩa nếu cần, nhưng không cho client quyết định profile.
-4. **Generic response + rate limit + monitoring:** luôn cần, ngay cả khi đã dùng dummy hash.
-5. **Không tuyên bố constant-time tuyệt đối:** phân biệt thời gian mạng, database, queue, cache và thuật toán là khó; mục tiêu là giảm tín hiệu hữu ích cho attacker trong threat model đã đánh giá.
+1. **Shorten legacy lifespan:** prioritize rehash-on-login upon successful verification and have a recovery plan for dormant accounts.
+2. **Profile-aware workload equalization:** evaluate supported legacy profiles and add bounded work to reduce measurable disparity; must be benchmarked because it increases KDF work per request.
+3. **Appropriate dummy profile:** maintain one or more dummy hashes for defined cohorts if needed, but never let the client choose the profile.
+4. **Generic response + rate limit + monitoring:** always required, even when using a dummy hash.
+5. **Do not claim absolute constant-time:** isolating network, database, queue, cache, and algorithm timing is hard; the goal is to reduce useful signal for attackers within the evaluated threat model.
 
-Không nên chạy tất cả KDF legacy dummy trên mỗi request để cố đạt thời gian bằng nhau; chi phí có thể trở thành DoS. Mọi equalization cần **giới hạn tài nguyên và kiểm thử tải**.
+Do not run every legacy dummy KDF on every request to try to achieve equal timing; the cost can become a DoS vector. Any equalization must be **resource-bounded and load-tested**.
 
-## 7. Account disabled, locked và password expired
+## 7. Disabled, locked, and password-expired accounts
 
-Account status cũng có thể bị lộ nếu backend xử lý khác nhau:
+Account status can also leak if the backend handles states differently:
 
-| Trạng thái thật | Phản hồi dễ gây lộ | Phản hồi public phù hợp |
+| Actual state | Leaky response | Appropriate public response |
 | --- | --- | --- |
-| Account không tồn tại | 404 ACCOUNT_NOT_FOUND | Thông tin đăng nhập không hợp lệ. |
-| Password sai | 401 WRONG_PASSWORD | Thông tin đăng nhập không hợp lệ. |
-| Account disabled | 403 ACCOUNT_DISABLED | Phản hồi chung hoặc hướng dẫn chung đã được duyệt. |
-| Account locked | 423 ACCOUNT_LOCKED | Phản hồi chung, rate limiting có kiểm soát. |
-| Email chưa xác minh | 403 EMAIL_NOT_VERIFIED | Phản hồi chung; hướng dẫn xác minh chỉ khi có quyền phù hợp. |
-| Password cần đổi | 403 PASSWORD_EXPIRED | Không lộ trước khi chứng minh quyền; dùng flow step-up riêng. |
+| Account does not exist | 404 ACCOUNT_NOT_FOUND | Invalid login credentials. |
+| Wrong password | 401 WRONG_PASSWORD | Invalid login credentials. |
+| Account disabled | 403 ACCOUNT_DISABLED | Generic response or approved generic guidance. |
+| Account locked | 423 ACCOUNT_LOCKED | Generic response, controlled rate limiting. |
+| Email not verified | 403 EMAIL_NOT_VERIFIED | Generic response; verification instructions only when appropriately authorized. |
+| Password change required | 403 PASSWORD_EXPIRED | Do not reveal before proving possession; use a separate step-up flow. |
 
-Đây là **quy tắc phản hồi public**, không có nghĩa backend phải quên trạng thái thật. Nội bộ vẫn cần lưu account status và từ chối session đúng cách.
+These are **public response rules**; they do not mean the backend forgets the actual state. Internally, account status must still be stored and session issuance properly denied.
 
-### Có nên chạy verify cho account disabled?
+### Should verification run for disabled accounts?
 
-Tùy threat model và chính sách. Nếu account disabled trả ngay còn account active chạy Argon2id, attacker có thể phân loại. Có thể thực hiện **dummy KDF** cho các trạng thái bị chặn trước password verification. Với account có credential thật, một số hệ thống vẫn chạy verify thật rồi chỉ từ chối sau khi kiểm tra account state, nhưng cách này có thể tiết lộ qua cost khác nhau. Phải lựa chọn và đo.
+Depends on the threat model and policy. If a disabled account returns immediately while an active account runs Argon2id, an attacker can classify them. **Dummy KDF** can be executed for blocked states prior to password verification. For accounts with real credentials, some systems still run the real verify and only reject after checking account state, though this can leak via differing costs. Choices must be made and measured.
 
-**Không được cấp session chỉ vì mật khẩu khớp** khi account bị khóa/disabled, chưa xác minh email theo policy hoặc bị yêu cầu step-up. Anti-enumeration không được làm suy yếu authorization.
+**Never issue a session solely because the password matched** when the account is locked/disabled, email is unverified per policy, or step-up is required. Anti-enumeration must not weaken authorization.
 
-## 8. Đăng ký tài khoản: tránh thông báo “email đã tồn tại”
+## 8. Account registration: avoiding “email already exists” messages
 
-Signup thường có response rất rõ:
+Signup often has very explicit responses:
 
 ~~~text
-Email chưa tồn tại -> "Đăng ký thành công"
-Email đã tồn tại   -> "Email đã được sử dụng"
+Email does not exist -> "Registration successful"
+Email already exists -> "Email is already in use"
 ~~~
 
-Điều này cung cấp một API kiểm tra danh sách email miễn phí.
+This provides a free email-list checking API.
 
-### Response chung
+### Generic response
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -331,31 +331,31 @@ Content-Type: application/json
 Cache-Control: no-store
 
 {
-  "message": "Nếu địa chỉ này đủ điều kiện, bạn sẽ nhận được hướng dẫn tiếp theo."
+  "message": "If this address is eligible, you will receive further instructions."
 }
 ~~~
 
-Response này có thể dùng cho cả trường hợp account mới được tạo và email đã có tài khoản, tùy thiết kế sản phẩm. Nếu email đã tồn tại, hệ thống có thể gửi hướng dẫn đăng nhập/khôi phục chung cho chính chủ, nhưng phải tránh tạo email spam hoặc tiết lộ thông tin cho người gửi request.
+This response can be used both when a new account is created and when the email already has an account, depending on product design. If the email already exists, the system can send generic login/recovery instructions to the rightful owner, while avoiding email spam or leaking information to the requester.
 
-### Xử lý backend
+### Backend handling
 
-- Chuẩn hóa email/username theo **quy tắc định danh ổn định** trước lookup; không tự áp quy tắc đặc thù nhà cung cấp email như bỏ dấu chấm hoặc xóa phần plus-tag nếu hệ thống không định nghĩa như vậy.
-- Đặt unique constraint ở database để chống hai request signup đồng thời tạo hai account cùng định danh.
-- Xử lý conflict nội bộ rồi trả response public chung.
-- Gửi email qua **outbox/worker bất đồng bộ**, không chờ SMTP hoặc provider phản hồi trước khi trả.
-- Rate limit signup theo IP, normalized identifier và các tín hiệu abuse; không dùng response khác nhau để báo account tồn tại.
-- Không tạo password hash cho account duplicate rồi bỏ đi nếu không cần; KDF vô ích có thể tạo DoS. Nếu các nhánh có timing khác biệt, xử lý bằng response policy và workload đã đo.
-- Không phát token activation cho account hiện hữu chỉ vì attacker nhập email của nạn nhân.
+- Normalize email/username according to a **consistent identifier rule** before lookup; do not arbitrarily apply email-provider-specific rules such as stripping dots or removing plus-tags unless the system defines them that way.
+- Place a unique constraint in the database to prevent two concurrent signup requests from creating two accounts with the same identifier.
+- Handle conflicts internally and then return the generic public response.
+- Send emails via an **asynchronous outbox/worker**; do not wait for SMTP or provider responses before returning.
+- Rate limit signup by IP, normalized identifier, and abuse signals; do not use differing responses to indicate account existence.
+- Do not hash a password for a duplicate account and discard it unnecessarily; useless KDF work can cause DoS. If branches differ in timing, address it with response policy and measured workload.
+- Do not issue an activation token for an existing account just because an attacker submitted the victim's email.
 
-### Cạnh tranh signup
+### Signup race conditions
 
-Hai request cùng email có thể đồng thời qua bước kiểm tra “chưa tồn tại”. **Unique constraint** phải là điểm quyết định cuối cùng. Nếu một request thắng và request kia bị conflict, hai response public vẫn giống nhau; không gửi hai invitation hoặc tạo trạng thái nửa vời.
+Two requests with the same email can simultaneously pass the “does not exist” check. The **unique constraint** must be the final arbiter. If one request wins and the other hits a conflict, both public responses remain identical; do not send two invitations or leave a half-built state.
 
-## 9. Quên mật khẩu/reset: luôn phản hồi như nhau
+## 9. Forgot password / reset: always respond identically
 
-Password reset là endpoint enumeration phổ biến vì người dùng thường nhập email và hệ thống biết rõ có tài khoản hay không.
+Password reset is a common enumeration endpoint because users typically submit an email and the system knows clearly whether an account exists.
 
-### Response public
+### Public response
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -363,86 +363,86 @@ Content-Type: application/json
 Cache-Control: no-store
 
 {
-  "message": "Nếu tài khoản đủ điều kiện, hướng dẫn khôi phục sẽ được gửi."
+  "message": "If the account is eligible, recovery instructions will be sent."
 }
 ~~~
 
-Trả cùng status/body cho:
+Return the same status/body for:
 
-- Email không có tài khoản.
-- Email có tài khoản và đủ điều kiện reset.
-- Account đã bị disabled hoặc bị hạn chế recovery.
-- Request đã được gửi trước đó và đang trong cooldown.
+- Email has no account.
+- Email has an account and is eligible for reset.
+- Account is disabled or restricted from recovery.
+- A request was already sent previously and is in cooldown.
 
-Trường hợp rate-limited hoặc dependency lỗi có thể cần response riêng theo chính sách dịch vụ, nhưng phải tránh mã lỗi riêng gắn với sự tồn tại của account. Không trả reset token, link hay trạng thái gửi email trong response.
+Rate-limited or dependency-error cases may require distinct responses per service policy, but avoid distinct error codes tied to account existence. Do not return the reset token, link, or email delivery status in the response.
 
-### Luồng xử lý an toàn
+### Secure processing flow
 
-1. Validate cấu trúc input và giới hạn độ dài.
-2. Chuẩn hóa identifier theo quy tắc đã định nghĩa.
-3. Rate limit theo IP và identifier đã bảo vệ (ví dụ HMAC của normalized identifier trong limiter), không dùng raw email làm metric label.
-4. Tạo request/event nội bộ với ID duy nhất; **không tạo token cho account không tồn tại**.
-5. Nếu account tồn tại và policy cho phép, tạo reset token ngẫu nhiên bằng CSPRNG, lưu **digest của token** cùng expiry/consumed/revision.
-6. Ghi notification/outbox trong transaction; gửi bất đồng bộ.
-7. Trả response chung, không đợi email provider.
-8. Khi token được dùng, kiểm tra expiry, one-time consumption và account revision trong transaction; thay password bằng Argon2id (hoặc policy hiện hành) với salt mới.
-9. Thu hồi token khác/session theo policy, tăng credential revision/session epoch.
-10. Ghi audit event không chứa token hoặc mật khẩu.
+1. Validate input structure and length limits.
+2. Normalize the identifier according to defined rules.
+3. Rate limit by IP and protected identifier (e.g., HMAC of the normalized identifier in the limiter); do not use raw email as a metric label.
+4. Create an internal request/event with a unique ID; **do not generate a token for non-existent accounts**.
+5. If the account exists and policy permits, generate a random reset token via CSPRNG, and store the **token digest** along with expiry/consumed/revision.
+6. Write the notification/outbox record inside the transaction; send asynchronously.
+7. Return the generic response without waiting on the email provider.
+8. When the token is redeemed, verify expiry, one-time consumption, and account revision in a transaction; replace the password using Argon2id (or current policy) with a fresh salt.
+9. Revoke other tokens/sessions per policy and increment credential revision/session epoch.
+10. Write an audit event containing no token or password.
 
-**Không lưu reset token plaintext trong database/log.** Một lựa chọn phổ biến là token có entropy cao, gửi cho người dùng qua kênh đã xác minh, và chỉ lưu digest để đối chiếu. Token phải có thời hạn, dùng một lần và được ràng buộc đúng account/action.
+**Do not store plaintext reset tokens in the database/logs.** A common choice is a high-entropy token delivered to the user over a verified channel, storing only the digest for comparison. Tokens must be time-limited, single-use, and bound to the right account/action.
 
-### Tránh side channel qua email delivery
+### Avoiding side channels via email delivery
 
-Không gửi email đồng bộ rồi trả response sau khi provider hoàn tất. Tài khoản tồn tại có thể mất 200 ms đến vài giây, tài khoản không tồn tại trả ngay. Thay vào đó:
+Do not send email synchronously and return the response after the provider finishes. Existing accounts may take 200 ms to several seconds, while non-existent accounts return immediately. Instead:
 
-- Ghi outbox event và trả response theo SLA đã thiết kế.
-- Worker xử lý email bất đồng bộ, có retry/backoff và dedup.
-- Không đưa raw reset token vào metric/log; nếu cần link trong email, chỉ worker được quyền truy cập secret theo thời gian cần thiết.
-- Không cung cấp API public để kiểm tra trạng thái email đã gửi cho một địa chỉ cụ thể.
-- Bounce/complaint feedback từ email provider không được phản hồi ngược cho requester chưa xác thực.
+- Write an outbox event and return the response within the designed SLA.
+- Worker processes email asynchronously with retry/backoff and deduplication.
+- Do not put raw reset tokens in metrics/logs; if a link is needed in email, only the worker has access to the secret for the required duration.
+- Do not expose a public API to check whether an email was sent to a specific address.
+- Bounce/complaint feedback from the email provider must not be surfaced back to an unauthenticated requester.
 
-## 10. Account recovery, MFA và thay đổi thông tin bảo mật
+## 10. Account recovery, MFA, and security info changes
 
-Các luồng này có thể tiết lộ nhiều hơn login:
+These flows can reveal even more than login:
 
-- “Tài khoản này đã bật MFA.”
-- “Không có số điện thoại nào khớp.”
-- “Recovery code không hợp lệ vì account không tồn tại.”
-- “Bạn chưa đăng ký passkey.”
-- “Địa chỉ email mới đã thuộc tài khoản khác.”
+- “This account has MFA enabled.”
+- “No matching phone number.”
+- “Recovery code is invalid because the account does not exist.”
+- “You have not registered a passkey.”
+- “The new email address belongs to another account.”
 
-| Flow | Điều tránh tiết lộ | Hướng xử lý |
+| Flow | What to avoid disclosing | Handling approach |
 | --- | --- | --- |
-| MFA challenge | Account có bật MFA hay không trước khi xác thực đủ. | Dùng response/flow chung; chỉ hiển thị phương thức sau bước xác minh thích hợp. |
-| Recovery code | User có recovery code đã đăng ký hay không. | Không tiết lộ trạng thái; verify theo account context và one-time policy. |
-| Passkey/WebAuthn | Có credential cho email/username hay không. | Dùng discoverable/conditional UI và phản hồi không làm lộ account registry; tuân thủ giao thức. |
-| Thêm/đổi email | Email mới đã được dùng bởi người khác. | Phản hồi chung và xác minh quyền sở hữu; không tiết lộ chủ tài khoản hiện tại. |
-| Đổi số điện thoại | Số có account hay không. | Không cung cấp API lookup public; xác minh kênh và authorization. |
-| Invite acceptance | Email đã thuộc tenant/account nào. | Token invite có scope/expiry, response chung trước xác thực. |
+| MFA challenge | Whether the account has MFA enabled before sufficient authentication. | Use generic responses/flows; display methods only after an appropriate verification step. |
+| Recovery code | Whether the user has registered recovery codes. | Do not disclose status; verify against account context and one-time policy. |
+| Passkey/WebAuthn | Whether a credential exists for the email/username. | Use discoverable/conditional UI and responses that do not leak account registry; follow protocol specs. |
+| Add/change email | New email is already used by someone else. | Generic response and ownership verification; do not reveal the current account owner. |
+| Change phone number | Whether the number has an account. | Do not expose a public lookup API; verify channel and authorization. |
+| Invite acceptance | Which tenant/account the email belongs to. | Scoped/expiring invite token, generic response prior to authentication. |
 
-**Sau khi người dùng đã xác thực và có quyền**, ứng dụng có thể cần hiển thị phương thức MFA đã đăng ký hoặc account profile. Khi đó cần authorization, step-up phù hợp và kiểm soát tenant. Mục tiêu không phải che mọi thông tin khỏi chính chủ, mà là không tiết lộ cho caller chưa chứng minh quyền.
+**Once the user is authenticated and authorized**, the application may need to show registered MFA methods or account profile details. That requires authorization, appropriate step-up, and tenant controls. The goal is not to hide everything from the rightful owner, but to avoid disclosing it to callers who have not proven authorization.
 
-### MFA không thay thế chống enumeration
+### MFA does not replace anti-enumeration
 
-MFA làm giảm nguy cơ password-only takeover, nhưng attacker vẫn có thể dùng account enumeration để chọn nạn nhân, nhắm phishing hoặc gây spam OTP. Không gửi push/SMS cho mọi request lặp lại; cần rate limit, anti-fatigue, challenge binding và giới hạn số lần gửi.
+MFA reduces the risk of password-only takeover, but attackers can still use account enumeration to pick victims, target phishing, or trigger OTP spam. Do not send push/SMS on every repeated request; enforce rate limits, anti-fatigue, challenge binding, and send caps.
 
-## 11. Identifier normalization: định danh phải được xử lý nhất quán
+## 11. Identifier normalization: identifiers must be handled consistently
 
-Nếu login chuẩn hóa email khác signup hoặc password reset, hệ thống có thể tạo ra hai biểu diễn khác nhau cho cùng tài khoản, hoặc tạo thêm side channel qua lỗi “email không hợp lệ”.
+If login normalizes emails differently from signup or password reset, the system may create two different representations for the same account, or introduce another side channel via “invalid email” errors.
 
-Nguyên tắc:
+Principles:
 
-- Định nghĩa rõ canonicalization cho từng loại identifier.
-- Với email, domain có thể được chuẩn hóa theo quy tắc DNS/IDNA; phần local-part có quy tắc riêng và không nên tự ý lowercase/xóa dấu chấm theo nhà cung cấp.
-- Với username, quyết định rõ có phân biệt hoa/thường hay không, có hỗ trợ Unicode không và cách xử lý confusable characters.
-- Sử dụng cùng logic ở registration, login, recovery và uniqueness constraint.
-- Không tự động normalize **password** theo quy tắc identifier; password input profile phải theo chính sách mật khẩu đã định nghĩa và version hóa.
-- Giới hạn kích thước input trước lookup/KDF để tránh request cực lớn gây DoS.
-- Không trả lỗi khác nhau có thể xác nhận một identifier đã tồn tại chỉ vì nó dùng một dạng Unicode khác.
+- Clearly define canonicalization for each identifier type.
+- For email, the domain can be normalized per DNS/IDNA rules; the local-part has its own rules and should not be arbitrarily lowercased or stripped of dots based on provider assumptions.
+- For username, explicitly decide case sensitivity, Unicode support, and handling of confusable characters.
+- Use the exact same logic across registration, login, recovery, and uniqueness constraints.
+- Do not automatically normalize **passwords** using identifier rules; the password input profile must follow the defined and versioned password policy.
+- Enforce input size limits before lookup/KDF to prevent oversized requests from causing DoS.
+- Do not return differing errors that could confirm an identifier exists merely because it uses a different Unicode form.
 
-### HMAC identifier cho rate-limit key
+### HMAC identifier for rate-limit keys
 
-Limiter có thể dùng key dẫn xuất thay vì raw email:
+Limiters can use a derived key instead of raw email:
 
 ~~~text
 normalized_identifier
@@ -450,46 +450,46 @@ normalized_identifier
   -> rate_limit_key
 ~~~
 
-Key HMAC phải được bảo vệ và version hóa; không dùng SHA-256(identifier) đơn thuần nếu email/username có thể đoán được và attacker có thể thực hiện dictionary lookup. HMAC này chỉ là **pseudonymous limiter key**, không biến dữ liệu thành vô danh tuyệt đối; vẫn cần giới hạn retention và quyền truy cập.
+The HMAC key must be protected and versioned; do not use plain `SHA-256(identifier)` if emails/usernames are guessable and an attacker could perform dictionary lookups. This HMAC is only a **pseudonymous limiter key**, not absolute anonymization; retention and access controls are still required.
 
-## 12. Rate limiting và chống tự động hóa enumeration
+## 12. Rate limiting and automated enumeration defense
 
-Response chung giảm tín hiệu nhưng không chặn attacker gửi hàng triệu request. Cần rate limiting nhiều lớp:
+Generic responses reduce signal but do not stop attackers from sending millions of requests. Multi-layered rate limiting is needed:
 
-1. **IP/network:** giảm tốc độ từ một nguồn, lưu ý proxy/NAT và IP spoofing qua header không tin cậy.
-2. **Normalized identifier:** giới hạn thử login/reset cho cùng định danh kể cả account chưa tồn tại.
-3. **Device/session risk:** tín hiệu rủi ro đã được thu thập hợp pháp và có giới hạn.
-4. **Global endpoint budget:** bảo vệ DB, KDF, email/SMS provider và queue.
-5. **KDF concurrency:** giới hạn số Argon2id/scrypt verify đồng thời, queue bounded và timeout.
-6. **Step-up/challenge:** chỉ kích hoạt theo policy/risk, tránh tiết lộ account-specific state.
-7. **Progressive response:** 429/cooldown áp dụng theo quy tắc không phân biệt account tồn tại; tránh lockout vĩnh viễn cho phép attacker DoS nạn nhân.
+1. **IP/network:** throttle requests from a single source, accounting for proxies/NAT and IP spoofing via untrusted headers.
+2. **Normalized identifier:** limit login/reset attempts for the same identifier even when the account does not exist yet.
+3. **Device/session risk:** legitimately collected and bounded risk signals.
+4. **Global endpoint budget:** protect DB, KDF, email/SMS providers, and queues.
+5. **KDF concurrency:** cap concurrent Argon2id/scrypt verifications, with bounded queues and timeouts.
+6. **Step-up/challenge:** trigger only per policy/risk, avoiding disclosure of account-specific state.
+7. **Progressive response:** apply 429/cooldown under rules that do not distinguish existing accounts; avoid permanent lockouts that let attackers DoS victims.
 
-### Cẩn thận với account lockout
+### Be careful with account lockout
 
-Nếu chỉ account tồn tại mới có counter lockout và response 423, attacker có thể enumeration và đồng thời khóa tài khoản nạn nhân. Có thể dùng rate-limit theo identifier cho cả định danh chưa tồn tại, kết hợp IP/global/device risk và progressive delay. Không tạo cơ chế mà attacker chỉ cần biết email là khóa account nạn nhân mãi mãi.
+If only existing accounts have lockout counters and return 423, attackers can enumerate accounts while simultaneously locking out victims. Identifier-based rate limiting can be applied even for non-existent identifiers, combined with IP/global/device risk and progressive delays. Do not build a mechanism where knowing an email lets an attacker lock a victim's account permanently.
 
-**Rate limiting không được phụ thuộc duy nhất vào Redis.** Khi Redis failover/mất counter, vẫn cần edge/local fallback và KDF budget. Mode degraded phải có giới hạn; không bỏ toàn bộ kiểm soát chỉ để endpoint login luôn trả 200.
+**Rate limiting must not depend solely on Redis.** When Redis fails over or loses counters, edge/local fallbacks and KDF budgets are still needed. Degraded mode must remain bounded; never drop all controls just to keep the login endpoint returning 200.
 
-## 13. Không nhầm generic response với constant-time
+## 13. Do not confuse generic responses with constant-time
 
-Một response chung chỉ che **một phần** thông tin. Không có một câu trả lời generic nào tự biến cả hệ thống thành constant-time.
+A generic response hides only **part** of the information. No single generic message automatically turns the whole system into constant-time.
 
-| Biện pháp | Giải quyết | Không giải quyết hoàn toàn |
+| Control | Solves | Does not fully solve |
 | --- | --- | --- |
-| Generic status/body | Tránh phân biệt trực tiếp bằng response. | Timing, email side effects, rate-limit differences. |
-| Dummy KDF verify | Giảm chênh lệch giữa missing account và KDF verify. | DB/cache/network, nhiều legacy cost, queue contention. |
-| Rate limit | Giảm số lần đo và lạm dụng. | Một tín hiệu rõ vẫn có thể rò sau vài request. |
-| Async email/outbox | Giảm timing do provider delivery. | Bounce/notification abuse nếu flow không thiết kế tốt. |
-| Uniform lockout/step-up policy | Giảm leak account status. | Không thay thế authorization/MFA thật. |
-| Constant-time byte comparison | Giảm timing leakage khi so digest có độ dài phù hợp. | Không làm toàn bộ login flow constant-time. |
+| Generic status/body | Prevents direct distinction by response. | Timing, email side effects, rate-limit differences. |
+| Dummy KDF verify | Reduces gap between missing account and KDF verify. | DB/cache/network, multiple legacy costs, queue contention. |
+| Rate limit | Reduces measurement attempts and abuse. | A clear signal can still leak within a few requests. |
+| Async email/outbox | Reduces timing from provider delivery. | Bounce/notification abuse if flow is poorly designed. |
+| Uniform lockout/step-up policy | Reduces account status leaks. | Does not replace real authorization/MFA. |
+| Constant-time byte comparison | Reduces timing leakage when comparing fixed-length digests. | Does not make the entire login flow constant-time. |
 
-**Không tự viết hàm so sánh hash bằng vòng lặp byte thông thường** rồi coi là timing-safe. Hãy dùng API verify của thư viện password hashing; với raw digest cần so sánh byte, dùng primitive constant-time thích hợp sau khi kiểm tra định dạng và độ dài.
+**Do not hand-roll a hash comparison function with a regular byte loop** and treat it as timing-safe. Use the password hashing library's verify API; for raw digests needing byte comparison, use an appropriate constant-time primitive after validating format and length.
 
-**Không dùng sleep ngẫu nhiên làm biện pháp chính.** Random delay có thể làm phép đo khó hơn trong ngắn hạn nhưng attacker có thể lấy nhiều mẫu; đồng thời tạo tài nguyên chờ và tăng DoS. Workload equalization, generic response, rate limit và observability mới là các lớp chính.
+**Do not rely on random sleep as a primary defense.** Random delays may hinder short-term measurement, but attackers can collect multiple samples; they also tie up waiting resources and increase DoS risk. Workload equalization, generic responses, rate limits, and observability are the primary layers.
 
-## 14. Log và telemetry nội bộ: phân biệt lỗi mà không tiết lộ ra ngoài
+## 14. Internal logs and telemetry: distinguish errors without external leakage
 
-Bên ngoài có thể trả một lỗi chung, nhưng backend vẫn phải phân biệt nguyên nhân để vận hành:
+Externally a generic error can be returned, while the backend must still distinguish causes for operations:
 
 ~~~text
 auth_login_outcome{result="invalid_credentials"}
@@ -505,9 +505,9 @@ auth_recovery_request_total
 auth_recovery_delivery_total
 ~~~
 
-Các metric trên chỉ là tên minh họa. Label phải là enum hữu hạn, không chứa email, username, IP, session ID, token, password, PHC hash hay exception text. Không gắn label account_exists=true/false vào hệ thống metrics có thể truy cập rộng.
+These metrics are illustrative names only. Labels must be bounded enums and must not contain email, username, IP, session ID, token, password, PHC hash, or exception text. Do not attach `account_exists=true/false` labels to broadly accessible metric systems.
 
-### Event log an toàn
+### Safe event log
 
 ~~~json
 {
@@ -521,110 +521,110 @@ Các metric trên chỉ là tên minh họa. Label phải là enum hữu hạn, 
 }
 ~~~
 
-Đây là event minh họa. Nếu cần user reference để điều tra, dùng identifier nội bộ đã được kiểm soát trong **audit store riêng**, có ACL/retention; không đưa vào label metric. Không ghi request body, mật khẩu normalized, reset token hoặc encoded hash.
+This is an illustrative event. If a user reference is needed for investigation, use a controlled internal identifier in a **separate audit store** with ACLs and retention; do not put it in metric labels. Do not log request bodies, normalized passwords, reset tokens, or encoded hashes.
 
-### Phân biệt outcome nội bộ
+### Distinguishing internal outcomes
 
-- **invalid_credentials:** response chung cho không tồn tại/sai mật khẩu theo policy.
-- **account_policy_denied:** account bị disabled/locked nhưng không tiết lộ cho caller.
-- **verifier_error:** PHC lỗi, unsupported scheme, KDF native provider hỏng.
-- **dependency_error:** DB/KMS/session store không đáp ứng.
-- **rate_limited:** bị chặn bởi anti-abuse policy.
-- **mfa_stepup_required:** password đã qua nhưng còn bước MFA.
-- **session_issued:** hoàn tất xác thực và cấp session.
+- **invalid_credentials:** generic response for non-existent/wrong password per policy.
+- **account_policy_denied:** account is disabled/locked without disclosing to the caller.
+- **verifier_error:** malformed PHC, unsupported scheme, broken KDF native provider.
+- **dependency_error:** DB/KMS/session store unresponsive.
+- **rate_limited:** blocked by anti-abuse policy.
+- **mfa_stepup_required:** password passed, MFA step remaining.
+- **session_issued:** authentication completed and session issued.
 
-Không gộp verifier_error vào invalid_credentials; nếu làm vậy, outage thư viện có thể bị nhầm thành người dùng nhập sai, gây khóa tài khoản và làm chậm phản ứng sự cố.
+Do not merge `verifier_error` into `invalid_credentials`; doing so can cause a library outage to be mistaken for user mistyping, triggering account lockouts and slowing incident response.
 
-## 15. Kiểm thử account enumeration trong môi trường kiểm soát
+## 15. Testing account enumeration in a controlled environment
 
-Kiểm thử bằng **synthetic accounts**, không dùng danh sách email khách hàng hoặc nhân viên. Chuẩn bị:
+Test using **synthetic accounts**, not customer or employee email lists. Prepare:
 
-- Một nhóm định danh giả có account thử nghiệm, hash Argon2id và trạng thái active.
-- Một nhóm định danh giả không có record.
-- Có thể thêm account disabled/locked, MFA-enabled và credential legacy để kiểm tra chênh lệch.
-- Cùng loại request, cùng password candidate, cùng client và cùng network path.
+- A group of fake identifiers with test accounts, Argon2id hashes, and active status.
+- A group of fake identifiers with no record.
+- Optionally add disabled/locked, MFA-enabled, and legacy-credential accounts to check disparities.
+- Same request type, same candidate password, same client, and same network path.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Trường hợp | Phản hồi public mong đợi | Điều cần kiểm tra |
+| Case | Expected public response | What to verify |
 | --- | --- | --- |
-| Account tồn tại, password sai | Generic invalid credentials. | Verify KDF được thực thi và result nội bộ mismatch. |
-| Account không tồn tại | Cùng generic invalid credentials. | Dummy KDF hoặc equalization; không trả sớm rõ rệt. |
-| Account disabled | Không lộ disabled status trước xác thực. | Không cấp session, response/timing được đánh giá. |
-| Account locked | Không lộ lockout theo định danh. | Rate limit/cooldown nhất quán, chống attacker khóa nạn nhân. |
-| Account có MFA | Không lộ MFA enrollment trước bước được phép. | Không cấp session khi MFA chưa hoàn tất. |
-| Signup email mới | Response chung. | Account được tạo theo policy, email bất đồng bộ. |
-| Signup email đã tồn tại | Cùng response signup. | Unique constraint, không phát invitation sai. |
-| Password reset email mới | Response chung “nếu đủ điều kiện”. | Không tạo token cho user không tồn tại, không lộ delivery time. |
-| Password reset email có account | Cùng response. | Token digest/expiry/one-time; email worker async. |
-| Recovery code sai/không tồn tại | Không phân biệt trạng thái tài khoản. | Không replay code, không bypass MFA. |
-| Rate limiter chặn | Cùng policy response cho identifier có/không tồn tại. | Không chỉ account thật mới bị throttle. |
-| Redis/KMS/DB outage | Generic service error theo policy. | Không biến dependency error thành mismatch hoặc bypass. |
-| Identifier Unicode/case variation | Kết quả theo canonicalization policy. | Không tạo alias hoặc side channel. |
-| Header/body/redirect | Không khác biệt theo account existence trong nhóm lỗi tương đương. | Status, length, headers, cookie, cache behavior. |
+| Existing account, wrong password | Generic invalid credentials. | KDF verify executed and internal result is mismatch. |
+| Non-existent account | Same generic invalid credentials. | Dummy KDF or equalization; no obvious early return. |
+| Disabled account | Do not expose disabled status prior to auth. | No session issued; response/timing evaluated. |
+| Locked account | Do not expose lockout by identifier. | Consistent rate limit/cooldown; prevents attacker locking victim. |
+| MFA-enabled account | Do not expose MFA enrollment before allowed step. | No session issued while MFA is incomplete. |
+| Signup new email | Generic response. | Account created per policy, async email. |
+| Signup existing email | Same signup response. | Unique constraint enforced, no stray invitation sent. |
+| Password reset new email | Generic “if eligible” response. | No token created for non-existent user, no delivery timing leak. |
+| Password reset existing account | Same response. | Token digest/expiry/one-time; async email worker. |
+| Recovery code wrong/non-existent | No distinction of account status. | No code replay, no MFA bypass. |
+| Rate limiter blocks | Same policy response for existing/non-existent identifier. | Not only real accounts get throttled. |
+| Redis/KMS/DB outage | Generic service error per policy. | Dependency error does not become mismatch or bypass. |
+| Identifier Unicode/case variation | Outcome follows canonicalization policy. | Does not create aliases or side channels. |
+| Header/body/redirect | No difference by account existence within equivalent error group. | Status, length, headers, cookies, cache behavior. |
 
-### Kiểm thử timing
+### Timing testing
 
-- Chạy nhiều mẫu cho từng nhóm và **ngẫu nhiên hóa thứ tự** request để giảm bias do tải/thời điểm.
-- Dùng cùng candidate password và cùng loại client.
-- Đo median, p95 và phân phối đầy đủ; không chỉ nhìn trung bình.
-- Lặp lại khi cache warm/cold, khi có concurrency và sau failover.
-- Kiểm tra legacy profiles riêng; Argon2id current và bcrypt legacy có thể tạo timing khác.
-- Dùng thống kê để xác định chênh lệch có ý nghĩa thực tế, nhưng không tuyên bố constant-time chỉ vì hai median gần nhau.
+- Run many samples per group and **randomize request order** to reduce load/time-of-day bias.
+- Use the same candidate password and client type.
+- Measure median, p95, and full distribution; do not look at averages alone.
+- Repeat under warm/cold caches, under concurrency, and after failover.
+- Test legacy profiles separately; current Argon2id and legacy bcrypt can produce different timings.
+- Use statistics to identify practically meaningful differences, but do not claim constant-time merely because two medians are close.
 
-**Không có một ngưỡng timing universal** áp dụng cho mọi mạng. Mục tiêu là giảm khả năng phân loại trong threat model và kết hợp rate limiting, không phải cam kết mọi response có số microsecond bằng nhau.
+**There is no universal timing threshold** applicable across all networks. The goal is to reduce classifiability within the threat model combined with rate limiting, not to guarantee every response takes an identical number of microseconds.
 
-### Test side effects
+### Testing side effects
 
-Ngoài HTTP, kiểm tra:
+Beyond HTTP, verify:
 
-- Email/SMS được gửi đúng trường hợp, không gửi đồng bộ làm lộ timing.
-- Không có reset token trong response/log.
-- Cookie/redirect/Location không khác nhau theo trạng thái.
-- CAPTCHA/risk challenge không vô tình chỉ xuất hiện cho account tồn tại.
-- Metrics/traces không chứa identifier hoặc password.
-- Error tracking không ghi exception có PHC string.
+- Email/SMS is sent only in valid cases, not synchronously leaking timing.
+- No reset token appears in responses/logs.
+- Cookies/redirects/`Location` do not vary by status.
+- CAPTCHA/risk challenges do not inadvertently appear only for existing accounts.
+- Metrics/traces do not contain identifiers or passwords.
+- Error tracking does not capture exceptions containing PHC strings.
 
-## 16. Tình huống thực hành: API reset mật khẩu làm lộ danh sách email
+## 16. Practical scenario: password reset API leaks email list
 
-Một dịch vụ trả JSON chung nhưng khi email có account thì gọi SMTP trực tiếp trước khi trả response. Email không tồn tại trả sau 25 ms; email tồn tại trả sau 450 ms. Attacker gửi cùng request nhiều lần, lấy median và xây dựng danh sách email hợp lệ.
+A service returns generic JSON, but when an email has an account it calls SMTP directly before returning the response. Non-existent emails return in 25 ms; existing emails return in 450 ms. An attacker sends the same request repeatedly, takes the median, and builds a list of valid emails.
 
-### Cách sửa
+### How to fix
 
-1. Trả cùng **202 Accepted** và cùng response body cho mọi email có định dạng hợp lệ.
-2. Chuẩn hóa identifier theo cùng policy của signup/login.
-3. Rate limit theo IP và identifier HMAC; áp quota global cho reset/email provider.
-4. Chỉ khi account tồn tại và policy cho phép, tạo token ngẫu nhiên và lưu digest, expiry, consumed state.
-5. Ghi notification event vào outbox trong transaction; trả response không chờ SMTP.
-6. Worker gửi email sau commit; retry có dedup, không log raw token.
-7. Không cung cấp endpoint public hỏi “email này đã gửi chưa?”.
-8. Theo dõi delivery failure nội bộ mà không phản hồi trạng thái account cho requester.
-9. Test với synthetic account và non-account, cả response/timing/side effect.
-10. Kiểm tra reset token dùng một lần, session revocation và password hash Argon2id mới.
+1. Return the same **202 Accepted** and identical response body for every syntactically valid email.
+2. Normalize identifiers under the same policy as signup/login.
+3. Rate limit by IP and identifier HMAC; apply a global quota for reset/email provider.
+4. Only when the account exists and policy allows, generate a random token and store its digest, expiry, and consumed state.
+5. Write the notification event to the outbox inside the transaction; return the response without waiting on SMTP.
+6. Worker sends email post-commit; retry with deduplication, never log raw tokens.
+7. Do not provide a public endpoint asking “was this email sent?”.
+8. Track delivery failures internally without reflecting account state back to the requester.
+9. Test with synthetic accounts and non-accounts across response, timing, and side effects.
+10. Verify one-time reset token consumption, session revocation, and new Argon2id password hash.
 
-**Không tạo token giả rồi gửi cho mọi địa chỉ chỉ để cân bằng thời gian.** Việc đó gây spam, tăng chi phí provider và có thể làm người dùng thật bị làm phiền. Thay vào đó, xử lý asynchronous và kiểm soát response/queue hợp lý.
+**Do not generate fake tokens and send emails to every address just to equalize timing.** That causes spam, increases provider cost, and can harass real users. Instead, process asynchronously and control responses and queues appropriately.
 
-## 17. Checklist production
+## 17. Production checklist
 
-1. **Xác định endpoint trước xác thực** có thể tiết lộ sự tồn tại account: login, signup, reset, recovery, MFA, invite và lookup.
-2. **Dùng generic response** cho các trạng thái credential không hợp lệ tương đương; nhất quán status/body/headers/redirect.
-3. **Đo timing side channel**, không chỉ kiểm tra câu thông báo; dùng synthetic accounts và nhiều mẫu.
-4. **Dùng dummy KDF verification** cho nhánh account không tồn tại hoặc trạng thái bị chặn khi phù hợp, với hash provision sẵn và cost được benchmark.
-5. **Đánh giá legacy hash heterogeneity**; dummy Argon2id không tự cân bằng bcrypt/PBKDF2/scrypt cũ.
-6. **Không gọi SMTP/SMS đồng bộ** trong request reset/signup; dùng outbox và worker bất đồng bộ.
-7. **Reset token ngẫu nhiên, lưu digest, expiry và consume một lần**; thay password hash/revision/session epoch nguyên tử theo policy.
-8. **Rate limit nhiều lớp** theo IP, normalized identifier, global endpoint và KDF concurrency; fallback khi Redis lỗi vẫn có giới hạn.
-9. **Không để account lockout thành công cụ DoS**; cooldown/step-up không tiết lộ account state.
-10. **Không trả MFA enrollment/account status** trước khi caller chứng minh quyền phù hợp.
-11. **Identifier canonicalization thống nhất** giữa registration/login/reset; không áp dụng quy tắc email của nhà cung cấp một cách tùy tiện.
-12. **Tách nội bộ và public outcome**: mismatch khác verifier/backend error, nhưng response public không tiết lộ account existence.
-13. **Không log hoặc metric label** password, email, username, IP đầy đủ, PHC hash, salt/digest, pepper hoặc reset/session token.
-14. **Kiểm thử header/body/length/redirect/cookie/timing/side effects**, không chỉ status code.
-15. **Kiểm thử multi-instance/failover** để limiter, dummy hash và response policy vẫn nhất quán.
-16. **Giữ password hashing đúng policy**: Argon2id ưu tiên khi phù hợp, salt CSPRNG, cost được benchmark; không thay bằng SHA-256 để tiết kiệm thời gian.
-17. **Có recovery an toàn** cho người dùng thật và tài khoản bị khóa/disabled; anti-enumeration không được biến thành khóa tài khoản vĩnh viễn.
-18. **Review quyền truy cập telemetry/audit** và retention; synthetic secret test phải xác nhận không rò dữ liệu qua pipeline.
+1. **Identify pre-authentication endpoints** that can disclose account existence: login, signup, reset, recovery, MFA, invite, and lookup.
+2. **Use generic responses** for equivalent invalid-credential states; keep status/body/headers/redirects consistent.
+3. **Measure timing side channels**, not just message wording; use synthetic accounts and multiple samples.
+4. **Use dummy KDF verification** for non-existent account or blocked-state branches where appropriate, with pre-provisioned hashes and benchmarked cost.
+5. **Assess legacy hash heterogeneity**; a dummy Argon2id hash does not automatically balance legacy bcrypt/PBKDF2/scrypt.
+6. **Do not call SMTP/SMS synchronously** inside reset/signup requests; use an outbox and asynchronous worker.
+7. **Random reset tokens, stored as digests, with expiry and one-time consumption**; update password hash/revision/session epoch atomically per policy.
+8. **Multi-layer rate limiting** by IP, normalized identifier, global endpoint, and KDF concurrency; keep bounded fallbacks when Redis fails.
+9. **Do not let account lockout become a DoS tool**; cooldown/step-up must not disclose account state.
+10. **Do not return MFA enrollment/account status** before the caller proves appropriate authorization.
+11. **Consistent identifier canonicalization** across registration/login/reset; do not arbitrarily apply provider-specific email rules.
+12. **Separate internal and public outcomes**: mismatch differs from verifier/backend error, while public responses never leak account existence.
+13. **Do not log or label metrics with** passwords, emails, usernames, full IPs, PHC hashes, salts/digests, peppers, or reset/session tokens.
+14. **Test headers/body/length/redirects/cookies/timing/side effects**, not only status codes.
+15. **Test multi-instance/failover** so limiters, dummy hashes, and response policies remain consistent.
+16. **Keep password hashing compliant with policy**: Argon2id preferred where suitable, CSPRNG salt, benchmarked cost; never substitute SHA-256 to save time.
+17. **Provide secure recovery** for real users and locked/disabled accounts; anti-enumeration must not become permanent lockout.
+18. **Review telemetry/audit access and retention**; synthetic secret tests must confirm no data leaks through pipelines.
 
-**Ghi nhớ:** Account enumeration khai thác khác biệt giữa cách ứng dụng phản hồi với định danh có và không có tài khoản. Cần **generic response, workload tương đương ở mức hợp lý, rate limiting, xử lý email bất đồng bộ, bảo vệ MFA/recovery và telemetry riêng tư**. Dummy Argon2id verification là một lớp hữu ích nhưng không tạo constant-time tuyệt đối, đặc biệt khi còn nhiều scheme/cost legacy. Password hashing chống dò đoán ngoại tuyến; chống enumeration cần được thiết kế xuyên suốt toàn bộ luồng xác thực trực tuyến.
+**Key takeaway:** Account enumeration exploits differences in how an application responds to identifiers with and without an account. It requires **generic responses, reasonably comparable workloads, rate limiting, asynchronous email handling, protected MFA/recovery flows, and privacy-preserving telemetry**. Dummy Argon2id verification is a useful layer, but it does not produce absolute constant-time behavior, especially with multiple legacy schemes/costs. Password hashing defends against offline guessing; anti-enumeration must be designed across the entire online authentication flow.
 
-**Tài liệu tham khảo:** [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html), [OWASP Registration and Account Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Registration_and_Account_Management_Cheat_Sheet.html), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html). Cần kiểm chứng API, KDF parameters và response behavior trên đúng phiên bản thư viện/hạ tầng của hệ thống.
+**References:** [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html), [OWASP Registration and Account Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Registration_and_Account_Management_Cheat_Sheet.html), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html). Always verify APIs, KDF parameters, and response behavior on your system's exact library and infrastructure versions.

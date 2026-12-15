@@ -1,230 +1,230 @@
-# Privileged access là gì? Hiểu và kiểm soát quyền truy cập đặc quyền trong IAM
+# What is Privileged Access? Understanding and Controlling Privileged Access in IAM
 
-**Privileged access (truy cập đặc quyền)** là khả năng một **chủ thể** — con người, dịch vụ hoặc workload — thực hiện những hành động có **tác động đặc biệt lớn** đến hệ thống, dữ liệu, bảo mật hoặc hoạt động của tổ chức. Các hành động này có thể bao gồm quản trị tài khoản và quyền của người khác, thay đổi chính sách truy cập, đọc bí mật, triển khai mã lên production, điều chỉnh hạ tầng, xóa dữ liệu quan trọng hoặc vô hiệu hóa cơ chế giám sát.
+**Privileged access** is the capability of a **principal** — a human, service, or workload — to perform actions with **exceptionally high impact** on an organization's systems, data, security, or operations. These actions may include administering other users' accounts and permissions, modifying access policies, reading secrets, deploying code to production, adjusting infrastructure, deleting critical data, or disabling monitoring mechanisms.
 
-Điểm quan trọng: **Đặc quyền không chỉ là tài khoản mang tên `admin` hay `root`.** Một vai trò có khả năng cấp thêm quyền cho chính mình, đọc khóa ký token, sửa pipeline triển khai hoặc thay đổi chính sách phân quyền cũng có thể là **đặc quyền**, dù tên role chỉ là `operator` hoặc `maintainer`. Cần đánh giá **tác động thực tế nếu quyền bị lạm dụng**, chứ không dựa vào nhãn hiển thị.
+Key point: **Privilege is not limited to accounts named `admin` or `root`.** A role capable of granting itself additional permissions, reading token signing keys, modifying deployment pipelines, or changing authorization policies can also be **privileged**, even if the role name is merely `operator` or `maintainer`. You must evaluate the **actual impact if the permission is abused**, rather than relying on the display label.
 
-Bài học thuộc chương **Privileged access** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, nghiên cứu **quản lý vòng đời danh tính IAM theo Joiner–Mover–Leaver (JML)**: xác minh, tạo tài khoản, cấp đúng quyền, rà soát và thu hồi khi thay đổi vai trò hoặc kết thúc quan hệ làm việc. Truy cập đặc quyền liên kết với **IdP, SSO, MFA, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và đặc biệt là việc **giảm quyền truy cập tồn dư** sau Mover/Leaver.
+This lesson belongs to the **Privileged access** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, which studies **IAM identity lifecycle management following Joiner–Mover–Leaver (JML)**: verification, account creation, granting the right access, reviewing, and revoking when roles change or employment/engagement ends. Privileged access connects with **IdP, SSO, MFA, SCIM, RBAC/ABAC, service accounts, auditing**, and especially **reducing residual access** after Mover/Leaver.
 
-**Thông điệp cốt lõi:** Quyền đặc quyền phải được **cấp cho đúng chủ thể, đúng lý do, đúng phạm vi, đúng thời điểm**, được theo dõi trong lúc sử dụng và **thu hồi thực sự khi không còn căn cứ**. Xác thực thành công hoặc một yêu cầu cấp quyền đã được phê duyệt **không đủ** để khẳng định người dùng được phép thực hiện mọi thao tác quản trị.
+**Core message:** Privileged access must be **granted to the right principal, for the right reason, with the right scope, at the right time**, monitored during use, and **genuinely revoked when no longer justified**. Successful authentication or an approved access request **is not sufficient** to assert that a user is allowed to perform every administrative operation.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **privileged access** và nhận diện quyền có tác động cao dù tên role không chứa chữ `admin`.
-2. Phân biệt **privileged identity, privileged account, privileged entitlement, privileged credential** và **privileged session**.
-3. Xác định các hình thức đặc quyền ở **directory/IdP, hệ điều hành, cloud, database, Kubernetes, ứng dụng, CI/CD và secret manager**.
-4. Hiểu **least privilege, separation of duties (SoD), just-in-time (JIT), just-enough access/administration (JEA)** và yêu cầu kiểm soát theo thời hạn.
-5. Phân biệt trách nhiệm của **PAM, PIM, IAM/IGA, IdP/SSO, MFA, SCIM, RBAC/ABAC**.
-6. Mô tả luồng **yêu cầu → phê duyệt → nâng quyền → sử dụng → thu hồi → kiểm toán**.
-7. Giải thích vì sao **phiên, token, khóa, secret, nhóm quyền và direct grant** phải được xét khi Mover/Leaver.
-8. Áp dụng nguyên tắc kiểm soát đặc quyền cho **service account, workload identity, automation và break-glass**.
-9. Đánh giá các tình huống rủi ro: **quyền thường trực, tài khoản dùng chung, credential bị lộ, ownerless service account, privilege escalation và quyền truy cập tồn dư**.
+1. Explain **privileged access** and identify high-impact permissions even when the role name does not contain `admin`.
+2. Distinguish **privileged identity, privileged account, privileged entitlement, privileged credential**, and **privileged session**.
+3. Identify forms of privilege across **directory/IdP, operating systems, cloud, databases, Kubernetes, applications, CI/CD, and secret managers**.
+4. Understand **least privilege, separation of duties (SoD), just-in-time (JIT), just-enough access/administration (JEA)**, and time-bound control requirements.
+5. Distinguish the responsibilities of **PAM, PIM, IAM/IGA, IdP/SSO, MFA, SCIM, and RBAC/ABAC**.
+6. Describe the flow **request → approval → elevation → usage → revocation → audit**.
+7. Explain why **sessions, tokens, keys, secrets, permission groups, and direct grants** must be evaluated during Mover/Leaver.
+8. Apply privilege control principles to **service accounts, workload identities, automation, and break-glass**.
+9. Evaluate risk scenarios: **standing privileges, shared accounts, exposed credentials, ownerless service accounts, privilege escalation, and residual access**.
 
-## 2. Thế nào là một quyền “đặc quyền”?
+## 2. What Makes a Permission “Privileged”?
 
-Quyền truy cập thông thường cho phép người dùng làm công việc trong phạm vi đã xác định, ví dụ đọc các ticket được giao hoặc cập nhật thông tin khách hàng thuộc dự án của mình. **Quyền đặc quyền** cho phép thực hiện thao tác mà nếu bị sử dụng sai có thể **thay đổi đáng kể trạng thái bảo mật, tính toàn vẹn, tính sẵn sàng hoặc quyền của các chủ thể khác**.
+Standard access allows users to perform work within a defined scope, such as reading assigned tickets or updating customer information belonging to their own project. **Privileged access** enables operations that, if misused, can **significantly alter the security posture, integrity, availability, or permissions of other principals**.
 
-Một quyền đáng được phân loại là đặc quyền khi nó có một hoặc nhiều tính chất:
+A permission should be classified as privileged when it has one or more of the following characteristics:
 
-- **Thay đổi quyền:** Tạo tài khoản, gán nhóm quản trị, cấp quyền API hoặc chỉnh sửa policy.
-- **Mở rộng đặc quyền gián tiếp:** Gán role cho chính mình, thay đổi pipeline sẽ chạy với quyền cao, sửa cấu hình identity federation.
-- **Truy cập bí mật:** Đọc/đổi private key, mật khẩu dịch vụ, token ký hoặc khóa giải mã.
-- **Thay đổi hệ thống trọng yếu:** Cập nhật cấu hình production, firewall, DNS, cơ sở dữ liệu, image hoặc ứng dụng.
-- **Tác động dữ liệu lớn:** Xuất, xóa hoặc khôi phục khối lượng dữ liệu nhạy cảm vượt phạm vi thông thường.
-- **Tác động giám sát:** Xóa log, thay đổi cảnh báo, tắt kiểm soát an ninh hoặc sửa bằng chứng kiểm toán.
-- **Tác động khả dụng:** Dừng cụm dịch vụ, đổi backup, xóa tài nguyên, thay đổi đường truy cập của nhiều người.
+- **Permission modification:** Creating accounts, assigning administrative groups, granting API permissions, or editing policies.
+- **Indirect privilege expansion:** Assigning roles to oneself, modifying a pipeline that runs with high privileges, or altering identity federation configuration.
+- **Secret access:** Reading/rotating private keys, service passwords, signing tokens, or decryption keys.
+- **Critical system changes:** Updating production configurations, firewalls, DNS, databases, images, or applications.
+- **Large-scale data impact:** Exporting, deleting, or restoring sensitive data volumes beyond normal scope.
+- **Monitoring impact:** Deleting logs, changing alerts, disabling security controls, or altering audit evidence.
+- **Availability impact:** Stopping service clusters, changing backups, deleting resources, or altering access paths for many users.
 
-**Ví dụ đối chiếu:**
+**Comparison examples:**
 
-| Thao tác | Có thể là quyền thường? | Khi nào cần xem là đặc quyền hoặc rủi ro cao? |
+| Operation | Can it be a standard permission? | When should it be treated as privileged or high-risk? |
 |---|---|---|
-| Đọc ticket của mình | Có | Khi có quyền xem mọi ticket chứa dữ liệu nhạy cảm |
-| Sửa thông tin dự án được giao | Có | Khi có thể thay đổi quyền của mọi thành viên |
-| Xem báo cáo tài chính | Tùy nghiệp vụ | Khi có thể export toàn bộ dữ liệu hoặc vượt tenant |
-| Tạo user mới | Thường là đặc quyền quản trị | Đặc biệt nếu tự gán role hoặc bỏ qua phê duyệt |
-| Quản lý nhóm IdP | Thường là đặc quyền | Nhóm có thể cấp quản trị hệ thống khác |
-| Deploy production | Thường là đặc quyền | Có thể đưa mã mới chạy với quyền hệ thống cao |
-| Đọc secret production | Đặc quyền nhạy cảm | Bí mật có thể cho phép truy cập hệ thống khác |
-| Thay đổi policy IAM | Đặc quyền rất nhạy cảm | Có thể mở đường cấp quyền không giới hạn |
-| Sửa cấu hình backup | Đặc quyền | Có thể làm mất khả năng phục hồi sau sự cố |
+| Reading one's own tickets | Yes | When granted permission to view all tickets containing sensitive data |
+| Editing assigned project info | Yes | When able to modify permissions of all members |
+| Viewing financial reports | Depends on business context | When able to export all data or cross tenant boundaries |
+| Creating a new user | Usually an administrative privilege | Especially if able to self-assign roles or bypass approval |
+| Managing IdP groups | Usually privileged | A group may grant administration over other systems |
+| Deploying to production | Usually privileged | Can introduce new code running with elevated system privileges |
+| Reading production secrets | Sensitive privilege | Secrets may allow access to other systems |
+| Modifying IAM policies | Highly sensitive privilege | Can open paths to grant unlimited permissions |
+| Modifying backup settings | Privileged | Can destroy recovery capability after an incident |
 
-**Không có danh sách tuyệt đối** áp dụng cho mọi tổ chức. Ví dụ, quyền đọc báo cáo tổng hợp ít nhạy cảm có thể bình thường; quyền đọc cùng loại báo cáo chứa thông tin khách hàng toàn quốc có thể cần quản trị như quyền rủi ro cao. Phân loại dựa trên **phạm vi tài nguyên, độ nhạy, khả năng lan truyền tác động và cách dùng quyền**.
+**There is no absolute list** that applies to every organization. For example, reading a low-sensitivity summary report may be normal; reading the same type of report containing nationwide customer information may need to be governed as high-risk access. Classification is based on **resource scope, sensitivity, blast radius propagation, and how the permission is used**.
 
-## 3. Phân biệt Authentication, Authorization và Privileged access
+## 3. Distinguishing Authentication, Authorization, and Privileged Access
 
-Một hệ thống an toàn phải tách ba câu hỏi:
+A secure system must separate three questions:
 
-1. **Authentication:** Chủ thể đang yêu cầu là ai và đã chứng minh quyền kiểm soát authenticator thế nào?
-2. **Authorization:** Chủ thể đó có được phép thực hiện **action trên resource trong context này** không?
-3. **Privileged access control:** Nếu action có tác động cao, đã có **căn cứ nghiệp vụ, mức xác thực, phê duyệt, giới hạn thời gian/phạm vi và cơ chế giám sát bổ sung** theo chính sách chưa?
+1. **Authentication:** Who is the requesting principal, and how have they proven control of the authenticator?
+2. **Authorization:** Is that principal permitted to perform **this action on this resource in this context**?
+3. **Privileged access control:** If the action has high impact, have the **business justification, authentication assurance level, approval, time/scope limits, and additional monitoring mechanisms** required by policy been satisfied?
 
 ~~~text
-Đăng nhập qua SSO hợp lệ                 -> Authentication PASS
-Có role quản trị được cấp từ trước       -> Cần kiểm Authorization
-Yêu cầu xóa dữ liệu production           -> Có thể cần JIT + approval + step-up
-Thao tác thực sự tại API                 -> PEP kiểm quyền trên resource
-Kết thúc nhiệm vụ                        -> Gỡ quyền và chấm dứt phiên liên quan
+Valid SSO login                          -> Authentication PASS
+Has pre-assigned admin role              -> Must check Authorization
+Request to delete production data        -> May require JIT + approval + step-up
+Actual operation at the API              -> PEP checks permissions on the resource
+Task completed                           -> Remove grant and terminate related sessions
 ~~~
 
-### 3.1. MFA không tự tạo đặc quyền
+### 3.1. MFA Does Not Create Privilege
 
-Nhân viên đã xác thực bằng passkey hoặc MFA mạnh **vẫn không trở thành administrator** nếu không có role/entitlement phù hợp. MFA tăng mức tin cậy vào phiên xác thực; việc cấp quyền cần cơ sở riêng.
+An employee who has authenticated with a passkey or strong MFA **still does not become an administrator** without an appropriate role/entitlement. MFA increases confidence in the authentication session; granting permissions requires a separate basis.
 
-### 3.2. Có role admin không có nghĩa mọi action đều được phép
+### 3.2. Having an Admin Role Does Not Mean Every Action Is Permitted
 
-Một user có role `db_admin` ở môi trường **staging** không mặc nhiên được truy cập **production**. Một role `tenant_admin` tại tenant A không được tự tạo quyền ở tenant B. Một người có quyền quản lý hạ tầng có thể vẫn **không được phép đọc dữ liệu khách hàng thô**.
+A user with the `db_admin` role in **staging** is not implicitly permitted to access **production**. A `tenant_admin` role in tenant A must not be able to create permissions in tenant B. Someone with infrastructure management rights may still **not be permitted to read raw customer data**.
 
-**Phân quyền phải xét:** subject, action, resource, tenant/environment, thời gian, trạng thái JML, lý do và điều kiện xác thực/phiên theo chính sách.
+**Authorization must evaluate:** subject, action, resource, tenant/environment, time, JML status, justification, and authentication/session conditions per policy.
 
-## 4. Năm khái niệm thường bị nhầm lẫn
+## 4. Five Frequently Confused Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Privileged identity** | Identity của chủ thể có thể được trao quyền đặc biệt | Nhân viên quản trị hệ thống hoặc workload triển khai |
-| **Privileged account** | Account tại hệ thống đích có khả năng quản trị | Account root cục bộ, domain admin, cloud admin |
-| **Privileged entitlement** | Grant/permission/role có tác động cao | `iam.role.grant`, `cluster.admin` |
-| **Privileged credential** | Phương tiện xác thực cho account/quyền đó | Private key, mật khẩu quản trị, client certificate |
-| **Privileged session** | Phiên hoạt động trong đó quyền đặc biệt được sử dụng | Phiên quản trị production qua bastion/PAM |
+| **Privileged identity** | Identity of a principal that can be granted special permissions | System administrator employee or deployment workload |
+| **Privileged account** | Account on a target system with administrative capabilities | Local root account, domain admin, cloud admin |
+| **Privileged entitlement** | High-impact grant/permission/role | `iam.role.grant`, `cluster.admin` |
+| **Privileged credential** | Authentication material for that account/permission | Private key, admin password, client certificate |
+| **Privileged session** | Active session in which special permissions are used | Production admin session via bastion/PAM |
 
-Một **identity có thể có nhiều account** và chỉ một số account mang đặc quyền. Một account có thể có quyền quản trị nhưng credential tạm thời đã hết hạn; một session còn sống có thể vẫn thực hiện quyền đã được nâng trước đó.
+One **identity can have multiple accounts**, and only some accounts carry privilege. An account may hold administrative permissions while a temporary credential has expired; an active session may still exercise permissions elevated earlier.
 
-**Vì vậy, “đã xóa role ở IAM” không tự chứng minh credential, session hoặc tài khoản cục bộ đã mất khả năng truy cập.**
+**Therefore, “removed the role in IAM” does not by itself prove that credentials, sessions, or local accounts have lost access.**
 
-### 4.1. Account thường và account đặc quyền tách riêng
+### 4.1. Separating Everyday Accounts and Privileged Accounts
 
-Tổ chức có thể dùng:
+Organizations may use:
 
 ~~~text
-Human identity: P-2048 (nhân viên vận hành)
+Human identity: P-2048 (operations engineer)
   ├─ everyday account: user-P-2048
-  │    └─ đọc ticket, email và dashboard theo nhiệm vụ
+  │    └─ read tickets, email, and dashboards per duties
   └─ privileged persona/account: admin-P-2048
-       └─ chỉ kích hoạt hoặc sử dụng khi có yêu cầu quản trị được duyệt
+       └─ only activated or used when an admin request is approved
 ~~~
 
-Mô hình hai account **có thể giảm rủi ro** khi quyền quản trị không tồn tại trong mọi phiên thường ngày, nhưng chỉ hiệu quả nếu hai account có **mapping chủ thể, credential/phiên, chính sách đăng nhập và quy trình thu hồi** rõ ràng. Không phải mọi nền tảng cần hoặc hỗ trợ hai account vật lý; có thể dùng **elevation tạm thời trên cùng identity** theo thiết kế được đánh giá.
+The two-account model **can reduce risk** because administrative permissions do not exist in everyday sessions, but it is only effective if both accounts have clear **principal mapping, credential/session controls, login policies, and revocation workflows**. Not every platform needs or supports two physical accounts; **temporary elevation on the same identity** may be used according to an evaluated design.
 
-## 5. Các loại privileged access thường gặp
+## 5. Common Types of Privileged Access
 
-| Phạm vi | Ví dụ quyền | Tác động nếu bị lạm dụng |
+| Scope | Example Permissions | Impact if Abused |
 |---|---|---|
-| **Directory/IdP** | Quản trị user, group, federation, MFA enrollment | Tạo/chiếm identity, cấp quyền cho người khác |
-| **IAM/IGA/PIM/PAM** | Duyệt grant, sửa policy, quản trị vault/session | Tự cấp quyền, vô hiệu hóa kiểm soát |
-| **Hệ điều hành/server** | root, local administrator, sudo role | Đọc/sửa file hệ thống, dịch vụ và credential |
-| **Cloud control plane** | Quản trị IAM role/policy, resource và billing | Mở rộng quyền, thay/xóa hạ tầng |
-| **Kubernetes/container platform** | Cluster admin, RBAC binding, secrets | Thay deployment, đọc secret, điều khiển workload |
-| **Database** | DBA, owner schema, quản lý role/backup | Truy xuất hoặc sửa dữ liệu và audit |
-| **CI/CD/Source control** | Sửa protected pipeline, release signing, deploy | Đưa mã độc hoặc cấu hình sai lên production |
-| **Secret manager/HSM/KMS** | Quản lý key, secret policy, signer | Chiếm quyền ở nhiều hệ thống phụ thuộc |
-| **Ứng dụng nghiệp vụ** | Global admin, export toàn tenant, policy admin | Thay đổi quyền và dữ liệu nhạy cảm |
-| **Network/Security** | Firewall, VPN/ZTNA, EDR, SIEM settings | Mở đường truy cập hoặc tắt giám sát |
-| **Backup/DR** | Xóa/khôi phục backup, thay retention | Phá khả năng phục hồi hoặc sửa dữ liệu khôi phục |
-| **Machine/workload** | Service principal quyền cao, automation token | Tác động liên tục, khó truy vết nếu không có owner |
+| **Directory/IdP** | Manage users, groups, federation, MFA enrollment | Create/take over identities, grant permissions to others |
+| **IAM/IGA/PIM/PAM** | Approve grants, edit policies, administer vaults/sessions | Self-grant permissions, disable controls |
+| **OS/Server** | root, local administrator, sudo role | Read/modify system files, services, and credentials |
+| **Cloud control plane** | Manage IAM roles/policies, resources, and billing | Escalate privileges, modify/delete infrastructure |
+| **Kubernetes/container platform** | Cluster admin, RBAC bindings, secrets | Alter deployments, read secrets, control workloads |
+| **Database** | DBA, schema owner, manage roles/backups | Extract or modify data and audit logs |
+| **CI/CD/Source control** | Edit protected pipelines, release signing, deploy | Push malicious code or misconfigurations to production |
+| **Secret manager/HSM/KMS** | Manage keys, secret policies, signers | Compromise access across many dependent systems |
+| **Business applications** | Global admin, cross-tenant export, policy admin | Alter permissions and sensitive data |
+| **Network/Security** | Firewall, VPN/ZTNA, EDR, SIEM settings | Open access paths or disable monitoring |
+| **Backup/DR** | Delete/restore backups, change retention | Destroy recovery capability or alter restored data |
+| **Machine/workload** | High-privilege service principal, automation token | Continuous impact, hard to trace without an owner |
 
-### 5.1. Đặc quyền gián tiếp (indirect privilege)
+### 5.1. Indirect Privilege
 
-Một người không có `production.admin` nhưng có quyền sửa workflow CI/CD chạy với service account production vẫn có thể **gây tác động tương đương quản trị production**. Quyền thay đổi **policy, group membership, token signing key hoặc secret access** cũng có thể tạo đường nâng quyền gián tiếp.
+Someone without `production.admin` who can edit a CI/CD workflow running under a production service account can still **cause impact equivalent to production administration**. Permissions to modify **policies, group memberships, token signing keys, or secret access** can also create indirect privilege escalation paths.
 
-Khi kiểm kê quyền, cần hỏi:
+When inventorying permissions, ask:
 
-> “Chủ thể này có thể trực tiếp **hoặc gián tiếp** tạo ra hành động nào nếu sử dụng tối đa quyền đang có?”
+> “What actions can this principal directly **or indirectly** cause if they maximally exercise their current permissions?”
 
-Không đánh giá chỉ bằng một danh sách role name. Cần xét **chuỗi ủy quyền, phụ thuộc hệ thống và khả năng cấp lại quyền**.
+Do not evaluate solely from a list of role names. You must examine **delegation chains, system dependencies, and the ability to re-grant permissions**.
 
-## 6. Đặc quyền thường trực và đặc quyền theo yêu cầu
+## 6. Standing Privilege vs. On-Demand Privilege
 
-**Standing privilege** là quyền đặc biệt luôn được gán hoặc luôn có thể sử dụng mà không cần phê duyệt/activation tại thời điểm thực hiện. Nó có thể tạo “cửa sổ rủi ro” dài vì credential bị lộ hoặc phiên bị chiếm sẽ cho khả năng tác động ngay.
+**Standing privilege** is a special permission that is always assigned or always usable without approval/activation at the time of execution. It creates a long “window of risk” because a compromised credential or hijacked session immediately yields impact capability.
 
-**Just-in-Time (JIT) privileged access** chỉ cấp/kích hoạt quyền trong **thời gian cần thiết**, có thể cần approval, MFA step-up, ticket hoặc điều kiện rủi ro. **Just-Enough Access/Administration** giới hạn **hành động và tài nguyên** mà người được nâng quyền có thể thực hiện, không nhất thiết cung cấp full admin.
+**Just-in-Time (JIT) privileged access** grants/activates permissions only for the **required duration**, potentially requiring approval, MFA step-up, a ticket, or risk conditions. **Just-Enough Access/Administration** restricts the **actions and resources** the elevated user can perform, rather than necessarily providing full admin.
 
-| Khía cạnh | Standing privilege | JIT/Scoped elevation |
+| Aspect | Standing privilege | JIT/Scoped elevation |
 |---|---|---|
-| Thời gian | Thường gán lâu dài | Có thời điểm bắt đầu/kết thúc |
-| Phạm vi | Có thể rất rộng nếu quản trị không tốt | Theo nhiệm vụ/resource/môi trường |
-| Approval tại thời điểm sử dụng | Có thể không có | Có thể yêu cầu theo rủi ro |
-| Cửa sổ credential bị lạm dụng | Dài nếu credential còn hợp lệ | Có thể ngắn hơn, nhưng không bằng 0 |
-| Audit | Biết ai có role; có thể thiếu lý do từng lần dùng | Có thể gắn request/approval/session |
-| Thu hồi | Phải gỡ assignment và các đường truy cập | Có thể hết TTL, nhưng vẫn phải kiểm session/token |
-| Khả năng vận hành | Dễ thao tác nếu luôn có quyền | Cần portal/workflow và phương án sự cố |
+| Duration | Usually assigned long-term | Has explicit start/end timestamps |
+| Scope | Can be very broad if poorly governed | Scoped to task/resource/environment |
+| Approval at time of use | May not exist | Can be required based on risk |
+| Credential abuse window | Long while credential remains valid | Shorter, though not zero |
+| Audit | Knows who holds the role; may lack per-use reason | Can bind request/approval/session |
+| Revocation | Must remove assignments and access paths | May expire by TTL, but still must check sessions/tokens |
+| Operational usability | Easy to act when always available | Needs portal/workflow and incident fallback |
 
-**JIT không tự bảo đảm an toàn** nếu người dùng có thể tự phê duyệt, nâng lên global admin hoặc session tiếp tục dùng được sau khi grant hết hạn. Phải kiểm tra **effective access** ở hệ thống đích.
+**JIT does not guarantee safety on its own** if users can self-approve, elevate to global admin, or continue using sessions after a grant expires. You must verify **effective access** on the target system.
 
-### 6.1. Just Enough khác Just in Time
+### 6.1. Just Enough vs. Just in Time
 
-- **Just in Time:** *Được sử dụng vào lúc nào và trong bao lâu?*
-- **Just Enough:** *Được làm những hành động nào, trên những tài nguyên nào?*
+- **Just in Time:** *When can it be used and for how long?*
+- **Just Enough:** *Which actions can be performed, and on which resources?*
 
-Một yêu cầu “root access 30 phút” là JIT nhưng **chưa chắc là just-enough**. Với nhiệm vụ restart một service, nên đánh giá phương án cấp **chỉ quyền restart service đó**, kèm giám sát và giới hạn phù hợp.
+A request for “30 minutes of root access” is JIT, but **not necessarily just-enough**. For restarting a service, evaluate granting **only permission to restart that specific service**, with appropriate monitoring and constraints.
 
-## 7. Least privilege, Need-to-Know và Separation of Duties
+## 7. Least Privilege, Need-to-Know, and Separation of Duties
 
-Ba nguyên tắc bổ sung lẫn nhau:
+Three complementary principles:
 
-### 7.1. Least privilege
+### 7.1. Least Privilege
 
-Chỉ cấp quyền **tối thiểu** để thực hiện nhiệm vụ được duyệt. Không mặc định cấp global admin cho người chỉ cần xem trạng thái.
+Grant only the **minimum** permissions needed to perform an approved task. Do not default to granting global admin to someone who only needs to view status.
 
-Ví dụ kỹ thuật viên hỗ trợ tài khoản:
+Example of a support technician:
 
 ~~~text
-Nhiệm vụ: Reset phương thức xác thực cho user đã xác minh
+Task: Reset authentication method for a verified user
 
-Không mặc định cần:
-  - Xóa mọi user
-  - Sửa policy cấp đặc quyền
-  - Đọc token signing keys
-  - Quản trị mọi tenant
+Should not implicitly include:
+  - Deleting any user
+  - Editing privilege-granting policies
+  - Reading token signing keys
+  - Administering all tenants
 
-Nên cân nhắc:
-  - Quyền thao tác cụ thể trên user thuộc scope hỗ trợ
-  - Quy trình kiểm chứng danh tính trước reset
-  - Hạn thời gian và audit từng lần hỗ trợ
+Should consider:
+  - Specific operation permissions on users within support scope
+  - Identity verification procedure before reset
+  - Time limit and audit per support action
 ~~~
 
-### 7.2. Need-to-know/need-to-use
+### 7.2. Need-to-Know / Need-to-Use
 
-Một người có trách nhiệm vận hành backup không đương nhiên cần xem dữ liệu giải mã trong mọi backup. Một database administrator có thể cần tối ưu chỉ mục mà không cần tải bản sao dữ liệu khách hàng. Nên **tách quyền quản trị nền tảng khỏi quyền đọc dữ liệu nhạy cảm** khi kỹ thuật cho phép.
+Someone responsible for backup operations does not inherently need to view decrypted data inside every backup. A database administrator may need to tune indexes without downloading copies of customer data. **Separate platform administration permissions from sensitive data read permissions** whenever technically feasible.
 
 ### 7.3. Separation of Duties (SoD)
 
-Tách những chức năng có thể xung đột để tránh một người **tự thực hiện và tự phê duyệt** một hành động nhạy cảm.
+Separate conflicting functions so that one person cannot **both execute and self-approve** a sensitive action.
 
-| Tổ hợp quyền | Vì sao rủi ro? | Hướng kiểm soát |
+| Permission Combination | Why Is It Risky? | Control Direction |
 |---|---|---|
-| Tạo user + tự duyệt role admin | Tự mở đường cấp quyền | Approval độc lập, role governance |
-| Đổi policy + tự triển khai + xóa audit | Có thể che giấu việc mở quyền | SoD, change control, log độc lập |
-| Tạo nhà cung cấp + giải ngân | Có nguy cơ gian lận | Phân tách nhiệm vụ nghiệp vụ |
-| Quản lý secret + sửa ứng dụng sử dụng secret | Có thể mạo danh workload | Giới hạn vai trò, review, giám sát |
-| Xóa backup + quản trị production | Tăng tác động ransomware/sự cố | Privilege separation và bảo vệ immutable backup |
+| Create user + self-approve admin role | Self-opens permission grant path | Independent approval, role governance |
+| Change policy + self-deploy + delete audit | Can conceal unauthorized privilege expansion | SoD, change control, independent logging |
+| Create vendor + disburse payment | Risk of fraud | Business duty segregation |
+| Manage secrets + edit app using secrets | Can impersonate workload | Role limits, reviews, monitoring |
+| Delete backups + administer production | Increases ransomware/incident impact | Privilege separation and immutable backup protection |
 
-**SoD có thể là static hoặc dynamic.** Với static SoD, một subject không được gán hai role xung đột. Với dynamic SoD, có thể được gán nhưng không được kích hoạt/áp dụng hai quyền xung đột trong cùng giao dịch theo chính sách.
+**SoD can be static or dynamic.** Under static SoD, a subject cannot be assigned two conflicting roles. Under dynamic SoD, conflicting roles may be assigned, but both conflicting permissions cannot be activated/applied in the same transaction per policy.
 
-## 8. PAM, PIM và IAM/IGA khác nhau thế nào?
+## 8. How Do PAM, PIM, and IAM/IGA Differ?
 
-| Thành phần | Mục tiêu chính | Ví dụ trách nhiệm |
+| Component | Primary Goal | Example Responsibilities |
 |---|---|---|
-| **IAM** | Danh tính, authentication và authorization tổng thể | Account, IdP/SSO, MFA, access policy |
+| **IAM** | Overall identity, authentication, and authorization | Accounts, IdP/SSO, MFA, access policies |
 | **IGA – Identity Governance and Administration** | Governance, lifecycle, review/approval, SoD | Joiner/Mover/Leaver, access certification |
-| **PIM – Privileged Identity Management** | Quản lý **ai đủ điều kiện và khi nào được kích hoạt vai trò đặc quyền** | Eligible roles, JIT activation, approval, expiry |
-| **PAM – Privileged Access Management** | Bảo vệ và kiểm soát **việc sử dụng truy cập/credential/phiên đặc quyền** | Vault, credential checkout, session broker/recording |
-| **PDP/PEP của authorization** | Đánh giá và thực thi quyền trên request cụ thể | Role, scope, resource policy, step-up |
-| **SIEM/Audit** | Giám sát và truy vết hoạt động nhạy cảm | Alert, change evidence, session events |
+| **PIM – Privileged Identity Management** | Manage **who is eligible and when privileged roles can be activated** | Eligible roles, JIT activation, approval, expiry |
+| **PAM – Privileged Access Management** | Protect and control **the use of privileged access/credentials/sessions** | Vault, credential checkout, session broker/recording |
+| **Authorization PDP/PEP** | Evaluate and enforce permissions on specific requests | Role, scope, resource policy, step-up |
+| **SIEM/Audit** | Monitor and trace sensitive activities | Alerts, change evidence, session events |
 
-Các thuật ngữ **PAM/PIM** có thể được nhà cung cấp dùng với phạm vi chồng chéo. Một sản phẩm có thể tích hợp cả vault, JIT roles, approval và session management. Khi thiết kế, nên mô tả **năng lực thực tế và điểm kiểm soát** thay vì dựa vào nhãn sản phẩm.
+The terms **PAM/PIM** may be used by vendors with overlapping scopes. A single product may integrate vaulting, JIT roles, approvals, and session management. When designing, describe **actual capabilities and control points** rather than relying on product labels.
 
-### 8.1. Kiến trúc tham chiếu
+### 8.1. Reference Architecture
 
 ~~~mermaid
 flowchart TD
     H["HR / VMS<br/>Joiner–Mover–Leaver"] --> I["IAM / IGA<br/>Identity + desired access"]
-    I --> IDP["IdP / SSO + MFA<br/>Xác thực chủ thể"]
+    I --> IDP["IdP / SSO + MFA<br/>Subject authentication"]
     I --> PIM["PIM / Role governance<br/>Eligibility + activation"]
-    T["Ticket / Business approval<br/>Mục đích, scope, TTL"] --> PIM
+    T["Ticket / Business approval<br/>Purpose, scope, TTL"] --> PIM
     IDP --> PIM
-    PIM --> PAM["PAM / Privileged session<br/>Broker hoặc vault"]
-    PAM --> PEP["Target/API PEP<br/>Kiểm RBAC/ABAC"]
+    PIM --> PAM["PAM / Privileged session<br/>Broker or vault"]
+    PAM --> PEP["Target/API PEP<br/>RBAC/ABAC check"]
     PEP --> R["Production resource<br/>Server, cloud, DB..."]
     I --> S["SCIM / API provisioning<br/>Account/group/role"]
     S --> R
@@ -235,71 +235,71 @@ flowchart TD
     V --> I
 ~~~
 
-**Sơ đồ là mô hình logic.** Nhiều sản phẩm có thể gộp các chức năng hoặc dùng cơ chế khác. **SCIM** đồng bộ account/nhóm ở những target hỗ trợ; nó **không tự thu hồi mọi phiên, SSH key, database role hay token riêng của ứng dụng**.
+**The diagram is a logical model.** Many products combine functions or use different mechanisms. **SCIM** synchronizes accounts/groups on supported targets; it **does not automatically revoke all sessions, SSH keys, database roles, or application-specific tokens**.
 
-## 9. Vòng đời một yêu cầu privileged access
+## 9. Lifecycle of a Privileged Access Request
 
-Một luồng hợp lệ có thể đi theo các bước:
+A valid flow may follow these steps:
 
-1. **Request:** Subject xác định nhiệm vụ, hệ thống, action, phạm vi và thời gian cần quyền.
-2. **Eligibility:** IAM/PIM xác nhận identity, trạng thái account/engagement, role nền và quyền được phép yêu cầu.
-3. **Risk evaluation:** Xét môi trường production, dữ liệu nhạy cảm, SoD, thiết bị, thời điểm, dấu hiệu rủi ro.
-4. **Approval:** Người có thẩm quyền phê duyệt theo chính sách; không nhất thiết mọi yêu cầu cần cùng mức phê duyệt.
-5. **Step-up:** Có thể yêu cầu MFA mạnh hoặc xác thực mới cho hành động nhạy cảm.
-6. **Activation/provisioning:** Bật role hoặc cấp credential/permission **có giới hạn phạm vi và TTL**.
-7. **Usage:** Người dùng thực hiện công việc qua PEP/PAM/target; audit ghi hành động.
-8. **Expiry/revoke:** Hết hạn hoặc bị thu hồi khi nhiệm vụ kết thúc, policy thay đổi hoặc subject không còn eligible.
-9. **Verification:** Kiểm session, token, group, target role và quyền thực tế.
-10. **Review:** Đối soát hành động, sự cố và tính cần thiết của đặc quyền cho lần sau.
+1. **Request:** Subject specifies the task, system, action, scope, and duration needed.
+2. **Eligibility:** IAM/PIM confirms identity, account/engagement status, baseline role, and permissions allowed to be requested.
+3. **Risk evaluation:** Evaluates production environment, sensitive data, SoD, device, timing, and risk signals.
+4. **Approval:** Authorized approver grants approval per policy; not every request requires the same approval level.
+5. **Step-up:** Strong MFA or fresh authentication may be required for sensitive actions.
+6. **Activation/provisioning:** Enables role or issues credential/permission **with bounded scope and TTL**.
+7. **Usage:** User performs work via PEP/PAM/target; audit logs actions.
+8. **Expiry/revoke:** Expires or is revoked when the task ends, policy changes, or subject is no longer eligible.
+9. **Verification:** Checks sessions, tokens, groups, target roles, and actual permissions.
+10. **Review:** Reconciles actions, incidents, and necessity of privilege for future use.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người vận hành
+    actor U as Operator
     participant I as IdP / SSO
     participant P as PIM / Approval
     participant M as PAM / Session
     participant T as Target / API
     participant A as Audit / Reconciliation
 
-    U->>I: Xác thực danh tính
-    I-->>U: Phiên xác thực hợp lệ
-    U->>P: Yêu cầu quyền có ticket, scope, TTL
-    P->>P: Kiểm eligibility, SoD, owner, policy
-    P-->>U: Yêu cầu approval/step-up khi cần
-    U->>P: Hoàn tất điều kiện được duyệt
-    P->>M: Kích hoạt privilege theo phạm vi/TTL
-    U->>M: Bắt đầu phiên quản trị được phép
-    M->>T: Kết nối/ủy quyền theo cơ chế phù hợp
-    T-->>M: Kết quả thao tác
+    U->>I: Authenticate identity
+    I-->>U: Valid authentication session
+    U->>P: Request access with ticket, scope, TTL
+    P->>P: Check eligibility, SoD, owner, policy
+    P-->>U: Require approval/step-up when needed
+    U->>P: Complete approved conditions
+    P->>M: Activate privilege per scope/TTL
+    U->>M: Start authorized admin session
+    M->>T: Connect/authorize via appropriate mechanism
+    T-->>M: Operation result
     M-->>A: Session/action evidence
-    P->>T: Thu hồi grant khi hết hạn hoặc theo sự kiện
-    P->>M: Chấm dứt phiên nếu chính sách yêu cầu
-    A->>T: Readback quyền thực tế
-    T-->>A: Kết quả kiểm chứng
+    P->>T: Revoke grant on expiry or event
+    P->>M: Terminate session if policy requires
+    A->>T: Readback effective permissions
+    T-->>A: Verification result
 ~~~
 
-**Không nên đồng nhất** một sự kiện “activation success” với quyền được cấp đúng ở target, hoặc “revoke requested” với quyền đã mất hiệu lực. Cần có **đọc lại và kiểm chứng theo mục tiêu bảo mật**.
+**Do not equate** an “activation success” event with the permission being accurately granted at the target, or “revoke requested” with the permission having lost effect. **Readback and verification against the security objective** are required.
 
-## 10. Căn cứ cấp quyền: Eligibility khác Activation
+## 10. Basis for Granting Access: Eligibility vs. Activation
 
-Một hệ thống có thể đặt một nhân viên vào trạng thái **eligible**: có quyền *yêu cầu* kích hoạt vai trò, nhưng chưa được sử dụng đặc quyền ngay lập tức.
+A system can place an employee in an **eligible** state: allowed to *request* role activation, but not able to use the privilege immediately.
 
-| Trạng thái | Ý nghĩa | Điều kiện cần |
+| State | Meaning | Required Conditions |
 |---|---|---|
-| `NOT_ELIGIBLE` | Chưa có căn cứ yêu cầu role | Phê duyệt nghiệp vụ/JML |
-| `ELIGIBLE` | Được phép gửi yêu cầu kích hoạt | Đúng công việc, tenant, role, thời hạn |
-| `ACTIVATION_REQUESTED` | Có yêu cầu cụ thể | Ticket, justification, scope |
-| `PENDING_APPROVAL` | Đang chờ người có thẩm quyền | SoD, risk, owner |
-| `ACTIVE_UNTIL_T` | Quyền được kích hoạt tới một mốc | Phiên/credential phù hợp policy |
-| `EXPIRED_OR_REVOKED` | Grant không còn hợp lệ | Readback tại target, xử lý session |
-| `EXCEPTION_REVIEW` | Chưa chứng minh quyền đã bị thu hồi | Owner, kiểm soát bù trừ, thời hạn |
+| `NOT_ELIGIBLE` | No basis to request the role | Business/JML approval |
+| `ELIGIBLE` | Permitted to submit activation request | Valid job, tenant, role, duration |
+| `ACTIVATION_REQUESTED` | Specific request submitted | Ticket, justification, scope |
+| `PENDING_APPROVAL` | Awaiting authorized approver | SoD, risk, owner |
+| `ACTIVE_UNTIL_T` | Privilege activated until a timestamp | Session/credential compliant with policy |
+| `EXPIRED_OR_REVOKED` | Grant no longer valid | Target readback, session handling |
+| `EXCEPTION_REVIEW` | Unable to prove privilege was revoked | Owner, compensating controls, deadline |
 
-Tên trạng thái chỉ là **ví dụ mô hình**, không phải schema chuẩn. Người dùng đang **ELIGIBLE** nhưng chưa **ACTIVE** không nên được API cho phép thực hiện quyền quản trị chỉ vì role xuất hiện trong một hồ sơ quản trị.
+State names are **modeling examples**, not a standard schema. Users who are **ELIGIBLE** but not yet **ACTIVE** must not be allowed by APIs to perform administrative actions merely because the role appears in an admin profile.
 
-### 10.1. Time-bound scope không chỉ là TTL
+### 10.1. Time-Bound Scope Is More Than Just TTL
 
-Một grant nên ghi các thuộc tính như:
+A grant should record attributes such as:
 
 ~~~text
 Subject:       P-2048
@@ -314,113 +314,113 @@ Approval:      Data Platform owner
 Audit ref:     PRV-2026-892
 ~~~
 
-Nếu ứng dụng chỉ lưu `role=admin` và bỏ scope/TTL, chính sách thực tế có thể mở quyền rộng hơn yêu cầu đã duyệt. Thời gian hết hạn của approval phải được liên kết với **grant và phiên/credential** qua cơ chế thích hợp.
+If an application only stores `role=admin` and drops scope/TTL, effective policy could grant broader permissions than approved. Approval expiration must be bound to **the grant and sessions/credentials** through an appropriate mechanism.
 
-## 11. Xác thực mạnh cho phiên đặc quyền
+## 11. Strong Authentication for Privileged Sessions
 
-Privileged access là mục tiêu hấp dẫn của **phishing, credential stuffing, key theft và session hijacking**. Một chiến lược phổ biến gồm:
+Privileged access is a prime target for **phishing, credential stuffing, key theft, and session hijacking**. A common strategy includes:
 
-- **MFA mạnh, ưu tiên chống phishing** cho thao tác quản trị quan trọng khi điều kiện cho phép.
-- **Step-up authentication:** Yêu cầu xác thực mới hoặc mạnh hơn khi kích hoạt quyền nhạy cảm.
-- **Conditional access:** Xét thiết bị được quản lý, trạng thái bảo mật, rủi ro đăng nhập và môi trường.
-- **Separate administrative context:** Giảm việc dùng credential quản trị trong hoạt động email/web thường nhật.
-- **Session timeout và revalidation:** Không cho một phiên đặc quyền sống lâu vô hạn.
-- **Token validation:** Kiểm đúng issuer, audience, expiry, privilege scope và trạng thái theo thiết kế.
-- **Recovery controls:** Helpdesk và account recovery không được là đường vòng dễ dàng để kẻ tấn công thiết lập lại authenticator admin.
+- **Strong MFA, prioritizing phishing-resistant methods** for critical administrative operations where conditions permit.
+- **Step-up authentication:** Require fresh or stronger authentication when activating sensitive privileges.
+- **Conditional access:** Evaluate managed device, security posture, sign-in risk, and environment.
+- **Separate administrative context:** Reduce use of administrative credentials in everyday email/web activities.
+- **Session timeout and revalidation:** Do not allow a privileged session to live indefinitely.
+- **Token validation:** Verify issuer, audience, expiry, privilege scope, and state per design.
+- **Recovery controls:** Helpdesk and account recovery must not become an easy bypass for attackers to reset an admin's authenticator.
 
-### 11.1. Phishing-resistant MFA không thay thế quyền tối thiểu
+### 11.1. Phishing-Resistant MFA Does Not Replace Least Privilege
 
-Khóa bảo mật hoặc passkey có thể giảm nguy cơ bị lừa cung cấp credential. Nhưng nếu người quản trị có quyền xóa toàn bộ backup chỉ để vận hành một ứng dụng nhỏ, **đặc quyền vẫn quá rộng** dù login được bảo vệ tốt.
+Security keys or passkeys can reduce the risk of credential phishing. However, if an administrator holds permission to delete all backups just to operate a small application, **the privilege is still excessive** despite strong login protection.
 
-### 11.2. Thiết bị quản trị và trình duyệt
+### 11.2. Administrative Devices and Browsers
 
-Một số tổ chức dùng **Privileged Access Workstation (PAW)** hoặc môi trường quản trị được quản lý chặt chẽ, nhằm tách hoạt động có đặc quyền khỏi duyệt web/email thường. Đây là kiểm soát bổ sung phụ thuộc mức rủi ro và khả năng vận hành, không phải một nhãn bảo đảm rằng mọi session trên máy đó đều an toàn.
+Some organizations use a **Privileged Access Workstation (PAW)** or tightly managed administrative environment to separate privileged operations from everyday web browsing/email. This is an additional control depending on risk level and operational capability, not a guarantee that every session on that machine is safe.
 
-## 12. Quản lý privileged credentials và bí mật
+## 12. Managing Privileged Credentials and Secrets
 
-**Credential đặc quyền** có thể là mật khẩu root/administrator, SSH private key, cloud access key, certificate, service principal secret, database password hoặc token.
+A **privileged credential** can be a root/administrator password, SSH private key, cloud access key, certificate, service principal secret, database password, or token.
 
-Các nguyên tắc:
+Principles:
 
-1. **Không chia sẻ credential con người.** Từng cá nhân nên có danh tính có thể truy vết.
-2. **Secret lưu ở nơi được bảo vệ:** Vault/secret manager hoặc phương án tương đương, không commit vào repository hay ticket.
-3. **Scope giới hạn:** Credential chỉ truy cập đúng target/môi trường/tác vụ.
-4. **Rotation theo chính sách và sự kiện rủi ro:** Secret bị lộ, người biết secret rời tổ chức, workload thay đổi.
-5. **Hạn chế credential tĩnh:** Ưu tiên cơ chế định danh và credential ngắn hạn/managed identity khi hệ thống hỗ trợ.
-6. **Kiểm kê owner và phụ thuộc:** Không để secret không ai chịu trách nhiệm.
-7. **Audit việc sử dụng:** Biết ứng dụng/actor nào lấy credential, trong giao dịch nào.
-8. **Thu hồi thực tế:** Gỡ secret khỏi vault mà credential **vẫn còn hiệu lực tại target** thì chưa đủ.
+1. **Do not share human credentials.** Each individual should have a traceable identity.
+2. **Store secrets in protected storage:** Vault/secret manager or equivalent, never commit to repositories or tickets.
+3. **Limit scope:** Credentials only access the exact target/environment/task.
+4. **Rotate per policy and risk events:** Secret exposure, someone who knows the secret leaving the organization, workload changes.
+5. **Minimize static credentials:** Prefer identity federation and short-lived credentials/managed identities when supported.
+6. **Inventory owners and dependencies:** Do not leave secrets without an accountable owner.
+7. **Audit usage:** Know which application/actor retrieved the credential and in which transaction.
+8. **Genuine revocation:** Removing a secret from a vault while the credential **remains valid at the target** is insufficient.
 
-### 12.1. “Vault password” và “thay mật khẩu ở target” là hai bước khác
+### 12.1. “Vault Password” and “Changing Password at Target” Are Two Different Steps
 
-Một vault có thể kiểm soát **ai được xem/checkout mật khẩu**, nhưng nếu mật khẩu trước đó đã bị sao chép hoặc lưu ngoài vault, việc gỡ quyền checkout **không làm bản sao cũ vô hiệu**. Tổ chức có thể cần **rotate credential ở hệ thống đích** và xác minh account không còn đường truy cập.
+A vault can control **who may view/check out a password**, but if the password was previously copied or stored outside the vault, revoking checkout permissions **does not invalidate old copies**. Organizations may need to **rotate the credential on the target system** and verify the account no longer has access paths.
 
-### 12.2. TLS certificate, signing key và admin credential
+### 12.2. TLS Certificates, Signing Keys, and Admin Credentials
 
-Không nhầm:
+Do not confuse:
 
-- **TLS certificate/private key:** Bảo vệ kết nối hoặc định danh endpoint.
-- **Token signing private key:** Có thể ảnh hưởng nhiều ứng dụng xác thực/federation.
-- **Client credential:** Xác thực service với Authorization Server hoặc API.
-- **Human admin authenticator:** Chứng minh người vận hành đang kiểm soát phiên.
-- **Privileged role/grant:** Quyết định **được làm gì**, khác với credential dùng để chứng minh **là ai**.
+- **TLS certificate/private key:** Protects connections or identifies an endpoint.
+- **Token signing private key:** Can affect multiple authentication/federation applications.
+- **Client credential:** Authenticates a service to an Authorization Server or API.
+- **Human admin authenticator:** Proves an operator controls the session.
+- **Privileged role/grant:** Determines **what may be done**, distinct from credentials proving **who the principal is**.
 
-Một signing key bị lộ có thể có tác động lớn hơn một tài khoản quản trị đơn lẻ tùy kiến trúc. Phải phân loại dựa trên **hệ thống phụ thuộc và blast radius**.
+An exposed signing key may have greater impact than a single admin account depending on architecture. Classification must be based on **dependent systems and blast radius**.
 
-## 13. Privileged session management
+## 13. Privileged Session Management
 
-Ngoài việc cấp quyền, tổ chức có thể cần bảo vệ **phiên sử dụng** quyền đó. Các năng lực của **Privileged Session Management (PSM)**, tùy nền tảng, gồm:
+Beyond granting permissions, organizations may need to protect the **session using** those permissions. Capabilities of **Privileged Session Management (PSM)**, depending on platform, include:
 
-| Kiểm soát | Mục đích | Lưu ý |
+| Control | Purpose | Notes |
 |---|---|---|
-| **Session broker/bastion** | Đưa truy cập qua điểm được kiểm soát | Không đồng nghĩa chặn mọi đường trực tiếp nếu firewall còn mở |
-| **Credential injection/proxy** | Giảm nhu cầu lộ password/secret cho operator | Phải bảo vệ broker và phân quyền tới target |
-| **Session authorization** | Chỉ kết nối đúng target và thời hạn | Không dùng một approval cho mọi máy |
-| **Activity logging** | Ghi ai thao tác, thời điểm, tài nguyên | Không ghi bí mật/PII quá mức cần thiết |
-| **Command/action controls** | Chặn thao tác rủi ro khi khả năng nền tảng hỗ trợ | Không mặc định chặn được mọi giao thức hoặc API |
-| **Session recording** | Phục vụ điều tra và kiểm toán | Có yêu cầu quyền riêng tư, retention, masking |
-| **Termination/revocation** | Chấm dứt phiên theo timeout/JML/risk | Cần xác minh target thực sự dừng quyền |
-| **Concurrent session limits** | Giảm lạm dụng hoặc truy cập ngoài dự kiến | Không thay thế quyền tối thiểu |
+| **Session broker/bastion** | Route access through a controlled point | Does not block direct paths if firewalls remain open |
+| **Credential injection/proxy** | Reduce need to expose password/secret to operator | Must protect broker and authorize access to target |
+| **Session authorization** | Connect only to right target and duration | Do not reuse one approval for all machines |
+| **Activity logging** | Record who acted, when, and on what resource | Avoid logging excessive secrets/PII |
+| **Command/action controls** | Block risky operations when platform supports it | Does not implicitly block all protocols or APIs |
+| **Session recording** | Support investigation and auditing | Has privacy, retention, and masking requirements |
+| **Termination/revocation** | End sessions on timeout/JML/risk | Must verify target actually stopped privileges |
+| **Concurrent session limits** | Reduce abuse or unintended access | Does not replace least privilege |
 
-**Ghi hình phiên không phải kiểm soát phòng ngừa đầy đủ.** Nếu một account có thể xóa production trong một thao tác, bản ghi chỉ giúp điều tra sau khi sự cố xảy ra. Cần kết hợp **điều kiện cấp quyền, PEP và hạn chế hành động**.
+**Session recording is not a complete preventive control.** If an account can delete production in one operation, recording only helps investigate after the incident occurs. Combine **grant conditions, PEP, and action restrictions**.
 
-### 13.1. Quyền riêng tư và bí mật trong session recording
+### 13.1. Privacy and Secrets in Session Recording
 
-Phiên quản trị có thể hiển thị **password, API token, dữ liệu khách hàng hoặc thông tin y tế**. Hệ thống ghi nhận cần **giới hạn truy cập, mã hóa, masking theo khả năng, thời hạn lưu và quy trình mở xem có phê duyệt**. Không giả định ghi càng nhiều dữ liệu càng an toàn.
+Admin sessions may display **passwords, API tokens, customer data, or medical information**. Recording systems require **access restrictions, encryption, masking where capable, retention limits, and approved viewing procedures**. Do not assume recording more data is inherently safer.
 
-## 14. RBAC, ABAC và PBAC cho privileged access
+## 14. RBAC, ABAC, and PBAC for Privileged Access
 
-**RBAC** xác định nhóm quyền theo vai trò, ví dụ `backup_operator`. **ABAC** dùng thuộc tính subject/resource/context, ví dụ môi trường production, chủ sở hữu dịch vụ hoặc trạng thái MFA. **PBAC** tổ chức những điều kiện đó thành chính sách được đánh giá và thực thi.
+**RBAC** defines permission sets by role, e.g., `backup_operator`. **ABAC** uses subject/resource/context attributes, e.g., production environment, service owner, or MFA status. **PBAC** organizes those conditions into evaluated and enforced policies.
 
-Ví dụ quyết định:
+Decision example:
 
 ~~~text
-PERMIT maintenance.restart nếu và chỉ nếu:
+PERMIT maintenance.restart if and only if:
   subject.kind == HUMAN
   AND subject.accountStatus == ACTIVE
   AND subject.engagementStatus == ACTIVE
   AND role(subject, service_maintainer)
-  AND subject được phê duyệt cho resource.serviceId
+  AND subject is approved for resource.serviceId
   AND request.action == "service.restart"
   AND activation.status == ACTIVE
   AND activation.expiresAt > currentTime
-  AND activation.scope bao gồm đúng environment/resource
-  AND authenticationAssurance đáp ứng policy
-  AND không vi phạm SoD/risk policy
+  AND activation.scope includes the exact environment/resource
+  AND authenticationAssurance satisfies policy
+  AND no SoD/risk policy violation
 
-Nếu thiếu thuộc tính bắt buộc:
-  -> DENY hoặc xử lý an toàn theo chính sách
+If required attributes are missing:
+  -> DENY or handle safely per policy
 ~~~
 
-### 14.1. Role admin của một tenant không phải global admin
+### 14.1. A Single-Tenant Admin Role Is Not a Global Admin
 
-Ví dụ `tenant_admin@tenant-A` có thể sửa user nội bộ A, nhưng không được tự sửa user ở tenant B. API phải kiểm **tenant của subject, scope grant và tenant của resource** bằng dữ liệu backend đáng tin.
+For example, `tenant_admin@tenant-A` can edit internal users of A, but must not be able to edit users in tenant B. The API must verify **subject tenant, grant scope, and resource tenant** using trustworthy backend data.
 
-### 14.2. Đặc quyền tại API phải được kiểm từng hành động
+### 14.2. API Privileges Must Be Checked Per Action
 
-Dù client đã có màn hình “Admin”, việc ẩn nút không tạo authorization. Mỗi endpoint sửa policy, cấp role, reset MFA, export dữ liệu hoặc xóa tài nguyên phải có **PEP/kiểm quyền** ở backend.
+Even if a client hides an “Admin” screen, hiding buttons does not create authorization. Every endpoint that edits policies, grants roles, resets MFA, exports data, or deletes resources must enforce **backend PEP/authorization checks**.
 
-### 14.3. Mã giả minh họa quyết định nâng quyền
+### 14.3. Pseudocode Illustrating Elevation Decisions
 
 ~~~python
 from dataclasses import dataclass
@@ -437,8 +437,8 @@ class PrivilegedGrant:
 
 def can_execute_privileged_action(subject, grant, resource, action, now):
     """
-    Pseudocode: dữ liệu subject/grant/resource phải đến từ
-    hệ thống đáng tin; không lấy trực tiếp từ client body.
+    Pseudocode: subject/grant/resource data must come from
+    trusted systems; never trust client body directly.
     """
     if subject is None or grant is None or resource is None:
         return False
@@ -460,92 +460,92 @@ def can_execute_privileged_action(subject, grant, resource, action, now):
     if subject["tenant_id"] != resource["tenant_id"]:
         return False
 
-    # Policy thực tế còn cần SoD, risk, credential/session,
-    # trạng thái grant hiện hành và authorization của target.
+    # Production policy also needs SoD, risk, credential/session,
+    # current grant status, and target authorization.
     return True
 ~~~
 
-**Đây không phải mã PAM production.** Nó mô tả các loại điều kiện cần kiểm; không triển khai xác thực token/cryptography, policy kết hợp, đồng thời hóa trạng thái hay thu hồi session. Trong hệ thống thật, cần **PDP/PEP, thư viện bảo mật và kiểm thử tích hợp** phù hợp.
+**This is not production PAM code.** It illustrates the types of conditions to check; it does not implement token/cryptographic verification, policy combining, state synchronization, or session revocation. In real systems, use appropriate **PDP/PEP, security libraries, and integration tests**.
 
-## 15. Privileged access trong Joiner lifecycle
+## 15. Privileged Access in the Joiner Lifecycle
 
-**Joiner** là quá trình tiếp nhận nhân viên, nhà thầu hoặc account kỹ thuật mới. Tổ chức cần xác định **người đó có thật sự cần đặc quyền từ ngày đầu không**, thay vì mặc định nhân viên IT được cấp admin rộng.
+**Joiner** is the process of onboarding new employees, contractors, or technical accounts. Organizations must determine whether **the person truly needs privilege on day one**, rather than defaulting IT staff to broad admin rights.
 
 ~~~text
 HR/VMS -> identity proofing + engagement
 IAM/IGA -> canonical identity + account mapping
 IdP/SSO -> authentication + MFA enrollment
-Role governance -> nhiệm vụ + privileged eligibility
-PIM/PAM -> quyền nâng khi cần, giới hạn scope/TTL
-Target -> role/permission thực tế
-Audit -> readback và trạng thái quyền
+Role governance -> duties + privileged eligibility
+PIM/PAM -> on-demand elevation, scope/TTL limits
+Target -> actual roles/permissions
+Audit -> readback and permission state
 ~~~
 
-### 15.1. Ví dụ Joiner: kỹ sư SRE mới
+### 15.1. Joiner Example: New SRE Engineer
 
-Kỹ sư Lan gia nhập nhóm vận hành nền tảng. Trong tuần đầu, Lan cần xem metric/log ở môi trường staging, nhưng **chưa có căn cứ cho full production admin**.
+Engineer Lan joins the platform operations team. During the first week, Lan needs to view metrics/logs in staging, but **has no justification for full production admin**.
 
-Một thiết kế:
+One design:
 
-1. HR xác nhận Lan, mốc bắt đầu và manager.
-2. IAM tạo identity và account đúng người; đăng ký authenticator an toàn.
-3. Cấp role quan sát/log đọc theo nhiệm vụ.
-4. Đưa Lan vào nhóm **eligible** cho quyền thao tác production hạn chế nếu chính sách/onboarding yêu cầu.
-5. Khi có ticket bảo trì, Lan yêu cầu JIT role có scope target và TTL.
-6. Manager/application owner hoặc người được ủy quyền phê duyệt.
-7. Sau activation, target áp role; PAM/PEP ghi phiên và action.
-8. Hết thời hạn, grant được thu hồi; readback kiểm quyền quản trị đã mất.
+1. HR confirms Lan, start date, and manager.
+2. IAM creates the identity and account for the right person; enrolls secure authenticators.
+3. Grants read/log-observer role per job duties.
+4. Places Lan in the **eligible** group for limited production operations if policy/onboarding requires.
+5. When a maintenance ticket arises, Lan requests a JIT role with target scope and TTL.
+6. Manager/application owner or delegate approves.
+7. After activation, target applies the role; PAM/PEP logs session and actions.
+8. On expiry, grant is revoked; readback verifies administrative rights are gone.
 
-**Không copy nguyên quyền của kỹ sư cũ** vì người trước có thể đang giữ exception, credential khẩn cấp hoặc quyền tích lũy sau nhiều năm.
+**Do not clone all permissions from a departing engineer**, because the predecessor may have accumulated exceptions, emergency credentials, or stale privileges over many years.
 
-### 15.2. Điều kiện kích hoạt trước ngày làm việc
+### 15.2. Activation Conditions Before Start Date
 
-Account có thể được chuẩn bị trước ngày bắt đầu, nhưng **truy cập production** phải tôn trọng `engagement.effectiveAt` và policy. Đăng ký MFA hoặc hoàn tất onboarding kỹ thuật không tự cho phép vượt mốc hiệu lực.
+Accounts may be prepared before the start date, but **production access** must respect `engagement.effectiveAt` and policy. Completing MFA enrollment or technical onboarding does not implicitly authorize bypassing the effective date.
 
-## 16. Privileged access trong Mover lifecycle
+## 16. Privileged Access in the Mover Lifecycle
 
-**Mover** xảy ra khi nhân viên đổi nhóm, nhiệm vụ, dự án, địa điểm, vai trò hoặc loại hợp đồng. Đây là nguồn thường gặp của **privilege creep**: quyền mới được cấp nhưng quyền cũ không bị gỡ.
+**Mover** occurs when an employee changes teams, duties, projects, locations, roles, or contract types. This is a common source of **privilege creep**: new permissions are granted while old ones are never removed.
 
-Ví dụ nhân viên An chuyển từ **Platform Operations** sang **Analytics**:
+Example: employee An transfers from **Platform Operations** to **Analytics**:
 
-| Trạng thái | Quyền có thể có | Hành động |
+| State | Potential Permissions | Action |
 |---|---|---|
-| Trước Mover | `cluster.admin@staging`, `deploy.production` theo JIT | Phù hợp vai trò cũ nếu đã duyệt |
-| Sau Mover mong muốn | `data.read@project-B`, `analytics.job.run` | Cấp theo nhiệm vụ mới |
-| Quyền cần thu hồi | Eligibility PIM cũ, role CI/CD, cluster role, SSH key | Gỡ quyền/credential không còn căn cứ |
-| Ngoại lệ có căn cứ | On-call chuyển giao trong thời gian ngắn | Cần owner, time-bound, review và kiểm SoD |
+| Before Mover | `cluster.admin@staging`, `deploy.production` via JIT | Appropriate for old role if approved |
+| Desired after Mover | `data.read@project-B`, `analytics.job.run` | Grant per new duties |
+| Permissions to revoke | Old PIM eligibility, CI/CD roles, cluster roles, SSH keys | Remove unjustified permissions/credentials |
+| Justified exception | Short-term on-call handover | Requires owner, time-bound, review, and SoD check |
 
-### 16.1. Thay role không đồng nghĩa kết thúc phiên đặc quyền
+### 16.1. Role Change Does Not Automatically End Privileged Sessions
 
-Nếu An đang có một phiên shell/database đã nâng quyền hoặc token có claim `admin` từ trước Mover, việc gỡ role ở IdP **chưa chắc chấm dứt ngay** truy cập.
+If An has an elevated shell/database session or a token carrying an `admin` claim from before Mover, removing the role in the IdP **may not immediately terminate** access.
 
-Cần xử lý:
+You must address:
 
-- Quyền **eligible** và **active** trong PIM.
-- Role/group/ACL đã provision ở target.
-- Phiên đặc quyền qua PAM/bastion và phiên trực tiếp ngoài PAM.
-- Token, refresh token, SSH keys, API keys, cloud sessions.
-- Cache permission và nhóm ở API/IdP/directory.
-- Direct grants và quyền kế thừa từ role khác.
-- Trách nhiệm với service account mà An từng quản lý.
+- **Eligible** and **active** privileges in PIM.
+- Roles/groups/ACLs provisioned on targets.
+- Privileged sessions via PAM/bastion and direct sessions outside PAM.
+- Tokens, refresh tokens, SSH keys, API keys, cloud sessions.
+- Permission and group caches in APIs/IdP/directory.
+- Direct grants and permissions inherited from other roles.
+- Responsibilities for service accounts An previously managed.
 
-**Mục tiêu:** Tính lại **desired privileged access**, so với **effective privileged access**, và thu hồi đúng những quyền không còn căn cứ.
+**Goal:** Recompute **desired privileged access**, compare against **effective privileged access**, and revoke all permissions lacking current justification.
 
-### 16.2. Nhiều engagement hợp lệ
+### 16.2. Multiple Active Engagements
 
-Nếu An chuyển nhóm chính nhưng vẫn được phê duyệt tham gia nhiệm vụ on-call 7 ngày, không tự giữ mọi admin privilege vô thời hạn. Nên biểu diễn **grant riêng theo nhiệm vụ, owner, mục đích và mốc hết hạn**, tránh nhầm giữa chuyển giao hợp lệ và quyền tồn dư.
+If An changes primary teams but is approved for a 7-day on-call handover duty, do not keep all admin privileges indefinitely. Represent **separate grants per duty, owner, purpose, and expiration**, avoiding confusion between legitimate handover and residual access.
 
-## 17. Privileged access trong Leaver lifecycle
+## 17. Privileged Access in the Leaver Lifecycle
 
-**Leaver** là biến cố chấm dứt quan hệ làm việc/hợp đồng hoặc quyền của một engagement. Với quyền đặc quyền, quy trình không thể chỉ đổi mật khẩu account thường hoặc disable IdP và chờ token hết hạn.
+**Leaver** is the termination of employment/contract or permissions for an engagement. For privileged access, the process cannot merely change a standard account password or disable the IdP and wait for tokens to expire.
 
-### 17.1. Các lớp thu hồi
+### 17.1. Revocation Layers
 
 ~~~mermaid
 flowchart TD
     H["HR/VMS<br/>Leaver effective event"] --> I["IAM/IGA<br/>Identify all accounts & grants"]
     I --> P["PIM<br/>Revoke eligibility/active roles"]
-    I --> D["IdP / Directory<br/>Disable account và nhóm"]
+    I --> D["IdP / Directory<br/>Disable accounts and groups"]
     I --> M["PAM<br/>Stop session/check-out access"]
     I --> T["Target systems<br/>Role, ACL, local admin"]
     I --> K["Secrets / credentials<br/>Rotate/revoke where needed"]
@@ -557,110 +557,110 @@ flowchart TD
     K --> V
     A --> V
     V --> O{"All required controls<br/>verified?"}
-    O -->|Có| C["Close with audit evidence"]
-    O -->|Không| X["Pending + compensating controls<br/>owner/expiry/escalation"]
+    O -->|Yes| C["Close with audit evidence"]
+    O -->|No| X["Pending + compensating controls<br/>owner/expiry/escalation"]
 ~~~
 
-### 17.2. Những câu hỏi phải trả lời
+### 17.2. Questions That Must Be Answered
 
-1. Có bao nhiêu account gắn với **canonical identity**? Có account riêng admin hay account local không?
-2. Subject còn role **eligible** để có thể tái kích hoạt đặc quyền không?
-3. Có **active grant** hoặc quyền quản trị tồn tại trực tiếp ở target không?
-4. **Phiên quản trị** đã được chấm dứt chưa? Còn khả năng kết nối ngoài PAM không?
-5. Token/credential nào được cấp trước Leaver còn hiệu lực?
-6. Có **SSH key, certificate, API key, personal access token, database password** hoặc secret đã từng được người đó biết?
-7. Có **service account** người đó quản lý hoặc từng có quyền đọc credential?
-8. Các ứng dụng/đối tác/cloud tenant có local permission chưa đồng bộ qua SCIM không?
-9. Đã có **readback** quyền hiệu dụng và ngoại lệ có owner chưa?
+1. How many accounts are linked to the **canonical identity**? Are there separate admin or local accounts?
+2. Does the subject still hold **eligible** roles to re-activate privilege?
+3. Are there **active grants** or admin rights existing directly on targets?
+4. Have **administrative sessions** been terminated? Can connections still bypass PAM?
+5. Which tokens/credentials issued prior to Leaver remain valid?
+6. Are there **SSH keys, certificates, API keys, personal access tokens, database passwords**, or secrets the person previously knew?
+7. Are there **service accounts** the person managed or had permission to read credentials for?
+8. Do applications/partners/cloud tenants have local permissions unsynchronized via SCIM?
+9. Has **readback** of effective permissions and owner-assigned exceptions been completed?
 
-**Disable IdP là một bước, không phải bằng chứng hoàn chỉnh về thu hồi.** Nếu target nhận token JWT offline hoặc có local admin không liên kết IdP, đường truy cập có thể tồn tại.
+**Disabling the IdP is one step, not complete proof of revocation.** If targets accept offline JWTs or have local admins unlinked from the IdP, access paths may persist.
 
-### 17.3. Credential từng bị biết phải đánh giá rủi ro
+### 17.3. Previously Known Credentials Must Be Risk-Assessed
 
-Một quản trị viên nghỉ việc có thể từng checkout root password hoặc có bản sao private key. Chỉ xóa quyền xem secret trong vault không làm bản sao cũ mất hiệu lực. Tùy mức rủi ro và policy, cần **rotate credential ở target, thu hồi khóa/chứng thư, thay owner và xác minh không còn đường truy cập**.
+A departing administrator may have checked out root passwords or kept copies of private keys. Simply removing vault view permissions does not invalidate old copies. Depending on risk and policy, **rotate credentials at targets, revoke keys/certificates, transfer owners, and verify no access paths remain**.
 
-Không rotate bừa tất cả secret gây gián đoạn sản xuất; cần **kiểm kê phụ thuộc và kế hoạch thay đổi an toàn**, nhưng phải ưu tiên credential có thể gây tác động lớn hoặc đã có dấu hiệu lộ.
+Do not blindly rotate every secret and cause production outages; **inventory dependencies and plan safe changes**, while prioritizing high-impact or potentially exposed credentials.
 
-### 17.4. Leaver của engagement không nhất thiết xóa identity
+### 17.4. Engagement Leaver Does Not Necessarily Delete Identity
 
-Một contractor có hai hợp đồng A và B, trong đó A kết thúc trước. Nếu quyền `database.admin@A` hết căn cứ nhưng `report.read@B` còn hợp lệ, phải gỡ **đặc quyền A**, giữ quyền B đúng phạm vi nếu policy cho phép và đảm bảo không thể dùng account active của B để gọi API/DB của A.
+A contractor holds two contracts, A and B, where A ends first. If `database.admin@A` loses justification while `report.read@B` remains valid, remove **A's privileges**, retain B's properly scoped permissions if policy permits, and ensure B's active account cannot call A's APIs/DBs.
 
-## 18. Tài khoản dịch vụ và workload đặc quyền
+## 18. Service Accounts and Privileged Workloads
 
-Không phải mọi privileged access đều có một người đang đăng nhập. **Workload identity/service account** có thể chạy job, quản lý hạ tầng, deploy ứng dụng, ký artifact hoặc gọi API qua OAuth Client Credentials.
+Not all privileged access involves a logged-in human. **Workload identities/service accounts** can run jobs, manage infrastructure, deploy apps, sign artifacts, or call APIs via OAuth Client Credentials.
 
-| Đặc điểm | Human privileged access | Workload privileged access |
+| Characteristic | Human privileged access | Workload privileged access |
 |---|---|---|
-| Subject | Người dùng/contractor được xác minh | Workload/service principal có ID riêng |
-| Authenticator | MFA/passkey/credential phù hợp | Managed identity, key, certificate, client auth |
-| Phê duyệt | Request/manager/role owner | Owner kỹ thuật/change workflow |
-| Mục đích | Thao tác vận hành cụ thể | Tác vụ hệ thống được xác định |
-| Giới hạn | Target, action, TTL, session | Scope/audience, môi trường, deployment, TTL |
-| Kiểm toán | Ai, phiên nào, ticket nào | Workload nào, deployment nào, owner nào |
-| Lifecycle | Joiner–Mover–Leaver | Provision–rotate–retire và chuyển owner khi nhân viên thay đổi |
+| Subject | Verified user/contractor | Workload/service principal with its own ID |
+| Authenticator | Appropriate MFA/passkey/credential | Managed identity, key, certificate, client auth |
+| Approval | Request/manager/role owner | Technical owner/change workflow |
+| Purpose | Specific operational task | Defined system task |
+| Limits | Target, action, TTL, session | Scope/audience, environment, deployment, TTL |
+| Audit | Who, which session, which ticket | Which workload, which deployment, which owner |
+| Lifecycle | Joiner–Mover–Leaver | Provision–rotate–retire and transfer owner on staff changes |
 
-### 18.1. Không dùng mật khẩu nhân viên cho job
+### 18.1. Do Not Use Employee Passwords for Jobs
 
-Một job có `client_id=deploy-prod` không nên dùng mật khẩu của nhân viên DevOps để đăng nhập như một người. Cần cấp **workload identity độc lập**, quyền tối thiểu, owner và credential management có kiểm soát.
+A job with `client_id=deploy-prod` must not use a DevOps engineer's password to log in like a human. Issue an **independent workload identity** with least privilege, owner, and controlled credential management.
 
-### 18.2. Quyền service principal có thể rất lớn
+### 18.2. Service Principal Privileges Can Be Very Large
 
-Một service principal có quyền sửa role IAM toàn tenant có thể mở đường tấn công tương đương human admin. Khi inventory, không bỏ qua **non-human identities** chỉ vì không có màn hình đăng nhập người dùng.
+A service principal with tenant-wide IAM role modification rights creates an attack path equivalent to a human admin. When inventorying, do not skip **non-human identities** just because they lack a human login screen.
 
-### 18.3. Khi owner nghỉ việc
+### 18.3. When the Owner Leaves
 
-Workload có thể vẫn cần hoạt động. Trước khi đổi owner/credential:
+Workloads may still need to run. Before changing owners/credentials:
 
-1. Xác minh workload còn phục vụ hệ thống nào và có change owner có thẩm quyền không.
-2. Rà soát quyền hiện có, bí mật từng được owner cũ biết và các dependency.
-3. Chuyển owner, hạn chế quyền không còn căn cứ và rotate/revoke theo rủi ro.
-4. Kiểm thử tác vụ production sau thay đổi, ghi audit.
-5. Nếu workload đã nghỉ sử dụng, tiến hành deprovision và kiểm target.
+1. Verify which systems the workload still serves and obtain authorized ownership transfer.
+2. Review existing permissions, secrets known by the former owner, and dependencies.
+3. Transfer owner, restrict unjustified permissions, and rotate/revoke per risk.
+4. Test production jobs after changes and record audit logs.
+5. If the workload is retired, deprovision it and verify targets.
 
-**Không đồng nhất “người tạo service account đã Leaver” với “service account phải xóa ngay”**; cũng không để account máy **mồ côi vĩnh viễn**.
+**Do not equate “the service account creator left” with “the service account must be deleted immediately”**; nor leave machine accounts **permanently ownerless**.
 
-## 19. Break-glass: đặc quyền khẩn cấp
+## 19. Break-Glass: Emergency Privilege
 
-**Break-glass access** là đường truy cập được thiết kế cho **tình huống khẩn cấp** khi các cơ chế thông thường không sử dụng được hoặc không đáp ứng thời gian phục hồi, ví dụ IdP/PAM gặp sự cố nghiêm trọng.
+**Break-glass access** is an access path designed for **emergencies** when normal mechanisms are unavailable or cannot meet recovery time, such as a severe IdP/PAM outage.
 
-Break-glass có thể là một account hoặc quy trình được bảo vệ đặc biệt. Nó cần:
+Break-glass may be a specially protected account or procedure. It requires:
 
-- **Chỉ định rõ tình huống được sử dụng**, không phải cách bỏ qua quy trình vì tiện.
-- **Credential/authenticator được bảo vệ và kiểm tra định kỳ**, có khả năng truy cập khi hệ thống thông thường gặp sự cố.
-- **Giới hạn số subject, target, hành động** theo khả năng thực tế.
-- **Logging/cảnh báo độc lập** và cơ chế ghi nhận khi đường log chính lỗi.
-- **Phê duyệt hoặc hậu kiểm** theo chính sách khẩn cấp.
-- **Thu hồi/rotate và review sau sử dụng**.
-- **Diễn tập kiểm soát** để tránh chỉ phát hiện credential break-glass đã hết hạn lúc có sự cố thật.
+- **Explicitly defined usage scenarios**, not a convenience bypass around normal workflow.
+- **Protected and periodically tested credentials/authenticators**, accessible when normal systems fail.
+- **Restricted subjects, targets, and actions** as practically feasible.
+- **Independent logging/alerting** and fallback recording if primary logging fails.
+- **Approval or post-incident review** per emergency policy.
+- **Revocation/rotation and review after use**.
+- **Controlled drills** to avoid discovering expired break-glass credentials during a real outage.
 
-### 19.1. Break-glass khác standing admin không kiểm soát
+### 19.1. Break-Glass vs. Uncontrolled Standing Admin
 
-Một account khẩn cấp có thể phải tồn tại sẵn vì yêu cầu khả dụng, nhưng nó **không được sử dụng như tài khoản cá nhân thường ngày**. Nếu người dùng dùng break-glass để khỏi chờ approval, tổ chức đang phá vỡ mục tiêu quản trị đặc quyền.
+An emergency account may need to exist beforehand for availability, but it **must not be used as an everyday personal account**. If users rely on break-glass to skip approval waits, the organization undermines privileged access governance.
 
-### 19.2. Không tạo “master bypass” tùy ý
+### 19.2. Do Not Create Arbitrary “Master Bypasses”
 
-Một header hoặc biến cấu hình như `X-Emergency: true` do client tự gửi **không chứng minh tình trạng khẩn cấp**. Chức năng đặc biệt phải có cơ chế xác thực, phạm vi, logging và workflow đã thiết kế — không biến lỗi hạ tầng thành `PERMIT_ALL`.
+A client-supplied header or config variable like `X-Emergency: true` **does not prove an emergency**. Special functionality requires designed authentication, scope, logging, and workflow — never turn infrastructure failures into `PERMIT_ALL`.
 
-## 20. Những đường nâng quyền gián tiếp cần kiểm kê
+## 20. Indirect Privilege Escalation Paths to Inventory
 
-Một hệ thống có thể bị mở rộng quyền dù không có người đăng nhập trực tiếp bằng `root`. Ví dụ:
+A system can suffer privilege expansion even without anyone logging in directly as `root`. Examples:
 
-| Quyền ban đầu | Đường tác động có thể có | Câu hỏi quản trị |
+| Initial Permission | Potential Impact Path | Governance Question |
 |---|---|---|
-| Sửa membership group IdP | Thêm bản thân vào role admin | Có kiểm SoD, role owner và audit? |
-| Sửa CI/CD workflow | Thay logic chạy bằng credential production | Pipeline được bảo vệ và review độc lập? |
-| Đọc signing key/token secret | Giả mạo hoặc gây tác động tới xác thực | Ai được truy cập và rotation ra sao? |
-| Quản lý secret vault | Truy cập credential dịch vụ khác | Scope secret và owner có rõ không? |
-| Sửa cloud IAM policy | Mở quyền cho chính workload/user | Phê duyệt, permission boundary và audit? |
-| Quản lý K8s RBAC/secrets | Điều khiển workload và lấy credential | Cluster/namespace policy có đủ chặt? |
-| Đổi backup retention | Giảm khả năng phục hồi | SoD với production admin và monitoring? |
-| Quản lý SSO app registration | Thay redirect/trust/credential client | Change control và giới hạn scope? |
+| Edit IdP group membership | Add self to admin role | Are SoD, role owner, and audit checked? |
+| Edit CI/CD workflow | Alter logic running with production credentials | Are pipelines protected and independently reviewed? |
+| Read signing keys/token secrets | Forge or impact authentication | Who has access and how is rotation handled? |
+| Manage secret vault | Access credentials of other services | Are secret scopes and owners clear? |
+| Edit cloud IAM policy | Open permissions for own workload/user | Are approvals, permission boundaries, and audits enforced? |
+| Manage K8s RBAC/secrets | Control workloads and extract credentials | Are cluster/namespace policies tight enough? |
+| Change backup retention | Reduce recovery capability | Is there SoD with production admin and monitoring? |
+| Manage SSO app registration | Alter client redirects/trust/credentials | Are change control and scope limits enforced? |
 
-**Bài học:** “Không có quyền admin trực tiếp” **không chứng minh** subject không thể gây tác động cấp admin. Đánh giá cần tính **blast radius và quyền gián tiếp** trong kiến trúc.
+**Lesson:** “No direct admin permission” **does not prove** a subject cannot cause admin-level impact. Evaluations must calculate **blast radius and indirect privileges** across the architecture.
 
-## 21. Mô hình dữ liệu một yêu cầu đặc quyền
+## 21. Data Model of a Privileged Request
 
-Một request cần đủ thông tin để quyết định, triển khai và kiểm toán. Ví dụ minh họa:
+A request needs enough information to decide, execute, and audit. Illustrative example:
 
 ~~~json
 {
@@ -681,7 +681,7 @@ Một request cần đủ thông tin để quyết định, triển khai và ki�
   },
   "justification": {
     "changeId": "CHG-9812",
-    "reason": "Bảo trì đã được duyệt"
+    "reason": "Approved maintenance"
   },
   "controls": {
     "requiresStepUp": true,
@@ -695,62 +695,62 @@ Một request cần đủ thông tin để quyết định, triển khai và ki�
 }
 ~~~
 
-**Đây là ví dụ schema học tập, không phải API tiêu chuẩn.** Dữ liệu `accountStatus` và `engagementStatus` phải đến từ **nguồn đáng tin**; client không thể tự điền `ACTIVE` để được cấp quyền. Tương tự, `approval.status=PENDING` không được hiểu thành đã có quyền.
+**This is an educational schema example, not a standard API.** Fields `accountStatus` and `engagementStatus` must come from **authoritative sources**; clients cannot supply `ACTIVE` to obtain access. Similarly, `approval.status=PENDING` must not be treated as granted access.
 
-### 21.1. Metadata tối thiểu cho grant
+### 21.1. Minimum Metadata for a Grant
 
-Khi grant được phê duyệt, nên có:
+Once approved, a grant should record:
 
-- Canonical subject ID và account/target mapping.
-- Resource/environment/tenant được phép.
-- Action/role cụ thể và thời hạn.
-- Căn cứ phê duyệt, người phê duyệt, risk/SoD outcome.
-- Mức xác thực và điều kiện device/session.
-- Cơ chế cấp quyền tại target, ID grant/session.
-- Thời điểm expire/revoke và kết quả **readback**.
-- Correlation ID nối request, activation, session, revocation và audit.
+- Canonical subject ID and account/target mapping.
+- Permitted resource/environment/tenant.
+- Specific action/role and expiration.
+- Approval basis, approver, risk/SoD outcome.
+- Authentication assurance level and device/session conditions.
+- Target provisioning mechanism, grant/session IDs.
+- Expiration/revocation timestamp and **readback** result.
+- Correlation ID linking request, activation, session, revocation, and audit.
 
-Không cần lưu **mật khẩu, OTP, private key hoặc token nguyên văn** để chứng minh các mốc này.
+There is no need to store **plaintext passwords, OTPs, private keys, or raw tokens** to prove these milestones.
 
-## 22. Rủi ro và mối đe dọa của privileged access
+## 22. Risks and Threats to Privileged Access
 
-| Mối đe dọa | Biểu hiện | Giảm thiểu |
+| Threat | Manifestation | Mitigation |
 |---|---|---|
-| **Credential theft/phishing** | Mật khẩu admin hoặc token bị lộ | MFA chống phishing, quản lý credential, bảo vệ phiên |
-| **Standing privilege abuse** | Quyền admin tồn tại không cần thiết | JIT, TTL, certification và giảm role |
-| **Privilege escalation** | Subject cấp thêm quyền cho chính mình | SoD, giới hạn admin policy, audit |
-| **Shared privileged account** | Không phân biệt người thực hiện | Identity riêng, session binding, PAM |
-| **Unmanaged SSH/API key** | Key tiếp tục dùng được sau Leaver | Inventory, rotation/revoke, TTL |
-| **Indirect access** | Sửa pipeline hoặc secret để tác động production | Đánh giá privilege chain, change review |
-| **Session hijacking** | Dùng phiên/token sau khi user đăng xuất | Session protection, timeout, token lifecycle |
-| **Ownerless service account** | Workload có quyền cao không ai review | Owner, purpose, rotation và lifecycle |
-| **Cross-tenant privilege** | Admin A thao tác trên tenant B | Tenant-bound grants và API authorization |
-| **SoD conflict** | Cùng người tạo, duyệt và xóa audit | Phê duyệt độc lập, role separation |
-| **Privilege creep after Mover** | Nhóm cũ còn quyền admin | Recompute desired vs effective, readback |
-| **Incomplete Leaver** | IdP disabled nhưng local root/secret còn sống | Multi-target deprovision, session/token checks |
-| **PAM bypass** | Operator kết nối thẳng target ngoài broker | Network policy và target enforcement |
-| **Break-glass misuse** | Dùng quyền khẩn cấp cho công việc thường ngày | Giới hạn sử dụng, alert và hậu kiểm |
-| **Audit tampering** | Người có quyền xóa dấu vết chính mình | Bảo vệ log độc lập, SoD và retention |
+| **Credential theft/phishing** | Admin password or token exposed | Phishing-resistant MFA, credential management, session protection |
+| **Standing privilege abuse** | Admin permissions persist unnecessarily | JIT, TTL, certification, and role reduction |
+| **Privilege escalation** | Subject grants itself more permissions | SoD, admin policy restrictions, audit |
+| **Shared privileged account** | Cannot distinguish who acted | Individual identity, session binding, PAM |
+| **Unmanaged SSH/API key** | Key remains usable after Leaver | Inventory, rotation/revocation, TTL |
+| **Indirect access** | Modify pipeline or secrets to impact production | Privilege chain analysis, change review |
+| **Session hijacking** | Use session/token after user logs out | Session protection, timeout, token lifecycle |
+| **Ownerless service account** | High-privilege workload never reviewed | Owner, purpose, rotation, and lifecycle |
+| **Cross-tenant privilege** | Admin A operates on tenant B | Tenant-bound grants and API authorization |
+| **SoD conflict** | Same person creates, approves, and deletes audit | Independent approval, role separation |
+| **Privilege creep after Mover** | Old group still retains admin permissions | Recompute desired vs. effective, readback |
+| **Incomplete Leaver** | IdP disabled while local root/secrets remain alive | Multi-target deprovisioning, session/token checks |
+| **PAM bypass** | Operator connects directly to target outside broker | Network policy and target enforcement |
+| **Break-glass misuse** | Using emergency rights for routine work | Usage restrictions, alerts, and post-use review |
+| **Audit tampering** | Someone has permission to delete their own trace | Independent log protection, SoD, and retention |
 
-### 22.1. Ưu tiên kiểm soát theo tác động
+### 22.1. Prioritizing Controls by Impact
 
-Một danh sách quyền rất dài không nhất thiết đồng nghĩa với rủi ro cao nhất. Nên xem:
+A long list of permissions does not necessarily equal the highest risk. Consider:
 
-- **Privilege impact:** Có thể thay đổi hệ thống trọng yếu hoặc quyền người khác?
-- **Blast radius:** Một credential có ảnh hưởng bao nhiêu tenant/ứng dụng?
-- **Reachability:** Có thể dùng đặc quyền từ môi trường/phương thức nào?
-- **Persistence:** Grant/session/key có tồn tại lâu không?
-- **Detectability:** Có ghi nhận actor và phát hiện hành vi bất thường?
-- **Recoverability:** Nếu quyền bị lạm dụng, có thể khôi phục và điều tra?
-- **Business necessity:** Quyền có thật sự cần thiết cho nhiệm vụ đang giao không?
+- **Privilege impact:** Can it alter critical systems or other users' permissions?
+- **Blast radius:** How many tenants/applications can one credential affect?
+- **Reachability:** From which environments/methods can the privilege be used?
+- **Persistence:** How long do grants/sessions/keys survive?
+- **Detectability:** Is the actor recorded and are anomalies detected?
+- **Recoverability:** If abused, can systems be recovered and investigated?
+- **Business necessity:** Is the permission truly needed for assigned duties?
 
-Điều này hỗ trợ ưu tiên **giảm quyền cao tác động**, không chỉ giảm tổng số tài khoản có nhãn admin.
+This helps prioritize **reducing high-impact privileges**, not just reducing the count of accounts labeled admin.
 
-## 23. Định nghĩa “thu hồi đặc quyền thành công”
+## 23. Defining “Successful Privilege Revocation”
 
-Một thao tác `removeRole` trả **HTTP 200** chỉ chứng minh API đích đã nhận/xử lý request theo contract của nó, không bảo đảm mọi đường truy cập bị chặn.
+A `removeRole` operation returning **HTTP 200** only proves the target API accepted/processed the request per its contract; it does not guarantee all access paths are blocked.
 
-### 23.1. Đường truy cập thực tế có thể gồm
+### 23.1. Effective Access Paths May Include
 
 ~~~text
 Human / Workload identity
@@ -758,48 +758,48 @@ Human / Workload identity
   ├─ Active JIT grant
   ├─ Cloud / directory / DB role
   ├─ Local administrator account
-  ├─ Session ở PAM, bastion hoặc target
+  ├─ Session in PAM, bastion, or target
   ├─ SSH key, certificate, password, API key
   ├─ Refresh/access token, PAT, cloud session
   ├─ Nested group, direct ACL, policy exception
-  └─ Ability to modify CI/CD, role policy hoặc secret
+  └─ Ability to modify CI/CD, role policy, or secrets
 ~~~
 
-### 23.2. Những loại bằng chứng cần phân biệt
+### 23.2. Types of Evidence to Distinguish
 
-| Bằng chứng | Thể hiện | Không tự thể hiện |
+| Evidence | Demonstrates | Does Not Automatically Demonstrate |
 |---|---|---|
-| **IAM desired state** | Quyền nên còn hay phải mất | Target đã áp chưa |
-| **PIM role removal** | Eligibility/activation đã thay | Phiên hoặc local role chắc chắn đã kết thúc |
-| **IdP disable** | Login mới ở IdP có thể bị chặn | Token cũ/API key/local login đã hết |
-| **PAM session termination** | Phiên được quản lý qua PAM đã dừng | Đường SSH trực tiếp không qua PAM |
-| **Secret rotation** | Credential cũ bị đổi ở target khi thành công | Các credential khác không còn |
-| **SCIM/API response** | Thao tác provisioning/deprovision nhận phản hồi | Quyền hiệu dụng ở mọi resource đúng |
-| **Target readback** | Role/ACL/trạng thái thực tế tại đích | Token/phiên ngoài đường quan sát đã xử lý |
-| **Authorized negative test** | Request không còn được phép theo phạm vi test | Không có mọi đường bypass khác |
+| **IAM desired state** | Whether permission should stay or go | Whether target has applied it |
+| **PIM role removal** | Eligibility/activation changed | That sessions or local roles definitely ended |
+| **IdP disable** | New IdP logins may be blocked | That old tokens/API keys/local logins stopped |
+| **PAM session termination** | PAM-managed sessions stopped | Direct SSH paths bypassing PAM |
+| **Secret rotation** | Old credential changed at target if successful | That no other credentials remain |
+| **SCIM/API response** | Provisioning/deprovisioning call received response | That effective permissions across all resources are right |
+| **Target readback** | Actual role/ACL/state on target | That unobservable tokens/sessions were handled |
+| **Authorized negative test** | Request is denied within test scope | That no other bypass paths exist |
 
-**Kết luận:** Với quyền nhạy cảm, cần **định nghĩa tiêu chí hoàn tất và bằng chứng đầu-cuối**, không chỉ đếm số lệnh revoke được gửi.
+**Conclusion:** For sensitive permissions, **define completion criteria and end-to-end evidence**, rather than merely counting revoke requests sent.
 
-## 24. Kiểm toán và giám sát đặc quyền
+## 24. Auditing and Monitoring Privileged Access
 
-Một hệ thống kiểm toán cần giải thích **ai được cấp quyền, vì sao, sử dụng lúc nào, trên resource nào và quyền được thu hồi khi nào**.
+An audit system must explain **who was granted access, why, when it was used, on which resource, and when it was revoked**.
 
-### 24.1. Sự kiện đáng ghi
+### 24.1. Events Worth Recording
 
-| Sự kiện | Dữ liệu cần thiết | Tránh |
+| Event | Required Data | Avoid |
 |---|---|---|
-| Privileged request | Subject, role/action, scope, reason, TTL | Password, private key |
-| Approval/denial | Approver, SoD, policy version, decision | Thông tin cá nhân không liên quan |
-| Activation | Grant ID, thời gian, scope, mức xác thực | Token nguyên văn |
-| Credential checkout | Actor, target, session/reference | Secret gốc |
-| Session start/end | Actor, resource, thời gian, kết quả | Nội dung nhạy cảm không cần thiết |
-| Privileged action | Action, resource, kết quả, correlation ID | Sao chép toàn bộ dữ liệu nghiệp vụ |
-| Expiry/revocation | Mốc, nguyên nhân, kết quả tại target | Tuyên bố hoàn tất khi chưa readback |
-| JML change | Identity, engagement, mốc hiệu lực, owner | Hồ sơ HR đầy đủ |
-| Policy/group change | Ai đổi, trước/sau, nguồn phê duyệt | Credential và thông tin bí mật |
-| Incident/break-glass | Lý do khẩn cấp, người sử dụng, hậu kiểm | Bỏ log “vì đang khẩn cấp” |
+| Privileged request | Subject, role/action, scope, reason, TTL | Passwords, private keys |
+| Approval/denial | Approver, SoD, policy version, decision | Unrelated personal data |
+| Activation | Grant ID, timestamp, scope, assurance level | Raw tokens |
+| Credential checkout | Actor, target, session/reference | Raw secrets |
+| Session start/end | Actor, resource, timestamp, outcome | Unnecessary sensitive content |
+| Privileged action | Action, resource, outcome, correlation ID | Copying full business data |
+| Expiry/revocation | Timestamp, reason, target outcome | Claiming completion before readback |
+| JML change | Identity, engagement, effective time, owner | Full HR records |
+| Policy/group change | Who changed, before/after, approval source | Credentials and secret data |
+| Incident/break-glass | Emergency reason, user, post-use review | Skipping logs “because it was urgent” |
 
-### 24.2. Ví dụ audit record
+### 24.2. Audit Record Example
 
 ~~~json
 {
@@ -820,191 +820,191 @@ Một hệ thống kiểm toán cần giải thích **ai được cấp quyền,
 }
 ~~~
 
-Ví dụ không chứa credential thật và **không chứng minh grant đã được thu hồi**; khi expire/revoke phải có **sự kiện và readback riêng**. Với delegation, audit còn cần phân biệt **actor thực hiện** và **subject được đại diện**.
+This example contains no real credentials and **does not prove the grant has been revoked**; expiration/revocation requires its **own event and readback**. With delegation, auditing also needs to distinguish the **acting actor** from the **represented subject**.
 
-### 24.3. Các chỉ số giám sát
+### 24.3. Monitoring Metrics
 
-- **Standing high-risk privileges:** Số grant đặc quyền tồn tại thường trực và không có nhu cầu hiện hành.
-- **JIT adoption / time-to-expire:** Tỷ lệ thao tác quản trị qua grant có TTL và thời gian quyền còn mở.
-- **Approval traceability:** Tỷ lệ grant có request, owner và approval đúng chính sách.
-- **Privileged MFA coverage:** Mức áp dụng xác thực mạnh phù hợp trên đường admin thực tế.
-- **Privileged session coverage:** Phần truy cập có log/broker khi được yêu cầu.
-- **Unowned privileged accounts:** Account quyền cao không có identity/service owner.
-- **Stale eligibility after Mover:** Role eligible cũ vẫn có thể kích hoạt trái policy.
-- **Leaver residual access:** Credential, token, session hoặc role còn hiệu lực sau mốc cần thu hồi.
-- **Time to verified revoke:** Từ biến cố đến khi target xác nhận quyền không còn.
-- **Break-glass use and review:** Các lần dùng khẩn cấp và tình trạng hậu kiểm.
-- **SoD violations:** Xung đột quyền hoặc phê duyệt sai người.
-- **Credential exposure/rotation findings:** Secret có dấu hiệu lộ, không còn owner hoặc chưa được rotate theo chính sách.
+- **Standing high-risk privileges:** Number of privileged grants existing permanently without current need.
+- **JIT adoption / time-to-expire:** Percentage of admin actions via TTL-bounded grants and duration privileges remain open.
+- **Approval traceability:** Percentage of grants with policy-compliant requests, owners, and approvals.
+- **Privileged MFA coverage:** Adoption rate of strong authentication across actual admin paths.
+- **Privileged session coverage:** Share of access with logging/brokering when required.
+- **Unowned privileged accounts:** High-privilege accounts lacking an identity/service owner.
+- **Stale eligibility after Mover:** Old eligible roles still activatable contrary to policy.
+- **Leaver residual access:** Credentials, tokens, sessions, or roles remaining valid after revocation milestone.
+- **Time to verified revoke:** From event to target confirming permission is gone.
+- **Break-glass use and review:** Emergency uses and post-use review status.
+- **SoD violations:** Permission conflicts or invalid approvers.
+- **Credential exposure/rotation findings:** Secrets showing exposure, lacking owners, or overdue for policy rotation.
 
-**Không nên tối ưu chỉ số “activation success” bằng cách bỏ approval hoặc tăng quyền.** Hiệu quả cần được đo đồng thời qua **khả năng vận hành hợp lệ và khả năng ngăn/thu hồi đặc quyền sai**.
+**Do not optimize “activation success” by skipping approvals or widening permissions.** Effectiveness must be measured jointly by **legitimate operational capability and ability to prevent/revoke improper privilege**.
 
-## 25. Tình huống thực hành A: role quản trị tồn dư sau Mover
+## 25. Practical Scenario A: Residual Admin Role After Mover
 
-**Bối cảnh:** Bình chuyển từ Platform Operations sang Data Analytics. HR đã cập nhật vai trò mới và IAM gỡ nhóm `platform-operators`. Tuy nhiên Bình vẫn nằm trong tập **eligible** để kích hoạt `cloud-admin@production` ở PIM. Trong một sự cố, Bình có thể yêu cầu activation dù không còn nhiệm vụ vận hành.
+**Context:** Binh transfers from Platform Operations to Data Analytics. HR updated the new role and IAM removed the `platform-operators` group. However, Binh remains in the **eligible** set to activate `cloud-admin@production` in PIM. During an incident, Binh could request activation despite no longer having operational duties.
 
-**Vấn đề:** Mover chỉ cập nhật **một nhóm** mà bỏ sót **privileged eligibility**. Nếu approval dựa trên policy cũ, tài khoản có thể tái nhận đặc quyền.
+**Problem:** Mover updated only **one group** while missing **privileged eligibility**. If approval relies on stale policy, the account can re-acquire privilege.
 
-**Hướng xử lý:**
+**Remediation:**
 
-1. Xác nhận biến cố Mover và phạm vi nhiệm vụ mới.
-2. Recompute **desired eligibility** và active grants theo role mới.
-3. Gỡ eligibility không còn căn cứ ở PIM, role/cloud group liên quan.
-4. Kiểm **direct grants**, phiên và token đã được cấp.
-5. Test Bình không thể kích hoạt `cloud-admin@production` khi không còn đủ điều kiện.
-6. Lưu readback từ PIM và target, cùng sự kiện audit.
+1. Confirm Mover event and new duty scope.
+2. Recompute **desired eligibility** and active grants per new role.
+3. Remove unjustified eligibility in PIM and related roles/cloud groups.
+4. Check **direct grants**, issued sessions, and tokens.
+5. Test that Binh cannot activate `cloud-admin@production` once no longer eligible.
+6. Retain readback from PIM and target, along with audit events.
 
-**Bài học:** Thu hồi **role đang active** mà bỏ **khả năng kích hoạt lại** vẫn tạo quyền truy cập tồn dư.
+**Lesson:** Revoking **active roles** while leaving **re-activation capability** still creates residual access.
 
-## 26. Tình huống thực hành B: Leaver từng biết mật khẩu dùng chung
+## 26. Practical Scenario B: Leaver Who Knew a Shared Password
 
-**Bối cảnh:** Một quản trị viên nghỉ việc. Công ty disable tài khoản SSO của người đó, nhưng hệ thống database legacy dùng account `db_maint_shared` với mật khẩu từng được quản trị viên checkout từ vault.
+**Context:** An administrator leaves the company. The company disables their SSO account, but a legacy database system uses the `db_maint_shared` account whose password the administrator previously checked out from the vault.
 
-**Rủi ro:** Disable SSO không vô hiệu hóa mật khẩu đã biết. Nếu account shared vẫn chấp nhận kết nối, cựu nhân viên có thể còn đường truy cập nếu mạng và các lớp kiểm soát khác cho phép.
+**Risk:** Disabling SSO does not invalidate a known password. If the shared account still accepts connections, the former employee retains an access path if network and other controls permit.
 
-**Hướng xử lý:**
+**Remediation:**
 
-1. Kiểm kê account legacy, người đã từng có khả năng biết credential và target đang sử dụng.
-2. Đánh giá khẩn cấp theo mức độ nhạy cảm dữ liệu và khả năng truy cập bên ngoài.
-3. Rotate mật khẩu **tại database đích**, cập nhật vault và ứng dụng phụ thuộc theo quy trình an toàn.
-4. Hạn chế/kết thúc session còn dùng credential cũ theo khả năng target.
-5. Kiểm tra mạng/bastion và các đường truy cập ngoài PAM.
-6. Xem xét chuyển sang **account định danh riêng, credential ngắn hạn hoặc cơ chế quản trị có thể truy vết**.
-7. Readback credential cũ không còn tác dụng và audit đã ghi.
+1. Inventory legacy accounts, people who may have known credentials, and active targets.
+2. Assess urgency based on data sensitivity and external reachability.
+3. Rotate the password **on the target database**, updating the vault and dependent apps via a safe procedure.
+4. Restrict/terminate sessions using old credentials per target capability.
+5. Check network/bastion and non-PAM access paths.
+6. Consider migrating to **individually named accounts, short-lived credentials, or traceable administration**.
+7. Read back that the old credential no longer works and record audit logs.
 
-**Bài học:** Vault không thể thu hồi một bí mật **đã rời khỏi vault** nếu hệ thống đích vẫn tin bí mật đó.
+**Lesson:** A vault cannot revoke a secret **that has left the vault** if the target system still trusts that secret.
 
-## 27. Tình huống thực hành C: service principal có quyền hơn nhu cầu
+## 27. Practical Scenario C: Overprivileged Service Principal
 
-**Bối cảnh:** Một pipeline chỉ cần deploy một dịch vụ ở staging, nhưng service principal của pipeline có quyền quản trị toàn bộ cloud subscription production. Pipeline do một nhóm nhiều người có quyền sửa.
+**Context:** A pipeline only needs to deploy one service to staging, yet its service principal holds administrative permissions over the entire production cloud subscription. Multiple team members have permission to edit the pipeline.
 
-**Rủi ro:** Quyền sửa pipeline tạo **đường đặc quyền gián tiếp**. Credential bị lộ hoặc thay đổi code có thể ảnh hưởng nhiều hệ thống hơn mục đích.
+**Risk:** Pipeline edit access creates an **indirect privileged path**. Exposed credentials or code changes can affect far more systems than intended.
 
-**Hướng xử lý:**
+**Remediation:**
 
-- Xác minh workload ID, owner và những người được sửa pipeline.
-- Chuyển credential sang cơ chế workload federation/managed identity phù hợp khi nền tảng hỗ trợ.
-- Giới hạn role tới **staging resource** và những action deployment cần thiết.
-- Tách policy giữa staging/production và bảo vệ release production.
-- Áp review/approval cho thay đổi pipeline nhạy cảm.
-- Rotate/revoke credential production cũ sau migration có kiểm chứng.
-- Test workload không thể thao tác ngoài audience/resource được phép.
+- Verify workload ID, owner, and who can edit the pipeline.
+- Migrate credentials to workload federation/managed identity where supported.
+- Restrict the role to **staging resources** and required deployment actions.
+- Separate staging/production policies and protect production releases.
+- Enforce review/approval for sensitive pipeline changes.
+- Rotate/revoke old production credentials after verified migration.
+- Test that the workload cannot act outside permitted audiences/resources.
 
-**Bài học:** **Chủ thể có đặc quyền** có thể là workload, và người có quyền **điều khiển workload** cũng cần được xét trong threat model.
+**Lesson:** **Privileged principals** can be workloads, and anyone able to **control the workload** must be included in the threat model.
 
-## 28. Tình huống thực hành D: break-glass bị dùng thay quy trình thường
+## 28. Practical Scenario D: Break-Glass Used Instead of Normal Process
 
-**Bối cảnh:** Đội vận hành thường xuyên dùng account khẩn cấp để bỏ qua bước xin JIT, vì cho rằng ticket quá chậm. Account có quyền rộng và ít được ghi nhận.
+**Context:** Operations regularly uses emergency accounts to skip JIT requests, claiming tickets are too slow. The account has broad permissions and sparse logging.
 
-**Phân tích:** Đây không còn là break-glass đúng mục đích. Một ngoại lệ thường xuyên chứng tỏ **workflow bình thường có vấn đề**, nhưng giải pháp không phải duy trì quyền không kiểm soát.
+**Analysis:** This is no longer genuine break-glass. Frequent exceptions show the **normal workflow has problems**, but the fix is not maintaining uncontrolled privilege.
 
-**Cần làm gì?**
+**What Should Be Done?**
 
-1. Phân loại tình huống nào thật sự khẩn cấp, tình huống nào là vận hành có lịch.
-2. Cải tiến JIT workflow, predefined scope hoặc automated approvals khi rủi ro cho phép.
-3. Giới hạn người/thiết bị được sử dụng break-glass và cơ chế alert.
-4. Kiểm thử khả dụng của credential khẩn cấp theo lịch.
-5. Định kỳ review từng phiên khẩn cấp; xử lý lý do sử dụng sai.
-6. Rotate/revoke secret và kiểm đặc quyền tồn dư sau sử dụng.
+1. Classify which scenarios are true emergencies vs. scheduled operations.
+2. Improve JIT workflows, predefined scopes, or automated approvals where risk permits.
+3. Restrict who/which devices can use break-glass and enforce alerts.
+4. Test availability of emergency credentials on schedule.
+5. Periodically review every emergency session; address misuse.
+6. Rotate/revoke secrets and check residual privileges after use.
 
-## 29. Tình huống thực hành E: JIT hết hạn nhưng phiên vẫn thao tác được
+## 29. Practical Scenario E: JIT Expires While Session Continues Operating
 
-**Bối cảnh:** Khánh được cấp `database_admin` 30 phút. Lúc 21:00, PIM báo activation hết hạn, nhưng một phiên database được mở từ 20:40 vẫn tiếp tục cho phép chạy thao tác admin đến 22:00.
+**Context:** Khanh is granted `database_admin` for 30 minutes. At 21:00, PIM reports the activation expired, yet a database session opened at 20:40 continues allowing admin operations until 22:00.
 
-**Vấn đề:** **TTL của grant không nhất thiết bằng TTL của phiên hoặc token mà target đang tin.** Nếu chính sách đòi hết quyền ở 21:00, hệ thống chưa hoàn tất thu hồi.
+**Problem:** **Grant TTL does not necessarily equal the TTL of sessions or tokens trusted by the target.** If policy requires privileges to end at 21:00, revocation is incomplete.
 
-**Cách xử lý:**
+**Remediation:**
 
-1. Xác định chính sách về phiên đã được nâng quyền khi grant hết hạn.
-2. Kiểm target/session có re-evaluate quyền khi thao tác hay chỉ kiểm lúc login.
-3. Áp giới hạn phiên hoặc chấm dứt khi hết hạn theo cơ chế được hỗ trợ.
-4. Đánh giá token/credential đã phát; không chỉ đọc trạng thái PIM.
-5. Thử negative case sau expiry và lưu bằng chứng.
-6. Cập nhật kiến trúc/runbook nếu không thể bảo đảm thu hồi tức thời.
+1. Define policy for elevated sessions upon grant expiration.
+2. Check whether target/session re-evaluates permissions per operation or only at login.
+3. Enforce session limits or termination upon expiration per supported mechanisms.
+4. Evaluate issued tokens/credentials; do not rely solely on PIM status.
+5. Run negative tests post-expiry and save evidence.
+6. Update architecture/runbooks if immediate revocation cannot be guaranteed.
 
-**Bài học:** JIT chỉ thực sự giới hạn cửa sổ rủi ro khi **khả năng sử dụng đặc quyền** cũng bị giới hạn và kiểm chứng được.
+**Lesson:** JIT only truly limits the risk window when **the ability to exercise privilege** is also bounded and verifiable.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-**Câu 1.** Một nhân viên không có role `admin` nhưng có thể sửa CI/CD pipeline chạy bằng service account production. Họ có cần được xem là có khả năng đặc quyền không?
+**Question 1.** An employee has no `admin` role but can edit a CI/CD pipeline running under a production service account. Should they be treated as having privileged capability?
 
-**Gợi ý:** Có thể có **indirect privileged access**; cần đánh giá quyền và blast radius thực tế của pipeline.
+**Hint:** They may hold **indirect privileged access**; evaluate the pipeline's actual permissions and blast radius.
 
-**Câu 2.** Người dùng đăng nhập qua SSO và MFA mạnh. Có đủ điều kiện xóa database production chưa?
+**Question 2.** A user logs in with SSO and strong MFA. Is that sufficient to delete a production database?
 
-**Gợi ý:** Chưa. Cần authorization theo nhiệm vụ, role/grant, target, scope, JIT/approval và điều kiện bổ sung.
+**Hint:** No. Authorization requires task justification, role/grant, target, scope, JIT/approval, and additional conditions.
 
-**Câu 3.** Khác biệt giữa JIT và just-enough access?
+**Question 3.** What is the difference between JIT and just-enough access?
 
-**Gợi ý:** JIT giới hạn **thời gian**; just-enough giới hạn **hành động và phạm vi**. Cả hai cần được kết hợp khi phù hợp.
+**Hint:** JIT limits **time**; just-enough limits **actions and scope**. Both should be combined where appropriate.
 
-**Câu 4.** PIM báo role đã hết hạn, nhưng target vẫn có session admin. Có thể coi đã thu hồi không?
+**Question 4.** PIM reports a role expired, yet an admin session remains open on the target. Can it be considered revoked?
 
-**Gợi ý:** Không nếu session còn thực hiện quyền trái policy. Cần readback hiệu lực tại target.
+**Hint:** No, if the session can still exercise privileges contrary to policy. Effective readback at the target is required.
 
-**Câu 5.** Một kỹ sư chuyển bộ phận. Ngoài group admin, cần kiểm gì?
+**Question 5.** An engineer transfers departments. Besides admin groups, what must be checked?
 
-**Gợi ý:** Eligible/active grants, role cục bộ, direct ACL, token, session, SSH/API key và service account liên quan.
+**Hint:** Eligible/active grants, local roles, direct ACLs, tokens, sessions, SSH/API keys, and related service accounts.
 
-**Câu 6.** Vì sao không nên dùng tài khoản `root` chung để mọi kỹ sư đăng nhập?
+**Question 6.** Why should engineers not log in using a shared `root` account?
 
-**Gợi ý:** Khó quy trách nhiệm, credential có thể bị sao chép, khó thu hồi cá nhân; nên dùng danh tính riêng và cơ chế quản trị có kiểm soát.
+**Hint:** Poor attribution, credentials can be copied, hard to revoke individually; use named identities and controlled management.
 
-**Câu 7.** Khi người quản trị service principal rời công ty, có nên xóa ngay principal production không?
+**Question 7.** When a service principal's administrator leaves the company, should the production principal be deleted immediately?
 
-**Gợi ý:** Không tự động. Cần đánh giá workload và phụ thuộc, chuyển owner, rà soát/rotate credential, giảm quyền và thử chức năng.
+**Hint:** Not automatically. Assess the workload and dependencies, transfer ownership, review/rotate credentials, reduce permissions, and test functionality.
 
-**Câu 8.** Break-glass có nên luôn bỏ mọi logging để thao tác nhanh?
+**Question 8.** Should break-glass always disable all logging for speed?
 
-**Gợi ý:** Không. Cần khả năng sử dụng khẩn cấp **cùng** kiểm toán và hậu kiểm theo phương án độc lập/an toàn.
+**Hint:** No. Emergency usability is needed **alongside** auditing and post-use review via independent/secure paths.
 
-**Câu 9.** Token cũ vẫn có quyền gọi API sau Leaver dù IdP disable. Vì sao?
+**Question 9.** Old tokens still call APIs after Leaver despite IdP disabling. Why?
 
-**Gợi ý:** API có thể đang tin token đã phát offline; cần chiến lược thu hồi hoặc kiểm trạng thái hiện hành theo yêu cầu.
+**Hint:** The API may trust offline-issued tokens; a revocation strategy or current-state check is required as needed.
 
-**Câu 10.** Người quản trị tenant A có được thao tác tenant B nếu role name là `admin`?
+**Question 10.** Can an administrator of tenant A operate on tenant B if their role name is `admin`?
 
-**Gợi ý:** Không tự động. Scope và resource tenant phải được kiểm tại PEP/API.
+**Hint:** Not automatically. Scope and resource tenant must be checked at the PEP/API.
 
-**Câu 11.** Vault đã xóa quyền checkout password cho người Leaver. Mật khẩu cũ đã chắc chắn vô hiệu chưa?
+**Question 11.** The vault removed password checkout permission for a Leaver. Is the old password definitely invalid?
 
-**Gợi ý:** Chưa. Nếu họ biết bản sao và target chưa rotate, credential cũ vẫn có thể hợp lệ.
+**Hint:** Not yet. If they know a copy and the target has not rotated it, the old credential may still be valid.
 
-**Câu 12.** “Đã gửi yêu cầu revoke” có đồng nghĩa “đã không còn quyền” không?
+**Question 12.** Does “revoke request sent” equal “no longer has permissions”?
 
-**Gợi ý:** Không. Phải xem kết quả tại target, session/token, ACL, credential và bằng chứng xác minh.
+**Hint:** No. Check target state, sessions/tokens, ACLs, credentials, and verification evidence.
 
-## 31. Checklist nhận diện và kiểm soát privileged access
+## 31. Checklist for Identifying and Controlling Privileged Access
 
-- [ ] **Định nghĩa đúng:** Quyền đặc quyền được phân loại theo tác động thực tế, không chỉ theo role name?
-- [ ] **Inventory:** Có danh sách privileged identities, accounts, roles, credentials, sessions, workloads và owner?
-- [ ] **Mapping:** Account quản trị/local/cloud được ánh xạ đúng canonical identity hoặc workload ID?
-- [ ] **Least privilege:** Quyền giới hạn action, resource, tenant và environment?
-- [ ] **Standing privilege:** Đã giảm quyền thường trực không có căn cứ, cân nhắc JIT/JEA?
-- [ ] **Eligibility:** Quyền được phép kích hoạt được quản trị riêng khỏi active grant và có expiry/review?
-- [ ] **Approval/SoD:** Có căn cứ nghiệp vụ, người duyệt và kiểm xung đột phù hợp rủi ro?
-- [ ] **Authentication:** MFA mạnh, step-up và device/session conditions được áp cho đường đặc quyền?
-- [ ] **Credential:** Password/key/certificate/secret được bảo vệ, có owner, rotation và khả năng revoke?
-- [ ] **PAM/PIM:** Vault, activation, broker/session và policy không bị nhầm là một kiểm soát duy nhất?
-- [ ] **PEP/API:** Mọi action đặc quyền có kiểm quyền backend, bao gồm đường batch/automation?
-- [ ] **Tenant/resource:** Không mở rộng quyền vì tên role `admin` hoặc token hợp lệ?
-- [ ] **Indirect privilege:** Có xem quyền sửa group, pipeline, secret và policy là đường tác động đặc quyền?
-- [ ] **Joiner:** Không clone quyền của người cũ; account/eligible role đúng người, đúng nhiệm vụ/mốc?
-- [ ] **Mover:** Gỡ eligible và active grants, quyền cục bộ, session/token và direct grants hết căn cứ?
-- [ ] **Leaver:** Disable account chỉ là một bước; đã thu hồi credential, role, session, token và target quyền tồn dư?
-- [ ] **Workload:** Service account có owner kỹ thuật, scope, credential lifecycle và phương án khi owner nghỉ?
-- [ ] **Break-glass:** Có phương án khẩn cấp, kiểm tra khả dụng, alert, hậu kiểm và thu hồi sau sử dụng?
-- [ ] **Audit:** Có request, approval, actor, scope, activation, action, revocation và correlation ID?
-- [ ] **Privacy:** Không ghi password, secret, token nguyên văn hoặc nội dung ghi hình phiên quá mức?
-- [ ] **Readback:** Có bằng chứng quyền hiệu dụng bị chặn sau TTL/Mover/Leaver thay vì chỉ nhận API response?
-- [ ] **Monitoring:** Có chỉ số standing privilege, stale role, JIT, SoD, ownerless account và residual access?
-- [ ] **Exception:** Tất cả ngoại lệ có owner, lý do, thời hạn, kiểm soát bù trừ và lịch đóng?
-- [ ] **Governance:** Role, policy và privileged access được rà soát định kỳ theo thay đổi JML và rủi ro?
+- [ ] **Proper definition:** Is privileged access classified by actual impact rather than role name alone?
+- [ ] **Inventory:** Is there an inventory of privileged identities, accounts, roles, credentials, sessions, workloads, and owners?
+- [ ] **Mapping:** Are admin/local/cloud accounts accurately mapped to canonical identities or workload IDs?
+- [ ] **Least privilege:** Are permissions scoped by action, resource, tenant, and environment?
+- [ ] **Standing privilege:** Have unjustified permanent privileges been reduced, considering JIT/JEA?
+- [ ] **Eligibility:** Are activatable rights governed separately from active grants with expiry/review?
+- [ ] **Approval/SoD:** Are business justification, approvers, and conflict checks aligned with risk?
+- [ ] **Authentication:** Are strong MFA, step-up, and device/session conditions enforced on privileged paths?
+- [ ] **Credential:** Are passwords/keys/certificates/secrets protected with owners, rotation, and revocation capability?
+- [ ] **PAM/PIM:** Are vault, activation, broker/session, and policy not confused as a single control?
+- [ ] **PEP/API:** Do all privileged actions enforce backend authorization, including batch/automation paths?
+- [ ] **Tenant/resource:** Are permissions not expanded simply due to an `admin` role name or valid token?
+- [ ] **Indirect privilege:** Are permissions to modify groups, pipelines, secrets, and policies treated as privileged paths?
+- [ ] **Joiner:** Avoid cloning predecessor rights; are accounts/eligible roles tied to the right person, duties, and start date?
+- [ ] **Mover:** Are obsolete eligible and active grants, local roles, sessions/tokens, and direct grants removed?
+- [ ] **Leaver:** Disabling accounts is only one step; are credentials, roles, sessions, tokens, and target residual rights revoked?
+- [ ] **Workload:** Do service accounts have technical owners, scopes, credential lifecycles, and owner-departure plans?
+- [ ] **Break-glass:** Is there an emergency procedure with availability testing, alerts, post-use review, and post-use revocation?
+- [ ] **Audit:** Are requests, approvals, actors, scopes, activations, actions, revocations, and correlation IDs logged?
+- [ ] **Privacy:** Are plaintext passwords, secrets, raw tokens, or excessive session recording contents excluded?
+- [ ] **Readback:** Is there evidence effective rights are blocked after TTL/Mover/Leaver rather than trusting API responses alone?
+- [ ] **Monitoring:** Are metrics tracked for standing privilege, stale roles, JIT, SoD, ownerless accounts, and residual access?
+- [ ] **Exception:** Do all exceptions have an owner, justification, expiration, compensating controls, and closure schedule?
+- [ ] **Governance:** Are roles, policies, and privileged access periodically reviewed against JML changes and risk?
 
-## 32. Kết luận
+## 32. Conclusion
 
-**Privileged access là quyền truy cập có khả năng tác động lớn đến hệ thống, dữ liệu, các chủ thể khác hoặc chính cơ chế bảo mật.** Nó có thể tồn tại dưới dạng **role, direct grant, account, credential, phiên quản trị hay quyền gián tiếp qua automation/workload**, không chỉ một tài khoản tên `admin`.
+**Privileged access is access capable of high impact on systems, data, other principals, or security mechanisms themselves.** It can exist as **roles, direct grants, accounts, credentials, administrative sessions, or indirect permissions via automation/workloads**, not merely an account named `admin`.
 
-Quản trị hiệu quả bắt đầu bằng **nhận diện chủ thể và blast radius**, sau đó áp **least privilege, SoD, MFA, giới hạn phạm vi, JIT/just-enough access, bảo vệ credential, quản lý phiên và kiểm toán**. **IAM/IGA, IdP/SSO, PAM/PIM, SCIM và RBAC/ABAC** phải phối hợp nhưng không thay thế trách nhiệm của nhau.
+Effective governance starts with **identifying principals and blast radius**, then applying **least privilege, SoD, MFA, scope limits, JIT/just-enough access, credential protection, session management, and auditing**. **IAM/IGA, IdP/SSO, PAM/PIM, SCIM, and RBAC/ABAC** must work together without replacing each other's responsibilities.
 
-Đối với **Joiner**, chỉ cấp đặc quyền đã có căn cứ; đối với **Mover**, thu hồi cả khả năng kích hoạt lại quyền cũ; đối với **Leaver**, kiểm account, role, phiên, token, secret và quyền tại target. **Kết quả cuối cùng phải là quyền hiệu dụng được xác minh**, không phải chỉ một yêu cầu revoke thành công. Đó là cách quản lý vòng đời danh tính **cấp đúng quyền, giảm nguy cơ lạm dụng và ngăn quyền truy cập tồn dư**.
+For **Joiner**, grant only justified privilege; for **Mover**, remove even the ability to re-activate obsolete permissions; for **Leaver**, verify accounts, roles, sessions, tokens, secrets, and target permissions. **The final result must be verified effective access**, not merely a successful revoke request. That is how identity lifecycle management **grants the right access, reduces abuse risk, and prevents residual access**.

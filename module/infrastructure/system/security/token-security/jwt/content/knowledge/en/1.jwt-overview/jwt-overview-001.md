@@ -1,15 +1,15 @@
-# JWT là gì và bài toán biểu diễn thông tin giữa các bên
+# What Is JWT and the Problem of Representing Information Between Parties
 
-## 1. Bối cảnh: khi một bên cần chuyển thông tin đáng tin cậy cho bên khác
+## 1. Context: When One Party Needs to Convey Trusted Information to Another
 
-Hãy hình dung một hệ thống có **dịch vụ danh tính**, **API đơn hàng** và **ứng dụng khách**. Người dùng đăng nhập với dịch vụ danh tính, sau đó ứng dụng khách gọi API đơn hàng. API cần biết:
+Imagine a system with an **identity service**, an **orders API**, and a **client application**. A user logs in with the identity service, and then the client application calls the orders API. The API needs to know:
 
-- Yêu cầu đang gắn với chủ thể nào?
-- Ai đưa ra khẳng định về chủ thể đó, và API có tin bên ấy không?
-- Thông tin được phép dùng cho API nào, trong khoảng thời gian nào?
-- Thông tin có bị sửa trong lúc chuyển qua ứng dụng khách hoặc mạng không?
+- Which subject is the request associated with?
+- Who made the assertions about that subject, and does the API trust that party?
+- For which API and during what time window is the information allowed to be used?
+- Was the information modified while passing through the client application or the network?
 
-Nếu chỉ gửi một đối tượng JSON như sau, API có thể đọc được nhưng **không có cơ sở để tin** nội dung:
+If only a plain JSON object like the following is sent, the API can read it but **has no basis to trust** its contents:
 
 ```json
 {
@@ -18,44 +18,44 @@ Nếu chỉ gửi một đối tượng JSON như sau, API có thể đọc đư
 }
 ```
 
-Bất kỳ bên nào kiểm soát yêu cầu cũng có thể thay `role` thành `admin`. Ngược lại, nếu mọi API đều phải gọi ngược về dịch vụ danh tính để hỏi từng thuộc tính trong mỗi yêu cầu, hệ thống sẽ phụ thuộc vào kết nối, độ trễ và khả năng sẵn sàng của dịch vụ đó.
+Any party controlling the request could change `role` to `admin`. Conversely, if every API had to call back to the identity service to query every attribute on every request, the system would depend on the connectivity, latency, and availability of that service.
 
-**JSON Web Token (JWT)** cung cấp một cách **biểu diễn tập hợp các khẳng định (claims)** bằng JSON để chuyển giữa các bên, kèm cơ chế bảo vệ phù hợp như chữ ký số hoặc mã hóa. JWT đặc biệt hữu ích khi bên nhận cần kiểm tra một khẳng định đã được bên phát hành đưa ra mà không phải truy vấn bên phát hành ở mọi lần sử dụng.
+**JSON Web Token (JWT)** provides a way to **represent a set of claims** in JSON for transfer between parties, accompanied by an appropriate protection mechanism such as a digital signature or encryption. JWT is especially useful when the recipient needs to verify an assertion made by the issuer without querying the issuer on every use.
 
-Điểm cốt lõi: **JWT là định dạng token chứa claims; nó không tự định nghĩa quá trình đăng nhập, chính sách phân quyền hay giao thức trao đổi token.**
+Key takeaway: **JWT is a token format that carries claims; it does not by itself define the login process, authorization policy, or token exchange protocol.**
 
-## 2. JWT là gì?
+## 2. What Is a JWT?
 
-JWT được đặc tả trong [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519). Một JWT mang theo một **JWT Claims Set** — đối tượng JSON chứa những thông tin mà bên phát hành muốn bên nhận xem xét. Ví dụ: mã định danh chủ thể, bên phát hành, bên nhận dự kiến, thời điểm hết hạn hoặc phạm vi quyền được cấp.
+JWT is specified in [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519). A JWT carries a **JWT Claims Set** — a JSON object containing the information the issuer wants the recipient to consider. For example: the subject identifier, the issuer, the intended recipient, the expiration time, or the scope of granted permissions.
 
-Trong thực tế, hai cách bảo vệ JWT thường gặp là:
+In practice, two common ways of protecting a JWT are:
 
-| Cách biểu diễn | Cơ chế | Điều bên nhận có thể kiểm tra hoặc nhận được |
+| Representation | Mechanism | What the recipient can verify or obtain |
 | --- | --- | --- |
-| **JWT dưới dạng JWS** (JSON Web Signature) | Ký hoặc xác thực mật mã nội dung | Tính toàn vẹn và nguồn phát hành theo khóa được tin cậy; **payload vẫn đọc được** |
-| **JWT dưới dạng JWE** (JSON Web Encryption) | Mã hóa nội dung | Tính bí mật của nội dung đối với bên không có khả năng giải mã; có thêm bảo vệ toàn vẹn của cơ chế mã hóa được chọn |
+| **JWT as JWS** (JSON Web Signature) | Cryptographically signs or authenticates the content | Integrity and origin according to a trusted key; **the payload remains readable** |
+| **JWT as JWE** (JSON Web Encryption) | Encrypts the content | Confidentiality of the content against parties without decryption capability; plus integrity protection from the chosen encryption mechanism |
 
-Một JWT có thể được lồng dạng ký rồi mã hóa khi cả hai thuộc tính đều cần thiết. Chuẩn JWT cũng mô tả dạng không bảo vệ bằng chữ ký (`alg: none`), nhưng **không nên chấp nhận dạng đó để đưa ra quyết định bảo mật**.
+A JWT can be nested in a sign-then-encrypt form when both properties are required. The JWT standard also describes an unprotected form without a signature (`alg: none`), but **that form must not be accepted to make security decisions**.
 
-Trong các ví dụ dưới đây, “JWT” chủ yếu nói đến **JWT được ký dưới dạng JWS Compact Serialization** — dạng rất thường thấy trong HTTP API.
+In the examples below, "JWT" primarily refers to a **signed JWT in JWS Compact Serialization** — a form very commonly seen in HTTP APIs.
 
-### Ba phần của JWT được ký
+### The Three Parts of a Signed JWT
 
-Một JWS dạng compact thường có hình thức:
+A compact JWS typically has the following structure:
 
 ```text
 BASE64URL(header).BASE64URL(payload).BASE64URL(signature)
 ```
 
-Ba đoạn được phân tách bằng dấu chấm (`.`):
+Three segments separated by dots (`.`):
 
-1. **Header**: metadata phục vụ việc xử lý token, chẳng hạn thuật toán `alg`, kiểu `typ`, mã khóa `kid`.
-2. **Payload**: tập hợp claims mô tả chủ thể và ngữ cảnh sử dụng.
-3. **Signature**: kết quả ký hoặc xác thực mật mã trên hai đoạn được mã hóa phía trước theo thuật toán được chỉ định và chính sách đã cấu hình.
+1. **Header**: metadata used to process the token, such as the algorithm `alg`, type `typ`, and key ID `kid`.
+2. **Payload**: a set of claims describing the subject and usage context.
+3. **Signature**: the result of signing or cryptographically authenticating the two preceding encoded segments according to the specified algorithm and configured policy.
 
-`Base64url` chỉ là cách biểu diễn dữ liệu dưới dạng ký tự phù hợp với URL; **nó không mã hóa bí mật nội dung**. Người cầm JWT dạng JWS có thể giải mã hai đoạn đầu để xem header và payload mà không cần khóa.
+`Base64url` is only a way to represent data in URL-safe characters; **it does not confidentially encrypt the content**. Anyone holding a JWS-formatted JWT can decode the first two segments to view the header and payload without a key.
 
-Ví dụ sau là **các thành phần JSON minh họa**, không phải một token đã được tạo chữ ký hợp lệ:
+The following example shows **illustrative JSON components**, not a token with a valid generated signature:
 
 **Header**
 
@@ -81,59 +81,59 @@ Ví dụ sau là **các thành phần JSON minh họa**, không phải một tok
 }
 ```
 
-Trong ví dụ này, bên phát hành khẳng định rằng token liên quan đến `account-42`, dành cho `orders-api`, có phạm vi `orders:read` và có cửa sổ hiệu lực dự kiến 15 phút. Các mốc thời gian minh họa là **Unix timestamp tính theo giây**. `RS256` chỉ là thuật toán được khai báo trong ví dụ; phía nhận chỉ chấp nhận thuật toán và khóa đã được cấu hình là hợp lệ.
+In this example, the issuer asserts that the token pertains to `account-42`, is intended for `orders-api`, has scope `orders:read`, and has an intended validity window of 15 minutes. The illustrative timestamps are **Unix timestamps in seconds**. `RS256` is only the algorithm declared in the example; the receiving side accepts only algorithms and keys configured as valid.
 
-Một **JWE dạng compact** có **năm phần**, không phải ba phần như JWS: protected header, encrypted key, initialization vector, ciphertext và authentication tag. Vì vậy, quy tắc “JWT luôn có ba phần” chỉ đúng với dạng JWS compact phổ biến, không đúng cho mọi JWT.
+A **compact JWE** has **five parts**, not three like JWS: protected header, encrypted key, initialization vector, ciphertext, and authentication tag. Therefore, the rule "a JWT always has three parts" applies only to the common compact JWS form, not to every JWT.
 
-## 3. JWT giải quyết bài toán nào?
+## 3. What Problems Does JWT Solve?
 
-### 3.1. Chuẩn hóa cách nói về một chủ thể hoặc sự kiện
+### 3.1. Standardizing How to Describe a Subject or Event
 
-Các bên có thể thống nhất tên và ý nghĩa của claims như `iss`, `sub`, `aud`, `exp` mà không phải phát minh định dạng riêng cho từng kết nối. Bên phát hành vẫn có thể bổ sung claims dành riêng cho nghiệp vụ theo hợp đồng giữa các bên.
+Parties can agree on the names and meanings of claims such as `iss`, `sub`, `aud`, and `exp` without having to invent a custom format for each integration. The issuer can still add domain-specific claims according to the contract between the parties.
 
-JWT giải quyết **cách biểu diễn và mang theo** các khẳng định; ý nghĩa cụ thể của claim nghiệp vụ vẫn cần được hai bên thỏa thuận. Chẳng hạn, `role: "manager"` không có ý nghĩa phân quyền chung cho mọi hệ thống.
+JWT solves **how assertions are represented and carried**; the specific meaning of business claims still needs to be agreed upon by both parties. For instance, `role: "manager"` does not carry a universal authorization meaning across all systems.
 
-### 3.2. Phát hiện việc sửa đổi thông tin trên đường truyền
+### 3.2. Detecting Tampering in Transit
 
-Với JWS được cấu hình đúng, bên nhận xác minh chữ ký bằng khóa tương ứng với **bên phát hành đáng tin cậy**. Nếu payload bị sửa sau khi ký, phép xác minh sẽ thất bại. Nhờ đó, ứng dụng khách có thể **chuyển tiếp** token mà không được tự ý thay đổi claims.
+With a properly configured JWS, the recipient verifies the signature using the key corresponding to a **trusted issuer**. If the payload is modified after signing, verification fails. Thanks to this, the client application can **forward** the token without being able to arbitrarily alter the claims.
 
-Tuy vậy, **chữ ký hợp lệ không bảo đảm nội dung luôn đúng trong thực tế**. Nó chỉ cho biết dữ liệu được bảo vệ phù hợp với khóa xác minh. Bên nhận vẫn phải đánh giá bên phát hành có được tin cậy không, token còn hiệu lực không, token có dành cho mình không, và chính sách hiện tại có cho phép thao tác không.
+However, **a valid signature does not guarantee that the content is true in reality**. It only indicates that the protected data matches the verification key. The recipient must still evaluate whether the issuer is trusted, whether the token is still valid, whether the token is intended for it, and whether the current policy permits the operation.
 
-### 3.3. Cho phép xác minh cục bộ trong một hệ thống phân tán
+### 3.3. Enabling Local Verification in a Distributed System
 
-Ví dụ, dịch vụ danh tính ký JWT bằng khóa riêng; API đơn hàng đã cấu hình khóa công khai hợp lệ có thể kiểm tra chữ ký ngay tại API. Trong trường hợp này, API không nhất thiết phải gọi dịch vụ danh tính ở mỗi yêu cầu.
+For example, the identity service signs the JWT with a private key; the orders API configured with the valid public key can verify the signature locally at the API. In this case, the API does not necessarily have to call the identity service on every request.
 
-Khả năng đó có thể giảm số lần truy vấn mạng và giảm phụ thuộc vận hành, nhưng **không mặc nhiên tạo ra hệ thống hoàn toàn không trạng thái**. Thu hồi token trước hạn, cập nhật quyền tức thời, quản lý khóa, phát hiện phát lại hoặc giới hạn phiên có thể vẫn cần lưu trạng thái hay tra cứu tập trung.
+That capability can reduce network queries and operational dependencies, but **does not inherently create a completely stateless system**. Early token revocation, immediate permission updates, key management, replay detection, or session limits may still require storing state or performing centralized lookups.
 
-### 3.4. Gắn một khẳng định với đúng ngữ cảnh sử dụng
+### 3.4. Binding an Assertion to the Right Usage Context
 
-JWT có thể chứa bên phát hành (`iss`), bên nhận dự kiến (`aud`) và thời hạn (`exp`). Chúng giúp tránh việc một token hợp lệ ở nơi này bị dùng nhầm tại nơi khác.
+A JWT can contain the issuer (`iss`), intended recipient (`aud`), and expiration (`exp`). These help prevent a token valid in one place from being mistakenly used in another.
 
-Ví dụ, JWT có `aud: "orders-api"` phải bị API thanh toán từ chối nếu API thanh toán yêu cầu audience khác, dù chữ ký vẫn hợp lệ. **Hợp lệ về chữ ký chưa đủ để được chấp nhận trong một ngữ cảnh.**
+For example, a JWT with `aud: "orders-api"` must be rejected by the payments API if the payments API requires a different audience, even if the signature is still valid. **Signature validity is not sufficient for acceptance in a given context.**
 
-## 4. Các bên tham gia và luồng sử dụng điển hình
+## 4. Participating Parties and Typical Usage Flow
 
-Ba vai trò cơ bản:
+Three fundamental roles:
 
-- **Issuer (bên phát hành)**: tạo claims và phát hành JWT; phải có cơ sở đáng tin cậy để đưa ra những khẳng định đó.
-- **Holder / Client (bên giữ và chuyển token)**: nhận token, lưu giữ phù hợp và chuyển cho bên nhận khi cần. Bên giữ token không nhất thiết là chủ thể được mô tả trong `sub`.
-- **Recipient / Verifier (bên nhận và xác minh)**: quyết định có tin issuer không; kiểm tra chữ ký hoặc giải mã theo cấu hình, đánh giá claims và áp dụng chính sách của mình.
+- **Issuer**: creates claims and issues the JWT; must have a trustworthy basis for making those assertions.
+- **Holder / Client**: receives the token, stores it appropriately, and presents it to the recipient when needed. The token holder is not necessarily the subject described in `sub`.
+- **Recipient / Verifier**: decides whether to trust the issuer; verifies the signature or decrypts according to configuration, evaluates claims, and applies its own policy.
 
 ```mermaid
 sequenceDiagram
-    participant C as Ứng dụng khách
-    participant I as Dịch vụ phát hành
-    participant A as API đơn hàng
-    C->>I: Cung cấp bằng chứng / yêu cầu cấp token
-    I->>I: Kiểm tra điều kiện phát hành
-    I-->>C: JWT đã ký, aud = orders-api
+    participant C as Client Application
+    participant I as Issuing Service
+    participant A as Orders API
+    C->>I: Provide credentials / request token issuance
+    I->>I: Check issuance conditions
+    I-->>C: Signed JWT, aud = orders-api
     C->>A: HTTP request + JWT
-    A->>A: Kiểm tra khóa, chữ ký, iss, aud, thời hạn
-    A->>A: Đánh giá quyền cho thao tác được yêu cầu
-    A-->>C: Dữ liệu hoặc lỗi truy cập
+    A->>A: Check key, signature, iss, aud, expiration
+    A->>A: Evaluate permissions for the requested operation
+    A-->>C: Data or access error
 ```
 
-Một cách gửi access token qua HTTP thường gặp là:
+A common way to send an access token over HTTP is:
 
 ```http
 GET /orders HTTP/1.1
@@ -141,126 +141,126 @@ Host: api.example.org
 Authorization: Bearer <access-token>
 ```
 
-Đây chỉ là **cách sử dụng có thể có**: JWT không bắt buộc phải được truyền trong header `Authorization`, và **không phải mọi bearer access token đều là JWT**. Giao thức cấp, truyền, làm mới token (ví dụ OAuth 2.0 hoặc OpenID Connect trong các trường hợp tương ứng) được định nghĩa riêng.
+This is only a **possible way of using it**: a JWT is not required to be transmitted in the `Authorization` header, and **not every bearer access token is a JWT**. Protocols for issuing, transmitting, and refreshing tokens (for example, OAuth 2.0 or OpenID Connect in their respective cases) are defined separately.
 
-Trong mô hình *bearer*, bên nào có token hợp lệ thường có thể sử dụng nó trong phạm vi được cấp. Vì vậy, ngoài xác minh token, việc bảo vệ token khỏi bị đánh cắp là yêu cầu quan trọng.
+In the *bearer* model, any party possessing a valid token can generally use it within the granted scope. Therefore, in addition to validating the token, protecting the token from theft is a critical requirement.
 
-## 5. Hiểu đúng ý nghĩa của các claims
+## 5. Understanding the Exact Meaning of Claims
 
-Theo RFC 7519, có nhóm tên claim được đăng ký (*registered claims*). **Chuẩn không bắt buộc mọi JWT phải có tất cả các claim này**; bên nhận phải quy định rõ claim nào bắt buộc trong ngữ cảnh ứng dụng.
+According to RFC 7519, there is a group of registered claim names (*registered claims*). **The standard does not require every JWT to contain all of these claims**; the recipient must explicitly specify which claims are required in the application context.
 
-| Claim | Ý nghĩa | Điểm cần lưu ý khi sử dụng |
+| Claim | Meaning | Points to note when using |
 | --- | --- | --- |
-| `iss` | Issuer: bên phát hành | So khớp với issuer tin cậy đã cấu hình, không chỉ đọc để hiển thị |
-| `sub` | Subject: chủ thể được nhắc đến | Là định danh trong ngữ cảnh issuer; không mặc định là email hay tên đăng nhập |
-| `aud` | Audience: bên nhận dự kiến | Bên nhận phải kiểm tra mình thuộc audience được cho phép; có thể là chuỗi hoặc mảng |
-| `exp` | Expiration Time: mốc hết hạn | Không chấp nhận sau khi hết hạn; cần xử lý đồng hồ lệch trong giới hạn cho phép |
-| `nbf` | Not Before: mốc bắt đầu hiệu lực | Không chấp nhận trước thời điểm này |
-| `iat` | Issued At: thời điểm phát hành | Có thể dùng để đánh giá tuổi token; không thay thế `exp` |
-| `jti` | JWT ID: mã định danh token | Hỗ trợ nhận diện token, chống phát lại hoặc thu hồi nếu hệ thống duy trì dữ liệu phù hợp |
+| `iss` | Issuer: the issuing party | Match against a configured trusted issuer, not just read for display |
+| `sub` | Subject: the subject being referred to | An identifier within the issuer's context; not by default an email or username |
+| `aud` | Audience: the intended recipient | The recipient must verify it belongs to the allowed audience; may be a string or an array |
+| `exp` | Expiration Time: expiration timestamp | Reject after expiration; handle clock skew within an allowed limit |
+| `nbf` | Not Before: validity start timestamp | Reject before this time |
+| `iat` | Issued At: issuance timestamp | Can be used to evaluate token age; does not replace `exp` |
+| `jti` | JWT ID: token identifier | Supports token identification, replay prevention, or revocation if the system maintains appropriate data |
 
-`exp`, `nbf`, `iat` sử dụng kiểu **NumericDate**, thường là số giây tính từ Unix epoch, không phải chuỗi ngày tự do hay mili giây. Cách diễn giải cần theo chuẩn và hợp đồng ứng dụng.
+`exp`, `nbf`, and `iat` use the **NumericDate** type, typically seconds since the Unix epoch, not arbitrary date strings or milliseconds. Interpretation must follow the standard and the application contract.
 
-Ngoài ra còn có **public claims** và **private claims**. Ví dụ:
+In addition, there are **public claims** and **private claims**. For example:
 
-- `scope: "orders:read"` là một quy ước có thể xuất hiện trong token truy cập, nhưng **không phải registered claim của JWT cốt lõi**.
-- `department`, `tenant_id`, `roles` có thể là claims theo thỏa thuận riêng; định dạng, ý nghĩa và quyền tin cậy phải được quy định rõ.
+- `scope: "orders:read"` is a convention that may appear in access tokens, but **it is not a core JWT registered claim**.
+- `department`, `tenant_id`, and `roles` may be claims agreed upon privately; their format, meaning, and trust boundaries must be clearly defined.
 
-Không thể kết luận một tài khoản được phép xóa đơn hàng chỉ vì JWT có claim `role`. API vẫn phải đối chiếu claim với chính sách, tài nguyên và thao tác cụ thể.
+One cannot conclude an account is allowed to delete orders simply because the JWT has a `role` claim. The API must still evaluate the claim against the specific policy, resource, and operation.
 
-## 6. Điều gì khiến một JWT được chấp nhận?
+## 6. What Makes a JWT Acceptable?
 
-Một lỗi tư duy phổ biến là: “Giải mã thấy JSON hợp lệ thì tin được”. **Giải mã, xác minh chữ ký và cấp quyền là ba công việc khác nhau.**
+A common mental error is: "Decoding shows valid JSON, so it can be trusted." **Decoding, signature verification, and authorization are three different tasks.**
 
-Ví dụ, để một API chấp nhận JWT **đã ký** làm access token, quá trình kiểm tra thường gồm:
+For example, for an API to accept a **signed** JWT as an access token, the validation process typically includes:
 
-1. **Định dạng và loại token**: parse có giới hạn, kiểm tra token đúng kiểu dự kiến; không dùng nhầm ID token hoặc loại JWT khác cho API.
-2. **Issuer và khóa đáng tin cậy**: chỉ dùng tập issuer/khóa đã cấu hình hoặc được lấy theo cơ chế phân phối khóa đáng tin cậy. Trường `kid` chỉ gợi ý chọn khóa trong tập hợp đó, **không tự tạo ra sự tin cậy**.
-3. **Thuật toán và chữ ký**: chỉ chấp nhận thuật toán phù hợp chính sách phía nhận; xác minh chữ ký với khóa tương ứng. Không mặc nhiên tin `alg` do token tự khai báo.
-4. **Ngữ cảnh nhận**: so khớp `iss`, `aud` và các ràng buộc khác; token dành cho API A không mặc nhiên dùng được ở API B.
-5. **Thời gian**: kiểm tra `exp`, `nbf` và những ràng buộc về `iat` nếu có; chỉ cho phép sai lệch đồng hồ nhỏ, được xác định rõ.
-6. **Quy tắc ứng dụng**: kiểm tra claims bắt buộc, kiểu dữ liệu, phạm vi quyền, tình trạng tài khoản/tài nguyên và quy tắc thu hồi nếu có.
+1. **Token format and type**: parse with limits, verify the token is of the expected type; do not mistakenly accept an ID token or another JWT type for an API.
+2. **Trusted issuer and keys**: use only the issuer/key set configured or retrieved via a trusted key distribution mechanism. The `kid` field only hints at selecting a key within that set, **it does not create trust on its own**.
+3. **Algorithm and signature**: accept only algorithms allowed by the recipient's policy; verify the signature with the corresponding key. Do not blindly trust the `alg` declared by the token itself.
+4. **Recipient context**: match `iss`, `aud`, and other constraints; a token intended for API A is not implicitly usable at API B.
+5. **Time**: check `exp`, `nbf`, and constraints on `iat` if applicable; allow only a small, well-defined clock skew.
+6. **Application rules**: check required claims, data types, permission scope, account/resource status, and revocation rules if applicable.
 
-Đây là mô tả nguyên tắc; chi tiết phụ thuộc hồ sơ token và giao thức của từng hệ thống. Các thư viện JWT đã được kiểm chứng có thể thực hiện nhiều phép kiểm tra kỹ thuật, nhưng **cấu hình mức tin cậy và chính sách sử dụng token vẫn thuộc trách nhiệm của hệ thống**.
+This is a principled description; details depend on the token profile and protocol of each system. Well-vetted JWT libraries can perform many technical checks, but **configuring the trust level and token usage policy remains the responsibility of the system**.
 
-### Phân biệt bốn khái niệm
+### Distinguishing Four Concepts
 
-| Khái niệm | Câu hỏi được trả lời | JWT đóng vai trò gì? |
+| Concept | Question answered | What role does JWT play? |
 | --- | --- | --- |
-| **Xác thực (authentication)** | Ai đang chứng minh danh tính, bằng cách nào? | Có thể mang kết quả xác thực đã được issuer khẳng định; không tự thực hiện bước đăng nhập |
-| **Xác minh token (token validation)** | Token có đáng tin trong bối cảnh này không? | Chữ ký, issuer, audience, thời hạn và các ràng buộc được kiểm tra |
-| **Ủy quyền (authorization)** | Chủ thể được thực hiện thao tác nào? | Claims có thể là đầu vào cho chính sách; không tự đưa ra toàn bộ quyết định |
-| **Mã hóa (encryption)** | Ai đọc được nội dung? | JWT dạng JWE có thể bảo vệ tính bí mật; JWS thông thường thì không |
+| **Authentication** | Who is proving identity, and by what means? | Can carry authentication results asserted by the issuer; does not perform the login step itself |
+| **Token validation** | Is the token trustworthy in this context? | Signature, issuer, audience, expiration, and constraints are verified |
+| **Authorization** | Which operations is the subject allowed to perform? | Claims can serve as inputs to policy; does not make the entire decision on its own |
+| **Encryption** | Who can read the content? | JWT as JWE can protect confidentiality; ordinary JWS does not |
 
-## 7. Ví dụ xuyên suốt: API đơn hàng và API thanh toán
+## 7. End-to-End Example: Orders API and Payments API
 
-Một tổ chức có dịch vụ phát hành token dùng chung và hai API: `orders-api` và `payments-api`.
+An organization has a shared token issuing service and two APIs: `orders-api` and `payments-api`.
 
-**Bước 1 — Phát hành.** Sau khi kiểm tra điều kiện cấp quyền, issuer tạo JWT đã ký với `sub: "account-42"`, `aud: "orders-api"`, `scope: "orders:read"`, thời hạn ngắn.
+**Step 1 — Issuance.** After checking grant conditions, the issuer creates a signed JWT with `sub: "account-42"`, `aud: "orders-api"`, `scope: "orders:read"`, and a short expiration.
 
-**Bước 2 — Gọi API đơn hàng.** Ứng dụng khách gửi JWT đến `orders-api`. API kiểm tra issuer, chữ ký, thời hạn và audience, rồi chỉ cho phép các thao tác đọc đơn hàng phù hợp với chính sách và dữ liệu nghiệp vụ. API có thể xác minh JWT tại chỗ nếu đã có khóa đáng tin cậy.
+**Step 2 — Calling the Orders API.** The client application sends the JWT to `orders-api`. The API checks the issuer, signature, expiration, and audience, then allows only order-reading operations that match the policy and business data. The API can verify the JWT locally if it already has the trusted key.
 
-**Bước 3 — Thử dùng cùng token tại API thanh toán.** `payments-api` từ chối token vì `aud` không dành cho mình. Việc token do cùng issuer ký **không** biến nó thành giấy phép dùng trên mọi API.
+**Step 3 — Attempting to use the same token at the Payments API.** `payments-api` rejects the token because `aud` is not intended for it. Having the token signed by the same issuer does **not** turn it into a pass usable across all APIs.
 
-**Bước 4 — Quyền thay đổi trước khi token hết hạn.** Nếu tài khoản bị khóa hoặc quyền đọc đơn hàng bị gỡ, JWT đã phát hành có thể vẫn vượt qua các phép kiểm tra chữ ký và thời gian. Để phản ánh thay đổi ngay lập tức, hệ thống phải có biện pháp bổ sung như kiểm tra trạng thái, danh sách thu hồi, thay đổi khóa trong trường hợp phù hợp hoặc thiết kế thời gian sống ngắn.
+**Step 4 — Permissions change before the token expires.** If the account is locked or the read-orders permission is removed, the already-issued JWT may still pass signature and time checks. To reflect changes immediately, the system must have additional measures such as status checks, revocation lists, key rotation in appropriate cases, or short lifetime design.
 
-Ví dụ này cho thấy giá trị chính của JWT là **mang các khẳng định có thể xác minh tới đúng bên nhận**; độ mới của trạng thái và chính sách nghiệp vụ là vấn đề khác.
+This example shows that the primary value of JWT is **carrying verifiable assertions to the right recipient**; freshness of state and business policy are separate issues.
 
-## 8. JWT so với token định danh phiên hoặc token opaque
+## 8. JWT vs. Session Identifier Tokens or Opaque Tokens
 
-JWT không phải lời giải phù hợp cho mọi hệ thống. Một **opaque token** chỉ là giá trị tham chiếu mà bên nhận không tự diễn giải được; hệ thống phải tra cứu thông tin liên quan (hoặc dùng cơ chế introspection) khi cần.
+JWT is not the right solution for every system. An **opaque token** is merely a reference value that the recipient cannot interpret on its own; the system must look up the associated information (or use an introspection mechanism) when needed.
 
-| Tiêu chí | JWT đã ký chứa claims | Opaque token / mã phiên tham chiếu |
+| Criterion | Signed JWT containing claims | Opaque token / reference session ID |
 | --- | --- | --- |
-| Thông tin trong token | Bên giữ thường đọc được claims | Token tự nó không bộc lộ nội dung nghiệp vụ |
-| Kiểm tra nội dung | Có thể xác minh cục bộ nếu có khóa tin cậy | Thường cần truy vấn kho phiên/dịch vụ tra cứu |
-| Dữ liệu quyền thay đổi | Claims có thể lỗi thời đến khi hết hạn hoặc được kiểm tra thêm | Có thể lấy trạng thái hiện tại từ nơi lưu trữ |
-| Thu hồi trước hạn | Cần chiến lược bổ sung nếu muốn hiệu lực tức thì | Có thể vô hiệu hóa tham chiếu tại nơi tra cứu |
-| Chi phí truyền | Token có nhiều claims thường dài hơn | Mã tham chiếu thường ngắn |
-| Phụ thuộc vận hành | Cần vòng đời khóa và quy tắc kiểm tra chặt chẽ | Cần độ sẵn sàng của kho tra cứu hoặc dịch vụ xác minh |
+| Information in token | Holder can usually read claims | The token itself does not reveal business content |
+| Content validation | Can be verified locally if a trusted key is available | Typically requires querying a session store or lookup service |
+| Changing permission data | Claims can become stale until expiration or additional checks | Current state can be fetched from storage |
+| Early revocation | Requires additional strategy if immediate effect is desired | Reference can be invalidated at the lookup store |
+| Transmission overhead | Tokens with many claims are usually longer | Reference identifiers are usually short |
+| Operational dependencies | Requires key lifecycle and strict validation rules | Requires availability of the lookup store or verification service |
 
-JWT phù hợp khi cần một **tập claims có thể chuyển tiếp và xác minh giữa những bên đã thiết lập quan hệ tin cậy**. Opaque token hoặc phiên phía máy chủ có thể phù hợp hơn khi cần kiểm soát tập trung, thu hồi tức thì hoặc hạn chế lộ metadata. Hai kiểu cũng có thể cùng tồn tại trong một kiến trúc.
+JWT is suitable when a **set of claims needs to be forwarded and verified among parties that have established a trust relationship**. An opaque token or server-side session may be more suitable when centralized control, immediate revocation, or limiting metadata exposure is needed. Both styles can also coexist within a single architecture.
 
-## 9. Những giới hạn và rủi ro cần hiểu từ đầu
+## 9. Limitations and Risks to Understand from the Start
 
-### JWT được ký không che giấu dữ liệu
+### Signed JWTs Do Not Hide Data
 
-Đừng đưa mật khẩu, mã bí mật, dữ liệu cá nhân không cần thiết hoặc thông tin nhạy cảm vào payload chỉ vì token “đã ký”. Với JWS compact, bất kỳ ai nhận token đều có thể giải mã phần payload. Dùng JWE khi thực sự cần bảo mật nội dung giữa các bên hỗ trợ, đồng thời vẫn phải giảm lượng dữ liệu trong token.
+Do not put passwords, secrets, unnecessary personal data, or sensitive information into the payload just because the token is "signed". With a compact JWS, anyone who receives the token can decode the payload. Use JWE when content confidentiality between supporting parties is genuinely required, while still minimizing the amount of data in the token.
 
-### Chữ ký không ngăn token bị đánh cắp và dùng lại
+### A Signature Does Not Prevent a Token from Being Stolen and Reused
 
-Một access token kiểu bearer có thể bị dùng lại bởi bất kỳ ai chiếm được nó cho đến khi bị từ chối bởi chính sách, hết hạn hoặc thu hồi. Cần bảo vệ đường truyền bằng HTTPS/TLS, giảm phạm vi và thời gian sống, bảo vệ nơi lưu token và tránh ghi token nguyên văn vào log hoặc URL.
+A bearer access token can be reused by anyone who obtains it until it is rejected by policy, expires, or is revoked. Protect transport with HTTPS/TLS, minimize scope and lifetime, protect token storage, and avoid logging raw tokens or placing them in URLs.
 
-### Không phải token hợp lệ nào cũng đúng mục đích
+### Not Every Valid Token Fits the Intended Purpose
 
-Một JWT được phát hành để định danh người dùng (*ID token*) có thể có cấu trúc và chữ ký hợp lệ nhưng không tự nhiên trở thành access token cho API. Bên nhận phải kiểm tra **loại, issuer, audience và hợp đồng sử dụng** để tránh nhầm lẫn giữa các loại token.
+A JWT issued to identify a user (*ID token*) may have a valid structure and signature yet does not automatically become an access token for an API. The recipient must check **type, issuer, audience, and usage contract** to avoid confusion between token types.
 
-### Token tự chứa không đồng nghĩa quyền luôn mới
+### Self-Contained Tokens Do Not Mean Permissions Are Always Fresh
 
-Nếu cấp token có `roles` tại thời điểm T, việc đổi quyền ở T+1 không tự sửa được những token đã cấp. Thời hạn ngắn, kiểm tra trạng thái hiện tại, introspection hoặc danh sách thu hồi là các lựa chọn tùy yêu cầu nghiệp vụ và mức rủi ro.
+If a token with `roles` is issued at time T, changing permissions at T+1 does not automatically update already-issued tokens. Short lifetimes, current status checks, introspection, or revocation lists are options depending on business requirements and risk level.
 
-### Quản lý khóa là một phần của quan hệ tin cậy
+### Key Management Is Part of the Trust Relationship
 
-Các bên cần quy trình cấp phát, lưu giữ, luân chuyển và ngừng tin cậy khóa phù hợp. Khi dùng chữ ký bất đối xứng, issuer giữ **khóa riêng**; verifier chỉ cần **khóa công khai** để xác minh. Với MAC đối xứng như HS256, các bên có thể xác minh đều phải biết bí mật chung, nên không có cùng ranh giới tách biệt như chữ ký bất đối xứng.
+Parties need proper processes for provisioning, storing, rotating, and distrusting keys. When using asymmetric signatures, the issuer holds the **private key**; the verifier only needs the **public key** to verify. With symmetric MACs such as HS256, all parties that can verify must know the shared secret, so there is not the same separation boundary as with asymmetric signatures.
 
-Không nên suy ra khóa tin cậy từ URL hoặc metadata tùy ý trong token; chỉ sử dụng nguồn khóa được cấu hình và kiểm soát. Tham số `kid` là định danh lựa chọn khóa, không phải bằng chứng độc lập.
+Trusted keys should not be inferred from arbitrary URLs or metadata inside the token; use only configured and controlled key sources. The `kid` parameter is a key selection identifier, not independent proof.
 
-## 10. Checklist tư duy khi thiết kế trao đổi JWT
+## 10. Mental Checklist When Designing JWT Exchange
 
-Trước khi chọn JWT làm cách biểu diễn thông tin giữa các bên, hãy trả lời:
+Before choosing JWT as the way to represent information between parties, answer:
 
-1. **Ai phát hành?** Issuer nào được phép khẳng định điều gì, và bên nhận thiết lập tin cậy với issuer ra sao?
-2. **Ai nhận?** Mỗi API kiểm tra `aud`, loại token và mục đích sử dụng thế nào?
-3. **Tin điều gì?** Claims nào bắt buộc, ý nghĩa từng claim là gì, có cần đối chiếu trạng thái hiện tại không?
-4. **Tin trong bao lâu?** Token sống bao lâu, có cơ chế thu hồi hay xử lý quyền thay đổi không?
-5. **Ai có thể đọc hoặc sử dụng?** Dùng JWS hay JWE, bảo vệ bearer token ra sao, có đưa dữ liệu không cần thiết vào payload không?
-6. **Kiểm tra bằng gì?** Chính sách thuật toán, nguồn khóa, luân chuyển khóa, kiểm tra chữ ký và xử lý thời gian được xác định thế nào?
+1. **Who issues?** Which issuer is permitted to assert what, and how does the recipient establish trust with the issuer?
+2. **Who receives?** How does each API check `aud`, token type, and intended purpose?
+3. **What is trusted?** Which claims are required, what does each claim mean, and is cross-checking against current state needed?
+4. **Trusted for how long?** How long does the token live, and is there a revocation mechanism or handling for permission changes?
+5. **Who can read or use it?** Use JWS or JWE, how is the bearer token protected, and is unnecessary data placed in the payload?
+6. **Verified with what?** How are algorithm policy, key sources, key rotation, signature verification, and time handling defined?
 
-**Kết luận:** JWT giải quyết bài toán **đóng gói và trao đổi các khẳng định theo định dạng chuẩn giữa những bên có quan hệ tin cậy**. Với chữ ký phù hợp, bên nhận có thể xác minh tính toàn vẹn và nguồn phát hành của claims; với mã hóa phù hợp, có thể bảo vệ tính bí mật. Nhưng JWT không tự thay thế xác thực danh tính, phân quyền, quản lý phiên hay cơ chế thu hồi.
+**Conclusion:** JWT solves the problem of **packaging and exchanging assertions in a standard format between parties with a trust relationship**. With proper signing, the recipient can verify the integrity and origin of claims; with proper encryption, confidentiality can be protected. However, JWT does not by itself replace identity authentication, authorization, session management, or revocation mechanisms.
 
-## Tài liệu chuẩn để đọc tiếp
+## Standards for Further Reading
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): khái niệm và các registered claims.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): chữ ký/MAC và compact serialization.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): mã hóa và compact serialization.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành bảo mật, giới hạn thuật toán và chống nhầm lẫn ngữ cảnh token.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): concepts and registered claims.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): signatures/MACs and compact serialization.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): encryption and compact serialization.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): security practices, algorithm restrictions, and preventing token context confusion.

@@ -1,269 +1,269 @@
-# Thực hành tổng hợp: Chống phishing và replay
+# End-to-End Practice: Preventing Phishing and Replay
 
-## 1. Bối cảnh
+## 1. Context
 
-Một doanh nghiệp có cổng nhân viên, ứng dụng quản trị và API nội bộ. Nhân viên đăng nhập bằng password và OTP; nhóm quản trị dùng thêm MFA. Một số ứng dụng đã hỗ trợ passkey nhưng chưa đồng nhất. Đội vận hành phát hiện:
+An enterprise has an employee portal, an administrative application, and internal APIs. Employees sign in using passwords and OTPs; administrators use additional MFA. Some applications support passkeys, though inconsistently. Operations discovered:
 
-- Nhân viên nhận trang đăng nhập giả có giao diện gần giống cổng chính thức.
-- Một số tài khoản bị đăng nhập ngay sau khi người dùng nhập password và OTP vào trang giả.
-- OAuth callback bị gửi lại nhiều lần và một số API nhận request trùng.
-- Người dùng nhận push MFA mà họ không khởi tạo.
-- Help desk có thể thay đổi factor sau khi xác minh bằng thông tin cá nhân dễ đoán.
+- Employees received fake login pages closely resembling the official portal.
+- Several accounts were accessed immediately after users entered passwords and OTPs on the fake site.
+- OAuth callbacks were replayed multiple times, and some APIs received duplicate requests.
+- Users received MFA push prompts they did not initiate.
+- The help desk could alter factors after verifying easily guessable personal info.
 
-Nhóm bảo mật cần thiết kế lại luồng xác thực để giảm phishing và replay từ lúc người dùng bắt đầu login đến khi session hoặc API request được chấp nhận.
+The security team needs to redesign authentication flows to mitigate phishing and replay from the moment a user starts signing in until a session or API request is accepted.
 
-Hai mục tiêu của bài:
+Two goals of this exercise:
 
-1. **Chống phishing:** ràng buộc bằng chứng xác thực với đúng website/service mà người dùng định truy cập, giảm khả năng attacker chuyển tiếp credential sang domain giả.
-2. **Chống replay:** ràng buộc challenge, code, assertion, token hoặc request với đúng transaction, principal, mục đích và thời hạn.
+1. **Phishing resistance:** bind authentication proof to the exact website/service the user intends to access, reducing an attacker's ability to relay credentials to a spoofed domain.
+2. **Replay resistance:** bind challenges, codes, assertions, tokens, or requests to the exact transaction, principal, purpose, and lifetime.
 
-Trong SECURITY_AUTHENTICATION_FUNDAMENTALS, hai mục tiêu này gắn với password, MFA, passkey/WebAuthn, OAuth/OIDC, token, session, API authentication và account recovery. Không có một control đơn lẻ giải quyết tất cả; cần bảo vệ toàn bộ chuỗi trust boundary.
+Within **SECURITY_AUTHENTICATION_FUNDAMENTALS**, these two goals tie together passwords, MFA, passkeys/WebAuthn, OAuth/OIDC, tokens, sessions, API authentication, and account recovery. No single control solves everything; the entire chain of trust boundaries must be protected.
 
-## 2. Mục tiêu và phạm vi
+## 2. Objectives and Scope
 
-Sau bài thực hành, người học có thể:
+After this practice, learners can:
 
-- Phân biệt phishing, credential relay, session theft, CSRF và replay.
-- Xác định trust boundary, attacker capability và asset cần bảo vệ.
-- Chọn phương thức xác thực phù hợp với rủi ro phishing.
-- Giải thích vì sao passkey/WebAuthn chống phishing tốt hơn password và OTP.
-- Thiết kế challenge-response có nonce, expiry, audience/origin binding và one-time use.
-- Bảo vệ OAuth/OIDC callback bằng state, nonce, PKCE và issuer binding.
-- Bảo vệ session, recovery flow và API request khỏi replay.
-- Xây dựng negative test và kế hoạch ứng phó khi credential/session bị lộ.
+- Distinguish phishing, credential relay, session theft, CSRF, and replay.
+- Identify trust boundaries, attacker capabilities, and assets to protect.
+- Select authentication methods matched to phishing risk.
+- Explain why passkey/WebAuthn resists phishing better than passwords and OTPs.
+- Design challenge-response with nonce, expiry, audience/origin binding, and single-use semantics.
+- Protect OAuth/OIDC callbacks using `state`, `nonce`, PKCE, and issuer binding.
+- Protect sessions, recovery flows, and API requests against replay.
+- Build negative tests and an incident response plan when credentials/sessions leak.
 
-Phạm vi gồm browser login, MFA, WebAuthn/passkey, OAuth/OIDC callback, session cookie, account recovery và một API có request signing. Cấu hình cụ thể phải theo protocol profile, nền tảng và policy thực tế.
+Scope covers browser login, MFA, WebAuthn/passkeys, OAuth/OIDC callbacks, session cookies, account recovery, and an API with request signing. Specific configurations must follow actual protocol profiles, platforms, and policies.
 
-## 3. Threat model
+## 3. Threat Model
 
-### 3.1. Tài sản
+### 3.1. Assets
 
-| Asset | Rủi ro |
+| Asset | Risk |
 | --- | --- |
-| Password | Bị nhập vào domain giả, tái sử dụng hoặc đánh cắp từ malware. |
-| OTP/TOTP hoặc push approval | Bị relay theo thời gian thực hoặc lạm dụng do MFA fatigue. |
-| Passkey credential | Bị lạm dụng nếu origin/RP ID hoặc account mapping kiểm tra sai. |
-| OAuth authorization code | Bị chặn, tráo hoặc phát lại nếu không gắn với client, redirect URI và PKCE. |
-| ID Token/access token | Bị dùng sai issuer, audience, purpose hoặc phát lại. |
-| Session cookie | Bị đánh cắp, cố định hoặc sử dụng lại từ thiết bị khác. |
-| Recovery token/factor | Bị chiếm để thay password hoặc đăng ký authenticator của attacker. |
-| API request signature | Bị phát lại nếu thiếu timestamp, nonce, body binding hoặc replay state. |
+| Password | Entered on spoofed domains, reused, or stolen by malware. |
+| OTP/TOTP or push approval | Relayed in real time or abused via MFA fatigue. |
+| Passkey credential | Abused if origin/RP ID or account mapping is checked improperly. |
+| OAuth authorization code | Intercepted, swapped, or replayed if unbound to client, redirect URI, and PKCE. |
+| ID Token/access token | Misused across wrong issuer, audience, purpose, or replayed. |
+| Session cookie | Stolen, fixated, or reused from another device. |
+| Recovery token/factor | Hijacked to reset passwords or enroll an attacker's authenticator. |
+| API request signature | Replayed if missing timestamp, nonce, body binding, or replay state. |
 
-### 3.2. Attacker capability
+### 3.2. Attacker Capabilities
 
-Giả định attacker có thể:
+Assume an attacker can:
 
-- Đăng ký domain gần giống domain thật và gửi link qua email/chat.
-- Dựng reverse proxy để chuyển tiếp tương tác giữa nạn nhân và dịch vụ thật.
-- Thu thập password, OTP hoặc mã xác nhận mà người dùng nhập vào trang giả.
-- Quan sát hoặc lấy một số request/response từ endpoint bị kiểm soát, log sai cấu hình hoặc thiết bị nhiễm malware.
-- Gửi lại message hợp lệ đã thu thập trong thời gian token/challenge còn hiệu lực.
-- Gửi request song song để khai thác race condition khi tiêu thụ one-time code.
-- Lạm dụng recovery/help desk hoặc MFA fallback.
+- Register lookalike domains and send links via email/chat.
+- Stand up a reverse proxy to relay interactions between victim and real service.
+- Capture passwords, OTPs, or confirmation codes users type into fake pages.
+- Observe or extract certain requests/responses from controlled endpoints, misconfigured logs, or malware-infected devices.
+- Resubmit captured valid messages while tokens/challenges remain valid.
+- Send parallel requests to exploit race conditions when consuming single-use codes.
+- Abuse recovery/help desk workflows or MFA fallbacks.
 
-Không giả định attacker phá được TLS đúng cấu hình hoặc tính private key của authenticator. Nếu endpoint hay thiết bị người dùng đã bị chiếm hoàn toàn, cần thêm endpoint security, session protection và incident response.
+Do not assume attackers break properly configured TLS or compute authenticator private keys. If endpoints or user devices are completely compromised, endpoint security, session protection, and incident response are also required.
 
-### 3.3. Trust boundary
+### 3.3. Trust Boundaries
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng và authenticator"] -->|"HTTPS / WebAuthn"| RP["Browser và Relying Party"]
+    U["User and authenticator"] -->|"HTTPS / WebAuthn"| RP["Browser and Relying Party"]
     RP -->|"OIDC / federation"| IDP["Identity Provider"]
     RP -->|"Access token"| API["Resource Server"]
-    API --> DATA["Dữ liệu nghiệp vụ"]
+    API --> DATA["Business data"]
     U -->|"Email / support recovery"| REC["Recovery service"]
     REC --> IDP
-    A["Attacker: phishing proxy / replay client"] -.->|"Domain giả / relay"| U
+    A["Attacker: phishing proxy / replay client"] -.->|"Fake domain / relay"| U
     A -.->|"Replay request"| RP
     A -.->|"Replay request"| API
 ~~~
 
-Mỗi mũi tên là một ranh giới cần kiểm tra peer identity, integrity, freshness, audience/purpose và quyền truy cập. TLS bảo vệ kênh truyền nhưng không tự chứng minh người dùng đang ở đúng domain, cũng không ngăn mọi message hợp lệ bị gửi lại trong một transaction khác.
+Each arrow is a boundary requiring peer identity, integrity, freshness, audience/purpose, and access control checks. TLS protects the transport channel yet does not prove the user is on the right domain, nor prevent valid messages from being replayed in another transaction.
 
-## 4. Phân biệt phishing, relay, replay, CSRF và session theft
+## 4. Distinguishing Phishing, Relay, Replay, CSRF, and Session Theft
 
-| Kiểu tấn công | Cơ chế | Ví dụ | Kiểm soát trọng tâm |
+| Attack Type | Mechanism | Example | Core Controls |
 | --- | --- | --- | --- |
-| Phishing | Dụ người dùng cung cấp credential hoặc chấp thuận hành động trên giao diện giả. | Link dẫn tới trang login gần giống domain thật. | Origin-bound authentication, passkey, domain controls và education. |
-| Real-time relay | Proxy chuyển tiếp tương tác của nạn nhân tới dịch vụ thật rồi lấy kết quả. | Nạn nhân nhập password và TOTP vào reverse proxy. | Phishing-resistant MFA, WebAuthn origin/RP ID binding. |
-| Replay | Gửi lại message/challenge/token/request đã hợp lệ trước đó. | Dùng lại OTP, authorization code hoặc signed request. | Nonce, expiry, one-time use, audience và atomic consume. |
-| CSRF | Ép browser đã có session gửi request mà user không chủ ý. | Trang độc hại kích hoạt thao tác đổi email bằng cookie tự gửi. | CSRF token, SameSite, Origin/Fetch Metadata và re-auth. |
-| Session theft | Lấy cookie hoặc token sau login. | Malware đọc session hoặc token rò trong log. | Secure storage, cookie controls, XSS prevention, short lifetime và revocation. |
-| MFA fatigue | Gửi nhiều prompt để người dùng bấm approve nhầm. | Push notification liên tục vào điện thoại. | Number matching, transaction context, rate limit và deny/report. |
+| Phishing | Tricks users into submitting credentials or approving actions on a fake interface. | Link leading to a lookalike login page. | Origin-bound authentication, passkeys, domain controls, and education. |
+| Real-time relay | Proxy forwards victim interactions to the real service and captures the outcome. | Victim enters password and TOTP into a reverse proxy. | Phishing-resistant MFA, WebAuthn origin/RP ID binding. |
+| Replay | Resubmits a previously valid message/challenge/token/request. | Reusing an OTP, authorization code, or signed request. | Nonce, expiry, one-time use, audience, and atomic consume. |
+| CSRF | Forces an authenticated browser to send unintended requests. | Malicious page triggers an email change via auto-sent cookies. | CSRF tokens, `SameSite`, Origin/Fetch Metadata, and re-auth. |
+| Session theft | Steals cookies or tokens post-login. | Malware reads sessions or tokens leaked in logs. | Secure storage, cookie controls, XSS defense, short lifetime, and revocation. |
+| MFA fatigue | Floods prompts until the user accidentally approves. | Repeated push notifications to a phone. | Number matching, transaction context, rate limits, and deny/report. |
 
-Các kiểu tấn công có thể nối tiếp nhau. Phishing proxy có thể lấy OTP rồi relay để tạo session; sau đó attacker đánh cắp session và phát lại cookie. Cần phân tích từng bước thay vì gọi mọi sự cố là phishing.
+Attack types can chain together. A phishing proxy can capture an OTP and relay it to establish a session; the attacker then steals the session and replays cookies. Analyze each step rather than labeling every incident simply as phishing.
 
-## 5. Chọn phương thức xác thực theo khả năng chống phishing
+## 5. Selecting Authentication Methods by Phishing Resistance
 
-| Phương thức | Khả năng chống phishing/relay | Ghi chú |
+| Method | Phishing/Relay Resistance | Notes |
 | --- | --- | --- |
-| Password | Thấp | Người dùng có thể nhập vào domain giả; password reuse làm tăng tác động. |
-| SMS OTP | Thấp | Có thể bị phishing, relay và SIM swap. |
-| Email OTP | Thấp đến trung bình tùy kênh | Email account có thể bị chiếm; mã vẫn có thể bị relay. |
-| TOTP | Không chống phishing | Attacker có thể lấy và relay mã trước khi hết hạn. |
-| Push approval thông thường | Phụ thuộc UX/policy | Có thể bị MFA fatigue và approve nhầm. |
-| Push với number matching/context | Tốt hơn push đơn giản | Giảm approve nhầm nhưng không tương đương origin-bound public-key authentication. |
-| FIDO2/WebAuthn security key | Phishing-resistant khi triển khai đúng | Challenge được ký và credential gắn với RP ID/origin. |
-| Passkey | Phishing-resistant theo WebAuthn origin binding | Cần quản lý sync, device, recovery và account binding. |
-| Client certificate | Có thể chống phishing ở kênh được quản lý | Phụ thuộc PKI, private key protection, mapping và revocation. |
+| Password | Low | Users can type into fake domains; password reuse amplifies impact. |
+| SMS OTP | Low | Vulnerable to phishing, relay, and SIM swap. |
+| Email OTP | Low to medium depending on channel | Email accounts can be hijacked; codes can still be relayed. |
+| TOTP | Not phishing-resistant | Attackers can capture and relay codes before expiration. |
+| Standard push approval | Depends on UX/policy | Vulnerable to MFA fatigue and accidental approvals. |
+| Push with number matching/context | Better than plain push | Reduces accidental approvals but does not equal origin-bound public-key auth. |
+| FIDO2/WebAuthn security key | Phishing-resistant when properly implemented | Challenge is signed and credential bound to RP ID/origin. |
+| Passkey | Phishing-resistant via WebAuthn origin binding | Must manage sync, devices, recovery, and account binding. |
+| Client certificate | Can resist phishing on managed channels | Depends on PKI, private key protection, mapping, and revocation. |
 
-Password manager có thể giảm nguy cơ nhập password vào domain khác vì autofill thường dựa trên origin, nhưng không thay thế phương thức phishing-resistant. Đào tạo người dùng hữu ích nhưng không nên là lớp phòng thủ duy nhất.
+Password managers reduce typing passwords onto wrong domains because autofill typically matches origins, yet do not replace phishing-resistant methods. User training helps but should never be the sole defense layer.
 
-## 6. Thiết kế WebAuthn/passkey chống phishing
+## 6. Designing Phishing-Resistant WebAuthn/Passkeys
 
-WebAuthn ràng buộc assertion với relying party thông qua RP ID và origin. Authenticator ký challenge bằng private key tương ứng với credential đã đăng ký. Website giả ở domain khác không thể sử dụng credential của RP thật theo cách hợp lệ.
+WebAuthn binds assertions to the relying party via RP ID and origin. The authenticator signs the challenge using the private key for the registered credential. A spoofed site on a different domain cannot validly use the real RP's credential.
 
-### 6.1. Registration ceremony
+### 6.1. Registration Ceremony
 
-1. Người dùng đã đăng nhập hoặc hoàn tất identity proofing phù hợp trước khi thêm passkey.
-2. Server tạo challenge ngẫu nhiên bằng CSPRNG, gắn với account, transaction và thời hạn.
-3. Browser gọi WebAuthn API với RP ID/origin chính thức và tùy chọn đã cấu hình.
-4. Authenticator tạo hoặc sử dụng credential key pair; private key ở phía authenticator.
-5. Server xác minh challenge, ceremony type, origin, RP ID hash và yêu cầu user presence/user verification.
-6. Server lưu credential ID, public key và metadata cần thiết cho account đã xác minh.
-7. Server tiêu thụ challenge và ghi audit event.
+1. User is already signed in or completes appropriate identity proofing before adding a passkey.
+2. Server generates a random challenge using CSPRNG, bound to account, transaction, and expiry.
+3. Browser calls the WebAuthn API with official RP ID/origin and configured options.
+4. Authenticator creates or uses a credential key pair; the private key stays on the authenticator.
+5. Server verifies challenge, ceremony type, origin, RP ID hash, and user presence/user verification requirements.
+6. Server stores credential ID, public key, and needed metadata for the verified account.
+7. Server consumes the challenge and records an audit event.
 
-Không liên kết credential mới với account chỉ dựa vào email do client gửi. Enrollment cần session đã xác minh và re-authentication/step-up theo policy.
+Do not link a new credential to an account solely from a client-supplied email. Enrollment requires a verified session and re-authentication/step-up per policy.
 
-### 6.2. Authentication ceremony
+### 6.2. Authentication Ceremony
 
-1. Server tạo challenge mới, ngẫu nhiên, ngắn hạn và chưa dùng.
-2. Challenge được lưu cùng transaction ID, RP ID, account hint nếu có và trạng thái pending.
-3. Browser yêu cầu authenticator tạo assertion.
-4. Authenticator ký dữ liệu assertion bằng private key của credential.
-5. Server xác minh chữ ký bằng public key đã đăng ký.
-6. Server kiểm tra challenge, origin, RP ID hash, ceremony type, user handle/credential mapping và user verification policy.
-7. Server tiêu thụ challenge nguyên tử; một challenge chỉ hoàn tất một lần.
-8. Server tạo session ID mới sau khi authentication và policy checks hoàn tất.
+1. Server generates a fresh, random, short-lived, unused challenge.
+2. Challenge is stored with transaction ID, RP ID, account hint if any, and pending status.
+3. Browser requests an assertion from the authenticator.
+4. Authenticator signs assertion data using the credential's private key.
+5. Server verifies signature using the registered public key.
+6. Server verifies challenge, origin, RP ID hash, ceremony type, user handle/credential mapping, and user verification policy.
+7. Server atomically consumes the challenge; one challenge completes at most once.
+8. Server creates a new session ID after authentication and policy checks pass.
 
-### 6.3. Những điều passkey không tự giải quyết
+### 6.3. What Passkeys Do Not Automatically Solve
 
-- Thiết bị đã bị malware hoặc attacker kiểm soát có thể làm lộ session sau login.
-- Recovery yếu có thể cho phép attacker đăng ký passkey mới.
-- RP có thể cấu hình origin/RP ID sai hoặc kiểm tra assertion không đầy đủ.
-- Phishing vẫn có thể dụ người dùng vào luồng hỗ trợ giả để thay đổi account/recovery.
-- Passkey đồng bộ có cân nhắc riêng về account hệ sinh thái và khả năng khôi phục.
-- Ứng dụng có thể lỗi authorization dù authentication passkey đúng.
+- Malware-infected or attacker-controlled devices can leak post-login sessions.
+- Weak recovery can allow attackers to enroll a new passkey.
+- RPs may misconfigure origin/RP ID or perform incomplete assertion checks.
+- Phishing can still lure users into fake support flows to alter account/recovery settings.
+- Synced passkeys carry distinct considerations around ecosystem accounts and recoverability.
+- Applications can still have authorization bugs despite valid passkey authentication.
 
-Passkey là lớp chống phishing mạnh cho authentication ceremony, không thay thế session security, authorization, recovery assurance và endpoint protection.
+Passkeys provide strong phishing resistance for the authentication ceremony, not a substitute for session security, authorization, recovery assurance, or endpoint protection.
 
-## 7. Chống phishing ngoài giao thức
+## 7. Phishing Defense Beyond the Protocol
 
-Các kiểm soát vận hành và giao diện cần đi cùng:
+Operational and UI controls to pair with protocol defenses:
 
-- Dùng domain đăng nhập chính thức, dễ nhận biết và được quản lý.
-- Bật HTTPS và HSTS phù hợp; bảo vệ DNS, registrar và certificate lifecycle.
-- Không gửi link đăng nhập từ domain không được kiểm soát.
-- Tránh redirect qua domain trung gian không cần thiết.
-- Không yêu cầu người dùng đọc hoặc gửi OTP/password cho support.
-- Hiển thị rõ hành động đang được phê duyệt, đặc biệt với push MFA.
-- Có chức năng deny/report prompt không do người dùng khởi tạo.
-- Gửi cảnh báo khi password, factor hoặc recovery method thay đổi.
-- Theo dõi domain giả/lookalike theo quy trình của tổ chức.
-- Hướng dẫn truy cập portal qua bookmark hoặc địa chỉ đã biết; không chỉ dựa vào logo/giao diện.
+- Use an official, recognizable, managed login domain.
+- Enable HTTPS and appropriate HSTS; protect DNS, registrar, and certificate lifecycles.
+- Do not send login links from uncontrolled domains.
+- Avoid unnecessary redirects through intermediary domains.
+- Never ask users to read or send OTPs/passwords to support.
+- Clearly display the action being approved, especially for push MFA.
+- Provide deny/report controls for uninitiated prompts.
+- Send alerts when passwords, factors, or recovery methods change.
+- Monitor lookalike domains per organizational processes.
+- Educate users to access portals via bookmarks or known addresses rather than trusting logos/UI alone.
 
-HSTS giúp trình duyệt dùng HTTPS cho domain đã được ghi nhận, nhưng không ngăn người dùng truy cập domain giả có tên gần giống. Domain protection, origin-bound authentication và quy trình phản hồi phishing vẫn cần thiết.
+HSTS ensures browsers use HTTPS for known domains, yet does not stop users from visiting lookalike fake domains. Domain protection, origin-bound authentication, and phishing response workflows remain necessary.
 
-## 8. OAuth/OIDC: state, nonce, PKCE và issuer binding
+## 8. OAuth/OIDC: State, Nonce, PKCE, and Issuer Binding
 
-Trong Authorization Code Flow, các giá trị này có mục đích khác nhau:
+In Authorization Code Flow, these values serve distinct purposes:
 
-| Giá trị | Vai trò | Kiểm tra ở đâu |
+| Value | Role | Where Checked |
 | --- | --- | --- |
-| State | Gắn callback với authorization transaction do client khởi tạo; giảm login CSRF. | Client so sánh state callback với state đã lưu và gắn với browser transaction. |
-| Nonce | Gắn ID Token với authentication request trong OIDC; giảm token substitution/replay giữa transaction. | Client xác minh nonce trong ID Token. |
-| PKCE verifier/challenge | Ràng buộc authorization code với client đã khởi tạo request, giảm code interception. | Authorization Server kiểm tra verifier khi token exchange. |
-| Issuer binding | Ngăn response từ authorization server này bị nhầm với server khác trong multi-issuer client. | Client kiểm tra issuer/authorization server của transaction và response. |
-| Redirect URI | Giới hạn nơi authorization response được gửi tới. | Authorization Server so khớp URI theo đăng ký. |
+| State | Binds callback to client-initiated authorization transaction; mitigates login CSRF. | Client compares callback `state` against stored state bound to browser transaction. |
+| Nonce | Binds ID Token to the authentication request in OIDC; mitigates token substitution/replay across transactions. | Client verifies `nonce` inside ID Token. |
+| PKCE verifier/challenge | Binds authorization code to the initiating client, mitigating code interception. | Authorization Server verifies verifier during token exchange. |
+| Issuer binding | Prevents responses from one authorization server being confused with another in multi-issuer clients. | Client checks issuer/authorization server of transaction and response. |
+| Redirect URI | Restricts where authorization responses are sent. | Authorization Server matches URI against registration. |
 
-Không coi state, nonce và PKCE là ba tên gọi cho cùng một kiểm soát. Chúng giải quyết rủi ro khác nhau và cần được kiểm tra độc lập.
+Do not treat `state`, `nonce`, and PKCE as three names for one control. They mitigate distinct risks and must be validated independently.
 
-### 8.1. Luồng minh họa
+### 8.1. Illustrative Flow
 
 ~~~mermaid
 sequenceDiagram
     participant B as Browser
     participant C as OAuth/OIDC Client
     participant AS as Authorization Server
-    B->>C: Bắt đầu login
-    C->>C: Sinh state, nonce, verifier
-    C->>B: Redirect với state, nonce, challenge
+    B->>C: Start login
+    C->>C: Generate state, nonce, verifier
+    C->>B: Redirect with state, nonce, challenge
     B->>AS: Authorization request
-    AS->>AS: Authentication và consent
+    AS->>AS: Authentication and consent
     AS-->>B: Callback code + state
     B->>C: Callback
-    C->>C: Kiểm tra state và issuer transaction
+    C->>C: Validate state and transaction issuer
     C->>AS: Code + PKCE verifier
-    AS->>AS: Kiểm tra code, client, redirect URI, PKCE
+    AS->>AS: Validate code, client, redirect URI, PKCE
     AS-->>C: Token response
-    C->>C: Verify ID Token và nonce
-    C->>B: Tạo session mới
+    C->>C: Verify ID Token and nonce
+    C->>B: Create new session
 ~~~
 
-Client phải lưu transaction state an toàn và tiêu thụ một lần. Không chấp nhận callback chỉ vì có code. Authorization code phải ngắn hạn, dùng một lần, gắn với client và redirect URI; token validation phải kiểm tra signature, issuer, audience, expiry và claim OIDC bắt buộc.
+Clients must store transaction state securely and consume it once. Never accept a callback merely because a code is present. Authorization codes must be short-lived, single-use, and bound to client and redirect URI; token validation must check signature, issuer, audience, expiry, and mandatory OIDC claims.
 
-## 9. Chống replay cho challenge và OTP
+## 9. Replay Protection for Challenges and OTPs
 
-Challenge-response chỉ chống replay nếu server quản lý state đúng cách.
+Challenge-response prevents replay only when the server manages state properly.
 
-Một challenge an toàn cần:
+A secure challenge should be:
 
-- Được sinh bằng CSPRNG.
-- Có entropy phù hợp.
-- Gắn với principal hoặc account transaction.
-- Gắn với purpose cụ thể: login, enrollment hay recovery.
-- Có expiry ngắn.
-- Chỉ được chấp nhận một lần.
-- Được tiêu thụ nguyên tử để chống hai request đồng thời.
+- Generated via CSPRNG.
+- Given sufficient entropy.
+- Bound to principal or account transaction.
+- Bound to a specific purpose: login, enrollment, or recovery.
+- Given a short expiry.
+- Accepted only once.
+- Atomically consumed to block two concurrent requests.
 
-OTP/TOTP có thời hạn nhưng không tự động one-time. Nếu cùng một mã còn trong time window và server chấp nhận lặp lại, attacker có thể replay mã vừa lấy được. Server nên lưu trạng thái đã dùng theo account/factor/time-step hoặc áp dụng cơ chế replay prevention tương đương.
+OTPs/TOTPs are time-limited, not automatically single-use. If the same code remains inside its time window and the server accepts repeats, an attacker can replay a captured code. Servers should record consumed state per account/factor/time-step or apply equivalent replay prevention.
 
-Với push MFA, approval cần gắn với challenge/transaction cụ thể. Callback cũ, duplicate hoặc đến sau expiry không được hoàn tất login mới.
+For push MFA, approvals must bind to the exact challenge/transaction. Stale, duplicate, or post-expiry callbacks must never complete a new login.
 
-Không dùng một challenge chung cho nhiều user hoặc ceremony. Không chấp nhận challenge do client tự tạo nếu server không có transaction state tương ứng.
+Never share a single challenge across multiple users or ceremonies. Never accept client-generated challenges without corresponding server transaction state.
 
-## 10. Chống replay cho authorization code, assertion và token
+## 10. Replay Protection for Authorization Codes, Assertions, and Tokens
 
-| Artifact | Rủi ro replay | Kiểm soát |
+| Artifact | Replay Risk | Control |
 | --- | --- | --- |
-| OAuth authorization code | Code bị gửi lại hoặc đổi ở client khác. | One-time code, expiry, client/redirect binding và PKCE. |
-| OIDC ID Token | Token cũ bị dùng trong transaction khác. | Verify issuer/audience/expiry/nonce và transaction context. |
-| SAML assertion | Assertion hợp lệ bị gửi lại. | Conditions, audience, recipient, InResponseTo và replay cache theo ID. |
-| WebAuthn assertion | Assertion/challenge cũ được gửi lại. | Challenge mới, origin/RP binding và atomic one-time consume. |
-| Recovery token | Link reset bị dùng lại. | Purpose-bound, short-lived, verifier storage và atomic consume. |
-| Access token | Bearer token bị phát lại ở resource khác hoặc sau khi bị lộ. | Audience/scope hẹp, TTL, sender-constraining nếu phù hợp và revocation strategy. |
-| Refresh token | Token cũ bị tái sử dụng sau rotation. | Rotation, reuse detection và revoke token family theo policy. |
+| OAuth authorization code | Code resubmitted or exchanged by another client. | Single-use code, expiry, client/redirect binding, and PKCE. |
+| OIDC ID Token | Old token reused in another transaction. | Verify issuer/audience/expiry/nonce and transaction context. |
+| SAML assertion | Valid assertion replayed. | Conditions, audience, recipient, `InResponseTo`, and ID-based replay cache. |
+| WebAuthn assertion | Old assertion/challenge resubmitted. | Fresh challenge, origin/RP binding, and atomic single-use consume. |
+| Recovery token | Reset link reused. | Purpose-bound, short-lived, verifier storage, and atomic consume. |
+| Access token | Bearer token replayed at another resource or after leak. | Narrow audience/scope, TTL, sender-constraining where fit, and revocation strategy. |
+| Refresh token | Old token reused after rotation. | Rotation, reuse detection, and token family revocation per policy. |
 
-JWT tự chứa không có replay protection chỉ vì có claim exp. Trong thời hạn, bearer token có thể được gửi nhiều lần; đây thường là semantics của access token. Nếu cần chống replay ở mức request, phải dùng sender-constrained token hoặc cơ chế request-level freshness phù hợp.
+Self-contained JWTs do not prevent replay simply by having an `exp` claim. While valid, a bearer token can be sent repeatedly; that is normally access token semantics. When request-level replay protection is required, use sender-constrained tokens or appropriate request-level freshness controls.
 
-## 11. Session và cookie sau authentication
+## 11. Sessions and Cookies After Authentication
 
-Phishing-resistant login không bảo vệ session nếu cookie bị đánh cắp. Sau khi xác thực:
+Phishing-resistant login does not protect a session if cookies are stolen. After authentication:
 
-1. Sinh session ID mới bằng CSPRNG.
-2. Lưu session server-side trước khi gửi cookie.
-3. Vô hiệu hóa pre-authentication session ID.
-4. Dùng cookie Secure, HttpOnly, SameSite phù hợp và host-only khi có thể.
-5. Đặt idle timeout và absolute lifetime theo rủi ro.
-6. Yêu cầu re-authentication/step-up trước thao tác nhạy cảm.
-7. Thu hồi session khi password/factor thay đổi, account bị khóa hoặc có incident.
-8. Không đưa session ID vào URL, log, analytics hoặc support ticket.
+1. Generate a new session ID using a CSPRNG.
+2. Persist the session server-side before sending the cookie.
+3. Invalidate the pre-authentication session ID.
+4. Use `Secure`, `HttpOnly`, appropriate `SameSite`, and host-only cookies where possible.
+5. Enforce risk-based idle timeout and absolute lifetime.
+6. Require re-authentication/step-up before sensitive actions.
+7. Revoke sessions when passwords/factors change, accounts lock, or incidents occur.
+8. Never put session IDs in URLs, logs, analytics, or support tickets.
 
-CSRF và replay không đồng nghĩa. CSRF lợi dụng browser tự gửi credential/session; replay là gửi lại một message đã thu thập. Một request có thể cần cả CSRF token và replay protection tùy protocol/action.
+CSRF and replay are not identical. CSRF exploits automatic browser sending of credentials/sessions; replay is resubmitting a captured message. One request may need both CSRF tokens and replay protection depending on protocol/action.
 
-## 12. Chống replay cho API request
+## 12. Replay Protection for API Requests
 
-Với API dùng HMAC hoặc request signing, chữ ký nên bao phủ các thành phần xác định request:
+For APIs using HMAC or request signing, signatures should cover elements uniquely identifying the request:
 
 - HTTP method.
-- Canonical path và query theo quy tắc thống nhất.
-- Hash của request body.
+- Canonical path and query per consistent rules.
+- Request body hash.
 - Timestamp.
-- Nonce duy nhất.
-- Key ID hoặc principal.
-- Audience/service đích nếu profile hỗ trợ.
+- Unique nonce.
+- Key ID or principal.
+- Target audience/service if supported by profile.
 
-Server xác minh chữ ký, kiểm tra timestamp trong cửa sổ cho phép, kiểm tra nonce chưa dùng và ghi nhận nonce nguyên tử trước side effect. Nonce store phải có TTL ít nhất bao phủ replay window.
+The server verifies the signature, ensures the timestamp falls within the allowed window, verifies the nonce is unused, and records the nonce atomically prior to side effects. The nonce store must have a TTL covering at least the replay window.
 
 ~~~text
 signature = HMAC(
@@ -272,201 +272,201 @@ signature = HMAC(
 )
 ~~~
 
-Đây là mô hình khái niệm; canonicalization, encoding, key derivation và signing format cần dùng profile được chuẩn hóa. Không tự phát minh giao thức HMAC production nếu có giải pháp đã được kiểm chứng phù hợp.
+This is a conceptual model; canonicalization, encoding, key derivation, and signing formats should use standardized profiles. Never invent a production HMAC protocol when proven standard solutions fit.
 
-### 12.1. Timestamp và nonce
+### 12.1. Timestamp and Nonce
 
-- Timestamp giới hạn khoảng thời gian request có thể được chấp nhận.
-- Nonce phân biệt từng request trong khoảng thời gian đó.
-- Timestamp đơn lẻ không ngăn hai request giống nhau được phát lại trong cùng cửa sổ.
-- Nonce đơn lẻ không đủ nếu không có expiry và state cleanup.
-- Đồng hồ các node cần đồng bộ; clock skew tolerance phải nhỏ và có giám sát.
-- Nonce check/insert cần atomic để hai request song song không cùng vượt qua.
+- Timestamp bounds the acceptance window of a request.
+- Nonce distinguishes individual requests within that window.
+- Timestamp alone cannot prevent two identical requests from replaying inside the same window.
+- Nonce alone is insufficient without expiration and state cleanup.
+- Node clocks must stay synchronized; clock skew tolerance must be small and monitored.
+- Nonce check/insert must be atomic so two parallel requests cannot both pass.
 
-### 12.2. Idempotency không giống replay protection
+### 12.2. Idempotency Is Not Replay Protection
 
-Idempotency key giúp operation có side effect không bị thực hiện nhiều lần khi client retry sau timeout. Replay protection xác định request có phải message cũ bị phát lại hay không.
+Idempotency keys prevent side-effecting operations from executing multiple times when clients retry after timeouts. Replay protection determines whether a request is a replayed old message.
 
-Một API thanh toán có thể cần cả hai:
+A payment API may require both:
 
-- Request signature, timestamp và nonce để xác thực freshness và nguồn gửi.
-- Idempotency key để retry cùng thao tác nghiệp vụ trả lại kết quả trước đó thay vì tạo giao dịch mới.
+- Request signature, timestamp, and nonce to authenticate freshness and sender.
+- Idempotency key so retrying the same business operation returns the previous result rather than creating a new transaction.
 
-Không dùng idempotency key làm bằng chứng authentication. Không cho phép cùng key được dùng lại với body hoặc principal khác.
+Never use an idempotency key as proof of authentication. Never allow the same key to be reused with a different body or principal.
 
-## 13. Account recovery không được trở thành đường bypass
+## 13. Account Recovery Must Not Become a Bypass Path
 
-Attacker có thể không phá được passkey nhưng chiếm account qua recovery. Vì vậy:
+Attackers may not break passkeys yet still take over accounts via recovery. Therefore:
 
-- Recovery proofing phải tương xứng với assurance của account.
-- Không chỉ dựa vào thông tin cá nhân công khai hoặc câu hỏi bảo mật dễ đoán.
-- Thay đổi email/phone recovery hoặc thêm factor cần xác minh mạnh và audit.
-- Thông báo qua kênh hiện hữu khi factor/recovery method thay đổi.
-- Có cooldown hoặc review cho thay đổi nhạy cảm theo risk policy.
-- Reset token ngắn hạn, purpose-bound, dùng một lần và lưu verifier an toàn.
-- Recovery operator không được xem password, OTP hoặc private key.
-- Sau recovery, xem xét revoke session/token cũ và yêu cầu re-enrollment theo policy.
+- Recovery proofing must match the account's assurance level.
+- Do not rely solely on public personal info or guessable security questions.
+- Changing recovery email/phone or adding factors requires strong verification and audit.
+- Notify existing channels when factors/recovery methods change.
+- Enforce cooldowns or reviews for sensitive changes per risk policy.
+- Reset tokens must be short-lived, purpose-bound, single-use, and stored as verifiers.
+- Recovery operators must never view passwords, OTPs, or private keys.
+- Post-recovery, evaluate revoking old sessions/tokens and requiring re-enrollment per policy.
 
-Recovery flow cần chống phishing và replay giống login: challenge gắn với đúng account, purpose, thời hạn và chỉ tiêu thụ một lần.
+Recovery flows must resist phishing and replay just like logins: challenges bound to the right account, purpose, expiry, and single-use consumption.
 
-## 14. Race condition và atomic consume
+## 14. Race Conditions and Atomic Consumption
 
-Một lỗi phổ biến là kiểm tra token chưa dùng rồi mới cập nhật trạng thái ở hai thao tác riêng:
+A common flaw is checking an unused token and updating its status in two separate operations:
 
-1. Request A đọc token: unused.
-2. Request B đọc cùng token: unused.
-3. Cả A và B cùng thực hiện hành động.
-4. Cả hai mới ghi trạng thái used.
+1. Request A reads token: unused.
+2. Request B reads same token: unused.
+3. Both A and B execute the action.
+4. Both then write status `used`.
 
-Kết quả là one-time token được chấp nhận hai lần. Cần dùng transaction, compare-and-swap hoặc thao tác atomic tương đương để chỉ một request chuyển trạng thái pending sang consumed.
+The result is a single-use token accepted twice. Use transactions, compare-and-swap, or equivalent atomic operations so only one request transitions status from pending to consumed.
 
-Điều này áp dụng cho OTP/recovery code, WebAuthn challenge, OAuth authorization code, SAML assertion replay cache, API nonce, password reset token và push MFA callback.
+This applies to OTP/recovery codes, WebAuthn challenges, OAuth authorization codes, SAML assertion replay caches, API nonces, password reset tokens, and push MFA callbacks.
 
-Kiểm thử cần gửi hai request song song với cùng artifact và xác nhận tối đa một request thành công.
+Tests must dispatch two parallel requests with the same artifact and verify at most one succeeds.
 
-## 15. Failure mode và retry
+## 15. Failure Modes and Retries
 
-Timeout không cho biết server đã tiêu thụ artifact hay chưa. Authorization server có thể đã đổi code thành token nhưng response bị mất; API có thể đã thực hiện thanh toán nhưng client timeout trước khi nhận kết quả.
+Timeouts do not reveal whether the server already consumed an artifact. The authorization server may have exchanged the code for a token while the response was lost; an API may have processed a payment before the client timed out.
 
-Thiết kế cần:
+Design needs:
 
-- Deadline rõ ràng cho từng dependency.
-- Không retry vô hạn hoặc song song một authorization code/OTP đã gửi.
-- Dùng idempotency cho operation có side effect.
-- Có trạng thái transaction để truy vấn kết quả không xác định khi cần.
-- Không trả success nếu session/token chưa được ghi bền vững.
-- Khi revoke timeout, kiểm tra trạng thái thực tế và reconciliation.
-- Không hạ MFA hoặc bỏ kiểm tra chữ ký khi dependency lỗi.
-- Dùng backoff/jitter và rate limit để tránh retry storm.
+- Explicit deadlines for each dependency.
+- No infinite or parallel retries of an already submitted authorization code/OTP.
+- Idempotency for side-effecting operations.
+- Transaction status to query uncertain outcomes when needed.
+- Never return success unless the session/token is durably persisted.
+- When revocation times out, check actual state and reconcile.
+- Never downgrade MFA or skip signature checks when dependencies fail.
+- Use backoff/jitter and rate limits to prevent retry storms.
 
-Khi callback đến sau expiry hoặc transaction đã bị hủy, từ chối callback. Không ghép callback cũ với login transaction mới chỉ vì account giống nhau.
+When callbacks arrive after expiration or transaction cancellation, reject the callback. Never match an old callback to a new login transaction simply because the account matches.
 
-## 16. Monitoring và phát hiện phishing/replay
+## 16. Monitoring and Detecting Phishing/Replay
 
-Các tín hiệu nên theo dõi:
+Signals to monitor:
 
-- Login failure tăng từ domain/referrer hoặc nguồn bất thường.
-- Người dùng nhận nhiều MFA push nhưng không có login transaction tương ứng.
-- OTP được chấp nhận sau nhiều lần gửi hoặc từ thiết bị/ngữ cảnh bất thường.
-- Challenge, authorization code hoặc recovery token bị sử dụng lặp.
-- Callback state/nonce/issuer mismatch.
-- WebAuthn origin/RP ID validation failure.
-- API nonce duplicate hoặc timestamp ngoài cửa sổ.
-- Refresh token reuse sau rotation.
-- Factor/recovery method được thêm ngay sau login rủi ro.
-- Session mới xuất hiện ngay sau sự kiện phishing report.
+- Spikes in login failures from unusual domains/referrers or sources.
+- Users receiving multiple MFA pushes without corresponding login transactions.
+- OTPs accepted after multiple attempts or from anomalous device/contexts.
+- Repeated use of challenges, authorization codes, or recovery tokens.
+- Callback state/nonce/issuer mismatches.
+- WebAuthn origin/RP ID validation failures.
+- Duplicate API nonces or out-of-window timestamps.
+- Refresh token reuse after rotation.
+- Factors/recovery methods added immediately after risky logins.
+- New sessions appearing right after phishing reports.
 
-Audit event nên có timestamp, transaction reference, principal reference giả danh, client/issuer, factor type, result và reason category. Không log password, OTP, authorization code, access/refresh token, cookie, private key hoặc recovery secret.
+Audit events should contain timestamp, transaction reference, pseudonymized principal reference, client/issuer, factor type, result, and reason category. Never log passwords, OTPs, authorization codes, access/refresh tokens, cookies, private keys, or recovery secrets.
 
-Một cảnh báo riêng lẻ chưa chứng minh compromise. Kết hợp tín hiệu, kiểm tra correlation và dùng quy trình incident response đã phê duyệt.
+A single alert does not prove compromise. Correlate signals and follow approved incident response procedures.
 
-## 17. Ứng phó khi nghi ngờ phishing hoặc replay
+## 17. Responding to Suspected Phishing or Replay
 
-Khi người dùng báo đã nhập password/OTP vào trang giả hoặc hệ thống phát hiện replay:
+When a user reports entering passwords/OTPs on a fake page or the system detects replay:
 
-1. Ghi nhận thời điểm, domain, thiết bị và account bị ảnh hưởng; yêu cầu người dùng không tiếp tục tương tác với trang giả.
-2. Tạm dừng hoặc giới hạn account theo incident policy nếu có dấu hiệu compromise.
-3. Thu hồi session và refresh token; đánh giá access token còn hiệu lực và thời gian hết hạn.
-4. Reset password từ domain chính thức và thiết bị sạch nếu password có thể đã bị lộ.
-5. Kiểm tra factor, passkey, recovery email/phone và authenticator mới được thêm.
-6. Thu hồi factor/session/token không nhận diện và kiểm tra account linking.
-7. Kiểm tra OAuth grants, app consent, API keys và certificate nếu account có quyền tương ứng.
-8. Tìm request trùng, nonce reuse, authorization code reuse hoặc callback bất thường trong audit.
-9. Kiểm tra hành động sau login: export dữ liệu, thay đổi quyền, tạo account hoặc thay đổi recovery.
-10. Bảo toàn evidence, thông báo theo incident/privacy policy và theo dõi tăng cường sau khôi phục.
+1. Record timestamp, domain, device, and affected account; instruct the user to stop interacting with the fake site.
+2. Suspend or restrict the account per incident policy if compromise indicators exist.
+3. Revoke sessions and refresh tokens; assess remaining valid access tokens and expirations.
+4. Reset passwords from an official domain and clean device if passwords might have leaked.
+5. Inspect newly added factors, passkeys, recovery emails/phones, and authenticators.
+6. Revoke unrecognized factors/sessions/tokens and inspect account linking.
+7. Check OAuth grants, app consents, API keys, and certificates if the account holds such access.
+8. Search audits for duplicate requests, nonce reuse, authorization code reuse, or anomalous callbacks.
+9. Audit post-login actions: data exports, permission changes, account creations, or recovery edits.
+10. Preserve evidence, notify per incident/privacy policy, and maintain heightened monitoring post-recovery.
 
-Chỉ đổi password là chưa đủ nếu attacker đã đăng ký factor mới, tạo OAuth grant hoặc giữ session còn hiệu lực.
+Simply changing the password is not enough if the attacker enrolled a new factor, created an OAuth grant, or holds an active session.
 
-## 18. Bộ kiểm thử end-to-end
+## 18. End-to-End Test Suite
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| P01 | Người dùng mở domain giả và nhập password/TOTP | Phương thức phishing-resistant không ký cho origin giả; có kênh report và cảnh báo phù hợp. |
-| P02 | Reverse proxy relay password và OTP trong thời gian thực | MFA phish-resistant chặn việc dùng credential tại origin giả. |
-| P03 | WebAuthn assertion có origin không nằm trong allowlist | Server từ chối. |
-| P04 | WebAuthn assertion dùng RP ID hash sai | Server từ chối. |
-| P05 | Challenge WebAuthn đã dùng được gửi lại | Request thứ hai bị từ chối. |
-| P06 | Hai request đồng thời dùng cùng challenge | Tối đa một request được chấp nhận. |
-| P07 | OAuth callback có state sai/thiếu/hết hạn | Client từ chối callback. |
-| P08 | ID Token nonce không khớp | Client từ chối token. |
-| P09 | Authorization code đổi lần thứ hai | Authorization Server từ chối code đã dùng. |
-| P10 | PKCE verifier sai | Token exchange thất bại. |
-| P11 | Callback từ issuer khác transaction | Client từ chối issuer mix-up. |
-| P12 | SAML assertion ID được phát lại | SP từ chối theo replay cache. |
-| P13 | OTP đúng được gửi lại trong cùng time window | Server từ chối nếu đã tiêu thụ theo replay policy. |
-| P14 | API request có nonce trùng | Server từ chối request replay. |
-| P15 | API request timestamp quá cũ hoặc quá xa tương lai | Server từ chối. |
-| P16 | Cùng idempotency key và cùng operation được retry | Trả kết quả đã ghi nhận, không lặp side effect. |
-| P17 | Recovery token đã dùng hoặc hết hạn | Không cho đổi password/factor lần nữa. |
-| P18 | Session cookie bị replay sau revoke | Server từ chối session. |
-| P19 | MFA provider timeout | Không tự động downgrade sang password-only. |
-| P20 | Log login/callback/API request | Không chứa password, OTP, token, cookie hoặc private key. |
+| P01 | User opens fake domain and enters password/TOTP | Phishing-resistant method does not sign for fake origin; reporting channel and alerts work. |
+| P02 | Reverse proxy relays password and OTP in real time | Phishing-resistant MFA blocks credential use at fake origin. |
+| P03 | WebAuthn assertion with non-allowlisted origin | Server rejects. |
+| P04 | WebAuthn assertion with wrong RP ID hash | Server rejects. |
+| P05 | Already used WebAuthn challenge resubmitted | Second request rejected. |
+| P06 | Two concurrent requests use same challenge | At most one request accepted. |
+| P07 | OAuth callback with wrong/missing/expired state | Client rejects callback. |
+| P08 | ID Token nonce mismatch | Client rejects token. |
+| P09 | Authorization code exchanged a second time | Authorization Server rejects used code. |
+| P10 | Wrong PKCE verifier | Token exchange fails. |
+| P11 | Callback from different issuer than transaction | Client rejects issuer mix-up. |
+| P12 | SAML assertion ID replayed | SP rejects per replay cache. |
+| P13 | Valid OTP resubmitted within same time window | Server rejects if already consumed per replay policy. |
+| P14 | API request with duplicate nonce | Server rejects replayed request. |
+| P15 | API request timestamp too old or too far in future | Server rejects. |
+| P16 | Same idempotency key and same operation retried | Returns recorded result without repeating side effects. |
+| P17 | Used or expired recovery token | Cannot change password/factor again. |
+| P18 | Session cookie replayed after revocation | Server rejects session. |
+| P19 | MFA provider timeout | Does not automatically downgrade to password-only. |
+| P20 | Login/callback/API request logs | Contain no passwords, OTPs, tokens, cookies, or private keys. |
 
-Chạy negative test trong staging hoặc môi trường được phép, dùng account và credential synthetic. Không thử phishing hoặc replay trên tài khoản thật khi chưa có authorization.
+Run negative tests in staging or authorized environments using synthetic accounts and credentials. Never test phishing or replay against real accounts without authorization.
 
-## 19. Kế hoạch triển khai theo giai đoạn
+## 19. Phased Rollout Plan
 
-1. **Inventory:** liệt kê login method, MFA, IdP, callback, session, API signing và recovery path.
-2. **Baseline:** đo login success/failure, MFA denial, callback mismatch, duplicate request và session revoke lag.
-3. **Domain controls:** chuẩn hóa domain login, TLS/HSTS, redirect allowlist và thông báo bảo mật.
-4. **Phishing-resistant rollout:** triển khai passkey/security key cho admin và nhóm rủi ro cao; hỗ trợ enrollment và recovery an toàn.
-5. **OAuth/OIDC hardening:** kiểm tra PKCE, state, nonce, issuer binding, redirect URI và token validation.
-6. **Replay controls:** one-time challenge/code, atomic consume, replay cache, timestamp/nonce cho API theo profile.
-7. **Session/recovery hardening:** session rotation/revocation, CSRF controls, recovery proofing và factor change alerts.
-8. **Monitoring:** cảnh báo phishing report, challenge reuse, callback mismatch, token reuse và factor changes.
-9. **Exercise:** chạy negative test, race test, incident tabletop và recovery drill.
-10. **Review:** kiểm tra false positive, usability, latency và fallback trước khi mở rộng toàn tổ chức.
+1. **Inventory:** list login methods, MFA, IdPs, callbacks, sessions, API signing, and recovery paths.
+2. **Baseline:** measure login success/failure, MFA denials, callback mismatches, duplicate requests, and session revocation lag.
+3. **Domain controls:** standardize login domains, TLS/HSTS, redirect allowlists, and security notifications.
+4. **Phishing-resistant rollout:** deploy passkeys/security keys for admins and high-risk groups; support secure enrollment and recovery.
+5. **OAuth/OIDC hardening:** verify PKCE, `state`, `nonce`, issuer binding, redirect URIs, and token validation.
+6. **Replay controls:** single-use challenges/codes, atomic consumption, replay caches, timestamps/nonces for APIs per profile.
+7. **Session/recovery hardening:** session rotation/revocation, CSRF controls, recovery proofing, and factor-change alerts.
+8. **Monitoring:** alert on phishing reports, challenge reuse, callback mismatches, token reuse, and factor changes.
+9. **Exercises:** run negative tests, race tests, incident tabletops, and recovery drills.
+10. **Review:** evaluate false positives, usability, latency, and fallbacks before organization-wide expansion.
 
-Triển khai theo nhóm và có rollback plan. Không bật fallback yếu hơn chỉ để tăng adoption; cần đo tỷ lệ enrollment và xử lý người dùng chưa thể dùng factor mới theo policy rõ ràng.
+Roll out in cohorts with a rollback plan. Do not enable weaker fallbacks just to boost adoption; measure enrollment rates and handle users unable to use new factors under explicit policies.
 
-## 20. Các lỗi thiết kế thường gặp
+## 20. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đào tạo người dùng nhận diện phishing | Người dùng vẫn có thể bị lừa hoặc nhầm domain. | Dùng origin-bound authentication và domain controls. |
-| Coi TOTP là phishing-resistant vì mã hết hạn nhanh | Attacker có thể relay mã trước expiry. | Ưu tiên passkey/security key và transaction binding. |
-| Dùng push approve một chạm | MFA fatigue dẫn tới approve nhầm. | Number matching/context, rate limit và deny/report. |
-| Chỉ kiểm tra chữ ký WebAuthn | Assertion có thể sai challenge, origin hoặc RP ID. | Kiểm tra đầy đủ ceremony và atomic challenge consume. |
-| Chỉ kiểm tra timestamp để chống replay | Message có thể phát lại nhiều lần trong cửa sổ. | Timestamp + nonce/replay state và atomic check. |
-| Coi JWT exp là replay prevention | Bearer token vẫn dùng lại được trước expiry. | Audience/scope/TTL, sender constraint hoặc request-level replay control. |
-| Không ràng buộc state/nonce/PKCE đúng mục đích | CSRF, code interception hoặc token substitution. | Kiểm tra độc lập từng cơ chế theo OIDC profile. |
-| Không có issuer binding trong multi-IdP client | Authorization server mix-up. | Gắn issuer với transaction và kiểm tra callback. |
-| Kiểm tra token rồi mới lưu trạng thái used ở bước riêng | Race condition cho phép hai request thành công. | Atomic consume/transaction/CAS. |
-| Recovery yếu hơn login | Attacker thêm factor hoặc reset password để chiếm account. | Recovery assurance tương xứng, approval và audit. |
-| Không revoke session sau compromise | Attacker tiếp tục dùng cookie/token đã lấy. | Revoke session/token family và xác minh trạng thái. |
-| Dùng idempotency key thay authentication | Caller không hợp lệ có thể gửi operation nếu thiếu auth. | Xác thực request riêng; idempotency chỉ kiểm soát side effect trùng. |
+| Relying only on user phishing awareness training | Users can still be deceived or misread domains. | Use origin-bound authentication and domain controls. |
+| Treating TOTP as phishing-resistant due to short expiry | Attackers can relay codes before expiry. | Prefer passkeys/security keys and transaction binding. |
+| Using one-tap push approval | MFA fatigue leads to accidental approvals. | Number matching/context, rate limits, and deny/report. |
+| Verifying only WebAuthn signature | Assertions may have wrong challenge, origin, or RP ID. | Validate complete ceremony and atomic challenge consumption. |
+| Checking timestamp alone for replay | Messages can replay repeatedly inside window. | Timestamp + nonce/replay state and atomic checks. |
+| Treating JWT `exp` as replay prevention | Bearer tokens remain reusable before expiry. | Narrow audience/scope/TTL, sender constraints, or request-level replay controls. |
+| Not binding `state`/`nonce`/PKCE to their proper purposes | CSRF, code interception, or token substitution. | Verify each mechanism independently per OIDC profile. |
+| Missing issuer binding in multi-IdP clients | Authorization server mix-up. | Bind issuer to transaction and verify callbacks. |
+| Checking token then saving used state separately | Race condition allows two requests to succeed. | Atomic consume/transaction/CAS. |
+| Recovery weaker than login | Attackers add factors or reset passwords to take over accounts. | Commensurate recovery assurance, approval, and audit. |
+| Not revoking sessions after compromise | Attackers keep using stolen cookies/tokens. | Revoke sessions/token families and verify state. |
+| Using idempotency keys as authentication | Unauthenticated callers can submit operations. | Authenticate requests separately; idempotency only controls duplicate side effects. |
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-1. Vẽ login flow hiện tại của một ứng dụng và đánh dấu nơi password, OTP, code, token hoặc cookie đi qua.
-2. Chọn ba trust boundary có rủi ro cao nhất và ghi peer authentication, integrity, freshness, audience và logging control cho mỗi boundary.
-3. Mô tả cách reverse proxy phishing lấy password/TOTP và giải thích tại sao WebAuthn origin binding thay đổi kết quả.
-4. Thiết kế state, nonce và PKCE transaction cho OIDC; nêu nơi tạo, lưu, kiểm tra và tiêu thụ từng giá trị.
-5. Đề xuất cách lưu và tiêu thụ WebAuthn challenge để hai request song song không cùng thành công.
-6. Thiết kế request signing có method, path, body hash, timestamp, nonce và audience; mô tả replay cache.
-7. Viết negative test cho recovery token, refresh token rotation và API nonce reuse.
-8. Lập runbook khi một nhân viên báo đã nhập password/OTP vào domain giả.
+1. Draw an application's current login flow and mark where passwords, OTPs, codes, tokens, or cookies travel.
+2. Pick the three highest-risk trust boundaries and document peer authentication, integrity, freshness, audience, and logging controls for each.
+3. Describe how a phishing reverse proxy steals passwords/TOTP and explain why WebAuthn origin binding changes the outcome.
+4. Design `state`, `nonce`, and PKCE transactions for OIDC; specify where each value is created, stored, checked, and consumed.
+5. Propose how to store and consume WebAuthn challenges so two parallel requests cannot both succeed.
+6. Design request signing covering method, path, body hash, timestamp, nonce, and audience; describe the replay cache.
+7. Write negative tests for recovery tokens, refresh token rotation, and API nonce reuse.
+8. Create a runbook for when an employee reports entering their password/OTP on a spoofed domain.
 
-## 22. Checklist tổng kết
+## 22. Summary Checklist
 
-Trước khi phê duyệt một luồng authentication:
+Before approving an authentication flow:
 
-- [ ] Đã mô hình hóa attacker, asset, actor và trust boundary.
-- [ ] Đã phân biệt phishing, relay, replay, CSRF và session theft.
-- [ ] Nhóm rủi ro cao dùng phương thức phishing-resistant theo policy.
-- [ ] WebAuthn kiểm tra challenge, origin, RP ID, signature và user verification.
-- [ ] Challenge được gắn với principal, purpose, transaction và expiry.
-- [ ] Challenge/OTP/code/assertion được tiêu thụ một lần theo thao tác atomic.
-- [ ] OAuth/OIDC kiểm tra state, nonce, PKCE, redirect URI và issuer binding.
-- [ ] Token kiểm tra signature, issuer, audience, type, expiry và scope.
-- [ ] SAML assertion có audience/recipient/time validation và replay protection.
-- [ ] Session ID được xoay, cookie được bảo vệ và CSRF được xử lý.
-- [ ] API signing ràng buộc method/path/body/timestamp/nonce/audience.
-- [ ] Idempotency và replay protection được phân biệt và áp dụng đúng.
-- [ ] Recovery không tạo đường bypass MFA hoặc factor enrollment yếu.
-- [ ] Timeout, retry và callback trễ không hoàn tất transaction đã hết hạn.
-- [ ] Monitoring phát hiện challenge reuse, callback mismatch, token reuse và factor change.
-- [ ] Incident response có thể revoke session/token, credential và recovery mapping.
-- [ ] Negative/race tests được chạy trong môi trường được phép.
+- [ ] Modeled attackers, assets, actors, and trust boundaries.
+- [ ] Distinguished phishing, relay, replay, CSRF, and session theft.
+- [ ] High-risk groups use phishing-resistant methods per policy.
+- [ ] WebAuthn verifies challenge, origin, RP ID, signature, and user verification.
+- [ ] Challenges bind to principal, purpose, transaction, and expiry.
+- [ ] Challenges/OTPs/codes/assertions are consumed once atomically.
+- [ ] OAuth/OIDC checks `state`, `nonce`, PKCE, redirect URI, and issuer binding.
+- [ ] Tokens check signature, issuer, audience, type, expiry, and scope.
+- [ ] SAML assertions have audience/recipient/time validation and replay protection.
+- [ ] Session IDs rotate, cookies are protected, and CSRF is mitigated.
+- [ ] API signing binds method/path/body/timestamp/nonce/audience.
+- [ ] Idempotency and replay protection are separated and properly applied.
+- [ ] Recovery creates no MFA bypass or weak factor enrollment paths.
+- [ ] Timeouts, retries, and late callbacks never complete expired transactions.
+- [ ] Monitoring detects challenge reuse, callback mismatch, token reuse, and factor changes.
+- [ ] Incident response can revoke sessions/tokens, credentials, and recovery mappings.
+- [ ] Negative/race tests run in authorized environments.
 
-**Kết luận:** Chống phishing đòi hỏi bằng chứng xác thực được ràng buộc với đúng origin hoặc relying party; passkey/WebAuthn cung cấp cơ chế này tốt hơn password và OTP có thể bị relay. Chống replay đòi hỏi mỗi challenge/message được ràng buộc với đúng principal, transaction, purpose, audience và thời hạn, đồng thời được tiêu thụ nguyên tử khi chỉ được dùng một lần. Session, token, recovery và API request đều phải được bảo vệ sau bước login. Hãy kiểm thử happy path, negative path và race condition để xác nhận attacker không thể chuyển tiếp hoặc tái sử dụng bằng chứng hợp lệ ngoài ngữ cảnh ban đầu.
+**Conclusion:** Phishing resistance requires authentication proof bound to the exact origin or relying party; passkeys/WebAuthn deliver this better than relayable passwords and OTPs. Replay resistance requires every challenge/message to be bound to the right principal, transaction, purpose, audience, and lifetime, and atomically consumed when single-use. Sessions, tokens, recovery, and API requests must all be protected post-login. Test happy paths, negative paths, and race conditions to confirm attackers cannot relay or reuse valid proofs outside their original context.

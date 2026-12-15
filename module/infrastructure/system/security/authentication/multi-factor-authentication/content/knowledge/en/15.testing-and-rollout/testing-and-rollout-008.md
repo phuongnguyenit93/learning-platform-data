@@ -1,35 +1,35 @@
-# Kiểm thử phát lại OTP và xác minh đồng thời trên cùng thử thách
+# Testing OTP Replay and Concurrent Verification on the Same Challenge
 
-## 1. Bài toán an toàn phải chứng minh
+## 1. The Security Property to Prove
 
-OTP được gọi là “một lần” không phải vì mã trông ngẫu nhiên hay chỉ hết hạn nhanh, mà vì **một lần xác minh thành công không được cho phép tái sử dụng cùng chứng cứ** trong phạm vi mà giao thức yêu cầu. Hai request đến đồng thời, nhiều instance ứng dụng, retry từ mạng di động hoặc webhook trùng có thể vượt một kiểm tra được lập trình theo kiểu “đọc trạng thái rồi ghi trạng thái” thiếu tính nguyên tử.
+An OTP is called "one-time" not because the code looks random or expires quickly, but because **one successful verification must never allow reusing the same proof** within the scope required by the protocol. Two concurrent requests, multiple application instances, mobile network retries, or duplicate webhooks can bypass a non-atomic "read state then write state" check.
 
-Bài này hướng dẫn kiểm thử chống replay của HOTP/TOTP/OTP được phát hành cho thử thách, race condition, tiêu thụ nguyên tử, ràng buộc phiên, idempotence và ảnh hưởng của đồng hồ. Chỉ thử trong lab với tài khoản và secret giả, không thử dò mã của người thật hay tấn công dịch vụ đang vận hành.
+This lesson guides testing replay resistance for HOTP/TOTP/challenge-issued OTPs, race conditions, atomic consumption, session binding, idempotency, and clock effects. Test only in a lab with synthetic accounts and secrets; never guess codes on real users or attack live services.
 
-## 2. Phân biệt hai loại tính duy nhất
+## 2. Distinguishing Two Kinds of Uniqueness
 
-**Tính duy nhất của thử thách:** OTP gửi theo email/SMS hoặc mã do máy chủ phát hành được gắn với challenge ID, tài khoản, phiên, hành động và TTL; khi đã xác minh thành công, challenge chuyển sang consumed. **Tính duy nhất của giá trị TOTP:** cùng mã TOTP có thể được sinh trong một bước thời gian cho một secret; nhiều request gửi cùng mã trong cửa sổ hợp lệ không được tự động tạo nhiều lần xác thực thành công nếu hệ thống yêu cầu chống replay theo time-step.
+**Challenge uniqueness:** OTPs sent via email/SMS or server-issued codes bind to a challenge ID, account, session, action, and TTL; once verified successfully, the challenge transitions to consumed. **TOTP value uniqueness:** the same TOTP code can be generated within one time step for a given secret; multiple requests submitting the same code inside a valid window must not automatically yield multiple successful authentications if the system requires per-time-step replay protection.
 
-Với HOTP, bộ đếm được đồng bộ và tăng an toàn sau khi xác minh. Với TOTP, cần lưu dấu time-step hoặc replay state và chính sách chấp nhận lệch đồng hồ. Hai bài toán có triển khai khác nhau; không được coi TTL là cơ chế duy nhất để ngăn replay.
+For HOTP, the counter is synchronized and securely incremented upon verification. For TOTP, record the accepted time-step or replay state alongside clock-skew acceptance policy. The two problems have distinct implementations; never treat TTL as the sole mechanism preventing replay.
 
-Một response HTTP 200 lần thứ hai do **trả lại cùng kết quả idempotent đã được tạo hợp lệ** có thể chấp nhận tùy thiết kế, nhưng không được tạo thêm token, nâng quyền hay tiêu thụ thử thách lần thứ hai. Phân biệt “duplicate transport response” với “second authentication success”.
+A second HTTP 200 response caused by **returning the same idempotent result already validly produced** may be acceptable depending on design, yet must never mint extra tokens, elevate privileges, or consume the challenge a second time. Distinguish "duplicate transport response" from "second authentication success."
 
-## 3. Threat model và bất biến
+## 3. Threat Model and Invariants
 
-Kịch bản cần thử:
-- Kẻ tấn công biết OTP qua phishing gửi lại trong TTL.
-- Thiết bị người dùng nhấn xác minh hai lần do mạng chậm.
-- Hai API worker xác minh cùng challenge trên hai nút khác nhau.
-- Retry tự động sau khi đã commit trạng thái consumed nhưng response thất lạc.
-- Thời gian hệ thống lệch và cửa sổ TOTP chồng nhau.
-- Phiên A gửi mã hợp lệ cho phiên B hoặc tài khoản B.
-- Lỗi DB/Redis giữa bước verify và bước cấp session.
+Scenarios to test:
+- Attacker learns an OTP via phishing and resubmits it within the TTL.
+- User device taps verify twice due to a slow network.
+- Two API workers verify the same challenge on two different nodes.
+- Automatic retry after committing consumed state when the response was lost.
+- System clocks drift and TOTP windows overlap.
+- Session A submits a valid code for session B or account B.
+- DB/Redis fails between the verify step and session issuance.
 
-Bất biến quan trọng: **một chứng cứ chỉ tiêu thụ đúng một lần**, không cấp hai phiên độc lập chỉ từ một challenge khi policy cấm, số lần thử bị giới hạn, và việc kiểm tra phải gắn identity + purpose + session + TTL. Tính nguyên tử phải đặt ở nguồn trạng thái chung, không chỉ trong khóa tiến trình cục bộ.
+Key invariant: **a single proof is consumed exactly once**, never issues two independent sessions from one challenge when policy forbids it, limits attempts, and checks identity + purpose + session + TTL. Atomicity must live in a shared authoritative state store, not merely in a local process lock.
 
-## 4. Mẫu sai và mẫu đúng về trạng thái
+## 4. Broken Pattern vs. Correct State Pattern
 
-Mẫu sai:
+Broken pattern:
 
 ~~~text
 record = db.find(challengeId)
@@ -38,9 +38,9 @@ if record.status == PENDING and verifyOtp(input):
     issueSession()
 ~~~
 
-Hai request có thể cùng đọc PENDING trước khi một request ghi CONSUMED. Lock trong một server không giải quyết được khi có nhiều replica.
+Two requests can both read PENDING before either writes CONSUMED. An in-process lock on one server fails when multiple replicas exist.
 
-Một cách thiết kế chặt hơn là cập nhật có điều kiện, trong cùng transaction logic của việc chấp nhận challenge:
+A tighter design uses a conditional update within the same logical transaction accepting the challenge:
 
 ~~~sql
 UPDATE mfa_challenge
@@ -51,18 +51,18 @@ WHERE id = :challenge_id
   AND purpose = :purpose
   AND status = 'PENDING'
   AND expires_at > :now;
--- Chỉ request cập nhật đúng một hàng mới được chuyển sang bước cấp quyền.
+-- Only the request updating exactly one row proceeds to grant privileges.
 ~~~
 
-Đoạn SQL chỉ minh họa nguyên tắc compare-and-swap. Trong hệ thống thật cần xem transaction isolation, ràng buộc token/session, trạng thái lỗi một phần, cách retry idempotent và nơi lưu kết quả. Nếu DB commit thành công nhưng cấp token lỗi, phải có state machine rõ và khả năng phục hồi; không “reset consumed” theo cách tái sử dụng mã.
+This SQL illustrates only the compare-and-set principle. Real systems must account for transaction isolation, token/session bindings, partial failure states, idempotent retries, and where results are stored. If the DB commits yet token issuance fails, maintain an explicit state machine and safe recovery; never "reset consumed" in a way that allows reusing the code.
 
-Với TOTP, bảng replay theo user/authenticator và time-step được chấp nhận phải cập nhật nguyên tử. Nếu cho phép bước thời gian trước/sau, cần định nghĩa chính xác bước nào đã dùng; không đơn thuần lưu “lastOTPString” dễ sai khi trùng mã ngẫu nhiên hoặc thay secret.
+For TOTP, the replay table keyed by user/authenticator and accepted time step must update atomically. When previous/next time steps are allowed, track specifically which steps were used; do not simply save "lastOTPString," which breaks on coincidental code collisions or secret changes.
 
-## 5. Thiết kế test đồng thời
+## 5. Designing Concurrency Tests
 
-Tạo fixture gồm tài khoản giả, challenge mới, mã hợp lệ đã tính trước và hai session khác nhau. Dùng barrier để hàng chục luồng đồng thời gửi request verify cùng lúc, lặp trên nhiều instance và nhiều lần khởi tạo DB sạch. Các chỉ tiêu cần kiểm tra không chỉ response code mà còn số bản ghi consumed, số token/session mới, audit event và thời điểm commit.
+Build fixtures with a synthetic account, fresh challenge, pre-computed valid code, and two distinct sessions. Use a barrier so dozens of concurrent threads fire verify requests simultaneously, repeating across multiple instances and clean DB initializations. Assert not only response codes, but also consumed record counts, newly issued tokens/sessions, audit events, and commit timestamps.
 
-Ví dụ pseudocode harness:
+Example harness pseudocode:
 
 ~~~text
 challenge = createChallenge(userA, sessionA, action="login")
@@ -80,58 +80,58 @@ assert countDistinctAuthEvents(challenge.id, "new_success") == 1
 assert retryWithSameProof(challenge).doesNotGrantNewSession()
 ~~~
 
-Điều kiện một lần grant phù hợp cho hệ thống có policy tiêu thụ challenge một lần. Nếu API thiết kế idempotency key trả lại kết quả cũ, phải kiểm tra kết quả trùng không phát sinh quyền mới. Chạy thêm trường hợp hai request khác idempotency key.
+The single-grant condition applies to systems with single-use challenge consumption policies. If the API uses an idempotency key returning the prior result, verify duplicate responses grant no additional privileges. Also test two requests with different idempotency keys.
 
-## 6. Ma trận kiểm thử cần có
+## 6. Required Test Matrix
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected result |
 | --- | --- | --- |
-| R01 | Cùng OTP, gửi tuần tự hai lần | Chỉ lượt đầu tiêu thụ thành công |
-| R02 | Cùng challenge, 20 request song song | Một lần chuyển trạng thái PENDING → CONSUMED |
-| R03 | Hai replica, cùng shared DB | Không có hai grant dù khác instance |
-| R04 | Replay sau TTL | Từ chối kể cả chưa consumed |
-| R05 | OTP đúng nhưng sai user | Từ chối, không làm lộ user tồn tại |
-| R06 | OTP đúng nhưng sai session/action | Từ chối, challenge không bị gắn nhầm |
-| R07 | User nhập sai nhiều lần | Rate limit và lock policy hoạt động nhất quán |
-| R08 | DB lỗi sau verify trước grant | Fail closed, có state/evidence khôi phục an toàn |
-| R09 | TOTP thời gian lệch trong cửa sổ | Chính sách skew rõ ràng, time-step đã dùng không chấp nhận lại |
-| R10 | HOTP counter cũ sau sync | Không chấp nhận lại counter đã dùng |
-| R11 | Callback trả trùng vì retry | Không tạo nhiều MFA-success events có quyền độc lập |
-| R12 | Hai challenge khác nhau cùng user | Không tiêu thụ sai đối tượng, policy session riêng được thực thi |
+| R01 | Same OTP, submitted twice sequentially | Only the first attempt consumes successfully |
+| R02 | Same challenge, 20 parallel requests | Single transition PENDING -> CONSUMED |
+| R03 | Two replicas, shared DB | No double grants across instances |
+| R04 | Replay after TTL | Rejected even if unconsumed |
+| R05 | Valid OTP for wrong user | Rejected without revealing user existence |
+| R06 | Valid OTP for wrong session/action | Rejected; challenge not misbound |
+| R07 | User enters wrong code repeatedly | Rate limit and lockout policies apply consistently |
+| R08 | DB error after verify before grant | Fail closed, safe recovery state/evidence |
+| R09 | TOTP clock skew within window | Clear skew policy; used time step not re-accepted |
+| R10 | Old HOTP counter after sync | Re-submission of used counter rejected |
+| R11 | Duplicate callback from retry | Does not emit multiple independent MFA-success privileges |
+| R12 | Two distinct challenges for same user | No cross-consumption; per-session policy enforced |
 
-Không dùng “requests đều 200” làm tiêu chí PASS. Ghi rõ số phiên được cấp và trạng thái bảo đảm sau test.
+Do not use "all requests returned 200" as a PASS criterion. Record exact issued session counts and post-test assurance state.
 
-## 7. Kiểm thử TOTP và HOTP có chiều sâu
+## 7. Deep Testing for TOTP and HOTP
 
-**TOTP:** kiểm tra epoch, bước thời gian và dung sai skew; giả lập hai nút lệch đồng hồ, đổi giờ hệ điều hành, restart, thời điểm sát ranh giới bước. Phải kiểm tra vừa tính hợp lệ của mã vừa tính duy nhất sau thành công. Một thời điểm không có nghĩa mọi OTP cùng số ký tự đều là cùng chứng cứ; so sánh cần bám authenticator identity và time-step.
+**TOTP:** verify epoch, time step, and skew tolerance; simulate two nodes with clock offsets, OS clock shifts, restarts, and submissions straddling step boundaries. Check both code validity and post-success uniqueness. A timestamp alone does not mean every OTP with the same digits is the same proof; checks must bind to authenticator identity and time step.
 
-**HOTP:** xác minh counter hiện tại, look-ahead window có giới hạn, thủ tục đồng bộ lại và xử lý hai request cùng counter. Tính duy nhất phụ thuộc cập nhật counter nguyên tử. Kiểm thử cả secret vừa rotate và secret đã thu hồi; secret cũ không được tiếp tục xác thực chỉ vì cache replica chưa cập nhật.
+**HOTP:** verify current counter, bounded look-ahead window, resynchronization procedure, and concurrent requests with the same counter. Uniqueness depends on atomic counter updates. Test both newly rotated secrets and revoked secrets; old secrets must never continue authenticating merely because a replica cache is stale.
 
-**OTP phát hành riêng:** nếu nhà cung cấp chuyển kênh từ SMS sang email nhưng cùng challenge, chính sách phải xác định mã cũ còn hiệu lực hay không. Không chấp nhận đồng thời mọi mã đã phát hành chỉ vì “có thể người dùng chưa nhận được”.
+**Server-issued OTPs:** if a provider switches delivery from SMS to email on the same challenge, policy must define whether the old code remains valid. Do not accept all previously issued codes simultaneously just because "the user might not have received one."
 
-## 8. Kiểm thử lỗi phân tán và phục hồi
+## 8. Distributed Failure and Recovery Testing
 
-Thực hiện fault injection ở ranh giới: trước commit, sau commit trước response, sau response trước audit async, giữa replica A/B, sau cache invalidation và khi hàng đợi callback gửi trùng. Mục tiêu chứng minh:
-- Nguồn sự thật về consumed được chia sẻ nhất quán.
-- Cache không tạo quyết định cấp quyền trái với DB.
-- Retry chỉ có thể biết kết quả cũ hoặc bắt đầu challenge mới theo policy, không hồi sinh challenge đã dùng.
-- Audit có correlation ID và không ghi raw OTP hay secret.
-- Rate limit phân tán không bị reset khi đổi replica.
+Inject faults at boundaries: before commit, after commit before response, after response before async audit, between replica A/B, after cache invalidation, and on duplicate callback queues. Prove:
+- Authoritative source of truth for consumed state is shared consistently.
+- Caches never make authorization decisions contradicting the DB.
+- Retries can only retrieve the prior outcome or start a new challenge per policy, never resurrect a used challenge.
+- Audits include correlation IDs and log no raw OTPs or secrets.
+- Distributed rate limits do not reset when hitting a different replica.
 
-Nếu sử dụng outbox/event-driven, kiểm tra consumer idempotence theo event/challenge ID. Thành công gửi notification không đồng nghĩa thành công xác thực.
+If using outbox/event-driven flows, test consumer idempotency by event/challenge ID. Successful notification delivery does not equal successful authentication.
 
-## 9. Bằng chứng và chấp nhận
+## 9. Evidence and Acceptance
 
-Kết quả test phải lưu thông số concurrency, số instance, cấu hình TTL/skew, DB isolation, ID fixture giả, kết quả phản hồi, số bản ghi consumed, số token được cấp, audit trace và độ trễ. Không lưu OTP thật của người dùng; mã fixture trong lab cũng chỉ giữ theo vòng đời test.
+Test results must retain concurrency parameters, instance count, TTL/skew configuration, DB isolation level, synthetic fixture IDs, response results, consumed record count, issued token count, audit traces, and latencies. Never store real user OTPs; keep lab fixture codes only for the lifetime of the test.
 
-Gate PASS khi test race được chạy lặp, không có double-grant, replay ở đúng phạm vi bị từ chối, ràng buộc user/session/purpose giữ nguyên và lỗi phân tán được xử lý an toàn. Một lần test 20 luồng không đủ chứng minh tuyệt đối; nên có property-based/fuzz testing và đưa test vào CI trước thay đổi liên quan đến challenge store.
+The PASS gate requires repeatable race tests with zero double-grants, scoped replay rejections, intact user/session/purpose bindings, and safe distributed failure handling. One 20-thread run is not absolute proof; supplement with property-based/fuzz testing and integrate into CI for any changes touching the challenge store.
 
-## 10. Bài tập
+## 10. Exercises
 
-1. Viết state machine cho PENDING → CONSUMED/EXPIRED/REVOKED và xác định chuyển trạng thái nào chỉ được thực hiện một lần.
-2. Giải thích tại sao khóa mutex trong một pod không ngăn double-consume giữa hai pod khác nhau.
-3. Thiết kế test ở hai bên ranh giới 30 giây của TOTP, có skew cho phép, và phát lại time-step đã tiêu thụ.
-4. Xây bảng failure mode khi transaction commit nhưng response HTTP bị mất; mô tả cơ chế retry an toàn.
-5. Kiểm tra xem một lần TOTP thành công có thể vô tình nâng assurance cho hai session khác nhau không.
+1. Write a state machine for PENDING -> CONSUMED/EXPIRED/REVOKED and identify which transitions may execute only once.
+2. Explain why a mutex inside a single pod does not prevent double-consumption across two different pods.
+3. Design tests on both sides of the 30-second TOTP boundary, including permitted skew, and replaying an already-consumed time step.
+4. Build a failure-mode table when a transaction commits yet the HTTP response is lost; describe safe retry mechanics.
+5. Test whether one successful TOTP could inadvertently elevate assurance for two distinct sessions.
 
-**Nguyên tắc nhớ:** “OTP một lần” là cam kết về quản lý trạng thái và ranh giới xác thực ở server, không phải thuộc tính của chuỗi sáu chữ số.
+**Principle to remember:** "One-time OTP" is a server-side commitment about state management and authentication boundaries, not an intrinsic property of a six-digit string.

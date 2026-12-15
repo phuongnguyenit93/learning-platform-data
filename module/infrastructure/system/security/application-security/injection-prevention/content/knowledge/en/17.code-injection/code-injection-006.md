@@ -1,79 +1,79 @@
-# Reflection từ user input: khi dữ liệu được dùng để chọn và gọi mã thực thi
+# Reflection from user input: when data is used to select and invoke executable code
 
-## 1. Reflection là gì và vì sao liên quan code injection?
+## 1. What is reflection and why is it related to code injection?
 
-**Reflection** là khả năng chương trình **khám phá và thao tác metadata của kiểu dữ liệu, class, method, field hoặc object khi đang chạy**. Tùy ngôn ngữ và runtime, ứng dụng có thể tìm một class theo tên, khởi tạo object, tìm method và gọi method mà không viết lời gọi trực tiếp trong source code. Reflection có những ứng dụng hợp lệ: framework dependency injection, serialization, ORM mapping, test runner, plugin registry và định tuyến các handler đã được tin cậy.
+**Reflection** is a program's ability to **inspect and manipulate metadata of data types, classes, methods, fields, or objects at runtime**. Depending on the language and runtime, an application can look up a class by name, instantiate objects, locate methods, and invoke methods without writing direct calls in source code. Reflection has legitimate uses: dependency injection frameworks, serialization, ORM mapping, test runners, plugin registries, and routing trusted handlers.
 
-Vấn đề bảo mật xuất hiện khi một ứng dụng đưa **tên class, method, assembly, module, property hoặc argument do người dùng kiểm soát** vào API reflection mà không xác định rõ tập thao tác được phép. Người dùng vốn chỉ được yêu cầu một tính năng nghiệp vụ lại có khả năng **chọn mã nào được thực thi** trong tiến trình của server.
+A security issue arises when an application feeds **user-controlled class, method, assembly, module, property, or argument names** into reflection APIs without explicitly constraining the permitted set of operations. Users who are only meant to request a business feature gain the ability to **choose which code executes** inside the server process.
 
-Ví dụ, API xuất báo cáo chỉ hỗ trợ hai thao tác `preview` và `export`. Nếu backend nhận raw `className` và `methodName` từ HTTP rồi gọi reflection tương ứng, caller có thể thử chọn những method không nằm trong contract, như phương thức xóa cache, ghi file, sửa trạng thái hoặc một thành phần quản trị có sẵn trong ứng dụng. Nếu runtime còn tải class/assembly/module từ một nguồn không tin cậy, việc **nạp mã** có thể tự tạo side effect.
+For example, a report export API supports only two operations: `preview` and `export`. If the backend takes raw `className` and `methodName` from HTTP and invokes reflection accordingly, a caller can attempt to select out-of-contract methods—such as clearing caches, writing files, mutating state, or invoking an administrative component present in the application. If the runtime also loads classes/assemblies/modules from an untrusted source, **loading the code** can create side effects on its own.
 
-**Điểm cần phân biệt:** Reflection không phải lỗ hổng tự thân; gọi một method đã tồn tại thông qua reflection cũng **không tự động là arbitrary code execution**. Rủi ro là **user-controlled dispatch**, *exposed capability*, khả năng nạp code không đáng tin và sự thiếu kiểm tra quyền. Tác động thực tế phụ thuộc vào những class/method có thể được chọn, tham số, quyền của process và cấu hình runtime.
+**Distinction to make:** Reflection is not a vulnerability by itself; calling an existing method via reflection is also **not automatically arbitrary code execution**. The risks are **user-controlled dispatch**, *exposed capability*, the ability to load untrusted code, and missing authorization checks. Actual impact depends on which classes/methods can be selected, arguments, process privileges, and runtime configuration.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện nơi user input chi phối `Class.forName`, `Method.invoke`, `Type.GetType`, `MethodInfo.Invoke`, `getattr` hoặc cơ chế tương đương.
-2. Phân biệt **gọi một hành động có sẵn trái quyền** với **nạp/chạy mã tùy ý**, cũng như với shell command injection và unsafe deserialization.
-3. Thiết kế **business-action allowlist** và typed dispatch thay vì nhận tên class/method trực tiếp.
-4. Giới hạn reflection cần thiết bằng registry đáng tin, kiểu/interface, chữ ký method và quyền thao tác cụ thể.
-5. Phân tích side effect lúc khởi tạo module/class, quyền kế thừa, quyền reflection vào thành phần không công khai và tài nguyên có đặc quyền.
-6. Xây dựng negative tests, monitoring và defense in depth theo đúng trust boundary.
+1. Identify where user input drives `Class.forName`, `Method.invoke`, `Type.GetType`, `MethodInfo.Invoke`, `getattr`, or equivalent mechanisms.
+2. Distinguish **invoking an existing action without authorization** from **loading/running arbitrary code**, as well as from shell command injection and unsafe deserialization.
+3. Design a **business-action allowlist** and typed dispatch instead of accepting class/method names directly.
+4. Constrain necessary reflection using trusted registries, types/interfaces, method signatures, and action-specific permissions.
+5. Analyze side effects during module/class initialization, inherited privileges, reflective access to non-public members, and privileged resources.
+6. Build negative tests, monitoring, and defense in depth aligned to the trust boundary.
 
-## 2. Trust boundary: từ chuỗi input đến quyền gọi method
+## 2. Trust boundary: from input string to method invocation privilege
 
-Một giá trị như `"preview"` chỉ là **dữ liệu** khi đến từ request. Nó trở thành một lựa chọn thực thi khi ứng dụng dùng giá trị ấy để tìm một method hoặc class. Cần có một ranh giới kiểm soát giữa **ý định nghiệp vụ** và **năng lực kỹ thuật của runtime**.
+A value like `"preview"` is merely **data** when arriving from a request. It becomes an execution choice when the application uses that value to look up a method or class. A control boundary is needed between **business intent** and **runtime technical capabilities**.
 
 ```mermaid
 flowchart TD
-    U["HTTP, queue, database, file hoặc AI output"] --> P["Parse + validate kiểu và kích thước"]
-    P --> A{"Có ánh xạ business action?"}
-    A -->|"Không: class/method raw"| R["Reflection theo tên không tin cậy"]
-    R --> X["Có thể gọi chức năng ngoài contract"]
-    A -->|"Có: enum + registry cố định"| C["Kiểm tra principal, tài nguyên và action"]
-    C -->|"Từ chối"| D["Không tạo side effect"]
-    C -->|"Cho phép"| H["Typed handler / type đã được duyệt"]
-    H --> L["Quyền tối thiểu + quota + audit"]
+    U["HTTP, queue, database, file, or AI output"] --> P["Parse + validate type and size"]
+    P --> A{"Mapped to a business action?"}
+    A -->|"No: raw class/method"| R["Reflection by untrusted name"]
+    R --> X["Out-of-contract functionality may be invoked"]
+    A -->|"Yes: enum + fixed registry"| C["Check principal, resource, and action"]
+    C -->|"Denied"| D["No side effects produced"]
+    C -->|"Allowed"| H["Typed handler / approved type"]
+    H --> L["Least privilege + quota + audit"]
 ```
 
-Nhiều nguồn dữ liệu có thể đi vào ranh giới này:
+Many data sources can enter this boundary:
 
-- HTTP body `methodName`, query `class` hoặc header `handler`.
-- Event từ message queue ghi `action`, `processor` hoặc `pluginName`.
-- Tên class được lưu trước đó trong database, sau này batch job đọc lại và thực thi.
-- JSON deserialization có trường xác định subtype hoặc thông tin kiểu dữ liệu.
-- Tên module do file cấu hình, extension hoặc manifest của bên thứ ba cung cấp.
-- Đề xuất của LLM như `{"tool":"..." }` được backend tự động chuyển thành lời gọi reflection.
+- HTTP body `methodName`, query `class`, or header `handler`.
+- Message queue events recording `action`, `processor`, or `pluginName`.
+- Class names previously stored in a database, later read and executed by a batch job.
+- JSON deserialization containing a subtype discriminator or type metadata field.
+- Module names supplied by third-party configuration files, extensions, or manifests.
+- LLM proposals like `{"tool":"..." }` automatically translated by the backend into reflection calls.
 
-Ngay cả input **đã được lưu an toàn qua prepared SQL** cũng có thể trở thành nguy hiểm tại bước sử dụng về sau. Đây là một dạng *second-order injection* hoặc *second-order capability misuse*: nguồn ban đầu không tin cậy được dùng để quyết định hành vi trong một ngữ cảnh khác.
+Even input **safely stored via prepared SQL** can become dangerous when used later. This is a form of *second-order injection* or *second-order capability misuse*: an originally untrusted source determines behavior in a different context.
 
-## 3. Phân loại cơ chế và hậu quả
+## 3. Classification of mechanisms and consequences
 
-| Cơ chế | Dữ liệu có thể điều khiển | Rủi ro cần đánh giá |
+| Mechanism | Controllable data | Risks to evaluate |
 | --- | --- | --- |
-| Dynamic method dispatch | Tên method trên một object đã có | Gọi method không thuộc API nghiệp vụ, bỏ qua kiểm tra quyền |
-| Dynamic class construction | Tên class và constructor arguments | Tạo object có side effect hoặc khả năng đặc biệt |
-| Dynamic type/module loading | Classpath, module, assembly hoặc plugin | Nạp mã không đáng tin; mã khởi tạo có thể chạy |
-| Reflective field/property access | Tên field, getter, setter, property | Đọc bí mật, thay đổi thuộc tính nhạy cảm hoặc kích hoạt getter/setter |
-| Reflective private access | Quyền bypass visibility được cấp bởi runtime | Phá ranh giới API nội bộ và tăng phạm vi thao tác |
-| Expression/eval nối tiếp | Method được chọn gọi `eval`, shell hoặc template engine | Ranh giới injection thứ hai, có thể nghiêm trọng hơn |
-| Unsafe polymorphic deserialization | Type discriminator từ input và object construction | Khởi tạo subtype không dự kiến; tùy thư viện có thể có gadget side effects |
+| Dynamic method dispatch | Method name on an existing object | Invoking methods outside the business API, bypassing authorization checks |
+| Dynamic class construction | Class name and constructor arguments | Creating objects with side effects or special capabilities |
+| Dynamic type/module loading | Classpath, module, assembly, or plugin | Loading untrusted code; initialization code may run |
+| Reflective field/property access | Field, getter, setter, property name | Reading secrets, mutating sensitive attributes, or triggering getters/setters |
+| Reflective private access | Visibility-bypass privileges granted by runtime | Breaking internal API boundaries and expanding operation scope |
+| Chained expression/eval | Selected method invokes `eval`, shell, or template engine | Second injection boundary, potentially more severe |
+| Unsafe polymorphic deserialization | Input-driven type discriminator and object construction | Instantiating unintended subtypes; may have gadget side effects depending on library |
 
-Không nên gộp tất cả thành một nhãn “remote code execution” mà không chứng minh cơ chế. Một API gọi nhầm method xóa bản nháp là **lỗi phân quyền/hành động**; nếu caller chỉ định được class tùy ý từ một plugin không tin cậy, rủi ro có thể tăng thành **thực thi code của bên thứ ba**. Cả hai đều cần phòng vệ, nhưng cách sửa và mức độ ưu tiên có thể khác.
+Do not lump everything under a single "remote code execution" label without proving the mechanism. An API accidentally calling a draft-deletion method is an **authorization/action-control flaw**; if callers can specify arbitrary classes from an untrusted plugin, risk can escalate to **third-party code execution**. Both require defense, yet fixes and priority levels may differ.
 
-### Reflection không phải eval
+### Reflection is not eval
 
-- **Reflection:** tra cứu metadata và gọi những class/method mà runtime có thể truy cập; không mặc nhiên biên dịch một chuỗi thành source code mới.
-- **`eval`/dynamic code execution:** diễn giải chuỗi dữ liệu như chương trình hoặc biểu thức trong ngôn ngữ.
-- **Shell command injection:** shell parse một chuỗi lệnh hệ điều hành.
-- **Template injection:** template engine parse cú pháp biểu thức trong template source.
+- **Reflection:** looks up metadata and invokes classes/methods accessible to the runtime; does not inherently compile a string into new source code.
+- **`eval`/dynamic code execution:** interprets data strings as programs or expressions in the language.
+- **Shell command injection:** the shell parses an operating system command string.
+- **Template injection:** a template engine parses expression syntax inside template source.
 
-Mặc dù khác parser, chúng chia sẻ quy tắc: **không chuyển quyền xác định cấu trúc hoặc hành động cho input chưa tin cậy**. Một hệ thống có thể mắc nhiều lỗi đồng thời nếu method được gọi qua reflection lại ghép input vào shell, HQL hoặc template.
+Despite having different parsers, they share one rule: **never hand control of structure or action selection to untrusted input**. A system can suffer from multiple flaws simultaneously if a reflectively invoked method then concatenates input into shell, HQL, or template strings.
 
-## 4. Ví dụ Java không an toàn: Class.forName và Method.invoke
+## 4. Unsafe Java example: Class.forName and Method.invoke
 
-Giả sử backend nhận payload như sau:
+Suppose the backend receives a payload like:
 
 ```json
 {
@@ -83,10 +83,10 @@ Giả sử backend nhận payload như sau:
 }
 ```
 
-Một handler có thiết kế không an toàn:
+An insecure handler design:
 
 ```java
-// MINH HỌA ANTI-PATTERN: không dùng cho endpoint thật.
+// ANTI-PATTERN ILLUSTRATION: do not use for real endpoints.
 public Object dispatchUnsafe(
     String untrustedClassName,
     String untrustedMethodName,
@@ -99,21 +99,21 @@ public Object dispatchUnsafe(
 }
 ```
 
-Lỗi chính không nằm ở dấu ngoặc hay cách reflection hoạt động, mà ở chỗ **hai chuỗi điều khiển cấu trúc thực thi** lấy trực tiếp từ request. Input có thể chọn bất kỳ class/method nào thỏa điều kiện runtime và chữ ký được yêu cầu; nếu một thành phần có sẵn trong classpath có method mang tác dụng nhạy cảm, caller có thể thử tiếp cận nó.
+The main bug lies not in parentheses or how reflection works, but in the fact that **two strings controlling execution structure** come straight from the request. Input can select any class/method satisfying runtime conditions and the required signature; if a component on the classpath has a sensitive method, the caller can attempt to reach it.
 
-Những giới hạn thực tế của ví dụ:
+Practical nuances of the example:
 
-- Method phải được tìm thấy theo điều kiện của `getMethod` (thông thường là method `public`, có chữ ký tương ứng), và constructor phải có thể được gọi. Không phải tên class/method tùy ý đều chạy được.
-- `Class.forName(String)` trong Java thường **khởi tạo class**, có thể kích hoạt static initializer trước cả lời gọi `method.invoke`. Việc tải một class không tương đương với “chưa thực thi gì”.
-- Constructor có thể tạo side effect hoặc nhận dependency; không nên cho user chọn type có constructor thực thi tác vụ.
-- `InvocationTargetException`, lỗi access hoặc runtime error khác cần được xử lý, nhưng **bắt exception không sửa lỗi chọn capability không đúng**.
-- Không thể tuyên bố một payload cụ thể sẽ dẫn tới RCE mà không phân tích classpath, quyền runtime, cơ chế class loading và những phương thức thực sự hiện diện.
+- The method must satisfy `getMethod` rules (typically a `public` method with matching signature), and the constructor must be invocable. Not every arbitrary class/method name will run.
+- `Class.forName(String)` in Java normally **initializes the class**, potentially triggering static initializers even before `method.invoke`. Loading a class does not mean "nothing has executed yet."
+- Constructors can cause side effects or accept dependencies; users must not pick types whose constructors execute tasks.
+- `InvocationTargetException`, access errors, or other runtime exceptions must be handled, yet **catching exceptions does not fix choosing the wrong capability**.
+- You cannot claim a specific payload leads to RCE without analyzing the classpath, runtime privileges, class loading mechanics, and actual methods present.
 
-**Không sửa bằng cách chỉ kiểm tra một vài tên class/method nguy hiểm.** Blacklist `delete`, `execute` hay `Runtime` có thể bỏ sót alias, lớp khác và nhiều đường thực thi hợp lệ nhưng có tác dụng mạnh. Cần thiết kế một **allowlist từ nhu cầu nghiệp vụ**.
+**Do not fix this by checking only a few dangerous class/method names.** Blacklisting `delete`, `execute`, or `Runtime` misses aliases, other classes, and legitimate execution paths that carry strong effects. Design an **allowlist grounded in business requirements**.
 
-## 5. Phương án ưu tiên: business-action enum và typed dispatch
+## 5. Priority approach: business-action enum and typed dispatch
 
-Một API xuất báo cáo thường chỉ cần client chọn **loại thao tác hợp lệ**, chứ không cần biết class hoặc method cụ thể. Hãy xây một kiểu dữ liệu nghiệp vụ và ánh xạ tới handler do code sở hữu.
+A report-export API usually only needs the client to choose a **valid operation type**, without knowing specific classes or methods. Build a business data type and map it to code-owned handlers.
 
 ```java
 enum ReportAction { PREVIEW, EXPORT }
@@ -135,15 +135,15 @@ final class ReportController {
     }
 
     String handle(ReportRequest request, Principal principal) {
-        // Giả định DTO đã được parse/validate, principal đã xác thực.
+        // Assumes DTO is parsed/validated and principal is authenticated.
         if (request.action() == null ||
             request.documentId() == null ||
             request.documentId().isBlank()) {
             throw new IllegalArgumentException("INVALID_INPUT");
         }
 
-        // Service phải kiểm tra documentId thuộc tenant, action được phép,
-        // trạng thái tài nguyên và các điều kiện nghiệp vụ liên quan.
+        // Service must verify documentId belongs to tenant, action is allowed,
+        // resource state, and relevant business conditions.
         return switch (request.action()) {
             case PREVIEW -> reports.preview(
                 principal.tenantId(), request.documentId()
@@ -161,21 +161,21 @@ final class ReportController {
 }
 ```
 
-Ở đây `ReportAction` chỉ có `PREVIEW` và `EXPORT`. Một chuỗi request như `"executeAdminTask"` **không thể tự trở thành method name**: tầng deserialization/validation phải từ chối giá trị enum không hợp lệ trước khi gọi `handle`. Service tiếp tục kiểm tra quyền **trên chính tài liệu**, không chỉ xét `mayExport`; quyền trên tenant và tài nguyên cần lấy từ ngữ cảnh xác thực và nguồn dữ liệu có thẩm quyền.
+Here `ReportAction` has only `PREVIEW` and `EXPORT`. A request string like `"executeAdminTask"` **cannot turn into a method name**: the deserialization/validation layer must reject invalid enum values before calling `handle`. The service continues checking permissions **on the document itself**, not just checking `mayExport`; tenant and resource permissions must come from the authenticated context and authoritative data sources.
 
-Lợi ích:
+Benefits:
 
-1. API công khai mô tả **ý định nghiệp vụ** chứ không expose API reflection của runtime.
-2. Class/method được chọn qua source code có thể review, không phải tên do request đưa vào.
-3. Quyền được kiểm tra riêng theo action, document/tenant và trạng thái.
-4. Audit có thể ghi `ReportAction.EXPORT` thay vì raw class/method input.
-5. Nếu cần đổi implementation hoặc dependency injection, không phải thay contract của client.
+1. Public APIs express **business intent** rather than exposing runtime reflection APIs.
+2. Class/method selection occurs via reviewable source code, not request-supplied names.
+3. Permissions are checked specifically per action, document/tenant, and state.
+4. Auditing can record `ReportAction.EXPORT` instead of raw class/method inputs.
+5. Changing implementations or dependency injection does not require changing client contracts.
 
-Một HTTP endpoint nên từ chối field không thuộc schema như `className`, `methodName`, `assemblyPath` hay `constructorArgs`. Tuy nhiên việc từ chối field lạ là **biện pháp giới hạn contract**, không thay thế việc chặn các API reflection khác đang nhận raw input ở tầng sâu.
+An HTTP endpoint should reject off-schema fields like `className`, `methodName`, `assemblyPath`, or `constructorArgs`. However, rejecting extra fields is a **contract-bounding measure**, not a substitute for blocking deeper reflection APIs that accept raw input.
 
-## 6. Khi reflection là yêu cầu kiến trúc: registry đáng tin trước khi nạp kiểu
+## 6. When reflection is an architectural requirement: trusted registry before type loading
 
-Một hệ thống có nhiều formatter hoặc driver nội bộ đôi khi cần khởi tạo một class qua reflection vì interface/plugin framework đã được thiết kế như vậy. Điểm khác biệt an toàn nằm ở chỗ **class được chọn từ registry có thẩm quyền**, không được tải trực tiếp theo tên do request chỉ định.
+A system with multiple internal formatters or drivers sometimes needs to instantiate a class via reflection because an interface/plugin framework is designed that way. The safe distinction lies in **selecting the class from an authoritative registry**, rather than loading directly by a request-specified name.
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -198,7 +198,7 @@ final class PlainTextFormatter implements Formatter {
 }
 
 final class FormatterRegistry {
-    // Chỉ các class được build, review và cho phép trong ứng dụng.
+    // Only classes built, reviewed, and approved in the application.
     private static final Map<String, Class<? extends Formatter>> APPROVED =
         Map.of(
             "csv", CsvFormatter.class,
@@ -216,17 +216,17 @@ final class FormatterRegistry {
 }
 ```
 
-Đây là một ví dụ **reflection có giới hạn**: input `"csv"` hoặc `"text"` chỉ chọn **một trong hai `Class` literal** do code khai báo. Không có `Class.forName(untrustedFormat)`, không nhận raw `methodName` và không chèn class vào classpath theo yêu cầu của user. Các class formatter vẫn cần được tin cậy và review, vì constructor/static initialization có thể có side effect.
+This is an example of **bounded reflection**: input `"csv"` or `"text"` selects only **one of two code-declared `Class` literals**. There is no `Class.forName(untrustedFormat)`, no raw `methodName`, and no user-requested classes injected onto the classpath. The formatter classes still must be trusted and reviewed, as constructors/static initialization can have side effects.
 
-Khai báo `Formatter` là interface giúp giới hạn **ý định sử dụng của component**, nhưng **type check một mình không phải sandbox**. Một class implement `Formatter` vẫn có thể thực thi code bất kỳ trong constructor hoặc `format` trong phạm vi process. Nếu class đến từ nguồn bên ngoài chưa tin cậy, cần xác minh nguồn, chữ ký/version nếu phù hợp, quy trình phê duyệt và tách môi trường thực thi khi cần.
+Declaring `Formatter` as an interface constrains **the component's usage intent**, yet **type checking alone is not a sandbox**. A class implementing `Formatter` can still run arbitrary code inside its constructor or `format` within the process scope. If the class originates from an untrusted external source, verify provenance, signatures/versions if applicable, approval workflows, and separate execution environments when needed.
 
-Trong đa số trường hợp đơn giản, registry dạng `Map<String, Supplier<Formatter>>` hoặc dependency injection với handler được đăng ký sẵn thậm chí **không cần reflection** và thường dễ kiểm thử hơn. Chỉ giữ reflection khi nó giải quyết một nhu cầu kỹ thuật rõ ràng.
+In most simple cases, a registry like `Map<String, Supplier<Formatter>>` or dependency injection with pre-registered handlers **does not even need reflection** and is usually easier to test. Retain reflection only when it solves a clear technical requirement.
 
-## 7. Python: getattr, setattr và importlib cũng tạo ranh giới thực thi
+## 7. Python: getattr, setattr, and importlib also create execution boundaries
 
-Python hỗ trợ lựa chọn thuộc tính qua tên chuỗi bằng `getattr`, thay đổi thuộc tính bằng `setattr` và nạp module bằng `importlib`. Đây là khả năng hữu ích trong framework và plugin systems, nhưng dễ biến HTTP action thành **quyền truy cập method của một object**.
+Python supports selecting attributes by string name via `getattr`, mutating attributes via `setattr`, and loading modules via `importlib`. These are useful capabilities in frameworks and plugin systems, yet easily turn HTTP actions into **access to an object's methods**.
 
-### Ví dụ không an toàn: user chọn method qua getattr
+### Unsafe example: user selects method via getattr
 
 ```python
 class DraftService:
@@ -234,20 +234,20 @@ class DraftService:
         return "PREVIEW"
 
     def delete(self, draft_id: str) -> str:
-        # Trong chương trình thật, phương thức này có side effect.
+        # In a real program, this method has side effects.
         return "DELETED"
 
 def dispatch_unsafe(service: DraftService, body: dict) -> str:
-    # Không được dùng raw name để quyết định method được phép gọi.
+    # Never use a raw name to decide which method is allowed to run.
     method = getattr(service, body["action"])
     return method(body["draftId"])
 ```
 
-Nếu API chỉ được phép xem trước bản nháp, nhưng input `action` là `delete`, lời gọi có thể chạy method xóa dữ liệu. Điều này là **user-controlled method dispatch** và thường là lỗi **authorization/capability exposure**; không cần tạo source code Python mới. Cũng không phải mọi tên attribute đều gọi được: `getattr` có thể trả một giá trị không callable hoặc ném `AttributeError`; sự thiếu ổn định đó không phải cơ chế phòng vệ.
+If the API is only allowed to preview drafts, yet `action` input is `delete`, the call can execute the data-deletion method. This is **user-controlled method dispatch** and typically an **authorization/capability exposure** flaw; no new Python source code is needed. Nor is every attribute name callable: `getattr` may return a non-callable value or raise `AttributeError`; that fragility is not a defense mechanism.
 
-Hơn nữa, lookup attribute có thể kích hoạt `property`, descriptor hoặc `__getattr__`/`__getattribute__` tùy class, nghĩa là **ngay cả bước tra cứu** cũng có thể có side effect. Không nên đưa một tên attribute chưa tin cậy vào object chứa nhiều quyền nhạy cảm rồi chỉ kiểm tra kết quả sau đó.
+Moreover, attribute lookup can trigger `property`, descriptors, or `__getattr__`/`__getattribute__` depending on the class, meaning **even the lookup step itself** can have side effects. Never pass an untrusted attribute name onto an object holding sensitive privileges and inspect the outcome only afterward.
 
-### Thay bằng mapping hành động rõ ràng
+### Replace with explicit action mapping
 
 ```python
 from collections.abc import Callable
@@ -270,7 +270,7 @@ def dispatch(
     if len(draft_id) == 0 or len(draft_id) > 100:
         raise ValueError("INVALID_DRAFT_ID")
 
-    # Các callable do developer chọn; không getattr bằng action từ client.
+    # Developer-chosen callables; no getattr using client action.
     handlers: dict[str, Callable[[str], str]] = {
         "preview": service.preview,
         "delete": service.delete,
@@ -281,13 +281,13 @@ def dispatch(
     if action == "delete" and not may_delete:
         raise PermissionError("FORBIDDEN")
 
-    # Một service thật còn phải xác minh draft_id thuộc principal/tenant.
+    # A real service must also verify draft_id belongs to principal/tenant.
     return selected(draft_id)
 ```
 
-Map trên chỉ cho hai action, và kiểm tra `may_delete` trước khi gọi; **quyền trên đúng draft** vẫn phải được kiểm tra ở service/backend đáng tin. Nếu nghiệp vụ công khai chỉ cho `preview`, đừng đăng ký `delete` ở handler map của endpoint đó. Tập action càng hẹp thì càng dễ chứng minh không có đường gọi trái mục đích.
+The map permits only two actions and checks `may_delete` before calling; **permissions on the specific draft** must still be verified in the trusted service/backend. If the public feature only allows `preview`, do not register `delete` in that endpoint's handler map. The narrower the action set, the easier it is to prove no unauthorized call paths exist.
 
-### importlib: nạp module không chỉ là tìm metadata
+### importlib: loading modules is more than looking up metadata
 
 ```python
 import importlib
@@ -296,16 +296,16 @@ def load_plugin_unsafe(name_from_request: str):
     return importlib.import_module(name_from_request)
 ```
 
-`import_module` không mặc nhiên cho phép chạy **mã tùy ý do user gửi**: module phải được tìm thấy theo import configuration, hoặc ứng dụng đã cho phép đưa mã không tin cậy vào đường dẫn tìm kiếm. Tuy nhiên, Python thực thi **module top-level code** khi import lần đầu, vì vậy dùng tên module từ input để chọn import là ranh giới nguy hiểm; càng nguy hiểm nếu client kiểm soát plugin location, `sys.path` hoặc thư mục mà process dùng để import.
+`import_module` does not automatically allow running **arbitrary user-submitted code**: the module must be found via import configuration, or the application must have allowed untrusted code onto search paths. However, Python executes **module top-level code** on first import, so using an input module name to select imports is a dangerous boundary—even more so if clients control plugin locations, `sys.path`, or directories the process imports from.
 
-Tốt hơn, khởi tạo các plugin được phê duyệt từ lúc cấu hình/deploy và chỉ cho client chọn **business key** đã được map sẵn. Nếu sản phẩm cần chạy plugin của bên thứ ba, việc xác minh nguồn, isolation, giới hạn credential và sandbox phải được thiết kế riêng.
+Preferably, initialize approved plugins at config/deploy time and let clients select only a pre-mapped **business key**. If the product must run third-party plugins, provenance verification, isolation, credential limits, and sandboxing must be explicitly designed.
 
-## 8. .NET/C#: Type.GetType, Activator và MethodInfo.Invoke
+## 8. .NET/C#: Type.GetType, Activator, and MethodInfo.Invoke
 
-Trong .NET, reflection có thể dùng `Type.GetType` để tìm type, `Activator.CreateInstance` để tạo object và `MethodInfo.Invoke` để gọi method. Đây là cơ chế runtime hợp lệ, nhưng nguy hiểm khi type/method name đến từ request.
+In .NET, reflection can use `Type.GetType` to locate a type, `Activator.CreateInstance` to create objects, and `MethodInfo.Invoke` to invoke methods. These are valid runtime mechanisms, yet dangerous when type/method names come from requests.
 
 ```csharp
-// MINH HỌA KHÔNG AN TOÀN: không dùng raw names từ HTTP.
+// UNSAFE ILLUSTRATION: do not use raw names from HTTP.
 object? DispatchUnsafe(
     string untrustedTypeName,
     string untrustedMethodName,
@@ -322,9 +322,9 @@ object? DispatchUnsafe(
 }
 ```
 
-Không phải tên type từ bên ngoài đều resolve được, và `Invoke` chịu các quy tắc access, chữ ký, target và exception của .NET. Nhưng nếu backend expose một tập type/method có side effect, user có thể chọn **capability không được thiết kế cho endpoint**. Nếu ứng dụng dùng thêm `Assembly.LoadFrom` hoặc cơ chế plugin loading dựa trên path do user cấp, rủi ro còn bao gồm nạp mã chưa được duyệt.
+Not every external type name resolves, and `Invoke` is subject to .NET access, signature, target, and exception rules. However, if the backend exposes a set of side-effecting types/methods, users can select **capabilities not intended for the endpoint**. If the application also uses `Assembly.LoadFrom` or path-based plugin loading driven by user input, risks further include loading unapproved code.
 
-Phương án ưu tiên trong ứng dụng ASP.NET là **typed service/DI** với tập action do code định nghĩa:
+The preferred approach in ASP.NET applications is **typed services/DI** with a code-defined action set:
 
 ```csharp
 public enum ReportAction { Preview, Export }
@@ -345,7 +345,7 @@ public static async Task<string> DispatchAsync(
     if (string.IsNullOrWhiteSpace(documentId))
         throw new ArgumentException("INVALID_DOCUMENT_ID");
 
-    // Service kiểm tra thêm quyền trên documentId/tenant.
+    // Service additionally checks permissions on documentId/tenant.
     return action switch
     {
         ReportAction.Preview =>
@@ -357,16 +357,16 @@ public static async Task<string> DispatchAsync(
 }
 ```
 
-Enum ngoài miền giá trị hợp lệ có thể tồn tại khi ép kiểu số trong một số đường parse. Controller vẫn phải validate **giá trị enum có được hỗ trợ và được phép** thay vì cho mọi giá trị số lọt vào method. Ví dụ đã có nhánh fallback từ chối; service cần phân quyền trên tài nguyên và tenant.
+Enum values outside valid ranges can exist when casting integers in certain parsing paths. Controllers must still validate **whether enum values are supported and permitted** rather than letting arbitrary numeric values reach the method. The example includes a fallback rejection branch; the service must authorize on the resource and tenant.
 
-**Ghi nhớ:** Dependency injection của framework có thể dùng reflection bên trong, nhưng đó là reflection để tạo **type đã được đăng ký bởi ứng dụng**, khác với endpoint nhận raw `typeName` hay `methodName` từ caller.
+**Remember:** Framework dependency injection may use reflection internally, yet that is reflection to instantiate **application-registered types**, unlike an endpoint accepting raw `typeName` or `methodName` from callers.
 
-## 9. JavaScript/TypeScript: truy cập property động cũng là lựa chọn capability
+## 9. JavaScript/TypeScript: dynamic property access is also capability selection
 
-JavaScript không có cùng API reflection Java, nhưng `obj[userKey]`, `Reflect.get`, `Reflect.apply`, dynamic import và những object có getter cũng có thể tạo đường **user-controlled dispatch**.
+JavaScript lacks Java's reflection APIs, yet `obj[userKey]`, `Reflect.get`, `Reflect.apply`, dynamic imports, and objects with getters can still create **user-controlled dispatch** paths.
 
 ```js
-// KHÔNG AN TOÀN nếu object chứa cả method nghiệp vụ và nội bộ.
+// UNSAFE if object contains both business and internal methods.
 const service = {
   preview: async id => "PREVIEW",
   delete: async id => "DELETED"
@@ -377,9 +377,9 @@ async function dispatchUnsafe(action, id) {
 }
 ```
 
-Nếu `action` là `delete`, endpoint gọi một method mà user không nên được phép gọi. Nếu dùng object thông thường, còn phải lưu ý property kế thừa qua prototype, accessor/getter và các key như `constructor`, `toString` hoặc `__proto__`. Đây không đồng nghĩa mọi truy cập property động đều thực thi code hoặc gây prototype pollution, nhưng làm cho registry **dựa trực tiếp vào object tùy ý** khó kiểm toán hơn.
+If `action` is `delete`, the endpoint calls a method the user should not be allowed to invoke. With plain objects, you must also consider prototype-inherited properties, accessors/getters, and keys such as `constructor`, `toString`, or `__proto__`. This does not mean every dynamic property access executes code or causes prototype pollution, yet it makes registries **backed directly by arbitrary objects** harder to audit.
 
-Sử dụng `Map` hoặc một object registry không có prototype, chứa **chính xác các handler được cấp phép**, cùng schema và authorization:
+Use a `Map` or prototype-free object registry containing **precisely the authorized handlers**, alongside schema checks and authorization:
 
 ```ts
 type Action = "preview" | "export";
@@ -409,82 +409,82 @@ async function dispatch(
 }
 ```
 
-`previewDocument` và `exportDocument` đại diện cho các service nghiệp vụ do ứng dụng triển khai và kiểm tra quyền trên document. `trustedContext` phải được tạo từ authentication middleware, không lấy trực tiếp từ body. **TypeScript type annotations không tự validate runtime JSON**; vì vậy nhánh kiểm tra `untrustedAction` là thiết yếu. Với request thực, phải validate cả `documentId` về kiểu/format/độ dài và mọi thuộc tính khác.
+`previewDocument` and `exportDocument` represent application-implemented business services that verify document permissions. `trustedContext` must come from authentication middleware, never directly from the body. **TypeScript type annotations do not validate runtime JSON automatically**; thus checking `untrustedAction` is essential. For real requests, also validate `documentId` type/format/length and all other attributes.
 
-Dynamic `import(untrustedPath)` hoặc việc tải script từ một đường dẫn do user kiểm soát là một **bề mặt code loading khác**. Không mở quyền chọn module/script tùy ý chỉ vì tên của nó trông giống một business action hợp lệ.
+Dynamic `import(untrustedPath)` or loading scripts from a user-controlled path is a **different code-loading surface**. Do not grant arbitrary module/script selection simply because its name looks like a valid business action.
 
-## 10. Những cái bẫy thường bị bỏ qua trong reflection
+## 10. Commonly overlooked traps in reflection
 
-### 10.1. Class initialization và constructor có side effect
+### 10.1. Class initialization and side-effecting constructors
 
-Trên Java, một-argument `Class.forName` có thể khởi tạo class; trên Python, import có thể thực thi code top-level; trên .NET, constructor và các cơ chế khởi tạo type có thể có tác dụng phụ. **Không chờ đến lúc `invoke` thành công mới kết luận có side effect hay chưa.**
+In Java, single-argument `Class.forName` can initialize a class; in Python, import can execute top-level code; in .NET, constructors and type initializers can produce side effects. **Do not wait until `invoke` succeeds to judge whether side effects occurred.**
 
-Nếu một ứng dụng cho client chọn “class để tra metadata”, phải xác minh API load type có kích hoạt code, classpath/module path có bị user kiểm soát và có thể thực hiện thao tác nguy hiểm trước bước authorization hay không.
+If an application lets clients pick a "class to inspect metadata," verify whether the type-loading API runs code, whether the classpath/module path is user-controlled, and whether dangerous operations can occur prior to authorization.
 
-### 10.2. Public không đồng nghĩa được phép gọi
+### 10.2. Public does not mean permitted to call
 
-Method `public` chỉ là quyền truy cập theo ngôn ngữ/runtime. Nó không cho biết người dùng HTTP hiện tại có quyền gọi. Một method public `rebuildIndex`, `deleteInvoice` hoặc `rotateCredentials` có thể cần thiết cho nội bộ nhưng không nên trở thành action của một endpoint public.
+A `public` method is merely language/runtime visibility. It does not indicate whether the current HTTP user is permitted to call it. Public methods like `rebuildIndex`, `deleteInvoice`, or `rotateCredentials` may be needed internally yet must never become actions on a public endpoint.
 
-**Business authorization phải kiểm tra user, action, tenant, tài nguyên và trạng thái** trước khi gọi method hoặc tạo object có side effect. Đừng dùng `Modifier.isPublic`, `MethodInfo.IsPublic` hoặc tên method bắt đầu bằng `get` làm bằng chứng an toàn.
+**Business authorization must check user, action, tenant, resource, and state** before calling methods or instantiating side-effecting objects. Do not use `Modifier.isPublic`, `MethodInfo.IsPublic`, or method names starting with `get` as proof of safety.
 
-### 10.3. Private access không phải sandbox
+### 10.3. Private access is not a sandbox
 
-Những API như `getDeclaredMethod`, `setAccessible`, reflection binding flags của .NET hoặc cơ chế truy cập attribute trong ngôn ngữ động có thể truy cập thành phần nội bộ tùy quyền runtime và quy tắc module. **Không yêu cầu hoặc bật bypass visibility** chỉ để một endpoint có thể gọi method theo tên từ client.
+APIs such as `getDeclaredMethod`, `setAccessible`, .NET reflection binding flags, or attribute access in dynamic languages can reach internal members depending on runtime privileges and module rules. **Do not require or enable visibility bypasses** merely so an endpoint can invoke client-named methods.
 
-Trên Java hiện đại, module boundaries và runtime checks có thể hạn chế một số truy cập reflective; nhưng những hạn chế ấy không thay thế allowlist và authorization, vì rất nhiều method public hợp lệ vẫn có thể nguy hiểm khi bị gọi sai quyền.
+On modern Java, module boundaries and runtime checks may restrict some reflective access; yet those restrictions do not replace allowlists and authorization, since many legitimate public methods remain dangerous when invoked without permission.
 
-### 10.4. Method overloading, inherited methods và kiểu argument
+### 10.4. Method overloading, inherited methods, and argument types
 
-Khi một request chọn method bằng tên:
+When a request selects a method by name:
 
-- Có thể tồn tại nhiều overload; chỉ so sánh tên không xác định đúng chữ ký.
-- Method kế thừa từ superclass/interface có thể xuất hiện ngoài tập dự định.
-- Getter/setter có thể tạo side effect hoặc lộ dữ liệu khi được invoke.
-- Argument object hoặc subtype do caller kiểm soát có thể chứa dữ liệu hoặc cấu trúc ngoài contract.
-- Reflection exceptions không được trả nguyên class name, method signature, stack trace hoặc path cho client.
+- Multiple overloads may exist; comparing names alone does not pinpoint the signature.
+- Inherited methods from superclasses/interfaces may surface outside the intended set.
+- Getters/setters can cause side effects or leak data when invoked.
+- Caller-controlled argument objects or subtypes may contain off-contract data or structures.
+- Reflection exceptions must not return full class names, method signatures, stack traces, or paths to clients.
 
-Nếu reflection là bắt buộc, registry cần biết **chính xác handler/kiểu/chữ ký được phép**, tham số được parse theo schema, và quyền được đánh giá trên thao tác nghiệp vụ trước khi gọi. Chỉ lọc chuỗi method bằng prefix `get` hoặc blacklist `delete` không giải quyết các vấn đề trên.
+If reflection is required, the registry must know the **exact allowed handler/type/signature**, parameters must be parsed against a schema, and permissions must be evaluated on the business operation before calling. Filtering method strings by prefix `get` or blacklisting `delete` does not resolve these issues.
 
-### 10.5. Động không có nghĩa là “cứ thử rồi bắt lỗi”
+### 10.5. Dynamic does not mean "try and catch errors"
 
-Một anti-pattern khác là thử tìm method theo input; nếu method lỗi thì tự fallback sang class/handler khác hoặc cấp default permission để request “không bị hỏng”. Fallback có thể mở ra đường gọi handler khác mà user chưa được phép, nhất là khi backend có nhiều plugin hoặc các thao tác khác quyền.
+Another anti-pattern is attempting to look up a method from input; if the method errors, falling back to another class/handler or granting default permissions so the request "doesn't break." Fallbacks can open paths to other handlers the user is unauthorized for, especially when the backend has many plugins or operations with differing privileges.
 
-Hãy chọn action dựa vào contract rõ ràng. **Không có handler được phép** phải dẫn tới từ chối có kiểm soát trước khi thực thi, thay vì tìm tiếp trong toàn bộ classpath, thử method tên gần giống hoặc nâng quyền để làm reflection hoạt động.
+Select actions based on an explicit contract. **No authorized handler** must lead to a controlled rejection prior to execution, rather than searching further across the entire classpath, trying similarly named methods, or elevating privileges to make reflection work.
 
-## 11. Plugin loading và deserialization: hai ranh giới cần đánh giá riêng
+## 11. Plugin loading and deserialization: two boundaries requiring separate evaluation
 
-### Plugin loading: mã đến từ đâu?
+### Plugin loading: where does the code come from?
 
-Một ứng dụng có hệ thống plugin thường lưu tên plugin, assembly, module hoặc JAR trong cấu hình. Việc **đọc tên plugin từ database** không bảo đảm tên đó đáng tin cậy, vì một API hoặc người dùng khác có thể đã ghi dữ liệu từ trước. Cần xác định:
+An application with a plugin system often stores plugin, assembly, module, or JAR names in configuration. **Reading a plugin name from the database** does not guarantee that name is trustworthy, as another API or user may have written the data earlier. Determine:
 
-1. Ai có quyền **thêm, sửa hoặc phê duyệt** plugin?
-2. Code plugin nằm trong image/classpath/package đã được kiểm soát hay được tải từ nơi bên ngoài?
-3. Registry ánh xạ business key sang **version và artifact đã được duyệt** hay cho phép raw path/url?
-4. Plugin chạy **cùng tiến trình và cùng credential** với backend hay trong một process/container cách ly?
-5. Constructor, static initializer, import-time code, hooks và lifecycle callbacks có side effect gì?
-6. Có cơ chế audit, rollback, thu hồi quyền, giới hạn CPU/memory/network và kiểm soát secret không?
+1. Who has permission to **add, modify, or approve** plugins?
+2. Does plugin code reside in a controlled image/classpath/package, or is it loaded externally?
+3. Does the registry map business keys to **approved versions and artifacts**, or allow raw paths/URLs?
+4. Do plugins run **in the same process and with the same credentials** as the backend, or in an isolated process/container?
+5. What side effects do constructors, static initializers, import-time code, hooks, and lifecycle callbacks have?
+6. Are there audit, rollback, revocation, CPU/memory/network limits, and secret controls?
 
-Một **allowlist tên plugin** chỉ có ý nghĩa khi **mã thực tế được nạp cho tên đó** cũng nằm trong chuỗi cung ứng được kiểm soát. Nếu user có thể ghi đè file module của một tên đã allowlist, registry không ngăn được việc chạy code bị thay thế.
+A **plugin-name allowlist** only matters when the **actual code loaded for that name** is also inside a controlled supply chain. If a user can overwrite the module file of an allowlisted name, the registry cannot prevent substituted code from running.
 
-**Không coi Java classloader, .NET AssemblyLoadContext hoặc Python virtual environment tự nó là sandbox bảo mật.** Chúng giúp tổ chức việc nạp và cách ly dependency ở những mức nhất định, nhưng code chạy trong cùng process thường có thể sử dụng các quyền của process trừ khi được kiểm soát bằng một cơ chế cô lập thực sự. Khi phải chạy plugin chưa tin cậy, cân nhắc **process/VM/container có chính sách hệ điều hành và network phù hợp**, không dùng cùng credential quản trị hoặc secret của backend.
+**Do not treat Java classloaders, .NET AssemblyLoadContext, or Python virtual environments as security sandboxes on their own.** They help organize loading and isolate dependencies to varying degrees, yet code running in the same process can usually exercise the process's privileges unless constrained by a real isolation mechanism. When untrusted third-party plugins must run, consider a **process/VM/container with appropriate OS and network policies**, without sharing backend administrative credentials or secrets.
 
-### Polymorphic deserialization: có thể liên quan nhưng không đồng nhất
+### Polymorphic deserialization: potentially related yet distinct
 
-Một số serializer hỗ trợ trường type discriminator để chọn subtype. Nếu request chứa `type` và serializer được cấu hình **khởi tạo class bất kỳ theo tên đó**, user input có thể điều khiển constructor hoặc gadget behavior. Tùy framework/phiên bản/cấu hình, hậu quả có thể từ lỗi type confusion đến side effect nguy hiểm.
+Some serializers support a type discriminator field to pick subtypes. If a request contains `type` and the serializer is configured to **instantiate arbitrary classes by that name**, user input can drive constructors or gadget behavior. Depending on framework/version/configuration, consequences range from type confusion to dangerous side effects.
 
-Không phải tất cả các serializer hoặc mọi JSON có trường `type` đều tồn tại lỗi này. Thiết kế an toàn yêu cầu:
+Not all serializers or JSON payloads with a `type` field have this flaw. Safe design requires:
 
-- Chỉ nhận **schema/DTO và subtype đã được xác định trước**.
-- Không bật cơ chế default typing hoặc polymorphic construction từ raw class names cho dữ liệu không tin cậy khi không được kiểm soát đúng cách.
-- Không cho user chọn arbitrary class loader, assembly path, module hoặc constructor arguments.
-- Không dựa vào việc “object khởi tạo xong mới authorize”, vì constructor/deserialization callback có thể đã tạo side effect.
-- Áp dụng version pinning, kiểm tra thư viện và kiểm thử các kiểu dữ liệu ngoài allowlist.
+- Accepting only **predefined schemas/DTOs and subtypes**.
+- Not enabling default typing or polymorphic construction from raw class names on untrusted data without proper controls.
+- Never letting users choose arbitrary class loaders, assembly paths, modules, or constructor arguments.
+- Not relying on "authorize after object instantiation," since constructors/deserialization callbacks may have already caused side effects.
+- Applying version pinning, library audits, and testing types outside the allowlist.
 
-Với các serializer như Jackson, Newtonsoft.Json hoặc những framework khác, **hành vi an toàn phụ thuộc cấu hình và phiên bản**. Không đưa ra kết luận chung rằng mọi kiểu deserialization đều dẫn đến code execution, nhưng không bỏ qua việc type selection do input tác động.
+With serializers such as Jackson, Newtonsoft.Json, or other frameworks, **safe behavior depends on configuration and version**. Do not generalize that every deserialization mechanism leads to code execution, nor ignore input-driven type selection.
 
-## 12. Reflection từ AI/tool output và workflow nhiều bước
+## 12. Reflection from AI/tool output and multi-step workflows
 
-Một hệ thống AI agent có thể trả JSON đề xuất:
+An AI agent system might return suggested JSON:
 
 ```json
 {
@@ -493,7 +493,7 @@ Một hệ thống AI agent có thể trả JSON đề xuất:
 }
 ```
 
-Nếu backend ánh xạ `action` vào business-action enum và kiểm tra quyền, payload chỉ là **một đề xuất dữ liệu**. Nhưng nếu agent trả:
+If the backend maps `action` to a business-action enum and checks permissions, the payload is merely **a data proposal**. Yet if the agent returns:
 
 ```json
 {
@@ -503,99 +503,99 @@ Nếu backend ánh xạ `action` vào business-action enum và kiểm tra quyề
 }
 ```
 
-rồi backend gọi `Class.forName` và `Method.invoke` theo các trường đó, văn bản từ AI đã được nâng thành quyền chọn **method nội bộ**. Prompt injection trong email, web page hoặc tài liệu được agent đọc có thể thao túng đề xuất đó, ngay cả khi chính user không hề gửi tên method.
+and the backend calls `Class.forName` and `Method.invoke` using those fields, text from the AI has been elevated to permission to choose **internal methods**. Prompt injection inside an email, web page, or document read by the agent can manipulate that proposal, even if the user never sent a method name.
 
-Một thiết kế phù hợp gồm:
+An appropriate design includes:
 
-- **Tool schema được định nghĩa bởi backend**, chỉ cung cấp thao tác nghiệp vụ hẹp như `preview_report`, `export_report`, không expose generic `invoke_method`, `run_code` hoặc `load_plugin`.
-- **Validate tool call ở server**: kiểu, enum, format ID, tenant, quyền hành động, quota và trạng thái object.
-- Không tin metadata, role hoặc tenant do model tự khai báo; lấy identity từ authentication context có thẩm quyền.
-- Định nghĩa **phê duyệt riêng** cho hành động tác động mạnh khi nghiệp vụ yêu cầu. Một lời xác nhận do AI tự viết không tương đương với người có quyền đã duyệt.
-- Ghi audit theo **business action và resource**, không cần công khai class/method thực thi ở tầng backend.
+- **Backend-defined tool schemas**, offering only narrow business operations such as `preview_report` or `export_report`, never exposing generic `invoke_method`, `run_code`, or `load_plugin`.
+- **Server-side tool-call validation**: types, enums, ID formats, tenant, action permissions, quotas, and object state.
+- Never trusting model-claimed metadata, roles, or tenants; obtain identity from an authoritative authentication context.
+- Defining **separate approval** for high-impact actions when required by business rules. An AI-authored confirmation statement is not equivalent to approval by an authorized human.
+- Auditing by **business action and resource**, without needing to expose backend execution class/method details.
 
-Hậu quả quan trọng: việc model chỉ được phép “đề xuất phương thức” **không an toàn** nếu backend không tự xác minh lời gọi trước khi thực thi. Phòng chống prompt injection và user-controlled reflection cùng gặp nhau tại ranh giới **dữ liệu/đề xuất → hành động có quyền**.
+Key takeaway: letting a model merely "propose methods" is **unsafe** if the backend does not independently verify the call before execution. Prompt injection defense and user-controlled reflection defense converge at the **data/proposal → privileged action** boundary.
 
-## 13. Authorization và least privilege: ngăn cả gọi trái quyền lẫn hậu quả
+## 13. Authorization and least privilege: preventing both unauthorized calls and their fallout
 
-Khi đánh giá một nơi dùng reflection, nên trả lời bốn câu:
+When assessing a reflection call site, answer four questions:
 
-| Câu hỏi | Ví dụ | Lớp phòng vệ |
+| Question | Example | Defense layer |
 | --- | --- | --- |
-| **Action** nào được phép? | User được `preview` nhưng không được `export` hoặc `delete` | Business action enum + policy |
-| **Resource** nào được phép? | Document thuộc tenant khác | Object-level authorization với nguồn dữ liệu có thẩm quyền |
-| **Implementation** nào được phép? | Handler hoặc plugin nào phục vụ action | Registry được review và cấu hình tin cậy |
-| **Process** có quyền gì? | Handler chạy dưới service account có DB/cloud credentials | Least privilege, network/file isolation và quota |
+| Which **Action** is allowed? | User may `preview` but not `export` or `delete` | Business action enum + policy |
+| Which **Resource** is allowed? | Document belongs to another tenant | Object-level authorization against authoritative data source |
+| Which **Implementation** is allowed? | Which handler or plugin serves the action | Reviewed registry and trusted configuration |
+| What privileges does the **Process** hold? | Handler runs under a service account with DB/cloud credentials | Least privilege, network/file isolation, and quotas |
 
-Đây là các ranh giới **bổ sung**, không thay thế nhau. Một reflection registry chỉ gồm hai handler đã duyệt nhưng dùng principal từ request body vẫn có thể bị **broken object-level authorization**. Ngược lại, user có quyền xem tài liệu nhưng được tùy ý chọn method với tên `delete` vẫn có thể gọi sai chức năng.
+These boundaries are **complementary**, not mutually replaceable. A reflection registry containing only two approved handlers that takes `principal` from the request body can still suffer from **broken object-level authorization**. Conversely, a user permitted to view a document who can arbitrarily pick a method named `delete` can still invoke the wrong function.
 
-### Quyền cần kiểm tra trước side effect
+### Permissions must be checked before side effects
 
-Một chuỗi kiểm tra an toàn cho tác vụ xuất tài liệu:
+A safe verification sequence for document export:
 
 ```text
-Yêu cầu từ user
+User request
     ↓
-Parse body bằng schema chặt; action thuộc enum
+Parse body with strict schema; action belongs to enum
     ↓
-Xác thực principal từ session/service identity
+Authenticate principal from session/service identity
     ↓
-Kiểm tra action + document owner/tenant + trạng thái
+Authorize action + document owner/tenant + state
     ↓
-Chọn handler đã được đăng ký trong registry
+Select registered handler from registry
     ↓
-Thực thi với quyền cần thiết và quota
+Execute with required privileges and quotas
     ↓
-Kiểm soát output + audit kết quả
+Control output + audit outcome
 ```
 
-Nếu bước chọn handler có thể **tạo object/khởi tạo class chạy code**, hãy bảo đảm việc khởi tạo ấy không bị một request không được cấp quyền kích hoạt. Ví dụ có thể dùng các handler trusted đã được tạo lúc deploy hoặc chọn **metadata inert** trước khi authorize, rồi mới gọi handler sau. Trong hệ plugin, tránh tải plugin mới theo raw input khi chưa qua policy.
+If selecting a handler can **instantiate objects/initialize code-running classes**, ensure that initialization cannot be triggered by an unauthorized request. For example, use trusted handlers instantiated at deployment time or select **inert metadata** before authorizing, invoking the handler afterward. In plugin systems, avoid loading new plugins from raw input prior to policy checks.
 
-### Least privilege và cô lập runtime
+### Least privilege and runtime isolation
 
-Ngay cả handler được phép cũng không nên tự có mọi quyền trong hệ thống. Cân nhắc:
+Even an authorized handler should not automatically hold all privileges in the system. Consider:
 
-- Role database chỉ có quyền trên những bảng/cột cần thiết, cùng tenant isolation/RLS nếu phù hợp.
-- Credential cloud/storage được cấp scope hẹp; không lộ token qua argument, environment hoặc log của plugin.
-- Filesystem root/output riêng; không cho job báo cáo ghi vào cấu hình ứng dụng hoặc đọc secret không liên quan.
-- Network egress và việc gọi service khác được giới hạn theo chức năng.
-- CPU/memory/time/output quotas, giới hạn số request và concurrency cho handler tốn tài nguyên.
-- Separation of duties: handler quản trị/deploy không được nằm trong cùng registry với endpoint công khai.
+- Database roles restricted to needed tables/columns, with tenant isolation/RLS where appropriate.
+- Narrowly scoped cloud/storage credentials; never expose tokens via arguments, environment, or plugin logs.
+- Separate filesystem root/output; never let report jobs write into app config or read unrelated secrets.
+- Restricted network egress and downstream service calls matching functionality.
+- CPU/memory/time/output quotas, request rate limits, and concurrency limits for resource-intensive handlers.
+- Separation of duties: admin/deploy handlers must not reside in the same registry as public endpoints.
 
-**Reflection không cần quyền root để nguy hiểm.** Nó chỉ cần có thể gọi một method có quyền trên dữ liệu quan trọng hoặc truy cập secret nằm trong phạm vi của process. Least privilege giảm *blast radius*, còn allowlist/authorization ngăn lời gọi trái mục tiêu tại ranh giới đầu vào.
+**Reflection does not need root privileges to be dangerous.** It only needs the ability to call a privileged method on important data or access secrets within process scope. Least privilege shrinks the *blast radius*, while allowlists and authorization block off-target calls at the input boundary.
 
-### Kiểm soát tên và loại handler không đủ nếu có đường thực thi khác
+### Controlling handler names and types is insufficient if another execution path exists
 
-Một phương thức được chọn từ allowlist có thể nhận tham số kiểu `script`, `sql` hoặc `command` rồi truyền tiếp cho shell, SQL, template hoặc expression interpreter. Khi ấy **reflection dispatch đã được kiểm soát** nhưng có thể còn **injection ở downstream**. Mỗi giá trị cần được xử lý đúng ngữ cảnh: SQL parameter binding, shell argv, output encoding, filter escaping và tool authorization.
+A method selected from an allowlist might receive a `script`, `sql`, or `command` parameter and pass it onward to a shell, SQL, template, or expression interpreter. In that case **reflection dispatch is controlled**, yet **downstream injection** may remain. Every value must be handled appropriately for its context: SQL parameter binding, shell argv, output encoding, filter escaping, and tool authorization.
 
-## 14. Ma trận kiểm thử user-controlled reflection
+## 14. User-controlled reflection test matrix
 
-Kiểm thử cần xác minh **lời gọi không được phép không xảy ra**, chứ không chỉ xác minh endpoint trả `400` hoặc `403`. Nếu constructor hoặc static initializer đã chạy trước khi response báo lỗi thì **side effect vẫn có thể đã xảy ra**.
+Tests must verify that **unauthorized calls do not happen**, not solely that the endpoint returns `400` or `403`. If a constructor or static initializer already ran before the error response was sent, **side effects may still have occurred**.
 
-| Input/tình huống | Rủi ro cần phát hiện | Kết quả kỳ vọng |
+| Input/scenario | Risk to detect | Expected outcome |
 | --- | --- | --- |
-| `action = "preview"` | Đường nghiệp vụ hợp lệ | Chỉ gọi preview đúng document được phép |
-| `action = "export"`, user không có quyền | Bypass action policy | Reject **trước** khi export/khởi tạo handler có side effect |
-| `action = "delete"` trên endpoint chỉ preview/export | Gọi method ngoài contract | Reject tại schema/registry, không gọi service.delete |
-| `methodName = "toString"` | Truy cập inherited method | Không nhận raw methodName; không tìm method từ request |
-| `methodName = "getClass"` | Truy cập metadata từ object | Không expose phương thức runtime ngoài business action |
-| `className` là class nội bộ không nằm trong registry | Arbitrary class selection | Không thực hiện `Class.forName` từ raw input |
-| `className` hợp lệ nhưng constructor có side effect | Thực thi trước authorization | Không khởi tạo nếu request chưa được cấp quyền |
-| `typeName` là type khác interface mong đợi | Sai kiểu, gadget surface | Reject theo registry/type policy |
-| `moduleName` trỏ module không được phê duyệt | Chạy import-time code | Không import/execute module từ client |
-| Tên plugin hợp lệ nhưng artifact bị thay thế | Supply-chain boundary | Kiểm tra integrity/version và quyền ghi của nơi lưu plugin |
-| `action` là số enum lạ | Bypass do parse enum | Reject giá trị enum không hỗ trợ |
-| `action` là object/array/null thay string | Kiểu dữ liệu sai | Reject trước handler selection |
-| Tên có Unicode, whitespace hoặc quá dài | Canonicalization/validation | Không bypass schema, không tự “sửa” sang method khác |
-| `documentId` thuộc tenant khác | Broken object-level authorization | Không gọi handler và không trả dữ liệu |
-| User có quyền preview nhưng không export | Quyền theo action | Không cho export kể cả gọi action hợp lệ |
-| Action từ queue/database lưu từ trước | Second-order dispatch | Vẫn qua schema và policy tại thời điểm sử dụng |
-| JSON do AI đề xuất chứa raw class/method | Prompt-injection-driven tool abuse | Backend chỉ cho tool/action trong allowlist |
-| Reflection ném exception | Diagnostic leakage | Response không lộ classpath, method signature, stack trace |
-| Handler mất nhiều CPU/ghi file/đọc mạng | Giới hạn quyền/tài nguyên | Timeout/quota/permissions hoạt động theo policy |
+| `action = "preview"` | Valid business path | Invokes preview only for authorized document |
+| `action = "export"`, unauthorized user | Action policy bypass | Rejected **before** export/side-effecting handler instantiation |
+| `action = "delete"` on preview/export-only endpoint | Off-contract method call | Rejected at schema/registry, does not call `service.delete` |
+| `methodName = "toString"` | Inherited method access | Does not accept raw `methodName`; no method lookup from request |
+| `methodName = "getClass"` | Object metadata access | Does not expose runtime methods outside business actions |
+| `className` is an internal non-registry class | Arbitrary class selection | Does not run `Class.forName` from raw input |
+| Valid `className` with side-effecting constructor | Execution before authorization | Not instantiated if request is unauthorized |
+| `typeName` differs from expected interface | Wrong type, gadget surface | Rejected per registry/type policy |
+| `moduleName` points to unapproved module | Runs import-time code | Not imported/executed from client |
+| Valid plugin name with replaced artifact | Supply-chain boundary | Verify integrity/version and write permissions of plugin store |
+| `action` is an unknown enum number | Enum parsing bypass | Reject unsupported enum value |
+| `action` is object/array/null instead of string | Wrong data type | Reject prior to handler selection |
+| Name with Unicode, whitespace, or excessive length | Canonicalization/validation | Does not bypass schema, does not auto-"fix" into another method |
+| `documentId` belongs to another tenant | Broken object-level authorization | Does not call handler and does not return data |
+| User may preview but not export | Action-level authorization | Denies export even when calling a valid action |
+| Action from previously stored queue/database | Second-order dispatch | Still passes schema and policy at time of use |
+| AI-proposed JSON contains raw class/method | Prompt-injection-driven tool abuse | Backend permits only allowlisted tools/actions |
+| Reflection throws exception | Diagnostic leakage | Response hides classpath, method signature, stack trace |
+| Handler consumes excessive CPU/writes files/reads network | Privilege/resource limits | Timeout/quota/permissions enforced per policy |
 
-### Unit test: handler ngoài allowlist không được gọi
+### Unit test: non-allowlisted handlers are never called
 
-Một phép thử có thể dùng **spy handler** và một registry chỉ chứa action hợp lệ. Ví dụ TypeScript:
+A test can use a **spy handler** and a registry containing only valid actions. TypeScript example:
 
 ```ts
 import assert from "node:assert/strict";
@@ -625,144 +625,144 @@ assert.equal(previewCalls, 1);
 assert.equal(deleteCalls, 0);
 ```
 
-`deleteCalls` minh họa việc không có handler xóa nào được thực thi; thực tế test nên spy/mocking các thành phần có side effect (database, filesystem, job queue, network), đồng thời kiểm tra rằng **không có class loading hoặc object initialization không được phép** đã xảy ra trước khi reject.
+`deleteCalls` demonstrates no delete handler was executed; real tests should spy/mock side-effecting components (database, filesystem, job queue, network) while also verifying **no unauthorized class loading or object initialization** occurred before rejection.
 
-Unit test chứng minh cấu trúc dispatch nhưng không chứng minh toàn bộ runtime isolation hay effective permissions. Integration test cần dùng danh tính test có quyền tương đương production, một registry/plugin set thật đã được review, dữ liệu của nhiều tenant và các hệ thống phụ cần quan sát.
+Unit tests prove dispatch structure but do not prove full runtime isolation or effective permissions. Integration tests must use test identities with production-equivalent privileges, a real reviewed registry/plugin set, multi-tenant data, and observable auxiliary systems.
 
-## 15. Quy trình code review từ input đến reflective sink
+## 15. Code review workflow from input to reflective sink
 
-Thay vì chỉ tìm các từ khóa nguy hiểm, hãy thực hiện **data-flow review**: chuỗi nào được sinh ở đâu, đi qua các lớp nào, và đến thời điểm nào nó có thể chọn chương trình sẽ thực thi?
+Instead of merely searching for dangerous keywords, conduct a **data-flow review**: where are strings generated, which layers do they cross, and at what point can they choose which program executes?
 
-### Bước 1 — Xác định các nguồn không tin cậy
+### Step 1 — Identify untrusted sources
 
-Tìm request fields như `action`, `handler`, `type`, `className`, `methodName`, `module`, `plugin`, `assembly`, `fieldName`; ngoài ra có message queue, webhook, file config có thể ghi từ API, database columns hoặc phản hồi từ mô hình AI. Dữ liệu đã được serialize/deserialize hoặc lưu trong bảng vẫn có thể có nguồn gốc không tin cậy.
+Look for request fields such as `action`, `handler`, `type`, `className`, `methodName`, `module`, `plugin`, `assembly`, `fieldName`; also check message queues, webhooks, API-writable config files, database columns, and AI model responses. Data that has been serialized/deserialized or stored in tables can still have an untrusted origin.
 
-### Bước 2 — Tìm các điểm nhận quyền điều khiển
+### Step 2 — Locate control-transfer points
 
-| Ngôn ngữ | API/pattern cần review | Câu hỏi |
+| Language | APIs/patterns to review | Question |
 | --- | --- | --- |
-| Java | `Class.forName`, `ClassLoader.loadClass`, `getMethod`, `getDeclaredMethod`, `Method.invoke`, `Constructor.newInstance` | Tên class/method và class loader có nguồn nào? |
-| Java | `setAccessible`, `MethodHandles.Lookup` và các dynamic proxies | Có phá lớp đóng gói hoặc mở method ngoài policy không? |
-| .NET | `Type.GetType`, `Assembly.Load`, `Assembly.LoadFrom`, `Activator.CreateInstance`, `MethodInfo.Invoke` | Có nhận type/assembly/method name từ request không? |
-| Python | `getattr`, `setattr`, `importlib.import_module`, `__import__` | Lookup/module selection có do user chi phối không? |
-| JavaScript | `object[userKey]`, `Reflect.get`, `Reflect.apply`, dynamic `import` | Đối tượng được truy cập có chứa function/getter ngoài contract không? |
-| Serializer/framework | Runtime subtype resolution, reflection-based binding, plugin discovery | Type discriminator và plugin metadata có cho phép class chưa duyệt không? |
+| Java | `Class.forName`, `ClassLoader.loadClass`, `getMethod`, `getDeclaredMethod`, `Method.invoke`, `Constructor.newInstance` | What is the origin of class/method names and class loaders? |
+| Java | `setAccessible`, `MethodHandles.Lookup`, and dynamic proxies | Does it break encapsulation or expose out-of-policy methods? |
+| .NET | `Type.GetType`, `Assembly.Load`, `Assembly.LoadFrom`, `Activator.CreateInstance`, `MethodInfo.Invoke` | Are type/assembly/method names taken from requests? |
+| Python | `getattr`, `setattr`, `importlib.import_module`, `__import__` | Is lookup/module selection driven by user input? |
+| JavaScript | `object[userKey]`, `Reflect.get`, `Reflect.apply`, dynamic `import` | Does the accessed object contain out-of-contract functions/getters? |
+| Serializers/frameworks | Runtime subtype resolution, reflection-based binding, plugin discovery | Do type discriminators and plugin metadata allow unapproved classes? |
 
-Không phải mỗi lần thấy một API trong bảng đều là bug. Ví dụ `getMethod("run", ...)` với tên **literal** và class đã chọn từ registry tin cậy có thể phù hợp; ngược lại, một helper gọi `Class.forName(config.get("handler"))` có thể nguy hiểm nếu `config` được user cập nhật qua API khác.
+Not every occurrence of an API in the table is a bug. For instance, `getMethod("run", ...)` with a **literal** name and a class chosen from a trusted registry may be appropriate; conversely, a helper calling `Class.forName(config.get("handler"))` can be dangerous if `config` is updatable by users via another API.
 
-### Bước 3 — Kiểm tra chỗ nào đã chuyển chuỗi thành hành động
+### Step 3 — Check where strings turn into actions
 
-Đặt câu hỏi:
+Ask:
 
-- User chỉ có quyền **chọn key nghiệp vụ** hay có thể chọn **tên kiểu/phương thức runtime**?
-- Registry có đúng tập handler được duyệt không? Ai có thể sửa registry?
-- Quyền được kiểm tra **trước** khi tạo instance, import module, truy cập getter và gọi method không?
-- Đối số có được parse theo schema tương ứng với action, hay được truyền tùy ý vào constructor/method?
-- Khi không tìm thấy method, có fallback tìm rộng trong classpath hoặc gọi default method khác không?
-- Các handler có thể gọi shell/SQL/template/AI tool với input chưa kiểm soát không?
+- Can users only **select a business key** or can they choose **runtime type/method names**?
+- Does the registry contain strictly approved handlers? Who can modify the registry?
+- Are permissions checked **before** instantiating objects, importing modules, accessing getters, and invoking methods?
+- Are arguments parsed against a schema corresponding to the action, or passed arbitrarily into constructors/methods?
+- When a method is not found, is there a fallback searching broadly across the classpath or calling another default method?
+- Can handlers pass uncontrolled input onward to shell/SQL/template/AI tools?
 
-### Bước 4 — Xác minh hậu quả và phạm vi quyền
+### Step 4 — Verify consequences and privilege scope
 
-Một method có side effect gì, được thực thi dưới service account nào, có thể truy cập network/file/DB/cloud resources nào? Đánh giá **cả hành động trực tiếp lẫn hành động mà handler gọi tiếp**. Phân loại lỗi theo evidence: có thể là đọc dữ liệu trái quyền, thay đổi trạng thái, code loading hoặc thực thi code không tin cậy; tránh kết luận RCE chỉ từ sự hiện diện của reflection.
+What side effects does a method have, which service account runs it, and which network/file/DB/cloud resources can it access? Evaluate **both direct actions and downstream calls made by the handler**. Classify the flaw based on evidence: it could be unauthorized data read, state tampering, code loading, or untrusted code execution; avoid concluding RCE merely from reflection's presence.
 
-### Bước 5 — Test trên đúng đường thực thi
+### Step 5 — Test on the actual execution path
 
-Kiểm thử với action được phép, action lạ, class/method nội bộ, dữ liệu cross-tenant và nguồn gián tiếp từ queue/DB. Theo dõi process, DB, job queue hoặc plugin loader để chứng minh các request thất bại **không tạo side effect**. Nếu một plugin/module có mã khởi tạo, kiểm tra rằng module **không bị nạp** khi caller không được phép kích hoạt.
+Test with permitted actions, unknown actions, internal classes/methods, cross-tenant data, and indirect sources from queues/DB. Observe processes, DB, job queues, or plugin loaders to prove failed requests **produce no side effects**. If a plugin/module has initialization code, verify the module **is not loaded** when the caller is unauthorized to trigger it.
 
-## 16. Lỗi và log: reflection failure không phải lời mời tìm rộng hơn
+## 16. Errors and logs: reflection failures are not an invitation to search wider
 
-Reflection phát sinh nhiều lỗi kỹ thuật:
+Reflection produces many technical errors:
 
-| Tình huống | Phân loại nên cân nhắc | Cách xử lý |
+| Scenario | Classification to consider | How to handle |
 | --- | --- | --- |
-| Action không thuộc schema/allowlist | Invalid input | Reject trước reflection |
-| Principal không có quyền action/resource | Authorization denied | Không gọi handler, không tạo side effect |
-| Handler key hợp lệ nhưng class không tồn tại | Lỗi deployment/registry | Lỗi hệ thống, kiểm tra build/config |
-| Method signature sai hoặc thiếu constructor | Lỗi integration/implementation | Không tìm class/method khác theo raw input |
-| Constructor/static initializer throw | Lỗi nội bộ có thể đã tạo side effect | Không giả định transaction rollback đã xảy ra |
-| Method được invoke ném exception | Lỗi nghiệp vụ hoặc hệ thống tùy nguyên nhân | Phân loại có kiểm soát; không trả stack trace |
-| Module/plugin không được phép | Chính sách code loading | Không import/load, log event phù hợp |
-| Handler timeout hoặc quá quota | Resource failure | Hủy/cách ly theo policy, không retry vô hạn |
+| Action not in schema/allowlist | Invalid input | Reject before reflection |
+| Principal lacks action/resource permission | Authorization denied | Do not invoke handler, produce no side effects |
+| Valid handler key but class missing | Deployment/registry error | System error, check build/config |
+| Wrong method signature or missing constructor | Integration/implementation error | Do not search other classes/methods using raw input |
+| Constructor/static initializer throws | Internal error that may have caused side effects | Do not assume transaction rollback occurred |
+| Invoked method throws exception | Business or system error depending on cause | Classify cleanly; do not return stack traces |
+| Unauthorized module/plugin | Code-loading policy | Do not import/load, log appropriate event |
+| Handler timeout or quota exceeded | Resource failure | Cancel/isolate per policy, do not retry infinitely |
 
-**Không dùng catch-all rồi tự thử method khác hoặc nâng quyền.** Ví dụ “`ClassNotFoundException` thì tải JAR từ URL do request cung cấp” là một thiết kế mở rộng bề mặt nạp mã không tin cậy. Tương tự, lỗi `IllegalAccessException` không phải lý do tự gọi `setAccessible(true)` trên một target do user chọn.
+**Do not use a catch-all to try other methods or elevate privileges.** For example, "on `ClassNotFoundException`, download a JAR from a request-supplied URL" expands an untrusted code-loading surface. Similarly, `IllegalAccessException` is no reason to call `setAccessible(true)` on a user-selected target.
 
-### Thông báo public và thông tin nội bộ
+### Public messages and internal information
 
-API có thể trả mã ổn định như `INVALID_ACTION`, `FORBIDDEN`, `HANDLER_UNAVAILABLE` hoặc `REQUEST_FAILED`, cùng correlation ID. Không trả toàn bộ:
+APIs may return stable codes such as `INVALID_ACTION`, `FORBIDDEN`, `HANDLER_UNAVAILABLE`, or `REQUEST_FAILED`, along with a correlation ID. Never return full:
 
-- Tên class/method nội bộ và chữ ký đầy đủ.
-- Classpath, assembly path, plugin file path, stack trace hoặc package/module inventory.
-- Giá trị constructor arguments có chứa secret hoặc tài nguyên nội bộ.
-- Nội dung exception của plugin không đáng tin nếu có thể chứa dữ liệu người dùng/credential.
+- Internal class/method names and complete signatures.
+- Classpaths, assembly paths, plugin file paths, stack traces, or package/module inventories.
+- Constructor argument values containing secrets or internal resources.
+- Exception contents from untrusted plugins if they could contain user data/credentials.
 
-Log nên ghi **business action đã chuẩn hóa**, resource ID đã được kiểm soát, loại lỗi, request correlation ID, thời gian thực thi và trạng thái authorization. Nếu cần lưu raw input phục vụ điều tra, phải hạn chế phạm vi truy cập, kích thước, thời gian giữ và xử lý newline/escape để tránh log forging. Không đưa mọi tên method do user thử vào metric labels vì có thể tạo cardinality không giới hạn.
+Logs should record the **normalized business action**, controlled resource ID, error category, request correlation ID, execution duration, and authorization status. If raw input must be stored for investigation, restrict access scope, size, retention, and handle newlines/escaping to prevent log forging. Never put all user-attempted method names into metric labels, as that can cause unbounded cardinality.
 
-### Monitor những tín hiệu đáng chú ý
+### Monitor notable signals
 
-- Tăng bất thường số request với action ngoài allowlist.
-- Nhiều lỗi registry, missing handler, plugin resolution hoặc reflection access.
-- Method/handler mới xuất hiện không theo quy trình release.
-- Tỷ lệ `FORBIDDEN` tăng theo resource/action, hoặc các endpoint công khai gây side effect admin.
-- Plugin runtime cố truy cập network/file/secret ngoài chính sách.
-- Job từ nguồn AI/queue yêu cầu tool action không thuộc tập được phép.
+- Unusual spikes in requests with actions outside the allowlist.
+- Frequent registry, missing handler, plugin resolution, or reflection access errors.
+- New methods/handlers appearing outside the release process.
+- Increasing `FORBIDDEN` rates by resource/action, or public endpoints triggering admin side effects.
+- Plugin runtimes attempting out-of-policy network/file/secret access.
+- Jobs from AI/queue sources requesting tool actions outside the permitted set.
 
-Giám sát là lớp phát hiện và phản ứng; nó **không thay thế ngăn chặn tại điểm dispatch**.
+Monitoring is a detection and response layer; it **does not replace prevention at the dispatch point**.
 
-## 17. Tình huống tự đánh giá
+## 17. Self-assessment scenarios
 
-### Tình huống A — “Chỉ tìm public method thì an toàn?”
+### Scenario A — "Is looking up only public methods safe?"
 
-API nhận `methodName` và gọi `service.getClass().getMethod(methodName, String.class).invoke(...)`. Developer giải thích rằng `getMethod` chỉ lấy public method nên an toàn.
+An API accepts `methodName` and calls `service.getClass().getMethod(methodName, String.class).invoke(...)`. The developer explains that `getMethod` only retrieves public methods so it is safe.
 
-**Phân tích:** Public visibility không tương đương authorization. Một method công khai với side effect vẫn có thể nằm ngoài nghiệp vụ endpoint. Cần business-action allowlist, kiểm tra quyền trước khi gọi và không cho request chọn runtime method name trực tiếp.
+**Analysis:** Public visibility does not equal authorization. A public method with side effects may still fall outside endpoint business logic. Use a business-action allowlist, check permissions before calling, and do not let requests select runtime method names directly.
 
-### Tình huống B — “Enum action rồi nhưng vẫn nhận className”
+### Scenario B — "We use an action enum, yet still accept className"
 
-Handler nhận `action = "preview"` hợp lệ, sau đó vẫn đọc `className` từ JSON body để chọn service implementation qua `Class.forName`.
+A handler accepts a valid `action = "preview"`, then still reads `className` from the JSON body to pick a service implementation via `Class.forName`.
 
-**Phân tích:** Enum mới chỉ giới hạn `action`. `className` vẫn là một **input điều khiển code loading**. Backend phải tự quyết định implementation từ registry tin cậy và bỏ field raw className khỏi contract.
+**Analysis:** The enum only restricts `action`. `className` remains an **input controlling code loading**. The backend must resolve the implementation from a trusted registry and drop raw `className` fields from the contract.
 
-### Tình huống C — “Import module để xem metadata thôi”
+### Scenario C — "Importing a module just to read metadata"
 
-Python API gọi `importlib.import_module(userModuleName)` để đọc danh sách function export, rồi mới kiểm tra module có hợp lệ không.
+A Python API calls `importlib.import_module(userModuleName)` to read the list of exported functions, and only afterward checks whether the module is valid.
 
-**Phân tích:** Import có thể thực thi module top-level code ngay lần đầu, nên kiểm tra **sau import** có thể quá muộn. Registry/module identity và đường dẫn code phải được xác minh trước; lý tưởng là chỉ import module đã được deploy/duyệt.
+**Analysis:** Import can run module top-level code immediately on first load, so checking **after import** can be too late. Registry/module identity and code paths must be verified beforehand; ideally, import only deployed/approved modules.
 
-### Tình huống D — “Class implement interface thì không thể nguy hiểm”
+### Scenario D — "A class implementing an interface cannot be dangerous"
 
-Hệ thống chấp nhận plugin class implement `Formatter`, nhưng cho user tải plugin mới vào cùng process chứa cloud credentials.
+A system accepts plugin classes implementing `Formatter`, but lets users upload new plugins into the same process holding cloud credentials.
 
-**Phân tích:** Interface chỉ quy định phương thức, không giới hạn code trong constructor, initializer hoặc method. Phải kiểm soát nguồn plugin và cân nhắc isolation thực sự; không chạy code bên ngoài với credential của backend nhạy cảm.
+**Analysis:** An interface only specifies method signatures; it does not constrain code inside constructors, initializers, or methods. You must control plugin provenance and consider true isolation; never run external code alongside sensitive backend credentials.
 
-### Tình huống E — “Đã dùng prepared statement để lưu handlerName”
+### Scenario E — "We used a prepared statement to store handlerName"
 
-`handlerName` từ webhook được lưu trong DB an toàn bằng SQL parameter. Worker về sau đọc `handlerName` và gọi reflection.
+`handlerName` from a webhook is safely saved in the DB using SQL parameters. A worker later reads `handlerName` and invokes reflection.
 
-**Phân tích:** SQL parameterization ngăn injection ở bước **ghi database**, không bảo vệ bước reflection về sau. Worker phải lại xác minh action trong registry và quyền của message/resource trước khi chạy. Đây là rủi ro input vượt nhiều trust boundaries.
+**Analysis:** SQL parameterization prevents injection at **database write time**, not subsequent reflection. The worker must still verify the action against the registry and check message/resource permissions before execution. This is a risk of input crossing multiple trust boundaries.
 
-### Tình huống F — “LLM nói đã được cấp quyền”
+### Scenario F — "The LLM says permission was granted"
 
-AI agent trả `methodName = "deleteInvoice"` cùng một đoạn văn giải thích user đã cho phép. Backend có method tương ứng và muốn gọi reflection ngay.
+An AI agent returns `methodName = "deleteInvoice"` along with a paragraph explaining the user approved it. The backend has a matching method and wants to invoke reflection immediately.
 
-**Phân tích:** Văn bản từ model không chứng minh authentication hay authorization. Backend chỉ nên expose các tool nghiệp vụ hẹp, dùng danh tính và policy có thẩm quyền, đồng thời yêu cầu phê duyệt xác thực nếu action nhạy cảm. Đừng dùng tên method do AI đề xuất để tìm code thực thi.
+**Analysis:** Model-generated text does not prove authentication or authorization. The backend should expose only narrow business tools, use authoritative identity and policy, and require verified approval for sensitive actions. Never use AI-proposed method names to locate executable code.
 
-## 18. Checklist và kết luận
+## 18. Checklist and conclusion
 
-### Checklist bảo vệ reflection từ user input
+### Checklist for protecting against user-input-driven reflection
 
-1. Tất cả nguồn raw `className`, `methodName`, `module`, `assembly`, `plugin` và `action` đã được nhận diện chưa?
-2. Có thể thay reflection do input điều khiển bằng **typed dispatch, DI hoặc Map/registry từ code** không?
-3. Input chỉ chọn **business key thuộc enum/allowlist**, không được định nghĩa tên runtime type/method, constructor, path hoặc script chứ?
-4. Registry và artifact plugin có được duyệt, versioned và ngăn ghi đè từ caller không?
-5. Việc nạp class/module và khởi tạo object có được xem là hành động **có thể tạo side effect** trước `invoke` không?
-6. Authorization có kiểm tra action, principal, tenant, từng resource và trạng thái **trước** khi gọi handler không?
-7. Chữ ký, type, arguments, method visibility và inherited methods có được giới hạn nếu reflection là bắt buộc không?
-8. Có tránh `setAccessible`, tự nâng quyền, dynamic import hoặc fallback load code từ một nơi không tin cậy không?
-9. Có type discriminator trong deserializer dẫn tới class construction không? Subtype có được giới hạn theo schema không?
-10. Có handler nào nhận raw SQL, shell command, template source hoặc DSL rồi chuyển dữ liệu sang interpreter khác không?
-11. Tài khoản process, database, filesystem, network, cloud credentials và resource quota có theo least privilege không?
-12. Input từ queue/DB/AI output có được kiểm tra lại ở điểm sử dụng thay vì được “tin vì đến từ nội bộ” không?
-13. Negative tests có xác minh **không gọi method/constructor/import trái phép**, không chỉ kiểm HTTP response không?
-14. Error response, log, metric và audit có tránh lộ classpath, method names, stack trace, secret hoặc raw input nhạy cảm không?
+1. Have all sources of raw `className`, `methodName`, `module`, `assembly`, `plugin`, and `action` been identified?
+2. Can input-driven reflection be replaced by **typed dispatch, DI, or a code-defined Map/registry**?
+3. Does input only select an **enum/allowlist business key**, without defining runtime type/method names, constructors, paths, or scripts?
+4. Are the registry and plugin artifacts reviewed, versioned, and protected from caller overwrites?
+5. Are class/module loading and object instantiation treated as actions **capable of producing side effects** prior to `invoke`?
+6. Does authorization verify action, principal, tenant, specific resource, and state **before** calling handlers?
+7. Are signatures, types, arguments, method visibility, and inherited methods constrained if reflection is required?
+8. Are `setAccessible`, self-elevation, dynamic imports, or fallback code loading from untrusted locations avoided?
+9. Are there type discriminators in deserializers leading to class construction? Are subtypes restricted by schema?
+10. Do any handlers receive raw SQL, shell commands, template sources, or DSLs and pass data to another interpreter?
+11. Do process accounts, databases, filesystems, networks, cloud credentials, and resource quotas follow least privilege?
+12. Are inputs from queues/DB/AI output revalidated at the point of use rather than "trusted because internal"?
+13. Do negative tests verify **unauthorized methods/constructors/imports are never called**, rather than only checking HTTP status?
+14. Do error responses, logs, metrics, and audits avoid leaking classpaths, method names, stack traces, secrets, or sensitive raw input?
 
-**Ghi nhớ:** Reflection là công cụ kỹ thuật để khám phá và gọi thành phần runtime; nó **không tự động là code injection**, nhưng trở thành bề mặt tấn công khi dữ liệu chưa tin cậy được nâng thành quyền chọn class, method, module hoặc plugin. Hãy thiết kế API theo **hành động nghiệp vụ được cấp phép**, ánh xạ tới implementation đáng tin, kiểm tra quyền trước mọi side effect và giới hạn năng lực process. Nếu có thêm interpreter ở downstream, áp dụng phòng vệ riêng theo đúng ngữ cảnh.
+**Takeaway:** Reflection is a technical tool for discovering and invoking runtime components; it is **not automatically code injection**, yet becomes an attack surface when untrusted data is elevated into the power to choose classes, methods, modules, or plugins. Design APIs around **authorized business actions**, map to trusted implementations, check permissions before any side effects, and constrain process capabilities. If downstream interpreters exist, apply dedicated context-appropriate defenses.

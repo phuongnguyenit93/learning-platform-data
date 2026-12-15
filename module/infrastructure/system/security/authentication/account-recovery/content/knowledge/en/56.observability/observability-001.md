@@ -1,141 +1,141 @@
-# Recovery metrics collection — Thu thập số liệu cho luồng khôi phục tài khoản
+# Recovery metrics collection — Collecting metrics for the account recovery flow
 
-## 1. Metrics cần giúp trả lời câu hỏi nào?
+## 1. What questions should metrics help answer?
 
-**Recovery metrics collection** là việc đo, tổng hợp và chuyển các số liệu về quá trình khôi phục tài khoản để hiểu tải, độ tin cậy, độ trễ và những dấu hiệu bất thường của hệ thống.
+**Recovery metrics collection** is the measurement, aggregation, and transmission of metrics about the account recovery process to understand system load, reliability, latency, and anomalous signals.
 
-Trong một dịch vụ hỗ trợ người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, những câu hỏi thường gặp là:
+In a service supporting users who have lost a password, MFA, passkey, or authentication device, common questions are:
 
-- Hệ thống đang nhận bao nhiêu yêu cầu và lưu lượng thay đổi ra sao?
-- Bước kiểm tra bằng chứng có hoạt động ổn định không?
-- Người dùng đang chờ ở hàng đợi nào?
-- Bao lâu một thao tác kỹ thuật kết thúc, và bao lâu một giao dịch khôi phục được giải quyết?
-- Thay đổi sau triển khai là do lỗi hệ thống, chính sách bảo mật hay cơ cấu lưu lượng?
-- Hệ thống quan sát có đang mất dữ liệu khiến dashboard trông bình thường giả tạo không?
+- How many requests is the system receiving, and how is traffic changing?
+- Is the evidence verification step operating reliably?
+- Which queues are users waiting in?
+- How long does a technical operation take to finish, and how long does a recovery transaction take to resolve?
+- Is a post-deployment change caused by a system error, a security policy, or traffic composition?
+- Is the observability system dropping data, making dashboards appear falsely normal?
 
-Metrics là tín hiệu tổng hợp. Chúng không tự chứng minh danh tính người yêu cầu, không thay thế audit của một giao dịch và không cấp quyền khôi phục.
+Metrics are aggregate signals. They do not prove a requester's identity on their own, do not replace the audit trail of a transaction, and do not grant recovery authority.
 
-| Nguồn quan sát | Phù hợp để trả lời | Giới hạn |
+| Observability source | Best suited to answer | Limitations |
 | --- | --- | --- |
-| Metrics | Bao nhiêu, nhanh hay chậm, tăng hay giảm | Không giải thích đầy đủ lịch sử của một tài khoản |
-| Trace | Một lần xử lý đi qua những thành phần nào | Có thể được lấy mẫu hoặc thiếu đoạn |
-| Log vận hành | Chi tiết kỹ thuật của một lỗi hoặc hoạt động | Có chi phí và yêu cầu bảo vệ dữ liệu riêng |
-| Audit | Sự kiện nhạy cảm nào đã xảy ra, do đâu, với kết quả nào | Không phải mọi truy vấn phân tích đều phù hợp trên kho audit |
-| Dữ liệu trạng thái | Request hiện ở đâu, còn điều kiện nào | Không tự biểu diễn được toàn bộ lịch sử |
+| Metrics | How many, how fast or slow, increasing or decreasing | Does not fully explain the history of a single account |
+| Trace | Which components a single execution passed through | May be sampled or missing segments |
+| Operational logs | Technical details of a failure or operation | Carries storage cost and its own data protection requirements |
+| Audit | Which sensitive event occurred, from what origin, and with what outcome | Not every analytical query is appropriate to run against the audit store |
+| State data | Where a request currently stands and what conditions remain | Does not by itself represent the entire history |
 
-Thiết kế trong bài dùng tên metric và enum minh họa. Đây là hợp đồng đề xuất để giải thích cách thu thập, không phải schema mặc định của một thư viện hay nền tảng cụ thể.
+The design in this article uses illustrative metric names and enums. These are proposed contracts to explain how collection works, not the default schema of a specific library or platform.
 
-## 2. Định nghĩa đơn vị đếm trước khi gắn instrumentation
+## 2. Define counting units before adding instrumentation
 
-Một HTTP request, một recovery request, một lần kiểm tra token và một lần thay MFA là các đơn vị khác nhau. Nếu dùng một counter chung mang tên “recovery attempts”, người vận hành rất khó biết nó thực sự đang đếm gì.
+An HTTP request, a recovery request, a token check, and an MFA replacement are different units. If a single generic counter named "recovery attempts" is used, operators will have a hard time knowing what it is actually counting.
 
-Ví dụ, cùng một người dùng có thể:
+For example, the same user might:
 
-1. Gửi ba HTTP request do bấm lại hoặc client thử lại.
-2. Chỉ tạo một recovery request nhờ cơ chế idempotency.
-3. Thực hiện hai lần kiểm tra bằng chứng.
-4. Nhận một quyết định cho phép thực hiện tác vụ.
-5. Hoàn tất một lần đăng ký yếu tố mới.
+1. Send three HTTP requests due to repeated clicks or client retries.
+2. Create only one recovery request thanks to idempotency.
+3. Perform two evidence verification checks.
+4. Receive one authorization decision permitting the action.
+5. Complete one enrollment of a new factor.
 
-Trong ví dụ đó, các số đếm đúng có thể lần lượt là 3, 1, 2, 1 và 1. Không có mâu thuẫn nếu từng metric được định nghĩa rõ.
+In that example, the correct counts could be 3, 1, 2, 1, and 1, respectively. There is no contradiction if each metric is clearly defined.
 
-Một bản mô tả metric cần ít nhất:
+A metric specification should include at least:
 
-- Câu hỏi mà metric phục vụ.
-- Đơn vị quan sát và loại instrument.
-- Điểm bắt đầu hoặc điểm tăng.
-- Ý nghĩa của từng kết quả.
-- Tập nhãn được phép.
-- Chủ thể chịu trách nhiệm phát metric.
-- Cách xử lý retry, rollback, restart và dữ liệu đến muộn.
+- The question the metric serves.
+- The unit of observation and instrument type.
+- The start point or increment point.
+- The meaning of each outcome.
+- The allowed label set.
+- The component responsible for emitting the metric.
+- How retries, rollbacks, restarts, and late-arriving data are handled.
 
-Không đếm giao dịch đã tạo chỉ vì endpoint trả HTTP 200 hoặc 202. Phản hồi công khai có thể cố ý giống nhau giữa nhiều nhánh để hạn chế dò tài khoản. Kết quả HTTP và kết quả nghiệp vụ nội bộ cần có số liệu riêng.
+Do not count a transaction as created merely because the endpoint returned HTTP 200 or 202. Public responses may intentionally look identical across multiple branches to limit account enumeration. HTTP outcomes and internal business outcomes need separate metrics.
 
-## 3. Danh mục số liệu theo các bước của luồng
+## 3. Metric catalog across flow steps
 
-Một bộ metric ban đầu có thể gồm:
+An initial metric set may include:
 
-| Metric minh họa | Loại | Đơn vị được đo |
+| Illustrative metric | Type | Measured unit |
 | --- | --- | --- |
-| recovery_http_requests_total | Counter | Mỗi HTTP request được endpoint xử lý |
-| recovery_requests_created_total | Counter | Mỗi recovery request mới đã được lưu thành công |
-| recovery_operations_total | Counter | Mỗi lần thực hiện một thao tác nội bộ có kết quả xác định |
-| recovery_authorization_decisions_total | Counter | Mỗi quyết định cấp hoặc từ chối quyền tác vụ |
-| recovery_actions_completed_total | Counter | Mỗi tác vụ được bảo vệ đã commit thành công |
-| recovery_requests_closed_total | Counter | Mỗi request chuyển hợp lệ tới trạng thái kết thúc |
-| recovery_operation_duration_seconds | Histogram | Thời gian xử lý một lần thao tác |
-| recovery_request_resolution_duration_seconds | Histogram | Thời gian từ tạo request đến kết thúc request |
-| recovery_pending_requests | Gauge | Số request đang chờ trong một phạm vi tại thời điểm quan sát |
-| recovery_oldest_pending_age_seconds | Gauge | Tuổi của request đang chờ lâu nhất trong phạm vi |
-| recovery_notification_delivery_attempts_total | Counter | Mỗi lần gọi chuyển phát, bao gồm lần thử lại |
+| recovery_http_requests_total | Counter | Each HTTP request handled by an endpoint |
+| recovery_requests_created_total | Counter | Each new recovery request successfully persisted |
+| recovery_operations_total | Counter | Each execution of an internal operation with a defined outcome |
+| recovery_authorization_decisions_total | Counter | Each decision granting or denying permission for an action |
+| recovery_actions_completed_total | Counter | Each protected action successfully committed |
+| recovery_requests_closed_total | Counter | Each request making a valid transition to a terminal state |
+| recovery_operation_duration_seconds | Histogram | Processing duration of a single operation execution |
+| recovery_request_resolution_duration_seconds | Histogram | Duration from request creation to request completion |
+| recovery_pending_requests | Gauge | Number of pending requests within a scope at observation time |
+| recovery_oldest_pending_age_seconds | Gauge | Age of the oldest pending request within a scope |
+| recovery_notification_delivery_attempts_total | Counter | Each delivery call, including retries |
 
-Điểm đếm cần gắn với sự kiện thực tế:
+Counting points should be tied to actual events:
 
-- requests_created tăng khi tạo mới đã commit, không tăng khi trả lại cùng request cho một lần gọi idempotent.
-- authorization_decisions phản ánh một quyết định cụ thể, không suy từ việc mở màn hình xác nhận.
-- actions_completed tăng khi tác vụ thay mật khẩu, yếu tố hoặc trạng thái session tương ứng đã commit.
-- requests_closed chỉ tăng cho một chuyển kết thúc hợp lệ, không tăng lại mỗi khi đọc thấy request đã đóng.
-- delivery_attempts tăng cho từng lần gửi; nó không phải số thông báo duy nhất hoặc số người đã nhận.
+- requests_created increments when a new creation is committed, not when returning the same request for an idempotent call.
+- authorization_decisions reflects a specific decision, not inferred from opening a confirmation screen.
+- actions_completed increments when the corresponding password change, factor change, or session state action has committed.
+- requests_closed increments only for a valid terminal transition, not each time a closed request is read.
+- delivery_attempts increments per send attempt; it is not the count of unique notifications or confirmed recipients.
 
-Nếu một recovery request cho phép nhiều tác vụ, số actions_completed có thể khác số requests_closed. Hợp đồng cần nói rõ một tác vụ nào được coi là một đơn vị, thay vì ép hai số phải bằng nhau.
+If a recovery request permits multiple actions, actions_completed may differ from requests_closed. The contract should clarify what action counts as one unit rather than forcing the two numbers to match.
 
-Với passkey, “hoàn tất khôi phục” phải gắn với hành vi cụ thể mà hệ thống thực hiện, chẳng hạn cho phép đăng ký credential mới sau xác minh. Không đặt metric ngụ ý đã lấy lại khóa riêng bị mất nếu hệ thống không thực hiện được điều đó.
+For passkeys, "recovery completed" must be tied to the concrete behavior the system performs, such as permitting registration of a new credential after verification. Do not name a metric in a way that implies a lost private key was recovered if the system cannot do that.
 
-## 4. Counter, gauge và histogram có vai trò khác nhau
+## 4. Counters, gauges, and histograms have different roles
 
-**Counter** phù hợp với số lần sự kiện xảy ra. Giá trị thường tăng trong vòng đời tiến trình và có thể reset khi tiến trình khởi động lại. Muốn biết tốc độ, cần tính thay đổi theo thời gian với cơ chế hiểu reset; không dùng giá trị tích lũy hiện tại làm số yêu cầu trong phút vừa qua.
+A **Counter** fits event occurrence counts. Its value typically increases over the lifetime of a process and may reset when the process restarts. To find a rate, calculate change over time using a mechanism that understands resets; do not use the current cumulative value as the request count for the past minute.
 
-**Gauge** phù hợp với trạng thái tại một thời điểm: số công việc đang chờ, số tác vụ đang xử lý hoặc tuổi của công việc cũ nhất. Giá trị có thể tăng hoặc giảm.
+A **Gauge** fits point-in-time state: the number of queued jobs, in-flight tasks, or the age of the oldest job. Its value can go up or down.
 
-**Histogram** phù hợp với phân bố: thời gian kiểm tra bằng chứng, thời gian gọi nhà cung cấp hoặc thời gian chờ giải quyết request. Trung bình riêng lẻ có thể che những giao dịch rất chậm.
+A **Histogram** fits distributions: evidence verification duration, provider call latency, or time spent waiting for request resolution. An average alone can hide very slow transactions.
 
-[Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/) phân biệt các loại instrument và lưu ý chi phí của mỗi tập nhãn. Với bài này, lựa chọn instrument bắt đầu từ ý nghĩa của đại lượng thay vì chọn theo tên hàm có sẵn.
+[Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/) distinguishes instrument types and notes the cost of each label set. For this topic, choosing an instrument starts from the semantics of the quantity rather than picking by available function names.
 
-Không dùng gauge tích lũy thủ công thay counter rồi tự reset theo phút. Cũng không dùng counter để biểu diễn số request đang chờ nếu chỉ tăng lúc tạo mà không có mô hình giảm hoặc đối soát.
+Do not use a manually accumulated gauge in place of a counter and reset it every minute. Nor should you use a counter to represent pending requests by only incrementing on creation without a decrement or reconciliation model.
 
-Một gauge về số tác vụ đang thực thi trong tiến trình có thể được tăng khi bắt đầu và giảm trong khối finally. Nhưng nó chỉ mô tả tiến trình đó. Nó không thay thế gauge về số recovery request bền vững đang chờ trong cơ sở dữ liệu.
+A gauge for in-flight tasks in a process can be incremented on entry and decremented in a `finally` block. However, it only describes that process. It does not replace a gauge for durable pending recovery requests in the database.
 
-## 5. Phân loại kết quả theo ngữ nghĩa bảo mật
+## 5. Classify outcomes by security semantics
 
-Một bằng chứng sai không nhất thiết là lỗi kỹ thuật. Một quyết định từ chối đúng chính sách có thể là hành vi bảo vệ mong muốn.
+Invalid evidence is not necessarily a technical error. A denial that follows policy may be the desired protective behavior.
 
-Với recovery_operations_total, có thể dùng tập result hữu hạn:
+For recovery_operations_total, a bounded set of `result` values can be used:
 
-| result | Ý nghĩa minh họa |
+| result | Illustrative meaning |
 | --- | --- |
-| success | Thao tác được định nghĩa đã hoàn thành thành công |
-| denied | Thao tác kết thúc bằng quyết định không cho phép |
-| error | Thao tác không hoàn thành do lỗi kỹ thuật |
-| timeout | Không có kết quả cuối trong thời hạn của lần xử lý |
-| cancelled | Lần xử lý bị hủy theo hợp đồng đã định nghĩa |
+| success | The defined operation completed successfully |
+| denied | The operation ended in a decision not to allow |
+| error | The operation did not complete due to a technical error |
+| timeout | No final outcome within the execution deadline |
+| cancelled | Execution was cancelled according to the defined contract |
 
-Danh sách này không bắt buộc áp dụng nguyên vẹn cho mọi thao tác. Cần xác định result hợp lệ cho từng operation và không gán cùng một ý nghĩa cho hai mã khác nhau.
+This list is not mandatory across every operation as-is. Valid `result` values should be defined per operation, and two different codes must not be assigned the same meaning.
 
-Ví dụ:
+For example:
 
-- Token sai hoặc hết hạn có thể là denied khi bộ kiểm tra đã đưa ra quyết định đó.
-- Cơ sở dữ liệu không truy cập được là error.
-- Nhà cung cấp chưa trả lời kịp là timeout; điều này không luôn chứng minh tác động bên ngoài chưa xảy ra.
-- Một request không đủ bằng chứng bị từ chối là kết quả nghiệp vụ, không tự là service outage.
+- An invalid or expired token may be `denied` when the verifier made that determination.
+- An unreachable database is `error`.
+- A provider not responding in time is `timeout`; this does not always prove that external side effects did not occur.
+- A request rejected for insufficient evidence is a business outcome, not automatically a service outage.
 
-Các mã lý do, nếu cần đưa vào metric, phải được nhóm thành danh mục có giới hạn. Không dùng nguyên exception message hoặc nội dung đầu vào làm reason.
+Reason codes, if included in metrics, must be grouped into a bounded catalog. Never use raw exception messages or input content as a `reason`.
 
-Không gọi mọi lần kiểm tra sai là “fraud”. Có thể đó là người dùng nhầm mã, mã đã được dùng hoặc một đợt tấn công. Metrics giúp nhận biết xu hướng; kết luận cần thêm ngữ cảnh và dữ liệu được truy cập đúng quyền.
+Do not label every failed check as "fraud." It could be a user mistyping a code, an already-used code, or an attack wave. Metrics help spot trends; drawing conclusions requires additional context and properly authorized data access.
 
-## 6. Đặt điểm đo đúng ranh giới xử lý
+## 6. Place measurement points at the right processing boundaries
 
-Instrumentation nên có một chủ thể chịu trách nhiệm cho mỗi sự kiện. Nếu controller, service và consumer cùng tăng requests_created cho một giao dịch, dashboard sẽ đếm nhiều lần.
+Instrumentation should have a single responsible emitter per event. If a controller, service, and consumer all increment requests_created for one transaction, dashboards will overcount.
 
-Có thể phân chia:
+Responsibilities can be divided as follows:
 
-- HTTP middleware đo mỗi lần endpoint xử lý.
-- Thành phần kiểm tra bằng chứng đo từng lần verifier thực sự chạy.
-- Thành phần ra quyết định đo quyết định policy.
-- Nguồn sự kiện sau commit hoặc bộ tổng hợp tương ứng đo tác vụ đã hoàn tất.
-- Worker chuyển phát đo từng lần gọi nhà cung cấp.
-- Job đọc trạng thái bền vững đo backlog theo phạm vi.
+- HTTP middleware measures each request handled by an endpoint.
+- The evidence verification component measures each time the verifier actually runs.
+- The decision component measures policy decisions.
+- A post-commit event source or corresponding aggregator measures completed actions.
+- The delivery worker measures each provider call.
+- A job reading durable state measures backlog by scope.
 
-Mã giả đo một thao tác kỹ thuật:
+Pseudocode for measuring a technical operation:
 
 ~~~text
 start = monotonicClock()
@@ -153,49 +153,49 @@ finally:
     observe elapsed monotonic duration with the same dimensions
 ~~~
 
-Mã giả này chỉ mô tả số lần thực thi thao tác. Nó không chứng minh một thay đổi nghiệp vụ đã commit. Counter tác vụ hoàn tất phải có điểm ghi nhận riêng.
+This pseudocode only describes operation execution counts. It does not prove that a business change committed. The completed-actions counter must have its own recording point.
 
-Cần tránh hai lỗi đối xứng:
+Avoid two symmetric mistakes:
 
-1. Tăng metric thành công trước commit, rồi giao dịch rollback.
-2. Chỉ đo nhánh thành công, khiến lỗi, timeout và hủy biến mất khỏi thống kê độ trễ.
+1. Incrementing a success metric before commit, followed by a transaction rollback.
+2. Measuring only the success branch, causing errors, timeouts, and cancellations to disappear from latency statistics.
 
-Khi retry diễn ra, mỗi lần thực thi kỹ thuật có thể được đếm riêng. Nhưng số request mới hoặc số tác vụ nghiệp vụ duy nhất không được tự tăng theo mỗi retry. Nếu cần phân biệt, dùng một nhãn hữu hạn như attempt_kind với giá trị initial hoặc retry; không gắn số lần thử không giới hạn vào nhãn.
+When retries happen, each technical execution can be counted separately. However, the count of new requests or unique business actions must not automatically increase with every retry. If distinction is needed, use a bounded label such as `attempt_kind` with values `initial` or `retry`; never attach unbounded attempt numbers as a label.
 
-## 7. Metrics trong tiến trình và số liệu suy ra từ sự kiện
+## 7. In-process metrics vs. event-derived counts
 
-Counter trong bộ nhớ thường phục vụ quan sát vận hành với độ trễ thấp. Nó không phải sổ cái giao dịch.
+An in-memory counter typically serves low-latency operational observability. It is not a transaction ledger.
 
-Có thể xảy ra khoảng hở:
+Gaps can occur:
 
-- Giao dịch commit nhưng tiến trình dừng trước khi tăng counter.
-- Counter đã tăng nhưng chưa được thu thập thì tiến trình dừng.
-- Consumer xử lý lại cùng sự kiện và tăng counter thêm lần nữa.
-- Một đoạn dữ liệu bị thiếu khi exporter hoặc collector gặp lỗi.
+- A transaction commits, but the process stops before incrementing the counter.
+- The counter increments, but the process stops before it is scraped or collected.
+- A consumer reprocesses the same event and increments the counter again.
+- A segment of data is missing when an exporter or collector fails.
 
-Vì vậy cần phân biệt hai nguồn:
+Therefore, distinguish two sources:
 
-| Nguồn | Ưu điểm | Giới hạn cần công bố |
+| Source | Strengths | Limitations to disclose |
 | --- | --- | --- |
-| Instrumentation trực tiếp trong tiến trình | Nhanh, phản ánh lỗi và độ trễ kỹ thuật | Có thể mất quan sát khi crash hoặc mất thu thập |
-| Tổng hợp từ sự kiện bền vững | Có thể đối soát, xử lý sự kiện đến muộn và loại trùng | Có độ trễ và cần trạng thái tổng hợp đáng tin |
-| Đọc trạng thái hiện tại | Phù hợp với backlog và trạng thái còn tồn tại | Không tự tái dựng toàn bộ chuyển trạng thái trong quá khứ |
+| Direct in-process instrumentation | Fast; reflects technical errors and latency | Observations may be lost on crash or collection drop |
+| Aggregation from durable events | Can be reconciled, handles late events and deduplication | Has latency and requires reliable aggregation state |
+| Reading current state | Suitable for backlog and currently open state | Does not by itself reconstruct all past state transitions |
 
-Nếu cần số liệu nghiệp vụ có thể đối soát, có thể xây một projection từ sự kiện đã commit. Bộ tổng hợp dùng event ID để nhận biết trùng, nhưng event ID chỉ là dữ liệu xử lý nội bộ, không phải label của time series.
+If reconcilable business figures are needed, a projection can be built from committed events. The aggregator uses the event ID to detect duplicates, though the event ID is internal processing data and not a time-series label.
 
-Việc “tăng tổng rồi đánh dấu đã xử lý” vẫn có thể đếm trùng nếu tiến trình dừng giữa hai bước. Trạng thái nhận biết sự kiện và thay đổi tổng cần có cơ chế nhất quán phù hợp. Sau đó mới xuất các giá trị tổng hợp theo hợp đồng metric.
+A pattern of "increment total, then mark processed" can still double-count if the process stops between the two steps. Event tracking state and total updates need an appropriate consistency mechanism before emitting aggregated values per the metric contract.
 
-Không cộng số đếm trực tiếp và số đếm projection vào nhau nếu chúng đang mô tả cùng một tập sự kiện. Nếu giữ cả hai để đối soát, đặt tên hoặc nguồn rõ ràng và giải thích độ trễ khác nhau.
+Do not add direct counts and projection counts together if they describe the same set of events. If both are kept for reconciliation, label their names or sources clearly and document the difference in latency.
 
-Metrics có thể được suy ra từ audit hoặc sự kiện nghiệp vụ, nhưng sự tồn tại của một điểm metric không thay thế việc kiểm tra lịch sử audit khi điều tra một request cụ thể.
+Metrics can be derived from audit or business events, but the existence of a metric data point does not replace inspecting the audit history when investigating a specific request.
 
-## 8. Labels phải có tập giá trị hữu hạn
+## 8. Labels must have a bounded value set
 
-Mỗi tổ hợp label tạo thêm time series. Nếu dùng account ID, request ID hoặc email làm nhãn, số series có thể tăng theo số người dùng, đồng thời biến hệ thống metrics thành nơi chứa dữ liệu định danh.
+Every label combination creates an additional time series. Using an account ID, request ID, or email as a label can cause series counts to grow with the user base while turning the metrics system into a store of identifying data.
 
-Những nhãn có thể cân nhắc khi có ngân sách rõ:
+Labels to consider when budget is clearly defined:
 
-| Nhãn | Ví dụ tập giá trị hữu hạn |
+| Label | Example bounded value set |
 | --- | --- |
 | operation | initiate, challenge_verify, authorize, execute |
 | purpose | password_reset, mfa_replace, passkey_rebind |
@@ -204,110 +204,110 @@ Những nhãn có thể cân nhắc khi có ngân sách rõ:
 | method_family | recovery_code, enrolled_factor, manual_review |
 | queue | notification, review, audit_forwarding |
 
-Không cần gắn tất cả nhãn vào mọi metric. Chỉ giữ những chiều phân tích thực sự dùng.
+Not every label needs to be attached to every metric. Keep only the analytical dimensions that are actually used.
 
-Không đưa vào labels:
+Do not put in labels:
 
-- Account ID, recovery request ID, event ID hoặc session ID.
-- Email, số điện thoại, token, OTP hoặc mã dự phòng.
-- IP, user agent đầy đủ, URL có query string.
-- Trace ID hoặc một timestamp mới cho mỗi quan sát.
-- Exception message và lý do tự do do client cung cấp.
+- Account ID, recovery request ID, event ID, or session ID.
+- Email, phone number, token, OTP, or backup code.
+- IP address, full user agent, or URLs containing query strings.
+- Trace ID or a new timestamp per observation.
+- Exception messages or free-form client-supplied reasons.
 
-[Prometheus — Metric and label naming](https://prometheus.io/docs/practices/naming/) khuyến nghị tránh những chiều có số giá trị rất lớn hoặc không giới hạn, gồm user ID và email.
+[Prometheus — Metric and label naming](https://prometheus.io/docs/practices/naming/) advises against dimensions with very large or unbounded cardinality, including user IDs and emails.
 
-Hash email hoặc request ID không làm giảm số giá trị. Nó cũng không tự loại bỏ khả năng nhận dạng hoặc đối chiếu dữ liệu.
+Hashing an email or request ID does not reduce cardinality. Nor does it automatically remove identifiability or data correlation risk.
 
-Một phép tính ngân sách minh họa: nếu một metric có 5 operation, 4 result và 3 purpose thì có thể tạo tới 60 tổ hợp trên mỗi tập resource. Nếu nhân thêm 20 instance và nhiều bucket histogram, số series tăng tiếp. Đây là giới hạn lý thuyết để lập ngân sách, không có nghĩa mọi tổ hợp đều thực sự tồn tại hoặc hợp lệ.
+An illustrative budget calculation: if a metric has 5 operations, 4 results, and 3 purposes, it can create up to 60 combinations per resource set. Multiplied by 20 instances and multiple histogram buckets, the series count grows further. This is a theoretical upper bound for budgeting, not an assertion that every combination actually exists or is valid.
 
-Tenant ID cũng cần được cân nhắc như một chiều có thể tăng mạnh. Nếu cần phân tích sâu từng tenant, có thể dùng hệ thống phân tích có quyền truy cập và mô hình chi phí phù hợp thay vì mặc định gắn mọi tenant vào mọi metric.
+Tenant ID must also be evaluated as a potentially high-growth dimension. If deep per-tenant analysis is required, use an analytics system with appropriate access controls and cost models rather than attaching every tenant to every metric by default.
 
-## 9. Thu thập và bảo vệ đường đi telemetry
+## 9. Collect and protect the telemetry pipeline
 
-Một kiến trúc có thể gồm:
+An architecture might include:
 
 ~~~mermaid
 flowchart LR
-    A[Recovery Service và workers] --> B[Metrics SDK hoặc endpoint metrics]
-    B --> C[Collector hoặc hệ thống scrape]
-    C --> D[Kho time series]
-    D --> E[Dashboard và cảnh báo]
-    F[Sự kiện đã commit] --> G[Bộ tổng hợp có nhận biết trùng]
+    A[Recovery Service and workers] --> B[Metrics SDK or metrics endpoint]
+    B --> C[Collector or scraping system]
+    C --> D[Time-series store]
+    D --> E[Dashboards and alerts]
+    F[Committed events] --> G[Deduplicating aggregator]
     G --> C
-    H[Trạng thái request và hàng đợi] --> I[Job đo backlog theo phạm vi]
+    H[Request and queue state] --> I[Scoped backlog measurement job]
     I --> C
 ~~~
 
-Sơ đồ là các lựa chọn nguồn bổ sung. Không bắt buộc thu cùng một metric qua mọi đường, vì điều đó có thể tạo writer trùng.
+The diagram shows complementary source options. It is not mandatory to collect the same metric through every path, as doing so can create duplicate writers.
 
-Cần xác định:
+Specify:
 
-- Metric được push hay scrape, tại ranh giới nào.
-- Resource nào phân biệt instance, môi trường và phiên bản triển khai.
-- Độ trễ, kích thước buffer và giới hạn tài nguyên chấp nhận được.
-- Ai có quyền đọc endpoint, collector và dashboard.
-- Cách bảo vệ thông tin khi truyền và cấu hình kết nối.
-- Cách xử lý khi backend không khả dụng.
+- Whether metrics are pushed or scraped, and at which boundary.
+- Which resource attributes distinguish instance, environment, and deployment version.
+- Acceptable latency, buffer sizes, and resource limits.
+- Who has read access to endpoints, collectors, and dashboards.
+- How information in transit and connection configurations are protected.
+- How to handle backend unavailability.
 
-Instrumentation không nên gọi đồng bộ một backend chậm trong lúc đang giữ khóa request hoặc tài khoản. Đường đi metrics cần có giới hạn tài nguyên để không làm hỏng luồng khôi phục khi hệ thống quan sát gặp sự cố.
+Instrumentation should not synchronously call a slow backend while holding a request or account lock. The metrics path needs resource bounds so an observability outage does not break the recovery flow.
 
-Metrics riêng tư vẫn có thể tiết lộ hoạt động: một nhóm rất ít người dùng, một nhánh xem xét nhạy cảm hoặc thời điểm thay đổi yếu tố. Dashboard và API truy vấn cần quyền truy cập phù hợp; số liệu tổng hợp không mặc nhiên là dữ liệu công khai.
+Private metrics can still reveal activity: a very small user group, a sensitive review branch, or the timing of factor changes. Dashboards and query APIs require proper access control; aggregate metrics are not public data by default.
 
-Nếu dùng exemplar để liên kết quan sát tới trace, áp dụng chính sách bảo vệ riêng. Không biến exemplar thành cách đưa token hoặc dữ liệu định danh vào metric, và không thêm trace ID thành label thường xuyên.
+If exemplars are used to link observations to traces, apply a separate protection policy. Do not turn exemplars into a way to inject tokens or identifying data into metrics, and do not add trace ID as a regular label.
 
-## 10. Temporality, restart và nhiều instance
+## 10. Temporality, restarts, and multiple instances
 
-Một giá trị tổng hợp chỉ có ý nghĩa khi biết khoảng thời gian nó bao phủ.
+An aggregate value is only meaningful when the time interval it covers is known.
 
-- Cumulative biểu diễn tổng kể từ một thời điểm bắt đầu của stream.
-- Delta biểu diễn thay đổi trong một khoảng thời gian.
+- Cumulative represents the total since a stream start time.
+- Delta represents the change over a time interval.
 
-[OpenTelemetry — Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/) mô tả các kiểu temporality, thời điểm bắt đầu stream và nguyên tắc một writer cho mỗi stream. Đây là cơ sở để hiểu đúng reset, các khoảng thu thập và việc chuyển đổi ở collector.
+[OpenTelemetry — Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/) describes temporality types, stream start times, and the single-writer principle per stream. This is the foundation for properly interpreting resets, collection intervals, and collector conversions.
 
-Không coi một tổng delta là giá trị cumulative rồi áp dụng công thức rate như thể nó tăng liên tục. Nếu có bước chuyển đổi, cần cấu hình và định tuyến giữ được trạng thái của stream theo hợp đồng.
+Do not treat a delta sum as a cumulative value and apply a `rate` formula as if it increases monotonically. If conversion is performed, configuration and routing must preserve stream state according to the contract.
 
-Mỗi instance phải được phân biệt ở lớp resource trước khi tổng hợp. Nếu hai writer ghi cùng một stream mà không phân biệt nguồn, dữ liệu có thể chồng lấn. Ngược lại, khi truy vấn toàn dịch vụ cần tổng hợp các instance đúng cách.
+Each instance must be distinguished at the resource layer before aggregation. If two writers write to the same stream without distinguishing source, data can overlap. Conversely, service-wide queries must aggregate across instances properly.
 
-Đối với gauge đọc trạng thái dùng chung, phải biết có bao nhiêu nguồn đang xuất cùng một giá trị:
+For gauges reading shared state, know how many sources are emitting the same value:
 
-- Mỗi worker báo số công việc cục bộ không trùng nhau: có thể cộng theo phạm vi phù hợp.
-- Mười instance cùng đọc tổng backlog của một queue dùng chung: cộng cả mười sẽ nhân sai backlog lên mười lần.
-- Nhiều queue partition rời nhau: có thể cộng snapshot khi phạm vi và thời điểm được định nghĩa phù hợp.
+- Each worker reports non-overlapping local tasks: can be summed within the appropriate scope.
+- Ten instances all read the total backlog of one shared queue: summing all ten erroneously multiplies the backlog by ten.
+- Multiple disjoint queue partitions: snapshots can be summed when scope and timing are properly defined.
 
-Một lựa chọn là chỉ có một publisher cho một snapshot dùng chung. Nếu có chuyển quyền publisher, cần bảo đảm bên tiêu thụ không vô tình cộng cả giá trị cũ và mới.
+One option is having a single publisher for a shared snapshot. If publisher ownership transfers, ensure consumers do not accidentally sum both old and new values.
 
-Dữ liệu thiếu không được tự hiểu là số không. Counter về một kết quả hiếm gặp có thể cần được khởi tạo khi hợp lý; nhưng một target không được scrape hoặc exporter ngừng hoạt động cần được nhận diện bằng tín hiệu sức khỏe riêng.
+Missing data must not be silently interpreted as zero. A counter for a rare outcome may need initialization where appropriate; however, an unscraped target or stopped exporter must be detected through separate health signals.
 
-## 11. Đo độ trễ kỹ thuật và thời gian giải quyết request
+## 11. Measure technical latency and request resolution time
 
-Hai đại lượng này có bản chất khác nhau:
+These two quantities are fundamentally different:
 
-| Đại lượng | Điểm bắt đầu và kết thúc | Điều cần lưu ý |
+| Quantity | Start and end points | Things to note |
 | --- | --- | --- |
-| Độ trễ thao tác | Bắt đầu và kết thúc một lần xử lý trong tiến trình | Dùng đồng hồ monotonic cho elapsed time |
-| Độ trễ phụ thuộc | Trước và sau một lần gọi dịch vụ ngoài | Ghi rõ timeout và retry |
-| Thời gian chờ queue | Khi đủ điều kiện vào queue đến khi được nhận xử lý | Cần timestamp và ngữ nghĩa đồng nhất |
-| Thời gian giải quyết request | Tạo request đến chuyển kết thúc hợp lệ | Có thể bao gồm chờ người dùng hoặc xem xét thủ công |
+| Operation latency | Start and end of a single in-process execution | Use a monotonic clock for elapsed time |
+| Dependency latency | Before and after an external service call | Record timeouts and retries explicitly |
+| Queue wait time | From when eligible in queue to when picked up for processing | Requires consistent timestamps and semantics |
+| Request resolution time | Request creation to valid terminal transition | May include user wait time or manual review |
 
-Đối với phép đo qua nhiều tiến trình, timestamp cần nguồn và giả định đồng bộ đồng hồ rõ ràng. Giá trị âm hoặc bất thường cần được nhận diện, không âm thầm biến thành số không để dashboard đẹp hơn.
+For measurements spanning multiple processes, timestamps need a clear source and clock-synchronization assumptions. Negative or anomalous values must be flagged, not silently turned into zero to make dashboards look nicer.
 
-Bucket của histogram phải phù hợp với đại lượng. Một cấu hình mili giây tới vài giây có thể phù hợp với thao tác kỹ thuật, nhưng không đủ để mô tả request chờ xem xét hàng giờ. Dùng đơn vị nhất quán, chẳng hạn seconds, và thiết kế biên bucket theo câu hỏi cần trả lời.
+Histogram buckets must match the quantity. A millisecond-to-few-seconds configuration may suit technical operations, but is insufficient for requests waiting hours in review. Use consistent units, such as seconds, and design bucket boundaries around the questions being asked.
 
-Histogram thời gian giải quyết chỉ chứa request đã kết thúc sẽ bỏ qua những request còn đang chờ. Nếu số request mắc kẹt tăng, độ trễ của phần đã kết thúc vẫn có thể trông tốt. Cần xem thêm:
+A resolution-time histogram containing only finished requests omits requests still pending. If stuck requests grow, the latency of finished ones can still look healthy. Also monitor:
 
-- Số lượng đang chờ theo trạng thái có giới hạn.
-- Tuổi của request chờ lâu nhất.
-- Phân bố tuổi backlog nếu có nguồn đo phù hợp.
-- Số request kết thúc theo outcome.
-- Độ mới của snapshot backlog.
+- Pending counts by bounded state.
+- Age of the oldest pending request.
+- Backlog age distribution if an appropriate measurement source exists.
+- Closed request counts by outcome.
+- Freshness of the backlog snapshot.
 
-Tuổi request chờ lâu nhất có thể tăng cả khi hệ thống vẫn xử lý công việc khác. Không diễn giải nó như độ trễ trung bình, và không dùng nó thay toàn bộ phân bố.
+The age of the oldest pending request can rise even while the system continues processing other work. Do not interpret it as average latency, and do not use it as a substitute for the full distribution.
 
-## 12. Truy vấn minh họa và giới hạn diễn giải
+## 12. Illustrative queries and interpretation limits
 
-Các ví dụ dưới dùng tên xuất theo kiểu Prometheus và giả định đã lọc đúng job, môi trường cùng phạm vi triển khai. Chúng không phải lệnh cần chạy để viết bài này.
+The examples below use Prometheus-style export names and assume proper filtering by job, environment, and deployment scope. They are not commands required to author this article.
 
-### 12.1. Tốc độ HTTP request vào endpoint khởi tạo
+### 12.1. HTTP request rate to the initiation endpoint
 
 ~~~promql
 sum(
@@ -318,9 +318,9 @@ sum(
 )
 ~~~
 
-Metric này đếm HTTP request, bao gồm những lần gọi không tạo recovery request mới. Nó không phải số tài khoản duy nhất đang mất quyền truy cập.
+This metric counts HTTP requests, including calls that do not create a new recovery request. It is not the number of unique accounts currently losing access.
 
-### 12.2. Tỷ trọng lỗi kỹ thuật của thao tác kiểm tra challenge
+### 12.2. Technical error ratio of the challenge verification operation
 
 ~~~promql
 sum(
@@ -339,11 +339,11 @@ sum(
 )
 ~~~
 
-Mẫu số gồm những lần thực thi đã được ghi nhận theo hợp đồng, kể cả từ chối hợp lệ. Đây là tỷ trọng lỗi kỹ thuật trong các lần kiểm tra, không phải xác suất tài khoản bị chiếm đoạt.
+The denominator includes executions recorded per the contract, including legitimate denials. This is the ratio of technical errors among verification calls, not the probability of account takeover.
 
-Khi mẫu số bằng không hoặc dữ liệu không đủ, cần hiển thị trạng thái không đủ quan sát. Không ép thành 0% rồi kết luận hệ thống khỏe. Với lưu lượng thấp, cần nhìn thêm số quan sát để đánh giá mức ý nghĩa.
+When the denominator is zero or data is insufficient, display an insufficient-observation state. Do not force it to 0% and conclude the system is healthy. At low traffic, also look at sample counts to assess significance.
 
-### 12.3. P95 độ trễ thao tác từ classic histogram
+### 12.3. Operation P95 latency from a classic histogram
 
 ~~~promql
 histogram_quantile(
@@ -356,62 +356,62 @@ histogram_quantile(
 )
 ~~~
 
-Ví dụ yêu cầu các instance dùng biên bucket tương thích cho metric được tổng hợp. Kết quả là một ước lượng theo bucket và dữ liệu trong cửa sổ, không phải giới hạn chắc chắn cho mọi request.
+This example requires instances to use compatible bucket boundaries for the aggregated metric. The result is an estimate from buckets and window data, not a guaranteed bound for every request.
 
-[Prometheus — Histograms and summaries](https://prometheus.io/docs/practices/histograms/) giải thích việc tổng hợp histogram rồi tính quantile. Không lấy trung bình P95 của từng instance để gọi đó là P95 toàn dịch vụ.
+[Prometheus — Histograms and summaries](https://prometheus.io/docs/practices/histograms/) explains aggregating histograms before computing quantiles. Do not average per-instance P95 values and call that the service-wide P95.
 
-Khi thay đổi cách chia bucket hoặc loại histogram, cần kế hoạch chuyển đổi và truy vấn tương ứng. Không trộn dữ liệu không tương thích rồi coi biểu đồ sau triển khai là liên tục về ngữ nghĩa.
+When changing bucket boundaries or histogram types, prepare a migration plan and update queries accordingly. Do not mix incompatible data and treat the post-deployment chart as semantically continuous.
 
-## 13. Tỷ lệ hoàn tất phải có quần thể và cửa sổ rõ
+## 13. Completion rates require clear populations and windows
 
-Công thức “số hoàn tất trong giờ chia số tạo mới trong giờ” thường không phải tỷ lệ hoàn tất của nhóm request được tạo trong giờ đó.
+The formula "completions in an hour divided by creations in that hour" is usually not the completion rate of the cohort created during that hour.
 
-Ví dụ, một giờ có 100 request mới. Cùng giờ, 120 request hoàn tất, gồm 70 request mới và 50 request tạo từ trước. Phép chia cho kết quả 120%, nhưng không có nghĩa hệ thống có tỷ lệ hoàn tất trên 100%; tử và mẫu đang thuộc hai quần thể khác nhau.
+For example, 100 new requests arrive in an hour. In the same hour, 120 requests complete, consisting of 70 new requests and 50 created earlier. The ratio yields 120%, which does not mean the system has a completion rate above 100%; numerator and denominator belong to two different populations.
 
-Có thể phân biệt:
+Distinguish:
 
-1. **Tỷ trọng outcome trong các request đã đóng:** số đóng với outcome completed chia tổng request đóng trong cùng phạm vi. Nó mô tả cơ cấu kết quả được giải quyết trong cửa sổ.
-2. **Tỷ lệ hoàn tất của một nhóm khởi tạo:** chọn các request được tạo trong cùng khoảng thời gian, rồi theo dõi kết quả của chính nhóm đó sau một khoảng quan sát phù hợp.
-3. **Thông lượng hoàn tất:** số request hoặc tác vụ hoàn tất trên một đơn vị thời gian.
+1. **Outcome share among closed requests:** closed with outcome `completed` divided by total closed requests in the same scope. It describes the mix of resolved outcomes within the window.
+2. **Completion rate of a creation cohort:** select requests created in the same time interval, then track the outcomes of that exact group after an appropriate observation window.
+3. **Completion throughput:** number of requests or actions completed per unit time.
 
-Phân tích theo nhóm khởi tạo thường cần dữ liệu sự kiện hoặc trạng thái có khả năng nối theo request trong hệ thống phân tích được bảo vệ. Không cần đưa request ID vào labels để làm việc đó.
+Cohort analysis typically requires event or state data joinable by request inside a protected analytics system. There is no need to put request IDs into metric labels to achieve this.
 
-Những request vẫn đang chờ ở cuối khoảng quan sát phải được biểu diễn đúng. Không loại chúng khỏi mẫu số rồi gọi kết quả còn lại là tỷ lệ hoàn tất của tất cả người dùng.
+Requests still pending at the end of the observation window must be represented accurately. Do not drop them from the denominator and call the remainder the completion rate for all users.
 
-Tỷ lệ từ chối tăng có thể do tấn công, thay policy, lỗi sử dụng hoặc thay đổi cơ cấu luồng. Không tối ưu chỉ để “success rate” tăng bằng cách bỏ kiểm soát bằng chứng hoặc giảm điều kiện xác minh.
+A rising denial rate may stem from an attack, a policy change, usage errors, or a shift in flow composition. Do not optimize solely to raise "success rate" by removing evidence checks or weakening verification conditions.
 
-## 14. Quan sát chính đường thu thập metrics
+## 14. Monitor the metrics collection pipeline itself
 
-Một dashboard yên lặng có thể là hệ thống không có hoạt động hoặc hệ thống đã ngừng phát số liệu. Cần nhìn được sức khỏe đường telemetry.
+A quiet dashboard can mean either an idle system or a system that stopped emitting metrics. You need visibility into the health of the telemetry pipeline.
 
-Những tín hiệu có thể theo dõi:
+Signals to track include:
 
-- Target có được scrape hoặc exporter có đang gửi thành công không.
-- Độ trễ xuất metric và tuổi của snapshot cuối.
-- Buffer hoặc queue telemetry có tồn đọng không.
-- Có quan sát bị bỏ do giới hạn tài nguyên hoặc số tổ hợp nhãn không.
-- Collector có đang từ chối dữ liệu hoặc gặp lỗi định dạng không.
-- Bộ tổng hợp từ sự kiện đã xử lý tới đâu và còn backlog bao nhiêu.
-- Một metric có đột ngột tăng số series sau thay đổi cấu hình không.
+- Whether targets are being scraped or exporters are sending successfully.
+- Metric export latency and age of the last snapshot.
+- Whether telemetry buffers or queues are backing up.
+- Whether observations are dropped due to resource limits or label cardinality caps.
+- Whether collectors are rejecting data or encountering formatting errors.
+- How far the event-based aggregator has processed and how much backlog remains.
+- Whether a metric suddenly experiences a series spike after a configuration change.
 
-Độ trễ đường metrics cần được phân biệt với độ trễ phục hồi tài khoản. Một biểu đồ giảm thông lượng có thể do dữ liệu chưa tới, không phải do luồng nghiệp vụ ngừng hoàn toàn.
+Metrics pipeline latency must be distinguished from account recovery latency. A drop in charted throughput may mean data has not arrived yet, not that the business flow stopped completely.
 
-Việc lấy mẫu trace không nên vô tình trở thành cơ chế chọn những lần được tăng counter nếu mục tiêu là đếm mọi lần thực thi. Nếu metric được suy từ trace đã lấy mẫu, phải nêu rõ đó là ước lượng và hiểu cơ chế lấy mẫu trước khi so sánh với số liệu đầy đủ.
+Trace sampling should not accidentally become the selector for which executions increment a counter if the goal is to count every execution. If metrics are derived from sampled traces, explicitly state that they are estimates and understand the sampling mechanism before comparing against complete counts.
 
-Quy trình điều tra có thể liên kết metric tổng hợp với log, trace và audit theo quyền phù hợp. Metrics chỉ cung cấp tín hiệu để khoanh vùng; không tự là lý do đủ để thu hồi mọi session hoặc khóa một nhóm tài khoản.
+Investigation workflows can link aggregate metrics to logs, traces, and audit records under appropriate permissions. Metrics only provide signals for scoping; they are never sufficient on their own to revoke all sessions or lock a group of accounts.
 
-## 15. Tình huống vận dụng
+## 15. Applied scenario
 
-Sau một lần triển khai, số recovery request mới gần như không đổi, nhưng P95 của challenge_verify tăng. Đồng thời, timeout tăng, hàng đợi thông báo già hơn và tỷ trọng request còn chờ tăng.
+After a deployment, new recovery requests remain nearly unchanged, while the P95 of `challenge_verify` increases. At the same time, timeouts rise, the notification queue grows older, and the share of pending requests increases.
 
-Cách đọc dữ liệu cần giữ từng ý nghĩa:
+Reading the data requires keeping each meaning distinct:
 
-1. So sánh lỗi kỹ thuật với denied để phân biệt phụ thuộc bị chậm và quyết định bảo mật hợp lệ.
-2. Xem độ trễ của từng thao tác để xác định phần tăng nằm ở kiểm tra bằng chứng, chuyển phát hay bước khác.
-3. Kiểm tra sức khỏe collector và độ mới snapshot trước khi tin rằng backlog hoặc thông lượng thay đổi.
-4. Đọc số lần chuyển phát riêng với số thông báo duy nhất, vì retry có thể làm attempts tăng.
-5. Xem request đang chờ cùng thời gian giải quyết của request đã kết thúc để tránh bỏ qua phần mắc kẹt.
-6. Dùng dữ liệu có quyền truy cập phù hợp để điều tra giao dịch cụ thể, thay vì thêm email hoặc request ID vào label.
-7. Đối soát số liệu nghiệp vụ từ sự kiện bền vững nếu counter trong tiến trình có thể bị mất qua restart.
+1. Compare technical errors against `denied` to distinguish slow dependencies from legitimate security decisions.
+2. Inspect per-operation latency to determine whether the increase lies in evidence verification, delivery, or another step.
+3. Check collector health and snapshot freshness before trusting that backlog or throughput changed.
+4. Read delivery attempt counts separately from unique notifications, as retries can inflate attempts.
+5. Inspect pending requests alongside the resolution time of closed requests to avoid overlooking stuck flows.
+6. Use appropriately authorized data to investigate specific transactions rather than adding emails or request IDs to labels.
+7. Reconcile business counts from durable events if in-process counters could have been lost across restarts.
 
-Mỗi metric cần giữ rõ **đang đếm đối tượng nào, tại điểm nào, với tập nhãn nào và trong phạm vi thời gian nào**. Chỉ khi các định nghĩa đó nhất quán, số liệu thu thập mới giúp đánh giá luồng khôi phục mà không làm lộ bí mật hoặc tạo kết luận sai về hiệu quả kiểm soát bảo mật.
+Every metric must keep clear **what entity is being counted, at which boundary, with which label set, and over which time scope**. Only when these definitions are consistent can collected metrics help evaluate the recovery flow without leaking secrets or drawing false conclusions about security control effectiveness.

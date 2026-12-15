@@ -1,398 +1,398 @@
-# Giải thích quyết định tự động
+# Explaining Automated Decisions
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **quyết định tự động** với việc chỉ dùng công cụ để **hỗ trợ con người ra quyết định**, cũng như phân biệt quy tắc cố định, mô hình dự đoán và hệ thống tạo sinh.
-2. Mô tả chuỗi dữ liệu, quy tắc/mô hình, ngưỡng, kiểm soát và hành động tạo ra một quyết định có ảnh hưởng tới cá nhân.
-3. Thiết kế một **lời giải thích dễ hiểu, đúng với trường hợp cụ thể**: điều gì đã xảy ra, yếu tố nào có liên quan, điều gì còn bất định và cá nhân có thể làm gì tiếp theo.
-4. Hiểu giới hạn của các phương pháp giải thích mô hình, nhất là việc nhầm tương quan với nguyên nhân, nhầm độ quan trọng của đặc trưng với lời giải thích đầy đủ hoặc dùng một bản tóm tắt do AI tạo ra mà chưa kiểm chứng.
-5. Thiết lập khả năng **kiểm tra, sửa dữ liệu, khiếu nại và được con người xem xét có ý nghĩa** trong những trường hợp cần thiết.
-6. Gắn minh bạch và giải thích với **Privacy by Design**, tối thiểu hóa dữ liệu, giới hạn mục đích, quyền chủ thể dữ liệu, nhật ký kiểm toán, thời hạn lưu và đánh giá tác động quyền riêng tư.
+1. Distinguish **automated decisions** from simply using tools to **support human decision-making**, as well as distinguish fixed rules, predictive models, and generative systems.
+2. Describe the chain of data, rules/models, thresholds, controls, and actions that produce a decision affecting an individual.
+3. Design an **intelligible explanation tailored to the specific case**: what happened, which factors were relevant, what remains uncertain, and what the individual can do next.
+4. Understand the limits of model explanation techniques, especially confusing correlation with causation, mistaking feature importance for a complete explanation, or using an unverified AI-generated summary.
+5. Establish mechanisms for **inspection, data correction, appeals, and meaningful human review** where necessary.
+6. Connect transparency and explainability to **Privacy by Design**, data minimization, purpose limitation, data subject rights, audit logging, retention limits, and privacy impact assessments.
 
-> **Thông điệp chính:** Một thông báo “hệ thống đã quyết định” không phải là lời giải thích. Tổ chức cần hiểu **quy trình nào đã tạo kết quả, dữ liệu nào được sử dụng, giới hạn/khả năng sai ở đâu và cách cá nhân có thể kiểm tra hoặc phản hồi**. Mức độ chi tiết, hình thức giải thích và các quyền bắt buộc phụ thuộc vào loại quyết định, tác động và quy định áp dụng.
+> **Key takeaway:** A message saying "the system decided" is not an explanation. Organizations must understand **which process produced the outcome, which data was used, where limits or potential errors lie, and how individuals can verify or respond**. Required detail, explanation format, and mandatory rights depend on decision type, impact, and applicable regulations.
 
-**Lưu ý về pháp luật:** Các khái niệm như *automated decision-making*, *profiling*, *human intervention* và quyền liên quan được quy định khác nhau giữa các quốc gia và lĩnh vực. Ví dụ, GDPR của Liên minh châu Âu có những quy định riêng liên quan đến quyết định chỉ dựa trên xử lý tự động với hậu quả pháp lý hoặc ảnh hưởng đáng kể tương tự, nhưng **không thể suy ra mọi quyết định có thuật toán đều chịu cùng một cơ chế, hoặc mọi cá nhân ở mọi nơi có một quyền giải thích giống hệt nhau**. Bài học trình bày phương pháp thiết kế và kiểm soát; khi triển khai phải xác định luật, ngoại lệ và nghĩa vụ thực tế.
+**Legal note:** Concepts such as *automated decision-making*, *profiling*, *human intervention*, and related rights are defined differently across jurisdictions and sectors. For example, the EU GDPR contains specific rules regarding decisions based solely on automated processing that produce legal or similarly significant effects, yet **one cannot infer that every algorithmic decision falls under the same mechanism or that every individual everywhere holds an identical right to explanation**. This lesson presents design and control methods; during implementation, you must determine actual laws, exceptions, and obligations.
 
-## 2. Quyết định tự động là gì?
+## 2. What Is an Automated Decision?
 
-### 2.1. Từ dữ liệu đầu vào đến một kết quả có hiệu lực
+### 2.1. From Input Data to an Effective Outcome
 
-**Quyết định tự động** là kết quả mà một hệ thống tạo ra và áp dụng thông qua quy tắc hoặc công nghệ xử lý dữ liệu, có thể không cần con người trực tiếp xem xét từng trường hợp.
+An **automated decision** is an outcome that a system generates and applies via data-processing rules or technologies, potentially without direct human review of each individual case.
 
-Ví dụ:
+Examples:
 
-- Một hệ thống tự động **không cấp chứng chỉ** khi chưa hoàn thành đủ yêu cầu khóa học.
-- Một bộ lọc giao dịch **tạm giữ đơn** để xác minh bổ sung khi phát hiện tín hiệu bất thường.
-- Một nền tảng tự động **đưa hồ sơ vào hàng chờ** hỗ trợ dựa trên điểm dự đoán.
-- Một hệ thống tự động **phân hạng ưu tiên** hoặc đề xuất các lựa chọn cho từng người.
-- Một quy trình tự động **từ chối đăng ký dịch vụ** nếu một điều kiện bắt buộc không được đáp ứng.
+- A system automatically **withholds a certificate** when required course items are incomplete.
+- A transaction filter **places an order on hold** for additional verification when anomalous signals appear.
+- A platform automatically **queues a profile** for support outreach based on a predictive score.
+- A system automatically **ranks priority** or recommends options per person.
+- An automated workflow **rejects a service registration** if a mandatory condition is unmet.
 
-Không phải mọi kết quả tự động đều có tác động như nhau. Hiển thị gợi ý bài đọc và từ chối cơ hội tuyển dụng đều có thể dùng thuật toán, nhưng rủi ro, nhu cầu giải thích và cơ chế kiểm tra khác biệt đáng kể.
+Not all automated outcomes carry equal impact. Showing reading suggestions and rejecting a job application may both rely on algorithms, yet their risks, explanation needs, and review mechanisms differ substantially.
 
-### 2.2. Những dạng xử lý cần phân biệt
+### 2.2. Processing Forms to Distinguish
 
-| Hình thức | Diễn giải | Ví dụ | Câu hỏi cần đặt ra |
+| Form | Interpretation | Example | Questions to Ask |
 | --- | --- | --- | --- |
-| **Tự động hóa quy tắc** | Quyết định theo điều kiện định sẵn | Chưa nộp bài cuối nên chưa cấp chứng chỉ | Quy tắc nào áp dụng, dữ liệu nào được kiểm tra, có ngoại lệ không? |
-| **Mô hình dự đoán** | Ước tính xác suất, điểm số hoặc nhóm | Điểm dự đoán khả năng cần hỗ trợ | Mô hình đáng tin cậy tới đâu, kết quả có phải sự thật không? |
-| **Phân loại/lập hồ sơ** | Gắn nhãn cá nhân dựa vào dữ liệu | Nhóm người dùng “hoạt động ít” | Nhãn có sai, gây kỳ thị hoặc bị dùng cho mục đích mới không? |
-| **Hệ thống gợi ý/xếp hạng** | Sắp xếp nội dung, ưu tiên hoặc cơ hội | Xếp hạng hồ sơ ứng viên cho người tuyển dụng | Xếp hạng có dẫn đến quyết định cuối cùng trên thực tế không? |
-| **Hỗ trợ quyết định** | Công cụ cung cấp thông tin để người có trách nhiệm quyết định | Cảnh báo gian lận cho chuyên viên | Người đó có xem xét độc lập hay chỉ nhấn xác nhận? |
-| **Quyết định hoàn toàn tự động** | Hệ thống tự đưa ra và áp dụng kết quả trong quy trình | Đơn bị từ chối tự động theo ngưỡng | Có con người can thiệp thực chất trước kết quả không, tác động là gì? |
+| **Rule automation** | Decisions following predefined conditions | Final assignment unsubmitted so certificate not issued | Which rule applies, which data was checked, are there exceptions? |
+| **Predictive model** | Estimates probabilities, scores, or segments | Predicted likelihood of needing support | How reliable is the model; is the output an objective fact? |
+| **Classification/profiling** | Assigns labels to individuals based on data | "Low-activity" user segment | Could the label be wrong, stigmatizing, or reused for a new purpose? |
+| **Recommender/ranking system** | Orders content, priorities, or opportunities | Ranking candidate profiles for recruiters | Does the ranking dictate the final decision in practice? |
+| **Decision support** | Tool supplying info for a responsible human to decide | Fraud alert for a specialist | Does the human review independently or merely click confirm? |
+| **Fully automated decision** | System generates and enforces outcome in workflow | Application auto-rejected by threshold | Is there substantive human intervention beforehand; what is the impact? |
 
-Một mô hình AI có thể chỉ cung cấp **đầu vào** cho con người, trong khi một bộ quy tắc đơn giản có thể đưa ra **quyết định cuối cùng**. Vì thế, không thể dựa vào tên công nghệ để kết luận mức tự động hóa hoặc nghĩa vụ giải thích.
+An AI model might provide only **inputs** to a human, while a simple rule set might render a **final decision**. Therefore, technology labels alone cannot determine automation level or explanation duties.
 
-### 2.3. “Có con người trong quy trình” chưa chắc đã là xem xét có ý nghĩa
+### 2.3. Having a "Human in the Loop" Is Not Necessarily Meaningful Review
 
-Nếu hệ thống tạo điểm và nhân viên chỉ nhấn “Duyệt” trong vài giây mà không có thông tin, thẩm quyền hoặc cơ hội thay đổi kết quả, sự tham gia đó có thể chỉ mang tính hình thức.
+If a system generates a score and a staff member simply clicks "Approve" in a few seconds without context, authority, or ability to alter the outcome, that involvement may be purely nominal.
 
-Để đánh giá vai trò con người, cần hỏi:
+To evaluate the human role, ask:
 
-1. Người xem có hiểu logic/giới hạn đủ để kiểm tra trường hợp không?
-2. Họ có truy cập được bằng chứng liên quan, không chỉ nhìn thấy điểm số?
-3. Họ có thẩm quyền **không đồng ý** với gợi ý của hệ thống?
-4. Họ có đủ thời gian, năng lực và hướng dẫn để xem xét?
-5. Có dấu vết về lý do quyết định độc lập và trường hợp họ đã thay đổi kết quả không?
+1. Does the reviewer understand logic and limits well enough to inspect the case?
+2. Can they access relevant underlying evidence rather than seeing only a score?
+3. Do they have authority to **disagree** with the system's suggestion?
+4. Do they have sufficient time, competence, and guidance to review?
+5. Is there a record of independent rationale and instances where they overrode the outcome?
 
-**Bản chất thực tế của quy trình** quan trọng hơn việc trên sơ đồ có một hộp ghi “Human review”.
+**The actual substance of the workflow** matters far more than a box labeled "Human review" on a diagram.
 
-## 3. Minh bạch, giải thích và khả năng kiểm chứng khác nhau thế nào?
+## 3. How Do Transparency, Explainability, and Contestability Differ?
 
-Ba mục tiêu có liên hệ nhưng không đồng nhất:
+These three goals are connected but distinct:
 
-- **Minh bạch (transparency):** Người có dữ liệu biết việc xử lý/ra quyết định đang hoặc có thể diễn ra, mục đích là gì và có những hệ quả, quyền hoặc lựa chọn nào.
-- **Khả năng giải thích (explainability):** Có thể trình bày các yếu tố và cơ chế liên quan để hiểu tại sao một kết quả cụ thể được tạo ra ở mức phù hợp.
-- **Khả năng kiểm chứng và phản hồi (contestability/accountability):** Có dữ liệu, người chịu trách nhiệm và thủ tục để kiểm tra sai sót, sửa dữ liệu, xem xét khiếu nại và điều chỉnh kết quả khi thích hợp.
+- **Transparency:** Data subjects know automated processing/decision-making is occurring or may occur, its purpose, and what consequences, rights, or choices exist.
+- **Explainability:** Ability to present relevant factors and mechanisms to understand why a specific outcome occurred at an appropriate level.
+- **Contestability / accountability:** Availability of data, accountable people, and procedures to check errors, fix data, review appeals, and adjust outcomes where appropriate.
 
-Ví dụ, trang chính sách ghi “chúng tôi dùng AI để hỗ trợ phát hiện gian lận” mới chỉ cung cấp một phần minh bạch tổng quát. Khi giao dịch bị giữ, người dùng thường cần biết **trạng thái giao dịch, yêu cầu xác minh có thể thực hiện và kênh yêu cầu hỗ trợ**. Đội kiểm soát nội bộ lại cần thêm thông tin về tín hiệu, ngưỡng, phiên bản và quyền truy cập để thẩm định quyết định.
+For instance, a policy page saying "we use AI to assist fraud detection" provides only high-level general transparency. When a transaction is held, users typically need to know **transaction status, available verification steps, and support channels**. Internal control teams also need signals, thresholds, versions, and access rights to audit the decision.
 
-### 3.1. Giải thích không nhất thiết là công bố toàn bộ mã nguồn
+### 3.1. Explaining Does Not Necessarily Mean Publishing Full Source Code
 
-Một cá nhân cần hiểu quyết định có ảnh hưởng đến họ, nhưng không phải mọi mục đích đều cần xem mã nguồn, trọng số của mô hình, dữ liệu của người khác hoặc thông tin có thể giúp vượt qua một biện pháp an toàn.
+An individual needs to understand a decision affecting them, yet not every purpose requires viewing source code, model weights, other people's data, or details that would enable bypassing security controls.
 
-Một thiết kế tốt tách các mức giải thích: **lời giải thích phù hợp người dùng**, **bằng chứng đủ cho bộ phận xem xét** và **chi tiết kỹ thuật/kiểm toán dành cho người có thẩm quyền**. Sự hạn chế tiết lộ cần được cân bằng với yêu cầu minh bạch và quyền theo luật áp dụng; không nên dùng cụm từ “bí mật thuật toán” để từ chối mọi thông tin có thể giải thích an toàn.
+Good design separates explanation layers: **user-appropriate explanations**, **sufficient evidence for reviewers**, and **technical/audit details for authorized personnel**. Disclosure limits must be balanced against transparency requirements and legal rights; never invoke "algorithmic secrecy" to deny all safely explainable information.
 
-### 3.2. Giải thích không thay cho việc ra quyết định đúng
+### 3.2. Explainability Does Not Substitute for Making a Sound Decision
 
-Một hệ thống có thể giải thích rành mạch rằng “đã từ chối do số ngày hoạt động thấp” nhưng quy tắc đó **không phù hợp mục đích hoặc thiếu công bằng**. Giải thích là điều kiện để người dùng hiểu và phản hồi; nó không tự chứng minh một quyết định là hợp pháp, công bằng hoặc chính xác.
+A system might clearly explain "rejected due to low active days," yet that rule may be **unfit for purpose or unfair**. Explanation enables users to understand and respond; it does not prove a decision is lawful, fair, or accurate.
 
-## 4. Tại sao phải giải thích quyết định tự động?
+## 4. Why Explain Automated Decisions?
 
-### 4.1. Quyền riêng tư và quyền tự quyết
+### 4.1. Privacy and Self-Determination
 
-Khi một hệ thống thu thập dữ liệu, lập hồ sơ và quyết định về người dùng mà họ không biết, cá nhân khó kiểm soát thông tin được dùng để đánh giá mình. Một lời giải thích rõ ràng giúp họ hiểu **phạm vi xử lý và hậu quả** để đưa ra lựa chọn có ý nghĩa khi quyền đó áp dụng.
+When a system collects data, builds profiles, and decides about users without their awareness, individuals struggle to control information used to evaluate them. A clear explanation helps them grasp **processing scope and consequences** so they can make meaningful choices where rights apply.
 
-### 4.2. Phát hiện dữ liệu sai hoặc lỗi thời
+### 4.2. Detecting Inaccurate or Outdated Data
 
-Một học viên bị đánh dấu “chưa hoàn thành” vì một sự kiện nộp bài chưa đồng bộ. Nếu hệ thống chỉ hiển thị “không đủ điều kiện”, học viên khó biết mình cần làm gì. Nếu hệ thống cho biết **bài nào chưa được ghi nhận**, họ có thể kiểm tra và yêu cầu chỉnh sửa.
+A learner is marked "incomplete" because a submission sync event lagged. If the system shows only "ineligible," the learner cannot tell what to do. If it specifies **which assignment was not recorded**, they can verify and request a fix.
 
-### 4.3. Kiểm soát sai lệch của mô hình
+### 4.3. Controlling Model Bias and Error
 
-Điểm dự đoán có thể bị ảnh hưởng bởi dữ liệu thiếu, thay đổi phân bố người dùng, dấu hiệu đại diện gián tiếp cho đặc điểm nhạy cảm hoặc lựa chọn ngưỡng không phù hợp. Giải thích, kiểm thử và giám sát giúp phát hiện các vấn đề đó.
+Predictive scores can be skewed by missing data, shifting user distributions, proxy signals for sensitive traits, or poorly chosen thresholds. Explanations, testing, and monitoring help surface these issues.
 
-### 4.4. Trách nhiệm giải trình của tổ chức
+### 4.4. Organizational Accountability
 
-Khi người dùng phản đối hoặc cơ quan/đơn vị kiểm toán cần làm rõ một quyết định, đội vận hành phải biết **phiên bản quy tắc/mô hình, dữ liệu tại thời điểm quyết định, người chịu trách nhiệm, kết quả kiểm tra và cách xử lý sai sót**. Nếu chỉ lưu điểm cuối cùng mà không có nguồn gốc, việc điều tra có thể bất khả thi.
+When a user appeals or an auditor/regulator seeks clarification, operations teams must know **the rule/model version, data at decision time, accountable owner, check results, and remediation steps**. If only the final score was stored without provenance, investigation may become impossible.
 
-### 4.5. Niềm tin và khả năng sử dụng dịch vụ
+### 4.5. Trust and Service Usability
 
-Lời giải thích đúng trọng tâm giảm nhầm lẫn, giúp cá nhân có bước tiếp theo cụ thể và tránh suy đoán rằng hệ thống đang “đánh giá con người” một cách bí mật. Tuy nhiên, không nên đánh đổi điều đó bằng cách tiết lộ dữ liệu của người khác hoặc tạo ra hồ sơ cá nhân quá chi tiết để giải thích.
+Focused explanations reduce confusion, give individuals concrete next steps, and avoid speculation that the system is secretly "judging people." However, never achieve this by exposing others' data or creating overly detailed personal profiles solely to explain.
 
-## 5. Chuỗi hình thành một quyết định cần được lập bản đồ
+## 5. Mapping the Decision Formation Chain
 
-Một quyết định tự động không chỉ là mô hình. Nó gồm nhiều bước kỹ thuật và nghiệp vụ:
+An automated decision is never just a model. It spans technical and business steps:
 
 ```mermaid
 flowchart TD
-    A["Mục đích và chính sách nghiệp vụ"] --> B["Dữ liệu nguồn và điều kiện xử lý"]
-    B --> C["Làm sạch / chuẩn hóa / kết hợp"]
-    C --> D["Quy tắc, mô hình hoặc điểm số"]
-    A --> E["Ngưỡng, điều kiện và ngoại lệ"]
-    D --> F["Cơ chế ra quyết định"]
+    A["Business purpose and policy"] --> B["Source data and processing conditions"]
+    B --> C["Cleaning / normalization / joining"]
+    C --> D["Rules, model, or scoring"]
+    A --> E["Thresholds, conditions, and exceptions"]
+    D --> F["Decision mechanism"]
     E --> F
-    F --> G["Hành động đối với cá nhân"]
-    F --> H["Lý do, phiên bản và bằng chứng cần thiết"]
-    G --> I["Thông báo / giải thích phù hợp"]
+    F --> G["Action toward individual"]
+    F --> H["Reasons, versions, and needed evidence"]
+    G --> I["Appropriate notice / explanation"]
     H --> I
-    I --> J["Sửa dữ liệu, phản hồi hoặc xem xét"]
-    J --> K["Kiểm tra và cập nhật kết quả khi phù hợp"]
+    I --> J["Fix data, appeal, or review"]
+    J --> K["Verify and update outcome when appropriate"]
 ```
 
-**Giải thích cần phản ánh toàn chuỗi.** Có thể mô hình cho điểm chính xác nhưng dữ liệu đầu vào sai, ngưỡng đặt không phù hợp hoặc một quy tắc hậu xử lý đã quyết định kết quả. Nếu chỉ đưa ra “độ quan trọng đặc trưng của mô hình”, người dùng có thể hiểu sai lý do quyết định cuối cùng.
+**Explanations must reflect the entire chain.** A model might score accurately while input data was wrong, thresholds were miscalibrated, or a post-processing rule dictated the result. Providing only "model feature importance" can mislead users about why the final decision occurred.
 
-### 5.1. Cần tách ba câu hỏi
+### 5.1. Separating Three Questions
 
-| Câu hỏi | Ví dụ với cấp chứng chỉ | Loại bằng chứng cần |
+| Question | Certificate Issuance Example | Evidence Needed |
 | --- | --- | --- |
-| **Dữ liệu đầu vào nói gì?** | Bài cuối được ghi là chưa nộp | Bản ghi nộp bài và mốc đồng bộ |
-| **Quy tắc/mô hình tính gì?** | Phải nộp mọi bài bắt buộc | Phiên bản quy tắc và danh sách yêu cầu |
-| **Hệ thống đã làm gì?** | Chưa cấp chứng chỉ, cho phép kiểm tra lại | Log quyết định, thông báo và cơ chế xem xét |
+| **What did input data say?** | Final assignment recorded as unsubmitted | Submission record and sync timestamp |
+| **What did the rule/model compute?** | All mandatory tasks must be submitted | Rule version and requirements list |
+| **What did the system do?** | Withheld certificate, allowed recheck | Decision log, notice, and review flow |
 
-Ba tầng này giúp xác định lỗi nằm ở **dữ liệu**, **quy tắc**, **cách áp dụng** hay **thông báo**.
+These three layers pinpoint whether a fault lies in **data**, **rules**, **application**, or **messaging**.
 
-## 6. Khi nào cần cân nhắc cung cấp lời giải thích?
+## 6. When Should Explanations Be Considered?
 
-### 6.1. Trước khi sử dụng hệ thống
+### 6.1. Before System Use
 
-Ở giai đoạn thiết kế và thông báo, nên đánh giá cần cung cấp cho cá nhân thông tin gì về:
+During design and notice drafting, assess what information to give individuals regarding:
 
-- Sự tồn tại của xử lý tự động hoặc lập hồ sơ trong phạm vi liên quan.
-- Mục đích, nhóm dữ liệu chính, loại kết quả và hậu quả có thể xảy ra.
-- Vai trò của hệ thống và của con người trong quyết định.
-- Những quyền hoặc lựa chọn được áp dụng, cách liên hệ và yêu cầu xem xét.
-- Các bên nhận và thời hạn xử lý ở mức được yêu cầu.
+- The existence of automated processing or profiling within relevant scope.
+- Purposes, main data categories, outcome types, and potential consequences.
+- Roles of the system and of humans in decisions.
+- Applicable rights or choices, contact channels, and how to request review.
+- Recipients and retention periods at the required level.
 
-**Đừng đợi đến khi có người bị từ chối** mới xác định hệ thống sẽ giải thích thế nào.
+**Do not wait until someone is rejected** to figure out how the system will explain itself.
 
-### 6.2. Ngay khi có quyết định ảnh hưởng tới cá nhân
+### 6.2. Immediately Upon a Decision Affecting an Individual
 
-Cần xác định mức thông tin tương xứng với kết quả. Một quyết định đơn giản có thể giải thích bằng điều kiện cụ thể; kết quả có tác động lớn thường đòi thông tin rõ hơn và kênh kiểm tra hiệu quả.
+Calibrate detail proportionally to the outcome. A simple decision may be explained by a specific condition; high-impact outcomes generally require clearer details and effective review channels.
 
-Ví dụ:
+Examples:
 
-- “Chứng chỉ chưa được cấp vì hệ thống chưa ghi nhận bài thực hành số 4” hữu ích hơn “Không đạt”.
-- “Đơn đang chờ xác minh; vui lòng kiểm tra thông tin thanh toán và liên hệ bộ phận hỗ trợ” hữu ích hơn “Lỗi 403” nếu chính sách an toàn chỉ cho phép nói ở mức đó.
-- “Yêu cầu của bạn chưa thể hoàn tất vì tài liệu bắt buộc bị thiếu” hữu ích hơn “AI không chấp thuận”.
+- "Your certificate has not been issued because practical assignment #4 is not yet recorded" is more useful than "Failed."
+- "Your order is pending verification; please check payment details and contact support" is more useful than "Error 403" if security policy limits deeper disclosure.
+- "Your request could not be completed because a mandatory document is missing" is more useful than "AI rejected it."
 
-### 6.3. Khi cá nhân đặt câu hỏi hoặc khiếu nại
+### 6.3. When an Individual Asks Questions or Appeals
 
-Hệ thống cần hỗ trợ tra cứu quyết định liên quan, xác minh người yêu cầu và phân tích căn cứ dữ liệu/quy tắc tại thời điểm xử lý. Việc trả lời phải đúng nội dung và các quyền theo pháp luật áp dụng; không nên giả định mọi yêu cầu đều buộc cung cấp mô hình hoặc dữ liệu người khác.
+Systems must support looking up the relevant decision, verifying the requester, and analyzing the data/rule basis at processing time. Responses must align with content and rights under applicable law; do not assume every request mandates handing over models or others' data.
 
-### 6.4. Khi quyết định hoặc mô hình thay đổi
+### 6.4. When Decisions or Models Change
 
-Nếu tổ chức thay quy tắc, dữ liệu nguồn, ngưỡng, mô hình, nhà cung cấp hoặc mục đích, cần rà soát lại **nội dung giải thích và các quyền/kiểm soát**. Một lời giải thích của phiên bản cũ có thể trở nên sai dù giao diện vẫn hiển thị như trước.
+If rules, source data, thresholds, models, vendors, or purposes change, review **explanation content and rights/controls**. An explanation written for an older version can become inaccurate even if the UI looks unchanged.
 
-## 7. Đánh giá tác động để xác định mức độ giải thích phù hợp
+## 7. Impact Assessment to Determine Appropriate Explanation Depth
 
-Không nên thiết kế cùng một màn hình và quy trình khiếu nại cho mọi kết quả tự động.
+Do not design the exact same screen and appeal flow for every automated result.
 
-| Loại kết quả | Tác động thường gặp | Trọng tâm giải thích |
+| Outcome Type | Typical Impact | Explanation Focus |
 | --- | --- | --- |
-| Gợi ý bài đọc không ràng buộc | Người dùng chọn hoặc bỏ qua | Vì sao được gợi ý, cách chỉnh sở thích |
-| Sắp xếp nội dung | Ảnh hưởng khả năng nhìn thấy thông tin | Tín hiệu chính, cách kiểm soát cá nhân hóa |
-| Nhắc nộp bài | Nhắc việc, có thể dễ sửa | Trạng thái đã ghi nhận và cách cập nhật |
-| Chưa cấp chứng chỉ | Có thể ảnh hưởng học tập/cơ hội | Tiêu chí, dữ liệu thiếu, thủ tục kiểm tra lại |
-| Tạm giữ một giao dịch | Ảnh hưởng sử dụng tài khoản, có yếu tố an toàn | Trạng thái, hướng xác minh, hỗ trợ, giới hạn tiết lộ an toàn |
-| Từ chối tuyển dụng hoặc dịch vụ thiết yếu | Có thể ảnh hưởng đáng kể tới quyền/cơ hội | Quy trình, yếu tố có liên quan, điều kiện pháp lý, phản hồi/xem xét thực chất |
-| Phân loại nguy cơ trong y tế/giáo dục | Có thể ảnh hưởng an toàn và cách đối xử | Bằng chứng và giới hạn, vai trò chuyên môn, chống tự động hóa quá mức |
+| Non-binding reading suggestion | User accepts or ignores | Why suggested, how to adjust preferences |
+| Content ranking | Affects information visibility | Primary signals, personalization controls |
+| Assignment deadline reminder | Prompting, easily corrected | Recorded status and how to update |
+| Certificate withheld | May affect education/opportunities | Criteria, missing data, recheck procedure |
+| Holding a transaction | Affects account usage, security aspect | Status, verification path, support, security limits |
+| Rejecting hiring or essential service | Can significantly impact rights/opportunities | Process, relevant factors, legal conditions, substantive appeal/review |
+| Risk tiering in healthcare/education | Can affect safety and treatment | Evidence and limits, professional role, preventing automation bias |
 
-**Tác động thực tế mới là điểm xuất phát.** Một quy tắc `if/else` có thể tạo hậu quả lớn; một mạng nơ-ron có thể chỉ dùng để gợi ý tài liệu tham khảo. Rủi ro không phụ thuộc duy nhất vào độ phức tạp thuật toán.
+**Actual impact is the starting point.** An `if/else` rule can cause severe consequences; a neural network might merely suggest reference readings. Risk does not depend solely on algorithmic complexity.
 
-## 8. Một lời giải thích cho cá nhân nên có gì?
+## 8. What Should an Individual Explanation Contain?
 
-Một lời giải thích phù hợp thường tổ chức theo những câu hỏi mà người dùng quan tâm.
+An effective explanation typically addresses the questions users care about.
 
-### 8.1. Điều gì đã xảy ra?
+### 8.1. What Happened?
 
-Nêu rõ **kết quả, phạm vi áp dụng và thời điểm**. Ví dụ: “Chứng chỉ khóa A chưa được cấp vào ngày X”, thay vì “Hồ sơ của bạn không đạt”. Tránh mô tả có thể bị hiểu thành đánh giá toàn diện con người.
+Clearly state **the outcome, applicable scope, and timing**. For instance: "Certificate for Course A was not issued on date X," rather than "Your profile failed." Avoid wording that reads like a holistic judgment of the person.
 
-### 8.2. Vì sao lại có kết quả đó?
+### 8.2. Why Did That Outcome Occur?
 
-Giải thích những tiêu chí và dữ liệu **thật sự liên quan** đến quyết định cụ thể. Với quy tắc đơn giản, nêu điều kiện chưa đáp ứng. Với mô hình, nên phân biệt **tín hiệu được dùng** với **độ tin cậy của phép suy luận** và vai trò của ngưỡng/quy định nghiệp vụ.
+Explain the criteria and data **actually relevant** to the specific decision. For simple rules, name the unmet condition. For models, distinguish **signals used** from **inference confidence** and the role of business thresholds/policies.
 
-Không dùng nguyên nhân giả định chỉ để câu trả lời nghe thuyết phục. Nếu hệ thống chưa xác định được yếu tố nào thực sự ảnh hưởng, cần thừa nhận giới hạn và chuyển để rà soát, thay vì tự bịa một lời giải thích.
+Never invent plausible causes just to sound persuasive. If the system cannot determine which factors truly drove the result, acknowledge the limitation and route for review rather than fabricating an explanation.
 
-### 8.3. Dữ liệu có thể sai ở đâu?
+### 8.3. Where Could Data Be Wrong?
 
-Nếu quyết định dựa trên **thông tin cụ thể có thể kiểm tra** như ngày nộp bài, tình trạng thanh toán, giấy tờ đã nhận hoặc địa chỉ xác minh, nên cung cấp cách kiểm tra, đối chiếu, cập nhật khi phù hợp.
+If a decision relies on **specific verifiable facts**—such as submission date, payment status, received documents, or verification address—provide ways to inspect, reconcile, and update them where appropriate.
 
-Không tiết lộ dữ liệu của bên thứ ba hoặc những tín hiệu bảo mật bí mật không cần thiết để sửa một sai sót.
+Do not expose third-party data or confidential security signals unnecessary for fixing an error.
 
-### 8.4. Người dùng có thể làm gì?
+### 8.4. What Can the User Do?
 
-Một thông báo hữu ích có **hành động tiếp theo**:
+A helpful notice includes **next steps**:
 
-- Kiểm tra hoặc cập nhật thông tin nguồn.
-- Bổ sung tài liệu còn thiếu.
-- Yêu cầu người có trách nhiệm xem xét lại khi quyền/quy trình áp dụng.
-- Gửi phản hồi hoặc khiếu nại qua kênh rõ ràng.
-- Tìm thông tin về cách dữ liệu được xử lý và các quyền liên quan.
+- Check or update source information.
+- Supply missing documents.
+- Request review by an authorized person where rights/workflows apply.
+- Submit feedback or an appeal via a clear channel.
+- Find information on how data is processed and relevant rights.
 
-Thông báo không nên nói “liên hệ hỗ trợ” nếu kênh hỗ trợ thực tế không thể xem, giải thích hoặc điều chỉnh quyết định.
+Notices must not say "contact support" if support actually lacks the ability to inspect, explain, or adjust decisions.
 
-### 8.5. Mẫu cấu trúc
+### 8.5. Structural Example
 
-> **Kết quả:** Yêu cầu cấp chứng chỉ khóa A chưa được hoàn tất.
+> **Outcome:** Certificate request for Course A is not yet complete.
 >
-> **Yếu tố được sử dụng:** Quy tắc hiện tại yêu cầu hoàn thành bài thực hành bắt buộc. Hệ thống chưa ghi nhận bài số 4.
+> **Factors used:** Current policy requires completing all mandatory practical tasks. Task #4 has not yet been recorded.
 >
-> **Điều bạn có thể kiểm tra:** Mở trang tiến độ và đối chiếu trạng thái bài số 4. Nếu bạn đã nộp, hãy gửi yêu cầu kiểm tra bản ghi nộp bài.
+> **What you can check:** Open your Progress page and verify Task #4's status. If you have submitted it, submit a submission-record check request.
 >
-> **Cách yêu cầu xem xét:** Sử dụng mục “Yêu cầu kiểm tra kết quả” để bộ phận phụ trách xác minh và điều chỉnh nếu phát hiện lỗi.
+> **How to request review:** Use "Request Result Check" so the responsible team can verify and update if an error is found.
 
-Đây là ví dụ về quy tắc minh bạch, không phải mẫu pháp lý áp dụng cho mọi quyết định. Mục đích là nói điều **thực sự đã dẫn tới kết quả**, không gán thêm tính cách hay phẩm chất cho học viên.
+This illustrates rule transparency, not a legal template for every decision. The aim is stating **what actually led to the outcome**, without attributing traits or character flaws to the learner.
 
-## 9. Ba tầng giải thích cho ba đối tượng khác nhau
+## 9. Three Explanation Layers for Three Distinct Audiences
 
-### 9.1. Tầng người dùng
+### 9.1. User Layer
 
-Ngôn ngữ giản dị, nội dung phù hợp người nhận, tránh số liệu khó hiểu và thuật ngữ kỹ thuật không cần. Thông báo nên cho biết kết quả, yếu tố chính, giới hạn đáng chú ý, dữ liệu có thể sửa và kênh phản hồi.
+Plain language tailored to the recipient, avoiding cryptic numbers and unnecessary technical terms. Notices should convey the outcome, main factors, notable limits, correctable data, and feedback channels.
 
-### 9.2. Tầng người xem xét nghiệp vụ
+### 9.2. Business Reviewer Layer
 
-Cần thông tin đủ để **đánh giá độc lập**:
+Requires sufficient context for **independent assessment**:
 
-- Dữ liệu liên quan và nguồn/độ tin cậy.
-- Quy tắc/ngưỡng hoặc đầu ra mô hình, thời điểm.
-- Những điều kiện, ngoại lệ và chính sách đã áp dụng.
-- Lịch sử xử lý và thay đổi đã diễn ra.
-- Biện pháp cho phép sửa dữ liệu, tính lại hoặc thay đổi kết quả theo thẩm quyền.
+- Relevant data and its source/reliability.
+- Rules/thresholds or model outputs, timestamps.
+- Applied conditions, exceptions, and policies.
+- Processing history and prior changes.
+- Means to correct data, recompute, or override outcomes within authority.
 
-Không nên giao cho chuyên viên một điểm số duy nhất và yêu cầu họ “xem xét thủ công”.
+Never hand a specialist a single score and ask them to perform a "manual review."
 
-### 9.3. Tầng kỹ thuật, kiểm toán và quản trị
+### 9.3. Technical, Audit, and Governance Layer
 
-Có thể cần phiên bản mô hình, cấu hình, tập đặc trưng, biến đổi dữ liệu, đánh giá sai số, nhật ký quyết định, biện pháp chống sửa, hồ sơ kiểm thử và phân quyền. Chi tiết phải được kiểm soát truy cập, giới hạn mục đích và lưu theo nhu cầu thích hợp.
+May require model versions, configs, feature sets, data transformations, error evaluations, decision logs, tamper-resistance, test records, and access controls. Details must remain access-controlled, purpose-limited, and appropriately retained.
 
-**Không phải tất cả dữ liệu kỹ thuật đều phải xuất hiện trong lời giải thích gửi cho từng người.** Ngược lại, đội kỹ thuật cũng không nên chỉ có bản tóm tắt thân thiện mà không thể kiểm tra tính đúng đắn.
+**Not all technical details belong in individual-facing explanations.** Conversely, engineering must not be left with only user-friendly summaries unable to verify correctness.
 
-## 10. Giải thích quy tắc rõ ràng và giải thích mô hình dự đoán
+## 10. Explaining Clear Rules vs. Explaining Predictive Models
 
-### 10.1. Quy tắc xác định
+### 10.1. Deterministic Rules
 
-Với một quy tắc như “cấp chứng chỉ khi các bài bắt buộc đã hoàn tất”, có thể ghi **điều kiện nào không thỏa** và nguồn thông tin được dùng. Điều này thường dễ kiểm tra hơn so với một mô hình dự đoán phức tạp.
+For a rule like "issue certificate once mandatory tasks are complete," you can log **which condition failed** and which source was checked. This is usually easier to verify than a complex predictive model.
 
-Nhưng tính dễ hiểu của quy tắc không tự bảo đảm công bằng: ngưỡng có thể đặt sai, dữ liệu có thể bị thiếu và ngoại lệ có thể chưa được thiết kế.
+Yet rule intelligibility does not guarantee fairness: thresholds may be misset, data may be missing, and exceptions may remain unbuilt.
 
-### 10.2. Mô hình dự đoán
+### 10.2. Predictive Models
 
-Với mô hình dự đoán, đầu ra có thể là:
+With predictive models, outputs may be:
 
-- Một **điểm số**.
-- Một **xác suất ước lượng**, không tự động là xác suất đã được hiệu chỉnh chính xác.
-- Một **nhãn phân loại** theo ngưỡng.
-- Một **mức ưu tiên** dựa trên kết quả xếp hạng.
+- A **score**.
+- An **estimated probability**, not automatically well-calibrated.
+- A **classification label** via threshold.
+- A **priority rank** from sorting results.
 
-Khi giải thích cần tách:
+When explaining, separate:
 
-1. **Mô hình ước lượng điều gì?**
-2. **Dữ liệu và khoảng thời gian nào được dùng?**
-3. **Quy tắc nghiệp vụ áp kết quả mô hình vào hành động như thế nào?**
-4. **Mức độ bất định, sai số và giới hạn đã được đánh giá ra sao?**
-5. **Con người có tham gia ở đâu và với thẩm quyền gì?**
+1. **What is the model estimating?**
+2. **Which data and time window were used?**
+3. **How do business rules translate model outputs into actions?**
+4. **How were uncertainty, error rates, and limits evaluated?**
+5. **Where do humans participate and with what authority?**
 
-Ví dụ, `risk_score=0.72` không có nghĩa “cá nhân chắc chắn có hành vi rủi ro”, và ngưỡng 0.70 không phải ranh giới đạo đức hay sự thật khách quan. Cần biết điểm là gì, được hiệu chỉnh/kiểm thử ra sao và tại sao việc áp ngưỡng ấy được chọn.
+For example, `risk_score=0.72` does not mean "the individual definitely exhibits risky behavior," and a `0.70` threshold is neither a moral boundary nor an objective truth. You must know what the score represents, how it was calibrated/tested, and why that threshold was chosen.
 
-### 10.3. Đừng dùng ngôn ngữ định danh con người
+### 10.3. Avoid Labeling People
 
-Tránh thông báo “Bạn là người thiếu động lực” khi mô hình chỉ dự đoán số ngày hoạt động giảm. Nên mô tả đúng mức: “Hệ thống ước tính có thể cần hỗ trợ bổ sung, dựa trên một số tín hiệu hoạt động trong phạm vi được phép”. Nếu kết quả không đủ đáng tin để đưa ra cho cá nhân, phải thiết kế kênh kiểm tra thay vì gắn nhãn chắc chắn.
+Avoid messages like "You lack motivation" when a model merely predicts declining active days. Phrase accurately: "The system estimates extra support may help, based on permitted activity signals." If outputs are unreliable for individual presentation, build inspection channels instead of asserting definitive labels.
 
-## 11. Các phương pháp giải thích mô hình và giới hạn
+## 11. Model Explanation Techniques and Their Limits
 
-| Phương pháp/khái niệm | Cung cấp thông tin gì? | Điều không nên suy ra |
+| Method / Concept | What Information It Provides | What Should Not Be Inferred |
 | --- | --- | --- |
-| **Quy tắc diễn giải được** | Các điều kiện rõ dẫn đến kết quả | Quy tắc rõ ràng tức là hợp lý hoặc dữ liệu đúng |
-| **Độ quan trọng đặc trưng toàn cục** | Các biến thường ảnh hưởng mô hình trong một tập dữ liệu | Chúng là nguyên nhân của mọi quyết định cá nhân |
-| **Độ quan trọng cục bộ** | Ước lượng biến nào ảnh hưởng đầu ra cho một trường hợp | Đây là lời giải thích pháp lý đầy đủ hoặc quan hệ nhân quả chắc chắn |
-| **LIME / SHAP và công cụ tương tự** | Các phép xấp xỉ/đóng góp theo phương pháp cụ thể | Số liệu luôn ổn định, độc lập dữ liệu nền hoặc không có giả định |
-| **Ví dụ gần giống** | So sánh với những trường hợp có đặc trưng tương tự | Được tiết lộ dữ liệu thật của người khác hoặc sự tương tự chứng minh công bằng |
-| **Counterfactual** | Minh họa một thay đổi giả định có thể đổi đầu ra | Thay đổi đó luôn khả thi, được khuyến nghị hoặc có tác động nhân quả |
-| **Mô tả ngôn ngữ tự nhiên** | Chuyển thông tin kỹ thuật sang lời nói dễ hiểu | Một đoạn văn trôi chảy có nghĩa nó đã được kiểm chứng |
-| **Model card / tài liệu mô hình** | Mục đích dự kiến, dữ liệu, kiểm thử, giới hạn tổng quát | Tài liệu chung có thể giải thích mọi quyết định cụ thể |
+| **Interpretable rules** | Explicit conditions leading to an outcome | That clear rules mean sound policy or accurate data |
+| **Global feature importance** | Variables generally influencing a model across a dataset | That they caused every individual decision |
+| **Local feature importance** | Estimates of which variables influenced one case's output | That it constitutes a complete legal explanation or proven causality |
+| **LIME / SHAP and similar tools** | Approximations/attributions under specific methodology | That values are always stable, baseline-independent, or assumption-free |
+| **Nearest examples** | Comparisons to cases with similar features | Permissibility of exposing others' real data or proving fairness by similarity |
+| **Counterfactuals** | Illustrate hypothetical changes altering output | That the change is feasible, recommended, or causal |
+| **Natural language descriptions** | Translate technical facts into readable prose | That fluent text means facts were verified |
+| **Model cards / documentation** | Intended purpose, data, testing, general limits | That general documentation explains every specific decision |
 
-### 11.1. Giải thích toàn cục và cục bộ
+### 11.1. Global vs. Local Explanations
 
-**Toàn cục (global)**: “Trong quá trình kiểm thử, mô hình thường sử dụng thông tin về mức hoàn thành, độ gần thời điểm hoạt động và những tín hiệu đã được duyệt.” Đây là mô tả chung.
+**Global:** "During testing, the model generally used completion levels, recency of activity, and approved signals." This is a general description.
 
-**Cục bộ (local)**: “Trong trường hợp này, bản ghi nộp bài chưa được ghi nhận đã ảnh hưởng lớn đến việc hệ thống đưa hồ sơ vào danh sách cần kiểm tra.” Đây là giải thích gắn với cá nhân.
+**Local:** "In this case, an unrecorded submission strongly contributed to flagging the profile for review." This ties to a specific person.
 
-Cả hai có ích, nhưng **giải thích toàn cục không thay thế giải thích cho trường hợp cụ thể**. Đồng thời, đầu ra cục bộ của một công cụ xấp xỉ không nhất thiết là cơ chế nội tại chính xác hoặc nguyên nhân thực sự.
+Both are useful, yet **global explanations do not replace case-specific explanations**. Moreover, local output from an approximation tool is not necessarily the exact internal mechanism or true real-world cause.
 
-### 11.2. Tương quan không đồng nghĩa nguyên nhân
+### 11.2. Correlation Does Not Mean Causation
 
-Giả sử hệ thống thấy những người học vào buổi tối có tỷ lệ hoàn thành thấp hơn trong dữ liệu quá khứ. Điều đó không chứng minh học buổi tối **gây ra** kết quả thấp; có thể liên quan tới thời gian làm việc, điều kiện mạng hoặc nhiều yếu tố khác.
+Suppose historical data shows evening learners have lower completion rates. That does not prove evening study **causes** lower completion; work schedules, network conditions, or other factors may explain it.
 
-Nếu lời giải thích nói “Bạn không đạt vì bạn học vào buổi tối”, hệ thống có thể gán quan hệ nhân quả không được chứng minh và dẫn tới đối xử không phù hợp. Cần phân biệt tín hiệu thống kê, yếu tố dùng trong quyết định và nguyên nhân được chứng minh.
+If an explanation states "You failed because you studied in the evening," the system asserts unproven causation and risks unfair treatment. Separate statistical signals, decision inputs, and proven causes.
 
-### 11.3. Counterfactual cần thực tế và không gây hại
+### 11.3. Counterfactuals Must Be Realistic and Non-Harmful
 
-Một thông điệp “nếu bạn tăng thu nhập thêm X thì kết quả khác” có thể phản cảm, không khả thi hoặc tạo ấn tượng cá nhân kiểm soát được điều kiện thực tế mà họ không kiểm soát. Counterfactual phải được kiểm tra về **khả năng hành động, quan hệ nhân quả, tính nhất quán và ảnh hưởng tới nhóm dễ bị tổn thương**.
+A message like "if you increase your income by X, the outcome changes" can be offensive, infeasible, or imply individuals control factors outside their control. Counterfactuals must be vetted for **actionability, causality, consistency, and impact on vulnerable groups**.
 
-Đặc biệt tránh gợi ý cá nhân thay đổi thuộc tính nhạy cảm hoặc đưa thông tin giả nhằm vượt quy tắc. Nếu có thể đưa ra bước hợp lý, nên là việc **sửa dữ liệu sai, bổ sung tài liệu hợp lệ hoặc yêu cầu xem xét**.
+Specifically avoid suggesting individuals alter sensitive attributes or submit false details to game rules. When offering actionable steps, stick to **fixing wrong data, supplying valid documents, or requesting review**.
 
-### 11.4. Mô hình tạo sinh làm lời giải thích dễ gây nhầm
+### 11.4. Generative Models Make Misleading Explanations
 
-Một chatbot có thể tạo bản tóm tắt lý do nghe rất thuyết phục nhưng không dựa vào dữ liệu quyết định thật, hoặc thậm chí **bịa ra tiêu chí**. Không nên để mô hình tạo sinh tự suy đoán lý do từ một điểm số hoặc vài trường rời rạc.
+A chatbot can produce a persuasive summary of reasons ungrounded in actual decision data—or even **hallucinate criteria**. Never let a generative model guess reasons from a bare score or disconnected fields.
 
-Nếu dùng công cụ tạo sinh để diễn đạt giải thích, đầu vào phải là **bằng chứng được hệ thống nguồn cung cấp và kiểm chứng**; cần cơ chế ràng buộc nội dung, rà soát và xử lý khi không đủ bằng chứng. Một lời giải thích không chắc chắn phải được gắn cờ hoặc chuyển người xem xét, không trình bày như sự thật.
+If using generative tools to phrase explanations, inputs must be **verified evidence from source systems**; enforce content constraints, review, and fallback handling when evidence is insufficient. Uncertain explanations must be flagged or routed to human review rather than presented as fact.
 
-## 12. Độ chính xác của giải thích phải gắn với dữ liệu nguồn
+## 12. Explanation Accuracy Must Tie to Source Data
 
-### 12.1. Data lineage và thời điểm dữ liệu
+### 12.1. Data Lineage and Data Point-in-Time
 
-Để trả lời “vì sao hệ thống ra kết quả này?”, cần biết dữ liệu đã đi qua các bước nào:
+To answer "why did the system produce this result?", you need to know what steps data went through:
 
-- Dữ liệu đến từ biểu mẫu, hệ thống nghiệp vụ, SDK hay đối tác?
-- Giá trị đã được chuẩn hóa, làm sạch, kết hợp hoặc suy luận như thế nào?
-- Bản ghi có bị trễ đồng bộ, thiếu trường hoặc khác phiên bản không?
-- Quyết định được tính tại thời điểm nào, sử dụng cửa sổ lịch sử bao lâu?
-- Có dữ liệu cá nhân không còn phù hợp mục đích hoặc đã phải ngừng dùng không?
-- Những thay đổi sau thời điểm quyết định có được đưa vào khi tính lại không?
+- Did data originate from forms, business systems, SDKs, or partners?
+- How were values normalized, cleaned, joined, or inferred?
+- Were records sync-delayed, missing fields, or on differing versions?
+- When was the decision computed, and over what historical window?
+- Was any personal data no longer fit for purpose or required to stop being used?
+- Are post-decision changes incorporated when recomputing?
 
-**Không nên lấy dữ liệu hiện tại để giải thích quyết định quá khứ** nếu thông tin đầu vào hoặc quy tắc lúc ấy khác. Cần lưu tham chiếu/phiên bản phù hợp để tái dựng trong phạm vi thời hạn và yêu cầu bảo vệ được phép.
+**Do not use today's data to explain a past decision** if inputs or rules differed back then. Store suitable references/versions to reconstruct within permitted retention and security bounds.
 
-### 12.2. Dữ liệu phát sinh cũng cần nguồn gốc
+### 12.2. Derived Data Also Needs Provenance
 
-Một nhãn “người học ít tương tác” có thể bắt nguồn từ việc đếm ngày hoạt động. Nếu học viên gặp sự cố kết nối và sự kiện không gửi về, nhãn có thể sai. Hệ thống cần biết nhãn được tính từ nguồn nào, phiên bản tính nào và cách sửa/tính lại.
+A "low-engagement learner" label may stem from counting active days. If a learner had connectivity outages and events failed to send, the label can be wrong. Systems must know which sources and calculation versions produced the label, and how to correct/recompute it.
 
-Việc tạo nhãn hoặc embedding từ dữ liệu cá nhân **không làm thông tin tự động ẩn danh**. Cơ chế giải thích và quyền chủ thể phải xét cả sản phẩm dẫn xuất còn liên quan đến cá nhân.
+Creating labels or embeddings from personal data **does not automatically anonymize information**. Explanation mechanisms and subject rights must consider derived artifacts still linkable to individuals.
 
-### 12.3. Bảo vệ người khác khi giải thích
+### 12.3. Protecting Others During Explanations
 
-Nếu điểm của cá nhân được so với một nhóm hoặc phụ thuộc hoạt động của nhiều người, không nên công khai thông tin của các thành viên khác. Có thể dùng số liệu tổng hợp hoặc giải thích nguyên tắc phù hợp, đồng thời tránh tiết lộ từ các nhóm quá nhỏ.
+If an individual's score is compared against a cohort or depends on multiple people's activity, do not expose other members' information. Use aggregates or general principle explanations where suitable, avoiding disclosures from small groups.
 
-## 13. Thiết kế “reason codes” đúng với quyết định
+## 13. Designing "Reason Codes" Faithful to Decisions
 
-### 13.1. Reason code là gì?
+### 13.1. What Is a Reason Code?
 
-**Reason code** là một mã có cấu trúc, gắn với điều kiện hoặc yếu tố thực sự liên quan đến kết quả. Ví dụ:
+A **reason code** is a structured identifier tied to an actual condition or factor relevant to an outcome. Example:
 
-| Mã lý do | Nghĩa nghiệp vụ | Hành động người dùng có thể thực hiện |
+| Reason Code | Business Meaning | Action User Can Take |
 | --- | --- | --- |
-| `REQUIRED_TASK_MISSING` | Chưa ghi nhận bài bắt buộc | Kiểm tra trạng thái nộp bài, yêu cầu đối soát |
-| `DOCUMENT_INCOMPLETE` | Hồ sơ đang thiếu tài liệu theo quy trình | Bổ sung tài liệu hoặc kiểm tra bản đã gửi |
-| `SOURCE_DATA_PENDING` | Dữ liệu chưa đồng bộ/xác minh | Kiểm tra trạng thái và gửi yêu cầu hỗ trợ |
-| `MANUAL_REVIEW_REQUIRED` | Cần người có thẩm quyền xem xét thêm | Chờ hoặc liên hệ theo quy trình đã công bố |
-| `RULE_EXCEPTION_APPLIED` | Có ngoại lệ được áp dụng theo quy định nội bộ phù hợp | Yêu cầu giải thích/kiểm tra ngoại lệ khi cần |
+| `REQUIRED_TASK_MISSING` | Mandatory task not yet recorded | Check submission status, request reconciliation |
+| `DOCUMENT_INCOMPLETE` | Profile missing required workflow documents | Upload missing docs or inspect submitted items |
+| `SOURCE_DATA_PENDING` | Data not yet synced/verified | Check status and submit support request |
+| `MANUAL_REVIEW_REQUIRED` | Authorized human review needed | Wait or follow published contact workflow |
+| `RULE_EXCEPTION_APPLIED` | Exception applied under internal policy | Request explanation/exception check if needed |
 
-Đây là **mã ví dụ**, không phải danh sách dùng chung. Mã cần có định nghĩa rõ và phiên bản tương ứng; không nên để nhà phát triển đặt một mã “AI_REJECTED” rồi coi đó là giải thích.
+These are **example codes**, not a universal standard list. Codes need crisp definitions and versions; never let developers emit `AI_REJECTED` and call it an explanation.
 
-### 13.2. Chỉ tạo mã từ bằng chứng
+### 13.2. Emit Codes Strictly from Evidence
 
-Nếu bản ghi chứa `missing_required_task=true`, hệ thống có thể tạo lý do “thiếu bài bắt buộc” khi đó thực sự là điều kiện của quyết định. Nhưng nếu mô hình học máy tạo một điểm số và không có bằng chứng về tài liệu thiếu, không được bịa mã `DOCUMENT_INCOMPLETE` chỉ để thông báo thân thiện.
+If a record shows `missing_required_task=true`, the system may emit "mandatory task missing" when that actually governed the decision. But if an ML model outputs a score with no proof of missing documents, never fabricate `DOCUMENT_INCOMPLETE` just to display a friendly message.
 
-**Chất lượng giải thích phải được kiểm thử như chất lượng quyết định**: có đúng lý do, tương ứng phiên bản, ổn định, dễ hiểu và không làm lộ thông tin nhạy cảm không?
+**Explanation quality must be tested like decision quality**: are reasons accurate, version-matched, stable, intelligible, and free of sensitive leaks?
 
-### 13.3. Không đưa chi tiết phòng chống lạm dụng ra ngoài
+### 13.3. Keep Anti-Abuse Details Out of External Disclosures
 
-Một hệ thống phát hiện gian lận có thể cần giữ kín một số tín hiệu và ngưỡng để tránh bị khai thác. Tuy nhiên, lý do an toàn không cho phép mọi phản hồi chỉ là “bị từ chối mà không có cách kiểm tra”. Cần thiết kế **thông tin có thể cung cấp an toàn, kênh xác minh và thủ tục xem xét phù hợp** với pháp luật và rủi ro.
+A fraud detection system may need to keep specific signals and thresholds confidential to prevent gaming. Yet security concerns do not justify returning only "rejected with no path to check." Design **safely disclosable info, verification channels, and review procedures** appropriate to law and risk.
 
-## 14. Ghi dấu vết quyết định để có thể giải thích về sau
+## 14. Recording Decision Trails for Future Explainability
 
-### 14.1. Tại sao cần decision audit trail?
+### 14.1. Why Is a Decision Audit Trail Needed?
 
-Nếu hệ thống chỉ lưu kết quả hiện tại, đội vận hành có thể không biết tại sao hồ sơ bị giữ vào tuần trước. Mục tiêu của dấu vết là **khôi phục logic và trạng thái xử lý ở thời điểm ra quyết định**, không phải tích lũy tất cả dữ liệu cá nhân để dự phòng vô thời hạn.
+If systems retain only current state, operations may not know why a record was held last week. Trails aim to **reconstruct logic and processing state at decision time**, not hoard all personal data indefinitely just in case.
 
-Một hồ sơ minh họa có thể gồm:
+An illustrative record may include:
 
-| Trường | Công dụng | Nguyên tắc giảm dữ liệu |
+| Field | Purpose | Data Minimization Principle |
 | --- | --- | --- |
-| `decision_id` | Phân biệt từng lần ra kết quả | Dùng ID giả lập, tránh nội dung nhạy cảm trong mã |
-| `subject_ref` | Liên kết có kiểm soát với cá nhân | Không cần lặp lại họ tên/địa chỉ ở mọi event |
-| `purpose_id` | Biết mục đích xử lý | Tham chiếu danh mục mục đích được phê duyệt |
-| `decision_type` | Phân loại loại quyết định | Không dùng nhãn mang tính kỳ thị |
-| `outcome` | Kết quả/hành động đã áp dụng | Phân biệt điểm mô hình và kết quả cuối |
-| `reason_codes` | Các lý do có bằng chứng | Chỉ ghi lý do thực sự áp dụng |
-| `rule_or_model_version` | Tái dựng cơ chế quyết định | Tham chiếu phiên bản ổn định |
-| `input_snapshot_ref` | Đối chiếu dữ liệu lúc ra quyết định | Ưu tiên tham chiếu/metadata tối thiểu, bảo vệ snapshot |
-| `decided_at` | Thời gian ra kết quả | Nguồn thời gian đáng tin |
-| `human_review_status` | Có kiểm tra lại hay không | Ghi trạng thái và trách nhiệm phù hợp |
-| `review_outcome` | Kết quả sửa hoặc giữ quyết định | Hỗ trợ trách nhiệm giải trình |
-| `retention_rule` | Điều kiện hết hạn | Không mặc định giữ vô thời hạn |
+| `decision_id` | Distinguish individual decision runs | Use opaque/pseudonymous IDs, avoid sensitive info inside IDs |
+| `subject_ref` | Controlled link to individual | No need to repeat full name/address in every event |
+| `purpose_id` | Identify processing purpose | Reference approved purpose catalog |
+| `decision_type` | Categorize decision type | Avoid stigmatizing labels |
+| `outcome` | Result/action enforced | Separate model score from final outcome |
+| `reason_codes` | Evidence-backed reasons | Record only reasons actually applied |
+| `rule_or_model_version` | Reconstruct decision mechanism | Reference stable version |
+| `input_snapshot_ref` | Reconcile data at decision time | Prefer minimal references/metadata; protect snapshots |
+| `decided_at` | Timestamp of outcome | Trusted time source |
+| `human_review_status` | Whether reviewed again | Record status and appropriate accountability |
+| `review_outcome` | Override or uphold result | Supports accountability |
+| `retention_rule` | Expiry conditions | Never keep indefinitely by default |
 
-### 14.2. Ví dụ sự kiện quyết định
+### 14.2. Decision Event Example
 
 ```json
 {
@@ -409,24 +409,24 @@ Một hồ sơ minh họa có thể gồm:
 }
 ```
 
-Dữ liệu hoàn toàn giả lập. Event không cần lặp lại toàn bộ bài làm hoặc thông tin định danh. `source_snapshot_ref` phải trỏ tới dữ liệu có khả năng đối chiếu trong giới hạn thời hạn và bảo mật phù hợp, không phải một bản sao vô hạn không quản lý.
+All data is synthetic. Events need not repeat entire submissions or identifying profiles. `source_snapshot_ref` must point to reconcilable data within appropriate retention and security limits, not an unmanaged infinite copy.
 
-### 14.3. Bằng chứng có thể khác lời giải thích
+### 14.3. Evidence Can Differ in Format from Explanations
 
-Hồ sơ nội bộ có thể lưu `REQUIRED_TASK_MISSING` và tham chiếu trạng thái bài học; lời giải thích người dùng có thể là “Chưa ghi nhận bài thực hành số 4”. Phải có một **ánh xạ có kiểm soát** giữa hai tầng để bản dịch và giao diện không làm thay đổi ý nghĩa.
+Internal records may hold `REQUIRED_TASK_MISSING` and lesson-state refs; user explanations may read "Practical Assignment #4 not yet recorded." Maintain a **controlled mapping** between both layers so translations and UIs do not distort meaning.
 
-## 15. Thực thi bằng một ví dụ quy tắc có thể giải thích
+## 15. Implementing an Explainable Rule Example
 
-Giả sử một nền tảng chỉ tự động đánh dấu **chưa đủ điều kiện cấp chứng chỉ** khi còn bài học bắt buộc chưa hoàn thành. Đây là ví dụ minh họa, không phải hệ thống đánh giá năng lực người học.
+Suppose a platform automatically marks learners **not yet eligible for a certificate** while mandatory lessons remain incomplete. This is an illustration, not a learner-competency grading system.
 
-### 15.1. Hàm ra quyết định và bằng chứng
+### 15.1. Decision Function and Evidence
 
 ```javascript
-// Ví dụ minh họa: không dùng để xác định quyền lợi pháp lý thực tế.
+// Illustrative example: not for determining actual legal entitlements.
 function evaluateCertificate(input) {
   const requiredTasks = ["task-a", "task-b", "task-c"];
 
-  // Chỉ chấp nhận danh sách đã được kiểm tra từ nguồn đáng tin.
+  // Accept only verified lists from a trusted source.
   const completed = new Set(input.completedTaskIds);
   const missing = requiredTasks.filter((id) => !completed.has(id));
 
@@ -434,7 +434,7 @@ function evaluateCertificate(input) {
     return {
       outcome: "needs_verification",
       reasonCodes: ["SOURCE_DATA_PENDING"],
-      missingTasks: [], // Không kết luận thiếu khi dữ liệu chưa chắc đầy đủ.
+      missingTasks: [], // Do not conclude tasks are missing when data completeness is uncertain.
       policyVersion: "certificate-policy-v3"
     };
   }
@@ -465,439 +465,439 @@ const example = evaluateCertificate({
 // missingTasks: ["task-b"]
 ```
 
-Ở đây, thông báo về bài thiếu được **suy ra từ cùng điều kiện đã tạo kết quả**, không phải một mô hình ngôn ngữ đoán lý do sau đó. Trường `dataSyncStatus` giúp phân biệt **thực sự thiếu** với **chưa đồng bộ**, tránh từ chối sai do dữ liệu chưa đầy đủ.
+Here, the missing-task notice is **derived from the exact condition producing the outcome**, not guessed afterward by a language model. `dataSyncStatus` distinguishes **truly missing** from **unsynced**, preventing false rejections caused by incomplete data.
 
-### 15.2. Cần thêm gì trước khi dùng trong sản phẩm?
+### 15.2. What Else Is Needed Before Production?
 
-Ví dụ trên cố tình đơn giản. Hệ thống thật còn cần:
+The example above is intentionally simplified. Real systems also need:
 
-- Xác định mục đích và cơ sở/điều kiện xử lý phù hợp.
-- Kiểm tra quyền, nguồn và tính toàn vẹn dữ liệu đã nộp.
-- Quản lý phiên bản yêu cầu theo khóa học và thời điểm đăng ký.
-- Kiểm tra các ngoại lệ hợp lệ, ví dụ học viên được miễn một bài theo quy trình.
-- Bảo vệ mã định danh và thông tin tiến độ khỏi truy cập trái phép.
-- Cơ chế người dùng đối chiếu và yêu cầu sửa dữ liệu sai.
-- Lưu dấu vết quyết định với thời hạn và quyền truy cập phù hợp.
-- Không biến `pending_requirement` thành đánh giá về thái độ hoặc năng lực tổng thể của học viên.
+- Purpose specification and appropriate processing basis/conditions.
+- Verification of permissions, sources, and integrity of submitted data.
+- Versioning requirements per course and enrollment date.
+- Handling valid exceptions, e.g., learners formally exempted from a task.
+- Protecting identifiers and progress data from unauthorized access.
+- Mechanisms for users to reconcile and request correction of inaccurate data.
+- Storing decision trails with proper retention and access controls.
+- Avoiding turning `pending_requirement` into a judgment of learner attitude or overall ability.
 
-### 15.3. Mẫu thông báo từ kết quả có cấu trúc
+### 15.3. Structured Notification Template
 
 ```json
 {
   "status": "pending_requirement",
-  "summary": "Chứng chỉ chưa được cấp vì còn yêu cầu chưa ghi nhận hoàn tất.",
+  "summary": "Certificate not yet issued because a required item is not yet recorded as complete.",
   "details": [
     {
       "requirement_id": "task-b",
-      "message": "Bài thực hành B chưa được ghi nhận hoàn thành."
+      "message": "Practical Task B is not yet recorded as complete."
     }
   ],
   "next_steps": [
-    "Kiểm tra trang tiến độ.",
-    "Yêu cầu xác minh nếu bạn đã hoàn thành bài này."
+    "Check your Progress page.",
+    "Request verification if you have already completed this task."
   ]
 }
 ```
 
-Nội dung này chỉ phù hợp khi `task-b` là một bài học người dùng được phép xem và thực sự là lý do áp dụng. Không nên dùng chung bản thông báo với trường hợp mô hình dự đoán hoặc dữ liệu nguồn chưa đồng bộ.
+This content is appropriate only when `task-b` is a lesson the user is authorized to see and genuinely caused the status. Do not reuse the same template for predictive models or unsynced source data.
 
-## 16. Giải thích điểm dự đoán: tình huống khó hơn
+## 16. Explaining Predictive Scores: A Harder Scenario
 
-Một nền tảng học trực tuyến có mô hình dự đoán học viên nào **có thể cần hỗ trợ bổ sung** dựa trên lịch sử hoạt động đã được đánh giá cho mục đích thích hợp. Hệ thống tạo `support_score` từ một số tín hiệu.
+An online learning platform runs a model predicting which learners **may need additional support** based on activity history assessed for an appropriate purpose. The system outputs `support_score` from several signals.
 
-### 16.1. Những điều phải định nghĩa trước
+### 16.1. What Must Be Defined First
 
-- **Đầu ra là gì?** Điểm 0–1, nhóm ưu tiên hay xác suất đã được kiểm định?
-- **Mục tiêu mô hình là gì?** Dự đoán cần hỗ trợ, khả năng hoàn thành hay hành vi khác?
-- **Dữ liệu nào được dùng?** Kết quả bài, tần suất đăng nhập, phản hồi tự nguyện, dữ liệu thiếu?
-- **Quy tắc quyết định là gì?** Khi điểm vượt ngưỡng, hệ thống chỉ đưa vào danh sách xem xét hay tự động hạn chế quyền?
-- **Ai bị ảnh hưởng?** Trẻ em, người học có kết nối Internet yếu, người có hoàn cảnh khó khăn?
-- **Độ tin cậy ra sao?** Sai số, khả năng phân biệt các trường hợp, hiệu chỉnh, tình trạng thay đổi chất lượng theo thời gian?
-- **Có phương án ít xâm lấn hơn không?** Người dùng chủ động yêu cầu hỗ trợ hoặc tự chọn nội dung phù hợp?
+- **What is the output?** A 0–1 score, priority tier, or validated probability?
+- **What is the model's target?** Predicting support need, completion likelihood, or another behavior?
+- **Which data is used?** Task results, login frequency, voluntary feedback, missing data?
+- **What is the decision rule?** When a score crosses a threshold, does the system only queue for review or automatically restrict privileges?
+- **Who is affected?** Children, learners on weak connections, disadvantaged users?
+- **What is its reliability?** Error rates, discrimination across cases, calibration, quality drift over time?
+- **Is there a less intrusive option?** Letting users proactively request help or pick suitable content?
 
-### 16.2. Ví dụ lời giải thích cần thận trọng
+### 16.2. Example Requiring Careful Phrasing
 
-Không nên nói:
+Avoid saying:
 
-> “AI kết luận bạn thiếu nỗ lực nên bạn bị đưa vào nhóm nguy cơ.”
+> "AI concluded you lack effort, so you were placed in the at-risk group."
 
-Có thể xem xét cách diễn đạt trung tính hơn, **chỉ nếu những tín hiệu và mục đích thật sự được kiểm chứng**:
+Consider more neutral phrasing, **only if those signals and purposes are genuinely verified**:
 
-> “Hệ thống nhận thấy một số bài học gần đây chưa được ghi nhận hoàn tất và có thể đề xuất hỗ trợ bổ sung. Đây là gợi ý từ dữ liệu hoạt động, không phải đánh giá chắc chắn về khả năng của bạn. Bạn có thể kiểm tra tiến độ hoặc trao đổi với người hỗ trợ.”
+> "The system noted some recent lessons are not yet recorded as complete and may suggest additional support. This is an activity-based suggestion, not a definitive assessment of your ability. You can check your progress or speak with a support advisor."
 
-Nếu công cụ chỉ cung cấp điểm mơ hồ và không có bằng chứng về bài chưa hoàn tất, **không được sử dụng câu giải thích này**. Phải kiểm tra cơ chế và dữ liệu quyết định thật trước khi xuất nội dung ra giao diện.
+If the tool provides only an opaque score with no evidence of incomplete lessons, **do not use this explanation**. Verify the actual decision mechanism and data before rendering UI text.
 
-### 16.3. Không tự động tạo bất lợi từ một dự đoán chưa chắc chắn
+### 16.3. Do Not Automate Adverse Consequences from Uncertain Predictions
 
-Một danh sách đề xuất hỗ trợ có thể được dùng cho **hoạt động trợ giúp tự nguyện và không kỳ thị**, trong khi việc tự động từ chối học bổng hoặc cơ hội học tập dựa trên điểm ấy có mức rủi ro lớn hơn nhiều.
+A support-outreach list might serve **voluntary, non-stigmatizing assistance**, whereas automatically denying scholarships or learning opportunities based on that score carries far higher risk.
 
-Khi chuyển mục đích hoặc cách dùng kết quả, phải đánh giá lại **cơ sở xử lý, mức cần thiết, minh bạch, sai lệch, quyền, sự tham gia của con người và nghĩa vụ pháp lý liên quan**. Một lời giải thích tốt không thể hợp thức hóa cách dùng có hại.
+When changing purposes or output uses, re-evaluate **processing basis, necessity, transparency, bias, rights, human involvement, and legal obligations**. Good wording cannot legitimize harmful use.
 
-## 17. Vai trò của người xem xét và thủ tục phản hồi
+## 17. Role of Reviewers and Appeal Procedures
 
-### 17.1. Xem xét phải có ý nghĩa
+### 17.1. Review Must Be Meaningful
 
-Trong những trường hợp cần hoặc được thiết kế có con người xem xét, người đó phải có khả năng:
+Where human review is required or designed in, reviewers must be able to:
 
-1. Truy cập thông tin nguồn đã được phép xem và bằng chứng về quyết định.
-2. Hiểu bản chất của điểm số/mô hình, sai số và những yếu tố không chắc chắn.
-3. Tiếp nhận thông tin mới hoặc phản hồi của cá nhân.
-4. Đánh giá độc lập, **không chỉ xác nhận máy móc**.
-5. Sửa dữ liệu, yêu cầu chạy lại hoặc thay đổi kết quả khi phù hợp với thẩm quyền.
-6. Ghi lý do kết luận, bao gồm khi giữ nguyên quyết định và khi thay đổi.
-7. Thông báo kết quả và cách khiếu nại/kiểm tra tiếp theo nếu áp dụng.
+1. Access permitted source information and decision evidence.
+2. Understand score/model nature, error margins, and uncertainties.
+3. Receive new information or individual feedback.
+4. Assess independently, **not merely rubber-stamp**.
+5. Fix data, trigger recomputation, or change outcomes within authority.
+6. Record rationale for conclusions, both when upholding and when reversing decisions.
+7. Communicate outcomes and further appeal/check options where applicable.
 
-Nếu người phụ trách không đủ thông tin hoặc không có quyền thay đổi, việc thêm một bước “duyệt thủ công” có thể chỉ che đi quy trình tự động thực tế.
+If staff lack information or authority to alter outcomes, adding a "manual approval" step may simply mask an effectively automated workflow.
 
-### 17.2. Thiết kế kênh phản hồi
+### 17.2. Designing Feedback Channels
 
-Một kênh hữu ích nên:
+A useful channel should:
 
-- Dễ tìm ngay trong hoặc gần thông báo quyết định.
-- Cho người dùng mô tả dữ liệu sai hoặc tình tiết cần xem xét.
-- Không bắt buộc gửi giấy tờ nhạy cảm nếu có phương thức kiểm tra ít dữ liệu hơn.
-- Cho phép xem trạng thái yêu cầu và biết khi nào có kết quả theo chính sách.
-- Chuyển yêu cầu cho người có khả năng kiểm tra **trường hợp cụ thể**, không phải chỉ chatbot lặp lại kết luận cũ.
-- Không gây cản trở bất hợp lý, đặc biệt với trẻ em và người khó tiếp cận dịch vụ.
+- Be easy to find inside or beside the decision notice.
+- Let users describe wrong data or facts needing review.
+- Avoid demanding sensitive documents when less-intrusive verification works.
+- Show request status and expected turnaround per policy.
+- Route requests to someone capable of inspecting **the specific case**, not just a chatbot repeating old conclusions.
+- Avoid unreasonable barriers, especially for children and users facing accessibility hurdles.
 
-Thời hạn xử lý, quyền được xem xét hoặc biện pháp khắc phục cụ thể phụ thuộc lĩnh vực và pháp luật áp dụng; không tự đặt một thời hạn pháp lý chung.
+Specific response deadlines, rights to review, or remedies depend on sector and applicable law; do not invent one universal statutory deadline.
 
-### 17.3. Sơ đồ rà soát
+### 17.3. Review Flow Diagram
 
 ```mermaid
 flowchart TD
-    A["Cá nhân nhận quyết định và giải thích"] --> B["Yêu cầu kiểm tra hoặc sửa dữ liệu"]
-    B --> C["Xác minh yêu cầu tương xứng"]
-    C --> D["Truy xuất dữ liệu/quy tắc/mô hình tại thời điểm quyết định"]
-    D --> E["Người có thẩm quyền xem xét độc lập"]
-    E --> F{"Phát hiện lỗi hoặc cần thay đổi?"}
-    F -- "Có" --> G["Sửa dữ liệu, tính lại hoặc điều chỉnh kết quả"]
-    F -- "Không" --> H["Ghi lý do giữ nguyên và thông tin phản hồi"]
-    G --> I["Thông báo kết quả và cập nhật hệ thống phụ thuộc"]
+    A["Individual receives decision and explanation"] --> B["Requests check or data correction"]
+    B --> C["Proportionate request verification"]
+    C --> D["Retrieve data/rules/model at decision time"]
+    D --> E["Authorized person conducts independent review"]
+    E --> F{"Error found or change needed?"}
+    F -- "Yes" --> G["Fix data, recompute, or adjust outcome"]
+    F -- "No" --> H["Record rationale to uphold and feedback"]
+    G --> I["Notify outcome and update downstream systems"]
     H --> I
-    I --> J["Lưu dấu vết cần thiết và rà soát chất lượng"]
+    I --> J["Store necessary trail and quality review"]
 ```
 
-Một số yêu cầu có thể đòi biện pháp khác theo luật, như tạm dừng một hoạt động trong khi xem xét. Việc có hay không và áp dụng thế nào cần được xác định theo trường hợp cụ thể.
+Some requests may require extra measures by law, such as suspending an action while under review. Whether and how that applies must be determined case by case.
 
-## 18. Quyền của chủ thể dữ liệu liên quan thế nào?
+## 18. How Do Data Subject Rights Relate?
 
-Quyền của cá nhân có thể liên quan tới **thông tin về hoạt động ra quyết định, dữ liệu nguồn, hồ sơ suy luận, khả năng chỉnh sửa hoặc xóa, phản đối hoặc hạn chế xử lý, và việc con người xem xét kết quả** theo những điều kiện luật định.
+Individual rights may relate to **information on decision-making, source data, inferred profiles, correction or erasure, objection or restriction of processing, and human review of outcomes** under statutory conditions.
 
-### 18.1. Quyền được thông tin
+### 18.1. Right to Be Informed
 
-Tùy yêu cầu áp dụng, cá nhân có thể cần biết rằng hệ thống sử dụng xử lý tự động/lập hồ sơ, những mục đích và hệ quả chính, cũng như cách thực hiện quyền. Thông báo không nên che khuất bằng thuật ngữ kỹ thuật hoặc tuyên bố quá rộng như “mọi quyết định đều có thể do AI hỗ trợ”.
+Depending on applicable requirements, individuals may need to know that automated processing/profiling is used, key purposes and consequences, and how to exercise rights. Notices should not obscure this behind jargon or sweeping claims like "all decisions may be AI-assisted."
 
-### 18.2. Truy cập và chỉnh sửa dữ liệu
+### 18.2. Access and Rectification
 
-Nếu điểm đánh giá dựa trên ngày sinh sai, trạng thái đơn đã được sửa hoặc bài học chưa đồng bộ, cá nhân có thể cần cách yêu cầu kiểm tra dữ liệu nguồn. Hệ thống phải có **data lineage** để xác định những đầu ra và quyết định nào phụ thuộc nguồn bị thay đổi.
+If an evaluation relies on a wrong birthdate, corrected order status, or unsynced lesson, individuals may need ways to request source-data checks. Systems need **data lineage** to identify which outputs and decisions depend on modified sources.
 
-### 18.3. Phản đối, hạn chế, xóa và rút lại lựa chọn
+### 18.3. Objection, Restriction, Erasure, and Choice Withdrawal
 
-Khi cá nhân thực hiện quyền hoặc rút lại đồng ý hợp lệ cho một mục đích, cần xác định **những pipeline, bản sao, mô hình hoặc quyết định tiếp theo** bị ảnh hưởng trong phạm vi pháp luật. Không được coi yêu cầu đối với dữ liệu nguồn chỉ là thao tác đổi cờ giao diện.
+When an individual exercises a right or withdraws valid consent for a purpose, identify **downstream pipelines, copies, models, or subsequent decisions** affected within legal scope. Never treat source-data requests as merely flipping a UI flag.
 
-### 18.4. Đặc biệt thận trọng với “quyền được giải thích”
+### 18.4. Exercise Caution Regarding a "Right to Explanation"
 
-Cụm từ **“quyền được giải thích”** được dùng theo nhiều nghĩa trong học thuật, quản trị và pháp lý. Không nên tuyên bố rằng mọi hệ thống AI đều phải cung cấp mã nguồn hoặc một lời giải thích cá nhân hóa giống nhau, hoặc rằng một điều luật nhất định luôn tạo quyền giải thích tuyệt đối.
+The phrase **"right to explanation"** is used in diverse academic, governance, and legal senses. Avoid claiming every AI system must expose source code or identical individualized explanations, or that one statute universally confers an absolute right to explanation.
 
-Ví dụ trong hệ thống GDPR, việc cung cấp thông tin về logic liên quan, tầm quan trọng/hệ quả dự kiến và các biện pháp bảo vệ đối với một số quyết định tự động phải được xem trong **đúng phạm vi điều khoản và bối cảnh**. Nghĩa vụ khác còn có thể phát sinh từ quy định ngành, quyền dữ liệu, hợp đồng, tiêu chuẩn vận hành và luật ở địa điểm liên quan.
+Under the GDPR, for example, providing meaningful information about logic involved, significance/envisaged consequences, and safeguards for certain automated decisions must be read within **the exact scope of those articles and context**. Additional duties may arise from sector rules, data rights, contracts, operational standards, and local laws.
 
-## 19. Minh bạch mà không tạo thêm rủi ro quyền riêng tư
+## 19. Transparency Without Creating New Privacy Risks
 
-Một quy trình giải thích có thể vô tình làm tăng rủi ro:
+An explanation workflow can inadvertently increase risk by:
 
-- Lưu mọi dữ liệu đầu vào và bản sao để “có thể giải thích bất cứ lúc nào”.
-- Công khai ví dụ thật của người khác làm mốc so sánh.
-- Gửi dữ liệu nhạy cảm của người dùng tới mô hình tạo sinh bên ngoài chỉ để viết lời giải thích.
-- Cho nhân viên hỗ trợ truy cập cả lịch sử riêng tư không liên quan vụ việc.
-- Lưu nhật ký giải thích vô thời hạn.
-- Tiết lộ logic an toàn quá chi tiết, tạo điều kiện vượt kiểm soát.
-- Khẳng định nguyên nhân không có bằng chứng, làm tăng tổn hại từ suy luận sai.
+- Saving every input and replica "to explain at any time."
+- Exposing real profiles of other people as comparison examples.
+- Sending sensitive user data to external generative models solely to draft explanations.
+- Granting support staff access to unrelated private histories.
+- Retaining explanation logs indefinitely.
+- Disclosing overly detailed security logic that enables control bypass.
+- Asserting unproven causes, compounding harm from bad inferences.
 
-### 19.1. Các lựa chọn giảm dữ liệu
+### 19.1. Data Minimization Options
 
-| Nhu cầu | Cách gây rủi ro | Phương án cần cân nhắc |
+| Need | Risky Approach | Options to Consider |
 | --- | --- | --- |
-| Tái dựng quyết định | Sao chép nguyên hồ sơ cá nhân vào mọi log | Lưu ID, phiên bản và tham chiếu dữ liệu có kiểm soát |
-| Nêu lý do | Dùng chatbot đoán từ điểm số | Sinh thông báo từ reason codes được kiểm chứng |
-| Đối chiếu trường hợp | Cho người dùng xem hồ sơ tương tự | Thống kê tổng hợp hoặc mô tả quy tắc phù hợp |
-| Giải thích qua đối tác | Gửi toàn bộ dữ liệu thật cho bên thứ ba | Chỉ gửi bằng chứng tối thiểu khi có căn cứ và biện pháp phù hợp |
-| Theo dõi khiếu nại | Ghi mọi hội thoại lâu dài | Chỉ giữ nội dung liên quan, thời hạn và quyền theo nhu cầu |
-| Kiểm soát model drift | Tích lũy toàn bộ hành vi của mọi người | Thiết kế chỉ số kiểm thử tổng hợp và mẫu dữ liệu có kiểm soát |
+| Reconstruct decisions | Copying full personal records into all logs | Store IDs, versions, and controlled data references |
+| State reasons | Using a chatbot to guess from scores | Generate messages from verified reason codes |
+| Compare cases | Showing users similar profiles | Aggregate statistics or suitable rule descriptions |
+| Explain via partners | Sending full raw data to third parties | Send only minimal evidence with valid basis and safeguards |
+| Track appeals | Recording all conversations permanently | Keep only relevant content, retention, and access per need |
+| Monitor model drift | Accumulating everyone's full behavior | Design aggregate test metrics and controlled data samples |
 
-**Privacy by Design** đòi hỏi lời giải thích hữu ích được tạo từ dữ liệu cần thiết, không phải từ một kho dữ liệu riêng tư mới không có giới hạn.
+**Privacy by Design** requires useful explanations built from necessary data, not an unbounded new privacy repository.
 
-## 20. Chia sẻ dữ liệu và quyết định do bên thứ ba thực hiện
+## 20. Data Sharing and Third-Party Decisions
 
-Một quyết định có thể phụ thuộc vào:
+A decision may depend on:
 
-- Điểm số do nhà cung cấp đánh giá.
-- SDK thu hoặc xử lý tín hiệu sử dụng.
-- Mô hình được gọi qua API.
-- Quy tắc nghiệp vụ tại tổ chức.
-- Một đối tác thực hiện xác minh và trả về trạng thái.
+- Scores assessed by a vendor.
+- SDKs collecting or processing usage signals.
+- Models invoked over APIs.
+- Business rules inside your organization.
+- A partner performing verification and returning statuses.
 
-Khi thiết kế phải xác định **đơn vị nào quyết định mục đích, bên nào xử lý dữ liệu theo hướng dẫn, bên nào cung cấp mô hình và ai chịu trách nhiệm về kết quả cuối cùng** theo pháp luật và hợp đồng áp dụng.
+During design, determine **which entity determines purposes, who processes under instructions, who supplies models, and who bears accountability for final outcomes** under applicable laws and contracts.
 
-### 20.1. Đánh giá trước khi tích hợp nhà cung cấp
+### 20.1. Pre-Integration Vendor Assessment
 
-Nên hỏi:
+Ask:
 
-1. Nhà cung cấp trả về những đầu ra nào và định nghĩa ra sao?
-2. Có tài liệu về điều kiện sử dụng, sai số, nhóm người bị ảnh hưởng và giới hạn không?
-3. Có thể tái dựng kết quả theo phiên bản mô hình, đầu vào và thời gian không?
-4. Nhà cung cấp có cung cấp reason codes hoặc cơ chế hỗ trợ khiếu nại đáng tin không?
-5. Dữ liệu gửi sang họ có tối thiểu, phù hợp mục đích, được bảo vệ và có thời hạn không?
-6. Họ có dùng lại dữ liệu để huấn luyện, cải thiện sản phẩm riêng hay chia sẻ tiếp không?
-7. Nếu mô hình hoặc điều khoản thay đổi, ai đánh giá lại lời giải thích và tác động?
-8. Ai chịu trách nhiệm sửa sai khi kết quả bên thứ ba sai nhưng tổ chức đã dùng để từ chối người dùng?
+1. Which outputs does the vendor return and how are they defined?
+2. Is there documentation on usage conditions, error rates, affected groups, and limits?
+3. Can results be reconstructed by model version, inputs, and timestamp?
+4. Does the vendor supply reliable reason codes or appeal-support mechanisms?
+5. Is data sent to them minimal, purpose-fit, protected, and retention-bound?
+6. Do they reuse data to train, improve their own products, or share onward?
+7. If models or terms change, who re-evaluates explanations and impacts?
+8. Who handles remediation when a third-party result is wrong yet the organization used it to reject a user?
 
-**“Nhà cung cấp không cho biết thuật toán nên chúng tôi không thể giải thích gì”** là rủi ro thiết kế cần được phát hiện trước khi tích hợp, nhất là với quyết định có tác động lớn. Có thể cần chọn giải pháp khác, yêu cầu khả năng kiểm toán hoặc giới hạn vai trò của mô hình ở mức hỗ trợ.
+**"The vendor won't share the algorithm so we can't explain anything"** is a design risk that must be caught before integration, especially for high-impact decisions. Alternatives, auditability clauses, or restricting the model to advisory roles may be required.
 
-## 21. Công bằng, sai lệch và giải thích với nhóm dễ bị tổn thương
+## 21. Fairness, Bias, and Explaining to Vulnerable Groups
 
-### 21.1. Sai lệch từ dữ liệu và mục tiêu
+### 21.1. Bias from Data and Targets
 
-Một mô hình dự đoán “ít tương tác” có thể gắn nhãn người dùng truy cập ít vì **thiết bị dùng chung, công việc theo ca, kết nối yếu hoặc nhu cầu hỗ trợ đặc biệt**. Nếu hệ thống coi nhãn là thiếu động lực và tự động cắt hỗ trợ, nó có thể tạo tác động không công bằng.
+A model predicting "low engagement" may flag users with low access because of **shared devices, shift work, weak connectivity, or accessibility needs**. If the system equates that label with low motivation and automatically cuts support, it creates unfair impacts.
 
-Cần xem xét độ chính xác, tính phù hợp của mục tiêu, khả năng sử dụng tín hiệu đại diện gián tiếp và tác động thực tế với các nhóm người dùng.
+Evaluate accuracy, target appropriateness, indirect proxy signals, and real-world effects across user groups.
 
-### 21.2. Không giải thích bằng thuộc tính nhạy cảm khi không có nhu cầu và điều kiện phù hợp
+### 21.2. Do Not Explain Using Sensitive Attributes Without Valid Need and Conditions
 
-Một lời giải thích không nên tự tiết lộ hoặc suy đoán tình trạng sức khỏe, đời sống gia đình, hoàn cảnh tài chính hay thuộc tính nhạy cảm chỉ vì mô hình có thể suy luận. Nếu những yếu tố ấy liên quan tới quyết định, phải đánh giá đặc biệt kỹ tính cần thiết, căn cứ xử lý, tác động và cách giải thích an toàn.
+An explanation must not volunteer or infer health status, family life, financial condition, or protected traits merely because a model can infer them. If such factors relate to a decision, carefully evaluate necessity, processing basis, impact, and safe explanation design.
 
-### 21.3. Trẻ em và người dùng có nhu cầu tiếp cận khác nhau
+### 21.3. Children and Users with Varying Accessibility Needs
 
-Một thông báo như “Bạn thuộc nhóm dự báo thấp” có thể gây ảnh hưởng tâm lý, nhất là với trẻ em. Nên ưu tiên ngôn ngữ **trung tính, không kỳ thị**, cung cấp hỗ trợ và khả năng trao đổi. Quyền đại diện, thông báo phù hợp lứa tuổi và khả năng tự quyết cần được xử lý theo quy định và ngữ cảnh; không mặc định phụ huynh luôn được xem mọi thông tin riêng tư của trẻ.
+A message like "You are in the low-forecast group" can cause psychological harm, especially to children. Prefer **neutral, non-stigmatizing** language offering support and dialogue. Representation rights, age-appropriate notices, and autonomy must align with laws and context; never assume parents automatically get to view all private details of a child.
 
-### 21.4. Đo mức độ hữu ích của giải thích
+### 21.4. Measuring Explanation Usefulness
 
-Có thể kiểm tra xem người nhận có hiểu **quyết định, dữ liệu liên quan, giới hạn và bước tiếp theo** hay không. Nên có phương thức kiểm thử tiếp cận (accessibility), ngôn ngữ, khả năng đọc và kênh hỗ trợ. Không thu thêm dữ liệu nhạy cảm không cần thiết chỉ để đo người dùng “đã hiểu” ra sao.
+Test whether recipients understand **the decision, relevant data, limits, and next steps**. Test accessibility, language, readability, and support channels. Never collect unnecessary sensitive data merely to measure how well users "understood."
 
-## 22. Đánh giá tác động quyền riêng tư (PIA/DPIA)
+## 22. Privacy Impact Assessments (PIA/DPIA)
 
-### 22.1. Khi nào cần sàng lọc đánh giá sâu?
+### 22.1. When to Screen for Deep Assessment
 
-Những trường hợp đáng chú ý bao gồm:
+Notable triggers include:
 
-- Quyết định tự động có thể ảnh hưởng đáng kể đến quyền, cơ hội, tài chính hoặc tiếp cận dịch vụ.
-- Theo dõi, lập hồ sơ hoặc kết hợp nhiều nguồn dữ liệu ở quy mô lớn.
-- Suy luận thông tin nhạy cảm hoặc dùng dữ liệu trẻ em.
-- Sử dụng dữ liệu sức khỏe, sinh trắc hoặc thông tin có mức bảo vệ đặc biệt theo luật áp dụng.
-- Triển khai mô hình mới, thay đổi ngưỡng hoặc kết hợp mô hình của đối tác.
-- Dùng kết quả dự đoán để quyết định thay vì chỉ gợi ý hỗ trợ.
-- Mở rộng người được xem, nơi xử lý hoặc thời hạn lưu hồ sơ quyết định.
-- Có dấu hiệu sai lệch, khiếu nại hoặc chất lượng mô hình giảm.
+- Automated decisions capable of significantly affecting rights, opportunities, finances, or service access.
+- Large-scale monitoring, profiling, or combining multiple data sources.
+- Inferring sensitive information or using children's data.
+- Using health, biometric, or specially protected data under applicable law.
+- Deploying new models, shifting thresholds, or integrating partner models.
+- Using predictions to make decisions rather than merely suggesting support.
+- Expanding viewers, processing locations, or decision-record retention.
+- Signs of bias, complaints, or model quality degradation.
 
-Nghĩa vụ bắt buộc về **PIA, DPIA hoặc đánh giá tương đương** phụ thuộc chế độ pháp lý và bối cảnh. Việc đánh giá tác động không thay thế xác định cơ sở/điều kiện xử lý và không biến hoạt động không phù hợp thành hợp lệ.
+Mandatory duties for a **PIA, DPIA, or equivalent review** depend on legal regime and context. An impact assessment does not substitute for establishing a processing basis/conditions and cannot make improper processing lawful.
 
-### 22.2. Những câu hỏi chính
+### 22.2. Key Questions
 
-| Nhóm | Câu hỏi |
+| Area | Questions |
 | --- | --- |
-| **Mục đích** | Quyết định được tự động hóa để làm gì? Có thật sự cần tự động hóa ở mức này không? |
-| **Căn cứ xử lý** | Dữ liệu nguồn và suy luận có đáp ứng điều kiện xử lý áp dụng không? |
-| **Nguồn và chất lượng** | Dữ liệu đến từ đâu, sai lệch/mất bản ghi/độ trễ ra sao? |
-| **Đầu ra và tác động** | Hành động cuối cùng là gì? Ai chịu ảnh hưởng và mức độ nào? |
-| **Giải thích** | Có thể giải thích trung thực, cụ thể và dễ hiểu không? |
-| **Khả năng khiếu nại** | Cá nhân có thể sửa sai, phản hồi và được xem xét đúng thẩm quyền không? |
-| **Sai lệch** | Độ chính xác và tác động với nhóm người dùng khác nhau được đánh giá thế nào? |
-| **Minimization** | Có thể không lập hồ sơ, giảm dữ liệu hoặc dùng quy tắc ít xâm lấn hơn không? |
-| **Bảo mật/chia sẻ** | Ai được xem dữ liệu/mô hình; nhà cung cấp nhận và dùng gì? |
-| **Vòng đời** | Log, bản sao, model output và dữ liệu dẫn xuất được lưu/xóa thế nào? |
-| **Giám sát** | Ai theo dõi khiếu nại, model drift và hiệu lực của giải thích? |
+| **Purpose** | Why is the decision automated? Is automation at this level truly needed? |
+| **Processing basis** | Do source data and inferences meet applicable processing conditions? |
+| **Sources and quality** | Where does data come from; what are error rates, missingness, or latency? |
+| **Outputs and impact** | What is the final action? Who is affected and to what degree? |
+| **Explainability** | Can it be explained truthfully, concretely, and understandably? |
+| **Contestability** | Can individuals fix errors, respond, and receive authorized review? |
+| **Bias** | How are accuracy and impacts evaluated across different user groups? |
+| **Minimization** | Can we avoid profiling, reduce data, or use less intrusive rules? |
+| **Security/sharing** | Who views data/models; what do vendors receive and do with it? |
+| **Lifecycle** | How are logs, replicas, model outputs, and derived data retained/deleted? |
+| **Monitoring** | Who tracks complaints, model drift, and explanation effectiveness? |
 
-### 22.3. Đánh giá sau khi triển khai
+### 22.3. Post-Deployment Evaluation
 
-Hệ thống có thể thay đổi do người dùng mới, dữ liệu mới hoặc khác biệt hành vi thực tế. Nên theo dõi kết quả sai, tỷ lệ yêu cầu xem xét, số quyết định bị sửa, các trường hợp không giải thích được, cảnh báo drift và các sự kiện ảnh hưởng nhóm dễ bị tổn thương. Thực hiện theo **mức tổng hợp phù hợp** khi đủ cho quản trị.
+Systems shift due to new users, fresh data, or real-world behavioral divergence. Monitor false positives/negatives, review-request rates, override rates, unexplainable cases, drift alerts, and events affecting vulnerable groups. Perform at an **appropriate aggregate level** where sufficient for governance.
 
-## 23. Tình huống thực hành: Nền tảng học tập và cấp chứng chỉ
+## 23. Practical Scenario: Learning Platform and Certificate Issuance
 
-### 23.1. Bối cảnh
+### 23.1. Context
 
-Một nền tảng đào tạo trực tuyến dùng quy tắc tự động cấp chứng chỉ sau khi hoàn tất các bài bắt buộc. Một học viên hoàn thành đủ bài nhưng chưa được cấp chứng chỉ. Giao diện chỉ hiển thị “Không đạt điều kiện” và không có hướng giải quyết.
+An online training platform uses automated rules to issue certificates after completing mandatory tasks. A learner finished all tasks yet received no certificate. The UI simply displays "Ineligible" with no resolution path.
 
-Hệ thống có:
-- Bảng tiến độ chính.
-- Hàng đợi cập nhật kết quả nộp bài.
-- Một quy tắc yêu cầu hoàn thành tất cả bài bắt buộc.
-- Một bản cache trạng thái cấp chứng chỉ.
-- Công cụ gửi thông báo cho học viên.
+The system comprises:
+- Primary progress table.
+- Queue updating submission results.
+- Rule requiring completion of all mandatory tasks.
+- Certificate-eligibility cache.
+- Learner notification tool.
 
-### 23.2. Những câu hỏi cần điều tra
+### 23.2. Questions to Investigate
 
-1. Bài nào được hệ thống ghi là chưa hoàn thành?
-2. Học viên có bằng chứng đã nộp bài hoặc thao tác vừa gửi chưa kịp đồng bộ không?
-3. Quy tắc và danh sách bài bắt buộc thuộc phiên bản nào?
-4. Có quy trình miễn, gia hạn hoặc điều chỉnh hợp lệ không?
-5. Dữ liệu ở cache có lỗi thời không?
-6. Tại sao thông báo không đưa ra hành động tiếp theo?
-7. Ai được phép kiểm tra và điều chỉnh trạng thái khi dữ liệu sai?
+1. Which task did the system record as incomplete?
+2. Does the learner have submission proof or a recent action awaiting sync?
+3. Which version of rules and mandatory-task lists applied?
+4. Is there a valid exemption, extension, or adjustment workflow?
+5. Is cached data stale?
+6. Why did the notice omit next steps?
+7. Who is authorized to inspect and adjust status when data is wrong?
 
-### 23.3. Giải pháp
+### 23.3. Solution
 
-- Phân biệt trạng thái “chưa hoàn thành”, “chưa đồng bộ” và “cần xem xét”.
-- Sinh reason code từ điều kiện ra quyết định.
-- Hiển thị danh sách yêu cầu còn thiếu khi người dùng có quyền xem.
-- Cho phép yêu cầu kiểm tra bản ghi nộp bài.
-- Ghi phiên bản quy tắc và dấu vết việc sửa/tính lại.
-- Kiểm tra cache và cập nhật downstream sau khi quyết định đổi.
-- Thiết lập thời hạn và quyền truy cập cho log giải thích, không sao chép toàn bộ bài làm vào mọi nơi.
+- Separate statuses: "incomplete," "sync pending," and "needs review."
+- Generate reason codes directly from decision conditions.
+- Show missing requirements when the user is authorized to view them.
+- Allow requesting a submission-record check.
+- Log rule versions and trails for corrections/recomputations.
+- Invalidate/check caches and update downstream systems after decision changes.
+- Set retention and access controls for explanation logs instead of copying entire submissions everywhere.
 
-**Kết luận tình huống:** Có thể cải thiện minh bạch bằng quy tắc rõ và data lineage mà không cần triển khai mô hình AI phức tạp. Quy trình giải thích phải giúp **phát hiện lỗi và sửa hậu quả thực tế**.
+**Scenario takeaway:** Transparency improves through clear rules and data lineage without needing complex AI. Explanation workflows must enable **spotting errors and fixing real outcomes**.
 
-## 24. Tình huống thực hành: Điểm dự đoán hỗ trợ học viên
+## 24. Practical Scenario: Predictive Learner-Support Score
 
-### 24.1. Bối cảnh
+### 24.1. Context
 
-Nền tảng triển khai mô hình dự đoán nhu cầu hỗ trợ dựa trên tiến độ học và hoạt động gần đây. Ban đầu điểm chỉ dùng để **gợi ý giáo viên liên hệ hỗ trợ**. Sau đó một nhóm đề xuất tự động không cho học viên nhận học bổng nếu `support_score` vượt ngưỡng.
+A platform deploys a model predicting support needs from learning progress and recent activity. Initially, scores were used solely to **suggest teachers reach out with help**. Later, a team proposes automatically disqualifying learners from scholarships if `support_score` exceeds a threshold.
 
-### 24.2. Tại sao đây là thay đổi lớn?
+### 24.2. Why Is This a Major Change?
 
-| Khía cạnh | Đề xuất hỗ trợ | Tự động hạn chế cơ hội |
+| Dimension | Support Outreach | Automatically Restricting Opportunities |
 | --- | --- | --- |
-| **Mục đích** | Phân bổ nguồn trợ giúp | Đưa ra kết quả ảnh hưởng quyền lợi |
-| **Hậu quả** | Có thể mở thêm lựa chọn hỗ trợ | Có thể gây thiệt hại cơ hội |
-| **Sai số** | Có thể được giáo viên kiểm tra và điều chỉnh | Lỗi có thể dẫn đến kết quả bất lợi tự động |
-| **Giải thích** | Giải thích vì sao được mời hỗ trợ | Cần khả năng làm rõ tiêu chí và thủ tục phản hồi phù hợp hơn |
-| **Con người** | Giáo viên có thể chủ động đánh giá nhu cầu | Cần đánh giá yêu cầu xem xét có ý nghĩa và điều kiện pháp lý |
-| **Privacy** | Dữ liệu phục vụ hỗ trợ | Có nguy cơ dùng lại dữ liệu ngoài mục đích ban đầu |
+| **Purpose** | Allocate assistance resources | Render outcomes affecting entitlements |
+| **Consequences** | May open extra support options | May harm opportunities |
+| **Errors** | Can be checked and adjusted by teachers | Errors can trigger automated adverse results |
+| **Explainability** | Explain why help is offered | Requires clearer criteria and stronger appeal procedures |
+| **Human role** | Teachers proactively assess needs | Requires meaningful review evaluation and legal checks |
+| **Privacy** | Data serving assistance | Risks reusing data beyond original purpose |
 
-Không nên coi việc đổi một ngưỡng hoặc thêm một dòng code tự động từ chối là “thay đổi nhỏ” nếu hậu quả với cá nhân đã khác.
+Never treat changing a threshold or adding one auto-reject line of code as a "minor change" when consequences to individuals have shifted.
 
-### 24.3. Phương án tiếp cận có trách nhiệm
+### 24.3. Responsible Approach
 
-1. **Tạm dừng dùng điểm cho quyết định bất lợi** cho đến khi đánh giá mục đích, căn cứ, tác động và các điều kiện áp dụng.
-2. Phân tích độ tin cậy, sai số, tín hiệu gián tiếp và tác động với các nhóm học viên khác nhau.
-3. Xác định tiêu chí học bổng độc lập, minh bạch và phù hợp, không mặc định dùng điểm dự đoán nhu cầu hỗ trợ làm tiêu chí.
-4. Nếu sử dụng mô hình trong một vai trò phù hợp, giới hạn ở mức **tham khảo** hoặc hỗ trợ có kiểm soát; người có thẩm quyền phải hiểu dữ liệu và có khả năng quyết định độc lập.
-5. Thiết kế thông báo và cơ chế phản hồi an toàn, tránh gắn nhãn học viên là “không có khả năng” dựa trên điểm mô hình.
-6. Xem lại việc thu dữ liệu, thời hạn, bản sao, chia sẻ và các quyền chủ thể dữ liệu liên quan.
+1. **Pause using scores for adverse decisions** until purposes, basis, impacts, and applicable conditions are assessed.
+2. Analyze reliability, error rates, proxy signals, and impacts across learner groups.
+3. Define independent, transparent, appropriate scholarship criteria rather than defaulting to support-need scores.
+4. If using a model in an appropriate role, limit it to **advisory** or controlled assistance; authorized people must understand data and decide independently.
+5. Design safe notices and feedback mechanisms, avoiding labeling learners "incapable" based on model scores.
+6. Re-examine collection, retention, replicas, sharing, and related data subject rights.
 
-**Bài học:** Một mô hình được giải thích tốt vẫn có thể bị dùng cho mục đích không phù hợp. Giải thích phải gắn với **quản trị mục đích và cách hành động từ kết quả**, không chỉ chất lượng thuật toán.
+**Lesson:** A well-explained model can still be misused for an inappropriate purpose. Explainability must pair with **purpose governance and outcome action governance**, not algorithm quality alone.
 
-## 25. Tình huống thực hành: Xác minh giao dịch và bảo vệ quy tắc an toàn
+## 25. Practical Scenario: Transaction Verification and Protecting Security Rules
 
-Một ứng dụng tài chính tạm giữ giao dịch có dấu hiệu bất thường để xác minh. Người dùng hỏi “Tại sao giao dịch của tôi bị chặn?”. Đội bảo mật lo rằng giải thích mọi ngưỡng phát hiện có thể giúp kẻ lạm dụng vượt kiểm soát.
+A financial app temporarily holds an anomalous transaction for verification. A user asks "Why was my transaction blocked?" Security worries that explaining every detection threshold would let attackers evade controls.
 
-### 25.1. Hai nhu cầu cần cân bằng
+### 25.1. Two Needs to Balance
 
-- **Nhu cầu minh bạch và phản hồi:** Người dùng cần biết trạng thái, cách xác minh, thời gian hoặc kênh hỗ trợ phù hợp và khả năng sửa dữ liệu sai.
-- **Nhu cầu an toàn:** Không để lộ tín hiệu phát hiện gian lận, dữ liệu của người khác hoặc chi tiết làm giảm hiệu quả kiểm soát.
+- **Transparency and appeal needs:** Users need status, verification steps, appropriate timing or support channels, and ability to fix wrong data.
+- **Security needs:** Avoid exposing fraud signals, others' data, or details degrading control effectiveness.
 
-### 25.2. Thiết kế lời giải thích nhiều tầng
+### 25.2. Designing Multi-Layer Explanations
 
-**Cho người dùng:** “Giao dịch đang chờ xác minh bổ sung theo quy trình an toàn. Bạn có thể kiểm tra các thông tin giao dịch và hoàn tất bước xác minh trong ứng dụng hoặc liên hệ bộ phận hỗ trợ qua kênh chính thức.” Chỉ dùng câu này khi đó thật sự là trạng thái hệ thống.
+**For users:** "Your transaction is awaiting additional verification under security procedures. You can verify transaction details and complete verification in the app or contact support via official channels." Use this wording only when that is genuinely the system state.
 
-**Cho người xem xét có thẩm quyền:** Lưu reason code nội bộ, đặc trưng cần thiết, nguồn dữ liệu, phiên bản mô hình/quy tắc và bằng chứng kiểm tra.
+**For authorized reviewers:** Store internal reason codes, needed features, data sources, rule/model versions, and verification evidence.
 
-**Cho kiểm toán:** Xác định mục đích, điều kiện xử lý, hiệu lực kiểm soát, sai số, trường hợp bị giữ sai và cơ chế sửa/khôi phục khi cần.
+**For audits:** Document purposes, processing conditions, control effectiveness, error rates, false holds, and correction/recovery mechanisms where needed.
 
-Không có một mức tiết lộ phù hợp với mọi quyết định tài chính. Những nghĩa vụ thông báo hoặc quyền giải thích riêng theo ngành cần được đánh giá trước khi quyết định thông tin có thể giữ kín.
+No single disclosure level fits all financial decisions. Sector-specific notification duties or explanation rights must be evaluated before deciding what information may be withheld.
 
-## 26. Checklist thiết kế giải thích quyết định tự động
+## 26. Automated Decision Explanation Design Checklist
 
-- [ ] Đã xác định **quyết định cuối cùng** và tác động tới cá nhân, không chỉ tên thuật toán/mô hình.
-- [ ] Đã phân biệt quy tắc, mô hình dự đoán, gợi ý hỗ trợ và quyết định hoàn toàn tự động theo **vai trò thực tế**.
-- [ ] Mục đích, cơ sở/điều kiện xử lý, nguồn dữ liệu và cách sử dụng kết quả đã được đánh giá.
-- [ ] Chỉ thu, sử dụng và lưu các trường cần thiết; không tạo hồ sơ hoặc log thừa chỉ để dự phòng giải thích.
-- [ ] Có sơ đồ dữ liệu nguồn, phép biến đổi, ngưỡng, quy tắc/model và hành động cuối.
-- [ ] Có phiên bản dữ liệu/rule/model phù hợp để đối chiếu quyết định quá khứ trong phạm vi thời hạn được phép.
-- [ ] Reason codes, khi được dùng, xuất phát từ **điều kiện/bằng chứng thật**, không phải văn bản do AI tự suy đoán.
-- [ ] Lời giải thích phân biệt dữ kiện, suy luận, xác suất và giới hạn.
-- [ ] Không khẳng định quan hệ nhân quả khi chỉ có tín hiệu tương quan hoặc độ quan trọng đặc trưng.
-- [ ] Có thông tin về kết quả, yếu tố liên quan, dữ liệu có thể kiểm tra và bước tiếp theo.
-- [ ] Lời giải thích dễ đọc, phù hợp ngôn ngữ, khả năng tiếp cận và nhóm người nhận.
-- [ ] Đã phân tầng thông tin cho người dùng, người xem xét và kiểm toán, kiểm soát quyền ở từng tầng.
-- [ ] Có cơ chế yêu cầu sửa dữ liệu, khiếu nại hoặc con người xem xét **thực chất** khi cần.
-- [ ] Người xem xét có bằng chứng, đào tạo, thời gian và thẩm quyền để thay đổi kết quả khi phù hợp.
-- [ ] Đã xem xét sai lệch, dữ liệu thiếu, độ trễ, model drift và tác động với trẻ em/nhóm dễ bị tổn thương.
-- [ ] Có quy trình phối hợp với nhà cung cấp mô hình, bên xử lý dữ liệu và bộ phận nghiệp vụ khi quyết định bị phản đối.
-- [ ] Đã giới hạn dữ liệu được cung cấp trong giải thích để tránh lộ thông tin của người khác hoặc phá vỡ biện pháp an toàn.
-- [ ] Đã quản lý lưu giữ, phân quyền, bản sao, dữ liệu dẫn xuất và xóa của nhật ký quyết định.
-- [ ] Đã xem xét nhu cầu PIA/DPIA hoặc đánh giá tương đương khi rủi ro hoặc tác động tăng.
-- [ ] Có người sở hữu quyết định, người sở hữu mô hình và lịch kiểm tra định kỳ nội dung giải thích.
+- [ ] **Final decisions** and individual impacts are identified, not just algorithm/model names.
+- [ ] Rules, predictive models, advisory prompts, and fully automated decisions are distinguished by **actual role**.
+- [ ] Purpose, processing basis/conditions, data sources, and output usage have been assessed.
+- [ ] Only necessary fields are collected, used, and stored; no redundant profiles or logs created solely to explain.
+- [ ] A diagram maps source data, transformations, thresholds, rules/models, and final actions.
+- [ ] Data/rule/model versions enable reconciling past decisions within permitted retention bounds.
+- [ ] Reason codes, when used, originate from **actual conditions/evidence**, not AI-guessed prose.
+- [ ] Explanations distinguish facts, inferences, probabilities, and limits.
+- [ ] Causation is never claimed when only correlation or feature importance exists.
+- [ ] Notices include outcome, relevant factors, inspectable data, and next steps.
+- [ ] Explanations are readable and suited to language, accessibility, and recipient groups.
+- [ ] Information is layered across users, reviewers, and audits with per-layer access control.
+- [ ] Mechanisms exist for data correction requests, appeals, or **meaningful** human review when needed.
+- [ ] Reviewers have evidence, training, time, and authority to change outcomes where appropriate.
+- [ ] Bias, missing data, latency, model drift, and impacts on children/vulnerable groups are considered.
+- [ ] Coordination workflows exist with model vendors, processors, and business teams when decisions are contested.
+- [ ] Data disclosed in explanations is bounded to avoid exposing others' info or breaking safeguards.
+- [ ] Retention, access control, replicas, derived data, and deletion of decision logs are managed.
+- [ ] Needs for PIA/DPIA or equivalent review are assessed when risk or impact rises.
+- [ ] Decision owners, model owners, and periodic explanation review schedules are assigned.
 
-## 27. Những hiểu nhầm thường gặp
+## 27. Common Misconceptions
 
-**“Dùng AI thì chắc chắn có quyết định tự động hoàn toàn.”** Không đúng. AI có thể chỉ hỗ trợ; cũng có quy tắc đơn giản đưa ra kết quả cuối cùng. Phải xem vai trò con người và hệ quả thực tế.
+**"Using AI guarantees a fully automated decision."** Incorrect. AI may only assist; simple rules can also render final decisions. Examine the human role and real consequences.
 
-**“Có nút người duyệt là không còn quyết định tự động.”** Không thể mặc định. Nếu người đó không có quyền, thời gian hoặc thông tin để xem xét độc lập, sự tham gia có thể chỉ hình thức.
+**"Having an approve button removes automated decision-making."** Not by default. Without authority, time, or evidence to review independently, human involvement may be nominal.
 
-**“Giải thích mô hình nghĩa là công khai toàn bộ mã nguồn.”** Không nhất thiết. Nên xác định mức thông tin thật sự cần để người dùng hiểu kết quả và thực hiện quyền, đồng thời bảo vệ dữ liệu người khác và các lợi ích hợp lệ.
+**"Explaining a model means publishing full source code."** Not necessarily. Determine what information users genuinely need to understand outcomes and exercise rights, while protecting others' data and legitimate interests.
 
-**“SHAP hoặc LIME cho biết nguyên nhân thật sự của quyết định.”** Không tự động. Đây là phương pháp giải thích với giả định/giới hạn; độ đóng góp hoặc xấp xỉ không chứng minh quan hệ nhân quả.
+**"SHAP or LIME reveals the true cause of a decision."** Not automatically. These are explanation approximations with assumptions/limits; attributions do not prove causality.
 
-**“Mô hình có độ chính xác cao nên không cần giải thích.”** Không đúng. Cần xem độ tin cậy trong từng nhóm/bối cảnh, tác động, nguồn dữ liệu, quyền và khả năng sửa sai.
+**"High-accuracy models need no explanation."** Incorrect. Evaluate per-group/contextual reliability, impact, data sources, rights, and error-correction paths.
 
-**“Một điểm rủi ro là sự thật về con người.”** Không đúng. Điểm là đầu ra tính toán/suy luận, có thể sai và không nên trở thành nhãn chắc chắn.
+**"A risk score is a fact about a person."** Incorrect. Scores are computed/inferred outputs, prone to error, and must not become definitive personal labels.
 
-**“Có reason code trong database tức là người dùng đã hiểu.”** Không đúng. Cần chuyển nghĩa thành lời giải thích đúng, dễ đọc, phù hợp ngữ cảnh và có kênh hỗ trợ.
+**"Having a reason code in the database means the user understands."** Incorrect. Translate codes into accurate, readable, contextual explanations backed by support channels.
 
-**“Dùng chatbot viết lời giải thích thì lúc nào cũng thân thiện và chính xác.”** Không đúng. Chatbot có thể bịa lý do nếu không được ràng buộc vào bằng chứng thật.
+**"Using a chatbot to write explanations is always friendly and accurate."** Incorrect. Chatbots can fabricate reasons unless strictly grounded in verified evidence.
 
-**“Quyết định tự động luôn phải chịu cùng một quyền giải thích ở mọi quốc gia.”** Không đúng. Nghĩa vụ cụ thể phụ thuộc luật, lĩnh vực, mức tác động và loại xử lý.
+**"Automated decisions carry identical explanation rights in every country."** Incorrect. Specific duties vary by law, sector, impact level, and processing type.
 
-**“Minh bạch có nghĩa phải tiết lộ mọi ngưỡng gian lận.”** Không thể kết luận như vậy. Cần cân bằng yêu cầu giải thích/quyền với bảo vệ an toàn và nghĩa vụ ngành trong trường hợp áp dụng.
+**"Transparency requires revealing all fraud thresholds."** That does not follow. Balance explanation/rights duties with security protection and sector rules where applicable.
 
-**“Lưu toàn bộ hồ sơ mãi mãi sẽ giúp giải thích tốt hơn.”** Không đúng. Truy vết phải đi cùng tối thiểu hóa và giới hạn thời hạn, bảo vệ dữ liệu.
+**"Keeping all records forever improves explainability."** Incorrect. Traceability must pair with minimization, retention limits, and data protection.
 
-**“Nếu mô hình nói rõ lý do, quyết định chắc chắn công bằng.”** Không đúng. Một quyết định có thể giải thích được mà vẫn dựa vào mục đích, dữ liệu hoặc tiêu chí không phù hợp.
+**"If a model states clear reasons, the decision is definitely fair."** Incorrect. A decision can be explainable yet rest on unsuitable purposes, data, or criteria.
 
-**“Khiếu nại chỉ cần chạy lại mô hình với dữ liệu cũ.”** Không đủ. Cần xem xét dữ liệu mới, sai sót, ngoại lệ, mục đích và thẩm quyền quyết định độc lập khi cần.
+**"Appeals just mean re-running the model on old data."** Insufficient. Consider new data, errors, exceptions, purposes, and independent human override authority when needed.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-1. Phân biệt một công cụ chỉ **gợi ý** với một quy trình **tự động quyết định** theo kết quả thực tế. Vì sao cần xem vai trò con người?
-2. Một hệ thống không cấp chứng chỉ. Bạn cần những thông tin nào để giải thích đúng lý do cho học viên?
-3. Vì sao phải lưu phiên bản quy tắc/mô hình và tham chiếu dữ liệu tại thời điểm quyết định thay vì chỉ xem trạng thái hôm nay?
-4. Giải thích toàn cục khác giải thích cục bộ như thế nào?
-5. Một công cụ đưa ra SHAP value cao cho tín hiệu học tối. Có thể nói học tối **gây** kết quả thấp không? Vì sao?
-6. Nếu mô hình dự đoán khả năng cần hỗ trợ là 0.72, tại sao không nên nói người học “chắc chắn yếu kém”?
-7. Reason code được tạo từ nguồn nào để bảo đảm đúng với quyết định?
-8. Một chatbot tạo câu “bạn thiếu bài 4” nhưng pipeline không hề sử dụng số bài đã nộp. Vấn đề là gì?
-9. Người dùng đã nộp bài nhưng hệ thống báo thiếu. Bạn cần kiểm tra những thành phần nào?
-10. Những đặc điểm nào khiến một quy trình con người xem xét được xem là có ý nghĩa thay vì chỉ hình thức?
-11. Vì sao cần phân biệt lời giải thích người dùng với bằng chứng cho kiểm toán?
-12. Quy trình khiếu nại nên hỗ trợ những hành động nào ngoài hiển thị một câu thông báo?
-13. Khi điểm dự đoán vốn dùng để mời hỗ trợ được chuyển sang tự động từ chối học bổng, điều gì phải đánh giá lại?
-14. Làm sao giải thích một giao dịch đang được xác minh mà vẫn bảo vệ những tín hiệu an toàn cần giữ kín?
-15. Có thể giữ log quyết định và hồ sơ đầu vào vô thời hạn để giải thích trong tương lai không? Điều gì cần xem xét?
-16. Khi nhà cung cấp mô hình không thể đưa ra lý do đáng tin, tổ chức nên đánh giá những phương án nào?
-17. Vì sao phải kiểm tra tác động với người có kết nối Internet yếu, trẻ em hoặc người dùng có điều kiện tiếp cận khác nhau?
-18. Lời giải thích có thể làm tăng rủi ro quyền riêng tư bằng những cách nào?
-19. Đánh giá tác động quyền riêng tư có thay thế việc xác định cơ sở xử lý không?
-20. Nêu các thành phần tối thiểu của một thông báo quyết định giúp cá nhân biết **điều gì xảy ra, vì sao và làm gì tiếp**.
+1. Distinguish an **advisory tool** from an **automated decision process** by actual outcome. Why examine the human role?
+2. A system withholds a certificate. Which details do you need to accurately explain the reason to the learner?
+3. Why store rule/model versions and data references at decision time instead of viewing only today's state?
+4. How do global and local explanations differ?
+5. A tool outputs a high SHAP value for evening study. Can you state evening study **causes** poor results? Why or why not?
+6. If a model predicts support need at 0.72, why avoid saying the learner is "definitely weak"?
+7. From what source must reason codes be generated to stay faithful to decisions?
+8. A chatbot produces "you are missing Assignment 4," yet the pipeline never uses assignment counts. What is the flaw?
+9. A user submitted an assignment, yet the system flags it missing. Which components should you inspect?
+10. What characteristics make human review meaningful rather than nominal?
+11. Why distinguish user explanations from audit evidence?
+12. What actions should an appeal workflow support beyond displaying a static message?
+13. When a predictive score originally used for support invitations is repurposed to auto-reject scholarships, what must be reassessed?
+14. How do you explain a transaction under verification while protecting confidential security signals?
+15. Can decision logs and input profiles be kept indefinitely for future explanations? What must be evaluated?
+16. When a model vendor cannot provide reliable reasons, what options should the organization evaluate?
+17. Why test impacts on users with weak Internet, children, or differing accessibility conditions?
+18. In what ways can explanations increase privacy risk?
+19. Does a privacy impact assessment replace establishing a legal basis for processing?
+20. Name the minimum components of a decision notice enabling individuals to know **what happened, why, and what to do next**.
 
-**Gợi ý trả lời:**
+**Answer Hints:**
 
-1. Gợi ý không nhất thiết là kết quả cuối, còn quyết định tự động có thể tác động trực tiếp; người tham gia phải có khả năng xem xét/điều chỉnh thực chất nếu được coi là bước quyết định.
-2. Trạng thái bài bắt buộc, dữ liệu đã nộp, phiên bản quy tắc, độ trễ đồng bộ, ngoại lệ và kênh kiểm tra.
-3. Nguồn/quy tắc có thể đổi theo thời gian; dữ liệu hiện tại không tự giải thích quyết định quá khứ.
-4. Toàn cục mô tả hoạt động chung; cục bộ mô tả yếu tố của trường hợp cụ thể.
-5. Không. Mức đóng góp/xấp xỉ không chứng minh quan hệ nhân quả.
-6. Điểm là ước lượng với sai số/giới hạn, không phải kết luận toàn diện về cá nhân.
-7. Từ các điều kiện, dữ liệu và bước áp dụng có bằng chứng thực tế, gắn với phiên bản quyết định.
-8. Lời giải thích đã bịa nguyên nhân, có thể khiến người dùng hiểu sai và không thể sửa đúng vấn đề.
-9. Nguồn tiến độ, hàng đợi, phiên bản rule, cache, thời gian và event nộp bài.
-10. Có thông tin, đào tạo, thời gian, quyền không đồng ý, xem xét độc lập và dấu vết lý do.
-11. Người dùng cần thông tin dễ hiểu và hành động; kiểm toán cần chi tiết kỹ thuật được bảo vệ và có thể tái dựng.
-12. Sửa dữ liệu, gửi bằng chứng phù hợp, chuyển người có thẩm quyền, nhận kết quả và được thông tin tiếp theo theo quy trình.
-13. Mục đích, căn cứ, hậu quả, sai số, công bằng, quyền và yêu cầu xem xét của con người.
-14. Cho biết trạng thái và kênh xác minh; lưu chi tiết phát hiện nội bộ cho người có thẩm quyền.
-15. Không mặc định; cần mục đích lưu, căn cứ, thời hạn, minimization, phân quyền và xử lý yêu cầu quyền.
-16. Yêu cầu bằng chứng/kiểm toán, giới hạn ở vai trò tham khảo, chọn giải pháp khác hoặc không triển khai cho quyết định tác động lớn.
-17. Dữ liệu thiếu hoặc tín hiệu gián tiếp có thể làm mô hình sai và gây tác động bất cân xứng.
-18. Ghi quá nhiều dữ liệu, lộ thông tin người khác, gửi cho bên tạo sinh, lưu lâu hoặc tiết lộ tín hiệu nhạy cảm.
-19. Không. PIA/DPIA đánh giá tác động, không tự tạo căn cứ pháp lý.
-20. Kết quả và thời điểm, yếu tố chính có căn cứ, giới hạn đáng chú ý và cách kiểm tra/sửa/đề nghị xem xét.
+1. Suggestions need not be final outcomes, whereas automated decisions may apply direct effects; participants must have substantive review/override capability to count as decision-makers.
+2. Status of mandatory tasks, submitted records, rule version, sync lag, exceptions, and verification channel.
+3. Sources/rules change over time; current data cannot automatically explain past decisions.
+4. Global describes general behavior; local describes factors for a specific case.
+5. No. Feature contribution/approximation does not prove causal relationships.
+6. Scores are estimates with error/limits, not comprehensive conclusions about a person.
+7. From actual evidenced conditions, data, and applied steps tied to the decision version.
+8. The explanation fabricated a cause, potentially misleading users and blocking fixing the real issue.
+9. Progress source, queues, rule version, cache, timestamps, and submission events.
+10. Information, training, time, authority to disagree, independent assessment, and rationale trails.
+11. Users need plain info and actions; audits need protected, reproducible technical details.
+12. Data correction, submitting valid evidence, routing to authorized staff, receiving outcomes, and workflow follow-up.
+13. Purpose, basis, consequences, error rates, fairness, rights, and human review requirements.
+14. State status and verification channel; keep internal detection details restricted to authorized staff.
+15. Not by default; requires retention purpose, basis, duration, minimization, access control, and rights handling.
+16. Demand evidence/audits, restrict to advisory use, choose alternatives, or avoid deploying for high-impact decisions.
+17. Missing data or proxy signals can skew models and cause disproportionate harm.
+18. Logging excess data, leaking others' info, sending to external generators, over-retaining, or exposing sensitive signals.
+19. No. PIA/DPIA evaluates impact; it does not create legal grounds.
+20. Outcome and timing, main evidenced factors, notable limits, and how to inspect/fix/request review.
 
-## 29. Ghi nhớ
+## 29. Key Takeaways
 
-- **Quyết định tự động** phải được đánh giá theo **vai trò thực tế và hậu quả** đối với cá nhân, không chỉ xem có dùng AI hay không.
-- **Giải thích hữu ích** nói đúng kết quả, dữ liệu/tiêu chí có liên quan, giới hạn của mô hình và bước tiếp theo; không dùng lời giải thích nghe hợp lý nhưng không dựa trên bằng chứng.
-- **Giải thích kỹ thuật không đồng nghĩa quan hệ nhân quả.** Điểm số, nhãn và độ quan trọng đặc trưng không phải sự thật chắc chắn về con người.
-- **Quyền phản hồi và xem xét có ý nghĩa** cần dữ liệu, người có trách nhiệm và khả năng sửa kết quả khi phù hợp; một nút duyệt hình thức không đủ.
-- **Minh bạch phải đi cùng Privacy by Design**: giới hạn dữ liệu nguồn, bảo vệ log/bản sao, tránh tiết lộ thông tin của người khác, quản lý bên nhận và vòng đời dữ liệu.
-- **Nghĩa vụ cụ thể phụ thuộc pháp luật và tác động**, đặc biệt với xử lý chỉ dựa trên tự động hóa, trẻ em, dữ liệu nhạy cảm hoặc quyết định ảnh hưởng đáng kể.
-- Câu hỏi kiểm tra cuối cùng: **“Một người chịu ảnh hưởng có thể hiểu điều gì đã được quyết định, vì sao, thông tin nào có thể sai và họ thực sự có thể làm gì để yêu cầu kiểm tra hoặc sửa kết quả hay không?”**
+- **Automated decisions** must be evaluated by **actual role and consequences** for individuals, not merely whether AI is used.
+- **Helpful explanations** accurately state the outcome, relevant data/criteria, model limits, and next steps; never use plausible-sounding prose unbacked by evidence.
+- **Technical explainability does not equal causation.** Scores, labels, and feature importance are not definitive truths about people.
+- **Meaningful appeal and review** require data, accountable people, and authority to alter outcomes where appropriate; a nominal approve button is insufficient.
+- **Transparency must pair with Privacy by Design**: limit source data, protect logs/replicas, avoid exposing others' info, and govern recipients and data lifecycles.
+- **Specific obligations depend on law and impact**, especially for solely automated processing, children, sensitive data, or decisions with significant effects.
+- Final check question: **"Can an affected person understand what was decided, why, which data might be wrong, and what they can actually do to request verification or correction?"**

@@ -1,301 +1,301 @@
-# Giữ ranh giới giữa danh tính ngoài và quyền nội bộ
+# Maintaining the Boundary Between External Identities and Internal Permissions
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong **Identity brokering**, Keycloak cho phép người dùng đăng nhập bằng một nhà cung cấp danh tính bên ngoài. Điều này tạo thuận lợi cho SSO, nhưng cũng tạo một câu hỏi quan trọng: tổ chức đang tin nhà cung cấp chứng minh người dùng là ai, hay đang giao cho nhà cung cấp quyền quyết định người đó được làm gì trong hệ thống?
+In **Identity brokering**, Keycloak allows users to log in via an external identity provider. This enables convenient SSO, yet raises a critical question: is the organization trusting the provider to prove who the user is, or handing the provider authority to decide what that user may do inside the system?
 
-Hai quyết định này cần được tách rõ. Một tài khoản được xác thực thành công không tự trở thành giảng viên, quản trị tenant hoặc quản trị realm. Một claim có chữ ký hợp lệ không tự có thẩm quyền cấp quyền quản trị. Ranh giới cần được thể hiện trong liên kết tài khoản, mapper, role/group, chính sách tenant và kiểm tra tại ứng dụng.
+These two decisions must remain separate. A successfully authenticated account does not automatically become an instructor, tenant admin, or realm admin. A validly signed claim does not automatically hold authority to grant administrative privileges. Boundaries must be enforced across account linking, mappers, roles/groups, tenant policies, and application-side checks.
 
-Bài học tập trung vào Keycloak và các giao thức OIDC/SAML trong một nền tảng quản lý danh tính tập trung, không gắn với ngôn ngữ hay framework ứng dụng cụ thể.
+This lesson focuses on Keycloak and OIDC/SAML protocols in a centralized identity management platform, independent of specific programming languages or application frameworks.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định phần trách nhiệm được ủy quyền cho IdP ngoài và phần vẫn thuộc hệ thống nội bộ.
-- Thiết kế liên kết tài khoản không dựa đơn thuần trên email.
-- Kiểm soát việc chuyển claim/group ngoài thành quyền nội bộ.
-- Bảo vệ ranh giới tenant và tài khoản quản trị.
-- Đánh giá thu hồi quyền, sự cố IdP và các tình huống kiểm thử cần thiết.
+- Distinguish responsibilities delegated to an external IdP from those retained internally.
+- Design account linking that does not rely solely on email.
+- Govern translating external claims/groups into internal permissions.
+- Protect tenant boundaries and administrative accounts.
+- Evaluate permission revocation, IdP compromises, and required test cases.
 
-## 1. Tách xác thực, liên kết danh tính và phân quyền
+## 1. Separating Authentication, Identity Linking, and Authorization
 
 ```mermaid
 flowchart LR
-    I[IdP ngoài xác thực người dùng] --> V[Keycloak kiểm tra phản hồi]
-    V --> L[Liên kết với tài khoản nội bộ]
-    L --> E[Đánh giá điều kiện và quyền nội bộ]
-    E --> T[Phát hành dữ liệu phù hợp cho client]
-    T --> A[Ứng dụng kiểm tra quyền với tài nguyên]
+    I[External IdP authenticates user] --> V[Keycloak validates response]
+    V --> L[Link to internal account]
+    L --> E[Evaluate internal conditions and permissions]
+    E --> T[Issue appropriate data to client]
+    T --> A[Application checks resource permissions]
 ```
 
-Mỗi bước trả lời một câu hỏi khác nhau:
+Each step answers a distinct question:
 
-| Bước | Câu hỏi |
+| Step | Question |
 |---|---|
-| Xác thực ngoài | IdP khẳng định chủ thể nào vừa xác thực, với mức đảm bảo nào? |
-| Kiểm tra giao thức | Phản hồi có đúng nguồn, đúng client, còn hạn và gắn với giao dịch không? |
-| Liên kết tài khoản | Chủ thể ngoài tương ứng với người dùng nội bộ nào? |
-| Phân quyền nội bộ | Người dùng đó được cấp quyền gì theo chính sách của hệ thống? |
-| Phân quyền tài nguyên | Với yêu cầu này, người dùng có được thao tác trên tài nguyên cụ thể không? |
+| External authentication | Which subject did the IdP just verify, at what assurance level? |
+| Protocol validation | Did the response come from the right source, for the right client, unexpired, and bound to the transaction? |
+| Account linking | Which internal user corresponds to the external subject? |
+| Internal authorization | What permissions is that user granted under system policy? |
+| Resource authorization | For this request, may the user operate on this specific resource? |
 
-Không bỏ qua bước liên kết hoặc phân quyền chỉ vì phản hồi đã có chữ ký. Chữ ký chứng minh bên ký đã phát hành dữ liệu theo cơ chế xác minh, không chứng minh hệ thống nội bộ đã đồng ý mọi quyền được đề cập trong dữ liệu đó.
+Do not skip linking or authorization steps simply because a response is signed. A signature proves the signer issued the data under a verification mechanism—it does not prove internal systems agreed to every privilege mentioned inside that payload.
 
-## 2. Xác định hợp đồng tin cậy với từng IdP
+## 2. Define the Trust Contract per IdP
 
-Một IdP có thể được tin cậy cho một số phát biểu, nhưng không phải tất cả phát biểu.
+An IdP may be trusted for certain statements, yet not for all statements.
 
-Ví dụ:
+For example:
 
-| Phát biểu từ IdP | Có thể tin khi nào? | Có đủ để cấp quyền nội bộ không? |
+| Statement from IdP | When Can It Be Trusted? | Is It Enough to Grant Internal Permissions? |
 |---|---|---|
-| “Đây là chủ thể `sub` X của issuer Y” | Luồng OIDC được kiểm tra đúng và quan hệ tin cậy được phê duyệt | Chưa đủ; cần tài khoản và quyền tương ứng |
-| “Email này đã được xác minh” | Quy trình xác minh của IdP đáp ứng yêu cầu và cấu hình tin cậy phù hợp | Không tự cấp role hoặc quyền tenant |
-| “Người dùng thuộc group nhân viên” | Group do nguồn có thẩm quyền quản lý và dữ liệu đủ tin cậy | Chỉ có tác động theo quy tắc ánh xạ được phê duyệt |
-| “Người dùng có role admin” | Phải hiểu role trong hệ thống nào và ai có quyền gán | Không được tự hiểu là admin của Keycloak hoặc nền tảng |
-| “Giao dịch đã dùng MFA” | Có hợp đồng về yêu cầu/claim đảm bảo và cách kiểm tra | Chỉ là một điều kiện; không thay thế quyền nghiệp vụ |
+| "This is subject `sub` X from issuer Y" | OIDC flow validated properly and trust relationship approved | Not enough; requires matching account and permissions |
+| "This email is verified" | IdP's verification process meets requirements and trust config fits | Does not automatically grant roles or tenant access |
+| "User belongs to employee group" | Group governed by authoritative source with reliable data | Takes effect only via approved mapping rules |
+| "User has role admin" | Must clarify admin in which system and who grants it | Must never auto-translate to Keycloak or platform admin |
+| "Transaction used MFA" | Contract exists on assurance requests/claims and validation | Only one condition; does not replace business permissions |
 
-Một trường có thể được ký nhưng vẫn do người dùng tự sửa ở IdP. Nếu người dùng có thể đặt `department = "IT"`, giá trị đó không phải bằng chứng thuộc đội quản trị.
+A field can be signed yet still be user-editable at the IdP. If a user can set `department = "IT"`, that value is not proof of belonging to the IT administration team.
 
-Trước khi dùng dữ liệu làm căn cứ quyền, ghi rõ:
+Before using data for authorization decisions, document:
 
-- Ai sở hữu và quản lý trường dữ liệu tại nguồn.
-- Người dùng có thể tự sửa không.
-- Định dạng, tính ổn định và phạm vi ý nghĩa của trường.
-- Khi nào dữ liệu thay đổi tới Keycloak.
-- Ai chịu trách nhiệm thu hồi và điều tra khi dữ liệu sai.
+- Who owns and manages the field at the source.
+- Whether users can edit it themselves.
+- Format, stability, and semantic scope of the field.
+- When data changes reach Keycloak.
+- Who handles revocation and investigation when data is wrong.
 
-## 3. Liên kết danh tính bằng định danh ổn định
+## 3. Link Identities Using Stable Identifiers
 
-Một người có thể có nhiều email và đăng nhập qua nhiều IdP. Ngược lại, cùng một chuỗi email có thể được tái cấp cho một người khác theo thời gian.
+One person can have multiple emails and log in via multiple IdPs. Conversely, the same email string can be reassigned to someone else over time.
 
-Với OIDC, danh tính ngoài thường phải được hiểu trong ngữ cảnh `(issuer, sub)`. `sub` từ hai issuer khác nhau không tự là cùng một người. Với SAML, cần thỏa thuận entity IdP cùng NameID/thuộc tính định danh phù hợp; NameID dạng transient không phải một lựa chọn ổn định để lưu liên kết lâu dài nếu không có thiết kế bổ sung.
+With OIDC, external identities should generally be understood in `(issuer, sub)` context. Matching `sub` values from two different issuers are not automatically the same person. With SAML, agree on the IdP entity along with a suitable NameID/identifier attribute; transient NameIDs are not a stable choice for storing long-term links without additional design.
 
-Keycloak có quan hệ danh tính liên kết với provider. Alias provider là một phần cấu hình nội bộ quan trọng nhưng không thay thế việc xác minh nguồn thực tế. Không trỏ một alias đang có người dùng liên kết sang một issuer khác rồi mặc định các liên kết cũ vẫn có cùng ý nghĩa.
+Keycloak maintains linked identity relationships per provider. The provider alias is an important internal config identifier, yet does not replace validating the actual source. Never repoint an alias with existing linked users to a different issuer and assume old links retain the same meaning.
 
-### Email là dữ liệu liên hệ, không phải bằng chứng liên kết duy nhất
+### Email Is Contact Data, Not Sole Linking Evidence
 
-Các tình huống cần tránh:
-
-```text
-IdP gửi email trùng với tài khoản nội bộ.
-Hệ thống tự liên kết mà không kiểm tra quyền kiểm soát tài khoản đó.
-Người dùng ngoài nhận toàn bộ quyền của tài khoản nội bộ.
-```
-
-Ngay cả email được xác minh cũng không tự giải quyết mọi trường hợp: email doanh nghiệp có thể bị thu hồi rồi cấp lại, hoặc nguồn xác minh có chính sách khác với hệ thống nội bộ.
-
-Khi liên kết với tài khoản đã có, cần dùng quy trình chứng minh phù hợp như xác thực lại tài khoản nội bộ hoặc một quy trình quản trị được phê duyệt. Luồng cụ thể phải theo khả năng và chính sách Keycloak đang triển khai.
-
-Không cho một trường tự khai trong màn hình review profile thay đổi trực tiếp tài khoản đích, tenant hoặc trạng thái phê duyệt. Chỉnh thông tin hồ sơ và chứng minh quyền sở hữu tài khoản là hai thao tác khác nhau.
-
-## 4. First login flow chỉ là một phần của vòng đời
-
-First broker login flow quyết định những việc như tạo người dùng, kiểm tra hồ sơ và xử lý liên kết ở lần đầu phù hợp. Nó không tự trở thành cơ chế phân quyền liên tục cho mọi phiên.
-
-Một thiết kế có thể cho phép:
+Scenarios to avoid:
 
 ```text
-Xác thực thành công ở IdP
-    -> tạo/liên kết người dùng nội bộ
-    -> người dùng có thể vào khu vực onboarding
-    -> chỉ được dùng chức năng nghiệp vụ sau khi có quyền được phê duyệt
+IdP sends email matching an internal account.
+System auto-links without verifying control over that account.
+External user inherits all permissions of the internal account.
 ```
 
-Người dùng đã tồn tại và được bật trong realm không nhất thiết có quyền vào mọi ứng dụng. Có thể giữ tài khoản hoạt động cho việc quản lý hồ sơ trong khi chưa cấp quyền nghiệp vụ.
+Even verified email does not resolve every case: corporate addresses can be revoked and reissued, or verification sources may follow different rules than internal systems.
 
-Cần kiểm tra default role và default group. Nếu mọi người dùng mới tự nhận một role mạnh, việc có thêm một bước phê duyệt trên giao diện có thể không có tác dụng đối với API phía sau.
+When linking to an existing account, use an appropriate verification process such as re-authenticating the internal account or an approved administrative workflow. Exact flows must match your deployed Keycloak's capabilities and policies.
 
-Nếu dùng trạng thái phê duyệt nội bộ, trạng thái đó phải do thành phần có thẩm quyền quản lý. Không để người dùng sửa qua User Profile hoặc để mapper từ IdP ngoài ghi đè nếu IdP không được giao quyền phê duyệt.
+Never let a self-declared field on a profile review screen directly alter target account, tenant, or approval status. Editing profile info and proving account ownership are two distinct operations.
 
-## 5. Chuyển dữ liệu ngoài thành quyền theo danh sách cho phép
+## 4. First Login Flow Is Only Part of the Lifecycle
 
-Một mapper nên chuyển những giá trị đã được chấp thuận thành một tập quyền nội bộ rõ ràng. Không nhận mọi tên role/group từ nguồn như tên quyền cục bộ.
+First broker login flow governs actions like user creation, profile review, and initial link handling. It does not become continuous authorization enforcement for every session.
 
-| Giá trị ngoài được phép | Ý nghĩa trong hợp đồng | Tác động nội bộ có thể được phê duyệt |
+A design might permit:
+
+```text
+Successful authentication at IdP
+    -> create/link internal user
+    -> user can enter onboarding area
+    -> allowed to use business features only after approved permissions exist
+```
+
+An existing, enabled user in the realm does not necessarily have permission to access every application. An account can remain active for profile management while holding no business permissions yet.
+
+Check default roles and default groups. If every newcomer automatically inherits a strong role, adding an approval step in the UI may have zero protective effect on backend APIs.
+
+If using an internal approval status, that status must be governed by an authoritative component. Never allow users to edit it via User Profile or allow external IdP mappers to overwrite it if the IdP is not delegated approval authority.
+
+## 5. Translate External Data into Permissions via Allowlists
+
+A mapper should translate approved values into an explicit set of internal permissions. Never ingest arbitrary source role/group names as local permission names.
+
+| Permitted External Value | Contract Meaning | Approvable Internal Impact |
 |---|---|---|
-| `grp-teaching-staff` | Thành viên đội giảng dạy của đối tác | Đủ điều kiện tham gia quy trình cấp quyền giảng viên |
-| `grp-catalog-editors` | Nhóm được đối tác giao biên tập | Client role nghiệp vụ cụ thể, nếu chính sách cho phép ủy quyền trực tiếp |
-| `admin` | Chưa có hợp đồng ý nghĩa | Không tự cấp quyền quản trị |
-| Giá trị không biết | Không thuộc danh sách cho phép | Không tạo quyền/group mới |
+| `grp-teaching-staff` | Member of partner teaching staff | Eligible to enter instructor onboarding workflow |
+| `grp-catalog-editors` | Group designated as editors by partner | Specific business client role, if direct delegation is approved |
+| `admin` | No agreed semantic contract | Never auto-grant admin permissions |
+| Unknown value | Outside allowlist | Create/grant no new permissions or groups |
 
-Không dùng quy tắc kiểu:
-
-```text
-roles ngoài = ["x", "y"]
-    -> tạo hoặc gán role nội bộ có cùng tên
-```
-
-Cách này biến quyền chỉnh role ở nguồn thành quyền tạo ý nghĩa phân quyền ở đích. Các hệ thống có thể dùng cùng tên `admin` cho phạm vi hoàn toàn khác nhau.
-
-Nên ưu tiên external group ID ổn định thay cho tên hiển thị khi nguồn hỗ trợ. Một đổi tên group không nên vô tình cấp hoặc thu hồi quyền chỉ vì ứng dụng so khớp chuỗi dễ đọc.
-
-### Ủy quyền phân quyền phải được gọi đúng tên
-
-Nếu tổ chức quyết định rằng mọi thành viên group ngoài X được nhận client role Y ngay lập tức, tổ chức đã ủy quyền một phần quyết định phân quyền cho người quản lý group X. Đây có thể là lựa chọn hợp lệ, nhưng cần phê duyệt phạm vi, chủ sở hữu, kiểm toán và thời gian thu hồi.
-
-Không mô tả lựa chọn đó như một phép sao chép dữ liệu vô hại. Quyền sửa group ở IdP lúc này có tác động trực tiếp tới hệ thống nội bộ.
-
-## 6. Tách điều kiện đủ tư cách khỏi quyền đã được cấp
-
-Một chính sách có thể cần cả tư cách từ nguồn ngoài và phê duyệt nội bộ:
+Avoid rules like:
 
 ```text
-Được sửa khóa học khi:
-    đủ điều kiện giảng viên từ nguồn được tin cậy
-    VÀ đã được cấp quyền sửa tại nền tảng
-    VÀ khóa học thuộc phạm vi được giao
-    VÀ giao dịch đáp ứng mức xác thực cần thiết.
+external roles = ["x", "y"]
+    -> create or assign internal roles with identical names
 ```
 
-Đây là quy tắc quyết định quyền, không phải hành vi tự động chỉ vì tạo hai role.
+This turns editing roles at the source into defining authorization semantics at the target. Different systems often reuse the name `admin` for completely different scopes.
 
-Trong mô hình role thông thường, thêm nhiều role thường làm tăng quyền theo các quy tắc mà ứng dụng sử dụng. Một role composite có thể tập hợp nhiều quyền; nó không tự biến các role con thành điều kiện `AND` bắt buộc.
+Prefer stable external group IDs over display names when supported by the source. Renaming a group should not accidentally grant or revoke permissions because an app matched readable strings.
 
-Nếu cần giao của nhiều điều kiện, ứng dụng hoặc cơ chế chính sách được chọn phải thực thi rõ biểu thức đó. Không đặt tên role `approved-and-eligible` rồi nghĩ tên gọi đã tạo ra cơ chế kiểm tra.
+### Permission Delegation Must Be Called by Its Real Name
 
-Có thể dùng các quyền/thuộc tính trung gian để lưu điều kiện, nhưng cần trả lời ai có quyền cấp từng điều kiện, chúng bị thu hồi thế nào và điểm nào kiểm tra kết hợp cuối cùng.
+If an organization decides every member of external group X immediately receives client role Y, it has delegated part of authorization decisions to whoever manages group X. That can be a valid choice, provided scope, ownership, auditing, and revocation SLAs are approved.
 
-## 7. Giữ quyền quản trị trong một miền tin cậy chặt hơn
+Never describe that choice as harmless data copying. Editing group membership at the IdP now directly alters internal system access.
 
-Quyền nghiệp vụ như xem khóa học khác với quyền quản trị Keycloak. Các quyền quản lý user, client, realm hoặc cấu hình IdP có thể thay đổi chính cơ chế xác thực và phân quyền.
+## 6. Separate Eligibility Conditions from Granted Permissions
 
-Không ánh xạ role/group ngoài một cách tổng quát vào các quyền quản trị realm. Đặc biệt kiểm tra client role thuộc các chức năng quản trị và các role composite/group có thể kéo theo quyền đó.
-
-Cần xem quyền hiệu lực từ nhiều nguồn:
-
-- Role gán trực tiếp.
-- Role nhận từ group và phân cấp group.
-- Role kéo theo từ composite.
-- Default role/default group của người dùng mới.
-- Các mapper cố định áp dụng cho mọi người từ một IdP.
-
-Một mapper chỉ gán một group vẫn có thể cấp quyền cao nếu group đó chứa role quản trị. Thay đổi role của group đích vì vậy cũng là thay đổi chính sách brokering.
-
-### IdP bị chiếm quyền vẫn có thể giả danh người đã có quyền
-
-Giữ quyền nội bộ không tự loại bỏ rủi ro từ IdP. Nếu một tài khoản quản trị nội bộ đã liên kết với IdP bị chiếm quyền, kẻ tấn công có thể giả danh chính người quản trị đó dù không được tự tạo role mới.
-
-Với tài khoản đặc quyền, cần quan hệ tin cậy mạnh hơn: nguồn xác thực được phê duyệt, mức đảm bảo phù hợp, kiểm soát liên kết, xác thực bổ sung độc lập khi cần và đường quản trị khẩn cấp được bảo vệ. Yêu cầu xác thực lại tại chính IdP đang bị chiếm quyền không cung cấp một yếu tố độc lập.
-
-Đường quản trị khẩn cấp cần có quyền hẹp theo mục đích, được bảo vệ và diễn tập; không dùng nó làm đường đăng nhập hằng ngày bỏ qua mọi chính sách.
-
-## 8. Bảo vệ ranh giới tenant
-
-Một người đăng nhập đúng không có nghĩa được phép vào mọi tenant. Claim `tenant`, miền email hoặc alias IdP có thể hỗ trợ xác định ngữ cảnh, nhưng cần một chính sách thành viên rõ ràng.
-
-### Khi dùng nhiều realm
-
-Realm tạo các phạm vi quản lý danh tính và cấu hình riêng. Ứng dụng/API phải kiểm tra issuer được phép và hiểu đúng danh tính trong ngữ cảnh đó. Không nhận token từ một realm khác chỉ vì token có cùng tên role hoặc cùng chuỗi `sub`.
-
-Realm không có nghĩa là hạ tầng vật lý hoặc database tự động tách riêng. Cần bảo vệ cả quyền quản trị chung và cấu hình triển khai theo mức cô lập yêu cầu.
-
-### Khi dùng một realm cho nhiều tenant
-
-Cần mô hình thành viên và phạm vi tài nguyên. Một user attribute đơn `tenantId` có thể không đủ khi người dùng thuộc nhiều tổ chức hoặc chuyển ngữ cảnh.
-
-Ứng dụng phải kiểm tra:
-
-1. Người dùng có là thành viên được phép của tenant đang thao tác không?
-2. Quyền được cấp có hiệu lực trong tenant đó không?
-3. Tài nguyên được truy cập có thực sự thuộc tenant đó không?
-4. Client/token/ngữ cảnh giao dịch có phù hợp chính sách không?
-
-Không tin một `tenantId` được gửi từ form hoặc header của trình duyệt nếu không đối chiếu quyền thành viên. Ẩn danh sách tenant trên giao diện không ngăn người dùng sửa ID tài nguyên để thử truy cập chéo.
-
-## 9. Mức xác thực ngoài không thay thế quyền nội bộ
-
-MFA và quyền là hai chiều khác nhau. Người dùng có thể xác thực rất mạnh nhưng không có quyền xem khóa học. Một người có quyền quản trị cũng có thể đang dùng phiên không đủ mạnh cho thao tác nhạy cảm.
-
-Nếu tin cậy thông tin mức đảm bảo từ IdP, cần hợp đồng về:
-
-- Cách yêu cầu mức xác thực cần thiết.
-- Claim/thuộc tính mô tả kết quả và ý nghĩa giá trị.
-- Cách Keycloak kiểm tra, lưu và phát hành thông tin cho client khi cần.
-- Hành vi khi IdP không đáp ứng yêu cầu hoặc không cung cấp dữ liệu.
-- Thời gian kể từ lần xác thực phù hợp.
-
-Không suy ra “IdP có hỗ trợ MFA” thành “giao dịch này đã dùng MFA”. Cũng cần xét đường đăng nhập khác: nếu người dùng có thể dùng mật khẩu cục bộ yếu để vào cùng tài khoản đặc quyền, chính sách chỉ kiểm tra MFA trên đường broker có thể bị bỏ qua.
-
-Các client và chức năng nhạy cảm cần kiểm tra điều kiện thích hợp theo khả năng triển khai. Không giải quyết bằng việc gán một role vĩnh viễn `mfa-user` sau một lần người dùng từng dùng MFA rồi coi đó là bằng chứng giao dịch hiện tại.
-
-## 10. Nguồn dữ liệu và quyền sở hữu nội bộ
-
-Những trường ảnh hưởng đến quyền như trạng thái phê duyệt, tenant được giao hoặc hạn mức quản trị cần có nguồn có thẩm quyền. Không để nhiều IdP cùng ghi đè một trường mà không có chính sách ưu tiên.
-
-Ví dụ nguy hiểm:
+A policy may require both external eligibility and internal approval:
 
 ```text
-IdP A được dùng để xác thực nhân viên.
-IdP B là nhà cung cấp xã hội cho tài khoản cá nhân.
-Cả hai đều được map claim "accountType" vào cùng thuộc tính nội bộ.
-Ứng dụng cấp quyền theo giá trị accountType mới nhất.
+May edit a course when:
+    instructor eligibility confirmed from trusted source
+    AND edit permission granted on the platform
+    AND course belongs to assigned scope
+    AND transaction meets required authentication level.
 ```
 
-Một tài khoản liên kết nhiều nguồn có thể thay đổi quyền bằng cách chọn đường đăng nhập tạo dữ liệu thuận lợi hơn.
+This is an authorization decision rule, not an automatic outcome of creating two roles.
 
-Cách giảm rủi ro:
+In typical role models, adding more roles usually expands permissions per application logic. A composite role aggregates permissions; it does not turn child roles into a mandatory `AND` condition.
 
-- Chọn nguồn riêng cho từng thuộc tính quan trọng.
-- Tách dữ liệu nhận từ nguồn ngoài khỏi trạng thái phê duyệt nội bộ khi cần.
-- Giới hạn quyền sửa thuộc tính qua User Profile, API và giao diện quản trị.
-- Kiểm thử mapper ở từng chế độ đồng bộ.
-- Xác định cách xử lý khi nguồn thiếu dữ liệu, sai kiểu hoặc chỉ trả một phần group.
+When an intersection of conditions is needed, applications or chosen policy engines must explicitly evaluate that expression. Do not name a role `approved-and-eligible` and assume the name creates enforcement.
 
-Không coi một thuộc tính tên `trusted` là đáng tin nếu người dùng có thể sửa nó. Tính tin cậy đến từ nguồn và kiểm soát ghi, không đến từ tên trường.
+Intermediate permissions/attributes can store individual conditions, yet you must answer who can grant each condition, how each is revoked, and where the final combined check runs.
 
-## 11. Thu hồi và độ trễ phân quyền
+## 7. Keep Administrative Privileges in a Tighter Trust Domain
 
-Thay đổi quyền ở IdP không nhất thiết cập nhật ngay Keycloak. Mapper có thể chỉ chạy khi một broker login phù hợp diễn ra; token refresh hoặc việc tiếp tục phiên cục bộ có thể không hỏi lại IdP ngoài.
+Business permissions like viewing courses differ from Keycloak administrative privileges. Rights to manage users, clients, realms, or IdP config can alter authentication and authorization mechanics themselves.
 
-Chuỗi thu hồi có nhiều lớp:
+Never broadly map external roles/groups into realm admin rights. Inspect admin-client roles and composite roles/groups that might pull those rights in.
+
+Inspect effective permissions from all sources:
+
+- Directly assigned roles.
+- Roles inherited from groups and group hierarchies.
+- Roles pulled in via composites.
+- Default roles/default groups for new users.
+- Hardcoded mappers applied to everyone from an IdP.
+
+A mapper assigning a single group can still grant high privileges if that group holds admin roles. Modifying a target group's roles therefore constitutes modifying brokering policy.
+
+### Compromised IdPs Can Still Impersonate Privileged Users
+
+Keeping permissions internal does not eliminate upstream risks. If an internal admin account is linked to a compromised IdP, an attacker can impersonate that admin even without creating new roles.
+
+Privileged accounts need tighter trust relationships: approved authentication sources, appropriate assurance levels, link controls, independent supplementary verification when needed, and protected emergency admin paths. Requiring re-authentication at the very IdP that is compromised provides no independent factor.
+
+Emergency admin paths must hold narrowly scoped permissions, be secured, and be drilled; never use them as daily login paths bypassing policies.
+
+## 8. Protect Tenant Boundaries
+
+Validly logging in does not imply access to every tenant. `tenant` claims, email domains, or IdP aliases can assist context identification, yet require explicit membership policies.
+
+### When Using Multiple Realms
+
+Realms create separate identity management and configuration scopes. Applications/APIs must validate accepted issuers and interpret identities within that context. Never accept a token from another realm simply because it shares role names or `sub` strings.
+
+Realms do not mean infrastructure or databases are automatically physically isolated. Protect shared admin permissions and deployment config according to required isolation levels.
+
+### When Using One Realm for Multiple Tenants
+
+A membership and resource-scoping model is required. A single user attribute `tenantId` may fail when users belong to multiple organizations or switch contexts.
+
+Applications must check:
+
+1. Is the user an authorized member of the active tenant?
+2. Are granted permissions valid within that tenant?
+3. Does the accessed resource genuinely belong to that tenant?
+4. Do client/token/transaction contexts satisfy policy?
+
+Never trust a `tenantId` submitted in a browser form or header without verifying membership. Hiding a tenant list in the UI does not stop users from modifying resource IDs to attempt cross-tenant access.
+
+## 9. External Authentication Level Does Not Replace Internal Permissions
+
+MFA and permissions are two independent dimensions. A user may authenticate strongly yet lack permission to view a course. Conversely, someone holding admin rights may hold a session too weak for sensitive actions.
+
+When relying on assurance signals from an IdP, define a contract covering:
+
+- How required authentication levels are requested.
+- Which claims/attributes report results and what their values mean.
+- How Keycloak validates, stores, and issues that info to clients when needed.
+- Behavior when the IdP fails to meet requirements or omits data.
+- Elapsed time since qualifying authentication.
+
+Never infer "the IdP supports MFA" means "this transaction used MFA." Also examine alternate login paths: if a user can use a weak local password on the same privileged account, checking MFA solely on the broker path can be bypassed.
+
+Sensitive clients and operations must verify appropriate conditions per deployment capabilities. Never work around this by assigning a permanent `mfa-user` role after one past MFA login and treating it as current transaction proof.
+
+## 10. Data Sources and Internal Ownership
+
+Fields affecting permissions—such as approval state, assigned tenant, or admin quotas—need authoritative sources. Never allow multiple IdPs to overwrite the same field without a precedence policy.
+
+Dangerous example:
 
 ```text
-Nguồn ngoài thay đổi trạng thái
-    -> dữ liệu/quyền nội bộ được cập nhật
-    -> phiên hoặc token liên quan được xử lý
-    -> ứng dụng nhận trạng thái mới
-    -> yêu cầu mới bị từ chối theo chính sách.
+IdP A authenticates employees.
+IdP B is a social provider for personal accounts.
+Both map claim "accountType" into the same internal attribute.
+Application grants permissions based on the latest accountType value.
 ```
 
-Nếu một người nghỉ việc, không thể mặc định họ mất quyền ngay chỉ vì đã bị gỡ khỏi một group ngoài. Cần thống nhất thời gian thu hồi tối đa và cơ chế đáp ứng: provisioning/sự kiện phù hợp, thao tác quản trị, vô hiệu tài khoản/quyền hoặc các kiểm soát phiên theo kiến trúc.
+An account linked to multiple sources could elevate permissions simply by choosing whichever login route writes the more favorable value.
 
-JWT tự chứa đã phát hành có thể tiếp tục được chấp nhận tới khi hết hạn nếu resource server chỉ kiểm chữ ký và thời gian. Vì vậy, thời hạn token, kiểm tra trạng thái và yêu cầu thu hồi cần được thiết kế cùng nhau.
+Ways to mitigate risk:
 
-Không giữ quyền nhạy cảm vô thời hạn khi nguồn lỗi. Nhưng cũng không tùy ý diễn giải claim vắng mặt thành xác nhận gỡ mọi quyền nếu hợp đồng nguồn không bảo đảm điều đó. Quy tắc khi lỗi phải rõ ràng, có giám sát và phù hợp mức rủi ro.
+- Designate a single authoritative source per critical attribute.
+- Separate externally sourced data from internal approval state where needed.
+- Restrict attribute editing via User Profile, APIs, and admin UIs.
+- Test mappers across every sync mode.
+- Define handling for missing data, wrong types, or partial group feeds.
 
-## 12. Giới hạn claim phát hành cho client
+Never treat an attribute named `trusted` as trustworthy if users can modify it. Trustworthiness stems from source authority and write controls, not field names.
 
-Sau khi xử lý danh tính ngoài, Keycloak phát hành token/assertion theo mô hình nội bộ. Client nên nhận những dữ liệu cần thiết cho nghiệp vụ, không nhận nguyên toàn bộ phản hồi của IdP.
+## 11. Revocation and Authorization Latency
 
-Rà soát client scope và protocol mapper để:
+Permission changes at an IdP do not automatically update Keycloak immediately. Mappers may run only during qualifying broker logins; token refreshes or continuing local sessions may not re-query the external IdP.
 
-- Chỉ gửi role/group cần cho client đó.
-- Không phát tán external group ID hoặc cơ cấu tổ chức khi không cần.
-- Không sao chép một claim ngoài tên `roles` vào claim quyền nội bộ mà không có chính sách.
-- Giữ kiểu dữ liệu rõ ràng và hợp đồng claim ổn định.
-- Tránh để client tin một thuộc tính hiển thị như nguồn quyền.
+Revocation spans multiple layers:
 
-Ứng dụng phải kiểm tra issuer, audience và token theo giao thức của mình. Không chấp nhận trực tiếp token của mọi IdP mà Keycloak biết, trừ khi ứng dụng được thiết kế có một quan hệ tin cậy riêng. Brokering có thể giúp tập trung quan hệ tin cậy tại Keycloak; không nên vô tình mở rộng lại ở từng ứng dụng.
+```text
+External source changes state
+    -> internal data/permissions updated
+    -> affected sessions or tokens handled
+    -> application receives updated state
+    -> new requests denied per policy.
+```
 
-## 13. Ví dụ thiết kế cho nền tảng học tập
+If an employee leaves, do not assume they lose access instantly simply by being removed from an external group. Agree on maximum revocation latency and enforcement mechanisms: provisioning/lifecycle events, admin actions, account/permission disablement, or architectural session controls.
 
-Nền tảng cho giảng viên của đối tác đăng nhập qua IdP doanh nghiệp. Mục tiêu là dùng SSO nhưng giữ quyền xuất bản khóa học và quyền quản trị tenant trong nội bộ.
+Already-issued self-contained JWTs may continue being accepted until expiration if resource servers validate only signatures and timestamps. Therefore, token lifetimes, status checks, and revocation needs must be designed together.
 
-Thiết kế gồm:
+Never retain sensitive permissions indefinitely during source outages. Equally, never arbitrarily treat absent claims as confirmation to strip all rights unless the source contract guarantees that semantics. Failure rules must be explicit, monitored, and risk-aligned.
 
-1. **Danh tính:** Keycloak xác minh IdP đúng và liên kết chủ thể ngoài với user nội bộ bằng cơ chế ổn định.
-2. **Tạo tài khoản:** đăng nhập lần đầu có thể tạo user đủ để vào onboarding, với default role tối thiểu.
-3. **Điều kiện từ đối tác:** group ID `grp-teaching-staff` chỉ biểu thị đủ điều kiện tham gia quy trình giảng viên.
-4. **Quyền nội bộ:** quản lý của nền tảng phê duyệt và gán phạm vi khóa học/tenant theo quy trình riêng.
-5. **Điểm thực thi:** API xuất bản kiểm tra người dùng đã được phê duyệt, đủ điều kiện theo chính sách và khóa học thuộc phạm vi được giao.
-6. **Quản trị:** không nhận `admin` từ IdP làm quyền quản trị realm; các tài khoản đặc quyền có chính sách xác thực riêng.
-7. **Thu hồi:** hợp đồng xác định cách xử lý khi đối tác gỡ tư cách giảng viên và thời gian quyền nội bộ phải ngừng hiệu lực.
-8. **Dữ liệu:** client chỉ nhận quyền và thuộc tính cần cho nghiệp vụ, không nhận toàn bộ group của đối tác.
+## 12. Restrict Claims Issued to Clients
 
-Nếu sau này tổ chức muốn đối tác tự quyết định quyền biên tập cho một tập khóa học, việc ủy quyền phải được phê duyệt rõ phạm vi. Không chỉ thêm một mapper tổng quát rồi coi chính sách vẫn giữ nguyên.
+After handling external identities, Keycloak issues tokens/assertions according to its internal model. Clients should receive only data required for business logic—not entire verbatim IdP payloads.
 
-### Tình huống tấn công cần chặn
+Review client scopes and protocol mappers to:
 
-IdP gửi một người dùng hợp lệ cùng dữ liệu:
+- Send only roles/groups needed by that client.
+- Avoid broadcasting external group IDs or org structures unnecessarily.
+- Never copy an external claim named `roles` into internal permission claims without policy.
+- Keep data types clear and claim contracts stable.
+- Avoid letting clients trust display attributes as authorization sources.
+
+Applications must validate issuers, audiences, and tokens per their protocol. Never directly accept tokens from every IdP known to Keycloak unless the application is explicitly designed with a separate trust relationship. Brokering centralizes trust at Keycloak; avoid accidentally re-expanding it across every application.
+
+## 13. Design Example for a Learning Platform
+
+The platform lets partner instructors log in via a corporate IdP. The goal is using SSO while keeping course-publishing and tenant-admin permissions internal.
+
+The design includes:
+
+1. **Identity:** Keycloak verifies the right IdP and links external subjects to internal users via stable mechanisms.
+2. **Account creation:** first login may create an onboarding-only user with minimal default roles.
+3. **Partner eligibility:** group ID `grp-teaching-staff` only indicates eligibility to enter instructor onboarding.
+4. **Internal permissions:** platform managers approve and assign course/tenant scopes via a separate workflow.
+5. **Enforcement point:** publishing APIs verify user approval, policy eligibility, and that the course sits within assigned scope.
+6. **Administration:** reject `admin` from the IdP as realm admin rights; privileged accounts enforce dedicated auth policies.
+7. **Revocation:** contract defines handling when partner removes instructor status and maximum time before internal access stops.
+8. **Data:** clients receive only business-needed rights and attributes, never full partner group lists.
+
+If the organization later wants partners to decide editing rights for a specific course set, that delegation must be explicitly scope-approved. Never drop in a generic mapper and pretend policy stayed unchanged.
+
+### Attack Scenario to Block
+
+An IdP sends a valid user with payload:
 
 ```json
 {
@@ -306,56 +306,56 @@ IdP gửi một người dùng hợp lệ cùng dữ liệu:
 }
 ```
 
-Hệ thống không tự cấp quyền từ hai trường `roles` và `tenant`. Chỉ những dữ liệu có hợp đồng và quy tắc được phê duyệt mới được dùng; ứng dụng vẫn kiểm tra tư cách thành viên và phạm vi tài nguyên nội bộ.
+The system never auto-grants rights from `roles` or `tenant`. Only contracted data and approved rules take effect; applications still validate membership and internal resource scope.
 
-Tuy nhiên, nếu IdP đã bị chiếm quyền và giả danh được một `sub` hiện liên kết với tài khoản có đặc quyền, nguy cơ cao hơn. Kịch bản này cần kiểm soát riêng cho tài khoản đặc quyền và kế hoạch ứng phó quan hệ tin cậy bị xâm phạm.
+However, if the IdP is compromised and impersonates a `sub` already linked to a privileged account, risk escalates. That scenario requires dedicated controls for privileged accounts and an incident plan for compromised trust relationships.
 
-## 14. Kiểm thử ranh giới tin cậy
+## 14. Testing Trust Boundaries
 
-| Tình huống | Kết quả mong muốn theo chính sách |
+| Scenario | Policy-Expected Outcome |
 |---|---|
-| Người dùng xác thực hợp lệ nhưng chưa được cấp quyền | Không sử dụng được chức năng nghiệp vụ chưa được phê duyệt |
-| Claim ngoài chứa `admin` hoặc tên role quản trị | Không tự tạo/gán quyền ngoài danh sách cho phép |
-| Email trùng tài khoản nội bộ đã có | Không liên kết chỉ dựa vào chuỗi email |
-| Cùng `sub` từ issuer khác | Không tự được coi là cùng một danh tính |
-| User sửa thuộc tính ảnh hưởng phê duyệt/tenant | Bị ngăn hoặc không có tác động quyền trái chính sách |
-| Group đích có role composite mới | Tác động mở rộng quyền được phát hiện và đánh giá |
-| Token đúng nhưng tài nguyên thuộc tenant khác | API từ chối truy cập chéo |
-| Đăng nhập qua IdP thứ hai có dữ liệu khác | Không ghi đè nguồn có thẩm quyền ngoài chính sách |
-| IdP không cung cấp bằng chứng MFA cần thiết | Không thực hiện thao tác yêu cầu mức đảm bảo đó |
-| Gỡ tư cách ở IdP nhưng user còn phiên | Thu hồi theo thời gian và cơ chế đã cam kết |
-| Client không cần thông tin tổ chức | Không nhận toàn bộ group/claim ngoài không cần thiết |
-| Tái cấu hình alias sang IdP khác | Có quy trình đánh giá/migration, không âm thầm tái sử dụng liên kết |
+| User authenticates validly yet lacks granted permissions | Cannot use unapproved business features |
+| External claim contains `admin` or admin role name | Does not auto-create/grant rights outside allowlist |
+| Email matches existing internal account | Does not link solely on email string |
+| Same `sub` from different issuer | Not treated as the same identity |
+| User edits attributes affecting approval/tenant | Blocked or exerts no unauthorized permission effect |
+| Target group gains new composite role | Privilege-expansion impact detected and reviewed |
+| Valid token yet resource belongs to another tenant | API rejects cross-tenant access |
+| Login via second IdP with differing data | Does not overwrite authoritative source outside policy |
+| IdP omits required MFA evidence | Cannot perform operations requiring that assurance level |
+| Status removed at IdP while user holds session | Revoked within committed timeframe and mechanism |
+| Client does not need org info | Receives no unnecessary external groups/claims |
+| Alias repointed to another IdP | Evaluated/migrated explicitly, never silently reuses old links |
 
-Cần kiểm tra cả user mới, user đã tồn tại, user có nhiều IdP và user đặc quyền. Với mỗi trường hợp, xem quyền hiệu lực tại Keycloak và quyết định cuối tại API, không chỉ màn hình đăng nhập.
+Test new users, existing users, multi-IdP users, and privileged users. For each case, inspect effective permissions in Keycloak and final decisions at APIs—not just login screens.
 
-Đây là danh sách phục vụ kiểm thử triển khai. Các tên tùy chọn, khả năng mapper và hành vi mặc định phụ thuộc phiên bản Keycloak; kết quả phải được ghi theo cấu hình thực tế.
+This list supports deployment testing. Exact option names, mapper capabilities, and default behaviors depend on Keycloak version; record outcomes against actual configuration.
 
-## 15. Vận hành và ứng phó khi IdP có sự cố
+## 15. Operations and Responding to IdP Incidents
 
-Theo dõi thay đổi ở cả hai miền: cấu hình issuer/khóa, mapper, group/role đích, liên kết tài khoản và chính sách nguồn ngoài. Một thay đổi group nội bộ có thể mở rộng quyền cho mọi user được mapper đưa vào group đó.
+Monitor changes across both domains: issuer/key config, mappers, target groups/roles, account links, and external source policies. Changing an internal group can widen access for every user placed into it by a mapper.
 
-Dấu vết kiểm toán nên giúp trả lời:
+Audit trails should answer:
 
-- Người dùng ngoài nào được liên kết với tài khoản nội bộ nào.
-- Quyền được cấp bởi quy tắc/nguồn quản lý nào.
-- Ai thay đổi mapper hoặc quyền của group đích.
-- Khi nào quyền được thu hồi và tại sao.
-- Client nào nhận quyền và đã thực hiện thao tác nhạy cảm nào.
+- Which external user is linked to which internal account.
+- Which rule/authoritative source granted permissions.
+- Who modified mappers or target group permissions.
+- When permissions were revoked and why.
+- Which client received permissions and performed sensitive operations.
 
-Không cần ghi toàn bộ token/assertion để có dấu vết này. Dùng định danh và mã tương quan phù hợp, giới hạn quyền xem cùng thời hạn lưu dữ liệu.
+Full tokens/assertions do not need logging to achieve this trail. Use appropriate identifiers and correlation IDs while restricting view access and retention.
 
-Khi nghi IdP bị chiếm quyền, việc tắt một đường đăng nhập có thể chặn giao dịch mới nhưng không tự vô hiệu hóa mọi phiên/token đã tồn tại. Cần đánh giá tài khoản liên quan, phiên, quyền đã cấp, các thay đổi cấu hình và khả năng giả danh người có đặc quyền.
+When suspecting IdP compromise, disabling a login path blocks new transactions yet does not automatically invalidate existing sessions/tokens. Evaluate affected accounts, sessions, granted rights, config changes, and potential impersonation of privileged users.
 
-Nếu có đường đăng nhập dự phòng, kiểm tra nó không trở thành cách bỏ qua chính sách. Việc duy trì khả năng vận hành và việc duy trì cùng mức đảm bảo cần được cân nhắc cùng nhau.
+If backup login paths exist, ensure they do not become policy bypasses. Operational availability and maintaining equivalent assurance levels must be weighed together.
 
-## 16. Những nguyên tắc cần nhớ
+## 16. Principles to Remember
 
-- Tin một IdP xác thực người dùng không đồng nghĩa giao cho IdP mọi quyền nội bộ.
-- Danh tính ổn định, email, liên kết tài khoản và quyền là các khái niệm khác nhau.
-- Mapper chỉ nên chuyển dữ liệu có thẩm quyền theo quy tắc được phê duyệt.
-- Quyền nội bộ có thể cần nhiều điều kiện; gán nhiều role không tự tạo phép kiểm tra `AND`.
-- Ranh giới tenant và tài nguyên phải được kiểm tra tại điểm thực thi nghiệp vụ.
-- Tài khoản đặc quyền cần quan hệ tin cậy và mức đảm bảo chặt hơn, kể cả khi quyền được giữ trong nội bộ.
-- Thu hồi ở nguồn, cập nhật Keycloak và chặn phiên/token cũ là những bước riêng.
-- Mọi quyết định ủy quyền phân quyền cho nguồn ngoài cần rõ phạm vi, chủ sở hữu, kiểm toán và cách thu hồi.
+- Trusting an IdP to authenticate users does not mean delegating all internal permissions to it.
+- Stable identity, email, account linking, and permissions are distinct concepts.
+- Mappers should translate only authoritative data per approved rules.
+- Internal permissions may require multiple conditions; assigning multiple roles does not create an `AND` check.
+- Tenant and resource boundaries must be enforced at business execution points.
+- Privileged accounts require stricter trust relationships and assurance levels, even when permissions stay internal.
+- Revoking at the source, updating Keycloak, and blocking old sessions/tokens are separate steps.
+- Any delegation of authorization decisions to external sources requires clear scope, ownership, auditing, and revocation paths.

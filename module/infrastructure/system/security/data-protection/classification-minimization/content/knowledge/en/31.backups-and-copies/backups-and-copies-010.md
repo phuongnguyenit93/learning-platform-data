@@ -1,109 +1,109 @@
-# Temporary copy: Quản trị bản sao tạm để không lưu giữ dữ liệu ngoài mục đích
+# Temporary Copy: Governing Temporary Copies to Prevent Out-of-Purpose Data Retention
 
-Một ứng dụng Spring Boot cho phép khách hàng tải tệp PDF để hỗ trợ đặt lịch. API nhận file, thư viện multipart ghi dữ liệu vào thư mục tạm của máy chủ, worker chuyển file sang object storage, trình OCR tạo bản text, hệ thống gửi một bản trích xuất cho nhóm hỗ trợ rồi trả kết quả. Khi request thành công, database chỉ giữ một attachment reference. Tuy nhiên, **file tạm trên máy ứng dụng**, **ảnh trang PDF trong thư mục OCR**, **job retry**, **cache**, **bản export chuẩn bị gửi** và **diagnostic archive khi lỗi** vẫn có thể tồn tại lâu hơn mục đích ban đầu.
+A Spring Boot application lets customers upload PDF files to support appointment scheduling. The API receives the file, the multipart library writes data into a server temporary directory, a worker moves the file to object storage, an OCR engine generates extracted text, and the system sends an extract to the support team before returning a response. When the request succeeds, the database stores only an attachment reference. However, **temporary files on the application host**, **PDF page images in the OCR directory**, **retry jobs**, **caches**, **pending export files**, and **diagnostic archives generated on failure** can persist far beyond the original purpose.
 
-Những bản sao ấy không trở thành an toàn chỉ vì tên có chữ “temp” hoặc nằm trong thư mục /tmp. Chúng có thể chứa **email, thông tin liên hệ, ghi chú nhạy cảm, tài liệu nhận dạng, token hoặc nội dung của tenant khác**. Một chính sách bảo vệ data source chính mà bỏ quên temporary copies sẽ thất bại trong việc tối thiểu hóa và giới hạn thời gian lưu giữ dữ liệu.
+Those copies do not become safe simply because their name contains “temp” or they sit in `/tmp`. They may contain **emails, contact details, sensitive notes, identity documents, tokens, or another tenant's content**. A primary-store data protection policy that overlooks temporary copies fails at data minimization and retention limitation.
 
-**Temporary copy (bản sao tạm)** là một bản sao của dữ liệu nguồn hoặc một biểu diễn dẫn xuất được tạo **để hoàn thành một công đoạn xử lý cụ thể**, với mục đích, phạm vi truy cập, vị trí lưu, thời điểm hết nhu cầu và cơ chế xử lý kết thúc rõ ràng. Nó có thể là **file tạm, object staging, bản giải nén, dữ liệu trong cache/queue, snapshot thao tác, bản render, OCR text hay export chờ gửi**. Thời gian sống “ngắn” chỉ là ý định; để thực sự tạm, phải có **expiry/cleanup có thể thực thi và kiểm chứng**.
+A **temporary copy** is a copy of source data or a derived representation created **to complete a specific processing stage**, with an explicit purpose, access scope, storage location, end-of-need trigger, and disposal mechanism. It may be a **temp file, object staging artifact, extracted archive, cache/queue entry, operation snapshot, rendered preview, OCR text, or queued export**. A “short” lifetime is merely an intent; to be genuinely temporary, it requires **enforceable and verifiable expiry/cleanup**.
 
-Bài thuộc chương **Backup và bản sao** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module hướng dẫn thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, nhãn nhạy cảm, mục đích và phạm vi chia sẻ tới masking, hạn chế thu thập, retention, xóa và bảo vệ logs, bản sao, dữ liệu kiểm thử trong suốt vòng đời. Temporary copy là mắt xích dễ bị bỏ sót giữa **dữ liệu được xử lý hợp lệ** và **các bản sao không còn ai quản lý**.
+This lesson belongs to the **Backups and Copies** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module guides the design of data classification and minimization policies from inventory, sensitivity labels, purposes, and sharing scope through masking, collection limitation, retention, deletion, and protecting logs, copies, and test data across the entire lifecycle. Temporary copies are the easily overlooked link between **legitimately processed data** and **unmanaged shadow copies**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt temporary copy với source of truth, cache, backup, replica, archive, log, permanent export và transient in-memory state.
-- Nhận diện temporary copies trong file upload, HTTP multipart, PDF/OCR, ETL, queues, build/test, containers, serverless, data warehouse, AI/RAG, in ấn, desktop và vendor.
-- Xây **copy inventory/data map** với classification, purpose, owner, tenant/record scope, storage, TTL và downstream dependencies.
-- Áp dụng **data minimization, least privilege, isolation, encryption, allowlisted fields và bounded retention** ở mỗi bước xử lý.
-- Thiết kế **cleanup an toàn** trên cả happy path, validation error, exception, timeout, cancellation, retry và restart.
-- Đánh giá sự khác nhau giữa unlink/delete, TTL, cache eviction, object version purge, cryptographic erasure, secure sanitization và xử lý backup.
-- Viết YAML policy, SQL kiểm kê, Java/Spring Boot, pseudocode, Mermaid, JSON audit và test suite.
-- Xác minh cleanup mà không tạo thêm bản sao raw PII trong logs, incident tickets hoặc evidence.
+- Distinguish temporary copies from sources of truth, caches, backups, replicas, archives, logs, permanent exports, and transient in-memory state.
+- Identify temporary copies across file uploads, HTTP multipart, PDF/OCR, ETL, queues, build/test pipelines, containers, serverless, data warehouses, AI/RAG, printing, desktops, and vendors.
+- Build a **copy inventory/data map** with classification, purpose, owner, tenant/record scope, storage, TTL, and downstream dependencies.
+- Apply **data minimization, least privilege, isolation, encryption, allowlisted fields, and bounded retention** at each processing step.
+- Design **safe cleanup** across happy paths, validation errors, exceptions, timeouts, cancellations, retries, and restarts.
+- Evaluate differences among unlink/delete, TTL, cache eviction, object version purge, cryptographic erasure, secure sanitization, and backup handling.
+- Write YAML policies, inventory SQL, Java/Spring Boot skeletons, pseudocode, Mermaid diagrams, JSON audits, and test suites.
+- Verify cleanup without spawning additional raw PII copies in logs, incident tickets, or evidence.
 
-> **Giới hạn:** Đây là hướng dẫn kiến trúc và vận hành, không đặt một thời hạn lưu trữ chung cho mọi temporary copy. TTL, điều kiện xử lý và cơ chế xóa phải phù hợp purpose, chính sách đã duyệt, điều kiện pháp lý/hợp đồng và khả năng thật của hệ thống. Các ví dụ dùng dữ liệu giả; không sử dụng file khách hàng thật làm fixture.
+> **Scope limit:** This is an architectural and operational guide, not a single universal retention period for every temporary copy. TTLs, processing conditions, and disposal mechanisms must fit the approved purpose, policy, legal/contractual conditions, and actual system capabilities. Examples use synthetic data; never use real customer files as fixtures.
 
-## 1. Vì sao temporary copy là một đối tượng quản trị riêng?
+## 1. Why is a temporary copy a distinct governance object?
 
-Một dữ liệu có thể đã được đưa vào hệ thống đúng mục đích, nhưng mỗi bước xử lý sinh thêm một chỗ chứa mới:
+Even when data enters a system for a valid purpose, each processing step can spawn a new storage location:
 
-- Request multipart được ghi lên disk trước khi controller chạy.
-- Một thư viện phân tích tài liệu tạo file intermediate.
-- Worker copy file sang thư mục staging trước khi upload object.
-- PDF renderer tạo HTML hoặc image preview.
-- Batch ETL xuất CSV tạm rồi import vào warehouse.
-- Consumer đưa message lỗi có payload vào dead-letter queue.
-- AI pipeline trích OCR text, chia chunks và cache prompt.
-- Một bản export được sinh ra cho vendor nhưng không gửi thành công.
-- Print spooler giữ nội dung sau khi user hủy in.
-- Lỗi ứng dụng tạo heap dump, crash dump hoặc support bundle.
+- Multipart requests get buffered to disk before the controller runs.
+- A document-parsing library writes intermediate files.
+- A worker copies a file into a staging directory before object upload.
+- A PDF renderer generates HTML or image previews.
+- Batch ETL writes temporary CSVs before loading into a warehouse.
+- A consumer places failed messages with full payloads onto a dead-letter queue.
+- An AI pipeline extracts OCR text, splits chunks, and caches prompts.
+- An export generated for a vendor fails during delivery.
+- A print spooler retains content after the user cancels printing.
+- Application failures create heap dumps, crash dumps, or support bundles.
 
-Nếu mỗi thành phần tự nghĩ “bản này chỉ tạm” mà không có owner, một đường dữ liệu ngắn có thể tạo ra **hàng chục vị trí lưu mới**.
+If every component assumes “this copy is only temporary” without assigning an owner, a short data pipeline can produce **dozens of new storage locations**.
 
-### 1.1. Ba câu hỏi quyết định
+### 1.1. Three decision questions
 
-1. **Có cần tạo bản sao không?** Có thể streaming, field projection hoặc xử lý trên source đã được giới hạn thay vì duplicate?
-2. **Nếu bắt buộc, bản sao được kiểm soát như thế nào?** Ai, purpose nào, nơi nào, TTL/cleanup nào, quyền nào?
-3. **Làm sao biết bản sao đã được xử lý xong?** Có event, reconciliation, scan, test và trạng thái exception nào?
+1. **Is creating a copy even necessary?** Can streaming, field projection, or operating on already-scoped source data avoid duplication?
+2. **If unavoidable, how is the copy governed?** Who, what purpose, where, what TTL/cleanup, and what permissions?
+3. **How do we verify disposal?** What events, reconciliation, scans, tests, and exception states exist?
 
-### 1.2. Temporary không đồng nghĩa vô danh
+### 1.2. Temporary does not mean anonymous
 
-Một file được mã hóa, đổi tên ngẫu nhiên, nén, đặt ở /tmp hoặc giới hạn TTL vẫn có thể là **bản sao dữ liệu cá nhân/nhạy cảm**. Classification thường được kế thừa hoặc đánh giá lại theo **nội dung còn lại**, không dựa trên tên thư mục.
+A file that is encrypted, randomly renamed, compressed, placed in `/tmp`, or given a TTL can still be a **copy of personal/sensitive data**. Classification is generally inherited or re-evaluated based on **remaining content**, never directory names.
 
-### 1.3. Một bản sao tạm cũng có thể là dữ liệu cần xử lý theo chính sách
+### 1.3. A temporary copy can still be governed by policy
 
-Ví dụ một attachment khách hàng cần giữ theo workflow support, trong khi **ảnh render để OCR** chỉ cần tồn tại cho job đang chạy. Không vì source được giữ lâu hơn mà cho phép ảnh render tạm giữ cùng thời hạn.
+For instance, a customer attachment may need retention under a support workflow, whereas **rendered images for OCR** only need to exist for the active job. The fact that the source is retained longer does not justify keeping temporary rendered images for the same duration.
 
-## 2. Phân biệt các loại bản sao và trạng thái
+## 2. Distinguishing copy types and states
 
-| Loại | Vì sao tồn tại | Có thể tạm không? | Câu hỏi quản trị chính |
+| Type | Why it exists | Can it be temporary? | Key governance questions |
 |---|---|---|---|
-| **Primary/source of truth** | Lưu record chính | Không mặc định | Purpose, retention, access, deletion |
-| **Replica** | Tăng availability/read throughput | Thường không phải bản tạm theo workflow | Replication, permissions, consistency |
-| **Backup/snapshot** | Disaster recovery | Có lifecycle riêng | Retention, encryption, restore/deletion replay |
-| **Temporary working copy** | Parse, transform, render, upload | Có, nếu có finish/cleanup | TTL, isolation, finalization |
-| **Cache** | Tăng tốc truy xuất | Có thể có TTL | TTL, invalidation, sensitive fields |
-| **Queue/retry payload** | Truyền hoặc thử lại | Có thể có hạn | Queue retention, DLQ, replay |
-| **Export/download file** | Chuyển dữ liệu cho người nhận | Không tự là tạm | Recipient, data schedule, output retention |
-| **Archive** | Giữ theo nghĩa vụ/giá trị | Không mặc định | Access purpose, review, expiry |
-| **Log/trace/crash dump** | Quan sát/chẩn đoán | Có retention riêng | Raw PII/secret capture, collectors |
-| **AI/RAG derivative** | Tìm kiếm/suy luận | Có thể là tạm hoặc dài hạn | ACL, lineage, cache, deletion |
-| **Clipboard/print spool** | Hỗ trợ tương tác | Thường ngắn hạn | OS/app handling, device/physical copies |
-| **Test/staging copy** | Kiểm thử | Có thể tạm theo dự án | Synthetic data, cleanup, restricted environment |
+| **Primary/source of truth** | Stores authoritative records | Not by default | Purpose, retention, access, deletion |
+| **Replica** | Increases availability/read throughput | Usually not a workflow temp copy | Replication, permissions, consistency |
+| **Backup/snapshot** | Disaster recovery | Has its own lifecycle | Retention, encryption, restore/deletion replay |
+| **Temporary working copy** | Parse, transform, render, upload | Yes, with finish/cleanup | TTL, isolation, finalization |
+| **Cache** | Accelerates retrieval | Can have a TTL | TTL, invalidation, sensitive fields |
+| **Queue/retry payload** | Delivery or retry handling | Can be time-bounded | Queue retention, DLQ, replay |
+| **Export/download file** | Transfers data to a recipient | Not automatically temporary | Recipient, data schedule, output retention |
+| **Archive** | Preserved for obligations/value | Not by default | Access purpose, review, expiry |
+| **Log/trace/crash dump** | Observability/diagnostics | Separate retention | Raw PII/secret capture, collectors |
+| **AI/RAG derivative** | Search/inference | Can be temporary or long-lived | ACLs, lineage, cache, deletion |
+| **Clipboard/print spool** | Interaction support | Typically short-lived | OS/app handling, device/physical copies |
+| **Test/staging copy** | Testing | Can be project-scoped temp | Synthetic data, cleanup, restricted environment |
 
-**Một vật thể có thể đổi vai trò**: file tạo ra để gửi vendor trong 5 phút trở thành permanent export nếu được chia sẻ/lưu lại. Lifecycle owner phải cập nhật classification, purpose, recipient và retention tương ứng.
+**An object can change roles**: a file created to send to a vendor in 5 minutes becomes a permanent export if saved/retained on the receiving side. The lifecycle owner must update classification, purpose, recipient, and retention accordingly.
 
-### 2.1. “Transient memory” có phải bản sao không?
+### 2.1. Is “transient memory” a copy?
 
-Dữ liệu trong memory/buffer cũng có thể tạo exposure qua crash dumps, swap, telemetry, debug snapshots hoặc memory inspection. Không phải mọi buffer cần một record trong registry, nhưng những **đường giữ lại ngoài ý định** cần threat modeling và controls. Không thể hứa rằng xóa biến Java làm mọi bản dữ liệu vật lý trong RAM biến mất.
+Data in memory/buffers can also create exposure via crash dumps, swap, telemetry, debug snapshots, or memory inspection. Not every buffer requires an inventory registry row, yet **unintended persistence paths** need threat modeling and controls. You cannot promise that clearing a Java variable removes all physical copies from RAM.
 
-### 2.2. “Temporary file” có phải ephemeral storage không?
+### 2.2. Is a “temporary file” the same as ephemeral storage?
 
-**Temporary file** chỉ nói file dùng cho công việc nhất thời. **Ephemeral storage** nói về lifecycle của tài nguyên máy/instance, không đồng nghĩa tự xóa an toàn ngay khi job kết thúc. Container restart, node reallocation, volume mounts và snapshots có semantic khác nhau theo nền tảng.
+**Temporary file** refers to a file used for transient work. **Ephemeral storage** describes the lifecycle of a machine/instance resource—not guaranteed immediate secure erasure upon job completion. Container restarts, node reallocations, volume mounts, and snapshots have platform-specific semantics.
 
-## 3. Vòng đời của một temporary copy
+## 3. Lifecycle of a temporary copy
 
 ~~~mermaid
 flowchart TD
-    A["Purpose: xử lý file/job cụ thể"] --> B{"Có tránh copy được không?"}
-    B -- "Có" --> C["Stream hoặc projection trực tiếp"]
-    B -- "Không" --> D["Xác minh actor, source, classification"]
+    A["Purpose: process specific file/job"] --> B{"Can copying be avoided?"}
+    B -- "Yes" --> C["Direct stream or projection"]
+    B -- "No" --> D["Verify actor, source, classification"]
     D --> E["Allocate trusted temp location + owner/job ID"]
     E --> F["Write minimal payload / bounded size"]
     F --> G["Process in authorized workflow"]
-    G --> H{"Kết thúc thế nào?"}
+    G --> H{"How did it end?"}
     H -- "Success" --> I["Finalize approved output"]
     H -- "Failure/timeout/cancel" --> J["Abort & bounded retry policy"]
     I --> K["Cleanup temporary inputs/intermediates"]
     J --> K
     K --> L["Verify accessible copies & reconcile"]
-    L --> M{"Đầy đủ?"}
-    M -- "Có" --> N["CLOSED_FOR_TEMP_SCOPE"]
-    M -- "Không" --> O["PARTIAL / OWNER / REMEDIATION"]
+    L --> M{"Complete?"}
+    M -- "Yes" --> N["CLOSED_FOR_TEMP_SCOPE"]
+    M -- "No" --> O["PARTIAL / OWNER / REMEDIATION"]
     C --> P["No extra temp copy created"]
 ~~~
 
-### 3.1. Không chỉ có “success” và “failure”
+### 3.1. More than just “success” and “failure”
 
-Một state machine thực dụng:
+A practical state machine:
 
 ~~~text
 PLANNED
@@ -117,25 +117,25 @@ PLANNED
   -> CLEANUP_VERIFIED | CLEANUP_PARTIAL | UNKNOWN
 ~~~
 
-Cần phân biệt **output nghiệp vụ đã hoàn tất** với **bản tạm đã được dọn dẹp**. HTTP 200 có thể xảy ra trước cleanup và job retry có thể còn dữ liệu.
+Separate **business output finalized** from **temporary copy cleaned up**. An HTTP 200 can return before cleanup runs, and retry jobs may still retain data.
 
-### 3.2. Bản sao tạm được “đóng” khi nào?
+### 3.2. When is a temporary copy considered “closed”?
 
-Một temporary copy chỉ nên được xem đã kết thúc theo policy khi:
+A temporary copy should only be treated as closed under policy when:
 
-- Nhu cầu xử lý đã hoàn thành/hủy/hết hạn.
-- Không còn authorized consumer đang sử dụng.
-- Output hợp lệ đã được chuyển tới destination được duyệt.
-- Cleanup được thực hiện trên các storage thuộc phạm vi.
-- Không còn outstanding retry/DLQ hoặc đã có xử lý riêng.
-- Verification/reporting phù hợp với mức rủi ro.
-- Các bản chưa xác minh có owner và trạng thái rõ.
+- The processing need is completed, canceled, or expired.
+- No authorized consumer is still using it.
+- Valid output has moved to its approved destination.
+- Cleanup has executed across all in-scope storage locations.
+- No outstanding retries/DLQs remain, or they are handled separately.
+- Verification/reporting matches the risk level.
+- Any unverified items have an explicit owner and status.
 
-Không đánh dấu “xóa hoàn toàn trên mọi phương tiện” chỉ vì filesystem path không còn nhìn thấy.
+Never mark “completely erased on all media” solely because a filesystem path is no longer visible.
 
-## 4. Data map: bản sao tạm có thể được tạo ở đâu?
+## 4. Data map: where can temporary copies be created?
 
-Một luồng upload PDF và tạo báo cáo:
+A PDF upload and report-generation flow:
 
 ~~~mermaid
 flowchart TD
@@ -155,247 +155,247 @@ flowchart TD
     C --> O["Host disk / container volume / snapshots"]
 ~~~
 
-**Không phải mọi luồng đều có tất cả thành phần.** Điều quan trọng là kiểm tra thực tế các lớp có thể ghi body/file, kể cả thư viện hoặc SDK trước khi controller của bạn chạy.
+**Not every flow has all components.** What matters is inspecting the actual layers capable of writing bodies/files—including libraries or SDKs running before your controller executes.
 
-### 4.1. Những vị trí hay bị quên
+### 4.1. Commonly overlooked locations
 
-| Điểm | Ví dụ bản tạm | Tại sao bị bỏ sót |
+| Location | Example temporary copy | Why it gets missed |
 |---|---|---|
-| Reverse proxy/API gateway | Request body buffering | App team chỉ kiểm tra service |
-| Servlet container/multipart | Uploaded part trên disk | Framework tự tạo |
-| Browser | Download cache, offline file | Backend không nhìn thấy |
-| PDF/OCR library | Image, text, fonts, extract tables | Nested library viết vào temp directory |
-| Archive processing | Unpacked ZIP, tar, temp output | Cleanup chưa bao phủ nested paths |
-| ETL/analytics | CSV/parquet staging, scratch tables | Data team khác owner |
-| Job orchestration | Retry payload, checkpoint | Failure path giữ lâu hơn success |
-| Observability | Raw payload debug, crash report | “Chỉ bật lúc lỗi” |
-| Container/node | Writable layer, emptyDir, mounted temp | Pod bị xóa không giải thích tất cả volume |
-| CI/test | Artifacts, screenshots, fixtures | Synthetic/prod dữ liệu bị lẫn |
-| Email/print | MIME spool, print queue, PDF intermediates | Xử lý ngoài ứng dụng |
-| AI | OCR text/chunks/prompt cache | Model pipeline ít gắn lineage |
-| Vendor | Upload staging và diagnostic copies | Hợp đồng chỉ nhắc main data store |
+| Reverse proxy/API gateway | Request body buffering | App team only inspects the service |
+| Servlet container/multipart | Uploaded part on disk | Framework creates it automatically |
+| Browser | Download cache, offline file | Invisible to backend |
+| PDF/OCR library | Images, text, fonts, extracted tables | Nested library writes to temp directory |
+| Archive processing | Unpacked ZIP, tar, temp output | Cleanup skips nested paths |
+| ETL/analytics | CSV/parquet staging, scratch tables | Data team has a separate owner |
+| Job orchestration | Retry payload, checkpoint | Failure paths retain longer than success |
+| Observability | Raw payload debug, crash reports | “Only enabled on errors” |
+| Container/node | Writable layer, emptyDir, mounted temp | Pod deletion does not explain every volume |
+| CI/test | Artifacts, screenshots, fixtures | Synthetic and prod data get mixed |
+| Email/print | MIME spool, print queue, PDF intermediates | Handled outside the main app |
+| AI | OCR text/chunks/prompt cache | Model pipelines lack lineage |
+| Vendor | Upload staging and diagnostic copies | Contracts mention only main data stores |
 
-## 5. Copy inventory: tối thiểu phải biết những gì?
+## 5. Copy inventory: minimum things you must know
 
-Một registry có thể có:
+A registry may contain:
 
-| Trường | Ý nghĩa | Ví dụ giả định |
+| Field | Meaning | Hypothetical example |
 |---|---|---|
-| **copy_ref** | ID của bản tạm hoặc nhóm temp artifact | tmp-attachment-job-demo-42 |
-| **source_asset_ref** | Source và version | support/ticket-demo-9@v3 |
-| **purpose_ref** | Mục đích/điểm xử lý | OCR_FOR_VERIFIED_SUPPORT_CASE |
-| **classification_ref** | Nhãn và data categories | CONFIDENTIAL, CONTACT_EMAIL |
+| **copy_ref** | ID of the temp copy or temp artifact group | tmp-attachment-job-demo-42 |
+| **source_asset_ref** | Source and version | support/ticket-demo-9@v3 |
+| **purpose_ref** | Processing purpose/stage | OCR_FOR_VERIFIED_SUPPORT_CASE |
+| **classification_ref** | Sensitivity label and data categories | CONFIDENTIAL, CONTACT_EMAIL |
 | **owner_ref** | Accountable lifecycle owner | team/support-data |
-| **technical_custodian_ref** | Người quản storage/job | team/document-processing |
-| **actor/workload_ref** | Chủ thể tạo bản tạm | service/ocr-worker |
-| **tenant/record scope** | Phạm vi quyền | verified-tenant/job ref |
+| **technical_custodian_ref** | Storage/job custodian | team/document-processing |
+| **actor/workload_ref** | Principal creating the temp copy | service/ocr-worker |
+| **tenant/record scope** | Authorization boundary | verified-tenant/job ref |
 | **location_ref** | Managed temp volume, bucket/prefix, queue | temp-object-zone-v2 |
-| **creation_trigger** | Tác vụ nào đã tạo | upload accepted |
-| **expiry_trigger** | Khi nào hết nhu cầu | job completed/canceled/expired |
-| **retention_policy_ref** | Thời hạn được duyệt | OCR_TEMP_POLICY_V2 |
-| **cleanup_method_ref** | Xóa object/key/path/version... | DELETE_SCOPED_ARTIFACT_V2 |
-| **encryption/access policy** | Ai có thể truy cập | service identity only |
-| **dependency refs** | Các bản dẫn xuất liên quan | pages, OCR text, previews |
-| **status/evidence_ref** | Đang tồn hay đã xử lý | cleanup-reconcile-demo-9 |
-| **exception/hold refs** | Nếu có nghĩa vụ giữ khác | case-hold-demo-5 |
+| **creation_trigger** | Event that created it | upload accepted |
+| **expiry_trigger** | When the need ends | job completed/canceled/expired |
+| **retention_policy_ref** | Approved retention duration | OCR_TEMP_POLICY_V2 |
+| **cleanup_method_ref** | Object/key/path/version deletion method | DELETE_SCOPED_ARTIFACT_V2 |
+| **encryption/access policy** | Who may access it | service identity only |
+| **dependency refs** | Related derived artifacts | pages, OCR text, previews |
+| **status/evidence_ref** | Active or disposed state | cleanup-reconcile-demo-9 |
+| **exception/hold refs** | Applicable hold obligations | case-hold-demo-5 |
 
-Không cần tạo một record cho từng buffer ngắn hạn, nhưng **các vùng temp/loại artifact có chứa dữ liệu nhạy cảm** phải được inventory đủ để đưa ra chính sách và kiểm thử.
+You do not need a registry row for every micro-buffer, yet **all temp zones/artifact classes holding sensitive data** must be inventoried sufficiently to drive policies and tests.
 
-### 5.1. Một temporary copy cũng có lineage
+### 5.1. Temporary copies also have lineage
 
-Nếu file tạm A tạo ảnh B, OCR C rồi file JSON D, cleanup A không tự làm B–D biến mất. Cần ràng buộc **job ID/source version/tenant** vào namespace và manifest để tìm tất cả descendants.
+If temp file A generates images B, OCR text C, and JSON D, deleting A does not make B–D vanish. Bind **job ID/source version/tenant** into namespaces and manifests so all descendants can be traced.
 
-### 5.2. Unknown copy
+### 5.2. Unknown copies
 
-Nếu một thư viện mới viết file vào đường dẫn hệ thống mà owner chưa biết, không được mặc định đã nằm trong cleanup manifest. Ghi trạng thái **UNKNOWN/REVIEW**, khảo sát system behavior và bổ sung coverage.
+If a newly added library writes files to a system path unknown to owners, never assume it is covered by the cleanup manifest. Record status **UNKNOWN/REVIEW**, inspect system behavior, and expand coverage.
 
-## 6. Classification và mục đích áp dụng cho temp copy như thế nào?
+## 6. How classification and purpose apply to temp copies
 
-Một temporary copy thường **kế thừa rủi ro của dữ liệu nguồn**; classification chỉ có thể điều chỉnh khi đã đánh giá transformation có thực sự làm giảm khả năng nhận diện/nhạy cảm.
+A temporary copy typically **inherits the risk of the source data**; classification can only be adjusted after assessing whether transformation genuinely reduces identifiability/sensitivity.
 
-| Dữ liệu nguồn | Bản tạm được tạo | Đánh giá phù hợp |
+| Source data | Created temporary copy | Appropriate assessment |
 |---|---|---|
-| Contact email | CSV staging y nguyên | Vẫn có personal contact |
-| Ticket free text | OCR text | Có thể chứa PII mới được phát hiện |
-| PDF confidential | Page image | Vẫn confidential |
-| Secret token | Debug dump | Vẫn secret, cần ngăn tạo dump |
-| Raw bookings | Count theo tháng | Đánh giá aggregate/nhóm nhỏ |
-| Email đã mask một phần | Text preview | Không tự thành anonymous |
-| HMAC identifier | Join scratch table | Có thể liên kết, cần purpose |
-| Encrypted archive | Unpacked temp files | Plaintext có rủi ro cao hơn output đã mã hóa |
-| AI context | Prompt cache | Phụ thuộc field/content, provider và scope |
+| Contact email | Verbatim CSV staging | Still contains personal contact |
+| Ticket free text | OCR text | May contain newly surfaced PII |
+| Confidential PDF | Page image | Still confidential |
+| Secret token | Debug dump | Still secret; prevent dump creation |
+| Raw bookings | Monthly count | Evaluate aggregates/small groups |
+| Partially masked email | Text preview | Does not automatically become anonymous |
+| HMAC identifier | Join scratch table | Linkable; requires valid purpose |
+| Encrypted archive | Unpacked temp files | Plaintext carries higher risk than encrypted input |
+| AI context | Prompt cache | Depends on fields/content, provider, and scope |
 
-### 6.1. Đừng dùng tên “tmp” để hạ nhãn
+### 6.1. Do not use “tmp” to downgrade labels
 
-Một policy kiểu “bất cứ file nào trong /tmp đều PUBLIC vì sắp xóa” là sai: tên thư mục không phải dữ liệu phân loại.
+A policy stating “any file in `/tmp` is PUBLIC because it will be deleted soon” is flawed: a directory name is not a data classification.
 
-### 6.2. Mục đích giới hạn dữ liệu cho từng bước
+### 6.2. Step-level purpose minimization
 
-Nếu OCR phục vụ tìm **mã lỗi của ticket**, không nhất thiết phải giữ mọi ảnh trang, email và ghi chú sau khi trích xuất xong. Trước khi tạo temp output, chọn **field projection, cropped/selected pages, sanitized summaries** hoặc cách khác được duyệt nếu bảo toàn ý nghĩa nghiệp vụ.
+If OCR exists solely to extract **a ticket's error code**, there is no need to retain every page image, email, and note after extraction completes. Before generating temp outputs, select **field projection, cropped/selected pages, sanitized summaries**, or other approved methods if business meaning is preserved.
 
-### 6.3. Temporary copy không tạo quyền xử lý mới
+### 6.3. Temporary copies create no new processing rights
 
-Source được phép dùng cho hỗ trợ không đồng nghĩa file tạm có thể đưa sang marketing, AI model bên ngoài hoặc tài khoản cloud cá nhân. Bên nhận và purpose phải được kiểm tra độc lập với thời gian sống của bản tạm.
+A source permitted for customer support does not permit routing its temp files to marketing, external AI models, or personal cloud accounts. Recipients and purposes must be verified independently of a temporary copy's lifetime.
 
-## 7. Quyền truy cập và cách ly bản sao tạm
+## 7. Access control and isolation for temporary copies
 
-Một temp area chứa nhiều tenant cần được thiết kế:
+A multi-tenant temp area should be designed with:
 
-- Namespace tách theo **job/workload/tenant scope**.
-- Permission tối thiểu và file ownership/ACL phù hợp.
-- Không dùng thư mục chung world-readable/world-writable thiếu kiểm soát.
-- Tạo path/file names không đoán được và không chứa email/phone.
-- Chặn path traversal/symlink race khi đọc/ghi/xóa.
-- Giới hạn tên file của user; không dùng trực tiếp làm path đáng tin.
-- Mã hóa at rest nếu policy/risk yêu cầu, transport security khi copy.
-- Hạn chế quyền đọc temp của admin/diagnostic vendor.
-- Giới hạn file size, quotas, number of artifacts và concurrency.
-- Tách môi trường dev/test khỏi production.
-- Không phục vụ trực tiếp temp files bằng web static path công khai.
+- Namespaces isolated by **job/workload/tenant scope**.
+- Least-privilege permissions and proper file ownership/ACLs.
+- No shared world-readable/world-writable directories without controls.
+- Unpredictable path/file names containing no emails or phone numbers.
+- Path traversal/symlink race protections during read/write/delete.
+- Restricted user filenames; never trust raw client filenames as filesystem paths.
+- Encryption at rest where required by policy/risk, plus transport security during copies.
+- Restricted admin/diagnostic vendor read access to temp storage.
+- Limits on file sizes, quotas, artifact counts, and concurrency.
+- Isolation of dev/test environments from production.
+- No direct public static web serving from temp directories.
 
-### 7.1. Path hợp lệ không đồng nghĩa authorized
+### 7.1. A valid path does not mean authorized access
 
-Một filename hợp lệ như report.pdf vẫn có thể thuộc tenant khác. Luồng mở file cần cả **identity, verified record scope và job ownership**, không chỉ sanitize dấu chấm hay slash.
+A valid filename like `report.pdf` can still belong to another tenant. File-opening flows must verify **identity, record scope, and job ownership**, not merely sanitize dots or slashes.
 
-### 7.2. Tên file tự thân cũng có thể tiết lộ dữ liệu
+### 7.2. Filenames themselves can leak data
 
-Đặt file theo email khách hàng hoặc số hồ sơ trong /tmp có thể làm lộ PII qua directory listing, metrics hoặc error messages. Nên dùng **opaque job/copy reference** cùng mapping được bảo vệ và retention riêng.
+Naming files after customer emails or case numbers in `/tmp` can expose PII via directory listings, metrics, or error messages. Use **opaque job/copy references** with protected mappings and separate retention.
 
-### 7.3. Temporary URL và signed URL
+### 7.3. Temporary URLs and signed URLs
 
-Short-lived URL giảm thời gian truy cập qua link nhưng **không xóa file** ở backing store, không thu hồi bản đã tải và không thay field-level authorization. Cần cleanup chính object và quản lý versions.
+Short-lived URLs shorten link exposure windows, yet **do not delete files** in backing stores, revoke already downloaded copies, or replace field-level authorization. Object cleanup and version management are still required.
 
-## 8. Tối thiểu hóa việc tạo bản sao trước khi nghĩ đến cleanup
+## 8. Minimize copy creation before thinking about cleanup
 
-Thứ tự ưu tiên thường là:
+The usual priority order is:
 
-1. **Không thu thập dữ liệu không cần**.
-2. **Không tạo copy nếu xử lý streaming/bounded memory đủ an toàn và phù hợp**.
-3. **Chỉ tạo projection/transform cần cho purpose**.
-4. **Dùng vùng tạm chuyên biệt, tách scope, mã hóa/quyền phù hợp**.
-5. **Giới hạn dung lượng và lifecycle từ lúc cấp phát**.
-6. **Cleanup trong đường thành công và mọi đường lỗi**.
-7. **Có janitor/reconciler và evidence cho bản bị bỏ sót**.
+1. **Do not collect unnecessary data.**
+2. **Avoid creating copies if streaming/bounded memory is safe and sufficient.**
+3. **Generate only the projections/transforms required for the purpose.**
+4. **Use dedicated, scoped temp zones with appropriate encryption and permissions.**
+5. **Enforce capacity limits and lifecycles at allocation time.**
+6. **Clean up on the success path and every failure path.**
+7. **Run janitors/reconcilers and capture evidence for missed copies.**
 
-### 8.1. Streaming không phải “phép màu”
+### 8.1. Streaming is not magic
 
-Streaming giúp tránh tạo file nguyên vẹn trên disk ở tầng ứng dụng, nhưng proxy, thư viện HTTP, driver, object storage multipart hoặc hệ điều hành vẫn có thể buffer/spool. Cần đánh giá **toàn tuyến**, không tự tuyên bố “zero copies” khi một component khác vẫn lưu.
+Streaming avoids writing full files to disk at the application layer, yet proxies, HTTP libraries, drivers, multipart object uploads, or the OS may still buffer or spool. Assess the **entire pipeline** rather than claiming “zero copies” while another component writes to disk.
 
 ### 8.2. Bounded-memory processing
 
-Tránh đọc toàn bộ file lớn vào heap và tạo nhiều byte arrays; điều đó tăng risk crash dump, memory pressure và khả năng DOS. Hạn chế kích thước, streaming parser và kiểm soát backpressure có thể giảm các bản trung gian.
+Avoid loading entire large files onto the heap or allocating huge byte arrays, which elevates crash-dump risk, memory pressure, and DoS exposure. Size limits, streaming parsers, and backpressure controls reduce intermediate copies.
 
-### 8.3. Data product an toàn
+### 8.3. Safer data products
 
-Nếu BI chỉ cần count, hãy tạo aggregate từ nguồn có kiểm soát; đừng xuất toàn bộ khách hàng ra CSV tạm, sau đó xóa cột email ở report cuối cùng. **Minimization tại nguồn** làm giảm số lượng nội dung cần cleanup.
+If BI only needs counts, build aggregates from a controlled source; do not export all customers to a temporary CSV and drop the email column only in the final report. **Minimization at the source** reduces how much content requires cleanup.
 
-## 9. Retention của temporary copy: không nên dùng một TTL cố định cho mọi thứ
+## 9. Retention of temporary copies: do not use one fixed TTL for everything
 
-Một policy tốt xác định:
+A sound policy defines:
 
-- **Start trigger:** cấp phát file, upload complete, job start?
-- **End trigger:** xử lý xong, request canceled, approval expired, purpose ended?
-- **Maximum age:** upper bound cho artifact chưa được cleanup, theo risk/policy.
-- **Normal cleanup:** immediate/bounded after use khi có thể.
+- **Start trigger:** file allocation, upload completion, or job start?
+- **End trigger:** processing finished, request canceled, approval expired, or purpose ended?
+- **Maximum age:** upper bound for uncleaned artifacts, aligned with risk/policy.
+- **Normal cleanup:** immediate/bounded after use where feasible.
 - **Failure cleanup:** retry/backoff, orphan scanning, quarantine.
-- **Hold/exception:** khi thực sự cần giữ, state và quyền nào?
-- **Location semantics:** local file, ephemeral volume, cloud object, queue, vendor.
-- **Proof:** xác minh file/object đã inaccessible hoặc được xử lý theo method nào.
-- **Restoration:** snapshot/backup có thể tái tạo temp data không?
-- **Owner:** ai nhận alert khi có temp objects quá hạn?
+- **Hold/exception:** when retention is legitimately required, under what state and authority?
+- **Location semantics:** local file, ephemeral volume, cloud object, queue, or vendor.
+- **Proof:** how inaccessibility or disposal is verified per method.
+- **Restoration:** can snapshots/backups reintroduce temporary data?
+- **Owner:** who receives alerts when temp objects become overdue?
 
-### 9.1. “TTL của Redis 1 giờ” không phải lời giải chung
+### 9.1. “Redis 1-hour TTL” is not a universal answer
 
-Một key có TTL không xử lý file PDF ở object storage; TTL của cache không bảo đảm xóa disk snapshot tức thời. Phải có method cụ thể theo loại bản sao.
+A key TTL does not clean up PDFs in object storage; cache TTLs do not guarantee immediate deletion of disk snapshots. Methods must fit each copy class.
 
-### 9.2. Đừng nhầm retention của temp và source
+### 9.2. Do not confuse temp retention with source retention
 
-Ticket nguồn có thể phải lưu theo nghĩa vụ, còn scratch file chỉ cần cho một job. Ngược lại, một temp artifact được dùng làm evidence chính thức theo hold cần **chuyển trạng thái/đường quản lý có thẩm quyền**, không âm thầm giữ trong /tmp vô thời hạn.
+A source ticket may require statutory retention while a scratch file is needed only for one job. Conversely, a temp artifact promoted into official evidence under hold must **transition to an authoritative management path/state**, not sit silently in `/tmp` forever.
 
-### 9.3. Khi job chưa hoàn tất
+### 9.3. When jobs are still running
 
-Không được janitor xóa dữ liệu đang được job hợp lệ sử dụng chỉ vì timestamp file cũ. Cần job lease/heartbeat hoặc active state có thời hạn; đồng thời tránh để một worker treo gia hạn lease mãi không giới hạn.
+Janitors must not delete data actively used by a legitimate job simply because the file timestamp looks old. Use bounded job leases/heartbeats or active states—while preventing hung workers from renewing leases indefinitely.
 
-## 10. Cleanup: cơ chế thực thi và giới hạn
+## 10. Cleanup: execution mechanisms and limitations
 
-| Method | Kết quả thường thấy | Giới hạn quan trọng |
+| Method | Typical outcome | Important limitation |
 |---|---|---|
-| File unlink/delete | Path/entry không còn trong filesystem namespace | Không chứng minh tất cả blocks/backup/snapshots bị xóa |
-| Secure overwrite/sanitize | Có thể xử lý dữ liệu trên loại media/hệ thống phù hợp | SSD, wear leveling, snapshots khiến guarantee phức tạp |
-| Volume/container teardown | Giải phóng tài nguyên runtime | Mount, snapshot, logs, external stores vẫn có thể tồn |
-| Cache invalidate/TTL | Ứng dụng không còn truy cập key theo scope | Eviction, persistence/replicas, stale readers |
-| Object delete | Xóa object/current view theo API | Versioning/delete markers/replication phải xem riêng |
-| Object lifecycle expiry | Dọn object theo chính sách | Asynchronous và không tự chứng minh xóa lúc job xong |
-| Queue message ACK | Hoàn tất xử lý message theo broker semantics | Retry/DLQ/log retention khác |
-| Purge search index | Loại document/chunk theo index semantics | Caches, snapshots, rebuild còn cần kiểm tra |
-| Drop staging table | Xóa bảng tạm khỏi catalog/query | Backups/snapshots/WAL có thể giữ |
-| Crypto erasure | Mất khả năng giải mã theo thiết kế đúng | Phụ thuộc key hierarchy, plaintext copies, holds |
-| Vendor delete request | Yêu cầu bên nhận xử lý | Request/ACK không phải evidence verified |
-| Shredding paper | Tiêu hủy bản vật lý theo quy trình | Scan/camera/copies khác vẫn có thể tồn |
+| File unlink/delete | Path/entry removed from filesystem namespace | Does not prove all blocks/backups/snapshots are gone |
+| Secure overwrite/sanitize | Can sanitize data on suitable media/systems | SSDs, wear leveling, and snapshots complicate guarantees |
+| Volume/container teardown | Frees runtime resources | Mounts, snapshots, logs, and external stores may remain |
+| Cache invalidate/TTL | App loses scoped key access | Eviction timing, persistence/replicas, stale readers |
+| Object delete | Removes object/current view via API | Versioning/delete markers/replication require separate checks |
+| Object lifecycle expiry | Asynchronous policy-based purge | Does not prove immediate deletion upon job completion |
+| Queue message ACK | Marks message handled per broker semantics | Retries/DLQ/log retention behave differently |
+| Purge search index | Removes docs/chunks per index semantics | Caches, snapshots, and rebuilds still need checks |
+| Drop staging table | Removes temp table from catalog/queries | Backups/snapshots/WAL may still hold rows |
+| Crypto erasure | Renders data unreadable when properly designed | Depends on key hierarchy, plaintext copies, holds |
+| Vendor delete request | Requests disposal by recipient | Request/ACK is not verified deletion evidence |
+| Shredding paper | Physically destroys paper copies | Scans/cameras/other copies may still exist |
 
-### 10.1. File không còn trong directory chưa chứng minh “secure erase”
+### 10.1. Missing from a directory does not prove “secure erase”
 
-Sau unlink, dữ liệu có thể còn trong filesystem internals, snapshots, storage media hoặc bản copy khác, tùy nền tảng và threat model. Đừng hứa **physical erasure** nếu chỉ kiểm tra File.exists() trả false.
+After unlinking, data may persist in filesystem internals, snapshots, storage media, or other copies depending on platform and threat model. Never promise **physical erasure** solely from `File.exists()` returning false.
 
-### 10.2. File đang mở khi bị xóa
+### 10.2. Files still open when deleted
 
-Trên nhiều hệ thống kiểu Unix, unlink có thể xóa tên nhưng process vẫn giữ file descriptor; nội dung có thể còn được đọc cho đến khi handle đóng. Trên Windows, delete semantics phụ thuộc share modes/handles. Vì thế phải quản lý **đóng streams, active consumers và verification** chứ không chỉ gọi delete API.
+On many Unix-like systems, unlinking removes the name while processes holding open file descriptors can keep reading contents until handles close. On Windows, delete semantics depend on share modes/handles. Manage **stream closing, active consumers, and verification**, not just calling a delete API.
 
-### 10.3. Dọn file không cần thiết theo policy, không phá dữ liệu đang có nghĩa vụ giữ
+### 10.3. Clean unneeded files without breaking retained records
 
-Một temporary output là bản sao nhưng có thể đã được chuyển thành asset được phê duyệt để lưu. Khi đó **không còn là temp artifact**; workflow phải chuyển owner, policy, classification và ACL trước khi janitor xử lý.
+A temporary output can be promoted into an approved durable asset. Once promoted, it **is no longer a temp artifact**; workflows must transfer owner, policy, classification, and ACLs before the janitor sweeps it.
 
-## 11. Happy path, failure path và crash recovery
+## 11. Happy paths, failure paths, and crash recovery
 
-| Trạng thái thao tác | Rủi ro | Giải pháp |
+| Operation state | Risk | Mitigation |
 |---|---|---|
-| Upload thành công | File multipart còn ở temp | Cleanup ở boundary hoàn tất |
-| Validation reject | File đã ghi trước controller | Framework/ingress cleanup policy |
-| Parser lỗi | Ảnh/text intermediate còn | finally + bounded cleanup retry |
-| Client hủy request | Worker vẫn chạy hoặc bỏ temp | Cancellation token + job ownership |
-| Process crash | finally không chạy | Reconciler tìm orphan artifacts |
-| Node restart | Disk/mount còn hoặc chưa rõ | Storage lifecycle policy + startup sweep |
-| Network timeout | Upload đã thành công nhưng client nghĩ lỗi | Idempotency + remote object inventory |
-| Background retry | Copy thêm nhiều lần | Versioned job IDs, dedup |
-| Consumer DLQ | Payload còn theo queue retention | DLQ owner và TTL/permission |
-| Rolling deploy | Old worker sở hữu temp cũ | Handover/lease expiry |
-| Disk full | Partial file tồn, cleanup thất bại | Quotas, disk-pressure alerts, janitor |
-| Hold/incident | Cần giữ bản liên quan đúng scope | Quarantine/evidence store approved, không giữ temp vô hạn |
+| Upload succeeds | Multipart file stays in temp | Cleanup at completion boundary |
+| Validation rejected | File written before controller runs | Framework/ingress cleanup policy |
+| Parser error | Intermediate images/text remain | `finally` + bounded cleanup retries |
+| Client cancels request | Worker keeps running or abandons temp | Cancellation tokens + job ownership |
+| Process crash | `finally` never runs | Reconciler locates orphan artifacts |
+| Node restart | Disk/mounts remain or unclear state | Storage lifecycle policy + startup sweep |
+| Network timeout | Upload succeeded while client saw error | Idempotency + remote object inventory |
+| Background retry | Duplicate copies accumulate | Versioned job IDs, deduplication |
+| Consumer DLQ | Payloads kept per queue retention | DLQ owner and TTL/permissions |
+| Rolling deploy | Old workers own older temp files | Handover/lease expiry |
+| Disk full | Partial files stay, cleanup fails | Quotas, disk-pressure alerts, janitor |
+| Hold/incident | Relevant copy needs scoped preservation | Approved quarantine/evidence store, not endless temp |
 
-### 11.1. try/finally là cần nhưng chưa đủ
+### 11.1. `try/finally` is necessary but insufficient
 
-Một finally block tốt giúp cleanup khi code đi qua runtime bình thường. Nó **không chạy trong mọi crash, kill -9, mất điện hoặc lỗi host**. Có thể thêm job registry, lifecycle controller, sweeper và đối soát định kỳ.
+A well-written `finally` block cleans up during normal runtime errors. It **does not execute during every crash, `kill -9`, power loss, or host failure**. Pair it with a job registry, lifecycle controller, sweeper, and periodic reconciliation.
 
-### 11.2. Retry nên dùng idempotency
+### 11.2. Retries should enforce idempotency
 
-Nếu request được gửi lại và mỗi lần tạo một temp copy mới, có thể tích tụ dữ liệu. Idempotency key ràng buộc **job, asset/source version, actor/scope và operation** giúp tránh tạo bản ngoài nhu cầu, nhưng không thay quyền hoặc TTL.
+If retried requests spawn a fresh temp copy each time, excess data accumulates. Idempotency keys bound to **job, asset/source version, actor/scope, and operation** avoid duplicate allocations, though they do not replace permissions or TTLs.
 
-## 12. Multipart upload và các bản tạm trước controller
+## 12. Multipart uploads and pre-controller temporary files
 
-Một hệ Spring Boot có thể sử dụng multipart handling trong servlet container hoặc framework trước khi controller logic hoàn tất. Cần xác định:
+A Spring Boot service may use multipart handling in the servlet container or framework before controller logic runs. Verify:
 
-- Body được stream hay buffer ở proxy/gateway?
-- Framework spill to disk ở threshold nào?
-- Temporary directory được cấu hình ở đâu?
-- File có thể bị scanner đọc/chuyển qua staging không?
-- Trường filename có được validate/sanitize và không dùng làm path không?
-- Uploaded size, total request size và file count giới hạn thế nào?
-- Controller có move/copy sang managed zone hay để path temp sống tiếp?
-- Temp file xử lý thế nào khi validation reject và exception?
-- Worker async có giữ reference tới file mà framework đã dọn không?
-- Cron/sweeper xử lý orphan files như thế nào?
+- Is the body streamed or buffered at the proxy/gateway?
+- At what threshold does the framework spill to disk?
+- Where is the temporary directory configured?
+- Can scanners read/move the file through staging?
+- Is the filename field validated/sanitized and excluded from filesystem paths?
+- How are uploaded size, total request size, and file count bounded?
+- Does the controller move/copy into a managed zone or leave the temp path active?
+- How are temp files handled on validation rejections and exceptions?
+- Could async workers hold references after the framework cleans the file?
+- How do crons/sweepers handle orphaned files?
 
-### 12.1. Dùng “multipart file” không bảo đảm không ghi disk
+### 12.1. Using a “multipart file” API does not guarantee zero disk writes
 
-API xử lý upload có thể dùng memory hoặc disk tùy cấu hình, kích thước và container. Phải test **thực tế trên môi trường triển khai**; không khẳng định luôn memory-only.
+Upload APIs may use memory or disk depending on configuration, payload size, and container. Test **on actual deployment environments**; never claim memory-only operation by assumption.
 
-### 12.2. Không dùng original filename làm tên file server
+### 12.2. Never use original filenames on the server filesystem
 
-Nếu user gửi file tên "customer-email-list.csv", tên này có thể lộ data category. Nếu filename có traversal sequences, xử lý không đúng có thể ghi ra ngoài vùng temp. Dùng **server-generated opaque names** trong directory được kiểm soát và tách original name khỏi filesystem path.
+If a user uploads `customer-email-list.csv`, the name itself can reveal data categories. If it contains traversal sequences, unsafe handling can write outside the temp root. Use **server-generated opaque names** inside a controlled directory and decouple original filenames from paths.
 
-## 13. ETL, BI và dữ liệu staging
+## 13. ETL, BI, and staging data
 
-Một pipeline BI:
+A BI pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -410,127 +410,127 @@ flowchart LR
     H --> I
 ~~~
 
-### 13.1. Đặt câu hỏi trước khi tạo scratch
+### 13.1. Questions before creating scratch artifacts
 
-- Có cần đưa raw email/phone sang scratch không?
-- Có thể aggregate/filter ở source không?
-- Field-level classification có lan theo schema không?
-- Spark/SQL engine có spill data ra local disk không?
-- Data lake temp prefix có object versions?
-- Warehouse query results có cache và retention riêng không?
-- ETL worker có export error rows vào log/quarantine không?
-- Data product mới có owner và purpose riêng không?
+- Do raw emails/phones need to enter scratch space at all?
+- Can aggregation/filtering happen at the source?
+- Does field-level classification propagate across schemas?
+- Do Spark/SQL engines spill data to local disk?
+- Do data-lake temp prefixes keep object versions?
+- Do warehouse query results have separate caches and retention?
+- Do ETL workers dump failed rows into logs/quarantine?
+- Does the derived data product have its own owner and purpose?
 
-### 13.2. Temporary table không tự được phép giữ dài hạn
+### 13.2. Temporary tables do not automatically get long-term retention
 
-Một staging table “tmp_customer_2026” có thể còn tồn nhiều tháng nếu pipeline bị bỏ quên. Cần **naming convention, asset catalog, owner, expiry, janitor, approval** để phân biệt với bảng nghiệp vụ.
+A staging table named `tmp_customer_2026` can linger for months if a pipeline is abandoned. Establish **naming conventions, asset catalogs, owners, expiry, janitors, and approvals** to separate staging from core business tables.
 
-### 13.3. Dữ liệu lỗi/chưa parse được
+### 13.3. Malformed/unparseable rows
 
-Nếu một row không hợp schema, không được dump nguyên record có PII vào shared logs để debug. Dùng **error code, schema version, safe row reference** và quarantine với quyền hạn chế/retention riêng nếu thật sự cần inspect.
+If a row fails schema checks, never dump full PII records into shared debug logs. Use **error codes, schema versions, safe row references**, and restricted quarantine with separate retention if inspection is truly necessary.
 
-## 14. Backup và temporary copy: giao thoa dễ gây hiểu lầm
+## 14. Backups and temporary copies: a confusing intersection
 
-Một temp volume, object staging hay scratch dataset có thể bị snapshot/backup ngoài ý muốn nếu:
+A temp volume, staging prefix, or scratch dataset can be captured inadvertently by backups when:
 
-- Backup agent chụp cả thư mục temp.
-- VM snapshot bao gồm disk có spill files.
-- Object storage có versioning/replication mặc định.
-- Database backup chứa staging table.
-- DR snapshot gồm local mounted volume.
-- Cloud service retention giữ intermediate objects.
+- Backup agents sweep temp directories.
+- VM snapshots capture disks holding spill files.
+- Object storage enables versioning/replication by default.
+- Database backups include staging tables.
+- DR snapshots include locally mounted volumes.
+- Cloud service retention holds intermediate objects.
 
-### 14.1. “Không backup temp” phải là policy có kiểm chứng
+### 14.1. “Exclude temp from backups” must be a verified policy
 
-Có thể cấu hình loại trừ temp directories khỏi backup **nếu phù hợp với restore requirements**. Nhưng:
+Temp directories can be excluded from backups **if aligned with restore requirements**. However:
 
-- Loại trừ sai path có thể làm mất dữ liệu nghiệp vụ chưa finalize.
-- System snapshot khác vẫn có thể chứa temp.
-- Backup agent behavior cần xác minh.
-- Job đang chạy có thể cần checkpoint; checkpoint đó phải có policy riêng.
-- Sau restore, temp artifacts có thể tái xuất hoặc bị orphan.
-- Không phá snapshot đã bị legal hold để dọn temp bằng mọi giá.
+- Excluding the wrong path can lose unfinalized business data.
+- Other system snapshots may still capture temp areas.
+- Backup agent behavior must be verified.
+- Running jobs may need checkpoints covered by their own policy.
+- After restoration, stale temp artifacts can reappear or become orphaned.
+- Never break legally held snapshots solely to force-purge temp artifacts.
 
-### 14.2. Restore phải xét bản tạm cũ
+### 14.2. Restores must inspect stale temporary copies
 
-Khi restore một snapshot chứa temp export chưa được gửi, ứng dụng không được tự động publish nó sau restore. Workflow nên:
+When restoring a snapshot holding an unsent temp export, the application must not publish it automatically after restore. The workflow should:
 
-1. Cách ly môi trường phục hồi.
-2. Xác định temp artifact/source version/job state.
-3. Đối chiếu current purpose, authorization, deletion/retention decisions.
-4. Hủy hoặc quarantine các artifact không còn hợp lệ.
-5. Áp lại downstream deletion ledger nếu cần.
-6. Chỉ resume jobs thật sự còn được phép.
-7. Ghi trạng thái và evidence của restore checks.
+1. Isolate the restored environment.
+2. Identify temp artifacts, source versions, and job states.
+3. Reconcile against current purposes, authorizations, and deletion/retention decisions.
+4. Dispose of or quarantine artifacts that are no longer valid.
+5. Reapply downstream deletion ledgers where needed.
+6. Resume only jobs that remain explicitly authorized.
+7. Record states and evidence of restore checks.
 
-### 14.3. Mã hóa không thay deletion
+### 14.3. Encryption does not replace deletion
 
-Một backup chứa encrypted temp file vẫn có data scope/retention. Nếu key tồn, dữ liệu có thể đọc; nếu khóa được hủy, cần đánh giá shared keys, các bản plaintext và nghĩa vụ giữ. Không đồng nhất key rotation với secure erasure.
+A backup containing encrypted temp files still carries data scope and retention. While the key exists, content can be decrypted; if keys are revoked, evaluate shared keys, plaintext copies, and retention obligations. Never equate key rotation with secure erasure.
 
-## 15. Containers, Kubernetes và vùng lưu ephemeral
+## 15. Containers, Kubernetes, and ephemeral storage
 
-Trong container, bản sao tạm có thể nằm ở writable layer, thư mục hệ thống, mounted volume, Kubernetes emptyDir (disk/memory tùy cấu hình), PVC, host path, sidecar cache, node logs và runtime snapshots.
+In containers, temporary copies can live in writable layers, system directories, mounted volumes, Kubernetes `emptyDir` (disk or memory-backed by configuration), PVCs, host paths, sidecar caches, node logs, and runtime snapshots.
 
-### 15.1. Pod biến mất không có nghĩa mọi bản sao biến mất
+### 15.1. Pod termination does not mean all copies vanished
 
-Một volume có lifecycle gắn pod, nhưng dữ liệu có thể còn ở mounted storage, backup, snapshots hoặc external logs. **Resource deletion** khác **storage sanitation**. Cần khảo sát OS, mount, node và provider thực tế; không tự xác nhận secure erase vì pod bị xóa.
+A volume lifecycle may bind to a pod, yet data can linger in mounted storage, backups, snapshots, or external logs. **Resource deletion** is not **storage sanitization**. Inspect the actual OS, mounts, nodes, and provider; never assert secure erasure simply because a pod disappeared.
 
-### 15.2. Quota và isolation
+### 15.2. Quotas and isolation
 
-- Temp namespace theo workload/job/tenant khi khả thi.
-- Quyền file và UID của container/host được kiểm soát.
-- Quota kích thước, số artifacts, thời gian và concurrency.
-- Không dùng privileged container hoặc hostPath rộng khi không cần.
-- Chặn path traversal, symlink escape và static file exposure.
-- Cảnh báo disk pressure, evictions, orphan objects.
-- Test rolling update, worker crash, autoscaling và mount changes.
+- Separate temp namespaces by workload/job/tenant where feasible.
+- Control container/host file permissions and UIDs.
+- Enforce quotas on size, artifact count, age, and concurrency.
+- Avoid privileged containers or broad `hostPath` mounts unless required.
+- Block path traversal, symlink escapes, and static file exposure.
+- Alert on disk pressure, evictions, and orphan objects.
+- Test rolling updates, worker crashes, autoscaling, and mount changes.
 
 ### 15.3. Memory-backed temp
 
-RAM/tmpfs có thể tránh một số lưu disk trực tiếp nhưng tăng memory pressure, OOM/eviction và có thể chịu ảnh hưởng của dumps/swap tùy môi trường. Không coi “in-memory” là bảo đảm dữ liệu không bị trích xuất.
+RAM/`tmpfs` avoids certain direct disk writes yet increases memory pressure, OOM/eviction risks, and potential swap/dump exposure depending on environment. Never treat “in-memory” as a guarantee against extraction.
 
-## 16. Serverless và cloud object staging
+## 16. Serverless and cloud object staging
 
-Serverless function/cloud job có thể dùng temp filesystem, tái sử dụng execution environment và retry. Không giả định dữ liệu bị secure erase sau mỗi invocation.
+Serverless functions/cloud jobs may use local temp filesystems, reuse execution environments, and retry. Never assume data is securely wiped after each invocation.
 
-Một thiết kế tốt cần:
+A sound design includes:
 
-1. Job-scoped opaque prefix; không ghi email vào path.
-2. Registry/intent trước allocation để tránh orphan.
-3. IAM theo zone/prefix/workload, không cấp quyền bucket-wide không cần.
-4. Encryption, classification, retention và quotas.
-5. Lifecycle rule kết hợp cleanup chủ động.
-6. Object version-aware deletion nếu storage có versioning.
-7. Dọn multipart uploads bị bỏ dở theo method được duyệt.
-8. Retry/idempotency để tránh bản tạm nhân đôi.
-9. Reconciler cho old/orphan prefixes.
-10. Test cross-region replication, function reuse và failed invocation.
+1. Job-scoped opaque prefixes; no emails in paths.
+2. Intent registration before allocation to prevent orphans.
+3. Zone/prefix/workload-scoped IAM without unnecessary bucket-wide access.
+4. Encryption, classification, retention, and quotas.
+5. Lifecycle rules paired with active cleanup.
+6. Version-aware object deletion when versioning is enabled.
+7. Aborting abandoned multipart uploads per approved methods.
+8. Retry/idempotency to avoid duplicated temp copies.
+9. Reconcilers for stale/orphaned prefixes.
+10. Testing cross-region replication, warm environment reuse, and failed invocations.
 
-### 16.1. Delete marker và object versions
+### 16.1. Delete markers and object versions
 
-Xóa object key có thể chỉ tạo delete marker nếu versioning đang bật. Những previous versions, snapshots và replicas phải được đánh giá theo method khác; không tự nói “bucket sạch” chỉ vì list current objects trả 0.
+Deleting an object key may only write a delete marker when versioning is active. Previous versions, snapshots, and replicas require separate handling; never report “bucket clean” merely because listing current objects returns zero.
 
-### 16.2. Restore và replication
+### 16.2. Restores and replication
 
-Một bản temp được replicate sang region khác cũng là một copy cần owner. Sau restore, không resume công việc dùng temp export cũ nếu current purpose/authorization đã hết.
+A temp copy replicated to another region is itself a copy needing an owner. After restore, never resume workflows on old temp exports if current purpose/authorization has ended.
 
-## 17. ZIP/TAR, PDF, OCR và nội dung ẩn
+## 17. ZIP/TAR, PDF, OCR, and hidden content
 
-File conversion có thể tạo ZIP extraction folders, nested archives, PDF images, thumbnails, OCR text, temporary JSON, form fields, embedded files, HTML preview, malware scanner quarantine và debug output.
+File conversions can generate ZIP extraction folders, nested archives, PDF page images, thumbnails, OCR text, temporary JSON, form fields, embedded files, HTML previews, malware-scanner quarantine files, and debug outputs.
 
-### 17.1. Archive bomb và path traversal
+### 17.1. Archive bombs and path traversal
 
-Giới hạn compressed/uncompressed size, tổng entries, nesting depth, extraction ratio và timeout; validate entry path và ngăn traversal/symlink escape. Dùng thư viện được duy trì, không extract ra thư mục chia sẻ rộng. Cleanup **mọi descendants**, không chỉ tệp nguồn.
+Cap compressed/uncompressed sizes, entry counts, nesting depth, expansion ratios, and timeouts; validate entry paths and block traversal/symlink escapes. Use maintained libraries and never extract into broadly shared folders. Clean up **all descendants**, not just the source archive.
 
-### 17.2. Redaction output không thay cleanup intermediates
+### 17.2. Redacted outputs do not replace intermediate cleanup
 
-PDF cuối đã được redaction không chứng minh ảnh trang raw, text layer hay OCR scratch đã bị xử lý. Phải quản lý cả file đã xuất lẫn working copies. Một black overlay không chắc loại được dữ liệu trong text layer.
+A redacted final PDF does not prove raw page images, text layers, or OCR scratch files were removed. Manage both final exports and working copies. Drawing a black overlay box does not reliably scrub underlying text layers.
 
-### 17.3. Malware scanner là bên xử lý dữ liệu
+### 17.3. Malware scanners are data processors
 
-Scanner có thể tạo staging/quarantine hoặc gửi mẫu sang cloud theo cấu hình. Security và data owner phải xem nơi quét, quyền, purpose, retention và bản copy, không mặc định scanner chỉ dùng RAM.
+Scanners may stage/quarantine files or upload samples to the cloud depending on configuration. Security and data owners must inspect scan locations, permissions, purposes, retention, and copies rather than assuming in-memory scanning.
 
-## 18. Email, print, exports và desktop copies
+## 18. Email, printing, exports, and desktop copies
 
 ~~~mermaid
 flowchart LR
@@ -548,19 +548,19 @@ flowchart LR
     H --> J
 ~~~
 
-### 18.1. Xóa PDF không xóa giấy
+### 18.1. Deleting a PDF does not shred paper
 
-Print spooler, Print to PDF, giấy in và máy in có lifecycle riêng. Xóa bản render server không thu hồi bản giấy hoặc file khách hàng đã tải. Cần print DLP, managed destination và phân loại export độc lập.
+Print spoolers, Print-to-PDF outputs, printed sheets, and printers have separate lifecycles. Deleting the server render neither recalls paper sheets nor removes client downloads. Print DLP, managed destinations, and independent export governance are needed.
 
-### 18.2. MIME staging và retry
+### 18.2. MIME staging and retries
 
-Thông báo có thể tạo MIME attachment tạm, retry payload và vendor copy. Email cần ở delivery boundary hợp lệ, nhưng không nên có trong general logs/debug archives. Timeout không chứng minh bên nhận chưa nhận.
+Notifications can create temporary MIME attachments, retry payloads, and vendor copies. Emails belong inside valid delivery boundaries—never inside general logs or debug archives. Timeouts do not prove recipients never received the message.
 
-### 18.3. Browser và thiết bị người dùng
+### 18.3. Browsers and end-user devices
 
-Download folder, browser cache, mobile file provider, offline copy và cloud-sync folder không được dọn bởi backend /tmp cleaner. Nếu user đã download, đây là **recipient/export copy** cần policy riêng.
+Download folders, browser caches, mobile file providers, offline copies, and cloud-sync folders are untouched by backend `/tmp` cleaners. Once downloaded by a user, it becomes a **recipient/export copy** needing its own policy.
 
-## 19. AI/RAG: prompt, OCR, chunks và index
+## 19. AI/RAG: prompts, OCR, chunks, and indexes
 
 ~~~mermaid
 flowchart TD
@@ -579,71 +579,71 @@ flowchart TD
     J --> H
 ~~~
 
-### 19.1. Temporary context vẫn có quyền và classification
+### 19.1. Temporary context still carries permissions and classification
 
-Một prompt có email vẫn là dữ liệu cá nhân ngay cả khi chỉ tồn vài giây. Prompt “không tiết lộ email” không ngăn provider nhận raw input. Cần minimization trước ingest/context, source ACL, approved model endpoint và output controls.
+A prompt containing an email remains personal data even if it exists for seconds. Prompting “do not reveal the email” does not stop the provider from receiving raw input. Minimize before ingestion/context assembly, enforce source ACLs, use approved endpoints, and govern outputs.
 
-### 19.2. Bản tạm và data product dài hạn
+### 19.2. Temp copies vs. long-lived data products
 
-OCR text có thể tồn trong working directory, còn embeddings/chunks/index là data products phục vụ search dài hạn. Mỗi nơi cần lineage, retention, quyền và deletion; không gắn nhãn TEMP để né quản trị.
+OCR text may sit in a working directory, while embeddings/chunks/indexes are durable search data products. Each layer needs lineage, retention, permissions, and deletion; do not label durable indexes as TEMP to bypass governance.
 
-### 19.3. Provider retention và request timeout
+### 19.3. Provider retention and request timeouts
 
-Xóa local prompt cache không xóa dữ liệu tại provider. Timeout có thể xảy ra sau khi provider nhận request; nếu thiếu bằng chứng phải ghi SUBMISSION_UNKNOWN/PARTIAL. Không tuyên bố “model đã quên dữ liệu” từ một local delete.
+Clearing local prompt caches does not erase provider-side copies. A timeout can occur after the provider received the request; without verification, record `SUBMISSION_UNKNOWN/PARTIAL`. Never claim “the model forgot the data” based on a local delete.
 
-## 20. Test/staging, CI artifacts và dữ liệu giả
+## 20. Test/staging, CI artifacts, and synthetic fixtures
 
-Bản production có thể vô tình vào unit test outputs, browser screenshots/HAR, test DB dumps, container layers, build caches, CI retained logs và support bundles.
+Production records can accidentally enter unit-test outputs, browser screenshots/HAR captures, test DB dumps, container layers, build caches, retained CI logs, and support bundles.
 
-### 20.1. Synthetic data làm mặc định
+### 20.1. Synthetic data by default
 
-Dùng email, attachment, token canary, tenant và hồ sơ giả. Không chuyển raw customer exports vào CI hoặc shared chat để debug nếu synthetic fixture đủ tái hiện lỗi.
+Use synthetic emails, attachments, canary tokens, tenants, and records. Never push raw customer exports into CI or shared chat to debug when a synthetic fixture reproduces the bug.
 
-### 20.2. CI runner kết thúc không có nghĩa artifact biến mất
+### 20.2. CI runner completion does not delete artifacts
 
-Logs, test outputs, image layers và cached artifacts có nơi lưu/retention riêng. Cần hạn tải về, quyền, expiry và cleanup. Tệp tạm không nên đi vào image layer dùng chung.
+Logs, test reports, image layers, and cached artifacts have their own retention and storage. Restrict downloads, permissions, expiry, and cleanup. Temporary files must never bake into shared container image layers.
 
-### 20.3. Khi bắt buộc xem dữ liệu thật
+### 20.3. When viewing real data is strictly required
 
-Dùng approved restricted environment, scope, người có quyền, audit metadata, expiry, cleanup/hold theo policy. Không upload raw dumps vào issue công khai.
+Use approved restricted environments, strict scoping, authorized personnel, metadata audits, expiry, and policy-compliant cleanup/holds. Never upload raw dumps to public issues.
 
-## 21. Vendor, third-party SDK và external copies
+## 21. Vendors, third-party SDKs, and external copies
 
-OCR, AI, malware scanner, email delivery, PDF conversion hoặc managed print vendor có thể tạo staging, cache, logs, backups, subprocessors.
+OCR, AI, malware-scanning, email-delivery, PDF-conversion, or managed-print vendors can create staging copies, caches, logs, backups, and subprocessor transfers.
 
-| Câu hỏi | Cần kiểm tra |
+| Question | What to check |
 |---|---|
-| Purpose | Vendor được làm gì với nội dung? |
-| Scope | File, fields, tenant và records nào? |
-| Minimization | Có thể gửi bản đã giảm dữ liệu? |
-| Temporary storage | Nơi tạo staging, logs, cache? |
-| Retention | Khi nào và bằng cách nào xóa? |
-| Access | Ai được đọc? |
-| Subprocessors | Có bên thứ ba tiếp nhận? |
-| Evidence | Job/transfer status và attestation nào? |
-| Exceptions | Hold/incident/backup có policy? |
-| Contract exit | Khi ngừng hợp đồng, xử lý copies ra sao? |
+| Purpose | What is the vendor authorized to do with content? |
+| Scope | Which files, fields, tenants, and records? |
+| Minimization | Can minimized data be sent instead? |
+| Temporary storage | Where are staging, logs, and caches created? |
+| Retention | When and how are copies disposed of? |
+| Access | Who can read them? |
+| Subprocessors | Do additional third parties receive copies? |
+| Evidence | What job/transfer statuses and attestations exist? |
+| Exceptions | What policies cover holds, incidents, and backups? |
+| Contract exit | How are copies handled upon termination? |
 
-Một email “đã nhận yêu cầu xóa” chỉ là **ACKNOWLEDGED**, không phải verified deletion. Ghi assurance theo evidence và xử lý UNKNOWN/PARTIAL với owner.
+An email stating “deletion request received” is merely **ACKNOWLEDGED**, not verified deletion. Record assurance based on evidence and assign `UNKNOWN/PARTIAL` states to owners.
 
-### 21.1. Debug không cần full raw data mặc định
+### 21.1. Debugging rarely needs full raw payloads by default
 
-Nếu vendor chỉ cần error code, service version và safe jobRef, gửi các metadata đó thay vì toàn bộ customer PDF/CSV. Nếu thật sự cần raw, phải có scope/approval và retention riêng.
+If a vendor only needs error codes, service versions, and safe `jobRef` identifiers, send those metadata fields instead of entire customer PDFs/CSVs. When raw access is truly necessary, enforce separate scoping, approval, and retention.
 
-## 22. Kiến trúc: policy, copy registry, cleanup controller và reconciler
+## 22. Architecture: policy, copy registry, cleanup controller, and reconciler
 
-Một hệ thống kiểm soát temporary copies cần ba nhóm trách nhiệm:
+A temporary-copy governance system relies on three responsibility layers:
 
-1. **Policy/governance:** source classification, purpose, owner, retention, hold và recipient.
-2. **Runtime lifecycle:** đăng ký intent, allocate, process, finalize, cleanup, lease/retry.
-3. **Evidence/reconciliation:** kiểm tra bản thực có trên storage, đối soát registry, xử lý orphan/partial.
+1. **Policy/governance:** source classification, purpose, owner, retention, holds, and recipients.
+2. **Runtime lifecycle:** intent registration, allocation, processing, finalization, cleanup, leases/retries.
+3. **Evidence/reconciliation:** checking real storage presence, reconciling the registry, resolving orphans/partials.
 
 ~~~mermaid
 flowchart TD
-    A["Request/job có quyền"] --> B["Policy: source + purpose + classification"]
-    B --> C{"Copy thật sự cần?"}
-    C -- "Không" --> D["Stream hoặc projection"]
-    C -- "Có" --> E["Registry intent + owner + expiry"]
+    A["Authorized request/job"] --> B["Policy: source + purpose + classification"]
+    B --> C{"Is a copy truly needed?"}
+    C -- "No" --> D["Stream or projection"]
+    C -- "Yes" --> E["Registry intent + owner + expiry"]
     E --> F["Allocate scoped temp resource"]
     F --> G["Process with limits"]
     G --> H["Validate approved output"]
@@ -651,44 +651,44 @@ flowchart TD
     G --> J["Error/timeout/cancel"]
     J --> I
     I --> K["Verify per location"]
-    K --> L{"Đủ evidence?"}
-    L -- "Có" --> M["CLOSED_FOR_DECLARED_SCOPE"]
-    L -- "Không" --> N["PARTIAL/UNKNOWN + owner"]
+    K --> L{"Sufficient evidence?"}
+    L -- "Yes" --> M["CLOSED_FOR_DECLARED_SCOPE"]
+    L -- "No" --> N["PARTIAL/UNKNOWN + owner"]
     N --> O["Janitor + remediation"]
     O --> K
     P["Actual storage scan/lineage"] --> O
 ~~~
 
-### 22.1. Đăng ký intent trước tạo object
+### 22.1. Register intent before creating objects
 
-Nếu lưu metadata **sau khi file được tạo**, một process crash ở giữa tạo orphan mà registry không biết. Có thể đăng ký intent/lease trước allocation, cập nhật location sau khi thành công, và reconciler so khớp actual storage với expected objects. Vì metadata và storage có thể khác transaction boundary, cần **recoverable state, outbox hoặc chiến lược đối soát tương đương**.
+If metadata is written **after file creation**, a mid-flight crash leaves an orphan invisible to the registry. Register intent/lease prior to allocation, update location upon success, and have a reconciler diff actual storage against expected objects. Because metadata and storage may cross transaction boundaries, design **recoverable state, outbox patterns, or equivalent reconciliation**.
 
-### 22.2. Lease và heartbeat
+### 22.2. Leases and heartbeats
 
-Janitor phải phân biệt:
+Janitors must distinguish:
 
-- Job hợp lệ đang dùng artifact.
-- Lease hết hạn do crash.
-- Job chậm nhưng còn approved processing.
-- Job đã finalize nhưng cleanup chưa chạy.
-- Retry sử dụng lại artifact có scope.
-- File đã promote thành approved durable data product.
-- Legal hold yêu cầu chuyển bản sang evidence store.
+- Legitimate jobs actively using artifacts.
+- Expired leases after crashes.
+- Slow jobs still within approved processing.
+- Finalized jobs whose cleanup has not run yet.
+- Retries safely reusing scoped artifacts.
+- Files promoted into approved durable data products.
+- Legal holds requiring transfer to an evidence store.
 
-Không xóa chỉ vì modification time cũ trong khi job còn quyền. Cũng không cho heartbeat kéo dài mãi nếu purpose/approval đã hết.
+Never delete solely by stale modification time while a job holds valid authority. Likewise, prevent heartbeats from extending indefinitely past expired approvals/purposes.
 
-### 22.3. Bản sao mồ côi và vùng không thể scan
+### 22.3. Orphaned copies and unscannable zones
 
-Registry chỉ có thể đối soát các zones được inventory và cấp quyền kiểm tra. Một bucket ngoài registry hoặc máy BYOD không thể tính “đã verified” chỉ vì root scanner không thấy. Ghi **coverage limit** và owner xử lý.
+A registry can reconcile only inventoried, accessible zones. An unregistered bucket or BYOD endpoint cannot be declared “verified clean” merely because the root scanner saw nothing. Record **coverage limits** and assign an owner.
 
-## 23. YAML policy mẫu cho temporary copy
+## 23. Sample YAML policy for temporary copies
 
-Đây là **schema khái niệm phục vụ bài học**, không phải cấu hình nguyên bản của Spring Boot, Kubernetes, cloud storage hay DLP vendor.
+This is a **conceptual lesson schema**, not native syntax for Spring Boot, Kubernetes, cloud storage, or DLP vendors.
 
 ~~~yaml
 policy_id: TEMP_COPY_PROTECTION_V1
 module: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
-chapter: Backup và bản sao
+chapter: Backups and Copies
 topic: Temporary copy
 policy_version: 1
 state: APPROVED_EXAMPLE
@@ -803,17 +803,17 @@ review_triggers:
   - unexplained_orphan_growth
 ~~~
 
-### 23.1. YAML không dọn dữ liệu thay application
+### 23.1. YAML does not perform cleanup on behalf of the application
 
-Cấu hình ghi cleanup_on_exception không thay cho try/finally, cleanup API, janitor và tests. Nếu process bị kill, finally không chạy; policy phải có **lớp reconcile và trạng thái chưa hoàn tất**.
+Writing `cleanup_on_exception` in config does not replace `try/finally`, cleanup APIs, janitors, and tests. If the process is killed, `finally` will not run; policy requires a **reconciliation layer and incomplete-state tracking**.
 
-### 23.2. Không có một TTL đúng cho mọi workflow
+### 23.2. No single TTL fits every workflow
 
-OCR image, multipart upload, export chờ gửi và retry queue có end triggers khác nhau. Duration phải do purpose, risk, business workflow, contract và retention authority xác định; không tự cho 24 giờ là mặc định hợp lệ.
+OCR images, multipart uploads, pending exports, and retry queues have distinct end triggers. Durations must be determined by purpose, risk, business workflow, contracts, and retention authorities—never defaulting blindly to 24 hours.
 
-## 24. SQL: copy registry và cleanup outcome
+## 24. SQL: copy registry and cleanup outcomes
 
-Một schema PostgreSQL minh họa lưu metadata (không lưu nội dung file):
+An illustrative PostgreSQL schema storing metadata (no file contents):
 
 ~~~sql
 CREATE TABLE temp_copy_registry (
@@ -861,9 +861,9 @@ CREATE TABLE temp_copy_dependencies (
 );
 ~~~
 
-Production cần index/constraints, tenant auth/RLS và transaction semantics phù hợp. Registry này không tạo ra quyền đọc raw source chỉ vì caller được xem metadata.
+Production requires indexes/constraints, tenant auth/RLS, and proper transaction semantics. This registry grants no permission to read raw sources merely because a caller can inspect metadata.
 
-### 24.1. Tìm bản quá hạn
+### 24.1. Finding overdue copies
 
 ~~~sql
 SELECT
@@ -879,9 +879,9 @@ WHERE cleanup_due_at < CURRENT_TIMESTAMP
 ORDER BY cleanup_due_at;
 ~~~
 
-Danh sách này chỉ là **candidate worklist**. Janitor phải recheck lease/hold/owner và current policy trước xóa.
+This result is only a **candidate worklist**. The janitor must recheck leases, holds, owners, and current policy before deleting.
 
-### 24.2. Phân tích các attempts
+### 24.2. Analyzing cleanup attempts
 
 ~~~sql
 SELECT
@@ -897,15 +897,15 @@ WHERE verification_state <> 'VERIFIED_FOR_SCOPE'
 ORDER BY attempt_at DESC;
 ~~~
 
-Một artifact có thể có nhiều attempts. Dashboard cần current state theo version/sequence tin cậy, không tự lấy attempt cũ làm kết luận mới. Các copy chưa có outcome còn cần left join hoặc reconcile riêng.
+An artifact may have multiple attempts. Dashboards must track current state via trusted versions/sequences rather than misreading old attempts as the latest outcome. Copies without any outcome row also need left joins or separate reconciliation.
 
-### 24.3. Phạm vi SQL không thay storage scan
+### 24.3. SQL scope does not replace storage scans
 
-Registry có thể báo 0 overdue copies khi một PDF library viết vào thư mục khác chưa đăng ký. **Đối soát giữa registry, actual storage và deployment inventory** mới cho thấy coverage có đầy đủ không.
+The registry might show 0 overdue copies while a PDF library writes into an unregistered directory. Only **reconciling the registry, actual storage, and deployment inventory** reveals whether coverage is complete.
 
-## 25. Java/Spring Boot: file tạm với finally và cleanup tracking
+## 25. Java/Spring Boot: temporary files with `finally` and cleanup tracking
 
-Ví dụ Java sau là **skeleton minh họa**, các interface giả định phải được triển khai thực tế. Nó cho thấy sử dụng server-generated name, managed directory, copy tracking, try-with-resources và cleanup. Không dùng nguyên trạng như một giải pháp đủ chuẩn production.
+The Java snippet below is an **illustrative skeleton**; assumed interfaces must be implemented properly. It demonstrates server-generated names, managed directories, copy tracking, try-with-resources, and cleanup. Never deploy verbatim as a complete production solution.
 
 ~~~java
 @Service
@@ -933,15 +933,15 @@ public final class TemporaryDocumentService {
             String serverIssuedJobRef,
             MultipartFile upload) throws IOException {
 
-        // Scope phải được kiểm tra bằng nguồn tin cậy:
-        // actor, tenant, source, purpose, classification và quotas.
+        // Scope must be verified via trusted sources:
+        // actor, tenant, source, purpose, classification, and quotas.
         TempDecision decision =
                 policy.requireApprovedJob(actor, serverIssuedJobRef);
 
         Path managedRoot = directories.requireTrustedRoot(decision);
         audit.registerIntent(serverIssuedJobRef, decision.policyVersion());
 
-        // Không dùng tên file do client cung cấp để tạo path.
+        // Never use client-supplied filenames to construct paths.
         Path temp = Files.createTempFile(managedRoot, "work-", ".bin");
 
         try {
@@ -949,51 +949,51 @@ public final class TemporaryDocumentService {
             try (InputStream in = upload.getInputStream();
                  OutputStream out = Files.newOutputStream(
                          temp, StandardOpenOption.TRUNCATE_EXISTING)) {
-                // Transfer phải có limit theo policy ở implementation thật.
+                // Real implementations must enforce policy size bounds on transfer.
                 in.transferTo(out);
             }
 
-            // Parser cần sandbox, timeout và output allowlist.
+            // Parser needs sandboxing, timeouts, and an output allowlist.
             return parser.extractApprovedSummary(temp, decision);
 
         } finally {
             try {
                 Files.deleteIfExists(temp);
-                // Chỉ ghi file entry operation; KHÔNG claim physical erase.
+                // Record only the file-entry operation; NEVER claim physical erase.
                 audit.recordPathCleanup(serverIssuedJobRef);
             } catch (IOException cleanupError) {
-                // Không log raw path/content hoặc exception message tùy ý.
+                // Do not log raw paths/content or arbitrary exception messages.
                 audit.recordCleanupFailure(
                         serverIssuedJobRef, "TEMP_DELETE_FAILED");
-                // Janitor cần tìm và xử lý orphan trong managed root.
+                // A janitor must locate and handle orphans in the managed root.
             }
         }
     }
 }
 ~~~
 
-### 25.1. Giới hạn của ví dụ
+### 25.1. Limitations of the example
 
-- Managed root phải được kiểm tra owner, permission và mount, không chỉ là một String path.
-- Service phải xác minh identity/tenant/record/purpose từ server; jobRef không tự tạo quyền.
-- Files.createTempFile tạo path độc lập nhưng không tự quản mọi copies do parser sinh.
-- Multipart stream cần bounded transfer, size/quota và memory limits; in.transferTo không đặt giới hạn mặc định.
-- Nếu parser thất bại sau khi tạo ảnh/OCR temp, parser cũng phải dọn các descendants.
-- Files.deleteIfExists thành công không chứng minh physical erase hay snapshot deletion.
-- finally không chạy khi host crash/killed, cần orphan sweeper.
-- Nếu cleanup failure xảy ra, app không được báo tổng workflow fully cleaned.
-- Nếu audit method lỗi trong finally, cần cách preserve original failure và reconcile.
-- Phải có authorization và output validation trước mọi chia sẻ final output.
+- `managedRoot` must be verified for owner, permissions, and mount—not treated as just a `String` path.
+- The service must verify identity/tenant/record/purpose server-side; `jobRef` confers no authorization on its own.
+- `Files.createTempFile` isolates the initial path yet does not manage copies spawned by the parser.
+- Multipart streams need bounded transfers, size/quota enforcement, and memory limits; `in.transferTo` imposes no default limit.
+- If the parser fails after creating OCR page images/text, the parser must clean up those descendants too.
+- `Files.deleteIfExists` returning true proves neither physical erasure nor snapshot deletion.
+- `finally` will not run when the host crashes or is killed; an orphan sweeper is required.
+- When cleanup fails, the app must not report the overall workflow as fully cleaned.
+- If an audit call throws inside `finally`, preserve the original failure and reconcile.
+- Authorization and output validation are mandatory before sharing any final output.
 
-### 25.2. Không dùng “deleteOnExit” thay lifecycle controller
+### 25.2. Never rely on `deleteOnExit` instead of a lifecycle controller
 
-Một cơ chế xóa lúc JVM exit có thể không chạy trong mọi hình thức crash, và một service sống lâu giữ file tới tận restart. Cleanup nên diễn ra **ngay khi công việc hoàn tất**, có reconciler độc lập và evidence theo policy.
+JVM exit hooks fail across many crash scenarios, and long-running services keep files until restart. Cleanup should happen **as soon as the unit of work finishes**, backed by an independent reconciler and policy evidence.
 
-### 25.3. Những chỗ Framework có thể tạo copy ngoài code
+### 25.3. Where frameworks create copies outside application code
 
-Multipart resolver, servlet container, HTTP proxy, antivirus, PDF parser và tracing agent có thể tạo file riêng. Test cần xác minh **từng tầng**; chính method Java trên chỉ quản lý file mà nó tạo.
+Multipart resolvers, servlet containers, HTTP proxies, antivirus engines, PDF parsers, and tracing agents can all write separate files. Tests must inspect **each layer**; the Java method above manages only the file it creates directly.
 
-## 26. Pseudocode: orphan reconciler và cleanup controller
+## 26. Pseudocode: orphan reconciler and cleanup controller
 
 ~~~text
 createScopedTemporaryCopy(actor, sourceAsset, purpose, copyKind):
@@ -1065,171 +1065,171 @@ orphanReconciler.scanManagedZones():
     reportUnknownZonesAndCoverageLimits()
 ~~~
 
-### 26.1. Không biến janitor thành “xóa mọi thứ trong /tmp”
+### 26.1. Do not turn the janitor into “delete everything in `/tmp`”
 
-Một recursive delete thiếu scope có thể phá file của service khác, bản evidence đang hold hoặc temp đang được worker hợp lệ dùng. Cần trusted roots, bounded traversal, lock/lease/version recheck và ngăn symlink escape.
+An unscoped recursive delete can wipe another service's files, evidence under hold, or active workers' temp files. Require trusted roots, bounded traversal, lock/lease/version rechecks, and symlink-escape protection.
 
 ### 26.2. Race conditions
 
-Kiểm tra lease ở thời điểm T rồi xóa ở T+1 có thể đụng worker mới đang dùng artifact. Cần cơ chế atomic state transition/lock hoặc lease token và recheck ngay trước destructive operation.
+Checking a lease at time T and deleting at T+1 can collide with a worker resuming use of the artifact. Use atomic state transitions/locks or lease tokens and recheck immediately before destructive actions.
 
-### 26.3. Bằng chứng cleanup có giới hạn
+### 26.3. Cleanup evidence has boundaries
 
-Một reconciler chỉ quét managed bucket A không thể khẳng định laptop, vendor hay bucket B sạch. Báo cáo phải nêu **verification scope** và chưa xác minh ở đâu.
+A reconciler scanning managed bucket A cannot verify that laptops, vendors, or bucket B are clean. Reports must explicitly state **verification scope** and unverified areas.
 
-## 27. Threat model: temporary copies có thể gây rò rỉ thế nào?
+## 27. Threat model: how can temporary copies leak data?
 
-| Tình huống | Nguyên nhân | Tác động | Kiểm soát |
+| Scenario | Cause | Impact | Control |
 |---|---|---|---|
-| File upload nằm trong /tmp chung | ACL/owner không rõ | Service khác đọc PII | Managed root, scoped permissions |
-| Tên file chứa email | Dùng original filename | Lộ PII qua log/path | Opaque IDs |
-| Temp URL đoán được | Sequential names/public access | Truy cập trái quyền | Auth, random refs, private storage |
-| Cross-tenant temp listing | Thiếu tenant/job scope | Lộ dữ liệu giữa khách hàng | Verified authorization, isolated prefix |
-| Upload lớn làm hết disk | Không có quotas | DoS và partial files | Size limit, quotas, monitoring |
-| ZIP extraction ghi ngoài root | Path traversal | Overwrite/expose files | Safe extraction, path validation |
-| Archive bomb | Không giới hạn expansion | OOM/disk exhaustion | Resource bounds, sandbox |
-| PDF/OCR tạo nhiều descendants | Chỉ xóa source file | PII còn ở images/text | Full lineage cleanup |
-| Java finally không chạy | Process crash/node kill | Orphan artifacts | Reconciler/sweeper |
-| Worker retry nhân file | Thiếu idempotency | Tăng số bản và chi phí | Scoped job keys/dedup |
-| Janitor xóa nhầm | Chỉ dựa vào age/path | Mất dữ liệu nghiệp vụ | Lease/hold/owner recheck |
-| Lease vô hạn | Worker treo/gia hạn | Temp sống mãi | Bounded lease, escalation |
-| Bucket có versioning | Chỉ xóa current key | Previous versions còn | Version-aware lifecycle |
-| Cloud cross-region replica | Chỉ kiểm tra region chính | Copy tồn nơi khác | Replica inventory |
-| Redis key hết TTL | Tưởng snapshots đã sạch | Dữ liệu ở backup/persistence | Storage-specific evidence |
-| Kafka DLQ giữ raw message | Không có queue owner | Data tồn ngoài mục đích | DLQ retention và purge policy |
-| BI staging chưa drop | Pipeline fail trước cleanup | Email nằm trong warehouse | ETL manifest, janitor |
-| Crash dump ghi secrets | Debug capture mặc định | Token/PII bị giữ | Safe diagnostics, access, expiry |
-| CI trace chứa production file | Test dùng raw data | External artifact leak | Synthetic fixtures, CI retention |
-| Print spool không dọn | Job in bị cancel | Bản giấy/file/spool còn | Managed printing lifecycle |
-| BYOD download | Chỉ dọn file server | Copy client vẫn còn | Export controls và recipient policy |
-| AI prompt cache | Model context copy | Provider nhận raw data | Pre-ingest minimization |
-| OCR text chưa xóa | Chunks được đưa vào index | Derived copy còn | Lineage-based deletion |
-| Scanner cloud upload | SDK cấu hình ngoài phạm vi | Third-party data transfer | Vendor inventory và DSA |
-| Backup chứa temp | Snapshot backup quá rộng | Bản cũ khôi phục lại | Backup exclusion/restore controls |
-| Deleted path còn open handle | Process vẫn đọc | Không thật sự inaccessible | Close handles, validate |
-| Audit lưu raw filename/body | Evidence tạo bản mới | PII phát tán qua telemetry | Metadata-only logs |
-| Cleanup trả 200 nhưng không verify | Status bị phóng đại | Sai báo cáo deletion | Per-sink verification |
-| Hold bị janitor bỏ qua | Cleanup bulk | Hủy evidence có nghĩa vụ | Hold registry/policy check |
-| Restore chạy lại job cũ | Stale source/purpose | Temp export phát tán lại | Current policy revalidation |
+| Upload stays in shared `/tmp` | Unclear ACL/owner | Other services read PII | Managed root, scoped permissions |
+| Filename contains email | Original filename reused | PII leaked via logs/paths | Opaque IDs |
+| Guessable temp URL | Sequential names/public access | Unauthorized access | Auth, random refs, private storage |
+| Cross-tenant temp listing | Missing tenant/job scope | Cross-customer data leak | Verified authorization, isolated prefixes |
+| Huge upload fills disk | Missing quotas | DoS and partial files | Size limits, quotas, monitoring |
+| ZIP extraction writes outside root | Path traversal | Overwrite/expose files | Safe extraction, path validation |
+| Archive bomb | Unbounded expansion | OOM/disk exhaustion | Resource bounds, sandbox |
+| PDF/OCR spawns descendants | Only source deleted | PII persists in images/text | Full lineage cleanup |
+| Java `finally` skipped | Process crash/node kill | Orphan artifacts | Reconciler/sweeper |
+| Worker retries duplicate files | Missing idempotency | Copy sprawl and cost | Scoped job keys/dedup |
+| Janitor over-deletes | Age/path only heuristic | Business data loss | Lease/hold/owner recheck |
+| Infinite leases | Hung worker renews endlessly | Temp lives forever | Bounded leases, escalation |
+| Versioned bucket | Only current key deleted | Previous versions survive | Version-aware lifecycle |
+| Cross-region replica | Only primary region checked | Copy persists elsewhere | Replica inventory |
+| Redis key TTL expires | Assumes snapshots cleared | Data in persistence/backups | Storage-specific evidence |
+| Kafka DLQ retains raw message | Missing queue owner | Out-of-purpose retention | DLQ retention and purge policy |
+| BI staging never dropped | Pipeline fails pre-cleanup | Emails remain in warehouse | ETL manifest, janitor |
+| Crash dump captures secrets | Default debug capture | Tokens/PII retained | Safe diagnostics, access, expiry |
+| CI trace holds prod file | Raw data in tests | External artifact leak | Synthetic fixtures, CI retention |
+| Print spool uncleaned | Print job canceled | Paper/file/spool persists | Managed printing lifecycle |
+| BYOD download | Only server cleaned | Client copy persists | Export controls and recipient policy |
+| AI prompt cache | Model context copy | Provider receives raw data | Pre-ingest minimization |
+| Uncleaned OCR text | Chunks indexed into search | Derived copy survives | Lineage-based deletion |
+| Cloud scanner upload | SDK misconfigured out of scope | Third-party transfer | Vendor inventory and DPA/DSA |
+| Backup captures temp | Overly broad snapshot backup | Restores resurrect old copies | Backup exclusions/restore controls |
+| Deleted path has open handle | Process still reading | Not genuinely inaccessible | Close handles, validate |
+| Audit logs raw filename/body | Evidence spawns new copy | PII spread via telemetry | Metadata-only logs |
+| Cleanup returns 200 unverified | Exaggerated status | False deletion reporting | Per-sink verification |
+| Janitor ignores holds | Bulk cleanup | Destroys preserved evidence | Hold registry/policy checks |
+| Restore replays old jobs | Stale source/purpose | Re-emits old temp exports | Current policy revalidation |
 
-### 27.1. Phân biệt lỗi cấu hình và tấn công có chủ đích
+### 27.1. Distinguish misconfiguration from malicious attack
 
-Một orphan file do process crash có thể vô tình; một actor cố mở file tenant khác có thể là truy cập trái phép. Cần đánh giá **hành vi, quyền, bằng chứng và tác động** riêng; không tự gán ý định xấu từ số lượng files bị bỏ quên.
+An orphan file left by a process crash may be accidental; an actor trying to open another tenant's file may be unauthorized access. Assess **behavior, permissions, evidence, and impact** separately rather than inferring malicious intent solely from forgotten file counts.
 
-### 27.2. Một bản tạm có thể nhạy cảm hơn output cuối
+### 27.2. An intermediate can be more sensitive than the final output
 
-Output chỉ chứa error code nhưng working copy có full ticket/attachments. Nếu chỉ kiểm tra tài liệu cuối, bỏ qua staging, **đánh giá rủi ro thấp giả tạo**. DLP và data classification phải theo nội dung của từng intermediate.
+The final output may return only an error code while the working copy held the full ticket and attachments. Scanning only final artifacts and ignoring staging produces a **false low-risk assessment**. DLP and classification must evaluate each intermediate's actual content.
 
-## 28. Bộ kiểm thử Temporary copy từ unit đến end-to-end
+## 28. Temporary copy test suite from unit to end-to-end
 
-Các tình huống nên dùng dữ liệu synthetic/canary và test destinations. PASS phải có **điểm thực thi được kiểm chứng**, không chỉ thấy checkbox “cleanup enabled”.
+Test cases should use synthetic/canary data and test destinations. A PASS requires **verified execution checkpoints**, not just checking a “cleanup enabled” box.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| T01 | API xử lý input hợp lệ không cần file copy | Streaming/projection nếu policy cho |
-| T02 | Data classification UNKNOWN | Không tự cho phép tạo/share temp tùy tiện |
-| T03 | Actor thiếu permission | Deny trước allocation |
-| T04 | Actor tenant A dùng source tenant B | Deny và không tạo artifact |
-| T05 | Client khai classification=PUBLIC | Server dùng verified label |
-| T06 | Client khai purpose không tồn tại | Deny/review |
-| T07 | Client chọn temp path tùy ý | Không tin path client |
-| T08 | Original filename chứa email | Opaque server path không lộ PII |
-| T09 | Filename chứa ../ traversal | Không escape managed root |
-| T10 | Symlink trỏ ra ngoài temp root | Không đọc/xóa sai target |
-| T11 | Temp root có ACL world-readable | Config/test fail |
-| T12 | Service khác cố đọc tenant temp | Deny theo owner/permission |
-| T13 | Temp file size vượt quota | Bounded reject và cleanup partial |
-| T14 | Tổng nhiều files vượt quota | Ngăn resource exhaustion |
-| T15 | Multipart spill-to-disk | File được inventory/cleanup đúng |
-| T16 | Reverse proxy buffer request body | Có kiểm soát riêng ở proxy |
-| T17 | Validation reject trước controller | Framework/ingress cleanup theo policy |
-| T18 | Parser throw exception | finally và descendants cleanup |
-| T19 | Process bị kill trước finally | Orphan reconciler tìm và xử lý |
-| T20 | Node restart khi job active | Trạng thái UNKNOWN/RECOVERING, không giả COMPLETE |
-| T21 | Client cancel upload | Partial files dọn đúng scope |
-| T22 | Network timeout sau remote upload | Reconcile actual object; không duplicate |
-| T23 | Retry cùng idempotency key | Không nhân artifact ngoài scope |
-| T24 | Retry với source version mới | Re-evaluate và không dùng copy cũ |
-| T25 | Worker giữ lease hợp lệ | Janitor không xóa nhầm |
-| T26 | Lease hết hạn nhưng hold active | Chặn disposal, chuyển workflow hợp lệ |
-| T27 | Lease bị gia hạn vô hạn | Alert/escalate |
-| T28 | Concurrent janitor và worker | Lock/version check ngăn race |
-| T29 | Job finalized nhưng cleanup lỗi | CLEANUP_PARTIAL và retry |
-| T30 | Job DONE, temp file còn trên disk | Reconcile phát hiện |
-| T31 | Registry báo file nhưng path biến mất | Verify phù hợp, phân biệt method |
-| T32 | Object tồn nhưng registry không có | Orphan scan phát hiện |
-| T33 | Registry có 0 orphan ở bucket A | Không tuyên bố mọi zone sạch |
-| T34 | Temporary file mở handle khi unlink | Method báo đúng giới hạn |
-| T35 | Files.deleteIfExists thành công | Không tự ghi PHYSICAL_ERASE_VERIFIED |
-| T36 | Temp nằm trên snapshot filesystem | Snapshot/backup được đánh giá |
-| T37 | Object delete marker tạo thành công | Previous versions không bị bỏ qua |
-| T38 | Object storage có replication | Replica cleanup được kiểm tra |
-| T39 | Multipart upload chưa complete | Abort/lifecycle theo policy |
-| T40 | Object lock/hold còn hiệu lực | Không cố xóa trái quyền |
-| T41 | Temp data trong Redis có TTL | Snapshot/replica limitation ghi rõ |
-| T42 | Cache key bị invalidated rồi reloaded từ source cũ | Recontamination guard |
-| T43 | Kafka retry chứa email | Queue retention/payload controls |
-| T44 | DLQ vượt expiry | Có owner và cleanup |
-| T45 | ETL scratch CSV chứa full email | Data minimization test fail nếu chỉ cần count |
-| T46 | Staging table bỏ quên khi ETL fail | Worklist/quota/reconcile phát hiện |
-| T47 | Warehouse query cache giữ raw rows | Copy inventory cập nhật |
-| T48 | ZIP bomb test fixture | Bounded resource/timeout |
-| T49 | Archive entry path traversal | Không ghi ngoài root |
-| T50 | Nested archive tạo nhiều descendant files | Dọn theo lineage |
-| T51 | PDF page images còn sau OCR | Cleanup tất cả intermediates |
-| T52 | PDF final redacted nhưng OCR text raw còn | Test fail |
-| T53 | PDF overlay chưa true redaction | Output validation fail |
-| T54 | Malware scanner cloud retention | Data transfer/contract review |
-| T55 | Print canceled nhưng spool job còn | Print lifecycle cleanup |
-| T56 | Print to PDF file client đã nhận | Không báo server cleanup thu hồi file |
-| T57 | Browser download cache còn | Recipient copy policy độc lập |
-| T58 | AI prompt chứa email trên unapproved endpoint | Chặn trước send theo coverage thực |
-| T59 | Local prompt cache đã xóa, provider có data | Không báo all copies deleted |
-| T60 | RAG chunk/source lineage bị thiếu | UNKNOWN/REVIEW |
-| T61 | Vector index còn chunk sau source delete | Reindex/purge và verify |
-| T62 | Model request timeout | Không tự kết luận data chưa gửi |
-| T63 | CI runner dùng production fixture | Test fail, chuyển synthetic |
-| T64 | CI logs có raw request body | Audit minimization test fail |
-| T65 | Browser test screenshot lộ PII | Test artifact cleanup/retention |
-| T66 | Base image hoặc library đổi temp root | Regression phát hiện |
-| T67 | Kubernetes emptyDir mount bị đổi | Runtime coverage review |
-| T68 | Container restart nhưng PVC giữ file | Không coi pod deletion là secure erase |
-| T69 | Memory-backed temp OOM | Lỗi được xử lý, không dump secrets |
-| T70 | Cloud function reuse execution environment | Không lộ temp giữa jobs |
-| T71 | Vendor chỉ ACK delete request | Trạng thái ACKNOWLEDGED, chưa VERIFIED |
-| T72 | Vendor copy trong subprocessor | Contract/dependency scope cập nhật |
-| T73 | Shared signed URL hết hạn | Không coi raw object đã xóa |
-| T74 | Restore backup làm tái xuất temp export | Hủy/quarantine trước resume |
-| T75 | Backup exclusion sai path | Integration test phát hiện |
-| T76 | Temp artifact trở thành approved permanent asset | Ownership/purpose/retention transfer |
-| T77 | Purge thử xóa file đang legal hold | Block và chuyển preservation workflow |
-| T78 | Approval bị revoke trước finalize | Không publish output |
-| T79 | Logs chứa raw path có email | Fail data minimization |
-| T80 | Overall job SUCCESS nhưng cleanup PARTIAL | Report trạng thái tách biệt |
-| T81 | Test chỉ quét một Linux node | Không nâng PASS toàn cluster |
-| T82 | User request deletion nhưng old backup còn | Ghi đúng backup policy/restore limitations |
-| T83 | Cleanup evidence thiếu verifier identity | Không gắn VERIFIED vượt assurance |
-| T84 | Một copy bị tạo giữa inventory và delete | Reconcile/locking/version check |
-| T85 | SDK thêm local cache không review | Discovery trigger và copy owner |
-| T86 | Public/static server phục vụ /tmp | Test fail |
-| T87 | Quarantine area không có expiry | Alert owner và review |
-| T88 | Data export bị gửi nhầm vendor | Incident scope/recipient copy riêng |
-| T89 | Managed volume cleanup khi service decommission | Dọn theo verified manifest |
-| T90 | Janitor cố recursive delete ngoài scope | Authorization/safety guard chặn |
+| T01 | API processes valid input without needing a file copy | Uses streaming/projection if allowed by policy |
+| T02 | Data classification UNKNOWN | Disallows arbitrary temp creation/sharing |
+| T03 | Actor lacks permission | Deny prior to allocation |
+| T04 | Tenant A actor uses tenant B source | Deny and create no artifact |
+| T05 | Client claims `classification=PUBLIC` | Server enforces verified label |
+| T06 | Client provides nonexistent purpose | Deny/review |
+| T07 | Client picks arbitrary temp path | Server ignores client-supplied path |
+| T08 | Original filename contains email | Opaque server path reveals no PII |
+| T09 | Filename includes `../` traversal | Cannot escape managed root |
+| T10 | Symlink points outside temp root | Does not read/delete unintended target |
+| T11 | Temp root has world-readable ACL | Config/test fails |
+| T12 | Another service tries reading tenant temp | Denied by owner/permissions |
+| T13 | Temp file size exceeds quota | Bounded rejection and partial cleanup |
+| T14 | Aggregate multiple files exceed quota | Prevents resource exhaustion |
+| T15 | Multipart spill-to-disk | File properly inventoried and cleaned |
+| T16 | Reverse proxy buffers request body | Separate proxy-level controls exist |
+| T17 | Validation rejected pre-controller | Framework/ingress cleans per policy |
+| T18 | Parser throws exception | `finally` and descendant cleanup execute |
+| T19 | Process killed before `finally` | Orphan reconciler finds and handles |
+| T20 | Node restarts while job active | Marked UNKNOWN/RECOVERING, not false COMPLETE |
+| T21 | Client cancels upload | Partial files cleaned within scope |
+| T22 | Network timeout after remote upload | Reconcile actual object; no duplicates |
+| T23 | Retry with same idempotency key | No duplicate artifacts out of scope |
+| T24 | Retry with newer source version | Re-evaluate; never reuse old copy |
+| T25 | Worker holds valid lease | Janitor does not delete prematurely |
+| T26 | Lease expired yet hold active | Block disposal; route to preservation workflow |
+| T27 | Lease renewed indefinitely | Alert/escalate |
+| T28 | Concurrent janitor and worker | Lock/version check prevents race |
+| T29 | Job finalized yet cleanup fails | CLEANUP_PARTIAL and retry |
+| T30 | Job DONE yet temp file still on disk | Reconcile detects discrepancy |
+| T31 | Registry lists file yet path is missing | Verify appropriately; distinguish methods |
+| T32 | Object exists without registry row | Orphan scan detects it |
+| T33 | Registry shows 0 orphans in bucket A | Never declare all zones clean |
+| T34 | Temp file has open handle on unlink | Method reports accurate limitation |
+| T35 | `Files.deleteIfExists` returns true | Never record PHYSICAL_ERASE_VERIFIED |
+| T36 | Temp sits on snapshotted filesystem | Snapshot/backup assessed |
+| T37 | Object delete marker created | Previous versions not ignored |
+| T38 | Object storage enables replication | Replica cleanup verified |
+| T39 | Incomplete multipart upload | Aborted/lifecycle-purged per policy |
+| T40 | Object lock/hold active | Unauthorized delete blocked |
+| T41 | Redis temp data has TTL | Snapshot/replica limitations documented |
+| T42 | Cache key invalidated then reloaded from stale source | Recontamination guard |
+| T43 | Kafka retry holds email | Queue retention/payload controls |
+| T44 | DLQ exceeds expiry | Owned and cleaned up |
+| T45 | ETL scratch CSV holds full emails | Minimization test fails if only count needed |
+| T46 | Staging table left behind on ETL failure | Worklist/quota/reconciler detects |
+| T47 | Warehouse query cache holds raw rows | Copy inventory updated |
+| T48 | ZIP bomb fixture | Bounded resources/timeout enforced |
+| T49 | Archive entry path traversal | Never writes outside root |
+| T50 | Nested archive spawns many descendants | Cleaned by lineage |
+| T51 | PDF page images remain after OCR | Clean up all intermediates |
+| T52 | Final PDF redacted while raw OCR text remains | Test fails |
+| T53 | PDF black overlay without true redaction | Output validation fails |
+| T54 | Cloud malware scanner retention | Data transfer/contract review |
+| T55 | Print canceled while spool job stays | Print lifecycle cleanup |
+| T56 | Client downloaded Print-to-PDF | Server cleanup never claims client revocation |
+| T57 | Browser download cache persists | Independent recipient copy policy |
+| T58 | AI prompt with email sent to unapproved endpoint | Blocked pre-send per real coverage |
+| T59 | Local prompt cache cleared, provider still holds data | Never report all copies deleted |
+| T60 | Missing RAG chunk/source lineage | UNKNOWN/REVIEW |
+| T61 | Vector index retains chunk after source delete | Reindex/purge and verify |
+| T62 | Model request times out | Never assume data was not sent |
+| T63 | CI runner uses production fixture | Test fails; switch to synthetic |
+| T64 | CI logs contain raw request bodies | Audit minimization test fails |
+| T65 | Browser test screenshots expose PII | Test artifact cleanup/retention |
+| T66 | Base image or library alters temp root | Regression catches shift |
+| T67 | Kubernetes `emptyDir` mount changes | Runtime coverage review |
+| T68 | Container restarts while PVC keeps files | Never treat pod deletion as secure erase |
+| T69 | Memory-backed temp hits OOM | Handled safely without dumping secrets |
+| T70 | Cloud function reuses execution environment | No temp leakage across jobs |
+| T71 | Vendor only ACKs delete request | Status ACKNOWLEDGED, not VERIFIED |
+| T72 | Vendor copies into subprocessor | Contract/dependency scope updated |
+| T73 | Shared signed URL expires | Never treat raw object as deleted |
+| T74 | Backup restore resurrects old temp export | Cancel/quarantine before resuming |
+| T75 | Backup exclusion targets wrong path | Integration test catches it |
+| T76 | Temp artifact promoted to approved permanent asset | Ownership/purpose/retention transferred |
+| T77 | Purge tries deleting file under legal hold | Blocked and routed to preservation |
+| T78 | Approval revoked prior to finalization | Output not published |
+| T79 | Logs contain raw path with email | Fails data minimization |
+| T80 | Job overall SUCCESS yet cleanup PARTIAL | Statuses reported separately |
+| T81 | Test scanned only one Linux node | Never claim cluster-wide PASS |
+| T82 | User requests deletion while old backups exist | Document backup policy/restore limits |
+| T83 | Cleanup evidence lacks verifier identity | Never mark VERIFIED beyond assurance |
+| T84 | Copy created between inventory and delete | Reconcile/locking/version check |
+| T85 | SDK adds unreviewed local cache | Discovery trigger and copy owner |
+| T86 | Public/static server serves `/tmp` | Test fails |
+| T87 | Quarantine area lacks expiry | Alert owner and review |
+| T88 | Data export sent to wrong vendor | Incident scope/recipient copy handled |
+| T89 | Managed volume cleaned on service decommission | Cleaned against verified manifest |
+| T90 | Janitor attempts recursive delete out of scope | Blocked by authorization/safety guard |
 
-### 28.1. Các lớp test
+### 28.1. Test layers
 
-**Unit tests** cho policy, expiry, lease, state transition, path validation và idempotency.
+**Unit tests** for policies, expiry, leases, state transitions, path validation, and idempotency.
 
-**Integration tests** cho HTTP multipart, parser, temp storage, object versions, event queue, cache, cleanup worker, metadata registry và permissions.
+**Integration tests** for HTTP multipart, parsers, temp storage, object versions, event queues, caches, cleanup workers, metadata registries, and permissions.
 
-**End-to-end tests** từ upload/source → intermediate → output → cleanup/reconcile, quan sát actual storage và downstream theo scope.
+**End-to-end tests** from upload/source → intermediates → output → cleanup/reconciliation, observing real storage and downstream sinks within scope.
 
-**Chaos/recovery tests** cho process kill, node crash, restart, disk full, network timeout, worker retry và restore.
+**Chaos/recovery tests** for process kills, node crashes, restarts, full disks, network timeouts, worker retries, and restores.
 
-**Governance tests** cho owner, policy, hold, vendor, audit minimization và false claims.
+**Governance tests** for owners, policies, holds, vendors, audit minimization, and false claims.
 
-### 28.2. Mẫu evidence kiểm thử
+### 28.2. Sample test evidence
 
 ~~~text
 TEST_ID: T51
@@ -1243,94 +1243,94 @@ RESULT: PASS_FOR_MANAGED_OCR_TEMP_SCOPE
 LIMITATIONS: backup, vendor and production environments not evaluated
 ~~~
 
-Không gọi PASS_FOR_MANAGED_OCR_TEMP_SCOPE là **toàn bộ dữ liệu production đã secure erase**.
+Never equate `PASS_FOR_MANAGED_OCR_TEMP_SCOPE` with **all production data has been securely erased**.
 
-### 28.3. Không dùng dữ liệu thật làm canary
+### 28.3. Never use real data as canaries
 
-Các fixtures nên chứa giá trị mô phỏng như demo.contact@example.test, tenant-demo, tài liệu PDF được tạo cho test và token không có giá trị. Không upload raw customer data vào CI, test dashboard hay shared incident channel.
+Fixtures should use synthetic values like `demo.contact@example.test`, `tenant-demo`, synthetic PDFs, and dummy tokens. Never upload raw customer data into CI, test dashboards, or shared incident channels.
 
-## 29. Runbook: sự cố temporary copy bị bỏ quên hoặc lộ dữ liệu
+## 29. Runbooks: abandoned temporary copies or data exposure incidents
 
-### 29.1. Sự cố A — File upload còn trong thư mục tạm sau lỗi
+### 29.1. Incident A — Uploaded file remains in temp directory after failure
 
-**Tình huống:** PDF khách hàng chưa được xử lý hoàn chỉnh, nhưng file vẫn tồn trong managed temp root sau một parser exception.
+**Scenario:** A customer PDF failed mid-processing, yet the file remains inside the managed temp root after a parser exception.
 
 **Containment**
 
-1. Hạn chế quyền đọc và không cho static serving của vùng temp.
-2. Ngừng/giới hạn pipeline gây orphan nếu risk yêu cầu.
-3. Không upload raw PDF sang issue tracker để minh họa.
-4. Giữ metadata của jobRef, source version, owner và temp location.
-5. Xác minh còn worker nào đang dùng file.
+1. Restrict read permissions and disable any static serving on the temp zone.
+2. Pause/throttle the orphan-producing pipeline if risk warrants it.
+3. Never upload the raw PDF into an issue tracker as an example.
+4. Preserve metadata for `jobRef`, source version, owner, and temp location.
+5. Check whether any worker still holds the file open.
 
-**Đánh giá**
+**Assessment**
 
-1. Kiểm tra cause: framework spill, parser descendants, try/finally, process crash.
-2. Xác minh có file ngoài managed root không.
-3. Xác minh data category/classification và tenant scope.
-4. Kiểm tra file đã bị backup/snapshot/log/scan/vendor copy chưa.
-5. Xác định actual access hoặc exposure theo bằng chứng, không suy đoán.
+1. Identify root cause: framework spill, parser descendants, `try/finally`, or process crash.
+2. Check for files outside the managed root.
+3. Determine data category/classification and tenant scope.
+4. Check whether the file entered backups/snapshots/logs/scans/vendor copies.
+5. Determine actual access or exposure from evidence, never guesswork.
 
-**Khắc phục**
+**Remediation**
 
-1. Xử lý artifact bằng approved method, kiểm tra hold/active lease.
-2. Cleanup descendants và staging copies trong declared scope.
-3. Chạy verification với identity phù hợp.
-4. Đưa cleanup status từ PARTIAL sang VERIFIED_FOR_SCOPE khi đủ.
-5. Thêm regression tests và reconciler alert.
-6. Security/privacy/legal đánh giá nghĩa vụ theo mức tác động.
+1. Dispose of the artifact via approved methods after checking holds/active leases.
+2. Clean up descendants and staging copies within declared scope.
+3. Execute verification under the proper identity.
+4. Transition cleanup status from PARTIAL to VERIFIED_FOR_SCOPE once satisfied.
+5. Add regression tests and reconciler alerts.
+6. Have security/privacy/legal assess notification/impact obligations.
 
-### 29.2. Sự cố B — Temp prefix trong object storage chứa dữ liệu nhiều tháng
+### 29.2. Incident B — Object storage temp prefix retains months of data
 
-1. Chặn tạo object mới ngoài managed prefix.
-2. Inventory object/version IDs, owners, source lineage và retention.
-3. Không xóa bulk theo tuổi trước khi kiểm tra active jobs và holds.
-4. Tách files đã promote thành durable assets.
-5. Dọn approved orphan cohorts, có dry-run và bounded batches.
-6. Kiểm tra previous versions, replication, multipart uploads.
-7. Ghi kết quả per-prefix/per-copy với giới hạn.
-8. Sửa policy/lifecycle rules và kiểm thử backup/restore.
+1. Block creating new objects outside the managed prefix.
+2. Inventory object/version IDs, owners, source lineage, and retention.
+3. Do not bulk-delete by age before checking active jobs and holds.
+4. Separate files promoted to durable assets.
+5. Clean approved orphan cohorts with dry-runs and bounded batches.
+6. Inspect previous versions, replication, and multipart uploads.
+7. Record outcomes per-prefix/per-copy along with scope limits.
+8. Fix lifecycle rules/policies and test backup/restore behavior.
 
-### 29.3. Sự cố C — Janitor xóa nhầm dữ liệu đang dùng
+### 29.3. Incident C — Janitor accidentally deletes active data
 
-1. Dừng janitor/cleanup automation bị lỗi.
-2. Khoanh vùng scope và tác động nghiệp vụ.
-3. Bảo vệ logs/evidence metadata, tránh dump PII.
-4. Kiểm tra dữ liệu có thể khôi phục và nghĩa vụ/hold.
-5. Thực hiện recovery nếu được phê duyệt.
-6. Sửa logic lease/owner/version/path.
-7. Thêm concurrency tests, approval cho bulk deletion.
-8. Theo dõi dấu hiệu tái diễn.
+1. Stop the faulty janitor/cleanup automation.
+2. Isolate scope and business impact.
+3. Protect logs/evidence metadata without dumping PII.
+4. Check recoverability and applicable retention/holds.
+5. Execute approved recovery if authorized.
+6. Fix lease/owner/version/path logic.
+7. Add concurrency tests and approvals for bulk deletion.
+8. Monitor for recurrence signals.
 
-### 29.4. Sự cố D — AI prompt/log copy đã rời tổ chức
+### 29.4. Incident D — AI prompt/log copy left the organization
 
-1. Xác định dữ liệu đã gửi tới provider nào, khi nào, qua flow nào.
-2. Chặn thêm raw prompt transfer nếu trái policy và có thẩm quyền.
-3. Không coi local temp deletion là đã xóa provider copy.
-4. Xác minh contract/retention/subprocessors và request IDs.
-5. Phối hợp security/privacy/vendor owner đánh giá tác động.
-6. Yêu cầu xử lý copy theo thỏa thuận và ghi assurance/limitations.
-7. Chuyển sang pre-ingest minimization và approved AI endpoint.
-8. Kiểm tra prompt cache, vector index và logging paths.
+1. Identify which provider received the data, when, and via which flow.
+2. Block further out-of-policy raw prompt transfers under proper authority.
+3. Do not treat local temp deletion as deleting the provider copy.
+4. Check contracts, retention, subprocessors, and request IDs.
+5. Coordinate with security/privacy/vendor owners on impact assessment.
+6. Request disposal per agreement and record assurances/limitations.
+7. Switch to pre-ingest minimization and approved AI endpoints.
+8. Inspect prompt caches, vector indexes, and logging paths.
 
-### 29.5. Sự cố E — Restore làm xuất hiện file export cũ
+### 29.5. Incident E — Restore brings back stale export files
 
-1. Cách ly restore, không resume export/retry tự động.
-2. Đọc job registry và current authorization/purpose/deletion ledger.
-3. Phân loại old temp artifacts; hủy/quarantine theo policy.
-4. Xác minh các object versions và paths mà restore đưa về.
-5. Chặn reimport/replay tạo bản sao mới trái policy.
-6. Test bằng dữ liệu canary trước khi mở phục vụ.
-7. Lưu audit/approval và closure evidence.
-8. Cập nhật DR/runbook và regression tests.
+1. Isolate the restore; do not auto-resume exports/retries.
+2. Read the job registry alongside current authorization/purpose/deletion ledgers.
+3. Triage old temp artifacts; dispose or quarantine per policy.
+4. Verify object versions and paths surfaced by the restore.
+5. Block reimports/replays from spawning unauthorized new copies.
+6. Test with canary data before opening serving.
+7. Preserve audits, approvals, and closure evidence.
+8. Update DR runbooks and regression tests.
 
-**Nguyên tắc chung:** Không có bằng chứng thì ghi UNKNOWN/PARTIAL. Cleanup một vị trí không chứng minh mọi nguồn, backup, client và vendor copies đã biến mất.
+**General rule:** When evidence is missing, mark `UNKNOWN/PARTIAL`. Cleaning one location does not prove all sources, backups, client devices, and vendor copies are gone.
 
-## 30. Case study: bản sao tạm trong hệ thống đặt lịch đa tenant
+## 30. Case study: temporary copies in a multi-tenant booking system
 
-**Kiến trúc giả định:** Spring Boot, PostgreSQL, Redis, Kafka, S3-compatible object storage, PDF/OCR service, data warehouse, search/AI/RAG, notification vendor và backup/DR.
+**Hypothetical architecture:** Spring Boot, PostgreSQL, Redis, Kafka, S3-compatible object storage, PDF/OCR service, data warehouse, search/AI/RAG, notification vendor, and backup/DR.
 
-Nguồn:
+Sources:
 
 ~~~text
 appointments(
@@ -1352,54 +1352,54 @@ support_tickets(
 )
 ~~~
 
-### 30.1. Vấn đề ban đầu
+### 30.1. Initial problems
 
-- Browser upload PDF chứa email.
-- Reverse proxy có body buffering; multipart resolver spill disk.
-- Service copy PDF sang /tmp trước OCR.
-- OCR sinh ảnh trang, text và JSON, chỉ xóa PDF gốc.
-- Worker tạo file ZIP chẩn đoán khi parser lỗi.
-- ETL dùng full-table CSV staging chỉ để tính count.
-- RAG ingest OCR text rồi lưu chunks/embeddings.
-- Cloud temp bucket bật versioning và replication.
-- Một phần temp directory bị VM backup.
-- Vendor gửi thư nhận retry payload chứa email.
-- Team cho rằng cleanup thành công vì main controller trả 200.
+- Browser uploads a PDF containing emails.
+- Reverse proxy buffers request bodies; multipart resolver spills to disk.
+- Service copies the PDF to `/tmp` before OCR.
+- OCR generates page images, text, and JSON, yet deletes only the original PDF.
+- Workers build diagnostic ZIP files when the parser fails.
+- ETL writes full-table CSV staging just to compute counts.
+- RAG ingests OCR text and stores chunks/embeddings.
+- Cloud temp bucket enables versioning and replication.
+- VM backups capture part of the temp directory.
+- Email vendor receives retry payloads containing emails.
+- The team assumed cleanup succeeded because the main controller returned 200.
 
-### 30.2. Inventory lại theo từng nơi
+### 30.2. Re-inventorying each location
 
-| Bản sao | Owner kỹ thuật | Mục đích cần giữ | Kiểm soát đề xuất |
+| Copy | Technical owner | Purpose to retain | Proposed control |
 |---|---|---|---|
-| Proxy body buffer | Platform/network | Nhận request | Streaming/limits/log policy |
-| Multipart temp file | API/runtime | Nhận upload | Scoped root/cleanup |
+| Proxy body buffer | Platform/network | Request ingestion | Streaming/limits/log policy |
+| Multipart temp file | API/runtime | Upload receipt | Scoped root/cleanup |
 | OCR source staging | Document team | Parse PDF | Job ref, access, bounded TTL |
 | OCR page images | Document team | OCR | Descendant inventory/cleanup |
-| OCR text/JSON | Document team | Trích thông tin hỗ trợ | Minimize và dọn theo job |
-| Diagnostic ZIP | Security/eng | Sự cố cụ thể | Chỉ tạo khi approved, không raw mặc định |
-| ETL scratch CSV | Data team | Tổng hợp BI | Thay bằng aggregate projection |
-| Search/RAG chunks | AI team | Tìm kiếm đã duyệt | Durable asset với ACL/lineage |
+| OCR text/JSON | Document team | Extract support info | Minimize and clean per job |
+| Diagnostic ZIP | Security/eng | Specific incident | Approved-only creation, never raw by default |
+| ETL scratch CSV | Data team | BI aggregation | Replace with aggregate projection |
+| Search/RAG chunks | AI team | Approved search | Durable asset with ACLs/lineage |
 | Temp object versions | Cloud/platform | Upload processing | Version-aware lifecycle |
 | Notification retries | Messaging/vendor | Delivery | Queue retention + recipient policy |
-| Backup snapshots | Infrastructure | Disaster recovery | Restore safety và scope review |
+| Backup snapshots | Infrastructure | Disaster recovery | Restore safety and scope review |
 
-### 30.3. Thiết kế mới: ưu tiên không tạo copy
+### 30.3. Redesigned flow: prefer creating zero copies
 
-1. Xác minh tenant/record/purpose trước khi nhận xử lý.
-2. Giới hạn upload size và format, kiểm tra ranh giới proxy/multipart.
-3. Nếu OCR cần disk, đăng ký job intent và allocate vào managed zone.
-4. Parser ghi descendants dưới job-scoped namespace, có quotas.
-5. Tạo **support summary** chỉ có trường được phép.
-6. Xóa bản raw/intermediates sau finalization theo policy.
-7. Nếu fail/crash, orphan reconciler tìm artifact qua prefix/registry.
-8. ETL tạo aggregate từ source được kiểm soát, không xuất raw email CSV.
-9. Search/RAG được đăng ký là **data product riêng** khi lưu lâu hơn job.
-10. Backup/restore test không tái publish old temp artifacts.
-11. Vendor nhận payload tối thiểu, có retention/recipient contract.
-12. Evidence cho từng sink giữ trạng thái PARTIAL nếu còn copy không xác minh.
+1. Verify tenant/record/purpose before accepting processing.
+2. Bound upload sizes and formats; inspect proxy/multipart boundaries.
+3. If OCR needs disk, register job intent and allocate inside a managed zone.
+4. Parser writes descendants under a job-scoped namespace with quotas.
+5. Produce a **support summary** containing only allowed fields.
+6. Delete raw/intermediate files after finalization per policy.
+7. On failure/crash, the orphan reconciler finds artifacts via prefix/registry.
+8. ETL computes aggregates from controlled sources without writing raw email CSVs.
+9. Search/RAG is registered as a **separate data product** when retained beyond the job.
+10. Backup/restore tests verify old temp artifacts are never republished.
+11. Vendors receive minimal payloads covered by retention/recipient contracts.
+12. Per-sink evidence stays PARTIAL whenever unverified copies remain.
 
-### 30.4. Một ngày vận hành
+### 30.4. A day in operations
 
-Một job OCR thành công và đã tạo summary; ứng dụng trả response, nhưng cleanup ảnh trang lỗi do file handle còn mở. Trạng thái:
+An OCR job succeeds and builds its summary; the application returns a response, yet page-image cleanup fails due to an open file handle. State:
 
 ~~~json
 {
@@ -1426,224 +1426,224 @@ Một job OCR thành công và đã tạo summary; ứng dụng trả response, 
 }
 ~~~
 
-**OutputState=FINALIZED không có nghĩa overallCleanupState=VERIFIED.** Reconciler cần xử lý tiếp và audit không chứa nội dung ảnh/trang PDF.
+**`outputState=FINALIZED` does not mean `overallCleanupState=VERIFIED`.** The reconciler must follow up, and the audit stores no PDF page images.
 
-### 30.5. Khi source bị xóa sau đó
+### 30.5. When the source is deleted later
 
-Xóa support ticket không tự xóa all search chunks, retries, export hoặc backup. Temporary copies còn sống phải được xử lý theo lineage/job, trong khi durable search index và vendor copy có deletion workflows riêng.
+Deleting a support ticket does not automatically delete all search chunks, retries, exports, or backups. Active temporary copies follow job/lineage cleanup, whereas durable search indexes and vendor copies use separate deletion workflows.
 
-## 31. KPI, evidence và trách nhiệm vận hành
+## 31. KPIs, evidence, and operational ownership
 
-| KPI | Điều muốn biết | Cảnh báo diễn giải |
+| KPI | What it measures | Interpretation caveat |
 |---|---|---|
-| Temporary copy inventory coverage | Có những zones/kinds nào được quản trị | Unknown zones không được coi như zero copies |
-| Unnecessary copy creation | Bao nhiêu full copies có thể tránh | Đếm chỉ có ý nghĩa theo workload |
-| Temp file age distribution | Có bản giữ lâu hơn nhu cầu không | Active jobs/holds cần phân biệt |
-| Cleanup verified-for-scope rate | Số copies đủ evidence | Không đồng nghĩa physical erasure mọi blocks |
-| Cleanup partial backlog | Copy còn lỗi/chưa kiểm chứng | Có owner và xử lý không |
-| Orphan discovery count | Scanner tìm được bản không registry | Giảm có thể do coverage giảm |
-| Temp storage quota breaches | Rủi ro resource exhaustion | Không đo riêng số lần reject |
-| Cross-tenant access denials | Kiểm soát isolation | Không tự coi mọi lần là tấn công |
-| Retry duplicate copy rate | Mức hiệu quả idempotency | Phân biệt legitimate versions |
-| Backup temp inclusion coverage | Snapshot có/không có temp theo policy | Có kiểm thử restore không |
-| Object version cleanup coverage | Versions đã xét | Current key delete không đủ |
-| Derived-copy lineage completeness | OCR/AI/ETL có references | Unknown descendants là gap |
-| Vendor temp copy evidence | Recipient xử lý đến đâu | ACK không phải VERIFIED |
-| Restore reappearance incidents | Temp cũ tái xuất hiện | Test nguồn và current policy |
-| Audit payload minimization | Log có chứa raw PII/secret | Metrics cũng có retention |
-| Safe summary adoption | Không tạo full-data staging | Chất lượng business output |
-| Cleanup time after finalization | Độ trễ xử lý có policy | Không dùng làm lý do bỏ hold |
-| Janitor over-delete incidents | Có xóa nhầm không | Độ an toàn quan trọng hơn tốc độ |
+| Temporary copy inventory coverage | Which zones/kinds are governed | Unknown zones do not imply zero copies |
+| Unnecessary copy creation | How many full copies were avoided | Counts only make sense per workload |
+| Temp file age distribution | Whether copies outlive need | Distinguish active jobs/holds |
+| Cleanup verified-for-scope rate | Copies with sufficient evidence | Not equal to physical erasure of every block |
+| Cleanup partial backlog | Failed/unverified copies remaining | Needs an owner and remediation |
+| Orphan discovery count | Unregistered items found by scanners | Drops can reflect reduced scanner coverage |
+| Temp storage quota breaches | Resource-exhaustion risk | Do not measure rejections in isolation |
+| Cross-tenant access denials | Isolation enforcement | Not every denial is an attack |
+| Retry duplicate copy rate | Idempotency effectiveness | Distinguish legitimate versions |
+| Backup temp inclusion coverage | Whether snapshots exclude/include temp per policy | Verify via restore tests |
+| Object version cleanup coverage | Versions accounted for | Deleting only current keys is insufficient |
+| Derived-copy lineage completeness | OCR/AI/ETL reference coverage | Unknown descendants are a gap |
+| Vendor temp copy evidence | How far recipients actually disposed of data | ACK is not VERIFIED |
+| Restore reappearance incidents | Old temp resurfacing on restore | Test source alignment and current policies |
+| Audit payload minimization | Whether logs hold raw PII/secrets | Metrics have retention too |
+| Safe summary adoption | Avoiding full-data staging | Pair with business output quality |
+| Cleanup latency post-finalization | Policy-compliant disposal delay | Never sacrifice hold checks for speed |
+| Janitor over-delete incidents | Accidental deletion rate | Safety outweighs speed |
 
-### 31.1. Trách nhiệm theo hệ thống
+### 31.1. Ownership by role
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Data owner | Purpose, field/data cần trong workflow |
-| Lifecycle owner | Inventory và per-copy outcomes, exceptions |
-| Application team | API uploads, safe output, finally/cleanup |
-| Platform/SRE | Containers, host volumes, quotas, orphan sweeper |
-| Data engineering | ETL scratch/warehouse staging |
-| Security | Classification, DLP, vendor risk, incident |
-| Privacy/legal/records | Retention/hold/obligations theo thẩm quyền |
-| AI/Search team | OCR, chunks, embeddings, prompt cache |
-| Backup/DR owner | Snapshot inclusion, restore safeguards |
-| Vendor owner | Bản copy ngoài tổ chức và evidence |
-| QA | Unit/integration/chaos tests và canary |
-| Auditor | Xác minh claims và coverage độc lập |
+| Data owner | Purpose and fields/data needed in workflow |
+| Lifecycle owner | Inventory, per-copy outcomes, exceptions |
+| Application team | Upload APIs, safe outputs, `finally`/cleanup |
+| Platform/SRE | Containers, host volumes, quotas, orphan sweepers |
+| Data engineering | ETL scratch / warehouse staging |
+| Security | Classification, DLP, vendor risk, incidents |
+| Privacy/legal/records | Retention/holds/obligations under authority |
+| AI/Search team | OCR, chunks, embeddings, prompt caches |
+| Backup/DR owner | Snapshot inclusion and restore safeguards |
+| Vendor owner | External copies and evidence |
+| QA | Unit/integration/chaos tests and canaries |
+| Auditor | Independent verification of claims and coverage |
 
-### 31.2. Trigger kiểm tra lại
+### 31.2. Re-review triggers
 
-Mỗi lần thêm SDK/parser, mounted volume, cloud region, AI provider, new field, temp file format, service account, vendor, backup policy hoặc data product mới phải review **nơi tạo bản tạm và cách dọn**. Không coi tài liệu thiết kế ban đầu là coverage vĩnh viễn.
+Whenever adding an SDK/parser, mounted volume, cloud region, AI provider, new field, temp file format, service account, vendor, backup policy, or data product, review **where temporary copies arise and how they are cleaned up**. Never treat initial design docs as perpetual coverage.
 
-## 32. Sai lầm phổ biến
+## 32. Common mistakes
 
-1. **Cho rằng “temporary” là không cần retention.**
-2. **Chỉ xóa file gốc, quên OCR images/text/JSON.**
-3. **Tin try/finally sẽ chạy ngay cả khi process bị kill.**
-4. **Dùng /tmp chung world-readable cho dữ liệu nhiều tenant.**
-5. **Dùng filename do client cung cấp làm path.**
-6. **Không xét symlink/path traversal khi cleanup.**
-7. **Không có quota cho file upload và archive extraction.**
-8. **Không test ZIP bomb hoặc nested archives.**
-9. **Cho rằng streaming bảo đảm không có proxy/framework copies.**
-10. **Đánh dấu output success = temp cleanup success.**
-11. **Không đăng ký intent trước khi tạo object.**
-12. **Registry chỉ có happy-path artifacts, bỏ orphan.**
-13. **Janitor xóa mọi file quá tuổi mà không xét lease/hold.**
-14. **Lease không có upper bound hoặc owner.**
-15. **Một cron cleanup có quyền delete toàn bộ mount.**
-16. **Không xét file còn open handle khi xóa.**
-17. **Gọi unlink là physical secure erase.**
-18. **Chỉ list current objects, bỏ old versions/delete markers.**
-19. **Bỏ qua replication và backup của temp volumes.**
-20. **Tin container/pod bị xóa tức mọi copy đã bị xóa.**
-21. **Không test serverless execution-environment reuse.**
-22. **ETL dùng raw customer CSV cho aggregate đơn giản.**
-23. **Không có retention cho scratch table.**
-24. **Log raw payload của parser khi exception.**
-25. **Quarantine dữ liệu nhạy cảm rồi không có expiry.**
-26. **CI dùng production data mà không có quyền.**
-27. **Không kiểm soát screenshots/HAR/test artifacts.**
-28. **Gọi cached AI prompt là anonymous data.**
-29. **Xóa vector index nhưng không kiểm tra provider logs.**
-30. **Gửi full raw file cho vendor chỉ để chẩn đoán.**
-31. **Nhầm signed URL hết hạn với object đã xóa.**
-32. **Xóa server temp rồi tuyên bố file downloaded đã biến mất.**
-33. **Quên print spool và bản giấy.**
-34. **Không phân biệt source retention với temp TTL.**
-35. **Không biết backup agent có snapshot temp không.**
-36. **Restore snapshot cũ rồi resume job không recheck quyền.**
-37. **Dùng một TTL cứng cho mọi purpose/format.**
-38. **Không có evidence cho cleanup failures.**
-39. **Đếm failed jobs nhưng không biết failed temp copies.**
-40. **Giữ audit logs vô thời hạn với raw paths/PII.**
-41. **Lấy 404 do thiếu quyền làm chứng cứ xóa.**
-42. **Không tính background consumers và retry DLQ.**
-43. **Cho rằng SHA-256 filename làm dữ liệu vô danh.**
-44. **Bỏ qua legal hold hoặc evidence preservation.**
-45. **Không cập nhật copy inventory khi thêm framework/SDK.**
-46. **Không có owner cho temp zone cũ khi decommission service.**
-47. **Chỉ test một node rồi khẳng định toàn cluster được bảo vệ.**
-48. **Cho rằng encryption là thay thế được deletion.**
-49. **Gọi vendor ACK là verified erase.**
-50. **Giấu trạng thái UNKNOWN/PARTIAL để dashboard xanh.**
+1. **Assuming “temporary” means no retention policy is needed.**
+2. **Deleting only the source file while forgetting OCR images/text/JSON.**
+3. **Trusting `try/finally` to run even when the process is killed.**
+4. **Using a shared world-readable `/tmp` across tenants.**
+5. **Using client-supplied filenames as filesystem paths.**
+6. **Ignoring symlinks and path traversal during cleanup.**
+7. **Omitting quotas on file uploads and archive extraction.**
+8. **Not testing ZIP bombs or nested archives.**
+9. **Assuming streaming guarantees zero proxy/framework copies.**
+10. **Equating output success with temp cleanup success.**
+11. **Failing to register intent before creating objects.**
+12. **Recording only happy-path artifacts in the registry, ignoring orphans.**
+13. **Letting janitors delete files by age without checking leases/holds.**
+14. **Allowing leases without upper bounds or owners.**
+15. **Granting a cleanup cron delete rights across an entire mount.**
+16. **Ignoring open file handles during deletion.**
+17. **Calling unlink “physical secure erase.”**
+18. **Listing only current objects while ignoring old versions and delete markers.**
+19. **Overlooking replication and backups of temp volumes.**
+20. **Assuming container/pod deletion removes every copy.**
+21. **Not testing serverless execution-environment reuse.**
+22. **Having ETL dump raw customer CSVs just for simple counts.**
+23. **Having no retention for scratch tables.**
+24. **Logging raw parser payloads on exceptions.**
+25. **Quarantining sensitive data with no expiry.**
+26. **Using unauthorized production data in CI.**
+27. **Failing to govern test screenshots, HAR files, and artifacts.**
+28. **Calling cached AI prompts “anonymous data.”**
+29. **Deleting a vector index without checking provider logs.**
+30. **Sending full raw files to vendors merely for diagnostics.**
+31. **Confusing expired signed URLs with deleted objects.**
+32. **Deleting server temp files and claiming client downloads disappeared.**
+33. **Forgetting print spools and paper printouts.**
+34. **Conflating source retention with temp TTLs.**
+35. **Not knowing whether the backup agent snapshots temp directories.**
+36. **Restoring old snapshots and resuming jobs without rechecking authorization.**
+37. **Using one hardcoded TTL across all purposes and formats.**
+38. **Capturing no evidence for cleanup failures.**
+39. **Counting failed jobs without tracking failed temp copies.**
+40. **Keeping audit logs indefinitely with raw paths/PII.**
+41. **Treating a 404 caused by missing permissions as deletion proof.**
+42. **Forgetting background consumers and retry DLQs.**
+43. **Assuming a SHA-256 filename anonymizes data.**
+44. **Bypassing legal holds or evidence preservation.**
+45. **Failing to update copy inventory when adding frameworks/SDKs.**
+46. **Leaving old temp zones unowned when decommissioning a service.**
+47. **Testing a single node and declaring the whole cluster protected.**
+48. **Believing encryption substitutes for deletion.**
+49. **Treating vendor ACK as verified erasure.**
+50. **Hiding UNKNOWN/PARTIAL states so dashboards stay green.**
 
-## 33. Bài tập thực hành: kiểm soát Temporary copies
+## 33. Hands-on exercises: controlling temporary copies
 
-**Đề bài:** Một nền tảng Spring Boot đa tenant nhận PDF hỗ trợ, dùng OCR, BI, Redis, message broker, object storage, AI/RAG, email vendor và backup. Hiện tất cả services dùng thư mục temp mặc định, app chỉ dọn file upload gốc, một số ZIP diagnostics chứa email và một backup đã lưu temp staging.
+**Prompt:** A multi-tenant Spring Boot platform accepts support PDFs and uses OCR, BI, Redis, a message broker, object storage, AI/RAG, an email vendor, and backups. Currently all services use the default temp directory, the app cleans up only the original upload file, diagnostic ZIPs include emails, and backups captured temp staging.
 
-### Nhiệm vụ 1 — Inventory
+### Task 1 — Inventory
 
-Vẽ data map từ browser/proxy/multipart qua OCR/images/text/JSON, BI, search, vendor và backup. Xác định owner, purpose, classification và location cho từng copy.
+Map data from browser/proxy/multipart through OCR/images/text/JSON, BI, search, vendors, and backups. Identify owner, purpose, classification, and location for each copy.
 
-### Nhiệm vụ 2 — Phân biệt các loại bản
+### Task 2 — Distinguish copy classes
 
-Lập bảng source/replica/backup/cache/temp/derived/export. Nêu vì sao xóa /tmp không xóa recipient file hoặc permanent search index.
+Tabulate source/replica/backup/cache/temp/derived/export copies. Explain why cleaning `/tmp` deletes neither recipient downloads nor durable search indexes.
 
-### Nhiệm vụ 3 — Data minimization
+### Task 3 — Data minimization
 
-Thiết kế workflow chỉ trích error code và service version cho vendor thay vì gửi full ticket/attachment. Nêu điểm dùng projection trước tạo temp.
+Design a workflow extracting only error codes and service versions for vendors instead of sending full tickets/attachments. Identify where projections apply prior to temp creation.
 
-### Nhiệm vụ 4 — Java/Spring Boot
+### Task 4 — Java/Spring Boot
 
-Viết ví dụ Files.createTempFile trong managed root, server-generated filename, streaming có size limit, try-with-resources, try/finally và metadata-only cleanup audit; chỉ rõ vì sao process crash đòi reconciler.
+Write an example using `Files.createTempFile` inside a managed root, server-generated filenames, size-bounded streaming, try-with-resources, `try/finally`, and metadata-only cleanup audits; explain why process crashes require a reconciler.
 
-### Nhiệm vụ 5 — Orphan controller
+### Task 5 — Orphan controller
 
-Thiết kế registry intent → allocation → lease → finalize → cleanup → verification. Nêu xử lý race, retries, holds và unknown owner.
+Design registry intent → allocation → lease → finalize → cleanup → verification. Explain handling of races, retries, holds, and unknown owners.
 
-### Nhiệm vụ 6 — Kubernetes/cloud
+### Task 6 — Kubernetes/cloud
 
-So sánh writable layer, emptyDir, PVC, object staging và temp RAM; đề xuất controls khi pod bị xóa hoặc cloud function tái sử dụng môi trường.
+Compare writable layers, `emptyDir`, PVCs, object staging, and temp RAM; propose controls for pod deletion and warm cloud-function reuse.
 
-### Nhiệm vụ 7 — Object versions
+### Task 7 — Object versions
 
-Bucket có versioning và snapshots. Viết checklist xử lý temp key, versions, multipart uploads, replicas và bằng chứng, không tuyên bố mọi block đã secure erased.
+A bucket has versioning and snapshots enabled. Write a checklist covering temp keys, versions, multipart uploads, replicas, and evidence without claiming physical block erasure.
 
-### Nhiệm vụ 8 — ETL/analytics
+### Task 8 — ETL/analytics
 
-Viết SQL hoặc pseudocode để tạo monthly count mà không xuất contact email ra scratch file. Xác định retention cho bảng staging vẫn cần.
+Write SQL or pseudocode producing monthly counts without writing contact emails to scratch files. Define retention for any staging tables still needed.
 
-### Nhiệm vụ 9 — PDF/ZIP
+### Task 9 — PDF/ZIP
 
-Thiết kế parser sandbox với entry count, depth, quota, path safety, timeout, true PDF redaction và cleanup tất cả OCR descendants.
+Design a parser sandbox with entry-count, depth, quota, path-safety, timeout, true PDF redaction, and descendant OCR cleanup controls.
 
-### Nhiệm vụ 10 — AI/RAG
+### Task 10 — AI/RAG
 
-Định nghĩa temporary OCR/prompt context và durable vector index. Tạo lineage/delete flow khi source hết purpose, phân biệt local cleanup và provider-side data.
+Distinguish temporary OCR/prompt context from durable vector indexes. Build a lineage/deletion flow when source purpose ends, separating local cleanup from provider-side data.
 
-### Nhiệm vụ 11 — Backup/restore
+### Task 11 — Backup/restore
 
-Tạo test phục hồi snapshot chứa temp export cũ: cách cách ly, kiểm tra current authorization/deletion ledger, hủy/quarantine và chỉ resume job được phép.
+Create a restore test for a snapshot holding old temp exports: isolation, current authorization/deletion-ledger checks, disposal/quarantine, and resuming only authorized jobs.
 
-### Nhiệm vụ 12 — Vendor
+### Task 12 — Vendor
 
-Mô tả data schedule, temp retention, subprocessor, attestation và xử lý khi vendor chỉ ACK request chứ chưa có evidence.
+Specify data schedules, temp retention, subprocessors, attestations, and handling when a vendor only ACKs requests without providing verification evidence.
 
-### Nhiệm vụ 13 — Negative tests
+### Task 13 — Negative tests
 
-Chọn ít nhất 20 cases từ bảng test, bắt buộc gồm cross-tenant, process kill, failed parser, symlink escape, archive bomb, versioning, CI artifact, provider timeout, stale lease và orphan discovery.
+Pick at least 20 cases from the test table, necessarily including cross-tenant, process kill, parser failure, symlink escape, archive bomb, versioning, CI artifacts, provider timeout, stale lease, and orphan discovery.
 
-### Nhiệm vụ 14 — Incident
+### Task 14 — Incident
 
-Một PDF khách hàng vẫn còn ở temp staging sau khi job báo SUCCESS và file đã vào backup. Viết runbook containment, impact assessment, authorized cleanup, backup safeguards, evidence và regression.
+A customer PDF remained in temp staging after the job reported SUCCESS and entered backups. Write a runbook covering containment, impact assessment, authorized cleanup, backup safeguards, evidence, and regression tests.
 
-### Nhiệm vụ 15 — KPI
+### Task 15 — KPIs
 
-Đề xuất cách đo unnecessary copy reduction, orphan backlog, verified-for-scope cleanup, restore reappearance, unknown zones, janitor over-delete và DLP audit minimization.
+Propose how to measure unnecessary-copy reduction, orphan backlog, verified-for-scope cleanup, restore reappearances, unknown zones, janitor over-deletes, and DLP audit minimization.
 
-### Gợi ý hướng giải
+### Solution hints
 
-- **Không tạo bản sao** là lớp giảm thiểu đầu tiên.
-- Tạo bản cần có **purpose, owner, scope, ACL, expiry và cleanup**.
-- File đã xóa path không chứng minh secure physical erasure.
-- finally xử lý nhiều lỗi trong code nhưng **không thay crash reconciler**.
-- Một output đã finalize không làm intermediates biến mất.
-- Versioning, snapshots và vendor/client copies cần lifecycle riêng.
-- **PARTIAL/UNKNOWN có thể là trạng thái đúng** khi evidence chưa đầy đủ.
+- **Not creating a copy** is the primary layer of minimization.
+- Created copies require **purpose, owner, scope, ACLs, expiry, and cleanup**.
+- Removing a file path does not prove physical secure erasure.
+- `finally` handles many code-level errors yet **cannot replace a crash reconciler**.
+- A finalized output does not make intermediates disappear.
+- Versioning, snapshots, and vendor/client copies have separate lifecycles.
+- **`PARTIAL/UNKNOWN` may be the accurate state** whenever evidence is incomplete.
 
-## 34. Checklist nghiệm thu Temporary copy
+## 34. Acceptance checklist for temporary copies
 
-- [ ] Các temporary copy zones và owner được inventory.
-- [ ] Source, purpose, tenant/record scope và classification được xác minh.
-- [ ] Không tạo full copy khi streaming/field projection đủ.
-- [ ] Managed root/prefix được cấu hình và bảo vệ bằng least privilege.
-- [ ] Filename/path không chứa email hoặc identifiers nhạy cảm.
-- [ ] Client không được tự chọn path để đọc/xóa.
-- [ ] Có path traversal/symlink safety.
-- [ ] Có quota, size/file count limit, timeouts và backpressure.
-- [ ] Có định nghĩa expiry/end trigger theo purpose thực.
-- [ ] Không dùng một TTL cứng không được phê duyệt cho mọi dữ liệu.
-- [ ] Có job-scoped copy registry/intent để phát hiện orphan.
-- [ ] Có lineage của OCR/images/preview/chunks và các descendants.
-- [ ] Có cleanup ở success, error, timeout, cancel và retry.
-- [ ] Process crash/node restart được xử lý bằng reconciler.
-- [ ] Lease/heartbeat và hold được kiểm tra trước janitor.
-- [ ] Janitor chỉ thao tác trên managed, approved scope.
-- [ ] Cleanup action có per-location evidence và status.
-- [ ] Không coi unlink/TTL/HTTP 200 là physical erasure toàn bộ.
-- [ ] Cloud object versions/replication/multipart được đánh giá.
-- [ ] Containers/mounts/volumes có coverage tests.
-- [ ] Serverless environment reuse đã được đánh giá nếu dùng.
-- [ ] Multipart/proxy buffers có policy.
-- [ ] ZIP/PDF/OCR libraries được sandbox và kiểm tra temp outputs.
-- [ ] ETL scratch không tự chứa trường liên hệ không cần thiết.
-- [ ] Print spool, MIME staging và downloads có lifecycle phù hợp.
-- [ ] AI prompt cache và vector index phân biệt temp/durable.
-- [ ] Provider/vendor retention và copies có thỏa thuận/evidence.
-- [ ] CI/test dùng synthetic fixtures khi khả thi.
-- [ ] Test screenshots, HAR, build/cache artifacts được dọn theo policy.
-- [ ] Backup/snapshot inclusion đã được review.
-- [ ] Restore không tự publish temp artifacts cũ.
-- [ ] Audit không dump raw PII, tokens, filenames nhạy cảm.
-- [ ] Temporary copy chuyển thành durable asset phải có owner/retention.
-- [ ] Active hold/incident preservation đi qua workflow có thẩm quyền.
-- [ ] UNKNOWN/PARTIAL luôn có owner, nguyên nhân và next action.
-- [ ] KPI không chỉ đo số file đã xóa mà còn đo bản không cần tạo.
-- [ ] Thay SDK, OS, mount, parser, vendor hoặc data category kích hoạt review.
-- [ ] Có integration/chaos/E2E tests đúng các zones trong production scope.
-- [ ] Chưa kiểm chứng vùng nào thì không tuyên bố mọi copies đã xử lý.
-- [ ] QA chuyên môn và các nghĩa vụ pháp lý/contract cụ thể được kiểm tra ở bước review riêng.
+- [ ] Temporary copy zones and owners are inventoried.
+- [ ] Source, purpose, tenant/record scope, and classification are verified.
+- [ ] Full copies are avoided when streaming/field projection suffices.
+- [ ] Managed roots/prefixes are configured and protected via least privilege.
+- [ ] Filenames/paths contain no emails or sensitive identifiers.
+- [ ] Clients cannot choose arbitrary read/delete paths.
+- [ ] Path traversal/symlink protections are enforced.
+- [ ] Quotas, size/file-count limits, timeouts, and backpressure are enforced.
+- [ ] Expiry/end triggers reflect actual purpose.
+- [ ] One unapproved hardcoded TTL is not applied across all data.
+- [ ] Job-scoped copy registry/intent exists to detect orphans.
+- [ ] Lineage covers OCR/images/previews/chunks and all descendants.
+- [ ] Cleanup runs across success, error, timeout, cancel, and retry paths.
+- [ ] Process crashes/node restarts are handled by a reconciler.
+- [ ] Leases/heartbeats and holds are verified before janitor execution.
+- [ ] Janitors operate solely within managed, approved scopes.
+- [ ] Cleanup actions capture per-location evidence and status.
+- [ ] Unlink/TTL/HTTP 200 is never treated as total physical erasure.
+- [ ] Cloud object versions/replication/multipart uploads are evaluated.
+- [ ] Containers/mounts/volumes have test coverage.
+- [ ] Serverless execution-environment reuse is evaluated if used.
+- [ ] Multipart/proxy buffers have explicit policies.
+- [ ] ZIP/PDF/OCR libraries are sandboxed and checked for temp outputs.
+- [ ] ETL scratch stores exclude unnecessary contact fields.
+- [ ] Print spools, MIME staging, and downloads have proper lifecycles.
+- [ ] AI prompt caches and vector indexes separate temporary vs. durable artifacts.
+- [ ] Provider/vendor retention and copies are governed by agreements/evidence.
+- [ ] CI/tests use synthetic fixtures wherever feasible.
+- [ ] Test screenshots, HAR captures, and build/cache artifacts follow cleanup policies.
+- [ ] Backup/snapshot inclusion has been reviewed.
+- [ ] Restores never auto-publish stale temp artifacts.
+- [ ] Audits do not dump raw PII, tokens, or sensitive filenames.
+- [ ] Temporary copies promoted to durable assets receive owners and retention.
+- [ ] Active holds/incident preservation use authorized workflows.
+- [ ] UNKNOWN/PARTIAL states always carry an owner, reason, and next action.
+- [ ] KPIs measure avoided copies as well as cleaned files.
+- [ ] Changes to SDKs, OS, mounts, parsers, vendors, or data categories trigger reviews.
+- [ ] Integration/chaos/E2E tests cover real production-scope zones.
+- [ ] Never claim all copies are gone when any zone remains unverified.
+- [ ] Domain QA and specific legal/contractual obligations are verified in separate review gates.
 
-**Ghi nhớ:** *Temporary copy* là bản sao được tạo **cho một công đoạn xử lý có phạm vi và thời hạn**, không phải nơi có thể giữ dữ liệu vô hạn vì tên file có chữ tmp. Cách bảo vệ tốt nhất là **tránh tạo bản sao không cần**, sau đó áp **classification, purpose, tenant/record scope, least privilege, giới hạn size/TTL, controlled cleanup và orphan reconciliation** cho những bản bắt buộc. Java finally, object delete hay container restart chỉ giải quyết một phần; **PDF/OCR, ETL, cache, AI/RAG, logs, prints, vendors, snapshots và backup** đều có thể giữ dữ liệu dẫn xuất. Một thiết kế đạt yêu cầu phải **phân biệt output thành công với temp cleanup verified**, báo đúng **PARTIAL/UNKNOWN** khi chưa có chứng cứ và luôn quản trị cả bản sao được tạo ra do lỗi, retry hoặc restore.
+**Remember:** A *temporary copy* is created **for a scoped, time-bounded processing stage**—not a place where data can linger indefinitely just because its filename contains “tmp.” The best protection is **avoiding unnecessary copies**, followed by applying **classification, purpose, tenant/record scoping, least privilege, size/TTL caps, controlled cleanup, and orphan reconciliation** where copies are unavoidable. Java `finally`, object deletes, or container restarts solve only part of the problem; **PDF/OCR, ETL, caches, AI/RAG, logs, prints, vendors, snapshots, and backups** can all retain derived data. A compliant design must **distinguish output completion from verified temp cleanup**, accurately report **PARTIAL/UNKNOWN** when evidence is incomplete, and govern copies created by errors, retries, or restores.

@@ -1,208 +1,208 @@
-# Account disable on exit: vô hiệu hóa tài khoản khi nhân sự rời tổ chức
+# Account disable on exit: disabling accounts when personnel leave the organization
 
-## 1. Mục tiêu của việc vô hiệu hóa tài khoản
+## 1. Objectives of disabling accounts
 
-Trong vòng đời danh tính, **account disable on exit** là việc chuyển các tài khoản gắn với một người rời tổ chức sang trạng thái không được tiếp tục sử dụng, tại thời điểm nghỉ việc có hiệu lực. Đây là một phần của deprovisioning: thu hồi khả năng truy cập khi quan hệ lao động, hợp đồng hoặc sự ủy quyền đã kết thúc.
+In the identity lifecycle, **account disable on exit** is transitioning accounts associated with a departing person to a state where they can no longer be used, at the effective departure time. This is part of deprovisioning: revoking access capabilities when employment, a contract, or an authorization ends.
 
-Giả sử Lan có tài khoản doanh nghiệp để dùng email, kho mã nguồn, VPN và hệ thống tài chính. Khi Lan nghỉ việc, thay đổi một thuộc tính trong hồ sơ nhân sự chưa chứng minh rằng bốn hệ thống này đã chặn Lan. Mỗi hệ thống có thể giữ tài khoản, quyền, phiên đăng nhập và thông tin xác thực riêng.
+Suppose Lan holds corporate accounts for email, source code repositories, VPN, and the finance system. When Lan leaves, changing one attribute in an HR profile does not prove those four systems have blocked Lan. Each system may hold its own accounts, permissions, login sessions, and credentials.
 
-Mục tiêu cần diễn đạt dưới dạng kết quả quan sát được:
+Objectives should be stated as observable outcomes:
 
-- Các tài khoản thuộc phạm vi nghỉ việc không thể được dùng để thiết lập truy cập mới.
-- Những phiên và thông tin xác thực còn hoạt động được xử lý theo khả năng của từng hệ thống.
-- Các nguồn cấp quyền không tiếp tục tạo, bật lại hoặc cấp lại quyền cho người đã nghỉ việc.
-- Những mục chưa xử lý được có người chịu trách nhiệm, biện pháp hạn chế truy cập và bằng chứng theo dõi.
-- Dữ liệu và dấu vết cần giữ được bàn giao hoặc bảo toàn theo chính sách.
+- In-scope accounts cannot be used to establish new access.
+- Active sessions and credentials are handled according to each system's capabilities.
+- Provisioning sources do not continue creating, re-enabling, or re-granting permissions for departed personnel.
+- Unresolved items have an accountable owner, access-containment measures, and tracking evidence.
+- Data and trails requiring retention are handed over or preserved per policy.
 
-Việc khóa tài khoản thường là biện pháp ngăn truy cập sớm; việc xóa tài khoản và dữ liệu có thể diễn ra sau. Một quy trình tốt tách rõ hai thời điểm này.
+Account locking is typically an early access-blocking measure; deleting accounts and data can happen later. A sound process separates these two moments clearly.
 
-## 2. Phân biệt disable, revoke, remove và delete
+## 2. Distinguishing disable, revoke, remove, and delete
 
-Các thao tác liên quan đến nghỉ việc có thể cùng xuất hiện nhưng không thay thế hoàn toàn cho nhau.
+Exit-related operations may appear together yet cannot fully substitute for one another.
 
-| Thao tác | Tác động chính | Điều vẫn cần kiểm tra |
+| Operation | Primary effect | What still needs checking |
 | --- | --- | --- |
-| Disable account | Đặt tài khoản vào trạng thái bị chặn theo cơ chế của hệ thống đích | Phiên đã mở, token và các đường truy cập khác có còn dùng được không |
-| Revoke sessions | Chấm dứt hoặc làm mất hiệu lực các phiên thuộc phạm vi được hỗ trợ | Ứng dụng có phiên riêng ngoài hệ thống đã thu hồi không |
-| Revoke credentials/tokens | Thu hồi thông tin xác thực, grant hoặc token mà hệ thống có thể thu hồi | Access token tự chứa hoặc credential ở hệ thống khác có còn hiệu lực không |
-| Remove entitlements | Gỡ vai trò, nhóm, quyền trực tiếp hoặc quyền được ủy quyền | Quyền có được một nguồn đồng bộ khác cấp lại không |
-| Delete account | Xóa đối tượng tài khoản theo chính sách của hệ thống | Dữ liệu, chủ sở hữu tài nguyên và dấu vết kiểm toán được xử lý thế nào |
+| Disable account | Places the account in a blocked state per target system mechanics | Can open sessions, tokens, and other access paths still be used? |
+| Revoke sessions | Terminates or invalidates sessions within supported scope | Do apps maintain standalone sessions outside the revoked system? |
+| Revoke credentials/tokens | Revokes credentials, grants, or tokens the system can revoke | Are self-contained access tokens or credentials in other systems still valid? |
+| Remove entitlements | Strips roles, groups, direct grants, or delegated permissions | Will another sync source re-grant those permissions? |
+| Delete account | Deletes the account object per system policy | How are data, resource ownership, and audit trails handled? |
 
-Đổi mật khẩu đơn thuần không phải là bằng chứng hoàn tất nghỉ việc. Nó có thể không chấm dứt phiên hiện có, không thu hồi API key và không tác động đến tài khoản cục bộ ở ứng dụng khác.
+Changing a password alone is not proof of completed exit processing. It may fail to end existing sessions, revoke API keys, or affect local accounts in other apps.
 
-Tương tự, gỡ người dùng khỏi một nhóm SSO không mặc nhiên khóa mọi tài khoản đã được provision trước đó. Quan hệ giữa nhóm, tài khoản ứng dụng và phiên truy cập phải được xác định cụ thể.
+Similarly, removing a user from an SSO group does not implicitly lock every previously provisioned account. Relationships between groups, app accounts, and access sessions must be determined explicitly.
 
-## 3. Xác định đúng sự kiện nghỉ việc
+## 3. Identifying the right exit event
 
-### 3.1. Nguồn phát lệnh và thời điểm hiệu lực
+### 3.1. Issuing authority and effective timing
 
-Lệnh nghỉ việc cần đến từ nguồn có thẩm quyền, chẳng hạn hệ thống nhân sự và quy trình phê duyệt đã xác định. Một email tự do hoặc sự vắng mặt trong một lần đồng bộ chưa đủ để suy ra rằng người đó đã nghỉ việc.
+An exit order must originate from an authoritative source, such as HR systems and defined approval workflows. A freeform email or absence from one sync batch is insufficient to infer someone has left.
 
-Sự kiện nên cho biết tối thiểu:
+The event should provide at minimum:
 
-| Dữ liệu | Mục đích |
+| Data | Purpose |
 | --- | --- |
-| Định danh nhân sự ổn định | Xác định đúng người, tránh nhầm do trùng tên hoặc đổi email |
-| Định danh quan hệ làm việc | Phân biệt hai hợp đồng, hai vai trò hoặc một lần tái tuyển dụng |
-| Mã sự kiện và phiên bản | Phát hiện gửi trùng, cập nhật và sự kiện đến sai thứ tự |
-| Thời điểm có hiệu lực kèm múi giờ | Xác định lúc phải bắt đầu chặn truy cập |
-| Loại nghỉ việc và mức khẩn cấp | Chọn cách điều phối, thông báo và mức ưu tiên |
-| Nguồn xác nhận, tham chiếu phê duyệt | Phục vụ kiểm tra thẩm quyền và truy vết |
+| Stable personnel identifier | Identifies the right person, avoiding errors from name collisions or email changes |
+| Work relationship identifier | Distinguishes two contracts, two roles, or a rehire |
+| Event ID and version | Detects duplicate deliveries, updates, and out-of-order events |
+| Effective timestamp with timezone | Determines when access blocking must begin |
+| Exit type and urgency level | Selects orchestration, notifications, and priority |
+| Confirmation source, approval reference | Supports authority checks and traceability |
 
-Không dùng địa chỉ email làm khóa nhận diện duy nhất. Email có thể được đổi hoặc cấp lại cho người khác. Quy trình cần đối chiếu định danh ổn định với các ID tài khoản đích đã được liên kết.
+Do not use email addresses as the sole identification key. Emails can change or be reassigned to someone else. Workflows must correlate stable identifiers with linked target account IDs.
 
-### 3.2. Nghỉ việc theo lịch và nghỉ việc tức thời
+### 3.2. Scheduled exits vs. immediate exits
 
-Với nghỉ việc theo lịch, hệ thống có thể chuẩn bị danh sách tài khoản và người nhận bàn giao trước ngày nghỉ. Đến thời điểm hiệu lực, các hành động chặn truy cập được thực thi. Thời điểm kết thúc một ngày làm việc phải được quy định rõ, thay vì để từng ứng dụng tự hiểu “cuối ngày”.
+For scheduled exits, systems can prepare account lists and handover recipients before the departure date. At effective time, access-blocking actions execute. End-of-workday cutoffs must be explicitly defined rather than letting each app interpret "end of day" differently.
 
-Với nghỉ việc có hiệu lực tức thời, nhóm có thẩm quyền kích hoạt luồng ưu tiên để giảm khoảng thời gian truy cập còn tồn tại. Việc gửi thông báo cho người nghỉ việc, quản lý hoặc đơn vị hỗ trợ cần được điều phối theo quy trình đã phê duyệt.
+For immediate-effect exits, authorized teams trigger priority flows to shrink the remaining access window. Notifications to the departing person, manager, or support units must coordinate under approved procedures.
 
-Nghỉ phép dài hạn, chuyển bộ phận, kết thúc một hợp đồng trong nhiều hợp đồng và nghỉ việc toàn bộ là các tình huống khác nhau. Nếu một người vẫn giữ quan hệ làm việc hợp lệ, phạm vi thu hồi cần dựa trên quyền được cấp từ quan hệ đã kết thúc. Không tự suy ra rằng mọi tài khoản của người đó đều phải bị khóa.
+Extended leave, department transfers, ending one contract among several, and full separation are distinct scenarios. If a person keeps a valid work relationship, revocation scope must follow permissions granted from the ended relationship. Do not automatically conclude all of that person's accounts must be locked.
 
-## 4. Lập phạm vi tài khoản và đường truy cập
+## 4. Scoping accounts and access paths
 
-Một danh tính có thể được liên kết với nhiều tài khoản. Trước thời điểm thực thi, quy trình cần dựng danh sách đối tượng đích từ dữ liệu provisioning, danh mục ứng dụng và thông tin sở hữu đã có.
+One identity can link to many accounts. Before execution time, the process must assemble the target list from provisioning records, application catalogs, and existing ownership data.
 
-Các nhóm thường cần xem xét gồm:
+Categories typically needing review include:
 
-- Tài khoản người dùng tại directory và identity provider (IdP).
-- Tài khoản SaaS, ứng dụng nội bộ và ứng dụng dùng cơ sở dữ liệu người dùng riêng.
-- Tài khoản quản trị, tài khoản cloud, VPN và các cổng truy cập từ xa.
-- Tài khoản dùng để truy cập kho mã nguồn, CI/CD và nền tảng vận hành.
-- Phiên đăng nhập, refresh token, personal access token, API key và khóa SSH cá nhân.
-- Quyền truy cập được cấp trực tiếp, qua nhóm, qua vai trò hoặc qua cơ chế ủy quyền.
-- Kết nối do người dùng cấp quyền cho ứng dụng bên thứ ba, nếu có.
-- Tài nguyên mà người dùng đang là chủ sở hữu hoặc là người duy nhất có thể quản trị.
+- User accounts in directories and identity providers (IdPs).
+- SaaS accounts, internal applications, and apps with standalone user databases.
+- Admin accounts, cloud accounts, VPN, and remote access portals.
+- Accounts accessing source repositories, CI/CD, and operational platforms.
+- Login sessions, refresh tokens, personal access tokens, API keys, and personal SSH keys.
+- Permissions granted directly, via groups, via roles, or via delegation.
+- Connections authorized by the user for third-party applications, if any.
+- Resources where the user is the owner or sole administrator.
 
-Danh sách “đã provision qua IAM” có thể bỏ sót tài khoản tạo thủ công hoặc tài khoản cũ. Vì vậy, việc đối soát inventory cần là hoạt động thường xuyên, không chỉ bắt đầu khi một người nghỉ việc.
+A list of "IAM-provisioned" items may miss manually created or legacy accounts. Therefore, inventory reconciliation must be an ongoing activity, not started only when someone leaves.
 
-Một người có thể sở hữu service account phục vụ một ứng dụng. Service account đó không tự động trở thành tài khoản cá nhân phải khóa cùng lúc. Cần xác định chức năng, chuyển chủ sở hữu, loại bỏ quyền truy cập cá nhân của người nghỉ việc và thay đổi secret khi cần. Khóa mù một danh tính workload có thể làm gián đoạn dịch vụ nhưng vẫn không xử lý hết quyền của cá nhân.
+One person may own a service account powering an application. That service account does not automatically become a personal account to lock simultaneously. Identify its function, transfer ownership, strip the departing person's personal access, and rotate secrets when needed. Blindly locking a workload identity can cause service outages while still leaving personal access gaps.
 
-## 5. Luồng thực thi từ sự kiện đến xác minh
+## 5. Execution flow from event to verification
 
-Có thể mô tả quy trình tổng quát như sau:
+The general workflow can be modeled as:
 
 ```mermaid
 flowchart TD
-    A["Nhận sự kiện nghỉ việc có thẩm quyền"] --> B["Xác minh danh tính, phạm vi và thời điểm hiệu lực"]
-    B --> C["Ghi trạng thái ngăn tái cấp quyền và lập kế hoạch"]
-    C --> D["Chặn tài khoản trung tâm và truy cập ưu tiên"]
-    C --> E["Khóa tài khoản ứng dụng, thu hồi phiên và credential"]
-    D --> F["Đọc lại trạng thái và đối soát kết quả"]
+    A["Receive authoritative exit event"] --> B["Verify identity, scope, and effective time"]
+    B --> C["Record anti-reprovisioning state and plan"]
+    C --> D["Block central accounts and priority access"]
+    C --> E["Lock app accounts, revoke sessions and credentials"]
+    D --> F["Read back state and reconcile results"]
     E --> F
-    F --> G{"Còn truy cập hoặc kết quả chưa rõ?"}
-    G -- Có --> H["Hạn chế bổ sung, retry hoặc xử lý có người phụ trách"]
+    F --> G{"Remaining access or unclear outcome?"}
+    G -- Yes --> H["Additional containment, retry, or assigned human handling"]
     H --> F
-    G -- Không --> I["Chốt bằng chứng thu hồi; bàn giao và lưu giữ theo chính sách"]
+    G -- No --> I["Finalize revocation evidence; handover and retention per policy"]
 ```
 
-Các nhánh có thể chạy song song hoặc theo thứ tự phụ thuộc của từng hệ thống. Không nên để một ứng dụng ít quan trọng đang lỗi ngăn việc khóa truy cập quản trị hoặc truy cập từ xa đã sẵn sàng thực thi.
+Branches may run in parallel or in each system's dependency order. Never let a low-priority failing app delay locking administrative or remote access that is ready to execute.
 
-### Bước 1: Ghi nhận trạng thái mong muốn
+### Step 1: Record desired state
 
-Khi xác nhận sự kiện, hệ thống quản lý danh tính ghi nhận rằng quan hệ làm việc đã hoặc sẽ kết thúc. Trạng thái này phải được đưa vào quyết định provisioning, để các đồng bộ thông thường không tiếp tục cấp lại tài khoản hoặc quyền.
+Upon confirming the event, the identity management system records that the relationship has ended or will end. This state must feed provisioning decisions so routine syncs stop re-creating accounts or permissions.
 
-Nếu là nghỉ việc trong tương lai, việc ngăn cấp lại quyền cần tôn trọng thời điểm hiệu lực; không khóa sớm ngoài chính sách. Đồng thời, không đưa người đó vào các đợt cấp quyền mới vượt quá phạm vi còn được phép.
+For future exits, anti-reprovisioning controls must respect effective timing; do not lock early outside policy. At the same time, exclude the person from new provisioning waves exceeding still-permitted scope.
 
-### Bước 2: Chặn tại các điểm kiểm soát chính
+### Step 2: Block at primary control points
 
-Tại thời điểm hiệu lực, khóa tài khoản trung tâm và các tài khoản ưu tiên theo kế hoạch. Với IdP, cần xử lý cả khả năng đăng nhập mới và các phiên SSO đang tồn tại theo cơ chế được hỗ trợ.
+At effective time, lock central accounts and priority accounts per plan. At the IdP, address both new logins and existing SSO sessions via supported mechanisms.
 
-Nếu ứng dụng liên kết danh tính cho phép đăng nhập bằng tài khoản cục bộ, khóa IdP vẫn chưa đủ. Tài khoản hoặc đường đăng nhập cục bộ đó cần một hành động riêng.
+If a federated app allows local-account login, locking the IdP is insufficient. That local account or login path requires a dedicated action.
 
-### Bước 3: Xử lý tài khoản và quyền ở hệ thống đích
+### Step 3: Process accounts and permissions in target systems
 
-Mỗi connector áp dụng hành động đã được xác định cho ứng dụng: disable, deactivate, gỡ assignment hoặc cơ chế tương đương. Tên thao tác giống nhau giữa hai sản phẩm không bảo đảm tác động giống nhau.
+Each connector applies the designated action for its app: disable, deactivate, remove assignments, or equivalent. Identical action names across two products do not guarantee identical effects.
 
-Một phản hồi API thành công chỉ chứng minh yêu cầu đã được chấp nhận ở mức nào đó. Nếu ứng dụng xử lý bất đồng bộ, cần theo dõi tác vụ và đọc lại trạng thái sau khi việc xử lý hoàn tất.
+A successful API response only proves the request was accepted at some layer. If the application processes asynchronously, track the job and read back state once processing finishes.
 
-### Bước 4: Thu hồi phiên và thông tin xác thực
+### Step 4: Revoke sessions and credentials
 
-Quy trình thực hiện thu hồi phiên, grant và credential theo từng loại. Cần ghi nhận trường hợp không thể thu hồi ngay, thời hạn còn hiệu lực và biện pháp giảm truy cập còn lại.
+The workflow revokes sessions, grants, and credentials by category. Record items that cannot be revoked immediately, remaining validity windows, and containment measures for residual access.
 
-### Bước 5: Xác minh và xử lý phần còn sót
+### Step 5: Verify and handle remaining gaps
 
-Đọc lại trạng thái tài khoản tại hệ thống đích, đối soát quyền và kiểm tra trạng thái phiên theo khả năng quan sát. Không sử dụng mật khẩu hoặc token của người nghỉ việc để tự đăng nhập thử; dùng công cụ quản trị, log và phép kiểm tra được ủy quyền.
+Read back account state at target systems, reconcile permissions, and check session state within observability limits. Do not use the departing user's password or tokens to test logging in; use admin tools, logs, and authorized checks.
 
-Nếu một mục chưa xác minh được, kết quả của mục đó vẫn là chưa rõ hoặc đang xử lý, không tự chuyển sang hoàn tất.
+If an item cannot be verified, its status remains unclear or in-progress rather than flipping to complete.
 
-## 6. Vì sao khóa tài khoản chưa chắc kết thúc truy cập
+## 6. Why locking an account may not end access
 
-### 6.1. Phiên ứng dụng độc lập với phiên SSO
+### 6.1. App sessions independent of SSO sessions
 
-Trong mô hình SSO, IdP có thể xác thực người dùng rồi ứng dụng tạo cookie phiên riêng. Sau đó ứng dụng có thể tiếp tục chấp nhận cookie mà không hỏi lại IdP ở mỗi yêu cầu.
+In SSO models, the IdP may authenticate the user and the application subsequently issues its own session cookie. The app may keep accepting that cookie without re-querying the IdP on every request.
 
-Vì vậy, thu hồi phiên IdP và chặn xác thực mới chưa chắc hủy phiên ứng dụng. Ứng dụng cần hỗ trợ thu hồi phiên của chính nó, nhận thông báo kết thúc phiên hoặc kiểm tra trạng thái tài khoản tại thời điểm thích hợp.
+Thus, revoking IdP sessions and blocking new authentications may not destroy app sessions. Apps must support their own session revocation, receive session-termination notices, or check account state at appropriate intervals.
 
-Với các giao thức liên kết danh tính như SAML hoặc OIDC, không nên mặc định mọi ứng dụng đều hỗ trợ cùng một cơ chế đăng xuất hay thu hồi phiên. Khả năng thực tế phải được xác định cho từng tích hợp.
+Across identity federation protocols like SAML or OIDC, never assume every application supports identical logout or session-revocation mechanics. Actual capabilities must be determined per integration.
 
-### 6.2. Access token và refresh token có vòng đời khác nhau
+### 6.2. Access tokens and refresh tokens have different lifecycles
 
-Thu hồi refresh token có thể ngăn việc xin access token mới trong phạm vi cơ chế thu hồi được hỗ trợ. Nhưng access token đã phát hành có thể còn được resource server chấp nhận.
+Revoking refresh tokens can block acquiring new access tokens within supported revocation mechanics. However, already-issued access tokens may still be accepted by resource servers.
 
-Đặc biệt, nếu resource server chỉ kiểm chữ ký và thời hạn của token tự chứa mà không kiểm tra trạng thái thu hồi, việc disable tài khoản không tự thay đổi token đó. Thời gian sống ngắn, kiểm tra trạng thái, denylist hoặc biện pháp tại gateway có thể hỗ trợ giảm khoảng tồn tại này; mỗi phương án có điều kiện triển khai riêng.
+In particular, if a resource server checks only the signature and expiry of a self-contained token without checking revocation state, disabling the account does not alter that token. Short lifetimes, status checks, denylists, or gateway controls can shrink this exposure window; each option has its own deployment preconditions.
 
-Không đánh đồng “đã gọi API revoke” với “mọi token đã mất hiệu lực”. Báo cáo cần nêu rõ loại token, phạm vi thu hồi và giới hạn còn lại.
+Never equate "called revoke API" with "all tokens are invalid." Reports must specify token types, revocation reach, and remaining limits.
 
-### 6.3. Khóa và token ngoài luồng đăng nhập
+### 6.3. Keys and tokens outside the login flow
 
-Personal access token của kho mã nguồn, khóa SSH, API key cá nhân hoặc credential được lưu trong công cụ tự động hóa có thể không phụ thuộc vào mật khẩu SSO.
+Source-repository personal access tokens, SSH keys, personal API keys, or credentials stored in automation tools may not depend on SSO passwords.
 
-Khi một secret từng được chia sẻ, không thể chỉ xóa bản secret khỏi máy người nghỉ việc rồi coi như đã thu hồi. Cần thay đổi hoặc thu hồi tại nơi xác thực, đồng thời cập nhật bên sử dụng hợp lệ để duy trì hoạt động.
+When a secret was shared, merely deleting the copy off the departing person's machine does not revoke it. Rotate or revoke it at the authenticating service while updating valid consumers to preserve continuity.
 
-Bản sao dữ liệu đã được tải ra trước đó cũng không biến mất khi khóa tài khoản. Việc xử lý dữ liệu trên thiết bị và thu hồi thiết bị thuộc quy trình liên quan, với thẩm quyền và chính sách riêng.
+Copies of data downloaded earlier also do not disappear upon locking accounts. Handling device data and recovering hardware belong to related workflows with their own authority and policies.
 
-## 7. Chống tái kích hoạt ngoài ý muốn
+## 7. Preventing unintended re-activation
 
-Một lỗi nguy hiểm xảy ra khi quy trình nghỉ việc và quy trình provisioning cùng thay đổi một tài khoản.
+A dangerous bug happens when exit workflows and provisioning workflows mutate the same account concurrently.
 
-Ví dụ:
+Example:
 
-1. Hệ thống IAM khóa tài khoản lúc 17:00.
-2. Một tác vụ đồng bộ đã lấy ảnh chụp dữ liệu từ 16:55.
-3. Tác vụ đó chạy lúc 17:05 và ghi tài khoản trở lại trạng thái active.
-4. Dashboard nghỉ việc vẫn hiển thị kết quả khóa ở bước đầu là thành công.
+1. IAM locks the account at 17:00.
+2. A sync job captured a data snapshot at 16:55.
+3. That job runs at 17:05 and writes the account back to active.
+4. The exit dashboard still shows the initial lock step as succeeded.
 
-Để ngăn tình huống này, việc ngừng quan hệ làm việc phải trở thành ràng buộc của luồng cấp quyền, không chỉ là một lệnh ghi đơn lẻ.
+To prevent this, relationship termination must constrain provisioning flows rather than being an isolated single write.
 
-Các biện pháp thường dùng gồm:
+Common safeguards include:
 
-- Gắn phiên bản sự kiện hoặc phiên bản trạng thái với từng thay đổi vòng đời.
-- Kiểm tra trạng thái có thẩm quyền mới nhất trước khi áp dụng tác vụ enable hoặc grant.
-- Vô hiệu hóa các yêu cầu cấp quyền đang chờ thuộc quan hệ làm việc đã kết thúc.
-- Không cho một cập nhật hồ sơ thông thường tự đảo ngược trạng thái nghỉ việc.
-- Chạy đối soát để phát hiện tài khoản đã bị khóa nhưng lại được bật.
-- Yêu cầu một quyết định có thẩm quyền riêng khi hủy nghỉ việc hoặc tái tuyển dụng.
+- Attaching event or state versions to every lifecycle change.
+- Checking the latest authoritative state before applying enable or grant tasks.
+- Invalidating pending provisioning requests tied to ended work relationships.
+- Disallowing routine profile updates from reversing exit states.
+- Running reconciliation to catch locked accounts that flipped back on.
+- Requiring a separate authoritative decision for exit cancellations or rehires.
 
-Nếu người lao động quay lại, quy trình phải xác minh quan hệ làm việc mới và phê duyệt quyền cần có ở thời điểm đó. Việc bật lại mọi nhóm quyền cũ có thể khôi phục đặc quyền đã không còn phù hợp.
+If a worker returns, the process must verify the new relationship and required approvals at that time. Re-enabling all old permission groups can restore privileges no longer appropriate.
 
-## 8. Idempotency, retry và trạng thái kết quả
+## 8. Idempotency, retries, and outcome states
 
-Sự kiện nhân sự có thể được gửi lại; connector có thể timeout dù ứng dụng đã thực hiện lệnh. Hệ thống phải xử lý được những điều này mà không gây sai trạng thái.
+HR events may be re-delivered; connectors may time out even after apps executed commands. Systems must handle these without corrupting state.
 
-**Idempotency** trong ngữ cảnh này nghĩa là xử lý lại cùng một yêu cầu khóa không tạo ra tác động ngoài ý muốn. Có thể dùng khóa thao tác gồm mã sự kiện, hệ thống đích, ID tài khoản và loại hành động.
+**Idempotency** in this context means re-processing the same lock request causes no unintended side effects. Operation keys can combine event ID, target system, account ID, and action type.
 
-Ví dụ, yêu cầu disable một tài khoản vốn đã bị disable có thể được coi là đạt trạng thái mong muốn sau khi xác minh đúng đối tượng. Tuy nhiên, “không tìm thấy tài khoản” cần được đối chiếu: có thể tài khoản đã bị xóa, cũng có thể mapping đang sai. Không tự chuyển mọi lỗi tìm kiếm thành thành công.
+For instance, requesting to disable an already-disabled account can be treated as reaching desired state after verifying the right object. However, "account not found" requires reconciliation: the account may have been deleted, or the mapping may be wrong. Never blindly convert all lookup errors into success.
 
-Một mô hình trạng thái cho từng hành động có thể là:
+A per-action state model might be:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| PENDING | Chưa gửi hành động đến hệ thống đích |
-| IN_PROGRESS | Đã bắt đầu xử lý, chưa có kết quả cuối |
-| APPLIED_UNVERIFIED | Có dấu hiệu đã áp dụng, chưa đọc lại đủ bằng chứng |
-| VERIFIED | Đã xác minh trạng thái mong muốn cho đúng đối tượng |
-| RETRY_REQUIRED | Lỗi tạm thời, còn trong chính sách thử lại |
-| MANUAL_REQUIRED | Cần người xử lý hoặc bổ sung thông tin có thẩm quyền |
-| FAILED | Không đạt yêu cầu sau xử lý theo chính sách |
+| PENDING | Action not yet sent to target system |
+| IN_PROGRESS | Processing started, no final result yet |
+| APPLIED_UNVERIFIED | Signs indicate applied, insufficient readback evidence yet |
+| VERIFIED | Desired state verified for the right target object |
+| RETRY_REQUIRED | Transient error, still within retry policy |
+| MANUAL_REQUIRED | Human handling or authoritative info needed |
+| FAILED | Did not meet requirements after policy handling |
 
-Retry nên có giới hạn, backoff và thời hạn xử lý gắn với rủi ro. Chờ một connector phục hồi không đồng nghĩa được phép để quyền đặc biệt tiếp tục tồn tại mà không theo dõi.
+Retries need caps, backoff, and risk-aligned resolution deadlines. Waiting for a connector to recover does not permit privileged access to linger unmonitored.
 
-Quyền của tài khoản thực thi connector cũng cần giới hạn: đủ để thực hiện hành động được giao và đọc trạng thái cần thiết, không mặc định dùng một tài khoản quản trị toàn hệ thống cho mọi ứng dụng.
+Connector execution accounts also need scoped permissions: enough to perform assigned actions and read required state, never a single blanket system-wide admin across all apps by default.
 
-## 9. Ví dụ minh họa quy trình có trạng thái
+## 9. Illustrative stateful workflow example
 
-Đoạn dưới là pseudocode thể hiện ý tưởng điều phối, không phải API của một sản phẩm. Các thao tác được lưu bền để một lần khởi động lại không làm mất phần việc đang chờ.
+The snippet below is pseudocode conveying orchestration logic, not a product API. Operations are durably persisted so restarts do not drop pending work.
 
 ```text
 handleExit(event):
@@ -252,82 +252,81 @@ handleExit(event):
     publishActualProgress(plan)
 ```
 
-Hai điểm cần chú ý:
+Two points to note:
 
-Thứ nhất, lưu trạng thái sự kiện và lưu kết quả hành động là hai việc khác nhau. Sự kiện đã được tiếp nhận không có nghĩa các hệ thống đích đều đã xử lý xong.
+First, recording event state and recording action outcomes are separate. Ingesting an event does not mean target systems finished processing.
 
-Thứ hai, xác minh trạng thái mong muốn phải bao phủ từng loại hành động. Đọc thấy tài khoản disabled không đủ để đánh dấu tác vụ thu hồi API key là hoàn tất. Một hành động không áp dụng cho tài khoản nào đó cần có lý do rõ ràng thay vì bị bỏ qua im lặng.
+Second, verifying desired state must cover each action type. Reading a disabled account is insufficient to mark an API-key revocation task complete. An action inapplicable to a given account needs an explicit reason rather than silent skipping.
 
-## 10. Ví dụ nghỉ việc với một ứng dụng đang gián đoạn
+## 10. Exit example with one disrupted application
 
-Công ty quy định nhân viên An kết thúc truy cập lúc 18:00 theo múi giờ được ghi trong sự kiện. An có tài khoản IdP, VPN, kho mã nguồn và một SaaS tài chính. SaaS tài chính đang không nhận yêu cầu quản trị.
+Company policy terminates employee An's access at 18:00 in the event's timezone. An holds accounts in the IdP, VPN, source repositories, and a financial SaaS. The financial SaaS is rejecting administrative requests.
 
-Một kế hoạch xử lý có thể như sau:
+A handling plan might look like:
 
-| Đối tượng | Hành động | Kết quả quan sát | Cách diễn giải |
+| Target | Action | Observed outcome | Interpretation |
 | --- | --- | --- | --- |
-| IdP | Disable và thu hồi phiên theo cơ chế hỗ trợ | Đọc lại trạng thái disabled; có bằng chứng thu hồi phiên IdP | Đã xử lý tại IdP, chưa đại diện cho mọi ứng dụng |
-| VPN | Khóa tài khoản, ngắt kết nối còn hoạt động | Hệ thống báo tài khoản bị chặn và phiên đã đóng | Đã xác minh phần VPN trong phạm vi quan sát |
-| Kho mã nguồn | Khóa tài khoản và thu hồi credential cá nhân liên quan | Trạng thái khóa và danh sách credential đã thu hồi được ghi nhận | Cần giữ liên kết tác giả với lịch sử commit theo chính sách |
-| SaaS tài chính | Deactivate, kết thúc phiên và gỡ quyền liên quan | API quản trị timeout | Chưa hoàn tất; cần hạn chế truy cập và người chịu trách nhiệm |
+| IdP | Disable and revoke sessions per supported mechanics | Read back disabled state; IdP session revocation evidence exists | Handled at IdP; does not represent all apps |
+| VPN | Lock account, drop active connections | System reports account blocked and sessions closed | Verified for VPN within observation scope |
+| Source repositories | Lock account and revoke related personal credentials | Lock status and revoked credential list recorded | Preserves commit-author attribution history per policy |
+| Financial SaaS | Deactivate, end sessions, remove related permissions | Management API times out | Incomplete; containment and accountable owner required |
 
-Trong trường hợp SaaS, chặn SSO mới có thể là một biện pháp hạn chế, nhưng chưa chứng minh phiên đang mở hoặc tài khoản đăng nhập cục bộ bị chặn. Chủ ứng dụng phải xác định và thực hiện cơ chế còn khả dụng. Nếu chưa chấm dứt được truy cập, báo cáo phải giữ trạng thái chưa hoàn tất và nêu khoảng truy cập còn lại.
+For the SaaS, blocking new SSO logins may provide partial containment, yet does not prove open sessions or local login accounts are blocked. The application owner must identify and execute remaining available mechanisms. Until access is terminated, reporting must stay incomplete and document residual access.
 
-Không nên bật lại tài khoản IdP chỉ vì cần lấy báo cáo từ SaaS. Việc bàn giao dữ liệu nên dùng cơ chế quản trị được ủy quyền, có log và phạm vi truy cập phù hợp.
+Do not re-enable the IdP account just to retrieve reports from the SaaS. Data handover should use authorized admin mechanisms with proper logging and scoped access.
 
-## 11. Dữ liệu, quyền sở hữu và lưu giữ
+## 11. Data, ownership, and retention
 
-Khóa tài khoản cần được phối hợp với bàn giao để tránh mất khả năng quản lý tài nguyên của tổ chức.
+Locking accounts must coordinate with handover to prevent losing governance over organizational resources.
 
-Các hạng mục thường cần xác định trước gồm:
+Items typically defined beforehand include:
 
-- Ai tiếp nhận tài liệu, hộp thư, kho mã nguồn và tài nguyên cộng tác.
-- Tài khoản có đang là chủ sở hữu duy nhất của một nhóm, subscription hoặc quy trình tự động không.
-- Dữ liệu nào được giữ, trong bao lâu và ai được phép truy cập.
-- Có yêu cầu bảo toàn bằng chứng hoặc hạn chế xóa dữ liệu đang có hiệu lực không.
-- Khi nào được xóa tài khoản, license và dữ liệu sau giai đoạn khóa.
+- Who takes over documents, mailboxes, source repositories, and collaboration resources.
+- Whether the account is the sole owner of a group, subscription, or automated workflow.
+- Which data is retained, for how long, and who may access it.
+- Whether evidence preservation or deletion holds are active.
+- When accounts, licenses, and data may be deleted after the lock phase.
 
-Không dùng tài khoản của người nghỉ việc như một tài khoản dùng chung để tiếp tục công việc. Chuyển quyền sở hữu hoặc cấp quyền cho người nhận bàn giao tạo được trách nhiệm rõ ràng hơn.
+Do not turn a departing employee's account into a shared account to keep work going. Transferring ownership or granting access to handover recipients establishes clearer accountability.
 
-Việc xóa tài khoản quá sớm có thể làm khó đối chiếu nhật ký hoặc gây tác động đến dữ liệu tùy sản phẩm. Vì vậy, bước delete phải dựa trên chính sách lưu giữ và khả năng cụ thể của hệ thống, sau khi đã đáp ứng yêu cầu chặn truy cập.
+Deleting accounts too early can hinder log correlation or impact data depending on the product. Therefore, deletion steps must follow retention policies and specific system capabilities after access-blocking requirements are met.
 
-## 12. Bằng chứng và tiêu chí hoàn tất
+## 12. Evidence and completion criteria
 
-Báo cáo nghỉ việc cần giúp người kiểm tra trả lời được: ai ra quyết định, tài khoản nào bị tác động, lúc nào hành động có hiệu lực, phần nào chưa hoàn tất và ai đang xử lý.
+Exit reports must let reviewers answer: who made the decision, which accounts were affected, when actions took effect, which parts remain incomplete, and who owns them.
 
-Một bản ghi hành động nên có:
+An action record should contain:
 
-- Mã sự kiện, định danh nhân sự, quan hệ làm việc và ID tài khoản đích.
-- Thời điểm hiệu lực, thời điểm gửi lệnh và thời điểm xác minh.
-- Hệ thống đích, loại hành động, kết quả và mã tham chiếu tác vụ.
-- Người hoặc danh tính tự động hóa thực thi.
-- Bằng chứng đọc lại đã được giảm thiểu dữ liệu nhạy cảm.
-- Lỗi, số lần thử, người phụ trách và thời hạn xử lý phần còn lại.
+- Event ID, personnel identifier, work relationship, and target account ID.
+- Effective timestamp, dispatch timestamp, and verification timestamp.
+- Target system, action type, result, and task reference ID.
+- Human or automation identity that executed it.
+- Readback evidence minimized for sensitive data.
+- Errors, attempt counts, owner, and resolution deadline for remaining items.
 
-Không đưa mật khẩu, token, private key hoặc nội dung nhạy cảm không cần thiết vào log. Bằng chứng phải đủ truy vết mà không tạo ra kho credential mới.
+Never include passwords, tokens, private keys, or unnecessary sensitive content in logs. Evidence must enable traceability without creating a new credential store.
 
-Có thể đo khoảng thời gian từ lúc nghỉ việc có hiệu lực đến khi từng điểm kiểm soát được xác minh đã chặn truy cập. Cần theo dõi thêm thời gian từ khi nguồn có thẩm quyền ghi nhận sự kiện đến khi IAM nhận được sự kiện; nếu chỉ đo từ lúc connector bắt đầu chạy, một sự kiện đến muộn có thể bị che khuất.
+You can measure the interval from exit effective time until each control point verifies blocked access. Also track time from when the authoritative source recorded the event until IAM received it; measuring only from when connectors start can hide delayed upstream events.
 
-Đừng chỉ nhìn số trung bình của thời gian khóa. Một tài khoản quản trị bị bỏ sót hoặc một phiên còn tồn tại lâu có thể quan trọng hơn nhiều tài khoản thông thường đã xử lý nhanh.
+Do not look solely at average lock time. One missed admin account or long-lived lingering session can matter far more than many standard accounts processed quickly.
 
-Về kết quả, nên phân biệt:
+For outcomes, distinguish:
 
-- **Thu hồi truy cập đã xác minh:** các tài khoản, quyền, phiên và credential trong phạm vi đã được xử lý hoặc chứng minh không áp dụng; giới hạn quan sát được nêu rõ.
-- **Còn ngoại lệ:** có mục thất bại, chưa rõ hoặc chưa chấm dứt truy cập; ngoại lệ có chủ sở hữu và cách xử lý nhưng không được mô tả thành “đã thu hồi toàn bộ”.
-- **Deprovisioning đã đóng:** ngoài thu hồi truy cập, các bước bàn giao, lưu giữ, license và xóa theo chính sách đã đạt điều kiện tương ứng.
+- **Access revocation verified:** in-scope accounts, permissions, sessions, and credentials were processed or proven inapplicable; observation limits explicitly stated.
+- **Exceptions remaining:** items failed, unknown, or not yet terminated; exceptions have owners and mitigation plans, never described as "fully revoked."
+- **Deprovisioning closed:** beyond access revocation, handover, retention, license, and deletion steps met corresponding criteria per policy.
 
-## 13. Các sai lầm thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Hậu quả | Cách tiếp cận phù hợp |
+| Mistake | Consequence | Proper approach |
 | --- | --- | --- |
-| Chỉ khóa directory | Bỏ sót tài khoản cục bộ và phiên ứng dụng | Lập danh sách đường truy cập và hành động theo từng hệ thống |
-| Chỉ đổi mật khẩu | Token, khóa và phiên có thể tiếp tục dùng | Thu hồi từng loại credential và phiên theo cơ chế hỗ trợ |
-| Xem phản hồi API thành công là hoàn tất | Tác vụ bất đồng bộ hoặc trạng thái đích chưa đổi | Theo dõi kết quả cuối và đọc lại trạng thái |
-| Tự khóa theo email hoặc tên hiển thị | Khóa nhầm người hoặc bỏ sót tài khoản đã đổi tên | Dùng định danh ổn định và mapping được quản lý |
-| Để nguồn cấp quyền tiếp tục chạy như cũ | Tài khoản hoặc quyền được cấp lại | Áp dụng trạng thái nghỉ việc vào quyết định provisioning |
-| Xóa ngay mọi tài khoản và dữ liệu | Mất khả năng bàn giao hoặc bảo toàn dấu vết | Tách disable sớm khỏi delete theo chính sách |
-| Khóa mọi service account do người nghỉ việc sở hữu | Gián đoạn dịch vụ nhưng vẫn có thể sót truy cập cá nhân | Phân loại danh tính, chuyển chủ sở hữu và xử lý secret phù hợp |
-| Đánh dấu hoàn tất khi còn connector lỗi | Che khuất quyền truy cập tồn tại | Theo dõi ngoại lệ, biện pháp hạn chế và bằng chứng xử lý |
+| Lock only directory | Misses local accounts and app sessions | Inventory access paths and act per system |
+| Change password only | Tokens, keys, and sessions stay usable | Revoke each credential and session type per supported mechanics |
+| Treat API success response as done | Asynchronous tasks or target state unchanged | Track final outcomes and read back state |
+| Auto-lock by email or display name | Locks wrong person or misses renamed accounts | Use stable identifiers and managed mappings |
+| Let provisioning sources keep running unchanged | Accounts or permissions get re-granted | Feed exit status into provisioning decisions |
+| Immediately delete all accounts and data | Loses handover capability or trail preservation | Separate early disable from policy-based delete |
+| Lock all service accounts owned by leaver | Outages while potentially missing personal access | Classify identities, transfer ownership, handle secrets properly |
+| Mark complete while connectors fail | Masks active residual access | Track exceptions, containment, and remediation evidence |
 
-Account disable on exit đạt mục tiêu khi quyết định kết thúc quyền truy cập được chuyển thành trạng thái thực tế có thể kiểm chứng trên các hệ thống liên quan. Khả năng ngăn tái cấp quyền, xử lý phiên và credential, cùng bằng chứng về phần còn lại quyết định hiệu quả của quy trình.
-
+Account disable on exit achieves its goal when access-termination decisions become verifiable actual state across relevant systems. Preventing re-provisioning, handling sessions and credentials, and maintaining honest evidence on remaining gaps determine the process's effectiveness.

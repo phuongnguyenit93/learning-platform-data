@@ -1,389 +1,389 @@
-# Bảo vệ bản sao lưu chứa khóa và thông tin xác thực
+# Protecting Backups Containing Keys and Credentials
 
-Bản sao lưu của hệ thống danh tính có thể chứa khả năng đăng nhập và khả năng tạo danh tính được tin cậy, chứ không chỉ chứa dữ liệu phục vụ khôi phục. Nếu một bản sao lưu chứa private key ký realm hoặc client secret bị đọc trái phép, kẻ tấn công có thể gây ảnh hưởng đến hệ thống đang chạy dù không truy cập được máy chủ Keycloak hiện tại.
+Backups of an identity system can contain login capability and the ability to mint trusted identities, not merely recovery data. If a backup holding realm signing private keys or client secrets is read without authorization, an attacker can affect the running system without ever accessing the live Keycloak server.
 
-Bài học thuộc chương **Khóa và bí mật**, trình bày cách kiểm kê dữ liệu nhạy cảm, thiết kế lưu trữ và quyền giải mã, kiểm chứng khả năng khôi phục, đồng thời tránh làm sống lại credential đã bị thu hồi. Nội dung áp dụng cho Keycloak triển khai trên máy chủ, container, nền tảng điều phối hoặc hạ tầng đám mây, không phụ thuộc ngôn ngữ ứng dụng tích hợp.
+This lesson belongs to the **Keys and Secrets** chapter and covers inventorying sensitive data, designing storage and decryption permissions, verifying recoverability, and avoiding resurrecting revoked credentials. Content applies to Keycloak deployed on servers, containers, orchestration platforms, or cloud infrastructure, independent of integrated application languages.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định loại bí mật và dữ liệu danh tính có thể xuất hiện trong các dạng backup.
-- Phân biệt mã hóa, kiểm tra toàn vẹn, bất biến và khả năng khôi phục.
-- Thiết kế quyền tạo, đọc, giải mã, khôi phục và xóa bản sao lưu.
-- Thực hiện diễn tập restore mà không kết nối nhầm với môi trường thật.
-- Xử lý rủi ro backup bị lộ và rủi ro khôi phục lại khóa hoặc quyền đã bị thu hồi.
+- Identify types of secrets and identity data that may appear in different backup forms.
+- Distinguish encryption, integrity verification, immutability, and recoverability.
+- Design permissions for creating, reading, decrypting, restoring, and deleting backups.
+- Conduct restore drills without accidentally connecting to production environments.
+- Handle leaked backup risks and risks of restoring previously revoked keys or permissions.
 
-## 1. Vì sao backup Keycloak cần mức bảo vệ cao?
+## 1. Why Do Keycloak Backups Require High Protection?
 
-Keycloak là điểm tập trung quản lý người dùng, client, role, group, phiên và quan hệ tin cậy với các hệ thống khác. Backup có thể tập hợp dữ liệu mà ở trạng thái vận hành thường được chia cho nhiều tài khoản và thành phần khác nhau.
+Keycloak centralizes users, clients, roles, groups, sessions, and trust relationships with external systems. Backups can aggregate data that during live operations is segmented across many accounts and components.
 
-Một tài khoản ứng dụng bình thường không đọc được password hash hoặc client secret của ứng dụng khác. Nhưng một file dump cơ sở dữ liệu có thể chứa cả hai nhóm dữ liệu đó. Nếu private key ký realm cũng nằm trong phạm vi backup, người có file có thể sở hữu một phần cốt lõi của miền tin cậy.
+A normal application account cannot read another application's password hashes or client secrets. Yet a single database dump file can contain both. If realm signing private keys also sit inside backup scope, anyone obtaining that file can hold a core part of the trust domain.
 
-Do đó, không phân loại backup đơn thuần là “tệp vận hành”. Cần phân loại theo dữ liệu nhạy cảm nhất mà nó thực sự chứa.
+Therefore, never classify backups merely as "operational files". Classify them according to the most sensitive data they actually contain.
 
-### Tính chất bảo mật khác nhau của các trường dữ liệu
+### Distinct Security Properties of Data Fields
 
-| Dữ liệu có thể xuất hiện | Hậu quả nếu bị đọc trái phép | Lưu ý |
+| Data that may appear | Consequence if read without authorization | Notes |
 |---|---|---|
-| Private key ký của realm | Có thể giả mạo chữ ký mà các bên nhận còn tin | Phụ thuộc key provider và nơi lưu private key thực tế |
-| Client secret, mật khẩu service account liên quan | Có thể mạo danh client theo các phương thức và quyền được cấu hình | Việc đổi secret hiện tại không xóa bản sao trong backup cũ |
-| Password hash và tham số băm | Cho phép thử đoán mật khẩu ngoại tuyến | Hash không phải plaintext nhưng vẫn là dữ liệu nhạy cảm |
-| Seed hoặc secret của OTP | Có thể ảnh hưởng tính độc lập của yếu tố xác thực đó | Không đánh đồng với public key của WebAuthn/passkey |
-| Credential WebAuthn phía máy chủ | Lộ public key, định danh và metadata liên quan | Private key của authenticator thường nằm ở authenticator, không tự xuất hiện trong backup Keycloak |
-| Secret của identity provider, LDAP bind hoặc SMTP | Có thể mở đường truy cập hệ thống ngoài Keycloak | Phạm vi phụ thuộc cấu hình và loại provider |
-| Dữ liệu người dùng, group, role và thuộc tính | Lộ thông tin cá nhân, cơ cấu tổ chức và quyền truy cập | Có thể hỗ trợ tấn công có chủ đích |
-| Phiên và trạng thái token lưu bền | Có thể ảnh hưởng đánh giá phiên, thu hồi và khả năng refresh sau restore | Phụ thuộc phiên bản, chế độ lưu phiên và phạm vi backup |
-| Cấu hình provider hoặc kho bí mật | Có thể chứa secret trực tiếp hoặc tham chiếu đến secret ngoài | Tham chiếu không đồng nghĩa có đủ vật liệu để phục hồi |
+| Realm signing private key | Can forge signatures still trusted by recipients | Depends on key provider and actual private key storage location |
+| Client secrets, related service account passwords | Can impersonate clients via configured methods and permissions | Rotating current secrets does not erase copies in old backups |
+| Password hashes and hashing parameters | Enables offline password guessing | Hashes are not plaintext yet remain sensitive data |
+| OTP seeds or secrets | Can compromise independence of that authentication factor | Do not equate with WebAuthn/passkey public keys |
+| Server-side WebAuthn credentials | Exposes public keys, IDs, and related metadata | Authenticator private keys remain on authenticators, not in Keycloak backups |
+| Identity provider, LDAP bind, or SMTP secrets | Can open access to systems external to Keycloak | Scope depends on configuration and provider type |
+| User data, groups, roles, and attributes | Exposes PII, org structure, and access privileges | Can aid targeted attacks |
+| Persisted sessions and token state | Can affect session checks, revocation, and post-restore refresh behavior | Depends on version, session storage mode, and backup scope |
+| Provider or secret store configs | May hold inline secrets or external references | References alone do not provide material needed to recover |
 
-Không kết luận một backup “không chứa mật khẩu” rồi coi nó an toàn. Password hash có thể bị thử đoán ngoại tuyến; private key, OTP secret và client secret lại có đặc tính khác với password hash.
+Never conclude a backup "contains no passwords" and call it safe. Password hashes can be guessed offline; private keys, OTP secrets, and client secrets carry distinct risks beyond password hashes.
 
-## 2. Phân biệt các dạng bản sao
+## 2. Distinguishing Backup Forms
 
-Một chiến lược có thể bao gồm nhiều loại bản sao với phạm vi và tính nhất quán khác nhau.
+A strategy may encompass multiple copy types with different scopes and consistency guarantees.
 
-### 2.1. Bản sao lưu cơ sở dữ liệu
+### 2.1. Database Backups
 
-Cơ sở dữ liệu lưu nhiều cấu hình và dữ liệu danh tính của Keycloak. Một backup nhất quán của cơ sở dữ liệu là thành phần quan trọng của kế hoạch khôi phục, nhưng không mặc nhiên chứa mọi thứ cần thiết.
+The database stores much of Keycloak's configuration and identity data. A consistent database backup is a core part of recovery plans, yet does not inherently include everything needed.
 
-Phải xác minh riêng:
+Verify separately:
 
-- Khóa được lưu trong cơ sở dữ liệu hay nằm ở hệ thống ngoài.
-- Các secret được lưu trực tiếp hay được tra cứu từ nguồn khác.
-- Phiên nào được lưu bền trong cấu hình đang chạy.
-- Các thành phần LDAP, identity provider và hạ tầng ngoài có cần bản sao hoặc kế hoạch khôi phục riêng không.
+- Whether keys live in the database or in external systems.
+- Whether secrets are stored directly or looked up from external sources.
+- Which sessions are persisted under the running configuration.
+- Whether LDAP, identity providers, and external infrastructure need separate backups or recovery plans.
 
-Backup cơ sở dữ liệu Keycloak không tự sao lưu cơ sở dữ liệu người dùng tại LDAP hoặc hệ thống identity provider bên ngoài.
+A Keycloak database backup does not automatically back up user stores in LDAP or external identity provider systems.
 
-### 2.2. Realm export
+### 2.2. Realm Exports
 
-Realm export có thể phục vụ chuyển dữ liệu hoặc hỗ trợ một số quy trình khôi phục, nhưng không được mặc định tương đương full backup của một hệ thống đang hoạt động.
+Realm exports can assist migration or support certain recovery steps, yet must not be assumed equivalent to a full backup of a live system.
 
-Nội dung export phụ thuộc cách xuất, tùy chọn, phiên bản và loại dữ liệu. Cần kiểm tra thực tế xem có người dùng, credential, cấu hình provider hay các trường nhạy cảm nào. Không suy rằng tệp JSON là dữ liệu đã được làm sạch.
+Export contents depend on export method, options, version, and data types. Inspect actual outputs for users, credentials, provider configurations, and sensitive fields. Never assume a JSON file is sanitized data.
 
-Một cấu hình hiển thị secret dưới dạng dấu sao trong giao diện hoặc một API không chứng minh mọi dạng export đều đã loại bỏ secret. Ngược lại, một bản export thiếu dữ liệu nào đó cũng không chứng minh database backup thiếu dữ liệu đó.
+A UI or API masking secrets as asterisks does not prove every export format strips secrets. Conversely, an export omitting some data does not prove database backups omit that data.
 
-### 2.3. Snapshot máy ảo, volume và container host
+### 2.3. VM, Volume, and Container Host Snapshots
 
-Snapshot có thể chứa nhiều hơn cơ sở dữ liệu:
+Snapshots can contain far more than the database:
 
-- Tệp cấu hình, keystore và secret được mount.
-- Bản sao dump hoặc export tạm chưa được dọn.
-- Log, crash dump và dữ liệu chẩn đoán.
-- Thông tin truy cập dịch vụ hạ tầng.
-- Artifact provider tùy chỉnh hoặc cấu hình triển khai.
+- Config files, keystores, and mounted secrets.
+- Uncleaned temporary dumps or exports.
+- Logs, crash dumps, and diagnostic data.
+- Credentials for accessing infrastructure services.
+- Custom provider artifacts or deployment configs.
 
-Snapshot có mã hóa vẫn cần kiểm soát ai được tạo bản sao, chia sẻ, gắn volume hoặc khởi động máy từ snapshot đó.
+Even encrypted snapshots require controlling who can copy, share, attach volumes, or boot instances from those snapshots.
 
-### 2.4. Backup của secret manager hoặc nền tảng điều phối
+### 2.4. Backups of Secret Managers or Orchestration Platforms
 
-Nếu credential nằm trong secret manager, nền tảng điều phối hoặc cấu hình hạ tầng, backup của những hệ thống này là một phần của miền bảo vệ.
+If credentials reside in secret managers, orchestration platforms, or infrastructure configs, backups of those systems form part of the protection boundary.
 
-Ví dụ, dữ liệu secret trong manifest hoặc bản sao lưu control plane có thể cho phép lấy mật khẩu cơ sở dữ liệu hoặc credential dịch vụ. Việc chỉ mã hóa database dump Keycloak không bảo vệ những đường lấy bí mật này.
+For example, secret data inside control-plane manifests or backups can yield database passwords or service credentials. Encrypting only Keycloak database dumps leaves those credential retrieval paths unprotected.
 
-### 2.5. Bản sao dùng cho phát triển và hỗ trợ
+### 2.5. Copies Used for Development and Support
 
-Một database copy dùng để tái hiện lỗi vẫn là bản sao nhạy cảm. Đổi hostname hoặc xóa vài tên người dùng không loại bỏ private key, password hash, OTP seed và client secret.
+A database copy taken to reproduce a bug remains a sensitive copy. Changing hostnames or deleting a few usernames does not remove private keys, password hashes, OTP seeds, and client secrets.
 
-Ưu tiên dữ liệu tổng hợp hoặc bản đã khử nhạy cảm theo quy trình được kiểm chứng. Nếu phải dùng dữ liệu thật trong điều tra, áp dụng quyền truy cập, mã hóa và thời gian lưu tương ứng với dữ liệu thật.
+Prefer synthetic data or data de-identified through verified procedures. If real data must be used during investigation, apply access controls, encryption, and retention matching real data.
 
-## 3. Bắt đầu bằng bản kê phạm vi backup
+## 3. Start with a Backup Scope Inventory
 
-Trước khi chọn công cụ, hãy lập danh mục rõ ràng:
+Before selecting tools, build a clear inventory:
 
-| Thành phần | Nơi lưu nguồn | Có secret/dữ liệu nhạy cảm? | Cần để restore? | Chủ sở hữu |
+| Component | Source storage | Contains secrets/sensitive data? | Needed for restore? | Owner |
 |---|---|---|---|---|
-| Database Keycloak | Hệ quản trị cơ sở dữ liệu | Có | Có | Đội dữ liệu và danh tính |
-| Cấu hình triển khai | Kho cấu hình | Có thể có hoặc có tham chiếu | Có | Đội nền tảng |
-| Secret truy cập database | Secret manager | Có | Có | Đội nền tảng |
-| Private key/keystore ngoài | Kho khóa tương ứng | Có hoặc chỉ có tham chiếu | Tùy thiết kế | Đội quản lý khóa |
-| Provider tùy chỉnh | Kho artifact | Có thể có logic nhạy cảm | Tùy triển khai | Đội phát triển |
-| LDAP/IdP ngoài | Hệ thống ngoài | Có | Cần kế hoạch phụ thuộc | Đội sở hữu hệ thống ngoài |
-| Cấu hình TLS/DNS/gateway | Hạ tầng | Có thể có | Có | Đội hạ tầng |
+| Keycloak database | DBMS | Yes | Yes | Data and identity teams |
+| Deployment configs | Config store | Possibly or references | Yes | Platform team |
+| Database access secrets | Secret manager | Yes | Yes | Platform team |
+| External private keys/keystores | Corresponding key store | Yes or references only | Design-dependent | Key management team |
+| Custom providers | Artifact registry | May contain sensitive logic | Deployment-dependent | Development team |
+| External LDAP/IdP | External systems | Yes | Needs dependency plan | External system owners |
+| TLS/DNS/gateway configs | Infrastructure | Possibly | Yes | Infrastructure team |
 
-Với mỗi nhóm bản sao, ghi thêm:
+For each copy group, also document:
 
-- Mức phân loại, thời gian giữ và vị trí được phép lưu.
-- Ai có quyền tạo, đọc, giải mã, restore, xóa hoặc thay chính sách retention.
-- Khóa mã hóa nào được dùng và cách khôi phục quyền dùng khóa.
-- Chu kỳ backup, RPO và RTO mà quy trình đã kiểm chứng.
-- Phương pháp kiểm tra toàn vẹn và lần restore thành công gần nhất.
+- Classification level, retention period, and permitted storage locations.
+- Who can create, read, decrypt, restore, delete, or alter retention policies.
+- Which encryption keys are used and how key access is recovered.
+- Backup schedule, verified RPO, and verified RTO.
+- Integrity verification method and date of last successful restore.
 
-**RPO** là mức mất dữ liệu theo thời gian có thể chấp nhận. **RTO** là thời gian mục tiêu để khôi phục dịch vụ. Hai chỉ tiêu này phải bao gồm cả dữ liệu danh tính lẫn khả năng lấy lại cấu hình và khóa cần thiết.
+**RPO** is the acceptable data-loss window in time. **RTO** is the target duration to restore service. Both metrics must cover identity data as well as retrieving necessary configs and keys.
 
-## 4. Bốn thuộc tính phải thiết kế riêng
+## 4. Four Properties to Design Separately
 
-### 4.1. Tính bí mật
+### 4.1. Confidentiality
 
-Ngăn người không có quyền đọc nội dung backup. Mã hóa là công cụ quan trọng, nhưng chỉ có giá trị khi đường lấy khóa giải mã cũng được bảo vệ.
+Prevent unauthorized reading of backup contents. Encryption is an essential tool, yet holds value only when paths to decryption keys are equally protected.
 
-### 4.2. Tính toàn vẹn và xác thực nguồn
+### 4.2. Integrity and Origin Authentication
 
-Phát hiện backup bị hỏng hoặc bị thay thế. Một giá trị SHA-256 giúp phát hiện thay đổi khi giá trị tham chiếu được giữ đáng tin cậy. Nếu kẻ tấn công có thể sửa cả backup lẫn file checksum, một checksum đặt cạnh backup không đủ chứng minh nguồn gốc.
+Detect corrupted or tampered backups. A SHA-256 digest detects modification when the reference value is stored trustworthily. If an attacker can modify both backup and checksum file, a checksum sitting beside the backup fails to prove origin.
 
-Có thể dùng cơ chế xác thực của định dạng mã hóa, manifest có chữ ký hoặc biện pháp kiểm chứng nguồn phù hợp. Đừng tự ghép thuật toán mật mã khi công cụ backup và nền tảng đã có cơ chế được thiết kế, kiểm thử cho mục đích này.
+Use authenticated encryption formats, signed manifests, or appropriate origin-verification mechanisms. Do not stitch custom cryptography together when backup tools and platforms already offer tested built-in mechanisms.
 
-### 4.3. Khả năng chống xóa và sửa
+### 4.3. Immutability and Tamper Resistance
 
-Bất biến, versioning và quyền lưu trữ tách biệt giúp giảm rủi ro ransomware hoặc thao tác nhầm. Chúng không ngăn việc đọc trộm nếu người dùng vẫn có quyền đọc và giải mã.
+Immutability, versioning, and separated storage permissions curb ransomware or accidental deletion risks. They do not block unauthorized reading if someone still holds read and decryption permissions.
 
-Versioning cũng không tự bảo đảm không ai xóa được mọi phiên bản. Cần kiểm tra các quyền quản trị, khả năng đổi chính sách, thời hạn bảo vệ và đường truy cập đặc quyền.
+Versioning also does not guarantee nobody can delete all versions. Check administrative privileges, policy-modification rights, protection locks, and privileged access paths.
 
-### 4.4. Khả năng khôi phục
+### 4.4. Recoverability
 
-Một backup được mã hóa đúng nhưng mất khóa giải mã là một backup không dùng được. Một file có checksum đúng nhưng dữ liệu không nhất quán vẫn có thể không khôi phục được hệ thống.
+A properly encrypted backup whose decryption key is lost is an unusable backup. A file with a matching checksum yet inconsistent data can still fail to restore the system.
 
-Khả năng khôi phục phải được chứng minh qua restore thử, với phiên bản phần mềm, schema và các thành phần phụ thuộc phù hợp.
+Recoverability must be proven through test restores using matching software versions, schemas, and dependencies.
 
-## 5. Thiết kế mã hóa và quản lý khóa
+## 5. Designing Encryption and Key Management
 
-Một kiến trúc phổ biến dùng mã hóa bao thư: mỗi backup hoặc nhóm dữ liệu được mã hóa bằng data encryption key; khóa dữ liệu được bảo vệ bằng khóa quản lý tại KMS/HSM hoặc hệ thống quản lý khóa tương ứng.
+A common architecture uses envelope encryption: each backup or dataset is encrypted with a data encryption key; data keys are protected by a key managed in KMS/HSM or equivalent key management system.
 
 ```mermaid
 flowchart LR
-    DB[(Dữ liệu Keycloak)] --> JOB[Job backup được giới hạn quyền]
-    JOB --> ENC[Mã hóa bằng công cụ đã kiểm chứng]
-    KMS[Hệ thống quản lý khóa] --> ENC
-    ENC --> STORE[(Kho backup mã hóa)]
-    RESTORE[Định danh restore có quyền giới hạn] --> STORE
+    DB[(Keycloak data)] --> JOB[Least-privilege backup job]
+    JOB --> ENC[Encrypt with verified tool]
+    KMS[Key management system] --> ENC
+    ENC --> STORE[(Encrypted backup store)]
+    RESTORE[Scoped restore identity] --> STORE
     RESTORE --> KMS
-    STORE --> ISO[Môi trường khôi phục cách ly]
+    STORE --> ISO[Isolated recovery environment]
     KMS --> ISO
 ```
 
-Điểm cần thiết kế là **ai có thể kết hợp ciphertext với khả năng giải mã**. Mã hóa phía lưu trữ có thể bảo vệ ổ đĩa bị lấy ra, nhưng một tài khoản được phép tải object và giải mã theo chính sách hiện tại vẫn có thể đọc nội dung.
+The critical design point is **who can combine ciphertext with decryption capability**. Storage-side encryption can protect stolen physical disks, yet an account permitted by active policy to download objects and decrypt can still read contents.
 
-### Phân tách quyền
+### Separation of Duties
 
-Có thể phân chia:
+Separate roles as follows:
 
-- Job backup đọc dữ liệu nguồn và ghi backup vào đích được chỉ định.
-- Tài khoản giám sát chỉ đọc metadata và kết quả backup.
-- Tài khoản restore có quyền đọc và giải mã theo phạm vi cần thiết.
-- Người quản trị khóa quản lý vòng đời khóa, với quy trình hạn chế khả năng sử dụng tùy tiện.
-- Người quản trị retention/xóa không mặc nhiên có quyền đọc plaintext.
+- Backup job reads source data and writes backups to designated destinations.
+- Monitoring account reads only metadata and backup job status.
+- Restore account holds scoped read and decryption rights as needed.
+- Key administrator manages key lifecycle with processes limiting arbitrary usage.
+- Retention/deletion administrator does not automatically hold plaintext read rights.
 
-Mức phân tách cụ thể phụ thuộc nền tảng. Không phải công cụ nào cũng hỗ trợ mọi tách biệt theo cùng cách, nên cần kiểm tra quyền hiệu lực thay vì chỉ tên role.
+Exact separation granularity depends on the platform. Not every tool enforces every boundary identically, so verify effective permissions rather than role names alone.
 
-### Những cách làm làm mất tác dụng của mã hóa
+### Practices That Defeat Encryption
 
-- Lưu password giải mã trong cùng thư mục hoặc cùng object metadata mà người tải backup đọc được.
-- Dùng một tài khoản rộng quyền để vừa lấy backup, vừa giải mã, vừa xóa log và thay retention.
-- Tạo plaintext dump ở đĩa tạm không được bảo vệ rồi chỉ mã hóa sau khi sao chép xong.
-- Đưa khóa giải mã vào command line, log pipeline hoặc tệp cấu hình dễ truy cập.
-- Mã hóa bản chính nhưng để bản upload dở, bản tạm hoặc bản debug ở nơi công khai.
+- Storing decryption passwords in the same directory or object metadata readable by backup downloaders.
+- Using one broad-privilege account to take backups, decrypt, delete logs, and alter retention.
+- Writing plaintext dumps to unprotected scratch disks and encrypting only after copying finishes.
+- Passing decryption keys on command lines, pipeline logs, or easily accessed config files.
+- Encrypting final archives while leaving partial uploads, temp files, or debug dumps publicly exposed.
 
-Nếu công cụ cần tạo tệp tạm, bảo vệ vị trí tạm, giới hạn quyền và quản lý thời gian tồn tại của nó. Trên SSD, snapshot hoặc storage có versioning, xóa file thông thường không phải bảo đảm dữ liệu không còn có thể phục hồi.
+If tooling requires temporary files, protect scratch locations, restrict permissions, and bound their lifetime. On SSDs, snapshots, or versioned storage, ordinary file deletion does not guarantee data is unrecoverable.
 
-### Vòng đời khóa mã hóa backup
+### Backup Encryption Key Lifecycle
 
-Khóa mã hóa backup khác với khóa ký realm bên trong backup. Xoay khóa ký realm không tự đổi khóa mã hóa backup; xoay khóa mã hóa backup cũng không làm private key ký realm bên trong hết hiệu lực.
+Backup encryption keys differ from realm signing keys inside backups. Rotating realm signing keys does not rotate backup encryption keys; rotating backup encryption keys does not invalidate realm signing private keys stored inside backups.
 
-Khi luân chuyển khóa mã hóa, phải bảo đảm backup còn trong thời gian giữ vẫn giải mã được theo chính sách. Không xóa khóa chỉ vì khóa đó không còn dùng để tạo backup mới.
+When rotating encryption keys, ensure backups still within retention remain decryptable per policy. Do not delete a key merely because it is no longer used to write new backups.
 
-Cần ghi nhận rõ những backup nào phụ thuộc phiên bản khóa nào. Trước khi hủy khóa, kiểm tra retention, yêu cầu khôi phục và bản sao của các khóa liên quan. Nếu dùng hủy khóa như cơ chế tiêu hủy dữ liệu, phải hiểu giới hạn do bản sao khóa, plaintext đã xuất và các bản sao nằm ngoài phạm vi quản lý.
+Track precisely which backups depend on which key versions. Before destroying a key, check retention, recovery requirements, and copies of related keys. If relying on key destruction as data erasure, understand limits posed by key copies, exported plaintext, and unmanaged replicas.
 
-## 6. Tạo backup nhất quán và hạn chế dữ liệu tạm
+## 6. Creating Consistent Backups and Limiting Scratch Data
 
-Dùng phương pháp backup được hệ quản trị cơ sở dữ liệu hỗ trợ và bảo đảm mức nhất quán cần thiết. Copy tùy ý các file của database đang chạy có thể tạo một bản không khôi phục được.
+Use backup methods supported by your DBMS that provide required consistency guarantees. Arbitrarily copying files of a running database can yield an unrecoverable backup.
 
-Với cơ chế database snapshot hoặc point-in-time recovery, phải hiểu các log giao dịch, mốc phục hồi và thành phần phụ thuộc. Không ghép một snapshot database ở thời điểm này với cấu hình hoặc kho khóa không tương thích ở thời điểm khác rồi giả định chúng tạo thành trạng thái hợp lệ.
+With database snapshots or point-in-time recovery, understand transaction logs, recovery points, and dependencies. Never pair a database snapshot from one timestamp with incompatible configs or key stores from another timestamp and assume they form a valid state.
 
-Một pipeline hợp lý có thể đi qua các giai đoạn:
+A sound pipeline progresses through:
 
-1. Xác nhận đúng nguồn, đúng môi trường và đủ dung lượng/quyền.
-2. Tạo bản sao theo phương pháp nhất quán được hỗ trợ.
-3. Mã hóa, kiểm chứng kết quả và ghi manifest không chứa secret.
-4. Chuyển tới kho lưu trữ đã giới hạn quyền.
-5. Xác minh việc lưu thành công và chính sách bảo vệ có hiệu lực.
-6. Dọn dữ liệu tạm theo chính sách và ghi trạng thái thực thi.
+1. Verify right source, environment, and sufficient capacity/permissions.
+2. Capture a copy via a supported consistent method.
+3. Encrypt, verify results, and write a secret-free manifest.
+4. Transfer to a permission-restricted storage repository.
+5. Verify storage success and active protection policies.
+6. Clean temporary data per policy and record execution status.
 
-Nếu mã hóa hoặc upload thất bại, job không được báo “backup thành công” chỉ vì lệnh dump đã hoàn tất. Trạng thái thành công phải bao phủ artifact cuối cùng có thể sử dụng.
+If encryption or upload fails, the job must never report "backup succeeded" merely because the dump command finished. Success status must cover the final usable artifact.
 
-### Manifest phục vụ khôi phục
+### Manifest for Recovery
 
-Một manifest có thể chứa:
+A manifest might contain:
 
 ```yaml
 backupId: iam-prod-2026-11-30-0100
 sourceEnvironment: production
 createdAt: '2026-11-30T01:00:00Z'
 backupType: database-consistent-backup
-applicationVersion: '<phiên bản đã ghi nhận>'
-databaseVersion: '<phiên bản đã ghi nhận>'
-encryptionKeyReference: '<định danh khóa, không phải vật liệu khóa>'
-retentionClass: '<chính sách áp dụng>'
-restoreProcedureVersion: '<phiên bản quy trình>'
-integrityEvidenceReference: '<tham chiếu bằng chứng toàn vẹn>'
+applicationVersion: '<recorded-version>'
+databaseVersion: '<recorded-version>'
+encryptionKeyReference: '<key-identifier-not-key-material>'
+retentionClass: '<applied-policy>'
+restoreProcedureVersion: '<procedure-version>'
+integrityEvidenceReference: '<integrity-evidence-reference>'
 ```
 
-Không ghi database password, client secret, private key hay bearer token vào manifest. Một số metadata như tên môi trường hoặc cấu trúc hệ thống cũng có thể nhạy cảm; quyền đọc manifest vẫn cần được xác định.
+Never write database passwords, client secrets, private keys, or bearer tokens into manifests. Metadata such as environment names or system topology can still be sensitive; read access to manifests must remain defined.
 
-## 7. Phân quyền và theo dõi kho backup
+## 7. Authorizing and Monitoring Backup Repositories
 
-Đánh giá các quyền theo hành động cụ thể:
+Evaluate permissions by specific action:
 
-| Hành động | Rủi ro | Biện pháp cần xem xét |
+| Action | Risk | Control to consider |
 |---|---|---|
-| Tạo hoặc ghi backup | Đưa dữ liệu ra sai đích hoặc thay bản sao tốt bằng bản giả | Giới hạn đích ghi, nguồn và định danh job |
-| Liệt kê metadata | Lộ cấu trúc, lịch backup và tên môi trường | Quyền đọc metadata theo nhu cầu |
-| Tải backup | Tạo bản sao ciphertext để tấn công hoặc sử dụng về sau | Hạn chế principal, điều kiện truy cập và audit |
-| Giải mã | Đọc toàn bộ bí mật bên trong | Quyền riêng, thời hạn truy cập và kiểm soát ngữ cảnh |
-| Restore | Làm lộ dữ liệu tại môi trường đích hoặc phục hồi quyền cũ | Môi trường cách ly và quy trình kiểm chứng |
-| Xóa hoặc đổi retention | Phá khả năng phục hồi hoặc giữ dữ liệu quá lâu | Quyền quản trị tách biệt, bảo vệ thay đổi |
-| Chia sẻ snapshot/object | Mở rộng phạm vi đọc sang tài khoản hoặc tổ chức khác | Chặn chia sẻ ngoài phạm vi, theo dõi policy |
+| Create or write backup | Exfiltrating data to wrong target or replacing good backups with fake ones | Restrict write targets, sources, and job identity |
+| List metadata | Leaks structure, backup schedules, and environment names | Need-to-know metadata read access |
+| Download backup | Creates offline ciphertext copies for later attack or abuse | Restrict principals, access conditions, and audit |
+| Decrypt | Reads all embedded secrets | Dedicated permission, time-bounded access, context controls |
+| Restore | Exposes data in target environment or revives old permissions | Isolated environments and verification workflows |
+| Delete or alter retention | Destroys recoverability or retains data too long | Separated admin privileges, change locks |
+| Share snapshots/objects | Expands read access to other accounts or orgs | Block out-of-scope sharing; monitor policies |
 
-Cảnh báo có giá trị khi phát hiện các thay đổi như:
+Alerts are valuable when detecting changes such as:
 
-- Một principal mới được cấp quyền tải hoặc giải mã backup.
-- Tải dữ liệu hàng loạt hoặc dùng khóa giải mã ngoài lịch và ngữ cảnh dự kiến.
-- Đổi bucket policy, public access, retention hoặc cơ chế chống xóa.
-- Thay đổi hoặc vô hiệu khóa mà nhiều backup còn phụ thuộc.
-- Backup không được tạo đúng hạn hoặc restore test liên tiếp thất bại.
+- A new principal granted backup download or decryption rights.
+- Bulk data downloads or decryption key usage outside expected schedules and contexts.
+- Bucket policy, public access, retention, or immutability lock changes.
+- Modifications or disabling of keys on which multiple backups still depend.
+- Missed scheduled backups or consecutive failed restore tests.
 
-Log audit cần được lưu ở nơi không dễ bị xóa cùng với kho backup. Log không được chứa plaintext bí mật dùng trong quá trình sao lưu hoặc khôi phục.
+Audit logs must be stored where they cannot easily be deleted alongside the backup store. Logs must never contain plaintext secrets used during backup or restore.
 
-## 8. Restore thử phải được cách ly trước khi khởi động
+## 8. Test Restores Must Be Isolated Before Startup
 
-Một bản khôi phục có thể chứa hostname, client secret, SMTP credential, LDAP bind credential và cấu hình identity provider thật. Nếu khởi động nó trong mạng có quyền truy cập production, nó có thể kết nối nhầm tới cơ sở dữ liệu, cluster, provider hoặc dịch vụ ngoài.
+A restored copy can contain real hostnames, client secrets, SMTP credentials, LDAP bind credentials, and identity provider configs. Booting it on a network able to reach production can cause it to accidentally connect to production databases, clusters, providers, or external services.
 
-Do đó, cách ly phải được thiết lập **trước khi khởi động** bản khôi phục. Không dựa vào kế hoạch “khởi động rồi vào giao diện tắt kết nối” vì tác động có thể đã xảy ra.
+Therefore, isolation must be established **before booting** the restored instance. Never rely on "boot up and disable connections in the UI afterward" because side effects may already occur.
 
-### Trình tự diễn tập an toàn
+### Safe Drill Sequence
 
-1. Chuẩn bị môi trường đích có định danh, mạng và storage riêng.
-2. Chặn đường vào production và đường ra ngoài không cần thiết.
-3. Xác minh chuỗi kết nối database, thông số cluster/cache, DNS và cấu hình lưu trữ đều chỉ tới môi trường thử.
-4. Lấy và giải mã backup bằng định danh được cấp quyền cho diễn tập.
-5. Khôi phục database/cấu hình theo quy trình tương thích.
-6. Thay hoặc vô hiệu các credential và kết nối ngoài trước khi mở những đường mạng tương ứng.
-7. Khởi động trong phạm vi cách ly và kiểm tra chức năng bằng tài khoản/test client được phép.
-8. Ghi thời gian phục hồi, dữ liệu bị thiếu và lỗi gặp phải; sau đó xử lý tài nguyên diễn tập theo chính sách.
+1. Prepare a target environment with dedicated identity, network, and storage.
+2. Block paths into production and unnecessary outbound paths.
+3. Verify database connection strings, cluster/cache parameters, DNS, and storage configs all point to the test environment.
+4. Fetch and decrypt the backup using an authorized drill identity.
+5. Restore database/configurations per compatible procedures.
+6. Replace or disable external credentials and connections before opening corresponding network routes.
+7. Start inside the isolated boundary and test functionality using authorized test accounts/clients.
+8. Record recovery duration, data gaps, and encountered errors; then dispose of drill resources per policy.
 
-Không đưa bản clone có cùng issuer production lên địa chỉ mà người dùng, API hoặc đối tác có thể vô tình tin. Một bản clone có private key production cũng cần được bảo vệ tương đương dữ liệu nguồn cho đến khi khóa và danh tính đã được thay theo mục đích thử nghiệm.
+Never expose a clone carrying the same production issuer at an address users, APIs, or partners might inadvertently trust. A clone holding production private keys must also receive protection equal to source data until keys and identities are swapped for testing.
 
-### Kiểm tra chức năng gì?
+### What Functionality to Check?
 
-- Realm, client, role và group có đúng trạng thái dự kiến không.
-- Tài khoản kiểm thử có đăng nhập được theo flow đã chọn không.
-- Client kiểm thử có xác thực và lấy token đúng quyền không.
-- MFA và federation được kiểm chứng bằng môi trường/phụ thuộc thử phù hợp.
-- Các key provider và secret provider có lấy được vật liệu cần thiết không.
-- Dữ liệu/phiên có phù hợp với RPO đã cam kết không.
-- Việc phục hồi có làm lộ secret trong log, dashboard hoặc tệp tạm không.
+- Realms, clients, roles, and groups match expected state.
+- Test accounts can log in via selected flows.
+- Test clients authenticate and obtain tokens with proper claims.
+- MFA and federation are verified using appropriate test dependencies.
+- Key providers and secret providers fetch required material.
+- Data/sessions match committed RPO.
+- Recovery does not leak secrets into logs, dashboards, or temporary files.
 
-Nếu private key nằm trong HSM/KMS ngoài và backup chỉ chứa tham chiếu, bài kiểm thử phải bao gồm khả năng dùng đúng khóa trong quy trình phục hồi. Backup database thành công không chứng minh đã phục hồi được chức năng ký.
+If private keys reside in an external HSM/KMS and backups store only references, testing must include verifying the recovery workflow can actually use the right key. A successful database restore alone does not prove signing capability was recovered.
 
-## 9. Rủi ro đặc biệt: phục hồi lại bí mật và quyền đã thu hồi
+## 9. Special Risk: Resurrecting Revoked Secrets and Privileges
 
-Giả sử:
+Suppose:
 
-- Ngày 1: backup chứa client secret S0 và khóa ký K0.
-- Ngày 5: S0 bị lộ, được thay bằng S1; K0 cũng được loại khỏi tập khóa tin cậy sau một sự cố riêng.
-- Ngày 10: hệ thống được restore từ backup ngày 1.
+- Day 1: backup captures client secret S0 and signing key K0.
+- Day 5: S0 leaks and is replaced by S1; K0 is also removed from trusted keys after a separate incident.
+- Day 10: the system is restored from Day 1's backup.
 
-Nếu không có bước đối chiếu, bản khôi phục có thể chấp nhận S0 trở lại hoặc đưa K0 trở lại nguồn public key được công bố. Một credential từng bị chặn có thể có hiệu lực trở lại.
+Without a reconciliation step, the restored system could accept S0 again or re-publish K0 in JWKS. A previously blocked credential can regain validity.
 
-Tương tự, backup cũ có thể phục hồi:
+Similarly, old backups can restore:
 
-- Tài khoản quản trị đã bị khóa hoặc xóa.
-- Role/group membership đã bị thu hồi.
-- Identity provider không còn được tin cậy.
-- Redirect URI hoặc client policy cũ có vấn đề.
-- Session hoặc trạng thái liên quan đã bị thu hồi, nếu chúng nằm trong phạm vi dữ liệu khôi phục.
+- Locked or deleted administrator accounts.
+- Revoked role/group memberships.
+- Untrusted identity providers.
+- Problematic old redirect URIs or client policies.
+- Revoked sessions or state, if included in restored data scope.
 
-Đây là vấn đề an ninh của RPO: mất các thay đổi bảo mật gần đây có thể quan trọng hơn mất một số dữ liệu thông thường.
+This is the security side of RPO: losing recent security changes can matter more than losing ordinary recent records.
 
-### Cần một nguồn đối chiếu ngoài trạng thái được phục hồi
+### Maintain a Reconciliation Source Outside Restored State
 
-Duy trì bản ghi được bảo vệ về các thay đổi bảo mật quan trọng, chẳng hạn:
+Maintain a protected record of critical security changes, such as:
 
-- Public-key fingerprint hoặc định danh khóa đã bị loại bỏ vì lộ khóa.
-- Client/credential cần thay trước khi mở lại dịch vụ.
-- Tài khoản và quyền phải tiếp tục bị vô hiệu.
-- Phiên hoặc phạm vi truy cập cần được xử lý lại.
-- Mốc cấu hình an toàn và những thay đổi bắt buộc sau mốc backup.
+- Public-key fingerprints or key IDs removed due to key compromise.
+- Clients/credentials that must be rotated before reopening service.
+- Accounts and privileges that must remain disabled.
+- Sessions or access scopes requiring re-handling.
+- Security config baselines and mandatory changes post-backup timestamp.
 
-Nguồn đối chiếu này không nên bị khôi phục lùi cùng chính database mà nó phải kiểm tra. Nó cần quyền truy cập và tính toàn vẹn phù hợp; không phải một tệp ghi chú công khai chứa secret cũ.
+This reconciliation source should not be rolled back alongside the very database it must audit. It needs appropriate access controls and integrity protection; not a public note containing old secrets.
 
-Trước khi đưa hệ thống restore trở lại phục vụ, áp dụng lại các thay đổi thu hồi bắt buộc, xác minh cấu hình và kiểm tra bên nhận. Việc tạo một khóa mới trên bản khôi phục vẫn phải đi kèm phân phối lòng tin và xử lý khóa cũ phù hợp.
+Before returning a restored system to production service, re-apply mandatory revocations, verify configurations, and check recipients. Generating a new key on a restored instance must still be paired with proper trust distribution and old-key handling.
 
-## 10. Khi backup bị lộ
+## 10. When a Backup Is Compromised
 
-Phân loại sự cố theo dữ liệu thực tế có thể bị đọc, không chỉ theo tên file.
+Classify incidents by what data could actually be read, not merely by filename.
 
-### Nếu chỉ có ciphertext bị lấy
+### If Only Ciphertext Was Taken
 
-Đánh giá thuật toán/công cụ mã hóa, cách bảo vệ khóa, quyền KMS, audit giải mã, khả năng khóa cũng bị lộ và những bản plaintext khác. Không tự kết luận “đã mã hóa nên không có sự cố”, cũng không tự kết luận mọi dữ liệu bên trong chắc chắn đã bị đọc.
+Assess encryption algorithm/tooling, key protection, KMS permissions, decryption audits, whether keys also leaked, and any alternate plaintext copies. Neither assume "encrypted means no incident" nor assume all contents were automatically read.
 
-### Nếu có khả năng plaintext bị đọc
+### If Plaintext May Have Been Read
 
-Phạm vi điều tra có thể gồm:
+Investigation scope may include:
 
-- Private key ký: những realm, loại token/assertion và bên nhận còn tin khóa đó.
-- Client secret: client, grant, service account và tài nguyên có thể bị truy cập.
-- Password hash: thuật toán, tham số, mật khẩu yếu và phạm vi tài khoản cần xử lý.
-- OTP secret: yếu tố MFA và quy trình đăng ký lại phù hợp.
-- LDAP/SMTP/IdP credential: hệ thống ngoài và quyền tương ứng.
-- Dữ liệu cá nhân: người dùng, thuộc tính và dữ liệu đã bị truy cập.
+- Signing private keys: which realms, token/assertion types, and recipients still trust them.
+- Client secrets: clients, grants, service accounts, and reachable resources.
+- Password hashes: algorithms, work factors, weak passwords, and affected user scope.
+- OTP secrets: MFA factors and appropriate re-enrollment workflows.
+- LDAP/SMTP/IdP credentials: external systems and corresponding privileges.
+- Personal data: users, attributes, and accessed records.
 
-Không áp dụng cùng một biện pháp cho mọi nhóm. Thay client secret không chặn token giả ký bằng private key realm đã lộ; đổi mật khẩu người dùng không tự thu hồi mọi credential bên ngoài; xóa file backup công khai không thu hồi các bản đã được tải xuống.
+Never apply a single blanket action across all groups. Rotating client secrets does not stop forged tokens signed with leaked realm private keys; resetting user passwords does not revoke external credentials; deleting a public backup file does not recall downloaded copies.
 
-### Các hành động nền tảng
+### Core Response Actions
 
-1. Chặn đường truy cập trái phép và bảo toàn bằng chứng cần thiết.
-2. Kiểm tra cả quyền lấy backup lẫn quyền giải mã và các tài khoản quản trị liên quan.
-3. Xác định nội dung backup, khoảng thời gian và hệ thống có thể chịu ảnh hưởng.
-4. Thay/thu hồi credential theo từng loại và xử lý lòng tin vào khóa bị lộ.
-5. Điều tra token, phiên, đăng nhập và thay đổi nghiệp vụ có thể phát sinh.
-6. Cập nhật quy trình backup, restore và nguồn đối chiếu thu hồi để tránh tái diễn.
+1. Block unauthorized access paths and preserve necessary evidence.
+2. Audit both backup retrieval rights, decryption rights, and related admin accounts.
+3. Determine backup contents, timeframe, and potentially affected systems.
+4. Rotate/revoke credentials by category and address trust in compromised keys.
+5. Investigate tokens, sessions, logins, and business changes that may have occurred.
+6. Update backup, restore, and revocation reconciliation workflows to prevent recurrence.
 
-Giữ bằng chứng sự cố theo quy trình không đồng nghĩa tiếp tục để dữ liệu nhạy cảm ở vị trí mà nhiều người có thể đọc.
+Preserving incident evidence per procedure never justifies leaving sensitive data in broadly readable locations.
 
-## 11. Retention, xóa và bản sao ngoài kiểm soát trực tiếp
+## 11. Retention, Deletion, and Copies Outside Direct Control
 
-Giữ backup lâu hơn làm tăng khả năng phục hồi theo thời gian, đồng thời tăng số lượng phiên bản chứa dữ liệu và secret cũ. Retention cần dựa trên mục tiêu phục hồi và yêu cầu dữ liệu của tổ chức.
+Longer retention extends recovery reach over time while multiplying copies containing old data and secrets. Retention should balance recovery objectives and organizational data requirements.
 
-Khi hết thời gian giữ, kiểm tra phạm vi xóa gồm:
+When retention expires, verify deletion scope includes:
 
-- Các object version, snapshot và bản sao liên vùng.
-- Bản sao tại hệ thống backup thứ hai.
-- Tệp tạm, staging area và máy dùng để diễn tập.
-- Artifact hoặc attachment được tạo trong quá trình hỗ trợ.
-- Khóa mã hóa còn giữ vì các backup khác vẫn cần dùng.
+- Object versions, snapshots, and cross-region replicas.
+- Copies on secondary backup systems.
+- Temp files, staging areas, and drill machines.
+- Artifacts or attachments created during support cases.
+- Encryption keys retained because other backups still require them.
 
-Bản sao bất biến có thể chưa xóa được trước khi hết thời hạn đã đặt. Khi thiết kế, phải hiểu tác động của việc này tới nhu cầu xóa dữ liệu và xử lý sự cố; không hứa rằng có thể xóa ngay mọi bản sao.
+Immutable copies may not be deletable before their lock period expires. When designing, understand this impact on erasure requests and incident handling; never promise instant deletion of every copy.
 
-Việc hủy backup không thay thế cho thu hồi credential khi đã có khả năng lộ. Một kẻ tấn công đã giữ private key hoặc secret vẫn giữ khả năng đó dù bản sao nguồn đã bị xóa.
+Destroying backups does not substitute for revoking credentials when exposure is possible. An attacker already holding a private key or secret keeps that capability even after source backup copies are erased.
 
-## 12. Ví dụ thiết kế cho một nền tảng học tập
+## 12. Design Example for a Learning Platform
 
-Một nền tảng có Keycloak dùng database riêng, secret manager lưu mật khẩu database và một provider dùng khóa ký ngoài database.
+A platform runs Keycloak with a dedicated database, a secret manager holding database passwords, and a key provider using signing keys outside the database.
 
-Thiết kế backup cần bảo vệ ba nhóm thay vì chỉ một file dump:
+Backup design must protect three groups rather than just one dump file:
 
-| Nhóm | Bảo vệ và phụ thuộc khôi phục |
+| Group | Protection and recovery dependency |
 |---|---|
-| Backup database | Mã hóa, lưu trữ chống xóa, quyền đọc/giải mã giới hạn, restore nhất quán |
-| Cấu hình và tham chiếu secret | Version hóa an toàn; không ghi secret trực tiếp; có cách phục hồi quyền truy cập secret manager |
-| Khóa ký ngoài database | Có kế hoạch tính sẵn sàng/khôi phục phù hợp với nhà cung cấp khóa; kiểm thử khả năng ký sau restore |
+| Database backups | Encrypted, tamper-resistant storage, restricted read/decrypt rights, consistent restore |
+| Configs and secret references | Secure versioning; no inline secrets; ability to recover secret manager access |
+| External signing keys | Availability/recovery plan matching key provider; verify signing post-restore |
 
-Job backup chỉ được ghi tới đích quy định. Người theo dõi job không mặc nhiên có quyền giải mã. Việc restore sử dụng định danh riêng trong môi trường cách ly, với audit cho thao tác lấy backup và dùng khóa.
+The backup job writes only to its designated target. Job monitors do not automatically hold decryption rights. Restores run under a dedicated identity in an isolated environment, with auditing on backup retrieval and key usage.
 
-Trong diễn tập, nhóm phát hiện database restore thành công nhưng provider không truy cập được khóa ký do thiếu quyền hạ tầng. Kết quả này là một lỗi khôi phục cần sửa; không được báo hoàn thành chỉ vì Keycloak mở được trang quản trị.
+During a drill, the team finds the database restores cleanly yet the provider cannot access the signing key due to missing infrastructure permissions. That result is a recovery failure to fix; never declare completion merely because Keycloak's admin page loads.
 
-Ở một diễn tập khác, bản backup chứa cấu hình client trước khi secret được thu hồi. Nguồn ghi nhận thay đổi bảo mật buộc nhóm thay credential liên quan trước khi mở dịch vụ. Nhờ đó, hệ thống không chấp nhận trở lại secret đã bị lộ.
+In another drill, a backup contains client config predating a secret revocation. The security-change log forces the team to rotate the affected credential before opening service. Consequently, the system never re-accepts the leaked secret.
 
-## 13. Tiêu chí đánh giá một quy trình backup an toàn
+## 13. Evaluation Criteria for a Secure Backup Process
 
-Một quy trình đủ tin cậy cần có bằng chứng rằng:
+A trustworthy process needs evidence that:
 
-- Đã biết dữ liệu nhạy cảm nào nằm trong từng loại bản sao.
-- Dữ liệu được bảo vệ khi truyền, khi lưu và trong giai đoạn tạm.
-- Quyền đọc backup và khả năng giải mã được kiểm soát theo nhu cầu.
-- Backup không dễ bị xóa/sửa cùng với hệ thống nguồn.
-- Có cách xác minh tính toàn vẹn và nguồn của artifact phục hồi.
-- Khóa mã hóa còn khả dụng cho toàn bộ thời gian cần restore.
-- Restore thử đã kiểm chứng chức năng danh tính và các phụ thuộc, trong môi trường cách ly.
-- Những thu hồi credential và quyền gần đây được áp dụng lại trước khi phục vụ.
-- Retention và việc dọn bản sao tạm được thực hiện có kiểm soát.
+- Sensitive data present in each copy type is known.
+- Data is protected in transit, at rest, and during temporary staging.
+- Backup read access and decryption capability are restricted by need.
+- Backups cannot easily be deleted/modified alongside the source system.
+- Integrity and origin of recovery artifacts can be verified.
+- Encryption keys remain available for the entire required recovery window.
+- Test restores have verified identity functions and dependencies in an isolated environment.
+- Recent credential and privilege revocations are re-applied before serving traffic.
+- Retention and cleanup of temporary copies execute under control.
 
-Bảo vệ backup Keycloak là bảo vệ một bản sao của miền tin cậy. Thiết kế chỉ hoàn chỉnh khi vừa ngăn đọc trái phép, vừa giữ khả năng khôi phục, đồng thời không đưa những bí mật và quyền đã bị loại bỏ trở lại hệ thống.
+Protecting Keycloak backups means protecting a copy of your trust domain. A design is complete only when it prevents unauthorized reading, preserves recoverability, and avoids re-introducing previously removed secrets and privileges back into the system.

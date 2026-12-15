@@ -1,332 +1,332 @@
-# Spoofing trên mạng: nhận diện giả mạo và mô hình hóa mối đe dọa
+# Spoofing on the Network: Identifying Impersonation and Threat Modeling
 
-**Spoofing (giả mạo)** là hành vi làm cho thông tin nhận dạng trong một gói tin, thông điệp hoặc điểm truy cập trông như thuộc về một thực thể khác. Trong mạng máy tính, kẻ tấn công có thể giả mạo địa chỉ IP, địa chỉ MAC, ánh xạ ARP, câu trả lời DNS, thông tin DHCP, thông điệp Neighbor Discovery của IPv6 hoặc danh tính mạng Wi-Fi. Mục tiêu có thể là chuyển hướng lưu lượng, vượt qua một chính sách tin cậy yếu, che giấu nguồn phát, gây gián đoạn hoặc tạo điều kiện cho **man-in-the-middle (MITM)**.
+**Spoofing** is the act of making identifying information in a packet, message, or access point appear to belong to another entity. In computer networks, an attacker may spoof IP addresses, MAC addresses, ARP mappings, DNS responses, DHCP information, IPv6 Neighbor Discovery messages, or Wi-Fi network identities. Objectives may include traffic redirection, bypassing weak trust policies, hiding the origin, causing disruption, or enabling a **man-in-the-middle (MITM)** position.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, hiểu spoofing giúp thiết kế phòng vệ theo lớp: phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, bảo vệ DNS và Wi-Fi, cùng biện pháp bảo vệ trong hạ tầng đám mây. Bài học đặt các hình thức giả mạo vào quy trình **threat modeling** để trả lời ba câu hỏi: *có thể giả mạo điều gì, giả mạo được ở đâu và hệ thống cần kiểm chứng danh tính bằng cách nào?*
+In the **SECURITY_NETWORK_SECURITY** module, understanding spoofing helps design layered defenses: network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS and Wi-Fi protection, and cloud infrastructure safeguards. This lesson places spoofing forms into the **threat modeling** workflow to answer three questions: *what can be spoofed, where can spoofing occur, and how should the system verify identity?*
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **địa chỉ/nhãn do gói tin khai báo** với **danh tính đã được xác thực**.
-2. Giải thích điều kiện xảy ra và hậu quả của IP spoofing, MAC spoofing, ARP spoofing, DNS spoofing, DHCP spoofing, IPv6 Neighbor Discovery/Router Advertisement spoofing và Wi-Fi evil twin.
-3. Mô hình hóa spoofing theo **STRIDE** và xác định các **ranh giới tin cậy (trust boundaries)**.
-4. Đọc một số dấu hiệu từ ARP table, DNS, gói tin và log mạng để xây dựng giả thuyết điều tra.
-5. Chọn biện pháp phòng vệ theo lớp mạng, nhận biết giới hạn của từng biện pháp và đánh giá rủi ro còn lại.
+1. Distinguish **packet-asserted addresses/labels** from **authenticated identities**.
+2. Explain preconditions and consequences of IP spoofing, MAC spoofing, ARP spoofing, DNS spoofing, DHCP spoofing, IPv6 Neighbor Discovery/Router Advertisement spoofing, and Wi-Fi evil twins.
+3. Model spoofing using **STRIDE** and identify **trust boundaries**.
+4. Interpret indicators from ARP tables, DNS, packets, and network logs to form investigative hypotheses.
+5. Select network-layer defenses, recognize their limitations, and evaluate residual risk.
 
-## 2. Khái niệm cốt lõi: khai báo danh tính khác với xác thực danh tính
+## 2. Core Concept: Asserting Identity vs. Authenticating Identity
 
-Một máy có thể gửi gói IPv4 với trường **Source Address** bất kỳ nếu hệ thống hoặc mạng cho phép tạo gói tương ứng. Tuy nhiên, **địa chỉ nguồn được ghi trong header không chứng minh ai đã gửi gói**. Tương tự, MAC address hay tên SSID của Wi-Fi là những giá trị có thể bị sao chép hoặc thay đổi; chỉ so khớp các giá trị này thường không đủ để xác thực thực thể.
+A machine can transmit an IPv4 packet with any **Source Address** field if the host or network allows crafting such packets. However, **the source address written in a header does not prove who sent the packet**. Similarly, a MAC address or Wi-Fi SSID name is a value that can be copied or altered; matching these values alone is usually insufficient to authenticate an entity.
 
-Xét ba cấp độ thông tin:
+Consider three information tiers:
 
-| Cấp độ | Ví dụ | Mức tin cậy cần lưu ý |
+| Tier | Examples | Trust considerations |
 |---|---|---|
-| **Thông tin tự khai** | IP nguồn, MAC nguồn, tên SSID, câu trả lời DNS | Có thể bị sửa, giả mạo hoặc đến từ một hệ thống sai nguồn. |
-| **Thông tin được ràng buộc bởi hạ tầng** | Cổng switch, VLAN, bản ghi gán IP–MAC từ DHCP snooping, cloud network interface | Đáng tin hơn khi cấu hình và kiểm soát hạ tầng đúng; vẫn phải xét thay đổi hợp lệ và sai cấu hình. |
-| **Danh tính được xác thực bằng mật mã** | Chứng chỉ TLS được kiểm chứng, xác thực EAP-TLS, peer của IPsec/mTLS được xác minh | Có thể bảo đảm thực thể sở hữu khóa phù hợp với danh tính được chính sách tin cậy chấp nhận; còn phụ thuộc cấu hình, khóa và chuỗi tin cậy. |
+| **Self-asserted info** | Source IP, source MAC, SSID name, DNS response | Can be altered, forged, or sent by an incorrect source system. |
+| **Infrastructure-bound info** | Switch port, VLAN, IP–MAC bindings from DHCP snooping, cloud network interface | More trustworthy when infrastructure is configured and controlled properly; still account for legitimate changes and misconfiguration. |
+| **Cryptographically authenticated identity** | Verified TLS certificate, EAP-TLS authentication, verified IPsec/mTLS peer | Can assure the entity possesses a key matching an identity accepted by trust policy; still depends on config, keys, and trust chains. |
 
-**Spoofing không tự động đồng nghĩa với MITM.** Giả mạo chỉ mô tả việc mạo danh thông tin/đối tượng. MITM là vị trí trung gian có thể quan sát hoặc can thiệp lưu lượng. Một vụ giả mạo có thể dùng để tạo MITM, nhưng nhiều trường hợp chỉ gây từ chối dịch vụ (DoS), phân giải sai tên miền hoặc làm nhiễu log. Ngược lại, một thiết bị trung gian được cấu hình hợp lệ không nhất thiết là tấn công.
+**Spoofing does not automatically equal MITM.** Spoofing describes forging identity information/objects. MITM is an intermediary position able to observe or interfere with traffic. Spoofing can be used to establish MITM, yet many cases only cause denial of service (DoS), wrong name resolution, or noisy logs. Conversely, a legitimately configured intermediary device is not necessarily an attack.
 
-**Phạm vi kiểm soát quyết định khả năng giả mạo.** Người trong cùng miền quảng bá (broadcast domain) thường có cơ hội tác động ARP/DHCP nhiều hơn người chỉ có khả năng gửi lưu lượng từ Internet. Giả mạo IP nguồn trên Internet vẫn có thể bị hạn chế bởi kiểm tra chống spoofing của ISP hoặc router biên. Các điều kiện này phải được nêu rõ khi mô hình hóa.
+**Scope of control determines spoofing feasibility.** An actor in the same broadcast domain generally has more opportunity to affect ARP/DHCP than someone only able to send traffic from the Internet. Source IP spoofing on the Internet may still be constrained by ISP or border router anti-spoofing checks. These conditions must be stated clearly during modeling.
 
-## 3. Các dạng spoofing thường gặp
+## 3. Common Forms of Spoofing
 
-### 3.1. IP source spoofing — giả mạo địa chỉ IP nguồn
+### 3.1. IP Source Spoofing — Forging the Source IP Address
 
-**Vị trí:** Tầng mạng (OSI Layer 3), trong header IPv4 hoặc IPv6.
+**Location:** Network layer (OSI Layer 3), in the IPv4 or IPv6 header.
 
-Một gói có thể khai báo IP nguồn khác với IP của thiết bị thực sự tạo gói. Điều này có thể làm log quy nhầm nguồn lưu lượng, gây khó khăn cho điều tra, hoặc hỗ trợ một số kiểu tấn công làm cạn tài nguyên và phản xạ/khuếch đại khi giao thức cho phép.
+A packet may claim a source IP different from the IP of the device that actually generated it. This can misattribute sources in logs, hinder investigations, or assist certain resource-exhaustion and reflection/amplification attacks when protocols permit.
 
-Ví dụ khái niệm: một firewall nhận gói UDP tự khai **192.0.2.10** là nguồn, dù gói thực tế được phát từ mạng không được ủy quyền. Nếu chính sách chỉ dựa vào trường địa chỉ nguồn mà thiếu kiểm tra điểm vào, firewall có thể đưa ra quyết định sai.
+Conceptual example: a firewall receives a UDP packet claiming **192.0.2.10** as its source, even though the packet originated from an unauthorized network. If policy relies solely on the source address field without checking the ingress point, the firewall can make the wrong decision.
 
-**Giới hạn quan trọng:** Chỉ giả mạo địa chỉ nguồn thường không đủ để hoàn tất kết nối TCP thông thường, vì phản hồi của quá trình bắt tay sẽ đi đến địa chỉ bị giả mạo. Khả năng quan sát đường hồi đáp, điều khiển tuyến hoặc tấn công khi ở trên đường truyền sẽ thay đổi mô hình nguy cơ; không thể suy ra mọi kết nối TCP đều dễ bị mạo danh chỉ từ việc IP header có thể sửa được.
+**Important limitation:** Forging the source address alone is usually insufficient to complete a normal TCP connection, because handshake replies go to the spoofed address. Having visibility into the return path, controlling routes, or attacking from on-path changes the threat model; one cannot conclude all TCP connections are easily impersonated simply because IP headers can be modified.
 
-**Phòng vệ:** ingress/egress filtering theo nguyên tắc **BCP 38**; kiểm tra địa chỉ nguồn hợp lệ trên cổng giao tiếp; **uRPF** khi phù hợp với kiến trúc định tuyến; không dùng IP nguồn làm chứng cứ xác thực duy nhất. Hệ thống giám sát phải phân biệt địa chỉ được gói tin khai báo với nguồn nhận biết từ cổng/đường đi.
+**Defenses:** ingress/egress filtering per **BCP 38** principles; validating legal source addresses on interfaces; **uRPF** where compatible with routing architecture; never using source IP as sole authentication evidence. Monitoring systems should distinguish packet-declared addresses from port/path-derived sources.
 
-### 3.2. MAC spoofing — giả mạo địa chỉ vật lý
+### 3.2. MAC Spoofing — Forging Physical Addresses
 
-**Vị trí:** Tầng liên kết dữ liệu (Layer 2), ví dụ địa chỉ MAC nguồn trong Ethernet frame.
+**Location:** Data Link layer (Layer 2), such as the source MAC address in an Ethernet frame.
 
-Một thiết bị có thể sử dụng MAC của thiết bị khác hoặc một MAC do nó tự đặt. Điều này có thể đánh lừa các kiểm soát **chỉ dựa vào danh sách MAC được phép**, gây xung đột bảng học MAC hoặc che giấu nguồn thực trong phạm vi mạng cục bộ.
+A device can use another device's MAC or an arbitrary MAC it sets itself. This can bypass controls **relying solely on MAC allowlists**, cause MAC learning table conflicts, or obscure the real source within a local network.
 
-Khác với IP nguồn có thể đi qua nhiều hop, **MAC trong Ethernet frame chủ yếu có ý nghĩa trên liên kết hiện tại**: router tạo frame mới với MAC tương ứng ở hop kế tiếp. Vì thế MAC mà thiết bị giám sát nhìn thấy không nhất thiết là MAC của máy đầu cuối ở mạng xa.
+Unlike source IP which crosses multiple hops, **a MAC in an Ethernet frame primarily has significance on the current link**: routers build new frames with corresponding MACs at each next hop. Thus, a MAC seen by a monitoring device is not necessarily the MAC of a remote endpoint.
 
-**Phòng vệ:** xác thực truy cập mạng **IEEE 802.1X** (ưu tiên cấu hình dựa trên chứng chỉ như EAP-TLS khi phù hợp), giới hạn cổng switch, kiểm soát thiết bị và theo dõi biến động MAC. **MAC allowlist** chỉ nên được xem là kiểm soát phụ trợ, không phải bằng chứng xác thực mạnh.
+**Defenses:** **IEEE 802.1X** network access authentication (preferring certificate-based setups like EAP-TLS where appropriate), switch port limits, device management, and monitoring MAC churn. A **MAC allowlist** should only serve as an auxiliary control, not strong authentication evidence.
 
-### 3.3. ARP spoofing/ARP poisoning — giả mạo ánh xạ IPv4–MAC
+### 3.3. ARP Spoofing / ARP Poisoning — Forging IPv4–MAC Mappings
 
-**Vị trí:** ARP trong miền liên kết cục bộ của IPv4.
+**Location:** ARP within the IPv4 local link domain.
 
-ARP dùng để tìm MAC tương ứng với một địa chỉ IPv4 trong mạng liên kết. Khi một máy tiếp nhận thông tin ARP giả, nó có thể cập nhật bảng láng giềng để cho rằng **IP của gateway** ứng với **MAC của một thiết bị khác**. Khi đó traffic có thể bị chuyển sai, gián đoạn hoặc đi qua một điểm trung gian ngoài ý muốn.
+ARP resolves the MAC corresponding to an IPv4 address on the local link. When a machine accepts forged ARP information, it may update its neighbor table to map **the gateway's IP** to **another device's MAC**. Traffic may then be misrouted, disrupted, or routed through an unintended intermediary.
 
 ~~~text
-Trạng thái đúng:
-Máy A ── ARP: Gateway 192.0.2.1 → MAC-GW ──> Gateway
+Normal state:
+Host A ── ARP: Gateway 192.0.2.1 → MAC-GW ──> Gateway
 
-Trạng thái bị đầu độc:
-Máy A ── ARP: Gateway 192.0.2.1 → MAC-X  ──> Thiết bị X
-                                             │
-                                             └── Có thể chặn, chuyển tiếp
-                                                 hoặc làm gián đoạn lưu lượng
+Poisoned state:
+Host A ── ARP: Gateway 192.0.2.1 → MAC-X  ──> Device X
+                                               │
+                                               └── May intercept, forward,
+                                                   or disrupt traffic
 ~~~
 
-Ví dụ dùng địa chỉ **192.0.2.0/24** dành cho tài liệu. Mô tả không có nghĩa mọi mạng đều chấp nhận cập nhật ARP tùy ý: cấu hình OS, switch, cơ chế kiểm soát ARP và kiến trúc VLAN ảnh hưởng trực tiếp tới kết quả.
+Examples use the **192.0.2.0/24** documentation range. The description does not imply every network accepts arbitrary ARP updates: OS settings, switches, ARP controls, and VLAN architecture directly shape outcomes.
 
-**Điều kiện điển hình:** tác nhân có khả năng gửi thông điệp trên **cùng miền liên kết có liên quan**, hoặc có quyền kiểm soát thiết bị mạng tại điểm đó. Một kẻ tấn công từ mạng xa thường không thể tùy ý gửi ARP tới LAN qua router chuẩn.
+**Typical precondition:** an actor capable of sending messages on **the relevant shared link domain**, or holding privileges on network gear at that point. A remote attacker across a standard router generally cannot send arbitrary ARP traffic into a LAN.
 
-**Phòng vệ:** bật **DHCP snooping** để xây dựng cơ sở gán IP–MAC–cổng đáng tin cậy khi môi trường hỗ trợ; áp dụng **Dynamic ARP Inspection (DAI)**; dùng cấu hình ARP tĩnh một cách chọn lọc cho trường hợp thích hợp; tách VLAN/guest Wi-Fi và giám sát ARP thay đổi bất thường. DAI cần được cấu hình đúng cổng trusted/untrusted và xử lý host IP tĩnh theo thiết kế, nếu không có thể gây mất kết nối hợp lệ.
+**Defenses:** enable **DHCP snooping** to build a trusted IP–MAC–port binding base where supported; enforce **Dynamic ARP Inspection (DAI)**; selectively apply static ARP entries where appropriate; isolate VLANs/guest Wi-Fi and monitor unusual ARP changes. DAI requires accurate trusted/untrusted port settings and handling of static-IP hosts by design, or it can break legitimate connectivity.
 
-### 3.4. DNS spoofing — giả mạo thông tin phân giải tên
+### 3.4. DNS Spoofing — Forging Name Resolution Information
 
-**Vị trí:** Hệ thống phân giải tên (DNS), nơi tên miền được chuyển thành các bản ghi như A/AAAA/CNAME.
+**Location:** Domain Name System (DNS), where domain names map to records such as A/AAAA/CNAME.
 
-Lưu lượng có thể bị dẫn tới địa chỉ sai nếu thiết bị nhận một câu trả lời DNS giả, nếu bản ghi trong cache bị đầu độc, hoặc nếu máy bị đổi sang resolver do tác nhân không đáng tin điều khiển. Hậu quả bao gồm truy cập website giả, chuyển hướng API hoặc làm gián đoạn hệ thống.
+Traffic can be steered to the wrong address if a device receives a forged DNS reply, if cached records are poisoned, or if the host is switched to a resolver controlled by an untrusted actor. Consequences include visiting fake websites, API redirection, or system outages.
 
-**DNS spoofing, DNS cache poisoning và domain impersonation không hoàn toàn là một.** DNS spoofing nói đến thông tin DNS bị giả mạo; cache poisoning là một cách làm sai cache của resolver; domain impersonation có thể chỉ là đăng ký tên miền trông giống thương hiệu thật, ngay cả khi DNS của tên miền đó hoạt động đúng.
+**DNS spoofing, DNS cache poisoning, and domain impersonation are not identical.** DNS spoofing refers to falsified DNS information; cache poisoning is a method of corrupting a resolver's cache; domain impersonation may simply involve registering a lookalike domain even when that domain's DNS works normally.
 
-**Phòng vệ theo chức năng:**
+**Function-aligned defenses:**
 
-- **DNSSEC:** khi vùng DNS được ký, chuỗi tin cậy được thiết lập và resolver **thực sự xác thực chữ ký**, giúp phát hiện dữ liệu DNS đã bị giả mạo trong phạm vi bảo vệ. DNSSEC không tự mã hóa truy vấn, không ký mọi tên miền và không bảo vệ máy khỏi việc người dùng chủ động truy cập một tên miền độc hại có bản ghi hợp lệ.
-- **DoT/DoH:** mã hóa và bảo vệ kết nối giữa client và resolver nếu được xác thực đúng; chúng không tự bảo đảm rằng dữ liệu do resolver trả về là đúng nếu chính resolver không đáng tin.
-- **TLS/HTTPS với kiểm tra chứng chỉ:** giúp xác thực máy chủ ứng dụng khi tên miền phân giải sai. Cảnh báo chứng chỉ là tín hiệu cần điều tra; không nên hướng dẫn người dùng bỏ qua cảnh báo.
-- **Quản trị resolver:** hạn chế thay đổi DNS không được phép, giám sát bản ghi quan trọng và kiểm soát cấu hình DHCP/VPN cung cấp DNS cho client.
+- **DNSSEC:** when a zone is signed, the trust chain is established, and the resolver **actually validates signatures**, it helps detect tampered DNS data within its scope. DNSSEC does not encrypt queries, does not sign every domain, and does not protect users who intentionally visit a malicious domain with valid records.
+- **DoT/DoH:** encrypts and protects client–resolver connections when properly authenticated; they do not guarantee resolver answers are honest if the resolver itself is untrusted.
+- **TLS/HTTPS with certificate checks:** helps authenticate the application server even when name resolution is wrong. Certificate warnings are investigation signals; never instruct users to click past warnings.
+- **Resolver governance:** restrict unauthorized DNS changes, monitor critical records, and control DHCP/VPN settings delivering DNS servers to clients.
 
-### 3.5. Rogue DHCP — giả mạo máy chủ cấp phát cấu hình mạng
+### 3.5. Rogue DHCP — Impersonating a Network Configuration Server
 
-**Vị trí:** DHCP trong mạng cục bộ.
+**Location:** DHCP on a local network.
 
-Một DHCP server không được phê duyệt có thể cấp **IP, default gateway hoặc DNS resolver** khác cấu hình dự kiến cho client. Thiết bị đầu cuối có thể nhận nhầm default gateway hoặc chuyển truy vấn DNS sang máy chủ không đáng tin, từ đó tạo điều kiện cho chuyển hướng hoặc gián đoạn lưu lượng.
+An unapproved DHCP server can hand clients **an unintended IP, default gateway, or DNS resolver**. Endpoints may adopt the wrong default gateway or send DNS queries to an untrusted server, enabling redirection or traffic disruption.
 
-**Phòng vệ:** DHCP snooping trên switch với cổng cung cấp DHCP đã được ủy quyền; 802.1X và kiểm soát cổng; giám sát log cấp phát và phát hiện nhiều DHCP server bất thường. Cần phân biệt server chính/phụ được cấp phép với server lạ trước khi kết luận sự cố.
+**Defenses:** DHCP snooping on switches with authorized DHCP server ports; 802.1X and port security; lease log monitoring and detection of unexpected multiple DHCP servers. Distinguish authorized primary/redundant servers from unknown servers before declaring an incident.
 
-### 3.6. IPv6 Neighbor Discovery và Router Advertisement spoofing
+### 3.6. IPv6 Neighbor Discovery and Router Advertisement Spoofing
 
-**Vị trí:** IPv6 dùng **ICMPv6 Neighbor Discovery (ND)** thay cho ARP; Router Advertisement (RA) giúp host biết router và một số tham số mạng.
+**Location:** IPv6 uses **ICMPv6 Neighbor Discovery (ND)** instead of ARP; Router Advertisements (RA) inform hosts of routers and network parameters.
 
-Trong môi trường không có biện pháp bảo vệ phù hợp, thông điệp **Neighbor Advertisement** giả có thể làm sai ánh xạ IPv6–MAC. **Router Advertisement** giả có thể khiến host nhận thông tin router hoặc prefix ngoài ý muốn, gây thay đổi đường đi hay cấu hình mạng.
+In environments lacking appropriate safeguards, forged **Neighbor Advertisement** messages can corrupt IPv6–MAC mappings. Forged **Router Advertisements** can cause hosts to adopt unintended routers or prefixes, altering paths or network configurations.
 
-**Phòng vệ:** **RA Guard** trên thiết bị chuyển mạch hỗ trợ và cấu hình đúng; kiểm soát ND theo khả năng của nền tảng; phân tách miền L2 và áp dụng chính sách IPv6 tương ứng. RA Guard có giới hạn triển khai, đặc biệt với việc xử lý IPv6 extension headers và các biến thể gói tin: cần xác minh theo thiết bị/phiên bản. Những gói ICMPv6 phục vụ ND và Path MTU Discovery là thiết yếu cho IPv6; chặn bừa bãi mọi ICMPv6 có thể làm mạng lỗi.
+**Defenses:** **RA Guard** on supported and properly configured switches; ND inspection per platform capability; L2 segmentation and matching IPv6 policies. RA Guard has implementation limitations, notably around IPv6 extension headers and packet variants: verify against hardware/firmware versions. ICMPv6 packets supporting ND and Path MTU Discovery are essential to IPv6; indiscriminately blocking all ICMPv6 breaks networking.
 
-### 3.7. Wi-Fi evil twin — giả mạo mạng không dây
+### 3.7. Wi-Fi Evil Twin — Impersonating a Wireless Network
 
-**Vị trí:** Nhận diện và kết nối với điểm truy cập không dây.
+**Location:** Identifying and connecting to wireless access points.
 
-Một điểm truy cập không được ủy quyền có thể phát **SSID giống mạng hợp lệ**, khiến người dùng nhận diện nhầm. Chỉ nhìn thấy cùng tên SSID **không** chứng minh điểm truy cập là của tổ chức. Trong một số cấu hình yếu, kẻ tấn công có thể dụ người dùng kết nối rồi quan sát/chuyển hướng lưu lượng hoặc đưa tới captive portal giả.
+An unauthorized access point can broadcast **an SSID matching a legitimate network**, causing users to misidentify it. Merely seeing the same SSID **does not** prove an AP belongs to the organization. In weak configurations, attackers can lure users into connecting and then observe/redirect traffic or present a fake captive portal.
 
-**Phòng vệ:** xác thực Wi-Fi doanh nghiệp bằng **802.1X/EAP-TLS**, cấu hình và **kiểm chứng chứng chỉ của máy chủ xác thực** đúng cách; quản lý hồ sơ mạng; kiểm tra AP/BSSID từ hệ thống quản trị không dây; WIDS/WIPS khi phù hợp. **Protected Management Frames (PMF)** bảo vệ một số frame quản lý trong phiên Wi-Fi, nhưng tự nó không xác thực rằng SSID/AP là điểm truy cập doanh nghiệp đúng.
+**Defenses:** enterprise Wi-Fi authentication via **802.1X/EAP-TLS**, properly configuring and **validating authentication server certificates**; managing network profiles; tracking APs/BSSIDs from wireless management systems; WIDS/WIPS where appropriate. **Protected Management Frames (PMF)** protect certain management frames within a Wi-Fi session, yet do not by themselves authenticate that an SSID/AP is the legitimate enterprise access point.
 
-## 4. Liên hệ spoofing với STRIDE và ranh giới tin cậy
+## 4. Connecting Spoofing to STRIDE and Trust Boundaries
 
-**STRIDE** là cách phân loại mối đe dọa gồm **Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege**. Spoofing là một nhóm trong STRIDE, nhưng một cuộc tấn công bắt đầu từ giả mạo có thể dẫn tới các nhóm khác:
+**STRIDE** classifies threats into **Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege**. Spoofing is one category in STRIDE, though an attack starting from spoofing can lead to other categories:
 
-| Hành vi | Phân loại STRIDE liên quan | Hệ quả minh họa |
+| Behavior | Related STRIDE categories | Illustrative consequence |
 |---|---|---|
-| Thiết bị giả mạo gateway bằng ARP | **S** (Spoofing), có thể dẫn tới **T/I/D** | Lưu lượng bị chuyển hướng, sửa đổi, lộ hoặc gián đoạn. |
-| Câu trả lời DNS giả | **S**, có thể dẫn tới **T/I** | Client kết nối địa chỉ khác mong đợi; rủi ro phụ thuộc xác thực tầng ứng dụng. |
-| Rogue DHCP cấp default gateway sai | **S**, có thể dẫn tới **D/I** | Máy nhận cấu hình sai, mất mạng hoặc gửi lưu lượng qua điểm khác. |
-| Source IP spoof trong log | **S**, có thể gây khó khăn cho việc truy vết **R** | Không xác định đúng tác nhân nếu chỉ dựa trên IP được khai báo. |
-| Evil twin yêu cầu xác thực giả | **S**, có thể dẫn tới **I/E** | Lộ thông tin đăng nhập, có thể phát sinh truy cập trái phép nếu thông tin bị lạm dụng. |
+| Device impersonates gateway via ARP | **S** (Spoofing), potentially leading to **T/I/D** | Traffic redirected, modified, exposed, or disrupted. |
+| Forged DNS response | **S**, potentially leading to **T/I** | Client connects to unexpected address; risk depends on app-layer auth. |
+| Rogue DHCP assigns wrong default gateway | **S**, potentially leading to **D/I** | Host receives wrong config, loses connectivity, or routes via another point. |
+| Spoofed source IP in logs | **S**, hindering accountability **R** | Cannot identify real actor if relying solely on asserted IP. |
+| Evil twin prompts fake authentication | **S**, potentially leading to **I/E** | Credentials leaked, potentially causing unauthorized access if abused. |
 
-Các chữ cái khác trong STRIDE chỉ là **hậu quả có thể xảy ra**, không tự động xảy ra trong mọi vụ spoofing. Ví dụ, ARP giả mà không có khả năng nhận/chuyển tiếp lưu lượng thường gây gián đoạn hơn là MITM hoàn chỉnh.
+Other STRIDE letters are only **potential consequences**, not guaranteed in every spoofing case. For instance, forged ARP without packet-forwarding capability typically causes disruption rather than full MITM.
 
-### Ví dụ kiến trúc cần bảo vệ
+### Example Architecture to Protect
 
-Xét một hệ thống tổ chức có nhân viên dùng Wi-Fi, truy cập ứng dụng nội bộ và dịch vụ chạy trên cloud:
+Consider an enterprise system where employees use Wi-Fi to access internal apps and cloud-hosted services:
 
 ~~~text
-                  [Thiết bị nhân viên]
+                  [Employee device]
                           │
-       Ranh giới 1: xác thực Wi-Fi / cấp quyền thiết bị
+       Boundary 1: Wi-Fi auth / device authorization
                           │
                     [Access Point]
                           │
-               [Switch / VLAN nội bộ]
+               [Switch / Internal VLAN]
                     │            │
-        [DHCP & DNS nội bộ]    [Gateway / Firewall]
+     [Internal DHCP & DNS]    [Gateway / Firewall]
                                     │
-                    Ranh giới 2: mạng nội bộ ↔ Internet
+                  Boundary 2: internal network ↔ Internet
                                     │
                          [Internet / VPN tunnel]
                                     │
-                    Ranh giới 3: xác thực VPN và cloud
+                  Boundary 3: VPN & cloud auth
                                     │
-                       [VPC/VNet + workload API]
+                      [VPC/VNet + API workload]
 ~~~
 
-Với sơ đồ này, spoofing cần được xét ở nhiều ranh giới:
+In this diagram, spoofing must be examined across multiple boundaries:
 
-- **Ranh giới 1:** ai được phép tham gia mạng Wi-Fi/VLAN; thiết bị có thể mạo danh MAC hay SSID không?
-- **Trong VLAN:** thiết bị nào có thể gửi ARP, DHCP, Neighbor Discovery hoặc RA; host có tin thông điệp từ nguồn không được kiểm soát không?
-- **Ranh giới 2:** router/firewall có loại bỏ địa chỉ nguồn bất hợp lý trên đường vào/ra không; firewall có phụ thuộc quá nhiều vào IP không?
-- **Ranh giới 3:** kết nối VPN, tài khoản thiết bị và API cloud có xác thực mật mã đúng danh tính không; địa chỉ IP riêng trong cloud có bị xem nhầm là đủ để cấp quyền không?
+- **Boundary 1:** who is allowed to join the Wi-Fi/VLAN; can a device spoof a MAC or SSID?
+- **Inside the VLAN:** which devices can send ARP, DHCP, Neighbor Discovery, or RA; do hosts trust messages from uncontrolled sources?
+- **Boundary 2:** do routers/firewalls drop invalid source addresses inbound/outbound; do firewalls rely too heavily on IP addresses?
+- **Boundary 3:** do VPN connections, device accounts, and cloud APIs cryptographically authenticate identities; are cloud private IPs mistakenly treated as sufficient for authorization?
 
-Ở cloud, mức độ chống spoofing của card mạng ảo, gateway, hypervisor và chính sách mạng tùy nhà cung cấp, loại dịch vụ và cấu hình. Không thể mặc định cơ chế kiểm soát VLAN/DAI của switch vật lý áp dụng y nguyên cho mọi VPC/VNet.
+In the cloud, anti-spoofing enforcement by virtual NICs, gateways, hypervisors, and network policies varies by provider, service type, and configuration. Do not assume physical switch VLAN/DAI controls apply identically to every VPC/VNet.
 
-## 5. Quy trình threat modeling cho spoofing
+## 5. Threat Modeling Workflow for Spoofing
 
-Một cách thực hiện có thể lặp lại:
+A repeatable process:
 
-1. **Xác định tài sản:** tài khoản/phiên đăng nhập, thông tin khách hàng, lưu lượng quản trị, DNS nội bộ, gateway, workload cloud, tính sẵn sàng của dịch vụ.
-2. **Vẽ luồng dữ liệu:** từ client qua AP/switch/router/VPN/DNS đến backend; nêu rõ các giao thức L2/L3/L7 và bên nào có quyền ghi cấu hình.
-3. **Đánh dấu ranh giới tin cậy:** miền quảng bá, mạng khách/nội bộ, biên Internet, tunnel VPN, vùng cloud, tài khoản dịch vụ.
-4. **Nêu tác nhân và năng lực:** khách Wi-Fi không xác thực, máy nội bộ đã bị xâm nhập, đối tác có quyền VPN giới hạn, nguồn Internet, quản trị viên sai cấu hình. Không gộp mọi tác nhân thành một kẻ tấn công “toàn năng”.
-5. **Liệt kê đường giả mạo và điều kiện:** loại thông điệp nào có thể bị làm giả; thiết bị nhận dựa vào trường tự khai hay bằng chứng xác thực; spoofing có thực sự vượt qua ranh giới này không?
-6. **Ước lượng khả năng/hậu quả, chọn kiểm soát và kiểm tra:** ưu tiên theo phạm vi ảnh hưởng và dữ liệu được bảo vệ; đo khả năng phát hiện, ngăn chặn và phục hồi.
+1. **Identify assets:** login accounts/sessions, customer info, management traffic, internal DNS, gateways, cloud workloads, service availability.
+2. **Map data flows:** from client through AP/switch/router/VPN/DNS to backend; specify L2/L3/L7 protocols and who has config write privileges.
+3. **Mark trust boundaries:** broadcast domains, guest/internal networks, Internet perimeter, VPN tunnels, cloud zones, service accounts.
+4. **State actors and capabilities:** unauthenticated Wi-Fi guest, compromised internal host, partner with limited VPN, Internet source, misconfigured admin. Do not merge all actors into an "omnipotent" attacker.
+5. **List spoofing vectors and preconditions:** which messages can be forged; do receivers rely on self-asserted fields or authenticated evidence; does spoofing actually cross this boundary?
+6. **Estimate likelihood/impact, pick controls, and verify:** prioritize by blast radius and protected data; measure detection, prevention, and recovery.
 
-Một mẫu ghi nhận ngắn cho từng mối đe dọa:
+A brief record template per threat:
 
 ~~~text
 ID: SP-01
-Tài sản: Kết nối tới API nội bộ và dữ liệu phiên
-Tác nhân: Thiết bị lạ được kết nối vào cùng VLAN với máy nhân viên
-Điểm vào: Thông điệp ARP trong VLAN
-Giả định/điều kiện: Host tin ánh xạ ARP nhận được; switch chưa có DAI
-Kịch bản: Host nhận ánh xạ gateway-IP → MAC không thuộc gateway
-Hậu quả: Chuyển hướng/gián đoạn; rủi ro lộ dữ liệu tùy TLS và đường đi
-Kiểm soát: 802.1X, VLAN, DHCP snooping + DAI, TLS xác thực máy chủ
-Phát hiện: Thay đổi IP–MAC gateway bất thường, log switch, bắt gói xác minh
-Rủi ro còn lại: Sai cấu hình DAI, máy hợp lệ bị chiếm quyền, thiếu log tập trung
+Asset: Connectivity to internal API and session data
+Actor: Rogue device connected to the same VLAN as employee machines
+Entry point: ARP messages inside the VLAN
+Assumptions/conditions: Host trusts received ARP mappings; switch lacks DAI
+Scenario: Host accepts gateway-IP → MAC mapping not belonging to gateway
+Consequence: Redirection/disruption; data exposure risk depending on TLS and path
+Controls: 802.1X, VLAN, DHCP snooping + DAI, server-authenticating TLS
+Detection: Unusual gateway IP–MAC changes, switch logs, verification capture
+Residual risk: DAI misconfiguration, compromised legitimate host, lack of centralized logs
 ~~~
 
-### Bảng ưu tiên ví dụ
+### Example Prioritization Table
 
-Các mức trong bảng chỉ là **ví dụ định tính** cho một mạng văn phòng giả định, không phải kết quả đo của một hệ thống thực:
+Ratings in the table are **qualitative examples** for a hypothetical office network, not measurements of a real system:
 
-| ID | Kịch bản và giả định | Khả năng | Tác động | Ưu tiên ban đầu |
+| ID | Scenario and assumptions | Likelihood | Impact | Initial priority |
 |---|---|---|---|---|
-| SP-01 | ARP poisoning trong VLAN nhân viên không có DAI | Trung bình | Cao: chuyển hướng kết nối nội bộ | **Cao** |
-| SP-02 | Wi-Fi evil twin khi máy khách xác thực EAP-TLS và xác minh chứng chỉ đúng | Thấp hơn | Cao nếu xác thực người dùng thất bại | **Trung bình** |
-| SP-03 | Forged source IP từ Internet nhắm vào dịch vụ UDP có thể phản xạ, biên không lọc nguồn | Trung bình | Cao: ảnh hưởng tính sẵn sàng và bên thứ ba | **Cao** |
-| SP-04 | DNS response giả tới client kiểm tra TLS hợp lệ và resolver có DNSSEC validation cho vùng đã ký | Thấp hơn | Trung bình, tùy loại dịch vụ | **Thấp–trung bình** |
+| SP-01 | ARP poisoning in employee VLAN without DAI | Medium | High: internal connection redirection | **High** |
+| SP-02 | Wi-Fi evil twin when clients enforce EAP-TLS and validate server certificates | Lower | High if user auth fails | **Medium** |
+| SP-03 | Forged source IP from Internet targeting reflectable UDP service, perimeter lacks source filtering | Medium | High: impacts availability and third parties | **High** |
+| SP-04 | Forged DNS response to client enforcing valid TLS and resolver with DNSSEC validation on signed zone | Lower | Medium, depending on service type | **Low–medium** |
 
-Mức ưu tiên thay đổi nếu tổ chức dùng VLAN khác, có threat actor nội bộ, dữ liệu nhạy cảm hơn, phát hiện chậm hơn hoặc có các biện pháp bổ sung. Nên ghi rõ tiêu chí chấm điểm khả năng/tác động và người chịu trách nhiệm cho rủi ro.
+Priorities shift if the organization uses different VLANs, faces insider threats, handles more sensitive data, has slower detection, or has compensating controls. Document scoring criteria and risk owners.
 
-## 6. Quan sát và phát hiện: tìm bằng chứng, tránh suy diễn
+## 6. Observation and Detection: Seek Evidence, Avoid Speculation
 
-### Dấu hiệu theo lớp mạng
+### Signals by Network Layer
 
-| Lớp/nguồn log | Dấu hiệu cần đối chiếu | Giới hạn của dấu hiệu |
+| Layer / log source | Signals to correlate | Signal limitations |
 |---|---|---|
-| **Switch CAM/MAC table** | MAC xuất hiện bất thường trên nhiều cổng, thay đổi vị trí liên tục | Di chuyển thiết bị, link aggregation, virtual machine cũng có thể gây thay đổi hợp lệ. |
-| **ARP table / bắt gói ARP** | IP gateway ánh xạ tới MAC mới không thuộc thiết bị quản lý; thông điệp ARP trả lời bất thường | Gateway HA/failover, chuyển NIC, thay router có thể đổi MAC hợp lệ. |
-| **DHCP snooping/lease log** | Có DHCP server hoặc option gateway/DNS chưa được phê duyệt | DHCP server dự phòng hoặc chuyển đổi hệ thống là trường hợp bình thường cần đối chiếu cấu hình. |
-| **IPv6 ND/RA** | Router Advertisement từ cổng không được cấp phép hoặc thay đổi router/prefix ngoài kế hoạch | Router/switch chuyển trạng thái và cập nhật mạng có thể là hoạt động bảo trì. |
-| **DNS log** | Bản ghi A/AAAA trả về khác resolver chuẩn; resolver client bị thay | CDN, cân bằng tải, split-horizon DNS và TTL có thể tạo khác biệt hợp lệ. |
-| **IDS/IPS và flow logs** | IP nguồn trái với subnet/cổng vào dự kiến, lưu lượng không khớp đường đi | NAT, VPN, proxy, định tuyến bất đối xứng cần được tính vào mô hình. |
-| **Wi-Fi controller/WIDS** | SSID trùng tên từ BSSID lạ, certificate server không hợp lệ | AP mới, bộ phát hợp pháp hoặc mạng gần đó dùng cùng tên cần được xác minh. |
+| **Switch CAM/MAC table** | MAC appearing unusually across multiple ports, frequent port moves | Device mobility, link aggregation, and virtual machines can also cause valid changes. |
+| **ARP table / ARP capture** | Gateway IP mapped to a new MAC not belonging to managed gear; unusual ARP replies | Gateway HA/failover, NIC swaps, and router replacement validly change MACs. |
+| **DHCP snooping/lease logs** | Unapproved DHCP server or gateway/DNS options | Redundant DHCP servers or migrations are normal cases requiring config cross-checks. |
+| **IPv6 ND/RA** | Router Advertisements from unauthorized ports or unplanned router/prefix changes | Router/switch state transitions and maintenance can occur legitimately. |
+| **DNS logs** | A/AAAA records differing from standard resolver; client resolver changed | CDNs, load balancing, split-horizon DNS, and TTLs cause valid differences. |
+| **IDS/IPS and flow logs** | Source IP inconsistent with expected subnet/ingress port, asymmetric path traffic | NAT, VPN, proxies, and asymmetric routing must be factored into the model. |
+| **Wi-Fi controller/WIDS** | Duplicate SSID from unknown BSSID, invalid server certificate | New APs, legitimate repeaters, or nearby unrelated networks sharing names must be checked. |
 
-**Nguyên tắc điều tra:** một tín hiệu đơn lẻ hiếm khi đủ kết luận spoofing. Hãy tương quan timestamp, VLAN/interface, DHCP lease, MAC-to-port, địa chỉ IP, resolver, log xác thực, tài khoản và trạng thái thay đổi hạ tầng.
+**Investigative principle:** a single signal rarely proves spoofing. Correlate timestamps, VLAN/interface, DHCP leases, MAC-to-port, IP addresses, resolvers, authentication logs, accounts, and infrastructure change state.
 
-### Lệnh quan sát an toàn trên hệ thống được phép kiểm tra
+### Safe Observation Commands on Authorized Systems
 
-Các lệnh sau chỉ dùng để **đọc thông tin cấu hình, láng giềng hoặc DNS**; kết quả phụ thuộc hệ điều hành, quyền và trạng thái cache.
+These commands are read-only for **inspecting configuration, neighbors, or DNS**; output depends on OS, privileges, and cache state.
 
-Trên **Linux**:
+On **Linux**:
 
 ~~~bash
-ip -br addr                   # Địa chỉ và interface đang hoạt động
-ip route                      # Đường đi IPv4, gồm default gateway
-ip neigh show                 # Bảng láng giềng ARP/ND hiện tại
-resolvectl status             # Resolver theo liên kết, nếu dùng systemd-resolved
+ip -br addr                   # Active addresses and interfaces
+ip route                      # IPv4 routes, including default gateway
+ip neigh show                 # Current ARP/ND neighbor table
+resolvectl status             # Per-link resolvers, if using systemd-resolved
 ~~~
 
-Trên **Windows (Command Prompt hoặc PowerShell)**:
+On **Windows (Command Prompt or PowerShell)**:
 
 ~~~text
-ipconfig /all                 # Địa chỉ, gateway, DHCP và DNS server
-arp -a                        # Bảng ánh xạ IPv4–MAC đang lưu
-route print                   # Bảng định tuyến
-nslookup example.com          # Câu trả lời DNS từ resolver được chọn
+ipconfig /all                 # Addresses, gateway, DHCP, and DNS servers
+arp -a                        # Cached IPv4–MAC mapping table
+route print                   # Routing table
+nslookup example.com          # DNS answer from selected resolver
 ~~~
 
-Trên hệ thống có **dig**, có thể so kết quả từ resolver mặc định với một resolver được tổ chức phê duyệt:
+On systems with **dig**, compare default resolver output with an organization-approved resolver:
 
 ~~~bash
 dig example.com A
 dig example.com AAAA
 ~~~
 
-Khác biệt về IP **không tự chứng minh** DNS giả mạo; cần xét CDN, TTL, DNS nội bộ và vị trí truy vấn. Cờ DNSSEC **AD** chỉ có ý nghĩa khi hiểu cách resolver xác thực dữ liệu và cách kết nối client–resolver được bảo vệ; không thể mặc định một kết quả có AD nghĩa là mọi thành phần trên đường đều đáng tin.
+IP differences **do not prove** DNS spoofing; consider CDNs, TTLs, internal DNS, and query location. The DNSSEC **AD** flag is only meaningful when you understand how the resolver validates data and how the client–resolver link is protected; never assume an AD flag means every component on the path is trustworthy.
 
-### Bộ lọc Wireshark hữu ích
+### Useful Wireshark Filters
 
 ~~~text
-arp                              # Thông điệp ARP
-arp.opcode == 2                  # ARP reply
-bootp                            # DHCPv4 trong nhiều phiên bản Wireshark
-icmpv6.type == 134               # IPv6 Router Advertisement
-icmpv6.type == 136               # IPv6 Neighbor Advertisement
-dns.flags.response == 1          # Thông điệp trả lời DNS
-ip.src == 192.0.2.10             # Gói IPv4 tự khai địa chỉ nguồn ví dụ
+arp                              # ARP messages
+arp.opcode == 2                  # ARP replies
+bootp                            # DHCPv4 in many Wireshark versions
+icmpv6.type == 134               # IPv6 Router Advertisements
+icmpv6.type == 136               # IPv6 Neighbor Advertisements
+dns.flags.response == 1          # DNS response messages
+ip.src == 192.0.2.10             # Example IPv4 packet claiming a source address
 ~~~
 
-Phần lớn bộ lọc chỉ **chọn gói để xem**, không trực tiếp khẳng định spoofing. Một cuộc kiểm tra cần thêm địa chỉ MAC hợp lệ, sơ đồ mạng, VLAN, mapping IP–MAC–switch port và log thay đổi. Nếu thiếu quyền bắt gói, có thể dùng PCAP mẫu đã được cấp phép.
+Most filters merely **select packets to inspect** without directly proving spoofing. An investigation still needs valid MAC addresses, network diagrams, VLANs, IP–MAC–switch-port mappings, and change logs. Without capture authorization, use approved sample PCAPs.
 
-## 7. Thiết kế phòng vệ nhiều lớp
+## 7. Designing Defense in Depth
 
-Không có một cơ chế riêng lẻ chặn được mọi loại spoofing. Một kiến trúc phòng vệ tốt kết hợp **kiểm soát điểm vào**, **kiểm chứng thông tin mạng** và **xác thực thực thể ở cấp ứng dụng**.
+No single mechanism blocks every spoofing type. A sound defense architecture combines **entry controls**, **network info verification**, and **application-level entity authentication**.
 
-| Lớp phòng vệ | Biện pháp | Ngăn hoặc hạn chế điều gì? | Điểm cần kiểm tra khi triển khai |
+| Defense layer | Safeguards | What it prevents or limits | Deployment checks |
 |---|---|---|---|
-| Truy cập LAN/Wi-Fi | 802.1X với EAP-TLS, quản trị hồ sơ client, phân đoạn VLAN/SSID | Thiết bị lạ khó tham gia vùng tin cậy chỉ bằng việc đổi MAC hoặc SSID | Kiểm tra chứng chỉ, vòng đời thiết bị, VLAN và guest isolation. |
-| Ethernet/IPv4 cục bộ | DHCP snooping, DAI, IP Source Guard (nếu hỗ trợ) | Rogue DHCP, ARP poisoning, nguồn IP/MAC không khớp binding tại cổng | Đặt đúng cổng trusted, IP tĩnh, failover, phạm vi switch. |
-| IPv6 cục bộ | RA Guard, cơ chế ND inspection tương thích | RA/ND giả trong cùng mạng liên kết | Khả năng nhận diện extension headers, host hợp lệ và ICMPv6 thiết yếu. |
-| Router/Internet edge | Ingress/egress filtering, uRPF phù hợp | Gói đến/đi với địa chỉ nguồn không hợp lệ tại biên | Định tuyến bất đối xứng, multi-homing, tunnel và route dự phòng. |
-| DNS | Resolver được quản lý, DNSSEC validation, giám sát DNS, DoT/DoH phù hợp | Sai lệch DNS, resolver trái phép, giả mạo dữ liệu từ vùng được ký | Chuỗi tin cậy DNSSEC và cấu hình client; mã hóa DNS không thay thế xác thực kết quả. |
-| Vận chuyển/ứng dụng | TLS/mTLS, IPsec hoặc VPN với xác thực peer, ủy quyền theo danh tính | Giả mạo endpoint hoặc đọc/sửa dữ liệu ngay cả khi lưu lượng bị chuyển hướng | Kiểm tra chứng chỉ/tên, khóa, thu hồi, phân quyền, DNS nội bộ. |
-| Phát hiện và phản ứng | IDS/IPS, SIEM, flow logs, Wi-Fi controller, switch logs | Nhận diện lệch chuẩn, khoanh vùng ảnh hưởng, lưu bằng chứng | Chuẩn hóa thời gian, độ bao phủ log, cảnh báo giả, thử nghiệm phục hồi. |
+| LAN/Wi-Fi access | 802.1X with EAP-TLS, client profile management, VLAN/SSID segmentation | Harder for rogue devices to join trusted zones just by changing MAC or SSID | Verify certs, device lifecycle, VLANs, and guest isolation. |
+| Local Ethernet/IPv4 | DHCP snooping, DAI, IP Source Guard (if supported) | Rogue DHCP, ARP poisoning, port IP/MAC binding mismatches | Set trusted ports properly, static IPs, failover, switch scope. |
+| Local IPv6 | RA Guard, compatible ND inspection | Forged RA/ND on the same link network | Extension header handling, valid hosts, essential ICMPv6. |
+| Router/Internet edge | Ingress/egress filtering, appropriate uRPF | Inbound/outbound packets with invalid source addresses at perimeter | Asymmetric routing, multi-homing, tunnels, backup routes. |
+| DNS | Managed resolvers, DNSSEC validation, DNS monitoring, appropriate DoT/DoH | DNS drift, unauthorized resolvers, forged data in signed zones | DNSSEC trust chain and client config; DNS encryption does not replace answer validation. |
+| Transport/application | TLS/mTLS, IPsec or VPN with peer auth, identity-based authorization | Endpoint impersonation or reading/tampering even if traffic is redirected | Cert/name checks, keys, revocation, authorization, internal DNS. |
+| Detection and response | IDS/IPS, SIEM, flow logs, Wi-Fi controller, switch logs | Detect anomalies, contain impact, preserve evidence | Time sync, log coverage, false positives, recovery drills. |
 
-**Phân đoạn mạng giảm phạm vi ảnh hưởng**, nhưng không tự xác thực thiết bị trong cùng VLAN. **Firewall theo IP/cổng** cần kết hợp chính sách theo danh tính khi bảo vệ tài nguyên quan trọng. **VPN mã hóa đường hầm** khi được cấu hình đúng, nhưng không chứng minh rằng mỗi máy/tài khoản bên trong đường hầm đều an toàn; vẫn cần kiểm soát truy cập ở đích.
+**Network segmentation shrinks blast radius** but does not authenticate devices within the same VLAN. **IP/port firewalls** need pairing with identity-based policies when protecting critical resources. **VPNs encrypt tunnels** when properly configured, yet do not prove every host/account inside the tunnel is safe; target access controls remain required.
 
-Trong môi trường cloud hoặc hybrid, cần đồng thời kiểm tra firewall/security group, route table, mạng riêng, cấu hình DNS private, quyền của workload và tính năng chống IP/MAC spoofing của nền tảng. Nếu ứng dụng cấp quyền chỉ vì request xuất phát từ một private IP, việc một workload được cấp quyền mạng quá rộng vẫn có thể trở thành rủi ro dù không hề có giả mạo gói ở tầng thấp.
+In cloud or hybrid environments, inspect firewalls/security groups, route tables, private networks, private DNS configs, workload permissions, and platform anti-IP/MAC-spoofing features together. If an app authorizes requests solely because they originate from a private IP, an overly permissive workload still poses risk without any low-layer packet spoofing.
 
-## 8. Tình huống thực hành: phát hiện gateway có ánh xạ bất thường
+## 8. Hands-On Scenario: Detecting an Unusual Gateway Mapping
 
-**Bối cảnh giả định:** Một máy nhân viên có IP **192.0.2.20/24**, default gateway **192.0.2.1**. Hệ thống quản trị mạng xác nhận MAC gateway hợp lệ là **02:11:22:33:44:55**; sau một thời điểm, máy nhân viên ghi nhận:
+**Hypothetical context:** An employee machine has IP **192.0.2.20/24**, default gateway **192.0.2.1**. Network management confirms the legitimate gateway MAC is **02:11:22:33:44:55**; after a point in time, the employee machine observes:
 
 ~~~text
-IP gateway:    192.0.2.1
-MAC trước đó:  02:11:22:33:44:55
-MAC hiện tại:  02:AA:BB:CC:DD:EE
-Triệu chứng:   Một số kết nối chậm hoặc bị ngắt quãng
+Gateway IP:    192.0.2.1
+Previous MAC:  02:11:22:33:44:55
+Current MAC:   02:AA:BB:CC:DD:EE
+Symptoms:      Some connections slow or intermittent
 ~~~
 
-Đây là **dấu hiệu cần điều tra**, chưa đủ để kết luận bị tấn công. Hãy xử lý theo quy trình:
+This is an **investigation signal**, insufficient to conclude an attack. Follow this process:
 
-1. **Xác minh thực tế:** kiểm tra xem gateway có thay thiết bị, HA failover, đổi MAC ảo hoặc bảo trì gần thời điểm đó hay không.
-2. **Đối chiếu độc lập:** lấy mapping IP–MAC từ switch/router hoặc hệ thống quản lý được tin cậy; xác định cổng/VLAN có MAC mới.
-3. **Kiểm tra bằng chứng:** nếu có quyền, xem log ARP và switch, thời điểm MAC đổi, những máy khác bị tác động, sự hiện diện của DHCP server lạ và sự thay đổi DNS.
-4. **Đánh giá hậu quả:** xác định liệu lưu lượng bị mất hay chỉ đổi đường, có bằng chứng chuyển hướng, thay đổi chứng chỉ TLS, lỗi xác thực hoặc mất dữ liệu hay không.
-5. **Khống chế trong phạm vi được ủy quyền:** cô lập cổng/thiết bị gây nghi vấn theo quy trình sự cố; kiểm tra cấu hình DHCP snooping/DAI; tránh tự ý chặn gateway hợp lệ khi chưa xác nhận nguồn.
-6. **Khôi phục và phòng ngừa tái diễn:** xác minh mapping đúng, kết nối ứng dụng bình thường và bổ sung cảnh báo IP–MAC bất thường cùng nhật ký từ switch.
+1. **Verify reality:** check if the gateway underwent hardware replacement, HA failover, virtual MAC change, or maintenance around that time.
+2. **Corroborate independently:** pull IP–MAC mappings from switches/routers or trusted management tools; identify the port/VLAN hosting the new MAC.
+3. **Inspect evidence:** if authorized, check ARP and switch logs, time of MAC change, other affected hosts, presence of unknown DHCP servers, and DNS changes.
+4. **Assess impact:** determine if traffic is dropping or merely rerouting, and whether there is evidence of redirection, TLS certificate changes, auth errors, or data loss.
+5. **Contain within authorized scope:** isolate the suspect port/device per incident procedure; check DHCP snooping/DAI config; avoid blocking a valid gateway before confirming source.
+6. **Recover and prevent recurrence:** verify accurate mapping, normal app connectivity, and add anomalous IP–MAC alerts plus switch logs.
 
-Nếu MAC mới được quản trị mạng xác nhận thuộc gateway dự phòng hoạt động đúng, sự kiện là **false positive**. Nếu MAC mới thuộc thiết bị trái phép trong VLAN, có các thông điệp ARP bất thường tương ứng và lưu lượng bị chuyển hướng, bằng chứng ủng hộ giả thuyết ARP spoofing.
+If network admins confirm the new MAC belongs to a properly functioning standby gateway, the event is a **false positive**. If the new MAC belongs to an unauthorized device in the VLAN with matching anomalous ARP traffic and redirected flows, evidence supports an ARP spoofing hypothesis.
 
-### Câu hỏi vận dụng
+### Applied Questions
 
-1. Vì sao ARP poisoning thường đòi hỏi tác nhân ở cùng miền liên kết, trong khi IP source spoofing có thể xuất hiện ở ranh giới Internet?
-2. Vì sao chỉ cấu hình MAC allowlist chưa đủ để bảo vệ mạng Wi-Fi doanh nghiệp?
-3. DNSSEC, DoT/DoH và TLS giải quyết **những khâu tin cậy nào khác nhau**?
-4. Vì sao một hệ thống bật TLS đúng cách vẫn nên triển khai DAI/RA Guard và theo dõi chuyển hướng gateway?
-5. Trong ví dụ gateway đổi MAC, thông tin nào có thể phân biệt **failover hợp lệ** với **ARP spoofing**?
+1. Why does ARP poisoning generally require an actor in the same link domain, whereas IP source spoofing can appear at the Internet perimeter?
+2. Why is configuring a MAC allowlist alone insufficient to protect enterprise Wi-Fi?
+3. What **different trust steps** do DNSSEC, DoT/DoH, and TLS each solve?
+4. Why should a system using TLS properly still deploy DAI/RA Guard and monitor gateway redirection?
+5. In the gateway MAC-change example, what information distinguishes **legitimate failover** from **ARP spoofing**?
 
-## 9. Checklist áp dụng vào kiến trúc thực tế
+## 9. Checklist for Applying to Real Architectures
 
-Khi review một sơ đồ mạng, có thể sử dụng các câu hỏi sau:
+When reviewing a network diagram, use these questions:
 
-- **Ranh giới truy cập:** Thiết bị và người dùng xác thực qua gì? Có cấp quyền chỉ vì cùng SSID/VLAN/MAC không?
-- **Tầng liên kết:** Switch có DHCP snooping/DAI hoặc cơ chế tương đương không? Giao thức IPv6 có được bảo vệ tương ứng không?
-- **Tầng IP:** Có kiểm tra địa chỉ nguồn ở biên mạng? Định tuyến đa đường có làm sai giả định của uRPF không?
-- **DNS:** Client nhận resolver từ đâu? Có kiểm soát thay đổi cấu hình, kiểm chứng DNSSEC ở nơi phù hợp và theo dõi truy vấn/bản ghi bất thường không?
-- **Tầng ứng dụng:** TLS/mTLS/IPsec có xác minh danh tính peer và được quản lý khóa đúng không? Quyền truy cập có phụ thuộc duy nhất vào IP không?
-- **Giám sát:** Log từ switch, AP, DNS, firewall, VPN và cloud có timestamp tương quan được không? Có quy trình phân biệt sự cố thật với failover hợp lệ không?
-- **Phản ứng:** Ai có quyền cô lập cổng/SSID/workload, thu thập bằng chứng, khôi phục gateway và xác nhận dịch vụ hoạt động?
+- **Access boundary:** How do devices and users authenticate? Is access granted solely for sharing an SSID/VLAN/MAC?
+- **Data link layer:** Do switches enforce DHCP snooping/DAI or equivalent? Are IPv6 protocols protected equivalently?
+- **IP layer:** Are source addresses filtered at network boundaries? Does multi-path routing invalidate uRPF assumptions?
+- **DNS:** Where do clients receive resolvers? Are config changes controlled, DNSSEC validated where appropriate, and anomalous queries/records monitored?
+- **Application layer:** Do TLS/mTLS/IPsec verify peer identity and manage keys properly? Does authorization depend solely on IP?
+- **Monitoring:** Can switch, AP, DNS, firewall, VPN, and cloud logs be correlated by timestamp? Is there a process to distinguish true incidents from valid failover?
+- **Response:** Who is authorized to isolate ports/SSIDs/workloads, collect evidence, restore gateways, and confirm service health?
 
-Checklist này giúp chuyển mô hình đe dọa từ danh sách kiểu tấn công thành **yêu cầu kiểm soát có thể kiểm tra**, gắn từng rủi ro với vị trí cụ thể trong kiến trúc.
+This checklist turns a threat model from a list of attack names into **verifiable control requirements**, tying each risk to a concrete place in the architecture.
 
-## 10. Ghi nhớ trọng tâm
+## 10. Key Takeaways
 
-**Spoofing là làm sai thông tin mà hệ thống dùng để nhận diện nguồn, đích hoặc thực thể mạng.** IP, MAC, ARP, DNS, DHCP, IPv6 ND/RA và SSID đều có những điểm tin cậy riêng; khả năng bị giả mạo phụ thuộc vị trí tác nhân và mức kiểm soát của hạ tầng.
+**Spoofing falsifies information a system uses to identify a source, destination, or network entity.** IP, MAC, ARP, DNS, DHCP, IPv6 ND/RA, and SSIDs each carry distinct trust points; spoofing feasibility depends on actor position and infrastructure controls.
 
-Khi mô hình hóa theo STRIDE, hãy xác định **tài sản**, **đường dữ liệu**, **ranh giới tin cậy**, **điều kiện tiên quyết**, **hậu quả** và **cách kiểm chứng danh tính**. Phòng vệ hiệu quả cần nhiều lớp: xác thực thiết bị, DHCP snooping/DAI và bảo vệ ND/RA, lọc nguồn IP ở biên, DNSSEC/DNS bảo mật, TLS/VPN xác thực đúng peer, phân đoạn mạng và giám sát tập trung. Một địa chỉ hoặc thông điệp nhìn có vẻ hợp lệ chỉ là **dữ liệu cần được kiểm tra**, không tự thân là bằng chứng danh tính.
+When modeling with STRIDE, specify **assets**, **data paths**, **trust boundaries**, **preconditions**, **consequences**, and **identity verification methods**. Effective defense requires layers: device authentication, DHCP snooping/DAI and ND/RA protection, perimeter source IP filtering, DNSSEC/secure DNS, TLS/VPN with proper peer validation, network segmentation, and centralized monitoring. An apparently valid address or message is merely **data to be verified**, never proof of identity by itself.

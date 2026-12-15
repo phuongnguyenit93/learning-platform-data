@@ -1,301 +1,301 @@
-# Ngoại lệ không có hạn: anti-pattern làm suy yếu security assurance theo thời gian
+# Unbounded Exceptions: The Anti-Pattern That Erodes Security Assurance Over Time
 
-**Ngoại lệ bảo mật (security exception)** là quyết định có thẩm quyền cho phép một đối tượng tạm thời không đáp ứng một security requirement hoặc control đã xác định, trong phạm vi và thời gian cụ thể, sau khi đánh giá rủi ro còn lại. Ngoại lệ có thể cần thiết trong thời gian thay đổi kiến trúc, migration ứng dụng legacy, khắc phục sự cố hoặc chờ nhà cung cấp hỗ trợ. Tuy nhiên, ngoại lệ **không chứng minh primary control đã đạt**.
+A **security exception** is an authorized decision allowing a target to temporarily deviate from a defined security requirement or control within a specific scope and timeframe, after evaluating residual risk. Exceptions may be needed during architecture transitions, legacy application migrations, incident recovery, or while awaiting vendor support. However, an exception **never proves the primary control passed**.
 
-**Ngoại lệ không có hạn** là anti-pattern khi một sai lệch được cho phép mà **không có thời điểm kết thúc hữu hiệu, không có cơ chế tái đánh giá bắt buộc, không có owner chịu trách nhiệm khắc phục hoặc mặc nhiên gia hạn vô hạn**. Một allowlist vĩnh viễn, một đường admin không MFA, một suppression rule không expiry và một ticket gắn nhãn “risk accepted” mãi mãi có thể tạo cùng một vấn đề: khoảng trống kiểm soát được bình thường hóa trong khi threat, dữ liệu, quyền và hệ thống liên tục thay đổi.
+**Unbounded exceptions** are an anti-pattern where a deviation is permitted **without an effective end date, mandatory reassessment mechanism, accountable remediation owner, or with silent infinite renewal**. A permanent allowlist, an MFA-less admin path, an unexpiring suppression rule, and a ticket marked “risk accepted” forever all create the same flaw: control gaps become normalized while threats, data, privileges, and systems continually evolve.
 
-Bài học thuộc chương **Anti-pattern assurance** của module **SECURITY_SECURITY_ASSURANCE**, với mục tiêu xây dựng **cách đánh giá có bằng chứng** hệ thống đáp ứng security objectives, từ phân tích rủi ro, yêu cầu và security controls đến testing, audit, remediation, khắc phục findings và continuous assurance. Do đó, trọng tâm là chứng minh **ngoại lệ nào còn hiệu lực, ai có quyền chấp nhận residual risk, điều kiện kiểm soát bù trừ đã được kiểm tra ra sao, khi nào phải thu hồi và trạng thái primary control được báo cáo trung thực thế nào**.
+This lesson belongs to the **Assurance Anti-Patterns** chapter of the **SECURITY_SECURITY_ASSURANCE** module, aiming to establish an **evidence-based evaluation** of whether systems meet security objectives—spanning risk analysis, requirements, and security controls through testing, auditing, remediation, finding closure, and continuous assurance. Accordingly, the focus is proving **which exceptions remain valid, who holds authority to accept residual risk, how compensating controls are verified, when revocation must occur, and how primary control statuses are reported honestly**.
 
-> **Nguyên tắc:** Ngoại lệ là quyết định quản trị rủi ro bị giới hạn theo phạm vi và thời gian; không phải cơ chế chuyển FAIL/INCONCLUSIVE/NOT_TESTED thành PASS. **Sự im lặng không đồng nghĩa tái phê duyệt.**
+> **Principle:** An exception is a risk governance decision bounded by scope and time; it is not a mechanism to turn FAIL/INCONCLUSIVE/NOT_TESTED into PASS. **Silence does not equal re-approval.**
 
-Các mốc thời gian, chính sách, ID và số liệu dưới đây đều là ví dụ; không có “TTL ngoại lệ 30 ngày” phổ quát và phê duyệt nội bộ không thể tự miễn nghĩa vụ pháp lý hoặc hợp đồng bắt buộc.
+All timelines, policies, IDs, and figures below are illustrative examples; there is no universal “30-day exception TTL,” and internal approvals cannot waive mandatory legal or contractual obligations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện anti-pattern ngoại lệ không có hạn cùng các biến thể **không expiry, auto-renew, owner biến mất, event-only deadline, permanent suppression, scope drift**.
-2. Phân biệt control failure, exception, risk acceptance, waiver, compensating control, false positive, not applicable, remediation extension và policy revision.
-3. Giải thích tại sao ngoại lệ hợp lệ vẫn không phải bằng chứng **control PASS** hoặc tuân thủ một nghĩa vụ không cho phép miễn trừ.
-4. Phân tích rủi ro tích lũy theo thời gian do exposure, privilege, data, threat, vendor và compensating controls thay đổi.
-5. Viết exception record có objective, condition, control ID, asset scope, owner, approver, residual risk, mitigation evidence, effective time, expiry, review, milestones và test.
-6. Thiết kế state machine của exception với PENDING, ACTIVE, REVIEW_REQUIRED, EXPIRED, REVOKED và CLOSED_VERIFIED.
-7. Xây cơ chế **time-bound approval cộng event-driven reassessment**, tránh gia hạn ngầm.
-8. Quản lý external support access, MFA bypass, logging suppression, vulnerability remediation, encryption, backup/DR và third-party exceptions.
-9. Thiết kế expiry automation không gây outage hoặc mất chứng cứ ngoài dự kiến.
-10. Chứng minh effectiveness của compensating controls qua tests và source inventory độc lập.
-11. Báo cáo exception coverage, expiry, backlog, renewal churn và control debt bằng KPI có mẫu số.
-12. Xử lý case studies, bài tập triage, incident-triggered revocation và kiểm toán evidence.
+1. Identify the unbounded exceptions anti-pattern along with variants: **no expiry, auto-renew, vanished owner, event-only deadlines, permanent suppressions, and scope drift**.
+2. Distinguish control failure, exception, risk acceptance, waiver, compensating control, false positive, not applicable, remediation extension, and policy revision.
+3. Explain why a valid exception still never proves **control PASS** or compliance with non-waivable obligations.
+4. Analyze accumulating risk over time as exposure, privileges, data, threats, vendors, and compensating controls shift.
+5. Author exception records with objectives, conditions, control IDs, asset scope, owners, approvers, residual risk, mitigation evidence, effective times, expiry, reviews, milestones, and tests.
+6. Design an exception state machine with PENDING, ACTIVE, REVIEW_REQUIRED, EXPIRED, REVOKED, and CLOSED_VERIFIED.
+7. Build **time-bound approvals combined with event-driven reassessment**, avoiding silent renewals.
+8. Manage external support access, MFA bypasses, logging suppressions, vulnerability deferrals, encryption, backup/DR, and third-party exceptions.
+9. Design expiry automation without causing unexpected outages or evidence loss.
+10. Prove compensating control effectiveness via tests and independent source inventories.
+11. Report exception coverage, expiry, backlog, renewal churn, and control debt using denominator-backed KPIs.
+12. Handle case studies, triage exercises, incident-triggered revocations, and evidence audits.
 
-## 2. Ngoại lệ hợp lệ là gì?
+## 2. What Is a Valid Exception?
 
-### 2.1. Bắt đầu từ một yêu cầu cụ thể
+### 2.1. Starting From a Specific Requirement
 
-Giả sử baseline yêu cầu **mọi đường đăng nhập quản trị tương tác trong production phải enforce MFA**. Một ứng dụng legacy chưa tích hợp được với IdP hiện hành; đội vận hành xin duy trì một đường local admin để xử lý sự cố trong khi migration.
+Suppose the baseline requires **all interactive production administrative logins to enforce MFA**. A legacy application cannot yet integrate with the current IdP; operations requests maintaining a local admin path for incident recovery during migration.
 
-Một review có cơ sở cần xác định:
+A grounded review must define:
 
-- **Security objective:** ngăn truy cập quản trị trái phép.
-- **Condition:** đường local admin nào chưa đáp ứng MFA; đã kiểm effective state chưa?
+- **Security objective:** prevent unauthorized administrative access.
+- **Condition:** which local admin path fails MFA; has effective state been verified?
 - **Scope:** service, environment, account, principal, network, data classification.
-- **Risk:** người có thể tiếp cận, credential exposure và blast radius.
-- **Reason:** vì sao chưa thể sửa, tại sao không dùng phương án khác.
+- **Risk:** who can reach it, credential exposure, and blast radius.
+- **Reason:** why it cannot be fixed now, and why alternatives are infeasible.
 - **Compensating controls:** network restriction, PAM/JIT, session recording, monitoring, owner.
-- **Evidence:** thử access deny/allow, kiểm actual policies và logs.
-- **Decision:** người có thẩm quyền, những điều kiện được phép và không được phép.
-- **Time:** effective_from, expires_at, next_review_at.
-- **Remediation:** milestones, budget, deadline, test acceptance và owner.
-- **Reassessment triggers:** khi đường admin được mở rộng, credential compromise, control drift hoặc vendor release thay đổi.
+- **Evidence:** access deny/allow tests, actual policy checks, and logs.
+- **Decision:** authorized approver, permitted and forbidden conditions.
+- **Time:** `effective_from`, `expires_at`, `next_review_at`.
+- **Remediation:** milestones, budget, deadline, acceptance tests, and owner.
+- **Reassessment triggers:** if the admin path expands, credentials compromise, controls drift, or vendor releases change.
 
-Nếu được duyệt, **primary MFA control vẫn không đạt cho đường đó**. Exception có thể ACTIVE và compensating controls có thể PASS trong phạm vi riêng. Hai kết luận phải được ghi tách.
+If approved, the **primary MFA control still fails for that path**. The exception may be ACTIVE and compensating controls may PASS within their own scope. Both conclusions must be recorded separately.
 
-### 2.2. Phân biệt các trạng thái hay bị gộp
+### 2.2. Distinguishing Frequently Conflated Statuses
 
-| Thuật ngữ | Ý nghĩa | Có được ghi primary control PASS? |
+| Term | Meaning | Can Primary Control Be Recorded PASS? |
 |---|---|---|
-| **FAIL** | Có bằng chứng assertion không đạt | Không |
-| **INCONCLUSIVE** | Chưa đủ bằng chứng để kết luận | Không; cũng không tự xác nhận FAIL |
-| **NOT_TESTED** | Thuộc scope nhưng chưa đánh giá | Không |
-| **NOT_APPLICABLE** | Requirement không áp dụng và có căn cứ scope | Không; chỉ được loại khỏi tập applicable theo quy tắc |
-| **FALSE_POSITIVE** | Phát hiện sai, có chứng cứ bác bỏ | Không phải exception; đánh giá control độc lập |
-| **RISK_ACCEPTED** | Chủ thể có thẩm quyền chấp nhận residual risk có điều kiện | Không |
-| **EXCEPTION_ACTIVE** | Cho phép tạm sai lệch trong phạm vi/kỳ đã duyệt | Không |
-| **COMPENSATING_CONTROL_PASS** | Kiểm soát thay thế đã test đạt theo assertion riêng | Không tự biến primary control thành PASS |
-| **FIX_IMPLEMENTED** | Đã thay code/config nhưng chưa retest | Chưa |
-| **CLOSED_VERIFIED** | Requirement được retest đạt và closure theo policy | PASS trong scope/kỳ đã kiểm nếu assertion đủ |
-| **BASELINE_CHANGED** | Requirement được sửa qua governance có hiệu lực | Đánh giá lại với phiên bản mới, không sửa lịch sử |
+| **FAIL** | Evidence shows assertion failed | No |
+| **INCONCLUSIVE** | Insufficient evidence to conclude | No; also does not confirm FAIL |
+| **NOT_TESTED** | In scope, not yet assessed | No |
+| **NOT_APPLICABLE** | Requirement non-applicable with scope justification | No; excluded from applicable set per rules only |
+| **FALSE_POSITIVE** | Erroneous detection with falsifying evidence | Not an exception; evaluate control independently |
+| **RISK_ACCEPTED** | Authorized party conditionally accepts residual risk | No |
+| **EXCEPTION_ACTIVE** | Temporary deviation permitted within approved scope/period | No |
+| **COMPENSATING_CONTROL_PASS** | Alternative control tested passing under its own assertion | Does not turn primary control into PASS |
+| **FIX_IMPLEMENTED** | Code/config changed, not yet retested | Not yet |
+| **CLOSED_VERIFIED** | Requirement retested passing and closed per policy | PASS within tested scope/period if assertions suffice |
+| **BASELINE_CHANGED** | Requirement amended via effective governance | Reassess against new version; never rewrite history |
 
-**Approved** chỉ nói về thẩm quyền quản trị quyết định, không tự chứng minh kỹ thuật đang an toàn.
+**Approved** speaks only to governance authority for the decision, never automatically proving technical safety.
 
-### 2.3. Ngoại lệ không phải lối tắt thay policy
+### 2.3. Exceptions Are Not Shortcuts Around Policy
 
-Một legacy service có exception liên tục qua nhiều năm có thể phản ánh:
+A legacy service holding continuous exceptions for years may reflect:
 
-1. Kiến trúc đang cần thay thế nhưng chưa có nguồn lực.
-2. Requirement không còn phản ánh threat model hoặc phương thức kiểm soát phù hợp.
-3. Thiếu cơ chế kiểm thử một compensating control tương đương.
-4. Sai lệch đã được chấp nhận như “thói quen” mà không ai quyết định lại.
+1. Architecture needing replacement yet lacking funding.
+2. Requirements no longer reflecting current threat models or control mechanisms.
+3. Missing test mechanisms for an equivalent compensating control.
+4. Deviations accepted as “habit” without anyone re-deciding.
 
-Nếu requirement cần thay, phải có **policy/baseline revision** độc lập: phân tích mục tiêu, risk, applicability, controls thay thế, approval, effective date, monitoring và evidence. Không được **hạ baseline chỉ để làm KPI compliance xanh**. Nếu nghĩa vụ hợp đồng/pháp luật không cho phép miễn trừ, không thể sửa policy nội bộ để tuyên bố đã tuân thủ.
+If a requirement needs changing, execute an independent **policy/baseline revision**: analyze objectives, risks, applicability, alternative controls, approvals, effective dates, monitoring, and evidence. Never **lower baselines merely to turn compliance KPIs green**. If contractual/legal obligations disallow waivers, internal policies cannot be edited to declare compliance.
 
-## 3. Mười biểu hiện của anti-pattern
+## 3. Ten Manifestations of the Anti-Pattern
 
-### 3.1. Không có expiry từ đầu
+### 3.1. No Expiry From the Start
 
-Một firewall rule mở cho vendor support có mô tả “temporary” nhưng không có ngày kết thúc, rule owner hoặc control test. Người tạo rule nghỉ việc; connection vẫn mở.
+A firewall rule opened for vendor support says “temporary” without an end date, rule owner, or control test. The rule creator leaves the company; the connection stays open.
 
-### 3.2. Gia hạn tự động không cần quyết định mới
+### 3.2. Auto-Renewal Without a Fresh Decision
 
-Workflow tự thay thời gian hết hạn mỗi tháng nếu không ai bấm Reject. **Không phản hồi không phải reapproval**; review cũ không chứng minh current exposure, threat và control vẫn tương đương.
+A workflow shifts expiration dates forward each month unless someone clicks Reject. **Silence is not re-approval**; old reviews do not prove current exposure, threats, and controls remain equivalent.
 
-### 3.3. “Cho đến khi migration hoàn thành”
+### 3.3. “Until Migration Completes”
 
-Dự án migration có thể không có budget, deadline, milestone hoặc người chịu trách nhiệm. Event-only expiry không giới hạn khoảng phơi nhiễm. Cần **cả event trigger và mốc lịch tối đa**, cộng escalation nếu trễ.
+The migration project may lack budget, deadlines, milestones, or an accountable owner. Event-only expiry leaves exposure unbounded. Require **both event triggers and a hard calendar cap**, plus escalation on delay.
 
-### 3.4. Owner rời tổ chức
+### 3.4. Owner Leaves the Organization
 
-Record giữ email của một người không còn thẩm quyền. Không ai đánh giá risk, tình trạng hiệu lực của mitigation hay reapproval. Owner lifecycle phải được giám sát như một control.
+The record retains the email of someone no longer holding authority. Nobody assesses risk, mitigation effectiveness, or re-approval. Owner lifecycles must be monitored like a control.
 
-### 3.5. Permanent logging/detection suppression
+### 3.5. Permanent Logging/Detection Suppression
 
-SOC tắt một cảnh báo nhiều false positives cho toàn production; không có negative tests, owner hoặc expiry. Alert volume giảm nhưng **blind spot có thể tăng**.
+SOC suppresses a noisy false-positive alert across all of production without negative tests, an owner, or expiry. Alert volume drops while **blind spots may grow**.
 
-### 3.6. Approval được copy sang asset mới
+### 3.6. Approval Copied to New Assets
 
-Ngoại lệ cho test server được copy vào production hoặc một wildcard thêm nhiều service mới. Scope mới có dữ liệu, quyền, exposure và dependencies khác. Approval cũ không tự bao phủ.
+An exception for a test server gets copied to production, or a wildcard covers newly spun-up services. New scope brings different data, privileges, exposure, and dependencies. Old approvals do not transfer automatically.
 
-### 3.7. Exception được đếm là compliant
+### 3.7. Exceptions Counted as Compliant
 
-Dashboard cộng những ngoại lệ ACTIVE vào PASS numerator, che những control FAIL. Có thể báo riêng **risk disposition coverage**, nhưng không sửa metric về **control effectiveness**.
+Dashboards add ACTIVE exceptions into the PASS numerator, masking control FAILs. You can report **risk disposition coverage** separately, yet never alter **control effectiveness** metrics.
 
-### 3.8. GRC expired, runtime vẫn mở
+### 3.8. Expired in GRC, Still Open in Runtime
 
-Decision record ghi EXPIRED nhưng IAM role, local bypass hoặc allowlist tiếp tục tồn tại. **Trạng thái phê duyệt** và **trạng thái thực thi** phải được đối soát riêng.
+The decision record reads EXPIRED, yet the IAM role, local bypass, or allowlist stays active. **Approval state** and **runtime enforcement state** must be reconciled separately.
 
-### 3.9. Lùi ticket deadline như gia hạn exception
+### 3.9. Pushing Ticket Deadlines as Exception Extensions
 
-Team đổi hạn khắc phục từ tháng này sang tháng khác, không cập nhật risk, evidence, approver. Scheduling khó khăn là **execution constraint**, không phải bằng chứng risk giảm.
+Teams push remediation due dates month after month without updating risks, evidence, or approvers. Scheduling difficulty is an **execution constraint**, not proof that risk declined.
 
-### 3.10. Primary control đã sửa nhưng bypass chưa bị thu hồi
+### 3.10. Primary Control Fixed, Bypass Left Unrevoked
 
-Service đã enforce MFA, nhưng local admin exception vẫn được phép dùng. Verified closure phải gồm cả retest primary control và kiểm **bypass/permission/suppression đã được loại**.
+The service now enforces MFA, yet the local admin exception remains usable. Verified closure must include both primary control retesting and verifying **bypasses/permissions/suppressions were removed**.
 
-## 4. Vì sao rủi ro của ngoại lệ tăng theo thời gian?
+## 4. Why Exception Risk Increases Over Time
 
-### 4.1. Risk context không đứng yên
+### 4.1. Risk Context Never Stands Still
 
-Một hệ thống trước đây chỉ phục vụ sandbox có thể chuyển production, thêm dữ liệu cá nhân, mở Internet API hoặc phụ thuộc vào service quan trọng. Một vendor account ban đầu chỉ đọc một bảng có thể được thêm quyền export hoặc KMS access. Ngoại lệ cũ **không còn mô tả thực tế**.
+A system previously used only as a sandbox moves to production, adds personal data, exposes Internet APIs, or becomes a dependency of a critical service. A vendor account originally reading one table gains export rights or KMS access. The old exception **no longer reflects reality**.
 
-### 4.2. Attack surface và threats thay đổi
+### 4.2. Attack Surfaces and Threats Evolve
 
-- Có exploit/public advisories mới.
-- Credential bị lộ hoặc có compromise indicators.
-- Network/IAM/SSO architecture đổi.
-- Khả năng lateral movement mở rộng.
-- Policy bù trừ bị drift hoặc bị vô hiệu.
-- Logging parser/suppression làm mất detection.
-- Key/backup dependencies không còn phù hợp.
-- Requirements/contract commitments đổi.
+- New exploits/public advisories emerge.
+- Credentials leak or compromise indicators appear.
+- Network/IAM/SSO architectures change.
+- Lateral movement opportunities widen.
+- Compensating policies drift or get disabled.
+- Logging parsers/suppressions blind detections.
+- Key/backup dependencies cease to align.
+- Requirements/contractual commitments shift.
 
-Một quyết định có căn cứ ở ngày đầu có thể không còn phù hợp sau một major change, **ngay cả khi expires_at còn ở tương lai**.
+A decision justified on day one can become invalid after a major change, **even when `expires_at` remains in the future**.
 
-### 4.3. Control debt và normalisation of deviance
+### 4.3. Control Debt and Normalization of Deviance
 
-Một vòng lặp thường gặp:
+A common loop:
 
 ~~~mermaid
 flowchart TD
-    F["Finding: control không đạt"] --> E["Ngoại lệ được cho phép tạm"]
-    E --> Q{"Có timebound, owner, test, plan?"}
-    Q -- "Không" --> N["Ngoại lệ vô thời hạn"]
-    N --> S["Scope / threat / người chịu trách nhiệm thay đổi"]
-    S --> G["Không còn review hoặc kiểm bù trừ"]
-    G --> P["Dashboard đẹp giả, blind spot tăng"]
-    P --> X["Incident / audit finding / risk tích lũy"]
+    F["Finding: control fails"] --> E["Temporary exception granted"]
+    E --> Q{"Time-bound, owner, tests, plan?"}
+    Q -- "No" --> N["Unbounded exception"]
+    N --> S["Scope / threats / owners change"]
+    S --> G["No reviews or compensating checks"]
+    G --> P["False green dashboard, growing blind spots"]
+    P --> X["Incident / audit finding / accumulated risk"]
     X --> T["Triage, containment, CAPA"]
     T --> Q
-    Q -- "Có" --> M["Monitor và review theo kỳ/sự kiện"]
-    M --> D{"Primary control đã test PASS?"}
-    D -- "Có" --> C["Thu hồi bypass và verified closure"]
-    D -- "Chưa" --> R["Reassess risk, approve lại có hạn hoặc xử lý"]
+    Q -- "Yes" --> M["Monitor and review periodically/on events"]
+    M --> D{"Primary control tests PASS?"}
+    D -- "Yes" --> C["Revoke bypass and verified closure"]
+    D -- "No" --> R["Reassess risk, time-bound re-approval, or treat"]
     R --> M
 ~~~
 
-Sơ đồ mô tả rủi ro quản trị; không khẳng định mọi ngoại lệ dài hạn chắc chắn dẫn đến incident. Nguy cơ cốt lõi là **không biết tình trạng có còn chấp nhận được tại thời điểm hiện tại**.
+This diagram illustrates governance risk; it does not assert every long-lived exception inevitably causes an incident. The core danger is **not knowing whether the state remains acceptable today**.
 
-### 4.4. Evidence trở nên stale
+### 4.4. Evidence Becomes Stale
 
-Nếu exception cũ dựa vào network isolation test một năm trước nhưng route, policy hoặc cloud account đã đổi, bằng chứng cũ chỉ chứng minh **tại thời điểm test**, không tự chứng minh tình trạng hôm nay. Một audit sẽ cần biết source, scope, timestamp, condition và các changes kể từ đó.
+If an old exception relied on a network isolation test from a year ago yet routes, policies, or cloud accounts changed, old evidence proves **only the state at test time**, not today. Audits need source, scope, timestamps, conditions, and subsequent changes.
 
-## 5. Phân tích nguyên nhân gốc
+## 5. Root-Cause Analysis
 
-| Nguyên nhân | Tác động | Corrective action |
+| Root Cause | Impact | Corrective Action |
 |---|---|---|
-| Không có exception policy | Ai cũng hiểu “accepted” là miễn lâu dài | Taxonomy, approval limits, lifecycle, expiry policy |
-| Không có risk owner | Không ai chịu trách nhiệm residual risk | Owner/backup owner mapping với service catalog |
-| Gia hạn không cần evidence | Quyết định cũ lặp lại vô thức | Renewal phải xét risk/threat/control hiện hành |
-| Không có remediation funding | “Temporary” thành permanent | CAPA có milestone, budget và escalation |
-| GRC tách khỏi runtime | Record đóng nhưng bypass vẫn hiệu lực | Stable IDs, reconciliation giữa GRC/IAM/SIEM/cloud |
-| Không có notification | Hết hạn trong im lặng | Alert trước expiry và expired exposure |
-| Chỉ đo số ticket Done | Rủi ro không được loại | Verified closure, exception exposure metrics |
-| Suppression quá rộng | Khó nhìn attacker | Scope hẹp, test negative/positive, expiry |
-| Legal/contract không tham gia | Acceptance vượt thẩm quyền | Applicability và escalation chuyên môn |
-| Review dựa vào người viết rule | Không độc lập, dễ bỏ qua weak evidence | Peer/independent review theo criticality |
-| Sợ outage nếu tự revoke | Giữ rule vĩnh viễn | Safe expiry strategy, alternate plan, runbook |
-| Số liệu thiếu asset ngoài tool | Ngoại lệ nhân bản mà không thấy | Inventory độc lập và detection của scope drift |
+| No exception policy | Everyone treats “accepted” as permanent exemption | Taxonomy, approval limits, lifecycle, expiry policy |
+| No risk owner | Nobody accountable for residual risk | Owner/backup owner mapping via service catalog |
+| Renewals without evidence | Old decisions repeated blindly | Renewals must inspect current risk/threats/controls |
+| Unfunded remediation | “Temporary” turns permanent | CAPA with milestones, budget, and escalation |
+| GRC disconnected from runtime | Closed records while bypasses remain live | Stable IDs, reconciliation across GRC/IAM/SIEM/cloud |
+| No notifications | Silent expiration | Pre-expiry alerts and expired-exposure monitoring |
+| Counting only Done tickets | Risk never eliminated | Verified closure, exception exposure metrics |
+| Overbroad suppressions | Harder to spot attackers | Narrow scope, negative/positive tests, expiry |
+| Legal/contract uninvolved | Acceptance exceeds authority | Applicability checks and specialist escalation |
+| Reviews rely on rule authors | Lack of independence, weak evidence missed | Peer/independent review per criticality |
+| Fear of outages on auto-revoke | Rules kept forever | Safe expiry strategy, fallback plans, runbooks |
+| Metrics omit out-of-tool assets | Exceptions multiply unseen | Independent inventories and scope-drift detection |
 
-## 6. Thời hạn: effective, expiry, review và remediation
+## 6. Timelines: Effective, Expiry, Review, and Remediation
 
-### 6.1. Bốn mốc riêng
+### 6.1. Four Distinct Milestones
 
-- **Effective from:** thời điểm bắt đầu có hiệu lực sau đúng approval và điều kiện.
-- **Expires at:** thời điểm **decision không còn được phép viện dẫn** nếu không có quyết định mới hợp lệ.
-- **Next review at:** thời điểm phải **đánh giá lại trước expiry**, hoặc sớm hơn do rủi ro.
-- **Remediation due at:** deadline sửa root cause theo plan.
+- **Effective from:** when validity begins following proper approval and conditions.
+- **Expires at:** when **the decision can no longer be invoked** without a valid new decision.
+- **Next review at:** when **reassessment must occur prior to expiry**, or sooner due to risk.
+- **Remediation due at:** deadline to fix the root cause per plan.
 
-Review date không phải expiry; **xác nhận đã họp** không đồng nghĩa được gia hạn. Thay deadline ticket không tự đổi expiry có hiệu lực của decision.
+Review dates are not expiries; **confirming a meeting occurred** does not grant renewal. Moving a ticket deadline never alters an approved decision's effective expiry.
 
-### 6.2. Calendar expiry kết hợp event triggers
+### 6.2. Calendar Expiry Combined With Event Triggers
 
-Một exception có thể buộc xem lại sớm khi:
+An exception may require early review when:
 
-- Migration/patch hoàn tất và cần retest.
-- Bổ sung user/data/service/region vào scope.
-- Vendor thay API/permission hoặc phát hành bản vá.
-- Tăng threat exposure hoặc xuất hiện active exploitation.
-- Compensating control không đạt test.
-- Risk/owner/baseline/contract thay đổi.
-- Credential/key có dấu hiệu bị compromise.
-- Incident hoặc DR fail cho thấy impact cao hơn giả định.
+- Migration/patching completes and requires retesting.
+- Users/data/services/regions are added to scope.
+- Vendors change APIs/permissions or ship patches.
+- Threat exposure increases or active exploitation emerges.
+- Compensating controls fail tests.
+- Risk/owner/baseline/contracts change.
+- Credentials/keys show compromise indicators.
+- Incidents or DR failures show higher impact than assumed.
 
-Ghi “đến khi sự kiện X xảy ra” **chưa đủ** nếu sự kiện X không có ngày chốt. Cần maximum calendar expiry, review cadence và milestone/owner.
+Writing “until event X occurs” is **insufficient** if event X lacks a hard date. Combine a maximum calendar expiry, review cadence, and milestone/owner.
 
-### 6.3. Những lỗi ngữ nghĩa thời gian
+### 6.3. Time-Semantics Errors
 
-| Anti-pattern | Ví dụ | Kiểm soát |
+| Anti-Pattern | Example | Control |
 |---|---|---|
-| Không timezone | “Hết ngày 1/12” | UTC timestamp hoặc offset rõ ràng |
-| Expiry quá khứ nhưng state ACTIVE | Data sync chậm hoặc job fail | Tính validity từ timestamp và approval, không từ nhãn |
-| Review xong sau expiry | Không đủ lead time | Reminder trước hạn và escalation |
-| Auto-renew | Gia hạn khi không có phản hồi | Explicit approval cho một kỳ mới |
-| Backdate approval | Hôm nay duyệt nhưng ghi từ tuần trước | Giữ unauthorized gap; không sửa lịch sử |
-| Deadline dự án vô hạn | “Until migration” | Event + finite calendar cap |
-| Hạn rất xa không phù hợp risk | 5 năm cho admin bypass | Max TTL theo policy và kiểm justification |
-| Owner mất hiệu lực | Người duyệt nghỉ việc | Reassign và reassess theo authority |
-| Expiry decision nhưng runtime còn | Bypass vẫn bật | Reconciliation + response |
-| Fix xong nhưng exception còn | Rule bypass không thu hồi | Close condition và verification |
+| Missing timezone | “End of Dec 1” | UTC timestamps or explicit offsets |
+| Past expiry yet ACTIVE state | Delayed data sync or failed job | Compute validity from timestamps and approval, not static labels |
+| Review finishes post-expiry | Insufficient lead time | Advance reminders and escalation |
+| Auto-renew | Extending on non-response | Explicit approval for a new term |
+| Backdated approvals | Approved today, dated last week | Preserve unauthorized gap; never rewrite history |
+| Infinite project deadlines | “Until migration” | Event + finite calendar cap |
+| Disproportionate horizon | 5 years for an admin bypass | Policy max TTL and justification checks |
+| Invalid owner | Approver left company | Reassign and reassess per authority |
+| Decision expired yet runtime open | Bypass stays enabled | Reconciliation + response |
+| Fix done yet exception active | Bypass rule unrevoked | Closure conditions and verification |
 
-Ví dụ mốc **2026-12-01T00:00:00Z**: nếu hệ thống dùng so sánh **current_time >= expires_at** thì lúc mốc đó exception **đã hết hiệu lực**; không suy diễn rằng được phép hoạt động “đến hết ngày 1/12”.
+For example, timestamp **2026-12-01T00:00:00Z**: if evaluated via **current_time >= expires_at**, at that moment the exception **has already expired**; never assume it stays valid “through the end of Dec 1.”
 
-### 6.4. Vì sao không có TTL chung?
+### 6.4. Why There Is No Universal TTL
 
-Hạn ngoại lệ phụ thuộc criticality, exposure, các nghĩa vụ không được miễn, impact, chứng cứ compensating controls, availability của fix, nguồn lực triển khai và nhịp thay đổi. Ví dụ privileged vendor access có thể cần lease rất ngắn; migration kiến trúc nhiều giai đoạn có thể cần một khoảng dài hơn nhưng **phải có reviews, milestones và hard end date**. Những ngày cụ thể trong lớp học không được biến thành một “chuẩn quốc tế” tưởng tượng.
+Exception durations depend on criticality, exposure, non-waivable obligations, impact, compensating control evidence, fix availability, delivery capacity, and rate of change. Privileged vendor access may require very short leases; multi-phase architecture migrations may span longer windows yet **require reviews, milestones, and a hard end date**. Classroom dates must never harden into an imaginary “international standard.”
 
-## 7. Scope và tính áp dụng phải cụ thể
+## 7. Scope and Applicability Must Be Specific
 
-Một exception phải ghi:
+An exception must record:
 
-1. Requirement/control ID và phiên bản.
-2. Tình trạng không đạt được xác minh hoặc chưa đủ evidence.
+1. Requirement/control ID and version.
+2. Verified non-compliance or insufficient evidence condition.
 3. Asset/service/region/tenant/environment.
-4. Principal, role, network route, rule, event class hoặc dataset.
-5. Data classification và service criticality.
-6. Hành động được phép/bị cấm.
-7. Có bao phủ assets/workloads **tạo mới** hay không.
-8. Effective time, expiry, review và deadline.
-9. Compensating controls đúng attack paths.
-10. Evidence, owners và conditions to revoke.
+4. Principal, role, network route, rule, event class, or dataset.
+5. Data classification and service criticality.
+6. Permitted/prohibited actions.
+7. Whether **newly created** assets/workloads are covered.
+8. Effective time, expiry, review, and deadlines.
+9. Compensating controls targeting exact attack paths.
+10. Evidence, owners, and revocation conditions.
 
-**Wildcard scope** có thể biến một ngoại lệ cho một host thành rủi ro toàn account. Nếu tool chỉ hỗ trợ broad allowlist, đó là **giới hạn kỹ thuật cần đưa vào risk assessment**, không được tuyên bố ngoại lệ vẫn giới hạn như trên giấy.
+**Wildcard scopes** can turn a single-host exception into account-wide risk. If a tool supports only broad allowlists, treat that as a **technical limitation in the risk assessment**, never pretending scope stays as narrow as written on paper.
 
-### 7.1. Scope drift
+### 7.1. Scope Drift
 
-Nếu asset chuyển từ test sang production, được mở Internet, lưu dữ liệu nhạy cảm hơn, đổi trust boundary hoặc thừa hưởng quyền mới, approval phải được đánh giá lại ngay. Thay đổi material có thể làm exception chuyển **REVIEW_REQUIRED**, cần containment hoặc revoke theo policy, **dù calendar expiry chưa tới**.
+If an asset shifts from test to production, opens to the Internet, stores more sensitive data, crosses trust boundaries, or inherits new privileges, re-evaluate approval immediately. Material shifts can move an exception to **REVIEW_REQUIRED**, requiring containment or revocation per policy **even before calendar expiry**.
 
-### 7.2. Inventory độc lập
+### 7.2. Independent Inventories
 
-Mẫu số đánh giá phải đến từ inventory/control register độc lập: cloud organization, identity paths, hosts, workload controllers, data flows, detection scenarios. **Không chỉ xem những exception đã được nhập vào GRC**, vì các bypass tạo ngoài workflow có thể bị bỏ sót.
+Assessment denominators must come from independent inventories/control registers: cloud organizations, identity paths, hosts, workload controllers, data flows, detection scenarios. **Do not inspect only exceptions entered into GRC**, because out-of-workflow bypasses will be missed.
 
-## 8. Thẩm quyền, separation of duties và nghĩa vụ
+## 8. Authority, Separation of Duties, and Obligations
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Requester** | Nêu lý do, condition, scope và action plan |
-| **Control owner** | Giải thích objective, assertion và gap |
-| **Service owner** | Business impact, availability, nguồn lực |
-| **Security assessor** | Kiểm evidence, attack path và mitigation |
-| **Risk owner** | Quyết định residual risk theo thẩm quyền |
-| **Approver** | Phê duyệt scope, hạn, điều kiện và renewal |
-| **IAM/SOC/platform** | Enforce runtime restrictions, monitor và revoke |
-| **GRC/assurance** | Exception inventory, reminders, audit trail, KPI |
-| **Remediation owner** | Fix root cause và tổ chức retest |
-| **Independent reviewer** | Sampling, kiểm chất lượng decision và effectiveness |
+| **Requester** | State rationale, condition, scope, and action plan |
+| **Control owner** | Explain objective, assertion, and gap |
+| **Service owner** | Business impact, availability, resources |
+| **Security assessor** | Verify evidence, attack paths, and mitigations |
+| **Risk owner** | Decide residual risk within authority |
+| **Approver** | Approve scope, expiry, conditions, and renewals |
+| **IAM/SOC/platform** | Enforce runtime restrictions, monitor, and revoke |
+| **GRC/assurance** | Exception inventory, reminders, audit trail, KPIs |
+| **Remediation owner** | Fix root cause and organize retesting |
+| **Independent reviewer** | Sample, verify decision quality and effectiveness |
 
-Với exceptions high-risk, người tự sửa hệ thống không nên tự duyệt rủi ro còn lại của chính thay đổi nếu governance yêu cầu độc lập. Một người có thể đảm nhiệm nhiều vai trò trong tổ chức nhỏ, nhưng **quyền phê duyệt, kiểm chứng và theo dõi phải được mô tả rõ**.
+For high-risk exceptions, the engineer modifying the system should not unilaterally approve residual risk for their own change when governance mandates independence. Small organizations may combine roles, yet **approval, verification, and tracking authorities must be explicitly documented**.
 
-Một điều kiện pháp luật/hợp đồng hoặc baseline bắt buộc có thể **không cho exception**. Approval nội bộ không biến một control gap thành compliance PASS và không tự miễn nghĩa vụ. Khi chưa chắc applicability hoặc quyền miễn, cần escalation tới bộ phận có thẩm quyền, không tạo waiver vô thời hạn để giải quyết.
+Laws, contracts, or mandatory baselines may **disallow exceptions**. Internal approvals never turn a control gap into compliance PASS and cannot waive external obligations. When applicability or waiver authority is unclear, escalate to authorized bodies rather than issuing unbounded waivers.
 
-## 9. State machine của ngoại lệ có kiểm soát
+## 9. State Machine for Controlled Exceptions
 
-### 9.1. Các trạng thái cần phân biệt
+### 9.1. Statuses to Distinguish
 
-| Trạng thái | Ý nghĩa | Hành động hợp lý |
+| Status | Meaning | Appropriate Action |
 |---|---|---|
-| **REQUESTED** | Đã có yêu cầu, chưa có hiệu lực | Yêu cầu bổ sung scope, rủi ro, evidence |
-| **UNDER_REVIEW** | Reviewer đang xác minh điều kiện | Kiểm thực tế, hỏi owner và risk authority |
-| **REJECTED** | Không được phép tạo ngoại lệ | Remediate/contain, không cho bypass |
-| **APPROVED_NOT_ACTIVE** | Có quyết định nhưng chưa đến thời điểm hoặc chưa đủ điều kiện | Không bật runtime exception trước effective start/guards |
-| **ACTIVE** | Approval hợp lệ trong scope và kỳ, conditions còn đạt | Monitor, remediation và review |
-| **REVIEW_REQUIRED** | Trigger xuất hiện hoặc sắp tới mốc review | Đánh giá lại theo current context, có thể giới hạn access |
-| **EXPIRED** | Thời gian phê duyệt đã kết thúc | Không coi là approved; escalation và xử lý runtime exposure |
-| **REVOKED** | Người có thẩm quyền rút approval sớm | Thu hồi bypass theo kế hoạch an toàn, xác minh hiệu lực |
-| **REMEDIATION_PENDING_RETEST** | Đã sửa nhưng chưa kiểm control PASS | Giữ theo dõi, test theo assertion |
-| **CLOSED_VERIFIED** | Primary control đạt trong scope và exception bypass đã được dọn | Đóng với evidence và audit trail |
-| **SUPERSEDED** | Quyết định được thay bằng record mới có thẩm quyền | Giữ record cũ immutable, liên kết decision mới |
+| **REQUESTED** | Request submitted, not yet effective | Request scope, risk, evidence details |
+| **UNDER_REVIEW** | Reviewer verifying conditions | Inspect live state, consult owner and risk authority |
+| **REJECTED** | Exception disallowed | Remediate/contain, prohibit bypass |
+| **APPROVED_NOT_ACTIVE** | Decision exists, start time or gates not yet met | Do not enable runtime bypass prior to start/guards |
+| **ACTIVE** | Valid approval within scope/period; conditions hold | Monitor, remediate, and review |
+| **REVIEW_REQUIRED** | Trigger fired or review date approaching | Reassess current context; restrict access if needed |
+| **EXPIRED** | Approved window ended | Do not treat as approved; escalate and handle runtime exposure |
+| **REVOKED** | Authorized party withdrew approval early | Safely revoke bypass, verify effectiveness |
+| **REMEDIATION_PENDING_RETEST** | Fixed, control PASS not yet verified | Keep tracking, test against assertion |
+| **CLOSED_VERIFIED** | Primary control passes in scope and bypass cleaned up | Close with evidence and audit trail |
+| **SUPERSEDED** | Replaced by an authorized new decision record | Keep old record immutable, link new decision |
 
-Không dùng **CLOSED** mơ hồ để trộn “control được sửa”, “risk accepted” và “exception hết hạn”. Một exception có thể hết hạn **trước khi** primary control được sửa, khiến rủi ro chưa xử lý và trạng thái approval không hợp lệ; hai trạng thái phải tồn tại song song.
+Never use vague **CLOSED** to lump together “control fixed,” “risk accepted,” and “exception expired.” An exception may expire **before** the primary control is fixed, leaving risk untreated and approval invalid; both statuses must coexist.
 
-### 9.2. Mô hình luồng
+### 9.2. Flow Model
 
 ~~~mermaid
 flowchart TD
@@ -317,25 +317,25 @@ flowchart TD
     OPEN --> FIX
 ~~~
 
-Ở đây, **ACTIVE with new decision/version** đòi hỏi ghi **điều kiện phê duyệt mới**; không phải quay lại ACTIVE chỉ vì đã cập nhật expires_at.
+Here, **ACTIVE with new decision/version** requires recording **fresh approval conditions**; it is not reverting to ACTIVE merely by editing `expires_at`.
 
-### 9.3. Quy tắc validity có nhiều điều kiện
+### 9.3. Multi-Condition Validity Rules
 
-Đừng đánh giá exception chỉ bằng một field trạng thái. Quyết định chỉ được coi **có hiệu lực** nếu đồng thời:
+Never evaluate exception validity from a single status field. A decision is **effective** only when all hold simultaneously:
 
-1. Có approval từ authority phù hợp.
-2. Effective start đã tới, expiry chưa tới.
-3. Scope và requirement version còn đúng.
-4. Không có revoke/suspension hoặc sự kiện buộc xem lại chưa xử lý.
-5. Các compensating controls bắt buộc đang có evidence hiệu lực.
-6. Không có nghĩa vụ áp dụng ngăn việc miễn trừ.
-7. Asset, owner và residual risk vẫn nằm trong phạm vi phê duyệt.
+1. Valid approval from proper authority.
+2. Effective start reached, expiry not reached.
+3. Scope and requirement version remain accurate.
+4. No active revocation/suspension or unhandled mandatory review trigger.
+5. Required compensating controls hold current passing evidence.
+6. No applicable obligation bars exemptions.
+7. Assets, owners, and residual risk remain within approved bounds.
 
-Tùy policy, một trigger có thể khiến ngoại lệ phải **tạm dừng ngay**, hoặc yêu cầu review khẩn trước khi thực hiện hành động tiếp. Quy tắc phải được định nghĩa trước, tránh để hệ thống tự quyết những biện pháp có tác động lớn ngoài thẩm quyền.
+Depending on policy, a trigger may **immediately suspend** an exception or demand urgent review before continuing. Predefine rules so automated tools do not take high-impact actions outside authority.
 
-## 10. Mẫu exception record có bằng chứng
+## 10. Evidence-Backed Exception Record Template
 
-### 10.1. Ví dụ YAML
+### 10.1. YAML Example
 
 ~~~yaml
 exception_id: "SEC-EX-2026-007"
@@ -416,136 +416,136 @@ status: "ACTIVE"
 evidence_manifest: "restricted-evidence-store/SEC-EX-2026-007"
 ~~~
 
-**Tất cả ID, ngày và giá trị là giả định**. Record không phải schema chính thức của bất kỳ nền tảng GRC/IAM nào. Một approval record cần được **gắn với effective runtime controls**, nhưng không nên chứa password, key hoặc dữ liệu người dùng nhạy cảm trong YAML.
+**All IDs, dates, and values are hypothetical.** This record is not an official schema of any GRC/IAM platform. Approval records should **bind to effective runtime controls**, without placing passwords, keys, or sensitive user data inside YAML.
 
-### 10.2. Chú ý tính nhất quán thời gian
+### 10.2. Watching Time Consistency
 
-Đối với ví dụ:
+In the example:
 
-- Approval lúc **08:00 UTC**.
-- Có hiệu lực từ **09:00 UTC**.
-- Next review trước expiry **7 ngày**.
-- Milestone remediation trước expiry **2 ngày**.
-- Hết hạn tại **09:00 UTC ngày 12/12/2026**.
+- Approved at **08:00 UTC**.
+- Effective from **09:00 UTC**.
+- Next review **7 days** before expiry.
+- Remediation milestone **2 days** before expiry.
+- Expires at **09:00 UTC on December 12, 2026**.
 
-Không được nhập một bản gia hạn tại 13/12 rồi âm thầm thay ngày trong record cũ để che khoảng chưa được phê duyệt từ 12/12 đến 13/12. Cần tạo **new decision/version** với mốc thực tế, ghi unauthorized gap nếu có.
+Do not submit a renewal on Dec 13 and silently edit dates in the old record to hide the unapproved gap between Dec 12 and Dec 13. Create a **new decision/version** with actual timestamps, recording any unauthorized gap.
 
-### 10.3. Phân tách bản ghi quyết định và finding kỹ thuật
+### 10.3. Separating Decision Records From Technical Findings
 
-Một exception có thể liên kết với nhiều finding units; nhưng mỗi affected asset/control cần có kết quả kỹ thuật độc lập. Tương tự, một finding có thể được quản lý qua nhiều decisions kế tiếp (approval đầu, renewal, revoke). Nên lưu:
+One exception may link to multiple finding units; each affected asset/control still needs an independent technical outcome. Likewise, one finding may span sequential decisions (initial approval, renewal, revocation). Store:
 
 - **Finding ID:** condition, control assertion, evidence, remediation, retest.
-- **Exception ID:** decision, scope, authority, expiry, controls bù trừ.
+- **Exception ID:** decision, scope, authority, expiry, compensating controls.
 - **Runtime rule ID:** IAM role, firewall rule, suppression, vulnerability gate.
-- **Service/asset ID:** thuộc population độc lập.
-- **Decision version/event:** không ghi đè lịch sử.
-- **Evidence manifest:** nguồn, test và limitations.
+- **Service/asset ID:** belonging to an independent population.
+- **Decision version/event:** append-only history.
+- **Evidence manifest:** sources, tests, and limitations.
 
-Điều này giúp auditor truy từ **asset → control FAIL → exception decision → mitigation → expiry → verified closure**.
+This lets auditors trace **asset → control FAIL → exception decision → mitigation → expiry → verified closure**.
 
-## 11. Review và renewal: không phải nút kéo dài thời gian
+## 11. Review and Renewal: Not a Time-Extension Button
 
-### 11.1. Checklist renewal bắt buộc
+### 11.1. Mandatory Renewal Checklist
 
-Một renewal request tốt phải được xét gần như một risk decision mới:
+A solid renewal request is evaluated almost like a fresh risk decision:
 
-1. Primary requirement còn applicable và version nào?
-2. Condition hiện tại FAIL, INCONCLUSIVE hay đã sửa?
-3. Scope assets/principals/data/regions có thay đổi không?
-4. Threat/exploit/advisory và access path đã thay đổi thế nào?
-5. Compensating controls có evidence mới còn hiệu lực?
-6. Có test negative/positive với effective policy và monitoring không?
-7. Có incident/finding/drift trong kỳ ngoại lệ?
-8. Root cause/remediation đã đạt những milestone nào, vì sao trễ?
-9. New deadline có khả thi và đã có resource/owner?
-10. Residual risk thay đổi so với lần duyệt trước thế nào?
-11. Approver hiện tại có đúng authority không?
-12. Yêu cầu/contract/privacy obligations có cho phép renewal không?
-13. Nếu từ chối, có containment/safe degraded mode/rollback nào?
-14. Nếu chấp thuận, kỳ hiệu lực mới và trigger phải là gì?
+1. Does the primary requirement still apply, and under which version?
+2. Is the current condition FAIL, INCONCLUSIVE, or fixed?
+3. Have asset/principal/data/region scopes changed?
+4. How have threats/exploits/advisories and access paths changed?
+5. Do compensating controls have fresh, valid evidence?
+6. Were negative/positive tests run on effective policies and monitoring?
+7. Did incidents/findings/drift occur during the exception period?
+8. Which root-cause/remediation milestones completed, and why were others delayed?
+9. Is the new deadline realistic with secured resources/owners?
+10. How has residual risk shifted since the prior approval?
+11. Does the current approver hold valid authority?
+12. Do requirements/contracts/privacy obligations allow renewal?
+13. If denied, what containment/safe degraded mode/rollback applies?
+14. If approved, what must the new validity window and triggers be?
 
-### 11.2. Từ chối renewal không có nghĩa cưỡng bức thao tác nguy hiểm
+### 11.2. Denying Renewal Does Not Mean Reckless Enforcement
 
-Một exception expired có thể để lại một service đang vận hành qua local admin path. **Trạng thái approved phải kết thúc** theo governance, nhưng hành động runtime tiếp theo phải cân nhắc:
+An expired exception might leave a service operating via a local admin path. **Approved status must end** per governance, yet subsequent runtime action must weigh:
 
-- Có thể hạn chế quyền/lưu lượng tức thì mà không gây mất dữ liệu?
-- Có customer impact khi khóa tài khoản hoặc tắt integration?
-- Cần incident commander hay emergency change authority?
-- Có safe degraded/read-only mode?
-- Có khả năng bypass vẫn hiện diện qua đường khác?
-- Có đủ log và forensic preservation?
-- Khi nào phải ngừng vận hành nếu risk không thể chấp nhận?
+- Can privileges/traffic be restricted immediately without data loss?
+- Is there customer impact from locking accounts or disabling integrations?
+- Is an incident commander or emergency change authority needed?
+- Is a safe degraded/read-only mode available?
+- Could bypasses still exist via alternate paths?
+- Are logs and forensic preservation sufficient?
+- When must operations halt if risk becomes unacceptable?
 
-Cần tránh hai cực đoan: **auto-renew để khỏi outage** và **auto-disable production vô điều kiện** có nguy cơ gây thiệt hại lớn. Đúng hơn là **expire approval, escalate risk, enforce theo playbook có guardrails**.
+Avoid two extremes: **auto-renewing to prevent outages** and **unconditionally auto-disabling production** risking severe damage. Instead, **expire approval, escalate risk, and enforce via playbooks with guardrails**.
 
-### 11.3. Renewal cap và escalations
+### 11.3. Renewal Caps and Escalations
 
-Các control governance có thể gồm:
+Governance controls can include:
 
-- Yêu cầu risk owner cấp cao hơn khi renewal nhiều lần.
-- Bắt buộc review độc lập cho exceptions đã quá tuổi chính sách.
-- Review tại risk committee khi ảnh hưởng critical service.
-- Thêm milestone, budget và owner của remediation program.
-- Cấm tạo bản sao exception mới để “reset tuổi”.
-- Link tất cả decisions thành một chain và tính **cumulative exposure age**.
-- Phân biệt **renewed within authority** với **expired and reauthorized later**.
+- Requiring higher-level risk owners after repeated renewals.
+- Mandatory independent reviews for exceptions exceeding policy age limits.
+- Risk committee review when critical services are impacted.
+- Attaching funded milestones, budgets, and owners to remediation programs.
+- Prohibiting creating a new exception ID to “reset age.”
+- Linking all decisions into a chain and computing **cumulative exposure age**.
+- Distinguishing **renewed within authority** from **expired and reauthorized later**.
 
-Các ngưỡng cụ thể do tổ chức lựa chọn. Một exception có ba phiên bản liên tiếp vẫn có thể là **một risk exposure kéo dài**, không phải ba rủi ro mới có tuổi bằng 0.
+Specific thresholds are set by each organization. Three consecutive exception versions still constitute **one prolonged risk exposure**, not three brand-new zero-age risks.
 
-## 12. Kiểm soát bù trừ phải có hiệu lực và kỳ kiểm
+## 12. Compensating Controls Must Have Effectiveness and Test Cadences
 
-### 12.1. Điều kiện giảm residual risk
+### 12.1. Conditions for Reducing Residual Risk
 
-Một compensating control chỉ có thể được dùng để hỗ trợ quyết định nếu:
+A compensating control can support a decision only when:
 
-- Liên quan đúng **attack path và security objective**.
-- Bao phủ **mọi assets/principals** được exception cho phép.
-- Có effective configuration và test, không chỉ diagram.
-- Không có alternate paths bypass control.
-- Có nguồn telemetry hoặc health checks phát hiện khi nó thất bại.
-- Có reviewer, evidence collection và test frequency.
-- Có expiry/reassessment khi network, IAM, schema hoặc vendor thay đổi.
-- Không làm tăng rủi ro khác trái baseline bắt buộc.
+- It targets the exact **attack path and security objective**.
+- It covers **every asset/principal** covered by the exception.
+- It has effective configuration and tests, not merely diagrams.
+- No alternate paths bypass the control.
+- Telemetry or health checks detect when it fails.
+- It has a reviewer, evidence collection, and test frequency.
+- It carries expiry/reassessment if networks, IAM, schemas, or vendors change.
+- It does not elevate other risks against mandatory baselines.
 
-Một MFA exception đi kèm network allowlist không có thử nghiệm deny từ untrusted network không đủ cơ sở để nói “rủi ro đã được giảm đáng kể”.
+An MFA exception paired with a network allowlist lacking deny tests from untrusted networks cannot substantiate claims that “risk was significantly reduced.”
 
-### 12.2. Ma trận test bù trừ
+### 12.2. Compensating Control Test Matrix
 
-| Ngoại lệ | Control thay thế | Positive test | Negative test / giới hạn |
+| Exception | Compensating Control | Positive Test | Negative Test / Limitation |
 |---|---|---|---|
-| Local admin thiếu MFA | Restricted network và JIT | Admin được phép trong maintenance window | Outside-zone/admin ngoài thời gian bị từ chối; không bảo vệ credential nếu có đường nội bộ khác |
-| Lỗ hổng chưa patch | Segmentation, disable feature | Business workflow cần thiết vẫn hoạt động | Vulnerable endpoint/attack path bị chặn ở mọi entry points đã kiểm |
-| Telemetry thiếu field | Log ở nguồn độc lập tạm | Actor/resource được ghi đầy đủ tại nguồn thay thế | Khả năng alert/forensics không bị mất ở required scenario; dữ liệu có thể không đầy đủ như primary |
-| Vendor token quá quyền | JIT + scoped proxy | Vendor hoàn thành công việc approved | Actions/resources khác bị deny, session/expiry enforced |
-| Encryption migration chưa xong | Data path restriction | Dịch vụ được phép chỉ xử lý data đúng scope | Không thể export/sao chép ra vùng trái quy định |
-| DR restore chưa đạt | Containment và alternate recovery | Alternative recovery exercise đạt với dữ liệu đại diện | Không được tuyên bố RTO/RPO đạt nếu chưa thử |
+| Local admin lacking MFA | Restricted network and JIT | Admin succeeds inside maintenance window | Outside-zone/out-of-window denied; does not protect credentials if internal paths exist |
+| Unpatched vulnerability | Segmentation, disable feature | Required business workflow still functions | Vulnerable endpoint/attack path blocked across all tested entry points |
+| Telemetry missing field | Temporary independent log source | Actor/resource captured accurately at alternate source | Alerting/forensics preserved in required scenarios; fidelity may differ from primary |
+| Over-privileged vendor token | JIT + scoped proxy | Vendor completes approved work | Other actions/resources denied, session/expiry enforced |
+| Incomplete encryption migration | Data path restriction | Authorized service processes only scoped data | Cannot export/copy to prohibited zones |
+| Unmet DR restore | Containment and alternate recovery | Alternative recovery drill passes with representative data | Cannot claim RTO/RPO met if untested |
 
-Nếu compensating control **không thể** đáp ứng objective quan trọng, reviewer phải nêu giới hạn và cân nhắc **ngừng/giảm tính năng, tái thiết kế hoặc từ chối ngoại lệ**, không tự gọi một dashboard alert là tương đương MFA.
+If compensating controls **cannot** satisfy a critical objective, reviewers must state limits and consider **disabling/limiting features, redesigning, or rejecting the exception**, never equating a dashboard alert to MFA.
 
-### 12.3. Kiểm soát bù trừ cũng có vòng đời
+### 12.3. Compensating Controls Also Have Lifecycles
 
-Một WAF rule tạm thời có thể bị bypass khi API chuyển qua private route. Một network isolation rule có thể bị mất sau IaC refactor. Một SOC detection có thể bị suppress trong đợt tối ưu parser. Vì thế exception phải có **dependency IDs** và trigger reevaluation khi controls bù trừ đổi.
+A temporary WAF rule can be bypassed if APIs move behind a private route. A network isolation rule can disappear during an IaC refactor. A SOC detection can get suppressed during parser tuning. Therefore exceptions need **dependency IDs** and re-evaluation triggers when compensating controls change.
 
-## 13. Expiry automation: đúng thời hạn nhưng không gây lỗi bất ngờ
+## 13. Expiry Automation: Timely Without Unexpected Failures
 
-### 13.1. Thiết kế một vòng kiểm
+### 13.1. Designing a Check Loop
 
-Hệ thống có thể chạy định kỳ:
+Systems can run periodically to:
 
-1. Lấy exception inventory đã được phê duyệt.
-2. Kiểm thời gian hiện tại theo clock tin cậy.
-3. Đối soát owner, scope, requirement và approval.
-4. Phát **notice** trước review/expiry theo policy.
-5. Kiểm các material change triggers từ asset/IAM/SIEM/cloud inventory.
-6. Khi expiry, tính validity = **false**, kể cả nhãn state chưa cập nhật.
-7. Escalate theo severity và service risk.
-8. Gọi runtime enforcement action phù hợp policy/playbook và quyền.
-9. Xác minh effective state sau hành động.
-10. Ghi event, evidence, owner, action result, unknowns và next step.
-11. Lưu audit history append-only/versioned.
-12. Không tự nối hạn hoặc tự ghi control PASS.
+1. Fetch approved exception inventory.
+2. Check current time against a trusted clock.
+3. Reconcile owners, scope, requirements, and approvals.
+4. Emit **notices** ahead of review/expiry per policy.
+5. Check material change triggers across asset/IAM/SIEM/cloud inventories.
+6. Upon expiry, evaluate validity = **false**, even if state labels lag.
+7. Escalate by severity and service risk.
+8. Invoke runtime enforcement per policy/playbook and authority.
+9. Verify post-action effective state.
+10. Log events, evidence, owners, action outcomes, unknowns, and next steps.
+11. Retain append-only/versioned audit history.
+12. Never auto-extend expiry or auto-mark controls PASS.
 
-### 13.2. Pseudocode kiểm tra trạng thái
+### 13.2. State-Evaluation Pseudocode
 
 ~~~text
 function evaluateException(record, now, context):
@@ -581,40 +581,40 @@ function requestRenewal(existing, evidence, decision):
     write_new_version_without_erasing_old_decision()
 ~~~
 
-Pseudocode trên là mô hình logic **quản trị**, không phải code dùng trực tiếp để tắt production. Hệ thống thật cần các bước phê duyệt, authorization, idempotency, rate limiting của automation, dry run, audit, exception handling và monitoring.
+This pseudocode models **governance logic**, not production code to shut down services directly. Real systems require approval steps, authorization, idempotency, automation rate limiting, dry runs, audits, exception handling, and monitoring.
 
-### 13.3. Fail-safe không có nghĩa tắt mọi dịch vụ
+### 13.3. Fail-Safe Does Not Mean Shutting Down Every Service
 
-Khi một privileged exception hết hạn, an toàn có thể đòi **khóa quyền** ngay; khi exception liên quan DR break-glass, tự khóa không có phương án thay thế có thể khiến tổ chức không khôi phục được dịch vụ. Cần phân loại trước:
+When a vendor access exception expires, safety may demand **immediately revoking privileges**; when an exception covers DR break-glass, locking it without an alternative could block recovery. Classify in advance:
 
-| Loại exception | Response khi expiry | Điều cần kiểm |
+| Exception Type | Response on Expiry | What to Verify |
 |---|---|---|
-| Vendor temporary support | Revoke scoped access theo policy | Role/session/token không còn hiệu lực |
-| Firewall ingress tạm | Thu hẹp route/traffic có kiểm soát | Không còn bypass và không phá safety-critical service |
-| Emergency admin/break-glass | Kích hoạt playbook kiểm soát, có alternative path | Access bị hạn chế và recovery still possible |
-| Logging suppression | Bỏ suppression có kiểm soát hoặc tune rule | Detection vẫn vận hành, không tạo overload quá mức |
-| Vulnerability patch deferral | Escalate, enforce containment và remediation | Risk chưa giải quyết không bị lẩn trong GRC |
-| Third-party data transfer | Pause/limit integration nếu cần theo policy | Đối soát messages/data và data obligations |
+| Vendor temporary support | Revoke scoped access per policy | Role/session/token no longer valid |
+| Temporary firewall ingress | Narrow routes/traffic safely | No bypasses left and safety-critical services intact |
+| Emergency admin/break-glass | Trigger controlled playbook, ensure alternate path | Access restricted while recovery remains possible |
+| Logging suppression | Remove suppression safely or tune rules | Detection operates without excessive overload |
+| Vulnerability patch deferral | Escalate, enforce containment and remediation | Unresolved risk not hidden inside GRC |
+| Third-party data transfer | Pause/limit integration if policy dictates | Reconcile messages/data and data obligations |
 
-**Không tự động xóa dữ liệu, rotate key hoặc thu hồi quyền critical không có guardrails** chỉ vì exception hết hạn. Đồng thời, không xem lo ngại outage là lý do đủ để gia hạn vô thời hạn.
+**Never auto-delete data, rotate keys, or revoke critical access without guardrails** solely because an exception expired. Equally, never cite outage fears to justify perpetual extensions.
 
-### 13.4. Chống race condition và sai trạng thái
+### 13.4. Preventing Race Conditions and State Desync
 
-Các tình huống kỹ thuật:
+Technical edge cases:
 
-- Renewal được approve đúng lúc scheduled expiry job chạy.
-- Nhiều workers đồng thời revoke cùng một rule.
-- Cloud provider API trả thành công nhưng effective permission chưa đổi.
-- Ticket về CLOSED nhưng collector không có dữ liệu mới.
-- Giờ hệ thống khác UTC hoặc bị drift.
-- Network rule bị tạo lại bằng IaC sau khi auto-revoke.
-- Owner thay đổi nhưng event sync đến muộn.
+- Renewal approved simultaneously as scheduled expiry job runs.
+- Multiple workers concurrently revoking the same rule.
+- Cloud provider API returns success yet effective permissions lag.
+- Ticket moves to CLOSED while collector lacks fresh data.
+- System clocks drift or differ from UTC.
+- Network rule recreated by IaC after auto-revocation.
+- Owner changes while sync events arrive late.
 
-Cần **version/ETag hoặc compare-and-swap semantics khi áp dụng, idempotent actions, authoritative timestamps, reconciliation và retry có kiểm soát**. Trạng thái cuối cùng phải dựa trên **effective state**, không chỉ kết quả API call thành công.
+Use **versions/ETags or compare-and-swap semantics on writes, idempotent actions, authoritative timestamps, reconciliation, and bounded retries**. Final status must reflect **effective state**, not merely an API 200 response.
 
-## 14. Evidence, audit trail và thông tin phải bảo tồn
+## 14. Evidence, Audit Trails, and Information to Preserve
 
-### 14.1. Chuỗi kiểm toán cần đọc được
+### 14.1. Readable Audit Chain
 
 ~~~mermaid
 flowchart LR
@@ -629,189 +629,189 @@ flowchart LR
     REV --> EX
 ~~~
 
-Một auditor phải lần ra được từ finding tại thời điểm A tới decision có hiệu lực tại thời điểm đó, và có thể xác định các khoảng **chưa có approval hoặc chưa có compensating evidence**.
+An auditor must be able to trace from a finding at time A to the decision active at that moment, and identify intervals **lacking approval or compensating evidence**.
 
-### 14.2. Evidence register
+### 14.2. Evidence Register
 
-| Evidence ID | Chứng cứ | Mục đích | Giới hạn |
+| Evidence ID | Proof | Purpose | Limitation |
 |---|---|---|---|
-| **EX-EV-01** | Policy/control requirement và phiên bản | Xác định criterion | Chưa nói asset có đạt |
-| **EX-EV-02** | Effective control test FAIL | Xác nhận condition | Chỉ trong test scope/time |
-| **EX-EV-03** | Risk assessment, approved scope | Cơ sở cho decision | Risk có thể đổi |
-| **EX-EV-04** | Authorization/approval record | Ai duyệt, khi nào, hạn nào | Không chứng minh mitigation thực tế |
-| **EX-EV-05** | Network/IAM effective-state export | Phạm vi quyền/bypass | Snapshot, có drift |
-| **EX-EV-06** | Controlled positive/negative tests | Hiệu lực kiểm soát bù trừ | Không bao phủ mọi biến thể |
-| **EX-EV-07** | SIEM/alert synthetic event test | Monitoring và loss-of-source | Một event không đại diện toàn kỳ |
-| **EX-EV-08** | Remediation milestones, change records | Tiến độ fix | Ticket Done chưa đủ retest |
-| **EX-EV-09** | Renewal/rejection history | Quá trình thay risk decision | Không được sửa lại decision cũ |
-| **EX-EV-10** | Closure and bypass-revocation test | Primary control đạt và runtime ngoại lệ hết | Cần monitor drift sau closure |
+| **EX-EV-01** | Policy/control requirement and version | Establish criterion | Does not state whether asset complies |
+| **EX-EV-02** | Effective control test FAIL | Confirm condition | Bounded to test scope/time |
+| **EX-EV-03** | Risk assessment, approved scope | Basis for decision | Risk can shift |
+| **EX-EV-04** | Authorization/approval record | Who approved, when, expiry | Does not prove actual mitigation |
+| **EX-EV-05** | Network/IAM effective-state export | Privilege/bypass boundaries | Snapshot, subject to drift |
+| **EX-EV-06** | Controlled positive/negative tests | Compensating control effectiveness | Does not cover all variants |
+| **EX-EV-07** | SIEM/alert synthetic event test | Monitoring and loss-of-source | Single event ≠ full period |
+| **EX-EV-08** | Remediation milestones, change records | Fix progress | Ticket Done ≠ retest |
+| **EX-EV-09** | Renewal/rejection history | Risk decision evolution | Past decisions never overwritten |
+| **EX-EV-10** | Closure and bypass-revocation test | Primary control passes and runtime bypass gone | Requires post-closure drift monitoring |
 
-### 14.3. Hash, timestamps và quyền truy cập
+### 14.3. Hashes, Timestamps, and Access Controls
 
-- Lưu evidence ở kho có access controls và audit trail.
-- Giữ nguồn gốc, thời điểm, phương pháp thu và artifact version.
-- Redact secrets/token/customer data khi chia sẻ dashboard.
-- Không cho requester sửa approval/evidence sau khi đã phát hành.
-- Với hash/signature, bảo vệ trust anchor và mốc tham chiếu, không chỉ tính checksum.
-- Có retention policy cho quyết định và findings theo obligations.
-- Với dữ liệu đến muộn, ghi restatement và version chứ không ghi đè lịch sử.
+- Store evidence in repositories with access controls and audit trails.
+- Preserve provenance, timestamps, collection methods, and artifact versions.
+- Redact secrets/tokens/customer data when sharing dashboards.
+- Prevent requesters from editing approvals/evidence post-issuance.
+- For hashes/signatures, protect trust anchors and reference timestamps rather than merely computing checksums.
+- Apply retention policies for decisions and findings per obligations.
+- For late-arriving data, record restatements and versions rather than overwriting history.
 
-**Checksum khớp không chứng minh source event đầy đủ hoặc bản ghi rủi ro đúng**; evidence phải được kiểm relevance và completeness.
+**Matching checksums do not prove source events are complete or risk records accurate**; inspect evidence for relevance and completeness.
 
-## 15. Remediation và verified closure
+## 15. Remediation and Verified Closure
 
-### 15.1. Đóng ngoại lệ không chỉ đổi trạng thái
+### 15.1. Closing an Exception Is More Than Changing Status
 
-Muốn đóng một ngoại lệ MFA:
+Closing an MFA exception requires:
 
-1. Upgrade hoặc thay authentication path để hỗ trợ requirement.
-2. Xác định mọi privileged interactive paths trong scope.
-3. Test effective MFA enforcement với required users.
-4. Negative test đường bypass bị từ chối.
-5. Positive test đường hợp lệ vẫn hoạt động.
-6. Kiểm break-glass vẫn có phương án phục hồi an toàn.
-7. Gỡ network/IAM/allowlist tạm không còn cần thiết.
-8. Kiểm audit/monitoring sau thay đổi.
-9. Đánh primary control PASS theo scope và time đã test.
-10. Close exception có approval, evidence và revision history.
-11. Thêm provisioning/CI/drift guardrail để không tái xuất hiện.
+1. Upgrading or replacing the auth path to satisfy requirements.
+2. Identifying all in-scope privileged interactive paths.
+3. Testing effective MFA enforcement for required users.
+4. Negative-testing that bypass paths are denied.
+5. Positive-testing that legitimate paths still work.
+6. Verifying break-glass retains a safe recovery path.
+7. Removing temporary network/IAM/allowlist rules no longer needed.
+8. Checking auditing/monitoring post-change.
+9. Marking the primary control PASS for tested scope and time.
+10. Closing the exception with approvals, evidence, and revision history.
+11. Adding provisioning/CI/drift guardrails against regression.
 
-Một team triển khai bản vá nhưng chưa verify runtime nên đánh **FIX_IMPLEMENTED_PENDING_RETEST**, không phải CLOSED_VERIFIED.
+Teams deploying a patch without runtime verification should mark **FIX_IMPLEMENTED_PENDING_RETEST**, not CLOSED_VERIFIED.
 
-### 15.2. Root cause và CAPA
+### 15.2. Root Cause and CAPA
 
-| Root cause | Correction | Preventive action |
+| Root Cause | Correction | Preventive Action |
 |---|---|---|
-| Provisioning tạo admin bypass | Bật MFA cho đường hiện tại | Guardrail tạo tài khoản mới; deny/approval tests |
-| Firewall exception quên xóa | Gỡ rule cho asset hiện tại | Lease-bound firewall access và expiry monitor |
-| SIEM suppress rule vĩnh viễn | Bỏ suppression sau tuning | Detection-as-code với owner/expiry và regression tests |
-| Vendor token quá quyền | Rotate/thu hẹp token | Vendor offboarding và scoped access lifecycle |
-| Scanner exemption blanket | Kiểm asset và bỏ exemption không hợp lệ | Inventory reconciliation, test coverage |
-| Backup encryption exception | Hoàn tất migration và retest decrypt | Release gate cho key lifecycle và restore |
-| Exception approvals tự động | Dừng auto-renew | Renewal workflow với explicit risk decision |
-| Reviewer mất quyền | Gán owner hợp lệ | HR/service catalog owner-change trigger |
+| Provisioning creates admin bypass | Enable MFA on current path | Guardrails on new account creation; deny/approval tests |
+| Firewall exception forgotten | Remove rule for current asset | Lease-bound firewall access and expiry monitors |
+| Permanent SIEM suppression rule | Remove suppression after tuning | Detection-as-code with owner/expiry and regression tests |
+| Over-privileged vendor token | Rotate/narrow token | Vendor offboarding and scoped access lifecycle |
+| Blanket scanner exemption | Inspect asset and drop invalid exemptions | Inventory reconciliation, test coverage |
+| Backup encryption exception | Finish migration and retest decrypt | Release gate for key lifecycle and restores |
+| Automated exception approvals | Stop auto-renewal | Renewal workflow requiring explicit risk decisions |
+| Reviewer lost authority | Assign valid owner | HR/service catalog owner-change triggers |
 
-**Corrective action** và **verified closure** phải được nối với test. Một exception được đóng rồi xuất hiện lại trong kỳ mới nên có linked finding/root-cause record, không làm mất lịch sử.
+**Corrective action** and **verified closure** must tie to tests. A closed exception recurring in a new period needs a linked finding/root-cause record without erasing history.
 
-### 15.3. Cách xử lý ngoại lệ hết hạn chưa sửa
+### 15.3. Handling Expired Yet Unfixed Exceptions
 
-Nếu expired trước khi remediation hoàn tất:
+If expired before remediation finishes:
 
-- Trạng thái approval: **EXPIRED**.
-- Trạng thái technical control: **FAIL hoặc INCONCLUSIVE** theo evidence.
-- Tình trạng runtime bypass: phải được kiểm thực tế.
-- Residual risk: cần escalation/cấp quyết định mới có thẩm quyền.
-- Response: containment hoặc giới hạn hoạt động theo policy và safety.
-- Finding: giữ mở đến khi verified closure hoặc disposition đúng governance.
-- Báo cáo: ghi khoảng **unapproved exposure** nếu tồn tại.
+- Approval status: **EXPIRED**.
+- Technical control status: **FAIL or INCONCLUSIVE** per evidence.
+- Runtime bypass state: must be checked empirically.
+- Residual risk: escalate to authorized decision-makers.
+- Response: containment or operational limits per policy and safety.
+- Finding: remain open until verified closure or governed disposition.
+- Reporting: disclose the **unapproved exposure** window if any existed.
 
-**Không backdate approval** để biến một khoảng thời gian chưa có thẩm quyền thành hợp lệ.
+**Never backdate approvals** to turn an unauthorized interval into compliant history.
 
-## 16. Kiểm soát chống ngoại lệ bị nhân bản
+## 16. Controls Against Multiplying Exceptions
 
-### 16.1. Duplicate-safe ID và phạm vi
+### 16.1. Duplicate-Safe IDs and Scope
 
-Cần unique ID cho từng exception decision và stable IDs cho asset/control. Nếu cùng finding được “renew” bằng một exception mới, phải có **supersedes/previous_decision_id**. Không nên tính tuổi từ ngày tạo bản mới; phải biết **original exposure start** khi xác định được.
+Require unique IDs per exception decision and stable IDs for assets/controls. If a finding is “renewed” via a new exception, record `supersedes`/`previous_decision_id`. Never compute age from the new record's creation date; track **original exposure start** when determinable.
 
-### 16.2. Đối soát inventory
+### 16.2. Inventory Reconciliation
 
-Tối thiểu so sánh:
+At minimum compare:
 
 - Actual IAM grants, local admin paths, network allowlists.
 - Detection suppressions, parser exclusions, log source exemptions.
-- Vulnerability scan exclusion lists và unmanaged assets.
+- Vulnerability scan exclusion lists and unmanaged assets.
 - Encryption/security policy exemptions, key permission exceptions.
-- CI/CD security gate overrides và artifact bypasses.
+- CI/CD security gate overrides and artifact bypasses.
 - Vendor support tokens, external network accesses.
-- Backup/DR excluded datasets và untested recovery scenarios.
+- Backup/DR excluded datasets and untested recovery scenarios.
 
-Nếu phát hiện runtime bypass **không có approved record**, cần mở finding **UNAUTHORIZED_EXCEPTION_OR_CONTROL_BYPASS**, không tự tạo một approved exception hồi tố để hợp thức hóa.
+If a runtime bypass is found **lacking an approved record**, open `UNAUTHORIZED_EXCEPTION_OR_CONTROL_BYPASS` rather than creating a retroactive approved exception to legitimize it.
 
-### 16.3. Gộp để xử lý nguyên nhân nhưng không mất chi tiết
+### 16.3. Grouping for Root-Cause Remediation Without Losing Detail
 
-Ví dụ 30 services dùng chung một identity proxy legacy. Có thể tạo **một remediation program** nâng proxy, nhưng exception phải giữ:
+Suppose 30 services share a legacy identity proxy. Create **one remediation program** to upgrade the proxy, while exceptions retain:
 
-- Những services/principals thực sự bị ảnh hưởng.
-- Criticality và dữ liệu theo service.
-- Những môi trường đã/không được approved.
-- Compensating controls/test per scope.
-- Ngày start/expiry và owner từng group.
-- Kết quả rollout/retest khác nhau.
+- Exact affected services/principals.
+- Criticality and data per service.
+- Which environments are approved vs. unapproved.
+- Compensating controls/tests per scope.
+- Start/expiry dates and owners per group.
+- Varying rollout/retest outcomes.
 
-Một phê duyệt blanket cho “all systems” không có evidence không thể thay thế 30 kết luận.
+A blanket “all systems” approval lacking evidence cannot substitute for 30 specific conclusions.
 
-## 17. Luồng áp dụng cho CI/CD, IaC và security controls
+## 17. Applying Lifecycle Controls to CI/CD, IaC, and Security Controls
 
-### 17.1. Security gate override phải có lease
+### 17.1. Security Gate Overrides Must Carry Leases
 
-Trong pipeline có thể phát sinh override khi một SCA/SAST/IaC policy gate báo lỗi mà team vẫn cần build hotfix. Một override không được là flag tắt kiểm tra vô thời hạn:
+Pipelines may require overrides when SCA/SAST/IaC gates block an urgent hotfix build. An override must never be an unexpiring flag disabling checks:
 
-- Gắn rule ID, repo/branch/commit/artifact scope.
-- Lý do và finding đã xác minh.
-- Owner, approver, expires_at và next review.
-- Compensating tests hoặc giới hạn deploy.
-- Không áp dụng sang repo/branches mới ngoài scope.
-- Audit CI executions đã dùng override.
-- Tự động đánh hết hiệu lực về mặt approval khi hết hạn.
-- Reconcile nếu pipeline vẫn thực thi bypass sau expiry.
+- Bind rule ID, repo/branch/commit/artifact scope.
+- Document rationale and verified finding.
+- Require owner, approver, `expires_at`, and next review.
+- Require compensating tests or deployment limits.
+- Prevent propagation to out-of-scope repos/branches.
+- Audit CI executions using overrides.
+- Automatically expire approval validity at deadline.
+- Reconcile if pipelines continue bypassing post-expiry.
 
-Một security pipeline “xanh” khi rules đã bị tắt không chứng minh artifact an toàn.
+A “green” security pipeline with disabled rules does not prove artifact safety.
 
-### 17.2. Policy-as-code giúp enforce nhưng không thay judgment
+### 17.2. Policy-as-Code Enforces Metadata Without Replacing Judgment
 
-Có thể tự động bắt buộc metadata và chặn những override thiếu approval/expiry. Tuy nhiên công cụ không biết đầy đủ:
+Automation can enforce metadata and block overrides lacking approvals/expiry. Yet tools do not fully grasp:
 
-- Contractual obligations và luật áp dụng.
-- Business impact của việc khóa access.
-- Threat scenario mới chưa được mô tả.
-- Lỗ hổng có thể bị khai thác qua đường khác.
-- Hiệu lực control bù trừ trong network runtime.
-- Dữ liệu nào đã được vendor nhận trước revoke.
+- Contractual obligations and applicable laws.
+- Business impact of cutting access.
+- Undescribed emerging threat scenarios.
+- Alternate exploitation paths.
+- Compensating control effectiveness in runtime networks.
+- Which data vendors already received before revocation.
 
-Do đó, tự động hóa nên đảm nhận **completeness, validity, audit và cảnh báo**, còn high-risk acceptance cần reviewer đúng authority và evidence thật.
+Hence automation handles **completeness, validity, auditing, and alerting**, while high-risk acceptances need authorized reviewers and real evidence.
 
-## 18. Quản trị rủi ro khi exception không thể kết thúc đúng hạn
+## 18. Risk Governance When Exceptions Cannot Close on Time
 
-Không phải mọi exception có thể sửa ngay trong kỳ được duyệt. Nhưng điều đó không làm **perpetual exception** trở thành lựa chọn phù hợp.
+Not every exception can be resolved inside its initial window. Still, that never justifies **perpetual exceptions**.
 
-Quy trình ra quyết định:
+Decision process:
 
-1. Xác minh vì sao remediation trễ; phân biệt dependency thật và ưu tiên nguồn lực.
-2. Tính lại residual risk từ current threat, exposure, data và controls.
-3. Đánh giá affected business impact nếu ngừng một chức năng.
-4. Xác định interim containment, giới hạn access hoặc safe degraded mode.
-5. Đề xuất alternative technology/architecture hoặc vendor escalation.
-6. Xem có thể tách migration thành nhiều milestone nhỏ và kiểm từng phần.
-7. Quyết định theo authority, applicability và giới hạn pháp lý/hợp đồng.
-8. Nếu renewal hợp lệ, tạo record/version mới có kỳ và điều kiện cụ thể.
-9. Nếu không hợp lệ, thực hiện response an toàn và báo **unapproved gap**.
-10. Đưa root cause thành funded remediation workstream, không chỉ lùi ticket.
-11. Có independent assurance review và retest.
-12. Giữ history của toàn bộ exposure, kể cả các lần gia hạn.
+1. Verify why remediation slipped; distinguish genuine dependencies from resource prioritization.
+2. Recompute residual risk from current threats, exposure, data, and controls.
+3. Assess affected business impact if disabling a function.
+4. Identify interim containment, access restrictions, or safe degraded modes.
+5. Propose alternative tech/architecture or vendor escalation.
+6. Check whether migration can split into smaller verifiable milestones.
+7. Decide per authority, applicability, and legal/contractual bounds.
+8. If renewal is valid, create a new versioned record with explicit window and conditions.
+9. If invalid, execute safe response and report **unapproved gap**.
+10. Convert root causes into funded remediation workstreams rather than pushing ticket dates.
+11. Conduct independent assurance reviews and retesting.
+12. Preserve full exposure history across renewals.
 
-Sự trưởng thành của security assurance được thể hiện ở **khả năng ra quyết định minh bạch về rủi ro khó chịu**, thay vì làm trạng thái dashboard đẹp bằng cách giấu ngoại lệ.
+Security assurance maturity shows in **making transparent decisions on uncomfortable risks**, rather than polishing dashboards by hiding exceptions.
 
-## 19. Đối soát bằng dữ liệu: tìm exception hết hạn và bypass không được duyệt
+## 19. Data Reconciliation: Finding Expired Exceptions and Unapproved Bypasses
 
-### 19.1. Mô hình dữ liệu tối thiểu
+### 19.1. Minimal Data Model
 
-Một hệ thống quản lý có thể gồm:
+Management systems can include:
 
-- **required_control_units:** từng asset × control × environment phải đánh giá.
-- **control_results:** test result theo scope, verdict, timestamp, method, version.
-- **exception_decisions:** exception_id, control_id, unit_id/scope, approval, effective_from, expires_at, revoked_at, next_review_at, decision_version.
-- **runtime_bypasses:** principal/allowlist/suppression/rule IDs quan sát tại runtime.
+- **required_control_units:** each asset × control × environment requiring evaluation.
+- **control_results:** scoped test results, verdicts, timestamps, methods, versions.
+- **exception_decisions:** `exception_id`, `control_id`, `unit_id`/scope, approval, `effective_from`, `expires_at`, `revoked_at`, `next_review_at`, `decision_version`.
+- **runtime_bypasses:** principal/allowlist/suppression/rule IDs observed at runtime.
 - **asset_inventory:** service, criticality, data class, owner, lifecycle.
-- **compensating_tests:** control thay thế, test version, evidence, verdict và freshness.
-- **remediation_actions:** findings, owner, deadlines, milestones, retest.
-- **audit_events:** decision changes, rule changes, runtime change actor/time.
+- **compensating_tests:** alternative controls, test versions, evidence, verdicts, freshness.
+- **remediation_actions:** findings, owners, deadlines, milestones, retests.
+- **audit_events:** decision changes, rule changes, runtime change actors/timestamps.
 
-Mục tiêu không phải xây một database thật theo đúng tên trường trên mà làm rõ các liên kết **control applicability ↔ decision ↔ effective runtime state ↔ evidence**.
+The goal is not mandating exact table/field names, but clarifying links between **control applicability ↔ decision ↔ effective runtime state ↔ evidence**.
 
-### 19.2. Ví dụ SQL kiểm các decision đã hết hạn
+### 19.2. Sample SQL Checking Expired Decisions
 
 ~~~sql
--- SQL minh họa; tên bảng/cột và bind parameters là giả định.
+-- Illustrative SQL; table/column names and bind parameters are hypothetical.
 SELECT
     e.exception_id,
     e.control_id,
@@ -828,9 +828,9 @@ WHERE e.approval_status = 'APPROVED'
 ORDER BY e.expires_at ASC;
 ~~~
 
-Query phát hiện những record **từng được duyệt và đã quá hạn** theo giả định không có decision mới thay thế. Nó **không chứng minh** runtime bypass vẫn hoạt động; cần nối với rule inventory. Nếu hệ thống lưu version thay thế khác, điều kiện superseded phải theo version chain.
+This query surfaces records **previously approved and now past expiry** assuming no newer superseding decision exists. It **does not prove** runtime bypasses remain active; join to rule inventories. If systems track replacements via version chains, adjust the superseded predicate accordingly.
 
-### 19.3. Tìm ngoại lệ thiếu owner hoặc hạn
+### 19.3. Finding Exceptions Lacking Owners or Deadlines
 
 ~~~sql
 SELECT
@@ -845,12 +845,12 @@ WHERE approval_status IN ('APPROVED', 'PENDING')
   );
 ~~~
 
-Một APPROVED record không có expires_at nên được xem là **data quality/governance failure**, không tự coi nó được phê duyệt vô thời hạn. Khi phân tích hệ thống cũ, có thể có legitimate legacy records cần xử lý chuyển đổi; nhưng không tự gán hạn giả trong quá khứ và tuyên bố từng compliant.
+An APPROVED record lacking `expires_at` is a **data quality/governance failure**, never an indefinite approval. Analyzing legacy systems may uncover historical records requiring migration cleanup; never inject backdated expiries to claim past compliance.
 
-### 19.4. Tìm runtime bypass thiếu approval hợp lệ
+### 19.4. Finding Runtime Bypasses Lacking Valid Approvals
 
 ~~~sql
--- Mô hình giả định: mỗi runtime bypass có control/asset/rule ID.
+-- Hypothetical model: each runtime bypass carries control/asset/rule IDs.
 SELECT
     b.rule_id,
     b.asset_id,
@@ -869,424 +869,422 @@ WHERE b.is_enabled = TRUE
   AND e.exception_id IS NULL;
 ~~~
 
-Kết quả là **candidate unapproved bypasses**: cần kiểm scope, policy applicability, change windows, eventual consistency, đồng bộ và review exceptions thay thế; không tự kết luận tất cả là malicious actions.
+Results are **candidate unapproved bypasses**: check scope, policy applicability, change windows, eventual consistency, synchronization, and superseding exceptions; never automatically assume malicious intent.
 
-**Cảnh báo:** Nếu nguồn runtime_bypasses chỉ lấy từ các rule đã được onboard, việc tìm thấy “0 unapproved bypasses” không chứng minh toàn hệ thống không có bypass. Cần **population reconciliation** với cloud/IdP/SIEM/CI/CD inventory độc lập.
+**Warning:** If `runtime_bypasses` pulls solely from already-onboarded rules, finding “0 unapproved bypasses” proves nothing across the wider environment. Perform **population reconciliation** against independent cloud/IdP/SIEM/CI/CD inventories.
 
-### 19.5. Không gộp trạng thái quyết định và control tests
+### 19.5. Do Not Collapse Decision State and Control Tests
 
-Một query báo cáo có thể trả:
+A reporting query might return:
 
-| Control unit | Control verdict | Exception decision | Thực thi runtime | Kết luận |
+| Control Unit | Control Verdict | Exception Decision | Runtime Enforcement | Conclusion |
 |---|---|---|---|---|
-| A | FAIL | ACTIVE hợp lệ | Bypass đúng scope | Gap được chấp nhận có điều kiện, **không PASS** |
-| B | FAIL | EXPIRED | Bypass vẫn bật | Unapproved exposure, cần escalation |
-| C | INCONCLUSIVE | Không có | Không rõ | Data quality gap, không PASS |
-| D | PASS | Còn ACTIVE | Bypass còn bật | Phải xem bypass cần thu hồi dù test primary PASS |
-| E | PASS | CLOSED_VERIFIED | Bypass đã gỡ | Đã đóng trong scope/kỳ kiểm |
-| F | FAIL | APPROVAL PENDING | Bypass đã bật | Chưa có decision có hiệu lực; cần containment/review |
+| A | FAIL | Valid ACTIVE | In-scope bypass | Conditionally accepted gap, **not PASS** |
+| B | FAIL | EXPIRED | Bypass still enabled | Unapproved exposure, requires escalation |
+| C | INCONCLUSIVE | None | Unknown | Data quality gap, not PASS |
+| D | PASS | Still ACTIVE | Bypass still enabled | Must verify bypass revocation despite primary PASS |
+| E | PASS | CLOSED_VERIFIED | Bypass removed | Closed within tested scope/period |
+| F | FAIL | APPROVAL PENDING | Bypass already enabled | No valid decision yet; needs containment/review |
 
-**Một KPI chỉ nhìn trạng thái “có approval” sẽ bỏ qua cả B, D và F.**
+**A KPI checking only “approval exists” misses B, D, and F.**
 
-## 20. Case study 1: tài khoản vendor thiếu MFA được duyệt “tạm” suốt hai năm
+## 20. Case Study 1: Vendor Account Lacking MFA “Temporarily” Approved for Two Years
 
-### 20.1. Bối cảnh
+### 20.1. Context
 
-Một nhà cung cấp bảo trì hệ thống vận hành quan trọng bằng local administrator account. Hai năm trước, tích hợp MFA gặp lỗi; team tạo exception để vendor truy cập từ một dải IP được phép. Ticket ghi “until vendor upgrade” và không có expiry. Trong hai năm:
+A vendor maintains a critical operational system using a local administrator account. Two years ago, MFA integration failed; the team created an exception allowing vendor access from an allowed IP range. The ticket stated “until vendor upgrade” with no expiry. Over two years:
 
-- Dải IP truy cập của vendor đổi.
-- Một integration mới đưa thêm dữ liệu khách hàng vào service.
-- Privileged account được thêm quyền backup configuration.
-- Monitoring rule ban đầu bị đổi khi nâng cấp SIEM.
-- Risk owner cũ đã chuyển bộ phận.
-- Kế hoạch upgrade của vendor không còn có thời hạn xác định.
+- The vendor's IP range changed.
+- A new integration brought customer data into the service.
+- The privileged account gained backup configuration privileges.
+- The initial monitoring rule changed during a SIEM upgrade.
+- The original risk owner transferred departments.
+- The vendor upgrade no longer has a scheduled date.
 
-Không có evidence cho rằng tài khoản đã bị lạm dụng, nhưng cũng không có test hiện hành chứng minh network restriction và monitoring đầy đủ.
+There is no evidence of account abuse, yet no current tests verify network restrictions and monitoring completeness.
 
-### 20.2. Nhận diện vấn đề
+### 20.2. Identifying Issues
 
-| Khía cạnh | Tình trạng | Đánh giá |
+| Dimension | State | Assessment |
 |---|---|---|
-| Primary MFA control | Không đáp ứng theo thiết kế cũ | **FAIL** |
-| Exception validity | Không expiry và owner không còn thẩm quyền | **NOT_VALIDATED/REVIEW_REQUIRED** |
-| Asset scope | Dữ liệu/quyền mới ngoài approval ban đầu | **SCOPE_DRIFT** |
-| Network allowlist | Địa chỉ vendor thay đổi | **Needs effective-state retest** |
-| Monitoring | Rule thay đổi, chưa có synthetic test | **INCONCLUSIVE** |
-| Remediation | Upgrade không có milestone | **Control debt đang tích lũy** |
-| Incident evidence | Chưa có compromise được xác nhận | Không kết luận incident/breach |
+| Primary MFA control | Non-compliant per original design | **FAIL** |
+| Exception validity | No expiry and owner lacks current authority | **NOT_VALIDATED/REVIEW_REQUIRED** |
+| Asset scope | New data/privileges beyond initial approval | **SCOPE_DRIFT** |
+| Network allowlist | Vendor addresses changed | **Needs effective-state retest** |
+| Monitoring | Rule changed, no synthetic test | **INCONCLUSIVE** |
+| Remediation | Upgrade lacks milestones | **Control debt accumulating** |
+| Incident evidence | No confirmed compromise | Do not conclude incident/breach |
 
-### 20.3. Phương án xử lý
+### 20.3. Remediation Plan
 
-1. Mở finding về **unbounded exception**, đối chiếu account, permissions, IP và service dependencies.
-2. Xác định truy cập nào cần thiết ngay, ai thực hiện và trong thời hạn nào.
-3. Giảm quyền backup configuration nếu không cần; xem khả năng JIT/proxy/VPN riêng.
-4. Kiểm network path thực tế và các alternate access paths.
-5. Xác minh audit events và alert route với synthetic event được phép.
-6. Đánh giá credential hygiene, active sessions và quyền vendor.
-7. Áp một **short-lived emergency access decision** mới nếu governance và obligations cho phép, với scopes/approvals/expiry rõ; không coi đó là gia hạn mặc định của record cũ.
-8. Có plan thay sản phẩm hoặc sửa MFA với milestones, nguồn lực và owner.
-9. Retest đường admin enforce MFA, gỡ bypass và verify runtime khi migration xong.
-10. Theo dõi theo kỳ các exceptions/privileged access mới phát sinh.
+1. Open a finding for **unbounded exception**, reconciling account, permissions, IPs, and service dependencies.
+2. Determine what access is strictly needed immediately, by whom, and for how long.
+3. Strip unnecessary backup configuration rights; evaluate JIT/dedicated proxy/VPN.
+4. Check live network paths and alternate access paths.
+5. Verify audit events and alert routing with authorized synthetic events.
+6. Assess credential hygiene, active sessions, and vendor permissions.
+7. Apply a new **short-lived emergency access decision** if governance and obligations permit, with clear scope/approvals/expiry; never treat it as silent extension of the old record.
+8. Establish a plan to replace the product or fix MFA with milestones, funding, and owner.
+9. Retest MFA enforcement on the admin path, remove bypasses, and verify runtime upon migration completion.
+10. Periodically track newly emerging exceptions/privileged accesses.
 
-### 20.4. Điểm tinh tế
+### 20.4. Nuance
 
-Nếu xóa account đột ngột có thể làm mất đường recovery, cần thiết kế **alternative recovery path** và thẩm quyền theo service criticality. Nhưng nguy cơ outage không cho phép biến exception cũ thành approved vô hạn. Có thể containment bằng giới hạn phiên JIT, giảm privileges, tạm dừng những chức năng rủi ro và escalation.
+If abrupt account deletion could break recovery paths, establish an **alternative recovery path** and authority aligned with service criticality. Yet outage risk never justifies making old approvals infinite. Contain risk using JIT sessions, reduced privileges, pausing risky features, and escalation.
 
-**Bài học:** một exception được coi là tạm thời nhưng không có hạn và không có người quản lý sẽ dần biến thành **cấu hình mặc định nằm ngoài security assurance**.
+**Lesson:** a “temporary” exception without an expiry or active manager silently evolves into **a default configuration outside security assurance**.
 
-## 21. Case study 2: permanent SIEM suppression và dashboard “green”
+## 21. Case Study 2: Permanent SIEM Suppression and a “Green” Dashboard
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-SOC có detection rule giám sát thay đổi quyền quản trị trên cloud accounts. Một đợt maintenance làm tăng alert volume nên đội vận hành tạo suppression cho tài khoản management. Không có ngày hết hạn. Sáu tháng sau dashboard ghi nhận giảm 70% alerts và đội báo kết quả tuning tốt.
+SOC runs a detection rule monitoring cloud admin privilege changes. Maintenance spikes alerts, so ops creates a suppression for the management account without an expiration date. Six months later dashboards show a 70% drop in alerts, and the team reports successful tuning.
 
-Trong một exercise có kiểm soát, sự kiện thay đổi privileged role trên management account đến log store đầy đủ nhưng **không tạo alert** vì suppression wildcard vẫn hoạt động. Các cloud accounts mới kế thừa cùng group label và cũng bị suppress ngoài intended scope.
+During a controlled exercise, a privileged role change on the management account reaches log storage intact yet **triggers no alert** because the wildcard suppression remains active. Newly created cloud accounts inherit the same group label and get suppressed outside intended scope.
 
-### 21.2. Phân biệt các claim
+### 21.2. Separating Claims
 
-| Claim | Bằng chứng | Kết luận hợp lý |
+| Claim | Evidence | Sound Conclusion |
 |---|---|---|
-| Log source healthy | Collector heartbeat PASS | Chưa chứng minh detection scenario được bao phủ |
-| Privileged events stored | Event ID xuất hiện trong SIEM | Thu event có thể PASS trong tập kiểm |
-| Detection coverage | Synthetic rule test không tạo alert | **FAIL trong scope đã test** |
-| Alert volume giảm | Dashboard thống kê volume | Không chứng minh false positive rate giảm |
-| Suppression approved | Record cũ không expiry/scope hiện hành | **Governance gap** |
-| Có incident thật không? | Chưa có chứng cứ | Không kết luận có tấn công |
+| Log source healthy | Collector heartbeat PASS | Does not prove detection scenarios are covered |
+| Privileged events stored | Event ID appears in SIEM | Event ingestion may PASS in tested set |
+| Detection coverage | Synthetic rule test emits no alert | **FAIL within tested scope** |
+| Alert volume dropped | Dashboard volume stats | Does not prove false-positive rate improved |
+| Suppression approved | Old record lacks expiry/current scope | **Governance gap** |
+| Real incident occurred? | No evidence yet | Do not conclude attack occurred |
 
-### 21.3. Remediation và verification
+### 21.3. Remediation and Verification
 
-1. Inventory tất cả suppression rules, scopes, owners và timestamps.
-2. Đánh **REVIEW_REQUIRED** cho rule không expiry/owner và mở finding detection gap.
-3. Đối soát rule trên source, parser, detection logic, suppression và alert routing.
-4. Tuning theo root cause của false positives, không xóa toàn bộ class.
-5. Tách maintenance suppression thành **time-boxed, principal/asset-scoped rule**.
-6. Kiểm positive và negative scenarios, event field fidelity, route tới SOC.
-7. Xác định khoảng thời gian suppression làm giảm visibility và nhu cầu hunting/retrospective review theo risk.
-8. Bổ sung monitoring cho suppression rule creation/extension/expiry.
-9. Retest các cloud accounts mới và group inherited settings.
-10. Ghi control verdict và exception decision riêng trong reporting.
+1. Inventory all suppression rules, scopes, owners, and timestamps.
+2. Flag rules lacking expiry/owners as **REVIEW_REQUIRED** and open detection-gap findings.
+3. Trace rules end-to-end across sources, parsers, detection logic, suppressions, and alert routing.
+4. Tune root causes of false positives rather than deleting entire classes.
+5. Split maintenance suppressions into **time-boxed, principal/asset-scoped rules**.
+6. Test positive and negative scenarios, field fidelity, and routing to SOC.
+7. Measure the period suppression reduced visibility and determine hunting/retrospective needs per risk.
+8. Add monitoring for suppression rule creation/extension/expiry.
+9. Retest new cloud accounts and inherited group settings.
+10. Report control verdicts and exception decisions separately.
 
-**Bài học:** không thể coi giảm alert là giảm risk nếu đổi lại **false negatives hoặc coverage gap**.
+**Lesson:** alert reduction is not risk reduction if achieved at the cost of **false negatives or coverage gaps**.
 
-## 22. Case study 3: “legacy encryption exception” mở rộng qua data residency và vendor
+## 22. Case Study 3: “Legacy Encryption Exception” Expanding Across Data Residency and Vendors
 
-### 22.1. Bối cảnh
+### 22.1. Context
 
-Một ứng dụng cũ được phép tạm thời lưu một lớp dữ liệu không nhạy cảm trên hệ thống chưa hỗ trợ encryption baseline mới. Ngoại lệ được tạo cho môi trường nội bộ và hết hạn sau migration. Sau nhiều lần thay đổi:
+An older app received temporary approval to store a non-sensitive data class on systems not yet supporting the new encryption baseline. The exception targeted internal environments until migration. Over time:
 
-- Ứng dụng trở thành service production dùng dữ liệu khách hàng.
-- Vendor bổ sung subprocessor mới.
-- Storage được sao chép sang một region khác.
-- Backup retention và KMS requirements đã đổi.
-- Exception record chỉ ghi “legacy data pipeline” mà không có asset IDs, data classes hoặc expiry.
-- Cán bộ phê duyệt ban đầu không còn giữ vai trò.
+- The app became a production service storing customer data.
+- A vendor added a new subprocessor.
+- Storage replicated to another region.
+- Backup retention and KMS requirements changed.
+- The exception record reads simply “legacy data pipeline” without asset IDs, data classes, or expiry.
+- The original approver no longer holds that role.
 
-### 22.2. Vì sao không thể chỉ tiếp tục renewal?
+### 22.2. Why Simple Renewal Is Invalid
 
-Có **material changes** về data class, production status, region, third party và cryptographic control. Những điều kiện này có thể kích hoạt **applicability/legal/privacy/contract review**; không được mặc định cùng exemption áp dụng như trước.
+**Material changes** occurred across data class, production status, regions, third parties, and cryptographic controls. These can trigger **applicability/legal/privacy/contract reviews**; one cannot assume the old exemption still applies.
 
-Một xử lý đúng có thể gồm:
+Proper handling includes:
 
-1. Data-flow và data classification trước/sau.
-2. Actual storage/backup locations, encryption state, IAM/KMS permissions.
-3. Applicable obligations và shared responsibility với vendor.
-4. Evidence về transport encryption và stored data protection.
-5. Immediate containment cho các luồng không được phép.
-6. Tách scope không thể duyệt khỏi những parts có thể quản lý tạm.
-7. Remediation plan: encryption migration, key lifecycle và restore testing.
-8. Risk decision đúng authority, không backdate approval.
-9. Test encryption, backup decrypt và data residency boundaries.
-10. Retest và verified closure cho từng dataset/service.
+1. Before/after data-flow and data classification review.
+2. Live storage/backup locations, encryption states, and IAM/KMS permissions.
+3. Applicable obligations and vendor shared responsibilities.
+4. Evidence of transport encryption and stored data protection.
+5. Immediate containment for unauthorized flows.
+6. Separating non-approvable scope from temporarily manageable parts.
+7. Remediation plan: encryption migration, key lifecycle, and restore testing.
+8. Authorized risk decisions without backdating approvals.
+9. Testing encryption, backup decryption, and data residency boundaries.
+10. Retesting and verified closure per dataset/service.
 
-**Không kết luận đã vi phạm một đạo luật cụ thể** khi chưa xác định jurisdiction, loại dữ liệu và nghĩa vụ; nhưng cũng không dùng ngoại lệ cũ để phủ nhận yêu cầu mới chưa được đánh giá.
+**Do not conclude a specific law was violated** without confirming jurisdiction, data types, and obligations; equally, never cite an old exception to dismiss unassessed new requirements.
 
-### 22.3. Bài học
+### 22.3. Lesson
 
-Một exception có thể trở thành **không áp dụng được ngay cả trước expiry** khi scope và obligations thay đổi. Một hồ sơ “đã duyệt” không thay cho control effectiveness, data protection và risk assessment hiện hành.
+An exception can become **inapplicable even before expiry** when scope and obligations shift. An “approved” record never replaces current control effectiveness, data protection, and risk assessment.
 
-## 23. KPI và dashboard để phát hiện ngoại lệ không có hạn
+## 23. KPIs and Dashboards to Detect Unbounded Exceptions
 
-### 23.1. KPI phải có mẫu số và phân loại
+### 23.1. KPIs Need Denominators and Segmentation
 
-| Metric | Định nghĩa có ích | Cạm bẫy |
+| Metric | Useful Definition | Pitfall |
 |---|---|---|
-| **Missing-expiry decision count** | Decision đang được viện dẫn nhưng không có timestamp expiry | Không thấy record tồn tại ngoài GRC |
-| **Expired exception exposure** | Required control units có bypass active sau expiry | Chỉ thấy EXPIRED trong ticket, không kiểm runtime |
-| **Valid approval coverage** | Required exception decisions có scope, owner, approval, expiry, tests hợp lệ / tập cần đánh giá | Approved không đồng nghĩa control PASS |
-| **Overdue review count** | Exceptions chưa được review tại next_review deadline | Không đồng nghĩa mọi controls FAIL |
-| **Repeated renewal count** | Decision chains với nhiều lần renewal, theo original exposure | Tạo exception ID mới làm reset tuổi |
-| **Cumulative exception age** | Thời gian từ initial verified condition đến closure hoặc hiện tại | Không reset age khi đổi ticket |
-| **Compensating control verification coverage** | Required compensating assertions có test PASS còn hiệu lực / tổng required assertions | “Control enabled” không bằng effective PASS |
-| **Remediation milestone adherence** | Milestones thực sự đạt đúng hạn / milestones đến hạn | Milestone tự thay deadline làm KPI đẹp |
-| **Exception closure quality** | Exceptions primary control PASS và bypass revoked / exceptions cần đóng | Ticket CLOSED chưa đủ |
-| **Unapproved runtime bypass count** | Candidate active bypass không có valid approved record | Cần reconciliation và validation |
-| **Critical-service exception exposure** | Exception units trên services critical theo severity/age | Không gộp với hệ thống thử ít rủi ro |
-| **Renewal decision lead time** | Từ request renewal đến approval/denial có hiệu lực | Thời gian nhanh không chứng minh review chất lượng |
-| **Control debt recurrence** | Exception/gap xuất hiện lại sau closure với root cause tương tự | Cần taxonomy và history |
+| **Missing-expiry decision count** | Invoked decisions lacking expiry timestamps | Misses records outside GRC |
+| **Expired exception exposure** | Required control units with bypass active post-expiry | Seeing EXPIRED in tickets without checking runtime |
+| **Valid approval coverage** | Required exception decisions with valid scope, owner, approval, expiry, tests / set needing review | Approved ≠ control PASS |
+| **Overdue review count** | Exceptions unreviewed by `next_review` deadline | Does not mean all controls FAIL |
+| **Repeated renewal count** | Decision chains with multiple renewals, from original exposure | Creating new exception IDs resets age |
+| **Cumulative exception age** | Time from initial verified condition to closure or present | Never reset age on ticket swaps |
+| **Compensating control verification coverage** | Required compensating assertions with valid PASS tests / total required | “Control enabled” ≠ effective PASS |
+| **Remediation milestone adherence** | Milestones met on schedule / milestones due | Moving deadlines inflates KPI |
+| **Exception closure quality** | Exceptions with primary control PASS and bypass revoked / exceptions needing closure | Ticket CLOSED insufficient |
+| **Unapproved runtime bypass count** | Candidate active bypasses lacking valid approved records | Needs reconciliation and validation |
+| **Critical-service exception exposure** | Exception units on critical services by severity/age | Do not mix with low-risk test systems |
+| **Renewal decision lead time** | From renewal request to effective approval/denial | Fast turnaround ≠ quality review |
+| **Control debt recurrence** | Exceptions/gaps recurring post-closure with similar root cause | Requires taxonomy and history |
 
-### 23.2. Ví dụ mẫu số và báo cáo
+### 23.2. Denominator and Reporting Example
 
-Giả sử 24 exception decision chains liên quan tới các security controls bắt buộc tại mốc chốt:
+Suppose 24 exception decision chains relate to mandatory security controls at cutoff:
 
-- 9 ACTIVE có approval, expiry, owner và evidence bù trừ còn hiệu lực.
-- 5 APPROVED nhưng sắp expiry và chưa có review trong hạn.
-- 4 EXPIRED, runtime bypass vẫn được xác minh còn bật.
-- 3 thiếu risk owner hoặc calendar expiry.
-- 2 đang RENEWAL_PENDING, chưa có quyết định mới; 1 trong đó đã hết hạn.
-- 1 đã FIX_IMPLEMENTED nhưng bypass vẫn bật, chưa retest.
+- 9 ACTIVE with valid approvals, expiries, owners, and compensating evidence.
+- 5 APPROVED yet nearing expiry without timely reviews.
+- 4 EXPIRED with runtime bypasses confirmed still active.
+- 3 lacking risk owners or calendar expiries.
+- 2 RENEWAL_PENDING awaiting new decisions; 1 of those already past expiry.
+- 1 FIX_IMPLEMENTED with bypass still active, unretested.
 
-**Chú ý:** các trạng thái minh họa này được định nghĩa là **sáu nhóm loại trừ nhau**, tổng 24. Vì nhóm “5 APPROVED sắp expiry” chưa có review đúng kỳ, việc coi decision có hiệu lực kỹ thuật phải được kiểm theo chính sách và thời điểm. Không được chỉ gộp **9 + 5 = 14 green**.
+**Note:** these illustrative statuses form **six mutually exclusive groups**, summing to 24. Because the “5 APPROVED nearing expiry” lack timely reviews, technical decision validity must be checked against policy and timestamps. Never sum **9 + 5 = 14 green**.
 
-Những nhóm cần hành động khẩn theo risk context gồm 4 expired runtime bypasses, 3 decision records thiếu điều kiện tối thiểu và 1 pending renewal đã quá hạn. **Không cộng các nhóm giao nhau một lần nữa** khi tính số unique impacted services; cần deduplicate theo asset/control.
+Urgent action items by risk include the 4 expired runtime bypasses, 3 records missing minimum fields, and 1 overdue pending renewal. **Do not double-count overlapping groups** when counting unique impacted services; deduplicate by asset/control.
 
-Một executive summary nên trình bày **counts + criticality + aging + unapproved exposure + evidence quality + owners/decisions required**; không chỉ “tỷ lệ exceptions được duyệt”.
+Executive summaries should show **counts + criticality + aging + unapproved exposure + evidence quality + required owners/decisions**, not just “% approved exceptions.”
 
-### 23.3. Verified control coverage không cộng accepted risk
+### 23.3. Verified Control Coverage Excludes Accepted Risk
 
-Với 100 required control units:
+Out of 100 required control units:
 
-- 80 PASS có evidence.
-- 8 FAIL nhưng có active approved exceptions.
-- 5 FAIL không có approval hợp lệ.
+- 80 PASS with evidence.
+- 8 FAIL with active approved exceptions.
+- 5 FAIL lacking valid approvals.
 - 4 INCONCLUSIVE.
 - 3 NOT_TESTED.
 
-**Verified control coverage = 80/100 = 80%.** Không báo 88% compliant vì cộng 8 exceptions vào PASS. Có thể báo thêm **8 control gaps được quản trị bằng ngoại lệ còn hạn**, nhưng phải hiển thị residual risk và điều kiện.
+**Verified control coverage = 80/100 = 80%.** Never report 88% compliant by adding 8 exceptions into PASS. You may additionally note **8 control gaps governed under current exceptions**, disclosing residual risk and conditions.
 
-### 23.4. Cảnh báo sớm có ích hơn chỉ đợi audit
+### 23.4. Early Warnings Beat Waiting for Audits
 
-- Expiry trong kỳ sắp tới, chưa có renewal evidence.
-- Owner không còn trong current service catalog.
-- Compensating test đã stale hoặc FAIL.
-- Scope tăng asset/permission hoặc data classification.
-- Suppression rule không có TTL.
-- Renewal chain kéo dài vượt policy cap.
-- Remediation milestone trễ nhiều lần.
-- Runtime bypass còn sau closure.
-- Policy baseline đổi nhưng exceptions chưa được remapped.
-- Vendor contract/region thay mà chưa review applicability.
+- Expiry approaching with no renewal evidence.
+- Owner absent from current service catalog.
+- Compensating tests stale or FAILING.
+- Scope grew in assets/permissions or data classification.
+- Suppression rules lacking TTLs.
+- Renewal chains exceeding policy caps.
+- Remediation milestones repeatedly delayed.
+- Runtime bypasses lingering post-closure.
+- Policy baselines changed while exceptions remained unmapped.
+- Vendor contracts/regions changed without applicability reviews.
 
-Các early warnings giúp tổ chức **ngăn ngoại lệ trở thành vĩnh viễn** thay vì chỉ khám phá khi incident xảy ra.
+Early warnings help **stop exceptions from becoming permanent** instead of discovering them after incidents.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**Câu 1.** Một risk owner duyệt ngoại lệ privileged MFA cho một tài khoản không có ngày hết hạn, vì “vendor upgrade chưa biết lịch”. Vấn đề chính là gì?
+**Q1.** A risk owner approves a privileged MFA exception without an end date because “the vendor upgrade schedule is unknown.” What is the main flaw?
 
-**Gợi ý:** Không có finite bound, remediation milestones, trigger và khả năng reapproval. Cần quyết định giới hạn và kế hoạch thay thế; rủi ro không được phép mặc định kéo dài vô thời hạn.
+**Hint:** Missing finite bounds, remediation milestones, triggers, and re-approval gates. Set bounded dates and replacement plans; risk cannot default to infinite duration.
 
-**Câu 2.** Exception ACTIVE nhưng primary control FAIL; có thể đưa vào numerator KPI “control PASS rate” không?
+**Q2.** An exception is ACTIVE while the primary control FAILS; can it enter the “control PASS rate” numerator?
 
-**Gợi ý:** Không. Báo riêng control verdict và risk disposition; risk acceptance không đổi kết quả kỹ thuật.
+**Hint:** No. Report control verdicts and risk dispositions separately; risk acceptance never alters technical results.
 
-**Câu 3.** Hệ thống GRC ghi EXPIRED nhưng firewall rule vẫn cho phép traffic. Có thể nói rủi ro đã được loại bỏ?
+**Q3.** GRC reads EXPIRED while the firewall rule still passes traffic. Can we say risk was eliminated?
 
-**Gợi ý:** Không. Effective runtime access phải được kiểm và xử lý; record expiry không tự thu hồi rule.
+**Hint:** No. Effective runtime access must be checked and addressed; record expiry does not automatically remove rules.
 
-**Câu 4.** Một exception được ghi “until project complete”, dự án không có deadline. Nó có timebound không?
+**Q4.** An exception states “until project complete,” and the project lacks a deadline. Is it time-bound?
 
-**Gợi ý:** Không đủ. Cần calendar cap, milestone owner, review cadence và escalation nếu không hoàn tất.
+**Hint:** Insufficient. Require calendar caps, milestone owners, review cadences, and escalation on slip.
 
-**Câu 5.** Reviewer đã phê duyệt ngoại lệ cho dev account. Ba tháng sau service trở thành production. Approval còn áp dụng không?
+**Q5.** A reviewer approved an exception for a dev account. Three months later the service goes to production. Does the approval still apply?
 
-**Gợi ý:** Không tự động. Đây là scope/material risk change; cần reassess policy, assets, data, IAM, controls và authority.
+**Hint:** Not automatically. This is a scope/material risk shift requiring reassessment of policies, assets, data, IAM, controls, and authority.
 
-**Câu 6.** SOC suppress rule 90 ngày, hết hạn sẽ có rất nhiều alerts. Có nên auto-renew để khỏi overload?
+**Q6.** SOC suppressed a rule for 90 days; expiry will flood alerts. Should it auto-renew to avoid overload?
 
-**Gợi ý:** Không nên auto-renew. Tuning, segmentation, rate limiting, staggered restoration và remediation có kiểm soát; approved residual risk phải có review thực.
+**Hint:** Never auto-renew. Tune, segment, rate-limit, restore gradually, and remediate with controls; accepted residual risk needs real review.
 
-**Câu 7.** Team đổi remediation due date vì sprint bận. Exception expires_at có tự gia hạn không?
+**Q7.** The team moves the remediation due date due to a busy sprint. Does exception `expires_at` extend automatically?
 
-**Gợi ý:** Không. Đây là hai thực thể khác nhau; renewal cần risk reassessment và decision mới.
+**Hint:** No. They are separate entities; renewal requires risk reassessment and a fresh decision.
 
-**Câu 8.** Compensating firewall control có cấu hình đúng, nhưng test deny từ network khác không chạy. Có thể coi control PASS?
+**Q8.** A compensating firewall control is configured properly, yet deny tests from another network never ran. Can the control PASS?
 
-**Gợi ý:** Chưa đủ evidence về hiệu lực theo assertion; phải test effective state/bypass paths hoặc ghi giới hạn/INCONCLUSIVE.
+**Hint:** Insufficient evidence of effectiveness per assertion; test effective state/bypass paths or mark limitations/INCONCLUSIVE.
 
-**Câu 9.** Một approval có thời hạn hết vào 00:00 UTC. Request renewal nộp trước hạn nhưng approver duyệt sau hạn. Khoảng chờ có được xem là approved không?
+**Q9.** An approval expires at 00:00 UTC. A renewal request is filed before expiry, yet approved after expiry. Is the waiting window considered approved?
 
-**Gợi ý:** Không chỉ nhờ nộp request. Cần ghi gap và quyết định thực tế; không backdate nếu policy không cho và không có approval hợp lệ.
+**Hint:** Filing a request alone does not grant approval. Record the gap and actual decision timestamps; never backdate if policy forbids it and no valid approval existed.
 
-**Câu 10.** Vì sao không thể lấy số exceptions đã nhập trong GRC làm mẫu số đầy đủ để đánh giá bypass?
+**Q10.** Why can exceptions logged in GRC never serve as the full denominator for evaluating bypasses?
 
-**Gợi ý:** Những manual IAM/CI/CD/SIEM/network bypass chưa đăng ký có thể không xuất hiện; cần runtime/source-of-truth inventory độc lập.
+**Hint:** Unregistered manual IAM/CI/CD/SIEM/network bypasses may be omitted; independent runtime/source-of-truth inventories are required.
 
-**Câu 11.** Một ứng dụng có primary MFA PASS rồi nhưng local bypass vẫn ACTIVE. Ngoại lệ có nên CLOSED_VERIFIED không?
+**Q11.** An app passes primary MFA yet a local bypass remains ACTIVE. Should the exception become CLOSED_VERIFIED?
 
-**Gợi ý:** Chưa, nếu bypass vẫn là đường không được phép. Thu hồi và kiểm effective access trước closure.
+**Hint:** Not yet if the bypass remains an unauthorized path. Revoke and verify effective access before closure.
 
-**Câu 12.** Một nhà cung cấp chuyển dữ liệu sang subprocessor khác, nhưng exception encryption còn hạn. Có cần review?
+**Q12.** A vendor moves data to another subprocessor while an encryption exception remains unexpired. Is review needed?
 
-**Gợi ý:** Có thể có material data-flow/applicability change. Cần đánh giá lại dù chưa hết hạn.
+**Hint:** Potentially material data-flow/applicability change. Reassess despite future expiry.
 
-**Câu 13.** Một service critical có exception đã gia hạn bảy lần, mỗi lần tạo ID mới. Chỉ số tuổi ngoại lệ tính thế nào?
+**Q13.** A critical service renewed an exception seven times, creating a new ID each time. How should exception age be calculated?
 
-**Gợi ý:** Dùng linked decision chain và original exposure start, không reset cumulative age.
+**Hint:** Use linked decision chains and original exposure start rather than resetting cumulative age.
 
-**Câu 14.** Một exception hợp đồng không cho phép miễn trừ nhưng được CEO phê duyệt nội bộ. Có tự trở thành compliant?
+**Q14.** A contractual obligation bars waivers, yet the CEO approves an internal exception. Does it become compliant?
 
-**Gợi ý:** Không. Thẩm quyền nội bộ không miễn nghĩa vụ hợp đồng/pháp lý; cần xử lý theo applicability, bên có thẩm quyền và kế hoạch đáp ứng.
+**Hint:** No. Internal authority cannot waive contractual/legal obligations; handle via applicability, proper external parties, and compliance plans.
 
-**Câu 15.** Không thấy incident liên quan ngoại lệ trong một năm. Có chứng minh residual risk bằng 0?
+**Q15.** Zero incidents linked to an exception occurred over a year. Does that prove residual risk is zero?
 
-**Gợi ý:** Không. Có thể do ít quan sát, xác suất hiếm, threat thay đổi hoặc chưa có detection. Cần đánh giá kiểm soát/evidence và exposure.
+**Hint:** No. It may reflect low observation, rare events, shifting threats, or missing detection. Evaluate controls/evidence and exposure directly.
 
-**Câu 16.** Nếu auto-revoke exception làm hỏng đường DR recovery, nên bỏ luôn expiry?
+**Q16.** If auto-revoking an exception breaks DR recovery paths, should expiry be removed?
 
-**Gợi ý:** Không. Thiết kế safe expiry/playbook với alternate recovery, phân vai và kiểm rights, không giữ approval vô hạn.
+**Hint:** No. Design safe expiry/playbooks with fallback recovery, role splits, and access checks rather than keeping infinite approvals.
 
-## 25. Bài thực hành: audit một exception register có nhiều sai lệch
+## 25. Practical Exercise: Auditing a Flawed Exception Register
 
-### 25.1. Dữ liệu tình huống giả định
+### 25.1. Hypothetical Scenario Data
 
-Bạn tham gia security assurance review của doanh nghiệp quản lý cloud accounts, APIs, IAM, SIEM, SaaS và DR. Có 10 exceptions hoặc bypass candidates:
+You join a security assurance review of an enterprise managing cloud accounts, APIs, IAM, SIEM, SaaS, and DR. Ten exceptions or candidate bypasses exist:
 
-| ID | Tình trạng | Rủi ro/điều thiếu |
+| ID | Situation | Risk / Missing Element |
 |---|---|---|
-| **E01** | Vendor admin không MFA; không expiry; quyền vào production | Privileged access, owner cũ |
-| **E02** | Firewall ingress exception hết hạn tuần trước; rule vẫn ACTIVE | Unapproved network exposure |
-| **E03** | SIEM suppression có expiry nhưng scope đã mở sang 3 account mới | Detection blind spot và scope drift |
-| **E04** | Vulnerability P1 chưa patch; accepted risk đã renew 5 lần | Threat/exposure và remediation chậm |
-| **E05** | CI security gate bypass cho release emergency, chưa hậu kiểm | Supply-chain control gap |
-| **E06** | Exception encryption từng cho data nội bộ, giờ xử lý dữ liệu khách hàng | New data/applicability scope |
-| **E07** | Backup restore exception có expiry tuần sau, rehearsal vẫn FAIL | Resilience risk, needed decision |
-| **E08** | Vendor support token đã revoke, nhưng exception record vẫn ACTIVE | Closure/evidence gap |
-| **E09** | IAM MFA requirement nay được đáp ứng, nhưng local bypass còn bật | Revocation/verified closure chưa đạt |
-| **E10** | Một Kubernetes workload được exempt policy, nhưng không có GRC record | Unapproved runtime bypass |
+| **E01** | Vendor admin without MFA; no expiry; production access | Privileged access, stale owner |
+| **E02** | Firewall ingress exception expired last week; rule still ACTIVE | Unapproved network exposure |
+| **E03** | SIEM suppression has expiry yet scope expanded to 3 new accounts | Detection blind spot and scope drift |
+| **E04** | P1 vulnerability unpatched; accepted risk renewed 5 times | Threat/exposure and slow remediation |
+| **E05** | CI security gate bypassed for emergency release, no post-check | Supply-chain control gap |
+| **E06** | Encryption exception granted for internal data, now holds customer data | New data/applicability scope |
+| **E07** | Backup restore exception expires next week, drill still FAILS | Resilience risk, decision needed |
+| **E08** | Vendor support token revoked, yet exception record stays ACTIVE | Closure/evidence gap |
+| **E09** | IAM MFA requirement now met, yet local bypass remains enabled | Revocation/verified closure incomplete |
+| **E10** | Kubernetes workload policy-exempted with no GRC record | Unapproved runtime bypass |
 
-### 25.2. Nhiệm vụ học viên
+### 25.2. Tasks
 
-1. Với từng item, xác định **primary control verdict**, **approval validity** và **runtime bypass state** riêng.
-2. Xếp mức ưu tiên điều tra, immediate containment và escalation theo risk context; không chỉ theo tuổi ticket.
-3. Gắn service/asset owner, control owner và risk acceptance authority.
-4. Xác định những records **chưa được phép coi ACTIVE** vì thiếu owner, expiry, scope hoặc approval.
-5. Liệt kê những material changes buộc tái đánh giá **ngay trước hạn**.
-6. Viết finite expiry/next review và milestone cho một exception được phép cấp lại.
-7. Đề xuất positive/negative tests của E01, E02, E03 và E09.
-8. Thiết kế safe response cho E07 để không phá DR availability nhưng không tự renew.
-9. Đối soát các exceptions với IAM, firewall, SIEM, CI/CD và Kubernetes inventory.
-10. Viết chương trình CAPA cho ít nhất ba root causes, gồm trigger monitoring.
-11. Tính verified control coverage cho tập required units được cung cấp trong mục 23.3.
-12. Viết báo cáo risk committee: confirmed gaps, unknowns, affected critical services, mitigation, owners, deadlines và decisions cần phê duyệt.
-13. Thiết kế rule chống create-new-ID-to-reset-age.
-14. Đề xuất các KPI tách **control effectiveness** khỏi **risk disposition**.
-15. Xác định evidence cần giữ sau khi revoked/closed và thời hạn lưu theo policy.
-16. Chọn những trường hợp cần legal/privacy/vendor review do applicability changes.
+1. For each item, separate **primary control verdict**, **approval validity**, and **runtime bypass state**.
+2. Rank investigation priority, immediate containment, and escalation by risk context—not merely ticket age.
+3. Assign service/asset owners, control owners, and risk acceptance authorities.
+4. Identify records **ineligible to count as ACTIVE** due to missing owners, expiry, scope, or approvals.
+5. List material changes forcing **immediate pre-expiry** reassessment.
+6. Write finite expiry/next-review dates and milestones for a re-approvable exception.
+7. Propose positive/negative tests for E01, E02, E03, and E09.
+8. Design a safe response for E07 preserving DR availability without auto-renewing.
+9. Reconcile exceptions against IAM, firewall, SIEM, CI/CD, and Kubernetes inventories.
+10. Draft a CAPA program for at least three root causes, including trigger monitoring.
+11. Calculate verified control coverage for the unit set in section 23.3.
+12. Write a risk committee report: confirmed gaps, unknowns, affected critical services, mitigations, owners, deadlines, and needed decisions.
+13. Design a rule preventing create-new-ID-to-reset-age.
+14. Propose KPIs separating **control effectiveness** from **risk disposition**.
+15. Specify evidence to retain post-revocation/closure and retention horizons per policy.
+16. Identify cases requiring legal/privacy/vendor reviews due to applicability shifts.
 
-### 25.3. Bảng gợi ý triage, không phải auto-priority
+### 25.3. Illustrative Triage Table (Not Auto-Priority)
 
-| Item | Nhận định ban đầu | Điều kiện trước khi kết luận |
+| Item | Initial Assessment | Pre-Conclusion Checks |
 |---|---|---|
-| E01 | High concern: privileged MFA bypass không có hạn | Effective access, compensating evidence, recovery need, authority |
+| E01 | High concern: unbounded privileged MFA bypass | Effective access, compensating evidence, recovery need, authority |
 | E02 | Expired approval + enabled runtime ingress | Scope, Internet reachability, safe enforcement path |
-| E03 | Suppression scope drift | Test detection scenarios và nguồn affected |
-| E04 | Repeated renewals đáng escalation | Exploitation evidence, new patch, business impact, owner/budget |
-| E05 | Emergency bypass chưa hậu kiểm | Exact artifact, pipeline permission, evidence |
-| E06 | Data classification changed | Data flow, obligations, encryption/KMS, vendor |
-| E07 | Recovery assertion FAIL | BIA, alternate recovery, restore tests và safe response |
-| E08 | Có thể đủ điều kiện closure | Revoke/deny tests, evidence reference và record cleanup |
-| E09 | Primary PASS chưa đủ nếu bypass còn | Negative access test và deprovision |
-| E10 | Unapproved exception candidate | Admission/effective state, service ownership, policy applicability |
+| E03 | Suppression scope drift | Test detection scenarios and affected sources |
+| E04 | Repeated renewals warrant escalation | Exploitation evidence, new patches, business impact, owner/budget |
+| E05 | Unchecked emergency bypass | Exact artifact, pipeline permissions, evidence |
+| E06 | Data classification shifted | Data flows, obligations, encryption/KMS, vendor |
+| E07 | Recovery assertion FAILS | BIA, alternate recovery, restore tests, and safe response |
+| E08 | Potentially eligible for closure | Revoke/deny tests, evidence refs, and record cleanup |
+| E09 | Primary PASS insufficient while bypass stays | Negative access test and deprovisioning |
+| E10 | Candidate unapproved exception | Admission/effective state, service ownership, policy applicability |
 
-**Không tự kết luận incident hoặc breach** nếu chỉ có evidence về control gap. Khi có dấu hiệu lạm dụng thật, chuyển sang IR triage theo playbook.
+**Never conclude an incident or breach occurred** from control-gap evidence alone. If abuse signs appear, hand off to IR triage per playbook.
 
-### 25.4. Tiêu chí đánh giá bài thực hành
+### 25.4. Exercise Evaluation Criteria
 
-| Tiêu chí | Đạt khi |
+| Criterion | Meets Expectations |
 |---|---|
-| **Scope** | Affected assets, environments, data và control requirements rõ |
-| **Governance** | Approval, authority, validity, expiry, owner tách bạch |
-| **Evidence** | Test method, timestamps, source, scope, PASS/FAIL/UNKNOWN rõ |
-| **Action** | Có containment, remediation, milestone, owner và deadline |
-| **Safety** | Không auto-disable critical services thiếu guardrails |
-| **Auditability** | Decision history và exposure gaps không bị backdate |
-| **Metrics** | Không cộng accepted risks vào control PASS |
-| **Continuous** | Có expiry monitor, drift triggers, CAPA và retest |
-| **Obligations** | Không áp acceptance cho requirement không được miễn |
-| **Quality** | Nhìn thấy blind spots, không chỉ ticket theo GRC |
+| **Scope** | Affected assets, environments, data, and control requirements explicit |
+| **Governance** | Approvals, authority, validity, expiry, owners cleanly separated |
+| **Evidence** | Test methods, timestamps, sources, scope, PASS/FAIL/UNKNOWN clear |
+| **Action** | Containment, remediation, milestones, owners, and deadlines present |
+| **Safety** | No unguarded auto-disable of critical services |
+| **Auditability** | Decision history and exposure gaps never backdated |
+| **Metrics** | Accepted risks never folded into control PASS |
+| **Continuous** | Expiry monitors, drift triggers, CAPA, and retesting present |
+| **Obligations** | No acceptances applied to non-waivable requirements |
+| **Quality** | Spots blind spots rather than reading only GRC tickets |
 
-## 26. Checklist phòng chống ngoại lệ không có hạn
+## 26. Checklist for Preventing Unbounded Exceptions
 
-### 26.1. Khi tạo và phê duyệt
+### 26.1. On Creation and Approval
 
-- [ ] Có security requirement/control ID và phiên bản phù hợp.
-- [ ] Condition được mô tả, evidence và confidence đủ cho decision.
-- [ ] Scope rõ asset, account, principal, region, environment, data class.
-- [ ] Nguyên nhân chưa thể khắc phục và alternatives được xem xét.
-- [ ] Threat scenario, exposure, business impact và residual risk được đánh giá.
-- [ ] Có kiểm tra nghĩa vụ/contract/regulatory applicability trước khi cho miễn.
-- [ ] Risk owner/approver đúng authority và separation of duties.
-- [ ] Compensating controls có tests và evidence, không chỉ mô tả thiết kế.
-- [ ] Có effective_from, finite expires_at và next_review_at rõ timezone.
-- [ ] Có remediation owner, funded milestone, deadline và acceptance criteria.
-- [ ] Có event triggers khi threat, scope, owner và control changes.
-- [ ] Có runtime rule/principal ID để đối soát actual state.
-- [ ] Có response/communication plan khi expiry hoặc revoke.
-- [ ] Approval chỉ có hiệu lực trong scope/time/conditions đã duyệt.
-- [ ] Không tạo ngoại lệ cho điều kiện pháp lý/hợp đồng không cho miễn.
+- [ ] Appropriate security requirement/control ID and version specified.
+- [ ] Condition described with sufficient evidence and confidence for decision.
+- [ ] Scope explicit across assets, accounts, principals, regions, environments, data classes.
+- [ ] Reasons preventing immediate fix and alternatives examined.
+- [ ] Threat scenario, exposure, business impact, and residual risk assessed.
+- [ ] Legal/contract/regulatory applicability checked before granting waivers.
+- [ ] Risk owner/approver hold valid authority and separation of duties.
+- [ ] Compensating controls have tests and evidence, not merely design notes.
+- [ ] `effective_from`, finite `expires_at`, and `next_review_at` have clear timezones.
+- [ ] Remediation owner, funded milestones, deadline, and acceptance criteria set.
+- [ ] Event triggers set for threat, scope, owner, and control changes.
+- [ ] Runtime rule/principal IDs recorded for actual-state reconciliation.
+- [ ] Response/communication plan exists for expiry or revocation.
+- [ ] Approval applies strictly within approved scope/time/conditions.
+- [ ] No exceptions issued for non-waivable legal/contractual conditions.
 
-### 26.2. Trong thời gian hiệu lực
+### 26.2. While Active
 
-- [ ] Theo dõi hiệu lực compensating controls theo risk-appropriate cadence.
-- [ ] Kiểm actual IAM/network/SIEM/CI/runtime state, không chỉ ticket.
-- [ ] Theo dõi asset/data/privilege scope drift và new workloads.
-- [ ] Phát cảnh báo trước review date và expiry đủ lead time.
-- [ ] Reassess khi có active exploitation, credential leak hoặc incident.
-- [ ] Risk owner và reviewer vẫn còn thẩm quyền và liên hệ được.
-- [ ] Remediation milestones đang được cập nhật với bằng chứng.
-- [ ] Không âm thầm gia hạn expiry khi ticket due date đổi.
-- [ ] Không auto-renew dựa trên im lặng.
-- [ ] Không đưa exception ACTIVE vào control PASS rate.
-- [ ] Không giấu FAIL/unknown khi compensating test mất dữ liệu.
-- [ ] Decision và evidence versions được bảo vệ, audit access phù hợp.
+- [ ] Compensating control effectiveness monitored at risk-appropriate cadence.
+- [ ] Live IAM/network/SIEM/CI/runtime state checked, not just tickets.
+- [ ] Asset/data/privilege scope drift and new workloads monitored.
+- [ ] Advance alerts emitted ahead of review dates and expiry.
+- [ ] Reassessed upon active exploitation, credential leaks, or incidents.
+- [ ] Risk owner and reviewer retain authority and reachability.
+- [ ] Remediation milestones updated with evidence.
+- [ ] Expiry never silently extended when ticket due dates move.
+- [ ] No auto-renewal based on silence.
+- [ ] ACTIVE exceptions excluded from control PASS rates.
+- [ ] FAIL/unknown states never hidden when compensating tests lose data.
+- [ ] Decision and evidence versions protected with proper audit access.
 
-### 26.3. Khi hết hạn, gia hạn hoặc đóng
+### 26.3. On Expiry, Renewal, or Closure
 
-- [ ] Expiry tính chính xác từ UTC/offset và approval validity.
-- [ ] Có escalation đến đúng owner khi hết hạn hoặc owner không tồn tại.
-- [ ] Runtime enforcement an toàn, có guardrails/rollback nếu tác động lớn.
-- [ ] Nếu cần renewal, có **new assessment, new decision và finite period**.
-- [ ] Không backdate approval để che exposure gap.
-- [ ] Nếu remediation đã implement, phải có retest đúng control assertion.
-- [ ] Bypass, allowlist, suppression hoặc emergency privilege được gỡ/giới hạn.
-- [ ] Negative/positive tests xác minh effective state sau cleanup.
-- [ ] Findings còn mở được theo dõi đến verified closure hoặc disposition hợp lệ.
-- [ ] Có CAPA khi exception lặp hoặc cùng root cause.
-- [ ] Tuổi tích lũy không bị reset khi tạo decision ID mới.
-- [ ] Báo cáo risk committee về expired/high-risk/unapproved exposures.
-- [ ] Evidence, approval, risk assessments và history được lưu theo policy.
-- [ ] Reconciliation với inventory độc lập xác minh không còn orphaned bypass.
-- [ ] Review exception policy nếu hàng loạt ngoại lệ vô hạn lặp lại.
+- [ ] Expiry computed accurately from UTC/offset and approval validity.
+- [ ] Escalated to proper owners on expiry or missing owners.
+- [ ] Runtime enforcement safe with guardrails/rollbacks for high-impact changes.
+- [ ] Renewals require **fresh assessment, fresh decision, and finite period**.
+- [ ] Approvals never backdated to cover exposure gaps.
+- [ ] Implemented fixes retested against exact control assertions.
+- [ ] Bypasses, allowlists, suppressions, or emergency privileges removed/restricted.
+- [ ] Negative/positive tests confirm post-cleanup effective state.
+- [ ] Open findings tracked to verified closure or valid disposition.
+- [ ] CAPA created for recurring exceptions or shared root causes.
+- [ ] Cumulative age never reset when creating new decision IDs.
+- [ ] Expired/high-risk/unapproved exposures reported to risk committee.
+- [ ] Evidence, approvals, risk assessments, and history retained per policy.
+- [ ] Reconciliation with independent inventories confirms zero orphaned bypasses.
+- [ ] Exception policy reviewed if widespread recurring/unbounded exceptions appear.
 
-## 27. Mô hình triển khai trong chương trình security assurance
+## 27. Implementation Model Within a Security Assurance Program
 
-Một chương trình có thể triển khai theo bốn bước:
+Programs can deploy in four steps:
 
-**Bước 1 — Kiểm kê và làm sạch:** tổng hợp exception decisions cùng actual bypass/allowlist/suppression; xác định owner, expiry, control, asset; không vội sửa status cũ hoặc xóa bằng chứng.
+**Step 1 — Inventory and cleanup:** compile exception decisions alongside live bypasses/allowlists/suppressions; map owners, expiries, controls, and assets without hastily altering past statuses or deleting evidence.
 
-**Bước 2 — Risk triage:** phân loại nhóm thiếu hạn, quá hạn, owner mất, scope drift, compensating controls không có evidence; ưu tiên critical services/privileged/data boundaries; chuyển issue cần incident response theo bằng chứng.
+**Step 2 — Risk triage:** classify missing-expiry, overdue, ownerless, scope-drifting, and unverified-compensating groups; prioritize critical services/privileged/data boundaries; hand off potential compromise signals to IR.
 
-**Bước 3 — Enforce lifecycle:** thêm finite TTL/explicit approval, review triggers, versioned decisions, monitoring, safe expiry automation và linked remediation; kiểm các trạng thái REVIEW_REQUIRED/EXPIRED/REVOKED.
+**Step 3 — Enforce lifecycle:** introduce finite TTLs/explicit approvals, review triggers, versioned decisions, monitoring, safe expiry automation, and linked remediation; verify `REVIEW_REQUIRED`/`EXPIRED`/`REVOKED` transitions.
 
-**Bước 4 — Continuous assurance:** đối soát inventory định kỳ và sau material change; test hiệu lực bù trừ, verified closure, exception age, root-cause recurrence và KPI; tổ chức sampling review độc lập để tránh dashboard tự xác nhận.
+**Step 4 — Continuous assurance:** reconcile inventories periodically and after material changes; verify compensating effectiveness, verified closures, exception age, root-cause recurrence, and KPIs; conduct independent sampling reviews to prevent self-confirming dashboards.
 
-### 27.1. Kết quả mong đợi
+### 27.1. Expected Outcomes
 
-Chương trình thành công không nhất thiết đưa exception count về zero ngay. Thành công có thể quan sát khi:
+Success need not reduce exception counts to zero overnight. Progress shows when:
 
-- Không còn quyết định **có hiệu lực** mà thiếu owner/expiry/authority.
-- Những legacy exceptions được xử lý bằng risk decision minh bạch, không xóa lịch sử.
-- Runtime bypasses được phát hiện dù không có trong GRC.
-- Critical gap được containment/remediate theo mức rủi ro.
-- Mỗi exception có kế hoạch kết thúc và điều kiện re-review có bằng chứng.
-- Control PASS và accepted risk được báo cáo riêng.
-- Số lần renewal kéo dài không có tiến bộ bị giảm.
-- Verified closures gắn với primary assertion và việc thu hồi bypass.
-- Service owners thấy trước dependency khi ngoại lệ hết hạn.
+- No **effective** decision lacks an owner, expiry, or authority.
+- Legacy exceptions receive transparent risk decisions without erasing history.
+- Runtime bypasses are detected even when absent from GRC.
+- Critical gaps receive risk-matched containment/remediation.
+- Every exception has an exit plan and evidence-backed re-review conditions.
+- Control PASS and accepted risk are reported separately.
+- Endless renewals without progress decline.
+- Verified closures bind to primary assertions and bypass removal.
+- Service owners see dependencies ahead of exception expiry.
 
-## Kết luận
+## Conclusion
 
-**Ngoại lệ không có hạn là một anti-pattern nguy hiểm vì biến quyết định tạm thời thành lỗ hổng kiểm soát tồn tại ngoài nhịp đánh giá rủi ro.** Threat, dữ liệu, quyền, nhà cung cấp và architecture tiếp tục thay đổi, trong khi một approval cũ không tự bảo đảm residual risk còn chấp nhận được. Thêm ngày hết hạn trên giấy là chưa đủ nếu runtime rule vẫn mở, compensating controls chưa test hoặc mọi renewal đều tự động.
+**Unbounded exceptions are a dangerous anti-pattern because they turn temporary decisions into permanent control holes outside the rhythm of risk assessment.** Threats, data, privileges, vendors, and architectures keep shifting, meaning an old approval never guarantees residual risk remains acceptable. Putting an expiration date on paper is insufficient if runtime rules stay open, compensating controls go untested, or renewals run automatically.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, quản trị ngoại lệ phải duy trì chuỗi **security objective → requirement/control FAIL → risk và scope có bằng chứng → authorized time-bound decision → compensating control tests → continuous monitoring → review/revoke/renewal đúng quyền → remediation → retest → verified closure**. Khi tổ chức tách **trạng thái quyết định** khỏi **trạng thái control và runtime**, đồng thời có cơ chế phát hiện scope drift, expired exposure và audit history, ngoại lệ mới thực sự là **công cụ quản trị rủi ro ngắn hạn**, không phải cách hợp thức hóa vô thời hạn những điểm yếu bảo mật.
-
-
+In **SECURITY_SECURITY_ASSURANCE**, exception management must preserve the chain **security objective → requirement/control FAIL → evidence-backed risk and scope → authorized time-bound decision → compensating control tests → continuous monitoring → authorized review/revoke/renewal → remediation → retest → verified closure**. Only when an organization separates **decision state** from **control and runtime state**, while detecting scope drift, expired exposures, and audit history, do exceptions truly function as **short-term risk governance tools** rather than perpetual legitimization of security weaknesses.

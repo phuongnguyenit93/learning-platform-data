@@ -1,90 +1,90 @@
-# Lưu trữ trong object storage và backup
+# Storage in Object Storage and Backups
 
-**Chương:** Lưu trữ và thời hạn  
-**Module:** SECURITY_DATA_PROTECTION_PRIVACY — tìm hiểu bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập đến thông báo minh bạch và quyền của chủ thể; thực hành Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+**Chapter:** Storage and Retention  
+**Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle, from purpose specification and collection minimization to transparency notices and subject rights; practicing Privacy by Design, sharing governance, retention, data deletion, and privacy impact assessments.
 
-LearnHub cho phép người học tải ảnh đại diện, chứng chỉ, tệp đính kèm trong yêu cầu hỗ trợ và bài làm. Những tệp này được lưu trong **object storage**. Hệ thống đồng thời có **versioning**, bản sao phục hồi ở vùng khác, một **backup** hàng ngày và mạng phân phối nội dung (**CDN**) để tải ảnh nhanh hơn.
+LearnHub allows learners to upload avatars, certificates, support ticket attachments, and submissions. These files reside in **object storage**. The system also uses **versioning**, cross-region replicas, a daily **backup**, and a content delivery network (**CDN**) for faster image delivery.
 
-Một người học yêu cầu xóa tệp tài liệu cá nhân theo điều kiện hợp lệ. Backend trả HTTP 204, giao diện không còn hiển thị tệp và bảng metadata đổi thành `DELETED`. Vài tuần sau, đội vận hành phục hồi từ bản backup cũ sau sự cố. Tệp lại xuất hiện trong danh sách tải xuống, một phiên bản cũ vẫn còn trong bucket và link chia sẻ đã phát hành trước đó có thể truy cập theo cách ngoài dự kiến.
+A learner validly requests deletion of a personal document. The backend returns HTTP 204, the UI stops displaying the file, and the metadata table switches to `DELETED`. Weeks later, operations restores from an older backup after an outage. The file reappears in download lists, an older version still exists in the bucket, and a previously issued share link remains unexpectedly accessible.
 
-**Điều gì sai?** Không phải chỉ do “quên xóa file”. Hệ thống đã nhầm **xóa tham chiếu ứng dụng**, **xóa object hiện hành**, **xóa mọi version/bản nhân bản**, **xóa tại backup** và **bảo đảm dữ liệu không tái xuất hiện sau restore** là cùng một thao tác.
+**What went wrong?** It wasn't merely “forgetting to delete a file”. The system conflated **removing an application reference**, **deleting the current object**, **deleting all versions/replicas**, **deleting inside backups**, and **ensuring data does not reappear after restore** as a single operation.
 
-Bài học này giải thích cách thiết kế **object storage và backup** sao cho vừa bảo vệ **tính sẵn sàng, toàn vẹn, phục hồi**, vừa thực hiện **giới hạn thời gian lưu giữ, giảm dữ liệu, kiểm soát người nhận và quyền của chủ thể dữ liệu**. Đây là bài về **kiến trúc và vận hành vòng đời dữ liệu cá nhân**, không chỉ về lệnh xóa một object.
+This lesson explains how to design **object storage and backups** to protect **availability, integrity, and recoverability** while enforcing **storage limitation, data minimization, recipient control, and data subject rights**. It covers **architecture and lifecycle operations for personal data**, not just an object delete API call.
 
-> **Giới hạn pháp lý:** Thời hạn lưu, quyền xóa, hạn chế xử lý, nghĩa vụ giữ chứng cứ, yêu cầu sao lưu, điều kiện pháp lý với dữ liệu tại nước ngoài và trường hợp ngoại lệ phụ thuộc **dữ liệu, mục đích, vai trò tổ chức, pháp luật đang áp dụng và quy định chuyên ngành**. Không có một số ngày universal cho mọi object hay mọi backup. Một số bản sao bất biến hoặc backup phục hồi có thể cần cách xử lý khác dữ liệu hoạt động, nhưng **không được mặc nhiên xem backup là vùng miễn trách nhiệm quyền riêng tư**. Tài liệu dùng các khoảng thời gian ví dụ chỉ để luyện thiết kế; cần Owner/Privacy/Legal phê duyệt từng lịch thực tế.
+> **Legal boundary:** Retention periods, erasure rights, processing restrictions, evidence preservation duties, backup requirements, legal conditions for cross-border data, and exceptions depend on **the data, purpose, organizational role, applicable laws, and sector rules**. There is no universal day count for every object or every backup. Immutable copies or recovery backups may require different handling from active operational data, yet **backups must never be treated as a zone exempt from privacy responsibility**. This document uses example timeframes purely for design practice; real schedules require Owner/Privacy/Legal approval.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích **bucket, object, key, metadata, object version, storage class, lifecycle rule, replication, backup và restore point** theo góc nhìn quyền riêng tư.
-2. Phân biệt **production object, version cũ, delete marker, noncurrent version, replica, snapshot, bản backup, CDN cache, file export và tệp tạm**.
-3. Thiết kế **retention schedule dựa trên mục đích**, không nhầm chi phí storage hoặc thời hạn backup kỹ thuật với quyền được giữ dữ liệu.
-4. Phân tích sự khác nhau giữa **xóa logic, xóa vật lý, hết hạn theo lifecycle, dọn phiên bản, xóa khóa mã hóa và xóa sau restore**.
-5. Áp dụng **least privilege, tenant isolation, mã hóa, key management, signed URLs, chặn public bucket, bảo vệ metadata và audit tối thiểu**.
-6. Xác định các ràng buộc khi dùng **object lock/immutable backup, legal hold, WORM, ransomware protection và quyền xóa dữ liệu**.
-7. Hiểu **full/incremental/differential backup, snapshot, PITR, RPO, RTO, restore testing** và ý nghĩa đối với bản sao dữ liệu cá nhân.
-8. Thiết kế quy trình quyền cá nhân có trạng thái trung thực, **không khẳng định xóa mọi nơi khi bản sao còn chờ**.
-9. Xây cơ chế **deletion ledger/tombstone, restore gate và tái áp dụng xóa** để tránh dữ liệu bị khôi phục sai.
-10. Viết **data contract/lifecycle policy**, giả mã thao tác xóa an toàn, ma trận kiểm thử và runbook vận hành.
-11. Phân tích tình huống LearnHub B2C/B2B, file hỗ trợ nhạy cảm, khóa học cá nhân và bản backup bị nhiễm mã độc.
-12. Đánh giá vòng đời của dữ liệu ở vendor, vùng khác, CDN và khi ngừng dịch vụ theo nguyên tắc **Privacy by Design**.
+1. Explain **buckets, objects, keys, metadata, object versions, storage classes, lifecycle rules, replication, backups, and restore points** from a privacy perspective.
+2. Distinguish **production objects, old versions, delete markers, noncurrent versions, replicas, snapshots, backups, CDN caches, file exports, and temporary files**.
+3. Design **purpose-based retention schedules**, never confusing storage cost or technical backup cycles with legal authorization to retain data.
+4. Analyze differences among **logical deletion, physical deletion, lifecycle expiration, version cleanup, encryption key destruction, and post-restore deletion**.
+5. Apply **least privilege, tenant isolation, encryption, key management, signed URLs, public-bucket blocking, metadata protection, and minimal auditing**.
+6. Identify constraints involving **object lock/immutable backups, legal holds, WORM, ransomware protection, and erasure rights**.
+7. Understand **full/incremental/differential backups, snapshots, PITR, RPO, RTO, and restore testing** and their impact on personal data copies.
+8. Design honest subject-rights workflows that **never claim deleted everywhere while copies remain pending**.
+9. Build **deletion ledgers/tombstones, restore gates, and deletion reapplication** to prevent wrong resurrection.
+10. Write **data contracts/lifecycle policies**, safe deletion pseudocode, test matrices, and operational runbooks.
+11. Analyze LearnHub B2C/B2B scenarios, sensitive support files, personal courses, and ransomware-infected backups.
+12. Evaluate data lifecycles across vendors, other regions, CDNs, and service termination under **Privacy by Design**.
 
-## 2. Object storage lưu gì, khác database ở đâu?
+## 2. What Does Object Storage Store, and How Does It Differ from Databases?
 
-**Object storage** lưu dữ liệu dưới dạng **object**: thường gồm phần nội dung (**payload/bytes**), một **key** nhận diện trong namespace/bucket và metadata hoặc thuộc tính đi kèm. Nó phù hợp với ảnh, tài liệu, video, chứng chỉ, tệp xuất, log hoặc dữ liệu lớn.
+**Object storage** stores data as **objects**: typically content (**payload/bytes**), an identifying **key** within a namespace/bucket, and associated metadata or attributes. It fits images, documents, videos, certificates, exports, logs, or large blobs.
 
-**Database ứng dụng** thường quản lý trạng thái và quan hệ: tệp thuộc học viên nào, mục đích lưu, cấp quyền, ngày hết hạn, ticket nào liên quan. Object storage giữ bytes; hai hệ thống **không tự bảo đảm đồng nhất** nếu không thiết kế quy trình.
+**Application databases** usually manage state and relationships: which learner owns a file, retention purpose, permissions, expiry date, or linked ticket. Object storage holds bytes; the two systems **do not stay consistent automatically** without explicit workflow design.
 
-| Thành phần | Ví dụ LearnHub | Rủi ro dữ liệu cá nhân |
+| Component | LearnHub Example | Personal Data Risk |
 |---|---|---|
-| **Bucket/container** | `learner-attachments-prod`. | Chính sách bucket quá rộng có thể làm lộ nhiều đối tượng. |
-| **Object key** | `tenants/A/tickets/T18/file-001.pdf`. | Key có thể tiết lộ tenant, ticket hoặc định danh; đôi khi xuất hiện trong URL/log. |
-| **Object body** | Ảnh, bài làm, tài liệu xác minh. | Có thể chứa dữ liệu nhạy cảm, dữ liệu người thứ ba, metadata nhúng. |
-| **Object metadata** | Content type, checksum, uploader ref, purpose tag. | Có thể là dữ liệu cá nhân; không đặt secrets/PII trong metadata không cần. |
-| **Object version** | Bản cũ của tệp sau khi ghi đè. | Xóa bản mới không nhất thiết xóa bản cũ. |
-| **Storage class/tier** | Tầng truy cập thường xuyên hoặc lưu trữ lạnh. | Chuyển tier **không** đồng nghĩa hết quyền giữ; restore có độ trễ/công việc riêng. |
-| **Lifecycle rule** | Chuyển sang cold, xóa sau điều kiện. | Áp sai rule có thể giữ dư hoặc xóa mất dữ liệu cần giữ hợp lệ. |
-| **Access policy/IAM** | Service chỉ được đọc object của tenant đã xác minh. | Role global làm lộ chéo B2B/B2C. |
-| **Application metadata** | `object_id`, `owner_ref`, `purpose_ref`, `delete_state`. | Nếu mất bảng này có thể phát sinh **orphaned objects** không ai quản. |
+| **Bucket/container** | `learner-attachments-prod`. | Overly broad bucket policies can expose numerous objects. |
+| **Object key** | `tenants/A/tickets/T18/file-001.pdf`. | Keys can reveal tenant, ticket, or identifiers; sometimes appear in URLs/logs. |
+| **Object body** | Photos, submissions, verification documents. | May contain sensitive data, third-party data, embedded metadata. |
+| **Object metadata** | Content type, checksum, uploader ref, purpose tag. | Can be personal data; avoid placing secrets/PII in unnecessary metadata. |
+| **Object version** | Older file version after overwrite. | Deleting the latest version does not necessarily delete older versions. |
+| **Storage class/tier** | Frequent-access tier vs. cold storage. | Moving tiers **does not** end retention duties; restores introduce separate delays/work. |
+| **Lifecycle rule** | Transition to cold, delete under conditions. | Misconfigured rules over-retain or prematurely delete obligated data. |
+| **Access policy/IAM** | Service reads only objects of verified tenant. | Global roles risk cross-tenant B2B/B2C leaks. |
+| **Application metadata** | `object_id`, `owner_ref`, `purpose_ref`, `delete_state`. | Losing this table can leave unmanaged **orphaned objects**. |
 
-**Không tự coi tên key, tags hoặc metadata là “không chứa dữ liệu cá nhân”**. Ví dụ `email=...`, tên học viên, mã hồ sơ hay đường dẫn bài thi có thể là thông tin nhận diện hoặc tiết lộ hoạt động học.
+**Never assume key names, tags, or metadata lack personal data.** Things like `email=...`, learner names, case codes, or exam paths can identify subjects or reveal learning activity.
 
-## 3. Object storage không tự tạo một lịch lưu hợp lệ
+## 3. Object Storage Does Not Automatically Create a Valid Retention Schedule
 
-Object store có thể lưu đối tượng **vô thời hạn** cho tới khi có lệnh xóa hoặc lifecycle chính xác; đặc tính “bền vững” của nền tảng không phải căn cứ để giữ dữ liệu vô hạn.
+Object stores can keep objects **indefinitely** until an accurate delete command or lifecycle rule executes; platform “durability” is not grounds for unbounded storage.
 
-Một **retention schedule** cần trả lời: *Đối tượng nào, được giữ vì mục đích nào, ai quyết định thời hạn/tiêu chí hết hạn, trường hợp ngoại lệ hợp lệ nào và cần xử lý thế nào khi hết nhu cầu?*
+A **retention schedule** must answer: *Which objects, kept for what purpose, who decides expiry durations/criteria, what valid exceptions apply, and how are they handled when need ends?*
 
-| Phân loại đối tượng | Mục đích minh họa | Tiêu chí lưu hợp lý cần xác định | Không được mặc định |
+| Object Classification | Illustrative Purpose | Retention Criteria to Define | What Must Not Be Assumed |
 |---|---|---|---|
-| Ảnh đại diện. | Hiển thị tài khoản. | Khi tài khoản/ảnh còn cần cho tính năng, ngoại lệ cụ thể. | Giữ mọi phiên bản ảnh vĩnh viễn. |
-| Tệp đính kèm ticket. | Giải quyết yêu cầu hỗ trợ. | Sau giải quyết và theo lịch/điều kiện được phê duyệt. | Giữ giống chứng từ kế toán. |
-| Chứng chỉ đã cấp. | Chứng minh hoàn thành theo dịch vụ. | Theo nhu cầu, hợp đồng/quy định và quyền liên quan. | Cùng hạn với file tạm upload. |
-| File export CSV. | Gửi kết quả được phép cho người nhận. | Hạn sử dụng/kênh/bản sao sau xuất được quản trị. | Dùng thời hạn của database nguồn. |
-| Upload chưa hoàn tất. | Chuyển file trong phiên. | Thời gian ngắn theo vận hành, dọn tài nguyên. | Lưu như tài liệu hoàn chỉnh. |
-| Log truy cập object. | Bảo mật, điều tra. | Theo mục đích an toàn và điều kiện pháp luật. | Log lâu hơn object mà không xét lý do. |
-| Backup phục hồi. | Khôi phục sau lỗi/sự cố. | Theo chiến lược phục hồi và ràng buộc quyền/luật. | Backup là bản sao lưu trữ dài hạn mặc định. |
+| Avatar images. | Profile display. | While account/avatar remains needed for feature, specific exceptions. | Keeping all historical avatar versions forever. |
+| Ticket attachments. | Resolving support requests. | Post-resolution per approved schedule/conditions. | Retaining on the same schedule as accounting vouchers. |
+| Issued certificates. | Proving completion per service. | Based on need, contracts/rules, and related rights. | Sharing the same limit as temp upload files. |
+| CSV export files. | Delivering authorized results to recipients. | Governed validity window/channel/post-export copies. | Inheriting the source database's retention period. |
+| Incomplete uploads. | In-session file transfer. | Short operational window; clean up resources. | Storing as completed documents. |
+| Object access logs. | Security, investigation. | Security purpose and statutory conditions. | Keeping logs longer than objects unexamined. |
+| Recovery backups. | Restoring after failure/incidents. | Recovery strategy and rights/legal constraints. | Treating backups as default long-term archives. |
 
-**Một bảng “retention: 365 days” không đủ** nếu chưa có căn cứ/tiêu chí theo từng nhóm dữ liệu, sự kiện bắt đầu đếm, nơi đặt bản sao và ngoại lệ.
+**A table reading “retention: 365 days” is insufficient** without per-category basis/criteria, clock start events, copy locations, and exceptions.
 
-## 4. Ba khái niệm dễ nhầm: retention, recovery và archival
+## 4. Three Easily Confused Concepts: Retention, Recovery, and Archival
 
-| Khái niệm | Câu hỏi | Mục tiêu | Rủi ro nhầm lẫn |
+| Concept | Question | Goal | Confusion Risk |
 |---|---|---|---|
-| **Retention** | Được phép/cần giữ dữ liệu vì lý do gì, đến khi nào? | Giới hạn thời gian giữ theo mục đích và nghĩa vụ. | Dùng “backup có thể giữ” để biện minh giữ vô hạn. |
-| **Recovery/backup** | Nếu hệ thống hỏng, làm sao khôi phục một trạng thái đáng tin? | Tính sẵn sàng và toàn vẹn. | Phục hồi bản cũ rồi **tái phát hành dữ liệu đã xóa**. |
-| **Archival** | Có cần lưu dài hạn cho một mục đích, quyền và chính sách cụ thể? | Lưu ít truy cập theo điều kiện hợp lệ. | Chuyển sang cold storage và gọi đó là “đã xóa”. |
+| **Retention** | Why and until when may/must data be kept? | Limit storage duration per purpose and obligations. | Using “backups may keep it” to justify infinite retention. |
+| **Recovery/backup** | If systems fail, how do we restore a reliable state? | Availability and integrity. | Restoring old copies and **re-exposing deleted data**. |
+| **Archival** | Is long-term storage needed for a specific purpose, access, and policy? | Infrequent access under valid conditions. | Moving to cold storage and calling it “deleted”. |
 
-**Cold tier** chỉ thay đổi đặc tính truy cập/chi phí; **backup** phục vụ phục hồi; **archive** là chính sách lưu cho mục đích phù hợp. Chúng có thể dùng chung công nghệ object storage, nhưng **không có cùng quyền truy cập, lưu giữ và xóa**.
+**Cold tiers** only change access latency/cost; **backups** serve recovery; **archiving** is a policy-driven retention state for a valid purpose. They may share object-storage technology, yet **do not share access rights, retention rules, or deletion semantics**.
 
-## 5. Phân biệt dữ liệu hoạt động với mọi bản sao
+## 5. Separating Active Data from All Copies
 
-Một đối tượng cá nhân có thể hiện diện nhiều lần mà người học chỉ thấy một tệp trên giao diện.
+One personal object may exist in many places even though the learner sees only one file in the UI.
 
 ~~~mermaid
 flowchart LR
-    USER["Người học tải tệp lên"] --> APP["LearnHub API / Upload Service"]
+    USER["Learner uploads file"] --> APP["LearnHub API / Upload Service"]
     APP --> META["Metadata DB: owner, purpose, retention"]
     APP --> OBJ["Active Object Storage"]
     OBJ --> VER["Object Versions / Noncurrent"]
@@ -105,590 +105,590 @@ flowchart LR
     RULE --> EX
 ~~~
 
-### Những nơi thường bị quên
+### Commonly Forgotten Places
 
-- **Versions:** khi bật versioning, đối tượng cũ có thể tồn tại riêng.
-- **Replicas:** dữ liệu nhân bản để tăng sẵn sàng, có quy tắc và độ trễ riêng.
-- **Backups:** có thể chứa trạng thái ở thời điểm trước khi xóa.
-- **Derivatives:** thumbnail, OCR text, transcript, embeddings, nội dung tối ưu hóa.
-- **CDN:** cache có TTL/invalidation khác nguồn; signed URL có thể tiếp tục được giữ nơi người nhận.
-- **Multipart uploads:** phần upload chưa ghép có thể còn khi tiến trình bị lỗi.
-- **Temporary files:** file scan malware, preview conversion, worker scratch space.
-- **Exports/shares:** bản copy ở thiết bị, BI, vendor hoặc báo cáo đã phát hành.
-- **Logs:** object key, URL, headers, email trong metadata, errors hoặc audit trails.
-- **Restore staging:** bản tạm tạo ra khi kiểm thử hoặc phục hồi hệ thống.
+- **Versions:** when versioning is enabled, old versions persist separately.
+- **Replicas:** copies replicated for availability have independent sync rules and lag.
+- **Backups:** hold pre-deletion point-in-time states.
+- **Derivatives:** thumbnails, OCR text, transcripts, embeddings, optimized media.
+- **CDN:** edge caches have TTL/invalidation independent of origin; signed URLs may still stay with recipients.
+- **Multipart uploads:** incomplete chunks can linger after failed transfers.
+- **Temporary files:** malware-scan buffers, preview conversions, worker scratch space.
+- **Exports/shares:** copies on staff devices, BI tools, vendors, or distributed reports.
+- **Logs:** object keys, URLs, headers, emails in metadata, errors, or audit trails.
+- **Restore staging:** temporary artifacts created during tests or system recovery.
 
-**Một sơ đồ lưu trữ có vẽ bucket chính nhưng bỏ các đường này chưa phải bản đồ vòng đời dữ liệu cá nhân đầy đủ.**
+**A storage diagram showing only the primary bucket is not a complete personal data lifecycle map.**
 
-## 6. Thiết kế object key và metadata theo privacy
+## 6. Privacy-Aware Object Keys and Metadata Design
 
-Một key có thể xuất hiện trong URL, log, sự kiện và công cụ giám sát. Không nên để tên tệp chứa email, số điện thoại hoặc mô tả nhạy cảm làm thành **định danh rộng rãi**.
+Keys can surface in URLs, logs, events, and monitoring tools. Avoid turning filenames with emails, phone numbers, or sensitive descriptions into **widely exposed identifiers**.
 
-### So sánh
+### Comparison
 
 ~~~text
-Không nên:
+Avoid:
 learners/nguyen.van.a@example.org/health-issue-upload.pdf
 b2b/CompanyA/employee-personal-course-history.json
 
-Nên cân nhắc:
+Prefer:
 tenant-scope/TENANT-REF-27/obj/OBJ-68F2/vers/opaque-ref
 attachments/cases/CASE-REF-310/objects/OBJ-0124
 ~~~
 
-Các mã ở ví dụ sau **không tự biến dữ liệu thành anonymous**. Chúng vẫn có thể liên kết với chủ thể trong bảng metadata; điều quan trọng là **giới hạn sự tiết lộ trực tiếp, phân quyền và khả năng đoán**. Nên xem tính chất key, độ entropy và quản trị mapping.
+Codes in the second example **do not make data anonymous**. They still link to subjects in metadata tables; the benefit is **limiting direct exposure, enforcing authorization, and preventing guessability**. Evaluate key properties, entropy, and mapping governance.
 
-### Metadata tối thiểu hữu ích
+### Useful Minimal Metadata
 
-| Trường | Công dụng | Rủi ro nếu thiếu hoặc đặt sai |
+| Field | Purpose | Risk If Missing or Misused |
 |---|---|---|
-| `object_ref` | Định danh nội bộ bền vững. | Khó đối soát backup và phiên bản. |
-| `tenant_ref` | Cách ly B2B/B2C. | Cross-tenant access và disclosure. |
-| `subject_ref` hoặc quan hệ bảo vệ | Xác định dữ liệu thuộc ai khi cần quyền. | Không tìm đủ object khi DSAR. |
-| `purpose_ref` | Nối với hoạt động xử lý được đánh giá. | Không biết khi nào hết mục đích. |
-| `classification` | Xác định mức kiểm soát. | File nhạy cảm dùng cùng quyền link với tài liệu công khai. |
-| `created_at` / `retention_start` | Tính lịch theo sự kiện thích hợp. | Xóa quá sớm hoặc giữ quá lâu. |
-| `retention_policy_ref` | Phiên bản chính sách áp dụng. | Không giải thích tại sao file còn tồn tại. |
-| `state` | Active, pending deletion, restricted, hold, deleted. | UI nói đã xóa nhưng object còn hiển thị. |
-| `version/replica refs` | Liên kết bản sao liên quan. | Xóa sai phiên bản hoặc bỏ sót bản phụ. |
-| `owner/system_of_record` | Người chịu trách nhiệm và nguồn sự thật. | Orphaned object không có Owner. |
+| `object_ref` | Stable internal identifier. | Hard to reconcile backups and versions. |
+| `tenant_ref` | B2B/B2C isolation. | Cross-tenant access and disclosure. |
+| `subject_ref` or protected relation | Identifies owner when fulfilling rights. | Cannot locate all objects during DSARs. |
+| `purpose_ref` | Links to assessed processing activity. | Unknown when purpose expires. |
+| `classification` | Drives control level. | Sensitive files share link rules with public docs. |
+| `created_at` / `retention_start` | Computes schedules from valid events. | Premature deletion or over-retention. |
+| `retention_policy_ref` | Applicable policy version. | Cannot explain why file remains stored. |
+| `state` | Active, pending deletion, restricted, held, deleted. | UI says deleted while object remains accessible. |
+| `version/replica refs` | Links related copies. | Deleting wrong version or missing secondary copies. |
+| `owner/system_of_record` | Accountable owner and source of truth. | Orphaned objects lacking an owner. |
 
-**Metadata/tags trong object store không nên được coi là nguồn sự thật duy nhất cho căn cứ pháp luật hoặc legal hold.** Cần mô hình thẩm quyền và đối soát với policy/data catalog; tags cũng có thể bị sửa nhầm, không được đồng bộ sang replicas hoặc không phù hợp cho mọi yêu cầu truy vấn.
+**Object-store metadata/tags must not act as the sole source of truth for legal bases or legal holds.** Maintain an authoritative policy/data catalog; tags can be edited by mistake, fail to replicate, or lack queryability.
 
-## 7. Upload không hoàn tất và file tạm là dữ liệu đang được xử lý
+## 7. Incomplete Uploads and Temp Files Are Data Under Processing
 
-Người dùng tải tài liệu lên qua multipart upload hoặc chunked upload. Khi trình duyệt bị đóng, các phần upload có thể còn ở backend; service antivirus/OCR/thumbnail có thể tạo file tạm, log hoặc bản dẫn xuất.
+Users upload documents via multipart or chunked uploads. If a browser closes mid-upload, chunks can remain on the backend; antivirus/OCR/thumbnail workers can spawn temp files, logs, or derivatives.
 
-### Các kiểm soát cần nghĩ đến
+### Controls to Consider
 
-1. **Temp bucket/container** riêng nếu phù hợp, có Owner và policy chặt.
-2. Giới hạn thời gian tồn tại của các phần upload **chưa hoàn tất** bằng lifecycle phù hợp.
-3. Không cho public link chỉ vì tệp đang ở “temporary”.
-4. Scan nội dung tệp trước khi cho chức năng khác sử dụng khi phù hợp, tránh dùng dữ liệu thật làm ví dụ debug.
-5. Có cách **xử lý file lỗi/không được gán owner**, không biến thất bại thành lưu vĩnh viễn.
-6. Không ghi raw file hoặc URL chứa token trong log workers.
-7. Kiểm tra thumbnail/OCR/transcript có **cùng scope và thời hạn** hoặc chính sách rõ với tệp nguồn.
-8. Khi upload bị hủy hoặc chủ thể yêu cầu xóa hợp lệ, kiểm tra các bản tạm theo lifecycle.
+1. Separate **temp buckets/containers** where appropriate, with owners and strict policies.
+2. Cap lifetimes of **incomplete** uploads via appropriate lifecycle rules.
+3. Never allow public links just because a file is “temporary”.
+4. Scan uploaded content before exposing to other features where appropriate; never use real data as debug samples.
+5. Handle **errored/unowned files** rather than turning failures into permanent storage.
+6. Never write raw files or tokenized URLs into worker logs.
+7. Ensure thumbnails/OCR/transcripts share **aligned scope and retention** or clear rules with source files.
+8. When uploads abort or subjects validly request deletion, ensure temp copies clear via lifecycle.
 
-**Tệp tạm có thể chứa dữ liệu cá nhân nhạy cảm y hệt tệp hoàn chỉnh.** “Chưa commit vào DB” không có nghĩa file chưa được thu hoặc xử lý.
+**Temporary files can hold personal data just as sensitive as finalized files.** “Not committed to DB” does not mean data was never collected or processed.
 
-## 8. Versioning: xóa object hiện tại có thể không xóa version cũ
+## 8. Versioning: Deleting Current Objects May Leave Old Versions
 
-Versioning giúp phục hồi tệp bị ghi đè/xóa nhầm. Nhưng trong nhiều hệ thống object storage, khi versioning hoạt động, một lệnh xóa **không chỉ định version** có thể tạo **delete marker** hoặc trạng thái tương đương; các **noncurrent versions** vẫn tồn tại cho tới khi được xử lý theo chính sách.
+Versioning protects against accidental overwrites or deletes. However, in many object storage platforms with versioning enabled, a delete **without a version ID** only inserts a **delete marker** (or equivalent), leaving **noncurrent versions** intact until separately disposed of.
 
-### Ví dụ minh họa
+### Illustrative Timeline
 
-| Thời điểm | Sự kiện | Trạng thái |
+| Time | Event | State |
 |---|---|---|
-| T1 | Upload ảnh `V1`. | Phiên bản V1 tồn tại. |
-| T2 | Người học thay ảnh `V2`. | V2 hiện hành; V1 còn nếu versioning bật. |
-| T3 | Ứng dụng gọi delete không xác định version. | Có thể thêm delete marker; V1/V2 vẫn còn trong hệ thống versioning. |
-| T4 | UI không còn trả ảnh. | Không chứng minh V1/V2 đã bị xóa vật lý. |
-| T5 | Operator bỏ marker hoặc restore V1. | Ảnh cũ có thể tái xuất hiện nếu không có policy/ngăn tái hiển thị. |
+| T1 | Avatar `V1` uploaded. | Version V1 exists. |
+| T2 | Learner replaces with `V2`. | V2 is current; V1 remains if versioning is active. |
+| T3 | App calls unversioned delete. | May insert delete marker; V1/V2 remain in version history. |
+| T4 | UI stops returning avatar. | Does not prove V1/V2 bytes were deleted. |
+| T5 | Operator removes marker or restores V1. | Old photo reappears unless policies/guards block re-exposure. |
 
-### Kiểm tra bắt buộc
+### Mandatory Checks
 
-- Dịch vụ có versioning không? **Dạng hỗ trợ và hành vi xóa của provider cụ thể** là gì?
-- Khi xóa, **version IDs** có được tìm và xử lý theo chính sách?
-- **Lifecycle noncurrent versions** có thời hạn/điều kiện được phê duyệt?
-- Replication có sao cả version hoặc delete marker không? Có độ trễ/ngoại lệ nào?
-- **Object lock/WORM/legal hold** có chặn xóa một số version không?
-- Restore có tự đưa object đã bị hạn chế/xóa quay lại giao diện không?
+- Is versioning enabled? What are the **exact provider behaviors and delete semantics**?
+- On deletion, are **version IDs** enumerated and processed per policy?
+- Do **noncurrent version lifecycles** have approved durations/conditions?
+- Does replication copy versions or delete markers? What lag or exceptions apply?
+- Do **object locks/WORM/legal holds** block deleting certain versions?
+- Can restores re-expose restricted/deleted objects to the UI?
 
-**Không đưa ví dụ delete marker thành quy tắc cho mọi object store.** Từng nền tảng có khác biệt về versioning và API; cần xác minh bằng tài liệu/cấu hình/test của hệ thống đang dùng.
+**Never generalize delete-marker examples across all object stores.** Providers differ in versioning and APIs; verify against actual platform docs, configs, and tests.
 
-## 9. Lifecycle rules: engine kỹ thuật khác retention policy có thẩm quyền
+## 9. Lifecycle Rules: Technical Engines Differ from Authoritative Policy
 
-Lifecycle rule có thể **chuyển tầng, hết hạn đối tượng, xóa phiên bản không còn hiện hành hoặc dọn multipart uploads**. Đây là **công cụ thực thi**, không tự quyết định bao lâu là hợp lệ.
+Lifecycle rules can **transition tiers, expire objects, delete noncurrent versions, or abort multipart uploads**. They are **execution tools**, not authorities deciding how long retention is lawful.
 
-### Luồng chính sách
+### Policy Flow
 
 ~~~mermaid
 flowchart TD
-    A["Processing purpose + legal/contractual obligations"] --> B["Retention schedule được Data Owner/Privacy review"]
-    B --> C["Mapping loại object, event bắt đầu, scope, exceptions"]
-    C --> D["Cấu hình lifecycle + deletion workflow + backup policy"]
+    A["Processing purpose + legal/contractual obligations"] --> B["Retention schedule reviewed by Data Owner/Privacy"]
+    B --> C["Map object classes, start events, scope, exceptions"]
+    C --> D["Configure lifecycle + deletion workflow + backup policy"]
     D --> E["Test: active/version/replica/temp/export/restore"]
-    E --> F{"Kết quả đúng policy?"}
-    F -->|"Không"| G["Fix mapping/config, xử lý bản còn sót"]
-    F -->|"Có"| H["Theo dõi expiry, error queue, rights, retention evidence"]
-    H --> I["Review khi mục đích, luật, vendor, schema thay đổi"]
+    E --> F{"Matches policy?"}
+    F -->|"No"| G["Fix mapping/config, clean lingering copies"]
+    F -->|"Yes"| H["Monitor expiry, error queues, rights, retention evidence"]
+    H --> I["Review when purpose, law, vendor, or schema changes"]
     I --> B
 ~~~
 
-### Phân biệt rule và quyết định
+### Separating Rule from Decision
 
-| Chính sách/hành vi | Ai quyết định? | Điểm kiểm chứng |
+| Policy / Behavior | Who Decides? | Verification Point |
 |---|---|---|
-| Dữ liệu dùng cho mục đích nào. | Business/Data Owner với đánh giá Privacy/Legal khi cần. | Purpose record. |
-| Ngày hoặc sự kiện bắt đầu tính thời hạn. | Retention schedule theo loại dữ liệu và luật. | Event metadata chính xác. |
-| Dữ liệu nào có legal hold hợp lệ. | Người/đơn vị được ủy quyền theo quy trình. | Hold record và scope. |
-| Lifecycle chuyển/xóa ở object store. | Engineering/Ops triển khai từ policy đã duyệt. | Config, dry-run và runtime evidence. |
-| Backup giữ phục hồi bao lâu. | BCP/Operations phối hợp Data/Privacy và nghĩa vụ. | Restore strategy và backup retention. |
-| Khi nào báo yêu cầu xóa hoàn thành. | Workflow quyền dựa trên bằng chứng các thành phần. | Case state và thông tin phản hồi chính xác. |
+| Which purpose data serves. | Business/Data Owner with Privacy/Legal review as needed. | Purpose record. |
+| Date/event starting the retention clock. | Retention schedule per data type and law. | Accurate event metadata. |
+| Which data carries valid legal holds. | Authorized team/person per procedure. | Hold record and scope. |
+| Object store lifecycle transitions/deletions. | Engineering/Ops implementing approved policy. | Config, dry-run, runtime evidence. |
+| How long recovery backups stay. | BCP/Operations with Data/Privacy and obligations. | Restore strategy and backup retention. |
+| When to report deletion requests complete. | Rights workflow based on component evidence. | Case state and accurate response. |
 
-**Sai lệch có thể hai chiều:** lifecycle xóa sớm bản cần giữ hợp lệ, hoặc version/replica giữ lâu hơn lịch. Cần cả **positive test và negative test**.
+**Errors cut both ways:** lifecycles can prematurely wipe obligated files, or versions/replicas can outlive schedules. Run both **positive and negative tests**.
 
-## 10. Storage class: hot, cool, archive không thay đổi ý nghĩa pháp lý
+## 10. Storage Classes: Hot, Cool, and Archive Do Not Change Legal Status
 
-Object storage có thể hỗ trợ các lớp với **tốc độ truy cập, giá, thời gian khôi phục và cơ chế tính phí** khác nhau. Nâng hoặc hạ tầng lưu **không tự kéo dài thời hạn hợp lệ**.
+Object storage offers tiers varying in **access latency, pricing, restore times, and billing rules**. Moving tiers **does not extend valid retention periods**.
 
-### Những điểm cần cân nhắc
+### Considerations
 
-- Archive có thể cần **thời gian restore**; việc thực hiện quyền truy cập/sửa/xóa hoặc điều tra incident cần thiết kế phù hợp.
-- Một lệnh chuyển sang cold tier **không xóa object**, không tự hủy mọi version hoặc bản sao.
-- Có thể có **điều kiện phí hoặc thời gian lưu tối thiểu theo dịch vụ**; đó là yếu tố chi phí/vận hành, không phải căn cứ pháp lý giữ dữ liệu cá nhân.
-- Đổi tier có thể tạo **staging objects** khi phục hồi; cần có quy tắc xóa staging và giới hạn quyền.
-- Đặt bucket archive riêng cũng cần IAM, encryption, logging và retention.
-- Đối tượng được chọn lưu theo legal hold cần **tách quyết định hold với chính sách backup**, tránh mở rộng vô hạn.
+- Archives may require **restore wait times**; rights requests (access, rectification, erasure) or incident investigations must accommodate this.
+- Transitioning to a cold tier **does not delete objects**, versions, or copies.
+- Providers may impose **minimum storage duration fees**; those are billing/ops rules, not legal grounds to retain personal data.
+- Restoring from archive can create **staging objects** needing cleanup rules and narrow access.
+- Dedicated archive buckets still need IAM, encryption, logging, and retention.
+- Objects preserved under legal holds must **separate hold decisions from backup policies** to avoid unbounded expansion.
 
-### Ví dụ
+### Example
 
-Đội kỹ thuật chuyển tệp ticket đã đóng sang archive vì “rẻ”. Nếu thời gian lưu theo mục đích hỗ trợ đã hết và không có ngoại lệ hợp lệ, **giá rẻ không biện minh giữ tệp mãi mãi**.
+Engineering moves closed ticket files to archive because “it is cheap”. Once support retention expires without a valid exception, **low cost never justifies retaining files forever**.
 
-## 11. Replication, multi-region và nơi dữ liệu thực sự tồn tại
+## 11. Replication, Multi-Region, and Where Data Actually Lives
 
-Replication giúp sẵn sàng khi vùng bị sự cố, nhưng tăng số bản sao phải quản lý. Một số hệ thống có **cross-region replication**, có thể liên quan nhiều vùng/quốc gia.
+Replication boosts availability across outages, yet multiplies copies requiring governance. **Cross-region replication** can involve multiple regions or countries.
 
-| Câu hỏi | Lý do |
+| Question | Why |
 |---|---|
-| Replica ở **region/country nào**, ai vận hành? | Đánh giá data flow, recipient và transfer khi luật liên quan. |
-| Có copy cả **metadata, tags, version hoặc delete marker** không? | Quyết định xóa phải được thể hiện đúng trên replicas. |
-| Replication là **đồng bộ hay bất đồng bộ**? | Có độ trễ và khoảng thời gian khác biệt trạng thái. |
-| Khi source xóa version, replica xử lý ra sao? | Không giả định source delete tự xóa toàn bộ replica. |
-| Có **failover/read-from-replica** không? | UI có thể vô tình trả dữ liệu cũ từ vùng dự phòng. |
-| Khóa mã hóa và KMS có giống quyền giữa vùng không? | Xem ai có quyền giải mã. |
-| Có **replication loops hoặc fan-out** thêm nhiều bản copy? | Tăng phạm vi xóa/retention và incident. |
-| Quyền chủ thể được thực hiện theo đường nào? | Không để vùng dự phòng ngoài workflow xóa/sửa. |
+| Which **regions/countries** hold replicas, and who operates them? | Assess data flows, recipients, and cross-border transfer rules where applicable. |
+| Are **metadata, tags, versions, and delete markers** replicated? | Deletion decisions must propagate properly to replicas. |
+| Is replication **synchronous or asynchronous**? | Introduces replication lag and temporary state divergence. |
+| When source deletes a version, what happens at the replica? | Never assume source delete wipes all replicas automatically. |
+| Is there **failover/read-from-replica**? | UI might accidentally serve deleted data from standby regions. |
+| Do encryption keys and KMS grants match across regions? | Verify who holds decryption privileges. |
+| Are there **replication loops or fan-outs** creating extra copies? | Expands deletion/retention scope and incident blast radius. |
+| How do data subject rights propagate? | Keep standby regions inside erasure/rectification workflows. |
 
-**Lưu chính trong một quốc gia không chứng minh tất cả bản backup, log, CDN và quyền hỗ trợ đều ở đó.** Phân tích cross-border phải dựa trên thực tế và luật phù hợp, không chỉ chọn region chính của bucket.
+**Storing primary data in one country does not prove all backups, logs, CDNs, and support access stay there.** Cross-border assessments must examine real flows and applicable law, not just the primary bucket region.
 
-## 12. Tính bất biến, object lock và WORM: lợi ích và xung đột
+## 12. Immutability, Object Lock, and WORM: Benefits and Conflicts
 
-**Immutability/object lock/WORM (write once, read many)** là cơ chế khiến một số object hoặc version **khó/không thể sửa/xóa trong một khoảng thời gian hoặc dưới những điều kiện xác định**. Chúng có giá trị chống ransomware, giả mạo chứng cứ và xóa phá hoại.
+**Immutability/object lock/WORM (write once, read many)** makes objects or versions **resistant/impossible to alter or delete for a defined period or under set conditions**. It protects against ransomware, evidence tampering, and destructive deletion.
 
-Tuy nhiên, nếu dùng sai cho dữ liệu cá nhân, immutable retention có thể **ngăn thực hiện xóa hợp lệ** hoặc khiến bản sao tồn tại lâu hơn cần thiết.
+Misapplied to personal data, however, immutable retention can **block valid erasure requests** or hold copies longer than needed.
 
-### Bốn điều phải tách
+### Four Concepts to Separate
 
-1. **Retention period:** thời hạn bất biến áp dụng cho object/version theo tính năng cụ thể.
-2. **Legal hold:** tình trạng giữ vì nghĩa vụ/vụ việc hợp lệ, với thẩm quyền và điều kiện chấm dứt.
-3. **Backup retention:** lịch giữ bản khôi phục cho BCP/DR, không đồng nghĩa legal hold.
-4. **Privacy retention:** mục đích và thời hạn được phép giữ dữ liệu cá nhân trong toàn bộ vòng đời.
+1. **Retention period:** technical immutability lock duration on an object/version.
+2. **Legal hold:** preservation state due to valid matter/duty, with authority and termination rules.
+3. **Backup retention:** BCP/DR recovery schedule, distinct from legal holds.
+4. **Privacy retention:** permitted purposes and durations across the personal data lifecycle.
 
-Không gộp bốn khái niệm thành một field `keep_forever=true`.
+Never collapse all four into one `keep_forever=true` flag.
 
-### Trước khi bật immutability
+### Before Enabling Immutability
 
-| Cần xác định | Câu hỏi |
+| What to Define | Questions |
 |---|---|
-| **Tính cần thiết** | Object nào thực sự cần WORM vì chứng cứ/khôi phục, thay vì toàn bucket? |
-| **Phạm vi** | Từng version, prefix, dataset, backup set hay mọi đối tượng? |
-| **Thời hạn/điều kiện** | Ai quyết, lúc nào bắt đầu và có khả năng hết hạn phù hợp? |
-| **Thẩm quyền thay đổi** | Ai có thể đặt/gỡ hold hoặc thay policy theo sản phẩm/luật? |
-| **Khả năng xóa** | Khi có yêu cầu xóa hợp lệ, có đường đáp ứng hoặc hạn chế hợp pháp không? |
-| **Giám sát** | Có phát hiện hold bất thường, quá hạn, orphan và sai scope? |
-| **Restore** | Bản immutability cũ có làm tái hiện thông tin đáng lẽ phải hạn chế không? |
-| **Hợp đồng/vùng** | Vendor, location, bản sao và nghĩa vụ liên quan đã được đánh giá? |
+| **Necessity** | Which exact objects need WORM for evidence/recovery, rather than the whole bucket? |
+| **Scope** | Specific versions, prefixes, datasets, backup sets, or everything? |
+| **Duration/condition** | Who decides, when does it start, and how does it properly expire? |
+| **Change authority** | Who may set/lift holds or change policies under product/law? |
+| **Erasability** | On valid erasure requests, is there an operational path or lawful restriction? |
+| **Monitoring** | Are anomalous, overdue, orphaned, or mis-scoped holds detected? |
+| **Restores** | Could old immutable copies resurrect restricted information? |
+| **Contracts/regions** | Are vendors, locations, copies, and related duties assessed? |
 
-**Không tự nói “quyền xóa cho phép phá mọi legal hold”** hoặc “cứ WORM thì được miễn xóa”. Cần phân tích ngoại lệ, mục đích, luật và phương án hạn chế truy cập/sử dụng thích hợp.
+**Never claim either “erasure rights override every legal hold” or “WORM exempts all deletion duties”.** Analyze exceptions, purposes, laws, and appropriate access/usage restrictions.
 
-## 13. Legal hold và nhu cầu giữ chứng cứ: quản lý theo case
+## 13. Legal Holds and Evidence Preservation: Case-Based Management
 
-Một hold hợp lệ có thể yêu cầu giữ dữ liệu liên quan tới tranh chấp, điều tra hoặc nghĩa vụ pháp lý. Để không biến hold thành lý do giữ toàn bộ tệp vô hạn, cần hồ sơ:
+A valid hold may require retaining data tied to disputes, investigations, or statutory obligations. To avoid freezing entire buckets indefinitely, document:
 
-- **Hold reference** và căn cứ/đơn vị có thẩm quyền.
-- **Object/subject/dataset scope** thật sự cần, không mặc định mọi bucket.
-- **Reason và ngày bắt đầu**, người quyết định và người review.
-- **Giới hạn sử dụng:** dữ liệu được giữ để làm gì; ai được quyền xem.
-- **Cơ chế kiểm tra còn hiệu lực** và điều kiện gỡ hold.
-- **Tác động tới rights requests** và cách giải thích phù hợp theo luật.
-- **Các phiên bản/replicas/backup** liên quan đến hold.
-- **Bằng chứng quyết định** nhưng không sao chép raw PII sang hồ sơ quản trị không cần.
+- **Hold reference** and legal basis / authorizing unit.
+- **Object/subject/dataset scope** genuinely needed, never whole buckets by default.
+- **Reason and start date**, decision maker, and reviewer.
+- **Usage restrictions:** why data is held and who may view it.
+- **Validity checks** and hold release conditions.
+- **Impact on rights requests** and lawful response wording.
+- **Linked versions, replicas, and backups**.
+- **Decision evidence** without duplicating raw PII into administrative logs unnecessarily.
 
-### Tình huống minh họa
+### Illustrative Scenario
 
-Ticket hỗ trợ đã đóng; bình thường tệp đính kèm sẽ hết retention theo lịch. Một vụ việc hợp lệ khiến **một tệp** cần được giữ thêm trong phạm vi đã xác định. **Không gắn hold cho toàn bộ bucket Support** chỉ vì dễ thao tác. Khi hold hết hiệu lực, workflow cần xem lại các tệp đã quá lịch và xử lý theo chính sách.
+A support ticket closes; normally its attachment expires on schedule. A valid legal matter requires holding **one specific attachment** within scope. **Do not put a hold on the entire Support bucket** for convenience. When the hold ends, workflows re-evaluate overdue files and dispose per policy.
 
-## 14. Xóa logic, xóa vật lý và xóa có kiểm chứng
+## 14. Logical Deletion, Physical Deletion, and Verified Deletion
 
-Không nên dùng một từ “deleted” cho mọi trạng thái. Một mô hình giúp người dùng/vận hành hiểu **điều gì đã được làm**.
+Avoid using a single word “deleted” for every state. A tiered model helps users and operators understand **what actually happened**.
 
-| Loại/trạng thái | Ý nghĩa | Có thể còn ở đâu? |
+| Type / State | Meaning | Where Might Data Remain? |
 |---|---|---|
-| **Removed from UI** | Không còn hiển thị trong ứng dụng. | Object và phiên bản có thể còn. |
-| **Access revoked / restricted** | Không cho actor thường xem hoặc xử lý tiếp. | Nội dung có thể tồn tại trong kho hoặc backup. |
-| **Logical delete/tombstone** | Hệ thống đánh dấu không phục vụ trở lại. | Bytes có thể còn trong version/replica/backup. |
-| **Current object removed** | Object đang hoạt động được xóa hoặc không còn truy cập qua key hiện hành. | Noncurrent versions, replicas, caches. |
-| **Version cleanup** | Xử lý phiên bản cũ theo policy. | Backup và bản sao ngoài kho có thể còn. |
-| **Replica/cache invalidation** | Dừng cung cấp bản sao đã đồng bộ/cache. | Backup hoặc file đã chia sẻ còn. |
-| **Backup expiration/purge** | Bản khôi phục hết hạn/được xử lý theo kế hoạch. | Bản copy khác cần đối soát. |
-| **Cryptographic erasure** | Hủy vật liệu khóa khiến dữ liệu đã mã hóa không còn giải mã được trong điều kiện thiết kế. | Metadata/khóa sao lưu/những bản rõ hoặc bản copy dùng khóa khác có thể còn. |
-| **Deletion verified within defined scope** | Có chứng cứ các tầng được đánh giá đã đạt trạng thái mục tiêu. | Phải ghi rõ scope/ngoại lệ, không khẳng định vô hạn. |
+| **Removed from UI** | No longer displayed in the app. | Objects and versions may remain. |
+| **Access revoked / restricted** | Normal actors cannot view or process. | Bytes may persist in storage or backups. |
+| **Logical delete/tombstone** | System marks object ineligible to serve again. | Bytes may remain in versions/replicas/backups. |
+| **Current object removed** | Active object deleted or unreachable via current key. | Noncurrent versions, replicas, caches. |
+| **Version cleanup** | Old versions handled per policy. | Backups and external copies may remain. |
+| **Replica/cache invalidation** | Stops serving synced/cached copies. | Backups or already-shared downloads remain. |
+| **Backup expiration/purge** | Recovery copies expire/clean up per plan. | Other copies need reconciliation. |
+| **Cryptographic erasure** | Key material destroyed so ciphertext becomes unreadable by design. | Metadata, key backups, plaintext copies, or differently keyed copies may remain. |
+| **Deletion verified within defined scope** | Evidence confirms assessed layers reached target state. | Must state scope/exceptions; never claim universally forever. |
 
-**Lệnh HTTP 204 hoặc một trạng thái `DELETED` là bằng chứng một thao tác ứng dụng**, không tự chứng minh mọi phiên bản, replica, backup và bản copy bên nhận đã bị xóa.
+**HTTP 204 or a `DELETED` row proves an application operation**, not that every version, replica, backup, and recipient copy vanished.
 
-## 15. Cơ chế xóa cần có trạng thái và bằng chứng riêng
+## 15. Deletion Workflows Need Separate States and Evidence
 
-Một workflow xóa có thể trải qua: yêu cầu → xác minh/quyết định → hạn chế dùng → xóa active → xử lý version/replica/derivatives → kiểm tra backup semantics → hoàn tất trong phạm vi hoặc chờ ngoại lệ.
+A deletion workflow progresses through: request → verification/decision → restrict use → delete active → clean versions/replicas/derivatives → check backup semantics → complete in scope or record exceptions.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu xóa hoặc retention expiry"] --> B["Xác định subject, object, purpose, data categories"]
-    B --> C{"Có quyền/điều kiện xóa và nghĩa vụ giữ hợp lệ?"}
-    C -->|"Cần review"| D["Privacy/Legal/Data Owner xác định scope, hold, exceptions"]
-    C -->|"Đã xác định"| E["Tạo deletion case, ledger entry, deny normal access"]
+    A["Deletion request or retention expiry"] --> B["Identify subject, object, purpose, data categories"]
+    B --> C{"Valid deletion condition and retention duties checked?"}
+    C -->|"Review needed"| D["Privacy/Legal/Data Owner define scope, hold, exceptions"]
+    C -->|"Determined"| E["Create deletion case, ledger entry, deny normal access"]
     D --> E
-    E --> F["Xóa active + phiên bản đủ điều kiện"]
-    F --> G["Xử lý replicas, derivatives, cache, temp, export khi thuộc phạm vi"]
-    G --> H["Đánh giá backup retention / hold / restore protection"]
-    H --> I["Verify và đối soát kết quả downstream"]
-    I --> J{"Đạt trạng thái và nghĩa vụ?"}
-    J -->|"Chưa"| K["PENDING / PARTIAL / EXCEPTION có giải thích và Owner"]
-    J -->|"Có"| L["COMPLETED trong scope đã xác minh"]
+    E --> F["Delete active + eligible versions"]
+    F --> G["Handle replicas, derivatives, cache, temp, exports in scope"]
+    G --> H["Evaluate backup retention / hold / restore protection"]
+    H --> I["Verify and reconcile downstream outcomes"]
+    I --> J{"Target state and obligations met?"}
+    J -->|"Not yet"| K["PENDING / PARTIAL / EXCEPTION with explanation and Owner"]
+    J -->|"Yes"| L["COMPLETED within verified scope"]
     K --> I
 ~~~
 
-### Lời hứa phản hồi phải chính xác
+### Response Promises Must Be Accurate
 
-Thay vì “đã xóa vĩnh viễn khỏi mọi máy chủ” khi backup còn giữ theo kế hoạch, hãy giải thích **phần đã xóa/hạn chế, bản sao còn được giữ theo điều kiện nào, cách ngăn phục hồi vào hệ thống hoạt động và lịch/trạng thái xử lý khi có thể** theo quy định và kênh phù hợp. Không tiết lộ chi tiết hạ tầng nhạy cảm không cần, nhưng cũng không **nói sai trạng thái**.
+Instead of claiming “permanently deleted from all servers” while backups persist on schedule, explain **what was deleted/restricted, which copies stay under what conditions, how reintroduction to live systems is blocked, and schedules/statuses where applicable** per law and approved channels. Avoid exposing sensitive infrastructure details while never **misstating actual status**.
 
-## 16. Backup là gì và khác bản sao replication thế nào?
+## 16. What Are Backups, and How Do They Differ from Replication?
 
-**Backup** là bản dữ liệu được chuẩn bị để **khôi phục trạng thái đã biết** khi có lỗi, mất mát, hỏng dữ liệu, sự cố ransomware hoặc thao tác nhầm. **Replication** thường sao chép thay đổi để tăng sẵn sàng; nó cũng có thể **sao chép nhầm thao tác xóa hoặc nội dung bị mã độc làm hỏng**.
+A **backup** is a copy prepared to **restore a known state** after bugs, data loss, corruption, ransomware, or accidental deletion. **Replication** typically mirrors changes for high availability; it can also **replicate accidental deletions or ransomware-corrupted content**.
 
-| Cơ chế | Mục tiêu chính | Có giúp khôi phục bản trước không? | Rủi ro quyền riêng tư |
+| Mechanism | Primary Goal | Helps Restore Prior Versions? | Privacy Risks |
 |---|---|---|---|
-| **Replication** | Đảm bảo dữ liệu sẵn ở nơi khác và giảm downtime. | Tùy cơ chế/versioning; không mặc định. | Tăng số nơi lưu; lỗi/xóa có thể lan hoặc trạng thái stale. |
-| **Object versioning** | Giữ nhiều phiên bản cùng key. | Có thể, nếu version chưa hết hạn/bị khóa. | Noncurrent versions giữ PII ngoài lịch. |
-| **Snapshot** | Ghi nhận một trạng thái tại mốc thời gian. | Có, theo scope snapshot và công cụ restore. | Snapshot chứa object đã xóa sau mốc đó. |
-| **Full backup** | Bản copy đầy đủ của phạm vi xác định. | Có nếu dữ liệu và metadata cần thiết đầy đủ. | Sao chép nhiều PII, chi phí quyền và lưu giữ cao. |
-| **Incremental backup** | Ghi thay đổi từ mốc backup liên quan. | Có nếu đủ chuỗi phụ thuộc. | Xóa một mắt xích có thể ảnh hưởng restore. |
-| **Differential backup** | Ghi thay đổi từ lần full backup tham chiếu. | Có với full + bản differential thích hợp. | Retention phải xét tập phục hồi chứ không chỉ một file. |
-| **Point-in-time recovery (PITR)** | Khôi phục gần một thời điểm bằng snapshot/log/change stream. | Có trong cửa sổ đã cấu hình. | Có thể phục hồi cả dữ liệu đã xóa sau mốc. |
-| **Archive** | Lưu phục vụ mục đích dài hạn đã xác định. | Tùy định dạng và chính sách. | Không phải backup mặc định; có retention riêng. |
+| **Replication** | Availability elsewhere and minimal downtime. | Mechanism/versioning-dependent; not automatic. | Multiplies storage locations; errors/deletes propagate or lag stale. |
+| **Object versioning** | Keeps multiple versions under one key. | Yes, while versions remain unexpired/unlocked. | Noncurrent versions hold PII past schedule. |
+| **Snapshot** | Captures point-in-time state. | Yes, per snapshot scope and restore tools. | Snapshots retain objects deleted after that point. |
+| **Full backup** | Complete copy of defined scope. | Yes, if data and required metadata are complete. | Duplicates massive PII; high access and retention risk. |
+| **Incremental backup** | Stores changes since prior related backup. | Yes, if full dependency chain remains intact. | Deleting one link can break restores. |
+| **Differential backup** | Stores changes since baseline full backup. | Yes, with baseline full + chosen differential. | Retention must govern recovery chains, not isolated files. |
+| **Point-in-time recovery (PITR)** | Restores near an instant via snapshots/logs/streams. | Within configured recovery window. | Can resurrect data deleted after the target time. |
+| **Archive** | Long-term storage for a defined purpose. | Format- and policy-dependent. | Not a default backup; needs separate retention. |
 
-**Một bản backup vẫn là dữ liệu cá nhân khi chứa dữ liệu có thể liên kết với người**. Nó phải được quản lý về quyền, mục đích, thời hạn, người nhận và sự cố dù không được mở hàng ngày.
+**A backup remains personal data while it holds data linkable to individuals.** It must be governed for access, purpose, retention, recipients, and incidents even if rarely opened.
 
-## 17. Backup full, incremental và differential: hiểu phụ thuộc khôi phục
+## 17. Full, Incremental, and Differential Backups: Understanding Restore Dependencies
 
-### Full backup
+### Full Backup
 
-Chụp lại toàn bộ tập dữ liệu được chọn tại thời điểm T. Ưu điểm: đường khôi phục trực quan. Nhược điểm: dung lượng, thời gian tạo và bề mặt dữ liệu bị nhân bản.
+Captures the entire selected dataset at time T. Pros: straightforward recovery path. Cons: storage footprint, creation time, and large duplicated data surface.
 
-### Incremental backup
+### Incremental Backup
 
-Chỉ lưu phần thay đổi kể từ lần backup thích hợp gần nhất. Phục hồi có thể cần **full backup nền + nhiều bản incremental**. Nếu xóa nhầm bản incremental thuộc chuỗi, restore có thể không hoàn chỉnh.
+Stores only changes since the last relevant backup. Recovery may require **the baseline full backup + multiple incrementals**. Deleting an incremental link mid-chain can break recovery.
 
-### Differential backup
+### Differential Backup
 
-Lưu phần thay đổi kể từ full backup gần nhất. Khôi phục thường cần full nền + differential được chọn; cách tính cụ thể tùy hệ thống.
+Stores changes since the last full backup. Recovery usually requires the baseline full + selected differential, depending on system mechanics.
 
-### Ví dụ thời gian mang tính giả định
+### Hypothetical Timeline Example
 
 ~~~text
-T0: Full backup F0 — chứa object A version V1
-T1: Incremental I1 — A được cập nhật lên V2
-T2: Incremental I2 — B được tạo
-T3: Người học yêu cầu xóa A và hệ thống xử lý tại active store
-T4: Incremental I3 — ghi thay đổi/xóa A tùy cơ chế backup
-T5: Sự cố production; operator chọn restore đến T2
-    => A có thể xuất hiện trở lại vì T2 đứng trước yêu cầu xóa
+T0: Full backup F0 — contains object A version V1
+T1: Incremental I1 — A updated to V2
+T2: Incremental I2 — B created
+T3: Learner requests deleting A; system deletes from active store
+T4: Incremental I3 — records A change/deletion per backup mechanics
+T5: Production incident; operator chooses to restore to T2
+    => A may reappear because T2 precedes the deletion request
 ~~~
 
-**Không tự kết luận backup nào ghi “sự kiện xóa” theo cách giống nhau.** Một hệ thống restore object versions có thể khác database PITR/logical backup. Cần test cách công cụ **thực sự áp dụng tombstone, delete marker và snapshots**.
+**Never assume every backup records “deletion events” the same way.** Restoring object versions differs from DB PITR or logical backups. Test how your tools **actually handle tombstones, delete markers, and snapshots**.
 
-### Chính sách giữ cần xét chuỗi
+### Retention Policies Must Account for Chains
 
-Retention của từng file backup phải bảo đảm **chuỗi restore hợp lệ**, không khiến bản đã hết hạn theo policy còn bị giữ vô hạn vì phụ thuộc kỹ thuật. Khi không thể vừa duy trì yêu cầu khôi phục vừa giới hạn thời hạn hợp lệ, cần **đổi chiến lược backup hoặc chia tập dữ liệu**, không dùng khó khăn kỹ thuật làm lý do giữ vô hạn.
+Backup retention must keep **valid restore chains intact** without forcing expired data to linger forever due to technical coupling. When recovery needs conflict with valid retention limits, **change backup strategy or split datasets** rather than using technical difficulty as an excuse for infinite retention.
 
-## 18. RPO và RTO: mục tiêu phục hồi không phải thời hạn lưu
+## 18. RPO and RTO: Recovery Targets Are Not Retention Limits
 
-- **Recovery Point Objective (RPO):** mức mất dữ liệu theo thời gian mà tổ chức chấp nhận đối với chức năng/dịch vụ khi sự cố xảy ra.
-- **Recovery Time Objective (RTO):** thời gian mục tiêu để khôi phục dịch vụ ở mức yêu cầu sau sự cố.
-- **Retention period:** thời gian/tiêu chí tổ chức được giữ loại dữ liệu cho mục đích và nghĩa vụ liên quan.
+- **Recovery Point Objective (RPO):** maximum acceptable data-loss window for a function/service during an outage.
+- **Recovery Time Objective (RTO):** target time to restore service to required operational levels post-incident.
+- **Retention period:** duration/criteria permitted/required to keep data categories for defined purposes and duties.
 
-Ba đại lượng **phục vụ những câu hỏi khác nhau**. Có RPO ngắn không đồng nghĩa cần giữ tất cả bản backup dài hạn.
+These three metrics **answer different questions**. A short RPO does not mean keeping all backups long-term.
 
-| Nhu cầu | Quyết định kỹ thuật | Kiểm soát riêng tư phải phối hợp |
+| Need | Technical Decision | Privacy Control to Pair |
 |---|---|---|
-| Khôi phục trạng thái người học mới nhất. | Snapshot/PITR hoặc replication theo mục tiêu. | Restore không tái hiển thị đối tượng đã xóa hợp lệ. |
-| Bảo vệ ransomware. | Backup tách quyền/bất biến có phạm vi. | Không dùng immutability vượt retention cần thiết. |
-| Phục hồi báo cáo B2B. | Backup schema, tenant mapping và bản tổng hợp. | Không gộp khóa B2C tự mua vào chương trình doanh nghiệp. |
-| Khôi phục file đính kèm. | Full/incremental và object version mapping. | Có owner/purpose/version và quyền sau restore. |
-| Khôi phục nhanh ứng dụng. | Failover/replicas, cấu hình được chuẩn bị. | Bản stale không tự mở lại hồ sơ bị hạn chế/xóa. |
+| Recover latest learner state. | Targeted snapshots/PITR or replication. | Restores must not re-expose validly deleted objects. |
+| Ransomware protection. | Segregated/scoped immutable backups. | Never extend immutability beyond needed retention. |
+| Recover B2B reports. | Schema, tenant mapping, and aggregate backups. | Never mix B2C self-paid courses into enterprise programs. |
+| Recover attachments. | Full/incremental + object version mapping. | Preserve owners/purposes/versions and post-restore access. |
+| Fast app recovery. | Failover/replicas, pre-staged configs. | Stale copies must not reopen restricted/deleted profiles. |
 
-### Ví dụ kiến trúc
+### Architectural Example
 
-Một hệ thống có thể đặt **mục tiêu khôi phục nhanh đối với tiến độ khóa học** nhưng lịch giữ **tệp upload nhạy cảm** lại ngắn hơn do không còn mục đích sau ticket. Vì vậy không nên đưa mọi loại dữ liệu vào một backup set với lịch giống nhau chỉ vì tiện backup.
+A system may set **aggressive recovery targets for course progress** while giving **sensitive uploads** shorter retention because their purpose ends after ticket closure. Avoid lumping all categories into one identical backup set merely for operational convenience.
 
-## 19. Backup object content phải đi cùng metadata và quan hệ
+## 19. Object Content Backups Must Align with Metadata and Relations
 
-Khôi phục object bytes **không đủ** nếu quyền/tenant, purpose, retention và trạng thái xóa nằm trong database khác được khôi phục ở thời điểm không tương thích.
+Restoring object bytes **is insufficient** if permissions/tenants, purposes, retention, and deletion states sit in a separate database restored to an incompatible point in time.
 
-### Các kiểu lệch mốc thời gian
+### Types of Timestamp Skew
 
-| Metadata DB | Object store | Hậu quả |
+| Metadata DB | Object Store | Consequence |
 |---|---|---|
-| DB cho biết file đang ACTIVE, object chưa được restore. | Thiếu file hoặc phiên bản. | Ứng dụng báo có tệp nhưng tải thất bại. |
-| DB ở thời điểm mới hơn, file đã DELETED. | Object bytes ở thời điểm cũ được phục hồi. | Có thể tái hiển thị nếu API truy trực tiếp key. |
-| DB cũ chưa thấy yêu cầu xóa. | Object store cũ còn file. | Dữ liệu đã bị xóa hợp lệ sau mốc có thể sống lại. |
-| DB restore trước khi đổi tenant/quan hệ. | Object còn phiên bản mới. | Có thể cung cấp tệp sai tenant/chương trình. |
-| DB phục hồi nhưng ledger quyền/hold không được giữ độc lập. | Nhiều object được phục hồi. | Không biết phải chặn bản nào theo quyết định gần nhất. |
+| DB shows file ACTIVE; object not restored yet. | Missing file or version. | App displays file yet downloads fail. |
+| DB at newer point (file DELETED). | Older object bytes restored. | May re-expose files if APIs address keys directly. |
+| Older DB hasn't seen deletion request. | Older object store keeps file. | Data validly deleted after restore point resurrects. |
+| DB restored before tenant/role change. | Object store keeps newer version. | File may be served to wrong tenant/program. |
+| DB restored yet rights/hold ledger wasn't kept separately. | Many objects restored. | System doesn't know which files recent decisions blocked. |
 
-### Nguyên tắc vận hành
+### Operational Principles
 
-- Có **restore manifest** nêu mốc của metadata, object version, backup và change stream.
-- Backup/restore cần đảm bảo **tham chiếu object và policy/quyền tương thích**.
-- Quyết định xóa hoặc hạn chế đã được phê duyệt phải được bảo vệ để **không biến mất khi restore mốc cũ**.
-- Test với dữ liệu đã xóa/sửa sau mốc backup, không chỉ với file đang ACTIVE.
-- Tránh trả nội dung cho user trước khi **reconciliation và authorization** hoàn tất.
+- Maintain a **restore manifest** recording metadata, object version, backup, and change-stream timestamps.
+- Ensure backup/restore maintains **consistent object references and policy/access states**.
+- Protect approved deletion and restriction decisions so they **survive restoring older snapshots**.
+- Test with records deleted/modified after the backup timestamp, not just ACTIVE files.
+- Block serving user content until **reconciliation and authorization** finish.
 
-**Consistency không chỉ là data integrity**: một file có checksum đúng nhưng thuộc sai chủ thể hoặc được khôi phục trái trạng thái quyền riêng tư vẫn là lỗi nghiêm trọng.
+**Consistency is more than checksum integrity**: a file with a valid checksum returned to the wrong person or contradicting current privacy status is still a severe failure.
 
-## 20. “Backup resurrection”: dữ liệu đã xóa xuất hiện lại sau restore
+## 20. “Backup Resurrection”: Deleted Data Reappearing After Restore
 
-Đây là một thất bại điển hình khi thiết kế lưu trữ hướng phục hồi mà không gắn lifecycle quyền riêng tư.
+This is a classic failure when recovery engineering operates without privacy lifecycle integration.
 
-### Kịch bản LearnHub
+### LearnHub Scenario
 
-1. Người học H tải file lên ngày 01 (ví dụ).
-2. Ngày 05, hệ thống backup toàn bộ.
-3. Ngày 08, yêu cầu xóa được xác minh và file active bị xóa/hạn chế.
-4. Ngày 12, production gặp sự cố, đội vận hành restore bản ngày 05.
-5. Metadata và object được trả về trạng thái cũ — file lại hiển thị trên hồ sơ H.
+1. Learner H uploads a file on Day 1 (illustrative).
+2. On Day 5, the system takes a full backup.
+3. On Day 8, a verified erasure request deletes/restricts the active file.
+4. On Day 12, production suffers an outage and ops restores Day 5's backup.
+5. Metadata and objects revert—the file reappears on H's profile.
 
-**Điểm gãy:** Restore có thể đã làm đúng yêu cầu **khôi phục bit dữ liệu theo mốc** nhưng sai yêu cầu **duy trì quyết định quyền/xóa phát sinh sau mốc**.
+**Breakage point:** Restore correctly fulfilled **restoring bits as of Day 5**, yet failed to **preserve rights/deletion decisions made after Day 5**.
 
-### Mô hình giải pháp theo tầng
+### Layered Solution Model
 
-- Ghi **deletion/restriction decision** ở một **ledger có tính bền vững độc lập thích hợp** so với backup được restore.
-- Trong restore, **khóa truy cập thông thường** đến dữ liệu phục hồi cho tới khi đối soát.
-- **Reapply** các quyết định xóa/hạn chế có hiệu lực sau restore point đối với object và metadata tương ứng.
-- Đồng bộ cả **versioning, replicas, derivatives, CDN và export/recipient** khi trong phạm vi.
-- Xác nhận **không có object đã xóa xuất hiện trên API/web/search** sau khôi phục.
-- Thực hiện chứng cứ và phân công Owner cho các lỗi không thể tự giải quyết.
+- Record **deletion/restriction decisions** in a **ledger with appropriate durability independent of restored backups**.
+- During restore, **block ordinary access** to recovered data until reconciled.
+- **Reapply** deletion/restriction decisions effective after the restore point to corresponding objects and metadata.
+- Sync across **versioning, replicas, derivatives, CDNs, and exports/recipients** where in scope.
+- Verify **no deleted object appears on API/web/search** after recovery.
+- Record evidence and assign owners for unresolved failures.
 
-### Giới hạn cần nói rõ
+### Explicit Boundaries
 
-Không phải mọi deletion ledger đều nên lưu **danh tính thô** hoặc tồn tại vĩnh viễn. Ledger có thể chứa mã tham chiếu/phiên bản chính sách, trạng thái và thời hạn phù hợp; **bản thân ledger là dữ liệu cần quản trị**. Mục tiêu là giữ thông tin cần để ngăn tái phục hồi sai **trong khoảng thời gian và bối cảnh phù hợp**, không tạo thêm một kho định danh không giới hạn.
+Deletion ledgers should neither store **raw personal identities** unnecessarily nor last forever. Store policy-versioned references, states, and bounded expiries; **the ledger itself requires governance**. Its goal is blocking improper resurrection **within an appropriate window and context**, not creating another unbounded identity store.
 
-## 21. Thiết kế deletion ledger và tombstone an toàn
+## 21. Designing Safe Deletion Ledgers and Tombstones
 
-**Tombstone** là dấu vết biểu thị đối tượng hoặc quan hệ **không còn được phục vụ** hoặc đã được quyết định xóa. Nó giúp xử lý các luồng bất đồng bộ, restore và consumer/downstream; không tự thay xóa vật lý.
+A **tombstone** marks an object or relationship as **no longer served** or ordered deleted. It coordinates async streams, restores, and downstream consumers; it does not replace physical deletion.
 
-### Ví dụ schema khái niệm
+### Conceptual Schema Example
 
-| Trường | Ý nghĩa | Kiểm soát |
+| Field | Meaning | Control |
 |---|---|---|
-| `deletion_case_ref` | Hồ sơ quyết định/giao dịch xóa. | Không dùng email/secret làm ID công khai. |
-| `object_ref` | Đối tượng liên quan. | Mapping được bảo vệ. |
-| `subject_ref` | Chủ thể khi cần truy vết quyền. | Giới hạn quyền và thời hạn ledger. |
-| `effective_at` | Mốc quyết định có hiệu lực theo policy. | Không dùng đồng hồ client không tin cậy. |
-| `decision_type` | Delete, restrict, correct, hold exception. | Không trộn quyết định trái ngược. |
-| `basis_or_policy_ref` | Lý do/quy tắc áp dụng. | Chỉ reference đủ, tránh raw case text. |
-| `scope` | Active/version/replica/derivatives/recipient. | Không nói hoàn tất khi mới xử lý một phần. |
-| `ledger_revision` | Phân giải thứ tự/đối soát sau restore. | Chống replay và cập nhật không nhất quán. |
-| `workflow_state` | Pending, in progress, complete, exception. | Có Owner xử lý lỗi và timeout. |
-| `expires_or_review_at` | Điều kiện lưu ledger/hậu kiểm. | Ledger cũng phải có retention. |
+| `deletion_case_ref` | Deletion decision/transaction record. | Never use emails/secrets as public IDs. |
+| `object_ref` | Relevant object. | Protected mapping. |
+| `subject_ref` | Subject when rights tracing is needed. | Restrict access and ledger retention. |
+| `effective_at` | Policy-effective decision timestamp. | Never trust client clocks. |
+| `decision_type` | Delete, restrict, correct, hold exception. | Do not merge conflicting decisions. |
+| `basis_or_policy_ref` | Rationale/rule applied. | References only; avoid raw case text. |
+| `scope` | Active/versions/replicas/derivatives/recipients. | Never report complete when partial. |
+| `ledger_revision` | Ordering/reconciliation after restores. | Prevents replays and inconsistent updates. |
+| `workflow_state` | Pending, in progress, complete, exception. | Owner handles errors and timeouts. |
+| `expires_or_review_at` | Retention/audit rule for the ledger entry. | Ledger itself must have retention. |
 
-### Một rule quan trọng
+### A Crucial Rule
 
-**Một sự kiện “đã xóa” không nên bị replay ngược bởi event cũ “file created”**. Consumer cần xác định trạng thái/phiên bản authoritative và xử lý thứ tự một cách an toàn. Với sự kiện bất đồng bộ, phải có **idempotency, retry, dead-letter handling và reconciliation**.
+**A “deleted” event must never be reversed by replaying an older “file created” event.** Consumers must check authoritative state/version and enforce safe ordering. Async pipelines require **idempotency, retries, dead-letter handling, and reconciliation**.
 
-## 22. Restore gate: không mở dữ liệu trước khi đối soát quyền
+## 22. Restore Gate: Never Open Data Before Reconciling Rights
 
-Một quy trình phục hồi an toàn có thể gồm:
+A safe recovery flow includes:
 
 ~~~mermaid
 flowchart TD
-    A["Incident / Restore request"] --> B["Xác định restore point và scope"]
-    B --> C["Dựng môi trường cô lập, hạn chế user access"]
-    C --> D["Khôi phục object bytes + metadata + ACL + versions"]
-    D --> E["Tải policy và deletion/restriction ledger đủ tin cậy"]
-    E --> F["Đối soát delete/correction/hold và tenant mapping sau restore point"]
-    F --> G["Reapply xóa/hạn chế; xử lý version, replica, cache, derivative"]
-    G --> H["Kiểm tra object integrity, authorization, no-resurrection tests"]
-    H --> I{"Đạt cả recovery và privacy gates?"}
-    I -->|"Không"| J["Không mở phục vụ; sửa/điều tra hoặc cô lập phạm vi lỗi"]
-    I -->|"Có"| K["Mở dịch vụ theo phạm vi được phép"]
-    K --> L["Theo dõi hậu restore, audit và xử lý downstream"]
+    A["Incident / Restore request"] --> B["Identify restore point and scope"]
+    B --> C["Spin up isolated environment, restrict user access"]
+    C --> D["Restore object bytes + metadata + ACL + versions"]
+    D --> E["Load trusted policy and deletion/restriction ledger"]
+    E --> F["Reconcile post-restore-point deletes/corrections/holds and tenant maps"]
+    F --> G["Reapply deletions/restrictions; handle versions, replicas, caches, derivatives"]
+    G --> H["Run integrity, authorization, and no-resurrection tests"]
+    H --> I{"Both recovery and privacy gates pass?"}
+    I -->|"No"| J["Block serving; fix/investigate or isolate failed scope"]
+    I -->|"Yes"| K["Open service within permitted scope"]
+    K --> L["Post-restore monitoring, audit, downstream sync"]
 ~~~
 
-### Tại sao phải cô lập tạm thời?
+### Why Temporary Isolation?
 
-Nếu UI/API được mở trong vài phút trước khi áp lại deletion ledger, dữ liệu bị xóa hợp lệ có thể bị đọc/tải. **RPO/RTO quan trọng nhưng không nên bỏ qua privacy reconciliation**. Cần thiết kế từ trước để việc đối soát nhanh, đáng tin và nằm trong kế hoạch phục hồi, thay vì thêm thủ công sau sự cố.
+If UIs or APIs open even for minutes before reapplying the deletion ledger, validly deleted data can be read or downloaded. **RPO/RTO matter, yet cannot bypass privacy reconciliation.** Build fast, reliable automated reconciliation into recovery plans beforehand rather than improvising manually during outages.
 
-### Mục tiêu kiểm thử
+### Testing Objective
 
-Một restore pass khi **dịch vụ hoạt động và các quyết định xử lý dữ liệu có hiệu lực vẫn được tôn trọng**. Không chỉ kiểm tra website trả 200 và tệp có checksum đúng.
+A restore passes only when **services work AND active data-processing decisions remain respected**. Never test solely that the website returns HTTP 200 and files pass checksums.
 
-## 23. Backup immutable và ransomware: bảo vệ cần thiết nhưng phải có hạn
+## 23. Immutable Backups and Ransomware: Needed Protection with Limits
 
-Backup bất biến có thể chống kẻ tấn công sửa/xóa bản khôi phục. Vấn đề là **khi giữ theo cơ chế bất biến, không thể giả định luôn xóa riêng từng record ngay khi có yêu cầu**.
+Immutable backups stop attackers from altering or wiping recovery copies. The challenge is that **under immutability, selective instant deletion of single records upon request cannot always be assumed**.
 
-### Cân bằng thực tế
+### Practical Balance
 
-| Nhu cầu | Biện pháp gợi ý | Lưu ý riêng tư |
+| Need | Suggested Control | Privacy Considerations |
 |---|---|---|
-| Chống xóa phá hoại backup. | Immutability/WORM có scope và thời hạn được phê duyệt. | Không bật vô hạn hoặc toàn bộ kho PII mà thiếu căn cứ. |
-| Giảm nguy cơ ransomware truy backup. | Tách quyền/identity, MFA, hạn chế delete/modify, audit. | Đảm bảo quyền phục hồi không mở rộng truy cập nội dung cho mọi admin. |
-| Khôi phục từ bản sạch. | Có restore points và kiểm thử trên môi trường cô lập. | Xem chứa dữ liệu đã xóa, sai hoặc không còn mục đích. |
-| Quyền xóa/hạn chế. | Xử lý active, hạn chế mọi truy cập thường nhật, kiểm soát expiry backup, restore ledger. | Không nói backup đã bị xóa tức thì nếu chưa thể/không được làm. |
-| Chứng cứ bắt buộc. | Legal hold riêng theo case. | Không coi ransomware protection là lý do legal hold toàn bộ cá nhân. |
+| Protect backups from destructive tampering. | Scoped immutability/WORM with approved duration. | Never enable indefinitely across all PII without basis. |
+| Reduce ransomware backup access risk. | Separated identities/IAM, MFA, restricted delete/modify, audits. | Ensure recovery access doesn't grant all admins broad content reads. |
+| Recover from clean copies. | Maintain restore points and test in isolated zones. | Account for deleted, rectified, or expired data inside snapshots. |
+| Erasure/restriction rights. | Process active data, block routine reads, govern backup expiry, use restore ledgers. | Never claim backups deleted instantaneously when impossible/disallowed. |
+| Mandatory evidence. | Separate case-scoped legal holds. | Never cite ransomware defense to hold all personal data indefinitely. |
 
-**Câu hỏi đúng không phải “có nên bật immutable backup không?” mà là “cho tập dữ liệu nào, trong phạm vi thời gian nào, với quyền và quá trình phục hồi ra sao?”**
+**The right question is not “should we enable immutable backups?” but “for which datasets, for what duration, under which permissions, and with what recovery workflow?”**
 
-## 24. Crypto-shredding và hủy khóa: giá trị và giới hạn
+## 24. Crypto-Shredding and Key Destruction: Value and Limits
 
-**Cryptographic erasure/crypto-shredding** dùng việc hủy hoặc làm không thể truy cập **vật liệu khóa cần để giải mã** như một biện pháp khiến bản ciphertext không còn khả năng sử dụng theo kiến trúc đã thiết kế.
+**Cryptographic erasure / crypto-shredding** destroys or renders inaccessible **key material required for decryption**, aiming to make ciphertext unusable by design.
 
-### Khi có thể có giá trị
+### When It Can Be Valuable
 
-- Dữ liệu được mã hóa mạnh, đúng cấu hình, với **khóa tách đủ hẹp** theo dataset/object/tenant tùy thiết kế.
-- Không có **bản rõ/khóa sao** còn khả dụng ở log, RAM dump, archive, vendor, backups hoặc nơi khác.
-- Có thể chứng minh khóa, các bản sao khóa và đường giải mã đã được xử lý.
-- Việc hủy khóa không phá dữ liệu khác **phải giữ hợp lệ** cùng dùng chung khóa.
-- Có quy trình xem **nghĩa vụ pháp lý, hold và quyền cá nhân**.
+- Data is strongly encrypted and properly configured with **keys scoped narrowly** per dataset/object/tenant by design.
+- No **plaintext copies or key backups** remain usable in logs, RAM dumps, archives, vendors, backups, or elsewhere.
+- Destruction of keys, key copies, and decryption paths is provable.
+- Destroying the key does not destroy other data **validly required to stay**.
+- Workflows align with **statutory duties, holds, and individual rights**.
 
-### Những trường hợp dễ overclaim
+### Common Overclaims
 
-| Kiến trúc | Hạn chế |
+| Architecture | Limitation |
 |---|---|
-| Một khóa cho toàn bộ tenant và hàng nghìn object. | Hủy khóa để xóa một file làm mất cả dữ liệu còn phải giữ. |
-| Vendor giữ bản backup khóa/KMS grant. | Hủy một key alias không chứng minh không còn khả năng giải mã. |
-| Có bản export plaintext. | Hủy khóa của object store không xóa file đã tải. |
-| Dữ liệu đã được OCR/thumbnails/AI embedding. | Hủy khóa nguồn không tự làm mất dữ liệu dẫn xuất. |
-| Metadata object key có email. | Ciphertext không giải quyết metadata bị tiết lộ. |
-| Dữ liệu phục vụ tìm kiếm/index ngoài vùng mã hóa. | Index có thể giữ thông tin cá nhân riêng. |
+| One key for an entire tenant and thousands of objects. | Destroying key for one file wipes obligated records too. |
+| Vendor retains key backups / KMS grants. | Deleting a key alias does not prove decryption is impossible. |
+| Plaintext exports exist. | Destroying object-store keys does not wipe downloaded files. |
+| Data already extracted to OCR/thumbnails/AI embeddings. | Destroying source keys does not erase derived artifacts. |
+| Object keys/metadata contain emails. | Ciphertext does not hide exposed metadata. |
+| Data indexed in external search engines. | Indexes may retain personal data separately. |
 
-**Không tuyên bố crypto-shredding luôn tương đương xóa theo luật.** Tính hiệu lực phụ thuộc kiến trúc kỹ thuật, bằng chứng và tiêu chuẩn/pháp luật áp dụng.
+**Never claim crypto-shredding always equals statutory erasure.** Effectiveness depends on architecture, evidence, and applicable standards/laws.
 
-## 25. Mã hóa, KMS và quyền giải mã trong object storage
+## 25. Encryption, KMS, and Decryption Privileges in Object Storage
 
-**Encryption in transit** và **encryption at rest** là lớp kiểm soát quan trọng, nhưng bản chất privacy còn phụ thuộc **ai có thể giải mã và dùng bản rõ**.
+**Encryption in transit** and **at rest** are essential controls, yet privacy impact still depends on **who can decrypt and read plaintext**.
 
-### Các câu hỏi thiết kế
+### Design Questions
 
-1. Dữ liệu có mã hóa từ client/source đến object store hoặc chỉ khi nằm ở disk?
-2. Trên server có điểm nào **ghi tạm bản rõ** không?
-3. Key được quản lý bởi nhà cung cấp, tổ chức hay kết hợp?
-4. KMS policy có giới hạn role, resource, purpose, tenant và môi trường không?
-5. Có tách quyền **admin storage**, **admin key** và **data reader** khi phù hợp?
-6. Cross-region replication yêu cầu key/grant nào ở vùng nhận?
-7. Backup restore có thể dùng khóa từ bản cũ không? Có lifecycle và rotation phù hợp?
-8. Khi hết thời hạn, quy trình xóa object và khóa được phối hợp thế nào?
-9. Có tránh ghi key, plaintext hoặc signed URL vào log/incident ticket không?
-10. Vendor/người hỗ trợ từ xa có thể xem plaintext qua console hoặc export API không?
+1. Is data encrypted end-to-end from client/source or only on storage disks?
+2. Does any server tier **temporarily buffer plaintext**?
+3. Are keys managed by the cloud provider, organization, or both?
+4. Do KMS policies restrict roles, resources, purposes, tenants, and environments?
+5. Are **storage admin**, **key admin**, and **data reader** duties separated where appropriate?
+6. Which keys/grants are required in target regions for cross-region replication?
+7. Can backup restores decrypt using old keys? Are rotation and key lifecycles governed?
+8. At retention expiry, how are object deletion and key handling coordinated?
+9. Are keys, plaintext, and signed URLs excluded from logs and incident tickets?
+10. Can vendors or remote support view plaintext via consoles or export APIs?
 
-### BYOK/HYOK và nhãn sản phẩm
+### BYOK/HYOK and Marketing Labels
 
-Các mô hình thường gọi **bring your own key (BYOK)** hoặc **hold your own key (HYOK)** có thể khác nhau về **khả năng vendor giải mã thực tế**. Không suy từ nhãn rằng vendor hoàn toàn không thể đọc dữ liệu; phải xem hoạt động giải mã và quyền triển khai.
+Models termed **bring your own key (BYOK)** or **hold your own key (HYOK)** vary in **actual vendor decryption capability**. Never infer from a label that a vendor cannot read data; examine exact decryption flows and deployment permissions.
 
-## 26. IAM cho bucket, object, backup và restore
+## 26. IAM for Buckets, Objects, Backups, and Restores
 
-Có ít nhất bốn hành động cần phân quyền **riêng**: đọc object, ghi/xóa object, quản lý lifecycle/retention và **khôi phục backup**. Một service account chỉ cần ghi file không nên tự có quyền thay retention hoặc đọc tất cả phiên bản.
+At least four actions require **distinct permissions**: reading objects, writing/deleting objects, managing lifecycles/retention, and **restoring backups**. A service account uploading files must not be able to alter retention rules or read every version.
 
-| Principal/role | Nhu cầu minh họa | Không tự cấp |
+| Principal / Role | Illustrative Need | Never Auto-Grant |
 |---|---|---|
-| **Upload Service** | Ghi object vào path được ủy quyền. | Liệt kê/read mọi người học, sửa legal hold. |
-| **Content Delivery Service** | Đọc object đã xác minh quyền qua app. | Phát public URL vĩnh viễn hoặc đọc cross-tenant. |
-| **Thumbnail Worker** | Đọc file được giao, ghi derivative có scope. | Truy cập mọi bucket production. |
-| **Support Agent** | Xem attachment theo ticket đang được giao. | Đọc file của ticket khác hoặc xuất toàn bộ. |
-| **B2B Program Admin** | Xem chứng chỉ/tiến độ chương trình được ủy quyền khi phù hợp. | Xem ảnh/tệp riêng tư B2C. |
-| **Backup Operator** | Quản lý lịch backup/restore trong phạm vi được phân công. | Có quyền tự xóa immutable backup hoặc đọc mọi bản rõ không giới hạn. |
-| **Security Responder** | Phục hồi/điều tra theo incident, JIT khi cần. | Quyền production thường trực và export cá nhân tùy ý. |
-| **Retention Administrator** | Áp cấu hình policy/lifecycle đã phê duyệt. | Tự sửa căn cứ/phạm vi legal hold. |
-| **Privacy Request Operator** | Điều phối xóa/truy xuất theo case. | `READ_ALL_OBJECTS` vĩnh viễn. |
-| **Service Integrator/Vendor** | Phạm vi tích hợp cụ thể, theo hợp đồng. | Toàn bộ bucket, mọi vùng và bản backup. |
+| **Upload Service** | Write objects to authorized paths. | List/read all learners; modify legal holds. |
+| **Content Delivery Service** | Read objects after app authorization check. | Issue permanent public URLs or cross-tenant reads. |
+| **Thumbnail Worker** | Read assigned files; write scoped derivatives. | Access to all production buckets. |
+| **Support Agent** | View attachments for assigned tickets. | Read other tickets' files or bulk export. |
+| **B2B Program Admin** | View authorized program certificates/progress where appropriate. | View private B2C files/photos. |
+| **Backup Operator** | Manage backup/restore schedules within assigned scope. | Delete immutable backups or read all plaintext unrestricted. |
+| **Security Responder** | Investigate/recover incidents via JIT access. | Standing production access or arbitrary personal exports. |
+| **Retention Administrator** | Apply approved lifecycle/policy configs. | Unilaterally alter legal hold grounds or scope. |
+| **Privacy Request Operator** | Coordinate case-scoped deletion/retrieval. | Standing `READ_ALL_OBJECTS`. |
+| **Service Integrator/Vendor** | Contracted integration scope. | Full buckets, all regions, and backups. |
 
-**Kiểm tra quyền ở backend đối với object ID/tenant/case**, không dựa vào prefix mà client tự gửi. Signed URL nên được cấp sau kiểm tra quyền, có phạm vi và thời hạn phù hợp, tránh dùng làm “token vĩnh viễn”.
+**Enforce authorization on backend object IDs, tenants, and cases**, never trusting client-submitted prefixes. Issue signed URLs only after permission checks, tightly scoped and time-limited—never as “permanent tokens”.
 
-## 27. Public buckets, ACL và URL ký sẵn
+## 27. Public Buckets, ACLs, and Pre-Signed URLs
 
-Một số hệ thống cho phép cấu hình object public hoặc tạo **pre-signed/signed URL** để bên nhận tải nội dung trong thời gian cho phép. Điều này hữu ích cho file công khai được phép, nhưng nguy hiểm với tệp cá nhân.
+Platforms often allow public bucket configurations or **pre-signed/signed URLs** for temporary recipient downloads. Useful for approved public assets, dangerous for personal files.
 
-### Các nguy cơ
+### Risks
 
-- Bucket policy vô tình public hoặc object ACL bỏ qua chính sách chung.
-- Signed URL quá dài hạn, có thể bị **chuyển tiếp** ngoài người nhận dự kiến.
-- URL hoặc token xuất hiện trong **access logs, analytics, referrer, screenshot, support chat**.
-- CDN/cache vẫn giữ bản sau khi object đã hết hạn hoặc bị xóa.
-- Người nhận tải file rồi tạo bản sao ngoài hệ thống; thu hồi URL không tự thu hồi file đã tải.
-- Endpoint tạo signed URL không kiểm tra **tenant/object ownership**.
-- Filename/key có PII và xuất hiện trong URL ngay cả khi bytes được kiểm soát.
-- Link được tạo trước khi quyền chủ thể bị thu hồi, cơ chế cache còn chấp nhận link.
+- Bucket policies accidentally turned public or object ACLs overriding defaults.
+- Long-lived signed URLs **forwarded** beyond intended recipients.
+- URLs or tokens captured in **access logs, analytics, referrers, screenshots, support chats**.
+- CDNs/caches holding copies after objects expire or delete.
+- Recipients downloading files to create external copies; revoking URLs does not wipe downloaded files.
+- Signed URL generators failing to verify **tenant/object ownership**.
+- Filenames/keys exposing PII inside URLs even when bytes are protected.
+- Links issued before access revocation still honored by caches.
 
-### Biện pháp
+### Safeguards
 
-1. Mặc định không public các bucket/tệp cá nhân; có **guardrails và kiểm thử** đối với policy/ACL.
-2. Tạo URL **ngắn hạn và theo nhiệm vụ**, không phải mã định danh vĩnh viễn.
-3. Chỉ cấp sau khi server xác minh **actor, resource, action, tenant, trạng thái retention/deletion**.
-4. Giới hạn method, object version và nội dung được phép khi hệ thống hỗ trợ.
-5. Bảo vệ URL khỏi log và kênh không an toàn, không đưa vào third-party analytics.
-6. Xử lý CDN invalidation/cache semantics và phản hồi cho người dùng đúng phạm vi.
-7. Ghi audit cấp link/đối tượng/recipient scope ở mức cần, không lưu nguyên token.
-8. Với dữ liệu rủi ro cao, cân nhắc **ủy quyền qua application gateway** hoặc cơ chế chỉ cho recipient phù hợp thay vì URL có thể chia sẻ tùy ý.
+1. Keep personal buckets/files private by default; apply **policy/ACL guardrails and tests**.
+2. Generate **short-lived, task-scoped URLs**, never permanent identifiers.
+3. Issue links only after server verification of **actor, resource, action, tenant, and retention/deletion state**.
+4. Restrict HTTP methods, object versions, and allowed content types where supported.
+5. Keep URLs out of logs, insecure channels, and third-party analytics.
+6. Coordinate CDN invalidation/caching semantics and accurate user notices.
+7. Audit link issuance (object/recipient scope) minimally without logging raw tokens.
+8. For high-risk data, consider **proxying downloads via an authorization gateway** or recipient-bound mechanisms instead of shareable bearer URLs.
 
-**Signed URL hợp lệ về chữ ký không chứng minh bên đang dùng là người nhận ban đầu**, trừ khi kiến trúc có cơ chế ràng buộc phù hợp.
+**A cryptographically valid signed URL does not prove the caller is the original intended recipient**, unless architecture binds caller identity.
 
-## 28. Tách tenant B2B/B2C ở cả active và backup
+## 28. Separating B2B and B2C Tenants Across Active Data and Backups
 
-Một học viên có thể vừa học chương trình doanh nghiệp A, vừa tự mua khóa cá nhân B2C. Cả hai có thể có tệp, chứng chỉ hoặc bản export ở object storage.
+One learner may enroll in Enterprise A's program and also buy personal B2C courses. Both may store files, certificates, or exports in object storage.
 
-### Ranh giới cần kiểm tra
+### Boundaries to Verify
 
-| Tình huống | Sai phạm dễ xảy ra | Kiểm soát cần có |
+| Scenario | Likely Violation | Required Control |
 |---|---|---|
-| B2B admin tạo báo cáo tệp chứng chỉ. | API quét cùng email và trả cả chứng chỉ tự mua. | Scope theo chương trình/tenant thực, không theo domain/email. |
-| Backup một bucket dùng chung. | Restore dùng quyền B2B admin để tải object B2C. | Phân quyền object theo metadata đáng tin cả sau restore. |
-| Cross-region replica. | Chính sách tenant ở vùng phụ lỏng hơn. | Policy/ACL/KMS/identity consistency tests. |
-| Versioning. | Phiên bản trước khi đối tượng đổi quan hệ vẫn mở. | Reauthorize theo trạng thái hiện hành và policy version. |
-| CDN/signed link. | Link cũ của công ty A tiếp tục tải sau khi học viên rời chương trình. | Giới hạn scope, TTL, invalidation và quyền quản lý bản sao. |
-| Export CSV/PDF. | Báo cáo chứa field từ profile B2C. | Field allowlist và export permission riêng. |
-| Backup metadata DB. | Khôi phục quan hệ membership cũ sau khi admin bị thu hồi. | Reapply revocation và tenant scope trước mở dịch vụ. |
-| Vendor quản lý backup. | Vendor có credential đọc mọi tenant. | Least privilege, KMS, audit, hợp đồng và access review. |
+| B2B admin generates certificate file report. | API scans by email and includes personal B2C certificates. | Scope by verified tenant and program, never email domain. |
+| Shared bucket backup. | Restore grants B2B admin access to B2C objects. | Object authorization driven by trusted metadata post-restore. |
+| Cross-region replica. | Secondary region has looser tenant policies. | Policy/ACL/KMS/identity consistency tests. |
+| Versioning. | Prior version before relationship change stays open. | Reauthorize against current state and policy version. |
+| CDN/signed links. | Old Company A link works after learner leaves program. | Tight scope, TTLs, invalidation, copy controls. |
+| CSV/PDF exports. | Report pulls fields from B2C profile. | Field allowlists and dedicated export permissions. |
+| Metadata DB backup. | Restores old membership after admin access was revoked. | Reapply revocations and tenant scopes before serving. |
+| Vendor-managed backups. | Vendor holds credentials reading all tenants. | Least privilege, KMS, audits, contracts, access reviews. |
 
-**Cùng email không đồng nghĩa cùng chủ thể nhận báo cáo hoặc quyền truy cập mọi mục đích**. Thiết kế object key, IAM, policy và restore cần đồng bộ với **quyền nghiệp vụ thực tế**, không chỉ đường dẫn lưu.
+**Matching emails never implies shared reporting scope or cross-purpose access.** Object keys, IAM, policies, and restores must match **real business authorization**, not just storage paths.
 
-## 29. Logging và observability: kho phụ chứa thông tin cá nhân
+## 29. Logging and Observability: Secondary Personal Data Stores
 
-Truy cập object storage thường tạo access log, event, telemetry, exception, tracing hoặc inventory report. Những dữ liệu này có thể chứa:
+Object storage operations emit access logs, events, telemetry, exceptions, traces, and inventory reports. These may capture:
 
-- IP, user agent, device ID, account/actor reference.
-- Object key có mã người học, tenant hoặc tên tài liệu.
-- Signed URLs hoặc query parameters nếu cấu hình log sai.
-- Bucket/path, version ID, request time, result, error code.
-- Correlation ID có thể nối hành vi của một cá nhân qua nhiều hệ thống.
-- Nội dung request/response hoặc file sample khi debug thô.
-- Audit role, incident reference và thông tin người quản trị.
+- IPs, user-agents, device IDs, account/actor references.
+- Object keys containing learner IDs, tenants, or document titles.
+- Signed URLs or query parameters if logging is misconfigured.
+- Buckets/paths, version IDs, request times, outcomes, error codes.
+- Correlation IDs linking user actions across services.
+- Request/response bodies or file samples in verbose debug logs.
+- Admin roles, incident references, and operator details.
 
-### Giảm dữ liệu trong log
+### Minimizing Data in Logs
 
-| Trường hợp | Không nên mặc định | Cách kiểm soát |
+| Case | What Not to Do by Default | Control |
 |---|---|---|
-| Ghi URL tải file. | Lưu nguyên token và tên file nhạy cảm. | Redact signed portion, dùng object ref được bảo vệ. |
-| Ghi response lỗi upload. | Copy nguyên multipart body. | Chỉ error category/correlation ở mức cần. |
-| Security investigation. | Xuất mọi access log cho nhóm lớn. | Giới hạn case, role và retention. |
-| Retention audit. | Lưu object payload vào log chứng minh đã xóa. | Ghi trạng thái, policy version, object ref và evidence tối thiểu. |
-| BI phân tích lưu trữ. | Nối log IP/email với hồ sơ học để đo năng suất. | Review mục đích và giới hạn recipient. |
+| Logging file download URLs. | Storing raw tokens and sensitive filenames. | Redact signed segments; use protected object refs. |
+| Logging upload errors. | Copying full multipart bodies. | Log error categories and correlation IDs only as needed. |
+| Security investigations. | Exporting all access logs to broad teams. | Scope by case, role, and retention. |
+| Retention audits. | Dumping object payloads to prove deletion. | Record state, policy version, object ref, minimal evidence. |
+| Storage BI analytics. | Joining IP/email logs with learning records for productivity stats. | Review purpose and restrict recipients. |
 
-**Log là một tập dữ liệu cần retention riêng**, không tự được giữ lâu hơn object chỉ vì tên là “security log”. Cũng không tự xóa mọi log nếu có nghĩa vụ điều tra hoặc giữ hợp lệ; cần phân loại.
+**Logs are a dataset needing separate retention**, not automatically kept longer than objects just because they are labeled “security logs”. Nor should logs be wiped blindly when valid investigation or preservation obligations exist; classify them properly.
 
-## 30. CDN, thumbnail, OCR, index và dữ liệu dẫn xuất
+## 30. CDNs, Thumbnails, OCR, Indexes, and Derived Data
 
-Một object có thể sinh nhiều tệp/dataset:
+A single object can spawn many artifacts/datasets:
 
-- **Thumbnail** cho ảnh/video.
-- **OCR text** trích từ ảnh/tài liệu.
-- **Transcript** từ audio/video.
-- **Search index** chứa từ khóa và định danh.
-- **Embedding/vector representation** từ tài liệu hoặc hành vi.
-- **Preview PDF** hoặc bản chuyển định dạng.
-- **Cache CDN** ở điểm gần người dùng.
-- **Derivative AI labels** hoặc chất lượng/chỉ số kỹ thuật gắn cá nhân.
+- **Thumbnails** for images/videos.
+- **OCR text** extracted from scans/documents.
+- **Transcripts** from audio/video.
+- **Search indexes** storing keywords and identifiers.
+- **Embeddings/vectors** built from content or behavior.
+- **Preview PDFs** or transcoded variants.
+- **CDN caches** near end users.
+- **Derivative AI labels** or quality scores linked to individuals.
 
-### Lineage graph
+### Lineage Graph
 
 ~~~mermaid
 flowchart TD
@@ -707,39 +707,39 @@ flowchart TD
     DEL --> BAK
 ~~~
 
-Một yêu cầu xóa hợp lệ với source có thể kéo theo xử lý **các bản dẫn xuất gắn với dữ liệu đó** theo phạm vi luật và mục đích. Nhưng không tự tuyên bố **mọi tham số mô hình đã học sẽ bị xóa** chỉ vì xóa object; đây là câu hỏi kỹ thuật/pháp lý cần đánh giá riêng trong vòng đời AI.
+A valid deletion request on the source may require processing **linked derivatives** within legal and purpose scope. Never claim **all trained model weights automatically forget data** just because an object deleted; that is a distinct technical/legal evaluation in the AI lifecycle.
 
-### Kiểm soát quan trọng
+### Key Controls
 
-- Gắn **source object/version reference** vào derivative.
-- Có **owner, purpose, retention và access scope** cho derivative.
-- Hạn chế việc một worker sao chép file sang bucket kiểm thử không kiểm soát.
-- Khi source bị restricted/deleted, hệ thống **không phục vụ derivative trái trạng thái**.
-- Kiểm tra cache TTL/invalidation và bản copy sau khi xóa.
-- Không dùng full personal content làm **tập dữ liệu huấn luyện** chỉ vì file đang nằm trong object storage.
+- Attach **source object/version references** to derivatives.
+- Assign **owners, purposes, retention, and access scopes** to derivatives.
+- Block workers from copying files into unmanaged test buckets.
+- When sources are restricted/deleted, **stop serving derivatives contrary to status**.
+- Verify cache TTLs/invalidations and post-deletion copies.
+- Never treat personal files in object storage as **training datasets** by default.
 
-## 31. Retention contract: chính sách theo loại object, không theo tên bucket
+## 31. Retention Contracts: Policy by Object Type, Not Bucket Name
 
-Mỗi object cần được gắn với **mục đích xử lý và lịch lưu có thẩm quyền**. Công cụ lifecycle thực thi quy tắc, không tự quyết việc giữ là hợp pháp. Một hợp đồng chính sách cần trả lời **loại dữ liệu nào, điều kiện bắt đầu đếm, thao tác khi hết hạn, các bản sao và ngoại lệ**.
+Every object must bind to **an authorized processing purpose and retention schedule**. Lifecycle tools execute rules; they do not decide lawfulness. Policy contracts must define **data type, clock start, expiry action, copies, and exceptions**.
 
-| Trường | Vai trò | Ví dụ minh họa |
+| Field | Role | Illustrative Example |
 |---|---|---|
-| `data_category` | Phân biệt avatar, chứng chỉ, đính kèm Support, tệp tạm. | `support_attachment`. |
-| `purpose_ref` | Nối việc giữ với mục đích đã xem xét. | `SUPPORT_CASE_RESOLUTION`. |
-| `retention_start_event` | Mốc phù hợp tính lịch. | Ticket closed, enrollment ended, upload aborted. |
-| `retention_policy_ref` | Lịch và điều kiện đã được phê duyệt. | `SUPPORT_ATTACHMENTS_V2`. |
-| `authorized_exceptions` | Legal hold/obligation và người có thẩm quyền. | Case-specific hold. |
-| `active_disposition` | Xóa, hạn chế hay archive khi mục đích còn phù hợp. | Delete active when eligible. |
-| `versions_and_replicas` | Dọn noncurrent, replica và delete marker ra sao. | Reconcile per provider semantics. |
-| `backup_treatment` | Retention phục hồi và chống phục sinh. | Backup set policy + restore gate. |
-| `derived_object_rules` | Thumbnail, OCR, CDN, export và bản tạm. | Link to source state. |
-| `verification_and_owner` | Ai phê duyệt, kiểm tra, xử lý lỗi. | Data Owner, Ops, Privacy review. |
+| `data_category` | Distinguishes avatars, certificates, support files, temp blobs. | `support_attachment`. |
+| `purpose_ref` | Links retention to an assessed purpose. | `SUPPORT_CASE_RESOLUTION`. |
+| `retention_start_event` | Proper clock start milestone. | Ticket closed, enrollment ended, upload aborted. |
+| `retention_policy_ref` | Approved schedule and criteria. | `SUPPORT_ATTACHMENTS_V2`. |
+| `authorized_exceptions` | Legal holds/obligations and authority. | Case-specific hold. |
+| `active_disposition` | Delete, restrict, or archive if purpose remains. | Delete active when eligible. |
+| `versions_and_replicas` | Handling noncurrents, replicas, and delete markers. | Reconcile per provider semantics. |
+| `backup_treatment` | Recovery retention and anti-resurrection. | Backup set policy + restore gate. |
+| `derived_object_rules` | Thumbnails, OCR, CDN, exports, temp files. | Linked to source state. |
+| `verification_and_owner` | Approver, verifier, failure handler. | Data Owner, Ops, Privacy review. |
 
-Không lấy tag `keep_forever=true` do client tự gắn làm bằng chứng legal hold. Không suy thời hạn từ prefix `/archive/`. Việc lưu trong tier rẻ **không có nghĩa đã đáp ứng nguyên tắc giới hạn lưu giữ**.
+Never accept a client-set `keep_forever=true` tag as legal hold proof. Never infer retention from an `/archive/` prefix. Storing in a cheap tier **never satisfies storage limitation**.
 
-## 32. Mẫu YAML chính sách object storage và backup
+## 32. Object Storage and Backup Policy YAML Template
 
-Đây là **mô hình quản trị DRAFT**, không phải cú pháp của một cloud provider và không phải lịch lưu được luật quy định. Tất cả trường `TO_BE_APPROVED` cần được giải quyết trước khi áp dụng.
+This is a **DRAFT governance model**, not specific cloud-provider syntax or a statutory schedule. Resolve all `TO_BE_APPROVED` fields before applying.
 
 ~~~yaml
 policy_id: LEARNHUB_OBJECT_RETENTION_V1
@@ -835,11 +835,11 @@ review_triggers:
   - offboarding_or_migration
 ~~~
 
-**Lưu ý:** `noncurrent_version_retention`, `replication_regions_and_delete_behavior`, `immutable_scope_and_duration` cần được ánh xạ tới tính năng/giới hạn thật của provider. Có YAML không chứng minh lifecycle chạy đúng. Phải có test và giám sát; những trường còn `PENDING` không phải phê duyệt.
+**Note:** `noncurrent_version_retention`, `replication_regions_and_delete_behavior`, and `immutable_scope_and_duration` must map to real provider features and limits. Having YAML does not prove lifecycles work. Testing and monitoring are mandatory; `PENDING` values are not approvals.
 
-## 33. Mẫu JSON manifest: một object, nhiều nơi tồn tại
+## 33. JSON Manifest Example: One Object, Many Locations
 
-Manifest giúp tìm các thành phần liên quan mà không phải trao cho operator toàn bộ nội dung file. Mã và thời điểm dưới đây là giả lập, **không phải thông tin người học thật**.
+Manifests help locate linked artifacts without handing operators full file contents. IDs and timestamps below are synthetic, **not real learner data**.
 
 ~~~json
 {
@@ -880,9 +880,9 @@ Manifest giúp tìm các thành phần liên quan mà không phải trao cho ope
 }
 ~~~
 
-Manifest/ledger có thể chứa **thông tin liên kết với chủ thể**, nên cần quản lý quyền truy cập, mục đích, bảo mật và retention riêng. Không lưu raw signed URL, bí mật giải mã hoặc nội dung ticket không cần.
+Manifests/ledgers can hold **subject-linkable identifiers**, so govern their access, purpose, security, and retention separately. Never store raw signed URLs, decryption secrets, or unnecessary ticket text.
 
-## 34. Giả mã: xóa object, versions và các bản dẫn xuất
+## 34. Pseudocode: Deleting Objects, Versions, and Derivatives
 
 ~~~text
 function processObjectDeletion(caseRef, logicalObjectRef):
@@ -931,9 +931,9 @@ function processObjectDeletion(caseRef, logicalObjectRef):
     return COMPLETED_WITH_VERIFIED_SCOPE(outcome)
 ~~~
 
-Giả mã **không tự quyết định căn cứ pháp luật hoặc xóa được immutable backup**. Phải xử lý queue, retries, idempotency, record/version IDs, race conditions với uploads, hold đúng thẩm quyền, scoped deletion, replica lag, vendor copies và kết quả từng phần. Không dùng response “200” thay evidence.
+Pseudocode **neither establishes legal bases nor wipes immutable backups**. Real implementations must handle queues, retries, idempotency, record/version IDs, upload races, authorized holds, scoped deletions, replica lag, vendor copies, and partial states. Never treat HTTP 200 as evidence.
 
-## 35. Giả mã: restore gate ngăn dữ liệu cũ tái xuất hiện
+## 35. Pseudocode: Restore Gate Preventing Old Data Resurrection
 
 ~~~text
 function privacySafeRestore(request):
@@ -972,410 +972,410 @@ function privacySafeRestore(request):
     return RECOVERY_RELEASED_WITH_SCOPED_EVIDENCE()
 ~~~
 
-**Kiểm thử restore** phải thực sự tạo tình huống file đã xóa/sửa/thu hồi quyền *sau ngày backup* rồi khôi phục *trước ngày đó*. Một test chỉ mở được website và tải một file ACTIVE không phát hiện privacy resurrection.
+**Restore tests** must actually delete/modify/revoke files *after a backup date* and then restore *prior to that date*. A test verifying only that a site opens and serves one ACTIVE file misses privacy resurrection entirely.
 
-## 36. Runbook phục hồi an toàn
+## 36. Safe Recovery Runbook
 
-### Trước sự cố
+### Before an Incident
 
-1. Có inventory các bucket, versions, metadata, replicas, derivative và backup set.
-2. Xác định RPO/RTO **cùng** quyền riêng tư/retention, không đặt mục tiêu phục hồi tách biệt.
-3. Bảo vệ deletion/restriction ledger để tồn tại qua restore point cũ.
-4. Có kế hoạch key recovery và quản lý quyền giải mã, không dùng admin shared credential.
-5. Chuẩn bị **môi trường khôi phục cô lập**, quyền hạn tối thiểu và kiểm tra integrity.
-6. Tạo test với object B2C/B2B, object có legal hold, tệp đã xóa và quyền admin đã thu hồi.
-7. Xác định Owner quyết định đưa dữ liệu trở lại phục vụ; có quyền chặn khi privacy gate fail.
-8. Kiểm tra token, signed URL, CDN và quy trình đồng bộ replicas.
-9. Tập dượt incident playbook với Security, Privacy, Data Owner và Operations.
-10. Quản lý dữ liệu giả/test trong restore staging, có TTL và quyền phù hợp.
+1. Inventory buckets, versions, metadata, replicas, derivatives, and backup sets.
+2. Define RPO/RTO **alongside** privacy/retention rules rather than in isolation.
+3. Protect deletion/restriction ledgers so they survive restoring older points.
+4. Plan key recovery and decryption governance without shared admin credentials.
+5. Prepare an **isolated recovery environment** with least privilege and integrity checks.
+6. Build test fixtures covering B2C/B2B objects, held objects, deleted files, and revoked admin roles.
+7. Designate an owner authorized to reopen data serving and block on failed privacy gates.
+8. Verify tokens, signed URLs, CDNs, and replica sync workflows.
+9. Rehearse incident playbooks across Security, Privacy, Data Owners, and Operations.
+10. Manage synthetic/test data inside restore staging with TTLs and access controls.
 
-### Khi phục hồi
+### During Recovery
 
-- Xác minh backup/restore point, mốc metadata và khả năng giải mã.
-- Khôi phục trong vùng cô lập, không trả tệp cho người dùng trước reconcile.
-- Đối soát deletion ledger, record ownership, tenant, legal hold và version.
-- Xử lý file/thumbnail/OCR đã bị xóa, hạn chế hoặc sửa sau restore point.
-- Test không tái hiện dữ liệu sai tenant, link cũ và role cũ.
-- Có bản ghi kết quả/khoảng trống và quyết định phát hành.
+- Verify backup/restore point, metadata milestones, and decryption capability.
+- Restore inside isolation without serving files to users before reconciliation.
+- Reconcile deletion ledgers, record ownership, tenants, legal holds, and versions.
+- Clean files/thumbnails/OCR deleted, restricted, or edited after the restore point.
+- Test against wrong-tenant exposure, stale links, and stale roles.
+- Document results, open gaps, and release decisions.
 
-### Sau phục hồi
+### After Recovery
 
-- Kiểm tra replica/CDN đã đồng bộ, staging files được dọn theo policy.
-- Rà soát các yêu cầu quyền đang xử lý, không báo sai trạng thái.
-- Theo dõi bất thường về read/export sau restore.
-- Nếu phát hiện đối tượng đã bị xóa xuất hiện lại, chuyển đúng quy trình Privacy/Security/incident.
-- Cập nhật test và chính sách backup để tránh tái diễn.
+- Confirm replicas/CDNs synced and staging files cleaned per policy.
+- Audit open rights requests so statuses stay accurate.
+- Monitor abnormal read/export spikes post-restore.
+- If deleted objects reappear, escalate via Privacy/Security/incident processes.
+- Update tests and backup policies to prevent recurrence.
 
-**Khôi phục thành công = dữ liệu và dịch vụ phục hồi đúng phạm vi + quyết định quyền riêng tư còn hiệu lực**.
+**Successful recovery = services and data restored in scope + current privacy decisions respected.**
 
-## 37. Case study LearnHub A: xóa tệp ticket rồi restore làm xuất hiện lại
+## 37. Case Study LearnHub A: Deleted Ticket Attachment Resurrects on Restore
 
-### Bối cảnh giả định
+### Hypothetical Context
 
-Học viên H gửi ticket kèm ảnh chụp màn hình có thông tin cá nhân. LearnHub tạo object chính, thumbnail và phiên bản dự phòng, lưu mối liên hệ ở Support DB. Sau khi ticket đóng và hết mục đích/điều kiện giữ theo kịch bản, một yêu cầu xóa hợp lệ được chấp thuận. UI bỏ file nhưng noncurrent versions vẫn tồn tại.
+Learner H submits a ticket with a screenshot containing personal data. LearnHub stores the main object, a thumbnail, and a backup version, linking them in Support DB. After the ticket closes and scenario retention/conditions allow, a valid erasure request is approved. UI removes the file yet noncurrent versions linger.
 
-Vài tuần sau, hệ thống bị ransomware; đội Ops restore DB và object store từ backup trước ngày xóa. File lại hiển thị, dù trước đó học viên đã được báo “đã xóa hoàn toàn”.
+Weeks later, ransomware hits; Ops restores DB and object store from a pre-deletion backup. The file reappears even though the learner was previously told “fully deleted”.
 
-### Phân tích nhiều tầng
+### Multi-Layer Analysis
 
-| Tầng | Trạng thái lỗ hổng | Kiểm soát cần bổ sung |
+| Layer | Vulnerability | Control to Add |
 |---|---|---|
-| **Metadata DB** | Restore bản cũ chưa biết quyết định xóa. | Reapply rights ledger sau restore point. |
-| **Object versioning** | Noncurrent version còn. | Liệt kê/xử lý versions theo lifecycle hợp lệ. |
-| **Thumbnail/OCR** | Chưa tham gia deletion workflow. | Lineage + quyền/xóa dẫn xuất. |
-| **CDN** | Có thể còn bản cache/link. | Invalidation, TTL/recipient control. |
-| **Backup** | Chứa trạng thái trước khi xóa. | Retention phục hồi + restore gate, không khai xóa tức thì. |
-| **IAM** | Role hỗ trợ có thể đọc trực tiếp object cũ. | Reauthorize theo trạng thái hiện hành. |
-| **Audit** | Chỉ lưu “HTTP 204”. | Scoped status cho từng bản sao và bằng chứng. |
+| **Metadata DB** | Restored old state unaware of deletion decision. | Reapply rights ledger post-restore-point. |
+| **Object versioning** | Noncurrent version remained. | Enumerate/handle versions per valid lifecycle. |
+| **Thumbnail/OCR** | Left out of deletion workflow. | Lineage + permissions/deletion of derivatives. |
+| **CDN** | May hold cached copies/links. | Invalidation, TTL/recipient controls. |
+| **Backups** | Holds pre-deletion state. | Recovery retention + restore gate; never claim instant wipe. |
+| **IAM** | Support roles could directly read old objects. | Reauthorize against current live state. |
+| **Audit** | Logged only “HTTP 204”. | Scoped status per copy and evidence. |
 
-**Thiết kế lại:** Khi quyết định xóa có hiệu lực, hệ thống hạn chế truy cập, ghi ledger, xử lý active/versions/derivatives/replicas trong phạm vi được phép và kiểm soát bản sao backup theo chiến lược riêng. Mọi restore phải đối soát ledger trong vùng cô lập **trước khi API phục vụ**. Nếu có ngoại lệ giữ hợp lệ, phải báo đúng phạm vi và hạn chế dùng.
+**Redesign:** When deletion takes effect, restrict access, write to the ledger, clean active/versions/derivatives/replicas within permitted scope, and manage backup copies under a separate strategy. Every restore must reconcile the ledger inside isolation **before APIs serve traffic**. If a valid retention exception remains, report accurate scope and restrict use.
 
-### Bài học
+### Lesson
 
-Restore theo bit đúng **có thể vẫn sai về quyền riêng tư**. Một bản backup cũ không được tự ghi đè quyết định xóa/sửa hoặc phân quyền mới hơn.
+A bit-accurate restore **can still violate privacy**. Old backups must never silently overwrite newer erasure, rectification, or authorization decisions.
 
-## 38. Case study LearnHub B: chứng chỉ B2B/B2C và replication đa vùng
+## 38. Case Study LearnHub B: B2B/B2C Certificates and Multi-Region Replication
 
-Một học viên có khóa cá nhân B2C và khóa do doanh nghiệp A phân công. LearnHub lưu chứng chỉ trong cùng object store, dùng mã học viên và liên kết program ở metadata DB. Báo cáo doanh nghiệp có thể tạo signed link để admin tải chứng chỉ hợp lệ.
+A learner holds both B2C self-paid courses and courses assigned by Enterprise A. LearnHub stores certificates in a shared object store under learner IDs, linking programs in the metadata DB. Enterprise reports generate signed links for admins to download valid certificates.
 
-Nhóm kỹ thuật nâng report service, cho URL tồn tại quá lâu và truy object theo email thay vì **program assignment**. Replica ở vùng khác có policy khác nguồn, khiến một số file B2C được truy cập nhầm qua link.
+Engineering upgrades the report service, gives URLs overly long lifetimes, and looks up objects by email instead of **program assignment**. A cross-region replica also has looser policies than primary, allowing some B2C files to be downloaded via links improperly.
 
-### Ma trận xử lý
+### Remediation Matrix
 
-| Vấn đề | Nguy cơ | Hướng sửa |
+| Issue | Risk | Fix |
 |---|---|---|
-| **Email matching** | Gộp dữ liệu B2C/B2B dù mục đích khác. | Record scope theo tenant và chương trình được ủy quyền. |
-| **Key/metadata** | Không phân biệt nguồn chứng chỉ. | Purpose/owner/program authority đáng tin. |
-| **Signed URL** | Link bị chuyển tiếp ngoài recipient ban đầu. | TTL và scope, gateway khi phù hợp. |
-| **Replica** | Phiên bản/link cũ tồn tại tại vùng khác. | Reconcile version/deletion/IAM/key/region. |
-| **Backup** | Admin grant cũ xuất hiện sau restore. | Reapply revocation và test cross-tenant. |
-| **Export** | CSV chứa link chứng chỉ cá nhân. | Field allowlist và export action riêng. |
-| **Rights** | Tệp đã sửa/hạn chế nhưng dẫn xuất còn. | Lifecycle và downstream reconciliation. |
-| **Cross-border** | Replica/vendor ở vùng khác. | Đánh giá data flow, luật/điều kiện theo bối cảnh. |
+| **Email matching** | Merges B2C/B2B data across distinct purposes. | Scope records by verified tenant and authorized program. |
+| **Keys/metadata** | Fails to distinguish certificate origin. | Authoritative purpose/owner/program metadata. |
+| **Signed URLs** | Links forwarded outside intended recipients. | Tight TTL and scope; gateway proxy where appropriate. |
+| **Replicas** | Old versions/links persist in other regions. | Reconcile versions/deletions/IAM/keys/regions. |
+| **Backups** | Old admin grants revive after restore. | Reapply revocations and test cross-tenant isolation. |
+| **Exports** | CSV exposes personal certificate links. | Field allowlists and separate export authorization. |
+| **Rights** | File rectified/restricted while derivatives remain. | Lifecycle and downstream reconciliation. |
+| **Cross-border** | Replicas/vendors in other regions. | Assess data flows and contextual laws/conditions. |
 
-**Tiêu chí phát hành:** API phải kiểm tra đúng **actor, role, program/tenant, object record, status và purpose**; test trường hợp người học đa ngữ cảnh và quyền đã bị thu hồi. Private bucket **không tự bảo đảm đúng người nhận** nếu cơ chế cấp link hoặc authorize sai.
+**Release criteria:** APIs must check **actor, role, program/tenant, object record, status, and purpose**; test multi-context learners and revoked roles. Private buckets **never guarantee the right recipient** if link issuance or authorization is flawed.
 
-## 39. RACI: trách nhiệm của Data Owner, Storage Ops, Security và Privacy
+## 39. RACI: Responsibilities of Data Owners, Storage Ops, Security, and Privacy
 
-**RACI** chỉ là ví dụ phân công nội bộ: **R** = trực tiếp thực hiện; **A** = chịu trách nhiệm kết quả theo quy trình; **C** = tham vấn; **I** = được thông báo. Nó **không xác lập** vai trò pháp lý controller/processor hoặc thẩm quyền DPO trong mọi trường hợp.
+**RACI** is an internal coordination tool: **R** = Responsible (executes); **A** = Accountable (owns outcome in workflow); **C** = Consulted; **I** = Informed. It **does not define** statutory controller/processor roles or DPO authority in all contexts.
 
-| Công việc | Product/Business | Data Owner | Privacy/Legal | Storage/Engineering | Security/BCP | Vendor/Ops |
+| Activity | Product/Business | Data Owner | Privacy/Legal | Storage/Engineering | Security/BCP | Vendor/Ops |
 |---|---|---|---|---|---|---|
-| Xác định mục đích và dữ liệu cần lưu. | **A/R** | R | C | C | C | I |
-| Phân loại object và retention trigger. | C | **A/R** | C | R metadata mapping | C | C |
-| Đánh giá thời hạn, ngoại lệ và yêu cầu quyền theo luật. | C | C | **A/R** chuyên môn | C | C | C |
-| Viết lifecycle/versions/replicas rules. | I | **A** về dữ liệu | C | **R** thực thi | C | R vận hành |
-| Thiết kế backup, RPO/RTO và immutability. | C | C | C về privacy | **R** kiến trúc | **A/R** resilience | R vendor |
-| Thiết kế IAM, signed URL và KMS. | C | C | C | **R** | **A/R** security | R/C |
-| Ghi/điều phối deletion ledger. | C | **A** nhu cầu | C về quyền/ngoại lệ | **R** triển khai | C | R vận hành |
-| Đánh giá/gỡ legal hold có thẩm quyền. | I | C | **A/R** khi được giao | R thực thi | C | I |
-| Đáp ứng yêu cầu xóa/sửa/truy xuất. | C | C | **A** theo quy trình | **R** kỹ thuật | C | R downstream |
-| Diễn tập restore không phục sinh dữ liệu. | I | C | C | **R** | **A/R** phối hợp | R nếu liên quan |
-| Xử lý disclosure sai hoặc storage incident. | C | C | C/A về nghĩa vụ nếu được giao | R cô lập/sửa | **A/R** ứng phó | R vendor |
-| Offboarding bucket/backup/vendor. | **A** dịch vụ | **A** dữ liệu theo phạm vi | C | **R** xóa/di chuyển | R thu hồi quyền | R xác minh |
-| Review khi đổi vùng/AI/export/retention. | **R** đề xuất | **A** xử lý dữ liệu | C | R kỹ thuật | C | C |
+| Define purpose and data to keep. | **A/R** | R | C | C | C | I |
+| Classify objects and retention triggers. | C | **A/R** | C | R metadata mapping | C | C |
+| Assess periods, exceptions, statutory rights. | C | C | **A/R** domain | C | C | C |
+| Author lifecycle/version/replica rules. | I | **A** for data | C | **R** execution | C | R operations |
+| Design backups, RPO/RTO, immutability. | C | C | C on privacy | **R** architecture | **A/R** resilience | R vendor |
+| Design IAM, signed URLs, and KMS. | C | C | C | **R** | **A/R** security | R/C |
+| Maintain/coordinate deletion ledger. | C | **A** for need | C on rights/exceptions | **R** implementation | C | R operations |
+| Assess/release authorized legal holds. | I | C | **A/R** when assigned | R execution | C | I |
+| Fulfill erasure/rectification/access requests. | C | C | **A** per workflow | **R** technical | C | R downstream |
+| Drill restores without resurrection. | I | C | C | **R** | **A/R** coordination | R if relevant |
+| Handle improper disclosure / storage incidents. | C | C | C/A on duties if assigned | R isolate/fix | **A/R** response | R vendor |
+| Offboard buckets, backups, vendors. | **A** service | **A** data in scope | C | **R** delete/migrate | R revoke access | R verify |
+| Review region/AI/export/retention changes. | **R** propose | **A** data processing | C | R technical | C | C |
 
-Một hoạt động có thể cần tách thành **nhiều quyết định con** để mỗi kết quả có một A rõ. Ví dụ BCP có A cho thời gian phục hồi, Data Owner có A cho tập dữ liệu phải quản, Privacy/Legal có thẩm quyền với việc giữ/xóa theo điều kiện luật; **không bộ phận nào một mình bỏ qua điều kiện bắt buộc**.
+One activity may split into **multiple sub-decisions** so each deliverable has one clear A. For instance, BCP owns recovery time, Data Owners own managed datasets, and Privacy/Legal holds authority over statutory retention/erasure—**no single team may bypass mandatory conditions alone**.
 
-## 40. Bộ kiểm thử object storage, retention và backup
+## 40. Object Storage, Retention, and Backup Test Suite
 
-Các test dưới đây là **mẫu tiêu chí chấp nhận**, có thể chuyển thành integration tests, policy-as-code checks, chaos/recovery drills hoặc thủ tục kiểm tra vendor. Dùng **dữ liệu giả có cấu trúc và test tenant**, không đưa hồ sơ cá nhân thật vào môi trường backup thử nghiệm không kiểm soát.
+These tests are **sample acceptance criteria** adaptable into integration tests, policy-as-code checks, chaos/recovery drills, or vendor audits. Use **structured synthetic data and test tenants**, never real personal profiles inside uncontrolled test backup environments.
 
-| Mã | Tình huống | Kết quả mong đợi |
+| Code | Scenario | Expected Outcome |
 |---|---|---|
-| **OS-01** | User chưa xác thực tải object cá nhân. | Từ chối tại backend/gateway; không trả object. |
-| **OS-02** | User đoán object key của người khác. | Không truy cập chỉ nhờ biết key/URL. |
-| **OS-03** | Admin B2B A thử tải chứng chỉ B2C tự mua của học viên. | Tenant/program/record check từ chối. |
-| **OS-04** | Object key chứa email hoặc tên file nhạy cảm. | Linter/test phát hiện và yêu cầu opaque naming. |
-| **OS-05** | Bucket/tệp cá nhân bị bật public ACL. | Policy guardrail ngăn hoặc cảnh báo/block release. |
-| **OS-06** | Client tự gắn `legal_hold=true`. | Không thay được nguồn hold có thẩm quyền. |
-| **OS-07** | Upload bị lỗi giữa chừng. | Multipart/temp parts được cleanup theo lịch đã duyệt. |
-| **OS-08** | Worker thumbnail lỗi sau khi tạo file tạm. | Có TTL/cleanup/owner; không tạo orphan vô hạn. |
-| **OS-09** | Đối tượng đã xóa nhưng noncurrent version còn truy được. | Workflow nhận diện và áp xử lý phù hợp trước báo hoàn tất. |
-| **OS-10** | Delete tạo marker nhưng version cũ chưa xóa. | Trạng thái xóa phản ánh đúng bytes còn lại. |
-| **OS-11** | Lifecycle xóa version trước khi hết thời hạn hợp lệ. | Test retention/hold chặn xóa sớm. |
-| **OS-12** | Lifecycle không dọn version đã quá hạn. | Đối soát phát hiện drift và xử lý/escale. |
-| **OS-13** | Object có hold hợp lệ và yêu cầu xóa. | Chuyển ngoại lệ có thẩm quyền, hạn chế truy cập thích hợp. |
-| **OS-14** | Object không thuộc hold bị giữ do prefix toàn bucket. | Phát hiện overbroad hold/retention và điều chỉnh. |
-| **OS-15** | Replica chưa áp deletion do lag. | Có trạng thái pending, retry/reconciliation; không báo hoàn tất sai. |
-| **OS-16** | Failover chuyển đọc sang vùng phụ có object cũ. | Policy ngăn phục sinh/đọc ngoài trạng thái hiện hành. |
-| **OS-17** | Vùng backup khác quốc gia chưa được đánh giá. | Review data flow, người nhận/luật khi áp dụng trước bật. |
-| **OS-18** | Bản backup nằm trong storage class lạnh. | Không tự coi là đã xóa hoặc ẩn danh. |
-| **OS-19** | Một file nằm trong nhiều incremental backups. | Kiểm tra dependency/retention chuỗi restore, không xóa mù. |
-| **OS-20** | Restore mốc trước quyết định xóa của H. | Áp lại ledger, không phục vụ file của H. |
-| **OS-21** | Restore metadata cũ nhưng object versions mới. | Reconciliation phát hiện sai tham chiếu/trạng thái. |
-| **OS-22** | Restore làm sống lại role admin đã thu hồi. | Reapply IAM/membership phiên bản đáng tin. |
-| **OS-23** | Restore đưa thumbnail/OCR đã bị hạn chế trở lại. | Privacy gate chặn derivative trước go-live. |
-| **OS-24** | Backup bị ransomware, kho immutable còn bản sạch. | Thử restore cô lập, integrity và privacy gates. |
-| **OS-25** | Admin backup có quyền xóa bất biến và đọc full object. | Separation/JIT/access review theo rủi ro. |
-| **OS-26** | Hủy khóa KMS nhưng còn key backups và plaintext export. | Không claim cryptographic erasure hoàn tất. |
-| **OS-27** | Cross-region replica không giải mã được khi restore. | Key custody và DR plan được kiểm thử trước sự cố. |
-| **OS-28** | Signed URL được tạo trước khi quyền học viên bị thu hồi. | Hết hạn/kiểm soát phù hợp; không phục vụ ngoài scope. |
-| **OS-29** | CDN cache giữ ảnh đã được xóa hợp lệ. | Invalidation và hạn chế cung cấp được kiểm chứng. |
-| **OS-30** | BI/search index còn OCR text sau khi nguồn bị xóa. | Dẫn xuất nằm trong lifecycle/rights workflow. |
-| **OS-31** | Vendor backup giữ tệp sau khi dịch vụ chấm dứt. | Có dữ liệu/quyền/lịch và confirmation phù hợp. |
-| **OS-32** | Bản backup chứa log token/signed URL. | Test log minimization và giảm quyền lộ secret. |
-| **OS-33** | Deletion ledger bị restore ngược về mốc cũ. | Ledger được bảo vệ độc lập và đối soát revision. |
-| **OS-34** | Event “file created” đến sau tombstone xóa. | Consumer không tạo lại object đang bị hạn chế. |
-| **OS-35** | Worker retry delete nhiều lần. | Idempotency, không xóa nhầm ID/version tái sử dụng. |
-| **OS-36** | Người học yêu cầu bản sao dữ liệu trong archive. | Có đường xử lý quyền theo luật, kể cả thời gian restore. |
-| **OS-37** | Support agent xem object ngoài ticket được giao. | Ticket/subject/action scope ngăn. |
-| **OS-38** | Export CSV của B2B chứa liên kết B2C. | Field/program allowlist chặn trước tải. |
-| **OS-39** | Endpoint xóa trả 204 nhưng replica vẫn pending. | Phản hồi tiến độ đúng, không nói mọi bản sao đã xóa. |
-| **OS-40** | Vendor thay policy retention mà không có change record. | Drift detection, review và không tự chấp thuận. |
-| **OS-41** | Restore staging bị bỏ quên sau diễn tập. | Temp files/credentials/backup copies có TTL và cleanup. |
-| **OS-42** | Thêm AI embedding từ nội dung tệp Support. | Review mục đích, lineage, retention và quyền riêng. |
-| **OS-43** | Một báo cáo KPI chỉ cần số lượng, nhưng yêu cầu full attachments. | Data minimization chặn luồng thừa. |
-| **OS-44** | Thay RPO làm tăng số bản backup và vùng lưu. | Đánh giá lại retention, chi phí, privacy và quyền. |
-| **OS-45** | Bucket không có Owner hoặc object không có metadata. | Orphan scan gắn Owner/kiểm soát, không tự giữ vô hạn. |
-| **OS-46** | Quyết định legal hold hết hiệu lực nhưng object vẫn bị khóa. | Review hold, giải phóng theo quy trình và disposition khi đủ điều kiện. |
+| **OS-01** | Unauthenticated user fetches personal object. | Denied at backend/gateway; object not returned. |
+| **OS-02** | User guesses someone else's object key. | Knowing key/URL grants zero access. |
+| **OS-03** | B2B Admin A tries downloading learner's self-paid B2C certificate. | Tenant/program/record check denies. |
+| **OS-04** | Object key contains email or sensitive filename. | Linter/test flags and enforces opaque naming. |
+| **OS-05** | Private bucket/file gets public ACL enabled. | Policy guardrail prevents or alerts/blocks release. |
+| **OS-06** | Client sets `legal_hold=true`. | Rejected; cannot replace authoritative hold source. |
+| **OS-07** | Upload fails midway. | Multipart/temp parts cleaned per approved schedule. |
+| **OS-08** | Thumbnail worker crashes after creating temp file. | Has TTL/cleanup/owner; no infinite orphans. |
+| **OS-09** | Object deleted yet noncurrent version remains reachable. | Workflow detects and processes appropriately before claiming done. |
+| **OS-10** | Delete inserts marker without removing old versions. | Deletion status reflects remaining bytes honestly. |
+| **OS-11** | Lifecycle deletes version before valid retention expires. | Retention/hold test blocks premature deletion. |
+| **OS-12** | Lifecycle fails to purge expired versions. | Reconciliation detects drift and remediates/escalates. |
+| **OS-13** | Object has valid hold and erasure request. | Routes to authorized exception; restricts access appropriately. |
+| **OS-14** | Unheld object frozen by bucket-wide prefix hold. | Detects overbroad hold/retention and narrows. |
+| **OS-15** | Replica lags behind deletion. | Stays pending with retry/reconciliation; never falsely complete. |
+| **OS-16** | Failover routes reads to standby holding stale object. | Policy blocks resurrection/reads past current state. |
+| **OS-17** | Backup region crosses into unassessed country. | Data flow, recipients, and applicable laws reviewed before enabling. |
+| **OS-18** | Backup resides in cold storage class. | Never equated with deleted or anonymized. |
+| **OS-19** | File spans multiple incremental backups. | Restore-chain dependencies checked; no blind deletions. |
+| **OS-20** | Restore snapshot from before H's erasure decision. | Ledger reapplied; H's file never served. |
+| **OS-21** | Restore mixes old metadata DB with newer object versions. | Reconciliation flags reference/state mismatch. |
+| **OS-22** | Restore revives previously revoked admin role. | Authoritative IAM/memberships reapplied. |
+| **OS-23** | Restore brings back restricted thumbnail/OCR. | Privacy gate blocks derivatives prior to go-live. |
+| **OS-24** | Ransomware hits backups; immutable vault keeps clean copy. | Isolated restore verifies integrity and privacy gates. |
+| **OS-25** | Backup admin can both wipe immutables and read full objects. | Separation/JIT/access reviews enforced per risk. |
+| **OS-26** | KMS key destroyed while key backups and plaintext exports remain. | Cryptographic erasure not claimed complete. |
+| **OS-27** | Cross-region replica fails decryption during restore. | Key custody and DR plan tested ahead of incidents. |
+| **OS-28** | Signed URL issued before learner permissions revoked. | Expires/blocked appropriately; never serves out of scope. |
+| **OS-29** | CDN cache still holds validly deleted image. | Invalidation and serving blocks verified. |
+| **OS-30** | BI/search index keeps OCR text after source deleted. | Derivatives included in lifecycle/rights workflows. |
+| **OS-31** | Vendor backup keeps files after service termination. | Appropriate data/rights/schedules and confirmations tracked. |
+| **OS-32** | Backup holds logs with tokens/signed URLs. | Log minimization and secret-exposure tests catch it. |
+| **OS-33** | Deletion ledger itself restored backward to older state. | Ledger protected independently with revision reconciliation. |
+| **OS-34** | Stale “file created” event arrives after deletion tombstone. | Consumer refuses to recreate restricted object. |
+| **OS-35** | Delete worker retries multiple times. | Idempotent; never deletes reused IDs/versions wrongly. |
+| **OS-36** | Learner requests copy of data stored in archive. | Rights workflow handles request, accounting for restore time. |
+| **OS-37** | Support agent reads object outside assigned ticket. | Ticket/subject/action scoping blocks. |
+| **OS-38** | B2B CSV export contains B2C certificate links. | Field/program allowlist blocks before download. |
+| **OS-39** | Delete endpoint returns 204 while replica stays pending. | Accurate progress reported; never claims all copies wiped. |
+| **OS-40** | Vendor changes retention policy without change record. | Drift detection alerts/reviews; never auto-approved. |
+| **OS-41** | Restore staging left behind after drill. | Temp files/credentials/copies have TTLs and cleanup. |
+| **OS-42** | AI embeddings added from Support attachments. | Separate review of purpose, lineage, retention, and rights. |
+| **OS-43** | KPI report needs only counts yet requests full attachments. | Data minimization blocks excess flow. |
+| **OS-44** | Changing RPO multiplies backup copies and regions. | Reassess retention, cost, privacy, and permissions. |
+| **OS-45** | Unowned bucket or object lacking metadata. | Orphan scan assigns owner/controls; never keeps forever. |
+| **OS-46** | Legal hold decision ended yet object stays locked. | Review hold, release per workflow, dispose when eligible. |
 
-### Bộ test tối thiểu theo mục tiêu
+### Minimum Test Suites by Objective
 
-- **Authorization:** anonymous, sai record, sai tenant, sai mục đích, role hết hiệu lực, signed link.
-- **Lifecycle:** versions, delete marker, multipart, TTL, object lock, legal hold, replica, derivative.
-- **Backup/restore:** restore point trước quyết định xóa/sửa, metadata mismatch, no-resurrection, key recovery, RPO/RTO.
-- **Rights:** deletion case, exception, trạng thái pending, lời hứa phản hồi, downstream copies.
-- **Resilience:** ransomware/backup corruption, restore staging isolation và diễn tập hậu kiểm.
-- **Privacy security:** public ACL, metadata PII, logs, secrets, KMS/admin/export access.
-- **Change management:** new region/vendor, retention, AI derivative, default policy, failover.
+- **Authorization:** anonymous, wrong record, wrong tenant, wrong purpose, expired role, signed links.
+- **Lifecycle:** versions, delete markers, multipart, TTLs, object locks, legal holds, replicas, derivatives.
+- **Backup/restore:** restore points pre-dating deletes/edits, metadata mismatch, no-resurrection, key recovery, RPO/RTO.
+- **Rights:** deletion cases, exceptions, pending statuses, honest responses, downstream copies.
+- **Resilience:** ransomware/backup corruption, isolated restore staging, post-recovery drills.
+- **Privacy security:** public ACLs, metadata PII, logs, secrets, KMS/admin/export access.
+- **Change management:** new regions/vendors, retention edits, AI derivatives, default policies, failover.
 
-Không có test nào chỉ dựa vào **ảnh UI** đủ chứng minh API/object versions/replicas/backup đã xử lý đúng. Ngược lại, một API test pass không chứng minh **công cụ restore vendor** sẽ hoạt động đúng trong tình huống khẩn cấp; cần diễn tập thực tế.
+No test relying solely on **UI screenshots** proves APIs, object versions, replicas, and backups behaved properly. Conversely, a passing API test does not prove **vendor restore tools** work in an emergency—run real drills.
 
-## 41. Các chỉ số vận hành hữu ích
+## 41. Useful Operational Metrics
 
-Chỉ số cần giúp phát hiện **đối tượng thiếu lịch/Owner, xóa chưa hoàn tất hoặc khả năng phục hồi xung đột với quyền riêng tư**, không chỉ tối ưu chi phí storage.
+Metrics must spotlight **objects lacking schedules/owners, incomplete deletions, or recovery conflicts with privacy**, not merely storage cost optimization.
 
-| Chỉ số | Câu hỏi | Giới hạn |
+| Metric | Question | Limitation |
 |---|---|---|
-| Object thiếu `purpose_ref`/`retention_policy_ref`. | Có dữ liệu không biết vì sao đang giữ? | Metadata có mặt chưa chứng minh purpose hợp lệ. |
-| Orphaned objects không có mapping tới chủ thể/Owner. | Có object bị bỏ quên sau lỗi upload/DB? | Không tự xóa mù khi có thể còn nghĩa vụ giữ. |
-| Noncurrent versions đã quá hạn điều kiện giữ. | Lifecycle cleanup có đúng? | Phải xem hold và khả năng phục hồi liên quan. |
-| Multipart uploads/tệp tạm tồn dư. | Có dữ liệu nhạy cảm ngoài danh sách chính? | Dọn sai có thể phá upload đang hoạt động. |
-| Replica/delete lag vượt ngưỡng vận hành. | Có thời gian trạng thái bất nhất? | Không gọi pending = đã hoàn tất. |
-| DSAR/deletion cases còn unresolved copies. | Có nơi nào chưa xử lý? | Cần phản ánh ngoại lệ/retention hợp lệ. |
-| Backup sets không có Owner hoặc hết mục đích. | Có kho dữ liệu vô chủ? | Một backup phục hồi cần giữ hợp lệ vẫn cần Owner. |
-| Backup immutability quá rộng/quá hạn. | Bảo vệ ransomware có biến thành giữ vô hạn? | Immutability có ích khi scope/TTL phù hợp. |
-| Tỷ lệ restore drill pass cả privacy tests. | Khôi phục có tránh resurrection? | Test phải bao gồm dữ liệu xóa sau backup point. |
-| Quyền admin/KMS/export quá rộng. | Ai có thể đọc/xóa/giải mã toàn bộ dữ liệu? | Read-only cũng có rủi ro tiết lộ. |
-| Public/signed URL không có hạn/recipient. | Có dữ liệu bị chia sẻ rộng hoặc quá lâu? | Link hết hạn không thu hồi file đã được tải. |
-| Thời hạn/log/cache/derivative lệch source policy. | Các bản copy có vượt mục đích? | Một derivative có thể có policy riêng nếu được đánh giá. |
-| Backup/replica vùng chưa được review. | Có nơi lưu/đối tác/pháp luật mới? | Region chính không nêu hết luồng dữ liệu. |
-| Số sự cố chứa bản sao phục hồi sai. | Có lỗi privacy xuất hiện sau failover? | Không phát hiện lỗi có thể do thiếu monitoring. |
-| Tỷ lệ xóa có evidence ở từng tầng. | Có thể phản hồi chính xác cho người yêu cầu? | Bằng chứng không cần raw personal file. |
+| Objects missing `purpose_ref`/`retention_policy_ref`. | Is data kept without knowing why? | Present metadata doesn't prove purpose is lawful. |
+| Orphaned objects unmapped to subjects/owners. | Were objects abandoned by failed uploads/DBs? | Never blindly delete if retention duties may exist. |
+| Noncurrent versions past retention conditions. | Is lifecycle cleanup working? | Account for holds and needed recoverability. |
+| Lingering multipart uploads / temp files. | Does sensitive data live outside primary lists? | Reckless cleanup can break active uploads. |
+| Replica/delete lag past operational threshold. | Are states inconsistent for too long? | Never call pending “complete”. |
+| DSAR/deletion cases with unresolved copies. | Which locations remain open? | Reflect valid exceptions/retention. |
+| Backup sets lacking owners or past purpose. | Are there unowned data stores? | Valid recovery backups still require owners. |
+| Overbroad/expired backup immutability. | Did ransomware defense become infinite retention? | Immutability works only with scoped TTLs. |
+| % restore drills passing privacy tests. | Does recovery prevent resurrection? | Tests must include post-backup deletions. |
+| Overbroad admin/KMS/export privileges. | Who can read/delete/decrypt everything? | Read-only access still carries disclosure risk. |
+| Public/signed URLs lacking expiries/recipients. | Is data shared too broadly or too long? | Expiring links doesn't wipe downloaded copies. |
+| Log/cache/derivative retention diverging from source. | Do copies outlive purposes? | Derivatives may carry distinct assessed policies. |
+| Unreviewed backup/replica regions. | Are there new locations/partners/laws? | Primary region doesn't reveal full data flows. |
+| Incidents involving wrongly restored copies. | Did failover cause privacy errors? | Zero logged incidents may just mean blind monitoring. |
+| % deletions evidenced across every layer. | Can requesters get accurate answers? | Evidence needs no raw personal files. |
 
-**Không diễn giải chỉ số “xóa càng nhanh càng tốt” một cách tuyệt đối**: cần tránh xóa sớm chứng từ hoặc dữ liệu phải giữ theo nghĩa vụ hợp lệ. Mục tiêu là **đúng thời điểm, đúng phạm vi, đúng quyền và có bằng chứng**.
+**Never interpret “delete as fast as possible” as an absolute goal**: avoid prematurely wiping vouchers or obligated records. Target **right timing, right scope, right permissions, and verifiable evidence**.
 
-## 42. Quản trị thay đổi storage/backup mà không phá retention
+## 42. Managing Storage/Backup Changes Without Breaking Retention
 
-Các thay đổi có thể ảnh hưởng quyền riêng tư dù không sửa giao diện: bật versioning, đổi lifecycle, cấu hình replica, bật object lock, chọn cold tier, đổi KMS key custody, tăng backup frequency, thêm vendor, đổi CDN hoặc đưa file sang AI pipeline.
+Changes affecting privacy without touching UIs include: enabling versioning, altering lifecycles, adding replicas, enabling object locks, picking cold tiers, shifting KMS key custody, raising backup frequency, adding vendors, altering CDNs, or feeding files to AI pipelines.
 
-### Ma trận thay đổi
+### Change Matrix
 
-| Thay đổi | Điều phải kiểm tra lại |
+| Change | What Must Be Re-verified |
 |---|---|
-| **Bật versioning** | Noncurrent cleanup, delete markers, object versions và storage cost. |
-| **Đổi lifecycle rule** | TTL/triggers đúng theo retention schedule; test không xóa nhầm dữ liệu cần giữ. |
-| **Thêm replica/region** | Luật/điều kiện cross-border khi cần, quyền, KMS, delete propagation. |
-| **Tăng backup retention** | Purpose phục hồi, tính cần thiết, dữ liệu nhạy cảm, quyền và immutability. |
-| **Bật immutable backup** | Scope/duration, legal hold, DSAR và restore protection. |
-| **Chuyển provider** | Metadata/versions/multipart, quyền, hợp đồng, bản sao ở bên cũ. |
-| **Đổi signed URL/CDN** | Thời hạn, kênh, sự kiện hết quyền, cache và recipient. |
-| **Thêm OCR/thumbnail/AI** | Derivatives, lineage, purpose, field minimization, quyền và retention. |
-| **Dùng log mới/monitoring SaaS** | PII trong key/log, bên nhận, retention và access. |
-| **Thay restore runbook** | Không phục sinh xóa/hạn chế, restore staging, integrity và chính sách tenant. |
+| **Enable versioning** | Noncurrent cleanup, delete markers, object versions, storage costs. |
+| **Change lifecycle rule** | TTL/triggers match schedule; tests prevent wiping obligated data. |
+| **Add replica/region** | Cross-border rules/laws where needed, access, KMS, delete propagation. |
+| **Increase backup retention** | Recovery purpose, necessity, sensitive data, access, immutability. |
+| **Enable immutable backups** | Scope/duration, legal holds, DSARs, restore protection. |
+| **Switch providers** | Metadata/versions/multipart, permissions, contracts, legacy provider copies. |
+| **Change signed URLs/CDN** | Lifetimes, channels, revocation events, caches, recipients. |
+| **Add OCR/thumbnails/AI** | Derivatives, lineage, purposes, field minimization, access, retention. |
+| **Adopt new log/monitoring SaaS** | PII in keys/logs, recipients, retention, access. |
+| **Change restore runbook** | No resurrection of deletes/restrictions, restore staging, integrity, tenant rules. |
 
-**Quy trình thay đổi:** diff chính sách → Owner/Privacy/Security review theo rủi ro → test trước phát hành → triển khai có rollback hợp lý → giám sát drift → kiểm tra hậu deploy → cập nhật inventory/policy version. Nếu phát hiện dữ liệu đã bị cung cấp hoặc phục hồi ngoài phạm vi, cần chuyển **incident/privacy assessment**, không chỉ đổi lại config.
+**Change workflow:** policy diff → risk-based Owner/Privacy/Security review → pre-release tests → rollout with safe rollback → drift monitoring → post-deploy check → update inventory/policy version. If data was already served or restored out of scope, escalate to **incident/privacy assessment** instead of silently reverting configs.
 
-## 43. Những hiểu lầm thường gặp
+## 43. Common Misconceptions
 
-1. **“Xóa record DB nghĩa là xóa file.”** Object bytes có thể còn.
-2. **“HTTP 204 chứng minh mọi bản sao đã xóa.”** Chỉ chứng minh kết quả giao tiếp của thao tác cụ thể.
-3. **“Tắt hiển thị là xóa vật lý.”** UI không cho biết versions/backup.
-4. **“Delete marker xóa sạch các version cũ.”** Nhiều hệ thống còn noncurrent versions.
-5. **“Bật lifecycle rule là được giữ bao lâu tùy thích.”** Cần căn cứ và policy có thẩm quyền.
-6. **“Đưa sang cold tier là đã xóa.”** Đó là chuyển lớp lưu trữ.
-7. **“Backup là archival.”** Mục đích/phạm vi khác.
-8. **“Có replica là không cần backup.”** Replication có thể sao lỗi/xóa.
-9. **“Có backup là không cần versioning.”** Tùy mục tiêu và kiến trúc; mỗi cơ chế có giới hạn.
-10. **“RPO ngắn yêu cầu giữ mọi backup vô hạn.”** RPO khác retention.
-11. **“Backup không phải dữ liệu cá nhân vì không ai mở.”** Nội dung vẫn có thể nhận diện.
-12. **“WORM miễn mọi nghĩa vụ xóa.”** Cần xem luật, scope, thời hạn và điều kiện giữ.
-13. **“Legal hold áp toàn bucket cho tiện.”** Có thể giữ dư dữ liệu.
-14. **“Bật immutability càng lâu càng an toàn.”** Có thể tăng lưu giữ và xung đột privacy.
-15. **“Khôi phục checksum đúng nghĩa là privacy đúng.”** Có thể trả sai chủ thể hoặc dữ liệu đã xóa.
-16. **“Restore không cần deletion ledger.”** Restore point cũ có thể hồi sinh file đã xóa.
-17. **“Tombstone chính là xóa vật lý.”** Thường là trạng thái cần phối hợp downstream.
-18. **“Ledger được giữ vĩnh viễn, không cần quản trị.”** Ledger có thể là dữ liệu cá nhân.
-19. **“Xóa active có nghĩa replica cũng xóa.”** Tùy cách replication và độ trễ.
-20. **“CDN hết hạn source là hết hạn cache.”** Cần kiểm tra TTL/invalidation.
-21. **“Signed URL không thể chia sẻ vì đã ký.”** Có thể là bearer link.
-22. **“Private bucket bảo đảm đúng người nhận.”** API cấp URL có thể authorize sai.
-23. **“Object key không phải PII.”** Có thể chứa tên/email/ID có thể nhận diện.
-24. **“Metadata không cần retention.”** Metadata và logs có thể là dữ liệu cá nhân.
-25. **“Tệp tạm chưa commit nên không xử lý dữ liệu.”** Multipart/temp vẫn có nội dung.
-26. **“Thumbnail/OCR không phải bản copy.”** Có thể làm lộ nội dung nguồn.
-27. **“Hủy KMS alias là crypto-shred.”** Có thể còn key backup và plaintext.
-28. **“BYOK nghĩa là vendor không thể giải mã.”** Phải xem key custody và quyền thực.
-29. **“Backup operator đương nhiên cần đọc hết PII.”** Cần tách quyền phục hồi và quyền xem bản rõ khi phù hợp.
-30. **“Cùng email = cùng quyền B2B/B2C.”** Tenant/program context khác.
-31. **“Khôi phục membership cũ không ảnh hưởng privacy.”** Có thể tái cấp quyền bị thu hồi.
-32. **“Vendor cũ hết hợp đồng nên dữ liệu biến mất.”** Còn backup, log, snapshots.
-33. **“Backup ở nước khác tự hợp lệ vì chỉ phục hồi.”** Cần đánh giá data flow/luật khi áp dụng.
-34. **“Một policy 365 ngày dùng cho mọi file.”** Mục đích và nghĩa vụ khác.
-35. **“Giữ càng nhiều càng giúp DSAR.”** Thu dư làm tăng rủi ro và trái minimization.
-36. **“Đã có audit nên khỏi chặn public ACL.”** Audit thường phát hiện sau lộ.
-37. **“Không có báo cáo lộ nghĩa là an toàn.”** Người dùng có thể không biết.
-38. **“Restoration và xóa là trách nhiệm riêng hai team.”** Phải phối hợp trên cùng vòng đời.
-39. **“Chỉ cần test UI sau restore.”** Cần test object versions, access, cache và ledger.
-40. **“Nếu khó xóa backup, nói đã xóa mọi nơi cho đơn giản.”** Phải phản hồi chính xác và quản trị ngoại lệ.
-41. **“Bản sao encrypted chắc chắn không là PII.”** Quyền giải mã/metadata vẫn cần đánh giá.
-42. **“Một bản restore thành công đủ dùng mãi.”** Cần test lại khi kiến trúc/vendor/policy đổi.
+1. **“Deleting the DB row deletes the file.”** Object bytes may persist.
+2. **“HTTP 204 proves all copies are gone.”** Only proves one specific API call succeeded.
+3. **“Hiding in UI equals physical deletion.”** UIs ignore versions and backups.
+4. **“A delete marker wipes old versions.”** Many platforms retain noncurrent versions.
+5. **“Setting a lifecycle rule lets us keep data as long as we want.”** Requires valid basis and authorized policy.
+6. **“Moving to cold tier means deleted.”** It is only a storage tier transition.
+7. **“Backups are archives.”** Distinct purposes and scopes.
+8. **“Replication means no backup needed.”** Replication mirrors bugs and deletes too.
+9. **“Backups mean no versioning needed.”** Architecture-dependent; each has distinct limits.
+10. **“Short RPO requires keeping all backups forever.”** RPO differs from retention.
+11. **“Backups aren't personal data because nobody opens them.”** Contents remain identifiable.
+12. **“WORM waives all erasure duties.”** Check law, scope, durations, and preservation terms.
+13. **“Applying legal holds bucket-wide is convenient.”** Causes over-retention.
+14. **“Longer immutability is always safer.”** Increases retention and privacy conflicts.
+15. **“Checksum match after restore means privacy is intact.”** May still expose wrong subjects or deleted files.
+16. **“Restores don't need deletion ledgers.”** Old restore points resurrect deleted files.
+17. **“Tombstones are physical deletion.”** Usually a coordination state for downstream systems.
+18. **“Ledgers live forever without governance.”** Ledgers themselves can constitute personal data.
+19. **“Deleting active objects automatically deletes replicas.”** Depends on replication semantics and lag.
+20. **“Expiring origin expires CDN cache.”** Check TTLs and invalidation.
+21. **“Signed URLs can't be shared because they're signed.”** Often act as bearer links.
+22. **“Private buckets guarantee the right recipient.”** Link-issuing APIs can still mis-authorize.
+23. **“Object keys aren't PII.”** They can contain identifying names, emails, or IDs.
+24. **“Metadata needs no retention.”** Metadata and logs can hold personal data.
+25. **“Uncommitted temp files don't count as processed data.”** Multipart/temp blobs hold full content.
+26. **“Thumbnails/OCR aren't copies.”** They still disclose source content.
+27. **“Deleting a KMS alias is crypto-shredding.”** Key backups and plaintext may remain.
+28. **“BYOK means the vendor cannot decrypt.”** Examine actual key custody and grants.
+29. **“Backup operators naturally need to read all PII.”** Separate restore privileges from plaintext reading where feasible.
+30. **“Same email = same B2B/B2C permissions.”** Tenant/program contexts differ.
+31. **“Restoring old memberships doesn't affect privacy.”** Can reinstate revoked access.
+32. **“Old vendor contract ended so data vanished.”** Backups, logs, and snapshots remain.
+33. **“Cross-border backups are auto-lawful since they're only for recovery.”** Assess data flows and applicable laws.
+34. **“One 365-day policy fits every file.”** Purposes and duties differ.
+35. **“Keeping more helps answer DSARs.”** Hoarding inflates risk and violates minimization.
+36. **“We have audits so we don't need public-ACL blocks.”** Audits detect breaches after exposure.
+37. **“No breach reports means we're safe.”** Users may simply be unaware.
+38. **“Restores and deletions belong to two unrelated teams.”** Must coordinate across one lifecycle.
+39. **“Testing UI after restore is enough.”** Must verify object versions, permissions, caches, and ledgers.
+40. **“If deleting backups is hard, just say deleted everywhere.”** Respond accurately and govern exceptions.
+41. **“Encrypted copies aren't PII.”** Decryption rights and metadata still require evaluation.
+42. **“One successful restore test lasts forever.”** Re-test whenever architecture, vendors, or policies change.
 
-## 44. Bài tập tình huống có lời giải
+## 44. Scenario Exercises with Solutions
 
-### Bài 1 — Xóa current object nhưng còn version cũ
+### Exercise 1 — Current Object Deleted While Old Version Remains
 
-**Tình huống:** avatar có V1 và V2. UI xóa ảnh, nhưng version API vẫn truy được V1.
+**Scenario:** An avatar has V1 and V2. The UI deletes the image, yet the versioned API still returns V1.
 
-**Lời giải gợi ý:** Kiểm tra versioning, delete marker, noncurrent lifecycle và điều kiện giữ. Không gọi “xóa hoàn tất” khi còn version phải xử lý. Có thể cần hạn chế truy cập trước và reconciliation sau.
+**Suggested solution:** Inspect versioning, delete markers, noncurrent lifecycles, and retention conditions. Never mark “deletion complete” while versions require cleanup. Restrict access upfront and reconcile afterward.
 
-### Bài 2 — Một chính sách cho mọi bucket
+### Exercise 2 — One Policy Across All Buckets
 
-**Tình huống:** đội Storage đặt mọi tệp giữ cùng một khoảng thời gian vì thuận tiện chi phí.
+**Scenario:** Storage Ops gives all files the same retention duration for cost simplicity.
 
-**Lời giải gợi ý:** Phân loại avatar, ticket, chứng chỉ, tệp tạm, log và backup; xác định purpose, retention trigger, luật/hợp đồng và ngoại lệ. Một thời hạn kỹ thuật không thay lịch có thẩm quyền.
+**Suggested solution:** Classify avatars, tickets, certificates, temp files, logs, and backups; define purposes, triggers, laws/contracts, and exceptions. Technical windows cannot replace authoritative schedules.
 
-### Bài 3 — Backup phục hồi tệp đã xóa
+### Exercise 3 — Backup Restores a Deleted File
 
-**Tình huống:** người học xóa file sau backup T1; restore T1 làm file hiện lại.
+**Scenario:** A learner deletes a file after backup T1; restoring T1 brings the file back.
 
-**Lời giải gợi ý:** Cần ledger quyết định xóa độc lập, quarantine restore, reapply deletion/restriction và test trước go-live. RPO/RTO không cho phép phục vụ dữ liệu đã xóa ngoài phạm vi.
+**Suggested solution:** Maintain an independent deletion-decision ledger, quarantine restores, reapply deletions/restrictions, and test before go-live. RPO/RTO never justify serving out-of-scope deleted data.
 
-### Bài 4 — Snapshot và replication
+### Exercise 4 — Snapshots vs. Replication
 
-**Tình huống:** đội hạ tầng nói có replication nên không cần backup riêng.
+**Scenario:** Infra claims replication removes the need for separate backups.
 
-**Lời giải gợi ý:** Replication có thể sao lỗi/xóa, không bảo đảm restore point trước sự cố. Chọn chiến lược theo BCP, RPO/RTO và privacy retention; không nhân dữ liệu không cần.
+**Suggested solution:** Replication propagates errors and deletes, failing to guarantee clean pre-incident restore points. Choose strategies balancing BCP, RPO/RTO, and privacy retention without needless duplication.
 
-### Bài 5 — WORM trên mọi đính kèm Support
+### Exercise 5 — WORM Across All Support Attachments
 
-**Tình huống:** Security muốn giữ tất cả tệp hỗ trợ bất biến vĩnh viễn để chống ransomware.
+**Scenario:** Security wants all support files immutable forever to resist ransomware.
 
-**Lời giải gợi ý:** Đánh giá phạm vi/TTL và tác hại; WORM có thể cần cho backup set có mục tiêu phục hồi, nhưng không biện minh giữ mọi attachment mãi mãi. Phối hợp pháp luật, quyền xóa, immutability và restore gate.
+**Suggested solution:** Bound scope, TTLs, and harms; WORM may fit defined recovery backup sets, yet cannot justify keeping all attachments forever. Coordinate law, erasure rights, immutability, and restore gates.
 
-### Bài 6 — Signed URL và quyền bị thu hồi
+### Exercise 6 — Signed URLs and Revoked Permissions
 
-**Tình huống:** admin doanh nghiệp A nhận link chứng chỉ có thời hạn dài; sau đó mất quyền chương trình.
+**Scenario:** Enterprise A's admin gets a long-lived certificate link and later loses program access.
 
-**Lời giải gợi ý:** Phân biệt cấp link và quyền download thực, hạn TTL/kênh/gateway nếu cần, đối soát quyền còn hiệu lực, không coi chữ ký URL là recipient authentication.
+**Suggested solution:** Separate link issuance from real download authorization; cap TTLs, proxy through gateways where needed, and recheck live roles—never treat URL signatures as recipient authentication.
 
-### Bài 7 — Tên object chứa email
+### Exercise 7 — Object Names Containing Emails
 
-**Tình huống:** bucket private nhưng logs lưu URL `user@example.org/medical.pdf`.
+**Scenario:** Private bucket logs store URLs like `user@example.org/medical.pdf`.
 
-**Lời giải gợi ý:** Key/log chứa PII, có thể tới SIEM/vendor. Dùng opaque IDs, giới hạn log/retention, xem người nhận và chuyển đổi dần key; không chỉ sửa UI.
+**Suggested solution:** Keys/logs hold PII potentially flowing to SIEM/vendors. Adopt opaque IDs, limit logs/retention, review recipients, and migrate keys gradually—don't merely mask the UI.
 
-### Bài 8 — Crypto-shredding nhầm
+### Exercise 8 — Flawed Crypto-Shredding
 
-**Tình huống:** đội vận hành hủy một khóa, nhưng backup khóa và file CSV bản rõ vẫn còn.
+**Scenario:** Ops destroys one key while key backups and plaintext CSVs stay intact.
 
-**Lời giải gợi ý:** Không kết luận dữ liệu không thể đọc. Kiểm tra key hierarchy, backups, phiên bản/copy khác, derivative và quyền recipient; crypto-erasure có điều kiện và cần chứng cứ.
+**Suggested solution:** Never claim data is unreadable. Inspect key hierarchies, backups, versions/copies, derivatives, and recipient rights; crypto-erasure is conditional and requires proof.
 
-### Bài 9 — Chứng chỉ B2C và báo cáo B2B
+### Exercise 9 — B2C Certificates in B2B Reports
 
-**Tình huống:** admin doanh nghiệp lọc theo email để tải mọi chứng chỉ của nhân viên.
+**Scenario:** An enterprise admin filters by email to download every employee certificate.
 
-**Lời giải gợi ý:** Email không chứng minh program scope. Cần mapping khóa được phân công, role tenant/program, field allowlist, test B2C/B2B và bảo vệ signed URLs.
+**Suggested solution:** Email does not prove program scope. Enforce assigned-course mapping, tenant/program roles, field allowlists, B2C/B2B tests, and protected signed URLs.
 
-### Bài 10 — Backup khác region
+### Exercise 10 — Cross-Region Backups
 
-**Tình huống:** bản sao dự phòng được tạo ở một vùng ngoài quốc gia lưu trữ chính.
+**Scenario:** Backups are replicated to a region outside the primary storage country.
 
-**Lời giải gợi ý:** Xác định vùng, bên nhận, key custody, quyền hỗ trợ, retention/replication và điều kiện luật chuyển dữ liệu khi áp dụng. Không chỉ nhìn region chính.
+**Suggested solution:** Identify regions, recipients, key custody, support access, retention/replication, and cross-border transfer rules where applicable. Look beyond the primary region.
 
-### Bài 11 — Thumbnail chưa bị xóa
+### Exercise 11 — Thumbnail Left Behind
 
-**Tình huống:** file nguồn của ticket bị xóa hợp lệ, nhưng thumbnail công khai vẫn tồn tại.
+**Scenario:** A ticket's source file is validly deleted yet its public thumbnail persists.
 
-**Lời giải gợi ý:** Cần lineage source→derivative, hạn chế truy cập, CDN invalidation và verify. Không chỉ xử lý bytes nguồn.
+**Suggested solution:** Enforce source→derivative lineage, access restriction, CDN invalidation, and verification. Never clean only source bytes.
 
-### Bài 12 — Object lock và legal hold
+### Exercise 12 — Object Lock vs. Legal Hold
 
-**Tình huống:** một object bị lock dù hold case đã kết thúc.
+**Scenario:** An object stays locked even after its legal hold case ended.
 
-**Lời giải gợi ý:** Xác minh quyền, điều kiện lock/retention theo provider, thẩm quyền gỡ hold và policy disposition. Không xóa mù nếu có nghĩa vụ khác; không giữ quá hạn vì không có Owner.
+**Suggested solution:** Verify permissions, provider lock/retention semantics, hold-release authority, and disposition policies. Never delete blindly if other duties remain; never keep past expiry without an owner.
 
-### Bài 13 — Ransomware và restore staging
+### Exercise 13 — Ransomware and Restore Staging
 
-**Tình huống:** đội Ops test restore trên bucket công khai để thao tác nhanh.
+**Scenario:** Ops tests a restore into a public bucket for speed.
 
-**Lời giải gợi ý:** Dữ liệu backup vẫn là dữ liệu cá nhân; dùng vùng cô lập với quyền, mã hóa, TTL, không public; dọn staging, test privacy và hậu kiểm.
+**Suggested solution:** Backup data remains personal data; use isolated environments with access controls, encryption, TTLs, and no public access; purge staging, run privacy tests, and audit afterward.
 
-### Bài 14 — DSAR báo hoàn thành sai
+### Exercise 14 — Misleading DSAR Completion Notice
 
-**Tình huống:** hệ thống trả “xóa mọi nơi” sau khi xóa một object current, nhưng replica và backup còn theo quy trình.
+**Scenario:** System reports “deleted everywhere” after removing the current object, while replicas and backups remain per workflow.
 
-**Lời giải gợi ý:** Ghi status đúng từng tầng và ngoại lệ hợp lệ, hạn chế truy cập, backup expiry và restore protection. Phản hồi người học trung thực trong phạm vi luật/quy trình, không hứa điều chưa chứng minh.
+**Suggested solution:** Track per-layer status and valid exceptions, restrict access, govern backup expiry, and enforce restore guards. Reply honestly within legal/procedural scope without unverified promises.
 
-### Bài 15 — Kéo dài backup để giảm rủi ro mất dữ liệu
+### Exercise 15 — Extending Backups to Reduce Data-Loss Risk
 
-**Tình huống:** BCP muốn tăng thời gian giữ bản sao gấp nhiều lần.
+**Scenario:** BCP proposes multiplying backup retention severalfold.
 
-**Lời giải gợi ý:** Đánh giá RPO/RTO và nhu cầu phục hồi, phân loại dữ liệu, số bản sao, mục đích, quyền, backup immutability, chi phí và điều kiện luật. Tăng retention là thay đổi processing cần review tương xứng.
+**Suggested solution:** Assess RPO/RTO and recovery needs, data classes, copy counts, purposes, permissions, immutability, costs, and legal rules. Extending retention is a processing change requiring proportionate review.
 
-## 45. Checklist trước khi phát hành object storage và backup
+## 45. Pre-Release Object Storage and Backup Checklist
 
-- [ ] **Inventory:** mọi bucket, object category, Owner và mục đích xử lý đã rõ?
-- [ ] **Object identity:** có opaque object ref và mapping tenant/subject tin cậy?
-- [ ] **Data minimization:** không thu tệp/field/metadata ngoài mục đích cần?
-- [ ] **Key naming:** không đưa trực tiếp email, số điện thoại, thông tin nhạy cảm vào key/URL?
-- [ ] **Classification:** avatar, ticket, chứng chỉ, file tạm, log và export có chính sách riêng?
-- [ ] **Retention trigger:** mốc bắt đầu tính theo sự kiện đúng, không đếm tùy tiện?
-- [ ] **Thời hạn:** lịch/tiêu chí đã được Data Owner và đầu mối thẩm quyền phê duyệt?
-- [ ] **Legal hold:** case-scoped, có Owner/review/điều kiện gỡ; không áp vô hạn toàn bucket?
-- [ ] **Lifecycle mapping:** policy được thực thi thật theo provider và đã test sai lệch?
-- [ ] **Noncurrent versions:** cách xử lý và thời hạn version cũ đã có?
-- [ ] **Delete markers:** hiểu hành vi xóa theo provider, không nhầm với xóa hết bytes?
-- [ ] **Object lock/WORM:** phạm vi/thời hạn/ngoại lệ được đánh giá với quyền riêng tư?
-- [ ] **Storage classes:** chuyển cold/archive không thay căn cứ giữ dữ liệu?
-- [ ] **Multipart/temp:** upload bỏ dở, scan/OCR worker scratch files được cleanup?
-- [ ] **Derivatives:** thumbnail, OCR, transcript, embedding và index có lineage và quyền?
-- [ ] **Replication:** vùng, deletion semantics, độ trễ và quyền vùng phụ đã được test?
-- [ ] **Cross-border:** vendor/region/support/backup có xem điều kiện luật/chia sẻ khi áp dụng?
-- [ ] **CDN:** TTL/invalidation và cache sau xóa/thu hồi được đánh giá?
-- [ ] **IAM:** roles theo nhiệm vụ; không có `READ_ALL` hoặc `EXPORT_ALL` vô cớ?
-- [ ] **B2B/B2C:** program/tenant/record authorization tại backend, không dựa email domain?
-- [ ] **Public access:** private data không public; bucket ACL/policy có guardrails?
-- [ ] **Signed URLs:** cấp sau authorization, TTL/method/recipient phù hợp, không lộ token trong log?
-- [ ] **Encryption:** in transit/at rest phù hợp, không dùng mã hóa để bỏ qua purpose?
-- [ ] **Key custody:** ai giải mã, backup key, rotation và restore access đã được xem?
-- [ ] **Crypto-erasure:** không claim khi còn plaintext, key copies hoặc bản dẫn xuất?
-- [ ] **Backup types:** full/incremental/differential/snapshot/PITR và chuỗi phụ thuộc rõ?
-- [ ] **RPO/RTO:** đáp ứng BCP và không dùng mục tiêu phục hồi để giữ PII vô hạn?
-- [ ] **Backup retention:** có scope/Owner/thời hạn, tách với active và legal hold?
-- [ ] **Backup immutability:** có đủ chống ransomware nhưng không vượt mục đích?
-- [ ] **Restore ledger:** quyết định xóa/sửa/hạn chế có thể tồn tại qua bản backup cũ?
-- [ ] **Restore quarantine:** dữ liệu không mở phục vụ trước reconcile?
-- [ ] **No-resurrection test:** test file xóa sau backup point và role bị thu hồi?
-- [ ] **Metadata consistency:** object/DB/tenant/versions và chính sách có đồng bộ sau restore?
-- [ ] **Rights workflow:** search, xóa/sửa/hạn chế/truy xuất và exceptions theo luật?
-- [ ] **DSAR response:** không báo “đã xóa hoàn toàn” khi chưa có bằng chứng hoặc còn ngoại lệ?
-- [ ] **Backups/vendors:** có data flow, hợp đồng, quyền hỗ trợ và status bản sao?
-- [ ] **Offboarding:** khóa/service account, logs, snapshots, backups và vendor copies được đối soát?
-- [ ] **Audit:** ghi quyết định/scope/version, không lưu raw PII/signed URLs/keys dư?
-- [ ] **Orphan detection:** có quét object thiếu metadata, worker files và version cũ?
-- [ ] **Change review:** đổi lifecycle, tier, region, lock, AI, KMS, export, backup có trigger?
-- [ ] **Incident response:** có đường xử lý data exposure hoặc resurrection sau restore?
-- [ ] **Testing:** negative tests cho cross-tenant, old version, CDN, restore, hold và rights?
-- [ ] **RACI:** Data Owner, Privacy/Legal, Ops, Security, Product/Vendor rõ?
-- [ ] **Evidence:** có kết quả thực, log đã giảm dữ liệu và Owner cho blockers?
-- [ ] **Không overclaim:** không tuyên bố “xóa mọi nơi” từ một response HTTP hoặc giao diện trống?
+- [ ] **Inventory:** all buckets, object categories, owners, and purposes documented?
+- [ ] **Object identity:** opaque object refs and trusted tenant/subject mappings used?
+- [ ] **Data minimization:** no files/fields/metadata collected beyond necessary purpose?
+- [ ] **Key naming:** direct emails, phone numbers, and sensitive text excluded from keys/URLs?
+- [ ] **Classification:** separate policies for avatars, tickets, certificates, temp files, logs, exports?
+- [ ] **Retention triggers:** clocks start on valid events, never arbitrary milestones?
+- [ ] **Durations:** schedules/criteria approved by Data Owners and authorized teams?
+- [ ] **Legal holds:** case-scoped with owner/review/release; never blanket bucket locks?
+- [ ] **Lifecycle mapping:** policies enforced per real provider behavior and tested for drift?
+- [ ] **Noncurrent versions:** handling and retention for old versions defined?
+- [ ] **Delete markers:** provider delete semantics understood, never confused with full byte wipe?
+- [ ] **Object lock/WORM:** scope/duration/exceptions evaluated against privacy rights?
+- [ ] **Storage classes:** cold/archive tiers never substituted for valid retention grounds?
+- [ ] **Multipart/temp:** aborted uploads and scan/OCR worker scratch files cleaned up?
+- [ ] **Derivatives:** thumbnails, OCR, transcripts, embeddings, and indexes have lineage and access controls?
+- [ ] **Replication:** regions, delete semantics, lag, and standby permissions tested?
+- [ ] **Cross-border:** vendors, regions, support, and backups evaluated for transfer/sharing rules?
+- [ ] **CDN:** TTLs/invalidation and post-delete/revocation caching assessed?
+- [ ] **IAM:** task-scoped roles; no unjustified `READ_ALL` or `EXPORT_ALL`?
+- [ ] **B2B/B2C:** program/tenant/record authorization enforced at backend, never email domains?
+- [ ] **Public access:** private data stays non-public; bucket ACL/policy guardrails active?
+- [ ] **Signed URLs:** issued post-authorization, scoped TTL/methods/recipients, omitted from logs?
+- [ ] **Encryption:** appropriate in transit/at rest; never used to bypass purpose limitation?
+- [ ] **Key custody:** decryption access, key backups, rotation, and restore access reviewed?
+- [ ] **Crypto-erasure:** never claimed while plaintext, key copies, or derivatives persist?
+- [ ] **Backup types:** full/incremental/differential/snapshot/PITR chains mapped?
+- [ ] **RPO/RTO:** meets BCP without using recovery targets to hold PII forever?
+- [ ] **Backup retention:** scoped with owner/duration, separated from active data and holds?
+- [ ] **Backup immutability:** strong against ransomware without exceeding purpose?
+- [ ] **Restore ledger:** deletion/edit/restriction decisions survive restoring older backups?
+- [ ] **Restore quarantine:** recovered data blocked from serving before reconciliation?
+- [ ] **No-resurrection tests:** tested with post-backup deleted files and revoked roles?
+- [ ] **Metadata consistency:** object/DB/tenant/versions and policies stay aligned post-restore?
+- [ ] **Rights workflow:** discovery, erasure/rectification/restriction/access, and exceptions match law?
+- [ ] **DSAR responses:** never claim “fully deleted” without evidence or while exceptions stay?
+- [ ] **Backups/vendors:** data flows, contracts, support access, and copy statuses tracked?
+- [ ] **Offboarding:** keys/service accounts, logs, snapshots, backups, and vendor copies reconciled?
+- [ ] **Audits:** log decisions/scope/versions without storing raw PII, signed URLs, or excess keys?
+- [ ] **Orphan detection:** scans find unindexed objects, worker files, and stale versions?
+- [ ] **Change reviews:** lifecycle, tier, region, lock, AI, KMS, export, and backup changes trigger checks?
+- [ ] **Incident response:** playbooks handle accidental exposure and post-restore resurrection?
+- [ ] **Testing:** negative tests cover cross-tenant, old versions, CDNs, restores, holds, and rights?
+- [ ] **RACI:** Data Owner, Privacy/Legal, Ops, Security, and Product/Vendor roles clear?
+- [ ] **Evidence:** real outcomes, minimized logs, and owners for blockers recorded?
+- [ ] **No overclaiming:** never declare “deleted everywhere” from one HTTP response or empty UI?
 
-## 46. Tóm tắt và ghi nhớ
+## 46. Summary and Key Takeaways
 
-**Object storage** có nhiều dạng tồn tại của cùng dữ liệu: **object hiện hành, noncurrent versions, metadata, replicas, storage tiers, multipart/temp files, derivatives, cache và exports**. **Backup** giữ những trạng thái để phục hồi khi lỗi; nó có thể chứa dữ liệu **đã bị xóa hoặc hạn chế sau thời điểm backup**. Vì vậy, bài toán không chỉ là “có backup để tránh mất dữ liệu” mà còn là **có cơ chế không tái đưa dữ liệu trái trạng thái quyền riêng tư vào phục vụ**.
+**Object storage** holds multiple incarnations of the same data: **current objects, noncurrent versions, metadata, replicas, storage tiers, multipart/temp files, derivatives, caches, and exports**. **Backups** preserve historical states for failure recovery; they can hold data **deleted or restricted after the backup timestamp**. Consequently, the engineering problem is not just “keeping backups against data loss” but also **preventing stale data from re-entering service against active privacy decisions**.
 
-Hãy áp dụng chuỗi: **Mục đích và retention có thẩm quyền → phân loại object và metadata → IAM/mã hóa/signed URL → lifecycle của active, versions, replica, temp và dẫn xuất → backup/immutability/RPO-RTO → deletion ledger → restore cách ly và privacy reconciliation → quyền chủ thể và phản hồi đúng trạng thái → kiểm thử, bằng chứng và rà soát khi thay đổi**.
+Follow the chain: **Authoritative purpose and retention → object and metadata classification → IAM/encryption/signed URLs → lifecycles across active, versions, replicas, temp, and derivatives → backups/immutability/RPO-RTO → deletion ledger → isolated restore and privacy reconciliation → subject rights and accurate responses → testing, evidence, and change reviews**.
 
-**Thông điệp cuối:** **Sao lưu tốt phải giúp khôi phục dữ liệu cần giữ, không làm sống lại dữ liệu đã được xóa hoặc hạn chế hợp lệ; xóa tốt phải kiểm soát cả bản hoạt động và vòng đời bản sao mà không phá những nghĩa vụ lưu giữ hoặc phục hồi chính đáng.** Quyền riêng tư trong object storage và backup được chứng minh bằng **chính sách đúng mục đích, giới hạn người truy cập, xử lý bản sao thực tế, khôi phục an toàn và bằng chứng kiểm chứng xuyên suốt vòng đời dữ liệu cá nhân**.
+**Final takeaway:** **Good backups recover what must be kept without resurrecting data validly deleted or restricted; good deletion governs both active copies and copy lifecycles without breaking legitimate retention or recovery duties.** Privacy in object storage and backups is proven through **purpose-aligned policies, narrow access controls, real copy handling, safe recovery, and verifiable evidence across the personal data lifecycle**.

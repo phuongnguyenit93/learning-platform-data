@@ -1,61 +1,61 @@
 # Bulk access alert
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **Bulk access alert** là cảnh báo về một hoạt động **đọc, truy vấn, liệt kê, tải, trích xuất, sao chép hoặc phục hồi lượng dữ liệu lớn/bất thường** theo actor, mục đích, tenant và phân loại dữ liệu; phân biệt rõ **phát hiện hành vi** với **chứng minh dữ liệu bị rò rỉ**.
-- Xác định các đường bulk access qua **API/pagination, SQL/JDBC, query results, `COPY`/`pg_dump`, BI, analytics, CDC/ETL, object downloads, snapshots/restore, support SaaS, AI tools và logs**, thay vì chỉ đặt bộ đếm tại nút “Export”.
-- Thiết kế **minimum-safe audit events** ghi identity, action, data product, classification, scope, row/byte counts, thời gian, nguồn/đích và trạng thái mà **không nhân bản raw PII, secrets, URL ký hoặc câu truy vấn chứa literals** trong hệ thống monitoring.
-- Lựa chọn tín hiệu **distinct records/subjects, volume, bytes, data sensitivity, denied requests, query breadth, cross-tenant exposure, unusual destination, new privileges và burst/slow accumulation**, đồng thời hiểu các giới hạn quan sát của từng nguồn.
-- Tính **sliding/tumbling windows, event time, watermark, deduplication, baseline theo workload, allowlist có thời hạn và mức độ tin cậy của phép đo**; tránh cách đếm gây trùng do retry/pagination hoặc bỏ sót truy vấn nền.
-- Xây dựng rules, threshold, risk-based severity và **correlation** có phân biệt actor, workload, tenant, asset, action, purpose và destination; không biến mọi batch job hợp lệ thành incident hoặc bỏ qua một dòng dữ liệu nhạy cảm vì “không đủ lớn”.
-- Minh họa **Spring Boot/Java, SQL, YAML, JSON, Mermaid** cho luồng audit, rule evaluation, alert state machine và test synthetic với những giới hạn kỹ thuật được chỉ rõ.
-- Thiết kế pipeline cảnh báo **an toàn quyền riêng tư**: policy-aware minimization, bounded metric cardinality, RBAC cho SOC, evidence vault, retention/hold và data-subject/tenant scopes.
-- Viết runbook **triage → xác minh phạm vi → containment có kiểm soát → incident response → khắc phục → review rule**, phân biệt **ALERT, SUSPICIOUS, POLICY_VIOLATION, CONFIRMED_READ, CONFIRMED_EXPORT** và bản sao downstream chưa quan sát.
-- Xây dựng **risk register, case study đa tenant, ma trận kiểm thử, bài thực hành và checklist triển khai** giúp chứng minh detector hoạt động trong phạm vi đã kiểm thử, đồng thời báo cáo rõ false positives, false negatives và instrumentation gaps.
+- Explain a **Bulk access alert** as a notification triggered by **reading, querying, listing, downloading, extracting, copying, or restoring unusually large or abnormal volumes of data** relative to actor, purpose, tenant, and data classification—clearly distinguishing **behavior detection** from **proving data exfiltration**.
+- Identify bulk access pathways across **APIs/pagination, SQL/JDBC, query results, `COPY`/`pg_dump`, BI, analytics, CDC/ETL, object downloads, snapshots/restores, support SaaS, AI tools, and logs**, rather than merely placing a counter on an "Export" button.
+- Design **minimum-safe audit events** capturing identity, action, data product, classification, scope, row/byte counts, timestamps, source/destination, and status without duplicating **raw PII, secrets, signed URLs, or queries with literals** inside the monitoring store.
+- Select signals spanning **distinct records/subjects, volume, bytes, data sensitivity, denied attempts, query breadth, cross-tenant scope, unusual destinations, new privileges, and bursts/slow accumulation**, while accounting for each source's observability limits.
+- Implement **sliding/tumbling windows, event time, watermarks, deduplication, workload baselines, time-bounded allowlists, and measurement confidence**—preventing overcounts from retries/pagination or blind spots on background queries.
+- Author rules, thresholds, risk-based severities, and **correlations** across actor, workload, tenant, asset, action, purpose, and destination without paging on every legitimate batch job or ignoring single-record breaches of high-sensitivity data.
+- Illustrate audit pipelines, rule evaluation, alert state machines, and synthetic tests in **Spring Boot/Java, SQL, YAML, JSON, and Mermaid** with explicit technical caveats.
+- Design **privacy-preserving alerting pipelines**: policy-aware minimization, bounded metric cardinality, SOC RBAC, isolated evidence vaults, retention/holds, and tenant/subject scoping.
+- Write runbooks spanning **triage → scope verification → controlled containment → incident response → remediation → rule review**, distinguishing **ALERT, SUSPICIOUS, POLICY_VIOLATION, CONFIRMED_READ, CONFIRMED_EXPORT**, and unverified downstream copies.
+- Build **risk registers, multi-tenant case studies, test matrices, hands-on exercises, and rollout checklists** proving detector behavior within tested bounds while surfacing false positives, false negatives, and instrumentation gaps.
 
-Bài học thuộc chương **Monitoring** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Theo mục tiêu module, giám sát phải phục vụ **kiểm kê, phân loại, purpose limitation, tối thiểu hóa thu thập/chia sẻ, masking, retention, deletion và bảo vệ log, bản sao, dữ liệu kiểm thử**. Hệ thống cảnh báo không được trở thành **một kho dữ liệu nhạy cảm thứ hai** chỉ để phát hiện việc truy cập kho thứ nhất.
+This lesson belongs to the **Monitoring** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. Under the module's goals, monitoring supports **inventorying, classification, purpose limitation, collection/sharing minimization, masking, retention, deletion, and safeguarding logs, copies, and test data**. The alerting pipeline must never become **a second warehouse of sensitive data** solely to monitor access to the first.
 
-## 1. Bulk access alert là gì?
+## 1. What Is a Bulk Access Alert?
 
-**Bulk access alert** là một tín hiệu giám sát cảnh báo rằng **một chủ thể đã thực hiện hoặc cố thực hiện thao tác truy cập dữ liệu có quy mô, tần suất, phạm vi hoặc ngữ cảnh bất thường so với quyền, mục đích và baseline đã được xác minh**.
+A **Bulk access alert** is a monitoring signal warning that **a principal executed or attempted data access at a scale, frequency, scope, or context deviating from verified permissions, purpose, and baselines**.
 
-Ví dụ trong nền tảng đơn hàng đa tenant:
+Examples in a multi-tenant order platform:
 
-- Nhân viên support thường xem 1–5 đơn cho một ticket nhưng vừa xem 8.000 hồ sơ khách trong 15 phút.
-- Workload analytics thường lấy aggregate theo tuần nhưng đột ngột tải raw địa chỉ, phone và email của nhiều tenant.
-- Tài khoản dịch vụ mới được cấp quyền `customers:read_all` rồi gọi API hàng nghìn lần với pagination.
-- Một operator sao chép backup snapshot ra account/region khác và restore thành database mới.
-- Vendor BI có tính năng “view underlying data” và export một bảng vốn chỉ được duyệt hiển thị biểu đồ aggregate.
-- Một tiến trình được phép thực hiện batch reconciliation, nhưng gửi bản sao tới destination chưa duyệt.
+- A support agent normally views 1–5 orders per ticket yet just retrieved 8,000 customer profiles in 15 minutes.
+- An analytics workload normally reads weekly aggregates yet abruptly pulls raw addresses, phones, and emails across multiple tenants.
+- A service account newly granted `customers:read_all` hammers a paginated API thousands of times.
+- An operator copies a backup snapshot to an external account/region and restores a new database.
+- A BI user clicks "view underlying data" and exports a raw table on a dashboard cleared strictly for aggregates.
+- An authorized batch reconciliation job routes output to an unapproved destination.
 
-Ngược lại, **backup định kỳ 10 TB** hoặc **ETL 2 triệu events mỗi đêm** có thể là hành vi hợp lệ trong scope. Detector phải xét **purpose, identity, permission, expected schedule, destination, data sensitivity và approved change**, không chỉ số hàng.
+Conversely, a **scheduled 10 TB backup** or **nightly 2M-event ETL run** may stay completely within approved scope. Detectors must weigh **purpose, identity, permissions, schedules, destinations, data sensitivity, and approved changes** rather than raw row counts alone.
 
-### 1.1. Bulk access không đồng nghĩa bulk export
+### 1.1. Bulk Access Does Not Equal Bulk Exfiltration
 
-- **Read/access:** Actor nhìn hoặc nhận dữ liệu qua API, SQL, browser, support console.
-- **Query scan:** Engine đọc/scans rows để tính aggregate; actor có thể chỉ nhận vài số.
-- **Result transfer:** Rows/bytes được trả về client.
-- **Export:** Kết quả được ghi file/dump/download hoặc gửi sang external destination.
-- **Replication/backup:** Hệ thống tạo bản sao qua data/control plane.
-- **Exfiltration:** Dữ liệu bị đưa ra ngoài ranh giới được phép theo threat model và chứng cứ tương ứng.
+- **Read/access:** Actor views or receives data via API, SQL, browser, or support portal.
+- **Query scan:** Engine scans rows to compute an aggregate; the caller may receive just a single number.
+- **Result transfer:** Rows/bytes returned to a client.
+- **Export:** Results persisted to a file, dump, download, or external sink.
+- **Replication/backup:** System duplicates data across data or control planes.
+- **Exfiltration:** Data crosses unauthorized trust boundaries per threat model and evidence.
 
-Một query quét 10 triệu rows nhưng chỉ trả 1 aggregate **không tương đương** 10 triệu records đã được lộ cho client. Một lần xem duy nhất hồ sơ cực kỳ nhạy cảm **vẫn có thể là vi phạm**, dù không vượt bulk threshold. Vì vậy bulk alert là **một lớp detection**, không thay authorization, DLP, access audit hay incident analysis.
+Scanning 10 million rows to return 1 aggregate **does not mean** 10 million customer records leaked to a client. Conversely, a single read of an ultra-sensitive record **remains a policy violation** even below bulk thresholds. Bulk alerting is **one detection layer**, not a substitute for authorization, DLP, access auditing, or forensic analysis.
 
-### 1.2. Định nghĩa bulk phải dựa vào hoàn cảnh
+### 1.2. Context Defines "Bulk"
 
-Không có ngưỡng phổ quát `1000 rows = incident` cho mọi hệ thống. Có thể cần:
-- Threshold tuyệt đối theo data class.
-- Baseline theo role/workload.
-- Distinct sensitive subjects trong cửa sổ.
-- Volume lệch lịch sử hoặc mục đích.
-- Cross-tenant/recipient changes.
-- Privileged access/backup exceptions.
-- Unusual time/location/network.
-- Combination nhiều tín hiệu có độ tin cậy khác nhau.
+No universal threshold like `1000 rows = incident` fits every system. Rules combine:
+- Absolute thresholds per data class.
+- Role/workload baselines.
+- Distinct sensitive subjects per window.
+- Volume deviations from history or purpose.
+- Cross-tenant or recipient shifts.
+- Privileged access and backup anomalies.
+- Unusual time, location, or network context.
+- Multi-signal combinations carrying explicit confidence ratings.
 
-### 1.3. Ví dụ cảnh báo an toàn
+### 1.3. Privacy-Safe Alert Sample
 
 ```json
 {
@@ -75,73 +75,73 @@ Không có ngưỡng phổ quát `1000 rows = incident` cho mọi hệ thống. 
 }
 ```
 
-Đây là **dữ liệu giả lập**, không phải finding thật. Không đính kèm phone/email, query literal, access token hay raw customer rows vào alert.
+This is **synthetic sample data**, never a live finding. Never embed phones, emails, query literals, access tokens, or raw customer rows inside alerts.
 
-## 2. Mục đích của Bulk access alert trong quản trị dữ liệu
+## 2. Purpose of Bulk Access Alerts in Data Governance
 
-### 2.1. Phát hiện khi access vượt mục đích
+### 2.1. Catching Purpose Creep in Access
 
-Một actor có quyền xem contact cho **một support case** chưa hẳn được phép đọc toàn bộ CRM, xuất file phục vụ personal analytics hoặc chuyển nội dung tới AI không được duyệt. Alert có thể báo:
-- Số subjects đã đọc vượt scope của ticket.
-- Hàng loạt actions ngoài nhiệm vụ.
-- Truy cập nhiều data products không liên quan.
-- Destination/region/recipient khác đã duyệt.
-- Access sau khi case/approval hết hạn.
+Permission to view contact details for **one support case** does not authorize reading the whole CRM, exporting files for ad-hoc analysis, or feeding unapproved AI tools. Alerts catch:
+- Subjects viewed exceeding ticket assignments.
+- Bulk reads outside assigned duties.
+- Access spanning unrelated data products.
+- Destinations, regions, or recipients outside approvals.
+- Access after case closure or grant expiration.
 
-### 2.2. Bổ sung cho prevention
+### 2.2. Complementing Prevention
 
-**Prevention**: RBAC/ABAC, tenant isolation, server-side field allowlist, JIT, scoped tokens, data minimization, denied query/export. **Detection**: audit, volume/anomaly alerts, cross-system correlation. **Response**: triage, revoke/contain, review copies, remediation.
+**Prevention:** RBAC/ABAC, tenant isolation, server-side field allowlists, JIT grants, scoped tokens, minimization, and blocked exports. **Detection:** auditing, volume/anomaly rules, cross-system correlation. **Response:** triage, containment/revocation, copy audits, and remediation.
 
-Một rule alert “support đọc quá nhiều” **không sửa được** sự cố nếu service vẫn dùng DB superuser có thể đọc mọi tenant. Để giảm blast radius phải cải thiện quyền nguồn.
+Alerting on "support over-reading" **cannot fix root risk** if the backend connects as a DB superuser able to query every tenant. Shrink blast radius at the source first.
 
-### 2.3. Phát hiện dữ liệu bị sử dụng ngoài retention
+### 2.3. Spotting Post-Retention Use
 
-Một bulk export đối với dữ liệu đáng lẽ đã hết retention hoặc subject đã được xóa là dấu hiệu cần kiểm tra vòng đời. Hệ monitoring phải biết **retention label, hold/exception và data-as-of**, nhưng không trữ raw subject data vô thời hạn để “soát”.
+Bulk exports hitting expired datasets or deleted subjects flag lifecycle gaps. Monitoring needs visibility into **retention labels, holds/exceptions, and data-as-of** without retaining raw customer rows forever just to verify deletions.
 
-### 2.4. Bảo vệ processor/subprocessor boundaries
+### 2.4. Guarding Processor/Subprocessor Boundaries
 
-Khi bên xử lý dữ liệu hoặc SaaS connector có volume/destination mới, alert là một tín hiệu review **processor access**, contractual purpose và onward transfer. Không mặc định mọi event từ vendor là độc hại; nhiều scheduled batch jobs được phép và có thể rất lớn.
+Volume or destination spikes on SaaS connectors trigger **processor access reviews**, checking contractual purposes and onward transfers. Never treat every vendor spike as malicious—many scheduled batch syncs are legitimate.
 
-### 2.5. Giảm nguy cơ insider và tài khoản bị chiếm
+### 2.5. Mitigating Insider Risk and Account Takeover
 
-Một identity hợp lệ vẫn có thể bị lạm dụng. Những thay đổi về số lượng đối tượng truy cập, thời gian, device, role, origin, destination hoặc case scope hỗ trợ phát hiện **insider abuse, stolen token và misconfiguration**. Alert không phải bằng chứng chắc chắn về động cơ.
+Valid identities can still be abused or stolen. Shifts in distinct subject counts, hours, devices, roles, origins, destinations, or case scopes surface **insider abuse, hijacked tokens, and misconfigurations**—though alerts never prove intent on their own.
 
-### 2.6. Bảo vệ logs của chính monitoring
+### 2.6. Protecting Monitoring Telemetry Itself
 
-Nếu để SOC nhận một CSV raw contact để điều tra bulk reads, hệ thống đã tạo thêm một bản sao nhạy cảm. **Tối giản telemetry và evidence** là điều kiện thiết kế ban đầu, không phải bài toán dọn dẹp về sau.
+Handing SOC a CSV of raw contact records to investigate bulk reads creates a fresh sensitive copy. **Minimal telemetry and isolated evidence** must be baked into initial architecture rather than bolted on later.
 
-## 3. Threat model: kẻ tấn công, lỗi cấu hình và nghiệp vụ hợp lệ
+## 3. Threat Model: Attackers, Misconfigurations, and Legitimate Business
 
-### 3.1. Tác nhân cần xét
+### 3.1. Actors to Model
 
-| Actor | Hành vi có thể có | Ngữ cảnh cần xác minh |
+| Actor | Possible Behavior | Context to Verify |
 |---|---|---|
-| Human support | Xem nhiều hồ sơ/case | JIT, ticket assignment, shift |
-| Data analyst | SQL/JDBC/BI export | Approved data product, scope, output fields |
-| App service | Paginate/retry nhiều lần | Service identity, tenant, endpoint, idempotency |
-| ETL/CDC worker | Read/backfill millions | Schedule, version, initial snapshot |
+| Human support | Views many profiles/cases | JIT grants, ticket assignment, shift |
+| Data analyst | SQL/JDBC/BI exports | Approved data product, scope, output fields |
+| App service | Heavy pagination/retries | Service identity, tenant, endpoint, idempotency |
+| ETL/CDC worker | Reads/backfills millions | Schedule, version, initial snapshot |
 | Backup operator | Snapshot/copy/restore | DR purpose, account, region, KMS |
-| SaaS processor | Export or cache records | Contract, recipient, subprocessor |
-| AI agent/tool | Arbitrary SQL/RAG retrieval | Tool permissions, prompt context, purpose |
-| Attacker with token | Enumerate IDs or export | Changed origin, scope, destination |
-| Misconfigured application | Infinite retry/page loop | Nonmalicious high volume |
-| Security team | Incident evidence collection | Case scope, privileged controls |
+| SaaS processor | Exports or caches records | Contract, recipient, subprocessor |
+| AI agent/tool | Broad SQL/RAG queries | Tool permissions, prompt context, purpose |
+| Attacker with token | Enumerates IDs or dumps data | Origin, scope, destination shifts |
+| Misconfigured app | Infinite retry/page loop | Benign high volume |
+| Security team | Collects incident evidence | Case scope, privileged controls |
 
-### 3.2. Không chỉ là ý định xấu
+### 3.2. Benign and Accidental Sources of Volume
 
-Bulk activity có thể do:
-- Test bị trỏ nhầm production DB.
-- Connector chạy backfill sau deploy.
-- BI notebook có lỗi `SELECT *`.
-- Dữ liệu được phục hồi để điều tra.
-- Service retry tạo audit events lặp.
-- Team migrations copy tables vào temp staging.
-- Support vendor chạy health scan rộng.
-- Backup restore cross-region không được ghi trong inventory.
+Bulk spikes commonly arise from:
+- Test suites accidentally pointed at production DBs.
+- Connectors triggering backfills post-deploy.
+- BI notebooks running buggy `SELECT *` queries.
+- Data restorations during incident triage.
+- Service retries multiplying audit events.
+- Migration scripts staging temporary copies.
+- Vendor support tools running broad health scans.
+- Cross-region DR restores absent from inventories.
 
-Nhiệm vụ của detector là **nhận diện bất thường và cần hành động**, không tự kết luận actor phạm tội hoặc cố ý.
+Detectors must **spot anomalies requiring review**, without declaring criminal intent or malice automatically.
 
-### 3.3. Attack paths điển hình
+### 3.3. Typical Access and Exposure Paths
 
 ```mermaid
 flowchart TD
@@ -165,134 +165,134 @@ flowchart TD
     N -.-> L
 ```
 
-Không phải mọi đường đều quan sát được ở application gateway. Cần **multi-layer instrumentation** và công khai các blind spots.
+Application gateways miss direct DB, BI, and control-plane paths. Combine **multi-layer instrumentation** while explicitly documenting blind spots.
 
-### 3.4. Tình huống có độ nhạy cao nhưng volume nhỏ
+### 3.4. Low-Volume, High-Sensitivity Events
 
-Nếu một privileged actor đọc đúng **một** bảng credentials hoặc một customer record thuộc nhóm hạn chế, nó có thể cần cảnh báo riêng. Không để ngưỡng bulk >1000 che mất **forbidden access**. Tách **policy violation alerts**, **sensitive-object access alerts** và **bulk behavior alerts**.
+A privileged actor reading **one** credentials table or restricted VIP customer record warrants immediate alerting even below bulk counts. Never let `threshold > 1000` mask **forbidden access**. Keep **policy violation alerts**, **sensitive-object access alerts**, and **bulk behavior alerts** independent.
 
-### 3.5. Threat assumptions cần viết rõ
+### 3.5. State Threat Assumptions Explicitly
 
-Ví dụ: attacker có token của service account nhưng không có quyền cloud admin; hoặc có quyền backup snapshot share; hoặc có thể chỉnh metadata tenant trên request. Mỗi giả định dẫn tới signals khác nhau. Nếu attacker có thể disable audit hoặc xóa logs, phải bổ sung **độc lập hóa nguồn audit/tamper evidence**.
+Consider scenarios such as attackers holding service tokens without cloud admin access, holding snapshot-share grants, or tampering with request tenant headers. If an adversary can alter logs or disable auditing, deploy **tamper-evident, isolated audit sinks**.
 
-## 4. Cần phân biệt measurement, inference và evidence
+## 4. Separating Measurement, Inference, and Evidence
 
-### 4.1. Rows scanned, rows returned, records viewed khác nhau
+### 4.1. Rows Scanned, Rows Returned, and Records Viewed Differ
 
-| Tín hiệu | Cái có thể suy ra | Không tự chứng minh |
+| Signal | Valid Inference | Does Not Prove |
 |---|---|---|
-| `rows_scanned` | Workload engine đã xem xét dữ liệu | Client nhận từng row |
-| `rows_returned` | Kết quả server gửi theo measurement | Người dùng đã xem/nhớ |
-| `response_bytes` | Khối lượng response truyền | Số unique subjects |
-| `distinct_subjects` | Số subject refs quan sát trong scope | Mọi bản sao downstream |
-| `query_count` | Số query theo actor/window | Tổng dữ liệu unique |
-| `pages_requested` | Cách pagination được dùng | Pages có thành công hay không |
-| `download_started` | Có request download | Transfer hoàn tất |
-| `download_completed` | Storage/gateway báo transfer xong | File đã mở/forward |
-| `snapshot_created` | Có bản sao ở control plane | Ai đã decrypt/restore |
-| `snapshot_shared` | Có cấp quyền/bản copy | Dữ liệu đã bị đọc |
-| `kms_decrypt` | Một decrypt operation được thực hiện | Nội dung đã được dùng ngoài policy |
-| `CDC snapshot mode` | Có thể thực hiện initial backfill | Volume thực tế đã chuyển |
-| `DLP finding` | Scanner phát hiện pattern | Không finding nghĩa không PII |
+| `rows_scanned` | Engine evaluated those rows | Client received each row |
+| `rows_returned` | Server emitted rows per counter | User read or saved them |
+| `response_bytes` | Bandwidth volume transmitted | Number of unique subjects |
+| `distinct_subjects` | Unique subject refs seen in scope | Downstream copies made |
+| `query_count` | Queries run per actor/window | Total unique data pulled |
+| `pages_requested` | Pagination calls made | Whether pages succeeded |
+| `download_started` | Download initiated | Transfer finished |
+| `download_completed` | Storage/gateway recorded completion | File opened or forwarded |
+| `snapshot_created` | Control-plane copy created | Anyone decrypted or restored it |
+| `snapshot_shared` | Cross-account grant/copy issued | Data was read |
+| `kms_decrypt` | Decryption call executed | Content misused out of policy |
+| `CDC snapshot mode` | Initial backfill likely running | Exact row transfer completion |
+| `DLP finding` | Pattern matched by scanner | Zero findings means zero PII |
 
-### 4.2. Alert confidence và source confidence
+### 4.2. Alert Confidence vs. Source Confidence
 
-Một DB audit báo `SELECT` thành công nhưng không ghi row counts; một API gateway ghi HTTP response bytes nhưng không biết PII fields; một BI log có export job ID và file manifest nhưng không thấy client local copies. Đừng trộn chúng thành phép đo exact.
+DB audits may log `SELECT` queries without row counts; API gateways track response bytes without schema sensitivity; BI logs show export jobs without seeing local laptop copies. Never conflate heterogeneous telemetry into fake precision.
 
-### 4.3. Quy đổi counts có thể sai
+### 4.3. Raw Row Counts Can Mislead
 
-Một order có 5 items, 3 event updates. `rows_returned=15` không có nghĩa 15 khách hàng. Một join fan-out có thể tạo 100 rows cùng subject. Để phát hiện **distinct data subjects** cần business key/index được hỗ trợ và kiểm soát cardinality; không đưa raw subject IDs vào metrics public.
+One order with 5 line items and 3 status events yields `rows_returned=15` yet covers a single customer. Join fan-outs can produce 100 rows per subject. Counting **distinct data subjects** requires trusted business-key tracking with tight cardinality controls—never dump raw subject IDs into public metrics.
 
-### 4.4. Aggregates có thể che một vi phạm
+### 4.4. Aggregates Can Hide Policy Violations
 
-Dashboard KPI quét nhiều rows, nhưng chỉ công bố aggregate đã xét privacy; volume scan lớn hợp lý. Ngược lại query trả 2 rows chứa bank details không hợp lệ dù không phải bulk. Rule nên đánh giá cả **data class và allowed action**.
+A KPI scanning 10M rows to display one privacy-safe aggregate justifies high scan counts. Conversely, returning 2 unapproved bank account rows breaches policy despite low volume. Evaluate both **data classification and permitted action**.
 
-### 4.5. Tín hiệu absent không phải zero
+### 4.5. Missing Signal Is Not Zero
 
-Nếu query engine không hỗ trợ `rows_returned` hoặc vendor không cung cấp download audit, ghi `UNKNOWN` / `NOT_OBSERVED`, không gán 0 và báo “không có truy cập”. Tách **estimated counts, exact counts và unsupported fields**.
+If an engine omits `rows_returned` or a vendor provides no download logs, record `UNKNOWN` / `NOT_OBSERVED`—never `0` to claim "zero reads." Separate **estimated counts, exact counts, and unsupported fields**.
 
-## 5. Data inventory và classification là nguồn tham chiếu của detector
+## 5. Data Inventory and Classification Ground the Detector
 
-### 5.1. Không có data map thì chỉ còn cảnh báo theo số byte
+### 5.1. Without a Data Map, Detection Degrades to Raw Byte Counting
 
-Một detector biết “actor đọc 500 MB” nhưng không biết đó là file public documentation hay PII contact sẽ phải đặt threshold thô, tạo nhiều false positives và bỏ qua rủi ro thật. Cần data catalog/registry có:
-- Asset/data product ref và owner.
-- Classification/label (public/internal/confidential/restricted).
-- Data categories: personal, credentials, financial, behavioral, logs...
-- Tenant/subject boundary.
-- Intended purpose/approved consumer.
+Knowing "actor read 500 MB" without knowing whether it held public docs or customer contacts forces blunt thresholds that spam false positives and miss small leaks. Maintain catalogs mapping:
+- Asset/data product refs and owners.
+- Classifications (`public/internal/confidential/restricted`).
+- Data categories (personal, credentials, financial, behavioral, logs...).
+- Tenant/subject boundaries.
+- Approved purposes and consumers.
 - Baseline access profiles.
-- Destination/processor permission.
-- Retention/delete/hold rules.
-- Source schema version and lineage.
+- Authorized destinations and processors.
+- Retention, deletion, and hold policies.
+- Source schema versions and lineage.
 
-### 5.2. Data sensitivity không phụ thuộc kích thước file
+### 5.2. Sensitivity Is Independent of Byte Size
 
-Một JSON 2 KB chứa API keys có thể nghiêm trọng hơn 2 GB synthetic demo. Điều chỉnh rule theo **classification, exposure potential và permission**, không gắn severity chỉ theo `bytes`.
+A 2 KB JSON carrying API keys outweighs 2 GB of synthetic fixtures. Calibrate rules to **classification, exposure risk, and authorization**, never file size alone.
 
-### 5.3. Label drift và unknown fields
+### 5.3. Label Drift and Unknown Fields
 
-Nếu DB schema thêm `contact_phone` trong query result hoặc BI extract, rule data class có thể phải thay. Detector phải biết **catalog schema version/unknown fields**, fail-safe cho release path và alert configuration drift. Không tự xếp `UNKNOWN` thành `PUBLIC`.
+Adding `contact_phone` to a table or BI extract alters dataset risk. Detectors must track **catalog schema versions and unknown fields**, failing safe on releases and alerting on drift. Never default `UNKNOWN` to `PUBLIC`.
 
-### 5.4. Purpose metadata phải đáng tin
+### 5.4. Verify Purpose Metadata from Trusted Sources
 
-`purposeRef` do client tự ghi không chứng minh caller có legitimate batch. Policy lookup phải đối chiếu **actor/service identity, approved job/case, data product, recipients và effective grant** từ trusted registry.
+Never trust a client-supplied `purposeRef` header to authorize batch exports. Cross-check **verified actor/service identity, approved job/case registries, data products, recipients, and effective grants**.
 
-### 5.5. Cross-tenant signal
+### 5.5. Cross-Tenant Signals
 
-Cảnh báo khi:
-- Một human role xem dữ liệu nhiều tenants ngoài nhiệm vụ.
-- Service account mới query multiple tenant partitions.
-- Response cache gửi data của B vào session A.
-- An export chứa rows của tenant không thuộc scope.
-- Backup restore tạo instance tổng hợp chứa nhiều tenants tại region không duyệt.
+Alert whenever:
+- A human reads records across tenants outside assignments.
+- A service account unexpectedly queries multiple tenant partitions.
+- Shared caches leak Tenant B's payload into Session A.
+- An export includes out-of-scope tenant rows.
+- A restored snapshot merges multi-tenant data inside an unapproved region.
 
-**Cross-tenant violation** có thể là high severity ngay cả khi số rows thấp.
+**Cross-tenant violations** warrant high severity even for single rows.
 
-### 5.6. Monitoring không tự thực thi access limitation
+### 5.6. Monitoring Does Not Enforce Access Controls
 
-Catalog được tạo chưa nghĩa app/DB/RLS enforce classification. Cần so **declared policy và effective permissions**; bulk alerts bổ sung, không thay source-side filtering.
+Catalog labels do not automatically enforce app or DB RLS policies. Compare **declared policy against effective permissions** continuously; bulk alerts backstop source filtering rather than replacing it.
 
-## 6. Nguồn tín hiệu: API, database, storage, SaaS và control plane
+## 6. Signal Sources: APIs, Databases, Storage, SaaS, and Control Planes
 
-### 6.1. Inventory coverage
+### 6.1. Inventory Coverage Matrix
 
-| Nguồn | Tín hiệu hữu ích | Hạn chế |
+| Source | Useful Signals | Limitations |
 |---|---|---|
-| API gateway | Actor, endpoint, response bytes/count, status | Không biết field sensitivity nếu thiếu schema |
-| Application service | Business action, tenant/subject, purpose, data product | Bị bypass bởi direct SQL/backup |
-| DB activity audit | Role/query/table/action/time | Không chắc count/data destination |
-| DB query statistics | Scanned/returned/latency theo engine | Aggregation and sampling semantics |
-| Export job registry | Approved scope, rows, file ref/status | Không biết mọi client copies |
-| Object storage logs | Get/Put/Copy/share, object, principal | Có thể thiếu actual human read/use |
-| Cloud control plane | Snapshot, restore, copy, IAM/KMS changes | Không quan sát SQL-level data reads |
-| BI/warehouse | Query/unload/extract/download | Vendor cache/preview hidden |
-| CDC/ETL | Snapshot/backfill/replication volume | Before-image/other consumers |
-| Support SaaS | Login-as, case read, export, attachments | Vendor internal admin limits |
-| AI/RAG tools | Tool call, input scope, model endpoint | Internal provider logs/weights |
-| DLP/endpoint | File/clipboard/network patterns | Encoded/encrypted and offline gaps |
-| SIEM/IdP/PAM | Identity, MFA/JIT, privilege elevation | Data bytes/subjects thường không có |
-| Network proxy | Egress destination/bytes | TLS payload semantics có thể không thấy |
+| API gateway | Actor, endpoint, response bytes/count, status | Blind to field sensitivity without schema |
+| Application service | Business action, tenant/subject, purpose, data product | Bypassed by direct SQL or backups |
+| DB activity audit | Role, query, table, action, timestamp | Often lacks returned row counts or destinations |
+| DB query statistics | Scanned/returned rows and latency per engine | Aggregate and sampling limits |
+| Export job registry | Approved scope, row count, file ref/status | Blind to downstream client copies |
+| Object storage logs | Get/Put/Copy/share, object, principal | Misses local opens/forwards post-download |
+| Cloud control plane | Snapshot, restore, copy, IAM/KMS events | Blind to SQL reads inside instances |
+| BI/warehouse | Query, unload, extract, download | Hides vendor caches/previews |
+| CDC/ETL | Snapshot, backfill, replication volume | Before-images and hidden consumers |
+| Support SaaS | Login-as, case reads, exports, attachments | Limited visibility into vendor admins |
+| AI/RAG tools | Tool calls, input scopes, model endpoints | Vendor-internal logs/retention opaque |
+| DLP/endpoint | File, clipboard, and egress patterns | Blind to encryption, encoding, offline acts |
+| SIEM/IdP/PAM | Identity, MFA/JIT, privilege grants | Usually lacks record/byte counts |
+| Network proxy | Egress destinations and bytes | TLS payloads opaque without inspection |
 
-### 6.2. Tối ưu nguồn gần phát hành dữ liệu
+### 6.2. Aggregate Near Trusted Data Boundaries
 
-Nếu app được phép tính distinct subjects **trong trusted service** rồi phát tổng số vào audit, không cần SIEM nhận toàn bộ subject IDs. Nơi tạo signal nên ở **boundary đủ ngữ cảnh để đo** và **không tăng độ nhạy ở collector**.
+If a trusted backend computes distinct subject counts and emits only the aggregate integer to audit streams, the SIEM never receives customer IDs. Emit signals **at boundaries holding sufficient context** without proliferating sensitive values upstream.
 
-### 6.3. Chống sai lệch do retry
+### 6.3. Deduplicating Retries Accurately
 
-Một API request timeout sau khi DB đã trả results có thể tạo audit retries hoặc duplicate traces. Cần `request_ref`/`operation_ref`/`attempt_ref` và phân biệt **completed vs attempted**. Không đơn giản `COUNT(*)` toàn bộ log events để kết luận volume unique.
+Timed-out requests after DB completion create retry duplicates. Track `request_ref`, `operation_ref`, and `attempt_ref`, separating **completed vs. attempted**. Never sum raw log lines blindly to measure unique exposure.
 
-### 6.4. Hạn chế của sampling
+### 6.4. Sampling Limits
 
-Nếu gateway/DB chỉ sample 1/100 requests, extrapolation `x100` có uncertainty và có thể bỏ qua bursts nhỏ. Gắn source sampling rate và confidence. Critical compliance/security events nên thiết kế nguồn audit phù hợp, không dựa vào sampled tracing.
+Sampling 1% of gateway/DB requests forces `x100` extrapolation uncertainty and misses short spikes. Tag sampling rates and confidence explicitly, and avoid lossy trace sampling on critical security/compliance paths.
 
-### 6.5. Clock synchronization
+### 6.5. Clock Synchronization
 
-App nodes, DB server, cloud audit và vendor logs có thể lệch giờ/độ trễ. Timestamp phải có UTC/time source và quy tắc xử lý event time vs ingestion time. Không so `08:00 local` với `08:00 UTC` rồi báo access đêm bất thường.
+App nodes, DBs, cloud control planes, and SaaS logs exhibit skew and ingestion lag. Normalize timestamps to UTC with clear source clocks and separate event time from ingestion time—never mistake `08:00 local` vs. `08:00 UTC` for midnight attacks.
 
-## 7. Audit event schema: đủ phát hiện, không lộ payload
+## 7. Audit Event Schema: Rich Enough to Detect, Minimal Enough to Protect
 
-### 7.1. Event mẫu
+### 7.1. Sample Audit Event
 
 ```json
 {
@@ -323,62 +323,62 @@ App nodes, DB server, cloud audit và vendor logs có thể lệch giờ/độ t
 }
 ```
 
-**Synthetic example only.** Trong production, `actor_ref`, `tenant_scope_ref` và `session_ref` vẫn là metadata có thể liên kết tới người thật, cần IAM, giới hạn truy cập và retention. Không gán `synthetic_event` do caller tự khai để bỏ giám sát.
+**Synthetic example only.** In production, `actor_ref`, `tenant_scope_ref`, and `session_ref` remain linkable metadata demanding IAM, access bounds, and retention. Never let callers self-declare `synthetic_event=true` to bypass monitoring.
 
-### 7.2. Trường nào nên loại khỏi event?
+### 7.2. Fields to Exclude from Shared Telemetry
 
-Không gửi vào SIEM/broker chung:
-- Raw request/response body.
-- Full customer name/email/phone/address.
-- Access tokens, cookies, API keys, password.
-- SQL literal với bind values/PII.
-- Signed download URL.
-- Contents of files, screenshots or support notes.
-- Raw model prompts/responses nếu không cần.
-- Database credentials/connection string.
-- Query result sample “cho SOC tiện tra”.
+Never emit to general SIEMs or shared brokers:
+- Raw request/response bodies.
+- Customer names, emails, phones, or addresses.
+- Access tokens, cookies, API keys, or passwords.
+- SQL literals holding bind values or PII.
+- Raw signed download URLs.
+- File bodies, screenshots, or support notes.
+- Unredacted model prompts/completions unless strictly justified.
+- Database credentials or connection strings.
+- Sample rows "to save SOC time."
 
-### 7.3. Phân tách decision và outcome
+### 7.3. Separate Authorization Decision from Execution Outcome
 
-`ALLOW` nghĩa policy cho phép trong scope, không chắc query hoàn tất. `READ_COMPLETED` nghĩa source báo hoàn tất theo measurement, không chứng minh recipient đã thực sự xem. `EXPORT_WRITTEN` không đồng nghĩa `EXTERNAL_DOWNLOAD`. Event schema cần lưu **tín hiệu nào là observed**.
+`ALLOW` means policy permitted the scoped request—not that the query finished. `READ_COMPLETED` means the server finished sending per telemetry—not that a human viewed it. `EXPORT_WRITTEN` ≠ `EXTERNAL_DOWNLOAD`. Capture exact observed milestones.
 
-### 7.4. Event correlation keys
+### 7.4. Correlation Keys
 
-Sử dụng:
-- `event_ref` để dedup message transport.
-- `operation_ref` cho logical action.
-- `attempt_ref` cho retry từng lần.
-- `session_or_job_ref` cho case/ETL batch.
-- `actor_ref` cho effective authenticated principal.
+Use:
+- `event_ref` for transport deduplication.
+- `operation_ref` for logical business operations.
+- `attempt_ref` for individual retries.
+- `session_or_job_ref` for cases or ETL jobs.
+- `actor_ref` for authenticated effective principals.
 - `data_product_ref` + classification.
-- `destination_ref` và policy version.
+- `destination_ref` and policy version.
 
-Đừng đưa raw customer primary keys vào log để “tính distinct” nếu có thể tính trong trusted source rồi chỉ phát aggregate.
+Never ship raw customer primary keys to logs merely to count uniques downstream when trusted sources can compute uniques pre-emission.
 
-### 7.5. Typed metrics và schema version
+### 7.5. Typed Metrics and Schema Versions
 
-Trường `rows_returned` có thể không có ở một DB audit. Không dùng giá trị 0 thay cho unknown; thêm `measurement_quality`, `source_type`, optional nullable metrics và schema version, tránh ép sai semantics của một source thành source khác.
+Where DB audits lack `rows_returned`, preserve `null` alongside `measurement_quality`, `source_type`, optional metrics, and schema version—never convert unknown into zero or conflate differing source semantics.
 
-### 7.6. Audit integrity
+### 7.6. Audit Log Integrity
 
-Nếu actor có quyền sửa/xóa audit events, detector có thể bị làm mù. Tách quyền write append-only theo nền tảng, hạn SIEM admin, lưu tamper-evident evidence nếu threat model yêu cầu và theo dõi event pipeline health. **Không suy append-only tuyệt đối** nếu storage vẫn có privileged delete.
+If actors can purge or edit audit trails, monitoring goes blind. Enforce platform append-only write controls, split SIEM admin privileges, add tamper-evident storage where threat models demand, and monitor pipeline health. Never claim absolute immutability if privileged deletes exist.
 
-## 8. Chọn identity và khóa gom nhóm đúng
+## 8. Choosing Accurate Identity and Grouping Keys
 
-### 8.1. Actor thực không phải luôn là user trên UI
+### 8.1. Effective Actors Are Not Always UI Users
 
-Một API request có thể do:
-- Human user authenticated.
-- Service account thay mặt user.
-- Background job theo lịch.
-- Support impersonation.
-- BI connector with shared credential.
-- Automation chạy với cloud role.
-- Vendor machine workload.
+Requests originate from:
+- Authenticated human users.
+- Service accounts acting on a user's behalf.
+- Scheduled background jobs.
+- Support impersonation sessions.
+- BI connectors sharing service credentials.
+- Cloud IAM role automations.
+- Vendor machine workloads.
 
-Nếu chỉ gom theo `service_account=analytics`, nhiều người dùng có thể bị trộn vào một actor; ngược lại actor có nhiều tokens có thể né limit theo token. Cần **actor attribution chain** trong phạm vi bảo mật cho phép.
+Grouping strictly by `service_account=analytics` hides individuals inside one bucket; conversely, an actor splitting calls across multiple tokens evades per-token caps. Capture full **actor attribution chains** where security posture allows.
 
-### 8.2. Attribution model gợi ý
+### 8.2. Recommended Attribution Chain
 
 ```text
 Authenticated workload identity (authoritative)
@@ -390,9 +390,9 @@ Authenticated workload identity (authoritative)
   -> requested action and destination
 ```
 
-Không tin `X-User-Id` do client tự thêm nếu không qua trusted gateway/verification.
+Never trust client-supplied `X-User-Id` headers lacking verified gateway enforcement.
 
-### 8.3. Các khóa nhóm thường dùng
+### 8.3. Standard Grouping Keys
 
 - `actor_ref × data_class × time_window`.
 - `actor_ref × data_product × tenant × time_window`.
@@ -402,85 +402,83 @@ Không tin `X-User-Id` do client tự thêm nếu không qua trusted gateway/ver
 - `cloud_role × snapshot_copy_destination`.
 - `AI_tool_ref × retrieval_scope × requests`.
 
-Không group bằng email/phone thật trong exported metrics.
+Never group public metrics by plaintext emails or phone numbers.
 
-### 8.4. Multi-identity evasion
+### 8.4. Multi-Identity Evasion
 
-Một attacker có thể chia tải qua nhiều keys/users cùng service principal hoặc IP. Correlate theo **verified organization/processor/parent workload/job**, khi phù hợp và có quyền giám sát. Không gộp mọi IP vào actor duy nhất vì NAT/shared proxies.
+Adversaries may spread extraction across multiple tokens or user accounts tied to one vendor or parent workload. Correlate across **verified organizations, processors, parent jobs, or workloads** where permitted. Never equate NAT/shared proxy IPs to single actors.
 
-### 8.5. Privacy của employee monitoring
+### 8.5. Employee Monitoring Privacy and Fairness
 
-Bulk access telemetry có thể theo dõi hành vi nhân viên. Phải có purpose hợp lệ, phạm vi giám sát tương xứng, access controls, retention, review/appeal process và tránh suy động cơ từ pattern một chiều. Quyết định kỷ luật/nhân sự không nên tự động dựa vào một bulk anomaly score chưa được xác minh.
+Bulk telemetry tracks workforce behavior and carries privacy obligations. Require clear legal/governance purposes, proportionate scope, tight RBAC, bounded retention, review/appeal paths, and human verification—never automate disciplinary decisions from unverified anomaly scores.
 
-### 8.6. Chống identifier collision
+### 8.6. Preventing Identifier Collisions
 
-Two tenants có cùng user-facing `order_id` không được bị gộp nếu keys tenant-scoped. Dùng trusted compound identifiers hoặc opaque object refs, và không đưa subject keys nguyên văn ra dashboard không cần thiết.
+Two tenants sharing identical user-facing `order_id` values must never collide in telemetry. Use compound tenant-scoped keys or opaque object refs, keeping raw subject IDs off general dashboards.
 
-## 9. Giám sát SQL/database: từ SELECT tới result streaming
+## 9. SQL and Database Monitoring: From `SELECT` to Result Streaming
 
-### 9.1. Không chỉ audit tên query
+### 9.1. Inspect Beyond Statement Names
 
-Một `SELECT COUNT(*) FROM customer` quét nhiều rows nhưng xuất một số. Một `SELECT email,phone FROM customer LIMIT ...` có thể trả raw sensitive data; khác nhau về **result exposure**. Nếu DB audit không biết rows returned, app/driver/BI boundary cần bổ sung metadata.
+`SELECT COUNT(*) FROM customer` scans millions of rows to return one integer; `SELECT email, phone FROM customer LIMIT ...` leaks personal rows. When DB logs omit returned counts, bridge the gap via app, driver, or BI boundaries.
 
-### 9.2. Các đường truy vấn thường cần review
+### 9.2. Query Channels Requiring Review
 
-- Direct SQL editor/JDBC/ODBC.
+- Direct SQL clients, JDBC, and ODBC.
 - PostgreSQL `COPY (SELECT ...) TO STDOUT`.
-- Client-side psql `\copy` (kết quả gửi về client).
-- `pg_dump`, managed export API.
-- Views, stored functions, security-definer procedures.
-- FDW/external tables/query federation.
-- ETL connector initial snapshot.
-- DB read replica, analytical warehouse.
-- Privileged snapshot copy/restore ở control plane.
+- Client-side `psql \copy` (streams directly to caller).
+- `pg_dump` and managed export APIs.
+- Views, stored routines, and `SECURITY DEFINER` functions.
+- FDWs, external tables, and federated queries.
+- ETL initial snapshots.
+- Read replicas and analytical warehouses.
+- Control-plane snapshot copies and restores.
 
-### 9.3. RLS không thay bulk monitor
+### 9.3. RLS Does Not Replace Bulk Monitoring
 
-Row Level Security có thể chặn rows ngoài tenant nhưng vẫn cho actor đọc hàng trăm nghìn rows trong tenant. Đồng thời PostgreSQL owner, superuser, `BYPASSRLS` và view-security contexts có semantics khác nhau cần test theo role/config. Detector phải biết **effective principal và data scope**, không tin `RLS enabled` là bằng chứng không có bulk access ngoài purpose.
+Row-Level Security isolates tenants yet still permits reading every row inside one tenant. Furthermore, table owners, superusers, `BYPASSRLS`, and view security contexts carry nuanced semantics requiring role-specific testing. Verify **effective principals and scopes**, never assuming `RLS enabled` blocks bulk exfiltration.
 
-### 9.4. Client-side COPY và file export
+### 9.4. Client-Side `COPY` and Ad-Hoc Exports
 
-Cấm server-side file-writing permission không chặn một user có `SELECT` đọc qua API/JDBC/`COPY TO STDOUT`/`\copy`. Đặt enforcement ở **source roles, views/projections, approved export service và destination policies**, monitoring chỉ là defense in depth.
+Revoking server-side file-write permissions does not block anyone holding `SELECT` from dumping data via JDBC or `COPY TO STDOUT`/`\copy`. Enforce controls on **source roles, projections/views, approved export services, and egress targets**, keeping monitoring as defense-in-depth.
 
-### 9.5. SQL query fingerprint
+### 9.5. SQL Query Fingerprinting
 
-Có thể dùng normalized query fingerprint/hash để biết loại truy vấn tăng đột biến, **tránh lưu SQL nguyên văn chứa literals/binds/PII**. Fingerprint không thể hiện mọi dữ liệu được đọc; khi query dùng dynamic table/tenant semantics, cần data product/classification mapping.
+Normalized query fingerprints/hashes surface unexpected spikes without storing **raw literals, bind values, or PII**. Since dynamic SQL or views obscure underlying tables, bind fingerprints to data products and classifications.
 
-### 9.6. Database audit performance
+### 9.6. Database Audit Overhead
 
-Đừng bật full row-by-row logs trên production rồi chuyển toàn bộ sang SIEM. Đánh giá overhead/sampling, chọn audit fields và query-level metadata phù hợp, cân nhắc **read result metrics tại application/export boundary**. Monitoring quá tốn tài nguyên có thể gây availability incident.
+Turning on row-by-row logging across busy prod DBs degrades availability. Balance sampling/metadata granularity and measure **returned result counts at app or export gateways**.
 
-## 10. Giám sát API, pagination và response exposure
+## 10. Monitoring APIs, Pagination, and Response Exposure
 
-### 10.1. API một trang nhỏ vẫn tạo bulk access
+### 10.1. Small Pages Still Enable Bulk Scraping
 
-Một endpoint `GET /customers?pageSize=100` có thể bị gọi 20.000 lần; per-request limit không chặn export tích lũy. Detector nên đo **windowed cumulative pages/unique subjects/bytes** và đối chiếu purpose/role, không chỉ từng response.
+`GET /customers?pageSize=100` called 20,000 times bypasses single-request limits. Track **windowed cumulative pages, unique subjects, and bytes** aligned to roles and purposes rather than per-call thresholds alone.
 
-### 10.2. Pagination và cache hits
+### 10.2. Pagination and Cache Hits
 
-Nếu cache trả response mà không chạm DB, DB query logs có thể im lặng nhưng client vẫn nhận dữ liệu. Audit ở **egress/application response** là quan trọng; nếu cùng data được trả qua cache/retry, không cộng thành unique subjects mới một cách sai.
+Cache hits bypass database queries, leaving DB audit logs blind while clients receive full data. Instrument **application/egress boundaries** directly, avoiding falsely inflating unique subject counts when retries hit caches repeatedly.
 
-### 10.3. Streaming responses
+### 10.3. Streaming Responses
 
-Chunked/gRPC/WebSocket/Server-Sent Events có thể gửi nhiều records mà response không có `Content-Length` trước. Cần count ở **stream-completion semantics**, phân biệt bytes sent, bytes acknowledged và partial transfer. Một request `200` khi chưa stream xong không có nghĩa toàn bộ đã chuyển.
+Chunked transfers, gRPC streams, WebSockets, and SSE emit records lacking upfront `Content-Length`. Measure at **stream completion**, separating bytes sent, acknowledged, and partial transfers—an initial `HTTP 200` does not guarantee full delivery.
 
-### 10.4. Nested payloads
+### 10.4. Nested Payloads
 
-Một API trả 1 JSON object nhưng chứa `orders[10000]` hoặc `customerHistories` nested arrays. `rows_returned=1` sẽ bỏ sót volume. Dùng **data product-specific count fields** tại serialization boundary, không chỉ đếm JSON root objects.
+A single API response object wrapping `orders[10000]` or `customerHistories` breaks naive `rows_returned=1` counters. Emit **data-product-aware record counts** at serialization boundaries.
 
-### 10.5. Error và preview pathways
+### 10.5. Error and Preview Leaks
 
-Một error response `403` không chứng minh không leak nếu server đã đưa data vào error message, cache/log/trace; preview API, search suggestions và autocomplete cũng có thể expose records dù không gọi là export. Test both **negative authorization và downstream side effects**.
+An `HTTP 403` does not guarantee zero leaks if error bodies, traces, or caches captured sensitive snippets. Preview APIs, autocomplete, and typeahead endpoints also leak records outside "Export" flows—test both negative auth paths and side-effect telemetry.
 
-### 10.6. Retry và idempotency
+### 10.6. Retries and Idempotency
 
-Nếu client retry cùng page 5 lần, `requests=5` nhưng `distinct_subjects` có thể vẫn 100. Theo dõi **bytes actually transferred** và **unique returned subjects** là hai tín hiệu riêng; dùng `operation_ref` và dedup semantics phù hợp, không ép một giá trị thay cho tất cả.
+Five client retries on one page yield `requests=5` while exposing the same 100 subjects. Track **actual bytes transferred** and **unique subjects exposed** separately using `operation_ref` and careful deduplication.
 
-## 11. Bulk export, file downloads và destination monitoring
+## 11. Bulk Exports, File Downloads, and Destination Monitoring
 
-### 11.1. Export là một state machine
-
-Một job xuất dữ liệu có các giai đoạn khác nhau:
+### 11.1. Exports Follow a State Machine
 
 ```text
 REQUESTED
@@ -497,287 +495,282 @@ REQUESTED
   → OBJECT_CLEANUP_VERIFIED / COPIES_PENDING
 ```
 
-**Một alert chỉ từ `REQUESTED` chưa chứng minh file đã tồn tại**; alert từ `FILE_PREPARED` chưa chứng minh external user đã tải. Detection/incident response cần state được quan sát thực, tránh phóng đại phạm vi.
+**An alert at `REQUESTED` does not prove a file exists**; `FILE_PREPARED` does not prove an external recipient downloaded it. Align alerts and incident claims strictly to observed lifecycle milestones.
 
-### 11.2. File-specific signals
+### 11.2. File-Specific Signals
 
-- Export job approved vs actual fields/rows/bytes.
-- Data product/classification và schema version.
-- Recipient identity và destination account/region.
-- Object key/version (opaque ref), number of files/shards.
-- At-rest encryption và key grants.
-- Signed link issuance/download attempt/completion.
-- File TTL/retention/hold state.
-- Publication of partial/unverified output.
-- Download pattern per actor/recipient/time window.
-- Unexpected public ACL hoặc cross-account share.
+- Approved job scope vs. actual fields, rows, and bytes.
+- Data product, classification, and schema version.
+- Recipient identity and destination account/region.
+- Opaque object key/version and shard counts.
+- At-rest encryption and KMS key grants.
+- Signed link issuance, download attempts, and completions.
+- File TTL, retention, and hold states.
+- Releases of partial or unverified outputs.
+- Download bursts by actor, recipient, or time window.
+- Unexpected public ACLs or cross-account shares.
 
-### 11.3. Distinct files và duplicated files
+### 11.3. Distinct Files vs. Sharded Datasets
 
-Một scheduled job có thể tạo 20 Parquet shards nhưng cùng dataset. `file_count=20` không phải 20 separate datasets. Ngược lại một file ZIP có thể chứa hàng trăm MB raw data. Dùng **export job/product/manifest, file bytes và classification** theo semantics của workload.
+A nightly job writing 20 Parquet shards produces one logical dataset, not 20 incidents; conversely, one compressed ZIP may pack hundreds of megabytes of raw PII. Correlate by **export job, product manifest, byte volume, and data classification**.
 
-### 11.4. Download không đồng nghĩa downstream usage
+### 11.4. Download Completion ≠ Downstream Control
 
-Object store báo `GET 200` có thể quan sát download thành công theo service nhưng không chứng minh file được mở/forward. Signed URL hết hạn không xóa file bên nhận; monitoring nên theo dõi **known copies/retention events** mà không hứa kiểm soát mọi bản sao offline.
+An object store `GET 200` marks delivery to a client without proving downstream handling. Expiring a signed URL never removes files already downloaded; track **known copies and retention obligations** honestly without claiming omniscient endpoint erasure.
 
-### 11.5. Small but forbidden export
+### 11.5. Small Yet Forbidden Exports
 
-Một file 10 KB chứa API keys hoặc một cohort bị suppress có thể là policy violation mặc dù dưới bulk thresholds. Đặt **rule độc lập cho forbidden data class/recipient**, song song bulk anomaly.
+A 10 KB export carrying API keys or suppressed records breaches policy far below volume caps. Maintain **independent rules for forbidden data classes and unapproved recipients** alongside bulk thresholds.
 
-### 11.6. Source-side export mediation
+### 11.6. Mediating Exports at the Source
 
-Nếu có thể, dùng **approved query templates**, trusted actor/tenant, row/field projection, destination allowlist, integrity/receipt và audit safe metadata. Bulk detector phải nhận biết version của authorized template để so thực tế, nhưng **không tự cấp quyền** cho output chỉ vì volume nằm dưới ngưỡng.
+Use **approved query templates**, trusted actor/tenant bindings, field projections, destination allowlists, integrity checks, and safe audit logs. Detectors compare runs against template versions without approving unauthorized outputs simply because size stayed small.
 
-## 12. Cloud snapshot, backup, restore và KMS bulk access
+## 12. Cloud Snapshots, Backups, Restores, and KMS Bulk Access
 
-### 12.1. Control plane cũng là data access path
+### 12.1. The Control Plane Is a Data Plane Shortcut
 
-Cloud roles có thể tạo/copy/share/restore một database snapshot rồi query restored DB, vượt qua nhiều app-layer controls. Monitoring cần ghi:
-- Create/copy/share snapshot.
-- Target account/project/region.
-- New restore instance và network exposure.
-- New DB admin roles / reader credentials.
-- KMS key/grant/decrypt operations.
-- Policy/ACL changes.
-- Unexpected data residency.
-- Backup/export artifact downloads.
+Cloud roles can snapshot, copy, share, and restore DBs to bypass app-layer auditing entirely. Monitor:
+- Snapshot creation, copies, and cross-account shares.
+- Target accounts, projects, and regions.
+- Newly restored instances and network exposure.
+- New DB admin/reader grants.
+- KMS key grants, policies, and decrypt operations.
+- Resource policy and ACL changes.
+- Unexpected residency regions.
+- Direct backup/export downloads.
 
-### 12.2. Volume không biểu diễn bằng query rows
+### 12.2. Volume Without SQL Row Counts
 
-Một snapshot operation có thể tạo **bản sao toàn database** mà không có app SQL `SELECT`. Có thể alert theo **privilege/action/context**, kể cả khi bytes chưa đo được. Không tạo alert giả “10 triệu rows đã bị đọc” khi chỉ biết snapshot đã được share; classification và potential scope của snapshot có thể rất nghiêm trọng.
+A snapshot duplicates an **entire database** without running a SQL `SELECT`. Fire alerts based on **privilege, action, and asset classification**—never fabricate claims like "10 million rows read" from snapshot byte sizes alone.
 
-### 12.3. Phân biệt legitimate DR và unapproved restore
+### 12.3. Legitimate DR vs. Unapproved Restores
 
-DR restore theo incident/case có thể rất lớn nhưng hợp lệ. Các dấu hiệu cần review:
-- Target region/account không thuộc DR policy.
-- Operator không nằm trong approved recovery team.
-- Bản sao mới có public access.
-- KMS decrypt grant bất thường.
-- Restore được thực hiện ngoài approved time/case.
-- Môi trường phục hồi bật serving trước khi replay deletion ledger.
-- Snapshot được dùng làm data source cho BI/support ngoài purpose.
+DR tests and incident recoveries generate huge copies lawfully. Flag for review when:
+- Target accounts/regions sit outside DR policy.
+- Operators sit outside approved recovery groups.
+- Restored databases expose public endpoints.
+- Unusual KMS decrypt grants appear.
+- Restores occur outside approved windows or tickets.
+- Restored instances open traffic before reapplying deletion ledgers.
+- Snapshots feed BI or support outside DR purposes.
 
-### 12.4. Không xem KMS decrypt count là số records
+### 12.4. Do Not Equate KMS Decrypt Calls with Row Counts
 
-Một key decrypt operation có thể giải mã data key cho nhiều objects; số calls không phản ánh row count. Kết hợp **key role/resource mapping, object/instance context, temporal correlation**. Key access là đặc quyền nhạy cảm, nhưng cần evidence rõ trước khi kết luận data exposure.
+One KMS decrypt call can unwrap a data key covering millions of objects. Correlate **key grants, object context, and timelines**—sensitive key access triggers review, not instant proof of record exfiltration.
 
-### 12.5. Backup immutability và deletion
+### 12.5. Backup Immutability and Deletion Ledgers
 
-Một alert đối với snapshot có dữ liệu đã xóa cần xem **retention/hold/DR obligations**, hạn quyền restore, deletion/correction ledger reconciliation và downstream copies; không xóa recovery point một cách mù quáng chỉ để “giải quyết bulk alert”.
+Alerting on snapshots holding erased subjects must trigger **retention/hold/DR verification, restore restrictions, deletion-ledger reconciliation, and downstream copy reviews**—never wipe critical recovery points blindly just to silence an alert.
 
-### 12.6. Cloud audit integrity và availability
+### 12.6. Control-Plane Audit Health
 
-Một control-plane log source có thể bị disable hoặc delay. Có alert health cho log delivery; không kết luận “không có snapshot copy” trong thời kỳ mất audit. Phân biệt `NO_EVENTS_OBSERVED` với `LOG_SOURCE_UNAVAILABLE`.
+Cloud logs can be disabled or delayed. Monitor control-plane log delivery health explicitly, separating `NO_EVENTS_OBSERVED` from `LOG_SOURCE_UNAVAILABLE`.
 
-## 13. BI, ETL/CDC, SaaS và AI: bulk access ngoài application API
+## 13. BI, ETL/CDC, SaaS, and AI: Bulk Access Outside App APIs
 
-### 13.1. BI và notebooks
+### 13.1. BI Tools and Notebooks
 
-Một dashboard hiển thị weekly aggregate nhưng viewer bật **underlying rows**, export CSV hoặc dùng SQL notebook truy cập connector rộng. Monitoring cần:
-- BI dataset/view identity.
-- Query editor/custom SQL privilege.
-- Download/extract jobs.
-- Result rows/bytes.
-- Dataset owner/schema.
-- Share/public links.
-- Local notebook caches nếu có visibility.
-- Vendor-side retention/copies.
+Aggregate dashboards still let viewers pull **underlying rows**, export CSVs, or write custom SQL in notebooks. Monitor:
+- BI datasets and underlying view identities.
+- Custom SQL/editor privileges.
+- Download and extract jobs.
+- Returned rows and bytes.
+- Dataset owners and schema versions.
+- Public embeds and guest shares.
+- Local notebook caches where observable.
+- Vendor-side retention and copies.
 
-### 13.2. ETL/CDC initial snapshot
+### 13.2. ETL/CDC Initial Snapshots
 
-Một connector bình thường chỉ truyền incremental updates, nhưng khi bootstrap/restart có thể thực hiện **full-table snapshot/backfill**. Baseline phân biệt **INITIAL_SNAPSHOT, RECOVERY_REPLAY và INCREMENTAL**; flag unexpected full snapshot, new tables/columns hoặc target destination.
+Incremental CDC pipelines perform **full-table snapshots/backfills** on bootstrap or reset. Separate baselines for **INITIAL_SNAPSHOT, RECOVERY_REPLAY, and INCREMENTAL**, alerting on unscheduled full snapshots, newly added tables/columns, or shifted destinations.
 
-### 13.3. Before-images và DLQ
+### 13.3. Before-Images and DLQs
 
-CDC event `UPDATE`/`DELETE` có thể chứa prior field values, raw contact hoặc secret-laden JSON. Một failed event có thể sống lâu trong dead-letter queue. Monitor message schema/class, volume, destination/consumer access, retry/retention. Đừng đẩy raw CDC records sang SIEM để tính bulk.
+CDC `UPDATE`/`DELETE` messages expose raw `before` values, contacts, or secrets, while failed messages linger in DLQs. Monitor topic schemas, sensitivity classes, volume, consumer grants, and retention without forwarding raw CDC payloads to SIEM.
 
-### 13.4. SaaS processor bulk access
+### 13.4. SaaS Processor Access
 
-Một support/marketing/analytics SaaS có thể cache, re-export, replicate hoặc dùng subcontractors. Controller thường chỉ thấy **transfer ở source**; vendor internal access cần supplier-specific audit/assurance. Không điền zero cho những đường chưa có telemetry.
+Support, marketing, and analytics SaaS tools cache, export, and share with subprocessors internally. App logs capture **outbound transfers at the boundary**, requiring supplier assurance for internal reads—never record zero for uninstrumented vendor activity.
 
-### 13.5. AI tool và RAG
+### 13.5. AI Tools and RAG Retrieval
 
-Một AI assistant có tool đọc SQL, search, retrieval hoặc files có thể thực hiện nhiều small queries để lấy rộng dữ liệu; prompt “tóm tắt 1000 khách” không thay access policy. Theo dõi **tool identity, approved case, retrieved document/subject counts, context size, model endpoint, output/export**, nhưng không log raw prompts chứa PII.
+AI agents chaining SQL, search, and document tools can issue dozens of small queries to exfiltrate records—a user prompt saying "summarize 1,000 customers" grants zero extra authority. Audit **tool identities, approved case bindings, retrieved subject/doc counts, context budgets, model endpoints, and outputs** without dumping raw PII prompts to logs.
 
-### 13.6. Generated content và embeddings
+### 13.6. Generated Summaries and Embeddings
 
-Một AI summary, vector embedding hay model output có thể trở thành data copy/linkable metadata. Monitor **data products/processor paths/retention**; không coi embeddings tự anonymous hoặc “không có row count” là không có disclosure.
+AI summaries, vector embeddings, and model completions remain sensitive, linkable artifacts. Monitor **derived data products, processor destinations, and retention**—never assume embeddings lack exposure risk because they have no SQL row count.
 
-### 13.7. Legitimate high-volume AI evaluation
+### 13.7. High-Volume Synthetic AI Evaluations
 
-Performance evaluation có thể gửi hàng triệu **synthetic** examples tới approved sandbox. Phân loại source provenance và allowed destination; volume high có thể chỉ là operational anomaly, nhưng phải chặn nếu test đã trỏ vào production PII.
+Model benchmarks safely push millions of **synthetic** prompts to approved sandboxes. Verify source provenance and destination isolation so high-volume synthetic jobs stay benign while blocking any test pointed at production PII.
 
-## 14. Cửa sổ thời gian, event time và aggregation
+## 14. Time Windows, Event Time, and Aggregation Semantics
 
-### 14.1. Tumbling windows
+### 14.1. Tumbling Windows
 
-Các cửa sổ không chồng nhau, ví dụ 15 phút:
-- 08:00–08:15.
-- 08:15–08:30.
-- 08:30–08:45.
+Fixed non-overlapping buckets (e.g., 08:00–08:15, 08:15–08:30) are simple to compute yet split a burst spanning 08:14–08:16 into two sub-threshold windows.
 
-Dễ tính/dễ trình bày nhưng burst từ 08:14–08:16 có thể bị chia làm hai, cả hai dưới threshold.
+### 14.2. Sliding Windows
 
-### 14.2. Sliding windows
+Re-evaluating a 15-minute window every minute catches cross-boundary spikes at the cost of extra state and alert deduplication.
 
-Một sliding window 15 phút tính lại mỗi phút giúp bắt burst xuyên ranh giới. Đổi lại nhiều state/compute hơn và cần quản lý duplicate alerts.
+### 14.3. Session Windows
 
-### 14.3. Session windows
+Grouping bursts separated by inactivity gaps captures variable-length support sessions or export runs, yet misses steady low-rate polling spread across whole days.
 
-Nhóm các hành động theo inactivity gap; hữu ích cho một support session hoặc export job không có thời lượng cố định. Không dùng session window để bỏ qua những small periodic reads kéo dài hàng ngày.
+### 14.4. Long-Horizon Accumulation
 
-### 14.4. Long-horizon accumulation
+Adversaries reading 200 subjects per hour over 24 hours stay under short burst limits. Pair **multi-horizon windows** (5–15 min, 1 hour, 24 hours, 7 days) matched to role profiles, policies, and identity governance.
 
-Attacker có thể đọc 200 subjects mỗi giờ trong 24 giờ để tránh burst threshold. Cần **cửa sổ song song**: 5–15 phút, 1 giờ, 24 giờ hoặc tuần theo profile, kèm policy về thời gian và kết hợp identity.
+### 14.5. Event Time vs. Processing Time
 
-### 14.5. Event time vs processing time
+- `occurred_at`: Source timestamp when action happened.
+- `observed_at`: Timestamp collector received the event.
+- `processing_time`: Timestamp rule engine evaluated it.
 
-- `occurred_at`: hệ nguồn ghi hoạt động xảy ra.
-- `observed_at`: collector/detector nhận event.
-- `processing_time`: engine tính rule.
+Delayed log batches trigger false bursts if grouped by processing time. Use **event time with watermarks and allowed lateness**, labeling partial vs. finalized window evaluations.
 
-Nếu logs đến trễ, processing-time alone có thể tạo burst giả hoặc bỏ sót. Dùng **event time + watermark/allowed lateness** khi phù hợp, và ghi partial vs finalized window.
+### 14.6. Retries, Idempotency, and Deduplication
 
-### 14.6. Retry/idempotency và dedup
+An `operation_ref` retrying five times represents one logical operation—or multiple completed transfers if files actually redownloaded. Track separately:
+- `request_attempt_count`
+- `logical_operation_count`
+- `completed_response_count`
+- `sum_bytes_sent`
+- `distinct_subjects_observed`
 
-Một `operation_ref` với nhiều attempts có thể là một logical read hoặc nhiều transfer thành công. Có thể tính riêng:
-- `request_attempt_count`.
-- `logical_operation_count`.
-- `completed_response_count`.
-- `sum_bytes_sent`.
-- `distinct_subjects_observed`.
+Deduplicate transport duplicates via `event_ref`; never suppress **legitimate repeated successful downloads** that transfer data twice.
 
-Dedupe transport duplicates bằng event ID; không dedupe **successful repeated downloads** nếu chúng thực sự tạo nhiều transfers.
+### 14.7. Late Arrivals and Corrections
 
-### 14.7. Late data và correction
+An 08:15 alert evaluated on 80% ingested events may update once late records cross threshold or alter attribution. Distinguish `PRELIMINARY` from `FINALIZED` alerts without silently overwriting audit history used in investigations.
 
-Một alert có thể phát tại 08:15 khi chỉ thấy 80% events; sau watermark nó đạt threshold hoặc thay attribution. Track `PRELIMINARY` và `FINALIZED`, không âm thầm overwrite evidence dùng cho incident decision.
+### 14.8. Window State and Subject Identifiers
 
-### 14.8. Window state và subject identifiers
+Exact distinct counting over time requires tracking seen subject IDs inside a trusted service/detector—making the state store itself **sensitive identity metadata**. Restrict state access, apply TTLs, compute aggregates at trusted boundaries when feasible, or use bounded-error estimates labeled transparently as estimates.
 
-Tính exact distinct subjects có thể cần set IDs trong trusted service/detector. Đây là **bản sao identity metadata có thể nhạy cảm**. Dùng secure state store, privacy review, TTL; khi có thể, tính aggregate tại source hoặc dùng estimate có error bounds, nhưng không gọi estimate là exact.
+## 15. Designing Thresholds: Absolute, Baseline, Purpose, and Severity
 
-## 15. Thiết kế ngưỡng: absolute, baseline, purpose và severity
+### 15.1. Absolute Thresholds
 
-### 15.1. Absolute threshold
+Example training rule: human support reads **over 100 distinct customer profiles in 15 minutes** → review alert. Illustrative figures are never universal standards; tune against real role duties and data sensitivity.
 
-Ví dụ rule học tập: support human xem **hơn 100 distinct customer profiles trong 15 phút** → alert review. Con số không phải benchmark/ngưỡng chuẩn; cần điều chỉnh theo real workload và data class.
+### 15.2. Ratios Against Baselines
 
-### 15.2. Ratio to baseline
+An ETL job reading 1.2M rows vs. a 1M normal baseline is routine—unless it switched from `shipping_aggregate` to `customer_contacts`. Anchor baselines to **actor class, service, data product, time-of-day, and purpose**.
 
-Một ETL workload bình thường đọc 1 triệu rows vào 02:00; 1,2 triệu có thể không bất thường, nhưng đột nhiên kéo data product “customer_contacts” thay vì “shipping_aggregate” là risk. Kết hợp baseline **theo actor class, service, data product, time-of-day, purpose**.
+### 15.3. Risk-Calibrated Thresholds
 
-### 15.3. Risk-sensitive thresholds
-
-| Data class/action | Threshold mindset | Ví dụ |
+| Data Class / Action | Threshold Approach | Example |
 |---|---|---|
-| Public documentation | Volume/cost/abuse oriented | High bandwidth anomaly |
-| Internal non-personal KPI | Role/purpose deviation | Unusual export destination |
-| Personal contact | Distinct subjects/fields/tenant | Support burst/unauthorized tenant |
-| Financial/regulated | Small volume may be serious | New recipient/data product |
-| Credentials/secrets | Any unauthorized read important | Permission violation rule |
-| Encrypted backups | Control-plane action/rights | New snapshot share/restore |
-| Synthetic test fixtures | Environment/egress safety | Test payload sent production |
-| Data already deletion-requested | Lifecycle violation | Served after approved erasure |
+| Public documentation | Volume/cost/abuse focus | Bandwidth spike anomaly |
+| Internal non-personal KPI | Role/purpose deviation | Unapproved export sink |
+| Personal contact | Distinct subjects, fields, tenant | Support burst / wrong tenant |
+| Financial / regulated | Low counts still high impact | New recipient / data product |
+| Credentials / secrets | Single unauthorized read matters | Hard permission rule |
+| Encrypted backups | Control-plane action/grants | Snapshot share / restore |
+| Synthetic test fixtures | Environment/egress bounds | Test payload targeting prod |
+| Post-deletion records | Lifecycle breach | Reads post approved erasure |
 
-### 15.4. Min baseline and zero variance
+### 15.4. Minimum Baselines and Zero Variance
 
-Nếu một new service chưa có lịch sử, `x > baseline*3` với baseline 0 sẽ báo mọi request hoặc không báo gì tùy code. Dùng **new-actor rules, cold-start profile, absolute safety guardrails**, tránh false precision.
+`x > baseline * 3` breaks on new services with `baseline = 0`. Apply **cold-start role profiles and absolute safety caps** instead of chasing fake statistical precision.
 
-### 15.5. Job-bound exceptions
+### 15.5. Job-Bound Exceptions
 
-Một approved migration job có thể được cấp approved scope:
-- Job ref, owner, purpose.
-- Data product/class.
-- Actor/workload identity.
-- Source/destination/region.
-- Time window.
+Approved batch/migration jobs require explicit envelopes:
+- Job ref, owner, and purpose.
+- Data product and classification.
+- Authorized actor/workload identity.
+- Permitted source, destination, and region.
+- Scheduled time window.
 - Expected row/byte envelope.
-- Expiry/review and audit.
-- Required DLP/retention controls.
+- Expiration, review cadence, and auditing.
+- Required DLP and retention controls.
 
-Không đưa exception `ignore_all_alerts=true` hoặc allowlist wildcard vĩnh viễn. **Exception cho alert tuning không phải approval thực hiện hành động trái policy**.
+Ban `ignore_all_alerts=true` and permanent wildcards. **Alert tuning exceptions never grant access permissions.**
 
-### 15.6. Threshold theo tenant
+### 15.6. Tenant-Sized Thresholds
 
-Tenant lớn có legitimate volumes lớn hơn tenant nhỏ. Nếu dùng ngưỡng một số duy nhất, false positives cao ở tenant lớn và thấp ở tenant nhỏ. Cần profile theo size/use case, nhưng **tenant-specific baseline** cũng có thể tiết lộ business secrets; không public raw metrics.
+Large tenants legitimately trigger higher volumes than tiny ones. Scale profiles by tenant tier/workload—keeping **tenant baseline figures protected**, since volume profiles reveal business metrics.
 
-### 15.7. Policy violation không nên bị suppression do baseline
+### 15.7. Never Suppress Hard Policy Violations Behind Baselines
 
-Một service được phép read 100k orders/ngày nhưng không được truy cập `private_notes`. Nếu query chứa private_notes, phải flag violation theo policy, không giải thích “lưu lượng bình thường”.
+Reading 100k approved order headers daily never justifies pulling unapproved `private_notes`. Fire policy-violation alerts regardless of normal volume stability.
 
-## 16. Behavioral anomaly detection: thống kê và giới hạn
+## 16. Behavioral Anomaly Detection: Statistics and Limits
 
-### 16.1. Baseline theo các chiều hữu ích
+### 16.1. Useful Baseline Dimensions
 
-- Actor type: human vs machine.
-- Role/permissions, processor/vendor.
-- Data product/classification.
-- Business hour/weekend/holiday context.
-- Tenant size/segment.
-- Expected workload schedule.
-- Request destination.
-- Data movement bytes/unique subjects.
-- Previous approved batch windows.
+- Actor class (human vs. workload).
+- Role grants and processor status.
+- Data product and classification.
+- Business hours, weekends, and holiday calendars.
+- Tenant tier and segment.
+- Expected batch schedules.
+- Destinations and regions.
+- Transferred bytes and unique subjects.
+- Prior approved batch envelopes.
 
-### 16.2. Robust statistics
+### 16.2. Robust Statistics
 
-Median/MAD, quantiles hoặc bounded EWMA có thể giảm tác động outliers so với mean, nhưng vẫn cần:
-- Đủ history và data quality.
-- Seasonality và trends.
-- Handling zero/missing values.
-- Nonstationary deployments.
-- Known approved events.
-- Confidence intervals và drift review.
+Median/MAD, quantiles, and bounded EWMA resist single outliers better than means, yet still require:
+- Sufficient clean history and data completeness.
+- Seasonality and growth trend adjustments.
+- Proper zero and missing-value handling.
+- Adaptation across releases.
+- Anchoring to approved events.
+- Confidence intervals and drift reviews.
 
-Không mô tả một anomaly score như xác suất chắc chắn actor malicious trừ khi được calibrate/evaluate đúng trên data/domain.
+Never label an uncalibrated anomaly score as "probability of malicious attacker."
 
-### 16.3. Baseline contamination
+### 16.3. Baseline Poisoning
 
-Nếu một compromised token đã đọc dữ liệu quá nhiều nhiều tuần, baseline mới có thể coi đó là “bình thường”. Có guardrails độc lập, known-approved jobs và label source. Không tự train model trên mọi alert như clean negatives.
+If a stolen token scrapes quietly for weeks, rolling baselines normalize abuse. Keep independent absolute caps, approved job registries, and clean ground-truth anchors rather than feeding every closed alert back as clean baseline data.
 
-### 16.4. Cold start
+### 16.4. Cold Start
 
-New actor không có lịch sử có thể:
-- Dùng role/data product reference baseline.
-- Áp strict initial guardrails.
-- Require JIT/review for sensitive exports.
-- Collect evidence trong controlled rollout.
-- Tách `BASELINE_UNAVAILABLE` khỏi `NORMAL`.
+For new identities lacking history:
+- Borrow reference baselines from matching role/data-product peers.
+- Apply stricter initial limits.
+- Require JIT/approvals on sensitive exports.
+- Collect telemetry under supervised rollout.
+- Distinguish `BASELINE_UNAVAILABLE` from `NORMAL`.
 
-### 16.5. Seasonality và legitimate batch
+### 16.5. Seasonality and Scheduled Spikes
 
-KPI month-end, payroll, audit, backup, retention cleanup có spikes dự đoán. Rules nên biết **approved calendar/job profile**, không tắt global alerts trong “tháng cao điểm”.
+Month-end billing, payroll, audits, and retention cleanups spike predictably. Bind rules to **approved calendars and job profiles** rather than muting all alerts every month-end.
 
-### 16.6. Statistical score và policy engine khác nhau
+### 16.6. Statistical Scores vs. Policy Engines
 
-Behavioral anomaly là **detection signal**. Quyết định access/enforcement vẫn phải dựa authoritative permissions/purpose/classification. Đừng đưa một black-box anomaly score thành căn cứ duy nhất để khóa một hệ production quan trọng.
+Anomaly scores trigger **investigation signals**; enforcement relies on authoritative permissions, purpose, and classification. Never auto-lock critical production services from an unexplainable black-box anomaly score alone.
 
 ### 16.7. Reproducibility
 
-Version mọi model/rule/baseline, ghi training window/feature set, sample coverage và reason codes phù hợp. Khi incident review lại, cần biết vì sao cảnh báo được phát **tại thời điểm đó**, không dùng model mới áp ngược mà không ghi khác biệt.
+Version rules, baselines, training windows, feature sets, coverage metadata, and reason codes. Incident reviews must reproduce **why an alert fired at that historical moment**, rather than retroactively applying today's updated model without logging deltas.
 
-## 17. Rule precedence, suppression và hành động theo policy
+## 17. Rule Precedence, Suppression, and Policy Actions
 
-### 17.1. Các nhóm rule không nên lẫn
+### 17.1. Keep Rule Classes Separate
 
-| Nhóm | Ví dụ | Hành động ưu tiên |
+| Class | Example | Priority Action |
 |---|---|---|
-| Hard policy deny | Actor đọc tenant khác | Block + audit/incident |
-| Sensitive any-access violation | Unapproved read of secrets | Critical review |
-| Bulk absolute | 500 distinct sensitive subjects/15m | Alert/case |
+| Hard policy deny | Cross-tenant read | Block + audit/incident |
+| Sensitive any-access violation | Unapproved secret read | Critical review |
+| Bulk absolute | 500 distinct sensitive subjects / 15m | Alert/case |
 | Bulk relative | 8× approved baseline | Anomaly review |
-| Destination mismatch | Export to new region | Hold/quarantine |
-| Privilege drift | New `read_all`/KMS grant | Access review |
-| Legitimate batch deviation | Job exceeds approved expected scope | Review, not silently allow |
-| Telemetry health | Missing audit source | Monitoring gap alert |
-| Cleanup/retention | Export past TTL | Lifecycle response |
+| Destination mismatch | Export to unapproved region | Hold/quarantine |
+| Privilege drift | New `read_all` / KMS grant | Access review |
+| Batch deviation | Job exceeds approved envelope | Review, never silent allow |
+| Telemetry health | Missing audit stream | Coverage gap alert |
+| Retention breach | Export past TTL | Lifecycle response |
 
-### 17.2. Alert suppression không phải data access approval
+### 17.2. Alert Suppression Is Not Access Authorization
 
-Nếu một backup job hợp lệ thường có 2 TB dữ liệu, suppress duplicate notifications cho job ref trong window **không cho phép** snapshot share sang arbitrary account hoặc giảm security audit. Suppression là điều khiển noise, không thay **source permission**.
+Suppressing noisy pages for a routine 2 TB nightly backup within its approved envelope **never permits** sharing snapshots externally or turning off auditing. Suppression filters notifications, not access control.
 
-### 17.3. Tuning rule theo condition cụ thể
+### 17.3. Scoped Tuning Envelopes
 
 ```text
 Suppress repeat alert notifications for:
@@ -793,28 +786,28 @@ But still:
   expire exception and review usage
 ```
 
-### 17.4. Rule priority
+### 17.4. Precedence Rules
 
-Nếu action vừa là approved bulk job **và** truy cập restricted field không cho phép, **vi phạm field phải có ưu tiên**. Tránh logic `if (approvedJob) return NO_ALERT` trước các kiểm tra khác.
+If an approved batch job unexpectedly queries a forbidden column, the **forbidden-field rule takes precedence**. Never evaluate `if (approvedJob) return NO_ALERT` ahead of policy/destination checks.
 
-### 17.5. Rate limits khác alert thresholds
+### 17.5. Rate Limits Differ from Bulk Alerts
 
-Rate-limit có thể chặn 429/queue overload nhưng:
-- User có thể phân tán request.
-- Một lần trả 100k rows vẫn dưới 10 requests/min.
-- Legitimate batch cần high throughput.
-- Slow accumulation có thể tránh burst.
-- Cached responses có thể vẫn disclose.
+HTTP 429 rate limits control load yet fail to stop bulk extraction when:
+- Adversaries pace requests across windows.
+- Single calls return 100k rows below 10 req/min.
+- Legitimate batches need high throughput.
+- Slow accumulation dodges per-minute caps.
+- Cached responses bypass rate limiters.
 
-Enforcement theo purpose/fields/rows và bulk detection cần phối hợp; không thay thế nhau.
+Pair source-level purpose/field/row caps with cumulative monitoring.
 
-### 17.6. Human review và explainability
+### 17.6. Explainability for Human Reviewers
 
-Một analyst nên biết **rule, data class, actor type, scope, volume, previous baseline, approved job, destination difference và gaps**, không cần raw rows để xác minh sơ bộ.
+Analysts need **rule ref, data class, actor class, scope, volume, baseline, approved job context, destination shifts, and coverage gaps**—never raw rows just to perform initial triage.
 
-## 18. YAML: policy-as-code cho Bulk access alerts
+## 18. YAML: Policy-as-Code for Bulk Access Alerts
 
-### 18.1. Logical policy config
+### 18.1. Logical Policy Config
 
 ```yaml
 # Illustrative logical policy, not vendor-native SIEM configuration.
@@ -887,32 +880,32 @@ controls:
   never_suppress_hard_denies: true
 ```
 
-Các giá trị 100/15 phút là **tham số minh họa**, không được coi là chuẩn cho mọi hệ thống. Parser/config validation trong implementation phải định nghĩa chính xác thế nào là `count`, `distinct`, `greater_than`, event-time và missing fields; file YAML không tự tạo detection.
+Values like 100/15m are **illustrative placeholders**, not universal baselines. Compilers/parsers must explicitly define `count`, `distinct`, `greater_than`, event-time semantics, and missing-field handling; YAML files do nothing until enforced by a runtime engine.
 
-### 18.2. Cần schema cho chính policy
+### 18.2. Validate the Policy Schema Itself
 
-Kiểm tra:
-- Rule ref duy nhất và version.
-- Data product/classification refs tồn tại.
-- Window duration > 0.
-- Threshold có unit rõ.
-- Không dùng negative time/unknown action.
-- Exception scope phải cụ thể, có expiry.
-- Notification recipient thuộc registry.
-- Không chứa PII/secrets trong config.
-- Rule precedence và conflict tests.
+Check:
+- Unique rule refs and versions.
+- Existing data-product and classification refs.
+- Positive window durations.
+- Explicit threshold units.
+- No negative time intervals or undefined actions.
+- Tightly scoped exceptions with expirations.
+- Notification targets registered cleanly.
+- Zero PII or secrets embedded in config.
+- Automated conflict and precedence tests.
 
-### 18.3. Change approval
+### 18.3. Change Approval
 
-Một người sửa `count=100` thành `count=1000000` có thể vô hiệu detector mà không thay app code. Cần code review, access controls, policy diff audit, test replay với synthetic events, rollout và rollback.
+Raising `count=100` to `count=1000000` silently blinds detectors without changing app binaries. Enforce code reviews, access controls, policy diff audits, synthetic replay regressions, staged rollouts, and rollbacks.
 
-### 18.4. Đừng log full policy inputs
+### 18.4. Never Log Full Policy Inputs on Debug
 
-Event được xử lý có thể chứa actor/tenant refs; debug mode không được dump toàn bộ JSON/SQL/customer IDs vào logs. Ghi `rule_ref, version, decision, count, unit, metadata quality` và bounded references.
+Evaluated events carry actor and tenant metadata; debug flags must never dump raw JSON, SQL, or subject lists into logs. Log `rule_ref, version, decision, count, unit, metadata quality` and bounded safe refs.
 
-## 19. Kiến trúc detection pipeline
+## 19. Detection Pipeline Architecture
 
-### 19.1. Thiết kế lớp nguồn và lớp phân tích
+### 19.1. Source and Analytics Layers
 
 ```mermaid
 flowchart LR
@@ -932,31 +925,31 @@ flowchart LR
     O[Bounded retention and RBAC] -.-> J
 ```
 
-### 19.2. Tại nguồn, ghi ít nhất có thể
+### 19.2. Minimize Telemetry at Emission Sources
 
-Application phát **bounded audit events** cho những actions được policy chọn; DB/cloud/platform logs cung cấp metadata khác. Không copy entire SQL result hoặc personal records vào Kafka topic chỉ để detector phân tích.
+Applications emit **bounded audit metadata** on policy-selected operations while DB/cloud logs supply complementary signals. Never replicate raw SQL result sets or customer records onto Kafka solely to let downstream detectors compute counts.
 
-### 19.3. Normalization không được bịa measurements
+### 19.3. Normalization Must Never Fabricate Metrics
 
-Nếu cloud snapshot source không có rows returned, normalized event giữ `rows_returned=null` với `measurement_quality=UNAVAILABLE`. Không biến `object_size_bytes` thành số subject identities hoặc ước đoán exact.
+Where cloud snapshots lack returned row counts, retain `rows_returned=null` with `measurement_quality=UNAVAILABLE`. Never convert `object_size_bytes` into fake subject counts or label estimates exact.
 
-### 19.4. Enrichment data catalog/purpose
+### 19.4. Enriching from Catalogs and Purpose Registries
 
-Detector có thể tra versioned:
-- Classification/purpose.
-- Role/processor status.
-- Approved batch scope/time.
-- Tenant assignment.
-- Destination registry.
-- Risk severity policy.
+Detectors join versioned metadata for:
+- Classification and purpose.
+- Role and processor status.
+- Approved batch envelopes and schedules.
+- Tenant assignments.
+- Destination registries.
+- Severity policies.
 
-Enrichment bị lỗi nên trigger **SOURCE_OR_CONTEXT_UNAVAILABLE** chứ không tự cho sự kiện pass như benign.
+Enrichment failures trigger **SOURCE_OR_CONTEXT_UNAVAILABLE**, never letting events pass silently as benign.
 
-### 19.5. State store và cardinality
+### 19.5. State Stores and Cardinality Protection
 
-Group by actor+tenant+product+window có thể tạo nhiều keys. Kiểm soát TTL, max state, backpressure, quota và retry semantics. Tránh một user có thể gửi arbitrary high-cardinality data product refs làm detector sập.
+Grouping across `actor × tenant × product × window` risks state explosion. Enforce TTLs, memory caps, partitioning, and backpressure—preventing malformed high-cardinality product refs from crashing the detector without dropping valid risk monitoring.
 
-### 19.6. Alert lifecycle
+### 19.6. Alert Lifecycle
 
 ```text
 CANDIDATE_DETECTED
@@ -975,29 +968,29 @@ For telemetry failures:
   RULE_EVALUATION_FAILED
 ```
 
-Không ép mọi alert thành incident. Mỗi transition cần reason/owner/evidence.
+Never force every candidate alert into an incident; require reasons, owners, and evidence per transition.
 
-### 19.7. Reliability of pipeline
+### 19.7. Pipeline Reliability Signals
 
-Monitoring cần biết:
+Track:
 - Ingestion lag.
 - Dropped events.
-- Schema rejects.
-- Duplicate delivery rate.
+- Schema validation rejects.
+- Duplicate transport deliveries.
 - Late events.
-- Stream processing failures.
-- State recovery.
+- Stream processor errors.
+- State checkpoint recoveries.
 - Alert routing failures.
-- On-call notification delivery.
-- Audit source disabled/policy changes.
+- On-call notification deliveries.
+- Disabled audit sources or config drifts.
 
-Nếu detector im lặng vì queue nghẽn thì báo “không có bulk access” là sai.
+A silent detector backed up on a stuck queue must never be read as "zero bulk access."
 
-## 20. Spring Boot: audit metadata mà không log raw dữ liệu
+## 20. Spring Boot: Auditing Metadata Without Logging Raw Data
 
-Các ví dụ **gần Java/Spring Boot** dưới đây diễn giải API và trách nhiệm, **chưa phải mã production hoàn chỉnh**. Cần triển khai authenticated principal, field/purpose policy, atomic business operation semantics, error handling, publisher resilience, serialization controls và test integration.
+The **Java/Spring Boot** sketches below illustrate API shapes and duties—they are **not production-complete code**. Live implementations need authenticated principals, field/purpose policies, atomic operations, resilient publishing, serialization controls, and integration tests.
 
-### 20.1. Audit event tối thiểu
+### 20.1. Minimal Audit Event Record
 
 ```java
 import java.time.Instant;
@@ -1023,9 +1016,9 @@ public record AccessAuditEvent(
 ) {}
 ```
 
-Refs vẫn có thể nhạy cảm khi liên kết, nên không tự log `AccessAuditEvent.toString()` ra toàn bộ shared logs. Data pipeline cần allowlist fields và retention.
+Because opaque refs remain linkable, never dump `AccessAuditEvent.toString()` to general logs; keep allowlisted fields and bounded retention across the audit pipeline.
 
-### 20.2. Business service ghi event khi có result
+### 20.2. Service Emitting Events Around Outcomes
 
 ```java
 public CustomerPageView readCasePage(
@@ -1063,13 +1056,13 @@ public CustomerPageView readCasePage(
 }
 ```
 
-`CustomerPageView.safeByteEstimate()` là **ước tính** nếu chưa đo actual serialized output; khi stream/client abort, `READ_COMPLETED` và `bytesDelivered` cần đúng semantics. Đừng báo một phép ước tính là exact bytes delivered.
+`CustomerPageView.safeByteEstimate()` yields an **estimate** unless measured directly at serialized egress; handle aborted streams carefully rather than reporting estimates as exact delivered bytes.
 
-### 20.3. Không gửi audit trong cùng body response
+### 20.3. Publish Audits Out-of-Band from Response Bodies
 
-Audit publisher nên dùng outbox/queue/bounded retry hoặc cơ chế reliability phù hợp; tuyệt đối không đưa raw response vào event để “reprocess later”. Với high-risk actions, phải định nghĩa khi audit sink unavailable: fail-closed, buffer safely, hoặc incident policy riêng — không tự cho qua im lặng.
+Audit publishers should use outbox tables, queues, or bounded retries—never attaching raw payloads to "reprocess later." Define explicit sink-outage behavior for high-risk actions (fail-closed, bounded buffer, or incident fallback) rather than silently dropping audits.
 
-### 20.4. Pseudocode source-enforced threshold
+### 20.4. Policy Evaluation Pseudocode
 
 ```java
 public BulkAccessDecision evaluate(
@@ -1094,32 +1087,32 @@ public BulkAccessDecision evaluate(
 }
 ```
 
-Đây là **policy pseudocode**; detection thường diễn ra sau read, không thể magically chặn dữ liệu đã gửi. Nếu có pre-query/pagination quota enforcement thì phải thiết kế **atomic counting, concurrency, retries, timeout và race** riêng. Không nhầm `BulkAccessDecision` với proof of exfil.
+This illustrates **post-read evaluation pseudocode**; pre-query/pagination enforcement requires atomic counters, concurrency locking, retries, and race protections. Never conflate `BulkAccessDecision` with proof of exfiltration.
 
-### 20.5. Capturing actual counts
+### 20.5. Capturing Accurate Transfer Counts
 
-Nếu repository trả aggregate, count đối tượng đọc ở source có thể khác số rows trả về. Nếu API stream files, cần wrapper/counter ở gateway/transport với “attempted”, “completed” và partial. Không dựa vào `Content-Length` hay `getTotalElements()` của pageable response để coi đó là dữ liệu đã truyền.
+Database rows read can diverge from aggregated DTO items. For streaming downloads, instrument gateway/transport wrappers distinguishing attempted, completed, and partial transfers rather than relying on `Content-Length` or `getTotalElements()`.
 
-### 20.6. Không gắn subject IDs vào metric labels
+### 20.6. Keep Subject IDs Out of Metric Labels
 
-Ví dụ tệ:
+Bad example:
 
 ```text
 bulk_reads_total{customer_email="example@real-domain",actor="..."} 1
 ```
 
-Ví dụ tốt hơn về shape:
+Better shape:
 
 ```text
 bulk_reads_total{actor_class="support",data_class="personal",outcome="allowed"} 1
 bulk_access_alerts_total{rule_class="volume",severity="review"} 1
 ```
 
-Metric labels nên **bounded-cardinality**. Subject/actor refs nếu cần correlation phải nằm trong **restricted audit store**, không trong public/open metrics dimensions.
+Keep metric labels **bounded-cardinality**. Store actor/subject correlations strictly inside **restricted audit vaults**, never public metric dimensions.
 
-## 21. SQL phát hiện volume: đếm đúng thứ đang đo
+## 21. SQL Volume Detection: Counting What You Actually Measure
 
-### 21.1. Bảng audit metadata minh họa
+### 21.1. Illustrative Audit Metadata Table
 
 ```sql
 -- Conceptual PostgreSQL schema for a controlled audit store.
@@ -1151,9 +1144,9 @@ CREATE INDEX idx_bulk_audit_product_time
   ON access_audit_meta(data_product_ref, occurred_at);
 ```
 
-Bảng cố ý **không có raw subject ID, customer email, request body hoặc SQL literals**. Quyền ghi/đọc/bảo trì và TTL phải tách với business data. `event_ref` giúp chống duplicate ingestion nếu nguồn đảm bảo stable event ID.
+This table intentionally **omits raw subject IDs, emails, request bodies, and SQL literals**, requiring isolated IAM, retention TTLs, and `event_ref` deduplication.
 
-### 21.2. Query minh họa cho cửa sổ 15 phút
+### 21.2. Illustrative 15-Minute Window Query
 
 ```sql
 -- Query over normalized audit metadata.
@@ -1183,11 +1176,11 @@ GROUP BY
 HAVING COALESCE(SUM(rows_returned), 0) > :illustrative_threshold;
 ```
 
-Câu truy vấn **trộn exact và estimated** nếu cho cả hai giá trị `measurement_quality`; muốn alert exact phải tách nhóm/không dùng estimated. Chúng ta đếm **rows được báo theo response**, không phải unique customers, và chỉ tính các event có `READ_COMPLETED`. Nếu nguồn không ghi event khi file stream trả partial, cần cơ chế riêng.
+Notice this query **combines exact and estimated measurements**; isolate exact alerts by filtering solely on `EXACT_AT_APP_BOUNDARY`. It totals **rows returned across `READ_COMPLETED` events**, not distinct customers, and requires dedicated handling if partial streams omit completion records.
 
-### 21.3. Không biến null thành 0 cho detection coverage
+### 21.3. Never Convert Nulls to Zero in Coverage Checks
 
-`COALESCE(SUM(rows_returned),0)` trong kết quả aggregate có thể gây hiểu sai nếu **tất cả records đều missing metric**. Trước khi đánh giá rule, kiểm tra coverage:
+`COALESCE(SUM(rows_returned), 0)` misleads when **all incoming rows lack metrics**. Track metric completeness explicitly first:
 
 ```sql
 SELECT
@@ -1203,35 +1196,34 @@ WHERE occurred_at >= :window_start
 GROUP BY data_product_ref;
 ```
 
-Nếu metric thiếu nhiều, đánh dấu detection confidence thấp và alert telemetry gap. Đừng biến `events_without_count > 0` thành “không có truy cập”.
+Drop confidence and trigger telemetry-gap alerts when counts go missing rather than reporting "zero access."
 
-### 21.4. Distinct subject counts không thể cộng giản đơn
+### 21.4. Distinct Subject Counts Do Not Add Linearly
 
-Giả sử:
-- Request 1 đọc subjects A, B, C.
-- Request 2 đọc subjects B, C, D.
-- Mỗi request báo `distinct_subject_count=3`.
-- Tổng 6 là **subject-observations**, còn **unique across window = 4**.
+Consider:
+- Request 1 returns subjects A, B, C (`distinct_subject_count=3`).
+- Request 2 returns subjects B, C, D (`distinct_subject_count=3`).
+- Summing yields 6 **subject-observations**, whereas **window-wide uniques equal 4**.
 
-Nếu detector chỉ nhận aggregated counts thì không thể biết chính xác overlap, trừ khi nguồn/secure accumulator có cơ chế thích hợp. Có thể:
-- Tính window-level distinct trong trusted service/state store.
-- Dùng privacy-safe ephemeral opaque join keys trong restricted detector.
-- Dùng approximate unique algorithms có error bounds nếu policy chấp nhận.
-- Báo `sum_per_request_distinct` rõ là **upper bound** trong giả định mỗi request tính distinct chính xác và cùng population key semantics.
+Without overlap data, downstream detectors cannot compute exact uniques. Choose among:
+- Computing window-level uniques at trusted sources/state stores.
+- Using privacy-guarded ephemeral opaque keys inside restricted detectors.
+- Using bounded-error approximate sketches where policy allows.
+- Labeling `sum_per_request_distinct` strictly as an **upper bound** (assuming accurate per-call counts and consistent keys).
 
-Không gọi tổng `SUM(distinct_subject_count)` là exact unique subjects.
+Never label `SUM(distinct_subject_count)` exact unique subjects.
 
-### 21.5. Query performance và SIEM cost
+### 21.5. Query Performance and SIEM Cost
 
-Audit table quá lớn phải có partition/retention/indexing phù hợp; không query full history mỗi phút. Có thể dùng streaming pre-aggregates/rollups nhưng không làm mất evidence về source quality/version. **Không biến raw PII storage thành “solution” để tối ưu distinct counts**.
+Partition, index, and expire oversized audit tables instead of running full historical scans every minute. Rollups preserve efficiency when paired with quality/version fields—never pull raw PII into logs simply to optimize distinct joins.
 
-### 21.6. Denied vs allowed
+### 21.6. Denied Attempts vs. Allowed Exposure
 
-Một attacker có thể gửi 10.000 requests bị deny. Volume denied là **scan/authorization probing signal**, không phải 10.000 records đã lộ. Thống kê riêng `DENIED`, `READ_COMPLETED`, `EXPORT_COMPLETED`; không cộng chúng thành “records leaked”.
+10,000 denied requests indicate **probing/scanning**, not 10,000 leaked records. Count `DENIED`, `READ_COMPLETED`, and `EXPORT_COMPLETED` independently.
 
-## 22. Streaming detector và stateful correlation
+## 22. Streaming Detectors and Stateful Correlation
 
-### 22.1. Pipeline logic
+### 22.1. Pipeline Processing Steps
 
 ```text
 For each event:
@@ -1249,9 +1241,9 @@ For each event:
  12. Expire window state and handle allowed late events.
 ```
 
-Pseudocode mô tả workflow, không tương đương một Flink/Kafka Streams/SQL implementation sẵn chạy.
+This workflow outlines logical steps, not ready-to-run Flink or Kafka Streams code.
 
-### 22.2. State key
+### 22.2. State Keys
 
 ```text
 state_key = (
@@ -1264,35 +1256,35 @@ state_key = (
 )
 ```
 
-Nếu số actor×tenant×product quá lớn, state có thể nổ. Dùng bounded state, TTL, quotas, partitioning và backpressure; không loại bỏ high-risk keys chỉ vì tốn memory mà không có risk treatment.
+Protect high-cardinality state stores with TTLs, quotas, partitioning, and backpressure without dropping monitoring coverage on sensitive keys.
 
-### 22.3. Distinct counting và privacy
+### 22.3. Distinct Counting and Privacy
 
-Sử dụng high-trust state để đếm opaque subject refs có thể vẫn là personal data processing. Nếu áp approximate sketches (HyperLogLog hoặc tương đương), cần đánh giá **precision, union behavior, false-positive threshold around boundaries** và bảo vệ persisted sketches (chúng vẫn có thể tiết lộ membership trong một số threat models). Không tuyên sketch tự anonymous.
+Retaining opaque subject refs inside high-trust detector state remains sensitive processing. If using approximate sketches (e.g., HyperLogLog), account for **error bounds around thresholds** and secure persisted sketches, as sketches can still leak membership in certain threat models. Never call sketches automatically anonymous.
 
-### 22.4. Exactly-once không nên được nói quá
+### 22.4. Never Overclaim Exactly-Once Guarantees
 
-Message brokers và sink có thể có at-least-once deliveries, retries và duplicate notifications. Dùng idempotent event IDs, transaction semantics khi hỗ trợ và **alert dedup keys**; test after restart/replay. Không tự hứa “exactly once” nếu topology/runtime chưa chứng minh.
+Brokers exhibit at-least-once delivery, retries, and replays. Combine idempotent `event_ref`s, transactional sinks where available, and **alert deduplication keys** tested across restarts—avoid claiming "exactly once" unverified.
 
-### 22.5. Late events/revisions
+### 22.5. Late Events and Revisions
 
-Khi 10 sự kiện đến muộn làm threshold đổi từ 95→105:
-- Có thể tạo alert mới nếu chưa từng vượt.
-- Có thể update existing alert với version/correction.
-- Không xóa âm thầm previous decision.
-- Mark event source lateness và evidence completeness.
+When 10 delayed events push a window from 95 → 105:
+- Fire a new alert if none existed.
+- Append a versioned update to an active alert.
+- Never silently erase prior records.
+- Tag lateness and evidence completeness.
 
-### 22.6. Cross-window dedup của alerts
+### 22.6. Cross-Window Alert Deduplication
 
-Một sliding window có thể vượt threshold liên tiếp 10 lần. Alert dedup theo `rule_ref+actor+data product+tenant+incident window` để giảm noise, nhưng vẫn lưu **volume trend và source evidence**. Không suppress một violation action mới vì có alert cũ.
+Consecutive sliding ticks crossing threshold should deduplicate via `rule_ref + actor + data product + tenant + incident window` while appending **volume trends and fresh evidence**, never hiding distinct new violations.
 
-## 23. Correlation: từ bulk read tới privilege, export và destination
+## 23. Correlation: Linking Bulk Reads, Privileges, Exports, and Destinations
 
-### 23.1. Ví dụ nhiều tầng
+### 23.1. Multi-Stage Scenario
 
-Một service account được grant `customers:read_all` lúc 08:00, bắt đầu query raw contacts 08:05, tạo CSV 08:10, tải file ra bucket ngoài approved region 08:15 và dùng KMS decrypt 08:20. Mỗi sự kiện riêng có thể hợp lệ/bình thường; **chuỗi liên kết** tăng mức đáng quan tâm.
+A service account receives `customers:read_all` at 08:00, queries raw contacts at 08:05, stages a CSV at 08:10, transfers it to an out-of-region bucket at 08:15, and triggers KMS decrypts at 08:20. Single steps might look routine; the **linked sequence** raises urgency.
 
-### 23.2. Correlation graph
+### 23.2. Correlation Graph
 
 ```mermaid
 flowchart LR
@@ -1307,283 +1299,283 @@ flowchart LR
     I -.-> E
 ```
 
-### 23.3. Correlation không phải bằng chứng nhân quả
+### 23.3. Correlation Does Not Prove Causation
 
-Hai actions cùng IP/time không chắc cùng actor. IP có thể NAT; service identity có thể shared; object copy có thể được service khác thực hiện. Chỉ nối bằng **trusted request/job/object/identity lineage** khi available, ghi `CORRELATION_CONFIDENCE` và tránh kết luận exfil từ time proximity đơn thuần.
+Events sharing an IP or timestamp may belong to different actors behind NAT or shared service identities. Link strictly via **trusted request/job/object/identity lineage**, recording `CORRELATION_CONFIDENCE` without equating time proximity with confirmed exfiltration.
 
-### 23.4. Detector không nên tiết lộ secret trong link
+### 23.4. Never Leak Capability URLs in Correlation Links
 
-Correlation dùng `object_ref`, `grant_ref`, `principal_ref`, `job_ref`, không lấy full signed URL hoặc object path chứa customer names. Nếu link là bearer capability, chỉ giữ fingerprint/hardened ref theo threat model.
+Correlate using `object_ref`, `grant_ref`, `principal_ref`, and `job_ref`—never full signed URLs or customer-named paths. Store hardened fingerprints if capability links must be referenced.
 
-### 23.5. Long-running ETL và interleaved jobs
+### 23.5. Interleaved Long-Running ETL Jobs
 
-Một workload có thể chạy nhiều jobs cùng principal. Correlate theo **job/ref/approved data product**; không quy mọi response trong một giờ vào cùng một incident nếu không có lineage.
+A principal running concurrent batch jobs requires **job_ref and data-product lineage** so unrelated reads in the same hour do not falsely merge into one incident.
 
-### 23.6. Trường hợp một service compromised
+### 23.6. Compromised Processor Accounts
 
-Nếu attacker tạo nhiều service tokens cùng processor account, account-level correlation có thể phát hiện dù từng token dưới ngưỡng. Nhưng không dùng “cùng processor” để tự chặn mọi traffic vì có legitimate jobs; risk score + evidence review.
+Multiple rotating tokens tied to one compromised vendor account appear under parent-account correlation. Escalate risk scores for human review rather than blindly blocking shared processor traffic.
 
-### 23.7. Detect privilege changes độc lập
+### 23.7. Detect Privilege Changes Independently
 
-Một new KMS decrypt grant cho external account là security alert ngay cả khi chưa có bulk read. Kết hợp thay đổi quyền làm risk context, không coi nó tự chứng minh dữ liệu đã được tải.
+An external KMS decrypt grant warrants immediate alerting even before any bulk reads occur. Use privilege shifts as risk context rather than assuming data already leaked.
 
-## 24. Severity, confidence và alert routing
+## 24. Severity, Confidence, and Alert Routing
 
-### 24.1. Hai trục không được trộn
+### 24.1. Separate Two Orthogonal Axes
 
-- **Severity/impact potential:** Nếu vi phạm thật, hậu quả có thể lớn đến đâu?
-- **Confidence/evidence completeness:** Có chắc detector đang đo đúng sự kiện hay không?
+- **Severity / potential impact:** How severe would exposure be if confirmed?
+- **Confidence / evidence completeness:** How reliably do telemetry signals verify the event?
 
-Ví dụ snapshot shared to unknown external account có high severity potential dù không biết ai đã restore; việc cloud audit cho thấy action chính xác có confidence cao cho **share event**, không phải cho **human reading**.
+Sharing a snapshot externally carries high potential impact even while restoration status remains unknown; cloud logs grant high confidence for the **share action**, not **human reading**.
 
-### 24.2. Bảng phân mức học tập
+### 24.2. Illustrative Triage Matrix
 
-| Tình huống | Tín hiệu | Routing gợi ý |
+| Situation | Signal | Suggested Routing |
 |---|---|---|
-| Support normal 20 cases được approve | Within expected case scope | Metadata audit/no page |
-| 150 subjects/15 phút vượt role baseline | Bulk review | SOC queue, owner context |
-| Repeated denied cross-tenant attempts | Auth probing | Security on-call review |
-| New export destination outside allowlist | Policy violation | Hold/quarantine + high-priority |
-| Snapshot share to unapproved account | Control-plane exposure | Immediate cloud security triage |
-| Credential table read by unapproved actor | Sensitive access violation | Priority incident triage |
-| Approved 1TB DR backup inside schedule | Expected high-volume | Monitor health/permissions, no unnecessary page |
-| Audit source silent during incident window | Detection blind spot | Monitoring reliability alert |
-| Signed URL download from unexpected principal | Potential misuse | Recipient/session correlation |
-| AI tool retrieves hundreds of case documents | Purpose/case anomaly | Review tool permissions and model processing |
+| Support views 20 approved cases | Within expected case bounds | Metadata audit / no page |
+| 150 subjects / 15m over role baseline | Bulk review | SOC queue with owner context |
+| Repeated denied cross-tenant calls | Auth probing | Security on-call review |
+| Export routed outside destination allowlist | Policy violation | Hold/quarantine + high priority |
+| Snapshot shared to external account | Control-plane exposure | Immediate cloud security triage |
+| Unauthorized credential table read | Sensitive access breach | Priority incident triage |
+| Scheduled 1 TB DR backup | Expected high volume | Health/permission audit, no unnecessary page |
+| Audit stream silent mid-window | Detection blind spot | Monitoring reliability alert |
+| Signed URL fetched by unexpected principal | Potential capability misuse | Recipient/session correlation |
+| AI tool queries hundreds of cases | Purpose/case anomaly | Review tool permissions and prompt flows |
 
-Các mức ưu tiên cụ thể phụ thuộc hệ thống, data class, regulatory/security impact và operational conditions; bảng không phải một chuẩn severity bên ngoài.
+Actual tiers depend on data classes, regulations, security posture, and SLAs—treat this matrix strictly as instructional guidance.
 
-### 24.3. Scoring có giải thích
+### 24.3. Explainable Risk Scoring
 
-Một score minh họa có thể kết hợp:
-- Data class severity.
-- Volume deviation ratio (capped).
+An illustrative composite score weighs:
+- Data class sensitivity.
+- Bounded volume deviation ratio.
 - Tenant/subject breadth.
 - Permission/purpose mismatch.
-- Destination trust/region change.
-- Privilege elevation recency.
+- Destination trust/region shift.
+- Recency of privilege escalation.
 - Human/workload profile.
-- Quality/completeness penalties.
+- Measurement completeness penalties.
 
-**Không dùng công thức score như chứng nhận tấn công.** Tách hard-policy denies khỏi anomaly score và có reason codes cho triage.
+**Never treat score formulas as proof of attack.** Separate hard denies from anomaly scores and supply explicit reason codes.
 
-### 24.4. Avoid high-risk automation from weak signals
+### 24.4. Avoid Auto-Blocking Critical Workloads from Weak Signals
 
-Không khóa toàn bộ production analytics vì một 99th-percentile anomaly khi BI job đang phục vụ vận hành quan trọng. Auto-block có thể phù hợp khi rule chính sách rõ (unapproved destination/forbidden fields) và đã review rollback; otherwise use escalation/human confirmation.
+Never shut down vital BI pipelines over a 99th-percentile spike alone. Reserve automated blocks for deterministic policy breaches (forbidden fields, unapproved destinations) with verified rollback safety; escalate statistical anomalies to humans.
 
-### 24.5. Alert grouping/suppression có giới hạn
+### 24.5. Bounded Grouping and Suppression
 
-Nếu một event trùng do queue replay, không tạo 100 pages cho một điều. Nhưng nếu cùng actor xuất sang **destination khác** hoặc tăng classification, cần alert riêng hoặc escalation, không gộp mù.
+Deduplicate replayed duplicates cleanly, yet open new alerts or escalate whenever the same actor switches to a **new destination** or **higher data sensitivity**.
 
-### 24.6. Routing theo owner
+### 24.6. Owner-Aligned Routing
 
-- Data owner: đánh giá necessity/purpose.
-- SOC/security: điều tra identity/anomaly.
-- DB/platform: query/role/export path.
-- Cloud security: snapshot/region/KMS.
-- Privacy/legal: nghĩa vụ xử lý/thông báo theo context.
-- Vendor manager: subprocessor/contractual copies.
-- Incident commander: phối hợp containment/communication.
+- Data owner: purpose and necessity review.
+- SOC/security: identity and anomaly investigation.
+- DB/platform: query, role, and export paths.
+- Cloud security: snapshots, regions, and KMS.
+- Privacy/Legal: regulatory/contractual impact and notices.
+- Vendor manager: processor/subprocessor copy tracking.
+- Incident commander: containment and cross-team coordination.
 
-Không gửi alert chứa dữ liệu nhạy cảm tới một channel có toàn bộ nhân viên.
+Never broadcast alerts containing sensitive metadata into all-hands channels.
 
-## 25. False positives và tuning có kiểm soát
+## 25. False Positives and Controlled Tuning
 
-### 25.1. Các nguyên nhân chính
+### 25.1. Frequent False-Positive Drivers
 
-- Approved scheduled ETL/backfill.
-- Incident response or DR restore.
-- Bulk invoice generation.
-- Compliance audit có scope.
-- Dataset size/tenant growth.
-- CI tests bị lẫn audit từ synthetic workloads.
-- Retry/cached requests counted twice.
-- Clock skew và late event bursts.
-- Schema/version changes.
-- Service account shared bởi nhiều jobs.
-- New role/job chưa có baseline.
-- Query scans lớn nhưng kết quả chỉ aggregate.
+- Approved scheduled ETL/backfills.
+- Incident response or DR drills.
+- Batch invoice generation.
+- Scoped compliance audits.
+- Organic tenant/dataset growth.
+- Synthetic CI workloads hitting shared audit streams.
+- Retries/cached hits double-counted.
+- Clock skew and late event flushes.
+- Schema/version shifts.
+- Shared service accounts running distinct jobs.
+- Cold-start services lacking baselines.
+- Large scans returning tiny privacy-safe aggregates.
 
-### 25.2. Triage false positive có evidence
+### 25.2. Document Benign Findings with Evidence
 
-Khi một alert được đánh giá benign, ghi:
-- Rule/threshold/window.
-- Actor/role/product.
-- Approved purpose/job/case.
-- Data class/actual output shape.
+When marking an alert benign, record:
+- Rule, threshold, and window.
+- Actor, role, and data product.
+- Approved purpose/job/case ref.
+- Data class and actual output shape.
 - Destination and recipients.
 - Measurement quality.
-- Root cause of detector noise.
-- Owner/review date.
+- Root cause of alert noise.
+- Owner and review expiry.
 - Proposed tuning plus negative regression cases.
 
-Không chỉ thêm user vào permanent allowlist vì alert gây phiền.
+Never whitelist actors globally out of frustration.
 
-### 25.3. Tuning bằng approved envelopes
+### 25.3. Tune via Approved Job Envelopes
 
-Thay vì `suppress all events for ETL service`:
-- Scope data product `weekly_kpi`.
-- Workload identity cụ thể.
-- Time window phù hợp.
-- Expected row range và destination.
-- Job version/approval expiry.
-- New columns/tenants triggers override.
-- Daily/weekly accumulation vẫn theo dõi.
+Instead of `suppress all events for ETL service`, constrain to:
+- Data product `weekly_kpi`.
+- Specific workload identity.
+- Expected run window.
+- Row/byte tolerance range and approved destination.
+- Job version and approval expiration.
+- Re-trigger alerts if columns or tenants expand.
+- Keep tracking daily/weekly accumulation.
 
-### 25.4. Tests trước khi đổi threshold
+### 25.4. Regression-Test Every Threshold Change
 
-Replay synthetic normal/abuse scenarios qua rule cũ/mới:
-- Legitimate batch không page sai.
-- Forbidden field vẫn alert/block.
-- Wrong tenant vẫn alert.
-- Slow accumulation vẫn phát hiện.
-- Fresh credential/export destination vẫn được route.
-- No false “no access” khi telemetry missing.
+Replay synthetic normal/abuse suites across old vs. new rules:
+- Legitimate batches stay quiet.
+- Forbidden fields still block/alert.
+- Wrong-tenant reads still alert.
+- Slow accumulation still catches extraction.
+- New credentials and export sinks still escalate.
+- Missing telemetry never turns into "zero reads."
 
-### 25.5. Do not overfit to last incident
+### 25.5. Avoid Overfitting to the Latest Incident
 
-Một rule chỉ bắt đúng pattern của một attacker có thể bỏ các đường tương đương qua object storage, notebooks hoặc service keys khác. Cần detection coverage map theo **attack surfaces**, không chỉ tối ưu metric precision cho một loại log.
+Writing rules tailored exclusively to last month's attack pattern leaves adjacent paths (JDBC, notebooks, snapshots) wide open. Map detection against **all threat surfaces** rather than chasing high precision on one log feed.
 
-### 25.6. Accessibility và human review
+### 25.6. Human Review Fairness
 
-False positive đối với user/human support có thể gây hậu quả công việc. Triage nên có process kiểm tra và cơ hội giải thích/job context; không tự khẳng định hành vi sai từ một số counter.
+False positives carry real stakes for support staff. Pair alerts with clear ticket/job context and fair review workflows—never extrapolate misconduct from raw volume numbers alone.
 
-## 26. False negatives, evasion và coverage gaps
+## 26. False Negatives, Evasion, and Coverage Gaps
 
-### 26.1. Low-and-slow accumulation
+### 26.1. Low-and-Slow Extraction
 
-Một actor tải 20 profiles/phút, mỗi lần dưới burst threshold, nhưng tích lũy hàng nghìn profiles trong ngày. Dùng multiple windows và cumulative subject/bytes where feasible, cùng purpose-based controls.
+Pulling 20 profiles/minute evades short burst alerts while harvesting thousands over a workday. Combine long-horizon accumulation windows with source-side purpose enforcement.
 
-### 26.2. Distributed identities
+### 26.2. Distributed Identities
 
-Nhiều accounts/service tokens cùng vendor có thể chia lưu lượng. Correlate theo verified parent service/contract/processor, không dựa chỉ IP. Monitoring không được tự suy “cùng IP = cùng người”.
+Spreading traffic across multiple tokens/accounts under one vendor bypasses single-key limits. Correlate by verified parent service, contract, or processor rather than raw IP addresses.
 
-### 26.3. Alternative channels
+### 26.3. Alternate Extraction Channels
 
-- Direct SQL/COPY/pg_dump.
+- Direct SQL / `COPY` / `pg_dump`.
 - BI exports and notebooks.
-- Cloud snapshot/restored DB.
-- Object download/signed links.
-- CDC/ETL/replay.
+- Cloud snapshots / restored DBs.
+- Object storage downloads / signed URLs.
+- CDC / ETL / replays.
 - Support impersonation.
-- AI tool/RAG.
-- Logs/exception dumps.
-- Endpoints and browser clipboard/screenshot.
+- AI tools / RAG retrieval.
+- Logs / exception dumps.
+- Endpoint screenshots / clipboards.
 
-Một app bulk rule không bao phủ tất cả.
+Application gateway rules cover none of these alone.
 
-### 26.4. Data encoded/compressed
+### 26.4. Encrypted or Compressed Payloads
 
-Một file encrypted/compressed có thể chứa PII detector không đọc được. Dùng **trusted source product/classification and export manifest**, không chỉ DLP pattern scan output file.
+Scanners cannot inspect encrypted archives directly. Base detection on **trusted source product classifications and export manifests**, not output DLP regexes alone.
 
-### 26.5. Label laundering và schema drift
+### 26.5. Label Laundering and Schema Drift
 
-Nếu source thêm personal field nhưng output vẫn gắn `INTERNAL_AGGREGATE`, alert sensitivity sai. Data contract/unknown field rejection và catalog drift monitoring phải có độc lập.
+Adding personal fields into a dataset still tagged `INTERNAL_AGGREGATE` breaks risk scoring. Run independent data-contract validation and catalog drift audits.
 
-### 26.6. Missing or tampered audit
+### 26.6. Disabled or Tampered Auditing
 
-Actor có admin quyền disable logs, giảm sampling hoặc xóa evidence. Monitor logging configuration, agent health, audit ingestion delay, account changes; phân biệt **unknown coverage** với normal events.
+Privileged actors may disable logging, cut sampling, or wipe audit indices. Monitor agent heartbeats, sampling configs, lag, and log-config edits—separating **unknown coverage** from clean intervals.
 
-### 26.7. Cache and local read blind spots
+### 26.7. Cache and Offline Blind Spots
 
-DB audit có thể không thấy cached API responses; network controls không thấy offline screenshots; SaaS vendor internal processing có thể không quan sát được. Tuyên “detector covers 100% reads” chỉ khi có evidence chặt chẽ, thường phải báo coverage từng path.
+DB logs miss cache reads; network monitors miss offline screenshots; vendor SaaS internals remain opaque. Claiming "100% read visibility" misleads—report coverage path by path.
 
-### 26.8. Alert thresholds không bảo vệ được one-record disclosure
+### 26.8. Volume Thresholds Cannot Protect Single-Record Leaks
 
-Sensitive forbidden reads phải có **separate hard policy checks**, kể cả đối tượng duy nhất. Cần đồng thời **prevent + detect**, không dựa tất cả vào đếm rows.
+Enforce **independent hard-deny policies** on restricted/secret reads regardless of row count. Combine **prevention + detection** everywhere.
 
-## 27. Runbook triage: từ một bulk alert đến giả thuyết rõ
+## 27. Triage Runbook: From Bulk Alert to Clear Hypothesis
 
-### 27.1. Bước 1: xác minh detector và nguồn
+### 27.1. Step 1: Validate Detector and Source Telemetry
 
-- Event source có hoạt động bình thường?
-- Có dropped/late/duplicate events?
-- Window bắt đầu/kết thúc theo timezone nào?
-- Measurement exact/estimated/unsupported?
-- Rule/baseline/policy version?
-- Grouping identity có đáng tin?
-- Batch/exceptions có active đúng scope?
+- Are event feeds healthy?
+- Were events dropped, delayed, or duplicated?
+- Which timezone defines the window?
+- Is measurement exact, estimated, or unsupported?
+- Which rule, baseline, and policy versions ran?
+- Is identity grouping trustworthy?
+- Are active batch approvals valid for this window?
 
-### 27.2. Bước 2: hiểu actor và business purpose
+### 27.2. Step 2: Understand Actor and Business Purpose
 
-- Human/service/processor nào?
-- Active ticket/job/case và approval?
-- Effective role và privilege changes gần đây?
-- Workload có scheduled batch/backfill?
-- Tenant and object scope nào?
-- Actor có thể tự đổi tenant/recipient param không?
+- Human, service, or processor identity?
+- Active ticket, job, or case approval?
+- Recent effective role or JIT grant changes?
+- Matching scheduled batch or backfill?
+- Intended tenant and object scope?
+- Can the caller tamper with tenant/recipient parameters?
 
-### 27.3. Bước 3: phân tích data exposure
+### 27.3. Step 3: Assess Data Exposure
 
-- Data product/classification và fields?
-- Query scanned vs results returned?
-- Distinct subjects có measurement đúng không?
-- File/export/snapshot/CDC copies nào có evidence?
-- Destination/account/region/processor?
-- Download/restore/decrypt actions?
-- Source-side permission violation?
-- Known downstream and unobserved copies?
+- Data product, classification, and fields?
+- Query rows scanned vs. returned?
+- How trustworthy is the distinct subject count?
+- Confirmed file, export, snapshot, or CDC copies?
+- Destination accounts, regions, and processors?
+- Observed downloads, restores, or decryptions?
+- Source-side policy violations?
+- Known downstream vs. unobservable copies?
 
-### 27.4. Bước 4: gắn trạng thái
+### 27.4. Step 4: Assign Explicit Status
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `ALERT_GENERATED` | Detector phát signal |
-| `MEASUREMENT_UNVERIFIED` | Chưa rõ count/source quality |
-| `LEGITIMATE_APPROVED_JOB` | Scope có evidence phù hợp |
-| `POLICY_SCOPE_DEVIATION` | Quyền/purpose/recipient vượt duyệt |
-| `SOURCE_READ_CONFIRMED` | Có evidence operation đọc theo scope |
-| `FILE_EXPORT_CONFIRMED` | Có evidence file đã tạo |
-| `DOWNLOAD_CONFIRMED` | Có evidence download theo source |
-| `EXTERNAL_COPY_UNVERIFIED` | Chưa xác minh target copy |
-| `INCIDENT_SUSPECTED` | Cần escalation |
-| `REMEDIATION_IN_PROGRESS` | Đang xử lý |
-| `CLOSED_WITH_GAPS` | Kết thúc với phần chưa biết |
+| `ALERT_GENERATED` | Detector raised candidate signal |
+| `MEASUREMENT_UNVERIFIED` | Count or source quality uncertain |
+| `LEGITIMATE_APPROVED_JOB` | Evidence matches approved job envelope |
+| `POLICY_SCOPE_DEVIATION` | Actor, tenant, purpose, or recipient out of bounds |
+| `SOURCE_READ_CONFIRMED` | Source confirms scoped read ran |
+| `FILE_EXPORT_CONFIRMED` | Evidence confirms export artifact written |
+| `DOWNLOAD_CONFIRMED` | Source confirms download occurred |
+| `EXTERNAL_COPY_UNVERIFIED` | Target copy unverified |
+| `INCIDENT_SUSPECTED` | Escalation warranted |
+| `REMEDIATION_IN_PROGRESS` | Containment/remediation underway |
+| `CLOSED_WITH_GAPS` | Closed with documented unknowns |
 
-Đừng ghi `EXFIL_CONFIRMED` chỉ vì query nhiều; phải xác minh **lộ/truyền vượt boundary** tương ứng với claim.
+Never report `EXFIL_CONFIRMED` from high query volume alone without direct boundary-crossing evidence.
 
-### 27.5. Bước 5: quyết định containment
+### 27.5. Step 5: Decide Containment
 
-- Có ongoing unauthorized access cần revoke ngay?
-- Có thể block export/quarantine object mà không phá DR/availability?
-- Có cần approval hoặc điều phối incident?
-- Secrets/KMS grants nào có nguy cơ?
-- Dữ liệu đã phát hành và copies cần xử lý thế nào?
-- Khi nào thực hiện legal/privacy/vendor notification theo policy?
+- Does active unauthorized access need immediate revocation?
+- Can exports/objects be quarantined without breaking DR or availability?
+- What approvals or incident commanders are needed?
+- Which secrets or KMS grants face exposure?
+- How must distributed data and copies be handled?
+- What legal/privacy/vendor notifications apply?
 
-### 27.6. Bước 6: hậu kiểm detector
+### 27.6. Step 6: Post-Triage Detector Review
 
-Nếu benign: tuning theo approved job và monitor. Nếu violation: fix source policy, review blind spots, thêm negative synthetic tests, cập nhật runbook. Không dùng một false positive để disable tất cả monitoring cho asset nhạy cảm.
+For benign spikes: tune with job-envelope evidence and re-test. For true violations: harden source permissions, fix blind spots, add synthetic negative tests, and update runbooks—never switch off sensitive asset monitoring over noise.
 
-## 28. Incident response khi bulk access ngoài chính sách
+## 28. Incident Response for Out-of-Policy Bulk Access
 
-### 28.1. Phân biệt ba mức phát hiện
+### 28.1. Three Distinct Evidentiary Tiers
 
-1. **Suspicious behavior:** volume/time/destination bất thường.
-2. **Confirmed policy deviation:** hành động vượt authorized actor/tenant/purpose.
-3. **Confirmed exposure/transfer:** bằng chứng data được đọc/trả/xuất/chia sẻ theo scope xác định.
+1. **Suspicious behavior:** Unusual volume, timing, or destination.
+2. **Confirmed policy deviation:** Action violated actor, tenant, or purpose boundaries.
+3. **Confirmed exposure/transfer:** Evidence shows records read, returned, exported, or shared in scope.
 
-Một trường hợp có thể có cả ba, nhưng chúng không tự suy ra lẫn nhau. Báo cáo phải dùng từ đúng mức chứng cứ.
+One incident may cross all three, yet none proves the next automatically—match reporting language to evidence.
 
-### 28.2. Quy trình tám bước
+### 28.2. Eight-Step Response Process
 
-**1. Triage:** Xác minh nguồn/threshold/identity/data class và phạm vi sơ bộ.
+**1. Triage:** Verify source, threshold, identity, data class, and preliminary scope.
 
-**2. Contain:** Disable compromised credential, revoke JIT/export rights, quarantine objects, tạm dừng job ngoài policy nếu cần và không gây mất dữ liệu recovery thiết yếu.
+**2. Contain:** Disable compromised credentials, revoke JIT/export grants, quarantine objects, and pause violating jobs carefully without breaking vital recovery pipelines.
 
-**3. Preserve safe evidence:** Audit refs, timestamps, policy versions, grant diffs, object/version refs; raw payload chỉ trong controlled vault nếu thật cần.
+**3. Preserve Safe Evidence:** Capture audit refs, timestamps, policy versions, grant diffs, and object/version refs—restricting raw payloads strictly to controlled vaults when needed.
 
-**4. Scope:** SQL/API, BI, CDC, snapshot/restore, downloads, external recipients, log/AI copies và subprocessors.
+**4. Scope:** Check SQL/API, BI, CDC, snapshots/restores, downloads, external recipients, logs, AI copies, and subprocessors.
 
-**5. Assess obligations:** Security/privacy/legal/data owner xem affected categories/subjects/regions, contract, hold/retention và response requirements.
+**5. Assess Obligations:** Security, Privacy, Legal, and data owners review affected categories, subjects, regions, contracts, holds, retention, and notification duties.
 
-**6. Remediate data:** Revoke links/grants, rotate leaked secrets, request downstream correction/delete/quarantine, reissue approved export nếu cần.
+**6. Remediate Data:** Revoke share links/grants, rotate exposed secrets, coordinate downstream deletion/correction/quarantine, and reissue clean approved exports if needed.
 
-**7. Fix controls:** Reduce source permissions, repair tenant/field projection, audit pipeline reliability, threshold/correlation and negative tests.
+**7. Harden Controls:** Tighten source permissions, fix tenant/field projections, harden audit delivery, refine rules/correlation, and add negative tests.
 
-**8. Close with evidence:** Per-target outcomes, unresolved external copies, reviewer/owner, dates và follow-up triggers.
+**8. Close with Evidence:** Document per-target states, unresolved external copies, owners, dates, and follow-up triggers.
 
-### 28.3. Workflow
+### 28.3. Workflow Diagram
 
 ```mermaid
 flowchart TD
@@ -1602,247 +1594,247 @@ flowchart TD
     L --> M[Close scope with verified/unknown states]
 ```
 
-### 28.4. Không tự động xóa mọi snapshots
+### 28.4. Never Blindly Delete Suspicious Snapshots
 
-Một snapshot nghi ngờ có thể là recovery point cần giữ do DR/hold. Có thể quarantine/read-restrict trước khi quyết định deletion dưới governance. Xóa ngay có thể gây mất khả năng phục hồi hoặc làm mất forensic evidence.
+A flagged snapshot may serve mandatory DR recovery or legal holds. Restrict reads and quarantine while governance evaluates rather than risking irreversible data loss or wiping forensic artifacts.
 
-### 28.5. Không tạo thêm copies trong incident channel
+### 28.5. Never Spawn New Copies Inside Incident Channels
 
-Đừng paste full DB results, export signed URL, raw customer IDs/phones hoặc screenshots có PII vào Slack/ticket rộng quyền. Dùng summary, opaque evidence IDs và restricted vault.
+Keep raw query dumps, signed export URLs, customer phones, and unredacted PII screenshots out of Slack or broad tickets—share summaries, opaque evidence IDs, and restricted vault links.
 
-### 28.6. Nếu đã có external recipient
+### 28.6. Addressing External Recipients
 
-Một download link revoke không thu hồi file đã tải. Lập copy inventory/recipient-specific requests, deletion/return status, subprocessor review và ghi target nào `PENDING/UNVERIFIED`. Không tuyên “đã xóa toàn hệ” từ một thao tác revoke.
+Revoking a link never erases files already downloaded. Track copy inventories, recipient deletion/return requests, subprocessor checks, and explicit `PENDING/UNVERIFIED` target states without falsely declaring global erasure.
 
-### 28.7. Continuous monitoring sau containment
+### 28.7. Post-Containment Monitoring
 
-Một compromised actor có thể có secondary identities/roles hoặc scheduled jobs. Theo dõi failed auth/new tokens, alternate data paths và unusual object access; cân bằng phạm vi điều tra với user privacy policies.
+Compromised actors often hold secondary tokens, roles, or cron jobs. Watch failed logins, fresh grants, alternate extraction routes, and odd object accesses while respecting employee privacy policies.
 
-## 29. Quyền riêng tư của hệ thống bulk monitoring
+## 29. Privacy Inside the Bulk Monitoring System
 
-### 29.1. Monitoring cũng xử lý dữ liệu cá nhân
+### 29.1. Monitoring Processes Personal Data Too
 
-Actor IDs, employee behavior, tenant names, case refs, object counts và destinations có thể là dữ liệu nhạy cảm hoặc liên kết lại với người thật. Thiết kế có:
-- Purpose statement cho security/data governance.
+Actor IDs, employee activity patterns, tenant names, case refs, counts, and destinations carry personal/business sensitivity. Enforce:
+- Defined security/governance purpose.
 - Data minimization.
-- Access roles cho SOC/data owners.
-- Audit-of-audit.
-- Retention/hold.
-- Approved processor/region.
-- Secure collection and storage.
-- Correction/deletion handling when applicable.
+- SOC/owner role-based access.
+- Audit-of-audit logs.
+- Retention and hold controls.
+- Approved storage processors and regions.
+- Encrypted ingestion and storage.
+- Correction/deletion workflows where applicable.
 
-### 29.2. Không gửi raw subject lists để tính distinct trong SIEM
+### 29.2. Keep Raw Subject Lists Out of SIEM Distinct Counters
 
-Nếu cần exact unique count trong 15 phút, ưu tiên tính tại trusted boundary hoặc restricted state store với TTL. Nếu phải giữ subject refs để điều tra, chỉ giữ scoped evidence trong vault có approval/retention, không trong shared metrics/index tùy ý.
+Compute 15-minute uniques at trusted boundaries or inside restricted TTL-enforced state stores. Where subject refs must be retained for investigations, confine them to authorized vaults with strict retention—never general log indices.
 
-### 29.3. Synthetic markers cho testing
+### 29.3. Synthetic Testing Markers
 
-Dùng `TENANT-TEST-A`, `CUSTOMER-TEST-001` và fake secret sentinel để xác minh detector/log sinks, không đưa production contacts/credentials vào test. Markers chỉ phục vụ test, không thay security enforcement.
+Use `TENANT-TEST-A`, `CUSTOMER-TEST-001`, and inert sentinel strings to test alerts and sinks—never touch live contacts or credentials. Remember markers prove telemetry integrity rather than access control strength.
 
-### 29.4. Data retention của alerts khác source
+### 29.4. Separate Alert Retention from Source Retention
 
-Source customer record có thể bị xóa theo policy, nhưng security audit có thể có purpose/retention riêng, tùy nghĩa vụ và bối cảnh. Không tự giữ raw source fields trong alert để tránh liên quan deletion. Metadata cũng cần review nếu có khả năng nhận diện.
+Deleted customer records can coexist with security audit metadata governed by distinct legal/security retention—as long as alerts omit raw customer fields. Review linkable metadata lifecycles regularly.
 
-### 29.5. Analyst access to alert details
+### 29.5. Analyst Access Controls
 
-SOC analyst không mặc nhiên được đọc full payload của mọi tenant. Alert UI có thể hiển thị aggregated counts/data class; drill-down raw evidence nếu cần dùng JIT/approval/audit, tránh cross-tenant monitoring portal leaks.
+SOC analysts do not need default read-all access across every tenant's raw records. Show aggregate counts and classes on dashboards, gating raw evidence drill-downs behind JIT approvals and audit trails to prevent cross-tenant leaks inside monitoring portals.
 
-### 29.6. Small-count confidentiality
+### 29.6. Small-Count Confidentiality
 
-Một alert nói “1 người thuộc nhóm hiếm vừa được truy cập” hoặc dashboard phân tích theo very small tenant có thể tiết lộ thông tin. Giới hạn audience/detail/cohort counts theo risk, không public precise counts cho mọi stakeholder.
+Alerts reading "1 member of a rare cohort accessed" or per-small-tenant charts expose identities indirectly. Restrict audience and precision on tiny cohorts.
 
-### 29.7. Employee monitoring fairness
+### 29.7. Employee Monitoring Fairness
 
-Các mức volume có thể phản ánh job assignment, disability accommodations, ticket workflows hoặc timezone/shift; không được tự suy phạm lỗi đạo đức từ anomaly signal. Có reviewer, evidence, dispute/feedback và scope hợp pháp/tương xứng.
+Access volume spikes reflect queue backlogs, ticket loads, accommodations, or shift changes—never infer misconduct from counters alone. Pair alerts with contextual review, dispute channels, and proportionate governance.
 
-## 30. Monitoring chính hệ thống monitoring
+## 30. Monitoring the Monitoring System
 
-### 30.1. Metrics quan trọng
+### 30.1. Operational Health Metrics
 
-| Metric | Giải thích | Lưu ý |
+| Metric | Meaning | Caution |
 |---|---|---|
-| `audit_events_ingested_total` | Ingestion volume theo source | Không gắn actor/email labels |
-| `audit_ingestion_lag_seconds` | Độ trễ sự kiện | Phân biệt source/downstream |
-| `audit_schema_rejects_total` | Dữ liệu không hợp schema | Reject không đồng nghĩa zero access |
-| `audit_source_unavailable_seconds` | Thời gian mất nguồn | Coverage critical |
-| `audit_duplicate_events_total` | Transport duplicate | Dedupe kiểm chứng |
-| `audit_late_events_total` | Events đến sau watermark | Window completeness |
-| `bulk_rule_evaluations_total` | Số evaluation | Bound rules/version |
-| `bulk_alerts_created_total` | Alerts theo type/severity | Alert volume != incidents |
-| `bulk_alert_delivery_failures_total` | Notification routing lỗi | On-call visibility |
-| `bulk_alert_triage_duration_seconds` | Thời gian xử lý | Không tự đo chất lượng |
-| `bulk_alert_benign_review_total` | Số benign-with-evidence | Không tự coi mọi benign là rule lỗi |
-| `bulk_incidents_confirmed_total` | Confirmed incidents | Definition phải nhất quán |
-| `bulk_detection_coverage_gaps_total` | Missing sources/fields | Unknown ≠ zero |
-| `bulk_rule_exception_overdue_total` | Exceptions quá hạn | Owner review |
-| `bulk_copy_remediation_pending_total` | Copies cần xử lý | Không giả hoàn thành |
-| `bulk_new_privilege_grants_total` | IAM/DB/KMS changes | Context needed |
-| `bulk_unknown_measurement_total` | Events thiếu counts | Data-quality signal |
+| `audit_events_ingested_total` | Volume per source | Never label with actor/email |
+| `audit_ingestion_lag_seconds` | Delivery latency | Separate source vs. downstream |
+| `audit_schema_rejects_total` | Malformed payloads rejected | Reject ≠ zero data access |
+| `audit_source_unavailable_seconds` | Source outage duration | Critical coverage indicator |
+| `audit_duplicate_events_total` | Transport duplicates | Validates dedup health |
+| `audit_late_events_total` | Arrivals past watermark | Measures window completeness |
+| `bulk_rule_evaluations_total` | Rule execution rate | Bound rules/versions |
+| `bulk_alerts_created_total` | Alerts by type/severity | Alert count ≠ incidents |
+| `bulk_alert_delivery_failures_total` | Broken notification routes | On-call blind spots |
+| `bulk_alert_triage_duration_seconds` | Time spent triaging | Does not measure accuracy |
+| `bulk_alert_benign_review_total` | Benign-with-evidence count | Not automatically bad rules |
+| `bulk_incidents_confirmed_total` | Confirmed incidents | Requires consistent criteria |
+| `bulk_detection_coverage_gaps_total` | Missing feeds or fields | Unknown ≠ zero |
+| `bulk_rule_exception_overdue_total` | Stale unreviewed exceptions | Owner accountability |
+| `bulk_copy_remediation_pending_total` | Open copy tasks | Prevents premature closure |
+| `bulk_new_privilege_grants_total` | IAM/DB/KMS expansions | Risk context |
+| `bulk_unknown_measurement_total` | Events lacking metrics | Data-quality signal |
 
-### 30.2. Detector SLO là nội bộ, không phải external standard
+### 30.2. Internal Detector SLOs Are Not External Standards
 
-Có thể đặt các mục tiêu ví dụ: event ingestion dưới vài phút, critical alert delivery có redundancy, bounded backlog; nhưng giá trị cụ thể phải dựa kiến trúc/rủi ro và đo thực tế. Không dùng một con số “99.9%” không có data làm kết luận security coverage.
+Aim for prompt ingestion, redundant critical paging, and bounded backlogs calibrated to your own architecture and risk—never cite an unmeasured "99.9%" SLA as security assurance.
 
-### 30.3. Test loss of audit source
+### 30.3. Test Audit Source Loss
 
-Một bài tập cần ngắt synthetic audit producer và xác minh detector tạo **monitoring-health alert**, không phát báo cáo “no bulk access” trong thời kỳ mất nguồn. Sau recovery, replay/dedup/late event handling phải được test.
+Periodically mute a synthetic audit producer and verify the detector fires a **monitoring-health alert** instead of reporting "zero bulk access." Test backfill, deduplication, and late-event reconciliation upon recovery.
 
-### 30.4. Alert fatigue và on-call capacity
+### 30.4. Alert Fatigue and On-Call Capacity
 
-Nếu gửi mọi legitimate ETL spike tới pager, analyst sẽ bỏ qua alerts thực. Tối ưu noise với rule context/aggregations, severity routing và suppression có expiry; không disable risk controls hoặc bỏ qua unknown data classes.
+Paging engineers for routine nightly ETL trains them to ignore alerts. Cut noise using scoped job envelopes, severity tiers, and expiring suppressions—never drop risk checks or ignore unknown classes.
 
-### 30.5. Cost/cardinality controls
+### 30.5. Cost and Cardinality Controls
 
-Nếu metrics được gắn theo `actor_ref`/`customer_ref`/`query`, cardinality có thể phá monitoring storage và tạo privacy risk. Giữ bounded labels trong metrics; per-actor correlation thuộc restricted event/case store, áp TTL/indexing.
+Tagging metrics with `actor_ref`, `customer_ref`, or `query` blows up time-series storage and leaks PII. Keep Prometheus-style metrics strictly bounded; hold per-actor correlation inside access-controlled event stores with TTLs.
 
-### 30.6. Cập nhật rule không làm mất reproducibility
+### 30.6. Rule Updates Must Preserve Reproducibility
 
-Lưu rule version, source schema version, baseline profile và decision reason trong audit. Khi detector logic đổi, có thể replay synthetic test suite để kiểm ảnh hưởng, nhưng không cần lưu vô hạn raw customer events.
+Record rule versions, source schema versions, baseline profiles, and decision reasons inside alert audits so synthetic replay suites verify logic shifts without storing raw production PII long-term.
 
-## 31. Quản trị rule, baseline và quyền xem kết quả
+## 31. Governance of Rules, Baselines, and Visibility
 
-### 31.1. Một detection rule là policy artifact có owner
+### 31.1. Detection Rules Are Owned Policy Artifacts
 
-Mỗi rule nên có:
-- `rule_ref`/version và source code/config.
-- Business/security objective.
-- Data products/classes và actor profiles.
-- Expected input sources/measurement quality.
-- Window/threshold/units.
+Each rule tracks:
+- `rule_ref`, version, and implementation config.
+- Security/business objective.
+- Covered data products, classes, and actor profiles.
+- Required input sources and measurement quality.
+- Windows, thresholds, and units.
 - Hard-deny precedence.
-- Exceptions/suppression terms.
-- Alert recipient/severity.
-- Privacy assessment for stored events/state.
-- Synthetic positive/negative regression set.
-- Owner và approval/change history.
-- Monitoring health/retirement plan.
+- Exception and suppression rules.
+- Alert recipients and severities.
+- Privacy assessment covering stored events/state.
+- Positive/negative synthetic regression suite.
+- Owner and change/approval log.
+- Health monitoring and retirement plan.
 
-### 31.2. Tách rule owner và data access
+### 31.2. Separate Rule Authoring from Data Access
 
-SOC có thể cần sửa detector nhưng không nhất thiết cần raw customer data. Data owner có thể approve legitimate batch job nhưng không tự cấp IAM admin hay tự suppress all alerts. Thiết kế **separation of duties** cho rule authoring, approval, deployment và incident closure tùy risk.
+SOC engineers write rules without needing raw customer records; data owners approve batch envelopes without gaining IAM admin or global mute powers. Enforce **separation of duties** across authoring, approval, deployment, and case closure.
 
-### 31.3. Testing trước production rollout
+### 31.3. Pre-Production Regression Testing
 
-Một thay đổi threshold phải được test bằng:
-- Normal human support patterns.
-- Approved ETL/backup with known schedule.
-- Short burst và long-and-slow accumulation.
-- Cross-tenant attempt.
-- New sensitive field/unknown class.
-- Source missing/late events.
-- New destination/processor.
-- Duplicate request/replay.
-- Privilege elevation and snapshot share.
+Test threshold changes against:
+- Normal human support rhythms.
+- Approved ETL/backup schedules.
+- Short bursts and slow daily accumulation.
+- Cross-tenant probing.
+- New sensitive fields and unknown classes.
+- Dropped or delayed telemetry.
+- New destinations and processors.
+- Retries and replayed events.
+- Privilege escalations and snapshot shares.
 
-Không cần production customer exports để làm regression: dùng **synthetic audit traces** với meaningful counters/refs.
+Use **synthetic audit traces**—never live customer exports—for regressions.
 
-### 31.4. Shadow mode và staged rollout
+### 31.4. Shadow Mode and Progressive Rollout
 
-- **Shadow:** Compute alerts, không auto-page/block; review precision/coverage.
-- **Pilot:** Route to limited SOC/data owners.
-- **Enforced policy paths:** Block known forbidden source export/tenant violations if authorized.
-- **Broader production:** Expand data products/identities/regions with evidence.
+- **Shadow:** Evaluate silently, tracking precision and coverage without paging/blocking.
+- **Pilot:** Route alerts to limited SOC/data owners.
+- **Enforced policy paths:** Enable automated blocks on clear forbidden-export or cross-tenant breaches where safe.
+- **Broad rollout:** Expand products, identities, and regions backed by evidence.
 
-Shadow mode không phải lý do cho phép raw unauthorized reads; **source authorization remains active**.
+Shadow mode never pauses **source-side authorization enforcement**.
 
-### 31.5. Threshold approval và rollback
+### 31.5. Threshold Governance and Rollback
 
-Config thay đổi có thể giảm detection coverage. Require review khi:
-- Nâng threshold mạnh.
-- Thêm wildcard allowlist.
-- Bỏ nguồn log.
-- Thay actor/grouping key.
-- Đổi data classification mapping.
-- Thay exporter/processor.
-- Rút ngắn retention khi investigation needs.
-- Giảm precision/censor sensitive event fields.
+Require mandatory review whenever changes:
+- Sharply raise thresholds.
+- Add wildcard allowlists.
+- Drop telemetry sources.
+- Alter actor grouping keys.
+- Downgrade data classification mappings.
+- Switch exporters or processors.
+- Shorten investigative audit retention.
+- Reduce precision or censor essential metadata.
 
-Có rollback/alert về policy drift; không tắt audit cho tất cả khi detector quá ồn.
+Alert on policy drift and keep clean rollbacks—never silence auditing across all assets to fix noise.
 
-### 31.6. Non-goals và residual risks
+### 31.6. Non-Goals and Residual Risks
 
-Bulk access alert **không**:
-- Bảo đảm phát hiện mọi exfiltration.
-- Thay role/tenant/field permission.
-- Chứng minh dữ liệu đã ra ngoài chỉ từ query scan.
-- Chặn screenshots/offline copies.
-- Xác định động cơ nhân viên.
-- Cung cấp kết luận tuân thủ pháp lý tự động.
-- Xóa vendor/backup historical copies.
+Bulk access alerts **do not**:
+- Guarantee catching every possible exfiltration.
+- Replace role, tenant, or field authorization.
+- Prove external data transfer from DB query scans alone.
+- Prevent offline screenshots or local camera captures.
+- Determine human intent.
+- Deliver automated legal compliance sign-off.
+- Erase vendor or historical backup copies.
 
-Các giới hạn này cần nằm trong risk acceptance/evidence report.
+Document these boundaries openly in risk registers and evidence reports.
 
-## 32. Risk register: 60 kịch bản Bulk access alert
+## 32. Risk Register: 60 Bulk Access Alert Scenarios
 
-Các mục dưới đây là **tình huống giả định để thiết kế phòng vệ**, không phải lỗ hổng được xác nhận của bất kỳ hệ thống nào. Việc ưu tiên phải dựa vào data classification, affected scope, effective privileges, actual destinations, controls và evidence.
+These scenarios are **hypothetical defensive design exercises**, not confirmed findings on any specific system. Prioritize based on data classification, scope, effective privileges, actual destinations, controls, and evidence.
 
-### 32.1. Danh mục rủi ro
+### 32.1. Risk Catalog
 
-| ID | Kịch bản | Điểm mù/điều kiện | Control cần xác minh |
+| ID | Scenario | Blind Spot / Condition | Control to Verify |
 |---|---|---|---|
-| **BA-R01** | Support xem 500 customers/15m | Burst > purpose | Active case and distinct subjects |
-| **BA-R02** | Support xem 20/hour suốt nhiều ngày | Low-and-slow | 24h/weekly cumulative windows |
-| **BA-R03** | Caller chia bulk giữa 10 API tokens | Per-token bypass | Parent actor/service correlation |
-| **BA-R04** | Nhiều users qua NAT bị gộp một actor | Identity attribution | Trusted principal not IP |
-| **BA-R05** | User chọn Tenant B qua request param | Cross-tenant access | Trusted scope + hard-deny |
-| **BA-R06** | App returns B data từ cache khi DB audit im lặng | Source blind spot | API-egress audit |
-| **BA-R07** | Response trả 1 JSON object với 10k nested records | Bad row metric | Payload-specific safe count |
-| **BA-R08** | 200 retry requests của same page | Duplicate overcount | Logical vs transfer metrics |
-| **BA-R09** | 200 repeated successful downloads | Wrong dedup | Count actual transfers separately |
-| **BA-R10** | API header `Content-Length` thiếu | Streaming uncertainty | Completion/partial metrics |
-| **BA-R11** | SQL `COUNT(*)` scans 10m rows, returns 1 | Scan vs disclosure confusion | Measure result separately |
-| **BA-R12** | SQL returns 100k raw phones via JDBC | App-only detection gap | DB/driver export monitoring |
-| **BA-R13** | `COPY TO STDOUT`/client `\copy` | Server file-write ban insufficient | Read role + export controls |
-| **BA-R14** | `pg_dump` exports raw DB | Dump not in app logs | Privilege and backup monitoring |
-| **BA-R15** | BI “underlying rows” download | Chart-safe only | Server release policy and BI audit |
-| **BA-R16** | Notebook caches CSV locally | Client copy untracked | Endpoint/lifecycle governance |
-| **BA-R17** | CDC first snapshot full Customers | Initial snapshot overlooked | Connector mode/filter alerts |
-| **BA-R18** | CDC delete before-image contains phone | Content schema gap | Event classification and output |
-| **BA-R19** | DLQ retains raw failed messages | Secondary copy | DLQ IAM/retention |
-| **BA-R20** | Cloud snapshot shared cross-account | No SQL audit | Control-plane action alerts |
-| **BA-R21** | Operator restores snapshot to dev and reads | Backup bypass | Restore/IAM/KMS correlation |
-| **BA-R22** | KMS decrypt grant widened before copy | Privilege change | Grant/version alert |
-| **BA-R23** | Encrypted snapshot assumed impossible to read | Effective permissions | Restore/decrypt chain test |
-| **BA-R24** | Analytics job exports to new region | Destination drift | Approved account/region registry |
-| **BA-R25** | Signed download URL leaked in logs | Bearer capability | No URL in telemetry, TTL |
-| **BA-R26** | Object ACL becomes public | Storage exposure | Resource-policy alert |
-| **BA-R27** | Export link expires but object still exists | Lifecycle mismatch | Storage TTL/version check |
-| **BA-R28** | Source deletion not propagated to CSV | Copy lifecycle | Recipient/deletion ledger |
-| **BA-R29** | DR restore revives deleted subject | Replay gap | Reconciliation before serving |
-| **BA-R30** | Support vendor downloads unrelated case attachments | Object-level scope | JIT/case/attachment policy |
-| **BA-R31** | AI agent calls arbitrary SQL in repeated small queries | Tool bypass | Tool identity/purpose/accumulation |
-| **BA-R32** | RAG retrieves thousands of private docs | Context overcollection | Retrieved scope and model recipient |
-| **BA-R33** | Model output contains raw case summary | Derived data leak | Output classification/retention |
-| **BA-R34** | SIEM logs raw subject IDs to count unique | Privacy violation by detector | Trusted source aggregate/secure state |
-| **BA-R35** | Metrics label uses customer email | High cardinality/PII | Bounded label allowlist |
-| **BA-R36** | Alert sends raw records to support channel | Re-disclosure | Safe metadata/evidence vault |
-| **BA-R37** | SQL audit lacks rows returned; detector assumes 0 | False confidence | UNKNOWN measurement |
-| **BA-R38** | Gateway traces sampled at 1% | Missed small bursts | Audit coverage/sampling tags |
-| **BA-R39** | Source log disabled during incident | Blind monitoring | Source health/tamper alert |
-| **BA-R40** | Late events grouped at collector time | False spike/missing burst | Event-time/watermark |
-| **BA-R41** | Window boundary splits burst | Tumbling-only miss | Sliding/multi-window |
-| **BA-R42** | Service role history changed but baseline stale | Actor drift | Baseline/role version review |
-| **BA-R43** | Attacker trains baseline via slow continuous reads | Baseline poisoning | Absolute guardrails/context |
-| **BA-R44** | New service has no baseline | Cold start | Strict initial role profile |
-| **BA-R45** | Legitimate month-end ETL triggers pager | Missing schedule | Approved job envelope |
-| **BA-R46** | Wildcard allowlist suppresses forbidden fields | Exception overbreadth | Hard-deny precedence |
-| **BA-R47** | Threshold changed from 100→1m without review | Policy drift | Rule change control |
-| **BA-R48** | One sensitive credential read below threshold | Bulk-only blind spot | Independent violation rules |
-| **BA-R49** | Detector crashes under high-cardinality keys | Availability risk | State quotas/backpressure |
-| **BA-R50** | Event replay generates 100 duplicate alerts | Idempotency gap | Event/ref/window dedup |
-| **BA-R51** | Same actor has many jobs interleaved | Bad correlation | Job/operation lineage |
-| **BA-R52** | Event counted `ALLOW` as `READ_SUCCEEDED` | Semantics confusion | Decision vs outcome |
-| **BA-R53** | Snapshot created reported as “10m records exfil” | Overstated evidence | Scoped claim language |
-| **BA-R54** | Approved batch file includes new phone field | Schema drift | Source field allowlist |
-| **BA-R55** | Backup role has cross-account share but no observed use | Permission risk | Effective grant exposure alert |
-| **BA-R56** | Vendor internal copy path has no telemetry | Visibility gap | Assurance and UNVERIFIED status |
-| **BA-R57** | Employee anomaly used for disciplinary action without review | Fairness/governance | Human review, evidence limits |
-| **BA-R58** | Detector stores subject set indefinitely | Surveillance/retention | TTL/controlled state |
-| **BA-R59** | Synthetic security test routes to production SaaS | Real-world side effect | Mock/sandbox isolation |
-| **BA-R60** | Incident report claims every downloaded file deleted | Unsupported closure | Per-target evidence/unknowns |
+| **BA-R01** | Support reads 500 customers / 15m | Burst > case purpose | Active case and distinct subjects |
+| **BA-R02** | Support views 20/hour across days | Low-and-slow scraping | 24h/weekly cumulative windows |
+| **BA-R03** | Caller splits bulk across 10 API tokens | Per-token bypass | Parent actor/service correlation |
+| **BA-R04** | Multiple users behind NAT share IP | Identity conflation | Trusted principal, not IP |
+| **BA-R05** | User spoofs Tenant B via param | Cross-tenant read | Trusted scope + hard deny |
+| **BA-R06** | App serves B data from cache while DB logs stay quiet | Source blind spot | API-egress auditing |
+| **BA-R07** | Response nests 10k records inside 1 JSON object | Misleading row count | Product-specific safe counts |
+| **BA-R08** | 200 retries of same page | Duplicate inflation | Logical vs. transfer counts |
+| **BA-R09** | 200 repeated completed downloads | Over-deduplication | Count real transfers independently |
+| **BA-R10** | Streaming API omits `Content-Length` | Transfer uncertainty | Completion and partial stream metrics |
+| **BA-R11** | SQL `COUNT(*)` scans 10M rows, returns 1 | Scan vs. exposure confusion | Track scan separately from returned |
+| **BA-R12** | JDBC pulls 100k phones directly | App-gateway blind spot | DB/driver export auditing |
+| **BA-R13** | `COPY TO STDOUT` / `psql \copy` | Server file-write ban insufficient | Read roles + export governance |
+| **BA-R14** | `pg_dump` extracts raw DB | Bypass app logs | Privilege and dump monitoring |
+| **BA-R15** | BI "underlying rows" download | Chart cleared for aggregates only | Server release gates and BI logs |
+| **BA-R16** | Notebook caches CSV locally | Untracked endpoint copy | Endpoint/lifecycle controls |
+| **BA-R17** | CDC boot triggers full Customers snapshot | Initial sync overlooked | Connector mode/filter alerts |
+| **BA-R18** | CDC delete `before` image exposes phones | Content schema gap | Event classification and projections |
+| **BA-R19** | DLQ retains raw failed events | Secondary copy persistence | DLQ IAM and retention |
+| **BA-R20** | Cloud snapshot shared cross-account | No SQL logs | Control-plane share alerts |
+| **BA-R21** | Operator restores snapshot in dev to read | Backup control bypass | Restore, IAM, and KMS correlation |
+| **BA-R22** | KMS decrypt grant widened pre-copy | Privilege creep | Grant/version alerts |
+| **BA-R23** | Encrypted snapshot assumed unreadable | Effective decrypt rights | Verify full restore/decrypt chain |
+| **BA-R24** | Analytics exports to unapproved region | Destination drift | Approved account/region registry |
+| **BA-R25** | Signed download URL leaked in logs | Bearer capability exposure | Keep URLs out of telemetry; tight TTL |
+| **BA-R26** | Export bucket ACL flipped public | Storage exposure | Resource-policy alerts |
+| **BA-R27** | Signed link expired while object stays live | Lifecycle mismatch | Storage TTL and version checks |
+| **BA-R28** | Source erasure missed by CSV exports | Broken copy lifecycle | Deletion ledger reconciliation |
+| **BA-R29** | DR restore resurrects deleted subjects | Replay gap | Pre-serving ledger reconciliation |
+| **BA-R30** | Support vendor downloads unrelated attachments | Object-level scope gap | JIT case/attachment checks |
+| **BA-R31** | AI agent runs dozens of small SQL queries | Tool-level bypass | Tool identity, purpose, cumulative limits |
+| **BA-R32** | RAG retrieves thousands of private docs | Context overcollection | Scoped retrieval and model endpoint rules |
+| **BA-R33** | Model outputs raw case summaries | Derived leakage | Output classification and retention |
+| **BA-R34** | SIEM collects raw subject IDs for uniques | Detector breaches privacy | Trusted source aggregates / protected state |
+| **BA-R35** | Metric label uses customer email | High cardinality and PII | Bounded label allowlists |
+| **BA-R36** | Alert sends raw records to chat | Re-disclosure | Metadata-only + isolated evidence vault |
+| **BA-R37** | DB logs omit `rows_returned`; engine assumes 0 | False negative | Explicit `UNKNOWN` telemetry flags |
+| **BA-R38** | Gateway traces sampled at 1% | Misses small bursts | Explicit coverage/sampling tags |
+| **BA-R39** | Source logging turned off mid-incident | Blind window | Source health/tamper alerts |
+| **BA-R40** | Late events grouped by ingestion time | Phantom spikes / misses | Event-time + watermarks |
+| **BA-R41** | Burst splits across tumbling window edge | Tumbling blind spot | Sliding and multi-horizon windows |
+| **BA-R42** | Role duties evolved while baseline stayed stale | Actor drift | Periodic role/baseline review |
+| **BA-R43** | Slow attacker poisons rolling baseline | Baseline contamination | Absolute safety caps + context |
+| **BA-R44** | New service has zero history | Cold start gap | Strict initial role caps |
+| **BA-R45** | Legitimate month-end ETL wakes on-call | Missing calendar context | Approved job envelopes |
+| **BA-R46** | Wildcard suppression hides forbidden fields | Overbroad allowlist | Hard-deny precedence |
+| **BA-R47** | Threshold bumped 100 → 1M unreviewed | Policy drift | Versioned change gates |
+| **BA-R48** | Single secret read falls under bulk cap | Bulk-only blind spot | Independent violation rules |
+| **BA-R49** | High-cardinality forged keys crash detector | Availability loss | State caps and backpressure |
+| **BA-R50** | Event replay fires 100 duplicate pages | Missing idempotency | Event/ref/window deduplication |
+| **BA-R51** | Interleaved jobs share one actor | Bad correlation | Job/operation lineage |
+| **BA-R52** | `ALLOW` counted as `READ_SUCCEEDED` | Semantic conflation | Track decisions separately from outcomes |
+| **BA-R53** | Snapshot creation reported as "10M exfiltrated" | Evidence inflation | Scope claims to verified artifacts |
+| **BA-R54** | Approved batch adds raw phone column | Schema drift | Source field allowlists |
+| **BA-R55** | Backup role allows cross-account share unused | Latent privilege exposure | Effective-grant exposure alerts |
+| **BA-R56** | Vendor internal copy path lacks telemetry | Observability gap | Supplier assurance + `UNVERIFIED` state |
+| **BA-R57** | Unverified employee score drives discipline | Unfair automation | Human review and evidence bounds |
+| **BA-R58** | Detector keeps subject sets indefinitely | Excessive retention | TTLs on restricted state |
+| **BA-R59** | Synthetic test hits production SaaS | Live side effect | Strict mock/sandbox isolation |
+| **BA-R60** | Closure claims all downloaded copies erased | Unverified claim | Per-target outcomes and unknowns |
 
-### 32.2. Risk record minh họa
+### 32.2. Illustrative Risk Record
 
 ```yaml
 risk_ref: BA-RISK-TEST-031
@@ -1888,80 +1880,81 @@ evidence:
 status: illustrative_only
 ```
 
-**Lưu ý:** Các con số và kết luận `suspicious_behavior` trong YAML là **fixture giả**, không phải metric production. Nếu không có actual case scope, không thể tự nhận “500 là ngoài mục đích”.
+**Note:** Counts and `suspicious_behavior` figures above are **synthetic placeholders**, not production metrics. Without actual assigned case scope, `500` alone proves nothing about purpose.
 
-### 32.3. Severity theo capability và copies
+### 32.3. Match Severity to Capability and Copy Evidence
 
-Một role có thể đọc 1M records nhưng chưa dùng có **potential exposure**; một file 50k records đã tải qua public link có **confirmed transfer evidence**; một bản sao vendor không quan sát là **unknown**. Không cộng ba loại vào một “records exfiltrated” KPI.
+A role capable of reading 1M rows represents **potential exposure**; a 50k-row file fetched via public URL carries **confirmed transfer evidence**; an unobservable vendor copy remains **unknown**. Never sum those three into one "records exfiltrated" KPI.
 
-### 32.4. Continuous risk review
+### 32.4. Continuous Risk Reviews
 
-Trigger review khi:
-- Schema/classification thay đổi.
-- Actor/role/processor/grants thay đổi.
-- New export destination/region.
-- New BI/AI/CDC connector.
-- Backup/restore plan thay đổi.
-- Rule/threshold/baseline version cập nhật.
-- Incident/false-negative mới.
-- Retention/deletion obligations đổi.
-- Telemetry source bị disable/sampling đổi.
+Trigger reviews whenever:
+- Schemas or classifications change.
+- Actors, roles, processors, or grants change.
+- New export destinations or regions open.
+- New BI, AI, or CDC connectors launch.
+- Backup/restore topologies change.
+- Rules, thresholds, or baselines update.
+- Incidents or false negatives emerge.
+- Tenant or workload scales shift.
+- Retention/deletion mandates shift.
+- Telemetry feeds are paused or re-sampled.
 
-## 33. Case study: phát hiện support account bulk read trong nền tảng giao vận
+## 33. Case Study: Detecting Support Account Bulk Reads in a Delivery Platform
 
-### 33.1. Bối cảnh giả lập
+### 33.1. Synthetic Scenario
 
-Một hệ thống Spring Boot đa tenant có:
-- **Order API** và **Support Case API**.
-- **PostgreSQL** chứa orders, shipments, customer contacts.
-- **Redis** cache case/order views.
-- **BI/warehouse** tạo weekly delivery KPI.
-- **Kafka CDC** cho shipment status.
-- **Object storage** cho approved exports/invoices.
+A multi-tenant Spring Boot order platform operates:
+- **Order API** and **Support Case API**.
+- **PostgreSQL** storing orders, shipments, and customer contacts.
+- **Redis** caching case and order views.
+- **BI/warehouse** building weekly delivery KPIs.
+- **Kafka CDC** streaming shipment status.
+- **Object storage** holding approved exports and invoices.
 - **Cloud backups and DR snapshots**.
-- **Support SaaS** và human vendor support.
-- **AI Support Assistant** đọc approved case context.
-- **SIEM/monitoring** nhận audit metadata.
-- **Retention/deletion ledger** theo subject/asset.
+- **Support SaaS** and external support agents.
+- **AI Support Assistant** reading authorized case context.
+- **SIEM/monitoring** collecting audit metadata.
+- **Retention/deletion ledger** indexed by subject and asset.
 
-Một engineer được giao xử lý **CASE-TEST-007** với vài shipments của Tenant A, nhưng nhiều lần gọi API xem các hồ sơ khác. Nhu cầu là phát hiện bulk/abnormal reads **mà không đưa raw contact PII vào logs**.
+An agent assigned to **CASE-TEST-007** covering a few Tenant A shipments repeatedly calls APIs to read unrelated profiles. The goal is catching bulk/abnormal reads **without writing raw contact PII into logs**.
 
-### 33.2. Tình trạng ban đầu có lỗ hổng
+### 33.2. Initial Flaws Identified
 
-1. Dashboard chỉ cảnh báo request count trên `/export`.
-2. Endpoint `GET /customers/{id}` không có volume detector.
-3. Query qua Redis cache không được DB audit ghi.
-4. Metrics dùng `customer_email` làm label.
-5. SIEM nhận raw customer responses để tính unique.
-6. Support ticket chỉ có case ID, không có authoritative allowed object scope.
-7. ETL/BI hoạt động ban đêm dùng chung service account với ad-hoc queries.
-8. Snapshot share/copy không được kết nối với SIEM.
-9. API paginated requests giới hạn 100 rows/page nhưng không có cumulative monitoring.
-10. RLS có mặt nhưng export job dùng privileged DB owner.
-11. Generated CSV có signed URL trong application log.
-12. Rule hardcoded 1000 rows cho mọi asset và actor.
-13. Scheduled backup bị báo Critical mỗi đêm.
-14. Một sensitive one-record access không trigger vì dưới threshold.
-15. Alert 200 events do retry được coi 200 độc lập.
-16. Data class từ catalog thiếu nhiều nested fields.
-17. Vendor support console “view as” có audit thiếu real actor.
-18. Detector không giám sát khi log source unavailable.
-19. Incident team paste raw contact CSV vào ticket để triage.
-20. Offboarding vendor chỉ revoke user session mà không review downloaded files.
+1. Dashboards alert only on `/export` request counts.
+2. `GET /customers/{id}` lacks cumulative volume monitoring.
+3. Reads served from Redis skip DB audit logs entirely.
+4. Prometheus metrics label by `customer_email`.
+5. SIEM ingests full customer responses to count unique records.
+6. Support tickets hold a case ID without an authoritative allowed-object scope.
+7. Nightly ETL shares a service credential with ad-hoc BI queries.
+8. Cloud snapshot share/copy events never reach SIEM.
+9. API pagination caps pages at 100 rows yet skips cumulative monitoring.
+10. RLS is enabled, yet export jobs connect as privileged DB owners.
+11. Application logs record full signed CSV download URLs.
+12. One hardcoded `1000 rows` limit governs every asset and role.
+13. Routine nightly backups page on-call Critical every night.
+14. Single-record unauthorized reads of sensitive fields pass under bulk thresholds.
+15. 200 retry logs trigger 200 separate alerts.
+16. Catalog classifications miss newly nested JSON fields.
+17. Vendor support "view-as" logs omit the underlying human actor.
+18. Silent audit drops leave dashboards pretending zero reads occurred.
+19. Responders paste raw contact CSV snippets into incident tickets.
+20. Vendor offboarding revokes SSO sessions while ignoring downloaded files.
 
-### 33.3. Bước 1: data contracts và mục đích
+### 33.3. Step 1: Data Contracts and Approved Purposes
 
-| Use case | Allowed source | Expected scope | Monitoring emphasis |
+| Use Case | Allowed Source | Expected Scope | Monitoring Focus |
 |---|---|---|---|
 | Support case | Scoped customer/case projection | Assigned case/tenant | Distinct subjects + case mismatch |
-| Weekly KPI | Approved aggregate view | Week/region/product | Schema/destination/volume envelope |
-| Carrier dispatch | Assigned shipments | Shipment-specific | Other tenants/new fields |
-| BI/analytics | Approved data product | Named job/user | Underlying rows/export |
-| Backup/DR | Encrypted recovery set | Approved vault/region | Snapshot copy/share/restore/KMS |
-| AI case summary | Authorized minimized context | Named case | Tool queries/context breadth |
-| Testing | Synthetic fixtures only | Test account/namespace | Prod endpoint/secret guard |
+| Weekly KPI | Approved aggregate view | Week/region/product | Schema, destination, volume envelope |
+| Carrier dispatch | Assigned shipments | Shipment-bound | Cross-tenant and new fields |
+| BI/analytics | Approved data product | Named job/user | Underlying rows and exports |
+| Backup/DR | Encrypted recovery set | Approved vault/region | Snapshot copy, share, restore, KMS |
+| AI case summary | Authorized minimized context | Named case | Tool queries and context breadth |
+| Testing | Synthetic fixtures only | Test account/namespace | Prod endpoint and secret guards |
 
-### 33.4. Bước 2: tạo synthetic audit fixtures
+### 33.4. Step 2: Synthetic Audit Fixtures
 
 ```json
 [
@@ -1994,9 +1987,9 @@ Một engineer được giao xử lý **CASE-TEST-007** với vài shipments c�
 ]
 ```
 
-**Cần chú ý:** Chỉ cộng 4 + 140 nếu muốn **subject-observations**, không thể suy 144 **distinct** giữa hai requests khi không có subject overlap information. Việc `UNASSIGNED_CASE` có liên quan quyền phải đối chiếu trusted case registry; không dựa chuỗi tự khai trong event.
+**Important:** Summing 4 + 140 yields **subject-observations**, never 144 **distinct** people across calls without overlap tracking. Verify `UNASSIGNED_CASE` against a trusted case registry rather than trusting self-asserted strings inside events.
 
-### 33.5. Bước 3: luồng enforcement và detection
+### 33.5. Step 3: Enforcement and Detection Flow
 
 ```mermaid
 flowchart TD
@@ -2015,46 +2008,46 @@ flowchart TD
     N[Audit pipeline health] -.-> F
 ```
 
-### 33.6. Bước 4: kết hợp các tín hiệu
+### 33.6. Step 4: Combining Signals
 
-- API read attempt và completed response count.
-- Distinct subject count tính tại trusted source theo window nếu có.
-- Number of cases outside support assignment.
-- Data class sensitive/unknown.
-- Recent support JIT privilege changes.
-- BI export/file objects linked to actor/job.
-- Destination recipient/region.
-- New KMS/snapshot actions.
-- Existing approved batch calendar.
-- Log source completeness.
+- API read attempts vs. completed response counts.
+- Windowed distinct subject counts calculated at trusted boundaries when available.
+- Calls outside assigned support cases.
+- Sensitive or unknown data classifications.
+- Recent support JIT privilege escalations.
+- BI exports/objects tied to the actor or job.
+- Target recipients and regions.
+- Fresh KMS or snapshot operations.
+- Approved batch schedules.
+- Audit source completeness.
 
-Nếu chỉ một signal `rows_returned=140`, hãy tạo **reviewable candidate** thay vì khẳng định 140 người khác nhau đã bị lộ.
+A single `rows_returned=140` signal produces a **reviewable candidate**, never an unverified claim that 140 individuals were exposed.
 
-### 33.7. Bước 5: legitimate batch
+### 33.7. Step 5: Handling Legitimate Batches
 
-Một scheduled ETL đọc 2 triệu synthetic shipping events trong approved window và chỉ gửi weekly aggregates vào bucket nội bộ. Dùng job-specific envelope:
-- Approved workload identity/owner.
-- Input tables/allowed fields.
-- Start/end window.
-- Expected magnitude with tolerance.
-- Destination resource/region.
-- No customer contacts.
-- Exception expiry.
-- Trigger alert nếu route/fields/scope đổi.
+A nightly ETL summarizes 2M synthetic shipping events within its approved schedule and writes weekly aggregates to an internal bucket. Enforce a job-specific envelope:
+- Approved workload identity and owner.
+- Allowed input tables and projected fields.
+- Start/end execution window.
+- Expected magnitude plus tolerance bounds.
+- Approved destination resource and region.
+- Zero customer contacts.
+- Exception expiration.
+- Instant alerts if route, fields, or scope shift.
 
-Điều này giảm false positive **không làm tắt cảnh báo về field nhạy cảm hoặc destination ngoài policy**.
+This slashes false positives **without muting alerts on forbidden fields or unapproved sinks**.
 
-### 33.8. Bước 6: tình huống snapshot
+### 33.8. Step 6: Handling Snapshot Shares
 
-Nếu cloud operator vừa share snapshot sang external account, tạo alert từ control plane dù app API không ghi reads. Trong triage, trạng thái có thể là:
-- `SNAPSHOT_SHARE_CONFIRMED`.
-- `RESTORE_UNVERIFIED`.
-- `PLAINTEXT_READ_UNVERIFIED`.
-- `SUBPROCESSOR_COPY_UNKNOWN`.
+When a cloud operator shares a snapshot externally, fire control-plane alerts even with zero app API reads. Triage tracks distinct states:
+- `SNAPSHOT_SHARE_CONFIRMED`
+- `RESTORE_UNVERIFIED`
+- `PLAINTEXT_READ_UNVERIFIED`
+- `SUBPROCESSOR_COPY_UNKNOWN`
 
-Không tự ghi “all customer rows read” khi chưa có evidence. Hành động có thể bao gồm revoke share/quarantine và review key/restore rights.
+Never report "all customer rows read" lacking evidence. Immediate actions include revoking shares, quarantining snapshots, and auditing decrypt/restore grants.
 
-### 33.9. Bước 7: alert routing và privacy
+### 33.9. Step 7: Privacy-Safe Alert Output
 
 ```json
 {
@@ -2073,9 +2066,9 @@ Không tự ghi “all customer rows read” khi chưa có evidence. Hành độ
 }
 ```
 
-`144` ở đây là **sum of distinct-per-request** và không chứng minh unique across window; source data được tạo synthetic. Kết quả không chứa contacts hoặc raw payloads.
+Here `144` records the **sum of per-request distincts**—not verified window uniques—computed over synthetic test fixtures, carrying zero raw contacts or payloads.
 
-### 33.10. Bước 8: kết quả kiểm thử và giới hạn
+### 33.10. Step 8: Test Outcomes and Stated Limits
 
 ```text
 Case study:
@@ -2103,135 +2096,135 @@ Limitations:
   No promise that every external copy was deleted.
 ```
 
-### 33.11. Bài học từ case study
+### 33.11. Lessons from the Case Study
 
-Một detector chỉ đếm “request > 1000” sẽ vừa **bỏ sót** nhiều cách đọc dữ liệu vừa **gây ồn** với batch job hợp lệ. Thiết kế đúng phải nối **purpose, effective actor, tenant/object scope, data sensitivity, time window, approved workload, actual read/export state và destination**, đồng thời dùng **safe audit và evidence** để không tạo thêm rủi ro riêng tư.
+A naive `"requests > 1000"` rule both **misses** alternate paths and **spams** legitimate batches. Robust monitoring connects **purpose, effective actor, tenant/object scope, data sensitivity, time windows, approved workloads, observed read/export states, and destinations**, anchored by **privacy-safe audits and evidence**.
 
-## 34. Ma trận kiểm thử Bulk access alert
+## 34. Bulk Access Alert Test Matrix
 
-**Nguyên tắc:** Dùng **synthetic actors, subjects, tenants, files, snapshots và audit events** trong môi trường test được phê duyệt; không dùng production PII để “kiểm chứng” cảnh báo. Mỗi test nên ghi `test_ref, source_type, role, data_product, classification, measured_unit, measurement_quality, event_time, expected_rule, observed_decision, evidence, version`.
+**Principle:** Exercise **synthetic actors, subjects, tenants, files, snapshots, and audit streams** in approved test environments—never use production PII to test alerts. Every test records `test_ref, source_type, role, data_product, classification, measured_unit, measurement_quality, event_time, expected_rule, observed_decision, evidence, version`.
 
-### 34.1. Event semantics và source coverage
+### 34.1. Event Semantics and Source Coverage
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected Result |
 |---|---|---|
-| **BA-T001** | 100 successful API reads với event IDs khác nhau | Đếm completed requests đúng |
-| **BA-T002** | Event transport duplicate cùng `event_ref` | Dedup, không multiply |
-| **BA-T003** | Hai successful downloads cùng object | Đếm hai transfers, không xóa lặp sai |
-| **BA-T004** | Request denied 100 lần | Không báo 100 records exposed |
-| **BA-T005** | Policy ALLOW nhưng query chưa chạy | Không coi READ_COMPLETED |
-| **BA-T006** | API 200 trả stream partial rồi ngắt | Outcome PARTIAL, bytes measured scope |
-| **BA-T007** | Nested JSON 10.000 objects | Count business records, không chỉ root JSON |
-| **BA-T008** | Cached API responses | Egress audit thấy bytes/rows dù DB không query |
-| **BA-T009** | SQL count aggregate scan 1M rows, trả một số | Distinguish scan vs returned |
-| **BA-T010** | JDBC trả raw rows không qua app gateway | DB/tool monitoring gap được nhận diện |
-| **BA-T011** | `COPY TO STDOUT` với scoped test role | Đường export không bypass source permissions |
-| **BA-T012** | Client psql `\copy` (sandbox) | Không coi cấm server file-write là đủ |
-| **BA-T013** | `pg_dump` với SQL role rộng | Effective privilege/extraction audit |
-| **BA-T014** | BI underlying data download | Source/extract/download signals |
-| **BA-T015** | BI report chỉ publish approved aggregate | Không gán row-scan = raw disclosure |
-| **BA-T016** | CDC full snapshot ở connector boot | Initial snapshot được flag/profile |
-| **BA-T017** | CDC before-image chứa sensitive test marker | Schema/classification review |
-| **BA-T018** | Object store `GET` access log | Distinguish request/download and destination |
-| **BA-T019** | Cloud snapshot share event | Alert control plane không cần SQL read |
-| **BA-T020** | KMS grant mới cho unapproved principal | Privilege change alert, no fake row count |
-| **BA-T021** | AI tool đọc nhiều case via small queries | Tool-level cumulative detection |
-| **BA-T022** | SaaS vendor internal access không có telemetry | Coverage UNVERIFIED, not benign |
-| **BA-T023** | DB result count field unsupported | Measurement UNKNOWN, not zero |
-| **BA-T024** | Audit query includes SQL binds with fake secret | Safe audit must not capture binds |
-| **BA-T025** | Gateway sampling rate decreases suddenly | Coverage health alert |
+| **BA-T001** | 100 successful API reads with unique event IDs | Counts completed requests accurately |
+| **BA-T002** | Transport duplicates sharing `event_ref` | Deduplicates without multiplying |
+| **BA-T003** | Two completed downloads of same object | Counts two transfers, no false dedup |
+| **BA-T004** | 100 denied requests | Never reports 100 records exposed |
+| **BA-T005** | Policy ALLOW yet query aborted | Not counted `READ_COMPLETED` |
+| **BA-T006** | HTTP 200 stream aborts mid-transfer | Outcome `PARTIAL`, scoped byte count |
+| **BA-T007** | Nested JSON carrying 10,000 objects | Counts business records, not root objects |
+| **BA-T008** | Cached API hits | Egress logs capture counts despite quiet DB |
+| **BA-T009** | SQL aggregate scans 1M rows, returns 1 value | Separates scanned vs. returned |
+| **BA-T010** | Direct JDBC reads bypass gateway | Surfacing DB/tool coverage or detections |
+| **BA-T011** | `COPY TO STDOUT` via scoped test role | Export respects source permissions |
+| **BA-T012** | Client `psql \copy` (sandbox) | Server file-write ban recognized insufficient |
+| **BA-T013** | `pg_dump` under broad SQL role | Triggers privilege/extraction audit |
+| **BA-T014** | BI underlying rows export | Captures source/extract/download signals |
+| **BA-T015** | BI dashboard serves approved aggregates | Scan volume not equated with raw exposure |
+| **BA-T016** | CDC boot snapshot | Initial snapshot flagged/profiled |
+| **BA-T017** | CDC `before` image carries sensitive marker | Schema/classification alert |
+| **BA-T018** | Object store `GET` access log | Tracks request, completion, and destination |
+| **BA-T019** | Cloud snapshot shared externally | Control-plane alert fires without SQL reads |
+| **BA-T020** | KMS grant added for unapproved principal | Privilege alert, no fake row count |
+| **BA-T021** | AI tool scrapes cases via small queries | Tool-level cumulative detection |
+| **BA-T022** | Vendor internal reads lack telemetry | Marked `UNVERIFIED`, never benign |
+| **BA-T023** | DB audit omits returned row counts | Reported `UNKNOWN`, never zero |
+| **BA-T024** | Query audit includes synthetic secret bind | Safe audit redacts/omits binds |
+| **BA-T025** | Gateway sampling drops sharply | Fires coverage health alert |
 
-### 34.2. Windows, counts, thresholds và anomaly
+### 34.2. Windows, Counts, Thresholds, and Anomalies
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected Result |
 |---|---|---|
-| **BA-T026** | 110 distinct subjects/15m vs test threshold 100 | Review alert theo config |
-| **BA-T027** | 100 exactly with operator greater_than | Không vượt threshold |
-| **BA-T028** | 101 exactly với same operator | Vượt threshold |
-| **BA-T029** | 99 last window, 5 next at boundary | Sliding window catches burst nếu overlap |
-| **BA-T030** | 20 subjects/hour over 24h | Daily accumulation rule xét |
-| **BA-T031** | 100 repeated reads of same subject | Unique=1, observations=100 |
-| **BA-T032** | 2 pages with 3 distinct each, 2 overlap | Window unique=4 if exact source state |
-| **BA-T033** | Sum per-page distinct without overlap data | Label upper bound, not exact distinct |
-| **BA-T034** | Out-of-order events within allowed lateness | Correct event-time window |
-| **BA-T035** | Events arrive after watermark | Late correction/state metadata |
-| **BA-T036** | Source timestamps use unexpected timezone | Normalize UTC and flag skew |
-| **BA-T037** | Clock jumps ahead 24h | Reject/flag invalid temporal input |
-| **BA-T038** | Same event replay after restart | Idempotent state/alerts |
-| **BA-T039** | Empty baseline, new service | Cold-start guardrail applies |
-| **BA-T040** | Baseline history missing 80% events | Confidence/coverage review |
-| **BA-T041** | Legitimate scheduled ETL 1M rows | Scoped approved profile avoids noisy page |
-| **BA-T042** | Approved ETL starts reading phone field | Forbidden field still flagged |
-| **BA-T043** | Approved batch changes destination | Independent destination violation |
-| **BA-T044** | New tenant added to scheduled job | Scope change review |
-| **BA-T045** | Tenant A 100k normal, Tenant B 100 abnormal | Profiles respect tenant/workload |
-| **BA-T046** | Seasonality month-end surge | Calendar context prevents simplistic anomaly |
-| **BA-T047** | Data baseline poisoned by prolonged abuse | Absolute/purpose guardrail persists |
-| **BA-T048** | Threshold config changed without approval | Policy drift event |
-| **BA-T049** | Wildcard suppression proposed for restricted data | Reject/require bounded exception |
-| **BA-T050** | Restricted secret read one record | Independent policy violation alert |
+| **BA-T026** | 110 distinct subjects / 15m vs. threshold 100 | Fires review alert per config |
+| **BA-T027** | Exactly 100 with `greater_than` | Does not trigger |
+| **BA-T028** | Exactly 101 with `greater_than` | Triggers |
+| **BA-T029** | 99 end of window + 5 start of next | Sliding window catches cross-edge burst |
+| **BA-T030** | 20 subjects/hour across 24h | Caught by daily accumulation rule |
+| **BA-T031** | 100 repeat reads of same subject | Unique=1, observations=100 |
+| **BA-T032** | 2 pages of 3 distinct, 2 overlapping | Window unique=4 when exact accumulator active |
+| **BA-T033** | Summing per-page distinct lacking overlap | Labeled upper bound, never exact distinct |
+| **BA-T034** | Out-of-order arrivals inside allowed lateness | Accurate event-time windowing |
+| **BA-T035** | Events arrive past watermark | Updates record with late correction metadata |
+| **BA-T036** | Unexpected source timezone | Normalized to UTC and skew flagged |
+| **BA-T037** | Clock jumps 24h forward | Invalid temporal input flagged/rejected |
+| **BA-T038** | Event replay post-restart | Idempotent state and alerts |
+| **BA-T039** | Empty baseline on new service | Cold-start guardrails enforced |
+| **BA-T040** | Baseline missing 80% history | Surfaces confidence/coverage review |
+| **BA-T041** | Approved nightly ETL 1M rows | Scoped profile avoids spurious paging |
+| **BA-T042** | Approved ETL adds phone field | Forbidden-field alert still fires |
+| **BA-T043** | Approved batch swaps destination | Destination violation fires independently |
+| **BA-T044** | New tenant added to batch job | Scope-change review triggered |
+| **BA-T045** | Tenant A 100k normal vs. Tenant B 100 spike | Profiles respect tenant scale/workload |
+| **BA-T046** | Month-end seasonal spike | Calendar profile avoids naive false alert |
+| **BA-R47 / BA-T047** | Prolonged abuse poisons baseline | Absolute/purpose caps still fire |
+| **BA-T048** | Threshold edited without approval | Fires policy-drift alert |
+| **BA-T049** | Wildcard suppression proposed on restricted data | Rejected / forces bounded exception |
+| **BA-T050** | Single read of restricted secret | Fires independent policy alert |
 
-### 34.3. Identity, tenant, correlation, destinations và copies
+### 34.3. Identity, Tenants, Correlation, Destinations, and Copies
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected Result |
 |---|---|---|
-| **BA-T051** | Tenant A reads Tenant B synthetic row | Auth deny irrespective of volume |
-| **BA-T052** | Caller spoofs `X-Actor-Id` header | Trusted principal wins |
-| **BA-T053** | Service token changed but parent identity same | Correlate within approved hierarchy |
-| **BA-T054** | Ten employees behind one NAT IP | Do not treat as one actor by IP alone |
-| **BA-T055** | Support impersonation action | Capture real actor + delegated target ref |
-| **BA-T056** | JIT support case expired | Policy deny, alert if attempted |
-| **BA-T057** | New role grant before read burst | Correlate grant and reads with evidence |
-| **BA-T058** | New KMS decrypt grant before snapshot restore | Contextual risk association |
-| **BA-T059** | New export job/region | Destination registry mismatch |
-| **BA-T060** | External snapshot share with no restore event | Share confirmed, restore unknown |
-| **BA-T061** | Restore occurs but no plaintext query audit | Restore confirmed, read unknown |
-| **BA-T062** | Export file staged but not published | Do not report completed external download |
-| **BA-T063** | File download started then aborted | Partial transfer state |
-| **BA-T064** | Signed link creation only | No claim recipient downloaded |
-| **BA-T065** | Signed URL logged to SIEM | Scanner finds unsafe telemetry |
-| **BA-T066** | Export object ACL becomes public-read | Storage exposure alert |
-| **BA-T067** | File consists of 20 shards for one job | Group job/manifest coherently |
-| **BA-T068** | One ZIP file contains large restricted dataset | Alert on content product/class |
-| **BA-T069** | Download by actor not mapped to recipient | Authorization/access review |
-| **BA-T070** | Vendor backup copy beyond known scope | Lifecycle/processor coverage gap |
-| **BA-T071** | AI model endpoint receives raw CRM despite scoped purpose | Before-model release policy violation |
-| **BA-T072** | AI RAG retrieval from different tenant | Tool/data access deny |
-| **BA-T073** | Unknown source field appears in export | Schema drift deny/review |
-| **BA-T074** | A case subject was deleted but appears in restored file | Deletion reconciliation finding |
-| **BA-T075** | Source delete + old vendor CSV still exists | Downstream copy pending, not completed |
+| **BA-T051** | Tenant A tries reading Tenant B row | Hard-denied irrespective of volume |
+| **BA-T052** | Caller spoofs `X-Actor-Id` header | Authoritative principal enforced |
+| **BA-T053** | Service rotates token under same parent | Correlates under verified hierarchy |
+| **BA-T054** | Ten staff share one NAT IP | Not merged solely by IP |
+| **BA-T055** | Support impersonation session | Logs both real actor and delegated target |
+| **BA-T056** | JIT support grant expired | Access denied; alerts if attempted |
+| **BA-T057** | Fresh role grant precedes read burst | Correlates grant and reads with evidence |
+| **BA-T058** | Fresh KMS decrypt precedes snapshot restore | Contextual risk correlation |
+| **BA-T059** | New export job/region | Flags destination-registry mismatch |
+| **BA-T060** | External snapshot shared without restore event | Share confirmed; restore remains unknown |
+| **BA-T061** | Snapshot restored without SQL query audit | Restore confirmed; read remains unknown |
+| **BA-T062** | Export file staged privately | Does not claim external download |
+| **BA-T063** | Download aborted mid-stream | Recorded as partial transfer |
+| **BA-T064** | Signed URL minted only | Never claims recipient downloaded |
+| **BA-T065** | Signed URL hits SIEM logs | Privacy scanner catches unsafe telemetry |
+| **BA-T066** | Export ACL flipped public-read | Storage exposure alert fires |
+| **BA-T067** | Single export writes 20 Parquet shards | Correlated via job/manifest |
+| **BA-T068** | Single ZIP holds huge restricted dump | Alerts by product and classification |
+| **BA-T069** | Download by unmapped principal | Access/authorization review triggered |
+| **BA-T070** | Vendor backup persists outside scope | Processor coverage/lifecycle gap |
+| **BA-T071** | AI model receives raw CRM despite narrow purpose | Pre-model boundary violation |
+| **BA-T072** | AI RAG queries cross-tenant docs | Hard tool/data access denial |
+| **BA-T073** | Unknown source column enters export | Schema-drift deny/review |
+| **BA-T074** | Deleted subject reappears in restored file | Deletion reconciliation finding |
+| **BA-T075** | Source erased yet vendor CSV remains | Downstream copy stays `PENDING` |
 
-### 34.4. Reliability, privacy, incident và operations
+### 34.4. Reliability, Privacy, Incidents, and Operations
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected Result |
 |---|---|---|
-| **BA-T076** | Audit source stops emitting | Monitoring-health alert |
-| **BA-T077** | Detector queue backlog 30 minutes | Lag/coverage visible |
-| **BA-T078** | Rule evaluation throws | Not silently treat as normal |
-| **BA-T079** | Malformed event with unknown data class | Quarantine/review, no fail-open |
-| **BA-T080** | High-cardinality forged event fields | Bounded state and input validation |
-| **BA-T081** | 500 duplicate alerts after replay | Idempotent alert notification |
-| **BA-T082** | Alert routing recipient unavailable | Fallback and delivery-failure metric |
-| **BA-T083** | Rule update missing test evidence | Deployment gate fails/review |
-| **BA-T084** | Approved exception expired | Alerts resume and owner notified |
-| **BA-T085** | Benign batch with approved job ref | Triage benign-with-evidence |
-| **BA-T086** | No export signal in partial telemetry | Not assert no export occurred |
-| **BA-T087** | Operator sees exact subject IDs in public dashboard | Privacy control denies |
-| **BA-T088** | Metrics contain customer email label | Reject high-cardinality sensitive label |
-| **BA-T089** | SIEM event contains raw phone/email | Redaction/privacy failure |
-| **BA-T090** | Incident ticket echoes fake bearer token | Secure evidence workflow |
-| **BA-T091** | Alert has small cohort count | Restricted audience/cohort detail review |
-| **BA-T092** | Synthetic test accidentally routes production SMS | Network/sandbox guard denies |
-| **BA-T093** | Case owner reviews actor anomaly context | Decision includes reason/evidence |
-| **BA-T094** | Bulk false-positive on backup job | Scoped tuning, no disabled hard denies |
-| **BA-T095** | Bulk confirmed unauthorized read | Incident routing and policy remediation |
-| **BA-T096** | File link revoked, download copy remains | Separate downstream copy status |
-| **BA-T097** | Vendor ACK deletion but no verification | PENDING/UNVERIFIED not global CLEANED |
-| **BA-T098** | Old backup restored with revoked actor | Reconcile permissions before serving |
-| **BA-T099** | Test passes only app API, not DB/BI/cloud | Coverage report scoped to app |
-| **BA-T100** | Incident closes with unknown vendor copies | `CLOSED_WITH_GAPS` and owner follow-up |
+| **BA-T076** | Audit source stops emitting | Monitoring-health alert fires |
+| **BA-T077** | Detector queue lags 30 minutes | Lag/coverage gap surfaced |
+| **BA-T078** | Rule engine throws exception | Never silently passes as benign |
+| **BA-T079** | Malformed event with unknown data class | Quarantined/reviewed, never fail-open |
+| **BA-T080** | High-cardinality forged event fields | State caps and validation hold |
+| **BA-T081** | 500 alerts replayed post-recovery | Idempotent deduplication |
+| **BA-T082** | Alert recipient unreachable | Fallback route + delivery failure metric |
+| **BA-T083** | Rule deployed without test evidence | Deployment gate blocks/flags |
+| **BA-T084** | Approved exception expires | Alerting resumes and owner notified |
+| **BA-T085** | Routine batch matches approved job ref | Triaged benign-with-evidence |
+| **BA-T086** | No export signals amid partial telemetry | Withholds "zero exports" claim |
+| **BA-T087** | Public dashboard exposes exact subject IDs | Privacy control blocks |
+| **BA-T088** | Metrics carry customer email labels | High-cardinality PII label rejected |
+| **BA-T089** | SIEM records raw phone/email | Redaction/privacy test fails |
+| **BA-T090** | Incident ticket echoes fake bearer token | Secure evidence workflow enforced |
+| **BA-T091** | Alert exposes tiny rare-cohort count | Audience/precision restricted |
+| **BA-T092** | Synthetic test triggers live prod SMS | Sandbox egress guard blocks |
+| **BA-T093** | Case owner reviews actor context | Decision carries reason and evidence |
+| **BA-T094** | Backup false positive | Scoped tuning without muting hard denies |
+| **BA-T095** | Confirmed bulk unauthorized read | Incident triage + source hardening |
+| **BA-T096** | Link revoked yet download copy lingers | Separate copy tracking stays open |
+| **BA-T097** | Vendor ACKs delete lacking verification | `PENDING`/`UNVERIFIED`, never global clean |
+| **BA-T098** | Old backup restores revoked actor grants | Current ACL ledger reapplied pre-serving |
+| **BA-T099** | Tests cover app API only, skipping DB/BI/cloud | Report limits coverage explicitly to app |
+| **BA-T100** | Incident closes with unknown vendor copies | `CLOSED_WITH_GAPS` + owner follow-up |
 
-### 34.5. Given–When–Then: burst đúng đối tượng
+### 34.5. Given–When–Then: Distinct Subject Burst
 
 ```text
 Given:
@@ -2248,7 +2241,7 @@ Then:
   No raw subject IDs or contacts enter shared SIEM.
 ```
 
-### 34.6. Given–When–Then: approved ETL không che vi phạm
+### 34.6. Given–When–Then: Approved ETL Does Not Mask Violations
 
 ```text
 Given:
@@ -2264,7 +2257,7 @@ Then:
   Rule owner and data owner can inspect safe evidence.
 ```
 
-### 34.7. Given–When–Then: event lặp và late arrival
+### 34.7. Given–When–Then: Duplicate and Late Arrivals
 
 ```text
 Given:
@@ -2280,7 +2273,7 @@ Then:
   Decision audit records source completeness and corrections.
 ```
 
-### 34.8. Given–When–Then: cloud snapshot không có app read
+### 34.8. Given–When–Then: Cloud Snapshot Without App Reads
 
 ```text
 Given:
@@ -2295,7 +2288,7 @@ Then:
   Restore/decrypt/downstream access states remain distinct.
 ```
 
-### 34.9. Given–When–Then: nguồn audit mất
+### 34.9. Given–When–Then: Audit Source Loss
 
 ```text
 Given:
@@ -2310,59 +2303,59 @@ Then:
   Incident closure notes unavailable time/path coverage.
 ```
 
-### 34.10. Coverage checklist của bộ test
+### 34.10. Test Suite Coverage Checklist
 
-- **Source:** API, cache, SQL, exports, object storage, cloud IAM/KMS, BI, CDC, AI và vendor.
-- **Semantics:** attempted, allowed, completed, downloaded, restored, deleted.
-- **Aggregation:** exact/estimated distinct, windows, timezone, retry, late events.
-- **Context:** actor, purpose, tenant, data class, destination, approval.
-- **Risks:** short bursts, low-and-slow, distribution, new roles, forbidden field.
-- **Privacy:** no raw PII/token in alerts/metrics/logs; secured state/evidence.
-- **Operations:** health, backpressure, role drift, rule changes, on-call routing.
-- **Closure:** source risk remediation, copies, recovery/deletion and unknowns.
+- **Sources:** API, cache, SQL, exports, object storage, cloud IAM/KMS, BI, CDC, AI, and vendors.
+- **Semantics:** Attempted, allowed, completed, downloaded, restored, deleted.
+- **Aggregation:** Exact vs. estimated distincts, windows, timezones, retries, late arrivals.
+- **Context:** Actor, purpose, tenant, data class, destination, approvals.
+- **Risks:** Bursts, low-and-slow, distributed tokens, fresh grants, forbidden fields.
+- **Privacy:** Zero raw PII/tokens in alerts, metrics, or logs; secured state and evidence.
+- **Operations:** Health, backpressure, role drift, rule changes, on-call routing.
+- **Closure:** Source fixes, copy handling, restores/deletions, and unknowns.
 
-## 35. Bài thực hành: Bulk access alert cho nền tảng Spring Boot đa tenant
+## 35. Hands-On Lab: Bulk Access Alerts for a Multi-Tenant Spring Boot Platform
 
-**Bối cảnh:** Một nền tảng đơn hàng sử dụng Spring Boot, PostgreSQL, Redis, Kafka CDC, BI/warehouse, object storage và cloud snapshots. Team support chỉ được xem một số đơn theo ticket; analytics có job tổng hợp hàng tuần; vendor support/AI chỉ nhận data product trong scope. Mục tiêu: **phát hiện bulk access bất thường có thể giải thích, không thu thập thêm raw customer data**.
+**Context:** An order platform uses Spring Boot, PostgreSQL, Redis, Kafka CDC, a BI warehouse, object storage, and cloud snapshots. Support views ticket-scoped orders; analytics runs weekly aggregate jobs; support vendors and AI assistants receive scoped projections. Objective: **detect explainable bulk/abnormal access without collecting extra raw customer data**.
 
-### 35.1. Yêu cầu thực hành
+### 35.1. Lab Tasks
 
-1. Viết inventory về assets/labels/owners/purposes và đường bulk access.
-2. Phân biệt `rows_scanned`, `rows_returned`, `subjects_distinct`, `bytes_delivered`, `file_downloaded` và `snapshot_shared`.
-3. Chọn 5 nguồn tín hiệu tối thiểu theo threat model.
-4. Xác định actor attribution từ human/workload/delegation và tenant scope.
-5. Định nghĩa audit event schema không chứa PII/secret/raw SQL params.
-6. Viết accepted outcome statuses và missing measurement behavior.
-7. Dùng synthetic users/tenants/subjects/exports, không dùng production PII.
-8. Tạo 10 normal support reads và 120 synthetic cases trong 15 phút.
-9. Tạo một allowed scheduled ETL với profile/approval ref.
-10. Tạo một forbidden-field export dưới ngưỡng bulk.
-11. Tạo một alternate SQL/COPY result path nằm ngoài app gateway.
-12. Mô phỏng cloud snapshot share sang account unapproved.
-13. Tạo event duplicates và out-of-order/late arrivals.
-14. Xây tumbling và sliding 15m windows, giải thích boundary burst.
-15. Xây daily accumulation rule bắt low-and-slow.
-16. Thiết kế upper-bound vs exact distinct semantics giữa pages.
-17. Xây baseline cho human support và scheduled ETL khác nhau.
-18. Thêm cold-start behavior cho service mới.
-19. Viết policy YAML rule/threshold/version/owner/exception expiry.
-20. Viết SQL query metadata tổng rows trả theo window, không gọi là unique subjects.
-21. Viết Spring Boot pseudocode đo safe count ở response.
-22. Thiết kế policy hard-deny source-side riêng với anomaly alert.
-23. Thiết kế correlation new grant→reads→export→destination.
-24. Định nghĩa severity và confidence cho mỗi signal.
-25. Test false positive do batch hợp lệ và false negative slow accumulation.
-26. Test pagination/cached results/bulk export không bypass coverage.
-27. Test no raw PII/tokens trong SIEM, logs, metrics và tickets.
-28. Thiết kế detection health cho audit source unavailable.
-29. Viết runbook triage/incident/access revoke/recipient copies.
-30. Lập retention/deletion/backup controls cho alerts và state.
-31. Chọn 30 tests từ BA-T001..BA-T100 với expected/actual evidence.
-32. Viết limitations và unverified paths trong report.
-33. Đề xuất thay đổi source permissions để ngăn bulk read thật.
-34. Phân biệt các kết quả xác minh trong sandbox với production rollout.
+1. Inventory assets, labels, owners, purposes, and bulk access paths.
+2. Separate `rows_scanned`, `rows_returned`, `subjects_distinct`, `bytes_delivered`, `file_downloaded`, and `snapshot_shared`.
+3. Select 5 minimum telemetry sources mapped to the threat model.
+4. Trace actor attribution across human, workload, delegation, and tenant boundaries.
+5. Define a safe audit schema free of PII, secrets, and raw SQL parameters.
+6. Specify valid outcome statuses and missing-metric behavior.
+7. Generate synthetic users, tenants, subjects, and exports—never production PII.
+8. Simulate 10 normal support reads and 120 synthetic cases inside 15 minutes.
+9. Define one authorized scheduled ETL job with an approval profile.
+10. Simulate a forbidden-field export falling under bulk volume caps.
+11. Simulate an alternate SQL/`COPY` read bypassing the app gateway.
+12. Simulate sharing a cloud snapshot to an unapproved account.
+13. Inject duplicate and out-of-order/late events.
+14. Compare 15m tumbling vs. sliding windows on edge-crossing bursts.
+15. Add a daily accumulation rule catching low-and-slow extraction.
+16. Contrast upper-bound vs. exact distinct semantics across pages.
+17. Build separate baselines for human support vs. scheduled ETL.
+18. Add cold-start limits for newly deployed services.
+19. Write YAML policy covering rules, thresholds, versions, owners, and exception expiries.
+20. Write metadata SQL summing returned rows per window without calling it unique subjects.
+21. Write Spring Boot pseudocode capturing safe response counts.
+22. Separate source-side hard-deny policies from anomaly alerts.
+23. Correlate `new grant → reads → export → destination`.
+24. Define severity and confidence per signal.
+25. Test benign-batch false positives and slow-scraping false negatives.
+26. Verify pagination, cached hits, and exports cannot bypass monitoring.
+27. Confirm zero raw PII/tokens appear in SIEM, logs, metrics, or tickets.
+28. Configure source-health alerting on audit outages.
+29. Write a runbook covering triage, containment, grant revocation, and recipient copies.
+30. Define retention, deletion, and backup controls for alert stores and state.
+31. Select 30 tests from `BA-T001`..`BA-T100` capturing expected vs. observed evidence.
+32. State limitations and unverified paths cleanly in the final report.
+33. Recommend source permission changes preventing true bulk extraction.
+34. Distinguish sandbox verification outcomes from full production readiness.
 
-### 35.2. Synthetic audit input
+### 35.2. Synthetic Audit Input
 
 ```json
 [
@@ -2411,26 +2404,26 @@ Then:
 ]
 ```
 
-Không có `subject_ref` từng người, nên dataset trên **không đủ để tính exact distinct subjects across events**. Nó đủ để test **rows_returned_sum**, identity grouping, actor profiles và threshold per-response/rows-sum. Để kiểm thử exact distinct, sử dụng additional restricted test-only accumulator có subject IDs giả; không đem tập identity thật vào SIEM.
+Lacking per-person `subject_ref` fields, this fixture **cannot verify exact cross-event distinct subjects**—yet it verifies `rows_returned_sum`, identity grouping, actor profiles, and single-call thresholds. For exact distinct testing, use a separate restricted test-only accumulator carrying synthetic IDs without pushing identity sets into SIEM.
 
-### 35.3. Expected outcomes
+### 35.3. Expected Outcomes
 
-| Scenario | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
 | Support A > approved role threshold | Bulk review candidate |
-| Support A case mismatch | Authorization violation riêng |
+| Support A case mismatch | Separate authorization violation |
 | ETL aggregate inside approved profile | No unnecessary pager |
 | ETL requests raw phone | Forbidden-field violation |
-| Two same event_ref deliveries | Logical count once |
-| Two successful downloads | Transfers count twice |
-| Audit source missing | Coverage alert, not “zero reads” |
-| Cross-tenant request denied | No data B in response/logs |
-| Snapshot copied external | Control-plane review/deny |
-| Window unique unknown | Explicit UNKNOWN/upper bound, no exact claim |
-| Signed URL leaked into log | Privacy/security test failure |
-| Expired export + downstream copy | Access/file/recipient lifecycle separate |
+| Two deliveries sharing `event_ref` | Counted once logically |
+| Two completed downloads | Counted twice as transfers |
+| Audit source missing | Coverage alert, never "zero reads" |
+| Cross-tenant request denied | Zero Tenant B data in response/logs |
+| Snapshot copied externally | Control-plane review/deny |
+| Window uniques unknown | Explicit `UNKNOWN`/upper bound, never exact claim |
+| Signed URL leaked in log | Privacy/security test failure |
+| Expired export + downstream copy | Independent access/file/recipient lifecycles |
 
-### 35.4. Sample result record
+### 35.4. Sample Result Record
 
 ```yaml
 test_run_ref: BA-RUN-TEST-20261130-011
@@ -2462,367 +2455,349 @@ limitations:
 status: illustrative_only
 ```
 
-Các giá trị `PASS_IN_SYNTHETIC_SCOPE` là **mẫu format báo cáo**, không phải kết quả test đã chạy. Người thực hành phải tự thay bằng actual evidence.
+`PASS_IN_SYNTHETIC_SCOPE` values are **report formatting templates**, not live test runs; replace with real execution evidence.
 
-### 35.5. Câu hỏi phản biện
+### 35.5. Critical Review Questions
 
-**Hỏi:** “Query scan 1 triệu rows thì có nghĩa user đã tải 1 triệu records?”
+**Q:** "Scanning 1M rows means the user downloaded 1M records?"  
+**A:** No. The query might return one aggregate; keep scan, returned, and transfer provenance distinct.
 
-**Đáp:** Không. Query có thể chỉ trả aggregate; phải tách scan/result/transfer semantics và provenance.
+**Q:** "My API caps pages at 100 rows, so bulk exfiltration is impossible?"  
+**A:** No. Callers paginate repeatedly, switch identities, or bypass via SQL/exports; combine permissions with cumulative tracking.
 
-**Hỏi:** “Tôi giới hạn mỗi API response 100 records, vậy bulk exfil không thể xảy ra?”
+**Q:** "Isn't emailing a full customer CSV to SOC faster for investigation?"  
+**A:** It creates extra sensitive copies and widens risk. Stick to metadata, restricted vaults, and least-privilege reviews.
 
-**Đáp:** Không. Caller có thể paginate, dùng identities khác hoặc direct SQL/export. Cần permission và cumulative monitoring.
+**Q:** "Can we suppress all alerts for a 2 TB nightly backup?"  
+**A:** Reduce paging strictly within its **approved job/region/destination envelope** while still auditing volume and alerting on permission, class, or destination shifts.
 
-**Hỏi:** “Điều tra bằng cách gửi full customer CSV cho SOC có nhanh hơn không?”
+**Q:** "Does a High-severity alert prove an employee intended theft?"  
+**A:** No. Severity conveys potential impact and urgency, not intent; investigate via evidence and human review.
 
-**Đáp:** Có thể dễ nhìn hơn nhưng tạo bản sao nhạy cảm mới và tăng risk. Ưu tiên metadata, restricted evidence vault và least-privilege review.
+**Q:** "Zero KMS decrypt events means nobody read the snapshot?"  
+**A:** Not if logs lack coverage, keys are cached, or unobserved restore paths exist. Report strictly what sources verify.
 
-**Hỏi:** “Có thể suppress backup job 2 TB vì đêm nào cũng chạy?”
+### 35.6. Evaluation Rubric
 
-**Đáp:** Có thể giảm pager noise **trong approved job/region/destination envelope**, nhưng vẫn audit volume và alert nếu permissions, data class hoặc destination đổi.
-
-**Hỏi:** “Một alert high severity có chứng minh nhân viên cố ý lấy dữ liệu không?”
-
-**Đáp:** Không. Severity mô tả potential impact/urgency, không kết luận ý định; cần triage/actual evidence/human review.
-
-**Hỏi:** “Không có event KMS decrypt nên chắc snapshot chưa bị đọc?”
-
-**Đáp:** Chưa thể kết luận nếu nguồn audit thiếu, decrypt có cơ chế cache/semantics khác hoặc có restore path không quan sát. Chỉ nêu điều được nguồn xác minh.
-
-### 35.6. Rubric
-
-| Tiêu chí | Đạt khi |
+| Criterion | Passing Standard |
 |---|---|
-| Data inventory | Assets, classification, purposes và paths rõ |
-| Measurement | Scan/returned/distinct/bytes/download semantics chính xác |
-| Audit privacy | Không raw PII/secret trong shared telemetry |
-| Identity | Grouping theo trusted actor/tenant/job |
-| Window | Event-time, dedup, lateness, cumulative scope |
-| Threshold | Context-aware, hard deny riêng |
-| False positives | Approved batch có evidence/limited exception |
-| False negatives | Low-and-slow, alt paths, missing sources test |
-| Correlation | IAM→query→export→destination có lineage/uncertainty |
-| Incident | Runbook và downstream copies, không phóng đại |
-| Operations | Health, backpressure, alert delivery |
-| Reporting | PASS/FAIL/UNVERIFIED và caveats đúng scope |
+| Data inventory | Clear assets, classifications, purposes, and paths |
+| Measurement | Accurate scan/returned/distinct/bytes/download semantics |
+| Audit privacy | Zero raw PII/secrets in shared telemetry |
+| Identity | Grouping anchored to trusted actor/tenant/job |
+| Windows | Event-time, deduplication, lateness, cumulative scope |
+| Thresholds | Context-aware rules paired with independent hard denies |
+| False positives | Approved batches tuned with evidence/bounded exceptions |
+| False negatives | Low-and-slow, alternate paths, and missing feeds tested |
+| Correlation | `IAM → query → export → destination` tracks lineage & uncertainty |
+| Incidents | Honest runbook and copy handling without overclaiming |
+| Operations | Health, backpressure, and alert delivery verified |
+| Reporting | Scoped PASS/FAIL/UNVERIFIED with explicit caveats |
 
-## 36. Những sai lầm thường gặp với Bulk access alert
+## 36. Common Mistakes with Bulk Access Alerts
 
-| Sai lầm | Vấn đề | Cách làm đúng hơn |
+| Mistake | Problem | Better Practice |
 |---|---|---|
-| “1000 rows = incident mọi nơi.” | Không xét role/data/purpose | Context-sensitive policy |
-| “Bulk alert đồng nghĩa data exfil.” | Detection ≠ proof of transfer | Separate evidence states |
-| “Query scan nhiều = user thấy nhiều.” | Aggregate result có thể nhỏ | Scan vs returned metrics |
-| “API 200 nghĩa client đã nhận mọi bytes.” | Streaming/abort/partial | Transport outcome tracking |
-| “Chặn nút Export là chặn bulk access.” | SQL/BI/API/backup còn | Inventory all paths |
-| “LIMIT 100/query chặn trích xuất.” | Repeated pagination | Cumulative/access authorization |
-| “DB audit đủ cho mọi reads.” | Cache/API/file/vendor bypass | Multi-layer instrumentation |
-| “Không có SQL log thì không đọc dữ liệu.” | Cloud snapshots/restore | Control-plane audit |
-| “COPY TO server file bị cấm là đủ.” | STDOUT/client COPY/JDBC | Source permission and export controls |
-| “Read-only role không thể gây data leak.” | Có thể copy/download | Purpose/field/recipient controls |
-| “Bật RLS là mọi role được bảo vệ.” | Owner/bypass/view semantics | Actual effective-role tests |
-| “Đếm `COUNT(*)` audit là số khách unique.” | Retry/pages/joins | Trusted distinct semantics |
-| “Cộng distinct-per-page ra distinct toàn window.” | Overlap | Unique accumulator or upper bound |
-| “Không có field row_count nghĩa row_count=0.” | Missing measurement | UNKNOWN and coverage alarm |
-| “Request denied là record đã lộ.” | Attempt vs result | Outcome-specific counts |
-| “Object GET nghĩa file đã được forward.” | Download/use khác | Scoped claim, recipient review |
-| “Snapshot shared chứng minh plaintext đã được đọc.” | Restore/decrypt unknown | Control-plane states |
-| “KMS decrypt count là customer row count.” | Key operation semantics khác | Context-aware correlation |
-| “Signed URL hết hạn nghĩa file đã xóa.” | Downloaded copies remain | File/copy lifecycle |
-| “Có DLP alert là chắc chắn leak.” | False positives/inference | Evidence-based triage |
-| “Không có DLP alert là chắc chắn không leak.” | Coverage gaps | Multiple layers |
-| “BI chart aggregate nên CSV underlying cũng safe.” | Different output scope | Server release gate |
-| “AI agent làm theo prompt, không cần tool auth.” | Tool có thể đọc raw data | Scoped server authorization |
-| “Log raw response giúp SOC.” | Tạo kho PII mới | Metadata-only audit |
-| “Metrics theo customer email hữu ích.” | Privacy/high cardinality | Bounded labels |
-| “Một SIEM dashboard đủ để chứng minh coverage.” | Vendor/internal/alt paths | Coverage map |
-| “Tumbling windows bắt mọi bursts.” | Boundary split | Sliding/multi-window |
-| “Không cần event-time vì log đến theo thứ tự.” | Late/replay/clock skew | Event-time/watermark |
-| “Repeated events = repeated data reads.” | Broker duplicates | Idempotent event IDs |
-| “Mọi retry nên dedup khỏi bytes delivered.” | Real repeated transfer exists | Separate logical/transfer metrics |
-| “Một role/tenant cần một threshold chung.” | Scale/baseline khác | Contextual profiles |
-| “Model anomaly score là xác suất tấn công.” | Calibration/ground truth không rõ | Explainable score + review |
-| “Dùng lịch sử đã bị lạm dụng làm baseline sạch.” | Baseline poisoning | Independent guardrails |
-| “Service mới không có baseline thì bỏ qua.” | Cold start | Initial role limits |
-| “Backup legitimate thì tắt mọi alert cho role.” | New recipient/field violations | Narrow expiry-bound exception |
-| “Tuning chỉ cần tăng threshold.” | Có thể che true positives | Replay synthetic regressions |
-| “Tạo alert high severity thì phải tự lock production.” | Operational harm | Risk-based approved response |
-| “Alert bị false positive thì không cần record.” | Tuning evidence mất | Benign-with-evidence state |
-| “Không có alert trong sự cố nghĩa không có reads.” | Sensor có thể chết | Source health monitoring |
-| “Lưu subject ID vô hạn để debug.” | Privacy/retention risk | Scoped TTL/state |
-| “SIEM admin nên xem mọi customer rows.” | Unnecessary data | RBAC and evidence vault |
-| “Mọi employee anomaly đều là cố ý.” | Bias/legitimate context | Human reviewer/process |
-| “Đã revoke token là dữ liệu bên vendor biến mất.” | Copies persist | Recipient/deletion review |
-| “Xóa source DB là xóa export files.” | Derived copies outside source | Downstream lineage |
-| “Một synthetic test pass nghĩa coverage production 100%.” | Different identities/paths/config | Scoped evidence |
-| “Rule text YAML tự enforce.” | Needs engine/config/runtime | Integration tests |
-| “Change threshold không cần review.” | Can disable detection | Versioned change control |
-| “Không có owner cho detection rule cũng ổn.” | No recertification/tuning | Rule governance |
-| “Dùng full production PII để replay incident.” | Re-disclosure | Synthetic/test-safe fixtures |
-| “Report ghi CLOSED là không còn unknowns.” | State may retain gaps | CLOSED_WITH_GAPS |
-| “Backup/restore copies đều ở source region.” | Region/role drift | Actual copy graph |
-| “Không thấy external access nghĩa không có external data.” | Visibility limits | UNVERIFIED recipients |
+| "1000 rows = incident everywhere." | Ignores role, data, and purpose | Context-sensitive policies |
+| "Bulk alert = confirmed exfiltration." | Detection ≠ transfer proof | Separate evidence tiers |
+| "Big query scan = big user leak." | Aggregates may emit tiny results | Track scanned vs. returned |
+| "HTTP 200 = client got all bytes." | Aborted/partial streams exist | Stream outcome tracking |
+| "Hiding the Export button stops bulk theft." | SQL/BI/API/backups remain open | Map every path |
+| "`LIMIT 100` blocks extraction." | Pagination accumulates records | Cumulative monitoring + authz |
+| "DB auditing catches all reads." | Caches, APIs, files, vendors bypass DB | Multi-layer instrumentation |
+| "No SQL logs = nobody read data." | Cloud snapshots and restores | Control-plane auditing |
+| "Blocking server file `COPY` is enough." | `STDOUT`, client `\copy`, JDBC stay open | Source privileges + export controls |
+| "Read-only roles cannot leak data." | Readers still copy and download | Purpose, field, and recipient controls |
+| "Enabling RLS protects every role." | Owners, `BYPASSRLS`, and views vary | Role-specific effective tests |
+| "Counting audit `COUNT(*)` equals unique users." | Retries, pages, joins inflate rows | Trusted distinct semantics |
+| "Summing page uniques gives window uniques." | Double-counts overlapping IDs | Unique accumulators or upper bounds |
+| "Missing `row_count` means 0 rows." | Drops blind spots silently | Record `UNKNOWN` + coverage alarms |
+| "Denied request = record leaked." | Attempt vs. actual exposure | Separate outcome counters |
+| "Object `GET` proves forwarding." | Download ≠ onward sharing | Scoped claims + recipient checks |
+| "Snapshot shared proves plaintext read." | Restore/decrypt unverified | Track control-plane states |
+| "KMS decrypt count = row count." | Key wrapping covers whole objects | Context-aware correlation |
+| "Expired signed URL means file deleted." | Local downloads survive | File and copy lifecycles |
+| "DLP alert = guaranteed breach." | False positives/noise exist | Evidence-backed triage |
+| "Zero DLP alerts = zero leaks." | Encryption and blind spots | Defense-in-depth |
+| "BI chart is aggregate so CSV export is safe." | Underlying output differs | Server-side release gates |
+| "AI prompts restrain agent data access." | Tools still read raw stores | Scoped server authorization |
+| "Raw responses in logs help SOC." | Spawns secondary PII lake | Metadata-only audits |
+| "Email metric labels speed debugging." | High cardinality + PII leak | Bounded label allowlists |
+| "One SIEM dashboard proves coverage." | Misses vendor/internal/alt paths | Surface coverage maps |
+| "Tumbling windows catch every burst." | Splits bursts across edges | Sliding and multi-horizon windows |
+| "Skip event time; logs arrive ordered." | Lag, replays, and skew break counts | Event-time + watermarks |
+| "Duplicate events = duplicate reads." | Broker retries duplicate messages | Idempotent `event_ref` deduplication |
+| "Dedupe all retries from bytes sent." | Repeated downloads send real bytes | Track logical vs. transfer counts |
+| "One threshold fits all roles/tenants." | Tenant/job scales diverge | Contextual profiles |
+| "Anomaly scores equal attack probability." | Uncalibrated baselines lack ground truth | Explainable scores + triage |
+| "Use compromised history as clean baseline." | Baseline poisoning | Absolute safety caps |
+| "Ignore new services lacking history." | Cold-start blind spot | Strict initial role caps |
+| "Mute all alerts for legitimate backups." | Blinds field/destination shifts | Scoped, expiring exceptions |
+| "Fix noise just by raising thresholds." | Hides true leaks | Replay synthetic regressions |
+| "High-severity alerts auto-lock prod." | Causes severe outages | Risk-approved containment |
+| "Drop benign alerts silently." | Loses tuning evidence | Record benign-with-evidence |
+| "Zero alerts during incident = zero reads." | Sensors fail silently | Monitor audit source health |
+| "Store subject sets forever for forensics." | Privacy and retention breach | Bounded TTLs on restricted state |
+| "SIEM admins should see all customer rows." | Violates least privilege | RBAC + isolated evidence vaults |
+| "Every worker anomaly implies malice." | Bias ignores legitimate shifts | Human contextual review |
+| "Revoking token erases vendor copies." | Copies linger externally | Recipient/deletion reconciliation |
+| "Deleting source DB wipes export files." | Detached exports persist | Downstream lineage tracking |
+| "Synthetic pass = 100% prod coverage." | Prod paths/configs diverge | Scope claims to tested paths |
+| "YAML rules enforce themselves." | Requires runtime engines/tests | Integration verification |
+| "Threshold edits need no review." | Disables detection silently | Versioned change control |
+| "Rules need no ongoing owner." | Stale rules rot | Governance and recertification |
+| "Replay real prod PII in incident tests." | Re-exposes personal records | Use synthetic fixtures |
+| "CLOSED means zero unknowns remain." | Unverified externals stay open | `CLOSED_WITH_GAPS` |
+| "Restored backups stay inside source region." | Region/role drift | Live copy mapping |
+| "Zero external logs = zero external copies." | Telemetry blind spots | Mark recipients `UNVERIFIED` |
 
-## 37. Vận hành: trách nhiệm, chất lượng cảnh báo và cải tiến liên tục
+## 37. Operations: Accountability, Alert Quality, and Continuous Improvement
 
-### 37.1. Phân định vai trò
+### 37.1. Role Assignment
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Data owner | Data classes, approved purposes, legitimate batch context |
-| Application/API owner | Event schema và source-side access enforcement |
-| Database platform | Query privileges, SQL audit, result/export metrics |
-| Cloud security | Snapshot, restore, KMS, storage audit |
-| Security operations (SOC) | Rules, detection monitoring, triage và escalation |
-| Privacy/data governance | Scope privacy của audit/retention/rights |
-| Vendor manager | SaaS/subprocessor access & assurances |
-| Incident commander | Coordinate containment, evidence, notifications |
-| Monitoring platform owner | Event reliability, state TTL, alert routing và SLIs |
-| QA/security testing | Synthetic regression scenarios và coverage |
+| Data owner | Data classes, approved purposes, legitimate batch profiles |
+| Application / API owner | Audit event schemas and source-side access enforcement |
+| Database platform | Query grants, SQL auditing, result/export metrics |
+| Cloud security | Snapshots, restores, KMS, storage audits |
+| Security operations (SOC) | Rules, alert monitoring, triage, and escalation |
+| Privacy / data governance | Audit privacy bounds, retention, and rights alignment |
+| Vendor manager | SaaS/subprocessor access and assurances |
+| Incident commander | Containment, evidence preservation, and communications |
+| Monitoring platform owner | Pipeline reliability, state TTLs, alert routing, and SLIs |
+| QA / security testing | Synthetic regression suites and coverage tracking |
 
-Role matrix là gợi ý phân trách nhiệm; team có thể kiêm nhiệm nhưng cần rõ **ai phê duyệt, ai thực thi, ai kiểm tra**.
+Adapt roles to team size, keeping clear ownership over **who approves, who executes, and who verifies**.
 
-### 37.2. Quality signals
+### 37.2. Quality Metrics
 
-Đánh giá:
-- Precision trên tập alerts đã triage có evidence.
-- Recall trên **labeled synthetic attack scenarios**, không coi đó là production recall tuyệt đối.
-- False positives theo actor class/data product.
-- Detection delay theo source.
-- Unknown/missing source coverage.
-- Time to triage and containment.
-- Rate of legitimate jobs không bị chặn sai.
-- Count of overdue exceptions/uncertified grants.
-- Privacy-safe event compliance.
-- Incident evidence quality.
+Track:
+- Precision across evidence-triaged alerts.
+- Recall across **labeled synthetic scenarios** (never mistaken for absolute production recall).
+- False-positive breakdown by actor class and data product.
+- Detection latency per source.
+- Unknown or missing source coverage.
+- Mean time to triage and contain.
+- Non-disruption rate on valid batch jobs.
+- Overdue exceptions and uncertified grants.
+- Telemetry privacy compliance.
+- Incident evidence completeness.
 
-### 37.3. Không dùng một KPI thay hoàn toàn đánh giá security
+### 37.3. Never Rely on One KPI to Grade Security
 
-Một detector có false-positive rate thấp do chỉ cảnh báo khi 1 triệu rows có thể bỏ qua all smaller exfil. Một detector có recall 100% trên 10 synthetic scenarios vẫn có unknown production paths. Báo cáo nên có **coverage matrix, severity and tradeoffs**, không khoe một số duy nhất.
+Chasing near-zero false positives by alerting only above 1M rows misses smaller thefts; hitting 100% recall on 10 synthetic tests still leaves real paths unmonitored. Publish **coverage matrices, severity breakdowns, and tradeoffs** instead of vanity numbers.
 
-### 37.4. Rule review cadence
+### 37.4. Rule Review Cadence
 
-Đặt cadence theo risk/velocity của hệ, và event-driven triggers:
-- New connector/SaaS/AI model.
-- Data class/field thêm.
-- IAM/KMS role changes.
-- New export or snapshot path.
-- Source audit sampling changed.
-- Incident/false-negative findings.
-- Tenant/workload scale changes.
-- ETL schedule and release changes.
-- Data retention/legal hold changes.
+Scale cadences to system risk and trigger immediate reviews on:
+- New connectors, SaaS tools, or AI models.
+- Newly added fields or data classes.
+- IAM or KMS grant shifts.
+- New export or snapshot paths.
+- Audit sampling changes.
+- Incidents or missed detections.
+- Major tenant or traffic growth.
+- ETL schedule or release shifts.
+- Retention or legal hold updates.
 
-Không cần đặt cùng một chu kỳ cho mọi asset; cần có **owner và evidence**.
+Assign **owners and evidence** per review instead of arbitrary universal schedules.
 
-### 37.5. Human-in-the-loop
+### 37.5. Human-in-the-Loop Governance
 
-SOC/owner có thể xác minh xem bulk access hợp mục đích hay không. Với alert liên quan nhân viên, xem context/ticket và cần process công bằng phù hợp; không tự dùng detector để đánh giá động cơ/nhân sự.
+Owners and SOC verify purpose alignment during triage. Workforce alerts demand ticket context and fair escalation procedures—never automate personnel judgments from counters alone.
 
-### 37.6. Retire rules có kiểm soát
+### 37.6. Controlled Rule Retirement
 
-Nếu endpoint bị bỏ, không chỉ xóa rule rồi quên historical copies. Đánh giá replacements, data flow changes, old SIEM indexes/alerts và retention; sau đó ghi control coverage mới.
+Retiring an endpoint does not vanish historical exports or SIEM indexes. Audit replacement flows, leftover logs, retention schedules, and updated coverage maps before archiving old rules.
 
-## 38. Lộ trình triển khai Bulk access alert
+## 38. Bulk Access Alert Rollout Roadmap
 
-### 38.1. Giai đoạn 0 — Inventory/requirements
+### 38.1. Phase 0 — Inventory and Requirements
 
-- Thu thập danh mục data products/classes/purposes.
-- Liệt kê actor classes, service identities và processors.
-- Xác định đường data access: API, DB, BI, CDC, AI, cloud snapshot.
-- Định nghĩa nghĩa vụ security/privacy và risk appetite.
-- Phân loại hard authorization violations và behavioral anomalies.
-- Tạo coverage matrix/các nguồn UNKNOWN.
-- Chọn owner/SOC/on-call.
+- Catalog data products, classes, and approved purposes.
+- Enumerate actor classes, service accounts, and processors.
+- Map access routes: APIs, DBs, BI, CDC, AI, and cloud snapshots.
+- Define security/privacy obligations and risk appetite.
+- Separate hard policy violations from behavioral anomalies.
+- Surface coverage matrices highlighting `UNKNOWN` sources.
+- Designate owners, SOC queues, and on-call rotations.
 
-### 38.2. Giai đoạn 1 — Audit schema và nguồn dữ liệu
+### 38.2. Phase 1 — Audit Schemas and Telemetry Sources
 
-- Thiết kế event metadata minimal, schema version.
-- Phân biệt attempted/allowed/completed/downloaded/restore.
-- Chọn metrics exact/estimated/unavailable.
-- Dedupe event ID và logical vs transfer operations.
-- Secure ingestion, access to audit store, retention TTL.
-- Source health/cross-source correlation refs.
-- Không gắn raw subject IDs/SQL bind values vào SIEM.
+- Standardize versioned, minimal event metadata.
+- Separate attempted, allowed, completed, downloaded, and restored outcomes.
+- Classify exact, estimated, and unavailable metrics.
+- Enforce `event_ref` deduplication and logical vs. transfer counts.
+- Lock down ingestion security, audit-store RBAC, and retention TTLs.
+- Instrument source health and cross-source correlation refs.
+- Keep raw subject IDs and SQL binds completely out of SIEM.
 
-### 38.3. Giai đoạn 2 — Detector cơ bản
+### 38.3. Phase 2 — Core Detectors
 
-- Hard-deny/forbidden-field alerts.
-- Absolute bulk threshold theo sensitive data class.
+- Hard-deny and forbidden-field alerts.
+- Absolute volume caps for sensitive classes.
 - Sliding and daily accumulation windows.
-- Actor/tenant/data product grouping.
-- New destination/privilege/snapshot rules.
+- Grouping by actor, tenant, and data product.
+- New destination, privilege, and snapshot rules.
 - Approved job/exception registry.
-- Safe alert content and rule versioning.
-- On-call routing/state machine.
+- Privacy-safe alerts and rule versioning.
+- On-call routing and case state machines.
 
-### 38.4. Giai đoạn 3 — Synthetic shadow testing
+### 38.4. Phase 3 — Synthetic Shadow Testing
 
-- Normal human support/ETL patterns.
-- Burst crossing tumbling boundary.
-- Low-and-slow across day.
-- Retry, cache, SQL/BI export alternatives.
-- New KMS grants/snapshot copy.
-- Unknown sensitive field and data product.
-- Log source missing/late events.
-- No real credentials/customer PII in tests.
-- Review false positives/false negatives/measurement quality.
+- Replay normal support and ETL rhythms.
+- Exercise boundary-crossing bursts and day-long slow scraping.
+- Verify retries, caches, and SQL/BI export paths.
+- Test KMS grants and snapshot sharing.
+- Inject unknown sensitive fields and unlabeled products.
+- Simulate silent audit outages and late deliveries.
+- Keep real credentials and PII strictly out of tests.
+- Measure precision, misses, and measurement quality.
 
-### 38.5. Giai đoạn 4 — Controlled production rollout
+### 38.5. Phase 4 — Controlled Production Rollout
 
-- Deploy chỉ cho subset data products/actors được review.
-- Validate runtime audit semantics and latency.
-- Compare observed against approved job schedule.
-- Tuning dựa evidence, không tạo wildcard allowlist.
-- Add SOC runbook và case queue.
-- Verify source permissions/response field allowlist.
-- Add cloud control-plane/BI/CDC/AI telemetry.
-- Quản trị rollback và dashboard coverage.
+- Enable on reviewed pilot data products and actors first.
+- Validate live audit semantics and ingestion lag.
+- Reconcile observed spikes against batch calendars.
+- Tune via evidence-backed envelopes, avoiding wildcard allowlists.
+- Integrate SOC runbooks and case queues.
+- Harden source grants and API field allowlists.
+- Onboard cloud control-plane, BI, CDC, and AI feeds.
+- Maintain clean rollbacks and coverage dashboards.
 
-### 38.6. Giai đoạn 5 — Mature correlation và governance
+### 38.6. Phase 5 — Mature Correlation and Governance
 
-- Versioned baselines per workload.
-- Identity/role/processor parent attribution.
-- Privilege→query→export→recipient correlations.
-- DR/retention/correction/delete flows.
-- Incident exercises, vendor/subprocessor copy review.
-- Auditor access restrictions and audit-of-audit.
-- Rule recertification and source health SLOs.
-- Continuous synthetic regression on changes.
+- Versioned per-workload baselines.
+- Parent identity/role/processor attribution.
+- `Privilege → query → export → recipient` correlation.
+- DR, retention, correction, and deletion integration.
+- Tabletop exercises and vendor/subprocessor copy reviews.
+- Restricted auditor access and audit-of-audit logs.
+- Scheduled rule recertification and source health SLIs.
+- Continuous synthetic regressions in CI/CD.
 
 ### 38.7. Definition of Done
 
-Một bulk access alert control chỉ nên được ghi “đạt trong scope” khi:
+Mark bulk access alerting "ready within tested scope" only when:
 
-1. Định nghĩa threat/data scope rõ.
-2. Data catalog/classification/purpose liên kết với detector.
-3. Access event schema tối thiểu và trusted identity.
-4. Measurement semantics và missing fields được ghi rõ.
-5. Có event-time windows/dedup/lateness/cumulative tests.
-6. Hard policy violations không bị suppression.
-7. Legitimate batch được xử lý theo approved job envelope.
-8. Các đường SQL/API/export/BI/cloud/AI thuộc scope đã instrument.
-9. Telemetry health và alert routing đã kiểm chứng.
-10. Privacy-safe logs/evidence/retention/access controls.
-11. Synthetic positive/negative tests pass trên code/config versions hiện hành.
-12. Incident runbook và closure states phân biệt read/export/copies.
-13. Unknown vendor/offline paths được công bố.
-14. Tuning/rollback/recertification có owner.
+1. Threat and data scopes are documented clearly.
+2. Data catalogs, classifications, and purposes feed the detector.
+3. Audit events stay minimal with trusted identity bindings.
+4. Measurement semantics and missing-field behaviors are explicit.
+5. Event-time windows, deduplication, lateness, and cumulative checks pass tests.
+6. Hard policy violations stay un-suppressed.
+7. Approved batches operate within explicit job envelopes.
+8. In-scope SQL, API, export, BI, cloud, and AI routes are instrumented.
+9. Pipeline health and alert routing are verified.
+10. Telemetry logs, evidence vaults, retention, and RBAC pass privacy review.
+11. Positive/negative synthetic suites pass on current code/config versions.
+12. Runbooks and closure states distinguish reads, exports, and downstream copies.
+13. Unknown vendor and offline gaps stay transparently disclosed.
+14. Tuning, rollbacks, and recertifications carry active owners.
 
-Không coi mục tiêu này là chứng nhận ngăn mọi exfil, báo cáo pháp lý toàn diện hoặc bằng chứng mọi vendor copy đã biến mất.
+Never present this milestone as proving zero exfiltration, full legal certification, or complete erasure across external vendor copies.
 
-## 39. Checklist triển khai và kiểm tra Bulk access alert
+## 39. Bulk Access Alert Implementation and Audit Checklist
 
-### 39.1. Mục đích, phân loại và nguồn
+### 39.1. Purpose, Classification, and Sources
 
-- [ ] Xác định business/security purpose và data assets/classification.
-- [ ] Có owner/data product/tenant boundaries và retention labels.
-- [ ] Phân biệt đọc, quét query, trả response, export, copy, restore.
-- [ ] Có inventory API/pagination/cache/streaming paths.
-- [ ] Có inventory JDBC/SQL/COPY/pg_dump và privileged SQL roles.
-- [ ] Có BI/notebook/warehouse underlying/export paths.
-- [ ] Có CDC/backfill/ETL snapshot/consumer/DLQ coverage.
-- [ ] Có cloud snapshot/share/restore/KMS/resource policy events.
-- [ ] Có SaaS processor/AI tools/support impersonation paths.
-- [ ] Không tự coi missing vendor telemetry là zero access.
-- [ ] Audit source sampling/availability/versions được biết.
-- [ ] Classification/purpose metadata lấy từ trusted registry.
-- [ ] Unknown data class không được fail-open.
+- [ ] Document business/security purposes alongside data assets and labels.
+- [ ] Assign owners, data products, tenant boundaries, and retention rules.
+- [ ] Separate reads, query scans, returned responses, exports, copies, and restores.
+- [ ] Inventory API, pagination, cache, and streaming routes.
+- [ ] Inventory JDBC, SQL, `COPY`, `pg_dump`, and privileged DB roles.
+- [ ] Cover BI underlying data, notebooks, and warehouse exports.
+- [ ] Cover CDC backfills, ETL snapshots, consumers, and DLQs.
+- [ ] Monitor cloud snapshots, shares, restores, KMS grants, and policies.
+- [ ] Cover SaaS processors, AI tools, and support impersonation.
+- [ ] Never default missing vendor telemetry to zero access.
+- [ ] Record audit sampling rates, availability, and versions.
+- [ ] Pull classification/purpose metadata from trusted registries.
+- [ ] Never fail-open on unknown data classifications.
 
-### 39.2. Audit event và quyền riêng tư
+### 39.2. Audit Events and Privacy
 
-- [ ] Safe event schema có actor/action/asset/class/purpose/outcome.
-- [ ] Có source event time và observed time UTC.
-- [ ] Có event_ref, operation_ref, attempt_ref khi cần dedup.
-- [ ] Có actor parent/delegated context có thẩm quyền.
-- [ ] Có tenant/job/recipient/location refs nếu phù hợp.
-- [ ] Có measurement_quality EXACT/ESTIMATED/UNKNOWN.
-- [ ] Rows scanned vs returned vs distinct khác semantics.
-- [ ] Không log full customer response/query literals/raw SQL binds.
-- [ ] Không log API key/token/cookies/signed URLs.
-- [ ] Không gắn subject/email vào metric labels.
-- [ ] Distinct-state subject refs được hạn quyền/TTL nếu phải giữ.
-- [ ] Alert/case/evidence store có RBAC và audit-of-audit.
-- [ ] Retention/delete/hold được định nghĩa cho telemetry.
-- [ ] Collector/vendor/subprocessor locations được review.
-- [ ] Alert không đính kèm raw PII để analyst xem nhanh.
+- [ ] Safe schema captures actor, action, asset, class, purpose, and outcome.
+- [ ] Records both source event time and UTC observation time.
+- [ ] Preserves `event_ref`, `operation_ref`, and `attempt_ref` for deduplication.
+- [ ] Captures authorized parent/delegated actor chains.
+- [ ] Tracks tenant, job, recipient, and region refs cleanly.
+- [ ] Flags `measurement_quality` as `EXACT`/`ESTIMATED`/`UNKNOWN`.
+- [ ] Keeps rows scanned, returned, and distinct subjects strictly distinct.
+- [ ] Omits full customer payloads, SQL literals, and raw bind values.
+- [ ] Omits API keys, tokens, cookies, and signed URLs.
+- [ ] Excludes subject IDs and emails from metric labels.
+- [ ] Enforces tight RBAC and TTLs on any distinct-counting state.
+- [ ] Protects alert/case/evidence vaults with RBAC and audit-of-audit.
+- [ ] Defines telemetry retention, deletion, and legal holds.
+- [ ] Reviews collector, vendor, and subprocessor residency.
+- [ ] Prevents alerts from attaching raw PII for analyst convenience.
 
-### 39.3. Aggregation, thresholds và logic
+### 39.3. Aggregation, Thresholds, and Logic
 
-- [ ] Có tumbling/sliding window semantics đúng.
-- [ ] Có cửa sổ tích lũy dài cho low-and-slow.
-- [ ] Có watermark/allowed lateness và xử lý corrections.
-- [ ] Có dedup transport, không xóa repeated real transfers.
-- [ ] Distinct subjects không bị tính bằng sum per-page distinct như exact.
-- [ ] Có memory/state TTL/quota/backpressure.
-- [ ] Có cold-start handling cho service mới.
-- [ ] Baseline theo role/workload/data product/tenant phù hợp.
-- [ ] Có absolute guardrail cho sensitive paths.
-- [ ] Không dùng anomaly score làm xác suất tấn công nếu chưa calibrate.
-- [ ] Hard-deny policy khác anomaly detector.
-- [ ] Allowed batch exception có actor/job/purpose/asset/destination/TTL.
-- [ ] Không có wildcard “ignore all alerts” không expiry.
-- [ ] Rule conflicts/precedence được test.
-- [ ] Rule/threshold/baseline change được review và versioned.
-- [ ] Có replay synthetic tests trước rollout.
+- [ ] Enforces accurate tumbling/sliding window boundaries.
+- [ ] Runs long-horizon windows catching low-and-slow extraction.
+- [ ] Handles watermarks, allowed lateness, and late corrections.
+- [ ] Deduplicates broker retries without hiding repeated file transfers.
+- [ ] Never misreports summed per-page distincts as exact window uniques.
+- [ ] Protects state stores via TTLs, memory quotas, and backpressure.
+- [ ] Enforces cold-start caps on newly onboarded services.
+- [ ] Calibrates baselines per role, workload, data product, and tenant.
+- [ ] Maintains absolute guardrails on sensitive tables/routes.
+- [ ] Separates uncalibrated anomaly scores from attack probabilities.
+- [ ] Keeps hard-deny enforcement independent from behavioral detection.
+- [ ] Bounds approved batch exceptions by actor, job, purpose, asset, destination, and TTL.
+- [ ] Bans permanent "ignore all alerts" wildcards.
+- [ ] Tests rule conflicts and precedence.
+- [ ] Requires review and versioning on rule, threshold, and baseline edits.
+- [ ] Replays synthetic suites ahead of production rollouts.
 
-### 39.4. Exports, IAM và destination
+### 39.4. Exports, IAM, and Destinations
 
-- [ ] Per-request limit không bị coi là cumulative exfil protection.
-- [ ] CSV/Parquet/downloads có approved release and destination checks.
-- [ ] Snapshot share/copy/restore có distinct alert logic.
-- [ ] KMS grants/role trust changes được theo dõi.
-- [ ] Object ACL/public access/region drift được alert.
-- [ ] Download started, completed và partial khác nhau.
-- [ ] Signed link expiry khác object deletion.
-- [ ] Vendor downloaded copies được theo dõi theo policy.
-- [ ] Source deletion/correction đến downstream copy workflows.
-- [ ] Backup/restore old data phải replay deletion/role ledger.
-- [ ] Không auto xóa critical DR snapshots chỉ vì volume alert.
-- [ ] Privileged service identity grants được recertify.
+- [ ] Never assumes per-request `LIMIT` stops cumulative extraction.
+- [ ] Enforces release checks and destination allowlists on CSV/Parquet downloads.
+- [ ] Triggers distinct rules on snapshot shares, copies, and restores.
+- [ ] Monitors KMS grants and IAM role trust expansions.
+- [ ] Alerts on public object ACLs and cross-region drift.
+- [ ] Separates download started, completed, and partial transfers.
+- [ ] Separates signed URL expiration from object erasure.
+- [ ] Tracks recipient-held copies under lifecycle policies.
+- [ ] Propagates source deletions/corrections downstream.
+- [ ] Reapplies deletion/role ledgers before serving restored backups.
+- [ ] Avoids wiping vital DR snapshots solely on volume alerts.
+- [ ] Recertifies privileged service identity grants periodically.
 
-### 39.5. Triage, incident và operations
+### 39.5. Triage, Incidents, and Operations
 
-- [ ] SOC runbook xác minh event source/quality trước khi kết luận.
-- [ ] Actor identity/case/job/purpose được review.
-- [ ] Severity và confidence được tách.
-- [ ] Monitoring coverage gaps đi vào case.
-- [ ] Alert grouping không suppress new forbidden actions.
-- [ ] Incident states phân biệt attempted/read/export/download/shared.
-- [ ] Containment dựa actual risk/authorization, tránh availability harm.
-- [ ] Evidence vault không tự trở thành PII copy không kiểm soát.
-- [ ] Vendor/subprocessor copies có VERIFIED/PENDING/UNKNOWN riêng.
-- [ ] Incident closure không phóng đại từ one source.
-- [ ] Alert source health/ingestion lag/backpressure được monitor.
-- [ ] On-call notification delivery failures được phát hiện.
-- [ ] Human employee monitoring có review process phù hợp.
-- [ ] Có post-incident detector improvement và source permission fixes.
-- [ ] Rule owner/threshold/exception recertification định kỳ.
-- [ ] Có tests từ BA-T001..BA-T100 trong scope phù hợp.
-- [ ] Test dùng synthetic fixtures, no production PII.
-- [ ] Báo cáo đúng giới hạn của hệ đang được giám sát.
+- [ ] SOC runbooks validate telemetry health/quality ahead of conclusions.
+- [ ] Triage verifies actor identity, case, job, and purpose.
+- [ ] Keeps severity separate from evidence confidence.
+- [ ] Surfaces telemetry coverage gaps directly in incident cases.
+- [ ] Deduplication groups without muting fresh forbidden violations.
+- [ ] Incident states distinguish attempted, read, exported, downloaded, and shared.
+- [ ] Containment matches confirmed risk/authority without harming availability.
+- [ ] Evidence vaults remain tightly bounded, avoiding sprawling PII copies.
+- [ ] Tracks vendor/subprocessor copies separately (`VERIFIED`/`PENDING`/`UNKNOWN`).
+- [ ] Never extrapolates global closure from one verified store.
+- [ ] Monitors pipeline health, ingestion lag, and queue backpressure.
+- [ ] Detects on-call paging delivery failures.
+- [ ] Guarantees fair human review on workforce-related alerts.
+- [ ] Ties post-incident reviews to detector updates and source permission hardening.
+- [ ] Recertifies rule owners, thresholds, and exceptions regularly.
+- [ ] Runs appropriate tests spanning `BA-T001`..`BA-T100`.
+- [ ] Uses synthetic fixtures exclusively—zero live production PII.
+- [ ] Reports coverage and detection limitations candidly.
 
-## 40. Tổng kết: Bulk alert cần đúng ngữ cảnh, đúng phép đo và đúng bằng chứng
+## 40. Summary: Effective Bulk Alerts Demand Context, Accurate Measurement, and Evidence
 
-Hãy dùng sáu câu hỏi khi thiết kế **Bulk access alert**:
+Keep six questions central when engineering **Bulk access alerts**:
 
-1. **Who/Why:** Actor người, service, support, vendor hay AI tool nào đang truy cập theo purpose/case/approval nào?
-2. **What:** Data product, classification, tenant, subject, field và source business boundaries là gì?
-3. **How much:** Phép đo là query scanned rows, result rows, unique subjects, bytes, requests, files hay snapshot actions? Nó exact, estimated hay unavailable?
-4. **When/Where:** Window event-time, schedule, destination, region và processor nào? Có low-and-slow, retry, late arrival hoặc alternative path không?
-5. **What happened:** Đây là attempted request, policy decision, completed read, created export, file download, snapshot share hay access ngoài scope đã được xác minh?
-6. **What next:** Cần alert/triage/revoke/quarantine, privacy review, copy remediation, tuning hoặc nâng coverage nào; bằng chứng và unknowns có được ghi rõ không?
+1. **Who / Why:** Which human, service, vendor, or AI tool is acting, and under which approved purpose or case?
+2. **What:** Which data product, classification, tenant, subject set, fields, and business scope are involved?
+3. **How Much:** Are counts measuring rows scanned, rows returned, unique subjects, bytes, requests, files, or snapshot actions—and are they exact, estimated, or unavailable?
+4. **When / Where:** Which event-time window, schedule, destination, region, and processor apply—and could low-and-slow pacing, retries, late logs, or alternate paths distort views?
+5. **What Happened:** Was this an attempted call, policy decision, completed read, staged export, completed download, snapshot share, or verified out-of-scope access?
+6. **What Next:** What triage, revocation, quarantine, privacy review, copy remediation, tuning, or instrumentation fix is warranted—and are evidence bounds and unknowns documented transparently?
 
-**Ghi nhớ:** **Bulk access alert không phải “nếu COUNT > N thì dữ liệu đã bị đánh cắp”.** Một hệ thống đáng tin phải **giới hạn quyền và dữ liệu ở nguồn**, thu **audit metadata tối thiểu**, theo dõi **identity–purpose–tenant–data class–time window–destination**, phân biệt **rows scanned, rows returned, distinct subjects và actual exports**, biết điều chỉnh **legitimate ETL/backup** mà không suppress các violation, và kiểm soát **API, SQL, BI, CDC, cloud snapshot, SaaS, AI** bằng nhiều lớp evidence. Cảnh báo giúp phát hiện hành vi cần xem xét; **quyết định về vi phạm, data exposure và xóa bản sao** chỉ được đưa ra theo những gì thực sự đã xác minh. Không để chính việc giám sát làm phát sinh thêm kho raw PII, secrets hoặc bản sao dữ liệu ngoài mục đích của module.
-
-
-
-
-
-
-
-
-
-
-
+**Remember:** **A bulk access alert never means "COUNT > N proves data theft."** Reliable architectures **restrict permissions and fields at sources**, emit **minimal safe audit metadata**, monitor **identity–purpose–tenant–data class–time window–destination**, separate **rows scanned, returned, distinct subjects, and exports**, accommodate **legitimate ETL/backups** without muting policy breaches, and span **APIs, SQL, BI, CDC, cloud snapshots, SaaS, and AI** with layered evidence. Alerts highlight behaviors warranting investigation; **rulings on breaches, data exposure, and copy disposal** rest strictly on verified proof—without ever allowing monitoring itself to breed new stores of raw PII or secrets beyond module bounds.

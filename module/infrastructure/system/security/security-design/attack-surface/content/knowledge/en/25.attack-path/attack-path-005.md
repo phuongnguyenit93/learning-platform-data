@@ -1,96 +1,96 @@
 # Data exfiltration path
 
-Data exfiltration path là đường đi mà dữ liệu được lấy ra khỏi ranh giới kiểm soát của tổ chức, từ nguồn ban đầu tới điểm tập kết, kênh truyền và đích nhận cuối cùng. Đường này có thể đi qua một API hợp lệ, tài khoản người dùng bị chiếm, workload cloud, kho lưu trữ công khai, dịch vụ SaaS, email, hệ thống sao lưu hoặc một kết nối outbound mà nhóm vận hành chưa nhận diện. Việc dữ liệu rời khỏi một hệ thống không tự động đồng nghĩa với exfiltration: một luồng xuất dữ liệu có thể là nghiệp vụ hợp lệ nếu có mục đích, chủ thể, phạm vi, phê duyệt và biện pháp bảo vệ phù hợp. Rủi ro xuất hiện khi dữ liệu được truy cập, tập hợp, chuyển giao hoặc lưu trữ ngoài chính sách đã phê duyệt.
+A data exfiltration path is the route by which data is taken outside an organization's control boundary, from its original source to staging points, transport channels, and final receiving destinations. This path may pass through a legitimate API, a compromised user account, a cloud workload, a public storage repository, a SaaS service, email, a backup system, or an outbound connection that operations teams have not yet identified. Data leaving a system does not automatically constitute exfiltration: a data export flow can be legitimate business activity if it has a valid purpose, authorized actor, scope, approval, and appropriate safeguards. Risk arises when data is accessed, aggregated, transferred, or stored outside approved policies.
 
-Một đường exfiltration thường không phải một request đơn lẻ. Nó có thể gồm nhiều bước: chiếm hoặc lạm dụng danh tính; tìm dữ liệu; mở rộng quyền; tập hợp dữ liệu ở một nơi trung gian; nén hoặc mã hóa; truyền qua một kênh có vẻ bình thường; rồi xóa dấu vết hoặc duy trì quyền truy cập. Một số cuộc tấn công dùng kênh mạng trực tiếp; một số khác lợi dụng tính năng hợp lệ như export, đồng bộ, chia sẻ file, backup, webhook, API token hoặc ứng dụng bên thứ ba. Vì vậy, chỉ chặn một port hoặc chỉ quét malware không đủ để kiểm soát đường rò rỉ.
+An exfiltration path is rarely a single request. It can involve multiple steps: compromising or abusing an identity; discovering data; expanding privileges; collecting data in an intermediate location; compressing or encrypting; transmitting through an ordinary-looking channel; and erasing tracks or maintaining access. Some attacks use direct network channels; others abuse legitimate features such as export, sync, file sharing, backups, webhooks, API tokens, or third-party apps. Consequently, merely blocking a port or scanning for malware is insufficient to control leakage paths.
 
-Trong quản lý attack surface, cần lập bản đồ từ data asset đến destination, xác định principal và service có thể đọc dữ liệu, ghi nhận mọi hop trung gian, đánh giá trust boundary, kiểm soát egress và quyền chia sẻ, giám sát hành vi đọc/tập hợp bất thường, đồng thời có khả năng thu hồi credential và ngăn luồng dữ liệu khi sự cố xảy ra. Cần kết hợp kiểm soát ở nguồn dữ liệu, identity, application, storage, network, endpoint, SaaS và telemetry. Mục tiêu là giảm số đường exfiltration khả thi, làm mỗi đường có chủ sở hữu và giới hạn rõ ràng, phát hiện sớm hành vi khác baseline và bảo toàn bằng chứng khi điều tra.
+In attack surface management, you must map from data assets to destinations, identify principals and services able to read the data, document every intermediate hop, evaluate trust boundaries, control egress and sharing permissions, monitor anomalous read/collection behaviors, and maintain the capability to revoke credentials and block data flows when an incident occurs. Controls must be combined across data sources, identity, applications, storage, network, endpoints, SaaS, and telemetry. The objective is to minimize feasible exfiltration paths, give each path a clear owner and boundaries, detect deviations from baseline early, and preserve evidence during investigation.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích data exfiltration path và phân biệt với data transfer hợp lệ.
-- Mô hình hóa chuỗi nguồn dữ liệu, principal, điểm tập kết, kênh truyền và destination.
-- Phân loại dữ liệu và xác định mức tác động khi bị đưa ra ngoài.
-- Tìm đường exfiltration qua application/API, cloud storage, identity, endpoint, email, SaaS, backup và CI/CD.
-- Nhận diện rủi ro từ credential bị chiếm, quyền quá rộng, public sharing và service integration.
-- Xác định trust boundary, data owner và control owner trên từng hop.
-- Thiết kế least privilege, export approval, egress policy và data minimization.
-- Kết hợp DLP, CASB/SSE, CSPM, SIEM, audit và network telemetry.
-- Phát hiện collection, staging, unusual transfer, DNS/HTTPS anomaly và misuse của kênh hợp lệ.
-- Xây dựng quy trình containment, scope analysis, recovery và evidence preservation.
-- Thiết kế kiểm thử exfiltration có kiểm soát, không truy cập hoặc chuyển dữ liệu thật ngoài phạm vi.
-- Duy trì inventory và regression test cho các đường dữ liệu sau mỗi thay đổi hệ thống.
+- Explain data exfiltration paths and distinguish them from legitimate data transfers.
+- Model chains of data sources, principals, staging points, transport channels, and destinations.
+- Classify data and determine impact levels when exposed externally.
+- Identify exfiltration paths across applications/APIs, cloud storage, identities, endpoints, email, SaaS, backups, and CI/CD.
+- Recognize risks from compromised credentials, overly broad permissions, public sharing, and service integrations.
+- Identify trust boundaries, data owners, and control owners at each hop.
+- Design least privilege, export approvals, egress policies, and data minimization.
+- Combine DLP, CASB/SSE, CSPM, SIEM, auditing, and network telemetry.
+- Detect collection, staging, unusual transfers, DNS/HTTPS anomalies, and abuse of legitimate channels.
+- Build containment, scope analysis, recovery, and evidence preservation procedures.
+- Design controlled exfiltration testing without accessing or transferring real data out of scope.
+- Maintain inventories and regression tests for data paths after system changes.
 
-## 1. Khái niệm và phạm vi
+## 1. Concepts and scope
 
-### 1.1. Data exfiltration là gì?
+### 1.1. What is data exfiltration?
 
-Data exfiltration là việc dữ liệu được truy cập và chuyển ra khỏi phạm vi kiểm soát dự kiến mà không có thẩm quyền hoặc không tuân thủ mục đích, phạm vi, thời hạn hay biện pháp bảo vệ đã được phê duyệt. Dữ liệu có thể là:
+Data exfiltration is the accessing and moving of data outside its intended control perimeter without authorization or out of compliance with approved purpose, scope, lifetime, or safeguards. Such data may include:
 
-- Thông tin nhận dạng cá nhân, hồ sơ khách hàng hoặc dữ liệu nhân sự.
-- Dữ liệu tài chính, thanh toán, hợp đồng và thông tin kinh doanh.
-- Source code, thiết kế, tài liệu nội bộ và intellectual property.
-- Credential, API key, token, certificate và secret.
-- Database dump, file export, backup, snapshot và object archive.
-- Log, trace, telemetry, crash dump và support bundle.
-- Cấu hình mạng, kiến trúc hệ thống, asset inventory và thông tin vận hành.
-- Dữ liệu mô hình, prompt, tập huấn luyện, embedding hoặc kết quả phân tích.
+- Personally identifiable information, customer records, or HR data.
+- Financial, payment, contract, and business intelligence data.
+- Source code, designs, internal documents, and intellectual property.
+- Credentials, API keys, tokens, certificates, and secrets.
+- Database dumps, file exports, backups, snapshots, and object archives.
+- Logs, traces, telemetry, crash dumps, and support bundles.
+- Network configurations, system architectures, asset inventories, and operational information.
+- Model data, prompts, training sets, embeddings, or analytical outputs.
 
-Exfiltration có thể do attacker bên ngoài, insider, nhà cung cấp, ứng dụng bên thứ ba hoặc workload bị compromise. Nó cũng có thể xuất phát từ cấu hình sai vô tình, ví dụ bucket public, link chia sẻ không hết hạn hoặc backup được đồng bộ sang tài khoản cá nhân.
+Exfiltration can be carried out by external attackers, insiders, vendors, third-party apps, or compromised workloads. It can also stem from accidental misconfiguration, such as public buckets, non-expiring sharing links, or backups synced to personal accounts.
 
-### 1.2. Phân biệt transfer hợp lệ và exfiltration
+### 1.2. Distinguishing legitimate transfers from exfiltration
 
-Một luồng dữ liệu được phép cần có:
+An authorized data flow requires:
 
-- Mục đích nghiệp vụ cụ thể.
-- Data owner và receiving party xác định.
-- Principal hoặc service identity được xác minh.
-- Phạm vi dữ liệu tối thiểu.
-- Destination và kênh được phê duyệt.
-- Cơ sở pháp lý/hợp đồng nếu có dữ liệu thuộc diện quản lý.
-- Mã hóa, retention và deletion phù hợp.
-- Audit, approval và khả năng thu hồi.
+- Specific business purpose.
+- Identified data owner and receiving party.
+- Verified principal or service identity.
+- Minimal data scope.
+- Approved destination and channel.
+- Legal/contractual basis if regulated data is involved.
+- Appropriate encryption, retention, and deletion.
+- Auditing, approval, and revocation capability.
 
-Một luồng trở thành rủi ro khi một hoặc nhiều điều kiện trên bị phá vỡ. Ví dụ, nhân viên được quyền export báo cáo cho khách hàng nhưng không được phép tải toàn bộ dữ liệu của các tenant khác; service được quyền gửi hóa đơn sang nhà cung cấp nhưng không được phép gửi credential hoặc database backup.
+A flow becomes a risk when one or more of these conditions are violated. For example, an employee authorized to export reports for one customer is not permitted to download data for all other tenants; a service allowed to send invoices to a vendor is not allowed to transmit credentials or database backups.
 
-### 1.3. Exfiltration không chỉ là upload file
+### 1.3. Exfiltration is not just file upload
 
-Các hình thức thường gặp:
+Common forms:
 
-| Hình thức | Ví dụ | Điểm cần kiểm soát |
+| Form | Example | Control points |
 |---|---|---|
-| Bulk export | Tải database hoặc báo cáo lớn | Export permission, approval, volume |
-| API extraction | Gọi API liên tục để thu thập record | Scope, rate, object authorization |
-| Cloud object copy | Copy object sang bucket/account khác | IAM, bucket policy, audit |
-| SaaS sharing | Chia sẻ tài liệu ra external tenant | Sharing policy, OAuth, recipient |
-| Email transfer | Gửi attachment hoặc nội dung qua email | DLP, recipient, classification |
-| Endpoint copy | Đồng bộ vào USB hoặc personal cloud | Device control, endpoint DLP |
-| Backup export | Tải snapshot hoặc archive | Backup access, encryption, retention |
-| Log/trace leakage | Đưa payload hoặc token vào telemetry | Redaction, access, retention |
-| Service integration | Dùng webhook hoặc connector ngoài | Egress, scopes, vendor review |
-| Covert channel | Lạm dụng DNS hoặc giao thức khác | Egress baseline, protocol analytics |
+| Bulk export | Downloading a database or large report | Export permission, approval, volume |
+| API extraction | Repeated API calls harvesting records | Scope, rate, object authorization |
+| Cloud object copy | Copying objects to another bucket/account | IAM, bucket policy, auditing |
+| SaaS sharing | Sharing documents to an external tenant | Sharing policy, OAuth, recipient |
+| Email transfer | Sending attachments or content via email | DLP, recipient, classification |
+| Endpoint copy | Syncing to USB or personal cloud | Device control, endpoint DLP |
+| Backup export | Downloading snapshots or archives | Backup access, encryption, retention |
+| Log/trace leakage | Writing payloads or tokens into telemetry | Redaction, access, retention |
+| Service integration | Using external webhooks or connectors | Egress, scopes, vendor review |
+| Covert channel | Abusing DNS or other protocols | Egress baseline, protocol analytics |
 
-## 2. Mô hình đường exfiltration
+## 2. Modeling an exfiltration path
 
-### 2.1. Các giai đoạn
+### 2.1. Phases
 
-Một đường exfiltration có thể gồm các giai đoạn sau:
+An exfiltration path may involve the following phases:
 
-1. **Initial access** — attacker có quyền truy cập ban đầu qua phishing, credential reuse, vulnerability, compromised endpoint hoặc workload.
-2. **Identity abuse** — sử dụng session, token, service account hoặc role đã bị chiếm.
-3. **Discovery** — xác định data store, API, tenant, bucket, database, backup và quyền hiện có.
-4. **Privilege expansion** — lợi dụng permission quá rộng, trust relationship hoặc role assignment sai.
-5. **Collection** — đọc, query, export hoặc đồng bộ dữ liệu từ nhiều nguồn.
-6. **Staging** — tập hợp dữ liệu vào temporary storage, archive, cache hoặc một service trung gian.
-7. **Transport** — truyền qua HTTPS, email, file sharing, object storage, API, DNS hoặc giao thức khác.
-8. **Destination** — đưa dữ liệu tới account, domain, tenant, storage hoặc thiết bị ngoài kiểm soát.
-9. **Concealment/persistence** — xóa file tạm, sửa log, tạo token mới hoặc duy trì quyền để tiếp tục thu thập.
+1. **Initial access** — attacker obtains initial access via phishing, credential reuse, vulnerability, compromised endpoint, or workload.
+2. **Identity abuse** — using compromised sessions, tokens, service accounts, or roles.
+3. **Discovery** — identifying data stores, APIs, tenants, buckets, databases, backups, and current permissions.
+4. **Privilege expansion** — abusing overly broad permissions, trust relationships, or improper role assignments.
+5. **Collection** — reading, querying, exporting, or syncing data from multiple sources.
+6. **Staging** — gathering data into temporary storage, archives, caches, or an intermediate service.
+7. **Transport** — transmitting via HTTPS, email, file sharing, object storage, APIs, DNS, or other protocols.
+8. **Destination** — delivering data to external accounts, domains, tenants, storage, or unmanaged devices.
+9. **Concealment/persistence** — deleting temporary files, altering logs, creating new tokens, or maintaining access for ongoing collection.
 
-Không phải sự cố nào cũng có đủ các giai đoạn. Một bucket public có thể làm dữ liệu bị truy cập trực tiếp mà không cần staging; một API key bị lộ có thể cho phép tải dữ liệu ngay.
+Not every incident includes all phases. A public bucket can expose data directly without staging; a leaked API key can allow immediate data downloads.
 
-### 2.2. Sơ đồ tổng quan
+### 2.2. Overview diagram
 
 ~~~mermaid
 flowchart LR
@@ -107,810 +107,810 @@ flowchart LR
     J -.-> F
 ~~~
 
-Sơ đồ chỉ là mô hình khái niệm. Khi lập bản đồ thực tế, thay các node bằng service, account, storage, endpoint, network zone và destination cụ thể; ghi cả luồng đồng bộ và bất đồng bộ.
+The diagram is a conceptual model. In real mapping, replace nodes with concrete services, accounts, storage, endpoints, network zones, and destinations; capture both synchronous and asynchronous flows.
 
 ### 2.3. Data exfiltration graph
 
-Một graph hữu ích có ít nhất năm loại node:
+A useful graph includes at least five node types:
 
-- **Data asset:** database, table, object, file share, document, backup.
-- **Principal:** human user, service account, workload identity, OAuth app.
-- **Processing/staging:** query service, report generator, export job, cache, archive.
-- **Channel:** API, HTTPS, email, broker, file sync, removable media.
-- **Destination:** approved partner, external SaaS tenant, public bucket, personal account, unknown host.
+- **Data asset:** databases, tables, objects, file shares, documents, backups.
+- **Principal:** human users, service accounts, workload identities, OAuth apps.
+- **Processing/staging:** query services, report generators, export jobs, caches, archives.
+- **Channel:** APIs, HTTPS, email, brokers, file sync, removable media.
+- **Destination:** approved partners, external SaaS tenants, public buckets, personal accounts, unknown hosts.
 
-Edge mô tả quan hệ như reads, exports, copies, shares, publishes, syncs hoặc downloads. Mỗi edge cần có permission, data classification, owner, purpose, volume baseline và audit source.
+Edges describe relationships such as reads, exports, copies, shares, publishes, syncs, or downloads. Each edge should include permissions, data classification, owner, purpose, volume baseline, and audit source.
 
-### 2.4. Trust boundary
+### 2.4. Trust boundaries
 
-Đánh dấu các ranh giới khi dữ liệu:
+Mark boundaries where data:
 
-- Rời khỏi application hoặc tenant.
-- Chuyển từ production sang non-production.
-- Từ private network sang public internet.
-- Từ organization tenant sang external SaaS tenant.
-- Từ database sang analytics hoặc observability.
-- Từ workload sang cloud control plane.
-- Từ backup system sang archive hoặc vendor.
-- Từ managed endpoint sang removable media/personal device.
-- Từ một jurisdiction/region sang vùng khác.
+- Leaves an application or tenant.
+- Moves from production to non-production.
+- Crosses from a private network to the public Internet.
+- Moves from an organization tenant to an external SaaS tenant.
+- Moves from a database to analytics or observability.
+- Moves from a workload to the cloud control plane.
+- Moves from a backup system to an archive or vendor.
+- Moves from a managed endpoint to removable media/personal devices.
+- Crosses from one jurisdiction/region to another.
 
-Mỗi lần vượt boundary cần xác định policy áp dụng, data owner, receiving party và evidence.
+At each boundary crossing, identify applicable policies, data owners, receiving parties, and evidence.
 
-## 3. Phân loại dữ liệu và xác định blast radius
+## 3. Data classification and blast radius
 
-Không thể ưu tiên bảo vệ nếu không biết dữ liệu nào có giá trị và tác động gì khi bị lộ.
+Protection cannot be prioritized without knowing which data is valuable and what happens if exposed.
 
 ### 3.1. Data classification
 
-Một taxonomy mẫu:
+A sample taxonomy:
 
-| Mức | Mô tả | Ví dụ | Yêu cầu thường gặp |
+| Level | Description | Examples | Common requirements |
 |---|---|---|---|
-| Public | Được phép công khai | Nội dung marketing đã duyệt | Integrity và publication approval |
-| Internal | Dùng trong tổ chức | Tài liệu quy trình nội bộ | Authenticated access |
-| Confidential | Có thể gây thiệt hại nếu lộ | Hợp đồng, dữ liệu khách hàng | Least privilege, encryption, audit |
-| Restricted | Tác động rất cao hoặc chịu quản lý chặt | Credential, payment data, sensitive personal data | Strong identity, strict access, monitored export |
+| Public | Approved for public release | Approved marketing content | Integrity and publication approval |
+| Internal | Internal organizational use | Internal process documentation | Authenticated access |
+| Confidential | Can cause harm if disclosed | Contracts, customer data | Least privilege, encryption, auditing |
+| Restricted | Very high impact or strictly regulated | Credentials, payment data, sensitive personal data | Strong identity, strict access, monitored exports |
 
-Tên mức phân loại có thể khác nhau giữa các tổ chức. Điều quan trọng là định nghĩa rõ tiêu chí, owner, handling rule và nơi áp dụng.
+Classification names may differ across organizations. What matters is clearly defining criteria, owners, handling rules, and where they apply.
 
-### 3.2. Xác định data owner và custodian
+### 3.2. Identifying data owners and custodians
 
-- Data owner quyết định mục đích sử dụng, mức phân loại và người nhận hợp lệ.
-- Data custodian vận hành storage, backup, access policy và retention.
-- Application owner chịu trách nhiệm code path, API và export function.
-- Identity owner quản lý principal, role, token và federation.
-- Network/security owner quản lý egress, gateway và monitoring.
-- Vendor owner quản lý hợp đồng, integration và subprocessor.
+- The data owner decides usage purpose, classification level, and authorized recipients.
+- The data custodian operates storage, backups, access policies, and retention.
+- The application owner is responsible for code paths, APIs, and export features.
+- The identity owner manages principals, roles, tokens, and federation.
+- The network/security owner manages egress, gateways, and monitoring.
+- The vendor owner manages contracts, integrations, and subprocessors.
 
-Không mặc định người quản trị database là người có quyền phê duyệt mọi hoạt động export. Phân tách technical administration và data approval.
+Do not assume a database administrator is authorized to approve every export operation. Separate technical administration from data approval.
 
-### 3.3. Đánh giá tác động
+### 3.3. Impact assessment
 
-Xem xét:
+Consider:
 
-- Số record, kích thước và số loại dữ liệu.
-- Số cá nhân, khách hàng, tenant hoặc business unit bị ảnh hưởng.
-- Credential có thể giúp mở rộng quyền hay không.
-- Dữ liệu có thể dùng để fraud, impersonation hoặc cạnh tranh không.
-- Yêu cầu thông báo sự cố hoặc nghĩa vụ hợp đồng.
-- Khả năng dữ liệu được sao chép và lưu lại ở nhiều nơi.
-- Khả năng thu hồi, xóa hoặc hạn chế sử dụng dữ liệu đã rò rỉ.
+- Record count, size, and data types.
+- Number of individuals, customers, tenants, or business units affected.
+- Whether credentials could enable further privilege expansion.
+- Whether the data can be used for fraud, impersonation, or competitive harm.
+- Incident notification obligations or contractual requirements.
+- Potential for data to be copied and retained in multiple places.
+- Ability to revoke, delete, or restrict use of leaked data.
 
-### 3.4. Ưu tiên đường exfiltration
+### 3.4. Prioritizing exfiltration paths
 
-Có thể dùng mô hình định tính:
+A qualitative model can be used:
 
 **Priority = Data impact × Exposure × Access ease × Detection gap**
 
-Chấm mỗi thành phần theo thang nội bộ, ví dụ 1–5. Đây là công cụ sắp thứ tự review, không phải công thức xác suất hay thay thế risk assessment chính thức. Đường tới dữ liệu restricted, có public exposure, quyền rộng và audit yếu cần được ưu tiên.
+Score each factor on an internal scale, such as 1–5. This is a tool to order reviews, not a probabilistic formula or substitute for formal risk assessment. Paths to restricted data with public exposure, broad permissions, and weak auditing should be prioritized.
 
-## 4. Lập inventory nguồn dữ liệu và điểm đọc
+## 4. Inventorying data sources and read paths
 
 ### 4.1. Data source inventory
 
-Bao gồm:
+Include:
 
-- Primary database và read replica.
-- Data warehouse, lake và analytics platform.
-- Object storage, file share và document management.
-- Search index, cache và in-memory store.
-- Backup, snapshot, archive và disaster recovery copy.
-- Source repository, artifact registry và package store.
-- Identity directory và secret manager.
-- SaaS application và collaboration platform.
-- Logs, metrics, traces, crash dump và support bundle.
-- Endpoint local storage và mobile application cache.
+- Primary databases and read replicas.
+- Data warehouses, lakes, and analytics platforms.
+- Object storage, file shares, and document management systems.
+- Search indexes, caches, and in-memory stores.
+- Backups, snapshots, archives, and disaster recovery copies.
+- Source repositories, artifact registries, and package stores.
+- Identity directories and secret managers.
+- SaaS applications and collaboration platforms.
+- Logs, metrics, traces, crash dumps, and support bundles.
+- Endpoint local storage and mobile application caches.
 
-Một data store có thể được nhân bản hoặc export tự động. Inventory phải theo dõi cả bản sao và derived dataset, không chỉ nguồn chính.
+A data store may be replicated or exported automatically. Inventories must track copies and derived datasets, not just the primary source.
 
 ### 4.2. Read path inventory
 
-Với mỗi nguồn, ghi:
+For each source, document:
 
-| Trường | Câu hỏi |
+| Field | Question |
 |---|---|
-| Asset ID | Tên định danh ổn định của data asset? |
-| Owner | Ai chịu trách nhiệm nội dung? |
-| Classification | Dữ liệu thuộc mức nào? |
-| Read principals | Ai hoặc service nào có thể đọc? |
-| Read interfaces | API, SQL, console, export, sync hay file access? |
-| Scope | Một record, tenant, collection hay toàn bộ store? |
-| Query controls | Row-level/column-level security, filter, limit? |
-| Copy paths | Snapshot, replica, cache, export, backup? |
-| Audit | Có log read/export/download không? |
-| Retention | Bản sao tồn tại bao lâu? |
+| Asset ID | Stable identifier of the data asset? |
+| Owner | Who is accountable for the content? |
+| Classification | Which data classification applies? |
+| Read principals | Which users or services can read? |
+| Read interfaces | API, SQL, console, export, sync, or file access? |
+| Scope | One record, tenant, collection, or entire store? |
+| Query controls | Row-level/column-level security, filters, limits? |
+| Copy paths | Snapshots, replicas, caches, exports, backups? |
+| Audit | Are reads/exports/downloads logged? |
+| Retention | How long do copies persist? |
 
-### 4.3. API và bulk read
+### 4.3. APIs and bulk reads
 
-API có thể trở thành đường exfiltration ngay cả khi không có chức năng download. Một caller có thể phân trang, query theo nhiều filter hoặc gọi endpoint lặp lại.
+APIs can become exfiltration paths even without a download button. A caller can paginate, query across multiple filters, or call endpoints repeatedly.
 
-Kiểm soát cần gồm:
+Controls should include:
 
-- Object-level authorization ở mỗi request.
-- Tenant binding lấy từ identity đã xác minh.
-- Scope theo action và field.
-- Pagination và query cost limit.
-- Rate limit theo principal, tenant và data asset.
-- Bulk export riêng với approval và audit.
-- Phát hiện truy cập tuần tự bất thường.
-- Không cho client tùy ý mở rộng filter để đọc toàn bộ dataset.
+- Object-level authorization on every request.
+- Tenant binding derived from the verified identity.
+- Scope by action and field.
+- Pagination and query cost limits.
+- Rate limits by principal, tenant, and data asset.
+- Dedicated bulk exports with approval and auditing.
+- Detection of anomalous sequential access.
+- Prevent clients from arbitrarily widening filters to read entire datasets.
 
-Rate limit không thay authorization. Một attacker có thể thu thập chậm để tránh threshold; cần baseline dài hạn và correlation nhiều request.
+Rate limits do not replace authorization. An attacker can harvest slowly to stay below thresholds; long-term baselines and multi-request correlation are needed.
 
-## 5. Exfiltration qua identity và credential
+## 5. Exfiltration via identity and credentials
 
-### 5.1. Credential bị chiếm
+### 5.1. Compromised credentials
 
-Các nguồn thường gặp:
+Common sources:
 
-- Phishing và session theft.
-- Password reuse hoặc weak password.
-- Token trong browser storage, log hoặc URL.
-- API key trong repository, image hoặc CI variable.
-- SSH key/private key bị sao chép.
-- OAuth refresh token bị lộ.
-- Service account có secret dài hạn.
-- Workload identity bị lợi dụng qua SSRF hoặc runtime compromise.
+- Phishing and session theft.
+- Password reuse or weak passwords.
+- Tokens in browser storage, logs, or URLs.
+- API keys in repositories, images, or CI variables.
+- Copied SSH keys/private keys.
+- Leaked OAuth refresh tokens.
+- Service accounts with long-lived secrets.
+- Workload identities abused via SSRF or runtime compromise.
 
-Một credential hợp lệ có thể khiến hoạt động exfiltration trông giống truy cập bình thường. Vì vậy, phát hiện cần kết hợp principal, device, workload, data access pattern, destination và business context.
+A valid credential can make exfiltration look like normal access. Therefore, detection must combine principal, device, workload, data access patterns, destination, and business context.
 
 ### 5.2. Least privilege
 
-Cấp quyền theo:
+Grant permissions by:
 
-- Principal cụ thể.
-- Data asset cụ thể.
-- Action cụ thể.
-- Field hoặc row scope.
+- Specific principal.
+- Specific data asset.
+- Specific action.
+- Field or row scope.
 - Tenant/environment.
-- Purpose và thời hạn.
-- Context như device posture hoặc approval.
+- Purpose and duration.
+- Context such as device posture or approval.
 
-Không dùng một service account có quyền đọc toàn bộ database cho nhiều ứng dụng. Không cho report generator quyền truy cập raw credential hoặc bảng không phục vụ báo cáo.
+Do not use one service account with read access to an entire database across multiple applications. Do not give report generators access to raw credentials or tables irrelevant to reporting.
 
-### 5.3. Privileged access và JIT
+### 5.3. Privileged access and JIT
 
-Quyền export dữ liệu lớn hoặc đọc restricted data có thể cần just-in-time access. Quy trình cần có request, purpose, data scope, approver, expiry và audit. Người yêu cầu không tự phê duyệt quyền của mình. Khi công việc kết thúc, revoke role/session/token và xác minh quyền đã hết hiệu lực.
+Permissions to export large datasets or read restricted data may require just-in-time access. The workflow needs a request, purpose, data scope, approver, expiry, and audit. Requesters must not self-approve their own access. When the task finishes, revoke the role/session/token and verify access has ceased.
 
-### 5.4. OAuth application và delegated access
+### 5.4. OAuth applications and delegated access
 
-OAuth app có thể đọc hoặc đồng bộ dữ liệu qua API thay mặt user hoặc tenant. Rà soát:
+OAuth apps can read or sync data via APIs on behalf of users or tenants. Review:
 
-- App publisher và owner.
-- Requested scopes và actual granted scopes.
-- Admin consent và user consent.
-- Token lifetime và refresh token policy.
-- Data access và sharing behavior.
-- External tenant/recipient.
-- App installation và removal audit.
-- Vendor/subprocessor và retention.
+- App publisher and owner.
+- Requested scopes vs. actually granted scopes.
+- Admin consent and user consent.
+- Token lifetimes and refresh token policies.
+- Data access and sharing behavior.
+- External tenants/recipients.
+- App installation and removal audits.
+- Vendors/subprocessors and retention.
 
-Không chấp nhận scope rộng như đọc mọi file hoặc mọi mailbox nếu use case chỉ cần một thư mục hoặc một mailbox. Review định kỳ app không còn owner hoặc không còn sử dụng.
+Do not accept broad scopes like reading all files or all mailboxes if the use case only needs one folder or one mailbox. Periodically review apps without an owner or no longer in use.
 
-## 6. Exfiltration qua application và API
+## 6. Exfiltration via applications and APIs
 
-### 6.1. Application export feature
+### 6.1. Application export features
 
-Export feature hợp lệ có thể bị lạm dụng khi:
+Legitimate export features can be abused when:
 
-- User có thể export nhiều tenant.
-- Backend không kiểm tra object ownership.
-- Export job chạy bằng service account quá rộng.
-- Job lưu file ở public object storage.
-- Download link không hết hạn.
-- Link có thể được chuyển tiếp.
-- File tạm không bị xóa.
-- Không ghi audit hoặc không có approval.
-- Export có thể được gọi qua API ngoài UI.
+- Users can export across multiple tenants.
+- Backend fails to check object ownership.
+- Export jobs run under an overly broad service account.
+- Jobs store files in public object storage.
+- Download links never expire.
+- Links can be forwarded to anyone.
+- Temporary files are not deleted.
+- Auditing or approvals are missing.
+- Exports can be invoked via API outside the UI.
 
-Thiết kế export flow cần tách quyền request, approve, generate, download và share.
+Export flow design should separate permissions to request, approve, generate, download, and share.
 
-### 6.2. Kiểm soát export
+### 6.2. Export controls
 
-- Kiểm tra data owner và business purpose.
-- Giới hạn record, field, tenant và thời gian.
-- Áp dụng approval theo classification/volume.
-- Dùng job identity có scope tối thiểu.
-- Mã hóa file khi lưu và khi truyền.
-- Tạo signed URL ngắn hạn, audience/recipient phù hợp.
-- Không dùng public bucket.
-- Watermark hoặc record export metadata khi cần.
-- Xóa file tạm theo retention.
-- Ghi audit từ request tới download và expiry.
+- Verify data owner and business purpose.
+- Limit records, fields, tenants, and timeframes.
+- Enforce approval based on classification/volume.
+- Use minimally scoped job identities.
+- Encrypt files at rest and in transit.
+- Generate short-lived signed URLs bound to appropriate audiences/recipients.
+- Never use public buckets.
+- Watermark or record export metadata when needed.
+- Delete temporary files per retention policy.
+- Audit from request through download and expiration.
 
-### 6.3. GraphQL, search và reporting API
+### 6.3. GraphQL, search, and reporting APIs
 
-Endpoint tổng hợp có thể cho phép query nhiều nguồn. Kiểm tra resolver, field-level authorization, query depth/cost, pagination và tenant scope. Không dựa vào việc frontend ẩn field. Với reporting, ưu tiên materialized view hoặc dataset đã giảm dữ liệu nhạy cảm thay vì cấp quyền raw database.
+Aggregation endpoints can allow querying multiple sources. Check resolvers, field-level authorization, query depth/cost, pagination, and tenant scope. Do not rely on the frontend hiding fields. For reporting, prefer materialized views or datasets stripped of sensitive data rather than granting raw database access.
 
-### 6.4. Webhook và callback
+### 6.4. Webhooks and callbacks
 
-Webhook outbound có thể chuyển dữ liệu tới endpoint do caller cấu hình. Chỉ cho phép destination đã được phê duyệt; validate domain và resolve IP theo policy; xử lý redirect; không cho destination trỏ tới metadata hoặc private service. Giới hạn payload và redaction. Webhook inbound cũng cần signature verification để ngăn giả mạo trigger data export.
+Outbound webhooks can transfer data to caller-configured endpoints. Allow only approved destinations; validate domains and resolve IPs per policy; handle redirects safely; disallow destinations pointing to metadata or private services. Limit payloads and redact sensitive fields. Inbound webhooks also require signature verification to prevent forged triggers for data exports.
 
-## 7. Exfiltration qua cloud và object storage
+## 7. Exfiltration via cloud and object storage
 
 ### 7.1. Public exposure
 
-Các lỗi phổ biến:
+Common flaws:
 
-- Bucket/container public do ACL hoặc policy.
-- Object được chia sẻ bằng link không expiry.
-- Cross-account policy quá rộng.
-- Snapshot hoặc backup được copy sang account ngoài.
-- CDN origin hoặc static hosting để lộ object.
-- Access point có policy không đồng bộ với bucket.
-- Storage key hoặc SAS token có quyền rộng.
+- Public buckets/containers caused by ACLs or policies.
+- Objects shared via non-expiring links.
+- Overly broad cross-account policies.
+- Snapshots or backups copied to external accounts.
+- CDN origins or static hosting exposing objects.
+- Access points with policies out of sync with the bucket.
+- Storage keys or SAS tokens with excessive permissions.
 
-### 7.2. Kiểm soát storage
+### 7.2. Storage controls
 
-- Block public access theo baseline, ngoại trừ exception có phê duyệt.
-- Dùng private endpoint và network policy khi phù hợp.
-- IAM theo principal, prefix, bucket và action.
-- Tách read, write, list, delete và policy administration.
-- Tắt ACL nếu nền tảng hỗ trợ policy-based access an toàn hơn.
-- Mã hóa at rest với key ownership rõ.
-- Audit object read, download, policy change và sharing.
-- Dùng lifecycle để xóa object tạm.
-- Phát hiện cross-account replication hoặc copy bất thường.
-- Review signed URL, SAS và pre-signed request lifetime.
+- Block public access by baseline, except for approved exceptions.
+- Use private endpoints and network policies where appropriate.
+- Scope IAM by principal, prefix, bucket, and action.
+- Separate read, write, list, delete, and policy administration.
+- Disable ACLs where the platform supports safer policy-based access.
+- Encrypt at rest with clear key ownership.
+- Audit object reads, downloads, policy changes, and sharing.
+- Use lifecycle policies to delete temporary objects.
+- Detect anomalous cross-account replication or copies.
+- Review lifetimes of signed URLs, SAS tokens, and pre-signed requests.
 
-### 7.3. Cloud account và organization boundary
+### 7.3. Cloud account and organization boundaries
 
-Một service có thể copy data sang bucket khác trong cùng cloud provider. Kiểm soát cần xét account, subscription, project, organization, region và owner. Không chỉ kiểm tra public internet exposure. Cross-account trust, replication role và data transfer service đều là đường exfiltration cần inventory.
+A service might copy data to another bucket within the same cloud provider. Controls must consider accounts, subscriptions, projects, organizations, regions, and owners. Do not check only public Internet exposure. Cross-account trusts, replication roles, and data transfer services are all exfiltration paths requiring inventory.
 
-### 7.4. Snapshot và backup
+### 7.4. Snapshots and backups
 
-Backup thường chứa dữ liệu đầy đủ và ít được truy cập thường xuyên. Rà soát quyền snapshot create/share/copy/restore, encryption key, cross-region replication, backup vault, retention lock và access log. Tách quyền vận hành backup khỏi quyền đọc nội dung backup. Không coi immutable backup là bí mật nếu nhiều principal có thể tải hoặc restore nó.
+Backups often hold complete data and are accessed less frequently. Review snapshot create/share/copy/restore permissions, encryption keys, cross-region replication, backup vaults, retention locks, and access logs. Separate backup operations privileges from backup content read privileges. Do not assume an immutable backup is confidential if multiple principals can download or restore it.
 
-## 8. Exfiltration qua network và egress
+## 8. Exfiltration via network and egress
 
-### 8.1. Egress path
+### 8.1. Egress paths
 
-Egress là traffic rời khỏi workload, network zone hoặc tổ chức. Mỗi workload cần có danh sách dependency và destination hợp lệ. Egress unrestricted cho phép service bị compromise gửi dữ liệu tới host không được biết trước.
+Egress is traffic leaving a workload, network zone, or organization. Each workload should have an inventory of dependencies and legitimate destinations. Unrestricted egress lets a compromised service send data to previously unknown hosts.
 
-Rà soát:
+Review:
 
-- Public internet egress.
-- NAT gateway và firewall.
-- HTTP/HTTPS proxy.
-- DNS resolver và outbound DNS.
-- Service mesh egress gateway.
-- Cloud NAT, transit gateway và peering.
-- VPN và private connectivity.
-- SMTP relay.
-- File transfer service.
-- Remote support/tunnel.
-- SaaS/API integration.
+- Public Internet egress.
+- NAT gateways and firewalls.
+- HTTP/HTTPS proxies.
+- DNS resolvers and outbound DNS.
+- Service mesh egress gateways.
+- Cloud NAT, transit gateways, and peering.
+- VPNs and private connectivity.
+- SMTP relays.
+- File transfer services.
+- Remote support/tunnels.
+- SaaS/API integrations.
 
 ### 8.2. Egress controls
 
-- Default-deny egress ở workload/segment phù hợp.
-- Allowlist destination theo service, domain, port và purpose.
-- Dùng proxy/gateway có authentication và logging.
-- Chặn protocol không cần thiết.
-- Giới hạn DNS resolver và theo dõi domain mới.
-- Áp data-aware inspection khi hợp pháp và khả thi.
-- Phân biệt production, staging và developer egress.
-- Có exception owner, expiry và review.
-- Theo dõi volume, destination novelty và unusual time.
-- Tránh allowlist quá rộng như mọi domain của một cloud provider nếu chỉ cần một API cụ thể.
+- Default-deny egress at appropriate workloads/segments.
+- Allowlist destinations by service, domain, port, and purpose.
+- Use authenticated, logged proxies/gateways.
+- Block unnecessary protocols.
+- Restrict DNS resolvers and monitor new domains.
+- Apply data-aware inspection where lawful and feasible.
+- Separate production, staging, and developer egress.
+- Require exception owners, expiries, and reviews.
+- Monitor volume, destination novelty, and unusual timing.
+- Avoid overly broad allowlists such as all domains of a cloud provider when only a specific API is needed.
 
-Egress policy phải cân bằng bảo mật và hoạt động. Một thay đổi allowlist có thể ảnh hưởng dependency hợp lệ; thử nghiệm trong môi trường phù hợp và theo dõi false positive.
+Egress policies must balance security and operations. An allowlist change can affect legitimate dependencies; test in appropriate environments and monitor false positives.
 
-### 8.3. HTTPS và TLS
+### 8.3. HTTPS and TLS
 
-HTTPS là kênh hợp lệ cho nhiều dịch vụ, do đó chỉ nhìn port 443 không phân biệt được transfer tốt và xấu. Có thể dùng proxy telemetry, destination reputation, identity, SNI/hostname khi phù hợp, request metadata, volume và DLP ở endpoint/application. TLS inspection có tác động tới privacy, certificate pinning và bảo mật; chỉ triển khai theo policy, pháp luật và kiến trúc được duyệt.
+HTTPS is a legitimate channel for many services, so looking solely at port 443 cannot distinguish good transfers from bad ones. Use proxy telemetry, destination reputation, identity, SNI/hostname where appropriate, request metadata, volume, and endpoint/application DLP. TLS inspection impacts privacy, certificate pinning, and security; deploy only under approved policies, laws, and architectures.
 
-### 8.4. DNS và covert channel
+### 8.4. DNS and covert channels
 
-DNS cần thiết cho vận hành nhưng cũng có thể bị lạm dụng làm kênh truyền dữ liệu. Dấu hiệu có thể gồm query volume bất thường, domain entropy cao, label dài, NXDOMAIN tăng hoặc một workload truy vấn domain hiếm. Không nên kết luận exfiltration chỉ từ một chỉ số; kết hợp asset owner, process, DNS resolver log, endpoint telemetry và threat intelligence.
+DNS is necessary for operations yet can be abused as a data transport channel. Indicators may include unusual query volumes, high domain entropy, long labels, elevated NXDOMAIN rates, or a workload querying rare domains. Do not conclude exfiltration from a single metric alone; correlate asset owner, process, DNS resolver logs, endpoint telemetry, and threat intelligence.
 
 ### 8.5. Network segmentation
 
-Tách data store, management plane, user-facing service, backup và external integration. Hạn chế service nào có thể kết nối tới data source và egress gateway. Segmentation giảm đường đi nhưng không thay authorization, encryption hoặc data classification.
+Separate data stores, management planes, user-facing services, backups, and external integrations. Restrict which services can connect to data sources and egress gateways. Segmentation reduces paths, though it does not replace authorization, encryption, or data classification.
 
-## 9. Exfiltration qua email, collaboration và SaaS
+## 9. Exfiltration via email, collaboration, and SaaS
 
 ### 9.1. Email
 
-Email có thể chuyển file ra ngoài qua attachment, link cloud, forwarding rule hoặc mailbox delegation. Rà soát:
+Email can move files externally via attachments, cloud links, forwarding rules, or mailbox delegation. Review:
 
-- External recipient và domain policy.
-- Auto-forwarding rule.
-- Mailbox delegate và shared mailbox.
-- OAuth app có quyền đọc mailbox.
-- Attachment size/type và DLP.
-- Link sharing và expiry.
-- Bulk download hoặc mailbox export.
+- External recipient and domain policies.
+- Auto-forwarding rules.
+- Mailbox delegates and shared mailboxes.
+- OAuth apps with mailbox read permissions.
+- Attachment sizes/types and DLP.
+- Link sharing and expirations.
+- Bulk downloads or mailbox exports.
 - Admin eDiscovery/export access.
 
-### 9.2. Collaboration và file sharing
+### 9.2. Collaboration and file sharing
 
-Các nền tảng collaboration có thể chia sẻ nội dung qua link, guest account, external workspace, sync client và app integration. Kiểm soát:
+Collaboration platforms can share content through links, guest accounts, external workspaces, sync clients, and app integrations. Controls:
 
-- External sharing default.
-- Anonymous link policy.
-- Guest invitation và expiry.
-- Domain allow/block list.
+- External sharing defaults.
+- Anonymous link policies.
+- Guest invitations and expirations.
+- Domain allow/block lists.
 - Download/sync restrictions.
-- Sensitivity label và DLP.
-- App consent và connector scope.
-- Audit share, download, sync và permission change.
-- Review external collaborator không còn cần truy cập.
+- Sensitivity labels and DLP.
+- App consent and connector scopes.
+- Auditing of shares, downloads, syncs, and permission changes.
+- Reviewing external collaborators who no longer need access.
 
-### 9.3. SaaS connector và third-party app
+### 9.3. SaaS connectors and third-party apps
 
-Connector có thể đồng bộ dữ liệu từ nhiều hệ thống. Đánh giá vendor, publisher, scopes, data location, retention, subprocessor, incident response và deletion. Dùng allowlist app, admin consent workflow và periodic access review. Khi connector không còn owner, revoke consent/token và xác minh dữ liệu đã được xóa theo thỏa thuận.
+Connectors can sync data across multiple systems. Evaluate vendor, publisher, scopes, data location, retention, subprocessors, incident response, and deletion. Use app allowlists, admin consent workflows, and periodic access reviews. When a connector loses its owner, revoke consent/tokens and verify data deletion per agreement.
 
-### 9.4. Browser và endpoint sync
+### 9.4. Browsers and endpoint sync
 
-Browser extension, desktop sync client và mobile app có thể tải dữ liệu xuống endpoint. Quản lý extension, device posture, local cache, clipboard, print, screen capture và offline storage theo risk. Không cho thiết bị unmanaged truy cập restricted data nếu policy không cho phép.
+Browser extensions, desktop sync clients, and mobile apps can pull data down to endpoints. Govern extensions, device posture, local caches, clipboard, printing, screen capture, and offline storage by risk. Do not allow unmanaged devices to access restricted data unless policy explicitly permits it.
 
-## 10. Exfiltration qua endpoint và thiết bị vật lý
+## 10. Exfiltration via endpoints and physical devices
 
-### 10.1. Local copy
+### 10.1. Local copies
 
-Một user hoặc process có thể tải dữ liệu xuống Downloads, temp directory, local database, browser cache hoặc removable drive. Rà soát endpoint DLP, device management, disk encryption, EDR và local admin.
+A user or process may save data to Downloads, temp directories, local databases, browser caches, or removable drives. Review endpoint DLP, device management, disk encryption, EDR, and local admin rights.
 
 ### 10.2. Removable media
 
-USB và removable media có thể tạo đường rò rỉ hoặc lây nhiễm. Chính sách có thể gồm block-by-default, allowlist thiết bị được mã hóa, read-only mode, approval, device ID và audit. Exception cần có owner, expiry và business purpose.
+USBs and removable media can create leakage or infection paths. Policies may include block-by-default, allowlists of encrypted devices, read-only modes, approvals, device IDs, and auditing. Exceptions need an owner, expiry, and business purpose.
 
-### 10.3. Printing, clipboard và screen capture
+### 10.3. Printing, clipboard, and screen capture
 
-Các đường này khó quan sát hoàn toàn bằng network telemetry. Cần sensitivity label, endpoint control, watermarking, access policy, user awareness và quy trình xử lý tài liệu. Chọn biện pháp tương xứng với dữ liệu; không mặc định mọi loại dữ liệu cần cùng mức giám sát.
+These channels are difficult to observe fully through network telemetry. Use sensitivity labels, endpoint controls, watermarking, access policies, user awareness, and document-handling workflows. Choose controls proportional to the data; do not assume all data types require identical surveillance.
 
-### 10.4. Mobile device
+### 10.4. Mobile devices
 
-Kiểm soát managed/unmanaged device, app protection, local backup, offline cache, copy/paste sang app cá nhân và remote wipe. Dữ liệu restricted nên có chính sách download và retention riêng.
+Control managed/unmanaged devices, app protection, local backups, offline caches, copy/paste to personal apps, and remote wipe. Restricted data should have dedicated download and retention policies.
 
-## 11. Exfiltration qua backup, logs và observability
+## 11. Exfiltration via backups, logs, and observability
 
-### 11.1. Backup và archive
+### 11.1. Backups and archives
 
-Backup có thể chứa database dump, credential, file đính kèm và dữ liệu đã xóa khỏi hệ thống chính. Các bản sao có thể được giữ lâu hơn retention của nguồn. Rà soát backup operator, restore operator, archive tier, replication và vendor access.
+Backups can contain database dumps, credentials, attachments, and data deleted from primary systems. Copies may persist longer than source retention. Review backup operators, restore operators, archive tiers, replication, and vendor access.
 
-### 11.2. Logs và traces
+### 11.2. Logs and traces
 
-Log thường bị xem là dữ liệu vận hành nhưng có thể chứa:
+Logs are often treated as operational data yet may contain:
 
-- Authorization header hoặc session token.
-- Query string có PII.
-- Request/response body.
-- SQL parameter.
-- Email, phone hoặc customer identifier.
-- Secret trong exception hoặc debug output.
-- Nội dung file hoặc prompt.
-- Internal hostname, IP và architecture metadata.
+- Authorization headers or session tokens.
+- Query strings containing PII.
+- Request/response bodies.
+- SQL parameters.
+- Emails, phone numbers, or customer identifiers.
+- Secrets in exceptions or debug output.
+- File contents or prompts.
+- Internal hostnames, IPs, and architecture metadata.
 
-Áp dụng structured logging, redaction trước khi ghi, allowlist field, sampling và access control. Không dựa vào redact sau khi log đã được gửi tới hệ thống ngoài.
+Apply structured logging, pre-write redaction, field allowlists, sampling, and access controls. Do not rely on redacting after logs have already been shipped to external systems.
 
-### 11.3. Telemetry pipeline
+### 11.3. Telemetry pipelines
 
-Telemetry có thể được gửi tới SaaS vendor hoặc nhiều workspace. Kiểm tra endpoint, data residency, tenant, API key, retention, subprocessor và quyền support. Tách security audit khỏi telemetry analytics nếu cần bảo vệ integrity và access.
+Telemetry may be sent to SaaS vendors or multiple workspaces. Inspect endpoints, data residency, tenants, API keys, retention, subprocessors, and support access. Separate security audits from telemetry analytics when protecting integrity and access.
 
-### 11.4. Crash dump và support bundle
+### 11.4. Crash dumps and support bundles
 
-Crash dump có thể chứa memory, token hoặc payload. Support bundle cần được tạo có chọn lọc, redacted, mã hóa và chia sẻ qua kênh có expiry. Tránh tự động gửi bundle đầy đủ tới vendor mà không review data content và contract.
+Crash dumps can contain memory, tokens, or payloads. Support bundles must be generated selectively, redacted, encrypted, and shared via expiring channels. Avoid automatically shipping full bundles to vendors without reviewing data content and contracts.
 
-## 12. Exfiltration qua CI/CD và software supply chain
+## 12. Exfiltration via CI/CD and software supply chain
 
-### 12.1. Pipeline identity
+### 12.1. Pipeline identities
 
-Build agent có thể có quyền đọc repository, artifact, secret và production environment. Nếu job chạy code không tin cậy nhưng nhận credential mạnh, attacker có thể dùng pipeline làm đường lấy secret hoặc dữ liệu.
+Build agents often have access to repositories, artifacts, secrets, and production environments. If a job executes untrusted code while holding strong credentials, an attacker can use the pipeline as a path to extract secrets or data.
 
-Kiểm soát:
+Controls:
 
-- Tách build/test/deploy/signing identity.
-- Không cấp production secret cho pull request không tin cậy.
-- Dùng short-lived workload identity.
-- Protected environment và approval.
-- Runner isolation và ephemeral runner khi phù hợp.
-- Artifact access policy.
-- Secret masking không thay thế việc không cấp secret.
-- Audit artifact download và secret access.
+- Separate build/test/deploy/signing identities.
+- Never supply production secrets to untrusted pull requests.
+- Use short-lived workload identities.
+- Protected environments and approvals.
+- Runner isolation and ephemeral runners where appropriate.
+- Artifact access policies.
+- Secret masking does not replace withholding secrets.
+- Audit artifact downloads and secret accesses.
 
-### 12.2. Artifact và package registry
+### 12.2. Artifact and package registries
 
-Rà soát quyền pull/export package, container image, source archive, debug symbol và build artifact. Một artifact có thể chứa file cấu hình, embedded key hoặc test data. Dùng access control, provenance, scanning và retention.
+Review pull/export permissions for packages, container images, source archives, debug symbols, and build artifacts. An artifact may contain config files, embedded keys, or test data. Apply access controls, provenance, scanning, and retention.
 
-### 12.3. Repository và code search
+### 12.3. Repositories and code search
 
-Source code có thể chứa sample data, test fixture, credential, internal endpoint và schema nhạy cảm. Áp repository access theo team, branch protection, secret scanning và review lịch sử. Khi secret bị commit, xóa khỏi head không thu hồi secret đã bị lộ; phải rotate và đánh giá clone/fork/cache.
+Source code may hold sample data, test fixtures, credentials, internal endpoints, and sensitive schemas. Enforce team-based repository access, branch protection, secret scanning, and history reviews. When a secret is committed, deleting it from HEAD does not revoke the exposed secret; rotate it and assess clones/forks/caches.
 
-## 13. Các attack path mẫu
+## 13. Sample attack paths
 
-### 13.1. Tài khoản người dùng bị chiếm → SaaS export
+### 13.1. Compromised user account → SaaS export
 
-1. Attacker chiếm session hoặc OAuth token.
-2. Token có scope rộng cho phép đọc tài liệu.
-3. Attacker tìm workspace và folder có dữ liệu confidential.
-4. Tải dữ liệu hoặc tạo external sharing link.
-5. Dữ liệu được đồng bộ sang tenant ngoài.
+1. Attacker compromises a session or OAuth token.
+2. Token carries broad scopes permitting document reads.
+3. Attacker locates workspaces and folders holding confidential data.
+4. Data is downloaded or external sharing links are created.
+5. Data is synced to an external tenant.
 
-Điểm kiểm soát: phishing-resistant MFA, session protection, OAuth scope review, external sharing restriction, download telemetry, DLP và token revocation.
+Control points: phishing-resistant MFA, session protection, OAuth scope reviews, external sharing restrictions, download telemetry, DLP, and token revocation.
 
-### 13.2. Workload bị compromise → cloud object storage
+### 13.2. Compromised workload → cloud object storage
 
-1. Application vulnerability cho phép thực thi code trong workload.
-2. Workload identity có quyền list/read toàn bộ bucket.
-3. Attacker dùng identity của workload để truy vấn object.
-4. Dữ liệu được copy sang destination ngoài organization.
-5. Outbound traffic đi qua HTTPS hợp lệ.
+1. Application vulnerability permits code execution in the workload.
+2. Workload identity has list/read permissions across all buckets.
+3. Attacker uses the workload identity to query objects.
+4. Data is copied to a destination outside the organization.
+5. Outbound traffic passes over legitimate HTTPS.
 
-Điểm kiểm soát: workload identity per-service, bucket/prefix scope, object read audit, egress policy, anomaly detection và incident revoke.
+Control points: per-service workload identities, bucket/prefix scoping, object read audits, egress policies, anomaly detection, and incident revocation.
 
 ### 13.3. Public export link → external download
 
-1. User được phép tạo report.
-2. Export job tạo file ở storage.
-3. Signed URL không expiry hoặc có scope quá rộng.
-4. Link được chia sẻ hoặc bị log lộ.
-5. Người không có quyền tải file.
+1. User is authorized to generate reports.
+2. Export job writes a file to storage.
+3. Signed URL has no expiration or overly broad scope.
+4. Link is forwarded or exposed in logs.
+5. Unauthorized parties download the file.
 
-Điểm kiểm soát: short-lived URL, recipient binding khi khả thi, least privilege, encryption, download audit, deletion và link revocation.
+Control points: short-lived URLs, recipient binding where feasible, least privilege, encryption, download auditing, deletion, and link revocation.
 
 ### 13.4. Backup operator → snapshot copy
 
-1. Principal có quyền quản lý backup.
-2. Quyền đó bao gồm đọc, copy và chia sẻ snapshot.
-3. Snapshot chứa toàn bộ dữ liệu production.
-4. Snapshot được copy sang account ngoài.
-5. Không có audit object-level hoặc alert cross-account.
+1. Principal has backup management permissions.
+2. Those permissions include reading, copying, and sharing snapshots.
+3. Snapshots contain full production data.
+4. A snapshot is copied to an external account.
+5. Object-level audits or cross-account alerts are absent.
 
-Điểm kiểm soát: tách backup administration và data access, vault lock, cross-account policy, encryption key separation, audit snapshot copy và dual approval.
+Control points: separate backup administration from data access, vault locks, cross-account policies, encryption key separation, snapshot copy audits, and dual approval.
 
-### 13.5. CI runner → secret → data store
+### 13.5. CI runner → secrets → data store
 
-1. Pull request không tin cậy chạy trong runner có quyền đọc secret.
-2. Secret được dùng để gọi database hoặc storage.
-3. Runner bị lợi dụng để truy cập dữ liệu.
-4. Dữ liệu đi ra qua pipeline log/artifact hoặc outbound connection.
+1. An untrusted pull request runs in a runner authorized to read secrets.
+2. Secrets are used to call a database or storage.
+3. Runner is abused to access data.
+4. Data leaves via pipeline logs/artifacts or outbound connections.
 
-Điểm kiểm soát: ephemeral runner, untrusted job isolation, OIDC federation, no production secret in PR context, egress restrictions và artifact audit.
+Control points: ephemeral runners, untrusted job isolation, OIDC federation, no production secrets in PR context, egress restrictions, and artifact auditing.
 
 ### 13.6. Log pipeline → third-party observability
 
-1. Application log toàn bộ request header.
-2. Token hoặc PII được ghi vào log.
-3. Agent gửi log tới SaaS workspace.
-4. Người dùng vendor hoặc workspace khác có thể xem dữ liệu.
-5. Dữ liệu tồn tại lâu hơn retention nguồn.
+1. Application logs full request headers.
+2. Tokens or PII are written into logs.
+3. Agent ships logs to a SaaS workspace.
+4. Vendor users or other workspaces can view the data.
+5. Data persists longer than source retention.
 
-Điểm kiểm soát: redact tại source, schema allowlist, vendor review, workspace access, retention và deletion verification.
+Control points: redaction at source, schema allowlists, vendor reviews, workspace access controls, retention, and deletion verification.
 
-## 14. Phòng ngừa: kiểm soát nhiều lớp
+## 14. Prevention: multi-layered controls
 
 ### 14.1. Data-layer controls
 
-- Row-level và column-level security.
+- Row-level and column-level security.
 - Field masking/tokenization.
-- Database views cho reporting.
-- Read replica riêng với scope giới hạn.
-- Export quota và approval.
-- Query audit và anomaly detection.
-- Encryption at rest và key separation.
-- Data retention và deletion.
-- Classification metadata được gắn với asset.
+- Database views for reporting.
+- Dedicated read replicas with restricted scopes.
+- Export quotas and approvals.
+- Query auditing and anomaly detection.
+- Encryption at rest and key separation.
+- Data retention and deletion.
+- Classification metadata attached to assets.
 
 ### 14.2. Identity controls
 
-- MFA và phishing-resistant authentication cho quyền nhạy cảm.
-- Least privilege và separation of duties.
-- JIT/PAM cho bulk export và admin read.
-- Short-lived token và workload identity.
-- OAuth consent review.
-- Session revoke và credential rotation.
-- Periodic access review.
-- Không dùng shared account.
+- MFA and phishing-resistant authentication for sensitive privileges.
+- Least privilege and separation of duties.
+- JIT/PAM for bulk exports and admin reads.
+- Short-lived tokens and workload identities.
+- OAuth consent reviews.
+- Session revocation and credential rotation.
+- Periodic access reviews.
+- No shared accounts.
 
 ### 14.3. Application controls
 
-- Server-side authorization tại mỗi API.
+- Server-side authorization on every API.
 - Tenant/object ownership validation.
-- Rate limit và query cost limit.
-- Export workflow có approval.
-- Signed link ngắn hạn.
-- Input validation và SSRF protection.
+- Rate limits and query cost limits.
+- Export workflows with approvals.
+- Short-lived signed links.
+- Input validation and SSRF protection.
 - Data minimization.
-- Idempotency và audit.
-- Không expose debug/export endpoint không cần thiết.
+- Idempotency and auditing.
+- Do not expose unnecessary debug/export endpoints.
 
-### 14.4. Storage và cloud controls
+### 14.4. Storage and cloud controls
 
 - Private-by-default.
 - Block public access.
-- IAM theo bucket/prefix/object/action.
-- Cross-account access review.
-- Snapshot/backup policy.
-- Key ownership và encryption.
-- Object-level audit.
-- Lifecycle và temporary file cleanup.
+- IAM by bucket/prefix/object/action.
+- Cross-account access reviews.
+- Snapshot/backup policies.
+- Key ownership and encryption.
+- Object-level auditing.
+- Lifecycle and temporary file cleanup.
 - CSPM/configuration drift monitoring.
 
-### 14.5. Network và egress controls
+### 14.5. Network and egress controls
 
-- Default-deny egress theo risk.
-- Proxy/egress gateway.
-- Domain/service allowlist.
-- DNS logging và anomaly detection.
+- Risk-based default-deny egress.
+- Proxies/egress gateways.
+- Domain/service allowlists.
+- DNS logging and anomaly detection.
 - Network segmentation.
 - Block unnecessary protocols.
-- Rate/volume baseline.
-- External destination inventory.
-- Exception expiry.
+- Rate/volume baselines.
+- External destination inventories.
+- Exception expirations.
 
-### 14.6. Endpoint và SaaS controls
+### 14.6. Endpoint and SaaS controls
 
-- Managed device requirement.
+- Managed device requirements.
 - Endpoint DLP/EDR.
-- Removable media policy.
+- Removable media policies.
 - Browser extension governance.
-- SaaS sharing restriction.
+- SaaS sharing restrictions.
 - CASB/SSE visibility.
 - OAuth app governance.
-- External collaborator review.
-- Local disk encryption và remote wipe.
+- External collaborator reviews.
+- Local disk encryption and remote wipe.
 
-## 15. Detection và telemetry
+## 15. Detection and telemetry
 
-Không có một chỉ báo đơn lẻ nào chứng minh exfiltration. Cần kết hợp identity, data access, endpoint, application, storage, DNS, proxy, firewall và SaaS audit.
+No single indicator proves exfiltration. Combine identity, data access, endpoint, application, storage, DNS, proxy, firewall, and SaaS audits.
 
 ### 15.1. Data access signals
 
-- Principal đọc dữ liệu ngoài nhiệm vụ.
-- Tăng đột biến record hoặc object được truy cập.
-- Nhiều tenant hoặc partition được đọc trong thời gian ngắn.
-- Query có pattern tuần tự bất thường.
-- Export lớn ngoài business hour.
-- User tải nhiều file mà trước đó không truy cập.
-- Service account truy cập bảng hoặc bucket mới.
-- Read access sau khi role vừa được nâng.
+- Principal reading data outside job duties.
+- Sharp spikes in accessed records or objects.
+- Multiple tenants or partitions read in a short span.
+- Queries showing unusual sequential patterns.
+- Large exports outside business hours.
+- User downloading many files not previously accessed.
+- Service account accessing new tables or buckets.
+- Read access occurring shortly after role elevation.
 
 ### 15.2. Staging signals
 
-- Archive hoặc temporary file lớn xuất hiện ở path bất thường.
-- Nhiều object được copy sang một bucket trung gian.
-- Export job tạo volume vượt baseline.
-- Data warehouse query tạo dataset mới ngoài lịch.
-- File tạm không được xóa theo retention.
-- Một service đọc từ nhiều nguồn rồi ghi vào destination ít dùng.
+- Large archives or temporary files appearing in unusual paths.
+- Many objects copied to an intermediate bucket.
+- Export jobs producing volume above baseline.
+- Data warehouse queries creating unscheduled new datasets.
+- Temporary files not deleted per retention.
+- A service reading from many sources and writing to a rarely used destination.
 
 ### 15.3. Egress signals
 
-- Destination mới hoặc domain hiếm.
-- Outbound byte volume tăng mạnh.
-- Một workload gửi dữ liệu vào thời điểm bất thường.
-- DNS query entropy/volume bất thường.
-- TLS connection tới endpoint không nằm trong dependency inventory.
-- SMTP hoặc file transfer bất thường.
-- Cross-region/cross-account transfer tăng.
-- SaaS external sharing hoặc download tăng.
+- New destinations or rare domains.
+- Steep increases in outbound byte volume.
+- Workload transmitting data at unusual hours.
+- Unusual DNS query entropy/volume.
+- TLS connections to endpoints missing from dependency inventories.
+- Unusual SMTP or file transfers.
+- Increases in cross-region/cross-account transfers.
+- Increases in SaaS external sharing or downloads.
 
 ### 15.4. Identity signals
 
-- Login từ device/location mới trước bulk export.
-- OAuth consent scope rộng mới được cấp.
-- Service account token được dùng từ workload khác.
-- Refresh token tồn tại sau khi user rời tổ chức.
-- Role/permission thay đổi ngay trước data collection.
-- MFA reset hoặc recovery bất thường.
-- New API key hoặc access key tạo trước egress spike.
+- Logins from new devices/locations preceding bulk exports.
+- Newly granted broad OAuth consent scopes.
+- Service account tokens used from different workloads.
+- Refresh tokens persisting after a user leaves the organization.
+- Role/permission changes immediately preceding data collection.
+- Unusual MFA resets or recoveries.
+- New API keys or access keys created prior to an egress spike.
 
 ### 15.5. Audit fields
 
-Nên ghi:
+Record:
 
-- Event ID và timestamp đồng bộ.
-- Actor/principal và principal type.
+- Event ID and synchronized timestamp.
+- Actor/principal and principal type.
 - Source asset/workload/device.
-- Data asset, tenant và classification.
+- Data asset, tenant, and classification.
 - Action: read, list, query, export, copy, share, download.
-- Record/object count và byte count khi phù hợp.
+- Record/object count and byte count where appropriate.
 - Destination/service/recipient.
 - Approval/ticket/purpose.
-- Policy decision và result.
+- Policy decision and outcome.
 - Request/correlation/trace ID.
-- Egress metadata và network zone.
-- Credential/key ID reference, không ghi secret.
+- Egress metadata and network zone.
+- Credential/key ID reference, never secrets.
 
 ### 15.6. Correlation
 
-Ví dụ một detection rule logic:
+Example detection rule logic:
 
-- Cùng principal vừa có login bất thường,
-- sau đó đọc nhiều object hoặc nhiều tenant,
-- tiếp theo tạo export/archive,
-- rồi gửi outbound tới destination mới.
+- The same principal recently had an anomalous login,
+- then reads many objects or across many tenants,
+- next generates an export/archive,
+- then transmits outbound to a new destination.
 
-Một chuỗi event liên kết thường có giá trị hơn threshold byte đơn lẻ. Cần baseline theo role, workload, business calendar và data class để giảm false positive.
+A linked sequence of events is typically far more valuable than an isolated byte threshold. Establish baselines by role, workload, business calendar, and data class to reduce false positives.
 
-## 16. DLP, CASB, CSPM và giới hạn của công cụ
+## 16. DLP, CASB, CSPM, and tool limitations
 
 ### 16.1. DLP
 
-Data Loss Prevention có thể phát hiện hoặc chặn dữ liệu dựa trên classification, pattern, label, destination và context. DLP có thể hoạt động ở endpoint, email, web, SaaS hoặc storage.
+Data Loss Prevention can detect or block data based on classification, patterns, labels, destinations, and context. DLP can operate at endpoints, email, web, SaaS, or storage.
 
-Giới hạn:
+Limitations:
 
-- Mã hóa, nén và custom format có thể làm nội dung khó phân tích.
-- False positive có thể cản trở nghiệp vụ.
-- DLP không biết mọi business purpose.
-- Dữ liệu có thể rời hệ thống qua kênh không được tích hợp.
-- Policy có thể bị bypass nếu service account hoặc API không được giám sát.
+- Encryption, compression, and custom formats can make content hard to analyze.
+- False positives can disrupt business workflows.
+- DLP does not know every business purpose.
+- Data can leave via unintegrated channels.
+- Policies can be bypassed if service accounts or APIs are unmonitored.
 
 ### 16.2. CASB/SSE
 
-CASB hoặc Security Service Edge có thể cung cấp visibility và policy cho SaaS, user activity, app discovery và external sharing. Cần tích hợp với identity, tenant context, DLP và vendor governance.
+CASB or Security Service Edge can provide visibility and policy enforcement for SaaS, user activity, app discovery, and external sharing. Integrate with identity, tenant context, DLP, and vendor governance.
 
 ### 16.3. CSPM/CNAPP
 
-Cloud Security Posture Management và nền tảng cloud-native security có thể phát hiện public bucket, permissive IAM, exposed snapshot, cross-account trust và configuration drift. Kết quả cần được map về owner và data classification để ưu tiên đúng.
+Cloud Security Posture Management and cloud-native security platforms can detect public buckets, permissive IAM, exposed snapshots, cross-account trusts, and configuration drift. Map findings to owners and data classifications to prioritize accurately.
 
 ### 16.4. SIEM/XDR
 
-SIEM liên kết event từ identity, endpoint, network, storage và SaaS. XDR/EDR cung cấp telemetry process/host. Chất lượng detection phụ thuộc vào coverage, timestamp, asset identity, retention và parser. Không coi việc có sản phẩm đã cài là bằng chứng rằng đường exfiltration được giám sát đầy đủ.
+SIEM correlates events across identity, endpoints, networks, storage, and SaaS. XDR/EDR provides process/host telemetry. Detection quality depends on coverage, timestamps, asset identities, retention, and parsers. Do not treat having a tool installed as proof that exfiltration paths are fully monitored.
 
-## 17. Kiểm soát destination và data sharing
+## 17. Controlling destinations and data sharing
 
 ### 17.1. Approved destination registry
 
-Duy trì registry cho destination được phép nhận dữ liệu:
+Maintain a registry of destinations authorized to receive data:
 
 - Organization/tenant/account ID.
-- Domain, endpoint hoặc bucket.
-- Receiving party và owner.
+- Domain, endpoint, or bucket.
+- Receiving party and owner.
 - Business purpose.
-- Data classification được phép.
-- Protocol và encryption requirement.
-- Retention/deletion commitment.
+- Permitted data classification.
+- Protocol and encryption requirements.
+- Retention/deletion commitments.
 - Region/residency.
-- Contract/DPA reference nếu cần.
-- Approval, review date và expiry.
+- Contract/DPA reference if needed.
+- Approval, review date, and expiry.
 
 ### 17.2. External sharing
 
-- Tắt anonymous link mặc định.
-- Giới hạn domain hoặc tenant nhận.
-- Dùng expiry và recipient verification.
-- Không cho external user re-share nếu không cần.
-- Ghi download và permission change.
-- Review guest và shared link định kỳ.
-- Thu hồi quyền khi hợp đồng hoặc dự án kết thúc.
+- Disable anonymous links by default.
+- Restrict recipient domains or tenants.
+- Enforce expiration and recipient verification.
+- Disallow external users from re-sharing unless needed.
+- Log downloads and permission changes.
+- Periodically review guests and shared links.
+- Revoke access when contracts or projects end.
 
-### 17.3. Third-party transfer
+### 17.3. Third-party transfers
 
-Trước khi chuyển dữ liệu cho vendor, xác định data minimization, encryption, purpose limitation, access, subprocessor, retention, deletion và incident notification. API key cần riêng theo integration và có scope giới hạn. Không gửi dataset production đầy đủ nếu vendor chỉ cần một tập con hoặc dữ liệu giả lập.
+Before transferring data to a vendor, define data minimization, encryption, purpose limitation, access, subprocessors, retention, deletion, and incident notification. API keys must be dedicated per integration with narrow scopes. Do not send full production datasets if a vendor only needs a subset or synthetic data.
 
-## 18. Ứng phó khi phát hiện đường exfiltration
+## 18. Responding when an exfiltration path is detected
 
 ### 18.1. Triage
 
-1. Xác định data asset, classification và owner.
-2. Xác định principal, workload hoặc device liên quan.
-3. Xác định source, staging, channel và destination.
-4. Xác minh transfer có được phê duyệt không.
-5. Ước lượng data volume, time window và tenant affected.
-6. Bảo toàn logs, traces, object metadata, endpoint evidence và network flow.
-7. Xác định credential hoặc trust relationship có thể bị compromise.
+1. Identify data asset, classification, and owner.
+2. Identify involved principal, workload, or device.
+3. Identify source, staging, channel, and destination.
+4. Verify whether the transfer was approved.
+5. Estimate data volume, time window, and affected tenants.
+6. Preserve logs, traces, object metadata, endpoint evidence, and network flows.
+7. Identify potentially compromised credentials or trust relationships.
 
-Không vội xóa file, revoke mọi service account hoặc tắt toàn bộ egress nếu điều đó làm mất evidence hoặc gây outage không kiểm soát. Phối hợp incident commander và owner để containment có thứ tự.
+Do not rush to delete files, revoke every service account, or shut down all egress if doing so destroys evidence or causes an uncontrolled outage. Coordinate with the incident commander and owners for orderly containment.
 
 ### 18.2. Containment
 
-Tùy đường đi đã xác nhận:
+Depending on the confirmed path:
 
-- Revoke session/token/API key hoặc workload identity.
-- Disable OAuth app hoặc external sharing.
-- Chặn signed URL, public object hoặc access policy sai.
-- Giới hạn export endpoint hoặc bulk query.
-- Chặn destination/egress cụ thể.
-- Cô lập workload hoặc endpoint bị compromise.
-- Tạm dừng connector/sync job bị lạm dụng.
-- Thu hẹp database/storage permission.
-- Bật enhanced logging cho asset liên quan.
+- Revoke sessions/tokens/API keys or workload identities.
+- Disable OAuth apps or external sharing.
+- Block signed URLs, public objects, or misconfigured access policies.
+- Restrict export endpoints or bulk queries.
+- Block specific destinations/egress.
+- Isolate compromised workloads or endpoints.
+- Pause abused connectors/sync jobs.
+- Narrow database/storage permissions.
+- Enable enhanced logging for involved assets.
 
-Ưu tiên chặn đúng edge của graph thay vì chặn mù toàn bộ mạng. Nếu dữ liệu vẫn đang truyền, cân nhắc containment khẩn cấp theo quy trình đã phê duyệt.
+Prioritize blocking the exact graph edge rather than blindly blocking the entire network. If data is still actively transferring, consider emergency containment per approved procedures.
 
 ### 18.3. Scope analysis
 
-- Tìm thời điểm truy cập đầu tiên và cuối cùng.
-- Xác định dữ liệu đã đọc, export, copy hoặc share.
-- Tìm mọi destination và account nhận.
-- Kiểm tra file tạm, archive, backup và replica.
-- Tìm token/key mới hoặc role change.
-- Xác định dữ liệu có chứa secret hay không.
-- Kiểm tra log/trace có lộ dữ liệu thêm không.
-- Xác định vendor/subprocessor và downstream copy.
-- Đánh giá khả năng xóa, thu hồi hoặc hạn chế sử dụng bản sao.
+- Find earliest and latest access timestamps.
+- Determine what data was read, exported, copied, or shared.
+- Identify all receiving destinations and accounts.
+- Check temporary files, archives, backups, and replicas.
+- Look for new tokens/keys or role changes.
+- Determine whether exposed data contained secrets.
+- Check whether logs/traces leaked additional data.
+- Identify vendors/subprocessors and downstream copies.
+- Assess ability to delete, revoke, or restrict use of copies.
 
 ### 18.4. Recovery
 
-- Rotate/revoke credential đã lộ.
-- Sửa policy ở source, API, storage và egress.
-- Xóa hoặc thu hồi link/object không hợp lệ.
-- Rebuild workload từ image sạch nếu cần.
-- Revalidate external integration.
-- Kiểm tra các consumer hợp lệ trước khi bật lại flow.
-- Thêm detection/regression test.
-- Cập nhật inventory, data flow và risk record.
-- Thực hiện nghĩa vụ thông báo theo policy, hợp đồng và quy định áp dụng.
+- Rotate/revoke exposed credentials.
+- Fix policies at source, API, storage, and egress.
+- Delete or revoke invalid links/objects.
+- Rebuild workloads from clean images if needed.
+- Revalidate external integrations.
+- Verify legitimate consumers before re-enabling flows.
+- Add detection/regression tests.
+- Update inventories, data flows, and risk records.
+- Fulfill notification obligations per applicable policies, contracts, and regulations.
 
 ### 18.5. Lessons learned
 
-Xác định nguyên nhân gốc: quyền quá rộng, inventory thiếu, data classification chưa áp dụng, export không có approval, public sharing, secret bị lộ, egress unrestricted, telemetry gap hoặc vendor control yếu. Mỗi remediation cần owner, deadline, evidence và cách xác minh.
+Identify root causes: overly broad permissions, missing inventories, unapplied data classification, unapproved exports, public sharing, leaked secrets, unrestricted egress, telemetry gaps, or weak vendor controls. Each remediation requires an owner, deadline, evidence, and verification method.
 
-## 19. Kiểm thử data exfiltration path an toàn
+## 19. Safe testing of data exfiltration paths
 
-Kiểm thử phải giới hạn trong tài sản, identity, dữ liệu và destination đã được phê duyệt. Ưu tiên synthetic data hoặc canary record; không lấy dữ liệu cá nhân thật ra ngoài chỉ để chứng minh khả năng.
+Testing must be restricted to approved assets, identities, data, and destinations. Prefer synthetic data or canary records; never extract real personal data externally just to prove capability.
 
 ### 19.1. Data path walkthrough
 
-- Chọn một data asset và data class.
-- Theo dõi các principal có thể đọc.
-- Lập sơ đồ query/export/copy/share.
-- Liệt kê staging và temporary storage.
-- Ghi outbound channel và destination.
-- Xác định log/audit source.
-- Xác minh owner và approval cho từng hop.
+- Select a data asset and data class.
+- Trace principals permitted to read it.
+- Map query/export/copy/share paths.
+- List staging and temporary storage.
+- Document outbound channels and destinations.
+- Identify log/audit sources.
+- Verify owners and approvals for each hop.
 
 ### 19.2. Authorization tests
 
-Dùng test identity:
+Using test identities:
 
-- User chỉ đọc tenant của mình.
-- Service chỉ đọc field được cấp.
-- User thường không thể gọi bulk export.
-- Tenant admin không đọc tenant khác.
-- OAuth app không vượt scope.
-- Expired/revoked token không đọc được.
-- Export job không dùng service identity rộng hơn mục đích.
-- Direct storage access bị từ chối khi không có permission.
+- Users read only their own tenant.
+- Services read only granted fields.
+- Standard users cannot invoke bulk exports.
+- Tenant admins cannot read other tenants.
+- OAuth apps cannot exceed scopes.
+- Expired/revoked tokens cannot read data.
+- Export jobs do not use service identities broader than their purpose.
+- Direct storage access is denied without permission.
 
 ### 19.3. Destination tests
 
-- Upload synthetic canary tới approved test destination.
-- Kiểm tra destination ngoài allowlist bị chặn.
-- Kiểm tra signed link hết hạn và bị revoke.
-- Kiểm tra external share cần approval.
-- Kiểm tra cross-account copy có audit/alert.
-- Kiểm tra egress policy theo workload identity.
+- Upload synthetic canaries to an approved test destination.
+- Verify destinations outside the allowlist are blocked.
+- Verify signed links expire and are revocable.
+- Verify external shares require approval.
+- Verify cross-account copies trigger audits/alerts.
+- Verify egress policies per workload identity.
 
-### 19.4. DLP và detection tests
+### 19.4. DLP and detection tests
 
-Dùng marker giả lập, không dùng dữ liệu thật. Xác minh:
+Use synthetic markers, not real data. Verify:
 
-- DLP phát hiện label hoặc test pattern.
-- Alert chứa asset, principal và destination.
-- Correlation ID liên kết application và network event.
-- False positive được xử lý.
-- Không ghi raw secret hoặc PII vào alert.
-- Alert đến đúng owner/on-call.
+- DLP detects test labels or patterns.
+- Alerts include asset, principal, and destination.
+- Correlation IDs link application and network events.
+- False positives are handled appropriately.
+- Raw secrets or PII are never written into alerts.
+- Alerts route to the right owner/on-call.
 
 ### 19.5. Backup/log tests
 
-- Dùng test backup để xác minh quyền read/copy/share.
-- Kiểm tra log redaction với synthetic token.
-- Xác minh support bundle không chứa secret.
-- Kiểm tra retention/deletion của file tạm.
-- Xác minh backup audit được bảo vệ khỏi principal vận hành thông thường.
+- Use test backups to verify read/copy/share permissions.
+- Check log redaction with synthetic tokens.
+- Verify support bundles contain no secrets.
+- Verify retention/deletion of temporary files.
+- Verify backup audits are protected from routine operational principals.
 
-### 19.6. Điều kiện dừng
+### 19.6. Stop conditions
 
-Dừng ngay khi:
+Stop immediately if:
 
-- Test chạm dữ liệu hoặc tenant ngoài scope.
-- Có dữ liệu thật được gửi tới destination ngoài phê duyệt.
-- Có nguy cơ gây lockout, outage hoặc làm đầy storage.
-- Egress test có thể tác động tới hệ thống bên thứ ba.
-- Phát hiện credential hoặc private key thật.
-- Test tạo side effect hoặc chia sẻ link không dự kiến.
+- Testing touches out-of-scope data or tenants.
+- Real data is sent to an unapproved destination.
+- There is risk of lockout, outage, or filling storage.
+- Egress tests could impact third-party systems.
+- Real credentials or private keys are discovered.
+- Testing creates unintended side effects or sharing links.
 
-Ghi asset ID, test principal, synthetic marker, endpoint, destination, timestamp và correlation ID. Không lưu raw data, token hoặc secret. Báo đầu mối theo Rules of Engagement.
+Record asset ID, test principal, synthetic marker, endpoint, destination, timestamp, and correlation ID. Never store raw data, tokens, or secrets. Report to contacts per the Rules of Engagement.
 
-## 20. Ví dụ: kiểm soát export dữ liệu khách hàng
+## 20. Example: controlling customer data exports
 
-Một reporting service cần tạo báo cáo cho tenant A. Người yêu cầu là tenant analyst và chỉ được xem một số trường đã phê duyệt. File được cung cấp qua signed link trong thời gian ngắn.
+A reporting service needs to generate a report for tenant A. The requester is a tenant analyst permitted to view only certain approved fields. The file is delivered via a short-lived signed link.
 
 ~~~yaml
 data_export:
@@ -961,77 +961,77 @@ data_export:
     external_share_alert: enabled
 ~~~
 
-Các field là metadata tham chiếu, không phải schema bắt buộc của cloud provider hoặc application. Cần ánh xạ vào authorization engine, report service, approval workflow, object storage, signed URL service, egress control và SIEM thực tế.
+These fields are reference metadata, not a mandatory schema of any cloud provider or application. Map them into actual authorization engines, reporting services, approval workflows, object storage, signed URL services, egress controls, and SIEMs.
 
 ### 20.1. Request flow
 
-1. Tenant analyst xác thực bằng identity hợp lệ.
-2. API kiểm tra permission và tenant binding.
-3. Policy xác định field, row scope và volume được phép.
-4. Nếu cần, approval được cấp bởi principal khác.
-5. Export worker dùng service identity riêng và query view đã giới hạn.
-6. File được ghi vào private storage với encryption.
-7. Download link ngắn hạn được cấp theo policy.
-8. Download và expiry được audit.
-9. File tạm bị xóa theo lifecycle.
-10. Detection đối chiếu volume, requester, tenant và destination.
+1. Tenant analyst authenticates with a valid identity.
+2. API checks permissions and tenant binding.
+3. Policy determines allowed fields, row scope, and volume.
+4. If required, approval is granted by another principal.
+5. Export worker uses a dedicated service identity and queries a restricted view.
+6. File is written to private encrypted storage.
+7. Short-lived download link is issued per policy.
+8. Download and expiration are audited.
+9. Temporary file is deleted per lifecycle.
+10. Detection correlates volume, requester, tenant, and destination.
 
 ### 20.2. Failure behavior
 
-Nếu approval service, policy engine hoặc data classification lookup không khả dụng, export nhạy cảm phải bị từ chối hoặc đưa vào trạng thái chờ theo policy. Không fallback sang export toàn bộ dữ liệu. Nếu download link bị lộ, phải có khả năng revoke object/link và xác định các lần tải đã xảy ra.
+If the approval service, policy engine, or data classification lookup is unavailable, sensitive exports must be denied or queued pending review per policy. Never fall back to exporting all data. If a download link leaks, you must be able to revoke the object/link and identify downloads that occurred.
 
-## 21. Sai lầm thường gặp
+## 21. Common mistakes
 
-**Chỉ giám sát outbound byte.** Transfer chậm hoặc dùng API hợp lệ có thể không vượt threshold. Correlate identity, data read, export và destination.
+**Monitoring only outbound bytes.** Slow transfers or legitimate API usage may stay below thresholds. Correlate identity, data reads, exports, and destinations.
 
-**Chỉ chặn port lạ.** HTTPS, SaaS và cloud API là kênh hợp lệ. Kiểm soát theo identity, destination, data và purpose.
+**Blocking only unusual ports.** HTTPS, SaaS, and cloud APIs are legitimate channels. Control by identity, destination, data, and purpose.
 
-**Cho phép service account đọc toàn bộ database.** Compromise một workload tạo blast radius lớn. Tách identity và scope theo data asset.
+**Allowing a service account to read the entire database.** Compromising one workload creates a huge blast radius. Separate identities and scope per data asset.
 
-**Chỉ bảo vệ database chính.** Replica, backup, snapshot, cache và export có thể chứa dữ liệu tương đương. Inventory cả bản sao.
+**Protecting only the primary database.** Replicas, backups, snapshots, caches, and exports can hold equivalent data. Inventory copies too.
 
-**Cho rằng dữ liệu đã mã hóa thì không thể exfiltrate.** Principal hợp lệ có thể đọc plaintext rồi gửi ra ngoài. Kết hợp authorization, DLP và egress control.
+**Assuming encrypted data cannot be exfiltrated.** Authorized principals can read plaintext and transmit it externally. Combine authorization, DLP, and egress controls.
 
-**Public sharing link không expiry.** Link có thể được chuyển tiếp và tồn tại lâu. Dùng expiry, recipient restriction, audit và revocation.
+**Public sharing links without expiration.** Links can be forwarded and persist indefinitely. Enforce expirations, recipient restrictions, auditing, and revocation.
 
-**Không quản lý OAuth app.** App bên thứ ba có thể có scope rộng và refresh token lâu dài. Review consent, owner và usage.
+**Not governing OAuth apps.** Third-party apps can hold broad scopes and long-lived refresh tokens. Review consent, owners, and usage.
 
-**Không kiểm tra export API.** Ẩn nút export trên UI không chặn API. Enforce server-side authorization và approval.
+**Not checking export APIs.** Hiding an export button in the UI does not block the API. Enforce server-side authorization and approvals.
 
-**Log đầy đủ request để debug.** Log có thể thành data store rò rỉ mới. Redact trước khi gửi và giới hạn access.
+**Logging full requests for debugging.** Logs can become a new leakage data store. Redact prior to shipping and restrict access.
 
-**Backup operator có quyền đọc mọi snapshot.** Quyền vận hành có thể trở thành quyền lấy dữ liệu. Tách control plane backup và data access.
+**Backup operators having read access to all snapshots.** Operational rights can become data extraction rights. Separate backup control planes from data access.
 
-**Tin destination thuộc cloud provider là an toàn.** Cross-account bucket vẫn có thể nằm ngoài organization. Kiểm tra account, tenant, region và owner.
+**Trusting cloud-provider destinations as safe.** Cross-account buckets can still sit outside the organization. Verify account, tenant, region, and owner.
 
-**DLP được xem là giải pháp duy nhất.** DLP có thể không thấy mọi protocol, encrypted payload hoặc service API. Kết hợp source control và telemetry.
+**Treating DLP as the sole solution.** DLP may miss protocols, encrypted payloads, or service APIs. Combine source controls and telemetry.
 
-**Không theo dõi data flow sau thay đổi.** Thêm connector hoặc service có thể tạo đường mới. Review change và cập nhật graph.
+**Not tracking data flows after changes.** Adding connectors or services can open new paths. Review changes and update the graph.
 
-**Containment xóa ngay mọi file.** Có thể mất evidence và không biết scope. Bảo toàn evidence rồi xử lý theo incident commander.
+**Containment immediately deleting all files.** This can destroy evidence and obscure scope. Preserve evidence and follow incident commander direction.
 
-## 22. Quy trình rà soát data exfiltration path
+## 22. Data exfiltration path review workflow
 
-Một vòng rà soát có thể thực hiện theo trình tự:
+A review cycle can follow this sequence:
 
-1. Chọn data asset và xác định owner, classification, business impact.
-2. Lập danh sách principal, service, app và role có thể đọc dữ liệu.
-3. Thu thập API, query, export, share, sync, backup và replication path.
-4. Vẽ graph nguồn → processing/staging → channel → destination.
-5. Đánh dấu trust boundary, tenant/account/region và external party.
-6. Kiểm tra object/row/field authorization, OAuth scopes và service identity.
-7. Rà soát public storage, signed URL, snapshot và cross-account policy.
-8. Kiểm tra email, SaaS, webhook, endpoint sync và removable media.
-9. Đánh giá egress, DNS, proxy, network segmentation và external destination.
-10. Kiểm tra logs/traces, crash dump, support bundle và CI/CD artifact.
-11. Xác minh DLP, CASB/SSE, CSPM, SIEM và audit coverage.
-12. Thực hiện test bằng synthetic data, test identity và approved destination.
-13. Khắc phục quyền quá rộng, destination không hợp lệ và telemetry gap.
-14. Gắn owner, exception expiry và regression test cho từng đường.
-15. Cập nhật graph khi có service, dataset, vendor, region hoặc integration mới.
+1. Select a data asset and identify owner, classification, and business impact.
+2. List principals, services, apps, and roles capable of reading the data.
+3. Gather API, query, export, share, sync, backup, and replication paths.
+4. Draw the graph: source → processing/staging → channel → destination.
+5. Mark trust boundaries, tenants/accounts/regions, and external parties.
+6. Check object/row/field authorization, OAuth scopes, and service identities.
+7. Review public storage, signed URLs, snapshots, and cross-account policies.
+8. Inspect email, SaaS, webhooks, endpoint sync, and removable media.
+9. Assess egress, DNS, proxies, network segmentation, and external destinations.
+10. Inspect logs/traces, crash dumps, support bundles, and CI/CD artifacts.
+11. Verify DLP, CASB/SSE, CSPM, SIEM, and audit coverage.
+12. Execute tests using synthetic data, test identities, and approved destinations.
+13. Remediate excessive permissions, unauthorized destinations, and telemetry gaps.
+14. Assign owners, exception expiries, and regression tests for each path.
+15. Update the graph when new services, datasets, vendors, regions, or integrations are added.
 
-Mỗi đường cần có trạng thái: approved, restricted, monitored, blocked hoặc unknown. Đường unknown tới dữ liệu confidential/restricted cần được ưu tiên làm rõ. Không để một destination, connector hoặc export job tồn tại mà không có owner và mục đích.
+Each path should have a status: approved, restricted, monitored, blocked, or unknown. Unknown paths to confidential/restricted data should be prioritized for clarification. Never let a destination, connector, or export job exist without an owner and purpose.
 
-## Kết luận
+## Conclusion
 
-Data exfiltration path là chuỗi quan hệ giữa dữ liệu, principal, service trung gian, staging location, kênh truyền và destination. Rủi ro có thể đi qua credential bị chiếm, API/export hợp lệ bị lạm dụng, cloud storage public, backup, SaaS sharing, email, endpoint sync, log pipeline hoặc CI/CD. Phòng vệ hiệu quả cần data classification, inventory và graph đầy đủ; authorization theo asset/action/tenant; least privilege; kiểm soát export và external sharing; egress policy; DLP và telemetry nhiều lớp; cùng khả năng revoke credential, thu hồi link và cô lập workload. Kiểm thử cần dùng synthetic data và destination được duyệt. Khi mọi luồng dữ liệu có owner, purpose, scope, destination và evidence, tổ chức có thể giảm đường rò rỉ khả thi, phát hiện sớm bất thường và giới hạn tác động khi một identity hoặc workload bị compromise.
+A data exfiltration path is a chain of relationships linking data, principals, intermediate services, staging locations, transport channels, and destinations. Risk can flow through compromised credentials, abused legitimate APIs/exports, public cloud storage, backups, SaaS sharing, email, endpoint sync, log pipelines, or CI/CD. Effective defense requires data classification, complete inventories and graphs; asset/action/tenant-level authorization; least privilege; export and external sharing controls; egress policies; multi-layered DLP and telemetry; plus the ability to revoke credentials, invalidate links, and isolate workloads. Testing must use synthetic data and approved destinations. When every data flow has an owner, purpose, scope, destination, and evidence, organizations can minimize feasible leakage paths, detect anomalies early, and limit impact when an identity or workload is compromised.

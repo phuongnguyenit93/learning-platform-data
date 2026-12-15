@@ -1,119 +1,119 @@
-# User và client trong ranh giới tin cậy
+# Users and Clients in a Trust Boundary
 
-> **Chương:** Trust boundary  
-> **Phạm vi:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** tìm hiểu xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này làm rõ sự khác nhau giữa **người dùng (user)** và **ứng dụng khách (client)**, từ đó xác định ai đang yêu cầu, ai gửi request, ai được xác thực và thành phần nào phải kiểm tra quyền.
+> **Chapter:** Trust boundary  
+> **Scope:** The **SECURITY_AUTHENTICATION_FUNDAMENTALS** module explores identity authentication from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. This lesson clarifies the difference between a **user** and a **client**, thereby determining who is making the request, who is sending the request, who is being authenticated, and which component must enforce authorization.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt user, client application, user agent, device, service account và principal trong một request.
-2. Giải thích vì sao client ID hoặc client authentication không chứng minh người dùng cuối là ai.
-3. Mô hình hóa ranh giới tin cậy giữa trình duyệt/ứng dụng di động, backend, API gateway, identity provider và resource server.
-4. Nhận diện dữ liệu do client kiểm soát, bao gồm URL, body, header, cookie, local storage và các giá trị nhận diện người dùng.
-5. Chọn cách truyền danh tính và token phù hợp với public client, confidential client, BFF và service-to-service.
-6. Thiết kế kiểm tra authentication, authorization, CSRF, CORS, session và token theo đúng trách nhiệm của từng thành phần.
-7. Kiểm thử các tình huống giả mạo user ID, client ID, tenant, role, header và truy cập trực tiếp API.
+1. Distinguish between a user, client application, user agent, device, service account, and principal in a request.
+2. Explain why a client ID or client authentication does not prove who the end user is.
+3. Model the trust boundary between browser/mobile app, backend, API gateway, identity provider, and resource server.
+4. Identify client-controlled data, including URLs, bodies, headers, cookies, local storage, and user identifier values.
+5. Choose appropriate identity and token propagation approaches for public clients, confidential clients, BFFs, and service-to-service communication.
+6. Design authentication, authorization, CSRF, CORS, session, and token checks aligned with each component's responsibilities.
+7. Test scenarios involving spoofing of user ID, client ID, tenant, role, headers, and direct API access.
 
-## 2. User và client trả lời hai câu hỏi khác nhau
+## 2. User and Client Answer Two Different Questions
 
-**User (người dùng)** là con người hoặc chủ thể sử dụng hệ thống. User có thể sở hữu một tài khoản, đăng nhập bằng mật khẩu/passkey/MFA, được cấp principal và được phân quyền theo vai trò, quan hệ, tenant hoặc chính sách.
+A **user** is a human or subject using the system. A user can own an account, log in with a password/passkey/MFA, be assigned a principal, and be authorized based on roles, relationships, tenant, or policies.
 
-**Client (ứng dụng khách)** là phần mềm thay mặt người dùng hoặc một hệ thống khác để gửi yêu cầu tới dịch vụ. Client có thể là ứng dụng web chạy trong trình duyệt, ứng dụng di động, desktop app, backend server, script tích hợp hoặc một dịch vụ tự động.
+A **client** is software that sends requests to a service on behalf of a user or another system. A client can be a web application running in a browser, a mobile app, a desktop app, a backend server, an integration script, or an automated service.
 
-Trong một request, hai câu hỏi cần tách biệt:
+In a single request, two questions must be kept separate:
 
-- **User:** ai là người hoặc chủ thể mà thao tác đang được thực hiện cho/nhân danh?
-- **Client:** thành phần phần mềm nào đang gửi request và theo cơ chế nào?
+- **User:** Who is the person or subject on whose behalf the operation is being performed?
+- **Client:** Which software component is sending the request, and via what mechanism?
 
-Ví dụ, An dùng trình duyệt để mở ứng dụng ngân hàng. Trình duyệt là user agent/client ở phía giao diện; ứng dụng ngân hàng có backend riêng; API thanh toán nhận request từ backend. Người dùng An, ứng dụng web, backend và dịch vụ thanh toán là những thực thể khác nhau, có thể có danh tính và quyền riêng.
+For example, An uses a browser to open a banking application. The browser is the user agent/client at the UI layer; the banking app has its own backend; the payment API receives requests from the backend. User An, the web application, the backend, and the payment service are distinct entities and may each have their own identity and permissions.
 
-| Thành phần | Ví dụ | Ý nghĩa bảo mật |
+| Component | Example | Security Meaning |
 |---|---|---|
-| **User** | An, tài khoản A-104 | Chủ thể nghiệp vụ cần được xác thực và phân quyền |
-| **User account** | Bản ghi A-104 | Hồ sơ và trạng thái tài khoản do hệ thống quản lý |
-| **Client application** | Ứng dụng mobile com.example.bank | Phần mềm gửi yêu cầu; có thể có client ID riêng |
-| **User agent** | Chrome, Safari, ứng dụng nhúng WebView | Môi trường thực thi và gửi request của người dùng |
-| **Device** | Điện thoại của An | Thiết bị có trạng thái, khóa, chứng chỉ và mức độ tin cậy riêng |
-| **Backend service** | bank-web-backend | Thành phần server có thể xác thực client/service và xử lý thay người dùng |
-| **Resource server** | API tài khoản/thanh toán | Kiểm tra token và quyền trên tài nguyên mà nó quản lý |
-| **Principal** | Principal đại diện An hoặc service | Danh tính được framework bảo mật dùng trong ngữ cảnh request |
+| **User** | An, account A-104 | Business subject that must be authenticated and authorized |
+| **User account** | Record A-104 | Account profile and state managed by the system |
+| **Client application** | Mobile app com.example.bank | Software sending requests; may have its own client ID |
+| **User agent** | Chrome, Safari, embedded WebView app | Execution environment that sends the user's requests |
+| **Device** | An's phone | Device with its own state, keys, certificates, and trust level |
+| **Backend service** | bank-web-backend | Server component that can authenticate clients/services and act on behalf of users |
+| **Resource server** | Account/payment API | Validates tokens and enforces permissions on the resources it manages |
+| **Principal** | Principal representing An or a service | Identity used by the security framework within the request context |
 
-**Một người có thể dùng nhiều client; một client có thể phục vụ nhiều người; một request có thể đi qua nhiều dịch vụ.** Vì vậy không nên dùng một giá trị như clientId, userId hay địa chỉ IP để đại diện cho tất cả các thực thể này.
+**One person can use multiple clients; one client can serve multiple people; one request can traverse multiple services.** Therefore, a single value such as `clientId`, `userId`, or an IP address should not be used to represent all of these entities.
 
-## 3. Bản đồ ranh giới tin cậy
+## 3. Trust Boundary Map
 
-Ranh giới tin cậy xuất hiện ở nơi dữ liệu hoặc quyền đi từ một miền kiểm soát sang miền khác. Với ứng dụng web điển hình:
+A trust boundary appears where data or authority crosses from one domain of control to another. For a typical web application:
 
 ~~~mermaid
 flowchart LR
-    U["User<br/>Người dùng"] -->|"Tương tác"| B["Browser / Mobile<br/>Client không đáng tin hoàn toàn"]
-    B -->|"HTTPS: request, cookie, token"| E["Ingress / API Gateway<br/>Biên mạng"]
-    E -->|"Forward request + context đã chuẩn hóa"| S["Backend / BFF<br/>Miền server"]
-    S -->|"Token hoặc service identity"| R["Resource API"]
+    U["User"] -->|"Interacts"| B["Browser / Mobile<br/>Not fully trusted client"]
+    B -->|"HTTPS: request, cookie, token"| E["Ingress / API Gateway<br/>Network perimeter"]
+    E -->|"Forward request + normalized context"| S["Backend / BFF<br/>Server domain"]
+    S -->|"Token or service identity"| R["Resource API"]
     S <-->|"OIDC / OAuth"| I["Identity Provider"]
     R --> D[("Database / Resource")]
     S --> P["Authorization Policy"]
     P --> R
 ~~~
 
-Sơ đồ khái niệm này có một số ranh giới cần chú ý:
+This conceptual diagram highlights several boundaries to watch carefully:
 
-1. **User → client:** người dùng nhập dữ liệu, chọn tenant, bấm nút và có thể thao tác ngoài ý muốn. Client có thể bị sửa đổi hoặc bị chiếm quyền.
-2. **Client → ingress:** request đến từ mạng không đáng tin; ingress phải xử lý TLS, giới hạn kích thước, rate limit và chuẩn hóa proxy headers.
-3. **Ingress → backend:** backend chỉ tin các metadata được ingress thiết lập theo cấu hình xác thực; không tin header cùng tên do client tự gửi.
-4. **Backend → IdP:** luồng liên kết danh tính phải dùng đúng issuer, redirect URI, state, nonce, PKCE và client authentication khi cần.
-5. **Backend → resource API:** service identity, user identity và quyền được ủy quyền phải được phân biệt.
-6. **Backend/API → database:** truy vấn phải áp dụng tenant, ownership và chính sách dữ liệu; không mặc định client đã lọc đúng.
+1. **User → client:** Users enter data, select a tenant, click buttons, and may act unintentionally. The client can be modified or compromised.
+2. **Client → ingress:** Requests arrive from an untrusted network; ingress must handle TLS, size limits, rate limiting, and normalization of proxy headers.
+3. **Ingress → backend:** The backend only trusts metadata set by ingress according to an authenticated configuration; it must not trust same-named headers sent directly by the client.
+4. **Backend → IdP:** Identity federation flows must use the correct issuer, redirect URI, state, nonce, PKCE, and client authentication when required.
+5. **Backend → resource API:** Service identity, user identity, and delegated permissions must be distinguished.
+6. **Backend/API → database:** Queries must enforce tenant, ownership, and data policies; do not assume the client has already filtered properly.
 
-Không có nghĩa mọi browser hay mobile app đều phải bị xem là độc hại. Ý nghĩa của “không đáng tin hoàn toàn” là server **không thể dựa vào client để tự xác nhận các thuộc tính bảo mật quan trọng**. Client hỗ trợ trải nghiệm, nhưng quyết định bảo mật phải được thực thi ở thành phần có quyền kiểm soát và nguồn dữ liệu phù hợp.
+This does not mean every browser or mobile app must be treated as malicious. What “not fully trusted” means is that the server **cannot rely on the client to self-assert critical security properties**. The client supports user experience, while security decisions must be enforced by a component with proper control and authoritative data sources.
 
-## 4. Client ID không phải user ID
+## 4. Client ID Is Not User ID
 
-Trong OAuth 2.0/OIDC, một ứng dụng thường được đăng ký với **client identifier (client_id)**. Giá trị này giúp authorization server nhận diện ứng dụng đang tham gia giao thức. Nó thường không phải bí mật.
+In OAuth 2.0/OIDC, an application is typically registered with a **client identifier (`client_id`)**. This value helps the authorization server identify the application participating in the protocol. It is usually not a secret.
 
-Một người dùng có thể đăng nhập vào client web-portal, ios-app hoặc partner-console. Nhiều người dùng cùng sử dụng một client ID. Client ID vì thế không thể trả lời “người nào đang dùng ứng dụng?”.
+A user may log in to `web-portal`, `ios-app`, or `partner-console`. Many users share the same client ID. A client ID therefore cannot answer “which person is using the application?”.
 
-Ngược lại, sub hoặc user ID có thể nhận diện chủ thể trong một miền định danh cụ thể, nhưng nếu client tự gửi một giá trị user ID thì server chưa có bằng chứng rằng request thực sự thuộc về người đó.
+Conversely, `sub` or a user ID can identify a subject within a specific identity domain, but if a client self-submits a user ID value, the server has no proof that the request actually belongs to that person.
 
-| Giá trị | Nhận diện điều gì? | Có tự xác thực user không? |
+| Value | What does it identify? | Does it authenticate the user on its own? |
 |---|---|---|
-| client_id | Ứng dụng khách được đăng ký | **Không** |
-| client_secret | Bí mật của confidential client, nếu được dùng đúng cách | **Không**; chứng minh client nắm bí mật, không chứng minh user |
-| sub trong token đã xác minh | Subject theo issuer và ngữ cảnh token | Có thể là định danh user hoặc subject khác theo profile; phải hiểu issuer và loại token |
-| userId trong URL/body | Giá trị client yêu cầu server xử lý | **Không**; phải đối chiếu với principal và policy |
-| Session cookie | Tham chiếu/bằng chứng bearer liên kết request với phiên | Chỉ khi server xác minh phiên và trạng thái; bị đánh cắp có thể bị lạm dụng |
-| Access token | Token cấp quyền truy cập cho resource server theo ngữ cảnh | Không mặc nhiên là “user đã đăng nhập”; cần kiểm tra token type, audience, subject/client và quyền |
+| `client_id` | Registered client application | **No** |
+| `client_secret` | Confidential client secret, if used properly | **No**; proves the client holds the secret, not the user |
+| `sub` in a verified token | Subject according to the issuer and token context | May identify a user or another subject per profile; requires understanding the issuer and token type |
+| `userId` in URL/body | Value the client asks the server to process | **No**; must be checked against the principal and policy |
+| Session cookie | Reference/bearer proof binding a request to a session | Only when the server verifies the session and state; if stolen, it can be abused |
+| Access token | Token granting access to a resource server in context | Does not implicitly mean “user is logged in”; must check token type, audience, subject/client, and permissions |
 
-### Client authentication khác user authentication
+### Client Authentication Differs from User Authentication
 
-**Client authentication** chứng minh ứng dụng khách được phép tham gia hoặc gọi một endpoint theo cấu hình. **User authentication** chứng minh chủ thể người dùng đã đáp ứng phương thức xác thực. Hai việc có thể cùng diễn ra trong một luồng, nhưng không thay thế nhau.
+**Client authentication** proves that a client application is authorized to participate in a flow or call an endpoint as configured. **User authentication** proves that a user subject has satisfied an authentication method. Both may happen in the same flow, but they do not substitute for one another.
 
-Ví dụ, backend server có client_id và client_secret hợp lệ để đổi authorization code tại token endpoint. Điều này xác thực backend là confidential client theo cấu hình; nó không có nghĩa mọi người gọi backend đều là quản trị viên. Backend vẫn cần xác thực user và giới hạn quyền của user.
+For example, a backend server has a valid `client_id` and `client_secret` to exchange an authorization code at the token endpoint. This authenticates the backend as a configured confidential client; it does not mean everyone calling the backend is an administrator. The backend must still authenticate the user and restrict the user's permissions.
 
-## 5. Public client và confidential client
+## 5. Public Clients and Confidential Clients
 
-OAuth 2.0 phân biệt client dựa trên khả năng giữ bí mật thông tin xác thực client:
+OAuth 2.0 distinguishes clients based on their ability to keep client credentials confidential:
 
-| Loại client | Ví dụ | Có giữ client secret an toàn lâu dài không? | Hướng triển khai |
+| Client Type | Examples | Can it keep a client secret safe long-term? | Implementation Guidance |
 |---|---|---|---|
-| **Public client** | SPA chạy trong trình duyệt, ứng dụng mobile/desktop phân phối tới thiết bị người dùng | Thông thường **không**; secret có thể bị trích xuất từ mã hoặc thiết bị | Authorization Code Flow + PKCE; không nhúng secret dùng chung vào ứng dụng |
-| **Confidential client** | Backend server, ứng dụng chạy trên hạ tầng được quản lý | Có thể giữ bí mật ở môi trường server có kiểm soát | Client authentication phù hợp, bảo vệ secret/key, hạn chế quyền và xoay vòng |
+| **Public client** | SPA running in a browser, mobile/desktop app distributed to user devices | Typically **no**; secrets can be extracted from the code or device | Authorization Code Flow + PKCE; do not embed shared secrets in the application |
+| **Confidential client** | Backend server, application running on managed infrastructure | Can keep secrets in a controlled server environment | Appropriate client authentication, protect secrets/keys, limit privileges, and rotate |
 
-Một ứng dụng mobile có thể dùng khóa riêng trong secure hardware hoặc cơ chế attestation cho một số mục đích, nhưng không vì vậy mà mọi chuỗi bí mật được nhúng trong binary trở thành client secret dùng chung an toàn. Thiết kế phải xét khả năng trích xuất, clone, kiểm soát thiết bị và profile giao thức.
+A mobile app can use private keys in secure hardware or attestation mechanisms for certain purposes, but that does not turn any secret string embedded in a binary into a safe shared client secret. Design must consider extraction risk, cloning, device control, and protocol profiles.
 
-**Không đặt client secret trong JavaScript frontend, source map, file cấu hình tải xuống, APK/IPA hoặc biến môi trường được bundle vào client.** Người dùng có thể kiểm tra nội dung client hoặc trích xuất giá trị. Nếu một SPA cần gọi API, hãy dùng mô hình public client phù hợp và token có scope/audience giới hạn.
+**Do not place client secrets in frontend JavaScript, source maps, downloaded configuration files, APK/IPA binaries, or environment variables bundled into the client.** Users can inspect client contents or extract values. If an SPA needs to call an API, use an appropriate public client model and tokens with limited scope/audience.
 
-## 6. OAuth/OIDC: client đại diện user như thế nào?
+## 6. OAuth/OIDC: How Does a Client Represent a User?
 
-Trong Authorization Code Flow, client có thể khởi tạo một giao dịch để người dùng đăng nhập tại IdP. Sau khi người dùng xác thực và cấp quyền theo luồng, client nhận authorization code rồi đổi lấy token. Bảo vệ phổ biến gồm:
+In the Authorization Code Flow, a client can initiate a transaction for a user to log in at an IdP. After the user authenticates and grants consent according to the flow, the client receives an authorization code and exchanges it for tokens. Common protections include:
 
-- **Authorization Code Flow:** dùng code thay vì đưa token trực tiếp qua URL của browser.
-- **PKCE:** tạo code verifier/challenge để ràng buộc việc đổi code với client đã khởi tạo.
-- **state:** liên kết callback với giao dịch do client tạo, hỗ trợ phòng chống CSRF/login response injection theo profile.
-- **nonce:** trong OIDC, ràng buộc ID token với yêu cầu xác thực tương ứng.
-- **Redirect URI chính xác:** chỉ chuyển kết quả về địa chỉ đã đăng ký, không cho tham số bên ngoài tùy ý quyết định callback.
-- **Client authentication:** áp dụng cho confidential client ở endpoint tương ứng; public client không dựa vào secret nhúng để chứng minh danh tính.
+- **Authorization Code Flow:** uses a code instead of passing tokens directly through browser URLs.
+- **PKCE:** generates a code verifier/challenge to bind code exchange to the client that initiated the flow.
+- **state:** binds the callback to the client-created transaction, helping prevent CSRF/login response injection per profile.
+- **nonce:** in OIDC, binds the ID token to the corresponding authentication request.
+- **Exact Redirect URI:** returns results only to registered addresses, preventing external parameters from arbitrarily choosing the callback destination.
+- **Client authentication:** applies to confidential clients at the corresponding endpoint; public clients do not rely on embedded secrets to prove identity.
 
 ~~~mermaid
 sequenceDiagram
@@ -123,87 +123,87 @@ sequenceDiagram
     participant IdP as Authorization Server / IdP
     participant API as Resource API
 
-    User->>Client: Chọn đăng nhập
-    Client->>Client: Tạo state, nonce, PKCE verifier
-    Client-->>User: Redirect tới IdP với challenge
-    User->>IdP: Xác thực user bằng passkey/MFA/credential
-    IdP-->>Client: Callback với authorization code + state
-    Client->>Client: So khớp state và giao dịch
-    Client->>IdP: Đổi code + PKCE verifier
-    IdP-->>Client: Token theo giao thức
-    Client->>Client: Xác minh ID token nếu là OIDC client
-    Client->>API: Gửi access token cho API
-    API->>API: Xác minh token, audience, expiry và policy
-    API-->>Client: Chỉ trả dữ liệu được phép
+    User->>Client: Select login
+    Client->>Client: Generate state, nonce, PKCE verifier
+    Client-->>User: Redirect to IdP with challenge
+    User->>IdP: Authenticate user via passkey/MFA/credential
+    IdP-->>Client: Callback with authorization code + state
+    Client->>Client: Match state and transaction
+    Client->>IdP: Exchange code + PKCE verifier
+    IdP-->>Client: Protocol tokens
+    Client->>Client: Verify ID token if OIDC client
+    Client->>API: Send access token to API
+    API->>API: Verify token, audience, expiry, and policy
+    API-->>Client: Return only authorized data
 ~~~
 
-Trong mô hình backend, một số bước diễn ra giữa server và IdP thay vì trực tiếp trong browser. Điều đó giảm việc token phải nằm trong JavaScript, nhưng không loại bỏ yêu cầu kiểm tra user, client, token và quyền.
+In a backend model, some steps occur between the server and the IdP instead of directly in the browser. This reduces exposure of tokens in JavaScript, but it does not eliminate the requirement to validate the user, client, token, and permissions.
 
-### Đừng nhầm ID token và access token
+### Do Not Confuse ID Tokens and Access Tokens
 
-- **ID token** là phát biểu OIDC về sự kiện xác thực và subject dành cho client/RP.
-- **Access token** dành cho resource server/API; API phải xác minh đúng issuer, audience, thời hạn, quyền và loại token.
-- **Refresh token** có thể cấp lại token theo chính sách, nên cần bảo vệ nghiêm ngặt và chỉ lưu ở nơi phù hợp với loại client.
+- **ID token** is an OIDC statement about the authentication event and subject intended for the client/RP.
+- **Access token** is intended for the resource server/API; the API must verify the correct issuer, audience, expiration, permissions, and token type.
+- **Refresh token** can issue new tokens according to policy, so it must be strictly protected and stored only where appropriate for the client type.
 
-Một API không nên nhận ID token làm access token chỉ vì cả hai đều có thể là JWT. API cũng không nên tin sub hoặc role trong token trước khi xác minh chữ ký và các claim bắt buộc.
+An API should not accept an ID token as an access token simply because both may be JWTs. Nor should an API trust `sub` or `role` inside a token before verifying its signature and required claims.
 
-## 7. Trình duyệt và ứng dụng mobile là môi trường client có giới hạn
+## 7. Browsers and Mobile Apps Are Constrained Client Environments
 
 ### 7.1. Browser
 
-Trình duyệt chạy mã JavaScript và hiển thị giao diện. Người dùng có thể mở Developer Tools, thay request, sửa local state, gọi API trực tiếp hoặc dùng script khác. XSS có thể chạy mã trong origin của ứng dụng và đánh cắp dữ liệu mà JavaScript có quyền đọc.
+Browsers execute JavaScript and render the UI. Users can open Developer Tools, alter requests, modify local state, call APIs directly, or use external scripts. XSS can execute code within the application's origin and steal any data readable by JavaScript.
 
-Do đó:
+Therefore:
 
-- Không coi giá trị hidden input, React state, local storage, URL parameter hoặc nút bị disable là kiểm soát quyền.
-- Không đưa bí mật client hoặc dữ liệu xác thực dài hạn vào bundle.
-- Bảo vệ cookie phiên bằng Secure, HttpOnly, SameSite phù hợp và quản lý vòng đời.
-- Chống XSS bằng output encoding, sanitization đúng ngữ cảnh, CSP và tránh API nguy hiểm; cookie HttpOnly giảm khả năng đọc cookie bằng JavaScript nhưng không ngăn XSS thực hiện request thay người dùng.
-- Nếu dùng cookie tự động gửi theo request, đánh giá CSRF và dùng token/biện pháp chống CSRF phù hợp.
-- Kiểm tra quyền tại backend trên từng endpoint, object và tenant.
+- Do not treat hidden inputs, React state, local storage, URL parameters, or disabled buttons as access controls.
+- Do not place client secrets or long-lived authentication material in the bundle.
+- Protect session cookies with `Secure`, `HttpOnly`, appropriate `SameSite`, and lifecycle management.
+- Prevent XSS via context-aware output encoding, sanitization, CSP, and avoiding dangerous APIs; `HttpOnly` cookies reduce JavaScript cookie reading but do not stop XSS from making requests on the user's behalf.
+- If cookies are automatically sent with requests, assess CSRF and apply appropriate CSRF tokens/defenses.
+- Enforce authorization in the backend for every endpoint, object, and tenant.
 
-### 7.2. Mobile / desktop
+### 7.2. Mobile / Desktop
 
-Ứng dụng mobile/desktop được cài trên thiết bị do người dùng kiểm soát. Binary có thể bị phân tích, instrument, sửa đổi hoặc chạy trên môi trường giả lập. Có thể dùng secure storage, OS keystore, hardware-backed key, app attestation và device posture để tăng mức bảo đảm, nhưng:
+Mobile/desktop apps are installed on devices controlled by users. Binaries can be analyzed, instrumented, modified, or run on emulators. Secure storage, OS keystores, hardware-backed keys, app attestation, and device posture can increase assurance, but:
 
-- Không nhúng một client secret chung cho mọi bản cài.
-- Không coi User-Agent hoặc device ID do app gửi là danh tính được xác thực.
-- Bảo vệ refresh token bằng cơ chế lưu trữ phù hợp; tránh ghi token vào log, clipboard, crash report hoặc backup không an toàn.
-- Sử dụng trình duyệt hệ thống cho luồng OAuth/OIDC khi profile khuyến nghị, thay vì tự dựng form nhập mật khẩu IdP trong ứng dụng.
-- Có chiến lược thu hồi phiên/thiết bị và xử lý khi điện thoại mất hoặc bị root/jailbreak.
+- Do not embed a shared client secret across all installations.
+- Do not treat `User-Agent` or an app-sent device ID as an authenticated identity.
+- Protect refresh tokens with appropriate storage mechanisms; avoid writing tokens to logs, clipboards, crash reports, or insecure backups.
+- Use the system browser for OAuth/OIDC flows when recommended by the profile, rather than building an in-app IdP password entry form.
+- Have a strategy for revoking sessions/devices and handling lost or rooted/jailbroken phones.
 
-## 8. BFF: đưa token ra khỏi JavaScript frontend
+## 8. BFF: Keeping Tokens Out of Frontend JavaScript
 
-**Backend for Frontend (BFF)** là một backend dành riêng cho giao diện web. Browser giữ cookie phiên của BFF; BFF thực hiện luồng OIDC và lưu token ở phía server, sau đó gọi API thay cho browser.
+**Backend for Frontend (BFF)** is a backend dedicated to the web UI. The browser holds a BFF session cookie; the BFF performs the OIDC flow and stores tokens server-side, then calls APIs on behalf of the browser.
 
 ~~~mermaid
 flowchart LR
-    U["User"] --> B["Browser<br/>Không giữ access token dài hạn"]
-    B -->|"Cookie phiên"| F["BFF<br/>Server-side session + token store"]
+    U["User"] --> B["Browser<br/>Does not hold long-lived access tokens"]
+    B -->|"Session cookie"| F["BFF<br/>Server-side session + token store"]
     F <-->|"OIDC"| I["Identity Provider"]
-    F -->|"Access token theo audience"| A["Resource API"]
+    F -->|"Audience-scoped access token"| A["Resource API"]
     A --> D[("Resource data")]
 ~~~
 
-Ưu điểm:
+Benefits:
 
-- Access/refresh token không phải nằm trong JavaScript runtime hoặc local storage.
-- BFF có thể áp dụng chính sách session, đổi token và kiểm soát request tới API.
-- Backend có thể gắn user context đáng tin từ session đã xác thực.
+- Access/refresh tokens do not need to reside in the JavaScript runtime or local storage.
+- The BFF can enforce session policies, rotate tokens, and control requests to APIs.
+- The backend can attach trusted user context derived from an authenticated session.
 
-Rủi ro vẫn còn:
+Remaining risks:
 
-- Cookie phiên là bearer credential; nếu bị đánh cắp, kẻ tấn công có thể dùng phiên.
-- Cookie tự động gửi theo request tạo rủi ro CSRF; BFF cần biện pháp chống CSRF và kiểm tra Origin/Referer phù hợp.
-- XSS vẫn có thể khiến browser gửi request tới BFF dưới phiên của người dùng, dù không đọc được HttpOnly cookie.
-- BFF cần kiểm tra authorization cho từng hành động, không chỉ xác thực cookie.
-- Nếu BFF có quyền service rộng, phải tránh confused deputy: không để client yêu cầu tùy ý hành động mà BFF dùng quyền rộng của nó thực hiện.
+- A session cookie is a bearer credential; if stolen, an attacker can use the session.
+- Cookies sent automatically with requests create CSRF risk; the BFF needs CSRF protections and appropriate `Origin`/`Referer` checks.
+- XSS can still make the browser send requests to the BFF under the user's session, even though it cannot read `HttpOnly` cookies.
+- The BFF must enforce authorization per action, not merely validate the cookie.
+- If the BFF holds broad service privileges, confused deputy risks must be prevented: do not let the client arbitrarily request actions that the BFF executes using its broad privileges.
 
-BFF là một lựa chọn kiến trúc, không phải cơ chế tự động giải quyết mọi rủi ro browser.
+BFF is an architectural choice, not a silver bullet that automatically solves every browser risk.
 
-## 9. Header, IP và dữ liệu client gửi: đâu là nguồn đáng tin?
+## 9. Headers, IPs, and Client-Sent Data: What Is Trusted?
 
-Client có thể gửi:
+A client can send:
 
 ~~~http
 GET /api/accounts/A-104?tenant=T1 HTTP/1.1
@@ -215,71 +215,71 @@ X-Forwarded-For: 10.0.0.5
 Authorization: Bearer <access-token>
 ~~~
 
-Trong ví dụ này, các header X-User-Id, X-Role, X-Tenant-Id và X-Forwarded-For có thể do client tự tạo. Chúng không trở thành sự thật chỉ vì tên nghe có vẻ nội bộ. API phải:
+In this example, `X-User-Id`, `X-Role`, `X-Tenant-Id`, and `X-Forwarded-For` can be forged by the client. They do not become truth just because their names sound internal. The API must:
 
-1. Xác thực access token/session theo cấu hình tin cậy.
-2. Tạo principal từ bằng chứng đã xác minh, không từ X-User-Id.
-3. Tra cứu tenant membership/role từ nguồn dữ liệu đáng tin hoặc claim được phát hành đúng mục đích và còn hiệu lực.
-4. Kiểm tra user có quyền trên account A-104 tại tenant T1 hay không.
-5. Chỉ dùng forwarding header khi request đến từ proxy được tin cậy, proxy đó loại bỏ header client tự gửi và thiết lập giá trị chuẩn.
+1. Validate the access token/session according to trusted configuration.
+2. Construct the principal from verified evidence, not from `X-User-Id`.
+3. Look up tenant membership/roles from a trusted data source or from validly issued, non-expired, purpose-bound claims.
+4. Check whether the user has permission on account `A-104` in tenant `T1`.
+5. Only use forwarding headers when requests arrive from a trusted proxy that strips client-supplied headers and sets canonical values.
 
-### Proxy và API gateway
+### Proxies and API Gateways
 
-Một gateway có thể xác thực token trước backend rồi truyền metadata đã chuẩn hóa. Để backend tin metadata này, cần ràng buộc rõ:
+A gateway may validate tokens in front of the backend and forward normalized metadata. For the backend to trust this metadata, clear constraints are required:
 
-- Backend chỉ nhận traffic từ gateway qua mạng/kênh được kiểm soát hoặc xác thực service-to-service.
-- Gateway xóa header danh tính do client cung cấp và tự tạo header mới sau xác minh.
-- Không có đường truy cập trực tiếp tới backend bỏ qua gateway, hoặc backend vẫn tự kiểm tra bằng chứng.
-- Quy ước về issuer, subject, tenant, audience và thời hạn được thống nhất.
-- Các dịch vụ ghi log actor gốc và service trung gian để có thể truy vết.
+- The backend accepts traffic only from the gateway over controlled networks/channels or service-to-service authentication.
+- The gateway strips client-supplied identity headers and generates fresh headers after verification.
+- There is no direct path to the backend bypassing the gateway, or the backend still verifies evidence itself.
+- Conventions for issuer, subject, tenant, audience, and expiration are aligned.
+- Services log both the original actor and intermediate service for traceability.
 
-Nếu backend cũng có thể nhận request từ Internet hoặc từ một service không tin cậy, không được mặc định header identity do gateway thường dùng là hợp lệ.
+If the backend can also receive requests from the Internet or from an untrusted service, it must not assume headers typically set by the gateway are valid.
 
-## 10. Authentication và authorization ở đúng nơi
+## 10. Authentication and Authorization in the Right Place
 
-**Authentication** thiết lập principal từ credential/session/token đã xác minh. **Authorization** quyết định principal có được làm một hành động trên tài nguyên trong ngữ cảnh hiện tại hay không.
+**Authentication** establishes a principal from verified credentials/sessions/tokens. **Authorization** decides whether that principal is allowed to perform an action on a resource in the current context.
 
-Ví dụ:
+Example:
 
-- Browser gửi userId=A-104 để xem hóa đơn. Server bỏ qua danh tính tự khai và lấy principal từ phiên/token.
-- Server ánh xạ principal tới account A-104.
-- API tải hóa đơn INV-42 và kiểm tra owner, tenant, quyền invoice:read cùng trạng thái nghiệp vụ.
-- Nếu user đăng nhập hợp lệ nhưng hóa đơn thuộc account khác, API từ chối.
+- The browser sends `userId=A-104` to view an invoice. The server ignores the self-asserted identity and derives the principal from the session/token.
+- The server maps the principal to account `A-104`.
+- The API loads invoice `INV-42` and checks owner, tenant, `invoice:read` permission, and business state.
+- If the user is validly logged in but the invoice belongs to another account, the API denies access.
 
-| Lớp | Trách nhiệm | Không nên dựa vào |
+| Layer | Responsibility | Should Not Rely On |
 |---|---|---|
-| Client/UI | Hiển thị, thu thập input, điều hướng | Nút ẩn, role trong state, ID do người dùng tự chọn |
-| Authentication middleware | Xác minh session/token/certificate và thiết lập principal | Header tùy ý, userId trong body |
-| Authorization/service | Kiểm tra hành động, object, tenant và policy | Client đã lọc dữ liệu hoặc “đã đăng nhập là được” |
-| Data access | Truy vấn trong phạm vi được phép | Truy vấn theo ID mà không giới hạn ownership/tenant |
-| Audit | Ghi actor, client/service, resource, action và kết quả | Email/display name làm định danh duy nhất |
+| Client/UI | Display, input collection, navigation | Hidden buttons, roles in state, user-chosen IDs |
+| Authentication middleware | Verify session/token/certificate and establish principal | Arbitrary headers, `userId` in body |
+| Authorization/service | Verify action, object, tenant, and policy | Client-filtered data or “being logged in is enough” |
+| Data access | Query within authorized scope | Querying by ID without ownership/tenant constraints |
+| Audit | Record actor, client/service, resource, action, and outcome | Email/display name as the sole identifier |
 
-Nguyên tắc **deny by default** và **least privilege** cần được thực thi tại server. Nếu có quyền đọc nhưng không có quyền sửa, API PATCH vẫn phải bị từ chối dù UI không hiển thị nút sửa.
+**Deny by default** and **least privilege** must be enforced on the server. If a user has read permission but not edit permission, a `PATCH` API call must still be rejected even if the UI hides the edit button.
 
-## 11. CSRF, CORS và XSS: ba khái niệm không thay thế nhau
+## 11. CSRF, CORS, and XSS: Three Non-Interchangeable Concepts
 
-Các lỗi này thường bị nhầm khi thiết kế trust boundary cho browser:
+These concepts are frequently confused when designing browser trust boundaries:
 
-| Cơ chế | Vấn đề giải quyết | Không giải quyết được |
+| Mechanism | Problem Solved | Does Not Solve |
 |---|---|---|
-| **CSRF protection** | Ngăn trang/site khác lợi dụng trình duyệt gửi request có credential tự động đính kèm (thường cookie) | Không ngăn XSS cùng origin; không thay authorization |
-| **CORS** | Kiểm soát browser JavaScript từ origin nào được đọc response cross-origin theo chính sách | Không phải xác thực user; không phải firewall/API authorization; request vẫn có thể tới server trong một số trường hợp |
-| **XSS protection** | Ngăn mã không tin cậy chạy trong origin ứng dụng | Không thay kiểm tra quyền tại server; HttpOnly không ngăn script dùng browser thực hiện request |
+| **CSRF protection** | Prevents other pages/sites from abusing the browser to send requests with automatically attached credentials (typically cookies) | Does not prevent same-origin XSS; does not replace authorization |
+| **CORS** | Controls which browser JavaScript origins are allowed by policy to read cross-origin responses | Not user authentication; not a firewall/API authorization; requests may still reach the server in some cases |
+| **XSS protection** | Prevents untrusted code from executing within the application's origin | Does not replace server-side permission checks; `HttpOnly` does not stop scripts from using the browser to send requests |
 
-**CSRF:** nếu session được mang bằng cookie, browser có thể tự gửi cookie khi request phù hợp. Cần token chống CSRF hoặc biện pháp tương đương, cấu hình SameSite, kiểm tra Origin/Referer trong ngữ cảnh phù hợp và bảo vệ endpoint thay đổi trạng thái.
+**CSRF:** If sessions are carried via cookies, browsers may automatically attach cookies to matching requests. CSRF tokens or equivalent defenses, `SameSite` configuration, `Origin`/`Referer` checks where appropriate, and protection of state-changing endpoints are required.
 
-**CORS:** chỉ cho phép origin cần thiết, không phản chiếu Origin tùy ý với credentials. CORS không ngăn một attacker gọi endpoint từ server riêng, curl hoặc ứng dụng khác; nó chủ yếu là chính sách của browser về việc script đọc response.
+**CORS:** Only allow necessary origins, and never reflect arbitrary `Origin` headers with credentials. CORS does not stop an attacker from calling endpoints from their own server, `curl`, or another client; it is primarily a browser policy governing whether scripts can read responses.
 
-**XSS:** output encoding theo ngữ cảnh, sanitization, CSP và tránh DOM injection. Nếu script độc hại chạy cùng origin, nó có thể gọi API dưới danh tính người dùng ngay cả khi không đọc được HttpOnly cookie.
+**XSS:** Context-aware output encoding, sanitization, CSP, and avoiding DOM injection. If malicious script runs in the same origin, it can call APIs under the user's identity even if it cannot read `HttpOnly` cookies.
 
-## 12. Service-to-service và “on behalf of”
+## 12. Service-to-Service and “On Behalf Of”
 
-Một backend có thể gọi service khác theo hai cách khác nhau:
+A backend can call another service in two distinct ways:
 
-1. **Service identity:** dịch vụ gọi bằng danh tính máy của chính nó, ví dụ report-service. Quyền phản ánh nhiệm vụ của service.
-2. **Delegated user context:** dịch vụ gọi thay mặt An, với phạm vi được ủy quyền và giới hạn theo An. API nhận cần phân biệt service nào đang thực hiện và user nào là subject được đại diện.
+1. **Service identity:** The service calls using its own machine identity, such as `report-service`. Permissions reflect the service's role.
+2. **Delegated user context:** The service calls on behalf of An, with delegated scope and restrictions based on An. The receiving API must distinguish which service is executing and which user is the represented subject.
 
-Ví dụ:
+Example:
 
 ~~~text
 Actor / caller: report-service
@@ -287,26 +287,26 @@ Subject / user context: account A-104
 Audience: document-api
 Action: document:read
 Resource: DOC-12
-Delegation: report-service được phép đọc DOC-12 thay A-104
+Delegation: report-service is permitted to read DOC-12 on behalf of A-104
 ~~~
 
-Nếu report-service có quyền đọc tất cả tài liệu, nhưng chỉ cần xử lý tài liệu của An, API cần ràng buộc quyền đại diện hoặc dùng token/ủy quyền giới hạn. Không nên nhận X-User-Id: A-104 từ frontend rồi để service sử dụng quyền rộng của mình mà không xác minh delegation.
+If `report-service` has permission to read all documents, yet only needs to process An's documents, the API must bind delegated authority or use scoped tokens/delegation. Do not accept `X-User-Id: A-104` from the frontend and let the service use its broad privileges without verifying delegation.
 
-### Confused deputy
+### Confused Deputy
 
-**Confused deputy** xảy ra khi một thành phần có quyền cao bị lừa dùng quyền của nó cho yêu cầu không được phép của caller. Ví dụ, BFF có service token toàn quyền xuất báo cáo; browser gửi reportId của tenant khác và BFF xuất dữ liệu chỉ vì token service hợp lệ.
+A **confused deputy** occurs when a high-privilege component is tricked into using its privileges for an unauthorized caller's request. For example, a BFF holds a service token with full report-export privileges; the browser submits a `reportId` from another tenant and the BFF exports the data simply because the service token is valid.
 
-Biện pháp:
+Mitigations:
 
-- Xác thực user và client/service riêng.
-- Kiểm tra quyền user đối với tài nguyên và hành động.
-- Giới hạn service token theo audience, scope và thời hạn.
-- Truyền delegation đã xác minh nếu downstream cần biết user gốc.
-- Ghi log cả actor thực hiện và subject được đại diện.
+- Authenticate user and client/service separately.
+- Check user permissions for the resource and action.
+- Restrict service tokens by audience, scope, and lifetime.
+- Propagate verified delegation if downstream services need to know the original user.
+- Log both the acting caller and the represented subject.
 
-## 13. Ví dụ Java/Spring: không lấy principal từ client input
+## 13. Java/Spring Example: Do Not Derive Principal from Client Input
 
-Ví dụ dưới đây giả định API là OAuth2 Resource Server, nhận JWT access token và đã cấu hình issuer/audience cùng bộ xác minh phù hợp.
+The example below assumes the API is an OAuth2 Resource Server receiving JWT access tokens, configured with appropriate issuer/audience and validators.
 
 ~~~java
 @Bean
@@ -321,7 +321,7 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Controller lấy principal từ security context đã xác minh:
+The controller extracts the principal from the verified security context:
 
 ~~~java
 @RestController
@@ -338,8 +338,8 @@ class InvoiceController {
             @PathVariable UUID invoiceId,
             @RequestParam(required = false) String tenantId) {
 
-        // Subject lấy từ token đã được resource-server xác minh.
-        // tenantId từ query chỉ là yêu cầu chọn tenant, phải kiểm tra membership.
+        // Subject comes from the token verified by the resource-server.
+        // tenantId from query is only a tenant selection request; membership must be verified.
         return invoices.read(
             jwt.getIssuer().toString(),
             jwt.getSubject(),
@@ -350,7 +350,7 @@ class InvoiceController {
 }
 ~~~
 
-Tầng service ánh xạ identity và thực thi authorization:
+The service layer maps identity and enforces authorization:
 
 ~~~java
 InvoiceView read(
@@ -378,79 +378,79 @@ InvoiceView read(
 }
 ~~~
 
-Đây là ví dụ khung, các repository, policy và kiểu dữ liệu thuộc ứng dụng. Trong thực tế cần kiểm tra aud cho đúng API, trạng thái account, tenant membership, quyền ở cấp đối tượng và các claim cần thiết. Không nên chỉ dựa vào sub nếu hệ thống có nhiều issuer; dùng cặp issuer + subject đã xác minh để ánh xạ.
+This is a skeletal example; repositories, policies, and types belong to the application. In practice, you must verify `aud` for the API, account status, tenant membership, object-level permissions, and required claims. Do not rely solely on `sub` if the system supports multiple issuers; use the verified `(issuer, subject)` pair for mapping.
 
-### Cấu hình browser dùng cookie
+### Browser Cookie Configuration
 
-Nếu ứng dụng dùng session cookie, cần cân nhắc:
+If the application uses session cookies, consider:
 
 ~~~text
 Set-Cookie: __Host-session=<opaque-session-id>;
             Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Đây là minh họa thuộc tính cookie, không phải cấu hình hoàn chỉnh cho mọi kiến trúc. Prefix __Host- có các điều kiện riêng về Secure, Path và Domain; SameSite cần chọn theo luồng đăng nhập/redirect và yêu cầu ứng dụng. Endpoint thay đổi trạng thái vẫn cần đánh giá CSRF, và server phải rotate session sau khi đăng nhập để chống session fixation.
+This illustrates cookie attributes, not a complete configuration for every architecture. The `__Host-` prefix imposes specific requirements on `Secure`, `Path`, and `Domain`; `SameSite` must be chosen based on login/redirect flows and application requirements. State-changing endpoints still require CSRF evaluation, and the server must rotate the session after login to prevent session fixation.
 
-## 14. Các sai lầm phổ biến
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Xem client_id là danh tính user | Mọi người dùng cùng app bị gộp thành một principal | Tách client identity khỏi user identity |
-| Đặt client_secret trong SPA/mobile | Secret bị trích xuất và dùng để giả mạo client | Dùng public client + PKCE; secret chỉ ở backend |
-| Tin X-User-Id, X-Role do client gửi | User spoofing, privilege escalation | Lấy principal từ security context sau xác thực; role từ nguồn tin cậy |
-| Chỉ ẩn nút trên UI để bảo vệ chức năng | Gọi API trực tiếp vẫn thực hiện được | Authorization server-side ở từng endpoint/action |
-| Cho BFF dùng service token rộng mà không kiểm tra user | Confused deputy, truy cập chéo tenant | Kiểm tra user authorization và delegation |
-| Dùng ID token gọi API | Nhầm mục đích token, audience và quyền | Dùng access token dành cho resource API |
-| Cho CORS thay thế authorization | API có thể bị gọi ngoài browser hoặc bởi client khác | Xác thực và phân quyền ở API |
-| Bỏ CSRF vì đã có CORS | Cookie tự gửi vẫn có thể bị lạm dụng | Thiết kế CSRF protection theo cách truyền credential |
-| Tin IP/User-Agent để nhận diện user | Giả mạo, NAT, proxy, thiết bị dùng chung | Dùng IP/UA làm tín hiệu phụ, không làm principal |
-| Không rotate session sau login | Session fixation | Tạo session ID mới sau xác thực và thay đổi mức quyền |
-| Chỉ xác thực ở gateway, backend có đường gọi trực tiếp | Bypass gateway và giả mạo metadata | Bảo vệ service channel và xác minh context ở backend |
+| Treating `client_id` as user identity | All users of the same app collapse into one principal | Separate client identity from user identity |
+| Putting `client_secret` in SPA/mobile | Secret is extracted and used to spoof the client | Use public client + PKCE; keep secrets on the backend |
+| Trusting client-sent `X-User-Id`, `X-Role` | User spoofing, privilege escalation | Derive principal from security context after authentication; get roles from trusted sources |
+| Only hiding UI buttons to protect functionality | Direct API calls still succeed | Server-side authorization on every endpoint/action |
+| Letting BFF use a broad service token without checking user | Confused deputy, cross-tenant access | Enforce user authorization and delegation |
+| Using ID tokens to call APIs | Token purpose, audience, and privilege confusion | Use access tokens scoped to the resource API |
+| Letting CORS substitute for authorization | API can be called outside browsers or by other clients | Authenticate and authorize at the API |
+| Skipping CSRF because CORS is enabled | Auto-sent cookies can still be abused | Design CSRF protection based on credential transport |
+| Trusting IP/User-Agent to identify users | Spoofing, NAT, proxies, shared devices | Use IP/UA as secondary signals, never as principal |
+| Not rotating session after login | Session fixation | Generate a new session ID upon authentication and privilege changes |
+| Authenticating only at the gateway while backend has direct access paths | Gateway bypass and metadata spoofing | Secure service channels and verify context in the backend |
 
-## 15. Ma trận kiểm thử ranh giới user/client
+## 15. User/Client Boundary Test Matrix
 
-Giả sử user An thuộc tenant T1, user Bình thuộc tenant T2; client web portal là public-facing và backend BFF là confidential service.
+Suppose user An belongs to tenant `T1`, user Bình belongs to tenant `T2`; the web portal client is public-facing and the BFF backend is a confidential service.
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Result |
 |---|---|
-| Client gửi X-User-Id: admin nhưng token/session là An | Principal vẫn là An; không nâng quyền |
-| Client đổi tenantId=T1 thành T2 | Server kiểm tra membership; An không được tự chuyển sang T2 |
-| Client thay invoice ID trong URL thành hóa đơn của Bình | Authorization từ chối hoặc ẩn sự tồn tại theo policy |
-| Public client gửi client_secret giả | Không được coi secret là bằng chứng user; public client dùng PKCE |
-| Token có aud dành cho API khác | Resource API từ chối |
-| ID token được gửi vào API thay access token | API từ chối sai loại/audience token |
-| Client tự đặt X-Forwarded-For thành IP nội bộ | Ingress bỏ/ghi đè; backend chỉ nhận metadata từ proxy tin cậy |
-| Request có cookie hợp lệ nhưng thiếu CSRF token tại endpoint yêu cầu | Từ chối theo chính sách CSRF |
-| CORS cho phép origin lạ với credentials | Kiểm thử cấu hình phải thất bại; không phản chiếu origin tùy ý |
-| XSS chạy trong origin ứng dụng | CSP/output encoding ngăn; HttpOnly giảm đọc cookie nhưng API vẫn cần authorization |
-| BFF nhận request xem dữ liệu tenant khác | BFF kiểm tra quyền user/delegation, không dùng service privilege một cách mù quáng |
-| Gateway xác thực nhưng backend có đường truy cập trực tiếp | Backend vẫn được bảo vệ; không tin header nếu caller không phải gateway được xác minh |
-| Đăng nhập thành công bằng IdP rồi session được tái sử dụng sau logout | Phiên bị thu hồi/hết hạn theo policy; session ID cũ không tiếp tục hợp lệ |
-| Role trong local storage bị sửa thành ADMIN | Backend không thay đổi quyền theo client state |
+| Client sends `X-User-Id: admin` while token/session belongs to An | Principal remains An; no privilege escalation |
+| Client changes `tenantId=T1` to `T2` | Server checks membership; An cannot self-switch to `T2` |
+| Client replaces `invoiceId` in URL with Bình's invoice | Authorization denies or hides existence per policy |
+| Public client sends fake `client_secret` | Secret is not treated as user proof; public client uses PKCE |
+| Token has `aud` meant for a different API | Resource API rejects |
+| ID token sent to API instead of access token | API rejects wrong token type/audience |
+| Client sets `X-Forwarded-For` to an internal IP | Ingress strips/overwrites; backend only accepts metadata from trusted proxy |
+| Request has valid cookie but lacks CSRF token on required endpoint | Rejected per CSRF policy |
+| CORS allows unknown origin with credentials | Configuration test must fail; never reflect arbitrary origins |
+| XSS executes inside application origin | CSP/output encoding prevents it; `HttpOnly` limits cookie reads, yet API still requires authorization |
+| BFF receives request to view another tenant's data | BFF verifies user/delegation permissions, does not blindly use service privileges |
+| Gateway authenticates, but backend has direct access path | Backend remains protected; headers are not trusted unless caller is verified gateway |
+| Successful IdP login, then session reused after logout | Session is revoked/expired per policy; old session ID no longer valid |
+| Role in local storage modified to `ADMIN` | Backend does not elevate privileges based on client state |
 
-Ngoài status code, cần kiểm tra **tác động thực tế**: database có bị đọc/sửa không, response có chứa dữ liệu ngoài tenant không, token có lọt vào log không, audit ghi đúng actor và user được đại diện không.
+Beyond HTTP status codes, verify **actual impact**: was the database read or modified, did the response leak cross-tenant data, did tokens leak into logs, and did audit logs record both the true actor and the represented user?
 
-## 16. Quy trình thiết kế khi có user và nhiều client
+## 16. Design Workflow for Users and Multiple Clients
 
-Trước khi thêm một client mới hoặc endpoint mới, hãy xác định:
+Before adding a new client or endpoint, determine:
 
-1. **Ai là user/subject?** Người dùng, service account, thiết bị hay tác vụ nền?
-2. **Client nào gửi request?** Browser, mobile, backend hay service khác? Nó là public hay confidential?
-3. **Client chứng minh danh tính bằng gì?** Client ID, secret, certificate, private key hoặc mTLS? Phương thức có phù hợp khả năng giữ bí mật không?
-4. **User chứng minh danh tính bằng gì?** Session, access token, OIDC login, passkey/MFA hoặc certificate?
-5. **Request đi qua những ranh giới nào?** Proxy, gateway, BFF, API và database có cùng hiểu đúng nguồn context không?
-6. **Ai được quyền làm gì?** Kiểm tra action, resource, tenant, ownership và trạng thái ở server.
-7. **Credential/session được lưu và thu hồi ở đâu?** Cookie, token store, device keystore, secret manager; có rotation, timeout, logout và revocation không?
-8. **Có đường vòng nào?** API trực tiếp, header giả, tenant khác, job nền hoặc service token rộng có thể bỏ qua policy không?
-9. **Audit có phân biệt actor và subject không?** Ghi rõ user gốc, client/service thực hiện, tài nguyên, action và kết quả.
+1. **Who is the user/subject?** Human user, service account, device, or background job?
+2. **Which client sends the request?** Browser, mobile, backend, or another service? Is it public or confidential?
+3. **How does the client prove its identity?** Client ID, secret, certificate, private key, or mTLS? Does the method match its secrecy capability?
+4. **How does the user prove their identity?** Session, access token, OIDC login, passkey/MFA, or certificate?
+5. **Which boundaries does the request cross?** Do proxy, gateway, BFF, API, and database agree on the authoritative context source?
+6. **Who is authorized to do what?** Enforce action, resource, tenant, ownership, and state checks on the server.
+7. **Where are credentials/sessions stored and revoked?** Cookies, token stores, device keystores, secret managers; are rotation, timeout, logout, and revocation in place?
+8. **Are there bypass paths?** Could direct API calls, spoofed headers, other tenants, background jobs, or broad service tokens circumvent policy?
+9. **Does auditing distinguish actor and subject?** Record original user, executing client/service, resource, action, and outcome.
 
-## 17. Ghi nhớ trọng tâm
+## 17. Key Takeaways
 
-- **User và client là hai thực thể khác nhau.** User là chủ thể nghiệp vụ; client là phần mềm gửi yêu cầu. Một client có thể phục vụ nhiều user, một user có thể dùng nhiều client.
-- **Client ID/client authentication không chứng minh danh tính người dùng.** Public client không thể giữ secret dùng chung an toàn; confidential client vẫn phải xác thực user và phân quyền user riêng.
-- **Client là một ranh giới đầu vào cần kiểm chứng.** Không tin role, user ID, tenant, IP hoặc trạng thái UI do client tự khai.
-- **Authentication tạo principal từ bằng chứng đã xác minh; authorization kiểm tra hành động và tài nguyên.** Cả hai phải được thực thi phía server.
-- **Browser/mobile, BFF, gateway và backend có mức tin cậy khác nhau.** Phân biệt user identity, client identity, device identity và service identity; quản lý token, session, CSRF, CORS và XSS đúng vai trò.
-- **Khi service gọi thay user, cần delegation và least privilege.** Tránh confused deputy bằng cách kiểm tra quyền user và giới hạn quyền service.
+- **User and client are two distinct entities.** The user is the business subject; the client is the software sending requests. One client can serve many users, and one user can use many clients.
+- **Client ID/client authentication does not prove user identity.** Public clients cannot safely hold shared secrets; confidential clients must still authenticate users and authorize them separately.
+- **The client is an untrusted input boundary requiring verification.** Never trust client-asserted roles, user IDs, tenants, IPs, or UI states.
+- **Authentication builds the principal from verified evidence; authorization checks actions and resources.** Both must be enforced server-side.
+- **Browser/mobile, BFF, gateway, and backend have different trust levels.** Distinguish user identity, client identity, device identity, and service identity; manage tokens, sessions, CSRF, CORS, and XSS appropriately.
+- **When services call on behalf of users, enforce delegation and least privilege.** Avoid confused deputy by checking user permissions and scoping service privileges.
 
-Thiết kế đúng mối quan hệ user/client giúp hệ thống không nhầm “ứng dụng hợp lệ đang gọi” với “người dùng hợp lệ có quyền”. Mỗi ranh giới cần một nguồn danh tính, một cơ chế xác minh và một quyết định quyền có thể kiểm tra được.
+Designing the user/client relationship properly prevents the system from confusing “a valid application is calling” with “an authorized user is acting.” Each boundary requires a clear identity source, a verification mechanism, and a testable authorization decision.

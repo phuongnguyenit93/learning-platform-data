@@ -1,44 +1,44 @@
-# Điểm lắng nghe công khai (Public listener)
+# Public Listener
 
-Public listener là dịch vụ mạng chấp nhận kết nối từ một vùng mạng không hoàn toàn tin cậy, thường là Internet hoặc mạng đối tác bên ngoài. Một listener có thể là cổng HTTPS của website, API gateway, VPN endpoint, mail gateway, DNS resolver có chủ đích công khai, dịch vụ SSH quản trị hoặc load balancer chuyển tiếp tới ứng dụng phía sau. Việc một cổng đang mở không tự động có nghĩa là có lỗ hổng, nhưng mỗi listener mở rộng số đường mà bên ngoài có thể gửi dữ liệu, kích hoạt xử lý và tương tác với hệ thống.
+A public listener is a network service that accepts connections from a network zone that is not fully trusted, typically the Internet or an external partner network. A listener may be a website's HTTPS port, an API gateway, a VPN endpoint, a mail gateway, an intentionally public DNS resolver, an administrative SSH service, or a load balancer forwarding traffic to backend applications. An open port does not automatically imply a vulnerability, but every listener expands the paths through which external actors can send data, trigger processing, and interact with the system.
 
-Bề mặt tấn công không chỉ là danh sách port. Nó bao gồm địa chỉ IP và interface đang bind, IPv4/IPv6, hostname và DNS record, giao thức, TLS termination, firewall và security group, load balancer, reverse proxy, WAF, backend target, xác thực, giới hạn tài nguyên và nhóm chịu trách nhiệm. Một dịch vụ có thể không trực tiếp bind ra Internet nhưng vẫn trở thành public thông qua NAT, ingress controller, tunnel hoặc cấu hình load balancer.
+The attack surface is not merely a list of ports. It encompasses the bound IP address and interface, IPv4/IPv6, hostnames and DNS records, protocols, TLS termination, firewalls and security groups, load balancers, reverse proxies, WAFs, backend targets, authentication, resource limits, and the responsible team. A service may not bind directly to the Internet yet still become public through NAT, an ingress controller, a tunnel, or a load balancer configuration.
 
-Mục tiêu của rà soát public listener là biết chính xác dịch vụ nào có thể được truy cập từ đâu, vì lý do nghiệp vụ nào, qua chuỗi thành phần nào và ai chịu trách nhiệm. Từ đó có thể loại bỏ listener không cần thiết, giới hạn nguồn truy cập, giảm quyền của dịch vụ, bảo vệ giao thức và phát hiện thay đổi ngoài dự kiến.
+The goal of reviewing public listeners is to know precisely which service is reachable from where, for what business reason, through which chain of components, and who owns it. From there, teams can remove unnecessary listeners, restrict access sources, reduce service privileges, protect protocols, and detect unexpected changes.
 
-## 1. Public listener trong bề mặt tấn công mạng
+## 1. Public listeners in the network attack surface
 
-Listener là tiến trình hoặc thành phần mạng chờ kết nối trên một địa chỉ và cổng cụ thể. Một listener có thể được tạo bởi ứng dụng, web server, database, agent quản trị, container, load balancer hoặc thiết bị mạng.
+A listener is a process or network component waiting for connections on a specific address and port. A listener may be created by an application, web server, database, management agent, container, load balancer, or network device.
 
-Ví dụ thường gặp:
+Common examples:
 
-- HTTPS trên TCP/443 cho website hoặc API.
-- HTTP trên TCP/80 để redirect hoặc phục vụ nội dung được giới hạn.
-- SSH trên TCP/22 cho quản trị máy chủ.
-- VPN endpoint cho truy cập từ xa.
-- SMTP gateway hoặc mail relay.
-- DNS authoritative server.
-- Endpoint của API gateway hoặc ingress controller.
-- Dịch vụ quản trị của firewall, hypervisor hoặc thiết bị lưu trữ.
-- UDP listener cho DNS, VPN, QUIC hoặc giao thức chuyên biệt.
+- HTTPS on TCP/443 for websites or APIs.
+- HTTP on TCP/80 for redirects or serving restricted content.
+- SSH on TCP/22 for server administration.
+- VPN endpoints for remote access.
+- SMTP gateways or mail relays.
+- Authoritative DNS servers.
+- API gateway or ingress controller endpoints.
+- Management services for firewalls, hypervisors, or storage appliances.
+- UDP listeners for DNS, VPN, QUIC, or specialized protocols.
 
-Cần phân biệt:
+Important distinctions:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Listening socket | Socket mà tiến trình đang chờ kết nối |
-| Bind address | Địa chỉ interface mà socket gắn vào |
-| Port | Điểm nhận kết nối trong một giao thức vận chuyển |
-| Public exposure | Khả năng truy cập từ vùng mạng bên ngoài theo đường mạng thực tế |
-| Ingress rule | Quy tắc cho phép lưu lượng đi vào |
-| Backend target | Dịch vụ nhận lưu lượng sau proxy hoặc load balancer |
-| Service owner | Nhóm chịu trách nhiệm về mục đích và rủi ro của listener |
+| Listening socket | The socket on which a process is waiting for connections |
+| Bind address | The interface address to which the socket is bound |
+| Port | The connection reception point within a transport protocol |
+| Public exposure | Reachability from an external network zone along actual network paths |
+| Ingress rule | A rule permitting inbound traffic |
+| Backend target | The service receiving traffic behind a proxy or load balancer |
+| Service owner | The team responsible for the listener's purpose and risk |
 
-Một socket bind vào `127.0.0.1` thường chỉ nhận kết nối loopback trên host; bind vào `0.0.0.0` thường nhận trên mọi interface IPv4; bind vào `::` có hành vi phụ thuộc cấu hình IPv6 và hệ điều hành. Tuy nhiên, bind address không đủ để kết luận public exposure: cần xem routing, NAT, firewall, cloud rules và proxy.
+A socket bound to `127.0.0.1` typically accepts only loopback connections on the host; one bound to `0.0.0.0` typically listens on all IPv4 interfaces; binding to `::` behaves depending on the IPv6 configuration and operating system. However, the bind address alone is insufficient to determine public exposure: routing, NAT, firewalls, cloud rules, and proxies must also be examined.
 
-## 2. Chuỗi phơi lộ từ Internet tới dịch vụ
+## 2. Exposure chain from the Internet to the service
 
-Để xác định listener thực sự public, lần theo đường đi của kết nối từ nguồn bên ngoài tới tiến trình nhận request.
+To determine whether a listener is truly public, trace the connection path from the external source to the receiving process.
 
 ~~~mermaid
 flowchart LR
@@ -52,517 +52,516 @@ flowchart LR
     B --> R[(Data store)]
 ~~~
 
-Ở mỗi chặng cần xác minh:
+At each hop, verify:
 
-- Địa chỉ và hostname mà client có thể phân giải.
-- Địa chỉ đích và cổng được công bố.
-- Giao thức vận chuyển và giao thức ứng dụng.
-- Firewall, ACL, security group và route liên quan.
-- Thành phần nào kết thúc TLS.
-- Header hoặc identity nào được proxy chuyển tiếp.
-- Backend có thể được truy cập trực tiếp ngoài proxy không.
-- Health check, admin path và debug endpoint có bị public không.
+- The addresses and hostnames that clients can resolve.
+- The published destination address and port.
+- The transport protocol and application protocol.
+- Relevant firewalls, ACLs, security groups, and routes.
+- Which component terminates TLS.
+- Which headers or identities are forwarded by proxies.
+- Whether the backend can be reached directly outside the proxy.
+- Whether health checks, admin paths, or debug endpoints are publicly exposed.
 
-Không chỉ kiểm tra sơ đồ thiết kế. Cấu hình runtime có thể khác tài liệu do thay đổi DNS, NAT, ingress, security group hoặc triển khai tạm thời.
+Do not inspect design diagrams alone. Runtime configuration may differ from documentation due to changes in DNS, NAT, ingress, security groups, or temporary deployments.
 
-## 3. Lập inventory public listener
+## 3. Building a public listener inventory
 
-Tạo danh mục thống nhất giữa tài sản, listener, hostname và owner. Inventory nên bao gồm cả listener IPv4 và IPv6, TCP và UDP, production và môi trường phi production.
+Create a unified catalog linking assets, listeners, hostnames, and owners. The inventory should cover both IPv4 and IPv6 listeners, TCP and UDP, and both production and non-production environments.
 
-Các nguồn cần đối chiếu:
+Sources to cross-check:
 
-- Cloud asset inventory và API của nhà cung cấp.
-- Firewall, router, NAT gateway và load balancer configuration.
-- DNS zone và certificate inventory.
-- Kubernetes Service, Ingress, Gateway API và node port.
-- Container port mapping và orchestrator configuration.
-- Host network socket inventory và service manager.
-- Reverse proxy, web server và API gateway config.
-- VPN, bastion, remote access và management plane.
-- External attack surface monitoring được phê duyệt.
-- CMDB, service catalog và deployment manifest.
+- Cloud asset inventories and provider APIs.
+- Firewall, router, NAT gateway, and load balancer configurations.
+- DNS zones and certificate inventories.
+- Kubernetes Services, Ingresses, Gateway API resources, and node ports.
+- Container port mappings and orchestrator configurations.
+- Host network socket inventories and service managers.
+- Reverse proxy, web server, and API gateway configurations.
+- VPNs, bastions, remote access systems, and management planes.
+- Approved external attack surface monitoring.
+- CMDBs, service catalogs, and deployment manifests.
 
-Trường thông tin tối thiểu:
+Minimum fields:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Listener ID | Mã định danh duy nhất |
-| Asset / hostname | Máy chủ, IP, domain hoặc service |
-| Bind address | Interface và địa chỉ đang lắng nghe |
-| IP family | IPv4, IPv6 hoặc dual-stack |
-| Transport | TCP, UDP hoặc giao thức khác |
-| Port | Cổng lắng nghe |
-| Application protocol | HTTP, HTTPS, SSH, DNS, SMTP, VPN... |
-| Exposure source | Internet, partner, VPN, internal hoặc restricted |
-| Entry component | Firewall, LB, proxy, ingress hoặc NAT |
-| Backend target | Service và port đích |
-| TLS | Nơi kết thúc TLS và phiên bản được hỗ trợ |
-| Authentication | Cơ chế xác thực và policy |
-| Owner | Nhóm kỹ thuật và owner nghiệp vụ |
-| Business purpose | Lý do listener cần tồn tại |
+| Listener ID | Unique identifier |
+| Asset / hostname | Host, IP, domain, or service |
+| Bind address | Listening interface and address |
+| IP family | IPv4, IPv6, or dual-stack |
+| Transport | TCP, UDP, or other protocol |
+| Port | Listening port |
+| Application protocol | HTTP, HTTPS, SSH, DNS, SMTP, VPN, etc. |
+| Exposure source | Internet, partner, VPN, internal, or restricted |
+| Entry component | Firewall, LB, proxy, ingress, or NAT |
+| Backend target | Target service and port |
+| TLS | Where TLS is terminated and supported versions |
+| Authentication | Authentication mechanism and policy |
+| Owner | Technical team and business owner |
+| Business purpose | Reason the listener needs to exist |
 | Environment | Production, staging, development |
-| Review date | Ngày rà soát và bằng chứng |
+| Review date | Review date and evidence |
 
-Không lưu private key, credential hoặc secret vào inventory. Nếu một trường chưa xác minh, ghi rõ unknown và tạo công việc điều tra thay vì suy đoán.
+Do not store private keys, credentials, or secrets in the inventory. If a field has not been verified, mark it explicitly as unknown and create an investigation task rather than guessing.
 
-## 4. Phát hiện listener và xác minh exposure
+## 4. Listener discovery and exposure verification
 
-Phát hiện cần kết hợp cấu hình khai báo và trạng thái runtime. Cấu hình có thể cho biết ý định; trạng thái runtime cho biết socket thực sự đang mở; kiểm tra từ vùng mạng bên ngoài xác nhận đường truy cập.
+Discovery must combine declarative configuration with runtime state. Configuration reflects intent; runtime state shows which sockets are actually open; testing from an external network zone confirms reachability.
 
-Các góc nhìn:
+Perspectives:
 
-1. **Host view:** tiến trình nào đang listen, trên địa chỉ và port nào?
-2. **Platform view:** container, pod, VM hoặc service nào công bố port?
-3. **Network view:** route, NAT, firewall và security group có cho phép kết nối không?
-4. **Edge view:** DNS, CDN, load balancer và proxy có chuyển tiếp request không?
-5. **External view:** từ điểm kiểm tra được phê duyệt, hostname hoặc IP nào thực sự có thể truy cập?
+1. **Host view:** Which process is listening, on which address and port?
+2. **Platform view:** Which container, pod, VM, or service publishes the port?
+3. **Network view:** Do routes, NAT, firewalls, and security groups allow connections?
+4. **Edge view:** Do DNS, CDN, load balancers, and proxies forward requests?
+5. **External view:** From an approved test point, which hostnames or IPs are actually reachable?
 
-Ví dụ lệnh kiểm kê cục bộ có thể dùng công cụ quản trị hệ điều hành để liệt kê socket và process owner. Với kiểm tra từ bên ngoài, cần dùng phạm vi hostname/IP và tốc độ đã được chủ sở hữu phê duyệt. Tránh quét diện rộng hoặc gửi payload khai thác vào hệ thống không thuộc phạm vi.
+Local inventory commands can use operating system administration tools to list sockets and process owners. For external checks, use the hostname/IP scope and rate approved by the asset owner. Avoid broad scanning or sending exploit payloads to out-of-scope systems.
 
-Một port xuất hiện trong cấu hình chưa chắc reachable; ngược lại, một listener không có trong CMDB vẫn có thể được công bố qua NAT hoặc load balancer. So sánh hai chiều giúp phát hiện shadow service và exposure ngoài ý muốn.
+A port appearing in configuration may not be reachable; conversely, a listener absent from the CMDB may still be exposed via NAT or a load balancer. Bidirectional comparison helps detect shadow services and unintended exposure.
 
-## 5. Bind address và interface
+## 5. Bind address and interface
 
-Bind address xác định interface hoặc địa chỉ mà listener nhận kết nối. Cấu hình quá rộng có thể làm dịch vụ quản trị hoặc backend vô tình nhận kết nối trên interface public.
+The bind address determines the interface or address on which a listener accepts connections. Overly broad configuration can cause administrative or backend services to inadvertently accept connections on a public interface.
 
-Các dạng thường gặp:
+Common patterns:
 
-| Bind address | Ý nghĩa phổ biến | Cần xác minh |
+| Bind address | Common meaning | Must verify |
 |---|---|---|
-| `127.0.0.1` | Loopback IPv4 | Proxy local hoặc port forwarding có công bố dịch vụ không |
-| `::1` | Loopback IPv6 | Cấu hình dual-stack của host |
-| `0.0.0.0` | Mọi interface IPv4 | Firewall và interface nào có route public |
-| `::` | Wildcard IPv6 | Hệ điều hành có nhận cả IPv4-mapped connection không |
-| Private IP cụ thể | Interface nội bộ | NAT hoặc routing có đưa traffic từ ngoài vào không |
-| Public IP cụ thể | Interface public | Ingress policy, source restriction và owner |
+| `127.0.0.1` | IPv4 loopback | Whether a local proxy or port forwarding exposes the service |
+| `::1` | IPv6 loopback | Host dual-stack configuration |
+| `0.0.0.0` | All IPv4 interfaces | Firewalls and which interfaces have public routes |
+| `::` | IPv6 wildcard | Whether the OS also accepts IPv4-mapped connections |
+| Specific private IP | Internal interface | Whether NAT or routing brings external traffic in |
+| Specific public IP | Public interface | Ingress policy, source restrictions, and owner |
 
-Nguyên tắc:
+Principles:
 
-- Bind vào loopback hoặc interface riêng khi dịch vụ chỉ cần được truy cập nội bộ trên host.
-- Bind vào private interface khi chỉ workload hoặc mạng nội bộ cần kết nối.
-- Chỉ bind public interface khi có nhu cầu công khai được phê duyệt.
-- Không dùng wildcard mặc định cho dịch vụ quản trị.
-- Xác minh hành vi IPv4/IPv6 của runtime và hệ điều hành.
-- Kiểm tra port mapping trong container và host network.
-- Đối chiếu bind address với firewall; không coi firewall là lý do để bind rộng không cần thiết.
+- Bind to loopback or a local-only interface when the service only needs local access on the host.
+- Bind to a private interface when only internal workloads or networks need to connect.
+- Bind to a public interface only when there is an approved public requirement.
+- Do not use wildcard bindings by default for administrative services.
+- Verify IPv4/IPv6 behavior of the runtime and operating system.
+- Check port mappings in containers and host networking.
+- Cross-check bind addresses against firewalls; do not treat a firewall as a reason to bind unnecessarily broadly.
 
-Một service bind vào private address vẫn có thể public nếu NAT, tunnel hoặc reverse proxy chuyển tiếp traffic. Cần xem toàn bộ đường mạng.
+A service bound to a private address can still become public if NAT, a tunnel, or a reverse proxy forwards traffic to it. Inspect the entire network path.
 
-## 6. IPv4, IPv6 và dual-stack
+## 6. IPv4, IPv6, and dual-stack
 
-IPv6 có thể tạo đường truy cập khác IPv4. Một hệ thống được kiểm soát chặt trên IPv4 vẫn có thể public qua IPv6 nếu firewall, DNS hoặc listener IPv6 chưa được cấu hình tương đương.
+IPv6 can create access paths distinct from IPv4. A system tightly controlled over IPv4 may still be publicly exposed over IPv6 if IPv6 firewalls, DNS, or listeners are not configured equivalently.
 
-Rà soát:
+Review:
 
-- Bản ghi DNS A và AAAA.
-- Public IPv4 và IPv6 address trên interface.
-- Listener bind vào wildcard IPv6.
-- Security group và network ACL cho từng IP family.
-- Firewall host và network firewall.
-- Route table và prefix delegation.
-- Load balancer dual-stack.
-- VPN và management endpoint.
-- Log có phân biệt địa chỉ nguồn IPv4 và IPv6.
+- DNS A and AAAA records.
+- Public IPv4 and IPv6 addresses on interfaces.
+- Listeners bound to the IPv6 wildcard.
+- Security groups and network ACLs for each IP family.
+- Host firewalls and network firewalls.
+- Route tables and prefix delegation.
+- Dual-stack load balancers.
+- VPN and management endpoints.
+- Whether logs distinguish IPv4 and IPv6 source addresses.
 
-Không giả định firewall IPv4 tự động áp dụng cho IPv6. Nếu tổ chức chưa hỗ trợ IPv6 cho dịch vụ, cần tắt hoặc chặn exposure IPv6 theo chính sách thay vì để một đường truy cập không được quản lý.
+Do not assume IPv4 firewall rules automatically apply to IPv6. If the organization does not yet support IPv6 for a service, disable or block IPv6 exposure according to policy rather than leaving an unmanaged access path.
 
-## 7. DNS và hostname công khai
+## 7. Public DNS and hostnames
 
-DNS không trực tiếp mở socket nhưng công bố cách client tìm tới listener và có thể làm lộ tài sản hoặc tạo đường truy cập ngoài dự kiến.
+DNS does not directly open sockets, but it advertises how clients locate listeners and can reveal assets or create unexpected access paths.
 
-Kiểm tra:
+Check:
 
-- A, AAAA, CNAME, ALIAS và record liên quan.
-- Subdomain cũ hoặc không còn owner.
+- A, AAAA, CNAME, ALIAS, and related records.
+- Legacy subdomains or those without an active owner.
 - Wildcard DNS.
-- Hostname staging, test, admin và debug.
-- Record trỏ tới IP hoặc load balancer đã ngừng sử dụng.
-- DNS delegation và quyền cập nhật zone.
-- Split-horizon DNS giữa nội bộ và Internet.
-- Certificate SAN có hostname không còn cần thiết.
-- Dangling CNAME có nguy cơ bị chiếm nếu dịch vụ đích bị gỡ.
+- Staging, test, admin, and debug hostnames.
+- Records pointing to decommissioned IPs or load balancers.
+- DNS delegation and zone update permissions.
+- Split-horizon DNS between internal networks and the Internet.
+- Certificate SANs containing hostnames that are no longer needed.
+- Dangling CNAMEs at risk of takeover if the target service is removed.
 
-Một hostname không được quảng bá vẫn có thể truy cập nếu DNS record còn tồn tại hoặc người dùng biết IP. Việc bỏ record cần phối hợp với certificate, load balancer, monitoring và consumer phụ thuộc.
+An unadvertised hostname remains reachable if its DNS record still exists or if users know the IP. Removing records must be coordinated with certificates, load balancers, monitoring, and dependent consumers.
 
-## 8. Port, protocol và dịch vụ mặc định
+## 8. Ports, protocols, and default services
 
-Mỗi listener cần có mục đích rõ ràng và giao thức được hỗ trợ. Port number không chứng minh dịch vụ là gì; dịch vụ có thể chạy trên port không chuẩn hoặc nhiều giao thức có thể được tunnel qua cùng port.
+Every listener must have a clear purpose and a supported protocol. A port number does not prove what service is running; services can run on non-standard ports or multiple protocols can be tunneled over the same port.
 
-Cần kiểm tra:
+Check:
 
-- Service/process thực tế sở hữu socket.
-- Protocol và phiên bản được hỗ trợ.
-- Port có cần public hay chỉ cần nội bộ.
-- Giao thức plaintext có còn được bật không.
-- Service banner có tiết lộ phiên bản hoặc thông tin không cần thiết.
-- Default endpoint, sample app và test route có tồn tại không.
-- Admin console hoặc metrics endpoint có bị công bố không.
-- Dịch vụ có cơ chế rate limit và connection limit không.
+- The actual service/process owning the socket.
+- Supported protocols and versions.
+- Whether the port needs to be public or internal only.
+- Whether plaintext protocols remain enabled.
+- Whether service banners disclose versions or unnecessary information.
+- Whether default endpoints, sample apps, or test routes exist.
+- Whether admin consoles or metrics endpoints are exposed.
+- Whether the service enforces rate limits and connection limits.
 
-Loại bỏ dịch vụ mặc định, demo, debug và listener không có owner. Nếu cần một protocol legacy, ghi nhận ngoại lệ, giới hạn nguồn, giám sát và kế hoạch thay thế.
+Remove default, demo, and debug services as well as ownerless listeners. If a legacy protocol is required, document an exception, restrict sources, monitor it, and establish a replacement plan.
 
-## 9. Firewall, security group và network ACL
+## 9. Firewalls, security groups, and network ACLs
 
-Firewall và cloud security group quyết định nguồn nào được phép kết nối tới listener. Quy tắc nên mô tả rõ source, destination, protocol, port, direction, owner và lý do nghiệp vụ.
+Firewalls and cloud security groups determine which sources are permitted to connect to a listener. Rules should clearly document source, destination, protocol, port, direction, owner, and business justification.
 
-Nguyên tắc:
+Principles:
 
-- Deny mặc định và chỉ mở ingress cần thiết.
-- Tránh source `0.0.0.0/0` hoặc `::/0` cho dịch vụ quản trị.
-- Dùng CIDR, security group reference hoặc identity-aware access phù hợp.
-- Giới hạn egress của listener và backend theo nhu cầu.
-- Loại bỏ rule trùng, rule không owner và rule tạm đã hết hạn.
-- Tách production khỏi staging và development.
-- Rà soát cả host firewall lẫn network firewall.
-- Đánh giá thứ tự rule, stateful/stateless behavior và implicit allow.
-- Theo dõi thay đổi rule qua audit log và change management.
+- Default deny and open only required ingress.
+- Avoid `0.0.0.0/0` or `::/0` sources for administrative services.
+- Use appropriate CIDRs, security group references, or identity-aware access.
+- Restrict listener and backend egress according to need.
+- Remove duplicate rules, ownerless rules, and expired temporary rules.
+- Separate production from staging and development.
+- Review both host firewalls and network firewalls.
+- Evaluate rule ordering, stateful/stateless behavior, and implicit allows.
+- Track rule changes via audit logs and change management.
 
-Không mở rộng CIDR chỉ để xử lý kết nối lỗi mà chưa xác định nguồn traffic. Dùng log flow và thông tin owner để tìm đúng dependency.
+Do not widen CIDRs merely to fix failing connections without identifying the traffic source. Use flow logs and owner information to identify the exact dependency.
 
-## 10. Public load balancer và reverse proxy
+## 10. Public load balancers and reverse proxies
 
-Load balancer và reverse proxy thường là public listener thực tế, trong khi backend chỉ nên nhận traffic từ proxy hoặc network identity được chỉ định.
+Load balancers and reverse proxies are often the actual public listeners, while backends should receive traffic only from designated proxies or network identities.
 
-Kiểm tra:
+Check:
 
-- Listener public có đúng hostname và protocol không?
-- Backend target có bị truy cập trực tiếp từ Internet không?
-- Proxy có xác thực và chuẩn hóa header không?
-- `Host`, `Forwarded` và `X-Forwarded-*` có được tin cậy đúng nguồn không?
-- Client IP được xác định từ trusted proxy chain ra sao?
-- TLS kết thúc ở edge hay backend?
-- Health check và admin endpoint có bị public không?
-- Proxy có giới hạn body size, timeout, request rate và connection không?
-- Có route mặc định hoặc virtual host không mong muốn không?
-- Có thể truy cập backend bằng IP hoặc hostname thay thế không?
+- Do public listeners have the correct hostnames and protocols?
+- Can backend targets be reached directly from the Internet?
+- Does the proxy validate and normalize headers?
+- Are `Host`, `Forwarded`, and `X-Forwarded-*` trusted only from legitimate sources?
+- How is client IP determined from the trusted proxy chain?
+- Does TLS terminate at the edge or at the backend?
+- Are health check and admin endpoints publicly exposed?
+- Does the proxy enforce body size limits, timeouts, request rate limits, and connection limits?
+- Are there unintended default routes or virtual hosts?
+- Can the backend be accessed via IP or an alternate hostname?
 
-Chỉ tin header proxy từ proxy đã xác thực hoặc network path được giới hạn. Nếu backend nhận traffic trực tiếp, attacker có thể giả mạo header và bỏ qua kiểm soát ở edge.
+Trust proxy headers only from authenticated proxies or restricted network paths. If a backend accepts direct traffic, attackers can spoof headers and bypass edge controls.
 
-## 11. NAT, port forwarding và tunnel
+## 11. NAT, port forwarding, and tunnels
 
-Một listener private có thể được công bố ra ngoài qua NAT, port forwarding, reverse tunnel hoặc gateway. Rà soát chỉ trên host sẽ không phát hiện hết.
+A private listener can be exposed externally through NAT, port forwarding, reverse tunnels, or gateways. Host-only reviews will miss these exposures.
 
-Các cấu hình cần kiểm kê:
+Configurations to inventory:
 
-- Static NAT và dynamic NAT.
-- Port forwarding trên router hoặc firewall.
-- Public load balancer target mapping.
-- Kubernetes NodePort, LoadBalancer và ingress.
-- SSH tunnel hoặc reverse tunnel.
-- VPN split tunnel và remote access gateway.
-- Cloud private link hoặc public endpoint.
+- Static NAT and dynamic NAT.
+- Port forwarding on routers or firewalls.
+- Public load balancer target mappings.
+- Kubernetes NodePort, LoadBalancer, and Ingress resources.
+- SSH tunnels or reverse tunnels.
+- VPN split tunneling and remote access gateways.
+- Cloud private links or public endpoints.
 - Container port publishing.
-- Developer tunnel và temporary preview environment.
+- Developer tunnels and temporary preview environments.
 
-Mỗi mapping cần có owner, đích, protocol, port, nguồn được phép và thời hạn. Tunnel tạm thời cần tự hết hạn hoặc có quy trình đóng rõ ràng. Không để công cụ phát triển tạo public endpoint không được inventory.
+Each mapping requires an owner, destination, protocol, port, allowed sources, and expiration. Temporary tunnels must auto-expire or have a clear teardown process. Do not allow development tools to create uninventoried public endpoints.
 
 ## 12. Cloud public exposure
 
-Cloud resource có thể trở thành public qua nhiều lớp cấu hình: public IP, route table, security group, network ACL, load balancer, API gateway, managed service endpoint và resource policy.
+Cloud resources can become public across multiple configuration layers: public IPs, route tables, security groups, network ACLs, load balancers, API gateways, managed service endpoints, and resource policies.
 
-Rà soát:
+Review:
 
-- Public IP gắn vào VM, network interface hoặc service.
-- Security group ingress và egress.
-- Network ACL và route table.
-- Public load balancer và target group.
-- Managed database hoặc cache có public endpoint.
-- Object storage static website hoặc public endpoint.
-- Kubernetes service type LoadBalancer hoặc NodePort.
-- API gateway route và custom domain.
-- Firewall policy và cloud network policy.
-- IAM/resource policy cho phép truy cập từ Internet.
+- Public IPs attached to VMs, network interfaces, or services.
+- Security group ingress and egress.
+- Network ACLs and route tables.
+- Public load balancers and target groups.
+- Managed databases or caches with public endpoints.
+- Object storage static websites or public endpoints.
+- Kubernetes services of type LoadBalancer or NodePort.
+- API gateway routes and custom domains.
+- Firewall policies and cloud network policies.
+- IAM/resource policies allowing access from the Internet.
 
-Không chỉ dựa vào tag hoặc tên resource. Xác minh effective exposure sau khi tổng hợp route, policy và các lớp network. Public endpoint của managed service có thể vẫn yêu cầu authentication; tuy vậy, exposure cần có owner và lý do rõ ràng.
+Do not rely solely on resource tags or names. Verify effective exposure after aggregating routes, policies, and network layers. A managed service's public endpoint may still require authentication; nevertheless, exposure must have a clear owner and justification.
 
-## 13. Kubernetes và container listener
+## 13. Kubernetes and container listeners
 
-Trong Kubernetes, một ứng dụng có thể được công bố qua Service, Ingress, Gateway API, NodePort hoặc LoadBalancer. Container port declaration không tự nó chứng minh port public, nhưng cấu hình service và network có thể tạo đường truy cập.
+In Kubernetes, an application can be exposed via a Service, Ingress, Gateway API, NodePort, or LoadBalancer. A container port declaration does not by itself prove the port is public, but service and network configurations can create access paths.
 
-Cần kiểm tra:
+Check:
 
-- Pod nào đang listen và bind vào interface nào?
-- Service port và targetPort có đúng không?
-- NodePort có mở trên mọi node interface không?
-- LoadBalancer có public hay internal?
-- Ingress/Gateway hostname và route có đúng không?
-- NetworkPolicy có giới hạn nguồn và đích không?
-- Admin, metrics và health endpoint có bị công bố không?
-- Pod có thể truy cập nhau hoặc host network không cần thiết không?
-- Service account và secret của listener có quyền tối thiểu không?
-- Cluster management endpoint có giới hạn IP hoặc identity không?
+- Which pods are listening and on which interfaces are they bound?
+- Are the Service `port` and `targetPort` correct?
+- Does a NodePort open on every node interface?
+- Is the LoadBalancer public or internal?
+- Are Ingress/Gateway hostnames and routes accurate?
+- Do NetworkPolicies restrict sources and destinations?
+- Are admin, metrics, and health endpoints exposed?
+- Can pods access each other or the host network unnecessarily?
+- Do the listener's service account and secrets follow least privilege?
+- Are cluster management endpoints restricted by IP or identity?
 
-Tách service public khỏi service nội bộ. Không dùng một Service public cho cả API người dùng và admin/metrics. Kiểm tra cả cấu hình khai báo lẫn trạng thái thực tế sau deploy.
+Separate public services from internal services. Do not share a single public Service for both user-facing APIs and admin/metrics endpoints. Inspect both declarative configurations and actual post-deployment runtime state.
 
-## 14. Dịch vụ quản trị và control plane
+## 14. Administrative services and the control plane
 
-Dịch vụ quản trị thường có quyền cao và không nên public trực tiếp nếu có phương án truy cập an toàn hơn.
+Administrative services typically hold high privileges and should not be directly public if safer access methods exist.
 
-Ví dụ:
+Examples:
 
-- SSH, RDP và remote desktop gateway.
+- SSH, RDP, and remote desktop gateways.
 - Kubernetes API server.
-- Hypervisor và storage management.
-- Database administration console.
-- Firewall, router và switch management.
-- Cloud control panel và internal dashboard.
-- Metrics, tracing, profiling và debug endpoint.
+- Hypervisor and storage management.
+- Database administration consoles.
+- Firewall, router, and switch management.
+- Cloud control panels and internal dashboards.
+- Metrics, tracing, profiling, and debug endpoints.
 
-Biện pháp:
+Controls:
 
-- Đặt sau VPN, bastion hoặc zero-trust access gateway.
-- Yêu cầu MFA và danh tính cá nhân có thể truy vết.
-- Dùng just-in-time access và quyền có thời hạn.
-- Giới hạn source network hoặc device posture theo policy.
-- Tách tài khoản quản trị khỏi tài khoản thường.
-- Ghi audit cho phiên và hành động quản trị.
-- Không chia sẻ credential quản trị.
-- Tắt listener khi không cần hoặc chỉ bật theo thời gian được phê duyệt.
+- Place behind a VPN, bastion, or zero-trust access gateway.
+- Require MFA and traceable individual identities.
+- Use just-in-time access and time-bound permissions.
+- Restrict source networks or device posture according to policy.
+- Separate administrative accounts from regular accounts.
+- Log audit records for administrative sessions and actions.
+- Do not share administrative credentials.
+- Disable listeners when not needed or enable them only during approved windows.
 
-Không coi việc đổi port mặc định là biện pháp bảo vệ chính. Kiểm soát danh tính, nguồn truy cập, cập nhật và giám sát mới quyết định mức an toàn.
+Do not treat changing a default port as a primary security control. Identity controls, source restrictions, patching, and monitoring determine actual security posture.
 
-## 15. TLS và bảo vệ giao thức
+## 15. TLS and protocol protection
 
-Listener public cần sử dụng giao thức và cấu hình mật mã phù hợp với dữ liệu và client hỗ trợ.
+Public listeners must use protocols and cryptographic configurations suited to the data sensitivity and supported clients.
 
-Với HTTPS/TLS:
+For HTTPS/TLS:
 
-- Dùng phiên bản TLS còn được hỗ trợ theo tiêu chuẩn tổ chức.
-- Tắt SSL và TLS phiên bản cũ không cần thiết.
-- Dùng certificate hợp lệ, đúng hostname và có vòng đời quản lý.
-- Bảo vệ private key bằng KMS/HSM hoặc secret management phù hợp.
-- Theo dõi expiry, renewal và certificate transparency khi thích hợp.
-- Chọn cipher suite và key exchange theo baseline hiện hành.
-- Bật HSTS cho domain phù hợp sau khi xác minh toàn bộ subdomain và HTTPS readiness.
-- Xác minh TLS giữa proxy và backend nếu dữ liệu hoặc trust boundary yêu cầu.
-- Không chuyển hướng HTTP rồi coi HTTP listener không còn rủi ro.
-- Tránh để health check hoặc alternate port làm lộ nội dung nhạy cảm.
+- Use TLS versions still supported under organizational standards.
+- Disable legacy SSL and deprecated TLS versions unnecessarily left enabled.
+- Use valid certificates matching the hostname with managed lifecycles.
+- Protect private keys using KMS/HSM or appropriate secret management.
+- Monitor expiration, renewal, and certificate transparency where appropriate.
+- Select cipher suites and key exchanges according to current baselines.
+- Enable HSTS for appropriate domains after verifying all subdomains and HTTPS readiness.
+- Verify TLS between proxies and backends if data sensitivity or trust boundaries require it.
+- Do not redirect HTTP and then treat the HTTP listener as risk-free.
+- Avoid exposing sensitive content via health checks or alternate ports.
 
-Với giao thức không phải HTTP, dùng phiên bản bảo mật và cơ chế xác thực phù hợp. TLS termination tại load balancer không tự động bảo vệ đoạn network phía sau.
+For non-HTTP protocols, use secure versions and appropriate authentication mechanisms. TLS termination at a load balancer does not automatically protect the network segment behind it.
 
-## 16. Xác thực và giới hạn truy cập tại listener
+## 16. Authentication and access limits at listeners
 
-Public listener không nên dựa vào việc khó đoán URL hoặc port. Các chức năng cần bảo vệ phải xác thực và phân quyền rõ ràng.
+Public listeners should not rely on obscurity of URLs or ports. Protected functionality must enforce explicit authentication and authorization.
 
-Kiểm tra:
+Check:
 
-- Listener có cần public không?
-- Có endpoint công khai nào không yêu cầu authentication theo thiết kế?
-- Admin và user route có được tách không?
-- API có xác minh token, audience, scope và quyền object không?
-- Rate limit có theo principal, IP, route và resource không?
-- Connection limit và timeout có phù hợp không?
-- Có chống brute force và credential stuffing cho login endpoint không?
-- Có giới hạn upload/body size và request header size không?
-- Có bảo vệ trước slow connection và request flooding không?
+- Does the listener need to be public?
+- Are there public endpoints intentionally unauthenticated by design?
+- Are admin and user routes separated?
+- Do APIs verify tokens, audience, scopes, and object-level permissions?
+- Are rate limits applied by principal, IP, route, and resource?
+- Are connection limits and timeouts appropriate?
+- Are login endpoints protected against brute force and credential stuffing?
+- Are upload/body size limits and request header size limits enforced?
+- Are protections in place against slow connections and request flooding?
 
-WAF có thể phát hiện một số mẫu request và giảm tải, nhưng không thay thế authentication, authorization, secure coding hoặc network restriction. Cần xác định rõ chức năng nào được public và vì sao.
+A WAF can detect certain request patterns and absorb load, but it does not replace authentication, authorization, secure coding, or network restrictions. Explicitly define which functions are public and why.
 
-## 17. Segmentation và bảo vệ backend
+## 17. Segmentation and backend protection
 
-Public listener là ranh giới đầu vào, không nên trở thành cầu nối tự do tới toàn bộ mạng nội bộ.
+A public listener is an entry boundary and should not become an unrestricted bridge into the entire internal network.
 
-Nguyên tắc:
+Principles:
 
-- Đặt edge tier, application tier và data tier trong vùng mạng phù hợp.
-- Chỉ cho phép proxy kết nối tới backend port được chỉ định.
-- Backend không nhận trực tiếp Internet traffic nếu không cần.
-- Giới hạn egress của ứng dụng theo dependency.
-- Tách management plane khỏi data plane.
-- Dùng network policy hoặc security group theo workload.
-- Hạn chế lateral movement giữa service.
-- Xác thực service-to-service bằng workload identity hoặc mTLS khi phù hợp.
-- Không dựa vào private subnet như bằng chứng duy nhất rằng service đáng tin.
+- Place edge, application, and data tiers in appropriate network zones.
+- Allow proxies to connect only to designated backend ports.
+- Do not allow backends to receive direct Internet traffic unless required.
+- Restrict application egress according to dependencies.
+- Separate the management plane from the data plane.
+- Enforce per-workload network policies or security groups.
+- Limit lateral movement between services.
+- Authenticate service-to-service traffic using workload identity or mTLS where appropriate.
+- Do not rely on a private subnet as sole proof that a service is trustworthy.
 
-Mô hình phân vùng cần phản ánh luồng thực tế. Một backend trong private subnet vẫn có thể bị truy cập bởi workload khác đã bị xâm nhập nếu east-west policy quá rộng.
+Segmentation models must reflect actual flows. A backend in a private subnet can still be reached by another compromised workload if east-west policies are overly permissive.
 
-## 18. Health check, metrics và debug endpoint
+## 18. Health checks, metrics, and debug endpoints
 
-Các endpoint vận hành có thể tiết lộ phiên bản, dependency, trạng thái nội bộ, cấu hình hoặc dữ liệu nhạy cảm.
+Operational endpoints can disclose versions, dependencies, internal state, configurations, or sensitive data.
 
-Phân biệt:
+Distinctions:
 
-- Liveness: xác định process còn sống.
-- Readiness: xác định instance có thể nhận traffic.
-- Startup: xác định ứng dụng khởi động xong.
-- Metrics: cung cấp số liệu vận hành.
-- Debug/profiling: hỗ trợ phân tích sâu.
+- Liveness: determines whether the process is still alive.
+- Readiness: determines whether the instance can receive traffic.
+- Startup: determines whether the application has finished starting.
+- Metrics: provides operational telemetry.
+- Debug/profiling: supports deep diagnostics.
 
-Cần giới hạn response ở mức tối thiểu. Health check public không nên trả stack trace, hostname nội bộ, connection string hoặc trạng thái dependency chi tiết. Metrics và profiling thường nên nằm trong mạng quản trị riêng và yêu cầu xác thực. Tắt debug route ở production nếu không có mục đích được phê duyệt.
+Responses must be kept minimal. Public health checks should not return stack traces, internal hostnames, connection strings, or detailed dependency statuses. Metrics and profiling should generally reside on a separate management network and require authentication. Disable debug routes in production unless there is an approved purpose.
 
-## 19. Listener tạm thời và shadow service
+## 19. Temporary listeners and shadow services
 
-Listener có thể được tạo trong quá trình thử nghiệm, migration, incident response hoặc triển khai nhanh. Nếu không có owner và thời hạn, listener tạm thời dễ trở thành public exposure tồn tại lâu dài.
+Listeners may be created during testing, migrations, incident response, or rapid deployments. Without an owner and expiration, temporary listeners easily become long-lived public exposures.
 
-Nguồn thường gặp:
+Common sources:
 
-- Development server và hot reload.
-- Preview environment.
-- Temporary file transfer service.
-- Debug console hoặc profiling endpoint.
-- Database tunnel.
-- Port-forwarding từ container hoặc Kubernetes.
-- Công cụ remote support.
-- Service mới được tạo bởi deployment tự động.
+- Development servers and hot reload.
+- Preview environments.
+- Temporary file transfer services.
+- Debug consoles or profiling endpoints.
+- Database tunnels.
+- Port-forwarding from containers or Kubernetes.
+- Remote support tools.
+- New services created by automated deployments.
 
-Mỗi listener tạm thời cần:
+Every temporary listener needs:
 
-- Ticket hoặc change record.
-- Owner và mục đích.
-- Source CIDR hoặc identity được phép.
-- Thời gian hết hạn.
-- Cách đóng listener và xác minh sau khi đóng.
-- Cảnh báo nếu còn tồn tại quá hạn.
+- A ticket or change record.
+- An owner and purpose.
+- Allowed source CIDRs or identities.
+- An expiration time.
+- A teardown procedure and post-closure verification.
+- Alerts if it persists past expiration.
 
-Dùng policy tự động phát hiện port public không có inventory entry. Không xóa ngay listener chưa rõ tác động; xác định owner và dependency rồi thực hiện quy trình đóng có kiểm soát.
+Use automated policies to detect public ports lacking an inventory entry. Do not immediately delete a listener whose impact is unknown; identify its owner and dependencies, then execute a controlled closure process.
 
-## 20. Kiểm thử exposure có phạm vi
+## 20. Scoped exposure testing
 
-Kiểm thử cần xác minh cấu hình và khả năng truy cập từ các vùng mạng đã được phê duyệt. Mục tiêu là phát hiện listener ngoài dự kiến, không thực hiện khai thác hoặc gây tải.
+Testing must verify configuration and reachability from approved network zones. The goal is to detect unexpected listeners without exploiting vulnerabilities or causing load.
 
-### 20.1. Ma trận kiểm thử
+### 20.1. Testing matrix
 
-| Trường hợp | Kiểm tra | Kết quả mong đợi |
+| Case | Check | Expected result |
 |---|---|---|
-| Public web listener | Kết nối tới hostname public đã đăng ký | Chỉ route và protocol được phê duyệt phản hồi |
-| Admin port | Kiểm tra từ Internet test point | Bị chặn hoặc yêu cầu access gateway |
-| Backend target | Thử kết nối trực tiếp theo phạm vi | Không bypass edge control |
-| IPv6 | Kiểm tra AAAA và listener IPv6 | Policy tương đương IPv4 |
-| Unused port | Đối chiếu inventory và runtime | Không có listener ngoài dự kiến |
-| Staging service | Kiểm tra public exposure | Private hoặc giới hạn nguồn theo thiết kế |
-| TLS | Kiểm tra certificate và protocol config | Hostname, expiry và baseline hợp lệ |
-| Health/metrics | Kiểm tra nội dung và access control | Không lộ dữ liệu nội bộ |
-| Firewall rule | Đối chiếu effective rule và owner | Chỉ mở nguồn/port cần thiết |
-| Temporary tunnel | Kiểm tra expiry và cleanup | Không còn listener quá hạn |
+| Public web listener | Connect to registered public hostname | Only approved routes and protocols respond |
+| Admin port | Test from an Internet test point | Blocked or requires access gateway |
+| Backend target | Attempt scoped direct connection | Edge controls cannot be bypassed |
+| IPv6 | Check AAAA records and IPv6 listeners | Policy equivalent to IPv4 |
+| Unused port | Compare inventory against runtime | No unexpected listeners |
+| Staging service | Check public exposure | Private or source-restricted by design |
+| TLS | Inspect certificates and protocol config | Valid hostname, expiry, and baseline |
+| Health/metrics | Check response content and access control | No internal data exposed |
+| Firewall rules | Compare effective rules against owners | Only necessary sources/ports opened |
+| Temporary tunnels | Check expiry and cleanup | No overdue listeners remain |
 
-### 20.2. Cách thực hiện an toàn
+### 20.2. Safe execution
 
-- Dùng danh sách hostname, IP, port và protocol được phê duyệt.
-- Chọn điểm kiểm tra đại diện cho Internet, partner, VPN và internal zone nếu được phép.
-- Ưu tiên đọc cấu hình và kiểm tra kết nối nhẹ.
-- Giới hạn tốc độ và số lần thử.
-- Không gửi payload khai thác hoặc fuzz giao thức trên production.
-- Không thử xác thực bằng credential thật ngoài quy trình.
-- Ghi request ID, timestamp, source point và kết quả.
-- Dừng khi phát hiện dịch vụ hoặc dữ liệu ngoài phạm vi.
+- Use an approved list of hostnames, IPs, ports, and protocols.
+- Select test points representing Internet, partner, VPN, and internal zones where permitted.
+- Prefer configuration reads and lightweight connectivity checks.
+- Limit request rates and retry counts.
+- Do not send exploit payloads or fuzz protocols in production.
+- Do not test authentication with real credentials outside authorized procedures.
+- Record request ID, timestamp, source point, and results.
+- Stop if an out-of-scope service or dataset is encountered.
 
-Quét chủ động cần có cửa sổ kiểm thử, owner, nguồn quét và giới hạn rõ ràng. Không quét dải IP không thuộc phạm vi chỉ vì chúng cùng ASN hoặc cùng cloud account.
+Active scanning requires a defined test window, owner, scan source, and clear boundaries. Do not scan out-of-scope IP ranges merely because they share the same ASN or cloud account.
 
-## 21. Logging và giám sát public listener
+## 21. Logging and monitoring public listeners
 
-Theo dõi thay đổi exposure quan trọng không kém việc kiểm kê ban đầu. Listener mới có thể được tạo bởi deployment, rule firewall, NAT mapping hoặc thay đổi DNS.
+Tracking exposure changes is just as important as the initial inventory. New listeners can be created by deployments, firewall rules, NAT mappings, or DNS changes.
 
-Sự kiện cần giám sát:
+Events to monitor:
 
-- Listener mới xuất hiện hoặc bind address thay đổi.
-- Public IP hoặc DNS record được thêm.
-- Security group, firewall hoặc ACL được mở rộng.
-- Load balancer target hoặc ingress route thay đổi.
-- Admin/metrics endpoint trở nên public.
-- Certificate sắp hết hạn hoặc hostname thay đổi.
-- Traffic tăng đột biến hoặc nguồn truy cập mới.
-- Kết nối thất bại, scan-like pattern hoặc brute force.
-- Backend nhận traffic trực tiếp ngoài proxy.
-- Tunnel hoặc preview endpoint quá hạn.
+- New listeners appearing or bind addresses changing.
+- Public IPs or DNS records added.
+- Security groups, firewalls, or ACLs broadened.
+- Load balancer targets or ingress routes modified.
+- Admin/metrics endpoints becoming public.
+- Certificates nearing expiry or hostnames changing.
+- Traffic spikes or new access sources.
+- Failed connections, scan-like patterns, or brute-force attempts.
+- Backends receiving direct traffic bypassing proxies.
+- Overdue tunnels or preview endpoints.
 
-Trường log nên gồm:
+Log fields should include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Timestamp | Thời điểm |
-| Listener / asset ID | Tài sản và listener liên quan |
-| Source IP / zone | Nguồn truy cập |
-| Destination IP / port | Đích và cổng |
-| Protocol | TCP, UDP, HTTP, TLS... |
-| Hostname / SNI | Tên dịch vụ nếu có |
+| Timestamp | Time of event |
+| Listener / asset ID | Associated asset and listener |
+| Source IP / zone | Access origin |
+| Destination IP / port | Target address and port |
+| Protocol | TCP, UDP, HTTP, TLS, etc. |
+| Hostname / SNI | Service name if available |
 | Action / result | Allow, deny, reset, timeout |
-| Rule / policy ID | Quy tắc áp dụng |
-| Principal | Identity nếu giao thức cung cấp |
-| Request / flow ID | Tương quan log |
+| Rule / policy ID | Applied rule |
+| Principal | Identity if provided by the protocol |
+| Request / flow ID | Log correlation |
 
-Không ghi payload hoặc credential nhạy cảm không cần thiết. Đồng bộ thời gian giữa firewall, load balancer, proxy và backend để hỗ trợ điều tra.
+Do not log payloads or sensitive credentials unnecessarily. Synchronize clocks across firewalls, load balancers, proxies, and backends to support investigations.
 
-## 22. Ứng phó khi phát hiện public listener ngoài dự kiến
+## 22. Responding to unexpected public listeners
 
-Khi phát hiện listener không có owner, không có mục đích hoặc mở rộng ngoài policy:
+When a listener is discovered without an owner, without a purpose, or exposed beyond policy:
 
-1. Xác định IP, hostname, port, protocol, process và vùng mạng.
-2. Lần theo NAT, firewall, load balancer, ingress và backend target.
-3. Xác định owner, consumer và tác động nghiệp vụ.
-4. Đánh giá listener có đang nhận traffic hoặc xử lý dữ liệu nhạy cảm không.
-5. Nếu có thể, giới hạn source hoặc tạm chặn exposure theo quy trình change/incident.
-6. Giữ log và cấu hình liên quan để điều tra.
-7. Kiểm tra authentication, TLS, phiên bản service và lỗ hổng đã biết.
-8. Xác minh backend không có đường truy cập bypass.
-9. Đóng listener hoặc thu hẹp rule khi owner xác nhận không cần.
-10. Kiểm tra từ điểm mạng bên ngoài rằng exposure đã thay đổi như dự kiến.
-11. Cập nhật inventory, diagram và owner.
-12. Tạo cảnh báo hoặc policy ngăn listener tương tự xuất hiện lại.
+1. Identify the IP, hostname, port, protocol, process, and network zone.
+2. Trace NAT, firewalls, load balancers, ingress, and backend targets.
+3. Identify the owner, consumers, and business impact.
+4. Assess whether the listener is receiving traffic or handling sensitive data.
+5. If feasible, restrict sources or temporarily block exposure following change/incident procedures.
+6. Preserve relevant logs and configurations for investigation.
+7. Check authentication, TLS, service version, and known vulnerabilities.
+8. Verify that the backend has no bypass access paths.
+9. Close the listener or narrow rules once the owner confirms it is unneeded.
+10. Verify from an external network point that exposure changed as intended.
+11. Update the inventory, diagrams, and owner records.
+12. Create alerts or policies to prevent similar listeners from reappearing.
 
-Nếu listener bị khai thác hoặc có dấu hiệu xâm nhập, xử lý theo incident response: cô lập workload, bảo toàn bằng chứng, thu hồi credential có thể bị lộ và rà soát lateral movement.
+If a listener has been exploited or shows signs of compromise, follow incident response procedures: isolate the workload, preserve evidence, revoke potentially exposed credentials, and check for lateral movement.
 
-## 23. Sai lầm thường gặp
+## 23. Common mistakes
 
-**Chỉ nhìn danh sách port trên máy chủ.** NAT, load balancer và ingress có thể công bố listener khác. Lần theo toàn bộ đường mạng.
+**Looking only at host port lists.** NAT, load balancers, and ingress can expose different listeners. Trace the full network path.
 
-**Cho rằng bind private nghĩa là không public.** NAT hoặc proxy có thể chuyển tiếp traffic. Xác minh exposure từ ngoài.
+**Assuming a private bind means not public.** NAT or proxies can forward traffic. Verify exposure externally.
 
-**Chỉ kiểm tra IPv4.** IPv6 có thể còn mở dù IPv4 đã được chặn. Kiểm kê A/AAAA, interface và rule cho cả hai.
+**Checking IPv4 only.** IPv6 may remain open even when IPv4 is blocked. Inventory A/AAAA records, interfaces, and rules for both.
 
-**Mở port quản trị cho mọi địa chỉ.** Điều này làm tăng đáng kể khả năng dò quét và tấn công credential. Dùng VPN, bastion hoặc identity-aware gateway.
+**Opening admin ports to any address.** This significantly increases scanning exposure and credential attacks. Use a VPN, bastion, or identity-aware gateway.
 
-**Tin WAF thay thế firewall và authorization.** WAF không giới hạn mọi đường mạng hoặc mọi quyền backend. Dùng nhiều lớp kiểm soát.
+**Relying on a WAF instead of firewalls and authorization.** A WAF does not restrict all network paths or backend permissions. Use layered controls.
 
-**Để backend public ngoài load balancer.** Attacker có thể bỏ qua TLS, WAF hoặc header policy ở edge. Chỉ cho phép proxy đã xác minh truy cập backend.
+**Leaving backends public outside the load balancer.** Attackers can bypass TLS, WAF, or header policies at the edge. Allow only verified proxies to reach backends.
 
-**Dùng wildcard bind theo mặc định.** Dịch vụ có thể lắng nghe trên interface không cần thiết. Bind cụ thể theo mục đích.
+**Using wildcard binds by default.** Services may listen on unintended interfaces. Bind specifically according to purpose.
 
-**Bỏ quên listener tạm thời.** Preview, debug và tunnel có thể tồn tại sau khi công việc kết thúc. Gắn expiry và kiểm tra cleanup.
+**Forgetting temporary listeners.** Previews, debug endpoints, and tunnels can persist after tasks finish. Enforce expirations and verify cleanup.
 
-**Không có owner cho firewall rule.** Rule cũ tích tụ và mở rộng exposure. Mỗi rule cần owner, lý do và ngày review.
+**Lacking owners for firewall rules.** Legacy rules accumulate and widen exposure. Every rule needs an owner, justification, and review date.
 
-**Chỉ rà soát lúc triển khai.** DNS, security group và route có thể thay đổi sau đó. Theo dõi drift liên tục.
+**Reviewing only at deployment time.** DNS, security groups, and routes can change afterward. Monitor continuously for drift.
 
-## 24. Checklist rà soát public listener
+## 24. Public listener review checklist
 
-- [ ] Đã có inventory listener theo asset, IP, hostname, protocol và port.
-- [ ] Đã xác định bind address và interface thực tế.
-- [ ] Đã kiểm tra cả IPv4 và IPv6.
-- [ ] DNS A, AAAA, CNAME và wildcard record có owner.
-- [ ] Mỗi listener public có business purpose và technical owner.
-- [ ] Firewall, security group và network ACL theo least privilege.
-- [ ] Không có admin, debug, metrics hoặc management endpoint public ngoài policy.
-- [ ] NAT, port forwarding, tunnel và container mapping được kiểm kê.
-- [ ] Load balancer và reverse proxy là đường vào được quản lý.
-- [ ] Backend không thể bị truy cập trực tiếp để bypass edge control.
-- [ ] TLS và certificate đáp ứng baseline.
-- [ ] Authentication, authorization, rate limit và timeout phù hợp.
-- [ ] Public listener không tạo đường truy cập rộng tới mạng nội bộ.
-- [ ] Health check chỉ trả dữ liệu tối thiểu.
-- [ ] Cloud, Kubernetes và managed service exposure được rà soát.
-- [ ] Listener tạm thời có expiry và cleanup.
-- [ ] Log flow và audit change được thu thập.
-- [ ] Có kiểm tra exposure từ vùng mạng được phê duyệt.
-- [ ] Có quy trình đóng listener và xác minh sau thay đổi.
-- [ ] Thay đổi DNS, firewall, route hoặc deployment kích hoạt rà soát.
+- [ ] Listener inventory exists by asset, IP, hostname, protocol, and port.
+- [ ] Actual bind addresses and interfaces have been identified.
+- [ ] Both IPv4 and IPv6 have been checked.
+- [ ] DNS A, AAAA, CNAME, and wildcard records have owners.
+- [ ] Every public listener has a business purpose and technical owner.
+- [ ] Firewalls, security groups, and network ACLs follow least privilege.
+- [ ] No admin, debug, metrics, or management endpoints are public outside policy.
+- [ ] NAT, port forwarding, tunnels, and container mappings are inventoried.
+- [ ] Load balancers and reverse proxies act as managed entry points.
+- [ ] Backends cannot be accessed directly to bypass edge controls.
+- [ ] TLS and certificates meet baseline standards.
+- [ ] Authentication, authorization, rate limits, and timeouts are appropriate.
+- [ ] Public listeners do not create broad access paths into the internal network.
+- [ ] Health checks return minimal data only.
+- [ ] Cloud, Kubernetes, and managed service exposures have been reviewed.
+- [ ] Temporary listeners have expirations and cleanup procedures.
+- [ ] Flow logs and audit change logs are collected.
+- [ ] Exposure testing is performed from approved network zones.
+- [ ] Processes exist to close listeners and verify after changes.
+- [ ] Changes to DNS, firewalls, routes, or deployments trigger reviews.
 
-## 25. Đầu ra cần có
+## 25. Expected deliverables
 
-Một hoạt động rà soát public listener nên tạo ra:
+A public listener review should produce:
 
-1. **Listener inventory:** asset, bind address, IP family, port, protocol, hostname và owner.
-2. **Exposure map:** đường đi từ Internet hoặc partner tới edge, proxy, ingress và backend.
-3. **Network rule matrix:** source, destination, protocol, port, direction, rule owner và lý do.
-4. **DNS and certificate map:** record, hostname, certificate, expiry và service dependency.
-5. **Service purpose register:** business purpose, environment, data sensitivity và authentication.
-6. **Management plane register:** SSH, RDP, admin, metrics, debug và control plane access.
-7. **IPv4/IPv6 review:** listener, route, firewall và DNS cho từng IP family.
-8. **Test evidence:** nguồn kiểm tra, hostname/IP trong scope, thời điểm và kết quả.
-9. **Monitoring plan:** listener drift, firewall change, traffic anomaly và owner xử lý.
-10. **Remediation backlog:** listener thừa, rule rộng, backend bypass, TLS gap và endpoint thiếu owner.
-11. **Exception register:** listener legacy hoặc public bắt buộc, kiểm soát bù và ngày review.
+1. **Listener inventory:** asset, bind address, IP family, port, protocol, hostname, and owner.
+2. **Exposure map:** paths from the Internet or partners to edge, proxy, ingress, and backend components.
+3. **Network rule matrix:** source, destination, protocol, port, direction, rule owner, and justification.
+4. **DNS and certificate map:** records, hostnames, certificates, expirations, and service dependencies.
+5. **Service purpose register:** business purpose, environment, data sensitivity, and authentication.
+6. **Management plane register:** SSH, RDP, admin, metrics, debug, and control plane access.
+7. **IPv4/IPv6 review:** listeners, routes, firewalls, and DNS for each IP family.
+8. **Test evidence:** test origin, in-scope hostnames/IPs, timestamp, and results.
+9. **Monitoring plan:** listener drift, firewall changes, traffic anomalies, and responsible owners.
+10. **Remediation backlog:** redundant listeners, broad rules, backend bypasses, TLS gaps, and ownerless endpoints.
+11. **Exception register:** legacy or required public listeners, compensating controls, and review dates.
 
-Các đầu ra cần liên kết listener với tài sản, mục đích, đường truy cập và owner. Khi một dịch vụ mới được triển khai hoặc một firewall rule thay đổi, nhóm có thể xác định listener nào được công bố, từ vùng nào, qua thành phần nào và cần bằng chứng gì để xác nhận cấu hình đúng.
+Deliverables should link each listener to its asset, purpose, access path, and owner. When a new service is deployed or a firewall rule changes, teams can determine which listener is exposed, from which zone, through which components, and what evidence confirms the configuration is sound.
 
-Public listener là cửa tiếp nhận kết nối vào hệ thống. Khi từng listener có mục đích rõ ràng, bind và network rule được giới hạn, backend được bảo vệ khỏi truy cập bypass, giao thức được cấu hình an toàn và thay đổi exposure được giám sát, tổ chức có thể giảm bề mặt dò quét, hạn chế đường xâm nhập và kiểm soát tốt hơn ranh giới mạng.
-
+Public listeners are the front doors accepting connections into the system. When each listener has a clear purpose, bindings and network rules are restricted, backends are protected from bypass access, protocols are securely configured, and exposure changes are monitored, organizations reduce scanning surface, limit intrusion paths, and maintain stronger control over network boundaries.

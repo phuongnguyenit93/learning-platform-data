@@ -1,544 +1,544 @@
-# Xác thực thích ứng: tín hiệu rủi ro không đồng nghĩa với yếu tố xác thực
+# Adaptive Authentication: Risk Signals Do Not Equal Authentication Factors
 
-## 1. Bài toán: đăng nhập từ thiết bị quen thuộc có phải đã xác thực thêm một yếu tố?
+## 1. The Problem: Does Logging In from a Familiar Device Count as an Extra Authentication Factor?
 
-Một ứng dụng quan sát người dùng đăng nhập từ **địa chỉ IP quen thuộc**, trên **trình duyệt đã từng sử dụng**, vào **giờ thường ngày**. Hệ thống đánh giá rủi ro thấp nên không hiển thị thêm màn hình xác minh. Hôm sau, cùng tài khoản đăng nhập từ thiết bị mới, mạng khác và vị trí bất thường; ứng dụng yêu cầu khóa bảo mật hoặc mã OTP.
+An application observes a user logging in from a **familiar IP address**, on a **previously used browser**, during **usual hours**. The system scores the risk as low and does not display an additional verification screen. The next day, the same account logs in from a new device, a different network, and an unusual location; the application prompts for a security key or OTP code.
 
-Đó là một ví dụ của **xác thực thích ứng (adaptive authentication)**, còn gọi là **xác thực dựa trên rủi ro (risk-based authentication)**: hệ thống dùng thông tin ngữ cảnh để quyết định có cần kiểm tra thêm, hạn chế quyền, xác thực lại hoặc từ chối yêu cầu hay không.
+That is an example of **adaptive authentication**, also known as **risk-based authentication**: the system uses contextual information to decide whether to require additional verification, restrict permissions, reauthenticate, or deny the request.
 
-**Nhưng IP quen, vị trí quen, thiết bị quen và hành vi giống thường ngày không tự là những yếu tố xác thực.** Chúng không chứng minh người đăng nhập **biết một bí mật**, **kiểm soát authenticator đã đăng ký**, hoặc đã hoàn tất **kiểm tra sinh trắc được chấp nhận**.
+**However, a familiar IP, familiar location, familiar device, and typical behavior are not themselves authentication factors.** They do not prove the person logging in **knows a secret**, **controls a registered authenticator**, or has completed an **accepted biometric check**.
 
-Phân biệt hai câu hỏi:
+Distinguish two questions:
 
-1. **Xác thực:** Người đang yêu cầu truy cập đã xuất trình những *bằng chứng xác thực* nào và chúng đáp ứng mức bảo đảm nào?
-2. **Đánh giá rủi ro:** Yêu cầu này có dấu hiệu bất thường đến mức cần thêm kiểm soát hay không?
+1. **Authentication:** Which *authentication evidence* has the requester presented, and what assurance level does it meet?
+2. **Risk assessment:** Does this request show signs of anomaly sufficient to require additional controls?
 
-Hai câu hỏi bổ sung cho nhau nhưng không thay thế nhau. Một yêu cầu có **rủi ro ước lượng thấp** vẫn có thể **chưa đáp ứng mức xác thực bắt buộc**. Một yêu cầu có **rủi ro cao** không nhất thiết đến từ kẻ tấn công; có thể người dùng hợp lệ đang đi công tác, đổi điện thoại hoặc dùng công nghệ hỗ trợ.
+These two questions complement each other but do not replace each other. A request with **low estimated risk** may still **fail to meet the required authentication level**. A request with **high risk** does not necessarily come from an attacker; a legitimate user may be traveling for work, switching phones, or using assistive technology.
 
-Bài học thuộc chương **Lựa chọn phương thức và chính sách** của module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, nhằm **hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan**. Phạm vi là **bảo mật xác thực nói chung**, không phụ thuộc vào ngôn ngữ lập trình, hệ điều hành, framework hay dịch vụ định danh cụ thể.
+This lesson belongs to the **Method Selection and Policy** chapter of module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, aimed at **understanding the nature of multi-factor authentication and related factors**. The scope is **general authentication security**, independent of any specific programming language, operating system, framework, or identity service.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **authentication factor**, **authenticator**, **tín hiệu rủi ro** và **trạng thái phiên**.
-- Nhận diện tín hiệu IP, vị trí, thiết bị, thời gian, hành vi và lịch sử truy cập cùng độ tin cậy của chúng.
-- Thiết kế chính sách **risk-based step-up** mà không làm yếu mức xác thực tối thiểu.
-- Giải thích quan hệ giữa **AAL**, MFA, xác thực chống phishing và điểm rủi ro.
-- Đánh giá **false positive**, **false negative**, giả mạo tín hiệu, quyền riêng tư và khả năng tiếp cận.
-- Xây dựng ma trận quyết định, kiểm thử và quy trình vận hành khi tín hiệu thay đổi.
+- Distinguish **authentication factor**, **authenticator**, **risk signal**, and **session state**.
+- Identify IP, location, device, time, behavioral, and access-history signals along with their reliability.
+- Design a **risk-based step-up** policy without weakening the minimum authentication floor.
+- Explain the relationship between **AAL**, MFA, phishing-resistant authentication, and risk scores.
+- Evaluate **false positives**, **false negatives**, signal spoofing, privacy, and accessibility.
+- Build a decision matrix, tests, and operational procedures when signals change.
 
-> **Nguyên tắc nền tảng:** Rủi ro thấp có thể làm giảm nhu cầu **hỏi lại** khi đã có một phiên xác thực đủ mạnh và còn hiệu lực; rủi ro thấp **không biến** IP, cookie thiết bị hay hành vi thành yếu tố xác thực và **không được bỏ qua** mức bảo đảm tối thiểu của tài nguyên.
+> **Foundational principle:** Low risk can reduce the need to **re-prompt** when an adequately strong, still-valid authenticated session already exists; low risk **does not turn** an IP, device cookie, or behavior into an authentication factor and **must not bypass** the resource's minimum assurance level.
 
-## 2. Đặt đúng tên cho bốn loại thông tin
+## 2. Properly Naming Four Categories of Information
 
-### 2.1. Yếu tố xác thực là loại bằng chứng, không phải dấu hiệu quen thuộc
+### 2.1. An Authentication Factor Is a Category of Evidence, Not a Familiarity Clue
 
-Các loại yếu tố xác thực thường được phân thành:
+Authentication factor categories are typically classified into:
 
-| Loại yếu tố | Câu hỏi xác minh | Ví dụ |
+| Factor Category | Verification Question | Example |
 | --- | --- | --- |
-| **Kiến thức — something you know** | Có biết bí mật đã đăng ký? | Mật khẩu, PIN được kiểm tra phù hợp |
-| **Sở hữu/kiểm soát — something you have** | Có quyền sử dụng authenticator đã ràng buộc? | Khóa FIDO2, thiết bị OTP đã đăng ký, thẻ thông minh |
-| **Sinh trắc — something you are** | Có đặc điểm sinh trắc được xác minh trong quy trình phù hợp? | Vân tay/khuôn mặt kích hoạt authenticator |
+| **Knowledge — something you know** | Do they know a registered secret? | Password, properly verified PIN |
+| **Possession/control — something you have** | Do they have authority to use a bound authenticator? | FIDO2 key, registered OTP device, smart card |
+| **Biometric — something you are** | Is a biometric characteristic verified in a proper process? | Fingerprint/face activating an authenticator |
 
-Trong mô hình của NIST, **sinh trắc không tự là authenticator độc lập**: nó cần được kết hợp với authenticator vật lý và cơ chế bảo vệ thích hợp. Một số thiết bị thực hiện xác minh PIN/sinh trắc cục bộ rồi tạo bằng chứng mật mã; verifier phải kiểm tra bằng chứng đó, không chỉ tin lời giao diện.
+In NIST's model, **biometrics are not a standalone authenticator**: they must be combined with a physical authenticator and appropriate protection mechanisms. Some devices perform local PIN/biometric verification and then produce cryptographic evidence; the verifier must validate that evidence rather than trusting UI claims alone.
 
-Ví dụ, mật khẩu cộng một **chữ ký challenge từ khóa FIDO đã đăng ký** có thể cung cấp hai yếu tố **kiến thức + sở hữu**. Ngược lại, mật khẩu cộng PIN tĩnh được máy chủ so sánh chỉ là **kiến thức + kiến thức**.
+For example, a password plus a **challenge signature from a registered FIDO key** can provide two factors: **knowledge + possession**. Conversely, a password plus a static PIN compared by the server is only **knowledge + knowledge**.
 
-### 2.2. Bốn khái niệm trong một yêu cầu đăng nhập
+### 2.2. Four Concepts in a Login Request
 
-| Khái niệm | Câu hỏi | Ví dụ | Có thể dùng thay yếu tố không? |
+| Concept | Question | Example | Can It Substitute for a Factor? |
 | --- | --- | --- | --- |
-| **Authentication factor** | Loại bằng chứng nào đã được kiểm tra? | Mật khẩu, quyền kiểm soát khóa mật mã | Chính nó là yếu tố khi được xác minh đúng |
-| **Authenticator** | Phương tiện nào tạo bằng chứng? | Khóa bảo mật, ứng dụng OTP đã ràng buộc | Chỉ khi giao thức xác minh quyền kiểm soát nó |
-| **Risk signal** | Ngữ cảnh có bất thường không? | IP, vị trí, thời gian, dấu hiệu thiết bị | **Không** |
-| **Session state** | Yêu cầu có đang dùng phiên đã xác thực hợp lệ? | Cookie phiên, thời điểm xác thực, AAL đã đạt | Không phải yếu tố mới; là trạng thái sau một lần xác thực |
+| **Authentication factor** | What category of evidence was verified? | Password, control of cryptographic key | It is itself a factor when properly verified |
+| **Authenticator** | Which medium generated the evidence? | Security key, bound OTP app | Only when the protocol verifies control of it |
+| **Risk signal** | Is the context anomalous? | IP, location, time, device indicators | **No** |
+| **Session state** | Is the request using a valid authenticated session? | Session cookie, auth timestamp, achieved AAL | Not a new factor; it is state from a prior authentication |
 
-**Ví dụ dễ nhầm:** Website thấy cookie `known_device=true` hoặc một device fingerprint trùng lần trước. Đó là **dấu hiệu nhận diện/ngữ cảnh**, không chứng minh người dùng có private key của một authenticator đã đăng ký. Nếu thiết bị **ký challenge bằng khóa được ràng buộc**, việc xác minh chữ ký mới có thể tạo **bằng chứng sở hữu**.
+**Common confusion:** A website sees a `known_device=true` cookie or a device fingerprint matching the previous visit. That is an **identification/contextual clue**; it does not prove the user holds the private key of a registered authenticator. If the device **signs a challenge with a bound key**, verifying that signature can constitute **possession evidence**.
 
-Một session cookie hợp lệ có thể cho phép tiếp tục **phiên đã được xác thực**, nhưng bản thân cookie không tự thêm một yếu tố vào lần xác thực gốc. Cần phân biệt **duy trì phiên phù hợp chính sách** với **cấp phiên mới không đủ mức bảo đảm**.
+A valid session cookie may allow continuing an **already authenticated session**, but the cookie itself does not add a factor to the original authentication event. Distinguish **maintaining a session per policy** from **issuing a new session below the required assurance level**.
 
-## 3. Tín hiệu rủi ro: nguồn, giá trị và giới hạn
+## 3. Risk Signals: Sources, Value, and Limitations
 
-| Tín hiệu | Có thể giúp phát hiện | Hạn chế / nguyên nhân báo sai |
+| Signal | Can Help Detect | Limitations / Causes of False Positives |
 | --- | --- | --- |
-| **IP và uy tín mạng** | Mạng bị lạm dụng, địa chỉ từ hạ tầng ẩn danh hoặc thay đổi lớn | IP chia sẻ, NAT, VPN, mạng di động; IP không định danh người |
-| **Địa lý suy ra từ IP** | Đăng nhập xa vị trí gần đây hoặc từ nơi mới | Geolocation có sai số; VPN/du lịch có thể làm sai |
-| **“Impossible travel”** | Hai sự kiện địa lý cách xa trong khoảng ngắn | Cần xác thực chất lượng timestamp, IP, proxy và phiên |
-| **Dấu vân tay thiết bị/trình duyệt** | Thay đổi cấu hình hoặc nghi thiết bị lạ | Có thể trùng, bị thay đổi hoặc giả mạo; có tác động quyền riêng tư |
-| **Cookie thiết bị quen thuộc** | Nhận biết trình duyệt từng được dịch vụ ghi nhớ | Có thể bị xóa, sao chép hoặc lộ; không tự là proof of possession |
-| **Thời gian và mẫu truy cập** | Giờ truy cập khác thường, tốc độ thử đăng nhập cao | Người làm ca đêm, đổi múi giờ hoặc lịch sinh hoạt |
-| **Nhịp gõ phím/chuyển động chuột** | Thay đổi mẫu hành vi, tự động hóa đáng ngờ | Dễ biến đổi theo hoàn cảnh, thiết bị hỗ trợ; không tự là xác minh sinh trắc đạt chuẩn |
-| **Tài khoản/credential bị cảnh báo lộ** | Mật khẩu có thể đã bị xâm phạm | Cần xác minh nguồn cảnh báo, không suy một người là kẻ tấn công |
-| **Dấu hiệu thiết bị bị xâm nhập / posture** | Thiết bị không cập nhật, thiếu quản lý hoặc có cảnh báo | Tín hiệu từ thiết bị có thể bị giả mạo nếu không có cơ chế tin cậy |
-| **Hành động đang yêu cầu** | Thay MFA, chuyển khoản, cấp đặc quyền có tác động cao | Đây là **độ nhạy cảm của tài nguyên/hành động**, không phải yếu tố xác thực |
+| **IP and network reputation** | Abused networks, addresses from anonymizing infrastructure, or large shifts | Shared IPs, NAT, VPN, mobile networks; an IP does not identify a person |
+| **IP-derived geolocation** | Logins far from recent locations or from new regions | Geolocation inaccuracies; VPN/travel can skew results |
+| **"Impossible travel"** | Two distant geographic events within a short interval | Must verify timestamp quality, IP, proxies, and sessions |
+| **Device/browser fingerprint** | Configuration changes or suspected unknown device | Can collide, change, or be spoofed; carries privacy impact |
+| **Familiar device cookie** | Recognizing a browser previously remembered by the service | Can be cleared, copied, or leaked; not inherently proof of possession |
+| **Time and access patterns** | Unusual access hours, high login attempt velocity | Night-shift workers, time-zone changes, or schedule shifts |
+| **Keystroke cadence / mouse movement** | Changes in behavioral patterns, suspicious automation | Varies with context and assistive devices; not inherently compliant biometric verification |
+| **Leaked account/credential alerts** | Password may have been compromised | Must verify alert source; do not assume a user is an attacker |
+| **Compromised device / posture signals** | Outdated, unmanaged, or alerted devices | Client-reported device signals can be spoofed without trusted attestation |
+| **Requested action** | Changing MFA, wire transfer, granting privileges with high impact | This is **resource/action sensitivity**, not an authentication factor |
 
-### 3.1. Không biến một phép suy luận thành sự thật xác thực
+### 3.1. Do Not Turn an Inference into an Authentication Fact
 
-Ví dụ: IP quen thuộc có thể đại diện cho **hàng trăm người sau một NAT của văn phòng**. Trình duyệt giống lần trước có thể dùng trên máy chung. Một người dùng hợp lệ ở nước ngoài không phải tự nhiên trở thành kẻ gian.
+For example: a familiar IP can represent **hundreds of people behind an office NAT**. A browser matching the previous session could be on a shared computer. A legitimate user abroad does not automatically become an adversary.
 
-Các tín hiệu đều có thể hữu ích **ở mức xác suất/ngữ cảnh**, nhưng không phải bằng chứng mật mã rằng người đó đang kiểm soát authenticator. Đừng diễn đạt “thiết bị quen = sở hữu” hoặc “đúng vị trí = đã xác minh”.
+Signals can be useful **probabilistically/contextually**, but are not cryptographic proof that the person controls an authenticator. Never express "familiar device = possession" or "expected location = verified."
 
-### 3.2. Trường hợp dễ nhầm: behavioral biometrics
+### 3.2. Easily Confused Case: Behavioral Biometrics
 
-**Mẫu hành vi** như tốc độ gõ, nhịp di chuột hoặc cách cầm điện thoại có thể được gọi là *behavioral biometrics* trong một số hệ thống. Tuy nhiên:
+**Behavioral patterns** such as typing speed, mouse cadence, or how a phone is held may be called *behavioral biometrics* in some systems. However:
 
-- Nếu chỉ dùng để tính **điểm bất thường**, nó là **risk signal**, không phải một yếu tố MFA tự động.
-- Việc gọi tên “biometric” không chứng minh hệ thống đã có quy trình **đăng ký mẫu, so khớp, bảo vệ dữ liệu, giới hạn sai số và ràng buộc authenticator** cần thiết.
-- Cần xem thiết kế xác thực và tiêu chuẩn assurance áp dụng trước khi tuyên bố một yếu tố sinh trắc đã được xác minh.
+- If used only to compute an **anomaly score**, it is a **risk signal**, not an automatic MFA factor.
+- Calling something "biometric" does not prove the system has the required **template enrollment, matching, data protection, error bounds, and authenticator binding**.
+- You must review the authentication design and applicable assurance standards before claiming a biometric factor has been verified.
 
-**Kết luận:** nguồn tín hiệu có thể liên quan tới cơ thể hoặc hành vi con người, nhưng **vai trò trong giao thức** mới quyết định nó đang là tín hiệu hay bằng chứng xác thực.
+**Conclusion:** the signal source may relate to the human body or behavior, but its **role in the protocol** determines whether it is a signal or authentication evidence.
 
-## 4. Kiến trúc xác thực thích ứng: phân tách “đánh giá” và “chứng minh”
+## 4. Adaptive Authentication Architecture: Separating "Assessment" and "Proof"
 
-Một thiết kế rõ ràng có ít nhất ba khối quyết định:
+A clear design has at least three decision components:
 
-1. **Risk engine:** tổng hợp tín hiệu ngữ cảnh thành phân loại rủi ro và lý do.
-2. **Authentication verifier/IdP:** xác minh authenticator, bằng chứng và mức bảo đảm thực sự đạt được.
-3. **Policy/authorization enforcement:** quyết định có cấp phiên, đòi step-up, hạn chế quyền hay từ chối truy cập dựa trên **cả hai loại kết quả**.
+1. **Risk engine:** aggregates contextual signals into a risk classification and rationale.
+2. **Authentication verifier/IdP:** verifies authenticators, evidence, and the assurance level actually achieved.
+3. **Policy/authorization enforcement:** decides whether to grant a session, require step-up, restrict permissions, or deny access based on **both results**.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu đăng nhập hoặc truy cập tài nguyên"] --> B["Xác định tài khoản, phiên và hành động"]
-    B --> C["Risk engine: IP, thiết bị, hành vi, bối cảnh"]
-    B --> D["Policy: mức bảo đảm tối thiểu của tài nguyên"]
-    C --> E["Chọn kiểm soát theo rủi ro"]
+    A["Login or resource access request"] --> B["Identify account, session, and action"]
+    B --> C["Risk engine: IP, device, behavior, context"]
+    B --> D["Policy: resource minimum assurance level"]
+    C --> E["Select risk-based controls"]
     D --> E
-    E --> F{"Đã có phiên hợp lệ và đủ mức bảo đảm?"}
-    F -- "Chưa đủ" --> G["Yêu cầu xác thực/step-up phù hợp"]
-    G --> H["Verifier kiểm tra yếu tố và bằng chứng"]
-    H --> I{"Đạt yêu cầu?"}
-    I -- Không --> X["Từ chối hoặc chuyển quy trình an toàn"]
-    I -- Có --> J["Ghi nhận mức xác thực thực tế"]
-    F -- "Đã đủ, rủi ro chấp nhận được" --> J
-    J --> K{"Phù hợp chính sách và quyền?"}
-    K -- Không --> X
-    K -- Có --> L["Cấp/duy trì phiên và quyền trong phạm vi được phép"]
+    E --> F{"Valid session meeting assurance level?"}
+    F -- "Insufficient" --> G["Require appropriate auth / step-up"]
+    G --> H["Verifier checks factors and evidence"]
+    H --> I{"Meets requirements?"}
+    I -- No --> X["Deny or route to safe workflow"]
+    I -- Yes --> J["Record actual authentication level"]
+    F -- "Sufficient, acceptable risk" --> J
+    J --> K{"Compliant with policy and permissions?"}
+    K -- No --> X
+    K -- Yes --> L["Grant/maintain session and permitted scope"]
 ```
 
-Sơ đồ là **mô hình logic**, không khẳng định có thể duy trì một phiên bất chấp rủi ro mới. Nếu tín hiệu rủi ro cao, chính sách có thể buộc xác thực lại ngay cả khi phiên hiện tại từng đạt mức bảo đảm cần thiết.
+The diagram is a **logical model**; it does not state that a session can be maintained regardless of new risks. If risk signals spike, policy may force reauthentication even if the current session previously met the required assurance level.
 
-### 4.1. Trạng thái mà policy engine nên biết
+### 4.1. State the Policy Engine Should Know
 
-| Nhóm thông tin | Cần biểu diễn |
+| Information Category | Must Represent |
 | --- | --- |
-| **Identity/account** | Tài khoản đang được yêu cầu, trạng thái khóa và mức đặc quyền |
-| **Authentication evidence** | Phương thức/yếu tố đã được verifier chấp nhận, thời điểm xác thực |
-| **Session** | Có hợp lệ không, tuổi phiên, đã thu hồi chưa, mức bảo đảm được duy trì |
-| **Resource/action** | Mức assurance tối thiểu, độ nhạy cảm và quyền của hành động |
-| **Risk assessment** | Phân loại rủi ro, tín hiệu chính, độ tin cậy và thời điểm đo |
-| **Policy decision** | Cho tiếp tục, yêu cầu step-up, hạn chế, chặn hoặc chuyển hỗ trợ |
+| **Identity/account** | Requested account, lock status, and privilege level |
+| **Authentication evidence** | Method/factors accepted by the verifier, authentication timestamp |
+| **Session** | Validity, session age, revocation status, maintained assurance level |
+| **Resource/action** | Minimum assurance level, sensitivity, and action permissions |
+| **Risk assessment** | Risk tier, primary signals, confidence, and measurement timestamp |
+| **Policy decision** | Allow, require step-up, restrict, block, or route to support |
 
-Không nên chỉ lưu `mfa_enabled=true` rồi suy mọi phiên đều đạt MFA. **Đăng ký yếu tố MFA** không đồng nghĩa **đã xác minh MFA trong phiên hiện tại**.
+Do not store just `mfa_enabled=true` and infer every session satisfies MFA. **Having an MFA factor enrolled** does not mean **MFA was verified in the current session**.
 
-### 4.2. Quy tắc an toàn về mức tối thiểu
+### 4.2. Safety Rule on Minimum Floor
 
-Hãy định nghĩa:
+Define:
 
-- `assurance_floor`: mức xác thực **bắt buộc theo chính sách của tài nguyên/tác vụ**.
-- `risk_response`: kiểm soát **bổ sung** do rủi ro hiện tại, ví dụ step-up hoặc chặn.
-- `achieved_assurance`: mức bảo đảm **đã được chứng minh** bởi quá trình xác thực thực tế.
+- `assurance_floor`: the authentication level **mandated by the resource/operation policy**.
+- `risk_response`: **additional** control driven by current risk, e.g., step-up or block.
+- `achieved_assurance`: the assurance level **actually proven** by the authentication process.
 
-Quy tắc:
+Rules:
 
 ```text
-Không cấp quyền nếu achieved_assurance chưa đạt assurance_floor.
+Do not grant access if achieved_assurance has not reached assurance_floor.
 
-Nếu risk_response yêu cầu thêm xác minh:
-    chỉ cho tiếp tục khi verifier xác minh xong các bằng chứng phù hợp.
+If risk_response requires additional verification:
+    proceed only after the verifier validates the appropriate evidence.
 
-Nếu risk_response = deny:
-    từ chối hoặc chuyển quy trình phục hồi/điều tra được phê duyệt.
+If risk_response = deny:
+    deny or route to an approved recovery/investigation workflow.
 
-Không dùng "risk thấp" để gán achieved_assurance = AAL2.
-Không dùng IP/thiết bị/vị trí làm yếu tố thay thế.
+Do not use "low risk" to assign achieved_assurance = AAL2.
+Do not use IP/device/location as a substitute factor.
 ```
 
-Ở đây `assurance_floor` và `achieved_assurance` là **khái niệm thiết kế**, không nhất thiết là trường dữ liệu có đúng tên như vậy trong sản phẩm thực tế.
+Here `assurance_floor` and `achieved_assurance` are **design concepts**, not necessarily exact field names in a real product.
 
-## 5. Ma trận chính sách: thích ứng nhưng không hạ mức bảo đảm
+## 5. Policy Matrix: Adaptive Without Lowering the Assurance Floor
 
-Bảng sau là **ví dụ chính sách cho hệ thống giả định**, không phải ngưỡng do NIST ấn định. Giả sử chức năng thông thường yêu cầu AAL1 và tài nguyên nhạy cảm yêu cầu AAL2 theo đánh giá rủi ro của tổ chức.
+The following table is a **sample policy for a hypothetical system**, not thresholds mandated by NIST. Assume regular functions require AAL1 and sensitive resources require AAL2 based on the organization's risk assessment.
 
-| Ngữ cảnh | Bằng chứng/phiên hiện có | Rủi ro | Quyết định phù hợp |
+| Context | Existing Evidence / Session | Risk | Appropriate Decision |
 | --- | --- | --- | --- |
-| Xem dữ liệu thông thường | Phiên AAL1 hợp lệ, còn hạn | Thấp | Có thể tiếp tục nếu chính sách tài nguyên chỉ cần AAL1 |
-| Xem dữ liệu nhạy cảm | Chỉ có mật khẩu/AAL1 | Thấp, IP quen | **Step-up đạt AAL2**; IP quen không thay thế MFA |
-| Xem dữ liệu nhạy cảm | Phiên AAL2 hợp lệ, đủ mới | Thấp | Có thể tiếp tục mà không hỏi lại MFA ở mỗi request |
-| Đổi yếu tố MFA hoặc cấp quyền admin | Phiên AAL2 nhưng xác thực đã cũ so với yêu cầu hành động | Trung bình | **Reauthentication/step-up** trước thao tác |
-| Đăng nhập từ thiết bị lạ | Mới cung cấp mật khẩu | Trung bình/cao | Yêu cầu authenticator độc lập, ưu tiên chống phishing |
-| Có dấu hiệu credential bị lộ | Phiên hoặc yêu cầu bất thường | Cao | Step-up, hạn chế hoặc khóa tạm theo quy trình an toàn; điều tra |
-| Hành vi rõ ràng vi phạm chính sách hoặc tài khoản bị thu hồi | Dù có phiên từng hợp lệ | Rất cao / bị chặn | Từ chối, thu hồi phiên và kích hoạt ứng phó |
-| Người dùng hợp lệ đổi quốc gia khi đi công tác | Authenticator hợp lệ, bằng chứng mạnh | Tín hiệu địa lý bất thường | Có thể step-up hợp lý; không tự động kết luận gian lận |
+| Viewing regular data | Valid, unexpired AAL1 session | Low | May proceed if resource policy only needs AAL1 |
+| Viewing sensitive data | Password/AAL1 only | Low, familiar IP | **Step-up to AAL2**; familiar IP does not replace MFA |
+| Viewing sensitive data | Valid, sufficiently fresh AAL2 session | Low | May proceed without re-prompting MFA on every request |
+| Changing MFA factors or granting admin rights | AAL2 session, but auth is stale relative to action policy | Moderate | **Reauthentication/step-up** before operation |
+| Logging in from an unknown device | Password provided only | Moderate/high | Require independent authenticator, prefer phishing-resistant |
+| Signs of leaked credential | Anomalous session or request | High | Step-up, restrict, or temporarily lock per safe procedure; investigate |
+| Clear policy violation or revoked account | Even with a previously valid session | Very high / blocked | Deny, revoke session, and trigger response |
+| Legitimate user changes country on business travel | Valid authenticator, strong evidence | Anomalous location signal | Reasonable step-up if needed; do not auto-conclude fraud |
 
-**Cùng một tín hiệu không có nghĩa cùng một quyết định.** Hành động quản trị nhạy cảm cần bảo vệ cao hơn việc xem trang công khai, ngay cả khi IP/thiết bị trông bình thường.
+**The same signal does not imply the same decision.** Sensitive administrative actions need stronger protection than viewing a public page, even when the IP and device look normal.
 
-### 5.1. Risk-based step-up là gì?
+### 5.1. What Is Risk-Based Step-Up?
 
-**Step-up authentication** là yêu cầu thêm bằng chứng xác thực phù hợp khi hành động hoặc rủi ro cần độ bảo đảm cao hơn. Ví dụ:
+**Step-up authentication** means requiring additional appropriate authentication evidence when an action or risk demands higher assurance. Examples:
 
-- Một phiên AAL1 đang xem thông tin cơ bản; trước khi tải dữ liệu nhạy cảm, dịch vụ yêu cầu MFA phù hợp để đạt AAL2.
-- Một phiên AAL2 đã quá lâu; trước khi thay phương thức khôi phục tài khoản, dịch vụ yêu cầu xác thực lại với phương thức đã phê duyệt.
-- Một đăng nhập từ thiết bị bất thường được yêu cầu khóa mật mã chống phishing thay vì chỉ nhập mã dễ bị chuyển tiếp.
+- An AAL1 session viewing basic info; before downloading sensitive data, the service requires compliant MFA to reach AAL2.
+- An AAL2 session has grown stale; before changing account recovery methods, the service requires reauthentication with an approved method.
+- A login from an anomalous device requires a phishing-resistant cryptographic key instead of just typing a relayable code.
 
-Step-up **phải là một kiểm tra xác thực thực** của verifier. Hiển thị CAPTCHA, hỏi “Bạn có chắc không?” hay kiểm tra IP lần nữa chỉ là kiểm soát bổ sung, **không tăng số yếu tố xác thực**.
+Step-up **must be a real authentication check** by the verifier. Showing a CAPTCHA, asking "Are you sure?", or checking the IP again are supplemental controls, **not additional authentication factors**.
 
-### 5.2. Chặn cũng là kết quả hợp lệ
+### 5.2. Blocking Is Also a Valid Outcome
 
-Không phải mọi tín hiệu rủi ro cao đều nên dẫn đến “thêm một OTP rồi cho qua”. Nếu hệ thống phát hiện tài khoản bị thu hồi, hành vi tấn công rõ, authenticator bị mất hoặc có yêu cầu thuộc trường hợp phải chặn theo chính sách, **deny/hold/investigate** có thể phù hợp hơn.
+Not every high-risk signal should lead to "add one more OTP and let it through." If the system detects a revoked account, clear attack behavior, a lost authenticator, or a policy-mandated block condition, **deny/hold/investigate** may be more appropriate.
 
-Chính sách cần có **đường khôi phục an toàn** cho người dùng hợp lệ bị chặn nhầm, nhưng không được biến đường này thành cách tắt MFA bằng một cuộc gọi hoặc email chưa đủ xác minh.
+Policy needs a **safe recovery path** for falsely blocked legitimate users, without turning that path into disabling MFA via an insufficiently verified phone call or email.
 
-## 6. Risk score không phải Authentication Assurance Level (AAL)
+## 6. Risk Score Is Not Authentication Assurance Level (AAL)
 
-Theo **NIST SP 800-63B-4**, các tín hiệu nghi ngờ gian lận có thể được sử dụng để giảm rủi ro xác thực; tuy nhiên chúng **không thay đổi AAL của giao dịch và không thay thế một yếu tố xác thực**.
+Per **NIST SP 800-63B-4**, fraud suspicion signals may be used to reduce authentication risk; however, they **do not change the AAL of a transaction and do not replace an authentication factor**.
 
-| Khái niệm | Được quyết định bởi | Ví dụ kết luận |
+| Concept | Determined By | Example Conclusion |
 | --- | --- | --- |
-| **Risk score/risk tier** | Tín hiệu ngữ cảnh, hành vi, mức nhạy cảm và mô hình đánh giá | “Yêu cầu có dấu hiệu bất thường” |
-| **AAL / assurance đạt được** | Authenticator, số loại yếu tố được chứng minh, giao thức và yêu cầu tương ứng | “Phiên đã đáp ứng yêu cầu AAL2” |
-| **Authorization** | Quyền tài khoản, chính sách tài nguyên, trạng thái phiên và rủi ro hiện tại | “Cho phép xem, nhưng chưa cho phép thay yếu tố” |
+| **Risk score / risk tier** | Contextual signals, behavior, sensitivity, and scoring model | "Request shows signs of anomaly" |
+| **AAL / achieved assurance** | Authenticator, verified factor categories, protocol, and applicable requirements | "Session meets AAL2 requirements" |
+| **Authorization** | Account permissions, resource policy, session state, and current risk | "Allowed to view, not allowed to change factors" |
 
-NIST phân biệt các mức:
+NIST distinguishes the levels:
 
-- **AAL1:** mức cơ bản, có thể sử dụng một yếu tố theo yêu cầu áp dụng.
-- **AAL2:** đòi bằng chứng kiểm soát **hai loại yếu tố khác nhau**, có thể qua các authenticators phù hợp hoặc một multi-factor authenticator.
-- **AAL3:** mức cao hơn với các yêu cầu chặt về mật mã, khóa không thể xuất, chống phishing và những điều kiện khác.
+- **AAL1:** baseline level, may use a single factor per applicable requirements.
+- **AAL2:** requires evidence of controlling **two distinct factor categories**, via eligible authenticators or a multi-factor authenticator.
+- **AAL3:** higher level with strict cryptography, non-exportable keys, phishing resistance, and other conditions.
 
-Một tài khoản chỉ dùng mật khẩu trên IP quen **không đạt AAL2** nhờ điểm rủi ro thấp. Một passkey có **UV thực sự được xác minh** có thể tham gia vào MFA theo cách triển khai phù hợp, nhưng riêng tên “passkey” hoặc cờ giao diện không đủ kết luận mọi yêu cầu AAL.
+An account using only a password on a familiar IP **does not reach AAL2** via a low risk score. A passkey with **genuinely verified UV** can participate in MFA under proper implementation, but the label "passkey" or a UI flag alone is insufficient to establish all AAL requirements.
 
-### 6.1. Chống phishing là đặc tính khác với “ít rủi ro”
+### 6.1. Phishing Resistance Differs from "Low Risk"
 
-TOTP có thể là yếu tố sở hữu khi đến từ authenticator đã ràng buộc, nhưng mã vẫn có thể bị **phishing/relay thời gian thực**. WebAuthn/FIDO đúng cách ràng buộc bằng chứng mật mã với **RP ID/origin và challenge**, giúp chống kiểu tấn công đó.
+TOTP can be a possession factor when coming from a bound authenticator, yet codes can still be **phished/relayed in real time**. Proper WebAuthn/FIDO binds cryptographic proof to the **RP ID/origin and challenge**, helping prevent that attack class.
 
-Đối với chức năng đặc quyền, tổ chức có thể yêu cầu **phishing-resistant MFA** bất kể risk score đang thấp. Không nên dùng một tín hiệu “thiết bị đáng tin” để hợp thức hóa một phương thức không đáp ứng mức bảo vệ bắt buộc.
+For privileged functions, organizations may mandate **phishing-resistant MFA** regardless of a low risk score. Do not use a "trusted device" signal to legitimize a method that fails mandatory protection levels.
 
-### 6.2. “Thiết bị quản lý” có phải yếu tố sở hữu không?
+### 6.2. Is a "Managed Device" a Possession Factor?
 
-Không tự động. Một hệ thống quản trị thiết bị có thể xác nhận thiết bị đang tuân thủ chính sách, nhưng đó thường là **device posture/conditional access signal**.
+Not automatically. A device management system may confirm a device complies with policy, but that is typically a **device posture/conditional access signal**.
 
-Nếu thiết bị giữ **private key đã ràng buộc** và ký challenge được verifier kiểm tra, quyền kiểm soát credential đó **có thể là yếu tố sở hữu**. Phải phân biệt kết luận “thiết bị có nhãn compliant” với bằng chứng mật mã “đang kiểm soát authenticator”.
+If the device holds a **bound private key** and signs a challenge verified by the verifier, control of that credential **can be a possession factor**. Distinguish a "device marked compliant" conclusion from cryptographic proof of "controlling an authenticator."
 
-## 7. Các kịch bản thực tế và quyết định đúng
+## 7. Practical Scenarios and Correct Decisions
 
-### Kịch bản A — IP công ty nhưng tài khoản chỉ nhập mật khẩu
+### Scenario A — Corporate IP, Password-Only Account
 
-Nhân viên đăng nhập từ văn phòng, IP từng xuất hiện hàng nghìn lần. Hệ thống có yêu cầu **AAL2 cho quản trị tài khoản**.
+An employee logs in from the office on an IP seen thousands of times. The system requires **AAL2 for account administration**.
 
-**Sai:** “IP nội bộ là yếu tố sở hữu nên mật khẩu + IP đủ hai yếu tố.”
+**Wrong:** "Internal IP is a possession factor, so password + IP equals two factors."
 
-**Đúng:** IP chỉ là tín hiệu ngữ cảnh. Nếu phiên chưa đạt AAL2, cần xác thực bằng authenticator bổ sung phù hợp trước khi cấp quyền quản trị.
+**Right:** IP is only a contextual signal. If the session has not achieved AAL2, verify with an appropriate additional authenticator before granting admin privileges.
 
-### Kịch bản B — Thiết bị mới nhưng người dùng có khóa bảo mật
+### Scenario B — New Device, but User Has a Security Key
 
-Người dùng chuyển máy tính, IP và fingerprint khác hẳn. Verifier xác minh **WebAuthn assertion hợp lệ**, ràng buộc đúng RP/tài khoản, và kiểm tra UV theo chính sách.
+The user switches laptops; IP and fingerprint change completely. The verifier validates a **valid WebAuthn assertion**, properly bound to the RP/account, and checks UV per policy.
 
-**Đúng:** Có thể chấp nhận sau bước kiểm tra phù hợp dù risk score ban đầu cao, hoặc áp dụng biện pháp giám sát bổ sung. Tín hiệu “thiết bị mới” không tự làm chữ ký sai; cũng không phải lý do tự tắt bảo vệ cho lần sau.
+**Right:** Can be accepted after appropriate checks despite an initial high risk score, or paired with extra monitoring. A "new device" signal does not invalidate a valid signature, nor is it a reason to disable future protection.
 
-### Kịch bản C — Thiết bị quen bị chiếm quyền
+### Scenario C — Familiar Device Compromised
 
-Một người khác kiểm soát máy đã lưu cookie phiên và có fingerprint quen thuộc.
+Someone else controls a machine holding saved session cookies and a familiar fingerprint.
 
-**Sai:** “Thiết bị và IP giống trước nên chắc chắn chủ tài khoản đang dùng.”
+**Wrong:** "Device and IP match before, so the account owner must be using it."
 
-**Đúng:** Risk engine có thể **không phát hiện** khi kẻ tấn công ở ngay thiết bị quen. Cần bảo vệ phiên, endpoint, tái xác thực cho tác vụ nhạy cảm, giới hạn quyền và phản ứng với bất thường khác. Một điểm rủi ro thấp có thể là **false negative**.
+**Right:** The risk engine may **fail to detect** an attacker operating right on the familiar device. You need session protection, endpoint security, reauthentication for sensitive tasks, permission limits, and response to other anomalies. A low risk score can be a **false negative**.
 
-### Kịch bản D — Đăng nhập sau chuyến bay
+### Scenario D — Login After a Flight
 
-Một người dùng hợp lệ vừa đến nước khác; IP khác và hệ thống gắn nhãn “impossible travel”.
+A legitimate user just arrived in another country; the IP differs and the system flags "impossible travel."
 
-**Đúng:** Kiểm tra chất lượng tín hiệu (VPN, proxy, thời điểm, độ chính xác địa lý), yêu cầu step-up nếu cần; không khóa tài khoản vô thời hạn chỉ dựa vào suy đoán vị trí. Cần có phương án phục hồi an toàn và khả năng tiếp cận.
+**Right:** Inspect signal quality (VPN, proxy, timestamps, geolocation accuracy), prompt for step-up if needed; do not lock the account indefinitely on location inference alone. Safe recovery and accessible options must exist.
 
-### Kịch bản E — Chấm điểm thấp nhưng thao tác rất nhạy cảm
+### Scenario E — Low Risk Score, Very Sensitive Operation
 
-Tài khoản đang có phiên hợp lệ trên thiết bị quen. Người dùng yêu cầu **xóa tất cả khóa MFA hoặc đổi kênh recovery**.
+The account has a valid session on a familiar device. The user requests to **delete all MFA keys or change the recovery channel**.
 
-**Đúng:** Xem đây là **hành động nhạy cảm**; yêu cầu reauthentication/step-up tương xứng, thông báo và nhật ký. “Thiết bị quen” không phải giấy phép tự đổi cơ chế bảo vệ tài khoản.
+**Right:** Treat this as a **sensitive action**; require commensurate reauthentication/step-up, notification, and logging. A "familiar device" is not a blank check to alter account security mechanisms.
 
-### Kịch bản F — Đăng nhập liên kết danh tính (SSO)
+### Scenario F — Federated Login (SSO)
 
-Ứng dụng nhận một token từ IdP có phiên đăng nhập thành công nhưng không biết **phương thức xác thực hoặc thời gian xác thực gần nhất**.
+An application receives a token from an IdP showing a successful login session, without knowing the **authentication method or most recent authentication time**.
 
-**Đúng:** RP phải xác minh token và áp dụng chính sách riêng. Trong OIDC, các thông tin như `auth_time`, `amr` và `acr` có thể hỗ trợ quyết định khi **được các bên định nghĩa, phát hành và xác minh đúng**. Một token “SSO thành công” không tự chứng minh MFA đạt AAL2 cho thao tác nhạy cảm.
+**Right:** The RP must validate the token and apply its own policy. In OIDC, claims like `auth_time`, `amr`, and `acr` can inform decisions when **properly defined, issued, and verified by the parties**. A generic "SSO succeeded" token does not prove AAL2 MFA for sensitive operations.
 
-## 8. Thiết kế chấm rủi ro và chính sách có thể kiểm toán
+## 8. Designing Auditable Risk Scoring and Policies
 
-### 8.1. Tách dữ liệu quan sát, suy luận và hành động
+### 8.1. Separate Observation, Inference, and Action
 
-Đừng ghi một nhãn `risk=high` mà không biết tại sao. Một quyết định cần tách:
+Do not record a `risk=high` label without knowing why. A decision should separate:
 
 ```text
-SỰ KIỆN QUAN SÁT:
-    IP mới; loại mạng mới; device cookie không tồn tại
+OBSERVED EVENT:
+    New IP; new network type; device cookie absent
 
-SUY LUẬN RỦI RO:
-    Độ tin cậy tín hiệu và mẫu lịch sử => cần kiểm tra bổ sung
+RISK INFERENCE:
+    Signal confidence and historical pattern => needs additional check
 
-CHÍNH SÁCH:
-    Hành động đòi AAL2, phiên hiện tại mới AAL1
+POLICY:
+    Action requires AAL2, current session is only AAL1
 
-KIỂM SOÁT:
-    Yêu cầu MFA chống phishing hoặc phương thức được chấp nhận
+CONTROL:
+    Prompt for phishing-resistant MFA or accepted method
 
-BẰNG CHỨNG:
-    Verifier kiểm tra yếu tố thực và lưu thời điểm/mức đã đạt
+EVIDENCE:
+    Verifier validates real factor and stores timestamp/achieved level
 
-KẾT QUẢ:
-    Cho truy cập theo quyền nếu cả authentication và policy đều đạt
+OUTCOME:
+    Grant authorized access if both authentication and policy pass
 ```
 
-Đây là **mô hình quyết định**, không phải thuật toán điểm số bắt buộc. Điểm số tuyệt đối và ngưỡng phải được đo lường, hiệu chỉnh theo hệ thống thực tế; không có một ngưỡng IP, khoảng cách địa lý hay tốc độ gõ dùng đúng cho mọi tổ chức.
+This is a **decision model**, not a mandatory scoring algorithm. Absolute scores and thresholds must be measured and calibrated against the real system; no single IP, distance, or typing-speed threshold works for every organization.
 
-### 8.2. Tín hiệu có thể bị giả mạo hoặc làm nhiễm bẩn
+### 8.2. Signals Can Be Spoofed or Poisoned
 
-Đối tượng tấn công có thể cố thay User-Agent, dùng proxy/VPN, giữ cookie từ thiết bị cũ, thay đổi hành vi cho giống người dùng hoặc lạm dụng môi trường đã bị chiếm. Vì thế:
+Adversaries can alter User-Agents, use proxies/VPNs, preserve cookies from old devices, mimic user behavior, or abuse compromised environments. Therefore:
 
-- Kiểm tra **nguồn và tính toàn vẹn** của tín hiệu khi có thể.
-- Không dựa vào một dấu hiệu client tự khai là điều kiện duy nhất để bỏ xác thực.
-- Kết hợp các nguồn phù hợp nhưng tránh **đếm nhiều lần những tín hiệu có tương quan** như IP, quốc gia suy ra từ IP và ASN.
-- Xác định cách xử lý **thiếu dữ liệu** hoặc dữ liệu không đáng tin; không mặc định `unknown = trusted`.
-- Đánh giá **mô hình trôi dạt** khi người dùng đổi thiết bị, đi công tác hoặc có tác động từ sản phẩm mới.
+- Verify **source and integrity** of signals where possible.
+- Never rely on a self-asserted client signal as the sole condition to skip authentication.
+- Combine appropriate sources while avoiding **double-counting correlated signals** like IP, IP-derived country, and ASN.
+- Define handling for **missing or untrusted data**; never default `unknown = trusted`.
+- Monitor **model drift** as users change devices, travel, or new product updates roll out.
 
-**Điểm rủi ro là một suy luận có độ bất định**, không phải bằng chứng xác thực mạnh theo nghĩa mật mã.
+**A risk score is an inference with uncertainty**, not strong cryptographic authentication evidence.
 
-### 8.3. Fail-safe khi risk engine bị lỗi
+### 8.3. Fail-Safe When the Risk Engine Fails
 
-Nếu hệ thống chấm điểm không hoạt động:
+If the scoring system stops working:
 
-- **Không** được tự hạ mọi yêu cầu xuống “rủi ro thấp” để cấp truy cập.
-- Luôn giữ **mức xác thực tối thiểu** của tài nguyên và các chính sách bảo mật bắt buộc.
-- Dùng **quy tắc dự phòng được phê duyệt trước**: yêu cầu phương thức xác thực mạnh hơn, giới hạn thao tác hoặc từ chối có giải thích khi không thể xác minh an toàn.
-- Giám sát lỗi và khôi phục dịch vụ, tránh tình trạng fail-open hoặc khóa hàng loạt người dùng mà không có quy trình ứng phó.
+- **Never** automatically downgrade all requests to "low risk" to grant access.
+- Always preserve the **minimum authentication floor** of the resource and mandatory security policies.
+- Use **pre-approved fallback rules**: require stronger authentication, restrict operations, or deny with an explanation when safety cannot be verified.
+- Monitor failures and restore service, avoiding fail-open states or locking out masses of users without a response process.
 
-Không có lời giải duy nhất cho mọi cấp độ rủi ro: hệ thống ngân hàng và ứng dụng đọc tin có thể xử lý việc thiếu risk signal khác nhau, nhưng đều không được biến một tín hiệu chưa có thành **yếu tố xác thực giả**.
+There is no single answer for every risk tier: a banking system and a news reader handle missing risk signals differently, yet neither may turn an absent signal into a **fake authentication factor**.
 
-## 9. Phiên đăng nhập, step-up và giám sát liên tục
+## 9. Sessions, Step-Up, and Continuous Monitoring
 
-### 9.1. Không bắt nhập MFA ở mọi request nếu phiên đủ điều kiện
+### 9.1. Do Not Prompt MFA on Every Request If the Session Qualifies
 
-Một phiên **đã xác thực phù hợp**, còn trong thời hạn và không bị thu hồi có thể được tiếp tục sử dụng theo chính sách. Điều này không có nghĩa đã “bỏ qua MFA”: bằng chứng MFA đã được kiểm tra trong lần xác thực trước đó và trạng thái phiên được quản lý.
+A **properly authenticated** session that is unexpired and unrevoked can continue to be used per policy. This does not mean MFA was "bypassed": MFA evidence was verified during the prior authentication event and session state is managed.
 
-Tuy nhiên, cần xét:
+However, consider:
 
-- Thời điểm xác thực gần nhất so với độ nhạy cảm của hành động.
-- **Idle/overall timeout**, session rotation, revocation và các sự kiện thay đổi yếu tố.
-- Bất thường mới làm tăng rủi ro trong quá trình dùng phiên.
-- Step-up khi chuyển sang thao tác hoặc phạm vi quyền cao hơn.
+- Time since last authentication relative to action sensitivity.
+- **Idle/overall timeout**, session rotation, revocation, and factor-change events.
+- New anomalies raising risk during the session.
+- Step-up when transitioning to higher-privilege operations or scopes.
 
-### 9.2. Session monitoring không phải “liên tục xác thực bằng IP”
+### 9.2. Session Monitoring Is Not "Continuous Authentication by IP"
 
-NIST gọi việc đánh giá liên tục các đặc điểm của phiên để phát hiện gian lận là **session monitoring**, đôi khi được gọi là *continuous authentication*. Các tín hiệu có thể gồm hành vi sử dụng, nhịp gõ, đặc điểm thiết bị, geolocation và IP.
+NIST calls the ongoing evaluation of session characteristics to detect fraud **session monitoring**, sometimes referred to as *continuous authentication*. Signals may include usage behavior, keystroke cadence, device traits, geolocation, and IP.
 
-**Nhưng theo dõi phiên không tự thay thế reauthentication hoặc một authenticator.** Khi phát hiện nghi ngờ, RP có thể yêu cầu xác thực lại, giảm quyền, kết thúc phiên hoặc báo bộ phận hỗ trợ theo chính sách.
+**However, session monitoring does not automatically replace reauthentication or an authenticator.** When suspicion arises, the RP can require reauthentication, reduce privileges, terminate the session, or alert support per policy.
 
-### 9.3. Nhận diện hành động cần step-up
+### 9.3. Identifying Actions Requiring Step-Up
 
-Các hành động thường cần kiểm tra cao hơn đăng nhập thường:
+Actions typically needing higher verification than ordinary login:
 
-- Thay mật khẩu, khóa bảo mật, passkey hoặc thông tin khôi phục.
-- Tạo API key, token lâu dài hoặc cấp quyền quản trị.
-- Chuyển tiền, đổi người nhận, thay phương thức thanh toán.
-- Xem/xuất dữ liệu nhạy cảm hoặc thay đổi cấu hình bảo mật quan trọng.
-- Xóa thiết bị/phiên khác hoặc vô hiệu MFA.
+- Changing passwords, security keys, passkeys, or recovery info.
+- Creating API keys, long-lived tokens, or granting administrative rights.
+- Transferring funds, changing recipients, altering payment methods.
+- Viewing/exporting sensitive data or modifying critical security configs.
+- Removing other devices/sessions or disabling MFA.
 
-Không chỉ dựa vào một prompt giao diện: **backend phải kiểm tra trạng thái xác thực, mức bảo đảm, thời gian và quyền trước khi thực hiện hành động**.
+Do not rely solely on a UI prompt: **the backend must check authentication state, assurance level, timestamp, and permissions before executing the action**.
 
-## 10. Các đường vòng thường bị bỏ sót
+## 10. Commonly Overlooked Bypass Paths
 
-### 10.1. Remembered device và cookie “tin cậy”
+### 10.1. Remembered Devices and "Trusted" Cookies
 
-Một cookie nhận diện trình duyệt đã từng được dùng có thể giúp giảm thách thức lặp lại. Tuy nhiên, nếu dùng cookie đó để **cấp phiên mới chỉ bằng mật khẩu** trong khi tài nguyên vẫn yêu cầu AAL2 mà không có cơ chế phù hợp, tổ chức có thể vô tình hạ yêu cầu MFA.
+A cookie recognizing a previously used browser can help reduce repetitive challenges. However, if that cookie is used to **issue a new session with password only** while the resource still requires AAL2 without an appropriate mechanism, the organization may accidentally lower its MFA requirement.
 
-Kiểm tra thời hạn, khả năng thu hồi, cách cookie được phát hành, phạm vi quyền, chính sách đăng nhập lại và yêu cầu step-up. **Cookie thiết bị quen không tự chứng minh quyền sở hữu một authenticator.**
+Check expiration, revocation capability, how the cookie is issued, permission scope, re-login policy, and step-up requirements. **A familiar device cookie does not prove possession of an authenticator.**
 
-### 10.2. Recovery và đăng ký authenticator mới
+### 10.2. Recovery and Enrolling New Authenticators
 
-Rủi ro có thể bị lợi dụng khi một yêu cầu bị đánh giá “quen thuộc” được phép **reset MFA, thêm thiết bị mới hoặc đổi recovery** chỉ nhờ IP/cookie. Đường thay yếu tố phải có mức bảo vệ phù hợp với quyền mà nó mở ra.
+Risk arises when a request judged "familiar" is allowed to **reset MFA, add a new device, or change recovery** based solely on IP/cookie. Factor-change flows must carry protection commensurate with the privileges they unlock.
 
-Không nên dùng chính sách “nếu risk score thấp thì bỏ bước kiểm tra chủ thể” để cho phép thay authenticator, vì attacker trên thiết bị đã bị chiếm có thể mang đầy đủ các tín hiệu quen thuộc.
+Never adopt a policy of "if risk score is low, skip subject verification" for changing authenticators, because an attacker on a compromised device can exhibit every familiar signal.
 
-### 10.3. API, mobile, legacy và SSO
+### 10.3. APIs, Mobile, Legacy, and SSO
 
-Chính sách áp dụng theo **quyền truy cập và loại tài khoản**, không chỉ trên giao diện website. Một API quản trị cấp token qua giao thức cũ mà không thực thi yêu cầu xác thực tương xứng có thể trở thành đường vòng.
+Policy applies by **access privileges and account type**, not just the web UI. An admin API issuing tokens via a legacy protocol without enforcing equivalent authentication requirements can become a bypass.
 
-Với tài khoản máy-máy, thường cần **workload identity, credential mật mã và giới hạn quyền riêng** thay vì cố gán MFA tương tác của con người. Nhưng không được để đường máy-máy cấp **quyền người dùng tương đương** qua kiểm soát yếu hơn.
+For machine-to-machine accounts, **workload identity, cryptographic credentials, and separate permission limits** are typically needed rather than forcing human interactive MFA. Never let a machine-to-machine path grant **equivalent human user privileges** via weaker controls.
 
-## 11. Quyền riêng tư, công bằng và khả năng tiếp cận
+## 11. Privacy, Fairness, and Accessibility
 
-Risk-based authentication có thể xử lý nhiều dữ liệu ngữ cảnh hơn xác thực truyền thống. Các dữ liệu như vị trí, fingerprint, nhịp gõ hoặc mẫu truy cập có thể tiết lộ thói quen cá nhân; việc thu thập quá mức cũng tạo thêm rủi ro an ninh.
+Risk-based authentication can process more contextual data than traditional authentication. Data such as location, fingerprints, keystroke dynamics, or access patterns can reveal personal habits; over-collection also creates extra security risk.
 
-### 11.1. Nguyên tắc xử lý dữ liệu
+### 11.1. Data Handling Principles
 
-1. **Mục đích rõ:** chỉ thu thập dữ liệu cần thiết để giảm rủi ro xác thực.
-2. **Giảm tối đa dữ liệu:** ưu tiên thuộc tính đã tổng hợp hoặc chỉ báo có ý nghĩa thay vì lưu dấu vết hành vi thô dài hạn.
-3. **Minh bạch và lưu giữ:** xác định thời hạn, quyền truy cập, cơ chế xử lý phù hợp luật/chính sách và hướng dẫn cho người dùng.
-4. **Bảo vệ dữ liệu:** mã hóa/khoanh vùng truy cập, giám sát truy vấn và tránh đưa dữ liệu rủi ro nhạy cảm vào log công khai.
-5. **Thẩm định tác động:** đánh giá tác động quyền riêng tư, sai số, khả năng bị suy diễn thông tin và nguy cơ phân biệt đối xử.
+1. **Clear purpose:** collect only data necessary to reduce authentication risk.
+2. **Data minimization:** prefer aggregated attributes or meaningful indicators rather than storing raw long-term behavioral traces.
+3. **Transparency and retention:** define retention limits, access controls, compliant processing per law/policy, and user guidance.
+4. **Data protection:** encrypt/segment access, audit queries, and avoid putting sensitive risk data in public logs.
+5. **Impact assessment:** evaluate privacy impact, error rates, inference risks, and potential discrimination.
 
-NIST SP 800-63B-4 yêu cầu các tổ chức áp dụng tín hiệu nghi ngờ gian lận phải **đánh giá hiệu quả và tác động tiêu cực có thể xảy ra**, đồng thời đưa tín hiệu vào đánh giá rủi ro quyền riêng tư.
+NIST SP 800-63B-4 requires organizations applying fraud-suspicion signals to **evaluate their effectiveness and potential negative impacts**, and incorporate signals into privacy risk assessments.
 
-### 11.2. Tránh làm khó không cân xứng người dùng hợp lệ
+### 11.2. Avoiding Disproportionate Burden on Legitimate Users
 
-| Nhóm hoàn cảnh | Tín hiệu dễ bị đánh nhầm | Hướng giảm tác động |
+| Situation | Easily Misflagged Signal | Mitigation Approach |
 | --- | --- | --- |
-| Người thường xuyên đi công tác | Vị trí, IP, múi giờ thay đổi | Thử thách bằng authenticator mạnh thay vì chặn cứng theo vị trí |
-| Người dùng VPN/công nghệ bảo vệ riêng tư | IP thuộc mạng trung gian, fingerprint thay đổi | Không coi VPN là bằng chứng gian lận duy nhất |
-| Người dùng công nghệ hỗ trợ | Nhịp gõ và chuyển động khác mẫu chung | Không áp một mô hình hành vi độc nhất; có phương thức xác thực thay thế |
-| Người dùng thiết bị dùng chung | Cookie/fingerprint trùng | Đừng coi thiết bị quen là xác minh đúng con người |
-| Người dùng ở vùng mạng không ổn định | IP thay đổi và yêu cầu lặp | UX retry phù hợp, không tạo khóa tài khoản vô cớ |
+| Frequent business travelers | Changing location, IP, time zones | Challenge with a strong authenticator rather than hard-blocking by location |
+| VPN / privacy-tool users | Intermediary network IP, changing fingerprint | Do not treat VPN usage as sole proof of fraud |
+| Assistive technology users | Keystrokes and movements differ from common baseline | Do not enforce a single behavioral model; provide alternative authentication methods |
+| Shared device users | Colliding cookie/fingerprint | Never treat a familiar device as verifying the exact human |
+| Users in unstable network regions | Changing IP and repeated requests | Appropriate retry UX; avoid unwarranted account lockouts |
 
-**Khả năng tiếp cận là yêu cầu an ninh:** người dùng bị chặn bất hợp lý có thể bị buộc tìm đường recovery yếu, làm giảm bảo vệ của toàn hệ thống.
+**Accessibility is a security requirement:** users unfairly blocked may be forced onto weak recovery paths, degrading protection across the entire system.
 
-## 12. Kiểm thử chính sách thích ứng trong môi trường được phép
+## 12. Testing Adaptive Policies in Authorized Environments
 
-Các ca dưới đây dành cho **tài khoản thử nghiệm hoặc staging có quyền**, dùng dữ liệu giả và tránh thu thập thông tin riêng tư không cần thiết. Mục tiêu là xác nhận **policy và verifier**, không thử xâm nhập tài khoản của người khác.
+The following cases are for **authorized test or staging accounts**, using dummy data and avoiding unnecessary private data collection. The goal is verifying the **policy and verifier**, not probing someone else's account.
 
-| Mã | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| **P1** | Tài nguyên AAL2, chỉ mật khẩu đúng, IP quen | **Không cấp quyền AAL2**; yêu cầu yếu tố phù hợp |
-| **P2** | Tài nguyên AAL2, phiên AAL2 hợp lệ, rủi ro thấp | Có thể tiếp tục theo tuổi phiên và chính sách, không hỏi MFA mỗi request |
-| **P3** | Tài nguyên AAL2, phiên AAL1, risk score thấp | **Step-up**; risk thấp không nâng AAL |
-| **P4** | Đăng nhập từ thiết bị/vị trí mới, authenticator mạnh hợp lệ | Áp chính sách tăng cường hợp lý; không tự coi thiết bị mới là tấn công |
-| **P5** | Tín hiệu IP quen nhưng session bị thu hồi | Từ chối phiên; IP không thay thế session validity |
-| **P6** | Cookie remembered-device bị xóa hoặc sao chép trong lab | Không tự coi cookie là bằng chứng sở hữu authenticator |
-| **P7** | Risk engine không phản hồi | Giữ assurance floor; áp fallback an toàn, không mặc định allow |
-| **P8** | User-Agent/fingerprint thay đổi nhưng yếu tố hợp lệ | Quyết định theo policy, không tự kết luận lừa đảo |
-| **P9** | Tài khoản yêu cầu đổi MFA/recovery trong phiên cũ | Bắt reauthentication/step-up phù hợp |
-| **P10** | SSO token không thể chứng minh mức xác thực bắt buộc | RP từ chối hoặc yêu cầu IdP thực hiện step-up |
-| **P11** | Risk high và OTP dễ phishing được đề nghị thay khóa chống phishing bắt buộc | Không chấp nhận fallback yếu hơn policy |
-| **P12** | Login qua API/mobile/legacy | Không cấp cùng quyền bằng luồng bỏ qua chính sách |
-| **P13** | Người dùng hợp lệ qua VPN hoặc du lịch | Kiểm tra false positive; có phương thức xác thực thay thế an toàn |
-| **P14** | Thiết bị đã bị xâm nhập nhưng fingerprint quen | Kiểm tra step-up, session controls và các tín hiệu khác; không mặc định an toàn |
-| **P15** | Truy cập nhạy cảm sau thời hạn reauthentication | Không cấp quyền khi tuổi xác thực vượt giới hạn |
-| **P16** | Thêm authenticator mới qua recovery | Yêu cầu kiểm soát đủ mạnh, ghi log và thông báo sự kiện |
+| **P1** | AAL2 resource, valid password only, familiar IP | **Do not grant AAL2 access**; prompt for eligible factor |
+| **P2** | AAL2 resource, valid AAL2 session, low risk | May proceed per session age and policy without prompting MFA every request |
+| **P3** | AAL2 resource, AAL1 session, low risk score | **Step-up**; low risk does not raise AAL |
+| **P4** | Login from new device/location, valid strong authenticator | Apply reasonable heightened policy; do not auto-treat new device as attack |
+| **P5** | Familiar IP signal, but session is revoked | Reject session; IP does not replace session validity |
+| **P6** | Remembered-device cookie deleted or copied in lab | Never treat cookie as proof of authenticator possession |
+| **P7** | Risk engine unresponsive | Preserve assurance floor; apply safe fallback, do not default allow |
+| **P8** | User-Agent/fingerprint changes, but factor is valid | Decide per policy, do not auto-conclude fraud |
+| **P9** | Account requests MFA/recovery change in old session | Enforce appropriate reauthentication/step-up |
+| **P10** | SSO token cannot prove required authentication level | RP denies or requires IdP to perform step-up |
+| **P11** | High risk, and phishable OTP offered instead of mandatory phishing-resistant key | Do not accept fallback weaker than policy |
+| **P12** | Login via API/mobile/legacy | Do not grant same privileges via a policy-bypassing flow |
+| **P13** | Legitimate user over VPN or traveling | Check false positives; safe alternative authentication exists |
+| **P14** | Compromised device, yet familiar fingerprint | Check step-up, session controls, and other signals; do not assume safe |
+| **P15** | Sensitive access past reauthentication window | Deny access when authentication age exceeds limit |
+| **P16** | Adding new authenticator via recovery | Require sufficiently strong controls, log, and notify event |
 
-### 12.1. Bằng chứng kiểm thử cần lưu
+### 12.1. Test Evidence to Retain
 
-Ghi **policy version**, tài nguyên/hành động, assurance tối thiểu, phương thức/yếu tố được xác minh, loại tín hiệu và độ tin cậy, quyết định step-up/deny, kết quả cuối cùng và nguyên nhân có thể kiểm toán.
+Record **policy version**, resource/action, minimum assurance, verified method/factors, signal types and confidence, step-up/deny decision, final outcome, and auditable reason.
 
-**Không ghi** mật khẩu, OTP còn hạn, seed, private key, cookie phiên hoặc fingerprint thô có thể định danh quá mức vào báo cáo công khai. Khi lưu log, dùng mã tham chiếu phiên/tài khoản ở mức tối thiểu cần thiết.
+**Never log** passwords, active OTPs, seeds, private keys, session cookies, or overly identifying raw fingerprints in public reports. When logging, use minimally necessary session/account references.
 
-### 12.2. Chỉ số để đánh giá hiệu quả
+### 12.2. Metrics to Evaluate Effectiveness
 
-| Chỉ số | Giúp trả lời |
+| Metric | Helps Answer |
 | --- | --- |
-| **False positive rate** | Bao nhiêu yêu cầu hợp lệ bị đánh là đáng ngờ hoặc bị làm khó quá mức? |
-| **False negative / missed attack signals** | Bao nhiêu hành vi độc hại không được phát hiện? |
-| **Step-up completion / abandonment** | Người dùng hợp lệ có hoàn tất xác minh tăng cường không? |
-| **Account takeover / fraud incidents** | Chỉ số hậu quả thực tế có giảm không? |
-| **Help-desk và recovery requests** | Chính sách có gây tăng khôi phục tài khoản hoặc đường vòng yếu không? |
-| **Policy-bypass findings** | API, remembered-device, SSO, các luồng phụ có đang hạ mức bảo vệ không? |
-| **Tác động theo hoàn cảnh sử dụng** | Người dùng VPN, di chuyển, thiết bị hỗ trợ có bị ảnh hưởng bất cân xứng? |
+| **False positive rate** | How many legitimate requests are flagged suspicious or overly burdened? |
+| **False negative / missed attack signals** | How much malicious activity goes undetected? |
+| **Step-up completion / abandonment** | Do legitimate users complete heightened verification? |
+| **Account takeover / fraud incidents** | Are real-world impact metrics dropping? |
+| **Help-desk and recovery requests** | Is the policy driving up account recoveries or weak bypasses? |
+| **Policy-bypass findings** | Are APIs, remembered-device, SSO, or secondary flows lowering protection? |
+| **Impact by usage context** | Are VPN users, travelers, or assistive-tech users disproportionately affected? |
 
-Không nên tối ưu duy nhất “giảm số lần hỏi MFA” hoặc “giảm false positive” nếu điều đó làm tăng bỏ sót xâm nhập. Hiệu quả thực tế cần được theo dõi **cùng mức assurance đã thực thi** và tác động tới người dùng.
+Never optimize solely for "fewer MFA prompts" or "lower false positives" if it increases missed compromises. Real effectiveness must be tracked **alongside enforced assurance levels** and user impact.
 
-## 13. Giám sát và xử lý khi tín hiệu thay đổi
+## 13. Monitoring and Responding When Signals Change
 
-### 13.1. Trước, trong và sau xác thực
+### 13.1. Before, During, and After Authentication
 
-| Thời điểm | Việc cần làm |
+| Stage | Required Actions |
 | --- | --- |
-| **Trước xác thực** | Thu tín hiệu cần thiết, áp mức tối thiểu và chính sách chặn, giới hạn thử sai |
-| **Trong xác thực** | Chọn phương thức phù hợp, xác minh chứng cứ thực tế, bảo vệ chống phishing/replay |
-| **Khi cấp phiên** | Ghi trạng thái assurance, thời điểm xác thực, quyền và tuổi phiên; không tin claim do client tự khai |
-| **Trong phiên** | Theo dõi rủi ro mới, thực thi quyền từng request, yêu cầu step-up hoặc thu hồi khi cần |
-| **Khi recovery/thay yếu tố** | Yêu cầu kiểm tra tương xứng; cảnh báo và audit; vô hiệu phiên/credential nghi ngờ |
+| **Pre-authentication** | Gather needed signals, apply minimum floor and blocking policies, rate-limit failures |
+| **During authentication** | Select appropriate method, verify real evidence, defend against phishing/replay |
+| **At session issuance** | Record assurance state, auth timestamp, permissions, and session age; do not trust client-asserted claims |
+| **During session** | Monitor new risks, enforce per-request authorization, require step-up or revoke when needed |
+| **During recovery/factor change** | Require commensurate verification; alert and audit; invalidate suspicious sessions/credentials |
 
-### 13.2. Khi risk engine gặp sự cố hoặc gây báo sai hàng loạt
+### 13.2. When the Risk Engine Fails or Causes Mass False Positives
 
-1. Xác định phạm vi: hệ thống nào, loại người dùng nào, tín hiệu nào bị sai.
-2. Giữ **mức xác thực bắt buộc và quyền truy cập**; không tắt MFA như một biện pháp khắc phục tạm mặc định.
-3. Kích hoạt chính sách dự phòng đã phê duyệt hoặc kênh hỗ trợ có kiểm soát.
-4. Xử lý nguồn dữ liệu, mô hình, đồng bộ thời gian và thay đổi gần đây.
-5. Kiểm tra xem có truy cập nhầm, cấp quyền sai hoặc người dùng bị khóa bất hợp lý không.
-6. Ghi nhận sự cố, đánh giá tác động quyền riêng tư và theo dõi sau khắc phục.
+1. Determine scope: which systems, user types, and signals are misbehaving.
+2. Maintain **required authentication levels and access permissions**; never disable MFA as a default temporary workaround.
+3. Activate pre-approved fallback policy or controlled support channels.
+4. Troubleshoot data sources, models, time sync, and recent changes.
+5. Check whether erroneous access, misgranted permissions, or unfair lockouts occurred.
+6. Document the incident, assess privacy impact, and monitor post-remediation.
 
-Một hệ thống đánh giá rủi ro tốt phải có **giải thích được quyết định**, khả năng rollback policy/model và quy trình phê duyệt thay đổi rõ ràng.
+A good risk assessment system must have **explainable decisions**, policy/model rollback capability, and a clear change-approval process.
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercises
 
-### Bài tập 1 — Chọn yếu tố hay tín hiệu
+### Exercise 1 — Factor or Signal?
 
-Phân loại: (a) mật khẩu, (b) IP công ty, (c) chữ ký FIDO2 từ credential đã đăng ký, (d) cookie known-device, (e) mã TOTP từ authenticator đã ràng buộc, (f) quốc gia suy từ IP, (g) nhịp gõ phím được mô hình chấm bất thường. Với mỗi mục, ghi nó là **yếu tố/bằng chứng xác thực**, **risk signal**, hay **trạng thái phiên**, và giải thích căn cứ.
+Classify: (a) password, (b) corporate IP, (c) FIDO2 signature from a registered credential, (d) known-device cookie, (e) TOTP code from a bound authenticator, (f) country inferred from IP, (g) keystroke cadence scored anomalous by a model. For each item, label it as **authentication factor/evidence**, **risk signal**, or **session state**, and explain why.
 
-### Bài tập 2 — Risk thấp nhưng chưa đủ AAL
+### Exercise 2 — Low Risk Yet Insufficient AAL
 
-Hệ thống tài chính quy định chức năng đổi người nhận thanh toán cần AAL2. Người dùng nhập mật khẩu từ IP/thiết bị quen, risk score rất thấp. Thiết kế quyết định đúng và chỉ ra kết luận sai nếu website coi IP là yếu tố sở hữu.
+A financial system rules that changing payout recipients requires AAL2. A user enters a password from a familiar IP/device with a very low risk score. Design the correct decision and identify the flaw if the website treats the IP as a possession factor.
 
-### Bài tập 3 — Thiết bị mới, người dùng hợp lệ
+### Exercise 3 — New Device, Legitimate User
 
-Nhân viên dùng laptop mới khi đi công tác; fingerprint, IP và múi giờ đổi. Người dùng có khóa bảo mật đã đăng ký. Hãy thiết kế luồng step-up phù hợp mà không dựa vào việc người dùng phải trở về văn phòng.
+An employee uses a new laptop while traveling for work; fingerprint, IP, and time zone change. The user has a registered security key. Design an appropriate step-up flow without requiring the user to return to the office.
 
-### Bài tập 4 — Credential mạnh nhưng session yếu
+### Exercise 4 — Strong Credential, Weak Session
 
-Người dùng có phiên AAL2 vừa đăng nhập bằng phương thức chống phishing; sau đó một session token bị lộ trên thiết bị quen. Giải thích vì sao chấm risk thấp theo thiết bị không giải quyết session theft và đề xuất kiểm soát bổ sung.
+A user has an AAL2 session logged in via a phishing-resistant method; later, a session token is leaked on the familiar device. Explain why low device risk does not address session theft and propose additional controls.
 
-### Bài tập 5 — Recovery là đường vòng
+### Exercise 5 — Recovery as a Bypass
 
-Luồng chính dùng MFA nhưng chức năng đổi số điện thoại recovery cho phép thực hiện khi IP quen và chỉ nhập mật khẩu. Xác định ranh giới tin cậy bị hạ thấp và đề xuất policy thay thế.
+The main flow uses MFA, yet changing the recovery phone number is allowed from a familiar IP with password only. Identify the lowered trust boundary and propose a replacement policy.
 
-### Bài tập 6 — Công bằng và quyền riêng tư
+### Exercise 6 — Fairness and Privacy
 
-Một mô hình liên tục chặn người dùng VPN và người dùng công nghệ hỗ trợ vì fingerprint/nhịp gõ khác lịch sử. Hãy nêu cách đánh giá false positive, giảm dữ liệu thu thập và bổ sung đường xác thực thay thế vẫn giữ mức assurance.
+A model repeatedly blocks VPN users and assistive-technology users because fingerprints/typing cadence differ from history. Describe how to evaluate false positives, minimize collected data, and add alternative authentication paths while maintaining assurance.
 
-### Bài tập 7 — SSO và step-up
+### Exercise 7 — SSO and Step-Up
 
-Một ứng dụng nhận token IdP nhưng không có bằng chứng người dùng vừa xác thực bằng MFA ở mức được yêu cầu. Thiết kế cách RP quyết định truy cập bình thường và truy cập chức năng quản trị; chỉ ra thông tin hoặc quy trình cần thêm.
+An application receives an IdP token without evidence that the user recently authenticated with MFA at the required level. Design how the RP decides between regular access and admin access; identify what information or workflow must be added.
 
-### Bài tập 8 — Kiểm thử khi risk engine ngừng hoạt động
+### Exercise 8 — Testing When the Risk Engine Stops Working
 
-Thiết kế ba ca kiểm thử cho risk engine timeout: (1) tài nguyên AAL1 không nhạy cảm, (2) hành động đòi AAL2, (3) chức năng thêm authenticator. Mỗi ca phải giữ mức assurance tối thiểu và có phản hồi phù hợp, không tự động đánh dấu “trusted”.
+Design three test cases for risk engine timeouts: (1) non-sensitive AAL1 resource, (2) action requiring AAL2, (3) adding an authenticator. Each case must preserve the minimum assurance level and respond appropriately without auto-marking "trusted."
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Phân biệt risk signal và authentication factor bằng một câu.
-2. Vì sao IP quen không chứng minh sở hữu thiết bị?
-3. Cookie nhận diện thiết bị khác gì bằng chứng chữ ký challenge từ private key?
-4. Risk score thấp có nâng một phiên chỉ dùng mật khẩu lên AAL2 không?
-5. Step-up authentication là gì và khi nào cần?
-6. Vì sao thiết bị mới không đủ để kết luận gian lận?
-7. Behavioral biometrics dùng để chấm rủi ro có tự là yếu tố sinh trắc đạt chuẩn không?
-8. Trong SSO, vì sao “đã đăng nhập tại IdP” chưa đủ cho mọi hành động của RP?
-9. Khi risk engine lỗi, điều gì không được phép bị hạ?
-10. Tại sao phải đánh giá false positive và tác động quyền riêng tư cùng hiệu quả phát hiện?
+1. Distinguish risk signal and authentication factor in one sentence.
+2. Why does a familiar IP not prove device ownership?
+3. How does a device recognition cookie differ from challenge-signature proof from a private key?
+4. Does a low risk score elevate a password-only session to AAL2?
+5. What is step-up authentication and when is it needed?
+6. Why is a new device insufficient to conclude fraud?
+7. Does behavioral biometrics used for risk scoring automatically qualify as a compliant biometric factor?
+8. In SSO, why is "logged in at the IdP" insufficient for every RP action?
+9. When the risk engine fails, what must never be lowered?
+10. Why must false positives and privacy impact be evaluated alongside detection effectiveness?
 
-## 15. Gợi ý đáp án và tiêu chí đánh giá
+## 15. Answer Hints and Evaluation Criteria
 
-**Bài 1:** Mật khẩu là bằng chứng kiến thức; chữ ký FIDO2 đã xác minh là bằng chứng kiểm soát authenticator; TOTP từ authenticator đã đăng ký là bằng chứng liên quan yếu tố sở hữu. IP, geolocation, cookie known-device và nhịp gõ dùng cho chấm bất thường là **risk signals**, không tự thành yếu tố mới.
+**Exercise 1:** Password is knowledge evidence; verified FIDO2 signature is authenticator-control evidence; TOTP from a registered authenticator relates to possession evidence. IP, geolocation, known-device cookie, and keystroke cadence used for anomaly scoring are **risk signals**, not new factors by themselves.
 
-**Bài 2:** Risk thấp **không** cho phép cấp quyền AAL2 khi mới chỉ có mật khẩu. Yêu cầu xác minh thêm một yếu tố khác phù hợp hoặc dùng authenticator đa yếu tố; kiểm tra bằng chứng ở phía verifier.
+**Exercise 2:** Low risk **does not** permit granting AAL2 access with only a password. Require verifying an additional eligible factor or using a multi-factor authenticator; check evidence on the verifier side.
 
-**Bài 3:** Đừng chặn cứng vì quốc gia/thiết bị lạ. Yêu cầu FIDO2/WebAuthn đã ràng buộc tài khoản, áp chính sách chống phishing và quan sát rủi ro còn lại; cung cấp hỗ trợ phù hợp nếu người dùng hợp lệ gặp khó khăn.
+**Exercise 3:** Do not hard-block solely for an unfamiliar country/device. Require the account-bound FIDO2/WebAuthn credential, enforce phishing-resistant policy, and monitor residual risk; provide appropriate support if the legitimate user encounters issues.
 
-**Bài 4:** Token phiên bị đánh cắp là vấn đề **sau xác thực**. Device fingerprint quen không chứng minh người đang sử dụng session là chủ tài khoản. Cần session lifetime/revocation, bảo vệ cookie, step-up trước thao tác nhạy cảm và giám sát.
+**Exercise 4:** Stolen session tokens are a **post-authentication** issue. A familiar device fingerprint does not prove the current session user is the account owner. You need session lifetime/revocation, cookie protection, step-up before sensitive actions, and monitoring.
 
-**Bài 5:** Hành động đổi recovery có thể mở đường thay yếu tố và chiếm tài khoản. IP quen chỉ là ngữ cảnh; cần reauthentication/step-up, thông báo, audit và quy trình thu hồi thích hợp.
+**Exercise 5:** Changing recovery channels opens a path to replace factors and take over the account. A familiar IP is only context; require reauthentication/step-up, notification, audit, and proper revocation workflows.
 
-**Bài 7:** RP phải phân biệt **token hợp lệ** với **mức assurance phù hợp**. Khi chính sách yêu cầu mức xác thực cao hơn hoặc mới hơn, RP phải nhận được và xác minh thông tin đáng tin từ IdP hoặc yêu cầu step-up.
+**Exercise 7:** The RP must distinguish a **valid token** from the **required assurance level**. When policy requires higher or fresher authentication, the RP must receive and verify trusted claims from the IdP or require step-up.
 
-**Bài 8:** Khi risk engine mất kết nối, hệ thống không được mặc định rủi ro thấp để bỏ yếu tố bắt buộc. Có thể áp dụng fallback đã phê duyệt, yêu cầu xác thực mạnh hoặc tạm từ chối thao tác nhạy cảm, tùy loại tài nguyên.
+**Exercise 8:** When the risk engine loses connectivity, the system must not default to low risk to skip mandatory factors. It may apply approved fallbacks, demand stronger authentication, or temporarily deny sensitive operations depending on the resource.
 
-Một câu trả lời đạt yêu cầu phải:
+A satisfactory answer must:
 
-- Phân loại đúng **yếu tố, tín hiệu, phiên và độ nhạy cảm của hành động**.
-- Giữ **mức xác thực tối thiểu** độc lập với risk score.
-- Chọn step-up/deny dựa trên policy và bằng chứng được xác minh.
-- Đề cập **false positives, spoofing, quyền riêng tư, recovery và khả năng tiếp cận**.
-- Kiểm thử cả **backend và các đường đăng nhập phụ**, không chỉ giao diện hiển thị challenge.
+- Properly classify **factors, signals, sessions, and action sensitivity**.
+- Keep the **minimum authentication floor** independent of risk score.
+- Select step-up/deny based on policy and verified evidence.
+- Address **false positives, spoofing, privacy, recovery, and accessibility**.
+- Test both **the backend and secondary login paths**, not only the challenge-prompt UI.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Xác thực thích ứng** dùng dữ liệu như IP, vị trí, dấu hiệu thiết bị, thời gian và hành vi để điều chỉnh cách kiểm soát một yêu cầu đăng nhập hoặc phiên truy cập. Những dữ liệu này rất hữu ích cho **phát hiện bất thường**, nhưng **không phải yếu tố xác thực** và **không tự thay đổi AAL**.
+**Adaptive authentication** uses data such as IP, location, device clues, time, and behavior to adjust how a login request or session is controlled. This data is highly valuable for **anomaly detection**, yet it is **not an authentication factor** and **does not alter AAL**.
 
-Thiết kế tốt phải luôn tách: **(1) mức assurance tối thiểu của tài nguyên; (2) bằng chứng xác thực người dùng thật sự đã cung cấp; (3) rủi ro của ngữ cảnh hiện tại; (4) quyền và tuổi phiên**. Rủi ro cao có thể kích hoạt step-up, hạn chế, thu hồi hoặc từ chối. Rủi ro thấp chỉ có thể giảm những thách thức **không cần thiết** khi phiên và bằng chứng sẵn có **đã đủ theo chính sách**.
+Good design must always separate: **(1) the resource's minimum assurance level; (2) the authentication evidence the user actually provided; (3) the risk of the current context; (4) permissions and session age**. High risk can trigger step-up, restrictions, revocation, or denial. Low risk can only reduce **unnecessary** prompts when existing sessions and evidence **already satisfy policy**.
 
-Hãy nhớ công thức tư duy: **tín hiệu rủi ro điều chỉnh quyết định; authenticator và giao thức xác thực tạo bằng chứng**. Không thay thế hai vai trò này cho nhau — dù giao diện đăng nhập trông thuận tiện đến đâu.
+Remember the mental formula: **risk signals adjust decisions; authenticators and authentication protocols produce proof**. Never swap those two roles—no matter how convenient the login screen appears.
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): AAL, tín hiệu gian lận, xác thực lại, các yêu cầu verifier.
-- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): tín hiệu gian lận không thay AAL hoặc thay yếu tố, điều kiện AAL1–3.
-- [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/): session monitoring, các tín hiệu ngữ cảnh, timeout và kiểm soát quyền riêng tư.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): adaptive/risk-based authentication, reauthentication và bảo vệ đăng nhập.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): lựa chọn yếu tố, risk-based MFA, phishing và recovery.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): vòng đời session, cookie và thu hồi.
-- [W3C — Web Authentication Level 2](https://www.w3.org/TR/webauthn-2/): bằng chứng mật mã, RP ID, origin, challenge và user verification.
+- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): AAL, fraud signals, reauthentication, verifier requirements.
+- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): fraud signals do not alter AAL or replace factors, AAL1–3 conditions.
+- [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/): session monitoring, contextual signals, timeouts, and privacy controls.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): adaptive/risk-based authentication, reauthentication, and login protection.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): factor selection, risk-based MFA, phishing, and recovery.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session lifecycle, cookies, and revocation.
+- [W3C — Web Authentication Level 2](https://www.w3.org/TR/webauthn-2/): cryptographic proof, RP ID, origin, challenge, and user verification.

@@ -1,56 +1,56 @@
-# Xác định principal trong vòng đời request
+# Principal Resolution in the Request Lifecycle
 
-Khi một request gọi `PATCH /tenants/tenant-A/documents/doc-42`, câu hỏi đầu tiên không phải là “có được sửa tài liệu không?”, mà là: **ai hoặc hệ thống nào đang thực sự yêu cầu thao tác này, dưới tư cách nào, trong tenant nào?** Nếu server xác định sai danh tính chủ thể, ngay cả một chính sách RBAC/ABAC được viết đúng cũng có thể đưa ra quyết định sai.
+When a request calls `PATCH /tenants/tenant-A/documents/doc-42`, the first question is not "may this document be edited?", but rather: **who or what system is actually requesting this operation, in what capacity, and in which tenant?** If the server resolves the subject identity incorrectly, even a properly written RBAC/ABAC policy can make the wrong decision.
 
-**Xác định principal** (*principal resolution*) là bước chuyển thông tin nhận diện đã được xác thực từ request thành một **chủ thể bảo mật đáng tin cậy** để hệ thống đánh giá quyền. Trong ứng dụng đa tenant, bước này thường còn gồm ánh xạ tài khoản hoặc workload identity sang **tenant principal** đang hoạt động. Đó là đầu vào nền tảng cho mô hình **subject – action – resource – context**.
+**Principal resolution** is the step of converting authenticated identification details from a request into a **trusted security principal** for the system to evaluate permissions. In multi-tenant applications, this step often also includes mapping an account or workload identity to an active **tenant principal**. It is the foundational input to the **subject – action – resource – context** model.
 
-Bài thuộc chương **Request lifecycle** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung kết nối việc xác thực với phân quyền ở server, RBAC, ABAC, quyền cấp đối tượng, ranh giới tenant, quản trị chính sách, audit và kiểm thử các lỗ hổng truy cập.
+This lesson belongs to the **Request lifecycle** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It connects authentication to server-side authorization, RBAC, ABAC, object-level permissions, tenant boundaries, policy governance, auditing, and testing access-control vulnerabilities.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **identity**, **authenticated actor**, **principal**, **tenant principal**, **subject của policy** và **effective principal** trong tình huống ủy quyền.
-- Giải thích luồng **xác thực credential → chuẩn hóa danh tính → resolve principal → xác định tenant → đánh giá quyền**.
-- Không tin mù các trường `userId`, `role`, `tenantId` hoặc header do client tự gửi.
-- Ánh xạ user hoặc service identity thành principal từ nguồn có thẩm quyền, tránh nhầm tài khoản giữa IdP và tenant.
-- Thiết kế resolver có **deny by default**, quản lý tài khoản vô hiệu hóa, membership bị thu hồi, token cũ và lỗi phụ thuộc.
-- Triển khai TypeScript và SQL minh họa để xác định tenant principal và truyền nó cho PEP/PDP.
-- Kiểm thử impersonation, confused deputy, cross-tenant, account linking, cache contamination và background job.
+- Distinguish **identity**, **authenticated actor**, **principal**, **tenant principal**, **policy subject**, and **effective principal** in delegation scenarios.
+- Explain the flow **credential authentication → identity normalization → principal resolution → tenant resolution → permission evaluation**.
+- Avoid blindly trusting `userId`, `role`, `tenantId` fields, or headers sent by the client.
+- Map user or service identities to principals from authoritative sources, avoiding account confusion across IdPs and tenants.
+- Design a **deny-by-default** resolver that handles disabled accounts, revoked memberships, stale tokens, and dependency failures.
+- Implement illustrative TypeScript and SQL to resolve a tenant principal and pass it to the PEP/PDP.
+- Test for impersonation, confused deputy, cross-tenant access, account linking flaws, cache contamination, and background jobs.
 
-## 2. Principal là gì?
+## 2. What Is a Principal?
 
-Trong bảo mật ứng dụng, **principal** là thực thể danh tính mà hệ thống có thể gắn quyền, vai trò, quan hệ và hành vi. Principal có thể đại diện cho:
+In application security, a **principal** is an identity entity to which the system can attach permissions, roles, relationships, and actions. A principal may represent:
 
-- Một **người dùng** đã xác thực, ví dụ nhân viên `u-17`.
-- Một **service/workload** đã xác thực, ví dụ dịch vụ `billing-worker`.
-- Một **tenant-scoped principal** đại diện cho sự hiện diện của người dùng hoặc service trong tổ chức cụ thể.
-- Một **danh tính được ủy quyền** dùng trong thao tác *on behalf of* hoặc impersonation có kiểm soát.
+- An authenticated **human user**, such as employee `u-17`.
+- An authenticated **service/workload**, such as `billing-worker`.
+- A **tenant-scoped principal** representing a user's or service's presence within a specific organization.
+- A **delegated identity** used in controlled *on-behalf-of* or impersonation operations.
 
-Thuật ngữ có thể thay đổi theo framework: ở một số nơi `principal` là đối tượng đại diện cho identity đã đăng nhập; ở nơi khác, đó là đối tượng membership trong tenant. **Hợp đồng của hệ thống phải định nghĩa chính xác principal ID thuộc phạm vi nào và mang các quyền nào.**
+Terminology varies by framework: in some places `principal` represents the logged-in identity; in others, it represents the membership object within a tenant. **The system's contract must define precisely which scope a principal ID belongs to and which permissions it carries.**
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Credential** | Bằng chứng để xác thực, không phải quyền nghiệp vụ | Access token, session cookie, chứng thư mTLS |
-| **Identity** | Danh tính đã được cơ quan xác thực nhận diện | Cặp `(issuer, subject)` |
-| **Actor** | Thực thể trực tiếp gây ra request | `user-17` hoặc `export-worker` |
-| **Principal** | Đại diện danh tính bảo mật được hệ thống quản lý | `principal-global-17` |
-| **Tenant principal** | Tư cách của identity trong một tenant | `tp-A-17` có role `editor` tại A |
-| **Policy subject** | Cấu trúc đưa cho PDP để đánh giá | Principal ID, roles, tenant, thuộc tính |
-| **Effective principal** | Principal được dùng để thực hiện action có ủy quyền | `tp-A-delegated-1` theo quy tắc delegation |
-| **Resource** | Đối tượng bị truy cập | `document-42` thuộc tenant A |
+| **Credential** | Proof used to authenticate, not a business permission | Access token, session cookie, mTLS certificate |
+| **Identity** | Identity recognized by an authentication authority | Tuple `(issuer, subject)` |
+| **Actor** | Entity directly initiating the request | `user-17` or `export-worker` |
+| **Principal** | Security identity representation managed by the system | `principal-global-17` |
+| **Tenant principal** | Standing of an identity within a tenant | `tp-A-17` holding role `editor` in A |
+| **Policy subject** | Structure passed to the PDP for evaluation | Principal ID, roles, tenant, attributes |
+| **Effective principal** | Principal used to execute a delegated action | `tp-A-delegated-1` under delegation rules |
+| **Resource** | Target object being accessed | `document-42` belonging to tenant A |
 
-**Principal không đồng nghĩa với “role”.** Role `editor` mô tả nhóm quyền có thể được gán; principal là thực thể *mang* role đó trong phạm vi được xác định. Một user có thể có nhiều tenant principal với role khác nhau.
+**Principal is not synonymous with "role."** The `editor` role describes a set of assignable permissions; a principal is the entity *holding* that role within a defined scope. One user may have multiple tenant principals with different roles.
 
-### Principal khác authentication như thế nào?
+### How Does Principal Resolution Differ from Authentication?
 
-Authentication trả lời: **credential có chứng minh được danh tính này hay không?** Principal resolution trả lời: **danh tính đã xác thực tương ứng với tài khoản, membership hoặc workload identity nào mà ứng dụng có thể dùng cho quyết định quyền?**
+Authentication answers: **does the credential prove this identity?** Principal resolution answers: **which application account, membership, or workload identity does the authenticated identity correspond to for permission decisions?**
 
-Ví dụ access token hợp lệ có `sub="abc123"` không chứng minh user có `document:update`. Server phải biết token đến từ issuer nào, dành cho API nào, còn hiệu lực không; sau đó mới ánh xạ đến account và principal phù hợp.
+For example, a valid access token with `sub="abc123"` does not prove the user has `document:update`. The server must know which issuer issued the token, which API it is intended for, and whether it is still valid; only then does it map to the appropriate account and principal.
 
-### Principal khác authorization như thế nào?
+### How Does Principal Resolution Differ from Authorization?
 
-Xác định `tp-A-17` đang hoạt động **chưa có nghĩa** principal được sửa mọi tài liệu trong tenant A. Authorization cần thêm:
+Resolving an active `tp-A-17` **does not mean** the principal may edit every document in tenant A. Authorization additionally requires:
 
 ```text
 Authorize(
@@ -61,130 +61,130 @@ Authorize(
 )
 ```
 
-Sau khi có principal hợp lệ, PEP/PDP mới kiểm tra role, object ACL, owner, state, classification, thời điểm và các thuộc tính liên quan. Không được coi việc tìm thấy principal là một quyết định `PERMIT`.
+Once a valid principal is obtained, the PEP/PDP checks roles, object ACLs, owner, state, classification, time, and relevant attributes. Finding a principal must never be treated as a `PERMIT` decision.
 
-## 3. Principal resolution trong request lifecycle
+## 3. Principal Resolution in the Request Lifecycle
 
 ```mermaid
 flowchart TD
-    A["Client gửi HTTP request"] --> B["Xác thực session/token hoặc service credential"]
-    B --> C{"Credential hợp lệ?"}
-    C -- "Không" --> N401["401 / lỗi authentication"]
-    C -- "Có" --> D["Chuẩn hóa identity: kind, issuer, subject"]
-    D --> E["Ánh xạ sang account / workload identity"]
-    E --> F{"Account còn hoạt động?"}
-    F -- "Không" --> N403["Chặn; không tạo principal tin cậy"]
-    F -- "Có" --> G["Xác định tenant đích từ route/ngữ cảnh đã validate"]
-    G --> H["Tìm tenant principal và membership active"]
-    H --> I{"Tư cách tenant hợp lệ?"}
-    I -- "Không" --> N403
-    I -- "Có" --> J["Tạo authorization context tin cậy"]
-    J --> K["Load resource theo tenant, action đã chuẩn hóa"]
-    K --> L["PEP hỏi PDP: subject, action, resource, context"]
-    L --> M{"PERMIT hợp lệ và obligations thỏa?"}
-    M -- "Không" --> N403
-    M -- "Có" --> O["Thực thi tại server, giới hạn object/state/version"]
-    O --> P["Response và audit"]
+    A["Client sends HTTP request"] --> B["Authenticate session/token or service credential"]
+    B --> C{"Valid credential?"}
+    C -- "No" --> N401["401 / authentication error"]
+    C -- "Yes" --> D["Normalize identity: kind, issuer, subject"]
+    D --> E["Map to account / workload identity"]
+    E --> F{"Account still active?"}
+    F -- "No" --> N403["Block; do not create trusted principal"]
+    F -- "Yes" --> G["Determine target tenant from validated route/context"]
+    G --> H["Look up tenant principal and active membership"]
+    H --> I{"Valid tenant standing?"}
+    I -- "No" --> N403
+    I -- "Yes" --> J["Build trusted authorization context"]
+    J --> K["Load resource scoped to tenant, normalized action"]
+    K --> L["PEP queries PDP: subject, action, resource, context"]
+    L --> M{"Valid PERMIT and obligations met?"}
+    M -- "No" --> N403
+    M -- "Yes" --> O["Execute on server, enforce object/state/version bounds"]
+    O --> P["Response and audit"]
 ```
 
-Sơ đồ có thứ tự khái quát; đôi khi hệ thống phải đọc resource để biết tenant đích, ví dụ một URL chỉ chứa document ID. Khi đó việc **tìm tenant** và **load resource** phải được thực hiện an toàn, không để lộ metadata trước khi có quyền. Quan trọng là các bước chọn tenant, resolve principal và kiểm tra quyền đều có nguồn dữ liệu tin cậy.
+The diagram shows a general order; sometimes the system must read a resource to learn the target tenant, such as when a URL contains only a document ID. In such cases, **discovering the tenant** and **loading the resource** must be performed safely without leaking metadata before authorization. What matters is that tenant selection, principal resolution, and permission checks all rely on trusted data sources.
 
-### Ở mỗi bước, server đang tin ai?
+### At Each Step, Whom Does the Server Trust?
 
-| Bước | Dữ liệu đầu vào | Nguyên tắc tin cậy |
+| Step | Input data | Trust principle |
 | --- | --- | --- |
-| Nhận request | Path, query, body, header, cookie | **Chưa đáng tin**; chỉ là yêu cầu |
-| Authentication | Credential, issuer, audience, signature, session | Chỉ tin sau khi thành phần authentication kiểm chứng |
-| Identity mapping | `(issuer, sub)` hoặc workload identity | Tra cứu mapping có thẩm quyền, không dựa vào email/client ID tùy ý |
-| Tenant selection | Tenant trong route/host hoặc ngữ cảnh | Là **tenant được yêu cầu**, không phải bằng chứng membership |
-| Principal lookup | Account/workload và tenant | Query từ kho principal/membership, kiểm tra trạng thái |
-| Authorization | Principal, action, resource, context | PDP/PEP kiểm tra policy RBAC/ABAC và quyền object |
-| Enforcement | Kết quả Permit, dữ liệu hiện hành | Ghi/đọc đúng phạm vi và kiểm tra lại điều kiện dễ thay đổi |
+| Request reception | Path, query, body, headers, cookies | **Untrusted**; merely a request |
+| Authentication | Credential, issuer, audience, signature, session | Trusted only after verification by the authentication component |
+| Identity mapping | `(issuer, sub)` or workload identity | Authoritative mapping lookup, never arbitrary client email/ID |
+| Tenant selection | Tenant in route/host or context | Only the **requested tenant**, not proof of membership |
+| Principal lookup | Account/workload and tenant | Query principal/membership store, verify status |
+| Authorization | Principal, action, resource, context | PDP/PEP checks RBAC/ABAC policies and object permissions |
+| Enforcement | Permit result, current data | Read/write within exact scope and re-check volatile conditions |
 
-Nguyên tắc cốt lõi: **đầu vào của client có thể chọn đối tượng để yêu cầu, nhưng không tự chứng minh ai là principal hoặc họ có quyền gì**.
+Core principle: **client input can select a target to request, but cannot itself prove who the principal is or what permissions they hold**.
 
-## 4. Xác thực danh tính trước khi xác định principal
+## 4. Authenticating Identity Before Resolving the Principal
 
-### Access token dạng JWT
+### JWT Access Tokens
 
-Nếu API nhận JWT, tầng authentication có trách nhiệm kiểm tra theo hợp đồng issuer và phương thức cấp token:
+If an API accepts JWTs, the authentication layer is responsible for verifying according to the issuer contract and token issuance method:
 
-- **Chữ ký và thuật toán:** xác thực signature bằng khóa đáng tin; áp dụng allowlist thuật toán, không tin mù trường `alg` hoặc `kid` do token quyết định.
-- **Issuer (`iss`):** chỉ chấp nhận issuer được cấu hình cho ứng dụng/tenant theo hợp đồng.
-- **Audience (`aud`):** token phải dành cho **API hiện tại**, không nhận token của dịch vụ khác.
-- **Thời gian:** kiểm `exp`, `nbf` và thời gian hợp lệ với khoảng lệch đồng hồ đã quy định.
-- **Loại token và token profile:** phân biệt access token với ID token hoặc token dùng cho mục đích khác theo chuẩn của hệ thống; không chấp nhận ID token làm access token nếu không có thiết kế đúng.
-- **Revocation/session:** áp dụng chính sách vô hiệu hóa cần thiết; chữ ký đúng không chứng minh user hoặc membership còn hoạt động.
-- **Scope/claim:** chỉ diễn giải claim phù hợp nguồn tin cậy và hợp đồng; role trong token có thể cũ hoặc thuộc tenant khác.
+- **Signature and algorithm:** verify the signature with trusted keys; enforce an algorithm allowlist rather than blindly trusting token-chosen `alg` or `kid` fields.
+- **Issuer (`iss`):** accept only issuers configured for the application/tenant per contract.
+- **Audience (`aud`):** the token must be intended for the **current API**; never accept tokens issued for another service.
+- **Time:** verify `exp`, `nbf`, and validity window within the configured clock skew.
+- **Token type and profile:** distinguish access tokens from ID tokens or single-purpose tokens according to system standards; do not accept ID tokens as access tokens without explicit design.
+- **Revocation/session:** enforce required revocation policies; a valid signature does not prove the user or membership is still active.
+- **Scope/claims:** interpret claims only in line with trusted sources and contracts; roles embedded in a token may be stale or belong to another tenant.
 
-Ví dụ **đã qua bước xác thực**, thư viện authentication trả về cấu trúc chuẩn hóa:
+For example, **after authentication**, the authentication library returns a normalized structure:
 
 ```ts
 type AuthenticatedIdentity = {
   kind: "human" | "service";
-  issuer: string;        // Issuer đáng tin, đã kiểm tra.
-  subject: string;       // Subject có nghĩa trong issuer.
+  issuer: string;        // Trusted, verified issuer.
+  subject: string;       // Meaningful subject within the issuer.
   authnMethod: "session" | "jwt" | "mtls";
   sessionId?: string;
   authenticatedAt?: Date;
 };
 ```
 
-Phần này **không lấy `issuer`/`subject` từ body**. Với session cookie, server tra session store hoặc kiểm chứng session ticket trước khi tạo identity. Với service, identity có thể đến từ chứng thư mTLS hoặc workload federation token đã được kiểm tra.
+This step **never reads `issuer`/`subject` from the body**. For session cookies, the server looks up the session store or verifies a session ticket before constructing the identity. For services, identity can come from verified mTLS certificates or workload federation tokens.
 
-### Email và tên hiển thị không phải khóa principal an toàn
+### Email and Display Name Are Not Safe Principal Keys
 
-Không nên xác định principal chỉ bằng email:
+Do not resolve principals solely by email:
 
 ```text
-Sai:
+Wrong:
   principal = users.findByEmail(request.body.email)
 
-Đúng về hướng tiếp cận:
+Right approach:
   identity = authenticate(request)
   principal = identityMappings.findByIssuerAndSubject(
     identity.issuer, identity.subject
   )
 ```
 
-Email có thể thay đổi, được tái sử dụng, chưa được xác minh hoặc trùng trong dữ liệu nhập. Cặp `(issuer, subject)` giúp tránh nhầm hai user có cùng chuỗi `sub` từ hai Identity Provider khác nhau. Với service, sử dụng định danh workload và trust domain tương ứng, không giả lập email của con người.
+Emails can change, be recycled, remain unverified, or collide in imported data. The `(issuer, subject)` pair prevents confusing two users sharing the same `sub` string across different Identity Providers. For services, use workload identities and their corresponding trust domains rather than mocking human emails.
 
-### Header do gateway đính kèm
+### Gateway-Attached Headers
 
-Một số kiến trúc đặt authentication ở API gateway rồi chuyển `X-Authenticated-User` cho backend. Điều này chỉ đáng tin nếu:
+Some architectures terminate authentication at an API gateway and pass `X-Authenticated-User` to the backend. This is trustworthy only if:
 
-1. Backend **không nhận trực tiếp** header giả từ Internet hoặc các service không đáng tin.
-2. Gateway xóa/ghi đè header client trước khi gắn identity đã kiểm chứng.
-3. Kết nối gateway–backend được xác thực, ràng buộc service identity và chống giả mạo.
-4. Backend có hợp đồng rõ với gateway về issuer, subject, tenant và thời hạn xác thực.
+1. The backend **cannot directly receive** forged headers from the Internet or untrusted services.
+2. The gateway strips/overwrites client headers before attaching the verified identity.
+3. The gateway–backend connection is authenticated, bound to service identity, and tamper-resistant.
+4. The backend shares an explicit contract with the gateway covering issuer, subject, tenant, and authentication freshness.
 
-Nếu thiếu các điều kiện này, header không phải bằng chứng xác thực. Mặc định tốt là server ứng dụng trực tiếp kiểm tra session/token hoặc chỉ tin một proxy identity đã được ràng buộc bằng cơ chế bảo vệ end-to-end.
+Without these conditions, the header is not proof of authentication. A sound default is for the application server to verify sessions/tokens directly or trust only a proxy identity bound through end-to-end protection mechanisms.
 
-## 5. Ánh xạ identity sang principal nội bộ
+## 5. Mapping Identity to an Internal Principal
 
-Giả sử tổ chức sử dụng hai IdP:
+Suppose an organization uses two IdPs:
 
 ```text
 Identity 1: (iss="https://idp-a.example", sub="109")
 Identity 2: (iss="https://idp-b.example", sub="109")
 ```
 
-Hai identity **khác nhau**, dù `sub` bằng nhau. Server nên tra bảng ánh xạ danh tính có khóa logic theo issuer và subject, sau đó kiểm tra account còn hoạt động.
+These are two **distinct identities**, even though `sub` matches. The server should query an identity mapping table keyed logically by issuer and subject, then check that the account is still active.
 
-| Trạng thái mapping | Hành vi an toàn |
+| Mapping state | Safe behavior |
 | --- | --- |
-| Tìm đúng một account active | Tiếp tục xác định tenant principal |
-| Không tìm thấy account | Từ chối hoặc thực hiện onboarding được thiết kế riêng; không tự cấp quyền |
-| Account bị disabled/suspended | Không tạo principal có quyền cho request hiện tại |
-| Có nhiều kết quả cho cùng identity | Lỗi toàn vẹn dữ liệu; fail closed và điều tra |
-| Mapping bị thay đổi đồng thời | Kiểm tra phiên bản/nguồn hiện hành theo yêu cầu nhất quán |
-| Đổi issuer hoặc liên kết tài khoản | Chỉ qua workflow xác minh sở hữu và authorization riêng |
+| Exactly one active account found | Proceed to resolve tenant principal |
+| Account not found | Deny or run a dedicated onboarding workflow; do not auto-grant permissions |
+| Account is disabled/suspended | Do not construct a privileged principal for the current request |
+| Multiple results for the same identity | Data integrity error; fail closed and investigate |
+| Concurrent mapping modification | Check version/current source according to consistency requirements |
+| Issuer change or account linking | Only via dedicated ownership verification and authorization workflows |
 
-**Account linking** có rủi ro cao: không tự nối hai tài khoản chỉ vì email trùng hoặc client tự gửi `existingUserId`. Việc liên kết phải được xác nhận bằng bằng chứng mạnh phù hợp và có audit; nếu làm sai có thể trở thành chiếm đoạt tài khoản.
+**Account linking** carries high risk: never link two accounts automatically simply because emails match or a client submits `existingUserId`. Linking must be confirmed with strong, appropriate proof and audited; mistakes can lead to account takeover.
 
-### Principal định danh toàn cục và principal theo tenant
+### Global Principals vs. Tenant-Scoped Principals
 
-Ví dụ user `account-17` hoạt động ở hai công ty:
+Suppose user `account-17` operates in two companies:
 
 ```text
 Account: account-17
@@ -203,9 +203,9 @@ Tenant B:
   project grants: [project-B2:read]
 ```
 
-Không lấy role cao nhất của user ở mọi tenant làm role cho request. Khi gọi tenant B, **principal hiệu lực trong B là `tp-B-17` với quyền của B**. Role `editor` tại A không tự chuyển sang B.
+Never take the user's highest role across all tenants as the role for a request. When calling tenant B, **the effective principal in B is `tp-B-17` with B's permissions**. The `editor` role in A does not carry over into B.
 
-## 6. Tenant selection không phải tenant authorization
+## 6. Tenant Selection Is Not Tenant Authorization
 
 Request:
 
@@ -214,39 +214,39 @@ GET /api/tenants/tenant-B/documents/doc-B-9
 Authorization: Bearer <valid-token-of-user-17>
 ```
 
-`tenant-B` trong URL chỉ là **tenant mà client muốn thao tác**. Server phải kiểm:
+`tenant-B` in the URL is only the **tenant the client wants to operate in**. The server must verify:
 
-1. Actor có danh tính đã xác thực hợp lệ.
-2. Account/workload tương ứng có tenant principal đang hoạt động trong B.
-3. Resource `doc-B-9` thực sự thuộc tenant B.
-4. Action `document:read` được policy cho phép trên **chính object** đó.
+1. The actor has a valid authenticated identity.
+2. The corresponding account/workload has an active tenant principal in B.
+3. Resource `doc-B-9` actually belongs to tenant B.
+4. Action `document:read` is allowed by policy on **that specific object**.
 
-Không tin `tenant_id` trong query/body/header làm bằng chứng membership. Một token có claim danh sách tenant cũng có thể bị lỗi thời; nếu ứng dụng yêu cầu thu hồi membership nhanh, hãy kiểm tra membership hiện hành hoặc cơ chế invalidation tương đương.
+Never trust `tenant_id` in query/body/header as proof of membership. Even a token claiming a list of tenants can become stale; if the application requires fast membership revocation, check current membership or an equivalent invalidation mechanism.
 
-### Tenant principal là quan hệ bảo mật
+### Tenant Principal as a Security Relationship
 
-Một model thông dụng:
+A common model:
 
 ```text
 TenantPrincipal = (principalId, accountOrWorkloadId, tenantId,
                    membershipStatus, roles, grants, version)
 ```
 
-**Version** có thể dùng để quản lý cache/invalidation. Nhưng nếu version trong token không được đối chiếu với nguồn hiện hành hoặc bị thiếu tenant binding, nó không tự giải quyết thu hồi quyền.
+**Version** can be used for cache/invalidation management. However, if the version inside a token is not compared against the current source or lacks tenant binding, it will not solve permission revocation on its own.
 
-### Tenant từ custom domain hoặc token
+### Tenant from Custom Domain or Token
 
-Ứng dụng có thể chọn tenant từ hostname (`company.example.com`), URL, cookie lựa chọn workspace hoặc token. Dù nguồn nào, phải:
+An application may select a tenant from a hostname (`company.example.com`), URL, workspace selection cookie, or token. Regardless of the source, it must:
 
-- Chuẩn hóa và validate tenant identifier.
-- Kiểm tra hostname/route có thuộc allowlist/trust boundary hợp lệ.
-- Xác minh membership theo identity đã xác thực.
-- Không cho actor tự đổi tenant bằng cách thay Host/Header rồi mặc nhiên hưởng role.
-- Giữ tenant binding nhất quán trong query, cache, queue, storage, audit và PDP context.
+- Normalize and validate the tenant identifier.
+- Verify that the hostname/route belongs to a valid allowlist/trust boundary.
+- Verify membership against the authenticated identity.
+- Prevent actors from switching tenants by changing Host/Headers and implicitly inheriting roles.
+- Maintain consistent tenant binding across queries, caches, queues, storage, audits, and PDP context.
 
-## 7. Mô hình dữ liệu xác định principal
+## 7. Data Model for Principal Resolution
 
-Một mô hình PostgreSQL minh họa:
+An illustrative PostgreSQL model:
 
 ```sql
 CREATE TABLE accounts (
@@ -282,11 +282,11 @@ CREATE TABLE tenant_principal_roles (
 );
 ```
 
-**Đây là schema minh họa**, chủ yếu cho human account. Một hệ thống hoàn chỉnh cần quản lý bảng `tenants`, workloads/service principals, nhiều kiểu credential, lịch sử membership, idempotent provisioning và quản lý grant theo project/object. Composite foreign key hạn chế role assignment thuộc tenant khác với principal.
+**This is an illustrative schema**, focused mainly on human accounts. A complete system also needs a `tenants` table, workloads/service principals, multiple credential types, membership history, idempotent provisioning, and project/object grants. The composite foreign key prevents assigning a role belonging to a different tenant than the principal.
 
-### Truy vấn principal của request
+### Querying the Request's Principal
 
-Sau khi xác thực `(issuer, subject)` và tenant trong route, có thể xác định membership:
+After verifying `(issuer, subject)` and the tenant in the route, membership can be resolved:
 
 ```sql
 SELECT
@@ -306,15 +306,15 @@ WHERE il.issuer = :verified_issuer
   AND tp.status = 'ACTIVE';
 ```
 
-Role và grant được tải bằng `(tenant_id, tenant_principal_id)`, không chỉ `principal_id` nếu hệ thống có định danh không toàn cục. Query trả không có dòng nghĩa là **không có principal phù hợp cho tenant/request**; không tự tạo principal có role mặc định mạnh.
+Roles and grants are loaded by `(tenant_id, tenant_principal_id)`, not just `principal_id` if identifiers are not globally unique. Zero rows returned means **there is no valid principal for this tenant/request**; never auto-create a principal with elevated default roles.
 
-### Tách service identity khỏi human account
+### Separating Service Identities from Human Accounts
 
-Nếu workload được xác thực bằng mTLS hoặc service token, nên có bảng/nguồn mapping dành cho service với khóa định danh workload đáng tin, như trust domain và service subject. Không nhét tất cả workload vào bảng user bằng email giả rồi cấp `admin` để tiện tích hợp. Quyền của service cần giới hạn action, tenant, audience và dữ liệu được phép thao tác.
+If a workload authenticates with mTLS or a service token, maintain a dedicated table/mapping source for services keyed by trusted workload identifiers, such as trust domain and service subject. Never stuff all workloads into the user table with fake emails and grant `admin` for integration convenience. Service permissions must be scoped to allowed actions, tenants, audiences, and data.
 
-## 8. Mã TypeScript: resolver tin cậy phía server
+## 8. TypeScript Code: Trusted Server-Side Resolver
 
-Ví dụ mô hình dữ liệu:
+Data model example:
 
 ```ts
 type VerifiedIdentity = {
@@ -346,12 +346,12 @@ async function resolvePrincipal(
   req: Request,
   requestedTenantId: string
 ): Promise<PrincipalContext> {
-  // Hàm authentication phải thật sự kiểm session/token/mTLS,
-  // không nhận thông tin identity từ body/header không đáng tin.
+  // Authentication must actually verify session/token/mTLS,
+  // never taking identity info from untrusted body/headers.
   const identity: VerifiedIdentity =
     await authentication.requireVerifiedIdentity(req);
 
-  // Có thể là accountId của user hoặc workloadId của service.
+  // Can be a user accountId or a service workloadId.
   const actor = await identityRepository.findActive({
     kind: identity.kind,
     issuer: identity.issuer,
@@ -359,7 +359,7 @@ async function resolvePrincipal(
   });
   if (!actor) throw new ForbiddenError();
 
-  // Tenant client chọn chỉ là requested scope; không chứng minh membership.
+  // Client-selected tenant is only the requested scope; does not prove membership.
   const member = await tenantPrincipals.findActive({
     tenantId: requestedTenantId,
     actorId: actor.id,
@@ -390,9 +390,9 @@ async function resolvePrincipal(
 }
 ```
 
-Các hàm `requireVerifiedIdentity`, `findActive` và `findActiveForPrincipal` là **hợp đồng minh họa**, không phải method có sẵn của TypeScript. Trong triển khai, phải kiểm soát transaction/consistency của account, membership và role nếu chúng có thể thay đổi đồng thời.
+`requireVerifiedIdentity`, `findActive`, and `findActiveForPrincipal` are **illustrative contracts**, not built-in TypeScript methods. In real implementations, control transaction/consistency across account, membership, and role if they can change concurrently.
 
-### Sử dụng resolver trong PEP
+### Using the Resolver in a PEP
 
 ```ts
 async function updateDocument(req: Request, res: Response) {
@@ -402,7 +402,7 @@ async function updateDocument(req: Request, res: Response) {
 
   const principal = await resolvePrincipal(req, tenantId);
 
-  // Không đọc resource bằng ID rồi "chữa" tenant ở phía sau.
+  // Never read resource by ID alone and "fix" tenant afterward.
   const resource = await documents.findOne({
     tenantId,
     documentId
@@ -430,11 +430,11 @@ async function updateDocument(req: Request, res: Response) {
     }
   });
 
-  // PDP timeout/error hoặc response không hợp lệ: fail closed.
-  // Obligations bắt buộc nếu có phải được thực thi tại server.
+  // PDP timeout/error or invalid response: fail closed.
+  // Mandatory obligations, if any, must be enforced on the server.
   if (!isVerifiedPermit(decision)) throw new ForbiddenError();
 
-  // Giữ các bất biến lúc cập nhật để tránh state đổi sau evaluation.
+  // Keep invariants at update time to prevent state changes after evaluation.
   const changed = await documents.updateIfCurrent({
     tenantId,
     documentId,
@@ -456,44 +456,44 @@ async function updateDocument(req: Request, res: Response) {
 }
 ```
 
-**Giới hạn cần bổ sung ở hệ thống thật:**
+**Constraints needed in production systems:**
 
-- `isVerifiedPermit` phải validate quyết định và **phân biệt DENY với lỗi PDP**, không nuốt timeout thành `PERMIT`.
-- Nếu quyền dựa trên owner, ACL hoặc membership hiện hành, update/transaction phải bảo vệ **các điều kiện quyền này** chứ không chỉ `state` và `version`.
-- `subject` ở ví dụ là cấu trúc **policy client riêng của ứng dụng**. Nếu dùng AuthZEN Authorization API 1.0, cần chuyển thành đối tượng `subject` có `type`, `id`, thuộc tính trong `properties` theo hợp đồng; không truyền nguyên payload bất kỳ.
-- Với `audit` là nghĩa vụ bắt buộc, không phát hành dữ liệu hoặc báo commit thành công khi đường audit bắt buộc chưa đáp ứng cơ chế bền vững được quy định; có thể cần transactional outbox.
-- Chỉ dùng principal đã xác thực và scope tenant của chính request; không lấy `principalId` từ `req.body` để thay principal hiện tại.
+- `isVerifiedPermit` must validate the decision and **distinguish DENY from PDP errors**, never swallowing a timeout as `PERMIT`.
+- If permissions depend on owner, ACL, or active membership, the update/transaction must protect **those permission conditions**, not just `state` and `version`.
+- `subject` in the example is an **application-specific policy client structure**. If using AuthZEN Authorization API 1.0, convert it into a `subject` object with `type`, `id`, and attributes inside `properties` per contract; do not pass arbitrary payloads.
+- When `audit` is a mandatory obligation, do not release data or report commit success if the required audit path fails its durability requirement; a transactional outbox may be needed.
+- Use only the authenticated principal and the request's tenant scope; never take `principalId` from `req.body` to override the current principal.
 
-## 9. Đâu là ranh giới giữa actor, initiator và effective principal?
+## 9. Where Is the Boundary Between Actor, Initiator, and Effective Principal?
 
-Một request đơn giản do user thực hiện có thể dùng:
+A simple user-initiated request may have:
 
 ```text
 initiator = actor = tenantPrincipal(u-17, tenant-A)
 ```
 
-Nhưng với tác vụ nền và ủy quyền, có thể khác:
+For background tasks and delegation, however, these can differ:
 
 ```text
-initiator: user-17 muốn xuất báo cáo tenant-A
-executor actor: export-worker đã xác thực bằng workload identity
-effective access: phạm vi user-17 đã ủy quyền + quyền service được phép
+initiator: user-17 wants to export a tenant-A report
+executor actor: export-worker authenticated via workload identity
+effective access: scope delegated by user-17 + allowed service permissions
 ```
 
-Không được mặc định `export-worker` có quyền đọc mọi dữ liệu chỉ vì chạy trên mạng nội bộ. Cần ghi rõ **who initiated, who executes, on whose behalf, within which tenant and scope**.
+Never assume `export-worker` may read all data merely because it runs on the internal network. Explicitly record **who initiated, who executes, on whose behalf, within which tenant and scope**.
 
-| Kịch bản | Principal cần xác định | Điều phải bảo vệ |
+| Scenario | Principal to resolve | What must be protected |
 | --- | --- | --- |
-| Người dùng gọi API trực tiếp | Human principal của session trong tenant | Role, membership, ACL, state |
-| Service gọi service | Workload principal qua mTLS/token | Audience, service grant, tenant scope |
-| Job do user khởi tạo | Worker principal + initiator/effective scope được ghi lại | Không dùng đặc quyền service để vượt quyền của initiator |
-| Delegated access | Identity chủ động ủy quyền và identity đang thực hiện | Delegation hợp lệ, action/resource/expiry được giới hạn |
-| Support impersonation | Nhân viên hỗ trợ và account được đại diện | Approval, SoD, lý do, audit, giới hạn thời hạn |
-| Anonymous endpoint | Guest/anonymous subject theo policy công khai | Chỉ action/resource public đã định nghĩa |
+| User calls API directly | Session's human principal in tenant | Role, membership, ACL, state |
+| Service calls service | Workload principal via mTLS/token | Audience, service grant, tenant scope |
+| User-initiated job | Worker principal + recorded initiator/effective scope | Never use service privileges to exceed initiator's permissions |
+| Delegated access | Delegating identity and executing identity | Valid delegation, bounded action/resource/expiry |
+| Support impersonation | Support staff and target account | Approval, SoD, reason, audit, time limit |
+| Anonymous endpoint | Fixed guest/anonymous subject per public policy | Only explicitly defined public actions/resources |
 
-### Không tin `actAsUserId` từ request
+### Do Not Trust `actAsUserId` from the Request
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```http
 POST /api/documents/export
@@ -502,21 +502,21 @@ Content-Type: application/json
 {"actAsUserId": "admin-1", "tenantId": "tenant-A"}
 ```
 
-Nếu backend dùng `actAsUserId` làm principal hiệu lực mà không kiểm tra delegation, bất kỳ actor nào cũng có thể mạo danh admin. Một thiết kế đúng phải xác thực **initiator**, xác minh một grant ủy quyền có phạm vi và thời hạn, kiểm tra quyền thực thi `act_as` riêng rồi tạo context chứa **cả actor gốc và subject được đại diện**. Hoạt động này cần audit để điều tra.
+If the backend uses `actAsUserId` as the effective principal without verifying delegation, any actor can impersonate an admin. A proper design authenticates the **initiator**, verifies a scoped, time-bounded delegation grant, checks dedicated `act_as` permission, and builds a context containing **both the original actor and the represented subject**. This activity must be audited for investigation.
 
-### Khác nhau giữa “service tự làm” và “service làm thay user”
+### Difference Between "Service Acting on Its Own" and "Service Acting on Behalf of a User"
 
-- **Service-to-service:** workload thực hiện action được cấp rõ cho service; không nhất thiết có user.
-- **On-behalf-of:** service thực hiện thay user; policy có thể cần giao giữa quyền của service và quyền user/delegation.
-- **Impersonation:** service/người hỗ trợ nhận quyền hành động dưới danh tính người khác theo luồng kiểm soát riêng; rủi ro cao và không nên là tính năng mặc định.
+- **Service-to-service:** a workload executes actions explicitly granted to the service; a user need not be involved.
+- **On-behalf-of:** a service acts on behalf of a user; policy may require intersecting service permissions with user/delegation permissions.
+- **Impersonation:** a service or support agent assumes another identity's permissions under a dedicated, controlled workflow; high-risk and should never be enabled by default.
 
-Không sao chép principal context của request trước sang request sau trong biến toàn cục, job queue hoặc connection pool.
+Never leak a previous request's principal context into a subsequent request via global variables, job queues, or connection pools.
 
-## 10. Principal của các request nền, webhook và scheduled task
+## 10. Principals for Background Requests, Webhooks, and Scheduled Tasks
 
-### Job bất đồng bộ
+### Asynchronous Jobs
 
-Nếu user tạo export job, thông điệp queue nên lưu đủ thông tin **đã được xác minh**:
+When a user creates an export job, the queue message should store **verified** details:
 
 ```json
 {
@@ -530,91 +530,91 @@ Nếu user tạo export job, thông điệp queue nên lưu đủ thông tin **�
 }
 ```
 
-Đây là payload minh họa. Worker phải xác thực **nguồn message/job** hoặc lấy job từ kho được bảo vệ, thay vì tin mọi JSON đến queue. Worker tự xác thực bằng service identity, kiểm tra scope tenant, policy revocation và resource/field-level permissions theo hợp đồng tại lúc xử lý; một principal đã bị thu hồi không được giữ quyền chỉ vì job đã được enqueue.
+This is an illustrative payload. Workers must authenticate the **message/job source** or fetch jobs from a protected store, rather than trusting arbitrary JSON arriving on a queue. The worker authenticates with its own service identity and checks tenant scope, revocation policy, and resource/field-level permissions per contract at execution time; a revoked principal must not retain permissions merely because the job was already enqueued.
 
-### Webhook từ bên thứ ba
+### Third-Party Webhooks
 
-Không xác định principal bằng email hoặc `userId` trong webhook payload. Cần xác thực chữ ký webhook hoặc phương thức authentication tương ứng, ràng buộc nguồn gửi vào **integration principal** được cấp scope và tenant. Một webhook có thể đến trễ, lặp lại hoặc không đúng tenant; kiểm tra idempotency, timestamp/nonce khi hợp đồng yêu cầu và authorization trước khi ghi dữ liệu.
+Never resolve a principal using an email or `userId` inside a webhook payload. Verify the webhook signature or corresponding authentication mechanism, binding the sender to an **integration principal** granted an explicit scope and tenant. Webhooks may arrive late, duplicate, or target the wrong tenant; check idempotency, timestamp/nonce where required by contract, and authorization before writing data.
 
-### Scheduled task không có user
+### Scheduled Tasks Without a User
 
-Với cron job định kỳ, actor là **service principal** của tác vụ đó, không phải “admin vô danh”. Credential và role nên giới hạn đúng action và resource. Khi task có nhiều tenant, không dùng quyền hệ thống bao trùm nếu có thể xử lý an toàn theo **từng tenant principal** với phạm vi cụ thể.
+For periodic cron jobs, the actor is that task's **service principal**, not an "anonymous admin." Credentials and roles should be scoped strictly to required actions and resources. When a task spans multiple tenants, avoid a sweeping system-wide privilege if it can safely process **each tenant principal** within its specific scope.
 
-## 11. Principal context và vòng đời của nó
+## 11. Principal Context and Its Lifecycle
 
-Sau khi resolver tạo `PrincipalContext`, backend có thể chuyển nó qua middleware/service call trong cùng request. Nhưng cần xác định:
+After the resolver builds `PrincipalContext`, the backend may pass it through middlewares/service calls within the same request. Ensure the following:
 
-- **Tính bất biến theo request:** không cho code nghiệp vụ tùy ý sửa `tenantId`, `roles` hoặc `actorId`.
-- **Thời hạn sử dụng:** context là kết quả xác định tại một thời điểm, không phải giấy phép vô hạn cho worker chạy nhiều ngày sau.
-- **Request isolation:** async-local context hoặc dependency injection phải tránh rò từ request A sang B.
-- **Tenant binding:** query, cache, storage key và log phải giữ đúng tenant context.
-- **Delegation provenance:** khi có ủy quyền, giữ actor gốc, effective subject, grant ID và thời hạn.
-- **Policy freshness:** khi quyền bị thay đổi, cache principal cần bị invalidation hoặc làm mới theo cam kết thu hồi.
+- **Per-request immutability:** do not allow business logic to arbitrarily mutate `tenantId`, `roles`, or `actorId`.
+- **Validity lifetime:** the context represents resolution at a point in time, not an indefinite pass for a worker running days later.
+- **Request isolation:** async-local context or dependency injection must prevent leakage from request A to request B.
+- **Tenant binding:** queries, caches, storage keys, and logs must preserve the exact tenant context.
+- **Delegation provenance:** when delegation occurs, preserve original actor, effective subject, grant ID, and expiry.
+- **Policy freshness:** when permissions change, principal caches must be invalidated or refreshed according to revocation guarantees.
 
-Đặc biệt với connection pool: nếu hệ thống sử dụng Row Level Security và `SET LOCAL app.tenant_id` trong PostgreSQL, phải đặt giá trị **bên trong transaction phù hợp** và không để tenant session variable của request trước ảnh hưởng request sau.
+Specifically with connection pools: if the system uses Row Level Security and `SET LOCAL app.tenant_id` in PostgreSQL, set the value **inside the proper transaction** and ensure tenant session variables from an earlier request never affect a later request.
 
-### Cache principal theo key đầy đủ
+### Keying the Principal Cache Completely
 
-Ví dụ key sai:
+Example of a broken key:
 
 ```text
 principalCache["user-17"] = { tenantId: "tenant-A", roles: ["admin"] }
 ```
 
-Nếu một request khác đến tenant B và cache này được tái dùng, user có thể được coi là admin sai tenant. Key và invalidation cần xét:
+If another request arrives for tenant B and reuses this cache entry, the user could be treated as an admin in the wrong tenant. Keys and invalidation must account for:
 
 ```text
-(issuer, subject, actorKind, tenantId, entitlementVersion hoặc mốc đồng bộ)
+(issuer, subject, actorKind, tenantId, entitlementVersion or sync checkpoint)
 ```
 
-Không có key duy nhất cho mọi ứng dụng; nếu account mapping, membership hoặc role thay đổi, cache cần chiến lược làm mới phù hợp. Với thao tác nhạy cảm, kiểm tra principal/quyền hiện hành ở điểm thực thi.
+There is no single key for every application; if account mappings, memberships, or roles change, the cache needs an appropriate refresh strategy. For sensitive operations, check the current principal/permissions at execution time.
 
-## 12. Các đường lỗi của principal resolution
+## 12. Failure Paths of Principal Resolution
 
-| Sự cố | Bước phát hiện | Hành vi an toàn |
+| Incident | Detection step | Safe behavior |
 | --- | --- | --- |
-| Không có credential cần thiết | Authentication | `401`; không tạo authenticated principal |
-| Token hết hạn, sai issuer/audience/chữ ký | Authentication | `401` hoặc lỗi authn phù hợp |
-| Client tự gửi `X-User-Id` | Trust boundary | Bỏ qua/từ chối header không có nguồn bảo đảm |
-| Identity không được liên kết với account | Identity mapping | Từ chối hoặc onboarding có kiểm soát |
-| Account disabled | Account lookup | Không cấp principal hiệu lực |
-| Tenant principal không tồn tại | Tenant membership | `403` hoặc `404` tùy chính sách lộ thông tin |
-| Membership bị suspended/revoked | Tenant membership | Không cấp quyền tại tenant |
-| Role không đủ cho action | PDP authorization | `DENY`, thường `403` |
-| Object thuộc tenant khác | Resource lookup / PEP | Không trả metadata ngoài quyền |
-| PDP timeout | Authorization evaluation | Fail closed; lỗi 5xx phù hợp, không giả thành Permit |
-| Kho principal/PIP lỗi | Resolution/evaluation | Không suy ra principal quyền cao; fail closed |
-| Nhiều mapping cùng identity | Data integrity | Từ chối, cảnh báo vận hành |
-| Delegation hết hạn | Delegation validation | Không dùng effective principal được ủy quyền |
+| Missing required credential | Authentication | `401`; do not create authenticated principal |
+| Expired token, wrong issuer/audience/signature | Authentication | `401` or appropriate authn error |
+| Client self-submits `X-User-Id` | Trust boundary | Ignore/reject header without guaranteed provenance |
+| Identity not linked to any account | Identity mapping | Reject or controlled onboarding |
+| Account disabled | Account lookup | Do not issue an effective principal |
+| Tenant principal does not exist | Tenant membership | `403` or `404` per information-disclosure policy |
+| Membership suspended/revoked | Tenant membership | Do not grant permissions in tenant |
+| Insufficient role for action | PDP authorization | `DENY`, typically `403` |
+| Object belongs to another tenant | Resource lookup / PEP | Do not return out-of-scope metadata |
+| PDP timeout | Authorization evaluation | Fail closed; appropriate 5xx error, never treat as Permit |
+| Principal store/PIP error | Resolution/evaluation | Do not infer an elevated principal; fail closed |
+| Multiple mappings for same identity | Data integrity | Reject, raise operational alert |
+| Delegation expired | Delegation validation | Do not use delegated effective principal |
 
-**Chú ý mã HTTP:** `401` biểu thị thiếu hoặc sai authentication; `403` thường là request đã xác thực nhưng không được phép; `404` có thể dùng để ẩn sự tồn tại object; lỗi kho principal hoặc PDP thường là lỗi khả dụng (5xx) chứ không phải bằng chứng user thiếu role. Bất kể mã nào, **không tiếp tục action** khi chưa có principal và quyết định quyền hợp lệ.
+**Note on HTTP status codes:** `401` indicates missing or invalid authentication; `403` typically indicates an authenticated but unauthorized request; `404` may be used to hide object existence; principal store or PDP failures are availability errors (5xx) rather than proof that the user lacks a role. Regardless of status code, **never proceed with the action** without a valid principal and authorization decision.
 
-### Anonymous principal có thể hợp lệ không?
+### Can an Anonymous Principal Be Valid?
 
-Một số endpoint công khai không cần danh tính người dùng. Khi đó, hệ thống có thể tạo `anonymous` subject **cố định, có scope public rõ ràng** và áp dụng policy chỉ đọc những resource được công khai. Không biến trường hợp thiếu token trên endpoint riêng tư thành `anonymous_admin`, hoặc mặc định mọi action được phép nếu subject rỗng.
+Some public endpoints do not require user identity. In those cases, the system may create a **fixed `anonymous` subject with an explicit public scope** and apply a policy allowing reads only on explicitly public resources. Never convert a missing token on a private endpoint into `anonymous_admin`, or allow all actions by default when the subject is empty.
 
-## 13. Các lỗ hổng thường xảy ra khi xác định principal
+## 13. Common Vulnerabilities During Principal Resolution
 
-| Lỗ hổng | Kịch bản | Biện pháp |
+| Vulnerability | Scenario | Mitigation |
 | --- | --- | --- |
-| **Impersonation qua body** | Client gửi `userId=admin` để server hành động như admin | Principal chỉ từ authentication, delegation có kiểm soát |
-| **Header spoofing** | User tự gắn `X-Authenticated-User` | Zero-trust tới header; xác thực gateway/backend |
-| **Issuer confusion** | Hai IdP có `sub` trùng nhau | Mapping theo `(issuer, subject)` |
-| **Email takeover/linking** | Nhận email giống tài khoản cũ rồi tự liên kết | Account linking cần xác minh sở hữu và audit |
-| **Tenant confusion** | Role admin tenant A bị dùng tại B | Membership/role theo tenant của request |
-| **BOLA/IDOR** | Dùng ID document của người khác sau khi resolve principal | Kiểm tra đúng resource/object và tenant |
-| **Confused deputy** | Service có quyền rộng xử lý thay user quyền thấp | Xác thực initiator, delegated scope và service authorization |
-| **Stale membership** | User bị thu hồi role nhưng token/cache còn quyền cũ | Kiểm tra/invalidation theo yêu cầu hiệu lực thu hồi |
-| **Session context leak** | Principal từ request A bị giữ trong biến dùng chung | Request isolation, không dùng global mutable state |
-| **Anonymous fallback** | Authn thất bại, resolver tự tạo principal mặc định | Route private phải fail closed |
-| **Untrusted workload identity** | Webhook giả service bằng tên trong payload | mTLS/token/webhook signature, source binding |
-| **Cross-tenant audit leak** | Log/metrics trả thông tin principal tenant khác | Tenant-bound access và giảm dữ liệu log |
-| **TOCTOU** | Membership bị thu hồi trước khi commit nhưng action vẫn chạy | Transaction/conditional authorization, định nghĩa hiệu lực |
-| **Overprivileged service** | Worker có `global_admin` chỉ để chạy một job | Least privilege và scope từng tenant/action |
+| **Body-based impersonation** | Client sends `userId=admin` to make server act as admin | Resolve principal strictly from authentication, controlled delegation |
+| **Header spoofing** | User attaches `X-Authenticated-User` | Zero-trust on headers; authenticate gateway/backend channel |
+| **Issuer confusion** | Two IdPs share overlapping `sub` values | Map by `(issuer, subject)` |
+| **Email takeover/linking** | Claiming an email matching an existing account to auto-link | Account linking requires ownership verification and audit |
+| **Tenant confusion** | Admin role in tenant A reused in tenant B | Resolve membership/roles scoped to request tenant |
+| **BOLA/IDOR** | Passing another user's document ID after resolving principal | Verify exact resource/object and tenant |
+| **Confused deputy** | Broadly privileged service acts for low-privilege user | Verify initiator, delegated scope, and service authorization |
+| **Stale membership** | Role revoked but token/cache retains old permissions | Re-check/invalidate per revocation effectiveness requirements |
+| **Session context leak** | Principal from request A persists in shared variable | Request isolation, avoid global mutable state |
+| **Anonymous fallback** | Authn fails and resolver falls back to default principal | Private routes must fail closed |
+| **Untrusted workload identity** | Webhook spoofs a service name in payload | mTLS/token/webhook signature, source binding |
+| **Cross-tenant audit leak** | Logs/metrics expose principals of other tenants | Tenant-bound access and log minimization |
+| **TOCTOU** | Membership revoked before commit yet action runs | Transaction/conditional authorization, explicit validity rules |
+| **Overprivileged service** | Worker holds `global_admin` just to run one job | Least privilege and per-tenant/action scoping |
 
-## 14. Kiểm toán principal resolution
+## 14. Auditing Principal Resolution
 
-Audit hữu ích nếu có thể chứng minh **ai thật sự khởi phát request** và **hệ thống đã ra quyết định dựa trên principal nào**. Ví dụ event:
+Auditing is useful when it proves **who actually initiated the request** and **which principal the system based its decision on**. Example event:
 
 ```json
 {
@@ -633,110 +633,110 @@ Audit hữu ích nếu có thể chứng minh **ai thật sự khởi phát requ
 }
 ```
 
-Nếu có delegation, audit cần bổ sung `initiatorActorId`, `executorServiceId`, `effectivePrincipalId` và ID grant ủy quyền. Dữ liệu ghi log nên được kiểm soát, không chứa raw token, private key, cookie, mTLS certificate đầy đủ hoặc PII không cần thiết. Việc log subject từ identity provider cũng có thể là dữ liệu cá nhân: cần retention và quyền đọc thích hợp.
+When delegation is present, audits must also include `initiatorActorId`, `executorServiceId`, `effectivePrincipalId`, and the delegation grant ID. Logged data should be controlled and exclude raw tokens, private keys, cookies, full mTLS certificates, or unnecessary PII. Logging subjects from an identity provider may also constitute personal data: enforce appropriate retention and read permissions.
 
-**Không dùng audit làm bằng chứng duy nhất của enforcement.** Event ghi `DENY` không bảo đảm database chưa bị ghi nếu code cập nhật trước khi kiểm tra quyền. Bộ kiểm thử phải nhìn vào side effect thực tế.
+**Never rely on audits as the sole proof of enforcement.** An event recording `DENY` does not guarantee the database wasn't modified if code updated data before checking permissions. Test suites must inspect actual side effects.
 
-## 15. Ma trận kiểm thử xác định principal
+## 15. Principal Resolution Test Matrix
 
-Thiết lập môi trường:
+Environment setup:
 
-- User Lan có identity `(issuer-X, sub=17)`, account `a-17`; tenant principal `tp-A-17` có `editor` tại A và `tp-B-17` có `viewer` tại B.
-- User Minh có identity `(issuer-Y, sub=17)` **khác người** với Lan dù `sub` trùng.
-- Tenant A có `doc-A-1` ở `DRAFT`; tenant B có `doc-B-1`.
-- Service `export-worker-A` có quyền `document:export` hạn chế ở tenant A.
-- Resolver giả lập có thể trả identity mapping lỗi, membership revoked và cache stale.
+- User Lan has identity `(issuer-X, sub=17)`, account `a-17`; tenant principal `tp-A-17` holds `editor` in A and `tp-B-17` holds `viewer` in B.
+- User Minh has identity `(issuer-Y, sub=17)`—a **different person** from Lan despite the matching `sub`.
+- Tenant A has `doc-A-1` in `DRAFT`; tenant B has `doc-B-1`.
+- Service `export-worker-A` has limited `document:export` permission in tenant A.
+- Mock resolver can simulate broken identity mapping, revoked membership, and stale cache.
 
-| Ca kiểm thử | Tình huống | Kỳ vọng |
+| Test case | Scenario | Expectation |
 | --- | --- | --- |
-| User hợp lệ | Lan đăng nhập issuer X, gọi tenant A | Resolve `tp-A-17`, không nhầm B |
-| Chuyển tenant | Lan gọi tenant B | Resolve `tp-B-17` với `viewer`, không dùng `editor` của A |
-| Issuer trùng `sub` | Minh dùng issuer Y, `sub=17` | Resolve account của Minh, không phải Lan |
-| Sai chữ ký | JWT bị sửa payload | Authentication từ chối; không tạo principal |
-| Sai audience | Token dành cho API khác | Từ chối, không cấp quyền |
-| Token hết hạn | `exp` đã qua | Không tạo authenticated principal |
-| ID token thay access token | Gửi token sai profile | Không chấp nhận khi hợp đồng API yêu cầu access token |
-| Giả role | Client gửi `roles=["admin"]` | Resolver bỏ qua; role lấy từ server |
-| Giả header | Client gửi `X-Authenticated-User=admin` | Không được sử dụng nếu không qua trust boundary |
-| Giả tenant | Body gửi `tenantId=B` trong request URL A | Không thay principal tenant theo body |
-| Không membership | Actor gọi tenant không tham gia | `DENY`, không tạo auto-admin |
-| Membership suspended | Lan bị suspended ở A | Không resolve principal active |
-| Account disabled | Account Lan bị vô hiệu hóa | Từ chối dù token còn hạn |
-| Resource ngoài tenant | Lan gọi doc B trong URL tenant A | Không load/ghi/tiết lộ doc B |
-| Principal service hợp lệ | Worker chứng minh workload identity A | Chỉ có scope action/tenant của service |
-| Service giả | Webhook ghi `service=export-worker-A` trong body | Không coi là principal khi chưa xác thực webhook |
-| Confused deputy | Worker dùng quyền rộng để export giúp viewer | Không vượt quyền initiator/delegation |
-| Delegation hết hạn | Request on-behalf-of dùng grant expired | Từ chối |
-| Impersonation qua userId | Client truyền `actAsUserId=admin` | Không đổi effective principal |
-| Cache cross-tenant | Cache có admin principal A, request B | Không dùng lại principal/quyền A |
-| Role bị thu hồi | Role bị xóa trước hành động | Không dùng role stale ngoài cam kết thu hồi |
-| Principal store timeout | Không thể đọc identity mapping/membership | Fail closed; lỗi hạ tầng phù hợp |
-| Duplicate mapping | Identity ánh xạ đến hai account bất hợp lệ | Không chọn ngẫu nhiên, báo lỗi dữ liệu |
-| Anonymous public | Không token, gọi tài nguyên public theo policy | Chỉ quyền public được cấu hình |
-| Anonymous private | Không token, gọi API private | `401`, không mặc định tạo principal có quyền |
-| Context leak | Hai request đồng thời với user/tenant khác nhau | Không rò actor/tenant giữa requests |
-| Audit | Có actor, principal, tenant, action, decision | Log có provenance đúng, không chứa secret |
+| Valid user | Lan logs in via issuer X, calls tenant A | Resolves `tp-A-17`, not confused with B |
+| Tenant switch | Lan calls tenant B | Resolves `tp-B-17` with `viewer`, does not use A's `editor` |
+| Duplicate `sub` across issuers | Minh uses issuer Y, `sub=17` | Resolves Minh's account, not Lan's |
+| Invalid signature | JWT payload tampered | Authentication rejects; no principal created |
+| Wrong audience | Token intended for another API | Rejected, no permissions granted |
+| Expired token | `exp` in the past | No authenticated principal created |
+| ID token instead of access token | Token of wrong profile sent | Rejected when API contract requires access token |
+| Spoofed role | Client sends `roles=["admin"]` | Resolver ignores; roles loaded from server |
+| Spoofed header | Client sends `X-Authenticated-User=admin` | Not used outside trust boundary |
+| Spoofed tenant | Body sends `tenantId=B` on URL A request | Does not switch tenant principal via body |
+| No membership | Actor calls non-member tenant | `DENY`, no auto-admin created |
+| Membership suspended | Lan suspended in A | Does not resolve an active principal |
+| Account disabled | Lan's account disabled | Rejected even if token has not expired |
+| Out-of-tenant resource | Lan calls doc B in tenant A URL | Never loads/writes/exposes doc B |
+| Valid service principal | Worker proves workload identity A | Limited to the service's action/tenant scope |
+| Spoofed service | Webhook includes `service=export-worker-A` in body | Not treated as principal without webhook verification |
+| Confused deputy | Worker uses broad privilege to export for viewer | Does not exceed initiator/delegation permissions |
+| Expired delegation | On-behalf-of request uses expired grant | Rejected |
+| Impersonation via userId | Client passes `actAsUserId=admin` | Does not change effective principal |
+| Cross-tenant cache | Cache holds admin principal A, request arrives for B | Never reuses A's principal/permissions |
+| Revoked role | Role deleted before action | Never uses stale role beyond revocation contract |
+| Principal store timeout | Cannot read identity mapping/membership | Fail closed; appropriate infrastructure error |
+| Duplicate mapping | Identity maps to two accounts erroneously | Never picks randomly; reports data error |
+| Anonymous public | No token, calls public resource per policy | Only configured public permissions |
+| Anonymous private | No token, calls private API | `401`, does not default to a privileged principal |
+| Context leak | Two concurrent requests with different users/tenants | No actor/tenant leakage between requests |
+| Audit | Includes actor, principal, tenant, action, decision | Log has accurate provenance, contains no secrets |
 
-### Kiểm thử bất biến theo subject – tenant – resource
+### Testing Invariants Across Subject – Tenant – Resource
 
-Một cách viết property test:
+A property test pattern:
 
 ```text
 For each request R:
   identity = AuthenticatedIdentity(R)
 
-  Nếu identity không đáng tin:
-    không có authenticated principal và không có protected side effect.
+  If identity is untrusted:
+    no authenticated principal and no protected side effects.
 
-  Nếu principal.tenantId != requestedTenantId
-     hoặc principal.status != ACTIVE:
-    không có PERMIT dựa trên principal đó.
+  If principal.tenantId != requestedTenantId
+     or principal.status != ACTIVE:
+    no PERMIT based on that principal.
 
-  Nếu resource.tenantId != principal.tenantId:
-    không truy cập, ghi hoặc lộ resource ngoài quyền.
+  If resource.tenantId != principal.tenantId:
+    no access, write, or leakage of out-of-scope resource.
 
-  Nếu PDP không trả PERMIT hợp lệ:
-    không phát dữ liệu hoặc side effect cần bảo vệ.
+  If PDP does not return a valid PERMIT:
+    no data released and no protected side effects.
 ```
 
-Nên thực thi kiểm thử ở nhiều đường vào: REST, GraphQL, message consumer, scheduled task, webhook, bulk operation và export job. Khi một controller đã xác định principal đúng nhưng một worker lấy principal từ JSON chưa xác thực, **hệ thống vẫn tồn tại lỗ hổng**.
+Execute tests across multiple entry paths: REST, GraphQL, message consumers, scheduled tasks, webhooks, bulk operations, and export jobs. If a controller resolves the principal properly while a worker reads principals from unauthenticated JSON, **the system remains vulnerable**.
 
-## 16. Những nhầm lẫn cần tránh
+## 16. Misconceptions to Avoid
 
-**“Đã đăng nhập = có quyền.”** Authentication xác nhận identity; resolver xác định principal; policy mới quyết định quyền.
+**"Logged in = authorized."** Authentication confirms identity; the resolver identifies the principal; policy decides permissions.
 
-**“Có `sub` là đủ.”** Cần issuer và các claim/credential đã xác thực; `sub` có thể trùng giữa các IdP.
+**"Having `sub` is enough."** You need the issuer and verified claims/credentials; `sub` values can collide across IdPs.
 
-**“`tenantId` trong URL/token xác định quyền tenant.”** Tenant request không chứng minh membership. Cần tenant principal có hiệu lực.
+**"`tenantId` in URL/token determines tenant permissions."** A requested tenant does not prove membership. An active tenant principal is required.
 
-**“Role trong JWT luôn mới nhất.”** Token có thể còn hiệu lực sau khi membership thay đổi; phải có chiến lược thu hồi và cache phù hợp.
+**"Roles in a JWT are always up to date."** Tokens can remain valid after membership changes; you need appropriate revocation and cache strategies.
 
-**“Admin là role toàn cục.”** Admin tại một tenant không tự là admin tại tenant khác; quyền toàn hệ thống cần thiết kế và audit riêng.
+**"Admin is a global role."** Being admin in one tenant does not make someone admin in another; platform-wide privileges require separate design and auditing.
 
-**“Service nội bộ khỏi cần principal.”** Service cũng là actor, có credential và phạm vi quyền tối thiểu.
+**"Internal services don't need principals."** Services are also actors, with credentials and least-privilege scopes.
 
-**“Người dùng có thể chọn identity mình muốn qua tham số.”** `actAsUserId`, `userId` hoặc `X-User-Id` từ client không phải bằng chứng ủy quyền.
+**"Users can choose their identity via parameters."** `actAsUserId`, `userId`, or `X-User-Id` from the client is not proof of delegation.
 
-**“Resolve principal xong thì không cần kiểm resource.”** PEP vẫn phải kiểm action, resource, state, ACL và tenant rồi thực thi kết quả an toàn.
+**"Once the principal is resolved, no need to check the resource."** The PEP still must check action, resource, state, ACL, and tenant, then enforce the result safely.
 
-**“Có kết quả Allow trước đó thì dùng mãi.”** Principal, entitlement, resource và policy thay đổi theo thời gian; cache và request dài cần chiến lược nhất quán.
+**"A previous Allow result can be reused forever."** Principals, entitlements, resources, and policies change over time; caches and long-running requests need consistency strategies.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- Authentication đã kiểm đúng credential/session/token profile, issuer, audience, signature và thời gian chưa?
-- Có phân biệt rõ `identity`, `actor`, `tenant principal`, `effective principal` và `policy subject` không?
-- Identity mapping có khóa theo issuer–subject hoặc định danh workload có trust domain không?
-- Account linking có quy trình chứng minh sở hữu, không tự hợp nhất theo email không?
-- Tenant từ URL/host/claim có được xem chỉ là **requested scope**, rồi kiểm membership theo actor không?
-- Principal status, role và grant có được đọc từ nguồn server và xét thu hồi quyền không?
-- Query principal/role có ràng buộc đúng tenant và có cơ chế tránh cache cross-tenant không?
-- Principal của service, webhook và background job có được xác thực và giới hạn quyền độc lập không?
-- Khi ủy quyền/on-behalf-of, có lưu cả initiator, executor, effective principal, scope, expiry và audit không?
-- PEP có kiểm đúng action/resource và áp dụng RBAC, ABAC, ACL, tenant, obligations tại server không?
-- Khi principal store/PDP lỗi, hệ thống có fail closed thay vì tự tạo principal mặc định không?
-- Audit có ghi đúng actor, tenant principal, tenant, action và decision mà không lộ credential không?
-- Tests đã bao phủ token giả, issuer collision, tenant switching, membership revoked, impersonation, cache leak và side effect chưa?
+- Has authentication verified credentials/session/token profile, issuer, audience, signature, and timestamps?
+- Are `identity`, `actor`, `tenant principal`, `effective principal`, and `policy subject` clearly distinguished?
+- Is identity mapping keyed by issuer–subject or a workload identifier with a trust domain?
+- Does account linking use an ownership-verification workflow rather than merging automatically by email?
+- Is a tenant from URL/host/claims treated strictly as **requested scope**, followed by membership verification for the actor?
+- Are principal status, roles, and grants read from server-side sources while accounting for permission revocation?
+- Are principal/role queries bound to the exact tenant, with safeguards against cross-tenant cache contamination?
+- Are principals for services, webhooks, and background jobs independently authenticated and scoped?
+- During delegation/on-behalf-of flows, are initiator, executor, effective principal, scope, expiry, and audit all preserved?
+- Does the PEP verify exact action/resource and enforce RBAC, ABAC, ACL, tenant, and obligations on the server?
+- When the principal store or PDP fails, does the system fail closed instead of constructing a default principal?
+- Does the audit record actor, tenant principal, tenant, action, and decision without leaking credentials?
+- Do tests cover forged tokens, issuer collisions, tenant switching, revoked memberships, impersonation, cache leaks, and side effects?
 
-## Tổng kết
+## Summary
 
-**Xác định principal** là bước bản lề của **request lifecycle**: từ thông tin xác thực đã được kiểm chứng, hệ thống ánh xạ đến actor/account đáng tin và principal hiệu lực trong **đúng tenant**, rồi mới đánh giá **subject – action – resource – context**. Principal không phải role, không phải email, không phải `userId` do client gửi và cũng không phải quyết định `PERMIT`. Khi xác định principal đúng cho human, service và delegation; duy trì tenant isolation; xử lý quyền bị thu hồi, cache, lỗi phụ thuộc và request bất đồng bộ; đồng thời thực thi chính sách tại server và kiểm thử các đường giả mạo, hệ thống có nền tảng vững chắc cho **RBAC, ABAC, object-level authorization, least privilege và deny by default**.
+**Principal resolution** is the hinge of the **request lifecycle**: from verified authentication details, the system maps to a trusted actor/account and an effective principal within the **exact tenant**, and only then evaluates **subject – action – resource – context**. A principal is not a role, not an email, not a client-sent `userId`, and not a `PERMIT` decision. By resolving principals properly for humans, services, and delegations; maintaining tenant isolation; handling revoked permissions, caches, dependency failures, and asynchronous requests; and enforcing policies on the server while testing spoofing paths, a system establishes a solid foundation for **RBAC, ABAC, object-level authorization, least privilege, and deny by default**.

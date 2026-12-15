@@ -1,262 +1,262 @@
-# Audit finding: ghi nhận, chứng minh và khắc phục phát hiện kiểm toán bảo mật
+# Audit Findings: Recording, Proving, and Remediating Security Audit Findings
 
-**Audit finding (phát hiện kiểm toán)** là kết quả đánh giá cho thấy một điều kiện, hành vi, cấu hình hoặc quy trình được quan sát có mối liên hệ đáng kể với **tiêu chí kiểm toán đã xác định**. Phát hiện có thể mô tả một điểm không đáp ứng yêu cầu, một rủi ro, một cơ hội cải tiến hoặc một thực hành được ghi nhận tích cực, tùy mục tiêu và phương pháp đánh giá. Trong security assurance, cụm từ “audit finding” thường được dùng đặc biệt cho **khoảng cách giữa security requirement/control và bằng chứng hiệu lực của control**.
+An **audit finding** is an assessment result showing that an observed condition, behavior, configuration, or process bears a material relationship to **defined audit criteria**. Depending on assessment objectives and methods, a finding may describe a nonconformity, a risk, an improvement opportunity, or a noteworthy positive practice. In security assurance, the term "audit finding" is used especially for **a gap between a security requirement/control and evidence of control effectiveness**.
 
-Một finding chất lượng không chỉ nói “hệ thống chưa an toàn”. Nó phải cho phép người đọc trả lời: **Yêu cầu nào phải được đáp ứng? Thực trạng thực tế ra sao? Chứng cứ nào đủ để khẳng định sai lệch? Phạm vi và tác động là gì? Ai sở hữu rủi ro? Cần hành động và kiểm chứng lại thế nào để đóng finding?**
+A quality finding does not merely say "the system is insecure." It enables readers to answer: **Which requirement had to be met? What is the observed reality? What evidence substantiates the deviation? What are the scope and impact? Who owns the risk? What actions and re-verification are required to close the finding?**
 
-Bài học thuộc chương **Audit và evidence** của module **SECURITY_SECURITY_ASSURANCE**. Module tập trung xây dựng khả năng **đánh giá có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật: từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit, khắc phục finding và tổ chức assurance liên tục trong phát triển, vận hành. Vì vậy, audit finding được xem như **đơn vị truy vết** từ yêu cầu bảo mật đến trạng thái control, hành động khắc phục và bằng chứng kiểm thử sau sửa.
+This lesson belongs to the **Audit and Evidence** chapter of the **SECURITY_SECURITY_ASSURANCE** module. The module focuses on building the capability for **evidence-based assessment** that systems satisfy security objectives—from risk analysis, requirements, and security controls to testing, auditing, finding remediation, and continuous assurance across development and operations. Consequently, an audit finding serves as the **unit of traceability** connecting a security requirement to control status, remediation actions, and post-fix verification evidence.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích audit finding và phân biệt finding, observation, evidence gap, risk, vulnerability, incident, exception và corrective action.
-2. Sử dụng cấu trúc **criteria – condition – evidence – cause – effect/risk – recommendation** một cách thận trọng, không biến giả thuyết thành sự thật.
-3. Xác định assertion và phép kiểm phù hợp để đánh giá **control design** và **operating effectiveness**.
-4. Thu thập, sàng lọc và bảo vệ bằng chứng có **nguồn gốc, phạm vi, độ tin cậy, tính toàn vẹn và khoảng thời gian** rõ ràng.
-5. Viết tiêu đề, mô tả sai lệch, tác động, mức ưu tiên và giới hạn kết luận theo ngôn ngữ có thể kiểm toán.
-6. Đề xuất corrective/preventive actions gắn owner, deadline, tiêu chí chấp nhận và phương pháp retest.
-7. Phân biệt đóng việc triển khai, đóng finding đã kiểm chứng, chấp nhận rủi ro và trường hợp chưa đủ bằng chứng.
-8. Xây dựng finding register và các chỉ số theo dõi hiệu quả remediation trong continuous assurance.
+1. Explain audit findings and distinguish findings, observations, evidence gaps, risks, vulnerabilities, incidents, exceptions, and corrective actions.
+2. Apply the **criteria – condition – evidence – cause – effect/risk – recommendation** structure carefully without turning hypotheses into facts.
+3. Define appropriate assertions and tests to assess **control design** and **operating effectiveness**.
+4. Collect, vet, and protect evidence with explicit **provenance, scope, reliability, integrity, and timeframe**.
+5. Write finding titles, deviation descriptions, impact statements, priorities, and conclusion limits in auditable language.
+6. Propose corrective/preventive actions tied to owners, deadlines, acceptance criteria, and retest procedures.
+7. Distinguish implementation completion, verified closure, risk acceptance, and insufficient evidence.
+8. Build a finding register and tracking metrics for remediation effectiveness in continuous assurance.
 
-## 2. Audit finding là gì, và không phải là gì?
+## 2. What Is an Audit Finding, and What Is It Not?
 
-### 2.1. Các khái niệm cần phân biệt
+### 2.1. Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Audit criterion** | Yêu cầu, chính sách, chuẩn, hợp đồng hoặc tiêu chí đánh giá có hiệu lực với scope | Mọi tài khoản quản trị production phải dùng MFA |
-| **Audit evidence** | Dữ liệu/hiện vật có thể kiểm chứng dùng hỗ trợ nhận định | IAM policy, danh sách principal, kiểm tra đăng nhập |
-| **Audit observation** | Điều auditor quan sát hoặc thu thập được | Có một tài khoản quản trị local không chịu chính sách MFA |
-| **Audit finding** | Kết quả so sánh observation với criterion và diễn giải phạm vi/tác động | Control MFA không đáp ứng yêu cầu với một đường admin |
-| **Nonconformity** | Không đáp ứng một yêu cầu áp dụng được | Có tài khoản thuộc phạm vi yêu cầu MFA nhưng không được enforce |
-| **Vulnerability** | Điểm yếu có thể bị khai thác trong thiết kế/triển khai/vận hành | API endpoint cho phép truy cập vượt quyền |
-| **Risk** | Khả năng và hệ quả của sự kiện ảnh hưởng mục tiêu | Kẻ tấn công có thể dùng credential yếu để chiếm quyền |
-| **Incident** | Sự kiện được xác định là sự cố theo quy trình tổ chức | Tài khoản admin thực sự bị dùng trái phép |
-| **Exception / risk acceptance** | Quyết định cho phép sai lệch hoặc chấp nhận rủi ro có điều kiện | Cho phép ngoại lệ MFA 30 ngày với PAM và giám sát |
-| **Corrective action** | Hành động xử lý nguyên nhân hoặc điều kiện không phù hợp | Loại đường local bypass và áp MFA bắt buộc |
-| **Retest / verification** | Kiểm tra lại assertion sau khắc phục | Thử các đường admin xác minh không còn bypass |
+| **Audit criterion** | Requirement, policy, standard, contract, or benchmark active for scope | All production admin accounts must use MFA |
+| **Audit evidence** | Verifiable data/artifacts used to support assertions | IAM policies, principal inventory, sign-in tests |
+| **Audit observation** | What the auditor observed or collected | A local admin account falls outside MFA policy |
+| **Audit finding** | Outcome of comparing observation against criterion plus scope/impact | MFA control fails requirement on one admin path |
+| **Nonconformity** | Failure to fulfill an applicable requirement | An in-scope account requiring MFA lacks enforcement |
+| **Vulnerability** | Exploitable weakness in design/implementation/operation | API endpoint permits privilege-escalating access |
+| **Risk** | Likelihood and consequence of an event affecting objectives | Attacker could exploit weak credentials to seize privileges |
+| **Incident** | Event declared an incident under organizational procedures | Admin account was actually used unauthorizedly |
+| **Exception / risk acceptance** | Authorized decision allowing conditional deviation or risk retention | Grant 30-day MFA exception under PAM and tight monitoring |
+| **Corrective action** | Action eliminating the cause or condition of nonconformity | Remove local bypass path and enforce mandatory MFA |
+| **Retest / verification** | Re-checking the assertion post-remediation | Test admin paths to verify bypass is gone |
 
-Các đối tượng này có thể liên kết nhưng **không thay thế nhau**. Một CVE quan trọng có thể dẫn đến audit finding nếu tồn tại criterion phải quản lý lỗ hổng. Một incident có thể bộc lộ audit finding về logging hoặc IAM. Nhưng phát hiện cấu hình sai trong audit không tự chứng minh incident đã xảy ra.
+These objects link together yet **never substitute for one another**. A critical CVE can trigger an audit finding if a vulnerability-management criterion applies. An incident can expose an audit finding in logging or IAM. Yet finding a misconfiguration during an audit does not prove an incident occurred.
 
-### 2.2. Một finding phải gắn với phạm vi
+### 2.2. Every Finding Must Be Bound to Scope
 
-Ví dụ phát biểu:
+Consider the statement:
 
-> “Toàn bộ hệ thống chưa đáp ứng yêu cầu MFA.”
+> "The entire system fails MFA requirements."
 
-Phát biểu này quá rộng nếu auditor mới kiểm tra 8/120 principal. Có thể viết chính xác hơn:
+This is overbroad if the auditor inspected only 8/120 principals. Write more accurately:
 
-> “Trong mẫu 8 principal có quyền quản trị production được kiểm vào ngày 28/11/2026, hai principal local không bị chính sách MFA bao phủ. Mẫu nằm trong nhóm tài khoản quản trị của dịch vụ thanh toán; mức độ phổ biến ở các dịch vụ khác chưa được kiểm chứng.”
+> "Within a sample of 8 principals holding production admin privileges inspected on Nov 28, 2026, two local principals were not covered by MFA policy. The sample came from admin accounts of the payment service; prevalence across other services has not been verified."
 
-Câu sau giúp người đọc biết **đã thấy gì**, **trên bao nhiêu đối tượng**, **ở đâu** và **không thể suy rộng đến đâu**. Nếu inventory toàn bộ 120 principal đáng tin và thử tự động đủ phạm vi, finding có thể nêu số lượng tổng chính xác hơn.
+The second version clarifies **what was observed**, **across how many subjects**, **where**, and **where extrapolation stops**. If the full 120-principal inventory is reliable and automated tests cover full scope, the finding can state exact aggregate numbers.
 
-### 2.3. Không có bằng chứng không đồng nghĩa control thất bại
+### 2.3. Missing Evidence Does Not Equal Control Failure
 
-Nếu đội vận hành tuyên bố “đã review quyền hằng quý” nhưng chưa cung cấp hồ sơ review, auditor có thể kết luận **chưa đủ bằng chứng để chứng minh assertion**. Điều đó không tương đương đã xác nhận **không hề có review**.
+If operations claims "we review access quarterly" yet fails to supply review records, the auditor concludes **insufficient evidence to substantiate the assertion**. That does not equal proving **no reviews ever happened**.
 
-Nên phân biệt:
+Distinguish:
 
-- **Confirmed control failure:** dữ liệu hoặc phép kiểm trực tiếp chứng minh yêu cầu không đạt.
-- **Evidence deficiency:** thiếu, không thể truy xuất hoặc không đủ tin cậy để chứng minh control.
-- **Inconclusive:** có dữ liệu nhưng chưa thể kết luận đạt/không đạt.
-- **Potential risk:** giả thuyết tác động từ sai lệch; chưa chứng minh sự cố đã xảy ra.
+- **Confirmed control failure:** data or tests directly prove the requirement is unmet.
+- **Evidence deficiency:** missing, irretrievable, or insufficiently reliable data to prove the control.
+- **Inconclusive:** data exists yet cannot determine pass or fail.
+- **Potential risk:** hypothesized impact from a deviation; does not prove an incident occurred.
 
-Cách phân biệt này giúp audit công bằng, tăng chất lượng remediation và tránh tạo các finding không thể retest.
+This distinction keeps audits fair, improves remediation precision, and avoids un-retestable findings.
 
-## 3. Vòng đời finding trong audit và assurance
+## 3. Finding Lifecycle in Audit and Assurance
 
-Một finding đi qua nhiều bước, không kết thúc tại lúc auditor phát hành báo cáo.
+A finding progresses through multiple stages rather than ending when the audit report is issued.
 
 ~~~mermaid
 flowchart LR
-    S["Scope + audit criteria"] --> T["Thiết kế test/control assertion"]
-    T --> E["Thu evidence và quan sát"]
-    E --> D["Phân tích sai lệch"]
-    D --> V["Xác minh dữ kiện với owner"]
-    V --> F["Finding + mức rủi ro"]
+    S["Scope + audit criteria"] --> T["Design test/control assertion"]
+    T --> E["Collect evidence and observe"]
+    E --> D["Analyze deviations"]
+    D --> V["Validate facts with owner"]
+    V --> F["Finding + risk rating"]
     F --> A["Remediation plan + risk decision"]
-    A --> R["Triển khai hành động"]
-    R --> X["Retest hiệu lực"]
-    X --> P{"Đã đạt criterion?"}
-    P -- "Chưa" --> A
-    P -- "Đạt trong scope" --> C["Đóng finding đã xác minh"]
-    C --> M["Monitoring + tái đánh giá"]
+    A --> R["Implement actions"]
+    R --> X["Retest effectiveness"]
+    X --> P{"Meets criterion?"}
+    P -- "No" --> A
+    P -- "Meets within scope" --> C["Verified finding closure"]
+    C --> M["Monitoring + reassessment"]
     M --> T
 ~~~
 
-Các mốc kiểm soát:
+Control milestones:
 
-1. **Planning:** xác nhận scope, criteria, kỳ đánh giá, trách nhiệm và đối tượng.
-2. **Fieldwork:** thu cấu hình, log, phỏng vấn, mẫu giao dịch và chạy phép kiểm phù hợp.
-3. **Evidence analysis:** đánh giá tính đầy đủ, độ tin cậy, sai lệch và giới hạn.
-4. **Draft finding:** viết mô tả, evidence và ảnh hưởng có căn cứ.
-5. **Factual validation:** xác minh tính chính xác với control owner; lưu khác biệt quan điểm và quyết định.
-6. **Risk rating / report:** xác định mức ưu tiên và phát hành trong quy trình phê duyệt.
-7. **Remediation:** chủ sở hữu lập và thực hiện kế hoạch khắc phục.
-8. **Independent/authorized retest:** người có thẩm quyền xác minh hiệu lực trên scope cần thiết.
-9. **Closure hoặc acceptance:** đóng do verified, giữ mở, hoặc quản lý residual risk theo cơ chế ngoại lệ.
-10. **Continuous assurance:** giám sát control drift và tái kiểm tra sau thay đổi.
+1. **Planning:** confirm scope, criteria, assessment period, responsibilities, and subjects.
+2. **Fieldwork:** collect configs, logs, interviews, transaction samples, and run appropriate tests.
+3. **Evidence analysis:** assess completeness, reliability, deviations, and limitations.
+4. **Draft finding:** document grounded description, evidence, and impact.
+5. **Factual validation:** verify factual accuracy with control owners; log disagreements and decisions.
+6. **Risk rating / report:** assign priority and issue under approval workflows.
+7. **Remediation:** owner builds and executes the remediation plan.
+8. **Independent/authorized retest:** authorized party verifies effectiveness across required scope.
+9. **Closure or acceptance:** close as verified, keep open, or manage residual risk under exception mechanisms.
+10. **Continuous assurance:** monitor control drift and retest after changes.
 
-**Tách vai trò đánh giá và vai trò xử lý** giúp giảm xung đột lợi ích. Tùy quy mô tổ chức, người kiểm chứng có thể cùng đội nhưng nên có cơ chế review/approval đủ độc lập theo mức rủi ro.
+**Separating assessment roles from remediation roles** reduces conflicts of interest. Depending on organizational scale, verifiers may belong to the same broader team provided review/approval independence aligns with risk.
 
-## 4. Cấu trúc một finding có thể kiểm toán
+## 4. Structure of an Auditable Finding
 
-Một mô hình hữu ích là **Criteria – Condition – Cause – Effect – Recommendation**, đôi khi được gọi ngắn là mô hình “5C”. Đây là **khung tổ chức phân tích**, không phải quy định bắt buộc của mọi chuẩn audit và không phải finding nào cũng đã xác định được nguyên nhân gốc.
+A practical model is **Criteria – Condition – Cause – Effect – Recommendation**, sometimes called the "5C" model. This is an **analytical organizing framework**, not a rigid mandate of every audit standard, and not every finding starts with a verified root cause.
 
-| Thành phần | Câu hỏi | Nội dung cần có |
+| Element | Question | Required Content |
 |---|---|---|
-| **Criteria — yêu cầu** | Đáng lẽ điều gì phải đúng? | Yêu cầu có hiệu lực, phiên bản, owner, kỳ và scope áp dụng |
-| **Condition — thực trạng** | Dữ liệu cho thấy điều gì? | Observation cụ thể, danh tính/tài sản, số lượng, kỳ kiểm tra |
-| **Evidence — bằng chứng** | Dựa vào đâu xác nhận condition? | Evidence ID, nguồn, phương pháp, thời gian, phạm vi |
-| **Cause — nguyên nhân** | Vì sao sai lệch tồn tại? | Nguyên nhân được chứng minh hoặc giả thuyết cần điều tra |
-| **Effect / Risk — tác động** | Sai lệch có thể ảnh hưởng mục tiêu nào? | Rủi ro, điều kiện khai thác, phạm vi hậu quả, đã xảy ra hay tiềm tàng |
-| **Recommendation — hướng xử lý** | Cần làm gì để đạt yêu cầu và giảm tái diễn? | Control objective, biện pháp dự kiến, tiêu chí kiểm chứng |
+| **Criteria** | What ought to have been true? | Active requirement, version, owner, period, and applicable scope |
+| **Condition** | What did the data show? | Specific observation, identities/assets, counts, inspection period |
+| **Evidence** | On what basis is the condition confirmed? | Evidence IDs, sources, methods, timestamps, scope |
+| **Cause** | Why does the deviation exist? | Verified cause or hypothesis needing investigation |
+| **Effect / Risk** | Which objectives can the deviation impact? | Risk, exploit conditions, impact scope, observed vs. potential |
+| **Recommendation** | What must be done to conform and prevent recurrence? | Control objective, proposed measures, verification criteria |
 
-Ngoài sáu nội dung chính, một finding thực tế nên có **ID, title, severity, confidence, owner, due date, trạng thái, liên kết risk/control, source/evidence, phương pháp retest và lịch sử cập nhật**.
+Beyond these six core elements, a practical finding record includes **ID, title, severity, confidence, owner, due date, status, risk/control links, source/evidence, retest method, and update history**.
 
-### 4.1. Criteria: không bịa ra yêu cầu
+### 4.1. Criteria: Never Invent Requirements
 
-Ví dụ một tổ chức quy định trong security baseline:
+Suppose an organization's security baseline specifies:
 
-> Các principal có quyền quản trị tương tác vào môi trường production phải dùng cơ chế xác thực đa yếu tố; ngoại lệ phải được phê duyệt có thời hạn và có biện pháp bù trừ.
+> Principals holding interactive production administrative privileges must use multi-factor authentication; exceptions require time-bound approval and compensating controls.
 
-Auditor phải kiểm tra văn bản này có **hiệu lực**, áp dụng đúng **đối tượng và kỳ đánh giá**, có **định nghĩa quyền quản trị tương tác**, và có ngoại lệ được phê duyệt trước đó hay không.
+The auditor must check whether this document is **in force**, applies to the exact **subjects and assessment period**, defines **interactive administrative privileges**, and whether pre-approved exceptions exist.
 
-Không được lấy một “best practice” chưa được phê duyệt rồi ghi thành **vi phạm hợp đồng hoặc tiêu chuẩn**. Có thể báo cáo rủi ro cải tiến dựa trên best practice, nhưng phải phân biệt với nonconformity theo một criterion bắt buộc.
+Never take an unapproved "best practice" and report it as a **contractual or standard violation**. Improvement risks based on best practices may be reported separately from nonconformities against binding criteria.
 
-### 4.2. Condition: mô tả thực trạng, không dùng định tính mơ hồ
+### 4.2. Condition: Describe Reality Without Vague Qualifiers
 
-Không tốt:
+Weak:
 
-> “IAM đang rất yếu và lộn xộn.”
+> "IAM is very weak and messy."
 
-Tốt hơn:
+Better:
 
-> “Tại thời điểm đánh giá, 2 trong 18 principal có quyền quản trị tương tác thuộc phạm vi dịch vụ A không bị chính sách MFA enforce; người đánh giá đã so khớp inventory role, cấu hình authentication và thử đăng nhập có kiểm soát trên tài khoản thử đại diện.”
+> "At assessment time, 2 of 18 interactive production-privileged principals in Service A lacked MFA enforcement; the assessor reconciled role inventories, authentication configs, and executed controlled sign-in tests on representative test accounts."
 
-Nên có **mẫu số** và phương pháp chọn mẫu. Nếu chỉ có cấu hình role, không có kiểm thử enforcement thực tế, cần mô tả đúng bằng chứng cấu hình thay vì khẳng định đã xác nhận khả năng bypass thực tế.
+Include the **denominator** and sampling approach. If only role configurations were inspected without testing runtime enforcement, describe the configuration evidence accurately rather than claiming live bypass was confirmed.
 
-### 4.3. Cause: tránh nhầm giả thuyết với kết luận
+### 4.3. Cause: Do Not Mistake Hypotheses for Conclusions
 
-Một tình trạng thiếu MFA có thể do:
+Missing MFA could stem from:
 
-- Mẫu IAM provisioning cũ không bật điều kiện MFA.
-- Tài khoản local khẩn cấp nằm ngoài cơ chế SSO.
-- Policy mới chỉ áp lên nhóm principal tạo sau một thời điểm.
-- Ngoại lệ có hạn nhưng không được thu hồi khi hết hạn.
-- Đường xác thực bị thay đổi khi triển khai hoặc restore.
+- Legacy IAM provisioning templates lacking MFA conditions.
+- Local emergency accounts sitting outside SSO.
+- New policies targeting only principals created after a cutoff date.
+- Time-bound exceptions never revoked upon expiration.
+- Authentication paths altered during deployment or restore.
 
-Nếu chưa đủ evidence từ change record, policy history và phỏng vấn, có thể viết: **“Nguyên nhân đang xác minh; giả thuyết là quy trình onboarding tài khoản local chưa tích hợp kiểm tra MFA.”** Không được kết luận do một cá nhân bất cẩn chỉ từ sự tồn tại của lỗi.
+Without sufficient evidence from change records, policy history, and interviews, write: **"Root cause under investigation; hypothesis is that local-account onboarding omits MFA checks."** Never blame human carelessness solely because a defect exists.
 
-### 4.4. Effect: diễn đạt tác động có điều kiện
+### 4.4. Effect: Express Impact Conditionally
 
-Phát hiện một đường quản trị thiếu MFA tạo **rủi ro truy cập trái phép** khi credential bị lộ hoặc bị đoán, tùy mô hình xác thực và các kiểm soát bù trừ. Nó **không chứng minh** tài khoản đã bị chiếm quyền hoặc dữ liệu đã bị truy xuất.
+Finding an un-MFA'd admin path creates **unauthorized access risk** if credentials leak or are guessed, depending on auth models and compensating controls. It **does not prove** the account was compromised or data accessed.
 
-Có thể tách:
+Separate:
 
-- **Observed impact:** hoạt động nguy hiểm hoặc sự cố đã được chứng minh bằng bằng chứng thực tế.
-- **Potential impact:** hậu quả hợp lý nếu điểm yếu bị khai thác.
-- **Uncertainty:** những gì chưa thể kết luận từ mẫu và kỳ dữ liệu hiện có.
+- **Observed impact:** dangerous activity or incident proven by actual evidence.
+- **Potential impact:** plausible consequence if the weakness is exploited.
+- **Uncertainty:** what cannot be concluded from current samples and timeframes.
 
-### 4.5. Recommendation: mục tiêu kiểm soát trước công cụ
+### 4.5. Recommendation: Target Control Objectives Before Specific Tools
 
-Một recommendation tốt tập trung vào kết quả:
+A strong recommendation focuses on outcomes:
 
-> “Bảo đảm mọi đường truy cập quản trị tương tác vào production được enforce MFA hoặc có cơ chế thay thế đã phê duyệt và đánh giá tương đương theo risk policy; áp kiểm tra provisioning và audit định kỳ.”
+> "Ensure all interactive production admin access paths enforce MFA or an approved, risk-assessed equivalent mechanism; add provisioning checks and periodic audits."
 
-Cách làm kỹ thuật có thể là tích hợp với IdP, chặn local login, thay authentication policy hoặc kiểm soát break-glass qua PAM. **Không khóa giải pháp duy nhất** khi chưa đánh giá kiến trúc, tính sẵn có và yêu cầu khẩn cấp.
+Technical implementation might involve IdP integration, disabling local logins, updating authentication policies, or governing break-glass via PAM. **Avoid locking into a single technical solution** before evaluating architecture, availability, and emergency requirements.
 
-## 5. Thiết kế assertion và phép kiểm trước khi thu bằng chứng
+## 5. Designing Assertions and Tests Before Collecting Evidence
 
-Đánh giá một control tốt bắt đầu bằng **assertion có thể bị chứng minh sai**, không phải bằng cảm giác hệ thống có vẻ an toàn.
+Evaluating a control starts with a **falsifiable assertion**, not a hunch that the system looks safe.
 
-Ví dụ:
+Example:
 
-- **Control objective:** ngăn truy cập quản trị trái phép.
-- **Assertion:** mọi principal quản trị tương tác trong scope phải có MFA enforce trên các đường đăng nhập áp dụng.
-- **Population:** principal có quyền quản trị production, tại kỳ đánh giá xác định.
-- **Expected condition:** không có đường đăng nhập tương tác được phép vượt MFA ngoài ngoại lệ hợp lệ được chính sách cho phép.
-- **Test:** đối soát inventory/role, xác định các phương thức đăng nhập, kiểm tra effective policy, kiểm thử được phê duyệt, review exceptions.
-- **Evidence:** inventory, policy export, kiểm thử login, logs, exception records.
-- **Verdict:** PASS/FAIL/INCONCLUSIVE có phạm vi và giới hạn.
+- **Control objective:** prevent unauthorized administrative access.
+- **Assertion:** all in-scope interactive admin principals enforce MFA across applicable login paths.
+- **Population:** principals with production admin rights during the defined period.
+- **Expected condition:** zero interactive login paths permit MFA bypass outside valid policy-allowed exceptions.
+- **Test:** reconcile inventory/roles, enumerate login methods, inspect effective policies, run authorized tests, review exceptions.
+- **Evidence:** inventory, policy exports, login test results, logs, exception records.
+- **Verdict:** scoped and bounded PASS/FAIL/INCONCLUSIVE.
 
-### 5.1. Control design và operating effectiveness
+### 5.1. Control Design vs. Operating Effectiveness
 
-| Loại kiểm tra | Đánh giá điều gì? | Ví dụ |
+| Check Type | What It Evaluates | Example |
 |---|---|---|
-| **Design effectiveness** | Control được thiết kế có đủ khả năng đạt objective trong các giả định đã đặt? | Policy nói rõ những đường admin tương tác phải enforce MFA |
-| **Implementation / configuration** | Thiết kế đã triển khai trên hệ thống thuộc phạm vi chưa? | Effective auth policy của tài khoản quản trị A |
-| **Operating effectiveness** | Control có hoạt động đúng trong kỳ đánh giá và các tình huống đã thử? | Sample các lần provision/review và test auth enforcement |
-| **Monitoring effectiveness** | Có khả năng nhận biết control drift/failure và phản ứng? | Alert khi có tài khoản privileged không thuộc policy |
-| **Sustained effectiveness** | Control còn đạt sau change, recovery, onboarding và kiểm tra sau sửa? | Retest qua một chu kỳ provisioning hoặc kiểm tra tự động định kỳ |
+| **Design effectiveness** | Is the control designed strongly enough to meet the objective under stated assumptions? | Policy clearly mandates MFA for interactive admin paths |
+| **Implementation / config** | Is the design deployed across in-scope systems? | Effective auth policy for Admin Account A |
+| **Operating effectiveness** | Did the control work properly across the period and tested scenarios? | Sampled provisioning/reviews and auth enforcement tests |
+| **Monitoring effectiveness** | Can control drift/failure be detected and acted upon? | Alerts when privileged principals fall outside policy |
+| **Sustained effectiveness** | Does the control hold across changes, recovery, onboarding, and post-fix checks? | Retest across a provisioning cycle or scheduled automated checks |
 
-Một policy được phê duyệt có thể là bằng chứng **design**, nhưng không đủ để chứng minh **operating effectiveness**. Một test PASS ngày hôm nay chỉ chứng minh hiện trạng trong phạm vi kiểm, không tự chứng minh control hoạt động liên tục cả năm trước.
+An approved policy evidences **design**, not **operating effectiveness**. Passing a test today proves current posture in test scope, not continuous operation throughout the past year.
 
-### 5.2. Scope và kỳ audit
+### 5.2. Scope and Audit Period
 
-Trước khi ghi finding, cần thống nhất:
+Before logging findings, align on:
 
-- **Asset scope:** account, cluster, host, môi trường, nhà cung cấp và dịch vụ.
-- **Control scope:** loại tài khoản, nhóm dữ liệu, loại hành động và đường truy cập.
-- **Time period:** tại một thời điểm, một kỳ lịch sử hoặc một loạt các lần thay đổi.
-- **Data source:** bản cấu hình, hệ thống audit, hồ sơ phê duyệt và nguồn thay thế.
-- **Method:** toàn bộ population, chọn mẫu theo rủi ro hoặc chọn mẫu thống kê nếu thực sự áp dụng.
-- **Limitations:** asset không thể truy cập, telemetry thiếu, quyền test hạn chế, clock drift, ngoại lệ chưa xác nhận.
+- **Asset scope:** accounts, clusters, hosts, environments, providers, and services.
+- **Control scope:** account types, data classes, action categories, and access paths.
+- **Time period:** point-in-time, historical interval, or series of change events.
+- **Data sources:** config snapshots, audit systems, approval records, and alternate sources.
+- **Method:** full population, risk-based sampling, or valid statistical sampling.
+- **Limitations:** inaccessible assets, telemetry gaps, test restrictions, clock drift, unverified exceptions.
 
-Nếu audit yêu cầu chứng minh **access review đã hoạt động hằng quý trong 12 tháng**, một export quyền hôm nay không đủ. Cần evidence cho các kỳ review và các mẫu hành động thực tế theo scope.
+If an audit requires proving **quarterly access reviews ran over 12 months**, today's permission export is insufficient. Collect evidence across all review cycles and sample post-review actions per scope.
 
-### 5.3. Chọn mẫu đúng cách
+### 5.3. Sampling Properly
 
-Giả sử 800 principal production, auditor chọn 30 principal có rủi ro cao nhất. Tìm 6 principal thiếu MFA trong mẫu đó là finding quan trọng, nhưng không thể nói **20% toàn bộ principal** thiếu MFA vì mẫu được chọn theo rủi ro, không ngẫu nhiên đại diện.
+Suppose out of 800 production principals, the auditor selects the 30 highest-risk principals. Finding 6 lacking MFA is a significant finding, yet never claim **20% of all principals** lack MFA because selection was risk-targeted, not representative random.
 
-Hãy nêu:
+Document:
 
-- Tổng population đã biết, và nguồn xác định.
-- Cách lọc/ chọn mẫu, lý do và thời gian.
-- Số đối tượng đã kiểm thực tế.
-- Số vi phạm và ID được bảo vệ phù hợp.
-- Giới hạn suy rộng; nếu cần tỷ lệ toàn population, thiết kế phép kiểm đầy đủ hoặc phương pháp lấy mẫu đại diện thích hợp.
+- Total known population and identification source.
+- Filtering/sampling method, rationale, and timestamp.
+- Exact number of inspected subjects.
+- Non-conforming count and protected IDs.
+- Extrapolation limits; if full-population rates are needed, design full checks or representative sampling.
 
-Phát hiện một sai lệch nghiêm trọng có thể đủ để đặt finding **ngay cả khi tỷ lệ trong mẫu thấp**, nhưng mức phổ biến phải được trình bày trung thực.
+One critical deviation can justify a finding **even if sample rates are low**, provided prevalence is stated honestly.
 
-## 6. Bằng chứng audit: đủ, phù hợp và bảo vệ được
+## 6. Audit Evidence: Sufficient, Relevant, and Defensible
 
-Trong audit security, **chất lượng bằng chứng quan trọng hơn số lượng file**. Cần đánh giá liệu evidence có hỗ trợ chính xác claim và phạm vi hay không.
+In security audits, **evidence quality outweighs file count**. Verify whether evidence accurately supports the claim and scope.
 
-### 6.1. Các chiều chất lượng
+### 6.1. Quality Dimensions
 
-| Thuộc tính | Câu hỏi cần kiểm |
+| Attribute | Verification Question |
 |---|---|
-| **Relevance** | Artifact có chứng minh đúng assertion và thời gian đang đánh giá? |
-| **Reliability** | Nguồn, phương pháp tạo và tính độc lập đáng tin đến đâu? |
-| **Sufficiency** | Lượng evidence có đủ cho kết luận theo mục tiêu, rủi ro và sampling? |
-| **Accuracy** | Trường, thời gian, giá trị và mapping có đúng/không bị biến đổi sai? |
-| **Completeness** | Có record, nguồn, kỳ hoặc môi trường bị bỏ sót? |
-| **Authenticity** | Artifact do đúng hệ thống/người phát hành? Có trust anchor hay dấu vết? |
-| **Integrity** | Nội dung có được bảo vệ hoặc có cơ chế phát hiện sửa đổi trái phép? |
-| **Timeliness** | Bằng chứng có đủ mới hoặc khớp kỳ kiểm được hỏi? |
-| **Traceability** | Người kiểm tra khác có thể từ claim truy lại nguồn và phép kiểm? |
-| **Confidentiality** | Việc thu và lưu bằng chứng có hạn chế dữ liệu nhạy cảm và quyền đọc? |
+| **Relevance** | Does the artifact prove the exact assertion and timeframe under evaluation? |
+| **Reliability** | How trustworthy are source, generation method, and independence? |
+| **Sufficiency** | Is evidence enough for conclusions given objective, risk, and sampling? |
+| **Accuracy** | Are fields, timestamps, values, and mappings accurate/free of faulty transforms? |
+| **Completeness** | Were any records, sources, periods, or environments omitted? |
+| **Authenticity** | Did the right system/issuer produce it? Are trust anchors or trails present? |
+| **Integrity** | Is content protected or capable of detecting unauthorized edits? |
+| **Timeliness** | Is evidence current enough or aligned with the audited period? |
+| **Traceability** | Can another assessor trace from claim back to source and test? |
+| **Confidentiality** | Do collection and storage restrict sensitive data and read access? |
 
-Ví dụ, dashboard hiển thị “100% MFA coverage” cần đối chiếu **population** của dashboard với asset/identity inventory. Nếu nó chỉ tính tài khoản SSO mà bỏ tài khoản local, tỷ lệ có thể đúng về mặt phép tính nhưng **không phù hợp với assertion mọi đường admin**.
+For instance, a dashboard reading "100% MFA coverage" must have its **population** reconciled against asset/identity inventories. If it counts only SSO accounts while ignoring local accounts, its math may be accurate yet **irrelevant to an assertion covering all admin paths**.
 
-### 6.2. Các loại evidence và giới hạn
+### 6.2. Evidence Types and Limitations
 
-| Evidence | Hữu ích cho | Không tự chứng minh |
+| Evidence | Useful For | Does Not by Itself Prove |
 |---|---|---|
-| Policy/procedure | Thiết kế, trách nhiệm và yêu cầu chính thức | Control đang hoạt động thực tế |
-| Configuration snapshot | Trạng thái một đối tượng tại thời điểm cụ thể | Lịch sử cả kỳ hoặc mọi đối tượng ngoài sample |
-| API export/IAM effective permissions | Cấu hình quyền thực tế trong phạm vi API | Không có đường bypass khác hoặc con người không lạm dụng |
-| Audit logs | Sự kiện đã ghi, actor/time và hoạt động trong scope | Mọi hành vi đã được ghi đầy đủ hoặc log không bị sửa |
-| Ticket/change record | Quyết định, phê duyệt và lịch sử hành động | Thay đổi có hiệu lực trên hệ thống đúng như ticket |
-| Test result | Assertion hoạt động đối với scenario và môi trường được thử | Các biến thể không được thử |
-| Interview | Giải thích quy trình, bối cảnh, giả thuyết | Tình trạng kỹ thuật không có bằng chứng hỗ trợ |
-| Independent report | Đánh giá trong scope/kỳ của bên kiểm tra độc lập | Mọi dịch vụ, region và kỳ ngoài scope đều đạt |
+| Policy/procedure | Design, roles, and formal requirements | Control is operating in practice |
+| Configuration snapshot | State of a subject at a specific timestamp | Full-period history or unsampled subjects |
+| API export/IAM effective permissions | Actual permission settings within API scope | Absence of other bypass paths or human misuse |
+| Audit logs | Recorded events, actor/time, and in-scope activity | All actions were logged or logs are untampered |
+| Ticket/change record | Decisions, approvals, and action history | Change actually deployed to systems matching ticket |
+| Test result | Assertion holds for tested scenario and environment | Untested variations pass |
+| Interview | Process explanations, context, hypotheses | Technical state lacking corroborating evidence |
+| Independent report | Independent assessor's evaluation within scope/period | Services, regions, and periods outside report scope pass |
 
-### 6.3. Evidence register
+### 6.3. Evidence Register
 
-Ví dụ cấu trúc bản ghi (giá trị minh họa):
+Example record structure (illustrative values):
 
 ~~~yaml
 evidence_id: "AUD-EV-2026-048"
@@ -276,252 +276,252 @@ reference: "restricted-evidence-store/AUD-EV-2026-048"
 hash_algorithm: "SHA-256"
 hash_value: "EXAMPLE_DIGEST_NOT_REAL"
 limitations:
-  - "Không bao gồm các tài khoản local của hệ thống legacy"
-  - "Chỉ phản ánh policy tại thời điểm source_effective_at"
+  - "Excludes legacy system local accounts"
+  - "Reflects policy only as of source_effective_at"
 classification: "INTERNAL-RESTRICTED"
 ~~~
 
-Digest giả định không phải chứng cứ thật; trong hệ thống thực cần tính và xác minh giá trị từ artifact đã lưu. Điều quan trọng là **ghi rõ giới hạn** ngay trong register, thay vì chỉ ghi ở cuối báo cáo.
+A placeholder digest is not real proof; production systems compute and verify digests from stored artifacts. Crucially, **document limitations directly in the register** rather than burying them at the end of a report.
 
-### 6.4. Chain of custody và tính toàn vẹn evidence
+### 6.4. Chain of Custody and Evidence Integrity
 
-Một evidence có thể được sao chép, che dữ liệu, xuất sang CSV hoặc gom từ nhiều nguồn. Nên quản lý:
+Evidence may be copied, redacted, exported to CSV, or aggregated across sources. Govern:
 
-1. **Nguồn gốc:** source, account, tenant, đối tượng, truy vấn hoặc phương pháp thu.
-2. **Thu thập:** người/hệ thống thu, thời gian UTC, quyền và công cụ phiên bản nào.
-3. **Bảo vệ bản gốc:** kho hạn chế quyền, retention và audit truy cập phù hợp.
-4. **Xác minh integrity:** hash/signature/checkpoint khi cần và trust anchor độc lập.
-5. **Làm việc trên bản sao:** ghi redaction/normalization, công cụ và dữ liệu biến đổi.
-6. **Bàn giao:** ai truy cập/chuyển evidence, khi nào, lý do và dữ liệu nào.
-7. **Tái kiểm:** người đánh giá khác có đủ metadata để chạy lại phép kiểm trong quyền hạn thích hợp.
+1. **Provenance:** source, account, tenant, subject, query, or collection method.
+2. **Collection:** collector identity, UTC timestamp, permissions, tool version.
+3. **Original preservation:** restricted vault, retention, and access auditing.
+4. **Integrity verification:** hashes/signatures/checkpoints where needed with independent trust anchors.
+5. **Working on copies:** track redaction/normalization, tools, and transformations.
+6. **Handoffs:** who accessed/transferred evidence, when, why, and which copy.
+7. **Re-verification:** another assessor has sufficient metadata to rerun checks within authorized permissions.
 
-Hash của một file **khớp với checksum đặt cùng thư mục mà cùng admin có thể sửa** không đủ chống giả mạo. Chữ ký hợp lệ của hệ thống export không tự chứng minh dữ liệu **trước lúc export** đã trung thực; cần xét nguồn độc lập, log pipeline và quyền quản trị.
+A file hash **matching a checksum file in the same directory editable by the same admin** fails to prevent tampering. A valid signature from an export tool does not prove source data **prior to export** was truthful; check independent sources, log pipelines, and admin rights.
 
-### 6.5. Bằng chứng nhạy cảm
+### 6.5. Sensitive Evidence
 
-Báo cáo audit có thể chứa đường dẫn nội bộ, tên principal đặc quyền, dữ liệu khách hàng, token hoặc chi tiết cấu hình chưa khắc phục. Không sao chép secret hoặc raw customer data vào file tìm kiếm rộng quyền chỉ để chứng minh finding.
+Audit reports can expose internal paths, privileged account names, customer data, tokens, or unpatched details. Never copy secrets or raw customer data into broadly searchable files merely to prove a finding.
 
-Có thể lưu raw artifact trong kho hạn chế; báo cáo công bố **evidence ID, scope, giá trị đã khử nhạy cảm, phương pháp kiểm chứng và kết luận**. Với tài liệu quá nhạy cảm của bên thứ ba, có thể dùng review có kiểm soát hoặc xác nhận độc lập hợp lệ, song phải ghi chất lượng và giới hạn evidence.
+Store raw artifacts inside restricted vaults; reports publish **evidence IDs, scope, sanitized values, verification methods, and conclusions**. For highly sensitive third-party documents, use controlled inspection or valid independent confirmations while documenting evidence quality and limitations.
 
-## 7. Viết finding rõ, công bằng và có thể hành động
+## 7. Writing Clear, Fair, and Actionable Findings
 
-### 7.1. Tiêu đề finding
+### 7.1. Finding Titles
 
-Tiêu đề nên chỉ ra **control gap** và **tài sản/phạm vi**, không dùng từ ngữ cảm tính:
+Titles should pinpoint the **control gap** and **asset/scope** without emotional language:
 
-| Chưa tốt | Tốt hơn |
+| Weak | Better |
 |---|---|
-| “IAM cực kỳ yếu” | “Hai đường truy cập quản trị production chưa enforce MFA” |
-| “Logging không an toàn” | “Audit log thay đổi quyền chưa được chuyển đến kho tập trung tại account X” |
-| “Thiếu mọi kiểm soát backup” | “Backup database Y chưa có bằng chứng restore thử trong kỳ đánh giá” |
-| “SOC không hoạt động” | “Rule phát hiện thay đổi IAM bị tắt tại môi trường Z” |
-| “Dữ liệu đã bị lộ” khi không có chứng cứ | “Role có quyền đọc dữ liệu ngoài phạm vi đã phê duyệt; chưa xác nhận truy xuất thực tế” |
+| "IAM is terribly weak" | "Two production administrative access paths fail to enforce MFA" |
+| "Insecure logging" | "Permission-change audit logs not forwarded to central store in Account X" |
+| "Missing all backup controls" | "Database Y backups lack restore test evidence during assessment period" |
+| "SOC isn't working" | "IAM change detection rule disabled in Environment Z" |
+| "Data was breached" without proof | "Role holds read rights beyond approved scope; actual reads unconfirmed" |
 
-Tên có thể gắn mức độ rủi ro nhưng không thay thế phần mô tả và bằng chứng.
+Titles may indicate risk tier yet never replace descriptions and evidence.
 
-### 7.2. Mẫu đoạn finding chuẩn
+### 7.2. Standard Finding Paragraph Example
 
-> **F-017 — Tài khoản quản trị local không được enforce MFA.** Tiêu chí IAM-POL-07 (phiên bản đang áp dụng từ 01/09/2026) yêu cầu tất cả đường đăng nhập quản trị tương tác tại production có MFA, trừ ngoại lệ được phê duyệt. Trong 18 principal thuộc phạm vi đánh giá ngày 28/11/2026, hai tài khoản local có effective authentication policy không áp MFA; chưa có exception còn hiệu lực (E-041, E-042, E-043). Sai lệch làm tăng nguy cơ truy cập quản trị trái phép nếu credential bị lộ. Chưa có bằng chứng cho thấy hai tài khoản đã bị sử dụng trái phép. Cần hạn chế hoặc bảo vệ các đường đăng nhập này, bổ sung kiểm tra provisioning, rồi retest trên toàn bộ principal thuộc scope đã xác định.
+> **F-017 — Local administrative accounts lack MFA enforcement.** Criterion IAM-POL-07 (effective 2026-09-01) requires MFA on all interactive production administrative login paths unless an approved exception exists. Among 18 in-scope principals evaluated on Nov 28, 2026, two local accounts had effective authentication policies omitting MFA; no active exceptions exist (E-041, E-042, E-043). This deviation increases unauthorized administrative access risk if credentials are compromised. No evidence indicates these accounts were used unauthorizedly. Restrict or protect these login paths, add provisioning checks, and retest across all in-scope principals.
 
-Đây là ví dụ giả định. Nó tách được **criterion**, **condition**, **evidence**, **risk**, **giới hạn** và **hướng xử lý**.
+This is a hypothetical example separating **criterion**, **condition**, **evidence**, **risk**, **boundaries**, and **remediation direction**.
 
-### 7.3. Phát biểu gắn với evidence, không gắn vào ý kiến cá nhân
+### 7.3. Tie Statements to Evidence, Not Personal Opinions
 
-Thay vì “đội kỹ thuật không biết quản lý quyền”, hãy ghi:
+Instead of "engineering doesn't know how to manage permissions," write:
 
-> “Hồ sơ phê duyệt quyền E-052 không chứa actor phê duyệt cấp quyền đặc biệt cho ba yêu cầu thuộc mẫu; current workflow không có trường phê duyệt bắt buộc (E-053). Chưa xác định nguyên nhân quy trình không ghi nhận thông tin này.”
+> "Access approval record E-052 lacks an approver identity for three privileged grants in the sample; the current workflow does not enforce a mandatory approval field (E-053). Why the process omitted capturing this data has not yet been determined."
 
-Ngôn ngữ như vậy giảm xung đột giữa auditor và owner, đồng thời khiến finding có thể kiểm chứng hơn.
+Neutral phrasing reduces friction with owners and makes findings verifiable.
 
-### 7.4. Khi owner không đồng ý
+### 7.4. When Owners Disagree
 
-Có thể bất đồng về:
+Disagreements often arise over:
 
-- Criterion có thực sự áp dụng với service hay không.
-- Population mẫu gồm đúng nhóm đối tượng hay chưa.
-- Evidence đã hết hạn hay chưa.
-- Có compensating control mà auditor chưa kiểm tra hay không.
-- Severity hoặc ước lượng tác động có phù hợp.
-- Root cause do chính sách hay do lỗi implementation.
+- Whether a criterion truly applies to the service.
+- Whether the sample population covers the right group.
+- Whether evidence had expired.
+- Whether untested compensating controls exist.
+- Whether severity or impact estimates are proportional.
+- Whether root cause stems from policy or implementation flaws.
 
-Quy trình nên cho control owner **cơ hội cung cấp bằng chứng và sửa dữ kiện**, nhưng không vì bất đồng mà tự động xóa finding. Sau khi xem bằng chứng mới, có thể chỉnh condition/scope/severity hoặc giữ nguyên có ghi lý do, escalation theo quy chế audit.
+Processes must grant control owners **an opportunity to supply evidence and correct factual errors**, without automatically deleting findings upon disagreement. After reviewing new evidence, adjust condition/scope/severity or stand firm with recorded rationale and escalation per audit charter.
 
-## 8. Xác định severity và ưu tiên xử lý
+## 8. Determining Severity and Prioritizing Remediation
 
-**Severity (mức độ nghiêm trọng)** phản ánh tác động và khả năng xảy ra của rủi ro liên quan đến finding theo phương pháp được tổ chức phê duyệt. Nó không phải số lượng lỗi đơn thuần hay cảm giác của auditor.
+**Severity** reflects impact and likelihood of risk linked to a finding per organization-approved methodology. It is not raw defect count or auditor gut feel.
 
-### 8.1. Những yếu tố đánh giá
+### 8.1. Assessment Factors
 
-| Yếu tố | Câu hỏi |
+| Factor | Questions |
 |---|---|
-| **Asset criticality** | Dịch vụ có thiết yếu; dữ liệu có nhạy cảm; môi trường là production? |
-| **Exposure** | Đường tấn công có tiếp cận Internet, đối tác, người dùng hay chỉ một mạng bị giới hạn? |
-| **Privilege / reach** | Sai lệch cho phép quyền cao hoặc ảnh hưởng nhiều tenant/account? |
-| **Exploitability** | Điều kiện khai thác thực tế và các rào cản còn lại ra sao? |
-| **Potential impact** | Ảnh hưởng bí mật, toàn vẹn, sẵn có và nghiệp vụ ở mức nào? |
-| **Compensating controls** | Có control độc lập đủ hiệu lực, bao phủ scope và được kiểm chứng không? |
-| **Breadth / duration** | Có bao nhiêu đối tượng, tồn tại bao lâu, có thay đổi gần đây? |
-| **Threat relevance** | Sai lệch liên quan kịch bản tấn công hoặc incident đã thấy không? |
-| **Regulatory/contractual requirements** | Có yêu cầu bắt buộc, thời hạn khắc phục hoặc nghĩa vụ đặc biệt không? |
-| **Evidence confidence** | Chúng ta chắc chắn đến đâu về condition và phạm vi? |
+| **Asset criticality** | Is the service essential; is data sensitive; is environment production? |
+| **Exposure** | Is the attack path reachable from Internet, partners, users, or a restricted network? |
+| **Privilege / reach** | Does the deviation grant elevated rights or span multiple tenants/accounts? |
+| **Exploitability** | What are real exploitation preconditions and remaining barriers? |
+| **Potential impact** | To what degree are confidentiality, integrity, availability, and business affected? |
+| **Compensating controls** | Do independent, verified controls cover the same scope effectively? |
+| **Breadth / duration** | How many subjects are affected, for how long, and were there recent changes? |
+| **Threat relevance** | Does the deviation align with known attack scenarios or observed incidents? |
+| **Regulatory/contractual requirements** | Are there binding mandates, fix deadlines, or special duties? |
+| **Evidence confidence** | How certain are we regarding the condition and scope? |
 
-**Confidence và severity là hai trục khác nhau.** Một nghi vấn tác động nghiêm trọng với evidence chưa đầy đủ có thể yêu cầu thu thập khẩn cấp mà vẫn phải ghi confidence thấp. Một cấu hình sai đã xác nhận với mức rủi ro thấp không trở thành critical chỉ vì auditor rất chắc chắn.
+**Confidence and severity are distinct axes.** A potentially critical impact with incomplete evidence may demand urgent collection while still recording low confidence. A confirmed low-risk misconfiguration does not become critical merely because the auditor is 100% certain.
 
-### 8.2. Ví dụ phân loại định tính
+### 8.2. Qualitative Triage Examples
 
-| Tình huống giả định | Nhận định ưu tiên | Cần xem thêm |
+| Hypothetical Situation | Priority Assessment | Additional Checks |
 |---|---|---|
-| Đường admin public-facing không có MFA, có quyền thay đổi production | Có thể ưu tiên cao | Quyền thực tế, biện pháp chặn, tài khoản được dùng thế nào |
-| Thiếu evidence review một nhóm quyền test đã hết hiệu lực | Có thể ưu tiên thấp/trung bình | Dữ liệu thật có được truy cập? Control bù trừ? |
-| Audit log bị tắt trên account chứa dữ liệu nhạy cảm | Có thể cao do thiếu khả năng điều tra | Phạm vi event, thời gian, nguồn log khác |
-| Backup restore chưa từng được thử cho dịch vụ nghiệp vụ trọng yếu | Có thể cao tùy RTO/RPO | Failure scenario, recovery alternatives |
-| Một ticket thiếu mô tả giải trình cho thay đổi ít ảnh hưởng | Có thể thấp hơn | Tiêu chí bắt buộc và khả năng tái diễn |
+| Public-facing admin path without MFA capable of modifying production | Likely high priority | Actual permissions, blocking controls, how accounts are used |
+| Missing review evidence for an expired test permission group | Likely low/medium | Was real data accessed? Compensating controls? |
+| Audit logging disabled on an account holding sensitive data | Likely high due to lost investigative visibility | Event scope, duration, alternate log sources |
+| Backup restore never tested for a critical business service | Likely high depending on RTO/RPO | Failure scenarios, recovery alternatives |
+| One ticket missing justification notes on a low-impact change | Likely lower | Mandatory criteria and recurrence likelihood |
 
-Không lấy bảng này làm chuẩn điểm số. Tổ chức phải duy trì **risk rating criteria** riêng, thể hiện đúng risk appetite và yêu cầu ngành.
+Never treat this table as a universal scoring rule. Organizations must maintain their own **risk rating criteria** reflecting risk appetite and industry obligations.
 
-### 8.3. Compliance status và risk severity không thay thế nhau
+### 8.3. Compliance Status and Risk Severity Do Not Replace Each Other
 
-Một finding có thể là **không đáp ứng yêu cầu bắt buộc** nhưng tác động trực tiếp tương đối nhỏ, hoặc là **rủi ro kỹ thuật lớn** dù chưa có yêu cầu chính sách tương ứng. Cần lưu:
+A finding may represent **nonconformity with a mandatory requirement** yet carry modest direct impact, or pose **major technical risk** despite lacking a matching policy clause. Record:
 
 - Control/compliance verdict.
-- Risk severity và rationale.
-- Confidence, scope và evidence.
-- Deadline/escalation theo quy định.
-- Tác động hợp đồng/pháp lý nếu phải xem xét với bộ phận có thẩm quyền.
+- Risk severity and rationale.
+- Confidence, scope, and evidence.
+- Prescribed deadlines/escalation.
+- Contractual/legal implications when requiring review by authorized teams.
 
-Tránh ghi “vi phạm pháp luật X” chỉ vì một cấu hình chưa phù hợp best practice. Việc xác định nghĩa vụ pháp lý cần dựa trên luật áp dụng và ý kiến có thẩm quyền.
+Avoid writing "violates Law X" simply because a configuration deviates from best practice. Determining legal obligations requires applicable statutes and authoritative counsel.
 
-## 9. Root cause analysis: tìm điều kiện khiến control thất bại
+## 9. Root Cause Analysis: Finding Why Controls Failed
 
-Khắc phục một đối tượng có thể chưa giải quyết nguyên nhân hệ thống. Ví dụ sửa MFA cho hai tài khoản hiện tại nhưng quy trình tạo tài khoản mới vẫn bỏ qua MFA thì finding có thể tái xuất hiện ngay tháng sau.
+Fixing an individual instance often leaves systemic causes intact. Fixing MFA on two existing accounts while new account creation still skips MFA means the finding can reappear next month.
 
-### 9.1. Phân loại nguyên nhân
+### 9.1. Cause Categories
 
-| Lớp | Ví dụ |
+| Category | Example |
 |---|---|
-| **Design gap** | Chính sách chưa định nghĩa đường quản trị local |
-| **Provisioning gap** | Mẫu cấp tài khoản không yêu cầu MFA |
-| **Implementation gap** | Policy đúng nhưng chưa áp trên một account/region |
-| **Monitoring gap** | Không phát hiện principal ngoài MFA scope |
-| **Governance gap** | Ngoại lệ không có owner hoặc hết hạn vẫn tồn tại |
-| **Dependency gap** | Tài khoản khẩn cấp phụ thuộc hệ thống định danh chung bị lỗi |
-| **Knowledge/process gap** | Runbook không chỉ rõ kiểm chứng effective auth policy |
-| **Change/drift gap** | Deploy làm thay rule/permission, không có regression test |
+| **Design gap** | Policy fails to define local administrative paths |
+| **Provisioning gap** | Account creation template omits MFA enforcement |
+| **Implementation gap** | Policy is right yet unapplied to one account/region |
+| **Monitoring gap** | Failure to detect privileged principals outside MFA scope |
+| **Governance gap** | Exceptions lack owners or persist past expiration |
+| **Dependency gap** | Emergency accounts fail when central identity systems go down |
+| **Knowledge/process gap** | Runbook omits checking effective auth policies |
+| **Change/drift gap** | Deployments alter rules/permissions without regression tests |
 
-Một lỗi có thể có nhiều nguyên nhân đóng góp. Không quy kết con người trước khi phân tích cách quy trình, công cụ, giao diện và kiểm soát cho phép sai lệch.
+A defect may have multiple contributing causes. Never blame individuals before examining how processes, tools, interfaces, and controls enabled the deviation.
 
-### 9.2. Phương pháp 5 Whys có kiểm chứng
+### 9.2. Evidence-Backed 5 Whys
 
-Ví dụ chuỗi giả định:
+Hypothetical chain:
 
-1. **Vì sao** hai tài khoản local thiếu MFA? Vì effective policy không áp đường local.
-2. **Vì sao** policy không áp? Vì provisioning workflow bỏ nhóm tài khoản này.
-3. **Vì sao** workflow bỏ qua? Vì template cũ không bao gồm loại account khẩn cấp.
-4. **Vì sao** template không được cập nhật? Vì kiểm tra sau thay đổi policy không đối soát mọi principal.
-5. **Vì sao** không đối soát? Vì không có owner và automated control coverage check cho population này.
+1. **Why** did two local accounts lack MFA? Effective policy omits local paths.
+2. **Why** did policy omit them? Provisioning workflow skipped that account class.
+3. **Why** did workflow skip it? Legacy template omitted emergency account types.
+4. **Why** wasn't the template updated? Post-policy-change checks do not reconcile all principals.
+5. **Why** no reconciliation? No owner or automated coverage check exists for that population.
 
-Từng câu trả lời phải được xác minh qua template version, deployment history, owner record và test. Nếu bước thứ ba chưa có chứng cứ, **dừng tại giả thuyết** thay vì cố đi hết năm lần “vì sao”.
+Each answer must be verified via template versions, deployment history, owner records, and tests. If step three lacks evidence, **stop at the hypothesis** rather than forcing all five "whys."
 
-### 9.3. Causal mapping
+### 9.3. Causal Mapping
 
 ~~~mermaid
 flowchart TD
-    POLICY["Yêu cầu MFA production"] --> TEMPLATE["Provisioning template"]
-    TEMPLATE --> ACCOUNT["Tài khoản local được tạo"]
-    ACCOUNT --> GAP["Authentication không enforce MFA"]
-    REVIEW["Không đối soát principal toàn phạm vi"] --> GAP
-    GAP --> RISK["Tăng nguy cơ truy cập admin trái phép"]
-    CHANGE["Thay policy nhưng thiếu regression test"] --> REVIEW
+    POLICY["Production MFA requirement"] --> TEMPLATE["Provisioning template"]
+    TEMPLATE --> ACCOUNT["Local account created"]
+    ACCOUNT --> GAP["Authentication does not enforce MFA"]
+    REVIEW["No full-scope principal reconciliation"] --> GAP
+    GAP --> RISK["Elevated unauthorized admin access risk"]
+    CHANGE["Policy changed without regression tests"] --> REVIEW
     RISK --> FIX["Corrective action + preventive guard"]
 ~~~
 
-Mối quan hệ trong sơ đồ là mẫu phân tích, không tự chứng minh là nguyên nhân thật. Khi lập RCA thực tế, mỗi quan hệ cần evidence hoặc nhãn **hypothesis**.
+Relationships in the diagram are analytical patterns, not automatic proof of real causes. In an actual RCA, every link requires evidence or a **hypothesis** label.
 
-## 10. Từ finding đến corrective/preventive action
+## 10. From Finding to Corrective/Preventive Action
 
-### 10.1. Phân biệt các hành động
+### 10.1. Distinguishing Action Types
 
-- **Immediate containment / mitigation:** giảm rủi ro đang hiện hữu, ví dụ tạm khóa hai đường admin không cần dùng.
-- **Correction:** sửa tình trạng sai tại một đối tượng, ví dụ bật MFA cho hai tài khoản.
-- **Corrective action:** xử lý nguyên nhân làm sai lệch phát sinh, ví dụ sửa provisioning template và kiểm tra coverage.
-- **Preventive action:** giảm khả năng lỗi tương tự xảy ra ở các đội/tài sản khác, ví dụ policy-as-code và kiểm tra trước go-live.
-- **Compensating control:** biện pháp thay thế hạn chế rủi ro trong khi control chính chưa đạt, ví dụ PAM, giới hạn nguồn truy cập và giám sát chặt.
-- **Retest/verification:** chứng minh control objective đã đạt sau thay đổi; có thể gồm kiểm thử hiệu lực qua kỳ.
+- **Immediate containment / mitigation:** curbs active exposure, e.g., temporarily locking unused admin paths.
+- **Correction:** fixes the faulty instance, e.g., enabling MFA on the two accounts.
+- **Corrective action:** eliminates the root mechanism generating deviations, e.g., fixing provisioning templates and coverage checks.
+- **Preventive action:** reduces likelihood of similar flaws across other teams/assets, e.g., policy-as-code and pre-go-live gates.
+- **Compensating control:** alternate safeguard reducing the same risk while primary control lags, e.g., PAM, IP allowlisting, tight session monitoring.
+- **Retest/verification:** proves the control objective holds post-change; may require period effectiveness testing.
 
-**Correction không luôn đồng nghĩa corrective action.** Đóng finding chỉ vì đã chỉnh hai tài khoản trong mẫu có thể bỏ sót tài khoản khác và nguyên nhân tái phát.
+**Correction does not always equal corrective action.** Closing a finding after patching two sampled accounts can miss sibling accounts and systemic recurrence.
 
-### 10.2. Hành động SMART, theo rủi ro
+### 10.2. Risk-Aligned SMART Actions
 
-Một action nên có:
+Each action should specify:
 
-1. **Finding/control reference:** sửa khoảng trống nào, criterion nào.
-2. **Scope:** account, service, environment, loại principal và nhóm dữ liệu.
-3. **Expected result:** assertion có thể kiểm chứng.
-4. **Owner:** vai trò chịu trách nhiệm thực hiện, người phê duyệt khi cần.
-5. **Due date:** thời hạn tương ứng risk tier hoặc SLA được phê duyệt.
-6. **Dependencies:** thay IAM policy, IdP, network, IaC, ảnh hưởng nghiệp vụ.
+1. **Finding/control reference:** which gap and criterion it addresses.
+2. **Scope:** accounts, services, environments, principal types, data classes.
+3. **Expected result:** verifiable assertion.
+4. **Owner:** accountable implementer and approver where needed.
+5. **Due date:** deadline aligned with risk tier or approved SLA.
+6. **Dependencies:** IAM policy, IdP, network, IaC changes, business impact.
 7. **Implementation evidence:** PR, change record, policy version, deployment.
-8. **Retest plan:** test dương/âm, population, môi trường, tiêu chí PASS.
-9. **Residual risk:** ngoại lệ và kế hoạch giám sát trong lúc chưa hoàn thành.
-10. **Review cadence:** điểm kiểm tra tiến độ và điều kiện escalation.
+8. **Retest plan:** positive/negative tests, population, environment, PASS criteria.
+9. **Residual risk:** interim exceptions and monitoring plans prior to completion.
+10. **Review cadence:** progress checkpoints and escalation triggers.
 
-Ví dụ:
+Example:
 
-| Action ID | Mục tiêu | Owner | Bằng chứng triển khai | Điều kiện retest |
+| Action ID | Objective | Owner | Implementation Evidence | Retest Condition |
 |---|---|---|---|---|
-| AC-01 | Enforce MFA cho mọi admin tương tác trong service A | Identity team | Policy version + account list | Kiểm tra effective permission và test đường admin |
-| AC-02 | Sửa provisioning để tài khoản mới không thoát control | Platform team | IaC/workflow diff + CI test | Tạo tài khoản thử theo các loại đường hỗ trợ |
-| AC-03 | Cảnh báo khi principal privileged không thuộc MFA population | Detection team | Detection rule + alert route | Thử tạo tình huống gap trong sandbox, xác nhận alert |
-| AC-04 | Rà soát và làm hết hạn exception | Governance owner | Exception register + approval | Không còn exception quá hạn, test review process |
-| AC-05 | Mở rộng kiểm tra cho dịch vụ khác | Security assurance | Coverage inventory + test report | Không còn gap trong population đã xác định |
+| AC-01 | Enforce MFA for all interactive admins in Service A | Identity team | Policy version + account list | Check effective permissions and test admin paths |
+| AC-02 | Fix provisioning so new accounts cannot escape control | Platform team | IaC/workflow diff + CI tests | Create test accounts across all supported paths |
+| AC-03 | Alert when privileged principals sit outside MFA population | Detection team | Detection rule + alert routing | Simulate gap in sandbox; verify alert fires |
+| AC-04 | Review and expire stale exceptions | Governance owner | Exception register + approvals | Zero overdue exceptions; test review workflow |
+| AC-05 | Expand checks to other services | Security assurance | Coverage inventory + test report | Zero gaps in defined population |
 
-Các tên và action chỉ là minh họa; thời hạn và chủ thể thực tế phải được xác định trong quy trình tổ chức.
+Names and actions are illustrative; real timelines and actors come from organizational governance.
 
-### 10.3. Tiêu chí đóng phải được thỏa thuận trước
+### 10.3. Closure Criteria Must Be Agreed Upfront
 
-Nếu tiêu chí đóng chỉ ghi “đã cập nhật policy”, owner có thể hoàn thành về tài liệu mà không sửa được control. Tốt hơn:
+If closure criteria say merely "policy updated," owners can satisfy paperwork without fixing the control. Better:
 
-> “Tại kỳ retest, toàn bộ principal quản trị tương tác trong inventory của service A đều có MFA enforced trên các đường login đã xác định hoặc có ngoại lệ hợp lệ được risk owner phê duyệt theo policy; phép thử đường bypass trái quy định bị từ chối, hệ thống giám sát cảnh báo đúng khi tạo principal ngoài population.”
+> "At retest, all interactive admin principals in Service A's inventory enforce MFA across defined login paths or hold valid risk-owner-approved exceptions per policy; unauthorized bypass path tests are denied, and monitoring alerts properly when an out-of-population principal is created."
 
-Nếu một ngoại lệ được chấp thuận, verdict và trạng thái finding phải phân biệt **control đạt** với **rủi ro được chấp nhận** theo chính sách. Không ghi PASS khi test chưa chứng minh assertion hoặc ngoại lệ không được phép bởi criterion.
+If an exception is approved, verdict and finding status must distinguish **control conforming** from **accepted risk** per policy. Never mark PASS if tests fail to prove the assertion or the criterion prohibits exceptions.
 
-## 11. Retest: kiểm chứng hiệu lực sau khi khắc phục
+## 11. Retest: Verifying Post-Remediation Effectiveness
 
-**Retest** không phải chỉ xác minh rằng nhóm kỹ thuật đã merge pull request hoặc đánh dấu task Done. Đây là hoạt động **kiểm tra lại assertion từng không đạt** bằng phương pháp phù hợp, trên phạm vi có liên quan và với bằng chứng mới có thể đối chiếu.
+**Retesting** is not merely confirming engineering merged a pull request or marked a task Done. It is **re-evaluating the previously failed assertion** using suitable methods, across relevant scope, backed by fresh reconcilable evidence.
 
-### 11.1. Chuẩn bị retest
+### 11.1. Preparing a Retest
 
-Một retest plan nên ghi rõ:
+A retest plan should specify:
 
-| Trường | Câu hỏi |
+| Field | Question |
 |---|---|
-| Finding ID / control ID | Assertion nào cần được kiểm tra lại? |
-| Baseline | Criterion nào có hiệu lực trong kỳ retest? Có thay đổi yêu cầu hợp lệ? |
-| Population | Những tài khoản/tài sản/luồng dữ liệu nào cần nằm trong scope? |
-| Change inventory | Những thay đổi nào được triển khai, vào môi trường nào, lúc nào? |
-| Positive test | Một hoạt động hợp lệ theo control phải được cho phép như thế nào? |
-| Negative test | Hành vi không được phép có thực sự bị từ chối hay cảnh báo không? |
-| Sampling | Kiểm tra toàn population hay lấy mẫu, chọn mẫu theo cách nào? |
-| Operational period | Control cần vận hành trong bao lâu để đủ chứng minh hiệu lực? |
-| Evidence | Log, policy, test result và chứng cứ độc lập nào phải lưu? |
-| Pass/fail conditions | Điều kiện chính xác nào tạo PASS, FAIL hoặc INCONCLUSIVE? |
-| Owner/assessor | Ai sửa, ai xác minh, ai duyệt quyết định đóng? |
+| Finding ID / control ID | Which assertion is being re-verified? |
+| Baseline | Which criterion applies during retest? Any valid requirement shifts? |
+| Population | Which accounts/assets/data flows belong in scope? |
+| Change inventory | What changes deployed, to which environments, and when? |
+| Positive test | How must legitimate control-compliant activity succeed? |
+| Negative test | Is unauthorized behavior actually denied or alerted? |
+| Sampling | Full population or sampled, and by what selection method? |
+| Operational period | How long must the control run to prove effectiveness? |
+| Evidence | Which logs, policies, test outputs, and independent proof must be saved? |
+| Pass/fail conditions | Exact criteria producing PASS, FAIL, or INCONCLUSIVE? |
+| Owner/assessor | Who fixes, who verifies, and who approves closure? |
 
-Không nhất thiết mọi finding đều cần thử tấn công thực tế. Đối với control quản trị, có thể cần kiểm tra workflow, mẫu hồ sơ và chu kỳ thực hiện. Đối với IAM/network, controlled authorization test hoặc cấu hình hiệu lực có thể thích hợp. Phương pháp phải tương xứng với rủi ro, được cấp quyền và không làm hại production.
+Not every finding warrants live exploit tests. Governance controls may require checking workflows, record samples, and execution cycles. IAM/network controls suit controlled authorization tests or effective configuration inspection. Methods must match risk, stay authorized, and avoid harming production.
 
-### 11.2. Retest hai lớp: correction và nguyên nhân
+### 11.2. Two-Layer Retest: Correction and Root Cause
 
-Với finding “tài khoản local quản trị thiếu MFA”:
+For "local admin accounts lack MFA":
 
-1. **Kiểm tra correction:** hai tài khoản vi phạm ban đầu đã bị khóa, bị xóa hoặc được enforce MFA đúng không?
-2. **Kiểm tra population:** toàn bộ principal tương tự thuộc scope có trường hợp nào khác không?
-3. **Kiểm tra preventive control:** tạo một tài khoản thử theo workflow mới có buộc MFA hoặc bị chặn trước production không?
-4. **Kiểm tra phát hiện drift:** khi giả lập một account không đúng policy trong môi trường thử, hệ thống có cảnh báo đúng không?
-5. **Kiểm tra vận hành:** evidence cho thấy owner định kỳ rà soát các đường admin và exception như quy trình định nghĩa không?
+1. **Verify correction:** were the two original non-compliant accounts locked, deleted, or MFA-enforced?
+2. **Verify population:** do any similar in-scope principals share the flaw?
+3. **Verify preventive control:** does creating a test account via the new workflow enforce MFA or block deployment prior to production?
+4. **Verify drift detection:** when simulating a policy-violating account in test, does monitoring alert properly?
+5. **Verify operation:** does evidence show owners periodically review admin paths and exceptions as defined?
 
-Nếu chỉ bước 1 đạt, có thể kết luận **correction của hai đối tượng thành công**, nhưng chưa đóng được finding có nguyên nhân rộng hơn hoặc phạm vi remediation toàn hệ thống.
+If only Step 1 passes, you can conclude **correction of the two instances succeeded**, yet cannot close a finding covering systemic cause or organization-wide remediation.
 
-### 11.3. Mẫu retest record
+### 11.3. Sample Retest Record
 
 ~~~yaml
 retest_id: "AUD-RT-2026-011"
@@ -551,127 +551,127 @@ observations:
   newly_created_test_principal_enforced: true
 result: "PASS_WITH_SCOPE"
 limitations:
-  - "Chỉ đánh giá service payments trong phạm vi nguồn inventory đã xác minh"
-  - "Không suy rộng đến các dịch vụ hoặc account nằm ngoài kỳ kiểm"
+  - "Evaluated only payments service within verified inventory scope"
+  - "Does not generalize to services or accounts outside inspection scope"
 assessor_role: "security-assurance-reviewer"
 closure_approval_ref: "audit-approval/AUD-017"
 ~~~
 
-Tất cả số liệu và ID là ví dụ. Một bản retest thực tế cần có dữ liệu gốc và nguồn inventory đủ để người khác kiểm tra lại 18 principal, chứ không chỉ điền “noncompliant = 0”.
+All numbers and IDs are illustrative. An actual retest requires raw source data and inventory sufficient for another assessor to re-check all 18 principals, rather than merely typing `noncompliant = 0`.
 
-### 11.4. Khi chưa thể xác minh effectiveness ngay
+### 11.4. When Effectiveness Cannot Be Verified Immediately
 
-Một số control phải vận hành qua thời gian: review quyền theo quý, backup restore theo kỳ, vulnerability remediation theo SLA hoặc alert escalation trong ca trực. Sau khi cập nhật procedure, vẫn có thể chưa đủ kỳ vận hành để xác minh effectiveness.
+Some controls operate over time: quarterly access reviews, periodic backup restores, SLA-bound vulnerability fixes, or on-call alert escalation. Right after updating a procedure, sufficient operational duration may not yet have elapsed.
 
-Khi đó:
+In those cases:
 
-- Ghi **đã triển khai thiết kế/correction**, chưa kết luận operating effectiveness.
-- Định nghĩa **mốc bằng chứng tương lai** như lần review tiếp theo hoặc kỳ diễn tập đầu tiên.
-- Duy trì finding ở trạng thái phù hợp (ví dụ AWAITING_VALIDATION) hoặc quyết định risk acceptance có thời hạn.
-- Không lấy một mẫu walkthrough ngay sau thay đổi để khẳng định cả chu kỳ vận hành đã đạt.
-- Cập nhật kết luận khi có record thực tế hoặc kết quả test bù trừ phù hợp.
+- Record **design/correction implemented**; do not yet conclude operating effectiveness.
+- Define **future evidence milestones**, such as the next review cycle or first rehearsal drill.
+- Hold the finding in an appropriate status (e.g., `AWAITING_VALIDATION`) or execute a time-bound risk acceptance.
+- Never use a single walkthrough immediately after a change to assert an entire operating cycle passed.
+- Update the conclusion once operational records or suitable compensating test outputs exist.
 
-## 12. Trạng thái finding, closure và reopening
+## 12. Finding Statuses, Closure, and Reopening
 
-### 12.1. State machine tham khảo
+### 12.1. Reference State Machine
 
 ~~~mermaid
 flowchart TD
-    DRAFT["DRAFT: đang kiểm chứng dữ kiện"] --> CONF["CONFIRMED: evidence đủ"]
-    CONF --> OPEN["OPEN: owner + kế hoạch"]
+    DRAFT["DRAFT: validating facts"] --> CONF["CONFIRMED: sufficient evidence"]
+    CONF --> OPEN["OPEN: owner + plan"]
     OPEN --> PROG["IN_REMEDIATION"]
     PROG --> TEST["READY_FOR_RETEST"]
-    TEST --> PASS{"Retest đạt scope?"}
-    PASS -- "Có" --> CLOSED["CLOSED_VERIFIED"]
-    PASS -- "Không" --> PROG
+    TEST --> PASS{"Retest passes scope?"}
+    PASS -- "Yes" --> CLOSED["CLOSED_VERIFIED"]
+    PASS -- "No" --> PROG
     OPEN --> ACC["ACCEPTED_RISK / EXCEPTION"]
     ACC --> REVIEW["REVIEW_AT_EXPIRY"]
     REVIEW --> PROG
-    CLOSED --> REOPEN["REOPENED khi control tái vi phạm"]
+    CLOSED --> REOPEN["REOPENED upon control recurrence"]
     REOPEN --> PROG
 ~~~
 
-Sơ đồ là ví dụ workflow, không phải chuẩn bắt buộc. Một chương trình có thể dùng các tên trạng thái khác, nhưng cần tránh đặt **RESOLVED** với ý nghĩa lẫn lộn giữa “owner nói đã sửa” và “assessor đã xác minh”.
+This diagram illustrates workflow logic, not a mandatory standard. Programs may use other status labels, yet avoid ambiguous **RESOLVED** labels conflating "owner says fixed" with "assessor verified."
 
-### 12.2. Thẩm quyền đóng finding
+### 12.2. Authority to Close Findings
 
-Nên định nghĩa rõ:
+Define clearly:
 
-- **Control owner:** cung cấp change record và bằng chứng sửa.
-- **Assessor:** thực hiện hoặc đánh giá phép kiểm xác nhận control đạt.
-- **Risk owner:** xem xét rủi ro còn lại và các ngoại lệ theo quyền hạn.
-- **Audit lead/approval role:** phê duyệt closure theo quy trình và mức độ nghiêm trọng.
-- **Independent reviewer (nếu cần):** kiểm tra các finding trọng yếu hoặc có tranh chấp.
+- **Control owner:** provides change records and fix evidence.
+- **Assessor:** executes or evaluates verification checks confirming the control passes.
+- **Risk owner:** reviews residual risks and exceptions within authority.
+- **Audit lead/approval role:** approves closure per process and severity.
+- **Independent reviewer (where needed):** reviews critical or disputed findings.
 
-Không nên để chính người triển khai một control quan trọng tự đánh PASS cuối cùng chỉ dựa vào mô tả công việc đã làm, khi chính sách yêu cầu review độc lập.
+Do not let the person who implemented a critical control sign the final PASS based solely on their own work summary when policy mandates independent review.
 
-### 12.3. Bốn kiểu kết thúc khác nhau
+### 12.3. Four Distinct Outcomes
 
-| Kết quả xử lý | Ý nghĩa | Báo cáo nên thể hiện |
+| Resolution | Meaning | Report Should Show |
 |---|---|---|
-| **CLOSED_VERIFIED** | Retest đáp ứng criteria trên scope đã phê duyệt | Reference test, owner, approver, ngày đóng, giới hạn |
-| **RISK_ACCEPTED** | Sai lệch/rủi ro còn tồn tại nhưng được chấp thuận có điều kiện | Risk owner, rationale, controls bù trừ, expiry và review |
-| **NOT_APPLICABLE_RECLASSIFIED** | Criterion được xác nhận không áp dụng cho scope | Lý do, phê duyệt và tài liệu thay đổi phạm vi |
-| **SUPERSEDED / MERGED** | Finding được gộp hoặc thay bằng finding khác đúng phạm vi | Liên kết mới, lý do, bảo toàn lịch sử, không mất action |
+| **CLOSED_VERIFIED** | Retest meets criteria across approved scope | Test reference, owner, approver, closure date, limits |
+| **RISK_ACCEPTED** | Deviation/risk persists under conditional approval | Risk owner, rationale, compensating controls, expiry, review |
+| **NOT_APPLICABLE_RECLASSIFIED** | Criterion confirmed inapplicable to scope | Rationale, approvals, scope-change documentation |
+| **SUPERSEDED / MERGED** | Finding merged or replaced by another properly scoped finding | New link, rationale, preserved history, no lost actions |
 
-**RISK_ACCEPTED không phải một loại PASS.** Đội audit phải giữ dấu vết control gap và các điều kiện chấp nhận. Một finding bị gộp không được biến mất khỏi KPI nếu rủi ro chưa được xử lý.
+**RISK_ACCEPTED is not a type of PASS.** Auditors preserve the control gap trail and acceptance conditions. Merging a finding must not erase open risk from KPIs prior to resolution.
 
-### 12.4. Khi nào cần reopen?
+### 12.4. When Must a Finding Reopen?
 
-Reopen hoặc tạo finding liên quan mới khi:
+Reopen or link a new finding when:
 
-- Control từng được xác minh đạt nhưng phát hiện tái vi phạm trong cùng scope.
-- Một change/deployment làm mất hiệu lực correction.
-- Bằng chứng đóng trước đây bị chứng minh không đầy đủ hoặc sai.
-- Ngoại lệ hết hạn mà remediation chưa đạt.
-- Kiểm tra sau sự cố cho thấy nguyên nhân gốc vẫn tồn tại.
+- A previously verified control re-violates within the same scope.
+- A change/deployment invalidates the prior correction.
+- Prior closure evidence is shown to be incomplete or inaccurate.
+- An exception expires while remediation remains unmet.
+- Post-incident review reveals the root cause persists.
 
-Cần phân biệt **lỗi tái diễn** với **một sai lệch mới ở scope khác**, để theo dõi root cause và trend chính xác.
+Distinguish **recurring failure** from **a new deviation in another scope** to accurately track root causes and trends.
 
-## 13. Risk acceptance, exception và escalation
+## 13. Risk Acceptance, Exceptions, and Escalation
 
-### 13.1. Khi remediation chưa thể thực hiện ngay
+### 13.1. When Immediate Remediation Is Unfeasible
 
-Một số rủi ro cần xử lý chậm vì phụ thuộc vendor, vòng nâng cấp hoặc thay đổi kiến trúc. Thay vì xóa finding hoặc ghi “accepted” tùy tiện, cần một hồ sơ:
+Some risks face delays due to vendor dependencies, upgrade cycles, or architectural shifts. Instead of deleting findings or casually marking "accepted," maintain a record capturing:
 
-1. **Finding ID và criterion:** control nào chưa đạt.
-2. **Scope và dữ liệu:** tài sản, môi trường, thông tin bị ảnh hưởng.
-3. **Risk rationale:** likelihood, tác động, compensating control và rủi ro còn lại.
-4. **Owner và approver:** người có thẩm quyền thực sự chấp nhận rủi ro.
-5. **Thời hạn và review:** khi nào phải khắc phục/tái đánh giá.
-6. **Điều kiện giới hạn:** ví dụ chỉ trong sandbox hoặc chỉ có dữ liệu giả lập.
-7. **Monitoring:** alert, kiểm tra thủ công, hạn chế quyền trong kỳ ngoại lệ.
-8. **Exit criteria:** phép retest và điều kiện chuyển sang trạng thái verified.
+1. **Finding ID and criterion:** which control is unmet.
+2. **Scope and data:** affected assets, environments, information.
+3. **Risk rationale:** likelihood, impact, compensating controls, residual risk.
+4. **Owner and approver:** authority legitimately accepting the risk.
+5. **Duration and review:** deadline for remediation/re-evaluation.
+6. **Constraining conditions:** e.g., sandbox-only or synthetic data only.
+7. **Monitoring:** alerts, manual checks, restricted access during exception window.
+8. **Exit criteria:** retest procedures and conditions to transition to verified.
 
-Nếu tiêu chí gốc bắt buộc và không cho ngoại lệ, cần xử lý theo cơ chế không đáp ứng tương ứng; risk acceptance nội bộ không tự làm thay đổi nghĩa vụ theo hợp đồng hoặc pháp luật.
+If original criteria are mandatory and disallow exceptions, handle under applicable nonconformity rules; internal risk acceptance does not override contractual or legal obligations.
 
-### 13.2. Escalation khi finding quá hạn
+### 13.2. Escalation When Findings Become Overdue
 
-Ví dụ escalation policy nội bộ:
+Illustrative internal escalation policy:
 
-| Tình trạng | Xử lý |
+| Condition | Handling |
 |---|---|
-| Action sắp hết hạn | Nhắc owner và báo nguy cơ trễ |
-| Quá hạn không có bằng chứng | Escalate theo risk tier, giữ finding mở |
-| Có giải pháp nhưng chưa retest | Giữ AWAITING_VALIDATION, phân công người kiểm chứng |
-| Có ngoại lệ mới | Yêu cầu phê duyệt theo quyền hạn và expiry |
-| Rủi ro tăng do thay đổi | Đánh giá lại severity, scope, hạn và biện pháp tức thời |
-| Có sự cố liên quan finding | Liên kết incident, bảo toàn evidence và điều chỉnh kế hoạch |
+| Action approaching due date | Remind owner and warn of slippage risk |
+| Overdue without evidence | Escalate per risk tier; keep finding open |
+| Fix implemented yet un-retested | Hold in `AWAITING_VALIDATION`; assign verifier |
+| New exception requested | Require authority approval and expiry |
+| Risk rises due to system change | Reassess severity, scope, deadline, and immediate containment |
+| Related incident occurs | Link incident, preserve evidence, adjust plan |
 
-Thời hạn và cấp escalation do tổ chức phê duyệt; không nên sáng tác SLA chung áp cho mọi công ty hoặc mọi framework.
+Timelines and escalation tiers are organization-approved; do not invent generic SLAs across all companies or frameworks.
 
-### 13.3. Không dùng chấp nhận rủi ro để che mất dữ kiện
+### 13.3. Never Use Risk Acceptance to Hide Facts
 
-Một finding nên giữ nguyên evidence cho thấy điều kiện không đạt, ngay cả khi risk owner lựa chọn vận hành tiếp với biện pháp bù trừ. Không sửa lại bản đánh giá từ FAIL thành PASS chỉ vì đã ký ngoại lệ. Hai câu hỏi là khác nhau:
+A finding preserves evidence showing non-conforming conditions even when risk owners choose to operate with compensating controls. Never rewrite FAIL to PASS simply because an exception was signed. Two distinct questions exist:
 
-- **Control đã đạt criterion?**
-- **Tổ chức đã ra quyết định chấp nhận residual risk đúng thẩm quyền?**
+- **Did the control meet the criterion?**
+- **Did the organization make an authorized decision accepting residual risk?**
 
-Một cuộc audit có thể cần đưa cả hai kết quả vào báo cáo.
+An audit report may need to present both outcomes.
 
-## 14. Mẫu finding record có thể dùng lại
+## 14. Reusable Finding Record Template
 
-### 14.1. Schema YAML tham khảo
+### 14.1. Reference YAML Schema
 
 ~~~yaml
 finding_id: "AUD-F-2026-017"
@@ -723,244 +723,244 @@ exceptions:
 assurance:
   verdict: "FAIL"
   scope_limitations:
-    - "Chỉ bao phủ service payments và đường admin đã xác định"
+    - "Covers only payments service and identified admin paths"
 history:
   - timestamp: "2026-11-28T09:00:00Z"
     action: "confirmed"
     actor_role: "audit-reviewer"
 ~~~
 
-Đây là dữ liệu ví dụ, không mô tả kết quả audit thực tế và không phải schema chuẩn của hệ thống GRC. Cấu trúc nhấn mạnh sự khác biệt giữa **condition chắc chắn**, **cause còn là hypothesis**, **risk có thể xảy ra**, **verdict không đạt** và **owner sửa/owner chấp nhận rủi ro**.
+This uses example data, does not represent actual audit outputs, and is not a mandatory GRC schema. The structure emphasizes separating **certain condition**, **hypothesized cause**, **plausible risk**, **failing verdict**, and **fix owner vs. risk-acceptance owner**.
 
-### 14.2. Phiên bản và audit trail
+### 14.2. Versioning and Audit Trail
 
-Khi một finding thay đổi severity, scope hoặc root cause, nên giữ lịch sử:
+When a finding changes severity, scope, or root cause, preserve history:
 
-- Phiên bản criterion đang áp dụng tại thời điểm phát hiện và tại retest.
-- Thời gian thay đổi, người cập nhật và bằng chứng mới.
-- Lý do thay severity, deadline hoặc risk decision.
-- Ngày implement correction và ngày retest độc lập.
-- Liên kết finding gộp, bị thay thế hoặc được mở lại.
-- Quyền xem, sửa và phê duyệt hồ sơ theo phân quyền.
+- Criterion version active at discovery and at retest.
+- Modification timestamps, editor, and new evidence.
+- Rationale for changing severity, deadlines, or risk decisions.
+- Correction implementation date and independent retest date.
+- Links for merged, superseded, or reopened findings.
+- Role-based view, edit, and approval controls on records.
 
-Nếu system được đổi chính sách sau khi audit, không tự ý viết lại lịch sử rằng tại kỳ cũ policy khác. Phân biệt **đã thay requirement** với **đã sửa implementation để đáp ứng requirement**.
+If system policy changes post-audit, never rewrite history to claim the old period used a different policy. Distinguish **changing the requirement** from **fixing implementation to satisfy the requirement**.
 
-### 14.3. Bản trình bày cho người ra quyết định
+### 14.3. Decision-Maker Summary View
 
-Một bảng tóm tắt nên có đủ:
+A summary table should capture:
 
-| Finding ID | Control gap | Risk severity | Status | Owner | Due | Retest |
+| Finding ID | Control Gap | Risk Severity | Status | Owner | Due | Retest |
 |---|---|---|---|---|---|---|
-| AUD-F-017 | MFA admin local chưa enforce toàn scope | High (ví dụ) | Open | Identity team | 05/12 | Chưa thực hiện |
-| AUD-F-018 | Audit log nguồn X chưa đến kho trung tâm | High (ví dụ) | In remediation | Platform team | 08/12 | Chờ dữ liệu |
-| AUD-F-019 | DR test chưa chứng minh RPO | Medium/High tùy BIA | Awaiting validation | Resilience team | 12/12 | Lên kế hoạch |
-| AUD-F-020 | Policy review có minh chứng đầy đủ | Không phải gap mới | Closed verified | GRC team | — | PASS trong scope |
+| AUD-F-017 | Local admin MFA unenforced across scope | High (example) | Open | Identity team | Dec 05 | Not run |
+| AUD-F-018 | Source X audit logs missing from central vault | High (example) | In remediation | Platform team | Dec 08 | Pending data |
+| AUD-F-019 | DR test failed to prove RPO | Medium/High per BIA | Awaiting validation | Resilience team | Dec 12 | Scheduled |
+| AUD-F-020 | Policy review fully evidenced | Not a new gap | Closed verified | GRC team | — | PASS in scope |
 
-Bảng chỉ là ví dụ, không thay thế evidence register. Có thể tách **finding của audit** với **test đã đạt** để không tạo record closure không có lịch sử lỗi nếu hệ thống chỉ lưu nonconformities.
+This table is illustrative and never replaces the evidence register. Keep **audit findings** distinct from **passing tests** so systems tracking only nonconformities do not manufacture closure records lacking failure history.
 
-## 15. Case study 1: audit log cloud bị thiếu nhưng dashboard vẫn xanh
+## 15. Case Study 1: Missing Cloud Audit Logs Behind a Green Dashboard
 
-Một tổ chức vận hành dịch vụ tài chính trên nhiều cloud account. Security baseline yêu cầu các hành động thay đổi chính sách IAM production phải được thu vào kho audit tập trung, bảo quản trong kỳ quy định, và việc mất nguồn log phải được phát hiện.
+An organization runs financial services across multiple cloud accounts. Security baseline requires production IAM policy changes to enter a central audit vault, retain for the mandated period, and alert on log source drops.
 
-Đội audit kiểm tra một account mới vừa đưa vào production. Dashboard của SIEM báo các collector đang hoạt động bình thường. Tuy nhiên, inventory cấp tổ chức có **25 account** trong khi danh sách nguồn SIEM chỉ có **24**.
+The audit team inspects a newly onboarded production account. The SIEM dashboard reports all collectors healthy. However, organization inventory lists **25 accounts** while the SIEM source list shows only **24**.
 
-### 15.1. Xác lập criterion và condition
+### 15.1. Establishing Criterion and Condition
 
-**Criterion (giả định):** mọi account production trong danh mục cần có cloud control-plane audit log về thay đổi IAM, được gửi đến log store tập trung và có monitoring khi mất luồng.
+**Criterion (hypothetical):** every production account in inventory must forward cloud control-plane IAM change audit logs to the central store and monitor stream loss.
 
-**Condition đã kiểm:**
+**Verified condition:**
 
-- Account A thuộc inventory production, được xác nhận đang hoạt động.
-- Account A không xuất hiện trong danh sách nguồn ingested của SIEM trong kỳ kiểm.
-- Log tại nguồn của account A có một sự kiện thay đổi policy test hợp lệ được tạo theo phê duyệt.
-- Không tìm thấy sự kiện đó trong centralized log index sau cửa sổ chờ hợp lệ.
-- Dashboard “100% collector healthy” chỉ tính những collector đã được onboarding.
+- Account A is in production inventory and confirmed active.
+- Account A does not appear in SIEM ingested source lists during the inspection period.
+- Source logs in Account A contain an authorized test policy-change event.
+- That event is absent from the centralized log index after a reasonable ingestion window.
+- The "100% collector healthy" dashboard counts only onboarded collectors.
 
-### 15.2. Evidence register ví dụ
+### 15.2. Example Evidence Register
 
-| Evidence ID | Nội dung | Chứng minh điều gì | Giới hạn |
+| Evidence ID | Content | What It Proves | Limitations |
 |---|---|---|---|
-| E-101 | Cloud organization account inventory | Account A thuộc scope production | Chỉ phản ánh mốc export |
-| E-102 | SIEM data-source inventory | A không nằm trong nguồn đã đăng ký | Có thể ingestion dùng tên mapping khác, cần đối soát |
-| E-103 | Audit event test ở nguồn A | Event IAM đã phát sinh | Chỉ chứng minh event mẫu |
-| E-104 | Kết quả truy vấn index theo source/event ID | Event test chưa tìm thấy ở đích trong kỳ | Cần kiểm tra retention, lag và filter |
-| E-105 | Collector routing/pipeline config | Không cấu hình route cho A | Có thể là nguyên nhân kỹ thuật đã xác minh |
-| E-106 | Baseline và onboarding procedure | Yêu cầu audit và cách bàn giao | Phải xác minh phiên bản, hiệu lực |
+| E-101 | Cloud org account inventory | Account A is in production scope | Reflects export timestamp only |
+| E-102 | SIEM data-source inventory | A is absent from registered sources | Ingestion might use a different alias; requires reconciliation |
+| E-103 | Test audit event in source A | IAM event was emitted | Proves only the sample event |
+| E-104 | Index query results by source/event ID | Test event not found at destination in window | Must check retention, lag, and filters |
+| E-105 | Collector routing/pipeline config | No route configured for A | Potential verified technical cause |
+| E-106 | Baseline and onboarding procedure | Audit requirements and handoff rules | Must verify version and effective date |
 
-Một auditor nên kiểm tra thêm khả năng event bị gắn sai account ID hoặc đi sang index khác trước khi xác nhận sự thiếu hụt; nếu không, có thể kết luận sai do truy vấn tìm kiếm quá hẹp.
+An auditor should also check whether events arrived tagged with a wrong account ID or landed in another index before confirming absence; otherwise overly narrow queries cause false findings.
 
-### 15.3. Viết finding
+### 15.3. Writing the Finding
 
-**F-LOG-01 — Account production mới chưa đưa audit IAM vào luồng thu tập trung.**
+**F-LOG-01 — New production account missing IAM audit forwarding to central store.**
 
-- **Criteria:** baseline quản lý logging yêu cầu nguồn audit IAM của mọi account production được gửi và giám sát tại central log store.
-- **Condition:** account A trong inventory production không có luồng đến store trung tâm; event thử được xác nhận ở nguồn nhưng không thấy tại đích theo phương pháp E-104 và cấu hình routing E-105.
-- **Risk:** hành động quản trị quan trọng trong account A có thể không được giám sát/điều tra kịp thời; nếu hệ thống nguồn bị can thiệp hoặc hết retention, thông tin có thể không khôi phục được.
-- **Cause:** kết quả đối chiếu E-105 với workflow cho thấy cấu hình onboarding chưa tạo log sink cho account mới; nguyên nhân quy trình provisioning chưa tự động bật sink cần phân tích tiếp.
-- **Scope:** account A, event class IAM, kỳ test; chưa khẳng định mọi event của account trong quá khứ đều bị mất.
-- **Recommendation:** bảo đảm onboarding account tự cấu hình audit sink, kiểm tra từ nguồn đến SIEM và phát hiện tài sản không có telemetry.
+- **Criteria:** logging baseline requires IAM audit feeds from all production accounts to forward and be monitored at the central log store.
+- **Condition:** Account A in production inventory lacks forwarding to the central store; a test event confirmed at source was absent at destination per E-104 and routing config E-105.
+- **Risk:** critical admin actions in Account A may go unmonitored/uninvestigated; if source systems are tampered with or exceed retention, forensic data may be unrecoverable.
+- **Cause:** reconciling E-105 with workflow shows onboarding config omitted creating the log sink for new accounts; why provisioning failed to automate sink creation needs deeper analysis.
+- **Scope:** Account A, IAM event class, test period; does not establish all historical account events were lost.
+- **Recommendation:** ensure account onboarding automates audit sink configuration, verifies source-to-SIEM flow, and detects assets lacking telemetry.
 
-### 15.4. Action và retest
+### 15.4. Action and Retest
 
-1. Cấu hình nguồn audit và đích nhận cho account A, review quyền sửa/xóa sink.
-2. Thực hiện event test mới có marker và xác minh có mặt tại source/collector/SIEM trong độ trễ quy định.
-3. Đối soát toàn bộ **25 account** với nguồn event bắt buộc; không chỉ kiểm tra account A.
-4. Tạo provisioning gate: account production mới không được hoàn tất khi chưa xác minh log flow.
-5. Bổ sung alert định kỳ khi inventory xuất hiện account không có dữ liệu hoặc heartbeat kỳ vọng.
-6. Đánh giá khả năng thu bổ sung dữ liệu lịch sử, ghi rõ khoảng không thể chứng minh.
+1. Configure audit source and destination for Account A; review sink edit/delete permissions.
+2. Emit a new marked test event and verify arrival across source/collector/SIEM within target latency.
+3. Reconcile all **25 accounts** against required event sources—do not check Account A alone.
+4. Add a provisioning gate: new production accounts cannot complete onboarding until log flow is verified.
+5. Add periodic alerting when inventory shows an account lacking expected data or heartbeats.
+6. Assess backfilling historical data; disclose unprovable intervals.
 
-**Closure assertion:** tất cả account production thuộc inventory được đánh giá có luồng event phù hợp, alert khi source im lặng hoạt động trong controlled test, và policy được áp lên account mới khi provision. Nếu chỉ hiện một log ở dashboard, điều kiện đóng chưa đủ.
+**Closure assertion:** all in-scope production inventory accounts show valid event flow, silent-source alerts fire in controlled tests, and provisioning applies policy to new accounts. Seeing a single log line in a dashboard does not satisfy closure.
 
-## 16. Case study 2: backup được ghi “PASS” nhưng không có bằng chứng restore
+## 16. Case Study 2: Backups Marked "PASS" Without Restore Evidence
 
-Dịch vụ đơn hàng có BIA yêu cầu RTO 120 phút và RPO 15 phút. Đội vận hành trả lời audit: “Backup job thành công 100% và có kế hoạch DR được phê duyệt.” Auditor tìm thấy:
+Order service BIA requires 120-minute RTO and 15-minute RPO. Operations tells audit: "Backup jobs succeed 100% and an approved DR plan exists." The auditor finds:
 
-- Cấu hình backup và kết quả job đều ghi thành công.
-- Có tài liệu runbook đã review.
-- Chưa có diễn tập restore dịch vụ đầu cuối trong kỳ đánh giá.
-- Backup dùng khóa thuộc account chính; chưa có bằng chứng giải mã ở account recovery.
-- Kết quả thử một database nhỏ trong sandbox không đại diện cho khối lượng production.
+- Backup configs and job logs report success.
+- Reviewed runbook documentation exists.
+- No end-to-end service restore exercise occurred in the assessment period.
+- Backups use keys from the primary account; no decryption evidence exists in the recovery account.
+- A small sandbox DB test did not represent production data volume.
 
-### 16.1. Không tạo finding sai loại
+### 16.1. Avoiding Misclassified Findings
 
-Có thể tách ba assertion:
+Separate three assertions:
 
-| Assertion | Bằng chứng hiện có | Verdict tham khảo |
+| Assertion | Available Evidence | Reference Verdict |
 |---|---|---|
-| Backup được tạo theo kỳ yêu cầu | Job log và backup inventory hợp lệ | **PASS_WITH_SCOPE** cho backup creation |
-| Có khả năng khôi phục dữ liệu và khóa khi primary mất | Không có test restore account DR | **INCONCLUSIVE** hoặc FAIL nếu criterion yêu cầu thử restore và không thực hiện |
-| Dịch vụ đáp ứng RTO/RPO theo kịch bản mất primary | Chưa có end-to-end exercise đo T0/T1/Tdata | **NOT_TESTED/FAIL** tùy đúng criterion và kỳ |
+| Backups created per required schedule | Valid job logs and backup inventory | **PASS_WITH_SCOPE** for backup creation |
+| Data and keys recoverable if primary fails | No DR-account restore test | **INCONCLUSIVE** or FAIL if criterion mandates restore testing and none ran |
+| Service meets RTO/RPO under primary loss scenario | No end-to-end exercise measuring T0/T1/Tdata | **NOT_TESTED/FAIL** per exact criterion and period |
 
-Nếu criterion bắt buộc **phải diễn tập DR ít nhất một lần trong năm**, việc không có hồ sơ và xác nhận chưa diễn tập có thể đủ chứng minh **nonconformity về yêu cầu diễn tập**. Nhưng nó không tự chứng minh “chắc chắn không thể khôi phục”.
+If criteria mandate **an annual DR drill**, lacking records and confirming no drill ran proves **nonconformity with the drill requirement**. Yet it does not prove "recovery is impossible."
 
-### 16.2. Finding và hành động
+### 16.2. Finding and Actions
 
-**F-DR-02 — Chưa chứng minh hiệu lực phục hồi dịch vụ theo RTO/RPO đã được phê duyệt.**
+**F-DR-02 — Service recovery effectiveness not demonstrated against approved RTO/RPO.**
 
-- **Condition:** không có bài test đầu cuối theo scope/kỳ được yêu cầu; kết quả backup job chỉ chứng minh một phần chuỗi.
-- **Risk:** sau mất primary, có thể không giải mã/khôi phục được dữ liệu, hoặc phục hồi quá ngưỡng nghiệp vụ, gây gián đoạn và mất dữ liệu.
-- **Recommendation:** thực hiện diễn tập restore có đo mốc, kiểm tra key/identity/network, độ nhất quán database/message và chức năng nghiệp vụ.
-- **Action:** phân công resilience owner, lập runbook, chạy bài test ở môi trường phù hợp, lưu evidence và khắc phục lỗi được phát hiện.
-- **Retest:** kiểm tra T0/T1/Tdata, điểm dữ liệu cuối nhất quán, security gates và kết luận RTO/RPO theo kịch bản; không chỉ cần “restore finished”.
+- **Condition:** no end-to-end test executed per required scope/period; backup job outputs prove only one link in the chain.
+- **Risk:** following primary loss, data decryption/restoration could fail or exceed business thresholds, causing prolonged outage and data loss.
+- **Recommendation:** execute a timed restore drill verifying keys/identity/network, database/message consistency, and business functionality.
+- **Action:** assign resilience owner, finalize runbook, execute test in suitable environment, preserve evidence, and fix uncovered flaws.
+- **Retest:** check T0/T1/Tdata, last consistent data point, security gates, and scenario RTO/RPO outcomes—never settle for "restore finished."
 
-### 16.3. Bài học cho assurance
+### 16.3. Assurance Lesson
 
-Câu “có backup” là một **design/implementation claim**. Câu “có thể phục hồi dịch vụ trong 2 giờ, mất tối đa 15 phút dữ liệu” là một **outcome claim**. Outcome cần thử và bằng chứng khác với config.
+"Backups exist" is a **design/implementation claim**. "Service recovers within 2 hours losing at most 15 minutes of data" is an **outcome claim**. Outcome claims require different testing and evidence than configuration checks.
 
-Một finding tốt phân tách **điểm thiếu kiểm thử** với **tình trạng kỹ thuật chưa biết**, nhờ đó đội khắc phục biết cần bổ sung bằng chứng gì mà không bị yêu cầu chứng minh điều bất khả thi.
+A good finding separates **untested gaps** from **unknown technical conditions**, telling remediation teams exactly what evidence to produce without demanding proof of the impossible.
 
-## 17. Khi finding liên quan bên thứ ba hoặc nhiều đội
+## 17. When Findings Span Third Parties or Multiple Teams
 
-Security controls hiện đại thường được chia sẻ giữa application, platform, cloud provider, identity provider, nhà cung cấp SaaS và đội SOC. Nếu một control không đạt, cần xác định:
+Modern security controls are shared across application, platform, cloud provider, identity provider, SaaS vendors, and SOC teams. When a control fails, determine:
 
-- Bên nào sở hữu requirement và risk acceptance?
-- Bên nào triển khai/điều hành control ở từng đoạn?
-- Ai có quyền sửa cấu hình, ai kiểm chứng?
-- Bằng chứng của vendor bao phủ đúng dịch vụ, region, kỳ và responsibility boundary nào?
-- Có subprocessor hoặc hệ thống phụ thuộc bị loại trừ?
-- Nếu nhiều đội liên quan, có owner chịu trách nhiệm đầu cuối không?
+- Who owns the requirement and risk acceptance?
+- Who implements/operates each segment of the control?
+- Who holds authority to change configs, and who verifies?
+- Which exact services, regions, periods, and responsibility boundaries does vendor evidence cover?
+- Are subprocessors or dependencies carved out?
+- When multiple teams are involved, who holds end-to-end accountability?
 
-Ví dụ, SaaS cung cấp audit log nhưng khách hàng phải **bật export**. Nếu dữ liệu không tới SIEM, finding nên ghi rõ trách nhiệm cấu hình và kiểm tra của cả hai bên, không tự quy trách nhiệm toàn bộ cho vendor chỉ vì dịch vụ do vendor cung cấp.
+For example, a SaaS product provides audit logs, yet the customer must **enable export**. If data misses the SIEM, the finding should record configuration and checking duties on both sides rather than blaming the vendor solely because it hosts the SaaS.
 
-### 17.1. Phát hiện tranh chấp trách nhiệm
+### 17.1. Resolving Responsibility Finger-Pointing
 
-Một tình huống phổ biến:
+A classic stalemate:
 
-- Platform team nói SOC chưa tạo rule.
-- SOC nói platform chưa gửi log.
-- Application team nói log có ở stdout.
-- Vendor nói customer chưa bật audit export.
+- Platform team says SOC hasn't written rules.
+- SOC says platform hasn't shipped logs.
+- App team says logs go to stdout.
+- Vendor says customer never turned on audit export.
 
-Auditor cần **truy cùng một event** qua source → pipeline → rule/alert, đối chiếu shared responsibility, rồi giao action tương ứng từng mắt xích. Không để finding treo vì các bên liên tục chuyển trách nhiệm.
+The auditor must **trace a single event** across source → pipeline → rule/alert, map shared responsibilities, and assign actions per broken link. Never let findings stall in endless handoffs.
 
-### 17.2. Evidence từ nhà cung cấp
+### 17.2. Provider Evidence
 
-Một báo cáo độc lập của vendor có thể hữu ích, nhưng phải kiểm tra:
+An independent vendor report helps, yet verify:
 
-- Service và hệ thống thuộc scope.
-- Thời kỳ báo cáo và những thay đổi sau đó.
-- Kết quả, ngoại lệ, hạn chế và trách nhiệm bổ sung của khách hàng.
-- Các control ngoài phạm vi được chứng nhận/đánh giá.
-- Mức tin cậy của bằng chứng đối với criterion cụ thể.
+- In-scope services and systems.
+- Report period and subsequent changes.
+- Outcomes, exceptions, limitations, and complementary customer duties.
+- Controls outside certification/assessment scope.
+- Evidence reliability relative to the specific criterion.
 
-Không suy rộng một chứng nhận hoặc kết quả kiểm thử ở một sản phẩm sang tất cả sản phẩm trong hệ sinh thái vendor.
+Never extrapolate a certificate or test result from one product to every offering in a vendor's portfolio.
 
-## 18. Giao tiếp audit finding và quyền truy cập thông tin
+## 18. Communicating Audit Findings and Information Access
 
-### 18.1. Ba đối tượng đọc chính
+### 18.1. Three Primary Audiences
 
-| Đối tượng | Cần biết | Mức chi tiết |
+| Audience | Needs to Know | Detail Level |
 |---|---|---|
-| **Control owner/technical team** | Condition, evidence, reproduction, root cause, giải pháp, retest | Kỹ thuật chi tiết nhưng không chia sẻ secret trái quyền |
-| **Risk/business owner** | Tác động nghiệp vụ, severity, deadline, lựa chọn giảm rủi ro, quyết định mở | Tóm tắt rõ phạm vi, mức bất định |
-| **Audit/security assurance** | Criterion, population, phương pháp, evidence integrity, review trail và closure | Truy vết đầy đủ với quyền hạn phù hợp |
+| **Control owner/technical team** | Condition, evidence, reproduction, root cause, fix options, retest | Detailed technical specifics without unauthorized secrets |
+| **Risk/business owner** | Business impact, severity, deadline, risk-treatment options, open decisions | Clear summary of scope and uncertainty |
+| **Audit/security assurance** | Criterion, population, methodology, evidence integrity, review trail, closure | Full traceability within authorized permissions |
 
-### 18.2. Giữ ngôn ngữ trung lập
+### 18.2. Keep Language Neutral
 
-Auditor nên chỉ ra điều được chứng minh, không đưa nhận xét về tính cách hoặc động cơ của một cá nhân.
+Auditors report what evidence demonstrates, never judging personal character or motives.
 
-Chưa tốt:
+Weak:
 
-> “Đội vận hành cẩu thả nên làm rò rỉ hệ thống.”
+> "The ops team was careless and leaked the system."
 
-Tốt hơn:
+Better:
 
-> “Quy trình cấp quyền hiện tại không yêu cầu xác minh quyền hiệu lực sau khi triển khai. Kết quả sample cho thấy ba role có quyền ngoài baseline; chưa tìm thấy evidence truy xuất dữ liệu trái phép trong các nguồn đã kiểm.”
+> "Current provisioning procedures do not require verifying effective permissions post-deployment. Sample results show three roles exceed baseline permissions; no evidence of unauthorized data reads was found in inspected sources."
 
-### 18.3. Khi có dấu hiệu incident thực sự
+### 18.3. When Signs of a Live Incident Appear
 
-Nếu trong audit xuất hiện bằng chứng trực tiếp về hành vi tấn công đang diễn ra, không nên chỉ chờ kỳ báo cáo audit. Cần kích hoạt quy trình incident handling/escalation phù hợp với severity, bảo toàn chứng cứ và giới hạn quyền phân phối. Audit finding và incident case có thể liên kết, nhưng **không thay thế quy trình ứng cứu khẩn cấp**.
+If an audit uncovers direct evidence of active exploitation, do not wait for the audit reporting cycle. Trigger incident handling/escalation commensurate with severity, preserve evidence, and restrict distribution. Audit findings and incident cases may cross-reference, yet **never replace emergency incident response**.
 
-### 18.4. Bảo mật báo cáo và chứng cứ
+### 18.4. Confidentiality of Reports and Evidence
 
-Tài liệu có thể tiết lộ lỗ hổng chưa sửa, đường quản trị, tài khoản đặc quyền, kiến trúc và dữ liệu khách hàng. Nên có classification, quyền theo vai trò, lưu trữ audit trail, chính sách retention và cơ chế redaction khi chia sẻ. Báo cáo lãnh đạo có thể che ID nhạy cảm nhưng vẫn giữ bằng chứng gốc trong kho phù hợp để auditor tái kiểm.
+Documents may expose unpatched flaws, admin paths, privileged accounts, architecture, and customer data. Apply classification, role-based access, audit trails, retention rules, and redaction on sharing. Executive reports can mask sensitive IDs while preserving raw proof in an authorized vault for auditor re-verification.
 
-## 19. KPI cho chương trình quản lý finding
+## 19. KPIs for a Finding Management Program
 
-Một dashboard có ý nghĩa không chỉ đếm số finding mở/đóng mà phải theo dõi **tác động, thời gian xử lý, hiệu lực retest và độ bao phủ của việc kiểm tra**.
+A meaningful dashboard does more than count open/closed findings—it tracks **impact, cycle time, retest effectiveness, and testing coverage**.
 
-### 19.1. Metrics tham khảo
+### 19.1. Reference Metrics
 
-| KPI | Cách đo | Giới hạn diễn giải |
+| KPI | Measurement | Interpretation Limit |
 |---|---|---|
-| **Open findings by severity** | Finding mở phân theo mức rủi ro và tuổi | Nhiều finding hơn có thể do audit sâu hơn, không nhất thiết hệ thống tệ hơn |
-| **Overdue findings** | Finding quá hạn chưa đạt điều kiện xử lý / tổng finding đã đến hạn | Cần tránh đổi deadline tùy tiện để làm KPI đẹp |
-| **Remediation cycle time** | Từ finding xác nhận đến triển khai correction | Không chứng minh retest đã đạt |
-| **Verified closure time** | Từ confirmed finding đến retest PASS + phê duyệt đóng | Phải ghi rõ nhóm finding và thời gian thực tế |
-| **Retest pass rate** | Retest PASS / tổng retest có kết quả hợp lệ | Không phản ánh những finding chưa được đưa đi retest |
-| **Reopened/recurrence rate** | Finding tái vi phạm sau verified closure / tổng finding liên quan | Cần chuẩn hóa mã nguyên nhân và scope |
-| **Evidence quality gap** | Assertion thiếu evidence thích hợp / assertion thuộc phạm vi cần đánh giá | Không coi evidence thiếu thành control FAIL không căn cứ |
-| **Control coverage** | Control trong scope đã được xác minh / tổng control phải đánh giá | Mẫu số phải lấy từ control register, không chỉ từ control đã test |
-| **Critical exception overdue** | Ngoại lệ critical hết hạn chưa được xử lý / tổng ngoại lệ đến hạn | Ngoại lệ không có expiry cũng cần cảnh báo |
-| **Repeat root causes** | Nhóm finding có cùng nguyên nhân qua các kỳ | Dữ liệu RCA phải có mức confidence và đủ tính nhất quán |
-| **Finding aging by owner** | Tuổi finding theo đội/dịch vụ | Không nên làm lệch severity để đạt chỉ tiêu |
-| **Closure validation coverage** | Finding đã đóng có test/evidence/approval phù hợp / tổng finding đóng | Tránh đóng chỉ bằng ticket Done |
+| **Open findings by severity** | Open findings split by risk tier and age | Rising counts may reflect deeper audits, not worse systems |
+| **Overdue findings** | Overdue findings failing closure criteria / total due findings | Prevent arbitrary deadline extensions to polish metrics |
+| **Remediation cycle time** | Confirmed finding until correction deployed | Does not prove retest passed |
+| **Verified closure time** | Confirmed finding until retest PASS + closure approval | Disclose finding cohort and actual measurement window |
+| **Retest pass rate** | Retest PASS / total retests with valid outcomes | Misses findings never submitted for retest |
+| **Reopened/recurrence rate** | Findings re-violating post-verified closure / total related findings | Requires standardized cause codes and scope |
+| **Evidence quality gap** | Assertions lacking suitable evidence / total in-scope assertions | Never equate missing evidence with control FAIL without basis |
+| **Control coverage** | In-scope verified controls / total controls requiring evaluation | Denominator comes from control register, not merely tested controls |
+| **Critical exception overdue** | Expired critical exceptions unresolved / total due exceptions | Alert on exceptions lacking expiration dates too |
+| **Repeat root causes** | Finding clusters sharing root causes across cycles | RCA data needs adequate confidence and consistency |
+| **Finding aging by owner** | Finding age grouped by team/service | Never downgrade severity to hit targets |
+| **Closure validation coverage** | Closed findings backed by proper tests/evidence/approvals / total closed | Prevents closing purely on ticket Done |
 
-### 19.2. Tránh KPI tạo hành vi xấu
+### 19.2. Avoid KPIs That Drive Perverse Incentives
 
-Nếu đánh giá đội kỹ thuật chủ yếu theo **số finding đóng**, họ có thể:
+When engineering teams are judged primarily on **closed finding counts**, they may:
 
-- Đổi tên finding để loại khỏi mẫu số.
-- Hạ severity hoặc lùi hạn không có căn cứ.
-- Đóng finding sau khi sửa tài liệu chứ chưa sửa control.
-- Bỏ qua scope có vấn đề vì chưa kiểm được.
-- Xem accepted risk như verified closure.
+- Rename findings to drop them from the denominator.
+- Downgrade severity or push deadlines without justification.
+- Close findings after editing documentation rather than controls.
+- Drop problematic scope as untestable.
+- Count accepted risks as verified closures.
 
-Nên phối hợp **risk-weighted backlog**, chất lượng bằng chứng, tỷ lệ retest đạt, mức tái diễn và độ bao phủ audit. Không dùng metric để khuyến khích che giấu sự không chắc chắn.
+Balance **risk-weighted backlogs**, evidence quality, retest pass rates, recurrence rates, and audit coverage. Never incentivize hiding uncertainty.
 
-### 19.3. Ví dụ tính chỉ số
+### 19.3. Metric Calculation Example
 
-Giả sử một chương trình có 40 finding thuộc kỳ theo dõi:
+Suppose a program tracks 40 findings in the cycle:
 
-- 12 được retest PASS và đã phê duyệt đóng.
-- 8 đã triển khai correction nhưng chưa đủ bằng chứng retest.
-- 14 đang remediation.
-- 4 có risk acceptance còn hiệu lực.
-- 2 đang tranh luận điều kiện áp dụng và được đánh INCONCLUSIVE.
+- 12 passed retesting and received closure approval.
+- 8 implemented fixes yet lack retest evidence.
+- 14 are in remediation.
+- 4 hold active risk acceptances.
+- 2 have disputed applicability marked INCONCLUSIVE.
 
-Nếu chỉ đếm “đã xử lý” = 12 + 8 + 4 = 24 thì dễ báo **60% hoàn thành** nhưng con số này gộp ba trạng thái khác nhau.
+Summing "handled" = 12 + 8 + 4 = 24 to report **60% complete** conflates three distinct states.
 
-Báo cáo đúng hơn:
+Better reporting:
 
 - **Verified closure coverage:** 12/40 = 30%.
 - **Implemented, awaiting validation:** 8/40 = 20%.
@@ -968,184 +968,183 @@ Báo cáo đúng hơn:
 - **Risk accepted under conditions:** 4/40 = 10%.
 - **Needs criterion/evidence resolution:** 2/40 = 5%.
 
-Những con số là giả định; việc quyết định một tỷ lệ có “tốt” hay không phải xét severity, kỳ đánh giá và yêu cầu xử lý.
+Numbers are hypothetical; judging whether a rate is "good" depends on severity, period, and remediation obligations.
 
-## 20. Continuous assurance: biến finding thành kiểm soát tái diễn
+## 20. Continuous Assurance: Turning Findings into Preventive Controls
 
-### 20.1. Liên kết finding với các hệ thống vận hành
+### 20.1. Feeding Findings Back into Operational Systems
 
-Một finding có thể dẫn đến nhiều thay đổi:
+A finding can drive multiple upgrades:
 
-- **Architecture baseline:** thay thiết kế để loại bỏ điểm lỗi.
-- **Policy-as-code/IaC:** kiểm tra sớm cấu hình trước khi lên production.
-- **CI/CD gating:** chặn deployment không đáp ứng control cần thiết.
-- **Detection rules:** cảnh báo khi một cấu hình vi phạm tái xuất hiện.
-- **Asset/identity inventory:** bổ sung đối tượng bị bỏ sót khỏi population.
-- **Training/runbook:** hướng dẫn vận hành khắc phục nguyên nhân quy trình.
-- **Risk register:** quản lý rủi ro chưa xử lý đủ.
-- **Audit test suite:** giữ lại test case dẫn đến finding để kiểm tra regression.
+- **Architecture baseline:** redesign to eliminate failure modes.
+- **Policy-as-code/IaC:** catch misconfigurations before production.
+- **CI/CD gating:** block non-compliant deployments.
+- **Detection rules:** alert whenever violating configurations reappear.
+- **Asset/identity inventory:** add omitted subjects to populations.
+- **Training/runbooks:** update procedures addressing process causes.
+- **Risk register:** govern unmitigated residual risk.
+- **Audit test suite:** retain finding-inducing test cases for regression checks.
 
-Ví dụ, finding “cloud account mới không gửi audit log” nên dẫn đến **provisioning gate và kiểm tra inventory** để những account tiếp theo không tái phạm, chứ không chỉ bật log ở account đã phát hiện.
+For instance, "new cloud account lacks audit logs" should produce **provisioning gates and inventory reconciliation** so future accounts never repeat the mistake, rather than merely enabling logging on that one account.
 
-### 20.2. Triggers kiểm tra lại
+### 20.2. Re-Verification Triggers
 
-- Onboard tài sản/tài khoản mới.
-- Thay IAM/role, authentication flow hoặc break-glass.
-- Thay cloud region, KMS, log sink và retention.
-- Thay pipeline CI/CD, image base, runtime hoặc policy.
-- Bổ sung vendor hoặc subprocessor có quyền truy cập mới.
-- Phát hiện incident liên quan control đã từng fail.
-- Bằng chứng cho thấy điều kiện PASS trước đây không còn đúng.
-- Đến kỳ audit, access review, DR exercise hoặc ngoại lệ hết hạn.
+- Onboarding new assets/accounts.
+- Modifying IAM/roles, auth flows, or break-glass paths.
+- Changing cloud regions, KMS, log sinks, or retention.
+- Modifying CI/CD pipelines, base images, runtimes, or policies.
+- Adding vendors or subprocessors with new access.
+- Incidents linked to previously failed controls.
+- Evidence showing prior PASS conditions no longer hold.
+- Scheduled audits, access reviews, DR drills, or exception expirations.
 
-Đối với control có thể tự động hóa, một test regression có thể chạy khi change và theo lịch. Với control cần judgment hoặc phê duyệt con người, phải có workflow/hồ sơ phù hợp.
+For automatable controls, run regression tests on changes and schedules. For controls needing human judgment or approvals, maintain appropriate workflows and records.
 
-### 20.3. Mô hình đóng vòng
+### 20.3. Closed-Loop Model
 
 ~~~mermaid
 flowchart LR
     AUD["Audit finding + evidence"] --> ROOT["Root cause & risk decision"]
     ROOT --> FIX["Correction + preventive control"]
-    FIX --> RET["Retest theo assertion"]
-    RET --> DEC{"PASS với scope?"}
-    DEC -- "Không" --> ROOT
-    DEC -- "Có" --> BAS["Cập nhật baseline / test / runbook"]
+    FIX --> RET["Retest per assertion"]
+    RET --> DEC{"PASS within scope?"}
+    DEC -- "No" --> ROOT
+    DEC -- "Yes" --> BAS["Update baseline / tests / runbooks"]
     BAS --> MON["Continuous monitoring + drift"]
-    MON --> CHANGE["Change hoặc kỳ audit mới"]
+    MON --> CHANGE["Change or next audit cycle"]
     CHANGE --> AUD
 ~~~
 
-Nếu một finding mở lại nhiều lần, cần xem nguyên nhân gốc, trách nhiệm và khả năng của hệ thống kiểm soát, không chỉ giao thêm một correction tương tự. Tái diễn có thể là dấu hiệu rằng **design assurance** hoặc change management chưa giải quyết được vấn đề.
+If a finding reopens repeatedly, examine systemic root causes, ownership, and control architecture rather than issuing another identical patch. Recurrence signals **design assurance** or change management has failed to cure the issue.
 
-## 21. Các sai lầm thường gặp
+## 21. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “Auditor không tìm thấy hồ sơ nên control chắc chắn không tồn tại.” | Phải tách evidence deficiency khỏi control failure đã xác nhận. |
-| “Một sample fail nghĩa là 100% population fail.” | Kết luận chỉ áp cho sample hoặc population đã kiểm; muốn suy rộng phải có phương pháp phù hợp. |
-| “Control được ghi trong policy nên hoạt động hiệu quả.” | Policy chứng minh design, cần evidence implementation/operating effectiveness. |
-| “Bật MFA ở SSO nghĩa là mọi admin được bảo vệ.” | Phải tính local, API, break-glass và các đường quyền trong scope. |
-| “Có vulnerability là đã xảy ra incident.” | Vulnerability là khả năng bị khai thác; incident cần bằng chứng và phân loại riêng. |
-| “Risk critical vì auditor thấy đáng sợ.” | Severity phải có risk rationale và phương pháp xếp hạng nhất quán. |
-| “Finding thiếu cause nên không được ghi.” | Có thể ghi finding với condition rõ và cause ở trạng thái hypothesis đang xác minh. |
-| “Khắc phục hai tài khoản trong mẫu là đủ.” | Cần xem toàn population và provisioning root cause. |
-| “Ticket Done là finding đã đóng.” | Retest + phê duyệt theo assertion, scope và kỳ mới cho closure verified. |
-| “Risk accepted nghĩa là control PASS.” | Risk acceptance và compliance/control verdict là hai trục khác nhau. |
-| “Giữ checksum cạnh log là bảo đảm chứng cứ nguyên vẹn.” | Cần trust anchor, quản lý quyền và chuỗi xử lý chứng cứ phù hợp. |
-| “Không có incident trong log nghĩa là rủi ro thấp.” | Logging có thể thiếu; không có bằng chứng không chứng minh không xảy ra. |
-| “Sửa severity sẽ làm biến mất rủi ro.” | Điều chỉnh severity cần có evidence mới hoặc thay đổi risk context. |
-| “Không cần giữ lịch sử khi gộp finding.” | Giữ mapping và audit trail để tránh mất obligation và che KPI. |
-| “Một lần retest PASS chứng minh control sẽ luôn đạt.” | Cần monitor drift, regression và kiểm tra khi hệ thống thay đổi. |
-| “Report càng nhiều dữ liệu thô càng tốt.” | Evidence phải đủ và truy xuất được nhưng bảo mật thông tin nhạy cảm. |
+| "Auditor found no records, so the control definitely doesn't exist." | Separate evidence deficiency from confirmed control failure. |
+| "One sample fails means 100% of population fails." | Conclusions apply strictly to inspected samples or population; extrapolation requires valid methodology. |
+| "Control is written in policy so it operates effectively." | Policy proves design; implementation/operating effectiveness requires separate evidence. |
+| "Enabling MFA on SSO covers all admins." | Account for local, API, break-glass, and in-scope privilege paths. |
+| "A vulnerability means an incident happened." | Vulnerability is exploitability; incidents require separate evidence and classification. |
+| "Risk is critical because it looks scary to the auditor." | Severity requires risk rationale and consistent scoring criteria. |
+| "Finding lacks verified cause so it can't be logged." | Log findings with clear conditions and mark cause as a hypothesis under investigation. |
+| "Fixing the two accounts in the sample is enough." | Inspect the full population and provisioning root cause. |
+| "Ticket Done means finding closed." | Verified closure requires retest + approvals aligned with assertion, scope, and period. |
+| "Risk accepted means control PASS." | Risk acceptance and compliance/control verdict are separate axes. |
+| "Putting a checksum next to logs guarantees integrity." | Requires independent trust anchors, access control, and custody chains. |
+| "Zero incidents in logs means low risk." | Logging may be broken; absence of evidence does not prove absence of events. |
+| "Lowering severity removes the risk." | Severity changes require new evidence or shifted risk context. |
+| "No need to retain history when merging findings." | Preserve mappings and audit trails to avoid losing obligations and skewing KPIs. |
+| "One passing retest proves the control will pass forever." | Monitor drift, regressions, and retest on system changes. |
+| "Reports are better with maximum raw data." | Evidence must be sufficient and traceable while safeguarding sensitive info. |
 
-## 22. Bài tập tự kiểm tra
+## 22. Self-Check Exercises
 
-**Câu 1.** Một tổ chức có policy yêu cầu quarterly access review. Auditor chỉ nhận được role export ở thời điểm audit, không có hồ sơ review của các quý trước. Nên ghi kết luận gì?
+**Q1.** An organization's policy mandates quarterly access reviews. The auditor receives only an audit-time role export with no review records from prior quarters. What conclusion should be recorded?
 
-**Gợi ý:** Export chỉ hỗ trợ kiểm tra trạng thái quyền hiện tại. Cần thêm hồ sơ phê duyệt/review theo kỳ để đánh giá operating effectiveness; nếu không có evidence, ghi evidence deficiency hoặc nonconformity về lưu hồ sơ khi criterion cụ thể yêu cầu.
+**Hint:** The export supports checking current permission posture only. Prior review approvals/records are needed to assess operating effectiveness; without them, record an evidence deficiency or a recordkeeping nonconformity if criteria explicitly mandate retention.
 
-**Câu 2.** Auditor kiểm tra 12 trong 400 endpoint có quyền đặc biệt, phát hiện ba endpoint thiếu EDR. Có thể nói 25% toàn bộ endpoint thiếu EDR không?
+**Q2.** An auditor checks 12 out of 400 privileged endpoints and finds 3 missing EDR. Can they state 25% of all endpoints lack EDR?
 
-**Gợi ý:** Không nếu mẫu không đại diện ngẫu nhiên hoặc chưa kiểm toàn bộ. Ghi 3/12 trong mẫu và phương pháp chọn mẫu; mở rộng kiểm tra population theo mức rủi ro.
+**Hint:** No, unless the sample was randomly representative or the full population was checked. Report 3/12 in the sample alongside selection method; expand population checks based on risk.
 
-**Câu 3.** Finding đã mở vì hai principal thiếu MFA. Owner bật MFA cho hai principal rồi đóng ticket. Những gì còn thiếu để closure verified?
+**Q3.** A finding opened because two principals lacked MFA. The owner turns on MFA for both and closes the ticket. What remains missing for verified closure?
 
-**Gợi ý:** Cần đối soát inventory phạm vi, test effective auth paths, kiểm tra exception, nguyên nhân provisioning và bằng chứng retest; đóng theo thủ tục phê duyệt phù hợp.
+**Hint:** Reconcile in-scope inventory, test effective auth paths, verify exceptions, fix provisioning cause, and collect retest evidence; close per approved authority.
 
-**Câu 4.** Báo cáo viết “Công ty đã bị đánh cắp dữ liệu” dựa vào việc một role có quyền đọc bucket quá rộng. Có đúng không?
+**Q4.** A report states "Company data was stolen" solely because a role held overly broad bucket read permissions. Is that accurate?
 
-**Gợi ý:** Không. Quyền quá rộng là risk/condition; hành vi đọc hoặc exfiltration phải có evidence độc lập. Nêu potential impact và phạm vi chưa biết.
+**Hint:** No. Over-broad permissions are a risk/condition; actual reads or exfiltration require independent evidence. State potential impact and unverified exposure boundaries.
 
-**Câu 5.** Nhà cung cấp phản hồi đã có SOC 2 report, nhưng dịch vụ đang đánh giá ngoài scope của report. Có thể dùng report để đóng finding không?
+**Q5.** A vendor replies with a SOC 2 report, yet the evaluated service sits outside the report's scope. Can that report close the finding?
 
-**Gợi ý:** Không suy rộng. Cần evidence đúng service/control/kỳ hoặc test thay thế; nếu thiếu thì giữ INCONCLUSIVE hoặc finding theo criterion.
+**Hint:** Do not overgeneralize. Request evidence covering the right service/control/period or alternate tests; lacking that, keep INCONCLUSIVE or the criterion-based finding.
 
-**Câu 6.** Nguyên nhân của finding chưa được xác định nhưng condition và criterion đã rõ. Có nên chờ RCA hoàn chỉnh trước khi lập finding?
+**Q6.** Root cause is not yet confirmed, though condition and criterion are clear. Should you wait for a completed RCA before logging the finding?
 
-**Gợi ý:** Không nhất thiết. Có thể lập finding có căn cứ, ghi cause ở trạng thái chưa xác minh và yêu cầu điều tra như một action.
+**Hint:** Not necessarily. Log a grounded finding noting cause as unverified and require investigation as an action item.
 
-**Câu 7.** Auditor thấy một tài khoản quản trị không có MFA nhưng có ngoại lệ được risk owner phê duyệt, còn hiệu lực và được phép theo policy. Có nên chấm FAIL giống trường hợp không có ngoại lệ không?
+**Q7.** An auditor sees an admin account lacking MFA that holds a valid, policy-permitted, risk-owner-approved exception. Should it be scored FAIL identically to an unexcepted account?
 
-**Gợi ý:** Phải xem criterion có cho phép ngoại lệ, ngoại lệ có bao phủ đúng scope, bù trừ thực sự và evidence đầy đủ không. Nếu thỏa criterion, có thể khác với FAIL; vẫn ghi residual risk/exception và review khi hết hạn.
+**Hint:** Check whether the criterion permits exceptions, whether the exception matches scope, whether compensating controls work, and whether evidence is complete. If it meets criterion rules, handle accordingly while still logging residual risk/exception and reviewing at expiry.
 
-**Câu 8.** Một finding có severity HIGH nhưng confidence LOW vì log nguồn thiếu. Có nên hạ severity xuống LOW cho khớp confidence không?
+**Q8.** A finding carries HIGH severity yet LOW confidence due to missing source logs. Should severity be lowered to LOW to match confidence?
 
-**Gợi ý:** Không tự động. Severity dựa trên rủi ro; confidence phản ánh mức tin cậy của condition/impact. Cần đánh dấu bất định và ưu tiên thu evidence hoặc áp biện pháp bảo vệ theo risk context.
+**Hint:** Not automatically. Severity reflects risk; confidence reflects certainty over condition/impact. Flag uncertainty and prioritize collecting evidence or applying protective safeguards per risk context.
 
-**Câu 9.** Đội audit muốn chấp nhận cấu hình đã sửa mà chưa qua một chu kỳ vận hành. Nên ghi trạng thái nào?
+**Q9.** The audit team wants to accept a fixed configuration before it completes an operating cycle. Which status fits?
 
-**Gợi ý:** Có thể ghi correction implemented, design verified và AWAITING_OPERATIONAL_VALIDATION, tùy quy tắc tổ chức. Không khẳng định operating effectiveness cả kỳ nếu chưa có dữ liệu.
+**Hint:** Record correction implemented, design verified, and `AWAITING_OPERATIONAL_VALIDATION` per organizational rules. Do not assert full-period operating effectiveness without operational data.
 
-**Câu 10.** Một finding bị reopened sau khi đã VERIFIED CLOSED. Cần điều tra vấn đề gì ngoài lỗi cấu hình vừa xuất hiện?
+**Q10.** A finding reopens after being `VERIFIED CLOSED`. Beyond the recurring misconfiguration, what else must be investigated?
 
-**Gợi ý:** Cần xem nguyên nhân tái diễn, change management, regression checks, ownership, thời điểm drift và tính đầy đủ của closure scope trước đó.
+**Hint:** Investigate recurrence drivers, change management, regression checks, ownership, drift timing, and completeness of the prior closure scope.
 
-## 23. Bài thực hành: viết audit finding cho hệ thống production
+## 23. Practice Exercise: Writing Production Audit Findings
 
-Bạn là security assurance assessor trong một công ty vận hành nền tảng thanh toán. Tổ chức yêu cầu **mọi thay đổi quyền trên production phải được phê duyệt, ghi audit và có thể điều tra**, tài khoản quản trị tương tác phải dùng MFA, còn quyền truy cập dữ liệu được đánh giá theo nguyên tắc tối thiểu.
+You are a security assurance assessor at a payment platform company. Policy requires **all production permission changes to be approved, audited, and investigable**, interactive admin accounts to use MFA, and data access to follow least privilege.
 
-**Dữ kiện giả định:**
+**Hypothetical facts:**
 
-- Inventory hiện có 40 principal privileged production; 34 thuộc SSO và sáu là tài khoản local.
-- MFA policy được enforce cho toàn bộ 34 tài khoản SSO. Trong sáu tài khoản local, hai có exception hợp lệ còn thời hạn, hai đã vô hiệu hóa, hai tài khoản hoạt động không có MFA hoặc ngoại lệ.
-- Audit log của cloud account A đến SIEM, nhưng account B mới tạo chưa được onboard audit feed.
-- Đội vận hành cung cấp change ticket của account B nhưng chưa có dấu vết event trong SIEM.
-- Owner đã sửa hai tài khoản MFA bằng IAM policy mới, nhưng chưa có retest đường local login.
-- Trong kỳ trước đã xuất hiện finding tương tự tại một service khác; root cause ở đây chưa rõ.
-- Không có evidence cho thấy các tài khoản thiếu MFA thực sự bị chiếm quyền.
+- Inventory shows 40 production privileged principals: 34 via SSO and 6 local accounts.
+- MFA policy enforces across all 34 SSO accounts. Among the 6 local accounts, 2 hold valid active exceptions, 2 are disabled, and 2 active accounts lack both MFA and exceptions.
+- Audit logs from Cloud Account A reach SIEM, yet newly created Account B has not been onboarded to the audit feed.
+- Operations supplies change tickets for Account B, yet zero event traces appear in SIEM.
+- The owner fixed the two MFA accounts via a new IAM policy, yet has not retested local login paths.
+- Last quarter saw a similar finding in another service; root cause here remains unknown.
+- No evidence shows the un-MFA'd accounts were compromised.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Viết ít nhất **hai finding khác nhau**: một về MFA scope, một về thiếu audit feed.
-2. Với mỗi finding, định nghĩa criterion, condition, scope, population, evidence, risk, confidence, root-cause hypothesis, recommendation và severity rationale.
-3. Tách rõ nhóm tài khoản **có ngoại lệ hợp lệ**, **đã vô hiệu hóa** và **hoạt động nhưng thiếu kiểm soát**.
-4. Không suy rộng số lượng lỗi ở account B sang các account khác khi chưa có inventory/evidence.
-5. Tạo evidence register với ít nhất sáu E-ID: inventory, authentication policy, test event, log route, exception, provisioning workflow.
-6. Lập corrective/preventive action plan có owner, due date và test dương/âm.
-7. Thiết kế retest chứng minh kết quả trên toàn 40 principal hoặc giải thích tại sao population phải thay đổi; kiểm tra cả onboarding cloud account mới.
-8. Mô tả rủi ro còn lại và khi nào cần risk acceptance có thời hạn.
-9. Đề xuất một KPI đo verified closure và một KPI phát hiện control drift trong tương lai.
+1. Write at least **two distinct findings**: one on MFA scope, one on the missing audit feed.
+2. For each finding, specify criterion, condition, scope, population, evidence, risk, confidence, root-cause hypothesis, recommendation, and severity rationale.
+3. Explicitly separate accounts **with valid exceptions**, **disabled accounts**, and **active uncontrolled accounts**.
+4. Do not extrapolate Account B's gap across other accounts without inventory/evidence.
+5. Build an evidence register with at least six E-IDs: inventory, auth policy, test event, log route, exception, provisioning workflow.
+6. Draft a corrective/preventive action plan with owners, due dates, and positive/negative tests.
+7. Design a retest proving compliance across all 40 principals (or explain why population changes), plus checking new cloud account onboarding.
+8. Describe residual risk and when time-bound risk acceptance is required.
+9. Propose one KPI measuring verified closure and one KPI detecting future control drift.
 
-**Tiêu chí đánh giá:**
+**Grading criteria:**
 
-| Tiêu chí | Đạt khi |
+| Criterion | Meets Standard |
 |---|---|
-| Bằng chứng | Mọi claim quan trọng liên kết evidence ID và nguồn |
-| Đúng phạm vi | Không suy rộng vượt population hoặc kỳ đã kiểm |
-| Criteria | Yêu cầu có hiệu lực, gắn scope chính xác |
-| Nguyên nhân | Tách confirmed cause khỏi hypothesis |
-| Rủi ro | Tác động tiềm tàng không bị viết thành incident đã xảy ra |
-| Kế hoạch | Có owner, thời hạn, correction và preventive control |
-| Retest | Có tiêu chí PASS và phép kiểm hiệu lực rõ ràng |
-| Governance | Trạng thái và risk acceptance không bị nhầm với control PASS |
+| Evidence | Every material claim links an evidence ID and source |
+| Proper scope | No extrapolation beyond inspected population or period |
+| Criteria | Active requirements mapped accurately to scope |
+| Cause | Separates confirmed causes from hypotheses |
+| Risk | Potential impact never phrased as a confirmed incident |
+| Plan | Specifies owner, deadline, correction, and preventive control |
+| Retest | Explicit PASS rules and effectiveness verification |
+| Governance | Statuses and risk acceptance never confused with control PASS |
 
-## 24. Checklist trước khi phát hành hoặc đóng audit finding
+## 24. Checklist Before Issuing or Closing an Audit Finding
 
-- [ ] Finding có ID, tiêu đề cụ thể, owner, severity và kỳ đánh giá.
-- [ ] Criterion có nguồn, phiên bản, phạm vi và thời điểm có hiệu lực.
-- [ ] Condition mô tả tình trạng quan sát được, không chứa suy diễn hoặc tính từ cảm tính.
-- [ ] Có population, sample size và phương pháp chọn mẫu.
-- [ ] Evidence có ID, nguồn, thời gian, phương pháp thu và khả năng truy xuất.
-- [ ] Evidence đủ, liên quan, đáng tin, còn hiệu lực và phù hợp scope.
-- [ ] Có kiểm soát tính toàn vẹn, quyền truy cập và dữ liệu nhạy cảm phù hợp.
-- [ ] Phân biệt design, implementation, operating effectiveness và monitoring.
-- [ ] Tách impact đã xảy ra khỏi potential impact và unknown.
-- [ ] Severity có risk rationale, confidence được đánh giá riêng.
-- [ ] Root cause chỉ ghi là confirmed khi có bằng chứng; nếu chưa thì đánh hypothesis.
-- [ ] Đã cho control owner xác minh factual accuracy và ghi các bất đồng.
-- [ ] Recommendation nhắm đến mục tiêu control và ngăn tái diễn.
-- [ ] Action có scope, owner, hạn, dependency, expected result và acceptance criteria.
-- [ ] Retest có test plan, population, positive/negative cases và bằng chứng mới.
-- [ ] Trạng thái “implemented” không bị nhầm với “verified closed”.
-- [ ] Risk acceptance/exception có phê duyệt, phạm vi, hạn và biện pháp bù trừ.
-- [ ] Closure lưu reviewer, approver, thời gian, scope, residual risk và test result.
-- [ ] Có cơ chế reopen/tái đánh giá khi control drift hoặc finding tái diễn.
-- [ ] Dashboard tách verified closure, pending retest, accepted risk và evidence gaps.
-- [ ] Những finding quan trọng đã được chuyển thành CI/CD gate, monitoring hoặc regression test khi thích hợp.
+- [ ] Finding has ID, specific title, owner, severity, and assessment period.
+- [ ] Criterion states source, version, scope, and effective date.
+- [ ] Condition describes observed state without speculation or emotional adjectives.
+- [ ] Population, sample size, and sampling method are documented.
+- [ ] Evidence includes ID, source, timestamp, collection method, and traceability.
+- [ ] Evidence is sufficient, relevant, reliable, current, and in-scope.
+- [ ] Integrity, access control, and sensitive data protections are applied.
+- [ ] Distinguishes design, implementation, operating effectiveness, and monitoring.
+- [ ] Separates observed impact from potential impact and unknowns.
+- [ ] Severity includes risk rationale; confidence assessed independently.
+- [ ] Root cause marked confirmed only with evidence; otherwise labeled hypothesis.
+- [ ] Control owner had opportunity for factual accuracy validation; disagreements logged.
+- [ ] Recommendation targets control objective and recurrence prevention.
+- [ ] Actions include scope, owner, deadline, dependencies, expected outcome, and acceptance criteria.
+- [ ] Retest has test plan, population, positive/negative cases, and fresh evidence.
+- [ ] "Implemented" is never confused with "verified closed."
+- [ ] Risk acceptances/exceptions have approval, scope, expiry, and compensating controls.
+- [ ] Closure records reviewer, approver, timestamp, scope, residual risk, and test outcomes.
+- [ ] Reopen/reassessment triggers exist for control drift or finding recurrence.
+- [ ] Dashboards separate verified closures, pending retests, accepted risks, and evidence gaps.
+- [ ] Critical findings feed back into CI/CD gates, monitoring, or regression tests where appropriate.
 
-## Kết luận
+## Conclusion
 
-**Audit finding là cầu nối giữa một yêu cầu bảo mật với tình trạng thực tế được chứng minh bằng bằng chứng.** Một finding tốt có criterion đúng hiệu lực, condition cụ thể, phương pháp kiểm tra minh bạch, evidence đáng tin, phạm vi và giới hạn rõ, phân tích rủi ro công bằng, root cause được xác minh khi có thể, và hành động khắc phục có thể kiểm thử.
+**An audit finding bridges a security requirement to an evidence-backed reality.** A strong finding rests on an active criterion, concrete condition, transparent test method, trustworthy evidence, explicit scope and limitations, fair risk analysis, verified root cause where possible, and testable remediation.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, công việc không dừng ở việc phát hành báo cáo hay chuyển ticket sang Done. Chương trình assurance có giá trị khi **mỗi finding được truy vết đến control, owner, corrective action, retest và quyết định rủi ro có thẩm quyền**, đồng thời các bài học được chuyển thành kiểm soát phòng ngừa, giám sát drift và đánh giá liên tục. Khi đó, audit giúp hệ thống thực sự cải thiện mức bảo mật thay vì chỉ tạo ra một danh sách lỗi.
-
+In **SECURITY_SECURITY_ASSURANCE**, work never stops when a report ships or a ticket hits Done. An assurance program creates real value when **each finding traces through control, owner, corrective action, retest, and authorized risk decisions**, while lessons turn into preventive guards, drift monitoring, and continuous evaluation—genuinely improving system security rather than merely compiling defect lists.

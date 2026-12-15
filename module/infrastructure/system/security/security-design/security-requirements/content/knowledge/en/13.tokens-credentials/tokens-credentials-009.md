@@ -1,387 +1,387 @@
 # Token storage
 
-## 1. Lưu token là giữ một khả năng truy cập
+## 1. Storing a token means holding access capability
 
-Token không phải dữ liệu cấu hình thông thường. Với bearer token, bên có được giá trị còn hiệu lực có thể sử dụng quyền gắn với token mà không cần biết mật khẩu của người dùng. Một ứng dụng có cơ chế cấp quyền đúng vẫn có thể mất an toàn nếu token xuất hiện trong cơ sở dữ liệu đọc được quá rộng, log, browser storage hoặc bản sao lưu không được kiểm soát.
+Tokens are not ordinary configuration data. With bearer tokens, anyone obtaining a valid value can exercise the attached permissions without knowing the user's password. An application with sound authorization logic can still be compromised if tokens appear in overly broad databases, logs, browser storage, or uncontrolled backups.
 
-Mục tiêu của token storage không chỉ là “có mã hóa”, mà là:
+The objective of token storage is not merely "being encrypted," but rather:
 
-> Chỉ thành phần thực sự cần sử dụng hoặc xác minh token mới được tiếp cận dạng dữ liệu cần thiết cho nhiệm vụ đó; mọi bản sao phải được giới hạn quyền truy cập, thời gian tồn tại và khả năng phục hồi theo đúng vòng đời credential.
+> Only components that genuinely need to use or verify a token may access the data representation required for that task; all copies must be restricted in access permissions, lifetime, and recoverability strictly aligned with the credential lifecycle.
 
-Yêu cầu lưu trữ phải xét cả giá trị token, metadata quyết định hiệu lực và khóa dùng bảo vệ dữ liệu. Nếu không sửa được token nhưng có thể đổi `subjectId`, `tenantId` hoặc trạng thái thu hồi trong kho, kẻ tấn công vẫn có thể phá vỡ liên kết quyền.
+Storage requirements must cover the token value, validity-governing metadata, and data-protection keys. If an attacker cannot alter the token yet can swap `subjectId`, `tenantId`, or revocation status in the store, they can still subvert permission bindings.
 
-Trong module yêu cầu bảo mật, điều cần tạo ra là một contract kiểm chứng được: lưu loại token nào, ở đâu, dưới dạng nào, ai có quyền đọc hoặc sử dụng, khi nào dọn và xử lý thế nào khi bị lộ hoặc phải khôi phục dữ liệu.
+In the security requirements module, what must be produced is a verifiable contract: which token types are stored, where, in what form, who may read or use them, when they are purged, and how leaks or data recovery are handled.
 
-## 2. Câu hỏi đầu tiên: có cần lấy lại token gốc không?
+## 2. First question: do you need to retrieve the original token?
 
-Hai hệ thống đều “lưu token” nhưng có thể có mục tiêu hoàn toàn khác:
+Two systems both "store tokens" yet may have completely different goals:
 
-1. Máy chủ tự phát hành token và chỉ cần xác minh giá trị client gửi lại.
-2. Client nhận token từ một hệ thống khác và sau đó cần xuất trình chính token đó để gọi API hoặc refresh.
+1. A server issues its own tokens and only needs to verify values sent back by clients.
+2. A client receives a token from another system and later needs to present that exact token to call APIs or refresh.
 
-Sự khác biệt này quyết định có thể dùng dữ liệu một chiều hay cần cơ chế bảo vệ có thể giải mã.
+This distinction determines whether one-way data suffices or decryptable protection is required.
 
-| Vai trò | Nhu cầu thực tế | Dạng lưu phù hợp để đánh giá |
+| Role | Practical need | Suitable storage form to evaluate |
 |---|---|---|
-| Máy chủ xác minh opaque session token do mình quản lý | So sánh token được gửi với bản ghi phiên | Verifier một chiều và metadata, nếu phù hợp mô hình |
-| Authorization server quản lý refresh token opaque của mình | Nhận diện, xác minh, xoay vòng và thu hồi token | Có thể lưu verifier một chiều theo thiết kế giao thức |
-| OAuth client giữ refresh token của nhà cung cấp khác | Gửi lại token gốc đến token endpoint | Kho lưu có khả năng lấy lại token, với mã hóa và kiểm soát truy cập |
-| Resource server kiểm tra JWT | Xác minh token nhận trên request | Thường không cần lưu bền vững toàn bộ raw token chỉ để kiểm tra chữ ký |
-| Trình duyệt giữ credential phiên | Gửi credential khi gọi ứng dụng | Cơ chế client được chọn theo ranh giới script, cookie và phiên |
+| Server verifying self-managed opaque session tokens | Compare presented token with session record | One-way verifier and metadata, if fitting the model |
+| Authorization server managing its own opaque refresh tokens | Identify, verify, rotate, and revoke tokens | Can store one-way verifiers per protocol design |
+| OAuth client holding another provider's refresh tokens | Send original token back to token endpoint | Retrievable store with encryption and access control |
+| Resource server validating JWTs | Verify tokens received on requests | Usually no need to persistently store full raw tokens just to check signatures |
+| Browser holding session credentials | Send credential when calling app | Client mechanism chosen by script, cookie, and session boundaries |
 
-Không thể gửi `SHA-256(refreshToken)` thay cho refresh token gốc tới một authorization server yêu cầu token gốc. Ngược lại, một máy chủ chỉ cần xác minh token có thể không cần giữ bản sao có thể dùng lại làm bearer credential.
+You cannot send `SHA-256(refreshToken)` in place of the original refresh token to an authorization server expecting the original token. Conversely, a server that only verifies tokens may not need to retain a copy reusable as a bearer credential.
 
-### Hash, mã hóa và encoding không thay thế nhau
+### Hashing, encryption, and encoding are not interchangeable
 
-| Cơ chế | Có thể lấy lại giá trị gốc bằng thiết kế thông thường không? | Vai trò |
+| Mechanism | Can the original value be recovered by normal design? | Role |
 |---|---|---|
-| Encoding như Base64 | Có, không cần bí mật | Biểu diễn dữ liệu |
-| Hash một chiều | Không có thao tác giải mã | Tạo verifier trong mô hình phù hợp |
-| Mã hóa có xác thực | Có khi được phép dùng khóa | Bảo mật và kiểm tra tính toàn vẹn dữ liệu được mã hóa |
-| Phân quyền đọc/sử dụng | Không phải phép biến đổi dữ liệu | Giới hạn chủ thể tiếp cận dữ liệu hoặc thao tác |
+| Encoding such as Base64 | Yes, without a secret | Data representation |
+| One-way hash | No decryption operation exists | Producing verifiers in suitable models |
+| Authenticated encryption | Yes, when authorized to use the key | Confidentiality and integrity of encrypted data |
+| Read/use access control | Not a data transformation | Restricting which principals access data or operations |
 
-Base64 không phải mã hóa bảo mật. JWT có chữ ký cũng không tự che giấu payload. Mã hóa dữ liệu không thay thế việc xác định ai được phép yêu cầu giải mã.
+Base64 is not security encryption. Signed JWTs also do not hide their payloads. Data encryption does not replace defining who is allowed to request decryption.
 
-## 3. Bắt đầu từ mô hình đe dọa và bản đồ bản sao
+## 3. Start from the threat model and copy map
 
-Không có một thuộc tính lưu trữ đủ để xử lý mọi kiểu xâm nhập. Cần nêu khả năng của bên tấn công và điều hệ thống phải bảo vệ trong từng trường hợp.
+No single storage attribute covers every intrusion vector. Specify attacker capabilities and what the system must protect in each case.
 
-| Khả năng của bên tấn công | Rủi ro điển hình | Kiểm soát cần xem xét |
+| Attacker capability | Typical risk | Controls to consider |
 |---|---|---|
-| Chỉ đọc được một dump cơ sở dữ liệu | Lấy bearer token thô hoặc dữ liệu quyền | Verifier một chiều khi có thể; mã hóa với khóa nằm ngoài dump; giới hạn metadata |
-| Đọc được ổ đĩa hoặc snapshot | Lấy tệp, cache, swap, backup | Bảo vệ lưu trữ, khóa, quyền snapshot và chính sách dump |
-| Có script chạy trong origin của ứng dụng | Đọc dữ liệu script có quyền và thao tác dưới phiên người dùng | Giảm token lộ cho script, chống XSS, bảo vệ hành động |
-| Chiếm tiến trình có quyền giải mã | Lấy plaintext khi dùng hoặc gọi dịch vụ khóa | Giảm đặc quyền, cô lập, giới hạn tác động, phát hiện và thu hồi |
-| Sửa được bản ghi token | Thay người nhận, scope, trạng thái hoặc verifier | Bảo vệ quyền ghi và tính toàn vẹn, kiểm tra liên kết quyền |
-| Có quyền đọc log hoặc hệ thống hỗ trợ | Thu thập token vô tình bị ghi | Redaction, loại bỏ credential trước khi phát telemetry, quyền đọc hẹp |
+| Can only read a database dump | Steal raw bearer tokens or permission data | One-way verifiers where possible; encryption with keys outside dump; limit metadata |
+| Can read disks or snapshots | Steal files, caches, swap, backups | Protect storage, keys, snapshot permissions, and dump policies |
+| Runs script inside application origin | Read script-accessible data and act under user session | Reduce token exposure to scripts, prevent XSS, protect actions |
+| Compromises a process authorized to decrypt | Capture plaintext during use or key-service calls | Least privilege, isolation, blast-radius limits, detection, and revocation |
+| Can modify token records | Alter recipient, scope, state, or verifier | Protect write access and integrity; verify permission bindings |
+| Has read access to logs or support tools | Harvest accidentally logged tokens | Redaction, stripping credentials before emitting telemetry, narrow read access |
 
-Ví dụ, mã hóa cơ sở dữ liệu trên đĩa có thể bảo vệ khi ổ đĩa bị lấy cắp nhưng không ngăn một tài khoản có quyền `SELECT` đọc cột plaintext thông qua dịch vụ cơ sở dữ liệu. Mã hóa ở tầng ứng dụng với khóa ngoài cơ sở dữ liệu giải quyết một ranh giới khác, nhưng vẫn không ngăn tiến trình được phép giải mã lạm dụng quyền đó.
+For example, database disk encryption protects against stolen drives yet does not stop an account with `SELECT` privileges from reading plaintext columns via the database service. Application-layer encryption with keys outside the database addresses a different boundary, yet still does not stop a process authorized to decrypt from abusing that privilege.
 
-### Bản đồ bản sao cần đầy đủ
+### The copy map must be complete
 
 ```text
-Token được nhận hoặc tạo
-    → bộ nhớ tiến trình
-    → cookie hoặc vùng lưu client
-    → cơ sở dữ liệu / secret store / cache
-    → replica và backup
+Token received or created
+    → process memory
+    → cookies or client storage areas
+    → database / secret store / cache
+    → replicas and backups
 
-Các nhánh rò rỉ cần kiểm soát:
-    request log, tracing, lỗi, crash dump,
-    công cụ debug, hàng đợi, export và gói hỗ trợ
+Leak branches to control:
+    request logs, tracing, errors, crash dumps,
+    debug tools, queues, exports, and support bundles
 ```
 
-Với mỗi nơi lưu, cần trả lời: token có cần xuất hiện ở đây không, ai có thể đọc, có thể xuất hàng loạt không, tồn tại bao lâu và khi nào bản sao mất khả năng tạo quyền.
+For each storage point, answer: does the token need to appear here, who can read it, can it be bulk-exported, how long does it persist, and when do copies lose authority to grant access.
 
-## 4. Lưu verifier khi máy chủ chỉ cần xác minh
+## 4. Storing verifiers when the server only needs to verify
 
-Giả sử ứng dụng tự phát hành opaque session token ngẫu nhiên đủ mạnh. Máy chủ có thể lưu một verifier thay vì giữ raw bearer token trong kho phiên.
+Suppose the application issues sufficiently strong random opaque session tokens itself. The server can store a verifier rather than keeping raw bearer tokens in the session store.
 
-Một thiết kế minh họa tách hai phần:
+An illustrative design splits two parts:
 
 ```text
-Client giữ:
+Client holds:
     publicLookupId.secret
 
-Máy chủ giữ:
+Server holds:
     publicLookupId
     digest(secret)
     subjectId, tenantId
     issuedAt, expiresAt, state
-    thông tin vòng đời cần thiết
+    required lifecycle metadata
 ```
 
-`publicLookupId` giúp tìm bản ghi, không phải bằng chứng xác thực. `secret` mới là phần phải khó đoán và cần được client bảo vệ. Không cộng độ dài của mã tra cứu công khai vào ngân sách bí mật của secret.
+`publicLookupId` helps locate the record, not prove authentication. `secret` is the part that must be unpredictable and protected by the client. Do not count the length of the public lookup ID toward the secret's entropy budget.
 
-OWASP mô tả việc lưu verifier một chiều để giảm nguy cơ tái sử dụng khi kho session bị đọc, cùng một cách tách mã tra cứu và secret verifier. Xem [OWASP Session Management — Server-Side Session Token Storage](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#server-side-session-token-storage).
+OWASP describes storing one-way verifiers to reduce reuse risk if the session store is read, alongside separating lookup IDs from secret verifiers. See [OWASP Session Management — Server-Side Session Token Storage](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#server-side-session-token-storage).
 
-### 4.1. Luồng phát hành và kiểm tra minh họa
+### 4.1. Illustrative issuance and verification flow
 
 ```text
-Phát hành:
-    tạo publicLookupId theo chính sách không xung đột
-    tạo secret từ nguồn ngẫu nhiên mật mã đủ mạnh
-    tính verifier từ toàn bộ byte secret
-    lưu verifier và metadata bằng thao tác tạo không ghi đè
-    trả token cho client qua kênh được bảo vệ
+Issuance:
+    generate publicLookupId per collision-free policy
+    generate secret from sufficiently strong cryptographic randomness
+    compute verifier from all bytes of secret
+    store verifier and metadata via non-overwriting create operation
+    return token to client over protected channel
 
-Kiểm tra:
-    phân tích token với giới hạn định dạng và độ dài
-    tìm bản ghi bằng publicLookupId
-    tính verifier từ secret được gửi
-    so sánh verifier bằng cơ chế phù hợp
-    kiểm tra trạng thái, thời hạn, chủ thể và phạm vi
-    chỉ tạo ngữ cảnh xác thực sau khi mọi điều kiện đạt
+Verification:
+    parse token with format and length bounds
+    locate record by publicLookupId
+    compute verifier from presented secret
+    compare verifiers using an appropriate mechanism
+    check state, lifetime, subject, and scope
+    establish authentication context only after all conditions pass
 ```
 
-Các bước trên là mã giả của thiết kế, không phải một implementation hoàn chỉnh. Khi so sánh các byte verifier bí mật, dùng cơ chế so sánh được thiết kế để hạn chế rò rỉ thời gian. Đồng thời cần xem hành vi của toàn endpoint; một phép so sánh riêng lẻ không bảo đảm mọi đường xử lý đều có thời gian không phân biệt được.
+These steps are design pseudocode, not a complete implementation. When comparing secret verifier bytes, use comparison mechanisms designed to limit timing leakage. Also examine whole-endpoint behavior; a single constant-time comparison does not guarantee all processing branches have indistinguishable timing.
 
-### 4.2. Vì sao không áp dụng máy móc quy tắc hash mật khẩu?
+### 4.2. Why not mechanically apply password-hashing rules?
 
-Token ngẫu nhiên có không gian bí mật đủ lớn khác mật khẩu do người dùng chọn. Với token ngẫu nhiên mạnh, một hash mật mã phù hợp như SHA-256 có thể được dùng làm verifier mà không cần áp dụng cơ chế kéo dài thời gian tính như với mật khẩu yếu.
+Random tokens with large secret spaces differ from user-chosen passwords. For strong random tokens, an appropriate cryptographic hash like SHA-256 can serve as a verifier without needing slow work-factor stretching meant for weak passwords.
 
-Điều kiện quan trọng là secret thực sự đủ khó đoán. Mã sáu chữ số, timestamp hoặc token từ bộ sinh dự đoán được vẫn có thể bị dò offline nếu dump verifier bị lộ. Không được dùng nhận xét về token ngẫu nhiên mạnh để biện minh cho việc hash nhanh mọi credential.
+The critical condition is that the secret is genuinely unpredictable. Six-digit codes, timestamps, or tokens from predictable generators can still be brute-forced offline if the verifier dump leaks. Never use remarks about strong random tokens to justify fast hashing for every credential.
 
-Nếu thiết kế chọn HMAC với khóa riêng để tăng bảo vệ khi chỉ cơ sở dữ liệu bị đọc, cần đặc tả quản lý khóa, version, rotation và cách xác minh dữ liệu cũ. HMAC không loại bỏ yêu cầu token đủ mạnh, và khóa không được nằm ngay trong cùng bản dump được giả định sẽ bị lộ.
+If the design chooses HMAC with a separate key for extra protection when only the database is read, specify key management, versioning, rotation, and legacy verification. HMAC does not remove the need for strong tokens, and the key must not reside inside the same dump assumed to leak.
 
-### 4.3. Giới hạn của verifier một chiều
+### 4.3. Limits of one-way verifiers
 
-Verifier giúp giảm nguy cơ từ việc chỉ đọc dữ liệu. Nó không tự bảo vệ khi bên tấn công sửa được bản ghi, thay verifier thành giá trị của mình, đổi người nhận hoặc điều khiển tiến trình xác thực.
+Verifiers mitigate read-only data exposure. They do not protect when an attacker can modify records, swap a verifier for their own, change the recipient, or control the verification process.
 
-Không lưu raw secret ở một cột khác, log hoặc bản backup phụ rồi tuyên bố kho chính “chỉ lưu hash”. Mục tiêu chỉ đạt nếu các bản sao trong phạm vi đe dọa cũng không chứa credential có thể tái sử dụng.
+Never log or store raw secrets in another column or secondary backup and claim the main store "only keeps hashes." The goal holds only if copies within the threat scope also contain no reusable credentials.
 
-Khi mất secret gốc ở client, máy chủ không thể lấy lại nó từ hash để gửi lại. Quy trình khôi phục phải phát hành credential mới theo cơ sở xác thực hợp lệ, không biến verifier thành credential được chấp nhận thay thế.
+When the client loses the original secret, the server cannot recover it from the hash to resend it. Recovery workflows must issue a fresh credential on valid authentication grounds rather than turning the verifier into an accepted substitute credential.
 
-## 5. Lưu token cần lấy lại bằng cơ chế bảo vệ có thể giải mã
+## 5. Storing retrievable tokens with decryptable protection
 
-Một backend gọi dịch vụ bên ngoài thường cần xuất trình access token hoặc refresh token gốc. Trường hợp này cần hạn chế khả năng lấy plaintext, không thể chỉ lưu hash.
+A backend calling external services often needs to present original access or refresh tokens. Here plaintext retrieval must be restricted; storing only hashes is impossible.
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```text
-Token gốc
-    → mã hóa có xác thực ở ranh giới được chọn
-    → ciphertext + metadata cần thiết trong kho dữ liệu
+Original token
+    → authenticated encryption at chosen boundary
+    → ciphertext + required metadata in data store
 
-Workload được phép
-    → kiểm tra quyền lấy token cho đúng mục đích
-    → yêu cầu sử dụng khóa qua KMS hoặc cơ chế tương đương
-    → giải mã trong thời gian cần dùng
-    → gọi đúng dịch vụ đích
+Authorized workload
+    → verify permission to fetch token for exact purpose
+    → request key usage via KMS or equivalent mechanism
+    → decrypt only for the duration needed
+    → call exact target service
 ```
 
-Không cần mỗi ứng dụng tự sáng tạo giao thức mã hóa. Có thể dùng thư viện hoặc dịch vụ quản lý secret phù hợp, nhưng vẫn phải biết ranh giới nào được bảo vệ và chủ thể nào có quyền giải mã.
+Not every application needs to invent an encryption protocol. Suitable libraries or secrets-management services may be used, yet you must still know which boundaries are protected and which principals may decrypt.
 
-### 5.1. Tách quyền đọc dữ liệu khỏi quyền giải mã
+### 5.1. Separate data-read permission from decryption permission
 
-Một nhân viên hỗ trợ có thể cần xem issuer, thời điểm hết hạn và trạng thái kết nối, nhưng không cần lấy raw refresh token. Một tác vụ báo cáo có thể đọc metadata mà không được gọi KMS để giải mã.
+A support engineer may need to inspect issuer, expiration timestamp, and connection status without needing raw refresh tokens. A reporting job may read metadata without being allowed to call KMS to decrypt.
 
-OWASP khuyến nghị áp dụng least privilege và quyền truy cập chi tiết cho hệ thống quản lý secret. Xem [OWASP Secrets Management — Access Control](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html#23-access-control).
+OWASP recommends applying least privilege and granular access control for secrets-management systems. See [OWASP Secrets Management — Access Control](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html#23-access-control).
 
-Chính sách cần nêu riêng:
+Policy should separately state:
 
-- Ai được xem metadata?
-- Workload nào được đọc ciphertext?
-- Workload nào được sử dụng khóa hoặc yêu cầu lấy plaintext?
-- Ai được đổi policy, export, backup hoặc khôi phục secret?
-- Quyền khẩn cấp có giới hạn thời gian và audit như thế nào?
+- Who may view metadata?
+- Which workloads may read ciphertext?
+- Which workloads may use keys or request plaintext?
+- Who may alter policies, export, back up, or restore secrets?
+- How are emergency privileges time-bounded and audited?
 
-Quyền giải mã hàng loạt thường có tác động lớn hơn quyền xử lý một token của một tài khoản. Không cấp quyền rộng mặc định cho mọi thành phần cùng dùng một cơ sở dữ liệu.
+Bulk decryption privileges generally carry much higher impact than handling one token for one account. Never grant broad default access to every component sharing a database.
 
-### 5.2. Bảo vệ liên kết với tenant và mục đích
+### 5.2. Protect binding to tenant and purpose
 
-Nếu một ciphertext được chuyển sang bản ghi của người dùng khác, ứng dụng không được sử dụng token đó dưới ngữ cảnh sai. Cần bảo vệ và kiểm tra liên kết giữa token với chủ thể, tenant, issuer, client và tài nguyên đích theo contract.
+If a ciphertext is moved to another user's record, the application must never use that token under the wrong context. Protect and verify bindings between the token and subject, tenant, issuer, client, and target resource per contract.
 
-Khi cơ chế mã hóa hỗ trợ authenticated associated data, các trường ngữ cảnh thích hợp có thể được ràng buộc với ciphertext để phát hiện việc chuyển đổi trái phép. Nhưng dữ liệu ngữ cảnh đó phải được lấy và kiểm tra từ nguồn đáng tin. Việc giải mã thành công không tự chứng minh người gọi được phép sử dụng secret.
+When the encryption mechanism supports authenticated associated data, appropriate context fields can be bound to ciphertext to detect unauthorized relocation. However, that context data must be sourced and verified from a trusted source. Successful decryption alone does not prove the caller is authorized to use the secret.
 
-Kho token phải kiểm tra tenant và ủy quyền tại API lấy hoặc sử dụng token, không chỉ dựa vào tên đường dẫn do client gửi. Mỗi lớp phải thực hiện đúng trách nhiệm thay vì cho rằng “đã có mã hóa” là đủ.
+The token store must enforce tenant and authorization checks at APIs fetching or using tokens, not rely solely on client-sent path parameters. Each layer must perform its duty rather than assuming "encryption exists" suffices.
 
-### 5.3. Khóa là một phần của thiết kế lưu trữ
+### 5.3. Keys are part of storage design
 
-Yêu cầu cần nêu cách tạo, lưu, sử dụng, đổi, vô hiệu hóa và phục hồi khóa. Không giữ khóa giải mã cùng ciphertext trong cùng tệp cấu hình hoặc ảnh triển khai mà bất kỳ người đọc dữ liệu nào cũng có thể lấy.
+Requirements must state how keys are generated, stored, used, rotated, disabled, and recovered. Never keep decryption keys alongside ciphertext in the same config file or deployment image accessible to anyone reading data.
 
-Đổi khóa không nhất thiết đồng nghĩa đổi token bên ngoài, và thu hồi token không đồng nghĩa đổi khóa mã hóa. Hai vòng đời có liên hệ nhưng khác nhau. Nếu thay khóa, phải xử lý version dữ liệu và khả năng đọc những bản ghi còn hợp lệ theo quy trình đã chọn.
+Rotating encryption keys does not automatically rotate external tokens, and revoking tokens does not rotate encryption keys. The two lifecycles are related yet distinct. When rotating keys, handle data versioning and reading still-valid records per the chosen workflow.
 
-Nếu không truy cập được dịch vụ khóa, hệ thống phải thất bại theo chính sách đã xác định. Không ghi plaintext tạm xuống đĩa hoặc dùng khóa mặc định để duy trì hoạt động mà không có thiết kế được chấp thuận.
+If the key service is unreachable, the system must fail per defined policy. Never write temporary plaintext to disk or fall back to default keys to keep running without an approved design.
 
-## 6. Token trong trình duyệt
+## 6. Tokens in the browser
 
-### 6.1. Phân biệt các vùng lưu
+### 6.1. Distinguish storage areas
 
-| Cách giữ dữ liệu | Thuộc tính cần hiểu | Rủi ro còn lại |
+| Storage method | Properties to understand | Remaining risk |
 |---|---|---|
-| Bộ nhớ JavaScript | Thường không lưu bền sau khi mất ngữ cảnh trang | Script độc hại cùng ngữ cảnh có thể sử dụng hoặc lấy dữ liệu |
-| `localStorage` | Lưu bền và script cùng origin có thể truy cập | XSS hoặc thư viện bị xâm nhập có thể đọc token |
-| `sessionStorage` | Có vòng đời và phạm vi tab khác `localStorage` | Vẫn có thể bị script trong ngữ cảnh được phép đọc |
-| IndexedDB | Lưu dữ liệu có cấu trúc theo cơ chế của origin | Không phải kho bí mật miễn nhiễm mã cùng origin |
-| Cookie `HttpOnly` | Không cho script đọc giá trị qua API cookie thông thường | Trình duyệt vẫn gửi cookie trong request phù hợp |
+| JavaScript memory | Typically does not persist after page context closes | Malicious script in the same context can use or exfiltrate data |
+| `localStorage` | Persistent and accessible to same-origin scripts | XSS or compromised libraries can read tokens |
+| `sessionStorage` | Different tab lifecycle and scope than `localStorage` | Still readable by script in authorized contexts |
+| IndexedDB | Stores structured data under origin rules | Not a secret vault immune to same-origin code |
+| `HttpOnly` cookie | Prevents script from reading value via standard cookie APIs | Browser still attaches cookie on matching requests |
 
-Việc đổi tên một khóa storage hoặc mã hóa token bằng khóa cũng nằm trong JavaScript có thể bị đọc cùng lúc không tạo một ranh giới bí mật đáng tin trước XSS. Cần xác định bên tấn công có thể lấy cả dữ liệu và khả năng giải mã hay không.
+Renaming a storage key or encrypting a token with a key also kept in readable JavaScript creates no trustworthy secret boundary against XSS. Determine whether an attacker can capture both the data and decryption capability.
 
-Một kiến trúc giảm mức lộ token cho browser là backend giữ access token và refresh token, còn browser chỉ giữ credential phiên để nói chuyện với backend. Khi đó hệ thống vẫn cần bảo vệ credential phiên, kiểm tra authorization và chống CSRF ở ranh giới browser–backend. Không coi việc chuyển token về backend là hoàn thành mọi yêu cầu bảo mật.
+An architecture reducing token exposure to browsers keeps access and refresh tokens on a backend while the browser holds only a session credential to talk to that backend. Even then, the system must protect session credentials, verify authorization, and prevent CSRF across the browser–backend boundary. Moving tokens to the backend does not finish all security requirements.
 
-### 6.2. Cookie cần chính sách đầy đủ
+### 6.2. Cookies need complete policies
 
-Ví dụ cookie phiên cho một host:
+Example host session cookie:
 
 ```http
 Set-Cookie: __Host-session=<opaque-value>; Path=/; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ```
 
-Đây là cookie phiên minh họa, không phải access token thật. Với tiền tố `__Host-`, cookie phải có `Secure`, `Path=/` và không có `Domain` ở user agent hỗ trợ tiền tố đó. `HttpOnly` ngăn script đọc cookie nhưng cookie vẫn được gửi trong request phù hợp. Xem [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
+This is an illustrative session cookie, not a real access token. With the `__Host-` prefix, the cookie must set `Secure`, `Path=/`, and omit `Domain` in supporting user agents. `HttpOnly` prevents scripts from reading the cookie, yet the cookie is still sent on matching requests. See [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
 
-Các thuộc tính cần được chọn theo luồng thực tế. `SameSite=Lax` không phải cơ chế chống mọi CSRF; `Secure` không ngăn người có quyền đọc máy client lấy dữ liệu; path cookie không phải một ranh giới authorization giữa các phần ứng dụng.
+Attributes must fit the real flow. `SameSite=Lax` does not block all CSRF; `Secure` does not prevent someone with read access to the client machine from extracting data; cookie paths are not an authorization boundary between parts of an application.
 
-Nếu cần cookie cross-site, phải đánh giá riêng sự tương thích, chính sách cookie và biện pháp chống yêu cầu giả mạo. Không mở rộng domain hoặc giảm bảo vệ chỉ để một luồng đăng nhập hoạt động mà chưa hiểu phạm vi mới.
+If cross-site cookies are needed, separately evaluate compatibility, cookie policy, and anti-forgery measures. Never widen domains or weaken protections just to make a login flow work without understanding the new scope.
 
-### 6.3. Logout và đổi tài khoản
+### 6.3. Logout and switching accounts
 
-Khi kết thúc phiên, cần dọn đúng cookie và trạng thái client được quản lý. Nhưng xóa token khỏi storage không làm mất hiệu lực một bản sao ở nơi khác; phải có cơ chế chấm dứt phía máy chủ hoặc giới hạn token phù hợp.
+When ending a session, clear managed cookies and client state properly. Yet deleting tokens from storage does not invalidate copies elsewhere; server-side termination or appropriate token limits are required.
 
-Khi đổi từ tài khoản A sang B, cache trong bộ nhớ, service worker hoặc lớp dữ liệu client không được trả dữ liệu của A cho B. Đây là yêu cầu cách ly dữ liệu client, cần kiểm thử ngoài việc cookie đã thay đổi.
+When switching from account A to B, in-memory caches, service workers, or client data layers must never return A's data to B. This is a client data-isolation requirement requiring testing beyond merely verifying cookies changed.
 
-## 7. Token trên mobile và desktop client
+## 7. Tokens on mobile and desktop clients
 
-Ứng dụng native cần đánh giá cả dữ liệu lưu trên thiết bị lẫn khả năng dùng credential khi thiết bị bị mất hoặc tiến trình bị xâm nhập.
+Native apps must assess both on-device stored data and credential usability if a device is lost or a process is compromised.
 
-Trên Android, Keystore chủ yếu bảo vệ khóa mật mã và giới hạn cách dùng khóa; không nên diễn đạt như thể mọi chuỗi token tự động được lưu trực tiếp an toàn trong Keystore. Một thiết kế có thể dùng khóa được Keystore bảo vệ để mã hóa dữ liệu token lưu ở vùng ứng dụng. Khả năng bảo vệ bằng phần cứng phụ thuộc thiết bị và cấu hình. Xem [Android Keystore system](https://developer.android.com/privacy-and-security/keystore).
+On Android, Keystore primarily protects cryptographic keys and restricts key usage; do not phrase it as if every token string is automatically stored safely inside Keystore directly. A design may use a Keystore-protected key to encrypt token data stored in app storage. Hardware-backed protection depends on device and configuration. See [Android Keystore system](https://developer.android.com/privacy-and-security/keystore).
 
-Trên nền tảng Apple, Keychain cung cấp cơ chế lưu các dữ liệu bí mật nhỏ. Khi áp dụng cho token cần chọn thuộc tính truy cập và chia sẻ phù hợp với yêu cầu ứng dụng. Xem [Apple Keychain services](https://developer.apple.com/documentation/security/keychain-services).
+On Apple platforms, Keychain provides storage for small sensitive items. When applied to tokens, choose accessibility and sharing attributes matching app requirements. See [Apple Keychain services](https://developer.apple.com/documentation/security/keychain-services).
 
-Một đặc tả cho client native cần trả lời:
+A native client specification must answer:
 
-- Credential nào phải tồn tại sau khi đóng ứng dụng, credential nào chỉ ở bộ nhớ?
-- Khi thiết bị khóa, thành phần nào còn được phép sử dụng token?
-- Có yêu cầu người dùng xác thực trước khi dùng khóa hoặc secret không?
-- Dữ liệu có được backup, đồng bộ hoặc chuyển sang thiết bị mới không?
-- Cơ chế chia sẻ giữa ứng dụng có thật sự cần thiết không?
-- Logout, mất thiết bị và đổi tài khoản sẽ xóa hoặc thu hồi những gì?
+- Which credentials must persist after closing the app, and which remain in memory only?
+- While the device is locked, which components may still use tokens?
+- Is user authentication required before using keys or secrets?
+- Is data backed up, synced, or transferred to new devices?
+- Is cross-app sharing genuinely necessary?
+- What do logout, lost devices, and account switching erase or revoke?
 
-Không đặt token trong preference, tệp cấu hình hoặc database thông thường chỉ vì chúng nằm trong thư mục riêng của ứng dụng. Nếu mô hình đe dọa gồm việc đọc dữ liệu thiết bị, cần một cơ chế bảo vệ phù hợp với khả năng đó.
+Never place tokens in preferences, config files, or ordinary databases merely because they sit in the app's private directory. If the threat model includes reading device data, protections matching that capability are required.
 
-Kho bảo mật của hệ điều hành không loại bỏ hoàn toàn rủi ro ở runtime. Khi ứng dụng được phép dùng token, plaintext hoặc khả năng sử dụng credential vẫn có thể xuất hiện trong ranh giới thực thi của ứng dụng. Cần kết hợp giới hạn quyền, thời hạn và thu hồi phía máy chủ.
+OS secure storage does not eliminate runtime risks. Whenever the app is permitted to use tokens, plaintext or credential-use capability can still appear inside the app's execution boundary. Combine with least privilege, lifetimes, and server-side revocation.
 
-## 8. Vòng đời lưu trữ: hết hạn, cache, backup và phục hồi
+## 8. Storage lifecycle: expiration, caches, backups, and recovery
 
-### 8.1. Hết hiệu lực khác với bị xóa khỏi kho
+### 8.1. Expiration differs from store deletion
 
-Cần tách ít nhất ba thời điểm:
+Separate at least three milestones:
 
-- **Hết hiệu lực:** credential không còn được phép xác thực hoặc tạo quyền.
-- **Dọn dữ liệu vận hành:** bản ghi không còn cần cho xử lý trực tuyến được loại bỏ.
-- **Kết thúc retention:** các bản sao lưu, bản xuất và dữ liệu còn được giữ theo chính sách hết thời hạn lưu.
+- **Invalidation:** credential may no longer authenticate or authorize.
+- **Operational purge:** records no longer needed for online processing are removed.
+- **Retention end:** backups, exports, and retained records expire per storage policy.
 
-Không được chờ tác vụ xóa định kỳ chạy mới từ chối token đã hết hạn. Ngược lại, xóa bản ghi ở một client không chứng minh token đã bị thu hồi tại hệ thống phát hành. Đặc tả phải nói rõ thành phần nào quyết định hiệu lực và loại token nào chịu sự quyết định đó.
+Never wait for periodic cleanup jobs to run before rejecting expired tokens. Conversely, deleting a record on one client does not prove the token was revoked at the issuing system. Specifications must state which component governs validity and which token types fall under it.
 
-Ví dụ, một authorization server thu hồi refresh token có thể ngăn việc cấp access token mới, nhưng không được tự suy ra mọi resource server đã ngừng chấp nhận access token đang tồn tại. Cần xác định cơ chế kiểm tra và phạm vi thu hồi của hệ thống. RFC 7009 cũng nêu khả năng có độ trễ lan truyền thông tin vô hiệu hóa giữa các máy chủ. Xem [RFC 7009, mục 2.1 — Revocation Request](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1).
+For instance, an authorization server revoking a refresh token may stop new access token issuance, yet one must not assume every resource server stopped accepting existing access tokens. Identify the system's checking mechanism and revocation scope. RFC 7009 also notes possible propagation delays for invalidation data across servers. See [RFC 7009, Section 2.1 — Revocation Request](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1).
 
-### 8.2. Cache và replica phải tuân theo giới hạn thu hồi
+### 8.2. Caches and replicas must obey revocation limits
 
-Một bản ghi bị thu hồi ở kho chính vẫn có thể được chấp nhận nếu node xử lý tiếp tục tin cache cũ. Vì vậy, yêu cầu “thu hồi ngay” chưa đủ để thiết kế và kiểm thử.
+A record revoked in the primary store can still be accepted if processing nodes continue trusting stale caches. Therefore, "revoke immediately" is insufficient for design and testing.
 
-Cần xác định:
+Specify:
 
-- Mốc bắt đầu đo: khi lệnh thu hồi được chấp nhận, khi giao dịch được commit hay khi người dùng bấm logout?
-- Giới hạn trễ cho từng đường xác thực, gồm cache, replica và vùng triển khai.
-- Cách vô hiệu hóa cache hoặc giới hạn thời gian sử dụng trạng thái cũ.
-- Hành vi khi không thể xác nhận trạng thái thu hồi còn đủ mới.
-- Cách kiểm tra để một cache lạnh hoặc node vừa khởi động không nạp lại dữ liệu cũ.
+- Measurement start point: when revocation command is accepted, transaction commits, or user clicks logout?
+- Latency limits per authentication path, including caches, replicas, and regions.
+- How caches are invalidated or stale state durations bounded.
+- Behavior when sufficiently fresh revocation state cannot be confirmed.
+- Checks preventing cold caches or newly booted nodes from loading stale data.
 
-Có thể dùng TTL ngắn, sự kiện vô hiệu hóa hoặc kiểm tra phiên bản trạng thái tùy kiến trúc. TTL của cache chỉ là một tham số; giới hạn thực tế còn phụ thuộc replica lag, thời điểm nạp dữ liệu và hành vi khi lỗi. Phải đo từ đầu đến cuối theo đường request mà ứng dụng sử dụng.
+Short TTLs, invalidation events, or state-version checks may be used depending on architecture. Cache TTL is only one parameter; actual limits also depend on replica lag, data load timing, and error behavior. Measure end-to-end along the actual request path the application uses.
 
-### 8.3. Phục hồi không được làm sống lại credential đã chấm dứt
+### 8.3. Recovery must not resurrect terminated credentials
 
-Xét tình huống tự xây dựng từ mô hình đe dọa của bài:
+Consider a scenario constructed from this lesson's threat model:
 
 ```text
-09:00  backup chứa phiên S đang hoạt động
-09:10  S bị thu hồi vì nghi ngờ bị lộ
-09:20  xảy ra sự cố kho phiên
-09:30  hệ thống phục hồi từ backup lúc 09:00
+09:00  backup contains session S in active state
+09:10  S is revoked due to suspected compromise
+09:20  session store outage occurs
+09:30  system restores from the 09:00 backup
 ```
 
-Nếu chỉ tin trường trạng thái trong backup, phiên S có thể xuất hiện trở lại như đang hoạt động. Do đó, yêu cầu phục hồi phải bao gồm tính đúng đắn của trạng thái bảo mật, bên cạnh khả năng đọc dữ liệu.
+If trusting only the state field inside the backup, session S can reappear as active. Thus recovery requirements must include correctness of security state alongside data readability.
 
-Tùy kiến trúc, hệ thống có thể giữ thông tin thu hồi ở nguồn độc lập đủ mới, đối soát sự kiện sau thời điểm backup hoặc vô hiệu hóa toàn bộ nhóm credential không thể xác minh. Nếu không chứng minh được trạng thái an toàn, luồng phụ thuộc credential phải yêu cầu cấp lại hoặc xác thực lại trước khi phục vụ.
+Depending on architecture, the system can retain revocation records in a sufficiently fresh independent source, reconcile post-backup events, or invalidate entire unverifiable credential groups. If safe state cannot be proven, credential-dependent flows must require re-issuance or re-authentication before serving.
 
-Đây là các lựa chọn thiết kế cho tình huống minh họa, không phải khẳng định rằng mọi sản phẩm hỗ trợ cùng một cơ chế. Quy trình đã chọn cần có người chịu trách nhiệm và một bài diễn tập phục hồi có thể lặp lại.
+These are design choices for the illustrative scenario, not a claim that every product supports the same mechanism. The chosen workflow needs an accountable owner and a repeatable recovery drill.
 
-Backup chứa ciphertext vẫn cần được bảo vệ vì có thể bị giải mã nếu khóa còn khả dụng. Việc xóa bản ghi trực tuyến cũng không tự xóa mọi snapshot bất biến. Cần ghi rõ retention, quyền phục hồi và giới hạn bảo đảm xóa. OWASP đề cập riêng việc mã hóa backup, thu hẹp quyền truy cập và kiểm thử restore trong [Secrets Management — Backup and Restore](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html#29-downtime-break-glass-backup-and-restore).
+Backups holding ciphertext still need protection since they can be decrypted while keys remain available. Deleting live records also does not automatically erase immutable snapshots. Document retention, restore privileges, and deletion assurance limits. OWASP specifically addresses backup encryption, narrowing access, and testing restores in [Secrets Management — Backup and Restore](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html#29-downtime-break-glass-backup-and-restore).
 
-### 8.4. Cập nhật token khi refresh phải nhất quán
+### 8.4. Token updates on refresh must be consistent
 
-Với refresh token rotation, client có thể nhận giá trị mới và cần thay thế giá trị đang lưu. RFC 9700 mô tả việc authorization server vô hiệu hóa refresh token trước đó, giữ liên kết giữa các token và dùng thông tin này để phát hiện tái sử dụng. Xem [RFC 9700, mục 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2).
+With refresh token rotation, the client may receive a new value and must replace its stored value. RFC 9700 describes how the authorization server invalidates the previous refresh token, links tokens together, and uses that info to detect reuse. See [RFC 9700, Section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2).
 
-Từ hành vi đó, đặc tả lưu trữ của client cần trả lời: hai request refresh đồng thời được phối hợp ra sao; cập nhật bản ghi mới có thể bị ghi đè bởi kết quả cũ không; và ứng dụng làm gì nếu nhận token mới nhưng chưa lưu bền thì bị dừng.
+From that behavior, client storage specs must answer: how concurrent refresh requests are coordinated; whether new records can be overwritten by stale results; and what the app does if it receives a new token yet crashes before durably saving it.
 
-Có thể dùng một đầu mối điều phối refresh theo credential và cập nhật bản ghi có kiểm tra version. Tuy nhiên, giao dịch trong database của client không tự tạo ra giao dịch nguyên tử với authorization server bên ngoài. Khi kết quả refresh không xác định, cần xử lý theo contract của nhà cung cấp; không giả định token cũ luôn dùng lại được hoặc gửi lại vô hạn.
+A single per-credential refresh coordinator and version-checked record updates may be used. However, a client-side database transaction does not create an atomic transaction with an external authorization server. When refresh results are indeterminate, follow the provider's contract; never assume old tokens are always reusable or retry indefinitely.
 
-## 9. Chuyển quyết định kiến trúc thành yêu cầu kiểm chứng được
+## 9. Translating architectural decisions into verifiable requirements
 
-Một câu như “token được lưu an toàn” không chỉ ra điều kiện nghiệm thu. Mẫu viết hữu ích là:
+A statement like "tokens are stored securely" specifies no acceptance conditions. A useful template is:
 
-> Khi **điều kiện** xảy ra, **thành phần chịu trách nhiệm** phải thực hiện **hành vi cụ thể**, trong **phạm vi và giới hạn đã định**, được chứng minh bằng **bằng chứng kiểm tra**.
+> When **condition** occurs, **responsible component** must execute **specific behavior**, within **defined scope and bounds**, proven by **test evidence**.
 
-### 9.1. Bối cảnh minh họa và giả định
+### 9.1. Illustrative context and assumptions
 
-Giả sử một cổng quản trị nhiều tenant sử dụng backend để gọi API của đối tác. Browser giữ opaque session credential; backend lưu verifier của phiên. Refresh token của đối tác cần lấy lại được nên được lưu mã hóa, còn access token chỉ được cache trong bộ nhớ theo nhu cầu.
+Suppose a multi-tenant management portal uses a backend to call partner APIs. Browsers hold opaque session credentials; the backend stores session verifiers. Partner refresh tokens must be retrievable so they are stored encrypted, while access tokens are cached only in memory as needed.
 
-Trong ví dụ này, nhóm dự án chọn:
+In this example, the project team chooses:
 
-- Phiên có thời hạn tuyệt đối 8 giờ, hết hạn sau 15 phút không hoạt động.
-- Trạng thái thu hồi phiên được áp dụng trên mọi node xử lý trong tối đa 30 giây từ khi giao dịch thu hồi commit.
-- Bản ghi secret không còn cần sử dụng được dọn khỏi kho trực tuyến trong tối đa 24 giờ sau khi chấm dứt kết nối.
-- Backup giữ trong 7 ngày; phục hồi phải đối soát trạng thái thu hồi trước khi mở lại luồng phụ thuộc credential.
+- Sessions have an 8-hour absolute limit and expire after 15 minutes of inactivity.
+- Session revocation state takes effect across all processing nodes within at most 30 seconds of revocation transaction commit.
+- Secret records no longer needed are purged from the online store within at most 24 hours of disconnection.
+- Backups are retained for 7 days; recovery must reconcile revocation state before reopening credential-dependent flows.
 
-**Các con số này là giả định của ví dụ, không phải giá trị mặc định do OWASP hoặc RFC bắt buộc.** Dự án thực tế phải chọn giới hạn theo rủi ro, độ nhạy dữ liệu, yêu cầu nghiệp vụ và khả năng kiến trúc. Hạn của access token và refresh token bên ngoài còn phụ thuộc nhà cung cấp.
+**These figures are example assumptions, not defaults mandated by OWASP or RFCs.** Real projects must choose limits based on risk, data sensitivity, business needs, and architectural capability. External access and refresh token lifetimes also depend on providers.
 
-### 9.2. Ma trận rủi ro, yêu cầu và bằng chứng
+### 9.2. Risk, requirement, and evidence matrix
 
-Các mã rủi ro trong bảng chỉ dùng cho tình huống minh họa:
+Risk IDs in this table apply only to the illustrative scenario:
 
-| Mã | Rủi ro được xử lý | Yêu cầu cụ thể | Bằng chứng nghiệm thu |
+| ID | Risk addressed | Specific requirement | Acceptance evidence |
 |---|---|---|---|
-| TS-01 | R1: dump kho phiên chứa bearer token dùng lại được | Kho phiên chỉ giữ verifier và metadata cần thiết; không giữ raw secret của phiên | Kiểm tra schema và dump dữ liệu thử; gửi riêng lookup ID hoặc verifier thay cho credential phải bị từ chối |
-| TS-02 | R2: người đọc database lấy được refresh token của đối tác | Refresh token lưu bền phải được mã hóa có xác thực; quyền đọc dữ liệu không mặc nhiên cho quyền sử dụng khóa | Tài khoản chỉ đọc database không lấy được plaintext; workload được cấp quyền đúng có thể sử dụng token cho tác vụ hợp lệ |
-| TS-03 | R3: dùng credential của tenant khác | API sử dụng token phải xác thực workload và kiểm tra quyền với tenant, chủ thể, kết nối và mục đích đích | Đổi connection ID sang tenant khác bị từ chối trước khi gọi đối tác; có audit sự kiện từ chối |
-| TS-04 | R4: phiên quá hạn vẫn có hiệu lực | Mọi đường xác thực phiên áp dụng hạn tuyệt đối 8 giờ và hạn bất hoạt 15 phút ở máy chủ | Kiểm thử sát các mốc thời gian; hoạt động liên tục không kéo dài hạn tuyệt đối; tác vụ dọn chưa chạy vẫn bị từ chối |
-| TS-05 | R5: cache tiếp tục chấp nhận phiên đã thu hồi | Không node nào chấp nhận phiên sau 30 giây kể từ commit thu hồi; quá thời hạn cho phép mà không xác minh được trạng thái mới thì từ chối xác thực | Giữ bản sao credential trước logout, phát lại vào từng node và mô phỏng đứt kết nối cập nhật trạng thái |
-| TS-06 | R6: token lọt vào telemetry | Không ghi raw credential vào log, trace, lỗi, sự kiện audit hoặc gói hỗ trợ trong các luồng được đặc tả | Dùng token thử có dấu hiệu nhận biết; kiểm tra cả đường thành công và lỗi tại nơi dữ liệu telemetry được tiếp nhận |
-| TS-07 | R7: bản sao lưu hoặc bản ghi cũ kéo dài rủi ro | Dọn secret khỏi kho trực tuyến trong 24 giờ; backup có retention 7 ngày và quyền phục hồi riêng | Quan sát tác vụ dọn trên dữ liệu thử; kiểm tra chính sách backup và quyền đọc, khôi phục |
-| TS-08 | R8: restore làm sống lại phiên bị thu hồi | Đối soát trạng thái thu hồi trước khi mở luồng dùng credential; nếu không đủ dữ liệu xác minh thì vô hiệu hóa nhóm bị ảnh hưởng | Diễn tập tình huống mục 8.3; phiên S vẫn bị từ chối sau restore |
-| TS-09 | R9: dịch vụ khóa lỗi dẫn đến bỏ kiểm soát | Khi không thể giải mã hợp lệ, backend không gọi đối tác và không lưu plaintext dự phòng | Mô phỏng timeout và mất quyền giải mã; không phát sinh request có credential hoặc bản ghi plaintext |
-| TS-10 | R10: script đọc token của đối tác từ browser | Browser không nhận token của đối tác trong kiến trúc này; cookie phiên có các thuộc tính đã đặc tả | Kiểm tra response, cookie và browser storage; kiểm thử CSRF riêng cho các thao tác thay đổi trạng thái |
+| TS-01 | R1: session store dump contains reusable bearer tokens | Session store holds only verifiers and needed metadata; never raw session secrets | Inspect schema and test data dump; sending lookup ID or verifier alone as credential fails |
+| TS-02 | R2: database readers obtain partner refresh tokens | Persisted refresh tokens must use authenticated encryption; data read rights do not grant key access | Read-only DB account cannot obtain plaintext; properly authorized workload can use tokens for valid tasks |
+| TS-03 | R3: using another tenant's credentials | Token-using APIs must authenticate workloads and verify tenant, subject, connection, and destination purpose | Swapping connection ID to another tenant rejects before partner call; denial audit emitted |
+| TS-04 | R4: expired sessions remain valid | All session validation paths enforce 8-hour absolute and 15-minute idle limits server-side | Boundary time tests; continuous activity never extends absolute limit; unpurged records still rejected |
+| TS-05 | R5: caches continue accepting revoked sessions | No node accepts a session past 30 seconds from revocation commit; if fresh state cannot be verified past allowance, deny auth | Capture credential copy before logout, replay across nodes, and simulate status-update disconnect |
+| TS-06 | R6: tokens leak into telemetry | Never log raw credentials in logs, traces, errors, audit events, or support bundles across specified flows | Use identifiable test tokens; inspect both success and error paths at telemetry sinks |
+| TS-07 | R7: backups or old records prolong risk | Purge secrets from online store within 24 hours; backups have 7-day retention and separate restore rights | Observe purge job on test data; verify backup policies and read/restore permissions |
+| TS-08 | R8: restore resurrects revoked sessions | Reconcile revocation state before opening credential flows; if unverifiable, invalidate affected group | Drill Section 8.3 scenario; session S remains rejected after restore |
+| TS-09 | R9: key-service outage bypasses controls | When valid decryption fails, backend skips partner call and never writes fallback plaintext | Simulate timeouts and lost decrypt rights; zero credential requests or plaintext records emitted |
+| TS-10 | R10: script reads partner tokens from browser | Browsers receive no partner tokens in this architecture; session cookies carry specified attributes | Inspect responses, cookies, and browser storage; separate CSRF tests for state-changing actions |
 
-Bằng chứng dump hoặc tìm chuỗi chỉ bao phủ những bản sao được quan sát trong bài kiểm thử. Nó cần đi cùng kiểm tra cấu hình, luồng dữ liệu và quyền truy cập để tránh kết luận quá rộng từ một lần không tìm thấy token.
+Dump or string-search evidence covers only copies observed during tests. Pair it with config, data-flow, and access-control reviews to avoid over-broad conclusions from a single negative search.
 
-TS-05 áp dụng cho phiên do cổng quản trị kiểm soát. Không dùng kết quả đó để tuyên bố access token của đối tác cũng bị thu hồi trong 30 giây. Nếu nghiệp vụ cần giới hạn này ở đối tác, phải có yêu cầu và cơ chế tương ứng được đối tác hỗ trợ.
+TS-05 applies to portal-controlled sessions. Do not use that result to claim partner access tokens are also revoked within 30 seconds. If business needs that limit at the partner, matching requirements and partner-supported mechanisms are required.
 
-### 9.3. Ví dụ tiêu chí chấp nhận cho thu hồi phiên
+### 9.3. Sample acceptance criteria for session revocation
 
 ```gherkin
-Given phien S con han va da duoc nap vao cache cua cac node
-And ban sao credential cua S duoc giu trong moi truong kiem thu
-When giao dich thu hoi S commit tai thoi diem t0
-Then moi request bat dau tu t0 + 30 giay voi credential S bi tu choi
-And node mat ket noi cap nhat khong duoc chap nhan trang thai cu qua han
-And log chi chua ma su kien va dinh danh doi soat duoc phep
-And log khong chua raw credential
+Given session S is unexpired and loaded into node caches
+And a copy of S's credential is held in the test environment
+When the S revocation transaction commits at time t0
+Then all requests starting at t0 + 30 seconds using credential S are rejected
+And nodes disconnected from state updates must not accept stale state past allowance
+And logs contain only allowed event codes and reconciliation identifiers
+And logs contain no raw credentials
 ```
 
-Tiêu chí này cần được chạy qua các đường xác thực có trong kiến trúc, không chỉ một endpoint thuận tiện. Cần ghi rõ cách đồng bộ hoặc kiểm soát thời gian trong môi trường thử và điểm quan sát kết quả. Quyền của request đã được chấp nhận trước thời hạn thu hồi là một yêu cầu riêng nếu nghiệp vụ cần hủy cả tác vụ đang chạy.
+This criterion must run across all authentication paths in the architecture, not merely one convenient endpoint. Specify how time is synced or controlled in the test environment and where outcomes are observed. Handling requests already accepted prior to the revocation deadline is a separate requirement if business needs running tasks aborted.
 
-## 10. Logging, vận hành và ứng phó khi lộ token
+## 10. Logging, operations, and response upon token leaks
 
-### 10.1. Ghi sự kiện cần thiết mà không tạo kho credential thứ hai
+### 10.1. Log needed events without creating a second credential store
 
-Một sự kiện sử dụng token có thể ghi workload, hành động, thời gian, kết quả, correlation ID và ID bản ghi không dùng để xác thực. Chỉ giữ metadata đáp ứng mục đích audit; metadata về chủ thể hoặc tenant vẫn cần quyền truy cập và retention phù hợp.
+A token-usage event may log workload, action, timestamp, outcome, correlation ID, and non-authenticating record IDs. Retain only metadata serving audit purposes; subject or tenant metadata still requires appropriate access controls and retention.
 
-Các điểm dễ bỏ sót gồm header Authorization ở reverse proxy, request body của token endpoint, response refresh khi bật debug, trace tự động và thông báo lỗi từ thư viện gọi API. Redaction cần thực hiện trước khi chuyển dữ liệu đến hệ thống log hoặc đơn vị xử lý bên ngoài.
+Easy-to-miss spots include `Authorization` headers at reverse proxies, token endpoint request bodies, refresh responses under debug flags, automatic traces, and API-client library error messages. Redaction must run prior to shipping data to log systems or external processors.
 
-Không coi một prefix hoặc một phần credential là an toàn mặc định. Nếu cần dấu vết đối soát, ưu tiên ID nội bộ không có giá trị xác thực. Tuyệt đối không tạo endpoint nhận ID đó như phương thức đăng nhập thay thế.
+Never treat a prefix or partial credential as safe by default. When reconciliation traces are needed, prefer internal IDs with zero authentication value. Never create an endpoint accepting that ID as an alternative login method.
 
-### 10.2. Sự cố phải xử lý cả credential và nơi lưu
+### 10.2. Incidents must address both credentials and storage sites
 
-Nếu phát hiện token trong log, chỉ xóa dòng log không xử lý bản sao mà người khác có thể đã lấy. Quy trình cho tình huống này cần:
+If a token is found in logs, merely deleting the log line does not remediate copies others may already have grabbed. Workflows for this scenario must:
 
-1. Xác định loại token, chủ thể, phạm vi quyền, thời hạn và những hệ thống đã nhận dữ liệu.
-2. Thu hồi hoặc thay thế credential theo cơ chế mà bên phát hành hỗ trợ; xử lý các phiên hoặc grant liên quan theo chính sách đã đặc tả.
-3. Ngăn luồng ghi token tiếp tục phát sinh và hạn chế quyền truy cập dữ liệu đã bị ảnh hưởng.
-4. Kiểm tra việc phát lại bản sao cũ theo phạm vi thu hồi, đồng thời theo dõi dấu hiệu sử dụng bất thường.
-5. Xử lý các bản sao còn giữ theo quy trình ứng phó và retention; lưu bằng chứng điều tra ở nơi có quyền phù hợp.
+1. Identify token type, subject, permission scope, lifetime, and systems that received the data.
+2. Revoke or replace credentials via issuer-supported mechanisms; handle related sessions or grants per specified policy.
+3. Stop the token-logging branch from emitting further entries and restrict access to affected data.
+4. Check for replay of old copies across revocation scope while monitoring anomalous usage.
+5. Handle remaining copies per response and retention procedures; preserve forensic evidence under appropriate access controls.
 
-Nếu chỉ lộ token mà khóa mã hóa không bị ảnh hưởng, đổi khóa mã hóa không tự thu hồi token đó. Nếu khóa hoặc workload có quyền giải mã bị xâm nhập, cần đánh giá thêm các secret mà quyền đó có thể tiếp cận. Phạm vi ứng phó phải theo bằng chứng sự cố.
+If only a token leaked while encryption keys stayed safe, rotating encryption keys does not revoke that token. If keys or decryption-capable workloads were compromised, assess all other secrets reachable by those privileges. Response scope must follow incident evidence.
 
-## 11. Những câu đặc tả cần viết rõ hơn
+## 11. Spec statements that need clearer phrasing
 
-| Câu còn mơ hồ | Điều cần bổ sung |
+| Ambiguous phrasing | What to add |
 |---|---|
-| “Token phải được mã hóa” | Token nào cần lấy lại, mã hóa ở ranh giới nào, ai có quyền giải mã và metadata nào phải được ràng buộc |
-| “Không lưu token ở client” | Kiến trúc vẫn cần credential phiên hay không, vùng lưu cụ thể, vòng đời và biện pháp bảo vệ request |
-| “Xóa token khi logout” | Xóa bản sao nào, chấm dứt hiệu lực ở đâu, giới hạn lan truyền và cách kiểm thử bản sao đã bị lấy |
-| “Không ghi secret vào log” | Những điểm thu thập nào thuộc phạm vi, dữ liệu bị loại bỏ trước khi gửi đi và bằng chứng trên cả đường lỗi |
-| “Có backup an toàn” | Quyền backup, quyền restore, bảo vệ khóa, retention và cách ngăn phục hồi credential đã bị thu hồi |
-| “Dùng secret manager” | Workload nào được lấy hoặc dùng secret, kiểm tra tenant ở đâu, hành vi khi lỗi và cách audit quyền khẩn cấp |
+| "Tokens must be encrypted" | Which tokens need retrieval, at which boundary encryption occurs, who may decrypt, and which metadata must bind |
+| "Do not store tokens on the client" | Whether architecture still needs session credentials, exact storage locations, lifecycles, and request protections |
+| "Delete tokens on logout" | Which copies are deleted, where validity ends, propagation limits, and how stolen copies are tested |
+| "Do not log secrets" | Which collection points are in scope, pre-emission stripping, and evidence across error paths |
+| "Secure backups" | Backup permissions, restore permissions, key protection, retention, and preventing revoked credential resurrection |
+| "Use a secret manager" | Which workloads fetch or use secrets, where tenant checks run, failure behavior, and auditing emergency access |
 
-Một đặc tả token storage hoàn chỉnh cho phạm vi đã chọn cần liên kết được **rủi ro → dạng lưu → chủ thể được phép sử dụng → vòng đời → hành vi khi lỗi → bằng chứng kiểm thử**. Khi các mắt xích này rõ ràng, nhóm triển khai mới có thể chứng minh rằng quyết định lưu trữ đáp ứng mục tiêu bảo mật của hệ thống.
+A complete token storage specification for a chosen scope must link **risk → storage form → authorized user → lifecycle → failure behavior → test evidence**. Only when these links are clear can implementers prove storage decisions satisfy the system's security objectives.

@@ -1,51 +1,51 @@
-# Proxy, lịch sử trình duyệt, referrer và các điểm làm lộ token
+# Proxies, Browser History, Referrer, and Token Leakage Points
 
-> **Chương:** Lưu trữ và truyền  
-> **Phạm vi:** Security – JSON Web Token (JWT), thuộc module SECURITY_TOKEN_SECURITY_JWT. Nội dung tập trung vào rò rỉ token trong quá trình truyền, chuyển hướng, ghi log và quan sát hệ thống; áp dụng cho HTTP, trình duyệt và hạ tầng trung gian nói chung, không phụ thuộc ngôn ngữ lập trình hoặc framework.
+> **Chapter:** Storage and Transport  
+> **Scope:** Security – JSON Web Token (JWT), part of module SECURITY_TOKEN_SECURITY_JWT. Focuses on token leakage during transit, redirects, logging, and system observability; applies generally to HTTP, browsers, and intermediary infrastructure, independent of any programming language or framework.
 
-## 1. Token có thể bị lộ ở đâu?
+## 1. Where Can Tokens Be Exposed?
 
-Một JWT thường được xem là bearer credential: ai sở hữu token và có thể gửi token đến resource server phù hợp có thể sử dụng quyền mà token đại diện, trong thời hạn và phạm vi được cấp. Vì vậy, bảo vệ chữ ký và mã hóa của JWT chưa đủ. Cần bảo vệ cả **đường đi của token** từ client đến resource server và mọi bản sao được tạo ra trong quá trình đó.
+A JWT is typically treated as a bearer credential: anyone possessing the token and able to send it to an appropriate resource server can exercise the privileges it represents within its granted lifetime and scope. Thus, protecting the JWT's signature and encryption is not enough. You must also protect **the token's transit path** from client to resource server and every copy created along the way.
 
-Token có thể xuất hiện ở nhiều nơi ngoài request mà ứng dụng dự định:
+Tokens can appear in many places outside the request intended by the application:
 
-- URL, query string hoặc fragment.
-- Browser history, bookmark, tab restore, clipboard và dữ liệu đồng bộ trình duyệt.
-- HTTP `Referer` header khi điều hướng hoặc tải tài nguyên.
-- Reverse proxy, load balancer, CDN, WAF và API gateway.
-- Access log, application log, debug log, audit log và error report.
-- APM, distributed tracing, crash reporting và analytics.
-- Redirect response, trang lỗi, third-party script hoặc pixel.
-- Cookie/header forwarding giữa các dịch vụ.
-- Cache, message broker, support bundle, packet capture hoặc bản sao lưu.
+- URLs, query strings, or fragments.
+- Browser history, bookmarks, tab restore, clipboard, and browser sync data.
+- The HTTP `Referer` header during navigation or resource loading.
+- Reverse proxies, load balancers, CDNs, WAFs, and API gateways.
+- Access logs, application logs, debug logs, audit logs, and error reports.
+- APM, distributed tracing, crash reporting, and analytics.
+- Redirect responses, error pages, third-party scripts, or pixels.
+- Cookie/header forwarding between services.
+- Caches, message brokers, support bundles, packet captures, or backups.
 
-Một token bị lộ ở bất kỳ điểm nào vẫn có thể bị sử dụng trong thời hạn còn hiệu lực. Kẻ tấn công không cần phá chữ ký JWT nếu có thể lấy được bearer token nguyên vẹn.
+A token exposed at any point can still be used while valid. An attacker does not need to break the JWT signature if they can obtain an intact bearer token.
 
-**Nguyên tắc:** truyền token trong kênh phù hợp, tránh đưa credential vào URL, giới hạn thành phần được nhìn thấy token, và loại bỏ hoặc che token khỏi log/trace/analytics.
+**Principle:** transmit tokens over appropriate channels, keep credentials out of URLs, restrict which components can see tokens, and strip or mask tokens from logs/traces/analytics.
 
-## 2. Không đưa access token vào URL
+## 2. Keep Access Tokens Out of URLs
 
-### 2.1. Vì sao query string nguy hiểm?
+### 2.1. Why Are Query Strings Dangerous?
 
-Ví dụ không an toàn:
+Insecure example:
 
 ~~~text
 https://api.example.test/invoices?access_token=eyJhbGciOi...
 ~~~
 
-Query string thường được lưu hoặc quan sát ở nhiều tầng:
+Query strings are commonly stored or observed across multiple tiers:
 
-- Trình duyệt lưu URL trong history và có thể đồng bộ lịch sử.
-- Proxy, gateway, WAF và web server thường ghi request target, bao gồm query string.
-- Analytics, monitoring và error-reporting có thể thu thập URL đầy đủ.
-- URL có thể được sao chép, gửi qua chat, đặt trong bookmark hoặc xuất hiện trong ảnh chụp màn hình.
-- Khi trang điều hướng hoặc tải tài nguyên khác, URL nguồn có thể xuất hiện trong `Referer` tùy referrer policy.
+- Browsers store URLs in history and may sync history.
+- Proxies, gateways, WAFs, and web servers commonly record the request target, including query strings.
+- Analytics, monitoring, and error-reporting may collect full URLs.
+- URLs can be copied, shared via chat, bookmarked, or appear in screenshots.
+- When a page navigates or loads other resources, the source URL may appear in `Referer` depending on referrer policy.
 
-RFC 6750 §2.3 mô tả cách truyền bearer token trong URI query parameter nhưng không khuyến nghị sử dụng vì URL có khả năng bị ghi lại. RFC 9700 §4.3.2 đưa ra yêu cầu rõ ràng hơn cho OAuth clients: **MUST NOT** truyền access token trong URI query parameter.
+RFC 6750 §2.3 describes passing bearer tokens in URI query parameters yet advises against using it because URLs are likely to be logged. RFC 9700 §4.3.2 states a stricter requirement for OAuth clients: they **MUST NOT** pass access tokens in URI query parameters.
 
-### 2.2. Dùng Authorization header
+### 2.2. Using the Authorization Header
 
-Với HTTP bearer token, phương thức thông thường là:
+For HTTP bearer tokens, the standard method is:
 
 ~~~http
 GET /v1/invoices HTTP/1.1
@@ -54,123 +54,123 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Header `Authorization` tránh đưa token vào URL và giảm nguy cơ token xuất hiện trong browser history hoặc referrer. Tuy nhiên, header vẫn có thể bị ghi lại bởi proxy, gateway, WAF, APM hoặc debug tooling nếu cấu hình thu thập request quá rộng.
+The `Authorization` header keeps tokens out of URLs and reduces the chance of tokens appearing in browser history or referrers. However, headers can still be logged by proxies, gateways, WAFs, APMs, or debug tooling if request capture is configured too broadly.
 
-Do đó:
+Therefore:
 
-- Chỉ gửi token đến origin dự kiến qua HTTPS.
-- Không tự động chuyển tiếp `Authorization` sang origin khác.
-- Redact header này tại mọi tầng ghi log và tracing.
-- Không đưa giá trị token vào exception, metric label hoặc URL nội bộ.
-- Giới hạn quyền đọc request headers ở các thành phần trung gian.
+- Send tokens only to the intended origin over HTTPS.
+- Do not automatically forward `Authorization` to other origins.
+- Redact this header at every logging and tracing layer.
+- Never put token values in exceptions, metric labels, or internal URLs.
+- Restrict request header read access in intermediate components.
 
-### 2.3. Fragment không phải giải pháp an toàn tuyệt đối
+### 2.3. Fragments Are Not an Absolute Safe Alternative
 
-Ví dụ:
+Example:
 
 ~~~text
 https://client.example.test/callback#access_token=...
 ~~~
 
-Phần fragment sau dấu `#` không được gửi trong HTTP request target đến web server. Tuy vậy, fragment vẫn có thể:
+The fragment after `#` is not sent in the HTTP request target to the web server. Even so, a fragment can still:
 
-- Xuất hiện trong browser history.
-- Được JavaScript đọc qua `window.location.hash`.
-- Bị đọc bởi script bên thứ ba chạy trên cùng trang.
-- Xuất hiện trong clipboard, screenshot, browser sync hoặc công cụ chẩn đoán phía client.
-- Bị lưu trong telemetry phía trình duyệt nếu ứng dụng thu thập URL đầy đủ.
+- Appear in browser history.
+- Be read by JavaScript via `window.location.hash`.
+- Be read by third-party scripts running on the same page.
+- Appear in clipboards, screenshots, browser sync, or client-side diagnostic tools.
+- Be recorded in browser-side telemetry if the application collects full URLs.
 
-RFC 9700 §4.3.2 cũng lưu ý access token trả về qua implicit flow có thể xuất hiện trong browser history dưới dạng fragment. Không nên xem việc chuyển token từ query sang fragment là biện pháp thay thế cho một flow OAuth an toàn hơn.
+RFC 9700 §4.3.2 also notes that access tokens returned via the implicit flow can appear in browser history as fragments. Moving a token from the query to the fragment should not be treated as a substitute for a safer OAuth flow.
 
-Đối với OAuth, ưu tiên Authorization Code flow với PKCE và không chuyển access token qua URL. Khi nhận authorization response, tuân thủ chính xác response mode và biện pháp chống replay/mix-up theo profile đã chọn.
+For OAuth, prefer the Authorization Code flow with PKCE and keep access tokens out of URLs. When receiving authorization responses, follow exact response modes and anti-replay/mix-up measures per the chosen profile.
 
-## 3. Browser history, bookmark và dữ liệu trình duyệt
+## 3. Browser History, Bookmarks, and Browser Data
 
-### 3.1. URL nhạy cảm có thể tồn tại lâu hơn request
+### 3.1. Sensitive URLs Can Outlive the Request
 
-Nếu access token, authorization code hoặc credential khác xuất hiện trong URL, nó có thể được lưu ở:
+If an access token, authorization code, or other credential appears in a URL, it can be stored in:
 
-- Lịch sử duyệt web.
-- Danh sách tab gần đây và khôi phục phiên.
-- Bookmark hoặc shortcut do người dùng tạo.
-- Dữ liệu đồng bộ giữa nhiều thiết bị.
-- Clipboard khi sao chép URL.
-- Screenshot, screen recording hoặc công cụ hỗ trợ người dùng.
-- Browser extension có quyền đọc tab/URL.
-- Báo cáo crash hoặc telemetry của ứng dụng web.
+- Browsing history.
+- Recent tabs lists and session restore.
+- Bookmarks or user-created shortcuts.
+- Synced data across multiple devices.
+- The clipboard when copying the URL.
+- Screenshots, screen recordings, or user support tools.
+- Browser extensions with tab/URL read permissions.
+- Crash reports or web application telemetry.
 
-Việc xóa token khỏi thanh địa chỉ sau khi trang tải không bảo đảm mọi bản sao đã biến mất. Browser history, log tại proxy hoặc telemetry có thể đã ghi nhận URL trước đó.
+Removing the token from the address bar after page load does not guarantee all copies have vanished. Browser history, proxy logs, or telemetry may have already captured the URL earlier.
 
-### 3.2. Redirect sang URL sạch chỉ là biện pháp giảm thiểu
+### 3.2. Redirecting to a Clean URL Is Only a Mitigation
 
-Trong một số callback, ứng dụng có thể cần đọc authorization code hoặc tham số phản hồi trước khi chuyển người dùng đến URL sạch.
+In some callbacks, the application may need to read an authorization code or response parameters before navigating the user to a clean URL.
 
-Ví dụ luồng khái niệm:
+Conceptual flow example:
 
 ~~~text
 GET /oauth/callback?code=<authorization-code>&state=<state>
     |
-    | kiểm tra state, xử lý code theo giao thức
+    | verify state, process code per protocol
     v
 302 Location: /account
 ~~~
 
-Sau redirect, thanh địa chỉ hiển thị `/account`. Điều đó không xóa chắc chắn URL callback khỏi browser history hoặc các log đã được ghi trước redirect.
+After the redirect, the address bar displays `/account`. That does not reliably erase the callback URL from browser history or logs already written before the redirect.
 
-Nếu ứng dụng xử lý callback:
+When handling callbacks:
 
-- Giữ callback page tối giản, không tải analytics, quảng cáo, pixel hoặc script không cần thiết.
-- Đặt referrer policy nghiêm ngặt cho callback.
-- Không render code/token vào HTML hoặc error message.
-- Đổi URL hiện tại sang URL sạch sau khi xử lý thành công nếu phù hợp với ứng dụng.
-- Bảo đảm authorization code dùng một lần, thời hạn ngắn và được ràng buộc với client/PKCE theo OAuth profile.
-- Không ghi URL callback đầy đủ vào log.
+- Keep the callback page minimal; do not load analytics, ads, pixels, or unnecessary scripts.
+- Set a strict referrer policy on the callback.
+- Never render codes/tokens into HTML or error messages.
+- Replace the current URL with a clean URL after successful handling when suitable for the app.
+- Ensure authorization codes are single-use, short-lived, and bound to client/PKCE per OAuth profile.
+- Do not log full callback URLs.
 
-Không dựa vào redirect hoặc thao tác thay URL ở client để thay thế việc ngăn credential xuất hiện trong URL ngay từ thiết kế flow.
+Do not rely on redirects or client-side URL replacement as a substitute for keeping credentials out of URLs in flow design.
 
-### 3.3. Các biện pháp ở phía trình duyệt
+### 3.3. Browser-Side Measures
 
-- Không đặt access token hoặc refresh token trong query string.
-- Hạn chế quyền của browser extension; không cài extension không đáng tin trên thiết bị xử lý tài khoản nhạy cảm.
-- Tránh thu thập `location.href` đầy đủ trong analytics và error telemetry.
-- Không đưa token vào nội dung hiển thị, link chia sẻ, QR code hoặc thông báo lỗi.
-- Dùng trang callback tối giản, không tải tài nguyên từ bên thứ ba nếu không cần.
-- Hướng dẫn người dùng không chia sẻ URL chứa authorization code hoặc credential.
-- Với trang nhạy cảm, cân nhắc `Cache-Control: no-store`; lưu ý directive này không xóa browser history và không xóa log đã được tạo.
+- Never put access tokens or refresh tokens in query strings.
+- Limit browser extension permissions; avoid installing untrusted extensions on devices handling sensitive accounts.
+- Avoid collecting full `location.href` in analytics and error telemetry.
+- Never put tokens into displayed content, shareable links, QR codes, or error messages.
+- Use minimal callback pages without loading third-party resources unless required.
+- Instruct users not to share URLs containing authorization codes or credentials.
+- For sensitive pages, consider `Cache-Control: no-store`; note that this directive does not clear browser history or previously generated logs.
 
-## 4. Referer và Referrer-Policy
+## 4. Referer and Referrer-Policy
 
-### 4.1. Referer là gì?
+### 4.1. What Is Referer?
 
-`Referer` là HTTP request header cho biết URL nguồn đã dẫn đến request hiện tại. Tên header trong HTTP được viết là `Referer` (một chữ r), còn chính sách trình duyệt được gọi là `Referrer-Policy`.
+`Referer` is an HTTP request header indicating the source URL that led to the current request. The header name in HTTP is spelled `Referer` (with one 'r'), while the browser policy header is spelled `Referrer-Policy`.
 
-Khi một trang điều hướng đến trang khác hoặc tải tài nguyên như ảnh, script, font hay iframe, trình duyệt có thể gửi thông tin referrer. Tùy chính sách, referrer có thể chứa origin, path và query string của trang nguồn.
+When a page navigates to another page or loads resources like images, scripts, fonts, or iframes, the browser may send referrer information. Depending on policy, the referrer can include origin, path, and query string of the source page.
 
-Nếu URL nguồn có credential trong query string, một số cấu hình có thể làm credential xuất hiện trong request đến tài nguyên khác.
+If the source URL contains credentials in its query string, certain configurations can cause those credentials to appear in requests to other resources.
 
-### 4.2. Các Referrer-Policy quan trọng
+### 4.2. Important Referrer-Policy Settings
 
-| Policy | Thông tin gửi đi | Nhận xét |
+| Policy | Information Sent | Notes |
 |---|---|---|
-| `no-referrer` | Không gửi `Referer`. | Giảm tối đa rò rỉ referrer. |
-| `same-origin` | Gửi full URL đã loại fragment và userinfo cho request cùng origin; không gửi sang origin khác. | Vẫn có thể lộ path/query trong cùng origin. |
-| `strict-origin` | Chỉ gửi origin khi mức bảo mật đích phù hợp; không gửi khi HTTPS chuyển xuống đích không an toàn. | Không gửi path/query. |
-| `strict-origin-when-cross-origin` | Cùng origin: có thể gửi full URL đã loại fragment/userinfo; khác origin: chỉ gửi origin khi phù hợp về bảo mật. | Đây là default phổ biến hiện nay, nhưng full URL vẫn có thể được gửi trong request cùng origin. |
-| `unsafe-url` | Có thể gửi URL nguồn gồm path/query đến cả origin khác. | Không dùng cho trang nhạy cảm. |
+| `no-referrer` | Sends no `Referer`. | Minimizes referrer leakage. |
+| `same-origin` | Sends full URL minus fragment and userinfo for same-origin requests; sends nothing to other origins. | Can still expose path/query within the same origin. |
+| `strict-origin` | Sends origin only when destination security level matches; sends nothing when downgrading from HTTPS to insecure targets. | Omits path/query. |
+| `strict-origin-when-cross-origin` | Same-origin: may send full URL minus fragment/userinfo; cross-origin: sends origin only when security permits. | Common default today, yet full URL can still be sent on same-origin requests. |
+| `unsafe-url` | May send source URL including path/query even to other origins. | Never use on sensitive pages. |
 
-Điểm dễ hiểu nhầm: `strict-origin-when-cross-origin` không có nghĩa là luôn loại bỏ query string. Với request cùng origin, policy này gửi URL đầy đủ đã loại fragment và thông tin user/password. Vì vậy, nếu trang có query chứa token, request cùng origin tới tài nguyên khác có thể mang query đó trong `Referer`.
+Common misconception: `strict-origin-when-cross-origin` does not always strip query strings. On same-origin requests, this policy sends the full URL minus fragment and username/password info. Consequently, if a page URL has a token in its query, same-origin requests to other resources can carry that query in `Referer`.
 
-W3C Referrer Policy định nghĩa chi tiết hành vi của từng policy. Với trang xử lý credential hoặc callback nhạy cảm, có thể đặt:
+The W3C Referrer Policy defines the exact behavior of each policy. On pages handling credentials or sensitive callbacks, you can set:
 
 ~~~http
 Referrer-Policy: no-referrer
 ~~~
 
-Nếu ứng dụng cần referrer để phân tích điều hướng, chọn policy hẹp nhất vẫn đáp ứng yêu cầu và tuyệt đối không đặt token trong URL.
+If the app needs referrers for navigation analytics, pick the narrowest policy that satisfies requirements and strictly keep tokens out of URLs.
 
-### 4.3. Có thể đặt policy ở đâu?
+### 4.3. Where Can the Policy Be Set?
 
-Có thể áp dụng qua HTTP response header:
+Apply via an HTTP response header:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -178,87 +178,87 @@ Referrer-Policy: no-referrer
 Content-Type: text/html
 ~~~
 
-Hoặc dùng metadata trong HTML:
+Or via HTML metadata:
 
 ~~~html
 <meta name="referrer" content="no-referrer">
 ~~~
 
-Với một link cụ thể, có thể dùng:
+For an individual link:
 
 ~~~html
-<a href="https://external.example.test/" rel="noreferrer">Mở trang bên ngoài</a>
+<a href="https://external.example.test/" rel="noreferrer">Open external page</a>
 ~~~
 
-Response header thường dễ áp dụng thống nhất cho toàn trang hơn. Cần kiểm tra policy thực tế trong browser và các request do script tạo ra; policy có thể được đặt ở cấp document hoặc điều chỉnh cho từng request.
+Response headers are generally easier to enforce consistently across an entire page. Verify actual policy behavior in browsers and script-initiated requests; policies can be set at the document level or adjusted per request.
 
-### 4.4. Referrer-Policy không phải biện pháp thay thế cho URL sạch
+### 4.4. Referrer-Policy Does Not Replace Clean URLs
 
-Ngay cả khi dùng `no-referrer`, token trong URL vẫn có thể xuất hiện ở:
+Even when using `no-referrer`, tokens in URLs can still appear in:
 
-- Browser history và bookmark.
-- Request URL đến server đầu tiên.
-- Reverse proxy và access log.
-- Analytics hoặc telemetry phía client.
-- Screenshot, clipboard và browser sync.
+- Browser history and bookmarks.
+- The request URL to the first server.
+- Reverse proxies and access logs.
+- Client-side analytics or telemetry.
+- Screenshots, clipboards, and browser sync.
 
-Vì vậy, thứ tự ưu tiên là **không đưa token vào URL**, sau đó dùng Referrer-Policy như một lớp giảm thiểu bổ sung.
+Therefore, the priority order is **keep tokens out of URLs first**, then apply `Referrer-Policy` as an additional mitigation layer.
 
-## 5. Redirect và third-party resources
+## 5. Redirects and Third-Party Resources
 
-### 5.1. Redirect chain
+### 5.1. Redirect Chains
 
-Một redirect có thể đưa browser đi qua nhiều origin:
+A redirect can take the browser across multiple origins:
 
 ~~~text
 Client
   -> Authorization Server
-  -> Redirect URI của ứng dụng
-  -> Trang đích
+  -> Application Redirect URI
+  -> Landing Page
   -> Third-party analytics
 ~~~
 
-Các tham số trong URL callback có thể bị lưu ở history, log tại từng proxy hoặc được gửi làm referrer cho request tiếp theo tùy policy.
+Parameters in callback URLs may be stored in history, logged at each proxy, or sent as a referrer on subsequent requests depending on policy.
 
-Rủi ro tăng khi:
+Risk increases when:
 
-- Redirect URI cho phép chuyển hướng đến URL tùy ý.
-- Callback page tải script hoặc ảnh từ bên thứ ba.
-- URL có authorization code hoặc token.
-- Trang đích ghi lại URL đầy đủ vào analytics.
-- Một redirect tiếp theo chuyển người dùng sang origin không được kiểm soát.
+- The redirect URI permits forwarding to arbitrary URLs.
+- The callback page loads third-party scripts or images.
+- The URL holds an authorization code or token.
+- The landing page records full URLs into analytics.
+- A subsequent redirect sends the user to an uncontrolled origin.
 
-OAuth security BCP yêu cầu so khớp redirect URI chính xác theo quy tắc của RFC 9700 và cấm open redirector nhận URL đích tùy ý từ query parameter. Không để tham số redirect do client không tin cậy cung cấp quyết định nơi credential sẽ được chuyển đến.
+The OAuth Security BCP requires exact redirect URI matching under RFC 9700 rules and prohibits open redirectors accepting arbitrary target URLs from query parameters. Never let untrusted client-supplied redirect parameters decide where credentials are sent.
 
-### 5.2. Third-party JavaScript và tài nguyên nhúng
+### 5.2. Third-Party JavaScript and Embedded Resources
 
-Một trang có thể tải:
+A page may load:
 
-- Analytics script.
-- Tag manager.
-- Advertising pixel.
-- Chat widget.
-- External font, image, video hoặc iframe.
-- Error monitoring và session replay.
+- Analytics scripts.
+- Tag managers.
+- Advertising pixels.
+- Chat widgets.
+- External fonts, images, videos, or iframes.
+- Error monitoring and session replay.
 
-Nếu trang xử lý token hoặc authorization callback, mỗi script bên thứ ba là một thành phần có thể quan sát dữ liệu trang theo quyền thực thi của nó. Một script chạy cùng origin có thể đọc DOM và các giá trị JavaScript mà ứng dụng cung cấp; script có quyền truy cập location có thể đọc query/fragment tùy ngữ cảnh.
+If a page handles tokens or authorization callbacks, every third-party script is a component able to observe page data within its execution privileges. A script running in the same origin can read the DOM and JavaScript values exposed by the app; scripts with `location` access can read query/fragment values depending on context.
 
-Biện pháp:
+Countermeasures:
 
-- Không tải third-party script trên trang callback hoặc trang hiển thị credential nếu không thật sự cần.
-- Dùng Content Security Policy để giới hạn nguồn script, frame, connect và image.
-- Kiểm soát thay đổi script bên thứ ba và dùng Subresource Integrity khi phù hợp.
-- Không đưa token vào DOM, data attribute, analytics event hoặc session replay.
-- Không truyền URL đầy đủ vào analytics.
-- Dùng `Referrer-Policy: no-referrer` trên trang nhạy cảm.
+- Do not load third-party scripts on callback pages or credential-displaying pages unless strictly required.
+- Use Content Security Policy to restrict script, frame, connect, and image sources.
+- Audit third-party script changes and use Subresource Integrity where appropriate.
+- Never place tokens in the DOM, data attributes, analytics events, or session replay.
+- Never pass full URLs into analytics.
+- Set `Referrer-Policy: no-referrer` on sensitive pages.
 
-CSP và SRI giúp giới hạn nguồn và tính toàn vẹn script, nhưng không thay thế việc tránh để token có thể truy cập từ JavaScript không cần thiết.
+CSP and SRI help constrain script sources and integrity, yet do not replace keeping tokens inaccessible from unnecessary JavaScript.
 
-## 6. Reverse proxy, load balancer, CDN, WAF và API gateway
+## 6. Reverse Proxies, Load Balancers, CDNs, WAFs, and API Gateways
 
-### 6.1. Vì sao hạ tầng trung gian có thể nhìn thấy token?
+### 6.1. Why Can Intermediary Infrastructure See Tokens?
 
-Trong kiến trúc phổ biến, request đi qua nhiều thành phần trước khi đến ứng dụng:
+In typical architectures, requests traverse multiple components before reaching the application:
 
 ~~~mermaid
 flowchart LR
@@ -269,79 +269,79 @@ flowchart LR
     E --> F["JWT Validator"]
 ~~~
 
-TLS bảo vệ dữ liệu trên đường truyền giữa các điểm kết thúc TLS. Tuy nhiên, tại mỗi thành phần terminate TLS, request có thể được đọc và xử lý ở dạng plaintext, bao gồm:
+TLS protects data in transit between TLS termination points. However, at each component terminating TLS, requests can be read and processed in plaintext, including:
 
-- URL và query string.
-- `Authorization` header.
-- `Cookie` và một số header tùy chỉnh.
-- Request body nếu hệ thống ghi body hoặc kiểm tra nội dung.
-- Response header như `Set-Cookie` hoặc response body nếu được capture.
+- URLs and query strings.
+- The `Authorization` header.
+- `Cookie` and certain custom headers.
+- Request bodies if the system logs bodies or inspects content.
+- Response headers like `Set-Cookie` or response bodies if captured.
 
-Nếu một proxy terminate TLS rồi mở kết nối TLS mới đến upstream, proxy vẫn có thể nhìn thấy dữ liệu giữa hai chặng.
+If a proxy terminates TLS and opens a new TLS connection upstream, the proxy can still inspect data between the two legs.
 
-### 6.2. Những vị trí thường ghi token
+### 6.2. Places That Commonly Log Tokens
 
-| Thành phần | Dữ liệu có thể bị ghi | Kiểm soát cần có |
+| Component | Data That May Be Logged | Required Controls |
 |---|---|---|
-| CDN | URL, query, request headers, cache key, security event. | Không cache credential; redaction query/header; giới hạn quyền xem log. |
-| WAF | Request URI, header, rule match, body sample. | Mask `Authorization`, `Cookie`, token parameters và dữ liệu nhạy cảm. |
-| Load balancer | Request line, header, backend selection, trace metadata. | Tắt header logging nhạy cảm; chỉ log trường allowlist. |
-| Reverse proxy | Request target, forwarded headers, upstream request/response. | Redact token và tránh dump request/response đầy đủ. |
-| API gateway | Authorization context, policy decision, request/response. | Không lưu raw token; log kết quả xác minh và subject đã chuẩn hóa khi cần. |
-| Application | Header, URL, exception, debug output. | Không log credential; không echo token trong lỗi. |
-| Service mesh | Header capture, access log, trace span. | Cấu hình header allowlist/denylist; kiểm tra telemetry mặc định. |
+| CDN | URL, query, request headers, cache keys, security events. | Never cache credentials; redact queries/headers; restrict log access. |
+| WAF | Request URI, headers, rule matches, body samples. | Mask `Authorization`, `Cookie`, token parameters, and sensitive data. |
+| Load balancer | Request line, headers, backend selection, trace metadata. | Disable sensitive header logging; log allowlisted fields only. |
+| Reverse proxy | Request target, forwarded headers, upstream requests/responses. | Redact tokens and avoid full request/response dumps. |
+| API gateway | Authorization context, policy decisions, requests/responses. | Never store raw tokens; log verification outcomes and normalized subjects as needed. |
+| Application | Headers, URLs, exceptions, debug output. | Never log credentials; never echo tokens in errors. |
+| Service mesh | Header capture, access logs, trace spans. | Configure header allowlists/denylists; audit default telemetry. |
 
-### 6.3. Không tự động forward Authorization đến mọi upstream
+### 6.3. Do Not Automatically Forward Authorization to All Upstreams
 
-Một proxy hoặc gateway có thể nhận token từ client rồi gọi dịch vụ khác. Không nên mặc định chuyển nguyên header `Authorization` đến mọi upstream.
+A proxy or gateway may receive a token from a client and call another service. Do not forward the raw `Authorization` header to every upstream by default.
 
-- Chỉ forward đến dịch vụ cần token đó và được phép nhận token.
-- Nếu dịch vụ downstream cần credential khác, dùng token exchange hoặc cơ chế service-to-service phù hợp.
-- Xóa header nhạy cảm trước khi chuyển đến origin không liên quan.
-- Không đưa token vào `X-Forwarded-*` hoặc custom header để “tiện debug”.
-- Kiểm soát các header do client tự gửi để tránh giả mạo metadata tin cậy.
-- Bảo đảm log ở cả gateway và upstream đều redacted.
+- Forward only to services that require that token and are authorized to receive it.
+- If downstream services need distinct credentials, use token exchange or an appropriate service-to-service mechanism.
+- Strip sensitive headers before forwarding to unrelated origins.
+- Never copy tokens into `X-Forwarded-*` or custom headers for "debugging convenience."
+- Sanitize client-supplied headers to prevent spoofing trusted metadata.
+- Ensure logs at both the gateway and upstream services are redacted.
 
-Việc một proxy được phép nhìn thấy token không có nghĩa mọi thành phần phía sau cũng cần quyền đó.
+Just because a proxy is authorized to see a token does not mean every downstream component needs that privilege.
 
-## 7. Log, tracing, APM và analytics
+## 7. Logs, Tracing, APM, and Analytics
 
-### 7.1. Token có thể lọt vào log ở đâu?
+### 7.1. Where Can Tokens Leak into Logs?
 
-Các hệ thống quan sát thường thu thập request để hỗ trợ điều tra và đo hiệu năng. Token có thể xuất hiện trong:
+Observability systems routinely collect requests for troubleshooting and performance measurement. Tokens can show up in:
 
-- Access log chứa request line và query.
-- Debug log in toàn bộ request headers.
-- Exception message chứa URL hoặc request object.
-- Trace span attribute như `http.url`, `url.full`, `http.request.header.authorization`.
-- APM transaction snapshot.
-- WAF forensic sample.
-- Crash report và browser telemetry.
-- Analytics event chứa `location.href`.
-- Support bundle hoặc bản dump khi điều tra sự cố.
+- Access logs recording request lines and queries.
+- Debug logs printing full request headers.
+- Exception messages containing URLs or request objects.
+- Trace span attributes like `http.url`, `url.full`, `http.request.header.authorization`.
+- APM transaction snapshots.
+- WAF forensic samples.
+- Crash reports and browser telemetry.
+- Analytics events containing `location.href`.
+- Support bundles or incident diagnostic dumps.
 
-Không chỉ application log mới cần redaction. Cần kiểm tra mọi collector, exporter, dashboard, archive, backup và nơi dữ liệu được gửi đến.
+Application logs are not the only place requiring redaction. Inspect every collector, exporter, dashboard, archive, backup, and destination receiving telemetry.
 
-### 7.2. Trường cần loại bỏ hoặc che
+### 7.2. Fields to Strip or Mask
 
-Các trường nhạy cảm nên được loại bỏ, che hoặc thay bằng giá trị không thể sử dụng lại:
+Sensitive fields should be stripped, masked, or replaced with non-reusable values:
 
-- `Authorization` và các header chứa bearer token.
-- `Cookie`, `Set-Cookie` và session identifiers.
-- Query parameter như `access_token`, `refresh_token`, `id_token`, `token`, `code`.
-- OAuth `state`, `code_verifier` hoặc thông tin liên quan đến giao dịch xác thực.
-- Request/response body có credential.
-- URL callback đầy đủ nếu chứa mã hoặc dữ liệu nhạy cảm.
+- `Authorization` and headers carrying bearer tokens.
+- `Cookie`, `Set-Cookie`, and session identifiers.
+- Query parameters such as `access_token`, `refresh_token`, `id_token`, `token`, `code`.
+- OAuth `state`, `code_verifier`, or authentication transaction details.
+- Request/response bodies containing credentials.
+- Full callback URLs if they hold codes or sensitive data.
 
-Ưu tiên cấu hình **allowlist trường được phép ghi** thay vì ghi tất cả rồi cố che các trường đã biết. Cách allowlist giảm rủi ro khi ứng dụng bổ sung một tham số mới mà pipeline redaction chưa nhận diện.
+Prefer configuring an **allowlist of permitted log fields** rather than logging everything and trying to mask known fields. Allowlisting reduces risk when the application introduces a new parameter not yet recognized by a redaction pipeline.
 
-OWASP Logging Cheat Sheet khuyến nghị không ghi trực tiếp access token và session identification values; nếu cần theo dõi tương quan, dùng giá trị đã được mask, sanitize hoặc hash theo chính sách phù hợp.
+The OWASP Logging Cheat Sheet recommends against directly logging access tokens and session identification values; when correlation is needed, use masked, sanitized, or hashed values per policy.
 
-### 7.3. Correlation ID thay cho token
+### 7.3. Correlation IDs Instead of Tokens
 
-Để liên kết log giữa các dịch vụ, dùng correlation ID hoặc trace ID ngẫu nhiên, không dùng bearer token làm request ID.
+To correlate logs across services, use a random correlation ID or trace ID—never use a bearer token as a request ID.
 
-Ví dụ log an toàn:
+Safe log example:
 
 ~~~json
 {
@@ -354,79 +354,79 @@ Ví dụ log an toàn:
 }
 ~~~
 
-Không ghi nguyên token, authorization header hoặc plaintext. Nếu cần phân biệt các sự kiện của cùng một token trong điều tra, có thể tạo fingerprint bằng HMAC với khóa log riêng được bảo vệ. Fingerprint chỉ hỗ trợ tương quan, không phải bằng chứng xác minh token và không nên dùng làm metric label có cardinality cao.
+Never log the full token, authorization header, or plaintext. If correlating events for the same token is needed during investigations, compute an HMAC fingerprint using a protected, dedicated log key. Fingerprints assist correlation only—they are not proof of token verification and should not be used as high-cardinality metric labels.
 
-### 7.4. Giới hạn truy cập log và trace
+### 7.4. Restrict Access to Logs and Traces
 
-- Chỉ nhóm cần thiết mới được đọc log chứa metadata bảo mật.
-- Áp dụng phân quyền, audit truy cập và thời hạn lưu trữ.
-- Bảo vệ log khi truyền đến hệ thống tập trung.
-- Kiểm soát nhà cung cấp APM/analytics và vị trí lưu trữ dữ liệu.
-- Tắt capture request/response body nếu không cần.
-- Kiểm tra export, backup và support bundle có giữ dữ liệu nhạy cảm hay không.
-- Có quy trình xử lý nếu token đã lọt vào log: thu hồi token, giới hạn truy cập và xóa/expire bản sao theo chính sách lưu trữ.
+- Only teams that need them should read logs containing security metadata.
+- Enforce access control, access auditing, and retention limits.
+- Protect logs in transit to centralized logging systems.
+- Audit APM/analytics vendors and data residency locations.
+- Disable request/response body capture unless needed.
+- Verify whether exports, backups, and support bundles retain sensitive data.
+- Maintain a runbook for tokens leaked into logs: revoke tokens, restrict access, and purge/expire copies per retention policy.
 
-## 8. Cookie và header forwarding
+## 8. Cookies and Header Forwarding
 
-Token có thể được gửi trong header hoặc cookie tùy kiến trúc. Cả hai cách đều cần bảo vệ ở tầng proxy và application.
+Tokens may travel in headers or cookies depending on architecture. Both require protection at the proxy and application layers.
 
-### 8.1. Authorization header
+### 8.1. Authorization Header
 
-Nếu dùng bearer token trong `Authorization`:
+If using bearer tokens in `Authorization`:
 
-- Chỉ gửi qua HTTPS.
-- Không đưa header vào access log, trace hoặc analytics.
-- Không forward qua domain/origin không tin cậy.
-- Không copy header vào error report hoặc diagnostic dump.
-- Hạn chế số thành phần terminate TLS có quyền đọc token.
+- Send over HTTPS only.
+- Exclude the header from access logs, traces, and analytics.
+- Never forward across untrusted domains/origins.
+- Never copy the header into error reports or diagnostic dumps.
+- Minimize the number of TLS-terminating components permitted to read the token.
 
-### 8.2. Cookie
+### 8.2. Cookies
 
-Nếu hệ thống đặt token hoặc session credential trong cookie, trình duyệt có thể tự động gửi cookie theo domain/path và thuộc tính cookie.
+If the system puts tokens or session credentials in cookies, browsers may automatically send cookies according to domain/path and cookie attributes.
 
-Các thuộc tính thường cần xem xét:
+Attributes requiring review:
 
-- `Secure`: chỉ gửi cookie qua kênh bảo mật.
-- `HttpOnly`: ngăn JavaScript thông thường đọc cookie.
-- `SameSite`: kiểm soát một phần việc gửi cookie trong ngữ cảnh cross-site.
-- `Domain` và `Path`: thu hẹp phạm vi gửi cookie.
-- `Max-Age`/`Expires`: giới hạn thời gian tồn tại.
+- `Secure`: sends cookie only over secure channels.
+- `HttpOnly`: blocks normal JavaScript from reading cookies.
+- `SameSite`: partially governs cookie sending in cross-site contexts.
+- `Domain` and `Path`: narrow cookie transmission scope.
+- `Max-Age`/`Expires`: bound retention lifetime.
 
-Các thuộc tính này không ngăn proxy hoặc server nhận cookie ghi nó vào log. Vì vậy `Cookie` và `Set-Cookie` cũng phải được redaction. Cookie tự động gửi kèm request còn tạo rủi ro CSRF nếu thiết kế không có biện pháp phù hợp.
+These attributes do not stop proxies or servers receiving the cookie from logging it. Hence `Cookie` and `Set-Cookie` must also be redacted. Automatically sent cookies also introduce CSRF risks if the design lacks appropriate defenses.
 
-### 8.3. Header forwarding và trust boundary
+### 8.3. Header Forwarding and Trust Boundaries
 
-Khi proxy chuyển request:
+When proxies forward requests:
 
-- Xác định header nào được giữ, xóa hoặc tạo lại.
-- Không tin `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto` do client tự gửi nếu chưa được proxy tin cậy chuẩn hóa.
-- Không forward `Authorization` hoặc `Cookie` sang upstream không cần chúng.
-- Xóa header chẩn đoán hoặc header nội bộ do client giả mạo.
-- Dùng TLS giữa các chặng khi dữ liệu nhạy cảm đi qua mạng.
-- Ghi rõ thành phần nào terminate TLS và thành phần nào được phép nhìn thấy token.
+- Define which headers are preserved, stripped, or regenerated.
+- Do not trust client-supplied `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto` unless normalized by trusted proxies.
+- Do not forward `Authorization` or `Cookie` to upstreams that do not need them.
+- Strip diagnostic or internal headers spoofed by clients.
+- Use TLS between hops when sensitive data traverses the network.
+- Document explicitly which components terminate TLS and which are authorized to inspect tokens.
 
-## 9. Cache và các điểm lưu tạm
+## 9. Caches and Temporary Stores
 
-Một token hoặc URL chứa token có thể bị lưu ngoài ý muốn trong cache hoặc kho trung gian.
+Tokens or URLs containing tokens can be unintentionally stored in caches or intermediate queues.
 
-Cần xem xét:
+Examine:
 
-- Browser cache và history.
-- CDN cache key có chứa query string.
-- Reverse proxy cache.
-- Shared cache giữa các người dùng.
-- Service worker cache.
-- Cache của ứng dụng hoặc thư viện HTTP.
-- Message broker, retry queue và dead-letter queue.
-- Database snapshot, backup và support export.
+- Browser caches and history.
+- CDN cache keys containing query strings.
+- Reverse proxy caches.
+- Shared caches across users.
+- Service worker caches.
+- Application or HTTP client library caches.
+- Message brokers, retry queues, and dead-letter queues.
+- Database snapshots, backups, and support exports.
 
-Với response chứa thông tin xác thực hoặc dữ liệu nhạy cảm, cân nhắc `Cache-Control: no-store` theo giao thức và threat model. Không cấu hình cache key dựa trên bearer token rồi lưu token trong metadata. Không đưa token vào message name, routing key hoặc dead-letter reason.
+For responses carrying authentication details or sensitive data, consider `Cache-Control: no-store` per protocol and threat model. Never build cache keys from bearer tokens and store tokens in metadata. Never place tokens into message names, routing keys, or dead-letter reasons.
 
-`no-store` là chỉ thị cho cache HTTP, không phải lệnh xóa mọi bản sao. Nó không xóa browser history, access log, trace hoặc dữ liệu đã được bên thứ ba thu thập.
+`no-store` is a directive for HTTP caches, not a command erasing every copy. It does not clear browser history, access logs, traces, or data already collected by third parties.
 
-## 10. Thiết kế một luồng truyền token ít rò rỉ
+## 10. Designing a Low-Leakage Token Transport Flow
 
-Ví dụ luồng API:
+Example API flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -437,46 +437,46 @@ sequenceDiagram
     participant R as Resource
 
     C->>P: HTTPS request + Authorization: Bearer token
-    Note over P: Redact Authorization trong access log
-    P->>A: Forward chỉ đến upstream được phép
-    Note over A: Không ghi token vào log/trace
-    A->>V: Xác minh token trong memory
-    V-->>A: Claims đã xác minh hoặc lỗi chung
-    A->>R: Thực hiện policy/authorization
-    R-->>C: Response không chứa token
+    Note over P: Redact Authorization in access logs
+    P->>A: Forward only to authorized upstream
+    Note over A: Do not log token in logs/traces
+    A->>V: Verify token in memory
+    V-->>A: Verified claims or generic error
+    A->>R: Enforce policy/authorization
+    R-->>C: Response containing no token
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-1. Client gửi token trong `Authorization` header qua HTTPS.
-2. Proxy chỉ forward header đến upstream cần xác minh token.
-3. Proxy và application redaction header trước khi ghi log hoặc trace.
-4. Validator xác minh token trong memory, không lưu raw token vào cache/log.
-5. Application kiểm tra authorization theo claims và policy hiện tại.
-6. Response không echo token hoặc dữ liệu credential.
-7. Monitoring dùng request ID/trace ID thay cho token.
+1. Client sends the token in the `Authorization` header over HTTPS.
+2. Proxy forwards the header only to upstreams needing to verify the token.
+3. Proxy and application redact the header before logging or tracing.
+4. Validator verifies the token in memory without storing raw tokens in caches/logs.
+5. Application enforces authorization based on claims and current policy.
+6. Responses do not echo tokens or credential material.
+7. Monitoring uses request IDs/trace IDs instead of tokens.
 
-Với OAuth browser flow, dùng Authorization Code với PKCE; không đặt access token trong URL. Trang callback không tải third-party resource không cần thiết và áp dụng Referrer-Policy phù hợp.
+For OAuth browser flows, use Authorization Code with PKCE; keep access tokens out of URLs. Callback pages avoid unnecessary third-party resources and apply an appropriate `Referrer-Policy`.
 
-## 11. Xử lý khi phát hiện token đã bị lộ
+## 11. Responding When a Token Is Found Exposed
 
-Khi phát hiện token trong URL, log, trace hoặc hệ thống bên thứ ba:
+When a token is discovered in URLs, logs, traces, or third-party systems:
 
-1. **Xác định loại credential:** access token, refresh token, authorization code hay session cookie.
-2. **Xác định phạm vi:** token nào, subject/client/issuer nào, thời gian bắt đầu và các hệ thống đã nhận dữ liệu.
-3. **Đánh giá khả năng sử dụng:** thời hạn, audience, scope, sender constraint nếu có, và token còn active hay không.
-4. **Thu hồi phù hợp:** revoke token/session/token family hoặc khóa liên quan theo phạm vi sự cố.
-5. **Chặn rò rỉ tiếp diễn:** sửa cấu hình URL, proxy log, referrer policy, APM capture hoặc analytics.
-6. **Giới hạn bản sao:** hạn chế quyền đọc log/trace, xóa hoặc expire dữ liệu theo chính sách và yêu cầu pháp lý.
-7. **Kiểm tra dấu hiệu sử dụng trái phép:** xem xét request sử dụng token từ nguồn hoặc thời điểm bất thường.
-8. **Cấp lại credential:** chỉ sau khi nguyên nhân lộ đã được khắc phục và trạng thái tài khoản được xác nhận.
-9. **Xác minh:** thử lại end-to-end để bảo đảm token mới không xuất hiện ở URL, log hoặc trace.
+1. **Identify credential type:** access token, refresh token, authorization code, or session cookie.
+2. **Determine scope:** which tokens, subjects/clients/issuers, start time, and which systems received the data.
+3. **Assess usability:** expiration, audience, scope, sender constraint if any, and whether the token is still active.
+4. **Revoke appropriately:** revoke the token/session/token family or related keys based on incident scope.
+5. **Stop ongoing leakage:** fix URL construction, proxy logging, referrer policy, APM capture, or analytics.
+6. **Contain copies:** restrict log/trace read access, and delete or expire data per policy and legal requirements.
+7. **Check for unauthorized use:** inspect requests using the token from unusual sources or times.
+8. **Re-issue credentials:** only after the root cause of exposure is fixed and account status is verified.
+9. **Verify:** re-test end-to-end to ensure new tokens never appear in URLs, logs, or traces.
 
-Không chỉ xóa token khỏi URL hiện tại rồi coi sự cố đã kết thúc. Các bản sao có thể còn trong browser history, proxy log, telemetry, backup hoặc hệ thống của bên thứ ba.
+Do not merely remove the token from the current URL and consider the incident resolved. Copies may persist in browser history, proxy logs, telemetry, backups, or third-party systems.
 
-## 12. Mã giả redaction trước khi ghi log
+## 12. Pseudocode for Redaction Before Logging
 
-Mã giả sau minh họa nguyên tắc lọc dữ liệu nhạy cảm trước khi log. Đây không phải API của một thư viện cụ thể.
+The following pseudocode illustrates principles for filtering sensitive data before logging. It does not represent a specific library API.
 
 ~~~text
 function build_safe_request_log(request, correlation_id):
@@ -503,71 +503,71 @@ function log_validation_result(result, correlation_id):
     })
 ~~~
 
-Trong triển khai thực tế:
+In real implementations:
 
-- Ưu tiên allowlist header và URL field cần thiết.
-- Không chỉ redaction một danh sách query parameter cố định nếu ứng dụng có thể thêm tên credential khác.
-- Không log raw request object hoặc exception chứa request URL.
-- Đảm bảo redaction xảy ra trước khi dữ liệu được gửi đến collector.
-- Kiểm thử redaction ở proxy, application, APM, WAF và analytics; không chỉ kiểm thử một logger.
-- `reason_code` nội bộ không nên được trả nguyên vẹn cho client.
+- Prefer allowlisting essential headers and URL fields.
+- Do not rely solely on redacting a fixed list of query parameters if the app might introduce new credential parameter names.
+- Never log raw request objects or exceptions containing request URLs.
+- Ensure redaction occurs before data is shipped to collectors.
+- Test redaction across proxies, applications, APMs, WAFs, and analytics; do not test just a single logger.
+- Internal `reason_code` values should not be returned verbatim to clients.
 
-## 13. Ma trận kiểm thử các điểm làm lộ token
+## 13. Token Leakage Test Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Access token được truyền trong Authorization header qua HTTPS. | Được xử lý theo policy; header không xuất hiện trong log/trace. |
-| Access token xuất hiện trong query string. | Client/endpoint không sử dụng cách truyền này; request bị từ chối hoặc xử lý theo policy bảo mật. |
-| Trang callback chứa authorization code trong query. | Callback tối giản, không tải third-party script, log redacted và code được xử lý một lần. |
-| URL nguồn có query nhạy cảm và trang dùng `strict-origin-when-cross-origin`. | Kiểm thử xác nhận request cùng origin có thể mang full referrer; không dựa vào policy này để bảo vệ token URL. |
-| Trang nhạy cảm dùng `Referrer-Policy: no-referrer`. | Request phát sinh từ trang không gửi Referer. |
-| Redirect từ callback sang URL sạch. | Token/code không xuất hiện trong log; kiểm tra browser history và callback handling riêng. |
-| CDN/WAF ghi request URI. | Query nhạy cảm không được ghi hoặc đã được loại bỏ. |
-| Reverse proxy ghi request headers. | Authorization/Cookie/Set-Cookie được redacted. |
-| APM capture HTTP spans. | Không có bearer token, cookie hoặc URL query credential trong span attributes. |
-| Analytics thu thập page URL. | Query/fragment nhạy cảm không được gửi. |
-| Third-party script chạy trên callback page. | Không có script không cần thiết; CSP và referrer policy giới hạn rủi ro. |
-| Cookie chứa session credential. | Cookie flags phù hợp và giá trị cookie không xuất hiện trong log. |
-| Cache nhận response nhạy cảm. | Cache policy được cấu hình phù hợp; không lưu credential ngoài ý muốn. |
-| Token đã lọt vào log. | Có quy trình revoke, giới hạn truy cập và xử lý bản sao. |
-| Nhiều tầng proxy cùng ghi log. | Redaction được xác minh ở từng tầng, không chỉ ở application. |
+| Access token sent in `Authorization` header over HTTPS. | Handled per policy; header never appears in logs/traces. |
+| Access token appears in query string. | Clients/endpoints reject this transport; request denied or handled per security policy. |
+| Callback page contains authorization code in query. | Minimal callback, no third-party scripts loaded, redacted logs, and code processed once. |
+| Source URL has sensitive query and page uses `strict-origin-when-cross-origin`. | Test confirms same-origin requests can still carry full referrer; do not rely on this policy to protect URL tokens. |
+| Sensitive page uses `Referrer-Policy: no-referrer`. | Requests originating from the page omit `Referer`. |
+| Redirect from callback to clean URL. | Token/code does not appear in logs; verify browser history and callback handling separately. |
+| CDN/WAF logs request URI. | Sensitive query parameters are omitted or stripped. |
+| Reverse proxy logs request headers. | `Authorization`/`Cookie`/`Set-Cookie` are redacted. |
+| APM captures HTTP spans. | No bearer tokens, cookies, or URL query credentials in span attributes. |
+| Analytics collects page URLs. | Sensitive queries/fragments are not transmitted. |
+| Third-party script runs on callback page. | No unnecessary scripts present; CSP and referrer policy mitigate risk. |
+| Cookie holds session credential. | Proper cookie flags applied and cookie values absent from logs. |
+| Cache receives sensitive response. | Cache policy configured appropriately; credentials are not unintentionally stored. |
+| Token leaked into logs. | Procedures exist to revoke, restrict access, and handle copies. |
+| Multiple proxy tiers log concurrently. | Redaction verified at every tier, not only at the application. |
 
-## 14. Checklist thiết kế và vận hành
+## 14. Design and Operations Checklist
 
-- [ ] Không truyền access token hoặc refresh token trong URI query parameter.
-- [ ] Không dùng fragment như một nơi lưu token lâu dài.
-- [ ] Dùng Authorization header qua HTTPS hoặc cơ chế truyền credential được profile cho phép.
-- [ ] Callback page không tải third-party script/analytics không cần thiết.
-- [ ] Referrer-Policy phù hợp; trang nhạy cảm cân nhắc `no-referrer`.
-- [ ] Không dựa vào redirect hoặc `history.replaceState` để xóa mọi bản sao URL.
-- [ ] CDN, WAF, load balancer, proxy và gateway đã redaction query/header nhạy cảm.
-- [ ] Authorization, Cookie và Set-Cookie không xuất hiện trong log/trace.
-- [ ] APM, analytics, crash reporting và session replay không thu thập credential.
-- [ ] Không forward token đến upstream không cần hoặc không tin cậy.
-- [ ] Cookie được cấu hình Secure, HttpOnly, SameSite và phạm vi Domain/Path phù hợp nếu sử dụng.
-- [ ] Cache policy phù hợp cho response nhạy cảm.
-- [ ] Log dùng correlation ID thay cho token.
-- [ ] Có runbook xử lý token lộ và kiểm thử end-to-end trên toàn bộ đường truyền.
+- [ ] Do not pass access tokens or refresh tokens in URI query parameters.
+- [ ] Do not use fragments as a long-term token store.
+- [ ] Use the `Authorization` header over HTTPS or a profile-permitted credential transport.
+- [ ] Callback pages load no unnecessary third-party scripts/analytics.
+- [ ] Configure appropriate `Referrer-Policy`; consider `no-referrer` on sensitive pages.
+- [ ] Do not rely on redirects or `history.replaceState` to erase all URL copies.
+- [ ] CDN, WAF, load balancers, proxies, and gateways redact sensitive queries/headers.
+- [ ] `Authorization`, `Cookie`, and `Set-Cookie` never appear in logs/traces.
+- [ ] APM, analytics, crash reporting, and session replay collect no credentials.
+- [ ] Never forward tokens to unnecessary or untrusted upstreams.
+- [ ] Configure `Secure`, `HttpOnly`, `SameSite`, and proper `Domain`/`Path` scope when cookies are used.
+- [ ] Apply appropriate cache policies to sensitive responses.
+- [ ] Logs use correlation IDs instead of tokens.
+- [ ] Maintain an exposed-token runbook and run end-to-end tests across the entire path.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao access token trong query string có thể bị lộ dù request dùng HTTPS?
-2. Browser history và fragment có thể giữ lại thông tin gì?
-3. Fragment khác query string như thế nào về việc gửi trong HTTP request?
-4. Vì sao `strict-origin-when-cross-origin` vẫn có thể gửi query trong Referer ở request cùng origin?
-5. Khi nào nên dùng `Referrer-Policy: no-referrer`?
-6. Vì sao redirect sang URL sạch không xóa chắc chắn browser history và proxy log?
-7. Reverse proxy hoặc WAF có thể nhìn thấy token trong những trường hợp nào?
-8. Vì sao APM và distributed tracing cần redaction riêng?
-9. Vì sao không nên forward Authorization header đến mọi upstream?
-10. `Cache-Control: no-store` có thể và không thể bảo vệ những nơi nào?
-11. Khi token đã lọt vào log, vì sao cần xem xét revoke thay vì chỉ xóa log?
-12. Cần kiểm thử những tầng nào để chứng minh token không xuất hiện trong URL, Referer, log và trace?
+1. Why can an access token in a query string leak even when the request uses HTTPS?
+2. What information can browser history and fragments retain?
+3. How do fragments differ from query strings regarding transmission in HTTP requests?
+4. Why can `strict-origin-when-cross-origin` still send queries in `Referer` on same-origin requests?
+5. When should `Referrer-Policy: no-referrer` be used?
+6. Why does redirecting to a clean URL not reliably erase browser history and proxy logs?
+7. Under what circumstances can a reverse proxy or WAF see a token?
+8. Why do APM and distributed tracing require dedicated redaction?
+9. Why should the `Authorization` header not be forwarded to every upstream?
+10. What can and cannot `Cache-Control: no-store` protect?
+11. When a token leaks into logs, why should revocation be considered rather than merely deleting logs?
+12. Which tiers must be tested to prove tokens do not appear in URLs, `Referer`, logs, and traces?
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [RFC 6750 – OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): phương thức truyền bearer token qua Authorization header và cảnh báo về URI query parameter (§2.1, §2.3).
-- [RFC 9700 – Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html): credential leakage qua browser history (§4.3), access token không được truyền trong URI query parameter (§4.3.2), bảo vệ redirect-based flows và open redirectors.
-- [W3C Referrer Policy](https://www.w3.org/TR/referrer-policy/): các chính sách `no-referrer`, `same-origin`, `strict-origin-when-cross-origin`, `unsafe-url` và thuật toán tạo Referer.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu không nên ghi trực tiếp vào log, bao gồm access token và session identifiers.
-- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): semantics của HTTP request headers, gồm Referer.
+- [RFC 6750 – OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): bearer token transmission via `Authorization` header and warnings on URI query parameters (§2.1, §2.3).
+- [RFC 9700 – Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html): credential leakage via browser history (§4.3), prohibition on transmitting access tokens in URI query parameters (§4.3.2), protecting redirect-based flows, and open redirectors.
+- [W3C Referrer Policy](https://www.w3.org/TR/referrer-policy/): `no-referrer`, `same-origin`, `strict-origin-when-cross-origin`, `unsafe-url` policies, and the Referer generation algorithm.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data that should never be logged directly, including access tokens and session identifiers.
+- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): semantics of HTTP request headers, including `Referer`.

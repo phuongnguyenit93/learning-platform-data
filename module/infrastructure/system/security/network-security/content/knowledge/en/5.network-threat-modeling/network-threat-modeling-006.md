@@ -1,261 +1,261 @@
-# Tampering trên đường truyền: mô hình hóa nguy cơ và thiết kế phòng vệ
+# Tampering in Transit: Threat Modeling and Defense Design
 
-## 1. Tampering trên đường truyền là gì?
+## 1. What Is Tampering in Transit?
 
-Trong **threat modeling mạng**, **tampering** là hành vi sửa đổi dữ liệu hoặc trạng thái ngoài ý muốn của bên có thẩm quyền. **Tampering trên đường truyền (in-transit tampering)** tập trung vào việc kẻ tấn công làm thay đổi nội dung, thứ tự, đích đến hoặc ngữ nghĩa của thông điệp khi nó di chuyển giữa các thành phần của hệ thống. Đối tượng cần bảo vệ có thể là một gói tin, bản ghi giao thức, yêu cầu API, thông điệp giữa hai dịch vụ hoặc dữ liệu điều khiển mạng.
+In **network threat modeling**, **tampering** is the modification of data or state outside the intent of an authorized party. **In-transit tampering** focuses on an attacker altering the content, order, destination, or semantics of messages as they travel between system components. The protected object may be a packet, protocol record, API request, inter-service message, or network control data.
 
-Trong mô hình **STRIDE**, chữ **T – Tampering** nhấn mạnh thuộc tính **integrity (tính toàn vẹn)**. Đích của phòng vệ là để người nhận **phát hiện hoặc ngăn chặn sự thay đổi trái phép**, và trong nhiều trường hợp phải xác minh **ai là bên gửi hợp lệ**. Đường truyền còn phải bảo vệ tính mới của thông điệp (freshness) nếu việc phát lại một thông điệp cũ gây ra tác dụng không mong muốn.
+In the **STRIDE** model, **T – Tampering** emphasizes **integrity**. The defense goal is for the recipient to **detect or prevent unauthorized modification**, and in many cases verify **who the legitimate sender is**. The transport path must also protect message freshness if replaying an old message causes unintended side effects.
 
-Ví dụ đơn giản:
+A simple example:
 
-> Dịch vụ A gửi thông điệp “chuyển 100.000 VND tới tài khoản X”. Nếu một thành phần trung gian thay số tiền thành 1.000.000 VND hoặc thay tài khoản nhận trước khi dịch vụ B xử lý, đây là nguy cơ tampering. Nếu B không kiểm chứng tính toàn vẹn và quyền thực hiện nghiệp vụ, hậu quả có thể là sai lệch giao dịch.
+> Service A sends a message "transfer 100,000 VND to account X." If an intermediary component changes the amount to 1,000,000 VND or changes the recipient account before Service B processes it, this is a tampering threat. If B does not verify integrity and business authorization, the result can be a corrupted transaction.
 
-Không phải mọi sự cố trong mạng đều là tampering:
+Not every network incident is tampering:
 
-| Hiện tượng | Phân loại / quan hệ với tampering |
+| Phenomenon | Classification / relation to tampering |
 | --- | --- |
-| Nghe lén lưu lượng nhưng không sửa nội dung | Chủ yếu là **Information Disclosure** (lộ thông tin) trong STRIDE |
-| Giả danh máy chủ hoặc giả địa chỉ MAC | Chủ yếu là **Spoofing**; có thể tạo điều kiện để sửa dữ liệu |
-| Sửa giá trị trường JSON, header HTTP hoặc bản ghi DNS | **Tampering** nếu sự thay đổi vượt ngoài hành vi được cho phép |
-| Chặn hoặc làm rớt mọi gói tin | Chủ yếu là **Denial of Service**; có thể đi kèm hành vi chặn/sửa có chọn lọc |
-| Gửi lại một yêu cầu đã hợp lệ để tạo giao dịch lần hai | **Replay**: vi phạm tính mới và ngữ nghĩa nghiệp vụ; cần phòng vệ bổ sung ngoài tính toàn vẹn của từng thông điệp |
-| Proxy hợp lệ chuẩn hóa header theo thiết kế | Có thể là biến đổi **được phép**; threat modeling phải xác định ai được sửa trường nào |
+| Eavesdropping traffic without altering content | Primarily **Information Disclosure** in STRIDE |
+| Impersonating a server or forging a MAC address | Primarily **Spoofing**; may create conditions to modify data |
+| Altering JSON field values, HTTP headers, or DNS records | **Tampering** if the change exceeds permitted behavior |
+| Blocking or dropping all packets | Primarily **Denial of Service**; may accompany selective blocking/editing |
+| Resending a previously valid request to trigger a transaction twice | **Replay**: violates freshness and business semantics; requires protections beyond per-message integrity |
+| Legitimate proxy normalizing headers by design | Can be an **authorized** transformation; threat modeling must specify who may edit which fields |
 
-Trong module **SECURITY_NETWORK_SECURITY**, chủ đề này kết nối kiến thức về phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, DNS, Wi-Fi và bảo mật đám mây. Một kiến trúc an toàn cần biết **nơi nào có thể sửa thông điệp, bên nào được phép sửa, cách phát hiện sửa đổi trái phép và phạm vi mà mỗi cơ chế bảo vệ thực sự bao phủ**.
+In the **SECURITY_NETWORK_SECURITY** module, this topic connects knowledge of network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS, Wi-Fi, and cloud security. A secure architecture must know **where messages can be modified, who is permitted to modify them, how unauthorized changes are detected, and the exact scope each safeguard covers**.
 
-## 2. Tampering xảy ra ở đâu trên hành trình dữ liệu?
+## 2. Where Does Tampering Occur Along the Data Journey?
 
-Xét luồng điển hình:
+Consider a typical flow:
 
 ~~~mermaid
 flowchart LR
-    C["Thiết bị người dùng"] -->|"HTTPS qua Internet"| E["Load balancer / API gateway"]
-    E -->|"Kết nối nội bộ"| A["Dịch vụ ứng dụng"]
-    A -->|"Kết nối dịch vụ"| B["Dịch vụ xử lý giao dịch"]
-    B -->|"Kết nối tới dữ liệu"| D[("Cơ sở dữ liệu")]
+    C["User device"] -->|"HTTPS over Internet"| E["Load balancer / API gateway"]
+    E -->|"Internal connection"| A["Application service"]
+    A -->|"Service connection"| B["Transaction service"]
+    B -->|"Data connection"| D[("Database")]
 ~~~
 
-Mỗi đoạn kết nối (*hop*) có thể có phương thức bảo vệ khác nhau:
+Each connection segment (*hop*) may have different protections:
 
-1. **Từ thiết bị đến mạng truy cập:** Wi-Fi giả mạo, switch không được quản lý, kẻ nghe lén cùng mạng hoặc cấu hình cổng sai có thể tạo cơ hội can thiệp. WPA2/WPA3, 802.1X hoặc MACsec bảo vệ những phạm vi khác nhau.
-2. **Mạng nội bộ, ISP và Internet:** Định tuyến sai, DNS bị can thiệp, thiết bị trung gian hoặc đường truyền plaintext có thể ảnh hưởng tới tính toàn vẹn của dữ liệu.
-3. **Điểm kết thúc TLS:** Load balancer hoặc API gateway có thể giải mã HTTPS hợp lệ để áp dụng chính sách. Kết nối **sau điểm kết thúc TLS** cần được đánh giá riêng; TLS từ trình duyệt tới gateway không tự bảo vệ đoạn gateway → backend.
-4. **Các dịch vụ nội bộ:** Service mesh, proxy, hàng đợi và các dịch vụ bên thứ ba có thể chuyển đổi thông điệp. Cần xác định ranh giới tin cậy, quyền sửa dữ liệu và cách kiểm tra lại tính toàn vẹn.
-5. **Tầng ứng dụng:** Dữ liệu vẫn có thể bị sửa bởi người dùng không có quyền, dịch vụ bị chiếm quyền hoặc logic nghiệp vụ thiếu kiểm tra, ngay cả khi mọi hop đều dùng TLS.
+1. **Device to access network:** rogue Wi-Fi, unmanaged switches, same-network eavesdroppers, or misconfigured ports can create tampering opportunities. WPA2/WPA3, 802.1X, or MACsec protect different scopes.
+2. **Internal networks, ISPs, and the Internet:** misrouting, compromised DNS, intermediary gear, or plaintext links can affect data integrity.
+3. **TLS termination points:** load balancers or API gateways may legitimately decrypt HTTPS to enforce policies. Connections **beyond the TLS termination point** must be evaluated separately; TLS from browser to gateway does not protect the gateway → backend leg.
+4. **Internal services:** service meshes, proxies, queues, and third-party services may transform messages. Specify trust boundaries, modification permissions, and how integrity is re-verified.
+5. **Application layer:** data can still be modified by unauthorized users, compromised services, or flawed business logic lacking checks, even when every hop uses TLS.
 
-**Phân biệt quan trọng:** Kẻ tấn công kiểm soát tuyến đường hoặc nghe được gói tin chưa chắc đã sửa được thông điệp mà không bị phát hiện. Nếu client thực sự xác minh chứng chỉ và máy chủ dùng TLS được cấu hình đúng, cơ chế xác thực và kiểm tra toàn vẹn của TLS sẽ ngăn việc sửa bản ghi TLS một cách âm thầm bởi kẻ đứng giữa. Ngược lại, một endpoint hợp lệ nhưng bị xâm nhập vẫn có thể tự tạo hoặc sửa thông điệp trước khi mã hóa.
+**Key distinction:** an attacker who controls a route or sniffs packets cannot necessarily alter messages undetected. If the client properly verifies certificates and the server runs properly configured TLS, TLS authentication and integrity checks prevent silent modification of TLS records by a man-in-the-middle. Conversely, a compromised legitimate endpoint can craft or alter messages before encryption.
 
-### Ranh giới tin cậy (trust boundary)
+### Trust Boundaries
 
-**Trust boundary** là vị trí mà giả định về danh tính, quyền hạn hoặc cơ chế bảo vệ thay đổi, ví dụ:
+A **trust boundary** is where assumptions about identity, privilege, or protection mechanisms change, for example:
 
-- Thiết bị không được quản lý → mạng doanh nghiệp.
-- Internet → vùng DMZ/API gateway.
-- API gateway → mạng dịch vụ nội bộ.
-- Dịch vụ đơn hàng → dịch vụ thanh toán.
-- Mạng công ty → nhà cung cấp dịch vụ đám mây.
+- Unmanaged device → enterprise network.
+- Internet → DMZ/API gateway.
+- API gateway → internal service network.
+- Order service → payment service.
+- Corporate network → cloud service provider.
 
-Đừng giả định “đã ở trong mạng nội bộ thì dữ liệu đáng tin”. Hãy xét **danh tính của từng bên**, quyền tạo/sửa thông điệp và khả năng kiểm chứng ở điểm nhận.
+Never assume "once inside the internal network, data is trustworthy." Examine **each party's identity**, permission to create/modify messages, and verification capability at the receiving point.
 
-## 3. Các đường tấn công liên quan đến sửa đổi dữ liệu khi truyền
+## 3. Attack Vectors Related to Modifying Data in Transit
 
-| Bề mặt | Cách nguy cơ hình thành | Dấu hiệu / tác động | Giới hạn cần hiểu |
+| Surface | How the threat forms | Indicators / impact | Limitations to understand |
 | --- | --- | --- | --- |
-| **ARP spoofing / ARP poisoning** trên IPv4 LAN | Kẻ tấn công làm sai ánh xạ IP–MAC để chuyển lưu lượng qua thiết bị của mình | Lưu lượng đi sai MAC/port; nguy cơ nghe lén hoặc can thiệp dữ liệu không được bảo vệ | Thao túng ARP **không tự phá được TLS** đã xác minh đúng |
-| **DHCP giả mạo** | Cấp gateway/DNS độc hại cho thiết bị | Máy gửi lưu lượng qua điểm trung gian ngoài ý muốn | Cần đánh giá mức độ tin cậy của cấu hình mạng và cơ chế xác thực tầng cao |
-| **DNS poisoning / giả mạo DNS** | Trả bản ghi DNS sai làm người dùng đến địa chỉ không mong muốn | Kết nối tới IP lạ, máy chủ giả, thất bại xác minh TLS | DNS bị đổi **không có nghĩa** client TLS sẽ chấp nhận máy chủ giả |
-| **Plaintext HTTP hoặc giao thức không xác thực toàn vẹn** | Thiết bị giữa đường thay đổi body, URL, header, mã lệnh hoặc phản hồi | Nội dung trả về sai, chuyển hướng bất thường, dữ liệu nghiệp vụ bị sửa | Mã hóa đường truyền cùng xác minh danh tính là kiểm soát quan trọng |
-| **TLS cấu hình sai** | Client bỏ qua kiểm tra certificate/hostname, cho phép fallback xuống HTTP hoặc tin CA không phù hợp | Endpoint giả có thể được chấp nhận và giải mã/sửa dữ liệu | Chỉ “thấy biểu tượng HTTPS” là chưa đủ để kết luận toàn bộ luồng an toàn |
-| **Proxy/gateway hoặc sidecar bị chiếm quyền** | Thành phần có quyền giải mã và chuyển tiếp sửa request/response | Chênh lệch giữa bản gốc và dữ liệu backend nhận, giao dịch sai | TLS hop-to-hop không tự bảo vệ dữ liệu khỏi chính endpoint trung gian hợp lệ |
-| **Chuyển hướng định tuyến / BGP hijack** | Dữ liệu bị đưa qua tuyến đường hoặc mạng ngoài ý muốn | Route bất thường, tăng độ trễ, lưu lượng bị chuyển hướng | RPKI giúp xác thực nguồn gốc route trong phạm vi hỗ trợ; không bảo đảm mọi đường đi và không thay TLS |
-| **Replay / thay đổi thứ tự thông điệp** | Bản tin hợp lệ cũ được gửi lại hoặc hai thao tác hợp lệ bị thực hiện sai trình tự | Trừ tiền hai lần, trạng thái cập nhật không đúng | MAC/chữ ký chỉ xác nhận nội dung và khóa; cần nonce, thời hạn, số thứ tự, idempotency phù hợp |
+| **ARP spoofing / ARP poisoning** on IPv4 LAN | Attacker corrupts IP–MAC mapping to route traffic through their device | Traffic traverses wrong MAC/port; risk of sniffing or modifying unprotected data | ARP manipulation **cannot break properly verified TLS** |
+| **Rogue DHCP** | Assigns malicious gateway/DNS to devices | Host sends traffic through an unintended intermediary | Assess network configuration trust and higher-layer authentication |
+| **DNS poisoning / DNS spoofing** | Returns false DNS records directing users to unwanted addresses | Connections to strange IPs, fake servers, TLS validation failures | Altered DNS **does not mean** a TLS client will accept a fake server |
+| **Plaintext HTTP or unauthenticated protocols** | On-path device modifies body, URL, headers, scripts, or responses | Altered content, unusual redirects, corrupted business data | Transport encryption with identity verification is a vital control |
+| **Misconfigured TLS** | Client skips certificate/hostname checks, allows HTTP fallback, or trusts improper CAs | Fake endpoint may be accepted and decrypt/alter data | Seeing an "HTTPS icon" alone is insufficient to declare the whole flow safe |
+| **Compromised proxy/gateway or sidecar** | Component authorized to decrypt and forward alters requests/responses | Mismatch between original data and backend receipt, bad transactions | Hop-to-hop TLS does not protect data from a legitimate intermediary endpoint itself |
+| **Routing redirection / BGP hijack** | Data steered through unintended routes or networks | Unusual routes, higher latency, redirected traffic | RPKI validates route origin within supported scope; does not secure all paths or replace TLS |
+| **Replay / message reordering** | Old valid message resent or two valid operations executed out of order | Double charges, incorrect state updates | MACs/signatures only verify content and key; need nonces, expiry, sequence numbers, and idempotency |
 
-Các kỹ thuật có thể kết hợp. Ví dụ, DNS bị can thiệp có thể dẫn client đến máy chủ giả; nếu client tiếp tục kiểm tra đúng tên miền và chuỗi chứng chỉ TLS, việc kết nối tới máy chủ giả thường bị chặn. Đánh giá phải theo **chuỗi điều kiện tấn công**, tránh suy đoán rằng kiểm soát được một tầng đồng nghĩa kiểm soát mọi tầng.
+Techniques can combine. For instance, compromised DNS may direct a client to a fake server; if the client properly checks domain name and TLS certificate chain, connecting to the fake server is typically blocked. Evaluate along **chains of attack conditions**, avoiding the fallacy that controlling one layer means controlling every layer.
 
-### “Sửa frame” và “sửa dữ liệu ứng dụng” không giống nhau
+### "Modifying a Frame" and "Modifying Application Data" Are Different
 
-Ở Ethernet, **FCS/CRC** phát hiện phần lớn lỗi bit ngẫu nhiên trong frame nhưng **không phải mã xác thực mật mã**. Một bên tự tạo frame mới có thể tính ra FCS hợp lệ. Ở TCP, checksum giúp phát hiện lỗi truyền dẫn; nó cũng không xác thực danh tính hay ngăn can thiệp chủ ý.
+In Ethernet, **FCS/CRC** catches most random bit errors in a frame but **is not a cryptographic authentication code**. Any party crafting a new frame can compute a valid FCS. In TCP, checksums detect transmission errors; they likewise do not authenticate identity or prevent deliberate tampering.
 
-Ngược lại, **TLS**, **IPsec ESP**, **MACsec** và các giao thức mã hóa có xác thực sử dụng bí mật mật mã để phát hiện sửa đổi trái phép trong **phạm vi được thiết lập**. Dù vậy, cơ chế bảo vệ tính toàn vẹn của bản ghi trên một kết nối không tự kiểm chứng rằng số tiền, vai trò người dùng hoặc trạng thái nghiệp vụ là hợp lệ.
+By contrast, **TLS**, **IPsec ESP**, **MACsec**, and authenticated encryption protocols use cryptographic secrets to detect unauthorized tampering within **their established scope**. Still, record-level integrity on a connection does not verify that a monetary amount, user role, or business state is valid.
 
-## 4. Quy trình threat modeling cho tampering trên đường truyền
+## 4. Threat Modeling Process for In-Transit Tampering
 
-Một phiên phân tích nên trả lời năm câu hỏi: **đang bảo vệ dữ liệu gì; dữ liệu đi qua đâu; ai có khả năng thay đổi; có thể gây hậu quả gì; điểm nhận xác minh điều gì?**
+An analysis session should answer five questions: **what data are we protecting; where does it travel; who can alter it; what consequences follow; and what does the receiver verify?**
 
-### Bước 1. Xác định tài sản và tính đúng đắn
+### Step 1. Identify Assets and Correctness Criteria
 
-Không chỉ liệt kê “API” hoặc “database”. Hãy nêu **giá trị cần giữ nguyên**, ví dụ:
+Do not list just "API" or "database." State **values that must remain intact**, such as:
 
-- Số tiền, đơn vị tiền tệ, tài khoản nhận và mã giao dịch.
-- Danh tính người dùng, tenant ID, vai trò và phạm vi được phép.
-- Kết quả phân giải DNS cho tên miền dịch vụ.
-- Phản hồi cấu hình từ control plane hoặc thông điệp điều khiển mạng.
-- Sự kiện audit, cảnh báo IDS/IPS và kết quả kiểm tra chính sách.
+- Monetary amount, currency, recipient account, and transaction ID.
+- User identity, tenant ID, role, and permitted scope.
+- DNS resolution outcomes for service domains.
+- Configuration responses from a control plane or network control messages.
+- Audit events, IDS/IPS alerts, and policy check results.
 
-Với mỗi tài sản, định nghĩa **bên có quyền tạo**, **bên có quyền sửa**, **điểm kiểm chứng** và **hậu quả nếu bị sửa**. Chẳng hạn dịch vụ thanh toán chỉ chấp nhận số tiền do dịch vụ đơn hàng có quyền sinh ra sau khi kiểm tra bảng giá; trình duyệt không phải nguồn tin cậy cho giá cuối cùng.
+For each asset, define **authorized creator**, **authorized modifier**, **verification point**, and **impact if altered**. For instance, a payment service should only accept amounts generated by an authorized order service after consulting the price table; the browser is not a trusted source for final pricing.
 
-### Bước 2. Vẽ Data Flow Diagram (DFD)
+### Step 2. Draw a Data Flow Diagram (DFD)
 
-DFD phải thể hiện thực thể bên ngoài, tiến trình, kho dữ liệu, luồng thông điệp và **trust boundary**. Ghi rõ những chặng được bảo vệ bằng HTTPS, mTLS, VPN, MACsec hay vẫn là plaintext. Đánh dấu chính xác nơi TLS kết thúc.
+The DFD must depict external entities, processes, data stores, message flows, and **trust boundaries**. Explicitly mark legs protected by HTTPS, mTLS, VPN, MACsec, or still in plaintext. Mark the exact points where TLS terminates.
 
-### Bước 3. Xác định khả năng của tác nhân đe dọa
+### Step 3. Determine Threat Actor Capabilities
 
-Không gộp mọi kẻ tấn công thành một nhóm có quyền tối đa. Phân biệt:
+Do not merge all attackers into a single maximum-privilege group. Distinguish:
 
-| Tác nhân giả định | Khả năng cần kiểm tra | Ví dụ giả định an ninh |
+| Assumed actor | Capabilities to check | Example security assumptions |
 | --- | --- | --- |
-| Người cùng mạng truy cập | Quan sát, gây nhiễu hoặc tìm cách chuyển hướng lưu lượng cục bộ | Có quản lý switch, DHCP snooping, bảo vệ Wi-Fi hay không? |
-| Thiết bị trung gian không tin cậy | Có thể chặn, thay thế hoặc phát lại lưu lượng không được xác thực | Dữ liệu có được xác thực toàn vẹn giữa các endpoint thực sự không? |
-| Người dùng API không đủ quyền | Tự tạo request hợp lệ về mặt giao thức nhưng chứa giá trị trái phép | Server có tự kiểm tra quyền và tính nhất quán nghiệp vụ không? |
-| Dịch vụ/proxy nội bộ bị xâm nhập | Có thể đọc/sửa plaintext tại nơi kết thúc TLS | Thông điệp có ràng buộc với nguồn đáng tin, phạm vi quyền và điểm nhận không? |
-| Bên quản trị hoặc nhà cung cấp bị cấp quyền quá rộng | Có thể đổi cấu hình định tuyến, proxy, DNS hoặc chính sách bảo mật | Có tách quyền, phê duyệt thay đổi và nhật ký kiểm toán không? |
+| Co-resident on access network | Observe, interfere, or attempt local traffic redirection | Are switch controls, DHCP snooping, and Wi-Fi protections enabled? |
+| Untrusted intermediary device | Intercept, replace, or replay unauthenticated traffic | Is data integrity authenticated between actual endpoints? |
+| Under-privileged API user | Craft protocol-valid requests with unauthorized values | Does the server independently check permissions and business consistency? |
+| Compromised internal service/proxy | Read/modify plaintext at TLS termination points | Are messages bound to trusted origin, privilege scope, and intended recipient? |
+| Over-privileged admin or provider | Alter routing, proxies, DNS, or security policies | Are separation of duties, change approvals, and audit logs enforced? |
 
-### Bước 4. Viết threat scenario có điều kiện
+### Step 4. Write Conditional Threat Scenarios
 
-Mẫu sử dụng trong review:
+Template for reviews:
 
 ~~~text
-Mã: T-<số>
-Tài sản: <trường/thông điệp cần bảo vệ>
-Luồng: <nguồn -> trung gian -> đích>
-Ranh giới: <điểm thay đổi mức tin cậy>
-Khả năng tác nhân: <quan sát / chuyển hướng / sửa / phát lại>
-Điều kiện: <plaintext, TLS xác minh sai, proxy bị chiếm quyền, ...>
-Hành vi ngoài quyền: <trường nào có thể bị sửa>
-Tác động: <thiệt hại về tính toàn vẹn / nghiệp vụ>
-Kiểm soát hiện tại: <cơ chế đã xác minh>
-Biện pháp đề xuất: <cơ chế ngăn chặn / phát hiện>
-Bằng chứng kiểm thử: <test, cấu hình, log, trace>
+ID: T-<number>
+Asset: <field/message to protect>
+Flow: <source -> intermediary -> destination>
+Boundary: <trust transition point>
+Actor capability: <observe / redirect / modify / replay>
+Condition: <plaintext, broken TLS verification, compromised proxy, ...>
+Unauthorized action: <which field can be altered>
+Impact: <integrity / business damage>
+Current controls: <verified safeguards>
+Proposed controls: <preventive / detective mechanisms>
+Verification evidence: <tests, configs, logs, traces>
 ~~~
 
-Viết rõ điều kiện là yếu tố quan trọng: “kẻ đứng giữa sửa được HTTPS” là nhận định thiếu cơ sở nếu chưa chỉ ra client bỏ kiểm tra chứng chỉ, endpoint bị chiếm quyền, hoặc điểm TLS kết thúc ở nơi không được tin cậy.
+Stating conditions explicitly is vital: "a man-in-the-middle modifies HTTPS" is unsubstantiated unless you identify skipped client certificate checks, a compromised endpoint, or TLS terminating at an untrusted point.
 
-### Bước 5. Xếp hạng rủi ro và chọn kiểm soát
+### Step 5. Rank Risk and Select Controls
 
-Một cách thực hành là chấm **likelihood (khả năng xảy ra)** và **impact (mức độ ảnh hưởng)** trên thang 1–3; nhân hai điểm để ưu tiên **trong phạm vi bài tập**:
+A practical method is scoring **likelihood** and **impact** on a 1–3 scale and multiplying them to prioritize **within the exercise**:
 
-| Điểm | Likelihood | Impact |
+| Score | Likelihood | Impact |
 | --- | --- | --- |
-| 1 | Cần nhiều điều kiện khó xảy ra | Tác động cục bộ, phục hồi dễ |
-| 2 | Có điều kiện khai thác đáng kể, khả thi trong môi trường | Ảnh hưởng một nhóm dịch vụ/người dùng |
-| 3 | Có đường tấn công thực tế hoặc kiểm soát rất yếu | Thiệt hại tài chính, dữ liệu quan trọng hoặc gián đoạn lớn |
+| 1 | Requires multiple unlikely conditions | Localized impact, easy recovery |
+| 2 | Significant, feasible exploitation conditions in environment | Affects a group of services/users |
+| 3 | Practical attack path or very weak controls | Financial loss, critical data damage, or major disruption |
 
-Thang **1–9** này chỉ dùng để **so sánh tương đối**, không phải xác suất thực hoặc chuẩn rủi ro thống nhất. Ưu tiên cao trước các luồng tài chính, kiểm soát truy cập và điều khiển hạ tầng; sau khi bổ sung kiểm soát, đánh giá lại **rủi ro còn lại**.
+This **1–9** scale serves only for **relative comparison**, not real probability or a universal risk standard. Prioritize financial flows, access controls, and infrastructure control planes; after adding controls, re-assess **residual risk**.
 
-## 5. Case study: sửa nội dung giao dịch sau khi HTTPS kết thúc
+## 5. Case Study: Altering Transaction Data After HTTPS Terminates
 
-Giả sử hệ thống bán hàng gồm:
+Suppose a retail system includes:
 
 ~~~mermaid
 flowchart LR
-    U["Ứng dụng người dùng"] -->|"HTTPS"| G["API Gateway"]
+    U["User app"] -->|"HTTPS"| G["API Gateway"]
     G -->|"mTLS"| O["Order Service"]
-    O -->|"mTLS + kiểm tra tính toàn vẹn thông điệp"| P["Payment Service"]
-    O -->|"Truy vấn dữ liệu"| DB[("Bảng giá / đơn hàng")]
+    O -->|"mTLS + message integrity check"| P["Payment Service"]
+    O -->|"Data query"| DB[("Price table / orders")]
 ~~~
 
-**Giả định hệ thống ban đầu:** HTTPS từ trình duyệt kết thúc ở gateway, kết nối từ gateway đến Order Service chưa mã hóa; Order Service chuyển giá trị thanh toán qua kết nối nội bộ không xác thực; Payment Service tin toàn bộ nội dung nhận được. Có nhiều điểm cho phép sửa sai mà chỉ có TLS bên ngoài sẽ không đủ ngăn chặn.
+**Initial system assumptions:** HTTPS from the browser terminates at the gateway, the gateway-to-Order-Service leg is unencrypted; Order Service forwards payment amounts over an unauthenticated internal link; Payment Service trusts everything it receives. Multiple modification opportunities exist that external TLS alone cannot stop.
 
-### Các tài sản và ranh giới
+### Assets and Boundaries
 
-| Tài sản / thông điệp | Chủ thể được quyền quyết định | Ranh giới cần bảo vệ |
+| Asset / message | Authorized decision maker | Boundary to protect |
 | --- | --- | --- |
-| Danh sách sản phẩm và số lượng khách chọn | Người dùng được xác thực, trong phạm vi tài khoản | Trình duyệt → gateway → Order Service |
-| Đơn giá, giảm giá đủ điều kiện, tổng tiền | Logic và dữ liệu đáng tin của Order Service | Order Service ↔ nguồn bảng giá |
-| Lệnh tạo thanh toán với amount, currency, order_id, payee | Order Service sau khi kiểm tra nghiệp vụ | Order Service → Payment Service |
-| Kết quả thanh toán, transaction ID, trạng thái | Payment Service hoặc nhà cung cấp thanh toán được xác minh | Payment Service → Order Service |
+| Product list and quantities chosen by customer | Authenticated user, within account scope | Browser → gateway → Order Service |
+| Unit prices, eligible discounts, total amount | Trusted logic and data of Order Service | Order Service ↔ price table source |
+| Payment creation command with amount, currency, order_id, payee | Order Service after business checks | Order Service → Payment Service |
+| Payment result, transaction ID, status | Verified Payment Service or payment provider | Payment Service → Order Service |
 
-**Đường tấn công T-01: kết nối nội bộ không được bảo vệ.** Một tác nhân có quyền can thiệp vào mạng giữa gateway và Order Service có thể tìm cách thay body của request plaintext. Nếu backend tin dữ liệu đầu vào, thuộc tính nghiệp vụ có thể bị sai. **Biện pháp:** mTLS cho gateway ↔ service, xác thực và phân quyền từng service, giới hạn mạng và server tự kiểm tra tất cả trường nhạy cảm.
+**Attack path T-01: unprotected internal connection.** An actor able to intervene on the network between the gateway and Order Service can try modifying plaintext request bodies. If the backend trusts input fields, business attributes become corrupted. **Controls:** mTLS for gateway ↔ service, per-service authentication and authorization, network restrictions, and server-side validation of all sensitive fields.
 
-**Đường tấn công T-02: thay amount trên chặng tới Payment Service.** Nếu thông điệp không có bảo vệ tính toàn vẹn, tác nhân có quyền can thiệp trên đường truyền có thể đổi amount hoặc payee. **Biện pháp:** mTLS trực tiếp giữa hai dịch vụ; kiểm tra danh tính peer; nếu qua bên trung gian có thể giải mã/biến đổi, dùng chữ ký hoặc MAC thông điệp giữa hai bên tin cậy với khóa không cấp cho trung gian.
+**Attack path T-02: modifying amount on the leg to Payment Service.** If messages lack integrity protection, an on-path actor can change the amount or payee. **Controls:** direct mTLS between both services; peer identity verification; if passing through intermediaries allowed to decrypt/transform, use message-level signatures or MACs between trusted parties with keys withheld from intermediaries.
 
-**Đường tấn công T-03: người dùng tự sửa amount từ client.** TLS bảo vệ chính thông điệp người dùng gửi, nhưng không khiến **giá do client đề xuất** trở nên đáng tin. **Biện pháp:** Order Service tính lại đơn giá và tổng tiền từ nguồn dữ liệu server, kiểm tra quyền của người dùng và đối chiếu payment amount với order ID đã lưu.
+**Attack path T-03: user tampers with amount from client.** TLS protects the message the user sends, yet does not make **client-proposed prices** trustworthy. **Controls:** Order Service recomputes unit prices and totals from server-side data sources, checks user permissions, and reconciles payment amount with stored order ID.
 
-**Đường tấn công T-04: yêu cầu thanh toán hợp lệ bị gửi lặp lại.** Ngay cả khi yêu cầu dùng mTLS/HMAC, việc hai request hợp lệ có cùng nội dung có thể dẫn đến xử lý hai lần nếu ứng dụng không kiểm soát nghiệp vụ. **Biện pháp:** idempotency key gắn chặt với giao dịch và phạm vi người gọi, trạng thái giao dịch bền vững, xử lý nguyên tử và phát hiện yêu cầu trùng.
+**Attack path T-04: valid payment request replayed.** Even with mTLS/HMAC, two identical valid requests can cause double processing if the app lacks business controls. **Controls:** idempotency keys tightly bound to transaction and caller scope, durable transaction state, atomic processing, and duplicate detection.
 
-### Bảng đánh giá mẫu
+### Sample Evaluation Table
 
-| Mã | Điều kiện chính | Tác động | Rủi ro trước kiểm soát (minh họa) | Kiểm soát ưu tiên |
+| ID | Key condition | Impact | Illustrative pre-control risk | Priority controls |
 | --- | --- | --- | ---: | --- |
-| T-01 | Gateway → Order Service dùng plaintext trên mạng có tác nhân can thiệp | Đơn hàng bị sửa | 2 × 3 = **6** | mTLS, mạng riêng và xác minh dữ liệu |
-| T-02 | Order → Payment không bảo đảm tính toàn vẹn | Sai amount/payee | 2 × 3 = **6** | mTLS; MAC/chữ ký thông điệp khi phù hợp |
-| T-03 | Server tin trường amount do client quyết định | Gian lận giá | 3 × 3 = **9** | Tính giá server-side, kiểm soát quyền và trạng thái |
-| T-04 | Thiếu kiểm soát request trùng | Thanh toán lặp | 2 × 3 = **6** | Idempotency, chống replay và transaction state |
+| T-01 | Gateway → Order Service uses plaintext on network with active actor | Altered order | 2 × 3 = **6** | mTLS, private network, and data validation |
+| T-02 | Order → Payment lacks integrity guarantee | Wrong amount/payee | 2 × 3 = **6** | mTLS; message MAC/signature where appropriate |
+| T-03 | Server trusts client-supplied amount field | Price fraud | 3 × 3 = **9** | Server-side pricing, authorization, and state checks |
+| T-04 | Missing duplicate request controls | Double payment | 2 × 3 = **6** | Idempotency, anti-replay, and transaction state |
 
-Các điểm trên là **giả định phục vụ học tập**, không đại diện cho bất kỳ sản phẩm đang vận hành nào. Trong môi trường thực tế cần thu thập cấu hình, diagram, khả năng tấn công và dữ liệu tác động để chấm điểm.
+Scores are **assumptions for learning purposes**, representing no live product. In real environments, gather configurations, diagrams, attacker capabilities, and impact data before scoring.
 
-## 6. Lựa chọn cơ chế bảo vệ đúng phạm vi
+## 6. Choosing Safeguards with the Right Scope
 
-**Integrity, authenticity, confidentiality và freshness là các tính chất khác nhau**. Một giải pháp có thể bảo vệ một số tính chất nhưng không tự động cung cấp tất cả.
+**Integrity, authenticity, confidentiality, and freshness are distinct properties.** One solution may protect some properties without automatically providing all of them.
 
-| Cơ chế | Bảo vệ trong phạm vi nào? | Điểm cần chú ý đối với tampering |
+| Mechanism | Scope protected | Points to watch regarding tampering |
 | --- | --- | --- |
-| Ethernet FCS, TCP/UDP checksum | Phát hiện lỗi dữ liệu do truyền dẫn | Không có khóa bí mật; **không** bảo vệ trước sửa đổi có chủ ý |
-| WPA2/WPA3 cho Wi-Fi | Bảo vệ liên kết vô tuyến theo chế độ và cấu hình được chọn | Phạm vi thường kết thúc tại hạ tầng Wi-Fi; vẫn cần cơ chế tầng cao |
-| IEEE 802.1X/EAP | Kiểm soát xác thực truy cập mạng | Không đồng nghĩa mọi dữ liệu sau khi truy cập đều được mã hóa và xác thực toàn vẹn |
-| MACsec (IEEE 802.1AE) | Tính toàn vẹn, xác thực nguồn trên liên kết Ethernet được thiết lập; có thể mã hóa | Phạm vi **hop-by-hop / liên kết**; phải quản lý khóa và thiết bị tương thích |
-| IPsec ESP | Bảo vệ gói IP giữa các endpoint/tunnel được cấu hình với xác thực toàn vẹn | Kiểm tra đúng tunnel, peer, thuật toán, phạm vi traffic selector và đường đi khác |
-| WireGuard | VPN sử dụng mật mã hiện đại, xác thực peer và bảo vệ dữ liệu trong tunnel | Tin cậy phụ thuộc quản lý khóa, peer được phép và phạm vi định tuyến tunnel |
-| TLS 1.2/1.3, ưu tiên TLS 1.3 | Bảo vệ kết nối giữa các TLS endpoint với cơ chế xác thực, mật mã và kiểm tra toàn vẹn | Phải xác minh chứng chỉ và hostname; **TLS kết thúc ở đâu thì phạm vi đó dừng ở đó** |
-| mTLS | Hai bên cùng trình chứng chỉ và xác thực trong quá trình TLS handshake | Cần quản lý danh tính, PKI và quyền; mTLS không thay kiểm tra nghiệp vụ |
-| HMAC (ví dụ HMAC-SHA-256) | Phát hiện thay đổi thông điệp giữa các bên **cùng biết khóa bí mật** | Không mã hóa; mọi bên có khóa đều có khả năng tạo MAC; không chống replay nếu thiếu ngữ cảnh |
-| Chữ ký số | Kiểm tra tính toàn vẹn và nguồn ký dựa trên khóa công khai/riêng | Phải kiểm tra danh tính khóa, phạm vi dữ liệu được ký, thời hạn và chống replay |
-| DNSSEC | Xác thực nguồn gốc và tính toàn vẹn của **dữ liệu DNS có chữ ký** khi validator kiểm tra chuỗi tin cậy | Không mã hóa truy vấn DNS và không xác thực bản thân website |
-| DoT/DoH | Mã hóa và xác thực kết nối DNS giữa client với resolver theo cấu hình | Không thay việc DNSSEC xác minh chữ ký dữ liệu có nguồn gốc từ vùng DNS |
-| IDS/IPS | Phát hiện/ngăn lưu lượng hoặc hành vi đáng ngờ theo khả năng quan sát | Không tự cung cấp integrity; TLS có thể hạn chế việc quan sát payload trên đường truyền |
+| Ethernet FCS, TCP/UDP checksum | Detects accidental transmission errors | No secret key; does **not** protect against deliberate modification |
+| WPA2/WPA3 for Wi-Fi | Protects wireless link per selected mode and config | Scope generally ends at Wi-Fi infrastructure; higher-layer mechanisms still needed |
+| IEEE 802.1X/EAP | Controls network access authentication | Does not imply all post-access data is encrypted and integrity-protected |
+| MACsec (IEEE 802.1AE) | Integrity and source auth on established Ethernet links; optional encryption | **Hop-by-hop / link** scope; requires key management and compatible hardware |
+| IPsec ESP | Protects IP packets between configured tunnel endpoints with integrity auth | Verify exact tunnel, peer, algorithms, traffic selectors, and alternate paths |
+| WireGuard | VPN using modern cryptography, peer auth, and tunnel data protection | Trust depends on key management, allowed peers, and tunnel routing scope |
+| TLS 1.2/1.3, preferring TLS 1.3 | Protects connections between TLS endpoints with auth, encryption, and integrity | Must verify certificates and hostnames; **scope stops wherever TLS terminates** |
+| mTLS | Both sides present certificates and authenticate during TLS handshake | Requires identity, PKI, and privilege governance; mTLS does not replace business checks |
+| HMAC (e.g., HMAC-SHA-256) | Detects message tampering among parties **sharing a secret key** | Does not encrypt; any key holder can generate MACs; does not prevent replay without context |
+| Digital signature | Verifies integrity and signer origin via public/private keys | Must check key identity, signed data scope, expiry, and anti-replay |
+| DNSSEC | Authenticates origin and integrity of **signed DNS data** when validators check trust chain | Does not encrypt DNS queries and does not authenticate the website itself |
+| DoT/DoH | Encrypts and authenticates DNS link between client and resolver per config | Does not replace DNSSEC signature validation of zone-originated data |
+| IDS/IPS | Detects/blocks suspicious traffic or behavior per visibility scope | Does not inherently provide integrity; TLS can limit payload inspection in transit |
 
-### 6.1. TLS phải xác minh đúng đầu cuối
+### 6.1. TLS Must Verify Proper Endpoints
 
-Khi xây dựng ứng dụng hoặc cấu hình HTTP client:
+When building applications or configuring HTTP clients:
 
-1. **Bật kiểm tra chứng chỉ** do CA phù hợp cấp; kiểm tra tên máy chủ (hostname) mà ứng dụng thực sự định kết nối.
-2. Dùng TLS hiện đại, ưu tiên **TLS 1.3** và giữ TLS 1.2 nếu thực sự cần tương thích theo chính sách; không cho fallback sang HTTP đối với dữ liệu cần bảo vệ.
-3. Quản lý chứng chỉ, khóa riêng, chu kỳ gia hạn và CA tin cậy; cảnh báo khi chứng chỉ sắp hết hạn hoặc lỗi chain.
-4. Đánh dấu rõ endpoint kết thúc TLS và bảo vệ cả chặng backend. Nếu một dịch vụ nội bộ có quyền kết thúc TLS, hãy đưa dịch vụ đó vào threat model như một bên có thể thấy plaintext.
-5. Xác thực **quyền** của tài khoản/service sau khi xác thực **danh tính**. Không suy từ “TLS thành công” ra “mọi thao tác đều được cho phép”.
+1. **Enable certificate verification** issued by an appropriate CA; check the exact hostname the application intends to reach.
+2. Use modern TLS, preferring **TLS 1.3** and retaining TLS 1.2 only when required by policy; disallow fallback to HTTP for protected data.
+3. Manage certificates, private keys, renewal cycles, and trusted CAs; alert on impending expiration or chain errors.
+4. Clearly mark TLS termination endpoints and protect backend legs too. If an internal service can terminate TLS, include it in the threat model as an entity able to see plaintext.
+5. Verify account/service **permissions** after authenticating **identity**. Do not infer "all operations allowed" from "TLS succeeded."
 
-Tránh những đường tắt như tắt kiểm tra chứng chỉ, chấp nhận mọi hostname hoặc bỏ qua lỗi xác thực để khắc phục kết nối. Với mTLS, cần xác định danh tính service trong certificate/SAN và ánh xạ nó vào chính sách phân quyền; không chấp nhận mọi chứng chỉ của cùng một CA như bằng chứng đủ để truy cập mọi API.
+Avoid shortcuts such as disabling certificate checks, accepting any hostname, or ignoring validation errors to fix connectivity. With mTLS, extract service identity from certificate/SAN and map it to authorization policies; do not treat any certificate from the same CA as sufficient to call every API.
 
-### 6.2. Khi nào cần HMAC hoặc chữ ký cho chính thông điệp?
+### 6.2. When Are Message-Level HMACs or Signatures Needed?
 
-TLS bảo vệ **đường kết nối** giữa hai endpoint TLS. Nếu thông điệp đi qua nhiều hệ thống có quyền giải mã, được lưu vào queue, được xử lý bất đồng bộ hoặc cần xác minh lại ở điểm nhận cuối, có thể cần **message-level integrity**.
+TLS protects the **connection** between two TLS endpoints. If a message passes through multiple systems allowed to decrypt it, is stored in a queue, processed asynchronously, or requires re-verification at the final consumer, **message-level integrity** may be required.
 
-Thiết kế tối thiểu phải trả lời:
+Minimum design questions:
 
-- **Chính xác byte/trường nào được xác thực?** Thông thường gồm payload và metadata quan trọng như method, path, order ID, amount, currency, tenant ID hoặc recipient.
-- **Ai giữ khóa?** Không cấp khóa tạo MAC/chữ ký cho proxy không được phép tạo nội dung thay mặt người gửi.
-- **Có thể phát lại không?** Gắn request ID/nonce, thời gian hết hiệu lực và cơ chế phát hiện sử dụng lại; idempotency là yêu cầu riêng của nghiệp vụ.
-- **Thứ tự/canonicalization có ổn định không?** Hai bên phải ký/kiểm tra cùng một chuỗi byte; với JSON cần thống nhất cách mã hóa hoặc ký **raw body bytes** đã được định nghĩa rõ.
-- **Có kiểm tra quyền và trạng thái không?** Một thông điệp có MAC đúng vẫn có thể vi phạm quy tắc nghiệp vụ nếu người gửi có quyền tạo MAC nhưng không có quyền làm thao tác đó.
+- **Which exact bytes/fields are authenticated?** Usually payload plus critical metadata like method, path, order ID, amount, currency, tenant ID, or recipient.
+- **Who holds keys?** Never give MAC/signing keys to proxies not authorized to craft content on the sender's behalf.
+- **Can it be replayed?** Attach request IDs/nonces, expiration timestamps, and reuse tracking; idempotency is a separate business requirement.
+- **Is ordering/canonicalization deterministic?** Both sides must sign/verify the exact same byte sequence; for JSON, agree on encoding or sign well-defined **raw body bytes**.
+- **Are permissions and state checked?** A message with a valid MAC can still violate business rules if a sender authorized to compute MACs lacks authority for that operation.
 
-**HMAC dùng khóa đối xứng**: nếu cả hai bên cùng giữ khóa, HMAC không chứng minh được bên nào trong số các bên giữ khóa đã tạo thông điệp. Khi cần phân biệt người ký, thiết kế chữ ký số với khóa riêng tách biệt và cơ chế phân phối khóa công khai phù hợp.
+**HMAC uses symmetric keys**: if both sides hold the key, HMAC does not prove which key holder created the message. When signers must be distinguished, design digital signatures with separate private keys and suitable public key distribution.
 
-### 6.3. Chống replay và kiểm tra ngữ nghĩa
+### 6.3. Anti-Replay and Semantic Checks
 
-Một thông điệp đã được ký hợp lệ vẫn có thể bị gửi lại ở **ngữ cảnh sai**. Vì thế, ngoài MAC hoặc chữ ký:
+A validly signed message can still be re-sent in the **wrong context**. Therefore, alongside MACs or signatures:
 
-- Áp dụng **thời hạn hiệu lực** và kiểm tra đồng hồ theo dung sai đã xác định; không coi timestamp đơn lẻ là biện pháp chống replay đầy đủ.
-- Sử dụng **nonce/request ID** không lặp và ghi nhận đã sử dụng ở kho trạng thái có khả năng chia sẻ giữa các instance, với thời gian sống thích hợp.
-- Ràng buộc xác thực với **đích đến, phương thức, đường dẫn, phiên, tenant và hành động** để tránh dùng lại một chữ ký cho thao tác khác.
-- Với lệnh thanh toán/ghi dữ liệu, dùng **idempotency** và kiểm tra trạng thái giao dịch bền vững để không thực hiện hai lần.
+- Enforce **validity windows** and check clocks within defined tolerances; do not treat a timestamp alone as complete replay protection.
+- Use non-repeating **nonces/request IDs** and record used values in a state store shared across instances with appropriate TTL.
+- Bind verification to **destination, method, path, session, tenant, and action** to prevent reusing a signature for another operation.
+- For payment/write commands, enforce **idempotency** and durable transaction states to avoid double execution.
 
-Nếu các dịch vụ xử lý hàng đợi và có thể nhận lại thông điệp hợp lệ do cơ chế retry, không mặc định mọi bản sao là tấn công. Phân biệt retry đúng thiết kế, duplicate delivery và replay độc hại bằng trạng thái nghiệp vụ.
+If services consume queues and may redeliver valid messages via retries, do not automatically treat every duplicate as an attack. Distinguish designed retries, duplicate delivery, and malicious replay via business state.
 
-## 7. Thực hành an toàn: mô phỏng phát hiện sửa đổi bằng HMAC
+## 7. Safe Hands-On Practice: Simulating Tamper Detection with HMAC
 
-Bài lab sau chỉ chạy trên dữ liệu mẫu tại máy cục bộ. Nó **không** tạo lưu lượng tấn công, không giả mạo lưu lượng mạng và không gửi dữ liệu đến dịch vụ bên ngoài.
+The following lab runs strictly on sample data on your local machine. It **does not** generate attack traffic, spoof network traffic, or send data to external services.
 
 ~~~python
 import hashlib
 import hmac
 import json
 
-# Khóa CHỈ dùng để học; trong hệ thống thật lấy từ kho bí mật được quản lý.
+# Key for learning ONLY; in real systems retrieve from a managed secret store.
 lab_key = b"training-key-do-not-use-in-production"
 
 
 def canonical_bytes(message: dict) -> bytes:
-    # Thống nhất cách chuyển JSON thành byte cho hai phía của bài lab.
+    # Standardize JSON-to-bytes serialization for both sides of the lab.
     return json.dumps(
         message,
         sort_keys=True,
@@ -285,129 +285,129 @@ original = {
 }
 
 sent_mac = calculate_mac(original)
-print("Nguyên vẹn:", verify_mac(original, sent_mac))
+print("Intact:", verify_mac(original, sent_mac))
 
 changed = dict(original)
 changed["amount_vnd"] = 2500000
-print("Bị sửa amount:", verify_mac(changed, sent_mac))
+print("Tampered amount:", verify_mac(changed, sent_mac))
 
 changed_recipient = dict(original)
 changed_recipient["recipient"] = "merchant-B"
-print("Bị sửa recipient:", verify_mac(changed_recipient, sent_mac))
+print("Tampered recipient:", verify_mac(changed_recipient, sent_mac))
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
-Nguyên vẹn: True
-Bị sửa amount: False
-Bị sửa recipient: False
+Intact: True
+Tampered amount: False
+Tampered recipient: False
 ~~~
 
-Giải thích: HMAC của dữ liệu đã sửa không bằng HMAC do bên tạo thông điệp ban đầu tính với cùng khóa. Hàm **hmac.compare_digest** dùng để so sánh giá trị xác thực và tránh một lớp rò rỉ thời gian so sánh thông thường.
+Explanation: the HMAC of modified data does not match the HMAC computed by the original sender with the same key. `hmac.compare_digest` compares authentication tags to mitigate common comparison timing leaks.
 
-**Giới hạn của ví dụ:**
+**Limitations of the example:**
 
-- HMAC **không mã hóa** nội dung; người quan sát vẫn có thể đọc request nếu không có TLS/VPN tương ứng.
-- Một bên biết **lab_key** có thể tạo MAC mới cho dữ liệu tùy ý; do đó việc cấp và bảo vệ khóa quyết định mức an toàn.
-- Bản demo **chưa có** timestamp, nonce, request ID, kiểm soát replay hay xác thực quyền nghiệp vụ.
-- Canonical JSON trong ví dụ chỉ phù hợp khi **hai phía hoàn toàn thống nhất** cách tạo chuỗi byte. Trong hệ thống thật phải định nghĩa chuẩn hóa chắc chắn, xử lý duplicate JSON keys, kiểu dữ liệu và thay đổi encoding; nhiều giao thức ưu tiên xác thực đúng chuỗi raw bytes đã phát đi.
-- Cần xác thực danh tính người gọi và kiểm tra tại server rằng amount/recipient/order_id được phép, kể cả khi MAC hợp lệ.
+- HMAC **does not encrypt** content; observers can still read requests without matching TLS/VPN.
+- Any party knowing **lab_key** can compute valid MACs for arbitrary data; key provisioning and protection determine security.
+- The demo **lacks** timestamps, nonces, request IDs, replay checks, or business authorization.
+- Canonical JSON here works only when **both sides agree completely** on byte generation. Real systems must define strict canonicalization, handle duplicate JSON keys, data types, and encoding shifts; many protocols prefer authenticating exact transmitted raw bytes.
+- Caller identity must be authenticated and the server must verify that amount/recipient/order_id are permitted even when the MAC is valid.
 
-### Bài tập mở rộng
+### Extension Exercise
 
-Hãy mô tả (không cần phát lưu lượng thật) cách bổ sung hai trường **request_id** và **expires_at** vào dữ liệu được ký. Khi verify, ngoài kiểm tra HMAC còn phải bác bỏ thông điệp hết hạn và request_id đã xử lý; với nhiều instance phải lưu trạng thái chống trùng trong kho nhất quán phù hợp. Sau đó giải thích vì sao idempotency vẫn quan trọng nếu cùng một yêu cầu hợp lệ được hệ thống retry.
+Describe (without generating live network traffic) how to add **request_id** and **expires_at** fields to the signed data. On verification, besides checking HMAC, reject expired messages and already-processed request_ids; across multiple instances, store anti-duplication state in an appropriately consistent store. Then explain why idempotency remains vital if the system retries the same valid request.
 
-## 8. Kiểm soát theo từng lớp mạng
+## 8. Controls by Network Layer
 
-Phòng vệ theo chiều sâu giúp hạn chế khả năng chiếm vị trí trung gian, đồng thời phát hiện sửa đổi nếu một lớp phòng thủ bị vượt qua.
+Defense in depth limits opportunities to gain an intermediary position while detecting tampering if one defense layer is bypassed.
 
-### 8.1. Mạng LAN và Wi-Fi
+### 8.1. LAN and Wi-Fi
 
-- Dùng kiểm soát truy cập cổng phù hợp như **802.1X**, quản lý thiết bị và chứng chỉ người dùng/thiết bị khi có hạ tầng.
-- Trên switch hỗ trợ, dùng **DHCP Snooping** kết hợp **Dynamic ARP Inspection** (DAI) để giảm rủi ro ARP poisoning. Cần cấu hình đúng cổng trusted/untrusted và các thiết bị IP tĩnh.
-- Cấu hình VLAN, trunk, port security, ACL và phân đoạn để hạn chế miền ảnh hưởng; VLAN **không phải** cơ chế mã hóa.
-- Với các liên kết Ethernet cần bảo vệ ở tầng 2 và thiết bị tương thích, đánh giá **MACsec**; không suy rằng MACsec của một hop tự bảo vệ mọi hop sau.
-- Với Wi-Fi, dùng phương thức xác thực và mã hóa phù hợp như WPA3-Enterprise ở môi trường doanh nghiệp, kiểm soát điểm truy cập giả và giữ đường truyền ứng dụng có TLS.
+- Use port access control such as **802.1X**, managing devices and user/device certificates where infrastructure exists.
+- On supporting switches, pair **DHCP Snooping** with **Dynamic ARP Inspection (DAI)** to reduce ARP poisoning risk. Properly configure trusted/untrusted ports and static-IP devices.
+- Configure VLANs, trunks, port security, ACLs, and segmentation to limit blast radius; VLANs **are not** an encryption mechanism.
+- For Ethernet links needing Layer 2 protection on compatible hardware, evaluate **MACsec**; do not assume one-hop MACsec protects subsequent hops.
+- For Wi-Fi, use appropriate authentication and encryption such as WPA3-Enterprise in enterprise settings, control rogue APs, and keep TLS on application paths.
 
-### 8.2. Internet, DNS và VPN
+### 8.2. Internet, DNS, and VPN
 
-- Dùng **TLS** có kiểm tra danh tính đầu cuối cho ứng dụng; mTLS giữa các dịch vụ khi cần xác thực lẫn nhau.
-- Dùng **IPsec ESP/WireGuard** khi cần đường hầm VPN giữa các site/thiết bị, nhưng vẫn xem các endpoint tunnel là ranh giới tin cậy.
-- Với DNS, đánh giá **DNSSEC validation** cho tính xác thực của dữ liệu đã ký; **DoT/DoH** bảo vệ kênh client → resolver theo cấu hình. HTTPS vẫn phải kiểm tra chứng chỉ máy chủ đích.
-- Quản lý cấu hình routing, BGP và giám sát thay đổi đường đi; cân nhắc **RPKI route origin validation** trong môi trường có BGP, đồng thời hiểu phạm vi và giới hạn của nó.
+- Use **TLS** with endpoint identity verification for applications; mTLS between services when mutual authentication is needed.
+- Use **IPsec ESP/WireGuard** when VPN tunnels are needed across sites/devices, still treating tunnel endpoints as trust boundaries.
+- For DNS, evaluate **DNSSEC validation** for authenticity of signed records; **DoT/DoH** protects client → resolver channels per config. HTTPS must still verify target server certificates.
+- Manage routing/BGP configs and monitor path changes; consider **RPKI route origin validation** in BGP environments while understanding its scope and limits.
 
-### 8.3. Cloud, service mesh và proxy
+### 8.3. Cloud, Service Mesh, and Proxies
 
-- Liệt kê điểm TLS termination ở load balancer, ingress controller, API gateway, sidecar và egress proxy; xác minh bảo vệ từng chặng.
-- Giới hạn danh tính và quyền của service account, workload identity, private key và quyền thay đổi cấu hình proxy/routing.
-- Áp dụng network policy/security group/firewall rules để chỉ cho phép những luồng bắt buộc; **phân đoạn giảm khả năng tiếp cận**, không thay xác thực dữ liệu.
-- Đối với thao tác nhạy cảm, kiểm tra authorization và tính toàn vẹn ở **điểm tiêu thụ cuối**; nếu cần tránh sửa đổi bởi trung gian hợp lệ, dùng message-level MAC/chữ ký với khóa không cấp cho trung gian.
-- Bật audit cho thay đổi chính sách, certificate, cấu hình ingress/service mesh, quyền truy cập secrets và triển khai workload.
+- Inventory TLS termination at load balancers, ingress controllers, API gateways, sidecars, and egress proxies; verify protection per hop.
+- Restrict identities and privileges of service accounts, workload identities, private keys, and permissions to edit proxy/routing configs.
+- Apply network policies/security groups/firewall rules allowing only required flows; **segmentation limits reachability**, not data authentication.
+- For sensitive operations, enforce authorization and integrity at the **final consumer**; to prevent modification by legitimate intermediaries, use message-level MACs/signatures with keys withheld from intermediaries.
+- Enable auditing for policy changes, certificates, ingress/service mesh configs, secret access, and workload deployments.
 
-## 9. Giám sát và điều tra khi nghi ngờ tampering
+## 9. Monitoring and Investigating Suspected Tampering
 
-IDS/IPS, nhật ký DNS, flow logs, proxy logs, telemetry từ switch/router và application logs cung cấp bằng chứng ở các lớp khác nhau. Cần đối chiếu theo cùng **request ID, timestamp, source/destination, service identity và trust boundary**.
+IDS/IPS, DNS logs, flow logs, proxy logs, switch/router telemetry, and application logs provide evidence at different layers. Correlate them using **request ID, timestamp, source/destination, service identity, and trust boundary**.
 
-| Tín hiệu | Nơi quan sát | Diễn giải thận trọng |
+| Signal | Where observed | Cautious interpretation |
 | --- | --- | --- |
-| MAC flapping, ARP mapping đổi bất thường | Switch, ARP table, NDR | Có thể do loop, roaming, thay đổi topo hoặc hành vi giả mạo; cần điều tra ngữ cảnh |
-| DNS answer thay đổi ngoài dự kiến | Resolver logs, DNS monitor | Có thể là CDN/load balancing hợp lệ hoặc cấu hình sai; kiểm tra nguồn và DNSSEC khi phù hợp |
-| Lỗi xác minh TLS, hostname mismatch, certificate chain fail | Client, reverse proxy, service mesh | Có thể do certificate hết hạn/cấu hình sai; cũng có thể gợi ý endpoint bị thay thế |
-| HTTP/JSON digest hoặc HMAC verify fail | API/server ứng dụng | Nội dung/metadata không khớp khóa hoặc định dạng; cũng có thể do lỗi canonicalization |
-| Cùng transaction/request ID được xử lý nhiều lần | Giao dịch, payment audit, queue consumers | Kiểm tra retry hợp lệ, idempotency và replay |
-| Route hoặc TLS termination thay đổi bất thường | Router, BGP monitor, cloud audit | Xác minh thay đổi được phê duyệt và phạm vi luồng ảnh hưởng |
-| Dữ liệu ở upstream và downstream không nhất quán | Distributed tracing, audit log theo sự kiện | Có thể do proxy transform hợp lệ, ứng dụng lỗi hoặc sửa đổi trái phép |
+| MAC flapping, unusual ARP mapping changes | Switch, ARP table, NDR | Could be loops, roaming, topology changes, or spoofing; investigate context |
+| Unexpected DNS answer changes | Resolver logs, DNS monitors | Could be valid CDN/load balancing or misconfig; check origin and DNSSEC if applicable |
+| TLS validation errors, hostname mismatch, cert chain failure | Client, reverse proxy, service mesh | Could be expired/misconfigured cert; could also suggest endpoint substitution |
+| HTTP/JSON digest or HMAC verification failure | API/application server | Payload/metadata mismatch with key or format; could also be canonicalization bug |
+| Same transaction/request ID processed repeatedly | Transactions, payment audits, queue consumers | Check valid retries, idempotency, and replay |
+| Unusual route or TLS termination changes | Routers, BGP monitors, cloud audits | Verify whether changes were approved and determine affected flow scope |
+| Inconsistent data between upstream and downstream | Distributed tracing, event-level audit logs | Could be valid proxy transforms, app bugs, or unauthorized modification |
 
-### Luồng điều tra thực tế
+### Practical Investigation Flow
 
-1. **Xác định sự thật bị sai:** Ví dụ amount mà Payment Service nhận khác amount được Order Service phê duyệt; ghi rõ transaction ID, thời điểm và trường dữ liệu.
-2. **Lập lại đường đi của thông điệp:** Dựa trên trace và cấu hình để tìm các hop, proxy, queue và điểm TLS termination liên quan.
-3. **Tìm bước biến đổi đầu tiên:** So sánh sự kiện có kiểm soát ở nguồn và điểm nhận (không đưa secrets, số thẻ hay dữ liệu cá nhân vào log). Xác định biến đổi hợp lệ hay trái phép.
-4. **Kiểm tra bằng chứng xác thực:** Chứng chỉ peer, kết quả mTLS, HMAC/chữ ký, nonce/idempotency, quyền của service, nhật ký thay đổi cấu hình.
-5. **Khoanh vùng và xử lý:** Thu hồi/đổi khóa nghi lộ, sửa routing hoặc cấu hình, cô lập dịch vụ bị xâm nhập, khóa API nguy hiểm khi cần và kiểm tra giao dịch đã ảnh hưởng theo quy trình ứng phó sự cố.
-6. **Khắc phục lâu dài:** Bổ sung invariant nghiệp vụ, kiểm thử phòng ngừa, telemetry và alert phù hợp; đánh giá lại threat model.
+1. **Pinpoint the incorrect fact:** e.g., the amount received by Payment Service differs from the amount approved by Order Service; record transaction ID, time, and fields.
+2. **Reconstruct the message path:** use traces and configs to identify involved hops, proxies, queues, and TLS termination points.
+3. **Locate the first divergence:** compare controlled events at source and destination (do not log secrets, card numbers, or personal data). Determine whether the transform was valid or unauthorized.
+4. **Check authentication evidence:** peer certificates, mTLS outcomes, HMAC/signatures, nonces/idempotency, service privileges, and config change logs.
+5. **Contain and remediate:** revoke/rotate suspected leaked keys, fix routing or configs, isolate compromised services, disable dangerous APIs if needed, and audit impacted transactions per incident response procedures.
+6. **Long-term fixes:** add business invariants, preventive tests, telemetry, and alerts; re-evaluate the threat model.
 
-**Giới hạn thu thập gói:** Trên đường truyền dùng TLS, packet capture thường chỉ thấy metadata và bản ghi mã hóa, không thấy HTTP body. Để kiểm chứng nội dung giữa các điểm, sử dụng audit/tracing có chủ đích tại endpoint được ủy quyền. Khi ghi log, cần bảo vệ thông tin riêng tư và bí mật.
+**Packet capture limitations:** on TLS-encrypted links, packet captures generally show only metadata and encrypted records, not HTTP bodies. To verify payloads across points, use intentional auditing/tracing at authorized endpoints. Protect privacy and secrets when logging.
 
-## 10. Thiết kế các phép kiểm chứng có thể thực hiện
+## 10. Designing Executable Verification Checks
 
-Để một threat model có giá trị, mỗi biện pháp phòng vệ cần **bằng chứng kiểm chứng**. Tập trung vào môi trường lab/staging đã được phép kiểm thử.
+For a threat model to hold value, each control needs **verification evidence**. Focus on authorized lab/staging environments.
 
-| Mục tiêu | Kịch bản kiểm chứng an toàn | Kết quả đạt |
+| Objective | Safe verification scenario | Passing outcome |
 | --- | --- | --- |
-| Không chấp nhận máy chủ TLS giả | Cấu hình client kết nối đến endpoint thử nghiệm có chứng chỉ không khớp hostname | Kết nối thất bại với lỗi xác thực chứng chỉ rõ ràng |
-| Bảo vệ mọi hop nhạy cảm | Kiểm kê cấu hình ingress/gateway/service và kiểm tra chính sách mTLS | Không còn chặng plaintext ngoài phạm vi chấp nhận được |
-| Phát hiện sửa body | Thay một trường trong **bản dữ liệu thử nghiệm cục bộ** trước khi verify HMAC | HMAC thất bại, thao tác nghiệp vụ bị từ chối |
-| Không tin giá do client cung cấp | Gửi request test với amount khác giá server tính | Server không dùng amount client để quyết định giao dịch |
-| Chống request trùng | Gửi lại cùng request ID thử nghiệm nhiều lần theo API được cho phép | Không tạo nhiều hiệu ứng nghiệp vụ; phản hồi theo hợp đồng idempotency |
-| Không dùng sai khóa giữa dịch vụ | Kiểm thử service B sử dụng danh tính/khóa không được phép gửi lệnh của service A | Request bị từ chối tại điểm nhận |
-| Phát hiện cấu hình bị đổi | Thay đổi được phê duyệt trong lab trên gateway hoặc ingress | Có audit event xác định được người/phiên và thời điểm thay đổi |
+| Reject fake TLS servers | Point test client to a test endpoint with a hostname-mismatched cert | Connection fails with explicit certificate validation error |
+| Protect every sensitive hop | Inventory ingress/gateway/service configs and check mTLS policies | No plaintext legs remain outside accepted scope |
+| Detect body tampering | Modify one field in **local test data** before HMAC verification | HMAC fails; business operation is rejected |
+| Distrust client-supplied prices | Send test request with amount differing from server-calculated price | Server ignores client amount in transaction decision |
+| Prevent duplicate requests | Replay the same test request ID per permitted API rules | No duplicate business side effects; response matches idempotency contract |
+| Block cross-service key misuse | Test service B using unauthorized identity/key to invoke service A commands | Request rejected at receiver |
+| Detect config changes | Perform an approved lab edit on gateway or ingress | Audit event records actor/session and change timestamp |
 
-Trong kiểm thử tích hợp nên đo thêm: tỷ lệ xác thực lỗi, nguyên nhân lỗi (hết hạn, sai chữ ký, sai quyền, duplicate), độ trễ của cơ chế kiểm tra, số request bị từ chối nhầm và tác động đến retry. Tránh đưa bí mật khóa vào test report hoặc log.
+In integration testing, also track authentication failure rates, failure reasons (expired, bad signature, bad permission, duplicate), verification latency, false rejections, and retry impact. Keep secret keys out of test reports and logs.
 
-## 11. Những nhận định sai thường gặp
+## 11. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Đã dùng HTTPS nên không thể xảy ra tampering.” | HTTPS/TLS bảo vệ đến **endpoint TLS**. Dữ liệu ở endpoint, chặng sau TLS termination hoặc các thao tác trái quyền vẫn cần kiểm soát riêng. |
-| “Firewall hoặc VLAN bảo đảm tính toàn vẹn.” | Chúng giúp hạn chế đường truy cập và vùng lan truyền, nhưng **không** xác thực nội dung của mọi thông điệp. |
-| “CRC/checksum hợp lệ chứng minh gói tin chưa bị tấn công.” | Checksum không dùng bí mật mật mã và không chống sửa đổi có chủ ý. |
-| “Có MAC/chữ ký hợp lệ nghĩa là hành động nghiệp vụ hợp lệ.” | Còn phải kiểm tra danh tính được phép, trạng thái và quy tắc nghiệp vụ. |
-| “Mã hóa đã tự chống replay.” | Cần xét tính mới, thứ tự, idempotency và cơ chế chống replay ở **đúng tầng**; tính toàn vẹn của một thông điệp không tự bảo đảm yêu cầu xử lý một lần. |
-| “mTLS ở service mesh chứng minh mọi dữ liệu đều do người dùng hợp lệ tạo.” | mTLS xác thực workload ở một kết nối; service vẫn phải xác thực/ủy quyền request và nguồn dữ liệu. |
-| “DNSSEC làm DNS trở nên riêng tư.” | DNSSEC xác thực dữ liệu DNS được ký; tính riêng tư của truy vấn là một vấn đề khác. |
-| “Chỉ cần giám sát gói tin là đọc được nội dung HTTPS.” | Không thể suy ra plaintext từ bản ghi TLS mã hóa thông thường; cần telemetry ở endpoint được phép hoặc dữ liệu phù hợp khác. |
+| "We use HTTPS so tampering cannot happen." | HTTPS/TLS protects up to the **TLS endpoint**. Data at endpoints, after TLS termination, or via unauthorized actions still needs separate controls. |
+| "Firewalls or VLANs guarantee integrity." | They restrict access paths and propagation zones, yet do **not** authenticate the contents of every message. |
+| "Valid CRC/checksum proves a packet wasn't attacked." | Checksums use no cryptographic secrets and do not resist deliberate tampering. |
+| "A valid MAC/signature means the business action is valid." | You must still verify authorized identity, context, freshness, state, and business rules. |
+| "Encryption automatically stops replay." | Freshness, ordering, idempotency, and anti-replay must be handled at the **right layer**; single-message integrity does not ensure once-only processing. |
+| "Service mesh mTLS proves every payload came from a valid user." | mTLS authenticates workloads on a connection; services must still authenticate/authorize requests and data sources. |
+| "DNSSEC makes DNS private." | DNSSEC authenticates signed DNS data; query privacy is a separate concern. |
+| "Packet sniffing alone reads HTTPS contents." | Plaintext cannot be recovered from standard encrypted TLS records; use authorized endpoint telemetry or other appropriate data. |
 
-## 12. Câu hỏi tự kiểm tra và bài tập thiết kế
+## 12. Self-Check Questions and Design Exercise
 
-1. **Tampering khác Spoofing ở điểm nào?** Tampering nhắm vào tính toàn vẹn của dữ liệu/trạng thái; Spoofing nhắm vào việc giả danh. Spoofing có thể là một điều kiện mở đường cho tampering.
-2. **Vì sao một cuộc tấn công ARP poisoning không mặc nhiên sửa được nội dung HTTPS?** Vì TLS với xác minh danh tính và tính toàn vẹn đúng có thể phát hiện thao túng bản ghi/endpoint, dù lưu lượng bị chuyển hướng.
-3. **HTTPS từ Internet đến gateway bảo vệ backend đến đâu?** Chỉ tới gateway nếu TLS kết thúc ở đó; cần đánh giá và bảo vệ gateway → backend bằng cơ chế riêng.
-4. **HMAC đúng có đủ để duyệt lệnh chuyển tiền không?** Không. Phải xác định khóa thuộc về chủ thể được phép, dữ liệu đã ký có đúng ngữ cảnh, tính mới, hạn mức, tài khoản và trạng thái giao dịch.
-5. **Trong một mạng có nhiều VLAN, vì sao vẫn cần TLS hoặc MACsec/IPsec tùy đoạn?** Vì phân đoạn kiểm soát đường đi và miền truy cập, còn tính toàn vẹn cần cơ chế xác thực thích hợp trên chính luồng dữ liệu.
-6. **Nếu ứng dụng xử lý hai lần một request hợp lệ, lỗi nằm ở đâu?** Có thể nằm ở logic nghiệp vụ và kiểm soát idempotency/chống replay, dù nội dung mỗi request đều còn nguyên.
+1. **How does Tampering differ from Spoofing?** Tampering targets data/state integrity; Spoofing targets impersonation. Spoofing can serve as a precondition enabling tampering.
+2. **Why does an ARP poisoning attack not automatically alter HTTPS contents?** Because TLS with proper identity and integrity verification detects record/endpoint tampering even when traffic is redirected.
+3. **How far toward the backend does Internet-to-gateway HTTPS protect?** Only to the gateway if TLS terminates there; evaluate and protect gateway → backend separately.
+4. **Is a valid HMAC sufficient to approve a money transfer?** No. You must determine whether the key belongs to an authorized principal and validate context, freshness, limits, accounts, and transaction state.
+5. **In a network with multiple VLANs, why are TLS or MACsec/IPsec still needed depending on the leg?** Segmentation controls paths and access domains, while integrity requires proper authentication mechanisms on the data flow itself.
+6. **If an app processes a valid request twice, where is the flaw?** Likely in business logic and idempotency/anti-replay controls, even though each request's content remained intact.
 
-**Bài tập tình huống:** Một API công bố HTTPS nhưng request đi từ gateway đến backend bằng HTTP; backend chấp nhận trường **user_role** trong JSON do client gửi. Hãy vẽ DFD hai hop, chỉ ra ít nhất **hai đường tampering/giả mạo quyền**, đề xuất kiểm soát ở cả gateway và backend, sau đó nêu bằng chứng kiểm thử để chứng minh kết quả. Gợi ý: bảo vệ gateway → backend bằng mTLS và kiểm tra quyền người dùng ở backend từ nguồn danh tính đáng tin thay vì tin trường user_role do client tự khai.
+**Scenario exercise:** An API exposes HTTPS publicly, yet requests travel from the gateway to the backend over HTTP; the backend accepts a **user_role** field in client-supplied JSON. Draw a two-hop DFD, identify at least **two tampering/privilege-spoofing paths**, propose controls at both gateway and backend, and state test evidence proving the outcome. Hint: protect gateway → backend with mTLS and derive user roles on the backend from a trusted identity source rather than trusting client-asserted `user_role`.
 
-Khi hoàn thành threat modeling cho một đường truyền, tài liệu cần thể hiện rõ **dữ liệu quan trọng, mỗi trust boundary, nơi giải mã/tái mã hóa, bên được quyền sửa, cơ chế integrity/authentication, cách chống replay và cách kiểm chứng bằng chứng**. Chỉ khi xác định đúng phạm vi bảo vệ, nhóm vận hành mới có thể chọn thiết kế phân đoạn, VPN, TLS/mTLS, MACsec, DNS, IDS/IPS và kiểm soát tầng ứng dụng phù hợp.
+When finishing threat modeling for a transmission path, documentation should explicitly cover **critical data, each trust boundary, decryption/re-encryption points, authorized modifiers, integrity/authentication mechanisms, anti-replay, and evidence verification**. Only after pinning down exact protection scope can operations select proper segmentation, VPN, TLS/mTLS, MACsec, DNS, IDS/IPS, and application-layer controls.

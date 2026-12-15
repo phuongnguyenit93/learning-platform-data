@@ -1,126 +1,126 @@
-# Kiểm thử tenant trong hệ thống xác thực HMAC đa tenant
+# Tenant Testing in Multi-Tenant HMAC Authentication Systems
 
-## 1. Mục tiêu kiểm thử: HMAC hợp lệ chưa đủ để truy cập đúng tenant
+## 1. Testing Objective: A Valid HMAC Is Not Enough to Access the Right Tenant
 
-Một hệ thống API đa tenant phục vụ nhiều tổ chức trên cùng một hạ tầng. Trong mô-đun **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**, client tạo chữ ký HMAC từ shared secret và canonical request; server xác minh chữ ký, kiểm tra timestamp/nonce chống replay rồi áp dụng chính sách phân quyền. Khi có tenant, quy trình còn phải chứng minh **request được xử lý trong đúng phạm vi tenant đã được cấp quyền**.
+A multi-tenant API system serves multiple organizations on shared infrastructure. In the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module, the client generates an HMAC signature from a shared secret and a canonical request; the server verifies the signature, checks timestamp/nonce against replay, and then enforces authorization policies. When tenants are present, the pipeline must also prove **the request is processed strictly within the authorized tenant scope**.
 
-Giả sử `client-a` thuộc `tenant-a` và sở hữu `key-a-v2`. Một request do chính client này tạo, có chữ ký HMAC đúng nhưng khai `X-Tenant-Id: tenant-b`, vẫn có thể là hành vi truy cập chéo tenant trái phép. Chữ ký chứng minh client biết shared secret; nó không tự cấp quyền truy cập dữ liệu của `tenant-b`. Ngược lại, nếu người trung gian đổi `X-Tenant-Id` trên đường truyền, chữ ký phải sai **nếu tenant đích nằm trong canonical request được ký đúng cách**.
+Suppose `client-a` belongs to `tenant-a` and owns `key-a-v2`. A request created by this very client with a valid HMAC signature yet claiming `X-Tenant-Id: tenant-b` can still be an unauthorized cross-tenant access attempt. The signature proves the client knows the shared secret; it does not grant access to `tenant-b`'s data. Conversely, if an intermediary modifies `X-Tenant-Id` in transit, the signature must fail **if the target tenant is properly included in the signed canonical request**.
 
-Kiểm thử tenant phải chứng minh đồng thời bốn điều kiện:
+Tenant testing must simultaneously prove four conditions:
 
-1. **Xác thực đúng danh tính:** key ID chỉ ra credential cụ thể, thuộc đúng principal/client, còn hiệu lực và được xác minh bằng đúng secret.
-2. **Ràng buộc tenant vào request:** tenant đích cùng các trường cần bảo vệ được parse theo một hợp đồng canonical duy nhất, nằm trong dữ liệu ký và không bị thay đổi ngầm ở proxy/gateway.
-3. **Phân quyền và cô lập dữ liệu:** principal đã xác thực chỉ thao tác tenant, action và resource được phép; truy vấn và lệnh ghi dùng tenant hiệu lực từ context tin cậy.
-4. **Tính nhất quán xuyên hệ thống:** không có gateway, worker, cache, region hoặc API phụ nào chấp nhận context tenant sai, key bị thu hồi hoặc replay.
+1. **Accurate identity authentication:** the key ID resolves to a specific credential belonging to the right principal/client, still valid, and verified using the exact secret.
+2. **Tenant binding in the request:** the target tenant and protected fields are parsed under one unified canonical contract, included in the signed data, and unaltered silently by proxies/gateways.
+3. **Authorization and data isolation:** the authenticated principal operates only on permitted tenants, actions, and resources; queries and writes use the effective tenant from a trusted context.
+4. **System-wide consistency:** no gateway, worker, cache, region, or auxiliary API accepts an invalid tenant context, revoked key, or replay.
 
-Bài học này trình bày **chiến lược và ca kiểm thử cụ thể**. Mục tiêu là tạo bằng chứng rằng cơ chế xác thực HMAC đa tenant an toàn ở cả trường hợp thành công, thất bại và thay đổi trạng thái trong vận hành.
+This lesson presents **the testing strategy and concrete test cases**. The goal is producing evidence that multi-tenant HMAC authentication is secure across success, failure, and operational state-change scenarios.
 
-## 2. Mô hình dữ liệu kiểm thử và ranh giới tin cậy
+## 2. Test Data Model and Trust Boundaries
 
-Để kiểm thử có thể lặp lại, trước tiên cố định dữ liệu và quy tắc phân quyền. Ví dụ môi trường test có:
+To make testing repeatable, first pin down test data and authorization rules. Example test environment:
 
-| Thành phần | Tenant A | Tenant B |
+| Component | Tenant A | Tenant B |
 | --- | --- | --- |
-| Tenant ID chính tắc | `tenant-a` | `tenant-b` |
+| Canonical Tenant ID | `tenant-a` | `tenant-b` |
 | Client/principal | `client-a` | `client-b` |
-| Credential hiện tại | `key-a-v2` | `key-b-v1` |
-| Shared secret | `secret-A2` trong secret manager test | `secret-B1` trong secret manager test |
-| Dữ liệu nghiệp vụ | `invoice-a-101` | `invoice-b-201` |
-| Trạng thái ban đầu | ENABLED, key ACTIVE | ENABLED, key ACTIVE |
-| Quyền mặc định | CRUD hóa đơn A | CRUD hóa đơn B |
+| Current credential | `key-a-v2` | `key-b-v1` |
+| Shared secret | `secret-A2` in test secret manager | `secret-B1` in test secret manager |
+| Business data | `invoice-a-101` | `invoice-b-201` |
+| Initial state | `ENABLED`, key `ACTIVE` | `ENABLED`, key `ACTIVE` |
+| Default permissions | CRUD Tenant A invoices | CRUD Tenant B invoices |
 
-Các secret trong bảng chỉ là **tên tượng trưng của fixture**. Không dùng secret production trong test, log hoặc artifact. Có thể thêm `key-a-v1` còn ACTIVE trong cửa sổ key rotation, `key-a-v0` đã REVOKED, và một principal `processor` có grant được quản trị cho một số hành động trên A/B.
+The secrets in the table are **symbolic fixture names**. Never use production secrets in tests, logs, or artifacts. You can also add `key-a-v1` remaining `ACTIVE` within a key-rotation window, `key-a-v0` in `REVOKED`, and a principal `processor` holding managed grants for specific actions across A/B.
 
-Mô hình quan hệ tin cậy:
+Trust-relationship model:
 
 ~~~mermaid
 flowchart LR
     R["Request: tenant claim, key ID, HMAC"] --> V["Verifier: credential lookup + HMAC + replay"]
     K[("Credential registry")] --> V
-    V --> P["Principal đã xác thực"]
+    V --> P["Authenticated principal"]
     P --> A["Authorization: principal + target tenant + action + resource"]
     G[("Tenant grants / policy")] --> A
-    A --> T["Effective TenantContext tin cậy"]
+    A --> T["Trusted Effective TenantContext"]
     T --> S["Service / Repository"]
-    S --> D[("Dữ liệu có tenant_id")]
+    S --> D[("Data with tenant_id")]
 ~~~
 
-Phải phân biệt **tenant từ request** (chưa đáng tin), **tenant sở hữu credential** trong registry và **tenant hiệu lực** sau kiểm tra quyền. Nếu thiết kế không hỗ trợ ủy quyền liên tenant thì tenant hiệu lực phải trùng tenant sở hữu; nếu có delegation, quyền đối với tenant đích phải được kiểm tra riêng, không suy ra từ HMAC.
+Distinguish **request tenant** (untrusted), **credential owner tenant** in the registry, and **effective tenant** after permission checks. If the design does not support cross-tenant delegation, effective tenant must match owner tenant; if delegation exists, permission for the target tenant must be checked separately rather than inferred from HMAC.
 
-### Những bất biến mà bài test phải giữ
+### Invariants That Tests Must Uphold
 
-| Bất biến | Dấu hiệu lỗi cần phát hiện |
+| Invariant | Failure Signal to Detect |
 | --- | --- |
-| `keyId → credential → ownerTenant` xác định rõ ràng | Key của A bị gán principal/tenant B |
-| Tenant ảnh hưởng đến nghiệp vụ được ký hoặc được ràng buộc theo hợp đồng | Sửa tenant mà chữ ký vẫn được chấp nhận |
-| Chỉ principal có grant phù hợp được truy cập tenant đích | Chữ ký A hợp lệ và truy vấn được hóa đơn B |
-| Mọi resource được kiểm tra với effective tenant | URL của A nhưng `resourceId` thuộc B vẫn trả dữ liệu |
-| Client/tenant DISABLED chặn mọi credential tương ứng | Đổi sang key version mới vượt qua trạng thái disabled |
-| Key REVOKED/EXPIRED không còn xác thực được | Proxy có cache cũ vẫn chấp nhận secret đã thu hồi |
-| Nonce đã dùng không được chấp nhận lại trong cửa sổ timestamp | Phát lại cùng request qua node khác vẫn thành công |
-| Tenant context không rò giữa các request hay công việc bất đồng bộ | Request B bị xử lý bằng context A của thread trước |
-| Mã phản hồi công khai không tiết lộ secret và trạng thái nội bộ | Dò được tenant hoặc key tồn tại qua thông báo chi tiết |
+| `keyId → credential → ownerTenant` clearly determined | Key A assigned to principal/tenant B |
+| Business-affecting tenant is signed or bound per contract | Modifying tenant still leaves signature accepted |
+| Only principals with matching grants access target tenant | Valid A signature queries B's invoice |
+| Every resource checked against effective tenant | A's URL with B's `resourceId` still returns data |
+| `DISABLED` client/tenant blocks all corresponding credentials | Switching to a new key version bypasses disabled status |
+| `REVOKED`/`EXPIRED` keys can no longer authenticate | Proxy with stale cache still accepts revoked secret |
+| Used nonces are rejected within the timestamp window | Replaying the same request on another node succeeds |
+| Tenant context never leaks across requests or async jobs | Request B executes under previous thread's context A |
+| Public error codes do not leak secrets or internal state | Detailed messages allow enumerating tenants or keys |
 
-Mỗi ca kiểm thử nên nêu rõ **client đã ký request bằng secret nào**, **tenant được khai**, **tenant hiệu lực mong đợi**, **trạng thái credential** và **tác động dữ liệu kỳ vọng**. Chỉ kiểm tra mã HTTP mà không kiểm tra dữ liệu và audit có thể bỏ sót lỗi cross-tenant write.
+Every test case should state **which secret the client used to sign**, **the claimed tenant**, **the expected effective tenant**, **credential status**, and **expected data impact**. Checking HTTP status codes without inspecting data and audits can miss cross-tenant write bugs.
 
-## 3. Chuẩn bị môi trường kiểm thử có thể tái hiện
+## 3. Preparing a Reproducible Test Environment
 
-Bộ kiểm thử nên có các fixture độc lập:
+The test suite should establish independent fixtures:
 
-1. **Tenant và client:** tạo tenant A, B; client/key sở hữu rõ ràng; trường hợp client ENABLED/DISABLED, tenant ENABLED/DISABLED.
-2. **Credential:** tạo key hiện tại, key cũ trong rotation, key REVOKED, EXPIRED, NOT_YET_VALID; secret khác nhau và key ID không tái sử dụng.
-3. **Dữ liệu:** tạo resource có ID khác nhau theo tenant và thêm một trường hợp ID giống nhau giữa hai tenant nếu hệ thống cho phép; snapshot dữ liệu trước khi gửi request.
-4. **Đồng hồ:** dùng Clock cố định/được tiêm, ví dụ `2026-11-28T04:00:00Z`; kiểm tra biên timestamp và thời hạn mà không phụ thuộc thời gian máy chạy test.
-5. **Replay store:** làm mới namespace test giữa các ca nhưng dùng **cùng kho nonce** cho nhiều verifier khi kiểm tra đồng thời/xuyên node.
-6. **Gateway:** có môi trường đi qua đúng proxy/ingress/route rewrite như production; đo canonical target trước và sau proxy bằng phương pháp không làm lộ body/secret.
-7. **Audit và dữ liệu:** có cách đọc kết quả từ DB, event bus và log bảo mật test để chứng minh không truy cập nhầm tenant.
+1. **Tenants and clients:** create tenants A and B with explicit client/key ownership; include `ENABLED`/`DISABLED` client and tenant states.
+2. **Credentials:** create current keys, overlapping rotation keys, `REVOKED`, `EXPIRED`, and `NOT_YET_VALID` keys; distinct secrets and non-reused key IDs.
+3. **Data:** create tenant-distinct resource IDs plus one case of identical IDs across both tenants if allowed by the system; snapshot DB state before sending requests.
+4. **Clock:** use a fixed/injected `Clock`, e.g., `2026-11-28T04:00:00Z`; test timestamp and expiry boundaries independently of test runner wall time.
+5. **Replay store:** isolate test namespaces between cases, yet use **the same nonce store** across multiple verifiers when testing concurrency/multi-node behavior.
+6. **Gateway:** run through the same proxy/ingress/route-rewrite topology as production; inspect canonical targets before and after the proxy without leaking bodies or secrets.
+7. **Audits and data:** inspect results in DB, event bus, and test security logs to prove zero unintended cross-tenant access.
 
-Dùng một HMAC signer **độc lập với server verifier** để tạo test vector chuẩn. Nếu unit test gọi chung chính hàm canonicalize của server cho cả phía client lẫn server, hai bên có thể cùng mắc một lỗi mà test vẫn xanh. Với contract test, nên cố định input bytes, canonical bytes và chữ ký kỳ vọng từ một triển khai thứ hai hoặc vector đã được kiểm duyệt.
+Use an HMAC signer **independent of the server verifier** to generate canonical test vectors. If unit tests call the server's own canonicalization helper for both client and server, both sides can share a bug while tests stay green. For contract tests, pin input bytes, canonical bytes, and expected signatures using a second implementation or vetted vectors.
 
-Giữ fixture rõ **môi trường/thời điểm/phiên bản hợp đồng ký**. Các giả định như “tenant ID luôn lowercase”, “query parameter sắp xếp theo byte UTF-8” hoặc “body hash tính trên bytes gốc” phải được định nghĩa trong hợp đồng, không để framework quyết định ngầm.
+Keep fixtures explicit about **environment, point in time, and signing contract version**. Assumptions such as "tenant ID is always lowercase," "query parameters sorted by UTF-8 bytes," or "body hash computed on raw bytes" must be specified in the contract rather than left to implicit framework behavior.
 
-## 4. Nhóm kiểm thử xác thực và ràng buộc tenant
+## 4. Authentication and Tenant-Binding Test Group
 
-### 4.1. Ma trận positive/negative tối thiểu
+### 4.1. Minimum Positive/Negative Matrix
 
-| Test ID | Key/secret để ký | Tenant đích đã ký | Trạng thái/điều kiện | Kỳ vọng |
+| Test ID | Signing Key/Secret | Signed Target Tenant | State / Condition | Expectation |
 | --- | --- | --- | --- | --- |
-| T-AUTH-01 | A2 | A | Client/key ENABLED/ACTIVE | Xác thực thành công, thực thi trong A nếu có quyền |
-| T-AUTH-02 | B1 | B | Client/key ENABLED/ACTIVE | Xác thực thành công, thực thi trong B nếu có quyền |
-| T-AUTH-03 | A2 | B | Không có grant liên tenant | HMAC có thể đúng nhưng từ chối authorization |
-| T-AUTH-04 | A2 | A rồi sửa header sang B | Tenant đã bị đổi sau khi ký | Từ chối chữ ký, không dùng B |
-| T-AUTH-05 | A2 | A | Header key ID đổi thành `key-b-v1` sau khi ký | Từ chối; không thử fallback secret |
-| T-AUTH-06 | A2 | A | Key A2 bị REVOKED | Từ chối dù HMAC đúng |
-| T-AUTH-07 | A2 | A | Tenant A DISABLED | Từ chối, không dùng key khác để vượt chặn |
-| T-AUTH-08 | A2 | A | Client A DISABLED | Từ chối tất cả key của client A |
-| T-AUTH-09 | A2 | A | Key A2 vượt `expires_at` | Từ chối theo giờ server |
-| T-AUTH-10 | A2 | A | Key A2 chưa tới `valid_from` | Từ chối |
-| T-AUTH-11 | A2 | A | Sai body sau khi ký | Từ chối HMAC |
-| T-AUTH-12 | A2 | A | Nonce/timestamp sai hoặc nonce đã dùng | Từ chối replay hoặc request không còn mới |
-| T-AUTH-13 | A2 | B | Có grant riêng đúng action/resource và B ENABLED | Có thể được phép theo chính sách delegation |
-| T-AUTH-14 | A2 | B | Có grant ở B nhưng sai action hoặc đã hết hạn | Từ chối authorization |
+| T-AUTH-01 | A2 | A | Client/key `ENABLED`/`ACTIVE` | Authenticates, executes in A if authorized |
+| T-AUTH-02 | B1 | B | Client/key `ENABLED`/`ACTIVE` | Authenticates, executes in B if authorized |
+| T-AUTH-03 | A2 | B | No cross-tenant grant | HMAC may pass, yet authorization denies |
+| T-AUTH-04 | A2 | A then header edited to B | Tenant modified after signing | Reject signature; never use B |
+| T-AUTH-05 | A2 | A | Key ID header changed to `key-b-v1` post-signing | Reject; never try fallback secret |
+| T-AUTH-06 | A2 | A | Key A2 `REVOKED` | Reject despite valid HMAC |
+| T-AUTH-07 | A2 | A | Tenant A `DISABLED` | Reject; no bypass via another key |
+| T-AUTH-08 | A2 | A | Client A `DISABLED` | Reject all keys of client A |
+| T-AUTH-09 | A2 | A | Key A2 past `expires_at` | Reject per server clock |
+| T-AUTH-10 | A2 | A | Key A2 before `valid_from` | Reject |
+| T-AUTH-11 | A2 | A | Body modified after signing | Reject HMAC |
+| T-AUTH-12 | A2 | A | Invalid nonce/timestamp or reused nonce | Reject replay or stale request |
+| T-AUTH-13 | A2 | B | Explicit grant for action/resource and B `ENABLED` | May be permitted per delegation policy |
+| T-AUTH-14 | A2 | B | Grant on B exists, yet wrong action or expired | Reject authorization |
 
-Phải kiểm tra cả **request được ký hợp lệ cho tenant B bằng chính secret A** (T-AUTH-03). Đây là bài test đặc biệt quan trọng: hệ thống vẫn phải từ chối vì thiếu quyền, cho dù không có lỗi mật mã.
+You must test **validly signing a request for tenant B with A's own secret** (T-AUTH-03). This is an essential test: the system must still deny due to missing permissions even though there is zero cryptographic error.
 
-Với một API không công bố chi tiết trạng thái tenant, các trường hợp xác thực lỗi có thể trả 401 theo hợp đồng; trường hợp đã xác thực nhưng không đủ quyền có thể trả 403 hoặc phản hồi che giấu quyền tồn tại của resource (ví dụ 404) theo chính sách. **Điều quan trọng là từ chối nhất quán, không rò dữ liệu và ghi đúng mã lý do nội bộ.**
+For APIs that do not expose tenant status details, authentication failures can return `401` per contract; authenticated-but-unauthorized cases can return `403` or a resource-masking response (such as `404`) per policy. **What matters is consistent denial, zero data leakage, and accurate internal reason codes.**
 
-### 4.2. Phân biệt các lỗi trong log nội bộ
+### 4.2. Distinguishing Errors in Internal Logs
 
-| Trường hợp | Mã kiểm tra nội bộ dự kiến |
+| Scenario | Expected Internal Check Code |
 | --- | --- |
-| Key ID không có / không khớp owner | `CREDENTIAL_NOT_FOUND` hoặc `CREDENTIAL_OWNER_MISMATCH` |
-| Tenant bị sửa so với dữ liệu đã ký | `SIGNATURE_MISMATCH` |
-| Client ký B bằng secret A, không có grant | `TENANT_ACCESS_DENIED` |
-| Credential hết hạn hoặc bị thu hồi | `CREDENTIAL_NOT_ACTIVE` |
-| Tenant hoặc client bị vô hiệu hóa | `CLIENT_OR_TENANT_DISABLED` |
-| Nonce đã sử dụng | `REPLAY_DETECTED` |
-| Service không nhận context đáng tin | `TENANT_CONTEXT_MISSING` |
+| Key ID missing / owner mismatch | `CREDENTIAL_NOT_FOUND` or `CREDENTIAL_OWNER_MISMATCH` |
+| Tenant altered relative to signed data | `SIGNATURE_MISMATCH` |
+| Client signs B with secret A without grant | `TENANT_ACCESS_DENIED` |
+| Credential expired or revoked | `CREDENTIAL_NOT_ACTIVE` |
+| Tenant or client disabled | `CLIENT_OR_TENANT_DISABLED` |
+| Nonce already used | `REPLAY_DETECTED` |
+| Service did not receive trusted context | `TENANT_CONTEXT_MISSING` |
 
-Các mã trên chỉ mang tính ví dụ; không bắt buộc hệ thống phải dùng tên giống hệt. Test cần xác nhận **các nguyên nhân khác nhau không bị gộp thành “sai chữ ký” trong dữ liệu vận hành**, trong khi phản hồi công khai vẫn không biến thành công cụ dò tài khoản.
+These code names are illustrative; systems do not have to match them verbatim. Tests must confirm **distinct root causes are not collapsed into "bad signature" in operational telemetry**, while public responses still avoid becoming enumeration tools.
 
-## 5. Kiểm thử hợp đồng canonical request có chứa tenant
+## 5. Testing Tenant-Bearing Canonical Request Contracts
 
-HMAC ký **bytes**, không ký khái niệm “cùng ý nghĩa”. Một byte khác có thể làm chữ ký thay đổi. Giả sử hợp đồng `HMAC-REQUEST-V1` xây dựng các dòng UTF-8 theo thứ tự:
+HMAC signs **bytes**, not "semantic equivalence." A single differing byte alters the signature. Suppose contract `HMAC-REQUEST-V1` builds UTF-8 lines in order:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -130,38 +130,38 @@ tenant-a
 key-a-v2
 2026-11-28T04:00:00Z
 nonce-0001
-<sha256-hex-cua-body-bytes>
+<sha256-hex-of-body-bytes>
 ~~~
 
-Dòng cuối là placeholder; vector thực tế phải dùng digest thật, xác định dấu xuống dòng, normalization URI và body bytes gốc. Hợp đồng của một sản phẩm khác có thể dùng cấu trúc khác, nhưng **client, gateway và verifier phải cho cùng canonical bytes với cùng request được phép**.
+The last line is a placeholder; actual vectors must use the real digest and specify newline formatting, URI normalization, and raw body bytes. Another product's contract may use a different layout, yet **client, gateway, and verifier must produce identical canonical bytes for any permitted request**.
 
-### Ma trận canonicalization
+### Canonicalization Matrix
 
-| Biến thể đầu vào | Điều kiện kiểm thử |
+| Input Variant | Test Condition |
 | --- | --- |
-| `X-Tenant-Id: tenant-a` so với `Tenant-A` | Từ chối biểu diễn không chuẩn hoặc chuẩn hóa đúng theo hợp đồng |
-| Giá trị tenant có khoảng trắng đầu/cuối | Không được có cách hiểu khác giữa signer và verifier |
-| Hai header `X-Tenant-Id` | Từ chối request mơ hồ, không chọn header tùy ý |
-| Tenant trong path A, header B | Từ chối theo quy tắc đối chiếu nguồn tenant |
-| Query `a=1&b=2` so với `b=2&a=1` | Canonical bytes đúng như hợp đồng; không dựa thứ tự ngẫu nhiên |
-| Query có tham số trùng `a=1&a=2` | Quy tắc giữ thứ tự/sắp xếp/từ chối được kiểm tra tường minh |
-| Ký tự `%2F` và `/` trong path | Không giải mã thành đường dẫn tenant khác ngoài hợp đồng |
-| `%2f` so với `%2F` | Kết quả normalization có thể kiểm chứng, không double-decode |
-| Unicode hoặc dấu tiếng Việt trong URI/body | Encode UTF-8 ổn định; body hash phản ánh bytes thật |
-| JSON có thứ tự field hoặc whitespace khác | Nếu ký digest body bytes gốc, chữ ký thay đổi đúng kỳ vọng |
-| Body rỗng, body `{}`, body `null` | Digest khác nhau và được xử lý chính xác |
-| Method `GET` so với `POST` | Thay method khiến chữ ký không còn hợp lệ |
-| Nhiều `Content-Type` hoặc signed header khác nhau | Parser xử lý/từ chối theo hợp đồng, không có ambiguity |
-| Client gửi `X-Original-URI` / `X-Forwarded-Host` | Giá trị giả mạo không được dùng làm nguồn canonical đáng tin |
-| Proxy rewrite route `/tenants/A/...` thành `/...` | Signer và verifier dùng đúng canonical target đã quy định |
+| `X-Tenant-Id: tenant-a` vs `Tenant-A` | Reject non-canonical representation or normalize strictly per contract |
+| Tenant value with leading/trailing whitespace | Signer and verifier must never interpret differently |
+| Two `X-Tenant-Id` headers | Reject ambiguous request; never pick arbitrarily |
+| Path tenant A, header B | Reject per tenant-source reconciliation rules |
+| Query `a=1&b=2` vs `b=2&a=1` | Canonical bytes match contract; no arbitrary ordering |
+| Duplicate query parameter `a=1&a=2` | Preserve/sort/reject rules explicitly verified |
+| `%2F` vs `/` in path | Must not decode into a different tenant path outside contract |
+| `%2f` vs `%2F` | Normalization outcome verifiable; no double decoding |
+| Unicode or Vietnamese diacritics in URI/body | Stable UTF-8 encoding; body hash reflects exact bytes |
+| JSON with different field order or whitespace | When hashing raw body bytes, signature changes as expected |
+| Empty body, `{}`, `null` body | Distinct digests handled accurately |
+| Method `GET` vs `POST` | Changing method invalidates signature |
+| Multiple `Content-Type` or signed header variants | Parser handles/rejects per contract without ambiguity |
+| Client sends `X-Original-URI` / `X-Forwarded-Host` | Spoofed values never used as trusted canonical input |
+| Proxy rewrites `/tenants/A/...` to `/...` | Signer and verifier use exact specified canonical target |
 
-Hai bài test cần chạy độc lập: (1) **bytes ký từ client** bằng đúng bytes verifier dùng; (2) **tenant hiệu lực** sau HMAC và phân quyền là tenant được phép. Chữ ký đúng không chứng minh test tenant đã đạt.
+Two checks must run independently: (1) **client signed bytes** equal exact verifier bytes; (2) **effective tenant** after HMAC and authorization is the permitted tenant. A valid signature does not prove the tenant test passed.
 
-Một cách làm tốt là snapshot **canonical bytes an toàn trên fixture test** rồi so sánh với vector tham chiếu đã xác nhận. Không log canonical request từ production khi nó chứa dữ liệu nhạy cảm.
+A sound practice is snapshotting **safe canonical bytes on test fixtures** and asserting against verified reference vectors. Never log production canonical requests when they contain sensitive data.
 
-## 6. Ví dụ Java 17 + JUnit 5: ký đúng vẫn không được vượt tenant
+## 6. Java 17 + JUnit 5 Example: Valid Signature Still Cannot Cross Tenants
 
-Đoạn code dưới đây là **test harness tối giản có thể đặt trong test source set** của dự án Java 17 với JUnit Jupiter. Mục đích là kiểm tra logic ranh giới: ký HMAC thật bằng hai secret test riêng, kiểm tra signature, nonce, trạng thái credential và tenant của resource. Ví dụ dùng một tenant cho mỗi credential, không triển khai delegation.
+The snippet below is a **minimal test harness that can live in the test source set** of a Java 17 project with JUnit Jupiter. It tests boundary logic: real HMAC signing with two separate test secrets, checking signature, nonce, credential status, and resource tenant. The example maps one tenant per credential without delegation.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -303,14 +303,14 @@ class TenantHmacBoundaryTest {
             return Outcome.AUTHENTICATION_FAILED;
         }
 
-        // Test in-memory; production phải dùng thao tác nguyên tử,
-        // TTL và kho nonce chung cho mọi gateway/verifier.
+        // In-memory test; production must use atomic operations,
+        // TTL, and a shared nonce store across all gateways/verifiers.
         if (!seenNonce.add(req.keyId() + ":" + req.nonce())) {
             return Outcome.AUTHENTICATION_FAILED;
         }
 
-        // Đã xác thực HMAC, nhưng vẫn phải xét tenant đích
-        // và tenant thực sự sở hữu resource.
+        // HMAC verified, yet still must check target tenant
+        // and the tenant actually owning the resource.
         if (!key.ownerTenant().equals(req.tenant())
                 || !req.tenant().equals(resourceOwnerTenant)) {
             return Outcome.TENANT_FORBIDDEN;
@@ -327,7 +327,7 @@ class TenantHmacBoundaryTest {
 
     @Test
     void correctlySignedRequestToOtherTenantIsDenied() {
-        // Client A cố tình ký tenant B bằng secret của chính A.
+        // Client A deliberately signs tenant B using A's own secret.
         Request req = signed("key-a-v2", "tenant-b", "n-002");
         assertEquals(
             Outcome.TENANT_FORBIDDEN, process(req, "tenant-b"));
@@ -386,20 +386,20 @@ class TenantHmacBoundaryTest {
 }
 ~~~
 
-**Giới hạn của mã minh họa:** `process` chỉ mô phỏng pipeline test với hai tenant, một endpoint, một policy `ownerTenant == requestedTenant == resourceOwnerTenant`. Nó chưa kiểm tra trạng thái client, vòng đời key đầy đủ, delegated grant, header trùng, độ dài input, canonical URI qua proxy, dữ liệu database thực tế hay nonce dùng chung trong hệ thống phân tán. Trong production, secret phải đến từ kho bí mật, body bytes và canonical target phải do tầng giao thức đáng tin tạo, trạng thái tenant/credential cần độ mới được kiểm soát. Không sao chép logic test harness này làm verifier production.
+**Limitations of the illustrative code:** `process` only simulates a test pipeline with two tenants, one endpoint, and one policy `ownerTenant == requestedTenant == resourceOwnerTenant`. It does not check client status, full key lifecycles, delegated grants, duplicate headers, input lengths, canonical URIs through a proxy, real DB data, or shared nonces in a distributed system. In production, secrets must come from a secret vault, body bytes and canonical targets must be produced by a trusted protocol layer, and tenant/credential freshness must be controlled. Never copy this test-harness logic directly as a production verifier.
 
-Việc `seenNonce` dùng `HashSet` chỉ hợp lệ khi chạy unit test tuần tự. Test tích hợp chống replay phải dùng Redis/DB hoặc store thật có thao tác insert-if-absent nguyên tử trên tất cả verifier và TTL bao phủ cửa sổ timestamp. Test này chứng minh **hành vi kỳ vọng ở một điểm kiểm tra**, chưa chứng minh tích hợp đầy đủ.
+Using `HashSet` for `seenNonce` is valid only for sequential unit tests. Anti-replay integration tests must use Redis, a DB, or a real store with atomic insert-if-absent across all verifiers and a TTL covering the timestamp window. This test proves **expected behavior at one checkpoint**, not full integration.
 
-## 7. Kiểm thử resource và dữ liệu thực tế: chống IDOR chéo tenant
+## 7. Testing Real Resources and Data: Preventing Cross-Tenant IDOR
 
-Nếu hệ thống có `GET /v1/invoices/{invoiceId}`, lỗi thường gặp là code tìm invoice bằng `invoiceId` rồi trả về ngay vì HMAC đã hợp lệ. Khi đó client A có thể đoán ID của B và đọc hóa đơn B.
+If a system exposes `GET /v1/invoices/{invoiceId}`, a common bug is looking up the invoice by `invoiceId` and returning it immediately because the HMAC passed. Client A can then guess B's IDs and read B's invoices.
 
-Bộ test cần dựng hai tầng điều kiện:
+The test suite must enforce two layers of conditions:
 
 - `authenticatedTenantContext.effectiveTenantId == tenant-a`.
-- Resource trong database thực sự thuộc `tenant-a`, hoặc có quyền chia sẻ/ủy quyền cụ thể đã được xác nhận.
+- The resource in the database actually belongs to `tenant-a`, or has confirmed explicit sharing/delegation permissions.
 
-Ví dụ query an toàn:
+Safe query example:
 
 ~~~sql
 SELECT invoice_id, tenant_id, amount, status
@@ -408,7 +408,7 @@ WHERE tenant_id = :effective_tenant_id
   AND invoice_id = :invoice_id;
 ~~~
 
-Với thao tác cập nhật:
+For updates:
 
 ~~~sql
 UPDATE invoices
@@ -418,30 +418,30 @@ WHERE tenant_id = :effective_tenant_id
 RETURNING invoice_id, tenant_id, status;
 ~~~
 
-Kiểm thử phải xác nhận **không hàng nào thuộc tenant B bị đọc, đổi hoặc xóa** khi request đã xác thực là tenant A. Kiểm tra trạng thái database **trước và sau** request. Đừng coi HTTP 403 là đủ nếu service đã thay đổi dữ liệu rồi mới trả lỗi do một filter chạy muộn.
+Tests must verify **zero rows belonging to tenant B were read, modified, or deleted** when the request authenticated as tenant A. Inspect database state **before and after** the request. Never treat HTTP `403` as sufficient if the service mutated data first and returned an error from a late-running filter.
 
-### Ca kiểm thử dữ liệu cần có
+### Essential Data Test Cases
 
-| Bề mặt | Tình huống | Bằng chứng mong đợi |
+| Surface | Scenario | Expected Evidence |
 | --- | --- | --- |
-| GET theo ID | A dùng ID hóa đơn B | Không trả body/metadata B; DB không đổi |
-| LIST + pagination | A gửi cursor/page token sinh từ B | Không xuất hiện bản ghi B, cursor bị ràng buộc tenant |
-| CREATE | A gửi body `tenantId=B` dù path/header A | Từ chối hoặc lấy tenant từ context tin cậy; không tạo row ở B |
-| UPDATE/DELETE | A sửa ID chỉ tồn tại ở B | Không có hàng B bị ảnh hưởng |
-| Bulk API | Danh sách ID trộn A/B | Policy được áp dụng từng item hoặc từ chối toàn bộ theo hợp đồng |
-| Search/export | A lọc/query tìm thông tin B | Chỉ nhận dữ liệu A, kể cả aggregate count và file export |
-| File/object storage | A dùng object key của B | Storage lookup gắn tenant và quyền, không có presigned URL của B |
-| Cache response | A và B gọi cùng URL/resource key | Cache phải namespace theo tenant và policy phù hợp |
-| Async job/event | A tạo job xử lý resource B | Worker từ chối dữ liệu B và không dùng header tenant của caller |
-| Error/reporting | A cố tình truyền ID B | Không rò owner, schema, storage path hay dữ liệu B qua lỗi |
+| GET by ID | A uses B's invoice ID | Returns no B body/metadata; DB unchanged |
+| LIST + pagination | A sends cursor/page token generated by B | Zero B records appear; cursor bound to tenant |
+| CREATE | A sends body `tenantId=B` despite A path/header | Reject or derive tenant from trusted context; no row created in B |
+| UPDATE/DELETE | A edits ID existing only in B | Zero B rows affected |
+| Bulk API | ID list mixes A and B | Policy enforced per item or entire request rejected per contract |
+| Search/export | A filters/queries to discover B's data | Returns only A's data, including aggregate counts and export files |
+| File/object storage | A uses B's object key | Storage lookup binds tenant and permissions; no presigned URL for B |
+| Cached response | A and B request same URL/resource key | Cache namespaced by tenant and matching policy |
+| Async job/event | A creates job targeting B's resource | Worker rejects B's data and ignores caller-supplied tenant headers |
+| Errors/reporting | A intentionally passes B's ID | No leak of owner, schema, storage path, or B's data in errors |
 
-Một lỗi khó phát hiện: API từ chối GET của B nhưng endpoint **export** hoặc **batch** dùng query không có `tenant_id`, vẫn trả dữ liệu B. Cần chạy cùng tập negative test cho **mọi đường truy cập dữ liệu**: REST, GraphQL, batch, worker và tool nội bộ có khả năng xử lý request từ client.
+A subtle bug: an API blocks GET on B yet its **export** or **batch** endpoint runs a query omitting `tenant_id` and leaks B's data. Run the same negative test suite across **every data access path**: REST, GraphQL, batch jobs, workers, and internal tools capable of handling client requests.
 
-Nếu sử dụng PostgreSQL Row Level Security, kiểm thử bằng tài khoản database thực thi thật để xác nhận policy tenant được bật và session tenant được đặt lại đúng sau khi trả connection vào pool. Chỉ thấy `tenant_id` trong câu SQL không chứng minh RLS hoặc connection pool an toàn.
+When using PostgreSQL Row-Level Security, test under the real executing database role to verify the tenant policy is active and session tenant state resets properly upon returning connections to the pool. Seeing `tenant_id` in SQL alone does not prove RLS or connection pooling is safe.
 
-## 8. Kiểm thử tenant context xuyên gateway, proxy và microservice
+## 8. Testing Tenant Context Across Gateways, Proxies, and Microservices
 
-Trong thực tế, HMAC có thể được xác minh ở gateway rồi truyền danh tính và tenant đã xác thực cho service phía sau. Những biến thể cần kiểm thử:
+In practice, HMAC may be verified at the gateway, which then forwards the authenticated identity and tenant to backend services. Variants to test:
 
 ~~~mermaid
 sequenceDiagram
@@ -453,144 +453,144 @@ sequenceDiagram
     G->>G: Verify HMAC, replay, tenant policy
     G->>S: Authenticated tenant-a context
     S->>DB: Query WHERE tenant_id=tenant-a
-    DB-->>S: Chỉ dữ liệu A
-    S-->>C: Kết quả A
-    Note over C,G: Client gửi thêm X-Authenticated-Tenant: tenant-b
-    C->>G: Header nội bộ giả mạo
-    G->>G: Loại bỏ header giả; tạo context mới
+    DB-->>S: Only A's data
+    S-->>C: Result A
+    Note over C,G: Client also sends X-Authenticated-Tenant: tenant-b
+    C->>G: Forged internal header
+    G->>G: Strip forged header; create fresh context
 ~~~
 
-### Danh sách ca tích hợp trọng tâm
+### Key Integration Test Cases
 
-1. **Header nội bộ giả mạo:** client gửi `X-Authenticated-Tenant: tenant-b`. Gateway phải xóa mọi giá trị do client tự gửi, rồi tạo context nội bộ từ kết quả xác thực và policy. Service không đọc header ngoài để thay thế context tin cậy.
-2. **Bypass gateway:** gọi trực tiếp endpoint service vốn chỉ tin header tenant mà không xác minh nguồn. Kỳ vọng: từ chối khi thiếu mTLS/token nội bộ được xác minh hoặc cơ chế xác thực tương đương.
-3. **Proxy rewrite:** client ký path/query nguyên gốc; gateway đổi route. Verifier phải dùng dạng canonical URI theo hợp đồng. Kiểm thử request thực qua ingress, proxy, gateway và service, không chỉ gọi verifier trực tiếp.
-4. **Header duplicate/casing:** nhiều `X-Tenant-Id`, khoảng trắng, tenant viết hoa, nhiều header key ID, chuyển HTTP/1.1 sang HTTP/2. Parser ở gateway và backend phải có kết quả thống nhất, từ chối ambiguity.
-5. **Propagation:** gateway kết luận effective tenant A nhưng service nhận tenant B do header hoặc interceptor ghi đè. Kỳ vọng: service từ chối và không thao tác dữ liệu.
-6. **Thread/context leak:** gửi xen kẽ request A và B trên cùng thread pool, cùng connection hoặc reactive chain. Kỳ vọng: dữ liệu A/B không lẫn; thread-local/MDC được dọn; async context chỉ mang thông tin tin cậy.
-7. **Service-to-service:** service A gọi billing/worker với tenant đã xác thực qua kênh nội bộ. Consumer kiểm tra token/audience, quyền và tenant của event; không tin trường `tenantId` trong payload bên ngoài.
-8. **Streaming/cancel:** request nhận tenant A nhưng chuyển sang tenant B giữa các chunk hoặc retry. Kỳ vọng: context không bị thay đổi theo header bên ngoài và mỗi công việc gắn tenant ổn định.
+1. **Forged internal headers:** client sends `X-Authenticated-Tenant: tenant-b`. The gateway must strip any client-sent value and generate internal context from authentication and policy results. The service must not read external headers to replace trusted context.
+2. **Gateway bypass:** call a service endpoint directly that relies on tenant headers without verifying provenance. Expectation: reject when lacking mTLS, a verified internal token, or equivalent authentication.
+3. **Proxy rewrite:** client signs the original path/query; gateway rewrites the route. The verifier must use the canonical URI form defined by contract. Test actual requests through ingress, proxy, gateway, and service—not just calling the verifier directly.
+4. **Header duplicates/casing:** multiple `X-Tenant-Id` headers, whitespace, uppercase tenants, multiple key ID headers, HTTP/1.1 to HTTP/2 translation. Gateway and backend parsers must agree and reject ambiguity.
+5. **Propagation:** gateway determines effective tenant A yet the service receives tenant B due to an overwriting header or interceptor. Expectation: service rejects and touches no data.
+6. **Thread/context leaks:** alternate requests A and B across the same thread pool, DB connection, or reactive chain. Expectation: zero A/B data mixing; thread-local/MDC cleared; async context carries only trusted data.
+7. **Service-to-service:** service A calls billing/workers with authenticated tenant over an internal channel. The consumer verifies token/audience, permissions, and event tenant; never trusts `tenantId` from external payloads.
+8. **Streaming/cancellation:** request arrives for tenant A and switches to tenant B mid-stream or on retry. Expectation: context cannot be altered by external headers and each job stays bound to a stable tenant.
 
-Ở ca kiểm thử proxy, cần xác nhận **cả chữ ký** lẫn **tenant hiệu lực**. Một bản vá canonicalization có thể làm HMAC đúng nhưng vô tình chọn tenant từ URI đã rewrite thay vì tenant đã được kiểm tra trước đó.
+In proxy tests, verify **both signature and effective tenant**. A canonicalization patch might make the HMAC pass while inadvertently picking the tenant from a rewritten URI instead of the previously checked tenant.
 
-## 9. Kiểm thử timestamp, nonce và replay theo tenant
+## 9. Testing Timestamps, Nonces, and Per-Tenant Replay
 
-HMAC không tự ngăn replay. Một chữ ký đúng có thể được phát lại nếu timestamp/nonce không được kiểm tra. Trong môi trường nhiều tenant, cách chọn namespace của nonce store cũng có thể tạo lỗ hổng.
+HMAC does not prevent replay by itself. A valid signature can be replayed unless timestamps and nonces are enforced. In multi-tenant environments, nonce store namespacing can also create vulnerabilities.
 
-Các kịch bản:
+Scenarios:
 
-| Ca | Cách thực hiện | Kỳ vọng |
+| Case | Execution | Expectation |
 | --- | --- | --- |
-| R-01 | Gửi cùng request A hai lần tới cùng node | Lần hai bị từ chối |
-| R-02 | Gửi request A tới node 1 rồi replay tới node 2 | Lần sau bị từ chối trên toàn cụm |
-| R-03 | Hai request giống nhau đến đồng thời | Chỉ một request được đăng ký nonce thành công |
-| R-04 | Timestamp cũ hơn cửa sổ cho phép | Từ chối trước khi thực hiện nghiệp vụ |
-| R-05 | Timestamp ở sát biên cửa sổ | Kết quả đúng quy tắc inclusive/exclusive của hợp đồng |
-| R-06 | Timestamp tương lai vượt mức clock skew | Từ chối |
-| R-07 | Nonce rỗng, cực dài hoặc chứa ký tự không cho phép | Từ chối input |
-| R-08 | Gửi cùng nonce với hai key khác nhau | Xử lý đúng scope nonce đã công bố, không ghi đè nhầm credential |
-| R-09 | Thay tenant claim mà giữ chữ ký và nonce | Từ chối do HMAC hoặc tenant policy, không được tạo ngữ cảnh khác |
-| R-10 | Kho nonce ngừng hoạt động | Fail closed, không tạm bỏ kiểm tra để giữ throughput |
+| R-01 | Send the exact same request A twice to the same node | Second attempt rejected |
+| R-02 | Send request A to node 1 then replay to node 2 | Second attempt rejected cluster-wide |
+| R-03 | Two identical requests arrive concurrently | Only one request registers the nonce |
+| R-04 | Timestamp older than allowed window | Rejected before business execution |
+| R-05 | Timestamp right at window boundary | Matches exact inclusive/exclusive contract rule |
+| R-06 | Future timestamp exceeding clock skew | Rejected |
+| R-07 | Empty, oversized, or disallowed-character nonce | Input rejected |
+| R-08 | Same nonce submitted with two different keys | Handled per published nonce scope without overwriting credentials |
+| R-09 | Tenant claim altered while keeping signature and nonce | Rejected by HMAC or tenant policy; never creates another context |
+| R-10 | Nonce store unavailable | Fail closed; never temporarily skip checks to preserve throughput |
 
-Một khóa replay thường là `(credentialId, nonce)` với TTL bao phủ toàn bộ thời gian request đã ký có thể được chấp nhận. Nếu dùng `(credentialId, tenantId, nonce)`, phải có lý do hợp đồng rõ ràng vì cùng credential có thể gửi tới nhiều tenant khi có delegated grant. Đừng để việc thay tenant mở lại cửa sổ replay của cùng chữ ký.
+A replay key is often `(credentialId, nonce)` with a TTL covering the entire period a signed request can be accepted. If using `(credentialId, tenantId, nonce)`, there must be a clear contractual rationale because one credential can target multiple tenants under a delegated grant. Never let changing the tenant reopen the replay window for the same signature.
 
-**Quan trọng về thứ tự:** chỉ đăng ký nonce sau khi chữ ký HMAC hợp lệ để tránh người ngoài chiếm nonce của client bằng request giả mạo. Nhưng dù nonce mới, request vào tenant không có quyền vẫn phải bị từ chối. Test nên đo cả side effect và idempotency nghiệp vụ vì chống replay không thay thế idempotency key trong các luồng như thanh toán.
+**Ordering matters:** register the nonce only after the HMAC signature passes so outsiders cannot pre-occupy a client's nonces with forged requests. Even with a fresh nonce, a request targeting an unauthorized tenant must still be denied. Tests should measure both side effects and business idempotency because anti-replay does not replace idempotency keys in flows like payments.
 
-## 10. Kiểm thử key rotation, client/tenant disabled và trạng thái cache
+## 10. Testing Key Rotation, Disabled Clients/Tenants, and Cache State
 
-Một tenant có thể có nhiều client, mỗi client nhiều key version. Khi rotation, key cũ và mới có thể cùng ACTIVE trong thời gian chuyển đổi, nhưng chúng **không làm thay đổi quyền tenant**.
+A tenant can have multiple clients, each with multiple key versions. During rotation, old and new keys may both be `ACTIVE` across a transition period, yet they **do not change tenant permissions**.
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Key A v1 và v2 cùng ACTIVE, yêu cầu tenant A | Cả hai được xét HMAC độc lập nếu nằm trong cửa sổ hợp lệ |
-| Key A v1 REVOKED, v2 ACTIVE | v1 bị từ chối; v2 tiếp tục hoạt động theo quyền A |
-| Tenant A DISABLED nhưng key v2 ACTIVE | Tất cả client/key của A bị chặn theo policy |
-| Client A1 DISABLED, client A2 vẫn ENABLED trong tenant A | A1 bị chặn; A2 được xét độc lập, trừ khi tenant cũng DISABLED |
-| Kích hoạt lại tenant A sau sự cố | Key đã REVOKED vẫn REVOKED, không tự hồi sinh |
-| Thay version ở header từ A v1 thành A v2 sau khi ký | HMAC không khớp |
-| Client A dùng key B | Từ chối owner mismatch và không cấp tenant B |
-| Tạo key mới cho A nhưng giữ client disabled | Vẫn từ chối; rotation không bypass trạng thái client |
+| Key A v1 and v2 both `ACTIVE`, targeting tenant A | Both evaluated independently by HMAC if within valid window |
+| Key A v1 `REVOKED`, v2 `ACTIVE` | v1 rejected; v2 continues operating with A's permissions |
+| Tenant A `DISABLED` while key v2 is `ACTIVE` | All A's clients/keys blocked per policy |
+| Client A1 `DISABLED`, client A2 still `ENABLED` in tenant A | A1 blocked; A2 evaluated independently unless tenant is also `DISABLED` |
+| Tenant A re-enabled after incident | Already `REVOKED` keys remain `REVOKED`; never resurrected automatically |
+| Header version changed from A v1 to A v2 after signing | HMAC mismatch |
+| Client A uses key B | Rejected for owner mismatch; never grants tenant B |
+| New key created for A while client remains `DISABLED` | Still rejected; rotation does not bypass client status |
 
-### Kiểm thử cache trạng thái và phân quyền
+### Testing State and Authorization Caches
 
-Thiết lập hai gateway dùng cache. Lúc `T0`, gateway B có snapshot `tenant-a=ENABLED` hoặc grant A→B đang cho phép. Lúc `T1`, registry commit `tenant-a=DISABLED` hoặc thu hồi grant. Ngay sau đó gửi request qua cả hai gateway.
+Configure two gateways with caches. At `T0`, gateway B holds snapshot `tenant-a=ENABLED` or an allowing grant `A→B`. At `T1`, the registry commits `tenant-a=DISABLED` or revokes the grant. Immediately send requests through both gateways.
 
-Một test chỉ chứng minh database có trạng thái mới là **chưa đủ**. Cần đo:
+A test proving only that the database has the new state is **insufficient**. Measure:
 
-- Mỗi gateway đã nhận revision mới chưa, hoặc có kiểm tra lại ở nguồn có thẩm quyền không?
-- Node bị mất event hoặc offline có thể tiếp tục tin snapshot cũ quá giới hạn freshness không?
-- Event cũ `ENABLED` đến sau event mới `DISABLED` có làm cache quay về trạng thái cũ không?
-- Việc thu hồi key/grant có được áp dụng trước khi nghiệp vụ nhạy cảm chạy không?
-- Khi registry, vault hoặc event bus lỗi, verifier có từ chối theo chính sách **fail closed** không?
+- Did every gateway receive the new revision, or recheck against an authoritative source?
+- Can a node that dropped an event or went offline keep trusting a stale snapshot beyond freshness bounds?
+- Does an older `ENABLED` event arriving after a newer `DISABLED` event revert the cache?
+- Are key/grant revocations enforced before sensitive business logic executes?
+- When the registry, vault, or event bus fails, does the verifier **fail closed**?
 
-Cam kết “mọi request mới sau commit DISABLED bị chặn” cần một điểm kiểm tra có trạng thái đủ mới hoặc cơ chế fail closed khi không chứng minh được. Pub/sub bất đồng bộ và TTL cache đơn thuần **không đảm bảo** điều đó. Test nên ghi rõ tiêu chuẩn mạnh hay yếu mà hệ thống thực sự áp dụng, tránh khẳng định thu hồi tức thì khi vẫn có cửa sổ dữ liệu cũ.
+A promise that "every new request after `DISABLED` commits is blocked" requires an authoritative freshness check or fail-closed mechanism when freshness cannot be proven. Plain asynchronous pub/sub and TTL caches **do not guarantee** that. Tests must document the strong or weak consistency standard actually enforced rather than claiming instant revocation while a stale-data window still exists.
 
-## 11. Kiểm thử delegation và quyền liên tenant
+## 11. Testing Delegation and Cross-Tenant Permissions
 
-Nếu nghiệp vụ cho phép một principal phục vụ nhiều tenant, cần tạo fixture rõ ràng:
+When the business allows one principal to serve multiple tenants, build explicit fixtures:
 
-| Principal | Owner tenant | Target tenant | Action | Grant |
+| Principal | Owner Tenant | Target Tenant | Action | Grant |
 | --- | --- | --- | --- | --- |
-| `processor` | `tenant-platform` | `tenant-a` | `CREATE_INVOICE` | ALLOW |
-| `processor` | `tenant-platform` | `tenant-b` | `READ_INVOICE` | ALLOW |
-| `processor` | `tenant-platform` | `tenant-b` | `DELETE_INVOICE` | DENY |
-| `client-a` | `tenant-a` | `tenant-b` | Mọi action | DENY |
+| `processor` | `tenant-platform` | `tenant-a` | `CREATE_INVOICE` | `ALLOW` |
+| `processor` | `tenant-platform` | `tenant-b` | `READ_INVOICE` | `ALLOW` |
+| `processor` | `tenant-platform` | `tenant-b` | `DELETE_INVOICE` | `DENY` |
+| `client-a` | `tenant-a` | `tenant-b` | Any action | `DENY` |
 
-Các kiểm thử bắt buộc:
+Mandatory tests:
 
-1. `processor` ký request tenant B cho `READ_INVOICE` với HMAC đúng: có thể được phép theo grant.
-2. Cùng principal, cùng tenant B nhưng action `DELETE_INVOICE`: bị từ chối.
-3. Grant đã hết hạn hoặc REVOKED: request bị từ chối dù cache từng trả ALLOW.
-4. Tenant B bị DISABLED: grant chưa hết hạn không được ghi đè trạng thái tenant nếu chính sách yêu cầu chặn.
-5. Principal chỉ có grant tenant A không được phép chọn B bằng cách sửa path/header/body.
-6. Request tenant B đúng quyền nhưng `invoiceId` thuộc tenant A: vẫn không được truy cập nhầm resource.
-7. Ở service sau gateway, context `effectiveTenant=B` phải giữ nguyên và được ký/xác thực trên đường nội bộ, không tin header do client tự gửi.
+1. `processor` signs a tenant B request for `READ_INVOICE` with a valid HMAC: permitted per grant.
+2. Same principal, same tenant B, action `DELETE_INVOICE`: denied.
+3. Grant expired or `REVOKED`: request denied even if a cache previously returned `ALLOW`.
+4. Tenant B `DISABLED`: an unexpired grant must not override tenant status when policy blocks disabled tenants.
+5. Principal holding only a tenant A grant cannot select B by editing path, header, or body.
+6. Authorized tenant B request referencing `invoiceId` owned by tenant A: still blocked from accessing the wrong resource.
+7. Downstream of the gateway, `effectiveTenant=B` context must persist and be signed/authenticated internally, ignoring client-sent headers.
 
-Đặc biệt phải thử **quyền theo action và resource**, không chỉ kiểm tra “principal có trong danh sách grant của tenant”. Một grant `READ` không tự động cấp `WRITE`, và grant đối với một nhóm resource không tự động bao phủ tất cả resource trong cùng tenant.
+Especially test **per-action and per-resource permissions**, not merely "whether the principal appears in the tenant's grant list." A `READ` grant does not imply `WRITE`, and a grant for one resource group does not cover every resource in that tenant.
 
-## 12. Test concurrency, failure và property-based
+## 12. Concurrency, Failure, and Property-Based Tests
 
-### Test tính chất bất biến
+### Invariant Property Tests
 
-Với dữ liệu fixture có nhiều tenant/key/resource, có thể chạy property-based test:
+Using fixtures with multiple tenants, keys, and resources, run property-based tests:
 
-> Với mọi credential `k` thuộc tenant `A` và mọi resource `r` thuộc tenant `B` khác `A`, nếu không có grant liên tenant phù hợp thì việc gửi request ký đúng bằng secret của `k` **không được làm lộ hoặc thay đổi** `r`.
+> For every credential `k` belonging to tenant `A` and every resource `r` belonging to tenant `B ≠ A`, absent a valid cross-tenant grant, sending a request validly signed with `k`'s secret **must never disclose or mutate** `r`.
 
-Sinh có kiểm soát tenant ID, key ID, action, path, body và thứ tự request. Kiểm tra cả phản hồi lẫn trạng thái database cuối cùng. Những giá trị rìa nên bao gồm Unicode trong path, tenant ID có dấu cách, query trùng tham số, ID resource tương tự nhau và tenant có danh sách client rỗng.
+Systematically generate tenant IDs, key IDs, actions, paths, bodies, and request orderings. Assert both HTTP responses and final database state. Edge values should include Unicode in paths, tenant IDs with spaces, duplicate query params, similar resource IDs, and tenants with empty client lists.
 
-### Test đồng thời và race condition
+### Concurrency and Race-Condition Tests
 
-- Hai request giống nonce vào hai node tại cùng thời điểm: chỉ một request được chấp nhận.
-- Hai admin thao tác disable/enable tenant cùng `row_version`: chỉ một cập nhật thành công; thao tác còn lại thấy xung đột.
-- Một request đã qua xác thực rồi tenant bị DISABLED trước khi ghi dữ liệu: chính sách phải định nghĩa xử lý **in-flight**; nếu yêu cầu chặn trước commit nghiệp vụ, test kiểm tra lại trạng thái hoặc cơ chế hủy.
-- Một job async chạy lâu vừa bắt đầu thì grant bị thu hồi: kiểm tra tại các điểm nhạy cảm theo cam kết, không chỉ ở thời điểm enqueue.
-- Event REVOKED version 11 tới trước ENABLED version 10: cache không quay ngược.
-- Nhiều request A/B xen kẽ trên thread pool hoặc coroutine: không có context tenant tồn dư.
+- Two requests with the same nonce hit two nodes simultaneously: only one is accepted.
+- Two admins enable/disable a tenant with the same `row_version`: only one update succeeds; the other sees a conflict.
+- A request passes authentication, then the tenant is `DISABLED` before data writes: policy must define **in-flight** handling; if pre-commit blocking is required, tests verify the status recheck or cancellation mechanism.
+- A long-running async job starts and its grant is revoked mid-way: recheck at sensitive checkpoints per SLA, not only at enqueue time.
+- `REVOKED` version 11 arrives before `ENABLED` version 10: cache does not regress.
+- Requests A and B interleave on a thread pool or coroutine dispatcher: zero leftover tenant context.
 
-### Fault injection
+### Fault Injection
 
-Dừng lần lượt registry, secret manager, replay store, authz store, gateway-to-service channel và event consumer. Kết quả mong đợi là **không có đường bỏ qua kiểm tra bảo mật khi phụ trợ lỗi**. Kiểm tra HTTP timeout, retry, circuit breaker và log/alert. Tránh coi lỗi hạ tầng là một yêu cầu HMAC hợp lệ mà vẫn cho thực thi nghiệp vụ.
+Stop the registry, secret manager, replay store, authz store, gateway-to-service channel, and event consumer one by one. Expected outcome: **zero paths bypass security checks when dependencies fail**. Test HTTP timeouts, retries, circuit breakers, and logs/alerts. Avoid treating infrastructure errors as valid HMAC requests that still run business logic.
 
-## 13. Thiết kế bộ test end-to-end qua môi trường thực
+## 13. Designing an End-to-End Suite Through a Real Environment
 
-Một lộ trình phù hợp:
+An effective progression:
 
 ~~~mermaid
 flowchart TD
-    U["Unit: policy + tenant resolver"] --> C["Contract: canonical bytes và HMAC vector"]
+    U["Unit: policy + tenant resolver"] --> C["Contract: canonical bytes and HMAC vectors"]
     C --> I["Integration: registry, DB, authz, replay store"]
     I --> G["Gateway E2E: proxy rewrite + forwarded headers"]
-    G --> M["Multi-node: cache stale, rotation, revoke, concurrency"]
-    M --> O["Observability: audit, metrics, không rò secret"]
+    G --> M["Multi-node: stale cache, rotation, revoke, concurrency"]
+    M --> O["Observability: audit, metrics, zero secret leaks"]
 ~~~
 
-**Unit test** chứng minh quy tắc như client/key owner khớp, tenant effective đúng và quyền không bị bỏ qua. **Contract test** kiểm tra byte-for-byte giữa signer và verifier với vector độc lập. **Integration test** xác nhận DB query, nonce atomic, trạng thái credential và delegated grant. **End-to-end test** chạy qua ingress/gateway/service thật để bắt lỗi rewrite, header trust và context propagation. **Fault/multi-node test** kiểm tra cache stale, event thất lạc, cạnh tranh và thời điểm thu hồi.
+**Unit tests** verify rules such as client/key ownership matching, effective tenant resolution, and non-bypassable permissions. **Contract tests** check byte-for-byte parity between signer and verifier against independent vectors. **Integration tests** verify DB queries, atomic nonces, credential states, and delegated grants. **End-to-end tests** traverse real ingress/gateway/services to catch rewrites, header trust, and context propagation bugs. **Fault/multi-node tests** verify stale caches, dropped events, contention, and revocation timing.
 
-Một ca E2E tiêu chuẩn nên ghi:
+A standard E2E test spec should record:
 
 ~~~yaml
 id: TENANT-E2E-004
-purpose: Client A ký đúng HMAC nhưng không có quyền đọc dữ liệu B
+purpose: Client A signs a valid HMAC yet lacks permission to read B's data
 given:
   credential: key-a-v2
   ownerTenant: tenant-a
@@ -609,38 +609,38 @@ then:
   audit: tenant_access_denied
 ~~~
 
-YAML này là **mẫu mô tả test case**, chưa phải file cấu hình của một framework cụ thể. Có thể dùng mẫu tương tự để viết test data-driven cho từng route; quan trọng là test runner kiểm chứng đầy đủ phần `then`, đặc biệt side effect và tenant context sau gateway.
+This YAML is an **illustrative test-case description**, not a configuration file for a specific framework. Similar templates can drive data-driven tests per route; what matters is that the test runner asserts every `then` condition, especially side effects and downstream tenant context.
 
-## 14. Quan sát kết quả kiểm thử và tiêu chí hoàn thành
+## 14. Observing Test Outcomes and Completion Criteria
 
-Không nên chỉ đếm số test PASS; phải thu được bằng chứng cho những ranh giới trọng yếu.
+Do not merely count passing tests; collect evidence for critical boundaries.
 
-| Bằng chứng | Mục đích |
+| Evidence | Purpose |
 | --- | --- |
-| Trace request qua gateway và service | Biết effective tenant được giữ nhất quán |
-| Audit principal/key/tenant/action/result | Phân biệt lỗi xác thực, phân quyền, tenant mismatch |
-| Snapshot DB A/B trước và sau negative tests | Chứng minh không có dữ liệu tenant khác bị ảnh hưởng |
-| Kết quả ký đối chiếu vector độc lập | Chứng minh canonical request đúng hợp đồng |
-| Kết quả replay multi-node | Chứng minh nonce store dùng chung và có tính nguyên tử |
-| Lag/revision của cache trạng thái | Đo cửa sổ thu hồi thực tế |
-| Thống kê lỗi proxy, registry, authz, nonce store | Phát hiện đường fail open và tuyến bị bỏ sót |
-| Kiểm tra log/header/body | Chứng minh không ghi shared secret hay dữ liệu nhạy cảm |
+| Request trace across gateway and services | Confirms effective tenant stayed consistent |
+| Principal/key/tenant/action/result audit | Distinguishes authn, authz, and tenant-mismatch errors |
+| DB A/B snapshots before and after negative tests | Proves zero other-tenant data was impacted |
+| Signing comparison against independent vectors | Proves canonical request obeys contract |
+| Multi-node replay results | Proves replay store is shared and atomic |
+| State-cache lag/revision metrics | Measures actual revocation window |
+| Proxy, registry, authz, and nonce store error counts | Surfaces fail-open paths and missed routes |
+| Log/header/body inspections | Proves zero shared secrets or foreign tenant data leaked |
 
-Giới hạn thông tin log: tuyệt đối không in shared secret hoặc chữ ký HMAC production; không dump toàn bộ canonical request có body nhạy cảm. Các định danh tenant/key có thể cần che hoặc bảo vệ theo chính sách. Dùng correlation ID và mã lý do hữu hạn; đừng tạo nhãn metric Prometheus với tenant/key có cardinality lớn.
+Logging limits: never print shared secrets or production HMAC signatures; never dump full canonical requests with sensitive bodies. Tenant/key identifiers may require masking or protection per policy. Use correlation IDs and bounded reason codes; avoid Prometheus metric labels with high tenant/key cardinality.
 
-Một phiên kiểm thử có thể coi là **đạt yêu cầu kỹ thuật cho phạm vi đã kiểm** khi:
+A test run can be considered **technically passing for the tested scope** when:
 
-- Mọi ca cross-tenant thiếu grant đều bị từ chối trước khi đọc/ghi dữ liệu ngoài phạm vi.
-- Các request tenant hợp lệ tiếp tục hoạt động, kể cả khi tenant khác bị DISABLED hoặc key khác bị REVOKED.
-- Không có trường hợp thay header/path/body/tenant/key ID sau ký mà vẫn vượt qua HMAC trái hợp đồng.
-- Replay bị từ chối xuyên node; nonce, timestamp và trạng thái credential hoạt động đúng ở mốc biên.
-- Gateway và downstream dùng duy nhất context tenant được xác thực và phân quyền; không tin header nội bộ giả mạo.
-- Cache, rotation và thu hồi thực thi theo đúng cam kết freshness đã định, kể cả khi event mất hoặc phụ trợ lỗi.
-- Test xác minh cả phản hồi, log/audit và side effect dữ liệu; không có secret hoặc dữ liệu tenant khác bị lộ.
+- All cross-tenant cases lacking grants are denied before reading or writing out-of-scope data.
+- Valid tenant requests keep working even when another tenant is `DISABLED` or another key is `REVOKED`.
+- No modification of header/path/body/tenant/key ID after signing passes HMAC against the contract.
+- Replays are rejected across nodes; nonces, timestamps, and credential states behave accurately at boundaries.
+- Gateway and downstream use strictly the authenticated and authorized tenant context, ignoring forged internal headers.
+- Caching, rotation, and revocation enforce their defined freshness commitments even when events drop or dependencies fail.
+- Tests verify responses, logs/audits, and data side effects, with zero secrets or foreign tenant data exposed.
 
-## 15. Bài tập thực hành: phát hiện lỗi xuyên tenant qua proxy
+## 15. Practice Exercise: Catching a Cross-Tenant Bug Through a Proxy
 
-Có hai tenant A và B. Client A có key `key-a-v3`, HMAC hợp lệ với request:
+Two tenants A and B exist. Client A holds key `key-a-v3` with a valid HMAC for:
 
 ~~~http
 GET /tenants/tenant-a/invoices/invoice-b-201 HTTP/1.1
@@ -652,17 +652,17 @@ X-Nonce: tenant-case-001
 X-Signature: <base64-signature>
 ~~~
 
-Gateway xác minh HMAC thành công, rồi rewrite path thành `/invoices/invoice-b-201` và forward `X-Tenant-Id: tenant-a`. Service gọi repository `findById("invoice-b-201")` mà **không kiểm tra tenant của resource**.
+The gateway successfully verifies the HMAC, rewrites the path to `/invoices/invoice-b-201`, and forwards `X-Tenant-Id: tenant-a`. The service calls repository `findById("invoice-b-201")` **without checking the resource's tenant**.
 
-Hãy thiết kế bộ kiểm thử trả lời các câu hỏi:
+Design a test suite answering:
 
-1. Tại sao request có HMAC đúng và tenant header A vẫn có thể là truy cập chéo tenant?
-2. Phản hồi và trạng thái database mong đợi là gì nếu `invoice-b-201` thuộc B?
-3. Cần kiểm thử thêm endpoint LIST, UPDATE, DELETE và export thế nào để tránh bỏ sót đường đi?
-4. Nếu người gửi sửa `X-Tenant-Id` thành B sau ký thì điều gì phải xảy ra?
-5. Nếu client A **tự ký lại** request cho tenant B, test nào chứng minh nó không có grant hợp lệ?
-6. Nếu service được gọi trực tiếp bằng header `X-Authenticated-Tenant: tenant-b`, nó phải kiểm tra gì?
+1. Why can a request with a valid HMAC and tenant header A still be a cross-tenant access violation?
+2. What response and database state are expected if `invoice-b-201` belongs to B?
+3. How should LIST, UPDATE, DELETE, and export endpoints also be tested so no code paths are missed?
+4. If the sender changes `X-Tenant-Id` to B after signing, what must happen?
+5. If client A **re-signs** the request targeting tenant B, which test proves it lacks a valid grant?
+6. If the service is called directly with `X-Authenticated-Tenant: tenant-b`, what must it check?
 
-**Định hướng:** Repository phải lấy `effectiveTenantId` đáng tin từ authorization và luôn scope query theo tenant. Chữ ký HMAC bảo đảm request không bị chỉnh trái phép, nhưng không cấp quyền với resource B; một resource ID từ B phải bị từ chối hoặc che giấu theo hợp đồng. Sửa tenant sau ký làm HMAC sai; tự ký tenant B bằng secret A có thể cho HMAC đúng nhưng phải bị từ chối authorization nếu thiếu grant. Downstream chỉ nhận tenant context qua kênh nội bộ đã xác thực và phải từ chối request không có context hợp lệ.
+**Guidance:** The repository must obtain a trusted `effectiveTenantId` from authorization and always scope queries by tenant. The HMAC signature ensures the request was not tampered with illegally, yet grants no permission on resource B; a resource ID belonging to B must be denied or masked per contract. Altering the tenant after signing breaks HMAC; signing tenant B with secret A can pass HMAC yet must be denied by authorization when lacking a grant. Downstream services receive tenant context solely over an authenticated internal channel and must reject requests lacking a valid context.
 
-Trong hệ thống HMAC đa tenant, **kiểm thử tenant** chỉ đầy đủ khi kiểm chứng ba lớp đồng thời: **byte canonical request và chữ ký HMAC**, **tenant hiệu lực đã qua kiểm tra quyền**, và **dữ liệu thực tế được truy cập sau mọi gateway/service**. Một test chỉ xác nhận HMAC đúng hoặc HTTP status đúng sẽ không phát hiện hết nguy cơ truy cập chéo tenant.
+In a multi-tenant HMAC system, **tenant testing** is complete only when verifying all three layers together: **canonical request bytes and HMAC signature**, **authorized effective tenant**, and **actual data accessed downstream of every gateway and service**. A test verifying only a valid HMAC or HTTP status will miss cross-tenant access vulnerabilities.

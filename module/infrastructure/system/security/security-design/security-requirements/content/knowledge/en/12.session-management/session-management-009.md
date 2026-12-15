@@ -1,409 +1,409 @@
-# Logout và session invalidation
+# Logout and session invalidation
 
-## 1. Logout phải làm mất hiệu lực phiên, không chỉ đổi giao diện
+## 1. Logout must invalidate the session, not just change the UI
 
-Người dùng nhấn “Đăng xuất”, giao diện trở về trang đăng nhập và cookie biến mất. Những dấu hiệu đó chưa đủ chứng minh phiên đã chấm dứt. Nếu một bản sao session ID cũ vẫn được API chấp nhận, bên giữ bản sao đó vẫn có thể sử dụng phiên.
+The user clicks “Log out”, the UI returns to the login page, and the cookie disappears. Those signs do not prove the session has ended. If a copy of the old session ID is still accepted by APIs, whoever holds that copy can keep using the session.
 
-Trong thiết kế yêu cầu bảo mật, cần phân biệt hai hành động:
+In security requirements design, distinguish two actions:
 
-- **Logout** là quy trình do người dùng hoặc một chủ thể được ủy quyền khởi tạo để kết thúc một phạm vi đăng nhập.
-- **Session invalidation** là việc hệ thống làm cho trạng thái hoặc bằng chứng của phiên không còn được chấp nhận để xác thực, tiếp tục hoặc làm mới phiên đó.
+- **Logout** is the process initiated by a user or authorized principal to terminate a login scope.
+- **Session invalidation** is the system making session state or credentials no longer accepted to authenticate, continue, or renew that session.
 
-Logout thường bao gồm invalidation ở phía máy chủ và dọn trạng thái ở phía client. Invalidation còn có thể xuất phát từ hết hạn, khóa tài khoản, thay đổi chính sách, quản trị viên chấm dứt phiên hoặc phát hiện rủi ro.
+Logout typically encompasses server-side invalidation and client-side state cleanup. Invalidation can also arise from expiration, account lock, policy changes, administrative termination, or risk detection.
 
-Mục tiêu bảo mật có thể viết thành bất biến:
+The security objective can be written as an invariant:
 
-> Sau thời điểm chấm dứt có hiệu lực, mọi định danh và thông tin làm mới thuộc phạm vi phiên đã chấm dứt không được tạo ra một quyết định truy cập mới dựa trên phiên đó, kể cả khi chúng được gửi lại từ client khác.
+> After the effective termination time, no identifier or renewal credential within the terminated session’s scope may produce a new access decision based on that session, even if sent again from another client.
 
-OWASP yêu cầu vô hiệu hóa phiên ít nhất ở phía máy chủ khi logout; hướng dẫn cũng xét các session ID thuộc cùng phiên logic, bao gồm ID được tạo qua các lần đổi ID. Xem [OWASP Session Management — Logout Button](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#logout-button).
+OWASP requires invalidating the session at least server-side upon logout; its guidance also covers session IDs belonging to the same logical session, including IDs generated through ID rotations. See [OWASP Session Management — Logout Button](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#logout-button).
 
-## 2. Xác định phạm vi trước khi viết yêu cầu
+## 2. Define scope before writing requirements
 
-“Đăng xuất” có nhiều nghĩa. Nếu không đặt tên phạm vi rõ ràng, frontend, backend và hệ thống danh tính có thể thực hiện các việc khác nhau nhưng đều báo thành công.
+“Log out” has multiple meanings. Without naming scope explicitly, frontend, backend, and identity systems may perform different actions while all reporting success.
 
-| Phạm vi | Đối tượng cần chấm dứt | Điều không được tự suy ra |
+| Scope | What must be terminated | What must not be assumed automatically |
 |---|---|---|
-| Phiên hiện tại của ứng dụng | Phiên logic đang được dùng và các credential liên quan theo chính sách | Các thiết bị đăng nhập độc lập cũng bị đăng xuất |
-| Một phiên được chọn | Phiên thuộc danh sách phiên mà người thao tác có quyền quản lý | Người gọi được chấm dứt mọi session ID biết được |
-| Mọi phiên của tài khoản trong ứng dụng | Các phiên thuộc tài khoản, ứng dụng và tenant đã xác định | Phiên ở mọi ứng dụng bên ngoài cũng kết thúc |
-| Mọi thiết bị thuộc phạm vi quản lý | Các phiên và đường tự đăng nhập của những thiết bị đó | Mọi cơ chế tin cậy thiết bị đều đã bị thu hồi nếu chính sách chưa quy định |
-| Đăng xuất liên kết danh tính | Các phiên tại ứng dụng và nhà cung cấp danh tính theo giao thức, cấu hình và chính sách | Một lần redirect bảo đảm mọi ứng dụng khác đã kết thúc phiên |
+| Current application session | Active logical session and related credentials per policy | Independently logged-in devices are also logged out |
+| A selected session | A session from the list the actor is authorized to manage | Caller may terminate any session ID they happen to know |
+| All account sessions in the app | Sessions belonging to the specified account, app, and tenant | Sessions across all external applications also end |
+| All devices in managed scope | Sessions and auto-login paths of those devices | All device-trust mechanisms are revoked if policy has not specified them |
+| Federated identity logout | Sessions at the app and identity provider per protocol, config, and policy | A single redirect guarantees every other app has ended its session |
 
-Một phiên logic có thể có nhiều định danh do rotation hoặc do cơ chế tương thích tạm thời. Đăng xuất phiên hiện tại không nên chỉ xóa đúng ID xuất hiện trên request rồi bỏ sót những ID khác vẫn đại diện cùng phiên.
+A single logical session may have multiple identifiers due to rotation or temporary compatibility mechanisms. Logging out the current session should not delete only the exact ID present on that request while missing other IDs representing the same session.
 
-Các tab trình duyệt thường chia sẻ cookie trong cùng phạm vi. Đăng xuất một phiên dùng cookie có thể ảnh hưởng đồng thời các tab đó. Đây là hệ quả của việc dùng chung phiên, khác với đăng xuất một thiết bị có phiên được xác thực độc lập.
+Browser tabs typically share cookies within the same scope. Logging out a cookie-based session can affect those tabs simultaneously. That is a consequence of sharing a session, distinct from logging out a device holding an independently authenticated session.
 
-### Ví dụ yêu cầu rõ phạm vi
+### Examples of clearly scoped requirements
 
-> Nút “Đăng xuất trên thiết bị này” phải kết thúc phiên ứng dụng hiện tại và mọi credential làm mới hoặc tự khôi phục thuộc phiên đó. Các phiên được xác thực độc lập trên thiết bị khác không bị chấm dứt bởi thao tác này.
+> The “Log out on this device” button must terminate the current application session and all refresh or auto-recovery credentials belonging to that session. Independently authenticated sessions on other devices are not terminated by this operation.
 
-> Chức năng “Đăng xuất mọi phiên của tôi” phải chấm dứt mọi phiên đã tồn tại của tài khoản trong ứng dụng và tenant hiện tại tại mốc thu hồi được xác định. Phiên mới được tạo bởi một lần xác thực hợp lệ sau mốc đó tuân theo chính sách đăng nhập mới.
+> The “Log out all my sessions” function must terminate all existing sessions of the account in the current application and tenant at the specified revocation timestamp. New sessions created by valid authentication after that timestamp follow new-login policy.
 
-Hai yêu cầu này không đồng nghĩa. Giao diện phải thể hiện được sự khác biệt để người dùng hiểu tác động của lựa chọn.
+These two requirements are not synonymous. The UI must express the difference clearly so users understand the effect of their choice.
 
-## 3. Liệt kê toàn bộ trạng thái có thể duy trì đăng nhập
+## 3. Inventory all state capable of sustaining login
 
-Một phiên ứng dụng có thể được duy trì bởi nhiều thành phần:
+An application session may be sustained across multiple components:
 
 ```text
-Trình duyệt hoặc ứng dụng client
-    ├── cookie hoặc bearer token của phiên
-    ├── credential remember-me
-    └── trạng thái giao diện, dữ liệu đã tải
+Browser or client application
+    ├── session cookie or bearer token
+    ├── remember-me credential
+    └── UI state, already-loaded data
 
-Máy chủ ứng dụng
-    ├── bản ghi phiên và trạng thái thu hồi
-    ├── cache xác thực tại từng node
-    └── kết nối hoặc công việc gắn với phiên
+Application server
+    ├── session record and revocation state
+    ├── per-node authentication cache
+    └── connections or jobs bound to the session
 
-Hệ thống danh tính / authorization server
-    ├── refresh token và quan hệ token
-    ├── phiên SSO
-    └── trạng thái grant theo giao thức được dùng
+Identity system / authorization server
+    ├── refresh tokens and token relationships
+    ├── SSO session
+    └── grant state per protocol in use
 ```
 
-Không phải kiến trúc nào cũng có đủ các thành phần trên. Cần kiểm kê những thành phần thực sự tồn tại và xác định thành phần nào nằm trong phạm vi logout.
+Not every architecture contains all components above. Inventory what actually exists and specify which components fall within logout scope.
 
-### 3.1. Session ID phía client
+### 3.1. Client-side session ID
 
-Xóa cookie hoặc token khỏi client giảm khả năng tiếp tục sử dụng phiên trên client đó. Nhưng bản sao bị đánh cắp trước đó không tự biến mất. Máy chủ phải kiểm tra được rằng phiên đã bị chấm dứt.
+Deleting cookies or tokens from the client reduces the chance of continued session use on that client. However, previously stolen copies do not disappear on their own. The server must be able to verify that the session has been terminated.
 
-Ngược lại, vô hiệu hóa ở máy chủ nhưng để nguyên dữ liệu nhạy cảm trên màn hình có thể làm lộ thông tin trên máy dùng chung. Bảo mật phiên và bảo vệ dữ liệu còn hiển thị cần cả hai phía cùng xử lý.
+Conversely, invalidating server-side while leaving sensitive data visible on screen can leak information on shared machines. Session security and protection of displayed data require handling on both sides.
 
-### 3.2. Credential tự khôi phục phiên
+### 3.2. Session auto-recovery credentials
 
-Nếu chỉ xóa session ID nhưng giữ remember-me credential còn hiệu lực, ứng dụng có thể tự đăng nhập lại ngay ở request tiếp theo. Một thông báo “đã đăng xuất” khi đó không phù hợp với kỳ vọng của người dùng.
+If only the session ID is deleted while a valid remember-me credential remains, the application may silently log back in on the very next request. A “logged out” message then fails user expectations.
 
-Yêu cầu cần chỉ rõ logout có thu hồi remember-me credential của phiên hoặc thiết bị hiện tại không. Với logout mọi phiên, phải xét mọi đường tự khôi phục trong phạm vi đã hứa hẹn.
+Requirements must specify whether logout revokes remember-me credentials for the current session or device. For logging out all sessions, evaluate every auto-recovery path within the promised scope.
 
-Credential “tin cậy thiết bị để giảm bước xác thực” có thể có mục đích khác remember-me. Không coi hai loại này là một đối tượng nếu thiết kế tách biệt chúng. Những sự kiện như nghi ngờ mất thiết bị có thể yêu cầu thu hồi cả hai theo chính sách riêng.
+A “trust this device to reduce authentication steps” credential may serve a different purpose from remember-me. Do not treat the two as one object if the design separates them. Events such as suspected device loss may require revoking both under a dedicated policy.
 
-### 3.3. Access token và refresh token
+### 3.3. Access tokens and refresh tokens
 
-Refresh token cho phép nhận token mới theo giao thức đang dùng. Access token đã phát hành có thể tiếp tục được resource server chấp nhận nếu resource server chỉ kiểm tra chữ ký và thời hạn.
+Refresh tokens allow obtaining new tokens under the protocol in use. Already-issued access tokens may continue to be accepted by resource servers if resource servers check only signatures and expiration.
 
-Do đó, “thu hồi refresh token” không tự chứng minh “mọi access token liên quan bị từ chối ngay”. Đặc tả phải xác định quan hệ giữa các token, khả năng thu hồi lan truyền và cách resource server biết quyết định thu hồi.
+Therefore, “revoking the refresh token” does not prove “all associated access tokens are rejected immediately”. The specification must define token relationships, cascading revocation, and how resource servers learn of revocation decisions.
 
-RFC 7009 định nghĩa cơ chế thu hồi OAuth token và cho phép chính sách tác động đến token hoặc grant liên quan; không nên giả định mọi triển khai đều có cùng hành vi lan truyền. Xem [RFC 7009 — Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html#section-2).
+RFC 7009 defines OAuth token revocation and allows policies affecting related tokens or grants; do not assume all implementations share identical propagation behavior. See [RFC 7009 — Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html#section-2).
 
-## 4. Mô hình trạng thái và bất biến chấm dứt
+## 4. State model and termination invariants
 
-Một mô hình đơn giản cho phiên có trạng thái ở máy chủ:
+A simple model for server-side stateful sessions:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Active: Xác thực và phát hành phiên
-    Active --> Active: Hoạt động hợp lệ hoặc đổi ID
-    Active --> Revoked: Logout hoặc thu hồi
-    Active --> Expired: Hết hạn theo chính sách
+    [*] --> Active: Authenticate and issue session
+    Active --> Active: Valid activity or ID rotation
+    Active --> Revoked: Logout or revocation
+    Active --> Expired: Expired per policy
     Revoked --> [*]
     Expired --> [*]
 ```
 
-Trong mô hình này, `Revoked` và `Expired` là trạng thái kết thúc của phiên logic. Một lần xác thực mới tạo phiên mới; request cũ không được đưa phiên đã kết thúc trở lại `Active`.
+In this model, `Revoked` and `Expired` are terminal states of the logical session. A fresh authentication creates a new session; old requests must not move a terminated session back to `Active`.
 
-Những bất biến cần xác định gồm:
+Invariants to specify include:
 
-1. Phiên bị chấm dứt không được dùng để xác thực request mới sau thời điểm hiệu lực.
-2. Không ID cũ, ID mới do rotation hoặc credential làm mới trong cùng phạm vi được khôi phục phiên đã chấm dứt.
-3. Một thao tác lưu phiên bắt đầu trước logout không được ghi lại trạng thái hoạt động sau logout.
-4. Retry logout không làm phiên hoạt động trở lại và không mở rộng quyền tác động.
-5. Chấm dứt một phiên không được làm thay đổi chủ thể của phiên khác hoặc vượt phạm vi tenant.
+1. A terminated session must not be used to authenticate new requests after the effective timestamp.
+2. No old ID, rotated ID, or renewal credential in the same scope may restore a terminated session.
+3. A session-save operation started before logout must not write active state back after logout.
+4. Logout retries must not bring the session back to active or widen the scope of impact.
+5. Terminating one session must not alter another session’s principal or cross tenant boundaries.
 
-Đây là những thuộc tính hệ thống cần giữ. Chọn cách xóa bản ghi, đánh dấu trạng thái, lưu tombstone hoặc tăng phiên bản là quyết định triển khai; mỗi cách phải đáp ứng cùng bất biến đã được đặc tả.
+These are system properties to maintain. Choosing record deletion, status flags, tombstones, or version increments is an implementation choice; each must satisfy the same specified invariants.
 
-### Giữ bằng chứng thu hồi bao lâu?
+### How long to retain revocation evidence?
 
-Nếu sử dụng denylist hoặc tombstone để nhận diện token đã bị thu hồi, không được xóa thông tin này khi token cũ vẫn có thể được chấp nhận ở một đường thực thi. Thời gian giữ cần xét thời hạn token, độ lệch đồng hồ cho phép và các khoảng chấp nhận cũ đã cấu hình.
+If using a denylist or tombstone to recognize revoked tokens, do not purge this data while old tokens can still be accepted along any execution path. Retention duration must consider token lifetime, allowed clock skew, and configured stale-acceptance windows.
 
-Việc dọn dữ liệu phải khác với việc phục hồi quyền. Dọn một bản ghi thu hồi chỉ được an toàn khi mọi bằng chứng cũ tương ứng đã không còn khả năng hợp lệ theo thiết kế.
+Data cleanup must be distinct from restoring privileges. Purging a revocation record is safe only once all corresponding old credentials can no longer be valid by design.
 
-## 5. Định nghĩa thời điểm hoàn tất và độ trễ thu hồi
+## 5. Defining completion time and revocation latency
 
-“Đăng xuất ngay lập tức” không phải một yêu cầu đủ rõ cho kiến trúc có nhiều node và cache.
+“Immediate logout” is not a clear enough requirement for architectures with multiple nodes and caches.
 
-Cần xác định ít nhất các mốc:
+At minimum, define these milestones:
 
 ```text
-T_request   : hệ thống nhận yêu cầu logout hợp lệ
-T0          : quyết định thu hồi được commit tại nguồn có thẩm quyền
-T_effective : thời điểm giới hạn mà mọi điểm thực thi trong phạm vi phải từ chối
-T_complete  : thời điểm hệ thống được phép công bố logout hoàn tất
+T_request   : system receives a valid logout request
+T0          : revocation decision is committed at the authoritative source
+T_effective : deadline by which all enforcement points in scope must reject
+T_complete  : point at which the system is permitted to report logout complete
 ```
 
-### 5.1. Ví dụ hợp đồng thời gian
+### 5.1. Example timing contract
 
-Giả sử ứng dụng chọn giới hạn minh họa `delta = 5 giây`:
+Suppose an application picks an illustrative limit `delta = 5 seconds`:
 
-> Sau khi quyết định logout được commit tại `T0`, mọi quyết định xác thực mới tại các API và node thuộc phạm vi phải từ chối credential của phiên đã kết thúc muộn nhất tại `T0 + 5 giây`. Trong khoảng truyền quyết định, trạng thái trả cho client phải phân biệt đã nhận yêu cầu với đã hoàn tất nếu hệ thống chưa bảo đảm hiệu lực toàn phạm vi.
+> After the logout decision is committed at `T0`, all new authentication decisions at in-scope APIs and nodes must reject credentials of the terminated session no later than `T0 + 5 seconds`. During decision propagation, status returned to the client must distinguish request received from completed if full-scope effect is not yet guaranteed.
 
-Con số năm giây là lựa chọn của ví dụ, không phải một ngưỡng chung. Một hệ thống có yêu cầu chặt hơn có thể đòi mọi quyết định bắt đầu sau commit đều bị từ chối, khiến cách kiểm tra trạng thái và sử dụng cache phải khác.
+The five-second figure is an example choice, not a universal threshold. A system with stricter needs may require every decision started after commit to reject, necessitating different state checks and caching strategies.
 
-Nếu hệ thống hứa “logout hoàn tất” đồng nghĩa đã vô hiệu hóa toàn phạm vi, chỉ được trả kết quả hoàn tất sau khi có cơ chế bảo đảm điều đó. Cơ chế có thể dựa vào xác nhận của các điểm thực thi hoặc một bảo đảm nhất quán và giới hạn thời gian đã được thiết kế. Chỉ gửi sự kiện rồi giả định mọi nơi đã nhận không đủ.
+If the system promises “logout complete” means invalidated across the entire scope, return completion only after a mechanism guarantees that condition. Mechanisms may rely on enforcement-point acknowledgments or designed consistency guarantees and time bounds. Merely emitting an event and assuming every place received it is insufficient.
 
-### 5.2. Phải tính cả cache và replica
+### 5.2. Account for caches and replicas
 
-Một node có thể giữ cache `session=active` trong 60 giây. Nếu hệ thống hứa ngừng chấp nhận trong năm giây nhưng không có cách vô hiệu hóa cache sớm, hai quyết định thiết kế đang mâu thuẫn.
+A node might cache `session=active` for 60 seconds. If the system promises rejection within five seconds without an early cache-invalidation mechanism, the two design decisions conflict.
 
-Cần kiểm tra cả:
+Check all of:
 
-- Cache trong tiến trình và cache dùng chung.
-- Replica có độ trễ và vùng triển khai khác.
-- Gateway có ghi nhớ kết quả xác thực.
-- Resource server tự kiểm tra token mà không gọi về nguồn trạng thái.
-- Đường fallback khi nguồn thu hồi không truy cập được.
+- In-process caches and shared caches.
+- Replicas with lag and different deployment regions.
+- Gateways caching authentication results.
+- Resource servers verifying tokens without calling the state source.
+- Fallback paths when the revocation source is unreachable.
 
-TTL chỉ là một thành phần của ngân sách trễ. Không được dùng thời gian phát sự kiện thay cho thời điểm dịch vụ thực sự ngừng chấp nhận credential.
+TTL is only one component of the latency budget. Event emission time must not be used in place of when services actually stop accepting credentials.
 
-## 6. Opaque session và token tự chứa cần cơ chế khác nhau
+## 6. Opaque sessions and self-contained tokens require different mechanisms
 
-| Kiến trúc | Cách thể hiện việc phiên không còn hợp lệ | Điểm cần chứng minh |
+| Architecture | How invalidation is represented | What must be proven |
 |---|---|---|
-| Opaque ID tra cứu kho phiên | Xóa hoặc đổi trạng thái phiên bằng thao tác nhất quán | Cache và replica không tiếp tục cấp quyền vượt giới hạn |
-| Token tự chứa có kiểm tra trạng thái | Kiểm tra denylist, trạng thái phiên hoặc phiên bản đã thu hồi | Mọi resource server thực hiện kiểm tra và áp dụng chính sách độ cũ |
-| Token tự chứa chỉ kiểm tra offline | Chờ hết hạn hoặc thay đổi cơ chế kiểm tra | Không thể hứa thu hồi riêng token tức thời chỉ bằng xóa dữ liệu ở client |
-| Refresh token với access token ngắn hạn | Thu hồi đường cấp mới và xử lý token đã phát theo chính sách | Khoảng chấp nhận access token còn lại được nêu và chấp thuận rõ |
+| Opaque ID looking up session store | Delete or update session state via consistent operation | Caches and replicas do not keep granting privileges past the limit |
+| Self-contained token with state check | Check denylist, session status, or revoked version | All resource servers perform the check and obey staleness policy |
+| Self-contained token checked offline only | Wait for expiry or change verification mechanism | Cannot promise instant single-token revocation solely by deleting client data |
+| Refresh token with short-lived access token | Revoke renewal path and handle issued tokens per policy | Remaining access token acceptance window is explicitly stated and approved |
 
-Chữ ký hợp lệ chỉ chứng minh token được phát hành theo khóa và thuật toán được kiểm tra, không chứng minh phiên hiện vẫn được phép tồn tại.
+A valid signature only proves the token was issued with the checked key and algorithm, not that the session is still permitted to exist.
 
-Xoay khóa ký để đăng xuất một phiên thường có phạm vi tác động rộng hơn phiên đó. Không dùng cách này như giải pháp mặc định cho thu hồi từng phiên nếu không có thiết kế quản lý khóa và tác động phù hợp.
+Rotating signing keys to log out a single session generally has a much wider blast radius than that session. Do not use this as a default per-session revocation solution without an appropriate key-management and impact design.
 
-Nếu yêu cầu cho phép token còn được chấp nhận đến khi hết hạn, giao diện và đặc tả phải nói đúng giới hạn đó. Không đặt tên “đã thu hồi mọi truy cập ngay” cho một cơ chế chỉ ngừng phát token mới.
+If requirements allow tokens to remain accepted until expiry, the UI and specification must state that exact limit. Do not label a mechanism “all access revoked immediately” when it only stops minting new tokens.
 
-## 7. Logout đồng thời với refresh và lưu phiên
+## 7. Logout concurrent with refresh and session saves
 
-### 7.1. Cuộc đua có thể làm phiên sống lại
+### 7.1. Races that can resurrect a session
 
-Xét một tình huống:
-
-```text
-Request R đọc phiên S đang Active
-Logout L chuyển S sang Revoked và commit
-Request R hoàn tất, lưu lại bản sao cũ của S với trạng thái Active
-Token của S tiếp tục truy cập được
-```
-
-Nếu tầng lưu cho phép ghi bản sao cũ vô điều kiện, việc invalidation đã bị đảo ngược. Một cuộc đua tương tự xảy ra khi refresh kiểm tra token trước logout rồi phát hành credential mới sau logout.
-
-Đặc tả cần yêu cầu thao tác kiểm tra và cập nhật có bảo đảm chống trạng thái cũ ghi đè trạng thái kết thúc. Các lựa chọn như kiểm soát phiên bản, giao dịch, khóa hoặc so sánh điều kiện khi ghi phải được đánh giá tại đúng ranh giới lưu trữ.
-
-### 7.2. Rotation không được thoát khỏi phạm vi logout
-
-Giả sử cùng phiên logic có ID A, sau rotation có ID B. Trong khoảng chuyển tiếp, cả A và B còn được chấp nhận. Nếu logout chỉ chặn B, người giữ A vẫn có thể truy cập hoặc nhận ID C.
-
-Vì vậy cần một định danh hoặc quan hệ ổn định để nhận biết các credential cùng phiên logic. Quy trình chấm dứt phải tác động đến quan hệ đó, không chỉ một chuỗi token ngẫu nhiên tại thời điểm nhận request.
-
-Một bất biến hữu ích là:
+Consider a scenario:
 
 ```text
-Nếu logicalSession.state là terminal:
-    không xác thực bằng credential của phiên đó;
-    không phát hành credential tiếp tục phiên đó;
-    không lưu lại bản sao Active của phiên đó.
+Request R reads session S as Active
+Logout L transitions S to Revoked and commits
+Request R finishes, saving its stale copy of S with state Active
+Tokens of S remain able to access
 ```
 
-Đây là mã giả của yêu cầu, không phải đoạn triển khai có thể chạy độc lập. Bảo đảm thực tế phụ thuộc cách kiểm tra và commit được phối hợp giữa các thành phần.
+If the storage layer permits unconditional writes of stale copies, invalidation has been reversed. A similar race occurs when refresh checks a token before logout and issues a new credential after logout.
 
-### 7.3. Cookie đến muộn không được phục hồi phiên
+The specification must require check-and-update operations to prevent stale state from overwriting terminal state. Options like version checks, transactions, locks, or conditional writes must be evaluated at the exact storage boundary.
 
-Một phản hồi refresh có thể đến trình duyệt sau phản hồi logout và ghi lại cookie cũ hoặc mới. Giao diện nên xử lý thứ tự phản hồi để tránh trải nghiệm khó hiểu, nhưng hàng rào bảo mật vẫn là máy chủ từ chối credential thuộc phiên đã chấm dứt.
+### 7.2. Rotation must not escape logout scope
 
-Không thể dựa hoàn toàn vào thao tác xóa cookie cuối cùng ở trình duyệt để giải quyết mọi thứ tự request cạnh tranh.
+Suppose the same logical session has ID A, and after rotation has ID B. During a transition window, both A and B are accepted. If logout blocks only B, a holder of A could still access or obtain ID C.
 
-## 8. Logout mọi phiên và phiên bản tài khoản
+Therefore, a stable identifier or relationship is needed to recognize credentials belonging to the same logical session. Termination must act on that relationship, not merely one random token string present on the request.
 
-Một thiết kế có thể dùng `sessionEpoch` hoặc một giá trị tương tự gắn với tài khoản trong phạm vi ứng dụng và tenant:
+A useful invariant is:
 
 ```text
-Account hiện tại: epoch = 8
-Phiên được phát hành: accountEpoch = 8
-
-Logout mọi phiên:
-    tăng epoch từ 8 lên 9 tại nguồn có thẩm quyền
-
-Quy tắc kiểm tra:
-    phiên chỉ hợp lệ nếu epoch của phiên khớp epoch được phép hiện tại
+If logicalSession.state is terminal:
+    do not authenticate using credentials of that session;
+    do not issue credentials continuing that session;
+    do not save back an Active copy of that session.
 ```
 
-Đây là một cách biểu diễn việc thu hồi hàng loạt, không phải phép thay thế cho mọi kiểm tra phiên. Cần xét:
+This is requirement pseudocode, not standalone runnable implementation code. Actual guarantees depend on how checks and commits coordinate across components.
 
-- Resource server có thực sự đọc và áp dụng epoch hay chỉ tin claim cũ trong token?
-- Cache epoch được làm mới trong bao lâu?
-- Refresh token và remember-me credential có cùng chịu ràng buộc này không?
-- Tài khoản cùng định danh hiển thị ở tenant khác có bị tác động nhầm không?
-- Lần đăng nhập đang dở trước khi tăng epoch được xử lý như thế nào?
+### 7.3. Late cookies must not restore a session
 
-Một request đăng nhập bắt đầu trước mốc thu hồi có thể đã đọc epoch cũ. Khi phát hành và commit phiên, nó phải thỏa chính sách chống tạo lại quyền từ trạng thái đã thu hồi. Không nên giải quyết bằng việc mù quáng gắn epoch mới vào kết quả xác thực cũ nếu chính sách yêu cầu người dùng xác thực lại sau sự kiện rủi ro.
+A refresh response may reach the browser after a logout response and write an old or new cookie back. The UI should handle response ordering to avoid confusing UX, yet the security barrier remains server-side rejection of credentials belonging to terminated sessions.
 
-Yêu cầu cần nói rõ logout mọi phiên áp dụng cho tập phiên đã tồn tại tại mốc nào và điều kiện tạo phiên mới sau mốc đó. Nó không nhất thiết là khóa tài khoản; khóa tài khoản là một trạng thái có phạm vi khác và cần quyền quản trị tương ứng.
+One cannot rely solely on the final cookie deletion in the browser to resolve all competing request orderings.
 
-## 9. Request đang chạy, hàng đợi và kết nối dài
+## 8. Logging out all sessions and account versions
 
-Thu hồi phiên không tự hoàn tác tác động đã xảy ra. Cần phân biệt quyết định truy cập mới với công việc được chấp nhận trước khi logout.
+A design may use `sessionEpoch` or a similar value tied to the account within application and tenant scope:
 
-| Loại hoạt động | Câu hỏi yêu cầu cần trả lời |
+```text
+Current account: epoch = 8
+Issued session: accountEpoch = 8
+
+Log out all sessions:
+    increment epoch from 8 to 9 at the authoritative source
+
+Verification rule:
+    session is valid only if session epoch matches current allowed epoch
+```
+
+This is one way to represent bulk revocation, not a replacement for all session checks. Evaluate:
+
+- Do resource servers actually read and enforce the epoch or merely trust an old token claim?
+- How often is the epoch cache refreshed?
+- Are refresh tokens and remember-me credentials subject to this same binding?
+- Could an account sharing a display identifier in another tenant be impacted accidentally?
+- How are in-flight logins started before the epoch increment handled?
+
+A login request started before revocation may have read the old epoch. When issuing and committing the session, it must satisfy policies preventing privilege recreation from revoked state. Do not solve this by blindly attaching the new epoch to an old authentication result if policy requires re-authentication after a risk event.
+
+Requirements must state which existing sessions as of what timestamp bulk logout affects, and the conditions for creating new sessions afterward. It is not necessarily an account lock; locking an account is a separate state with different scope and administrative permissions.
+
+## 9. In-flight requests, queues, and long-lived connections
+
+Session revocation does not undo effects that already occurred. Distinguish new access decisions from work admitted before logout.
+
+| Activity type | Question requirements must answer |
 |---|---|
-| HTTP request đã vượt kiểm tra xác thực | Được hoàn tất hay cần kiểm tra lại trước bước nhạy cảm? |
-| Công việc đang chờ trong hàng đợi | Khi bắt đầu thực thi có phải kiểm tra lại phiên hoặc quyền không? |
-| Tải tệp dài | Tiếp tục truyền, dừng ngay hay dừng tại điểm kiểm tra tiếp theo? |
-| WebSocket hoặc luồng sự kiện | Khi phiên hết hiệu lực có đóng kết nối, ngừng gửi dữ liệu và ngừng nhận lệnh không? |
-| Giao dịch đã commit | Có cơ chế nghiệp vụ hủy hoặc bù trừ riêng không? |
+| HTTP request past authentication check | Allowed to finish or re-checked before sensitive steps? |
+| Job waiting in queue | Must session or permissions be re-checked when execution starts? |
+| Long file download | Continue transfer, stop immediately, or stop at next checkpoint? |
+| WebSocket or event stream | Upon session invalidation, close connection, stop sending data, and stop accepting commands? |
+| Committed transaction | Is there a separate business cancellation or compensation mechanism? |
 
-Ví dụ, một yêu cầu xuất dữ liệu được đưa vào hàng đợi trước logout. Nếu chính sách quy định job chỉ chạy khi phiên và quyền vẫn hợp lệ tại thời điểm thực hiện, worker phải kiểm tra lại trước xuất dữ liệu. Nếu job được coi là một ủy quyền độc lập sau khi được chấp nhận, đặc tả phải nêu rõ và kiểm soát ủy quyền đó riêng.
+For example, a data-export request is queued before logout. If policy specifies jobs run only while session and permissions remain valid at execution time, the worker must re-check before exporting. If a job is treated as an independent delegation once admitted, the specification must state that explicitly and control that delegation separately.
 
-Không thể chỉ kiểm tra WebSocket lúc handshake rồi hứa logout sẽ ngừng mọi truy cập trên kết nối. Cần cơ chế nhận biết thu hồi hoặc đánh giá lại quyền cho hành động và dữ liệu trong suốt vòng đời kết nối theo giới hạn đã chọn.
+One cannot check WebSockets only at handshake and promise logout stops all access over the connection. A mechanism is needed to detect revocation or re-evaluate permissions for actions and data throughout the connection’s lifecycle within chosen limits.
 
-## 10. Xử lý phía client và dữ liệu còn lại
+## 10. Client-side handling and residual data
 
-### 10.1. Xóa đúng cookie
+### 10.1. Deleting the right cookie
 
-Ví dụ phản hồi cho một cookie host-only đã được cấp với `Path=/`:
+Example response for a host-only cookie issued with `Path=/`:
 
 ```http
 Set-Cookie: __Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ```
 
-Đây là ví dụ cho cookie đã có đúng tên và phạm vi đó. Khi xóa cookie khác, phải khớp tên, domain scope và path tương ứng. Không thêm `Domain` vào cookie có tiền tố `__Host-`. Nếu ứng dụng từng cấp nhiều cookie ở các phạm vi khác nhau, cần xử lý những cookie thực sự thuộc phạm vi logout.
+This example applies to a cookie with that exact name and scope. When deleting other cookies, match the corresponding name, domain scope, and path. Never add `Domain` to a `__Host-` prefixed cookie. If the application previously issued multiple cookies across different scopes, handle every cookie actually within logout scope.
 
-Cookie bị xóa chỉ là một phần dọn client. Máy chủ vẫn phải từ chối giá trị cũ nếu nó được gửi lại thủ công.
+A deleted cookie is only client-side cleanup. The server must still reject the old value if resent manually.
 
-### 10.2. Dữ liệu giao diện và cache
+### 10.2. UI data and caches
 
-Sau logout, ứng dụng cần xóa trạng thái chứa thông tin của người dùng khỏi bộ nhớ giao diện và những nơi lưu client được quản lý theo thiết kế. Với máy dùng chung, cần xem hành vi khi nhấn Back, mở tab khác, khôi phục trang hoặc chuyển tài khoản.
+After logout, the application must clear state holding user info from UI memory and managed client storage per design. On shared machines, account for hitting Back, opening another tab, restoring pages, or switching accounts.
 
-Chính sách `Cache-Control: no-store` cho phản hồi nhạy cảm giúp hạn chế lưu trữ trong HTTP cache, nhưng không phải cam kết thu hồi mọi bản sao dữ liệu. Xem [OWASP — Web Content Caching and Clear-Site-Data](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#web-content-caching-and-clear-site-data).
+A `Cache-Control: no-store` policy on sensitive responses helps limit storage in HTTP caches, yet is not a guarantee of retracting all data copies. See [OWASP — Web Content Caching and Clear-Site-Data](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#web-content-caching-and-clear-site-data).
 
-Nếu dùng `Clear-Site-Data`, cần đánh giá đúng hỗ trợ client và phạm vi dữ liệu bị xóa; một origin có thể chứa nhiều phần ứng dụng. Không xóa rộng các dữ liệu khác chỉ vì cùng chạy trên trình duyệt mà chưa có quyết định sản phẩm phù hợp.
+If using `Clear-Site-Data`, evaluate client support and the scope of cleared data carefully; one origin may host multiple app parts. Do not wipe unrelated data merely for co-existing on the browser without an appropriate product decision.
 
-Logout không thể lấy lại tệp đã tải, ảnh chụp màn hình hoặc thông tin mà người dùng đã sao chép. Yêu cầu bảo vệ dữ liệu phải phân biệt việc ngăn truy cập mới với việc xóa các bản sao ngoài kiểm soát của ứng dụng.
+Logout cannot retrieve downloaded files, screenshots, or info the user already copied. Data-protection requirements must distinguish preventing new access from erasing copies beyond application control.
 
-### 10.3. Đóng trình duyệt hoặc gỡ ứng dụng không phải giao thức thu hồi
+### 10.3. Closing browsers or uninstalling apps is not a revocation protocol
 
-Sự kiện đóng tab có thể không được gửi, trình duyệt có thể khôi phục phiên và ứng dụng native có thể bị hệ điều hành dừng đột ngột. Không dựa vào một callback phía client để thực hiện thu hồi bắt buộc.
+Tab-close events may never fire, browsers may restore sessions, and native apps can be killed abruptly by the OS. Do not rely on a client callback to perform mandatory revocation.
 
-Timeout phía máy chủ và các sự kiện quản trị vẫn phải hoạt động khi client mất mạng hoặc không gửi logout. Nếu người dùng xóa dữ liệu ứng dụng trên thiết bị, đó cũng không tự chứng minh bản sao token ở nơi khác đã mất hiệu lực.
+Server-side timeouts and administrative events must still operate when clients go offline or fail to send logout. Even if a user clears app data on a device, that does not prove token copies elsewhere lost validity.
 
-## 11. Bảo vệ chính thao tác logout
+## 11. Protecting the logout operation itself
 
-### 11.1. Đúng chủ thể và đúng phạm vi
+### 11.1. Right principal and right scope
 
-Endpoint chấm dứt một phiên được chọn phải kiểm tra người gọi có quyền quản lý phiên đó trong tenant tương ứng. Biết `sessionId` không tự tạo quyền chấm dứt phiên người khác.
+Endpoints terminating a chosen session must verify the caller has permission to manage that session in the relevant tenant. Knowing a `sessionId` does not grant permission to terminate someone else’s session.
 
-Với thao tác quản trị, cần ghi nhận chủ thể thực hiện, chủ thể bị tác động, phạm vi, lý do và kết quả. Không nhận `userId` do client gửi rồi thu hồi mọi phiên mà thiếu kiểm tra ủy quyền.
+For administrative actions, record the acting principal, affected principal, scope, reason, and outcome. Do not accept a client-sent `userId` and revoke all sessions without authorization checks.
 
-### 11.2. CSRF và điều hướng sau logout
+### 11.2. CSRF and post-logout navigation
 
-Đối với endpoint logout của ứng dụng dựa trên cookie, cần thiết kế thao tác thay đổi trạng thái có bảo vệ chống yêu cầu giả mạo phù hợp, chẳng hạn dùng POST và kiểm tra CSRF theo cơ chế của ứng dụng. Chỉ chuyển từ GET sang POST không tự hoàn thành bảo vệ CSRF.
+For cookie-based application logout endpoints, design state-changing operations with appropriate anti-forgery protection, such as using POST and checking CSRF per the application’s mechanism. Simply switching from GET to POST does not complete CSRF protection.
 
-Luồng logout của giao thức liên kết danh tính có quy tắc và cách điều hướng riêng; không thay thế việc kiểm tra thông điệp giao thức bằng một quy tắc HTTP chung chung.
+Federated identity logout flows have protocol-specific rules and redirects; do not replace protocol message validation with a generic HTTP rule.
 
-Địa chỉ điều hướng sau logout phải thuộc tập cho phép hoặc được ràng buộc theo giao thức. Không nhận một URL tùy ý từ query rồi redirect, vì điều đó có thể tạo open redirect và hỗ trợ lừa đảo.
+Post-logout redirect targets must belong to an allowlist or be protocol-bound. Do not accept arbitrary URLs from query parameters and redirect, as that can create open redirects and aid phishing.
 
-### 11.3. Retry và phản hồi
+### 11.3. Retries and responses
 
-Thao tác logout nên có tính lặp an toàn về hiệu ứng: gửi lại yêu cầu hợp lệ không làm phục hồi phiên, không chấm dứt thêm các phạm vi ngoài yêu cầu ban đầu và không tạo thay đổi không mong đợi.
+Logout operations should be idempotent in effect: resending a valid request must not revive the session, must not terminate scopes beyond the original request, and must not produce unintended changes.
 
-Một request có phiên đã kết thúc có thể được xử lý bằng phản hồi thống nhất theo thiết kế mà không tiết lộ phiên từng tồn tại hay không. Tuy nhiên, yêu cầu lặp an toàn không cho phép bỏ qua xác thực hoặc ủy quyền cho các thao tác như logout mọi phiên của một tài khoản khác.
+Requests carrying an already-terminated session can receive a uniform response per design without leaking whether the session ever existed. However, idempotency must not permit bypassing authentication or authorization for actions like logging out all sessions of another account.
 
-RFC 7009 trả HTTP 200 cả khi token được thu hồi thành công lẫn khi token gửi lên không hợp lệ. Đó là ngữ nghĩa của endpoint thu hồi OAuth, không phải bằng chứng độc lập rằng mọi ứng dụng liên kết đã kết thúc phiên. Xem [RFC 7009 — Revocation Response](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.2).
+RFC 7009 returns HTTP 200 both when a token is successfully revoked and when the submitted token is invalid. That is the semantics of the OAuth revocation endpoint, not independent proof that every federated application ended its session. See [RFC 7009 — Revocation Response](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.2).
 
-## 12. Logout liên kết danh tính có nhiều kết quả riêng
+## 12. Federated identity logout has multiple independent outcomes
 
-Trong một ứng dụng dùng SSO, có thể tồn tại đồng thời phiên cục bộ của ứng dụng và phiên ở identity provider. Kết thúc phiên cục bộ không tự kết thúc phiên identity provider. Nếu người dùng quay lại luồng đăng nhập và identity provider vẫn có phiên, một phiên ứng dụng mới có thể được tạo mà không cần nhập lại mật khẩu.
+In an SSO application, both the local application session and the identity provider session can exist simultaneously. Ending the local session does not automatically end the identity provider session. If the user returns to the login flow while the identity provider still holds a session, a new application session may be created without re-entering a password.
 
-Điều đó không có nghĩa phiên cũ đã được phục hồi. Đây có thể là một lần đăng nhập mới dựa trên phiên SSO còn hợp lệ. Vấn đề là phạm vi được hứa với người dùng có phù hợp với hành vi đó không.
+That does not mean the old session was restored. It may be a fresh login based on a still-valid SSO session. The issue is whether the scope promised to the user aligns with that behavior.
 
-OpenID Connect RP-Initiated Logout định nghĩa cơ chế để ứng dụng yêu cầu OpenID Provider đăng xuất người dùng; địa chỉ chuyển hướng sau logout phải được đăng ký theo quy tắc của đặc tả. Xem [OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html).
+OpenID Connect RP-Initiated Logout defines a mechanism for an application to request the OpenID Provider log the user out; post-logout redirect addresses must be registered per specification rules. See [OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html).
 
-Một quy trình có thể cần báo các kết quả độc lập:
+A workflow may need to report independent outcomes:
 
 ```text
-Phiên ứng dụng hiện tại: đã chấm dứt
-Credential làm mới trong phạm vi: đã thu hồi / đang xử lý / lỗi
-Phiên nhà cung cấp danh tính: đã xác nhận kết thúc / chưa xác nhận
-Các ứng dụng liên kết khác: theo phạm vi và khả năng của giao thức
+Current application session: terminated
+In-scope renewal credentials: revoked / pending / error
+Identity provider session: confirmed ended / unconfirmed
+Other federated applications: per scope and protocol capabilities
 ```
 
-Nếu identity provider không truy cập được, không nên làm sống lại phiên cục bộ chỉ để khôi phục trải nghiệm cũ. Hệ thống cần giữ kết quả thu hồi đã đạt được, xử lý phần còn thiếu và hiển thị giới hạn chính xác.
+If the identity provider is unreachable, do not revive the local session merely to restore old UX. The system must preserve revocation already achieved, handle remaining gaps, and display accurate limitations.
 
-Với thông điệp logout nhận từ hệ thống khác, phải xác thực nguồn và các ràng buộc của thông điệp theo đúng giao thức được triển khai, đồng thời ánh xạ chính xác phiên hoặc chủ thể bị tác động. Không tin một payload tự khai `userId` hoặc `sessionId` rồi thực hiện thu hồi.
+For logout messages received from external systems, authenticate the source and protocol bindings per the implemented protocol, and accurately map the affected sessions or principals. Never trust a self-declared `userId` or `sessionId` payload and execute revocation.
 
-## 13. Khi thu hồi gặp lỗi
+## 13. When revocation encounters errors
 
-Các bước logout có thể thất bại riêng lẻ. Đặc tả nên phân biệt ít nhất:
+Logout steps can fail individually. Specifications should distinguish at least:
 
-| Tình trạng | Kết quả bảo mật và phản hồi cần xác định |
+| Condition | Security outcome and response to define |
 |---|---|
-| Chưa commit được quyết định thu hồi | Không tuyên bố máy chủ đã vô hiệu hóa phiên; xử lý retry và thông báo phù hợp |
-| Đã commit nhưng truyền đến một số node bị chậm | Duy trì giới hạn độ cũ, theo dõi phần chưa hội tụ và không báo hoàn tất vượt hợp đồng |
-| Đã vô hiệu hóa máy chủ nhưng client chưa xóa cookie | Cookie cũ không được phục hồi quyền; tiếp tục dọn client khi có thể |
-| Đã chấm dứt cục bộ nhưng logout identity provider lỗi | Giữ phiên cục bộ đã kết thúc và báo đúng phần SSO chưa xác nhận |
-| Nguồn trạng thái thu hồi không truy cập được khi xử lý request | Áp dụng chính sách độ cũ và từ chối cho thao tác nhạy cảm khi không còn cơ sở xác nhận phiên hợp lệ |
+| Revocation decision not yet committed | Do not claim the server invalidated the session; handle retry and messaging appropriately |
+| Committed but propagation to some nodes lags | Maintain staleness bounds, track unconverged parts, and never report completion beyond contract |
+| Invalidated server-side but client failed to delete cookie | Old cookie must not regain privileges; continue client cleanup when possible |
+| Terminated locally but identity provider logout failed | Keep local session ended and report SSO status accurately as unconfirmed |
+| Revocation state source unreachable during request handling | Apply staleness policy and deny sensitive operations when no basis remains to confirm session validity |
 
-Nếu client xóa credential cục bộ dù chưa thu hồi được ở máy chủ để bảo vệ thiết bị hiện tại, thông báo vẫn phải phản ánh đúng giới hạn. Bản sao token bên ngoài client có thể còn dùng được; dọn cục bộ không phải bằng chứng thu hồi thành công.
+If the client deletes local credentials despite failed server revocation to protect the current device, messaging must still reflect the exact limitation. External token copies may remain usable; local cleanup is not proof of successful revocation.
 
-Đối với audit, có thể cần ghi sự kiện chờ phát cùng giao dịch thu hồi rồi chuyển sang hệ thống log bằng cơ chế phục hồi được. Không để một lỗi gửi log sau commit làm hệ thống mất hoàn toàn bằng chứng về việc chấm dứt phiên.
+For auditing, it may be necessary to persist a pending event alongside the revocation transaction and forward it to logging via a recoverable mechanism. Do not let a post-commit logging delivery error cause the system to lose all evidence of session termination.
 
-## 14. Bộ yêu cầu có thể kiểm chứng
+## 14. Verifiable requirements set
 
-Ví dụ dưới đây giả định ứng dụng có opaque session, refresh credential, nhiều node và một tùy chọn logout mọi phiên. Mốc năm giây chỉ là chính sách minh họa của ứng dụng đó.
+The example below assumes an application with opaque sessions, refresh credentials, multiple nodes, and a log-out-all-sessions option. The five-second milestone is purely an illustrative policy of that application.
 
-| ID | Yêu cầu | Tiêu chí chấp nhận |
+| ID | Requirement | Acceptance criteria |
 |---|---|---|
-| LSI-01 | Logout phiên hiện tại phải chấm dứt phiên logic và mọi ID được chấp nhận cho phiên đó | Gửi lại ID trước và sau rotation từ client riêng đều không xác thực được sau mốc hiệu lực |
-| LSI-02 | Credential làm mới và remember-me thuộc phạm vi logout không được tái tạo phiên đã chấm dứt | Sau logout, gọi refresh và luồng tự đăng nhập bằng credential cũ đều thất bại theo chính sách |
-| LSI-03 | Mọi node và API trong phạm vi phải từ chối quyết định xác thực mới của phiên đã chấm dứt muộn nhất năm giây sau `T0` | Đo replay trên các node, replica và cache đã được làm nóng trước logout |
-| LSI-04 | Request lưu phiên hoặc refresh đang chạy không được đảo ngược trạng thái chấm dứt | Điều khiển thứ tự đọc–logout–ghi; phiên không trở lại hoạt động và token mới từ phiên đó không được chấp nhận |
-| LSI-05 | Logout phiên hiện tại không ảnh hưởng phiên được xác thực độc lập trên thiết bị khác, trừ chính sách đã công bố | Kiểm tra song song hai phiên và đối chiếu đúng phạm vi |
-| LSI-06 | Logout mọi phiên phải thu hồi đúng tập phiên tại mốc đã đặc tả trong đúng tài khoản, ứng dụng và tenant | Kiểm tra nhiều thiết bị, refresh đồng thời và tài khoản ở tenant khác |
-| LSI-07 | Chỉ chủ thể có thẩm quyền được chấm dứt phiên được chọn hoặc mọi phiên của tài khoản mục tiêu | Thay ID phiên, ID tài khoản và tenant trong request không vượt được kiểm tra ủy quyền |
-| LSI-08 | Endpoint logout dựa trên cookie của ứng dụng phải chống yêu cầu giả mạo theo thiết kế | Request không có bằng chứng CSRF cần thiết không gây chấm dứt ngoài ý muốn |
-| LSI-09 | Phản hồi logout phải dọn đúng credential client đã cấp và xóa trạng thái giao diện nhạy cảm theo phạm vi | Kiểm tra cookie scope, tab dùng chung, chuyển tài khoản và đường quay lại trang |
-| LSI-10 | Không báo logout toàn phạm vi hoàn tất khi mới chỉ nhận yêu cầu hoặc một hệ thống bắt buộc còn lỗi | Tiêm lỗi kho phiên, truyền sự kiện và identity provider; phản hồi phân biệt được trạng thái |
-| LSI-11 | Kết nối dài và job gắn với phiên phải tuân thủ chính sách chấm dứt được chỉ rõ | Logout trong lúc WebSocket đang mở và job đang chờ; không có hành động sau mốc bị cấm |
-| LSI-12 | Thao tác logout được gửi lại không được khôi phục phiên hoặc mở rộng phạm vi thu hồi | Gửi lặp khi mất phản hồi và sau khi phiên đã bị chấm dứt |
-| LSI-13 | Audit phải truy vết được chủ thể, phiên logic, phạm vi, lý do, thời điểm và kết quả mà không lưu raw token | Đối chiếu sự kiện với quyết định thu hồi và kiểm tra dữ liệu log/tracing |
-| LSI-14 | Redirect sau logout chỉ được đến đích hợp lệ theo chính sách ứng dụng hoặc giao thức | URL ngoài tập cho phép bị từ chối, không dùng làm open redirect |
+| LSI-01 | Current-session logout must terminate the logical session and all IDs accepted for that session | Replaying pre- and post-rotation IDs from a separate client fails authentication after effective time |
+| LSI-02 | Renewal and remember-me credentials within logout scope must not recreate a terminated session | After logout, refresh calls and auto-login flows using old credentials fail per policy |
+| LSI-03 | All nodes and APIs in scope must reject new authentication decisions for the terminated session at most five seconds after `T0` | Measure replays across nodes, replicas, and caches warmed prior to logout |
+| LSI-04 | In-flight session-save or refresh requests must not reverse termination state | Control read–logout–write ordering; session does not return active and new tokens from it are rejected |
+| LSI-05 | Current-session logout does not affect independently authenticated sessions on other devices, unless published by policy | Test two sessions in parallel and verify exact scope |
+| LSI-06 | Log-out-all-sessions must revoke the exact set of sessions as of the specified milestone within the right account, app, and tenant | Test multiple devices, concurrent refreshes, and accounts in other tenants |
+| LSI-07 | Only authorized principals may terminate a selected session or all sessions of a target account | Swapping session ID, account ID, and tenant in requests cannot bypass authorization checks |
+| LSI-08 | Cookie-based application logout endpoints must defend against forged requests per design | Requests lacking required CSRF evidence cause no unintended termination |
+| LSI-09 | Logout responses must clear issued client credentials and wipe sensitive UI state per scope | Check cookie scope, shared tabs, account switching, and page-back paths |
+| LSI-10 | Do not report full-scope logout complete when only a request was received or a required system failed | Inject faults into session store, event propagation, and identity provider; responses distinguish states |
+| LSI-11 | Long-lived connections and jobs bound to a session must obey specified termination policies | Log out while a WebSocket is open and a job is queued; no actions occur past prohibited points |
+| LSI-12 | Retried logout operations must not restore the session or expand revocation scope | Resend on lost response and after the session has been terminated |
+| LSI-13 | Audits must trace principal, logical session, scope, reason, timestamp, and outcome without storing raw tokens | Reconcile events against revocation decisions and inspect logs/tracing data |
+| LSI-14 | Post-logout redirects may only go to valid targets per application or protocol policy | Out-of-allowlist URLs are rejected, preventing open redirects |
 
-Mỗi yêu cầu cần ánh xạ đến thành phần chịu trách nhiệm. Ví dụ, LSI-03 không chỉ thuộc endpoint logout; nó còn phụ thuộc cách mọi nơi kiểm tra phiên và độ cũ dữ liệu được chấp nhận.
+Each requirement must map to responsible components. For instance, LSI-03 does not belong solely to the logout endpoint; it also depends on how every location validates sessions and tolerated data staleness.
 
-## 15. Kịch bản kiểm thử quan trọng
+## 15. Critical test scenarios
 
-### Kịch bản A — Replay sau khi xóa cookie
+### Scenario A — Replay after cookie deletion
 
-Lấy một bản sao credential của phiên kiểm thử trước logout. Thực hiện logout bình thường, sau đó gửi credential cũ từ một client khác không chịu ảnh hưởng bởi thao tác xóa cookie.
+Capture a copy of a test session’s credential before logout. Perform normal logout, then send the old credential from another client unaffected by cookie deletion.
 
-Quan sát kết quả xác thực tại mọi điểm thực thi trong phạm vi. Redirect về trang đăng nhập trên trình duyệt gốc không phải kết quả duy nhất cần kiểm tra.
+Observe authentication outcomes at all enforcement points in scope. Redirecting to the login page on the original browser is not the only result to verify.
 
-### Kịch bản B — Refresh đi qua đúng thời điểm logout
+### Scenario B — Refresh crossing logout timing
 
-Dừng refresh sau khi đã đọc phiên nhưng trước khi commit credential mới. Thực hiện logout và cho refresh tiếp tục. Kiểm tra cả token được trả về, bản ghi phiên và khả năng gọi API bằng token đó.
+Pause a refresh after reading the session but before committing the new credential. Execute logout and allow the refresh to proceed. Inspect returned tokens, session records, and API callability using that token.
 
-Kết quả hợp lệ phải giữ bất biến chấm dứt. Không kết luận thành công chỉ vì endpoint logout trả mã HTTP dự kiến trong khi refresh đã tạo một đường tiếp tục phiên.
+Valid outcomes must preserve the termination invariant. Do not declare success merely because the logout endpoint returned the expected HTTP status while refresh created a continuation path.
 
-### Kịch bản C — Cache đã biết phiên trước khi bị thu hồi
+### Scenario C — Cache knowing session prior to revocation
 
-Làm nóng cache tại node A và B, logout qua node A rồi replay qua node B. Tiếp tục kiểm tra qua giới hạn thời gian đã chọn, đồng thời quan sát độ trễ truyền quyết định.
+Warm caches on nodes A and B, log out via node A, then replay via node B. Keep probing past the chosen time bound while measuring decision propagation latency.
 
-Nếu chỉ kiểm tra trên node nhận logout hoặc một node chưa có cache, có thể bỏ sót đường chấp nhận trạng thái cũ.
+Testing only on the node handling logout or an uncached node can miss stale-state acceptance paths.
 
-### Kịch bản D — Logout mọi phiên trong lúc đăng nhập mới
+### Scenario D — Log out all sessions during a new login
 
-Tạo nhiều phiên, giữ một luồng đăng nhập hoặc refresh đang dở rồi thực hiện logout mọi phiên. Sau đó cho các luồng đang dở hoàn tất theo những thứ tự khác nhau.
+Create multiple sessions, hold an in-flight login or refresh flow, then execute log-out-all-sessions. Afterward let the in-flight flows finish under varied orderings.
 
-Đối chiếu chính xác tập phiên bị thu hồi và điều kiện của lần xác thực mới sau mốc thu hồi. Không dùng một tiêu chí mơ hồ như “cuối cùng mọi thiết bị đều về trang login” thay cho kiểm tra quyền thực tế.
+Verify the exact set of revoked sessions and conditions for fresh authentication after the revocation milestone. Do not use a vague criterion like “eventually all devices return to the login page” in place of real permission checks.
 
-### Kịch bản E — Identity provider không phản hồi
+### Scenario E — Unresponsive identity provider
 
-Chặn kết nối đến identity provider trong môi trường kiểm thử, thực hiện quy trình logout có SSO rồi kiểm tra riêng trạng thái phiên cục bộ và phần logout bên ngoài.
+Block connectivity to the identity provider in the test environment, run SSO logout, then separately inspect local session status and external logout status.
 
-Phiên cục bộ đã thu hồi không được hoạt động lại. Giao diện không được khẳng định mọi phiên liên kết đã kết thúc nếu hệ thống không xác nhận hoặc không bảo đảm điều đó.
+The revoked local session must not reactivate. The UI must not claim all federated sessions ended if the system neither confirmed nor guaranteed it.
 
-### Kịch bản F — Dữ liệu và kết nối còn lại
+### Scenario F — Residual data and connections
 
-Trong lúc đang mở trang chứa dữ liệu nhạy cảm, tab thứ hai, WebSocket và một job chờ, thực hiện logout. Kiểm tra việc ngừng request mới, ngừng nhận dữ liệu, trạng thái giao diện và hành vi của job theo chính sách.
+While a page with sensitive data, a second tab, a WebSocket, and a queued job are active, perform logout. Verify halting new requests, halting incoming data, UI state, and job behavior per policy.
 
-Những kiểm tra này xác minh các ranh giới khác nhau. Thành công ở một ranh giới không thay cho các ranh giới còn lại.
+These tests verify distinct boundaries. Passing one boundary does not substitute for the remaining boundaries.
 
-Logout được đặc tả đầy đủ khi biết rõ đang kết thúc phiên nào, credential nào bị tác động, quyết định có hiệu lực ở đâu và trong bao lâu, các thao tác cạnh tranh được xử lý thế nào và bằng chứng nào chứng minh credential cũ không còn tiếp tục được phiên. Một trang “đã đăng xuất” chỉ là phần hiển thị của kết quả đó.
+Logout is completely specified when it is clear which session ends, which credentials are affected, where and within how long decisions take effect, how competing operations are handled, and what evidence proves old credentials can no longer continue the session. A “logged out” page is merely the visible presentation of that outcome.

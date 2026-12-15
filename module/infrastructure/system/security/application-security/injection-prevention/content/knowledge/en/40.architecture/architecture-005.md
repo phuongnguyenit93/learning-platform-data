@@ -1,41 +1,41 @@
-# Data layer validation: thiết kế lớp dữ liệu kiểm soát tính hợp lệ, quyền và injection
+# Data layer validation: designing the data layer to control validity, authorization, and injection
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **data layer validation** là gì và vì sao một request đã được kiểm tra tại controller vẫn cần một hợp đồng rõ ràng ở **domain, repository, database và read-model**.
-2. Phân biệt **kiểm tra kiểu/giá trị**, **bảo toàn toàn vẹn dữ liệu**, **phân quyền**, **truy vấn tham số hóa**, **output encoding** và **giới hạn tài nguyên**; không dùng một biện pháp thay cho biện pháp khác.
-3. Xác định các **trust boundaries** khi dữ liệu đi qua HTTP, GraphQL, queue, database, cache, file import, sự kiện và các service nội bộ.
-4. Thiết kế **typed data contracts**, allowlist cho trường/operation, canonicalization đúng ngữ nghĩa, giới hạn độ dài và xử lý null/absent/empty.
-5. Sử dụng **prepared statements, ORM/query builder an toàn** và allowlist cho các phần cấu trúc động không thể truyền qua value binding.
-6. Hiểu vai trò và hạn chế của các **database constraints**: `NOT NULL`, `CHECK`, `UNIQUE`, `FOREIGN KEY`, data types và transaction isolation.
-7. Đặt **object/tenant authorization** ở đúng chỗ; phân tích tình huống SQL query được bind hoàn toàn nhưng vẫn lộ dữ liệu sai quyền.
-8. Quản lý **JSON/JSONB, dynamic filter, sort, pagination, batch update, file metadata và second-order inputs** mà không cho dữ liệu trở thành query syntax.
-9. Xây dựng **unit, integration, concurrency, migration và security regression tests** cho data layer.
-10. Đánh giá hệ quả vận hành: **least-privilege DB roles, RLS, error mapping, logs, schema drift, query budgets, monitoring và CI gates**.
+1. Explain what **data layer validation** is and why a request already validated at a controller still requires an explicit contract across the **domain, repository, database, and read-model**.
+2. Distinguish **type/value validation**, **data integrity preservation**, **authorization**, **parameterized queries**, **output encoding**, and **resource limits**; never substitute one measure for another.
+3. Identify **trust boundaries** as data traverses HTTP, GraphQL, queues, databases, caches, file imports, events, and internal services.
+4. Design **typed data contracts**, field/operation allowlists, semantically accurate canonicalization, length bounds, and null/absent/empty handling.
+5. Use **prepared statements, safe ORM/query builders**, and allowlists for dynamic structural parts that cannot pass through value binding.
+6. Understand the role and limits of **database constraints**: `NOT NULL`, `CHECK`, `UNIQUE`, `FOREIGN KEY`, data types, and transaction isolation.
+7. Place **object/tenant authorization** properly; analyze scenarios where a fully bound SQL query still leaks unauthorized data.
+8. Govern **JSON/JSONB, dynamic filters, sorting, pagination, batch updates, file metadata, and second-order inputs** without letting data become query syntax.
+9. Build **unit, integration, concurrency, migration, and security regression tests** for the data layer.
+10. Evaluate operational consequences: **least-privilege DB roles, RLS, error mapping, logs, schema drift, query budgets, monitoring, and CI gates**.
 
-## 1. Data layer validation là gì?
+## 1. What is data layer validation?
 
-**Data layer validation** là việc xác minh và cưỡng chế các điều kiện để dữ liệu được **truy cập, truy vấn, biến đổi, lưu trữ, phát lại và công bố** đúng hợp đồng ở các thành phần xử lý dữ liệu.
+**Data layer validation** is verifying and enforcing the conditions under which data is **accessed, queried, transformed, stored, replayed, and published** according to contract within data-handling components.
 
-Nó không chỉ là một hàm kiểm xem email có ký tự `@` hay không. Ở lớp dữ liệu, những câu hỏi cốt lõi bao gồm:
+It is more than a function checking whether an email contains `@`. At the data layer, core questions include:
 
-- Giá trị truyền vào repository có **kiểu, kích thước và ngữ nghĩa hợp lệ** không?
-- Query có chỉ dùng **cấu trúc được ứng dụng kiểm soát** không?
-- Caller có quyền đọc/sửa đúng **bản ghi và các trường** được yêu cầu không?
-- Data có vi phạm **database constraints** khi ghi không?
-- Dữ liệu đọc từ DB/cache/queue có còn đúng với **schema và trust contract hiện tại** không?
-- Query/mutation có giới hạn **độ lớn, độ sâu, số bản ghi, latency và tần suất** không?
-- Lỗi và logs có tiết lộ thông tin từ query, giá trị nhạy cảm hoặc dữ liệu tenant khác không?
+- Do values passed into a repository have **valid types, sizes, and semantics**?
+- Does the query use only **application-controlled structure**?
+- Does the caller have permission to read/modify the requested **records and fields**?
+- Does data violate **database constraints** on write?
+- Does data read from a DB/cache/queue still satisfy the **current schema and trust contract**?
+- Are queries/mutations bounded in **size, depth, row count, latency, and frequency**?
+- Do errors and logs avoid leaking queries, sensitive values, or cross-tenant data?
 
-Đặt các câu hỏi này vào kiến trúc giúp ngăn SQL injection, NoSQL operator injection và các dạng lạm dụng truy vấn, đồng thời hạn chế lỗi toàn vẹn và phân quyền.
+Building these questions into the architecture prevents SQL injection, NoSQL operator injection, and query abuse while curbing integrity and authorization defects.
 
-**Điểm quan trọng:** Validation không thay parameterization; parameterization không thay authorization; cả hai cũng không thay database constraints.
+**Key point:** Validation does not replace parameterization; parameterization does not replace authorization; neither replaces database constraints.
 
-## 2. Vì sao chỉ validation ở controller là không đủ?
+## 2. Why controller-only validation is insufficient
 
-Một service có thể có nhiều entrypoints:
+A service can expose multiple entrypoints:
 
 ```text
 HTTP controller ──────┐
@@ -50,34 +50,34 @@ Admin CLI ────────────┘        ▼
                            Database
 ```
 
-Nếu chỉ controller kiểm kiểu và tenant, một worker hoặc admin script có thể gọi repository với dữ liệu không hợp lệ hoặc thiếu phạm vi truy cập.
+If only the controller checks types and tenancy, a worker or admin script can invoke the repository with invalid data or missing access scope.
 
-Ngoài ra:
+Furthermore:
 
-- Validation đầu vào có thể bị bỏ qua do **code path mới**.
-- Schema có thể thay đổi sau khi dữ liệu được lưu.
-- Bản ghi trong DB có thể do **legacy importer** tạo với tiêu chuẩn cũ.
-- Một giá trị đã hợp lệ ở lúc tạo có thể **không còn được phép** ở thời điểm đọc/thực thi.
-- Dữ liệu có thể xuất phát từ webhook hoặc message queue, không hề đi qua cùng middleware.
+- Input validation can be bypassed by a **new code path**.
+- Schemas can evolve after data was persisted.
+- DB records may have been written by a **legacy importer** under older standards.
+- A value valid at creation time may **no longer be permitted** at read/execution time.
+- Data may originate from a webhook or message queue without ever passing through the same middleware.
 
-Kiến trúc tốt đặt **validation tại những ranh giới cần thiết**, với các hợp đồng riêng. Không cần sao chép cùng một regex ở bốn tầng; cần xác định tầng nào chịu trách nhiệm cho từng invariant.
+Good architecture places **validation at the boundaries where it is needed**, with distinct contracts. You do not copy the same regex across four layers; instead you define which layer owns each invariant.
 
-## 3. Bốn nhóm invariant không được trộn lẫn
+## 3. Four groups of invariants never to conflate
 
-| Nhóm | Ví dụ | Vị trí enforcement thường gặp |
+| Group | Example | Typical enforcement point |
 | --- | --- | --- |
-| **Shape/type** | `limit` là integer 1–100, `status` là enum | API, domain DTO, repository input contract |
-| **Business/integrity** | Không có đơn hàng mồ côi, trạng thái hợp lệ | Domain service + DB `CHECK`/`FK`/transaction |
-| **Security/authorization** | User A không sửa đơn hàng tenant B | Service/repository scope + DB role/RLS khi phù hợp |
-| **Query/sink safety** | `status` là bound value; `ORDER BY` chỉ từ allowlist | Query builder/DB adapter |
-| **Availability budget** | 100 IDs tối đa, tối đa 100 dòng một trang | Ingress, domain, repository, DB limits |
-| **Output/visibility** | Chỉ trả field cần thiết, encode HTML ở view | Read-model/DTO và output sink |
+| **Shape/type** | `limit` is integer 1–100, `status` is enum | API, domain DTO, repository input contract |
+| **Business/integrity** | No orphan orders, valid state transitions | Domain service + DB `CHECK`/`FK`/transactions |
+| **Security/authorization** | User A cannot modify tenant B's order | Service/repository scope + DB role/RLS where fitting |
+| **Query/sink safety** | `status` is bound value; `ORDER BY` only from allowlist | Query builder / DB adapter |
+| **Availability budget** | Max 100 IDs, max 100 rows per page | Ingress, domain, repository, DB limits |
+| **Output/visibility** | Return only needed fields; HTML-encode at view | Read-model/DTO and output sink |
 
-Đây là **những lớp bổ sung cho nhau**, không phải thứ tự mà một lớp thành công khiến lớp khác không cần thiết.
+These are **complementary layers**, not a sequence where success in one renders the others unnecessary.
 
-Ví dụ: một `tenant_id` là UUID hợp lệ về cú pháp **không chứng minh caller được truy cập tenant đó**. Ngược lại, caller được phép xem tenant chưa chắc được phép thay tất cả fields.
+For example, a `tenant_id` that is a syntactically valid UUID **does not prove the caller may access that tenant**. Conversely, a caller allowed to view a tenant is not necessarily allowed to modify every field.
 
-## 4. Mô hình trust boundaries cho data layer
+## 4. Trust boundaries model for the data layer
 
 ```mermaid
 flowchart TD
@@ -96,52 +96,52 @@ flowchart TD
     K -.-> H
 ```
 
-Có **hai chiều**:
+There are **two directions**:
 
-1. **Ghi/command path:** input được xác thực về shape, business rule, quyền, query binding, constraints và atomicity.
-2. **Đọc/query path:** caller được authorize cho rows/fields, query không bị mở rộng bằng raw input, results được biến thành DTO có policy và an toàn trước consumer tiếp theo.
+1. **Write/command path:** inputs are validated for shape, business rules, permissions, query binding, constraints, and atomicity.
+2. **Read/query path:** callers are authorized for rows/fields, queries cannot be widened by raw input, and results become policy-checked DTOs safe for the next consumer.
 
-**DB rows không tự động trusted.** Một đoạn Markdown được lưu trong DB vẫn là untrusted text nếu về sau nó được đưa vào HTML, template engine, shell hoặc LLM tool command.
+**DB rows are not automatically trusted.** Markdown stored in a DB remains untrusted text if later passed into HTML, a template engine, a shell, or an LLM tool command.
 
-## 5. Phân chia trách nhiệm giữa các tầng
+## 5. Dividing responsibilities across layers
 
-Một đề xuất kiến trúc:
+An architectural proposal:
 
-| Tầng | Trách nhiệm chính | Không nên đảm nhận thay tầng khác |
+| Layer | Primary responsibility | Must not take over from other layers |
 | --- | --- | --- |
-| **Transport/ingress** | Parse JSON, content type, request size, authn, input schema | Không tự chứng minh database authorization |
-| **Domain/application service** | Business state transitions, action permission, tenant/object scope | Không nối raw SQL |
-| **Repository/query builder** | Typed query interface, approved SQL structure, value binding, result limits | Không tin raw caller-supplied filter fragments |
-| **Database** | Data types, NOT NULL, FK, UNIQUE, CHECK, transaction, least-privilege role/RLS | Không thay toàn bộ API policy và context encoding |
-| **Read model/serializer** | Field projection, DTO validation, privacy, versioned representation | Không trả ORM entity nguyên vẹn theo mặc định |
-| **Presentation/export sink** | HTML/JSON/CSV/LDAP/shell context encoding | Không dùng output escaping làm SQL injection mitigation |
+| **Transport/ingress** | Parse JSON, content type, request size, authn, input schema | Does not prove database authorization |
+| **Domain/application service** | Business state transitions, action permissions, tenant/object scope | Does not concatenate raw SQL |
+| **Repository/query builder** | Typed query interface, approved SQL structure, value binding, result limits | Does not trust raw caller-supplied filter fragments |
+| **Database** | Data types, NOT NULL, FK, UNIQUE, CHECK, transactions, least-privilege role/RLS | Does not replace all API policies and context encoding |
+| **Read model/serializer** | Field projection, DTO validation, privacy, versioned representation | Does not return intact ORM entities by default |
+| **Presentation/export sink** | HTML/JSON/CSV/LDAP/shell context encoding | Does not use output escaping as SQL injection mitigation |
 
-Ranh giới cụ thể có thể khác theo architecture (monolith, hexagonal, microservices), nhưng **ai sở hữu invariant** phải rõ và được kiểm thử.
+Exact boundaries vary by architecture (monolith, hexagonal, microservices), yet **who owns each invariant** must be explicit and tested.
 
-Nếu hai tầng cùng enforce một bất biến quan trọng, test phải bảo đảm chúng **đồng nhất**, không âm thầm tự đưa ra định nghĩa trái nhau.
+If two layers enforce the same critical invariant, tests must verify they **agree** rather than silently drifting into conflicting definitions.
 
-## 6. Tập các câu hỏi để nhận diện validation boundary
+## 6. Questions to locate validation boundaries
 
-Khi review một repository method, hỏi:
+When reviewing a repository method, ask:
 
-1. Ai gọi method này? Có background jobs/CLI không?
-2. Input có được truyền qua typed command/query object không?
-3. Những trường nào do **caller**, **authenticated principal** hay **server policy** quyết định?
-4. Giá trị đã normalize/parse ở đâu và có thể thay đổi representation tiếp không?
-5. Phần nào của SQL/NoSQL query được ghép từ input?
-6. Sort columns, operators, table names và limit có allowlist không?
-7. Query có tenant/object filtering và field-level policy không?
-8. DB role có quyền gì và có bảo vệ từ một lỗi app không?
-9. Kết quả có thể vượt budget, chứa secrets hoặc bị cache sai scope không?
-10. Một failure có làm fallback sang query “ít filter hơn” không?
-11. Có thể bị gọi lặp quá nhiều lần hoặc xây batch quá lớn không?
-12. Có test nào sẽ FAIL nếu bỏ validation, binding hoặc tenant scope?
+1. Who calls this method? Are there background jobs or CLIs?
+2. Is input passed through a typed command/query object?
+3. Which fields are determined by the **caller**, **authenticated principal**, or **server policy**?
+4. Where were values normalized/parsed, and can their representation change later?
+5. Which parts of the SQL/NoSQL query are constructed from input?
+6. Are sort columns, operators, table names, and limits allowlisted?
+7. Does the query enforce tenant/object filtering and field-level policy?
+8. What privileges does the DB role hold, and does it limit blast radius from an app bug?
+9. Can results exceed budgets, expose secrets, or enter an incorrectly scoped cache?
+10. Can a failure fall back to a "less-filtered" query?
+11. Can it be called repeatedly in bursts or construct oversized batches?
+12. Which test will FAIL if validation, binding, or tenant scope is removed?
 
-**Mục tiêu là evidence trên đường code thực**, không gán nhãn “đã validate” chỉ vì tên function `sanitize` hoặc `safeQuery`.
+**The goal is evidence along real code paths**, not labeling something "validated" simply because a function is named `sanitize` or `safeQuery`.
 
-## 7. Type validation: không ép kiểu ngầm vô tội vạ
+## 7. Type validation: avoid reckless implicit coercion
 
-Một HTTP JSON value có thể là string, number, boolean, null, array hoặc object. Nếu repository kỳ vọng integer nhưng gọi `Number(input)` không theo policy, có thể có bất ngờ:
+An HTTP JSON value can be a string, number, boolean, null, array, or object. If a repository expects an integer yet calls `Number(input)` outside policy, surprises happen:
 
 ```javascript
 Number("")        // 0
@@ -149,9 +149,9 @@ Number(true)      // 1
 Number("  10  ")  // 10
 ```
 
-Những chuyển đổi này có thể phù hợp ở một API được thiết kế rõ, nhưng **không nên diễn ra âm thầm** ở lớp dữ liệu.
+Such conversions may fit a deliberately designed API, yet **must never happen silently** at the data layer.
 
-Ví dụ kiểm tra page size:
+Example checking page size:
 
 ```typescript
 function requirePageSize(input: unknown): number {
@@ -164,13 +164,13 @@ function requirePageSize(input: unknown): number {
 }
 ```
 
-Nếu API cho phép nhận string từ query string, hãy parse ở **transport adapter**, kiểm canonical textual form (ví dụ chỉ digits), kiểm range, rồi chuyển thành domain type.
+If the API accepts query-string strings, parse at the **transport adapter**, check canonical textual form (e.g., digits only), validate the range, and convert to a domain type.
 
-**Data layer nhận typed values đã được chuẩn hóa**; không nên phải đoán lại kiểu từ mọi dạng JSON representation.
+**The data layer receives canonical typed values**; it should not have to re-guess types across arbitrary JSON representations.
 
-## 8. Null, missing và empty là ba trạng thái khác nhau
+## 8. Null, missing, and empty are three distinct states
 
-Ví dụ một PATCH request:
+Example PATCH request:
 
 ```json
 {
@@ -179,15 +179,15 @@ Ví dụ một PATCH request:
 }
 ```
 
-Có thể mang nghĩa:
+Can mean:
 
-- `displayName: ""`: chủ ý đặt tên rỗng — domain có thể từ chối.
-- `phone: null`: chủ ý xóa số điện thoại — nếu field cho phép.
-- Không có field `timezone`: giữ giá trị cũ.
+- `displayName: ""`: intentional empty name — the domain may reject it.
+- `phone: null`: intentional removal of phone number — if the field permits clearing.
+- Absent `timezone` field: keep the existing value.
 
-**Không dùng default/merge bất cẩn** biến null, false hoặc 0 thành “không có input”. Trong JavaScript, `value || defaultValue` có thể biến `0`, `false` và empty string thành default.
+**Do not use careless defaults/merges** that turn `null`, `false`, or `0` into "missing input". In JavaScript, `value || defaultValue` turns `0`, `false`, and empty strings into the default.
 
-Một contract nên phân biệt:
+A contract should distinguish:
 
 ```typescript
 type ProfilePatch = {
@@ -197,23 +197,23 @@ type ProfilePatch = {
 };
 ```
 
-Lưu ý `?` trong TypeScript **không tự là runtime validator**; phải kiểm payload thực, các trường không biết, cấu trúc nested và authorization mỗi field.
+Note that `?` in TypeScript **is not a runtime validator**; inspect actual payloads, unknown fields, nested structures, and per-field authorization.
 
-Ở SQL, `column = NULL` cũng có semantics khác `IS NULL`. Cần test riêng predicate và mutation behavior.
+In SQL, `column = NULL` also behaves differently from `IS NULL`. Test predicate and mutation semantics separately.
 
-## 9. Data canonicalization: làm rõ ngữ nghĩa trước validation
+## 9. Data canonicalization: clarify semantics before validation
 
-Canonicalization có thể liên quan:
+Canonicalization may involve:
 
-- Trim khoảng trắng ở fields được cho phép.
-- Unicode NFC/NFKC theo business requirements.
-- Case folding cho email/domain/identifier nếu policy quy định.
-- Decode URL/HTML hoặc percent encoding khi phù hợp transport layer.
-- Parse timestamp thành timezone-aware value.
-- Parse monetary amount thành integer cents hoặc decimal exact.
-- Chuẩn hóa path theo filesystem policy, nhưng không tự biến path thành authorized.
+- Trimming whitespace on permitted fields.
+- Unicode NFC/NFKC per business requirements.
+- Case folding for emails/domains/identifiers when specified by policy.
+- Decoding URL/HTML or percent-encoding where appropriate at the transport layer.
+- Parsing timestamps into timezone-aware values.
+- Parsing monetary amounts into integer cents or exact decimals.
+- Normalizing paths per filesystem policy, without turning a path into authorized access.
 
-**Thứ tự rất quan trọng**:
+**Ordering matters greatly**:
 
 ```text
 Transport bytes
@@ -224,23 +224,23 @@ Transport bytes
   -> value binding/storage
 ```
 
-Sau canonicalization, phải kiểm kích thước/ký tự đối với **representation thực sự dùng**. Nếu downstream tiếp tục decode/normalize, validation trước đó có thể không còn đúng.
+After canonicalization, validate size and characters against the **exact representation actually used**. If downstream continues decoding/normalizing, earlier validation may no longer hold.
 
-**Không chuẩn hóa mọi dữ liệu vô điều kiện.** Passwords, cryptographic tokens, case-sensitive IDs và text pháp lý có thể cần giữ nguyên bytes; NFKC có thể thay ý nghĩa ký tự. Canonicalization là quyết định theo **field contract**, không phải một global sanitizer.
+**Do not normalize all data unconditionally.** Passwords, cryptographic tokens, case-sensitive IDs, and legal text may require preserving raw bytes; NFKC can change character meaning. Canonicalization is a **field-contract decision**, not a global sanitizer.
 
-## 10. Length: byte, code unit và grapheme
+## 10. Length: bytes, code units, and graphemes
 
-Giới hạn độ dài phải rõ đang đo gì:
+Length limits must specify what is measured:
 
-- UTF-8 bytes khi dùng database field limits/network payload.
-- JavaScript UTF-16 code units qua `string.length`.
+- UTF-8 bytes for database field limits / network payloads.
+- JavaScript UTF-16 code units via `string.length`.
 - Unicode code points.
-- Grapheme clusters khi business nói về ký tự người dùng nhìn thấy.
-- Database `VARCHAR(n)` có thể dùng cách tính khác theo engine/collation.
+- Grapheme clusters when business rules refer to user-perceived characters.
+- Database `VARCHAR(n)` semantics vary by engine/collation.
 
-Một value có thể thỏa giới hạn **số code points** nhưng chiếm nhiều bytes do Unicode. Nếu mục tiêu là bảo vệ DB/queue/API budgets, kiểm cả **serialized bytes** và các giới hạn đối với parser/engine thực tế.
+A value can satisfy a **code-point** limit yet occupy many bytes under Unicode. If protecting DB/queue/API budgets, enforce **serialized byte caps** alongside limits matching the real parser/engine.
 
-Ví dụ:
+Example:
 
 ```javascript
 function validateDisplayName(value: unknown): string {
@@ -258,44 +258,44 @@ function validateDisplayName(value: unknown): string {
 }
 ```
 
-Đây là **policy minh họa**, không phải quy tắc Unicode toàn cục. Việc cấm/cho phép emoji, combining marks hoặc whitespace phải dựa trên yêu cầu nghiệp vụ.
+This is an **illustrative policy**, not a universal Unicode rule. Allowing or forbidding emojis, combining marks, or whitespace must match business requirements.
 
-## 11. Enum và state machines: validation mang ý nghĩa domain
+## 11. Enums and state machines: domain-meaningful validation
 
-Một `order.status` có thể có các giá trị `draft`, `paid`, `cancelled`, nhưng không phải mọi transition đều hợp lệ.
+An `order.status` can hold `draft`, `paid`, or `cancelled`, yet not every transition is valid:
 
 ```text
 draft -> paid
 draft -> cancelled
-paid  -> refunded (nếu domain hỗ trợ)
-cancelled -> paid  (không được)
+paid  -> refunded (if supported by domain)
+cancelled -> paid  (forbidden)
 ```
 
-Một database `CHECK (status IN (...))` chỉ chặn các **giá trị không thuộc enum**; nó không tự chặn chuyển trạng thái sai nếu dùng `UPDATE` trực tiếp.
+A database `CHECK (status IN (...))` only rejects **values outside the enum**; it does not block invalid state transitions on direct `UPDATE`.
 
-Nên phân tầng:
+Layer the defenses:
 
-- Transport/schema: `status` là enum.
-- Domain: transition được phép theo current state và principal/action.
-- Repository: query update có **expected current state** để chống race.
-- DB: `CHECK` đảm bảo field không nhận string không hợp lệ.
-- Transaction: update atomic với optimistic locking hoặc isolation phù hợp.
+- Transport/schema: `status` is an enum.
+- Domain: transition permitted given current state and principal/action.
+- Repository: update query checks **expected current state** to defeat races.
+- DB: `CHECK` guarantees the column never holds invalid strings.
+- Transaction: atomic update with optimistic locking or suitable isolation.
 
-**Một enum hợp lệ không tương đương một hành động được phép**. Đây cũng là lý do không coi input validation là authorization.
+**A valid enum value is not equivalent to a permitted action.** That is also why input validation is never authorization.
 
-## 12. Parameterization: trung tâm của chống SQL injection tại data layer
+## 12. Parameterization: the core of SQL injection prevention at the data layer
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```typescript
-// KHÔNG AN TOÀN: raw status tạo thành SQL source.
+// UNSAFE: raw status forms SQL source.
 const sql =
   "SELECT id FROM orders WHERE status = '" +
   requestStatus + "'";
 await db.query(sql);
 ```
 
-Ví dụ với PostgreSQL `pg`:
+PostgreSQL `pg` example:
 
 ```typescript
 const sql =
@@ -303,31 +303,31 @@ const sql =
 const rows = await db.query(sql, [trustedTenantId, validatedStatus]);
 ```
 
-**Parameterization tách giá trị khỏi cú pháp**; các dấu nháy, dấu chấm phẩy hoặc SQL-looking text trong `validatedStatus` vẫn là data.
+**Parameterization separates values from syntax**; quotes, semicolons, or SQL-looking text inside `validatedStatus` remain data.
 
-Nhưng các phần **không phải value positions** thường không thể bind:
+However, parts that are **not value positions** usually cannot be bound:
 
 - Column/table identifiers.
 - `ASC`/`DESC` directions.
-- SQL operators và raw `WHERE` fragments.
+- SQL operators and raw `WHERE` fragments.
 - Table partition/schema names.
 - SQL function/procedure names.
 - Dynamic projection expressions.
 
-Những phần này phải được xây từ **server-owned enum-to-SQL registry**, safe identifier quoting API khi thực sự cần và authorization tương ứng. **Không cố dùng `$1` làm tên cột**.
+These must be constructed from a **server-owned enum-to-SQL registry**, safe identifier-quoting APIs where genuinely needed, and matching authorization. **Never try to use `$1` as a column name.**
 
-## 13. Tránh ghép dynamic `ORDER BY` dù query có placeholders
+## 13. Avoid concatenating dynamic `ORDER BY` even with placeholders
 
-Mẫu sai:
+Flawed pattern:
 
 ```typescript
-// VẪN NGUY HIỂM: sortBy là SQL syntax chưa tin cậy.
+// STILL DANGEROUS: sortBy is untrusted SQL syntax.
 const sql = 
   "SELECT id FROM orders WHERE tenant_id=$1 ORDER BY " + sortBy;
 await db.query(sql, [tenantId]);
 ```
 
-Mẫu tốt hơn:
+Better pattern:
 
 ```typescript
 const SORT_COLUMNS = Object.freeze({
@@ -358,13 +358,13 @@ function buildOrderClause(
 }
 ```
 
-Test cần chứng minh SQL text chỉ thuộc **tập biến thể do server định nghĩa**; mọi trường `status`, `tenantId`, `limit` khác vẫn được bind.
+Tests must prove the SQL text belongs solely to the **server-defined set of variants**; all other fields (`status`, `tenantId`, `limit`) stay bound.
 
-**Cần validation và authorization trước khi chọn sort field**: một field không được phép xem cũng có thể rò thông tin qua kết quả sắp xếp nếu API cho phép sort tùy ý.
+**Validate and authorize before choosing a sort field**: sorting arbitrarily by an unreadable field can still leak information through result ordering.
 
-## 14. Typed repository interface: hạn chế bề mặt query structure
+## 14. Typed repository interfaces: narrow the query structure surface
 
-Một repository API hẹp:
+A narrow repository API:
 
 ```typescript
 type OrderStatus = "draft" | "paid" | "cancelled";
@@ -372,7 +372,7 @@ type OrderSort = "createdAt" | "total" | "id";
 type SortDirection = "asc" | "desc";
 
 type ListOrdersQuery = Readonly<{
-  tenantId: string; // do authorization context cung cấp
+  tenantId: string; // supplied by authorization context
   status: OrderStatus;
   sortBy: OrderSort;
   direction: SortDirection;
@@ -384,29 +384,29 @@ interface OrdersRepository {
 }
 ```
 
-So với API quá mạnh:
+Compared to an overly powerful API:
 
 ```typescript
-// KHÔNG NÊN expose cho domain/transport code:
+// AVOID exposing to domain/transport code:
 interface DangerousRepository {
   runRawSql(sql: string, params?: unknown[]): Promise<unknown[]>;
 }
 ```
 
-Ưu điểm của typed repository:
+Benefits of a typed repository:
 
-- Callers không tự chọn arbitrary SQL query fragments.
-- Operation intent rõ, dễ audit/telemetry.
-- Domain authorization dễ gắn vào accepted command/query type.
-- Unit tests có thể assert query shape/bound params.
-- Chuyển DB engine/ORM ít có nhu cầu sửa mọi controller.
-- Data layer chịu trách nhiệm duy nhất cho **query structure policy**.
+- Callers cannot inject arbitrary SQL query fragments.
+- Operation intent is explicit, aiding auditing/telemetry.
+- Domain authorization attaches cleanly to accepted command/query types.
+- Unit tests can assert query shapes and bound params.
+- Swapping DB engines/ORMs rarely requires editing every controller.
+- The data layer holds single responsibility for **query structure policy**.
 
-**TypeScript types không tự enforce runtime**. Data đi từ JSON, queue hoặc external RPC vẫn cần schema parsing và validation. Tránh nhận raw `any` rồi type cast thành `ListOrdersQuery`.
+**TypeScript types do not enforce anything at runtime.** Data arriving from JSON, queues, or external RPC still needs schema parsing and validation. Avoid taking raw `any` and casting it to `ListOrdersQuery`.
 
-## 15. Node.js/pg: repository vừa validate, vừa bind, vừa giới hạn scope
+## 15. Node.js/pg: repository validates, binds, and enforces scope
 
-Ví dụ `pg` với PostgreSQL:
+PostgreSQL `pg` example:
 
 ```typescript
 type OrderStatus = "draft" | "paid" | "cancelled";
@@ -471,21 +471,21 @@ async function listOrders(db: {
 }
 ```
 
-**Hợp đồng cần bổ sung ở production:**
+**Production contract additions needed:**
 
-1. `tenantId` phải được lấy từ **authenticated/authorized context**, không tin một field có tên `trustedTenantId` do client gửi.
-2. Validate UUID/ID type và length tại boundary thích hợp; có thể dùng domain value object.
-3. Tách DB rows thành **typed public DTO**, không trả `unknown[]` trực tiếp ra HTTP.
-4. Kiểm **owner/action/field authorization** cho những operation phức tạp hơn tenant-level.
-5. Query có deadline, connection pool limits và error mapping.
-6. Không log raw `values` nếu có PII.
-7. Test actual driver/DB semantics trong một integration database.
+1. `tenantId` must come from an **authenticated/authorized context**; never trust a client-supplied field named `trustedTenantId`.
+2. Validate UUID/ID type and length at the appropriate boundary, optionally using domain value objects.
+3. Map DB rows into **typed public DTOs** rather than returning `unknown[]` directly over HTTP.
+4. Check **owner/action/field authorization** for operations more granular than tenant-level.
+5. Enforce query deadlines, connection pool limits, and error mapping.
+6. Never log raw `values` when PII is present.
+7. Test actual driver/DB semantics in an integration database.
 
-**Một repository đúng SQL binding vẫn có thể sai quyền** nếu caller truyền tenant của người khác hoặc query filter thiếu một predicate cần thiết.
+**A repository with proper SQL binding can still violate authorization** if the caller supplies someone else's tenant or the query omits a required predicate.
 
-## 16. Domain value objects và data contracts
+## 16. Domain value objects and data contracts
 
-Một **value object** giúp hợp nhất validation có ngữ nghĩa:
+A **value object** unifies semantic validation:
 
 ```typescript
 type Brand<T, N extends string> = T & { readonly __brand: N };
@@ -509,21 +509,21 @@ function parseOrderId(value: unknown): OrderId {
 }
 ```
 
-**Brand chỉ là compile-time signal**, không tồn tại như một security enforcement ở runtime. Mọi untrusted string phải qua parser trước khi ép thành branded type.
+**Brands are compile-time signals only**, providing no runtime enforcement. Every untrusted string must pass through a parser before being cast to a branded type.
 
-Đặc biệt:
+Specifically:
 
-- Một UUID đúng định dạng **không chứng minh object tồn tại**.
-- UUID hợp lệ **không chứng minh caller có quyền**.
-- Một ID dùng làm key có thể cần **canonical text form** phù hợp database lookup.
-- Không dùng `parseTenantId(req.query.tenantId)` thay cho xác định active tenant từ authenticated principal.
-- Nếu ID do client cung cấp là **target resource ID**, phải check ownership/action trước mutation/response.
+- A properly formatted UUID **does not prove the object exists**.
+- A valid UUID **does not prove the caller has permission**.
+- An ID used as a lookup key may require a **canonical text form** matching the database lookup.
+- Never use `parseTenantId(req.query.tenantId)` in place of resolving the active tenant from the authenticated principal.
+- If a client-supplied ID is a **target resource ID**, check ownership/action prior to mutation/response.
 
-Value object có ích vì làm sai lầm về provenance dễ nhận ra hơn khi review.
+Value objects are helpful because provenance mistakes stand out more clearly during review.
 
-## 17. Schema validation tại API và tại repository khác nhau thế nào?
+## 17. How schema validation differs at the API vs the repository
 
-Giả sử transport schema nhận:
+Suppose the transport schema receives:
 
 ```json
 {
@@ -534,37 +534,37 @@ Giả sử transport schema nhận:
 }
 ```
 
-**API boundary** phải xử lý JSON parsing, max body bytes, unknown fields, type coercion theo documented contract và descriptive public errors.
+The **API boundary** handles JSON parsing, max body bytes, unknown fields, type coercion per documented contract, and descriptive public errors.
 
-**Repository contract** không cần biết HTTP header, nhưng vẫn bảo đảm:
+The **repository contract** knows nothing of HTTP headers, yet ensures:
 
-- `pageSize` nằm trong budget.
-- `sortBy` chỉ là approved enum.
-- `tenantId` là scoped identity value.
-- Không nhận raw SQL fragment hoặc arbitrary JSON filter object.
-- SQL text/params thuộc accepted shapes.
-- Row limit/timeout không bị bypass từ internal caller.
+- `pageSize` stays within budget.
+- `sortBy` is only an approved enum.
+- `tenantId` is a scoped identity value.
+- Raw SQL fragments or arbitrary JSON filter objects are rejected.
+- SQL text/params conform to accepted shapes.
+- Row limits/timeouts cannot be bypassed by internal callers.
 
-Tuy nhiên, **không phải lặp lại mọi regex ở mọi tầng**. Có thể xây shared validated domain type và thêm assertions ở repository về **security-critical invariants**, với tests chống bypass/unsafe casts.
+Still, **do not duplicate every regex across every layer**. Share validated domain types and add repository assertions on **security-critical invariants**, backed by tests against bypasses/unsafe casts.
 
-**Nguyên tắc:** Validation là hợp đồng của một boundary, không phải một function “sanitize” được gọi một lần rồi quên.
+**Principle:** Validation is a boundary contract, not a "sanitize" function called once and forgotten.
 
-## 18. ORM không thay data validation hoặc authorization
+## 18. ORMs do not replace data validation or authorization
 
-ORM có thể hỗ trợ các phương thức filter an toàn, nhưng vẫn tồn tại:
+ORMs provide safe filtering methods, yet still present risks:
 
 - Raw SQL APIs.
-- Dynamic filter dictionaries/objects từ client.
-- Include/relationship loading không lọc tenant đúng.
-- Dynamic sort/project fields.
-- Mass assignment khi map toàn bộ JSON vào entity.
-- N+1 queries và unbounded relations.
-- Soft-delete filters bị vô hiệu.
-- Default scopes bị bỏ khi dùng raw query.
-- Nested writes tạo/đổi relationships ngoài quyền.
-- Stored procedures/triggers bên trong DB.
+- Client-supplied dynamic filter dictionaries/objects.
+- Include/relationship loading omitting tenant filters.
+- Dynamic sort/projection fields.
+- Mass assignment when mapping full JSON into entities.
+- N+1 queries and unbounded relations.
+- Disabled soft-delete filters.
+- Default scopes bypassed by raw queries.
+- Nested writes creating/modifying unauthorized relationships.
+- Stored procedures/triggers inside the DB.
 
-Một ORM query có kiểu:
+An ORM query like:
 
 ```text
 repository.findMany({
@@ -573,13 +573,13 @@ repository.findMany({
 })
 ```
 
-có thể an toàn về **query structure** nếu API/driver đúng contract. Nhưng giá trị `authorizedTenantId` vẫn phải đến từ authorization, và projection phải đúng field-level policy.
+can be safe in **query structure** if the API/driver honors its contract. Yet `authorizedTenantId` must still come from authorization, and projections must honor field-level policy.
 
-**Không trả toàn bộ ORM entity theo mặc định**. Một entity có thể chứa internal notes, password hashes, secret metadata hoặc quan hệ chưa được authorize.
+**Never return whole ORM entities by default.** An entity can contain internal notes, password hashes, secret metadata, or unauthorized relations.
 
-## 19. SQLAlchemy: bind values và query bằng API có cấu trúc
+## 19. SQLAlchemy: bind values and query via structured APIs
 
-Ví dụ Python/SQLAlchemy 2.x theo phong cách `select`:
+Python/SQLAlchemy 2.x example using `select` style:
 
 ```python
 from sqlalchemy import select
@@ -607,23 +607,23 @@ def list_orders(session, tenant_id, status, limit=50):
     return session.execute(statement).all()
 ```
 
-Ở đây `Order` là **ORM mapped class cần định nghĩa trong dự án**, còn `session` là DB session được inject.
+Here `Order` is a **project-defined ORM mapped class**, and `session` is an injected DB session.
 
-Những điểm test:
+Points to test:
 
-- `tenant_id` filter hiện diện và lấy từ caller đã authorize.
-- `status` là value, không phải SQL string fragment.
-- `limit` có cap.
-- Query không chọn fields nhạy cảm.
-- Không có alternate `text(f"...{untrusted}...")`/raw path.
-- Bản ghi A/B được phân biệt bằng fixture.
-- Runtime DB role có privileges phù hợp.
+- The `tenant_id` filter is present and comes from an authorized caller.
+- `status` is a bound value, not a SQL string fragment.
+- `limit` is capped.
+- The query omits sensitive fields.
+- No alternate `text(f"...{untrusted}...")`/raw path exists.
+- Records A/B are isolated via fixtures.
+- Runtime DB role holds appropriate privileges.
 
-**Cẩn trọng:** một expression query builder vẫn có thể tạo truy vấn sai business logic. An toàn về binding không chứng minh owner/tenant policy được enforcement đúng.
+**Caution:** an expression query builder can still produce queries with flawed business logic. Binding safety does not prove owner/tenant policy is enforced properly.
 
-## 20. Database constraints là rào cuối về tính hợp lệ dữ liệu
+## 20. Database constraints are the final guardrail for data validity
 
-PostgreSQL DDL minh họa:
+Illustrative PostgreSQL DDL:
 
 ```sql
 CREATE TABLE sales.orders (
@@ -649,32 +649,32 @@ CREATE TABLE sales.orders (
 );
 ```
 
-Database ở đây bảo đảm:
+Here the database guarantees:
 
-- Không có ID/tenant/customer/status/amount rỗng theo `NOT NULL`.
-- Status thuộc accepted set ở mọi writer.
-- Amount không âm.
-- Foreign key trỏ tới customer tồn tại.
+- No null ID/tenant/customer/status/amount per `NOT NULL`.
+- `status` belongs to the accepted set across all writers.
+- Amount is non-negative.
+- Foreign key points to an existing customer.
 
-Nhưng **không bảo đảm**:
+However, it **does not guarantee**:
 
-- Caller được phép tạo/sửa đơn đó.
-- Customer thuộc cùng tenant nếu FK chỉ tham chiếu `customer_id`.
-- Một user được phép chuyển `cancelled → paid`.
-- Data không bị lộ qua query khác.
-- HTML output của `status` hay `customer_name` được escape.
-- Runtime DB role không có quá nhiều quyền.
+- The caller is permitted to create/modify that order.
+- The customer belongs to the same tenant if the FK references only `customer_id`.
+- A user is allowed to transition `cancelled → paid`.
+- Data will not leak through another query.
+- HTML output of `status` or `customer_name` is escaped.
+- The runtime DB role is not over-privileged.
 
-**Một schema constraint đúng không thay dataflow validation tại repository.**
+**A valid schema constraint does not replace repository dataflow validation.**
 
-## 21. Foreign key chưa chắc bảo vệ multi-tenant ownership
+## 21. Foreign keys do not automatically protect multi-tenant ownership
 
-Một FK chỉ trên `customer_id` có thể cho phép một order tenant A tham chiếu customer tenant B nếu database không có constraint tương ứng.
+An FK on `customer_id` alone can allow a tenant A order to reference a tenant B customer unless the database enforces a matching constraint.
 
-Một cách thiết kế **composite foreign key**:
+A **composite foreign key** design:
 
 ```sql
--- customers phải có key/constraint hỗ trợ (tenant_id, id).
+-- customers must have a supporting key/constraint on (tenant_id, id).
 ALTER TABLE sales.customers
   ADD CONSTRAINT customers_tenant_id_id_uk
   UNIQUE (tenant_id, id);
@@ -685,37 +685,37 @@ ALTER TABLE sales.orders
   REFERENCES sales.customers(tenant_id, id);
 ```
 
-Đây là ví dụ **schema migration**, cần đánh giá dữ liệu cũ, sự tồn tại của bảng/key và downtime trước khi áp dụng.
+This is a **schema migration** example; evaluate legacy data, existing tables/keys, and downtime before applying.
 
-Lợi ích: không thể tạo order trỏ tới customer khác tenant bằng **một writer** bất kỳ tuân theo constraint.
+Benefit: no writer respecting the constraint can create an order pointing to another tenant's customer.
 
-Nhưng cần giữ **application-level authorization**: một order trong cùng tenant có thể vẫn thuộc group/owner mà caller không được xem hoặc sửa.
+Yet **application-level authorization** remains necessary: an order within the same tenant can still belong to a group or owner the caller may not view or modify.
 
-## 22. `CHECK`, `UNIQUE`, `FK` và null semantics
+## 22. `CHECK`, `UNIQUE`, `FK`, and null semantics
 
-Một số chi tiết khi review constraints:
+Details when reviewing constraints:
 
-- `CHECK` có thể coi biểu thức `UNKNOWN` do NULL là không vi phạm; muốn cấm NULL thì thêm `NOT NULL`.
-- `UNIQUE` có semantics đối với NULL tùy database/version; không tự thay business uniqueness rule khi field nullable.
-- Foreign key bảo đảm reference tồn tại, không nhất thiết đúng tenant/action nếu key không bao gồm scope.
-- Collation/case/Unicode normalization có thể khiến hai values được coi là trùng/khác theo policy khác với app.
-- DB enum type có migration/version tradeoffs.
-- Application cần map constraint violations thành **safe domain error**, không public raw SQL/error details.
+- `CHECK` treats `UNKNOWN` caused by NULL as non-violating; add `NOT NULL` to forbid NULLs.
+- `UNIQUE` semantics for NULL vary by database/version; do not assume it enforces business uniqueness on nullable fields.
+- Foreign keys prove referenced existence, not tenant/action scope unless the key includes scope.
+- Collation/case/Unicode normalization can make the DB treat two values as equal/distinct under different rules than the app.
+- DB enum types carry migration/versioning trade-offs.
+- Applications must map constraint violations to **safe domain errors**, never exposing raw SQL/error details.
 
-Ví dụ nếu username phải duy nhất trong tenant, có thể cân nhắc:
+For example, if usernames must be unique per tenant, consider:
 
 ```sql
 CREATE UNIQUE INDEX users_tenant_username_unique
 ON app.users (tenant_id, username_normalized);
 ```
 
-Column `username_normalized` phải được tạo bằng policy xác định, không tự hiểu rằng uppercase/lowercase của mọi ngôn ngữ cùng semantics.
+`username_normalized` must be derived under an explicit policy rather than assuming uppercase/lowercase behave identically across all languages.
 
-**Uniqueness check tại application rồi insert chưa đủ tránh race**; database unique index là lớp bảo vệ atomic.
+**An application-level uniqueness check before insert does not stop races**; a database unique index provides atomic protection.
 
-## 23. Kiểm business invariants dưới concurrency
+## 23. Enforcing business invariants under concurrency
 
-Pattern rủi ro:
+Risky pattern:
 
 ```text
 Request A: SELECT count(*) ... = 0
@@ -725,19 +725,19 @@ B inserts new row
 => duplicate invariant
 ```
 
-Kể cả SQL queries đều parameterized, kiểm “không có duplicate” ở service **trước transaction** có thể bị đua dữ liệu.
+Even with parameterized SQL queries, checking "no duplicate" in the service **prior to the transaction** suffers from data races.
 
-Cần dùng database constraint/transaction strategy phù hợp:
+Use appropriate database constraints and transaction strategies:
 
-- Unique constraint/index cho uniqueness.
-- Optimistic concurrency bằng version.
-- Row locking khi cần serialize update tới một object.
-- Isolation level rõ cho multi-row invariants.
+- Unique constraints/indexes for uniqueness.
+- Optimistic concurrency via version columns.
+- Row locking when serializing updates to an object.
+- Explicit isolation levels for multi-row invariants.
 - Atomic compare-and-set updates.
-- Idempotency keys và unique constraints để chống retry duplicates.
-- Error mapping khi conflict, không coi mọi serialization failure là injection.
+- Idempotency keys and unique constraints to defeat retry duplicates.
+- Conflict error mapping; do not treat every serialization failure as injection.
 
-Ví dụ optimistic update:
+Optimistic update example:
 
 ```sql
 UPDATE sales.orders
@@ -749,11 +749,11 @@ WHERE id = $2
 RETURNING id, version, status;
 ```
 
-Nếu không có row trả về, có thể là **không tồn tại/không có quyền/version conflict**; public API không nhất thiết phải tiết lộ nguyên nhân nội bộ nếu điều đó tạo user enumeration.
+If zero rows return, it could be **not found / unauthorized / version conflict**; public APIs need not disclose the internal cause if that creates user enumeration.
 
-## 24. Authorization khác data validation như thế nào?
+## 24. How does authorization differ from data validation?
 
-Một input:
+An input:
 
 ```json
 {
@@ -761,23 +761,23 @@ Một input:
 }
 ```
 
-có thể là UUID hoàn toàn hợp lệ, nhưng thuộc tenant B trong khi caller thuộc A.
+may be a completely valid UUID, yet belong to tenant B while the caller belongs to A.
 
-Kiểm data validation:
+Data validation checks:
 
 ```text
 orderId:
   string? UUID-shaped? reasonable length?
 ```
 
-Kiểm authorization:
+Authorization checks:
 
 ```text
 Can principal A read/update/delete orderId in tenant B?
   -> No
 ```
 
-Repository query thường có scope:
+Repository queries typically include scope:
 
 ```sql
 SELECT id, status, total_cents
@@ -785,13 +785,13 @@ FROM sales.orders
 WHERE id = $1 AND tenant_id = $2;
 ```
 
-Nhưng phải xác minh `$2` đến từ **authorized context**, không phải `req.query.tenantId` do caller tự khai. Nếu quyền theo owner/team phức tạp hơn, `tenant_id` có thể chưa đủ.
+Yet verify `$2` comes from an **authorized context**, not a caller-supplied `req.query.tenantId`. If owner/team permissions are finer-grained, `tenant_id` alone may be insufficient.
 
-**A query that safely binds malicious-looking input is not proof of authorization.** SQL injection và BOLA/IDOR là hai nhóm lỗi cần test riêng.
+**A query that safely binds malicious-looking input is not proof of authorization.** SQL injection and BOLA/IDOR are separate bug classes that must be tested independently.
 
-## 25. PostgreSQL RLS: defense in depth, không là phép màu
+## 25. PostgreSQL RLS: defense in depth, not magic
 
-Row-Level Security (RLS) có thể cưỡng chế policy ở DB cho những role phù hợp, ví dụ:
+Row-Level Security (RLS) can enforce DB-level policies for appropriate roles, for example:
 
 ```sql
 ALTER TABLE sales.orders ENABLE ROW LEVEL SECURITY;
@@ -807,20 +807,20 @@ USING (
 );
 ```
 
-Đây là **policy sketch cho một deployment cụ thể**, không được copy thẳng vào production mà thiếu kiểm tra:
+This is a **policy sketch for a specific deployment** and must not be copied to production without verification:
 
-- Setting `app.current_tenant_id` được set **từ trusted authorization context** bởi server, không được client tự cấp.
-- Runtime DB role, table ownership, superuser hoặc `BYPASSRLS` có thể ảnh hưởng policy; cần kiểm effective privileges.
-- Với connection pooling, tenant context phải được **set/reset trong đúng transaction/connection scope**, tránh rò tenant A sang B.
-- `NULLIF(...)::uuid` có thể ném lỗi nếu setting không phải UUID; validate trước, fail closed.
-- `FORCE ROW LEVEL SECURITY` và policy cho `INSERT/UPDATE/DELETE` cần cân nhắc riêng.
-- RLS không tự tạo field-level authorization hoặc bảo vệ việc chạy raw SQL trên bảng khác.
+- `app.current_tenant_id` must be set **from a trusted authorization context** by the server, never supplied by clients.
+- Runtime DB role, table ownership, superuser, or `BYPASSRLS` can bypass policy; check effective privileges.
+- With connection pooling, tenant context must be **set/reset within the exact transaction/connection scope** to prevent leaking tenant A to B.
+- `NULLIF(...)::uuid` can throw if the setting is not a UUID; validate first and fail closed.
+- `FORCE ROW LEVEL SECURITY` and policies for `INSERT/UPDATE/DELETE` require separate consideration.
+- RLS does not provide field-level authorization or stop raw SQL on unrelated tables.
 
-**Không cho request tự thực thi arbitrary `SET app.current_tenant_id`** trên một SQL endpoint. Runtime role và quyền thực thi query cần hạn chế.
+**Never let requests execute arbitrary `SET app.current_tenant_id`** on a SQL endpoint. Restrict runtime roles and query execution privileges.
 
-## 26. Connection pooling và tenant context là ranh giới quan trọng
+## 26. Connection pooling and tenant context are a critical boundary
 
-Một lỗi tiềm ẩn trong multi-tenant app:
+A latent bug in multi-tenant apps:
 
 ```text
 Request A:
@@ -834,42 +834,42 @@ Request B:
   session retains A
 ```
 
-Nếu dùng RLS dựa trên session variable, phải test:
+When using session-variable-based RLS, test:
 
-1. Tenant context được set bởi trusted middleware/service.
-2. Được bind vào **transaction/connection đang dùng**.
-3. Không bị một query chạy ngoài transaction đúng context.
-4. Reset/cleanup xảy ra cả khi exception.
-5. Connection pool không dùng lại context sai.
-6. Các background jobs cũng set authorization scope.
-7. Có tests concurrency/cross-tenant và failure paths.
+1. Tenant context is set by trusted middleware/service.
+2. It is bound to the **active transaction/connection**.
+3. No query runs outside a properly scoped transaction.
+4. Reset/cleanup occurs even on exceptions.
+5. Connection pool reuse never carries stale context.
+6. Background jobs also set authorization scope.
+7. Concurrency/cross-tenant and failure paths are tested.
 
-Một hướng thiết kế trên PostgreSQL là dùng **transaction-scoped configuration** theo API phù hợp và gắn toàn bộ operations vào một transaction trên cùng connection. Tuy nhiên, cách setting cụ thể và pooled drivers cần kiểm tài liệu/behavior thực tế.
+On PostgreSQL, one pattern uses **transaction-scoped configuration** via an appropriate API and wraps all operations in a single transaction on the same connection. Still, verify exact driver and pooler behavior against documentation and real tests.
 
-**Chỉ vì code có `SET LOCAL` trong một hàm không chứng minh mọi query dùng đúng connection**. Integration test cần mô phỏng pool reuse và concurrent requests.
+**Seeing `SET LOCAL` in one function does not prove every query uses the right connection.** Integration tests must exercise pool reuse and concurrent requests.
 
-## 27. Least-privilege DB role và scoped operations
+## 27. Least-privilege DB roles and scoped operations
 
-Một database credential dùng chung có quyền `SELECT, UPDATE, DELETE` mọi bảng làm tăng blast radius nếu validation/authorization lỗi.
+A shared database credential granting `SELECT, UPDATE, DELETE` across all tables widens blast radius if validation/authorization fails.
 
-Lớp phòng vệ:
+Defensive layers:
 
-- Tách migration/admin identity với runtime service role.
-- Grants theo schema/table/operation tối thiểu.
-- Views/stored functions chỉ khi semantics và owner security được review.
-- RLS/partitioned access nếu phù hợp architecture.
-- Không dùng `SECURITY DEFINER` functions vô điều kiện với user input.
-- Kiểm database extensions/features mà role được phép gọi.
-- Không fallback sang superuser khi permission denied.
-- Rotate credentials, giới hạn network access và lưu secrets an toàn.
+- Separate migration/admin identities from runtime service roles.
+- Minimal schema/table/operation grants.
+- Views/stored functions only when semantics and owner security are reviewed.
+- RLS/partitioned access when fitting the architecture.
+- Never expose unconditional `SECURITY DEFINER` functions to user input.
+- Audit database extensions/features the role may invoke.
+- Never fall back to superuser on permission denied.
+- Rotate credentials, restrict network access, and store secrets safely.
 
-Kiểm thử phải chạy bằng **application runtime role**; một test với superuser có thể bỏ qua RLS/ACL và cho kết quả an toàn hoặc sai quyền không đại diện.
+Tests must run under the **application runtime role**; tests running as superuser bypass RLS/ACLs and give misleading safety or permission results.
 
-**Least privilege không sửa SQL injection**, nhưng có thể hạn chế những bảng/operations bị ảnh hưởng khi một defense khác thất bại.
+**Least privilege does not fix SQL injection**, yet it limits which tables/operations can be harmed when another defense fails.
 
-## 28. Mass assignment: validation cần tách fields được sửa
+## 28. Mass assignment: validation must isolate writable fields
 
-Một API PATCH nhận:
+A PATCH API accepts:
 
 ```json
 {
@@ -882,11 +882,11 @@ Một API PATCH nhận:
 Anti-pattern:
 
 ```typescript
-// KHÔNG AN TOÀN nếu patch trực tiếp đến ORM entity:
+// UNSAFE when patching an ORM entity directly:
 await userRepository.update(id, request.body);
 ```
 
-Giải pháp là mapping theo **editable fields** của operation:
+The fix is mapping strictly the **editable fields** for the operation:
 
 ```typescript
 type ProfilePatch = {
@@ -925,39 +925,39 @@ function parseProfilePatch(body: unknown): ProfilePatch {
 }
 ```
 
-Tùy domain, cần validate timezone bằng **registry thực sự được hỗ trợ** (không chỉ length). Parser ví dụ không giải quyết mọi object prototype/serialization edge case; production nên dùng schema library được duy trì và kiểm runtime.
+Depending on the domain, validate `timezone` against an **actually supported registry** (not just length). The example parser does not address every object prototype/serialization edge case; production should use a maintained, runtime-tested schema library.
 
-**Field allowlist không thay action/object authorization**. Caller có quyền update displayName của chính mình chưa chắc có quyền update displayName của người khác.
+**A field allowlist does not replace action/object authorization.** A caller allowed to update their own `displayName` is not necessarily allowed to update someone else's.
 
-## 29. Read model validation: kiểm đầu ra của data layer
+## 29. Read model validation: checking data layer outputs
 
-Phần lớn tài liệu chỉ tập trung **ghi dữ liệu**. Nhưng khi đọc:
+Most documentation focuses only on **writing data**. Yet on reads:
 
-- Legacy rows có thể có status ngoài enum mới.
-- JSONB fields có thể thiếu keys hoặc kiểu sai.
-- Tên người dùng lưu từ thời chưa có Unicode policy.
-- Quan hệ/joins có thể tạo duplicate rows.
-- ORM mapping có thể trả `null` bất ngờ.
-- Một query có thể chọn thêm secrets/internal fields.
-- Một field thuộc tenant khác được join nhầm.
-- Cache entry cũ có schema version không còn hợp lệ.
+- Legacy rows may hold statuses outside the new enum.
+- JSONB fields may miss keys or hold wrong types.
+- Usernames stored before Unicode policy may differ.
+- Joins/relations can produce duplicate rows.
+- ORM mappings can return unexpected `null`s.
+- A query might select extra secrets/internal fields.
+- Another tenant's field might be joined accidentally.
+- Stale cache entries may carry an invalid schema version.
 
-Do đó read-model nên:
+Therefore the read-model should:
 
-1. Định nghĩa **typed projection/DTO**.
-2. Chọn các columns cần thiết, không mặc định `SELECT *`.
-3. Validate cấu trúc khi crossing từ DB row/cache tới domain/public contract nếu dữ liệu có thể sai.
-4. Không tự “chữa” dữ liệu sai theo cách làm mất evidence hoặc mở quyền.
-5. Có migration/backfill cho legacy data.
-6. Gắn explicit schema version cho các payload persisted/queued/cache khi cần.
-7. Fail safely nếu dữ liệu vi phạm invariant quan trọng.
-8. Kiểm object/field/tenant permissions trước xuất DTO.
+1. Define **typed projections/DTOs**.
+2. Select only required columns; avoid `SELECT *` by default.
+3. Validate structure when crossing from DB row/cache to domain/public contracts if corruption is possible.
+4. Never silently "repair" bad data in ways that hide evidence or widen access.
+5. Maintain migrations/backfills for legacy data.
+6. Attach explicit schema versions to persisted/queued/cached payloads where needed.
+7. Fail safely when data violates critical invariants.
+8. Verify object/field/tenant permissions before emitting DTOs.
 
-**DB là nguồn dữ liệu đã lưu, không phải bằng chứng giá trị đang đúng với mọi consumer về sau.**
+**The DB is a store of persisted data, not proof that values remain valid for every future consumer.**
 
-## 30. Tránh double-decoding/normalization drift khi đọc lại
+## 30. Avoiding double-decoding/normalization drift on re-reads
 
-Một input có thể được parse/normalize ở ingress rồi lưu. Khi đọc lại, một service khác có thể **giải mã thêm lần nữa**, thay đổi semantics:
+Input may be parsed/normalized at ingress and stored. On readback, another service can **decode it a second time**, shifting semantics:
 
 ```text
 HTTP percent-encoded input
@@ -968,22 +968,22 @@ HTTP percent-encoded input
   -> value enters filename/template/URL context
 ```
 
-Vấn đề không nằm ở DB constraints mà ở **khoảng cách giữa những parser**.
+The bug lies not in DB constraints, but in the **gap between parsers**.
 
-Kiểm soát:
+Controls:
 
-- Chỉ decode khi transport protocol yêu cầu, tránh decode nhiều lần ngoài contract.
-- Data model xác định field ở representation nào (raw/decoded/canonical).
-- Không lưu một field có lúc URL-encoded, có lúc raw trong cùng column.
-- Khi gửi vào sink khác, dùng **encoding/validation dành cho sink đó**.
-- Không tin dữ liệu từ DB là safe HTML, safe shell argument hoặc safe template source.
-- Test end-to-end các chuỗi có percent escapes, Unicode combining marks, dấu nháy và path separators trong trường hợp hợp lệ.
+- Decode only when required by the transport protocol; avoid uncontracted multi-pass decoding.
+- Define in the data model which representation a field stores (raw/decoded/canonical).
+- Never store a field sometimes URL-encoded and sometimes raw in the same column.
+- When passing into another sink, apply **that sink's encoding/validation**.
+- Never treat DB-loaded data as safe HTML, safe shell arguments, or safe template source.
+- Test end-to-end with valid strings containing percent escapes, Unicode combining marks, quotes, and path separators.
 
-**Lưu trữ một chuỗi không làm nó an toàn trước mọi interpreter ở tương lai**. Chỉ khi dữ liệu bị đưa vào sink cụ thể mới chọn cơ chế bảo vệ đúng ngữ cảnh.
+**Storing a string does not make it safe for future interpreters.** Context-appropriate protections apply at each specific sink.
 
-## 31. JSON/JSONB: schema-on-read vẫn cần runtime validation
+## 31. JSON/JSONB: schema-on-read still needs runtime validation
 
-Một column `jsonb` cho phép lưu dữ liệu linh hoạt nhưng không tự bảo đảm domain schema:
+A `jsonb` column offers flexible storage yet does not enforce domain schemas automatically:
 
 ```sql
 CREATE TABLE app.notifications (
@@ -994,7 +994,7 @@ CREATE TABLE app.notifications (
 );
 ```
 
-Hai JSON values đều có thể parse hợp lệ nhưng khác ngữ nghĩa:
+Both JSON values parse validly yet differ semantically:
 
 ```json
 {"kind":"invoice_paid","invoiceId":"inv-101","priority":1}
@@ -1004,22 +1004,22 @@ Hai JSON values đều có thể parse hợp lệ nhưng khác ngữ nghĩa:
 {"kind":{"unexpected":"object"},"priority":"high","extra":[1,2,3]}
 ```
 
-Data layer cần:
+The data layer must:
 
-- Parse JSON theo **discriminated union** và `schemaVersion`.
-- Reject unknown keys khi contract yêu cầu, không silent-coerce object thành string.
-- Giới hạn array length, nesting depth và serialized bytes.
-- Kiểm ownership của referenced IDs.
-- Khi đọc, revalidate nếu có legacy/external writers.
-- Không dùng raw JSON như SQL/NoSQL filter object.
-- Sử dụng DB `CHECK` cho các invariant nhỏ khi phù hợp; không thay runtime parser.
-- Có migration/backfill/version strategy rõ ràng.
+- Parse JSON against a **discriminated union** and `schemaVersion`.
+- Reject unknown keys when required by contract; never silently coerce objects into strings.
+- Cap array lengths, nesting depth, and serialized bytes.
+- Verify ownership of referenced IDs.
+- Revalidate on read if legacy/external writers exist.
+- Never pass raw JSON as a SQL/NoSQL filter object.
+- Use DB `CHECK` constraints for small invariants where helpful without replacing runtime parsers.
+- Maintain explicit migration/backfill/version strategies.
 
-**JSON hợp lệ về syntax không đồng nghĩa data hợp lệ về ngữ nghĩa hoặc được phép dùng làm query structure.**
+**Syntactically valid JSON does not mean semantically valid data or safe query structure.**
 
-## 32. JSONPath và dynamic fields: chọn cấu trúc qua allowlist
+## 32. JSONPath and dynamic fields: choose structure via allowlist
 
-Query có field name cố định:
+Query with a fixed field name:
 
 ```sql
 SELECT id
@@ -1028,9 +1028,9 @@ WHERE tenant_id = $1
   AND payload ->> 'kind' = $2;
 ```
 
-Nhưng khi một API cho raw JSONPath hoặc SQL expression từ client, user có thể ảnh hưởng query structure/cost.
+Yet when an API accepts raw JSONPath or SQL expressions from clients, users can influence query structure and cost.
 
-Thiết kế thay thế:
+Alternative design:
 
 ```text
 Client:
@@ -1047,29 +1047,29 @@ Query builder:
   + bound values
 ```
 
-Kiểm thêm:
+Also verify:
 
-- Không chấp nhận raw JSONPath/column expressions.
-- Không cho user chọn nested sensitive fields.
-- Missing hoặc type-mismatched JSON được xử lý có chủ đích.
-- Query luôn có tenant scope và result/cost limits.
-- Các functions/casts phụ thuộc dialect và version.
-- Không fallback bỏ predicate nếu JSON cast gây lỗi.
+- Reject raw JSONPath/column expressions.
+- Disallow selecting nested sensitive fields.
+- Handle missing or type-mismatched JSON intentionally.
+- Always enforce tenant scope and result/cost limits.
+- Functions/casts depend on dialect and version.
+- Never fall back to dropping the predicate if a JSON cast errors.
 
-**JSON.stringify/JSON.parse không phải SQL parameterization**. Chúng chỉ xử lý JSON grammar, không bảo vệ việc nối input vào SQL source.
+**`JSON.stringify`/`JSON.parse` is not SQL parameterization.** They handle only JSON grammar and do not protect string concatenation into SQL source.
 
-## 33. NoSQL operator injection: query object cũng là ngôn ngữ
+## 33. NoSQL operator injection: query objects are also a language
 
-Ví dụ MongoDB-style API:
+MongoDB-style API example:
 
 ```javascript
-// KHÔNG AN TOÀN: client tự điều khiển query object.
+// UNSAFE: client controls the query object.
 const rows = await collection
   .find(request.body.filter)
   .toArray();
 ```
 
-Một object có thể chứa operators/expressions thay vì business field values. Mẫu tốt hơn:
+An object can contain operators/expressions instead of business field values. Better pattern:
 
 ```javascript
 const ALLOWED_STATUSES = new Set(["open", "paid", "cancelled"]);
@@ -1092,24 +1092,24 @@ function buildOrderFilter(input, authorizedTenantId) {
 
 Test:
 
-- `status` là enum string, không object/array.
-- Query operators được code tạo, không lấy raw from client.
-- Sort/projection/aggregation pipeline thuộc allowlist.
-- Tenant scope và field authorization hoạt động.
-- Limit, pagination, index và query budget được enforce.
-- NoSQL driver serialization và backend behavior được integration-test.
+- `status` is an enum string, not an object/array.
+- Query operators are code-constructed, never taken raw from clients.
+- Sort/projection/aggregation pipelines belong to an allowlist.
+- Tenant scope and field authorization operate properly.
+- Limits, pagination, indexes, and query budgets are enforced.
+- NoSQL driver serialization and backend behavior are integration-tested.
 
-**Không tái sử dụng SQL escaping cho NoSQL**. Mục tiêu giống nhau là tách data khỏi query structure, nhưng safe API và ngữ pháp khác.
+**Do not reuse SQL escaping for NoSQL.** The goal of separating data from query structure is shared, yet safe APIs and grammars differ.
 
-## 34. Filter DSL: đừng chấp nhận raw `WHERE`
+## 34. Filter DSL: never accept raw `WHERE`
 
-Một API search có thể cần nhiều điều kiện. Không nhận:
+A search API may need multiple conditions. Do not accept:
 
 ```json
 {"where":"status = 'paid' OR 1=1","sort":"created_at DESC"}
 ```
 
-Định nghĩa typed filter DSL:
+Define a typed filter DSL:
 
 ```typescript
 type OrderFilter =
@@ -1124,21 +1124,21 @@ type SearchOrders = {
 };
 ```
 
-Đối với DSL này:
+For this DSL:
 
-1. Validate array length, field/op pairs và value types.
-2. Mỗi filter tạo một **approved SQL expression** với bound values.
-3. Kết hợp bằng explicit grammar (ví dụ AND); OR/NOT nếu cần có AST/depth cap.
-4. Tenant/authorization predicate bao quanh **mọi** client-controlled filters.
-5. Không nhận raw SQL/JSONPath fragments.
-6. Giới hạn number of nodes/OR branches, result rows và query cost.
-7. Có semantics test cho precedence và missing values.
+1. Validate array length, field/op pairs, and value types.
+2. Each filter produces an **approved SQL expression** with bound values.
+3. Combine with explicit grammar (e.g., AND); if OR/NOT are needed, enforce AST/depth caps.
+4. Tenant/authorization predicates wrap **all** client-controlled filters.
+5. Disallow raw SQL/JSONPath fragments.
+6. Bound node count, OR branches, result rows, and query cost.
+7. Add semantics tests for precedence and missing values.
 
-**Filter DSL là một ngôn ngữ nhỏ cũng cần parser và test**, nhưng giúp giảm quyền điều khiển query grammar khi thiết kế hẹp.
+**A filter DSL is a small language that still needs a parser and tests**, yet keeping it narrow limits caller control over query grammar.
 
-## 35. Lỗi `AND`/`OR` precedence có thể leak tenant dù binding đúng
+## 35. `AND`/`OR` precedence bugs can leak tenants despite proper binding
 
-Ví dụ query sai:
+Flawed query:
 
 ```sql
 SELECT id
@@ -1146,9 +1146,9 @@ FROM sales.orders
 WHERE tenant_id = $1 AND status = $2 OR total_cents >= $3;
 ```
 
-Do precedence, những rows tenant khác vẫn có thể được trả nếu thỏa `total_cents >= $3`.
+Due to operator precedence, rows from other tenants can still be returned whenever `total_cents >= $3` matches.
 
-Truy vấn đúng theo business intent:
+Query matching business intent:
 
 ```sql
 SELECT id
@@ -1157,15 +1157,15 @@ WHERE tenant_id = $1
   AND (status = $2 OR total_cents >= $3);
 ```
 
-Tất cả giá trị đã parameterized trong **cả hai** query, nhưng chỉ một query giữ đúng scope.
+All values are parameterized in **both** queries, yet only one preserves scope.
 
-Test cần có tenants A/B, những records chỉ thỏa từng OR branch và assert **không có row B**. Thêm logic OR/NOT mới phải test lại scoped visibility.
+Tests need tenants A and B, records matching individual OR branches, and assertions of **zero tenant B rows**. Adding new OR/NOT logic requires re-testing scoped visibility.
 
-**Authorization không phải chỉ đặt `tenant_id` vào đâu đó trong query**; điều kiện scope phải chi phối toàn bộ expression.
+**Authorization is not simply placing `tenant_id` somewhere in a query**; the scope predicate must govern the entire expression.
 
-## 36. `LIKE` wildcard là vấn đề semantics, không chỉ SQL syntax
+## 36. `LIKE` wildcards are a semantics issue, not only SQL syntax
 
-Một query an toàn về binding:
+A binding-safe query:
 
 ```sql
 SELECT id FROM app.people
@@ -1173,9 +1173,9 @@ WHERE tenant_id = $1
   AND display_name LIKE $2;
 ```
 
-Nếu `$2 = "%"`, database sẽ hiểu `%` là wildcard trong `LIKE`. Input vẫn là bound data, nhưng search có thể rộng hơn business yêu cầu.
+If `$2 = "%"`, the database treats `%` as a `LIKE` wildcard. The input remains bound data, yet the search can return far more rows than intended.
 
-Khi cần literal substring:
+When a literal substring is required:
 
 ```javascript
 function literalLikePattern(text) {
@@ -1189,19 +1189,19 @@ function literalLikePattern(text) {
 // WHERE tenant_id=$1 AND display_name LIKE $2 ESCAPE '!'
 ```
 
-**Hai properties độc lập:** parameter binding chống SQL syntax injection; LIKE escaping giữ literal-search semantics. Nếu business cho phép wildcard, cần resource/cost limits và authorization, không gán mọi `%` là injection.
+**Two independent properties:** parameter binding stops SQL syntax injection; `LIKE` escaping preserves literal-search semantics. If business permits wildcards, enforce resource/cost limits and authorization instead of labeling every `%` as injection.
 
-## 37. Arrays, `IN` và batch queries cần caps
+## 37. Arrays, `IN`, and batch queries need caps
 
-Không nối raw IDs:
+Do not concatenate raw IDs:
 
 ```javascript
-// KHÔNG AN TOÀN:
+// UNSAFE:
 const sql = "SELECT id FROM orders WHERE id IN (" +
   request.body.ids.join(",") + ")";
 ```
 
-Một cách PostgreSQL:
+A PostgreSQL approach:
 
 ```sql
 SELECT id, tenant_id
@@ -1210,26 +1210,26 @@ WHERE tenant_id = $1
   AND id = ANY($2::uuid[]);
 ```
 
-Data layer phải:
+The data layer must:
 
-- Kiểm `ids` là array, giới hạn số phần tử (ví dụ 100).
-- Mỗi ID có type/shape hợp lệ và object scope.
-- Empty array trả empty/không match; không bỏ filter.
-- Duplicate IDs và order semantics có chủ đích.
-- Tổng rows, pagination, timeout và memory có budget.
-- Nếu DB không hỗ trợ bind array, generate đủ placeholders từ số lượng item đã giới hạn rồi bind **từng value**, không ghép values thành SQL.
+- Verify `ids` is an array and cap item count (e.g., 100).
+- Validate each ID's type/shape and object scope.
+- Empty array returns empty / no match; never drop the filter.
+- Define duplicate ID and ordering semantics intentionally.
+- Budget total rows, pagination, timeouts, and memory.
+- If the DB lacks array binding, generate placeholders from the bounded item count and bind **each value individually** rather than concatenating values into SQL.
 
-**List là data collection, không phải SQL source fragment**.
+**A list is a data collection, not a SQL source fragment.**
 
-## 38. Dynamic projection và field-level visibility
+## 38. Dynamic projection and field-level visibility
 
-Một request:
+A request:
 
 ```json
 {"fields":["id","status","total"]}
 ```
 
-Không được biến raw list thành một raw `SELECT` expression. Registry:
+Must never turn the raw list into a raw `SELECT` expression. Registry:
 
 ```typescript
 const PUBLIC_COLUMNS = {
@@ -1254,87 +1254,87 @@ function selectColumns(fields: string[]): string[] {
 }
 ```
 
-Registry này chỉ là ví dụ cho **một public read model**; từng principal/operation có thể có field-level authorization khác. Không dùng `SELECT *` hoặc trả ORM entity nguyên vẹn khi output có thể chứa private fields.
+This registry illustrates **one public read model**; different principals/operations may enforce different field-level authorization. Never default to `SELECT *` or return intact ORM entities when outputs could contain private fields.
 
-**Tính hợp lệ của tên field không đồng nghĩa caller được phép đọc nó**.
+**Validity of a field name does not mean the caller is allowed to read it.**
 
-## 39. Pagination, sorting và query-cost budget
+## 39. Pagination, sorting, and query-cost budgets
 
-Một query có syntax hoàn toàn an toàn vẫn gây DoS nếu:
+A syntactically safe query still causes DoS when:
 
-- Page size quá lớn hoặc deep `OFFSET`.
-- Sort theo field không có index.
-- Free-text search với leading wildcard.
-- Aggregation trên toàn bộ tenant history.
-- GraphQL resolver tạo N+1 queries.
-- JSONB filter depth hoặc array IDs không giới hạn.
-- Batch mutation/update quá nhiều rows.
+- Page size is huge or `OFFSET` is deep.
+- Sorting hits an unindexed field.
+- Free-text search uses leading wildcards.
+- Aggregations scan full tenant history.
+- GraphQL resolvers trigger N+1 queries.
+- JSONB filter depth or ID arrays are unbounded.
+- Batch mutations/updates touch too many rows.
 
-Cần enforce:
+Enforce:
 
-1. Maximum page size và total rows.
-2. Allowed sort fields/index strategy.
-3. Cursor/keyset pagination khi phù hợp.
-4. Query deadline/timeout và cancellation.
+1. Maximum page size and total rows.
+2. Allowed sort fields and indexing strategy.
+3. Cursor/keyset pagination where appropriate.
+4. Query deadlines/timeouts and cancellation.
 5. Max filter nodes/depth/OR branches.
-6. Max batch size và per-tenant rate/concurrency.
-7. Connection pool, output bytes và memory budgets.
-8. Metrics phân phối latency/rows/timeouts.
+6. Max batch sizes and per-tenant rate/concurrency limits.
+7. Connection pool, output byte, and memory budgets.
+8. Latency/row-count/timeout distribution metrics.
 
-**Parameterization không khiến mọi truy vấn trở nên rẻ**. Availability là một security property độc lập.
+**Parameterization does not make every query cheap.** Availability is an independent security property.
 
-## 40. Stored procedures, views và functions cũng cần query validation
+## 40. Stored procedures, views, and functions also need query validation
 
-Ứng dụng có thể gọi một stored procedure bằng bound values:
+An application may invoke a stored procedure with bound values:
 
 ```sql
 CALL app.export_orders($1, $2);
 ```
 
-Nhưng bên trong procedure vẫn có thể:
+Yet inside the procedure it can still:
 
-- Build dynamic SQL bằng string concatenation.
-- Dùng `SECURITY DEFINER` hoặc database role quyền rộng.
-- Tham chiếu object ngoài tenant.
-- Tạo file/network side effects.
-- Bỏ row limit hoặc thực hiện full-table scan.
-- Đổi `search_path`/function resolution ngoài policy.
-- Trả raw diagnostics/errors với dữ liệu nhạy cảm.
+- Build dynamic SQL via string concatenation.
+- Run under `SECURITY DEFINER` or a broad database role.
+- Reference out-of-tenant objects.
+- Create file/network side effects.
+- Omit row limits or run full-table scans.
+- Alter `search_path`/function resolution outside policy.
+- Return raw diagnostics/errors carrying sensitive data.
 
-Với PostgreSQL PL/pgSQL, value binding trong dynamic SQL có thể dùng `EXECUTE ... USING`:
+In PostgreSQL PL/pgSQL, dynamic SQL value binding can use `EXECUTE ... USING`:
 
 ```sql
--- Chỉ minh họa một phần của function PL/pgSQL.
+-- Illustrates only part of a PL/pgSQL function.
 EXECUTE
   'SELECT id FROM sales.orders WHERE tenant_id = $1 AND status = $2'
 USING trusted_tenant_id, requested_status;
 ```
 
-Các identifiers/function names vẫn cần allowlist và quote đúng dialect khi dynamic. Review source của stored functions, owner/definer privileges, grants, RLS interaction và tests thực thi dưới application role.
+Dynamic identifiers/function names still require allowlists and dialect-proper quoting. Review stored function sources, owner/definer privileges, grants, RLS interaction, and tests run under the application role.
 
-**Một caller có parameter binding không chứng minh stored procedure bên trong không có injection hoặc access-control bug.**
+**Parameter binding at the caller does not prove the stored procedure inside is free of injection or access-control bugs.**
 
-## 41. Data layer kết nối LDAP, XPath, GraphQL hoặc search engine
+## 41. Data layer connecting to LDAP, XPath, GraphQL, or search engines
 
-Không phải mọi repository đều dùng SQL:
+Not every repository uses SQL:
 
-| Data backend | Query structure cần kiểm | Data handling cần thiết |
+| Data backend | Query structure to control | Required data handling |
 | --- | --- | --- |
 | SQL | Query operators, identifiers, raw fragments | Prepared/bound values |
-| MongoDB/NoSQL | Filter object/aggregation operators | Typed query builder, reject raw client operators |
-| LDAP | Filter operators, attributes, base DN, scope | Assertion-value escaping theo LDAP filter grammar |
-| XPath/XQuery | Expression predicates và paths | Variable binding/safe evaluator, allowlisted expressions |
+| MongoDB/NoSQL | Filter object / aggregation operators | Typed query builder, reject raw client operators |
+| LDAP | Filter operators, attributes, base DN, scope | Assertion-value escaping per LDAP filter grammar |
+| XPath/XQuery | Expression predicates and paths | Variable binding / safe evaluator, allowlisted expressions |
 | GraphQL upstream | Query document, selected fields, arguments | Static documents + typed variables, authz/cost limits |
 | Search index | Query DSL, scripts, field selection | Approved query builder, result/cost quotas |
-| Filesystem/object storage | Path/object key, operation | Object authorization, canonicalization + OS/storage ACL |
+| Filesystem/object storage | Path/object key, operation | Object authorization, canonicalization + OS/storage ACLs |
 
-**Không dùng SQL escaping cho LDAP/XPath/OS command**. Tập API an toàn và grammar của từng backend khác nhau. GraphQL variables tách data khỏi query document, nhưng không thay field-level authorization hoặc complexity limits.
+**Do not reuse SQL escaping for LDAP/XPath/OS commands.** Safe APIs and grammars differ per backend. GraphQL variables separate data from query documents, yet do not replace field-level authorization or complexity limits.
 
-Kiến trúc data layer nên cho phép adapter áp **context-specific protection** mà domain không phải nhận raw query strings từ callers.
+The data layer architecture should let adapters apply **context-specific protections** without domain code accepting raw query strings from callers.
 
-## 42. Second-order injection: dữ liệu đã lưu vẫn là dữ liệu chưa tin cậy
+## 42. Second-order injection: stored data remains untrusted data
 
-Một field trong database có thể được nhập từ nhiều năm trước:
+A database field may have been entered years earlier:
 
 ```text
 User supplies report title / filename / search text
@@ -1348,20 +1348,20 @@ User supplies report title / filename / search text
       LLM prompt/tool action
 ```
 
-Khi dữ liệu đi tới sink mới, cần cơ chế đúng với **parser tiếp theo**:
+When data enters a new sink, apply protections matching the **next parser**:
 
 - HTML/JS/CSS: contextual output encoding.
-- CSV: spreadsheet-formula policy, không chỉ CSV quoting.
-- Shell: argv separation và option/path policy, không shell concatenation.
-- LDAP/XPath: builder/escaping hoặc variables theo grammar.
-- Template source: không compile stored user text thành privileged code.
-- LLM/tool: không nâng untrusted source content thành trusted instruction.
+- CSV: spreadsheet-formula policy, not only CSV quoting.
+- Shell: argv separation and option/path policies, never shell concatenation.
+- LDAP/XPath: grammar-correct builders/escaping or variables.
+- Template source: never compile stored user text into privileged code.
+- LLM/tool: never elevate untrusted source content into trusted instructions.
 
-**Database storage, JSON serialization và input validation ban đầu không tạo ra nhãn “safe for every future interpreter”.**
+**Database storage, JSON serialization, and initial input validation do not confer a "safe for every future interpreter" badge.**
 
-## 43. Event-driven systems: consumer vẫn phải validate
+## 43. Event-driven systems: consumers must still validate
 
-Một hệ thống event-driven:
+An event-driven system:
 
 ```text
 Order Service -> message bus -> Billing Worker -> DB
@@ -1369,7 +1369,7 @@ Order Service -> message bus -> Billing Worker -> DB
                            -> Analytics ETL -> warehouse
 ```
 
-Event ví dụ:
+Example event:
 
 ```json
 {
@@ -1381,48 +1381,48 @@ Event ví dụ:
 }
 ```
 
-Một consumer cần kiểm:
+A consumer must verify:
 
-1. Producer authenticity/integrity theo messaging architecture.
-2. `eventType`/`schemaVersion` được hỗ trợ.
-3. Field types, size, nullability, nested structures.
-4. Tenant/source ownership, không chỉ dựa vào `tenantId` tự khai.
-5. Idempotency/replay/expiry policy.
-6. Authorization cho side effects theo consumer.
-7. Limits cho batch, attachments, row count và output.
-8. SQL/NoSQL/templating source separation.
-9. Dead-letter queue/logs không giữ PII/secrets ngoài policy.
-10. Schema migration khi message cũ được phát lại.
+1. Producer authenticity/integrity per messaging architecture.
+2. Supported `eventType`/`schemaVersion`.
+3. Field types, sizes, nullability, and nested structures.
+4. Tenant/source ownership rather than relying solely on self-asserted `tenantId`.
+5. Idempotency/replay/expiry policies.
+6. Authorization for consumer side effects.
+7. Limits on batches, attachments, row counts, and outputs.
+8. SQL/NoSQL/template source separation.
+9. Dead-letter queues/logs do not retain PII/secrets outside policy.
+10. Schema migration when older messages are replayed.
 
-**Internal message không tự là trusted**. Producer bị bug, quyền thay đổi hoặc một replay có thể đưa payload vi phạm contract đến data sink.
+**Internal messages are not automatically trusted.** Buggy producers, changed permissions, or replays can send contract-violating payloads into data sinks.
 
-## 44. Job retries, idempotency và thay đổi quyền
+## 44. Job retries, idempotency, and permission changes
 
-Một queue job có thể xử lý sau thời điểm quyền bị thu hồi:
+A queued job can execute after permissions were revoked:
 
 ```text
-T0: User được phép export invoice 100.
-T1: Job được enqueue.
-T2: Quyền xem invoice 100 bị thu hồi.
-T3: Worker retry job.
+T0: User is permitted to export invoice 100.
+T1: Job is enqueued.
+T2: Access to invoice 100 is revoked.
+T3: Worker retries the job.
 ```
 
-Cần định nghĩa:
+Define explicitly:
 
-- Worker có reauthorize ở T3 theo business policy không?
-- Payload lưu requester/tenant/action/expiry ra sao?
-- Job được phép tạo snapshot tại T1 hay phải xem quyền hiện tại?
-- Idempotency key scoped theo tenant/operation không?
-- Unique constraint/state machine tránh double side effects?
-- Retry có bypass validation hoặc dùng elevated fallback queries?
-- Cached artifacts có tự biến thành public link không?
-- Job payload có legacy schema version cần validate/migrate không?
+- Does the worker reauthorize at T3 per business policy?
+- How does the payload record requester/tenant/action/expiry?
+- Is the job authorized as a T1 snapshot or must it check current permissions?
+- Are idempotency keys scoped by tenant/operation?
+- Do unique constraints / state machines prevent double side effects?
+- Can retries bypass validation or fall back to elevated queries?
+- Can cached artifacts accidentally become public links?
+- Does the job payload carry a legacy schema version requiring validation/migration?
 
-Không có một chính sách chung cho mọi sản phẩm, nhưng **phải nêu rõ quyền có hiệu lực tại thời điểm nào** và test mọi retry/cancellation path.
+No single policy fits every product, yet **specify explicitly when permissions are evaluated** and test every retry/cancellation path.
 
-## 45. Cache validation: key, value và scope
+## 45. Cache validation: keys, values, and scope
 
-Một cache có thể trả DTO trước khi chạm DB:
+A cache can return a DTO before touching the DB:
 
 ```text
 GET /orders/100
@@ -1431,54 +1431,54 @@ GET /orders/100
   -> API
 ```
 
-Nếu cache key không tách tenant/scope, cùng key có thể dẫn đến cross-tenant data exposure dù SQL query gốc đã dùng `WHERE tenant_id = $1`.
+If cache keys omit tenant/scope, shared keys cause cross-tenant exposure even when the original SQL query used `WHERE tenant_id = $1`.
 
 Review:
 
-- Cache key có scope của resource, tenant/authorization và representation version khi cần?
-- Cache value có schema version và revalidation strategy?
-- Có kiểm quyền trước cache hit không?
-- Permissions/ownership đổi có invalidation đúng không?
-- Có private fields bị serialize vào public DTO cache không?
-- Negative caches/errors có leak object existence không?
-- Cache miss spikes có gây DB thundering herd?
-- Có tests hai tenants với IDs trùng hoặc collision scenario không?
+- Do cache keys include resource, tenant/authorization, and representation version where needed?
+- Do cache values include schema versions and revalidation strategies?
+- Are permissions checked before serving cache hits?
+- Do permission/ownership changes trigger proper invalidation?
+- Are private fields serialized into public DTO caches?
+- Can negative caches/errors leak object existence?
+- Can cache miss spikes trigger DB thundering herds?
+- Are there tests with two tenants sharing colliding IDs?
 
-**Query an toàn không bù được cache hit bỏ qua access-control boundary.**
+**A safe query cannot compensate for a cache hit that bypasses the access-control boundary.**
 
-## 46. Schema migrations và backward compatibility
+## 46. Schema migrations and backward compatibility
 
-Khi schema thay đổi:
+When schemas evolve:
 
-- Thêm status enum hoặc field nullable.
-- Chuyển `jsonb` sang typed table.
-- Thêm multi-tenant composite FK.
-- Thay ID type hoặc normalization.
-- Thêm `CHECK`/`UNIQUE`/`NOT NULL`.
-- Cập nhật stored procedures/views/RLS.
-- Thay driver/ORM/database version.
+- Adding enum values or nullable fields.
+- Moving `jsonb` to typed tables.
+- Adding multi-tenant composite FKs.
+- Changing ID types or normalization.
+- Adding `CHECK`/`UNIQUE`/`NOT NULL`.
+- Updating stored procedures/views/RLS.
+- Upgrading driver/ORM/database versions.
 
-Quy trình nên:
+Procedure should:
 
-1. Kiểm legacy rows vi phạm target schema.
-2. Backfill/migrate với rollback và provenance audit.
-3. Áp chiến lược expand → migrate readers/writers → contract khi cần rolling deploy.
-4. Đảm bảo HTTP, CLI, cron, ETL và queue consumers dùng hợp đồng mới.
-5. Bật database constraints sau khi dữ liệu đáp ứng điều kiện.
-6. Test quyền và RLS bằng runtime role.
-7. Test app versions cũ/mới khi đồng thời hoạt động.
-8. Không disable constraints/authorization “tạm thời” mà thiếu rollback gate.
-9. Gắn schema versions cho event/cache nếu representation đổi.
-10. Theo dõi DB constraint violations, rollout errors và drift.
+1. Check legacy rows violating the target schema.
+2. Backfill/migrate with rollback and provenance audit.
+3. Use expand → migrate readers/writers → contract during rolling deploys.
+4. Ensure HTTP, CLI, cron, ETL, and queue consumers adopt the new contract.
+5. Enable database constraints once data conforms.
+6. Test permissions and RLS under the runtime role.
+7. Test old and new app versions running concurrently.
+8. Never disable constraints/authorization "temporarily" without a rollback gate.
+9. Version event/cache schemas when representations change.
+10. Monitor DB constraint violations, rollout errors, and drift.
 
-**DDL migration hoàn tất không đồng nghĩa mọi writer/reader đã dùng đúng validation contract**.
+**Completing a DDL migration does not mean every writer/reader obeys the new validation contract.**
 
-## 47. Chặn schema drift và silent fallback
+## 47. Blocking schema drift and silent fallbacks
 
-Một lỗi thường gặp:
+A common defect:
 
 ```typescript
-// KHÔNG NÊN: lỗi query filter được "sửa" bằng cách bỏ điều kiện.
+// AVOID: query filter failure "handled" by dropping conditions.
 try {
   return await db.query(scopedQuery, params);
 } catch {
@@ -1486,26 +1486,26 @@ try {
 }
 ```
 
-Đây là một **fail-open path**: lỗi validation/schema/query làm hệ thống trả nhiều records hơn và có thể bỏ authorization.
+This is a **fail-open path**: a validation/schema/query error causes the system to return more records and potentially drop authorization.
 
-Nguyên tắc:
+Principles:
 
-- Invalid input → controlled reject, **không query rộng hơn**.
-- Unknown enum → không chọn default action có quyền cao.
-- Unknown schema version → dead-letter/quarantine hoặc explicit migration.
-- RLS context missing → deny, không dùng admin role.
-- Cache miss → chạy đúng scoped query, không raw fallback.
-- DB constraint violation → map domain conflict, không tắt constraint.
-- Migration errors → rollback/stop, không bypass validation vĩnh viễn.
-- Unknown JSON filter key → reject, không silently ignore nếu làm thay query meaning.
+- Invalid input → controlled reject, **never broader queries**.
+- Unknown enum → never pick a high-privilege default action.
+- Unknown schema version → dead-letter/quarantine or explicit migration.
+- Missing RLS context → deny, never switch to an admin role.
+- Cache miss → execute the properly scoped query, never a raw fallback.
+- DB constraint violation → map to domain conflict, never disable constraints.
+- Migration error → roll back/halt, never bypass validation permanently.
+- Unknown JSON filter key → reject, never silently ignore if that alters query meaning.
 
-**Fail-closed phải được test ở data layer**, không chỉ ở HTTP middleware.
+**Fail-closed behavior must be tested at the data layer**, not only in HTTP middleware.
 
-## 48. Unit test: kiểm query shape và parameter binding
+## 48. Unit test: verifying query shape and parameter binding
 
-Với query builder ở mục 15, unit test nên assert cả **statement text** và **values**, không chỉ “không có SQL error”.
+For the query builder in section 15, unit tests should assert both **statement text** and **values**, not merely "no SQL error".
 
-Ví dụ `node:test`:
+`node:test` example:
 
 ```typescript
 import test from "node:test";
@@ -1550,13 +1550,13 @@ test("bad sort is rejected by runtime guard", () => {
 });
 ```
 
-**Điều unit test chứng minh:** thay đổi data value không làm thay SQL source khi các lựa chọn cấu trúc giữ nguyên. `sortBy` được phép đổi source trong **tập fixed fragments** do server định nghĩa.
+**What unit tests prove:** changing data values does not change SQL source when structural choices stay constant. `sortBy` may alter source only within the **server-defined fixed fragments**.
 
-**Điều unit test chưa chứng minh:** database driver chạy đúng, tenant được authorize, result fields không leak, transaction/RLS hoạt động. Cần integration và E2E tests.
+**What unit tests do not prove:** the database driver executes properly, tenants are authorized, result fields do not leak, and transactions/RLS work. Those require integration and E2E tests.
 
-## 49. Unit test: invalid input không được chạm DB
+## 49. Unit test: invalid inputs never touch the DB
 
-Sử dụng fake DB adapter có thể kiểm enforcement:
+Using a fake DB adapter verifies enforcement:
 
 ```typescript
 import test from "node:test";
@@ -1587,21 +1587,21 @@ test("invalid limit never triggers a database call", async () => {
 });
 ```
 
-Mở rộng với:
+Extend to cover:
 
-- Unknown enum/status.
+- Unknown enums/statuses.
 - Empty/missing tenant scope.
-- Invalid object/array ở fields cần string.
-- Quá nhiều filter nodes hoặc batch IDs.
+- Invalid objects/arrays in string fields.
+- Too many filter nodes or batch IDs.
 - Unknown JSON keys.
-- Unsupported projection/sort.
+- Unsupported projections/sorts.
 - Missing authorization context.
 
-**Validation reject nên xảy ra trước resource-expensive query**. Nhưng một error `400` ở API chưa đủ chứng minh mọi internal caller cũng được bảo vệ; test repository trực tiếp.
+**Validation rejection should occur before resource-expensive queries.** Yet a `400` at the API does not prove internal callers are protected; test the repository directly.
 
-## 50. Integration test: SQLite fixture cho nguyên tắc basic
+## 50. Integration test: SQLite fixture for basic principles
 
-Một ví dụ Python `sqlite3` tự chứa để học **binding + scoped results**; nếu production dùng PostgreSQL/SQL Server/MySQL, phải có suite trên DBMS tương thích.
+A self-contained Python `sqlite3` example for learning **binding + scoped results**; production systems using PostgreSQL/SQL Server/MySQL need suites on the matching DBMS.
 
 ```python
 import sqlite3
@@ -1661,13 +1661,13 @@ def test_cross_tenant_results_are_scoped(database):
     )
 ```
 
-**Không suy từ SQLite test này rằng PostgreSQL RLS, `ANY($1::uuid[])` hoặc SQLAlchemy dialect hiện tại đã được kiểm**. Mục tiêu là minh họa cách thiết kế một **expected row set** với dữ liệu tổng hợp.
+**Do not infer from this SQLite test that PostgreSQL RLS, `ANY($1::uuid[])`, or a live SQLAlchemy dialect has been tested.** The purpose is illustrating an **expected row set** on synthetic data.
 
-Test cần assert row IDs và tenant IDs, không chỉ “query chạy mà không ném exception”.
+Tests must assert row IDs and tenant IDs, not only "the query ran without raising an exception".
 
-## 51. Integration test concurrency, constraints và runtime privileges
+## 51. Integration tests for concurrency, constraints, and runtime privileges
 
-Một môi trường integration cần mô phỏng các điều kiện vượt phạm vi mock:
+An integration environment must simulate conditions beyond mocks:
 
 **Uniqueness race:**
 
@@ -1709,99 +1709,99 @@ admin/migration role:
   used only for schema setup, not request-path test
 ```
 
-Cần test cả permission-denied, transaction rollback, connection pool reuse và error mapping. Test chạy dưới superuser không thay kiểm chứng effective privileges của runtime role.
+Also test permission-denied errors, transaction rollbacks, connection pool reuse, and error mapping. Tests running under superuser do not verify effective runtime role privileges.
 
-## 52. Security test matrix cho Data layer validation
+## 52. Security test matrix for data layer validation
 
-| ID | Trường hợp | Kỳ vọng |
+| ID | Case | Expected |
 | --- | --- | --- |
-| D01 | Input bình thường đúng schema | Accepted typed value |
-| D02 | Wrong primitive type | Controlled reject |
-| D03 | Nested object thay string | Không bị stringify thành expression |
-| D04 | Missing field | Theo absent/null contract |
-| D05 | Explicit null | Chỉ cho phép khi business rule cho |
-| D06 | Empty string | Phân biệt NULL và absence |
-| D07 | Integer zero/false | Không bị default sai |
-| D08 | Negative/fraction/infinite numeric | Reject ngoài range/type |
-| D09 | Very long string | Bytes/code units quotas |
-| D10 | Unicode normalization | Contract rõ, deterministic |
-| D11 | SQL-looking value | Bind như data |
-| D12 | SQL template với raw fragment | Unit test/code review fail |
-| D13 | Parameter count/order | Exactly matches query contract |
-| D14 | Dynamic sort unknown | Reject trước DB |
-| D15 | Sort direction unknown | Reject |
-| D16 | Unknown table/column identifier | Không raw interpolation |
-| D17 | Allowed sort choices | Chỉ approved SQL shapes |
-| D18 | Query with OR branch | Tenant scope bao mọi nhánh |
-| D19 | LIKE wildcard | Business semantics đúng |
-| D20 | Literal LIKE search | Pattern escaping đúng dialect |
-| D21 | Empty list/IN | Không fallback query rộng |
-| D22 | Oversized batch | Reject/cap |
+| D01 | Normal schema-compliant input | Accepted typed value |
+| D02 | Wrong primitive type | Controlled rejection |
+| D03 | Nested object instead of string | Not stringified into an expression |
+| D04 | Missing field | Follows absent/null contract |
+| D05 | Explicit null | Permitted only when business rules allow |
+| D06 | Empty string | Distinguished from NULL and absence |
+| D07 | Integer zero / boolean false | Not overwritten by careless defaults |
+| D08 | Negative/fractional/non-finite number | Rejected outside range/type |
+| D09 | Very long string | Byte/code-unit quotas enforced |
+| D10 | Unicode normalization | Explicit, deterministic contract |
+| D11 | SQL-looking value | Bound as data |
+| D12 | SQL template with raw fragment | Unit test/code review fails |
+| D13 | Parameter count/order | Matches query contract exactly |
+| D14 | Unknown dynamic sort | Rejected before DB |
+| D15 | Unknown sort direction | Rejected |
+| D16 | Unknown table/column identifier | No raw interpolation |
+| D17 | Allowed sort choices | Only approved SQL shapes |
+| D18 | Query with OR branch | Tenant scope governs every branch |
+| D19 | LIKE wildcard | Matches business semantics |
+| D20 | Literal LIKE search | Dialect-correct pattern escaping |
+| D21 | Empty list/IN | Never falls back to a broader query |
+| D22 | Oversized batch | Rejected/capped |
 | D23 | JSONB wrong schema | Controlled reject/quarantine |
-| D24 | JSONB query path từ client | Typed allowlist/params |
-| D25 | NoSQL operator object | Reject as value |
+| D24 | Client-supplied JSONB query path | Typed allowlist/params |
+| D25 | NoSQL operator object | Rejected as value |
 | D26 | NoSQL projection/aggregation | Allowlisted structure |
-| D27 | Unknown field in PATCH | Reject; no mass assignment |
-| D28 | Attempt to update role/tenant | Unauthorized field unchanged |
-| D29 | FK target missing | DB rejects |
-| D30 | FK cross-tenant reference | Composite FK/policy rejects |
+| D27 | Unknown field in PATCH | Rejected; no mass assignment |
+| D28 | Attempt to update role/tenant | Unauthorized fields unchanged |
+| D29 | Missing FK target | DB rejects |
+| D30 | Cross-tenant FK reference | Composite FK/policy rejects |
 | D31 | CHECK invariant violation | DB rejects |
-| D32 | UNIQUE concurrent insert | No duplicate persisted |
-| D33 | State transition invalid | Domain/atomic policy denies |
+| D32 | Concurrent UNIQUE insert | No duplicate persisted |
+| D33 | Invalid state transition | Domain/atomic policy denies |
 | D34 | Optimistic locking conflict | No lost update |
-| D35 | Tenant A reads B object ID | No row B |
-| D36 | Tenant A updates B object ID | Zero mutation/denied |
-| D37 | Field-level forbidden attribute | Not returned/updated |
+| D35 | Tenant A reads B object ID | Zero B rows returned |
+| D36 | Tenant A updates B object ID | Zero mutations / denied |
+| D37 | Field-level forbidden attribute | Neither returned nor updated |
 | D38 | RLS runtime role | Policy enforced |
-| D39 | Pool tenant context reuse | No scope leak |
+| D39 | Pooled tenant context reuse | No scope leak |
 | D40 | Missing RLS tenant setting | Deny/error |
 | D41 | Stored procedure dynamic SQL | Value binding / identifier allowlist |
 | D42 | DB grant denied | No admin fallback |
 | D43 | DB exception/log | No raw SQL/PII leakage |
 | D44 | Query deadline/timeout | Resource budget works |
-| D45 | Large OFFSET/sort/filter | Cost policy |
+| D45 | Large OFFSET/sort/filter | Cost policy enforced |
 | D46 | Cache key collision | No cross-tenant hit |
-| D47 | Stale cache schema | Validate or invalidate |
-| D48 | Queue old schema version | Migrate/reject per contract |
+| D47 | Stale cache schema | Validated or invalidated |
+| D48 | Queue old schema version | Migrated/rejected per contract |
 | D49 | Permission revoked after enqueue | Worker policy enforced |
 | D50 | Retry duplicate job | Idempotent effects |
 | D51 | Data read from old DB row | Read-model validation |
 | D52 | Second-order template/HTML output | Contextual safety |
 | D53 | CSV/spreadsheet export | Formula policy |
-| D54 | Shell/LDAP/XPath downstream | Context-specific safe API |
+| D54 | Downstream shell/LDAP/XPath | Context-specific safe API |
 | D55 | GraphQL nested filters | Depth/field/tenant authorization |
 | D56 | Migration from nullable to NOT NULL | Backfill/rollout tested |
-| D57 | Multiple writers | Invariants consistent |
-| D58 | Driver/ORM upgrade | Query/constraint regression |
-| D59 | Failure fallback | Does not broaden query |
-| D60 | Cache/DB unavailable | Error mapping fail safe |
-| D61 | Concurrent tenant traffic | No context race/cross-read |
+| D57 | Multiple writers | Consistent invariants |
+| D58 | Driver/ORM upgrade | Query/constraint regressions pass |
+| D59 | Failure fallback | Never broadens query |
+| D60 | Cache/DB unavailable | Fail-safe error mapping |
+| D61 | Concurrent tenant traffic | No context race / cross-read |
 | D62 | Logging/metrics cardinality | No raw user data as labels |
 | D63 | Projection allowlist | No sensitive columns |
-| D64 | Unauthorized export/job | No side effects/artifact |
-| D65 | Schema constraint disabled | Release gate detects |
-| D66 | Duplicate normalization forms | Uniqueness/identity semantics |
+| D64 | Unauthorized export/job | Zero side effects/artifacts |
+| D65 | Schema constraint disabled | Caught by release gate |
+| D66 | Duplicate normalization forms | Uniqueness/identity semantics hold |
 | D67 | Result count beyond cap | Bounded output |
-| D68 | Bulk update wrong tenant | No out-of-scope mutation |
-| D69 | Unknown filter field/operator | Explicit reject |
-| D70 | Dependency/library update | Tests on actual DB engine |
+| D68 | Wrong-tenant bulk update | Zero out-of-scope mutations |
+| D69 | Unknown filter field/operator | Explicit rejection |
+| D70 | Dependency/library update | Tested on actual DB engine |
 
-Một unit test **chỉ kiểm binding** không thể thay các tests về **authorization, database integrity, availability và downstream output context**. Tên từng test nên phản ánh property mà nó chứng minh.
+A unit test **checking only binding** cannot replace tests for **authorization, database integrity, availability, and downstream output context**. Each test name should reflect the property it proves.
 
-## 53. Property-based testing: invariant mạnh hơn vài chuỗi mẫu
+## 53. Property-based testing: invariants stronger than a few sample strings
 
-Có thể generate nhiều values với length cap, rồi kiểm:
+Generate many values up to length caps, then assert:
 
-- Với cùng cấu trúc approved, SQL text không thay theo data.
-- Values được truyền nguyên theo contract vào bound parameter list.
-- Unknown fields/operators bị reject, không được silently ignored.
-- IDs/schema được parse hoặc reject deterministically.
-- Query luôn chứa authorized tenant scope.
-- Các phép biến đổi normalization idempotent khi policy yêu cầu.
-- Database rows không vượt expected scope.
-- Bound result count ≤ page size.
+- For a fixed approved structure, SQL text never varies with data.
+- Values enter the bound parameter list verbatim per contract.
+- Unknown fields/operators are rejected, never silently ignored.
+- IDs/schemas parse or reject deterministically.
+- Queries always include authorized tenant scope.
+- Normalization transforms are idempotent when required by policy.
+- Returned DB rows stay within expected scope.
+- Bound result counts ≤ page size.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```typescript
 forAll(arbitraryAcceptedSearchText(maxLength=100), value => {
@@ -1817,34 +1817,34 @@ forAll(arbitraryAcceptedSearchText(maxLength=100), value => {
 });
 ```
 
-`forAll`/`arbitraryAcceptedSearchText` là **test abstractions**, không phải API có sẵn của TypeScript. Khi dùng thư viện như fast-check, cần định nghĩa generator và shrink behavior.
+`forAll`/`arbitraryAcceptedSearchText` are **test abstractions**, not built-in TypeScript APIs. When using a library like fast-check, define explicit generators and shrinking behavior.
 
-**Không fuzz hàng triệu queries trên production/staging DB dùng chung**. Dùng pure unit generators cho lượng lớn cases và small bounded integration samples trên DB test riêng.
+**Do not fuzz millions of queries against shared production/staging DBs.** Use pure unit generators for high-volume cases and small bounded integration samples on isolated test DBs.
 
-## 54. Mutation testing: test có bắt được việc mất một lớp bảo vệ?
+## 54. Mutation testing: do tests catch removing a defense layer?
 
-Một mutation trong **test-only environment** giúp đo sức mạnh của security tests:
+Test-only mutations measure the strength of security tests:
 
-| Mutation | Test nào phải FAIL? |
+| Mutation | Which test must FAIL? |
 | --- | --- |
-| Bỏ `WHERE tenant_id = $...` | Cross-tenant read negative test |
-| Đổi bound value thành SQL interpolation | Query shape/parameter test |
-| Bỏ sort allowlist | Invalid sort unit test |
-| Bỏ max page size | Query budget test |
-| Bỏ composite FK | Cross-tenant reference DB test |
-| Bỏ unique constraint | Concurrent duplicate insert test |
-| Bỏ state transition guard | Invalid domain transition test |
-| Bỏ RLS tenant setting | Runtime role/tenant test |
-| Bỏ field projection | Sensitive DTO test |
-| Bỏ retry idempotency | Duplicate side-effect test |
-| Bỏ cache tenant key | Cross-tenant cache test |
-| Catch DB error và query `SELECT *` | Fail-closed fallback test |
+| Remove `WHERE tenant_id = $...` | Cross-tenant read negative test |
+| Change bound value to SQL interpolation | Query shape/parameter test |
+| Remove sort allowlist | Invalid sort unit test |
+| Remove max page size | Query budget test |
+| Drop composite FK | Cross-tenant reference DB test |
+| Drop unique constraint | Concurrent duplicate insert test |
+| Remove state transition guard | Invalid domain transition test |
+| Remove RLS tenant setting | Runtime role/tenant test |
+| Drop field projection | Sensitive DTO test |
+| Remove retry idempotency | Duplicate side-effect test |
+| Drop cache tenant key | Cross-tenant cache test |
+| Catch DB error and run `SELECT *` | Fail-closed fallback test |
 
-**Không áp mutation vào production database/schema**. Test phải có migration/rollback isolation và outer time/resource budget. Nếu mutation nguy hiểm vẫn PASS, test oracle còn quá yếu.
+**Never apply mutations to production databases/schemas.** Tests need migration/rollback isolation and outer time/resource budgets. If a dangerous mutation still passes all tests, your test oracle is too weak.
 
-## 55. CI pipeline: enforcement nhiều tầng
+## 55. CI pipeline: multi-layer enforcement
 
-Một pipeline thích hợp:
+A suitable pipeline:
 
 ```text
 Pull request
@@ -1860,24 +1860,24 @@ Pull request
   -> deployment gate + monitoring
 ```
 
-Điều kiện vận hành:
+Operational conditions:
 
-1. DB fixture chứa synthetic records của ít nhất hai tenants.
-2. Schema được tạo từ migrations hiện hành, không tự viết một fake schema quá khác production.
-3. Runtime role được dùng cho request path tests.
-4. CI credentials không có quyền production.
-5. Mỗi test độc lập, transaction rollback/cleanup rõ ràng.
-6. Flaky tests được điều tra, không tắt assertions để pass.
-7. Query time/cost limits giữ suite bounded.
-8. Schema/ORM upgrades bắt buộc chạy integration regression.
-9. Output/exception assertions không công bố PII/secrets.
-10. Có owner chịu trách nhiệm cho các security-critical invariants.
+1. DB fixtures contain synthetic records for at least two tenants.
+2. Schemas come from real migrations rather than a fake schema diverging from production.
+3. Runtime roles are used for request-path tests.
+4. CI credentials hold zero production access.
+5. Tests stay isolated with clean transaction rollbacks/cleanup.
+6. Flaky tests are investigated rather than silencing assertions.
+7. Query time/cost limits keep the suite bounded.
+8. Schema/ORM upgrades must run integration regressions.
+9. Output/exception assertions verify no PII/secrets leak.
+10. Owners are assigned for security-critical invariants.
 
-**Một CI check green là bằng chứng trong phạm vi test đã định nghĩa**, không là lời bảo đảm mọi data sink không thể bị injection.
+**A green CI check is evidence within the tested scope**, not a guarantee that every data sink is immune to injection.
 
-## 56. Monitoring: dữ liệu vận hành cần an toàn và có ích
+## 56. Monitoring: safe and useful operational data
 
-Một event repository-level có thể ghi:
+A repository-level event can record:
 
 ```json
 {
@@ -1892,7 +1892,7 @@ Một event repository-level có thể ghi:
 }
 ```
 
-Không nên mặc định log:
+Do not log by default:
 
 ```json
 {
@@ -1903,28 +1903,28 @@ Không nên mặc định log:
 }
 ```
 
-Những signals hữu ích:
+Useful signals:
 
-- Validation rejects theo operation/category.
-- Unexpected query shape hoặc raw query paths.
+- Validation rejections by operation/category.
+- Unexpected query shapes or raw query paths.
 - Constraint violations, invalid UUID/casts, serialization conflicts.
-- RLS/permission denials và missing tenant context.
-- Row count/latency p95/p99, timeouts, query budget violations.
-- Cache hit/miss, invalidation và cross-tenant anomaly.
-- Queue schema-version rejects, dead-letter growth.
-- Migration failures và application/database version drift.
-- Error rate spikes sau ORM/DB upgrade.
-- Cost/rate anomalies theo service/tenant tier.
+- RLS/permission denials and missing tenant context.
+- Row counts, p95/p99 latency, timeouts, and query budget violations.
+- Cache hits/misses, invalidations, and cross-tenant anomalies.
+- Queue schema-version rejections and dead-letter growth.
+- Migration failures and application/database version drift.
+- Error rate spikes after ORM/DB upgrades.
+- Cost/rate anomalies by service/tenant tier.
 
-**Không dùng raw user values làm metric labels**. Monitoring giúp triage, nhưng hard policy phải ngăn query sai/ngoài quyền **ngay ở đường thực thi**.
+**Never use raw user values as metric labels.** Monitoring aids triage, yet hard policies must stop malformed/unauthorized queries **right on the execution path**.
 
-## 57. Case study: SaaS bán hàng có data layer bị vượt quyền
+## 57. Case study: sales SaaS with a bypassed data layer
 
-Một nền tảng SaaS cho nhiều cửa hàng lưu đơn hàng trong cùng PostgreSQL database. API cho phép list/search orders theo trạng thái, khoảng giá và sắp xếp.
+A multi-store SaaS platform stores orders in a shared PostgreSQL database. Its API lists/searches orders by status, price range, and sort order.
 
-### 57.1. Thiết kế ban đầu
+### 57.1. Initial design
 
-Controller nhận:
+Controller receives:
 
 ```http
 GET /api/orders?tenantId=store-a&status=paid
@@ -1935,7 +1935,7 @@ Authorization: Bearer [valid-token]
 Repository:
 
 ```javascript
-// KHÔNG AN TOÀN: nhiều lỗi độc lập.
+// UNSAFE: multiple independent bugs.
 async function searchOrders(db, query) {
   const sql =
     "SELECT * FROM orders WHERE tenant_id = '" +
@@ -1948,24 +1948,24 @@ async function searchOrders(db, query) {
 }
 ```
 
-Các điểm yếu:
+Weaknesses:
 
-1. `tenantId`, `status`, `sort` và `limit` đều được nối thành SQL source.
-2. `tenantId` là claim từ client thay vì trusted authorization context.
-3. Dynamic sort/limit không có allowlist/range policy.
-4. `SELECT *` trả tất cả columns, kể cả internal fields.
-5. Không có query time/result size budgets.
-6. Repository không có typed contract, background caller có thể bỏ qua controller validation.
-7. Database role có thể đọc mọi tenant.
-8. Cache key có thể chỉ dựa vào filter text mà không phân quyền.
-9. Errors có thể lộ raw SQL.
-10. Không có tests với tenant A/B và dữ liệu near-boundary.
+1. `tenantId`, `status`, `sort`, and `limit` are all concatenated into SQL source.
+2. `tenantId` is a client claim rather than trusted authorization context.
+3. Dynamic sort/limit lack allowlist/range policies.
+4. `SELECT *` exposes all columns, including internal fields.
+5. No query time or result size budgets.
+6. Repository lacks a typed contract; background callers can bypass controller validation.
+7. Database role can read every tenant.
+8. Cache keys may depend solely on filter text without authorization scoping.
+9. Errors can leak raw SQL.
+10. No tests covering tenant A/B or near-boundary data.
 
-**Một bản vá chỉ escape dấu nháy** không giải quyết toàn bộ các yếu điểm này.
+**A patch that only escapes quotes** fails to fix most of these weaknesses.
 
-### 57.2. Thiết kế dữ liệu và quyền
+### 57.2. Data and permission design
 
-Kiến trúc mới:
+New architecture:
 
 ```text
 HTTP/GraphQL/queue
@@ -1981,7 +1981,7 @@ HTTP/GraphQL/queue
   -> serializer / output context-specific encoding
 ```
 
-Đối với query đơn giản:
+For simple queries:
 
 ```sql
 SELECT id, status, total_cents, created_at
@@ -1992,64 +1992,64 @@ ORDER BY created_at DESC, id ASC
 LIMIT $3;
 ```
 
-`$1` là tenant đã authorize; `$2` status đã parse; `$3` bounded limit. Các filter phức tạp khác phải giữ scope tương tự.
+`$1` is the authorized tenant; `$2` parsed status; `$3` bounded limit. More complex filters must preserve identical scoping.
 
-### 57.3. Constraints và ownership
+### 57.3. Constraints and ownership
 
-Database có thể dùng:
+The database can apply:
 
-- `NOT NULL` và `CHECK` cho status/amount.
-- `UNIQUE(tenant_id, external_order_id)` nếu business yêu cầu.
-- Composite FK đảm bảo customer/order cùng tenant.
-- Transactional updates kiểm expected version.
-- Runtime app role theo least privilege.
-- RLS nếu architecture phù hợp và tenant context an toàn.
+- `NOT NULL` and `CHECK` for status/amount.
+- `UNIQUE(tenant_id, external_order_id)` if required by business rules.
+- Composite FKs keeping customers and orders within the same tenant.
+- Transactional updates checking expected version.
+- Least-privilege runtime app roles.
+- RLS where fitting the architecture with safe tenant context handling.
 
-**Không chuyển object authorization hoàn toàn cho database** nếu quyền phụ thuộc role, team, ownership, contract expiry hoặc field-specific policy chỉ domain service biết.
+**Do not offload all object authorization to the database** when permissions depend on roles, teams, ownership, contract expiry, or field-specific rules known only to the domain service.
 
-### 57.4. Những test buộc phải có
+### 57.4. Mandatory tests
 
 **Unit:**
 
-- SQL text không đổi khi đổi status value.
-- Không raw sort/limit ngoài approved syntax.
-- Invalid enum/limit reject trước DB.
-- Tenant context không thể bị request body ghi đè.
-- Mỗi update có allowed field set.
+- SQL text stays invariant when status value changes.
+- No raw sort/limit outside approved syntax.
+- Invalid enums/limits reject before touching DB.
+- Tenant context cannot be overridden by request bodies.
+- Every update enforces an allowed field set.
 
 **Integration:**
 
-- Input giống SQL syntax được xử lý như một bound value ở free-text field thực sự chấp nhận text.
-- Tenant A không thấy row B ngay cả khi filter dùng OR.
-- Database constraints chặn invalid state/reference.
-- Concurrent updates không tạo lost update/duplicate.
-- RLS/runtime role/pool context đúng scope.
-- No accidental `SELECT *`/private column leakage.
+- SQL-syntax-like inputs remain bound values in free-text fields that legitimately allow text.
+- Tenant A never sees tenant B rows even with OR filters.
+- Database constraints reject invalid states/references.
+- Concurrent updates cause no lost updates or duplicates.
+- RLS/runtime roles/pool context keep exact scope.
+- No accidental `SELECT *`/private column leaks.
 
 **E2E/async:**
 
-- Cache hit tôn trọng tenant scope.
-- Queued export revalidates quyền trước khi tạo artifact.
-- Error và logs không xuất raw query/params.
-- Pagination/result count dưới budget.
-- Retry không làm side effects trùng.
+- Cache hits respect tenant scope.
+- Queued exports revalidate permissions prior to creating artifacts.
+- Errors and logs emit zero raw queries/params.
+- Pagination/result counts stay under budget.
+- Retries create zero duplicate side effects.
 
 ### 57.5. Acceptance criteria
 
-Chỉ xem kiến trúc đã được cải thiện khi:
+Consider the architecture improved only when:
 
-1. Không có đường caller-controlled SQL source trong operation.
-2. Typed repository contracts có runtime validation/allowlists.
-3. Scope được xác định từ trusted principal và enforced trong query/DB policy.
-4. Constraints bảo vệ bất biến dữ liệu ở mọi writers.
-5. Read DTO giới hạn đúng fields và tenant.
-6. Cache, jobs và exporters không bypass quyền.
-7. CI regression tests bao phủ các properties riêng.
-8. Migration/rollout không làm thay đổi data layer contract âm thầm.
+1. Zero caller-controlled SQL source paths exist in the operation.
+2. Typed repository contracts enforce runtime validation/allowlists.
+3. Scope is derived from the trusted principal and enforced in queries/DB policy.
+4. Constraints protect data invariants across all writers.
+5. Read DTOs restrict fields and tenancy accurately.
+6. Caches, jobs, and exporters cannot bypass permissions.
+7. CI regression tests cover each property individually.
+8. Migrations/rollouts do not silently alter data layer contracts.
 
-## 58. Case study thứ hai: import dữ liệu từ webhook đến JSONB
+## 58. Second case study: importing webhook data into JSONB
 
-Một webhook bên thứ ba gửi dữ liệu cấu hình notification:
+A third-party webhook sends notification configuration data:
 
 ```json
 {
@@ -2063,138 +2063,138 @@ Một webhook bên thứ ba gửi dữ liệu cấu hình notification:
 }
 ```
 
-Nếu consumer lưu nguyên `rule` vào JSONB rồi một report worker chuyển toàn bộ object thành MongoDB filter/SQL JSONPath, đó là **second-order query structure injection**.
+If the consumer stores raw `rule` in JSONB and a report worker later translates the whole object into a MongoDB filter or SQL JSONPath, that introduces **second-order query structure injection**.
 
-Thiết kế tốt:
+Sound design:
 
-1. Xác minh webhook signature/transport authenticity theo provider contract.
-2. Kiểm event version và object schema.
-3. Xác minh tenant/resource mapping thay vì tin raw `tenantId`.
-4. Parse rule vào **typed, bounded DSL**; field/operator allowlist.
-5. Lưu **normalized domain representation**, không raw executable expression.
-6. Khi đọc lại, revalidate/migrate schema version.
-7. Khi build query, tạo structure từ server-owned AST và bind value.
-8. Chặn những query vượt size/depth/row/time budgets.
-9. Cẩn trọng với logs/dead-letter queues chứa data ngoài hợp đồng.
-10. Có tests khi webhook đã bị replay và khi worker cập nhật phiên bản.
+1. Verify webhook signature / transport authenticity per provider contract.
+2. Check event version and object schema.
+3. Verify tenant/resource mapping instead of trusting raw `tenantId`.
+4. Parse `rule` into a **typed, bounded DSL** with field/operator allowlists.
+5. Store a **normalized domain representation**, not a raw executable expression.
+6. On readback, revalidate/migrate schema versions.
+7. When building queries, construct structure from a server-owned AST and bind values.
+8. Reject queries exceeding size/depth/row/time budgets.
+9. Guard logs/dead-letter queues holding out-of-contract data.
+10. Test webhook replays and worker version updates.
 
-**Quan trọng:** Webhook signature chứng minh nguồn gửi theo cơ chế đã thiết lập, không chứng minh payload có dữ liệu hợp lệ, được authorize cho mọi operation hoặc an toàn làm query grammar.
+**Important:** A webhook signature authenticates the sender per mechanism; it does not prove the payload holds valid data, is authorized for every operation, or is safe as query grammar.
 
-## 59. Runbook khi data layer validation thất bại
+## 59. Runbook when data layer validation fails
 
-**Bước 1 — Xác định triệu chứng.** Có SQL/NoSQL query shape lạ, constraint violation, RLS deny, cross-tenant result, timeout, legacy payload lỗi hay output dữ liệu sai?
+**Step 1 — Identify the symptom.** Unusual SQL/NoSQL query shape, constraint violation, RLS denial, cross-tenant result, timeout, legacy payload error, or corrupted output?
 
-**Bước 2 — Khoanh vùng path.** HTTP, GraphQL resolver, queue worker, cron job, ETL, internal RPC, cache hoặc migration script?
+**Step 2 — Isolate the path.** HTTP, GraphQL resolver, queue worker, cron job, ETL, internal RPC, cache, or migration script?
 
-**Bước 3 — Trace source.** Input xuất phát từ đâu, đã parse/normalize thế nào, có được lưu từ trước không?
+**Step 3 — Trace the source.** Where did input originate, how was it parsed/normalized, and was it stored earlier?
 
-**Bước 4 — Kiểm contract.** Runtime type, enum, field allowlist, null semantics, length/cost bounds có đúng không?
+**Step 4 — Check the contract.** Are runtime types, enums, field allowlists, null semantics, and length/cost bounds right?
 
-**Bước 5 — Kiểm query builder.** Có raw SQL/NoSQL fragments, dynamic identifiers/operators, OR precedence hoặc unsafe ORM/raw paths không?
+**Step 5 — Inspect the query builder.** Are there raw SQL/NoSQL fragments, dynamic identifiers/operators, OR precedence bugs, or unsafe ORM raw paths?
 
-**Bước 6 — Kiểm quyền.** Tenant/object/field/action scope, app DB role, RLS, connection context và cache keys.
+**Step 6 — Check permissions.** Tenant/object/field/action scope, app DB role, RLS, connection context, and cache keys.
 
-**Bước 7 — Xem DB state.** Rows/transactions/mutations có vi phạm `CHECK`/`FK`/`UNIQUE`, tạo duplicate, mất dữ liệu hoặc side effect ngoài scope không?
+**Step 7 — Inspect DB state.** Did rows/transactions/mutations violate `CHECK`/`FK`/`UNIQUE`, create duplicates, lose data, or cause out-of-scope side effects?
 
-**Bước 8 — Đánh giá exposure.** Dữ liệu đã thực sự rời service qua API/cache/export/notifications chưa? Không khẳng định leak chỉ từ SQL syntax error.
+**Step 8 — Assess exposure.** Did data actually leave the service via API/cache/exports/notifications? Do not assume a leak purely from a SQL syntax error.
 
-**Bước 9 — Giảm thiểu.** Disable unsafe filter/operation, áp allowlist, tăng quyền kiểm soát scope và limit, rollback code path nguy hiểm nếu cần. Không đơn giản nâng DB role để “fix permission error”.
+**Step 9 — Mitigate.** Disable unsafe filters/operations, enforce allowlists, tighten scope and limits, roll back risky code paths if needed. Never escalate DB role privileges to "fix permission errors".
 
-**Bước 10 — Khắc phục root cause.** Typed DTO/query DSL, value binding, constraints, RLS/runtime roles, transaction policy, safe read-model và output context.
+**Step 10 — Fix root cause.** Typed DTO/query DSL, value binding, constraints, RLS/runtime roles, transaction policies, safe read-models, and output context.
 
-**Bước 11 — Regression tests.** Fixture tenant A/B, status transitions, concurrency, migration, queue, cache và error privacy.
+**Step 11 — Regression tests.** Tenant A/B fixtures, status transitions, concurrency, migrations, queues, caches, and error privacy.
 
-**Bước 12 — Rollout và theo dõi.** Constraint violation rate, unexpected query shapes, latency, denied access, job errors, ownership và migration state.
+**Step 12 — Rollout and monitor.** Constraint violation rates, unexpected query shapes, latency, access denials, job errors, ownership, and migration state.
 
-**Bước 13 — Bảo toàn bằng chứng.** Ghi request/operation IDs, sanitized query-shape IDs, schema version, timeline và corrective action; không đưa SQL chứa PII/secrets vào ticket công khai.
+**Step 13 — Preserve evidence.** Record request/operation IDs, sanitized query-shape IDs, schema versions, timeline, and corrective actions; never put SQL containing PII/secrets in public tickets.
 
-Nếu có bằng chứng lộ dữ liệu hoặc truy cập trái phép, kích hoạt quy trình incident response của tổ chức. **Không khai thác thử trên production để đo tác động**.
+If evidence indicates data exposure or unauthorized access, trigger the organization's incident response process. **Never exploit production to measure impact.**
 
-## 60. Những ngộ nhận phổ biến
+## 60. Common misconceptions
 
-| Ngộ nhận | Sự thật |
+| Misconception | Reality |
 | --- | --- |
-| “Controller đã validate thì repository không cần kiểm” | Internal caller/queue/cron có thể bypass |
-| “Data layer validation = một regex kiểm format” | Còn query shape, integrity, authorization, cost và output |
-| “DB `CHECK` bảo vệ khỏi SQL injection” | Query construction vẫn phải parameterize |
-| “Parameterized SQL đảm bảo tenant isolation” | Query scope và authorization là properties độc lập |
-| “UUID đúng format chứng minh có quyền” | UUID chỉ là syntax/identity candidate |
-| “TypeScript interface runtime validate JSON” | TypeScript types bị xóa khi chạy |
-| “ORM tự động ngăn mọi SQL injection” | Raw queries/dynamic fragments có thể unsafe |
-| “Mọi field từ DB đều trusted” | Legacy/untrusted/second-order data vẫn cần sink-specific protection |
-| “JSON.parse làm NoSQL filter an toàn” | Raw object có thể chứa query operators |
-| “`SELECT *` không nguy hiểm nếu table được auth” | Field-level privacy và schema drift |
-| “Cho client tùy ý sort là harmless” | Identifier, sensitive field/cost policy |
-| “`AND tenant_id = $1` có ở đâu cũng đủ” | OR precedence có thể bypass toàn bộ scope |
-| “Value bound trong LIKE thì `%` là literal” | LIKE wildcard semantics vẫn hoạt động |
-| “Foreign key đến customer đảm bảo cùng tenant” | Cần scoped FK hoặc domain rule |
-| “Unique check trước insert là tránh trùng” | Race cần DB unique constraint/transaction |
-| “`CHECK (x > 0)` tự cấm NULL” | CHECK/NULL semantics tùy predicate, dùng NOT NULL |
-| “DB RLS luôn áp lên superuser/table owner” | Effective role và bypass rules phải kiểm |
-| “Pool tự reset mọi tenant context” | Scope/reset cần explicit design và test |
-| “Cache result không cần kiểm quyền nữa” | Cache key và authorization still matter |
-| “Queue event nội bộ luôn trusted” | Producer bug/replay/legacy version vẫn có thể sai |
-| “Retry chỉ tăng reliability, không ảnh hưởng security” | Duplicate side effects/permission revocation |
-| “Schema migration thành công nghĩa mọi consumer đã đổi” | Rolling deploy/ETL/queue có thể còn bản cũ |
-| “Query chạy thành công tức query an toàn” | Có thể trả quá nhiều rows hoặc sai quyền |
-| “Error chứa SQL chỉ là lỗi debug” | Query text/params có thể lộ PII/secrets |
-| “Một test SQL injection PASS nghĩa data layer an toàn” | Còn integrity, authz, concurrency, cache, DoS |
-| “Escaping ở database đủ cho HTML/CSV/shell output” | Mỗi output sink có grammar riêng |
-| “Validation càng lặp nhiều tầng càng chắc” | Lặp sai hoặc không đồng nhất có thể tạo bypass/drift |
-| “Database role admin giúp giảm lỗi” | Overprivilege tăng blast radius |
-| “Một metric query-shape bình thường chứng minh an toàn” | Normal shape vẫn có thể sai authz/fields |
+| "Controller validated, so repository needs no checks" | Internal callers/queues/cron can bypass controllers |
+| "Data layer validation = a format regex" | Also covers query shape, integrity, authorization, cost, and output |
+| "DB `CHECK` protects against SQL injection" | Query construction still must be parameterized |
+| "Parameterized SQL guarantees tenant isolation" | Query scope and authorization are independent properties |
+| "Valid UUID format proves permission" | A UUID is only a syntax/identity candidate |
+| "TypeScript interfaces validate JSON at runtime" | TypeScript types are erased at runtime |
+| "An ORM automatically stops all SQL injection" | Raw queries/dynamic fragments can be unsafe |
+| "Every field from the DB is trusted" | Legacy/untrusted/second-order data still needs sink protections |
+| "`JSON.parse` makes NoSQL filters safe" | Raw objects can contain query operators |
+| "`SELECT *` is harmless if the table is authorized" | Risks field-level privacy leaks and schema drift |
+| "Letting clients sort arbitrarily is harmless" | Affects identifiers, sensitive fields, and cost policy |
+| "`AND tenant_id = $1` anywhere is enough" | `OR` precedence can bypass the entire scope |
+| "Bound value in LIKE means `%` is literal" | `LIKE` wildcard semantics remain active |
+| "Foreign key to customer guarantees same tenant" | Needs scoped composite FK or domain rules |
+| "Checking uniqueness before insert prevents duplicates" | Races require DB unique constraints/transactions |
+| "`CHECK (x > 0)` automatically forbids NULL" | CHECK/NULL semantics depend on predicate; add NOT NULL |
+| "DB RLS always applies to superuser/table owners" | Effective roles and bypass rules must be checked |
+| "Connection pools auto-reset all tenant context" | Scope/reset needs explicit design and testing |
+| "Cached results need no further permission checks" | Cache keys and authorization still matter |
+| "Internal queue events are always trusted" | Producer bugs/replays/legacy versions can still break contracts |
+| "Retries only improve reliability, not security" | Can cause duplicate side effects or stale-permission execution |
+| "Successful schema migration means all consumers updated" | Rolling deploys/ETLs/queues may still run old versions |
+| "Query succeeded means query is safe" | May return too many rows or wrong-tenant data |
+| "Errors containing SQL are just debug info" | Query text/params can leak PII/secrets |
+| "One passing SQLi test means the data layer is safe" | Integrity, authz, concurrency, cache, and DoS still matter |
+| "Database escaping suffices for HTML/CSV/shell output" | Each output sink has its own grammar |
+| "Repeating validation across more layers is always safer" | Divergent or wrong copies can cause bypasses/drift |
+| "Using an admin DB role reduces errors" | Overprivilege widens blast radius |
+| "Normal query-shape metrics prove safety" | Normal shapes can still violate authz or field visibility |
 
-## 61. Checklist kiến trúc Data layer validation
+## 61. Data layer validation architecture checklist
 
-1. Mọi data entrypoint (API, queue, jobs, imports, RPC) đã được inventory chưa?
-2. Có **typed transport schema** với runtime parsing và unknown-field policy không?
-3. Có phân biệt missing/null/empty/false/zero theo business semantics không?
-4. Có normalize/parse theo field-specific contract, không global sanitizer tùy tiện không?
-5. Length limits có tính representation thực, kể cả UTF-8 bytes và Unicode không?
-6. Domain commands/queries có value objects/approved enums không?
-7. Authorization context có đến từ principal đã xác minh, không raw client tenant claim không?
-8. Có object/action/field authorization độc lập data validation không?
-9. Repository có API hẹp thay vì raw query strings không?
-10. Query values có bound qua correct DB driver API không?
-11. Dynamic identifiers/sort/direction/operators có server allowlists không?
-12. Có test OR/NOT precedence và tenant scope trên toàn filter tree không?
-13. LIKE/regex/full-text semantics có đúng business policy không?
-14. Có max filters/nodes/depth/OR branches/ID list/page size không?
-15. NoSQL query objects có do server tạo thay vì client cung cấp raw không?
-16. JSONB schema/version và runtime validators có rõ không?
-17. Database `NOT NULL`/`CHECK`/`UNIQUE`/`FOREIGN KEY` có bảo vệ invariant thiết yếu không?
-18. Composite FK/uniqueness có xét tenant identity khi cần không?
-19. Business state transitions có atomic/concurrency-safe enforcement không?
-20. Có idempotency strategy cho retries/jobs/mutations không?
-21. Runtime DB roles có least privilege so với migration/admin không?
-22. RLS nếu dùng có test dưới effective app role và ownership/bypass rules không?
-23. DB connection pooling có bảo vệ tenant context lifetime/reset không?
-24. Stored procedures/views/functions có dynamic SQL/authz review không?
-25. Data từ DB/cache/queue có schema/provenance/revalidation khi đọc không?
-26. Read model có explicit projection và field-level policy không?
-27. Cache keys/TTL/invalidation có tách tenant/representation/permission scope không?
-28. Scheduled jobs có reauthorize theo lifecycle policy khi chạy lại không?
-29. Second-order output sinks có contextual encoder/safe API riêng không?
-30. Có chặn **fail-open fallback** khi validation/query/schema/permission lỗi không?
-31. Có resource budgets cho query time, result rows, bytes và concurrency không?
-32. Có query-cost/index strategy cho maximum accepted filter không?
-33. Có unit tests kiểm SQL text + bound parameters + invalid reject không?
-34. Có integration tests trên DBMS/driver/schema production-compatible không?
-35. Có fixtures tenant A/B, negative authz và field privacy tests không?
-36. Có concurrency/transaction/constraint tests không?
-37. Có tests bằng runtime DB role, RLS/pool reuse không?
-38. Có queue/cache/migration backward compatibility tests không?
-39. Có property/mutation tests phát hiện bỏ binding, tenant filter hoặc constraints không?
-40. Có test error/log/APM không công bố raw params/PII/connection secrets không?
-41. Có monitoring query-shape/cost/constraint denials với bounded labels không?
-42. Có CI gates khi ORM/DB/schema/permission thay đổi không?
-43. Có owner cho từng invariant và schema migration/rollout policy không?
-44. Có tài liệu hóa unsupported legacy cases và remediation không?
-45. Security findings có phân biệt SQLi, BOLA, integrity, DoS và output injection không?
+1. Are all data entrypoints (APIs, queues, jobs, imports, RPCs) inventoried?
+2. Is there a **typed transport schema** with runtime parsing and unknown-field policy?
+3. Are missing, null, empty, false, and zero distinguished per business semantics?
+4. Is normalization/parsing governed by field-specific contracts rather than arbitrary global sanitizers?
+5. Do length limits measure the real representation, including UTF-8 bytes and Unicode?
+6. Do domain commands/queries use value objects and approved enums?
+7. Does authorization context come from a verified principal rather than raw client tenant claims?
+8. Does object/action/field authorization exist independently of data validation?
+9. Do repositories expose narrow APIs instead of raw query strings?
+10. Are query values bound via the proper DB driver API?
+11. Do dynamic identifiers/sorts/directions/operators use server allowlists?
+12. Are OR/NOT precedence and tenant scope tested across the entire filter tree?
+13. Do LIKE/regex/full-text semantics match business policy?
+14. Are max filters/nodes/depth/OR branches/ID lists/page sizes enforced?
+15. Are NoSQL query objects server-constructed rather than raw client objects?
+16. Are JSONB schemas/versions and runtime validators explicitly defined?
+17. Do database `NOT NULL`/`CHECK`/`UNIQUE`/`FOREIGN KEY` constraints guard core invariants?
+18. Do composite FKs/uniqueness constraints include tenant identity when needed?
+19. Are business state transitions enforced atomically and concurrency-safely?
+20. Is there an idempotency strategy for retries/jobs/mutations?
+21. Are runtime DB roles least-privileged and separated from migration/admin?
+22. Is RLS (if used) tested under the effective app role, ownership, and bypass rules?
+23. Does DB connection pooling protect tenant context lifetime/reset?
+24. Are stored procedures/views/functions reviewed for dynamic SQL and authz?
+25. Is data from DB/cache/queue checked for schema/provenance/revalidation on read?
+26. Do read models use explicit projections and field-level policies?
+27. Do cache keys/TTLs/invalidations isolate tenant/representation/permission scope?
+28. Do scheduled jobs reauthorize per lifecycle policy on execution?
+29. Do second-order output sinks use dedicated contextual encoders/safe APIs?
+30. Are **fail-open fallbacks** blocked on validation/query/schema/permission errors?
+31. Are resource budgets enforced for query time, result rows, bytes, and concurrency?
+32. Is there a query-cost/index strategy for the maximum accepted filter?
+33. Do unit tests verify SQL text + bound parameters + invalid rejections?
+34. Do integration tests run on production-compatible DBMS/driver/schema versions?
+35. Are tenant A/B fixtures, negative authz, and field privacy tested?
+36. Are concurrency/transaction/constraint tests in place?
+37. Are tests executed under runtime DB roles, RLS, and pool reuse?
+38. Are queue/cache/migration backward compatibility tests running?
+39. Do property/mutation tests detect dropped bindings, tenant filters, or constraints?
+40. Do error/log/APM tests verify zero raw params/PII/connection secrets leak?
+41. Is query-shape/cost/constraint-denial monitoring using bounded labels?
+42. Are CI gates triggered on ORM/DB/schema/permission changes?
+43. Are owners assigned for each invariant and schema migration/rollout policy?
+44. Are unsupported legacy cases and remediations documented?
+45. Do security findings distinguish SQLi, BOLA, integrity, DoS, and output injection?
 
-## 62. Bài thực hành tự đánh giá
+## 62. Self-assessment practice exercise
 
-Một service có logic:
+A service contains this logic:
 
 ```javascript
 async function updateOrder(req, db) {
@@ -2206,22 +2206,22 @@ async function updateOrder(req, db) {
 }
 ```
 
-Yêu cầu:
+Tasks:
 
-1. Chỉ ra ranh giới nguồn/sink và các điểm có thể SQL injection.
-2. Tại sao chỉ kiểm `id` là UUID chưa chứng minh caller có quyền update?
-3. Nếu `status` là một enum hợp lệ, có cần business transition rule không?
-4. Viết SQL dùng bound values với `WHERE tenant_id`, `id` và optimistic version.
-5. Đề xuất database constraints cho status, version và tenant/customer reference.
-6. Nêu cách xử lý case `UPDATE` trả zero rows.
-7. Đề xuất API DTO và query contract hạn chế mass assignment.
-8. Nêu một concurrency test để tránh lost update.
-9. Nêu hai negative tests về tenant/field permissions.
-10. Nếu request được enqueue và xử lý sau khi quyền bị thu hồi, policy nào phải được định nghĩa?
-11. Nếu data read result được đưa vào CSV/HTML, còn cơ chế bảo vệ gì?
-12. Nêu ba tín hiệu monitoring giúp phát hiện data layer drift.
+1. Point out source/sink boundaries and SQL injection locations.
+2. Why does checking `id` is a UUID not prove the caller may update it?
+3. Even if `status` is a valid enum, are business transition rules needed?
+4. Write SQL using bound values with `WHERE tenant_id`, `id`, and optimistic version.
+5. Propose database constraints for status, version, and tenant/customer references.
+6. State how to handle the case where `UPDATE` returns zero rows.
+7. Propose an API DTO and query contract preventing mass assignment.
+8. Describe a concurrency test to prevent lost updates.
+9. Describe two negative tests for tenant/field permissions.
+10. If the request is enqueued and processed after permissions are revoked, what policy must be defined?
+11. If read results enter CSV/HTML, what extra protections apply?
+12. Name three monitoring signals that detect data layer drift.
 
-Gợi ý thiết kế:
+Design hints:
 
 ```sql
 UPDATE sales.orders
@@ -2233,19 +2233,19 @@ WHERE id = $2
 RETURNING id, status, version;
 ```
 
-- Values `$1..$4` được bind.
-- `$3` đến từ trusted, authorized tenant context.
-- Transition `draft → paid` phải được domain kiểm tra theo current state và caller action, chống TOCTOU bằng update condition/transaction phù hợp.
-- `0 rows` có thể là not found, forbidden hoặc version conflict; error response cần tránh tiết lộ object existence ngoài quyền.
-- DB `CHECK`/composite FK/`UNIQUE` và permissions là lớp cuối, không thay API/domain.
-- Test A/B và concurrent update; đừng chỉ assert HTTP 200.
-- CSV/HTML output cần context-specific handling dù dữ liệu đã được lưu an toàn.
+- Values `$1..$4` are bound.
+- `$3` comes from a trusted, authorized tenant context.
+- Transitions like `draft → paid` must be domain-checked against current state and caller action, guarding against TOCTOU with conditional updates/transactions.
+- `0 rows` can mean not found, forbidden, or version conflict; error responses should avoid disclosing out-of-scope object existence.
+- DB `CHECK`/composite FK/`UNIQUE` and permissions are the final layer, not replacements for API/domain checks.
+- Test A/B and concurrent updates; never assert only HTTP 200.
+- CSV/HTML outputs need context-specific handling even when data was stored safely.
 
-## 63. Ghi nhớ
+## 63. Key takeaways
 
-**Data layer validation** là một phần của **kiến trúc bảo vệ dữ liệu**: dữ liệu chưa tin cậy phải được parse theo hợp đồng, query structure không do caller tùy ý viết, mutations tuân business rules, database constraints giữ invariants, và mọi truy cập/đầu ra phải đúng quyền.
+**Data layer validation** is part of **data-protection architecture**: untrusted data must be parsed per contract, query structure cannot be arbitrarily authored by callers, mutations must follow business rules, database constraints preserve invariants, and all reads/outputs must honor permissions.
 
-Một pipeline tham khảo:
+Reference pipeline:
 
 ```text
 Untrusted HTTP / GraphQL / queue / stored data
@@ -2260,24 +2260,13 @@ Untrusted HTTP / GraphQL / queue / stored data
   -> safe telemetry, regression and incident response
 ```
 
-**Sáu điều không được đánh đồng:**
+**Six things never to conflate:**
 
-1. **Input validation** trả lời dữ liệu có đúng loại/ngữ nghĩa được chấp nhận hay không.
-2. **Parameterization/typed query construction** ngăn input thành SQL/NoSQL query syntax.
-3. **Authorization** quyết định caller được thực hiện action với object/field/tenant nào.
-4. **Database constraints/transactions** giữ tính toàn vẹn và atomicity giữa nhiều writers.
-5. **Resource budgets** tránh một query hợp lệ gây quá tải tài nguyên.
-6. **Output-context security** bảo vệ khi persisted data trở thành HTML, CSV, template, shell hoặc interpreter khác.
+1. **Input validation** answers whether data conforms to accepted types and semantics.
+2. **Parameterization/typed query construction** stops inputs from becoming SQL/NoSQL query syntax.
+3. **Authorization** decides which actions a caller may take on which objects/fields/tenants.
+4. **Database constraints/transactions** preserve integrity and atomicity across concurrent writers.
+5. **Resource budgets** keep valid queries from exhausting resources.
+6. **Output-context security** protects when persisted data becomes HTML, CSV, templates, shells, or other interpreters.
 
-**Một UUID hợp lệ không tự cho quyền; một SQL query được bind đúng không tự an toàn về tenant; và một row đã được lưu hợp lệ không tự an toàn cho mọi output sink.** Kết hợp typed contracts, approved query shapes, least privilege, scoped authorization, DB invariants và kiểm thử đa tầng để xây dựng data layer chống injection theo ngữ cảnh và bền vững khi kiến trúc thay đổi.
-
-
-
-
-
-
-
-
-
-
-
+**A valid UUID grants no permissions; a properly bound SQL query does not guarantee tenant safety; and a safely stored row is not automatically safe for every output sink.** Combine typed contracts, approved query shapes, least privilege, scoped authorization, DB invariants, and multi-layer testing to build a data layer that prevents injection in context and stays resilient as the architecture evolves.

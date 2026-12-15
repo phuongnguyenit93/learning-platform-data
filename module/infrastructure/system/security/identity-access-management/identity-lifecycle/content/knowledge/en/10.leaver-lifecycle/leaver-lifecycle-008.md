@@ -1,67 +1,67 @@
-# Thu hồi thiết bị trong Leaver lifecycle của IAM
+# Device Revocation in the IAM Leaver Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao **thu hồi thiết bị** là một phần không thể thiếu của **Leaver lifecycle** trong mô hình Joiner–Mover–Leaver (JML), ngoài việc khóa tài khoản và gỡ quyền.
-2. Phân biệt **thu hồi tài sản vật lý**, **thu hồi quyền truy cập của thiết bị**, **thu hồi credential/session** và **xử lý dữ liệu**; xác định tiêu chí hoàn tất riêng cho từng việc.
-3. Nhận biết vai trò của HRIS, IAM/IGA, IdP, SSO, MDM/UEM, EDR, PKI, hệ thống quản lý tài sản và các ứng dụng đích trong quy trình.
-4. Thiết kế luồng thu hồi theo mốc hiệu lực, loại thiết bị, mức độ rủi ro và quyền sở hữu tài sản; xử lý đúng thiết bị công ty, BYOD, thiết bị dùng chung, thiết bị thất lạc hoặc ngoại tuyến.
-5. Xử lý có kiểm soát chứng chỉ, khóa, passkey, MFA authenticator, token, phiên SSO, VPN, quyền mạng và dữ liệu doanh nghiệp còn lưu trên thiết bị.
-6. Tổ chức bàn giao, lưu giữ chứng cứ, xóa dữ liệu hoặc tái cấp phát phù hợp với chính sách và yêu cầu pháp lý liên quan.
-7. Đối soát kết quả thực tế, lưu audit, xử lý ngoại lệ và đo **residual access** (quyền truy cập tồn dư) sau khi người dùng rời tổ chức.
+1. Explain why **device revocation** is an indispensable part of the **Leaver lifecycle** in the Joiner–Mover–Leaver (JML) model, beyond locking accounts and removing permissions.
+2. Distinguish **physical asset retrieval**, **device access trust revocation**, **credential/session revocation**, and **data handling**; define separate completion criteria for each.
+3. Identify the roles of HRIS, IAM/IGA, IdP, SSO, MDM/UEM, EDR, PKI, asset management systems, and target applications in the workflow.
+4. Design a revocation flow based on effective timestamps, device types, risk levels, and asset ownership; properly handle corporate-owned, BYOD, shared, lost, or offline devices.
+5. Perform controlled handling of certificates, keys, passkeys, MFA authenticators, tokens, SSO sessions, VPN, network access, and corporate data stored on devices.
+6. Organize handover, evidence retention, data wiping, or reallocation in compliance with policy and relevant legal requirements.
+7. Reconcile actual outcomes, retain audit logs, handle exceptions, and measure **residual access** after a user leaves the organization.
 
-## 1. Thu hồi thiết bị trong Leaver lifecycle là gì?
+## 1. What Is Device Revocation in the Leaver Lifecycle?
 
-**Leaver** là giai đoạn mà một người không còn được phép duy trì quan hệ truy cập như trước: chấm dứt việc làm, kết thúc hợp đồng, rời tổ chức, hoặc mất tư cách tham gia một phạm vi nghiệp vụ. Nguồn nhân sự có thẩm quyền cung cấp sự kiện và mốc hiệu lực; IAM điều phối thu hồi quyền qua các hệ thống liên quan.
+**Leaver** is the stage where a person is no longer permitted to maintain their prior access relationship: employment termination, contract expiration, organizational departure, or loss of eligibility within a business scope. Authoritative HR sources provide the event and effective timestamp; IAM orchestrates access revocation across relevant systems.
 
-**Thu hồi thiết bị** trong giai đoạn này gồm hai nhóm công việc liên quan nhưng không đồng nhất:
+**Device revocation** in this stage comprises two related but non-identical workstreams:
 
-- **Thu hồi và xử lý tài sản vật lý:** nhận lại laptop, máy tính để bàn, điện thoại, thẻ bảo mật vật lý, ổ cứng, USB, máy tính bảng, thiết bị mạng hoặc tài sản khác tổ chức cấp; kiểm tra tình trạng và cập nhật quyền quản lý tài sản.
-- **Thu hồi khả năng truy cập từ thiết bị:** chặn khả năng thiết bị còn được dùng để đăng nhập, truy cập VPN/Wi-Fi doanh nghiệp, khai thác chứng chỉ, token, session, khóa mật mã hoặc dữ liệu đã đồng bộ.
+- **Physical asset retrieval and disposition:** reclaiming laptops, desktops, phones, physical security keys, hard drives, USBs, tablets, network gear, or other organization-issued assets; inspecting condition and updating asset custody.
+- **Revoking device-based access capability:** blocking the device from still being used to log in, reach corporate VPN/Wi-Fi, or exploit certificates, tokens, sessions, cryptographic keys, or synchronized data.
 
-Ví dụ, nhân viên An nghỉ việc và trả laptop cho IT. Việc bàn giao máy **chưa chứng minh** An đã bị đăng xuất khỏi các ứng dụng SaaS trên điện thoại riêng, token API trên máy cá nhân đã bị thu hồi hoặc tài khoản của An ở IdP đã bị khóa.
+For example, employee An leaves and returns their laptop to IT. Returning that machine **does not prove** An was signed out of SaaS apps on a personal phone, API tokens on a personal machine were revoked, or An's IdP account was locked.
 
-Ngược lại, IAM đã khóa account của An nhưng laptop công ty vẫn chưa được trả, trong máy còn bản sao dữ liệu nhạy cảm và có credential offline. Quy trình thu hồi truy cập có thể đã tiến triển, nhưng **quy trình quản lý tài sản và dữ liệu còn mở**.
+Conversely, IAM may have locked An's account while the corporate laptop remains unreturned, holding local copies of sensitive data and offline credentials. Access revocation may have progressed, yet **asset management and data handling workflows remain open**.
 
-### 1.1. Bốn khái niệm cần tách
+### 1.1. Four Concepts to Separate
 
-| Công việc | Mục tiêu | Bằng chứng hoàn tất |
-|---|---|---|
-| **Thu hồi tài sản** | Tổ chức lấy lại quyền kiểm soát thiết bị vật lý | Biên bản bàn giao, mã tài sản/serial, người nhận, thời gian, tình trạng |
-| **Thu hồi trust của thiết bị** | Thiết bị không còn đáp ứng điều kiện truy cập doanh nghiệp | Trạng thái MDM/UEM, certificate/registration, conditional access, VPN/Wi-Fi được kiểm chứng |
-| **Thu hồi phiên và thông tin xác thực** | Người rời tổ chức không thể dùng token, khóa hay phiên cũ để truy cập ngoài ý muốn | Trạng thái IdP, ứng dụng, token/session/revocation theo khả năng nền tảng |
-| **Bảo vệ và xử lý dữ liệu** | Dữ liệu doanh nghiệp được bàn giao, giữ theo chính sách hoặc xóa khỏi thiết bị | Kết quả backup/transfer có kiểm chứng, record xóa, xử lý ngoại lệ và retention |
+| Workstream | Objective | Completion evidence |
+| --- | --- | --- |
+| **Asset retrieval** | Organization regains control of the physical device | Handover receipt, asset tag/serial, recipient, timestamp, condition |
+| **Device trust revocation** | Device no longer satisfies corporate access conditions | Verified MDM/UEM status, certificates/registrations, conditional access, VPN/Wi-Fi |
+| **Session and credential revocation** | Departed user cannot use old tokens, keys, or sessions unintentionally | IdP, application, token/session/revocation status per platform capabilities |
+| **Data protection and handling** | Corporate data is handed over, retained per policy, or wiped from the device | Verified backup/transfer results, wipe records, exception handling, retention |
 
-**Không kết luận “thu hồi thiết bị thành công” chỉ vì một trong bốn mục đã hoàn thành.** Mỗi mục cần owner và trạng thái riêng; mức độ kiểm soát phụ thuộc loại thiết bị và khả năng quản trị thực tế.
+**Do not conclude "device revocation succeeded" just because one of the four items finished.** Each requires its own owner and status; achievable control depth depends on device type and real management capability.
 
-### 1.2. Tại sao đây là vấn đề IAM?
+### 1.2. Why Is This an IAM Concern?
 
-IAM kiểm soát **ai được làm gì**, trong khi thiết bị là một môi trường có thể nắm giữ credential, dữ liệu, phiên và cơ chế chứng minh độ tin cậy. Một principal đã bị khóa ở IdP vẫn có thể để lại những đường truy cập khác:
+IAM governs **who can do what**, while a device is an environment that can hold credentials, data, sessions, and proof of trust. A principal already locked in the IdP may still leave other access paths behind:
 
-- Tài khoản local hoặc phiên ứng dụng không đi qua SSO.
-- Access token, refresh token, API key hoặc SSH key còn hợp lệ.
-- Chứng chỉ thiết bị còn được VPN/Wi-Fi hoặc gateway tin cậy.
-- Passkey, khóa phần cứng, MFA authenticator hoặc mã khôi phục do người dùng kiểm soát.
-- Bản sao dữ liệu đã đồng bộ cho phép đọc ngoại tuyến.
-- Thiết bị thuộc nhóm quản trị đặc quyền có khả năng đăng nhập bằng đường dự phòng.
+- Local accounts or app sessions that do not traverse SSO.
+- Still-valid access tokens, refresh tokens, API keys, or SSH keys.
+- Device certificates still trusted by VPN/Wi-Fi or gateways.
+- Passkeys, hardware tokens, MFA authenticators, or recovery codes controlled by the user.
+- Synchronized local data copies allowing offline reading.
+- Devices belonging to privileged admin groups capable of logging in via fallback paths.
 
-Thu hồi thiết bị vì thế gắn trực tiếp với **Identity**, **Account**, **Device identity**, **Credential**, **Authorization** và **Audit** trong IAM.
+Device revocation therefore connects directly to **Identity**, **Account**, **Device identity**, **Credential**, **Authorization**, and **Audit** in IAM.
 
-## 2. Liên kết giữa identity, account và device
+## 2. Linking Identity, Account, and Device
 
-Một người có thể sử dụng nhiều thiết bị, và một thiết bị có thể được sử dụng bởi nhiều account. Do đó không nên suy luận “mỗi nhân viên = một máy”.
+One person can use multiple devices, and one device can be used by multiple accounts. Therefore, never assume "one employee = one machine."
 
 ```mermaid
 flowchart TD
-    HR["HRIS / Nguồn hợp đồng<br/>Leaver event"]
-    IAM["IAM / IGA<br/>identityId, trạng thái, quyền"]
-    IDP["IdP / SSO<br/>account, session, MFA"]
+    HR["HRIS / Contract Source<br/>Leaver event"]
+    IAM["IAM / IGA<br/>identityId, status, permissions"]
+    IDP["IdP / SSO<br/>accounts, sessions, MFA"]
     ASSET["ITAM / CMDB<br/>assetId, serial, custodian"]
-    MDM["MDM / UEM / EDR<br/>enrollment, posture, command"]
-    DEV["Laptop / Phone / Tablet<br/>deviceId + các credential"]
-    APP["Ứng dụng / VPN / Cloud<br/>token, role, access"]
+    MDM["MDM / UEM / EDR<br/>enrollment, posture, commands"]
+    DEV["Laptop / Phone / Tablet<br/>deviceId + credentials"]
+    APP["Apps / VPN / Cloud<br/>tokens, roles, access"]
     HR --> IAM
     IAM --> IDP
     IAM --> ASSET
@@ -72,20 +72,20 @@ flowchart TD
     DEV --> APP
 ```
 
-Các loại khóa cần nhận biết:
+Key identifiers to recognize:
 
-| Khóa | Tồn tại ở đâu | Lưu ý |
-|---|---|---|
-| `identityId` | IAM/Identity registry | Đại diện một người/thực thể được quản trị, không phải máy |
-| `personId` | HRIS | Dùng liên kết nguồn nhân sự; có thể khác identityId |
-| `accountId` | IdP hoặc ứng dụng | Account được xác thực và phân quyền |
-| `assetId` | IT Asset Management (ITAM) / CMDB | ID quản lý tài sản và quyền sở hữu của tổ chức |
-| `serialNumber` | Nhà sản xuất/thiết bị | Phục vụ nhận diện vật lý; không tự chứng minh thiết bị đang tin cậy |
-| `mdmDeviceId` | MDM/UEM | Định danh thiết bị đã enroll trên nền tảng quản lý |
-| `deviceRegistrationId` | IdP/thiết bị được đăng ký | Phục vụ trust và conditional access tùy nền tảng |
-| `certificateId` / `keyId` | PKI, VPN, vault hoặc thiết bị | Dùng truy dấu credential cần thu hồi hoặc xoay vòng |
+| Key | Where it lives | Notes |
+| --- | --- | --- |
+| `identityId` | IAM/Identity registry | Represents a governed person/entity, not a machine |
+| `personId` | HRIS | Links to HR source; may differ from `identityId` |
+| `accountId` | IdP or application | Authenticated and authorized account |
+| `assetId` | IT Asset Management (ITAM) / CMDB | Asset and organizational ownership tracking ID |
+| `serialNumber` | Manufacturer/device | Physical identification; does not prove device trust |
+| `mdmDeviceId` | MDM/UEM | Enrolled device identifier in the management platform |
+| `deviceRegistrationId` | IdP/registered device | Supports trust and conditional access depending on platform |
+| `certificateId` / `keyId` | PKI, VPN, vault, or device | Tracks credentials requiring revocation or rotation |
 
-Bảng ánh xạ giữa identity, account, custodian, asset và thông tin enrollment cần được duy trì. Ví dụ trong dữ liệu mẫu sau, một thiết bị gắn với tài sản và người nhận:
+Mappings across identity, account, custodian, asset, and enrollment records must be maintained. In the following sample data, a device is linked to an asset and assignee:
 
 ```json
 {
@@ -103,53 +103,53 @@ Bảng ánh xạ giữa identity, account, custodian, asset và thông tin enrol
 }
 ```
 
-Đây là **schema minh họa** cho quản trị nội bộ, không phải một chuẩn MDM/SCIM bắt buộc.
+This is an **illustrative schema** for internal governance, not a mandatory MDM/SCIM standard.
 
-### 2.1. Thiết bị và account không phải quan hệ một–một
+### 2.1. Devices and Accounts Are Not One-to-One
 
-Một nhân viên có thể sở hữu laptop công ty, điện thoại BYOD và security key. Một laptop dùng chung tại cửa hàng có thể do nhiều nhân viên đăng nhập ở các ca khác nhau. Máy ảo hoặc thiết bị chạy job có thể thuộc về một **workload identity** hơn là một người.
+One employee may hold a corporate laptop, a BYOD phone, and a security key. A shared retail laptop may be logged into by multiple employees across shifts. A virtual machine or job-runner device may belong to a **workload identity** rather than a person.
 
-Vì vậy, trước khi khóa/wipe/reassign, hệ thống cần xác định:
+Accordingly, before locking, wiping, or reassigning, the system must determine:
 
-1. Thiết bị thuộc quyền sở hữu của ai?
-2. Ai đang là custodian, ai là user hiện hành?
-3. Thiết bị có dùng chung với người khác không?
-4. Có những account và credential doanh nghiệp nào hiện hữu?
-5. Các quyền/kênh truy cập nào phụ thuộc device trust?
-6. Có bản ghi tài sản và bằng chứng liên kết đủ tin cậy không?
+1. Who owns the device?
+2. Who is the custodian, and who are current users?
+3. Is the device shared with other people?
+4. What corporate accounts and credentials exist on it?
+5. Which permissions/access channels depend on device trust?
+6. Are asset records and linkage evidence sufficiently reliable?
 
-Chặn account của Leaver là thao tác theo **identity**. Xóa sạch máy là thao tác theo **thiết bị**, có thể ảnh hưởng những người khác và dữ liệu cần bảo tồn.
+Blocking a Leaver's account operates on an **identity**. Wiping a machine operates on a **device**, which can impact other users and data needing preservation.
 
-## 3. Các loại thiết bị và phạm vi thu hồi
+## 3. Device Types and Revocation Scope
 
-| Loại | Đặc điểm | Hướng xử lý khi Leaver |
-|---|---|---|
-| **Laptop/desktop công ty cấp** | Tổ chức sở hữu và thường quản lý bằng MDM/UEM | Nhận lại tài sản, khóa truy cập, bảo toàn dữ liệu cần thiết, sanitize/reimage theo chính sách |
-| **Điện thoại công ty cấp** | Có SIM/eSIM, ứng dụng và dữ liệu doanh nghiệp | Thu hồi máy/SIM, ngắt token, quản lý dữ liệu và reset khi được phép |
-| **BYOD (thiết bị cá nhân)** | Người dùng sở hữu máy; doanh nghiệp chỉ quản lý phạm vi đã thỏa thuận | Gỡ managed profile/container, enterprise apps, credential và quyền truy cập; tránh xóa dữ liệu cá nhân |
-| **Thiết bị dùng chung/kiosk** | Nhiều người sử dụng | Thu hồi session/credential của Leaver; không phá hoạt động người dùng khác |
-| **Thiết bị ngoại tuyến/thất lạc** | Không nhận được lệnh quản trị từ xa | Cắt quyền phía server, đánh dấu ngoại lệ, theo dõi/điều tra; không coi lệnh wipe đã thực thi |
-| **Thẻ bảo mật/MFA key** | Thiết bị xác thực vật lý, có thể lưu khóa riêng | Thu hồi đăng ký authenticator và thu lại tài sản nếu thuộc tổ chức |
-| **USB/ổ lưu trữ di động** | Có thể giữ dữ liệu không qua mạng | Thu hồi, kiểm tra/tiêu hủy dữ liệu theo chính sách tài sản |
-| **Thiết bị đặc quyền hoặc production** | Có SSH key, certificate, quyền quản trị nhạy cảm | Thu hồi ưu tiên cao, xem xét forensics và kiểm soát quyền/token riêng |
+| Type | Characteristics | Handling approach during Leaver |
+| --- | --- | --- |
+| **Corporate laptop/desktop** | Organization-owned and usually managed via MDM/UEM | Reclaim asset, block access, preserve necessary data, sanitize/reimage per policy |
+| **Corporate phone** | Contains SIM/eSIM, corporate apps and data | Retrieve device/SIM, cut tokens, manage data, and reset when permitted |
+| **BYOD (personal device)** | User owns hardware; org manages only agreed scope | Remove managed profile/container, enterprise apps, credentials, and access; avoid deleting personal data |
+| **Shared/kiosk device** | Used by multiple people | Revoke Leaver's sessions/credentials; do not disrupt other users' operations |
+| **Offline/lost device** | Cannot receive remote management commands | Cut server-side access, flag exception, monitor/investigate; never treat queued wipe as executed |
+| **Security key/MFA token** | Physical authenticator, potentially holding private keys | Revoke authenticator registration and reclaim asset if org-owned |
+| **USB/removable storage** | May hold offline data | Reclaim, inspect/destroy data per asset policy |
+| **Privileged or production device** | Holds SSH keys, certificates, sensitive admin access | High-priority retrieval; consider forensics and separate token/permission controls |
 
-**BYOD cần cách tiếp cận khác thiết bị doanh nghiệp.** Khi offboarding, chỉ thực hiện biện pháp quản lý dữ liệu công việc trong phạm vi chính sách, sự đồng ý và khả năng kỹ thuật; “xóa toàn bộ điện thoại cá nhân” không phải bước mặc định của Leaver.
+**BYOD requires a different approach than corporate devices.** During offboarding, manage work data only within policy, consent, and technical capability; "full-wiping a personal phone" is not a default Leaver step.
 
-### 3.1. MDM, UEM và EDR có vai trò khác nhau
+### 3.1. MDM, UEM, and EDR Have Distinct Roles
 
-- **MDM (Mobile Device Management):** quản lý enrollment, cấu hình, profile, ứng dụng và một số lệnh lock/wipe của thiết bị được hỗ trợ.
-- **UEM (Unified Endpoint Management):** quản lý nhiều loại endpoint, hệ điều hành, cấu hình và khả năng tuân thủ.
-- **EDR (Endpoint Detection and Response):** giám sát/dò tìm mối đe dọa và hỗ trợ phản ứng trên endpoint, tùy sản phẩm.
-- **ITAM/CMDB:** quản lý vòng đời tài sản, người được giao, tình trạng, bàn giao và tái cấp phát.
-- **IdP/Conditional Access:** đánh giá account, device posture, registration và điều kiện truy cập; có thể từ chối đăng nhập từ thiết bị không còn tin cậy.
+- **MDM (Mobile Device Management):** manages enrollment, configuration, profiles, apps, and certain lock/wipe commands for supported devices.
+- **UEM (Unified Endpoint Management):** manages diverse endpoints, OSes, configurations, and compliance posture.
+- **EDR (Endpoint Detection and Response):** monitors/detects threats and supports endpoint response, depending on product.
+- **ITAM/CMDB:** manages asset lifecycle, assignees, condition, handover, and reallocation.
+- **IdP/Conditional Access:** evaluates accounts, device posture, registration, and access conditions; can deny logins from untrusted devices.
 
-Những hệ thống này thường kết hợp, nhưng **MDM gửi lệnh wipe** không tương đương **ITAM ghi nhận đã thu máy**, và **EDR isolation** không tương đương đã thu hồi token ở ứng dụng.
+These systems often work together, yet **MDM sending a wipe command** is not equivalent to **ITAM confirming device return**, and **EDR isolation** is not equivalent to revoking application tokens.
 
-## 4. Điểm kích hoạt và thời điểm thực hiện
+## 4. Triggers and Execution Timing
 
-Nguồn có thẩm quyền cho Leaver thường là **HRIS** hoặc hệ thống quản lý hợp đồng/đối tác. Sự kiện cung cấp thông tin như `personId`, trạng thái kết thúc, `effectiveAt` và loại kết thúc. Không nên tự xác định mốc khóa từ ngày cuối cùng ghi trong email hoặc thời điểm ticket được mở.
+The authoritative source for Leaver is typically **HRIS** or a contractor/partner management system. Events supply `personId`, termination status, `effectiveAt`, and termination category. Do not derive lock timing solely from a last day mentioned in an email or when a ticket was opened.
 
-Ví dụ event nội bộ:
+Illustrative internal event:
 
 ```json
 {
@@ -163,27 +163,27 @@ Ví dụ event nội bộ:
 }
 ```
 
-Đây là định dạng **minh họa**, không phải schema HR chuẩn. Thông tin lý do nghỉ việc chỉ nên được chia sẻ với hệ thống và người có nhu cầu hợp pháp; IAM thường chỉ cần điều kiện kết thúc, độ ưu tiên và thời điểm có hiệu lực.
+This format is **illustrative**, not a standard HR schema. Termination reasons should only be shared with systems and personnel having a legitimate need; IAM usually needs only termination condition, priority, and effective timestamp.
 
-### 4.1. Offboarding thông thường và offboarding khẩn cấp
+### 4.1. Standard Offboarding vs. Urgent Offboarding
 
-| Tình huống | Thứ tự ưu tiên | Điểm cần chú ý |
-|---|---|---|
-| **Nghỉ việc theo kế hoạch** | Chuẩn bị checklist, lịch bàn giao tài sản/dữ liệu; cắt quyền đúng thời điểm | Không kích hoạt quyền vượt thời điểm; không xóa trước khi xử lý dữ liệu hợp lệ |
-| **Chấm dứt truy cập khẩn cấp** | Cắt quyền phía server và credential/token ưu tiên cao | Có thể phong tỏa/giữ thiết bị để điều tra; phối hợp HR, Security, Legal |
-| **Nhà thầu hết hạn** | Thu hồi quyền tại ngày hết hạn, thiết bị được mượn và tài khoản đối tác | Không giả định HRIS nhân viên là nguồn cho nhà thầu |
-| **Thiết bị thất lạc trong lúc nghỉ** | Đánh dấu mất, khóa trust/credential, điều tra dữ liệu | Wipe nếu được phép và có thể thực thi; xác minh server-side revocation |
-| **Nghỉ tạm hoặc chuyển vị trí** | Điều chỉnh theo chính sách Mover/Suspend | Không mặc định sanitize/xóa máy nếu vẫn là tài sản đang sử dụng hợp lệ |
+| Scenario | Priority order | Key considerations |
+| --- | --- | --- |
+| **Planned departure** | Prepare checklist, asset/data handover schedule; cut access at exact cutoff | Do not keep access past cutoff; do not wipe before valid data handling |
+| **Urgent access termination** | High-priority server-side access, credential, and token cutoff | May quarantine/preserve device for investigation; coordinate HR, Security, Legal |
+| **Contractor expiration** | Revoke permissions on expiry date, loaned devices, and partner accounts | Do not assume employee HRIS is the contractor source |
+| **Device lost during departure** | Flag lost, lock trust/credentials, investigate data | Wipe if permitted and feasible; verify server-side revocation |
+| **Temporary leave or role change** | Adjust per Mover/Suspend policy | Do not default to sanitizing/wiping if device remains in valid use |
 
-Mốc **thu hồi truy cập** và mốc **bàn giao vật lý** có thể khác nhau. Ví dụ nhân viên làm việc từ xa phải gửi laptop qua vận chuyển sau ngày kết thúc; IAM vẫn cần chặn truy cập đúng thời điểm, không đợi máy về kho.
+The **access revocation** timestamp and **physical return** timestamp can differ. For instance, a remote employee may ship their laptop back the week after termination; IAM must still block access at the cutoff without waiting for the machine to arrive at the warehouse.
 
-### 4.2. Leaver event có thể bị sửa/hủy
+### 4.2. Leaver Events Can Be Modified or Canceled
 
-Sự kiện có thể đến sớm, được cập nhật ngày hiệu lực hoặc bị hủy vì gia hạn hợp đồng. Workflow cần version/idempotency và kiểm tra trạng thái hiện tại trước thao tác nhạy cảm. Một event Leaver cũ không được tự thực thi wipe nếu hợp đồng đã được gia hạn và owner có thẩm quyền đã xác nhận thay đổi.
+Events may arrive early, have their effective dates modified, or be canceled upon contract extension. Workflows need versioning/idempotency and current-state checks before sensitive actions. A stale Leaver event must never auto-execute a wipe if the contract was extended and an authoritative owner confirmed the change.
 
-Ngược lại, khi thời điểm cắt quyền đã đến, việc người dùng **chưa trả máy** không phải lý do để chờ thu hồi đăng nhập.
+Conversely, once the access cutoff arrives, the user **not yet returning the laptop** is no reason to delay revoking login.
 
-## 5. Một workflow thu hồi thiết bị có thể kiểm toán
+## 5. An Auditable Device Revocation Workflow
 
 ```mermaid
 sequenceDiagram
@@ -195,332 +195,332 @@ sequenceDiagram
     participant APP as VPN / SaaS / Cloud
     participant AUD as Audit / Reconciliation
 
-    HR->>IAM: Leaver event + mốc hiệu lực + phiên bản
-    IAM->>IAM: Xác minh identity, account, thiết bị liên kết
-    IAM->>IT: Mở checklist nhận tài sản và xử lý dữ liệu
-    IAM->>IDP: Disable account, revoke sessions/credentials phù hợp
-    IAM->>APP: Thu hồi local access, API key, VPN và role
-    IAM->>MDM: Cập nhật device trust, thu hồi enroll/certificate có kiểm soát
-    MDM-->>IAM: Trạng thái yêu cầu và kết quả thiết bị
-    IT->>IT: Tiếp nhận, đối chiếu assetId, bàn giao dữ liệu
-    IT->>MDM: Sanitize/reimage khi đủ điều kiện
-    IT-->>IAM: Biên bản tài sản, tình trạng dữ liệu
-    IDP-->>AUD: Trạng thái tài khoản/phiên
-    APP-->>AUD: Trạng thái quyền thực tế
-    MDM-->>AUD: Trạng thái lệnh/device registration
-    IAM->>AUD: Đối soát, ngoại lệ và đóng nhiệm vụ
+    HR->>IAM: Leaver event + effective time + version
+    IAM->>IAM: Verify identity, accounts, linked devices
+    IAM->>IT: Open asset return and data handling checklist
+    IAM->>IDP: Disable account, revoke appropriate sessions/credentials
+    IAM->>APP: Revoke local access, API keys, VPN, and roles
+    IAM->>MDM: Update device trust, revoke enrollment/certs safely
+    MDM-->>IAM: Request status and device outcomes
+    IT->>IT: Receive, match assetId, hand over data
+    IT->>MDM: Sanitize/reimage when eligible
+    IT-->>IAM: Asset receipt, data handling status
+    IDP-->>AUD: Account/session status
+    APP-->>AUD: Actual permission status
+    MDM-->>AUD: Command/device registration status
+    IAM->>AUD: Reconcile, track exceptions, close tasks
 ```
 
-Đây là **luồng tham khảo**. Một số thao tác có thể chạy song song; thứ tự sanitize/wipe phụ thuộc retention, legal hold, thiết bị có thuộc tổ chức hay không và dữ liệu đã được chuyển giao hợp lệ chưa.
+This is a **reference flow**. Some operations can run in parallel; sanitize/wipe timing depends on retention, legal hold, whether the device is org-owned, and whether data has been legitimately transferred.
 
-### 5.1. Những bước cụ thể
+### 5.1. Concrete Steps
 
-1. **Nhận và xác minh event:** kiểm tra nguồn HR/contractor, ID, trạng thái, thời điểm, version và trường hợp khẩn cấp.
-2. **Xác định identity/account:** lấy account IdP, SaaS, VPN, cloud và tài khoản đặc quyền đã liên kết; tránh chỉ dựa vào email.
-3. **Lập danh mục thiết bị:** dùng ITAM/CMDB, MDM/UEM, IdP device registration và dữ liệu giao nhận để tìm thiết bị có thể liên quan.
-4. **Đánh giá loại sở hữu:** doanh nghiệp, BYOD, dùng chung, nhà thầu mượn hoặc đang thất lạc.
-5. **Thu hồi truy cập phía server:** chặn account, reset/thu hồi credential cần thiết, chặn device trust, VPN, Wi-Fi và các đường truy cập độc lập.
-6. **Xử lý session/token:** áp dụng cơ chế revoke/sign-out theo từng IdP/app, đánh giá lifetime token, refresh token và cookie session.
-7. **Thu hồi tài sản vật lý:** theo dõi yêu cầu trả, bàn giao cho đúng người, đối chiếu asset ID/serial và ghi tình trạng thực tế.
-8. **Xử lý dữ liệu:** sao lưu hoặc chuyển giao dữ liệu doanh nghiệp có thẩm quyền; bảo toàn chứng cứ/retention khi cần.
-9. **Quản lý endpoint:** selective wipe, retire, unenroll, reset/reimage/sanitize hoặc giữ máy ở khu bảo quản theo quyết định.
-10. **Đối soát và đóng:** đọc lại account/role/device status, đối chiếu tài sản, ghi ngoại lệ và trách nhiệm cho phần chưa hoàn tất.
+1. **Receive and verify event:** inspect HR/contractor source, ID, status, timestamp, version, and urgency.
+2. **Identify identity/accounts:** retrieve linked IdP, SaaS, VPN, cloud, and privileged accounts; avoid relying solely on email.
+3. **Inventory devices:** use ITAM/CMDB, MDM/UEM, IdP device registrations, and issuance logs to find potentially linked devices.
+4. **Assess ownership type:** corporate, BYOD, shared, contractor-loaned, or lost.
+5. **Revoke server-side access:** block accounts, reset/revoke required credentials, block device trust, VPN, Wi-Fi, and independent paths.
+6. **Handle sessions/tokens:** execute IdP/app revoke/sign-out mechanisms; assess token lifetimes, refresh tokens, and session cookies.
+7. **Reclaim physical assets:** track return requests, hand over to authorized personnel, match asset ID/serial, and record actual condition.
+8. **Handle data:** back up or transfer authorized business data; preserve evidence/retention where required.
+9. **Manage endpoints:** selective wipe, retire, unenroll, reset/reimage/sanitize, or retain in quarantine per decision.
+10. **Reconcile and close:** read back account/role/device state, reconcile assets, and record exceptions and accountability for incomplete items.
 
-Một kết quả “IT nhận máy” không nên tự động đóng những nhiệm vụ revoke token, thiết bị BYOD và quyền ứng dụng.
+An "IT received device" outcome must not automatically close token-revocation, BYOD, or application-permission tasks.
 
-## 6. Ngắt truy cập của thiết bị tại IdP và hệ thống đích
+## 6. Cutting Device Access at IdP and Target Systems
 
-### 6.1. Thu hồi account và quyền trước khi xử lý máy
+### 6.1. Revoke Accounts and Permissions Before Processing Hardware
 
-Trong Leaver, điều quan trọng là cắt những đường mà người đó có thể dùng để tiếp tục truy cập từ bất kỳ thiết bị nào. IAM cần phối hợp:
+During Leaver, the priority is cutting paths the person could use to continue accessing resources from any device. IAM must coordinate:
 
-- **IdP:** disable account, thu hồi các phiên và refresh token theo khả năng nền tảng; kiểm tra cơ chế đăng nhập dự phòng.
-- **SSO/SAML/OIDC:** đánh giá session ở IdP và ứng dụng; một số ứng dụng duy trì phiên độc lập sau đăng nhập SSO.
-- **SCIM/connector:** cập nhật `active=false` hoặc thu hồi group/role tại app hỗ trợ; cần readback.
-- **VPN/Zero Trust Network Access:** thu hồi entitlement/kết nối, chứng chỉ hoặc thiết bị hợp lệ; kiểm tra kết nối đang mở.
-- **Wi-Fi/802.1X:** thu hồi chứng chỉ tài khoản hoặc thiết bị khi phù hợp; kiểm tra chính sách NAC và credential cache.
-- **Cloud và developer tools:** vô hiệu hóa personal access token, API key, SSH key, service principal bị người dùng nắm giữ trái chính sách.
-- **PAM/privileged access:** khóa đường quản trị, thu hồi phiên/credential đặc quyền và kiểm tra tài khoản khẩn cấp liên quan.
+- **IdP:** disable account, revoke sessions and refresh tokens per platform capabilities; check fallback login mechanisms.
+- **SSO/SAML/OIDC:** evaluate sessions at both IdP and apps; some apps maintain independent sessions post-SSO login.
+- **SCIM/connectors:** set `active=false` or revoke groups/roles in supporting apps; read back state.
+- **VPN/Zero Trust Network Access:** revoke entitlements/connections, certificates, or valid device bindings; check active tunnels.
+- **Wi-Fi/802.1X:** revoke user or device certificates where appropriate; inspect NAC policies and credential caches.
+- **Cloud and developer tools:** disable personal access tokens, API keys, SSH keys, and service principals held by the user against policy.
+- **PAM/privileged access:** lock admin paths, revoke privileged sessions/credentials, and review related emergency accounts.
 
-**Không dựa hoàn toàn vào thao tác khóa IdP account.** Một ứng dụng có login local, token API riêng hoặc phiên đã được thiết lập có thể tiếp tục cho truy cập nếu chưa có biện pháp tương ứng.
+**Do not rely exclusively on locking the IdP account.** An app with local login, dedicated API tokens, or an established session can keep granting access unless corresponding measures run.
 
-### 6.2. Thay đổi device trust
+### 6.2. Changing Device Trust
 
-Nhiều tổ chức dùng thiết bị “managed/compliant” để tăng mức tin cậy khi truy cập. Khi Leaver, có thể cần:
+Many organizations use "managed/compliant" device posture to raise access trust. During Leaver, it may be necessary to:
 
-- Xóa hoặc vô hiệu hóa liên kết thiết bị với account đã nghỉ.
-- Gỡ enrollment/registration nếu chính sách và trạng thái tài sản cho phép.
-- Thu hồi hoặc ngăn phát hành **device certificate** dùng cho VPN/Wi-Fi/mTLS.
-- Đưa thiết bị vào nhóm không được phép truy cập hệ thống nội bộ.
-- Vô hiệu hóa conditional access exception dành cho người dùng hoặc thiết bị cũ.
-- Loại khỏi chính sách cấp quyền đặc biệt đã được trao tạm thời.
+- Remove or disable the link between the device and the departed account.
+- Remove enrollment/registration if policy and asset status allow.
+- Revoke or block issuance of **device certificates** used for VPN/Wi-Fi/mTLS.
+- Place the device into a group denied access to internal systems.
+- Disable conditional access exceptions granted for the user or old device.
+- Remove from special-privilege policies granted temporarily.
 
-**Không xóa quản lý thiết bị quá sớm** khi vẫn cần MDM gửi lệnh khóa/wipe, thu thập thông tin cuối hoặc lưu chứng cứ. Cần sắp thứ tự thao tác tùy nền tảng: ví dụ chặn truy cập phía server trước, hoàn tất lệnh được phép khi máy online, rồi mới retire/unenroll.
+**Do not remove device management too early** while MDM still needs to send lock/wipe commands, collect final telemetry, or preserve evidence. Sequence actions by platform: typically block server-side access first, complete permitted commands while online, and retire/unenroll afterward.
 
-### 6.3. Token/session không phải lúc nào cũng bị thu hồi tức thì
+### 6.3. Tokens and Sessions Are Not Always Immediately Revocable
 
-Một access token có thể tự xác minh offline bằng chữ ký và tiếp tục hợp lệ tới khi hết hạn, tùy kiến trúc. Thu hồi refresh token hoặc session ở IdP không luôn thu hồi được token đã cấp trong ứng dụng khác.
+An access token may verify offline by signature and remain valid until expiry, depending on architecture. Revoking refresh tokens or IdP sessions does not always revoke tokens already issued within other apps.
 
-Biện pháp cần xem xét theo hệ thống:
+Measures to review per system:
 
-| Đối tượng | Cách xử lý | Giới hạn cần biết |
-|---|---|---|
-| IdP session | Sign-out/revoke sessions theo khả năng | Không chắc cắt app-local session |
-| Refresh token | Revoke hoặc làm mất hiệu lực theo nền tảng | Access token cũ có thể còn hiệu lực |
-| Access token/JWT | API introspection/denylist, TTL ngắn hoặc cơ chế revocation được hỗ trợ | JWT tự xác minh có thể sống tới `exp` |
-| API key/personal access token | Disable/revoke tại issuer hoặc ứng dụng đích | Có thể được lưu trên nhiều thiết bị |
-| SSH key/certificate | Gỡ public key, thu hồi certificate, cập nhật trust | Phải kiểm tra các máy chủ và cache liên quan |
-| VPN/Wi-Fi session | Ngắt phiên/quyền hoặc revoke certificate | Thiết bị đang offline có thể vẫn giữ chứng cứ/khóa |
-| Passkey/MFA authenticator | Gỡ đăng ký factor/credential theo IdP | Có thể cần recovery và kiểm soát account trước khi thay đổi |
+| Object | Handling method | Known limitations |
+| --- | --- | --- |
+| IdP sessions | Sign out/revoke sessions as supported | Does not guarantee cutting app-local sessions |
+| Refresh tokens | Revoke or invalidate per platform | Old access tokens may stay valid |
+| Access tokens/JWTs | API introspection/denylist, short TTL, or supported revocation | Self-verifying JWTs can live until `exp` |
+| API keys/personal access tokens | Disable/revoke at issuer or target app | May be stored across multiple devices |
+| SSH keys/certificates | Remove public keys, revoke certs, update trust | Must inspect all relevant servers and caches |
+| VPN/Wi-Fi sessions | Drop sessions/rights or revoke certificates | Offline devices may retain certs/keys locally |
+| Passkeys/MFA authenticators | Unregister factors/credentials at IdP | May require recovery and account controls before changing |
 
-Mục tiêu là **không còn đường truy cập được phép ngoài chính sách**, kể cả khi thiết bị chưa về tổ chức.
+The goal is **no authorized access path remaining outside policy**, even before the device returns to the organization.
 
-## 7. MDM/UEM: lock, retire, wipe và unenroll
+## 7. MDM/UEM: Lock, Retire, Wipe, and Unenroll
 
-Các hệ thống quản lý endpoint có thể hỗ trợ nhiều thao tác khác nhau; tên gọi và hành vi thay đổi theo nhà cung cấp, OS và loại enrollment.
+Endpoint management systems support different operations; names and behaviors vary across vendors, OSes, and enrollment types.
 
-| Thao tác | Ý định | Khi nào phù hợp | Điều kiện kiểm tra |
-|---|---|---|---|
-| **Lock** | Khóa màn hình hoặc hạn chế sử dụng | Thiết bị công ty cần bảo vệ nhanh | Lệnh đã thực sự thực thi? Có thể bypass offline không? |
-| **Selective wipe / Remove work data** | Xóa container/profile/apps và dữ liệu công việc | BYOD hoặc thiết bị có dữ liệu trộn | Chỉ đúng dữ liệu thuộc phạm vi quản lý |
-| **Retire / Unenroll** | Chấm dứt quản lý thiết bị | Thiết bị trả về, chuyển chủ hoặc BYOD rời chính sách | Không làm mất khả năng gửi lệnh cần thiết trước đó |
-| **Full wipe / Factory reset** | Xóa dữ liệu/khôi phục thiết bị | Tài sản doanh nghiệp, đã hoàn tất retention/handover | Có thẩm quyền, đúng asset ID, không còn legal hold |
-| **Reimage / Reprovision** | Cài đặt lại hệ thống để cấp phát tiếp | Laptop công ty sau khi kiểm tra/xử lý dữ liệu | Đã loại credential/khóa người cũ và cấu hình sạch |
-| **EDR isolate** | Hạn chế giao tiếp mạng để điều tra sự cố | Có dấu hiệu xâm nhập hoặc cần containment | Phối hợp IR, bảo toàn chứng cứ, không tự thay thế revocation |
+| Operation | Intent | When appropriate | Verification conditions |
+| --- | --- | --- | --- |
+| **Lock** | Lock screen or restrict usage | Corporate device needing quick protection | Did command actually execute? Can it be bypassed offline? |
+| **Selective wipe / Remove work data** | Erase managed container/profile/apps and work data | BYOD or mixed-data devices | Only managed-scope data removed |
+| **Retire / Unenroll** | End device management | Returned, transferred, or offboarded BYOD devices | Does not remove ability to run needed prior commands |
+| **Full wipe / Factory reset** | Erase data/reset device | Corporate asset after retention/handover completion | Authorized, exact asset ID, no active legal hold |
+| **Reimage / Reprovision** | Reinstall OS for reissue | Corporate laptop after data inspection/handling | Old user credentials/keys removed and clean config applied |
+| **EDR isolate** | Restrict network comms for incident investigation | Signs of compromise or containment needed | Coordinate IR, preserve evidence; does not replace revocation |
 
-**Gửi lệnh ≠ thiết bị đã thực hiện.** MDM có thể báo `PENDING` khi máy ngoại tuyến. Lệnh wipe chỉ nên đánh dấu `VERIFIED` khi có bằng chứng đủ tin cậy từ nền tảng/thiết bị và các điều kiện xác minh bổ sung theo chính sách.
+**Command sent ≠ device executed.** MDM may report `PENDING` while a machine is offline. A wipe command should be marked `VERIFIED` only upon sufficiently trustworthy evidence from the platform/device and additional policy checks.
 
-### 7.1. BYOD: ưu tiên thu hồi quyền và dữ liệu công việc
+### 7.1. BYOD: Prioritize Revoking Access and Work Data
 
-Ví dụ nhân viên sử dụng điện thoại cá nhân có một managed work profile. Sau Leaver:
+For example, an employee uses a personal phone with a managed work profile. Post-Leaver:
 
-1. IAM khóa account và thu hồi phiên/credential doanh nghiệp.
-2. IdP và ứng dụng chặn truy cập theo điều kiện tài khoản, quyền và device posture.
-3. MDM/UEM thực hiện **selective wipe** hoặc gỡ work profile theo khả năng và chính sách đã thỏa thuận.
-4. Xác minh dữ liệu và ứng dụng quản lý đã bị xóa trong phạm vi cho phép; nếu thiết bị ngoại tuyến thì giữ ngoại lệ.
-5. Chấm dứt enrollment/quan hệ quản lý theo quy trình, không xóa ảnh, tin nhắn hay ứng dụng riêng của chủ thiết bị.
+1. IAM locks accounts and revokes corporate sessions/credentials.
+2. IdP and apps block access via account, permission, and device posture conditions.
+3. MDM/UEM runs **selective wipe** or removes the work profile per agreed enrollment and policy.
+4. Verify managed data and apps were removed within permitted scope; if offline, retain an exception.
+5. Terminate enrollment/management cleanly without deleting the owner's personal photos, messages, or personal apps.
 
-Nếu thiết bị cá nhân chưa từng enrollment, tổ chức có thể không có khả năng xóa dữ liệu cục bộ. Khi đó cần ưu tiên revoke token và server-side access, hạn chế đồng bộ/export từ trước và xử lý rủi ro dữ liệu đã tải xuống qua chính sách.
+If a personal device was never enrolled, the organization may lack local wipe capability. Prioritize revoking tokens and server-side access, restrict sync/export proactively beforehand, and manage downloaded-data risks via policy.
 
-### 7.2. Corporate-owned: bảo toàn dữ liệu trước khi xóa
+### 7.2. Corporate-Owned: Preserve Data Before Wiping
 
-Với laptop công ty, một quy trình có thể gồm:
+For a corporate laptop, a workflow may include:
 
-- Xác nhận thiết bị và tính toàn vẹn vật lý.
-- Phân loại dữ liệu doanh nghiệp cần bàn giao.
-- Chuyển ownership tài liệu/tài khoản kinh doanh có phê duyệt.
-- Giữ chứng cứ khi có sự cố, tranh chấp hoặc yêu cầu pháp lý.
-- Xác nhận điều kiện xóa dữ liệu và tiêu chuẩn sanitization của tổ chức.
-- Thực hiện wipe/reimage hoặc phương thức xử lý dữ liệu phù hợp.
-- Kiểm tra không còn profile, credential, token hoặc thông tin người dùng cũ trước tái cấp phát.
-- Cập nhật ITAM, MDM, IdP registration và biên bản xử lý.
+- Confirm device identity and physical integrity.
+- Classify corporate data needing handover.
+- Transfer ownership of business documents/accounts with approval.
+- Preserve evidence in case of incidents, disputes, or legal obligations.
+- Confirm wipe eligibility and organizational sanitization standards.
+- Perform wipe/reimage or approved data disposition method.
+- Verify no old profiles, credentials, tokens, or user data remain before reallocation.
+- Update ITAM, MDM, IdP registrations, and handling records.
 
-Đừng chỉ tạo tài khoản Windows/macOS mới rồi xem laptop đã sạch. Dữ liệu còn lưu ở ổ đĩa, trình duyệt, ứng dụng local hoặc vùng cache có thể vẫn tiếp cận được.
+Never just create a new Windows/macOS user account and consider a laptop clean. Data left on disk, in browsers, local apps, or caches may remain accessible.
 
-## 8. Thiết bị ngoại tuyến, thất lạc và không nhận được lệnh
+## 8. Offline, Lost, and Unresponsive Devices
 
-Một thách thức quan trọng của Leaver là thiết bị **không kết nối mạng** hoặc người dùng không trả máy. Không thể lấy kết quả “wipe thành công” từ việc chỉ bấm gửi lệnh trong console.
+A major Leaver challenge is devices that are **disconnected from the network** or unreturned by users. You cannot infer "wipe succeeded" merely from clicking send in a console.
 
-Một chiến lược thường gồm:
+A typical strategy includes:
 
-1. Đánh dấu thiết bị `OFFLINE`, `LOST`, `UNRETURNED` hoặc trạng thái tài sản phù hợp.
-2. Cắt ngay **server-side access** của identity và credential có thể dùng từ máy.
-3. Thu hồi chứng chỉ, profile trust, VPN, token và khóa liên quan theo mức rủi ro.
-4. Gửi lệnh quản trị nếu được phép; lưu trạng thái `QUEUED` và hạn xử lý, không giả định đã đến thiết bị.
-5. Dùng mã hóa ổ đĩa, kho khóa phần cứng và chính sách bảo vệ dữ liệu đã triển khai trước đó làm lớp giảm thiểu rủi ro.
-6. Phối hợp Security/ITAM/HR/Legal để tìm lại thiết bị, đánh giá khả năng lộ dữ liệu và lập biên bản ngoại lệ.
-7. Khi thiết bị quay lại online hoặc được nhận lại, xác minh trạng thái lệnh, dữ liệu và xử lý tiếp.
+1. Mark the device `OFFLINE`, `LOST`, `UNRETURNED`, or an appropriate asset status.
+2. Immediately cut **server-side access** for identities and credentials usable from the device.
+3. Revoke related certificates, trust profiles, VPN, tokens, and keys per risk tier.
+4. Queue administrative commands if permitted; store `QUEUED` status and deadline without assuming delivery.
+5. Rely on full-disk encryption, hardware keystores, and pre-deployed data protection policies as risk-mitigation layers.
+6. Coordinate Security/ITAM/HR/Legal to recover the device, assess data-exposure risk, and log exceptions.
+7. When the device comes back online or is recovered, verify command status, data, and complete handling.
 
-### 8.1. Mã hóa thiết bị và việc thu hồi truy cập
+### 8.1. Device Encryption and Access Revocation
 
-Mã hóa toàn bộ ổ đĩa giảm rủi ro khi máy bị mất hoặc tắt, nhưng không bảo đảm an toàn nếu người không được phép vẫn biết PIN/mật khẩu hoặc thiết bị đang mở khóa. Tương tự, thu hồi network access không tự xóa bản sao dữ liệu đã lưu offline.
+Full-disk encryption mitigates risk when a machine is lost or powered off, but does not guarantee safety if an unauthorized person knows the PIN/password or the machine is unlocked. Similarly, revoking network access does not delete offline local data copies.
 
-**Tách rủi ro truy cập từ xa và rủi ro lộ dữ liệu cục bộ** để quản lý và báo cáo chính xác.
+**Separate remote-access risk from local-data-exposure risk** for accurate management and reporting.
 
-### 8.2. Khi nghi ngờ sự cố bảo mật
+### 8.2. When a Security Incident Is Suspected
 
-Nếu có dấu hiệu rò rỉ dữ liệu, mã độc hoặc thao túng hệ thống, cần phối hợp Incident Response (IR) trước khi wipe. Xóa máy ngay có thể phá hủy log và chứng cứ cần cho điều tra. Tùy mức rủi ro, Security có thể yêu cầu cách ly thiết bị, bảo toàn ảnh đĩa/log và chuỗi lưu giữ chứng cứ (**chain of custody**) trước khi sanitize.
+If data leakage, malware, or tampering is suspected, coordinate with Incident Response (IR) before wiping. Wiping immediately can destroy logs and forensic evidence. Depending on risk, Security may require isolating the device, preserving disk images/logs, and maintaining a **chain of custody** prior to sanitization.
 
-Đồng thời, cần chặn đường truy cập bên ngoài theo chính sách; không trì hoãn revoke account/token chỉ vì chưa thu được máy để giám định.
+At the same time, block external access paths per policy; do not delay revoking accounts/tokens just because the hardware has not yet been recovered for forensics.
 
-## 9. Quy trình nhận lại tài sản vật lý
+## 9. Physical Asset Retrieval Workflow
 
-Quy trình ITAM/Service Desk cần rõ người chịu trách nhiệm, thời điểm, kênh bàn giao và bằng chứng nhận lại.
+ITAM/Service Desk workflows need clear owners, timelines, return channels, and receipt evidence.
 
-### 9.1. Checklist khi nhận thiết bị
+### 9.1. Device Receipt Checklist
 
-| Nội dung kiểm tra | Dữ liệu cần ghi | Tại sao cần |
-|---|---|---|
-| **Định danh tài sản** | Asset tag, serial, model, MDM ID nếu có | Tránh nhận nhầm máy hoặc xử lý nhầm tài sản |
-| **Người đang giữ** | Custodian, nguồn xác nhận, bộ phận | Liên hệ đúng người, quy trách nhiệm |
-| **Phụ kiện** | Sạc, dock, SIM/eSIM, security key, ổ ngoài | Thu hồi đủ thiết bị do tổ chức cấp |
-| **Tình trạng vật lý** | Hỏng, thiếu, niêm phong, phụ kiện | Bảo trì, bồi hoàn hoặc điều tra theo chính sách |
-| **Dữ liệu cần giữ** | Owner dữ liệu, yêu cầu backup/handover | Tránh xóa nhầm dữ liệu doanh nghiệp |
-| **Trạng thái truy cập** | Account, token, VPN, certificate, device trust | Tách khỏi việc trả máy |
-| **Người nhận và thời gian** | Nhân viên IT/đơn vị vận chuyển, ký nhận | Audit và chain of custody khi cần |
-| **Trạng thái tái cấp phát** | Quarantine, sanitize, reimage, ready | Không cấp cho người mới trước khi xử lý sạch |
+| Inspection item | Data to record | Why it matters |
+| --- | --- | --- |
+| **Asset identification** | Asset tag, serial, model, MDM ID if any | Avoids receiving the wrong machine or misprocessing assets |
+| **Current holder** | Custodian, verification source, department | Contacts right person and assigns accountability |
+| **Accessories** | Charger, dock, SIM/eSIM, security key, external drive | Reclaims all org-issued equipment |
+| **Physical condition** | Damage, missing parts, tamper seals, accessories | Maintenance, reimbursement, or policy investigation |
+| **Data to retain** | Data owner, backup/handover requirements | Prevents accidental loss of corporate data |
+| **Access state** | Accounts, tokens, VPN, certificates, device trust | Kept separate from hardware return |
+| **Recipient and timestamp** | IT staff/courier, signature | Audit and chain of custody when needed |
+| **Reallocation status** | Quarantine, sanitize, reimage, ready | Prevents issuing to a newcomer before clean sanitization |
 
-Biên bản bàn giao nên gắn đúng `assetId` với yêu cầu Leaver, không chỉ liệt kê tên thiết bị chung chung.
+Handover receipts should bind the exact `assetId` to the Leaver request rather than listing generic device names.
 
-### 9.2. Nhân viên làm việc từ xa
+### 9.2. Remote Employees
 
-Tổ chức có thể gửi nhãn vận chuyển và yêu cầu trả thiết bị qua bưu cục. Quy trình cần phân biệt:
+Organizations may ship prepaid return labels and require courier returns. Workflows should distinguish:
 
-- **Requested:** đã gửi yêu cầu trả thiết bị.
-- **In transit:** có xác nhận vận chuyển.
-- **Received:** IT đã nhận và đối chiếu vật lý.
-- **Inspected:** đã kiểm tra asset, tình trạng và dữ liệu.
-- **Sanitized/Retired:** đã xử lý dữ liệu và đưa tài sản về trạng thái cuối.
+- **Requested:** return request sent.
+- **In transit:** carrier shipment confirmed.
+- **Received:** IT received and physically verified the asset.
+- **Inspected:** asset, condition, and data inspected.
+- **Sanitized/Retired:** data handled and asset moved to final disposition.
 
-Một mã vận đơn được tạo không có nghĩa tổ chức đã nhận tài sản. Trong lúc chờ, các biện pháp cắt truy cập phía server vẫn phải hoàn thành theo SLA an ninh.
+Generating a shipping tracking number does not mean the organization has received the asset. Meanwhile, server-side access-blocking controls must still complete within security SLAs.
 
-### 9.3. Thiết bị dùng chung
+### 9.3. Shared Devices
 
-Nếu Leaver từng sử dụng một máy dùng chung tại xưởng hoặc cửa hàng, không nên wipe cả máy nếu còn phục vụ người dùng khác. Nên:
+If a Leaver used a shared machine on a factory floor or retail counter, do not wipe the entire machine if it still serves other users. Instead:
 
-- Gỡ account/profile/session của người nghỉ trên máy.
-- Thu hồi credential, key và quyền đã gán cho cá nhân.
-- Kiểm tra dữ liệu cá nhân/doanh nghiệp liên quan được bảo quản đúng chính sách.
-- Giữ nguyên chức năng hợp pháp của các người dùng còn được phép.
-- Rà soát credential dùng chung để tránh người rời tổ chức tiếp tục biết mật khẩu/khóa dùng chung.
+- Remove the departing user's account/profile/sessions from the machine.
+- Revoke personally assigned credentials, keys, and permissions.
+- Verify relevant personal/business data is handled per policy.
+- Preserve legitimate functionality for remaining authorized users.
+- Review shared credentials so the departed person no longer knows shared passwords/keys.
 
-Tài khoản dùng chung vốn gây khó truy vết; khi có Leaver, có thể phải xoay vòng credential và cải thiện cơ chế quy trách nhiệm.
+Shared accounts hinder accountability; upon a Leaver, rotate shared credentials and improve individual attribution mechanisms.
 
-## 10. Bàn giao dữ liệu, retention và quyền riêng tư
+## 10. Data Handover, Retention, and Privacy
 
-Thu hồi thiết bị phải bảo đảm thông tin cần thiết cho hoạt động kinh doanh được chuyển đúng owner mà không tự ý truy cập dữ liệu riêng tư. Cần xác định phạm vi dữ liệu:
+Device revocation must ensure business-critical information transfers to the right owner without arbitrary access to private data. Scope the data:
 
-- Dữ liệu nghiệp vụ nằm trong máy hoặc đồng bộ lên cloud.
-- Tài liệu đang được người nghỉ sở hữu hoặc chia sẻ.
-- Dữ liệu thuộc diện retention, legal hold, điều tra.
-- Secret, credential, API key cần thu hồi chứ **không chuyển giao nguyên secret** cho người mới.
-- Dữ liệu cá nhân trong BYOD hoặc thiết bị doanh nghiệp được sử dụng theo chính sách chấp thuận.
+- Business data stored locally or synced to cloud.
+- Documents owned or shared by the departing user.
+- Data subject to retention, legal hold, or investigation.
+- Secrets, credentials, and API keys to revoke rather than **handing over raw secrets** to a newcomer.
+- Personal data on BYOD or corporate devices handled under acceptable-use policies.
 
-### 10.1. Thứ tự xử lý an toàn
+### 10.1. Safe Processing Sequence
 
 ```mermaid
 flowchart TD
-    A["Thiết bị liên quan Leaver"]
-    B{"Loại thiết bị và<br/>quyền quản lý?"}
+    A["Device associated with Leaver"]
+    B{"Device type and<br/>management scope?"}
     C["Corporate-owned"]
     D["BYOD / Shared / Unmanaged"]
-    E["Kiểm tra retention, legal hold,<br/>chuyển giao dữ liệu"]
-    F{"Dữ liệu/chứng cứ<br/>đã xử lý hợp lệ?"}
-    G["Giữ/quarantine, xin quyết định"]
-    H["Sanitize/reimage/wipe theo policy"]
-    I["Selective wipe hoặc<br/>gỡ work profile, credential"]
-    J["Cập nhật ITAM/MDM và readback"]
+    E["Check retention, legal hold,<br/>data transfer"]
+    F{"Data/evidence<br/>validly handled?"}
+    G["Hold/quarantine, request decision"]
+    H["Sanitize/reimage/wipe per policy"]
+    I["Selective wipe or<br/>remove work profile, credentials"]
+    J["Update ITAM/MDM and read back"]
     A --> B
     B --> C
     B --> D
     C --> E
     E --> F
-    F -->|"Chưa"| G
+    F -->|"Not yet"| G
     G --> E
-    F -->|"Rồi"| H
+    F -->|"Yes"| H
     D --> I
     H --> J
     I --> J
 ```
 
-Với BYOD và thiết bị dùng chung, lựa chọn thao tác phải xét quyền sở hữu và người dùng khác. Với corporate-owned có legal hold, quyết định bảo quản có thể thay thế việc xóa ngay; việc trì hoãn xóa phải có kiểm soát và owner.
+For BYOD and shared devices, chosen actions must respect ownership and other users. For corporate-owned assets under legal hold, preservation decisions override immediate erasure; delayed wiping requires governance and an owner.
 
-### 10.2. Không chuyển giao mật khẩu hoặc private key
+### 10.2. Never Hand Over Passwords or Private Keys
 
-Nếu ứng dụng cần tiếp tục hoạt động sau Leaver, tổ chức nên chuyển quyền sở hữu tài nguyên và phát credential mới cho principal đủ điều kiện; không nên chuyển file mật khẩu, private key, cookie đăng nhập hay token cũ từ máy của người nghỉ sang máy người kế nhiệm.
+If an application must continue running post-Leaver, transfer resource ownership and issue fresh credentials to an eligible principal; never copy password files, private keys, login cookies, or old tokens from the departing person's machine to a successor's machine.
 
-Với **service account/workload identity** do người nghỉ từng quản lý, cần xác định owner đội nhóm, đổi quyền quản trị/credential có rủi ro và bảo đảm dịch vụ không bị gián đoạn ngoài kế hoạch. Người phát triển workload rời tổ chức không làm workload tự trở thành Leaver; vòng đời dịch vụ cần quản trị riêng.
+For **service accounts/workload identities** previously managed by the departing user, designate a team owner, rotate risky admin rights/credentials, and ensure services continue without unplanned disruption. A workload's developer leaving does not make the workload a Leaver; service lifecycles require separate governance.
 
-## 11. Quyền và trách nhiệm giữa các đội
+## 11. Roles and Responsibilities Across Teams
 
-| Vai trò | Trách nhiệm chính | Bằng chứng bàn giao |
-|---|---|---|
-| **HR / quản lý hợp đồng** | Xác nhận sự kiện, hiệu lực, loại Leaver và người liên hệ có thẩm quyền | Event nguồn và version |
-| **IAM / IGA** | Liên kết identity, tính quyền cần thu hồi, điều phối task và chứng thực kết quả | Workflow ID, account status, quyền thực tế |
-| **IdP / SSO owner** | Disable account, xử lý session/MFA/credential và conditional access | Log trạng thái account, phiên, đăng ký thiết bị |
-| **ITAM / Service Desk** | Danh mục tài sản, nhận máy, giao nhận, xử lý tái cấp phát | Asset record, ký nhận, tình trạng |
-| **Endpoint / MDM / UEM team** | Lock, selective wipe, retire, reimage và device posture | Kết quả lệnh và readback thiết bị |
-| **Network / PKI / Cloud owner** | Thu hồi VPN/Wi-Fi, certificate, key và role liên quan | Trạng thái certificate/trust, network access |
-| **App owner** | Chặn app-local session, user, role và token ngoài IdP | Trạng thái từ ứng dụng đích |
-| **Security / Incident Response** | Đánh giá rủi ro thiết bị mất/compromised, bảo toàn chứng cứ | Incident case, quyết định containment |
-| **Legal / Privacy / Records** | Hướng dẫn retention, legal hold, quyền riêng tư | Quyết định giữ/xóa dữ liệu theo phạm vi |
+| Role | Primary responsibility | Handover evidence |
+| --- | --- | --- |
+| **HR / contract management** | Confirms event, effective time, Leaver type, authoritative contact | Source event and version |
+| **IAM / IGA** | Links identities, computes revocations, orchestrates tasks, certifies results | Workflow ID, account status, actual permissions |
+| **IdP / SSO owner** | Disables accounts, handles sessions/MFA/credentials and conditional access | Account, session, and device-registration logs |
+| **ITAM / Service Desk** | Asset catalog, machine retrieval, handovers, reallocation processing | Asset record, signed receipt, condition |
+| **Endpoint / MDM / UEM team** | Lock, selective wipe, retire, reimage, and device posture | Command results and device readback |
+| **Network / PKI / Cloud owner** | Revokes VPN/Wi-Fi, certificates, keys, and related roles | Certificate/trust status, network access |
+| **App owner** | Blocks app-local sessions, users, roles, and non-IdP tokens | Status from target application |
+| **Security / Incident Response** | Assesses lost/compromised device risk, preserves evidence | Incident case, containment decisions |
+| **Legal / Privacy / Records** | Advises on retention, legal hold, and privacy | Scoped data retention/deletion decisions |
 
-Một task đóng ở ITAM không tự động đóng task Security hoặc IAM. Mỗi bước cần **owner**, **hạn hoàn thành**, **trạng thái** và **bằng chứng** có thể kiểm tra.
+Closing a task in ITAM does not automatically close Security or IAM tasks. Each step needs an **owner**, **due date**, **status**, and **verifiable evidence**.
 
-## 12. Mô hình trạng thái thu hồi có thể áp dụng
+## 12. Applicable Revocation State Model
 
-Đối với một Leaver có nhiều thiết bị, nên theo dõi theo **từng asset** và **từng kênh truy cập**. Ví dụ trạng thái:
+For a Leaver with multiple devices, track per **asset** and per **access channel**. Example states:
 
-| Trạng thái | Ý nghĩa |
-|---|---|
-| `DISCOVERED` | Đã xác định thiết bị có liên quan |
-| `RETURN_REQUESTED` | Đã yêu cầu trả tài sản |
-| `ACCESS_REVOKE_PENDING` | Đang xử lý trust/credential/session |
-| `ACCESS_REVOKED_VERIFIED` | Đã kiểm tra những kênh truy cập trong phạm vi kiểm soát |
-| `DEVICE_OFFLINE` | Không nhận được lệnh/telemetry từ thiết bị |
-| `IN_TRANSIT` | Thiết bị đang trong quá trình vận chuyển |
-| `PHYSICALLY_RECEIVED` | Đã nhận lại và đối chiếu asset |
-| `DATA_REVIEW_PENDING` | Chưa có quyết định giữ/chuyển/xóa dữ liệu |
-| `SANITIZED_VERIFIED` | Hoàn tất sanitization có bằng chứng |
-| `REASSIGNMENT_READY` | Thiết bị đã sẵn sàng cấp phát lại |
-| `EXCEPTION_OPEN` | Còn phần chưa giải quyết, có owner và lịch xử lý |
+| Status | Meaning |
+| --- | --- |
+| `DISCOVERED` | Relevant device identified |
+| `RETURN_REQUESTED` | Asset return requested |
+| `ACCESS_REVOKE_PENDING` | Processing trust/credentials/sessions |
+| `ACCESS_REVOKED_VERIFIED` | Checked access channels within controllable scope |
+| `DEVICE_OFFLINE` | No command/telemetry response from device |
+| `IN_TRANSIT` | Device currently in shipping transit |
+| `PHYSICALLY_RECEIVED` | Received and matched against asset record |
+| `DATA_REVIEW_PENDING` | Awaiting data retention/transfer/wipe decision |
+| `SANITIZED_VERIFIED` | Sanitization completed with evidence |
+| `REASSIGNMENT_READY` | Device ready for reallocation |
+| `EXCEPTION_OPEN` | Unresolved item remaining, with owner and timeline |
 
-Đây là **những trạng thái minh họa**, không phải schema bắt buộc của ITAM/MDM.
+These are **illustrative states**, not a mandatory ITAM/MDM schema.
 
-Một thiết bị có thể đồng thời `ACCESS_REVOKED_VERIFIED` và `RETURN_REQUESTED` vì chưa được trả về; một thiết bị đã nhận có thể vẫn `DATA_REVIEW_PENDING`. Không dùng một boolean `offboardingDone=true` để che khuất các trạng thái khác nhau.
+One device can simultaneously be `ACCESS_REVOKED_VERIFIED` and `RETURN_REQUESTED` because it has not been shipped back; a received device may still be `DATA_REVIEW_PENDING`. Never use a single `offboardingDone=true` boolean to obscure distinct states.
 
-### 12.1. Điều kiện đóng việc
+### 12.1. Closure Conditions
 
-Ví dụ các điều kiện tối thiểu:
+Illustrative minimum conditions:
 
-1. Đã xác định và phân loại toàn bộ thiết bị trong phạm vi có thể kiểm chứng.
-2. Account và quyền truy cập phía server đã được thu hồi theo chính sách.
-3. Device credential, trust, session/token và app-local access được kiểm tra ở các hệ thống liên quan.
-4. Mọi tài sản cần trả đều có biên bản nhận hoặc ngoại lệ được phê duyệt.
-5. Dữ liệu doanh nghiệp, retention/hold và BYOD privacy được xử lý đúng.
-6. Những lệnh MDM chưa hoàn tất không bị ghi nhầm thành đã thực thi.
-7. Mọi ngoại lệ còn tồn tại có owner, thời hạn và biện pháp giảm rủi ro rõ.
-8. Audit và đối soát cuối cùng phản ánh trạng thái thực tế.
+1. All devices within verifiable scope are identified and classified.
+2. Accounts and server-side access are revoked per policy.
+3. Device credentials, trust, sessions/tokens, and app-local access are checked across relevant systems.
+4. All returnable assets have receipts or approved exceptions.
+5. Business data, retention/holds, and BYOD privacy are handled properly.
+6. Incomplete MDM commands are never misrecorded as executed.
+7. All remaining exceptions have clear owners, deadlines, and risk mitigations.
+8. Final audits and reconciliations reflect actual state.
 
-Nếu quy trình cho phép đóng Leaver với tài sản chưa nhận do vận chuyển kéo dài, cần báo **đóng phần truy cập** và **ngoại lệ tài sản đang mở** riêng, không tuyên bố toàn bộ hạng mục đã xong.
+If policy permits closing access portions while hardware lags in shipping, report **access closure** and **open asset exception** separately rather than declaring the whole offboarding complete.
 
-## 13. Những lỗi thiết kế phổ biến
+## 13. Common Design Mistakes
 
-### 13.1. Đồng nhất khóa account với thu hồi máy
+### 13.1. Equating Account Locking with Device Revocation
 
-Khóa account ở IdP là bước quan trọng, nhưng không xử lý được bản sao dữ liệu offline, thiết bị chưa trả, account local, token API và chứng chỉ không phụ thuộc IdP. Phải quản lý tất cả các đường truy cập trong phạm vi.
+Locking the IdP account is important, yet it does not address offline data copies, unreturned hardware, local accounts, API tokens, or certificates independent of the IdP. Manage all access paths in scope.
 
-### 13.2. Xóa device registration quá sớm
+### 13.2. Deleting Device Registrations Too Early
 
-Gỡ thiết bị khỏi MDM/IdP trước khi hoàn tất các lệnh cần thiết có thể làm mất kênh quản trị và khả năng xác minh wipe. Cần lên lịch thao tác theo khả năng sản phẩm; thường ưu tiên chặn truy cập phía server và thu hồi token, rồi xử lý thiết bị, cuối cùng dọn enrollment/trust ở đúng thời điểm.
+Removing a device from MDM/IdP before finishing required commands can destroy the management channel and wipe verification. Sequence actions per platform capabilities: typically block server-side access and revoke tokens first, handle the device, and clean up enrollment/trust at the right moment.
 
-### 13.3. Wipe toàn bộ BYOD
+### 13.3. Full-Wiping BYOD Devices
 
-Một chính sách xóa sạch thiết bị cá nhân có thể làm mất dữ liệu cá nhân của chủ máy và vi phạm phạm vi quản lý đã thỏa thuận. Cần xác minh ownership và sử dụng **selective wipe/managed profile removal** khi thích hợp.
+A blanket policy wiping personal devices can destroy the owner's personal data and violate agreed management boundaries. Verify ownership and apply **selective wipe/managed profile removal** when appropriate.
 
-### 13.4. Ghi nhận lệnh wipe đang chờ như đã thành công
+### 13.4. Recording Pending Wipe Commands as Succeeded
 
-Một thiết bị offline có thể không bao giờ nhận được lệnh. Nên phân biệt `REQUESTED`, `QUEUED`, `DELIVERED`, `EXECUTED` và `VERIFIED` tùy khả năng telemetry. Nếu không thể xác minh, phải giữ ngoại lệ và xử lý rủi ro phía server.
+An offline device may never receive the command. Distinguish `REQUESTED`, `QUEUED`, `DELIVERED`, `EXECUTED`, and `VERIFIED` per telemetry capabilities. When unverifiable, keep an exception and enforce server-side risk controls.
 
-### 13.5. Chưa bàn giao dữ liệu đã xóa sạch máy
+### 13.5. Wiping Devices Before Data Handover
 
-Xóa dữ liệu trước khi có quyết định owner/retention/hold có thể làm mất dữ liệu kinh doanh cần thiết hoặc chứng cứ điều tra. Trình tự phải có cổng phê duyệt và ghi lại người chịu trách nhiệm.
+Erasing data before owner/retention/hold decisions can destroy needed business records or investigative evidence. Workflows need approval gates and recorded accountability.
 
-### 13.6. Bỏ qua thiết bị không nằm trong danh mục
+### 13.6. Ignoring Uninventoried Devices
 
-Thiết bị BYOD, security key hoặc máy được cấp từ nhóm dự án có thể không xuất hiện trong ITAM chính. Nên đối chiếu nguồn ITAM, MDM, IdP device records và ứng dụng nhạy cảm, nhưng vẫn xác định giới hạn phát hiện.
+BYOD phones, security keys, or project-purchased machines may be absent from primary ITAM. Reconcile ITAM, MDM, IdP device records, and sensitive applications while acknowledging discovery limits.
 
-### 13.7. Dùng cùng một chính sách cho nhân viên và workload
+### 13.7. Applying the Same Policy to Employees and Workloads
 
-Máy chủ/runner hoặc service principal có thể do người nghỉ từng quản lý nhưng không phải thiết bị cá nhân để tự động xóa. Cần chuyển ownership, xoay credential có rủi ro và kiểm tra tác động vận hành trước khi thay đổi workload.
+Servers/runners or service principals managed by a departing user are not personal devices to wipe automatically. Transfer ownership, rotate risky credentials, and verify operational impact before altering workloads.
 
-### 13.8. Chỉ xét nhóm/role trong IdP
+### 13.8. Checking Only IdP Groups/Roles
 
-Ứng dụng có thể giữ app-local role, personal access token hoặc permission trực tiếp. Thu hồi membership ở IdP không đủ để xác nhận các ứng dụng đã cắt quyền, nhất là khi SSO token/session còn hiệu lực.
+Applications may hold app-local roles, personal access tokens, or direct permissions. Removing IdP memberships is insufficient to confirm apps cut access, especially while SSO tokens/sessions remain valid.
 
-## 14. Kiểm toán và đối soát kết quả
+## 14. Auditing and Reconciling Outcomes
 
-Một bản ghi audit minh họa có thể tách kết quả vật lý và kỹ thuật:
+An illustrative audit record can separate physical and technical outcomes:
 
 ```json
 {
@@ -551,97 +551,97 @@ Một bản ghi audit minh họa có thể tách kết quả vật lý và kỹ 
 }
 ```
 
-Đây là ví dụ nội bộ, không phải schema chuẩn của SCIM, IdP hoặc MDM. Bản ghi audit nên lưu thời điểm, actor/workflow, policy version, trạng thái thực tế, nguồn phản hồi và correlation ID; không lưu token/secret hoặc dữ liệu HR ngoài nhu cầu.
+This is an internal example, not a standard SCIM, IdP, or MDM schema. Audit records should capture timestamps, actor/workflow, policy version, actual states, response sources, and correlation IDs; never store tokens/secrets or unnecessary HR data.
 
-### 14.1. Những đối soát nên thực hiện
+### 14.1. Reconciliations to Perform
 
-| Chênh lệch | Ý nghĩa | Hướng xử lý |
-|---|---|---|
-| HR Leaver, IdP còn active | Truy cập chưa được chặn đúng | Ưu tiên disable và điều tra lỗi workflow |
-| IdP disabled, SaaS account vẫn active | App-local access có thể còn | Revoke tại ứng dụng, kiểm tra session/token |
-| ITAM báo đã trả, MDM vẫn báo assigned cho người cũ | Trạng thái quản lý thiết bị lệch | Cập nhật asset mapping, xử lý enrollment |
-| MDM đã gửi wipe, thiết bị offline | Không có bằng chứng đã xóa | Giữ ngoại lệ, xử lý server-side access |
-| Asset serial không khớp biên bản | Có thể trả nhầm thiết bị | Dừng tái cấp phát, xác minh vật lý |
-| Device cert vẫn valid sau Leaver | VPN/Wi-Fi hoặc mTLS có thể chấp nhận | Revoke/deny theo trust policy, đọc lại |
-| Account bị khóa nhưng có access token còn dùng được | Token/app session còn hiệu lực | Kiểm tra cơ chế invalidate và API policy |
-| Laptop đã sanitize nhưng dữ liệu chưa được handover | Nguy cơ mất dữ liệu kinh doanh | Điều tra, thực hiện quy trình khôi phục/ngoại lệ |
-| BYOD đã unenroll nhưng work data chưa được xác minh gỡ | Dữ liệu có thể tồn dư | Kiểm tra khả năng selective wipe và risk mitigation |
-| Máy dùng chung bị full wipe do một Leaver | Ảnh hưởng người dùng khác | Khôi phục dịch vụ, sửa phân loại ownership |
+| Discrepancy | Meaning | Remediation |
+| --- | --- | --- |
+| HR Leaver, IdP still active | Access not blocked properly | Prioritize disable and investigate workflow bug |
+| IdP disabled, SaaS account still active | App-local access may persist | Revoke in app; check sessions/tokens |
+| ITAM shows returned, MDM shows assigned to former user | Device management state drift | Update asset mapping; clean up enrollment |
+| MDM sent wipe, device offline | No proof data is wiped | Keep exception; enforce server-side access controls |
+| Asset serial mismatches receipt | Wrong device may have been returned | Halt reallocation; verify physically |
+| Device cert still valid post-Leaver | VPN/Wi-Fi or mTLS may still accept it | Revoke/deny per trust policy; read back |
+| Account locked yet access token still works | Token/app session still valid | Check invalidation mechanisms and API policies |
+| Laptop sanitized before data handover | Risk of business data loss | Investigate; run recovery/exception workflow |
+| BYOD unenrolled yet work data removal unverified | Residual data risk | Check selective wipe capability and risk mitigation |
+| Shared machine full-wiped for one Leaver | Impacts other users | Restore service; fix ownership classification |
 
-### 14.2. Chỉ số vận hành
+### 14.2. Operational Metrics
 
-- **Access revocation latency:** từ mốc Leaver hiệu lực tới lúc từng đường truy cập được xác minh chặn.
-- **Asset return completion rate:** tỷ lệ tài sản cần thu hồi đã được nhận và kiểm tra.
-- **Unreturned asset age:** thời gian tài sản chưa được trả sau hạn.
-- **Device trust revocation coverage:** tỷ lệ thiết bị có trạng thái trust/credential được xử lý có bằng chứng.
-- **Wipe/retire command verification rate:** số lệnh được xác nhận thực thi trên tổng lệnh yêu cầu.
-- **Offline device exception count:** số thiết bị ngoại tuyến còn ngoại lệ mở.
-- **Residual access count:** số token, role, session, account hoặc chứng chỉ còn được phép sử dụng ngoài chính sách.
-- **Data handling compliance:** tỷ lệ thiết bị được xử lý dữ liệu/hold/retention đúng quyết định.
-- **Reconciliation exception age:** thời gian sai lệch giữa HR, IAM, ITAM, MDM và app chưa được giải quyết.
+- **Access revocation latency:** from Leaver effective time until each access path is verified blocked.
+- **Asset return completion rate:** percentage of recoverable assets received and inspected.
+- **Unreturned asset age:** duration assets remain unreturned past due date.
+- **Device trust revocation coverage:** percentage of devices with evidenced trust/credential handling.
+- **Wipe/retire command verification rate:** confirmed executed commands over total requested commands.
+- **Offline device exception count:** offline devices with open exceptions.
+- **Residual access count:** tokens, roles, sessions, accounts, or certificates still usable against policy.
+- **Data handling compliance:** percentage of devices processed per data/hold/retention decisions.
+- **Reconciliation exception age:** age of unresolved drift between HR, IAM, ITAM, MDM, and apps.
 
-Mỗi chỉ số cần xác định **phạm vi thiết bị, mẫu số, thời gian, trạng thái đã xác minh**. Không báo tỷ lệ 100% chỉ vì các lệnh wipe đã được gửi đi.
+Each metric needs a clear **device scope, denominator, timeframe, and verified status**. Never report 100% merely because wipe commands were dispatched.
 
-## 15. Tình huống thực hành: nhân viên nghỉ việc và không trả laptop ngay
+## 15. Practice Scenario: Employee Departs Without Returning Laptop Immediately
 
-**Bối cảnh:** Lan nghỉ việc vào 17:00 thứ Sáu. Lan dùng laptop công ty và điện thoại cá nhân có work profile. Vì làm việc từ xa, laptop được gửi qua đơn vị vận chuyển và dự kiến đến IT vào tuần sau. Khi IAM khóa account IdP, đội vận hành phát hiện:
+**Context:** Lan leaves at 17:00 on Friday. Lan uses a corporate laptop and a personal phone with a work profile. Because Lan works remotely, the laptop is shipped via courier and expected at IT next week. When IAM locks the IdP account, operations discovers:
 
-- Laptop chưa nhận được lệnh MDM lock vì đang offline.
-- Lan còn một personal access token của hệ thống quản lý mã nguồn.
-- Điện thoại BYOD có dữ liệu trong managed work profile.
-- Một service account cho batch job trước đây được Lan tạo và đang do team Vận hành sử dụng.
-- Có tài liệu dự án cần chuyển giao cho người quản lý mới.
+- The laptop has not received the MDM lock command because it is offline.
+- Lan still holds a personal access token for the source code management system.
+- The BYOD phone holds data inside a managed work profile.
+- A service account for a batch job was previously created by Lan and is now used by Operations.
+- Project documents need handover to a new manager.
 
-### 15.1. Câu hỏi
+### 15.1. Questions
 
-1. Có nên đợi nhận laptop rồi mới khóa account và token?
-2. MDM đã gửi lệnh lock nhưng máy offline thì có thể ghi “đã khóa thiết bị thành công” không?
-3. Có nên full wipe điện thoại cá nhân của Lan?
-4. Service account do Lan tạo có phải tự động xóa khi Lan nghỉ?
-5. Khi nào có thể sanitize laptop và đánh dấu sẵn sàng tái cấp phát?
-6. Cần những bằng chứng nào để báo cáo phần thu hồi truy cập đã hoàn tất?
+1. Should we wait to receive the laptop before locking accounts and tokens?
+2. MDM sent the lock command while the machine is offline—can we record "device locked successfully"?
+3. Should we full-wipe Lan's personal phone?
+4. Must the service account Lan created be deleted automatically when Lan leaves?
+5. When can the laptop be sanitized and marked ready for reallocation?
+6. What evidence is needed to report access revocation complete?
 
-### 15.2. Hướng giải
+### 15.2. Solution Approach
 
-**Bước 1 – Cắt quyền phía server đúng mốc.** IAM xác nhận Leaver, disable IdP và thu hồi phiên theo khả năng. App owner revoke personal access token, app-local credential và kiểm tra ứng dụng khác. Việc laptop đang vận chuyển không được trì hoãn bước này.
+**Step 1 – Cut server-side access at cutoff.** IAM confirms Leaver, disables the IdP, and revokes sessions per capability. App owners revoke the personal access token, app-local credentials, and check other apps. The laptop being in transit must not delay this step.
 
-**Bước 2 – Xử lý laptop offline.** Gửi lệnh được phép, nhưng chỉ đánh dấu `QUEUED` hoặc trạng thái thực tế tương ứng. Ghi ngoại lệ thiết bị offline; xem xét rủi ro của credential đã có trên máy và cắt quyền từ PKI/VPN/IdP/app.
+**Step 2 – Handle the offline laptop.** Issue permitted commands, but mark only `QUEUED` or actual status. Log an offline-device exception; assess risks of credentials present on the machine and cut access via PKI/VPN/IdP/apps.
 
-**Bước 3 – Xử lý BYOD.** Thu hồi account/token phía server, rồi selective wipe hoặc gỡ managed work profile theo enrollment và chính sách. Không xóa toàn bộ dữ liệu cá nhân.
+**Step 3 – Handle BYOD.** Revoke accounts/tokens server-side, then selective wipe or remove the managed work profile per enrollment and policy. Do not delete personal data.
 
-**Bước 4 – Chuyển giao workload.** Không xóa batch job một cách máy móc. Kiểm tra service account owner, mục đích, quyền và credential; chuyển ownership sang team còn chịu trách nhiệm, xoay credential cần thiết và loại quyền cá nhân của Lan.
+**Step 4 – Hand over the workload.** Do not blindly delete the batch job. Verify service account owner, purpose, permissions, and credentials; transfer ownership to the accountable team, rotate necessary secrets, and strip Lan's personal access.
 
-**Bước 5 – Bảo toàn dữ liệu.** Người quản lý và owner dữ liệu xác nhận tài liệu cần chuyển; Legal/Records xác định hold/retention nếu có. Sau khi laptop được nhận, đối chiếu serial/asset ID và dữ liệu đã xử lý hợp lệ, IT mới sanitize/reimage rồi xác minh sẵn sàng cấp phát lại.
+**Step 5 – Preserve data.** Managers and data owners confirm documents to transfer; Legal/Records confirm holds/retention if any. Only after receiving the laptop, matching serial/asset ID, and confirming valid data handling should IT sanitize/reimage and verify reallocation readiness.
 
-**Bước 6 – Đối soát.** Thu hồi truy cập chỉ được coi hoàn tất trong phạm vi đã xác minh khi các app, token, VPN, device trust và phiên liên quan đã được xử lý. Tài sản chưa về kho và lệnh MDM chưa thực thi vẫn là **ngoại lệ riêng có owner**, không được che bằng trạng thái “toàn bộ offboarding thành công”.
+**Step 6 – Reconcile.** Access revocation is considered complete within verified scope only once apps, tokens, VPN, device trust, and sessions are handled. Unreturned hardware and pending MDM commands remain **separate owner-assigned exceptions**, never masked by "full offboarding succeeded."
 
-### 15.3. Bài tập tự kiểm tra
+### 15.3. Self-Check Quiz
 
-Xác định đúng/sai:
+True or False:
 
-1. “Nhân viên đã trả laptop nghĩa là mọi đường truy cập từ thiết bị khác đã hết.”
-2. “Thiết bị đang offline vẫn có thể bị chặn quyền ở nhiều hệ thống phía server.”
-3. “Gửi lệnh remote wipe là bằng chứng thiết bị đã được xóa thành công.”
-4. “BYOD nên ưu tiên selective wipe theo chính sách và phạm vi quản lý.”
-5. “Chỉ khóa IdP account không bảo đảm mọi app-local session hay API key đã bị thu hồi.”
-6. “Sanitize thiết bị có legal hold nên được thực hiện ngay để tránh mất an toàn.”
-7. “Thiết bị dùng chung cần xử lý credential/profile của Leaver mà vẫn bảo vệ người dùng khác.”
-8. “Có thể cấp laptop cho người mới sau khi chỉ thay tài khoản đăng nhập, chưa kiểm tra dữ liệu cũ.”
-9. “Service account do người nghỉ tạo cần rà soát ownership và credential, không tự xóa mọi workload.”
-10. “Khi chưa nhận máy, phần thu hồi tài sản có thể vẫn mở dù đã cắt truy cập phía server.”
+1. "Returning the laptop means every access path from other devices is gone."
+2. "An offline device can still have its access blocked across many server-side systems."
+3. "Sending a remote wipe command proves the device was successfully erased."
+4. "BYOD should prioritize selective wipe per policy and management scope."
+5. "Locking only the IdP account does not guarantee all app-local sessions or API keys are revoked."
+6. "Sanitizing a device under legal hold should run immediately to prevent risk."
+7. "Shared devices must clean up the Leaver's credentials/profiles while protecting other users."
+8. "A laptop can be reissued to a newcomer after merely swapping login accounts without checking old data."
+9. "Service accounts created by a departing person require ownership and credential review rather than deleting all workloads."
+10. "While awaiting hardware return, asset retrieval can remain open even after server-side access is cut."
 
-**Đáp án:** 1 Sai; 2 Đúng; 3 Sai; 4 Đúng; 5 Đúng; 6 Sai; 7 Đúng; 8 Sai; 9 Đúng; 10 Đúng.
+**Answers:** 1 False; 2 True; 3 False; 4 True; 5 True; 6 False; 7 True; 8 False; 9 True; 10 True.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-1. **Thu hồi thiết bị có ít nhất hai mặt:** lấy lại quyền kiểm soát tài sản và loại bỏ các đường truy cập/dữ liệu doanh nghiệp còn tồn tại trên thiết bị.
-2. **Identity, account, device, credential và session là các đối tượng khác nhau.** Phải xác định đúng liên kết trước khi chặn hoặc xóa.
-3. **Leaver event có nguồn và mốc hiệu lực rõ**; không chờ trả máy mới thu hồi account, role, token và truy cập mạng.
-4. **IdP/SSO/SCIM, MDM/UEM, PKI/VPN và ứng dụng đích đảm nhiệm các phần khác nhau**; phải readback từng phần liên quan.
-5. **BYOD, tài sản công ty và thiết bị dùng chung cần phương án riêng**, tôn trọng quyền sở hữu, retention và dữ liệu của người khác.
-6. **Thiết bị ngoại tuyến tạo ngoại lệ cần quản lý**, không phải bằng chứng wipe/lock đã hoàn tất.
-7. **Bảo toàn dữ liệu và chứng cứ trước sanitize**, đặc biệt khi có chuyển giao nghiệp vụ, sự cố hoặc legal hold.
-8. **Workload/service account cần chuyển giao owner và rà soát quyền**, tránh phá vỡ dịch vụ hoặc giữ credential ngoài quản trị.
-9. **Audit và reconciliation quyết định chất lượng Leaver**: ghi rõ quyền nào đã thu hồi thật, thiết bị nào đã nhận, dữ liệu nào đã xử lý và ngoại lệ nào còn mở.
+1. **Device revocation has at least two sides:** reclaiming physical asset control and eliminating corporate access paths/data remaining on the device.
+2. **Identity, account, device, credential, and session are distinct objects.** Establish accurate links before blocking or deleting.
+3. **Leaver events have clear sources and effective timestamps**; do not wait for hardware return to revoke accounts, roles, tokens, and network access.
+4. **IdP/SSO/SCIM, MDM/UEM, PKI/VPN, and target apps own different pieces**; read back each relevant part.
+5. **BYOD, corporate assets, and shared devices require tailored approaches**, respecting ownership, retention, and other users' data.
+6. **Offline devices create exceptions to manage**, not proof that wipe/lock completed.
+7. **Preserve data and evidence before sanitization**, especially during business handovers, incidents, or legal holds.
+8. **Workloads/service accounts need ownership transfer and access review**, avoiding service outages or unmanaged credentials.
+9. **Auditing and reconciliation determine Leaver quality**: explicitly document which access is truly revoked, which devices are received, what data was handled, and which exceptions remain open.
 
-Một quy trình thu hồi thiết bị hiệu quả giúp hoàn tất Leaver theo mô hình JML, liên kết quản lý tài sản với IAM và chính sách truy cập, đồng thời giảm nguy cơ account mồ côi, dữ liệu thất lạc và quyền truy cập tồn dư sau khi người dùng rời tổ chức.
+An effective device revocation workflow completes Leaver in the JML model, connects asset management with IAM and access policy, and reduces orphaned accounts, lost data, and residual access after users depart the organization.

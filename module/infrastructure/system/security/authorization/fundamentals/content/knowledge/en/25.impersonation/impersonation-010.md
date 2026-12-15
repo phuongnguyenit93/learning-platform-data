@@ -1,190 +1,190 @@
-# Kết thúc impersonation: Chấm dứt quyền truy cập thay người dùng một cách an toàn
+# Ending Impersonation: Safely Terminating Delegated User Access
 
-## 1. Vì sao kết thúc impersonation là một điểm kiểm soát bảo mật?
+## 1. Why Is Ending Impersonation a Security Control Point?
 
-Trong hệ thống SaaS, **impersonation** là cơ chế có kiểm soát cho phép một người có thẩm quyền, chẳng hạn nhân viên hỗ trợ, **thao tác trong ngữ cảnh của một người dùng khác** để điều tra hoặc giải quyết vấn đề. Impersonation không biến người hỗ trợ thành người dùng thật: hệ thống vẫn phải biết **actor thực sự** và **người dùng được impersonate**.
+In a SaaS system, **impersonation** is a controlled mechanism enabling an authorized person, such as a support agent, to **operate within another user's context** to investigate or resolve an issue. Impersonation does not turn the support agent into the real user: the system must still know both the **real actor** and the **impersonated user**.
 
-Khi nhân viên hỗ trợ nhấn **“Kết thúc impersonation”**, ứng dụng không được chỉ đổi nhãn giao diện từ “Đang xem với tư cách khách hàng” sang “Tài khoản của tôi”. Quyền sử dụng ngữ cảnh của khách hàng phải **chấm dứt ở phía server**, các credential và request liên quan phải được xử lý, và chỉ danh tính gốc hợp lệ mới được tiếp tục sử dụng.
+When a support agent clicks **"End impersonation"**, the application must not merely swap the UI label from "Viewing as customer" back to "My account". Authority to use the customer's context must **terminate on the server**, associated credentials and requests must be handled, and only a valid original identity may continue operating.
 
-Ví dụ:
+Example:
 
 ```text
-Actor thật:        support-17
-Người được giả lập: customer-42
-Tenant mục tiêu:   T1
+Real actor:        support-17
+Impersonated user: customer-42
+Target tenant:     T1
 Impersonation:     IMP-91 (ACTIVE)
 
-10:00  Bắt đầu impersonation có lý do/ticket.
-10:07  Support xem trang khách hàng theo policy.
-10:10  Support nhấn "Kết thúc".
-10:10+ Không request mới nào được dùng quyền IMP-91.
-       Quay về ngữ cảnh support-17, nếu phiên gốc còn hợp lệ.
+10:00  Impersonation begins with reason/ticket.
+10:07  Support views customer page per policy.
+10:10  Support clicks "End".
+10:10+ No new requests may use IMP-91 privileges.
+       Returns to support-17 context, if original session remains valid.
 ```
 
-Nếu frontend đã hiện tài khoản hỗ trợ nhưng cookie/token cũ vẫn có thể gọi API bằng `customer-42`, việc kết thúc **chưa có hiệu lực bảo mật**. Nếu backend xóa hẳn danh tính gốc rồi đặt `userId=support-17` theo dữ liệu từ trình duyệt, nó lại tạo rủi ro **session fixation, giả mạo actor và phục hồi quyền sai**.
+If the frontend already displays the support account yet old cookies/tokens can still invoke APIs as `customer-42`, termination **has no security effect**. If the backend deletes the original identity and sets `userId=support-17` from browser-supplied data, it introduces risks of **session fixation, actor spoofing, and improper privilege restoration**.
 
-Bài học thuộc chương **Impersonation** trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**: hiểu chủ thể–hành động–tài nguyên–ngữ cảnh; phân biệt authentication với authorization; phối hợp RBAC, ABAC, quyền object và tenant; thực thi tại server, quản lý chính sách, kiểm toán và kiểm thử các lỗ hổng truy cập.
+This lesson belongs to the **Impersonation** chapter in the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module: understanding subject–action–resource–context; distinguishing authentication from authorization; coordinating RBAC, ABAC, object and tenant permissions; server-side enforcement, policy management, auditing, and testing access vulnerabilities.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **dừng tự nguyện**, **hết hạn**, **bị thu hồi**, **logout** và **phiên gốc hết hiệu lực**.
-2. Thiết kế state machine để một impersonation đã kết thúc **không thể sống lại** qua refresh, tab cũ hoặc retry.
-3. Khôi phục chính xác **actor gốc**, không kế thừa role, tenant, ACL hoặc token của target.
-4. Kiểm soát session, cookie, access/refresh token, CSRF, cache, WebSocket, job nền và các request đang chạy.
-5. Xử lý cạnh tranh giữa thao tác **stop** và action sử dụng quyền impersonation, đặc biệt tại lúc commit.
-6. Thiết kế audit event, cảnh báo và quy trình kiểm tra/retest khi quyền bị lạm dụng sau khi kết thúc.
-7. Viết triển khai mẫu TypeScript/SQL cùng ma trận kiểm thử những đường bypass.
+1. Distinguish **voluntary stop**, **expiration**, **revocation**, **logout**, and **expired base session**.
+2. Design a state machine so an ended impersonation session **cannot be resurrected** via refresh, old tabs, or retries.
+3. Accurately restore the **original actor**, inheriting none of the target's roles, tenants, ACLs, or tokens.
+4. Control sessions, cookies, access/refresh tokens, CSRF, caches, WebSockets, background jobs, and in-flight requests.
+5. Handle races between **stop** and impersonation-authorized actions, especially at commit time.
+6. Design audit events, alerts, and inspection/retest processes when privileges are misused post-termination.
+7. Write TypeScript/SQL sample implementations and a test matrix covering bypass paths.
 
-## 2. Từ ngữ cần phân biệt
+## 2. Terms to Distinguish
 
-| Thuật ngữ | Nghĩa | Khi kết thúc cần làm gì? |
+| Term | Meaning | What Must Happen on End? |
 | --- | --- | --- |
-| **Real actor / operator** | Người thực sự điều khiển phiên | Tiếp tục ghi nhận identity gốc, không đổi theo client |
-| **Target / effective user** | Người có ngữ cảnh được impersonate | Ngừng dùng quyền target sau khi phiên kết thúc |
-| **Base session** | Phiên đăng nhập của actor thật | Có thể được giữ và khôi phục nếu còn hợp lệ |
-| **Impersonation session** | Phạm vi impersonation cụ thể có ID, tenant, thời hạn | Đánh dấu kết thúc hoặc vô hiệu, không tái kích hoạt |
-| **Delegated/impersonation credential** | Credential biểu diễn quyền hoạt động trong impersonation | Hủy/khóa sử dụng theo revocation model |
-| **Session version / security epoch** | Phiên bản dùng để phát hiện trạng thái cũ | Thay đổi khi stop và yêu cầu downstream kiểm tra |
-| **PEP** | Điểm bắt buộc thực thi quyết định | Không cho thao tác dùng context đã kết thúc |
-| **PDP/PIP** | Đánh giá policy và cung cấp thông tin đáng tin | Dùng status, role, tenant và thời điểm hiện hành |
-| **Audit trail** | Bằng chứng ai đã bắt đầu/dừng/làm gì | Giữ actor thật, target, tenant, lý do và kết quả |
+| **Real actor / operator** | Person actually controlling the session | Continue recording original identity, never altered by client |
+| **Target / effective user** | User whose context is impersonated | Cease using target privileges after session ends |
+| **Base session** | Real actor's login session | May be retained and restored if still valid |
+| **Impersonation session** | Specific impersonation scope with ID, tenant, duration | Mark ended or invalid, never reactivate |
+| **Delegated/impersonation credential** | Credential representing authority to act during impersonation | Revoke/block usage per revocation model |
+| **Session version / security epoch** | Version used to detect stale state | Increment on stop and require downstream checks |
+| **PEP** | Point enforcing authorization decisions | Disallow operations using ended context |
+| **PDP/PIP** | Evaluates policy and supplies trusted facts | Use current status, roles, tenant, and timestamp |
+| **Audit trail** | Evidence of who started/stopped/did what | Preserve real actor, target, tenant, reason, and outcome |
 
-**Kết thúc impersonation không phải “logout target”.** Người được impersonate có thể đang dùng session riêng hợp lệ của chính họ; nhấn stop ở phiên support **không được đăng xuất toàn bộ thiết bị của khách hàng** trừ khi có một workflow bảo mật khác được phê duyệt.
+**Ending impersonation is not "logging out the target".** The impersonated user may be using their own independent valid session; clicking stop in a support session **must not log out all of the customer's devices** unless a separate approved security workflow dictates it.
 
-### Phân biệt quyền trong phiên
+### Distinguishing Session Contexts
 
 ```text
 Base context:
   authenticatedActorId = support-17
   effectiveSubjectId   = support-17
-  activeTenant         = tenant-support / scope được xác minh
+  activeTenant         = tenant-support / verified scope
 
 Active impersonation:
-  authenticatedActorId = support-17   (bất biến)
+  authenticatedActorId = support-17   (immutable)
   effectiveSubjectId   = customer-42
-  activeTenant         = T1           (đã kiểm tra)
+  activeTenant         = T1           (verified)
   impersonationId      = IMP-91
 
-Sau STOP:
+After STOP:
   authenticatedActorId = support-17
   effectiveSubjectId   = support-17
   impersonationId      = null
-  quyền/tenant         = tải và kiểm tra lại từ phiên gốc
+  permissions/tenant   = reloaded and rechecked from base session
 ```
 
-Không dùng `effectiveSubjectId` để ghi đè `authenticatedActorId`. Mọi audit cho action khi impersonation hoạt động phải lưu được **cả hai**.
+Never overwrite `authenticatedActorId` with `effectiveSubjectId`. Every audit of actions during active impersonation must preserve **both**.
 
-## 3. Những nguyên nhân làm impersonation chấm dứt
+## 3. Reasons Impersonation Terminates
 
-| Nguyên nhân | Tình huống | Định hướng xử lý |
+| Cause | Scenario | Handling Direction |
 | --- | --- | --- |
-| **STOPPED** | Operator chọn “Kết thúc” | Thu hồi ngữ cảnh impersonation, quay về base session nếu còn hợp lệ |
-| **EXPIRED** | Đến hạn giới hạn thời gian | Không tiếp tục quyền target, có thể yêu cầu khởi tạo mới |
-| **REVOKED** | Admin/security thu hồi do rủi ro hoặc ticket đóng | Chặn ngay theo cam kết revocation và ghi nguồn lệnh |
-| **BASE_SESSION_ENDED** | Phiên operator logout, bị revoke hoặc hết hạn | Không cho dùng quyền impersonation độc lập ngoài hợp đồng |
-| **TARGET_STATE_CHANGED** | Target khóa tài khoản, chuyển tenant, mất eligibility | Kết thúc/không cho thực thi theo policy |
-| **POLICY_CHANGED** | Điều kiện impersonation bị thắt chặt | Hủy/đánh giá lại theo policy và hiệu lực công bố |
-| **INCIDENT_RESPONSE** | Phát hiện hành vi bất thường | Security có thể revoke và vô hiệu credential liên quan |
+| **STOPPED** | Operator selects "End" | Revoke impersonation context, return to base session if still valid |
+| **EXPIRED** | Time limit reached | Disallow further target privileges, may require fresh initialization |
+| **REVOKED** | Admin/security revokes due to risk or closed ticket | Block immediately per revocation commitment and log command source |
+| **BASE_SESSION_ENDED** | Operator session logs out, is revoked, or expires | Disallow independent impersonation access outside contract |
+| **TARGET_STATE_CHANGED** | Target locked, moved tenant, lost eligibility | Terminate / forbid execution per policy |
+| **POLICY_CHANGED** | Impersonation conditions tightened | Cancel / re-evaluate per policy and published effective time |
+| **INCIDENT_RESPONSE** | Anomalous behavior detected | Security can revoke and invalidate related credentials |
 
-Trong database có thể chỉ cần các trạng thái `active`, `stopped`, `expired`, `revoked`; các nguyên nhân như `BASE_SESSION_ENDED` có thể lưu thành **reason code**. Quan trọng là **ngữ nghĩa được định nghĩa thống nhất**, không phải tên enum cụ thể.
+In the database, states `active`, `stopped`, `expired`, `revoked` may suffice, storing causes like `BASE_SESSION_ENDED` as **reason codes**. What matters is **consistent semantics**, not specific enum names.
 
-Một kết thúc do timeout **không mặc định** giống operator chủ động stop: cần ghi đúng lý do để điều tra. Tuy nhiên, **cả hai không được tiếp tục cho phép thao tác** bằng ngữ cảnh target sau khi hết hiệu lực.
+Timeout termination **does not automatically equal** operator-initiated stop: record the exact reason for investigations. However, **neither may allow further operations** under target context once validity ends.
 
-## 4. Những bất biến bắt buộc
+## 4. Mandatory Invariants
 
 ```text
 I1. Real actor identity:
-    actorId phải được xác thực và lưu nguyên vẹn, không đến từ client.
+    actorId must be authenticated and stored intact, never from client.
 
 I2. No use after stop:
-    impersonation.status != active => không có PERMIT dựa trên impersonation.
+    impersonation.status != active => no PERMIT grounded in impersonation.
 
 I3. Target scope:
-    impersonation chỉ cho target/tenant/action/resource được phê duyệt.
+    impersonation permits only approved target/tenant/action/resource.
 
 I4. No privilege carryover:
-    sau stop, role/ACL/MFA/tenant của target không được tồn tại trong base context.
+    post-stop, target's roles/ACLs/MFA/tenant must not exist in base context.
 
 I5. No silent resume:
-    refresh, back/forward, tab cũ, retry và token cũ không tái kích hoạt IMP đã kết thúc.
+    refresh, back/forward, old tabs, retries, and stale tokens cannot reactivate ended IMP.
 
 I6. Revocation authority:
-    người stop/revoke phải có thẩm quyền theo action đó.
+    caller stopping/revoking must hold authority for that action.
 
 I7. In-flight operations:
-    thao tác ghi nhạy cảm có precondition tại lúc thực thi/commit theo policy.
+    sensitive write operations check preconditions at execution/commit per policy.
 
 I8. Evidence:
-    cả quyết định stop và kết quả revoke/cleanup được audit, không ghi bí mật.
+    both stop decision and revoke/cleanup outcomes are audited, without logging secrets.
 ```
 
-**Không có `PERMIT` cuối hợp lệ từ subject–action–resource–context thì PEP không thực thi**, kể cả request mang một impersonation ID từng hợp lệ.
+**Without a valid final `PERMIT` for subject–action–resource–context, the PEP must not execute**, even if the request carries a once-valid impersonation ID.
 
-### Bất biến về khôi phục
+### Restoration Invariants
 
 ```text
-STOP(IMP-91) thành công
-  => IMP-91 không còn là nguồn quyền
-  => phiên gốc support-17 chỉ được sử dụng nếu authentication còn hợp lệ
-  => nếu phiên gốc đã hết hiệu lực, yêu cầu đăng nhập lại
-  => không bao giờ tự lấy role/identity từ body để "quay về"
+STOP(IMP-91) succeeds
+  => IMP-91 is no longer a source of authority
+  => original session support-17 may be used ONLY if authentication remains valid
+  => if original session expired, require re-login
+  => never read role/identity from body to "return"
 ```
 
-Trong một mô hình có **nhiều tầng impersonation**, phải định nghĩa rõ “stop một tầng” hay “stop tất cả”. Đối với ứng dụng thông thường, một thiết kế đơn giản và dễ audit là **không cho nested impersonation** và stop luôn trở lại actor gốc; nếu thực sự hỗ trợ nested, mỗi tầng cần identity, scope, expiry và revocation độc lập.
+In a model supporting **multi-tier impersonation**, define clearly whether stop exits "one tier" or "all tiers". For typical apps, a simpler and more auditable design **forbids nested impersonation** and always stops back to the original actor; if nesting is genuinely supported, each tier needs independent identity, scope, expiry, and revocation.
 
-## 5. State machine: không được chuyển từ STOPPED trở lại ACTIVE
+## 5. State Machine: Never Transition From STOPPED Back to ACTIVE
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Bắt đầu đã được phê duyệt
-    ACTIVE --> STOPPED: Operator stop
-    ACTIVE --> EXPIRED: Hết thời hạn
-    ACTIVE --> REVOKED: Admin/security revoke
-    ACTIVE --> REVOKED: Base session không còn hợp lệ
+    [*] --> ACTIVE: Approved start
+    ACTIVE --> STOPPED: Operator stops
+    ACTIVE --> EXPIRED: Time limit reached
+    ACTIVE --> REVOKED: Admin/security revokes
+    ACTIVE --> REVOKED: Base session no longer valid
     STOPPED --> [*]
     EXPIRED --> [*]
     REVOKED --> [*]
 ```
 
-Các trạng thái cuối **không được** có chuyển tiếp về `ACTIVE`. Nếu operator cần impersonate cùng target lần nữa, hệ thống phải tạo **một impersonation mới với ID mới, authorization mới và audit mới**.
+Terminal states **must not** have transitions back to `ACTIVE`. If the operator needs to impersonate the same target again, the system must create a **new impersonation with a new ID, new authorization, and new audit**.
 
-| Trạng thái trước | Sự kiện | Trạng thái sau | Được dùng quyền target? |
+| Prior State | Event | Next State | Target Privileges Usable? |
 | --- | --- | --- | --- |
-| `ACTIVE` | Action đã được PDP cho phép và chưa stop | `ACTIVE` | Có thể, nếu đủ mọi điều kiện |
-| `ACTIVE` | `STOP` hợp lệ | `STOPPED` | Không sau điểm hiệu lực được xác định |
-| `ACTIVE` | Đến expiry | `EXPIRED` hoặc nhận diện hết hạn | Không |
-| `ACTIVE` | Security revoke | `REVOKED` | Không |
-| `STOPPED` | Retry `STOP` | `STOPPED` | Không; xử lý idempotent |
-| `STOPPED` | Refresh/retry action | `STOPPED` | Không |
-| `REVOKED` | Request chứa token cũ | `REVOKED` | Không |
-| `EXPIRED` | Chỉnh đồng hồ client | `EXPIRED` | Không |
+| `ACTIVE` | Action allowed by PDP and not stopped | `ACTIVE` | Possible, if all conditions hold |
+| `ACTIVE` | Valid `STOP` | `STOPPED` | No, past defined effective point |
+| `ACTIVE` | Reaches expiry | `EXPIRED` or recognized expired | No |
+| `ACTIVE` | Security revoke | `REVOKED` | No |
+| `STOPPED` | Retry `STOP` | `STOPPED` | No; handle idempotently |
+| `STOPPED` | Refresh/retry action | `STOPPED` | No |
+| `REVOKED` | Request carrying stale token | `REVOKED` | No |
+| `EXPIRED` | Client alters local clock | `EXPIRED` | No |
 
-Ở các hệ thống dùng token tự chứa, một record `STOPPED` trong database **chỉ có tác dụng** nếu service thực sự kiểm tra trạng thái/revocation hoặc một cơ chế epoch đã được đồng bộ. Không thể chỉ đổi trạng thái trong DB rồi mặc nhiên khẳng định mọi service đã từ chối JWT cũ.
+In systems using self-contained tokens, a `STOPPED` database record **takes effect only** if services check live status/revocation or a synchronized epoch mechanism. You cannot just flip a DB status and assume every service immediately rejects old JWTs.
 
-## 6. Stop khác logout, switch-user và refresh
+## 6. Stop Differs from Logout, Switch-User, and Refresh
 
-| Hành động | Đối tượng tác động | Hành vi mong muốn |
+| Action | Affected Entity | Desired Behavior |
 | --- | --- | --- |
-| **Stop impersonation** | Ngữ cảnh target đang được sử dụng | Vô hiệu quyền target, trở về actor gốc hợp lệ |
-| **Logout base account** | Phiên đăng nhập operator | Đăng xuất operator; mọi impersonation con phụ thuộc phải vô hiệu |
-| **Switch target** | Chuyển từ target A sang B | Stop/revoke A rồi cấp một IMP mới cho B theo policy |
-| **Refresh session** | Làm mới credential hiện hành | Không được làm sống lại IMP đã stop |
-| **Security revoke** | Thu hồi từ bên có thẩm quyền | Chặn quyền target dù operator chưa nhấn nút |
-| **Target logout** | Phiên đăng nhập riêng của target | Tùy policy có ảnh hưởng đến IMP hay không; không tự đồng nhất |
+| **Stop impersonation** | Target context currently in use | Invalidate target privileges, return to valid original actor |
+| **Logout base account** | Operator login session | Sign operator out; all dependent child impersonations become invalid |
+| **Switch target** | Transition from target A to B | Stop/revoke A, then issue a new IMP for B per policy |
+| **Refresh session** | Renew current credentials | Must never resurrect a stopped IMP |
+| **Security revoke** | Revocation by authorized party | Block target access even if operator never clicked stop |
+| **Target logout** | Target's own login session | Depending on policy whether it affects IMP; never equate automatically |
 
-**Sai lầm thường gặp:** API `POST /stop-impersonation` chỉ gán `session.userId = originalUserId` lấy từ request body. Cách này cho client quyết định identity của phiên và có thể tạo lỗ hổng nâng quyền. Actor gốc phải được gắn bất biến trong session/giao dịch bắt đầu impersonation và được xác minh bởi server.
+**Common mistake:** `POST /stop-impersonation` simply assigns `session.userId = originalUserId` taken from the request body. This lets clients choose session identity and opens privilege escalation. The original actor must be bound immutably inside the session/transaction starting impersonation and verified by the server.
 
-### Khi base session đã hết hạn
+### When the Base Session Has Expired
 
-Không được “khôi phục đăng nhập” bằng cách đặt cookie mới cho `actorId` cũ mà không có bằng chứng authentication. Stop cần ngừng quyền target; sau đó ứng dụng **chuyển operator về luồng đăng nhập lại** nếu phiên gốc không còn hợp lệ.
+Never "restore login" by setting a fresh cookie for the old `actorId` without authentication proof. Stop must terminate target privileges, then the app **routes the operator back to re-login** if the base session is no longer valid.
 
-Không bắt người dùng làm MFA mới **chỉ để được dừng một phiên rủi ro**, trừ khi policy có lý do rõ; song có thể yêu cầu **step-up** trước khi operator quay lại sử dụng chức năng quản trị nhạy cảm.
+Do not force the user through fresh MFA **just to stop a risky session** unless policy has a clear reason; however, you may require **step-up** before the operator resumes sensitive administrative functions.
 
-## 7. Hai kiến trúc phiên thông dụng và cách kết thúc
+## 7. Two Common Session Architectures and How They End
 
-### A. Một base session với impersonation overlay ở server
+### A. Single Base Session with Server-Side Impersonation Overlay
 
 ```text
 Opaque cookie SID-BASE-7
@@ -193,54 +193,54 @@ Opaque cookie SID-BASE-7
   -> impersonation_sessions[IMP-91] = ACTIVE, target=customer-42, tenant=T1
 ```
 
-**Stop:** transaction kiểm tra actor, session và IMP; ghi `STOPPED`; xóa pointer `activeImpersonationId`; tăng `sessionVersion`; invalidation cache; lập audit/outbox. Cookie phiên gốc có thể được giữ hoặc rotate theo thiết kế, nhưng mọi middleware phải đọc trạng thái server đáng tin.
+**Stop:** transaction verifies actor, session, and IMP; writes `STOPPED`; clears `activeImpersonationId` pointer; bumps `sessionVersion`; invalidates caches; writes audit/outbox. The base session cookie may be retained or rotated per design, yet every middleware must read authoritative server state.
 
-**Ưu điểm:** không cần chuyển token mang identity gốc sang frontend, dễ giữ actor gốc. **Rủi ro:** nếu một service tự tin dữ liệu cũ trong cache hoặc chỉ dựa cookie lúc request đến, có thể còn chặng sử dụng quyền target sau stop.
+**Pros:** avoids shipping original-identity tokens to the frontend, easily preserves original actor. **Risks:** if a service trusts stale cache entries or incoming request cookies, target privileges might linger post-stop.
 
-### B. Base session và một impersonation child session/credential
+### B. Base Session Plus Impersonation Child Session/Credential
 
 ```text
 Base session:  SID-BASE-7 (actor=support-17)
 Child session: SID-IMP-91  (actor=support-17, effective=customer-42)
 ```
 
-**Stop:** thu hồi child session/refresh credential, đánh dấu IMP terminal; dùng base session hợp lệ để tạo/tiếp tục ngữ cảnh actor thật, có thể rotate browser cookie và CSRF token. Tránh xuất **refresh token của base session** vào client để làm “vé quay về” không kiểm soát.
+**Stop:** revoke child session/refresh credential, mark IMP terminal; use the valid base session to create/resume real-actor context, optionally rotating browser cookies and CSRF tokens. Avoid exposing the **base session's refresh token** to the client as an uncontrolled "return ticket".
 
-**Ưu điểm:** có thể hạn chế rõ vòng đời token target. **Rủi ro:** quản lý nhiều cookie, tab, credential và revocation khó hơn; cần ngăn việc cookie child còn được nhận bởi API sau stop.
+**Pros:** cleanly bounds target token lifespans. **Risks:** managing multiple cookies, tabs, credentials, and revocation is harder; must prevent APIs from accepting child cookies post-stop.
 
-Hai mô hình đều có thể an toàn nếu giữ đúng **identity provenance, hiệu lực quyền và revocation semantics**. Không thể kết luận kiểu nào tự an toàn hơn mà không xét hệ thống downstream.
+Both models can be secure if they preserve **identity provenance, permission validity, and revocation semantics**. Neither can be declared inherently safer without examining downstream systems.
 
-## 8. UX khi kết thúc và thứ tự thao tác an toàn
+## 8. UX on Exit and Safe Order of Operations
 
-Giao diện thường có banner rõ ràng:
+UI typically displays a clear banner:
 
-> Đang thao tác với tư cách customer-42 (tenant T1). Người thực hiện: support-17. [Kết thúc impersonation]
+> Operating as customer-42 (tenant T1). Real actor: support-17. [End impersonation]
 
-Banner chỉ là tín hiệu UX, **không phải PEP**. Luồng stop:
+The banner is only a UX signal, **not a PEP**. Stop flow:
 
 ```mermaid
 flowchart TD
-    A["Operator nhấn Kết thúc"] --> B["POST stop + CSRF nếu dùng cookie"]
-    B --> C["Server xác thực actor và scope phiên"]
-    C --> D["Lock/CAS: IMP ACTIVE thành STOPPED"]
-    D --> E["Xóa active IMP pointer / đổi session epoch"]
+    A["Operator clicks End"] --> B["POST stop + CSRF if cookie-based"]
+    B --> C["Server authenticates actor and session scope"]
+    C --> D["Lock/CAS: IMP ACTIVE to STOPPED"]
+    D --> E["Clear active IMP pointer / bump session epoch"]
     E --> F["Audit + outbox/invalidation"]
-    F --> G{"Base session còn hợp lệ?"}
-    G -->|Có| H["Trả trạng thái actor gốc, quyền tải lại"]
-    G -->|Không| I["Yêu cầu đăng nhập lại"]
-    H --> J["Client xóa state/cache target, reload"]
+    F --> G{"Base session still valid?"}
+    G -->|Yes| H["Return original actor state, reload permissions"]
+    G -->|No| I["Require re-login"]
+    H --> J["Client clears target state/cache, reloads"]
     I --> J
 ```
 
-Thứ tự thiết yếu: **server xác nhận stop trước**, sau đó giao diện mới báo “đã thoát”. Nếu gọi stop thất bại, UI không nên giả vờ ngữ cảnh đã kết thúc; có thể khóa thao tác nhạy cảm và yêu cầu thử lại hoặc đăng xuất hoàn toàn. Trường hợp mất mạng, client không thể kết luận server đã commit hay chưa: dùng retry idempotent và trạng thái từ server.
+Essential order: **server confirms stop first**, only then does the UI report "exited". If the stop call fails, UI must not pretend context ended; lock sensitive actions and prompt retrying or full logout. On network loss, the client cannot tell if the server committed: use idempotent retries and fetch server state.
 
-### Không làm nhầm lẫn button “Đóng”
+### Never Confuse the "Close" Button
 
-Đóng popup, tab hoặc browser **không phải bằng chứng stop** trừ khi hệ thống có cơ chế khác đáng tin. Không dựa vào `beforeunload` hay beacon client để bảo đảm thu hồi. **Expiry ở server** phải giới hạn vòng đời ngay cả khi người dùng rời trang đột ngột.
+Closing a popup, tab, or browser **is not proof of stop** unless the system has another reliable mechanism. Never rely on `beforeunload` or client beacons to guarantee revocation. **Server-side expiry** must bound lifetimes even if the user leaves abruptly.
 
-## 9. API stop cần authorization riêng
+## 9. Stop API Requires Dedicated Authorization
 
-Endpoint minh họa:
+Illustrative endpoint:
 
 ```http
 POST /api/impersonations/current/stop
@@ -250,66 +250,66 @@ X-CSRF-Token: <validated_value>
 {}
 ```
 
-`POST` là lựa chọn phù hợp cho thay đổi trạng thái; không dùng `GET` làm thao tác stop có side effect. Body thường không cần `actorId`, `originalUserId`, `targetUserId`, `tenantId` hay `newRole`: tất cả được lấy từ session và grant có thẩm quyền.
+`POST` fits state changes; never use `GET` for side-effecting stop actions. The body typically needs no `actorId`, `originalUserId`, `targetUserId`, `tenantId`, or `newRole`: all come from authoritative sessions and grants.
 
-### Ai được dừng?
+### Who May Stop?
 
-| Người gọi | Có thể dừng không? | Điều kiện |
+| Caller | Allowed to Stop? | Conditions |
 | --- | --- | --- |
-| Actor thật của IMP | Có | Phiên gốc hoặc cơ chế stop đã xác minh |
-| Security admin | Có thể revoke | Action quản trị riêng, phạm vi và audit |
-| Target đang được impersonate | Không mặc nhiên dùng endpoint stop của operator | Có thể có workflow yêu cầu chấm dứt hoặc cảnh báo riêng |
-| User ở tenant khác | Không | Không được đổi session/IMP người khác |
-| Caller nắm ID IMP nhưng không có credential | Không | ID không phải credential |
-| Job/service account | Chỉ theo chính sách riêng | Workload identity có quyền revoke/stop cụ thể |
+| Real actor of IMP | Yes | Validated base session or stop mechanism |
+| Security admin | Can revoke | Dedicated admin action, scope, and audit |
+| Target being impersonated | Not by default via operator's stop endpoint | May have a dedicated termination-request or alert workflow |
+| User in another tenant | No | Cannot alter another's session/IMP |
+| Caller holding IMP ID without credentials | No | ID is not a credential |
+| Job/service account | Only per dedicated policy | Workload identity with explicit revoke/stop permission |
 
-Stop nên **idempotent**: retry hợp lệ sau khi IMP đã terminal không kích hoạt lại, không tạo session target mới, và có thể trả trạng thái cuối đã biết. Một caller không có quyền **không được dùng cơ chế idempotent để đọc trạng thái IMP của người khác**.
+Stop should be **idempotent**: valid retries after IMP became terminal must not reactivate it, must not spawn new target sessions, and may return the known terminal state. An unauthorized caller **must not abuse idempotency to read another user's IMP status**.
 
-## 10. CSRF, session fixation và bảo vệ cookie
+## 10. CSRF, Session Fixation, and Cookie Protections
 
-Nếu API dùng browser cookie tự động gửi credential, thao tác stop hoặc các thao tác trong impersonation cần kiểm soát **CSRF** theo kiến trúc ứng dụng: token anti-CSRF, SameSite, Origin/Referer validation khi phù hợp và chính sách cookie.
+If APIs use browser cookies that auto-attach credentials, stop and in-session operations need **CSRF** protections matching app architecture: anti-CSRF tokens, SameSite, Origin/Referer validation where appropriate, and strict cookie policies.
 
-Các thuộc tính cookie có ích khi phù hợp môi trường:
+Useful cookie attributes when environment-appropriate:
 
 ```text
-Secure      -- chỉ truyền qua HTTPS
-HttpOnly    -- JavaScript không đọc session cookie
-SameSite    -- bổ trợ hạn chế gửi cookie cross-site
-Path/Domain -- phạm vi cookie tối thiểu cần thiết
+Secure      -- transmit only over HTTPS
+HttpOnly    -- JavaScript cannot read session cookie
+SameSite    -- supplementary defense limiting cross-site cookies
+Path/Domain -- minimal cookie scope required
 ```
 
-**SameSite không phải giải pháp CSRF duy nhất** và **CORS không phải authorization**. Ngoài ra:
+**SameSite is not a complete CSRF solution**, and **CORS is not authorization**. Also:
 
-- Không đưa `baseSessionToken` hoặc `originalActorToken` vào URL/localStorage chỉ để tiện quay về.
-- Khi đổi mode, cần chống **session fixation** và kiểm tra session binding; có thể rotate session ID/token nếu threat model yêu cầu.
-- Không cho frontend thay `actorId` trong JWT/custom header và xem đó là stop.
-- Không để cookie/path của impersonation và base session lẫn nhau rồi route chọn sai identity.
-- Với token dài hạn, phải có refresh token rotation/revocation và chính sách giới hạn đối tượng.
+- Never put `baseSessionToken` or `originalActorToken` in URLs/localStorage merely to ease returning.
+- When switching modes, defend against **session fixation** and verify session binding; rotate session IDs/tokens if threat model requires.
+- Never let the frontend alter `actorId` in a JWT/custom header and treat that as stop.
+- Never let impersonation and base session cookies overlap paths causing routes to pick the wrong identity.
+- For long-lived tokens, enforce refresh token rotation/revocation and subject limits.
 
-**Quay lại actor thật không đồng nghĩa “cấp mới các quyền quản trị”**: role và MFA freshness của actor phải được kiểm tra lại theo thời điểm hiện hành.
+**Returning to the real actor does not mean "freshly granting admin rights"**: the actor's roles and MFA freshness must be rechecked against current time.
 
-## 11. Stop, expiry và revocation trong môi trường token
+## 11. Stop, Expiry, and Revocation in Token Environments
 
-| Credential hoặc trạng thái | Khi stop cần xử lý |
+| Credential or State | Handling on Stop |
 | --- | --- |
-| Opaque server session | Đánh dấu terminal/clear pointer trong store có thẩm quyền |
-| JWT access token tự chứa | Dùng check session status/epoch, introspection hoặc TTL rất ngắn với giới hạn đã chấp thuận |
-| Refresh token của impersonation | Thu hồi để không phát access token mới |
-| Token exchange downstream | Thu hồi/scope theo grant hoặc session gốc, ngăn refresh ngoài hiệu lực |
-| Decision cache | Invalidate theo impersonation ID/epoch/actor/tenant |
-| Object/response cache | Không trả dữ liệu target cho base actor sau stop |
-| WebSocket/SSE session | Đóng hoặc reauthorize subscription và quyền gửi event |
-| Worker/job đã enqueue | Theo policy, tái kiểm tra quyền khi chạy hoặc dùng capability đã được duyệt |
+| Opaque server session | Mark terminal / clear pointer in authoritative store |
+| Self-contained JWT access token | Check session status/epoch, introspection, or ultra-short TTL within accepted bounds |
+| Impersonation refresh token | Revoke so no new access tokens are minted |
+| Downstream token exchange | Revoke/scope to grant or base session, block post-expiry refresh |
+| Decision cache | Invalidate by impersonation ID/epoch/actor/tenant |
+| Object/response cache | Never return target data to base actor post-stop |
+| WebSocket/SSE session | Close or reauthorize subscriptions and message emission |
+| Enqueued workers/jobs | Per policy, recheck permissions at run time or use approved capabilities |
 
-**Lưu ý về JWT:** Một JWT đã ký và chưa hết `exp` có thể tiếp tục được verifier chấp nhận nếu verifier chỉ xem signature/expiry. Muốn bảo đảm “stop có hiệu lực ngay”, cần cơ chế **revocation được downstream thực thi**, chẳng hạn kiểm tra server-side session/epoch ở mỗi request nhạy cảm. Nếu chỉ dùng short-lived token, phải **công bố giới hạn độ trễ thu hồi**, không hứa immediate revocation.
+**Note on JWTs:** A signed JWT with unexpired `exp` continues passing verifiers checking only signature/expiry. To guarantee "immediate stop effect", enforce **downstream revocation**, such as checking server-side session/epoch on every sensitive request. If relying solely on short-lived tokens, **publish the revocation latency window** rather than promising immediate revocation.
 
-### Thu hồi theo scope, không xóa phiên khách hàng
+### Scope Revocation Without Deleting Customer Sessions
 
-Vô hiệu credential do phiên `IMP-91` phát sinh; **không** thu hồi token đăng nhập độc lập của `customer-42`. Nếu một credential có audience phục vụ nhiều tenant hoặc được cấp sai scope, đó có thể là vấn đề kiến trúc cần điều tra và xử lý rộng hơn, không phải quyền stop tùy tiện của operator.
+Invalidate credentials spawned by session `IMP-91`; **never** revoke `customer-42`'s independent login tokens. If a credential spans multiple tenants or was mis-scoped, treat that as a broader architectural issue to investigate and fix, not an operator's arbitrary stop action.
 
-## 12. Race condition: stop và một action đang chạy
+## 12. Race Condition: Stop vs. In-Flight Action
 
-Một request có thể đã được phép lúc impersonation còn active nhưng chưa hoàn tất khi operator stop:
+A request may be permitted while impersonation is active yet finish after the operator stops:
 
 ```mermaid
 sequenceDiagram
@@ -318,31 +318,31 @@ sequenceDiagram
     participant PDP as PDP / Session store
     participant DB as Database
     O->>API: PATCH customer-42/profile (IMP-91)
-    API->>PDP: Kiểm tra IMP-91 ACTIVE
-    PDP-->>API: PERMIT tại version 8
+    API->>PDP: Check IMP-91 ACTIVE
+    PDP-->>API: PERMIT at version 8
     O->>API: POST /impersonations/current/stop
-    API->>PDP: STOP và tăng phiên bản
+    API->>PDP: STOP and bump version
     PDP-->>API: IMP-91 STOPPED, version 9
-    API->>DB: PATCH cũ với precondition session version
-    DB-->>API: Không khớp / bị từ chối theo policy
+    API->>DB: Old PATCH with session version precondition
+    DB-->>API: Mismatch / rejected per policy
 ```
 
-**Không có giải pháp tổng quát đảm bảo hủy mọi thao tác đã hoàn thành trước stop.** Phải định nghĩa **điểm tuyến tính hóa** (*linearization point*) của stop và điều gì xảy ra với request đang chạy:
+**There is no universal silver bullet canceling operations already completed before stop.** Define the **linearization point** of stop and what happens to in-flight requests:
 
-1. **Chính sách strict:** tác vụ ghi/nhạy cảm phải kiểm tra trạng thái IMP và phiên bản ngay tại lúc commit; nếu stop đã thắng, không được ghi.
-2. **Chính sách request snapshot:** request đã được phép trước stop có thể hoàn tất; phải ghi rõ độ trễ, loại thao tác và chấp thuận rủi ro. Không tự gọi đây là thu hồi tức thời.
-3. **Tác vụ phân tán:** cần cơ chế consistency qua service và worker; transaction tại API **không tự khóa** một service khác.
+1. **Strict policy:** sensitive/write tasks must check IMP status and version at commit time; if stop won, never commit.
+2. **Request-snapshot policy:** requests permitted prior to stop may finish; document latency, operation types, and risk acceptance. Never call this immediate revocation.
+3. **Distributed tasks:** require cross-service and worker consistency mechanisms; an API-side transaction **does not lock** another service.
 
-Nếu muốn stop và write không thể cùng vượt ranh giới, cả hai cần dùng **chung điểm serialization/fencing đáng tin**. Việc chỉ gửi tín hiệu “cancel” tới client không ngăn một request đã tới server thay đổi dữ liệu.
+To prevent stop and write from crossing the boundary together, both must share a **trusted serialization/fencing point**. Sending a "cancel" signal to the client alone does not stop a request already inside the server from mutating data.
 
-## 13. Dữ liệu cần lưu để stop được kiểm chứng
+## 13. Data to Store So Stop Is Verifiable
 
-Không nên cất duy nhất hai trường `isImpersonating=true` và `originalUserId` trong cookie mà client có thể sửa. Một mô hình server-side có thể là:
+Never store only `isImpersonating=true` and `originalUserId` in a client-editable cookie. A server-side model can look like:
 
 ```ts
 type BaseSession = {
   id: string;
-  actorId: string;                // Không bao giờ đổi thành targetId.
+  actorId: string;                // Never changed to targetId.
   activeImpersonationId: string | null;
   status: "active" | "revoked";
   expiresAtUtc: string;
@@ -367,29 +367,29 @@ type ImpersonationSession = {
 };
 ```
 
-Mã kiểu dữ liệu chỉ để minh họa; trong thực tế cần **schema validation tại runtime**, index, unique constraint, kiểm tra parent session, retention và quản trị phiên. Một `ImpersonationSession` đã `stopped` không được đổi lại `active` dù server đang retry.
+Type definitions are illustrative only; real systems need **runtime schema validation**, indexes, unique constraints, parent session checks, retention, and session management. A `stopped` `ImpersonationSession` must never revert to `active` even under server retries.
 
-### Những khóa quan trọng
+### Key Attributes
 
-| Khóa/thuộc tính | Mục tiêu |
+| Key/Attribute | Goal |
 | --- | --- |
-| `baseSessionId` | Chỉ rõ IMP thuộc phiên actor gốc nào |
-| `actorId` ở cả hai record | Phát hiện ghép nhầm phiên của người khác |
-| `targetId` | Nhận biết người được mô phỏng, phục vụ policy/audit |
-| `tenantId` | Giới hạn không gian dữ liệu và quyền |
-| `activeImpersonationId` ở base | Không cho một base session âm thầm đồng thời ở nhiều target |
-| `version`/`sessionVersion` | Fencing request cũ và phát hiện thay đổi cạnh tranh |
-| `status`, `endedAtUtc`, `reasonCode` | Kết quả terminal không thể hồi sinh |
-| `expiresAtUtc` | Hết hạn theo clock của server |
-| `supportTicketId`, `approvalId` | Truy nguyên lý do nghiệp vụ, không phải chứng cứ duy nhất cho permission |
+| `baseSessionId` | Specifies which original actor session owns IMP |
+| `actorId` in both records | Detects cross-wiring another person's session |
+| `targetId` | Identifies simulated user for policy/audit |
+| `tenantId` | Bounds data and permission space |
+| `activeImpersonationId` on base | Prevents one base session silently targeting multiple users concurrently |
+| `version`/`sessionVersion` | Fences stale requests and detects concurrent modifications |
+| `status`, `endedAtUtc`, `reasonCode` | Irrevocable terminal outcome |
+| `expiresAtUtc` | Expiration per server clock |
+| `supportTicketId`, `approvalId` | Traces business justification, not sole proof of permission |
 
-### Quản lý bản ghi lịch sử
+### Managing Historical Records
 
-Không nên xóa toàn bộ bản ghi IMP ngay khi stop nếu audit cần chứng minh ai đã làm gì. Thay vào đó có thể giữ **bản ghi terminal được phân quyền truy cập**, với chính sách retention. Việc xóa/ẩn thông tin sau thời hạn lưu trữ phải tuân theo quy định nội bộ; không để “lưu audit” trở thành lý do ghi vĩnh viễn token hoặc dữ liệu khách hàng.
+Do not delete IMP records immediately on stop if audits must prove who did what. Instead retain **access-controlled terminal records** under a retention policy. Purging/anonymizing past retention deadlines must follow internal regulations; never turn "keeping audits" into an excuse to store tokens or customer payloads forever.
 
-## 14. TypeScript: stop trong một transaction ở server
+## 14. TypeScript: Atomic Server-Side Stop Transaction
 
-Đoạn sau là **pseudocode TypeScript** cho kiến trúc *base session + server-side overlay*. Nó giả định framework có cookie phiên opaque, chống CSRF và repository giao dịch. Những hàm như `lockById`, `appendOutbox` là adapter cần triển khai, không phải API thư viện dựng sẵn.
+The following is **TypeScript pseudocode** for a *base session + server-side overlay* architecture. It assumes opaque session cookies, CSRF defenses, and a transactional repository. Functions like `lockById` and `appendOutbox` are adapters to implement, not built-in library APIs.
 
 ```ts
 type StopResult = {
@@ -402,15 +402,15 @@ type StopResult = {
 async function stopCurrentImpersonation(
   request: Request,
 ): Promise<StopResult> {
-  // Lấy actor và session từ authentication; không nhận actor từ body.
+  // Get actor and session from authentication; never accept actor from body.
   const principal = await requireAuthenticatedBaseSession(request);
   await verifyCsrfForCookieWrite(request, principal.sessionId);
-  // Chuỗi ISO UTC canonical cùng độ chính xác, từ clock server đáng tin.
-  // Production nên dùng kiểu instant/timestamp và validate định dạng.
+  // Canonical ISO UTC string of uniform precision from trusted server clock.
+  // Production should use instant/timestamp types and validate formatting.
   const now = trustedServerNowUtcIso();
 
   const result = await db.transaction(async tx => {
-    // Mọi thao tác thay đổi mode của một base session dùng cùng row lock.
+    // Every mode change on a base session takes the same row lock.
     const base = await tx.authSessions.lockById(principal.sessionId);
     if (!base || base.actorId !== principal.actorId ||
         base.status !== "active" ||
@@ -453,7 +453,7 @@ async function stopCurrentImpersonation(
       nextSessionVersion: nextVersion,
     });
 
-    // Nếu audit/outbox là yêu cầu bền vững, ghi trong CÙNG transaction.
+    // When audit/outbox durability is required, write in the SAME transaction.
     await tx.auditOutbox.append({
       type: "impersonation.ended",
       actorId: base.actorId,
@@ -475,38 +475,38 @@ async function stopCurrentImpersonation(
     };
   });
 
-  // Outbox consumer xử lý cache invalidation, socket disconnect, telemetry.
-  // Nếu cleanup bất đồng bộ chưa xong, KHÔNG được ngầm coi nó đã hoàn tất.
+  // Outbox consumer handles cache invalidation, socket disconnect, telemetry.
+  // If async cleanup hasn't finished, NEVER claim it already completed.
   try {
     await tryPublishSessionInvalidationBestEffort({
       sessionId: principal.sessionId,
       sessionVersion: result.sessionVersion,
     });
   } catch {
-    // Stop đã commit: outbox bền vững sẽ retry invalidation.
-    // Không hồi sinh IMP hay tuyên bố downstream đã áp dụng xong.
+    // Stop committed: durable outbox will retry invalidation.
+    // Never resurrect IMP or claim downstream already applied it.
   }
   return result;
 }
 ```
 
-**Điều kiện để ví dụ an toàn:**
+**Conditions for this example to be safe:**
 
-1. `requireAuthenticatedBaseSession` phải chứng minh actor gốc từ **credential đáng tin cậy**. Trong overlay model, session cookie vẫn trỏ đến base record nhưng middleware xử lý mode theo pointer có thẩm quyền.
-2. `markStopped` và `clearActiveImpersonation` phải **kiểm tra số hàng cập nhật**, không được báo thành công khi CAS thất bại.
-3. Lock base session và IMP phải được dùng thống nhất với các transaction start/stop/revoke, tránh tranh chấp hoặc deadlock.
-4. Database commit phải đi trước việc báo “stop thành công”; outbox cần xử lý retry/idempotency.
-5. `tryPublishSessionInvalidationBestEffort` chỉ là **đẩy tín hiệu nhanh**. Nếu service downstream không kiểm tra session epoch, tín hiệu có thể trễ và không đạt yêu cầu thu hồi ngay.
-6. `now` là giờ server; ví dụ giả định cả `expiresAtUtc` và `now` đều là **chuỗi ISO UTC canonical có cùng độ chính xác**, đã được validate nên phép so sánh từ điển phản ánh thứ tự thời gian. Trong production nên dùng kiểu instant/timestamp hoặc so sánh trong database để tránh khác biệt định dạng/clock.
-7. Không nên cấp tự động `admin` hoặc `mfaVerified=true` khi quay lại base; mọi quyền của actor gốc phải được tải/xác minh lại.
+1. `requireAuthenticatedBaseSession` must prove the original actor via **trusted credentials**. In the overlay model, the session cookie still points to the base record while middleware switches mode via the authoritative pointer.
+2. `markStopped` and `clearActiveImpersonation` must **check affected row counts**, never reporting success if CAS fails.
+3. Base session and IMP locks must follow consistent lock ordering with start/stop/revoke transactions to avoid contention or deadlocks.
+4. Database commit must precede reporting "stop succeeded"; the outbox must handle retries/idempotency.
+5. `tryPublishSessionInvalidationBestEffort` is only a **fast push signal**. If downstream services ignore session epoch, signals may lag and fail immediate-revocation expectations.
+6. `now` is server time; the example assumes both `expiresAtUtc` and `now` are validated **canonical ISO UTC strings of identical precision** so lexicographical comparison matches chronological order. Production should use instant/timestamp types or compare inside the database to avoid format/clock discrepancies.
+7. Never automatically restore `admin` or `mfaVerified=true` on returning to base; all original actor rights must be reloaded/reverified.
 
-### Tại sao stop không nên phụ thuộc target user còn đăng nhập?
+### Why Should Stop Not Depend on the Target User Still Being Logged In?
 
-Stop là hành động **rút quyền impersonation** của operator. Nó phải được thực hiện dựa trên quan hệ base–IMP và thẩm quyền thực của actor, không cần “login thay target” còn hoạt động. Nếu target đã bị khóa, đó càng là lý do để không tiếp tục quyền target; không lấy việc target authentication thất bại làm cớ giữ IMP active.
+Stop is the act of **withdrawing the operator's impersonation privileges**. It must execute based on the base–IMP relation and the actor's authority, without needing the target's session active. If the target was locked, that is even more reason to end target privileges—never use target authentication failure as an excuse to keep IMP active.
 
-## 15. SQL: ghi trạng thái terminal và xóa pointer nguyên tử
+## 15. SQL: Atomically Writing Terminal State and Clearing Pointer
 
-Với PostgreSQL, có thể thiết kế một schema tối thiểu:
+In PostgreSQL, a minimal schema might be:
 
 ```sql
 CREATE TABLE auth_sessions (
@@ -538,18 +538,18 @@ CREATE TABLE impersonation_sessions (
   )
 );
 
--- Với sản phẩm chỉ cho mỗi base session một IMP active, có thể cần
--- constraint/transaction logic chặn hai IMP cùng active trên một base.
+-- For products allowing at most one active IMP per base session,
+-- add constraints/transaction logic blocking two concurrent active IMPs on one base.
 ```
 
-DDL **rút gọn**, chưa gồm unique/index đầy đủ, foreign key ghép actor, constraint tránh pointer tới IMP khác session, policy RLS, audit table hay trigger. App phải bảo vệ những bất biến này bằng constraints/transaction và kiểm thử.
+Condensed **DDL**, omitting full unique/indexes, composite actor foreign keys, constraints preventing pointers to another session's IMP, RLS policies, audit tables, or triggers. The app must enforce these invariants via constraints/transactions and testing.
 
-### Transaction stop
+### Stop Transaction
 
 ```sql
 BEGIN;
 
--- 1. Lock base session; actor_id từ authentication đáng tin.
+-- 1. Lock base session; actor_id from trusted authentication.
 SELECT id, actor_id, active_impersonation_id, session_version
 FROM auth_sessions
 WHERE id = :verified_base_session_id
@@ -558,9 +558,9 @@ WHERE id = :verified_base_session_id
   AND expires_at > CURRENT_TIMESTAMP
 FOR UPDATE;
 
--- Nếu không có row -> không được phục hồi login, dừng với lỗi.
--- Nếu active_impersonation_id IS NULL -> idempotent no-op.
--- Nếu có IMP, lock IMP theo pointer đã đọc từ DB:
+-- If zero rows -> never restore login, fail with error.
+-- If active_impersonation_id IS NULL -> idempotent no-op.
+-- If IMP exists, lock IMP using pointer read from DB:
 SELECT id, base_session_id, actor_id, status, version
 FROM impersonation_sessions
 WHERE id = :active_impersonation_id
@@ -568,7 +568,7 @@ WHERE id = :active_impersonation_id
   AND actor_id = :verified_actor_id
 FOR UPDATE;
 
--- 2. Khi status='active', thực hiện và bắt buộc ROW_COUNT = 1.
+-- 2. When status='active', execute and enforce ROW_COUNT = 1.
 UPDATE impersonation_sessions
 SET status = 'stopped',
     ended_at = CURRENT_TIMESTAMP,
@@ -579,8 +579,8 @@ WHERE id = :active_impersonation_id
   AND status = 'active'
   AND version = :expected_impersonation_version;
 
--- 3. Chỉ khi cập nhật hợp lệ (hoặc record đã terminal theo policy),
---    xóa pointer và tăng epoch; ROW_COUNT phải = 1.
+-- 3. Only when update succeeded (or record already terminal per policy),
+--    clear pointer and bump epoch; ROW_COUNT must = 1.
 UPDATE auth_sessions
 SET active_impersonation_id = NULL,
     session_version = session_version + 1
@@ -589,38 +589,38 @@ WHERE id = :verified_base_session_id
   AND active_impersonation_id = :active_impersonation_id
   AND session_version = :expected_base_version;
 
--- 4. Ghi audit/outbox trong transaction theo yêu cầu của tổ chức.
--- Nếu bất kỳ bước nào sai -> ROLLBACK, không commit nửa vời.
+-- 4. Write audit/outbox inside transaction per organizational needs.
+-- If any step fails -> ROLLBACK, never commit halfway.
 COMMIT;
 ```
 
-Các comment `ROW_COUNT` là **nghĩa vụ kiểm tra trong application transaction** chứ không phải mệnh đề SQL tự động assert; đoạn script không nên chạy nguyên xi mà bỏ phần kiểm tra. Không thực hiện bước `UPDATE` stop nếu IMP đã terminal; cần nhánh idempotent riêng. Nếu base pointer sai hoặc record IMP không khớp actor, phải coi là **integrity failure**, không tự chọn target khác.
+The `ROW_COUNT` comments represent **verification obligations in the application transaction**, not SQL clauses that auto-assert; do not run the script verbatim without those checks. Skip the stop `UPDATE` if IMP is already terminal; take a dedicated idempotent branch. If the base pointer or IMP record mismatches the actor, raise an **integrity failure** instead of picking another target.
 
-### Database transaction bảo vệ được gì?
+### What Can Database Transactions Protect?
 
-Nếu start/stop và các action ghi đều dùng cùng base-session lock trong cùng database, có thể xác định thứ tự hiệu lực. Nhưng **một UPDATE session ở DB A không thể tức thì chặn write đã được service B thực thi ở DB B**. Để đáp ứng cam kết revocation mạnh xuyên dịch vụ, cần thiết kế thêm fencing token, introspection hay một nguồn cấp phép đồng bộ có thẩm quyền.
+If start/stop and write actions use the same base-session lock inside the same database, ordering of effect can be determined. Yet **an UPDATE on session in DB A cannot instantaneously block a write executed by service B in DB B**. Meeting strong cross-service revocation commitments requires fencing tokens, introspection, or an authoritative synchronous authorization source.
 
-## 16. Chặn request cũ ở lúc sử dụng quyền
+## 16. Blocking Stale Requests at Point of Use
 
-Một API cập nhật dữ liệu trong lúc impersonation cần bảo đảm **kết quả PDP còn phù hợp tại điểm ghi**:
+An API updating data during impersonation must ensure the **PDP result remains valid at write time**:
 
 ```text
 BEGIN transaction
-  -> lock/read base session với sessionVersion dự kiến
-  -> lock/read IMP; xác minh status=ACTIVE, chưa expiry
-  -> xác minh actor/target/tenant/action/object/context
-  -> lock object và kiểm state/version/field policy
+  -> lock/read base session with expected sessionVersion
+  -> lock/read IMP; verify status=ACTIVE, unexpired
+  -> verify actor/target/tenant/action/object/context
+  -> lock object and verify state/version/field policy
   -> update object + audit/outbox
 COMMIT
 ```
 
-Ví dụ một lớp bảo vệ ở cùng database:
+Example guard inside the same database:
 
 ```sql
 BEGIN;
 
--- Stop dùng FOR UPDATE lên base; write dùng FOR SHARE
--- để hai thao tác không vượt nhau trong cùng transaction.
+-- Stop uses FOR UPDATE on base; write uses FOR SHARE
+-- so the two operations cannot race past each other in the same transaction.
 SELECT s.id, i.id
 FROM auth_sessions AS s
 JOIN impersonation_sessions AS i
@@ -639,8 +639,8 @@ WHERE s.id = :verified_base_session_id
   AND i.target_id = :target_user_id
 FOR SHARE OF s, i;
 
--- Nếu không có row -> ROLLBACK, không thực thi.
--- Sau đó vẫn phải đánh giá permission + owner/tenant/field/object state.
+-- If zero rows -> ROLLBACK, do not execute.
+-- Must still evaluate permission + owner/tenant/field/object state afterward.
 UPDATE customer_profiles
 SET display_name = :validated_name,
     version = version + 1
@@ -649,34 +649,34 @@ WHERE tenant_id = :verified_target_tenant_id
   AND version = :expected_profile_version
 RETURNING id, version;
 
--- 0 row hoặc policy bổ sung không thỏa -> ROLLBACK.
+-- 0 rows or supplementary policy failed -> ROLLBACK.
 COMMIT;
 ```
 
-Ở đây câu `SELECT ... FOR SHARE` chỉ **giữ khóa phiên cho đến commit**; không chứng minh actor có quyền sửa profile. Phải có PEP/PDP đầy đủ và cùng transaction. Mọi đường cập nhật nhạy cảm muốn bảo đảm tính tuyến tính hóa với stop phải dùng **quy tắc khóa/phiên bản tương thích**. Nếu handler chạy ở database khác, không thể dựa vào lock trên để tuyên bố an toàn; cần cơ chế revocation/fencing liên dịch vụ.
+Here `SELECT ... FOR SHARE` only **holds the session lock until commit**; it does not prove the actor has permission to edit the profile. Full PEP/PDP checks must accompany it in the same transaction. Every sensitive update path wanting linearizability with stop must use **compatible locking/versioning rules**. If handlers run against a different database, the lock above cannot guarantee safety; use cross-service revocation/fencing.
 
-### Khi action đã commit trước stop
+### When an Action Committed Before Stop
 
-Không thể đảo ngược hành động đã commit chỉ bằng stop; nếu tác vụ gửi email, cấp role hoặc chuyển tiền, phải có quy trình nghiệp vụ riêng cho hủy/đối soát. Log cần ghi **thời điểm quyết định**, **thời điểm commit** và **thời điểm stop**. Không sửa audit để giả rằng action đã không xảy ra.
+Actions already committed cannot be undone simply by stopping; if emails were sent, roles granted, or money transferred, dedicated business reversal/reconciliation workflows are required. Logs must record **decision time**, **commit time**, and **stop time**. Never rewrite audits to pretend an action didn't happen.
 
-## 17. Cache, tenant context và permission contamination
+## 17. Caches, Tenant Context, and Permission Contamination
 
-Sau stop, nguy cơ lớn là **quyền target còn sót trong bộ nhớ hoặc cache**:
+Post-stop, a major risk is **target permissions lingering in memory or caches**:
 
-| Nơi lưu | Sai sót có thể xảy ra | Kiểm soát |
+| Storage Location | Potential Mistake | Control |
 | --- | --- | --- |
-| Session middleware | Giữ `effectiveSubject=customer-42` trong cache | Kiểm `sessionVersion`/status ở nguồn phù hợp |
-| PDP decision cache | `PERMIT` từ IMP-91 dùng cho base actor | Key theo actor, effective subject, IMP, tenant, action, resource, policy/context |
-| User profile cache | Profile target hiển thị như actor gốc | Cache partition theo identity/mode, purge khi stop |
-| Tenant resolver | Giữ `T1` của target | Resolve lại tenant actor gốc |
-| Feature flags/entitlements | Role target thành role của support | Tải lại permissions, không merge |
-| Shared API/CDN cache | Response target trả cho actor gốc | Private/no-store hoặc partition quyền chính xác |
-| Object/GraphQL cache | Entity target vẫn được dùng sau đổi mode | Clear/segregate normalized cache theo session context |
-| Client local state | Form cũ còn dữ liệu/customer IDs | Reset sensitive state, tránh submit sau stop |
+| Session middleware | Retains `effectiveSubject=customer-42` in cache | Check `sessionVersion`/status at authoritative source |
+| PDP decision cache | `PERMIT` from IMP-91 used for base actor | Key by actor, effective subject, IMP, tenant, action, resource, policy/context |
+| User profile cache | Target's profile rendered as original actor | Partition caches by identity/mode, purge on stop |
+| Tenant resolver | Retains target's `T1` | Re-resolve original actor's tenant |
+| Feature flags/entitlements | Target roles become support's roles | Reload permissions, never merge |
+| Shared API/CDN cache | Target response served to original actor | Private/no-store or exact permission partitioning |
+| Object/GraphQL cache | Target entities reused after mode switch | Clear/segregate normalized cache by session context |
+| Client local state | Old forms still hold customer data/IDs | Reset sensitive state, prevent post-stop submission |
 
-**Xóa cache của frontend là lớp bảo vệ riêng tư/UX, không thay enforcement ở server.** Ngay cả khi UI đã xóa toàn bộ state, một token cũ vẫn có thể bị dùng trực tiếp nếu backend không áp revocation.
+**Clearing frontend caches is a privacy/UX measure, not a replacement for server enforcement.** Even if UI clears all state, an old token can still be invoked directly unless the backend enforces revocation.
 
-### Quy tắc đối với cache permission
+### Rules for Permission Caches
 
 ```text
 DecisionCacheKey = hash(
@@ -693,52 +693,52 @@ DecisionCacheKey = hash(
 )
 ```
 
-Đây là **công thức khái niệm**; key production phụ thuộc policy và data model. Khi stop, session epoch đổi nên `PERMIT` cũ không được reuse. Mọi access không thể xác minh epoch/expiry nếu policy yêu cầu phải **không được sử dụng cache để cấp quyền**.
+This is a **conceptual formula**; production keys depend on policy and data models. On stop, session epoch changes so old `PERMIT`s cannot be reused. Any access unable to verify epoch/expiry when policy requires **must not rely on caches to grant access**.
 
-## 18. Nhiều tab, WebSocket, SSE và phiên thời gian thực
+## 18. Multiple Tabs, WebSockets, SSE, and Real-Time Sessions
 
-Trong trình duyệt, nhiều tab có thể đang dùng cùng base session:
-
-```text
-Tab A: trang khách hàng đang impersonate.
-Tab B: trang khác vẫn mở dữ liệu customer.
-Tab C: support dashboard hoặc WebSocket subscription.
-```
-
-Nếu Tab A stop, Tab B và C phải **ngừng được dùng quyền target**, không chỉ đổi banner ở Tab A.
-
-### Quy tắc đề xuất
-
-1. **Server là nguồn chân lý:** mỗi request/operation nhạy cảm phải phụ thuộc status/epoch có thẩm quyền.
-2. **Thông báo cho các tab:** `BroadcastChannel` hoặc sự kiện ứng dụng có thể giúp cập nhật UI, nhưng không phải kênh bảo mật duy nhất.
-3. **Đóng/re-authorize WebSocket:** việc đã xác thực lúc mở kết nối không cấp quyền gửi message vĩnh viễn.
-4. **SSE/subscriptions:** ngừng stream dữ liệu target khi IMP terminal; xử lý sự kiện đã đệm theo policy.
-5. **Tab cũ submit form:** API phải chặn credential/epoch cũ; không nhận `userId` từ hidden input.
-6. **Back/forward cache:** điều hướng lại trang cũ không làm IMP active; kiểm tra trạng thái trước khi thao tác.
-7. **Nhiều thiết bị:** nếu IMP được ràng buộc một base session thì stop chỉ chấm dứt IMP đó; các phiên khác là phạm vi revoke riêng.
-
-Việc tab khác có thể còn hiển thị **dữ liệu đã tải trước đó** là rủi ro hiển thị/local retention; không thể thu hồi bytes đã gửi đến client. Có thể xóa state, đóng view, `Cache-Control: no-store` khi thích hợp và giới hạn dữ liệu theo mục đích, nhưng không coi chúng là bằng chứng đã “xóa mọi bản sao”.
-
-## 19. Background job và thao tác bất đồng bộ
-
-Một request trong IMP có thể enqueue job; worker chạy **sau khi IMP đã stop**:
+In a browser, multiple tabs may share one base session:
 
 ```text
-10:09:59  IMP-91 ACTIVE, operator tạo job export R42.
-10:10:00  Operator STOP; IMP-91 thành STOPPED.
-10:10:05  Worker nhận job.
+Tab A: customer page currently impersonated.
+Tab B: another page still showing customer data.
+Tab C: support dashboard or WebSocket subscription.
 ```
 
-Có ít nhất hai mô hình nghiệp vụ cần phân biệt:
+If Tab A stops, Tabs B and C must **lose target privileges**, not just change Tab A's banner.
 
-| Mô hình | Hành vi sau stop | Điều kiện bảo mật |
+### Recommended Rules
+
+1. **Server is source of truth:** every sensitive request/operation must depend on authoritative status/epoch.
+2. **Notify other tabs:** `BroadcastChannel` or application events can help refresh UI, never serve as the sole security channel.
+3. **Close/re-authorize WebSockets:** authenticating at handshake does not grant eternal message-sending authority.
+4. **SSE/subscriptions:** stop streaming target data when IMP reaches terminal state; handle buffered events per policy.
+5. **Old tab submits a form:** API must block stale credentials/epochs; never read `userId` from hidden inputs.
+6. **Back/forward cache:** navigating back to cached pages must not reactivate IMP; verify status before operating.
+7. **Multiple devices:** if IMP binds to one base session, stop ends only that IMP; other sessions belong to separate revocation scope.
+
+Other tabs continuing to display **previously loaded data** is a display/local-retention risk; already-delivered bytes cannot be retracted from the client. Clear state, close views, use `Cache-Control: no-store` where appropriate, and minimize exposed data—never treating them as proof that "all copies were deleted".
+
+## 19. Background Jobs and Asynchronous Operations
+
+A request during IMP may enqueue a job; the worker runs **after IMP has stopped**:
+
+```text
+10:09:59  IMP-91 ACTIVE, operator creates export job for R42.
+10:10:00  Operator STOPS; IMP-91 becomes STOPPED.
+10:10:05  Worker picks up job.
+```
+
+At least two business models must be distinguished:
+
+| Model | Post-Stop Behavior | Security Condition |
 | --- | --- | --- |
-| **Authorize-at-use** | Job bị chặn nếu cần IMP active lúc chạy | Worker xác minh actor/IMP/tenant/action/resource lúc thực thi |
-| **Delegated capability được duyệt** | Job có thể hoàn tất theo quyền độc lập đã cấp | Capability có scope, audience, expiry, approval và revocation policy tường minh |
+| **Authorize-at-use** | Job blocked if it needs IMP active at run time | Worker checks actor/IMP/tenant/action/resource at execution |
+| **Approved delegated capability** | Job may complete under separate granted authority | Capability has explicit scope, audience, expiry, approval, and revocation policy |
 
-Không nên giữ một cờ `{authorized:true}` trong payload rồi để worker đọc dữ liệu đa tenant bằng service account rộng. **Impersonation token và quyền nền của worker không tự hợp thành một grant hợp lệ**.
+Never place `{authorized:true}` in a queue payload and let a worker read multi-tenant data using a broad service account. **An impersonation token and a worker's background privileges do not combine into a valid grant.**
 
-### Job envelope minh họa
+### Illustrative Job Envelope
 
 ```json
 {
@@ -754,15 +754,15 @@ Không nên giữ một cờ `{authorized:true}` trong payload rồi để worke
 }
 ```
 
-Payload là **metadata**, không phải quyền. Worker phải xác minh nguồn message và policy; có thể cần capability riêng được phát bởi service có thẩm quyền, hoặc check IMP còn active lúc sử dụng. Nếu file export đã tạo trước stop nhưng chưa gửi, cần xét **thời điểm công bố file** và signed URL theo chính sách, không chỉ thời điểm tạo job.
+The payload is **metadata**, not authority. The worker must verify message source and policy; it may need a dedicated capability issued by an authoritative service, or verify IMP remains active on use. If an export file was generated pre-stop yet not delivered, evaluate **file publication time** and signed URLs per policy, not merely job creation time.
 
-### Cancel không đồng nghĩa revoke
+### Cancel Does Not Equal Revoke
 
-Queue có thể không xóa được job đã được consumer nhận. Gửi `cancel` là **best-effort operation**; PEP tại worker và resource service vẫn phải áp quy tắc authorization/epoch, hoặc việc dừng impersonation không đạt mục tiêu bảo mật.
+Queues may be unable to delete jobs already picked up by consumers. Sending `cancel` is a **best-effort operation**; PEPs at workers and resource services must still enforce authorization/epoch rules, or stopping impersonation fails its security objective.
 
-## 20. Audit: ghi ai kết thúc, vì sao và những gì thật sự hoàn tất
+## 20. Auditing: Recording Who Stopped, Why, and What Actually Completed
 
-Một audit event cho **lệnh stop** cần phân biệt với event **xác nhận hết hiệu lực quyền ở downstream**. Ví dụ:
+An audit event for the **stop command** must be distinct from events **confirming downstream privilege invalidation**. For example:
 
 ```json
 {
@@ -784,7 +784,7 @@ Một audit event cho **lệnh stop** cần phân biệt với event **xác nh�
 }
 ```
 
-Với event khác khi invalidation hoàn thành:
+And a separate event when invalidation completes:
 
 ```json
 {
@@ -797,137 +797,137 @@ Với event khác khi invalidation hoàn thành:
 }
 ```
 
-Đây là **schema minh họa**; hệ thống thực tế phải quyết định mức logging, tránh dữ liệu nhạy cảm và quy tắc bảo vệ bản ghi. **Không tự ghi `downstreamInvalidation=COMPLETED`** ngay khi chỉ commit stop vào database nếu còn service chưa xác nhận áp revocation.
+This is an **illustrative schema**; real systems must decide logging granularity, omit sensitive data, and protect records. **Never log `downstreamInvalidation=COMPLETED`** merely upon committing stop in the database if services have not yet confirmed applying revocation.
 
-### Các sự kiện cần liên kết
+### Events to Correlate
 
-| Sự kiện | Ý nghĩa | Dữ liệu quan trọng |
+| Event | Meaning | Key Data |
 | --- | --- | --- |
-| `impersonation.started` | Phiên được bắt đầu | Actor, target, tenant, purpose, approval, expiry |
-| `impersonation.action_decision` | Một action khi đang impersonate | Actor thật, effective subject, action, object, IMP, decision |
-| `impersonation.ended` | Stop tự nguyện đã commit | Ai stop, phiên nào, terminal state, epoch |
-| `impersonation.expired` | Hết hạn theo clock | IMP, thời điểm, actor, target, policy |
-| `impersonation.revoked` | Security/admin thu hồi | Actor thu hồi, lý do, scope, approval |
-| `impersonation.invalidation_ack` | Service áp revocation | Service, epoch/version, kết quả |
-| `impersonation.post_stop_attempt` | Thử tiếp tục dùng credential cũ | IMP, actor, action, reason code; không log secret |
-| `impersonation.job_outcome` | Job hoàn tất/hủy sau stop | Job ID, policy, result, hiệu lực |
+| `impersonation.started` | Session started | Actor, target, tenant, purpose, approval, expiry |
+| `impersonation.action_decision` | Action while impersonating | Real actor, effective subject, action, object, IMP, decision |
+| `impersonation.ended` | Voluntary stop committed | Who stopped, which session, terminal state, epoch |
+| `impersonation.expired` | Expired per clock | IMP, timestamp, actor, target, policy |
+| `impersonation.revoked` | Security/admin revoked | Revoking actor, reason, scope, approval |
+| `impersonation.invalidation_ack` | Service applied revocation | Service, epoch/version, outcome |
+| `impersonation.post_stop_attempt` | Attempt to reuse stale credential | IMP, actor, action, reason code; no secret logged |
+| `impersonation.job_outcome` | Job completed/canceled post-stop | Job ID, policy, result, effective status |
 
-Không ghi password, session cookie, refresh token, bearer credential, MFA secret, nội dung khách hàng hoặc signed URL vào log. ID nội bộ có thể cần phân quyền vì cũng có thể tiết lộ thông tin tenant.
+Never log passwords, session cookies, refresh tokens, bearer credentials, MFA secrets, customer payloads, or signed URLs. Internal IDs may also need access controls since they can reveal tenant information.
 
-### Tiêu chí audit đạt
+### Audit Pass Criteria
 
-**Một stop event chỉ chứng minh một thao tác được ghi nhận**, không tự chứng minh mọi đường quyền đã bị đóng. Cần có bằng chứng rằng API/service không cấp `PERMIT` từ IMP terminal, và nếu có yêu cầu về thu hồi tức thời thì các service downstream thực thi epoch hoặc xác nhận invalidation đúng giới hạn.
+**A stop event only proves an operation was recorded**, not that every permission path closed. Require evidence that APIs/services stop issuing `PERMIT` from terminal IMPs, and where immediate revocation is required, downstream services enforce epochs or confirm invalidation within bounds.
 
-## 21. Bảng lỗi triển khai thường gặp
+## 21. Common Implementation Mistakes Table
 
-| Anti-pattern | Rủi ro | Cách khắc phục |
+| Anti-Pattern | Risk | Fix |
 | --- | --- | --- |
-| Chỉ đổi banner từ target sang actor gốc | Token target vẫn được dùng | Stop server-side có trạng thái terminal |
-| Dùng `originalUserId` từ client để quay về | Giả mạo principal / session fixation | Actor gốc bất biến trong base session |
-| Xóa toàn bộ actor session để stop nhưng lại auto-login | Hồi sinh authentication không hợp lệ | Revalidate base; nếu hết hạn thì login lại |
-| Stop target bằng cách logout mọi device target | Ảnh hưởng khách hàng ngoài phạm vi | Revoke đúng impersonation credential |
-| Để IMP `active` nhưng UI ẩn mode | Đường API phụ vẫn có quyền | Chuyển terminal + PEP kiểm status |
-| Đổi DB status nhưng verifier chỉ kiểm JWT `exp` | Access token cũ vẫn được chấp nhận | Introspection/epoch/TTL được thiết kế rõ |
-| `catch` lỗi revocation rồi cho `PERMIT` | Fail-open | Không có chứng cứ hợp lệ thì không dùng IMP |
-| `GET /stop` tự thay mode | Side effect qua link/crawler | Dùng POST + CSRF phù hợp |
-| Dùng cookie riêng không ràng buộc base session | Lắp ghép phiên sai actor | Kiểm parent, issuer/audience, actor |
-| Tái dùng cache PDP của target sau stop | Quyền target dính vào actor gốc | Key theo context và epoch; invalidation |
-| Stop ở Tab A nhưng Tab B vẫn gửi request | Bypass do UI chỉ đổi ở một tab | PEP server + reauthorize các tab/kết nối |
-| WebSocket chỉ kiểm auth lúc handshake | Subscription target tiếp tục | Recheck mỗi action/scope, close/re-subscribe |
-| Job cũ mang cờ `authorized=true` | Export sau stop bằng service quyền rộng | Authorize-at-use hoặc capability có policy riêng |
-| Stop và write dùng kiểm tra không đồng bộ | Request cũ commit sau stop | Shared serialization/fencing/transaction |
-| Stop thành công nhưng không audit | Không truy cứu được operator | Event terminal có actor thật, target, reason |
-| Chỉ log `effectiveUserId` | Hành động bị nhầm là target tự làm | Log real actor và effective subject |
-| Cleanup lỗi rồi báo `STOPPED` nhưng downstream vẫn cấp quyền | Cam kết thu hồi không đúng | Định nghĩa điểm hiệu lực và trạng thái invalidation |
-| Retry stop tạo IMP mới | Phiên terminal được hồi sinh | Idempotent terminal; khởi tạo mới bằng flow riêng |
-| Trả dữ liệu target ở error/debug response | Lộ thông tin sau khi dừng | Error sanitization, field-level filtering |
-| Dùng `tenantId` của target làm tenant mặc định cho actor gốc | Chéo tenant/quyền | Resolve lại active tenant và membership gốc |
+| Only flip banner from target to original actor | Target tokens stay usable | Server-side stop with terminal state |
+| Use client-sent `originalUserId` to return | Principal spoofing / session fixation | Immutable original actor in base session |
+| Delete entire actor session to stop then auto-login | Resurrects invalid authentication | Revalidate base; if expired, re-login |
+| Stop target by logging out all target devices | Disrupts customer needlessly | Revoke only impersonation credentials |
+| Leave IMP `active` while hiding mode in UI | Secondary API paths retain permissions | Transition terminal + PEP status check |
+| Update DB status while verifiers check only JWT `exp` | Old access tokens stay accepted | Explicit introspection/epoch/TTL design |
+| `catch` revocation error and default `PERMIT` | Fail-open | Without valid evidence, disallow IMP |
+| `GET /stop` mutates mode | Side effects via links/crawlers | Use POST + proper CSRF |
+| Use standalone cookie unbound to base session | Wrong-actor session splicing | Verify parent, issuer/audience, actor |
+| Reuse target PDP cache post-stop | Target rights stick to original actor | Context- and epoch-keyed cache; invalidation |
+| Stop in Tab A while Tab B keeps sending requests | Bypass because UI updated only one tab | Server PEP + reauthorize tabs/connections |
+| WebSocket checks auth only at handshake | Target subscription persists | Recheck per action/scope, close/re-subscribe |
+| Old job carries `authorized=true` | Post-stop export runs with broad service rights | Authorize-at-use or separate policy-bound capability |
+| Stop and writes use unsynchronized checks | Stale requests commit post-stop | Shared serialization/fencing/transactions |
+| Stop succeeds without audit | Operator untraceable | Terminal event with real actor, target, reason |
+| Log only `effectiveUserId` | Actions misattributed to target | Log real actor and effective subject |
+| Cleanup fails yet reports `STOPPED` while downstream permits | Broken revocation commitment | Define effective point and invalidation state |
+| Retry stop spawns a new IMP | Resurrects terminal session | Idempotent terminal; new flows initialize separately |
+| Return target data in error/debug responses | Post-stop info leak | Error sanitization, field-level filtering |
+| Use target's `tenantId` as default for original actor | Cross-tenant/permission bleed | Re-resolve original active tenant and membership |
 
-## 22. Ma trận kiểm thử kết thúc impersonation
+## 22. End-Impersonation Test Matrix
 
-Bộ test cần đủ **positive, negative, concurrency, failure-injection và UI/integration**. Mỗi trường hợp nên kiểm tra trạng thái terminal, quyền thực tế, request bytes, database, file và event tương ứng.
+Test suites need **positive, negative, concurrency, failure-injection, and UI/integration** coverage. Each case should inspect terminal states, effective permissions, response bytes, databases, files, and corresponding events.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| IE01 | Actor support stop IMP active của chính mình | Terminal + clear pointer + actor gốc |
-| IE02 | Bấm stop hai lần (retry sau network timeout) | Idempotent, không tái kích hoạt |
-| IE03 | User khác biết IMP ID và thử stop | Không được quản lý phiên của người khác |
-| IE04 | Client gửi `originalUserId=platform_admin` | Bỏ qua/từ chối field; không đổi actor |
-| IE05 | Base session hết hạn khi stop | Không tự phục hồi login; quyền IMP không dùng được |
-| IE06 | IMP đã hết hạn, UI chưa cập nhật | Backend không cấp quyền target |
-| IE07 | Security admin revoke IMP ở một phiên khác | Tất cả request dùng IMP đó bị chặn theo SLA |
-| IE08 | Stop trong khi target account bị khóa | Không làm sống quyền target; kết thúc đúng |
-| IE09 | Actor gốc mất role admin trong thời gian impersonate | Quay về actor nhưng không giữ quyền admin cũ |
-| IE10 | Actor có MFA cũ quá hạn khi quay về | Chức năng nhạy cảm yêu cầu step-up nếu policy cần |
-| IE11 | Target thuộc T1, actor gốc có tenant scope khác | Không giữ T1 như quyền actor gốc |
-| IE12 | Actor stop IMP tại T1 rồi thử đọc object T1 bằng quyền target | `DENY` nếu base không có quyền |
-| IE13 | Stop không làm logout phiên riêng của target | Target vẫn đăng nhập độc lập |
-| IE14 | Cookie IMP cũ được dùng sau stop | Không cấp quyền target |
-| IE15 | JWT cũ còn hạn `exp` nhưng IMP stopped | Downstream kiểm epoch/revocation và từ chối theo policy |
-| IE16 | Refresh token của IMP dùng sau stop | Không phát access token mới |
-| IE17 | Token của base session bị revoke | Không hồi phục bằng ID actor đã lưu |
-| IE18 | CSRF giả gọi endpoint stop từ site khác | Chặn theo mô hình browser phù hợp |
-| IE19 | Request GET tới stop URL | Không đổi trạng thái |
-| IE20 | Session ID/IMP ID sai ghép parent | Không stop nhầm phiên; báo integrity error |
-| IE21 | `sessionVersion` stale | Không dùng context cũ sau stop |
-| IE22 | Hai request stop đồng thời | Chỉ một state transition, không double-side-effect trái phép |
-| IE23 | Stop và thao tác edit cùng chạy, stop lock trước | Edit không commit theo chính sách strict |
-| IE24 | Edit commit hoàn tất trước stop | Audit phản ánh đúng thứ tự, không giả rollback |
-| IE25 | Stop và start IMP mới xảy ra cạnh tranh | Không có hai pointer/phiên active trái policy |
-| IE26 | Tab A stop, Tab B submit form target | Backend từ chối quyền IMP cũ |
-| IE27 | Tab cũ mở lại từ browser bfcache | Không tái kích hoạt IMP |
-| IE28 | WebSocket đã handshake vẫn gửi mutation sau stop | Message bị từ chối hoặc socket đóng |
-| IE29 | SSE subscription cũ gửi thêm event target | Không tiếp tục công bố ngoài cửa sổ đã duyệt |
-| IE30 | Cache PDP trả `PERMIT` cũ sau epoch tăng | Không reuse quyết định sai |
-| IE31 | Response cache của target dùng lại cho base actor | Không trả dữ liệu target ngoài quyền |
-| IE32 | API list/search/GraphQL sử dụng context cũ | Không truy cập object/field của target |
-| IE33 | Queue có job tạo trước stop, chạy sau stop | Theo authorize-at-use thì job bị chặn |
-| IE34 | Job có capability độc lập được phê duyệt | Chỉ chạy đúng scope/time/audience của capability |
-| IE35 | Signed download URL được sinh từ IMP | Thời hạn/revocation theo policy; không cấp mới sau stop |
-| IE36 | Export file đã tạo nhưng chưa công bố | Tái kiểm tra lúc công bố nếu policy yêu cầu |
-| IE37 | Grant role từ request IMP cũ commit sau stop | Bị chặn nếu action yêu cầu live IMP at-use |
-| IE38 | PIP timeout khi kiểm IMP status | Không fallback cho phép |
-| IE39 | Session store trả IMP thiếu actor/tenant | Không chấp nhận context không toàn vẹn |
-| IE40 | Policy version thay trong lúc impersonate | Áp chính sách hiệu lực đã được định nghĩa |
-| IE41 | Outbox invalidation gửi trễ | Ghi trạng thái PENDING; đảm bảo enforcement theo SLA |
-| IE42 | Invalidation gửi trùng | Consumer idempotent, không làm sống credential |
-| IE43 | Logout actor khi IMP đang active | IMP phụ thuộc bị vô hiệu theo policy |
-| IE44 | Target tự logout session riêng | Không tự tạo quyền hoặc stop sai phiên nếu policy không liên quan |
-| IE45 | Audit stop chỉ ghi target, không actor gốc | Test phát hiện bằng chứng thiếu |
-| IE46 | Audit `STOPPED` nhưng API đã mutate dữ liệu target sau stop | Phát hiện violation và điều tra |
-| IE47 | Retry stop khi base đã ở mode bình thường | Không phục hồi IMP/target |
-| IE48 | User T2 gọi stop với credential T1 khác actor | Không tác động chéo tenant/phiên |
-| IE49 | Session cookie bị đổi/rotate lúc stop | Client dùng đúng cookie, không session fixation |
-| IE50 | Stop thất bại do DB rollback | Không báo kết thúc thành công; session được đánh giá lại |
+| IE01 | Support actor stops own active IMP | Terminal + clear pointer + original actor |
+| IE02 | Click stop twice (retry after network timeout) | Idempotent, no reactivation |
+| IE03 | Another user knowing IMP ID tries stopping it | Cannot manage another person's session |
+| IE04 | Client sends `originalUserId=platform_admin` | Field ignored/rejected; actor unchanged |
+| IE05 | Base session already expired on stop | Never auto-restores login; IMP unusable |
+| IE06 | IMP expired, UI not yet refreshed | Backend grants no target permissions |
+| IE07 | Security admin revokes IMP in another session | All requests using that IMP blocked per SLA |
+| IE08 | Stop while target account is locked | Never revives target rights; ends cleanly |
+| IE09 | Original actor loses admin role during impersonation | Returns to actor without retaining old admin rights |
+| IE10 | Actor has stale MFA upon return | Sensitive operations require step-up if policy demands |
+| IE11 | Target in T1, original actor has different tenant scope | Does not retain T1 as original actor's right |
+| IE12 | Actor stops IMP in T1 then tries reading T1 object via target rights | `DENY` if base lacks permission |
+| IE13 | Stop does not log out target's own session | Target remains independently logged in |
+| IE14 | Old IMP cookie reused post-stop | Grants no target rights |
+| IE15 | Old JWT still has valid `exp` yet IMP stopped | Downstream checks epoch/revocation and rejects per policy |
+| IE16 | IMP refresh token used post-stop | Mints no new access token |
+| IE17 | Base session token revoked | Cannot recover via saved actor ID |
+| IE18 | Spoofed CSRF hits stop endpoint from another site | Blocked per browser security model |
+| IE19 | GET request to stop URL | No state change |
+| IE20 | Session ID / IMP ID mismatched parent | Never stops wrong session; raises integrity error |
+| IE21 | Stale `sessionVersion` | Old context rejected post-stop |
+| IE22 | Two concurrent stop requests | Single state transition, no unauthorized double side effects |
+| IE23 | Stop and edit race; stop locks first | Edit fails to commit under strict policy |
+| IE24 | Edit commits completely before stop | Audit reflects exact order, never fakes rollback |
+| IE25 | Stop and new IMP start race | No two active pointers/sessions violating policy |
+| IE26 | Tab A stops, Tab B submits target form | Backend rejects old IMP authority |
+| IE27 | Old tab restored from browser bfcache | Does not reactivate IMP |
+| IE28 | Handshaken WebSocket sends mutation post-stop | Message rejected or socket closed |
+| IE29 | Old SSE subscription emits further target events | Stops publishing beyond approved window |
+| IE30 | PDP cache returns old `PERMIT` after epoch increment | Never reuses stale decision |
+| IE31 | Target response cache reused for base actor | Never returns out-of-scope target data |
+| IE32 | List/search/GraphQL APIs use stale context | No access to target objects/fields |
+| IE33 | Queued job created pre-stop, runs post-stop | Blocked under authorize-at-use |
+| IE34 | Job holds approved independent capability | Runs only within capability's scope/time/audience |
+| IE35 | Signed download URL generated inside IMP | Expiry/revocation per policy; none issued post-stop |
+| IE36 | Export file created yet unpublished | Rechecked at publication if policy requires |
+| IE37 | Role grant from old IMP request commits post-stop | Blocked if action requires live IMP at-use |
+| IE38 | PIP times out checking IMP status | Never falls back to allow |
+| IE39 | Session store returns IMP missing actor/tenant | Rejects incomplete context |
+| IE40 | Policy version changes during impersonation | Enforces defined effective policy |
+| IE41 | Outbox invalidation delayed | Logs PENDING state; enforces per SLA |
+| IE42 | Duplicate invalidation delivered | Idempotent consumer, never revives credentials |
+| IE43 | Actor logs out while IMP active | Dependent IMP invalidated per policy |
+| IE44 | Target logs out of own session | Does not create privileges or mis-stop session if unrelated per policy |
+| IE45 | Stop audit logs only target, omitting original actor | Test catches missing evidence |
+| IE46 | Audit says `STOPPED` yet API mutates target data post-stop | Detects violation and investigates |
+| IE47 | Retry stop while base already in ordinary mode | Does not resurrect IMP/target |
+| IE48 | T2 user calls stop with T1 credential of another actor | No cross-tenant/session impact |
+| IE49 | Session cookie rotated at stop | Client receives valid cookie, no session fixation |
+| IE50 | Stop fails due to DB rollback | Never reports stop success; session re-evaluated |
 
-Ở IE03, “người khác” không có quyền stop. Nếu tổ chức cho security admin quyền **revoke** từ control plane, phải dùng action và audit riêng; không dùng đặc quyền admin làm cách vượt tất cả kiểm tra trên endpoint của operator.
+In IE03, "another user" lacks stop permission. If an organization grants security admins **revoke** authority from a control plane, use a dedicated action and audit; never use admin privileges as a blanket bypass on the operator's endpoint.
 
-### Những bất biến kiểm thử tự động
+### Automated Testing Invariants
 
 ```text
-IMP.status thuộc {STOPPED, EXPIRED, REVOKED}
-  => Mọi action dựa vào quyền IMP đều không có PERMIT.
+IMP.status in {STOPPED, EXPIRED, REVOKED}
+  => Zero actions grounded in IMP authority receive PERMIT.
 
-Stop thành công
-  => activeImpersonationId không còn trỏ tới IMP đã stop.
+Stop succeeds
+  => activeImpersonationId no longer points to the stopped IMP.
 
-actorId trước / trong / sau IMP
-  => Không được biến đổi thành targetId từ client.
+actorId before / during / after IMP
+  => Cannot be mutated into targetId by the client.
 
-sessionVersion tăng
-  => Context/cached PERMIT từ epoch cũ không còn hợp lệ.
+sessionVersion incremented
+  => Contexts/cached PERMITs from old epochs are invalid.
 
-Trả response từ base mode
-  => Không có role, ACL, token hoặc dữ liệu target bị kế thừa trái quyền.
+Responses in base mode
+  => Zero target roles, ACLs, tokens, or data carried over unlawfully.
 
-STOP đối đầu với WRITE theo policy strict
-  => Thứ tự tại điểm serialization được giữ và có audit nhất quán.
+STOP racing WRITE under strict policy
+  => Ordering at serialization point preserved with consistent audit.
 ```
 
-### Unit test cho state machine
+### Unit Tests for the State Machine
 
 ```ts
-// Pseudocode: fixtures và repository giả định chỉ phục vụ test.
+// Pseudocode: mock fixtures and repositories solely for testing.
 test("stop is terminal and idempotent", async () => {
   const env = await fixtures.activeImpersonation({
     actorId: "support-17",
@@ -957,7 +957,7 @@ test("stale impersonation credential cannot mutate target", async () => {
 
   const before = await env.profileSnapshot("customer-42");
   const response = await env.api.patchProfileWithCredential(
-    credential, "customer-42", { displayName: "Không được ghi" }
+    credential, "customer-42", { displayName: "Must not write" }
   );
   expect([401, 403, 409]).toContain(response.status);
   const after = await env.profileSnapshot("customer-42");
@@ -965,90 +965,90 @@ test("stale impersonation credential cannot mutate target", async () => {
 });
 ```
 
-Đây là mã **minh họa cấu trúc test**, không phải test runner hoặc helper đã tồn tại. Trường hợp stop thành công nhưng một request đã commit **trước** stop thì không thể mong dữ liệu được tự rollback; test phải dùng barrier/transaction hoặc trace để phân biệt thứ tự chính xác.
+This code **illustrates test structure**, not an existing runner or helpers. When stop succeeds yet a request committed **before** stop, data cannot magically roll back; tests must use barriers/transactions or traces to distinguish exact ordering.
 
-## 23. Playbook xử lý sự cố sau khi stop
+## 23. Post-Stop Incident Response Playbook
 
-Giả sử đã có audit `IMP-91 STOPPED` lúc 10:10 nhưng hệ thống phát hiện `report-export-api` vẫn cho tải file target lúc 10:12. Cần:
+Suppose audit records `IMP-91 STOPPED` at 10:10 yet the system discovers `report-export-api` still allowed downloading target files at 10:12. Required steps:
 
-1. **Khoanh vùng:** loại action, resource, tenant, service, token/grant, session epoch, thời điểm và dữ liệu có thể đã công bố.
-2. **Chặn đường lộ:** vô hiệu credential liên quan, cache, signed URL khi có thể; tạm chặn chức năng nhạy cảm theo quy trình incident response.
-3. **Truy nguyên quyết định:** PEP có kiểm IMP status/epoch không, PDP có dùng stale cache hay PIP lỗi không?
-4. **Xác minh thời điểm:** stop đã commit khi nào, service đồng bộ revocation khi nào, request bắt đầu và commit lúc nào?
-5. **Đo blast radius:** chỉ IMP-91 hay nhiều phiên/tenant do cùng code lỗi, có file/sự kiện nào được phát hành?
-6. **Sửa nguyên nhân:** bổ sung enforcement, fencing, token revocation hoặc cache partition phù hợp.
-7. **Kiểm thử hồi quy:** tái tạo with stale token, websocket, worker, cache và các route khác.
-8. **Lưu bằng chứng:** audit/correlation và remediation owner; quyết định thông báo/tuân thủ theo quy trình tổ chức.
+1. **Contain:** action type, resource, tenant, service, token/grant, session epoch, timestamps, and potentially exposed data.
+2. **Close exposure:** invalidate related credentials, caches, and signed URLs where possible; temporarily gate sensitive features per incident response procedures.
+3. **Trace decision:** did PEP check IMP status/epoch; did PDP use stale caches or fail PIP?
+4. **Verify timeline:** when did stop commit, when did services sync revocation, when did requests start and commit?
+5. **Measure blast radius:** only IMP-91 or multiple sessions/tenants affected by the same buggy code; which files/events were released?
+6. **Remediate root cause:** add enforcement, fencing, token revocation, or proper cache partitioning.
+7. **Regression test:** reproduce with stale tokens, WebSockets, workers, caches, and alternate routes.
+8. **Preserve evidence:** audits/correlations and remediation owners; decide notifications/compliance actions per organizational procedures.
 
-Không nên xóa record IMP hoặc log liên quan để “dọn dẹp” trước khi điều tra. Đồng thời, việc bảo toàn bằng chứng phải được thực hiện có kiểm soát quyền riêng tư và retention.
+Never delete IMP records or related logs to "clean up" before investigating. At the same time, preserve evidence with privacy controls and retention governance.
 
-## 24. Bài tập thực hành: Kết thúc phiên support impersonation đa tenant
+## 24. Hands-On Exercise: Ending a Multi-Tenant Support Impersonation Session
 
-Một SaaS quản lý hóa đơn có:
+An invoice-management SaaS has:
 
 ```text
 Actor: support-17, session SID-BASE-7.
-Target: finance-user-42 thuộc tenant T1.
-IMP-91: active, target T1, scope invoice:read và invoice:comment.
-Actor gốc có quyền support:ticket:read nhưng không có quyền invoice:read tại T1.
-Access token của IMP có TTL 10 phút, refresh credential riêng.
-Job export có thể được enqueue bằng API phụ.
+Target: finance-user-42 in tenant T1.
+IMP-91: active, target T1, scope invoice:read and invoice:comment.
+Original actor holds support:ticket:read yet lacks invoice:read in T1.
+IMP access token has 10-minute TTL, separate refresh credential.
+Export jobs can be enqueued via a secondary API.
 ```
 
-Trong cùng thời điểm:
+Simultaneously:
 
 ```text
-10:05:00  Support mở invoice INV-42.
-10:09:50  Tab A gửi PATCH comment vào INV-42.
-10:09:51  Tab B đang mở WebSocket subscribe event invoice.
-10:10:00  Tab C gửi POST /impersonations/current/stop.
-10:10:01  Background worker nhận job từ queue.
-10:10:02  Một request API retry mang access token cũ.
+10:05:00  Support opens invoice INV-42.
+10:09:50  Tab A sends PATCH comment on INV-42.
+10:09:51  Tab B holds an open WebSocket subscribed to invoice events.
+10:10:00  Tab C sends POST /impersonations/current/stop.
+10:10:01  Background worker picks up job from queue.
+10:10:02  API retry request carries stale access token.
 ```
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Phân biệt `actorId`, `effectiveSubjectId`, `verifiedTenantId`, `baseSessionId` và `impersonationId`.
-2. Thiết kế state machine và giải thích vì sao `STOPPED → ACTIVE` không hợp lệ.
-3. Chọn kiến trúc base overlay hoặc child session; nêu trade-off khi stop.
-4. Viết API stop không nhận `originalUserId`/`actorId` từ client; bảo vệ CSRF nếu dùng cookie.
-5. Thiết kế transaction/CAS để cập nhật IMP terminal, clear pointer, tăng session epoch và ghi outbox.
-6. Chọn chính sách xử lý PATCH đang chạy: linearization point và điều kiện at-commit.
-7. Nêu vì sao JWT cũ còn `exp` có thể vẫn hoạt động nếu downstream không kiểm revocation.
-8. Đề xuất cách ngăn refresh credential của IMP tạo token mới sau stop.
-9. Mô tả xử lý Tab B WebSocket và Tab A dữ liệu cũ, phân biệt UX với server authorization.
-10. Chọn authorize-at-use hay capability độc lập cho job nền; viết rào chắn cho worker.
-11. Giải thích vì sao `support-17` không tự được quyền invoice của `finance-user-42` sau stop.
-12. Tạo audit event có actor thật, target, IMP, tenant, reason, version và execution outcome.
-13. Viết tối thiểu 15 test: double stop, stale JWT, forged body, stale cache, wrong tenant, CSRF, stop/write race, worker và socket.
-14. Thiết kế báo cáo incident nếu file INV-42 vẫn được xuất sau stop và cách đo độ trễ thu hồi.
+1. Distinguish `actorId`, `effectiveSubjectId`, `verifiedTenantId`, `baseSessionId`, and `impersonationId`.
+2. Design the state machine and explain why `STOPPED → ACTIVE` is invalid.
+3. Choose base-overlay or child-session architecture; list trade-offs on stop.
+4. Write a stop API accepting no `originalUserId`/`actorId` from the client; protect CSRF if cookie-based.
+5. Design a transaction/CAS to set IMP terminal, clear pointer, bump session epoch, and write outbox.
+6. Choose policy for handling the in-flight PATCH: linearization point and at-commit guard.
+7. Explain why an old JWT with unexpired `exp` may still work if downstream skips revocation checks.
+8. Propose how to block IMP refresh credentials from minting new tokens post-stop.
+9. Describe handling Tab B's WebSocket and Tab A's stale data, distinguishing UX from server authorization.
+10. Choose authorize-at-use or independent capability for background jobs; write worker guardrails.
+11. Explain why `support-17` does not inherit `finance-user-42`'s invoice rights post-stop.
+12. Create an audit event with real actor, target, IMP, tenant, reason, version, and execution outcome.
+13. Write at least 15 tests: double stop, stale JWT, forged body, stale cache, wrong tenant, CSRF, stop/write race, worker, and socket.
+14. Design an incident report if INV-42's file was still exported post-stop and how to measure revocation lag.
 
-**Gợi ý đối chiếu:** Kết thúc đúng nghĩa là **server không còn cấp quyền dựa vào IMP-91** và quay về actor gốc **chỉ nếu base authentication còn hợp lệ**. Không đủ nếu UI đổi banner. Stop không tự undo request đã commit trước đó, cũng không tự vô hiệu mọi JWT phân tán trừ khi có cơ chế downstream thực thi.
+**Reference Hints:** True termination means **the server stops granting permissions based on IMP-91** and returns to the original actor **only if base authentication remains valid**. Swapping the UI banner is insufficient. Stop neither automatically undoes previously committed requests nor automatically invalidates distributed JWTs unless downstream enforcement exists.
 
-## 25. Checklist triển khai và đánh giá
+## 25. Implementation and Evaluation Checklist
 
-- [ ] Có định nghĩa rõ STOP, EXPIRE, REVOKE, LOGOUT và policy phục hồi actor gốc.
-- [ ] Real actor ID là bất biến, tách khỏi effective subject/target trong mọi context.
-- [ ] Impersonation có ID, parent/base session, tenant, target, scope, expiry và version đáng tin.
-- [ ] Stop được bảo vệ bởi authentication và authorization đúng actor/phiên; security revoke dùng action riêng.
-- [ ] Không tin actor/target/role/tenant do client tự gửi để chuyển identity.
-- [ ] Terminal state không được chuyển lại ACTIVE; retry stop idempotent.
-- [ ] Dùng POST và bảo vệ CSRF khi cookie browser có thể được gửi tự động.
-- [ ] Không cần đăng nhập target để dừng; không logout nhầm phiên độc lập của target.
-- [ ] Base session được tái xác minh; hết hạn thì yêu cầu đăng nhập lại, không auto-login.
-- [ ] Sau stop không mang theo role, MFA, ACL, tenant, resource hoặc credential của target.
-- [ ] Access/refresh token IMP có revocation/introspection/epoch/TTL theo SLA thực tế.
-- [ ] API và worker không dùng JWT/credential cũ ngoài giới hạn đã phê duyệt.
-- [ ] Stop và write nhạy cảm có consistency model/fencing rõ để tránh TOCTOU.
-- [ ] Multi-tab, back/forward, WebSocket/SSE và các API phụ không duy trì quyền target.
-- [ ] Cache PDP, resource và client được phân vùng/invalidated theo actor–target–IMP–epoch–tenant.
-- [ ] Job nền, file export, signed URL xử lý quyền tại lúc sử dụng/công bố theo policy.
-- [ ] Audit phân biệt actor thật, target, tenant, IMP, reason, decision, commit, invalidation.
-- [ ] Khi session/PIP/PDP/policy lỗi, không fallback `PERMIT`.
-- [ ] Test sau stop kiểm chứng cả response, DB, file, queue, socket, cache và audit.
-- [ ] Báo cáo rõ cam kết độ trễ revoke của hệ thống phân tán, không hứa thu hồi tức thời nếu chưa chứng minh.
-- [ ] Nếu có ngoại lệ break-glass/support, phạm vi, approval, expiry và review được quy định riêng.
+- [ ] Clearly define STOP, EXPIRE, REVOKE, LOGOUT, and original-actor restoration policies.
+- [ ] Real actor ID is immutable, separate from effective subject/target across all contexts.
+- [ ] Impersonation has trusted ID, parent/base session, tenant, target, scope, expiry, and version.
+- [ ] Stop protected by authentication and authorization matching actor/session; security revoke uses a dedicated action.
+- [ ] Never trust client-sent actor/target/role/tenant to switch identities.
+- [ ] Terminal states never revert to ACTIVE; retry stop is idempotent.
+- [ ] Use POST and CSRF protections whenever browser cookies may attach automatically.
+- [ ] Never require target login to stop; never accidentally log out target's independent sessions.
+- [ ] Base session re-verified; if expired, require re-login—never auto-login.
+- [ ] Post-stop, carry over zero target roles, MFA, ACLs, tenants, resources, or credentials.
+- [ ] IMP access/refresh tokens enforce revocation/introspection/epoch/TTL matching real SLA.
+- [ ] APIs and workers never accept stale JWTs/credentials beyond approved bounds.
+- [ ] Stop and sensitive writes share clear consistency models/fencing to prevent TOCTOU.
+- [ ] Multi-tab, back/forward, WebSockets/SSE, and secondary APIs never retain target authority.
+- [ ] PDP, resource, and client caches partitioned/invalidated by actor–target–IMP–epoch–tenant.
+- [ ] Background jobs, file exports, and signed URLs enforce authorization at use/publication per policy.
+- [ ] Audits distinguish real actor, target, tenant, IMP, reason, decision, commit, and invalidation.
+- [ ] On session/PIP/PDP/policy failure, never fall back to `PERMIT`.
+- [ ] Post-stop tests verify responses, DB, files, queues, sockets, caches, and audits.
+- [ ] Explicitly document distributed revocation latency commitments; never promise instant revocation unverified.
+- [ ] If break-glass/support exceptions exist, govern scope, approval, expiry, and review separately.
 
-## 26. Ghi nhớ
+## 26. Takeaways
 
-**Kết thúc impersonation là một thay đổi trạng thái cấp quyền ở server, không phải thao tác đổi giao diện.** Một phiên `STOPPED`, `EXPIRED` hoặc `REVOKED` không còn được tạo `PERMIT` cho ngữ cảnh target; actor gốc được khôi phục **chỉ với authentication và quyền hiện hành còn hợp lệ**. Thiết kế phải giữ nguyên danh tính actor thật, cập nhật trạng thái/epoch nguyên tử, vô hiệu credential và cache đúng scope, xử lý request cạnh tranh và job bất đồng bộ theo chính sách, đồng thời lưu audit rõ quyết định và kết quả. **Không có quyết định `PERMIT` cuối hợp lệ cho subject–action–resource–context thì PEP không được thực thi hành động bảo vệ.**
+**Ending impersonation is a server-side authorization state transition, not a UI toggle.** A `STOPPED`, `EXPIRED`, or `REVOKED` session can no longer produce `PERMIT`s for the target context; the original actor is restored **only with valid current authentication and permissions**. Designs must preserve real actor identity, atomically update state and epochs, invalidate credentials and caches per scope, handle concurrent requests and async jobs per policy, and record clear audits of both decisions and outcomes. **Without a valid final `PERMIT` for subject–action–resource–context, the PEP must not execute protected operations.**

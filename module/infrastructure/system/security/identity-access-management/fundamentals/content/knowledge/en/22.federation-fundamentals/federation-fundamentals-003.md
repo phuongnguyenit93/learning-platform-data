@@ -1,140 +1,140 @@
 # Relying Party
 
-## 1. Relying Party là bên nào?
+## 1. Who Is the Relying Party?
 
-**Relying Party**, viết tắt **RP**, là bên sử dụng kết quả xác thực do một bên khác cung cấp để nhận diện người dùng và thiết lập truy cập vào dịch vụ của mình. Trong federation, RP dựa vào một **Identity Provider — IdP** đã được tin cậy, thay vì trực tiếp kiểm tra phương tiện xác thực của người dùng trong giao dịch đăng nhập liên kết đó.
+A **Relying Party**, abbreviated **RP**, is the party that consumes an authentication result provided by another party to identify the user and establish access to its service. In federation, the RP relies on a trusted **Identity Provider — IdP**, rather than directly verifying the user's authenticator in that federated sign-in transaction.
 
-Ví dụ, một cổng quản lý chi phí cho phép nhân viên đăng nhập bằng danh tính công ty. Hệ thống danh tính công ty xác thực nhân viên và cung cấp kết quả theo giao thức federation. Cổng quản lý chi phí là RP: nó kiểm chứng kết quả, tìm đúng tài khoản nội bộ và quyết định người đó có được sử dụng chức năng nào trong ứng dụng.
+For example, an expense management portal allows employees to sign in using their corporate identity. The corporate identity system authenticates the employee and provides a result according to a federation protocol. The expense management portal is the RP: it verifies the result, locates the right internal account, and decides which functions in the application the person is allowed to use.
 
-NIST mô tả federation theo hướng IdP cung cấp assertion có thể kiểm chứng, còn RP xác minh assertion và tạo phiên cho người dùng. Sự phân công này giúp RP không cần phát hành thêm một phương tiện xác thực riêng cho cùng giao dịch. [NIST SP 800-63C-4 — Introduction](https://pages.nist.gov/800-63-4/sp800-63c/introduction/).
+NIST describes federation as the IdP providing a verifiable assertion while the RP verifies the assertion and creates a session for the user. This division of labor ensures the RP does not need to issue a separate authenticator for the same transaction. [NIST SP 800-63C-4 — Introduction](https://pages.nist.gov/800-63-4/sp800-63c/introduction/).
 
-Từ “relying” không có nghĩa là tin mọi dữ liệu nhận được. RP chỉ chấp nhận kết quả từ đúng bên phát hành, cho đúng bên nhận, trong đúng giao dịch và theo các điều kiện đã thiết lập. Một chuỗi ký tự giống token hoặc một trang báo “đăng nhập thành công” chưa đáp ứng các điều kiện đó.
+The word "relying" does not mean trusting all received data. The RP accepts results only from the right issuer, for the right recipient, within the right transaction, and under established conditions. A token-like string or a page saying "login successful" does not satisfy those conditions.
 
-## 2. RP, IdP, client và Service Provider
+## 2. RP, IdP, Client, and Service Provider
 
-| Thuật ngữ | Vai trò trong ngữ cảnh này |
+| Term | Role in This Context |
 |---|---|
-| Người dùng | Người muốn đăng nhập và sử dụng dịch vụ |
-| IdP | Bên xác thực người dùng và cung cấp thông tin xác thực liên kết |
-| RP | Bên kiểm chứng kết quả liên kết và thiết lập truy cập vào dịch vụ của mình |
-| OpenID Provider — OP | Tên gọi phía cung cấp xác thực trong OpenID Connect |
-| OIDC client | Ứng dụng tham gia OpenID Connect; đóng vai trò RP đối với OP |
-| SAML Service Provider — SP | Bên cung cấp dịch vụ và tiêu thụ assertion trong SAML; tương ứng với phía RP ở mức vai trò federation |
-| Resource Server | API hoặc tài nguyên nhận access token và thực thi quyền truy cập trong OAuth |
+| User | Person wishing to sign in and use the service |
+| IdP | Party that authenticates the user and provides federated authentication information |
+| RP | Party that verifies the federated result and establishes access to its own service |
+| OpenID Provider — OP | Term for the authentication-providing side in OpenID Connect |
+| OIDC client | Application participating in OpenID Connect; acts as an RP toward the OP |
+| SAML Service Provider — SP | Party providing the service and consuming assertions in SAML; corresponds to the RP side at the federation role level |
+| Resource Server | API or resource receiving access tokens and enforcing access rights in OAuth |
 
-Thuật ngữ cụ thể thay đổi theo giao thức. Không nên lấy tên trường, endpoint hoặc quy tắc của OpenID Connect áp dụng nguyên xi cho SAML chỉ vì cả hai đều có phía dựa vào kết quả xác thực.
+Specific terminology varies by protocol. One should not take OpenID Connect field names, endpoints, or rules and apply them verbatim to SAML simply because both have a party relying on authentication results.
 
-Một sản phẩm có thể đảm nhiệm nhiều vai trò. Cổng báo cáo có thể là RP khi đăng nhập người dùng, đồng thời là OAuth client khi gọi API doanh số. API doanh số là Resource Server trong lần gọi đó. Những vai trò này phải được phân biệt để biết token nào dùng ở đâu và bên nào cần kiểm tra điều gì.
+A single product can assume multiple roles. A reporting portal can be an RP when signing in users, and simultaneously an OAuth client when calling a sales API. The sales API is the Resource Server in that call. These roles must be distinguished to know which token is used where and which party needs to check what.
 
-Một broker danh tính cũng có thể là RP đối với IdP ở phía trên và là IdP đối với các ứng dụng phía dưới. Khi đó có nhiều quan hệ tin cậy và nhiều giao dịch riêng, không phải một kết quả đăng nhập được truyền xuyên mọi hệ thống mà không cần kiểm chứng.
+An identity broker can also be an RP to an upstream IdP and an IdP to downstream applications. In that case, there are multiple trust relationships and separate transactions, rather than one sign-in result passing through every system without verification.
 
-## 3. RP chịu trách nhiệm đến đâu?
+## 3. How Far Does the RP's Responsibility Extend?
 
-RP thường chịu trách nhiệm cho các phần sau:
+An RP is typically responsible for the following areas:
 
-- Chọn và cấu hình quan hệ tin cậy với IdP phù hợp.
-- Khởi tạo và theo dõi giao dịch đăng nhập theo giao thức.
-- Xử lý phản hồi, kiểm chứng bằng chứng xác thực và chống nhầm giao dịch.
-- Ánh xạ danh tính liên kết sang đúng tài khoản nội bộ.
-- Kiểm tra trạng thái tài khoản, điều kiện gia nhập và chính sách của ứng dụng.
-- Tạo, bảo vệ, hết hạn và kết thúc phiên tại ứng dụng.
-- Thực thi quyền đối với từng chức năng và dữ liệu.
-- Theo dõi sự kiện, bảo vệ thuộc tính danh tính và xử lý vòng đời truy cập.
+- Selecting and configuring trust relationships with appropriate IdPs.
+- Initiating and tracking sign-in transactions according to the protocol.
+- Handling callbacks, verifying authentication evidence, and preventing transaction confusion.
+- Mapping federated identities to the right internal accounts.
+- Checking account status, onboarding eligibility, and application policies.
+- Creating, protecting, expiring, and terminating sessions at the application.
+- Enforcing permissions for each function and piece of data.
+- Monitoring events, protecting identity attributes, and handling the access lifecycle.
 
-IdP xác thực người dùng không làm mất trách nhiệm phân quyền của RP. Một nhân viên có thể đăng nhập hợp lệ ở IdP nhưng chưa được cấp quyền vào ứng dụng tài chính. RP cần từ chối hoặc giới hạn truy cập theo chính sách của mình.
+The IdP authenticating a user does not remove the RP's authorization responsibility. An employee may sign in validly at the IdP yet not be granted access to the finance application. The RP must deny or limit access according to its own policies.
 
-Tương tự, RP có thể yêu cầu mức xác thực phù hợp cho một thao tác nhạy cảm. Việc nhận được một kết quả đăng nhập không tự chứng minh người dùng vừa thực hiện MFA hoặc vừa xác thực lại. RP cần có thông tin và quy tắc đủ rõ để đánh giá yêu cầu đó.
+Similarly, an RP may require an appropriate authentication level for a sensitive operation. Receiving a sign-in result does not automatically prove the user just performed MFA or just re-authenticated. The RP needs sufficiently clear information and rules to evaluate that requirement.
 
-## 4. Quan hệ tin cậy phải được thiết lập rõ
+## 4. Trust Relationships Must Be Clearly Established
 
-Trước khi nhận người dùng, RP cần biết mình tin ai và tin điều gì. Với một ứng dụng doanh nghiệp, các thông tin thường gồm:
+Before accepting users, the RP needs to know whom it trusts and what it trusts them for. For an enterprise application, this typically includes:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to Answer |
 |---|---|
-| Bên phát hành được chấp nhận | IdP hoặc issuer nào có thẩm quyền cung cấp danh tính? |
-| Định danh của ứng dụng | Bằng chứng phải dành cho RP nào? |
-| Điểm nhận phản hồi | Phản hồi được phép quay về endpoint nào? |
-| Khóa và cách kiểm chứng | Nguồn khóa nào đáng tin, thuật toán nào được cho phép? |
-| Phạm vi tổ chức | Tenant, đối tác hoặc nhóm người dùng nào được tiếp nhận? |
-| Thuộc tính | RP cần nhận dữ liệu nào và dùng vào mục đích gì? |
-| Mức và độ mới xác thực | Giao dịch nào cần xác thực mới hoặc điều kiện bổ sung? |
-| Vòng đời | Tạo tài khoản, khóa tài khoản và kết thúc phiên được phối hợp ra sao? |
+| Accepted issuer | Which IdP or issuer has authority to provide identities? |
+| Application identifier | Which RP must the evidence be intended for? |
+| Response receiving point | Which endpoint are responses permitted to return to? |
+| Keys and verification method | Which key source is trusted, and which algorithms are allowed? |
+| Organizational scope | Which tenants, partners, or user groups are accepted? |
+| Attributes | Which data does the RP need to receive and for what purpose? |
+| Authentication level and freshness | Which transactions require fresh authentication or additional conditions? |
+| Lifecycle | How are account creation, account locking, and session termination coordinated? |
 
-Trong một cấu hình OIDC thông thường, RP đăng ký `client_id` và các redirect URI với OP. `client_id` là định danh ứng dụng, không phải mật khẩu. Với client có khả năng giữ bí mật ở backend, cơ chế xác thực client phải được quản lý theo cấu hình; không đưa client secret vào mã JavaScript gửi cho trình duyệt.
+In a typical OIDC configuration, the RP registers a `client_id` and redirect URIs with the OP. The `client_id` is an application identifier, not a password. For clients capable of keeping secrets on a backend, the client authentication mechanism must be managed per configuration; never place a client secret in JavaScript code sent to the browser.
 
-Thông tin metadata và khóa công khai giúp RP xử lý giao thức, nhưng việc có thể tải metadata không tự tạo quyền tin cậy. RP không nên cho phép một giá trị issuer tùy ý từ yêu cầu của người dùng trở thành cấu hình tin cậy chỉ vì URL đó trả về dữ liệu đúng định dạng.
+Metadata and public key information help the RP process the protocol, but being able to fetch metadata does not create trust on its own. An RP must not allow an arbitrary issuer value from a user request to become a trusted configuration merely because that URL returns properly formatted data.
 
-Ứng dụng có nhiều tenant cần thêm chính sách xác định tổ chức nào được tham gia và danh tính nào thuộc tổ chức đó. Chấp nhận chữ ký từ một nền tảng danh tính lớn chưa đồng nghĩa chấp nhận mọi tài khoản của mọi khách hàng trên nền tảng ấy.
+Multi-tenant applications need additional policies specifying which organizations are permitted to participate and which identities belong to which organization. Accepting a signature from a large identity platform does not equate to accepting every account of every customer on that platform.
 
-## 5. Ví dụ một lần đăng nhập OIDC tại RP
+## 5. Example of an OIDC Sign-In at an RP
 
-Xét một ứng dụng web có backend, dùng Authorization Code Flow với PKCE. Đây là một mô hình minh họa; ứng dụng di động, SPA hoặc một giao thức federation khác có chi tiết triển khai riêng.
+Consider a web application with a backend using the Authorization Code Flow with PKCE. This is an illustrative model; mobile apps, SPAs, or another federation protocol have their own implementation details.
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt người dùng
-    participant R as Ứng dụng RP
+    participant U as User Browser
+    participant R as RP Application
     participant I as OP / IdP
-    U->>R: Chọn đăng nhập
-    R->>R: Tạo ngữ cảnh giao dịch
-    R-->>U: Chuyển hướng đến OP
-    U->>I: Yêu cầu xác thực
-    I->>I: Xác thực hoặc sử dụng phiên hợp lệ theo chính sách
-    I-->>U: Chuyển hướng về RP với code và state
-    U->>R: Gửi phản hồi đến callback
-    R->>R: Kiểm tra phản hồi thuộc giao dịch đang chờ
-    R->>I: Đổi code tại token endpoint với PKCE
-    I-->>R: Phản hồi token
-    R->>R: Kiểm chứng ID Token và ánh xạ tài khoản
-    R-->>U: Thiết lập phiên ứng dụng nếu được phép
+    U->>R: Choose sign in
+    R->>R: Create transaction context
+    R-->>U: Redirect to OP
+    U->>I: Authentication request
+    I->>I: Authenticate or use valid session per policy
+    I-->>U: Redirect back to RP with code and state
+    U->>R: Deliver response to callback
+    R->>R: Verify response belongs to pending transaction
+    R->>I: Exchange code at token endpoint with PKCE
+    I-->>R: Token response
+    R->>R: Verify ID Token and map account
+    R-->>U: Establish application session if permitted
 ```
 
-RP cần giữ ngữ cảnh để biết phản hồi nào tương ứng với yêu cầu nào: IdP đã chọn, thời điểm bắt đầu, giá trị liên kết giao dịch, thông tin PKCE và địa chỉ quay lại nội bộ đã được kiểm tra. Ngữ cảnh này phải được bảo vệ và có thời hạn.
+The RP must retain context to know which response corresponds to which request: selected IdP, start time, transaction-binding value, PKCE information, and a validated internal return path. This context must be protected and time-bounded.
 
-Trong mô hình này, `state` liên kết phản hồi với giao dịch khởi tạo, `nonce` được kiểm tra với ID Token khi đã gửi trong yêu cầu, còn PKCE ràng buộc việc đổi code với bên có verifier tương ứng. Các giá trị cần riêng cho giao dịch và được ràng buộc an toàn với trình duyệt hoặc phiên khởi tạo. Chúng không phải ba tên khác nhau của cùng một bí mật.
+In this model, `state` binds the response to the initiating transaction, `nonce` is checked against the ID Token when sent in the request, and PKCE binds code exchange to the party holding the corresponding verifier. These values must be unique per transaction and securely bound to the initiating browser or session. They are not three different names for the same secret.
 
-RFC 9700 nêu yêu cầu bảo vệ các luồng chuyển hướng, chống CSRF, chống nhầm authorization server và chống lạm dụng authorization code; PKCE là một cơ chế quan trọng trong phạm vi này. Cần dùng thư viện và cấu hình theo mô hình client, không chỉ thêm vài tham số vào URL rồi coi luồng đã an toàn. [RFC 9700 — Protecting Redirect-Based Flows](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1).
+RFC 9700 states requirements for protecting redirect-based flows, preventing CSRF, preventing authorization server mix-ups, and preventing authorization code abuse; PKCE is a key mechanism in this scope. Libraries and configurations matching the client type must be used, rather than merely adding a few parameters to a URL and considering the flow secure. [RFC 9700 — Protecting Redirect-Based Flows](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1).
 
-Sau khi xử lý, giao dịch không nên tiếp tục được dùng để tạo thêm phiên bằng cùng một phản hồi. Đường dẫn chuyển người dùng về sau đăng nhập cũng cần được giới hạn phù hợp để không trở thành công cụ chuyển hướng đến một địa chỉ tùy ý.
+After processing, the transaction should not continue to be usable to create additional sessions with the same response. The post-login redirect path must also be appropriately constrained so it does not become an open redirect to an arbitrary address.
 
-## 6. Kiểm chứng kết quả trước khi dùng danh tính
+## 6. Verifying Results Before Using Identity
 
-### 6.1. Đúng bằng chứng và đúng ngữ cảnh
+### 6.1. Right Evidence and Right Context
 
-RP phải xử lý phản hồi bằng bộ kiểm chứng dành cho giao thức và loại token được mong đợi. Với OIDC, ID Token mang thông tin về sự kiện xác thực cho client; access token phục vụ truy cập tài nguyên. Không coi mọi JWT có cùng chữ ký là có thể thay thế cho nhau.
+The RP must process the response using the validator built for the expected protocol and token type. In OIDC, the ID Token carries information about the authentication event for the client; the access token serves resource access. Do not treat all JWTs with the same signature as interchangeable.
 
-Một payload đọc được sau khi giải mã Base64url vẫn là dữ liệu chưa được tin cậy. Việc parser trả về `sub` hoặc `email` không chứng minh token hợp lệ. Các quyết định về tài khoản và phiên chỉ được thực hiện sau khi bộ kiểm chứng hoàn tất.
+A payload read after Base64url decoding is still untrusted data. A parser returning `sub` or `email` does not prove the token is valid. Account and session decisions may only be made after the validator finishes.
 
-### 6.2. Những kiểm tra tiêu biểu trong OIDC
+### 6.2. Typical Checks in OIDC
 
-Với cấu hình dùng ID Token có chữ ký, các điểm kiểm tra cần bao gồm:
+For a configuration using signed ID Tokens, validation checks must include:
 
-- Xác minh mật mã bằng khóa và thuật toán được cấu hình cho issuer tin cậy.
-- `iss` khớp chính xác issuer mong đợi.
-- `aud` chứa `client_id` của RP; không chấp nhận audience không phù hợp.
-- Token còn hạn; áp dụng các điều kiện thời gian liên quan theo giao thức và chính sách.
-- Nếu đã gửi `nonce`, yêu cầu claim tương ứng khớp giao dịch.
-- Đánh giá `auth_time`, `acr` hoặc các điều kiện bổ sung khi chính sách và yêu cầu có sử dụng chúng.
+- Cryptographic verification using the key and algorithm configured for the trusted issuer.
+- `iss` exactly matches the expected issuer.
+- `aud` contains the RP's `client_id`; reject mismatched audiences.
+- Token is unexpired; apply relevant time conditions per protocol and policy.
+- If `nonce` was sent, require the corresponding claim to match the transaction.
+- Evaluate `auth_time`, `acr`, or additional conditions when policy and the request use them.
 
-Đây là các điểm định hướng, không phải danh sách thay thế toàn bộ thuật toán chuẩn hoặc các extension đang dùng. [OpenID Connect Core — ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
+These are directional points, not a list replacing the full standard algorithms or active extensions. [OpenID Connect Core — ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
 
-Ví dụ, cùng một issuer phát token cho cổng nhân sự và cổng chi phí. Token dành cho cổng nhân sự không được trở thành vé đăng nhập cổng chi phí chỉ vì chữ ký đúng. Việc kiểm tra audience bảo vệ ranh giới giữa các ứng dụng đó.
+For example, the same issuer issues tokens for an HR portal and an expense portal. A token intended for the HR portal must not become a sign-in ticket for the expense portal merely because the signature is valid. Audience validation protects the boundary between those applications.
 
-### 6.3. Chọn khóa an toàn
+### 6.3. Selecting Keys Safely
 
-Trường `kid` giúp tìm khóa trong ngữ cảnh đã tin cậy; nó không tự chứng minh khóa nào là hợp lệ. Không tùy tiện tải khóa từ một URL do token chưa kiểm chứng chỉ định, hoặc tự cho phép thuật toán mới chỉ vì header yêu cầu.
+The `kid` field helps locate a key within an already trusted context; it does not prove which key is valid on its own. Do not arbitrarily fetch keys from a URL specified by an unverified token, or allow new algorithms merely because a header requests them.
 
-RFC 8725 đề cập giới hạn thuật toán, gắn khóa với issuer, kiểm tra audience và nguy cơ lấy dữ liệu theo URL không đáng tin trong header. Những kiểm tra này cần được thể hiện trong cấu hình thư viện xác minh, không chỉ trong một bước đọc payload. [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
+RFC 8725 addresses algorithm restrictions, binding keys to issuers, audience verification, and the risks of fetching data from untrusted URLs in headers. These checks must be reflected in the verification library configuration, not only in a payload-reading step. [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
 
-Khi luân chuyển khóa, RP cần cơ chế cập nhật và cache có kiểm soát. Nếu gặp khóa chưa biết, có thể làm mới theo chính sách và giới hạn phù hợp, nhưng không bỏ xác minh chữ ký để duy trì đăng nhập. Lỗi lấy khóa phải được phân biệt với việc token đã được chứng minh hợp lệ.
+During key rotation, the RP needs controlled update and caching mechanisms. If an unknown key is encountered, it may refresh according to policy and appropriate rate limits, but must not skip signature verification to keep sign-in working. Key-fetching failures must be distinguished from a token having been proven valid.
 
-## 7. Ánh xạ danh tính liên kết sang tài khoản nội bộ
+## 7. Mapping Federated Identities to Internal Accounts
 
-### 7.1. Phân biệt danh tính ngoài và tài khoản trong ứng dụng
+### 7.1. Distinguishing External Identity from Application Account
 
-RP thường có một định danh tài khoản nội bộ phục vụ dữ liệu và quyền. Danh tính liên kết là một phương tiện để tìm đúng tài khoản đó, không nhất thiết là khóa chính của mọi bảng nghiệp vụ.
+An RP typically has an internal account identifier serving data and permissions. The federated identity is a means to locate that right account, not necessarily the primary key of every business table.
 
-Trong OIDC, một thiết kế thường dùng cặp issuer và subject để tham chiếu danh tính liên kết:
+In OIDC, a common design uses the issuer and subject pair to reference a federated identity:
 
 ```text
 federatedIdentity:
@@ -144,98 +144,98 @@ federatedIdentity:
 localAccountId = account-19073
 ```
 
-Hai issuer có thể dùng cùng chuỗi subject cho hai người khác nhau. Vì vậy, chỉ lưu `subject = 7842` mà bỏ ngữ cảnh issuer có thể dẫn đến gộp nhầm tài khoản. Tương tự, một broker hoặc một cơ chế thay đổi định danh cần kế hoạch chuyển đổi rõ ràng, không tự sửa liên kết dựa trên tên hiển thị.
+Two issuers can use the same subject string for two different people. Therefore, storing only `subject = 7842` while discarding the issuer context can lead to merging the wrong accounts. Similarly, a broker or an identifier-change mechanism requires a clear migration plan, rather than automatically repairing links based on display names.
 
-### 7.2. Email không phải chìa khóa liên kết mặc định
+### 7.2. Email Is Not a Default Linking Key
 
-Email có thể thay đổi, được cấp lại hoặc mang ý nghĩa khác nhau giữa các nguồn. Không tự động gộp tài khoản có dữ liệu và quyền nhạy cảm chỉ vì một IdP mới gửi email giống tài khoản đang tồn tại.
+Emails can change, be reassigned, or carry different meanings across sources. Do not automatically merge accounts holding sensitive data and permissions merely because a new IdP sends an email matching an existing account.
 
-Giả sử RP đã có tài khoản quản trị dùng email `admin@company.example`. Một phản hồi từ nguồn khác có cùng email chưa chứng minh nguồn đó có thẩm quyền xác nhận cùng người quản trị. Nếu tự gộp, RP có thể trao quyền tài khoản cũ cho sai danh tính.
+Suppose the RP already has an administrator account using `admin@company.example`. A response from another source with the same email does not prove that source has authority to confirm the same administrator. Automatically merging could hand the old account's permissions to the wrong identity.
 
-Liên kết thêm phương thức đăng nhập cần một quy trình chứng minh quyền kiểm soát tài khoản hoặc quy trình quản trị có thẩm quyền. Việc có thuộc tính báo email đã xác minh vẫn cần được đánh giá trong quan hệ tin cậy cụ thể; nó không tạo định danh toàn cầu giữa mọi IdP.
+Linking an additional sign-in method requires a process proving account control or an authoritative administrative workflow. Having an attribute stating an email is verified still needs to be evaluated within the specific trust relationship; it does not establish a global identifier across all IdPs.
 
-### 7.3. Tạo tài khoản khi đăng nhập không đồng nghĩa cấp mọi quyền
+### 7.3. Creating Accounts at Sign-In Does Not Mean Granting All Permissions
 
-RP có thể nhận tài khoản được cấp trước hoặc tạo tài khoản khi đăng nhập lần đầu theo chính sách. Trong trường hợp tạo khi đăng nhập, cần xác định điều kiện gia nhập, dữ liệu tối thiểu, mặc định quyền và người chịu trách nhiệm.
+An RP may receive pre-provisioned accounts or create accounts upon first sign-in per policy. When creating at sign-in, entry conditions, minimal data, default permissions, and accountability must be defined.
 
-Không để một claim chưa được ánh xạ an toàn trở thành quyền quản trị. Ví dụ, một thuộc tính tên `role` từ IdP đối tác không nên tự động ánh xạ mọi giá trị sang vai trò nội bộ có cùng tên. Chỉ những nguồn và giá trị đã được chấp thuận mới được dùng theo quy tắc cụ thể.
+Do not let an unsafely mapped claim become administrative permissions. For example, an attribute named `role` from a partner IdP should not automatically map every value to an internal role of the same name. Only approved sources and values may be used under specific rules.
 
-## 8. RP vẫn quyết định quyền trong ứng dụng
+## 8. The RP Still Decides Permissions Inside the Application
 
-Sau khi đã nhận diện được người dùng, RP cần kiểm tra tài khoản có còn hoạt động, đã được cấp quyền vào ứng dụng và có quyền thực hiện thao tác cụ thể hay không. Vai trò hoặc thuộc tính từ IdP có thể là đầu vào, nhưng cách sử dụng phải do chính sách của RP xác định.
+Once the user has been identified, the RP needs to check whether the account is still active, has been granted access to the application, and is authorized to perform the specific action. Roles or attributes from the IdP can serve as inputs, but how they are used must be determined by the RP's policy.
 
-Ví dụ, IdP cho biết Minh thuộc nhóm `sales`. Cổng chi phí có thể cho Minh tạo đề nghị chi phí của chính mình. Điều đó không suy ra Minh được duyệt đề nghị của mọi nhân viên hoặc đọc hóa đơn của mọi đơn vị.
+For example, the IdP indicates Minh belongs to the `sales` group. The expense portal may allow Minh to create his own expense claims. That does not imply Minh is allowed to approve every employee's claims or read invoices across every unit.
 
-Các bước xử lý ở mức nghiệp vụ có thể được hình dung như sau:
+Business-level processing steps can be visualized as follows:
 
 ```text
-Kết quả federation đã được kiểm chứng
-    → Tìm đúng tài khoản nội bộ
-    → Kiểm tra trạng thái và điều kiện gia nhập
-    → Thiết lập phiên với ngữ cảnh phù hợp
-    → Kiểm tra quyền cho từng hành động và tài nguyên
+Verified federation result
+    → Locate the right internal account
+    → Check status and entry conditions
+    → Establish session with appropriate context
+    → Check permissions for each action and resource
 ```
 
-Không chỉ kiểm tra quyền một lần ở màn hình đăng nhập rồi tin mọi yêu cầu sau đó. Việc thực thi cần bao phủ API, thao tác nền và các đường truy cập khác của ứng dụng.
+Do not check permissions once on the sign-in screen and trust every subsequent request. Enforcement must cover APIs, background operations, and other application access paths.
 
-Với ứng dụng nhiều tenant, quyền phải gắn với đúng tenant. Một người có vai trò quản lý trong tenant A không được xem dữ liệu tenant B chỉ bằng cách đổi định danh tài nguyên trên URL. Federation cung cấp danh tính; ranh giới dữ liệu vẫn cần được RP thực thi.
+In multi-tenant applications, permissions must be bound to the right tenant. Someone with a manager role in tenant A must not view tenant B's data merely by changing a resource identifier in the URL. Federation provides identity; data boundaries must still be enforced by the RP.
 
-## 9. Phiên của RP độc lập với phiên IdP
+## 9. RP Sessions Are Independent of IdP Sessions
 
-Người dùng có thể đồng thời có phiên tại IdP và tại nhiều RP. Chúng phục vụ các hệ thống khác nhau và không có cùng vòng đời một cách tự động.
+A user may simultaneously hold sessions at the IdP and at multiple RPs. They serve different systems and do not automatically share the same lifecycle.
 
-Sau đăng nhập, ứng dụng web có thể tạo phiên nội bộ và dùng cookie để nhận diện các yêu cầu sau đó. RP cần bảo vệ cookie, thay định danh phiên khi cần để tránh cố định phiên, kiểm soát thời gian không hoạt động và thời gian tối đa theo rủi ro. Các thuộc tính như `Secure`, `HttpOnly` và `SameSite` phải được cấu hình phù hợp với mô hình web và luồng chuyển hướng.
+After sign-in, a web application may create an internal session and use cookies to identify subsequent requests. The RP must protect cookies, rotate session identifiers when needed to prevent session fixation, and control idle and maximum lifetimes based on risk. Attributes such as `Secure`, `HttpOnly`, and `SameSite` must be configured appropriately for the web model and redirect flows.
 
-NIST phân biệt thời hạn assertion với thời hạn phiên ở IdP và RP. Việc hết hạn bằng chứng đã dùng để thiết lập phiên hoặc kết thúc phiên IdP không mặc nhiên chấm dứt phiên tại mọi ứng dụng. [NIST SP 800-63C-4 — Federation and Assertions](https://pages.nist.gov/800-63-4/sp800-63c.html).
+NIST distinguishes assertion lifetime from session lifetimes at the IdP and RP. Expiration of the evidence used to establish a session or termination of the IdP session does not automatically end sessions across all applications. [NIST SP 800-63C-4 — Federation and Assertions](https://pages.nist.gov/800-63-4/sp800-63c.html).
 
-Ví dụ, nhân viên đăng nhập cổng chi phí rồi đăng xuất khỏi trang IdP ở một tab khác. Nếu chưa có cơ chế phối hợp kết thúc phiên, cổng chi phí có thể vẫn giữ phiên nội bộ. RP cần quy định rõ đăng xuất chỉ tại ứng dụng hay có phối hợp với hệ thống khác, và không hứa đăng xuất toàn bộ nếu chưa hỗ trợ hoặc xác minh điều đó.
+For example, an employee signs in to the expense portal and then signs out of the IdP page in another tab. Without a coordinated session-termination mechanism, the expense portal may still retain its internal session. The RP must clearly specify whether sign-out is application-only or coordinated with other systems, and must not promise global sign-out unless that is supported and verified.
 
-Khi xử lý thao tác nhạy cảm, RP có thể cần yêu cầu xác thực mới theo chính sách thay vì chỉ dựa vào một phiên lâu. Nếu yêu cầu xác thực lại, phải kiểm tra kết quả đáp ứng điều kiện đã yêu cầu; token mới phát không tự chứng minh người dùng vừa nhập lại thông tin xác thực.
+When handling sensitive operations, the RP may need to require fresh authentication per policy rather than relying solely on a long-lived session. If re-authentication is requested, the result must be verified to satisfy the requested condition; a newly issued token does not automatically prove the user just re-entered credentials.
 
-## 10. Vòng đời danh tính, sự cố và quyền riêng tư
+## 10. Identity Lifecycle, Incidents, and Privacy
 
-### 10.1. Federation không thay thế deprovisioning
+### 10.1. Federation Does Not Replace Deprovisioning
 
-Khi người dùng nghỉ việc, khóa tại IdP có thể ngăn những lần đăng nhập mới theo cấu hình, nhưng cần đánh giá cả phiên đang tồn tại, tài khoản nội bộ và các phương thức truy cập khác tại RP. Một tài khoản ứng dụng có mật khẩu cục bộ hoặc khóa API vẫn có thể cần được xử lý riêng.
+When a user leaves the company, disabling at the IdP may prevent new sign-ins per configuration, but existing sessions, internal accounts, and other access methods at the RP must also be evaluated. An application account with a local password or API keys may still require separate handling.
 
-RP cần cơ chế phù hợp để cập nhật trạng thái danh tính và quyền: provisioning, sự kiện được kiểm chứng, đối soát hoặc quy trình vận hành. Không tạo một đường đăng nhập dự phòng ít kiểm soát hơn chỉ để bỏ qua lỗi federation mà không có thiết kế và thẩm quyền phù hợp.
+The RP needs appropriate mechanisms to update identity and permission states: provisioning, verified events, reconciliation, or operational procedures. Do not create a less-controlled fallback sign-in path merely to bypass federation errors without proper design and authorization.
 
-Khi dùng thuộc tính quyền được đưa vào tại thời điểm đăng nhập, cần hiểu độ trễ thay đổi. Nếu chức vụ hoặc quyền bị thu hồi giữa phiên, RP phải có chính sách cập nhật hoặc chấm dứt truy cập theo mức rủi ro; không mặc định claim cũ luôn phản ánh hiện trạng.
+When using permission attributes embedded at sign-in time, change latency must be understood. If a job title or permission is revoked mid-session, the RP must have a policy to update or terminate access according to risk level; do not assume stale claims always reflect current state.
 
-### 10.2. Phân biệt các loại lỗi
+### 10.2. Distinguishing Error Types
 
-Các lỗi như issuer không phù hợp, audience sai, token hết hạn, không khớp giao dịch hoặc tài khoản nội bộ bị khóa cần được ghi nhận đủ để vận hành nhưng không tiết lộ dữ liệu nhạy cảm cho người dùng ngoài phạm vi.
+Errors such as mismatched issuer, wrong audience, expired token, transaction mismatch, or locked internal account must be logged sufficiently for operations without exposing sensitive data to external users.
 
-Khi IdP không hoạt động hoặc RP không lấy được khóa cần thiết, không hạ tiêu chuẩn kiểm chứng để biến lỗi tích hợp thành đăng nhập thành công. Có thể sử dụng cơ chế cache và khả năng duy trì phiên đã được thiết kế, nhưng phải hiểu rõ căn cứ và giới hạn của chúng.
+When the IdP is down or the RP cannot retrieve needed keys, do not lower verification standards to turn integration failures into successful sign-ins. Caching mechanisms and designed session continuity may be used, provided their rationale and limits are clearly understood.
 
-Đồng hồ hệ thống cần được đồng bộ. Nếu có dung sai thời gian, dung sai phải nhỏ và có chủ đích; không sửa lỗi đồng hồ bằng cách bỏ kiểm tra hết hạn.
+System clocks must be synchronized. If clock skew tolerance exists, it must be small and intentional; do not fix clock errors by disabling expiration checks.
 
-### 10.3. Chỉ nhận và lưu thuộc tính cần thiết
+### 10.3. Receive and Store Only Necessary Attributes
 
-RP nên xác định dữ liệu nào phục vụ đăng nhập, liên kết tài khoản và phân quyền. Không yêu cầu toàn bộ hồ sơ, số điện thoại hoặc thông tin tổ chức nếu ứng dụng chỉ cần một định danh liên kết.
+The RP should define which data serves sign-in, account linking, and authorization. Do not request full profiles, phone numbers, or organizational details if the application only needs a federated identifier.
 
-Log nên hỗ trợ truy vết giao dịch và nguyên nhân lỗi mà không ghi toàn bộ token, cookie hoặc client secret. Dữ liệu claim có thể chứa thông tin cá nhân; quyền xem log, thời gian lưu và khả năng đối chiếu giữa các ứng dụng cần được quản lý phù hợp.
+Logs should support tracing transactions and root causes without writing full tokens, cookies, or client secrets. Claim data may contain personal information; log access permissions, retention periods, and cross-application correlation potential must be managed appropriately.
 
-## 11. Tình huống tự kiểm tra
+## 11. Self-Check Scenarios
 
-**Chữ ký đúng nhưng token dành cho ứng dụng khác. RP có nhận không?**
+**Signature is valid, but the token is intended for another application. Should the RP accept it?**
 
-Không. Chữ ký đúng mới giải quyết một phần kiểm chứng. RP còn cần đúng bên nhận, bên phát hành, thời gian và ngữ cảnh giao dịch. Token dành cho ứng dụng khác không phải bằng chứng đăng nhập cho RP hiện tại.
+No. A valid signature addresses only part of verification. The RP also needs the right recipient, issuer, timestamp, and transaction context. A token intended for another application is not sign-in evidence for the current RP.
 
-**Người dùng đăng nhập được ở IdP nhưng tài khoản nội bộ đã bị khóa. RP có phải cho vào không?**
+**The user signs in successfully at the IdP, but their internal account is locked. Must the RP let them in?**
 
-Không. Kết quả xác thực của IdP không thay thế trạng thái tài khoản và chính sách truy cập tại RP. RP cần từ chối hoặc xử lý theo quy trình đã định.
+No. The IdP's authentication result does not override account status and access policies at the RP. The RP must deny or handle according to defined procedures.
 
-**Hai phản hồi có cùng email từ hai issuer khác nhau. Có phải cùng tài khoản không?**
+**Two responses have the same email from two different issuers. Are they the same account?**
 
-Chưa có đủ căn cứ. Cần kiểm tra quan hệ tin cậy và quy trình liên kết danh tính. Không dùng email giống nhau làm bằng chứng duy nhất để gộp tài khoản, đặc biệt khi tài khoản có quyền hoặc dữ liệu nhạy cảm.
+Insufficient basis. Trust relationships and identity-linking workflows must be checked. Do not use matching emails as the sole evidence to merge accounts, especially when accounts hold sensitive permissions or data.
 
-**Đã xóa phiên IdP thì có thể tuyên bố mọi RP đã đăng xuất không?**
+**Once the IdP session is cleared, can all RPs be declared signed out?**
 
-Chỉ có thể tuyên bố trong phạm vi cơ chế phối hợp thực sự hỗ trợ và đã được xử lý. Các phiên RP có vòng đời riêng; cần biết hệ thống nào đã nhận và thực thi yêu cầu kết thúc phiên.
+Only within the scope that coordinated mechanisms actually support and have processed. RP sessions have their own lifecycles; one must know which systems received and executed the session-termination request.
 
-**RP có thể chuyển access token thành danh tính người dùng bằng cách đọc một trường `sub` bất kỳ không?**
+**Can an RP turn an access token into a user identity by reading an arbitrary `sub` field?**
 
-Không nên tự suy ra giao thức đăng nhập theo cách đó. Cần dùng bằng chứng và bộ kiểm chứng đúng mục đích, đúng mô hình. Một token đọc được hoặc thậm chí hợp lệ cho một API chưa tự trở thành ID Token hợp lệ cho ứng dụng.
+A sign-in protocol should not be inferred that way. Purpose-built, model-appropriate evidence and validators must be used. A token that is readable or even valid for an API does not automatically become a valid ID Token for the application.
 
-RP là điểm nối giữa kết quả xác thực bên ngoài và tài khoản, phiên, quyền bên trong ứng dụng. Chất lượng của ranh giới này phụ thuộc vào việc kiểm chứng đúng bằng chứng, liên kết đúng danh tính và thực thi đúng chính sách của dịch vụ.
+The RP is the junction between external authentication results and internal accounts, sessions, and permissions. The quality of this boundary depends on properly verifying evidence, correctly linking identities, and enforcing the service's own policies.

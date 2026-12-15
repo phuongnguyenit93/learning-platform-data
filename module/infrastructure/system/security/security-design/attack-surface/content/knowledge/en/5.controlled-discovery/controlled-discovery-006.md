@@ -1,100 +1,100 @@
 # Certificate Transparency
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích Certificate Transparency (CT), vai trò của certificate authority (CA), log operator, monitor và auditor.
-- Mô tả cách Signed Certificate Timestamp (SCT) và cấu trúc Merkle tree hỗ trợ kiểm chứng việc ghi nhận chứng thư.
-- Hiểu những loại thông tin tên miền có thể xuất hiện công khai trong CT log và giới hạn của dữ liệu này.
-- Thực hiện discovery thụ động cho các tên miền thuộc phạm vi được phép, chuẩn hóa và liên kết kết quả với inventory tài sản.
-- Phân biệt chứng thư đã được ghi log với hostname đang hoạt động hoặc dịch vụ đang được triển khai.
-- Phân loại cảnh báo, xác minh chứng thư bất thường và xây dựng quy trình theo dõi liên tục.
+- Explain Certificate Transparency (CT) and the roles of certificate authorities (CAs), log operators, monitors, and auditors.
+- Describe how Signed Certificate Timestamps (SCTs) and Merkle tree structures support verifiable certificate logging.
+- Understand what domain information can appear publicly in CT logs and the limitations of this data.
+- Perform passive discovery for domains within authorized scope, normalize results, and link them to the asset inventory.
+- Distinguish logged certificates from active hostnames or deployed services.
+- Triage alerts, verify anomalous certificates, and build a continuous monitoring workflow.
 
-## 1. Certificate Transparency là gì?
+## 1. What is Certificate Transparency?
 
-**Certificate Transparency (CT)** là cơ chế công khai và kiểm chứng việc phát hành chứng thư số TLS. Các chứng thư và precertificate được gửi tới những CT log có thể được kiểm tra công khai. Log được thiết kế theo cấu trúc append-only: các mục đã ghi nhận không được âm thầm thay đổi hoặc xóa mà không làm lộ sự không nhất quán khi kiểm tra bằng chứng mật mã.
+**Certificate Transparency (CT)** is a mechanism for publicly logging and verifying TLS certificate issuance. Certificates and precertificates are submitted to publicly auditable CT logs. Logs are designed as append-only structures: recorded entries cannot be silently altered or deleted without exposing inconsistencies upon cryptographic verification.
 
-CT giúp người vận hành, chủ sở hữu tên miền, trình duyệt và bên giám sát phát hiện những chứng thư được cấp cho tên miền của họ, kể cả khi họ không trực tiếp yêu cầu cấp chứng thư đó. Cơ chế này tăng tính minh bạch của hệ sinh thái cấp phát chứng thư công khai.
+CT helps operators, domain owners, browsers, and monitors detect certificates issued for their domains, even if they did not directly request issuance. This mechanism increases transparency across the public certificate issuance ecosystem.
 
-Trước CT, chủ sở hữu tên miền khó có thể biết đầy đủ một CA đã cấp những chứng thư nào cho tên miền của mình. Một chứng thư cấp nhầm hoặc cấp trái phép có thể tồn tại mà chủ sở hữu không phát hiện ngay. CT tạo ra nguồn dữ liệu công khai để kiểm tra và cảnh báo.
+Before CT, domain owners struggled to know fully which certificates a CA had issued for their domains. A misissued or unauthorized certificate could exist without immediate detection by the owner. CT creates a public data source for auditing and alerting.
 
-CT không thay thế CA, TLS, xác thực hostname hay quy trình quản lý khóa. Nó bổ sung khả năng quan sát và kiểm chứng việc phát hành chứng thư. Một chứng thư có mặt trong log không tự động chứng minh website an toàn, hostname đang hoạt động hay chứng thư đã được triển khai.
+CT does not replace CAs, TLS, hostname validation, or key management processes. It adds observability and verifiability to certificate issuance. A certificate's presence in a log does not automatically prove a website is secure, a hostname is active, or the certificate has been deployed.
 
-### 1.1. Vì sao CT quan trọng với attack surface?
+### 1.1. Why is CT important for attack surface?
 
-Chứng thư TLS thường chứa tên miền trong Subject Alternative Name (SAN). Khi chứng thư được ghi vào CT log, các tên miền đó có thể trở thành thông tin công khai. Một tổ chức có thể tìm thấy tên miền của API, môi trường thử nghiệm, cổng quản trị hoặc dịch vụ mới được tạo mà chưa có trong danh mục tài sản.
+TLS certificates typically contain domain names in Subject Alternative Name (SAN). When a certificate is written to a CT log, those domain names can become public information. An organization may discover domains of APIs, test environments, administrative portals, or newly created services not yet in the asset catalog.
 
-CT vì vậy là một nguồn discovery thụ động hữu ích:
+CT is therefore a useful passive discovery source:
 
-- Phát hiện hostname mới được đưa vào chứng thư.
-- Tìm các subdomain chưa được cập nhật vào inventory.
-- Nhận biết chứng thư mới cấp cho tên miền nhạy cảm.
-- Phát hiện dấu hiệu cấp chứng thư ngoài quy trình hoặc không được phê duyệt.
-- Theo dõi thay đổi của bề mặt tấn công mà không cần gửi request tới máy chủ đích.
+- Detect new hostnames included in certificates.
+- Find subdomains not yet updated in the inventory.
+- Identify newly issued certificates for sensitive domains.
+- Detect signs of out-of-process or unauthorized certificate issuance.
+- Track attack surface changes without sending requests to target servers.
 
-Tên miền xuất hiện trong CT log chỉ là một đầu mối. Cần xác minh quyền sở hữu, trạng thái DNS, môi trường, owner và mục đích trước khi xem nó là tài sản đang hoạt động.
+A domain appearing in CT logs is merely a lead. Verify ownership, DNS status, environment, owner, and purpose before treating it as an active asset.
 
-## 2. Các thành phần trong hệ sinh thái CT
+## 2. Components in the CT ecosystem
 
-| Thành phần | Vai trò | Điều cần hiểu |
+| Component | Role | What to understand |
 |---|---|---|
-| Certificate Authority (CA) | Xác minh yêu cầu và phát hành chứng thư | CA có trách nhiệm tuân thủ quy trình phát hành và gửi chứng thư hoặc precertificate tới log theo chính sách áp dụng |
-| CT log | Nhận và ghi nhận chứng thư hoặc precertificate | Log công khai các mục đã nhận, cung cấp timestamp và bằng chứng mật mã |
-| Signed Certificate Timestamp (SCT) | Cam kết có chữ ký rằng log đã nhận một mục để đưa vào log trong thời hạn quy định | SCT là bằng chứng về cam kết ghi nhận, không nhất thiết là bằng chứng mục đã được tích hợp vào cây log |
-| Monitor | Theo dõi log để tìm chứng thư liên quan tới tên miền hoặc tổ chức | Chủ sở hữu tên miền dùng monitor để nhận biết chứng thư mới và bất thường |
-| Auditor | Kiểm tra log và bằng chứng nhất quán | Auditor có thể xác minh inclusion proof và consistency proof |
-| Browser / relying party | Áp dụng chính sách tin cậy và kiểm tra chứng thư theo hệ sinh thái | Một số trình duyệt yêu cầu chứng thư công khai đáp ứng chính sách CT tương ứng |
+| Certificate Authority (CA) | Validates requests and issues certificates | CAs are responsible for following issuance procedures and submitting certificates or precertificates to logs per applicable policy |
+| CT log | Receives and records certificates or precertificates | Logs publish received entries, providing timestamps and cryptographic proofs |
+| Signed Certificate Timestamp (SCT) | Signed promise that the log received an entry for inclusion within a specified timeframe | SCT is proof of a logging promise, not necessarily proof that the entry is already incorporated into the log tree |
+| Monitor | Watches logs for certificates related to domains or organizations | Domain owners use monitors to detect new and anomalous certificates |
+| Auditor | Inspects logs and consistency proofs | Auditors can verify inclusion proofs and consistency proofs |
+| Browser / relying party | Enforces trust policies and checks certificates per ecosystem rules | Some browsers require public certificates to meet corresponding CT policies |
 
-CT log thường được vận hành bởi các tổ chức độc lập. Một log có thể có chính sách vận hành, trạng thái chấp nhận và thời gian duy trì khác nhau. Khi xây dựng quy trình giám sát, cần biết nguồn log nào được sử dụng, log nào đang hoạt động và monitor có độ bao phủ ra sao.
+CT logs are typically operated by independent organizations. Different logs may have different operational policies, acceptance statuses, and retention periods. When building a monitoring workflow, know which log sources are used, which logs are active, and what monitor coverage looks like.
 
-## 3. Chứng thư, precertificate và SCT
+## 3. Certificates, precertificates, and SCTs
 
-### 3.1. Chứng thư TLS
+### 3.1. TLS certificates
 
-Chứng thư X.509 xác nhận một khóa công khai gắn với danh tính hoặc tên máy chủ theo quy trình của CA. Các trường quan trọng khi rà soát gồm:
+An X.509 certificate binds a public key to an identity or hostname following CA procedures. Key fields to review include:
 
-- Subject và Subject Alternative Name (SAN).
-- Issuer, tức CA đã ký chứng thư.
-- Serial number và fingerprint.
-- Thời điểm bắt đầu và kết thúc hiệu lực.
-- Public key và thuật toán chữ ký.
-- Key Usage và Extended Key Usage.
-- Các extension liên quan tới CT nếu có.
+- Subject and Subject Alternative Name (SAN).
+- Issuer, i.e., the CA that signed the certificate.
+- Serial number and fingerprint.
+- Validity start and end timestamps.
+- Public key and signature algorithm.
+- Key Usage and Extended Key Usage.
+- CT-related extensions if present.
 
-Đối với discovery hostname, SAN thường là trường quan trọng nhất. Một chứng thư có thể chứa nhiều tên DNS. Vì vậy, một lần phát hành có thể làm xuất hiện nhiều tên miền mới trong dữ liệu CT.
+For hostname discovery, SAN is usually the most important field. A certificate can contain many DNS names. Thus, a single issuance can introduce multiple new domain names into CT data.
 
-### 3.2. Precertificate
+### 3.2. Precertificates
 
-Trong quy trình CT, CA có thể gửi một precertificate tới log trước khi phát hành chứng thư cuối cùng. Precertificate là dạng chứng thư đặc biệt dùng để ghi nhận ý định phát hành. Nó có cấu trúc và extension phục vụ quy trình CT, bao gồm CT poison extension theo cơ chế CT tương ứng.
+In the CT workflow, a CA may submit a precertificate to logs prior to issuing the final certificate. A precertificate is a special certificate format used to log intent to issue. It has structures and extensions supporting the CT process, including the CT poison extension per the relevant CT mechanism.
 
-Sau khi nhận được SCT phù hợp, CA có thể hoàn tất chứng thư theo quy trình phát hành. Precertificate và chứng thư cuối cùng có thể cùng xuất hiện trong dữ liệu công khai. Khi thống kê, cần tránh đếm chúng như hai hostname độc lập nếu chúng đại diện cho cùng một lần phát hành.
+After receiving appropriate SCTs, the CA can finalize the certificate per issuance procedures. Both the precertificate and final certificate may appear in public data. When compiling statistics, avoid counting them as two independent hostnames if they represent the same issuance event.
 
 ### 3.3. Signed Certificate Timestamp (SCT)
 
-SCT là một thông điệp có chữ ký của log, chứa thông tin như log ID, timestamp và dữ liệu cần thiết để xác định mục được cam kết ghi nhận. SCT thể hiện log đã nhận mục và cam kết đưa mục đó vào log trong Maximum Merge Delay (MMD) được áp dụng.
+An SCT is a log-signed message containing information such as log ID, timestamp, and data necessary to identify the entry committed for logging. An SCT demonstrates that the log received the entry and committed to incorporating it within the applicable Maximum Merge Delay (MMD).
 
-SCT có thể được chuyển tới client hoặc được nhúng theo các phương thức được hỗ trợ, ví dụ:
+SCTs may be delivered to clients or embedded using supported methods, such as:
 
-- Nhúng trong extension của chứng thư.
-- Được gửi trong TLS handshake qua extension tương ứng.
-- Được cung cấp qua OCSP stapling trong những cấu hình hỗ trợ.
+- Embedded inside a certificate extension.
+- Sent during the TLS handshake via the corresponding extension.
+- Provided via OCSP stapling in supporting configurations.
 
-Cách phân phối cụ thể phụ thuộc phiên bản giao thức và hệ sinh thái triển khai. Khi kiểm tra, cần đọc đúng vị trí SCT và xác minh chữ ký bằng khóa công khai tương ứng của log.
+Specific delivery methods depend on protocol versions and deployment ecosystems. When inspecting, read the SCT from the correct location and verify the signature using the log's corresponding public key.
 
-**Điểm cần nhớ:** SCT là bằng chứng về cam kết của log, không phải bằng chứng độc lập rằng chứng thư đã được triển khai trên một máy chủ hoặc hostname đang hoạt động.
+**Key takeaway:** An SCT is proof of a log's commitment, not standalone proof that the certificate has been deployed on a server or that the hostname is active.
 
-## 4. Merkle tree và khả năng kiểm chứng log
+## 4. Merkle trees and log verifiability
 
-CT log dùng cấu trúc Merkle tree để hỗ trợ kiểm chứng tính toàn vẹn và tính nhất quán của dữ liệu.
+CT logs use a Merkle tree structure to support verifying data integrity and consistency.
 
-Trong mô hình này:
+In this model:
 
-1. Mỗi mục được chuyển thành một leaf hash.
-2. Các leaf hash được kết hợp theo cấu trúc cây để tạo root hash.
-3. Log ký vào thông tin về trạng thái cây, thường được gọi là Signed Tree Head (STH).
-4. Auditor có thể yêu cầu inclusion proof để xác minh một mục nằm trong cây.
-5. Consistency proof giúp xác minh cây mới được mở rộng từ cây cũ mà không thay đổi các mục đã ghi trước đó.
+1. Each entry is hashed into a leaf hash.
+2. Leaf hashes are combined in a tree structure to produce a root hash.
+3. The log signs information about the tree state, commonly called a Signed Tree Head (STH).
+4. Auditors can request an inclusion proof to verify an entry exists in the tree.
+5. A consistency proof verifies that a new tree extends an old tree without altering previously recorded entries.
 
 ~~~text
 Certificate / Precertificate
@@ -124,27 +124,27 @@ Certificate / Precertificate
    proof          proof
 ~~~
 
-Inclusion proof trả lời câu hỏi “mục này có nằm trong cây log tại trạng thái được nêu không?”. Consistency proof trả lời câu hỏi “cây ở trạng thái mới có giữ nguyên toàn bộ mục của cây cũ không?”.
+An inclusion proof answers the question "is this entry in the log tree at the stated tree state?". A consistency proof answers "does the new tree preserve all entries of the old tree?".
 
-Cơ chế này giúp phát hiện log đưa ra các góc nhìn không nhất quán cho những bên khác nhau hoặc âm thầm sửa lịch sử. Tuy vậy, người giám sát vẫn cần lấy dữ liệu từ log đáng tin cậy, kiểm tra chữ ký và lưu bằng chứng theo quy trình.
+This mechanism helps detect logs presenting inconsistent views to different parties or silently rewriting history. Nevertheless, monitors still need to pull data from trusted logs, verify signatures, and retain evidence per procedure.
 
-## 5. CT log công khai những thông tin nào?
+## 5. What information do CT logs expose?
 
-Một CT entry có thể cung cấp dữ liệu về chứng thư hoặc precertificate, gồm:
+A CT entry can provide data about a certificate or precertificate, including:
 
-- Các DNS name trong SAN.
-- Subject và issuer.
-- Serial number, thời gian phát hành và thời gian hiệu lực.
-- Public key và thông tin thuật toán.
-- Dấu hiệu precertificate hoặc chứng thư cuối cùng.
-- SCT, log ID và timestamp liên quan.
-- Một số extension khác có trong chứng thư.
+- DNS names in SAN.
+- Subject and issuer.
+- Serial number, issuance time, and validity period.
+- Public key and algorithm details.
+- Indicator of precertificate or final certificate.
+- SCT, log ID, and related timestamp.
+- Certain other extensions present in the certificate.
 
-CT log không phải cơ sở dữ liệu quản lý tài sản hoàn chỉnh. Nó không nhất thiết cho biết hostname đang trỏ tới địa chỉ IP nào, máy chủ nằm ở cloud account nào, dịch vụ có đang chạy hay ai là owner.
+CT logs are not a complete asset management database. They do not necessarily indicate which IP address a hostname points to, which cloud account hosts the server, whether the service is running, or who the owner is.
 
-### 5.1. Tên miền nhạy cảm có thể bị lộ
+### 5.1. Sensitive domain names may be exposed
 
-Tên trong SAN có thể tiết lộ cách tổ chức đặt tên và phân vùng hệ thống, ví dụ:
+Names in SAN can reveal how an organization structures naming and system segmentation, for example:
 
 - `api.example.com`
 - `admin.example.com`
@@ -152,68 +152,68 @@ Tên trong SAN có thể tiết lộ cách tổ chức đặt tên và phân vù
 - `vpn.example.com`
 - `internal-portal.example.com`
 
-Các tên trên chỉ là ví dụ minh họa. Tên chứa từ “admin”, “staging” hoặc “internal” không chứng minh dịch vụ có thể truy cập từ Internet hay có lỗ hổng. Chúng chỉ là tín hiệu để owner xác minh.
+These names are illustrative examples. A name containing "admin", "staging", or "internal" does not prove the service is reachable from the Internet or contains vulnerabilities. They are solely signals for owners to verify.
 
-Tổ chức nên xem hostname đưa vào chứng thư công khai là thông tin có thể bị quan sát. Không đưa bí mật, token, mã khách hàng, tên dự án nhạy cảm hoặc thông tin cá nhân vào tên miền và trường chứng thư.
+Organizations should treat hostnames placed into public certificates as observable information. Do not put secrets, tokens, customer IDs, sensitive project names, or personal data into domain names and certificate fields.
 
-### 5.2. Wildcard certificate
+### 5.2. Wildcard certificates
 
-Chứng thư wildcard như `*.example.com` có thể bao phủ nhiều hostname con ở một cấp theo quy tắc xác thực hostname của TLS. Wildcard này không mặc nhiên bao phủ `example.com` và cũng không bao phủ tên nhiều cấp như `a.b.example.com`.
+A wildcard certificate like `*.example.com` can cover multiple single-level subdomains per TLS hostname validation rules. This wildcard does not implicitly cover `example.com`, nor does it cover multi-level names like `a.b.example.com`.
 
-Một wildcard entry có giá trị cho discovery nhưng không cho biết tất cả hostname nào đang được sử dụng. Cần kiểm tra DNS và inventory để xác định các hostname cụ thể.
+A wildcard entry is valuable for discovery yet does not reveal all specific hostnames in use. Check DNS and inventory to identify concrete hostnames.
 
-### 5.3. CT không chứa toàn bộ attack surface
+### 5.3. CT does not contain the entire attack surface
 
-CT chủ yếu phản ánh chứng thư được đưa vào log. Nó không bao gồm mọi tài sản hoặc endpoint của tổ chức. Những tài sản sau có thể không xuất hiện:
+CT primarily reflects logged certificates. It does not encompass every organizational asset or endpoint. The following assets may not appear:
 
-- Hostname chỉ dùng chứng thư nội bộ hoặc PKI riêng.
-- Dịch vụ không dùng chứng thư TLS công khai.
-- Tên miền chưa từng được cấp chứng thư.
-- Tài nguyên cloud chỉ có địa chỉ private hoặc chỉ dùng service discovery nội bộ.
-- Endpoint hoặc API chạy dưới hostname đã biết nhưng không có chứng thư mới.
+- Hostnames using only internal certificates or private PKI.
+- Services not using public TLS certificates.
+- Domains that have never been issued a certificate.
+- Cloud resources with only private addresses or internal service discovery.
+- Endpoints or APIs running under a known hostname without a new certificate.
 
-Không tìm thấy hostname trong CT không chứng minh hostname đó không tồn tại. CT là một nguồn dữ liệu trong quy trình kiểm kê nhiều nguồn.
+Not finding a hostname in CT does not prove that hostname does not exist. CT is one data source within a multi-source inventory process.
 
-## 6. Phạm vi discovery có kiểm soát
+## 6. Controlled discovery scope
 
-Trước khi tìm kiếm CT log, xác định rõ những tên miền tổ chức có quyền giám sát. Đây là bước bắt buộc để tránh thu thập hoặc xử lý thông tin ngoài phạm vi.
+Before searching CT logs, clearly define which domains the organization is authorized to monitor. This is a mandatory step to avoid collecting or processing out-of-scope information.
 
-Phạm vi nên ghi rõ:
+Scope should specify:
 
-- Tên miền gốc được tổ chức sở hữu hoặc được ủy quyền quản lý.
-- Các domain phụ, thương hiệu, công ty con hoặc tên miền sau sáp nhập thuộc trách nhiệm giám sát.
-- Tên miền của nhà cung cấp hoặc đối tác chỉ khi có ủy quyền rõ ràng.
-- Những domain loại trừ hoặc đang tranh chấp quyền sở hữu.
-- Owner chịu trách nhiệm xác minh từng kết quả.
-- Nguồn dữ liệu và thời gian lưu kết quả theo chính sách tổ chức.
+- Root domains owned or authorized for management by the organization.
+- Sub-domains, brands, subsidiaries, or post-acquisition domains under monitoring responsibility.
+- Vendor or partner domains only when explicitly authorized.
+- Excluded domains or those with disputed ownership.
+- Owners responsible for verifying each result.
+- Data sources and retention duration per organizational policy.
 
-Không suy ra quyền kiểm tra chỉ từ việc tên miền xuất hiện trong CT log. Dữ liệu công khai không đồng nghĩa với quyền kiểm thử hệ thống tương ứng.
+Do not infer testing permission simply because a domain appears in CT logs. Public data does not equate to authorization to test the corresponding systems.
 
-### 6.1. Tạo danh sách domain gốc
+### 6.1. Building a root domain list
 
-Bắt đầu bằng danh sách domain đã được xác nhận từ inventory, DNS ownership, registrar hoặc hồ sơ quản lý tên miền của tổ chức. Với mỗi domain, ghi:
+Start with a list of confirmed domains from the organization's inventory, DNS ownership, registrars, or domain management records. For each domain, record:
 
-| Trường | Ví dụ nội dung |
+| Field | Example content |
 |---|---|
 | Root domain | `example.com` |
-| Legal / business owner | Đơn vị sở hữu tên miền |
-| Technical owner | Nhóm DNS hoặc platform |
+| Legal / business owner | Domain-owning unit |
+| Technical owner | DNS or platform team |
 | Scope status | In scope / excluded / pending verification |
-| Delegated zones | Các zone được ủy quyền quản lý |
-| Approved sources | CT log hoặc dịch vụ monitor được phép |
-| Last verified | Ngày xác minh quyền sở hữu gần nhất |
+| Delegated zones | Zones delegated for management |
+| Approved sources | Permitted CT logs or monitoring services |
+| Last verified | Date ownership was most recently verified |
 
-### 6.2. Phân biệt domain gốc và chuỗi có cùng hậu tố
+### 6.2. Distinguishing root domains from strings sharing suffixes
 
-Khi kiểm tra một hostname có thuộc domain hay không, phải so sánh theo ranh giới nhãn DNS. Ví dụ, `api.example.com` thuộc `example.com`; `example.com.attacker.invalid` và `notexample.com` không thuộc `example.com`.
+When checking whether a hostname belongs to a domain, compare along DNS label boundaries. For example, `api.example.com` belongs to `example.com`; `example.com.attacker.invalid` and `notexample.com` do not belong to `example.com`.
 
-Không dùng phép tìm chuỗi con đơn giản để kết luận quyền sở hữu. Nếu cần tự động hóa, hãy dùng thư viện phân tích hostname hoặc kiểm tra hậu tố có dấu chấm phân cách và xử lý Public Suffix List khi phù hợp.
+Do not use simple substring matching to conclude ownership. When automating, use a hostname parsing library or check dot-delimited suffixes and handle the Public Suffix List appropriately.
 
-### 6.3. Discovery thụ động
+### 6.3. Passive discovery
 
-CT discovery có thể được thực hiện bằng giao diện tra cứu hoặc API của dịch vụ cung cấp dữ liệu CT. Truy vấn chỉ nên nhắm tới domain nằm trong danh sách được phê duyệt.
+CT discovery can be performed via lookup interfaces or APIs of CT data providers. Queries should target only domains on the approved list.
 
-Ví dụ dưới đây minh họa truy vấn domain do tổ chức sở hữu qua dịch vụ tra cứu công khai. Hãy thay `example.com` bằng domain đã được xác nhận thuộc phạm vi:
+The example below illustrates querying an organization-owned domain via a public lookup service. Replace `example.com` with a domain confirmed to be in scope:
 
 ~~~bash
 curl -fsS 'https://crt.sh/?q=%25.example.com&output=json' \
@@ -223,162 +223,162 @@ curl -fsS 'https://crt.sh/?q=%25.example.com&output=json' \
   | sort -fu
 ~~~
 
-Lệnh chỉ truy vấn dữ liệu công khai của CT. Nó không gửi request tới các hostname được trả về và không xác minh dịch vụ có đang hoạt động hay không. Dịch vụ tra cứu có thể giới hạn tốc độ, thay đổi định dạng hoặc có độ trễ lập chỉ mục; cần tuân thủ điều khoản sử dụng và không gửi truy vấn hàng loạt ngoài nhu cầu.
+This command only queries public CT data. It does not send requests to returned hostnames and does not verify whether services are running. Lookup services may enforce rate limits, change formats, or have indexing delays; comply with terms of use and avoid unnecessary bulk querying.
 
-Với hệ thống doanh nghiệp, nên ưu tiên monitor hoặc API được tổ chức phê duyệt, có khả năng lưu nguồn, timestamp và lịch sử truy vấn. Kết quả cần được giữ trong kho kiểm kê có kiểm soát truy cập.
+For enterprise environments, prioritize organization-approved monitors or APIs capable of storing provenance, timestamps, and query history. Results should be kept in an access-controlled inventory store.
 
-## 7. Chuẩn hóa và làm sạch kết quả CT
+## 7. Normalizing and sanitizing CT results
 
-Dữ liệu CT có thể chứa nhiều tên trong một trường SAN, dòng lặp, wildcard, tên viết hoa, dấu chấm cuối hoặc tên quốc tế hóa. Cần chuẩn hóa trước khi so sánh và liên kết.
+CT data may contain multiple names in one SAN field, duplicate lines, wildcards, uppercase names, trailing dots, or internationalized names. Normalize before comparing and linking.
 
-### 7.1. Chuẩn hóa hostname
+### 7.1. Hostname normalization
 
-Các bước thường dùng:
+Common steps:
 
-1. Tách từng DNS name trong SAN, kể cả khi một trường chứa nhiều dòng.
-2. Loại bỏ khoảng trắng ở đầu/cuối và ký tự xuống dòng.
-3. Chuyển phần chữ ASCII sang chữ thường.
-4. Xử lý dấu chấm cuối của FQDN nhất quán.
-5. Giữ lại thông tin wildcard thay vì xóa ngay.
-6. Chuyển đổi hoặc ghi nhận IDN ở dạng Unicode và Punycode để tránh so sánh sai.
-7. Xác minh hostname đúng cú pháp DNS trước khi đưa vào inventory.
-8. Kiểm tra domain có thuộc phạm vi đã phê duyệt hay không.
+1. Split each DNS name in SAN, including when a single field spans multiple lines.
+2. Trim leading/trailing whitespace and newline characters.
+3. Convert ASCII letters to lowercase.
+4. Handle trailing FQDN dots consistently.
+5. Retain wildcard indicators rather than stripping them immediately.
+6. Convert or record IDNs in both Unicode and Punycode forms to avoid comparison mismatches.
+7. Validate DNS hostname syntax before entering into inventory.
+8. Verify whether the domain falls within approved scope.
 
-Nên giữ cả giá trị gốc và giá trị chuẩn hóa. Giá trị gốc giúp điều tra dữ liệu nguồn; giá trị chuẩn hóa hỗ trợ đối chiếu và khử trùng lặp.
+Preserve both the raw value and normalized value. Raw values aid source investigation; normalized values support reconciliation and deduplication.
 
-### 7.2. Xử lý wildcard
+### 7.2. Handling wildcards
 
-Giữ wildcard như một loại bản ghi riêng. Không tự mở rộng `*.example.com` thành danh sách hostname cụ thể vì CT không cho biết các hostname nào thực sự tồn tại.
+Keep wildcards as a distinct record type. Do not expand `*.example.com` into guessed hostnames because CT does not reveal which concrete hostnames exist.
 
-Wildcard certificate có thể được dùng hợp lệ cho nhiều dịch vụ. Owner cần xác định phạm vi sử dụng, nơi lưu khóa riêng và cách phân phối chứng thư. Nếu cùng một private key được chia sẻ giữa nhiều workload, sự cố ở một workload có thể ảnh hưởng các dịch vụ khác.
+Wildcard certificates may be legitimately used across multiple services. Owners must determine usage scope, private key storage locations, and certificate distribution. If the same private key is shared across multiple workloads, a compromise on one workload can affect other services.
 
-### 7.3. IDN và Punycode
+### 7.3. IDN and Punycode
 
-Tên miền quốc tế hóa có thể xuất hiện dưới dạng Unicode hoặc Punycode bắt đầu bằng `xn--`. Hai biểu diễn có thể đại diện cho cùng một hostname. Khi chuẩn hóa, cần dùng quy tắc IDNA phù hợp và lưu cả hai dạng để hỗ trợ người vận hành.
+Internationalized domain names may appear in Unicode or Punycode starting with `xn--`. Both representations can refer to the same hostname. During normalization, apply appropriate IDNA rules and store both forms to assist operators.
 
-Tên Unicode có thể chứa ký tự nhìn giống chữ Latin nhưng khác mã ký tự. Không nên tự đánh giá bằng mắt. Nếu hostname có ký tự bất thường hoặc gây nhầm lẫn, chuyển owner xác minh và ghi lại dạng mã hóa.
+Unicode names can contain characters visually resembling Latin letters yet having different code points. Do not evaluate solely by eye. If a hostname contains unusual or confusable characters, escalate to the owner for verification and record the encoded form.
 
-### 7.4. Khử trùng lặp
+### 7.4. Deduplication
 
-Một hostname có thể xuất hiện trong nhiều chứng thư, nhiều CT log hoặc cả precertificate lẫn chứng thư cuối cùng. Khử trùng lặp hostname không có nghĩa xóa lịch sử phát hành.
+A hostname may appear across many certificates, many CT logs, or both precertificates and final certificates. Deduplicating hostnames does not mean deleting issuance history.
 
-Nên duy trì hai lớp dữ liệu:
+Maintain two data layers:
 
-- **Asset view:** mỗi hostname chuẩn hóa là một tài sản hoặc candidate asset, có owner và trạng thái.
-- **Certificate event view:** mỗi lần phát hành hoặc ghi nhận chứng thư là một sự kiện riêng, có serial, issuer, fingerprint, timestamp và log source.
+- **Asset view:** each normalized hostname is an asset or candidate asset with an owner and status.
+- **Certificate event view:** each certificate issuance or log event is a separate event with serial, issuer, fingerprint, timestamp, and log source.
 
-Có thể liên kết sự kiện precertificate và certificate cuối cùng dựa trên các trường phù hợp như issuer, serial, SAN, public key và thời điểm. Không giả định mọi nguồn đều có cùng cách biểu diễn.
+Precertificate and final certificate events can be linked using matching fields such as issuer, serial, SAN, public key, and timestamps. Do not assume all sources use identical representations.
 
-## 8. Từ CT entry tới inventory tài sản
+## 8. From CT entry to asset inventory
 
-CT chỉ tạo candidate asset. Cần đối chiếu với nguồn khác để xác định hostname có thuộc tổ chức, đang hoạt động và có owner hay không.
+CT creates only candidate assets. Cross-check with other sources to determine whether the hostname belongs to the organization, is active, and has an owner.
 
-### 8.1. Liên kết với nguồn dữ liệu khác
+### 8.1. Linking with other data sources
 
-Có thể đối chiếu với:
+Reconcile with:
 
-- Danh mục domain và DNS zone được tổ chức quản lý.
-- DNS record và lịch sử thay đổi DNS.
-- Cloud inventory, load balancer, CDN và ingress controller.
-- API gateway, service catalog và application inventory.
-- CMDB, owner registry và hồ sơ thay đổi.
-- Certificate management platform hoặc kho chứng thư nội bộ.
-- Hồ sơ phát hành, ticket và quy trình phê duyệt CA.
+- Domain catalogs and DNS zones managed by the organization.
+- DNS records and DNS change history.
+- Cloud inventory, load balancers, CDNs, and ingress controllers.
+- API gateways, service catalogs, and application inventories.
+- CMDB, owner registries, and change records.
+- Certificate management platforms or internal certificate stores.
+- Issuance records, tickets, and CA approval workflows.
 
-Chỉ sử dụng nguồn dữ liệu và quyền truy cập đã được phê duyệt. Nếu cần xác minh hoạt động mạng, thực hiện theo quy trình kiểm thử và phạm vi riêng; CT discovery tự nó không yêu cầu quét cổng hoặc truy cập hostname.
+Use only approved data sources and access permissions. If network activity verification is needed, follow separate testing procedures and scope; CT discovery itself requires neither port scanning nor accessing hostnames.
 
-### 8.2. Trạng thái tài sản đề xuất
+### 8.2. Recommended asset statuses
 
-| Trạng thái | Ý nghĩa | Hành động |
+| Status | Meaning | Action |
 |---|---|---|
-| Confirmed | Owner xác nhận hostname thuộc tổ chức và đang được quản lý | Gắn owner, môi trường và hệ thống liên quan |
-| Approved new | Hostname mới có thay đổi hoặc yêu cầu cấp chứng thư được phê duyệt | Theo dõi sau phát hành và cập nhật inventory |
-| Pending verification | Chưa xác định owner hoặc trạng thái sử dụng | Chuyển owner/domain team xác minh |
-| Unknown issuance | Chưa tìm thấy yêu cầu hoặc phê duyệt tương ứng | Mở điều tra, xác minh CA và pipeline |
-| Retired | Tài sản đã ngừng sử dụng nhưng chứng thư còn xuất hiện trong lịch sử | Kiểm tra DNS, thu hồi chứng thư nếu cần và đóng inventory theo quy trình |
-| Third-party | Tên miền thuộc nhà cung cấp hoặc đối tác | Ghi quan hệ và căn cứ ủy quyền; không tự kiểm thử |
+| Confirmed | Owner confirms the hostname belongs to the organization and is managed | Attach owner, environment, and related systems |
+| Approved new | New hostname has an approved change or certificate request | Monitor post-issuance and update inventory |
+| Pending verification | Owner or usage status is undetermined | Route to owner/domain team for verification |
+| Unknown issuance | No matching request or approval found | Open investigation, check CA and pipelines |
+| Retired | Asset is decommissioned yet certificate still appears in history | Check DNS, revoke certificate if needed, and close inventory per procedure |
+| Third-party | Domain belongs to a vendor or partner | Record relationship and authorization basis; do not test unilaterally |
 
-### 8.3. Trường dữ liệu nên lưu
+### 8.3. Recommended data fields to store
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Normalized hostname | Khóa đối chiếu tài sản |
-| Original SAN value | Bằng chứng nguyên gốc |
-| Root domain / scope ID | Liên kết với phạm vi đã phê duyệt |
-| First seen / last seen | Theo dõi lần đầu và lần gần nhất xuất hiện |
-| Certificate fingerprint | Định danh chứng thư |
-| Serial number | Đối chiếu với CA và hồ sơ phát hành |
-| Issuer | Xác định CA |
-| Not before / not after | Thời gian hiệu lực |
-| SCT timestamp / log ID | Nguồn và thời điểm CT |
-| Entry type | Precertificate hoặc certificate |
-| Owner / environment | Trách nhiệm và ngữ cảnh tài sản |
-| Verification status | Trạng thái xác minh |
-| Change / ticket reference | Liên kết quy trình thay đổi |
+| Normalized hostname | Asset reconciliation key |
+| Original SAN value | Raw provenance evidence |
+| Root domain / scope ID | Link to approved scope |
+| First seen / last seen | Track first and most recent appearances |
+| Certificate fingerprint | Certificate identifier |
+| Serial number | Reconcile against CA and issuance records |
+| Issuer | Identify CA |
+| Not before / not after | Validity period |
+| SCT timestamp / log ID | CT source and timestamp |
+| Entry type | Precertificate or certificate |
+| Owner / environment | Accountability and asset context |
+| Verification status | Verification state |
+| Change / ticket reference | Link to change process |
 
-Giữ nguồn và thời điểm thu thập để có thể tái tạo kết luận. Không chỉ lưu danh sách hostname cuối cùng rồi bỏ dữ liệu chứng thư gốc.
+Retain provenance and collection timestamps so conclusions can be reproduced. Do not keep only the final hostname list while discarding underlying certificate data.
 
-## 9. Phân tích và phân loại cảnh báo
+## 9. Analyzing and triaging alerts
 
-Một monitor CT có thể tạo cảnh báo khi xuất hiện chứng thư mới cho domain được giám sát. Cảnh báo cần được phân loại dựa trên bằng chứng, không dựa vào tên hostname đơn lẻ.
+A CT monitor can generate alerts when new certificates appear for monitored domains. Alerts should be triaged based on evidence, not solely on hostname strings.
 
-### 9.1. Các trường hợp hợp lệ thường gặp
+### 9.1. Common legitimate cases
 
-- Nhóm platform cấp chứng thư cho dịch vụ mới theo ticket đã duyệt.
-- CA phát hành lại chứng thư do gia hạn hoặc thay đổi thuật toán.
-- Wildcard certificate được cấp theo quy trình quản lý chứng thư.
-- Chứng thư của CDN hoặc nhà cung cấp được cấp cho custom domain đã đăng ký.
-- Precertificate và certificate cuối cùng cùng xuất hiện trong CT log.
-- Chứng thư cũ vẫn còn trong log sau khi hostname hoặc dịch vụ đã ngừng.
+- Platform team issues certificates for a new service per an approved ticket.
+- CA reissues certificates due to renewal or algorithm change.
+- Wildcard certificate issued under certificate management procedures.
+- CDN or provider certificate issued for a registered custom domain.
+- Both precertificate and final certificate appear in CT logs.
+- Legacy certificates remain in logs after the hostname or service was retired.
 
-Những trường hợp này vẫn cần đối chiếu issuer, SAN, thời gian và ticket để xác nhận.
+These cases still require reconciling issuer, SAN, timing, and tickets for confirmation.
 
-### 9.2. Dấu hiệu cần xác minh sớm
+### 9.2. Signals requiring early verification
 
-- Chứng thư mới cho hostname nhạy cảm chưa có trong inventory.
-- Issuer không nằm trong danh sách CA được tổ chức sử dụng.
-- SAN chứa domain của tổ chức nhưng không có yêu cầu cấp chứng thư tương ứng.
-- Chứng thư có thời gian hoặc thông tin phát hành không khớp quy trình nội bộ.
-- Nhiều hostname mới xuất hiện trong cùng một đợt mà không có thay đổi được phê duyệt.
-- Chứng thư được cấp cho hostname đã retired hoặc thuộc zone đã chuyển giao.
-- Chứng thư có thể liên quan tới domain bị chiếm quyền hoặc quy trình xác minh domain bị cấu hình sai.
+- New certificate for a sensitive hostname absent from the inventory.
+- Issuer not on the organization's list of used CAs.
+- SAN contains an organization domain without a corresponding certificate request.
+- Certificate timing or issuance metadata mismatches internal workflows.
+- Multiple new hostnames appear in one batch without an approved change.
+- Certificate issued for a retired hostname or transferred zone.
+- Certificate potentially linked to domain hijacking or misconfigured domain validation.
 
-Một issuer lạ không tự động chứng minh misissuance. Có thể tổ chức đang dùng CA mới, CDN hoặc dịch vụ quản lý chứng thư của nhà cung cấp. Cần kiểm tra hợp đồng, cấu hình và hồ sơ cấp phát.
+An unfamiliar issuer does not automatically prove misissuance. The organization may be adopting a new CA, CDN, or vendor certificate management service. Check contracts, configurations, and issuance records.
 
-### 9.3. Phân biệt ba tình huống
+### 9.3. Distinguishing three scenarios
 
-| Tình huống | Ý nghĩa | Cách xử lý |
+| Scenario | Meaning | Handling |
 |---|---|---|
-| Chứng thư được log nhưng chưa triển khai | CT có dữ liệu về chứng thư; không có bằng chứng dịch vụ đang sử dụng nó | Kiểm tra ticket, CA và certificate inventory |
-| Chứng thư đang được triển khai hợp lệ | Hostname, issuer, owner và thời gian phù hợp quy trình | Ghi nhận và đóng cảnh báo theo chính sách |
-| Chứng thư không được tổ chức phê duyệt | Có thể là misissuance, lỗi quy trình hoặc domain ownership bị ảnh hưởng | Điều tra ngay với domain owner và CA; đánh giá thu hồi và ứng phó |
+| Logged certificate not yet deployed | CT has certificate data; no evidence a service uses it | Check tickets, CA, and certificate inventory |
+| Legitimately deployed certificate | Hostname, issuer, owner, and timing align with process | Document and close alert per policy |
+| Organization-unapproved certificate | May indicate misissuance, process failure, or compromised domain ownership | Investigate immediately with domain owner and CA; evaluate revocation and response |
 
-CT không cho biết chắc chắn chứng thư có được cài trên máy chủ hay không. Việc xác minh triển khai cần nguồn dữ liệu khác, chẳng hạn certificate management platform, load balancer inventory hoặc hồ sơ vận hành.
+CT does not conclusively show whether a certificate is installed on a server. Verifying deployment requires other data sources, such as certificate management platforms, load balancer inventory, or operational records.
 
-## 10. Quy trình xử lý chứng thư bất thường
+## 10. Handling anomalous certificates
 
-Khi phát hiện chứng thư chưa được nhận diện, nên xử lý theo các bước:
+When an unrecognized certificate is detected, follow these steps:
 
-1. **Giữ bằng chứng:** lưu CT entry, SCT, log ID, timestamp, SAN, issuer, serial và fingerprint.
-2. **Xác định phạm vi:** kiểm tra domain có thuộc quyền quản lý của tổ chức hay không; xác định owner và mức độ nhạy cảm.
-3. **Đối chiếu phát hành:** tìm ticket, pipeline, CA request, certificate manager và thay đổi DNS liên quan.
-4. **Xác minh CA:** liên hệ đầu mối CA hoặc nhà cung cấp qua kênh đã xác thực để kiểm tra yêu cầu cấp phát.
-5. **Đánh giá khả năng sử dụng:** kiểm tra nguồn inventory được phê duyệt để xác định chứng thư có được triển khai, khóa riêng có bị lộ hoặc hostname có bị chiếm quyền không.
-6. **Giảm thiểu:** nếu xác nhận cấp sai hoặc không được phép, phối hợp CA và domain owner để thu hồi chứng thư, cấp chứng thư thay thế hợp lệ và xử lý khóa liên quan.
-7. **Điều tra nguyên nhân:** rà soát domain validation, DNS control, tài khoản registrar, API credential, quy trình CA và pipeline.
-8. **Cập nhật inventory:** ghi owner, kết luận, hành động, thời gian và bằng chứng đóng sự cố.
+1. **Preserve evidence:** store CT entry, SCT, log ID, timestamp, SAN, issuer, serial, and fingerprint.
+2. **Determine scope:** verify whether the domain is under the organization's management; identify owner and sensitivity level.
+3. **Reconcile issuance:** search for related tickets, pipelines, CA requests, certificate manager entries, and DNS changes.
+4. **Verify with CA:** contact the CA or provider through authenticated channels to check the issuance request.
+5. **Assess usage potential:** check approved inventory sources to determine whether the certificate is deployed, private keys are exposed, or the hostname is hijacked.
+6. **Mitigate:** if confirmed misissued or unauthorized, coordinate with CA and domain owner to revoke the certificate, issue a valid replacement, and handle affected keys.
+7. **Investigate root cause:** review domain validation, DNS controls, registrar accounts, API credentials, CA procedures, and pipelines.
+8. **Update inventory:** record owner, conclusion, actions, timestamps, and incident closure evidence.
 
-Thu hồi chứng thư không xóa mục lịch sử khỏi CT log. CT được thiết kế để duy trì tính minh bạch của lịch sử phát hành. Sau khi thu hồi, cần cập nhật trạng thái trong inventory và theo dõi việc triển khai chứng thư thay thế.
+Revoking a certificate does not erase historical entries from CT logs. CT is designed to preserve transparency of issuance history. After revocation, update inventory status and monitor deployment of the replacement certificate.
 
-Nếu có dấu hiệu domain hoặc tài khoản quản lý DNS bị chiếm quyền, cần kích hoạt quy trình ứng cứu tương ứng. Thu hồi chứng thư mà không khôi phục quyền kiểm soát domain có thể không giải quyết được nguyên nhân gốc.
+If signs indicate a domain or DNS management account was compromised, activate the corresponding incident response process. Revoking a certificate without restoring domain control may fail to resolve the root cause.
 
-## 11. Xây dựng CT monitoring liên tục
+## 11. Building continuous CT monitoring
 
-Giám sát định kỳ giúp phát hiện hostname và chứng thư mới sớm hơn so với việc chỉ truy vấn thủ công.
+Periodic monitoring detects new hostnames and certificates earlier than manual ad-hoc queries.
 
-### 11.1. Thành phần của quy trình monitor
+### 11.1. Components of a monitoring workflow
 
-Một quy trình cơ bản có thể gồm:
+A basic workflow may include:
 
 ~~~text
 Approved domain inventory
@@ -411,52 +411,52 @@ Approved issuance check
         Remediation / close
 ~~~
 
-### 11.2. Lựa chọn nguồn và tần suất
+### 11.2. Selecting sources and cadence
 
-Có thể dùng monitor CT chuyên dụng, API của nhà cung cấp hoặc truy vấn log công khai. Khi lựa chọn, đánh giá:
+Dedicated CT monitors, vendor APIs, or public log queries may be used. When selecting, evaluate:
 
-- Phạm vi log được giám sát và cách xử lý log mới.
-- Độ trễ từ lúc log nhận entry tới lúc monitor phát hiện.
-- Khả năng tìm kiếm wildcard, SAN nhiều dòng và IDN.
-- Cơ chế chống trùng lặp và liên kết precertificate với certificate.
-- API quota, giới hạn tốc độ và điều khoản sử dụng.
-- Khả năng lưu bằng chứng, xuất dữ liệu và tích hợp ticket/alert.
-- Kiểm soát truy cập, retention và bảo vệ dữ liệu thu thập.
+- Coverage of monitored logs and handling of newly added logs.
+- Latency from log entry acceptance to monitor detection.
+- Search support for wildcards, multi-line SANs, and IDNs.
+- Deduplication and correlation between precertificates and certificates.
+- API quotas, rate limits, and terms of service.
+- Evidence storage, export capabilities, and ticket/alert integration.
+- Access control, retention, and protection of collected data.
 
-Tần suất cần dựa trên mức độ quan trọng của domain và năng lực vận hành. Domain production, authentication hoặc thanh toán có thể cần cảnh báo gần thời gian thực qua monitor phù hợp; domain ít quan trọng có thể được rà soát theo lịch. Không giả định mọi log đều cập nhật đồng thời.
+Cadence should align with domain criticality and operational capacity. Production, authentication, or payment domains may warrant near-real-time alerting via appropriate monitors; less critical domains can be reviewed on a schedule. Do not assume all logs update simultaneously.
 
-### 11.3. Quy tắc cảnh báo
+### 11.3. Alerting rules
 
-Có thể tạo cảnh báo khi:
+Alerts can be triggered when:
 
-- Một hostname mới xuất hiện trong phạm vi domain.
-- Issuer hoặc CA không nằm trong danh sách đã phê duyệt.
-- Một hostname nhạy cảm có chứng thư mới.
-- Chứng thư mới không liên kết được với change ticket hoặc owner.
-- Một wildcard certificate mới xuất hiện hoặc được thay thế.
-- Chứng thư mới xuất hiện cho domain đã retired hoặc chuyển giao.
+- A new hostname appears within an in-scope domain.
+- An issuer or CA is not on the approved list.
+- A sensitive hostname receives a new certificate.
+- A new certificate cannot be linked to a change ticket or owner.
+- A new wildcard certificate appears or is replaced.
+- A new certificate appears for a retired or transferred domain.
 
-Để giảm false positive, so sánh với certificate inventory, lịch gia hạn, nhà cung cấp CDN, thay đổi DNS và ticket phát hành. Cảnh báo cần chỉ rõ dữ liệu nào chưa khớp để analyst biết bước xác minh tiếp theo.
+To reduce false positives, compare against certificate inventory, renewal schedules, CDN providers, DNS changes, and issuance tickets. Alerts should indicate which data failed to match so analysts know the next verification step.
 
-### 11.4. Chỉ số vận hành
+### 11.4. Operational metrics
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Tỷ lệ domain trong scope được CT monitor bao phủ.
-- Số hostname mới được phát hiện theo tuần hoặc tháng.
-- Tỷ lệ hostname mới có owner và trạng thái xác minh.
-- Thời gian trung bình từ SCT/log event tới khi triage.
-- Số sự kiện chưa liên kết với change ticket.
-- Số trường hợp misissuance hoặc cấp phát ngoài quy trình đã xác nhận.
-- Tỷ lệ cảnh báo sai và nguyên nhân lặp lại.
+- Percentage of in-scope domains covered by the CT monitor.
+- Number of new hostnames detected per week or month.
+- Percentage of new hostnames with an owner and verification status.
+- Mean time from SCT/log event to triage.
+- Number of events unlinked to change tickets.
+- Number of confirmed misissuance or out-of-process issuance cases.
+- False alert rate and recurring causes.
 
-Không dùng số lượng hostname tìm thấy làm chỉ số duy nhất của chất lượng bảo mật. Số lượng tăng có thể phản ánh mở rộng hợp lệ, cải thiện khả năng quan sát hoặc một thay đổi chưa được kiểm soát.
+Do not use discovered hostname count as the sole indicator of security quality. Rising counts may reflect valid growth, improved visibility, or an uncontrolled change.
 
-## 12. Ví dụ: phát hiện hostname mới qua CT
+## 12. Example: discovering new hostnames via CT
 
-Giả sử tổ chức quản lý `example.com` và có inventory gồm `www.example.com`, `api.example.com` và `login.example.com`.
+Suppose an organization manages `example.com` with an existing inventory containing `www.example.com`, `api.example.com`, and `login.example.com`.
 
-Monitor phát hiện một CT entry mới có các SAN:
+The monitor detects a new CT entry with SANs:
 
 ~~~text
 staging-api.example.com
@@ -464,82 +464,81 @@ admin-console.example.com
 *.services.example.com
 ~~~
 
-Đây là dữ liệu minh họa.
+This is illustrative data.
 
-### Bước 1: Chuẩn hóa
+### Step 1: Normalize
 
-Tách ba giá trị SAN, chuẩn hóa chữ thường, giữ wildcard riêng và liên kết chúng với root domain `example.com`.
+Split the three SAN values, lowercase them, keep the wildcard separate, and link them to the root domain `example.com`.
 
-### Bước 2: Đối chiếu inventory
+### Step 2: Reconcile inventory
 
-- `staging-api.example.com`: chưa có trong inventory.
-- `admin-console.example.com`: chưa có owner được ghi nhận.
-- `*.services.example.com`: wildcard chưa có hồ sơ quản lý chứng thư.
+- `staging-api.example.com`: absent from inventory.
+- `admin-console.example.com`: no owner recorded.
+- `*.services.example.com`: wildcard lacks a certificate management record.
 
-### Bước 3: Kiểm tra nguồn thay đổi
+### Step 3: Check change sources
 
-Domain owner tra cứu change ticket, CA request, cấu hình CDN và certificate manager. Nếu staging API thuộc một dự án mới đã phê duyệt, owner bổ sung inventory. Nếu admin console không có yêu cầu phát hành, chuyển thành cảnh báo cần điều tra.
+The domain owner checks change tickets, CA requests, CDN configurations, and the certificate manager. If the staging API belongs to a newly approved project, the owner adds it to the inventory. If the admin console has no issuance request, convert it into an alert requiring investigation.
 
-### Bước 4: Đánh giá tác động
+### Step 4: Assess impact
 
-Tên `admin-console` gợi ý chức năng quản trị nhưng không chứng minh hostname có thể truy cập từ Internet. Owner cần xác minh vị trí triển khai, quyền truy cập và mức độ nhạy cảm bằng các nguồn nội bộ được phép.
+The name `admin-console` suggests an administrative function yet does not prove the hostname is reachable from the Internet. The owner must verify deployment location, access controls, and sensitivity using authorized internal sources.
 
-### Bước 5: Đóng hoặc ứng cứu
+### Step 5: Close or respond
 
-Nếu chứng thư hợp lệ, liên kết với ticket và cập nhật trạng thái. Nếu CA xác nhận cấp nhầm, phối hợp thu hồi, cấp lại khi cần và kiểm tra nguyên nhân domain validation. Ghi lại bằng chứng để monitor nhận diện các sự kiện tương tự trong tương lai.
+If the certificate is legitimate, link it to the ticket and update status. If the CA confirms misissuance, coordinate revocation, reissuance as needed, and investigate domain validation root causes. Record evidence so the monitor recognizes similar events in the future.
 
-## 13. Giới hạn và sai lầm thường gặp
+## 13. Limitations and common pitfalls
 
-### 13.1. Coi CT là bản đồ đầy đủ của domain
+### 13.1. Treating CT as a complete domain map
 
-CT chỉ cho biết chứng thư được log. Nó không thể hiện mọi hostname, DNS record, IP, endpoint, tài nguyên cloud hay dịch vụ nội bộ. Cần kết hợp với inventory, DNS, cloud discovery và các nguồn khác.
+CT only indicates logged certificates. It does not reveal every hostname, DNS record, IP, endpoint, cloud resource, or internal service. Combine with inventory, DNS, cloud discovery, and other sources.
 
-### 13.2. Coi mọi CT entry là hostname đang hoạt động
+### 13.2. Treating every CT entry as an active hostname
 
-Chứng thư có thể được ghi log nhưng không triển khai, hostname có thể đã retired hoặc DNS không còn tồn tại. Cần xác minh trạng thái qua nguồn có thẩm quyền.
+A certificate may be logged without being deployed, a hostname may be retired, or DNS may no longer exist. Verify status through authoritative sources.
 
-### 13.3. Đếm precertificate và certificate như hai tài sản
+### 13.3. Counting precertificate and certificate as two assets
 
-Một lần phát hành có thể tạo nhiều entry. Cần giữ lịch sử certificate event nhưng khử trùng lặp ở asset view.
+A single issuance can create multiple entries. Keep certificate event history while deduplicating in the asset view.
 
-### 13.4. Chỉ tìm tên miền chính xác
+### 13.4. Searching only exact domain names
 
-Nếu chỉ tìm `example.com`, có thể bỏ sót subdomain. Ngược lại, truy vấn quá rộng có thể thu thập kết quả ngoài phạm vi. Hãy dùng danh sách domain gốc đã xác nhận và kiểm tra ranh giới DNS.
+Searching only `example.com` may miss subdomains. Conversely, overly broad queries may gather out-of-scope results. Use a confirmed root domain list and validate DNS boundaries.
 
-### 13.5. Coi hostname có từ nhạy cảm là lỗ hổng
+### 13.5. Treating hostnames with sensitive words as vulnerabilities
 
-Tên chứa `admin`, `dev` hoặc `internal` chỉ là gợi ý để owner xác minh. Mức rủi ro phụ thuộc khả năng tiếp cận, xác thực, phân quyền, dữ liệu và trạng thái triển khai.
+Names containing `admin`, `dev`, or `internal` are merely prompts for owner verification. Risk depends on reachability, authentication, authorization, data, and deployment status.
 
-### 13.6. Không lưu bằng chứng nguồn
+### 13.6. Failing to store source evidence
 
-Nếu chỉ giữ hostname cuối cùng, nhóm điều tra có thể mất thông tin issuer, serial, fingerprint, SCT timestamp và log ID. Hãy lưu sự kiện gốc cùng kết luận đã chuẩn hóa.
+Keeping only the final hostname may cause investigators to lose issuer, serial, fingerprint, SCT timestamp, and log ID details. Store raw events alongside normalized conclusions.
 
-### 13.7. Không giám sát liên tục
+### 13.7. Not monitoring continuously
 
-Truy vấn một lần chỉ phản ánh dữ liệu tại thời điểm đó. Domain mới, chứng thư gia hạn hoặc thay đổi CA có thể xuất hiện sau đó. Cần monitor và quy trình triage có owner.
+One-time queries reflect only a point in time. New domains, certificate renewals, or CA changes may appear afterward. Establish a monitor and an owner-backed triage process.
 
-### 13.8. Bỏ qua thông tin bị công khai trong SAN
+### 13.8. Ignoring information exposed in SAN
 
-CT log có thể làm lộ cách đặt tên nội bộ hoặc các môi trường mà tổ chức không muốn công khai. Cần có naming policy, rà soát hostname trước khi yêu cầu chứng thư công khai và tránh đặt dữ liệu nhạy cảm trong tên.
+CT logs can expose internal naming conventions or environments the organization prefers not to publicize. Maintain a naming policy, review hostnames prior to requesting public certificates, and avoid embedding sensitive data in names.
 
-## 14. Checklist triển khai CT discovery
+## 14. CT discovery implementation checklist
 
-- [ ] Danh sách root domain và delegated zone được xác nhận thuộc phạm vi.
-- [ ] Có owner cho từng domain và quy trình xử lý domain chưa rõ chủ.
-- [ ] Nguồn CT log hoặc monitor được phê duyệt và có ghi nhận nguồn.
-- [ ] Truy vấn chỉ nhắm tới domain trong phạm vi được phép.
-- [ ] SAN được tách, chuẩn hóa, xử lý wildcard và IDN nhất quán.
-- [ ] Dữ liệu gốc được giữ cùng timestamp, issuer, serial, fingerprint và log ID.
-- [ ] Precertificate và certificate cuối cùng được liên kết để tránh đếm trùng tài sản.
-- [ ] Hostname mới được đối chiếu với DNS, cloud inventory, certificate manager và change ticket.
-- [ ] CT entry được phân biệt với hostname đang hoạt động hoặc chứng thư đang triển khai.
-- [ ] Cảnh báo không được phê duyệt có owner, mức ưu tiên và thời hạn triage.
-- [ ] Quy trình liên hệ CA, thu hồi chứng thư và xử lý credential đã được xác định.
-- [ ] Monitor có cơ chế theo dõi liên tục, kiểm tra độ bao phủ và xử lý lỗi nguồn dữ liệu.
-- [ ] Dữ liệu CT được lưu trữ và chia sẻ theo chính sách nội bộ.
-- [ ] Các hostname nhạy cảm được xem xét trong naming policy và quy trình cấp chứng thư.
+- [ ] List of root domains and delegated zones is confirmed in scope.
+- [ ] Each domain has an owner and a process for unowned domains.
+- [ ] CT log sources or monitors are approved and provenance is recorded.
+- [ ] Queries target only domains within permitted scope.
+- [ ] SANs are split, normalized, and handle wildcards and IDNs consistently.
+- [ ] Raw data is retained with timestamps, issuer, serial, fingerprint, and log ID.
+- [ ] Precertificates and final certificates are linked to prevent double-counting assets.
+- [ ] New hostnames are reconciled with DNS, cloud inventory, certificate manager, and change tickets.
+- [ ] CT entries are distinguished from active hostnames or deployed certificates.
+- [ ] Unapproved alerts have an owner, priority, and triage deadline.
+- [ ] Procedures for contacting CAs, revoking certificates, and handling credentials are defined.
+- [ ] Monitor includes continuous health tracking, coverage checks, and source error handling.
+- [ ] CT data is stored and shared according to internal policy.
+- [ ] Sensitive hostnames are reviewed under naming policies and certificate issuance processes.
 
-## Kết luận
+## Conclusion
 
-Certificate Transparency cung cấp nguồn dữ liệu công khai để quan sát và kiểm chứng việc phát hành chứng thư TLS. Với discovery có kiểm soát, CT giúp phát hiện hostname mới, theo dõi thay đổi chứng thư và nhận biết dấu hiệu cấp phát ngoài quy trình. Giá trị của CT đến từ việc liên kết log event với domain scope, owner, inventory, change record và quy trình ứng cứu. CT entry là bằng chứng về một sự kiện chứng thư; cần xác minh thêm trước khi kết luận hostname đang hoạt động hoặc có rủi ro. Khi được giám sát liên tục và xử lý có trách nhiệm, CT trở thành một nguồn quan trọng để quản lý attack surface của tổ chức.
-
+Certificate Transparency provides a public data source to observe and verify TLS certificate issuance. For controlled discovery, CT helps detect new hostnames, monitor certificate changes, and spot signs of out-of-process issuance. The value of CT comes from linking log events to domain scope, owners, inventory, change records, and response workflows. A CT entry is evidence of a certificate event; further verification is required before concluding a hostname is active or poses risk. When monitored continuously and handled responsibly, CT becomes a critical source for managing an organization's attack surface.

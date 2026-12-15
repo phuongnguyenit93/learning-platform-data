@@ -1,44 +1,44 @@
-# Test account enumeration: kiểm thử khả năng dò tìm tài khoản qua luồng xác thực
+# Test account enumeration: testing account discovery risks across authentication flows
 
-## 1. Vì sao phải kiểm thử account enumeration?
+## 1. Why test for account enumeration?
 
-Trong chương **Kiểm thử bảo mật**, bài **“Test account enumeration”** hướng dẫn kiểm tra xem một người chưa được xác thực có thể suy ra tài khoản nào tồn tại trong hệ thống hay không thông qua phản hồi của ứng dụng.
+In the **Security Testing** chapter, the **"Test account enumeration"** lesson covers verifying whether an unauthenticated caller can infer which accounts exist in a system through application responses.
 
-**Account enumeration** là việc thu thập hoặc xác nhận danh sách định danh tài khoản hợp lệ như email, username, số điện thoại hoặc mã nhân viên. Kẻ tấn công có thể dùng danh sách đó để nhắm phishing, credential stuffing, password spraying, social engineering hoặc dò tìm người dùng có quyền cao.
+**Account enumeration** is the collection or confirmation of valid account identifiers such as email addresses, usernames, phone numbers, or employee IDs. Attackers can use that list for targeted phishing, credential stuffing, password spraying, social engineering, or identifying high-privilege users.
 
-Một endpoint login có thể trả cùng HTTP status nhưng vẫn làm lộ tài khoản qua:
+A login endpoint can return the exact same HTTP status code yet still disclose accounts via:
 
-- Message khác nhau giữa “không tìm thấy tài khoản” và “password sai”.
-- Response body, độ dài JSON hoặc mã lỗi khác nhau.
-- Thời gian phản hồi khác nhau do chỉ tài khoản tồn tại mới chạy password KDF.
-- Header, cookie, redirect hoặc bước MFA khác nhau.
-- Rate-limit, retry-after hoặc trạng thái lockout khác nhau.
-- Endpoint reset password cho biết email có đăng ký hay không.
+- Different messages for "account not found" vs. "wrong password".
+- Different response bodies, JSON payload lengths, or error codes.
+- Different response times because only existing accounts execute the password KDF.
+- Different headers, cookies, redirects, or MFA prompts.
+- Different rate-limit, `Retry-After`, or lockout behavior.
+- Password reset endpoints revealing whether an email is registered.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, người học cần hiểu cách lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh **Argon2id, bcrypt, scrypt, PBKDF2**, sử dụng salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập. Kiểm thử account enumeration kết nối trực tiếp với các nội dung đó: nếu username không tồn tại thì hệ thống có thể bỏ qua KDF, tạo ra một timing side channel; nếu log hoặc response trả về hash/profile thì verifier cũng có thể bị lộ.
+In the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, learners study how to store and verify passwords securely against offline guessing threats, distinguish password hashing from standard encryption, compare **Argon2id, bcrypt, scrypt, and PBKDF2**, apply salts, tune computational costs, upgrade hashes, and protect login flows. Account enumeration testing connects directly to those concepts: if a non-existent username skips the KDF, it creates a timing side channel; if logs or responses expose hashes/profiles, the verifier itself can leak.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích account enumeration và tác động đến bảo mật tài khoản.
-2. Nhận diện tín hiệu rò rỉ qua status, body, headers, redirects, cookies và timing.
-3. Kiểm thử login với tài khoản tồn tại và không tồn tại bằng dữ liệu synthetic.
-4. Hiểu vì sao nhánh “user không tồn tại” có thể nhanh hơn nhánh password sai.
-5. Dùng dummy password hash để làm cân bằng công việc KDF ở nhánh không tìm thấy account.
-6. Phát hiện rò rỉ do KDF profile legacy có cost khác nhau.
-7. Kiểm thử password reset, signup, MFA enrollment và API lookup.
-8. Đánh giá timing bằng nhiều mẫu có kiểm soát thay vì một request đơn lẻ.
-9. Thiết kế rate limiting mà không tạo thêm oracle hoặc lockout denial-of-service.
-10. Viết integration/security regression tests và bảo vệ telemetry khỏi secret.
+1. Explain account enumeration and its impact on account security.
+2. Identify leakage signals across status codes, bodies, headers, redirects, cookies, and timing.
+3. Test login endpoints for existing vs. non-existent accounts using synthetic data.
+4. Explain why the "user not found" path can run faster than the wrong-password path.
+5. Use a dummy password hash to equalize KDF work on the account-not-found branch.
+6. Detect leaks caused by legacy KDF profiles with differing costs.
+7. Test password reset, signup, MFA enrollment, and lookup APIs.
+8. Evaluate timing using multiple controlled samples instead of a single request.
+9. Design rate limiting without introducing a new oracle or lockout denial-of-service.
+10. Write integration/security regression tests and keep secrets out of telemetry.
 
-**Phạm vi kiểm thử:** chỉ dùng hệ thống và tài khoản synthetic mà bạn được phép kiểm thử. Không thu thập danh sách email thật, không password-spray và không gửi lượng lớn request vào production.
+**Testing scope:** test only against authorized systems and synthetic accounts. Never harvest real email lists, perform password spraying, or send high-volume traffic to production.
 
-## 2. Account enumeration là gì?
+## 2. What is account enumeration?
 
-Một dịch vụ có endpoint login nhận định danh và password. Nếu response khác nhau theo việc định danh có tồn tại hay không, endpoint trở thành một **oracle** giúp xác nhận account.
+A login endpoint accepts an identifier and a password. If its response differs depending on whether the identifier exists, the endpoint becomes an **oracle** that confirms account presence.
 
-Ví dụ phản hồi không an toàn:
+Example of an unsafe response:
 
 ~~~http
 POST /auth/login
@@ -54,7 +54,7 @@ Content-Type: application/json
 {"error":"ACCOUNT_NOT_FOUND"}
 ~~~
 
-Trong khi định danh có tồn tại nhưng password sai lại trả:
+Meanwhile, an existing identifier with a wrong password returns:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -63,58 +63,58 @@ Content-Type: application/json
 {"error":"INVALID_PASSWORD"}
 ~~~
 
-Kẻ tấn công không cần đoán password để lập danh sách account. Chỉ cần gửi một candidate identifier và quan sát response.
+An attacker does not need to guess passwords to compile an account list. They only need to submit candidate identifiers and observe the response.
 
-Một phản hồi phù hợp hơn cho các trường hợp không xác thực được có thể là:
+A more appropriate response for failed authentication cases is:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
 Content-Type: application/json
 
-{"error":"INVALID_CREDENTIALS","message":"Email hoặc mật khẩu không đúng."}
+{"error":"INVALID_CREDENTIALS","message":"Invalid email or password."}
 ~~~
 
-Phản hồi công khai cần được chuẩn hóa theo threat model. Hệ thống nội bộ vẫn có thể ghi reason code khác nhau trong security audit được phân quyền.
+Public responses should be standardized according to the threat model. Internal systems can still record distinct reason codes in access-controlled security audit logs.
 
-### 2.1. Enumeration khác brute force
+### 2.1. Enumeration vs. brute force
 
-| Kỹ thuật | Mục tiêu | Cần đoán password không? |
+| Technique | Objective | Requires guessing passwords? |
 |---|---|---|
-| Account enumeration | Xác nhận định danh nào tồn tại | Không |
-| Credential stuffing | Thử credential đã bị lộ | Có |
-| Password spraying | Thử một số password phổ biến trên nhiều account | Có |
-| Brute force | Thử nhiều password trên một account | Có |
-| Password reset abuse | Tìm account hoặc lạm dụng recovery flow | Không nhất thiết |
+| Account enumeration | Confirm which identifiers exist | No |
+| Credential stuffing | Test leaked credentials | Yes |
+| Password spraying | Test a few common passwords across many accounts | Yes |
+| Brute force | Test many passwords against one account | Yes |
+| Password reset abuse | Discover accounts or abuse recovery flows | Not necessarily |
 
-Account enumeration thường là bước chuẩn bị cho các cuộc tấn công khác. Chặn enumeration không thay thế MFA, KDF mạnh, password policy hoặc rate limiting.
+Account enumeration is often a reconnaissance step for subsequent attacks. Blocking enumeration does not replace MFA, strong KDFs, password policies, or rate limiting.
 
-### 2.2. Vì sao account existence là dữ liệu nhạy cảm?
+### 2.2. Why account existence is sensitive data
 
-Tùy dịch vụ, việc một người có tài khoản có thể tiết lộ:
+Depending on the service, knowing someone holds an account can reveal:
 
-- Quan hệ lao động, khách hàng hoặc nhà cung cấp.
-- Việc sử dụng dịch vụ tài chính, y tế hoặc hỗ trợ.
-- Tình trạng thành viên của một tổ chức/nhóm.
-- Danh tính quản trị viên hoặc nhân viên hỗ trợ.
-- Sự tham gia vào một chương trình hoặc dịch vụ nhạy cảm.
+- Employment, customer, or vendor relationships.
+- Use of financial, medical, or support services.
+- Membership in an organization or group.
+- Identities of administrators or support staff.
+- Participation in a sensitive program or service.
 
-Không phải mọi ứng dụng đều cần che giấu account existence trong mọi luồng. Nhưng quyết định công khai thông tin này phải là chủ đích sản phẩm/privacy, không phải tác dụng phụ của message lỗi.
+Not every application must hide account existence in every flow. However, exposing that fact should be a deliberate product/privacy decision, never an accidental side effect of error messages.
 
-## 3. Threat model và bề mặt kiểm tra
+## 3. Threat model and test surface
 
-Một attacker chưa đăng nhập có thể gọi API từ internet, quan sát status/body/headers và đo thời gian. Attacker có thể lặp lại yêu cầu ở tốc độ thấp, phân tán nguồn gửi hoặc so sánh nhiều luồng.
+An unauthenticated attacker can call public APIs from the internet, inspect status/body/headers, and measure response latency. The attacker may repeat requests slowly, distribute requests across sources, or compare multiple endpoints.
 
-### 3.1. Những đối tượng và tài nguyên liên quan
+### 3.1. Assets and components involved
 
-- **Account directory:** email, username, phone, tenant member IDs.
+- **Account directory:** emails, usernames, phone numbers, tenant member IDs.
 - **Credential records:** scheme, salt, cost, encoded password hash.
 - **Authentication state:** enabled, locked, disabled, password expired, MFA enrolled.
-- **Recovery state:** reset eligibility, verified email/phone, recovery factor.
-- **Rate-limit state:** failed-attempt counters, lockout windows, challenge state.
-- **Public interface:** HTTP response, GraphQL errors, redirects, cookies, timing.
+- **Recovery state:** reset eligibility, verified email/phone, recovery factors.
+- **Rate-limit state:** failed-attempt counters, lockout windows, challenge states.
+- **Public interface:** HTTP responses, GraphQL errors, redirects, cookies, timing.
 - **Telemetry:** access logs, application logs, traces, metrics, support events.
 
-### 3.2. Luồng dữ liệu
+### 3.2. Data flow
 
 ~~~mermaid
 flowchart LR
@@ -136,101 +136,101 @@ flowchart LR
     F -.-> H
 ~~~
 
-Nếu account không tồn tại, lookup có thể trả về sớm từ D và bỏ qua E. Nếu account tồn tại nhưng password sai, server phải chạy Argon2id/bcrypt/scrypt/PBKDF2. Sự khác biệt này có thể đo được qua thời gian.
+If an account does not exist, the lookup may return early from D and skip E. If the account exists but the password is wrong, the server runs Argon2id/bcrypt/scrypt/PBKDF2. That difference can be measured over time.
 
-### 3.3. Các giả định cần ghi rõ
+### 3.3. Assumptions to document
 
-Trước khi test, xác định:
+Before testing, specify:
 
-- Endpoint và phiên bản API trong scope.
-- Account synthetic tồn tại, account synthetic không tồn tại và tenant test.
-- KDF/profile đang dùng cho fixture.
-- Rate limit và lockout policy trong môi trường test.
-- Mức tải nền, network path và cache state.
-- Những response field/header nào được coi là contract.
-- Số request tối đa được phép và người chịu trách nhiệm dừng test.
+- Endpoints and API versions in scope.
+- Existing synthetic account, non-existent synthetic account, and test tenant.
+- Active KDF/profile used for fixtures.
+- Rate-limit and lockout policies in the test environment.
+- Background load, network path, and cache state.
+- Which response fields/headers constitute the contract.
+- Maximum allowed requests and who is authorized to halt the test.
 
-Không dùng dữ liệu tài khoản thật để tạo fixture. Đừng tự động suy ra email hợp lệ bằng cách thử hàng loạt địa chỉ.
+Never use real account data to build fixtures. Never probe for valid emails by testing real address batches.
 
-## 4. Các kênh rò rỉ account existence
+## 4. Channels that leak account existence
 
-Một kiểm thử đầy đủ cần so sánh nhiều đặc điểm, không chỉ message.
+Comprehensive testing compares multiple observables, not just error strings.
 
-| Kênh | Ví dụ rò rỉ | Cách kiểm tra |
+| Channel | Leakage example | How to check |
 |---|---|---|
-| HTTP status | 404 cho unknown, 401 cho wrong password | So sánh status |
-| Response body | ACCOUNT_NOT_FOUND khác INVALID_PASSWORD | So sánh JSON schema, value và length |
-| Response headers | Retry-After, Set-Cookie, challenge khác nhau | So sánh allowlist headers |
-| Redirect | Unknown về login, existing sang MFA | So sánh Location/redirect chain |
-| Cookie | Chỉ account tồn tại được cấp pre-auth cookie khác | So sánh cookie names/attributes |
-| Timing | Unknown bỏ qua KDF nên nhanh hơn | Đo phân bố latency |
-| Rate limit | Chỉ account tồn tại bị tăng failed counter | So sánh behavior trong test riêng |
-| MFA | Response tiết lộ account đã đăng ký factor | Kiểm tra trước và sau xác thực |
-| Reset email | “Email không tồn tại” so với “đã gửi” | So sánh response public |
-| Registration | Báo “email đã được sử dụng” | Kiểm tra duplicate-account flow |
-| GraphQL/API | Error path hoặc object shape khác | So sánh errors/data/extensions |
-| Cache | Hit/miss tạo latency hoặc header khác | Kiểm tra cold/warm path |
+| HTTP status | 404 for unknown, 401 for wrong password | Compare status codes |
+| Response body | ACCOUNT_NOT_FOUND vs. INVALID_PASSWORD | Compare JSON schema, values, and length |
+| Response headers | Different Retry-After, Set-Cookie, challenge | Compare allowlisted headers |
+| Redirects | Unknown to login, existing to MFA | Compare Location/redirect chains |
+| Cookies | Only existing accounts get a pre-auth cookie | Compare cookie names/attributes |
+| Timing | Unknown skips KDF and responds faster | Measure latency distributions |
+| Rate limit | Only existing accounts increment failure counters | Compare behavior in isolated tests |
+| MFA | Response reveals enrolled factor | Test before and after authentication |
+| Reset email | "Email not found" vs. "Sent" | Compare public responses |
+| Registration | Reports "email already in use" | Check duplicate-account flow |
+| GraphQL/API | Different error paths or object shapes | Compare errors/data/extensions |
+| Cache | Hit/miss yields different latency or headers | Test cold/warm paths |
 
-### 4.1. Body giống nhau chưa chắc an toàn
+### 4.1. Matching bodies are not automatically safe
 
-Hai response có cùng message nhưng một response dài hơn, có thêm field, timestamp, account ID hoặc MFA flag vẫn có thể tiết lộ thông tin.
+Two responses with identical message strings can still leak information if one is longer or includes extra fields, timestamps, account IDs, or MFA flags.
 
-So sánh canonical JSON sau khi bỏ các trường ngẫu nhiên được phép như request correlation ID. Không bỏ những field có thể là side channel chỉ để làm test pass.
+Compare canonicalized JSON after stripping permitted random metadata such as request correlation IDs. Never strip potential side-channel fields just to make a test pass.
 
-### 4.2. HTTP status giống nhau chưa chắc an toàn
+### 4.2. Matching HTTP statuses are not automatically safe
 
-Status 401 có thể được dùng cho cả unknown account và wrong password, nhưng header, cookie, redirect hoặc thời gian vẫn khác nhau. Kiểm thử cần xem **toàn bộ observable response**.
+Status 401 may be returned for both unknown accounts and wrong passwords while headers, cookies, redirects, or timings still differ. Tests must inspect **the full observable response**.
 
-### 4.3. Không nên cố che mọi khác biệt sau khi đã xác thực
+### 4.3. Do not try to hide differences after authentication
 
-Sau khi người dùng chứng minh được quyền sở hữu credential hợp lệ, ứng dụng có thể hiển thị MFA setup hoặc thông tin tài khoản phù hợp. Mục tiêu là ngăn một người chưa xác thực suy ra trạng thái tài khoản qua các endpoint công khai.
+Once a user proves possession of valid credentials, the application can display MFA setup or appropriate account details. The goal is to prevent unauthenticated callers from inferring account state through public endpoints.
 
-## 5. Kiểm thử login response
+## 5. Testing login responses
 
-Tạo hai fixture:
+Create two fixtures:
 
-- **Existing account:** account synthetic đã đăng ký trong tenant test, có password hash hợp lệ.
-- **Unknown account:** identifier hợp lệ về cú pháp nhưng không có record trong tenant test.
+- **Existing account:** a synthetic account registered in the test tenant with a valid password hash.
+- **Unknown account:** a syntactically valid identifier with no record in the test tenant.
 
-Dùng cùng password candidate synthetic cho cả hai request. Gửi request tuần tự và so sánh:
+Send the same synthetic candidate password for both requests. Run requests sequentially and compare:
 
 1. HTTP status.
-2. Response body và JSON fields.
-3. Content-Type và Content-Length nếu được gửi.
-4. Redirect chain và Location.
-5. Cookie names, flags và expiry behavior.
-6. Header challenge/rate-limit.
+2. Response body and JSON fields.
+3. `Content-Type` and `Content-Length` if present.
+4. Redirect chain and `Location`.
+5. Cookie names, flags, and expiration behavior.
+6. Challenge and rate-limit headers.
 7. Response time.
 
-### 5.1. Ví dụ response contract
+### 5.1. Example response contract
 
 ~~~json
 {
   "error": "INVALID_CREDENTIALS",
-  "message": "Email hoặc mật khẩu không đúng."
+  "message": "Invalid email or password."
 }
 ~~~
 
-Không đưa vào public response:
+Exclude from public responses:
 
-- Account ID hoặc username canonical.
-- Password hash, scheme, salt hoặc KDF profile.
-- “Account disabled”, “email chưa verify” nếu chính sách cần che trạng thái.
-- MFA enrollment status trước khi chứng minh quyền.
-- Reset eligibility hoặc recovery method.
-- Chi tiết DB lookup, stack trace hoặc internal exception.
+- Account ID or canonical username.
+- Password hash, scheme, salt, or KDF profile.
+- "Account disabled" or "email unverified" if policy requires hiding state.
+- MFA enrollment status before credential proof.
+- Reset eligibility or recovery methods.
+- DB lookup details, stack traces, or internal exceptions.
 
-### 5.2. Giữ response nhất quán mà vẫn hữu ích
+### 5.2. Keeping responses consistent yet helpful
 
-Một UI có thể hiển thị thông điệp chung nhưng cung cấp hướng dẫn hỗ trợ không tiết lộ account existence. Ví dụ: “Nếu thông tin phù hợp với một tài khoản, hệ thống sẽ gửi hướng dẫn đến địa chỉ đã đăng ký.”
+A UI can display a generic message while giving guidance that does not expose account existence—for example: "If the details match an account, instructions will be sent to the registered address."
 
-Khi người dùng đã xác thực hoặc đang trong một phiên có quyền, ứng dụng có thể hiển thị thông tin cụ thể hơn theo policy. Không biến response generic thành lý do che giấu lỗi vận hành khỏi audit nội bộ.
+Once a user is authenticated or in a privileged session, the application can show more specific details per policy. Do not let generic public responses hide operational failures from internal audit logs.
 
-## 6. Timing side channel từ password KDF
+## 6. Timing side channels from password KDFs
 
-### 6.1. Hai nhánh có chi phí khác nhau
+### 6.1. Two branches with unequal cost
 
-Luồng dễ bị enumeration:
+Vulnerable flow:
 
 ~~~text
 if account_not_found:
@@ -242,9 +242,9 @@ if verify_password(candidate, stored_hash):
 return INVALID_CREDENTIALS
 ~~~
 
-Nhánh unknown account kết thúc sau lookup. Nhánh existing account chạy password KDF, vốn được thiết kế chậm và/hoặc tiêu tốn RAM. Kẻ tấn công có thể phân biệt hai phân bố latency.
+The unknown-account branch terminates right after lookup. The existing-account branch runs the password KDF, which is intentionally slow and/or memory-intensive. Attackers can distinguish the two latency distributions.
 
-Luồng có cân bằng công việc cơ bản:
+Flow with baseline work equalization:
 
 ~~~text
 record = lookup_account(identifier)
@@ -259,159 +259,159 @@ if not record exists or not eligible or not matched:
     return generic_invalid_credentials
 ~~~
 
-Dummy hash phải là record synthetic được tạo bằng KDF/profile hợp lệ và có thể verify. Không dùng digest nhanh hoặc chuỗi giả để thay thế công việc KDF.
+The dummy hash must be a synthetic record generated using a valid KDF/profile that executes full verification. Never substitute a fast digest or malformed placeholder string for real KDF work.
 
-### 6.2. Dummy hash hoạt động thế nào?
+### 6.2. How a dummy hash works
 
-- Được tạo một lần trong quá trình cấu hình/deploy hoặc bootstrap an toàn.
-- Dùng cùng thuật toán và profile hiện hành với credential mới.
-- Có salt ngẫu nhiên hợp lệ.
-- Được lưu trong cấu hình nội bộ phù hợp; không trả cho client.
-- Không gắn với account thật, không dùng làm password mặc định.
-- Không log encoded dummy hash hoặc password dùng để tạo nó.
-- Được kiểm tra trong startup/self-test và thay mới theo kế hoạch profile.
+- Generated once during provisioning/deployment or secure bootstrap.
+- Uses the same algorithm and current profile as new credentials.
+- Has a valid random salt.
+- Stored in appropriate internal configuration; never returned to clients.
+- Not tied to any real account and never used as a default password.
+- Neither the encoded dummy hash nor its source secret is logged.
+- Checked during startup/self-test and rotated per profile plans.
 
-Mỗi login không tìm thấy account sẽ chạy verify trên dummy hash với password ứng viên. Kết quả luôn bị bỏ qua và không được coi là xác thực thành công.
+Every login miss runs verification against the dummy hash with the candidate password. The result is always discarded and must never grant authentication.
 
-### 6.3. Không tạo một đường bypass khi KDF lỗi
+### 6.3. Never create a bypass path on KDF error
 
-Nếu dummy verify ném lỗi hoặc KDF worker quá tải, không trả thành công và không bỏ qua kiểm tra. Trả lỗi tạm thời phù hợp với policy, phát metric/error code nội bộ và giữ response public không tiết lộ account existence.
+If dummy verification throws an error or KDF workers saturate, never return success and never skip checks. Return a policy-compliant temporary error, emit internal metrics/error codes, and ensure public responses do not expose account existence.
 
-### 6.4. Dummy KDF không phải giải pháp duy nhất
+### 6.4. Dummy KDF is not a silver bullet
 
-Dummy verify làm giảm khác biệt giữa unknown account và wrong password, nhưng không tự cân bằng:
+Dummy verification narrows the gap between unknown accounts and wrong passwords, but does not automatically equalize:
 
-- Account có trạng thái disabled/locked.
-- Legacy hashes dùng cost khác nhau.
-- Database cache hit/miss.
-- Account có/không có MFA.
+- Disabled/locked account states.
+- Legacy hashes with differing costs.
+- Database cache hits vs. misses.
+- Accounts with vs. without MFA.
 - Rate-limit state.
 - Network/queue/worker contention.
 
-Cần kiểm tra tổng thể response path và có kế hoạch chuẩn hóa profile/migration.
+Evaluate the entire response path and maintain a profile migration plan.
 
-## 7. KDF profile không đồng nhất có thể làm lộ account
+## 7. Heterogeneous KDF profiles can reveal accounts
 
-Một hệ thống có thể đang di trú:
+A system mid-migration may contain:
 
-- Account A dùng Argon2id với profile mới.
-- Account B dùng bcrypt cost cũ.
-- Account C dùng PBKDF2 iteration count khác.
-- Account D chưa từng đăng nhập nên chưa được rehash.
+- Account A using Argon2id with the new profile.
+- Account B using an old bcrypt cost.
+- Account C using a different PBKDF2 iteration count.
+- Account D that has never logged in and has not been rehashed.
 
-Nếu unknown account luôn chạy dummy Argon2id, còn existing account chạy bcrypt hoặc PBKDF2, latency có thể tiết lộ record tồn tại hoặc nhóm profile của account.
+If unknown accounts always run dummy Argon2id while existing accounts run bcrypt or PBKDF2, latency can reveal record existence or account cohort.
 
-### 7.1. Chiến lược xử lý
+### 7.1. Mitigation strategy
 
-1. Đặt một profile mục tiêu cho credential mới.
-2. Dùng verify-then-rehash khi password hợp lệ để nâng legacy record.
-3. Ưu tiên reset/migration có kiểm soát cho account rủi ro cao hoặc profile quá yếu.
-4. Dùng dummy hash/profile hiện hành cho nhánh unknown.
-5. Đo timing giữa các cohort profile trong test môi trường được phép.
-6. Nếu cần, thiết kế work normalization dựa trên benchmark và threat model.
-7. Không hạ cost của credential mới chỉ để làm response nhanh bằng nhau.
+1. Define a single target profile for new credentials.
+2. Use verify-then-rehash on valid passwords to upgrade legacy records.
+3. Prioritize controlled resets/migrations for high-risk accounts or excessively weak profiles.
+4. Use the current dummy hash/profile for the unknown branch.
+5. Measure timing across profile cohorts in an authorized test environment.
+6. If needed, design work normalization grounded in benchmarks and the threat model.
+7. Never lower the cost of new credentials merely to match faster legacy responses.
 
-### 7.2. Không thể dùng một dummy hash để khớp hoàn hảo mọi legacy profile
+### 7.2. One dummy hash cannot match every legacy profile perfectly
 
-Một dummy Argon2id có thể không tốn thời gian giống bcrypt cost thấp hoặc PBKDF2 profile cũ. Có thể cần migration nhanh hơn, policy response timing phù hợp hoặc thêm công việc có giới hạn ở một số nhánh. Mọi biện pháp bổ sung phải được benchmark vì thêm KDF cũng làm tăng khả năng DoS.
+An Argon2id dummy hash may not match the timing of low-cost bcrypt or old PBKDF2 profiles. Faster migration, tailored response timing policies, or bounded supplemental work on certain branches may be needed. Benchmark any added work because extra KDF execution increases DoS exposure.
 
-Không xây một bảng dummy hashes theo mọi trạng thái account rồi dùng input do client kiểm soát để chọn profile. Điều đó có thể tạo một oracle mới.
+Do not build a lookup table of dummy hashes per account state and let client-controlled input select the profile—that can introduce a new oracle.
 
-### 7.3. Timing floor và jitter
+### 7.3. Timing floors and jitter
 
-Một số hệ thống dùng thời gian phản hồi tối thiểu hoặc jitter để giảm tín hiệu timing. Đây chỉ là biện pháp bổ sung:
+Some systems add a minimum response floor or random jitter to mask timing signals. These are supplementary at best:
 
-- Jitter ngẫu nhiên không xóa khác biệt nếu attacker có thể lấy đủ mẫu.
-- Sleep có thể làm tăng worker occupancy và DoS.
-- Một floor thấp hơn nhánh KDF chậm nhất không cân bằng được.
-- Floor quá cao làm tăng latency cho tất cả người dùng.
+- Random jitter does not eliminate differences if an attacker collects enough samples.
+- Sleeping increases worker occupancy and DoS exposure.
+- A floor lower than the slowest KDF branch fails to equalize timing.
+- An overly high floor penalizes latency for all users.
 
-Ưu tiên cân bằng công việc thật, profile migration và bounded resource. Nếu dùng floor/jitter, benchmark và kiểm thử tải trước khi áp dụng.
+Prioritize real work equalization, profile migration, and bounded resource limits. If floors or jitter are used, benchmark and load-test them first.
 
-## 8. Các endpoint khác cần kiểm tra
+## 8. Other endpoints to test
 
 ### 8.1. Password reset / forgot password
 
-Không trả “email không tồn tại” cho unknown account và “email đã gửi” cho existing nếu mục tiêu là bảo vệ account existence.
+Do not return "email does not exist" for unknown accounts and "email sent" for existing ones if protecting account existence is a goal.
 
-Phản hồi công khai có thể là: “Nếu địa chỉ này đủ điều kiện, hướng dẫn khôi phục sẽ được gửi.” Thực hiện lookup và gửi email qua job queue để giảm khác biệt thời gian. Không gửi email cho unknown account, nhưng response request nên nhất quán.
+A public response can say: "If this address is eligible, recovery instructions will be sent." Perform lookups and email dispatch via an asynchronous job queue to minimize timing discrepancies. Never send emails for unknown accounts, while keeping HTTP responses consistent.
 
-Không đưa reset token vào response, URL log, analytics hoặc telemetry. Reset token phải ngẫu nhiên, dùng một lần, có expiry và được lưu/verifier theo thiết kế an toàn.
+Never place reset tokens in responses, URL logs, analytics, or telemetry. Reset tokens must be random, single-use, time-limited, and stored/verified securely.
 
-### 8.2. Registration và duplicate account
+### 8.2. Registration and duplicate accounts
 
-Thông báo “email đã được sử dụng” tiết lộ account existence. Tùy sản phẩm, có thể dùng response generic và gửi thông báo đến địa chỉ đã đăng ký, hoặc yêu cầu một bước xác minh email trước khi công bố trạng thái.
+Returning "email already in use" discloses account existence. Depending on product requirements, return a generic response and notify the registered address privately, or require email ownership verification before revealing status.
 
-Không cho phép attacker đăng ký account giả để chiếm địa chỉ đã tồn tại. Generic response không thay thế uniqueness constraint, ownership verification và transaction an toàn.
+Never allow an attacker to register a spoofed account to hijack an existing address. Generic responses do not replace uniqueness constraints, ownership checks, and safe database transactions.
 
-### 8.3. MFA enrollment và recovery
+### 8.3. MFA enrollment and recovery
 
-Không công khai trước xác thực rằng một email có TOTP, passkey, security key hoặc recovery code. Sau khi password được xác minh, ứng dụng có thể chuyển sang bước MFA tương ứng.
+Never disclose prior to authentication whether an email has TOTP, passkeys, security keys, or recovery codes enrolled. Only after password verification succeeds should the application proceed to the corresponding MFA step.
 
-MFA reset và authenticator replacement phải yêu cầu recovery có bảo đảm phù hợp. Không để endpoint “check whether MFA enabled” trở thành directory API.
+MFA resets and authenticator replacements must require appropriate recovery assurances. Never let a "check whether MFA is enabled" endpoint act as a user directory API.
 
-### 8.4. Username availability và invitation
+### 8.4. Username availability and invitations
 
-Username availability checker có thể là tính năng sản phẩm công khai, nhưng phải cân nhắc enumeration. Có thể giới hạn phạm vi, rate limit, yêu cầu invite hoặc chỉ công bố sau khi người dùng bắt đầu đăng ký.
+A username availability checker may be an intentional public product feature, yet still poses enumeration risk. Consider scoping, rate limiting, requiring invite tokens, or checking availability only after registration begins.
 
-Invitation endpoint cần response nhất quán nếu email đã có account, chưa có account hoặc đã được mời; audit nội bộ ghi trạng thái cụ thể.
+Invitation endpoints should respond consistently whether an email already has an account, does not yet have one, or already has a pending invite; record exact status in internal audit logs.
 
-### 8.5. API, GraphQL và multi-tenant
+### 8.5. APIs, GraphQL, and multi-tenancy
 
-Kiểm tra khác biệt giữa 403/404, null/error object, GraphQL extensions, pagination count và response shape. Với resource IDs, không để unauthenticated caller dò user IDs và xác định tenant membership.
+Inspect differences between 403/404, null vs. permission errors, GraphQL `extensions`, pagination counts, and response shapes. For resource IDs, never let unauthenticated callers probe user IDs to determine tenant membership.
 
-Authorization phải kiểm tra tenant/resource scope phía server. Response generic không được thay thế access control.
+Authorization must enforce tenant/resource scope server-side. Generic responses never replace access control.
 
-## 9. Rate limiting không được trở thành account oracle
+## 9. Rate limiting must not become an account oracle
 
-Rate limit là kiểm soát cần thiết cho credential stuffing, password spraying và enumeration, nhưng thiết kế sai có thể tiết lộ trạng thái account hoặc cho phép attacker khóa tài khoản nạn nhân.
+Rate limiting is essential against credential stuffing, password spraying, and enumeration, yet poor design can leak account state or enable victim lockouts.
 
-- Chỉ giới hạn theo username có thể cho attacker cố tình khóa account.
-- Chỉ giới hạn theo IP dễ bị phân tán nguồn.
-- Chỉ giới hạn theo device cookie có thể bị xóa hoặc giả mạo.
-- Response 429 chỉ xuất hiện với account tồn tại có thể tiết lộ record.
-- Retry-After khác nhau có thể cho biết counter nội bộ.
+- Limiting strictly by username lets attackers deliberately lock out accounts.
+- Limiting strictly by IP is easily bypassed via distributed sources.
+- Limiting strictly by device cookie is defeated by deleting or forging cookies.
+- Returning HTTP 429 only for existing accounts reveals record existence.
+- Differing `Retry-After` values can expose internal counters.
 
-Kết hợp nhiều chiều như identity candidate đã chuẩn hóa, IP/network, device/risk signal và tenant. Bucket cho candidate nên tồn tại dù account có thật hay không. Không gửi raw account identifier vào metric label.
+Combine multiple dimensions: canonicalized candidate identity, IP/network, device/risk signals, and tenant. Candidate buckets should be tracked whether or not the account exists. Never put raw account identifiers in metric labels.
 
-Rate limiting phải có policy unlock/recovery an toàn. Đừng dùng hard lockout vô thời hạn làm biện pháp duy nhất; attacker có thể gây denial-of-service cho privileged users.
+Rate limiting needs safe unlock/recovery policies. Never rely on indefinite hard lockouts alone; attackers can cause denial-of-service against privileged users.
 
-## 10. Kiểm thử timing có kiểm soát
+## 10. Controlled timing testing
 
-Timing test cần nhiều mẫu vì latency thay đổi do network, scheduler, cache, KDF worker và tải nền.
+Timing tests require multiple samples because latency fluctuates with network, scheduler, cache, KDF worker, and background load.
 
-Quy trình khuyến nghị:
+Recommended workflow:
 
-1. Dùng staging hoặc test environment được kiểm soát.
-2. Tạo một account synthetic và một identifier synthetic không tồn tại.
-3. Dùng cùng route, payload shape và password candidate.
-4. Warm up hệ thống trước khi đo.
-5. Xen kẽ thứ tự request: existing, unknown, unknown, existing.
-6. Thu nhiều mẫu với giới hạn tốc độ được duyệt.
-7. Ghi client-observed latency và, nếu được phép, server-side phase durations.
-8. So sánh median, p90/p95, phân bố và effect size.
-9. Lặp lại trong điều kiện tải/cache khác nhau.
-10. Lưu kết quả aggregate, không lưu password hoặc encoded hash.
+1. Use staging or a controlled test environment.
+2. Create one synthetic existing account and one non-existent synthetic identifier.
+3. Use identical routes, payload shapes, and candidate passwords.
+4. Warm up the system before measuring.
+5. Interleave request order: existing, unknown, unknown, existing.
+6. Collect many samples within approved rate limits.
+7. Record client-observed latency and, if permitted, server-side phase durations.
+8. Compare medians, p90/p95, distributions, and effect sizes.
+9. Repeat under varying load and cache conditions.
+10. Store aggregate results only; never store passwords or encoded hashes.
 
-### 10.1. Vì sao cần xen kẽ request?
+### 10.1. Why interleave requests?
 
-Nếu đo tất cả existing trước rồi unknown sau, thay đổi tải hoặc cache theo thời gian có thể làm kết quả sai. Randomize/interleave thứ tự giúp giảm bias thời gian.
+Measuring all existing requests first and all unknown requests second introduces temporal bias as background load or caches shift. Randomizing/interleaving order reduces time-based skew.
 
-### 10.2. Không kết luận từ một request
+### 10.2. Never conclude from a single request
 
-Một request chậm có thể do network jitter; một request nhanh có thể do cache. Hãy so sánh phân bố và khoảng tin cậy, không chỉ hai con số đơn lẻ.
+One slow request can be network jitter; one fast request can be a cache hit. Compare distributions and confidence intervals rather than single numbers.
 
-### 10.3. Kiểm tra cả client và server
+### 10.3. Check both client and server
 
-Client-observed latency phản ánh tín hiệu attacker thực sự nhìn thấy. Server-side spans giúp định vị lookup/KDF/queue nhưng không thay thế phép đo ngoài. Không gửi raw trace chứa account/password vào báo cáo test.
+Client-observed latency reflects the signal an attacker actually sees. Server-side spans pinpoint lookup/KDF/queue bottlenecks without replacing external measurement. Never attach raw traces containing accounts or passwords to test reports.
 
-### 10.4. Không đặt ngưỡng timing phổ quát
+### 10.4. Do not set a universal timing threshold
 
-Không có một ngưỡng millisecond đúng cho mọi hệ thống. KDF profile, phần cứng, network, concurrency và SLO khác nhau. Đặt baseline và tolerance theo môi trường; ưu tiên kiểm tra khác biệt có thể phân biệt lặp lại được.
+No single millisecond threshold fits all systems. KDF profiles, hardware, networks, concurrency, and SLOs vary. Establish environment-specific baselines and tolerances; focus on detecting repeatable, distinguishable differences.
 
-## 11. Ví dụ Python: test response equivalence
+## 11. Python example: response equivalence test
 
-Ví dụ sau minh họa test contract với hai fixture synthetic. Tên URL, client và fixture là giả định; hãy thay bằng test harness của ứng dụng.
+The example below illustrates a contract test using two synthetic fixtures. URL, client, and fixture names are hypothetical; adapt them to your application's test harness.
 
 ~~~python
 def test_login_does_not_reveal_account_existence(client, synthetic_accounts):
@@ -431,22 +431,22 @@ def test_login_does_not_reveal_account_existence(client, synthetic_accounts):
     assert existing_response.status_code == unknown_response.status_code
     assert existing_response.json() == unknown_response.json()
 
-    # So sánh các header public ổn định theo contract.
+    # Compare stable public contract headers.
     for header in ("content-type", "cache-control"):
         assert existing_response.headers.get(header) == unknown_response.headers.get(header)
 
-    # Không ghi response body/identifier vào test report nếu có dữ liệu nhạy cảm.
+    # Never log response bodies/identifiers in test reports if sensitive.
 ~~~
 
-Test này kiểm tra response contract, chưa chứng minh timing an toàn. Cần test riêng cho header/cookie/redirect và integration path.
+This test verifies the response contract; it does not prove timing safety. Add dedicated tests for headers/cookies/redirects and integration paths.
 
-### 11.1. Chuẩn hóa những field ngẫu nhiên hợp lệ
+### 11.1. Normalizing legitimate random fields
 
-Nếu response có request ID ngẫu nhiên, có thể parse JSON và loại đúng field đó trước khi so sánh. Chỉ loại field đã được xác định là random metadata; không xóa error code, account state hoặc MFA state khỏi phép so sánh.
+If responses include a random request ID, parse the JSON and strip only that specific field before comparing. Remove only verified random metadata; never strip error codes, account states, or MFA flags from assertions.
 
-## 12. Ví dụ kiểm tra timing bằng Python
+## 12. Python example: timing test
 
-Ví dụ sau dùng client test và đo thời gian request. Chỉ chạy với fixture synthetic trên môi trường bạn được phép kiểm thử. Giới hạn số mẫu và tốc độ; không dùng để dò account thật.
+The following example uses a test client to measure request timing. Run only with synthetic fixtures in authorized environments. Cap sample counts and request rates; never use this to probe real accounts.
 
 ~~~python
 import random
@@ -488,247 +488,247 @@ def summarize(samples):
     }
 ~~~
 
-Đây là harness đơn giản. Trong kiểm thử thực tế, hãy lưu raw timing ở môi trường test có kiểm soát, báo cáo aggregate và dùng phân tích thống kê phù hợp. Không coi median gần nhau là bằng chứng tuyệt đối; cũng không coi chênh lệch nhỏ trong một lần chạy là lỗ hổng đã xác nhận.
+This is a minimal harness. In real testing, keep raw timings in a controlled test environment, report aggregates, and apply appropriate statistical analysis. Do not treat close medians as absolute proof of safety, nor treat a minor single-run gap as a confirmed vulnerability.
 
-## 13. Kiểm tra thống kê và diễn giải kết quả
+## 13. Statistical testing and interpreting results
 
-Một phép timing test có thể so sánh:
+A timing test can compare:
 
-- Median và quantiles như p50, p90, p95.
+- Medians and quantiles such as p50, p90, p95.
 - Histogram/distribution plots.
-- Khoảng tin cậy bootstrap của chênh lệch median.
-- Effect size hoặc khả năng phân loại hai nhóm.
-- Kết quả qua nhiều lần chạy, cache state và mức tải.
+- Bootstrap confidence intervals of median differences.
+- Effect size or classifier separability between groups.
+- Results across multiple runs, cache states, and load levels.
 
-Mục tiêu là đánh giá attacker có thể phân biệt hai nhóm với số mẫu thực tế và ngân sách request hợp lý hay không.
+The objective is to evaluate whether an attacker can distinguish the two groups within realistic sample sizes and request budgets.
 
-### 13.1. Tránh p-value đơn độc
+### 13.1. Avoid relying on p-values alone
 
-Một kiểm định thống kê có thể báo khác biệt rất nhỏ là “có ý nghĩa” khi số mẫu lớn, nhưng khác biệt đó không nhất thiết khai thác được. Ngược lại, test nhỏ có thể bỏ sót side channel. Cần kết hợp effect size, phân bố, threat model và khả năng lấy mẫu.
+With large samples, a statistical test can flag a tiny difference as "significant" even when it is unexploitable. Conversely, small tests can miss real side channels. Combine effect sizes, distributions, threat models, and sampling feasibility.
 
-### 13.2. Không huấn luyện classifier trên dữ liệu thật
+### 13.2. Never train classifiers on real user data
 
-Nếu muốn đánh giá khả năng phân loại latency, dùng fixture synthetic. Không thu email/account thật để xây dataset. Báo cáo nên chứa aggregate và mô tả môi trường, không chứa định danh hoặc credential.
+If evaluating latency classification accuracy, use synthetic fixtures only. Never collect real emails/accounts to build a dataset. Reports should contain aggregates and environment descriptions, never identifiers or credentials.
 
-### 13.3. Nhiễu không đồng nghĩa không có lỗ hổng
+### 13.3. Noise does not equal safety
 
-Network jitter lớn có thể che tín hiệu trong một lần đo, nhưng attacker có thể lặp lại request hoặc đo từ vị trí gần server hơn. Đừng kết luận an toàn chỉ vì hai boxplot chồng lấn một phần.
+High network jitter can mask signals in one test run, yet an attacker can repeat requests or measure from closer infrastructure. Do not declare an endpoint safe merely because two boxplots partially overlap.
 
-## 14. Test các trạng thái account và response nhất quán
+## 14. Testing account states and consistent responses
 
-Ngoài existing/unknown, cần kiểm tra:
+Beyond existing vs. unknown, verify:
 
-- Password sai.
+- Wrong password.
 - Account disabled.
-- Account locked hoặc throttled.
-- Password expired/needs reset.
-- Email chưa verify.
-- MFA chưa đăng ký hoặc đã đăng ký.
-- Account bị soft-deleted.
-- Tenant không tồn tại hoặc account thuộc tenant khác.
-- Credential record malformed.
+- Account locked or throttled.
+- Password expired / reset required.
+- Email unverified.
+- MFA enrolled vs. unenrolled.
+- Soft-deleted account.
+- Non-existent tenant or cross-tenant account.
+- Malformed credential record.
 - Legacy KDF profile.
-- KDF service/database tạm unavailable.
+- Temporarily unavailable KDF service/database.
 
-Không nhất thiết mọi trạng thái đều có cùng response sau khi user đã xác thực. Nhưng trước khi chứng minh quyền, phải đánh giá thông tin nào có thể bị tiết lộ.
+States do not all require identical responses once a user has authenticated. Before ownership is proven, however, assess what information could leak.
 
-### 14.1. Disabled/locked account
+### 14.1. Disabled and locked accounts
 
-Nếu account disabled trả “account disabled” còn unknown trả “not found”, enumeration vẫn tồn tại. Public response có thể generic. Internal audit ghi disabled/locked với reason code riêng.
+If a disabled account returns "account disabled" while an unknown account returns "not found", enumeration remains possible. Public responses can be generic while internal audit logs record disabled/locked with distinct reason codes.
 
-Timing path cũng cần xem xét: account disabled có thể bị return sớm, còn existing account chạy KDF. Một thiết kế có thể thực hiện dummy verify cho account không được phép tiếp tục để giảm chênh lệch, tùy threat model và tài nguyên.
+Timing paths also matter: a disabled account might return early while an active account runs the KDF. A design may run dummy verification for ineligible accounts to narrow the gap, depending on the threat model and resource budget.
 
-### 14.2. Account có MFA
+### 14.2. Accounts with MFA
 
-Không tiết lộ MFA state trước khi password được xác minh. Sau khi password hợp lệ, challenge MFA là một bước xác thực cần thiết; lúc đó việc yêu cầu factor là một phần của flow đã được chứng minh quyền sở hữu credential đầu tiên.
+Never reveal MFA status prior to password verification. Once the password is valid, issuing an MFA challenge is a required authentication step, part of a flow where the first credential factor has already been proven.
 
-## 15. Kiểm thử normalization và canonicalization của identifier
+## 15. Testing identifier normalization and canonicalization
 
-Email/username có thể được chuẩn hóa trước khi lookup. Các nhánh không nhất quán có thể tạo enumeration hoặc account confusion.
+Emails and usernames may be normalized prior to lookup. Inconsistent branches can cause enumeration or account confusion.
 
-Kiểm tra:
+Check:
 
-- Case folding theo đúng policy.
-- Unicode normalization nếu hệ thống hỗ trợ.
+- Case folding according to policy.
+- Unicode normalization if supported.
 - Leading/trailing whitespace.
-- Domain normalization/IDNA nếu áp dụng.
-- Username alias và email alias.
-- Tenant scope.
-- Null byte/control characters.
-- Encoding invalid hoặc input quá dài.
+- Domain normalization/IDNA if applicable.
+- Username aliases and email aliases.
+- Tenant scoping.
+- Null bytes and control characters.
+- Invalid encodings or oversized inputs.
 
-Không tự lower-case mọi phần của email hoặc normalize Unicode nếu hệ thống chưa định nghĩa semantics. Test phải khớp contract của identity store. Hai dạng identifier được coi tương đương phải có cùng lookup và response behavior.
+Do not lowercase arbitrary parts of an email or normalize Unicode unless the system defines those semantics. Tests must match the identity store's contract. Two identifiers treated as equivalent must exhibit identical lookup and response behavior.
 
-### 15.1. Invalid syntax và unknown account
+### 15.1. Invalid syntax vs. unknown account
 
-Một identifier sai cú pháp có thể bị từ chối trước lookup. Đây không nhất thiết là enumeration vì nó không phản ánh record có tồn tại. Tuy nhiên, response validation không nên để lộ parser/database details; giới hạn độ dài và format trước khi truy cập KDF để tránh resource abuse.
+A syntactically invalid identifier may be rejected before lookup. That is not necessarily enumeration because it does not reflect whether a record exists. Still, validation responses must not leak parser or database details; enforce length and format bounds before touching the KDF to prevent resource abuse.
 
-## 16. Kiểm thử rate limit, lockout và concurrency
+## 16. Testing rate limiting, lockout, and concurrency
 
-Test trong môi trường được duyệt với quota nhỏ:
+Test in an authorized environment with small quotas:
 
-- Request dưới ngưỡng.
-- Request tại ngưỡng.
-- Request vượt ngưỡng.
-- Hai identifier synthetic khác nhau.
-- Nhiều request đồng thời vào một fixture.
-- Rate limit theo IP/device/account candidate/tenant.
-- Reset counter sau thời gian.
-- Recovery/unlock có kiểm soát.
+- Requests below threshold.
+- Requests at threshold.
+- Requests exceeding threshold.
+- Two distinct synthetic identifiers.
+- Concurrent requests targeting one fixture.
+- Rate limits by IP, device, candidate account, and tenant.
+- Counter resets after the window elapses.
+- Controlled recovery/unlock flows.
 
-Xác minh unknown và existing không có response/header khác nhau chỉ vì internal counter. Nếu rate limiter có bucket cho normalized candidate, bucket đó phải được tạo cho mọi candidate hợp lệ, không chỉ account đã tồn tại.
+Verify that unknown and existing accounts do not yield different responses or headers due to internal counters. If the rate limiter tracks buckets per normalized candidate, buckets must exist for every valid candidate, not only existing accounts.
 
-Không dùng test để khóa tài khoản production. Không gửi hàng nghìn request đồng thời để thử DoS; kiểm tra capacity bằng performance test được phê duyệt riêng.
+Never use tests to lock out production accounts. Never send thousands of concurrent requests to test DoS; evaluate capacity via separately approved performance tests.
 
-## 17. GraphQL, mobile và các bề mặt phụ
+## 17. GraphQL, mobile, and secondary surfaces
 
-Account enumeration không chỉ xảy ra ở REST login.
+Account enumeration is not limited to REST login endpoints.
 
 ### 17.1. GraphQL
 
-Kiểm tra:
+Inspect:
 
-- Error message và error code trong extensions.
-- Null object so với permission error.
+- Error messages and error codes in `extensions`.
+- Null objects vs. permission errors.
 - Resolver timing.
-- Pagination totals và search suggestions.
+- Pagination totals and search suggestions.
 - Field-level authorization.
 
-Không trả object User đầy đủ chỉ vì client biết một ID. Resolver cần kiểm tra authorization ở server cho từng resource.
+Never return a full `User` object merely because a client knows an ID. Resolvers must enforce server-side authorization per resource.
 
 ### 17.2. Mobile
 
-Kiểm tra response mapping, deep links, push notifications và local cache. Một app mobile có thể hiển thị generic message nhưng API response vẫn tiết lộ account state. Crash breadcrumbs/analytics cũng không được chứa email hoặc reset token không cần thiết.
+Inspect response mappings, deep links, push notifications, and local caches. A mobile app might display a generic UI error while the underlying API response still leaks account state. Crash breadcrumbs and analytics must also omit unnecessary emails or reset tokens.
 
-### 17.3. Support/admin APIs
+### 17.3. Support and admin APIs
 
-Endpoint hỗ trợ có thể cần xác định account tồn tại, nhưng phải yêu cầu nhân viên được xác thực, có role phù hợp và audit. Không để endpoint nội bộ trở thành unauthenticated directory search chỉ vì “không public”.
+Support endpoints may legitimately check whether an account exists, but must require authenticated staff with appropriate roles and auditing. Never allow an internal endpoint to act as an unauthenticated directory search simply because it is "not public."
 
-## 18. Logging và telemetry trong quá trình test
+## 18. Logging and telemetry during testing
 
-Giữ hai mục tiêu riêng:
+Keep two goals separate:
 
-- **Public response:** không tiết lộ account existence hoặc credential state ngoài policy.
-- **Internal security audit:** đủ phân biệt unknown account, wrong password, locked account, KDF failure và rate limit để phát hiện abuse.
+- **Public responses:** never reveal account existence or credential state outside policy.
+- **Internal security audits:** distinguish unknown account, wrong password, locked account, KDF failure, and rate limiting to detect abuse.
 
-Telemetry chỉ nên dùng event code/phase/profile bucket và correlation ID độc lập. Không log password candidate, full encoded hash, salt/digest, reset token, OTP hoặc raw session cookie.
+Telemetry should contain only event codes, phases, profile buckets, and independent correlation IDs. Never log candidate passwords, full encoded hashes, salts/digests, reset tokens, OTPs, or raw session cookies.
 
-Khi test timing, lưu kết quả aggregate như median/p95 và test cohort synthetic. Không đính kèm request body hoặc full trace chứa credential vào bug ticket.
+When timing-testing, save aggregate results like median/p95 and synthetic cohort labels. Never attach request bodies or full credential traces to bug tickets.
 
-## 19. Case study: login tiết lộ account do bỏ qua KDF
+## 19. Case study: login leaks accounts by skipping the KDF
 
-Một dịch vụ giả định có:
+A hypothetical service has:
 
-- Argon2id cho password mới.
-- Endpoint login lookup email trước.
-- Nếu không tìm thấy account, server trả 401 ngay.
-- Nếu tìm thấy, server chạy Argon2id verify rồi trả 401 khi password sai.
-- Response body giống nhau, nhưng latency unknown thấp hơn rõ rệt.
-- Forgot-password endpoint trả 404 cho email không tồn tại.
-- APM ghi raw URL của reset flow.
+- Argon2id for new passwords.
+- Login endpoint looks up the email first.
+- If no account is found, the server returns 401 immediately.
+- If found, the server runs Argon2id verification and returns 401 on wrong password.
+- Response bodies match, but unknown-account latency is markedly lower.
+- Forgot-password endpoint returns 404 for non-existent emails.
+- APM logs raw URLs from the reset flow.
 
-### 19.1. Tác động
+### 19.1. Impact
 
-Attacker có thể:
+An attacker can:
 
-1. Thu thập danh sách email tồn tại qua login timing.
-2. Xác nhận thêm account qua forgot-password response.
-3. Dùng danh sách để phishing hoặc credential stuffing.
-4. Khai thác URL reset token nếu telemetry chứa token ở một số luồng.
+1. Harvest existing email addresses via login timing.
+2. Confirm additional accounts via forgot-password responses.
+3. Use the list for phishing or credential stuffing.
+4. Exploit reset token URLs if telemetry captures tokens in some flows.
 
-Password hash vẫn có thể được tạo đúng bằng Argon2id, nhưng public auth flow và telemetry đã làm lộ dữ liệu khác.
+Password hashes may be properly computed with Argon2id, yet the public auth flow and telemetry expose sensitive data elsewhere.
 
-### 19.2. Khắc phục
+### 19.2. Remediation
 
-- Thêm dummy Argon2id verify cho unknown/disabled path theo policy.
-- Chuẩn hóa status, body, headers, cookies và reset response.
-- Chuyển reset email sang queue bất đồng bộ.
-- Di trú legacy profile và đo timing giữa các cohort.
-- Giới hạn request theo nhiều chiều, tránh account lockout DoS.
-- Loại query token/body/headers khỏi gateway và APM.
-- Thêm integration test response-equivalence và timing regression.
-- Dùng audit nội bộ có reason code riêng nhưng không log secret.
+- Add dummy Argon2id verification for unknown/disabled paths per policy.
+- Standardize status codes, bodies, headers, cookies, and reset responses.
+- Move reset email dispatch to an asynchronous queue.
+- Migrate legacy profiles and measure timing across cohorts.
+- Enforce multi-dimensional rate limiting while avoiding lockout DoS.
+- Strip query tokens, bodies, and sensitive headers from gateways and APM.
+- Add integration tests for response equivalence and timing regressions.
+- Use internal audits with distinct reason codes without logging secrets.
 
-### 19.3. Kết quả mong đợi
+### 19.3. Expected outcome
 
-Một client chưa xác thực không thể phân biệt account tồn tại chỉ bằng response contract hoặc một timing signal ổn định trong threat model đã kiểm thử. Người dùng hợp lệ vẫn đăng nhập, thực hiện MFA và recovery theo flow; đội vận hành vẫn có audit cần thiết.
+An unauthenticated client cannot distinguish existing accounts via response contracts or a stable timing signal within the tested threat model. Legitimate users still log in, complete MFA, and recover accounts smoothly; operations retains necessary audit trails.
 
-## 20. Ma trận kiểm thử account enumeration
+## 20. Account enumeration test matrix
 
-| Test case | Existing account | Unknown account | Kỳ vọng |
+| Test case | Existing account | Unknown account | Expected outcome |
 |---|---|---|---|
-| Login response | Password sai | Candidate password giống | Public response tương đương |
-| Login timing | KDF verify thật | Dummy KDF verify | Phân bố khó phân biệt trong điều kiện test |
-| Disabled account | Account bị disable | Unknown | Không tiết lộ trạng thái qua public response |
-| Password reset | Request reset | Unknown identifier | Message/status tương đương |
-| Signup duplicate | Email đã dùng | Email mới | Không tiết lộ qua response ngoài policy |
-| MFA state | Có factor | Không có factor | Không lộ trước khi password đúng |
-| Rate limit | Candidate có record | Candidate không record | Policy response không làm lộ record |
-| Legacy KDF | Profile cũ | Dummy profile mới | Đánh giá timing cohort và migration |
-| Tenant scope | Account ở tenant A | Không có trong tenant B | Không tiết lộ membership ngoài quyền |
-| GraphQL lookup | ID hợp lệ | ID không tồn tại | Error/data shape theo policy |
-| Telemetry | Event existing | Event unknown | Internal reason code riêng, không có secret |
-| Malformed record | Hash hỏng | Unknown | Không fail-open, không lộ dữ liệu |
+| Login response | Wrong password | Identical candidate password | Equivalent public response |
+| Login timing | Real KDF verification | Dummy KDF verification | Distributions hard to distinguish under test conditions |
+| Disabled account | Disabled account | Unknown | Status not disclosed in public response |
+| Password reset | Reset requested | Unknown identifier | Equivalent message/status |
+| Signup duplicate | Email already used | Fresh email | Does not disclose outside policy |
+| MFA state | Factor enrolled | No factor | Hidden until password succeeds |
+| Rate limit | Candidate has record | Candidate has no record | Policy response does not reveal record |
+| Legacy KDF | Legacy profile | Current dummy profile | Cohort timing evaluated with migration plan |
+| Tenant scope | Account in tenant A | Absent in tenant B | Membership not disclosed without authorization |
+| GraphQL lookup | Valid ID | Non-existent ID | Error/data shape complies with policy |
+| Telemetry | Existing event | Unknown event | Distinct internal reason codes, zero secrets |
+| Malformed record | Corrupt hash | Unknown | No fail-open, no data leak |
 
-## 21. Checklist triển khai và review
+## 21. Implementation and review checklist
 
 ### 21.1. Response contract
 
-- [ ] Login unknown và wrong-password có status/body/schema nhất quán theo policy.
-- [ ] Headers, redirects và cookies không tiết lộ account state.
-- [ ] Reset request dùng phản hồi generic.
-- [ ] Signup duplicate không vô tình tạo directory oracle ngoài yêu cầu sản phẩm.
-- [ ] MFA enrollment/state không lộ trước xác thực.
-- [ ] API/GraphQL không tiết lộ resource tồn tại trước authorization.
+- [ ] Login unknown and wrong-password return consistent status/body/schema per policy.
+- [ ] Headers, redirects, and cookies do not leak account state.
+- [ ] Reset requests return generic responses.
+- [ ] Signup duplicates do not accidentally create a directory oracle beyond product requirements.
+- [ ] MFA enrollment/state is never revealed before authentication.
+- [ ] API/GraphQL never discloses resource existence before authorization.
 
-### 21.2. Timing và KDF
+### 21.2. Timing and KDF
 
-- [ ] Unknown account chạy dummy verify bằng KDF/profile được phê duyệt.
-- [ ] Dummy hash có salt ngẫu nhiên hợp lệ và không gắn với account thật.
-- [ ] KDF errors/overload không tạo fail-open.
-- [ ] Legacy profile được inventory, migration và timing review.
-- [ ] Không hạ cost để làm response nhanh.
-- [ ] Timing test có nhiều mẫu, xen kẽ thứ tự và điều kiện tải được ghi rõ.
-- [ ] KDF concurrency/queue có giới hạn để chống DoS.
+- [ ] Unknown accounts execute dummy verification using an approved KDF/profile.
+- [ ] Dummy hash has a valid random salt and is tied to no real account.
+- [ ] KDF errors/overload never fail open.
+- [ ] Legacy profiles are inventoried, migrated, and timing-reviewed.
+- [ ] Costs are never lowered just to make responses faster.
+- [ ] Timing tests use multiple samples, interleaved order, and documented load conditions.
+- [ ] KDF concurrency/queues are bounded against DoS.
 
-### 21.3. Rate limit, privacy và vận hành
+### 21.3. Rate limiting, privacy, and operations
 
-- [ ] Rate limit không chỉ dựa vào account tồn tại.
-- [ ] Lockout không cho attacker dễ khóa tài khoản nạn nhân.
-- [ ] Identifier normalization có contract rõ.
-- [ ] Logs/audit phân biệt nội bộ nhưng không chứa password/hash/token.
-- [ ] Synthetic fixtures được dùng cho test.
-- [ ] CI không dò email hoặc credential thật.
-- [ ] Có alert cho enumeration pattern và recovery abuse.
-- [ ] Regression test chạy khi thay KDF library/profile, middleware hoặc gateway.
-- [ ] Có runbook khi phát hiện account directory bị thu thập.
+- [ ] Rate limits do not apply only to existing accounts.
+- [ ] Lockouts do not let attackers easily lock out victims.
+- [ ] Identifier normalization has an explicit contract.
+- [ ] Logs/audits distinguish internal reasons without storing passwords/hashes/tokens.
+- [ ] Synthetic fixtures are used for testing.
+- [ ] CI never probes real emails or credentials.
+- [ ] Alerts exist for enumeration patterns and recovery abuse.
+- [ ] Regression tests run whenever KDF libraries/profiles, middleware, or gateways change.
+- [ ] A runbook exists if account directory harvesting is detected.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-1. Account enumeration là gì và khác credential stuffing thế nào?
-2. Vì sao account existence có thể là dữ liệu nhạy cảm?
-3. Những kênh nào ngoài HTTP status có thể tiết lộ account?
-4. Vì sao body giống nhau nhưng timing vẫn có thể khác?
-5. Tại sao unknown account thường phản hồi nhanh hơn wrong password?
-6. Dummy password hash giúp giảm timing side channel ra sao?
-7. Vì sao dummy hash phải dùng KDF/profile hợp lệ và salt riêng?
-8. Nếu KDF worker quá tải, ứng dụng nên phản hồi thế nào?
-9. Legacy bcrypt/PBKDF2 cost có thể làm lộ cohort account ra sao?
-10. Vì sao không thể dùng một dummy hash để khớp hoàn hảo mọi legacy profile?
-11. Timing floor và jitter có những giới hạn gì?
-12. Password reset endpoint cần response contract như thế nào?
-13. Signup duplicate có thể trở thành directory oracle ra sao?
-14. Khi nào có thể tiết lộ MFA challenge mà không làm lộ account trước xác thực?
-15. Rate limit theo username có thể bị lạm dụng để gây lockout thế nào?
-16. Vì sao cần rate-limit bucket cho cả identifier không tồn tại?
-17. Test timing nên xen kẽ request như thế nào?
-18. Vì sao không kết luận từ một hoặc hai lần đo?
-19. Median, p95, effect size và khoảng tin cậy giúp phân tích điều gì?
-20. Vì sao p-value đơn độc không chứng minh khả năng khai thác?
-21. Identifier normalization không nhất quán có thể gây lỗi nào?
-22. GraphQL errors và pagination có thể tiết lộ account ra sao?
-23. Internal audit có thể phân biệt reason code mà public response vẫn generic như thế nào?
-24. Những dữ liệu nào không được lưu trong timing test report?
-25. Làm thế nào kiểm thử account enumeration an toàn bằng synthetic accounts?
+1. What is account enumeration, and how does it differ from credential stuffing?
+2. Why can account existence be sensitive information?
+3. Which channels besides HTTP status can disclose accounts?
+4. Why can identical response bodies still differ in timing?
+5. Why do unknown accounts often respond faster than wrong passwords?
+6. How does a dummy password hash mitigate timing side channels?
+7. Why must a dummy hash use a valid KDF/profile and its own salt?
+8. How should an application respond if KDF workers are overloaded?
+9. How can legacy bcrypt/PBKDF2 costs leak account cohorts?
+10. Why can a single dummy hash not match every legacy profile perfectly?
+11. What are the limitations of timing floors and jitter?
+12. What response contract should a password reset endpoint use?
+13. How can duplicate-account signup responses become a directory oracle?
+14. When is it safe to reveal an MFA challenge without leaking accounts prior to authentication?
+15. How can username-only rate limiting be abused to cause lockouts?
+16. Why should rate-limit buckets exist even for non-existent identifiers?
+17. How should timing tests interleave requests?
+18. Why should you never draw conclusions from one or two measurements?
+19. What do median, p95, effect size, and confidence intervals tell you?
+20. Why does a p-value alone not prove exploitability?
+21. What bugs can inconsistent identifier normalization cause?
+22. How can GraphQL errors and pagination disclose accounts?
+23. How can internal audits record distinct reason codes while keeping public responses generic?
+24. Which data must never be saved in timing test reports?
+25. How can you test account enumeration safely using synthetic accounts?
 
-**Ghi nhớ:** **Account enumeration phải được kiểm tra trên toàn bộ phản hồi mà client quan sát được: status, body, headers, cookies, redirects, rate-limit behavior và timing.** Với password login, nhánh không tìm thấy account thường bỏ qua KDF; dummy verify bằng profile hợp lệ giúp giảm chênh lệch, nhưng legacy cost, account state, cache và queue vẫn cần được đánh giá. Kết hợp response-equivalence tests, timing tests nhiều mẫu, rate limiting đa chiều, recovery flow an toàn và audit nội bộ không chứa secret. Chỉ kiểm thử bằng tài khoản synthetic trong môi trường được phép; không thu thập danh sách account thật.
+**Key takeaway:** **Account enumeration must be tested across every client-observable part of a response: status, body, headers, cookies, redirects, rate-limit behavior, and timing.** On password login, the account-not-found branch often skips the KDF; dummy verification with a valid profile reduces the gap, while legacy costs, account states, caches, and queues still require assessment. Combine response-equivalence tests, multi-sample timing tests, multi-dimensional rate limiting, safe recovery flows, and secret-free internal audits. Test exclusively with synthetic accounts in authorized environments; never harvest real account lists.

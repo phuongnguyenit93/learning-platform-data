@@ -1,137 +1,137 @@
 # SSH bastion
 
-## 1. Bastion là điểm kiểm soát trên đường quản trị
+## 1. Bastion as a control point on the administrative path
 
-SSH bastion là máy hoặc cụm máy làm điểm trung chuyển cho kết nối SSH tới các hệ thống quản trị nằm trong vùng mạng hạn chế. Thay vì cho từng máy chủ production nhận SSH từ nhiều laptop, tổ chức tập trung đường vào qua một cổng được quản lý.
+An SSH bastion is a host or cluster acting as a transit point for SSH connections to administrative systems located in restricted network zones. Instead of letting every production server accept SSH from numerous laptops, organizations centralize ingress through a managed gateway.
 
-Trong quản lý truy cập đặc quyền, mục tiêu của bastion không dừng ở việc “SSH được vào mạng nội bộ”. Nó phải góp phần trả lời được: ai truy cập, được phép tới tài nguyên nào, vào thời điểm nào, dùng danh tính gì và để lại bằng chứng nào. Bastion hỗ trợ kiểm soát đường đi; hệ thống PAM còn cần quản lý vòng đời quyền, credential, nâng quyền và phiên làm việc.
+In Privileged Access Management, a bastion's objective does not stop at “being able to SSH into the internal network”. It must help answer: who is accessing, which resources are they permitted to reach, at what time, using which identity, and leaving what evidence. A bastion supports path control; the PAM system also needs to manage privilege lifecycles, credentials, privilege escalation, and sessions.
 
-Bài học thuộc chương **SSH và key**, tập trung vào cách thiết kế và vận hành bastion trong phạm vi PAM cho tài khoản quản trị, dịch vụ và hạ tầng nhạy cảm. Các cấu hình dưới đây là ví dụ thiết kế để thực hành, không phải cấu hình production dùng chung cho mọi hệ điều hành.
+This lesson belongs to the **SSH and keys** chapter and focuses on designing and operating a bastion within PAM scope for administrative accounts, service accounts, and sensitive infrastructure. The configurations below are illustrative design examples for practice, not universal production configs across all operating systems.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Mô tả đúng luồng SSH qua bastion và nơi thực hiện từng lần xác thực.
-- Phân biệt bastion chuyển tiếp TCP với gateway PAM kết thúc và tạo lại phiên SSH.
-- Thiết kế quyền truy cập tối thiểu ở cả mạng, bastion, máy đích và cơ chế nâng quyền.
-- Kết hợp bastion với JIT, SSH certificate, vault và thu hồi truy cập.
-- Xây dựng kiểm thử cho phép/từ chối và chuỗi bằng chứng phục vụ điều tra.
+- Accurately describe the SSH flow through a bastion and where each authentication occurs.
+- Distinguish a TCP-forwarding bastion from a PAM gateway that terminates and re-establishes SSH sessions.
+- Design least privilege across network, bastion, target host, and privilege escalation mechanisms.
+- Combine a bastion with JIT, SSH certificates, vaults, and access revocation.
+- Build allow/deny tests and an evidence chain supporting investigations.
 
-## 2. Tình huống: vận hành ứng dụng qua một cửa vào có kiểm soát
+## 2. Scenario: operating applications through a controlled entry point
 
-Nhóm vận hành cần kiểm tra dịch vụ thanh toán trên hai máy chủ nội bộ:
+An operations team needs to inspect a payment service on two internal servers:
 
-| Thành phần | Giá trị ví dụ | Vai trò |
+| Component | Example value | Role |
 |---|---|---|
-| Máy quản trị | Laptop được tổ chức quản lý | Chạy SSH client, giữ hoặc sử dụng khóa cá nhân |
-| Bastion | `bastion-prod.example.net` | Nhận kết nối quản trị từ vùng được cho phép |
-| Máy ứng dụng A | `10.40.12.21:22` | Tài nguyên thuộc phạm vi appops |
-| Máy ứng dụng B | `10.40.12.22:22` | Tài nguyên thuộc phạm vi appops |
-| Máy cơ sở dữ liệu | `10.40.20.11:22` | Thuộc nhóm quyền khác |
-| Người vận hành | `linh` | Danh tính cá nhân trên từng tầng |
-| Phiếu công việc | `CHG-2048` | Lý do, phạm vi và thời hạn phê duyệt |
+| Administrative workstation | Organization-managed laptop | Runs SSH client, holds or uses personal keys |
+| Bastion | `bastion-prod.example.net` | Receives administrative connections from allowed zones |
+| Application host A | `10.40.12.21:22` | Resource within appops scope |
+| Application host B | `10.40.12.22:22` | Resource within appops scope |
+| Database host | `10.40.20.11:22` | Belongs to a different privilege group |
+| Operator | `linh` | Individual identity at each layer |
+| Work ticket | `CHG-2048` | Reason, scope, and approval timeframe |
 
-Yêu cầu thiết kế là Linh chỉ đi qua bastion tới hai máy ứng dụng khi có quyền phù hợp. Quyền đó không bao gồm shell trên bastion, không bao gồm máy cơ sở dữ liệu và không tự động bao gồm quyền root trên máy ứng dụng.
+The design requirement is that Linh can only go through the bastion to the two application hosts when holding valid authorization. That authorization excludes a shell on the bastion, excludes the database host, and does not automatically grant root privileges on the application hosts.
 
-Đây là ba phạm vi khác nhau. Một tài khoản có thể được phép đăng nhập bastion nhưng bị từ chối ở máy đích. Một người đã đăng nhập máy đích vẫn có thể bị từ chối thực hiện thao tác cần đặc quyền. Không dùng thành công ở một tầng để suy ra quyền ở tầng tiếp theo.
+These are three separate scopes. An account may be allowed to log into the bastion yet denied at the target host. Someone who has logged into the target host may still be denied privileged operations. Never infer privileges at the next layer from success at an earlier layer.
 
-## 3. Luồng ProxyJump và các ranh giới tin cậy
+## 3. ProxyJump flow and trust boundaries
 
-Một cách phổ biến để sử dụng bastion là `ProxyJump` của OpenSSH:
+A common way to use a bastion is OpenSSH `ProxyJump`:
 
 ```mermaid
 sequenceDiagram
-    participant U as SSH client của Linh
+    participant U as Linh's SSH client
     participant B as Bastion
-    participant T as Máy ứng dụng
-    U->>B: SSH tới bastion, kiểm tra host key
-    U->>B: Xác thực danh tính trên bastion
-    B->>T: Mở TCP tới địa chỉ và cổng được phép
-    Note over U,T: SSH tới máy đích chạy bên trong đường chuyển tiếp
-    U->>T: Kiểm tra host key của máy đích
-    U->>T: Xác thực danh tính trên máy đích
-    T-->>U: Phiên làm việc với quyền tài khoản đích
+    participant T as Application host
+    U->>B: SSH to bastion, verify host key
+    U->>B: Authenticate identity on bastion
+    B->>T: Open TCP to permitted address and port
+    Note over U,T: SSH to target host runs inside forwarded path
+    U->>T: Verify target host's host key
+    U->>T: Authenticate identity on target host
+    T-->>U: Working session with target account privileges
 ```
 
-OpenSSH mô tả `-J` là kết nối SSH tới jump host rồi chuyển tiếp TCP tới đích. Lựa chọn cấu hình cho jump host cần được khai báo riêng, vì tùy chọn dòng lệnh thường áp dụng cho máy đích. [Tài liệu ssh(1)](https://man.openbsd.org/ssh)
+OpenSSH describes `-J` as connecting via SSH to a jump host and then forwarding TCP to the destination. Configuration options for the jump host must be declared separately, as command-line options normally apply to the target host. [ssh(1) documentation](https://man.openbsd.org/ssh)
 
-Trong mô hình này có hai quan hệ tin cậy độc lập:
+In this model, there are two independent trust relationships:
 
-1. Client tin rằng nó đang nói chuyện với đúng bastion và chứng minh quyền sử dụng bastion.
-2. Client tin rằng nó đang nói chuyện với đúng máy đích và chứng minh quyền đăng nhập máy đích.
+1. The client trusts it is talking to the right bastion and proves authorization to use the bastion.
+2. The client trusts it is talking to the right target host and proves authorization to log into the target host.
 
-Bastion mở kết nối mạng tới máy đích nhưng không vì thế trở thành chủ thể được tin cậy thay cho người dùng. Private key dùng để xác thực máy đích có thể tiếp tục nằm trên máy quản trị hoặc thiết bị bảo vệ khóa của người dùng.
+The bastion opens a network connection to the target host, yet does not thereby become a trusted subject acting on the user's behalf. The private key used to authenticate to the target host can remain on the user's administrative workstation or key protection device.
 
-Ở tầng mạng, máy đích thường nhìn thấy địa chỉ nguồn của bastion, tùy thiết kế NAT và định tuyến. Điều đó hữu ích cho firewall nhưng không đủ để nhận diện Linh. Định danh cá nhân phải được giữ ở tầng xác thực và bằng chứng liên kết.
+At the network layer, the target host typically sees the bastion's source address, depending on NAT and routing design. That is useful for firewalls, yet insufficient to identify Linh. Individual identity must be preserved at the authentication layer and in correlated evidence.
 
-### 3.1. Bastion chuyển tiếp và proxy PAM khác nhau ở đâu?
+### 3.1. How do a forwarding bastion and a PAM proxy differ?
 
-| Thuộc tính | Bastion chuyển tiếp với ProxyJump | Gateway PAM kết thúc phiên |
+| Attribute | Forwarding bastion with ProxyJump | Session-terminating PAM gateway |
 |---|---|---|
-| SSH tới máy đích kết thúc ở đâu? | Client người dùng và máy đích | Gateway và máy đích |
-| Ai xác thực với máy đích? | Client dùng credential của người dùng | Gateway dùng credential hoặc danh tính được cấp |
-| Ai kiểm tra host key máy đích? | Client | Gateway |
-| Bastion/gateway đọc được nội dung phiên đích? | Không theo cơ chế chuyển tiếp thông thường | Có thể, tùy cách triển khai |
-| Ghi hình terminal ở điểm giữa | Không có sẵn chỉ nhờ ProxyJump | Có thể tích hợp nếu sản phẩm hỗ trợ |
-| Credential đích trong vault | Không tự được đưa vào luồng | Có thể được gateway truy xuất hoặc cấp phát |
-| Quyết định kiến trúc chính | Giữ SSH tới đích giữa client và đích | Đặt thêm niềm tin vào gateway và cơ chế ghi phiên |
+| Where does SSH to the target terminate? | User client and target host | Gateway and target host |
+| Who authenticates to the target host? | Client using user credentials | Gateway using issued credentials or identity |
+| Who verifies the target host key? | Client | Gateway |
+| Can the bastion/gateway read target session contents? | No under normal forwarding | Potentially, depending on implementation |
+| Terminal recording at the midpoint | Not built-in solely from ProxyJump | Can be integrated if product supports it |
+| Target credentials in vault | Not automatically injected into flow | Can be retrieved or issued by the gateway |
+| Core architectural decision | Keep target SSH end-to-end between client and target | Place additional trust in the gateway and session recorder |
 
-Bảng là phân tích hai mô hình triển khai, không phải cam kết tính năng của một sản phẩm PAM cụ thể. Khi đánh giá sản phẩm, cần kiểm tra đường đi thực tế của credential, điểm giải mã và dữ liệu được ghi.
+This table analyzes two deployment models, not a feature guarantee for a specific PAM product. When evaluating products, verify actual credential paths, decryption points, and recorded data.
 
-Một sơ đồ ghi chữ “bastion + recording” chưa chứng minh rằng các lệnh trong máy đích được ghi. Phải chỉ ra thành phần nào quan sát được nội dung và bằng chứng nào xác nhận phạm vi quan sát đó.
+A diagram labeled “bastion + recording” does not prove commands on the target host are recorded. You must show which component observes the content and what evidence confirms that observation scope.
 
-## 4. Mô hình đe dọa trước khi viết cấu hình
+## 4. Threat modeling before writing configuration
 
-Thiết kế bastion nên bắt đầu bằng tài sản cần bảo vệ và điều kiện tấn công, thay vì bắt đầu bằng một danh sách tùy chọn SSH.
+Bastion design should start with the assets to protect and attack conditions, rather than starting with a list of SSH options.
 
-### 4.1. Những tình huống cần xem xét
+### 4.1. Scenarios to evaluate
 
-**Laptop quản trị bị chiếm quyền.** Kẻ tấn công có thể sử dụng credential còn hiệu lực từ nguồn mạng hợp lệ. Chỉ giới hạn địa chỉ IP không xử lý đủ tình huống này. Cần kết hợp bảo vệ thiết bị, MFA hoặc quy trình cấp credential sau MFA, quyền ngắn hạn và giám sát.
+**Admin laptop compromised.** An attacker can use valid credentials from a legitimate network source. Restricting IP addresses alone does not address this scenario. Combine endpoint protection, MFA or MFA-gated credential issuance, short-lived privileges, and monitoring.
 
-**Một tài khoản bastion bị lộ.** Nếu bastion cho shell, có công cụ kết nối tùy ý và egress rộng, tài khoản đó có thể trở thành điểm di chuyển ngang. Hạn chế phiên trên bastion và giới hạn đích là hai lớp bổ sung cho nhau.
+**A bastion account exposed.** If the bastion provides a shell, arbitrary network tools, and broad egress, that account can become a lateral movement pivot. Restricting bastion sessions and limiting destinations are two complementary layers.
 
-**Bastion bị chiếm quyền root.** Kẻ tấn công có thể thay đổi chính sách cục bộ, đọc metadata kết nối và tác động đường truyền. Không nên đặt credential dài hạn cho toàn bộ production hoặc khóa ký CA trên bastion. Việc kiểm tra host key từ client giúp bảo vệ một ranh giới quan trọng nhưng không làm máy bastion đã bị chiếm quyền trở nên an toàn.
+**Bastion compromised with root privileges.** An attacker can alter local policy, read connection metadata, and interfere with traffic. Do not store long-lived credentials for all of production or CA signing keys on the bastion. Client-side host key checking protects an important boundary, yet does not make an already-compromised bastion safe.
 
-**Người dùng có quyền hợp lệ nhưng vượt phạm vi công việc.** Một phiên truy cập được phê duyệt để kiểm tra trạng thái ứng dụng không nhất thiết cho phép đọc bản sao cơ sở dữ liệu hay thay đổi firewall. Phân quyền ở máy đích và cơ chế nâng quyền phải thể hiện phạm vi nghiệp vụ.
+**Authorized user exceeds task scope.** A session approved to inspect application status should not necessarily allow reading database backups or changing firewall rules. Target host authorization and privilege escalation must reflect business scope.
 
-**Quyền đã hết hạn nhưng phiên cũ còn tồn tại.** Hệ thống chỉ ngừng cấp credential mới có thể vẫn để phiên đã xác thực tiếp tục chạy. Thu hồi cần xử lý cả khả năng mở phiên mới lẫn phiên đang hoạt động.
+**Access expires yet old sessions persist.** A system that only stops issuing new credentials may let already-authenticated sessions keep running. Revocation must address both new session establishment and active sessions.
 
-### 4.2. Các điều kiện thiết kế rút ra từ tình huống
+### 4.2. Design conditions derived from the scenario
 
-Với tình huống của Linh, có thể xây dựng một chính sách mẫu gồm:
+For Linh's scenario, an example policy can include:
 
-- Chỉ máy quản trị trong vùng được kiểm soát có đường mạng tới bastion.
-- Bastion của production không làm cửa vào chung cho mọi môi trường.
-- Nhóm appops chỉ được mở kết nối tới hai địa chỉ ứng dụng đã đăng ký.
-- Tài khoản sử dụng bastion có danh tính cá nhân, không có shell và không được nâng quyền trên bastion.
-- Máy đích tiếp tục xác thực người dùng độc lập, với quyền tài khoản phù hợp.
-- Quyền thay đổi hệ thống tại đích được cấp riêng theo công việc.
-- Bằng chứng được chuyển ra hệ thống thu thập nằm ngoài quyền sửa của người vận hành.
+- Only admin workstations in controlled zones have network reachability to the bastion.
+- Production bastions do not serve as shared entry points for all environments.
+- Appops may only open connections to the two registered application addresses.
+- Accounts using the bastion have individual identities, no shell, and no privilege escalation on the bastion.
+- Target hosts continue authenticating users independently with appropriate account permissions.
+- System modification privileges on targets are granted separately per task.
+- Evidence is shipped to a collection system outside the operator's write permissions.
 
-Đây là chính sách ví dụ do bài học đề xuất. Tổ chức phải điều chỉnh theo tài nguyên, luồng sự cố và yêu cầu sẵn sàng của mình.
+This is an example policy proposed by the lesson. Organizations must adapt it to their resources, incident workflows, and availability requirements.
 
-## 5. Thiết kế mạng: bắt buộc đường đi nhưng không trao quyền bằng IP
+## 5. Network design: enforce the path without authorizing by IP
 
-Bastion chỉ kiểm soát hiệu quả khi không tồn tại đường SSH trực tiếp không được quản lý tới cùng máy đích.
+A bastion controls access effectively only when no unmanaged direct SSH path exists to the same target hosts.
 
-| Luồng | Chính sách mẫu | Mục đích |
+| Flow | Sample policy | Purpose |
 |---|---|---|
-| Vùng quản trị → bastion TCP/22 | Cho phép nguồn đã định danh | Giới hạn cửa vào |
-| Laptop → máy ứng dụng TCP/22 trực tiếp | Từ chối | Bắt buộc dùng đường quản trị |
-| Bastion → hai máy ứng dụng TCP/22 | Cho phép | Phục vụ phạm vi appops |
-| Bastion → database TCP/22 | Từ chối với đường appops | Hạn chế di chuyển ngang |
-| Bastion → hệ thống log | Cho phép theo thiết kế thu thập | Chuyển bằng chứng |
-| Bastion → dịch vụ hạ tầng cần thiết | Cho phép tường minh | DNS, thời gian, cập nhật và định danh |
-| Các luồng còn lại | Theo chính sách mặc định từ chối | Giảm phạm vi kết nối ngoài dự kiến |
+| Admin zone → bastion TCP/22 | Allow identified sources | Limit ingress point |
+| Laptop → application hosts TCP/22 directly | Deny | Enforce administrative path |
+| Bastion → two application hosts TCP/22 | Allow | Serve appops scope |
+| Bastion → database TCP/22 | Deny for appops path | Limit lateral movement |
+| Bastion → logging system | Allow per collection design | Ship evidence |
+| Bastion → essential infra services | Allow explicitly | DNS, time, updates, and identity |
+| Remaining flows | Follow default-deny policy | Reduce unintended connectivity |
 
-Cần kiểm tra cả IPv4, IPv6, giao diện quản trị phụ, peering, VPN, security group và rule firewall cũ. Một rule đúng ở một thiết bị không chứng minh toàn bộ đường đi đã được khóa.
+Check IPv4, IPv6, secondary management interfaces, peering, VPNs, security groups, and legacy firewall rules. One correct rule on a single device does not prove the entire path is locked down.
 
-Nếu máy đích chấp nhận SSH từ bastion, nó vẫn phải kiểm tra tài khoản và credential. Quy tắc “đến từ IP bastion thì cho đăng nhập” biến quyền kiểm soát bastion thành quyền truy cập mọi máy phía sau.
+When target hosts accept SSH from the bastion, they must still verify accounts and credentials. A rule saying “if arriving from bastion IP, allow login” turns bastion control into access across every machine behind it.
 
-Egress của bastion cũng cần quản lý. Khi không có nhu cầu, không cấp quyền truy cập tùy ý tới toàn bộ mạng nội bộ. Đồng thời, đừng chặn dịch vụ định danh hoặc thời gian mà không có phương án thay thế: hệ thống có thể mất khả năng xác thực, xác minh thời hạn hoặc chuyển log đúng lúc cần điều tra.
+Bastion egress must also be managed. When unneeded, do not grant arbitrary access to the entire internal network. At the same time, do not block identity or time services without alternatives: systems may lose the ability to authenticate, verify expirations, or ship logs right when needed for investigation.
 
-## 6. Cấu hình client: giữ rõ danh tính của từng tầng
+## 6. Client configuration: keeping each layer's identity clear
 
-Ví dụ sau dùng hai identity riêng cho bastion và máy đích. Địa chỉ, tên người dùng và tên khóa đều là dữ liệu minh họa.
+The following example uses separate identities for the bastion and target hosts. Addresses, usernames, and key names are illustrative data.
 
 ```sshconfig
 Host bastion-prod
@@ -161,43 +161,43 @@ Host app-prod-b
     StrictHostKeyChecking yes
 ```
 
-Sau khi có dữ liệu host key được xác minh và cấp credential đúng quy trình:
+Once host keys are verified and credentials are provisioned through the proper process:
 
 ```bash
 ssh app-prod-a
 ```
 
-`HostName` là địa chỉ thật của alias; `IdentityFile` và `IdentitiesOnly` giúp chỉ rõ identity được sử dụng. `StrictHostKeyChecking yes` yêu cầu chuẩn bị dữ liệu tin cậy trước. Đặt cấu hình host cụ thể trước các mặc định rộng vì OpenSSH thường lấy giá trị đầu tiên tìm được. [Tài liệu ssh_config(5)](https://man.openbsd.org/ssh_config.5)
+`HostName` is the real address for the alias; `IdentityFile` and `IdentitiesOnly` specify which identity is used. `StrictHostKeyChecking yes` requires pre-prepared trust data. Place host-specific blocks before broad defaults because OpenSSH typically takes the first matching value found. [ssh_config(5) documentation](https://man.openbsd.org/ssh_config.5)
 
-Hai khóa khác nhau hỗ trợ tách phạm vi credential nhưng không tự tạo ra phân quyền. Public key tương ứng vẫn phải được chấp nhận đúng nơi và có khả năng thu hồi. Nếu cả hai khóa cùng nằm trong một laptop bị chiếm quyền, việc tách tên file không loại bỏ rủi ro từ thiết bị đó.
+Two distinct keys help separate credential scope, yet do not automatically create authorization boundaries. Corresponding public keys must still be accepted in the right places and remain revocable. If both keys sit on one compromised laptop, separating filenames does not eliminate device-level risk.
 
-### 6.1. Không chuyển private key lên bastion
+### 6.1. Do not move private keys onto the bastion
 
-Một cách vận hành dễ phát sinh là đăng nhập shell bastion, chép private key lên đó, rồi SSH tiếp. Khi nhiều người làm vậy, bastion trở thành kho credential ngoài quản lý.
+An operational shortcut that easily emerges is logging into a bastion shell, copying a private key there, and running SSH onward. When multiple people do this, the bastion becomes an unmanaged credential store.
 
-ProxyJump cho phép tránh bước lưu khóa đích trên bastion. Không bật agent forwarding chỉ để làm cho luồng truy cập hoạt động: agent được chuyển tiếp có thể bị chủ thể đủ quyền trên máy trung gian sử dụng để xác thực, dù private key không bị xuất ra. [Tài liệu ssh(1), agent forwarding](https://man.openbsd.org/ssh#A)
+ProxyJump avoids storing target keys on the bastion. Do not enable agent forwarding just to make the flow work: a forwarded agent can be abused by sufficiently privileged subjects on the intermediate host to authenticate, even without extracting the private key. [ssh(1) documentation, agent forwarding](https://man.openbsd.org/ssh#A)
 
-Với tổ chức cần vault cấp credential thay người dùng, phải chọn luồng tích hợp phù hợp. “Credential nằm trong vault” và “client được quyền dùng credential đó qua bastion” là hai thiết kế riêng; vault không tự tham gia vào một kết nối ProxyJump thông thường.
+For organizations needing a vault to inject credentials on users' behalf, choose an appropriate integration flow. “Credentials live in a vault” and “the client can use those credentials via a bastion” are two separate designs; a vault does not automatically participate in a standard ProxyJump connection.
 
-### 6.2. Xác minh máy chủ ở cả hai tầng
+### 6.2. Verify servers at both layers
 
-Nhóm vận hành nên phân phối host key hoặc thông tin host CA qua kênh quản lý đáng tin cậy. Một giá trị lấy từ chính kết nối mạng đang nghi ngờ chưa phải bằng chứng xác minh danh tính.
+Operations teams should distribute host keys or host CA details over a trusted management channel. A value retrieved from the very network connection under suspicion is not identity verification evidence.
 
-Nếu fingerprint máy đích thay đổi sau khi xây dựng lại hệ thống, cần đối chiếu thay đổi đã được phê duyệt và cập nhật dữ liệu tin cậy có kiểm soát. Không xử lý cảnh báo bằng cách tắt kiểm tra host key trên toàn bộ nhóm production.
+If a target host fingerprint changes after a system rebuild, reconcile with approved change records and update trust data in a controlled manner. Never handle warnings by disabling host key verification across the entire production fleet.
 
-Trong cụm bastion, cần quyết định cách nhận diện từng node hoặc tên dịch vụ. Host certificate có thể giúp quản lý danh tính theo tên đã cấp, nhưng vòng đời khóa host, khóa CA và phạm vi tên được ký vẫn phải được kiểm soát.
+In a bastion cluster, decide how to identify individual nodes or service names. Host certificates can help manage identities by issued hostname, yet host key lifecycles, CA keys, and signed naming scopes must still be controlled.
 
-## 7. Cấu hình bastion chuyển tiếp với đích được giới hạn
+## 7. Configuring a forwarding bastion with restricted targets
 
-Ví dụ dưới đây minh họa hai nhóm tách biệt:
+The example below illustrates two separated groups:
 
-- `ssh-bastion-admin` dành cho quản trị hệ điều hành bastion qua quy trình riêng.
-- `ssh-bastion-appops` dành cho người chỉ chuyển tiếp tới máy ứng dụng.
+- `ssh-bastion-admin` for administering the bastion OS through a dedicated process.
+- `ssh-bastion-appops` for users only forwarding to application hosts.
 
-Tài khoản Linh trong bài thuộc nhóm appops. Thành viên các nhóm phải được quản lý tường minh; không dùng chồng nhóm để vô tình cấp quyền rộng hơn.
+Linh's account in this lesson belongs to the appops group. Group memberships must be managed explicitly; avoid overlapping groups that unintentionally grant broader privileges.
 
 ```sshdconfig
-# Phần global của cấu hình ví dụ
+# Global section of the example configuration
 PermitRootLogin no
 PubkeyAuthentication yes
 PasswordAuthentication no
@@ -212,7 +212,7 @@ PermitTunnel no
 GatewayPorts no
 LogLevel VERBOSE
 
-# Khối này phải ở vị trí phù hợp trong cấu hình thực tế
+# This block must sit in the proper position in the actual configuration
 Match Group ssh-bastion-appops
     AllowTcpForwarding local
     PermitOpen 10.40.12.21:22 10.40.12.22:22
@@ -221,21 +221,21 @@ Match Group ssh-bastion-appops
     PermitUserRC no
 ```
 
-`MaxSessions 0` chặn shell, lệnh và subsystem trong khi vẫn cho phép forwarding. `PermitOpen` giới hạn cặp host:cổng; tên không được tự quy đổi để so khớp. Cấu hình dùng đúng IP như client. Chặn shell cùng egress mới giúp củng cố giới hạn chuyển tiếp. [Tài liệu sshd_config(5)](https://man.openbsd.org/sshd_config)
+`MaxSessions 0` blocks shells, commands, and subsystems while still permitting forwarding. `PermitOpen` restricts host:port pairs; names are not automatically resolved for matching. Use the exact IP matching the client configuration. Blocking shells alongside egress controls reinforces forwarding limits. [sshd_config(5) documentation](https://man.openbsd.org/sshd_config)
 
-Điểm cần nhận ra từ ví dụ là người dùng appops không có môi trường shell trên bastion để tự chạy một công cụ mạng khác. `PermitTTY no` riêng lẻ không đủ: chạy lệnh từ xa không nhất thiết cần terminal.
+A key takeaway from the example is that appops users have no shell environment on the bastion to run other network tools. `PermitTTY no` alone is insufficient: remote command execution does not require a terminal.
 
-Cấu hình trên sử dụng public key; **chưa triển khai MFA**. Nếu chính sách yêu cầu MFA, đội triển khai cần bổ sung cơ chế xác thực tương thích hoặc quy trình cấp credential ngắn hạn sau MFA và xác định rõ điểm thực thi. Không coi một passphrase mở khóa file cục bộ là bằng chứng máy chủ đã kiểm tra thêm một yếu tố.
+The configuration above uses public keys; **it does not yet implement MFA**. If policy mandates MFA, implementation teams must add compatible authentication mechanisms or MFA-gated short-lived credential issuance and clearly define the enforcement point. Never treat a local file decryption passphrase as proof the server checked an additional factor.
 
-`PermitOpen` không phải bộ kiểm tra giao thức ứng dụng. Thiết kế này cho phép kết nối TCP tới cổng SSH đã đăng ký; chính máy đích phải bảo đảm dịch vụ tại cổng đó và kiểm soát hành động của người dùng sau đăng nhập.
+`PermitOpen` is not an application-protocol inspector. This design allows TCP connections to the registered SSH ports; the target host itself must secure the service on that port and control user actions post-login.
 
-Không đặt một cơ chế vô hiệu hóa toàn bộ forwarding rồi kỳ vọng ProxyJump tiếp tục hoạt động. Khi điều chỉnh baseline SSH, cần đưa cả đường truy cập được phép vào kiểm thử để tránh cấu hình có vẻ nghiêm ngặt nhưng làm mất chức năng cần thiết.
+Do not apply a blanket rule disabling all forwarding and expect ProxyJump to keep working. When tuning an SSH baseline, include permitted access paths in testing to avoid configurations that look strict yet break required functionality.
 
-### 7.1. Quản lý cấu hình hiệu lực
+### 7.1. Managing effective configuration
 
-Cấu hình production có thể có nhiều file include và nhiều khối Match. Đọc một đoạn cấu hình không đủ để kết luận chính sách thực tế.
+Production configurations may span multiple included files and multiple `Match` blocks. Reading one snippet is insufficient to conclude effective policy.
 
-Kiểm tra cú pháp và cấu hình hiệu lực với bộ tham số đại diện trước khi triển khai:
+Check syntax and effective configuration with representative parameters before deployment:
 
 ```bash
 sudo /usr/sbin/sshd -t
@@ -244,104 +244,104 @@ sudo /usr/sbin/sshd -T \
   -C user=linh,addr=192.0.2.25,host=admin-ws.example.net,laddr=192.0.2.10,lport=22
 ```
 
-`sshd -t` kiểm tra cấu hình và tính hợp lệ của khóa; `-T -C` giúp xem cấu hình áp dụng cho một kết nối giả định, kể cả Match. Các địa chỉ `192.0.2.0/24` ở đây chỉ là dữ liệu minh họa. [Tài liệu sshd(8)](https://man.openbsd.org/sshd)
+`sshd -t` checks configuration syntax and key validity; `-T -C` inspects the configuration applied to a hypothetical connection, including `Match` blocks. The `192.0.2.0/24` addresses here are purely illustrative data. [sshd(8) documentation](https://man.openbsd.org/sshd)
 
-Kết quả cần phù hợp với ý định: appops chỉ chuyển tiếp tới hai đích; người quản trị bastion dùng đường quản trị riêng; người ngoài nhóm bị từ chối. Kiểm tra thêm thành viên nhóm thực tế, quyền sửa file cấu hình và cách cơ chế quản lý cấu hình triển khai thay đổi.
+Results must match intent: appops forwards only to the two targets; bastion admins use a separate administrative path; users outside the groups are rejected. Also inspect actual group memberships, configuration file write permissions, and how configuration management deploys changes.
 
-Bài thực hành chỉ yêu cầu xây dựng cấu hình trong môi trường thử nghiệm được phép. Với máy đang phục vụ vận hành, cần có kênh phục hồi đã kiểm chứng trước khi reload và xác nhận một kết nối mới hoạt động sau thay đổi.
+This exercise only requires building configuration in an authorized test environment. For live operational servers, maintain a verified recovery channel before reloading and confirm a fresh connection works after changes.
 
-## 8. Máy đích vẫn phải thi hành least privilege
+## 8. Target hosts must still enforce least privilege
 
-Nếu bastion hoạt động đúng nhưng mọi người cùng đăng nhập `root` trên máy đích, tổ chức vẫn thiếu định danh cá nhân và giới hạn hành động. Quyền đường đi không thể thay thế quyền thao tác.
+If the bastion works properly yet everyone logs in as `root` on target hosts, the organization still lacks individual identity and action limits. Path control cannot substitute for operational privilege control.
 
-Một thiết kế cho Linh có thể là:
+A design for Linh could be:
 
-1. Đăng nhập máy ứng dụng bằng tài khoản cá nhân `linh` hoặc ánh xạ danh tính có thể truy vết.
-2. Chỉ đọc thông tin vận hành phù hợp với nhóm appops.
-3. Khi cần restart dịch vụ, xin cấp quyền thao tác cụ thể có thời hạn.
-4. Ghi lại sự kiện nâng quyền và liên kết với `CHG-2048`.
-5. Kết thúc công việc, thu hồi quyền và kiểm tra phiên còn tồn tại.
+1. Log into application hosts using individual account `linh` or a traceable identity mapping.
+2. Read only operational data relevant to the appops group.
+3. When needing to restart a service, request specific time-bounded operational privileges.
+4. Log privilege escalation events and link them to `CHG-2048`.
+5. Upon finishing work, revoke privileges and check for remaining sessions.
 
-Nếu một sản phẩm dùng tài khoản đích dùng chung được quản lý trong vault, cần giữ ánh xạ từ người thực tới phiên sử dụng tài khoản đó. Chỉ có dòng log “svc-admin đăng nhập” chưa đủ để quy trách nhiệm.
+If a product uses a shared target account managed in a vault, preserve mapping from the real person to sessions using that account. A log entry saying only “svc-admin logged in” is insufficient for accountability.
 
-Cơ chế sudo hoặc công cụ chạy tác vụ cần được xem xét theo hành vi thực tế. Một quyền cho phép gọi chương trình có khả năng mở shell, sửa file tùy ý hoặc chạy plugin có thể rộng hơn tên lệnh thể hiện. Việc cho phép “một lệnh” không tự chứng minh JEA nếu lệnh đó cho phép thoát ra quyền rộng hơn.
+Sudo mechanisms or task runners must be evaluated by actual behavior. Permission to invoke a program capable of spawning a shell, editing arbitrary files, or loading plugins can be far broader than the command name implies. Allowing “one command” does not prove JEA if that command allows escaping to broader privileges.
 
-Tài khoản service cũng cần luồng riêng. Không dùng tài khoản của Linh cho cron job hoặc công cụ triển khai để vượt yêu cầu tương tác của con người. Workload cần danh tính, phạm vi đích, vòng đời credential và bằng chứng độc lập; việc có cùng đường bastion không làm hai loại chủ thể giống nhau.
+Service accounts also need separate flows. Do not use Linh's account for cron jobs or deployment tools to bypass human interaction requirements. Workloads need independent identities, target scopes, credential lifecycles, and evidence; sharing a bastion path does not make the two subject types identical.
 
-## 9. Kết hợp JIT, certificate và vault
+## 9. Combining JIT, certificates, and vaults
 
-### 9.1. Một quy trình cấp quyền có thời hạn
+### 9.1. A time-bounded authorization workflow
 
-Ví dụ sau là thiết kế đề xuất cho công việc kéo dài 30 phút; con số được chọn để minh họa, không phải thời hạn chuẩn áp dụng cho mọi công việc.
+The following example is a proposed design for a 30-minute task; the duration is illustrative, not a standard duration applied to every task.
 
-| Mốc | Hành động kiểm soát | Bằng chứng cần có |
+| Milestone | Control action | Required evidence |
 |---|---|---|
-| T0 | Linh gửi yêu cầu cho hai máy ứng dụng | Danh tính, tài nguyên, lý do, thời hạn |
-| T1 | Người hoặc chính sách có thẩm quyền phê duyệt | Quyết định và phiên bản policy |
-| T2 | Hệ thống xác minh điều kiện và cấp quyền ngắn hạn | Kết quả xác thực, lease, dấu thời gian |
-| T3 | Linh kết nối qua bastion tới đúng máy đích | Sự kiện hai tầng và liên kết phiên |
-| T4 | Linh thực hiện tác vụ đã cho phép | Log đích, nâng quyền, recording nếu có |
-| T5 | Hết thời hạn hoặc bị thu hồi | Sự kiện ngừng cấp quyền và xử lý phiên |
-| T6 | Rà soát kết quả | Đối chiếu yêu cầu với hành vi thực tế |
+| T0 | Linh submits request for the two application hosts | Identity, resources, reason, duration |
+| T1 | Authorized person or policy approves | Decision and policy version |
+| T2 | System verifies conditions and issues short-lived privilege | Auth result, lease, timestamp |
+| T3 | Linh connects via bastion to exact target host | Two-layer events and session correlation |
+| T4 | Linh executes permitted tasks | Target logs, elevation logs, recording if any |
+| T5 | Duration expires or access is revoked | Issuance stop event and session handling |
+| T6 | Outcome review | Reconcile request against actual behavior |
 
-Quyền ngắn hạn có thể được thực thi bằng certificate, membership tạm thời, cơ chế của gateway hoặc tổ hợp nhiều lớp. Cần chỉ rõ thành phần nào kiểm tra mỗi điều kiện; tên ticket trong phần mô tả không tự tạo ra chính sách.
+Short-lived privileges can be enforced via certificates, temporary memberships, gateway mechanisms, or layered combinations. Specify which component checks each condition; a ticket ID in a description does not create a policy.
 
-### 9.2. SSH certificate trong luồng bastion
+### 9.2. SSH certificates in a bastion flow
 
-Certificate cho phép gắn public key với thông tin được CA ký, như principal và thời hạn. Tổ chức có thể dùng chúng để giảm việc phân phối nhiều public key dài hạn. Khóa ký CA là tài sản có độ nhạy cao và nên được bảo vệ tách khỏi bastion.
+Certificates bind a public key to CA-signed attributes such as principals and validity windows. Organizations can use them to reduce distributing many long-lived public keys. CA signing keys are highly sensitive assets and should be protected separately from the bastion.
 
-Có thể xem thông tin certificate đã được cấp trong môi trường thực hành:
+You can inspect an issued certificate in a practice environment:
 
 ```bash
 ssh-keygen -L -f ~/.ssh/id_ed25519_appops-cert.pub
 ```
 
-OpenSSH hỗ trợ certificate có principal, thời hạn và cơ chế danh sách thu hồi khóa. Lệnh trên chỉ hiển thị thông tin certificate; quyết định chấp nhận vẫn thuộc chính sách trên máy chủ. [Tài liệu ssh-keygen(1)](https://man.openbsd.org/ssh-keygen)
+OpenSSH supports certificates with principals, validity periods, and key revocation lists. The command above only displays certificate fields; acceptance decisions remain with target server policy. [ssh-keygen(1) documentation](https://man.openbsd.org/ssh-keygen)
 
-Trong thiết kế PAM, cần kiểm tra:
+In a PAM design, check:
 
-- Principal nào được chấp nhận cho tài khoản bastion và tài khoản đích?
-- Quyền chuyển tiếp và quyền đăng nhập máy đích được cấp cùng hay khác phạm vi?
-- Ai được yêu cầu cấp certificate và ai được phê duyệt?
-- Certificate được liên kết với người thực, thiết bị và yêu cầu truy cập thế nào?
-- Kênh phân phối chính sách thu hồi tới các máy có độ trễ bao nhiêu?
-- Nếu dịch vụ cấp credential không sẵn sàng, quy trình vận hành nào được dùng?
+- Which principals are accepted for bastion accounts and target accounts?
+- Are forwarding privileges and target login privileges granted under the same or different scopes?
+- Who can request certificate issuance and who approves?
+- How is the certificate linked to the human, device, and access request?
+- What is the propagation latency of revocation policies to hosts?
+- If the credential issuance service is unavailable, what operational fallback applies?
 
-Không đặt khóa ký CA trên bastion chỉ để tiện cấp lại certificate tại chỗ. Một sự cố tại điểm trung chuyển khi đó có thể lan sang toàn bộ hệ thống tin cậy certificate đó.
+Never place CA signing keys on the bastion merely for convenient local re-issuance. An incident at the transit point could then propagate across every system trusting that CA.
 
-### 9.3. Hết hạn credential và đóng phiên là hai việc riêng
+### 9.3. Credential expiration and session closure are two separate things
 
-Thời hạn dùng để xác thực không phải bộ đếm tự kết thúc mọi tiến trình đã tạo. Cần kiểm thử hành vi của stack cụ thể đối với phiên đang mở, kết nối được tái sử dụng và tác vụ chạy nền.
+An authentication validity window is not a timer that automatically terminates every spawned process. Test your specific stack's behavior toward open sessions, reused connections, and background tasks.
 
-Ví dụ, quyền của Linh kết thúc lúc 10:30 nhưng kết nối bắt đầu lúc 10:20. Nếu policy chỉ kiểm tra lúc đăng nhập, phiên cũ có thể tiếp tục hoạt động sau 10:30. Cơ chế đáp ứng yêu cầu “hết thời hạn là ngừng truy cập” phải có khả năng xử lý phiên đang sống và tài nguyên liên quan.
+For example, Linh's authorization ends at 10:30 while the connection started at 10:20. If policy checks only at login time, the old session can keep running past 10:30. A mechanism meeting “access stops when time expires” must be able to handle live sessions and related resources.
 
-Tương tự, đổi credential trong vault thường ảnh hưởng lần xác thực tiếp theo; nó không phải bằng chứng các phiên cũ đã bị hủy. Khi ứng phó sự cố, phải xác nhận riêng cả kết quả thu hồi và kết quả chấm dứt phiên.
+Similarly, rotating a credential in a vault typically affects subsequent authentications; it is not proof that existing sessions were terminated. During incident response, confirm both revocation outcomes and session termination outcomes separately.
 
-### 9.4. Vai trò của vault
+### 9.4. Role of the vault
 
-Trong kiến trúc có credential đích do hệ thống giữ, vault hỗ trợ kiểm kê owner, cấp phát theo quyền, luân chuyển và lưu bằng chứng sử dụng. Thành phần lấy credential từ vault cần danh tính riêng và chỉ được truy cập phần credential cần cho công việc.
+In an architecture where target credentials are held by the system, a vault supports owner inventory, policy-based dispensing, rotation, and usage evidence retention. Components retrieving credentials from the vault need dedicated identities and access strictly to credentials needed for the task.
 
-Với ProxyJump thuần, người dùng vẫn cần một cách xác thực hợp lệ tại máy đích. Nếu mục tiêu là không tiết lộ credential đích cho người dùng, phải lựa chọn thiết kế như gateway thực hiện đăng nhập thay hoặc cấp credential tạm thời có phạm vi phù hợp. Đây là quyết định kiến trúc, không phải một tùy chọn tự có của bastion.
+With pure ProxyJump, users still need a valid way to authenticate at the target host. If the objective is hiding target credentials from users, choose a design such as a gateway logging in on users' behalf or issuing appropriately scoped temporary credentials. This is an architectural decision, not a built-in bastion flag.
 
-## 10. Thu thập bằng chứng: xác định điều gì thực sự quan sát được
+## 10. Evidence collection: identifying what is actually observable
 
-Trong mô hình ProxyJump, điểm bastion quan sát luồng chuyển tiếp nhưng không mặc nhiên thấy plaintext của phiên SSH đích. Vì vậy, cần phân biệt các loại bằng chứng.
+In the ProxyJump model, the bastion observes the forwarded stream yet does not inherently see plaintext of the target SSH session. Accordingly, distinguish types of evidence.
 
-| Nguồn | Câu hỏi có thể hỗ trợ trả lời | Giới hạn cần đánh giá |
+| Source | Questions it can help answer | Limitations to evaluate |
 |---|---|---|
-| Hệ thống yêu cầu/phê duyệt | Ai xin quyền, được duyệt gì? | Không chứng minh tác vụ đã thực hiện |
-| Dịch vụ cấp credential | Ai được cấp khả năng xác thực? | Không chứng minh phiên đã mở |
-| Log xác thực bastion | Ai vào cửa quản trị, từ nguồn nào? | Không tự là bản ghi lệnh tại máy đích |
-| Log mạng hoặc gateway | Kết nối đi tới đâu và tồn tại bao lâu? | Metadata không phải nội dung thao tác |
-| Log xác thực máy đích | Tài khoản nào được máy đích chấp nhận? | Có thể chỉ thấy IP bastion ở tầng mạng |
-| Audit và nâng quyền tại đích | Những hoạt động nào được cấu hình để thu thập? | Độ bao phủ tùy chính sách và công cụ |
-| Recording tại điểm có plaintext | Terminal hoặc hoạt động nào được ghi? | Không mặc nhiên bao phủ mọi kênh và tiến trình |
+| Request/approval system | Who requested access and what was approved? | Does not prove tasks were executed |
+| Credential issuance service | Who received authentication capability? | Does not prove a session was opened |
+| Bastion authentication logs | Who entered the admin gate and from where? | Not automatically a log of target commands |
+| Network or gateway logs | Where connections went and how long they lasted? | Metadata is not operation content |
+| Target authentication logs | Which account did the target accept? | May see only the bastion IP at network layer |
+| Target audit and privilege escalation logs | Which activities are configured for capture? | Coverage depends on policy and tooling |
+| Recording at a plaintext point | Which terminal or activity was captured? | Does not inherently cover all channels and processes |
 
-Không khẳng định `LogLevel VERBOSE` sẽ tạo ra toàn bộ bằng chứng về đích chuyển tiếp hay tất cả thao tác. Phải kiểm tra event thực tế được sinh ra với phiên bản và cấu hình đang dùng. Khi thiếu trường cần thiết, bổ sung telemetry hoặc đổi thiết kế thu thập.
+Do not claim `LogLevel VERBOSE` produces complete evidence of forwarding targets or all operations. Inspect actual events emitted by the version and configuration in use. Where needed fields are missing, add telemetry or adjust collection design.
 
-### 10.1. Liên kết người, quyền và phiên
+### 10.1. Linking person, authorization, and session
 
-Một mô hình bản ghi nghiệp vụ có thể gồm:
+A business evidence record model could include:
 
 ```json
 {
@@ -357,161 +357,161 @@ Một mô hình bản ghi nghiệp vụ có thể gồm:
 }
 ```
 
-Đây là schema minh họa cho hệ thống liên kết bằng chứng, không phải định dạng log mặc định của OpenSSH. Các trường phải được lấy từ nguồn đáng tin và đối chiếu với sự kiện thực tế; không coi comment do client tự gửi là chứng cứ quyết định.
+This is an illustrative schema for an evidence correlation system, not OpenSSH's default log format. Fields must come from trusted sources and correlate with real events; never treat client-supplied comments as decisive evidence.
 
-Chuỗi bằng chứng cần giữ quan hệ giữa người thực, credential được cấp, tài khoản tại từng tầng và tài nguyên đích. Đồng bộ thời gian giúp đối chiếu nhưng không thay thế định danh phiên. Khi có nhiều người truy cập đồng thời từ cùng bastion, chỉ so khớp IP và thời gian gần nhau dễ gây nhầm.
+The evidence chain must preserve links across the real human, issued credential, account at each layer, and target resource. Time synchronization aids correlation yet does not replace session identifiers. When multiple people connect simultaneously from the same bastion, matching solely by IP and nearby timestamps easily causes confusion.
 
-### 10.2. Bảo vệ bằng chứng
+### 10.2. Protecting evidence
 
-Đẩy log ra nơi lưu tập trung với phân quyền quản trị riêng. Nếu người có quyền quản trị bastion đồng thời có thể xóa bản log duy nhất, tổ chức khó phát hiện việc sửa dấu vết sau sự cố.
+Ship logs to centralized storage with separate administrative permissions. If someone with bastion admin rights can also delete the only log copy, the organization will struggle to detect post-incident tampering.
 
-Recording có thể chứa dữ liệu nhạy cảm, đường dẫn nội bộ hoặc secret vô tình được in ra. Cần xác định ai được xem, mục đích sử dụng, thời hạn lưu và cách xử lý dữ liệu đó. Quyền truy cập recording cũng là quyền nhạy cảm cần được kiểm soát.
+Recordings can contain sensitive data, internal paths, or accidentally printed secrets. Define who may view them, allowed purposes, retention periods, and data handling procedures. Permission to access recordings is itself sensitive and must be controlled.
 
-Nếu ghi phiên là điều kiện bắt buộc của một luồng PAM, thiết kế phải quy định rõ cách xử lý khi bộ ghi hoặc nơi lưu không hoạt động. Không âm thầm tiếp tục truy cập mà vẫn báo rằng yêu cầu ghi phiên đã được đáp ứng.
+If session recording is mandatory for a PAM flow, the design must specify behavior when the recorder or storage is unavailable. Never silently allow access to continue while reporting that recording requirements were met.
 
-## 11. Hardening, khả năng sẵn sàng và đường khẩn cấp
+## 11. Hardening, availability, and emergency paths
 
-### 11.1. Giữ bastion nhỏ và có thể dựng lại
+### 11.1. Keep the bastion minimal and rebuildable
 
-Bastion là hạ tầng quản trị nên chỉ chạy các thành phần cần thiết. Tránh biến nó thành máy build, nơi lưu source code hoặc điểm tải các công cụ tùy ý của nhiều nhóm.
+A bastion is administrative infrastructure and should run only necessary components. Avoid turning it into a build server, source-code repository host, or staging ground for arbitrary tools from many teams.
 
-Duy trì inventory owner, bản vá, cấu hình, dịch vụ nền và phụ thuộc. Theo dõi thay đổi file chính sách, thay đổi membership, việc xuất hiện khóa lạ và các phiên quản trị bastion. Quản trị bastion phải là một quyền riêng có bằng chứng, không phải quyền mặc định của mọi người được phép sử dụng nó.
+Maintain inventories of owners, patches, configurations, background services, and dependencies. Monitor policy file changes, group membership changes, unexpected keys, and bastion administrative sessions. Administering the bastion must be a separate audited privilege, not a default right of everyone permitted to use it.
 
-Kế hoạch dựng lại cần bao gồm cách cấp lại danh tính host và xác minh host key. Có image chuẩn nhưng không quản lý được danh tính node mới vẫn có thể dẫn đến việc người dùng bỏ qua cảnh báo bảo mật để khôi phục công việc.
+Rebuild plans must cover re-issuing host identities and host key verification. Having a golden image without managing new node identities can still lead users to bypass security warnings to restore work.
 
-### 11.2. Cụm bastion phải giữ cùng chính sách
+### 11.2. Bastion clusters must maintain consistent policy
 
-Một cụm nhiều node giúp giảm phụ thuộc vào một máy, nhưng cũng tạo thêm nơi phải cập nhật và kiểm tra. Cần kiểm soát drift của đích được phép, khóa tin cậy, quy tắc nhóm và cấu hình thu thập log.
+Multi-node clusters reduce single-host dependency while adding places to update and test. Control drift across permitted destinations, trusted keys, group rules, and log collection settings.
 
-Khi chuyển node, người dùng thường cần tạo kết nối mới; không giả định phiên SSH đang mở sẽ tự di chuyển sang node khác. Thiết kế phục hồi phải được thử bằng tình huống một node mất đột ngột.
+During node failover, users normally need to open a new connection; do not assume open SSH sessions automatically migrate to another node. Recovery designs must be tested against sudden loss of a node.
 
-Đặt thêm bastion dự phòng mà để node đó chấp nhận mọi nguồn hoặc thiếu log sẽ tạo ra đường truy cập có kiểm soát yếu hơn. Bài kiểm thử phải bao gồm từng node và từng điểm vào được công bố.
+Adding a standby bastion node that accepts all sources or lacks logging creates a weaker-controlled access path. Testing must cover every node and every published entry point.
 
-### 11.3. Break-glass cần được chuẩn bị trước
+### 11.3. Break-glass must be prepared in advance
 
-Nếu IdP, CA hoặc toàn bộ bastion ngừng hoạt động, đội trực cần đường phục hồi được phê duyệt trước. Có thể là console quản trị ngoài băng hoặc một cơ chế khẩn cấp phù hợp với hạ tầng.
+If the IdP, CA, or entire bastion fails, on-call teams need a pre-approved recovery path. This could be an out-of-band management console or an emergency mechanism suited to the infrastructure.
 
-Đường đó cần owner, điều kiện kích hoạt, xác thực phù hợp, thời hạn, thông báo, bằng chứng và rà soát sau sử dụng. Credential liên quan phải được thu hồi hoặc luân chuyển khi kết thúc theo thiết kế.
+That path needs an owner, activation criteria, appropriate authentication, expiration, alerting, evidence, and post-use review. Associated credentials must be revoked or rotated upon completion per design.
 
-Không dùng biện pháp khẩn cấp như mở SSH production cho mọi nguồn rồi để nguyên sau sự cố. Khôi phục truy cập và khôi phục chính sách là hai phần của cùng một công việc vận hành.
+Never use emergency measures like opening production SSH to all sources and leaving it open after the incident. Restoring access and restoring policy are two halves of the same operational task.
 
-## 12. Thực hành kiểm chứng theo các tầng
+## 12. Layered verification practice
 
-Chỉ thực hiện với tài nguyên thử nghiệm đã được cho phép. Mục tiêu không chỉ là kết nối thành công mà còn chứng minh các đường ngoài phạm vi bị từ chối.
+Execute only against authorized test resources. The goal is not merely making connections succeed, but also proving out-of-scope paths are rejected.
 
-### 12.1. Kiểm tra cấu hình client
+### 12.1. Client configuration check
 
 ```bash
 ssh -G bastion-prod
 ssh -G app-prod-a
 ```
 
-Đối chiếu các giá trị liên quan tới hostname, user, identity, proxyjump, forwardagent và host key checking. Đây là kiểm tra ý định phía client; người dùng có thể thay đổi client nên không coi nó là lớp cưỡng chế duy nhất.
+Check values related to hostname, user, identity, proxyjump, forwardagent, and host key checking. This verifies client intent; users can alter clients, so never rely on it as the sole enforcement layer.
 
-### 12.2. Ma trận kiểm thử
+### 12.2. Test matrix
 
-| Phép thử trong lab | Kết quả mong đợi | Bằng chứng |
+| Lab test | Expected outcome | Evidence |
 |---|---|---|
-| Linh truy cập app A qua bastion | Thành công khi quyền hợp lệ | Xác thực hai tầng |
-| Linh truy cập app B qua bastion | Thành công khi quyền hợp lệ | Xác thực hai tầng |
-| Linh xin shell trên bastion | Bị từ chối | Kết quả thử và log phù hợp |
-| Linh xin chạy lệnh trực tiếp trên bastion | Bị từ chối | Xác nhận không có exec session |
-| Linh dùng đường appops tới database | Bị từ chối | Chính sách đích và kết quả |
-| Laptop SSH trực tiếp tới app A | Bị từ chối ở mạng | Log hoặc bằng chứng rule mạng |
-| Người ngoài nhóm truy cập bastion | Bị từ chối | Log xác thực/ủy quyền |
-| Credential không được máy đích chấp nhận | Bastion có thể qua, máy đích từ chối | Log máy đích |
-| Host key không khớp dữ liệu đã tin cậy | Client dừng kết nối | Cảnh báo xác minh máy chủ |
-| Quyền hết hạn | Chặn lần xác thực mới theo thiết kế | Kết quả và sự kiện thu hồi |
-| Thu hồi khẩn cấp khi đang có phiên | Hành vi đúng chính sách đóng phiên | Sự kiện phiên trước/sau |
-| Một node bastion ngừng phục vụ | Đường phục hồi đúng thiết kế | Thời gian phục hồi và log node còn lại |
+| Linh accesses app A via bastion | Succeeds when authorization is valid | Two-layer authentication |
+| Linh accesses app B via bastion | Succeeds when authorization is valid | Two-layer authentication |
+| Linh requests a shell on bastion | Denied | Test output and matching logs |
+| Linh requests direct command execution on bastion | Denied | Confirm no exec session |
+| Linh uses appops path to reach database | Denied | Target policy and outcome |
+| Laptop SSHs directly to app A | Denied at network layer | Logs or firewall rule evidence |
+| User outside group accesses bastion | Denied | Auth/authorization logs |
+| Credential not accepted by target host | Bastion may pass; target denies | Target host logs |
+| Host key mismatches trusted data | Client halts connection | Server verification warning |
+| Authorization expires | Blocks new authentication per design | Outcome and revocation event |
+| Emergency revocation during active session | Behavior matches session-closure policy | Before/after session events |
+| One bastion node goes down | Recovery path matches design | Recovery time and surviving node logs |
 
-Một số lệnh minh họa:
+Some illustrative commands:
 
 ```bash
-# Kiểm tra đường được phép
+# Test permitted path
 ssh app-prod-a 'id'
 
-# Nhóm appops không được có shell trên bastion
+# Appops group must not get a shell on bastion
 ssh bastion-prod
 
-# Không được chạy lệnh ngay trên bastion
+# Must not execute commands directly on bastion
 ssh bastion-prod 'id'
 ```
 
-Phép thử đích ngoài phạm vi chỉ thực hiện với máy lab đã được cấp phép. Không dùng một dải mạng production làm đối tượng dò kết nối để kiểm tra allowlist.
+Out-of-scope target tests must run strictly against authorized lab hosts. Never probe a production subnet to test allowlists.
 
-Khi kiểm thử hết hạn quyền, cần tách hai trường hợp: kết nối hoàn toàn mới và kết nối đang tồn tại hoặc được tái sử dụng. Nếu chỉ chạy lại một lệnh mà client dùng kết nối cũ, kết quả có thể không phản ánh lần xác thực mới.
+When testing authorization expiration, separate two cases: a brand-new connection and an already-existing or reused connection. If re-running a command reuses an old connection, results may not reflect a new authentication attempt.
 
-### 12.3. Tiêu chí chấp nhận
+### 12.3. Acceptance criteria
 
-Môi trường mẫu đạt yêu cầu khi nhóm vận hành chứng minh được đường hợp lệ hoạt động, các đường ngoài phạm vi bị từ chối, danh tính còn truy vết qua hai tầng và bằng chứng được lưu đúng nơi.
+The sample environment meets requirements when operations demonstrates permitted paths work, out-of-scope paths are denied, identity remains traceable across both layers, and evidence is stored in the right place.
 
-Nếu chỉ chứng minh “SSH vào được app A” thì chưa đủ. Nếu mọi kết nối đều thất bại thì cũng chưa đủ: đó có thể là hệ thống mất chức năng thay vì một chính sách đúng.
+Proving only “I can SSH to app A” is insufficient. Having every connection fail is also insufficient: that can indicate a broken system rather than a sound policy.
 
-## 13. Chẩn đoán lỗi mà không mở rộng quyền tùy tiện
+## 13. Troubleshooting without arbitrarily loosening privileges
 
-| Hiện tượng | Hướng kiểm tra | Tránh xử lý vội |
+| Symptom | Check direction | Avoid hasty fixes |
 |---|---|---|
-| Không tới được bastion | Nguồn mạng, định tuyến, firewall, dịch vụ SSH | Mở cổng cho toàn Internet |
-| Bastion từ chối xác thực | User, nhóm, khóa, điều kiện cấp credential | Chuyển sang tài khoản dùng chung |
-| Bastion vào được nhưng báo cấm forwarding | Match áp dụng, đích:cổng, chính sách forwarding | Cho phép mọi đích |
-| Forwarding được mở nhưng timeout tới đích | Egress bastion, ingress đích, routing, dịch vụ đích | Cho laptop truy cập thẳng production |
-| Máy đích từ chối public key | Tài khoản đích, khóa/certificate, principal, thời hạn | Chép private key lên bastion |
-| Host key thay đổi | Thay đổi host hợp lệ hay sai đích | Tắt xác minh host key |
-| Không tìm thấy lệnh trong log bastion | Điểm quan sát có plaintext hay chỉ metadata | Khẳng định thiếu log là lỗi người dùng |
-| Quyền hết hạn nhưng vẫn thao tác được | Phiên cũ, connection reuse, quyền khác còn tồn tại | Chỉ rút ngắn TTL rồi coi đã xử lý |
-| Người dùng chỉ có quyền trên app A nhưng tới app B | Mapping nhóm, allowlist, policy trên đích | Chỉ kiểm tra một tầng |
-| Một node khác có hành vi rộng hơn | Drift cấu hình, membership, rule mạng | Bỏ node đó ngoài kiểm thử |
+| Cannot reach bastion | Network source, routing, firewall, SSH service | Opening port to entire Internet |
+| Bastion rejects auth | User, groups, keys, credential issuance conditions | Switching to a shared account |
+| Bastion entered yet forwarding denied | Effective Match, host:port, forwarding policy | Allowing all destinations |
+| Forwarding opens yet times out to target | Bastion egress, target ingress, routing, target service | Letting laptops reach production directly |
+| Target rejects public key | Target account, key/cert, principal, validity | Copying private key onto bastion |
+| Host key changed | Legitimate host rebuild vs. wrong destination | Disabling host key verification |
+| No commands found in bastion logs | Whether observation point has plaintext or metadata only | Blaming missing logs on user error |
+| Access expired yet actions continue | Old sessions, connection reuse, other remaining rights | Shortening TTL alone and calling it done |
+| User allowed only on app A reaches app B | Group mappings, allowlists, target policy | Checking only one layer |
+| Another node behaves more permissively | Config drift, memberships, network rules | Leaving that node out of tests |
 
-Có thể dùng `ssh -v` trong lab để phân biệt lỗi ở tầng bastion hay máy đích. Dữ liệu chẩn đoán có thể lộ tên tài khoản, địa chỉ, fingerprint và cấu trúc hạ tầng; cần xử lý theo quy định của tổ chức trước khi chia sẻ.
+`ssh -v` can be used in the lab to distinguish failures at the bastion layer versus the target host layer. Diagnostic output can reveal usernames, addresses, fingerprints, and topology; handle according to organizational policy before sharing.
 
-Quy trình chẩn đoán nên đi theo đường kết nối: client → bastion → chuyển tiếp → máy đích → hành động. Mỗi bước cần một giả thuyết và bằng chứng cụ thể; tránh nới nhiều chính sách cùng lúc vì sẽ khó biết nguyên nhân và khó khôi phục giới hạn ban đầu.
+Troubleshooting should follow the connection path: client → bastion → forwarding → target host → action. Each step needs a hypothesis and concrete evidence; avoid loosening multiple policies at once, which obscures root cause and complicates restoring original boundaries.
 
-## 14. Tình huống phân tích: bastion hợp lệ nhưng bằng chứng thiếu
+## 14. Analysis scenario: valid bastion yet missing evidence
 
-Một tổ chức báo rằng mọi truy cập production đều “đã qua PAM” vì máy chủ chỉ cho SSH từ bastion. Sau một thay đổi sai, đội điều tra tìm được log Linh đăng nhập bastion nhưng không xác định được ai sửa cấu hình trên máy ứng dụng.
+An organization reports all production access “goes through PAM” because servers allow SSH only from the bastion. After an erroneous change, investigators find logs of Linh logging into the bastion, yet cannot tell who modified configuration on the application host.
 
-Khi kiểm tra, họ phát hiện:
+Upon inspection, they discover:
 
-- Nhiều người dùng chung tài khoản `ops` trên máy đích.
-- Bastion dùng ProxyJump nhưng được mô tả trong tài liệu là có ghi lại toàn bộ lệnh.
-- Không có ánh xạ đáng tin giữa người thực và phiên đích.
-- Quyền sudo tại máy đích rộng và được cấp thường trực.
-- Log cục bộ tại máy đích là nguồn bằng chứng duy nhất.
+- Multiple people share the `ops` account on target hosts.
+- The bastion uses ProxyJump yet was documented as recording all commands.
+- There is no reliable mapping between real humans and target sessions.
+- Sudo privileges on target hosts are broad and standing.
+- Local logs on target hosts are the sole evidence source.
 
-Nguyên nhân không phải đơn giản là thiếu một mức log cao hơn. Kiến trúc đã dùng bằng chứng về đường vào để thay thế bằng chứng danh tính và hành động.
+The root cause is not simply a missing higher log level. The architecture substituted path evidence for identity and action evidence.
 
-Hướng cải thiện có thể gồm tài khoản cá nhân hoặc mapping phiên được quản lý, quyền thao tác theo công việc, thu thập ở điểm quan sát phù hợp và lưu log bên ngoài hệ thống được quản trị. Nếu bắt buộc recording tập trung, cần chọn cơ chế gateway hoặc recorder tại đích phù hợp thay vì suy diễn khả năng đó từ tên “bastion”.
+Improvements may include individual accounts or managed session mapping, task-scoped privileges, collection at appropriate observation points, and shipping logs outside administered systems. If centralized recording is mandatory, select an appropriate gateway or endpoint recorder rather than inferring that capability from the word “bastion”.
 
-Sau thay đổi, đội vận hành phải diễn tập một tác vụ cụ thể và truy ngược được từ yêu cầu, quyết định cấp quyền, kết nối, tài khoản đích tới hành động. Việc tái dựng thành công một tình huống thực tế đáng tin hơn một sơ đồ chỉ ghi đủ tên công cụ.
+After changes, operations must rehearse a concrete task and trace backward from request, authorization decision, connection, and target account to actions. Successfully reconstructing a real scenario is more trustworthy than a diagram listing tool names.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Vì sao máy đích chỉ cho phép IP bastion vẫn cần xác thực cá nhân?
-2. Khi dùng ProxyJump, ai kiểm tra host key của máy đích?
-3. Bastion có thể ghi đầy đủ lệnh tại máy đích chỉ bằng log SSH thông thường không?
-4. Vì sao chặn PTY không tương đương chặn mọi lệnh thực thi trên bastion?
-5. Nếu public key bị thu hồi, cần kiểm tra thêm điều gì ở những phiên đang tồn tại?
-6. Quyền truy cập bastion, quyền đăng nhập máy đích và quyền nâng quyền khác nhau thế nào?
-7. Nếu yêu cầu không tiết lộ credential đích cho người dùng, kiến trúc phải thay đổi ra sao?
-8. Vì sao kiểm thử từ chối cần được thực hiện trên cả node bastion dự phòng?
-9. Một ticket ID trong comment của key có đủ làm bằng chứng phê duyệt không?
-10. Nếu hệ thống thu thập recording ngừng hoạt động, chính sách của luồng truy cập bắt buộc recording phải xử lý thế nào?
+1. Why do target hosts allowing only the bastion IP still need individual authentication?
+2. When using ProxyJump, who verifies the target host's host key?
+3. Can a bastion fully record commands executed on a target host using only standard SSH logs?
+4. Why does blocking PTY not equate to blocking all command execution on a bastion?
+5. If a public key is revoked, what else must be checked regarding existing sessions?
+6. How do bastion access privileges, target login privileges, and privilege escalation rights differ?
+7. If target credentials must never be exposed to users, how must the architecture change?
+8. Why must negative testing also be performed against standby bastion nodes?
+9. Is a ticket ID inside a key comment sufficient as approval evidence?
+10. If the recording system goes down, how should a recording-mandatory access flow respond?
 
-Gợi ý đánh giá: câu trả lời cần chỉ ra điểm thực thi và bằng chứng quan sát được. Các từ “đã có firewall”, “đã có vault” hoặc “đã có bastion” không đủ nếu chưa mô tả được chúng chặn điều gì, cho phép điều gì và tạo bằng chứng gì.
+Evaluation hint: answers should identify enforcement points and observable evidence. Phrases like “we have a firewall”, “we have a vault”, or “we have a bastion” are insufficient unless they describe what each blocks, permits, and logs.
 
-## 16. Kết luận
+## 16. Conclusion
 
-SSH bastion giúp tổ chức tập trung đường quản trị và giảm số điểm nhận kết nối SSH trực tiếp. Giá trị của nó trong PAM phụ thuộc vào cách kết hợp với định danh, giới hạn đích, least privilege, cấp quyền có thời hạn và bằng chứng ở nơi có khả năng quan sát phù hợp.
+An SSH bastion helps organizations centralize administrative paths and reduce direct SSH exposure. Its PAM value depends on combining it with identity, destination restrictions, least privilege, time-bounded access, and evidence captured at points with appropriate visibility.
 
-Với ProxyJump, giữ rõ hai quan hệ SSH và kiểm tra danh tính máy chủ ở cả hai tầng. Với gateway kết thúc phiên, đánh giá thêm quyền giữ credential, điểm giải mã và cơ chế ghi phiên. Trong cả hai trường hợp, cần kiểm chứng cả truy cập hợp lệ, truy cập bị từ chối và hành vi khi thu hồi.
+With ProxyJump, keep the two SSH relationships clear and verify server identities at both layers. With session-terminating gateways, also evaluate credential custody, decryption points, and session recording mechanisms. In both models, verify valid access, denied access, and revocation behavior.
 
-## Tài liệu tham khảo
+## References
 
-- [OpenSSH ssh(1)](https://man.openbsd.org/ssh): luồng `-J`, tùy chọn client và rủi ro agent forwarding.
-- [OpenSSH ssh_config(5)](https://man.openbsd.org/ssh_config.5): cấu hình theo host và các tùy chọn client.
-- [OpenSSH sshd_config(5)](https://man.openbsd.org/sshd_config): chính sách daemon, Match và các giới hạn forwarding/session.
-- [OpenSSH sshd(8)](https://man.openbsd.org/sshd): chế độ kiểm tra cấu hình.
-- [OpenSSH ssh-keygen(1)](https://man.openbsd.org/ssh-keygen): xem certificate, quản lý khóa và danh sách thu hồi.
+- [OpenSSH ssh(1)](https://man.openbsd.org/ssh): `-J` flow, client options, and agent forwarding risks.
+- [OpenSSH ssh_config(5)](https://man.openbsd.org/ssh_config.5): host-based configuration and client options.
+- [OpenSSH sshd_config(5)](https://man.openbsd.org/sshd_config): daemon policy, Match blocks, and forwarding/session restrictions.
+- [OpenSSH sshd(8)](https://man.openbsd.org/sshd): configuration test mode.
+- [OpenSSH ssh-keygen(1)](https://man.openbsd.org/ssh-keygen): certificate inspection, key management, and revocation lists.
 
-Tài liệu manual mô tả bản OpenSSH của hệ thống cung cấp tài liệu. Khi triển khai, cần đối chiếu manual và cấu hình hiệu lực của phiên bản trên môi trường thực tế.
+Manual pages describe the OpenSSH version shipped by the documentation provider. When deploying, reconcile manuals against the effective configuration and version in your actual environment.

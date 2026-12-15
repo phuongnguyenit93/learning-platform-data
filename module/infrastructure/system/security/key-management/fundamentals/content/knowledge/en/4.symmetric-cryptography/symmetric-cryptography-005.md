@@ -1,54 +1,54 @@
 # ChaCha20-Poly1305
 
-> **Chương:** Mật mã đối xứng  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — Nền tảng quản lý khóa mật mã
+> **Chapter:** Symmetric Cryptography  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — Cryptographic Key Management Fundamentals
 
-## 1. ChaCha20-Poly1305 là gì và giải quyết bài toán nào?
+## 1. What is ChaCha20-Poly1305 and what problem does it solve?
 
-**ChaCha20-Poly1305** là một cơ chế **mã hóa đối xứng có xác thực (AEAD — Authenticated Encryption with Associated Data)** kết hợp hai thành phần:
+**ChaCha20-Poly1305** is an **authenticated symmetric encryption (AEAD — Authenticated Encryption with Associated Data)** mechanism combining two components:
 
-- **ChaCha20:** mật mã dòng (stream cipher) tạo luồng byte giả ngẫu nhiên từ khóa bí mật, nonce và bộ đếm; dữ liệu rõ được XOR với luồng này để tạo bản mã.
-- **Poly1305:** thuật toán tạo mã xác thực thông điệp (MAC) dùng khóa một lần, cung cấp thẻ xác thực (authentication tag) để kiểm tra tính toàn vẹn và tính xác thực trong phạm vi các bên biết khóa.
+- **ChaCha20:** a stream cipher that generates a pseudorandom byte stream from a secret key, nonce, and counter; plaintext is XORed with this stream to produce ciphertext.
+- **Poly1305:** a message authentication code (MAC) algorithm using a one-time key, producing an authentication tag to verify integrity and authenticity among parties sharing the key.
 
-Hai thành phần được **kết hợp theo một quy tắc AEAD xác định**, không phải cứ mã hóa bằng ChaCha20 rồi tự nối một MAC tùy ý là thành ChaCha20-Poly1305. Cấu trúc IETF được mô tả trong **RFC 8439**; đây là biến thể thường gặp trong thư viện mật mã và giao thức TLS 1.3.
+The two components are **combined according to a defined AEAD specification**, rather than encrypting with ChaCha20 and appending an arbitrary MAC. The IETF construction is specified in **RFC 8439**; this is the variant commonly encountered in cryptographic libraries and the TLS 1.3 protocol.
 
-Giả sử dịch vụ lưu địa chỉ giao hàng hoặc gửi dữ liệu nhạy cảm qua một kênh mạng. Dùng mã hóa đơn thuần có thể che giấu nội dung, nhưng nếu bản mã bị sửa hoặc bị tráo sang đối tượng khác thì ứng dụng phải có cách phát hiện. ChaCha20-Poly1305 giải quyết đồng thời:
+Suppose a service stores shipping addresses or sends sensitive data over a network channel. Plain encryption can conceal contents, but if ciphertext is tampered with or swapped onto another object, the application must detect it. ChaCha20-Poly1305 simultaneously provides:
 
-1. **Confidentiality — tính bí mật:** người không có khóa không thể khôi phục plaintext một cách khả thi từ ciphertext.
-2. **Integrity — tính toàn vẹn:** thay đổi trái phép ciphertext, tag hoặc dữ liệu ngữ cảnh được xác thực sẽ khiến phép giải mã thất bại với xác suất bỏ lọt rất nhỏ, theo giả định an toàn của thuật toán.
-3. **Authenticated associated data — xác thực metadata:** có thể ràng buộc ciphertext với tenant, loại thông điệp, ID bản ghi hoặc phiên bản giao thức mà không cần mã hóa những trường đó.
+1. **Confidentiality:** someone without the key cannot feasibly recover plaintext from ciphertext.
+2. **Integrity:** unauthorized modification of ciphertext, tag, or authenticated context data causes decryption to fail with negligible probability of acceptance under the algorithm's security assumptions.
+3. **Authenticated associated data:** ciphertext can be bound to tenant, message type, record ID, or protocol version without encrypting those fields.
 
-**Điều kiện trọng yếu:** mỗi lần mã hóa bằng một khóa phải dùng **nonce không trùng**. Tái sử dụng cặp **(key, nonce)** là lỗi nghiêm trọng có thể làm mất cả bảo mật nội dung lẫn bảo đảm xác thực.
+**Critical condition:** each encryption under a key must use a **non-colliding nonce**. Reusing a **(key, nonce)** pair is a severe flaw that can break both content confidentiality and authentication guarantees.
 
-## 2. Đầu vào và đầu ra của AEAD ChaCha20-Poly1305
+## 2. Inputs and outputs of ChaCha20-Poly1305 AEAD
 
-| Thành phần | Kích thước / vai trò | Có cần giữ bí mật? |
+| Component | Size / role | Must keep secret? |
 | --- | --- | --- |
-| **Key** | Khóa đối xứng **256 bit (32 byte)** | **Có**; chỉ thành phần được cấp quyền mới được sử dụng |
-| **Nonce** | Biến thể IETF dùng **96 bit (12 byte)**, phải duy nhất dưới cùng khóa | Không; nhưng **không được dùng lại** với cùng key |
-| **Plaintext** | Dữ liệu cần che giấu | Có, theo chính sách dữ liệu |
-| **AAD (Additional Authenticated Data)** | Metadata được xác thực nhưng không mã hóa | Không nhất thiết; phải đúng byte khi giải mã |
-| **Ciphertext** | Dữ liệu mã hóa có cùng độ dài plaintext | Có thể lưu hoặc truyền, nhưng vẫn cần kiểm soát truy cập theo dữ liệu |
-| **Authentication tag** | **128 bit (16 byte)** với cấu trúc RFC 8439 | Không; phải được kiểm tra trước khi chấp nhận kết quả |
+| **Key** | **256-bit (32-byte)** symmetric key | **Yes**; only authorized components may use it |
+| **Nonce** | IETF variant uses **96 bits (12 bytes)**, must be unique under the same key | No; however it **must not be reused** with the same key |
+| **Plaintext** | Data to conceal | Yes, per data policy |
+| **AAD (Additional Authenticated Data)** | Metadata authenticated but not encrypted | Not necessarily; exact bytes must match on decryption |
+| **Ciphertext** | Encrypted data of the same length as plaintext | Can be stored or transmitted, yet still requires data access control |
+| **Authentication tag** | **128 bits (16 bytes)** in the RFC 8439 construction | No; must be verified before accepting results |
 
-Mô hình khái niệm:
+Conceptual model:
 
 ~~~text
 (ciphertext, tag) = Seal(key, nonce, plaintext, AAD)
 
 plaintext = Open(key, nonce, ciphertext, tag, AAD)
-           hoặc lỗi xác thực nếu dữ liệu không hợp lệ
+            or authentication error if data is invalid
 ~~~
 
-Để giải mã thành công, ứng dụng cần **đúng khóa, đúng nonce, ciphertext, tag và chuỗi byte AAD tương ứng**. Không được bỏ qua lỗi xác thực hoặc dùng plaintext đã giải mã một phần sau khi tag không hợp lệ.
+To decrypt successfully, the application needs the **exact key, nonce, ciphertext, tag, and matching AAD byte sequence**. Never ignore authentication errors or use partially decrypted plaintext after tag verification fails.
 
-### Nonce không phải là khóa
+### A nonce is not a key
 
-Nonce có thể được lưu cùng ciphertext; tính an toàn không phụ thuộc vào việc giữ bí mật nonce. Nó phụ thuộc vào **tính duy nhất của nonce cho mỗi key**. Một nonce 12 byte lấy từ CSPRNG thường hữu ích trong ví dụ nhỏ, nhưng ở hệ thống có lưu lượng lớn hoặc nhiều instance, phải đánh giá xác suất trùng và cân nhắc chiến lược đếm/định danh có bảo đảm duy nhất. Không dùng timestamp đơn lẻ làm nonce vì nhiều request có thể diễn ra cùng thời điểm.
+The nonce can be stored alongside ciphertext; security does not rely on keeping the nonce secret. It relies on **nonce uniqueness per key**. A 12-byte nonce from a CSPRNG is often convenient in small examples, but in high-volume or multi-instance systems, assess collision probability and consider counter/identifier strategies guaranteeing uniqueness. Never use timestamps alone as nonces because multiple requests can occur at the same timestamp.
 
-### AAD được xác thực nhưng không được mã hóa
+### AAD is authenticated but not encrypted
 
-Ví dụ một bản ghi có ciphertext của số tài khoản và metadata:
+For example, a record containing ciphertext of an account number and metadata:
 
 ~~~json
 {
@@ -61,43 +61,43 @@ Ví dụ một bản ghi có ciphertext của số tài khoản và metadata:
 }
 ~~~
 
-Ứng dụng có thể dùng **tenant ID + record ID + định dạng dữ liệu** làm AAD. Khi một bản mã bị chuyển sang bản ghi khác mà ngữ cảnh xác thực thay đổi, tag sẽ không còn hợp lệ. Tuy nhiên, **AAD do client tự cung cấp không phải nguồn sự thật về quyền truy cập**. Server phải kiểm tra quyền người dùng và xác định tenant/record từ ngữ cảnh đã được xác thực, đồng thời chuẩn hóa cách mã hóa AAD để cả hai chiều có cùng chuỗi byte.
+The application can use **tenant ID + record ID + data format** as AAD. When ciphertext is moved to another record where authenticated context changes, the tag becomes invalid. However, **client-supplied AAD is not a source of truth for authorization**. The server must verify user permissions and determine tenant/record from authenticated context, while normalizing AAD encoding so both directions yield identical byte sequences.
 
-## 3. ChaCha20 và Poly1305 phối hợp như thế nào?
+## 3. How do ChaCha20 and Poly1305 work together?
 
-Trong biến thể IETF, ChaCha20 dùng key 256 bit, nonce 96 bit và bộ đếm khối 32 bit. ChaCha20 xử lý dữ liệu theo các khối luồng khóa **64 byte**; ciphertext được tạo bằng phép XOR plaintext với luồng khóa tương ứng.
+In the IETF variant, ChaCha20 uses a 256-bit key, 96-bit nonce, and 32-bit block counter. ChaCha20 processes data in **64-byte** keystream blocks; ciphertext is formed by XORing plaintext with the corresponding keystream.
 
-Điểm đặc biệt của AEAD là cách dùng ChaCha20 để tạo **khóa Poly1305 dùng đúng một lần cho một bản mã**:
+A distinctive aspect of this AEAD is using ChaCha20 to derive a **one-time Poly1305 key per ciphertext**:
 
-1. Từ key và nonce, **khối ChaCha20 có counter = 0** tạo vật liệu cho khóa Poly1305 một lần (32 byte đầu của khối; cách xử lý nội bộ theo RFC 8439).
-2. Dữ liệu được mã hóa bằng ChaCha20, **bắt đầu từ counter = 1**, để không dùng lại khối luồng khóa dành cho Poly1305.
-3. Poly1305 tính tag trên AAD và ciphertext, với các phần đệm và trường độ dài theo định dạng AEAD được quy định.
-4. Bên nhận tính lại tag dưới cùng key và nonce; chỉ chấp nhận plaintext nếu xác thực thành công.
+1. From the key and nonce, the **ChaCha20 block with counter = 0** generates material for the one-time Poly1305 key (first 32 bytes of the block; internal handling per RFC 8439).
+2. Data is encrypted with ChaCha20 **starting at counter = 1**, so the keystream block reserved for Poly1305 is never reused.
+3. Poly1305 computes the tag over AAD and ciphertext, including specified padding and length fields per the AEAD format.
+4. The recipient recomputes the tag under the same key and nonce, accepting plaintext only if authentication succeeds.
 
 ~~~mermaid
 flowchart TD
-    K[Key 256 bit] --> B0[ChaCha20 counter = 0]
-    N[Nonce 96 bit] --> B0
-    B0 --> OTP[Khóa Poly1305 dùng một lần]
-    K --> B1[ChaCha20 counter từ 1]
+    K[256-bit Key] --> B0[ChaCha20 counter = 0]
+    N[96-bit Nonce] --> B0
+    B0 --> OTP[One-time Poly1305 key]
+    K --> B1[ChaCha20 counter from 1]
     N --> B1
     P[Plaintext] --> B1
     B1 --> C[Ciphertext]
-    C --> M[Định dạng MAC: AAD + đệm + ciphertext + độ dài]
+    C --> M[MAC framing: AAD + padding + ciphertext + lengths]
     A[AAD] --> M
-    OTP --> T[Poly1305 tạo tag 128 bit]
+    OTP --> T[Poly1305 produces 128-bit tag]
     M --> T
-    C --> O[Đầu ra AEAD]
+    C --> O[AEAD output]
     T --> O
 ~~~
 
-Ở mức chi tiết, đầu vào MAC trong RFC 8439 là AAD, phần đệm đến bội số 16 byte, ciphertext, phần đệm tương ứng, sau đó là hai trường độ dài **64 bit little-endian** của AAD và ciphertext. **Không tự triển khai** trình tự này trong ứng dụng: sử dụng primitive AEAD hoàn chỉnh từ thư viện được duy trì để tránh lỗi thứ tự byte, độ dài và kiểm tra tag.
+In detail, the MAC input in RFC 8439 consists of AAD, zero-padding to a 16-byte boundary, ciphertext, corresponding padding, followed by two **64-bit little-endian** length fields for AAD and ciphertext. **Never implement this sequence manually** in application code: use a complete AEAD primitive from a maintained library to avoid byte-order, length, and tag-verification bugs.
 
-**Giới hạn kỹ thuật:** biến thể IETF có bộ đếm khối 32 bit; dữ liệu được mã hóa của một lần dùng nonce bị giới hạn bởi số khối ChaCha20 có thể sử dụng (xấp xỉ dưới 256 GiB). Các thư viện có thể áp đặt giới hạn chặt hơn. Đây **không phải** lý do để mã hóa hàng trăm GiB thành một bản tin; dữ liệu lớn thường được chia thành các bản ghi/chunk có ràng buộc thứ tự, nonce và tag riêng theo một giao thức đã được thiết kế.
+**Technical limit:** the IETF variant has a 32-bit block counter; data encrypted under a single nonce invocation is bounded by the available ChaCha20 blocks (approximately just under 256 GiB). Libraries may enforce tighter limits. This is **not** a reason to encrypt hundreds of GiB as a single message; large data is normally split into records/chunks with ordering bounds, per-chunk nonces, and tags under a designed protocol.
 
-## 4. Vì sao tái sử dụng key và nonce là lỗi nghiêm trọng?
+## 4. Why is reusing a key and nonce a severe flaw?
 
-ChaCha20 là mật mã dòng: đối với một key và nonce cố định, nó tạo ra cùng luồng khóa. Nếu mã hóa hai plaintext khác nhau **P1** và **P2** bằng cùng cặp key/nonce thì:
+ChaCha20 is a stream cipher: for a fixed key and nonce, it produces the exact same keystream. Encrypting two distinct plaintexts **P1** and **P2** with the same key/nonce pair yields:
 
 ~~~text
 C1 = P1 XOR keystream
@@ -106,56 +106,56 @@ C2 = P2 XOR keystream
 C1 XOR C2 = P1 XOR P2
 ~~~
 
-Kẻ tấn công có hai ciphertext có thể suy ra quan hệ giữa hai plaintext; nếu biết một plaintext hoặc đoán được cấu trúc, họ có thể khôi phục thêm dữ liệu. Ngoài ra, khóa Poly1305 một lần cũng bị **tái sử dụng** dưới cùng cặp key/nonce, phá vỡ giả định an toàn của cơ chế xác thực và tạo thêm nguy cơ giả mạo.
+An attacker possessing both ciphertexts can deduce relationships between the two plaintexts; if one plaintext is known or its structure is predictable, they can recover additional data. Furthermore, the one-time Poly1305 key is also **reused** under the same key/nonce pair, breaking the authentication mechanism's security assumption and introducing forgery risk.
 
-Đây là vấn đề **đúng sai ở cách dùng thuật toán**, không thể khắc phục bằng cách tăng entropy của key từ 256 bit lên một độ dài tùy ý. **IETF ChaCha20-Poly1305 không có cơ chế chịu lỗi reuse nonce**; đừng nhầm nó với các chế độ AEAD được thiết kế để giảm tác hại khi nonce bị dùng lại.
+This is a **correctness issue in algorithm usage**, and cannot be fixed by increasing key entropy from 256 bits to any larger length. **IETF ChaCha20-Poly1305 is not nonce-reuse resistant**; do not confuse it with AEAD modes specifically designed to mitigate harm when a nonce is reused.
 
-### Hai chiến lược quản lý nonce
+### Two nonce management strategies
 
-| Cách tạo nonce | Ưu điểm | Rủi ro cần kiểm soát |
+| Nonce generation approach | Pros | Risks to control |
 | --- | --- | --- |
-| **Ngẫu nhiên 96 bit từ CSPRNG** | Dễ dùng cho số lượng bản tin giới hạn; không cần bộ đếm bền vững | Xác suất trùng tăng theo số lần mã hóa dưới cùng key; phải giới hạn lưu lượng và rotation |
-| **Bộ đếm duy nhất theo key** | Có thể bảo đảm không trùng nếu phân bổ chuẩn | Trùng sau restart/rollback, nhiều máy cùng dùng bộ đếm hoặc tràn bộ đếm |
-| **Phân vùng nonce theo instance + counter** | Phù hợp hệ thống phân tán khi thiết kế đầy đủ | Phải cấp phát prefix/namespace duy nhất và dự phòng restart, failover |
+| **96-bit random from CSPRNG** | Easy to use for bounded message counts; no durable counter needed | Collision probability rises with encryptions under same key; must cap volume and rotate |
+| **Per-key unique counter** | Can guarantee no collisions if allocated properly | Duplicates after restart/rollback, multiple machines sharing a counter, or counter overflow |
+| **Instance + counter nonce partitioning** | Suitable for distributed systems when fully designed | Must allocate unique prefixes/namespaces and plan for restarts and failovers |
 
-Với hệ thống nhiều node, **không để mỗi node tự khởi tạo counter = 0 dưới cùng key**. Nếu dùng bộ đếm, phải lưu trạng thái bền vững hoặc phân phối miền nonce không chồng lấn, bảo vệ trước snapshot rollback và thay đổi topology.
+In multi-node systems, **never let each node start its counter at 0 under the same key**. If using counters, persist state durably or assign non-overlapping nonce spaces, guarding against snapshot rollbacks and topology changes.
 
-Khóa mới giúp tạo **miền nonce mới**. Tuy nhiên, chọn khóa mới khi nào cần xét khối lượng thông điệp, giới hạn kỹ thuật và chính sách bảo vệ dữ liệu; không nên chỉ dựa vào lịch ngày tháng.
+A new key creates a **fresh nonce domain**. However, deciding when to switch keys must consider message volume, technical limits, and data protection policies rather than calendar dates alone.
 
-## 5. ChaCha20-Poly1305 bảo vệ được gì và không bảo vệ được gì?
+## 5. What does ChaCha20-Poly1305 protect, and what does it not protect?
 
-### Bảo đảm khi dùng đúng
+### Guarantees when used properly
 
-- Che giấu plaintext trước người chỉ quan sát ciphertext.
-- Phát hiện sửa đổi ciphertext và AAD thông qua xác minh tag.
-- Cho phép gắn bản mã với một ngữ cảnh đã định, ví dụ tenant ID và record ID.
-- Hoạt động trên nhiều nền tảng mà không đòi hỏi phần cứng tăng tốc AES chuyên dụng để có hiệu năng tốt trong nhiều trường hợp.
+- Conceals plaintext from observers seeing only ciphertext.
+- Detects tampering of ciphertext and AAD via tag verification.
+- Allows binding ciphertext to a defined context, such as tenant ID and record ID.
+- Runs efficiently across many platforms without requiring dedicated AES hardware acceleration in many scenarios.
 
-### Những việc AEAD không tự giải quyết
+### What AEAD does not solve by itself
 
-- **Replay:** kẻ tấn công có thể phát lại một bản tin AEAD hợp lệ. Cần sequence number, ID giao dịch, timestamp/cửa sổ thời gian và trạng thái chống phát lại ở tầng giao thức nếu ứng dụng yêu cầu.
-- **Phân quyền:** biết key hoặc có quyền gọi KMS không có nghĩa được phép đọc mọi dữ liệu. Cần kiểm tra quyền nghiệp vụ với mỗi đối tượng.
-- **Xác thực danh tính ngoài giao thức:** tag chứng minh dữ liệu do một chủ thể có quyền dùng key tạo ra, không xác nhận riêng biệt cá nhân nào đã gửi khi nhiều bên chia sẻ key.
-- **Chữ ký số / chống chối bỏ:** AEAD dùng secret key chung, không thay cho chữ ký bất đối xứng.
-- **Bảo vệ khi endpoint bị chiếm:** plaintext hoặc key đang nằm trong bộ nhớ ứng dụng vẫn có thể bị lộ.
-- **Xóa dữ liệu:** xoay key không xóa mọi plaintext, cache, backup hoặc dữ liệu đã bị đọc trước đó.
+- **Replay:** an attacker can replay a valid AEAD message. Requires sequence numbers, transaction IDs, timestamps/time windows, and anti-replay state at the protocol layer if needed by the application.
+- **Authorization:** knowing a key or having KMS permissions does not imply permission to read all data. Business-level access control per object is still required.
+- **Identity attribution outside the protocol:** the tag proves data was created by a principal authorized to use the key, not which specific individual sent it when multiple parties share the key.
+- **Digital signatures / non-repudiation:** AEAD uses a shared secret key and does not substitute for asymmetric signatures.
+- **Compromised endpoint protection:** plaintext or keys residing in application memory can still be exposed.
+- **Data erasure:** rotating a key does not erase previously read plaintext, caches, backups, or copies.
 
-### So sánh với AES-GCM
+### Comparison with AES-GCM
 
-| Tiêu chí | ChaCha20-Poly1305 (IETF) | AES-GCM |
+| Criterion | ChaCha20-Poly1305 (IETF) | AES-GCM |
 | --- | --- | --- |
-| Nền tảng mật mã | ChaCha20 (mật mã dòng) + Poly1305 MAC | AES (mật mã khối) ở chế độ GCM |
-| Kích thước khóa điển hình | 256 bit | 128, 192 hoặc 256 bit theo AES; triển khai phổ biến dùng 128/256 |
-| Nonce thông dụng | 96 bit, **không lặp dưới cùng key** | 96 bit là lựa chọn thông dụng, **không lặp dưới cùng key** |
-| Authentication tag thông thường | 128 bit | Thường 128 bit, có cấu hình độ dài khác theo cơ chế cụ thể |
-| Hiệu năng | Có thể thuận lợi trên máy không có AES hardware acceleration | Thường rất mạnh trên phần cứng có AES-NI/PMULL hoặc tăng tốc tương đương |
-| Tích hợp | TLS 1.3, thư viện AEAD, JCA/JCE hỗ trợ trong JDK phù hợp | TLS, hệ thống lưu trữ, nhiều dịch vụ KMS/HSM |
+| Cryptographic basis | ChaCha20 (stream cipher) + Poly1305 MAC | AES (block cipher) in GCM mode |
+| Typical key size | 256 bits | 128, 192, or 256 bits per AES; common deployments use 128/256 |
+| Typical nonce | 96 bits, **non-repeating under same key** | 96 bits is typical, **non-repeating under same key** |
+| Typical authentication tag | 128 bits | Commonly 128 bits, with other configurable lengths per specific mechanisms |
+| Performance | Can be advantageous on hardware without AES acceleration | Usually very fast on hardware with AES-NI/PMULL or equivalent acceleration |
+| Integration | TLS 1.3, AEAD libraries, JCA/JCE support in suitable JDKs | TLS, storage systems, many KMS/HSM services |
 
-Không có thuật toán nào **luôn nhanh hơn hoặc luôn an toàn hơn trong mọi môi trường**. Lựa chọn phải dựa trên thư viện, cấu hình hệ thống, yêu cầu tương thích, tiêu chuẩn áp dụng và thử nghiệm trên phần cứng thực tế. Với cả hai, **nonce reuse** đều là lỗi thiết kế rất nghiêm trọng.
+Neither algorithm is **always faster or always safer in every environment**. Choice must rely on libraries, system configuration, compatibility requirements, applicable standards, and benchmarks on real hardware. For both, **nonce reuse** is a severe design flaw.
 
-## 6. Ví dụ Java 17: mã hóa và xác minh với JCA
+## 6. Java 17 example: encrypting and verifying with JCA
 
-Java 11 trở lên có hỗ trợ chuẩn **ChaCha20-Poly1305** qua JCA/JCE trong provider phù hợp. Ví dụ dưới đây chạy trên JDK 17 hỗ trợ thuật toán: sinh key bằng **KeyGenerator**, sinh nonce 12 byte bằng **SecureRandom**, xác thực AAD, mã hóa và giải mã bằng **Cipher**. Dữ liệu thử nghiệm không phải thông tin thật.
+Java 11+ includes standard **ChaCha20-Poly1305** support via JCA/JCE in compatible providers. The example below runs on JDK 17 supporting the algorithm: generating a key with **KeyGenerator**, a 12-byte nonce with **SecureRandom**, authenticating AAD, and encrypting/decrypting via **Cipher**. Test data is synthetic, not real user info.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -179,7 +179,7 @@ public class ChaCha20Poly1305Example {
         Cipher cipher = Cipher.getInstance("ChaCha20-Poly1305");
         cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(nonce));
         cipher.updateAAD(aad);
-        // Với JCA, output chứa ciphertext và authentication tag.
+        // In JCA, output contains ciphertext and authentication tag.
         return cipher.doFinal(plaintext);
     }
 
@@ -190,7 +190,7 @@ public class ChaCha20Poly1305Example {
         Cipher cipher = Cipher.getInstance("ChaCha20-Poly1305");
         cipher.init(Cipher.DECRYPT_MODE, key, new IvParameterSpec(nonce));
         cipher.updateAAD(aad);
-        // Ném AEADBadTagException nếu tag / AAD / ciphertext sai.
+        // Throws AEADBadTagException if tag / AAD / ciphertext is invalid.
         return cipher.doFinal(ciphertextAndTag);
     }
 
@@ -199,12 +199,12 @@ public class ChaCha20Poly1305Example {
         generator.init(256);
         SecretKey key = generator.generateKey();
 
-        // Mỗi lần mã hóa dưới cùng key phải dùng nonce duy nhất.
-        // Demo chỉ mã hóa một lần; production cần chiến lược nonce đầy đủ.
+        // Each encryption under the same key must use a unique nonce.
+        // Demo encrypts only once; production requires a full nonce strategy.
         byte[] nonce = new byte[NONCE_LENGTH];
         RANDOM.nextBytes(nonce);
 
-        // Ứng dụng thực cần định dạng AAD nhất quán và tin cậy.
+        // Real applications need consistent, trusted AAD formatting.
         byte[] aad = "tenant-42|record-1001|format-v1"
                 .getBytes(StandardCharsets.UTF_8);
         byte[] plaintext = "Du lieu mau"
@@ -218,7 +218,7 @@ public class ChaCha20Poly1305Example {
         }
         System.out.println("AEAD encryption/decryption: OK");
 
-        // Kiểm thử: sửa tag/bản mã phải làm giải mã thất bại.
+        // Test: modifying tag/ciphertext must cause decryption to fail.
         byte[] tampered = ciphertextAndTag.clone();
         tampered[tampered.length - 1] ^= 1;
         try {
@@ -231,40 +231,40 @@ public class ChaCha20Poly1305Example {
 }
 ~~~
 
-Trong ví dụ này, `nonce` **được dùng lại khi giải mã chính bản mã vừa tạo**, điều đó là bình thường vì giải mã cần đúng nonce đã dùng khi mã hóa. Lệnh cấm là **không mã hóa một thông điệp mới bằng cùng cặp (key, nonce)**.
+In this example, `nonce` **is reused when decrypting the exact ciphertext just created**, which is normal because decryption requires the exact nonce used during encryption. The prohibition is **never encrypting a new message with the same (key, nonce) pair**.
 
-Lưu ý khi đưa code vào sản phẩm:
+Notes when moving code to production:
 
-1. **Không lưu key dạng rõ cùng ciphertext.** Ví dụ chỉ giữ key trong bộ nhớ để minh họa API; ứng dụng thật cần chiến lược KMS, envelope encryption và kiểm soát quyền.
-2. **AAD phải có mã hóa không mơ hồ** (ví dụ protobuf/canonical binary với trường có độ dài rõ ràng), đồng nhất khi mã hóa và giải mã; không dùng cách nối trường thiếu phân tách nếu có thể tạo cùng chuỗi byte từ nhiều bộ giá trị khác nhau.
-3. **Không nuốt AEADBadTagException.** Nếu sai tag, phải từ chối toàn bộ bản tin; không tự thử lại bằng key hoặc AAD không phù hợp chỉ để “giải mã được”.
-4. **Không log key, nonce–key relationship nhạy cảm, plaintext hay toàn bộ dữ liệu đã giải mã.** Nonce không phải bí mật, nhưng log có thể tiết lộ thông tin ngữ cảnh và tạo bề mặt quan sát không cần thiết.
-5. **Đảm bảo nonce không trùng trên toàn bộ các instance dùng chung key.** SecureRandom riêng từng instance giúp tạo giá trị khó đoán nhưng không tạo cam kết tuyệt đối về tính duy nhất khi số lượng bản tin tăng.
-6. **Không tự cắt authentication tag.** Định dạng tag và cách đóng gói phụ thuộc API/thư viện; ví dụ JCA trả ciphertext kèm tag.
+1. **Never store plaintext keys alongside ciphertext.** The example keeps the key in memory only to demonstrate the API; real applications need KMS, envelope encryption, and access control.
+2. **AAD must have unambiguous encoding** (e.g., protobuf/canonical binary with explicit field lengths), identical during encryption and decryption; avoid unseparated concatenation if distinct sets of values can yield identical byte sequences.
+3. **Never swallow AEADBadTagException.** If the tag fails, reject the entire message; never retry with other keys or arbitrary AAD just to "make decryption work."
+4. **Never log keys, sensitive nonce–key relationships, plaintext, or full decrypted data.** Nonces are not secret, but logging them can expose context metadata and create unnecessary observation surfaces.
+5. **Guarantee non-colliding nonces across all instances sharing a key.** Independent SecureRandom per instance yields unpredictable values but does not guarantee absolute uniqueness as message volumes grow.
+6. **Never manually truncate authentication tags.** Tag format and framing depend on the API/library; JCA returns ciphertext combined with the tag.
 
-## 7. Ứng dụng với KMS, HSM và envelope encryption
+## 7. Application with KMS, HSM, and envelope encryption
 
-Với dữ liệu lưu trữ, secret key 256 bit dùng cho ChaCha20-Poly1305 có thể đóng vai trò **DEK (Data Encryption Key)**. Để không phải lưu DEK dạng rõ bên cạnh dữ liệu, kiến trúc thường sử dụng **KEK (Key Encryption Key)** được quản lý bằng KMS/HSM.
+For data at rest, a 256-bit secret key used for ChaCha20-Poly1305 can serve as a **DEK (Data Encryption Key)**. To avoid storing plaintext DEKs alongside data, architectures commonly use a **KEK (Key Encryption Key)** managed by KMS/HSM.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant KMS as KMS / HSM
-    participant Store as Kho dữ liệu
-    App->>KMS: Xin tạo / bảo vệ DEK theo quyền
-    KMS-->>App: DEK dạng rõ tạm thời + wrapped DEK
-    App->>App: Tạo nonce duy nhất và AAD
+    participant Store as Data Store
+    App->>KMS: Request DEK creation / protection per permissions
+    KMS-->>App: Ephemeral plaintext DEK + wrapped DEK
+    App->>App: Generate unique nonce and AAD
     App->>App: ChaCha20-Poly1305 Seal(DEK, nonce, plaintext, AAD)
-    App->>Store: Lưu ciphertext + tag + nonce + wrapped DEK + metadata
-    Store-->>App: Đọc payload đã mã hóa
-    App->>KMS: Mở bọc DEK theo quyền
-    KMS-->>App: DEK dạng rõ nếu được phép
+    App->>Store: Store ciphertext + tag + nonce + wrapped DEK + metadata
+    Store-->>App: Read encrypted payload
+    App->>KMS: Unwrap DEK per permissions
+    KMS-->>App: Plaintext DEK if allowed
     App->>App: Open(DEK, nonce, ciphertext, tag, AAD)
 ~~~
 
-**Điều kiện tích hợp quan trọng:** nhiều dịch vụ KMS cung cấp AES, RSA hoặc API wrap/unwrap riêng; **không được giả định KMS nào cũng cung cấp API ChaCha20-Poly1305 trực tiếp**. Có thể dùng một DEK 256 bit được sinh an toàn cho ChaCha20-Poly1305 ở ứng dụng, còn KMS/HSM bảo vệ DEK qua cơ chế bọc khóa mà nhà cung cấp hỗ trợ. Hợp đồng tạo DEK và cơ chế trả về wrapped DEK khác nhau tùy dịch vụ, cần kiểm tra khả năng tương thích.
+**Important integration requirement:** many KMS services offer AES, RSA, or proprietary wrap/unwrap APIs; **never assume every KMS directly provides a ChaCha20-Poly1305 API**. You can use a securely generated 256-bit DEK for ChaCha20-Poly1305 inside the application while KMS/HSM protects that DEK via a provider-supported wrapping mechanism. Data-key generation contracts and wrapped DEK formats vary across services and must be verified for compatibility.
 
-Một payload lưu trữ có thể chứa:
+A stored payload may look like:
 
 ~~~json
 {
@@ -282,103 +282,103 @@ Một payload lưu trữ có thể chứa:
 }
 ~~~
 
-Phải định nghĩa **quy tắc mã hóa AAD thành byte** và lưu đủ thông tin để tái tạo đúng AAD ở lần giải mã sau. Nên đưa những trường cần được chống tráo đổi — chẳng hạn phiên bản định dạng, thuật toán, ID đối tượng và các metadata liên quan — vào ngữ cảnh xác thực theo thiết kế. Định danh khóa và metadata do kho dữ liệu cung cấp chỉ được dùng sau khi kiểm tra tính hợp lệ và quyền; nếu cho phép chọn tùy ý key ID, ứng dụng có thể có rủi ro sử dụng nhầm khóa hoặc vượt tenant.
+Define **rules for encoding AAD into bytes** and store sufficient info to reconstruct identical AAD on future decryption. Include fields needing swap protection—such as format version, algorithm, object ID, and relevant metadata—in the authenticated context per design. Key identifiers and metadata supplied by the datastore must only be used after validity and authorization checks; allowing arbitrary key ID selection risks wrong-key usage or cross-tenant bypass.
 
-### Xoay vòng DEK và KEK
+### Rotating DEKs and KEKs
 
-- **Rotation KEK:** tạo phiên bản khóa bọc mới; có thể **rewrap DEK** dưới KEK mới mà không cần mã hóa lại dữ liệu bằng ChaCha20-Poly1305, nếu cơ chế bọc hỗ trợ.
-- **Rotation DEK:** dữ liệu do DEK cũ mã hóa thường phải được **giải mã rồi mã hóa lại** với DEK mới và nonce mới, sau đó tạo tag mới.
-- **Sự cố DEK bị lộ:** việc chỉ rewrap DEK cũ **không loại bỏ** nguy cơ giải mã ciphertext đã bị thu thập; phải đánh giá thay DEK, mã hóa lại dữ liệu, thu hồi quyền và xử lý các bản sao.
-- **Cryptoperiod:** thời gian được phép mã hóa dữ liệu mới dưới một DEK có thể kết thúc trước thời gian cần giải mã dữ liệu cũ. Không hủy DEK/KEK khi backup còn phụ thuộc mà chưa có phương án phục hồi.
+- **KEK rotation:** create a new wrapping key version; DEKs can be **rewrapped** under the new KEK without re-encrypting ChaCha20-Poly1305 data if the wrapping mechanism supports it.
+- **DEK rotation:** data encrypted under an old DEK typically must be **decrypted and re-encrypted** with a new DEK and fresh nonce, producing a new tag.
+- **DEK compromise incident:** rewrapping the old DEK **does not eliminate** the risk of decrypting previously captured ciphertext; assess replacing the DEK, re-encrypting data, revoking permissions, and handling copies.
+- **Cryptoperiod:** the window allowed for encrypting new data under a DEK may end before the time needed to decrypt old data. Never destroy DEKs/KEKs while backups still depend on them without a recovery plan.
 
-## 8. ChaCha20-Poly1305 trong TLS 1.3
+## 8. ChaCha20-Poly1305 in TLS 1.3
 
-TLS 1.3 hỗ trợ bộ mã **TLS_CHACHA20_POLY1305_SHA256**. Tên bộ mã cho biết AEAD dùng ChaCha20-Poly1305 và hàm băm dùng trong key schedule là SHA-256. **Không có nghĩa TLS đang dùng một khóa ChaCha20 cố định mãi mãi**.
+TLS 1.3 supports the cipher suite **TLS_CHACHA20_POLY1305_SHA256**. The cipher suite name indicates AEAD uses ChaCha20-Poly1305 and the hash function in the key schedule is SHA-256. **It does not mean TLS uses a single fixed ChaCha20 key forever.**
 
-TLS 1.3 sử dụng cơ chế thiết lập bí mật, dẫn xuất **traffic keys** theo hướng truyền và giai đoạn kết nối, đồng thời quản lý nonce, thứ tự bản ghi, giới hạn bản ghi và key update theo đặc tả. Ứng dụng sử dụng thư viện TLS chuẩn **không cần sinh nonce hoặc tính Poly1305 tag thủ công cho từng bản ghi TLS**.
+TLS 1.3 handles secret establishment, derives directional and stage-specific **traffic keys**, and manages nonces, record sequence numbers, record limits, and key updates per specification. Applications using standard TLS libraries **do not manually generate nonces or compute Poly1305 tags per TLS record**.
 
-Chữ ký số và chứng thư của máy chủ phục vụ **xác thực danh tính**, trong khi ChaCha20-Poly1305 bảo vệ dữ liệu phiên theo khóa đối xứng được dẫn xuất. Forward secrecy phụ thuộc vào cơ chế thỏa thuận khóa (ví dụ (EC)DHE) và cách bảo vệ bí mật tạm thời, **không phải một thuộc tính tự động của riêng ChaCha20-Poly1305**.
+Server digital signatures and certificates provide **identity authentication**, whereas ChaCha20-Poly1305 protects session data using derived symmetric keys. Forward secrecy depends on the key agreement mechanism (such as (EC)DHE) and protection of ephemeral secrets, **not an automatic property of ChaCha20-Poly1305 itself**.
 
-Ở lớp ứng dụng, nếu dữ liệu còn cần bảo vệ **sau khi TLS được giải mã tại máy chủ**, phải cân nhắc mã hóa dữ liệu lưu trữ hoặc mã hóa đầu cuối riêng. TLS không tự thay thế cho key management của DEK và KEK.
+At the application layer, if data still needs protection **after TLS terminates at the server**, consider encryption at rest or dedicated end-to-end encryption. TLS does not replace DEK and KEK key management.
 
-## 9. Các sai sót thường gặp
+## 9. Common pitfalls
 
-| Sai sót | Hậu quả | Cách phòng tránh |
+| Pitfall | Consequence | Prevention |
 | --- | --- | --- |
-| Dùng lại **(key, nonce)** khi mã hóa | Lộ quan hệ plaintext, phá bảo đảm xác thực | Cấp nonce duy nhất hoặc chia miền nonce; rotation đúng giới hạn |
-| Chỉ dùng ChaCha20, bỏ Poly1305 trong bài toán AEAD | Không có kiểm tra toàn vẹn và xác thực tương đương | Dùng primitive **ChaCha20-Poly1305** hoàn chỉnh |
-| Dùng AAD khác nhau giữa encrypt/decrypt | Giải mã luôn thất bại hoặc tạo lỗi thiết kế | Định dạng AAD canonical; quản lý phiên bản payload |
-| Tin tenant ID do client gửi là đủ để phân quyền | Có thể giải mã hoặc truy cập sai tenant | Ràng buộc tenant bằng danh tính đã xác thực và quyền nghiệp vụ |
-| Bỏ qua lỗi xác minh tag | Có thể xử lý bản tin đã bị thay đổi | Từ chối toàn bộ thông điệp khi xác thực thất bại |
-| Sinh nonce từ timestamp hoặc counter reset | Có thể trùng ở cùng key, đặc biệt giữa nhiều node | CSPRNG có giới hạn sử dụng hoặc counter được phân phối an toàn |
-| Lưu DEK dạng rõ trong DB cạnh ciphertext | Lộ DB có thể lộ cả khóa | Envelope encryption, tách KMS/HSM và IAM |
-| Coi đổi KEK là đã thay DEK bị lộ | Bản mã cũ vẫn chịu rủi ro | Xác định sự cố, thay DEK/re-encrypt khi cần |
-| Không có key ID hoặc phiên bản định dạng | Mất khả năng giải mã sau rotation | Lưu metadata đầy đủ, kiểm tra tương thích |
-| Xử lý dữ liệu lớn như một bản tin AEAD không giới hạn | Vượt giới hạn thư viện/thuật toán, khó khôi phục | Dùng giao thức chunked AEAD có nonce, thứ tự và kết thúc được xác thực |
-| Dùng tag AEAD như chữ ký số | Không có tính không thể chối bỏ giữa các bên chung khóa | Dùng chữ ký bất đối xứng khi cần bằng chứng ký |
-| Tin rằng mã hóa đã chặn replay | Bản tin hợp lệ có thể bị gửi lại | Thêm bảo vệ chống replay ở giao thức/ứng dụng |
+| Reusing **(key, nonce)** when encrypting | Leaks plaintext relationships, breaks authentication guarantees | Allocate unique nonces or partition nonce spaces; rotate within limits |
+| Using ChaCha20 without Poly1305 for an AEAD use case | Lacks equivalent integrity and authenticity checks | Use the full **ChaCha20-Poly1305** primitive |
+| Using different AAD between encrypt/decrypt | Decryption always fails or reveals design flaws | Canonical AAD format; payload versioning |
+| Trusting client-sent tenant ID as sufficient authorization | Allows decrypting or accessing wrong tenant | Bind tenant via authenticated identity and business permissions |
+| Ignoring tag verification failures | Can process tampered messages | Reject entire message on authentication failure |
+| Generating nonces from timestamps or resetting counters | Can collide under same key, especially across nodes | Bounded-usage CSPRNG or securely distributed counters |
+| Storing plaintext DEKs in DB beside ciphertext | DB leak exposes both key and data | Envelope encryption, separate KMS/HSM and IAM |
+| Treating KEK rotation as replacing a leaked DEK | Old ciphertexts remain at risk | Investigate incident, replace DEK / re-encrypt when needed |
+| Missing key ID or format version | Undecryptable after rotation | Store complete metadata and verify compatibility |
+| Treating large data as one unbounded AEAD message | Exceeds library/algorithm limits, hard to recover | Use chunked AEAD protocol with authenticated nonces, order, and finality |
+| Using AEAD tags as digital signatures | No non-repudiation among parties sharing the key | Use asymmetric signatures when signer proof is needed |
+| Assuming encryption blocks replay | Valid old messages can be resubmitted | Add protocol/application anti-replay protection |
 
-## 10. Tình huống thiết kế: dữ liệu khách hàng nhiều tenant
+## 10. Design scenario: multi-tenant customer data
 
-Một nền tảng lưu số điện thoại và địa chỉ giao hàng của nhiều doanh nghiệp. Dữ liệu cần được bảo vệ khi lưu trên cơ sở dữ liệu. Nhóm kỹ thuật chọn ChaCha20-Poly1305 cho mã hóa ứng dụng và dùng KMS để bảo vệ DEK.
+A platform stores phone numbers and shipping addresses for multiple businesses. Data must be protected at rest in the database. The engineering team picks ChaCha20-Poly1305 for application encryption and uses KMS to protect DEKs.
 
-**Khi ghi một bản ghi:**
+**When writing a record:**
 
-1. API xác thực người gọi và kiểm tra quyền ghi lên đúng tenant/record.
-2. Dịch vụ lấy DEK theo chính sách; nếu dùng DEK chung cho nhiều bản ghi thì áp dụng chiến lược nonce không trùng xuyên mọi instance. Một phương án khác là DEK mới cho phạm vi dữ liệu nhỏ hơn để giảm số lần dùng mỗi key.
-3. Dịch vụ mã hóa plaintext với nonce mới; AAD ràng buộc tenant ID, record ID và format version theo cách mã hóa byte thống nhất.
-4. Dịch vụ lưu ciphertext kèm tag, nonce, wrapped DEK, key ID/version và metadata cần thiết; không lưu DEK dạng rõ.
+1. The API authenticates the caller and checks write permission for the exact tenant/record.
+2. The service retrieves a DEK per policy; if sharing a DEK across multiple records, it enforces a cross-instance non-colliding nonce strategy. Alternatively, use a fresh DEK for a smaller scope to reduce uses per key.
+3. The service encrypts plaintext with a fresh nonce; AAD binds tenant ID, record ID, and format version using a consistent byte encoding.
+4. The service stores ciphertext with tag, nonce, wrapped DEK, key ID/version, and required metadata; never stores plaintext DEK.
 
-**Khi đọc:**
+**When reading:**
 
-1. API kiểm tra quyền đọc dữ liệu từ danh tính người dùng, không chỉ từ yêu cầu gửi lên.
-2. Dịch vụ lấy bản mã và metadata đã kiểm tra; KMS xác thực workload và kiểm tra quyền mở bọc DEK.
-3. Dịch vụ tái tạo AAD từ tenant và record đã được xác thực, giải mã và kiểm tra tag.
-4. Nếu tag sai, dịch vụ từ chối và ghi audit phù hợp; không trả plaintext, không tự “sửa” AAD theo dữ liệu bên ngoài.
+1. The API verifies read permissions from user identity, not solely from incoming request parameters.
+2. The service reads the ciphertext and validated metadata; KMS authenticates the workload and enforces DEK unwrap permissions.
+3. The service reconstructs AAD from the authenticated tenant and record, decrypts, and verifies the tag.
+4. If the tag fails, the service rejects and writes appropriate audit records; never returns plaintext or "fixes" AAD from untrusted input.
 
-**Khi có nghi ngờ một DEK bị lộ:** nhóm vận hành xem phạm vi bản ghi/tenant bị ảnh hưởng, khóa quyền không hợp lệ, điều tra KMS audit, chuyển dữ liệu cần thiết sang DEK mới và xử lý các bản sao plaintext/khóa còn tồn tại. Không chỉ đổi tên key version rồi coi dữ liệu cũ đã an toàn.
+**If a DEK is suspected compromised:** operations identifies affected records/tenants, blocks unauthorized access, investigates KMS audit logs, migrates necessary data to a new DEK, and handles lingering plaintext/key copies. Never merely rename a key version and assume old data is safe.
 
-**Khi cần xuất dữ liệu lớn:** không chia ciphertext thành các đoạn rồi tùy ý mã hóa lại bằng cùng nonce; nếu chunking, mỗi chunk phải có nonce không trùng, tag riêng, sequence number và cơ chế xác thực tổng thể để phát hiện mất, trùng hoặc hoán đổi chunk.
+**When exporting large datasets:** do not split ciphertext into pieces and re-encrypt arbitrarily with the same nonce; if chunking, every chunk must have a non-colliding nonce, its own tag, a sequence number, and an overall authentication mechanism to detect dropped, duplicated, or reordered chunks.
 
-## 11. Checklist triển khai an toàn
+## 11. Secure deployment checklist
 
-- [ ] Sử dụng **ChaCha20-Poly1305 AEAD** hoàn chỉnh từ thư viện mật mã tin cậy?
-- [ ] Secret key dài 256 bit, được sinh bằng nguồn ngẫu nhiên mật mã phù hợp hoặc qua quy trình KMS?
-- [ ] Nonce 96 bit **duy nhất với mỗi key** ở mọi node, kể cả sau restart/failover/restore?
-- [ ] Thư viện tạo và xác minh đúng tag 128 bit, không cho qua lỗi `AEADBadTagException`?
-- [ ] Dùng AAD đúng byte ở cả hai chiều, gắn với context đã xác thực và định dạng không mơ hồ?
-- [ ] Có chống replay nếu ứng dụng truyền các thao tác có thể bị phát lại?
-- [ ] Có key ID/version, algorithm/version, nonce và wrapped DEK phù hợp trong payload?
-- [ ] DEK và KEK có mục đích tách biệt, quyền truy cập tối thiểu và quản lý bởi KMS/HSM khi phù hợp?
-- [ ] Có kế hoạch rotation DEK/KEK, readback dữ liệu cũ, backup và hủy khóa?
-- [ ] Không đưa key, plaintext hay dữ liệu nhạy cảm vào log, trace, memory dump được chia sẻ?
-- [ ] Có giám sát lượng mã hóa theo key, nguy cơ trùng nonce, thất bại tag và thay đổi policy?
-- [ ] Với dữ liệu lớn, đã thiết kế chunking có xác thực thứ tự thay vì tái dùng nonce?
-- [ ] Đã xác minh tương thích JDK/provider, định dạng ciphertext/tag và yêu cầu tiêu chuẩn hệ thống?
+- [ ] Using complete **ChaCha20-Poly1305 AEAD** from a trusted cryptographic library?
+- [ ] Secret key is 256 bits, generated by a suitable CSPRNG or KMS workflow?
+- [ ] 96-bit nonce **unique per key** across all nodes, including after restart/failover/restore?
+- [ ] Library generates and verifies full 128-bit tag without swallowing `AEADBadTagException`?
+- [ ] Exact same AAD bytes on both directions, tied to authenticated context in an unambiguous format?
+- [ ] Anti-replay controls in place if the application transmits replayable operations?
+- [ ] Key ID/version, algorithm/version, nonce, and wrapped DEK properly included in payload?
+- [ ] DEKs and KEKs separated by purpose, least-privilege access, and managed by KMS/HSM where appropriate?
+- [ ] Plans for DEK/KEK rotation, reading historical data, backups, and key destruction?
+- [ ] No keys, plaintexts, or sensitive data in logs, traces, or shared memory dumps?
+- [ ] Monitoring encryption volume per key, nonce collision risk, tag failures, and policy changes?
+- [ ] For large data, chunking designed with order authentication instead of reusing nonces?
+- [ ] Verified JDK/provider compatibility, ciphertext/tag framing, and system standard requirements?
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**1. ChaCha20 khác Poly1305 ở điểm nào?**  
-ChaCha20 là mật mã dòng để che giấu plaintext. Poly1305 là MAC để xác thực nội dung; trong AEAD, khóa Poly1305 một lần được dẫn xuất từ ChaCha20 theo RFC 8439.
+**1. How does ChaCha20 differ from Poly1305?**  
+ChaCha20 is a stream cipher that hides plaintext. Poly1305 is a MAC that authenticates content; in AEAD, the one-time Poly1305 key is derived from ChaCha20 per RFC 8439.
 
-**2. Vì sao nonce được lưu công khai mà vẫn phải duy nhất?**  
-Nonce không phải vật liệu bí mật. Tuy nhiên, cùng key và nonce sẽ tạo lại luồng ChaCha20 và khóa Poly1305 một lần, có thể phá vỡ bảo mật và xác thực.
+**2. Why must a publicly stored nonce still be unique?**  
+Nonces are not secret material. However, repeating the same key and nonce regenerates the ChaCha20 stream and one-time Poly1305 key, breaking confidentiality and authenticity.
 
-**3. AAD có được mã hóa không?**  
-Không. AAD được xác thực cùng ciphertext nhưng vẫn ở dạng rõ. Cần kiểm soát nguồn và định dạng AAD để ràng buộc bản mã với đối tượng đúng.
+**3. Is AAD encrypted?**  
+No. AAD is authenticated alongside ciphertext but remains in plaintext. Control the source and formatting of AAD to bind ciphertext to the right object.
 
-**4. ChaCha20-Poly1305 có chống phát lại bản tin không?**  
-Không tự động. Một ciphertext/tag hợp lệ có thể được gửi lại; giao thức phải kiểm soát sequence number, thời gian, ID thông điệp hoặc trạng thái chống replay nếu có yêu cầu.
+**4. Does ChaCha20-Poly1305 prevent message replay?**  
+Not automatically. A valid ciphertext/tag can be replayed; protocols must check sequence numbers, timestamps, message IDs, or anti-replay state if required.
 
-**5. Vì sao KMS rotation KEK chưa chắc khắc phục sự cố lộ DEK?**  
-Vì DEK cũ vẫn là khóa trực tiếp giải mã dữ liệu. Bọc lại DEK bằng KEK mới không vô hiệu hóa bản DEK mà kẻ tấn công đã lấy được.
+**5. Why might KMS KEK rotation fail to remediate a DEK compromise?**  
+Because the old DEK remains the key directly decrypting the data. Rewrapping the DEK with a new KEK does not invalidate the DEK copy an attacker already extracted.
 
-**6. Vì sao Java cần `updateAAD()` trước `doFinal()`?**  
-AAD là ngữ cảnh xác thực phải được đưa vào primitive AEAD trước khi xử lý hoàn tất thông điệp; khi giải mã phải dùng đúng AAD đã dùng lúc mã hóa để tag được xác minh.
+**6. Why does Java require `updateAAD()` before `doFinal()`?**  
+AAD is authentication context that must enter the AEAD primitive before finalizing the message; decryption must supply the exact AAD used at encryption so the tag verifies.
 
-**7. ChaCha20-Poly1305 có thay thế chữ ký số hay kiểm soát quyền API không?**  
-Không. Tag bảo vệ thông điệp trong phạm vi chủ thể chia sẻ key. Chữ ký số và kiểm tra quyền nghiệp vụ giải quyết những nhu cầu khác.
+**7. Does ChaCha20-Poly1305 replace digital signatures or API access controls?**  
+No. The tag protects messages among principals sharing a key. Digital signatures and business permission checks address different needs.
 
-## Ghi nhớ
+## Key takeaways
 
-**ChaCha20-Poly1305 là AEAD dùng ChaCha20 để mã hóa và Poly1305 để xác thực bản mã cùng AAD.** Biến thể IETF thường dùng **key 256 bit, nonce 96 bit, tag 128 bit**. Để an toàn, phải **không mã hóa hai thông điệp bằng cùng cặp (key, nonce)**, xác minh tag trước khi chấp nhận plaintext, thiết kế AAD đáng tin cậy, kiểm soát replay theo nhu cầu và quản lý khóa xuyên suốt vòng đời. Kết hợp ChaCha20-Poly1305 với DEK/KEK, KMS/HSM, phân quyền tối thiểu, kiểm toán, rotation, thu hồi và khôi phục giúp kiến trúc bảo vệ dữ liệu an toàn hơn cả ở lớp mật mã lẫn vận hành.
+**ChaCha20-Poly1305 is an AEAD using ChaCha20 to encrypt and Poly1305 to authenticate ciphertext and AAD.** The IETF variant typically uses a **256-bit key, 96-bit nonce, and 128-bit tag**. To stay secure, **never encrypt two messages with the same (key, nonce) pair**, verify the tag before accepting plaintext, design trusted AAD, handle replay where required, and manage keys across their full lifecycle. Combining ChaCha20-Poly1305 with DEK/KEK, KMS/HSM, least privilege, auditing, rotation, revocation, and recovery makes data protection architectures stronger at both the cryptographic and operational layers.

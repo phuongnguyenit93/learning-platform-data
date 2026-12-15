@@ -1,247 +1,247 @@
-# Chủ thể dữ liệu (data subject)
+# Data Subject
 
-> **Chương:** Chủ thể và phạm vi dữ liệu  
-> **Phạm vi học phần:** `SECURITY_DATA_PROTECTION_PRIVACY` — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, minh bạch, quyền của chủ thể, *Privacy by Design*, quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.  
-> **Mục tiêu bài học:** Nhận diện **ai là chủ thể dữ liệu**, khi nào thông tin liên quan đến một cá nhân, cách phân biệt chủ thể với các bên xử lý dữ liệu và cách đưa góc nhìn của cá nhân vào thiết kế hệ thống.
+> **Chapter:** Data Subjects and Scope  
+> **Module Scope:** `SECURITY_DATA_PROTECTION_PRIVACY` — protecting privacy across the entire personal data lifecycle: purpose specification, collection minimization, transparency, data subject rights, *Privacy by Design*, sharing management, retention, deletion, and privacy impact assessment.  
+> **Lesson Objective:** Identify **who the data subject is**, when information relates to an individual, how to distinguish the data subject from data processing parties, and how to bring the individual's perspective into system design.
 
-## 1. Chủ thể dữ liệu là ai?
+## 1. Who is the data subject?
 
-**Chủ thể dữ liệu (*data subject*) là cá nhân mà dữ liệu cá nhân phản ánh hoặc liên quan đến.** Trong các khung bảo vệ dữ liệu phổ biến, đó là **con người** đã được xác định hoặc có thể được xác định, trực tiếp hay gián tiếp, dựa trên thông tin và bối cảnh xử lý. Phạm vi pháp lý chi tiết, bao gồm dữ liệu về người đã qua đời và các trường hợp đặc biệt, phụ thuộc quy định được áp dụng; bài này tập trung vào cá nhân trong các hoạt động xử lý thông thường.
+**A data subject is the individual to whom personal data relates or refers.** In common data protection frameworks, this is a **natural person** who is identified or identifiable, directly or indirectly, based on information and the processing context. Detailed legal scope, including data about deceased persons and special cases, depends on the applicable regulations; this lesson focuses on individuals in routine processing activities.
 
-Khái niệm này trả lời câu hỏi **“Thông tin đang nói về ai hoặc có thể liên hệ đến ai?”**. Nó không đồng nghĩa với người cung cấp dữ liệu, người sở hữu tài khoản, người trả tiền, người sử dụng ứng dụng hay tổ chức đang giữ dữ liệu.
+This concept answers the question **“Who is the information about or who can it be linked to?”**. It is not synonymous with the data provider, account owner, payer, application user, or the organization holding the data.
 
-Ví dụ, một người mua vé hội thảo cho đồng nghiệp. Người mua nhập email của mình để nhận hóa đơn nhưng nhập tên đồng nghiệp làm người tham dự. Hệ thống có thể đang xử lý dữ liệu cá nhân của **hai chủ thể khác nhau**: người mua và người tham dự. Nếu nhân viên hỗ trợ ghi chú rằng một người tham dự cần trợ giúp đặc biệt, ghi chú ấy cũng có thể liên quan đến người tham dự dù không do họ trực tiếp cung cấp.
+For example, someone buys a conference ticket for a colleague. The buyer enters their own email to receive the invoice but enters the colleague's name as the attendee. The system may be processing personal data of **two different data subjects**: the buyer and the attendee. If a support staff member notes that an attendee needs special assistance, that note may also relate to the attendee even though it was not provided directly by them.
 
-Nhận diện đúng chủ thể quan trọng vì cùng một bản ghi có thể ảnh hưởng tới nhiều người: ai cần được thông tin, ai có thể có quyền yêu cầu xem hoặc sửa thông tin, quyền truy cập nào là phù hợp, việc lưu giữ/chia sẻ tác động đến ai và ai phải được cân nhắc trong đánh giá tác động quyền riêng tư.
+Identifying the right data subjects matters because a single record can affect multiple people: who needs to be informed, who may have the right to request access or correction, what access permissions are appropriate, who is affected by retention/sharing, and who must be considered in a privacy impact assessment.
 
-### Kết quả mong đợi sau bài này
+### Expected outcomes after this lesson
 
-Sau khi học, bạn nên có khả năng:
+After studying, you should be able to:
 
-1. Xác định chủ thể dữ liệu trong các luồng đăng ký, giao dịch, nhật ký, phân tích hành vi, nội dung người dùng tạo và dữ liệu từ bên thứ ba.
-2. Giải thích vì sao dữ liệu không có tên vẫn có thể là dữ liệu cá nhân khi có khả năng nhận diện gián tiếp.
-3. Phân biệt chủ thể dữ liệu với bên quyết định mục đích xử lý, bên xử lý thay mặt, người được ủy quyền, người liên hệ và chủ tài khoản.
-4. Liệt kê các nhóm chủ thể bị tác động và các điểm xử lý của họ trên toàn bộ vòng đời dữ liệu.
-5. Thiết kế bước đầu cách thông báo, tiếp nhận và xử lý yêu cầu liên quan đến dữ liệu mà không tiết lộ thông tin của người khác.
-6. Nhận diện trường hợp dễ bị bỏ sót: dữ liệu trẻ em, nhân viên, ứng viên, người trong ảnh, người trong email/tài liệu và dữ liệu suy luận.
+1. Identify data subjects across registration flows, transactions, logs, behavioral analytics, user-generated content, and third-party data.
+2. Explain why nameless data can still be personal data when indirect identification is possible.
+3. Distinguish the data subject from the party determining processing purposes, the party processing on behalf of another, authorized representatives, contacts, and account owners.
+4. List affected subject groups and their processing touchpoints across the entire data lifecycle.
+5. Perform initial design of how to notify, receive, and handle data-related requests without disclosing other people's information.
+6. Recognize easily overlooked cases: children's data, employees, job applicants, people in photos, people in emails/documents, and inferred data.
 
-## 2. Xác định chủ thể dựa trên **mối liên hệ**, không dựa trên tên trường
+## 2. Identifying data subjects by **linkage**, not by field name
 
-Một trường chỉ có vẻ “kỹ thuật” vẫn có thể liên quan đến con người. Tùy bối cảnh, dữ liệu cá nhân có thể nhận diện trực tiếp qua họ tên, số định danh, email hoặc ảnh; cũng có thể nhận diện gián tiếp khi kết hợp thiết bị, lịch sử hoạt động, vị trí, thời gian, tài khoản hoặc các thông tin mà bên xử lý có thể tiếp cận hợp lý.
+A field that looks merely “technical” can still relate to a person. Depending on the context, personal data can identify directly via full name, identification number, email, or photo; it can also identify indirectly when combined with device, activity history, location, timestamps, account, or information reasonably accessible to the processing party.
 
-| Dữ liệu hoặc tình huống | Người có thể là chủ thể | Vì sao cần xem xét? |
+| Data or situation | Potential data subject | Why does it need consideration? |
 | --- | --- | --- |
-| Email đăng ký tài khoản cá nhân | Người dùng địa chỉ email | Email thường liên hệ đến một người xác định hoặc có thể xác định. |
-| Mã khách hàng `C-1048` | Khách hàng tương ứng | Mã không chứa tên nhưng bảng liên kết có thể nhận diện người. |
-| Cookie hoặc mã thiết bị | Người có hành vi được theo dõi | Mã ổn định và dữ liệu kết hợp có thể phân biệt, liên kết hoặc xác định cá nhân. |
-| Lịch sử xem khóa học theo tài khoản | Học viên | Dữ liệu mô tả hành vi và sở thích của học viên, dù do hệ thống tạo ra. |
-| Bản ghi CCTV tại sảnh | Những người nhận diện được trên hình | Người qua đường hoặc khách chưa đăng ký vẫn có thể là chủ thể. |
-| CV do công ty tuyển dụng nhận | Ứng viên; có thể cả người giới thiệu | CV và ghi chú phỏng vấn phản ánh cá nhân; thông tin người giới thiệu cũng cần xem xét. |
-| Đơn hàng mua hộ | Người đặt hàng và người nhận | Địa chỉ, số điện thoại của người nhận liên quan tới người không trực tiếp thao tác. |
-| Email công việc `ten@congty.example` | Nhân viên sử dụng email | Thông tin gắn với tổ chức vẫn có thể xác định cá nhân. |
-| Bảng tổng hợp “120 lượt đăng ký/tháng” | Không nhất thiết còn xác định được cá nhân từ bảng này | Phải đánh giá cách tổng hợp, kích thước nhóm và khả năng liên kết với dữ liệu khác. |
-| Dữ liệu dự đoán “nguy cơ rời bỏ cao” gắn với mã tài khoản | Người được gắn nhãn dự đoán | Dữ liệu suy luận cũng có thể liên quan đến cá nhân, ngay cả khi nhãn được mô hình tạo ra. |
+| Personal account registration email | User of the email address | An email often links to an identified or identifiable person. |
+| Customer code `C-1048` | Corresponding customer | The code contains no name, but a lookup table can identify the person. |
+| Cookie or device ID | Person whose behavior is tracked | A persistent identifier combined with data can single out, link, or identify an individual. |
+| Course viewing history by account | Learner | The data describes the learner's behavior and preferences, even when system-generated. |
+| Lobby CCTV recording | Identifiable people in the footage | Passersby or unregistered visitors can still be data subjects. |
+| CV received by a recruiting company | Candidate; possibly also referrer | CVs and interview notes reflect individuals; referrer information also needs consideration. |
+| Proxy purchase order | Buyer and recipient | Recipient's address and phone number relate to a person who did not directly interact. |
+| Work email `ten@congty.example` | Employee using the email | Information tied to an organization can still identify an individual. |
+| Summary table “120 registrations/month” | Not necessarily still identifying individuals from this table | Must assess aggregation method, group size, and linkability with other data. |
+| Prediction data “high churn risk” tied to account ID | Person assigned the prediction label | Inferred data can also relate to an individual, even when the label is model-generated. |
 
-**Không có tên không có nghĩa là không có dữ liệu cá nhân.** Ngược lại, không phải mọi thông tin đều là dữ liệu cá nhân trong mọi hoàn cảnh. Cần kiểm tra mối liên hệ đến cá nhân, dữ liệu bổ trợ có thể kết hợp, phương tiện nhận dạng và ngữ cảnh của bên xử lý.
+**Having no name does not mean there is no personal data.** Conversely, not all information is personal data in every circumstance. It is necessary to check the link to an individual, combinable auxiliary data, means of identification, and the context of the processing party.
 
-### Ba phép thử thực hành
+### Three practical tests
 
-1. **Nhận diện trực tiếp:** Chỉ từ trường thông tin, có thể xác định ai không? Ví dụ số tài khoản gắn tên người, khuôn mặt rõ trong ảnh.
-2. **Nhận diện gián tiếp:** Khi kết hợp dữ liệu sẵn có hoặc có thể tiếp cận hợp lý, có thể liên hệ bản ghi với một cá nhân không? Ví dụ `user_id` với bảng người dùng, vị trí kèm thời gian và lịch sử truy cập.
-3. **Liên quan đến con người:** Thông tin mô tả, đánh giá, dự đoán hoặc có thể được sử dụng để tác động đến một cá nhân cụ thể không? Ví dụ điểm tín nhiệm, mức thưởng, lịch sử học tập.
+1. **Direct identification:** From the field itself, can someone be identified? For example, an account number tied to a person's name, or a clear face in a photo.
+2. **Indirect identification:** When combined with available or reasonably accessible data, can the record be linked to an individual? For example, `user_id` with a users table, location with timestamp and access history.
+3. **Relating to a person:** Does the information describe, evaluate, predict, or have the potential to be used to affect a specific individual? For example, credit score, bonus level, learning history.
 
-Ba phép thử là **công cụ phân tích**, không phải một công thức duy nhất có giá trị pháp lý ở mọi quốc gia. Trường hợp chưa rõ nên ghi lý do và nhờ đầu mối quyền riêng tư/pháp chế đánh giá theo khung áp dụng.
+The three tests are **analytical tools**, not a single formula with legal validity in every country. Unclear cases should have their rationale documented and be reviewed by privacy/legal contacts under the applicable framework.
 
-## 3. Những điểm rất dễ nhầm khi gọi tên “chủ thể dữ liệu”
+## 3. Common points of confusion when naming a “data subject”
 
-### 3.1. Chủ thể dữ liệu không nhất thiết là người nhập dữ liệu
+### 3.1. The data subject is not necessarily the person who enters the data
 
-Một khách hàng nhập thông tin giao hàng của người thân; một nhân viên thêm số điện thoại khách hàng vào hệ thống chăm sóc; một quản lý nhận xét hiệu suất nhân viên; camera tự ghi hình khách ra vào. Trong mỗi trường hợp, **người dữ liệu phản ánh** là chủ thể cần quan tâm, dù thông tin được cung cấp bởi người khác hoặc được tạo tự động.
+A customer enters a relative's delivery information; an employee adds a customer's phone number into the care system; a manager comments on an employee's performance; a camera automatically records visitors entering and leaving. In each case, **the person the data reflects** is the subject of concern, even if the information was provided by someone else or generated automatically.
 
-### 3.2. Chủ thể không nhất thiết phải có tài khoản hoặc hợp đồng
+### 3.2. A subject does not necessarily have an account or contract
 
-Khách truy cập website chưa đăng nhập, ứng viên chưa được tuyển, người được giới thiệu trong danh bạ, người xuất hiện trong ảnh hoặc đối tác được nhắc tên trong ticket hỗ trợ đều có thể trở thành chủ thể dữ liệu. Vì vậy, phạm vi kiểm kê quyền riêng tư không thể chỉ giới hạn ở bảng `users`.
+Unauthenticated website visitors, un-hired applicants, people referred in a contact list, people appearing in photos, or partners mentioned in support tickets can all become data subjects. Therefore, privacy inventory scope cannot be limited only to the `users` table.
 
-### 3.3. Một bản ghi có thể chứa dữ liệu của **nhiều** chủ thể
+### 3.3. A single record may contain data of **multiple** subjects
 
-Ví dụ một cuộc trò chuyện hỗ trợ có người gửi, người nhận và người được nhắc đến; một file CSV có dữ liệu khách hàng và thông tin nhân viên chịu trách nhiệm; một ảnh nhóm có nhiều người. Khi xử lý yêu cầu xem hoặc cung cấp bản sao dữ liệu, cần xem xét **quyền và lợi ích của những người khác**, thay vì trả toàn bộ dữ liệu chưa được rà soát.
+For example, a support conversation has a sender, a recipient, and someone mentioned; a CSV file contains customer data and responsible employee information; a group photo has multiple people. When handling an access request or providing a data copy, it is necessary to consider **the rights and interests of others**, rather than returning all unreviewed data.
 
-### 3.4. Cá nhân trong quan hệ với tổ chức vẫn là cá nhân
+### 3.4. An individual in relation to an organization is still an individual
 
-Dữ liệu nhân viên, ứng viên, nhà thầu, người đại diện doanh nghiệp hoặc đầu mối bán hàng vẫn có thể là dữ liệu cá nhân khi liên quan đến người xác định. Dữ liệu chỉ về một pháp nhân, chẳng hạn doanh thu công ty không gắn cá nhân, không tự động là dữ liệu cá nhân. Địa chỉ email dùng chung như `support@congty.example` có thể khác với email theo tên cá nhân; phải xét nội dung và người có thể được xác định trong thực tế.
+Data of employees, candidates, contractors, corporate representatives, or sales contacts can still be personal data when relating to an identifiable person. Data solely about a legal entity, such as company revenue not tied to an individual, is not automatically personal data. Shared email addresses like `support@congty.example` may differ from emails named after an individual; the content and who can be identified in practice must be examined.
 
-### 3.5. Bút danh khác với ẩn danh
+### 3.5. Pseudonymization differs from anonymization
 
-- **Bút danh (*pseudonymization*):** Thay tên hoặc email bằng `subject_7f3` hay mã ngẫu nhiên, trong khi vẫn có khóa ánh xạ hoặc cách liên hệ ngược. Nếu còn khả năng gắn mã với cá nhân thì dữ liệu vẫn thường cần được xem xét như dữ liệu cá nhân.
-- **Ẩn danh (*anonymization*):** Xử lý dữ liệu để cá nhân không còn có thể được nhận diện theo tiêu chí pháp lý và kỹ thuật áp dụng. Việc xóa một cột tên đơn lẻ không đủ để kết luận đã ẩn danh; phải đánh giá khả năng tái nhận dạng từ các dữ liệu khác.
+- **Pseudonymization:** Replacing a name or email with `subject_7f3` or a random code while a mapping key or way to link back still exists. If the code can still be tied to an individual, the data generally still needs to be treated as personal data.
+- **Anonymization:** Processing data so that individuals can no longer be identified according to applicable legal and technical criteria. Deleting a single name column is not enough to conclude data is anonymized; re-identification potential from other data must be assessed.
 
-### 3.6. Chủ thể có thể thuộc nhóm cần được cân nhắc đặc biệt
+### 3.6. Subjects may belong to groups requiring special consideration
 
-Trẻ em, người cần hỗ trợ, bệnh nhân, người lao động trong quan hệ quyền lực không cân bằng hoặc cá nhân bị theo dõi quy mô lớn có thể chịu rủi ro cao hơn tùy bối cảnh. Cách thực hiện quyền, xác minh đại diện, thiết kế thông báo, lựa chọn hoặc các yêu cầu bổ sung phải căn cứ quy định áp dụng. **Không mặc định sự đồng ý của người giám hộ hoặc người đại diện là đủ trong mọi hoàn cảnh.**
+Children, people needing assistance, patients, workers in imbalanced power relationships, or individuals tracked at large scale may face higher risks depending on context. How rights are exercised, representative verification, notice design, choices, or additional requirements must be based on applicable regulations. **Do not assume guardian or representative consent is sufficient in all circumstances.**
 
-## 4. Phân biệt các vai trò xung quanh một chủ thể dữ liệu
+## 4. Distinguishing roles around a data subject
 
-Trong dự án, nhiều vai trò có thể xuất hiện cùng lúc. Việc gọi sai vai trò dễ dẫn đến thông báo không đúng người, giao dữ liệu nhầm bên hoặc áp dụng sai quy trình yêu cầu.
+In a project, multiple roles may appear simultaneously. Misnaming roles easily leads to notifying the wrong person, handing data to the wrong party, or applying the wrong request workflow.
 
-| Vai trò | Câu hỏi nhận diện | Ví dụ trong dịch vụ đặt lịch khám |
+| Role | Identifying question | Example in a medical appointment booking service |
 | --- | --- | --- |
-| **Chủ thể dữ liệu (*data subject*)** | Dữ liệu nói về hoặc liên quan đến cá nhân nào? | Bệnh nhân có thông tin đặt lịch, lịch sử khám. |
-| **Người cung cấp dữ liệu** | Ai trực tiếp nhập, gửi hoặc thu thập thông tin? | Bệnh nhân tự điền; hoặc người thân đăng ký giúp. |
-| **Chủ tài khoản** | Tài khoản đăng nhập thuộc về ai? | Người thân sử dụng tài khoản gia đình. |
-| **Người đại diện/được ủy quyền** | Ai có căn cứ đại diện cho cá nhân theo luật hoặc ủy quyền hợp lệ? | Người giám hộ hoặc người được ủy quyền trong phạm vi cho phép. |
-| **Bên kiểm soát/quyết định xử lý** | Ai quyết định mục đích và phương tiện xử lý theo khung pháp lý áp dụng? | Tổ chức vận hành dịch vụ đặt lịch trong vai trò tương ứng. |
-| **Bên xử lý thay mặt** | Ai xử lý theo chỉ dẫn của bên quyết định xử lý khi đáp ứng điều kiện của vai trò đó? | Nhà cung cấp hạ tầng quản lý lịch hẹn theo hợp đồng. |
-| **Bên nhận dữ liệu** | Ai được dữ liệu chuyển đến hoặc có quyền tiếp cận? | Đơn vị gửi thông báo lịch hẹn, cơ sở chuyên môn liên quan. |
-| **Người chịu trách nhiệm nội bộ** | Ai thiết kế, bảo vệ, vận hành và xử lý yêu cầu? | Product, Security, Engineering, Legal/Privacy và Support. |
+| **Data subject** | Which individual is the data about or related to? | Patient with booking details and visit history. |
+| **Data provider** | Who directly enters, submits, or collects the information? | Patient fills it out themselves; or a relative registers on their behalf. |
+| **Account holder** | Whom does the login account belong to? | Relative using a family account. |
+| **Representative / authorized person** | Who has grounds to represent the individual under law or valid authorization? | Guardian or authorized person within permitted scope. |
+| **Controller / party deciding processing** | Who determines the purposes and means of processing under the applicable legal framework? | Organization operating the booking service in the corresponding role. |
+| **Processor / party processing on behalf** | Who processes on instructions of the party deciding processing when meeting that role's conditions? | Infrastructure provider managing appointment schedules under contract. |
+| **Data recipient** | To whom is the data transferred or granted access? | Appointment notification sender, relevant specialist facility. |
+| **Internal responsible party** | Who designs, protects, operates, and handles requests? | Product, Security, Engineering, Legal/Privacy, and Support. |
 
-Các thuật ngữ và vai trò pháp lý như controller/processor hoặc các vai trò tương đương không hoàn toàn giống nhau giữa mọi chế độ bảo vệ dữ liệu. **Người có dữ liệu không tự trở thành bên quyết định mục đích xử lý; người giữ hệ thống không tự trở thành “chủ thể” của dữ liệu trong hệ thống.** Một cá nhân cũng có thể giữ nhiều vai trò trong những tình huống khác nhau.
+Legal terms and roles such as controller/processor or equivalent roles are not completely identical across all data protection regimes. **Having data does not automatically make someone the party deciding processing purposes; holding a system does not automatically make one the “subject” of the data in the system.** One individual can also hold multiple roles in different situations.
 
-### Sơ đồ quan hệ
+### Relationship diagram
 
 ```mermaid
 flowchart TD
-    S["Cá nhân A: chủ thể dữ liệu"]
-    F["Cá nhân B: người cung cấp/<br/>đại diện nếu có căn cứ"]
-    O["Tổ chức vận hành:<br/>quyết định mục đích và phạm vi"]
-    P["Nhà cung cấp:<br/>xử lý theo phạm vi được giao"]
-    S -->|"Dữ liệu liên quan đến A"| O
-    F -->|"Có thể gửi dữ liệu về A"| O
-    O -->|"Yêu cầu xử lý có giới hạn"| P
-    S -.->|"Yêu cầu liên quan đến dữ liệu"| O
-    P -.->|"Hỗ trợ thực thi yêu cầu và kiểm soát"| O
+    S["Individual A: data subject"]
+    F["Individual B: provider /<br/>representative if grounded"]
+    O["Operating organization:<br/>determines purposes and scope"]
+    P["Vendor:<br/>processes within assigned scope"]
+    S -->|"Data relating to A"| O
+    F -->|"May submit data about A"| O
+    O -->|"Bounded processing instructions"| P
+    S -.->|"Data-related requests"| O
+    P -.->|"Supports request execution and controls"| O
 ```
 
-Sơ đồ chỉ minh họa luồng phổ biến. Quyền trực tiếp, nghĩa vụ và quan hệ giữa các bên phụ thuộc hợp đồng, thực tế quyết định xử lý và quy định được áp dụng.
+The diagram only illustrates common flows. Direct rights, obligations, and relationships between parties depend on contracts, actual processing decision-making, and applicable regulations.
 
-## 5. Phạm vi chủ thể dữ liệu thay đổi theo hoạt động kinh doanh
+## 5. Data subject scope changes with business activities
 
-Nên lập danh mục **nhóm chủ thể** song song với danh mục tập dữ liệu. Tổ chức không chỉ xử lý dữ liệu khách hàng; còn có thể xử lý dữ liệu nhiều người khác mà nhóm sản phẩm không nhìn thấy trên giao diện chính.
+An inventory of **subject groups** should be maintained alongside the dataset inventory. An organization does not only process customer data; it may also process data of many others whom the product team does not see on the main UI.
 
-| Nhóm chủ thể | Dữ liệu thường xuất hiện ở đâu? | Rủi ro dễ bỏ sót |
+| Subject group | Where does data usually appear? | Easily overlooked risks |
 | --- | --- | --- |
-| Khách hàng và người dùng ứng dụng | Form, tài khoản, thanh toán, hoạt động sử dụng, lịch sử liên hệ | Thu thập vượt mục đích; SDK bên thứ ba; giữ dữ liệu sau khi ngừng dùng. |
-| Khách truy cập chưa đăng nhập | Cookie, IP, thiết bị, web analytics, camera tại cơ sở | Tưởng không có tài khoản nghĩa là không có dữ liệu cá nhân. |
-| Người nhận hàng, người được mua hộ | Đơn hàng, địa chỉ, số điện thoại, ghi chú giao nhận | Không có cơ chế thông báo hoặc xử lý yêu cầu của người không sở hữu tài khoản. |
-| Nhân viên và cộng tác viên | HR, chấm công, đánh giá hiệu suất, hệ thống truy cập | Theo dõi quá mức; chia sẻ dữ liệu giữa các bộ phận không cần thiết. |
-| Ứng viên và người giới thiệu | CV, email tuyển dụng, đánh giá, tài liệu đính kèm | Giữ CV quá lâu; thông tin người giới thiệu không được kiểm kê. |
-| Người đại diện hoặc liên hệ của đối tác | CRM, hợp đồng, chữ ký, email công việc | Coi mọi dữ liệu B2B đều nằm ngoài phạm vi bảo vệ cá nhân. |
-| Học viên, phụ huynh, giáo viên | LMS, kết quả học, hồ sơ lớp, trao đổi | Dữ liệu trẻ em, kết quả học, người giám hộ và quyền truy cập chéo. |
-| Người trong ảnh, video, âm thanh | CCTV, buổi họp được ghi hình, upload nội dung | Bên thứ ba xuất hiện trong file dù không trực tiếp đăng ký. |
-| Người bị nhắc đến trong nội dung tự do | Chat, ticket hỗ trợ, ghi chú, bản ghi âm | Dữ liệu không được cấu trúc nên khó tìm, xuất và xóa. |
+| Customers and app users | Forms, accounts, payments, usage activity, contact history | Collection beyond purpose; third-party SDKs; retaining data after service termination. |
+| Unauthenticated visitors | Cookies, IP, device, web analytics, on-site cameras | Assuming no account means no personal data. |
+| Delivery recipients, gift recipients | Orders, addresses, phone numbers, delivery notes | No mechanism to notify or handle requests from people without an account. |
+| Employees and collaborators | HR, timekeeping, performance reviews, access systems | Excessive monitoring; unnecessary cross-department data sharing. |
+| Candidates and referrers | CVs, recruiting emails, evaluations, attachments | Retaining CVs too long; referrer info omitted from inventory. |
+| Partner representatives or contacts | CRM, contracts, signatures, work emails | Treating all B2B data as outside personal data protection scope. |
+| Learners, parents, teachers | LMS, learning results, class records, communications | Children's data, learning scores, guardians, and cross-access permissions. |
+| People in photos, video, audio | CCTV, recorded meetings, uploaded content | Third parties appearing in files despite never directly registering. |
+| People mentioned in free-form content | Chat, support tickets, notes, audio recordings | Unstructured data is hard to locate, export, and delete. |
 
-**Khi thiết kế tính năng mới, hỏi thêm:** “Ai khác có thể xuất hiện trong dữ liệu ngoài người trực tiếp sử dụng tính năng?”. Câu hỏi này đặc biệt quan trọng với biểu mẫu nhập hộ, danh bạ, ảnh, ticket và tài liệu đính kèm.
+**When designing a new feature, also ask:** “Who else might appear in the data besides the person directly using the feature?”. This question is especially important for proxy-entry forms, contact lists, photos, tickets, and attachments.
 
-## 6. Nhận diện chủ thể trên toàn bộ vòng đời dữ liệu
+## 6. Identifying subjects across the entire data lifecycle
 
-Chủ thể dữ liệu là điểm quy chiếu để kiểm tra **từng hành động** đối với dữ liệu cá nhân, từ trước khi thu thập đến khi kết thúc xử lý.
+The data subject is the reference point to check **every action** on personal data, from before collection until processing ends.
 
-| Giai đoạn | Câu hỏi lấy chủ thể làm trung tâm | Bằng chứng/kiểm soát có thể thiết kế |
+| Stage | Subject-centric question | Designable evidence / controls |
 | --- | --- | --- |
-| **Xác định mục đích** | Dữ liệu liên quan đến ai? Vì sao cần xử lý cho mục đích cụ thể? | Danh mục nhóm chủ thể, mục đích, loại dữ liệu và người phụ trách. |
-| **Giảm thiểu khi thu thập** | Có thể làm việc này mà không cần nhận diện cá nhân, hoặc với ít dữ liệu hơn không? | Biểu mẫu tối giản, trường tùy chọn rõ ràng, cơ chế tổng hợp. |
-| **Thông báo minh bạch** | Những cá nhân nào cần được thông tin, và họ biết điều gì về cách xử lý? | Thông báo phù hợp ngữ cảnh, ngôn ngữ dễ hiểu, kênh liên hệ. |
-| **Sử dụng/phân tích** | Cá nhân có bị theo dõi, suy luận hoặc phân loại theo cách ngoài mục đích không? | Kiểm soát mục đích, kiểm soát truy cập, đánh giá dữ liệu suy luận. |
-| **Chia sẻ dữ liệu** | Dữ liệu của ai đi đến bên nhận nào; bên đó dùng vào việc gì? | Data flow map, danh mục bên nhận, thỏa thuận và phân quyền phù hợp. |
-| **Lưu giữ** | Dữ liệu liên quan đến cá nhân cần tồn tại trong bao lâu và vì sao? | Lịch lưu giữ theo mục đích, điều kiện hết hạn, ngoại lệ có căn cứ. |
-| **Thực hiện quyền** | Người yêu cầu liên quan đến những bản ghi nào; quyền/ngoại lệ nào áp dụng? | Quy trình xác minh, định vị dữ liệu, xem/sửa/xóa/hạn chế theo phạm vi. |
-| **Xóa/ẩn danh** | Dữ liệu còn ở đâu sau khi xóa bản ghi chính? Có thể nhận dạng lại không? | Xử lý kho chính, log, cache, bản sao, nhà cung cấp, backup; kiểm thử khôi phục. |
-| **Đánh giá tác động** | Điều gì có thể gây bất lợi cho những người bị ảnh hưởng? | Đánh giá nguy cơ, biện pháp giảm thiểu, người quyết định, kế hoạch rà soát. |
+| **Purpose specification** | Who does the data relate to? Why is processing needed for a specific purpose? | Catalog of subject groups, purposes, data types, and owners. |
+| **Collection minimization** | Can this be done without identifying individuals, or with less data? | Minimal forms, clear optional fields, aggregation mechanisms. |
+| **Transparency notice** | Which individuals need to be informed, and what do they know about how data is processed? | Context-appropriate notices, plain language, contact channels. |
+| **Use / analytics** | Are individuals tracked, inferred, or profiled beyond the stated purpose? | Purpose controls, access controls, review of inferred data. |
+| **Data sharing** | Whose data goes to which recipient; what does that party use it for? | Data flow map, recipient catalog, appropriate agreements and permissions. |
+| **Retention** | How long does data relating to an individual need to exist and why? | Purpose-based retention schedules, expiration conditions, grounded exceptions. |
+| **Exercising rights** | Which records relate to the requester; which rights/exceptions apply? | Verification process, data discovery, scoped access/correction/deletion/restriction. |
+| **Deletion / anonymization** | Where does data remain after deleting the primary record? Can it be re-identified? | Handling primary stores, logs, caches, replicas, vendors, backups; restore testing. |
+| **Impact assessment** | What could cause harm or disadvantage to affected people? | Risk assessment, mitigations, decision owners, review plan. |
 
-Đây là góc nhìn **Privacy by Design**: xác định chủ thể, mục đích và tác động ngay từ lúc thiết kế, thay vì chờ đến khi phát sinh yêu cầu hoặc sự cố.
+This is the **Privacy by Design** perspective: identifying subjects, purposes, and impacts right at design time, rather than waiting until a request or incident occurs.
 
-## 7. Chủ thể dữ liệu có những quyền gì?
+## 7. What rights do data subjects have?
 
-Quyền của chủ thể phụ thuộc quy định pháp luật áp dụng, loại dữ liệu, mục đích, căn cứ xử lý và các ngoại lệ hợp lệ. Không nên trình bày mọi quyền dưới đây như một danh sách **luôn áp dụng y hệt** ở mọi quốc gia.
+Subject rights depend on applicable laws, data types, purposes, legal bases for processing, and valid exceptions. The rights below should not be presented as a list that **always applies identically** in every country.
 
-| Nhóm quyền thường gặp | Ý nghĩa khi vận hành sản phẩm | Ví dụ câu hỏi người dùng có thể gửi |
+| Common right group | Meaning in product operations | Examples of user inquiries |
 | --- | --- | --- |
-| Được thông tin, minh bạch | Hiểu ai xử lý, dữ liệu nào, mục đích, bên nhận và cách liên hệ. | “Vì sao ứng dụng cần vị trí của tôi?” |
-| Tiếp cận/xem thông tin | Được biết hoặc nhận dữ liệu thuộc phạm vi quyền khi đủ điều kiện. | “Tôi có thể xem hồ sơ đang lưu về mình không?” |
-| Chỉnh sửa/cập nhật | Sửa dữ liệu không chính xác theo quy định áp dụng. | “Số điện thoại trong hồ sơ của tôi bị sai.” |
-| Xóa dữ liệu | Yêu cầu xóa trong những trường hợp phù hợp, xét nghĩa vụ lưu giữ và ngoại lệ. | “Tôi ngừng sử dụng dịch vụ; dữ liệu nào có thể được xóa?” |
-| Rút lại đồng ý | Rút lại đồng ý khi việc xử lý dựa trên sự đồng ý và quyền rút lại áp dụng. | “Tôi không muốn tiếp tục nhận bản tin.” |
-| Phản đối hoặc hạn chế xử lý | Yêu cầu dừng/hạn chế hoạt động xử lý khi pháp luật và hoàn cảnh cho phép. | “Đừng dùng lịch sử này để lập hồ sơ quảng cáo.” |
-| Chuyển dữ liệu, nhận bản sao dạng phù hợp | Có thể được cung cấp dữ liệu theo dạng phù hợp khi quyền áp dụng. | “Tôi có thể lấy dữ liệu của mình để chuyển sang dịch vụ khác không?” |
-| Quyền liên quan quyết định tự động và khiếu nại | Được áp dụng các biện pháp hoặc kênh bảo vệ trong các bối cảnh tương ứng. | “Tại sao điểm đánh giá tự động ảnh hưởng tới tôi?” |
+| Information and transparency | Understand who processes, which data, purposes, recipients, and how to contact. | “Why does the app need my location?” |
+| Access / viewing data | Know about or receive data within the scope of the right when eligible. | “Can I see the profile stored about me?” |
+| Rectification / updating | Correct inaccurate data as prescribed by applicable law. | “The phone number in my profile is wrong.” |
+| Erasure / deletion | Request deletion in appropriate cases, considering retention obligations and exceptions. | “I stopped using the service; what data can be deleted?” |
+| Withdrawing consent | Withdraw consent when processing relies on consent and withdrawal applies. | “I no longer want to receive newsletters.” |
+| Objecting or restricting processing | Request stopping/restricting processing activities where law and context permit. | “Stop using this history for ad profiling.” |
+| Data portability, receiving a suitable copy | Receive data in an appropriate format when the right applies. | “Can I get my data to move to another service?” |
+| Rights related to automated decisions and complaints | Access safeguards or protection channels in corresponding contexts. | “Why did an automated score affect me?” |
 
-**Căn cứ xử lý không mặc nhiên luôn là đồng ý.** Một hoạt động có thể thuộc căn cứ khác theo luật áp dụng; cách xác minh quyền và xử lý yêu cầu phải bám vào hoạt động thực tế. Thời hạn trả lời, biểu mẫu và ngoại lệ cần được Legal/Privacy xác nhận theo quy định tương ứng.
+**The legal basis for processing is not automatically consent.** An activity may fall under another basis under applicable law; how rights are verified and requests handled must align with actual operations. Response timelines, forms, and exceptions must be confirmed by Legal/Privacy under the corresponding regulations.
 
-### Quy trình tiếp nhận yêu cầu từ chủ thể
+### Subject request intake workflow
 
 ```mermaid
 flowchart TD
-    A["Tiếp nhận yêu cầu"] --> B["Phân loại yêu cầu và xác minh<br/>danh tính / thẩm quyền phù hợp"]
-    B --> C["Xác định người liên quan, phạm vi dữ liệu<br/>và điều kiện áp dụng"]
-    C --> D{ "Có đủ căn cứ và thông tin<br/>để thực hiện?" }
-    D -->|"Chưa"| E["Yêu cầu bổ sung tối thiểu /<br/>chuyển đầu mối có thẩm quyền"]
+    A["Receive request"] --> B["Classify request and verify<br/>identity / appropriate authority"]
+    B --> C["Identify involved persons, data scope,<br/>and applicable conditions"]
+    C --> D{ "Sufficient grounds and info<br/>to fulfill?" }
+    D -->|"Not yet"| E["Request minimal supplementation /<br/>escalate to authorized contact"]
     E --> C
-    D -->|"Có"| F["Thực hiện trên các hệ thống<br/>và bên nhận liên quan"]
-    F --> G["Rà soát dữ liệu người khác,<br/>kiểm tra kết quả"]
-    G --> H["Phản hồi và lưu bằng chứng<br/>ở mức cần thiết"]
+    D -->|"Yes"| F["Execute across relevant systems<br/>and recipients"]
+    F --> G["Review others' data,<br/>verify results"]
+    G --> H["Respond and retain audit evidence<br/>at necessary level"]
 ```
 
-Trong quy trình này có hai nguy cơ đối lập: **bác bỏ hoặc làm khó người có quyền thật** và **tiết lộ dữ liệu cho người mạo danh**. Vì vậy, xác minh nên phù hợp rủi ro; không tự yêu cầu ảnh giấy tờ nhạy cảm khi có phương thức xác thực ít dữ liệu hơn mà vẫn đủ tin cậy. Khi có nhiều người trong cùng tài liệu, phải cân nhắc quyền và thông tin của người khác trước khi cung cấp.
+In this workflow there are two opposing risks: **wrongfully rejecting or obstructing a genuine rights holder** and **disclosing data to an impersonator**. Therefore, verification should be proportionate to risk; do not automatically demand sensitive ID photos when a lower-data authentication method is sufficiently reliable. When multiple people appear in the same document, others' rights and data must be considered before disclosure.
 
-### Người đại diện, trẻ em và người liên quan thứ ba
+### Representatives, children, and third-party stakeholders
 
-Người thực hiện yêu cầu có thể là chính chủ thể hoặc người đại diện hợp lệ, trong những điều kiện được pháp luật hoặc ủy quyền cho phép. Một người biết mật khẩu, trả phí dịch vụ hoặc là người thân **không tự động** có quyền truy cập toàn bộ dữ liệu của cá nhân khác. Quy trình nên kiểm tra quyền đại diện và phạm vi, ưu tiên cách thức an toàn, ít dữ liệu, nhất là khi liên quan đến trẻ em hoặc dữ liệu nhạy cảm.
+A requester may be the subject themselves or a valid representative, under conditions permitted by law or authorization. Someone who knows a password, pays for a service, or is a relative **does not automatically** gain full access to another individual's data. Processes should verify representation authority and scope, prioritizing safe, low-data methods, especially when children or sensitive data are involved.
 
-## 8. Ví dụ thực hành: một đặt hàng, ba chủ thể
+## 8. Practical example: one order, three data subjects
 
-Một sàn thương mại điện tử lưu đơn hàng:
+An e-commerce platform stores an order:
 
-- **An** đặt mua một món quà; tài khoản và lịch sử mua thuộc về An.
-- **Bình** là người nhận; tên, số điện thoại và địa chỉ giao nhận của Bình được An nhập hộ.
-- **Chi** là nhân viên hỗ trợ; tên nhân viên và nhận xét xử lý tình huống nằm trong ticket liên quan đơn hàng.
+- **An** places a gift order; the account and purchase history belong to An.
+- **Bình** is the recipient; Bình's name, phone number, and delivery address are entered by An on Bình's behalf.
+- **Chi** is a support agent; the agent's name and handling notes appear in the order-related ticket.
 
-Một dòng đơn hàng có thể liên hệ đến An và Bình; một ticket có thể chứa dữ liệu của cả ba người. Khi thiết kế hệ thống, nhóm dự án cần tách **vai trò nghiệp vụ** khỏi **danh tính của người mà dữ liệu phản ánh**.
+One order row can link to An and Bình; one ticket can contain data of all three people. When designing the system, the project team needs to separate **business roles** from **the identities of the people the data reflects**.
 
 ```mermaid
 flowchart LR
-    A["An: người mua"] --> O["Đơn hàng #O-128"]
-    B["Bình: người nhận"] --> O
-    O --> T["Ticket hỗ trợ #T-56"]
-    C["Chi: nhân viên hỗ trợ"] --> T
-    O --> S["Dịch vụ vận chuyển"]
-    T --> L["Kho lưu hỗ trợ"]
+    A["An: buyer"] --> O["Order #O-128"]
+    B["Bình: recipient"] --> O
+    O --> T["Support ticket #T-56"]
+    C["Chi: support agent"] --> T
+    O --> S["Shipping service"]
+    T --> L["Support archive"]
 ```
 
-| Câu hỏi | Cách trả lời theo góc nhìn chủ thể |
+| Question | Answer from the data subject perspective |
 | --- | --- |
-| Ai là chủ thể trong dữ liệu đơn hàng? | An và Bình; tùy trường dữ liệu có thể thêm những người khác. |
-| Người nào cung cấp số điện thoại của Bình? | An. Nhưng Bình vẫn là người mà số điện thoại liên quan. |
-| Nếu Bình yêu cầu sửa số điện thoại? | Tiếp nhận và xác minh phù hợp, kiểm tra phạm vi quyền và tính chính xác, cập nhật nơi cần thiết mà không tiết lộ lịch sử mua riêng tư của An. |
-| Nếu An yêu cầu bản sao đơn hàng? | Xác định phần có thể cung cấp; cân nhắc che hoặc giới hạn dữ liệu của Bình, Chi theo luật áp dụng và tình huống. |
-| Nếu mục đích giao hàng đã hoàn thành? | Rà soát thời hạn giữ theo từng mục đích, bên vận chuyển, file xuất và thông tin liên quan; xử lý xóa/hạn chế khi đủ điều kiện. |
-| Nếu Chi để lại ghi chú đánh giá về Bình? | Xem xét đây có phải dữ liệu cá nhân liên quan Bình không, ai được quyền xem, giữ bao lâu và xử lý quyền như thế nào. |
+| Who are the subjects in the order data? | An and Bình; depending on data fields, others may be included. |
+| Who provided Bình's phone number? | An. Yet Bình is still the person to whom the phone number relates. |
+| What if Bình requests to correct the phone number? | Receive and verify appropriately, check scope of rights and accuracy, update where necessary without disclosing An's private purchase history. |
+| What if An requests a copy of the order? | Determine what can be provided; consider masking or limiting Bình's and Chi's data per applicable law and context. |
+| What if the delivery purpose is completed? | Review retention period per purpose, shipping partner, exported files, and related info; delete/restrict when eligible. |
+| What if Chi leaves an evaluative note about Bình? | Assess whether this is personal data relating to Bình, who may view it, how long it is kept, and how rights apply. |
 
-**Bài học:** Quan hệ “tài khoản → đơn hàng” không đủ để triển khai đầy đủ quyền của chủ thể. Hệ thống cần biết **mối liên hệ giữa bản ghi, mục đích và những cá nhân được phản ánh**, đồng thời tránh cho một người truy cập dữ liệu thuộc người khác.
+**Lesson:** The “account → order” relationship is not enough to fully implement data subject rights. The system needs to know **the linkage between records, purposes, and the reflected individuals**, while preventing one person from accessing data belonging to others.
 
-## 9. Biến nhận diện chủ thể thành thiết kế dữ liệu có thể kiểm chứng
+## 9. Turning subject identification into verifiable data design
 
-### 9.1. Bản đồ chủ thể – dữ liệu – mục đích
+### 9.1. Subject – data – purpose map
 
-Một tổ chức có thể xây dựng *data subject inventory* cùng với *data inventory*. Với mỗi hoạt động xử lý, ghi ít nhất:
+An organization can build a *data subject inventory* alongside a *data inventory*. For each processing activity, record at least:
 
-| Trường trong bảng kiểm kê | Ví dụ ứng dụng học trực tuyến |
+| Inventory field | E-learning app example |
 | --- | --- |
-| Nhóm chủ thể | Học viên, giáo viên, phụ huynh hoặc người giám hộ, nhân viên hỗ trợ |
-| Mục đích cụ thể | Cấp tài khoản học, xác nhận hoàn thành khóa, gửi thông báo nghiệp vụ |
-| Loại dữ liệu | Mã học viên, email, kết quả học, nhật ký truy cập cần thiết |
-| Nguồn dữ liệu | Học viên nhập, trường học cung cấp, hệ thống tạo từ hoạt động học |
-| Nhận diện/khóa liên kết | `learner_id`, quan hệ với tài khoản người giám hộ nếu có |
-| Hệ thống xử lý | LMS, cơ sở dữ liệu học tập, hệ thống gửi thông báo, log |
-| Bên được tiếp cận/chia sẻ | Giáo viên phụ trách, nhân viên được phân quyền, nhà cung cấp theo phạm vi |
-| Thông báo, căn cứ và quyền | Tài liệu/kết luận đã được đầu mối Legal/Privacy xác minh theo bối cảnh |
-| Lưu giữ và kết thúc xử lý | Điều kiện hết hạn theo mục đích; cách xóa, ẩn danh hoặc tiếp tục giữ hợp lệ |
-| Đầu mối xử lý yêu cầu | Nhóm hỗ trợ/Privacy, chủ sở hữu dữ liệu và nhóm kỹ thuật |
-| Rủi ro đặc thù | Trẻ em, điểm học tập, chia sẻ quá mức, suy luận về năng lực học tập |
+| Subject group | Learners, teachers, parents or guardians, support staff |
+| Specific purpose | Provision learning accounts, verify course completion, send operational notifications |
+| Data category | Learner ID, email, learning results, necessary access logs |
+| Data source | Entered by learner, provided by school, system-generated from learning activity |
+| Identifier / linkage key | `learner_id`, relationship to guardian account if any |
+| Processing systems | LMS, learning database, notification system, logs |
+| Parties with access / sharing | Assigned teachers, authorized staff, scoped vendors |
+| Notice, basis, and rights | Context-verified documentation/conclusions from Legal/Privacy contacts |
+| Retention and end of processing | Purpose-based expiration conditions; deletion, anonymization, or valid continued retention |
+| Request handling contact | Support/Privacy team, data owners, and engineering team |
+| Specific risks | Children, academic scores, over-sharing, inferences about learning ability |
 
-Bảng kiểm kê cần phản ánh **hệ thống thực tế**; đừng chỉ lấy dữ liệu từ biểu mẫu. Một bản ghi do người dùng tạo có thể chứa thông tin người khác, và dữ liệu được hệ thống suy luận có thể vẫn liên quan đến một cá nhân.
+The inventory must reflect the **actual system**; do not pull data only from forms. A user-created record may contain others' information, and system-inferred data may still relate to an individual.
 
-### 9.2. Thiết kế kỹ thuật: tách chủ thể khỏi vai trò nghiệp vụ
+### 9.2. Technical design: separating subjects from business roles
 
-Trong hệ thống có nhiều người liên quan tới một bản ghi, có thể dùng một mô hình quan hệ minh họa:
+In a system where multiple people relate to a single record, an illustrative relational model can be used:
 
 ```text
 Order
@@ -257,13 +257,13 @@ SupportTicket
   purpose: customer_support
 ```
 
-Các mã `subject_A/B/C` ở đây chỉ là ký hiệu mô phỏng. **Không suy ra rằng mọi hệ thống phải tạo một bảng định danh tập trung cho mọi người**: cách lưu định danh phải phù hợp kiến trúc, rủi ro và nguyên tắc thu thập tối thiểu. Hệ thống thực tế còn cần quyền truy cập theo vai trò/ngữ cảnh; thông tin liên kết không có nghĩa An được xem tất cả dữ liệu của Bình hoặc Chi.
+The `subject_A/B/C` identifiers here are merely illustrative notation. **Do not infer that every system must create a centralized identity table for everyone**: identifier storage must fit the architecture, risk, and data minimization principle. Real systems also need role/context-based access control; linked information does not mean An can view all of Bình's or Chi's data.
 
-Khi lập API xử lý quyền dữ liệu, không nên giả định `requester_user_id == subject_id` là đủ cho mọi tình huống. Có những chủ thể không có tài khoản, người nhận hàng được nhập hộ hoặc đại diện hợp lệ. Ngược lại, người có tài khoản cũng có thể không được phép lấy dữ liệu của một chủ thể khác. Cần kiểm chứng **danh tính, quan hệ, thẩm quyền và phạm vi dữ liệu** trước khi thực hiện.
+When building APIs for data rights, do not assume `requester_user_id == subject_id` suffices for every situation. There are subjects without accounts, recipients entered by proxy, or valid representatives. Conversely, an account holder might also not be permitted to retrieve another subject's data. **Identity, relationship, authority, and data scope** must be verified before execution.
 
-### 9.3. Đừng để mô hình dữ liệu tạo ra khả năng truy cập chéo
+### 9.3. Do not let the data model create cross-access capability
 
-Ví dụ về quy tắc phân quyền ở mức giả mã:
+Example of authorization rules at pseudocode level:
 
 ```pseudo
 function handleSubjectAccessRequest(request):
@@ -283,99 +283,99 @@ function handleSubjectAccessRequest(request):
     return secureResponse(result)
 ```
 
-Đây là **giả mã về trách nhiệm thiết kế**, không phải thuật toán đủ để tự động đáp ứng mọi nghĩa vụ pháp lý. Bước xác minh, phạm vi xử lý, ngoại lệ, thời hạn phản hồi và bằng chứng cần theo quy định cũng như quy trình của tổ chức.
+This is **pseudocode for design responsibilities**, not an algorithm sufficient to automatically satisfy all legal obligations. Verification steps, processing scope, exceptions, response deadlines, and evidence must follow applicable regulations and organizational procedures.
 
-## 10. Dữ liệu nhạy cảm, suy luận và xử lý quy mô lớn ảnh hưởng thế nào?
+## 10. How do sensitive data, inference, and large-scale processing affect scope?
 
-“Chủ thể dữ liệu” trả lời **ai**; loại dữ liệu và bối cảnh trả lời **mức độ tác động**. Cùng một cá nhân có thể bị xử lý email liên hệ thông thường, dữ liệu sức khỏe, vị trí chi tiết, thông tin tài chính hoặc nhãn suy luận về hành vi. Nhóm dữ liệu được coi là nhạy cảm và mức bảo vệ bổ sung phụ thuộc khung pháp lý, nhưng tác động thực tế đối với cá nhân luôn cần được xem xét.
+“Data subject” answers **who**; data type and context answer **impact level**. The same individual may have ordinary contact email, health data, precise location, financial information, or behavioral inference labels processed. Which categories count as sensitive and what extra protections apply depend on the legal framework, but actual impact on the individual must always be considered.
 
-Các dấu hiệu cần đánh giá sâu hơn gồm:
+Indicators requiring deeper evaluation include:
 
-- **Dữ liệu nhạy cảm theo ngữ cảnh:** hồ sơ sức khỏe, thông tin tài chính, sinh trắc học, dữ liệu có thể gây bất lợi nghiêm trọng nếu lộ hoặc dùng sai.
-- **Suy luận và lập hồ sơ (*profiling*):** hệ thống gán nhãn, điểm, khả năng dự đoán cho một người; nhãn được tạo ra vẫn có thể phản ánh cá nhân.
-- **Liên kết nhiều nguồn:** dữ liệu ban đầu có vẻ ít nhận diện nhưng khi ghép với vị trí, thời gian, hành vi hoặc kho khác lại có thể xác định người.
-- **Quy mô hoặc tính hệ thống:** theo dõi nhiều người, trong thời gian dài, tại nhiều ngữ cảnh có thể làm tăng rủi ro.
-- **Nhóm bị ảnh hưởng dễ chịu bất lợi:** trẻ em hoặc người phụ thuộc vào dịch vụ có thể có ít khả năng kiểm soát thực tế.
+- **Contextually sensitive data:** health records, financial info, biometrics, data that could cause severe harm if leaked or misused.
+- **Inference and profiling:** the system assigns labels, scores, or predictive probabilities to a person; generated labels can still reflect the individual.
+- **Multi-source linkage:** data initially appearing weakly identifying can pinpoint a person when joined with location, timestamps, behavior, or other stores.
+- **Scale or systematic nature:** tracking many people, over long periods, across multiple contexts can heighten risk.
+- **Affected groups vulnerable to disadvantage:** children or people dependent on a service may have less practical control.
 
-Khi có dấu hiệu như vậy, Product, Security, Engineering và Legal/Privacy nên cùng đánh giá **sự cần thiết, tính tương xứng, phương án giảm dữ liệu, minh bạch, kiểm soát truy cập, lưu giữ và rủi ro với cá nhân**. Một số bối cảnh đòi hỏi PIA/DPIA hoặc biện pháp khác theo luật áp dụng; không mặc định mọi xử lý đều phải dùng cùng một mẫu đánh giá.
+When such indicators appear, Product, Security, Engineering, and Legal/Privacy should jointly assess **necessity, proportionality, data-reduction options, transparency, access controls, retention, and risks to individuals**. Some contexts require a PIA/DPIA or other measures under applicable law; do not assume every processing activity uses the same assessment template.
 
-## 11. Những sai lầm thường gặp
+## 11. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Chỉ người tạo tài khoản mới là chủ thể.” | Bỏ quên khách vãng lai, người nhận hàng, người trong ảnh, người được nhắc tên. | Kiểm kê nhóm chủ thể theo **mọi nguồn và hoạt động xử lý**, không chỉ theo bảng người dùng. |
-| “Tôi chỉ lưu mã người dùng nên không có dữ liệu cá nhân.” | Bỏ sót khả năng tái liên kết và theo dõi. | Đánh giá khóa ánh xạ, dữ liệu kết hợp và khả năng nhận dạng trong bối cảnh. |
-| “Người nhập dữ liệu có quyền quyết định toàn bộ dữ liệu đó.” | Có thể tiết lộ hoặc xử lý vượt quyền đối với người khác. | Xác minh ai được dữ liệu phản ánh, quyền đại diện và phạm vi xử lý. |
-| “Thông tin nhân viên công ty khác là dữ liệu doanh nghiệp.” | Không nhận diện dữ liệu cá nhân trong CRM, hợp đồng hoặc email. | Xem trường thông tin có gắn với người xác định hay không. |
-| “Dữ liệu mô hình dự đoán không phải dữ liệu cá nhân.” | Bỏ qua tác động của nhãn, điểm hoặc quyết định liên quan cá nhân. | Kiểm kê dữ liệu suy luận và mục đích sử dụng nó. |
-| “Một yêu cầu xóa chỉ cần `DELETE FROM users`.” | Dữ liệu tồn tại trong log, cache, đơn hàng, ticket, bản sao và nhà cung cấp. | Theo dấu quan hệ chủ thể–dữ liệu xuyên các kho; xét điều kiện xóa và ngoại lệ. |
-| “Ai có email xác thực đều có quyền xem mọi dữ liệu liên quan.” | Lộ thông tin của người khác trong đơn hàng, hội thoại, ảnh nhóm. | Kiểm tra thẩm quyền, giới hạn phạm vi, che thông tin của chủ thể khác khi cần. |
-| “Dữ liệu đã tổng hợp luôn hoàn toàn ẩn danh.” | Có thể tái nhận diện nhóm nhỏ hoặc kết hợp với nguồn khác. | Đánh giá kích thước nhóm, độ chi tiết, dữ liệu bổ trợ và rủi ro suy luận. |
+| “Only someone who created an account is a data subject.” | Overlooking guests, delivery recipients, people in photos, people mentioned by name. | Inventory subject groups across **all sources and processing activities**, not just the users table. |
+| “I only store user IDs so there is no personal data.” | Missing re-linking and tracking capabilities. | Assess mapping keys, combinable data, and identifiability in context. |
+| “The person entering the data decides everything about that data.” | May disclose or process beyond authority regarding others. | Verify whom the data reflects, representation authority, and processing scope. |
+| “Employee info at another company is corporate data.” | Failing to recognize personal data in CRM, contracts, or emails. | Check whether fields tie to an identifiable person. |
+| “Predictive model data is not personal data.” | Ignoring impact of labels, scores, or decisions relating to individuals. | Inventory inferred data and its intended use. |
+| “A deletion request only needs `DELETE FROM users`.” | Data persists in logs, caches, orders, tickets, replicas, and vendors. | Trace subject–data links across stores; consider deletion conditions and exceptions. |
+| “Anyone with a verified email can view all related data.” | Exposing others' info in orders, conversations, group photos. | Check authority, restrict scope, redact other subjects' info when needed. |
+| “Aggregated data is always completely anonymous.” | Small groups can be re-identified or combined with other sources. | Assess group size, granularity, auxiliary data, and inference risks. |
 
-## 12. Bài tập tình huống
+## 12. Scenario exercises
 
-### Bài tập A — Phân loại chủ thể trong một hệ thống tuyển dụng
+### Exercise A — Classifying subjects in a recruiting system
 
-Hệ thống tuyển dụng lưu CV ứng viên, email của người giới thiệu, ghi chú của người phỏng vấn, điểm đánh giá từ công cụ hỗ trợ sàng lọc và nhật ký đăng nhập của nhân viên HR.
+A recruiting system stores candidate CVs, referrer emails, interviewer notes, screening-tool scores, and HR staff login logs.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Liệt kê tất cả nhóm chủ thể dữ liệu, kể cả người không có tài khoản tuyển dụng.
-2. Với từng loại dữ liệu, đánh dấu nguồn tạo: chủ thể cung cấp, người khác cung cấp hay hệ thống suy luận/tạo ra.
-3. Chỉ ra ba điểm có thể phát sinh dữ liệu của nhiều chủ thể cùng lúc.
-4. Mô tả cách tiếp nhận một yêu cầu xem dữ liệu từ ứng viên mà vẫn cân nhắc thông tin của người giới thiệu và người đánh giá.
-5. Đề xuất hai thay đổi giúp giảm thu thập hoặc rủi ro chia sẻ dữ liệu.
+1. List all data subject groups, including people without recruiting accounts.
+2. For each data type, mark the creation source: provided by the subject, provided by another person, or inferred/generated by the system.
+3. Point out three places where data of multiple subjects can arise simultaneously.
+4. Describe how to handle an access request from a candidate while considering referrer and evaluator information.
+5. Propose two changes to reduce collection or data-sharing risk.
 
-**Gợi ý đáp án:** Ít nhất cần xét ứng viên, người giới thiệu, người phỏng vấn và nhân viên HR; điểm đánh giá suy luận có thể liên quan đến ứng viên; CV/ghi chú/email có thể chứa thông tin nhiều người. Việc trả lời yêu cầu cần xác minh và áp dụng phạm vi quyền, ngoại lệ cũng như bảo vệ dữ liệu của người thứ ba theo khung áp dụng.
+**Suggested answer:** At a minimum consider candidates, referrers, interviewers, and HR staff; inferred screening scores may relate to candidates; CVs/notes/emails may contain multiple people's info. Answering the request requires verification and applying rights scope, exceptions, and third-party data protection under the applicable framework.
 
-### Bài tập B — Mã định danh có thật sự vô danh?
+### Exercise B — Is an identifier truly anonymous?
 
-Một dashboard hiển thị các sự kiện gồm `visitor_93af`, thời điểm nhấp chuột, loại thiết bị, trang đã xem. Nhóm phân tích nói dữ liệu “ẩn danh” vì không có tên hoặc email. Tuy nhiên, một hệ thống khác lưu bảng ánh xạ `visitor_93af` với tài khoản có email.
+A dashboard displays events containing `visitor_93af`, click timestamps, device type, and viewed pages. The analytics team says the data is “anonymous” because there is no name or email. However, another system stores a mapping table linking `visitor_93af` to accounts with emails.
 
-**Yêu cầu:** Phân tích dữ liệu có thể liên quan đến ai, vì sao xóa cột email chưa đủ và đề xuất ba biện pháp giảm rủi ro. Cân nhắc giới hạn thời gian giữ, quyền truy cập bảng ánh xạ, hạn chế độ chi tiết hoặc tổng hợp sự kiện, cùng khả năng xóa khi người dùng có quyền yêu cầu.
+**Requirements:** Analyze whom the data may relate to, why removing the email column is insufficient, and propose three risk-mitigation measures. Consider retention limits, access controls on the mapping table, reducing granularity or aggregating events, and deletion capability when users have the right to request it.
 
-**Gợi ý đáp án:** Khi hệ thống có thể liên kết mã với tài khoản, không nên tự kết luận dữ liệu đã ẩn danh; chủ thể là cá nhân gắn tài khoản. Có thể giảm định danh và khả năng liên kết, áp dụng thời hạn giữ có căn cứ, hạn chế truy cập và xem xét phân tích tổng hợp nếu đủ đáp ứng mục đích.
+**Suggested answer:** When the system can link the ID to an account, one should not conclude the data is anonymized; the subject is the individual tied to the account. Identification and linkability can be reduced, grounded retention limits applied, access restricted, and aggregated analytics considered if sufficient for the purpose.
 
-### Bài tập C — Thiết kế luồng quyền dữ liệu cho người không có tài khoản
+### Exercise C — Designing a rights flow for a person without an account
 
-Một khách nhận hàng chưa đăng ký ứng dụng muốn sửa số điện thoại giao hàng. Họ cung cấp mã đơn hàng do người mua chuyển. Nhóm hỗ trợ có thể tìm đơn, nhưng đơn còn chứa thông tin thanh toán và lịch sử mua của người mua.
+An unregistered delivery recipient wants to correct their delivery phone number. They provide the order ID forwarded by the buyer. Support can look up the order, but the order also contains the buyer's payment details and purchase history.
 
-**Yêu cầu:** Thiết kế quy trình xác minh phù hợp cho yêu cầu sửa thông tin người nhận; mô tả **thông tin nào không được trả ra** chỉ vì người yêu cầu biết mã đơn; xác định nhóm nào cần tham gia nếu việc sửa ảnh hưởng đối tác giao nhận. Không mặc định mọi yêu cầu phải được chấp thuận nếu chưa xác minh điều kiện pháp lý hoặc thẩm quyền.
+**Requirements:** Design an appropriate verification flow for the recipient correction request; describe **what information must not be returned** merely because the requester knows the order ID; identify which teams must be involved if the correction affects the shipping partner. Do not assume every request must be approved before verifying legal conditions or authority.
 
-**Gợi ý đáp án:** Cần xác minh quan hệ với thông tin nhận hàng bằng phương thức tương xứng; chỉ xử lý dữ liệu liên quan trong phạm vi quyền; không tiết lộ phương thức thanh toán, giá trị đơn hàng hoặc dữ liệu riêng của người mua; cập nhật nơi nhận dữ liệu liên quan khi được phép và cần thiết.
+**Suggested answer:** Verify the relationship to the delivery information using proportionate means; process only relevant data within the scope of rights; do not disclose payment method, order value, or the buyer's private data; update relevant data recipients where permitted and necessary.
 
-## 13. Checklist khi bổ sung một loại dữ liệu hoặc tính năng
+## 13. Checklist when adding a new data type or feature
 
-Trước khi ra mắt một biểu mẫu, SDK, hoạt động phân tích, kênh hỗ trợ hoặc nhà cung cấp mới, kiểm tra:
+Before launching a new form, SDK, analytics activity, support channel, or vendor, check:
 
-- [ ] Đã liệt kê **tất cả nhóm chủ thể**, gồm người không có tài khoản và người được bên khác nhắc đến chưa?
-- [ ] Đã xác định dữ liệu cá nhân trực tiếp, gián tiếp, bút danh và dữ liệu suy luận chưa?
-- [ ] Mục đích và tính cần thiết của từng nhóm dữ liệu đã được Product mô tả cụ thể chưa?
-- [ ] Đã xem xét phương án không thu hoặc giảm khả năng nhận diện cá nhân chưa?
-- [ ] Legal/Privacy đã xác minh nghĩa vụ, căn cứ, thông báo và quyền theo khung áp dụng chưa?
-- [ ] Đã biết dữ liệu đến từ đâu và đi đâu, gồm log, công cụ phân tích, bên thứ ba và bản sao chưa?
-- [ ] Đã mô tả việc xử lý khi **người yêu cầu khác chủ tài khoản** hoặc khi **một bản ghi chứa nhiều người** chưa?
-- [ ] Biện pháp xác minh, phân quyền, che dữ liệu và kiểm tra quyền đại diện có tương xứng chưa?
-- [ ] Đã xác định thời hạn lưu, điều kiện xóa và cách xử lý dữ liệu trong hệ thống phụ chưa?
-- [ ] Đã đánh giá tác động đối với chủ thể có nguy cơ cao, và có đầu mối theo dõi rủi ro còn lại chưa?
+- [ ] Have **all subject groups** been listed, including people without accounts and people mentioned by third parties?
+- [ ] Have direct, indirect, pseudonymous, and inferred personal data been identified?
+- [ ] Have the purpose and necessity of each data category been specifically described by Product?
+- [ ] Have options to avoid collecting or reduce personal identifiability been considered?
+- [ ] Have Legal/Privacy verified obligations, legal bases, notices, and rights under the applicable framework?
+- [ ] Is it known where data comes from and goes, including logs, analytics tools, third parties, and replicas?
+- [ ] Has handling been defined for when **the requester differs from the account holder** or when **one record contains multiple people**?
+- [ ] Are verification, access control, data masking, and representation authority checks proportionate?
+- [ ] Have retention periods, deletion conditions, and handling of data in secondary systems been defined?
+- [ ] Has impact on high-risk subjects been assessed, and is there an owner tracking residual risk?
 
-Checklist nhằm phát hiện điểm cần xử lý; dấu tích không tự chứng minh tuân thủ hoặc thay thế đánh giá của người có thẩm quyền.
+The checklist aims to surface items needing attention; checkmarks alone do not prove compliance or replace review by authorized personnel.
 
-## 14. Câu hỏi tự kiểm tra cuối bài
+## 14. End-of-lesson self-check questions
 
-1. Vì sao một người không có tài khoản vẫn có thể là chủ thể dữ liệu?
-2. Một mã thiết bị không chứa tên nhưng có thể liên kết với lịch sử hoạt động. Bạn sẽ đánh giá như thế nào?
-3. Người mua và người nhận khác nhau. Ai là chủ thể của dữ liệu đơn hàng?
-4. Chủ thể dữ liệu khác bên quyết định mục đích xử lý ở điểm nào?
-5. Vì sao dữ liệu dự đoán do AI tạo ra có thể vẫn là dữ liệu cá nhân?
-6. Khi nhận yêu cầu truy cập một ticket có thông tin ba người, bạn cần kiểm tra điều gì trước khi cung cấp?
-7. Một ứng dụng lưu dữ liệu người dùng ở log, kho phân tích và nhà cung cấp. Những nơi đó ảnh hưởng thế nào đến thực thi quyền và xóa?
-8. Có thể áp dụng cùng quyền, thời hạn và thủ tục cho mọi cá nhân ở mọi quốc gia không? Vì sao?
+1. Why can a person without an account still be a data subject?
+2. A device ID contains no name but can be linked to activity history. How would you evaluate it?
+3. The buyer and recipient are different people. Who is the data subject of the order data?
+4. How does a data subject differ from the party deciding processing purposes?
+5. Why can AI-generated predictive data still be personal data?
+6. When receiving an access request for a ticket containing three people's information, what must you check before providing it?
+7. An app stores user data in logs, analytics stores, and vendors. How do those locations affect rights execution and deletion?
+8. Can the exact same rights, deadlines, and procedures be applied to every individual in every country? Why or why not?
 
-**Định hướng tự đối chiếu:** Một câu trả lời đạt yêu cầu phải xác định **cá nhân cụ thể hoặc nhóm cá nhân bị phản ánh**, chỉ ra khả năng nhận diện theo bối cảnh, phân biệt người cung cấp với chủ thể, xét dữ liệu của người khác, mô tả mục đích và vòng đời, đồng thời chỉ rõ điều kiện pháp lý cần xác minh thay vì tự khẳng định.
+**Self-review guidance:** A satisfactory answer must identify the **specific individual or group of individuals reflected**, indicate identifiability in context, distinguish provider from subject, account for others' data, describe purpose and lifecycle, and clearly specify legal conditions needing verification rather than asserting them unilaterally.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-**Chủ thể dữ liệu là con người mà thông tin liên quan đến**, kể cả khi họ không tự nhập dữ liệu, không đăng nhập hoặc không xuất hiện bằng họ tên trong bản ghi. Bảo vệ quyền riêng tư bắt đầu từ việc nhận diện đúng tất cả những con người có thể bị tác động, sau đó xác định mục đích, giảm thu thập, thông báo minh bạch, thực hiện quyền theo quy định áp dụng và kiểm soát việc sử dụng, chia sẻ, lưu giữ, xóa dữ liệu trong toàn bộ hệ thống.
+**A data subject is the human being to whom information relates**, even when they did not enter the data themselves, are not logged in, or do not appear by full name in the record. Protecting privacy starts by accurately identifying every person who may be affected, then specifying purposes, minimizing collection, providing transparent notices, fulfilling rights under applicable regulations, and controlling data use, sharing, retention, and deletion across the entire system.
 
-Khi đối diện với một trường dữ liệu mới, hãy hỏi theo thứ tự: **“Nó liên quan đến ai? Có thể nhận diện bằng cách nào? Được xử lý để làm gì? Ai được tiếp cận? Người ấy có thể được thông tin và thực hiện quyền ra sao? Khi nào và bằng cách nào việc xử lý kết thúc?”**. Trả lời được sáu câu hỏi này bằng bằng chứng là nền tảng để áp dụng *Privacy by Design* và đánh giá tác động quyền riêng tư một cách có ý nghĩa.
+When facing a new data field, ask in order: **“Who does it relate to? How can they be identified? What is it processed for? Who has access? How can that person be informed and exercise their rights? When and how does processing end?”**. Answering these six questions with evidence is the foundation for applying *Privacy by Design* and conducting meaningful privacy impact assessments.

@@ -1,43 +1,43 @@
-# Attribute freshness trong ABAC: độ mới thuộc tính và quyết định quyền truy cập
+# Attribute Freshness in ABAC: Attribute Currency and Access Decisions
 
-> **Chương:** ABAC  
-> **Bài:** Attribute freshness  
+> **Chapter:** ABAC  
+> **Lesson:** Attribute freshness  
 > **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`  
-> **Bối cảnh:** Quản lý vòng đời danh tính trong IAM theo **Joiner–Mover–Leaver (JML)**, từ xác minh và cấp quyền đến thay đổi vai trò, rà soát và thu hồi; kết nối **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** nhằm hạn chế quyền truy cập tồn dư.
+> **Context:** Identity lifecycle management in IAM following **Joiner–Mover–Leaver (JML)**, from verification and provisioning to role changes, reviews, and revocation; connecting **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing** to curb residual access.
 
-## 1. Tại sao Attribute freshness quan trọng?
+## 1. Why Does Attribute Freshness Matter?
 
-Nhân viên An thuộc phòng Kế toán tại Hà Nội và được phép đọc báo cáo tài chính của chi nhánh này. Lúc 09:00, hệ thống nhân sự xác nhận An đã **chuyển sang phòng Vận hành tại Đà Nẵng**. Tuy nhiên, lúc 09:10 API vẫn cho An xem báo cáo Hà Nội vì dịch vụ phân quyền đang sử dụng thuộc tính `department=finance`, `region=HN` được cache từ 08:30.
+Employee An belongs to Accounting in Hanoi and is permitted to read financial reports for that branch. At 09:00, HR confirms An has **transferred to Operations in Da Nang**. However, at 09:10 the API still lets An view Hanoi reports because the authorization service uses attributes `department=finance`, `region=HN` cached at 08:30.
 
-Tình huống này không nhất thiết là lỗi xác thực: An vẫn là nhân viên hợp lệ và phiên SSO có thể hoàn toàn đúng. Nó là lỗi **thời điểm hiệu lực và độ mới của dữ liệu dùng trong phân quyền**.
+This scenario is not necessarily an authentication failure: An is still a valid employee and the SSO session may be completely legitimate. It is a failure of **effective timing and freshness of authorization data**.
 
-**Attribute freshness (độ mới của thuộc tính)** là mức độ mà giá trị thuộc tính được dùng để ra quyết định **phản ánh trạng thái nguồn có thẩm quyền đủ gần với thời điểm quyết định**, theo yêu cầu rủi ro và chính sách của tài nguyên. Trong ABAC, độ mới cần được đánh giá cho:
+**Attribute freshness** is the degree to which an attribute value used for a decision **reflects the authoritative source state closely enough to decision time**, per the resource's risk and policy requirements. In ABAC, freshness must be evaluated for:
 
-- **Subject attributes:** trạng thái nhân viên, department, role-related attributes, nhóm, tình trạng đối tác, trạng thái service principal.
-- **Resource attributes:** owner, tenant, classification, sensitivity, trạng thái hóa đơn, ACL/label.
-- **Environment/context attributes:** trạng thái thiết bị, phiên, rủi ro, vị trí/ngữ cảnh, thời gian.
-- **Policy và entitlement data:** phiên bản quy tắc, grant, exception, SoD, kết quả access review.
+- **Subject attributes:** employee status, department, role-related attributes, groups, partner status, service principal state.
+- **Resource attributes:** owner, tenant, classification, sensitivity, invoice state, ACL/labels.
+- **Environment/context attributes:** device posture, session, risk, location/context, time.
+- **Policy and entitlement data:** rule versions, grants, exceptions, SoD, access review outcomes.
 
-Một giá trị có thể **đúng tại thời điểm được ghi nhận** nhưng **quá cũ tại thời điểm cấp quyền**.
+A value can be **accurate when recorded** yet **too stale when access is granted**.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích freshness khác tính hợp lệ của token, tính đúng của giá trị, nguồn gốc và mức hoàn chỉnh dữ liệu.
-2. Phân biệt `effectiveAt`, `sourceChangedAt`, `observedAt`, `lastVerifiedAt`, `cachedAt` và `decisionAt`.
-3. Thiết kế chính sách độ mới dựa trên **rủi ro của action/resource**, thay vì một TTL dùng cho mọi loại quyền.
-4. Phát hiện stale attributes trong kiến trúc **PEP–PDP–PIP**, IdP, SSO, SCIM, caches và access tokens.
-5. Tích hợp Joiner–Mover–Leaver, reconciliation và revocation để giảm thời gian giữ quyền cũ.
-6. Xử lý nguồn thuộc tính bị lỗi, dữ liệu thiếu hoặc đến sai thứ tự theo nguyên tắc an toàn.
-7. Đo lường, kiểm thử và kiểm toán bằng chứng về độ mới của quyết định phân quyền.
+1. Explain how freshness differs from token validity, value correctness, provenance, and data completeness.
+2. Distinguish `effectiveAt`, `sourceChangedAt`, `observedAt`, `lastVerifiedAt`, `cachedAt`, and `decisionAt`.
+3. Design freshness policies based on **action/resource risk**, rather than one TTL for all permission types.
+4. Detect stale attributes across **PEP–PDP–PIP** architectures, IdP, SSO, SCIM, caches, and access tokens.
+5. Integrate Joiner–Mover–Leaver, reconciliation, and revocation to shorten old-permission retention windows.
+6. Handle failing attribute sources, missing data, or out-of-order arrivals safely.
+7. Measure, test, and audit evidence of authorization decision freshness.
 
-## 2. Attribute freshness nằm ở đâu trong ABAC?
+## 2. Where Does Attribute Freshness Sit in ABAC?
 
-**ABAC (Attribute-Based Access Control)** ra quyết định dựa trên thuộc tính của subject, resource, action và environment, kết hợp chính sách. Ví dụ:
+**ABAC (Attribute-Based Access Control)** makes decisions based on subject, resource, action, and environment attributes combined with policies. Example:
 
 ~~~text
-PERMIT khi:
+PERMIT when:
     subject.employmentStatus == ACTIVE
     AND subject.department == resource.owningDepartment
     AND subject.tenantId == resource.tenantId
@@ -45,11 +45,11 @@ PERMIT khi:
     AND resource.classification IN subject.allowedClassifications
 ~~~
 
-Quy tắc trên chưa đủ nếu `subject.department` được làm mới mỗi ngày nhưng nhân sự chuyển phòng ngay trong ngày. ABAC cần trả lời thêm:
+This rule is incomplete if `subject.department` refreshes once daily while staff transfer departments mid-day. ABAC must additionally answer:
 
-**“Giá trị này được xác minh lúc nào, có còn đáp ứng mức độ mới cần thiết cho request này không?”**
+**“When was this value verified, and does it still meet the freshness required for this request?”**
 
-Một biểu diễn khái niệm:
+A conceptual representation:
 
 ~~~text
 Decision = Evaluate(
@@ -62,102 +62,102 @@ Decision = Evaluate(
 )
 ~~~
 
-### 2.1. Độ mới là thuộc tính của bằng chứng, không chỉ của dữ liệu
+### 2.1. Freshness Is a Property of Evidence, Not Just Data
 
-Hai bản ghi cùng chứa `department=finance`:
+Two records both hold `department=finance`:
 
-- Bản ghi A được HRIS xác nhận hôm nay, sau sự kiện Mover gần nhất.
-- Bản ghi B được copy vào JWT tuần trước, không có chứng cứ trạng thái mới hơn.
+- Record A was confirmed by HRIS today, after the latest Mover event.
+- Record B was copied into a JWT last week, with no fresher state evidence.
 
-Hai giá trị giống nhau về **nội dung**, nhưng mức độ đáng tin tại thời điểm ra quyết định khác nhau.
+The two values match in **content**, yet differ in trustworthiness at decision time.
 
-Ngoài giá trị, một attribute record nên có **nguồn có thẩm quyền, thời điểm/phiên bản quan sát và provenance** đủ để kiểm chứng. Chỉ thêm trường `updatedAt` chưa bảo đảm dữ liệu đủ mới.
+Alongside the value, an attribute record should carry **authoritative source, observation timestamp/version, and provenance** sufficient for verification. Adding an `updatedAt` field alone does not guarantee sufficiently fresh data.
 
-### 2.2. Độ mới khác tính đúng
+### 2.2. Freshness Differs from Correctness
 
-- **Fresh but wrong:** dữ liệu vừa được đồng bộ nhưng nguồn sai hoặc người dùng được phép tự chỉnh `department`.
-- **Old but still correct:** department không đổi trong một năm; giá trị cũ có thể vẫn đúng, nhưng cần bằng chứng xác nhận gần đây nếu policy đòi hỏi.
-- **Fresh and verified:** nguồn có thẩm quyền mới xác nhận lại giá trị và đáp ứng hạn.
-- **Unknown freshness:** không biết được dữ liệu last verified lúc nào; phải có cách xử lý theo policy.
+- **Fresh but wrong:** newly synced data, yet the source is wrong or users may edit `department` themselves.
+- **Old but still correct:** department unchanged for a year; the old value may still be true, yet recent confirmation evidence is needed if policy demands it.
+- **Fresh and verified:** authoritative source recently reconfirmed the value within limits.
+- **Unknown freshness:** unclear when data was last verified; must be handled per policy.
 
-Freshness cần đi cùng **provenance, integrity, correctness, completeness và authority**. Làm mới liên tục một nguồn không đáng tin không khiến ABAC an toàn hơn.
+Freshness must go hand-in-hand with **provenance, integrity, correctness, completeness, and authority**. Constantly refreshing an untrusted source does not make ABAC safer.
 
-## 3. Các dấu thời gian quan trọng
+## 3. Crucial Timestamps
 
-Không nên dùng một trường `timestamp` mơ hồ cho toàn bộ lifecycle.
+Do not rely on a single ambiguous `timestamp` field across the entire lifecycle.
 
-| Trường | Ý nghĩa | Rủi ro khi diễn giải sai |
+| Field | Meaning | Risk When Misinterpreted |
 |---|---|---|
-| `effectiveAt` | Thời điểm thay đổi nghiệp vụ **phải có hiệu lực** | Nhầm thời điểm nhập liệu thành thời điểm hết quyền |
-| `sourceChangedAt` | Khi nguồn có thẩm quyền ghi nhận thay đổi | Không phản ánh ngay thời điểm thay đổi phải được thực thi |
-| `eventPublishedAt` | Khi event được phát sang hệ thống downstream | Không chứng minh target đã cập nhật |
-| `eventReceivedAt` | Khi connector nhận event | Nhận muộn không có nghĩa event mới nhất |
-| `observedAt` | Khi hệ thống đọc một giá trị từ nguồn hoặc target | Có thể chỉ là đọc từ cache khác |
-| `lastVerifiedAt` | Khi một bước kiểm chứng hợp lệ xác nhận giá trị/trạng thái | Chỉ có ý nghĩa nếu biết **đã kiểm chứng với nguồn nào** |
-| `cachedAt` | Khi giá trị được đưa vào cache cục bộ | Cache có thể chứa dữ liệu vốn đã cũ |
-| `tokenIssuedAt` / `iat` | Khi token được phát hành theo hợp đồng | Không chứng minh mọi claim được lấy từ nguồn mới |
-| `decisionAt` | Khi PDP/PEP đánh giá request | Mốc tính độ cũ của dữ liệu ở quyết định |
-| `sourceVersion` | Phiên bản/sequence có thẩm quyền của trạng thái nguồn | Giúp chống sự kiện đến sai thứ tự |
+| `effectiveAt` | When the business change **must take effect** | Confusing data-entry time with access-cutoff time |
+| `sourceChangedAt` | When the authoritative source recorded the change | Does not automatically reflect when change must be enforced |
+| `eventPublishedAt` | When the event was published downstream | Does not prove targets updated |
+| `eventReceivedAt` | When a connector received the event | Late arrival does not mean latest event |
+| `observedAt` | When the system read a value from source or target | Could merely be reading from another cache |
+| `lastVerifiedAt` | When a valid verification step confirmed the value/state | Meaningful only when knowing **which source was verified against** |
+| `cachedAt` | When the value entered local cache | Cache may hold data that was already stale |
+| `tokenIssuedAt` / `iat` | When token was issued per contract | Does not prove all claims came from fresh sources |
+| `decisionAt` | When PDP/PEP evaluated the request | Reference point for calculating input age at decision |
+| `sourceVersion` | Authoritative version/sequence of source state | Prevents out-of-order events |
 
-### 3.1. Vì sao không dùng `updatedAt` để đo mọi trường hợp?
+### 3.1. Why Not Use `updatedAt` for Every Case?
 
-Giả sử một nhân viên không đổi phòng ban suốt hai năm. HRIS được truy vấn và **xác minh hôm nay rằng vẫn thuộc Kế toán**. Trường `updatedAt` của hồ sơ có thể vẫn là hai năm trước, nhưng **lastVerifiedAt** là hôm nay.
+Suppose an employee has not changed departments for two years. HRIS is queried and **confirms today they remain in Accounting**. The record's `updatedAt` may still be two years ago, while **`lastVerifiedAt` is today**.
 
-Ngược lại, cache được cập nhật lúc 09:05 từ một replica có dữ liệu 08:00; `cachedAt=09:05` không có nghĩa thuộc tính có độ mới năm phút so với source of truth.
+Conversely, a cache updated at 09:05 from a replica holding 08:00 data has `cachedAt=09:05`, which does not mean the attribute is five minutes fresh relative to the source of truth.
 
-Cần làm rõ **bằng chứng xác minh có đến từ nguồn có thẩm quyền hoặc snapshot với cam kết nhất quán đủ mạnh không**, không chỉ ghi thời điểm đọc.
+Clarify whether **verification evidence comes from an authoritative source or a snapshot with strong enough consistency guarantees**, not merely recording the read time.
 
-### 3.2. Thời điểm hiệu lực và độ trễ triển khai
+### 3.2. Effective Time and Deployment Lag
 
-Một sự kiện Leaver được ghi vào HRIS lúc 16:50, có `effectiveAt=17:00`. Trước 17:00, chính sách có thể cho phép nhân viên làm việc bình thường; từ 17:00, quyền phải được thu hồi theo yêu cầu của tổ chức.
+A Leaver event is entered in HRIS at 16:50 with `effectiveAt=17:00`. Before 17:00, policy may allow normal work; starting at 17:00, permissions must be revoked per organizational requirements.
 
-Nếu một connector thực thi lúc 17:08, độ trễ triển khai là một vấn đề kiểm soát. Không nên sửa `effectiveAt` thành 17:08 để báo cáo là “thu hồi đúng giờ”.
+If a connector executes at 17:08, deployment lag is a control issue. Never rewrite `effectiveAt` to 17:08 to report “revoked on time.”
 
-### 3.3. Đồng hồ và hệ múi giờ
+### 3.3. Clocks and Timezones
 
-Dấu thời gian nên dùng instant có timezone rõ ràng, thống nhất việc chuyển đổi UTC, kiểm soát clock skew và đồng bộ thời gian. Không được trừ hai giá trị local-time không có timezone hoặc diễn giải ngày nghỉ việc theo múi giờ server bất kỳ.
+Timestamps should use explicit timezone-aware instants, standardized UTC conversion, clock-skew monitoring, and time synchronization. Never subtract two timezone-less local-time values or interpret termination dates in an arbitrary server timezone.
 
-## 4. Phân loại thuộc tính theo yêu cầu freshness
+## 4. Classifying Attributes by Freshness Requirements
 
-Không phải tất cả attributes đều cần một ngưỡng tối đa giống nhau.
+Not all attributes require the same maximum age threshold.
 
-| Nhóm thuộc tính | Ví dụ | Vì sao quan trọng | Đánh giá độ mới |
+| Attribute Group | Examples | Why It Matters | Freshness Assessment |
 |---|---|---|---|
-| **Trạng thái vòng đời** | `employmentStatus`, `disabled`, `contractEnd` | Quyết định còn được truy cập hay không | Có thể cần phản ứng rất nhanh với Leaver hoặc đình chỉ |
-| **Entitlement/role** | Group, project membership, `adminRole` | Cấp chức năng hoặc đặc quyền | Ngắn hơn khi quyền cao/rủi ro lớn |
-| **Thuộc tính phân vùng** | Tenant, region, department | Giới hạn dữ liệu được xem | Phụ thuộc mức nhạy cảm resource và Mover |
-| **Resource security state** | Classification, owner, ACL, sharing | Resource đổi người chịu trách nhiệm hoặc mức nhạy cảm | Kiểm tra đủ mới trước action quan trọng |
-| **Ngữ cảnh xác thực** | `auth_time`, assurance, kết quả step-up | Độ mới của chứng minh danh tính | Chính sách về auth freshness riêng |
-| **Thiết bị** | Managed, compliant, compromised | Có thể thay đổi nhanh khi thiết bị bị sự cố | Gắn khả năng cập nhật posture/risk |
-| **Thông tin hiển thị** | Display name, avatar, locale | Ít liên quan tới quyết định quyền | Có thể cache lâu hơn nếu không dùng cấp quyền |
-| **Workload trust** | Principal enabled, key status, environment | Chặn dịch vụ đã ngừng hoặc bị thu hồi trust | Theo rủi ro API, credential và quyền production |
+| **Lifecycle state** | `employmentStatus`, `disabled`, `contractEnd` | Determines whether access remains allowed | May require very fast response for Leaver or suspension |
+| **Entitlement/role** | Group, project membership, `adminRole` | Grants functions or privileges | Shorter when privilege/risk is high |
+| **Partitioning attributes** | Tenant, region, department | Restricts viewable data | Depends on resource sensitivity and Mover |
+| **Resource security state** | Classification, owner, ACL, sharing | Resource changes accountable party or sensitivity | Check sufficient freshness before critical actions |
+| **Authentication context** | `auth_time`, assurance, step-up result | Freshness of identity proof | Dedicated auth freshness policy |
+| **Device** | Managed, compliant, compromised | Can change rapidly upon device incident | Tied to posture/risk update capabilities |
+| **Display info** | Display name, avatar, locale | Minimal impact on permission decisions | Can cache longer if unused for grants |
+| **Workload trust** | Principal enabled, key status, environment | Blocks retired services or revoked trust | Based on API risk, credentials, and production rights |
 
-**Ngưỡng freshness là lựa chọn chính sách theo rủi ro và năng lực hệ thống**, không có con số chung như “mọi attribute phải dưới 5 phút”.
+**Freshness thresholds are policy choices based on risk and system capability**, not a universal figure like “every attribute under 5 minutes.”
 
-### 4.1. Giá trị ổn định vẫn cần nguồn xác nhận
+### 4.1. Stable Values Still Need Confirmation Sources
 
-Tenant ID hoặc loại resource có thể hiếm khi đổi. Tuy nhiên nếu chúng được dùng để cô lập dữ liệu nhạy cảm, việc “không thấy event thay đổi” chỉ có giá trị khi pipeline sự kiện hoạt động, không mất event và có cơ chế đối soát.
+Tenant IDs or resource types rarely change. Yet when used to isolate sensitive data, “seeing no change event” is valid only if the event pipeline works, loses no events, and has reconciliation.
 
-### 4.2. Attribute dẫn xuất thường có nhiều nguồn
+### 4.2. Derived Attributes Often Have Multiple Sources
 
-`canApprovePayment` có thể được tính từ:
+`canApprovePayment` may be computed from:
 
 - HRIS employment status.
-- Group và role tại IdP/IGA.
-- Approval limit từ hệ thống tài chính.
-- SoD từ lịch sử giao dịch.
-- Authentication context từ phiên hiện tại.
+- Groups and roles in IdP/IGA.
+- Approval limits from the finance system.
+- SoD from transaction history.
+- Authentication context from the current session.
 
-Một kết quả dẫn xuất **không thể tươi hơn nguồn thiết yếu đã cũ**, trừ khi có cơ chế kiểm chứng mới thực sự. Không lấy thời gian tính lại expression làm bằng chứng mọi đầu vào đã được làm mới.
+A derived result **cannot be fresher than a critical stale input**, unless real fresh verification occurred. Never treat expression recomputation time as proof that all inputs were refreshed.
 
-## 5. Luồng dữ liệu qua PIP, PDP và PEP
+## 5. Data Flow Through PIP, PDP, and PEP
 
-Một hệ thống ABAC có thể có:
+An ABAC system can include:
 
-- **PIP (Policy Information Point):** cung cấp attributes có nguồn và metadata xác minh.
-- **PDP (Policy Decision Point):** đánh giá policy với attributes và freshness requirement.
-- **PEP (Policy Enforcement Point):** chặn/cho request tại API hoặc service.
-- **PAP (Policy Administration Point):** quản trị policy, phiên bản, người phê duyệt.
+- **PIP (Policy Information Point):** supplies attributes with provenance and verification metadata.
+- **PDP (Policy Decision Point):** evaluates policies with attributes and freshness requirements.
+- **PEP (Policy Enforcement Point):** blocks/allows requests at APIs or services.
+- **PAP (Policy Administration Point):** governs policies, versions, approvers.
 
 ~~~mermaid
 flowchart LR
@@ -172,26 +172,26 @@ flowchart LR
     API --> DATA[(Protected resource)]
 ~~~
 
-### 5.1. Tin cậy nguồn trước khi tính độ mới
+### 5.1. Trust the Source Before Computing Freshness
 
-PIP nên cho biết:
+The PIP should indicate:
 
-1. **Nguồn:** HRIS, IdP, SaaS, resource store hoặc policy service nào.
-2. **Authority:** nguồn đó có thẩm quyền cho attribute này không.
-3. **Identity/resource key:** có liên kết đúng subject và đúng tenant không.
-4. **Version/thời gian:** thời điểm xác minh, nguồn version và trạng thái pipeline.
-5. **Completeness:** kết quả có đầy đủ hay chỉ một phần.
-6. **Quality:** có lỗi đồng bộ, xung đột hay tài liệu chưa được phân loại không.
+1. **Source:** which HRIS, IdP, SaaS, resource store, or policy service.
+2. **Authority:** whether that source has authority for this attribute.
+3. **Identity/resource key:** bound to the right subject and right tenant.
+4. **Version/timestamps:** verification time, source version, and pipeline health.
+5. **Completeness:** whether results are complete or partial.
+6. **Quality:** whether sync errors, conflicts, or unclassified documents exist.
 
-Một dữ liệu mới nhưng do user tự khai `isAdmin=true` không phải input hợp lệ cho PDP.
+Fresh data that is user-self-asserted `isAdmin=true` is not valid input for the PDP.
 
-### 5.2. PEP vẫn phải enforce từng request
+### 5.2. PEP Must Still Enforce Every Request
 
-Ngay cả khi IdP phát token có claim `department=finance`, API vẫn cần kiểm tra quyền trên **resource cụ thể**. PEP/PDP có thể kết hợp token claims với dữ liệu entitlement được đọc đủ mới, và đảm bảo không có đường bypass qua URL khác, API batch hoặc truy cập trực tiếp backend.
+Even when the IdP issues a token claiming `department=finance`, the API must check permissions on the **specific resource**. PEP/PDP can combine token claims with sufficiently fresh entitlement reads, ensuring no bypass exists via alternate URLs, batch APIs, or direct backend access.
 
-## 6. TTL, Max Age và thời gian sống hiệu lực
+## 6. TTL, Max Age, and Effective Lifetimes
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~text
 attributeAge = decisionAt - lastVerifiedAt
@@ -199,89 +199,89 @@ attributeAge = decisionAt - lastVerifiedAt
 attributeFresh =
     trustedSource
     AND attributeAge <= policy.maxAllowedAge
-    AND sourceVersion/epoch chưa bị invalidate
-    AND không có trạng thái xung đột quan trọng
+    AND sourceVersion/epoch not invalidated
+    AND no significant conflicting state
 ~~~
 
-Đây là mô hình **khái niệm**. Trong thực tế, phải xét cách chứng minh lần kiểm chứng, eventual consistency, thời điểm hiệu lực, phiên bản dữ liệu và các trường hợp nguồn không khả dụng.
+This is a **conceptual** model. In practice, account for how verification is proven, eventual consistency, effective times, data versions, and source unavailability.
 
-### 6.1. Max age khác cache TTL
+### 6.1. Max Age Differs from Cache TTL
 
-- **Cache TTL:** thời gian lưu/bỏ một entry trong cache.
-- **Maximum acceptable attribute age:** độ cũ tối đa mà policy cho phép dùng để ra quyết định.
-- **Token lifetime:** thời gian token được chấp nhận theo `exp` và các điều kiện khác.
-- **Entitlement validity window:** thời hạn nghiệp vụ một grant có hiệu lực.
+- **Cache TTL:** how long an entry is kept/evicted in cache.
+- **Maximum acceptable attribute age:** maximum age policy permits for making decisions.
+- **Token lifetime:** how long a token is accepted per `exp` and related conditions.
+- **Entitlement validity window:** business timeframe during which a grant is effective.
 
-Các khoảng thời gian này **không đồng nhất**. Cache vừa được nạp từ bản ghi stale vẫn stale. Token còn hạn không đảm bảo entitlement còn hợp lệ.
+These durations are **not identical**. A cache freshly populated from a stale record is still stale. An unexpired token does not guarantee the entitlement remains valid.
 
-### 6.2. Một policy có thể chọn nhiều ngưỡng
+### 6.2. One Policy Can Choose Multiple Thresholds
 
-Ví dụ hoàn toàn minh họa:
+Purely illustrative example:
 
-| Action | Yêu cầu về freshness |
+| Action | Freshness Requirement |
 |---|---|
-| Xem bản tin công ty | Trạng thái user đủ mới theo policy cơ sở |
-| Xem hồ sơ khách hàng | Department/tenant và account status không vượt hạn dành cho dữ liệu khách hàng |
-| Export toàn bộ khách hàng | Entitlement, tenant, data classification và assurance phải mới hơn/được kiểm tra thêm |
-| Phê duyệt giao dịch | Role, approval limit, SoD và tài nguyên phải được đánh giá gần thời điểm hành động |
-| Sửa IAM policy production | Trạng thái account, role đặc quyền, approval và step-up được kiểm tra chặt chẽ |
+| View company newsletter | User state sufficiently fresh per baseline policy |
+| View customer file | Department/tenant and account status within customer-data age limit |
+| Export all customers | Entitlement, tenant, data classification, and assurance fresher/additionally checked |
+| Approve transaction | Role, approval limit, SoD, and resource evaluated close to action time |
+| Edit production IAM policy | Account status, privileged role, approval, and step-up strictly checked |
 
-Ví dụ một tổ chức có thể chọn kiểm chứng quyền đặc biệt trong vài phút nhưng thông tin hiển thị trong nhiều giờ. Các số liệu phải đến từ SLA/SLO và mô hình rủi ro thực tế, không sao chép máy móc sang production.
+For example, an organization may verify high-privilege permissions within minutes while caching display info for hours. Numbers must come from actual SLAs/SLOs and risk models, never copied blindly into production.
 
-### 6.3. Quyết định có hạn dùng
+### 6.3. Decisions Have Expiration Too
 
-Một decision được PDP cache cũng là một đối tượng có **freshness**. Nếu cấp `PERMIT` lúc 09:00 và role bị thu hồi lúc 09:02, ứng dụng không nên tái sử dụng vô điều kiện kết quả cũ đến 10:00 cho hành động nhạy cảm.
+A decision cached by the PDP is also an object with **freshness**. If `PERMIT` was issued at 09:00 and the role is revoked at 09:02, the application must not unconditionally reuse the stale result until 10:00 for sensitive actions.
 
-Nếu cache authorization decisions, cần định nghĩa **cache key** chứa đúng principal, resource, action, tenant, policy version và những điều kiện ảnh hưởng đến kết quả; invalidate khi role/ACL/policy thay đổi.
+If caching authorization decisions, define a **cache key** containing the exact principal, resource, action, tenant, policy version, and decision-affecting conditions; invalidate when roles/ACLs/policies change.
 
-## 7. Các cơ chế làm mới thuộc tính
+## 7. Mechanisms for Refreshing Attributes
 
-Có nhiều cách truyền trạng thái từ nguồn tới PIP/PDP/PEP:
+There are multiple ways to propagate state from sources to PIP/PDP/PEP:
 
-| Cơ chế | Điểm mạnh | Giới hạn |
+| Mechanism | Strengths | Limitations |
 |---|---|---|
-| **Request-time fetch** | Có thể lấy dữ liệu mới khi ra quyết định | Tăng latency và phụ thuộc nguồn |
-| **TTL cache** | Giảm số request và tải nguồn | Có cửa sổ stale theo TTL/độ trễ nguồn |
-| **Event-driven invalidation** | Phản ứng nhanh với thay đổi | Event có thể mất, trễ hoặc sai thứ tự |
-| **Polling/batch synchronization** | Đơn giản và dễ vận hành | Độ trễ giữa các lần chạy |
-| **CDC / change stream** | Theo thay đổi dữ liệu có thứ tự theo nguồn | Cần kiểm soát offset, lag, replay |
-| **SCIM provisioning** | Đồng bộ User/Group đến ứng dụng hỗ trợ | Không mặc định quản lý mọi role, token hoặc session |
-| **Token refresh** | Cấp claims mới theo hợp đồng issuer | Không chứng minh nguồn claims đã mới |
-| **Periodic reconciliation** | Phát hiện drift/mất event/account mồ côi | Có độ trễ, cần inventory và owner |
+| **Request-time fetch** | Can obtain fresh data at decision time | Increases latency and source dependency |
+| **TTL cache** | Cuts request count and source load | Stale window bound by TTL/source lag |
+| **Event-driven invalidation** | Reacts rapidly to changes | Events can be lost, delayed, or out of order |
+| **Polling/batch synchronization** | Simple and easy to operate | Latency between runs |
+| **CDC / change stream** | Follows data changes ordered per source | Requires managing offsets, lag, replay |
+| **SCIM provisioning** | Syncs Users/Groups to supporting apps | Does not automatically manage all roles, tokens, or sessions |
+| **Token refresh** | Issues fresh claims per issuer contract | Does not prove claim source itself was fresh |
+| **Periodic reconciliation** | Detects drift/missed events/orphaned accounts | Has lag, needs inventory and owners |
 
-Chiến lược thường là **kết hợp**: event để phản ứng nhanh, request-time verification cho quyền đặc biệt, cache có TTL để đạt hiệu năng, reconciliation để phát hiện sai lệch.
+Typical strategies are **hybrids**: events for fast response, request-time verification for special privileges, TTL caches for performance, and reconciliation to catch drift.
 
-### 7.1. Event-driven không có nghĩa nhất quán tức thời
+### 7.1. Event-Driven Does Not Mean Instant Consistency
 
-Ví dụ:
+Example:
 
 ~~~text
-09:00 HRIS chốt Mover
-09:00:02 Event được publish
-09:00:04 Consumer nhận event
-09:00:05 IAM lưu giá trị mới
-09:00:08 Cache PDP bị invalidated
-09:00:15 SaaS SCIM cập nhật group
-09:00:20 API tại SaaS đã dùng policy mới
+09:00 HRIS finalizes Mover
+09:00:02 Event published
+09:00:04 Consumer receives event
+09:00:05 IAM stores new value
+09:00:08 PDP cache invalidated
+09:00:15 SaaS SCIM updates group
+09:00:20 SaaS API now uses new policy
 ~~~
 
-Các mốc minh họa cho một pipeline; không phải cam kết của SCIM hay IdP. Ở 09:06, nội bộ đã đổi group nhưng SaaS có thể vẫn dùng role cũ. Cần đo **thời điểm quyền hiệu lực tại đích**, không chỉ lúc nhận event.
+These timestamps illustrate one pipeline; they are not a guarantee of SCIM or IdPs. At 09:06, internal groups changed yet SaaS may still use the old role. Measure **when permissions take effect at the target**, not only when the event was received.
 
-### 7.2. Cache refresh theo yêu cầu
+### 7.2. On-Demand Cache Refresh
 
-Một số API có thể:
+Some APIs can:
 
-1. Nhận request.
-2. Kiểm tra cache age và source version.
-3. Nếu dữ liệu quá cũ, yêu cầu PIP refresh từ nguồn đáng tin.
-4. Chỉ quyết định sau khi có bằng chứng đủ mới hoặc xử lý stale theo policy.
-5. Ghi log lý do/phiên bản quyết định.
+1. Receive a request.
+2. Check cache age and source version.
+3. If data is too stale, ask PIP to refresh from a trusted source.
+4. Decide only after sufficiently fresh evidence exists, or handle staleness per policy.
+5. Log decision reason/version.
 
-Cần giới hạn tần suất refresh, tránh cache stampede và timeout dây chuyền khi lượng request lớn.
+Rate-limit refreshes and guard against cache stampedes and cascading timeouts under high request load.
 
-## 8. JWT, SSO và vấn đề claims cũ
+## 8. JWT, SSO, and Stale Claims
 
-Một IdP có thể phát access token dạng JWT chứa:
+An IdP may issue a JWT access token containing:
 
 ~~~json
 {
@@ -296,40 +296,40 @@ Một IdP có thể phát access token dạng JWT chứa:
 }
 ~~~
 
-Claims chỉ là **ví dụ**, không mặc định có mặt trong tất cả access token. Token cần được Resource Server xác minh signature, issuer, audience, thời hạn và type theo hợp đồng.
+Claims are **examples**, not guaranteed to exist in every access token. Resource Servers must validate signature, issuer, audience, expiration, and token type per contract.
 
-### 8.1. Chữ ký hợp lệ nhưng entitlement đã đổi
+### 8.1. Valid Signature Yet Changed Entitlements
 
-Khi user Mover, token cũ vẫn có thể chứa `region=HN` đến khi hết hạn. API chỉ tin token mà không kiểm tra trạng thái mới có thể giữ quyền ngoài chính sách.
+When a user undergoes a Mover, an old token may still contain `region=HN` until expiration. An API trusting only the token without checking current state can preserve access against policy.
 
-Không nên nhầm:
+Do not confuse:
 
-- **JWT signature validity:** thông tin do issuer phát hành, chưa bị sửa trái phép.
-- **Token validity:** token còn hợp lệ theo điều kiện của issuer/RS.
-- **Attribute freshness:** các claim có còn phản ánh trạng thái phù hợp tại thời điểm request?
-- **Authorization correctness:** user có quyền trên resource/action cụ thể không?
+- **JWT signature validity:** issued by the issuer and unmodified in transit.
+- **Token validity:** token still valid per issuer/RS conditions.
+- **Attribute freshness:** do claims still reflect appropriate state at request time?
+- **Authorization correctness:** does the user have permission on the specific resource/action?
 
-Bốn điều này khác nhau.
+These four are distinct.
 
-### 8.2. `iat` không chứng minh claim mới
+### 8.2. `iat` Does Not Prove Fresh Claims
 
-Nếu AS vừa phát token lúc 09:30 nhưng `department` được lấy từ directory cache cũ lúc 08:00, `iat=09:30` không chứng minh department mới. Cần biết **dòng dữ liệu lấy thuộc tính** và hạn làm mới ở nguồn.
+If the AS issues a token at 09:30 yet pulls `department` from an 08:00 directory cache, `iat=09:30` does not prove `department` is fresh. Know the **attribute retrieval lineage** and refresh limits at the source.
 
-### 8.3. `auth_time` không phải freshness của HR attributes
+### 8.3. `auth_time` Is Not HR Attribute Freshness
 
-Trong OIDC, `auth_time` là thông tin thời điểm xác thực người dùng theo giao thức. Nó có thể giúp chính sách step-up kiểm tra **độ mới của authentication**, nhưng không chứng minh `employmentStatus`, `manager`, `region` hoặc `approvalLimit` đã được xác minh gần đây.
+In OIDC, `auth_time` reports when the user authenticated per protocol. It helps step-up policies check **authentication freshness**, yet does not prove `employmentStatus`, `manager`, `region`, or `approvalLimit` were recently verified.
 
-**Yêu cầu user nhập MFA thêm một lần không tự làm mới department bị stale.** Hai bài toán cần hai cơ chế kiểm tra khác nhau.
+**Prompting the user for MFA again does not automatically refresh a stale department.** The two problems require two separate checks.
 
-### 8.4. Introspection và revocation có thể hỗ trợ nhưng không đủ tự động
+### 8.4. Introspection and Revocation Help Yet Are Not Automatic Fixes
 
-Token introspection có thể giúp RS kiểm tra trạng thái token qua AS nếu triển khai. Nhưng `active=true` không tự chứng minh mọi entitlement hoặc resource attribute mới nhất; semantics phụ thuộc issuer và cách AS cập nhật nguồn.
+Token introspection lets an RS check token status with the AS where implemented. Yet `active=true` does not prove every entitlement or resource attribute is current; semantics depend on the issuer and how the AS updates its sources.
 
-JWT offline validation và introspection có trade-off về latency, độ trễ revocation, cache và tính sẵn sàng. Chọn theo **nguy cơ của tài nguyên** và hợp đồng giữa AS/RS.
+Offline JWT validation vs. introspection carries trade-offs across latency, revocation lag, caching, and availability. Choose per **resource risk** and AS/RS contract.
 
-## 9. SCIM, IdP và freshness trong vòng đời danh tính
+## 9. SCIM, IdP, and Freshness in Identity Lifecycle
 
-Một pipeline thường gặp:
+A common pipeline:
 
 ~~~mermaid
 sequenceDiagram
@@ -338,144 +338,144 @@ sequenceDiagram
     participant SCIM as SCIM Connector
     participant SaaS as SaaS target
     participant API as Resource API / PDP
-    HR->>IAM: Mover/Leaver với identity ID và effectiveAt
-    IAM->>IAM: Cập nhật trạng thái và policy
-    IAM->>SCIM: Yêu cầu đồng bộ User/Group
-    SCIM->>SaaS: PATCH User/Group theo hợp đồng
-    SaaS-->>SCIM: Response kỹ thuật
-    SCIM->>SaaS: GET/readback trạng thái đích
-    SaaS-->>SCIM: Trạng thái User/Group quan sát được
-    IAM->>API: Invalidate / cập nhật entitlement theo kiến trúc
-    API->>API: Kiểm tra freshness và quyền thực tế
+    HR->>IAM: Mover/Leaver with identity ID and effectiveAt
+    IAM->>IAM: Update state and policy
+    IAM->>SCIM: Request User/Group sync
+    SCIM->>SaaS: PATCH User/Group per contract
+    SaaS-->>SCIM: Technical response
+    SCIM->>SaaS: GET/readback target state
+    SaaS-->>SCIM: Observed User/Group state
+    IAM->>API: Invalidate / update entitlements per architecture
+    API->>API: Check freshness and actual permissions
 ~~~
 
-SCIM hỗ trợ provisioning User/Group và membership, nhưng **không tự bảo đảm hủy session, token, API key, role local, hoặc mọi quyết định authorization runtime**.
+SCIM supports User/Group and membership provisioning, yet **does not automatically ensure cancellation of sessions, tokens, API keys, local roles, or runtime authorization decisions**.
 
-### 9.1. `meta.lastModified` trong SCIM có nghĩa gì?
+### 9.1. What Does `meta.lastModified` in SCIM Mean?
 
-`meta.lastModified` (nếu được provider hỗ trợ và cung cấp) mô tả metadata cập nhật resource ở provider theo hợp đồng. Nó không mặc nhiên là:
+`meta.lastModified` (if supported and provided by the provider) describes resource update metadata at the provider per contract. It does not automatically mean:
 
-- Lúc HRIS xác minh employee status.
-- Lúc một grant local ở SaaS bị thu hồi.
-- Lúc người dùng mất session.
-- Lúc API đã áp dụng policy mới.
+- When HRIS verified employee status.
+- When a local grant in SaaS was revoked.
+- When the user lost their session.
+- When the API applied the new policy.
 
-Muốn kết luận hiệu lực, cần đối chiếu với **desired state và quyền thực tế tại target**.
+To confirm effectiveness, compare against **desired state and actual permissions at the target**.
 
-### 9.2. IdP disable không chứng minh SaaS hết quyền
+### 9.2. IdP Disable Does Not Prove SaaS Access Ended
 
-Khi Leaver, IdP có thể chặn xác thực mới; nhưng SaaS giữ phiên cũ hoặc local password riêng. Freshness của trạng thái `active=false` tại IdP không thay cho **readback** của account, session và entitlement tại SaaS.
+On Leaver, the IdP can block new authentications; yet SaaS may keep old sessions or separate local passwords. Freshness of `active=false` at the IdP does not substitute for **readback** of accounts, sessions, and entitlements at SaaS.
 
-## 10. Joiner: kiểm tra dữ liệu đủ mới trước khi cấp quyền
+## 10. Joiner: Verifying Sufficiently Fresh Data Before Granting Access
 
-Joiner tạo danh tính và cấp account/quyền theo nguồn có thẩm quyền.
+Joiner creates identities and provisions accounts/permissions from authoritative sources.
 
-Các vấn đề freshness cần xét:
+Freshness issues to consider:
 
-1. HRIS đã xác minh người mới, loại hợp đồng và **ngày bắt đầu hiệu lực**?
-2. Dữ liệu department, manager, cost center và location có phải bản chính thức hiện tại?
-3. Có event onboarding mới hơn đang chờ áp dụng?
-4. IdP/group dynamic đã dựa trên dữ liệu đúng phiên bản?
-5. SCIM target đã nhận account và membership chưa?
-6. Account được chuẩn bị trước ngày bắt đầu có bị cho truy cập **trước effectiveAt**?
-7. Quyền nhạy cảm có approval/owner và thời hạn rõ ràng?
-8. Readback target cho thấy đúng role/resource scope?
+1. Did HRIS confirm the new hire, contract type, and **effective start date**?
+2. Are department, manager, cost center, and location from the official current record?
+3. Is there a newer onboarding event waiting to be applied?
+4. Were IdP/dynamic groups based on the right data version?
+5. Has the SCIM target received the account and memberships?
+6. Could a pre-provisioned account grant access **before `effectiveAt`**?
+7. Do sensitive permissions have clear approval/owners and expirations?
+8. Does target readback show accurate role/resource scope?
 
-### 10.1. Ví dụ cấp quyền quá sớm
+### 10.1. Early-Grant Example
 
-HRIS dự kiến An bắt đầu 01/12, nhưng connector tạo và kích hoạt account từ 23/11. Nếu PDP chỉ kiểm tra `employmentStatus=PRE_HIRE` hoặc dữ liệu thiếu ngày hiệu lực mà vẫn cho phép, An có thể truy cập trước thời điểm được phép.
+HRIS schedules An to start 01/12, yet a connector creates and activates the account on 23/11. If the PDP checks only `employmentStatus=PRE_HIRE` or missing-date data still permits access, An can access prematurely.
 
-Chính sách có thể yêu cầu `now >= employmentStartAt` với timezone/nguồn phù hợp, cộng điều kiện approval và account status, không chỉ tin “account đã tồn tại”.
+Policy can require `now >= employmentStartAt` with appropriate timezone/source, plus approval and account-status conditions—never trusting “account exists” alone.
 
-### 10.2. Ghi nhận nguồn cho mỗi quyết định cấp quyền
+### 10.2. Recording Provenance for Each Provisioning Decision
 
-Một grant Joiner có thể được gắn với `sourceVersion`, `policyVersion`, thời điểm kiểm chứng và người phê duyệt. Khi HRIS thay đổi thông tin trước ngày vào làm, workflow có căn cứ để tính lại desired state.
+A Joiner grant can record `sourceVersion`, `policyVersion`, verification timestamp, and approver. When HRIS updates details before start date, the workflow has the basis to recompute desired state.
 
-## 11. Mover: thuộc tính cũ là nguồn quyền truy cập tồn dư
+## 11. Mover: Stale Attributes Are a Source of Residual Access
 
-Mover gồm đổi role, phòng ban, project, chi nhánh, manager hoặc trách nhiệm đặc quyền. Đây là tình huống kinh điển của ABAC stale attributes.
+Mover covers changing roles, departments, projects, branches, managers, or privileged duties. This is the classic scenario for ABAC stale attributes.
 
-Ví dụ:
+Example:
 
-| Thuộc tính | Trước Mover | Sau Mover | Nguy cơ nếu stale |
+| Attribute | Before Mover | After Mover | Risk If Stale |
 |---|---|---|---|
-| Employment status | ACTIVE | ACTIVE | Không phát hiện chỉ qua trạng thái active |
-| Department | Finance | Operations | Vẫn đọc tài liệu Finance |
-| Region | HN | DN | Truy cập dữ liệu chi nhánh cũ |
-| Approver entitlement | Có | Không | Vẫn duyệt thanh toán |
-| Project membership | Project A | Project B | Giữ quyền repo/ticket A |
-| Assurance requirement | Phương thức cơ sở | Cần chống phishing cho vai trò mới | Quyền mới dùng authentication chưa đạt |
+| Employment status | ACTIVE | ACTIVE | Undetected if checking active state alone |
+| Department | Finance | Operations | Continues reading Finance documents |
+| Region | HN | DN | Accesses old branch data |
+| Approver entitlement | Yes | No | Continues approving payments |
+| Project membership | Project A | Project B | Keeps Project A repo/ticket rights |
+| Assurance requirement | Baseline method | Phishing-resistant needed for new role | New rights used with insufficient auth |
 
-### 11.1. Thu hồi trước hoặc đồng thời với cấp mới
+### 11.1. Revoke Before or Simultaneously with New Grants
 
-Khi Mover có quyền nhạy cảm, chiến lược nên tránh kéo dài quyền cũ trong lúc chờ hệ thống mới:
+When a Mover involves sensitive permissions, avoid prolonging old rights while waiting for new systems:
 
-1. Tính trạng thái quyền kỳ vọng từ dữ liệu nguồn đã được xác nhận.
-2. Đặt thời điểm hiệu lực và giới hạn overlap nếu cần bàn giao.
-3. Thu hồi những grants không còn hợp lệ.
-4. Cấp quyền mới có approval.
-5. Invalidate/refresh caches, authorization decisions hoặc tokens theo khả năng.
-6. Kiểm tra direct grants, nested group, local role tại SaaS.
-7. Readback **effective access** trên các resource quan trọng.
+1. Compute expected permissions from confirmed source data.
+2. Set effective times and limit overlap if handover is needed.
+3. Revoke grants no longer valid.
+4. Grant approved new permissions.
+5. Invalidate/refresh caches, authorization decisions, or tokens where capable.
+6. Inspect direct grants, nested groups, local SaaS roles.
+7. Read back **effective access** on critical resources.
 
-Không nên chỉ thêm group mới và cho rằng Mover thành công.
+Do not simply add the new group and treat the Mover as complete.
 
-### 11.2. Claims cũ và resource owner thay đổi
+### 11.2. Stale Claims and Changing Resource Owners
 
-Có hai phía thay đổi:
+Two sides can change:
 
-- **Subject changed:** An đổi phòng ban.
-- **Resource changed:** tài liệu đổi owner/classification hoặc dự án chuyển tenant.
+- **Subject changed:** An changes departments.
+- **Resource changed:** document changes owner/classification or project changes tenants.
 
-Nếu PDP chỉ làm mới subject attributes, nó vẫn có thể cho phép dựa trên **resource attributes cũ**. Cả hai phía phải được xem xét theo policy.
+If the PDP refreshes only subject attributes, it can still permit based on **stale resource attributes**. Both sides must be evaluated per policy.
 
-### 11.3. Cửa sổ bàn giao
+### 11.3. Handover Windows
 
-Nếu tổ chức cho An giữ quyền cả hai phòng trong một tuần để bàn giao, đây là **ngoại lệ có chủ ý** cần owner, approval, resource scope, `validUntil` và cơ chế tự thu hồi. Không gọi đó là dữ liệu “đủ mới” để che đậy một quyền tồn dư không được duyệt.
+If the organization allows An to keep access to both units for one week for handover, that is an **intentional exception** needing an owner, approval, resource scope, `validUntil`, and automatic revocation. Never call it “fresh enough” data to mask unapproved residual access.
 
-## 12. Leaver: độ trễ freshness có thể giữ đường truy cập
+## 12. Leaver: Freshness Lag Can Keep Access Paths Open
 
-Một nhân viên nghỉ việc lúc 17:00. Nếu PIP chỉ làm mới `employmentStatus` sau 60 phút, API có thể thấy user `ACTIVE` trong khoảng này.
+An employee leaves at 17:00. If the PIP refreshes `employmentStatus` only every 60 minutes, the API can see the user as `ACTIVE` during that window.
 
-Leaver cần phân biệt:
+Leaver must distinguish:
 
-- **Thời điểm quyền phải hết:** `effectiveAt`.
-- **Thời điểm nguồn ghi nhận:** `sourceChangedAt`.
-- **Thời điểm các hệ thống nhận event:** `receivedAt`.
-- **Thời điểm policy và target thật sự chặn quyền:** `effectiveRevocationAt`.
-- **Thời điểm đã kiểm chứng:** `verifiedAt`.
+- **When rights must end:** `effectiveAt`.
+- **When source recorded it:** `sourceChangedAt`.
+- **When systems received the event:** `receivedAt`.
+- **When policy and targets actually blocked access:** `effectiveRevocationAt`.
+- **When verified:** `verifiedAt`.
 
-Không lấy `receivedAt` hoặc thời điểm HTTP 200 thay cho bằng chứng quyền đã biến mất.
+Never use `receivedAt` or HTTP 200 timestamps as proof permissions disappeared.
 
-### 12.1. Các lớp cần phối hợp
+### 12.1. Layers That Must Coordinate
 
-1. HRIS/nguồn có thẩm quyền xác nhận Leaver và ngày hiệu lực.
-2. IdP chặn xác thực mới theo thời điểm.
-3. IAM/SCIM cập nhật User/Group và entitlements tại ứng dụng đích.
-4. API/PDP kiểm tra trạng thái identity/role đủ mới, đặc biệt với quyền cao.
-5. Session, access/refresh tokens, local login và API keys được xử lý theo cơ chế từng hệ thống.
-6. Reconciliation kiểm tra quyền tồn dư và sự kiện chưa cập nhật.
-7. Audit lưu kết quả từng target: `VERIFIED`, `PARTIAL`, `ESCALATED`.
+1. HRIS/authoritative source confirms Leaver and effective date.
+2. IdP blocks new authentications at effective time.
+3. IAM/SCIM updates Users/Groups and entitlements at target apps.
+4. API/PDP checks sufficiently fresh identity/role status, especially for high privileges.
+5. Sessions, access/refresh tokens, local logins, and API keys are handled per each system's mechanism.
+6. Reconciliation checks for residual access and missed updates.
+7. Audits store per-target results: `VERIFIED`, `PARTIAL`, `ESCALATED`.
 
-### 12.2. Thời hạn token không bảo đảm Leaver SLA
+### 12.2. Token Lifetime Does Not Guarantee Leaver SLA
 
-Một access token JWT còn `exp` hợp lệ có thể vẫn được API chấp nhận sau khi user Leaver, nếu API không có kiểm tra trạng thái hoặc revocation phù hợp. Nếu tổ chức cần chặn sớm hơn thời gian token hết hạn, phải có kiến trúc để đạt yêu cầu đó; không mặc định rằng IdP disable sẽ thu hồi tức thì mọi token.
+A JWT access token with a valid `exp` can still be accepted by APIs after a user Leavers unless APIs enforce appropriate status checks or revocation. If the organization requires blocking access faster than token expiration, the architecture must support it; never assume IdP disable immediately revokes all tokens.
 
-### 12.3. Lỗi lớn: sự kiện cũ bật lại quyền
+### 12.3. Major Bug: Stale Event Re-Enables Access
 
-Một event Mover cũ đến sau Leaver có thể cập nhật `active=true` hoặc role cũ. Connector phải kiểm tra **lifecycle version, effectiveAt và trạng thái nguồn hiện hành**, không sử dụng thứ tự nhận message làm thứ tự đúng tuyệt đối.
+An old Mover event arriving after a Leaver could set `active=true` or restore an old role. Connectors must check **lifecycle version, effectiveAt, and current source state**, never treating message arrival order as absolute truth order.
 
-## 13. Thiết kế chính sách freshness an toàn
+## 13. Designing Safe Freshness Policies
 
-Một policy có thể diễn đạt các yêu cầu:
+A policy can state requirements such as:
 
-- Subject account phải active theo nguồn phù hợp.
-- Department/region được xác minh không vượt ngưỡng cho phép.
-- Resource tenant/classification được đọc ở phiên bản hợp lệ.
-- Quyền đặc quyền phải chưa hết hạn và được duyệt.
-- Authentication assurance/độ mới phiên đạt điều kiện riêng khi action nhạy cảm.
+- Subject account must be active per an appropriate source.
+- Department/region verified within allowed threshold.
+- Resource tenant/classification read at a valid version.
+- Privileged rights unexpired and approved.
+- Authentication assurance/session freshness meets separate rules for sensitive actions.
 
-Ví dụ **cấu hình minh họa, không phải schema của một sản phẩm**:
+**Illustrative configuration example, not a specific product's schema**:
 
 ~~~yaml
 policyId: finance-document-access
@@ -499,25 +499,25 @@ onMissingRequiredAttribute: DENY
 onConflictingVersions: DENY_AND_ESCALATE
 ~~~
 
-Các giá trị 120/600/300 **chỉ để minh họa việc có thể dùng ngưỡng khác nhau**, không phải hướng dẫn SLA cho production.
+Values 120/600/300 **only illustrate that different thresholds can be used**, not production SLA guidance.
 
-### 13.1. Bản chất của fail-safe
+### 13.1. Essence of Fail-Safe
 
-Khi một attribute cần thiết để cấp quyền **thiếu, không có nguồn đáng tin, quá cũ hoặc xung đột**, PDP nên phản ánh trạng thái chưa thể đưa ra quyết định tin cậy. PEP đối với tài nguyên được bảo vệ không nên tự coi trường hợp đó là `PERMIT`.
+When a required permission-granting attribute is **missing, lacks a trusted source, is too stale, or conflicts**, the PDP should reflect inability to decide reliably. The PEP protecting the resource should not treat that case as `PERMIT`.
 
-Điều này không đòi mọi tình huống đều trả HTTP 403: lỗi dịch vụ có thể cần mã lỗi thích hợp cho sự cố hệ thống. Quan trọng là **không trả dữ liệu hoặc thực hiện hành động khi căn cứ cho phép chưa đủ**.
+This does not require returning HTTP 403 in all cases: service errors may need appropriate status codes for system faults. What matters is **never returning data or performing actions without sufficient basis**.
 
-### 13.2. Step-up không chữa được thuộc tính stale
+### 13.2. Step-Up Does Not Fix Stale Attributes
 
-Nếu department của user không được xác nhận gần đây, yêu cầu MFA lần nữa **không làm department mới hơn**. Chỉ dùng step-up để giải quyết thiếu độ bảo đảm xác thực; với thiếu freshness của quyền nghiệp vụ, cần nguồn thông tin phù hợp hoặc từ chối/đợi kiểm chứng.
+If a user's department was not recently confirmed, demanding MFA again **does not make department fresher**. Use step-up only to resolve insufficient authentication assurance; for stale business attributes, fetch from an appropriate source or deny/wait for verification.
 
-### 13.3. Trường hợp công khai và ngoại lệ có phê duyệt
+### 13.3. Public Cases and Approved Exceptions
 
-Một tài nguyên public thật sự có thể có chính sách không yêu cầu subject attributes như dữ liệu nhạy cảm. Nhưng public phải là **policy được định nghĩa trước và được phân loại bởi nguồn có thẩm quyền**, không phải hành vi “thấy classification thiếu thì cho public”.
+A genuinely public resource can have a policy not requiring subject attributes like sensitive data. Yet public must be a **predefined policy classified by an authoritative source**, never a fallback saying “if classification missing, treat as public.”
 
-Ngoại lệ quyền tạm nên có phạm vi, owner, lý do, thời điểm hết và audit; không được dùng exception vô hạn để bỏ freshness.
+Temporary access exceptions need scope, owner, reason, expiration timestamp, and audit; never use indefinite exceptions to bypass freshness.
 
-## 14. Pseudocode cho quyết định ABAC có kiểm tra độ mới
+## 14. Pseudocode for ABAC Decisions with Freshness Checks
 
 ~~~text
 function authorize(request):
@@ -562,11 +562,11 @@ function authorize(request):
     return PERMIT_WITH_DECISION_METADATA
 ~~~
 
-Đây là **pseudocode**, không tự giải quyết distributed transactions, cache invalidation, retries hoặc latency. Triển khai thực cần thêm bảo vệ TOCTOU, policy version và điều kiện resource state phù hợp với action.
+This is **pseudocode**; it does not automatically solve distributed transactions, cache invalidation, retries, or latency. Real implementations must add TOCTOU protections, policy versioning, and action-appropriate resource state checks.
 
-### 14.1. Không cho phép PIP trả dữ liệu không rõ nguồn
+### 14.1. Never Allow PIP to Return Unsourced Data
 
-Một attribute record minh họa:
+An illustrative attribute record:
 
 ~~~json
 {
@@ -583,95 +583,95 @@ Một attribute record minh họa:
 }
 ~~~
 
-Mẫu này không phải schema chuẩn ABAC. Việc dùng `lastVerifiedAt` phải gắn với **quy trình thực sự xác minh với nguồn có thẩm quyền**, không được tự đặt thành `now` mỗi khi chuyển bản ghi qua một service.
+This sample is not a standard ABAC schema. Using `lastVerifiedAt` must tie to a **genuine verification process against an authoritative source**, never blindly resetting it to `now` whenever a record passes through a service.
 
-### 14.2. Ví dụ policy test
+### 14.2. Policy Test Examples
 
 ~~~text
-Case 1: department vừa được xác minh, tenant đúng, role hợp lệ
-    => PERMIT theo policy
+Case 1: department recently verified, right tenant, valid role
+    => PERMIT per policy
 
-Case 2: department cũ hơn maxAge, refresh thành công và không còn quyền
+Case 2: department older than maxAge, refresh succeeds and access revoked
     => DENY
 
-Case 3: department quá cũ, nguồn HRIS không truy cập được
-    => DENY/INDETERMINATE, PEP không thực thi action được bảo vệ
+Case 3: department too stale, HRIS source unreachable
+    => DENY/INDETERMINATE, PEP does not execute protected action
 
-Case 4: token mới nhưng nguồn group có lag vượt ngưỡng
-    => Không tự coi group claim đủ mới
+Case 4: newly issued token while group source has lag beyond threshold
+    => Do not assume group claims are fresh enough
 
-Case 5: resource vừa bị nâng classification lên restricted
-    => Quyết định cũ không còn được tái sử dụng
+Case 5: resource classification just raised to restricted
+    => Previous cached decision no longer reusable
 ~~~
 
-## 15. Đồng bộ, phiên bản sự kiện và xử lý sai thứ tự
+## 15. Synchronization, Event Versioning, and Out-of-Order Handling
 
-Trong hệ thống phân tán, **thời gian nhận message không quyết định đâu là trạng thái mới nhất**.
+In distributed systems, **message arrival time does not determine the latest state**.
 
 ~~~mermaid
 flowchart TD
-    A[HRIS phát sự kiện version 101: Mover] --> Q[Message queue]
-    B[HRIS phát sự kiện version 102: Leaver] --> Q
-    Q --> C[Consumer nhận version 102 trước]
-    C --> D[Cập nhật trạng thái TERMINATED]
-    Q --> E[Consumer nhận version 101 muộn]
-    E --> F{Event version mới hơn trạng thái đã áp dụng?}
-    F -- Không --> G[Bỏ sự kiện cũ và ghi audit]
-    F -- Có --> H[Áp dụng nếu qua policy]
+    A[HRIS emits event version 101: Mover] --> Q[Message queue]
+    B[HRIS emits event version 102: Leaver] --> Q
+    Q --> C[Consumer receives version 102 first]
+    C --> D[Updates status TERMINATED]
+    Q --> E[Consumer receives version 101 late]
+    E --> F{Event version newer than applied state?}
+    F -- No --> G[Discard stale event and audit]
+    F -- Yes --> H[Apply if policy passes]
     D --> I[PIP / PDP invalidation]
     G --> I
 ~~~
 
-### 15.1. Lifecycle version và nguồn authoritative
+### 15.1. Lifecycle Versioning and Authoritative Source
 
-Cần thiết kế:
+Design:
 
-- Event ID để deduplicate.
-- Subject/resource ID ổn định và đúng tenant.
-- Version/sequence từ nguồn có thẩm quyền hoặc logic so sánh được quy định.
-- `effectiveAt` và trạng thái hiện hành.
-- Quy tắc xử lý khi nhiều nguồn xung đột.
-- Retry không làm bật lại quyền cũ.
-- Reconciliation định kỳ để sửa drift.
+- Event ID for deduplication.
+- Stable subject/resource IDs and accurate tenant.
+- Authoritative version/sequence or defined comparison logic.
+- `effectiveAt` and current state.
+- Conflict resolution rules across multiple sources.
+- Retries that do not re-enable old permissions.
+- Periodic reconciliation to fix drift.
 
-Chỉ lưu `receivedAt` không đủ để xử lý mọi trường hợp replay.
+Storing only `receivedAt` is insufficient for handling all replay cases.
 
-### 15.2. Đồng bộ đa vùng và read-after-write
+### 15.2. Multi-Region Sync and Read-After-Write
 
-Một cập nhật có thể được ghi vào primary nhưng read replica chưa phản ánh ngay. Nếu action rủi ro cao yêu cầu trạng thái mới, PDP có thể cần **đọc từ nguồn có mức nhất quán phù hợp hoặc dùng version watermark**, thay vì lặp đi lặp lại truy vấn vào replica cũ.
+An update may be committed to a primary while read replicas lag behind. If high-risk actions require fresh state, the PDP may need to **read from a source with sufficient consistency guarantees or use a version watermark**, rather than repeatedly querying stale replicas.
 
-Cần phân biệt độ mới của PIP cache và độ trễ của **nguồn mà PIP đang đọc**.
+Distinguish PIP cache freshness from the replication lag of the **source the PIP reads from**.
 
-### 15.3. Invalidation có thể đến trước data update
+### 15.3. Invalidation May Arrive Before Data Update
 
-Nếu event yêu cầu invalidate cache đến trước khi database/policy source cập nhật, một lần refresh quá sớm có thể nạp lại giá trị cũ. Có thể cần version checks, retry sau khi nguồn đạt expected version hoặc cơ chế đồng bộ có bảo đảm thứ tự thích hợp.
+If a cache-invalidation event arrives before the database/policy source finishes updating, a premature refresh can reload the old value. Version checks, retries until source reaches expected version, or ordered synchronization mechanisms may be needed.
 
-## 16. Freshness của resource attributes và lỗi TOCTOU
+## 16. Freshness of Resource Attributes and TOCTOU Bugs
 
-Một tài liệu `DOC-200` được phân loại `internal` lúc 10:00, nhưng lúc 10:01 nhóm bảo mật nâng lên `restricted`. Một request export chạy lúc 10:02 có thể bị cho phép sai nếu API dùng classification cache cũ.
+Document `DOC-200` is classified `internal` at 10:00, and at 10:01 the security team upgrades it to `restricted`. An export request at 10:02 can be wrongly allowed if the API uses a stale classification cache.
 
-Các thuộc tính resource thường thay đổi:
+Resource attributes that frequently change:
 
 - Owner/access owner.
 - Tenant/project/workspace.
-- Classification hoặc retention flags.
+- Classification or retention flags.
 - Approval workflow state.
 - `locked`, `archived`, `deleted`.
-- ACL/share links và parent folder.
-- Hạn mức thanh toán hoặc trạng thái invoice.
+- ACLs/share links and parent folders.
+- Payment limits or invoice states.
 
-### 16.1. TOCTOU: kiểm tra và thực thi khác thời điểm
+### 16.1. TOCTOU: Check and Execution at Different Times
 
-Một API:
+An API:
 
-1. Đọc invoice đang `DRAFT`.
-2. Kiểm tra user có quyền sửa.
-3. Một worker khác chuyển invoice sang `APPROVED`.
-4. API tiếp tục sửa invoice theo kết quả kiểm tra cũ.
+1. Reads an invoice in `DRAFT`.
+2. Checks user has edit permission.
+3. Another worker transitions the invoice to `APPROVED`.
+4. The API proceeds to edit the invoice using the old check result.
 
-Đó là vấn đề **time-of-check to time-of-use (TOCTOU)**. Freshness chỉ xét `lastVerifiedAt` chưa đủ; action có thể cần optimistic concurrency, transactional conditions hoặc recheck tại thời điểm ghi.
+That is a **time-of-check to time-of-use (TOCTOU)** issue. Checking `lastVerifiedAt` freshness alone is not enough; actions may need optimistic concurrency, transactional conditions, or write-time rechecks.
 
-### 16.2. Java/Spring: ví dụ pattern optimistic version
+### 16.2. Java/Spring: Optimistic Version Pattern Example
 
 ~~~java
 @Entity
@@ -687,9 +687,9 @@ class Invoice {
 }
 ~~~
 
-Khi thao tác sửa, service cần kiểm tra authorization trên invoice hiện hành và bảo đảm transaction/concurrency phù hợp. Trường `@Version` có thể giúp phát hiện cập nhật cạnh tranh khi ORM quản lý đúng, nhưng **không tự thực hiện authorization**, không bảo đảm tenant isolation và không thay việc kiểm tra quyền ở API.
+When modifying, the service must authorize against the current invoice and ensure appropriate transactions/concurrency. `@Version` can detect concurrent updates when properly managed by the ORM, yet **does not perform authorization on its own**, does not guarantee tenant isolation, and does not replace API permission checks.
 
-### 16.3. Truy vấn dữ liệu cần ràng buộc scope
+### 16.3. Data Queries Must Enforce Scope
 
 ~~~sql
 UPDATE invoices
@@ -700,13 +700,13 @@ WHERE id = :invoiceId
   AND version = :expectedVersion;
 ~~~
 
-Đây chỉ là mẫu minh họa một số điều kiện dữ liệu, **không phải toàn bộ policy**: vẫn phải kiểm tra role, hạn mức, SoD, approval và các điều kiện nghiệp vụ trước/in transaction. Hãy xác nhận đúng số hàng được cập nhật.
+This illustrates only certain data conditions, **not the full policy**: roles, limits, SoD, approvals, and business rules still must be checked before/within the transaction. Verify the exact updated row count.
 
-## 17. Multi-tenant và federation: freshness phải gắn đúng namespace
+## 17. Multi-Tenant and Federation: Freshness Must Bind to the Right Namespace
 
-Hai tenant có thể cùng có `sub=123` hoặc account nội bộ tên giống nhau. Một attribute được xác minh cho **issuer A** không tự hợp lệ cho **issuer B**.
+Two tenants may share `sub=123` or identically named internal accounts. An attribute verified for **issuer A** is not automatically valid for **issuer B**.
 
-Khi lưu cache ABAC cần gắn context như:
+When caching ABAC entries, bind context such as:
 
 ~~~text
 Cache key (conceptual):
@@ -715,89 +715,89 @@ Cache key (conceptual):
   tenantId
   resourceId
   attributeName
-  policyVersion / sourceVersion (khi cần)
+  policyVersion / sourceVersion (when needed)
 ~~~
 
-Không nhất thiết dùng mọi trường ở mọi cache, nhưng phải bảo đảm **không va chạm identity, tenant, resource hoặc policy context**. Tránh một cache entry từ tenant A vô tình phục vụ authorization của tenant B.
+Every cache need not include every field, yet designs must guarantee **no collisions across identity, tenant, resource, or policy context**. Prevent a tenant A cache entry from serving tenant B authorization.
 
-### 17.1. Attribute của đối tác
+### 17.1. Partner Attributes
 
-Trong B2B federation, đối tác có thể gửi `department` hoặc `groups`. Tổ chức nhận phải xác định thuộc tính nào đáng tin để ra quyết định trên resource nội bộ.
+In B2B federation, a partner may send `department` or `groups`. The receiving organization must decide which attributes are trusted for decisions on internal resources.
 
-Một claim `groups=["admin"]` được phát **vừa mới** bởi IdP đối tác vẫn không được tự map thành quyền admin nội bộ. **Freshness không thay trust scope và approval.**
+A claim `groups=["admin"]` **freshly** issued by a partner IdP must still never automatically map to internal admin permissions. **Freshness does not replace trust scope and approval.**
 
-### 17.2. Ranh giới tenant của resource
+### 17.2. Resource Tenant Boundaries
 
-Một user có `role=viewer` đúng nhưng `tenantId` stale hoặc ánh xạ sai có thể truy cập dữ liệu khách hàng khác. Với resource dữ liệu nhạy cảm, nên kiểm tra tenant theo nguồn tin cậy ở cả principal và resource tại thời điểm request.
+A user with a valid `role=viewer` whose `tenantId` is stale or mis-mapped can access another customer's data. For sensitive data resources, verify tenant from trusted sources for both principal and resource at request time.
 
-## 18. Tài khoản dịch vụ và workload attributes
+## 18. Service Accounts and Workload Attributes
 
-ABAC không chỉ áp dụng cho nhân viên. Workload có thể dùng các thuộc tính:
+ABAC applies to more than employees. Workloads can use attributes such as:
 
 - Principal/service identity ID.
-- Môi trường `prod` hoặc `staging`.
-- Issuer/subject/audience của workload federation.
-- Trạng thái workload còn hoạt động.
-- Project, namespace, owner kỹ thuật/nghiệp vụ.
-- Certificate/key validity và trạng thái trust.
-- API scopes, resource constraints và approval.
+- `prod` or `staging` environment.
+- Workload federation issuer/subject/audience.
+- Active workload status.
+- Project, namespace, technical/business owner.
+- Certificate/key validity and trust status.
+- API scopes, resource constraints, and approvals.
 
-Ví dụ job `svc-reporting-prod` được phép đọc `report.aggregate.read` của tenant A. Nếu workload chuyển từ staging sang production nhưng PDP dùng attribute `environment=staging` cũ, có thể cấp nhầm quyền hoặc tạo đường bypass.
+For instance, job `svc-reporting-prod` is allowed to read `report.aggregate.read` for tenant A. If the workload moves from staging to production while the PDP uses stale `environment=staging`, wrong grants or bypass paths can arise.
 
-### 18.1. Credential validity khác workload entitlement freshness
+### 18.1. Credential Validity Differs from Workload Entitlement Freshness
 
-Một certificate còn hạn hoặc token client credentials mới phát không chứng minh role/workload trust vừa được phê duyệt vẫn có hiệu lực. Cần kiểm soát credential/trust và quyền tới resource riêng.
+An unexpired certificate or newly issued client-credentials token does not prove recently reviewed roles/workload trust are still valid. Control credentials/trust separately from resource permissions.
 
-### 18.2. Joiner–Mover–Leaver cho workload
+### 18.2. Joiner–Mover–Leaver for Workloads
 
-- **Joiner:** tạo principal, owner, trust binding, scope và resource policy.
-- **Mover:** đổi môi trường, API, owner, role; thu hồi scope cũ, invalidate caches phù hợp.
-- **Leaver:** thu hồi credential, trust, API grants, role, service account khi workload ngừng.
-- **Bàn giao nhân sự:** khi owner con người nghỉ việc mà workload còn chạy, chuyển owner và quyền quản trị, không tự xóa workload hợp lệ.
+- **Joiner:** create principal, owner, trust binding, scope, and resource policies.
+- **Mover:** change environment, APIs, owner, roles; revoke old scopes, invalidate relevant caches.
+- **Leaver:** revoke credentials, trust, API grants, roles, service accounts when the workload retires.
+- **Personnel handover:** when a human owner leaves while the workload keeps running, transfer owner and admin permissions rather than deleting a valid workload.
 
-SCIM có thể hỗ trợ User/Group của một số ứng dụng nhưng **không mặc nhiên quản lý mọi service principal, certificate hoặc cloud IAM role**.
+SCIM may assist Users/Groups in certain apps yet **does not automatically manage all service principals, certificates, or cloud IAM roles**.
 
-## 19. Lỗi nguồn dữ liệu và chiến lược vận hành
+## 19. Data Source Failures and Operational Strategies
 
-### 19.1. Khi HRIS/PIP không khả dụng
+### 19.1. When HRIS/PIP Is Unavailable
 
-Nếu một action cần `employmentStatus` đủ mới nhưng nguồn không thể xác minh, hệ thống không nên cấp quyền nhạy cảm bằng một giá trị quá cũ.
+If an action needs sufficiently fresh `employmentStatus` yet the source cannot verify it, the system should not grant sensitive permissions using overly stale values.
 
-Các bước vận hành:
+Operational steps:
 
-1. Xác định thuộc tính bắt buộc và thời gian last verified.
-2. Thử truy vấn nguồn tin cậy theo timeout/retry có giới hạn.
-3. Nếu không thể đáp ứng, PDP trả trạng thái không đủ căn cứ hoặc deny theo policy.
-4. PEP không thực thi hành động được bảo vệ.
-5. Ghi alert, owner và tác động tới nghiệp vụ.
-6. Khi nguồn hồi phục, làm mới và đối soát các decision/grants liên quan.
+1. Identify required attributes and last verified time.
+2. Query trusted source within bounded timeouts/retries.
+3. If unmeetable, PDP returns an insufficient-basis status or denies per policy.
+4. PEP does not execute the protected action.
+5. Log alert, owner, and business impact.
+6. Upon source recovery, refresh and reconcile affected decisions/grants.
 
-### 19.2. Không làm “last verified” giả
+### 19.2. Never Fabricate “Last Verified”
 
-Không nên nạp lại entry từ cache B sang cache A rồi đặt `lastVerifiedAt=now` nếu cache B chứa dữ liệu cũ. Chỉ cập nhật bằng chứng xác minh khi đã có bước kiểm tra thực sự hợp lệ với nguồn và mức nhất quán đã định.
+Do not reload an entry from cache B into cache A and set `lastVerifiedAt=now` if cache B held old data. Update verification evidence only after an actual valid check with the source at the defined consistency level.
 
-### 19.3. Vận hành và hiệu năng
+### 19.3. Operations and Performance
 
-Biện pháp thường cân nhắc:
+Common measures to consider:
 
-- TTL phân tầng theo mức rủi ro.
-- Event-based invalidation có khả năng retry/dedup.
-- Đồng bộ định kỳ để phát hiện mất event.
-- Rate limiting/circuit breaker khi nguồn quá tải.
-- Single-flight refresh hoặc kỹ thuật tránh cache stampede.
-- Theo dõi replica lag, queue lag, cache age và source health.
-- Chính sách fallback rõ ràng khi không thể xác minh.
+- Risk-tiered TTLs.
+- Event-based invalidation with retry/dedup.
+- Periodic sync to detect lost events.
+- Rate limiting/circuit breakers when sources are overloaded.
+- Single-flight refresh or techniques to prevent cache stampedes.
+- Monitoring replica lag, queue lag, cache age, and source health.
+- Explicit fallback policies when verification is impossible.
 
-Hiệu năng không phải lý do bỏ mọi kiểm tra freshness cho quyền nhạy cảm. Ngược lại, yêu cầu gọi HRIS trực tiếp cho **mọi** request cũng có thể không thực tế; cần thiết kế cân bằng nhưng có bằng chứng đạt SLA.
+Performance is not a reason to drop all freshness checks for sensitive permissions. Conversely, querying HRIS synchronously on **every** request may be impractical; design a balanced architecture proven to meet SLAs.
 
-## 20. Case study: Mover rồi Leaver trên hệ thống thanh toán
+## 20. Case Study: Mover Then Leaver on a Payment System
 
-### 20.1. Bối cảnh
+### 20.1. Context
 
-Nhân viên Minh là `payment.approver` ở phòng Tài chính. API thanh toán dùng ABAC:
+Employee Minh is `payment.approver` in Finance. The payment API uses ABAC:
 
 ~~~text
-PERMIT payment.approve khi:
+PERMIT payment.approve when:
   subject.status == ACTIVE
   AND subject.approverRole == true
   AND resource.tenantId == subject.tenantId
@@ -806,57 +806,57 @@ PERMIT payment.approve khi:
   AND authContext.meetsRequiredAssurance
 ~~~
 
-PIP cache role trong 30 phút; token web tồn tại lâu hơn. Minh chuyển sang phòng Vận hành và quyền approver phải chấm dứt lúc 10:00. Đến 16:00, HRIS xác nhận Minh nghỉ việc lúc 17:00.
+The PIP caches roles for 30 minutes; web tokens live longer. Minh transfers to Operations and approver rights must end at 10:00. By 16:00, HRIS confirms Minh leaves at 17:00.
 
-### 20.2. Dòng thời gian minh họa
+### 20.2. Illustrative Timeline
 
-| Thời điểm | Sự kiện | Rủi ro freshness |
+| Time | Event | Freshness Risk |
 |---|---|---|
-| 09:50 | HRIS ghi Mover, `effectiveAt=10:00` | Quyền cũ cần hết hiệu lực lúc 10:00 |
-| 10:00 | IAM đổi entitlement | PIP/cache/token ở API có thể vẫn cũ |
-| 10:02 | Minh gọi `payment.approve` bằng token trước Mover | JWT hợp lệ nhưng quyền approver đã hết |
-| 10:04 | PDP refresh entitlement và từ chối | Quyền hiệu lực tại API mới được kiểm chứng |
-| 16:50 | HRIS ghi Leaver, `effectiveAt=17:00` | Cần chuẩn bị revoke đồng bộ |
-| 17:00 | IdP chặn login mới, IAM thu hồi grants | Phiên/token đã phát có thể còn |
-| 17:03 | API kiểm tra account status mới và chặn | Chứng minh một phần quyền API đã bị thu hồi |
-| 17:10 | Reconciliation xác nhận các target liên quan | Có căn cứ để kết luận trạng thái theo phạm vi |
+| 09:50 | HRIS logs Mover, `effectiveAt=10:00` | Old rights must expire at 10:00 |
+| 10:00 | IAM updates entitlements | PIP/caches/tokens at API may remain stale |
+| 10:02 | Minh calls `payment.approve` with pre-Mover token | Valid JWT yet approver rights have ended |
+| 10:04 | PDP refreshes entitlements and denies | Effective permission at API verified |
+| 16:50 | HRIS logs Leaver, `effectiveAt=17:00` | Prepare synchronized revocation |
+| 17:00 | IdP blocks new login, IAM revokes grants | Issued sessions/tokens may persist |
+| 17:03 | API checks fresh account status and blocks | Proves partial API revocation |
+| 17:10 | Reconciliation confirms related targets | Basis to conclude status within scope |
 
-Các mốc chỉ **minh họa**; không phải SLA được chuẩn hóa bởi ABAC, SCIM hay OAuth.
+Timestamps are **illustrative**; not standardized SLAs of ABAC, SCIM, or OAuth.
 
-### 20.3. Phân tích lỗi
+### 20.3. Failure Analysis
 
-Lúc 10:02, nếu API chỉ kiểm tra chữ ký JWT và role từ cache 09:45, nó có thể duyệt thanh toán trái chính sách. Bản chất lỗi là **entitlement freshness không đáp ứng thời điểm Mover**, dù authentication còn hợp lệ.
+At 10:02, if the API checked only the JWT signature and cached role from 09:45, it could approve payments against policy. The root failure is **entitlement freshness missing the Mover cutoff**, even though authentication remained valid.
 
-Lúc 17:00, khóa IdP giúp chặn xác thực mới nhưng không chứng minh mọi phiên hoặc token cũ đã bị vô hiệu. Cần kết hợp kiểm tra trạng thái tại API và cơ chế deprovision/revocation phù hợp.
+At 17:00, locking the IdP blocks new authentications yet does not prove all old sessions or tokens are dead. Combine API-level state checks with suitable deprovisioning/revocation controls.
 
-### 20.4. Thiết kế cải tiến
+### 20.4. Improved Design
 
-1. Phân loại `payment.approve` là hành động rủi ro cao.
-2. Dùng nguồn entitlement có version/nguồn authoritative.
-3. Khi Mover/Leaver có hiệu lực, invalidate cache/permission thích hợp.
-4. Kiểm tra entitlement đủ mới cho action nhạy cảm, độc lập với `auth_time`.
-5. Áp dụng SoD/limit/tenant trên resource thực trong cùng quyết định.
-6. Reconciliation sau sự kiện để tìm role local, direct grant và token/session ngoài phạm vi.
-7. Báo cáo chênh lệch giữa `effectiveAt` và `effectiveRevocationAt`, không che sự chậm trễ.
+1. Classify `payment.approve` as a high-risk action.
+2. Use versioned/authoritative entitlement sources.
+3. On Mover/Leaver effective time, invalidate relevant caches/permissions.
+4. Check sufficiently fresh entitlements for sensitive actions, independent of `auth_time`.
+5. Enforce SoD/limit/tenant on real resources within the same decision.
+6. Post-event reconciliation to uncover local roles, direct grants, and out-of-scope tokens/sessions.
+7. Report the delta between `effectiveAt` and `effectiveRevocationAt`, never masking delays.
 
-## 21. Monitoring, SLO và audit về freshness
+## 21. Monitoring, SLOs, and Auditing Freshness
 
-Một hệ thống không thể chứng minh freshness chỉ bằng câu “đã bật cache invalidation”. Cần số liệu đo được.
+A system cannot prove freshness simply by claiming “cache invalidation is enabled.” Measurable metrics are needed.
 
-| Chỉ số | Mục đích | Lưu ý |
+| Metric | Purpose | Notes |
 |---|---|---|
-| Attribute age tại decision | Độ cũ thực sự của input được dùng | Tính từ lần xác minh có ý nghĩa |
-| Source-to-PIP lag | Thời gian thay đổi tại nguồn tới PIP | Phân biệt event publish/consume |
-| PIP-to-PEP/PDP lag | Thời gian chính sách sử dụng dữ liệu mới | Xét cache và phiên bản policy |
-| Revocation effectiveness lag | Từ `effectiveAt` tới lúc target chặn quyền | Quan trọng với Mover/Leaver |
-| Stale-decision rate | Số quyết định dùng input quá giới hạn hoặc bị chặn vì stale | Tách policy deny khỏi lỗi hệ thống |
-| Oldest event backlog | Phát hiện consumer kẹt | Cần theo dõi phân nhóm rủi ro |
-| Reconciliation drift | Số trường hợp desired khác observed/effective | Không chỉ đếm lỗi API |
-| Source freshness coverage | Tỷ lệ attribute có provenance/verified timestamp | Timestamp tự tạo không tính |
-| Policy cache invalidation latency | Thời gian cập nhật sau grant/revoke | Quyền cao cần đánh giá riêng |
-| Exceptions past due | Ngoại lệ freshness hết hạn | Có owner, TTL, approval |
+| Attribute age at decision | Real age of inputs used | Measured from meaningful verification |
+| Source-to-PIP lag | Time from source change to PIP | Separate event publish/consume |
+| PIP-to-PEP/PDP lag | Time until policies use new data | Consider cache and policy version |
+| Revocation effectiveness lag | From `effectiveAt` until targets block access | Crucial for Mover/Leaver |
+| Stale-decision rate | Decisions using over-age inputs or blocked as stale | Separate policy denies from system errors |
+| Oldest event backlog | Detects stuck consumers | Track segmented by risk tier |
+| Reconciliation drift | Cases where desired differs from observed/effective | Do not count API errors alone |
+| Source freshness coverage | Percentage of attributes with provenance/verified timestamps | Self-generated timestamps do not count |
+| Policy cache invalidation latency | Update time after grant/revoke | High privileges require separate assessment |
+| Exceptions past due | Expired freshness exceptions | Requires owner, TTL, approval |
 
-### 21.1. Audit event minh họa
+### 21.1. Illustrative Audit Event
 
 ~~~json
 {
@@ -887,150 +887,150 @@ Một hệ thống không thể chứng minh freshness chỉ bằng câu “đã
 }
 ~~~
 
-Đây là schema **giả lập**. Audit không nên lưu access token, private key, mật khẩu, OTP hoặc thông tin cá nhân dư thừa. Nếu ghi attribute values, cần giảm dữ liệu, phân quyền xem log và retention phù hợp.
+This schema is **simulated**. Audits must not store access tokens, private keys, passwords, OTPs, or excessive personal information. If logging attribute values, minimize data, restrict log access, and enforce retention.
 
-### 21.2. Những sự kiện cần cảnh báo
+### 21.2. Events Requiring Alerts
 
-- PIP không nhận event Leaver từ nguồn theo ngưỡng giám sát.
-- User đã terminated nhưng API vẫn có request `PERMIT` được ghi nhận sau mốc cần chặn.
-- Role admin tại đích khác trạng thái IAM có thẩm quyền.
-- `lastVerifiedAt` liên tục được làm mới nhưng `sourceVersion` không tiến triển dù pipeline thông báo lỗi.
-- Cache entries quá hạn vẫn được PDP dùng cho action quan trọng.
-- Target SCIM trả success nhưng readback vẫn còn group cũ.
-- Workload bị thu hồi trust nhưng API tiếp tục chấp nhận credential còn hạn.
+- PIP misses Leaver events from source past monitoring thresholds.
+- Terminated user still records `PERMIT` API requests past cutoff.
+- Target admin role differs from authoritative IAM state.
+- `lastVerifiedAt` continually updates while `sourceVersion` stalls amid pipeline errors.
+- Expired cache entries still used by PDP for critical actions.
+- SCIM target returns success yet readback still shows old groups.
+- Workload trust revoked yet API keeps accepting unexpired credentials.
 
-Không có hoạt động truy cập mới **không chứng minh** quyền đã được thu hồi; chỉ là chưa quan sát thấy sử dụng.
+Absence of recent access **does not prove** permissions were revoked; it only means usage has not been observed.
 
-## 22. Ma trận kiểm thử Attribute freshness
+## 22. Attribute Freshness Test Matrix
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to Verify |
 |---|---|
-| Department vừa được HRIS xác nhận, đúng tenant | Có thể tiếp tục xét quyền |
-| Department vượt maxAge | Refresh hoặc xử lý stale; không tự cấp quyền |
-| Cache mới nhưng nguồn replica cũ | Không coi `cachedAt` là freshness thật |
-| HRIS không đổi trường nào lâu ngày nhưng vừa xác minh | Có thể coi fresh theo hợp đồng kiểm chứng |
-| Claim JWT mới phát nhưng group source stale | Không tự coi claims đủ mới |
-| MFA vừa hoàn thành nhưng role cũ đã bị thu hồi | Không cho phép action bị thu hồi |
-| IdP disable sau Leaver nhưng access token còn hạn | API nhạy cảm chặn theo SLA revocation thực tế |
-| Sự kiện Mover cũ đến sau Leaver | Không tái kích hoạt user/grant |
-| CDC event bị mất | Reconciliation phát hiện divergence |
-| Event invalidate tới trước source update | Không nạp lại giá trị cũ và tuyên bố đã mới |
-| PDP cache decision `PERMIT` rồi ACL bị xóa | Không dùng lại decision sai |
-| Resource đổi classification từ internal sang restricted | Áp dụng yêu cầu mới |
-| Resource đổi owner trong khi request đang xử lý | Không cho phép stale-owner bypass |
-| Tenant A/B trùng subject ID | Không chia sẻ cache across issuer/tenant |
-| PIP thiếu `lastVerifiedAt` | Xử lý unknown freshness an toàn |
-| Nguồn HRIS/PIP timeout | Không fail-open với resource nhạy cảm |
-| Access token gửi sai audience | Từ chối trước khi xét ABAC |
-| Service account đổi environment | Không giữ grant sai phạm vi |
-| Role local SaaS vẫn còn dù SCIM đã cập nhật | Reconciliation phát hiện quyền hiệu lực |
-| Shared file link còn hạn sau Leaver | Xem như một đường quyền cần thu hồi |
-| Quyền đúng và inputs đủ mới | PERMIT theo policy, audit đủ metadata |
-| Quyền thiếu dù attributes đủ mới | DENY; freshness không tự cấp quyền |
+| Department newly confirmed by HRIS, right tenant | May proceed with authorization check |
+| Department exceeds maxAge | Refresh or handle stale; never auto-grant |
+| Fresh cache populated from stale replica | Do not treat `cachedAt` as true freshness |
+| HRIS field unchanged long-term yet just verified | Can treat as fresh per verification contract |
+| Newly issued JWT claim while group source is stale | Do not assume claims are fresh enough |
+| Fresh MFA completed yet old role revoked | Disallow revoked action |
+| IdP disabled post-Leaver while access token unexpired | Sensitive API blocks per real revocation SLA |
+| Old Mover event arrives after Leaver | Does not re-enable user/grants |
+| Lost CDC event | Reconciliation detects divergence |
+| Invalidation event arrives before source update | Does not reload old value and claim fresh |
+| PDP caches `PERMIT` then ACL deleted | Does not reuse faulty decision |
+| Resource classification raised from internal to restricted | Enforces stricter requirement |
+| Resource owner changes mid-request | Blocks stale-owner bypass |
+| Tenant A/B share colliding subject ID | Never shares cache across issuer/tenant |
+| PIP lacks `lastVerifiedAt` | Handles unknown freshness safely |
+| HRIS/PIP source timeout | Does not fail-open on sensitive resources |
+| Access token sent to wrong audience | Rejected before ABAC evaluation |
+| Service account changes environment | Does not retain wrong-scope grants |
+| Local SaaS role remains despite SCIM update | Reconciliation detects effective permission |
+| Shared file link still valid post-Leaver | Treated as an access path needing revocation |
+| Valid rights and sufficiently fresh inputs | PERMIT per policy, audit has metadata |
+| Missing rights despite fresh attributes | DENY; freshness alone does not grant access |
 
-### 22.1. Cách kiểm thử trạng thái trước và sau effectiveAt
+### 22.1. Testing Pre- and Post-`effectiveAt` States
 
-Đặc biệt với JML, cần kiểm tra cả:
+Especially for JML, test:
 
-- Một request **ngay trước** thời điểm hiệu lực.
-- Request **đúng hoặc ngay sau** thời điểm hiệu lực.
-- Request dùng token/session được cấp **trước** thay đổi.
-- Request sau khi event tới PIP nhưng target chưa cập nhật.
-- Request khi nguồn bị outage hoặc lag.
-- Request sau reconciliation và khi quyền đã được xác minh.
+- A request **immediately before** effective time.
+- A request **at or immediately after** effective time.
+- A request using tokens/sessions issued **prior to** the change.
+- A request after the event reached the PIP yet before the target updated.
+- A request during source outage or lag.
+- A request after reconciliation and permission verification.
 
-Không chỉ kiểm tra UI hoặc “event đã chạy”; hãy kiểm tra **hành vi thật của API** với tài khoản/tài nguyên kiểm thử được cấp phép.
+Do not check only the UI or “event ran”; verify **actual API behavior** with authorized test accounts/resources.
 
-## 23. Những hiểu lầm phổ biến
+## 23. Common Misconceptions
 
-**“Dữ liệu có `updatedAt` gần đây là fresh.”** Chưa chắc: timestamp có thể do cache chuyển tiếp tạo, không phản ánh nguồn có thẩm quyền.
+**“Data with a recent `updatedAt` is fresh.”** Not necessarily: timestamps may be generated by forwarding caches rather than reflecting the authoritative source.
 
-**“Thuộc tính không đổi một năm thì chắc chắn stale và sai.”** Không hẳn; giá trị có thể vẫn đúng, nhưng phải phân biệt lần **thay đổi** với lần **xác minh lại**.
+**“An attribute unchanged for a year must be stale and wrong.”** Not necessarily; the value may remain accurate, so distinguish last **modification** from last **re-verification**.
 
-**“JWT có chữ ký hợp lệ nên role còn hiệu lực.”** Không mặc định; token có thể mang quyền trước Mover/Leaver.
+**“A validly signed JWT proves the role is still active.”** Not by default; tokens can hold pre-Mover/Leaver rights.
 
-**“`iat` của token mới chứng minh mọi claims mới.”** Sai nếu AS lấy claims từ nguồn/caches cũ.
+**“A new token `iat` proves all claims are fresh.”** False if the AS pulls claims from stale sources/caches.
 
-**“MFA mới là làm mới mọi thuộc tính.”** Không; MFA là độ mới authentication, không làm mới department/entitlement.
+**“Fresh MFA refreshes every attribute.”** No; MFA proves authentication freshness, not department/entitlement currency.
 
-**“SCIM 200 OK nghĩa là mọi API đã chặn.”** Chưa chắc; target có thể bất đồng bộ, local grants hoặc session cũ.
+**“SCIM 200 OK means all APIs have blocked access.”** Uncertain; targets may be async, hold local grants, or retain old sessions.
 
-**“Event-driven chắc chắn không có stale.”** Sai; event có thể trễ/mất/sai thứ tự và consumer có thể lỗi.
+**“Event-driven guarantees zero staleness.”** False; events can lag, drop, or reorder, and consumers can fail.
 
-**“Tất cả thuộc tính cần TTL bằng nhau.”** Không; ngưỡng phải gắn với resource, action và rủi ro.
+**“All attributes need the same TTL.”** No; thresholds must align with resource, action, and risk.
 
-**“PDP lỗi thì cho phép tạm để tránh gián đoạn.”** Nguy hiểm với tài nguyên được bảo vệ; cần fail-safe theo policy.
+**“If PDP fails, allow temporarily to avoid disruption.”** Dangerous for protected resources; apply policy-defined fail-safe behavior.
 
-**“Làm mới subject là đủ.”** Không nếu resource owner/classification hoặc policy version cũng có thể đã đổi.
+**“Refreshing subject attributes is enough.”** Not if resource owner/classification or policy version may also have changed.
 
-**“Người dùng đã nghỉ thì phải xóa mọi workload họ từng quản lý.”** Không; cần xử lý owner và vòng đời workload độc lập.
+**“When a user leaves, delete every workload they ever managed.”** No; handle workload owners and lifecycles independently.
 
-## 24. Bài tập tình huống
+## 24. Practice Scenarios
 
-### Tình huống A: mới cache nhưng cũ nguồn
+### Scenario A: Fresh Cache, Stale Source
 
-API làm mới cache role lúc 10:05, dữ liệu được lấy từ replica chưa nhận event Mover 10:00. PDP thấy `cachedAt=10:05` và cho phép quyền cũ.
+An API refreshes its role cache at 10:05 from a replica that missed the 10:00 Mover event. The PDP sees `cachedAt=10:05` and permits old access.
 
-**Phân tích:** Độ mới phải gắn với dữ liệu nguồn đã được xác nhận, không chỉ thời gian ghi cache. Cần source version, replica lag hoặc cơ chế xác minh tại nguồn phù hợp trước action nhạy cảm.
+**Analysis:** Freshness must bind to confirmed source data, not solely cache write time. Require source versions, replica-lag awareness, or source verification before sensitive actions.
 
-### Tình huống B: department không đổi
+### Scenario B: Unchanged Department
 
-Hồ sơ nhân viên có `sourceChangedAt` cách đây hai năm, nhưng HRIS vừa xác nhận today không thay đổi. Chính sách yêu cầu được xác minh trong 24 giờ gần nhất.
+An employee record's `sourceChangedAt` is two years old, yet HRIS verified today it has not changed. Policy requires verification within the last 24 hours.
 
-**Phân tích:** Nếu `lastVerifiedAt` là bằng chứng đáng tin theo quy trình được chấp thuận, giá trị vẫn có thể đáp ứng freshness. Không dùng `sourceChangedAt` làm bản sao của `lastVerifiedAt`.
+**Analysis:** If `lastVerifiedAt` is trusted evidence under an accepted process, the value still meets freshness. Do not treat `sourceChangedAt` as a substitute for `lastVerifiedAt`.
 
-### Tình huống C: Leaver nhưng JWT còn hạn
+### Scenario C: Leaver with Unexpired JWT
 
-User đã nghỉ lúc 17:00, token JWT còn hạn đến 17:30. API chỉ kiểm tra chữ ký và `exp`.
+A user departed at 17:00 while their JWT remains valid until 17:30. The API checks only signature and `exp`.
 
-**Phân tích:** Token có thể vẫn được chấp nhận đến 17:30; nếu SLA yêu cầu chặn sớm, thiết kế phải bổ sung trạng thái/thu hồi hoặc token lifetime phù hợp, rồi kiểm chứng hiệu lực.
+**Analysis:** The token may still be accepted until 17:30; if SLA requires faster blocking, add state/revocation checks or tighten token lifetimes, then verify enforcement.
 
-### Tình huống D: Role đúng nhưng resource đổi owner
+### Scenario D: Right Role, Changed Resource Owner
 
-Nhân viên có role editor và được chỉnh tài liệu lúc 09:59. Lúc 10:00 tài liệu chuyển sang tenant khác. Request sửa đến 10:01 sử dụng owner/tenant cache từ trước.
+An employee holds the editor role and could edit a document at 09:59. At 10:00 the document moves to another tenant. An edit request at 10:01 uses an earlier owner/tenant cache.
 
-**Phân tích:** Phải làm mới resource attributes và xử lý TOCTOU, không chỉ làm mới user role.
+**Analysis:** Refresh resource attributes and prevent TOCTOU, rather than refreshing only user roles.
 
-### Tình huống E: Bot chuyển môi trường
+### Scenario E: Bot Moves Environments
 
-Workload chuyển staging sang production; cache vẫn chứa `environment=staging` và scope cũ.
+A workload moves from staging to production; cache still holds `environment=staging` and old scope.
 
-**Phân tích:** Cập nhật principal/trust và quyền tài nguyên theo môi trường, invalidate cache, thu hồi grants cũ và kiểm tra API production; không lấy chứng chỉ còn hạn làm bằng chứng quyền còn hợp lệ.
+**Analysis:** Update principal/trust and resource permissions for the environment, invalidate caches, revoke old grants, and test production APIs; never treat unexpired certificates as proof permissions remain valid.
 
-### Tình huống F: HRIS tạm gián đoạn
+### Scenario F: Temporary HRIS Outage
 
-PDP cần `employmentStatus` đủ mới cho `payment.approve`, nhưng nguồn HRIS đang timeout và dữ liệu cache đã vượt ngưỡng.
+The PDP needs sufficiently fresh `employmentStatus` for `payment.approve`, yet HRIS is timing out and cached data exceeded its limit.
 
-**Phân tích:** Không cho phép thao tác dựa trên giá trị không thể xác minh. Giữ trạng thái thiếu căn cứ, trả phản hồi an toàn, cảnh báo và xử lý nguồn; khi phục hồi cần readback và reconciliation.
+**Analysis:** Do not allow operations based on unverifiable values. Maintain insufficient-basis state, return a safe response, alert, and fix the source; upon recovery, perform readback and reconciliation.
 
-## 25. Checklist thiết kế Attribute freshness trong IAM
+## 25. Attribute Freshness Design Checklist in IAM
 
-1. **Nguồn dữ liệu:** từng attribute có source of truth và người quản trị rõ?
-2. **Provenance:** giá trị có được xác nhận qua kênh tin cậy, đúng identity/resource/tenant?
-3. **Timestamps:** phân biệt effective, changed, observed, verified, cached và decision times?
-4. **Version:** có source sequence hoặc cơ chế chống event cũ ghi đè event mới?
-5. **Derived facts:** phụ thuộc nhiều nguồn có được tính độ mới từ từng input thiết yếu?
-6. **Risk tier:** max age có phù hợp resource/action và mức đặc quyền?
-7. **Cache semantics:** TTL, stale age và decision cache validity có khác nhau rõ?
-8. **IdP/OIDC:** không suy freshness của department từ `iat` hoặc `auth_time`?
-9. **SCIM:** response kỹ thuật được phân biệt với trạng thái target đã readback?
-10. **PEP/PDP/PIP:** biết nơi thu thập, đánh giá, thực thi và ghi audit?
-11. **Fail-safe:** dữ liệu thiếu/stale/conflict có bị xử lý an toàn?
-12. **Source health:** đo lag, backlog, replication delay và cache invalidation?
-13. **Joiner:** ngày hiệu lực và quyền ban đầu được đánh giá với dữ liệu mới?
-14. **Mover:** quyền cũ được thu hồi dù role mới đã cấp thành công?
-15. **Leaver:** có bằng chứng đường truy cập thực tế đã bị chặn theo thời hạn yêu cầu?
-16. **Token/session:** giải quyết claims cũ và quyền trong phiên đã phát?
-17. **Resource attributes:** owner, tenant, classification và ACL được làm mới khi cần?
-18. **TOCTOU:** thao tác mutation bảo đảm trạng thái tại lúc ghi còn hợp lệ?
-19. **Multi-tenant:** cache và correlation có namespace issuer, tenant, resource chính xác?
-20. **Workload:** principal, trust, credential và resource grants được quản lý theo lifecycle riêng?
-21. **Reconciliation:** có kiểm tra desired/observed/effective access khi event mất hoặc connector lỗi?
-22. **Exceptions:** quyền tạm có owner, approval, scope và `validUntil`?
-23. **Audit:** có quyết định, nguồn, source version, verified timestamp, policy version và correlation?
-24. **Metrics:** có theo dõi freshness age, revocation lag và stale decisions?
-25. **Tests:** có positive/negative/boundary tests tại effectiveAt, outage, lag và token cũ?
+1. **Data sources:** does every attribute have a clear source of truth and steward?
+2. **Provenance:** are values verified via trusted channels, bound to the right identity/resource/tenant?
+3. **Timestamps:** are effective, changed, observed, verified, cached, and decision times distinguished?
+4. **Versioning:** is there a source sequence or mechanism preventing stale events from overwriting newer ones?
+5. **Derived facts:** for multi-source derivations, is freshness computed from each essential input?
+6. **Risk tiers:** do max ages fit resource/action sensitivity and privilege levels?
+7. **Cache semantics:** are TTL, stale age, and decision cache validity clearly separated?
+8. **IdP/OIDC:** is department freshness not inferred from `iat` or `auth_time`?
+9. **SCIM:** are technical responses separated from read-back target state?
+10. **PEP/PDP/PIP:** is it clear where data is collected, evaluated, enforced, and audited?
+11. **Fail-safe:** are missing/stale/conflicting data handled safely?
+12. **Source health:** are lag, backlog, replication delay, and cache invalidation monitored?
+13. **Joiner:** are effective dates and initial rights evaluated with fresh data?
+14. **Mover:** are old rights revoked even when new roles are granted successfully?
+15. **Leaver:** is there proof real access paths were blocked within required deadlines?
+16. **Tokens/sessions:** are stale claims and issued session permissions addressed?
+17. **Resource attributes:** are owner, tenant, classification, and ACLs refreshed when needed?
+18. **TOCTOU:** do mutations guarantee state remains valid at write time?
+19. **Multi-tenant:** do caches and correlations accurately namespace issuer, tenant, and resource?
+20. **Workloads:** are principals, trust, credentials, and resource grants managed via separate lifecycles?
+21. **Reconciliation:** are desired/observed/effective access checked when events drop or connectors fail?
+22. **Exceptions:** do temporary rights have owners, approvals, scopes, and `validUntil`?
+23. **Auditing:** do logs capture decision, source, source version, verified timestamp, policy version, and correlation?
+24. **Metrics:** are freshness age, revocation lag, and stale decisions tracked?
+25. **Tests:** are there positive/negative/boundary tests at `effectiveAt`, during outages, lag, and with old tokens?
 
 ---
 
-**Ghi nhớ:** **Attribute freshness trong ABAC không phải chỉ là dữ liệu được ghi vào cache gần đây.** Nó là bằng chứng rằng các thuộc tính dùng để quyết định **Subject + Resource + Action + Environment** đủ mới, đúng nguồn và đúng phiên bản theo rủi ro của request. Với **Joiner–Mover–Leaver**, sự thay đổi role, department, employment status hoặc owner của resource phải được truyền và kiểm chứng ở IdP, SCIM, PIP/PDP và hệ thống đích. Kiểm soát độ mới, xử lý stale an toàn và **đối soát quyền hiệu lực** là nền tảng để hạn chế **quyền truy cập tồn dư**.
+**Key Takeaways:** **Attribute freshness in ABAC is not merely recently cached data.** It is evidence that attributes driving **Subject + Resource + Action + Environment** are sufficiently fresh, from the right source, and at the right version relative to request risk. Under **Joiner–Mover–Leaver**, changes in role, department, employment status, or resource owner must propagate and be verified across IdP, SCIM, PIP/PDP, and target systems. Controlling freshness, handling staleness safely, and **reconciling effective permissions** form the foundation for curbing **residual access**.

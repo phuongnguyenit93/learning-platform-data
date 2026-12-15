@@ -1,482 +1,482 @@
-# Thời hạn không hoạt động và thời hạn tối đa
+# Idle Timeout and Maximum Lifespan
 
-Một phiên đăng nhập cần có giới hạn khi không còn hoạt động và giới hạn tổng thời gian tồn tại. Hai giới hạn này phục vụ mục đích khác nhau: idle timeout kết thúc phiên sau một khoảng không có hoạt động được tính; max timeout đặt trần tuổi thọ dù phiên vẫn được sử dụng.
+A login session needs both a limit when inactive and a limit on its total lifetime. These two limits serve different purposes: idle timeout ends a session after a period without counted activity; max timeout places a ceiling on lifetime even while the session remains in use.
 
-Trong Keycloak, cần xem các giới hạn ở cả phiên SSO và phiên client. Access token, refresh token, cookie cùng phiên riêng của ứng dụng lại có vòng đời liên quan nhưng không đồng nhất. Hiểu đúng từng lớp giúp tránh cả đăng xuất bất ngờ lẫn những phiên được kéo dài ngoài chính sách.
+In Keycloak, limits must be examined on both the SSO session and the client session. Access tokens, refresh tokens, cookies, and the application's own session have related yet non-identical lifecycles. Understanding each layer helps avoid both unexpected logouts and sessions extended beyond policy.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt thời hạn không hoạt động và thời hạn tối đa.
-- Giải thích SSO Session Idle/Max và Client Session Idle/Max ở mức khái niệm.
-- Nhận biết hoạt động nào thực sự chạm tới phiên Keycloak.
-- Phân biệt hết phiên, hết access token và thất bại khi refresh.
-- Đánh giá tác động của refresh nền, Remember Me và offline access.
-- Thiết kế cùng kiểm tra chính sách phiên cho nhiều ứng dụng và cụm Keycloak có nhiều instance.
+- Distinguish idle timeout from maximum timeout.
+- Explain SSO Session Idle/Max and Client Session Idle/Max conceptually.
+- Identify which activities actually touch a Keycloak session.
+- Distinguish session expiration, access token expiration, and refresh failures.
+- Evaluate the impact of background refresh, Remember Me, and offline access.
+- Design and test session policies across multiple applications and multi-instance Keycloak clusters.
 
-Ví dụ sử dụng Keycloak làm nền tảng danh tính chung, không phụ thuộc ngôn ngữ hay framework. Tên trường, quyền override và cách kế thừa cần được đối chiếu với phiên bản triển khai; không suy rằng giá trị giống nhau ở mọi realm hoặc client.
+Examples use Keycloak as a common identity platform, independent of language or framework. Field names, override permissions, and inheritance behavior must be verified against your deployed version; do not assume identical values across all realms or clients.
 
-## 2. Idle timeout và max timeout
+## 2. Idle Timeout and Max Timeout
 
 ### Idle timeout
 
-Idle timeout giới hạn thời gian kể từ hoạt động gần nhất được hệ thống tính là duy trì phiên.
+Idle timeout limits the duration since the most recent activity counted by the system as keeping the session alive.
 
 ```text
-Hạn idle dự kiến = thời điểm hoạt động được tính gần nhất + khoảng idle
+Expected idle deadline = time of most recent counted activity + idle interval
 ```
 
-Nếu có hoạt động hợp lệ mới trước khi phiên hết điều kiện, mốc idle có thể được cập nhật. Loại hoạt động nào được tính phụ thuộc lớp phiên và cơ chế triển khai.
+If new valid activity occurs before the session loses eligibility, the idle deadline may be updated. What activity counts depends on the session layer and implementation mechanism.
 
 ### Max timeout
 
-Max timeout giới hạn tuổi thọ tính từ mốc bắt đầu phiên áp dụng.
+Max timeout limits total lifetime measured from the applicable session start time.
 
 ```text
-Hạn max dự kiến = thời điểm bắt đầu phiên + khoảng max
+Expected max deadline = session start time + max interval
 ```
 
-Một lần refresh hoặc hoạt động mới không nên được hiểu là tự đặt lại tuổi thọ tối đa của cùng phiên. Nếu hệ thống tạo phiên mới qua một quy trình xác thực mới, đó là một vòng đời khác cần được quản trị theo chính sách.
+A refresh or new activity should not be understood as resetting the maximum lifetime of the same session. If the system creates a new session through a new authentication flow, that is a separate lifecycle that must be governed by policy.
 
-### Kết hợp hai giới hạn
+### Combining the two limits
 
-Mô hình khái niệm cho một phiên:
+Conceptual model for a session:
 
 ```text
-Hạn phiên = giá trị sớm hơn của:
-  thời điểm hoạt động cuối + idle
-  thời điểm bắt đầu + max
+Session deadline = the earlier of:
+  last counted activity time + idle
+  start time + max
 ```
 
-Công thức giả định đã biết giá trị có hiệu lực sau kế thừa, override và chế độ phiên. Nó không mô tả mọi chi tiết cập nhật trạng thái, dung sai hoặc điều kiện vô hiệu hóa khác của Keycloak.
+This formula assumes effective values are already known after inheritance, overrides, and session mode. It does not capture every detail of state updates, tolerances, or other invalidation conditions in Keycloak.
 
-## 3. Ví dụ thời gian đơn giản
+## 3. Simple Timeline Example
 
-Giả sử phiên bắt đầu lúc 09:00:
+Suppose a session starts at 09:00:
 
 ```text
-Idle: 30 phút
-Max: 8 giờ
+Idle: 30 minutes
+Max: 8 hours
 ```
 
-Nếu không có hoạt động được tính, hạn idle vào khoảng 09:30. Nếu có hoạt động hợp lệ lúc 09:20, hạn idle chuyển tới khoảng 09:50.
+If no counted activity occurs, the idle deadline is around 09:30. If valid activity occurs at 09:20, the idle deadline moves to around 09:50.
 
-Nhưng hạn max của cùng phiên vẫn gắn với 17:00 theo giả định này. Hoạt động lúc 16:55 không làm phiên đó tự kéo dài thêm 8 giờ.
+However, the max deadline of the same session remains anchored at 17:00 under this assumption. Activity at 16:55 does not extend that session by another 8 hours.
 
-| Thời điểm | Sự kiện | Hệ quả khái niệm |
+| Time | Event | Conceptual consequence |
 |---|---|---|
-| 09:00 | Bắt đầu phiên | Bắt đầu tính idle và max |
-| 09:20 | Hoạt động được tính | Cập nhật mốc idle |
-| 09:50 | Không có hoạt động sau 09:20 | Phiên chạm hạn idle theo mô hình |
-| Trước 17:00 | Liên tục có hoạt động hợp lệ | Idle có thể được duy trì |
-| 17:00 | Đạt max của phiên | Không tiếp tục cùng phiên chỉ nhờ hoạt động |
+| 09:00 | Session starts | Idle and max tracking begin |
+| 09:20 | Counted activity | Idle deadline updates |
+| 09:50 | No activity after 09:20 | Session hits idle limit per model |
+| Before 17:00 | Continuous valid activity | Idle can be maintained |
+| 17:00 | Session max reached | Same session cannot continue via activity alone |
 
-Các thời điểm minh họa bỏ qua độ trễ và dung sai của triển khai. Trong kiểm tra thực tế, cần đo hành vi quanh ranh giới và xem cấu hình có hiệu lực.
+Illustrative timestamps ignore implementation latency and tolerances. In real testing, measure behavior around boundaries and inspect effective configuration.
 
-## 4. Các lớp phiên trong Keycloak và ứng dụng
+## 4. Session Layers in Keycloak and Applications
 
 ```text
-Phiên SSO của người dùng tại Keycloak
-  +-- phiên client A
-  +-- phiên client B
+User's SSO session at Keycloak
+  +-- client A session
+  +-- client B session
 
-Ứng dụng A
-  +-- phiên ứng dụng A tự quản lý
-  +-- access token và refresh token theo giao thức
+Application A
+  +-- application A self-managed session
+  +-- access token and refresh token per protocol
 
-Ứng dụng B
-  +-- phiên ứng dụng B tự quản lý
+Application B
+  +-- application B self-managed session
 ```
 
-Phiên SSO đại diện cho ngữ cảnh đăng nhập tại Keycloak. Phiên client liên kết người dùng với một client tham gia trong ngữ cảnh đó. Ứng dụng có thể còn giữ session riêng hoặc token đã được phát hành.
+The SSO session represents the login context at Keycloak. A client session links the user to a participating client within that context. Applications may also hold their own sessions or issued tokens.
 
-Không nên dùng một từ “session” để chỉ mọi thành phần rồi suy rằng một timeout sẽ làm tất cả chúng mất hiệu lực cùng lúc.
+Do not use a single word "session" for all components and conclude that one timeout invalidates them all simultaneously.
 
-### Bảng phân biệt
+### Comparison table
 
-| Thành phần | Câu hỏi chính |
+| Component | Primary question |
 |---|---|
-| Phiên SSO | Người dùng còn có ngữ cảnh SSO hợp lệ tại Keycloak không? |
-| Phiên client | Quan hệ phiên của client cụ thể còn hợp lệ để tiếp tục giao thức không? |
-| Access token | API có chấp nhận token này theo chữ ký, thời gian, audience và chính sách không? |
-| Refresh token | Có được dùng để xin token mới theo trạng thái phiên và điều kiện hiện tại không? |
-| Phiên ứng dụng | Ứng dụng còn cho trình duyệt hoặc thiết bị sử dụng trạng thái đăng nhập riêng không? |
-| Cookie | Trình duyệt còn lưu và gửi dữ liệu cookie theo thuộc tính của nó không? |
+| SSO session | Does the user still have a valid SSO context at Keycloak? |
+| Client session | Is the specific client's session relationship still valid to continue the protocol? |
+| Access token | Does the API accept this token per signature, time, audience, and policy? |
+| Refresh token | Can it be used to request new tokens given current session state and conditions? |
+| Application session | Does the application still allow the browser or device to use its own logged-in state? |
+| Cookie | Does the browser still store and send the cookie data per its attributes? |
 
-## 5. SSO Session Idle và SSO Session Max
+## 5. SSO Session Idle and SSO Session Max
 
-SSO Session Idle giới hạn khoảng không hoạt động được tính cho phiên SSO. SSO Session Max đặt trần thời gian tồn tại của phiên SSO tương ứng.
+SSO Session Idle limits the period without counted activity for the SSO session. SSO Session Max caps the lifetime of that SSO session.
 
-Những tương tác xác thực và làm mới token phù hợp có thể tác động tới hoạt động của phiên theo cơ chế Keycloak. Không có nghĩa mọi request nghiệp vụ ở mọi ứng dụng đều được Keycloak quan sát.
+Appropriate authentication and token refresh interactions can affect session activity per Keycloak's mechanism. That does not mean every business request in every application is observed by Keycloak.
 
-Ví dụ một ứng dụng chỉ gửi access token tới API và API kiểm tra JWT cục bộ. Keycloak không nhận những request đó, nên không thể tự suy rằng người dùng vẫn hoạt động từ các request mà nó không thấy.
+For instance, an application might only send an access token to an API that verifies JWTs locally. Keycloak never receives those requests, so it cannot infer the user is still active from requests it does not see.
 
-### Hết SSO không luôn nghĩa phải gõ lại password
+### SSO expiration does not always mean retyping a password
 
-Khi một phiên hết hiệu lực, client có thể cần bắt đầu một giao dịch xác thực mới. Cách người dùng được xác thực phụ thuộc chính sách, credential và khả năng tái sử dụng ngữ cảnh ở một IdP bên ngoài.
+When a session loses validity, the client may need to start a new authentication transaction. How the user authenticates depends on policies, credentials, and context reuse at an external IdP.
 
-Do đó, max timeout không nên được xem như bằng chứng chắc chắn rằng người dùng đã nhập password hoặc MFA lại sau mỗi khoảng thời gian. Nếu cần độ mới hoặc mức xác thực cụ thể, thiết kế yêu cầu và kiểm tra kết quả theo chính sách tương ứng.
+Therefore, max timeout should not be treated as absolute proof that the user re-entered a password or MFA every interval. If specific freshness or authentication levels are required, design the request and verify results against the corresponding policy.
 
-## 6. Client Session Idle và Client Session Max
+## 6. Client Session Idle and Client Session Max
 
-Client Session Idle/Max giới hạn phiên của một client cụ thể. Các giá trị có thể lấy từ cấu hình realm và được override ở client theo khả năng phiên bản.
+Client Session Idle/Max limits a specific client's session. Values can be inherited from realm configuration and overridden per client depending on version capabilities.
 
-Một client có thể cần thời hạn ngắn hơn mặt bằng chung, chẳng hạn ứng dụng quản trị dữ liệu nhạy cảm.
+A client may require shorter lifetimes than the baseline, such as an application managing sensitive data.
 
-Ví dụ:
+Example:
 
 ```text
 Realm:
-  SSO idle = 30 phút
-  SSO max = 8 giờ
+  SSO idle = 30 minutes
+  SSO max = 8 hours
 
 Client finance-portal:
-  client idle = 15 phút
-  client max = 4 giờ
+  client idle = 15 minutes
+  client max = 4 hours
 ```
 
-Phiên client không được giả định có thể sống vượt mọi giới hạn của phiên SSO chỉ vì đặt giá trị riêng dài hơn. Khả năng refresh online chịu điều kiện của cả phiên SSO, phiên client và token cùng những chính sách liên quan.
+A client session must not be assumed to outlive all SSO session limits merely because a longer value was configured on it. Online refresh capability is governed by the SSO session, client session, token, and related policies.
 
-Mô hình suy luận:
+Reasoning model:
 
 ```text
-Để tiếp tục phiên online của client:
-  phiên SSO còn hợp lệ
-  AND phiên client còn hợp lệ
-  AND refresh/token cùng các điều kiện liên quan còn hợp lệ
+To continue a client's online session:
+  SSO session is still valid
+  AND client session is still valid
+  AND refresh/token and related conditions are still valid
 ```
 
-### Hoạt động ở client B không nhất thiết cứu client A
+### Activity in client B does not necessarily save client A
 
-Một hoạt động của B có thể duy trì ngữ cảnh SSO theo cơ chế được áp dụng, nhưng A vẫn có giới hạn idle/max riêng.
+Activity from B may maintain the SSO context under the applied mechanism, yet A still has its own idle/max limits.
 
-Không kết luận “người dùng vẫn làm việc ở một ứng dụng nên mọi client phải còn phiên”. Ngược lại, cũng không giả định client A hết phiên là phiên SSO và B đều phải kết thúc theo.
+Do not conclude "the user is still working in one app so every client must still have a session." Conversely, do not assume client A expiring means the SSO session and B must end as well.
 
-## 7. Timeline với hai client
+## 7. Timeline with Two Clients
 
-Giả sử tại 09:00 người dùng mở A. Dùng các giá trị minh họa:
+Suppose at 09:00 the user opens A. Using illustrative values:
 
 ```text
-SSO idle: 30 phút
-SSO max: 8 giờ
-A client idle: 15 phút
-A client max: 4 giờ
+SSO idle: 30 minutes
+SSO max: 8 hours
+A client idle: 15 minutes
+A client max: 4 hours
 ```
 
-Lúc 09:10, A refresh thành công và hoạt động đó cập nhật mốc phù hợp:
+At 09:10, A refreshes successfully and that activity updates the applicable timestamps:
 
 ```text
-Hạn idle SSO theo mốc này: khoảng 09:40
-Hạn idle client A theo mốc này: khoảng 09:25
-Hạn max SSO: khoảng 17:00
-Hạn max client A: khoảng 13:00
+SSO idle deadline from this point: ~09:40
+Client A idle deadline from this point: ~09:25
+SSO max deadline: ~17:00
+Client A max deadline: ~13:00
 ```
 
-Lúc 09:20, người dùng gọi API của A bằng JWT được API xác minh cục bộ. Request này không tự cập nhật mốc tại Keycloak.
+At 09:20, the user calls A's API with a JWT verified locally by the API. This request does not automatically update timestamps at Keycloak.
 
-Lúc 09:22, B có hoạt động phù hợp làm mới mốc SSO theo triển khai. SSO có thể tiếp tục, trong khi A vẫn có mốc idle riêng từ 09:10 nếu không có hoạt động mới được tính cho A.
+At 09:22, B performs qualifying activity that refreshes the SSO timestamp per deployment behavior. SSO may continue, while A still has its own idle mark from 09:10 unless new counted activity occurs for A.
 
-Nếu A thử refresh sau khi đã vượt điều kiện idle của client, nó có thể bị từ chối dù SSO vẫn còn. Client cần xử lý giao thức và chính sách đăng nhập lại, không lặp refresh vô hạn.
+If A attempts to refresh after exceeding its client idle condition, it may be rejected even though SSO remains alive. The client must handle protocol errors and re-authentication policy rather than looping refreshes indefinitely.
 
-Ví dụ nhằm tách các mốc. Hành vi thực tế phải xem token đang dùng, cấu hình có hiệu lực, dung sai và nguồn hoạt động được tính của hệ thống.
+This example aims to separate the timelines. Actual behavior depends on the tokens used, effective configuration, tolerances, and the system's counted activity sources.
 
-## 8. API activity không đồng nghĩa người dùng đang hoạt động ở Keycloak
+## 8. API Activity Does Not Mean User Activity at Keycloak
 
-Có ít nhất ba cách hiểu “hoạt động”:
+There are at least three ways to understand "activity":
 
-| Loại hoạt động | Ví dụ | Keycloak có tự thấy không? |
+| Activity type | Example | Does Keycloak automatically see it? |
 |---|---|---|
-| Tương tác giao diện | Di chuột, gõ một biểu mẫu chưa gửi | Không nếu ứng dụng không có cơ chế phù hợp gửi tới hệ thống liên quan |
-| Request nghiệp vụ | Gọi API kiểm tra JWT cục bộ | Không phải một hoạt động tới Keycloak |
-| Hoạt động giao thức | Xác thực hoặc refresh theo cơ chế hỗ trợ | Có thể được tính theo lớp phiên và cấu hình |
+| UI interaction | Mouse movement, typing in an unsubmitted form | No, unless the app has a suitable mechanism sending updates to relevant systems |
+| Business request | Calling an API with local JWT verification | Not an operation to Keycloak |
+| Protocol activity | Authentication or refresh via supported mechanisms | Can be counted per session layer and configuration |
 
-Không coi mọi cuộc gọi tới một endpoint bất kỳ là tự kéo dài phiên. Ví dụ việc đọc thông tin hoặc kiểm tra trạng thái có được tính vào idle hay không phải được xác minh theo chức năng thực tế.
+Do not assume every call to any endpoint automatically extends the session. Whether reading info or checking status counts toward idle must be verified against actual functionality.
 
-### Tác động của refresh nền
+### Impact of background refresh
 
-Ứng dụng có thể tự refresh định kỳ dù người dùng đã rời bàn làm việc. Khi refresh được tính là hoạt động, idle của Keycloak có thể được duy trì trong khi không còn tương tác của con người.
+An application may refresh periodically even after the user leaves their desk. When refresh counts as activity, Keycloak idle can stay alive despite no human interaction.
 
-Idle lúc đó phản ánh hoạt động giao thức, không phải bằng chứng người dùng vẫn đang hiện diện.
+Idle then reflects protocol activity, not proof of user presence.
 
-Nếu chính sách yêu cầu ngừng truy cập sau một khoảng không tương tác thực tế, ứng dụng cần thiết kế bổ sung ở lớp phiên và nghiệp vụ. Không chỉ đặt idle tại Keycloak rồi giữ một bộ refresh chạy liên tục trong nền.
+If policy requires stopping access after actual user inactivity, the application needs additional design at the session and business layers. Do not merely configure Keycloak idle while leaving a continuous background refresh running.
 
-## 9. Phiên ứng dụng và phát hiện không hoạt động
+## 9. Application Sessions and Inactivity Detection
 
-Ứng dụng có thể có idle timeout riêng, tính từ request hoặc hoạt động phù hợp với sản phẩm. Đây là một chính sách bổ sung cần thực thi ở nơi đáng tin cậy.
+Applications can maintain their own idle timeout, measured from requests or product-appropriate activity. This is an additional policy that must be enforced in a trusted place.
 
-Một bộ đếm JavaScript chỉ ẩn giao diện có thể hỗ trợ trải nghiệm, nhưng người gọi vẫn có thể gửi request trực tiếp tới API. Không dùng nó làm điều kiện bảo vệ duy nhất.
+A JavaScript timer that only hides the UI may help UX, yet callers can still send requests directly to the API. Never use it as the sole protective check.
 
-Cần xác định:
+Determine:
 
-- Hoạt động nào được tính tại ứng dụng.
-- Request nền có được xem là hoạt động hay không.
-- Máy chủ thực thi hạn phiên ứng dụng như thế nào.
-- Khi hết hạn, token và refresh ở đâu được dọn hoặc thu hồi theo thiết kế.
-- Có cần kết thúc SSO hay chỉ phiên của ứng dụng đó.
-- Thao tác nhạy cảm cần xác thực lại dù phiên thông thường còn hiệu lực không.
+- What activity is counted by the application.
+- Whether background requests count as activity.
+- How the server enforces the application session limit.
+- Upon expiration, where tokens and refreshes are cleared or revoked by design.
+- Whether SSO should end or only that application's session.
+- Whether sensitive actions require re-authentication even while normal sessions remain valid.
 
-Nếu tách giao diện và API, thống nhất chính sách giữa chúng. Ẩn nút đăng nhập hoặc xóa một biến phía trình duyệt không chứng minh API đã ngừng chấp nhận token.
+If UI and API are separated, align policies between them. Hiding a login button or clearing a browser variable does not prove the API has stopped accepting tokens.
 
-## 10. Access token lifespan không phải session idle
+## 10. Access Token Lifespan Is Not Session Idle
 
-Access token thường có thời điểm hết hiệu lực được biểu diễn bằng `exp`. API xác minh token theo hợp đồng, bao gồm chữ ký, issuer, audience và thời gian.
+Access tokens typically carry an expiration represented by `exp`. The API verifies the token per contract, including signature, issuer, audience, and time.
 
-Session idle/max lại kiểm soát trạng thái phiên và những hoạt động giao thức liên quan.
+Session idle/max, on the other hand, governs session state and associated protocol operations.
 
-| Tình huống | Điều có thể xảy ra |
+| Scenario | What can happen |
 |---|---|
-| Access token hết hạn, phiên còn hợp lệ | Client có thể refresh nếu được phép và đủ điều kiện |
-| Phiên không còn hợp lệ, access token đã cấp chưa hết hạn | API xác minh cục bộ có thể vẫn chấp nhận token theo điều kiện của nó |
-| Refresh thất bại | Không tự suy rằng mọi token cũ đã bị mọi API từ chối |
-| Ứng dụng tự hết phiên | Cần thiết kế riêng việc xử lý SSO, token và trạng thái client |
+| Access token expired, session still valid | Client can refresh if permitted and conditions are met |
+| Session no longer valid, issued access token not yet expired | Local-verifying API may still accept the token under its rules |
+| Refresh fails | Do not automatically infer all old tokens are rejected by all APIs |
+| Application expires its own session | Separate design needed for handling SSO, tokens, and client state |
 
-Không nên giả định chính xác access token được cắt tới mốc nào nếu chưa đọc giá trị thực tế và cấu hình. Khi cần thời gian thu hồi cụ thể, kiểm tra toàn bộ đường xác minh và phiên thay vì chỉ một con số timeout.
+Do not assume the exact cutoff of an access token without reading actual values and configuration. When specific revocation timing is required, inspect the entire verification and session path rather than a single timeout number.
 
-### Refresh token cũng chịu điều kiện khác ngoài exp
+### Refresh tokens are governed by conditions beyond exp
 
-Refresh token có thể bị từ chối do phiên, client, credential, trạng thái người dùng, chính sách hoặc cơ chế luân chuyển theo cấu hình. Đọc một thời điểm hết hạn trong token không đủ để chứng minh refresh chắc chắn thành công tới mốc đó.
+A refresh token may be rejected due to session, client, credentials, user status, policies, or rotation settings. Reading an expiration timestamp inside the token is not enough to prove refresh will succeed up to that mark.
 
-## 11. Remember Me có thời hạn riêng
+## 11. Remember Me Has Its Own Lifetimes
 
-Nếu realm và trải nghiệm đăng nhập cho phép Remember Me, Keycloak có thể dùng những giá trị idle/max tương ứng dành cho chế độ này theo cấu hình.
+If the realm and login flow enable Remember Me, Keycloak may apply corresponding idle/max values for that mode per configuration.
 
-Remember Me không có nghĩa:
+Remember Me does not mean:
 
-- Phiên tồn tại vô hạn.
-- Mọi thao tác đều không cần xác thực lại.
-- Password được lưu trong cookie.
-- Offline access tự được cấp.
+- Sessions live forever.
+- No actions ever need re-authentication.
+- Passwords are stored in cookies.
+- Offline access is automatically granted.
 
-Cần kiểm tra người dùng có thực sự chọn chế độ đó hay không và những giá trị nào có hiệu lực. Không thử một tài khoản Remember Me rồi dùng kết quả để kết luận timeout cho mọi người dùng.
+Verify whether the user actually selected that mode and which values are in effect. Do not test a Remember Me account and apply the timeout findings to all users.
 
-### Đóng trình duyệt không phải bằng chứng kết thúc phiên
+### Closing the browser is not proof of session termination
 
-Cookie có thể có vòng đời khác nhau, trình duyệt có thể phục hồi phiên và trạng thái phía máy chủ vẫn có thể tồn tại. Không dùng việc đóng tab hoặc đóng trình duyệt làm cơ chế thu hồi duy nhất.
+Cookies can have varied lifetimes, browsers can restore sessions, and server-side state may still exist. Never rely on closing a tab or browser as the sole revocation mechanism.
 
-Nếu sản phẩm cần thao tác đăng xuất rõ ràng, hãy triển khai logout và kiểm tra tác động với phiên ứng dụng cùng Keycloak theo hợp đồng.
+If the product requires explicit sign-out, implement logout and verify its impact on both application sessions and Keycloak per contract.
 
-## 12. Offline session là một ngữ cảnh riêng
+## 12. Offline Sessions Are a Separate Context
 
-Offline access cho phép những kịch bản tiếp tục truy cập khi không dựa vào phiên SSO online thông thường theo cách tương ứng. Nó có các giới hạn idle và có thể có giới hạn max riêng khi được bật hoặc cấu hình phù hợp.
+Offline access allows scenarios where access continues without relying on a standard online SSO session in the corresponding manner. It has its own idle limits and can have its own max limits when enabled or configured appropriately.
 
-Không áp dụng trực tiếp SSO Session Idle/Max để suy rằng mọi offline token sẽ mất hiệu lực cùng thời điểm.
+Do not directly apply SSO Session Idle/Max to infer that all offline tokens expire at the same time.
 
-Những cấu hình có thể cần xem gồm:
+Configurations to inspect may include:
 
 ```text
 Offline Session Idle
-Điều kiện giới hạn Offline Session Max
-Giá trị Offline Session Max khi áp dụng
-Những override liên quan ở client nếu được hỗ trợ
+Offline Session Max limit condition
+Offline Session Max value when applicable
+Related client overrides if supported
 ```
 
-Tên và cách kích hoạt giới hạn cần được đối chiếu với phiên bản. Đừng chỉ nhập một giá trị max rồi giả định nó đã được thực thi nếu còn một điều kiện bật giới hạn riêng.
+Field names and how limits are enabled must be checked against your version. Do not merely enter a max value and assume it is enforced if a separate toggle enables the limit.
 
-### Refresh nền có thể duy trì offline idle
+### Background refresh can maintain offline idle
 
-Nếu một tác vụ dùng offline token đều đặn, nó có thể liên tục duy trì điều kiện idle theo cơ chế được áp dụng. Vì vậy, idle không thay thế max khi tổ chức cần một trần tuổi thọ.
+If a job uses an offline token regularly, it may continuously maintain the idle condition under the applied mechanism. Thus, idle does not replace max when an organization requires a lifetime cap.
 
-Cấp offline access cần có chủ sở hữu, nhu cầu và cách thu hồi khi tài khoản hoặc thiết bị ngừng sử dụng. Không dùng nó để tránh xử lý timeout của một ứng dụng tương tác chưa được thiết kế đúng.
+Granting offline access requires an owner, a clear need, and a revocation method when an account or device stops being used. Do not use it to dodge fixing timeouts on an improperly designed interactive application.
 
-## 13. Kế thừa, override và giá trị đặc biệt
+## 13. Inheritance, Overrides, and Special Values
 
-Timeout có thể được cấu hình ở realm và được client override theo khả năng hỗ trợ. Một giá trị trống hoặc số 0 có thể có ý nghĩa kế thừa hay ý nghĩa đặc biệt tùy trường.
+Timeouts can be configured at the realm level and overridden per client where supported. An empty value or `0` may mean inheritance or a special behavior depending on the field.
 
-Không tự áp dụng quy tắc:
+Do not blindly apply rules like:
 
 ```text
-0 luôn nghĩa là không giới hạn
+0 always means unlimited
 ```
 
-hoặc:
+or:
 
 ```text
-0 luôn nghĩa là hết hạn ngay
+0 always means expire immediately
 ```
 
-Cần xác định giá trị có hiệu lực cho đúng trường và chế độ phiên.
+Verify the effective value for the exact field and session mode.
 
-### Một bảng rà soát hữu ích
+### A useful audit table
 
-| Lớp | Giá trị cần ghi nhận |
+| Layer | Values to record |
 |---|---|
-| Realm online | SSO idle/max, client idle/max nền nếu áp dụng |
-| Client | Override thực tế và trường đang kế thừa |
-| Remember Me | Idle/max có hiệu lực và điều kiện chọn chế độ |
-| Offline | Idle, max cùng điều kiện bật giới hạn |
-| Token | Lifespan và thời gian thực tế được phát |
-| Ứng dụng | Idle/max riêng, chính sách refresh và cookie |
+| Realm online | SSO idle/max, baseline client idle/max if applicable |
+| Client | Actual overrides and inherited fields |
+| Remember Me | Effective idle/max and selection condition |
+| Offline | Idle, max, and limit-enabling condition |
+| Token | Lifespan and actual issued timestamps |
+| Application | Own idle/max, refresh policy, and cookies |
 
-Bảng này giúp phát hiện một client có thời hạn khác realm hoặc một scheduler giữ phiên sống lâu hơn dự định.
+This table helps spot a client with different lifetimes from the realm or a scheduler keeping sessions alive longer than intended.
 
-## 14. Cách chọn chính sách theo nhu cầu
+## 14. Choosing Policies Based on Requirements
 
-Không có một cặp idle/max tối ưu cho mọi ứng dụng. Cần cân nhắc:
+There is no single optimal idle/max pair for every application. Consider:
 
-- Độ nhạy cảm của dữ liệu và hành động.
-- Môi trường thiết bị cá nhân hay dùng chung.
-- Thời gian làm việc và mức gián đoạn chấp nhận được.
-- Hoạt động nền có tiếp tục khi người dùng rời đi không.
-- Yêu cầu xác thực lại cho thao tác đặc biệt.
-- Khả năng thu hồi tại API và thời hạn access token.
-- Nhu cầu chạy offline hoặc tác vụ dài hạn.
+- Sensitivity of data and actions.
+- Personal versus shared device environments.
+- Work duration and acceptable interruption levels.
+- Whether background activity continues when the user steps away.
+- Re-authentication requirements for privileged operations.
+- API revocation capabilities and access token lifespan.
+- Needs for offline execution or long-running tasks.
 
-Ví dụ, ứng dụng báo cáo thông thường và cổng quản trị credential có thể cần client timeout hoặc chính sách xác thực lại khác nhau dù cùng realm.
+For example, a general reporting app and a credential management portal may need different client timeouts or re-authentication policies even within the same realm.
 
-### Không dùng max dài để che lỗi refresh
+### Do not use a long max to hide refresh bugs
 
-Nếu client liên tục mất phiên vì xử lý sai token hoặc không duy trì trạng thái đúng, tăng max rất dài có thể che triệu chứng nhưng không sửa nguyên nhân.
+If a client constantly drops sessions due to mishandling tokens or improper state persistence, increasing max significantly may mask symptoms without fixing the root cause.
 
-Nếu idle quá ngắn so với một quy trình nhập liệu dài không phát sinh request, thiết kế có thể cần cảnh báo hết hạn, lưu nháp an toàn hoặc cách xác thực lại phù hợp. Đừng tự coi một biểu mẫu đang mở là bằng chứng người dùng vẫn có quyền vô hạn.
+If idle is too short for a long form-entry workflow that generates no requests, the design may need expiration warnings, secure draft saving, or appropriate re-authentication. Do not treat an open form as proof the user holds infinite permissions.
 
-## 15. Trải nghiệm khi refresh bị từ chối
+## 15. Experience When Refresh Is Rejected
 
-Client cần xử lý có kiểm soát:
+The client must handle rejection cleanly:
 
-1. Dừng retry refresh vô hạn bằng cùng credential không còn hợp lệ.
-2. Không tiếp tục coi phiên ứng dụng chắc chắn còn đủ điều kiện.
-3. Bảo vệ dữ liệu đang nhập theo chức năng và chính sách cho phép.
-4. Bắt đầu lại xác thực khi cần bằng giao dịch mới, đúng state, nonce và PKCE theo luồng.
-5. Không tạo một chuỗi chuyển hướng lặp nếu chính sách vẫn không thể đáp ứng.
+1. Stop infinitely retrying refresh with the same invalid credential.
+2. Do not continue assuming the application session definitely remains eligible.
+3. Preserve in-progress input per allowed features and policies.
+4. Restart authentication when needed with a fresh transaction, proper state, nonce, and PKCE per flow.
+5. Avoid creating a redirect loop if policy still cannot be met.
 
-Nếu access token hiện tại còn được API chấp nhận, ứng dụng vẫn cần có quyết định rõ ràng về trải nghiệm và mức rủi ro. Không suy diễn rằng refresh lỗi cho phép bỏ kiểm tra ở API.
+If the current access token is still accepted by the API, the application still needs a clear decision regarding UX and risk level. Do not infer that a failed refresh permits skipping checks at the API.
 
-### Lỗi không phải lúc nào cũng do idle
+### Errors are not always caused by idle
 
-Refresh có thể thất bại vì token đã xoay, client credential sai, người dùng bị vô hiệu hóa hoặc chính sách thay đổi. Chẩn đoán theo bằng chứng thay vì luôn tăng timeout khi gặp lỗi.
+Refresh can fail because a token rotated, client credentials are wrong, the user was disabled, or policies changed. Diagnose using evidence rather than always raising timeouts upon encountering errors.
 
-## 16. Nhiều instance, cập nhật hoạt động và độ trễ
+## 16. Multiple Instances, Activity Updates, and Latency
 
-Trong một cụm Keycloak, trạng thái phiên và thời điểm hoạt động có cơ chế lưu trữ, cache và đồng bộ theo phiên bản cùng kiến trúc. Việc hết hạn cũng có thể có dung sai hoặc cửa sổ cập nhật liên quan.
+In a Keycloak cluster, session state and activity timestamps have storage, caching, and synchronization mechanisms depending on version and architecture. Expiration may also involve tolerances or update windows.
 
-Không nên lấy một phép đo duy nhất đúng tại một giây ranh giới rồi kết luận toàn bộ chính sách sai. Cần kiểm tra những thời điểm trước, quanh và sau hạn, cùng cách phiên được cập nhật.
+Do not take a single measurement right at a boundary second and conclude the entire policy is broken. Test before, around, and after the limit, along with how sessions are updated.
 
-Đồng thời, không dùng độ trễ như lý do chấp nhận vô hạn những phiên vượt chính sách. Mục tiêu kiểm tra là biết hành vi thực tế và xác nhận nó đáp ứng yêu cầu.
+At the same time, do not use latency as an excuse to indefinitely accept sessions past policy. The goal of testing is to know actual behavior and confirm it meets requirements.
 
-### Bản ghi còn tồn tại không đồng nghĩa phiên còn hợp lệ
+### A surviving record does not mean the session is still valid
 
-Việc dọn dữ liệu hoặc hiển thị danh sách phiên có thể có thời điểm khác với kiểm tra hợp lệ của request. Một bản ghi chưa bị xóa vật lý không tự chứng minh refresh còn được phép.
+Record cleanup or session list display timing may differ from request validity checks. A record not yet physically deleted does not prove refresh is still permitted.
 
-Ngược lại, chỉ nhìn giao diện không thấy phiên cũng không thay kiểm tra token mà API đang chấp nhận. Hãy xác minh tại những đường giao thức và tài nguyên quan trọng.
+Conversely, simply not seeing a session in the UI does not replace testing which tokens the API currently accepts. Verify at critical protocol and resource paths.
 
-## 17. Kịch bản thực hành
+## 17. Practice Scenarios
 
-Dùng realm thử nghiệm với idle/max ngắn vừa đủ quan sát, không sửa cấu hình sản xuất để chờ hết hạn thử.
+Use a test realm with idle/max short enough to observe; never alter production configuration just to wait out expirations.
 
-### Thử idle không có refresh nền
+### Testing idle without background refresh
 
-1. Đăng nhập và ghi lại các mốc bằng mã tương quan, không lưu token thật vào log.
-2. Dừng những scheduler có thể refresh.
-3. Chỉ gọi API xác minh JWT cục bộ theo kế hoạch thử.
-4. Sau mốc idle, thử refresh và một giao dịch xác thực mới.
-5. So sánh với hành vi API đối với token còn hoặc hết hiệu lực.
+1. Log in and record timestamps with a correlation ID, keeping real tokens out of logs.
+2. Stop any schedulers that might refresh.
+3. Call only the local-verifying JWT API per the test plan.
+4. After the idle mark, attempt a refresh and a new authentication transaction.
+5. Compare with API behavior for valid versus expired tokens.
 
-### Thử refresh nền
+### Testing background refresh
 
-1. Đăng nhập một phiên mới.
-2. Bật refresh theo lịch hợp lệ.
-3. Không tương tác giao diện.
-4. Quan sát idle có được duy trì không và max vẫn áp dụng thế nào.
+1. Log into a new session.
+2. Enable valid scheduled refreshes.
+3. Do not interact with the UI.
+4. Observe whether idle is maintained and how max still applies.
 
-### Thử hai client
+### Testing two clients
 
-1. Đăng nhập A và B trong cùng ngữ cảnh SSO phù hợp.
-2. Chỉ tạo hoạt động được tính cho B.
-3. Kiểm tra phiên A theo client idle/max riêng.
-4. Xác nhận không suy từ trạng thái SSO ra kết quả của mọi client.
+1. Log into A and B within the same valid SSO context.
+2. Generate counted activity only for B.
+3. Check A's session against its own client idle/max.
+4. Confirm you do not infer every client's outcome from SSO state.
 
-Nếu dùng Remember Me hoặc offline access, thực hiện thành những kịch bản riêng với cấu hình và token tương ứng.
+If using Remember Me or offline access, run separate scenarios with the corresponding configuration and tokens.
 
-## 18. Ma trận kiểm tra
+## 18. Verification Matrix
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 |---|---|
-| Không có hoạt động được tính | Phiên kết thúc theo idle có hiệu lực |
-| Hoạt động trước hạn idle | Mốc được cập nhật theo cơ chế áp dụng |
-| Hoạt động liên tục tới max | Không kéo dài cùng phiên vô hạn |
-| Chỉ gọi API xác minh JWT cục bộ | Không giả định Keycloak thấy hoạt động |
-| Refresh nền khi người dùng không tương tác | Đánh giá tác động lên idle và chính sách hiện diện |
-| Client idle ngắn hơn SSO idle | Client có thể hết điều kiện trước SSO |
-| Client B hoạt động, A không hoạt động | Phân biệt giới hạn riêng từng client |
-| Override hoặc giá trị kế thừa | Ghi đúng giá trị hiệu lực, không đoán từ số 0 |
-| Remember Me | Dùng đúng idle/max của chế độ đó |
-| Offline access | Kiểm tra giới hạn riêng và điều kiện max |
-| Access token cũ sau hết phiên | Biết API còn chấp nhận đến khi nào |
-| Refresh đồng thời hoặc token đã xoay | Không quy mọi lỗi cho timeout |
-| Callback/refresh qua instance khác | Chính sách hoạt động đúng trong cấu trúc nhiều instance |
-| Đóng rồi khôi phục trình duyệt | Không coi thao tác đóng là logout chắc chắn |
+| No counted activity | Session ends per effective idle |
+| Activity before idle deadline | Timestamp updates per applied mechanism |
+| Continuous activity up to max | Same session does not extend infinitely |
+| Calling only local-verifying JWT API | Do not assume Keycloak sees activity |
+| Background refresh while user is inactive | Evaluate impact on idle and presence policy |
+| Client idle shorter than SSO idle | Client can lose eligibility before SSO |
+| Client B active, A inactive | Distinguish per-client limits |
+| Overrides or inherited values | Record actual effective value; do not guess from 0 |
+| Remember Me | Uses that mode's exact idle/max |
+| Offline access | Inspect separate limits and max conditions |
+| Old access token after session expiration | Know how long the API still accepts it |
+| Concurrent refresh or rotated token | Do not blame every error on timeout |
+| Callback/refresh via another instance | Policy works properly across multi-instance topology |
+| Close and restore browser | Do not treat closing as guaranteed logout |
 
-## 19. Quan sát và chẩn đoán
+## 19. Observability and Diagnostics
 
-Với một sự cố timeout, cần thu thập những mốc không chứa bí mật:
+For a timeout incident, collect non-secret indicators:
 
 ```text
-Realm và client
-Chế độ online, Remember Me hoặc offline
-Giá trị idle/max có hiệu lực
-Thời điểm bắt đầu phiên theo nguồn phù hợp
-Hoạt động giao thức gần nhất được quan sát
-Thời điểm phát và hết hiệu lực token theo dữ liệu đã xử lý an toàn
-Thời điểm cùng loại lỗi refresh
-Phiên ứng dụng và scheduler đang hoạt động
+Realm and client
+Online, Remember Me, or offline mode
+Effective idle/max values
+Session start time from appropriate source
+Most recent observed protocol activity
+Token issuance and expiration times from safely sanitized data
+Time and type of refresh error
+Application session and active schedulers
 ```
 
-Không ghi refresh token, access token hay cookie phiên vào log để chứng minh thời gian. Dùng mã tương quan và số đo cần thiết.
+Never log refresh tokens, access tokens, or session cookies to prove timing. Use correlation IDs and necessary metrics.
 
-Những câu hỏi chẩn đoán quan trọng:
+Key diagnostic questions:
 
-- Có refresh nền mà người điều tra chưa biết không?
-- Client đang dùng override hay giá trị realm?
-- Người dùng có chọn Remember Me không?
-- Đây là phiên offline hay online?
-- Một lỗi refresh có thật sự do phiên hết hạn không?
-- API đang xác minh cục bộ hay kiểm tra trạng thái theo cơ chế khác?
-- Thời gian hạ tầng có nhất quán không?
+- Is there an unknown background refresh running?
+- Is the client using an override or realm values?
+- Did the user select Remember Me?
+- Is this an offline or online session?
+- Was a refresh error actually caused by session expiration?
+- Is the API verifying locally or checking state via another mechanism?
+- Are infrastructure clocks synchronized?
 
-## 20. Thay đổi timeout trên hệ thống đang hoạt động
+## 20. Changing Timeouts on a Live System
 
-Giảm timeout có thể làm phiên hiện tại gặp giới hạn sớm hơn hoặc thay đổi hành vi cấp token theo cơ chế của triển khai. Tăng timeout cũng không nên được coi là chắc chắn hồi sinh một phiên đã mất hiệu lực.
+Reducing timeouts may cause current sessions to hit limits sooner or change token issuance behavior per deployment mechanics. Increasing timeouts should also not be assumed to revive an already invalidated session.
 
-Trước khi thay đổi:
+Before making changes:
 
-1. Xác định client và chế độ phiên bị ảnh hưởng.
-2. Kiểm tra ứng dụng có xử lý refresh thất bại đúng không.
-3. Thử với phiên được tạo trước và sau thay đổi.
-4. Đánh giá token đã phát hành cùng yêu cầu thu hồi thực tế.
-5. Cập nhật nguồn cấu hình tự động, template và tài liệu vận hành.
+1. Identify affected clients and session modes.
+2. Verify applications handle failed refreshes properly.
+3. Test with sessions created before and after the change.
+4. Evaluate already issued tokens against actual revocation requirements.
+5. Update automated configuration sources, templates, and runbooks.
 
-Không thay một giá trị realm dùng chung mà chỉ thử một ứng dụng rồi kết luận không có tác động khác. Những client kế thừa giá trị đó cần được đưa vào phạm vi đánh giá.
+Do not change a shared realm value, test only one application, and conclude there are no side effects. Clients inheriting that value must be included in the evaluation scope.
 
-Với thao tác nhạy cảm, có thể cần chính sách độ mới và mức xác thực riêng thay vì ép mọi phiên thông thường có cùng thời hạn rất ngắn.
+For sensitive operations, separate freshness and authentication-level policies may be needed instead of forcing very short lifetimes across all normal sessions.
 
-## 21. Sai lầm thường gặp
+## 21. Common Mistakes
 
-| Sai lầm | Cách điều chỉnh |
+| Mistake | Correction |
 |---|---|
-| Idle là thời gian không di chuột | Xác định hoạt động được tính ở đúng lớp phiên |
-| Gọi API bằng JWT luôn kéo dài SSO | Kiểm tra request có thực sự chạm Keycloak theo cơ chế duy trì không |
-| Refresh nền chứng minh người dùng hiện diện | Tách hoạt động giao thức khỏi tương tác con người |
-| Hoạt động liên tục vượt được max | Dùng trần tuổi thọ của cùng phiên đúng ý nghĩa |
-| Client B hoạt động nên A luôn còn phiên | Xem client idle/max riêng |
-| Token hết hạn nghĩa là phải nhập password ngay | Có thể refresh nếu phiên và chính sách còn cho phép |
-| Phiên hết hạn nghĩa mọi JWT cũ mất hiệu lực lập tức | Kiểm tra cơ chế xác minh tại API |
-| Remember Me là offline access | Xem hai chế độ và giới hạn riêng |
-| Số 0 luôn nghĩa không giới hạn | Đối chiếu ý nghĩa của đúng trường và giá trị kế thừa |
-| Đóng trình duyệt là logout | Dùng quy trình đăng xuất và thu hồi rõ ràng |
-| Tăng timeout để sửa mọi lỗi refresh | Chẩn đoán token rotation, credential, trạng thái và cấu hình thực tế |
+| Idle means time without moving the mouse | Identify counted activity at the right session layer |
+| Calling APIs with JWTs always extends SSO | Check whether requests actually touch Keycloak via a keep-alive mechanism |
+| Background refresh proves user presence | Separate protocol activity from human interaction |
+| Continuous activity bypasses max | Enforce the lifetime ceiling of the same session properly |
+| Client B is active so A always keeps its session | Inspect client-specific idle/max |
+| Expired token means re-entering password right away | Can refresh if session and policies still allow |
+| Expired session means all old JWTs stop working instantly | Verify the API's verification mechanism |
+| Remember Me is offline access | Treat as two distinct modes and limits |
+| 0 always means unlimited | Check meaning for the specific field and inherited values |
+| Closing the browser equals logout | Use explicit logout and revocation procedures |
+| Raising timeouts to fix all refresh errors | Diagnose token rotation, credentials, state, and actual config |
 
-## 22. Câu hỏi tự đánh giá
+## 22. Self-Assessment Questions
 
-1. Idle timeout và max timeout khác nhau ở mốc bắt đầu tính như thế nào?
-2. Vì sao refresh đều đặn có thể giữ idle nhưng không nên kéo dài max của cùng phiên?
-3. Người dùng gọi API liên tục nhưng không refresh có chắc duy trì SSO không?
-4. Client Session Idle khác SSO Session Idle ở phạm vi nào?
-5. Khi B hoạt động còn A bị idle, những trạng thái nào có thể cùng tồn tại?
-6. Vì sao access token còn hợp lệ có thể tiếp tục được API chấp nhận sau khi phiên mất điều kiện?
-7. Một ứng dụng muốn ngừng sau thời gian không tương tác cần thiết kế gì ngoài timeout Keycloak?
-8. Remember Me và offline access có thể ảnh hưởng cách chọn timeout ra sao?
-9. Những ý nghĩa đặc biệt nào của trường trống hoặc số 0 cần được kiểm tra thay vì suy đoán?
-10. Khi giảm timeout, tại sao phải thử cả phiên cũ, phiên mới và token đã phát hành?
+1. How do idle timeout and max timeout differ in their calculation starting points?
+2. Why can regular refreshes maintain idle yet should not extend max for the same session?
+3. Does a user continuously calling APIs without refreshing guarantee keeping SSO alive?
+4. How does Client Session Idle differ in scope from SSO Session Idle?
+5. When B is active while A goes idle, which states can coexist?
+6. Why might a still-valid access token continue being accepted by an API after the session loses eligibility?
+7. What must an application design beyond Keycloak timeouts if it wants to stop access after actual inactivity?
+8. How can Remember Me and offline access affect timeout selection?
+9. Which special meanings of blank fields or `0` must be verified rather than guessed?
+10. When decreasing timeouts, why must both old sessions, new sessions, and issued tokens be tested?
 
-Idle đặt giới hạn cho khoảng không có hoạt động được tính; max đặt trần tuổi thọ của cùng phiên. Trong Keycloak, hãy tính cả phiên SSO, phiên client, chế độ Remember Me hoặc offline và vòng đời token. Sau đó phối hợp với phiên ứng dụng cùng nơi thực thi quyền để chính sách được thực thi nhất quán với nhu cầu, thay vì chỉ có một con số trên màn hình cấu hình.
+Idle sets a limit on intervals without counted activity; max sets a ceiling on the lifetime of the same session. In Keycloak, account for SSO sessions, client sessions, Remember Me or offline modes, and token lifecycles. Then coordinate with application sessions and permission enforcement points so policy is enforced consistently with business needs—not just as a number on a settings screen.

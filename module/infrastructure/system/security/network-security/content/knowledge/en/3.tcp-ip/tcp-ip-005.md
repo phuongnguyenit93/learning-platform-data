@@ -1,22 +1,22 @@
-# Routing table: bảng định tuyến trong TCP/IP
+# Routing Tables in TCP/IP
 
-Khi một máy cần gửi gói IP đến máy khác, nó phải quyết định **đưa gói ra interface nào** và **chuyển cho router kế tiếp nào**. Câu trả lời chủ yếu nằm trong **routing table (bảng định tuyến)**. Router sử dụng bảng này để chuyển tiếp giữa các mạng; máy tính, máy chủ, thiết bị VPN và nhiều thiết bị mạng khác cũng dùng bảng định tuyến khi gửi lưu lượng.
+When a host needs to send an IP packet to another host, it must decide **which interface to send the packet out of** and **which next-hop router to hand it to**. The answer lies primarily in the **routing table**. Routers use this table to forward traffic between networks; workstations, servers, VPN appliances, and many other network devices also consult routing tables when sending traffic.
 
-Trong phạm vi **SECURITY_NETWORK_SECURITY**, hiểu bảng định tuyến là điều kiện để phân tích lưu lượng, chia vùng mạng, đặt firewall hoặc IDS/IPS đúng chỗ, kiểm tra VPN, bảo vệ đường ra Internet và thiết kế kết nối an toàn trong hạ tầng đám mây. Một route giúp hệ thống *tìm đường* đến đích; route **không tự cấp quyền** cho kết nối, không xác thực người dùng và không thay thế chính sách bảo mật.
+Within **SECURITY_NETWORK_SECURITY**, understanding routing tables is essential for analyzing traffic, segmenting networks, placing firewalls or IDS/IPS properly, verifying VPNs, protecting Internet egress, and designing secure cloud connectivity. A route helps the system *find a path* to a destination; a route **does not grant permission** for a connection, authenticate users, or replace security policy.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Đọc các trường quan trọng của một route: **destination prefix, next hop, interface, metric** và nguồn route.
-- Giải thích cách chọn route theo **longest-prefix match**, cách dùng default route và phân biệt metric với độ dài prefix.
-- Theo dõi lưu lượng trong cùng subnet, giữa các subnet và qua VPN.
-- Xem, kiểm tra và thử thêm route tĩnh trên Linux trong môi trường thực hành.
-- Phân tích các lỗi định tuyến thường gặp và tác động đến firewall, giám sát, mạng nội bộ và cloud.
+- Read the key fields of a route: **destination prefix, next hop, interface, metric**, and route source.
+- Explain route selection via **longest-prefix match**, the use of default routes, and the distinction between metric and prefix length.
+- Trace traffic within the same subnet, across subnets, and over a VPN.
+- View, inspect, and practice adding static routes on Linux in a lab environment.
+- Analyze common routing errors and their impact on firewalls, monitoring, internal networks, and cloud environments.
 
-## 1. Routing table là gì?
+## 1. What Is a Routing Table?
 
-**Routing table** chứa những chỉ dẫn để hệ điều hành hoặc thiết bị định tuyến quyết định chặng kế tiếp của gói IP. Mỗi dòng trong bảng là một **route** đến một địa chỉ hoặc một tập địa chỉ đích. Thiết bị so khớp **IP đích** với các route và chọn đường phù hợp theo quy tắc của ngăn xếp mạng.
+A **routing table** holds instructions that allow an operating system or routing device to determine the next hop for an IP packet. Each entry in the table is a **route** to an address or set of destination addresses. The device matches the **destination IP** against routes and picks a path according to the network stack's rules.
 
-Ví dụ máy nhân viên có địa chỉ **10.10.10.25/24**, interface **eth0** và gateway **10.10.10.1**:
+For example, an employee host has IP **10.10.10.25/24**, interface **eth0**, and gateway **10.10.10.1**:
 
 ~~~text
 Destination       Next hop      Interface
@@ -24,69 +24,69 @@ Destination       Next hop      Interface
 0.0.0.0/0         10.10.10.1    eth0
 ~~~
 
-Hai dòng có ý nghĩa khác nhau:
+The two lines mean different things:
 
-1. Đích thuộc **10.10.10.0/24** có thể đến trực tiếp trên liên kết qua **eth0**; host không cần gửi cho router để tìm một host khác thuộc cùng liên kết.
-2. Đích không khớp route cụ thể hơn có thể dùng **default route** và được gửi đến **10.10.10.1**.
+1. Destinations within **10.10.10.0/24** can be reached directly on-link via **eth0**; the host does not need to send to a router to reach another host on the same link.
+2. Destinations that do not match a more specific route can use the **default route** and are sent to **10.10.10.1**.
 
-Trên Ethernet IPv4, nếu đích trực tiếp trên liên kết, host cần phân giải MAC của **IP đích** bằng ARP; nếu đích đi qua gateway, host cần MAC của **IP gateway**. Trong cả hai trường hợp, địa chỉ IP đích trong gói vẫn là đích cuối cùng, trừ khi có cơ chế như NAT thay đổi nó.
+On IPv4 Ethernet, if the destination is directly on-link, the host resolves the MAC of the **destination IP** via ARP; if the destination goes through a gateway, the host resolves the MAC of the **gateway IP**. In both cases, the destination IP inside the packet remains the final destination unless a mechanism like NAT alters it.
 
-### Routing khác forwarding ở điểm nào?
+### How Does Routing Differ from Forwarding?
 
-- **Routing** là việc xác định và duy trì các đường đi, có thể thông qua cấu hình tĩnh hoặc giao thức như OSPF, IS-IS, BGP.
-- **Forwarding** là việc xử lý gói thực tế: tra thông tin chuyển tiếp, chọn interface ra và gửi đến chặng kế tiếp.
-- Trong nhiều thiết bị mạng, **RIB** (*Routing Information Base*) lưu các thông tin route được học và chọn; **FIB** (*Forwarding Information Base*) là cấu trúc tối ưu được dùng để chuyển tiếp gói. Cách hiện thực tùy hệ điều hành và thiết bị.
+- **Routing** is determining and maintaining paths, whether through static configuration or protocols such as OSPF, IS-IS, or BGP.
+- **Forwarding** is the actual per-packet processing: looking up forwarding info, selecting an egress interface, and sending to the next hop.
+- On many network devices, the **RIB** (*Routing Information Base*) stores learned and selected route information, while the **FIB** (*Forwarding Information Base*) is the optimized structure used to forward packets. Implementation details depend on the OS and hardware.
 
-Một thiết bị có route đến đích vẫn có thể không gửi được gói: interface có thể down, gateway không truy cập được, firewall chặn, hoặc phía đích không có đường trả lời.
+A device with a route to a destination may still fail to deliver packets: the interface may be down, the gateway unreachable, a firewall blocking traffic, or the destination lacking a return path.
 
-## 2. Các thành phần của một route
+## 2. Components of a Route
 
-Một dòng route có thể biểu diễn như sau:
+A route entry can be represented as follows:
 
 ~~~text
 10.20.20.0/24 via 10.10.10.1 dev eth0 metric 100
 ~~~
 
-| Thành phần | Giá trị minh họa | Vai trò |
+| Component | Illustrative Value | Role |
 | --- | --- | --- |
-| **Destination prefix** | 10.20.20.0/24 | Tập địa chỉ IP đích mà route bao phủ |
-| **Next hop / gateway** | 10.10.10.1 | Router sẽ nhận gói để tiếp tục chuyển tiếp |
-| **Outgoing interface** | eth0 | Giao diện mà gói được đưa ra |
-| **Metric** | 100 | Chi phí/ưu tiên theo quy tắc của hệ thống khi so các route đủ điều kiện |
-| **Protocol / nguồn** | kernel, static, DHCP, OSPF… | Route được tạo hoặc học từ đâu |
-| **Scope / kiểu route** | link, global, local; unicast, blackhole… | Giới hạn sử dụng và hành vi của route |
+| **Destination prefix** | 10.20.20.0/24 | Set of destination IP addresses covered by the route |
+| **Next hop / gateway** | 10.10.10.1 | Router that receives the packet to continue forwarding |
+| **Outgoing interface** | eth0 | Interface out of which the packet is transmitted |
+| **Metric** | 100 | Cost/preference used by system rules when comparing eligible routes |
+| **Protocol / source** | kernel, static, DHCP, OSPF… | Where the route was created or learned from |
+| **Scope / route type** | link, global, local; unicast, blackhole… | Usage scope and behavior of the route |
 
-Không phải hệ điều hành nào cũng in tất cả các trường; tên trường và cách tính metric cũng khác nhau. Một số route còn có thông tin về nguồn IP ưu tiên, MTU, trọng số khi dùng nhiều next hop hoặc bảng định tuyến áp dụng.
+Not every operating system prints all fields; field names and metric calculations also vary. Some routes also include preferred source IP, MTU, weights for multiple next hops, or the applicable routing table.
 
-**Next hop phải có cách tiếp cận hợp lệ:** host phải biết gửi đến gateway bằng một đường trực tiếp hoặc một cơ chế phân giải next hop phù hợp. Cấu hình route trỏ đến IP gateway không thể tiếp cận thường bị từ chối hoặc dẫn đến mất kết nối; route không tự tạo ra một đường vật lý.
+**The next hop must have a valid way to be reached:** the host must know how to reach the gateway via a direct path or appropriate next-hop resolution mechanism. Configuring a route pointing to an unreachable gateway IP is usually rejected or causes connectivity loss; a route does not create a physical path by itself.
 
-### Các loại route thường gặp
+### Common Route Types
 
-| Loại | Ví dụ | Khi nào xuất hiện? |
+| Type | Example | When Does It Appear? |
 | --- | --- | --- |
-| **Connected / on-link** | 10.10.10.0/24 dev eth0 | Subnet gắn trực tiếp với interface, thường được tạo khi cấu hình IP |
-| **Local** | 10.10.10.25/32 local dev eth0 | Địa chỉ của chính thiết bị; kernel có thể quản lý ở bảng riêng |
-| **Static** | 10.20.20.0/24 via 10.10.10.1 | Quản trị viên khai báo thủ công |
-| **Dynamic** | Route học từ OSPF hoặc BGP | Router học thông tin từ thiết bị khác theo giao thức |
-| **Default** | 0.0.0.0/0 via 10.10.10.1 | Đường dự phòng khi không có prefix đích cụ thể hơn |
-| **Blackhole / unreachable** | blackhole 10.99.0.0/16 | Cố ý loại bỏ hoặc báo không thể đến đích tùy loại route |
+| **Connected / on-link** | 10.10.10.0/24 dev eth0 | Subnet directly attached to an interface, typically created when configuring an IP |
+| **Local** | 10.10.10.25/32 local dev eth0 | Device's own address; the kernel may manage this in a separate table |
+| **Static** | 10.20.20.0/24 via 10.10.10.1 | Manually declared by an administrator |
+| **Dynamic** | Routes learned via OSPF or BGP | Router learns reachability info from peers via a protocol |
+| **Default** | 0.0.0.0/0 via 10.10.10.1 | Fallback path when no more specific destination prefix exists |
+| **Blackhole / unreachable** | blackhole 10.99.0.0/16 | Intentionally drops packets or signals unreachable depending on route type |
 
-**Static** và **dynamic** mô tả cách route được tạo ra; **connected**, **default** và **blackhole** mô tả vai trò hoặc hành vi. Chúng là các cách phân loại khác nhau, không phải lúc nào cũng loại trừ nhau: một default route có thể được cấu hình tĩnh hoặc học động.
+**Static** and **dynamic** describe how a route is created; **connected**, **default**, and **blackhole** describe its role or behavior. These are different classifications and are not always mutually exclusive: a default route can be statically configured or dynamically learned.
 
-## 3. Prefix, CIDR và longest-prefix match
+## 3. Prefixes, CIDR, and Longest-Prefix Match
 
-Đích của một route thường viết theo **CIDR**: địa chỉ mạng kèm số bit prefix. IPv4 dài 32 bit nên độ dài prefix nằm từ **/0** đến **/32**. IPv6 dài 128 bit, từ **/0** đến **/128**.
+A route's destination is usually written in **CIDR** format: network address plus prefix bit count. IPv4 is 32 bits, so prefix lengths range from **/0** to **/32**. IPv6 is 128 bits, from **/0** to **/128**.
 
-Ví dụ:
+Examples:
 
-- **10.20.0.0/16** bao phủ 10.20.0.0 đến 10.20.255.255.
-- **10.20.20.0/24** bao phủ 10.20.20.0 đến 10.20.20.255 và là tập con của 10.20.0.0/16.
-- **10.20.20.7/32** chỉ khớp một địa chỉ IPv4.
-- **0.0.0.0/0** khớp mọi địa chỉ IPv4, nhưng chỉ được dùng khi không có route được ưu tiên hơn theo chính sách tra bảng.
+- **10.20.0.0/16** covers 10.20.0.0 through 10.20.255.255.
+- **10.20.20.0/24** covers 10.20.20.0 through 10.20.20.255 and is a subset of 10.20.0.0/16.
+- **10.20.20.7/32** matches only a single IPv4 address.
+- **0.0.0.0/0** matches all IPv4 addresses, but is only used when no higher-priority route applies per table lookup policy.
 
-Khi nhiều route **trong cùng ngữ cảnh tra cứu** đều khớp IP đích, hệ thống thông thường chọn route có **prefix dài nhất** (*longest-prefix match*, LPM), tức route cụ thể nhất.
+When multiple routes **within the same lookup context** match the destination IP, the system normally chooses the route with the **longest prefix** (*longest-prefix match*, LPM), i.e., the most specific route.
 
-Giả sử eth0 của host thuộc **10.10.10.0/24**, cả hai router **10.10.10.1** và **10.10.10.254** đều truy cập được trên liên kết:
+Suppose a host's eth0 is on **10.10.10.0/24**, and both routers **10.10.10.1** and **10.10.10.254** are reachable on the link:
 
 ~~~text
 10.10.10.0/24   dev eth0
@@ -96,90 +96,90 @@ Giả sử eth0 của host thuộc **10.10.10.0/24**, cả hai router **10.10.10
 default         via 10.10.10.1   dev eth0
 ~~~
 
-| IP đích | Route được chọn | Giải thích |
+| Destination IP | Selected Route | Explanation |
 | --- | --- | --- |
-| 10.10.10.60 | 10.10.10.0/24, on-link | Đích nằm trong mạng trực tiếp |
-| 10.20.20.8 | 10.20.20.0/24 via .1 | /24 cụ thể hơn /16 |
-| 10.20.20.7 | 10.20.20.7/32 via .254 | /32 cụ thể nhất |
-| 10.20.30.8 | 10.20.0.0/16 via .254 | Khớp /16 nhưng không khớp /24 |
-| 8.8.8.8 | default via .1 | Không có route cụ thể hơn |
+| 10.10.10.60 | 10.10.10.0/24, on-link | Destination lies on the direct network |
+| 10.20.20.8 | 10.20.20.0/24 via .1 | /24 is more specific than /16 |
+| 10.20.20.7 | 10.20.20.7/32 via .254 | /32 is most specific |
+| 10.20.30.8 | 10.20.0.0/16 via .254 | Matches /16 but not /24 |
+| 8.8.8.8 | default via .1 | No more specific route |
 
-**Metric không vượt qua longest-prefix match thông thường:** một route /24 có metric lớn vẫn được ưu tiên hơn route /16 khớp cùng đích chỉ vì /24 cụ thể hơn. Metric thường quan trọng khi cần phân xử các route cùng prefix và đủ điều kiện, nhưng thứ tự xử lý còn phụ thuộc chính sách, giao thức và cách hệ điều hành hiện thực.
+**Metric does not override standard longest-prefix match:** a /24 route with a high metric still beats a /16 route matching the same destination simply because /24 is more specific. Metric normally matters when breaking ties among eligible routes with the same prefix, though processing order also depends on policy, protocol, and OS implementation.
 
-### Bảng route nào được tra trước?
+### Which Routing Table Is Checked First?
 
-Trên Linux, **policy routing** dùng các quy tắc (*routing policy database* / RPDB) để chọn bảng route dựa trên tiêu chí như địa chỉ nguồn, địa chỉ đích, interface vào, mark hoặc ưu tiên rule. LPM được áp dụng **trong bảng** đã được chọn. Vì vậy, không nên khẳng định mọi route trên toàn máy đều tham gia một phép so prefix duy nhất.
+On Linux, **policy routing** uses rules (*routing policy database* / RPDB) to select a routing table based on criteria such as source address, destination address, incoming interface, mark, or rule priority. LPM is applied **within the selected table**. Therefore, never assume every route on the machine competes in a single prefix comparison.
 
-Một hệ thống Linux thông thường có các bảng như:
+A typical Linux system has tables such as:
 
-- **local**: route cho địa chỉ của chính máy, broadcast và một số đích đặc biệt.
-- **main**: các connected route, static route và default route thông thường.
-- **default**: bảng phụ dự phòng, thường rỗng trong cấu hình cơ bản.
-- **Bảng tùy chỉnh**: phục vụ policy routing, đa WAN, container hay VPN.
+- **local**: routes for the host's own addresses, broadcast, and special destinations.
+- **main**: standard connected routes, static routes, and default routes.
+- **default**: secondary fallback table, usually empty in basic setups.
+- **Custom tables**: used for policy routing, multi-WAN, containers, or VPNs.
 
-Nếu có nhiều đường ngang nhau và được thiết lập **ECMP** (*Equal-Cost Multi-Path*), thiết bị có thể phân phối các luồng qua nhiều next hop dựa trên hash; không nên mặc định mọi gói của một kết nối sẽ luân phiên qua các tuyến.
+If multiple equal-cost paths exist and **ECMP** (*Equal-Cost Multi-Path*) is configured, the device may distribute flows across multiple next hops using hashing; do not assume every packet of a single connection alternates across paths.
 
-## 4. Một gói IP đi qua bảng định tuyến thế nào?
+## 4. How Does an IP Packet Traverse the Routing Table?
 
-Xét hệ thống:
+Consider this system:
 
 ~~~mermaid
 flowchart LR
-    U["Laptop<br/>10.10.10.25/24"] --> SW["Switch<br/>VLAN Users"]
+    U["Laptop<br/>10.10.10.25/24"] --> SW["Switch<br/>Users VLAN"]
     SW --> F["Firewall / Router<br/>10.10.10.1<br/>10.20.20.1"]
     F --> APP["App server<br/>10.20.20.20/24"]
-    F --> WAN["Router WAN / VPN"]
-    WAN --> EXT["Mạng khác"]
+    F --> WAN["WAN / VPN Router"]
+    WAN --> EXT["Other networks"]
 ~~~
 
-Laptop có route đến **10.10.10.0/24** và default route qua **10.10.10.1**. Firewall có interface lớp 3 ở subnet **10.10.10.0/24** và **10.20.20.0/24**.
+The laptop has a route to **10.10.10.0/24** and a default route via **10.10.10.1**. The firewall has Layer 3 interfaces in subnets **10.10.10.0/24** and **10.20.20.0/24**.
 
-Khi laptop mở kết nối TCP tới **10.20.20.20:443**:
+When the laptop opens a TCP connection to **10.20.20.20:443**:
 
-1. Ứng dụng xác định IP đích. Nếu dùng tên miền thì việc phân giải DNS thường xảy ra trước; DNS chọn địa chỉ đích, còn routing table quyết định cách gửi tới địa chỉ đó.
-2. Hệ điều hành tra bảng route. Đích **10.20.20.20** không nằm trong **10.10.10.0/24**, nên laptop dùng default gateway **10.10.10.1**.
-3. Trên Ethernet IPv4, laptop dùng ARP để lấy MAC của gateway **10.10.10.1**, rồi gửi khung đến MAC đó. IP đích trong gói vẫn là **10.20.20.20**.
-4. Firewall nhận gói, kiểm tra các chính sách áp dụng, tra route tới **10.20.20.0/24** và chuyển tiếp qua interface phía App nếu được phép. Router giảm TTL của gói IPv4 trong quá trình chuyển tiếp.
-5. App server phản hồi tới **10.10.10.25** theo bảng route **của chính server**, thông thường qua gateway **10.20.20.1**. Firewall phải xử lý được gói phản hồi.
+1. The application determines the destination IP. If using a domain name, DNS resolution normally runs first; DNS picks the destination IP, while the routing table decides how to reach that IP.
+2. The OS consults the routing table. Destination **10.20.20.20** is not in **10.10.10.0/24**, so the laptop uses default gateway **10.10.10.1**.
+3. On IPv4 Ethernet, the laptop uses ARP to get the MAC of gateway **10.10.10.1**, then sends the frame to that MAC. The packet's destination IP remains **10.20.20.20**.
+4. The firewall receives the packet, evaluates applicable policies, looks up the route to **10.20.20.0/24**, and forwards out the App-side interface if permitted. The router decrements the IPv4 packet's TTL during forwarding.
+5. The App server replies to **10.10.10.25** according to **the server's own** routing table, typically via gateway **10.20.20.1**. The firewall must be able to handle the return packet.
 
-Hai điều dễ nhầm:
+Two common points of confusion:
 
-- **MAC thay đổi theo từng liên kết Ethernet**, còn cặp IP nguồn/đích có thể giữ nguyên qua các router; NAT và tunnel là các ngoại lệ cần xét riêng.
-- **Có route chiều đi chưa đủ:** nếu đích thiếu route về, firewall chặn, policy trên host từ chối hoặc dịch vụ không lắng nghe thì kết nối vẫn thất bại.
+- **MAC addresses change at each Ethernet link**, while the source/destination IP pair can remain unchanged across routers; NAT and tunnels are exceptions that must be analyzed separately.
+- **Having an outbound route is not enough:** if the destination lacks a return route, a firewall blocks it, a host policy denies it, or the service is not listening, the connection still fails.
 
-### Gói cùng subnet
+### Same-Subnet Packets
 
-Nếu laptop **10.10.10.25/24** gửi đến **10.10.10.50/24**, connected route dẫn lưu lượng ra eth0 trực tiếp tới MAC của **10.10.10.50** trên liên kết, không cần router xử lý luồng đó. Một firewall chỉ đặt ở ranh giới giữa các subnet thường **không thấy** lưu lượng nội bộ cùng VLAN. Để kiểm soát, có thể cần host firewall, port ACL, private VLAN, microsegmentation hoặc cảm biến bố trí thích hợp.
+If laptop **10.10.10.25/24** sends to **10.10.10.50/24**, the connected route sends traffic out eth0 directly to the MAC of **10.10.10.50** on the link, without router involvement for that flow. A firewall placed only at the boundary between subnets normally **does not see** traffic internal to the same VLAN. To control it, host firewalls, port ACLs, private VLANs, microsegmentation, or appropriately placed sensors may be needed.
 
-## 5. Quan sát routing table trên Linux
+## 5. Inspecting the Routing Table on Linux
 
-Các lệnh sau **chỉ đọc trạng thái**, phù hợp để phân tích đường đi trong môi trường bạn được phép kiểm tra:
+The following commands **only read state**, suitable for analyzing paths in environments you are authorized to inspect:
 
 ~~~bash
-# Xem địa chỉ và trạng thái của các interface
+# View addresses and states of interfaces
 ip -br addr
 
-# Xem bảng route chính cho IPv4/IPv6
+# View the main routing table for IPv4/IPv6
 ip -4 route show table main
 ip -6 route show table main
 
-# Xem mọi route, kể cả các bảng đặc biệt
+# View all routes, including special tables
 ip -4 route show table all
 
-# Xem các rule chọn bảng định tuyến
+# View routing policy rules
 ip rule show
 
-# Kiểm tra lựa chọn route thực tế cho đích
+# Check the actual route chosen for a destination
 ip -4 route get 10.20.20.20
 
-# Kiểm tra route khi chọn một địa chỉ nguồn cụ thể
+# Check the route when selecting a specific source address
 ip -4 route get 10.20.20.20 from 10.10.10.25
 
-# Xem neighbor đã phân giải ở lớp liên kết
+# View neighbors resolved at the link layer
 ip neigh show
 ~~~
 
-Trên laptop minh họa, đầu ra rút gọn có thể như sau:
+On the illustrative laptop, abbreviated output might look like:
 
 ~~~text
 $ ip -br addr
@@ -193,96 +193,96 @@ $ ip -4 route get 10.20.20.20
 10.20.20.20 via 10.10.10.1 dev eth0 src 10.10.10.25
 ~~~
 
-Đây là **kết quả minh họa**, không phải log của một máy thực. Cần hiểu:
+This is **illustrative output**, not a log from a live machine. Key meanings:
 
-- **via 10.10.10.1**: gói sẽ gửi tới router kế tiếp trên liên kết.
-- **dev eth0**: interface ra được chọn.
-- **src 10.10.10.25**: địa chỉ nguồn được hệ thống đề xuất trong tra cứu này; ứng dụng hoặc policy có thể ảnh hưởng đến việc chọn nguồn.
-- **proto kernel scope link**: connected route được kernel tạo cho mạng có thể truy cập trực tiếp.
+- **via 10.10.10.1**: the packet will be sent to the next router on the link.
+- **dev eth0**: the chosen outgoing interface.
+- **src 10.10.10.25**: the source address proposed by the system in this lookup; applications or policies may affect source selection.
+- **proto kernel scope link**: connected route created by the kernel for a directly reachable network.
 
-Với Windows, có thể kiểm tra bằng:
+On Windows, you can inspect using:
 
 ~~~powershell
-# Bảng định tuyến IPv4 theo dạng quen thuộc
+# Familiar IPv4 routing table format
 route print -4
 
-# Xem route trong PowerShell
+# View routes in PowerShell
 Get-NetRoute -AddressFamily IPv4
 ~~~
 
-**Lưu ý:** các lệnh hiển thị của Linux và Windows không nhất thiết trình bày metric hay lựa chọn route giống nhau. Nếu kết quả không khớp dự đoán, hãy kiểm tra cả routing rules, các bảng phụ và phần mềm VPN/ảo hóa.
+**Note:** Linux and Windows outputs do not necessarily present metrics or route choices identically. If results do not match expectations, also inspect routing rules, secondary tables, and VPN/virtualization software.
 
-## 6. Thực hành route tĩnh và route mặc định
+## 6. Practicing Static and Default Routes
 
-Giả sử một phòng lab có máy **10.10.10.25/24** và router phụ **10.10.10.254** dẫn tới mạng **10.40.0.0/16**. Ta muốn lưu lượng tới **10.40.0.0/16** đi qua router phụ, còn phần lớn đích khác vẫn đi qua gateway **10.10.10.1**.
+Suppose a lab has host **10.10.10.25/24** and a secondary router **10.10.10.254** leading to network **10.40.0.0/16**. We want traffic to **10.40.0.0/16** to go through the secondary router, while most other destinations still use gateway **10.10.10.1**.
 
-Trên Linux, một quản trị viên có thể cấu hình:
+On Linux, an administrator can configure:
 
 ~~~bash
-# Minh họa: yêu cầu quyền quản trị và router .254 phải truy cập được
+# Illustrative: requires admin privileges and router .254 must be reachable
 sudo ip route add 10.40.0.0/16 via 10.10.10.254 dev eth0
 
-# Xác minh kết quả trước khi thử dịch vụ
+# Verify result before testing the service
 ip -4 route get 10.40.2.15
 
-# Gỡ route tạm khi kết thúc thí nghiệm
+# Remove temporary route when finished experimenting
 sudo ip route del 10.40.0.0/16 via 10.10.10.254 dev eth0
 ~~~
 
-Kết quả tra route dự kiến sẽ chứa **10.40.2.15 via 10.10.10.254 dev eth0** nếu không có bảng/chính sách khác chi phối. Các lệnh **ip route add/del** thay đổi bảng route đang hoạt động và thường **không tự tồn tại qua khởi động lại**; cấu hình vĩnh viễn được quản lý qua NetworkManager, systemd-networkd hoặc công cụ mạng của bản phân phối.
+The route lookup result is expected to show **10.40.2.15 via 10.10.10.254 dev eth0** unless other tables/policies govern. **ip route add/del** commands modify the active routing table and normally **do not persist across reboots**; persistent configuration is managed via NetworkManager, systemd-networkd, or the distribution's network tooling.
 
-Chỉ thử trên máy lab hoặc môi trường được cấp quyền: thay đổi route, đặc biệt là **default route**, có thể cắt kết nối SSH, VPN hoặc đường tới hệ thống quản trị. Đọc trạng thái và lưu sẵn phương án khôi phục trước khi sửa route trên máy từ xa.
+Only test on lab machines or authorized environments: modifying routes, especially the **default route**, can sever SSH, VPN, or management access. Record current state and keep a recovery method ready before editing routes on a remote machine.
 
-### Metric khi có hai đường ra
+### Metrics with Two Outbound Paths
 
-Ví dụ hai default route tới hai gateway:
+Example of two default routes to two gateways:
 
 ~~~text
 default via 192.0.2.1 dev wan0 metric 100
 default via 198.51.100.1 dev wan1 metric 200
 ~~~
 
-Giả sử cả hai interface/gateway đều hợp lệ và hệ điều hành chấp nhận cấu hình này, đường **metric 100** thường được ưu tiên so với đường **metric 200** cho cùng prefix default. Tuy vậy, metric nhỏ **không bảo đảm** gateway còn kết nối đến Internet. Nếu WAN chính mất kết nối ở xa nhưng interface vẫn UP, cơ chế chuyển dự phòng có thể cần giám sát sức khỏe đường truyền và cập nhật route.
+Assuming both interfaces/gateways are valid and the OS accepts this configuration, the **metric 100** path is normally preferred over **metric 200** for the same default prefix. However, a lower metric **does not guarantee** that the gateway still has Internet connectivity. If the primary WAN loses upstream connectivity while its interface remains UP, failover may require link health checks and route updates.
 
-Để làm ví dụ trên nhất quán, wan0 và wan1 phải có địa chỉ thuộc những subnet phù hợp với từng gateway. Một tuyến có metric thấp cũng không vượt qua rule policy routing chọn bảng khác.
+For the example above to be consistent, wan0 and wan1 must have addresses in subnets matching their respective gateways. A low-metric route also does not override a policy routing rule selecting a different table.
 
-## 7. Routing table, firewall, NAT và phân đoạn mạng
+## 7. Routing Tables, Firewalls, NAT, and Network Segmentation
 
-Mỗi cơ chế giải quyết một vấn đề khác nhau:
+Each mechanism solves a different problem:
 
-| Cơ chế | Câu hỏi chính | Ví dụ |
+| Mechanism | Primary Question | Example |
 | --- | --- | --- |
-| **Routing table** | Đi đến IP đích qua đâu? | 10.30.0.0/16 qua firewall nội bộ |
-| **Firewall / ACL** | Gói hoặc kết nối này có được phép không? | Chỉ App được kết nối DB TCP 5432 |
-| **NAT** | Có cần đổi địa chỉ/cổng trên luồng không? | Mạng private truy cập Internet qua địa chỉ public |
-| **DNS** | Tên miền tương ứng địa chỉ nào? | app.example.test trỏ tới IP của dịch vụ |
-| **IDS/IPS** | Luồng nào được quan sát hoặc ngăn chặn? | Cảm biến kiểm tra lưu lượng giữa hai vùng |
+| **Routing table** | Which path reaches the destination IP? | 10.30.0.0/16 via internal firewall |
+| **Firewall / ACL** | Is this packet or connection permitted? | Only App may connect to DB TCP 5432 |
+| **NAT** | Must addresses/ports be rewritten on the flow? | Private network reaches Internet via public IP |
+| **DNS** | Which address corresponds to the domain name? | app.example.test resolves to service IP |
+| **IDS/IPS** | Which flows are inspected or blocked? | Sensor inspects traffic between two zones |
 
-Không nên diễn giải route tới một subnet là quyền truy cập mặc định tới tất cả host của subnet đó.
+Do not interpret a route to a subnet as default permission to access all hosts in that subnet.
 
-Ví dụ mô hình ba vùng:
+Three-zone model example:
 
-| Vùng | Subnet | Mục đích |
+| Zone | Subnet | Purpose |
 | --- | --- | --- |
-| Users | 10.10.10.0/24 | Máy trạm |
-| App | 10.20.20.0/24 | Dịch vụ web/API |
-| DB | 10.30.30.0/24 | Dữ liệu |
+| Users | 10.10.10.0/24 | Workstations |
+| App | 10.20.20.0/24 | Web/API services |
+| DB | 10.30.30.0/24 | Data |
 
-Nếu ba subnet có connected route trên cùng firewall/router, thiết bị **có khả năng biết đường** giữa chúng. Nhưng chính sách nên giới hạn:
+If all three subnets have connected routes on the same firewall/router, the device **knows paths** between them. Yet policy should restrict:
 
-1. Users → App: chỉ các cổng ứng dụng cần thiết (ví dụ TCP 443).
-2. App → DB: chỉ host/service được phép và cổng DB tương ứng (ví dụ TCP 5432).
-3. Users → DB: mặc định từ chối, trừ ngoại lệ được phê duyệt.
+1. Users → App: only required application ports (e.g., TCP 443).
+2. App → DB: only authorized hosts/services and the corresponding DB port (e.g., TCP 5432).
+3. Users → DB: deny by default, barring approved exceptions.
 
-Gói App → DB cần route phù hợp trên firewall/router và **route chiều về** từ DB. Nếu firewall trạng thái nằm trên một chiều nhưng gói trả lời đi đường khác, thiết bị có thể không thấy đầy đủ phiên và loại bỏ gói; đây là một vấn đề của **asymmetric routing**.
+App → DB packets need an appropriate route on the firewall/router and a **return route** from DB. If a stateful firewall sits on one direction while return packets take a different path, the device may miss the full session and drop packets; this is a problem of **asymmetric routing**.
 
-Trong môi trường có nhiều router, cũng cần kiểm tra liệu một route cụ thể hơn có khiến lưu lượng đi tắt, bỏ qua firewall hoặc IDS/IPS dự kiến hay không. Để đánh giá rủi ro, hãy vẽ rõ **nguồn → interface → next hop → subnet đích → đường trả lời** thay vì chỉ nhìn sơ đồ logic các vùng.
+In multi-router environments, also check whether a more specific route causes traffic to shortcut and bypass an intended firewall or IDS/IPS. To assess risk, map out **source → interface → next hop → destination subnet → return path** rather than looking only at logical zone diagrams.
 
-## 8. Routing table trong VPN và mạng đám mây
+## 8. Routing Tables in VPNs and Cloud Networks
 
-### VPN: split tunnel và full tunnel
+### VPN: Split Tunnel and Full Tunnel
 
-Khi VPN được kết nối, hệ điều hành có thể tạo **interface tunnel** như tun0/wg0 và bổ sung route. Ví dụ:
+When a VPN connects, the OS may create a **tunnel interface** like tun0/wg0 and add routes. Example:
 
 ~~~text
 10.10.10.0/24      dev eth0
@@ -290,23 +290,23 @@ Khi VPN được kết nối, hệ điều hành có thể tạo **interface tun
 default            via 10.10.10.1 dev eth0
 ~~~
 
-Trong cấu hình minh họa này, địa chỉ **172.16.4.20** được định tuyến qua VPN, còn các đích khác khớp default sẽ qua eth0. Đây là nguyên tắc của **split tunneling**: chỉ một số mạng được định tuyến qua tunnel.
+In this illustrative configuration, **172.16.4.20** is routed via the VPN, while other destinations matching default go out eth0. This is the principle of **split tunneling**: only specific networks are routed through the tunnel.
 
-Với **full tunneling**, VPN thường đưa phần lớn hoặc toàn bộ lưu lượng cần bảo vệ qua tunnel bằng route mặc định hoặc các route bao phủ dải rộng, đôi khi kèm ngoại lệ để vẫn tiếp cận được endpoint VPN. Cách triển khai cụ thể phụ thuộc hệ điều hành và phần mềm.
+With **full tunneling**, the VPN typically sends most or all protected traffic through the tunnel using a default route or broad covering routes, sometimes with exceptions so the VPN endpoint remains reachable. Exact implementation varies by OS and VPN client.
 
-Ba vấn đề bảo mật thường gặp:
+Three common security issues:
 
-- **Trùng subnet:** mạng tại nhà và mạng doanh nghiệp cùng dùng 192.168.1.0/24, khiến route on-link hoặc route cụ thể hơn đưa lưu lượng đến sai nơi.
-- **Rò rỉ lưu lượng/DNS:** route DNS resolver hoặc lưu lượng IPv6 không đi qua VPN theo thiết kế, gây lệch chính sách quan sát và kiểm soát.
-- **Đường đi và quyền truy cập:** route vào tunnel chỉ nói gói có thể chọn tunnel; ACL, danh tính người dùng, xác thực máy và policy phía VPN vẫn phải quyết định khả năng truy cập.
+- **Subnet overlap:** home and corporate networks both use 192.168.1.0/24, causing on-link or more specific routes to send traffic to the wrong place.
+- **Traffic/DNS leakage:** DNS resolver routes or IPv6 traffic bypass the VPN contrary to design, skewing visibility and control policies.
+- **Path vs. access rights:** a route into the tunnel only means packets can pick the tunnel; ACLs, user identity, device auth, and VPN-side policies still determine actual access.
 
-Không thể đánh giá an toàn VPN chỉ bằng việc có địa chỉ IP tunnel. Hãy xem **route tới từng đích cụ thể**, rule định tuyến, DNS và firewall hai phía.
+You cannot assess VPN security solely from having a tunnel IP address. Inspect **routes to each specific destination**, routing rules, DNS, and firewalls on both sides.
 
-### Cloud: route table là một phần của chính sách mạng
+### Cloud: Route Tables Are Part of Network Policy
 
-Trong các môi trường VPC/VNet, có thể có route table cho subnet, gateway ra Internet/NAT, mạng kết nối qua VPN hoặc private link và một số route định tuyến nội bộ. Tuy nhiên, cách gắn route table, thứ tự ưu tiên, loại next hop và khả năng chuyển tiếp **phụ thuộc nhà cung cấp**.
+In VPC/VNet environments, there may be route tables for subnets, Internet/NAT gateways, VPN or private-link networks, and internal routing entries. However, how route tables attach, priority rules, next-hop types, and forwarding capabilities **depend on the provider**.
 
-Ví dụ hệ thống cloud có mạng:
+Example cloud network routing:
 
 ~~~text
 10.50.0.0/16      local
@@ -314,59 +314,59 @@ Ví dụ hệ thống cloud có mạng:
 0.0.0.0/0         egress-firewall
 ~~~
 
-Đây là **sơ đồ logic**, không phải cú pháp route table của một nhà cung cấp cụ thể. Mục tiêu là hiểu ý nghĩa: lưu lượng nội bộ ở lại mạng ảo, lưu lượng tới chi nhánh đi qua gateway riêng, phần còn lại đi qua firewall đầu ra.
+This is a **logical diagram**, not a specific provider's route table syntax. The goal is understanding intent: internal traffic stays inside the virtual network, branch traffic traverses the private gateway, and everything else goes through the egress firewall.
 
-Khi kiểm tra một đường đi cloud, cần đối chiếu route table **với** security group, network ACL, firewall trên VM, gateway, peering/transit và quy tắc NAT. Một route cho phép chuyển tiếp tới gateway không chứng minh gateway có thể định tuyến hoặc lọc đúng ở chặng sau.
+When auditing a cloud path, cross-check route tables **against** security groups, network ACLs, VM host firewalls, gateways, peering/transit, and NAT rules. A route forwarding to a gateway does not prove the gateway can route or filter properly at the next hop.
 
-## 9. IPv6 routing table
+## 9. IPv6 Routing Tables
 
-IPv6 dùng cùng các khái niệm **destination prefix, next hop, interface, default route** và **longest-prefix match**, nhưng địa chỉ và cơ chế tìm neighbor khác IPv4.
+IPv6 uses the same concepts of **destination prefix, next hop, interface, default route**, and **longest-prefix match**, though addresses and neighbor discovery differ from IPv4.
 
-Ví dụ máy có địa chỉ **2001:db8:10::25/64**:
+Example host with address **2001:db8:10::25/64**:
 
 ~~~text
 2001:db8:10::/64 dev eth0
 default via fe80::1 dev eth0
 ~~~
 
-- **2001:db8:10::/64** là subnet IPv6 cục bộ.
-- **::/0** là default route IPv6.
-- **fe80::1** là địa chỉ link-local của gateway; link-local chỉ có ý nghĩa trên một liên kết nên **dev eth0** là thông tin cần thiết để xác định phạm vi.
-- IPv6 dùng **Neighbor Discovery (ND)** dựa trên ICMPv6 thay vì ARP để tìm neighbor, và router có thể công bố prefix/default router bằng Router Advertisement.
+- **2001:db8:10::/64** is the local IPv6 subnet.
+- **::/0** is the IPv6 default route.
+- **fe80::1** is the gateway's link-local address; link-local addresses are meaningful only on one link, so **dev eth0** is needed to identify scope.
+- IPv6 uses ICMPv6-based **Neighbor Discovery (ND)** instead of ARP to find neighbors, and routers can advertise prefixes/default routers via Router Advertisements.
 
-Dải **2001:db8::/32** trong ví dụ được dành cho tài liệu. Đừng chặn toàn bộ ICMPv6: Neighbor Discovery và một số thông báo lỗi thiết yếu sẽ bị ảnh hưởng. Trong mạng **dual-stack**, kiểm tra riêng hai bảng route vì IPv4 và IPv6 có thể sử dụng hai đường ra khác nhau.
+The **2001:db8::/32** block in the example is reserved for documentation. Do not block all ICMPv6: Neighbor Discovery and essential error messages will break. In **dual-stack** networks, inspect both routing tables separately because IPv4 and IPv6 may take different outbound paths.
 
-### Route và an ninh IPv6
+### IPv6 Routing and Security
 
-Rogue Router Advertisement có thể làm host học một default router ngoài dự kiến; thiếu chính sách IPv6 có thể tạo đường đi vượt qua kiểm soát chỉ áp dụng với IPv4. Các biện pháp như RA Guard, quản lý quyền cấu hình router và giám sát route/RA nên được cân nhắc dựa trên thiết bị và topology thực tế.
+Rogue Router Advertisements can cause hosts to learn an unintended default router; missing IPv6 policies can create paths bypassing IPv4-only controls. Measures such as RA Guard, router config authorization, and route/RA monitoring should be considered based on hardware and actual topology.
 
-## 10. Các lỗi thường gặp khi đọc hoặc cấu hình route
+## 10. Common Mistakes When Reading or Configuring Routes
 
-| Hiện tượng | Nguyên nhân định tuyến có thể có | Cần kiểm tra |
+| Symptom | Possible Routing Cause | What to Check |
 | --- | --- | --- |
-| Truy cập được cùng subnet nhưng không ra mạng khác | Không có default route, gateway sai hoặc gateway không forward | ip route, địa chỉ gateway, chính sách router |
-| Một subnet cụ thể không truy cập được | Route cụ thể hơn trỏ sai interface/next hop | ip route get đến một IP của subnet lỗi |
-| Kết nối từ A tới B đi được nhưng không nhận phản hồi | B không có route về hoặc firewall/state làm rơi gói | Route hai đầu, policy, log và trace |
-| Chỉ lỗi khi bật VPN | Route VPN chồng lấn, split tunnel, DNS/IPv6 không đi cùng tuyến | Route trước/sau VPN, policy rules, DNS |
-| Mạng thỉnh thoảng gián đoạn | Đường truyền không ổn định, ECMP/policy, thay đổi route động | Metric, trạng thái next hop, lịch sử route và log |
-| Route tồn tại nhưng TCP kết nối thất bại | Firewall, NAT, MTU/PMTUD, dịch vụ, TLS hoặc xác thực | Log nhiều lớp, trace, TCP handshake |
-| Gói đi qua đường không được giám sát | Route cụ thể hơn hoặc chính sách nguồn đưa luồng đi nhánh khác | Bảng route/rule theo cả hai chiều và vị trí sensor |
+| Can reach same subnet, cannot reach other networks | Missing default route, wrong gateway, or gateway not forwarding | ip route, gateway address, router policy |
+| Specific subnet unreachable | More specific route points to wrong interface/next hop | ip route get to an IP in the failing subnet |
+| Connection A to B leaves, no reply received | B lacks return route or firewall/state drops packets | Routes on both ends, policies, logs, and traces |
+| Fails only when VPN is enabled | Overlapping VPN routes, split tunnel, DNS/IPv6 taking different path | Routes pre/post VPN, policy rules, DNS |
+| Intermittent connectivity drops | Unstable link, ECMP/policy, dynamic route flapping | Metrics, next-hop state, route history and logs |
+| Route exists yet TCP fails | Firewall, NAT, MTU/PMTUD, service, TLS, or auth | Multi-layer logs, traces, TCP handshake |
+| Packets take an unmonitored path | More specific route or source policy diverts flow onto another branch | Bidirectional route/rule tables and sensor placement |
 
-### Quy trình xử lý sự cố theo thứ tự
+### Step-by-Step Troubleshooting Workflow
 
-1. **Xác định đúng luồng:** địa chỉ nguồn, đích, giao thức, cổng, thời gian và vị trí máy. Nếu nhập tên miền, xác minh DNS đã trả về IP nào.
-2. **Kiểm tra interface:** IP/prefix, trạng thái, VLAN/Wi-Fi/tunnel. Không nên dựa riêng vào chữ **UP** để kết luận có kết nối đầu cuối.
-3. **Hỏi hệ điều hành chọn đường nào:** dùng **ip route get** với IP đích và xem route table, rule nếu kết quả khác dự kiến.
-4. **Kiểm tra next hop:** gateway có thể tiếp cận trên liên kết không? ARP/ND đã có neighbor chưa? Nếu là VPN, tunnel có hoạt động không?
-5. **Theo dõi từng chặng:** xem router/firewall logs, route cụ thể hơn ở các router trung gian, NAT, trạng thái interface và chính sách.
-6. **Xác minh đường về:** route và firewall phía đích cho gói phản hồi có phù hợp không, có đường đi bất đối xứng qua stateful firewall không?
-7. **Kiểm tra lớp ứng dụng:** dù routing đúng, một dịch vụ không lắng nghe hoặc bị từ chối xác thực vẫn không hoạt động.
+1. **Identify the exact flow:** source, destination, protocol, port, timestamp, and host location. If using a domain name, verify which IP DNS returned.
+2. **Check interfaces:** IP/prefix, state, VLAN/Wi-Fi/tunnel. Do not rely on the word **UP** alone to conclude end-to-end connectivity works.
+3. **Ask what path the OS picks:** run **ip route get** with the destination IP and inspect routing tables and rules if output differs from expectations.
+4. **Check the next hop:** is the gateway reachable on-link? Has ARP/ND resolved the neighbor? If VPN, is the tunnel active?
+5. **Trace hop by hop:** inspect router/firewall logs, more specific routes on intermediate routers, NAT, interface states, and policies.
+6. **Verify the return path:** are destination-side routes and firewalls suitable for return packets; is there asymmetric routing across a stateful firewall?
+7. **Check the application layer:** even with valid routing, a non-listening service or failed authentication will still fail.
 
-Có thể dùng **ping**, **traceroute** hoặc **tracepath** trong phạm vi được cấp phép để có thêm tín hiệu, nhưng ICMP bị lọc hoặc thiết bị không phản hồi TTL hết hạn có thể làm kết quả thiếu chặng. **tcpdump/Wireshark** và flow logs giúp quan sát, song chỉ thấy lưu lượng tại điểm bắt được dữ liệu.
+**ping**, **traceroute**, or **tracepath** can provide extra signals within authorized scope, though filtered ICMP or devices not replying on TTL expiry can omit hops. **tcpdump/Wireshark** and flow logs aid observation, yet only see traffic at the capture point.
 
-## 11. Tình huống tổng hợp
+## 11. Synthesis Scenario
 
-Máy trạm có IP **192.168.10.20/24** với bảng định tuyến:
+A workstation has IP **192.168.10.20/24** with this routing table:
 
 ~~~text
 192.168.10.0/24    dev eth0
@@ -375,15 +375,15 @@ Máy trạm có IP **192.168.10.20/24** với bảng định tuyến:
 default            via 192.168.10.1   dev eth0
 ~~~
 
-Giả sử **192.168.10.1** và **192.168.10.254** đều có thể tiếp cận trên eth0, không có policy routing khác:
+Assuming **192.168.10.1** and **192.168.10.254** are both reachable on eth0 and no other policy routing applies:
 
-| Đích | Đường đi máy trạm chọn | Lý do |
+| Destination | Path Chosen by Workstation | Reason |
 | --- | --- | --- |
-| 192.168.10.50 | eth0 trực tiếp | Connected route /24 |
-| 172.16.20.8 | Gateway 192.168.10.1 | Route 172.16.20.0/24 cụ thể hơn /16 |
-| 172.16.30.8 | Gateway 192.168.10.254 | Khớp route 172.16.0.0/16 |
-| 203.0.113.8 | Gateway 192.168.10.1 | Dùng default route |
+| 192.168.10.50 | eth0 direct | Connected /24 route |
+| 172.16.20.8 | Gateway 192.168.10.1 | 172.16.20.0/24 route is more specific than /16 |
+| 172.16.30.8 | Gateway 192.168.10.254 | Matches 172.16.0.0/16 route |
+| 203.0.113.8 | Gateway 192.168.10.1 | Uses default route |
 
-Giờ giả sử **172.16.20.8** là database nội bộ, chỉ ứng dụng được phép truy cập. Việc route chọn **192.168.10.1** chỉ chứng minh đó là **chặng kế tiếp** trong tra cứu; chính sách trên firewall, ACL hoặc database có thể tiếp tục từ chối máy trạm. Cũng cần xác nhận database biết đường trả lời về **192.168.10.20**.
+Now suppose **172.16.20.8** is an internal database that only applications may access. The fact that routing selects **192.168.10.1** only proves it is the **next hop** in the lookup; policies on the firewall, ACL, or database can still deny the workstation. You must also confirm the database knows a return path back to **192.168.10.20**.
 
-Đây là cách đọc routing table trong một kiến trúc mạng an toàn: trước hết trả lời **“gói đi đâu?”**, sau đó kiểm tra **“gói có được đi qua đó không?”**, và cuối cùng xác minh **“gói phản hồi có quay về đúng đường và được chấp nhận không?”**.
+This is how to read a routing table in a secure network architecture: first answer **"where does the packet go?"**, then check **"is the packet allowed to go there?"**, and finally verify **"does the reply return along a valid path and get accepted?"**.

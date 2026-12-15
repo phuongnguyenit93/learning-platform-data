@@ -1,147 +1,147 @@
-# Permission theo API: Ánh xạ endpoint thành quyền nghiệp vụ rõ ràng
+# API-Based Permissions: Mapping Endpoints to Clear Business Permissions
 
-Một API có thể xác thực người gọi rất tốt nhưng vẫn phân quyền sai nếu chỉ hỏi “người này đã đăng nhập chưa?” hoặc “người này có vai trò `editor` không?”. Endpoint đọc, sửa, phê duyệt, xuất dữ liệu và xóa tác động đến những quyền khác nhau. Ngay cả khi hai API dùng cùng phương thức HTTP, chúng có thể cần những quyền nghiệp vụ hoàn toàn khác nhau.
+An API can authenticate callers flawlessly and still get authorization wrong if it only asks "is this user logged in?" or "does this user have the `editor` role?". Endpoints for reading, editing, approving, exporting data, and deleting affect different privileges. Even when two APIs use the same HTTP method, they may require completely different business permissions.
 
-**Permission theo API** là cách xác định **hành động được bảo vệ** ở mỗi điểm vào của hệ thống, ánh xạ hành động đó thành một permission có tên và kiểm tra permission cùng với **chủ thể (subject), tài nguyên (resource), ngữ cảnh (context)** trước khi thực thi. Mô hình này giúp các nhóm phát triển biết một route mới cần quyền gì, quản trị viên biết role nào được cấp quyền nào, và kiểm thử biết chính xác điều gì phải được cho phép hoặc từ chối.
+**API-based permissions** define the **protected action** at each entry point of a system, map that action to a named permission, and verify that permission alongside **subject, resource, and context** before execution. This model helps development teams know what permissions a new route needs, administrators know which role receives which permissions, and testers know precisely what must be allowed or denied.
 
-Bài học thuộc chương **Permission model** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Chúng ta thiết kế quyền theo API trên nền RBAC, ABAC, quyền cấp đối tượng và tenant, đặt kiểm tra ở server, quản lý policy, ghi audit và kiểm thử những lỗi truy cập như IDOR/BOLA và broken function level authorization.
+This lesson belongs to the **Permission model** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. We design API-level permissions on top of RBAC, ABAC, object-level permissions, and multi-tenancy, enforce checks on the server, manage policies, record audits, and test access vulnerabilities such as IDOR/BOLA and broken function level authorization.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **endpoint**, **HTTP method**, **business action**, **permission**, **role** và **OAuth scope**.
-2. Xây dựng permission catalog cùng bảng ánh xạ route → action → resource, tránh tên quyền mơ hồ hoặc quá rộng.
-3. Xác định các quyền phù hợp cho API đọc một đối tượng, danh sách, tạo mới, cập nhật, phê duyệt, xóa, xuất dữ liệu và thao tác hàng loạt.
-4. Kết hợp kiểm tra permission với **tenant, ownership/ACL, thuộc tính và trạng thái tài nguyên** để đưa ra quyết định trên đúng đối tượng.
-5. Thiết kế PEP tại server và bảng route policy với nhánh mặc định từ chối khi thiếu khai báo hoặc thiếu dữ liệu.
-6. Kiểm thử toàn bộ route và các đường thực thi phụ, đồng thời theo dõi thay đổi permission bằng version, audit và kiểm thử hồi quy.
+1. Distinguish **endpoint**, **HTTP method**, **business action**, **permission**, **role**, and **OAuth scope**.
+2. Build a permission catalog alongside a route -> action -> resource mapping table, avoiding vague or overly broad permission names.
+3. Identify appropriate permissions for APIs that read a single object, list, create, update, approve, delete, export data, and perform bulk operations.
+4. Combine permission checks with **tenant, ownership/ACL, attributes, and resource state** to render decisions on the exact object.
+5. Design a server-side PEP and route policy table with a default-deny branch when declarations or data are missing.
+6. Test all routes and secondary execution paths, while tracking permission changes via versioning, auditing, and regression testing.
 
-## 2. Đặt tên permission theo hành động nghiệp vụ
+## 2. Naming Permissions After Business Actions
 
-Permission thường có dạng `<resource>:<action>`, ví dụ `report:read` và `report:approve`. Cú pháp này chỉ là quy ước; điều quan trọng là **ngữ nghĩa và phạm vi của từng quyền phải được định nghĩa nhất quán**.
+Permissions typically take the form `<resource>:<action>`, such as `report:read` and `report:approve`. This syntax is just a convention; what matters is that the **semantics and scope of each permission are defined consistently**.
 
-| Khái niệm | Ví dụ | Vai trò trong hệ thống |
+| Concept | Example | Role in the system |
 |---|---|---|
-| HTTP endpoint | `PATCH /api/reports/:id` | Điểm vào của giao thức HTTP |
-| Business action | “Sửa nội dung báo cáo” | Ý nghĩa thực sự của thao tác |
-| Permission | `report:update` | Khả năng thực hiện một action trên loại tài nguyên được định nghĩa |
-| Role | `editor` | Tập permission được gán cho subject theo phạm vi |
-| OAuth scope | `reports.write` | Giới hạn năng lực token/client đã được ủy quyền |
-| Resource | Báo cáo `R42` | Đối tượng cụ thể mà quyết định áp dụng |
-| Context | Tenant hiện hoạt, MFA, trạng thái session | Điều kiện trong thời điểm request |
+| HTTP endpoint | `PATCH /api/reports/:id` | HTTP protocol entry point |
+| Business action | "Edit report content" | True meaning of the operation |
+| Permission | `report:update` | Capability to perform an action on a defined resource type |
+| Role | `editor` | Set of permissions assigned to a subject within a scope |
+| OAuth scope | `reports.write` | Limit on delegated token/client capabilities |
+| Resource | Report `R42` | Specific object to which the decision applies |
+| Context | Active tenant, MFA, session state | Conditions at request time |
 
-Một role có thể cấp nhiều permission; một permission có thể nằm trong nhiều role. Nhưng **có permission không có nghĩa được thực hiện action trên mọi đối tượng**. Ví dụ, `report:update` vẫn phải kiểm tra xem tài liệu có thuộc tenant và quyền sở hữu của người dùng, cũng như có còn sửa được hay không.
+A role can grant multiple permissions; a permission can belong to multiple roles. However, **having a permission does not mean being allowed to perform the action on every object**. For example, `report:update` must still check whether the document belongs to the user's tenant and ownership, and whether it is still editable.
 
-**HTTP method không phải permission.** Cùng là `POST`, các endpoint có thể làm những việc rất khác nhau:
+**An HTTP method is not a permission.** Using the same `POST` method, endpoints can do very different things:
 
 ```http
 POST /api/reports                     # report:create
 POST /api/reports/R42/approve         # report:approve
 POST /api/reports/R42/share           # report:share
 POST /api/reports/export              # report:export
-POST /api/reports/bulk-delete         # report:delete trên nhiều đối tượng
+POST /api/reports/bulk-delete         # report:delete on multiple objects
 ```
 
-Nếu chỉ có một quyền `reports:write` áp dụng cho mọi request `POST`, người dùng được tạo báo cáo có thể vô tình được phê duyệt hoặc xuất dữ liệu. Cần chọn độ chi tiết theo rủi ro và nghiệp vụ, không máy móc tạo permission mới cho mọi URL không có sự khác biệt thực chất.
+If there is only a single `reports:write` permission applied to every `POST` request, a user allowed to create reports could accidentally approve or export data. Choose granularity based on risk and business logic, without mechanically inventing a new permission for every URL that has no substantive difference.
 
-## 3. Lập bảng ánh xạ endpoint → permission → tài nguyên
+## 3. Mapping Endpoint -> Permission -> Resource
 
-Giả sử hệ thống quản lý báo cáo nhiều tenant. Bước thiết kế đầu tiên là lập bảng **mọi endpoint liên quan tới dữ liệu bảo vệ** và xác định action tại server:
+Suppose a multi-tenant report management system exists. The first design step is to tabulate **every endpoint touching protected data** and determine the action on the server:
 
-| Endpoint | Permission cần có | Resource/đích của quyết định | Điều kiện bổ sung điển hình |
+| Endpoint | Required permission | Resource/decision target | Typical additional conditions |
 |---|---|---|---|
-| `GET /reports` | `report:list` | Tập báo cáo có thể nhìn thấy | Lọc từng đối tượng theo tenant, ACL/visibility, classification |
-| `GET /reports/:id` | `report:read` | Báo cáo có ID thật trong database | Tenant, owner/ACL, clearance |
-| `POST /reports` | `report:create` | Collection báo cáo trong tenant đã xác minh | Membership; server gán tenant và owner |
-| `PATCH /reports/:id` | `report:update` | Báo cáo hiện có | Owner/assignment, trạng thái `draft`, field allowlist |
-| `POST /reports/:id/approve` | `report:approve` | Báo cáo cần duyệt | Role approver, trạng thái `submitted`, maker-checker |
-| `POST /reports/:id/share` | `report:share` | Báo cáo và người/nhóm nhận quyền | Có quyền chia sẻ và được phép mở phạm vi cho người nhận |
-| `POST /reports/export` | `report:export` | Tập bản ghi và trường được xuất | MFA, giới hạn đối tượng/trường, kích thước |
-| `DELETE /reports/:id` | `report:delete` | Báo cáo hiện có | Quyền xóa riêng, trạng thái, audit |
-| `POST /reports/bulk-delete` | `report:delete` | **Từng** báo cáo trong batch | Mỗi đối tượng phải được cho phép; policy batch rõ ràng |
-| `GET /reports/:id/audit` | `audit:read` | Nhật ký của báo cáo | Quyền xem audit, phạm vi tenant và dữ liệu nhạy cảm |
+| `GET /reports` | `report:list` | Set of visible reports | Filter each object by tenant, ACL/visibility, classification |
+| `GET /reports/:id` | `report:read` | Report with real ID in database | Tenant, owner/ACL, clearance |
+| `POST /reports` | `report:create` | Report collection in verified tenant | Membership; server assigns tenant and owner |
+| `PATCH /reports/:id` | `report:update` | Existing report | Owner/assignment, `draft` status, field allowlist |
+| `POST /reports/:id/approve` | `report:approve` | Report pending approval | Approver role, `submitted` status, maker-checker |
+| `POST /reports/:id/share` | `report:share` | Report and recipient user/group | Has share permission and allowed to expand scope to recipient |
+| `POST /reports/export` | `report:export` | Set of exported records and fields | MFA, object/field limits, size limit |
+| `DELETE /reports/:id` | `report:delete` | Existing report | Separate delete permission, status, audit |
+| `POST /reports/bulk-delete` | `report:delete` | **Each** report in batch | Every object must be allowed; explicit batch policy |
+| `GET /reports/:id/audit` | `audit:read` | Audit log of report | Audit view permission, tenant scope, and sensitive data checks |
 
-Đừng tự động ánh xạ `GET /reports` thành `report:read` mà không cân nhắc. **List** có thể làm lộ tên, số lượng hay metadata của nhiều báo cáo. Một số hệ thống gộp quyền list/read nhưng vẫn phải lọc tập kết quả theo từng bản ghi; một số hệ thống tách riêng `report:list` để quản lý rủi ro tốt hơn. Hãy chọn có chủ đích và ghi lại trong catalog.
+Do not automatically map `GET /reports` to `report:read` without consideration. **List** can expose names, counts, or metadata of many reports. Some systems merge list/read permissions yet still filter the result set record by record; others separate `report:list` to manage risk better. Choose intentionally and document it in the catalog.
 
-### Đường vào mới phải có permission
+### New Entry Points Must Have a Permission
 
-Khi nhóm phát triển thêm `POST /reports/:id/publish`, phải xác định rõ đây là `report:publish` hay một action nghiệp vụ đã có ngữ nghĩa tương đương. Nếu chưa có policy, **mặc định từ chối**, không cho phép vì người dùng “có thể update”. Một route mới thiếu metadata permission phải bị chặn ở runtime hoặc bị cơ chế kiểm tra cấu hình ngăn đưa vào phục vụ.
+When the development team adds `POST /reports/:id/publish`, they must explicitly determine whether this is `report:publish` or an existing business action with equivalent semantics. If no policy exists yet, **deny by default**—do not allow it just because the user "can update." A new route missing permission metadata must be blocked at runtime or prevented from entering service by configuration checks.
 
-## 4. Thiết kế permission catalog và role matrix
+## 4. Designing the Permission Catalog and Role Matrix
 
-**Permission catalog** là danh mục chuẩn cho các quyền mà hệ thống hiểu. Mỗi quyền nên có:
+A **permission catalog** is the canonical directory of permissions understood by the system. Each permission should include:
 
-- **Tên duy nhất và ổn định:** ví dụ `report:approve`; tránh nhiều tên khác nhau cho cùng một hành động mà không có lý do.
-- **Mô tả nghiệp vụ:** quyền cho phép hành động gì, không bao gồm những hành động gì.
-- **Loại resource và phạm vi:** báo cáo, collection, audit, tenant; quyền toàn hệ thống hay trong một tenant.
-- **Điều kiện bắt buộc:** ownership/ACL, trạng thái, clearance, MFA hoặc separation of duties.
-- **Ảnh hưởng/độ nhạy cảm:** xem, xuất hàng loạt, sửa quyền chia sẻ, xóa có mức tác động khác nhau.
-- **Chủ sở hữu policy và phiên bản:** ai có quyền duyệt thay đổi và test nào phải đi cùng.
+- **Unique, stable name:** e.g., `report:approve`; avoid multiple names for the same action without reason.
+- **Business description:** what actions the permission allows, and what it excludes.
+- **Resource type and scope:** report, collection, audit, tenant; system-wide or single-tenant scope.
+- **Mandatory conditions:** ownership/ACL, state, clearance, MFA, or separation of duties.
+- **Impact/sensitivity:** viewing, bulk exporting, modifying share rights, and deleting carry different impact levels.
+- **Policy owner and version:** who can approve changes and which tests must accompany them.
 
-Ví dụ bảng RBAC minh họa **chỉ phần permission**, chưa quyết định quyền trên tài nguyên cụ thể:
+Example RBAC table illustrating **only the permission part**, before deciding access on a specific resource:
 
-| Role trong tenant | `report:list/read` | `report:create` | `report:update` | `report:approve` | `report:export` | `report:delete` |
+| Role in tenant | `report:list/read` | `report:create` | `report:update` | `report:approve` | `report:export` | `report:delete` |
 |---|---|---|---|---|---|---|
-| `viewer` | Có | Không | Không | Không | Không | Không |
-| `editor` | Có | Có | Có điều kiện | Không | Không | Không |
-| `approver` | Có | Không | Không | Có điều kiện | Không | Không |
-| `auditor` | Có điều kiện | Không | Không | Không | Có điều kiện | Không |
-| `tenant_owner` | Theo policy riêng | Theo policy | Theo policy | Theo policy | Theo policy | Theo policy |
+| `viewer` | Yes | No | No | No | No | No |
+| `editor` | Yes | Yes | Conditional | No | No | No |
+| `approver` | Yes | No | No | Conditional | No | No |
+| `auditor` | Conditional | No | No | No | Conditional | No |
+| `tenant_owner` | Per separate policy | Per policy | Per policy | Per policy | Per policy | Per policy |
 
-Không mặc nhiên hiểu `tenant_owner` là toàn quyền; quyền của role cấp cao vẫn cần mô tả chính xác. Một quyền có điều kiện trong bảng có nghĩa **role tạo cơ sở xét cấp quyền**, còn quyết định cuối phải kiểm tra tài nguyên và ngữ cảnh.
+Do not assume `tenant_owner` is all-powerful; even high-level roles need exact specifications. A "Conditional" entry in the table means **the role provides a basis for evaluating access**, while the final decision must inspect the resource and context.
 
-### Kết hợp role, permission, scope và điều kiện
+### Combining Role, Permission, Scope, and Conditions
 
-Một quyết định cho `report:update` có thể được biểu diễn:
+A decision for `report:update` can be expressed as:
 
 ```text
-Permit chỉ khi:
-  subject đã xác thực và account/session còn hiệu lực
-  AND subject có membership trong active tenant
-  AND token/client được ủy quyền thực hiện phạm vi ghi phù hợp
-  AND role/ACL cấp permission report:update trong active tenant
-  AND resource.kind == report và resource.tenantId == active tenant
-  AND subject sở hữu hoặc được phân công sửa đúng resource
-  AND resource.status cho phép sửa
-  AND không có policy Deny ưu tiên hoặc lỗi đánh giá bắt buộc
-Ngược lại: không thực hiện.
+Permit only when:
+  subject is authenticated and account/session is valid
+  AND subject has membership in active tenant
+  AND token/client is delegated an appropriate write scope
+  AND role/ACL grants report:update permission in active tenant
+  AND resource.kind == report and resource.tenantId == active tenant
+  AND subject owns or is assigned to edit the exact resource
+  AND resource.status permits editing
+  AND no overriding Deny policy or mandatory evaluation error exists
+Otherwise: do not execute.
 ```
 
-**Scope** và **permission nghiệp vụ** không nhất thiết có ánh xạ 1:1. Scope OAuth giới hạn **client/token được gọi ở mức nào**, còn permission thuộc về chính sách của subject trên resource. Một client có scope `reports.write` có thể được gọi API ghi, nhưng user vẫn phải được kiểm tra có `report:update` hay không; ngược lại user có role editor nhưng token chỉ có quyền đọc cũng không được ghi.
+**Scope** and **business permission** do not necessarily have a 1:1 mapping. OAuth scopes limit **at what level a client/token can call**, whereas permissions belong to the subject's policy on a resource. A client with scope `reports.write` may call a write API, yet the user must still be checked for `report:update`; conversely, a user with the editor role using a read-only token must not be allowed to write.
 
-Ở cơ chế service-to-service, cần xác định hành động nào service được thực hiện bằng **danh tính service**, và hành động nào phải giữ **quyền của người dùng ủy quyền**. Không dùng token service có quyền rất rộng để âm thầm nâng quyền người dùng.
+In service-to-service mechanisms, define which actions a service performs under its **service identity**, and which actions must preserve the **delegating user's permissions**. Do not use an overly privileged service token to silently elevate user permissions.
 
-## 5. Permission theo API không thay thế cấp quyền theo đối tượng
+## 5. API-Based Permissions Do Not Replace Object-Level Authorization
 
-Endpoint được bảo vệ bởi permission phù hợp mới là **cổng thứ nhất**. Bên trong, PDP còn phải kiểm tra **resource thực tế**:
+An endpoint protected by the appropriate permission is only the **first gate**. Inside, the PDP must still inspect the **actual resource**:
 
-| Tình huống | Kết quả kiểm tra permission | Quyết định cuối |
+| Situation | Permission check result | Final decision |
 |---|---|---|
-| Alice là editor tenant A, sửa report do Alice sở hữu, `draft` | `report:update` hợp lệ | `Permit` nếu đủ các điều kiện |
-| Alice là editor tenant A, sửa report tenant B | `report:update` hợp lệ trong A | `Deny` vì tenant B |
-| Alice là editor tenant A, sửa report của Bob nhưng không được phân công | `report:update` hợp lệ | `Deny` vì sai đối tượng |
-| Alice là editor và owner nhưng report đã `locked` | `report:update` hợp lệ | `Deny` do trạng thái |
-| Bob chỉ có role viewer, gửi request approve | Không có `report:approve` | `Deny` trước khi nghiệp vụ chạy |
-| Alice được duyệt nhưng là người tạo chính report | `report:approve` hợp lệ | `Deny` theo quy tắc maker-checker |
-| Hệ thống không tải được `resource.tenantId` | Permission RBAC có thể hợp lệ | Không thể xác minh quyền; fail closed |
+| Alice is editor in tenant A, edits report owned by Alice, `draft` | `report:update` valid | `Permit` if all conditions are met |
+| Alice is editor in tenant A, edits tenant B report | `report:update` valid in A | `Deny` due to tenant B |
+| Alice is editor in tenant A, edits Bob's report without assignment | `report:update` valid | `Deny` due to wrong object |
+| Alice is editor and owner, but report is `locked` | `report:update` valid | `Deny` due to state |
+| Bob only has viewer role, sends approve request | Missing `report:approve` | `Deny` before business logic runs |
+| Alice can approve, but created this report herself | `report:approve` valid | `Deny` per maker-checker rule |
+| System fails to load `resource.tenantId` | RBAC permission may be valid | Cannot verify permission; fail closed |
 
-Đây là điểm khác nhau giữa **Broken Function Level Authorization (BFLA)** — gọi chức năng/API không được cấp quyền — với **Broken Object Level Authorization (BOLA/IDOR)** — thao tác đối tượng không được phép dù endpoint có thể hợp lệ. API an toàn phải kiểm tra cả hai.
+This is the distinction between **Broken Function Level Authorization (BFLA)** — calling an ungranted function/API — and **Broken Object Level Authorization (BOLA/IDOR)** — operating on an unauthorized object even when the endpoint itself is allowed. A secure API must enforce both.
 
-### Trường dữ liệu cũng có permission
+### Data Fields Also Have Permissions
 
-Quyền `report:read` có thể chỉ cho phép xem `title`, `status`; trường `salary` hoặc `customerIdentity` có thể cần clearance riêng. Với `PATCH`, client không được tự thay `tenantId`, `ownerId`, `approvedBy` hoặc `classification` nếu action không cho phép. Đừng mass-assign toàn bộ request body vào database.
+`report:read` may only allow viewing `title` and `status`; fields like `salary` or `customerIdentity` may require separate clearance. With `PATCH`, clients must not be able to alter `tenantId`, `ownerId`, `approvedBy`, or `classification` if the action does not permit it. Never mass-assign the entire request body into the database.
 
-Một thao tác duyệt có thể cần `report:approve`; nó không nên được thực hiện bằng cách gửi `PATCH {"status":"approved"}` nếu `report:update` vốn chỉ cho phép sửa tiêu đề/nội dung. Hãy dùng danh sách trường được sửa và API nghiệp vụ riêng cho chuyển trạng thái có rủi ro.
+An approval operation may require `report:approve`; it should not be executed by sending `PATCH {"status":"approved"}` if `report:update` is meant only for editing title/content. Use an editable field allowlist and separate business APIs for high-risk state transitions.
 
-## 6. Bảo vệ API bằng PEP–PDP–PIP–PAP
+## 6. Protecting APIs with PEP–PDP–PIP–PAP
 
-Kiến trúc chia trách nhiệm giúp nhất quán giữa nhiều route:
+Separating responsibilities ensures consistency across routes:
 
-- **PEP – Policy Enforcement Point:** điểm thực thi tại middleware/handler/service, chặn mọi thao tác nếu không nhận quyết định `Permit` hợp lệ.
-- **PDP – Policy Decision Point:** nhận subject, action, resource và context; kết hợp policy để quyết định quyền.
-- **PIP – Policy Information Point:** truy vấn role/permission, tenant membership, owner, trạng thái, classification và các attribute từ nguồn có thẩm quyền.
-- **PAP – Policy Administration Point:** quản lý danh mục permission, quan hệ role–permission và policy, cùng quy trình thay đổi/phiên bản.
+- **PEP – Policy Enforcement Point:** enforcement point in middleware/handler/service, blocking any operation unless a valid `Permit` decision is received.
+- **PDP – Policy Decision Point:** receives subject, action, resource, and context; combines policies to render an access decision.
+- **PIP – Policy Information Point:** queries roles/permissions, tenant memberships, owner, status, classification, and attributes from authoritative sources.
+- **PAP – Policy Administration Point:** manages the permission catalog, role–permission relationships, and policies, along with change/version workflows.
 
 ```mermaid
 sequenceDiagram
@@ -153,33 +153,33 @@ sequenceDiagram
     participant S as Storage
 
     C->>E: POST /reports/R42/approve
-    E->>E: Xác thực và ánh xạ report:approve
-    E->>I: Lấy report metadata và role/tenant đáng tin
-    I->>S: Truy vấn report, membership, trạng thái
-    S-->>I: Dữ liệu hiện hành
+    E->>E: Authenticate and map report:approve
+    E->>I: Fetch report metadata and trusted role/tenant
+    I->>S: Query report, membership, status
+    S-->>I: Current data
     I-->>E: Subject + resource attributes
     E->>D: decide(subject, report:approve, R42, context)
     D-->>E: Permit / Deny / Indeterminate
     alt Permit
-      E->>S: Approve có điều kiện tenant, status, version
-      E-->>C: Kết quả thực thi
-    else Deny hoặc Indeterminate
-      E-->>C: Từ chối; không ghi
+      E->>S: Approve conditioned on tenant, status, version
+      E-->>C: Execution result
+    else Deny or Indeterminate
+      E-->>C: Denied; no write
     end
 ```
 
-Một số kiến trúc để PDP **tự** gọi PIP và chỉ nhận các ID từ PEP, thay vì PEP tải attribute rồi truyền tới PDP như sơ đồ. Cả hai cần kiểm tra dữ liệu nguồn, độ mới, schema và phạm vi tenant; client không được tự khai điều kiện cấp quyền.
+Some architectures let the PDP call the PIP **itself**, receiving only IDs from the PEP rather than having the PEP load attributes and pass them to the PDP as drawn. Both must validate source data, freshness, schemas, and tenant boundaries; clients must never self-assert authorization conditions.
 
-### Thời điểm kiểm tra quyền
+### Checkpoints for Authorization
 
-1. **Route admission:** người gọi đã xác thực, action được registry công nhận, scope/token cho phép gọi nhóm chức năng này.
-2. **Resource resolution:** nạp resource đúng ID, loại, tenant, owner, trạng thái từ server; với create/list cần giải quyết collection/parent/tập bản ghi.
-3. **Policy decision:** kiểm tra permission RBAC/ACL và điều kiện ABAC; mặc định từ chối khi không có `Permit`; chặn khi có `Deny` hoặc lỗi bắt buộc.
-4. **Enforcement:** chỉ thực thi đúng đối tượng đã kiểm tra, giữ các điều kiện quan trọng ngay khi ghi; audit decision và kết quả thao tác.
+1. **Route admission:** caller is authenticated, action is recognized by the registry, scope/token permits calling this function group.
+2. **Resource resolution:** load resource with exact ID, type, tenant, owner, and state from the server; for create/list, resolve the collection/parent/record set.
+3. **Policy decision:** evaluate RBAC/ACL permissions and ABAC conditions; deny by default without `Permit`; block on `Deny` or mandatory errors.
+4. **Enforcement:** execute only on the exact verified object, preserving critical conditions at write time; audit both decision and execution outcome.
 
-## 7. Ví dụ TypeScript: permission catalog và decision trên server
+## 7. TypeScript Example: Server-Side Permission Catalog and Decision
 
-Đoạn mã dưới đây minh họa permission catalog dùng chung cho các endpoint. Nó giả định subject và resource được nạp từ nguồn tin cậy ở server và đã **validate runtime**; dữ liệu mạng/token không được ép kiểu rồi tin tưởng trực tiếp.
+The snippet below illustrates a shared permission catalog across endpoints. It assumes subject and resource are loaded from trusted server sources and **runtime-validated**; network/token payloads must not be cast and trusted directly.
 
 ```ts
 type Permission =
@@ -193,7 +193,7 @@ type Permission =
 
 type Role = "viewer" | "editor" | "approver" | "auditor";
 
-// Mỗi role có tập permission nghiệp vụ trong một tenant.
+// Each role has a set of business permissions within a tenant.
 const rolePermissions: Record<Role, readonly Permission[]> = {
   viewer: ["report:list", "report:read"],
   editor: ["report:list", "report:read", "report:create", "report:update"],
@@ -204,18 +204,18 @@ const rolePermissions: Record<Role, readonly Permission[]> = {
 type Subject = {
   id: string;
   active: boolean;
-  activeTenantId: string;            // lấy từ session đã xác minh
-  memberTenantIds: string[];         // từ entitlement/membership service
+  activeTenantId: string;            // from verified session
+  memberTenantIds: string[];         // from entitlement/membership service
   rolesByTenant: Record<string, Role[]>;
-  tokenPermissions: Permission[];    // quyền token/client đã được xác minh
+  tokenPermissions: Permission[];    // verified token/client permissions
   clearance: "standard" | "restricted";
 };
 
 type Report = {
   id: string;
-  tenantId: string;                  // lấy từ DB/resource service
+  tenantId: string;                  // from DB/resource service
   ownerId: string;
-  createdById: string;               // người tạo, có thể khác owner hiện tại
+  createdById: string;               // creator, may differ from current owner
   visibleToTenant: boolean;
   classification: "public" | "restricted";
   status: "draft" | "submitted" | "approved" | "locked";
@@ -228,8 +228,8 @@ type ResourceTarget =
 
 type Context = {
   sessionValid: boolean;
-  mfaVerifiedAtMs?: number;          // từ session/identity service tin cậy
-  nowMs: number;                     // từ clock phía server
+  mfaVerifiedAtMs?: number;          // from trusted session/identity service
+  nowMs: number;                     // from server-side clock
 };
 
 type Decision = {
@@ -254,7 +254,7 @@ function decide(
   if (target.kind === "report" && target.report.tenantId !== tenant)
     return deny("tenant_boundary");
 
-  // Token/client không được vượt giới hạn năng lực đã cấp.
+  // Token/client must not exceed granted capability bounds.
   if (!subject.tokenPermissions.includes(permission))
     return deny("missing_token_permission");
 
@@ -265,7 +265,7 @@ function decide(
   );
   if (!effective.has(permission)) return deny("missing_role_permission");
 
-  // Các quyền collection cần đánh giá trong phạm vi collection.
+  // Collection permissions must be evaluated at collection scope.
   if (target.kind === "collection") {
     return permission === "report:list" || permission === "report:create"
       ? permit()
@@ -276,7 +276,7 @@ function decide(
   if (permission === "report:list" || permission === "report:create")
     return deny("collection_required");
 
-  // Ràng buộc ABAC áp dụng trước quyết định cho phép.
+  // ABAC constraints apply prior to permit decisions.
   if (report.classification === "restricted" &&
       subject.clearance !== "restricted")
     return deny("insufficient_clearance");
@@ -309,25 +309,25 @@ function decide(
       : deny("export_conditions_not_met");
   }
 
-  // Chưa định nghĩa điều kiện report:delete: không tự cho phép.
+  // report:delete conditions not yet defined: do not implicitly allow.
   return deny("no_explicit_delete_policy");
 }
 ```
 
-**Các giả định của ví dụ:**
+**Assumptions of the example:**
 
-- `tokenPermissions` là danh sách khả năng token được xác minh đã ánh xạ vào permission nghiệp vụ. Trong OAuth thực, scope có thể đặt tên khác và cần một bảng ánh xạ rõ ràng; không mặc nhiên coi chúng giống nhau.
-- `report:list` tại collection chỉ cho phép gọi API liệt kê; **từng bản ghi vẫn phải được lọc theo policy đọc**. `report:export` trên một record được minh họa để kiểm tra quyền và MFA, còn export nhiều record phải áp dụng chính sách trên từng phần tử/tập dữ liệu.
-- Với `report:delete`, tuy role không có quyền trong bảng, nhánh cuối vẫn trả `Deny`. Nếu sau này một role được bổ sung delete permission, cần triển khai quy tắc rõ ràng để thực sự cấp quyền; không được coi permission RBAC đơn lẻ là đủ.
-- Mã cố ý không dùng `admin:*` hoặc “nếu không khớp thì cho qua”. Khi policy/resource mới được thêm, đường chưa cấu hình bị từ chối theo **default deny**.
-- Nếu thiếu/sai kiểu attribute, PIP bị timeout hoặc PDP bị lỗi, lớp tích hợp cần trả kết quả không cho phép thực thi (ví dụ `Indeterminate` rồi PEP fail closed). Không đặt mặc định `active=true` hoặc `classification=public` khi không đọc được nguồn.
+- `tokenPermissions` is the verified list of token capabilities already mapped to business permissions. In real OAuth, scopes may be named differently and require an explicit mapping table; never assume they are identical.
+- `report:list` on the collection only permits calling the list API; **individual records must still be filtered by the read policy**. `report:export` on a single record is shown to verify permissions and MFA, whereas multi-record export must enforce policy on every element/dataset.
+- For `report:delete`, even though no role grants it in the table, the final branch still returns `Deny`. If a role is later granted delete permission, explicit rules must be implemented to truly authorize it; a single RBAC permission must not be treated as sufficient.
+- The code intentionally avoids `admin:*` or "if unmatched, allow." When new policies/resources are added, unconfigured paths are rejected by **default deny**.
+- If attributes are missing/malformed, the PIP times out, or the PDP errors, the integration layer must return an outcome that blocks execution (e.g., `Indeterminate` followed by PEP failing closed). Never default to `active=true` or `classification=public` when sources cannot be read.
 
-## 8. Route registry: tránh quên kiểm tra permission
+## 8. Route Registry: Preventing Missed Permission Checks
 
-Một mẫu hữu ích là gắn mỗi route với action và cách xác định resource **ngay tại thời điểm đăng ký route**. Các route không có metadata hoặc chưa được policy catalog hỗ trợ phải bị chặn.
+A useful pattern is binding every route to its action and resource-resolution method **at route registration time**. Routes lacking metadata or not yet supported by the policy catalog must be blocked.
 
 ```ts
-// Bảng mô tả route; handler/framework cụ thể nằm ngoài ví dụ.
+// Route descriptor table; concrete handler/framework details are outside the example.
 type RoutePolicy = {
   method: "GET" | "POST" | "PATCH" | "DELETE";
   path: string;
@@ -344,25 +344,25 @@ const routePolicies: readonly RoutePolicy[] = [
   { method: "POST", path: "/reports/export", permission: "report:export", target: "collection" },
 ];
 
-// Chính sách export collection cần được định nghĩa riêng và kiểm tra từng
-// report/trường được xuất, không dùng nhánh collection Permit của decide().
-// Nếu registry không có entry cho route, middleware bắt buộc từ chối.
+// Collection export policy must be separately defined and check each exported
+// report/field, rather than using the collection Permit branch of decide().
+// If the registry has no entry for a route, middleware must deny.
 ```
 
-Bảng trên chỉ là **mô tả ánh xạ**, chưa phải middleware có thể chạy độc lập. Khi triển khai, phải kiểm tra:
+The table above is only a **mapping descriptor**, not standalone runnable middleware. During implementation, verify:
 
-1. Route thực tế có được ánh xạ với **đúng** method và action, không nhầm `approve` thành `update`.
-2. Route dùng **đúng** target loader (collection hay đối tượng), nạp dữ liệu tenant, owner và trạng thái từ nguồn tin cậy.
-3. Kiểm tra quyền diễn ra trong **mọi** đường thực thi, kể cả GraphQL resolver, RPC, job nền, handler sự kiện và API quản trị.
-4. Không có route được truy cập nếu không có khai báo quyền hợp lệ; có thể dùng test so sánh route registry với bảng permission đã phê duyệt.
-5. Những route như export, bulk và share có policy riêng về phạm vi, vì kết quả có thể bao gồm nhiều đối tượng hoặc cấp quyền cho người khác.
+1. Actual routes map to the **correct** method and action, never confusing `approve` with `update`.
+2. Routes use the **correct** target loader (collection vs. object), loading tenant, owner, and state from trusted sources.
+3. Permission checks happen across **all** execution paths, including GraphQL resolvers, RPCs, background jobs, event handlers, and admin APIs.
+4. No route is reachable without a valid permission declaration; tests can compare the route registry against the approved permission table.
+5. Routes like export, bulk, and share have dedicated scope policies, since outputs may include multiple objects or grant access to others.
 
-Đặc biệt, ví dụ `report:export` trong registry có target collection, còn hàm `decide` ở mục 7 **cố ý không cấp export ở cấp collection**. Điều này nhắc rằng bảng route và hàm chính sách phải khớp nhau: cần xây dựng nhánh `authorizeExportCollection` riêng cho bộ lọc/giới hạn và kiểm tra từng report, trước khi đưa endpoint đó vào production. Không “sửa” bằng cách cho phép mọi collection action khi role có `report:export`.
+Notably, `report:export` in the registry targets `collection`, whereas `decide` in section 7 **intentionally does not permit export at collection level**. This highlights that the route table and policy function must align: a dedicated `authorizeExportCollection` branch must be built for filters/limits and per-report checks before taking that endpoint to production. Never "fix" it by allowing all collection actions when a role has `report:export`.
 
-### Luồng API minh họa
+### Illustrative API Flow
 
 ```ts
-// Pseudocode: lớp ứng dụng có cơ chế authn, PIP, DB và response riêng.
+// Pseudocode: the application layer provides its own authn, PIP, DB, and responses.
 async function updateReportHandler(req: HttpRequest) {
   const subject = await loadVerifiedSubject(req); // subject + membership + scope
   const report = await findReportInTenant(req.params.id, subject.activeTenantId);
@@ -370,15 +370,15 @@ async function updateReportHandler(req: HttpRequest) {
 
   const decision = decide(
     subject,
-    "report:update",                  // từ route, không từ body
+    "report:update",                  // from route, not from body
     { kind: "report", report },
     await loadVerifiedContext(req),
   );
   await auditAuthorization(subject.id, "report:update", report.id, decision);
   if (decision.effect !== "Permit") return forbiddenResponse();
 
-  const patch = validateEditableFields(req.body); // chỉ ví dụ title/description
-  // Giữ các điều kiện quyết định ngay khi ghi, tránh TOCTOU.
+  const patch = validateEditableFields(req.body); // e.g., title/description only
+  // Enforce decision conditions at write time to prevent TOCTOU.
   const updated = await updateDraftReportIfCurrent({
     id: report.id,
     tenantId: report.tenantId,
@@ -390,13 +390,13 @@ async function updateReportHandler(req: HttpRequest) {
 }
 ```
 
-Ở đây, dữ liệu `ownerId`, `tenantId` và `status` phải lấy từ bản ghi thật. Client gửi `{"tenantId":"other","ownerId":"self","status":"approved"}` không được khiến API thay đổi hoặc vượt qua những trường đó. Quyền đổi trạng thái sang approved là `report:approve`, đi qua một handler và policy riêng.
+Here, `ownerId`, `tenantId`, and `status` must come from the real record. A client sending `{"tenantId":"other","ownerId":"self","status":"approved"}` must not cause the API to change or bypass those fields. Transitioning status to approved requires `report:approve`, going through a separate handler and policy.
 
-## 9. Quyền cho collection, list, export, batch và API lồng nhau
+## 9. Permissions for Collections, List, Export, Batch, and Nested APIs
 
-### 9.1. List và search
+### 9.1. List and Search
 
-`GET /reports` có permission `report:list`, nhưng danh sách trả về vẫn phải có ranh giới tenant/đối tượng. Ví dụ chính sách cho phép xem report do user sở hữu hoặc report được chia sẻ trong tenant:
+`GET /reports` requires `report:list`, yet the returned list must still enforce tenant/object boundaries. For example, a policy allowing users to view reports they own or reports shared within the tenant:
 
 ```sql
 SELECT id, title, status
@@ -407,17 +407,17 @@ ORDER BY created_at DESC
 LIMIT :limit OFFSET :offset;
 ```
 
-Đây mới là **bộ lọc cơ bản**. Nếu policy còn yêu cầu clearance với classification, ACL nhóm hoặc từng trường dữ liệu, cần đưa các điều kiện tương ứng vào query/cơ chế lọc trước khi trả response. Page count, search, thống kê và cache cũng phải tuân thủ phạm vi đó; chỉ ẩn record ở frontend không đủ.
+This is only a **basic filter**. If policy also requires classification clearance, group ACLs, or field-level restrictions, those conditions must be built into the query/filtering mechanism before returning the response. Page counts, search, statistics, and caches must obey the same scope; hiding records only on the frontend is insufficient.
 
-### 9.2. Export nhiều đối tượng
+### 9.2. Exporting Multiple Objects
 
-Đối với `POST /reports/export`, hãy kiểm tra quyền `report:export`, điều kiện phiên như MFA, phạm vi trường và số lượng; sau đó áp policy xem/xuất trên **từng bản ghi** hoặc trên một query mà tính đúng đắn đã được chứng minh. Nếu export bất đồng bộ, worker phải nhận ngữ cảnh ủy quyền có phạm vi và xem xét hiệu lực quyền tại thời điểm chạy; không dùng credential của job để bỏ qua quyền user.
+For `POST /reports/export`, verify `report:export` permission, session conditions like MFA, field scope, and quantity limits; then apply view/export policy to **each record** or a query whose correctness has been proven. If exporting asynchronously, the worker must receive a scoped delegation context and evaluate permission validity at runtime; do not use a job credential to bypass user permissions.
 
-### 9.3. Batch và thay đổi đồng thời
+### 9.3. Batching and Concurrent Changes
 
-API `bulk-delete` có thể chứa 10 ID, trong đó một ID thuộc tenant khác. Phải kiểm tra `report:delete` trên từng đối tượng hoặc query có ràng buộc đã được kiểm chứng. Chọn rõ **all-or-nothing** (một mục không đủ quyền thì hủy toàn bộ) hay **partial success** (chỉ thao tác đối tượng hợp lệ); không để mục không được phép bị xử lý lẫn trong batch.
+A `bulk-delete` API may receive 10 IDs, one of which belongs to another tenant. Check `report:delete` on every object or via a proven constrained query. Clearly choose **all-or-nothing** (one unauthorized item aborts the whole batch) or **partial success** (operate only on valid objects); never process unauthorized items alongside valid ones in a batch.
 
-Với cập nhật/phê duyệt, resource có thể đổi trạng thái giữa lúc PDP cho phép và lúc database ghi. Kết hợp permission decision với **conditional write**:
+For updates/approvals, the resource may change state between PDP approval and database write. Combine permission decisions with **conditional writes**:
 
 ```sql
 UPDATE reports
@@ -429,55 +429,55 @@ WHERE id = :reportId
   AND version = :expectedVersion;
 ```
 
-Chỉ coi thành công nếu số bản ghi cập nhật đúng kỳ vọng. Cơ chế này chặn nhiều lỗi **time-of-check to time-of-use (TOCTOU)** ở trạng thái của report; đối với role và membership ở dịch vụ khác, phải có chiến lược độ mới/thu hồi quyền phù hợp.
+Only treat it as successful if the number of updated rows matches expectations. This blocks many **time-of-check to time-of-use (TOCTOU)** bugs on report state; for roles and memberships in another service, an appropriate freshness/revocation strategy is required.
 
-### 9.4. Tài nguyên lồng nhau và create
+### 9.4. Nested Resources and Create
 
-`POST /reports/R42/comments` cần permission `comment:create` **trên report cha `R42`** cùng điều kiện trạng thái của report. Khi tạo comment, server tự gán `reportId` và tenant theo parent đã xác minh. `GET /reports/R42/comments/C7` cần chứng minh comment `C7` thực sự thuộc report `R42`, cùng tenant, rồi kiểm tra quyền `comment:read`. Không chỉ kiểm tra rằng user có quyền đọc “một comment bất kỳ”.
+`POST /reports/R42/comments` requires `comment:create` **on parent report `R42`** along with the report's state conditions. When creating the comment, the server sets `reportId` and tenant from the verified parent. `GET /reports/R42/comments/C7` must prove that comment `C7` genuinely belongs to report `R42`, within the same tenant, and then check `comment:read`. Do not just check whether the user can read "some comment."
 
-Với `POST /reports`, resource chưa có ID; quyền `report:create` áp dụng cho **collection trong tenant đích**, và server phải gán `tenantId`, `ownerId`, visibility, classification và trạng thái khởi tạo an toàn. Sau khi tạo, các quyền `read` và `update` vẫn được đánh giá riêng trên resource mới.
+For `POST /reports`, the resource has no ID yet; `report:create` applies to the **collection in the target tenant**, and the server must assign `tenantId`, `ownerId`, visibility, classification, and safe initial state. After creation, `read` and `update` permissions are still evaluated separately on the new resource.
 
-## 10. Permission model và các lỗi thường gặp
+## 10. Permission Model and Common Mistakes
 
-| Lỗi | Biểu hiện | Cách phòng ngừa |
+| Mistake | Symptom | Prevention |
 |---|---|---|
-| **Broken Function Level Authorization** | Viewer gọi thẳng endpoint `approve` dù nút bị ẩn | Mỗi action/route có permission ở server |
-| **Broken Object Level Authorization (IDOR/BOLA)** | Editor đổi ID để sửa report khác | Kiểm tra resource thật, owner/ACL, tenant |
-| **Dùng role thay permission** | `role=admin` tự mở mọi API cũ/mới | Catalog quyền rõ và scoped role |
-| **Một permission quá rộng** | `report:write` bao gồm create, approve, delete, export | Tách action rủi ro khác nhau |
-| **Route chưa đăng ký** | Endpoint mới đi qua nhánh fallback `Allow` | Default deny và kiểm tra route coverage |
-| **Tin metadata trong body** | Client tự gửi owner/tenant/role | Tải nguồn tin cậy, allowlist trường |
-| **Chỉ kiểm tra token scope** | Token có scope nhưng user không có quyền resource | Kết hợp scope, role/permission, resource |
-| **Nhầm tenant trong cache** | Quyền tenant A áp dụng lại cho tenant B | Cache key theo subject, tenant, action, resource và policy version |
-| **Lỗi policy/PIP dẫn đến cho phép** | Lookup timeout, handler bỏ kiểm tra | Fail closed; PEP chỉ thực thi sau Permit hợp lệ |
-| **Đọc/ghi khác đối tượng** | Check ID trong path nhưng ghi ID từ body | Dùng canonical resource đã kiểm tra khi thực thi |
+| **Broken Function Level Authorization** | Viewer calls `approve` endpoint directly even though button is hidden | Every action/route has server-side permission |
+| **Broken Object Level Authorization (IDOR/BOLA)** | Editor changes ID to edit another report | Check real resource, owner/ACL, tenant |
+| **Using role instead of permission** | `role=admin` automatically opens all old/new APIs | Clear permission catalog and scoped roles |
+| **One overly broad permission** | `report:write` covers create, approve, delete, export | Split actions with different risks |
+| **Unregistered route** | New endpoint hits an `Allow` fallback branch | Default deny and route coverage tests |
+| **Trusting metadata in body** | Client sends owner/tenant/role | Load trusted sources, field allowlist |
+| **Checking only token scope** | Token has scope, but user lacks resource permission | Combine scope, role/permission, resource |
+| **Cross-tenant cache confusion** | Tenant A permission reused for tenant B | Cache key by subject, tenant, action, resource, and policy version |
+| **Policy/PIP error leads to allow** | Lookup timeout, handler skips check | Fail closed; PEP executes only after valid Permit |
+| **Reading/writing different objects** | Checks ID in path but writes ID from body | Use canonical checked resource when executing |
 
-Một điểm đáng chú ý: `403` hoặc `404` tùy thiết kế có thể dùng khi chủ thể thiếu quyền đối tượng, nhưng API không được lộ owner, tenant hay dữ liệu nhạy cảm trong lỗi. `401` dành cho thiếu/không hợp lệ xác thực; lỗi PDP/PIP có thể trả mã lỗi dịch vụ phù hợp, miễn hành động được bảo vệ không diễn ra.
+Worth noting: `403` or `404` may be used depending on design when a subject lacks object permission, but APIs must never leak owner, tenant, or sensitive data in error responses. `401` is for missing/invalid authentication; PDP/PIP errors can return an appropriate service error code as long as the protected action does not execute.
 
-## 11. Kiểm thử permission trên toàn bộ API
+## 11. Testing Permissions Across the Entire API
 
-Một ma trận test tốt kết hợp **subject × permission/action × resource × context** và kiểm tra kết quả tại **đường HTTP thực**, không chỉ test trực tiếp hàm `decide`.
+A solid test matrix combines **subject x permission/action x resource x context** and verifies outcomes on **real HTTP paths**, not just testing the `decide` function directly.
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected |
 |---|---|---|
-| P01 | Viewer đọc report được chia sẻ, cùng tenant, classification phù hợp | Cho phép |
-| P02 | Viewer gọi `PATCH /reports/R42` | Từ chối vì thiếu `report:update` |
-| P03 | Editor có scope đọc nhưng gọi update | Từ chối vì token/client không được phép ghi |
-| P04 | Editor có permission update nhưng report khác owner | Từ chối ở mức đối tượng |
-| P05 | Editor sửa report khác tenant | Từ chối, không đọc/ghi dữ liệu tenant khác |
-| P06 | Editor sửa report đã `locked` | Từ chối theo trạng thái |
-| P07 | Approver gọi approve report chính mình tạo | Từ chối theo maker-checker |
-| P08 | Viewer gọi `POST /reports/export` | Từ chối vì thiếu permission export |
-| P09 | Auditor export không có MFA theo policy | Từ chối |
-| P10 | Route `POST /reports/:id/publish` chưa có policy | Từ chối mặc định |
-| P11 | PIP không cấp được membership hoặc classification bắt buộc | Từ chối an toàn |
-| P12 | List/search trả kèm một report tenant khác | Test phát hiện rò rỉ; kết quả phải lọc đúng |
-| P13 | Bulk có một đối tượng không được cấp quyền | Không thao tác đối tượng trái quyền |
-| P14 | Client gửi `ownerId`, `tenantId`, `status` trong PATCH | Không được ghi trường ngoài allowlist |
-| P15 | Report đổi từ `draft` sang `locked` trước lúc ghi | Conditional write không cập nhật |
-| P16 | Role bị thu hồi nhưng token/cache còn hạn | Tuân thủ cam kết thời điểm thu hồi quyền |
+| P01 | Viewer reads shared report, same tenant, matching clearance | Allowed |
+| P02 | Viewer calls `PATCH /reports/R42` | Denied due to missing `report:update` |
+| P03 | Editor has read scope but calls update | Denied because token/client cannot write |
+| P04 | Editor has update permission, but report has different owner | Denied at object level |
+| P05 | Editor edits report of another tenant | Denied, no reading/writing other tenant's data |
+| P06 | Editor edits `locked` report | Denied due to state |
+| P07 | Approver tries to approve report they created | Denied per maker-checker |
+| P08 | Viewer calls `POST /reports/export` | Denied due to missing export permission |
+| P09 | Auditor exports without MFA required by policy | Denied |
+| P10 | `POST /reports/:id/publish` route has no policy yet | Denied by default |
+| P11 | PIP fails to provide mandatory membership or classification | Denied safely |
+| P12 | List/search returns a report from another tenant | Test catches leak; results must filter properly |
+| P13 | Bulk contains an unauthorized object | Unauthorized object is not processed |
+| P14 | Client sends `ownerId`, `tenantId`, `status` in PATCH | Fields outside allowlist are not written |
+| P15 | Report changes from `draft` to `locked` before write | Conditional write does not update |
+| P16 | Role revoked while token/cache not yet expired | Complies with committed revocation timing |
 
-Ví dụ unit test cho policy minh họa:
+Unit test example for the illustrative policy:
 
 ```ts
 const alice: Subject = {
@@ -511,33 +511,33 @@ expect(decide({ ...alice, tokenPermissions: ["report:read"] },
   "report:update", { kind: "report", report }, ctx).effect).toBe("Deny");
 ```
 
-Các lệnh `expect` giả định Jest/Vitest, không phải một tệp kiểm thử độc lập đã cấu hình. Cần integration test chứng minh route metadata, middleware PEP, PIP, truy vấn tenant, lọc danh sách, writer transaction và audit thực sự hoạt động. Một unit test của policy không đảm bảo controller không bỏ qua policy.
+These `expect` calls assume Jest/Vitest, not a standalone configured test file. Integration tests are needed to prove that route metadata, PEP middleware, PIP, tenant queries, list filtering, writer transactions, and audits actually work. A policy unit test alone does not guarantee controllers do not bypass the policy.
 
-### Test route coverage và tình huống thiếu policy
+### Route Coverage and Missing-Policy Tests
 
-Có thể duy trì danh sách các route thực tế để đối chiếu `(method, path, permission, target loader)` với registry đã phê duyệt. Các test cần phát hiện route mới chưa khai permission, action không nằm trong catalog, route lồng nhau dùng sai target loader, và endpoint export được đặt quyền `read` thay cho `export`. **Không chỉ so số lượng route**; phải đối chiếu method, path, action và dữ liệu mà endpoint thực sự dùng.
+Maintain an inventory of actual routes to reconcile `(method, path, permission, target loader)` against the approved registry. Tests should detect new routes without declared permissions, actions missing from the catalog, nested routes using the wrong target loader, and export endpoints configured with `read` instead of `export`. **Do not merely compare route counts**; verify methods, paths, actions, and the data each endpoint actually touches.
 
-## 12. Quản lý permission theo vòng đời sản phẩm
+## 12. Managing Permissions Across the Product Lifecycle
 
-Permission model thay đổi khi sản phẩm có tính năng mới. Nếu không có quy trình, một role được cấp từ nhiều năm trước có thể bất ngờ được quyền trên endpoint mới chỉ vì wildcard hoặc tên quyền được mở rộng.
+The permission model changes as the product gains features. Without governance, a role granted years ago might unexpectedly gain access to a new endpoint simply due to wildcards or broadened permission names.
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. **Đề xuất action:** mô tả nhu cầu nghiệp vụ, resource type, tác động dữ liệu, đối tượng và ngữ cảnh.
-2. **Chọn permission:** tái sử dụng permission hiện có nếu ngữ nghĩa thật sự tương đương; tách quyền riêng nếu hành động có mức rủi ro hoặc phạm vi khác.
-3. **Cập nhật catalog và role matrix:** xác định role nào được cấp quyền trong tenant/phạm vi nào, ai phê duyệt.
-4. **Viết PEP/PDP và bộ lọc dữ liệu:** nạp attribute từ nguồn tin cậy, default deny khi thiếu policy, kiểm tra action và object.
-5. **Kiểm thử trước triển khai:** test được phép và bị cấm, role–tenant–resource matrix, endpoint mới, quyền đã thu hồi, lỗi PIP/PDP.
-6. **Version và rollout:** theo dõi phiên bản policy, thay đổi role assignment, kiểm tra dịch vụ nào đang dùng policy cũ.
-7. **Audit và rà soát:** xem các quyền wildcard, quyền không dùng, service account có quyền rộng và các trường hợp từ chối bất thường.
+1. **Propose action:** describe business need, resource type, data impact, target objects, and context.
+2. **Choose permission:** reuse an existing permission if semantics are truly equivalent; split into a separate permission if risk or scope differs.
+3. **Update catalog and role matrix:** specify which roles receive the permission in which tenant/scope, and who approves.
+4. **Implement PEP/PDP and data filters:** load attributes from trusted sources, default deny when policy is missing, check action and object.
+5. **Pre-release testing:** test allowed and denied cases, role–tenant–resource matrix, new endpoints, revoked permissions, and PIP/PDP failures.
+6. **Version and roll out:** track policy versions, role assignment changes, and verify which services still run old policies.
+7. **Audit and review:** inspect wildcard permissions, unused permissions, overly broad service accounts, and unusual denials.
 
-Với permission đã cấp cho khách hàng, **đổi ngữ nghĩa** có thể gây cấp quyền ngoài dự kiến. Ví dụ nếu `report:update` trước đây chỉ sửa tiêu đề, việc mở rộng nó để cho phép phê duyệt sẽ làm các role editor cũ có thêm quyền. Nên thêm `report:approve` riêng, kiểm tra migration policy và audit quyết định phân quyền trước/sau rollout.
+For permissions already granted to customers, **changing semantics** can cause unintended access grants. For example, if `report:update` previously only edited titles, expanding it to allow approval gives old editor roles extra privileges. Instead, add a dedicated `report:approve`, check policy migrations, and audit authorization decisions before/after rollout.
 
-Nhật ký authorization nên chứa `requestId`, subject ID, tenant, action/permission, canonical resource ID, decision, reason code, policy version và kết quả thao tác khi cần. Không ghi token, toàn bộ dữ liệu report hay thông tin nội bộ nhạy cảm vào response/log. Kiểm toán cho phép trả lời “vì sao API này được gọi thành công?” mà không dựa trên phỏng đoán từ tên role.
+Authorization logs should capture `requestId`, subject ID, tenant, action/permission, canonical resource ID, decision, reason code, policy version, and operation outcome as needed. Never write tokens, full report data, or sensitive internal details into responses/logs. Auditing makes it possible to answer "why did this API call succeed?" without guessing from role names.
 
-## 13. Bài tập thực hành: Thiết kế permission cho API nhiệm vụ
+## 13. Practical Exercise: Designing Permissions for a Task API
 
-Một ứng dụng quản lý nhiệm vụ theo tenant có các endpoint:
+A multi-tenant task management app has these endpoints:
 
 ```http
 GET    /tasks
@@ -550,18 +550,18 @@ POST   /tasks/export
 DELETE /tasks/:id
 ```
 
-Các vai trò dự kiến: `member` được đọc và tạo task; `assignee` được cập nhật task được giao; `team_lead` được phân công và đánh dấu hoàn tất trong phạm vi nhóm; `auditor` được xuất báo cáo nhiệm vụ trong phạm vi được phê duyệt. Mỗi task có `tenantId`, `ownerId`, `assigneeId`, `teamId`, `status` và `version`.
+Planned roles: `member` can read and create tasks; `assignee` can update tasks assigned to them; `team_lead` can assign and mark complete within team scope; `auditor` can export task reports within approved scope. Each task has `tenantId`, `ownerId`, `assigneeId`, `teamId`, `status`, and `version`.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Đặt tên permission cho từng endpoint. `task:assign`, `task:complete` và `task:export` có nên tách khỏi `task:update` không? Giải thích.
-2. Tạo bảng role → permission; nêu điều kiện ownership, assignee, team, tenant và trạng thái bắt buộc cho từng action.
-3. Thiết kế luồng PEP/PDP/PIP cho `POST /tasks/T42/complete`, trong đó task có thể chuyển trạng thái ngay trước lúc ghi.
-4. Nếu `GET /tasks` trả task tenant B khi user đang ở tenant A, cần kiểm tra ở tầng nào và viết test gì?
-5. Khi thêm route `POST /tasks/T42/reopen` nhưng chưa có permission tương ứng, kết quả an toàn là gì?
+1. Name the permission for each endpoint. Should `task:assign`, `task:complete`, and `task:export` be separated from `task:update`? Explain.
+2. Build a role -> permission table; state mandatory ownership, assignee, team, tenant, and status conditions for each action.
+3. Design the PEP/PDP/PIP flow for `POST /tasks/T42/complete`, where a task might change state right before write time.
+4. If `GET /tasks` returns a tenant B task while the user is in tenant A, which layer needs checking and what tests should be written?
+5. When adding route `POST /tasks/T42/reopen` without a corresponding permission yet, what is the safe outcome?
 
-**Gợi ý:** Tách `task:assign`, `task:complete` và `task:export` khi chúng thay đổi trách nhiệm hoặc phạm vi dữ liệu khác với chỉnh sửa thông thường. PEP xác định action ở server; PIP tải task và role/membership đáng tin; PDP kiểm tra permission, tenant, người được giao, trạng thái và ngữ cảnh. Lệnh ghi phải gắn `taskId`, `tenantId` và `version` đã xác minh. API list/search/export chỉ trả đối tượng nằm trong phạm vi. Route mới thiếu policy phải bị từ chối cho tới khi được thiết kế và kiểm thử.
+**Hint:** Separate `task:assign`, `task:complete`, and `task:export` because they change responsibilities or data scope differently from ordinary edits. The PEP determines the action on the server; the PIP loads trusted task and role/membership data; the PDP checks permission, tenant, assignee, status, and context. Writes must bind verified `taskId`, `tenantId`, and `version`. List/search/export APIs must only return objects within scope. A new route without policy must be denied until designed and tested.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Permission theo API** là cầu nối giữa **hành động nghiệp vụ** của endpoint và **quyết định cấp quyền** trên resource thực. Mỗi route cần action rõ ràng, permission có ngữ nghĩa ổn định, ranh giới tenant và kiểm tra đối tượng/ngữ cảnh tại server. Role và OAuth scope chỉ góp phần vào quyết định; chúng không tự thay thế ownership, ACL, ABAC hay trạng thái resource. Danh mục permission, route registry, default deny, kiểm thử âm tính, audit và quản lý phiên bản giúp tính năng mới không âm thầm mở rộng quyền của người dùng hoặc service.
+**API-based permissions** bridge an endpoint's **business action** and the **authorization decision** on real resources. Every route needs a clear action, stable permission semantics, tenant boundaries, and server-side object/context checks. Roles and OAuth scopes only contribute inputs to the decision; they do not replace ownership, ACLs, ABAC, or resource state. A permission catalog, route registry, default deny, negative testing, auditing, and versioning prevent new features from silently expanding user or service privileges.

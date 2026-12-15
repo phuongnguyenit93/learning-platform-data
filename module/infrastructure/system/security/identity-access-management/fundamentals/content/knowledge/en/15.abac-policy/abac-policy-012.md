@@ -1,46 +1,46 @@
-# Policy enforcement point
+# Policy Enforcement Point
 
-## 1. PEP là nơi quyết định quyền trở thành hành vi thực tế
+## 1. The PEP Is Where Permission Decisions Become Real Behavior
 
-Policy enforcement point (PEP) là thành phần kiểm soát đường truy cập tài nguyên và thực thi quyết định phân quyền. Khi người dùng yêu cầu xem một hóa đơn, PEP phải giữ yêu cầu lại, lấy quyết định phù hợp, rồi chỉ cho dữ liệu đi qua nếu các điều kiện cấp quyền đã được đáp ứng. NIST mô tả PEP trong ngữ cảnh ABAC là nơi thực thi quyết định do policy decision point đưa ra. Xem [định nghĩa PEP của NIST](https://csrc.nist.gov/glossary/term/policy_enforcement_point).
+A Policy Enforcement Point (PEP) is the component that controls the resource access path and enforces authorization decisions. When a user requests to view an invoice, the PEP must hold the request, obtain the appropriate decision, and let data pass only if granting conditions are met. NIST describes the PEP in the context of ABAC as where decisions made by a policy decision point are enforced. See [NIST's definition of PEP](https://csrc.nist.gov/glossary/term/policy_enforcement_point).
 
-Một phép kiểm tra trả về kết quả “được phép” chưa đủ để bảo vệ tài nguyên. Nếu ứng dụng vẫn đọc và trả dữ liệu khi kết quả là từ chối, gọi nhầm tài nguyên, hoặc có một đường khác không đi qua kiểm tra, hệ thống vẫn có lỗi phân quyền. Giá trị của PEP nằm ở khả năng ràng buộc quyết định với đúng hành động sẽ thực hiện.
+A check returning "permitted" is insufficient to protect a resource. If the application still reads and returns data when denied, accesses the wrong resource, or has an alternate path bypassing checks, the system still has an authorization vulnerability. The value of the PEP lies in binding decisions to the exact action executed.
 
-Trong module nền tảng IAM, PEP kết nối danh tính đã xác thực với quyền truy cập cụ thể. Phiên đăng nhập, MFA, vai trò, thuộc tính tổ chức và trạng thái tài khoản là dữ kiện đầu vào; PEP dùng kết quả phân quyền để điều khiển một thao tác như đọc hồ sơ, sửa quyền hay xuất báo cáo.
+In the IAM fundamentals module, the PEP connects verified identity to concrete access permissions. Login sessions, MFA, roles, organizational attributes, and account status are input facts; the PEP uses the authorization decision to govern an operation like reading a profile, editing permissions, or exporting reports.
 
-Sau bài này, người học cần có thể:
+After this lesson, learners should be able to:
 
-- Xác định PEP trên đường đi của một yêu cầu.
-- Phân biệt trách nhiệm của PEP với PDP và các nguồn thuộc tính.
-- Chọn vị trí thực thi phù hợp với độ chi tiết của tài nguyên.
-- Xử lý quyết định từ chối, lỗi đánh giá và nghĩa vụ đi kèm quyết định.
-- Nhận diện đường truy cập bỏ qua PEP, quyết định hết hạn và thay đổi quyền giữa lúc kiểm tra với lúc sử dụng.
+- Locate the PEP along a request's path.
+- Distinguish PEP responsibilities from PDP and attribute sources.
+- Choose enforcement placement suited to resource granularity.
+- Handle deny decisions, evaluation errors, and decision-attached obligations.
+- Identify PEP-bypass paths, expired decisions, and permission changes between check and use.
 
-## 2. Quan hệ giữa PEP, PDP, PIP và PAP
+## 2. Relationships Among PEP, PDP, PIP, and PAP
 
-ABAC đánh giá quyền dựa trên thuộc tính của chủ thể, tài nguyên, thao tác và điều kiện môi trường. Đây là cách mô tả nền tảng trong [NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final). Với một ứng dụng cụ thể, có thể phân chia trách nhiệm như sau:
+ABAC evaluates permissions based on attributes of the subject, resource, action, and environmental conditions. This is the foundational description in [NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final). For a specific application, responsibilities can be divided as follows:
 
-| Thành phần | Câu hỏi hoặc công việc chính | Ví dụ trong dịch vụ hóa đơn |
+| Component | Primary question or task | Example in invoicing service |
 |---|---|---|
-| PEP — Policy Enforcement Point | Thao tác có thực sự được đi tiếp không? | Chặn việc trả hóa đơn trước khi có quyền đọc |
-| PDP — Policy Decision Point | Với ngữ cảnh này, policy cho kết quả gì? | Đánh giá nhân viên có cùng tenant và phòng ban với hóa đơn |
-| PIP — Policy Information Point | Thuộc tính cần để đánh giá lấy từ đâu? | Nguồn trạng thái nhân viên, metadata hóa đơn, mức bảo đảm phiên |
-| PAP — Policy Administration Point | Ai quản lý và phát hành policy? | Quy trình duyệt, kiểm thử và triển khai bộ policy |
+| PEP — Policy Enforcement Point | Should the operation actually proceed? | Block returning the invoice until read permission exists |
+| PDP — Policy Decision Point | Given this context, what does the policy decide? | Evaluate whether employee shares tenant and department with invoice |
+| PIP — Policy Information Point | Where do attributes needed for evaluation come from? | Employee status source, invoice metadata, session assurance |
+| PAP — Policy Administration Point | Who manages and publishes policies? | Workflow to approve, test, and deploy policy bundles |
 
-Bảng trên là cách phân vai để thiết kế ví dụ của bài. Bốn vai trò không bắt buộc là bốn tiến trình hoặc bốn sản phẩm riêng. Một thư viện trong cùng JVM có thể vừa chứa bộ đánh giá policy vừa được gọi bởi lớp PEP. Một dịch vụ từ xa cũng có thể cung cấp PDP cho nhiều ứng dụng.
+The table above is a role breakdown for designing this lesson's example. Four roles do not have to be four separate processes or products. A library in the same JVM can house the policy evaluator and be called by the PEP layer. A remote service can also serve a PDP to multiple applications.
 
-Việc tách vai trò giúp xác định lỗi:
+Separating roles helps pinpoint failures:
 
-- Policy đúng nhưng API không chặn yêu cầu bị từ chối: kiểm tra phần thực thi.
-- API chặn đúng theo kết quả nhưng nhân viên sai phòng ban vẫn được cho phép: kiểm tra policy và dữ kiện đánh giá.
-- Kết quả thay đổi bất thường vì thuộc tính tenant lấy từ request body: kiểm tra nguồn và cách dựng ngữ cảnh.
-- Policy mới không xuất hiện ở các dịch vụ: kiểm tra quy trình phát hành và đồng bộ phiên bản.
+- Policy is right, yet the API fails to block denied requests: inspect enforcement.
+- API blocks per outcomes, yet employees from wrong departments get allowed: inspect policies and evaluation facts.
+- Results fluctuate unexpectedly because tenant comes from the request body: inspect sources and context assembly.
+- New policies do not appear across services: inspect release and version-sync workflows.
 
-PEP không nên sao chép toàn bộ luật nghiệp vụ của PDP thành một bộ if/else thứ hai. Tuy vậy, PEP vẫn phải biết hợp đồng của quyết định, những nghĩa vụ nó hỗ trợ và cách từ chối khi hợp đồng không được đáp ứng.
+The PEP should not duplicate all PDP business logic into a second set of if/else branches. Still, the PEP must understand the decision contract, supported obligations, and how to deny when contracts are unmet.
 
-## 3. Ví dụ xuyên suốt: xem hóa đơn trong hệ thống nhiều tenant
+## 3. End-to-End Example: Viewing Invoices in a Multi-Tenant System
 
-Giả sử ứng dụng quản lý hóa đơn cho nhiều doanh nghiệp. Mỗi hóa đơn có các thuộc tính:
+Suppose an application manages invoices for multiple enterprises. Each invoice has attributes:
 
 ~~~text
 id               = inv-2048
@@ -50,7 +50,7 @@ classification   = confidential
 securityVersion  = 17
 ~~~
 
-Người dùng Lan có danh tính đã được hệ thống xác thực:
+User Lan has an authenticated identity:
 
 ~~~text
 subjectId        = user-lan
@@ -61,117 +61,117 @@ attributeVersion = 42
 sessionAssurance = mfa
 ~~~
 
-Luật ví dụ cho thao tác invoice:read:
+Illustrative rule for action invoice:read:
 
 ~~~text
-Cho phép khi:
-  tài khoản đang active
-  VÀ tenant của chủ thể bằng tenant của hóa đơn
-  VÀ phòng ban của chủ thể bằng phòng ban của hóa đơn
-  VÀ phiên đáp ứng mức bảo đảm cần cho mức phân loại tài liệu.
+Permit when:
+  account is active
+  AND subject's tenant equals invoice's tenant
+  AND subject's department equals invoice's department
+  AND session meets assurance level required for document classification.
 
-Nếu được đọc nhưng chưa có quyền xem mã số thuế:
-  kèm nghĩa vụ MASK_TAX_ID.
+If allowed to read yet lacking permission to view tax ID:
+  attach obligation MASK_TAX_ID.
 ~~~
 
-Đây là policy minh họa của ứng dụng, không phải policy bắt buộc của một tiêu chuẩn. Một tổ chức khác có thể dùng quyền theo quan hệ dự án, phạm vi hợp đồng hoặc ủy quyền có thời hạn.
+This is an application's illustrative policy, not a mandatory standard policy. Another organization might use project relationships, contract scopes, or time-limited delegations.
 
-PEP trong ví dụ phải làm nhiều hơn việc kiểm tra Lan đã đăng nhập:
+The PEP in the example must do more than verify Lan is logged in:
 
-1. Nhận diện Lan từ ngữ cảnh xác thực đáng tin cậy.
-2. Lấy thuộc tính hiện hành và metadata của đúng hóa đơn.
-3. Yêu cầu đánh giá đúng thao tác invoice:read.
-4. Chặn mọi kết quả không đủ điều kiện cấp quyền.
-5. Nếu có nghĩa vụ che mã số thuế, biến đổi dữ liệu trước khi xuất ra ngoài.
-6. Bảo đảm dữ liệu trả về vẫn tương ứng với tài nguyên và phiên bản bảo mật đã được kiểm tra.
+1. Identify Lan from a trustworthy authentication context.
+2. Fetch current attributes and metadata for the exact invoice.
+3. Request evaluation for the exact invoice:read action.
+4. Block all outcomes not qualifying for permission.
+5. If an obligation to mask tax ID exists, transform data before outputting externally.
+6. Ensure returned data still corresponds to the checked resource and security version.
 
-Nếu người dùng sửa URL từ inv-2048 sang inv-9000, PEP phải dựng yêu cầu mới cho inv-9000. Quyền xem một hóa đơn không tự chuyển thành quyền xem mọi hóa đơn trong cùng endpoint.
+If the user changes the URL from inv-2048 to inv-9000, the PEP must construct a new request for inv-9000. Permission to view one invoice does not translate into permission to view every invoice on the same endpoint.
 
-## 4. Luồng yêu cầu đi qua PEP
+## 4. Request Flow Through the PEP
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
-    participant A as Lớp xác thực
-    participant E as PEP tại dịch vụ
-    participant I as Nguồn thuộc tính
+    participant A as Authentication layer
+    participant E as PEP at service
+    participant I as Attribute sources
     participant D as PDP
-    participant R as Kho tài nguyên
+    participant R as Resource store
 
-    C->>A: Yêu cầu đọc hóa đơn
-    A->>E: Danh tính đã xác minh và invoiceId
-    E->>I: Lấy thuộc tính và metadata cần thiết
-    I-->>E: Ngữ cảnh tin cậy và phiên bản
+    C->>A: Request to read invoice
+    A->>E: Verified identity and invoiceId
+    E->>I: Fetch required attributes and metadata
+    I-->>E: Trusted context and versions
     E->>D: Subject, resource, action, environment
-    D-->>E: Quyết định và nghĩa vụ
-    alt Có Permit hợp lệ và thực thi được nghĩa vụ
-        E->>R: Đọc đúng tài nguyên, ràng buộc phiên bản
-        R-->>E: Dữ liệu
-        E->>E: Che trường dữ liệu và kiểm tra trước khi xuất
-        E-->>C: Kết quả được phép công bố
-    else Từ chối, lỗi hoặc nghĩa vụ không thực thi được
-        E-->>C: Không cấp dữ liệu
+    D-->>E: Decision and obligations
+    alt Valid Permit and obligations can be fulfilled
+        E->>R: Read exact resource, bound to version
+        R-->>E: Data
+        E->>E: Mask fields and check before output
+        E-->>C: Results permitted for disclosure
+    else Deny, error, or obligations unfulfillable
+        E-->>C: Do not provide data
     end
 ~~~
 
-Nguồn thuộc tính trong sơ đồ là một vai trò logic. Ứng dụng có thể lấy metadata tài nguyên trước khi hỏi PDP, hoặc PDP có thể gọi nguồn thuộc tính của nó. Cần quy định rõ nơi chịu trách nhiệm về độ mới, tính tin cậy và lỗi khi thiếu dữ kiện.
+Attribute sources in the diagram represent a logical role. The application may fetch resource metadata before querying the PDP, or the PDP may call its own attribute sources. Define clearly who owns freshness, trustworthiness, and handling missing facts.
 
-Đọc metadata để quyết định quyền khác với công bố toàn bộ dữ liệu cho client. Một dịch vụ có thể cần biết tenant và mức phân loại của bản ghi trước khi phân quyền. Chỉ lấy phần metadata cần thiết, giữ nó bên trong ranh giới tin cậy và áp dụng cách xử lý không làm lộ sự tồn tại của tài nguyên ngoài ý muốn.
+Reading metadata to make permission decisions differs from disclosing all data to clients. A service may need a record's tenant and classification before authorizing. Fetch only necessary metadata, keep it inside the trust boundary, and apply handling that avoids leaking resource existence unexpectedly.
 
-Với thao tác thay đổi dữ liệu, thứ tự phải bảo đảm việc ghi không xảy ra trước khi được cấp quyền. Ghi xong rồi kiểm tra và cố gắng hoàn tác không tương đương với kiểm soát quyền trước thao tác: thông báo, sự kiện, thanh toán hoặc tác động bên ngoài có thể đã phát sinh.
+For data-mutating operations, ordering must ensure writes do not occur before authorization. Writing first, checking afterward, and trying to roll back is not equivalent to pre-operation access control: notifications, events, payments, or external side effects may already have happened.
 
-## 5. Đặt PEP ở đâu?
+## 5. Where Should the PEP Sit?
 
-Vị trí phù hợp phụ thuộc vào dữ kiện mà nơi đó nhìn thấy và tài nguyên mà nó thực sự kiểm soát.
+Suitable placement depends on which facts that point can see and which resources it truly controls.
 
-| Vị trí | Có thể kiểm soát tốt | Giới hạn cần nhận diện |
+| Placement | Can control well | Limits to recognize |
 |---|---|---|
-| Frontend | Trạng thái giao diện và cách hiển thị chức năng | Client có thể bị sửa hoặc bị bỏ qua |
-| API gateway | Tuyến API, phương thức, danh tính đầu vào, giới hạn truy cập thô | Có thể không biết owner hoặc trạng thái hiện hành của từng bản ghi |
-| Filter hoặc middleware của backend | Các yêu cầu qua cùng chuỗi xử lý | Đường gọi nội bộ hoặc tác vụ nền có thể không đi qua middleware |
-| Lớp service nghiệp vụ | Hành động nghiệp vụ và metadata tài nguyên cụ thể | Cần bảo đảm caller không đi thẳng vào kho dữ liệu |
-| Cơ sở dữ liệu hoặc kho đối tượng | Hàng dữ liệu, đối tượng hoặc thao tác ở tầng lưu trữ | Phải cấu hình danh tính, quyền kết nối và quyền đặc biệt phù hợp |
+| Frontend | UI state and feature visibility | Client can be modified or bypassed |
+| API gateway | API routes, methods, ingress identity, coarse access limits | May not know owner or current state of individual records |
+| Backend filter or middleware | Requests passing the same processing pipeline | Internal calls or background jobs might skip middleware |
+| Business service layer | Business actions and specific resource metadata | Must ensure callers cannot access data store directly |
+| Database or object store | Data rows, objects, or storage-level operations | Must configure appropriate identities, connection permissions, and privileges |
 
-Ẩn nút “Xem hóa đơn” giúp trải nghiệm người dùng nhất quán nhưng không tạo ra rào cản phía server. Backend vẫn phải kiểm tra yêu cầu được gửi trực tiếp.
+Hiding a "View invoice" button provides a consistent UX yet creates zero server-side barrier. The backend must still verify requests sent directly.
 
-Một gateway có thể yêu cầu token hợp lệ trước khi cho đi vào InvoiceService. Dịch vụ tiếp tục kiểm tra quyền đọc đúng hóa đơn. Hai lần kiểm tra có phạm vi khác nhau: qua cửa dịch vụ và truy cập một đối tượng nghiệp vụ.
+A gateway can require a valid token before letting traffic enter InvoiceService. The service proceeds to check permission to read the exact invoice. Two checks have different scopes: crossing the service door versus accessing a business object.
 
-Cũng cần xét đường đi tới dữ liệu sau lần kiểm tra đầu tiên. Nếu API trả một URL tải tệp công khai tồn tại vô thời hạn, kiểm soát tại API không còn chi phối những lần tải sau. Với URL ký có thời hạn, phải xác định rõ tài nguyên, phương thức, thời gian sống và khả năng thu hồi; quyền sở hữu URL đó có thể trở thành khả năng truy cập dữ liệu trong thời gian hiệu lực.
+Also inspect the path to data after the first check. If an API returns a permanent public file download URL, API-level controls no longer govern subsequent downloads. For time-limited signed URLs, define exact resource, method, lifetime, and revocation capability; possessing that URL can become access capability during its validity window.
 
-Khi dùng nhiều PEP, nên mô tả rõ tầng nào sở hữu kiểm tra nào. Trong thiết kế minh họa này, mọi tầng bắt buộc trên đường truy cập đều phải cho phép; một tầng cho phép không được vô hiệu hóa sự từ chối ở tầng khác.
+When using multiple PEPs, document clearly which layer owns which checks. In this illustrative design, every mandatory layer along the access path must permit; one layer permitting must not override another layer's denial.
 
-## 6. Dựng ngữ cảnh tin cậy trước khi hỏi quyền
+## 6. Building Trusted Context Before Asking Permissions
 
-Một PDP không thể tự biến thuộc tính giả thành sự thật. Nếu PEP gửi tenantId do client tự khai như thể đó là tenant đã được xác minh, policy so sánh tenant dù viết đúng vẫn có thể cho kết quả sai.
+A PDP cannot turn fake attributes into truth. If the PEP sends a client-declared tenantId as if it were verified, even a properly written tenant-comparison policy can yield wrong results.
 
-| Dữ kiện | Nguồn phù hợp trong ví dụ | Không dùng trực tiếp làm bằng chứng quyền |
+| Fact | Appropriate source in example | Do not use directly as permission proof |
 |---|---|---|
-| subjectId | Principal do lớp xác thực tạo | subjectId trong JSON request |
-| Trạng thái tài khoản | Dịch vụ danh tính hoặc bản sao có cơ chế cập nhật | Cờ active do client gửi |
-| Tenant được phép hoạt động | Danh tính và membership đã xác minh | Chỉ header X-Tenant-Id |
-| Tenant và owner của hóa đơn | Metadata do backend kiểm soát | Thuộc tính tài nguyên trong request body |
-| Mức bảo đảm phiên | Kết quả xác thực có nguồn gốc được kiểm chứng | Header X-MFA: true |
-| IP nguồn, trạng thái thiết bị | Chuỗi proxy và nguồn quản lý đã thiết lập tin cậy | Header bất kỳ từ Internet |
+| subjectId | Principal produced by authentication layer | subjectId in request JSON |
+| Account status | Identity service or synced replica | Client-sent active flag |
+| Permitted active tenant | Verified identity and membership | X-Tenant-Id header alone |
+| Invoice tenant and owner | Backend-controlled metadata | Resource attributes in request body |
+| Session assurance | Verified authentication outcome | X-MFA: true header |
+| Source IP, device posture | Established trusted proxy chain and management sources | Arbitrary header from the Internet |
 
-Client vẫn có thể chọn tenant muốn làm việc, nhưng PEP phải xác minh lựa chọn đó nằm trong membership được cấp. Giá trị lựa chọn và bằng chứng quyền là hai dữ kiện khác nhau.
+Clients can still select which tenant they want to work in, yet the PEP must verify that selection sits inside granted memberships. Selected value and permission proof are two distinct facts.
 
-JWT đã xác minh chữ ký cũng không tự giải quyết mọi vấn đề về độ mới. Thuộc tính trong token có thể phản ánh thời điểm phát hành, trong khi tài khoản đã bị khóa hoặc membership vừa bị thu hồi. Ứng dụng cần chính sách về tuổi token, dữ liệu trạng thái bổ sung và giới hạn thời gian chấp nhận thay đổi chưa đồng bộ.
+Signature-verified JWTs also do not solve every freshness issue. Claims inside a token may reflect issuance time, while an account has since been locked or membership revoked. Applications need policies on token age, supplementary status data, and acceptable sync-lag bounds.
 
-Một hợp đồng thuộc tính nên nêu rõ:
+An attribute contract should specify:
 
-- Tên và kiểu dữ liệu, ví dụ tenantId là chuỗi chuẩn hóa, không phải danh sách tùy ý.
-- Nguồn cấp và nơi kiểm chứng.
-- Thời điểm lấy, phiên bản hoặc thời hạn sử dụng.
-- Hành vi khi thiếu, sai kiểu hoặc có nhiều giá trị mâu thuẫn.
-- Dữ liệu nào được gửi tới PDP và dữ liệu nào phải giữ tại dịch vụ.
+- Name and data type, e.g., tenantId as a normalized string, not an arbitrary list.
+- Issuing source and verification point.
+- Retrieval time, version, or usage expiration.
+- Behavior when missing, wrong type, or conflicting multi-values exist.
+- Which data goes to the PDP versus stays inside the service.
 
-Không tự biến “không có thuộc tính department” thành “mọi department”, hoặc biến lỗi tra cứu membership thành tenant mặc định. Khi một policy cần thuộc tính mà hệ thống chưa có, đó phải là trạng thái được xử lý rõ ràng.
+Never turn "missing department attribute" into "all departments," or turn a membership lookup failure into a default tenant. When a policy needs an attribute the system lacks, that must be an explicitly handled state.
 
-## 7. Hợp đồng giữa PEP và PDP
+## 7. Contract Between PEP and PDP
 
-Một lời gọi boolean như isAllowed(user, resource) thường không thể diễn đạt đủ yêu cầu khi hệ thống có nhiều tenant, nhiều thao tác và nghĩa vụ xử lý dữ liệu.
+A boolean call like isAllowed(user, resource) often cannot express enough when systems have multiple tenants, actions, and data-handling obligations.
 
-Đây là yêu cầu JSON minh họa do ứng dụng tự định nghĩa; nó không phải request chuẩn XACML:
+Here is an illustrative JSON request defined by the application; it is not an XACML standard request:
 
 ~~~json
 {
@@ -196,7 +196,7 @@ Một lời gọi boolean như isAllowed(user, resource) thường không thể 
 }
 ~~~
 
-Phản hồi minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -214,59 +214,59 @@ Phản hồi minh họa:
 }
 ~~~
 
-Các trường requestId, contextFingerprint và validUntil là lựa chọn thiết kế của ví dụ. Không được mặc định rằng mọi PDP đều trả các trường này hoặc áp đặt cùng định dạng thời hạn.
+Fields requestId, contextFingerprint, and validUntil are design choices of the example. Never assume every PDP returns these fields or enforces the same expiration format.
 
-PEP cần xác minh phản hồi thuộc đúng yêu cầu, đúng phiên bản hợp đồng và đến từ PDP được tin cậy. Fingerprint chỉ hữu ích khi hai bên thống nhất cách chuẩn hóa đầu vào và đưa vào đó tất cả dữ kiện ảnh hưởng đến quyền. Một giá trị hash không xác thực người gửi và không thay thế kênh liên lạc được bảo vệ.
+The PEP must verify the response belongs to the exact request, right contract version, and a trusted PDP. Fingerprints help only when both sides agree on input canonicalization and include all permission-affecting facts. A hash does not authenticate the sender or replace protected transport channels.
 
-Không tái sử dụng Permit khi hành động đổi từ invoice:read sang invoice:export, khi resourceId đổi, hoặc khi ngữ cảnh quyền đã thay đổi. Việc gắn một requestId đơn lẻ không đủ nếu nó chỉ dùng để ghi log mà không được kiểm tra tương quan thực sự.
+Do not reuse a Permit when action changes from invoice:read to invoice:export, when resourceId changes, or when authorization context shifts. Carrying a single requestId is insufficient if used only for logging without real correlation checks.
 
-Nếu PDP ở ngoài tiến trình, adapter của PEP còn phải kiểm tra kiểu dữ liệu, giới hạn kích thước phản hồi, số lượng nghĩa vụ và các giá trị enum. HTTP 200 chỉ nói lời gọi ở tầng vận chuyển đã thành công; nó không có nghĩa người dùng được cấp quyền.
+If the PDP sits out-of-process, the PEP adapter must also validate data types, response size bounds, obligation counts, and enum values. HTTP 200 only means the transport call succeeded; it does not mean the user received permission.
 
-## 8. Chuyển kết quả đánh giá thành hành vi
+## 8. Turning Evaluation Results into Behavior
 
-XACML 3.0 có bốn kết quả quyết định: Permit, Deny, NotApplicable và Indeterminate. Tiêu chuẩn còn phân biệt cách PEP xử lý theo bias; deny-biased PEP chỉ cấp quyền khi có Permit và có thể thực hiện các obligation đi kèm. Advice là thông tin bổ sung có thể bỏ qua. Xem [OASIS XACML 3.0, mục 7.2 và 5.48](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html).
+XACML 3.0 has four decision outcomes: Permit, Deny, NotApplicable, and Indeterminate. The standard also distinguishes PEP handling biases; a deny-biased PEP grants access only when Permit exists and attached obligations can be fulfilled. Advice is supplementary info that may be ignored. See [OASIS XACML 3.0, Sections 7.2 and 5.48](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html).
 
-Trong dịch vụ hóa đơn của bài, ta chọn hợp đồng thực thi theo hướng mặc định không cấp quyền:
+In this lesson's invoicing service, we choose a default-deny enforcement contract:
 
-| Kết quả hoặc tình huống | Hành vi của PEP trong ví dụ |
+| Outcome or scenario | PEP behavior in example |
 |---|---|
-| Permit, còn hiệu lực, ràng buộc đúng ngữ cảnh, nghĩa vụ được đáp ứng | Tiếp tục thao tác được chỉ định |
-| Deny | Chặn thao tác |
-| NotApplicable | Chặn vì chưa có căn cứ cấp quyền cho yêu cầu này |
-| Indeterminate | Chặn; ghi nhận lỗi đánh giá để điều tra |
-| Timeout, lỗi kết nối, phản hồi sai cấu trúc | Chặn; phân loại lỗi phụ thuộc |
-| Permit nhưng không hiểu nghĩa vụ bắt buộc | Chặn |
-| Permit nhưng sai request hoặc đã hết hiệu lực | Chặn |
+| Permit, unexpired, right context binding, obligations satisfied | Proceed with specified operation |
+| Deny | Block operation |
+| NotApplicable | Block because no grant basis exists for this request |
+| Indeterminate | Block; record evaluation error for investigation |
+| Timeout, connection error, malformed response | Block; classify dependency failure |
+| Permit yet mandatory obligation unsupported | Block |
+| Permit yet wrong request or expired | Block |
 
-Bảng này là quy ước của ứng dụng minh họa, không phải khẳng định mọi PEP hoặc mọi tiêu chuẩn đều có cùng chiến lược xử lý lỗi.
+This table is a convention of the illustrative application, not a claim that every PEP or standard shares identical error strategies.
 
-Không gộp tất cả thành “người dùng thiếu quyền” trong dữ liệu vận hành. Deny theo policy và lỗi PDP có thể đều không cấp dữ liệu, nhưng cách khắc phục khác nhau. API có thể ánh xạ việc thiếu quyền sang 403, còn lỗi phụ thuộc sang 503, tùy hợp đồng API và yêu cầu không tiết lộ thông tin. Khi chưa xác thực, ứng dụng xử lý tại lớp xác thực theo hợp đồng riêng.
+Do not lump everything into "user lacks permission" in operational telemetry. Policy Deny and PDP errors may both withhold data, yet remediation differs. The API might map lacking permission to 403 and dependency failures to 503, per API contracts and non-disclosure requirements. When unauthenticated, the application handles it at the authentication layer per its own contract.
 
-Ở phía client, không trả thông tin policy nội bộ quá chi tiết. Ở phía vận hành, cần giữ mã lý do đủ để phân biệt sai quyền, thiếu thuộc tính và lỗi hệ thống.
+Client-side, do not return overly detailed internal policy info. Operations-side, keep reason codes sufficient to separate wrong permissions, missing attributes, and system failures.
 
-## 9. Nghĩa vụ thực thi là một phần của quyền được cấp
+## 9. Enforcing Obligations Is Part of Granted Permission
 
-Trong ví dụ hóa đơn, Permit kèm MASK_TAX_ID nghĩa là ứng dụng được công bố phiên bản hóa đơn đã che trường đó. Nếu PEP trả dữ liệu nguyên vẹn, kết quả thực tế không còn phù hợp với quyền được đánh giá.
+In the invoice example, Permit with MASK_TAX_ID means the application may disclose the masked version of the invoice. If the PEP returns raw data intact, actual behavior no longer matches the evaluated permission.
 
-Có thể chia công việc thực thi trong ứng dụng thành các giai đoạn:
+Enforcement work in the application can be split into phases:
 
-| Giai đoạn | Ví dụ | Điều kiện phải bảo đảm |
+| Phase | Example | Condition to guarantee |
 |---|---|---|
-| Trước thao tác | Kiểm tra bằng chứng MFA đủ mới | Không thực hiện thao tác nếu chưa đạt yêu cầu |
-| Khi truy xuất hoặc biến đổi | Giới hạn hàng dữ liệu, che trường, thêm watermark | Không để dữ liệu thô thoát qua nhánh khác |
-| Khi hoàn tất | Ghi nhận kết quả thực hiện, phát sự kiện kiểm toán | Có hợp đồng về độ bền và lỗi sau thao tác |
+| Before operation | Verify MFA evidence is sufficiently fresh | Do not execute if requirements are unmet |
+| During retrieval or transform | Limit data rows, mask fields, add watermarks | Do not let raw data escape via side branches |
+| Upon completion | Record execution outcome, emit audit events | Have durability and post-action failure contracts |
 
-Cách chia này là mô hình triển khai của bài, không phải tên nhóm nghĩa vụ bắt buộc của XACML.
+This breakdown is an implementation model of the lesson, not mandatory XACML obligation category names.
 
-Nếu policy yêu cầu xác thực mạnh hơn, PEP có thể trả tín hiệu để bắt đầu quy trình step-up. Yêu cầu ban đầu vẫn bị giữ lại hoặc bị từ chối. Sau khi có bằng chứng xác thực mới, hệ thống phải đánh giá lại với ngữ cảnh mới; không đổi Permit chỉ vì client nói đã hoàn tất MFA.
+If policy requires stronger authentication, the PEP can return a signal to trigger a step-up flow. The original request remains held or denied. Once new authentication evidence arrives, the system must re-evaluate with the new context; do not switch to Permit just because the client claims MFA finished.
 
-Nếu nghĩa vụ yêu cầu ghi bằng chứng bền vững trước khi xuất dữ liệu, việc chỉ đặt sự kiện trong bộ nhớ rồi trả kết quả không đáp ứng hợp đồng đó. Có thể chọn kho audit bền vững, hàng đợi bền vững được chấp thuận hoặc một thiết kế giao dịch phù hợp. Ngược lại, log debug phục vụ quan sát thông thường không mặc nhiên phải trở thành điều kiện chặn mọi yêu cầu.
+If an obligation mandates writing durable evidence before exporting data, placing an event only in memory before returning results fails that contract. Choose a durable audit store, an approved durable queue, or a suitable transactional design. Conversely, ordinary debug logs for general observability do not automatically have to block every request.
 
-Danh sách nghĩa vụ được hỗ trợ nên có phiên bản và kiểm tra cả tham số. Biết tên MASK_TAX_ID nhưng bỏ qua một tham số bắt buộc mới cũng có thể làm sai ý nghĩa. Nghĩa vụ không nhận diện được không được tự hạ thành lời khuyên để tiếp tục cấp quyền.
+Supported obligations should be versioned and have parameters validated. Recognizing MASK_TAX_ID while ignoring a new required parameter can distort meaning. Unrecognized obligations must never be downgraded to advice to keep granting permission.
 
-## 10. Ví dụ Java: PEP tại ranh giới đọc hóa đơn
+## 10. Java Example: PEP at the Invoice Read Boundary
 
-Đoạn mã sau minh họa vị trí kiểm soát trong lớp service. Đây là mã rút gọn để giải thích thiết kế; các kiểu repository, audit và adapter PDP là hợp đồng ứng dụng được mô tả bên dưới, chưa phải một ứng dụng có thể chạy độc lập.
+The snippet below illustrates control placement in the service layer. This is condensed code to explain design; repository, audit, and PDP adapter types are application contracts described below, not a standalone runnable app.
 
 ~~~java
 public final class InvoiceReadBoundary {
@@ -292,7 +292,7 @@ public final class InvoiceReadBoundary {
             String invoiceId,
             TrustedEnvironment environment) {
 
-        // Chỉ là metadata nội bộ, chưa trả dữ liệu cho client.
+        // Internal metadata only, no data returned to client yet.
         InvoiceFacts facts =
                 invoices.loadFacts(subject.tenantId(), invoiceId);
 
@@ -305,7 +305,7 @@ public final class InvoiceReadBoundary {
 
         final PolicyDecision decision;
         try {
-            // Adapter kiểm tra cấu trúc, nguồn và tương quan phản hồi.
+            // Adapter validates structure, source, and response correlation.
             decision = policies.evaluate(input);
         } catch (PolicyServiceUnavailable ex) {
             throw new AuthorizationUnavailable(
@@ -316,7 +316,7 @@ public final class InvoiceReadBoundary {
             throw new AccessRejected("Invoice access not granted");
         }
 
-        // equals có nghĩa so sánh toàn bộ snapshot bất biến của ví dụ.
+        // equals means full comparison of the example's immutable snapshot.
         if (!input.equals(decision.boundInput())) {
             throw new AuthorizationUnavailable(
                     "Decision does not match authorization input");
@@ -336,8 +336,8 @@ public final class InvoiceReadBoundary {
             }
         }
 
-        // Phải bảo đảm payload và metadata thuộc cùng securityVersion.
-        // Khi không đáp ứng được, repository báo xung đột, không trả payload.
+        // Must ensure payload and metadata share the same securityVersion.
+        // When unmet, repository signals conflict without returning payload.
         InvoicePayload payload = invoices.loadAtSecurityVersion(
                 facts.tenantId(),
                 facts.invoiceId(),
@@ -352,18 +352,18 @@ public final class InvoiceReadBoundary {
             }
         }
 
-        // Đọc và biến đổi có thể mất thời gian: kiểm tra lại trước khi xuất.
+        // Reading and transforming can take time: re-check before output.
         if (!clock.instant().isBefore(decision.validUntil())) {
             throw new AuthorizationUnavailable("Decision expired");
         }
 
-        // Ứng dụng ví dụ yêu cầu ghi bền vững trước khi công bố.
+        // Illustrative app mandates durable recording before disclosure.
         audit.recordDisclosureReady(
                 input,
                 decision.policyVersion()
         );
 
-        // Audit cũng có thể làm phát sinh độ trễ.
+        // Auditing can also introduce latency.
         if (!clock.instant().isBefore(decision.validUntil())) {
             throw new AuthorizationUnavailable("Decision expired");
         }
@@ -373,39 +373,39 @@ public final class InvoiceReadBoundary {
 }
 ~~~
 
-Những hợp đồng cần hiểu để không đọc nhầm ý nghĩa đoạn mã:
+Contracts to understand so the code is not misread:
 
-- VerifiedSubject do lớp xác thực và tầng dựng ngữ cảnh đáng tin cậy tạo ra. Việc đặt tên kiểu là VerifiedSubject không tự xác minh dữ liệu; constructor và đường tạo đối tượng phải được kiểm soát.
-- InvoiceFacts chứa invoiceId, tenantId, các thuộc tính bảo mật và securityVersion. Nó không chứa toàn bộ nội dung cần công bố.
-- AuthorizationInput và các thành phần bên trong là snapshot bất biến có phép so sánh theo giá trị. Mọi thuộc tính thật sự được policy sử dụng phải có mặt trong snapshot hoặc được ràng buộc qua phiên bản của nguồn dữ liệu.
-- PolicyDecision chứa effect, boundInput, policyVersion, validUntil và danh sách nghĩa vụ. Adapter từ chối phản hồi thiếu trường, sai kiểu hoặc không tương quan với yêu cầu. boundInput là cách minh họa ràng buộc, không phải định dạng giao thức bắt buộc.
-- Trong ví dụ rút gọn, MASK_TAX_ID không có tham số. Nếu sản phẩm thêm tham số, adapter và PEP phải kiểm tra schema cùng ý nghĩa của chúng.
-- InvoiceView là đối tượng đầu ra tách khỏi thực thể nội bộ. Phương thức withMaskedTaxId tạo đầu ra đã che dữ liệu; không để serializer vẫn nhìn thấy một field thô khác.
-- RequiredAudit ghi bền vững một sự kiện “sẵn sàng công bố”, không khẳng định client đã thực sự nhận dữ liệu. Nếu ghi thất bại, phương thức không trả view.
-- Các exception phải chấm dứt đường thực thi. Không có tầng phía trên bắt AccessRejected rồi gọi thẳng repository để “thử lại”.
+- VerifiedSubject is constructed by authentication and trusted context-assembly layers. Naming the type VerifiedSubject does not verify data by itself; constructors and creation paths must be controlled.
+- InvoiceFacts contains invoiceId, tenantId, security attributes, and securityVersion. It does not hold the full disclosable payload.
+- AuthorizationInput and its inner components are immutable value-comparable snapshots. Every attribute truly used by policies must appear in the snapshot or be bound via data source versions.
+- PolicyDecision contains effect, boundInput, policyVersion, validUntil, and obligation list. Adapters reject responses missing fields, wrongly typed, or uncorrelated with the request. boundInput illustrates binding, not a mandatory wire format.
+- In the condensed example, MASK_TAX_ID takes no parameters. If a product adds parameters, adapters and PEPs must validate their schemas and meanings.
+- InvoiceView is an output object separate from internal entities. withMaskedTaxId produces masked output; do not let serializers still expose another raw field.
+- RequiredAudit durably records a "disclosure-ready" event without claiming the client actually received data. If recording fails, the method does not return the view.
+- Exceptions must terminate execution paths. No upper layer may catch AccessRejected and call the repository directly to "retry."
 
-Đoạn mã dùng một chính sách audit bắt buộc riêng cho luồng minh họa. Nó không có nghĩa mọi bản ghi log của hệ thống đều phải được ghi đồng bộ.
+The code uses a dedicated mandatory audit policy for the illustrative flow. That does not mean every system log entry must be written synchronously.
 
-loadAtSecurityVersion là một yêu cầu về tính nhất quán, không chỉ là tên phương thức. Cách triển khai có thể đọc bản ghi kèm điều kiện phiên bản hoặc dùng transaction có cơ chế phù hợp. Nếu metadata đọc được ở phiên bản 17 nhưng payload đã mang phân loại bảo mật của phiên bản 18, repository phải báo xung đột để đánh giá lại.
+loadAtSecurityVersion is a consistency requirement, not just a method name. Implementations may read records with version conditions or use transactions with appropriate mechanisms. If metadata read at version 17 while payload already carries version 18's security classification, the repository must signal conflict for re-evaluation.
 
-Ví dụ này minh họa một thao tác đọc có đầu ra hữu hạn, không giải quyết hoàn chỉnh các yêu cầu về thu hồi quyền ngay tức thời hay bảo vệ luồng dữ liệu kéo dài. Điểm kiểm soát cuối trong service cũng chỉ là thời điểm bàn giao view cho tầng HTTP; nếu yêu cầu bảo mật áp dụng tới lúc ghi từng phần response, PEP phải phối hợp với tầng ghi response.
+This example illustrates a finite-output read operation and does not fully address immediate revocation requirements or protecting long-lived streams. The final check in the service is only the handoff point to the HTTP layer; if security requirements extend to writing response chunks, the PEP must coordinate with the response-writing layer.
 
-## 11. Khoảng cách giữa kiểm tra quyền và sử dụng tài nguyên
+## 11. The Gap Between Permission Check and Resource Use
 
-Time of check to time of use (TOCTOU) xuất hiện khi dữ kiện làm cơ sở cấp quyền thay đổi trước lúc hành động xảy ra.
+Time of check to time of use (TOCTOU) occurs when facts forming the permission basis change before the action runs.
 
-Ví dụ:
+Example:
 
 ~~~text
-T0: Hóa đơn ở phòng finance, securityVersion = 17.
-T1: PDP cấp Permit cho Lan dựa trên phiên bản 17.
-T2: Hóa đơn chuyển sang nhóm restricted, securityVersion = 18.
-T3: Backend đọc bản mới và trả cho Lan dựa trên Permit cũ.
+T0: Invoice in finance department, securityVersion = 17.
+T1: PDP grants Permit to Lan based on version 17.
+T2: Invoice moves to restricted group, securityVersion = 18.
+T3: Backend reads new version and returns it to Lan based on old Permit.
 ~~~
 
-PEP đã hỏi quyền nhưng hành vi thực tế không còn tương ứng với dữ kiện đã đánh giá.
+The PEP asked for permission, yet actual behavior no longer corresponds to evaluated facts.
 
-Với thao tác ghi, một cách thiết kế là gắn thao tác với phiên bản đã kiểm tra:
+For write operations, one design binds operations to the checked version:
 
 ~~~sql
 UPDATE invoice
@@ -416,23 +416,23 @@ WHERE id = :invoice_id
   AND security_version = :authorized_security_version;
 ~~~
 
-Câu SQL minh họa khóa lạc quan; nó không tự đánh giá toàn bộ policy ABAC. Nếu số hàng bị ảnh hưởng bằng 0, không được coi là cập nhật thành công. Ứng dụng cần xác định tài nguyên không tồn tại, bị đổi phiên bản hay không còn thuộc phạm vi; có thể đọc lại và đánh giá lại trong giới hạn retry được thiết kế.
+The SQL illustrates optimistic locking; it does not evaluate full ABAC policies. If affected rows equal 0, do not treat the update as successful. The application must determine whether the resource is absent, changed version, or left scope; it can re-read and re-evaluate within designed retry bounds.
 
-securityVersion chỉ có giá trị khi mọi thay đổi liên quan đến quyền đều cập nhật nó. Nếu đổi owner hoặc classification mà giữ nguyên phiên bản, điều kiện so sánh không phát hiện được thay đổi cần thiết.
+securityVersion is useful only when every permission-related change increments it. Changing owner or classification while keeping version unchanged prevents the comparison from detecting needed changes.
 
-Ngoài thuộc tính tài nguyên, tài khoản và membership của chủ thể cũng có thể thay đổi. Nếu subject.attributeVersion chỉ được đọc lúc đầu, nó không tự chứng minh membership vẫn còn tại thời điểm commit. Độ chặt cần thiết phụ thuộc vào yêu cầu:
+Besides resource attributes, the subject's account and membership can also change. If subject.attributeVersion is read only at the start, it does not prove membership still holds at commit time. Required strictness depends on requirements:
 
-- Chấp nhận một cửa sổ thay đổi có giới hạn: định nghĩa rõ độ mới của thuộc tính và thời hạn quyết định.
-- Yêu cầu cập nhật quyền phải có hiệu lực trước thao tác ghi quan trọng: cần kiểm tra phiên bản hoặc cơ chế phối hợp chặt hơn sát thời điểm thực thi.
-- Phụ thuộc nhiều nguồn ngoài giao dịch: phải thiết kế giao thức nhất quán phù hợp, không tuyên bố một transaction cơ sở dữ liệu đã bao phủ mọi nguồn.
+- Tolerating a bounded change window: explicitly define attribute freshness and decision expiration.
+- Requiring permission updates to take effect before critical writes: re-check versions or use tighter coordination near execution time.
+- Depending on multiple out-of-transaction sources: design appropriate consistency protocols; never claim one database transaction covers all sources.
 
-Đối với stream hoặc phiên tương tác dài, quyền cấp ở đầu kết nối không mặc nhiên cho phép truyền dữ liệu mãi mãi. Có thể phải đánh giá lại theo thời gian, sự kiện thay đổi quyền hoặc từng đơn vị dữ liệu; đồng thời xác định lượng dữ liệu có thể được gửi trước khi lệnh thu hồi tới nơi.
+For streams or long interactive sessions, permission granted at connection start does not grant endless data transmission. Re-evaluation may be needed on timers, permission-change events, or per data unit; also determine how much data might be sent before revocation arrives.
 
-## 12. Bao phủ mọi đường truy cập: nguyên tắc complete mediation
+## 12. Covering Every Access Path: Complete Mediation Principle
 
-Một PEP tốt vẫn có thể bị vô hiệu nếu có một lối khác đi tới cùng tài nguyên.
+A solid PEP can still be defeated if another path reaches the same resource.
 
-Trong ví dụ InvoiceService, hãy lập danh sách các đường truy cập:
+In the InvoiceService example, inventory the access paths:
 
 ~~~text
 Web UI -> REST API -> invoice read boundary
@@ -444,54 +444,54 @@ Admin endpoint -> privileged authorization boundary
 Direct database connection -> database permissions and controls
 ~~~
 
-Danh sách này là bản kiểm kê đường truy cập, không yêu cầu mọi nơi gọi cùng một hàm. Mỗi hành động có thể cần policy riêng. Điểm cần bảo đảm là đường nào cũng có cơ chế kiểm soát phù hợp trước khi tài nguyên bị đọc, thay đổi hoặc xuất ra.
+This list is an access-path inventory, not a demand that every place call the exact same function. Each action may need its own policy. What must be ensured is that every path has appropriate controls before resources are read, modified, or exported.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- REST controller có PEP nhưng GraphQL resolver gọi repository trực tiếp.
-- Tác vụ xuất báo cáo sử dụng quyền của service account mà bỏ qua phạm vi dữ liệu người yêu cầu.
-- API quản trị giả định rằng mọi người vào được mạng nội bộ đều có quyền quản trị.
-- Consumer xử lý thông điệp chứa subjectId và tenantId như bằng chứng ủy quyền mà không kiểm chứng nguồn.
-- API mới sao chép logic cũ nhưng quên lớp middleware phân quyền.
-- Tài khoản ứng dụng có quyền truy cập kho lưu trữ quá rộng khiến lập trình viên vô tình bỏ qua ranh giới service.
+- REST controller has a PEP while a GraphQL resolver calls the repository directly.
+- Report-export job uses a service account's privileges while ignoring the requester's data scope.
+- Admin API assumes anyone reaching the internal network holds administrative permissions.
+- Message consumer treats subjectId and tenantId inside messages as delegation proof without verifying source.
+- New API copies old logic yet forgets authorization middleware.
+- Application database account holds overly broad storage privileges, letting developers accidentally bypass service boundaries.
 
-Với kiến trúc Java, có thể giới hạn khả năng truy cập repository bằng cấu trúc package, API nội bộ và quyền truy cập thành phần. Những cơ chế này giúp giảm đường vòng, nhưng vẫn cần xem xét các đường thực thi thật sự trong runtime.
+In Java architectures, repository access can be constrained via package structure, internal APIs, and component visibility. These mechanisms reduce bypasses, yet actual runtime execution paths still require inspection.
 
-Đánh giá PEP bằng vị trí kiểm soát tài nguyên, không chỉ bằng số annotation bảo mật. Một annotation có thể không có hiệu lực trên đường gọi không đi qua interceptor tương ứng.
+Evaluate PEPs by where resources are controlled, not merely by counts of security annotations. An annotation can have zero effect on call paths bypassing its interceptor.
 
-## 13. Danh tính workload, ủy quyền và nguy cơ dùng nhầm quyền
+## 13. Workload Identity, Delegation, and Confused Deputy Risks
 
-Một yêu cầu tới backend thường có ít nhất hai danh tính:
+A backend request often involves at least two identities:
 
-- Danh tính workload của dịch vụ đang gọi.
-- Danh tính người dùng hoặc bên yêu cầu mà workload đang hành động thay mặt.
+- Workload identity of the calling service.
+- Identity of the user or requester on whose behalf the workload acts.
 
-Ví dụ ReportService được phép gọi InvoiceService bằng chứng thư workload của nó. Điều đó chỉ chứng minh ReportService là caller được nhận diện. Nếu ReportService đang tạo báo cáo cho Lan, InvoiceService vẫn cần biết phạm vi dữ liệu và sự ủy quyền phù hợp cho công việc đó.
+For example, ReportService may call InvoiceService using its workload credential. That only proves ReportService is a recognized caller. If ReportService is generating a report for Lan, InvoiceService still needs to know data scope and appropriate delegation for that job.
 
-Nếu dùng mọi quyền của ReportService để trả dữ liệu bất kỳ cho Lan, dịch vụ có thể trở thành nơi thực hiện hành động vượt quyền theo yêu cầu của người dùng.
+Using all of ReportService's privileges to return arbitrary data to Lan turns the service into a confused deputy executing over-privileged actions at the user's request.
 
-Ngữ cảnh phân quyền cho tình huống này có thể bao gồm:
+Authorization context for this scenario may include:
 
 ~~~text
 actorWorkload       = report-service
 effectiveSubject    = user-lan
 delegatedAction     = invoice:export
 delegatedTenant     = tenant-a
-delegationExpiresAt = thời hạn của quyền được ủy
+delegationExpiresAt = expiration of delegated authority
 jobId               = export-job-519
 ~~~
 
-Đây là hợp đồng minh họa. Các giá trị phải được truyền bằng cơ chế đã xác thực và kiểm chứng, không phải bằng một header “on-behalf-of” mà mọi client đều tự đặt được.
+This is an illustrative contract. Values must be passed via authenticated and verified mechanisms, not an "on-behalf-of" header any client can set.
 
-PEP phải kiểm tra workload được phép sử dụng cơ chế ủy quyền đó, người dùng được phép thực hiện hành động, phạm vi đúng tenant và quyền ủy còn hiệu lực. Một lịch sử đã cấp quyền tạo job không tự thay thế quyền tải kết quả về sau.
+The PEP must verify the workload is permitted to use that delegation mechanism, the user is allowed the action, scope matches the tenant, and delegation remains valid. Historical permission to create a job does not substitute for permission to download results later.
 
-Đối với công việc nền không đại diện cho người dùng, effectiveSubject có thể chính là danh tính workload với quyền được cấp riêng. Cần định nghĩa rõ trường hợp này để tránh tự gán người dùng giả hoặc âm thầm nâng mọi tác vụ nền thành quyền quản trị.
+For background jobs acting on no user's behalf, effectiveSubject can be the workload identity with separately granted permissions. Define this explicitly to avoid inventing fake users or silently elevating all background tasks to admin privileges.
 
-## 14. Cache quyết định và xử lý khi PDP không sẵn sàng
+## 14. Decision Caching and Handling PDP Unavailability
 
-Cache có thể giảm độ trễ, nhưng một Permit được cache vẫn chỉ đúng trong ngữ cảnh và thời gian mà nó được đánh giá.
+Caching lowers latency, yet a cached Permit remains valid only within the context and time in which it was evaluated.
 
-Một cache key chỉ gồm subjectId là không đủ. Lan có thể được đọc inv-2048 nhưng không được xuất inv-9000. Cache key minh họa cần phản ánh ít nhất các dữ kiện có liên quan:
+A cache key holding only subjectId is insufficient. Lan may read inv-2048 yet not export inv-9000. An illustrative cache key must reflect at least relevant facts:
 
 ~~~text
 subjectId
@@ -503,52 +503,52 @@ relevantEnvironmentFingerprint
 policyVersion
 ~~~
 
-Nếu policy còn sử dụng thuộc tính không có trong key hoặc trong dữ liệu phiên bản hóa, cache có nguy cơ trả quyết định sai. Có thể tắt cache cho một nhóm thao tác nhạy cảm hoặc khi chưa xác định được đầy đủ sự phụ thuộc.
+If policies also use attributes absent from keys or versioned data, caches risk returning stale or wrong decisions. Disable caching for sensitive operation groups or whenever full dependencies are unknown.
 
-Thời hạn cache cũng phải tính tới hạn của nguồn thuộc tính, quyết định và phiên xác thực. Nếu policy chỉ cho phép đến cuối ca làm việc, TTL cố định kéo dài qua thời điểm đó là sai ngay cả khi không có sự kiện thu hồi nào.
+Cache expiration must also account for limits of attribute sources, decisions, and authentication sessions. If a policy allows access only until shift end, a fixed TTL extending past that time is wrong even with zero revocation events.
 
-Cache Deny cũ có thể chặn người vừa được cấp quyền. Cache Permit cũ có thể tiếp tục cho truy cập sau khi thu hồi. Vì vậy, chọn TTL là quyết định về độ mới và tác động nghiệp vụ, không chỉ là tối ưu hiệu năng.
+Stale Deny caches can block newly authorized users. Stale Permit caches can prolong access after revocation. Therefore, choosing TTL is a decision about freshness and business impact, not merely performance tuning.
 
-Khi PDP lỗi, ứng dụng ví dụ không mở quyền mặc định. Để tăng khả năng phục vụ mà vẫn có căn cứ cấp quyền, có thể thiết kế:
+When the PDP fails, the illustrative application does not open permissions by default. To improve availability while preserving authorization basis, designs can use:
 
-- Bộ đánh giá local sử dụng policy đã xác minh và dữ liệu còn trong giới hạn độ mới.
-- Quyết định cache còn hiệu lực, gắn đúng ngữ cảnh và được phép dùng theo hợp đồng.
-- Giới hạn thời gian chờ, circuit breaker và hàng đợi có hạn để bảo vệ tài nguyên hệ thống.
+- Local evaluators running verified policies and data within freshness bounds.
+- Valid cached decisions bound to exact context and permitted by contract.
+- Timeouts, circuit breakers, and bounded queues protecting system resources.
 
-Không coi việc dùng lại một Permit đã hết hạn là cache hợp lệ. Circuit breaker mở cũng không có nghĩa thay kết quả bằng Permit.
+Never treat reusing an expired Permit as valid caching. An open circuit breaker also does not mean substituting Permit as the result.
 
-Nếu tổ chức có quy trình truy cập khẩn cấp, đó phải là một luồng quyền riêng có người chịu trách nhiệm, phạm vi, thời hạn và kiểm toán. Không nên ẩn nó dưới nhánh catch lỗi mạng của PDP.
+If the organization has an emergency access procedure, that must be a separate permission flow with an accountable owner, scope, expiration, and auditing. Do not hide it inside a PDP network-error catch block.
 
-## 15. Danh sách, bulk API và xuất dữ liệu
+## 15. Lists, Bulk APIs, and Data Exports
 
-Quyền truy cập một endpoint trả danh sách không tự động cho phép xem mọi phần tử mà endpoint truy vấn được.
+Permission to reach a list endpoint does not automatically grant permission to view every item the endpoint queries.
 
-Với GET /invoices, cần xác định policy đang cấp:
+For GET /invoices, clarify what the policy grants:
 
-- Quyền gọi chức năng tìm kiếm.
-- Phạm vi các hóa đơn được nhìn thấy.
-- Những field có thể được công bố.
-- Quyền xem tổng số kết quả hoặc thông tin tổng hợp.
+- Permission to invoke search functionality.
+- Scope of visible invoices.
+- Which fields may be disclosed.
+- Permission to view total result counts or aggregates.
 
-Một thiết kế có thể dịch phạm vi quyền thành điều kiện truy vấn được kiểm soát tại server. Một thiết kế khác đánh giá từng tài nguyên theo lô. Dù dùng cách nào, cần giữ đúng ngữ nghĩa policy và ánh xạ từng kết quả về đúng tài nguyên.
+One design translates permission scope into server-controlled query predicates. Another evaluates resources in batches. Either way, preserve policy semantics and map each result back to the exact resource.
 
-Ví dụ, lọc dữ liệu sau khi đã phân trang có thể tạo ra trang thiếu phần tử và tổng số chứa thông tin của tenant khác. Đếm trước khi lọc cũng có thể làm lộ sự tồn tại của dữ liệu. Phải thiết kế quyền cho cả kết quả, metadata phân trang và dữ liệu tổng hợp.
+For example, filtering data after pagination can produce short pages and totals containing counts from other tenants. Counting before filtering can also leak data existence. Design permissions for results, pagination metadata, and aggregated metrics.
 
-Với bulk API, một quyết định cho inv-2048 không được áp cho toàn bộ mảng invoiceIds. Hợp đồng cần nêu rõ xử lý từng phần hay từ chối toàn bộ batch, thứ tự kết quả và cách xử lý khi một bản ghi đổi phiên bản.
+For bulk APIs, a decision for inv-2048 must not apply to the whole invoiceIds array. Contracts must specify partial versus all-or-nothing batch handling, result ordering, and behavior when one record changes version.
 
-Với export chạy nền, có ít nhất ba mốc cần xem xét:
+For background exports, examine at least three milestones:
 
-1. Người dùng yêu cầu tạo tác vụ.
-2. Tác vụ đọc và tạo tập dữ liệu.
-3. Người dùng tải kết quả đã tạo.
+1. User requests job creation.
+2. Job reads and builds dataset.
+3. User downloads generated results.
 
-Quyền tại mốc đầu tiên không tự giải quyết hai mốc sau. Có thể dùng ủy quyền giới hạn cho job, kiểm tra quyền lại tại lúc chạy và bảo vệ chính tệp kết quả. Cần định nghĩa hành vi nếu người dùng bị thu hồi quyền trong khi tác vụ đang đợi.
+Permission at milestone 1 does not automatically cover milestones 2 and 3. Use scoped job delegation, re-check permissions at execution time, and protect the output file itself. Define behavior if the user's permission is revoked while the job sits queued.
 
-## 16. Quan sát hoạt động mà không làm lộ dữ liệu nhạy cảm
+## 16. Observing Behavior Without Leaking Sensitive Data
 
-PEP là vị trí thuận lợi để ghi nhận hành vi thực thi vì nó biết quyết định nào đã được dùng và thao tác nào thật sự được cho đi tiếp.
+The PEP is a natural place to record enforcement behavior because it knows which decision was used and which operation actually proceeded.
 
-Một sự kiện audit minh họa:
+An illustrative audit event:
 
 ~~~json
 {
@@ -567,107 +567,106 @@ Một sự kiện audit minh họa:
 }
 ~~~
 
-Không ghi access token, cookie phiên hoặc toàn bộ payload hóa đơn để phục vụ việc giải thích một lần cấp quyền. Bản thân audit log có thể chứa thông tin danh tính và quan hệ với tài nguyên, nên cần kiểm soát người đọc và thời gian lưu.
+Do not log access tokens, session cookies, or full invoice payloads just to explain an authorization grant. Audit logs themselves can contain identities and resource relationships, so restrict readers and retention periods.
 
-Tách các trạng thái sau trong dữ liệu vận hành:
+Separate these operational states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| Policy đánh giá Permit | PDP thấy ngữ cảnh đáp ứng policy |
-| PEP chặn vì nghĩa vụ không được hỗ trợ | Chưa có quyền thực thi an toàn theo hợp đồng |
-| Thao tác bắt đầu | Đường thực thi đã được mở |
-| Giao dịch commit | Thay đổi dữ liệu đã thành công trong phạm vi giao dịch |
-| Response được ghi ra | Tầng vận chuyển đã xuất dữ liệu ở mức theo dõi được |
+| Policy evaluated Permit | PDP saw context satisfying policy |
+| PEP blocked due to unsupported obligation | No safe permission to execute per contract |
+| Operation started | Execution path opened |
+| Transaction committed | Data mutation succeeded within transaction scope |
+| Response written | Transport layer emitted data as far as observable |
 
-Không ghi “người dùng đã tải thành công” chỉ vì PDP trả Permit. Một lỗi mạng có thể xảy ra sau khi PEP cấp quyền; ngược lại, một phần stream có thể đã được gửi trước khi kết nối thất bại.
+Do not log "user downloaded successfully" solely because the PDP returned Permit. A network error might occur after PEP authorization; conversely, part of a stream might be sent before connection failure.
 
-Các chỉ số hữu ích gồm thời gian đánh giá quyền, tỷ lệ lỗi nguồn thuộc tính, lỗi PDP, số lần nghĩa vụ thất bại, số lần xung đột phiên bản và độ trễ cập nhật quyền. Cần tránh gắn subjectId hoặc resourceId trực tiếp làm nhãn metric có số lượng giá trị không giới hạn.
+Useful metrics include authorization evaluation latency, attribute-source error rate, PDP error rate, obligation failure counts, version-conflict counts, and permission-update lag. Avoid attaching unbounded subjectId or resourceId values directly as metric labels.
 
-## 17. Những tình huống cần kiểm thử
+## 17. Scenarios Needing Testing
 
-Kiểm thử PEP phải quan sát được tài nguyên có bị truy cập hoặc tác động hay không. Chỉ assert rằng phương thức evaluate đã được gọi không chứng minh quyết định đã được thực thi.
+PEP tests must observe whether resources are actually accessed or mutated. Merely asserting that evaluate was called does not prove the decision was enforced.
 
-| Tình huống | Kết quả cần xác minh trong thiết kế ví dụ |
+| Scenario | Outcome to verify in example design |
 |---|---|
-| Đúng tenant, đủ thuộc tính, Permit còn hiệu lực | Chỉ tài nguyên được chỉ định được trả |
-| Khác tenant | Không công bố dữ liệu của tenant khác |
-| SubjectId trong body khác principal | Body không thay thế danh tính đã xác thực |
-| PDP trả Deny | Không gọi thao tác ghi hoặc xuất dữ liệu |
-| PDP timeout | Không có nhánh cấp quyền dự phòng vô điều kiện |
-| NotApplicable hoặc Indeterminate | Không trả payload theo hợp đồng mặc định từ chối |
-| Phản hồi thuộc một request khác | PEP từ chối sử dụng quyết định |
-| Permit cho invoice:read được dùng để export | Bị từ chối vì khác hành động |
-| Nghĩa vụ chưa được hỗ trợ | Không công bố dữ liệu |
-| Che mã số thuế thành công | Response không còn trường thô hoặc đường dẫn phụ làm lộ dữ liệu |
-| Tài nguyên đổi securityVersion | Phát hiện xung đột, không trả bản chưa được đánh giá |
-| Quyết định hết hạn trong lúc xử lý | Không tiếp tục công bố theo thời điểm hiệu lực đã định nghĩa |
-| Membership vừa bị thu hồi | Hành vi phù hợp cửa sổ thu hồi và cơ chế độ mới đã cam kết |
-| Gọi qua GraphQL, consumer hoặc job nền | Mỗi đường thực thi đều có kiểm soát tương ứng |
-| Bulk request có một tài nguyên không được phép | Kết quả đúng quy ước từng phần hoặc toàn bộ |
-| Audit bắt buộc bị lỗi | Không công bố nếu nghĩa vụ chưa được đáp ứng |
+| Same tenant, sufficient attributes, valid Permit | Only specified resource is returned |
+| Different tenant | No data of other tenants disclosed |
+| SubjectId in body differs from principal | Body does not replace verified identity |
+| PDP returns Deny | Write or data export operations are not called |
+| PDP timeout | No unconditional fallback grant branch |
+| NotApplicable or Indeterminate | No payload returned per default-deny contract |
+| Response belongs to a different request | PEP refuses to use decision |
+| Permit for invoice:read used to export | Denied due to different action |
+| Unsupported obligation | Data not disclosed |
+| Tax ID masking succeeds | Response contains no raw field or side leak |
+| Resource changes securityVersion | Conflict detected, unevaluated version not returned |
+| Decision expires during processing | Disclosure does not proceed past defined validity window |
+| Membership just revoked | Behavior fits committed revocation window and freshness mechanism |
+| Called via GraphQL, consumer, or background job | Every execution path has corresponding controls |
+| Bulk request includes one unauthorized resource | Output follows partial or all-or-nothing convention |
+| Mandatory audit fails | Do not disclose if obligation goes unmet |
 
-Với thao tác cập nhật, nên xác minh không có thay đổi cơ sở dữ liệu và không phát sinh sự kiện nghiệp vụ khi quyền bị từ chối. Với thao tác đọc, có thể cho phép việc đọc metadata nội bộ tối thiểu theo thiết kế, nhưng phải xác minh nội dung được bảo vệ không đi tới client, log hoặc sự kiện ngoài ý muốn.
+For update operations, verify zero database changes and zero business events emitted when denied. For reads, internal minimal metadata reads may be allowed per design, yet protected contents must never reach clients, logs, or unintended events.
 
-Các bài kiểm thử này giúp làm rõ yêu cầu khi triển khai PEP. Chúng không thay thế kiểm thử riêng cho tính đúng đắn của policy, độ tin cậy của nguồn danh tính và cấu hình bảo vệ kho dữ liệu.
+These tests clarify PEP implementation requirements. They do not replace separate testing for policy correctness, identity-source trustworthiness, and data-store protection configuration.
 
-## 18. Phân tích một lỗi thực tế theo tư duy PEP
+## 18. Analyzing a Real Bug with PEP Thinking
 
-Giả sử hệ thống có biểu hiện: Lan chỉ được xem hóa đơn của phòng finance nhưng vẫn tải được hóa đơn phòng legal qua chức năng xuất CSV.
+Suppose a system exhibits: Lan may view only finance invoices yet can download legal invoices via CSV export.
 
-Đừng chỉ hỏi “policy có sai không?”. Hãy lần theo thao tác thực tế:
+Do not ask only "is the policy wrong?" Trace the actual operation:
 
-1. Xác định đường xuất CSV có đi qua PEP hay chỉ đường xem từng hóa đơn có kiểm tra.
-2. Kiểm tra action gửi đến PDP: invoice:read hay invoice:export.
-3. Kiểm tra tài nguyên được đánh giá là đúng từng hóa đơn, tập dữ liệu có phạm vi hay chỉ tên endpoint.
-4. Kiểm tra tenant và department lấy từ nguồn nào.
-5. Kiểm tra quyết định cấp cho ai: Lan hay tài khoản có quyền rộng của job xuất dữ liệu.
-6. Kiểm tra nghĩa vụ che field có được áp dụng ở CSV như ở JSON hay không.
-7. Kiểm tra cache có phân biệt action, phạm vi dữ liệu và phiên bản thuộc tính.
-8. Kiểm tra tệp kết quả có được bảo vệ sau khi tạo xong.
+1. Verify whether the CSV export path passes a PEP or only single-invoice viewing checks permissions.
+2. Check the action sent to the PDP: invoice:read or invoice:export.
+3. Check the evaluated resource: each individual invoice, a scoped dataset, or just an endpoint name.
+4. Check which sources supply tenant and department.
+5. Check to whom the decision was granted: Lan or a broad-privilege export-job account.
+6. Check whether field-masking obligations apply to CSV just like JSON.
+7. Check whether caches distinguish action, data scope, and attribute versions.
+8. Check whether the output file is protected after generation.
 
-Ví dụ, nếu job dùng toàn quyền của report-service và chỉ kiểm tra “Lan được tạo export job”, sửa điều kiện department trong policy đọc từng bản ghi có thể không tác động tới đường lỗi. Cần đưa phạm vi ủy quyền và điểm thực thi vào đúng đường xuất dữ liệu.
+For instance, if the job uses report-service's full privileges and checks only "Lan may create export jobs," fixing department conditions in the single-record read policy may not touch the buggy path. Delegation scope and enforcement points must be brought into the exact export path.
 
-Một cách sửa có thể là tạo policy riêng cho invoice:export, dựng phạm vi dữ liệu từ membership đã xác minh, ràng buộc job với quyền được ủy và kiểm soát quyền tải tệp kết quả. Cách sửa cụ thể phụ thuộc vào hợp đồng sản phẩm, nhưng bằng chứng hoàn thành phải gắn với đường truy cập từng bị bỏ sót.
+One fix might create a dedicated policy for invoice:export, build data scope from verified membership, bind jobs to delegated permissions, and control output-file download access. Exact fixes depend on product contracts, yet completion evidence must tie to the previously missed access path.
 
-## 19. Tự kiểm tra kiến thức
+## 19. Self-Check Knowledge Review
 
-**Câu 1: PDP trả Permit có đồng nghĩa thao tác đã được phép thực hiện vô điều kiện không?**
+**Question 1: Does PDP returning Permit mean the operation is unconditionally allowed to execute?**
 
-Không. PEP còn phải kiểm tra quyết định gắn đúng ngữ cảnh, còn trong thời hạn áp dụng và có thể thực hiện các nghĩa vụ bắt buộc. Việc thực thi phải đúng tài nguyên và hành động đã được đánh giá.
+No. The PEP must still verify the decision binds to the right context, remains within validity window, and mandatory obligations can be executed. Execution must match the exact evaluated resource and action.
 
-**Câu 2: Vì sao đặt PEP tại gateway có thể chưa đủ để kiểm soát từng hóa đơn?**
+**Question 2: Why might placing a PEP at the gateway be insufficient to control individual invoices?**
 
-Gateway có thể không có metadata hiện hành của từng hóa đơn hoặc không nhìn thấy mọi đường gọi nội bộ. Cần đặt kiểm soát ở nơi có đủ ngữ cảnh và thực sự bảo vệ thao tác nghiệp vụ, đồng thời xác định phần việc gateway vẫn đảm nhiệm.
+Gateways may lack current per-invoice metadata or fail to see all internal call paths. Controls must sit where sufficient context exists and business operations are actually protected, while clarifying what the gateway still handles.
 
-**Câu 3: Có thể nhận tenantId từ client không?**
+**Question 3: Can tenantId be accepted from the client?**
 
-Có thể nhận như một giá trị lựa chọn. PEP vẫn phải kiểm chứng chủ thể được hoạt động trong tenant đó và tài nguyên thực sự thuộc phạm vi tương ứng.
+It can be accepted as a selection value. The PEP must still verify the subject is allowed to operate in that tenant and the resource actually belongs to that scope.
 
-**Câu 4: Vì sao TTL ngắn không tự giải quyết mọi lỗi cache quyền?**
+**Question 4: Why do short TTLs not solve all authorization caching bugs?**
 
-Một key thiếu action hoặc resourceId có thể trả sai quyết định ngay trong mili giây đầu tiên. TTL chỉ giới hạn tuổi dữ liệu; nó không sửa sự thiếu hụt trong ngữ cảnh.
+A key missing action or resourceId can return wrong decisions in the very first millisecond. TTL limits only data age; it does not fix missing context.
 
-**Câu 5: So sánh securityVersion đã giải quyết hoàn toàn TOCTOU chưa?**
+**Question 5: Does comparing securityVersion completely solve TOCTOU?**
 
-Chưa. Phiên bản phải thay đổi đúng khi thuộc tính bảo mật đổi, được kiểm tra tại thao tác sử dụng và bao phủ dữ kiện cần bảo vệ. Các nguồn như trạng thái tài khoản bên ngoài còn cần cơ chế về độ mới hoặc phối hợp riêng.
+Not yet. The version must update whenever security attributes change, be checked at use time, and cover protected facts. Sources like external account status still require dedicated freshness or coordination mechanisms.
 
-**Câu 6: Một lời gọi service nội bộ đã có mTLS thì có thể bỏ phân quyền người dùng không?**
+**Question 6: If an internal service call uses mTLS, can user authorization be skipped?**
 
-Không thể suy ra như vậy. Danh tính workload và quyền hành động thay mặt một người dùng cần được xác định trong hợp đồng phân quyền của đường gọi.
+That cannot be inferred. Workload identity and authority to act on behalf of a user must be established in the call path's authorization contract.
 
-## 20. Những điểm cần nhớ khi thiết kế
+## 20. Key Design Takeaways
 
-PEP phải đứng trên đường thao tác thật sự đi tới tài nguyên. Đặt một phép kiểm tra ở nơi thuận tiện nhưng để đường khác đi vòng sẽ không bảo vệ đầy đủ tài nguyên.
+The PEP must sit along the actual path where operations reach resources. Placing a check somewhere convenient while leaving another path open will not adequately protect resources.
 
-Ngữ cảnh dùng để cấp quyền phải có nguồn đáng tin cậy, đúng mức chi tiết và có độ mới phù hợp. Quyết định phải gắn với đúng chủ thể, hành động, tài nguyên và dữ kiện đã đánh giá.
+Context used to authorize must come from trustworthy sources, at the right granularity, with suitable freshness. Decisions must bind to the exact evaluated subject, action, resource, and facts.
 
-Permit kèm nghĩa vụ chỉ có ý nghĩa khi nghĩa vụ được thực hiện đúng. Lỗi đánh giá, phản hồi không hợp lệ và quyết định đã hết hiệu lực cần có hành vi rõ ràng; chúng không tự tạo ra căn cứ cấp quyền.
+Permit with obligations is meaningful only when obligations are properly executed. Evaluation errors, invalid responses, and expired decisions need explicit behavior; they never automatically establish grounds for permission.
 
-Với hệ thống nhiều tenant, workload, job nền và dữ liệu xuất ra ngoài, hãy theo dõi quyền tới tận nơi dữ liệu được đọc, thay đổi hoặc công bố. PEP là trách nhiệm thực thi xuyên suốt những ranh giới đó.
+For multi-tenant systems, workloads, background jobs, and external exports, trace permissions all the way to where data is read, mutated, or disclosed. The PEP is the enforcement responsibility across all of those boundaries.
 
-## Tài liệu tham khảo
+## References
 
-- [NIST CSRC — Policy enforcement point](https://csrc.nist.gov/glossary/term/policy_enforcement_point): định nghĩa vai trò thực thi quyết định truy cập.
-- [NIST SP 800-162 — Guide to Attribute Based Access Control](https://csrc.nist.gov/pubs/sp/800/162/upd2/final): nền tảng khái niệm ABAC.
-- [OASIS — XACML Version 3.0](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html): tham chiếu các kiểu kết quả, PEP bias, obligation và advice; đặc biệt các mục 5.48 và 7.2.
-
+- [NIST CSRC — Policy enforcement point](https://csrc.nist.gov/glossary/term/policy_enforcement_point): definition of the role enforcing access decisions.
+- [NIST SP 800-162 — Guide to Attribute Based Access Control](https://csrc.nist.gov/pubs/sp/800/162/upd2/final): ABAC conceptual foundations.
+- [OASIS — XACML Version 3.0](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html): reference for outcome types, PEP bias, obligations, and advice; especially Sections 5.48 and 7.2.

@@ -1,182 +1,182 @@
-# Thiết kế biểu mẫu đăng ký tài khoản
+# Designing an Account Registration Form
 
-## 1. Tình huống: đăng ký nhanh nhưng vẫn tôn trọng quyền riêng tư
+## 1. Scenario: Fast Registration While Respecting Privacy
 
-Một nhóm sản phẩm đang xây dựng nền tảng học trực tuyến **LearnSpace**. Người dùng có thể là học viên trưởng thành, học sinh chưa thành niên hoặc phụ huynh/người giám hộ tạo và quản lý tài khoản cho trẻ. Nhóm muốn thiết kế biểu mẫu đăng ký mới để giảm bỏ dở trong quá trình tạo tài khoản, đồng thời bảo vệ dữ liệu cá nhân ngay từ bước đầu.
+A product team is building the **LearnSpace** online learning platform. Users may be adult learners, underage students, or parents/guardians creating and managing accounts for children. The team wants to design a new registration form to reduce drop-off during account creation while protecting personal data from the very first step.
 
-Bản thiết kế ban đầu yêu cầu người dùng nhập họ tên đầy đủ, ngày sinh, giới tính, số điện thoại, email, địa chỉ nhà, trường học, nghề nghiệp của phụ huynh, ảnh giấy tờ tùy thân và mật khẩu. Một checkbox duy nhất có nội dung “Tôi đồng ý với mọi điều khoản và nhận thông tin từ LearnSpace” được chọn sẵn. Sau khi bấm đăng ký, toàn bộ trường được gửi cho analytics và CRM.
+The initial design required users to enter their full name, date of birth, gender, phone number, email, home address, school, parent's occupation, an ID document photo, and a password. A single checkbox stating "I agree to all terms and to receive communications from LearnSpace" was pre-checked. After clicking register, all fields were sent to analytics and CRM.
 
-Thiết kế này tạo ra nhiều câu hỏi: trường nào thực sự cần để tạo tài khoản? Có cần biết ngày sinh chính xác hay chỉ cần xác định nhóm tuổi? Marketing có thể là điều kiện để mở tài khoản không? Một trẻ em có thể tự đăng ký hay cần người giám hộ trong một số tình huống? Dữ liệu được gửi tới hệ thống nào, lưu bao lâu và người dùng thực hiện quyền của mình bằng cách nào?
+This design raises many questions: which fields are truly needed to create an account? Is the exact date of birth needed, or is determining an age group sufficient? Can marketing be a condition for opening an account? Can a child self-register, or is a guardian required in certain situations? Which systems receive the data, how long is it retained, and how can users exercise their rights?
 
-**Bài thực hành này yêu cầu bạn thiết kế lại biểu mẫu đăng ký tài khoản theo Privacy by Design và data minimization.** Bạn sẽ phân tích mục đích, lựa chọn trường, viết nội dung minh bạch, tách lựa chọn theo mục đích, mô tả luồng dữ liệu và xác định kiểm thử trước khi phát hành.
+**This exercise requires you to redesign the account registration form following Privacy by Design and data minimization.** You will analyze purposes, select fields, write transparent notices, separate choices by purpose, describe the data flow, and define pre-release tests.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, bài thuộc chương **Thực hành theo tình huống**. Bài tập áp dụng các nguyên tắc bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu: mục đích xử lý, giảm thu thập, minh bạch, chia sẻ có kiểm soát, lưu giữ và xóa, quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, this lesson belongs to the **Scenario Exercises** chapter. The exercise applies privacy protection principles across the entire data lifecycle: purpose limitation, collection minimization, transparency, controlled sharing, retention and deletion, data subject rights, and privacy impact assessment.
 
-### Kết quả cần đạt
+### Expected Outcomes
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you will be able to:
 
-- Phân rã một biểu mẫu đăng ký thành các mục đích xử lý cụ thể.
-- Phân biệt trường bắt buộc, trường tùy chọn, trường chỉ cần trong một tình huống và trường không nên thu.
-- Thiết kế nội dung thông báo ngắn gọn, dễ hiểu và đường dẫn tới thông tin chi tiết.
-- Tách điều kiện tạo tài khoản khỏi lựa chọn analytics, marketing hoặc mục đích không cần thiết.
-- Xây dựng luồng phù hợp cho người dùng trưởng thành, trẻ em và người giám hộ theo chính sách áp dụng.
-- Chuyển thiết kế giao diện thành request DTO, API validation, lưu trữ, retention và quyền truy cập.
-- Viết test cases để chứng minh form không thu, gửi hoặc lưu dữ liệu ngoài mục đích đã duyệt.
+- Decompose a registration form into specific processing purposes.
+- Distinguish mandatory fields, optional fields, scenario-specific fields, and fields that should not be collected.
+- Design concise, understandable notices and links to detailed information.
+- Separate account creation conditions from analytics, marketing, or unnecessary purposes.
+- Build appropriate flows for adult users, children, and guardians under applicable policies.
+- Translate the UI design into request DTOs, API validation, storage, retention, and access controls.
+- Write test cases to prove the form does not collect, send, or store data beyond approved purposes.
 
-## 2. Hồ sơ dự án và các giả định cần làm rõ
+## 2. Project Profile and Assumptions to Clarify
 
-### 2.1. Bối cảnh sản phẩm
+### 2.1. Product Context
 
-LearnSpace cung cấp:
+LearnSpace provides:
 
-- Tạo tài khoản và đăng nhập;
-- Truy cập khóa học;
-- Lưu tiến độ và kết quả học tập;
-- Gửi thông báo phục vụ tài khoản;
-- Hỗ trợ người dùng và phụ huynh;
-- Phân tích tổng hợp chất lượng tính năng;
-- Có thể triển khai hoạt động tiếp thị riêng nếu người dùng đủ điều kiện và lựa chọn phù hợp.
+- Account creation and login;
+- Course access;
+- Learning progress and result storage;
+- Account-related notifications;
+- User and parent support;
+- Aggregate feature quality analytics;
+- Optional separate marketing activities if the user is eligible and makes an appropriate choice.
 
-Người dùng có thể thuộc nhiều nhóm tuổi. Một số tính năng có thể có giới hạn tuổi, yêu cầu người giám hộ hoặc điều kiện riêng theo quốc gia. Do đó, nhóm không được tự suy ra một ngưỡng tuổi duy nhất cho mọi chức năng.
+Users may belong to multiple age groups. Some features may have age restrictions, guardian requirements, or country-specific conditions. Therefore, the team must not assume a single age threshold for all functions.
 
-### 2.2. Giả định sử dụng trong bài tập
+### 2.2. Assumptions Used in This Exercise
 
-Các thông tin dưới đây chỉ là giả định để thực hành:
+The information below is strictly for exercise assumptions:
 
-| Hạng mục | Giả định |
+| Item | Assumption |
 | --- | --- |
-| Quốc gia/khu vực | Sản phẩm có thể được cung cấp ở nhiều khu vực; cần xác định quy tắc theo khu vực trước khi triển khai |
-| Nhóm người dùng | Người trưởng thành, người chưa thành niên và phụ huynh/người giám hộ |
-| Mục đích tạo tài khoản | Xác thực tài khoản, cung cấp dịch vụ học và quản lý tiến độ |
-| Kênh liên hệ | Email có thể đủ cho bản MVP; số điện thoại chỉ cần nếu có chức năng cụ thể dựa trên SMS |
-| Analytics | Có thể dùng sự kiện tổng hợp và kỹ thuật; không mặc định cần tracking quảng cáo cá nhân |
-| Marketing | Là mục đích riêng, không cần để cung cấp chức năng học cốt lõi |
-| Dữ liệu học tập | Chỉ được tạo khi người dùng sử dụng dịch vụ; không nhất thiết hỏi trong form đăng ký |
-| Nhà cung cấp | Có dịch vụ gửi email và công cụ quan sát hệ thống; vai trò, dữ liệu nhận và retention cần được kiểm tra |
+| Country/region | The product may be offered in multiple regions; regional rules must be identified before deployment |
+| User groups | Adults, minors, and parents/guardians |
+| Account creation purpose | Account authentication, delivering learning services, and managing progress |
+| Contact channel | Email may suffice for the MVP; phone number is only needed if a specific SMS-based feature exists |
+| Analytics | Aggregate and technical events can be used; personalized ad tracking is not needed by default |
+| Marketing | A separate purpose, not required to deliver core learning functionality |
+| Learning data | Created only when the user uses the service; does not necessarily need to be asked on the registration form |
+| Vendors | Email delivery service and system observability tools exist; roles, data received, and retention must be verified |
 
-**Giới hạn quan trọng:** bài tập không đưa ra kết luận pháp lý về ngưỡng tuổi, căn cứ xử lý hoặc thời hạn lưu dữ liệu cho mọi quốc gia. Trong dự án thật, Legal/Privacy owner phải xác định yêu cầu theo khu vực, loại dịch vụ, nhóm người dùng và hoạt động xử lý. Các giá trị ví dụ không được chuyển thẳng thành cấu hình pháp lý.
+**Important limitation:** this exercise does not make legal conclusions regarding age thresholds, legal bases for processing, or data retention periods for any country. In a real project, the Legal/Privacy owner must determine requirements by region, service type, user group, and processing activity. Example values must not be copied directly into legal configurations.
 
-### 2.3. Các bên liên quan
+### 2.3. Stakeholders
 
-| Vai trò | Nhu cầu |
+| Role | Needs |
 | --- | --- |
-| Học viên | Tạo tài khoản nhanh, hiểu dữ liệu nào được yêu cầu và dùng để làm gì |
-| Phụ huynh/người giám hộ | Hỗ trợ tài khoản trẻ khi quy trình áp dụng yêu cầu |
-| Product Owner | Tăng tỷ lệ hoàn thành đăng ký và cung cấp trải nghiệm rõ ràng |
-| Privacy/Legal | Xác định mục đích, căn cứ, minh bạch, lựa chọn và quyền |
-| Developer | Xây API, lưu trữ và kiểm soát dữ liệu đúng thiết kế |
-| Security | Bảo vệ xác thực, chống lạm dụng và giới hạn truy cập |
-| Marketing/Analytics | Chỉ sử dụng dữ liệu trong phạm vi mục đích và lựa chọn phù hợp |
-| Vendor owner | Kiểm soát nhà cung cấp email, analytics và bên xử lý phụ |
+| Learner | Create an account quickly, understand what data is required and what it is used for |
+| Parent/guardian | Support a child's account when required by the applicable process |
+| Product Owner | Increase registration completion rates and provide a clear experience |
+| Privacy/Legal | Define purposes, legal bases, transparency, choices, and rights |
+| Developer | Build APIs, storage, and data controls faithful to the design |
+| Security | Protect authentication, prevent abuse, and restrict access |
+| Marketing/Analytics | Use data strictly within approved purposes and choices |
+| Vendor owner | Oversee email providers, analytics, and subprocessors |
 
-## 3. Bước 1 — Liệt kê mục đích trước khi chọn trường
+## 3. Step 1 — List Purposes Before Selecting Fields
 
-Không bắt đầu bằng câu hỏi “form nên có những trường nào?”. Bắt đầu bằng **“Tổ chức cần làm việc gì và trường nào thật sự cần để thực hiện việc đó?”**
+Do not start with the question "what fields should the form have?" Start with **"What does the organization need to do, and which fields are genuinely needed to do it?"**
 
-### 3.1. Bảng mục đích
+### 3.1. Purpose Table
 
-| Purpose ID | Mục đích | Hành động hệ thống | Dữ liệu tối thiểu có thể cần |
+| Purpose ID | Purpose | System Action | Minimum Data Potentially Needed |
 | --- | --- | --- | --- |
-| P-01 | Tạo và xác thực tài khoản | Tạo principal, xác minh kênh liên hệ | Email hoặc một định danh đăng nhập được chọn; credential được bảo vệ |
-| P-02 | Cung cấp dịch vụ học | Gắn tiến độ và quyền truy cập vào tài khoản | Account ID; tùy tính năng có thể dùng tên hiển thị |
-| P-03 | Hỗ trợ tài khoản | Trao đổi và giải quyết vấn đề | Kênh liên hệ và nội dung người dùng chủ động gửi khi cần |
-| P-04 | An toàn tài khoản | Phát hiện truy cập bất thường, chống lạm dụng | Sự kiện kỹ thuật tối thiểu, thời điểm, kết quả xác thực và tín hiệu rủi ro cần thiết |
-| P-05 | Analytics sản phẩm | Đo chất lượng tính năng ở mức phù hợp | Event code, nhóm tính năng, dữ liệu tổng hợp hoặc định danh ngắn hạn nếu thật sự cần |
-| P-06 | Marketing | Gửi nội dung quảng bá theo lựa chọn hợp lệ | Kênh liên hệ và trạng thái lựa chọn riêng |
-| P-07 | Quy trình liên quan trẻ em/người giám hộ | Áp dụng điều kiện tuổi hoặc xác nhận người giám hộ khi cần | Kết quả/nhóm tuổi hoặc bằng chứng tối thiểu tương xứng với rủi ro |
+| P-01 | Account creation and authentication | Create principal, verify contact channel | Email or a chosen login identifier; protected credential |
+| P-02 | Deliver learning services | Attach progress and access rights to the account | Account ID; display name may be used depending on the feature |
+| P-03 | Account support | Communicate and resolve issues | Contact channel and content proactively submitted by the user when needed |
+| P-04 | Account security | Detect anomalous access, prevent abuse | Minimal technical events, timestamp, authentication outcome, and necessary risk signals |
+| P-05 | Product analytics | Measure feature quality at an appropriate level | Event code, feature group, aggregated data or short-lived identifier if truly needed |
+| P-06 | Marketing | Send promotional content based on valid choice | Contact channel and separate preference state |
+| P-07 | Child/guardian workflows | Apply age conditions or guardian confirmation when needed | Outcome/age group or minimal evidence proportionate to risk |
 
-Mục đích P-05 và P-06 không mặc nhiên là điều kiện của P-01 hoặc P-02. Không dùng việc tạo tài khoản làm lý do để thu thập dữ liệu cho mọi mục đích tương lai.
+Purposes P-05 and P-06 are not inherently conditions for P-01 or P-02. Do not use account creation as an excuse to collect data for every conceivable future purpose.
 
-### 3.2. Câu hỏi kiểm tra từng mục đích
+### 3.2. Verification Questions per Purpose
 
-Với mỗi mục đích, hãy trả lời:
+For each purpose, answer:
 
-1. Kết quả nghiệp vụ cụ thể là gì?
-2. Có thể hoàn thành bằng dữ liệu ít hơn không?
-3. Có thể xử lý sau khi tạo tài khoản thay vì ở bước đăng ký không?
-4. Có thể dùng nhóm/giá trị tổng hợp thay vì dữ liệu nhận diện trực tiếp không?
-5. Ai nhận dữ liệu và có mục đích riêng không?
-6. Người dùng được thông báo và lựa chọn thế nào?
-7. Khi nào dữ liệu không còn cần thiết và cần xóa ở đâu?
+1. What is the concrete business outcome?
+2. Can it be accomplished with less data?
+3. Can it be handled after account creation instead of at the registration step?
+4. Can groups/aggregated values be used instead of directly identifying data?
+5. Who receives the data and do they have an independent purpose?
+6. How is the user informed and given choices?
+7. When is the data no longer needed, and where must it be deleted?
 
-**Nguyên tắc:** nếu một trường không gắn được với mục đích hợp lệ, cụ thể và cần thiết, không đưa trường đó vào form chỉ vì “có thể hữu ích sau này”.
+**Rule:** if a field cannot be tied to a valid, specific, and necessary purpose, do not put it on the form merely because it "might be useful later."
 
-## 4. Bước 2 — Phân loại từng trường dữ liệu
+## 4. Step 2 — Classify Each Data Field
 
-Hãy xem xét biểu mẫu ban đầu và quyết định trường nào giữ, đổi, chuyển bước hoặc loại bỏ.
+Review the initial form and decide which fields to keep, change, defer to another step, or remove.
 
-### 4.1. Ma trận quyết định
+### 4.1. Decision Matrix
 
-| Trường ban đầu | Quyết định đề xuất cho bản MVP | Lý do/mục đích | Điều kiện hoặc biện pháp |
+| Initial Field | Proposed MVP Decision | Reason/Purpose | Conditions or Safeguards |
 | --- | --- | --- | --- |
-| Email | Giữ nếu là phương thức đăng nhập được chọn | Tạo tài khoản và xác minh kênh liên hệ | Không hiển thị công khai; xác minh qua luồng an toàn; hạn chế dùng cho marketing |
-| Mật khẩu | Giữ nếu hệ thống dùng password login | Xác thực | Chỉ gửi qua TLS; lưu hash chuyên dụng; không ghi log; hỗ trợ passkey/SSO khi phù hợp |
-| Tên đầy đủ | Không mặc định bắt buộc | Có thể cần cho hiển thị hoặc một số nghiệp vụ cụ thể | Cân nhắc tên hiển thị hoặc bổ sung sau |
-| Ngày sinh đầy đủ | Không thu mặc định | Chỉ cần nếu phải xác định điều kiện tuổi hoặc tính năng cụ thể yêu cầu | Cân nhắc nhóm tuổi/kết quả đạt ngưỡng; xác minh theo rủi ro |
-| Giới tính | Bỏ khỏi form đăng ký nếu không có mục đích bắt buộc rõ | Không cần để tạo tài khoản hoặc cung cấp khóa học cốt lõi | Nếu tính năng cụ thể cần dữ liệu này, đánh giá riêng và cho lựa chọn phù hợp |
-| Số điện thoại | Tùy chọn hoặc chỉ xuất hiện khi tính năng cần SMS | Có thể dùng cho xác minh hoặc hỗ trợ nếu thực sự cần | Không thu cùng email nếu một kênh là đủ; không dùng tự động cho quảng cáo |
-| Địa chỉ nhà | Loại bỏ trong MVP học trực tuyến | Không cần để tạo tài khoản học | Chỉ thu trong nghiệp vụ riêng có mục đích và thông báo |
-| Trường học | Không bắt buộc | Có thể hữu ích cho tính năng lớp học cụ thể | Cho nhập sau, dùng mã trường/nhóm nếu phù hợp |
-| Nghề nghiệp phụ huynh | Loại bỏ | Không liên quan đến việc tạo tài khoản học | Không suy đoán mục đích quảng cáo |
-| Ảnh giấy tờ tùy thân | Không thu trong form tiêu chuẩn | Rủi ro lớn, chỉ cân nhắc khi phương pháp xác minh tương xứng thực sự cần | Dùng quy trình xác minh riêng và hạn chế nhận/lưu bằng chứng gốc |
-| Lựa chọn marketing | Giữ thành lựa chọn riêng, không chọn sẵn | Gửi nội dung quảng bá nếu có cơ sở và lựa chọn hợp lệ | Tách khỏi điều kiện sử dụng dịch vụ |
-| Lựa chọn analytics | Chỉ thêm khi hoạt động cần lựa chọn theo luật/chính sách áp dụng | Đo lường sản phẩm | Tách mục đích, kiểm tra trạng thái trước khi phát event |
+| Email | Keep if it is the chosen login method | Account creation and contact channel verification | Do not display publicly; verify via secure flow; restrict use for marketing |
+| Password | Keep if the system uses password login | Authentication | Send only over TLS; store dedicated hash; do not log; support passkey/SSO where appropriate |
+| Full name | Not mandatory by default | May be needed for display or specific workflows | Consider display name or collecting later |
+| Full date of birth | Do not collect by default | Only needed if age conditions must be verified or a specific feature requires it | Consider age group/threshold result; verify proportionate to risk |
+| Gender | Remove from registration form if there is no clear mandatory purpose | Not needed to create an account or deliver core courses | If a specific feature needs this data, assess separately and provide appropriate choices |
+| Phone number | Optional or shown only when a feature requires SMS | May be used for verification or support if truly needed | Do not collect alongside email if one channel suffices; do not automatically use for advertising |
+| Home address | Remove in online learning MVP | Not needed to create a learning account | Collect only in a dedicated workflow with purpose and notice |
+| School | Optional | May be useful for specific classroom features | Allow entering later, use school/group code if appropriate |
+| Parent's occupation | Remove | Unrelated to creating a learning account | Do not infer advertising purposes |
+| ID document photo | Do not collect on standard form | High risk; consider only when a proportionate verification method truly requires it | Use a separate verification flow and restrict receiving/storing original evidence |
+| Marketing choice | Keep as a separate, unchecked choice | Send promotional content if a basis and valid choice exist | Decouple from conditions of using the service |
+| Analytics choice | Add only when the activity requires choice under applicable law/policy | Product measurement | Separate purposes, check state before emitting events |
 
-### 4.2. Bản thiết kế tối thiểu đề xuất
+### 4.2. Proposed Minimal Design
 
-Với luồng tạo tài khoản cơ bản của người dùng đã đủ điều kiện tự đăng ký theo chính sách áp dụng:
+For the basic account creation flow of users eligible to self-register under applicable policy:
 
-| Trường | Bắt buộc? | Thời điểm |
+| Field | Mandatory? | Timing |
 | --- | --- | --- |
-| Email hoặc định danh đăng nhập được hỗ trợ | Có, chọn một phương thức phù hợp | Đăng ký |
-| Mật khẩu hoặc phương thức xác thực thay thế | Theo phương thức đăng nhập | Đăng ký/xác thực |
-| Xác nhận thông báo quyền riêng tư/điều khoản theo quy trình | Hiển thị thông tin và ghi nhận sự kiện cần thiết theo thiết kế | Trước khi hoàn tất |
-| Lựa chọn nhận marketing | Không | Có thể chọn riêng, mặc định không chọn |
-| Lựa chọn analytics tùy quy tắc áp dụng | Không gộp vào marketing | Trước khi kích hoạt hoạt động cần lựa chọn |
+| Email or supported login identifier | Yes, choose one appropriate method | Registration |
+| Password or alternative authentication method | Based on login method | Registration/authentication |
+| Privacy notice/terms acknowledgment per workflow | Display information and record necessary event per design | Before completion |
+| Marketing opt-in choice | No | Can be selected separately, unchecked by default |
+| Analytics choice per applicable rules | Not bundled into marketing | Before activating an activity that requires choice |
 
-Trường hiển thị tên, lớp học, ảnh đại diện, sở thích hoặc mục tiêu học tập có thể được hỏi **sau khi tài khoản được tạo**, vào đúng thời điểm người dùng sử dụng tính năng cần chúng. Việc trì hoãn giúp giảm dữ liệu yêu cầu ở thời điểm nhạy cảm đầu tiên.
+Display name, class, avatar, interests, or learning goals can be asked **after the account is created**, at the exact moment the user uses the feature that needs them. Deferring reduces data requested at the sensitive initial stage.
 
-**Không có nghĩa email luôn là bắt buộc.** Sản phẩm có thể chọn đăng nhập bằng passkey, SSO hoặc định danh khác. Mục tiêu là thu một phương thức đủ dùng, có thông báo và có kiểm soát, không mặc định thu nhiều kênh cùng lúc.
+**This does not mean email is always mandatory.** A product may choose login via passkey, SSO, or another identifier. The goal is to collect one sufficient method with notice and controls, rather than collecting multiple channels by default.
 
-## 5. Bước 3 — Thiết kế luồng tuổi và người giám hộ
+## 5. Step 3 — Design Age and Guardian Flows
 
-LearnSpace có người dùng chưa thành niên, vì vậy cần xác định rõ tính năng nào có điều kiện tuổi, ngưỡng nào áp dụng theo khu vực, khi nào cần người giám hộ và mức bảo đảm phù hợp.
+LearnSpace has underage users, so it is necessary to clearly define which features have age conditions, which thresholds apply by region, when a guardian is required, and what assurance level is appropriate.
 
-### 5.1. Không dùng một checkbox để giải quyết mọi tình huống
+### 5.1. Do Not Use a Single Checkbox for Every Scenario
 
-Một checkbox “Tôi đã đủ 18 tuổi và đồng ý mọi điều khoản” có các vấn đề:
+A checkbox reading "I am at least 18 years old and agree to all terms" has the following issues:
 
-- Người dùng có thể khai sai;
-- Ngưỡng tuổi không nhất thiết là 18 cho mọi tính năng hoặc khu vực;
-- Xác minh tuổi không đồng nghĩa xác minh danh tính;
-- Xác minh tuổi không đồng nghĩa có sự đồng ý của người giám hộ;
-- Một lựa chọn không thể đại diện cho mọi mục đích xử lý.
+- Users can misstate their age;
+- The age threshold is not necessarily 18 for every feature or region;
+- Age verification does not equate to identity verification;
+- Age verification does not equate to guardian consent;
+- A single choice cannot represent all processing purposes.
 
-### 5.2. Luồng quyết định minh họa
+### 5.2. Illustrative Decision Flow
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng bắt đầu đăng ký] --> B[Thông tin ngắn về nhóm người dùng và điều kiện áp dụng]
-    B --> C{Có cần đánh giá tuổi cho tính năng này?}
-    C -->|Không| D[Tiếp tục luồng đăng ký phù hợp]
-    C -->|Có| E[Chọn age assurance tương xứng]
-    E --> F{Kết quả đủ tin cậy?}
-    F -->|Đạt điều kiện| G[Cấp quyền đúng tính năng]
-    F -->|Chưa rõ| H[Phương án xác minh thay thế hoặc hỗ trợ]
-    F -->|Chưa đáp ứng| I[Trải nghiệm an toàn/giới hạn phù hợp]
-    H --> J{Cần guardian flow theo chính sách?}
-    J -->|Có| K[Quy trình riêng cho phụ huynh/người giám hộ]
-    J -->|Không| I
-    K --> L[Xác nhận thẩm quyền và phạm vi cần thiết]
-    L --> M[Thông báo, ghi nhận và áp quyền phù hợp]
+    A[User starts registration] --> B[Brief info on user group and applicable conditions]
+    B --> C{Is age assessment needed for this feature?}
+    C -->|No| D[Continue appropriate registration flow]
+    C -->|Yes| E[Select proportionate age assurance]
+    E --> F{Is result sufficiently reliable?}
+    F -->|Meets condition| G[Grant feature-specific access]
+    F -->|Unclear| H[Alternative verification or support option]
+    F -->|Does not meet| I[Appropriate safe/restricted experience]
+    H --> J{Is guardian flow required by policy?}
+    J -->|Yes| K[Dedicated flow for parent/guardian]
+    J -->|No| I
+    K --> L[Confirm authority and required scope]
+    L --> M[Notify, record, and apply appropriate access]
 ~~~
 
-Sơ đồ là cách phân luồng sản phẩm, không quy định tuổi hoặc căn cứ pháp lý. Luồng thật cần căn cứ vào quốc gia/khu vực, tính năng, nhóm dữ liệu và nghĩa vụ áp dụng. Khi chưa có đủ bằng chứng, không mặc định cho phép tính năng bị giới hạn; cũng không cần khóa mọi nội dung an toàn khác.
+This diagram illustrates product routing and does not prescribe legal ages or legal bases. The real flow must be based on country/region, feature, data categories, and applicable obligations. When sufficient evidence is lacking, do not allow restricted features by default; nor is it necessary to lock out all other safe content.
 
-### 5.3. Thu kết quả tối thiểu
+### 5.3. Collect Minimal Results
 
-Nếu mục tiêu chỉ là xác nhận đạt ngưỡng, hệ thống chính có thể chỉ cần kết quả phạm vi hẹp như:
+If the goal is solely to confirm an age threshold is met, the main system may only need a narrowly scoped result such as:
 
 ~~~json
 {
@@ -189,129 +189,131 @@ Nếu mục tiêu chỉ là xác nhận đạt ngưỡng, hệ thống chính c�
 }
 ~~~
 
-Đây là payload minh họa đã được bên xác minh kiểm chứng, **không phải dữ liệu để client tự điền**. Server phải xác minh nguồn, chữ ký/tính toàn vẹn, audience, thời hạn và ràng buộc yêu cầu. Con số trong ví dụ không phải ngưỡng mặc định. Không nhận ngày sinh hoặc ảnh giấy tờ vào bảng hồ sơ nếu kết quả tối thiểu đã đủ cho mục đích.
+This is an illustrative payload verified by a verification party, **not data for the client to populate itself**. The server must verify the issuer, signature/integrity, audience, expiration, and required constraints. The number in the example is not a default threshold. Do not ingest date of birth or ID photos into the profile table if a minimal result suffices for the purpose.
 
-### 5.4. Phụ huynh/người giám hộ
+### 5.4. Parents/Guardians
 
-Khi quy định hoặc thiết kế an toàn yêu cầu, quy trình người giám hộ phải:
+When required by regulations or safety design, the guardian workflow must:
 
-- Nêu vì sao cần người giám hộ và hoạt động nào cần xác nhận;
-- Xác định thẩm quyền theo mức phù hợp, không chỉ dựa vào việc người lớn tự xưng;
-- Chỉ thu thông tin cần để thực hiện bước xác nhận;
-- Ghi rõ phạm vi, thời điểm và phiên bản thông tin đã được trình bày;
-- Có cách rút lại hoặc cập nhật trạng thái theo điều kiện áp dụng;
-- Không mặc định cho người giám hộ quyền xem mọi nội dung riêng tư của trẻ.
+- State why a guardian is needed and which activities require confirmation;
+- Determine authority at an appropriate level, not merely relying on an adult's self-declaration;
+- Collect only the information needed to perform the confirmation step;
+- Record the scope, timestamp, and version of information presented;
+- Provide a way to withdraw or update status under applicable conditions;
+- Not grant the guardian default access to view all of the child's private content.
 
-**Đồng ý của người giám hộ là một quyết định riêng, không phải kết quả phụ của việc xác minh tuổi.** Căn cứ xử lý dữ liệu trẻ em và vai trò của người giám hộ phải được xác định cho từng hoạt động.
+**Guardian consent is a separate decision, not a side effect of age verification.** The basis for processing children's data and the guardian's role must be determined for each activity.
 
-## 6. Bước 4 — Viết thông báo dễ hiểu và đúng thời điểm
+## 6. Step 4 — Write Clear and Timely Notices
 
-Một biểu mẫu privacy-first giúp người dùng hiểu trước khi gửi dữ liệu:
+A privacy-first form helps users understand before submitting data:
 
-1. Ai cung cấp dịch vụ và mục đích chính của việc tạo tài khoản?
-2. Những trường nào cần thiết để tạo và bảo vệ tài khoản?
-3. Những dữ liệu nào có thể được thu sau khi sử dụng tính năng?
-4. Dữ liệu được chia sẻ với nhà cung cấp nào và để làm gì?
-5. Lựa chọn analytics/marketing nào là riêng biệt?
-6. Người dùng có thể xem, sửa, yêu cầu xóa hoặc thực hiện quyền khác bằng cách nào?
+1. Who provides the service and what is the primary purpose of account creation?
+2. Which fields are necessary to create and protect the account?
+3. Which data may be collected later when using features?
+4. Which vendors receive data and for what purpose?
+5. Which analytics/marketing choices are separate?
+6. How can users view, edit, request deletion, or exercise other rights?
 
-### 6.1. Nội dung ngắn trên form mẫu
+### 6.1. Short Sample Copy on the Form
 
-> **Tạo tài khoản LearnSpace**
+> **Create a LearnSpace Account**
 >
-> Chúng tôi sử dụng thông tin đăng nhập để tạo và bảo vệ tài khoản, cung cấp khóa học và hỗ trợ khi bạn cần. Các thông tin bổ sung như tên hiển thị hoặc lớp học có thể được hỏi sau, khi bạn chọn sử dụng tính năng tương ứng.
+> We use your login information to create and protect your account, deliver courses, and support you when needed. Additional details such as a display name or class may be requested later when you choose to use the corresponding feature.
 >
-> Chúng tôi chia sẻ dữ liệu cần thiết với các nhà cung cấp phục vụ vận hành theo phạm vi được xác định. Bạn có thể xem thông tin về mục đích, dữ liệu, bên nhận, thời hạn và quyền của mình trong **Thông báo quyền riêng tư**.
+> We share necessary data with operational vendors within a defined scope. You can review details on purposes, data categories, recipients, retention periods, and your rights in the **Privacy Notice**.
 
-Đoạn trên chỉ là nội dung mẫu. Trước khi phát hành, cần thay bằng tên pháp nhân/đơn vị cung cấp thực tế, nhóm dữ liệu, nhà cung cấp, mục đích và cách thực hiện quyền đang được hệ thống hỗ trợ. Không tuyên bố “chỉ dùng dữ liệu để tạo tài khoản” nếu hệ thống còn dùng dữ liệu cho nhiều mục đích khác.
+The above text is sample copy only. Before release, replace it with the actual legal entity/service provider name, data categories, vendors, purposes, and rights mechanisms supported by the system. Do not claim "data is only used to create the account" if the system also uses the data for multiple other purposes.
 
-### 6.2. Nội dung quanh lựa chọn riêng
+### 6.2. Copy Around Separate Choices
 
-Ví dụ:
+Example:
 
-> [ ] **Tôi muốn nhận email giới thiệu khóa học, sự kiện và ưu đãi từ LearnSpace.** Tôi có thể thay đổi lựa chọn sau trong phần cài đặt tài khoản.
+> [ ] **I want to receive emails about courses, events, and offers from LearnSpace.** I can change my choice later in account settings.
 
-Lựa chọn phải:
+Choices must:
 
-- Mặc định không chọn khi cần một opt-in;
-- Có ngôn ngữ cụ thể, dễ hiểu;
-- Không được gộp vào điều kiện tạo tài khoản;
-- Không bị đánh dấu bằng một nút “Chấp nhận tất cả” mà không có cách chọn riêng phù hợp;
-- Ghi nhận trạng thái và phiên bản nội dung khi cần chứng minh;
-- Có cách rút lại và dừng gửi về sau.
+- Be unchecked by default when an opt-in is required;
+- Use specific, understandable language;
+- Not be bundled into account creation conditions;
+- Not be ticked via an "Accept all" button without an appropriate way to choose individually;
+- Record status and copy version when proof is needed;
+- Provide a way to withdraw and stop future sends.
 
-Với analytics, phải xác định hoạt động cụ thể và yêu cầu theo khu vực. Không sao chép nội dung checkbox marketing sang analytics; hai mục đích có thể có căn cứ và quy tắc khác nhau.
+For analytics, specific activities and regional requirements must be identified. Do not copy the marketing checkbox text to analytics; the two purposes may have different bases and rules.
 
-### 6.3. Thông báo theo lớp
+### 6.3. Layered Notices
 
-| Lớp | Nội dung |
+| Layer | Content |
 | --- | --- |
-| Ngay trên form | Mục đích tài khoản, trường bắt buộc, lựa chọn riêng và link thông báo |
-| Thông báo quyền riêng tư đầy đủ | Dữ liệu, mục đích, căn cứ áp dụng, bên nhận, retention, quyền và liên hệ |
-| Ngữ cảnh tính năng | Thông báo bổ sung khi bật vị trí, upload ảnh, dùng analytics hoặc liên kết tài khoản |
-| Cài đặt tài khoản | Xem và thay đổi lựa chọn, yêu cầu quyền theo quy trình |
+| Directly on form | Account purpose, mandatory fields, separate choices, and notice link |
+| Full privacy notice | Data, purposes, applicable bases, recipients, retention, rights, and contact |
+| Feature context | Additional notices when enabling location, photo upload, analytics, or account linking |
+| Account settings | View and change choices, submit rights requests per workflow |
 
-Không bắt người dùng đọc một văn bản quá dài ngay trong form. Tuy nhiên, link chi tiết phải dễ tìm, nội dung rõ và không giấu thông tin quan trọng.
+Do not force users to read an excessively long text block inside the form itself. However, the link to details must be easy to find, the content clear, and important information must not be hidden.
 
-## 7. Bước 5 — Thiết kế form và trạng thái hiển thị
+## 7. Step 5 — Form Design and UI States
 
-### 7.1. Bố cục gợi ý
+### 7.1. Suggested Layout
 
 ~~~text
 +--------------------------------------------------+
-|                 Tạo tài khoản                    |
-| Tạo tài khoản để tiếp tục học trên LearnSpace.   |
+|                 Create Account                   |
+| Create an account to continue learning on        |
+| LearnSpace.                                      |
 |                                                  |
-| Email đăng nhập *                                |
+| Login Email *                                    |
 | [____________________________________________]   |
 |                                                  |
-| Mật khẩu *                                       |
+| Password *                                       |
 | [____________________________________________]   |
-| Hướng dẫn về độ dài và cách tạo mật khẩu an toàn |
+| Guidance on length and creating a secure         |
+| password                                         |
 |                                                  |
-| [ ] Tôi muốn nhận email marketing (tùy chọn)     |
+| [ ] I want to receive marketing emails (optional)|
 |                                                  |
-| Thông tin về việc xử lý dữ liệu và quyền của bạn |
-| nằm trong [Thông báo quyền riêng tư].            |
+| Information about data processing and your       |
+| rights is in the [Privacy Notice].               |
 |                                                  |
-|            [Tạo tài khoản]                       |
+|            [Create Account]                      |
 |                                                  |
-| Đã có tài khoản? Đăng nhập                       |
+| Already have an account? Sign in                 |
 +--------------------------------------------------+
 ~~~
 
-Các dấu * cho biết trường bắt buộc theo thiết kế mẫu. Có thể thay đổi phương thức đăng nhập để không cần mật khẩu; không được mặc định email và password là lựa chọn duy nhất. Nếu cần kiểm tra độ tuổi trước một tính năng, đưa bước đó vào luồng riêng có giải thích và phương án phù hợp, thay vì thêm một trường ngày sinh không có mục đích rõ ràng vào mọi form.
+Asterisks (*) indicate mandatory fields in this sample design. Login methods can be changed so a password is not needed; email and password must not be assumed as the only option. If an age check is needed before a feature, place that step in a separate flow with an explanation and appropriate options, rather than adding a date-of-birth field with no clear purpose to every form.
 
-### 7.2. Trạng thái giao diện cần thiết kế
+### 7.2. UI States to Design
 
-| Trạng thái | Hành vi |
+| State | Behavior |
 | --- | --- |
-| Mới mở form | Chưa gửi request chứa dữ liệu đăng ký; các lựa chọn tùy chọn chưa được chọn |
-| Validation lỗi | Hiển thị lỗi cho người dùng, không lặp log chứa toàn bộ dữ liệu đã nhập |
-| Đang gửi | Ngăn gửi lặp không cần thiết; tránh lộ dữ liệu trong URL |
-| Tạo tài khoản thành công | Xác nhận bước tiếp theo, ví dụ xác minh email; không tiết lộ thông tin quá mức |
-| Email đã tồn tại | Thông điệp không cho phép dò tài khoản nếu rủi ro và thiết kế yêu cầu tránh account enumeration |
-| Chờ xác minh | Chỉ giữ trạng thái cần thiết; token xác minh có thời hạn và không đưa vào analytics |
-| Lỗi dịch vụ | Không ghi raw form vào error tracker; đưa lựa chọn thử lại phù hợp |
-| Rút lại lựa chọn | Cập nhật trạng thái trên server và dừng luồng tương ứng theo quy tắc áp dụng |
+| Form opened | No registration data request sent yet; optional choices are unselected |
+| Validation error | Display error to the user; do not log full submitted form data repeatedly |
+| Submitting | Prevent unnecessary duplicate submissions; avoid exposing data in URLs |
+| Account created | Confirm next step, e.g., email verification; do not disclose excessive information |
+| Email already exists | Messaging that prevents account probing if risk and design require preventing account enumeration |
+| Pending verification | Retain only needed state; verification token has an expiration and is excluded from analytics |
+| Service error | Do not send raw form to error tracker; offer appropriate retry option |
+| Choice withdrawn | Update status on server and stop corresponding flow per applicable rules |
 
-### 7.3. Khả năng tiếp cận
+### 7.3. Accessibility
 
-- Có nhãn gắn đúng trường; không dùng placeholder làm nhãn duy nhất.
-- Báo lỗi bằng văn bản, gắn với trường và thông báo cho trình đọc màn hình.
-- Không dựa riêng vào màu sắc để thể hiện lỗi hoặc trạng thái đồng ý.
-- Điều hướng bàn phím và thứ tự focus dễ hiểu.
-- Giải thích yêu cầu mật khẩu và xác minh bằng ngôn ngữ rõ ràng.
-- Không tạo bộ đếm thời gian gây áp lực chia sẻ dữ liệu không cần thiết.
-- Có trải nghiệm phù hợp trên thiết bị di động và đường truyền yếu.
+- Properly bind labels to fields; do not use placeholders as the sole label.
+- Report errors in text, associated with fields and announced to screen readers.
+- Do not rely solely on color to indicate errors or consent states.
+- Logical keyboard navigation and focus order.
+- Explain password and verification requirements in clear language.
+- Do not create countdown timers that pressure users into sharing unnecessary data.
+- Provide an appropriate experience on mobile devices and weak connections.
 
-## 8. Bước 6 — Chuyển thiết kế thành request và mô hình dữ liệu
+## 8. Step 6 — Translate Design into Request and Data Models
 
-Giao diện ít trường nhưng API vẫn nhận một entity lớn có thể dẫn tới mass assignment hoặc thu thập dữ liệu ngoài dự kiến. Hợp đồng API cần thể hiện đúng allowlist.
+A UI with few fields paired with an API that accepts a large entity can lead to mass assignment or unintended data collection. The API contract must enforce a strict allowlist.
 
-### 8.1. Request DTO tối thiểu
+### 8.1. Minimal Request DTO
 
-Ví dụ JSON:
+JSON example:
 
 ~~~json
 {
@@ -322,9 +324,9 @@ Ví dụ JSON:
 }
 ~~~
 
-Đây là fixture minh họa; không dùng mật khẩu mẫu trong production hoặc trong dữ liệu kiểm thử thật. Nếu người dùng chọn passkey/SSO, request và mô hình credential sẽ khác. Không đưa role, tenantId, ageVerified, accountStatus hoặc trường điều khiển quyền vào payload do client tự quyết định.
+This is an illustrative fixture; do not use sample passwords in production or real test data. If users choose passkey/SSO, the request and credential model will differ. Do not include `role`, `tenantId`, `ageVerified`, `accountStatus`, or privilege-control fields in client-controlled payloads.
 
-### 8.2. Mẫu Java/Spring Boot
+### 8.2. Java/Spring Boot Example
 
 ~~~java
 public record RegistrationRequest(
@@ -358,24 +360,24 @@ public class RegistrationController {
 }
 ~~~
 
-Đoạn code minh họa hợp đồng nhận dữ liệu, chưa phải triển khai đầy đủ. Hệ thống thực tế cần xác minh phiên bản thông báo được phát hành, kiểm tra lựa chọn marketing theo cơ chế đã duyệt, chống lạm dụng, xác minh email, quản lý credential an toàn, giới hạn rate và xử lý retry/idempotency.
+This code illustrates the ingestion contract, not a full implementation. A production system must verify the published notice version, validate marketing choices under approved mechanisms, prevent abuse, verify email, securely manage credentials, enforce rate limits, and handle retries/idempotency.
 
-**Lưu ý về checkbox marketing:** giá trị false hoặc true không tự chứng minh đã có một lựa chọn hợp lệ. Nếu cần chứng minh lựa chọn, hãy lưu event có thời điểm, phiên bản nội dung, kênh, trạng thái, nguồn và lịch sử rút lại theo yêu cầu; tránh ghi raw IP/thiết bị nếu không cần cho mục đích chứng minh.
+**Note on the marketing checkbox:** a `false` or `true` value does not by itself prove a valid choice was made. If proof of choice is required, record an event with timestamp, copy version, channel, status, source, and withdrawal history as required; avoid recording raw IP/device details if not needed for evidentiary purposes.
 
-### 8.3. Lưu trạng thái lựa chọn tách khỏi hồ sơ tài khoản
+### 8.3. Store Choice State Separately from Account Profile
 
-Một mô hình khái niệm:
+A conceptual model:
 
-| Bản ghi | Trường chính | Mục đích |
+| Record | Key Fields | Purpose |
 | --- | --- | --- |
-| Account | accountRef, loginIdentifier, credentialVerifier, createdAt, status | Vận hành tài khoản |
-| PrivacyChoice | accountRef, purposeCode, choice, noticeVersion, recordedAt, source | Quản lý lựa chọn theo mục đích |
-| VerificationState | accountRef hoặc sessionRef, claimType, assurance, expiry, issuerRef | Kết quả xác minh trong phạm vi |
-| AuditEvent | actorRef, actionCode, resourceRef, outcome, occurredAt | Giải trình thao tác với quyền truy cập hạn chế |
+| Account | accountRef, loginIdentifier, credentialVerifier, createdAt, status | Account operations |
+| PrivacyChoice | accountRef, purposeCode, choice, noticeVersion, recordedAt, source | Purpose-based choice management |
+| VerificationState | accountRef or sessionRef, claimType, assurance, expiry, issuerRef | Scoped verification results |
+| AuditEvent | actorRef, actionCode, resourceRef, outcome, occurredAt | Operational accountability with restricted access |
 
-Không cần copy nội dung checkbox, email hoặc bằng chứng xác minh vào mọi bảng. Tách quyền đọc/ghi và retention theo mục đích. Trạng thái “đã xác minh tuổi” không nên trở thành một cờ vĩnh viễn dùng cho mọi chức năng.
+There is no need to copy checkbox text, emails, or verification evidence into every table. Separate read/write permissions and retention by purpose. An "age verified" state should not become a permanent flag reused across every feature.
 
-### 8.4. Ví dụ xử lý lựa chọn marketing
+### 8.4. Example of Handling Marketing Choice
 
 ~~~java
 public void recordMarketingChoice(
@@ -384,8 +386,8 @@ public void recordMarketingChoice(
     String noticeVersion,
     Instant recordedAt
 ) {
-    // Chỉ ghi nhận cho đúng mục đích marketing.
-    // Không suy rộng lựa chọn này sang analytics hoặc chia sẻ khác.
+    // Record strictly for the marketing purpose.
+    // Do not extrapolate this choice to analytics or other sharing.
     choiceRepository.append(
         accountRef,
         "MARKETING_EMAIL",
@@ -396,15 +398,15 @@ public void recordMarketingChoice(
 }
 ~~~
 
-Ví dụ mô tả ý tưởng event lịch sử; dự án thực cần xác định nguồn thời gian đáng tin, người thực hiện, cách rút lại, xác minh tính hợp lệ và quyền truy cập. Nếu một người đổi ý nhiều lần, cần lịch sử để hiểu trạng thái hiện tại và chứng minh yêu cầu đã được áp dụng.
+This example illustrates the historical event idea; a real project needs a trusted time source, actor, withdrawal mechanism, validity checks, and access controls. If someone changes their mind multiple times, history is needed to determine the current state and prove requests were honored.
 
-## 9. Bước 7 — Xác định chia sẻ và logging ngay từ lúc đăng ký
+## 9. Step 7 — Define Sharing and Logging at Registration
 
-### 9.1. Data flow từ form
+### 9.1. Data Flow from Form
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] --> F[Registration Form]
+    U[User] --> F[Registration Form]
     F --> API[Registration API]
     API --> V[Validation + Abuse Protection]
     V --> S[Registration Service]
@@ -414,80 +416,80 @@ flowchart LR
     E --> M[Email Service]
     API -.-> A[Security Audit]
     S -.-> O[Operational Metrics]
-    S -.-> X[Analytics có điều kiện]
+    S -.-> X[Conditional Analytics]
 ~~~
 
-Mỗi đường cần trả lời: trường nào được gửi, vì sao, bên nào nhận, có được lưu hay không và trong bao lâu. Không gửi toàn bộ request đăng ký sang analytics chỉ để đếm số lần bấm nút.
+Each path must answer: which fields are sent, why, who receives them, whether they are stored, and for how long. Do not send the entire registration request to analytics merely to count button clicks.
 
-### 9.2. Payload theo mục đích
+### 9.2. Purpose-Scoped Payloads
 
-| Đích đến | Trường có thể cần | Trường không nên gửi mặc định |
+| Destination | Fields Potentially Needed | Fields That Should Not Be Sent by Default |
 | --- | --- | --- |
-| Account Service | Login identifier, credential input được xử lý an toàn | Địa chỉ nhà, giới tính, nghề nghiệp phụ huynh nếu không cần |
-| Email Provider | Email đích, loại thông báo, token trong cơ chế an toàn phù hợp | Nội dung form đầy đủ, ngày sinh, thông tin học tập |
-| Analytics | Registration started/completed, purpose code, phiên bản trải nghiệm ở mức tối thiểu | Email, password, token, nội dung form, ngày sinh |
-| Security Audit | Event code, actor/account reference, outcome, timestamp | Raw request body hoặc secret |
-| Marketing Platform | Kênh liên hệ và trạng thái lựa chọn marketing hợp lệ | Tất cả người đăng ký khi chưa có lựa chọn phù hợp |
+| Account Service | Login identifier, securely handled credential input | Home address, gender, parent's occupation if unnecessary |
+| Email Provider | Destination email, notification type, token in an appropriate secure mechanism | Full form content, date of birth, learning information |
+| Analytics | Registration started/completed, purpose code, minimal experience version | Email, password, token, form content, date of birth |
+| Security Audit | Event code, actor/account reference, outcome, timestamp | Raw request body or secrets |
+| Marketing Platform | Contact channel and valid marketing choice state | All registrants lacking an appropriate choice |
 
-Không giả định nhà cung cấp không lưu metadata. Kiểm tra SDK, API, retry queue, log của bên nhận, subprocessor và retention theo hợp đồng. Một endpoint email có thể nhận cả địa chỉ đích và nội dung thông báo; hãy xác định nội dung tối thiểu thay vì đưa mọi trường hồ sơ vào email.
+Do not assume vendors do not store metadata. Inspect SDKs, APIs, retry queues, recipient logs, subprocessors, and contractual retention. An email endpoint may receive both the destination address and notification body; define minimal content rather than dumping all profile fields into emails.
 
-## 10. Bước 8 — Quy định lưu giữ và xóa dữ liệu
+## 10. Step 8 — Define Data Retention and Deletion
 
-Form đăng ký là thời điểm bắt đầu một vòng đời dữ liệu, không phải lý do lưu mọi thông tin vô thời hạn.
+The registration form starts a data lifecycle, not an excuse to retain all information indefinitely.
 
-| Loại dữ liệu | Mục đích | Câu hỏi retention | Điểm cần kiểm soát |
+| Data Category | Purpose | Retention Question | Control Points |
 | --- | --- | --- | --- |
-| Định danh đăng nhập | Đăng nhập và quản lý tài khoản | Khi nào tài khoản đóng và khi nào dữ liệu không còn cần? | Khóa truy cập, xóa/ẩn theo policy, xử lý yêu cầu |
-| Credential verifier | Xác thực | Khi nào cần vô hiệu hóa hoặc xóa? | Không lưu mật khẩu gốc; xử lý credential khi đóng tài khoản |
-| Privacy choice history | Chứng minh và thực hiện lựa chọn | Cần giữ thông tin chứng minh trong bao lâu theo căn cứ? | Giới hạn truy cập, không giữ nội dung thừa |
-| Verification result | Cấp tính năng theo điều kiện | Khi nào claim hết hiệu lực? | TTL, audience, mục đích và quy trình làm mới |
-| Email notification log | Gửi và hỗ trợ thông báo | Metadata cần tồn tại bao lâu? | Không lưu token hoặc body thừa |
-| Analytics event | Đo chất lượng | Khi nào phải tổng hợp hoặc xóa? | Tách định danh, hạn chế liên kết và quyền truy cập |
-| Security event | Bảo vệ tài khoản | Hạn giữ theo mục đích an ninh và nghĩa vụ | Schema tối thiểu, audit access và TTL |
+| Login identifier | Login and account management | When does the account close and when is the data no longer needed? | Lock access, delete/mask per policy, handle requests |
+| Credential verifier | Authentication | When must it be invalidated or deleted? | Never store plaintext passwords; handle credentials on account closure |
+| Privacy choice history | Prove and honor choices | How long must proof be retained under the applicable basis? | Restrict access, avoid retaining extraneous content |
+| Verification result | Conditional feature access | When does the claim expire? | TTL, audience, purpose, and refresh workflow |
+| Email notification log | Send and troubleshoot notifications | How long must metadata exist? | Do not store tokens or unnecessary body content |
+| Analytics event | Quality measurement | When must it be aggregated or deleted? | Separate identifiers, restrict linkage and access |
+| Security event | Account protection | Retention limit per security purpose and obligations | Minimal schema, access audit, and TTL |
 
-Không tự gán thời hạn như 30, 90 hay 365 ngày cho mọi dữ liệu. Hạn phải được phê duyệt theo mục đích, quy định, rủi ro và khả năng thực thi. Dữ liệu ở cache, event queue, analytics, backup và vendor cần được đưa vào bản đồ xóa.
+Do not arbitrarily assign 30, 90, or 365 days to all data. Periods must be approved based on purpose, regulations, risks, and enforceability. Data in caches, event queues, analytics, backups, and vendors must be included in the deletion map.
 
-### 10.1. Khi tài khoản đóng
+### 10.1. Upon Account Closure
 
-Quy trình có thể gồm:
+A workflow may include:
 
-1. Xác minh yêu cầu và người thực hiện phù hợp.
-2. Xác định dữ liệu thuộc tài khoản, bản sao và các bên nhận.
-3. Kiểm tra ngoại lệ giữ dữ liệu có căn cứ và giới hạn phạm vi.
-4. Ngừng hoạt động marketing/analytics theo trạng thái lựa chọn và quy tắc áp dụng.
-5. Xóa hoặc xử lý dữ liệu ở DB, cache, index, queue, export và bên xử lý.
-6. Áp chính sách cho backup và tránh dữ liệu đã xóa xuất hiện lại sau restore.
-7. Ghi nhận kết quả tối thiểu và phản hồi người yêu cầu.
+1. Verify the request and an authorized requester.
+2. Identify account data, replicas, and recipients.
+3. Check justified retention exceptions and limit their scope.
+4. Halt marketing/analytics activities per choice state and applicable rules.
+5. Delete or process data in DBs, caches, indexes, queues, exports, and processors.
+6. Apply backup policies and prevent deleted data from reappearing after restore.
+7. Record minimal outcome and respond to the requester.
 
-### 10.2. Quyền thay đổi lựa chọn
+### 10.2. Right to Change Choices
 
-Người dùng cần có nơi dễ tìm để thay đổi lựa chọn theo mục đích. Khi rút lại marketing, hệ thống không nên tiếp tục gửi email quảng bá chỉ vì một bản sao ở marketing platform chưa được cập nhật. Cần đồng bộ trạng thái và có cơ chế đối soát.
+Users need an easily discoverable place to change choices by purpose. When withdrawing from marketing, the system should not keep sending promotional emails simply because a copy in the marketing platform was not updated. State synchronization and reconciliation mechanisms are needed.
 
-## 11. Bước 9 — Kiểm thử biểu mẫu và backend
+## 11. Step 9 — Form and Backend Testing
 
-Một thiết kế chỉ được nghiệm thu sau khi chứng minh giao diện, API và các hệ thống đích hành xử phù hợp. Dùng dữ liệu tổng hợp, tránh dùng hồ sơ học viên thật.
+A design is accepted only after demonstrating that the UI, APIs, and downstream systems behave appropriately. Use synthetic data and avoid real learner profiles.
 
-### 11.1. Bộ test chức năng và privacy
+### 11.1. Functional and Privacy Test Suite
 
-| Test ID | Tình huống | Kỳ vọng |
+| Test ID | Scenario | Expected Result |
 | --- | --- | --- |
-| REG-01 | Mở form mới | Chỉ hiển thị trường cần cho luồng cơ bản |
-| REG-02 | Gửi form hợp lệ | Tạo tài khoản và chuyển bước tiếp theo |
-| REG-03 | Bỏ trống email/định danh bắt buộc | Validation rõ; không tạo tài khoản |
-| REG-04 | Gửi thêm trường role, tenantId, isAdmin | Từ chối hoặc bỏ theo hợp đồng; không thay đổi quyền |
-| REG-05 | Chọn không nhận marketing | Tài khoản vẫn được tạo nếu đáp ứng điều kiện khác |
-| REG-06 | Chưa chọn marketing | Không tự ghi nhận opt-in |
-| REG-07 | Chọn rồi rút lại marketing | Trạng thái được cập nhật và luồng gửi quảng bá dừng theo quy tắc |
-| REG-08 | Kiểm tra analytics khi chưa có lựa chọn cần thiết | Không có request thuộc mục đích bị chặn |
-| REG-09 | Kiểm tra log với marker giả | Password, token và nội dung form không xuất hiện trái phép |
-| REG-10 | Đăng ký trong kịch bản tuổi chưa xác định | Không cấp nhầm tính năng giới hạn; cung cấp phương án phù hợp |
-| REG-11 | Guardian flow được yêu cầu | Chỉ thu thông tin cần và ghi đúng phạm vi xác nhận |
-| REG-12 | Tài khoản đã đóng | Xóa/đối soát các kho theo policy và không tái xuất hiện sau restore |
-| REG-13 | Provider email lỗi | Retry an toàn; không gửi raw form vào error tracker |
-| REG-14 | Hai request đăng ký đồng thời | Idempotency và xử lý trùng không làm lộ tài khoản |
-| REG-15 | Người dùng khác cố truy vấn trạng thái xác minh | Không đọc kết quả của tài khoản khác |
+| REG-01 | Open new form | Only displays fields needed for the basic flow |
+| REG-02 | Submit valid form | Account created and moves to next step |
+| REG-03 | Leave email/required identifier blank | Clear validation; account not created |
+| REG-04 | Send extra fields `role`, `tenantId`, `isAdmin` | Rejected or ignored per contract; privileges unchanged |
+| REG-05 | Choose not to receive marketing | Account is still created if other conditions are met |
+| REG-06 | Marketing left unchecked | Opt-in is not automatically recorded |
+| REG-07 | Opt in then withdraw marketing | State updated and promotional sending stops per rules |
+| REG-08 | Inspect analytics before required choice | No requests belonging to blocked purpose |
+| REG-09 | Inspect logs with synthetic marker | Password, token, and form content do not appear improperly |
+| REG-10 | Registration in undetermined age scenario | Restricted features not mistakenly granted; appropriate option offered |
+| REG-11 | Guardian flow required | Collects only needed info and records exact confirmation scope |
+| REG-12 | Closed account | Stores deleted/reconciled per policy and does not reappear after restore |
+| REG-13 | Email provider failure | Safe retry; raw form not sent to error tracker |
+| REG-14 | Two concurrent registration requests | Idempotency and duplicate handling do not expose accounts |
+| REG-15 | Another user tries to query verification state | Cannot read another account's result |
 
-### 11.2. Ví dụ kiểm thử API không cho mass assignment
+### 11.2. Example API Test Preventing Mass Assignment
 
 ~~~java
 @Test
@@ -527,214 +529,214 @@ void marketingChoiceIsNotRequiredForAccountCreation() throws Exception {
 }
 ~~~
 
-Đây là test minh họa. Test thật cần cấu hình fixture, security, validation, service và contract tương ứng. Nếu API được thiết kế để bỏ qua trường không nằm trong DTO thay vì trả 400, tiêu chí cần ghi đúng hợp đồng; điều quan trọng là client không thể gán quyền hoặc thay đổi thuộc tính ngoài allowlist.
+These are illustrative tests. Real tests must configure the corresponding fixtures, security, validation, services, and contracts. If the API is designed to ignore unknown fields outside the DTO instead of returning 400, the criteria must reflect the exact contract; what matters is that the client cannot assign privileges or modify attributes outside the allowlist.
 
-### 11.3. Kiểm thử network và telemetry
+### 11.3. Network and Telemetry Testing
 
-- Đặt listener trước khi mở form để quan sát request ngay từ đầu.
-- Thử các trạng thái chưa chọn, từ chối, đồng ý và rút lại.
-- Kiểm tra hostname, loại sự kiện và trường được gửi; làm sạch URL/query/body trước khi lưu artifact.
-- Kiểm tra request qua SDK, service worker, mobile background và server-to-server khi có.
-- Gửi chuỗi marker giả trong trường không được log, rồi rà application log, APM, crash report và error tracker.
-- Không đính HAR nguyên bản vào ticket rộng quyền nếu có cookie, token hoặc dữ liệu cá nhân.
+- Attach a listener before opening the form to observe requests from the start.
+- Test unselected, denied, consented, and withdrawn states.
+- Inspect hostnames, event types, and transmitted fields; sanitize URLs/queries/bodies before saving artifacts.
+- Check requests via SDKs, service workers, mobile background tasks, and server-to-server calls where applicable.
+- Submit synthetic marker strings in fields that must not be logged, then scan application logs, APM, crash reports, and error trackers.
+- Do not attach raw HAR files to broadly accessible tickets if they contain cookies, tokens, or personal data.
 
-### 11.4. Kiểm thử khả năng tiếp cận
+### 11.4. Accessibility Testing
 
-- Dùng bàn phím để đi qua mọi trường và checkbox;
-- Kiểm tra label và thông báo lỗi với screen reader;
-- Phóng to và dùng màn hình nhỏ;
-- Xác nhận lựa chọn tùy chọn không bị che khuất hoặc khó phân biệt;
-- Kiểm tra thông báo có thể hiểu, không chỉ dựa vào màu hoặc biểu tượng.
+- Navigate through every field and checkbox using the keyboard;
+- Test labels and error messages with a screen reader;
+- Zoom in and test on small screens;
+- Verify optional choices are not obscured or hard to distinguish;
+- Verify messages are understandable without relying solely on color or icons.
 
-## 12. Bước 10 — Đánh giá rủi ro và quyết định phát hành
+## 12. Step 10 — Risk Assessment and Release Decision
 
-### 12.1. Risk register mẫu
+### 12.1. Sample Risk Register
 
-| Risk ID | Kịch bản | Tác động cá nhân | Biện pháp đề xuất | Bằng chứng |
+| Risk ID | Scenario | Impact on Individuals | Proposed Safeguards | Evidence |
 | --- | --- | --- | --- | --- |
-| R-01 | Form yêu cầu quá nhiều trường | Thu thập vượt mục đích, tăng hậu quả khi lộ | Loại/hoãn trường, purpose mapping | Field inventory và product review |
-| R-02 | Checkbox gộp tài khoản, analytics và marketing | Người dùng khó hiểu và không có lựa chọn riêng | Tách mục đích, mặc định không chọn khi cần opt-in | UX review, state tests |
-| R-03 | Trẻ em tự khai tuổi để mở tính năng hạn chế | Cấp quyền không phù hợp | Age assurance theo rủi ro và chính sách | Decision flow, backend tests |
-| R-04 | Request body có role hoặc tenantId | Mass assignment và chiếm quyền | DTO allowlist, server-side authorization | Negative API tests |
-| R-05 | Password/token xuất hiện trong log | Chiếm tài khoản hoặc truy cập trái phép | Secret redaction, no-body logging | Marker scan, log review |
-| R-06 | Email được gửi sang marketing khi chưa chọn | Sử dụng sai mục đích và mất quyền lựa chọn | Purpose-specific choice gate và suppression | Vendor payload/consent test |
-| R-07 | Dữ liệu vẫn tồn tại sau khi đóng tài khoản | Lưu quá hạn và sử dụng ngoài mục đích | Deletion workflow, downstream reconciliation | Delete/restore evidence |
+| R-01 | Form requests too many fields | Excessive collection beyond purpose, higher breach impact | Remove/defer fields, purpose mapping | Field inventory and product review |
+| R-02 | Checkbox bundles account, analytics, and marketing | User confusion and lack of granular choice | Separate purposes, unchecked by default when opt-in needed | UX review, state tests |
+| R-03 | Child self-declares age to unlock restricted features | Inappropriate access granted | Risk- and policy-proportionate age assurance | Decision flow, backend tests |
+| R-04 | Request body includes `role` or `tenantId` | Mass assignment and privilege escalation | DTO allowlist, server-side authorization | Negative API tests |
+| R-05 | Password/token appears in logs | Account takeover or unauthorized access | Secret redaction, no-body logging | Marker scan, log review |
+| R-06 | Email sent to marketing before choice | Misuse of purpose and loss of choice | Purpose-specific choice gate and suppression | Vendor payload/consent test |
+| R-07 | Data persists after account closure | Over-retention and use beyond purpose | Deletion workflow, downstream reconciliation | Delete/restore evidence |
 
-### 12.2. Quyết định phát hành minh họa
+### 12.2. Illustrative Release Decision
 
-| Điều kiện | Trạng thái |
+| Condition | Status |
 | --- | --- |
-| Trường đăng ký đã gắn mục đích và owner | Đạt |
-| Trường không cần đã loại hoặc chuyển bước | Đạt |
-| Marketing là lựa chọn riêng, không chọn sẵn | Đạt sau khi test |
-| Analytics gate đã kiểm tra tất cả SDK | Chưa đạt nếu còn SDK chưa được kiểm kê |
-| Backend chống mass assignment và account enumeration | Cần kết quả test trên build phát hành |
-| Luồng tuổi/guardian đã được Privacy/Legal duyệt | Chưa phát hành tính năng phụ thuộc nếu chưa duyệt |
-| Retention, xóa và vendor đã có bằng chứng | Cần xác nhận ở môi trường tích hợp |
+| Registration fields mapped to purposes and owners | Met |
+| Unnecessary fields removed or deferred | Met |
+| Marketing is a separate, unchecked choice | Met after testing |
+| Analytics gate checked across all SDKs | Not met if uninventoried SDKs remain |
+| Backend prevents mass assignment and account enumeration | Needs test results on release build |
+| Age/guardian flows approved by Privacy/Legal | Do not release dependent features until approved |
+| Retention, deletion, and vendors have evidence | Needs confirmation in integration environment |
 
-**Kết luận minh họa:** có thể phát hành phần đăng ký cơ bản nếu các kiểm soát bắt buộc đã đạt và không phụ thuộc vào luồng còn chưa được phê duyệt. Các tính năng có điều kiện tuổi, analytics hoặc vendor chưa xác minh cần giữ trạng thái chờ. Đây là quyết định quản trị giả định, không phải kết luận về một sản phẩm thực tế.
+**Illustrative conclusion:** basic registration can be released if mandatory controls pass and do not depend on unapproved flows. Age-gated features, analytics, or unverified vendors must remain held. This is a hypothetical governance decision, not a conclusion about a real product.
 
-## 13. Bài tập thực hành cho người học
+## 13. Hands-On Learner Exercises
 
-### Nhiệm vụ A — Rà soát form hiện tại
+### Task A — Review the Current Form
 
-Đọc lại biểu mẫu ban đầu ở Mục 1. Với từng trường, ghi:
+Re-read the initial form in Section 1. For each field, document:
 
-- Mục đích cụ thể;
-- Có cần ở thời điểm đăng ký hay không;
-- Bắt buộc/tùy chọn/chỉ cần ở luồng riêng/loại bỏ;
-- Hệ thống và bên nhận;
-- Retention hoặc sự kiện kết thúc;
-- Rủi ro nếu trường bị lộ hoặc dùng sai.
+- Specific purpose;
+- Whether it is needed at registration time;
+- Mandatory / optional / flow-specific / remove;
+- Receiving systems and recipients;
+- Retention period or ending event;
+- Risk if exposed or misused.
 
-**Sản phẩm:** một field inventory có owner và quyết định cho từng trường.
+**Deliverable:** a field inventory with an owner and decision for each field.
 
-### Nhiệm vụ B — Viết lại giao diện
+### Task B — Redesign the UI
 
-Thiết kế form cho:
+Design the form for:
 
-1. Người dùng đã đủ điều kiện tự đăng ký;
-2. Người dùng cần luồng xác minh tuổi;
-3. Người dùng cần quy trình người giám hộ;
-4. Người dùng không muốn nhận marketing;
-5. Người dùng chưa chọn một hoạt động analytics cần lựa chọn.
+1. A user eligible to self-register;
+2. A user needing an age verification flow;
+3. A user needing a guardian workflow;
+4. A user opting out of marketing;
+5. A user who has not yet chosen an analytics activity requiring choice.
 
-**Sản phẩm:** wireframe hoặc mô tả màn hình, thông báo ngắn, checkbox riêng và trạng thái lỗi.
+**Deliverable:** wireframes or screen descriptions, short notices, separate checkboxes, and error states.
 
-### Nhiệm vụ C — Mô tả API và data flow
+### Task C — Describe APIs and Data Flow
 
-Viết request/response schema, các service nhận dữ liệu, log, event, vendor và dữ liệu lưu trữ. Chỉ ra trường nào không được phép xuất hiện trong từng payload.
+Write request/response schemas, receiving services, logs, events, vendors, and stored data. Specify which fields are disallowed in each payload.
 
-**Sản phẩm:** JSON contract, sơ đồ DFD và ma trận field-by-destination.
+**Deliverable:** JSON contracts, a DFD diagram, and a field-by-destination matrix.
 
-### Nhiệm vụ D — Viết test và tiêu chí nghiệm thu
+### Task D — Write Tests and Acceptance Criteria
 
-Chọn ít nhất tám test từ Mục 11 và thêm hai test của riêng bạn. Phải có:
+Select at least eight tests from Section 11 and add two of your own. Must include:
 
-- Một test dữ liệu không được thu/gửi;
-- Một test permission hoặc mass assignment;
-- Một test lựa chọn marketing/analytics;
-- Một test retention hoặc xóa;
-- Một test cho luồng trẻ em/người giám hộ hoặc lý do luồng đó chưa được bật.
+- One test verifying forbidden data is not collected/sent;
+- One permission or mass assignment test;
+- One marketing/analytics choice test;
+- One retention or deletion test;
+- One test for child/guardian flow or why that flow is not yet enabled.
 
-**Sản phẩm:** test matrix gồm ID, tiền điều kiện, bước chạy, expected, observed, artifact và owner.
+**Deliverable:** a test matrix with ID, preconditions, steps, expected, observed, artifact, and owner.
 
-### Nhiệm vụ E — Viết quyết định Privacy by Design
+### Task E — Write a Privacy by Design Decision
 
-Tóm tắt những gì thay đổi so với form ban đầu, rủi ro còn lại, quyết định cần Privacy/Legal, điều kiện phát hành và trigger cần rà soát.
+Summarize changes from the initial form, residual risks, decisions requiring Privacy/Legal input, release conditions, and review triggers.
 
-**Sản phẩm:** một bản quyết định ngắn có người chịu trách nhiệm và ngày rà soát.
+**Deliverable:** a brief decision record with an accountable owner and review date.
 
-## 14. Phiếu làm việc có thể điền
+## 14. Fillable Worksheet
 
-### 14.1. Ma trận trường đăng ký
+### 14.1. Registration Field Matrix
 
-| Trường | Purpose ID | Bắt buộc? | Thời điểm thu | Bên nhận | Retention trigger | Quyết định |
+| Field | Purpose ID | Mandatory? | Collection Timing | Recipients | Retention Trigger | Decision |
 | --- | --- | --- | --- | --- | --- | --- |
-| [Điền] | [Điền] | [Điền] | [Điền] | [Điền] | [Điền] | [Giữ/đổi/hoãn/bỏ] |
-| [Điền] | [Điền] | [Điền] | [Điền] | [Điền] | [Điền] | [Giữ/đổi/hoãn/bỏ] |
-| [Điền] | [Điền] | [Điền] | [Điền] | [Điền] | [Điền] | [Giữ/đổi/hoãn/bỏ] |
+| [Fill] | [Fill] | [Fill] | [Fill] | [Fill] | [Fill] | [Keep/change/defer/remove] |
+| [Fill] | [Fill] | [Fill] | [Fill] | [Fill] | [Fill] | [Keep/change/defer/remove] |
+| [Fill] | [Fill] | [Fill] | [Fill] | [Fill] | [Fill] | [Keep/change/defer/remove] |
 
-### 14.2. Ma trận mục đích và lựa chọn
+### 14.2. Purpose and Choice Matrix
 
-| Mục đích | Cần để tạo tài khoản? | Cần lựa chọn riêng? | Cách rút lại/thay đổi | Bằng chứng |
+| Purpose | Needed for Account Creation? | Needs Separate Choice? | How to Withdraw/Change | Evidence |
 | --- | --- | --- | --- | --- |
-| Cung cấp dịch vụ học | [Có/Không + lý do] | [Theo căn cứ áp dụng] | [Quy trình] | [Artifact] |
-| Analytics | [Có/Không] | [Theo hoạt động/khu vực] | [Quy trình] | [Artifact] |
-| Marketing | [Không trong thiết kế này] | [Lựa chọn riêng khi cần] | [Unsubscribe/settings] | [Artifact] |
-| Chống gian lận | [Chỉ dữ liệu cần thiết] | [Đánh giá căn cứ] | [Theo policy] | [Artifact] |
+| Deliver learning services | [Yes/No + reason] | [Per applicable basis] | [Workflow] | [Artifact] |
+| Analytics | [Yes/No] | [Per activity/region] | [Workflow] | [Artifact] |
+| Marketing | [No in this design] | [Separate choice when needed] | [Unsubscribe/settings] | [Artifact] |
+| Fraud prevention | [Only necessary data] | [Assess basis] | [Per policy] | [Artifact] |
 
-### 14.3. Quyết định phát hành
+### 14.3. Release Decision
 
-| Câu hỏi | Kết luận và bằng chứng |
+| Question | Conclusion and Evidence |
 | --- | --- |
-| Mục đích có rõ và được duyệt? | [Điền] |
-| Có trường nào chưa chứng minh cần thiết? | [Điền] |
-| Có dữ liệu trẻ em hoặc điều kiện tuổi? | [Điền] |
-| Lựa chọn có tách theo mục đích? | [Điền] |
-| API/SDK/log có gửi đúng trường? | [Điền] |
-| Retention và xóa có thể kiểm chứng? | [Điền] |
-| Rủi ro tồn dư và quyết định? | [Điền] |
-| Owner và ngày rà soát? | [Điền] |
+| Are purposes clear and approved? | [Fill] |
+| Are any fields lacking proven necessity? | [Fill] |
+| Is children's data or age gating involved? | [Fill] |
+| Are choices separated by purpose? | [Fill] |
+| Do API/SDK/logs send only approved fields? | [Fill] |
+| Are retention and deletion verifiable? | [Fill] |
+| Residual risks and decision? | [Fill] |
+| Owner and review date? | [Fill] |
 
-## 15. Rubric tự đánh giá
+## 15. Self-Assessment Rubric
 
-| Tiêu chí | 0 — Chưa đạt | 1 — Đạt một phần | 2 — Đạt |
+| Criterion | 0 — Not Met | 1 — Partially Met | 2 — Met |
 | --- | --- | --- | --- |
-| Xác định mục đích | Liệt kê trường trước, mục đích mơ hồ | Có mục đích nhưng chưa gắn từng trường | Mỗi trường gắn mục đích cụ thể và owner |
-| Tối thiểu hóa | Giữ toàn bộ trường ban đầu | Bỏ một số trường nhưng chưa giải thích | Loại/hoãn trường thừa, có phương án ít dữ liệu hơn |
-| Minh bạch | Checkbox gộp hoặc nội dung khó hiểu | Có thông báo nhưng thiếu bên nhận/quyền | Thông báo theo lớp, đúng lúc và dễ hiểu |
-| Lựa chọn | Marketing/analytics bị gộp hoặc chọn sẵn | Có tách nhưng chưa có luồng rút lại | Tách mục đích và thực thi lựa chọn ở client/server |
-| Trẻ em/người giám hộ | Dùng một checkbox tuổi chung | Có phân luồng nhưng thiếu chính sách | Mức assurance, guardian flow và ngoại lệ được xác định theo bối cảnh |
-| Backend/API | Tin vào client, nhận entity tự do | Có DTO nhưng thiếu negative tests | Allowlist, validation, quyền server-side và test |
-| Chia sẻ | Không có data flow | Có sơ đồ nhưng thiếu payload/vendor | Ma trận field-by-destination và kiểm soát bên nhận |
-| Retention/quyền | Không có quy trình kết thúc | Có policy nhưng ít bằng chứng | Có trigger, xóa downstream, backup và quyền cá nhân |
-| Kiểm thử | Chỉ test tạo tài khoản thành công | Có privacy test nhưng chưa đầu cuối | Có positive/negative test, artifacts an toàn và owner |
-| Quản trị | Không có người duyệt | Có reviewer nhưng rủi ro mở chưa rõ | Có decision, risk owner, điều kiện phát hành và lịch rà soát |
+| Purpose definition | Lists fields first, vague purposes | Has purposes but not mapped to each field | Every field mapped to a specific purpose and owner |
+| Minimization | Keeps all initial fields | Drops some fields without justification | Removes/defers excess fields, provides lower-data options |
+| Transparency | Bundled checkbox or confusing copy | Has notice but lacks recipients/rights | Layered, timely, understandable notices |
+| Choice | Marketing/analytics bundled or pre-checked | Separated but lacks withdrawal flow | Purpose-separated and enforced across client/server |
+| Children/guardians | Uses a single generic age checkbox | Has branching but lacks policy | Assurance level, guardian flow, and exceptions defined per context |
+| Backend/API | Trusts client, accepts arbitrary entities | Has DTOs but lacks negative tests | Allowlist, validation, server-side authorization, and tests |
+| Sharing | No data flow | Has diagram but lacks payloads/vendors | Field-by-destination matrix and recipient controls |
+| Retention/rights | No end-of-lifecycle process | Has policy but little evidence | Triggers, downstream deletion, backups, and individual rights |
+| Testing | Only tests successful account creation | Has privacy tests but not end-to-end | Positive/negative tests, safe artifacts, and owners |
+| Governance | No approver | Has reviewer but open risks unclear | Decision, risk owner, release conditions, and review schedule |
 
-Tổng điểm tối đa là 20. Điểm chỉ hỗ trợ thảo luận chất lượng thiết kế, không phải chứng nhận pháp lý. Một mục có điểm 0 ở phân quyền, xử lý trẻ em, lựa chọn bắt buộc hoặc xóa dữ liệu có thể là lý do phải hoãn tính năng liên quan dù tổng điểm cao.
+Maximum score is 20. Scores support design quality discussions and are not legal certification. A score of 0 on authorization, children's processing, coerced choices, or data deletion may warrant holding the related feature even with a high total score.
 
-## 16. Đáp án gợi ý và phần cần tranh luận
+## 16. Suggested Answers and Points for Debate
 
-### 16.1. Đáp án gợi ý cho bản MVP
+### 16.1. Suggested MVP Answer
 
-Một phương án có thể chấp nhận trong giả định của bài:
+An acceptable approach under the exercise's assumptions:
 
-- Giữ một phương thức đăng nhập cần thiết và credential được bảo vệ;
-- Không bắt nhập tên đầy đủ, giới tính, địa chỉ, trường học, nghề nghiệp phụ huynh hoặc ảnh giấy tờ trong form cơ bản;
-- Không thu ngày sinh đầy đủ nếu chưa chứng minh cần; đặt luồng age assurance riêng khi tính năng thực sự yêu cầu;
-- Tách lựa chọn marketing; không chọn sẵn và không dùng làm điều kiện cung cấp khóa học;
-- Analytics chỉ nhận event tối thiểu và tuân theo lựa chọn/căn cứ đã xác định;
-- Không log password, verification token hoặc raw request;
-- Ghi inventory, bên nhận, retention và đường thực hiện quyền ngay trong thiết kế;
-- Cấp quyền và kiểm tra mọi điều kiện tại server.
+- Keep one required login method and protected credentials;
+- Do not mandate full name, gender, address, school, parent's occupation, or ID photos on the basic form;
+- Do not collect full date of birth unless proven necessary; place a dedicated age assurance flow when features truly require it;
+- Separate marketing choice; leave unchecked and do not make it a condition for course access;
+- Analytics receives only minimal events and follows defined choices/bases;
+- Do not log passwords, verification tokens, or raw requests;
+- Document inventory, recipients, retention, and rights mechanisms directly in the design;
+- Enforce permissions and all conditions server-side.
 
-### 16.2. Vì sao có thể có nhiều đáp án đúng?
+### 16.2. Why Can There Be Multiple Correct Answers?
 
-Một sản phẩm bán khóa học có giao hàng vật lý có thể cần địa chỉ nhận hàng ở bước thanh toán. Một sản phẩm cấp chứng chỉ chính thức có thể cần thông tin tên pháp lý ở giai đoạn cấp chứng chỉ. Một hệ thống trường học có thể cần mã lớp hoặc quan hệ phụ huynh để vận hành dịch vụ được trường đặt hàng. Nhưng các trường đó không tự động cần thiết **ngay lúc tạo tài khoản cho mọi người**.
+A product selling courses with physical shipments may need a shipping address at checkout. A product issuing formal certificates may need legal name details at certificate issuance. A school system may need class codes or parent relationships to operate a school-procured service. However, those fields are not automatically needed **at initial account creation for everyone**.
 
-Người học cần giải thích:
+Learners must explain:
 
-1. Trường dữ liệu phục vụ một tính năng xác định nào?
-2. Có thu muộn hơn, dùng mã hoặc lựa chọn ít dữ liệu hơn không?
-3. Ai được xem và dữ liệu được chia sẻ với ai?
-4. Có thông báo và cơ chế thực hiện quyền thích hợp không?
-5. Có thể xóa hoặc thay đổi khi mục đích kết thúc không?
+1. Which specific feature does the data field serve?
+2. Can it be collected later, via a code, or with a lower-data option?
+3. Who can view it and with whom is it shared?
+4. Are appropriate notices and rights mechanisms in place?
+5. Can it be deleted or changed when the purpose ends?
 
-### 16.3. Các câu hỏi debrief
+### 16.3. Debrief Questions
 
-1. Trường nào trong form ban đầu không cần cho mục đích tạo tài khoản? Hãy giải thích từng trường.
-2. Vì sao ngày sinh đầy đủ có thể thay bằng một kết quả đạt ngưỡng trong một số trường hợp?
-3. Nếu nhóm Marketing muốn bắt buộc nhận quảng cáo để bù chi phí dịch vụ, họ cần đánh giá những vấn đề gì?
-4. Một checkbox đã bỏ chọn có đủ để chứng minh SDK không gửi analytics chưa?
-5. Nếu vendor gửi token xác minh vào log, dữ liệu đăng ký có còn được bảo vệ đúng thiết kế không?
-6. Khi người dùng rút lại lựa chọn marketing, hệ thống nào cần cập nhật?
-7. Nếu dữ liệu đã tới backup hoặc vendor, quy trình xóa cần làm rõ những gì?
-8. Những quyết định nào phải được Privacy/Legal hoặc người có thẩm quyền duyệt trước khi phát hành?
+1. Which fields on the initial form are unnecessary for creating an account? Explain each one.
+2. Why can full date of birth be replaced by a threshold result in some cases?
+3. If Marketing wants to mandate promotional emails to offset service costs, what issues must they evaluate?
+4. Is an unchecked checkbox enough to prove an SDK does not send analytics?
+5. If a vendor sends verification tokens into logs, is registration data still protected per design?
+6. When a user withdraws marketing consent, which systems must be updated?
+7. If data has reached backups or vendors, what must the deletion workflow clarify?
+8. Which decisions must be approved by Privacy/Legal or an authorized owner before release?
 
-## 17. Checklist hoàn tất bài thực hành
+## 17. Exercise Completion Checklist
 
-| Hạng mục | Điều kiện hoàn tất |
+| Item | Completion Criteria |
 | --- | --- |
-| Mục đích | Mọi trường được gắn với mục đích cụ thể, không có trường “để dành” |
-| Data minimization | Trường thừa bị loại, hoãn hoặc có giải trình và phê duyệt |
-| Thông báo | Nội dung trên form và thông báo chi tiết nhất quán với hành vi thật |
-| Consent/choice | Tách mục đích, trạng thái mặc định đúng, có đường rút lại/thay đổi |
-| Age/guardian | Ngưỡng, mức assurance và vai trò người giám hộ được xác định theo bối cảnh |
-| Form UX | Có nhãn, lỗi rõ, khả năng tiếp cận và không ép chia sẻ dữ liệu |
-| API | DTO allowlist, validation và authorization ở server |
-| Data flow | Đã kiểm tra DB, analytics, email, logs, cache, queue và vendor |
-| Retention | Có trigger, hạn, ngoại lệ, xóa và xử lý backup |
-| Data subject rights | Có workflow tiếp nhận, xác minh và thực hiện yêu cầu |
-| Test evidence | Có kết quả positive/negative, log đã lọc và artifact an toàn |
-| Approval | Có owner, reviewer, rủi ro tồn dư, điều kiện phát hành và lịch rà soát |
+| Purposes | Every field is tied to a specific purpose; no "just in case" fields |
+| Data minimization | Excess fields removed, deferred, or justified and approved |
+| Notices | Form copy and detailed notice match actual behavior |
+| Consent/choice | Purposes separated, proper defaults, withdrawal/change mechanism present |
+| Age/guardian | Thresholds, assurance levels, and guardian roles defined per context |
+| Form UX | Labels, clear errors, accessibility, and no coercion to share data |
+| API | DTO allowlist, validation, and server-side authorization |
+| Data flow | DB, analytics, email, logs, caches, queues, and vendors checked |
+| Retention | Triggers, periods, exceptions, deletion, and backup handling defined |
+| Data subject rights | Workflow to intake, verify, and fulfill requests |
+| Test evidence | Positive/negative results, scrubbed logs, and safe artifacts |
+| Approval | Owner, reviewer, residual risks, release conditions, and review schedule |
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-- **Bắt đầu từ mục đích, không bắt đầu từ danh sách trường.** Một trường chỉ nên được thu khi cần cho mục đích cụ thể và đã xem xét phương án ít dữ liệu hơn.
-- **Giữ form đăng ký cơ bản gọn.** Những thông tin chỉ cần cho một tính năng có thể được hỏi đúng thời điểm sử dụng tính năng đó.
-- **Thông báo và lựa chọn phải tách bạch.** Marketing, analytics, tạo tài khoản, xác minh tuổi và đồng ý của người giám hộ không phải một checkbox chung.
-- **Không tin hoàn toàn vào giao diện.** API cần DTO allowlist, validation, quyền ở server, logging an toàn và test chống mass assignment.
-- **Trẻ em cần luồng phù hợp với rủi ro và quy định áp dụng.** Không dùng một câu hỏi tuổi chung để thay thế age assurance hoặc guardian consent khi các bước đó thực sự cần.
-- **Đăng ký chỉ là điểm bắt đầu của vòng đời dữ liệu.** Phải biết dữ liệu đi đâu, ai nhận, lưu bao lâu, cách thay đổi lựa chọn và cách thực hiện quyền/xóa.
-- **Thiết kế tốt phải có bằng chứng.** Wireframe, data map, API contract, test, retention plan và phê duyệt cùng chứng minh Privacy by Design đã được đưa vào sản phẩm.
+- **Start from purposes, not from a list of fields.** A field should only be collected when needed for a specific purpose after considering lower-data alternatives.
+- **Keep the basic registration form lean.** Information only needed for a specific feature can be requested at the moment that feature is used.
+- **Notices and choices must be distinct.** Marketing, analytics, account creation, age verification, and guardian consent do not belong in one bundled checkbox.
+- **Never trust the UI completely.** APIs need DTO allowlists, validation, server-side authorization, safe logging, and anti-mass-assignment tests.
+- **Children require flows proportionate to risk and applicable rules.** Do not use a generic age question to replace age assurance or guardian consent when those steps are genuinely required.
+- **Registration is just the start of the data lifecycle.** You must know where data goes, who receives it, how long it is kept, how choices are changed, and how rights/deletion are executed.
+- **Good design requires evidence.** Wireframes, data maps, API contracts, tests, retention plans, and approvals together demonstrate Privacy by Design in the product.

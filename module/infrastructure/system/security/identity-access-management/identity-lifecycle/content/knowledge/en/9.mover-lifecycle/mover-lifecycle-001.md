@@ -1,138 +1,138 @@
-# Mover là gì trong vòng đời danh tính IAM?
+# What Is Mover in the IAM Identity Lifecycle?
 
-## 1. Khái niệm Mover
+## 1. The Mover Concept
 
-**Mover** là giai đoạn một danh tính đã tồn tại **thay đổi vị trí, vai trò, đơn vị, dự án, quan hệ công tác hoặc điều kiện sử dụng tài nguyên**, làm phát sinh nhu cầu **đánh giá lại quyền truy cập**. Trong mô hình **Joiner–Mover–Leaver (JML)** của Identity and Access Management (IAM), Mover giữ cho quyền của người dùng phù hợp với nhiệm vụ **hiện tại** khi công việc thay đổi.
+**Mover** is the stage in which an existing identity **changes its position, role, organizational unit, project, working relationship, or resource usage conditions**, creating a need to **re-evaluate access**. In the **Joiner–Mover–Leaver (JML)** model of Identity and Access Management (IAM), Mover keeps a user's permissions aligned with their **current** duties when their job changes.
 
-Ví dụ: một nhân viên từ bộ phận Kinh doanh chuyển sang Tài chính. Tài khoản và danh tính của người đó vẫn tiếp tục tồn tại, nhưng quyền xem dữ liệu khách hàng của phòng Kinh doanh có thể không còn cần thiết; quyền truy cập báo cáo tài chính mới chỉ nên được cấp theo chính sách và phê duyệt tương ứng. Nếu hệ thống chỉ thêm quyền mới mà không xử lý quyền cũ, người dùng sẽ **tích lũy quyền truy cập** (*privilege accumulation*).
+For example, an employee moves from the Sales department to Finance. That person's account and identity continue to exist, but access to view Sales customer data may no longer be necessary; access to financial reports should only be granted according to the corresponding policies and approvals. If the system only adds new permissions without addressing old permissions, the user will accumulate access (*privilege accumulation*).
 
-Vì vậy, Mover gồm đồng thời hai nhiệm vụ:
+Therefore, Mover comprises two simultaneous tasks:
 
-1. **Cấp hoặc điều chỉnh** các quyền phục vụ công việc mới, với điều kiện và phê duyệt hợp lệ.
-2. **Thu hồi hoặc giới hạn** các quyền không còn phù hợp với vai trò cũ, kể cả quyền ngoại lệ, quyền trực tiếp, phiên và thông tin xác thực có liên quan.
+1. **Grant or adjust** permissions required for the new job, with valid conditions and approvals.
+2. **Revoke or restrict** permissions that are no longer appropriate for the previous role, including exceptions, direct entitlements, sessions, and related credentials.
 
-Điểm mấu chốt là **Mover không có nghĩa tạo một danh tính mới**. Mục đích thường là duy trì đúng một danh tính được quản lý, cập nhật thuộc tính và tập quyền gắn với các quan hệ công việc đang có hiệu lực. Những trường hợp chuyển pháp nhân, thay đổi nguồn định danh hoặc thay đổi hợp đồng có thể cần quy trình liên kết tài khoản phức tạp hơn.
+The key point is that **Mover does not mean creating a new identity**. The goal is usually to maintain a single managed identity, updating attributes and the permission set associated with active working relationships. Cases involving a legal entity transfer, an identity source change, or a contract change may require a more complex account linking workflow.
 
-### 1.1. Mover khác Joiner và Leaver thế nào?
+### 1.1. How Does Mover Differ from Joiner and Leaver?
 
-| Giai đoạn | Sự kiện điển hình | Mục tiêu chính | Lỗi thường gặp |
+| Stage | Typical Events | Primary Objective | Common Mistakes |
 |---|---|---|---|
-| **Joiner** | Nhận việc, bắt đầu hợp đồng, gia nhập dự án | Xác minh, tạo/liên kết tài khoản, cấp quyền ban đầu | Cấp rộng hơn nhu cầu hoặc kích hoạt quá sớm |
-| **Mover** | Chuyển nhóm, đổi vai trò, đổi dự án, thăng chức, thay quản lý | Tính lại tập quyền và thu hồi chênh lệch không còn hợp lệ | Chỉ cộng quyền mới và giữ nguyên đặc quyền cũ |
-| **Leaver** | Nghỉ việc, hết hợp đồng, kết thúc hợp tác | Chặn đăng nhập và thu hồi toàn bộ quyền không còn hợp lệ | Phiên, tài khoản local hoặc token tồn dư |
+| **Joiner** | Onboarding, starting a contract, joining a project | Verify, create/link accounts, grant initial access | Granting broader access than needed or activating too early |
+| **Mover** | Team transfer, role change, project change, promotion, manager change | Recalculate the permission set and revoke invalid deltas | Only adding new permissions while leaving old privileges intact |
+| **Leaver** | Resignation, contract expiration, end of engagement | Block login and revoke all invalid permissions | Lingering sessions, local accounts, or residual tokens |
 
-Một cá nhân có thể trải qua nhiều lần Mover; mỗi lần cần đánh giá lại **quyền hiệu lực**, không chỉ một thuộc tính tổ chức.
+An individual may go through Mover multiple times; each time requires re-evaluating **effective access**, not just a single organizational attribute.
 
-### 1.2. Mover tác động đến những đối tượng nào?
+### 1.2. What Objects Does Mover Affect?
 
-- **Danh tính:** mã định danh liên kết con người với dữ liệu HR và các tài khoản; thường được giữ ổn định.
-- **Thuộc tính danh tính:** phòng ban, vị trí, người quản lý, dự án, địa điểm, loại hợp đồng, cấp độ công việc.
-- **Tài khoản:** trạng thái hoặc thuộc tính ở IdP và ứng dụng, bao gồm tài khoản nội bộ và tài khoản liên kết.
-- **Entitlement:** nhóm, vai trò, quyền đọc/ghi, quyền phê duyệt, quyền API, quyền quản trị, quyền theo dự án.
-- **Phiên và credential:** phiên ứng dụng, refresh token, personal access token, SSH key hoặc thông tin xác thực độc lập có thể mang quyền cũ.
-- **Phê duyệt và sở hữu:** chủ sở hữu tài nguyên, người quản lý, người phê duyệt hoặc người chịu trách nhiệm cho tài khoản dịch vụ.
+- **Identity:** the identifier linking a person to HR data and accounts; usually kept stable.
+- **Identity attributes:** department, position, manager, project, location, contract type, job level.
+- **Accounts:** status or attributes at the IdP and applications, including internal accounts and linked accounts.
+- **Entitlements:** groups, roles, read/write permissions, approval permissions, API permissions, administrative permissions, project-scoped permissions.
+- **Sessions and credentials:** application sessions, refresh tokens, personal access tokens, SSH keys, or independent credentials that may carry old permissions.
+- **Approvals and ownership:** resource owners, managers, approvers, or persons accountable for service accounts.
 
-Không phải mọi thay đổi hồ sơ đều đòi đổi quyền. Đổi cách viết tên hiển thị có thể chỉ cần đồng bộ thuộc tính, trong khi một thay đổi nhỏ về **vai trò phê duyệt giao dịch** có thể đòi thu hồi đặc quyền ngay lập tức.
+Not every profile change requires changing permissions. Updating the spelling of a display name may only require attribute synchronization, whereas a small change in a **transaction approval role** may require immediate privilege revocation.
 
-## 2. Những sự kiện kích hoạt Mover
+## 2. Events That Trigger Mover
 
-Mover thường bắt đầu từ một **sự kiện nghiệp vụ có thẩm quyền**. Đối với nhân viên, nguồn chủ yếu có thể là **HRIS/HCM**; đối với nhà thầu hoặc đối tác, nguồn có thể là hệ thống hợp đồng, quản lý đối tác hoặc sponsor nội bộ.
+Mover usually begins with an **authoritative business event**. For employees, the primary source may be **HRIS/HCM**; for contractors or partners, the source may be a contract management system, partner management system, or internal sponsor.
 
-| Sự kiện | Ví dụ | Tác động tiềm năng đến quyền |
+| Event | Example | Potential Impact on Access |
 |---|---|---|
-| **Chuyển phòng ban** | Sales → Finance | Thu hồi quyền Sales, cấp quyền Finance theo chính sách |
-| **Đổi chức danh/vai trò** | Analyst → Team Lead | Thêm quyền quản lý đã được duyệt, rà soát quyền cũ |
-| **Đổi dự án** | Project A → Project B | Loại quyền với tài nguyên A, cấp quyền tương ứng ở B |
-| **Thay người quản lý** | Chuyển sang quản lý mới | Thay luồng phê duyệt, rà soát ngoại lệ và ủy quyền |
-| **Thay pháp nhân hoặc tenant** | Đơn vị con X → Y | Xem xét phạm vi tin cậy, tài khoản và chính sách dữ liệu |
-| **Đổi loại hợp đồng** | Nhà thầu → nhân viên | Xem xét nguồn danh tính, ngày hiệu lực và quyền theo loại lao động |
-| **Biệt phái hoặc luân chuyển tạm thời** | Làm cho nhóm khác trong ba tháng | Quyền chồng lấn có thời hạn, tự động thu hồi |
-| **Nghỉ dài hạn/tạm đình chỉ** | Tạm ngừng thực hiện nhiệm vụ | Có thể tạm giới hạn hoặc khóa quyền theo chính sách |
-| **Tái cơ cấu tổ chức** | Đổi mã đơn vị, hợp nhất bộ phận | Kiểm soát tác động hàng loạt, tránh cấp/thu hồi nhầm |
+| **Department transfer** | Sales → Finance | Revoke Sales permissions, grant Finance permissions per policy |
+| **Title/role change** | Analyst → Team Lead | Add approved management permissions, review old permissions |
+| **Project change** | Project A → Project B | Remove access to Project A resources, grant corresponding access in Project B |
+| **Manager change** | Reporting to a new manager | Change approval routing, review exceptions and delegations |
+| **Legal entity or tenant change** | Subsidiary X → Y | Review trust boundaries, accounts, and data policies |
+| **Contract type change** | Contractor → employee | Review identity source, effective date, and worker-type permissions |
+| **Secondment or temporary rotation** | Working for another team for three months | Time-bound overlapping access, automatic revocation |
+| **Long-term leave/suspension** | Temporarily halting duty execution | May temporarily restrict or lock access per policy |
+| **Organizational restructuring** | Changing unit codes, merging departments | Control bulk impact, avoid erroneous grants/revocations |
 
-Nguồn dữ liệu chỉ cho biết **điều gì đã thay đổi**. Quyết định **quyền nào cần thay đổi** thuộc chính sách IAM/IGA, bộ phận nghiệp vụ và chủ sở hữu tài nguyên.
+The data source only tells you **what changed**. Deciding **which permissions need to change** belongs to IAM/IGA policy, business units, and resource owners.
 
-Cần phân biệt:
+It is necessary to distinguish:
 
-- **Ngày phát sinh sự kiện:** lúc HR ghi nhận quyết định.
-- **Ngày có hiệu lực:** lúc quyền hoặc quan hệ mới bắt đầu được áp dụng.
-- **Ngày thi hành:** lúc IdP và ứng dụng thực sự thay đổi trạng thái.
-- **Ngày xác minh:** lúc hệ thống xác nhận quyền ở đích đã khớp yêu cầu.
+- **Event occurrence date:** when HR records the decision.
+- **Effective date:** when the new permissions or relationship begin to apply.
+- **Execution date:** when the IdP and applications actually change state.
+- **Verification date:** when the system confirms that permissions at the target match requirements.
 
-Nếu HR ghi quyết định chuyển phòng trước hai tuần, IAM cần xử lý đúng mốc hiệu lực theo chính sách; không mặc định quyền mới được cấp ngay khi nhận thông điệp.
+If HR records a department transfer decision two weeks in advance, IAM must process it at the right effective milestone according to policy; it should not assume new permissions are granted immediately upon receiving the message.
 
-## 3. Vì sao Mover là giai đoạn dễ để lại quyền tồn dư?
+## 3. Why Is Mover Prone to Leaving Residual Access?
 
-Trong Joiner, hệ thống thường cấp quyền từ một tập quyền nền đã xác định. Qua nhiều lần Mover, người dùng có thể được cấp thêm các role, nhóm, ngoại lệ và đặc quyền phục vụ những công việc khác nhau. Nếu quyền cũ không được thu hồi, **quyền thực tế lớn dần trong khi nhu cầu công việc không tăng tương ứng**.
+During Joiner, the system typically provisions access from a defined baseline permission set. Across multiple Mover events, a user may be granted additional roles, groups, exceptions, and privileges for different assignments. If old permissions are not revoked, **actual permissions grow over time while job requirements do not increase proportionally**.
 
-Giả sử người dùng lần lượt là:
+Suppose a user successively holds:
 
-1. **Sales Analyst:** được xem hồ sơ khách hàng và dự báo kinh doanh.
-2. **Finance Analyst:** được xem báo cáo tài chính, không cần hồ sơ khách hàng chi tiết.
-3. **Finance Lead:** được phê duyệt một số báo cáo và điều phối nhóm.
+1. **Sales Analyst:** allowed to view customer profiles and sales forecasts.
+2. **Finance Analyst:** allowed to view financial reports, without needing detailed customer profiles.
+3. **Finance Lead:** allowed to approve certain reports and coordinate the team.
 
-Nếu sau mỗi lần chuyển vị trí IAM chỉ thêm quyền mới, người dùng cuối cùng có thể giữ cả quyền Sales, Finance Analyst và Finance Lead. Điều này vi phạm **least privilege**, có thể tạo xung đột **Separation of Duties (SoD)** và khiến sự cố tài khoản bị chiếm có tác động lớn hơn.
+If after each transition IAM only adds new permissions, the user may end up holding Sales, Finance Analyst, and Finance Lead permissions simultaneously. This violates **least privilege**, can create **Separation of Duties (SoD)** conflicts, and increases the blast radius if the account is compromised.
 
-Các nguồn gây quyền tồn dư thường gồm:
+Common sources of residual access include:
 
-- Nhóm cũ ở IdP hoặc thư mục danh tính chưa bị xóa.
-- Quyền gán **trực tiếp trong ứng dụng**, không thể nhìn thấy chỉ từ nhóm IdP.
-- Vai trò được thừa hưởng từ nhóm lồng nhau hoặc các vai trò khác.
-- Quyền ngoại lệ do dự án cũ cấp, thiếu ngày hết hạn.
-- Credential riêng như token API, khóa SSH, chứng thư hoặc tài khoản local.
-- Phiên ứng dụng còn sống, có thể giữ lại các claim hoặc quyền đã được tải vào phiên.
-- Quyền ủy quyền hoặc khả năng phê duyệt thay cho người khác.
-- Quyền tạo hoặc quản lý **service account** thuộc nhóm cũ.
+- Old groups in the IdP or identity directory that were not removed.
+- Permissions assigned **directly inside the application**, invisible when inspecting IdP groups alone.
+- Roles inherited from nested groups or other roles.
+- Exception permissions granted by an old project without an expiration date.
+- Separate credentials such as API tokens, SSH keys, certificates, or local accounts.
+- Active application sessions that may retain claims or permissions already loaded into the session.
+- Delegation permissions or the ability to approve on someone else's behalf.
+- Permissions to create or manage a **service account** belonging to the previous team.
 
-**Thu hồi nhóm ở IdP là một bước**, nhưng chưa phải bằng chứng mọi đường truy cập đã hết hiệu lực.
+**Removing a group in the IdP is one step**, but it is not proof that every access path has ceased to be valid.
 
-## 4. Những nguồn tham gia quy trình Mover
+## 4. Sources Involved in the Mover Process
 
-Một luồng Mover hiệu quả cần phối hợp nhiều hệ thống, mỗi hệ thống có trách nhiệm riêng.
+An effective Mover flow requires coordinating multiple systems, each with its own responsibilities.
 
-| Thành phần | Vai trò trong Mover | Giới hạn cần nhớ |
+| Component | Role in Mover | Limitations to Remember |
 |---|---|---|
-| **HRIS/HCM** | Thông báo thay đổi nhân sự, vị trí và ngày hiệu lực | Không quyết định tất cả entitlement nghiệp vụ |
-| **Nguồn dự án/hợp đồng** | Xác nhận nhiệm vụ, sponsor, phân công ngoài HR | Không thay thế dữ kiện nhân sự có thẩm quyền |
-| **IAM/IGA** | Điều phối, tính tập quyền mong muốn, phê duyệt, audit, đối soát | Cần kết nối với hệ thống thực thi để có hiệu lực |
-| **IdP / directory** | Cập nhật thuộc tính, nhóm, trạng thái và chính sách đăng nhập | Không nhìn thấy hết quyền local hay token độc lập |
-| **SSO / Federation** | Truyền thông tin xác thực và claim giữa miền tin cậy | Token/phiên đang sống có thể chưa phản ánh thay đổi |
-| **SCIM / API provisioning** | Cập nhật account hoặc group ở ứng dụng hỗ trợ | Ứng dụng có thể không đồng bộ mọi role/quyền |
-| **RBAC/ABAC policy** | Quyết định quyền dựa trên role, thuộc tính và ngữ cảnh | Thuộc tính cần nguồn chính xác và cập nhật kịp |
-| **Chủ sở hữu tài nguyên** | Phê duyệt quyền mới, ngoại lệ, điều kiện truy cập | Không nên tự phê duyệt quyền nhạy cảm trái chính sách |
-| **Audit / monitoring** | Theo dõi sự kiện, thực thi, sai lệch và thời gian thu hồi | Log “đã gửi lệnh” không chứng minh quyền đã mất |
+| **HRIS/HCM** | Announces personnel changes, positions, and effective dates | Does not decide all business entitlements |
+| **Project/contract source** | Confirms assignments, sponsors, non-HR allocations | Does not replace authoritative HR personnel facts |
+| **IAM/IGA** | Orchestrates, computes desired access, approves, audits, reconciles | Must connect to enforcement systems to take effect |
+| **IdP / directory** | Updates attributes, groups, status, and sign-in policies | Does not see all local permissions or independent tokens |
+| **SSO / Federation** | Transmits authentication information and claims across trust domains | Active tokens/sessions may not yet reflect changes |
+| **SCIM / API provisioning** | Updates accounts or groups in supported applications | Applications may not sync all roles/permissions |
+| **RBAC/ABAC policy** | Decides access based on roles, attributes, and context | Attributes require accurate and timely sources |
+| **Resource owner** | Approves new permissions, exceptions, access conditions | Should not self-approve sensitive access against policy |
+| **Audit / monitoring** | Tracks events, execution, drift, and revocation latency | A "command sent" log does not prove permissions were lost |
 
 ```mermaid
 flowchart TD
-    A["HRIS / hệ thống dự án / sponsor"] -->|"Sự kiện đổi vai trò, effective_at"| B["IAM / bộ điều phối Mover"]
-    B -->|"Resolve danh tính và trạng thái nguồn"| C["Kho identity / assignment"]
-    B -->|"Tính quyền mới, kiểm tra SoD"| D["IGA / RBAC / ABAC"]
-    D -->|"Phê duyệt quyền nhạy cảm"| E["Chủ sở hữu tài nguyên"]
-    E -->|"Kết quả phê duyệt"| D
-    D -->|"Tập quyền mục tiêu"| B
-    B -->|"Cập nhật thuộc tính, nhóm và policy"| F["IdP / directory"]
-    B -->|"SCIM / API cấp hoặc thu hồi"| G["Ứng dụng đích"]
+    A["HRIS / project system / sponsor"] -->|"Role change event, effective_at"| B["IAM / Mover orchestrator"]
+    B -->|"Resolve identity and source state"| C["Identity / assignment store"]
+    B -->|"Compute new access, check SoD"| D["IGA / RBAC / ABAC"]
+    D -->|"Approve sensitive access"| E["Resource owner"]
+    E -->|"Approval result"| D
+    D -->|"Target entitlement set"| B
+    B -->|"Update attributes, groups, and policy"| F["IdP / directory"]
+    B -->|"SCIM / API grant or revoke"| G["Target applications"]
     F -->|"SSO / federation"| G
-    B -->|"Yêu cầu thu hồi session, token/credential"| G
-    G -->|"Đọc lại quyền thực tế"| H["Đối soát / audit"]
-    F -->|"Trạng thái IdP"| H
-    H -->|"Sai lệch, retry, xử lý ngoại lệ"| B
+    B -->|"Request revocation of sessions, tokens/credentials"| G
+    G -->|"Read back actual access"| H["Reconciliation / audit"]
+    F -->|"IdP state"| H
+    H -->|"Drift, retry, exception handling"| B
 ```
 
-Thành công của Mover được xác nhận ở **trạng thái sau cùng**, gồm các quyền đang có và các quyền không còn được phép.
+The success of Mover is confirmed by the **final state**, including both the permissions that are present and the permissions that are no longer allowed.
 
-## 5. Nguyên tắc trung tâm: tính lại tập quyền
+## 5. Core Principle: Recalculating the Permission Set
 
-Thay vì mô hình **“có sự kiện thì thêm một nhóm”**, Mover nên bắt đầu từ việc xác định **tập quyền người dùng cần có sau thay đổi**.
+Instead of the **"when an event arrives, add a group"** model, Mover should start by determining **the permission set the user needs after the change**.
 
-Gọi:
+Let:
 
-- `D` (*desired access*): tập quyền mong muốn theo vai trò/quan hệ **mới**, cộng ngoại lệ đã duyệt còn hiệu lực.
-- `A` (*actual effective access*): tập quyền đang có hiệu lực ở những hệ thống, phiên và cơ chế cấp quyền cần kiểm tra.
-- `G = D \ A`: những quyền cần cấp bổ sung.
-- `R = A \ D`: những quyền cần thu hồi.
+- `D` (*desired access*): the desired permission set based on the **new** role/relationship, plus active approved exceptions.
+- `A` (*actual effective access*): the permission set currently in effect across the systems, sessions, and granting mechanisms to be checked.
+- `G = D \ A`: permissions that need to be newly granted.
+- `R = A \ D`: permissions that need to be revoked.
 
-Mã giả minh họa:
+Illustrative pseudocode:
 
 ```text
 current = discover_effective_access(identity, connected_targets)
@@ -153,87 +153,87 @@ apply_grant(to_grant, only_when_approved_and_eligible())
 verify_effective_access_against_policy()
 ```
 
-Đây là **mã giả mang tính khái niệm**, không phải API thực của sản phẩm. Mức quyền hiệu lực có thể đến từ nhiều nguồn không thể quy ngay về một tập đơn giản: nhóm lồng nhau, deny policy, quyền động theo thuộc tính, vai trò ứng dụng, token hoặc ủy quyền.
+This is **conceptual pseudocode**, not an actual product API. Effective access levels can come from multiple sources that cannot be immediately reduced to a simple set: nested groups, deny policies, dynamic attribute-based permissions, application roles, tokens, or delegations.
 
-### 5.1. Bốn dạng quyết định với một entitlement
+### 5.1. Four Decision Types for an Entitlement
 
-| Quyền trước Mover | Quyền sau Mover | Quyết định |
+| Access Before Mover | Access After Mover | Decision |
 |---|---|---|
-| Có | Còn cần | **Giữ** và kiểm tra điều kiện tiếp tục |
-| Chưa có | Cần | **Cấp** sau khi đủ phê duyệt |
-| Có | Không còn cần | **Thu hồi** và xác minh |
-| Chưa có | Không cần | **Không cấp** |
+| Present | Still needed | **Keep** and verify continuing conditions |
+| Absent | Needed | **Grant** after sufficient approvals |
+| Present | No longer needed | **Revoke** and verify |
+| Absent | Not needed | **Do not grant** |
 
-Ngoài bốn trường hợp này còn có **đổi điều kiện quyền**: người dùng vẫn được xem báo cáo nhưng chỉ trong `department=FIN` hoặc `project=P2` thay cho phạm vi trước đó. Cần sửa policy/thuộc tính và kiểm tra dữ liệu họ thực sự có thể truy cập, không chỉ giữ nguyên nhãn role.
+Beyond these four cases, there is also **changing permission conditions**: the user may still view reports, but only in `department=FIN` or `project=P2` instead of the previous scope. Policies/attributes must be updated and the data they can actually access must be verified, rather than merely keeping the role label unchanged.
 
-### 5.2. Vì sao phải đối chiếu quyền hiệu lực?
+### 5.2. Why Reconcile Effective Access?
 
-Nếu ứng dụng có nhóm `project-viewer` và role `exporter` gán trực tiếp, việc loại người dùng khỏi nhóm có thể chỉ thu hồi quyền xem dự án, còn quyền xuất dữ liệu vẫn tồn tại. Bởi vậy Mover cần một **inventory quyền** đủ chi tiết để phát hiện các kênh cấp quyền ngoài danh sách nhóm chuẩn.
+If an application has a `project-viewer` group and a directly assigned `exporter` role, removing the user from the group may only revoke project viewing while data export remains active. Therefore, Mover requires a sufficiently granular **permission inventory** to detect grant channels outside standard group lists.
 
-Khi không thể đọc đầy đủ quyền ở ứng dụng, cần ghi rõ **mức độ quan sát được** và quy trình kiểm tra thủ công. Không thể kết luận “thu hồi hoàn tất” chỉ dựa trên cập nhật IdP thành công.
+When permissions in an application cannot be fully read, the **observability level** and a manual verification procedure must be clearly documented. "Revocation complete" cannot be concluded solely from a successful IdP update.
 
-## 6. Quy trình Mover từ sự kiện đến hoàn tất
+## 6. The Mover Workflow from Event to Completion
 
-### Bước 1 — Nhận và xác thực sự kiện thay đổi
+### Step 1 — Receive and Validate the Change Event
 
-Sự kiện đến từ HRIS, hệ thống dự án hoặc nguồn có thẩm quyền khác. IAM kiểm tra:
+The event arrives from the HRIS, project system, or another authoritative source. IAM checks:
 
-- Định danh nguồn và tính hợp lệ của thông điệp.
-- Worker ID, employment/assignment ID hoặc khóa liên kết ổn định.
-- Loại thay đổi, bản ghi cũ/mới và thời điểm hiệu lực.
-- Phiên bản hoặc cơ chế chống xử lý lặp.
-- Điều kiện quan hệ vẫn tồn tại, không bị hủy hoặc được thay bằng bản cập nhật khác.
+- Source identity and message validity.
+- Worker ID, employment/assignment ID, or a stable linking key.
+- Change type, old/new records, and effective timestamp.
+- Version or deduplication mechanism.
+- That the relationship condition still exists and has not been canceled or superseded by another update.
 
-Không sử dụng riêng email, tên hiển thị hoặc một claim do người dùng tự nhập để xác định nhân sự nào đang chuyển vai trò.
+Do not rely solely on email, display name, or a user-supplied claim to identify which personnel member is changing roles.
 
-### Bước 2 — Xác định tác động và phạm vi quyền
+### Step 2 — Determine Impact and Access Scope
 
-IAM giải quyết đúng danh tính, đối chiếu các assignment và tài khoản đang có. Danh mục hệ thống liên quan có thể gồm IdP, ứng dụng dự án cũ, ứng dụng mới, quyền quản trị, tài khoản local, quyền ủy quyền và credential độc lập.
+IAM resolves the correct identity and reconciles existing assignments and accounts. Relevant target systems may include the IdP, old project applications, new applications, administrative privileges, local accounts, delegation rights, and independent credentials.
 
-Một sự kiện `department_id` thay đổi có thể chỉ ảnh hưởng một số role; sự kiện `employment_type` hoặc `legal_entity` đổi có thể kéo theo nhiều điều kiện truy cập và ranh giới tenant hơn.
+A `department_id` change event may only affect a few roles; an `employment_type` or `legal_entity` change may entail broader access conditions and tenant boundaries.
 
-### Bước 3 — Tính quyền mục tiêu và kiểm tra xung đột
+### Step 3 — Compute Target Access and Check Conflicts
 
-IAM/IGA dùng RBAC, ABAC, quy tắc entitlement và các ngoại lệ còn hiệu lực để tính tập quyền mới. Quyền đặc biệt nhạy cảm hoặc role gây xung đột SoD phải được xử lý trước khi cấp.
+IAM/IGA uses RBAC, ABAC, entitlement rules, and active exceptions to calculate the new permission set. Especially sensitive permissions or roles that cause SoD conflicts must be addressed before granting.
 
-Ví dụ: người dùng tạo yêu cầu thanh toán có thể **không được tự phê duyệt** cùng một giao dịch. Nếu Mover khiến người đó có cả hai quyền, workflow phải từ chối tổ hợp không hợp lệ hoặc yêu cầu xử lý theo chính sách SoD.
+For example, a user who creates payment requests may **not self-approve** the same transaction. If Mover gives that person both permissions, the workflow must reject the invalid combination or require handling per SoD policy.
 
-### Bước 4 — Phê duyệt và lên lịch
+### Step 4 — Approve and Schedule
 
-Chủ sở hữu tài nguyên mới xác nhận các quyền cần cấp. Người quản lý cũ hoặc chủ sở hữu nhóm cũ có thể được thông báo để xác nhận bàn giao, tùy quy trình.
+The new resource owner confirms the permissions to be granted. The previous manager or previous group owner may be notified to confirm handover, depending on the workflow.
 
-Nên quy định rõ:
+It should be clearly specified:
 
-- Quyền nào bị **thu hồi ngay** và quyền nào thu hồi khi sự kiện có hiệu lực.
-- Có chấp nhận **quyền chồng lấn tạm thời** để bàn giao không.
-- Ngoại lệ chồng lấn do ai phê duyệt, giới hạn đến khi nào.
-- Có cần xác thực tăng cường hoặc xác minh lại danh tính đối với quyền rủi ro cao không.
+- Which permissions are **revoked immediately** and which are revoked when the event takes effect.
+- Whether **temporary overlapping access** is permitted for handover.
+- Who approves overlapping exceptions and until when they are bounded.
+- Whether step-up authentication or identity re-verification is needed for high-risk permissions.
 
-### Bước 5 — Thực hiện thay đổi ở IdP và các hệ thống đích
+### Step 5 — Execute Changes at the IdP and Target Systems
 
-Tùy chính sách và thứ tự phụ thuộc, workflow sẽ:
+Depending on policy and dependency order, the workflow will:
 
-1. Cập nhật thuộc tính phòng ban, vai trò, quản lý hoặc dự án tại nguồn đích.
-2. Thu hồi những quyền cũ không còn cần thiết.
-3. Cấp các quyền mới đã được phê duyệt.
-4. Chấm dứt hoặc làm mới phiên/token mang quyền cũ khi hệ thống hỗ trợ.
-5. Cập nhật tài khoản local, role ứng dụng, credential và các quyền đặc biệt khác.
-6. Theo dõi kết quả từng thao tác, không giấu lỗi cấp/thu hồi trong một trạng thái thành công tổng quát.
+1. Update department, role, manager, or project attributes at the target sources.
+2. Revoke old permissions that are no longer needed.
+3. Grant new approved permissions.
+4. Terminate or refresh sessions/tokens carrying old permissions where the system supports it.
+5. Update local accounts, application roles, credentials, and other special permissions.
+6. Track the result of each operation without hiding grant/revocation failures behind an aggregate success status.
 
-**Thứ tự cấp và thu hồi không cố định cho mọi tình huống.** Với quyền nhạy cảm hoặc SoD, có thể phải thu hồi quyền xung đột trước khi cấp quyền mới. Với công việc cần chuyển giao liên tục, có thể cho phép khoảng chồng lấn được phê duyệt và tự hết hạn. Không tự chọn “cấp trước, thu hồi sau” cho mọi trường hợp.
+**The order of grant and revocation is not fixed for all scenarios.** For sensitive permissions or SoD, conflicting permissions may need to be revoked before granting new ones. For work requiring continuous handover, an approved, self-expiring overlap window may be allowed. Do not default to "grant first, revoke later" for every case.
 
-### Bước 6 — Đối soát, ghi nhận kết quả và xử lý sai lệch
+### Step 6 — Reconcile, Record Results, and Handle Drift
 
-Sau khi thao tác hoàn tất, IAM đọc lại quyền thực tế tại các đích. Kết quả nên phân biệt:
+After operations finish, IAM reads back actual permissions at the targets. Results should distinguish:
 
-- `REQUESTED`: đã lên yêu cầu.
-- `APPROVED`: được phê duyệt nghiệp vụ.
-- `SENT`: đã gửi lệnh tới connector.
-- `APPLIED`: hệ thống đích báo đã áp dụng.
-- `VERIFIED`: trạng thái thực tế đã được xác nhận.
-- `FAILED` / `PARTIALLY_APPLIED`: có lỗi hoặc chỉ hoàn thành một phần.
+- `REQUESTED`: request has been created.
+- `APPROVED`: business-approved.
+- `SENT`: command sent to the connector.
+- `APPLIED`: target system reported the change was applied.
+- `VERIFIED`: actual state has been confirmed.
+- `FAILED` / `PARTIALLY_APPLIED`: error occurred or only partially completed.
 
-Các trạng thái trên chỉ là **ví dụ thiết kế workflow**. Việc ứng dụng trả `200 OK` hoặc một job thành công chưa chắc bảo đảm quyền đã hết hiệu lực ở mọi lớp; vẫn cần kiểm tra theo khả năng của đích.
+These states are only **workflow design examples**. An application returning `200 OK` or a job succeeding does not guarantee permissions have been invalidated across all layers; verification according to target capabilities is still required.
 
 ```mermaid
 sequenceDiagram
@@ -244,40 +244,40 @@ sequenceDiagram
     participant IdP as IdP
     participant App as Target Apps
     HR->>IAM: Worker role change + effective_at
-    IAM->>IAM: Resolve identity, tính D/A, SoD
-    IAM->>Owner: Xin duyệt quyền mới nhạy cảm
-    Owner-->>IAM: Phê duyệt hoặc từ chối
-    IAM->>IdP: Cập nhật thuộc tính và nhóm
-    IAM->>App: Thu hồi quyền cũ
-    IAM->>App: Cấp quyền mới được duyệt
-    IAM->>App: Thu hồi/làm mới phiên, token nếu cần
-    App-->>IAM: Kết quả thực thi
-    IAM->>App: Truy vấn quyền hiệu lực
-    App-->>IAM: Trạng thái thực tế
-    IAM->>IAM: Ghi VERIFIED hoặc mở ngoại lệ lỗi
+    IAM->>IAM: Resolve identity, compute D/A, SoD
+    IAM->>Owner: Request approval for sensitive new access
+    Owner-->>IAM: Approve or reject
+    IAM->>IdP: Update attributes and groups
+    IAM->>App: Revoke old permissions
+    IAM->>App: Grant approved new permissions
+    IAM->>App: Revoke/refresh sessions, tokens if needed
+    App-->>IAM: Execution result
+    IAM->>App: Query effective access
+    App-->>IAM: Actual state
+    IAM->>IAM: Record VERIFIED or open failure exception
 ```
 
-## 7. RBAC và ABAC khi người dùng chuyển vai trò
+## 7. RBAC and ABAC When Users Change Roles
 
-**RBAC (Role-Based Access Control)** ánh xạ role hoặc nhóm vào entitlement. **ABAC (Attribute-Based Access Control)** cho phép quyết định dựa trên thuộc tính người dùng, tài nguyên và ngữ cảnh.
+**RBAC (Role-Based Access Control)** maps roles or groups to entitlements. **ABAC (Attribute-Based Access Control)** allows decisions based on user, resource, and context attributes.
 
-### 7.1. Khi dùng RBAC
+### 7.1. When Using RBAC
 
-Ví dụ:
+Example:
 
-| Vai trò | Quyền nền có thể được cấp |
+| Role | Baseline Permissions That May Be Granted |
 |---|---|
-| `sales_analyst` | Xem báo cáo bán hàng tổng hợp |
-| `finance_analyst` | Xem báo cáo tài chính được phân công |
-| `finance_lead` | Xem báo cáo của nhóm, thực hiện quyền quản lý theo phê duyệt |
+| `sales_analyst` | View aggregated sales reports |
+| `finance_analyst` | View assigned financial reports |
+| `finance_lead` | View team reports, exercise approved management permissions |
 
-Khi chuyển `sales_analyst` sang `finance_analyst`, IAM không chỉ thêm `finance_analyst`; cần đánh giá và thu hồi quyền chỉ còn gắn với vai trò `sales_analyst`. Nếu có quyền chung thuộc nhiều role, thao tác không được vô tình thu hồi quyền vẫn còn căn cứ hợp lệ.
+When transitioning from `sales_analyst` to `finance_analyst`, IAM does not merely add `finance_analyst`; it must evaluate and revoke permissions tied solely to `sales_analyst`. If common permissions belong to multiple roles, the operation must not accidentally revoke permissions that still have a valid basis.
 
-**Một người có nhiều role hợp lệ** là điều có thể xảy ra, nhưng từng role phải gắn với nhiệm vụ, nguồn, owner và thời hạn phù hợp.
+**One person holding multiple valid roles** can happen, but each role must be tied to an appropriate duty, source, owner, and duration.
 
-### 7.2. Khi dùng ABAC
+### 7.2. When Using ABAC
 
-Ví dụ chính sách giả lập:
+Conceptual policy example:
 
 ```text
 allow(user, "read", report) when
@@ -287,88 +287,88 @@ allow(user, "read", report) when
     and report.classification != "restricted"
 ```
 
-Nếu `department_id` chuyển từ `SALES` sang `FIN`, ABAC có thể làm thay đổi quyền hiệu lực **mà không cần xóa tên role**. Nhưng hệ thống cần bảo đảm thuộc tính ở policy engine, trong token, cache và ứng dụng được cập nhật đúng lúc. **Claim trong access token đã phát hành không tự thay đổi** chỉ vì HRIS cập nhật phòng ban.
+If `department_id` changes from `SALES` to `FIN`, ABAC can alter effective access **without removing a role name**. However, the system must ensure attributes in the policy engine, tokens, caches, and applications are updated promptly. **Claims inside an already-issued access token do not change automatically** just because HRIS updates the department.
 
-### 7.3. Kết hợp role và thuộc tính
+### 7.3. Combining Roles and Attributes
 
-Một thiết kế phổ biến: RBAC cung cấp quyền thao tác cơ bản, còn ABAC giới hạn phạm vi đối tượng. Ví dụ role `report_reader` cho phép đọc báo cáo, nhưng policy chỉ cho đọc báo cáo thuộc dự án mà người dùng đang được phân công.
+A common design: RBAC provides basic action permissions, while ABAC limits the object scope. For example, the `report_reader` role allows reading reports, but policy restricts reading to reports belonging to projects the user is currently assigned to.
 
-Khi Mover, cả **role** và **phạm vi dữ liệu** đều cần được đánh giá lại; nếu chỉ đổi role mà giữ mọi project ID cũ, người dùng vẫn có thể tiếp cận dữ liệu không còn phục vụ công việc.
+During Mover, both the **role** and the **data scope** need re-evaluation; if only the role changes while all old project IDs remain, the user may still access data that no longer serves their work.
 
-## 8. Thời điểm hiệu lực, quyền chồng lấn và bàn giao
+## 8. Effective Timing, Overlapping Access, and Handover
 
-Sự kiện Mover có thể được biết trước, có hiệu lực ngay hoặc được sửa hồi tố. Thiết kế thời gian là yếu tố quan trọng để giảm sai quyền.
+A Mover event may be known in advance, take effect immediately, or be corrected retroactively. Time design is a crucial factor in reducing incorrect permissions.
 
-### 8.1. Chuyển vai trò trong tương lai
+### 8.1. Future-Dated Role Transfers
 
-Nếu HR ghi nhận ngày 23/11 rằng nhân viên sẽ chuyển ngày 01/12:
+If HR records on 23/11 that an employee will transfer on 01/12:
 
-- IAM có thể **lập kế hoạch** và xin phê duyệt quyền mới từ trước.
-- Việc tạo tài khoản hoặc cấu hình trước phải tách khỏi quyền **thực sự có hiệu lực**.
-- Đúng mốc theo chính sách, hệ thống thực hiện cấp/thu hồi và kiểm tra lại.
-- Nếu HR hủy hoặc dời ngày chuyển, lịch chưa thực hiện và quyền đã chuẩn bị phải được xử lý tương ứng.
+- IAM can **plan** and request approvals for new permissions ahead of time.
+- Pre-creating accounts or pre-configuring must be separated from permissions **actually taking effect**.
+- At the policy-defined milestone, the system executes grants/revocations and re-verifies.
+- If HR cancels or postpones the transfer date, unexecuted schedules and prepared permissions must be handled accordingly.
 
-### 8.2. Bàn giao cần quyền chồng lấn
+### 8.2. Handover Requiring Overlapping Access
 
-Một nhân viên có thể cần xem dữ liệu cả nhóm cũ và nhóm mới để bàn giao. Nếu tổ chức cho phép:
+An employee may need to view data from both the old and new teams for handover. If the organization permits this:
 
-- Ghi rõ **lý do, phạm vi tài nguyên và người phê duyệt**.
-- Đặt **ngày/giờ kết thúc** quyền chồng lấn.
-- Không giữ các quyền đặc biệt nhạy cảm hoặc xung đột SoD nếu chính sách cấm.
-- Tự động thu hồi khi hết hạn và đối soát kết quả.
+- Clearly record the **reason, resource scope, and approver**.
+- Set an **end date/time** for the overlapping access.
+- Do not retain highly sensitive permissions or SoD conflicts if prohibited by policy.
+- Automatically revoke upon expiration and reconcile the result.
 
-**Quyền chồng lấn có căn cứ** khác với quyền tồn dư không được quản lý. Rủi ro xuất hiện khi không có hạn và không biết ai chịu trách nhiệm.
+**Justified overlapping access** differs from unmanaged residual access. Risk arises when there is no expiration and no clear accountability.
 
-### 8.3. Chuyển vai trò khẩn cấp hoặc hồi tố
+### 8.3. Emergency or Retroactive Transfers
 
-Nếu người dùng bị điều chuyển khỏi nhiệm vụ nhạy cảm ngay lập tức, IAM có thể cần thu hồi quyền trước mọi bước bàn giao. Nếu HR sửa ngày hiệu lực trong quá khứ, không nên đơn giản phát lại mọi sự kiện theo thứ tự đến; cần tính **trạng thái hiện hành có thẩm quyền**, xác định các quyền đáng lẽ đã thu hồi và mở đánh giá nếu có giai đoạn truy cập quá quyền.
+If a user is immediately reassigned away from sensitive duties, IAM may need to revoke permissions ahead of any handover steps. If HR corrects an effective date in the past, the system should not simply replay all events in arrival order; it should compute the **current authoritative state**, identify permissions that should already have been revoked, and open a review if a period of excessive access occurred.
 
-## 9. IdP, SSO, SCIM và quyền vẫn tồn tại sau Mover
+## 9. IdP, SSO, SCIM, and Access That Persists After Mover
 
-IdP và các ứng dụng có thể lưu nhiều bản sao thuộc tính/nhóm. Thay đổi nguồn không nhất thiết lan truyền ngay lập tức.
+The IdP and applications may store multiple copies of attributes/groups. Source changes do not necessarily propagate instantaneously.
 
-| Lớp | Mover thường thực hiện | Rủi ro nếu bỏ sót |
+| Layer | What Mover Typically Performs | Risk If Missed |
 |---|---|---|
-| **HRIS / nguồn dự án** | Cập nhật vai trò, dự án, ngày hiệu lực | IAM tính theo dữ liệu cũ |
-| **IdP / directory** | Cập nhật thuộc tính và nhóm | SSO tiếp tục phát hành claim cũ hoặc sai |
-| **SSO / federation** | Chuyển thông tin xác thực/claim khi đăng nhập | Phiên đã có và token cũ có thể chưa cập nhật |
-| **SCIM / provisioning** | Cập nhật người dùng, nhóm ở SaaS | App có role nội bộ không theo SCIM |
-| **Ứng dụng nghiệp vụ** | Thu hồi/cấp entitlement, quyền local và ủy quyền | Trực tiếp cấp quyền vẫn tồn tại |
-| **VPN / SSH / API** | Kiểm tra quyền truy cập kỹ thuật và credential | Credential độc lập tiếp tục truy cập |
-| **IGA / audit** | Phê duyệt, lưu nguyên nhân thay đổi và đối soát | Không biết vì sao quyền còn hoặc đã mất |
+| **HRIS / project source** | Updates role, project, effective date | IAM computes from stale data |
+| **IdP / directory** | Updates attributes and groups | SSO continues issuing old or incorrect claims |
+| **SSO / federation** | Passes authentication/claims at sign-in | Existing sessions and old tokens may remain un-updated |
+| **SCIM / provisioning** | Updates users, groups in SaaS | Apps have internal roles not governed by SCIM |
+| **Business applications** | Revokes/grants entitlements, local permissions, delegations | Directly granted permissions remain active |
+| **VPN / SSH / API** | Checks technical access and credentials | Independent credentials continue granting access |
+| **IGA / audit** | Approves, stores change rationale, reconciles | Unknown why permissions remain or disappeared |
 
-**Chặn đăng nhập mới hoặc đổi claim tại IdP chưa chắc thu hồi phiên đang hoạt động.** Ứng dụng có thể giữ cookie phiên riêng; refresh token và access token có vòng đời, cách thu hồi khác nhau. Cần quản lý TTL, cơ chế logout/revocation/introspection nếu hệ thống hỗ trợ và chính sách đối với quyền khẩn cấp.
+**Blocking new logins or changing claims at the IdP does not guarantee active sessions are revoked.** Applications may maintain separate session cookies; refresh tokens and access tokens have different lifecycles and revocation mechanisms. It is necessary to manage TTLs, logout/revocation/introspection mechanisms if supported by the system, and policies for emergency access.
 
-Đối với một ứng dụng sử dụng **federated identity**, IdP bên ngoài có thể cập nhật vai trò nhưng ứng dụng vẫn chịu trách nhiệm kiểm tra quyền đối với dữ liệu của chính mình. Việc nhận claim nhóm từ đối tác phải có quy tắc mapping và giới hạn tin cậy, không tự động cho bên ngoài cấp quyền quản trị ứng dụng.
+For an application using **federated identity**, an external IdP may update roles, yet the application remains responsible for checking permissions against its own data. Receiving group claims from partners must have mapping rules and trust boundaries, never automatically letting an external party grant application admin rights.
 
-## 10. Quyền trực tiếp, ngoại lệ và tách nhiệm vụ (SoD)
+## 10. Direct Permissions, Exceptions, and Separation of Duties (SoD)
 
-Những quyền khó phát hiện nhất khi Mover thường không nằm trong cấu hình role tiêu chuẩn:
+The hardest permissions to detect during Mover are often outside standard role configurations:
 
-- Quyền gán trực tiếp cho người dùng bởi quản trị viên ứng dụng.
-- Ngoại lệ được phê duyệt từ dự án cũ nhưng không có ngày kết thúc.
-- Vai trò tạm thời dùng khi xử lý sự cố và chưa thu hồi.
-- Quyền ủy quyền phê duyệt thay người khác.
-- Role quản trị được cấp qua một tài khoản đặc quyền riêng.
-- Quyền sử dụng hệ thống phụ hoặc tenant mà nguồn HRIS không ánh xạ trực tiếp.
+- Permissions assigned directly to the user by an application administrator.
+- Exceptions approved for an old project without an end date.
+- Temporary roles used during incident response that were never revoked.
+- Delegation permissions to approve on behalf of others.
+- Administrative roles granted through a separate privileged account.
+- Access to auxiliary systems or tenants not directly mapped by the HRIS source.
 
-Nên lưu mỗi quyền đáng chú ý cùng **nguồn cấp**, **lý do nghiệp vụ**, **owner**, **người phê duyệt**, **thời hạn** và **điều kiện thu hồi**.
+Each notable permission should be recorded with its **granting source**, **business justification**, **owner**, **approver**, **expiration**, and **revocation condition**.
 
-### 10.1. SoD khi đổi vai trò
+### 10.1. SoD During Role Changes
 
-Ví dụ, một nhân viên trước đây được **tạo yêu cầu thanh toán**. Sau Mover, vai trò mới cho phép **phê duyệt thanh toán**. Nếu người đó giữ cả hai quyền với cùng phạm vi giao dịch, có thể vi phạm chính sách phân tách nhiệm vụ.
+For example, an employee previously had permission to **create payment requests**. After Mover, the new role allows **approving payments**. If that person retains both permissions for the same transaction scope, it may violate separation of duties policy.
 
-Workflow cần kiểm tra tổ hợp quyền **trước khi cấp mới**. Tùy policy, có thể thu hồi quyền tạo yêu cầu trước, hạn chế phạm vi phê duyệt hoặc chuyển xử lý ngoại lệ với kiểm soát bù trừ được chấp thuận.
+The workflow must check permission combinations **before granting new ones**. Depending on policy, it may revoke the request-creation permission first, restrict approval scope, or route for exception handling with approved compensating controls.
 
 ### 10.2. Privileged Access Management (PAM)
 
-Đối với quyền quản trị sản xuất hoặc hạ tầng, nên ưu tiên **quyền có thời hạn** và cơ chế cấp khi cần (*Just-in-Time privileged access*) thay vì quyền thường trực. Khi Mover sang vai trò không còn cần quản trị, phải thu hồi role đặc quyền, kiểm tra tài khoản chuyên biệt, session và credential, đồng thời xác minh đích.
+For production or infrastructure administrative permissions, **time-bound permissions** and on-demand provisioning (*Just-in-Time privileged access*) should be preferred over standing privileges. When moving to a role that no longer requires administration, privileged roles, dedicated accounts, sessions, and credentials must be revoked and verified at the target.
 
-Việc Mover được xử lý ở tài khoản người dùng thông thường **không tự động cập nhật** mọi tài khoản đặc quyền thứ cấp nếu chúng chưa được liên kết đúng danh tính.
+Processing Mover on a regular user account **does not automatically update** all secondary privileged accounts if they are not properly linked to the identity.
 
-## 11. Ví dụ sự kiện Mover và cách tính thay đổi
+## 11. Example Mover Event and Delta Calculation
 
-Giả sử một hệ thống HRIS ghi nhận nhân viên `W-4119` chuyển từ Sales sang Finance.
+Suppose an HRIS records employee `W-4119` transferring from Sales to Finance.
 
 ```json
 {
@@ -396,171 +396,171 @@ Giả sử một hệ thống HRIS ghi nhận nhân viên `W-4119` chuyển từ
 }
 ```
 
-Đây chỉ là **schema minh họa**. Trong hệ thống thật, có thể chỉ nhận tín hiệu “worker changed” rồi phải truy vấn snapshot mới tại nguồn có thẩm quyền. Mọi event phải được xác thực, khử trùng lặp và xử lý theo phiên bản/thời điểm có hiệu lực.
+This is only an **illustrative schema**. In a real system, you might only receive a "worker changed" signal and then query the latest snapshot from the authoritative source. Every event must be authenticated, deduplicated, and processed according to version/effective time.
 
-Tập entitlement tại ứng dụng trước và sau có thể là:
+Application entitlements before and after might be:
 
-| Entitlement | Trước Mover | Sau Mover | Thực thi |
+| Entitlement | Before Mover | After Mover | Execution |
 |---|---|---|---|
-| `employee_portal.login` | Có | Có | Giữ |
-| `sales.report.read` | Có | Không | Thu hồi |
-| `sales.customer_export` | Có, ngoại lệ đến 30/11 | Không | Thu hồi và kiểm tra token liên quan |
-| `finance.report.read` | Không | Có nếu chính sách cho phép | Cấp |
-| `finance.payment_approve` | Không | Chưa được phê duyệt | Không cấp |
-| `project_p1.read` | Có | Chỉ khi assignment P1 còn hợp lệ | Kiểm tra điều kiện dự án |
-| `mfa_required` | Có | Có | Giữ hoặc tăng chính sách theo rủi ro |
+| `employee_portal.login` | Present | Present | Keep |
+| `sales.report.read` | Present | Absent | Revoke |
+| `sales.customer_export` | Present, exception until 30/11 | Absent | Revoke and check related tokens |
+| `finance.report.read` | Absent | Present if policy allows | Grant |
+| `finance.payment_approve` | Absent | Not yet approved | Do not grant |
+| `project_p1.read` | Present | Only if P1 assignment remains valid | Check project conditions |
+| `mfa_required` | Present | Present | Keep or strengthen policy per risk |
 
-Các thay đổi trong bảng phải được **kiểm tra với nguồn quyền thực tế**. Một quyền `sales.customer_export` đã bị gỡ ở nhóm IdP nhưng còn trong ứng dụng hoặc token API là kết quả Mover **chưa hoàn tất**.
+Changes in the table must be **verified against the actual permission source**. A `sales.customer_export` permission removed from an IdP group that remains in the application or an API token represents an **incomplete** Mover result.
 
-## 12. Ví dụ xuyên suốt: chuyển vai trò qua ba giai đoạn
+## 12. End-to-End Example: Role Transition Across Three Stages
 
-Giả sử **Mai** là nhân viên làm phân tích bán hàng, chuẩn bị chuyển sang Tài chính rồi được đề bạt làm trưởng nhóm.
+Suppose **Mai** is a Sales Analyst preparing to move to Finance and later promoted to Team Lead.
 
-### Giai đoạn 1 — Trước khi chuyển
+### Stage 1 — Before the Transfer
 
-Mai có quyền đọc báo cáo bán hàng, quyền xem dự án khách hàng A và quyền nền của nhân viên. Tất cả có nguồn gốc từ vai trò Sales và một quyền dự án có hạn. HRIS ghi nhận quyết định chuyển sang Tài chính có hiệu lực ngày 01/12/2026.
+Mai has permission to read sales reports, access Customer A's project, and baseline employee access. All originate from the Sales role and a time-bound project permission. HRIS records the transfer to Finance effective 01/12/2026.
 
-IAM đối soát danh sách quyền hiện có, phát hiện một quyền xuất dữ liệu khách hàng đã được cấp trực tiếp nhưng không thấy ngày hết hạn. Quyền này được đưa vào danh sách cần xử lý cùng nhóm Sales.
+IAM reconciles the current permission list and discovers a customer data export permission granted directly without an expiration date. This permission is added to the cleanup list alongside the Sales group.
 
-### Giai đoạn 2 — Chuyển sang Tài chính
+### Stage 2 — Transfer to Finance
 
-Quản lý và chủ sở hữu dữ liệu phê duyệt quyền đọc báo cáo tài chính. IAM:
+The manager and data owner approve financial report read access. IAM:
 
-1. Chuẩn bị kế hoạch thay đổi và kiểm tra SoD.
-2. Thu hồi quyền Sales không còn cần thiết, gồm ngoại lệ xuất dữ liệu.
-3. Cập nhật thuộc tính phòng ban và nhóm trong IdP.
-4. Provision role Finance được duyệt qua connector hoặc API ứng dụng.
-5. Kiểm tra token/phiên cũ và quyền local liên quan đến tài nguyên Sales.
-6. Đối soát quyền hiệu lực và ghi lại trạng thái từng hệ thống.
+1. Prepares the change plan and checks SoD.
+2. Revokes Sales permissions no longer needed, including the data export exception.
+3. Updates department and group attributes in the IdP.
+4. Provisions the approved Finance role via connector or application API.
+5. Checks old tokens/sessions and local permissions related to Sales resources.
+6. Reconciles effective access and records status for each system.
 
-Nếu Mai cần quyền xem dự án khách hàng A thêm hai ngày để bàn giao, IAM chỉ giữ quyền này nếu có ngoại lệ được duyệt và tự hết hạn.
+If Mai needs access to Customer A's project for two extra days for handover, IAM retains this permission only with an approved, self-expiring exception.
 
-### Giai đoạn 3 — Thăng chức
+### Stage 3 — Promotion
 
-Sau sáu tháng, Mai trở thành trưởng nhóm Tài chính. HRIS phát Mover mới. IAM đánh giá quyền `finance_lead`, đặc biệt quyền phê duyệt giao dịch. Nếu role mới xung đột với quyền tạo thanh toán mà Mai đang có, workflow phải giải quyết xung đột **trước khi cấp quyền phê duyệt**.
+Six months later, Mai becomes Finance Team Lead. HRIS emits a new Mover event. IAM evaluates `finance_lead` permissions, especially transaction approval rights. If the new role conflicts with payment creation permissions Mai currently holds, the workflow must resolve the conflict **before granting approval permissions**.
 
-Ví dụ này cho thấy **Mover là hoạt động lặp lại**. Nếu lần chuyển thứ nhất còn để sót quyền Sales, lần thăng chức thứ hai có thể làm tổ hợp quyền rủi ro hơn rất nhiều.
+This example shows that **Mover is a recurring activity**. If the first transfer left behind Sales permissions, the second promotion could produce a far riskier permission combination.
 
-## 13. Các tình huống đặc biệt của Mover
+## 13. Special Mover Scenarios
 
-### 13.1. Một người có nhiều assignment hợp lệ
+### 13.1. One Person with Multiple Valid Assignments
 
-Một cá nhân có thể vừa quản lý dự án A vừa tham gia dự án B. Kết thúc A không đồng nghĩa toàn bộ danh tính không còn hợp lệ. Quyền cần được liên kết với **assignment hoặc quan hệ cụ thể**; chỉ thu hồi các entitlement không còn bất kỳ căn cứ hợp lệ nào.
+An individual may simultaneously manage Project A and participate in Project B. Ending A does not mean the entire identity is invalid. Permissions should be linked to **specific assignments or relationships**; only revoke entitlements that no longer have any valid basis.
 
-### 13.2. Nhà thầu chuyển dự án hoặc đổi sponsor
+### 13.2. Contractor Switching Projects or Changing Sponsors
 
-Nguồn Mover có thể là **Vendor Management System (VMS)** hoặc hệ thống dự án, không phải HRIS. Cần cập nhật sponsor, hợp đồng, tenant và quyền theo dự án. Đặc biệt tránh để tài khoản đối tác giữ quyền trên dự án cũ chỉ vì IdP đối tác còn xác thực được tài khoản đó.
+The Mover source may be a **Vendor Management System (VMS)** or project system rather than HRIS. Sponsor, contract, tenant, and project-scoped permissions must be updated. Specifically avoid letting a partner account retain access to an old project simply because the partner IdP still authenticates that account.
 
-### 13.3. Chuyển pháp nhân hoặc thay đổi IdP
+### 13.3. Legal Entity Transfer or IdP Change
 
-Một người chuyển giữa hai công ty con có thể cần ứng dụng, tenant hoặc IdP khác. IAM phải **xác minh liên kết danh tính**, chuyển quyền cần thiết và thu hồi quyền ở miền cũ. Không tự gộp tài khoản chỉ vì email trùng; nên dùng khóa/quan hệ danh tính ổn định và quy trình liên kết có kiểm soát.
+Someone moving between two subsidiaries may require a different application, tenant, or IdP. IAM must **verify identity linkage**, transfer necessary permissions, and revoke permissions in the old domain. Do not automatically merge accounts based on matching email alone; use stable identity keys/relationships and a controlled linking workflow.
 
-### 13.4. Thay đổi hàng loạt sau tái cấu trúc
+### 13.4. Bulk Changes After Restructuring
 
-Khi tổ chức gộp phòng ban và đổi mã tổ chức, một rule mapping có thể ảnh hưởng hàng nghìn danh tính. Cần xác định phạm vi, ước lượng quyền cấp/thu hồi, kiểm tra chính sách trước khi áp dụng, triển khai theo đợt nếu phù hợp và sẵn sàng khắc phục sai lệch.
+When an organization merges departments and changes organization codes, a single mapping rule can affect thousands of identities. It is necessary to determine scope, estimate grants/revocations, validate policies before applying, roll out in batches if appropriate, and be ready to remediate drift.
 
-### 13.5. Tạm nghỉ hoặc đình chỉ
+### 13.5. Leave of Absence or Suspension
 
-Một người vẫn có quan hệ lao động nhưng không được phép truy cập trong một thời gian. Đây có thể được xử lý như một biến thể Mover hoặc luồng trạng thái riêng; cần tách **tạm khóa**, **kết thúc hợp đồng** và **quay lại làm việc**. Không tự khôi phục quyền đặc biệt nhạy cảm nếu chưa kiểm tra điều kiện hiện tại.
+A person still has an employment relationship but is not permitted access for a period of time. This can be handled as a Mover variant or a separate state flow; distinguish **temporary lock**, **contract termination**, and **return to work**. Do not automatically restore highly sensitive privileges without checking current conditions.
 
-### 13.6. Thay đổi người sở hữu service account
+### 13.6. Changing a Service Account Owner
 
-Khi chủ sở hữu một **service account**, bot hoặc workload identity chuyển nhóm, tài khoản dịch vụ có thể vẫn cần tiếp tục chạy. IAM phải kích hoạt **chuyển quyền sở hữu**, rà soát quyền, credential, repository và môi trường vận hành liên quan; có thể yêu cầu luân chuyển khóa hoặc thay người phê duyệt.
+When the owner of a **service account**, bot, or workload identity changes teams, the service account may still need to keep running. IAM must trigger an **ownership transfer**, review associated permissions, credentials, repositories, and operating environments; key rotation or approver replacement may be required.
 
-Không tự động xóa workload quan trọng chỉ vì nhân viên sở hữu chuyển vai trò. Đồng thời không được giữ vô thời hạn tài khoản dịch vụ không có owner hợp lệ. Vòng đời workload phải dựa trên service catalog, CMDB hoặc nguồn kỹ thuật có thẩm quyền.
+Do not automatically delete a critical workload simply because the owning employee changes roles. At the same time, do not keep a service account indefinitely without a valid owner. Workload lifecycles must rely on a service catalog, CMDB, or authoritative technical source.
 
-## 14. Vận hành chịu lỗi và xử lý trạng thái không nhất quán
+## 14. Fault-Tolerant Operations and Handling Inconsistent States
 
-### 14.1. Sự kiện bị lặp hoặc đến sai thứ tự
+### 14.1. Duplicate or Out-of-Order Events
 
-Webhook HRIS có thể gửi cùng `event_id` nhiều lần hoặc sự kiện phiên bản cũ sau khi bản mới đã áp dụng. Workflow cần:
+HRIS webhooks may send the same `event_id` multiple times or deliver an older record version after a newer one has already been applied. The workflow needs to:
 
-- Lưu event ID và phiên bản bản ghi để **idempotent**.
-- Đối chiếu snapshot hiện hành nếu sự kiện không đủ thông tin hoặc có nghi vấn cũ.
-- Không cấp/thu hồi dựa trên sự kiện lỗi thời chưa đối soát.
-- Phát hiện quyết định HR bị hủy hoặc đổi thời điểm hiệu lực.
-- Ghi lịch sử các lần tính tập quyền và policy version.
+- Store event IDs and record versions for **idempotency**.
+- Check the current snapshot if the event lacks sufficient information or is suspected of being stale.
+- Not grant/revoke based on stale, unreconciled events.
+- Detect canceled HR decisions or changed effective times.
+- Record history of permission calculations and policy versions.
 
-Một thao tác thu hồi được retry phải an toàn khi quyền đó đã bị thu hồi; retry cấp quyền không được tạo nhiều tài khoản hoặc grant trùng nhau.
+A retried revocation operation must be safe if the permission has already been revoked; retrying a grant must not create duplicate accounts or duplicate grants.
 
-### 14.2. Chỉ một phần ứng dụng cập nhật thành công
+### 14.2. Only Some Applications Update Successfully
 
-Nếu IdP cập nhật thành công nhưng một SaaS trả lỗi khi xóa role cũ, Mover vẫn còn **quyền tồn dư**. IAM nên lưu kết quả riêng từng đích và xử lý retry theo chính sách. Quyền rủi ro cao hoặc quyền bị cấm theo SoD cần được ưu tiên, có thể áp dụng biện pháp kiểm soát bổ sung theo năng lực hệ thống.
+If the IdP updates successfully but a SaaS app returns an error when removing an old role, Mover still leaves **residual access**. IAM should store per-target results and handle retries per policy. High-risk permissions or SoD-prohibited permissions should be prioritized, applying compensating controls according to system capabilities.
 
-Không nên tự chuyển cả workflow thành `COMPLETED` khi chỉ có những bước ít quan trọng được cập nhật thành công.
+Do not transition the entire workflow to `COMPLETED` when only less critical steps succeeded.
 
-### 14.3. Compensating action và rollback
+### 14.3. Compensating Actions and Rollback
 
-Nếu quyền mới không thể được cấp đúng hạn, tổ chức có thể có quy trình hỗ trợ tạm thời. Nhưng **không mặc nhiên khôi phục quyền cũ đã bị thu hồi** vì điều đó có thể trái chính sách an ninh hoặc tạo xung đột SoD. Mọi biện pháp khắc phục phải dựa trên căn cứ nghiệp vụ và rủi ro hiện tại, có phê duyệt và thời hạn.
+If new permissions cannot be granted on time, the organization may have temporary support procedures. However, **do not automatically restore revoked old permissions**, as doing so may violate security policy or create SoD conflicts. Any remediation must be based on current business justification and risk, with approval and a time limit.
 
-### 14.4. Đối soát định kỳ
+### 14.4. Periodic Reconciliation
 
-Event-driven workflow giúp phản ứng nhanh nhưng không bảo đảm mọi sự kiện được nhận. **Reconciliation** định kỳ so sánh HRIS/assignment, tập quyền mong muốn với trạng thái thực tế ở IdP và ứng dụng; nó phát hiện tài khoản mồ côi, nhóm cũ, ngoại lệ quá hạn và sự sai khác từ thao tác quản trị thủ công.
+Event-driven workflows enable fast reactions but do not guarantee every event is received. Periodic **reconciliation** compares HRIS/assignments and desired access against actual states in the IdP and applications; it detects orphaned accounts, stale groups, expired exceptions, and drift from manual administrative changes.
 
-## 15. Bằng chứng kiểm toán và chỉ số đánh giá Mover
+## 15. Audit Evidence and Mover Metrics
 
-Một bản ghi Mover tốt cho phép giải thích **vì sao quyền thay đổi, ai đã duyệt, thao tác gì được thực thi và đã xác minh được chưa**.
+A solid Mover record makes it possible to explain **why access changed, who approved it, what actions were executed, and whether they were verified**.
 
-| Nhóm bằng chứng | Trường ví dụ | Ý nghĩa |
+| Evidence Group | Example Fields | Meaning |
 |---|---|---|
-| Danh tính | `identity_id`, `worker_id`, `employment_id` | Xác định đúng chủ thể và quan hệ |
-| Sự kiện nguồn | `event_id`, `source_system`, `record_version` | Truy nguồn và chống xử lý lặp |
-| Thời gian | `occurred_at`, `effective_at`, `executed_at`, `verified_at` | Đo độ trễ và thời điểm quyền thực sự thay đổi |
-| Quyền | `desired_entitlements`, `observed_entitlements` | So sánh quyền mong muốn và thực tế |
-| Phê duyệt | `request_id`, `approver`, `justification`, `valid_until` | Lưu căn cứ cấp quyền và ngoại lệ |
-| Policy | `role_mapping_version`, `sod_check_result` | Giải thích logic áp dụng |
-| Thực thi | `target_system`, `operation_id`, `result` | Theo dõi thay đổi theo hệ thống |
-| Ngoại lệ | `failure_reason`, `owner`, `remediation_status` | Quản lý lỗi, không để sót quyền tồn dư |
+| Identity | `identity_id`, `worker_id`, `employment_id` | Identifies the correct subject and relationship |
+| Source event | `event_id`, `source_system`, `record_version` | Traces source and prevents duplicate processing |
+| Timestamps | `occurred_at`, `effective_at`, `executed_at`, `verified_at` | Measures latency and when permissions actually changed |
+| Access | `desired_entitlements`, `observed_entitlements` | Compares desired vs. actual permissions |
+| Approval | `request_id`, `approver`, `justification`, `valid_until` | Records basis for grants and exceptions |
+| Policy | `role_mapping_version`, `sod_check_result` | Explains the applied logic |
+| Execution | `target_system`, `operation_id`, `result` | Tracks changes per system |
+| Exceptions | `failure_reason`, `owner`, `remediation_status` | Manages errors so residual access is not missed |
 
-Không cần đưa access token đầy đủ, bí mật xác thực hoặc hồ sơ HR nhạy cảm vào log để có thể kiểm toán. Nên lưu metadata và tham chiếu an toàn đủ phục vụ điều tra.
+Full access tokens, authentication secrets, or sensitive HR records do not need to be placed in logs for auditability. Store sufficient metadata and secure references to support investigations.
 
-### 15.1. Chỉ số vận hành
+### 15.1. Operational Metrics
 
-- **Mover completion time:** từ thời điểm thay đổi có hiệu lực đến khi tập quyền được xác minh khớp.
-- **Revocation latency:** độ trễ thu hồi quyền cũ ở các hệ thống đích, đặc biệt quyền nhạy cảm.
-- **Residual access count/rate:** số quyền không còn căn cứ hợp lệ nhưng vẫn có hiệu lực.
-- **Exception expiry compliance:** tỷ lệ quyền chồng lấn/ngoại lệ được thu hồi đúng hạn.
-- **SoD conflict rate:** số lần thay đổi vai trò tạo xung đột cần xử lý.
-- **Reconciliation coverage:** tỷ lệ ứng dụng có thể đối soát quyền hiệu lực.
-- **Provisioning failure rate:** các thao tác cấp hoặc thu hồi lỗi, bị chậm hoặc cần xử lý thủ công.
-- **Orphan and privileged account findings:** tài khoản thiếu owner hoặc đặc quyền còn gắn với nhiệm vụ cũ.
+- **Mover completion time:** from when the change takes effect until the permission set is verified to match.
+- **Revocation latency:** delay in revoking old permissions across target systems, especially sensitive permissions.
+- **Residual access count/rate:** number of permissions lacking a valid basis that remain effective.
+- **Exception expiry compliance:** percentage of overlapping/exception permissions revoked on time.
+- **SoD conflict rate:** number of role changes creating conflicts requiring resolution.
+- **Reconciliation coverage:** percentage of applications whose effective access can be reconciled.
+- **Provisioning failure rate:** grant or revocation operations that failed, were delayed, or required manual handling.
+- **Orphan and privileged account findings:** accounts lacking owners or privileges still tied to old duties.
 
-SLA cụ thể phải dựa trên mức nhạy cảm, nghiệp vụ và quy định của tổ chức. Quyền quản trị sản xuất thường cần phản ứng nhanh hơn quyền đọc dữ liệu công khai.
+Specific SLAs must be based on sensitivity, business needs, and organizational regulations. Production administrative privileges generally require faster response than public data read access.
 
-## 16. Kiểm thử những tình huống Mover điển hình
+## 16. Testing Typical Mover Scenarios
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test Scenario | Expected Outcome |
 |---|---|
-| Nhân viên chuyển Sales → Finance | Thu hồi quyền Sales không cần thiết; cấp Finance đã được duyệt |
-| Một quyền chung thuộc hai role hợp lệ | Giữ quyền nếu vẫn có căn cứ hợp lệ |
-| Mover sang role xung đột SoD | Không cấp tổ hợp quyền bị cấm |
-| Sự kiện có hiệu lực trong tương lai | Chuẩn bị trước nhưng thi hành theo thời điểm chính sách |
-| HR hủy hoặc dời ngày chuyển | Cập nhật lịch, không áp dụng thay đổi cũ sai thời điểm |
-| Quyền bàn giao được duyệt hai ngày | Quyền chồng lấn có hạn và tự thu hồi đúng hạn |
-| Một người có hai assignment | Chỉ thu hồi quyền không còn bất kỳ nguồn hợp lệ nào |
-| Quyền gán trực tiếp tại ứng dụng | Được phát hiện và thu hồi nếu không còn căn cứ |
-| Token hoặc phiên cũ mang quyền Sales | Xử lý theo cơ chế hỗ trợ và kiểm tra rủi ro tồn dư |
-| SCIM báo thành công nhưng role trong ứng dụng vẫn còn | Không đánh dấu VERIFIED; ghi sai lệch |
-| Sự kiện Mover đến lặp | Không tạo grant, tài khoản hoặc tác vụ trùng |
-| Sự kiện phiên bản cũ đến sau | Không ghi đè trạng thái mới bằng dữ liệu cũ |
-| Chuyển sponsor của contractor | Cập nhật quyền/owner và giới hạn truy cập theo hợp đồng |
-| Owner của service account chuyển nhóm | Yêu cầu bàn giao và rà soát credential/quyền workload |
-| Không có dữ liệu quyền của hệ thống cũ | Ghi rõ chưa xác minh, chuyển xử lý thay vì tuyên bố thành công |
-| Mover khẩn cấp khỏi vai trò nhạy cảm | Ưu tiên thu hồi theo SLA và xác minh mọi đường truy cập |
+| Employee transfers Sales → Finance | Unnecessary Sales access revoked; approved Finance access granted |
+| Common permission belongs to two valid roles | Retained if a valid basis remains |
+| Mover to a role with an SoD conflict | Prohibited permission combination is not granted |
+| Future-dated effective event | Prepared ahead of time but enforced at policy timing |
+| HR cancels or postpones transfer date | Schedule updated; stale change is not applied at wrong time |
+| Handover permission approved for two days | Time-bound overlap granted and auto-revoked on time |
+| One person holds two assignments | Only permissions with no remaining valid source are revoked |
+| Direct application-assigned permission | Detected and revoked if no longer justified |
+| Old token or session carrying Sales permissions | Handled via supported mechanisms and checked for residual risk |
+| SCIM reports success but app role remains | Not marked VERIFIED; drift recorded |
+| Duplicate Mover event arrives | Does not create duplicate grants, accounts, or tasks |
+| Older-version event arrives later | Does not overwrite newer state with old data |
+| Contractor sponsor changes | Permissions/owner updated and access bounded by contract |
+| Service account owner switches teams | Requires handover and credential/workload permission review |
+| Legacy system lacks permission telemetry | Explicitly recorded as unverified, escalated rather than claiming success |
+| Emergency Mover out of sensitive role | Prioritized revocation per SLA and verification of all access paths |
 
-## 17. Các nguyên tắc cần ghi nhớ
+## 17. Key Principles to Remember
 
-**Mover là quá trình điều chỉnh quyền theo sự thay đổi của danh tính và công việc**, giúp một người tiếp tục làm việc nhưng không mang theo những đặc quyền đã hết nhu cầu. Để quản lý Mover hiệu quả:
+**Mover is the process of adjusting permissions as an identity and job change**, enabling a person to keep working without carrying along privileges that are no longer needed. To manage Mover effectively:
 
-1. **Nhận sự kiện từ nguồn có thẩm quyền**, liên kết với danh tính và assignment ổn định.
-2. **Phân biệt ngày ghi nhận, ngày hiệu lực và ngày hoàn tất** để cấp/thu hồi đúng thời điểm.
-3. **Tính lại tập quyền mong muốn**, so sánh với quyền hiệu lực, xử lý cả chiều cấp và thu hồi.
-4. **Dùng RBAC/ABAC phù hợp**, kiểm tra các quyền trực tiếp, role thừa hưởng, thuộc tính và phạm vi dữ liệu.
-5. **Kiểm soát phê duyệt và SoD** trước khi cấp quyền mới, nhất là quyền đặc quyền.
-6. **Giới hạn quyền chồng lấn**, có owner, lý do và thời hạn tự thu hồi nếu được cho phép.
-7. **Phối hợp IdP, SSO, SCIM và ứng dụng đích**, bao gồm phiên, token, credential và tài khoản local khi cần.
-8. **Không bỏ qua nhà thầu và tài khoản dịch vụ** khi đổi dự án, sponsor hoặc người sở hữu.
-9. **Thiết kế vận hành chịu lỗi** với idempotency, retry, xử lý sự kiện trễ và đối soát định kỳ.
-10. **Lưu bằng chứng từng quyền**, chỉ kết luận thành công sau khi có xác minh quyền thực tế theo phạm vi kiểm soát.
+1. **Receive events from authoritative sources**, bound to stable identities and assignments.
+2. **Distinguish recorded date, effective date, and completion date** to grant/revoke at the right time.
+3. **Recalculate the desired permission set**, compare with effective access, and handle both grants and revocations.
+4. **Apply RBAC/ABAC appropriately**, inspecting direct permissions, inherited roles, attributes, and data scope.
+5. **Enforce approvals and SoD** before granting new permissions, especially privileged ones.
+6. **Limit overlapping permissions**, with an owner, justification, and auto-revocation deadline if allowed.
+7. **Coordinate IdP, SSO, SCIM, and target applications**, including sessions, tokens, credentials, and local accounts when needed.
+8. **Do not overlook contractors and service accounts** when projects, sponsors, or owners change.
+9. **Design fault-tolerant operations** with idempotency, retries, late-event handling, and periodic reconciliation.
+10. **Record per-permission evidence**, concluding success only after verifying actual permissions within the control scope.
 
-Một hệ thống IAM xử lý tốt Mover sẽ giảm đáng kể tình trạng **quyền truy cập tồn dư** khi nhân sự, phòng ban và dự án liên tục thay đổi, đồng thời tạo cơ sở rõ ràng cho các bước **Leaver** sau này.
+An IAM system that handles Mover well significantly reduces **residual access** as personnel, departments, and projects continually evolve, while establishing a clear foundation for subsequent **Leaver** steps.

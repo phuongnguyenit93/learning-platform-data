@@ -1,155 +1,155 @@
-# Owner của privileged account
+# Privileged Account Owner
 
-Một tài khoản đặc quyền có thể được lưu credential trong vault, ghi lại mọi phiên và đổi mật khẩu định kỳ nhưng vẫn thiếu câu trả lời cho câu hỏi quan trọng: **ai chịu trách nhiệm giải thích vì sao tài khoản này cần tồn tại, được phép làm gì và phải xử lý thế nào khi có thay đổi hoặc sự cố?**
+A privileged account can have its credentials stored in a vault, every session recorded, and its password rotated periodically, yet still lack an answer to a critical question: **who is responsible for explaining why this account needs to exist, what it is allowed to do, and how it must be handled when changes or incidents occur?**
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), owner của privileged account là chủ thể được tổ chức giao trách nhiệm rõ ràng đối với việc duy trì tài khoản đặc quyền trong phạm vi đã xác định. Ownership phải được chấp nhận, có thể kiểm chứng và có cơ chế kế nhiệm. Một tên được điền vào bảng kiểm kê chưa đủ tạo ra trách nhiệm thực tế.
+In Privileged Access Management (PAM), the owner of a privileged account is the party explicitly assigned organizational accountability for maintaining the privileged account within a defined scope. Ownership must be accepted, verifiable, and backed by a succession mechanism. Simply filling a name into an inventory table is not enough to establish real accountability.
 
-Bài học thuộc chương **Inventory và ownership**, áp dụng cho tài khoản quản trị của con người, tài khoản dịch vụ và tài khoản truy cập hạ tầng nhạy cảm. Việc xác định owner tạo nền tảng cho kiểm kê quyền, least privilege, JIT/JEA, quản lý credential trong vault, luân chuyển, giám sát phiên và lưu bằng chứng kiểm toán.
+This lesson belongs to the **Inventory and ownership** chapter and applies to human administrative accounts, service accounts, and accounts accessing sensitive infrastructure. Identifying the owner provides the foundation for entitlement inventory, least privilege, JIT/JEA, vault credential management, rotation, session monitoring, and audit evidence retention.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt owner chịu trách nhiệm với người sử dụng tài khoản, người giữ credential, người phê duyệt truy cập và người vận hành PAM.
-- Xác định những thông tin cần có để ownership gắn đúng với một tài khoản và phạm vi quyền của nó.
-- Mô tả quy trình nhận ownership, xem xét định kỳ, chuyển giao và kết thúc vòng đời.
-- Xử lý trường hợp không tìm thấy owner hoặc owner rời tổ chức mà vẫn cân nhắc phụ thuộc vận hành.
-- Chọn bằng chứng chứng minh owner thực sự nhận trách nhiệm, thay vì chỉ có tên trong inventory.
+- Distinguish the accountable owner from the account user, credential custodian, access approver, and PAM operator.
+- Identify the information required so that ownership is bound accurately to an account and its privilege scope.
+- Describe the workflow for ownership acceptance, periodic review, handover, and lifecycle termination.
+- Handle cases where no owner is found or an owner leaves the organization while still accounting for operational dependencies.
+- Select evidence that proves an owner has genuinely accepted responsibility, rather than merely having a name listed in the inventory.
 
-## 2. Owner chịu trách nhiệm về điều gì?
+## 2. What Is the Owner Responsible For?
 
-### 2.1. Trách nhiệm cốt lõi
+### 2.1. Core Responsibilities
 
-Trong mô hình của bài học, **owner chịu trách nhiệm cuối cùng về sự cần thiết và vòng đời của tài khoản**. Các trách nhiệm kỹ thuật và phê duyệt quyền được phân công thêm theo chính sách tổ chức.
+In this lesson's model, **the owner holds ultimate accountability for the necessity and lifecycle of the account**. Technical execution and access approval responsibilities are assigned additionally according to organizational policy.
 
-Owner cần bảo đảm có câu trả lời và đầu mối thực hiện cho các vấn đề sau:
+The owner must ensure there is an answer and an execution point of contact for the following areas:
 
-| Vấn đề | Câu hỏi owner phải giải thích được |
+| Area | Question the Owner Must Be Able to Explain |
 | --- | --- |
-| Mục đích | Tài khoản phục vụ công việc, dịch vụ hoặc tình huống khẩn cấp nào? |
-| Phạm vi | Tài khoản tác động được tới hệ thống, môi trường và dữ liệu nào? |
-| Đặc quyền | Những khả năng nào thực sự cần; có thể giảm quyền hoặc chuyển sang JIT/JEA không? |
-| Người sử dụng | Chủ thể nào được dùng hoặc được yêu cầu sử dụng tài khoản, theo chính sách nào? |
-| Credential | Ai vận hành vault, luân chuyển, thu hồi và khôi phục khi credential gặp vấn đề? |
-| Phụ thuộc | Dịch vụ, job, pipeline hoặc hệ thống nào có thể bị ảnh hưởng khi thay đổi tài khoản? |
-| Giám sát | Ai tiếp nhận dấu hiệu bất thường, xem xét phiên và xử lý ngoại lệ? |
-| Vòng đời | Khi nào cần xem xét lại, chuyển giao, vô hiệu hóa hoặc xóa tài khoản? |
-| Bằng chứng | Có thể truy ngược các quyết định và hành động tới tài khoản cụ thể không? |
+| Purpose | Which task, service, or emergency scenario does the account serve? |
+| Scope | Which systems, environments, and data can the account affect? |
+| Privileges | Which capabilities are genuinely needed; can privileges be reduced or moved to JIT/JEA? |
+| Users | Which principals are permitted to use or request the account, and under which policy? |
+| Credentials | Who operates the vault, rotation, revocation, and recovery when credentials encounter issues? |
+| Dependencies | Which services, jobs, pipelines, or systems could be impacted when changing the account? |
+| Monitoring | Who receives anomaly signals, reviews sessions, and handles exceptions? |
+| Lifecycle | When must the account be reviewed, handed over, disabled, or deleted? |
+| Evidence | Can decisions and actions be traced back to the specific account? |
 
-Owner không nhất thiết trực tiếp thực hiện mọi tác vụ. Họ có thể phối hợp với người quản trị hệ thống, đội IAM/PAM và người vận hành dịch vụ. Tuy nhiên, không thể coi việc giao cho đội khác là lý do để không xác nhận nhu cầu hoặc không trả lời yêu cầu xem xét tài khoản.
+The owner does not necessarily perform every task directly. They may coordinate with system administrators, the IAM/PAM team, and service operators. However, delegating execution to another team cannot be used as an excuse to avoid confirming business need or responding to account review requests.
 
-### 2.2. Ownership không tự cấp quyền sử dụng
+### 2.2. Ownership Does Not Automatically Grant Usage Rights
 
-Ghi một người là owner không đồng nghĩa người đó được đọc secret, mở phiên quản trị hoặc tự tăng quyền. Quyền thực thi phải được cấp theo chính sách truy cập riêng, với xác thực, phê duyệt và giới hạn phù hợp.
+Listing someone as the owner does not mean that person may read secrets, open an administrative session, or elevate their own privileges. Execution access must be granted under a separate access policy, with appropriate authentication, approval, and constraints.
 
-Ngược lại, người có quyền sử dụng tài khoản chưa chắc là owner. Một nhân viên trực vận hành có thể được JIT để xử lý sự cố nhưng không có thẩm quyền quyết định tài khoản được duy trì vĩnh viễn.
+Conversely, a person authorized to use an account is not necessarily its owner. An on-call operator might receive JIT access to handle an incident without having the authority to decide that the account should exist permanently.
 
-Cần tách ba câu hỏi:
+Three questions must be separated:
 
 ```text
-Ai chịu trách nhiệm tài khoản còn cần tồn tại?     -> ownership
-Ai được phép yêu cầu hoặc sử dụng quyền?          -> authorization
-Ai đang thực hiện thao tác tại thời điểm cụ thể?  -> attribution
+Who is accountable for the account still needing to exist?  -> ownership
+Who is permitted to request or use the privileges?          -> authorization
+Who is performing the action at a specific point in time?   -> attribution
 ```
 
-Cả ba phải liên kết được trong bằng chứng nhưng không nên bị nhập thành một vai trò mặc định.
+All three must be linkable in evidence, but they should not be collapsed into a single default role.
 
-## 3. Phân biệt các vai trò liên quan
+## 3. Distinguishing Related Roles
 
-Tên vai trò có thể khác giữa các tổ chức. Bảng sau là mô hình để thiết kế trách nhiệm, không phải một cơ cấu bắt buộc.
+Role names may vary across organizations. The following table is a model for designing accountability, not a mandatory organizational structure.
 
-| Vai trò | Trách nhiệm điển hình | Điểm cần phân biệt |
+| Role | Typical Responsibility | Key Distinction |
 | --- | --- | --- |
-| Account owner | Xác nhận nhu cầu, vòng đời và đầu mối chịu trách nhiệm của tài khoản | Không mặc nhiên có quyền dùng tài khoản |
-| System/resource owner | Quyết định điều kiện cho phép tác động lên hệ thống hoặc tài nguyên mình phụ trách | Có thể khác owner của tài khoản dùng trên nhiều hệ thống |
-| Technical owner | Hiểu phụ thuộc, kế hoạch thay đổi và cách xử lý kỹ thuật | Không mặc nhiên được tự phê duyệt mọi quyền |
-| Custodian/đội vận hành PAM | Vận hành vault, connector, chính sách phiên và các tác vụ quản lý được giao | Quản lý nền tảng không đồng nghĩa sở hữu mục đích nghiệp vụ của mọi tài khoản |
-| Authorized user/workload | Thực hiện tác vụ trong phạm vi được cấp | Phải giữ được dấu vết danh tính thực tế |
-| Access approver | Phê duyệt yêu cầu trong phạm vi được ủy quyền | Cần xử lý xung đột với người yêu cầu |
-| Security/đội ứng phó | Đặt yêu cầu kiểm soát, điều tra và phối hợp khi có sự cố | Không nên trở thành owner mặc định cho mọi tài khoản chưa rõ chủ |
-| Reviewer | Xem xét định kỳ hoặc đánh giá bằng chứng | Cần mức độc lập phù hợp với rủi ro và chính sách |
+| Account owner | Confirms necessity, lifecycle, and accountability contact for the account | Does not implicitly have permission to use the account |
+| System/resource owner | Decides conditions permitting actions on the system or resource they oversee | May differ from the owner of an account used across multiple systems |
+| Technical owner | Understands dependencies, change plans, and technical handling | Does not implicitly self-approve all privileges |
+| Custodian / PAM operations team | Operates the vault, connectors, session policies, and assigned management tasks | Managing the platform does not mean owning the business purpose of every account |
+| Authorized user/workload | Performs tasks within the granted scope | Must preserve the trace of the actual identity |
+| Access approver | Approves requests within delegated authority | Must address conflicts of interest with the requester |
+| Security / incident response team | Sets control requirements, investigates, and coordinates during incidents | Should not become the default owner for all unowned accounts |
+| Reviewer | Conducts periodic reviews or evaluates evidence | Requires independence appropriate to the risk and policy |
 
-Một người có thể giữ nhiều vai trò nếu tổ chức cho phép, nhưng phải nhận diện xung đột. Ví dụ, owner đồng thời là người sử dụng tài khoản không nên vì vậy có khả năng tự phê duyệt yêu cầu đặc quyền của chính mình khi chính sách yêu cầu phê duyệt độc lập.
+One person may hold multiple roles if organizational policy permits, but conflicts must be identified. For example, an owner who is also an account user should not thereby be able to self-approve their own privileged requests when policy requires independent approval.
 
-### Ma trận trách nhiệm minh họa
+### Illustrative Responsibility Matrix
 
-Trong RACI, `A` là đầu mối chịu trách nhiệm cuối cùng cho một hoạt động, `R` là người thực hiện, `C` là bên cần tham vấn và `I` là bên được thông báo. Ma trận dưới đây phải được điều chỉnh và chấp thuận theo mô hình tổ chức thực tế.
+In RACI, `A` is the party ultimately accountable for an activity, `R` is the party executing it, `C` is a party to be consulted, and `I` is a party to be informed. The matrix below must be adapted and approved according to the actual organizational model.
 
-| Hoạt động | Account owner | Resource owner | Technical owner | Đội IAM/PAM |
+| Activity | Account owner | Resource owner | Technical owner | IAM/PAM Team |
 | --- | --- | --- | --- | --- |
-| Xác nhận nhu cầu duy trì tài khoản | A | C | R | I |
-| Xác định phạm vi quyền trên tài nguyên | R | A | R | C |
-| Triển khai gán quyền đã được duyệt | C | A | C | R |
-| Lập và vận hành kế hoạch luân chuyển credential | C | C | A | R |
-| Xác nhận kết thúc nhu cầu sử dụng | A | C | R | I |
-| Thực hiện thu hồi sau quyết định hợp lệ | C | A | R | R |
+| Confirm need to maintain account | A | C | R | I |
+| Define privilege scope on resource | R | A | R | C |
+| Implement approved privilege assignment | C | A | C | R |
+| Plan and operate credential rotation schedule | C | C | A | R |
+| Confirm end of usage need | A | C | R | I |
+| Execute revocation after valid decision | C | A | R | R |
 
-Mỗi hàng có một đầu mối `A`. Việc account owner chịu trách nhiệm vòng đời không thay thế thẩm quyền của resource owner đối với quyền trên tài nguyên. Những hoạt động như phê duyệt truy cập cá nhân, phản ứng sự cố và kiểm tra độc lập cần quy định riêng nếu chưa nằm trong ma trận này.
+Each row has one `A` point of accountability. The account owner's lifecycle accountability does not replace the resource owner's authority over permissions on the resource. Activities such as individual access approval, incident response, and independent auditing must be specified separately if not yet covered in this matrix.
 
-## 4. Chọn owner có thể thực hiện trách nhiệm
+## 4. Selecting an Owner Who Can Fulfill Responsibilities
 
-### 4.1. Tiêu chí lựa chọn
+### 4.1. Selection Criteria
 
-Owner cần có đủ thẩm quyền và khả năng để:
+The owner must have sufficient authority and capability to:
 
-- Hiểu mục đích và giới hạn sử dụng của tài khoản.
-- Xác nhận hoặc yêu cầu xác nhận quyền với người phụ trách tài nguyên.
-- Huy động technical owner khi luân chuyển, khôi phục hoặc gỡ bỏ tài khoản.
-- Tiếp nhận và phản hồi yêu cầu xem xét, cảnh báo và quy trình ứng phó.
-- Chấp nhận trách nhiệm, chỉ định đường liên hệ và thực hiện bàn giao khi thay đổi vai trò.
+- Understand the purpose and usage boundaries of the account.
+- Confirm or request confirmation of privileges with the resource owner.
+- Mobilize the technical owner during rotation, recovery, or account removal.
+- Receive and respond to review requests, alerts, and response workflows.
+- Accept responsibility, designate contact channels, and execute handover when changing roles.
 
-Không chọn owner chỉ vì họ là người tạo tài khoản, người đăng nhập gần nhất hoặc người được ghi trong một log cũ. Những thông tin này là manh mối điều tra; chúng chưa phải bằng chứng người đó nhận trách nhiệm.
+Do not select an owner solely because they created the account, logged in most recently, or appeared in an old log. Those details are investigative clues; they are not proof that the person accepts accountability.
 
-### 4.2. Cá nhân, vai trò và đội chịu trách nhiệm
+### 4.2. Individuals, Roles, and Accountable Teams
 
-Một cá nhân xác định giúp trách nhiệm rõ ràng nhưng dễ lỗi thời khi chuyển vị trí. Một vai trò tổ chức hoặc đội ổn định giúp duy trì liên hệ, nhưng tên nhóm chung chung có thể khiến không ai nhận xử lý.
+A specific individual makes accountability clear, but easily becomes stale upon role changes. An organizational role or stable team helps maintain continuity, though generic group names can lead to nobody taking action.
 
-Một cách tổ chức phù hợp là lưu:
+An appropriate way to organize this is to record:
 
 ```text
-Vai trò/đội sở hữu: định danh ổn định của đơn vị chịu trách nhiệm
-Người chịu trách nhiệm hiện tại: một đầu mối được xác nhận
-Technical owner: đầu mối vận hành và phụ thuộc
-Đầu mối dự phòng: được ủy quyền rõ, có phạm vi và thời hạn nếu cần
-Đường escalation: nơi xử lý khi các đầu mối trên không phản hồi
+Owning role/team: stable identifier of the accountable unit
+Current accountable person: a confirmed primary point of contact
+Technical owner: operational and dependency point of contact
+Delegate contact: explicitly authorized, with scope and duration if needed
+Escalation path: where issues go when the contacts above do not respond
 ```
 
-Nếu ownership được biểu diễn bằng vai trò, phải phân giải được ai đang giữ vai trò đó tại thời điểm cần ra quyết định. Một địa chỉ email nhóm chỉ là kênh liên lạc; sự tồn tại của mailbox không chứng minh có người đang nhận trách nhiệm.
+If ownership is represented by a role, it must be possible to resolve who holds that role at the time a decision is needed. A group email address is only a communication channel; the existence of a mailbox does not prove someone is actively accepting responsibility.
 
-Đầu mối dự phòng giúp tiếp tục xử lý công việc khi owner vắng mặt, nhưng không tạo hai owner cuối cùng mâu thuẫn. Cần mô tả lúc nào được thay mặt quyết định và ai giải quyết nếu có bất đồng.
+A delegate contact helps keep work moving when the owner is absent, without creating two conflicting ultimate owners. It is necessary to specify when the delegate may decide on the owner's behalf and who resolves disagreements.
 
-### 4.3. Tài khoản dùng trên nhiều tài nguyên
+### 4.3. Accounts Used Across Multiple Resources
 
-Một tài khoản có thể truy cập nhiều hệ thống. Vẫn cần một account owner chịu trách nhiệm vòng đời tài khoản, đồng thời xác định resource owner cho từng phạm vi quyền.
+One account may access multiple systems. A single account owner is still needed for the account's lifecycle, while resource owners must be identified for each privilege scope.
 
-Nếu nhiều đội có mục đích và vòng đời khác nhau nhưng dùng chung một tài khoản, việc tìm owner thường bộc lộ thiết kế khó quản lý. Có thể cần tách tài khoản hoặc danh tính workload theo nhiệm vụ để giảm quyền, giảm phụ thuộc và làm rõ trách nhiệm. Việc tách phải được lên kế hoạch, không tự xóa hay đổi credential chỉ để làm gọn inventory.
+If multiple teams with different purposes and lifecycles share a single account, searching for an owner often reveals an unmanageable design. It may be necessary to split the account or workload identities by task to reduce privileges, reduce dependencies, and clarify accountability. Splitting must be planned; do not delete accounts or change credentials unilaterally just to tidy up the inventory.
 
-## 5. Ownership phải gắn với tài khoản chính xác
+## 5. Ownership Must Bind to the Exact Account
 
-Tên đăng nhập không phải định danh đủ tin cậy. `admin` trên hai máy chủ là hai principal khác nhau; cùng một tên được tạo lại sau khi xóa có thể thuộc một vòng đời mới.
+A login name is not a sufficiently reliable identifier. `admin` on two servers represents two different principals; the same name recreated after deletion may belong to a new lifecycle.
 
-Bản ghi ownership nên sử dụng định danh ổn định của principal từ hệ thống nguồn, kèm tenant/domain/realm và tài nguyên liên quan. Đổi tên tài khoản không nên làm mất lịch sử ownership.
+Ownership records should use the principal's stable identifier from the source system, along with the tenant/domain/realm and associated resources. Renaming an account should not erase ownership history.
 
-### Bộ thông tin tối thiểu
+### Minimum Information Set
 
-| Nhóm | Thông tin cần có |
+| Category | Required Information |
 | --- | --- |
-| Định danh | ID inventory, ID principal nguồn, hệ thống/realm, tên hiển thị |
-| Phân loại | Tài khoản người dùng, dịch vụ, dùng chung, cục bộ hoặc khẩn cấp |
-| Mục đích | Công việc/dịch vụ được phục vụ và lý do cần đặc quyền |
-| Phạm vi | Môi trường, tài nguyên, khả năng đặc biệt và đường cấp quyền |
-| Trách nhiệm | Account owner, đội sở hữu, technical owner, dự phòng và escalation |
-| Chấp nhận | Trạng thái ownership, người chấp nhận, thời điểm và bằng chứng |
-| Quản lý truy cập | Chính sách JIT/JEA, phê duyệt, phiên và ngoại lệ liên quan |
-| Credential | Tham chiếu tới nơi quản lý secret và chính sách luân chuyển; không lưu secret |
-| Phụ thuộc | Dịch vụ, job, pipeline, tài liệu khôi phục hoặc kế hoạch thay đổi |
-| Vòng đời | Thời điểm xác minh, kỳ xem xét tiếp theo, thay đổi và trạng thái tài khoản |
+| Identity | Inventory ID, source principal ID, system/realm, display name |
+| Classification | Human user, service, shared, local, or emergency account |
+| Purpose | Work/service supported and reason privileges are needed |
+| Scope | Environment, resources, privileged capabilities, and privilege grant path |
+| Accountability | Account owner, owning team, technical owner, delegate, and escalation |
+| Acceptance | Ownership state, acceptor, timestamp, and evidence |
+| Access management | Related JIT/JEA policies, approvals, sessions, and exceptions |
+| Credential | Reference to secret management location and rotation policy; never store secrets |
+| Dependencies | Services, jobs, pipelines, recovery documentation, or change plans |
+| Lifecycle | Verification timestamp, next review due date, changes, and account state |
 
-Ownership, trạng thái tài khoản và trạng thái quản lý PAM là các thuộc tính khác nhau. Một tài khoản có owner đã xác nhận vẫn có thể chưa được onboard vào vault; một tài khoản đang hoạt động vẫn có thể đang thiếu owner. Không nên dùng một trạng thái “đã quản lý” chung để che khuất những khác biệt này.
+Ownership, account state, and PAM management state are distinct attributes. An account with a confirmed owner might still not be onboarded into the vault; an active account might still lack an owner. A single generic "managed" status should not be used to obscure these differences.
 
-## 6. Ví dụ bản ghi ownership
+## 6. Example Ownership Record
 
-Ví dụ JSON dưới đây là dữ liệu giả định và mô hình tự định nghĩa để học thiết kế inventory. Nó không phải cấu hình của một nhà cung cấp PAM.
+The JSON example below uses hypothetical data and a custom-defined model for learning inventory design. It is not a configuration for a specific PAM vendor.
 
 ```json
 {
@@ -184,275 +184,275 @@ Ví dụ JSON dưới đây là dữ liệu giả định và mô hình tự đ�
 }
 ```
 
-Các định danh và ngày xem xét chỉ là ví dụ, không phải chu kỳ bắt buộc. Tần suất xem xét cần dựa trên mức nhạy cảm, loại tài khoản, tốc độ thay đổi và yêu cầu của tổ chức.
+Identifiers and review dates are only examples, not mandatory intervals. Review frequency must be based on sensitivity, account type, rate of change, and organizational requirements.
 
-Một capability trong inventory cần ánh xạ tới quyền thực tế trên nền tảng. Không được tự gắn nhãn “quyền hẹp” nếu tài khoản nguồn còn vai trò quản trị khác hoặc có thể mở rộng quyền gián tiếp.
+A capability in the inventory must map to actual permissions on the platform. Do not self-label it "narrow privilege" if the source account still holds other administrative roles or can escalate privileges indirectly.
 
-Trường `credential_management_ref` chỉ là tham chiếu, không chứa mật khẩu, private key hay token. Chính tham chiếu vault, danh sách tài khoản và đường escalation cũng có thể là dữ liệu nhạy cảm; cần giới hạn người được đọc hoặc thay đổi.
+The `credential_management_ref` field is only a reference and contains no passwords, private keys, or tokens. Vault references, account lists, and escalation paths themselves can also be sensitive data; access to read or modify them must be restricted.
 
-Bản ghi `confirmed` chỉ có giá trị khi người được chỉ định thực sự chấp nhận trách nhiệm và nguồn tham chiếu còn hiệu lực. Nó không phải bằng chứng thay thế cho cấu hình quyền, kiểm thử luân chuyển hoặc log phiên.
+A `confirmed` record is only valid when the designated party has actually accepted responsibility and the reference source remains valid. It is not substitute evidence for permission configuration, rotation testing, or session logs.
 
-## 7. Quy trình xác lập owner
+## 7. Workflow for Establishing an Owner
 
-### Bước 1: Phát hiện và định danh tài khoản
+### Step 1: Discover and Identify the Account
 
-Thu thập tài khoản trong phạm vi được ủy quyền từ hệ thống danh tính, máy chủ, cơ sở dữ liệu, nền tảng cloud, vault hoặc danh mục ứng dụng. Liên kết các nguồn bằng định danh principal và realm, không chỉ dựa vào tên đăng nhập.
+Collect accounts within authorized scope from identity systems, servers, databases, cloud platforms, vaults, or application catalogs. Correlate across sources using principal ID and realm, not solely login name.
 
-Giữ thông tin nguồn, thời điểm quan sát và độ tin cậy của liên kết. Một tài khoản xuất hiện ở nhiều nguồn không nên bị đếm thành nhiều tài khoản; hai tài khoản trùng tên ở hai hệ thống không nên bị gộp lại.
+Retain source information, observation timestamp, and linkage confidence. An account appearing in multiple sources should not be counted as multiple accounts; two accounts sharing the same name in different systems should not be merged.
 
-### Bước 2: Tìm owner ứng viên
+### Step 2: Identify Candidate Owners
 
-Có thể dùng thông tin người yêu cầu tạo tài khoản, đội sở hữu ứng dụng, hồ sơ thay đổi, pipeline, job phụ thuộc và log sử dụng để tìm người có khả năng chịu trách nhiệm.
+Information such as the account creator/requester, application-owning team, change records, pipelines, dependent jobs, and usage logs can be used to find potentially accountable parties.
 
-Phải phân biệt **owner ứng viên** với **owner đã xác nhận**. Log cho thấy một người từng chạy job chỉ chứng minh hành vi sử dụng trong phạm vi log, không chứng minh người đó có thẩm quyền quản lý vòng đời tài khoản.
+Distinguish between a **candidate owner** and a **confirmed owner**. Logs showing someone ran a job only prove usage behavior within the log's scope, not that the person has authority to manage the account lifecycle.
 
-### Bước 3: Xác nhận mục đích và phạm vi
+### Step 3: Confirm Purpose and Scope
 
-Gửi cho owner ứng viên một hồ sơ đủ để nhận diện tài khoản và ra quyết định:
+Send the candidate owner a dossier sufficient to identify the account and make a decision:
 
-- Tài khoản nào, thuộc realm và hệ thống nào.
-- Công việc nào cần tài khoản và ai chịu ảnh hưởng khi thay đổi.
-- Quyền hiện tại, quyền cần thiết và đường truy cập đã phát hiện.
-- Chính sách truy cập, credential, giám sát và ngoại lệ đang áp dụng.
-- Trách nhiệm cần nhận và các đầu mối kỹ thuật hỗ trợ.
+- Which account it is, and which realm and system it belongs to.
+- Which workload needs the account and who is affected by changes.
+- Current privileges, required privileges, and discovered access paths.
+- Applicable access policies, credential handling, monitoring, and active exceptions.
+- Responsibilities to be accepted and supporting technical contacts.
 
-Nếu tài khoản không thuộc phạm vi của người đó, ghi nhận việc từ chối và đầu mối được đề xuất. Không sửa owner thành tên mới chỉ vì người cũ chuyển tiếp yêu cầu.
+If the account does not belong to that person's scope, record the rejection and any suggested contact. Do not change the owner to a new name simply because the previous person forwarded the request.
 
-### Bước 4: Ghi nhận chấp nhận và thẩm quyền
+### Step 4: Record Acceptance and Authority
 
-Kiểm tra người nhận có đúng vai trò tổ chức và thẩm quyền không. Ghi lại việc chấp nhận, ngày hiệu lực, người xác nhận và tham chiếu bằng chứng.
+Verify that the recipient holds the proper organizational role and authority. Record the acceptance, effective date, confirming party, and evidence reference.
 
-Việc nhận ownership không thay thế quyết định phê duyệt quyền. Nếu phạm vi quyền không phù hợp, account owner phối hợp với resource owner để xem xét riêng; không mặc định giữ nguyên quyền chỉ vì đã có người nhận trách nhiệm.
+Accepting ownership does not replace an access approval decision. If the privilege scope is inappropriate, the account owner coordinates with the resource owner for a separate review; do not leave privileges intact by default merely because someone accepted ownership.
 
-### Bước 5: Hoàn thiện đầu mối và kiểm soát
+### Step 5: Finalize Contacts and Controls
 
-Xác nhận technical owner, đầu mối dự phòng và đường escalation có thể sử dụng. Đối chiếu với cấu hình PAM, chính sách JIT/JEA, cơ chế quản lý credential và phụ thuộc dịch vụ.
+Confirm the technical owner, delegate contact, and usable escalation path. Reconcile with PAM configuration, JIT/JEA policies, credential management mechanisms, and service dependencies.
 
-Các kiểm tra cần thiết phải theo quy trình được phép và phù hợp môi trường. Không xoay credential hoặc thu hồi quyền trên production chỉ để kiểm tra thông tin owner nếu chưa có đánh giá phụ thuộc và kế hoạch thay đổi.
+Necessary checks must follow authorized procedures appropriate for the environment. Do not rotate credentials or revoke privileges in production just to test owner records without dependency assessment and a change plan.
 
-### Bước 6: Đặt lịch xem xét và cơ chế cập nhật theo sự kiện
+### Step 6: Schedule Reviews and Event-Driven Updates
 
-Xem xét định kỳ giúp phát hiện thông tin cũ. Sự kiện như nhân sự nghỉ việc, chuyển đội, ứng dụng đổi owner, thay đổi tài nguyên hoặc phát hiện quyền mới cần kích hoạt xem xét sớm hơn.
+Periodic reviews help detect stale data. Events such as personnel offboarding, team transfers, application ownership changes, resource changes, or newly discovered privileges must trigger earlier reviews.
 
-Một ownership hợp lệ tại ngày xác nhận không tự duy trì chính xác mãi mãi. Hệ thống cần phát hiện khi người chịu trách nhiệm không còn hoạt động hoặc vai trò tổ chức đã thay đổi.
+Ownership valid on the confirmation date does not remain accurate forever. The system must detect when the accountable person is no longer active or their organizational role has changed.
 
-## 8. Vòng đời ownership và bàn giao
+## 8. Ownership Lifecycle and Handover
 
-Có thể mô hình hóa trạng thái ownership như sau; trạng thái này độc lập với việc tài khoản đang hoạt động hay đã vô hiệu hóa.
+Ownership states can be modeled as follows; this state is independent of whether the account is active or disabled.
 
 ```mermaid
 flowchart TD
-    A[Phát hiện tài khoản] --> B[Chưa xác định owner]
-    B --> C[Đề xuất owner]
-    C --> D{Đúng thẩm quyền và đã chấp nhận?}
-    D -->|Có| E[Ownership đã xác nhận]
-    D -->|Không| B
-    E --> F{Có thay đổi vai trò hoặc tổ chức?}
-    F -->|Owner cũ còn hợp lệ| G[Chờ bàn giao]
-    G --> H[Owner mới chấp nhận và bàn giao có hiệu lực]
+    A[Account discovered] --> B[Owner unidentified]
+    B --> C[Owner proposed]
+    C --> D{Authorized and accepted?}
+    D -->|Yes| E[Ownership confirmed]
+    D -->|No| B
+    E --> F{Role or organizational change?}
+    F -->|Previous owner still valid| G[Pending handover]
+    G --> H[New owner accepts and handover takes effect]
     H --> E
-    F -->|Không còn owner hợp lệ| I[Ownership không hợp lệ hoặc mồ côi]
+    F -->|No valid owner remains| I[Ownership invalid or orphaned]
     I --> B
-    E --> J{Tài khoản hết nhu cầu?}
-    J -->|Có| K[Thu hồi và kết thúc theo quy trình]
+    E --> J{Account no longer needed?}
+    J -->|Yes| K[Revoke and terminate per procedure]
 ```
 
-### 8.1. Bàn giao có điểm hiệu lực rõ ràng
+### 8.1. Handover with a Clear Effective Point
 
-Một lần bàn giao nên có:
+A handover should include:
 
-1. Lý do thay đổi và tài khoản/phạm vi liên quan.
-2. Owner cũ và owner mới được nhận diện bằng định danh ổn định.
-3. Chấp nhận của owner mới, cùng xác nhận thẩm quyền cần thiết.
-4. Danh sách quyền, phụ thuộc, ngoại lệ và việc còn tồn đọng.
-5. Mốc chuyển trách nhiệm, cập nhật đầu mối và bằng chứng hoàn tất.
-6. Xem xét lại quyền sử dụng của owner cũ nếu họ từng được cấp quyền; quyền đó không tự mất chỉ vì đổi ownership.
+1. Reason for change and the related account/scope.
+2. Previous and new owners identified by stable identifiers.
+3. Acceptance by the new owner, along with verification of required authority.
+4. List of privileges, dependencies, exceptions, and outstanding items.
+5. Accountability transition milestone, updated contacts, and completion evidence.
+6. Review of the previous owner's usage access if they were granted privileges; those privileges do not automatically disappear just because ownership changed.
 
-Trong thời gian chờ bàn giao, chỉ có thể giữ owner cũ là đầu mối chịu trách nhiệm khi người đó vẫn hợp lệ và tiếp tục nhận trách nhiệm. Nếu owner cũ đã nghỉ việc hoặc mất thẩm quyền, không được giữ trạng thái `confirmed` để chờ người mới nhận. Cần chuyển sang trạng thái chưa có owner hợp lệ và dùng đường escalation.
+While handover is pending, the previous owner may remain the accountable contact only if that person is still valid and continues to accept responsibility. If the previous owner has left the organization or lost authority, do not keep the `confirmed` status while waiting for a new owner to accept. It must transition to a state without a valid owner and invoke the escalation path.
 
-### 8.2. Không đổi credential mặc định chỉ vì đổi owner
+### 8.2. Do Not Rotate Credentials by Default Solely Due to Owner Change
 
-Ownership là trách nhiệm quản trị, còn credential là phương tiện xác thực. Nếu owner cũ chưa từng truy cập secret, đổi owner không tự chứng minh cần luân chuyển ngay mọi credential.
+Ownership is governance accountability, whereas a credential is an authentication factor. If the previous owner never accessed the secret, changing the owner does not by itself prove every credential must be rotated immediately.
 
-Ngược lại, nếu người rời vai trò có thể giữ credential, khóa hoặc phiên còn hiệu lực, chỉ đổi tên owner trong inventory không xử lý được rủi ro. Phải đánh giá và thực hiện thu hồi quyền, xử lý phiên, luân chuyển hoặc vô hiệu hóa credential theo quy trình phù hợp.
+Conversely, if the departing role holder could hold active credentials, keys, or sessions, merely changing the owner's name in the inventory does not mitigate the risk. Access revocation, session handling, credential rotation, or invalidation must be evaluated and executed per appropriate procedures.
 
-### 8.3. Kết thúc vòng đời tài khoản
+### 8.3. Account End-of-Life
 
-Khi hết nhu cầu, owner xác nhận quyết định về vòng đời và phối hợp các bên thực hiện. Cần kiểm tra phụ thuộc, dừng hoặc chuyển workload, thu hồi các đường quyền và credential, xử lý phiên còn tồn tại, rồi xác minh trạng thái trên hệ thống đích.
+When no longer needed, the owner confirms the lifecycle decision and coordinates execution across parties. Dependencies must be checked, workloads stopped or migrated, privilege paths and credentials revoked, remaining sessions handled, and the state verified on the target system.
 
-Không chỉ xóa bản ghi khỏi inventory. Bản ghi lịch sử cần được giữ theo chính sách để điều tra ai từng chịu trách nhiệm và tài khoản đã được xử lý thế nào.
+Do not simply delete the record from the inventory. Historical records must be retained per policy to investigate who was accountable and how the account was handled.
 
-## 9. Khi không tìm thấy owner
+## 9. When No Owner Is Found
 
-### 9.1. Phân biệt các vấn đề
+### 9.1. Distinguishing the Issues
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| Chưa xác định owner | Đã phát hiện tài khoản nhưng chưa xác nhận được người chịu trách nhiệm |
-| Owner không còn hợp lệ | Có tên owner cũ nhưng người hoặc vai trò đó không còn nhận được trách nhiệm |
-| Ownership đang tranh chấp | Nhiều bên từ chối hoặc có quyết định mâu thuẫn |
-| Quá hạn xem xét | Có owner đã xác nhận nhưng chưa hoàn tất lần xem xét đến hạn |
-| Tài khoản không sử dụng | Không thấy sử dụng theo dữ liệu và cửa sổ quan sát đã chọn |
+| Owner unidentified | Account has been discovered, but an accountable party has not yet been confirmed |
+| Owner no longer valid | A previous owner name exists, but that person or role can no longer hold responsibility |
+| Ownership disputed | Multiple parties decline ownership or conflicting decisions exist |
+| Review overdue | A confirmed owner exists, but the scheduled review was not completed on time |
+| Unused account | No usage observed based on selected data and observation window |
 
-Các trạng thái trên không tương đương. Tài khoản ít sử dụng có thể là break-glass hợp lệ; tài khoản hoạt động mỗi ngày vẫn có thể không có owner. Không có log sử dụng cũng có thể do thiếu bao phủ giám sát, chưa chắc tài khoản đã không còn cần thiết.
+These states are not equivalent. A rarely used account might be a valid break-glass account; an account active every day can still lack an owner. An absence of usage logs might also be due to insufficient monitoring coverage, not necessarily that the account is no longer needed.
 
-### 9.2. Cách xử lý theo mức rủi ro
+### 9.2. Risk-Based Handling
 
-Quy trình nên thực hiện đồng thời việc tìm owner và đánh giá khả năng bị lạm dụng:
+The workflow should simultaneously search for an owner and assess abuse potential:
 
-- Xác minh tài khoản, quyền hiệu lực, đường truy cập và phạm vi tài nguyên nhạy cảm.
-- Tìm phụ thuộc từ ứng dụng, job, log, cấu hình và các đầu mối quản lý hệ thống trong phạm vi được phép.
-- Chỉ định đầu mối xử lý tạm thời có thẩm quyền; ghi rõ đây là trách nhiệm tạm thời và chưa phải xác nhận đầy đủ nhu cầu sử dụng.
-- Đánh giá biện pháp như hạn chế truy cập mới, tăng giám sát, thu hẹp đường sử dụng hoặc luân chuyển credential theo mức rủi ro và phụ thuộc.
-- Nếu có dấu hiệu credential bị lộ hoặc đang bị lạm dụng, chuyển sang quy trình ứng phó sự cố với thẩm quyền tương ứng.
-- Đặt hạn xử lý và đường escalation, giữ bằng chứng cho quyết định tiếp tục, hạn chế hoặc vô hiệu hóa.
+- Verify the account, effective privileges, access paths, and scope of sensitive resources.
+- Identify dependencies from applications, jobs, logs, configurations, and system management contacts within authorized scope.
+- Assign an authorized interim handler; explicitly record that this is temporary responsibility and not full confirmation of business need.
+- Evaluate measures such as restricting new access, increasing monitoring, narrowing usage paths, or rotating credentials based on risk and dependencies.
+- If there are signs of credential compromise or ongoing abuse, escalate to the incident response workflow with corresponding authority.
+- Set a resolution deadline and escalation path, retaining evidence for decisions to continue, restrict, or disable.
 
-Không thể áp dụng máy móc “không có owner thì xóa ngay” cho mọi tài khoản production. Một tài khoản có thể đang chạy sao lưu, tích hợp hoặc khôi phục khẩn cấp. Cần kiểm soát rủi ro mà vẫn hiểu tác động vận hành; trường hợp rủi ro khẩn cấp cần được quyết định theo quy trình ứng phó, không chờ vô thời hạn việc đi tìm owner.
+A mechanical "delete immediately if unowned" rule cannot be applied to every production account. An account might be running backups, integrations, or emergency recovery. Risk must be controlled while understanding operational impact; urgent risk cases must be decided via the response workflow rather than waiting indefinitely to locate an owner.
 
-Đội PAM có thể tiếp nhận và điều phối hồ sơ nhưng không nên tự nhận ownership nghiệp vụ cho toàn bộ tài khoản chưa rõ nguồn gốc. Nếu tạm giao trách nhiệm cho một bên, phải có quyết định, phạm vi, thời hạn và kế hoạch hoàn thiện.
+The PAM team can intake and coordinate the case, but should not unilaterally accept business ownership for all accounts of unknown origin. If responsibility is temporarily assigned to a party, there must be a decision, scope, deadline, and completion plan.
 
-## 10. Ví dụ: tài khoản dịch vụ còn quyền rộng, owner đã chuyển đội
+## 10. Example: Service Account with Broad Privileges and Transferred Owner
 
-Một job đối soát production dùng tài khoản `svc_orders_reconcile`. Inventory ghi tên người đã chuyển khỏi đội ba tháng trước; credential nằm trong vault và được luân chuyển, nhưng tài khoản vẫn có quyền quản trị rộng trên cơ sở dữ liệu.
+A production reconciliation job uses the account `svc_orders_reconcile`. The inventory lists a person who transferred off the team three months ago; credentials are in the vault and rotated, yet the account still holds broad administrative privileges on the database.
 
-### Phân tích
+### Analysis
 
-Có ít nhất ba vấn đề độc lập:
+There are at least three independent issues:
 
-1. Thông tin owner không còn được xác nhận; trạng thái ownership cần được xử lý.
-2. Quyền thực tế rộng hơn nhu cầu được mô tả; cần đánh giá least privilege/JEA.
-3. Luân chuyển credential đang hoạt động không chứng minh hai vấn đề trên đã được giải quyết.
+1. Owner information is no longer confirmed; the ownership state must be addressed.
+2. Actual privileges are broader than the described need; least privilege/JEA evaluation is required.
+3. Active credential rotation does not prove the two issues above have been resolved.
 
-### Hướng giải quyết
+### Resolution Approach
 
-Đội quản lý dịch vụ được xác định là owner ứng viên dựa trên ứng dụng và job phụ thuộc. Người có thẩm quyền của đội xác nhận mục đích, nhận trách nhiệm vòng đời và chỉ định technical owner. Resource owner của cơ sở dữ liệu tham gia xem xét phạm vi quyền.
+The team managing the service is identified as the candidate owner based on the application and dependent job. An authorized person on that team confirms the purpose, accepts lifecycle accountability, and designates a technical owner. The database resource owner participates in reviewing the privilege scope.
 
-Technical owner mô tả chính xác những thao tác job cần dùng và các phụ thuộc của credential. Đội IAM/PAM cùng bên vận hành cơ sở dữ liệu thiết kế cách thực thi hẹp hơn, kế hoạch thay đổi, kiểm tra tương thích và phương án khôi phục. Nếu có thể cấp quyền chỉ cho thời gian job chạy, đánh giá JIT với danh tính workload phù hợp; nếu vẫn cần quyền thường trực hẹp, ghi nhận đúng trạng thái đó.
+The technical owner specifies the exact operations the job needs and its credential dependencies. The IAM/PAM team and database operators design a narrower implementation, change plan, compatibility testing, and rollback plan. If privileges can be granted solely for the job's run duration, evaluate JIT with an appropriate workload identity; if narrow standing privileges are still needed, record that state accurately.
 
-### Bằng chứng hoàn tất
+### Completion Evidence
 
-Hồ sơ cần có owner đã chấp nhận, phạm vi tài khoản và tài nguyên đúng, quyết định quyền được duyệt, tham chiếu thay đổi, kết quả kiểm tra job và dữ liệu quyền trên hệ thống đích. Cập nhật thông tin ownership và giảm quyền là hai kết quả cần chứng minh riêng.
+The record must contain the accepted owner, accurate account and resource scope, approved privilege decision, change reference, job test results, and permission state on the target system. Updating ownership data and reducing privileges are two distinct outcomes that must be proven separately.
 
-Nếu người owner cũ từng có quyền lấy credential, xem xét thu hồi đường đó và xử lý credential/phiên theo rủi ro. Nếu họ chỉ là đầu mối nghiệp vụ, không được tự suy rằng họ đã có secret chỉ từ trường owner.
+If the former owner previously had permission to retrieve credentials, consider revoking that path and handling credentials/sessions based on risk. If they were strictly a business contact, do not assume they possessed the secret solely from the owner field.
 
-## 11. Những trường hợp cần quy định riêng
+## 11. Cases Requiring Specific Rules
 
-### 11.1. Tài khoản quản trị gắn với một người
+### 11.1. Named Human Administrative Accounts
 
-Người dùng được gắn với tài khoản bằng định danh danh tính. Nhưng nhu cầu có tài khoản và phạm vi quyền vẫn cần người có thẩm quyền xác nhận theo chính sách. Không nên để một người tự duy trì mọi quyền của chính mình chỉ vì tài khoản mang tên họ.
+The user is linked to the account via an identity identifier. However, the need for the account and its privilege scope still require confirmation by an authorized party per policy. One person should not indefinitely sustain all of their own privileges simply because the account bears their name.
 
-Khi người dùng nghỉ việc hoặc chuyển vị trí, xử lý quyền truy cập theo sự kiện nhân sự và đánh giá nhiệm vụ còn lại. Việc account owner chưa phản hồi không nên làm vô hiệu quy trình thu hồi bắt buộc đã được tổ chức thiết lập.
+When a user leaves or changes roles, process access according to HR events and evaluate remaining duties. An unresponsive account owner must not block mandatory revocation procedures established by the organization.
 
-### 11.2. Tài khoản dùng chung
+### 11.2. Shared Accounts
 
-Owner chịu trách nhiệm vòng đời của tài khoản, còn mỗi lần sử dụng phải truy được tới người thực hiện khi cơ chế cho phép. Ưu tiên danh tính cá nhân và quyền hẹp thay cho chia sẻ credential trực tiếp.
+The owner is accountable for the account lifecycle, while each use must be traceable to the individual actor wherever mechanisms allow. Prefer individual identities and narrow privileges over direct credential sharing.
 
-Nếu chưa thể bỏ tài khoản dùng chung, cần xác định danh sách chủ thể được phép, cơ chế cấp phiên hoặc checkout, quy tắc đồng thời, giám sát và xử lý credential sau sử dụng. Một owner được chỉ định không khắc phục được việc mất dấu ai đã thực hiện thao tác.
+If a shared account cannot yet be eliminated, define the list of authorized principals, session or checkout mechanisms, concurrency rules, monitoring, and post-use credential handling. Designating an owner does not compensate for losing attribution of who performed an action.
 
-### 11.3. Tài khoản nhà cung cấp hoặc bên thứ ba
+### 11.3. Vendor or Third-Party Accounts
 
-Cần một đầu mối bảo trợ trong tổ chức để chịu trách nhiệm nhu cầu và thời hạn hợp tác. Người liên hệ phía nhà cung cấp là đầu mối phối hợp, không nên là nơi duy nhất quyết định quyền trên tài nguyên của tổ chức.
+An internal sponsor is required to own the business need and collaboration timeframe. The vendor contact serves as a coordination contact and should not be the sole party deciding privileges on organizational resources.
 
-Gắn thời hạn với công việc hoặc hợp đồng, xác định người dùng thực tế, phạm vi JIT/JEA và điều kiện kết thúc. Khi thay đổi nhân sự nhà cung cấp hoặc kết thúc công việc, cần cập nhật danh tính và thu hồi các đường truy cập tương ứng.
+Tie expiration to the engagement or contract, identify actual users, JIT/JEA scope, and termination conditions. When vendor personnel change or the engagement ends, update identities and revoke corresponding access paths.
 
-### 11.4. Tài khoản break-glass
+### 11.4. Break-Glass Accounts
 
-Owner cần bảo đảm có quy trình sử dụng khẩn cấp, điều kiện kích hoạt, đường liên hệ dự phòng, cách khôi phục credential và xem xét sau sử dụng. Nếu cơ chế yêu cầu hai người phối hợp, phải xác định rõ trách nhiệm từng người và khả năng thực hiện khi có sự cố.
+The owner must ensure emergency usage procedures, activation conditions, backup contacts, credential recovery methods, and post-use reviews exist. If the mechanism requires two-person coordination, clearly define each person's responsibility and operational feasibility during an incident.
 
-Cần tính tới trường hợp hệ thống IAM/PAM thông thường không khả dụng. Một đường khôi phục chỉ dùng được khi chính hệ thống đang hỏng vẫn hoạt động có thể không đáp ứng mục tiêu khẩn cấp.
+Plan for scenarios where normal IAM/PAM systems are unavailable. A recovery path that only works when the failing system itself is healthy may fail to meet emergency objectives.
 
-Thông tin owner, cách liên hệ và tài liệu cần thiết phải được truy cập bởi người được phép trong tình huống đó. Mọi phương án dự phòng vẫn cần bảo vệ secret, giới hạn quyền và lưu bằng chứng theo khả năng thực tế; không biến break-glass thành tài khoản dùng thường ngày.
+Owner information, contact methods, and required documentation must be accessible to authorized personnel during such events. Any fallback mechanism must still protect secrets, limit privileges, and retain evidence as practically feasible; do not turn break-glass accounts into routine daily-use accounts.
 
-## 12. Kiểm chứng ownership và lưu bằng chứng
+## 12. Verifying Ownership and Retaining Evidence
 
-### 12.1. Tiêu chí ownership có thể kiểm chứng
+### 12.1. Criteria for Verifiable Ownership
 
-Một hồ sơ nên được coi là đủ để xem xét khi:
+A record should be considered ready for review when it:
 
-- Nhận diện đúng tài khoản và hệ thống nguồn bằng định danh ổn định.
-- Có owner hợp lệ, đã nhận trách nhiệm và có thẩm quyền tương ứng.
-- Có mục đích, phạm vi quyền và các resource owner liên quan.
-- Có technical owner, phụ thuộc và đường escalation khả dụng.
-- Có liên kết tới chính sách truy cập, quản lý credential và xử lý ngoại lệ.
-- Có thời điểm xác nhận, thời hạn xem xét và lịch sử bàn giao.
-- Có cách truy ngược tới bằng chứng nguồn; không chứa secret trong hồ sơ.
+- Accurately identifies the account and source system using stable identifiers.
+- Has a valid owner who has accepted responsibility and holds corresponding authority.
+- States the purpose, privilege scope, and related resource owners.
+- Lists a technical owner, dependencies, and a usable escalation path.
+- Links to access policies, credential management, and exception handling.
+- Records confirmation timestamps, review deadlines, and handover history.
+- Provides traceability to source evidence; contains no secrets in the record.
 
-Tính đầy đủ của ownership không chứng minh mọi kiểm soát PAM đã hoạt động đúng. Cần đối chiếu riêng cấu hình quyền, luân chuyển credential, giám sát phiên và thu hồi khi đánh giá các kiểm soát đó.
+Completeness of ownership does not prove that all PAM controls are functioning properly. Permission configurations, credential rotation, session monitoring, and revocation must be cross-checked separately when evaluating those controls.
 
-### 12.2. Những bằng chứng nên giữ
+### 12.2. Evidence to Retain
 
-| Sự kiện | Bằng chứng phù hợp |
+| Event | Appropriate Evidence |
 | --- | --- |
-| Nhận ownership | Hồ sơ tài khoản, người nhận, thẩm quyền, thời điểm và nội dung trách nhiệm đã chấp nhận |
-| Xem xét định kỳ | Phạm vi được xem xét, kết luận, ngoại lệ và việc cần xử lý |
-| Chuyển giao | Người cũ/người mới, mốc hiệu lực, chấp nhận và các hạng mục bàn giao |
-| Thay đổi quyền | Quyết định đúng thẩm quyền và trạng thái quyền thực tế sau thay đổi |
-| Luân chuyển hoặc thu hồi credential | Kết quả tác vụ và kiểm tra cần thiết, không lưu giá trị secret |
-| Ứng phó sự cố | Quyết định, phạm vi tác động, người thực hiện và kết quả theo từng hệ thống |
-| Kết thúc tài khoản | Xác nhận hết nhu cầu, xử lý phụ thuộc và bằng chứng thu hồi trên đích |
+| Ownership acceptance | Account record, acceptor, authority, timestamp, and scope of accepted responsibility |
+| Periodic review | Reviewed scope, conclusion, exceptions, and required action items |
+| Handover | Old/new owner, effective milestone, acceptance, and handover items |
+| Privilege change | Authorized decision and actual post-change permission state |
+| Credential rotation or revocation | Task outcome and necessary verification, without storing secret values |
+| Incident response | Decisions, impact scope, actors, and per-system outcomes |
+| Account termination | Confirmation of end of need, dependency handling, and revocation evidence on target |
 
-Lịch sử phải cho biết ai đã sửa owner, sửa từ giá trị nào sang giá trị nào và có hiệu lực khi nào. Không ghi đè thông tin hiện tại rồi làm mất người chịu trách nhiệm tại thời điểm một sự cố trong quá khứ.
+History must show who modified the owner, from which value to which value, and when it took effect. Do not overwrite current information in a way that loses track of who was accountable at the time of a past incident.
 
-Quyền sửa inventory cần được kiểm soát. Nếu bất kỳ người sử dụng nào cũng đổi được owner hoặc người phê duyệt của tài khoản mình dùng, dữ liệu ownership có thể trở thành đường vượt qua kiểm soát. Hệ thống phê duyệt cần xác minh vai trò từ nguồn tin cậy, không chỉ tin một trường owner do người yêu cầu tự gửi lên.
+Permission to edit the inventory must be controlled. If any user can change the owner or approver of an account they use, ownership data can become a control bypass path. Approval systems must verify roles from an authoritative source, rather than trusting an owner field submitted by the requester.
 
-### 12.3. Chỉ số theo dõi chất lượng
+### 12.3. Quality Tracking Metrics
 
-Có thể đo:
+You can measure:
 
 ```text
-Tỷ lệ có owner đã xác nhận
-  = số tài khoản có owner hợp lệ và bằng chứng chấp nhận
-    / tổng tài khoản đặc quyền đã phát hiện trong phạm vi
+Confirmed owner rate
+  = number of accounts with valid owner and acceptance evidence
+    / total privileged accounts discovered in scope
 
-Tỷ lệ xem xét đúng hạn
-  = số hồ sơ hoàn thành xem xét trong hạn
-    / số hồ sơ đến hạn trong kỳ
+On-time review rate
+  = number of records completing review on time
+    / number of records due in the period
 ```
 
-Nếu mẫu số bằng không, báo không áp dụng thay vì tự coi là 100%. Cần công bố phạm vi kiểm kê và độ mới của dữ liệu; tỷ lệ tốt trên danh mục thiếu tài khoản không chứng minh toàn bộ hệ thống đã có owner.
+If the denominator is zero, report not applicable instead of defaulting to 100%. Disclose inventory scope and data freshness; a high rate on an incomplete catalog does not prove the entire environment has owners.
 
-Theo dõi thêm số tài khoản chưa có owner, số hồ sơ quá hạn, thời gian xử lý bàn giao và quyền còn tồn tại sau khi tài khoản hết nhu cầu. Tách người dùng, dịch vụ, dùng chung và khẩn cấp để tránh che khuất nhóm rủi ro cao.
+Also track unowned accounts, overdue records, handover processing time, and privileges remaining after an account is no longer needed. Separate human, service, shared, and emergency accounts to avoid masking high-risk groups.
 
-Ví dụ, 95 trong 100 tài khoản có owner hợp lệ cho tỷ lệ 95%. Nếu một phần trong 95 hồ sơ đó đã quá hạn xem xét, cần báo thêm số quá hạn; không trình bày “có owner” như thể đồng nghĩa mọi quyền và phụ thuộc vừa được xác minh.
+For example, 95 out of 100 accounts having a valid owner yields 95%. If some of those 95 records are overdue for review, report the overdue count separately; do not present "has owner" as implying all privileges and dependencies were just verified.
 
-## 13. Bài thực hành xác nhận owner
+## 13. Owner Validation Exercise
 
-Trong một môi trường thực hành, bạn được cung cấp ba hồ sơ:
+In a lab environment, you are given three records:
 
-| Tài khoản | Hiện trạng |
+| Account | Current State |
 | --- | --- |
-| `admin_ops_named` | Gắn với một người; người đó đang tự phê duyệt yêu cầu đặc quyền của mình |
-| `svc_backup_prod` | Job còn chạy; owner cũ đã nghỉ việc; credential nằm trong vault |
-| `emergency_admin` | Rất ít sử dụng; có owner nhưng thiếu đầu mối dự phòng và bằng chứng kiểm tra khôi phục |
+| `admin_ops_named` | Bound to one person; that person is self-approving their own privileged requests |
+| `svc_backup_prod` | Job still running; previous owner left the organization; credential is in the vault |
+| `emergency_admin` | Rarely used; has an owner but lacks a delegate contact and recovery test evidence |
 
-Với mỗi hồ sơ, hãy xác định principal và hệ thống nguồn, owner ứng viên, bên có thẩm quyền trên tài nguyên, phụ thuộc cần xác minh và bằng chứng còn thiếu.
+For each record, identify the source principal and system, candidate owner, resource authority, dependencies to verify, and missing evidence.
 
-Một hướng xử lý phù hợp:
+An appropriate approach:
 
-1. Với `admin_ops_named`, giữ liên kết người dùng nhưng xem lại thẩm quyền phê duyệt. Chỉ định người phê duyệt phù hợp với chính sách phân tách nhiệm vụ; không giải quyết bằng cách đổi owner hình thức.
-2. Với `svc_backup_prod`, đánh dấu không còn owner hợp lệ, kích hoạt escalation và tìm đội chịu trách nhiệm dịch vụ sao lưu. Đánh giá phụ thuộc và rủi ro trước thay đổi; vault không thay thế ownership.
-3. Với `emergency_admin`, xác minh nhu cầu break-glass, trách nhiệm dự phòng và phương án khôi phục khi các hệ thống quản lý thông thường không khả dụng. Không kết luận tài khoản thừa chỉ vì ít đăng nhập.
+1. For `admin_ops_named`, keep the human user link but review approval authority. Assign an approver aligned with separation-of-duties policy; do not resolve it with a cosmetic owner change.
+2. For `svc_backup_prod`, mark as no longer having a valid owner, trigger escalation, and locate the team responsible for the backup service. Assess dependencies and risks before making changes; the vault does not replace ownership.
+3. For `emergency_admin`, verify break-glass need, backup accountability, and recovery plans when normal management systems are unavailable. Do not conclude the account is redundant solely due to low login counts.
 
-Sản phẩm của bài thực hành là hồ sơ ownership đã phân tích, các quyết định cần thẩm quyền và kế hoạch xử lý có bằng chứng. Không tự chạy thay đổi trên hệ thống production từ dữ liệu bài tập.
+The exercise deliverable is an analyzed ownership dossier, decisions requiring authority, and an evidence-backed remediation plan. Do not run changes directly on production systems from exercise data.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge Self-Check
 
-**1. Người tạo tài khoản có tự động là owner không?**  
-Không. Đây là manh mối tìm người chịu trách nhiệm. Ownership cần đúng thẩm quyền, được chấp nhận và gắn với mục đích cùng vòng đời hiện tại.
+**1. Is the account creator automatically the owner?**  
+No. That is only a clue for finding the accountable party. Ownership requires proper authority, acceptance, and alignment with current purpose and lifecycle.
 
-**2. Owner có mặc nhiên được đọc mật khẩu trong vault không?**  
-Không. Ownership và quyền sử dụng credential là hai quyết định khác nhau. Quyền truy cập phải tuân theo chính sách riêng.
+**2. Is the owner implicitly allowed to read the password in the vault?**  
+No. Ownership and credential usage access are two separate decisions. Access must follow its own policy.
 
-**3. Có thể ghi một đội chung làm owner không?**  
-Có thể biểu diễn bằng vai trò hoặc đội nếu mô hình tổ chức cho phép, nhưng phải phân giải được người chịu trách nhiệm hiện tại, có chấp nhận và có đường escalation. Một tên nhóm không có ai nhận xử lý là chưa đủ.
+**3. Can a generic team be recorded as the owner?**  
+It can be represented by a role or team if the organizational model allows, but it must resolve to a current accountable person, have documented acceptance, and have an escalation path. A group name where nobody takes action is insufficient.
 
-**4. Owner cũ đã nghỉ việc nhưng người mới chưa nhận thì có giữ trạng thái đã xác nhận không?**  
-Không. Cần thể hiện không còn owner hợp lệ và xử lý qua escalation hoặc giao trách nhiệm tạm thời có thẩm quyền. Không dùng tên người đã rời tổ chức để che khoảng trống trách nhiệm.
+**4. If the previous owner left and the new one has not accepted yet, should the confirmed status be retained?**  
+No. It must indicate there is no longer a valid owner and be handled through escalation or authorized interim accountability. Do not use a departed person's name to mask an accountability gap.
 
-**5. Tài khoản không có owner có nên bị xóa ngay không?**  
-Không áp dụng máy móc. Phải đánh giá quyền, phụ thuộc và mức rủi ro, đồng thời xử lý theo quy trình phù hợp. Dấu hiệu đang bị lạm dụng cần được chuyển sang ứng phó sự cố, không chờ việc tìm owner vô thời hạn.
+**5. Should an unowned account be deleted immediately?**  
+Do not apply this mechanically. Evaluate privileges, dependencies, and risk levels, and process through the proper workflow. Signs of active abuse must be escalated to incident response rather than waiting indefinitely to find an owner.
 
-**6. Đổi owner trong inventory có đồng nghĩa quyền truy cập của người cũ đã mất không?**  
-Không. Cần xem xét và thu hồi riêng những quyền, credential hoặc phiên mà người cũ có thể sử dụng, rồi xác minh kết quả trên các hệ thống liên quan.
+**6. Does changing the owner in the inventory mean the previous owner's access is gone?**  
+No. Permissions, credentials, or sessions the previous owner might use must be reviewed and revoked separately, with results verified on the relevant systems.
 
-Ownership có hiệu lực khi một đầu mối đúng thẩm quyền thực sự nhận trách nhiệm, có đủ thông tin và có cơ chế phối hợp để quyết định vòng đời tài khoản. Inventory cần giữ được liên kết giữa trách nhiệm đó với tài khoản, quyền thực tế, phụ thuộc và bằng chứng trong suốt thời gian tài khoản tồn tại.
+Ownership is effective when an authorized contact genuinely accepts responsibility, has sufficient information, and has coordination mechanisms to govern the account lifecycle. The inventory must maintain the link between that accountability and the account, actual privileges, dependencies, and evidence throughout the account's existence.

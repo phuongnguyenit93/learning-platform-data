@@ -1,198 +1,198 @@
-# Permission theo operation: kiểm soát từng thao tác nghiệp vụ được phép thực hiện
+# Operation-Based Permissions: Controlling Every Permitted Business Operation
 
-Một người dùng đã đăng nhập có thể được **xem** một hóa đơn nhưng không được **duyệt**, **hủy**, **xuất** hoặc **hoàn tiền** cho hóa đơn đó. Nếu ứng dụng chỉ có permission chung `invoice:access`, người được xem có thể vô tình nhận cả những thao tác rủi ro cao. **Permission theo operation** tổ chức quyền theo từng thao tác có ý nghĩa nghiệp vụ để hệ thống phân biệt chính xác người dùng **được làm gì** với tài nguyên **nào**, trong **điều kiện nào**.
+An authenticated user may be allowed to **view** an invoice, yet not **approve**, **cancel**, **export**, or **refund** that invoice. If an application only has a broad `invoice:access` permission, someone permitted to view could accidentally receive high-risk operations too. **Operation-based permissions** organize permissions around individual business-meaningful operations so the system distinguishes accurately **what** a user may do on **which** resource, under **which** conditions.
 
-Ví dụ, `invoice:read`, `invoice:approve` và `invoice:refund` là ba operation khác nhau. Người có `invoice:read` không tự có hai permission còn lại; người có `invoice:approve` cũng chỉ được duyệt hóa đơn thỏa chính sách, như đúng tenant, đang chờ duyệt và không do chính họ tạo.
+For example, `invoice:read`, `invoice:approve`, and `invoice:refund` are three distinct operations. Having `invoice:read` does not grant the other two; having `invoice:approve` only permits approving invoices that satisfy policy, such as matching tenant, pending status, and not created by the approver.
 
-Bài **Permission theo operation** thuộc chương **Permission model** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Bài vận dụng mô hình **subject – action – resource – context**, phân biệt xác thực với quyết định phân quyền; kết hợp RBAC, ABAC, quyền đối tượng và tenant, thực thi ở server, quản lý policy, audit và kiểm thử lỗi truy cập.
+The **Operation-Based Permissions** lesson belongs to the **Permission model** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It applies the **subject – action – resource – context** model, separates authentication from authorization decisions, and combines RBAC, ABAC, object-level and tenant permissions, server-side enforcement, policy governance, auditing, and access vulnerability testing.
 
-> **Thuật ngữ:** Trong bài này, *operation* là một thao tác nghiệp vụ hoặc một hành vi được bảo vệ tại ranh giới ứng dụng, thường được ánh xạ thành một **action** trong yêu cầu authorization. Một hệ thống có thể gọi cùng khái niệm là *action*, *capability* hoặc *permission verb*. Không có cú pháp tên operation bắt buộc chung cho tất cả sản phẩm; cần định nghĩa hợp đồng rõ ràng ngay trong hệ thống đang xây dựng.
+> **Terminology:** In this lesson, an *operation* is a business operation or protected behavior at the application boundary, typically mapped to an **action** in an authorization request. A system may call the same concept an *action*, *capability*, or *permission verb*. There is no single mandatory operation naming syntax across all products; establish a clear contract within the system being built.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **operation**, **permission**, **role**, **endpoint** và quyết định **authorization**.
-2. Phân rã nghiệp vụ thành các operation đủ chi tiết, theo nguyên tắc **least privilege**, tránh dùng một quyền quá rộng.
-3. Ánh xạ route, GraphQL resolver, command, background job và thao tác hàng loạt tới operation cụ thể tại **server**.
-4. Kiểm tra permission operation kết hợp với **role**, **tenant**, **quyền trên bản ghi**, **trạng thái tài nguyên** và **context**.
-5. Triển khai ví dụ TypeScript và kiểm thử các tình huống vượt quyền, IDOR/BOLA, mass assignment, hành động mới, workflow và cache quyền lỗi thời.
+1. Distinguish **operation**, **permission**, **role**, **endpoint**, and **authorization decision**.
+2. Decompose business logic into sufficiently granular operations following **least privilege**, avoiding overly broad permissions.
+3. Map routes, GraphQL resolvers, commands, background jobs, and bulk operations to specific operations on the **server**.
+4. Check operation permissions alongside **role**, **tenant**, **record-level rights**, **resource state**, and **context**.
+5. Implement a TypeScript example and test privilege escalation, IDOR/BOLA, mass assignment, new actions, workflows, and stale permission caches.
 
-## 2. Operation là gì? Tại sao không chỉ dùng `read/write`?
+## 2. What Is an Operation? Why Not Use Only `read/write`?
 
-Operation mô tả **ý định của hành động** mà chủ thể muốn thực hiện đối với tài nguyên. Ví dụ trong phần mềm hóa đơn:
+An operation describes the **intent of the action** that a subject wants to perform on a resource. For example, in invoicing software:
 
-| Operation | Mục đích | Rủi ro đặc trưng |
+| Operation | Purpose | Typical risk |
 | --- | --- | --- |
-| `invoice:read` | Xem thông tin hóa đơn được phép | Lộ thông tin thương mại |
-| `invoice:update-draft` | Sửa hóa đơn chưa phát hành | Sửa số tiền hoặc dữ liệu khách hàng |
-| `invoice:submit` | Chuyển hóa đơn sang trạng thái chờ duyệt | Khởi động quy trình nghiệp vụ |
-| `invoice:approve` | Phê duyệt hóa đơn | Tác động đến chi phí và nghĩa vụ thanh toán |
-| `invoice:reject` | Từ chối hóa đơn đang chờ duyệt | Làm gián đoạn quy trình |
-| `invoice:export` | Tạo bản xuất/tải dữ liệu | Tạo bản sao dễ phát tán |
-| `invoice:refund` | Hoàn tiền cho khoản đã thanh toán | Rủi ro tài chính cao |
-| `invoice:delete` | Xóa theo chính sách lưu trữ | Mất dữ liệu hoặc bằng chứng |
+| `invoice:read` | View permitted invoice details | Commercial information disclosure |
+| `invoice:update-draft` | Edit an unissued invoice | Altering amounts or customer details |
+| `invoice:submit` | Move invoice into pending-approval state | Initiating business workflow |
+| `invoice:approve` | Approve invoice | Financial impact and payment liability |
+| `invoice:reject` | Reject pending invoice | Disrupting workflow |
+| `invoice:export` | Generate export/download data | Creating easily distributed copies |
+| `invoice:refund` | Refund a paid transaction | High financial risk |
+| `invoice:delete` | Delete per retention policy | Loss of data or evidence |
 
-Nếu gom tất cả thành `invoice:write`, một nhân viên chỉ cần cập nhật bản nháp có thể được thực hiện cả `approve`, `refund` hoặc `delete`. Một permission cụ thể giúp **cấp quyền đúng nhiệm vụ**, **kiểm toán chính xác** và **áp điều kiện riêng** cho thao tác nhạy cảm.
+Bundling all of these into `invoice:write` means an employee who only needs to update drafts could perform `approve`, `refund`, or `delete`. Specific permissions allow **granting rights matched to duties**, **auditing accurately**, and **applying distinct conditions** to sensitive operations.
 
-### 2.1. Operation khác HTTP method
+### 2.1. Operations Differ from HTTP Methods
 
-HTTP method mô tả cách sử dụng giao thức, **không phải quyết định quyền nghiệp vụ**:
+HTTP methods describe protocol usage, **not business authorization decisions**:
 
-| HTTP endpoint | Operation nghiệp vụ | Tại sao khác HTTP method? |
+| HTTP endpoint | Business operation | Why it differs from HTTP method |
 | --- | --- | --- |
-| `GET /invoices/:id` | `invoice:read` | Đọc bản ghi cụ thể |
-| `POST /invoices/search` | `invoice:search` | Dùng POST nhưng là truy vấn dữ liệu |
-| `PATCH /invoices/:id/draft` | `invoice:update-draft` | Chỉ cho phép sửa bản nháp và các trường nhất định |
-| `POST /invoices/:id/approve` | `invoice:approve` | POST diễn tả quyết định nghiệp vụ |
-| `POST /invoices/:id/refund` | `invoice:refund` | Cũng POST nhưng có rủi ro và policy khác |
-| `GET /exports/:id/download` | `invoice:export-download` | GET có thể đưa dữ liệu nhạy cảm ra ngoài hệ thống |
+| `GET /invoices/:id` | `invoice:read` | Reads a specific record |
+| `POST /invoices/search` | `invoice:search` | Uses POST yet is a data query |
+| `PATCH /invoices/:id/draft` | `invoice:update-draft` | Only allows editing drafts and specific fields |
+| `POST /invoices/:id/approve` | `invoice:approve` | POST expresses a business decision |
+| `POST /invoices/:id/refund` | `invoice:refund` | Also POST, yet has different risk and policy |
+| `GET /exports/:id/download` | `invoice:export-download` | GET can move sensitive data outside the system |
 
-Không suy diễn `GET = luôn an toàn`, `POST = write` hay `PATCH = được làm mọi thay đổi`. Một HTTP endpoint cũng có thể thực hiện nhiều hành vi bên trong; cần nhận diện và bảo vệ **tất cả side effect** có tác động đến quyền hoặc dữ liệu.
+Never assume `GET = always safe`, `POST = write`, or `PATCH = allowed to make any change`. A single HTTP endpoint can also trigger multiple internal behaviors; identify and protect **every side effect** impacting permissions or data.
 
-### 2.2. Operation khác permission và role
+### 2.2. Operations Differ from Permissions and Roles
 
-- **Operation/action**: hành vi cụ thể, ví dụ `invoice:approve`.
-- **Permission/grant**: khả năng thực hiện operation được cấp cho một subject hoặc role trong phạm vi xác định.
-- **Role**: tập các permission thường dùng cho một chức năng công việc, ví dụ `approver` chứa `invoice:read` và `invoice:approve`.
-- **Authorization decision**: kết luận `ALLOW` hoặc `DENY` cho **một yêu cầu cụ thể** dựa trên subject, operation, resource, context và policy.
+- **Operation/action:** a concrete behavior, such as `invoice:approve`.
+- **Permission/grant:** the capability to perform an operation granted to a subject or role within a defined scope.
+- **Role:** a collection of permissions commonly used for a job function, such as `approver` containing `invoice:read` and `invoice:approve`.
+- **Authorization decision:** the `ALLOW` or `DENY` conclusion for **a specific request** based on subject, operation, resource, context, and policy.
 
-Trong RBAC, role gắn permission, người dùng được gán role. Với ABAC, những thuộc tính như `invoice.createdBy`, `invoice.status` và thời gian xác thực MFA tiếp tục giới hạn việc dùng permission đó.
+In RBAC, roles bind permissions and users are assigned roles. With ABAC, attributes like `invoice.createdBy`, `invoice.status`, and MFA authentication time further constrain use of that permission.
 
 ```mermaid
 flowchart LR
-    A[User Lan trong tenant T1] --> B[Role approver]
+    A[User Lan in tenant T1] --> B[Role approver]
     B --> C[Permission invoice:read]
     B --> D[Permission invoice:approve]
-    E[API approve] --> F[Operation invoice:approve]
-    D --> G[PDP kiểm tra quyền và policy]
+    E[Approve API] --> F[Operation invoice:approve]
+    D --> G[PDP checks permissions and policy]
     F --> G
     H[Resource INV-42: tenant, creator, status] --> G
-    I[Context: tài khoản, MFA, thời gian] --> G
+    I[Context: account, MFA, time] --> G
     G --> J{ALLOW / DENY}
 ```
 
-**Role chứa permission chỉ cho biết hành động có thể được xem xét; không tự chứng minh người dùng được làm hành động trên mọi bản ghi.**
+**A role containing a permission only indicates the action may be considered; it does not prove the user can perform that action on every record.**
 
-## 3. Thiết kế danh mục operation đủ rõ
+## 3. Designing a Clear Operation Catalog
 
-### 3.1. Dùng namespace theo tài nguyên và ý nghĩa nghiệp vụ
+### 3.1. Use Resource Namespaces and Business Semantics
 
-Một cách đặt tên nhất quán là `<resource>:<operation>`: `document:read`, `document:update`, `invoice:approve`, `member:invite`, `role:assign`. Với tên có dấu hai chấm, hãy định nghĩa rõ liệu `invoice:approve` là duyệt một bản ghi, duyệt hàng loạt hay chỉ khởi tạo yêu cầu duyệt.
+A consistent naming pattern is `<resource>:<operation>`: `document:read`, `document:update`, `invoice:approve`, `member:invite`, `role:assign`. With colon-separated names, clarify whether `invoice:approve` approves one record, bulk-approves, or only initiates an approval request.
 
-Các nguyên tắc khi thiết kế:
+Design principles:
 
-1. **Một operation có ý nghĩa rõ:** người triển khai hiểu hành động nào được phép và hành động nào không thuộc phạm vi.
-2. **Tách thao tác khác rủi ro:** `read` không kéo theo `export`, `edit` không kéo theo `publish`, `invite` không kéo theo `grant-admin`.
-3. **Ổn định tên và ngữ nghĩa:** thay đổi ý nghĩa của operation đang được cấp rộng rãi cần review/migration như thay đổi policy.
-4. **Từ chối action không được khai báo:** nếu xuất hiện `invoice:refund`, không tự cấp qua wildcard `invoice:*` cho role vốn chỉ cần duyệt.
-5. **Mô tả phạm vi resource:** permission `invoice:approve` có thể áp lên hóa đơn của một tenant, một dự án hoặc một loại hóa đơn; phần phạm vi phải được biểu diễn/đánh giá rõ.
+1. **Each operation has clear meaning:** implementers know which behaviors are allowed and which are out of scope.
+2. **Separate operations with different risks:** `read` does not imply `export`, `edit` does not imply `publish`, `invite` does not imply `grant-admin`.
+3. **Keep names and semantics stable:** changing the meaning of a widely granted operation requires review/migration like any policy change.
+4. **Deny undeclared actions:** if `invoice:refund` appears, do not automatically grant it via an `invoice:*` wildcard to roles that only need approval.
+5. **Describe resource scope:** `invoice:approve` may apply to invoices of a tenant, project, or invoice type; the scope part must be explicitly represented and evaluated.
 
-### 3.2. Ma trận role–operation minh họa
+### 3.2. Illustrative Role–Operation Matrix
 
-Giả sử ứng dụng xây dựng các role tối giản sau:
+Suppose an application defines these minimal roles:
 
 | Role | `read` | `update-draft` | `submit` | `approve` | `export` | `refund` |
 | --- | --- | --- | --- | --- | --- | --- |
-| `viewer` | Có | — | — | — | — | — |
-| `author` | Có | Có | Có | — | — | — |
-| `approver` | Có | — | — | Có | — | — |
-| `reporter` | Có | — | — | — | Có | — |
-| `refund_operator` | Có | — | — | — | — | Có |
+| `viewer` | Yes | — | — | — | — | — |
+| `author` | Yes | Yes | Yes | — | — | — |
+| `approver` | Yes | — | — | Yes | — | — |
+| `reporter` | Yes | — | — | — | Yes | — |
+| `refund_operator` | Yes | — | — | — | — | Yes |
 
-Bảng trên **chỉ mô tả grant nền**; người được gán `approver` vẫn không được duyệt hóa đơn của chính mình nếu chính sách quy định phân tách nhiệm vụ (*separation of duties*). Người có `reporter` vẫn không được xuất hóa đơn thuộc tenant khác hoặc dữ liệu phân loại `restricted` nếu policy cấm.
+The table above **describes only baseline grants**; an assigned `approver` still cannot approve their own invoices if policy enforces *separation of duties*. A `reporter` still cannot export invoices from another tenant or `restricted` data if policy forbids it.
 
-### 3.3. Granularity: quá thô và quá vụn đều có giá
+### 3.3. Granularity: Too Coarse and Too Fine Both Have Costs
 
-**Quá thô:** một quyền `invoice:manage` áp cho mọi thao tác khiến người chỉ cần sửa bản nháp có thể hoàn tiền. **Quá vụn:** định nghĩa hàng trăm permission gắn từng nút UI hoặc từng trường không có ý nghĩa nghiệp vụ khiến role khó quản lý và dễ bỏ sót điều kiện.
+**Too coarse:** a single `invoice:manage` permission for every operation lets someone who only edits drafts issue refunds. **Too fine:** defining hundreds of permissions tied to every UI button or meaningless field makes roles hard to manage and easy to misconfigure.
 
-Một điểm cân bằng hợp lý là operation đại diện cho **một năng lực nghiệp vụ đáng cấp/thu hồi độc lập**. Ràng buộc riêng của tài liệu/hóa đơn (owner, dự án, trạng thái, tenant, loại dữ liệu) nên thuộc **policy ABAC hoặc ACL** thay vì tạo role `approver_INV_42` cho từng bản ghi. Khi thực sự cần cấp quyền cho đúng một bản ghi, có thể dùng **object-level grant** có phạm vi và thời hạn rõ ràng.
+A practical balance is having each operation represent **a business capability worth granting/revoking independently**. Constraints specific to a document/invoice (owner, project, status, tenant, data class) belong in **ABAC policies or ACLs** rather than creating `approver_INV_42` roles per record. When access truly needs to be granted for one exact record, use an **object-level grant** with clear scope and expiration.
 
-## 4. Permission theo operation trong mô hình subject–action–resource–context
+## 4. Operation-Based Permissions in Subject–Action–Resource–Context
 
-Để quyết định một thao tác, server cần đánh giá đầy đủ:
+To decide an operation, the server must evaluate the full tuple:
 
 ```text
 authorize(subject, operation, resource, context) -> ALLOW | DENY
 
-ALLOW chỉ khi:
-    principal đã được xác thực và còn hiệu lực
-    AND role/grant cho phép operation trong tenant của resource
-    AND chủ thể có quyền trên đối tượng cụ thể
-    AND trạng thái/thuộc tính của resource phù hợp operation
-    AND các điều kiện ngữ cảnh bắt buộc đều đạt
+ALLOW only when:
+    principal is authenticated and active
+    AND role/grant permits operation in resource's tenant
+    AND subject has permission on the specific object
+    AND resource status/attributes match operation requirements
+    AND all mandatory context conditions are met
 ```
 
-### 4.1. Tenant là một phần của phạm vi, không phải một cờ ở client
+### 4.1. Tenant Is Part of Scope, Not a Client Flag
 
-Lan là `approver` trong `T1` và `viewer` trong `T2`. Lan không thể dùng quyền `invoice:approve` của `T1` để duyệt hóa đơn `T2`, kể cả URL trỏ chính xác ID hóa đơn. `tenantId` trong URL chỉ xác định **mục tiêu yêu cầu**; membership và tenant thực tế của tài nguyên phải được server xác minh.
+Lan is an `approver` in `T1` and a `viewer` in `T2`. Lan cannot use `invoice:approve` from `T1` to approve an invoice in `T2`, even if the URL points to the exact invoice ID. `tenantId` in the URL only identifies the **requested target**; membership and the resource's actual tenant must be verified by the server.
 
-### 4.2. Object-level authorization ngăn IDOR/BOLA
+### 4.2. Object-Level Authorization Prevents IDOR/BOLA
 
-Một role có `document:update` không có nghĩa được sửa mọi `documentId`. Nếu chính sách chỉ cho chủ sở hữu sửa bản nháp, cần so sánh `resource.ownerId` với subject đã xác thực và kiểm tra trạng thái `draft`/`locked`. Không lấy `ownerId` do client gửi trong body làm sự thật.
+A role with `document:update` does not mean every `documentId` can be edited. If policy only permits owners to edit drafts, compare `resource.ownerId` against the authenticated subject and check `draft`/`locked` status. Never treat a client-sent `ownerId` in the body as truth.
 
-### 4.3. Context và trạng thái có thể thay đổi quyết định
+### 4.3. Context and State Can Change the Decision
 
-Cùng operation `invoice:approve`, cùng người duyệt, cùng bản ghi nhưng kết quả có thể khác theo thời điểm: hóa đơn chuyển từ `pending` sang `paid`; role bị thu hồi; hoặc phiên không còn đáp ứng yêu cầu xác thực tăng cường. Permission operation không thay thế việc kiểm tra trạng thái **ngay khi thực thi**.
+With the same `invoice:approve` operation, same approver, and same record, outcomes can differ over time: the invoice transitions from `pending` to `paid`; the role is revoked; or the session no longer satisfies step-up authentication. Operation permissions do not replace state checks **at execution time**.
 
-| Subject / operation / resource | Context và điều kiện | Kết quả |
+| Subject / operation / resource | Context and conditions | Result |
 | --- | --- | --- |
-| Lan là `approver` ở `T1`, duyệt `INV-42` của Bình ở `T1` | Hóa đơn `pending`, không bị khóa | **ALLOW** |
-| Lan là `approver` ở `T1`, duyệt hóa đơn mình tạo | Vi phạm SoD | **DENY** |
-| Lan là `approver` ở `T1`, duyệt `INV-42` của `T2` | Không có quyền approve tại `T2` | **DENY** |
-| Lan là `approver` ở `T1`, duyệt hóa đơn `paid` | Sai trạng thái nghiệp vụ | **DENY** |
-| Lan có `invoice:read`, yêu cầu `invoice:refund` | Thiếu permission operation nhạy cảm | **DENY** |
-| Lan là `reporter`, export hóa đơn `restricted` | Chính sách phân loại dữ liệu cấm | **DENY** |
+| Lan is `approver` in `T1`, approves Binh's `INV-42` in `T1` | Invoice `pending`, unlocked | **ALLOW** |
+| Lan is `approver` in `T1`, approves invoice she created | Violates SoD | **DENY** |
+| Lan is `approver` in `T1`, approves `INV-42` in `T2` | Lacks approve permission in `T2` | **DENY** |
+| Lan is `approver` in `T1`, approves `paid` invoice | Invalid business state | **DENY** |
+| Lan has `invoice:read`, requests `invoice:refund` | Lacks sensitive operation permission | **DENY** |
+| Lan is `reporter`, exports `restricted` invoice | Data classification policy prohibits | **DENY** |
 
-## 5. Ánh xạ operation ở điểm thực thi PEP
+## 5. Mapping Operations at the Enforcement Point (PEP)
 
-**Policy Enforcement Point (PEP)** ở API server, GraphQL resolver, message handler hoặc background worker phải xác định **operation cố định theo nghiệp vụ**, sau đó hỏi **Policy Decision Point (PDP)**. **Policy Information Point (PIP)** cung cấp role, membership, thuộc tính tài nguyên/ngữ cảnh; **Policy Administration Point (PAP)** quản lý bản policy có hiệu lực.
+The **Policy Enforcement Point (PEP)** in API servers, GraphQL resolvers, message handlers, or background workers must determine a **fixed business operation**, then query the **Policy Decision Point (PDP)**. The **Policy Information Point (PIP)** supplies roles, memberships, and resource/context attributes; the **Policy Administration Point (PAP)** manages effective policies.
 
 ```mermaid
 flowchart TD
     A[Client request] --> B[Authentication middleware]
-    B --> C[PEP xác định operation từ endpoint/command]
-    C --> D[PIP tải subject, tenant, resource, context]
-    D --> E[PDP đánh giá policy RBAC + ABAC + object]
-    F[PAP phát hành policy] --> E
-    E --> G{Có ALLOW hợp lệ?}
-    G -->|Không / lỗi| H[PEP chặn và audit]
-    G -->|Có| I[PEP thực thi operation với phạm vi được cấp]
-    I --> J[Audit và kiểm soát trạng thái]
+    B --> C[PEP determines operation from endpoint/command]
+    C --> D[PIP loads subject, tenant, resource, context]
+    D --> E[PDP evaluates RBAC + ABAC + object policies]
+    F[PAP publishes policies] --> E
+    E --> G{Valid ALLOW?}
+    G -->|No / error| H[PEP blocks and audits]
+    G -->|Yes| I[PEP executes operation within granted scope]
+    I --> J[Audit and state control]
 ```
 
-### 5.1. Ánh xạ endpoint rõ ràng, không nhận operation từ request body
+### 5.1. Map Endpoints Explicitly, Never Take Operations from Request Bodies
 
-| Điểm gọi | Operation cần kiểm tra | Lưu ý |
+| Call point | Operation to check | Notes |
 | --- | --- | --- |
-| `GET /invoices/:id` | `invoice:read` | Kiểm tra quyền trên từng hóa đơn |
-| `PATCH /invoices/:id/draft` | `invoice:update-draft` | Chặn sửa các trường nhạy cảm ngoài allowlist |
-| `POST /invoices/:id/submit` | `invoice:submit` | Kiểm tra chuyển trạng thái hợp lệ |
-| `POST /invoices/:id/approve` | `invoice:approve` | SoD, đúng tenant, chỉ `pending` |
-| `POST /invoices/:id/refund` | `invoice:refund` | Permission riêng, có thể yêu cầu MFA/phê duyệt bổ sung |
-| `POST /invoices/export` | `invoice:export` | Kiểm tra tập hóa đơn xuất, không chỉ một boolean toàn tenant |
-| `GET /exports/:id/download` | `invoice:export-download` | Quyền trên artifact, hiệu lực link/cache, quyền tải còn hợp lệ |
+| `GET /invoices/:id` | `invoice:read` | Check permission on each invoice |
+| `PATCH /invoices/:id/draft` | `invoice:update-draft` | Block edits to sensitive fields outside allowlist |
+| `POST /invoices/:id/submit` | `invoice:submit` | Verify valid state transition |
+| `POST /invoices/:id/approve` | `invoice:approve` | SoD, right tenant, `pending` only |
+| `POST /invoices/:id/refund` | `invoice:refund` | Dedicated permission, may require MFA/extra approval |
+| `POST /invoices/export` | `invoice:export` | Check exported invoice set, not a tenant-wide boolean |
+| `GET /exports/:id/download` | `invoice:export-download` | Permission on artifact, link/cache validity, download right still valid |
 
-Nếu client gửi `{"operation":"invoice:read"}` đến endpoint `/approve`, server vẫn phải dùng **`invoice:approve`**. Cho phép client chọn operation ít nhạy cảm để vượt kiểm tra là lỗi ánh xạ nghiêm trọng.
+If a client sends `{"operation":"invoice:read"}` to the `/approve` endpoint, the server must still enforce **`invoice:approve`**. Letting clients pick a less sensitive operation to bypass checks is a critical mapping flaw.
 
-### 5.2. Cùng operation có nhiều đường truy cập
+### 5.2. Same Operation May Have Multiple Entry Paths
 
-Một hành vi có thể xuất hiện qua REST API, GraphQL mutation, giao diện quản trị và worker nội bộ. Nếu một đường sử dụng `invoice:approve` còn đường khác gọi thẳng repository mà không kiểm tra, user có thể vượt quyền. Hãy kiểm kê **mọi entry point** và dùng policy nhất quán, không coi request từ “mạng nội bộ” là bằng chứng đủ quyền.
+A single behavior might appear via REST API, GraphQL mutation, admin UI, and internal workers. If one path checks `invoice:approve` while another calls the repository directly without checks, users can bypass authorization. Inventory **every entry point** and enforce consistent policies, never treating requests from an "internal network" as proof of authorization.
 
-### 5.3. Operation không tương đương quyền sửa mọi trường
+### 5.3. An Operation Does Not Grant Editing Every Field
 
-`invoice:update-draft` có thể cho sửa `description` và `dueDate` nhưng không cho sửa `tenantId`, `createdBy`, `approvedBy`, `paidAt` hoặc `totalAmount` trong một số giai đoạn. Cần:
+`invoice:update-draft` may permit editing `description` and `dueDate`, but not `tenantId`, `createdBy`, `approvedBy`, `paidAt`, or `totalAmount` at certain stages. Required controls:
 
-- **Allowlist trường** ứng dụng chấp nhận trong operation cụ thể.
-- **Kiểm tra theo trường** nếu các field có yêu cầu khác nhau, ví dụ sửa `bankAccount` đòi quyền riêng.
-- **Kiểm tra trạng thái chuyển đổi**, không nhận `status=paid` từ PATCH thông thường.
-- **Ràng buộc database** và logic transactional nếu một field thay đổi làm đổi tính hợp lệ của policy.
+- **Field allowlist** accepted by the application in that specific operation.
+- **Per-field checks** if fields carry different requirements, e.g., editing `bankAccount` requires a separate permission.
+- **State-transition checks**, never accepting `status=paid` from an ordinary PATCH.
+- **Database constraints** and transactional logic if changing a field alters policy validity.
 
-Điều này ngăn **mass assignment**: một client gọi operation được phép nhưng thêm các trường ngoài quyền vào body để sửa dữ liệu nhạy cảm.
+This prevents **mass assignment**: a client calling an allowed operation while slipping unauthorized fields into the body to alter sensitive data.
 
-## 6. Thiết kế dữ liệu: catalog operation, role và grant
+## 6. Data Design: Operation Catalog, Roles, and Grants
 
-Ví dụ mô hình quan hệ (SQL minh họa):
+Relational model example (illustrative SQL):
 
 ```sql
 CREATE TABLE operations (
@@ -231,9 +231,9 @@ CREATE TABLE user_role_assignments (
 );
 ```
 
-Ở đây `role_operations` là quan hệ **role → permission theo operation**; còn `user_role_assignments` là quan hệ **user → role theo tenant**. Không nên dùng một role toàn cục để suy ra quyền trên tất cả tenant. Nếu role định nghĩa riêng theo tenant, schema cần thêm `tenant_id` cho role cùng khóa ngoại tương ứng, bảo đảm tenant này không sửa quyền của tenant khác.
+Here `role_operations` represents **role -> operation-based permission**, while `user_role_assignments` represents **user -> tenant-scoped role**. Do not use a global role to infer privileges across all tenants. If roles are defined per tenant, the schema needs `tenant_id` on roles with matching foreign keys so one tenant cannot alter another tenant's permissions.
 
-Truy vấn cấp quyền nền có thể như sau:
+A baseline grant query might look like:
 
 ```sql
 SELECT EXISTS (
@@ -251,11 +251,11 @@ SELECT EXISTS (
 ) AS has_operation_permission;
 ```
 
-Đây chỉ là **kiểm tra grant nền**. Phần `resource_tenant_id` phải là tenant của hóa đơn đã xác minh; `server_operation` phải đến từ mapping endpoint tin cậy, không lấy nguyên văn từ request body. Còn thiếu các điều kiện `createdBy`, `status`, `locked`, MFA hoặc policy `DENY` khác, nên **không được dùng riêng kết quả SQL này để thực hiện thao tác nhạy cảm**.
+This is only a **baseline grant check**. `:resource_tenant_id` must be the verified tenant of the invoice; `:server_operation` must come from a trusted endpoint mapping, never verbatim from the request body. Conditions such as `createdBy`, `status`, `locked`, MFA, or `DENY` policies are still missing, so **do not rely solely on this SQL result to execute sensitive operations**.
 
-## 7. Ví dụ TypeScript: kiểm tra permission theo operation tại server
+## 7. TypeScript Example: Server-Side Operation Permission Evaluation
 
-Ví dụ mô hình một số operation hóa đơn. Các role và membership là dữ liệu **server đã xác minh**; `invoice` được tải từ repository đáng tin cậy. Hàm chỉ trả `ALLOW` hoặc `DENY`, không tự sửa database. Đối với hệ thống lớn, đây có thể là logic trong PDP hoặc thư viện policy dùng chung.
+Example modeling several invoice operations. Roles and memberships are **server-verified** data; `invoice` is loaded from a trusted repository. The function returns only `ALLOW` or `DENY`, never mutating the database itself. In larger systems, this may live in a PDP or shared policy library.
 
 ```ts
 type Operation =
@@ -292,7 +292,7 @@ type Invoice = Readonly<{
   id: string;
   tenantId: string;
   createdBy: string;
-  version: number; // Phiên bản bản ghi cho cập nhật có điều kiện.
+  version: number; // Record version for conditional updates.
   status: "draft" | "pending" | "approved" | "paid" | "cancelled";
   classification: "standard" | "restricted";
   locked: boolean;
@@ -316,14 +316,14 @@ function authorizeInvoiceOperation(
   const deny = (reason: string): Decision => ({ effect: "DENY", reason });
   if (!subject || !subject.active) return deny("INVALID_SUBJECT");
 
-  // Chỉ xét những role đang hiệu lực trong tenant thực của hóa đơn.
+  // Only consider active roles within the invoice's real tenant.
   const hasOperation = subject.memberships.some(m =>
     m.active && m.tenantId === invoice.tenantId &&
     m.roles.some(role => ROLE_OPERATIONS[role]?.includes(operation) === true)
   );
   if (!hasOperation) return deny("OPERATION_NOT_GRANTED_FOR_TENANT");
 
-  // Quy tắc object và trạng thái phải được đánh giá sau grant nền.
+  // Object and state rules must be evaluated after baseline grant.
   if (operation === "invoice:read") return { effect: "ALLOW" };
 
   if (operation === "invoice:update-draft" || operation === "invoice:submit") {
@@ -355,25 +355,25 @@ function authorizeInvoiceOperation(
 
   if (operation === "invoice:refund") {
     if (invoice.status !== "paid") return deny("NOT_PAID");
-    // Đây chỉ là điều kiện minh họa. Production cần kiểm tra hạn mức,
-    // số tiền có thể hoàn, phương thức thanh toán và các phê duyệt khác.
+    // Illustrative condition only. Production must check limits,
+    // refundable amount, payment method, and further approvals.
     return { effect: "ALLOW" };
   }
 
-  // Không đoán quyền cho operation mới hoặc action bất hợp lệ lúc runtime.
+  // Never guess permissions for new operations or invalid runtime actions.
   return deny("UNKNOWN_OPERATION");
 }
 ```
 
-**Điểm cần ghi nhớ trong ví dụ:**
+**Key points in this example:**
 
-1. `ROLE_OPERATIONS` diễn tả role nào có permission **loại thao tác** nào, không cấp tự động quyền qua tenant khác.
-2. `invoice:approve` bị từ chối nếu người duyệt là người tạo hóa đơn, dù người dùng có role `approver`.
-3. `invoice:export` yêu cầu MFA mới và phân loại dữ liệu thích hợp, khác `invoice:read`.
-4. `invoice:refund` là operation riêng; việc cho phép ở hàm mẫu **chưa đủ cho nghiệp vụ tài chính thật** vì còn hạn mức, trạng thái giao dịch, chống hoàn trùng và quy trình phê duyệt.
-5. Kiểu `Operation` không bảo vệ dữ liệu runtime tự động. Hãy validate action và policy đầu vào từ router, queue hoặc mạng; type assertion ép chuỗi không hợp lệ thành `Operation` có thể phá giả định.
+1. `ROLE_OPERATIONS` expresses which **operation types** a role grants, without automatically granting cross-tenant access.
+2. `invoice:approve` is denied if the approver created the invoice, even when holding the `approver` role.
+3. `invoice:export` requires fresh MFA and appropriate data classification, differing from `invoice:read`.
+4. `invoice:refund` is a separate operation; allowing it in the sample function is **insufficient for real financial operations**, which also require limits, transaction state, duplicate-refund protection, and approval workflows.
+5. The `Operation` type does not protect runtime data automatically. Validate action and policy inputs from routers, queues, or the network; casting invalid strings to `Operation` can break assumptions.
 
-### 7.1. Ví dụ kết quả theo từng operation
+### 7.1. Sample Outcomes per Operation
 
 ```ts
 const lan: Subject = {
@@ -391,10 +391,10 @@ const inv: Invoice = {
 const ctx: Context = { nowMs: Date.now(), verifiedMfaAtMs: null };
 
 authorizeInvoiceOperation(lan, "invoice:read", inv, ctx);
-// { effect: "ALLOW" }: approver ở T1 có quyền đọc nền.
+// { effect: "ALLOW" }: approver in T1 has baseline read permission.
 
 authorizeInvoiceOperation(lan, "invoice:approve", inv, ctx);
-// { effect: "ALLOW" }: đúng tenant, pending, không tự duyệt.
+// { effect: "ALLOW" }: right tenant, pending, not self-approval.
 
 authorizeInvoiceOperation(lan, "invoice:refund", inv, ctx);
 // { effect: "DENY", reason: "OPERATION_NOT_GRANTED_FOR_TENANT" }.
@@ -406,12 +406,12 @@ authorizeInvoiceOperation(lan, "invoice:approve", { ...inv, createdBy: "usr_lan"
 // { effect: "DENY", reason: "SELF_APPROVAL_FORBIDDEN" }.
 ```
 
-Trong ví dụ, `invoice:read` áp cho mọi hóa đơn trong tenant mà role `approver` được cấp. Nếu sản phẩm cần hóa đơn private hoặc giới hạn theo dự án, **phải bổ sung object-level rule** (owner/ACL/project relation) trước khi cho `read`, `export` hay `refund`. Không dùng ví dụ tối giản này làm policy hoàn chỉnh khi dữ liệu yêu cầu bảo vệ chi tiết hơn.
+In this example, `invoice:read` applies to all invoices in the tenant where `approver` is granted. If a product requires private invoices or project-level boundaries, **object-level rules (owner/ACL/project relation) must be added** before permitting `read`, `export`, or `refund`. Never treat this minimal example as a complete policy when data demands finer protection.
 
-### 7.2. Ánh xạ tại API handler
+### 7.2. Mapping in an API Handler
 
 ```ts
-// Pseudocode: authentication, invoices, audit và transaction do app cung cấp.
+// Pseudocode: authentication, invoices, audit, and transactions provided by app.
 app.post("/tenants/:tenantId/invoices/:id/approve", requireAuth,
   async (req, res) => {
     const subject = await directory.loadVerifiedSubject(req.auth.userId);
@@ -420,14 +420,14 @@ app.post("/tenants/:tenantId/invoices/:id/approve", requireAuth,
 
     const decision = authorizeInvoiceOperation(
       subject,
-      "invoice:approve", // Cố định theo endpoint; không lấy từ req.body.
+      "invoice:approve", // Fixed by endpoint; never taken from req.body.
       invoice,
       { nowMs: Date.now(), verifiedMfaAtMs: req.auth.verifiedMfaAtMs },
     );
     auditAuthorization(req.auth.userId, invoice.id, "invoice:approve", decision);
     if (decision.effect !== "ALLOW") return res.sendStatus(403);
 
-    // Ghi có điều kiện theo tenant, status=pending và version để ngăn TOCTOU.
+    // Conditional write by tenant, status=pending, and version to prevent TOCTOU.
     const updated = await invoices.approveConditionally({
       invoiceId: invoice.id,
       tenantId: invoice.tenantId,
@@ -440,63 +440,63 @@ app.post("/tenants/:tenantId/invoices/:id/approve", requireAuth,
   });
 ```
 
-**Đây là mã giả tích hợp**, không phải ứng dụng chạy độc lập: thuộc tính `version` trên `Invoice` và repository phải phản ánh cùng cơ chế optimistic concurrency của database thực tế. Điều kiện ghi còn phải ngăn tự duyệt khi `createdBy` đổi hoặc bảo đảm trạng thái/người tạo bất biến trong transaction. Nếu PIP/PDP không truy vấn được dữ liệu để quyết định, API phải **fail closed**, không mặc định cho phép.
+**This is integration pseudocode**, not a standalone runnable application: the `version` property on `Invoice` and the repository must mirror the real database's optimistic concurrency mechanism. Write conditions must also prevent self-approval if `createdBy` changes or keep status/creator immutable within the transaction. If PIP/PDP cannot query decision data, the API must **fail closed**, never defaulting to allow.
 
-## 8. Operation phức hợp, hàng loạt và tác vụ chạy nền
+## 8. Composite, Bulk, and Background Operations
 
-### 8.1. Workflow có nhiều operation không thể thay bằng một quyền duy nhất
+### 8.1. Multi-Operation Workflows Cannot Be Replaced by One Permission
 
-Một quy trình có thể gồm:
-
-```text
-invoice:read → invoice:approve → payment:execute → invoice:export
-```
-
-Nếu một người có `invoice:approve`, họ **không tự có** `payment:execute`. Mỗi operation phát sinh ở bước nào phải được kiểm tra tại bước đó theo chủ thể thực thi (người dùng hoặc service account), tài nguyên và policy tương ứng. Có thể yêu cầu các bước do **hai người khác nhau** thực hiện để giữ SoD.
-
-Tùy kiến trúc, service có thể được cấp quyền có phạm vi để hoàn thành bước tiếp theo, nhưng không được truyền một cờ `authorized=true` vô thời hạn trong event/queue thay cho chứng cứ có kiểm soát. Mọi ủy quyền chuyển tiếp cần ràng buộc action, resource, tenant, thời hạn và danh tính dịch vụ.
-
-### 8.2. Bulk operation: permission hành động không thay thế quyền trên từng ID
-
-Giả sử `POST /invoices/bulk-approve` nhận 20 hóa đơn, trong đó một hóa đơn thuộc tenant khác hoặc do chính user tạo. Chỉ kiểm tra `hasPermission(invoice:approve)` một lần ở đầu là **không đủ**. Cần kiểm tra phạm vi/điều kiện từng hóa đơn:
+A workflow might consist of:
 
 ```text
-1. Xác thực subject và xác định operation invoice:approve.
-2. Lấy từng hóa đơn từ nguồn tin cậy, chỉ truy vấn trong phạm vi tenant được phép.
-3. Với MỖI hóa đơn: kiểm tra grant operation + owner/creator + status + policy.
-4. Nếu mode nguyên tử: thiếu quyền ở bất cứ item nào => từ chối cả lô.
-5. Nếu mode thành công từng phần: chỉ thực hiện item hợp lệ, không lộ
-   chi tiết dữ liệu của item bị cấm; ghi kết quả an toàn theo từng ID.
-6. Kiểm soát concurrency, audit và giới hạn số lượng/tần suất.
+invoice:read -> invoice:approve -> payment:execute -> invoice:export
 ```
 
-Một permission `invoice:bulk-approve` **nếu được định nghĩa riêng** có thể bảo vệ quyền khởi tạo thao tác hàng loạt, nhưng vẫn không được bỏ qua kiểm tra `invoice:approve` trên từng đối tượng nếu chính sách nghiệp vụ yêu cầu.
+Having `invoice:approve` does **not automatically grant** `payment:execute`. Each operation occurring at each step must be verified at that step for the executing principal (user or service account), resource, and matching policy. Steps may require **two different people** to preserve SoD.
 
-### 8.3. Operation ở background job và tài nguyên dẫn xuất
+Depending on architecture, a service may hold scoped permission to execute the next step, yet must never pass an unbounded `authorized=true` flag inside an event/queue in place of controlled evidence. Any forwarded delegation must bind action, resource, tenant, expiration, and service identity.
 
-Job tạo report/export có thể hoàn thành sau khi người dùng đã mất quyền. Worker cần áp dụng policy theo thời điểm thực thi hoặc bằng chứng ủy quyền có scope/expiry rõ ràng, chứ không dựa vào `canExport=true` do client hoặc request trước đó cung cấp. File export, thumbnail, cache, search index và signed URL là **derived resources** cũng cần mô hình quyền đọc/tải phù hợp.
+### 8.2. Bulk Operations: Action Permission Does Not Replace Per-ID Checks
 
-### 8.4. Đừng nhầm permission operation với việc client được lựa chọn workflow
+Suppose `POST /invoices/bulk-approve` receives 20 invoices, one of which belongs to another tenant or was created by the user themselves. Checking `hasPermission(invoice:approve)` once upfront is **not enough**. Check scope/conditions per invoice:
 
-Nếu client gửi JSON với `operation: "invoice:approve"` tới một endpoint generic, server phải duy trì **danh sách operation cho phép ở endpoint đó** và dùng policy/dispatcher được kiểm soát. Người dùng không được gọi action bất kỳ chỉ vì ứng dụng có một bảng operation. Đặc biệt, việc truyền tên method từ client vào dynamic invocation (ví dụ `service[req.body.operation]`) dễ tạo đường gọi chức năng ngoài dự kiến nếu không được allowlist và kiểm soát quyền đầy đủ.
+```text
+1. Authenticate subject and determine operation invoice:approve.
+2. Fetch each invoice from a trusted source, querying only within allowed tenant scope.
+3. For EACH invoice: check operation grant + owner/creator + status + policy.
+4. If atomic mode: lacking permission on any item => reject entire batch.
+5. If partial-success mode: execute only valid items, never expose details
+   of forbidden items; record per-ID outcomes safely.
+6. Enforce concurrency controls, auditing, and rate/quantity limits.
+```
 
-## 9. Quản trị vòng đời operation và permission
+An `invoice:bulk-approve` permission **if separately defined** can protect the right to initiate bulk operations, yet must still not skip per-object `invoice:approve` checks when business policy requires them.
 
-Operation mới thường xuất hiện khi sản phẩm thêm tính năng. Nếu role dùng wildcard như `invoice:*`, thêm `invoice:refund` có thể **tự mở quyền hoàn tiền** cho những người trước đây chỉ cần đọc/sửa. Do đó:
+### 8.3. Operations in Background Jobs and Derived Resources
 
-1. **Đăng ký operation trong catalog**, mô tả tài nguyên, side effect, độ nhạy cảm và điểm thực thi.
-2. **Mặc định không gán operation mới cho role**, trừ khi được đánh giá/phê duyệt rõ ràng.
-3. **Rà soát role–operation mapping**, nhất là role được cấp cho nhiều tenant/user.
-4. **Ràng buộc ABAC và SoD** cho các thao tác nhạy cảm: owner, trạng thái, hạn mức, MFA, thiết bị, vùng dữ liệu.
-5. **Phiên bản hóa policy**, thử nghiệm regression và triển khai có kiểm soát.
-6. **Thu hồi khi không còn cần thiết**, xử lý token, cache và phiên role/grant theo yêu cầu cập nhật quyền.
-7. **Xóa operation cũ có lộ trình**: loại mapping/entry point, cập nhật consumer rồi mới retire định nghĩa; thiếu operation phải từ chối, không chuyển thành quyền chung.
+A report/export job may finish after a user has lost permission. Workers must enforce policy at execution time or rely on delegation proof with explicit scope and expiration, rather than trusting `canExport=true` supplied by the client or an earlier request. Exported files, thumbnails, caches, search indexes, and signed URLs are **derived resources** that also require suitable read/download permission models.
 
-Một thay đổi có vẻ nhỏ như đổi `invoice:update-draft` thành `invoice:update` có thể làm ranh giới cập nhật bị nới rộng. Hãy coi thay đổi ý nghĩa của operation giống như thay đổi policy, không chỉ đổi tên kỹ thuật.
+### 8.4. Do Not Confuse Operation Permissions with Letting Clients Choose Workflows
 
-## 10. Audit và giám sát quyết định theo operation
+If a client sends JSON with `operation: "invoice:approve"` to a generic endpoint, the server must maintain an **allowlist of permitted operations on that endpoint** and use a controlled policy/dispatcher. Users must not invoke arbitrary actions merely because the application has an operations table. In particular, passing client method names into dynamic dispatch (e.g., `service[req.body.operation]`) easily creates unintended execution paths unless strictly allowlisted and authorized.
 
-Audit nên ghi **operation nghiệp vụ** thay vì chỉ phương thức HTTP. Hai request `POST` có thể là `invoice:search` hoặc `invoice:refund` với rủi ro hoàn toàn khác nhau.
+## 9. Operation and Permission Lifecycle Governance
+
+New operations emerge as features are added. If roles use wildcards like `invoice:*`, adding `invoice:refund` can **automatically open refund access** to users who previously only needed read/edit rights. Therefore:
+
+1. **Register operations in a catalog**, documenting resource, side effects, sensitivity, and enforcement points.
+2. **Do not assign new operations to roles by default**, unless explicitly evaluated and approved.
+3. **Review role–operation mappings**, especially roles granted to many tenants/users.
+4. **Bind ABAC and SoD constraints** for sensitive operations: owner, state, limits, MFA, device, data region.
+5. **Version policies**, run regression tests, and roll out in a controlled manner.
+6. **Revoke when no longer needed**, updating tokens, caches, and active role/grant sessions per permission freshness requirements.
+7. **Retire legacy operations on a roadmap**: remove mappings/entry points, migrate consumers, then retire definitions; missing operations must deny rather than falling back to broad permissions.
+
+A seemingly minor rename like `invoice:update-draft` to `invoice:update` can widen update boundaries. Treat changing an operation's semantics as a policy change, not just a technical rename.
+
+## 10. Auditing and Monitoring Operation-Based Decisions
+
+Audits should log **business operations** rather than merely HTTP methods. Two `POST` requests could be `invoice:search` vs. `invoice:refund` with vastly different risk profiles.
 
 ```json
 {
@@ -514,56 +514,56 @@ Audit nên ghi **operation nghiệp vụ** thay vì chỉ phương thức HTTP. 
 }
 ```
 
-Trong ví dụ, role có permission operation nhưng bị từ chối bởi **policy cấp đối tượng/SoD**. `grantMatched=true` không đồng nghĩa `decision=ALLOW`. Nếu role không khớp, không tự ghi `roleMatched` giả. Tránh ghi access token, thông tin thanh toán, nội dung bí mật hoặc dữ liệu cá nhân không cần thiết; audit phải có phân quyền và retention hợp lý.
+In this example, the role had the operation permission, yet was denied by **object-level/SoD policy**. `grantMatched=true` is not synonymous with `decision=ALLOW`. If no role matched, do not record a bogus `roleMatched`. Avoid logging access tokens, payment details, confidential content, or unnecessary personal data; audits must have proper access control and retention.
 
-Các tín hiệu vận hành hữu ích gồm: tần suất operation nhạy cảm theo role/tenant; số yêu cầu bị từ chối vì sai tenant/owner; số lần gọi operation chưa đăng ký; số permit tăng bất thường sau khi thêm role mapping; chênh lệch giữa kết quả PDP và thao tác PEP thực tế; lỗi do cache quyền cũ hoặc rule còn thiếu.
+Useful operational signals include: frequency of sensitive operations per role/tenant; requests denied due to wrong tenant/owner; calls to unregistered operations; spikes in permits after modifying role mappings; discrepancies between PDP decisions and actual PEP actions; errors from stale permission caches or missing rules.
 
-## 11. Ma trận kiểm thử permission theo operation
+## 11. Test Matrix for Operation-Based Permissions
 
-Kiểm thử không chỉ kiểm tra bảng role–permission mà cả **mapping operation → entry point → policy → dữ liệu thực**:
+Testing must verify not only the role–permission table, but also the **mapping operation -> entry point -> policy -> real data**:
 
-| Ca kiểm thử | Điều kiện | Kỳ vọng |
+| Test case | Condition | Expected |
 | --- | --- | --- |
-| Đọc hợp lệ | `viewer` ở T1 gọi `invoice:read` của T1 | **ALLOW** nếu object rule đạt |
-| Xem không được duyệt | `viewer` gọi `invoice:approve` | **DENY** |
-| Author sửa bản nháp | `author` sửa hóa đơn draft của mình | **ALLOW** |
-| Author sửa hóa đơn đã duyệt | Có `update-draft` nhưng status `approved` | **DENY** |
-| Approver duyệt hợp lệ | Role approver, pending, khác creator, đúng tenant | **ALLOW** |
-| Tự duyệt | Approver chính là creator | **DENY** |
-| Sai tenant | Approver T1 muốn duyệt hóa đơn T2 | **DENY** |
-| Tài khoản inactive | Có role nhưng user bị vô hiệu | **DENY** |
-| Refund khi chỉ có read | Viewer/author gọi `invoice:refund` | **DENY** |
-| Refund sai trạng thái | Refund operator gọi refund trên hóa đơn draft | **DENY** |
-| Export restricted | Reporter có export nhưng invoice restricted | **DENY** |
-| MFA không đạt | Reporter export nhưng thiếu/thời điểm MFA quá cũ | **DENY** |
-| POST nhưng chỉ đọc | `POST /invoices/search` có operation search rõ ràng | Không suy ra có quyền write hoặc approve |
-| Giả operation client | Client gửi `operation=invoice:read` tới route approve | Server vẫn kiểm tra `invoice:approve` |
-| Action mới | Thêm `invoice:refund` chưa gán role | **DENY** mặc định |
-| Bỏ qua HTTP UI | Gọi API trực tiếp khi UI ẩn nút Duyệt | Không vượt PEP |
-| GraphQL/worker khác REST | Cùng operation qua entry point khác | Áp policy nhất quán |
-| PATCH field trái phép | Payload update có `tenantId`, `approvedBy`, `paidAt` | Trường trái quyền không thay đổi |
-| Bulk-approve trộn tenant | Danh sách có item ngoài tenant | Item trái quyền không được duyệt |
-| Bulk-approve tự duyệt | Một item do actor tạo | Từ chối item/cả lô theo policy |
-| Role bị thu hồi | Token/cache cũ vẫn chứa role | Không dùng permit trái hiệu lực thu hồi |
-| PIP/PDP timeout | Không lấy được membership hoặc policy | **Fail closed**, không thao tác |
-| TOCTOU | Trạng thái đổi giữa check và commit | Conditional update/transaction ngăn kết quả sai |
-| Export đã tạo | Tải file qua URL/download riêng | Kiểm tra quyền artifact và hiệu lực theo chính sách |
+| Valid read | `viewer` in T1 calls `invoice:read` in T1 | **ALLOW** if object rule passes |
+| View cannot approve | `viewer` calls `invoice:approve` | **DENY** |
+| Author edits draft | `author` edits own draft invoice | **ALLOW** |
+| Author edits approved invoice | Has `update-draft` but status is `approved` | **DENY** |
+| Valid approver approval | Approver role, pending, different creator, right tenant | **ALLOW** |
+| Self-approval | Approver is also creator | **DENY** |
+| Wrong tenant | Approver T1 tries to approve T2 invoice | **DENY** |
+| Inactive account | Has role but user is disabled | **DENY** |
+| Refund with read only | Viewer/author calls `invoice:refund` | **DENY** |
+| Refund wrong state | Refund operator calls refund on draft invoice | **DENY** |
+| Restricted export | Reporter has export, but invoice is restricted | **DENY** |
+| Failed MFA | Reporter exports without/with stale MFA | **DENY** |
+| POST yet read-only | `POST /invoices/search` has explicit search operation | Does not imply write or approve permission |
+| Spoofed client operation | Client sends `operation=invoice:read` to approve route | Server still checks `invoice:approve` |
+| New action | Adds `invoice:refund` unassigned to roles | **DENY** by default |
+| Bypass UI HTTP | Calls API directly when Approve button is hidden | Does not bypass PEP |
+| GraphQL/worker vs. REST | Same operation via another entry point | Consistent policy enforced |
+| Unauthorized PATCH fields | Update payload includes `tenantId`, `approvedBy`, `paidAt` | Unauthorized fields unchanged |
+| Mixed-tenant bulk-approve | List includes item outside tenant | Unauthorized item not approved |
+| Self-approval in bulk-approve | One item created by actor | Rejects item/batch per policy |
+| Revoked role | Old token/cache still holds role | Does not use permit past revocation validity |
+| PIP/PDP timeout | Cannot retrieve membership or policy | **Fail closed**, no operation executed |
+| TOCTOU | State changes between check and commit | Conditional update/transaction prevents wrong outcome |
+| Created export | Downloading file via separate URL/download | Checks artifact permission and policy validity |
 
-Nên dùng **unit test** để kiểm tra danh mục operation, role mapping và hàm authorization với đầu vào cố định; **integration test** để thực sự gọi endpoint, GraphQL, worker, repository và storage; **negative test** để xác nhận không có dữ liệu đọc/ghi trái quyền khi API trả lỗi. Khi thêm một operation, test ít nhất một role **được cấp** và một role **không được cấp**, kèm điều kiện tenant và đối tượng.
+Use **unit tests** for the operation catalog, role mappings, and authorization functions with fixed inputs; **integration tests** calling real endpoints, GraphQL, workers, repositories, and storage; and **negative tests** confirming no unauthorized reads/writes happen on error. When adding an operation, test at least one **granted** role and one **ungranted** role, alongside tenant and object conditions.
 
-### Bài tập tình huống
+### Scenario Exercise
 
-Trong tenant `T1`, Lan được gán role `approver` với `invoice:read` và `invoice:approve`. Bình có role `author` với `invoice:read`, `invoice:update-draft`, `invoice:submit`. Hóa đơn `A` do Bình tạo, thuộc `T1`, đang `pending`; hóa đơn `B` do Lan tạo, thuộc `T1`, đang `pending`; hóa đơn `C` thuộc `T2`, đang `pending`. Không ai có permission `invoice:refund`.
+In tenant `T1`, Lan has role `approver` with `invoice:read` and `invoice:approve`. Binh has role `author` with `invoice:read`, `invoice:update-draft`, and `invoice:submit`. Invoice `A` was created by Binh in `T1` and is `pending`; invoice `B` was created by Lan in `T1` and is `pending`; invoice `C` belongs to `T2` and is `pending`. Nobody has `invoice:refund` permission.
 
-**Câu hỏi:** Lan có thể (1) duyệt `A`, (2) duyệt `B`, (3) duyệt `C`, (4) hoàn tiền `A` hay không? Bình có thể (5) sửa `A` sau khi nó đã `pending` không?
+**Questions:** Can Lan (1) approve `A`, (2) approve `B`, (3) approve `C`, (4) refund `A`? Can Binh (5) edit `A` once it is `pending`?
 
-**Đáp án:** (1) **ALLOW**: có permission operation, đúng tenant, `pending`, không phải người tạo. (2) **DENY**: vi phạm quy tắc không tự duyệt. (3) **DENY**: role của `T1` không áp dụng tại `T2`. (4) **DENY**: không có `invoice:refund` và hóa đơn chưa ở trạng thái `paid`. (5) **DENY**: `invoice:update-draft` chỉ cho sửa khi hóa đơn còn `draft`, không phải khi đang `pending`. Các quyết định này minh họa rằng **permission theo operation là điều kiện cần nhưng không phải điều kiện đủ**.
+**Answers:** (1) **ALLOW**: has operation permission, right tenant, `pending`, not creator. (2) **DENY**: violates anti-self-approval rule. (3) **DENY**: `T1` role does not apply in `T2`. (4) **DENY**: lacks `invoice:refund` and invoice is not `paid`. (5) **DENY**: `invoice:update-draft` only allows editing while `draft`, not `pending`. These decisions illustrate that **operation-based permission is a necessary condition, not a sufficient one**.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **Permission theo operation** chia quyền theo thao tác nghiệp vụ có ý nghĩa rõ ràng, như `read`, `approve`, `refund`, `export`, thay vì một quyền `manage` quá rộng.
-- **Operation khác HTTP method và role**: server ánh xạ từng endpoint/job/command vào action cố định; role chỉ cấp permission nền.
-- **Authorization phải xét subject, operation, resource, context**, bao gồm tenant, object-level, trạng thái nghiệp vụ, SoD và điều kiện ABAC/MFA.
-- **Operation mới mặc định không được cấp quyền**; thay đổi role mapping hoặc ý nghĩa operation phải được review, version và kiểm thử hồi quy.
-- **Workflow/bulk/background job cần kiểm tra tại từng điểm thực thi**, không dùng một boolean chung để cho phép tất cả ID hoặc các bước nghiệp vụ khác.
-- **Audit và test cả quyết định lẫn hành động thực tế** giúp phát hiện IDOR/BOLA, giả operation, mass assignment, tenant mismatch, cache lỗi thời và những đường API bỏ qua PEP.
+- **Operation-based permissions** split access by clear business operations, such as `read`, `approve`, `refund`, `export`, instead of an overly broad `manage` permission.
+- **Operations differ from HTTP methods and roles:** the server maps each endpoint/job/command to a fixed action; roles only supply baseline permissions.
+- **Authorization must evaluate subject, operation, resource, and context**, including tenant, object-level rules, business state, SoD, and ABAC/MFA conditions.
+- **New operations are denied by default;** changing role mappings or operation semantics must undergo review, versioning, and regression testing.
+- **Workflows/bulks/background jobs require checks at every execution point**, never relying on a single generic boolean for all IDs or subsequent business steps.
+- **Auditing and testing both decisions and actual outcomes** uncover IDOR/BOLA, spoofed operations, mass assignment, tenant mismatches, stale caches, and API paths bypassing the PEP.

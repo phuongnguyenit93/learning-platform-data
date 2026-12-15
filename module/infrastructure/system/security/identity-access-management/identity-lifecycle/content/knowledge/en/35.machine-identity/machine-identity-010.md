@@ -1,157 +1,157 @@
-# Kiểm kê machine identity trong quản lý vòng đời danh tính IAM
+# Machine Identity Inventory in IAM Identity Lifecycle Management
 
-**Kiểm kê machine identity (machine identity inventory)** là hoạt động **phát hiện, định danh, chuẩn hóa, liên kết và duy trì hồ sơ** về các danh tính mà máy, ứng dụng, dịch vụ và workload sử dụng để xác thực hoặc truy cập tài nguyên. Danh mục tốt không chỉ trả lời “có bao nhiêu service account”, mà còn xác định **identity đó đại diện cho workload nào, ai chịu trách nhiệm, có credential gì, được phép làm gì, chạy ở đâu, còn cần hay đã tồn dư**.
+**Machine identity inventory** is the practice of **discovering, identifying, normalizing, correlating, and maintaining records** of the identities that machines, applications, services, and workloads use to authenticate or access resources. A strong inventory answers not just "how many service accounts exist," but also **which workload the identity represents, who is accountable, which credentials it holds, what it can do, where it runs, and whether it is still needed or residual**.
 
-Ví dụ, một hệ thống đặt hàng có ba microservice dùng workload identity federation, một database service account cũ và hai API key của đối tác. Nếu doanh nghiệp chỉ xuất danh sách người dùng từ Identity Provider (IdP), những principal và khóa nằm ngoài IdP có thể bị bỏ sót. Khi kỹ sư nghỉ việc hoặc tích hợp ngừng hoạt động, các credential đó tiếp tục tồn tại mà không ai rà soát.
+For example, an ordering platform has three microservices using workload identity federation, one legacy database service account, and two partner API keys. If an enterprise merely exports users from its Identity Provider (IdP), principals and keys living outside the IdP are missed. When engineers resign or integrations shut down, those credentials persist unreviewed.
 
-Trong module **Identity and Access Management (IAM)**, việc kiểm kê gắn với mô hình **Joiner–Mover–Leaver (JML)**, từ khởi tạo danh tính, cấp quyền theo nhiệm vụ, thay đổi chủ sở hữu/phạm vi đến thu hồi và đối soát. Nội dung liên kết **IdP/SSO, SCIM, RBAC/ABAC, quản lý tài khoản dịch vụ, kiểm toán và giảm quyền truy cập tồn dư**. Machine identity có vòng đời riêng, vì vậy không nên sao chép máy móc mọi giả định của vòng đời nhân viên.
+Within the **Identity and Access Management (IAM)** module, inventory ties into **Joiner–Mover–Leaver (JML)**—from identity creation, task-based provisioning, and owner/scope changes through revocation and reconciliation. It connects **IdP/SSO, SCIM, RBAC/ABAC, service account governance, auditing, and reducing residual access**. Machine identities have their own lifecycle, so employee-lifecycle assumptions must never be copied mechanically.
 
-## 1. Machine identity là gì?
+## 1. What Is a Machine Identity?
 
-**Machine identity** là danh tính được hệ thống dùng để xác thực một thực thể kỹ thuật hoặc đại diện cho workload. Tùy kiến trúc, thực thể này có thể là máy chủ, container, ứng dụng, thiết bị, job tự động, robot phần mềm hoặc một principal được gán cho môi trường thực thi.
+A **machine identity** is an identity used to authenticate a technical entity or represent a workload. Depending on architecture, that entity may be a server, container, application, device, automated job, software bot, or execution-environment principal.
 
-| Loại | Ví dụ | Dấu vết cần kiểm kê |
-| --- | --- | --- |
-| **Service account** | Account chạy tác vụ ETL | Principal ID, owner, quyền database |
-| **OAuth client/service principal** | Client dùng `client_credentials` | Client ID, issuer, audience, scope |
-| **Managed identity** | Identity do cloud gắn với VM/app | Resource association, role assignment |
-| **Workload identity federation** | CI job đổi assertion lấy token | Issuer, subject, audience, trust binding |
-| **Kubernetes ServiceAccount** | Pod gọi API nội bộ | Cluster, namespace, bindings, projected token |
-| **TLS/mTLS identity** | Service có certificate X.509 | Subject/SAN, issuer, serial, expiry |
-| **SSH identity** | Key chạy automation | Public-key fingerprint, nơi được chấp nhận |
-| **API key** | Tích hợp của đối tác | Key ID, resource scope, owner, expiry |
-| **Database technical account** | User dùng trong job báo cáo | Database, grants, consumer |
-| **Device identity** | Thiết bị mạng hoặc IoT | Device ID, certificate/attestation, owner |
+| Type | Example | Artifacts to Inventory |
+|---|---|---|
+| **Service account** | Account running ETL jobs | Principal ID, owner, database permissions |
+| **OAuth client/service principal** | Client using `client_credentials` | Client ID, issuer, audience, scopes |
+| **Managed identity** | Cloud identity attached to VM/app | Resource association, role assignments |
+| **Workload identity federation** | CI job exchanging assertion for tokens | Issuer, subject, audience, trust binding |
+| **Kubernetes ServiceAccount** | Pod calling internal APIs | Cluster, namespace, bindings, projected tokens |
+| **TLS/mTLS identity** | Service holding X.509 cert | Subject/SAN, issuer, serial, expiry |
+| **SSH identity** | Key running automation | Public-key fingerprint, where accepted |
+| **API key** | Partner integration | Key ID, resource scope, owner, expiry |
+| **Database technical account** | User in reporting jobs | Database, grants, consumers |
+| **Device identity** | Network gear or IoT | Device ID, certificate/attestation, owner |
 
-**Service identity** và **machine identity** có vùng giao nhau lớn nhưng không hoàn toàn đồng nghĩa. Machine identity có thể đại diện cả **thiết bị, workload và giao thức xác thực máy–máy**; service account chỉ là một hình thức biểu diễn.
+**Service identity** and **machine identity** overlap heavily yet are not strictly identical. Machine identity spans **devices, workloads, and machine-to-machine authentication protocols**; a service account is one specific representation.
 
-## 2. Vì sao cần inventory thay vì chỉ lưu danh sách tài khoản?
+## 2. Why Inventory Instead of Just Saving an Account List?
 
-Một inventory có giá trị phải nối nhiều mảnh thông tin mà từng hệ thống riêng lẻ không nhìn thấy:
+A valuable inventory links fragments no single system sees alone:
 
-- **Identity:** principal là ai, do hệ thống nào phát hành?
-- **Workload:** tiến trình, job, deployment hoặc thiết bị nào sử dụng?
-- **Credential:** secret, key, certificate hoặc federation trust nào cho phép xác thực?
-- **Authorization:** role, group, ACL, policy và API scope nào có hiệu lực?
-- **Owner:** ai chịu trách nhiệm về nhu cầu, thay đổi và sự cố?
-- **Lifecycle:** active, migrating, suspended, retiring, revoked hay orphan?
-- **Dependencies:** service nào sẽ bị ảnh hưởng nếu credential hết hạn hoặc bị thu hồi?
-- **Evidence:** log hoạt động, approval, thời điểm review và kết quả reconciliation.
+- **Identity:** who is the principal and which system issued it?
+- **Workload:** which process, job, deployment, or device uses it?
+- **Credential:** which secret, key, certificate, or federation trust allows authentication?
+- **Authorization:** which roles, groups, ACLs, policies, and API scopes are effective?
+- **Owner:** who is accountable for business need, changes, and incidents?
+- **Lifecycle:** active, migrating, suspended, retiring, revoked, or orphaned?
+- **Dependencies:** which services break if credentials expire or are revoked?
+- **Evidence:** activity logs, approvals, review timestamps, and reconciliation results.
 
-Không kiểm kê đầy đủ khiến tổ chức khó **xoay vòng credential**, ứng cứu key bị lộ, phát hiện đặc quyền thừa và tránh gián đoạn khi xóa account kỹ thuật.
+Incomplete inventories cripple **credential rotation**, leaked-key response, overprivilege detection, and safe technical-account cleanup.
 
-## 3. Phân biệt identity, workload, credential và entitlement
+## 3. Distinguishing Identity, Workload, Credential, and Entitlement
 
-Bốn khái niệm thường bị nhầm lẫn:
+Four concepts frequently conflated:
 
-| Khái niệm | Đại diện cho | Quan hệ có thể có |
-| --- | --- | --- |
-| **Machine identity/principal** | Chủ thể kỹ thuật được xác thực | Một identity có nhiều credential |
-| **Workload/resource** | Dịch vụ hoặc tiến trình đang chạy | Một workload dùng nhiều identity |
-| **Credential** | Bằng chứng hoặc cơ chế để xác thực | Một secret có thể bị sao chép tới nhiều nơi |
-| **Entitlement** | Quyền trên tài nguyên đích | Một identity có nhiều grant trực tiếp/kế thừa |
+| Concept | Represents | Possible Relationships |
+|---|---|---|
+| **Machine identity/principal** | Authenticated technical subject | One identity can hold many credentials |
+| **Workload/resource** | Running service or process | One workload can use many identities |
+| **Credential** | Proof or mechanism to authenticate | One secret may be copied to multiple locations |
+| **Entitlement** | Permission on target resources | One identity can hold multiple direct/inherited grants |
 
-Ví dụ một ứng dụng có principal `orders-sync-prod`, hai certificate còn active khi đang rotation và các quyền `orders.read`, `queue.publish`. **Đếm certificate thành hai identity sẽ sai**; chỉ đếm principal mà không kiểm tra certificate cũng bỏ sót rủi ro khi một khóa cũ chưa được thu hồi.
+For instance, an app has principal `orders-sync-prod`, two concurrently active certificates during rotation, and permissions `orders.read`, `queue.publish`. **Counting certificates as two identities is wrong**; counting only the principal without tracking certificates misses risk when an old key goes unrevoked.
 
-Ngược lại, một workload có thể dùng **managed identity khi chạy trên cloud**, nhưng còn **API key cũ trong pipeline**. Cả hai đường cần được liên kết để tránh hiểu lầm rằng workload đã hoàn toàn bỏ static secret.
+Conversely, a workload may use a **managed identity in the cloud** while keeping an **old API key in a pipeline**. Link both paths so teams do not falsely assume static secrets are gone.
 
-## 4. Schema kiểm kê tối thiểu
+## 4. Minimal Inventory Schema
 
-Một bản ghi inventory nên có **ID ổn định**, mối liên hệ với nguồn thẩm quyền và các thuộc tính có thể kiểm chứng:
+An inventory record needs a **stable ID**, links to authoritative sources, and verifiable attributes:
 
-| Trường | Vai trò | Giá trị ví dụ |
-| --- | --- | --- |
-| `machineIdentityId` | Khóa chuẩn hóa nội bộ | `mid-orders-prod-07` |
-| `principalId` | Định danh ở issuer/cloud/app | `spn-1984` |
-| `identityType` | Service account, client, certificate… | `workload-federation` |
-| `issuerOrAuthority` | Hệ thống chứng thực | `cloud-iam-prod` |
-| `workloadId` | Liên kết service/job/device | `orders-worker` |
-| `ownerTeamId` | Đội chịu trách nhiệm | `team-commerce` |
-| `technicalContact` | Đầu mối vận hành | `sre-oncall` |
-| `businessPurpose` | Lý do tồn tại | Đồng bộ trạng thái đơn hàng |
+| Field | Role | Example Value |
+|---|---|---|
+| `machineIdentityId` | Normalized internal key | `mid-orders-prod-07` |
+| `principalId` | Identifier at issuer/cloud/app | `spn-1984` |
+| `identityType` | Service account, client, cert… | `workload-federation` |
+| `issuerOrAuthority` | Authenticating system | `cloud-iam-prod` |
+| `workloadId` | Link to service/job/device | `orders-worker` |
+| `ownerTeamId` | Accountable team | `team-commerce` |
+| `technicalContact` | Operational point of contact | `sre-oncall` |
+| `businessPurpose` | Justification for existence | Sync order status |
 | `environment` | Production, staging… | `production` |
-| `tenantId` | Ranh giới khách hàng/tổ chức | `tenant-a` |
-| `resourceScopes` | Tài nguyên có thể truy cập | `orders-api`, `queue-a` |
-| `credentialReferences` | Tham chiếu vault/issuer, không lưu secret | `vault://ref-123` |
-| `entitlementRefs` | Role, group, ACL và policy binding | `orders-reader` |
-| `lifecycleStatus` | Trạng thái vòng đời | `active` |
-| `createdAt`, `lastReviewedAt` | Bằng chứng về tuổi và review | Timestamp |
-| `lastObservedUse` | Tín hiệu hoạt động có nguồn và độ mới | Timestamp |
-| `sourceOfTruth` | Nguồn sở hữu bản ghi | `workload-registry` |
+| `tenantId` | Customer/organizational boundary | `tenant-a` |
+| `resourceScopes` | Accessible resources | `orders-api`, `queue-a` |
+| `credentialReferences` | Vault/issuer refs; never raw secrets | `vault://ref-123` |
+| `entitlementRefs` | Roles, groups, ACLs, policy bindings | `orders-reader` |
+| `lifecycleStatus` | Lifecycle status | `active` |
+| `createdAt`, `lastReviewedAt` | Age and review evidence | Timestamp |
+| `lastObservedUse` | Activity signal with source and freshness | Timestamp |
+| `sourceOfTruth` | System owning the record | `workload-registry` |
 
-Đây là **schema khái niệm minh họa**, không phải cấu trúc bắt buộc của SCIM hoặc một nhà cung cấp. Có thể cần thêm metadata về vùng, classification, SLA, incident, credential expiry và đối tác.
+This is an **illustrative conceptual schema**, not a mandatory SCIM or vendor structure. Additional fields may cover region, classification, SLA, incidents, credential expiry, and partners.
 
-**Không lưu password, private key, access token, refresh token, OTP hoặc plaintext API key trong inventory.** Chỉ giữ ID, fingerprint/metadata không nhạy cảm và tham chiếu được phân quyền tới nơi lưu secret.
+**Never store passwords, private keys, access tokens, refresh tokens, OTPs, or plaintext API keys in the inventory.** Keep only IDs, non-sensitive fingerprints/metadata, and RBAC-protected secret-store references.
 
-## 5. Khóa định danh ổn định và tương quan nhiều nguồn
+## 5. Stable Identifiers and Multi-Source Correlation
 
-Tên như `prod-service`, email account hay CN certificate có thể trùng hoặc đổi. Cần phân biệt:
+Names like `prod-service`, account emails, or cert CNs can collide or change. Separate:
 
-1. **Inventory ID:** khóa bền vững để nối các bản ghi nội bộ.
-2. **Provider principal ID:** ID do issuer hoặc tài nguyên đích cấp.
-3. **Credential ID/fingerprint:** định danh riêng của từng khóa/certificate.
-4. **Workload ID:** định danh ổn định của ứng dụng, job, thiết bị hoặc deployment.
-5. **Resource/tenant/environment ID:** phạm vi định danh và quyền thực tế.
+1. **Inventory ID:** durable key joining internal records.
+2. **Provider principal ID:** ID issued by the issuer or target resource.
+3. **Credential ID/fingerprint:** identifier for each individual key/certificate.
+4. **Workload ID:** stable identifier for the app, job, device, or deployment.
+5. **Resource/tenant/environment ID:** exact scope of identity and live permissions.
 
-Ví dụ cùng tên `payment-bot` ở staging và production **không phải một danh tính**. Không hợp nhất chỉ vì tên giống nhau; phải xác nhận issuer, tenant, principal ID, owner và workload liên kết.
+For instance, `payment-bot` in staging and production **are not the same identity**. Never merge solely by matching names; confirm issuer, tenant, principal ID, owner, and linked workload.
 
-Đặc biệt khi **certificate được gia hạn**, cùng service có thể dùng certificate serial mới. Inventory cần biết certificate nào **thay thế** certificate nào, không coi việc đổi serial là sự ra đời của một ứng dụng hoàn toàn mới.
+Specifically when **certificates renew**, one service acquires new certificate serials. Inventories must track which certificate **superseded** which, rather than treating every new serial as a brand-new application.
 
-## 6. Các nguồn phát hiện machine identity
+## 6. Discovery Sources for Machine Identities
 
-| Nguồn | Thường phát hiện được | Giới hạn |
-| --- | --- | --- |
-| **Cloud IAM** | Principal, managed identity, role binding | Có thể không thấy secret nằm ở ứng dụng khác |
-| **IdP/Active Directory** | Service account, group, SPN | Không thấy mọi workload cloud-native |
-| **Authorization server** | OAuth client, credential, grant metadata | Có thể thiếu workload owner |
-| **Kubernetes** | ServiceAccount, RBAC binding, namespace | Không thấy credential bên ngoài cluster |
-| **Certificate authority/PKI** | Certificate issue/revoke/expiry | Certificate không luôn gắn được với workload |
-| **Secret manager/vault** | Secret reference, version, access metadata | Bản sao đã xuất ra ngoài có thể không quan sát được |
-| **CI/CD và IaC** | Runner identities, trust, declared role/policy | Khai báo không chắc đúng trạng thái runtime |
-| **Application/database** | Local technical account, ACL, grants | Thiếu liên kết với identity trung tâm |
-| **API gateway/resource server** | Key ID, token subject, API usage | Thường thấy sự kiện dùng, không phải toàn bộ identity |
-| **CMDB/workload registry** | Business purpose, owner, phụ thuộc | Có thể lỗi thời nếu thiếu đồng bộ |
-| **Partner register** | Hợp đồng, sponsor, integration account | Không tự thể hiện mọi credential đang hoạt động |
+| Source | Commonly Discovers | Limitations |
+|---|---|---|
+| **Cloud IAM** | Principals, managed identities, role bindings | Misses secrets stored in external apps |
+| **IdP/Active Directory** | Service accounts, groups, SPNs | Misses many cloud-native workloads |
+| **Authorization server** | OAuth clients, credentials, grant metadata | Often lacks workload owner |
+| **Kubernetes** | ServiceAccounts, RBAC bindings, namespaces | Misses credentials outside cluster |
+| **Certificate authority/PKI** | Cert issuance/revocation/expiry | Certs do not always map directly to workloads |
+| **Secret manager/vault** | Secret references, versions, access metadata | Externally copied secrets are invisible |
+| **CI/CD and IaC** | Runner identities, trust, declared roles/policies | Declarations may diverge from runtime |
+| **Applications/databases** | Local technical accounts, ACLs, grants | Lack linkage to central identity |
+| **API gateway/resource servers** | Key IDs, token subjects, API usage | Shows usage events, not full identity context |
+| **CMDB/workload registry** | Business purpose, owner, dependencies | Goes stale without sync |
+| **Partner register** | Contracts, sponsors, integration accounts | Does not show every active credential |
 
-**Không coi một nguồn là toàn diện.** Cần kết hợp phát hiện từ cả nơi cấp identity và **hệ thống đích thực sự đang cấp/quyết định quyền**.
+**Never treat one source as comprehensive.** Combine discovery across identity issuers and **target systems actually granting/enforcing access**.
 
-## 7. Quy trình discovery → correlation → governance
+## 7. Discovery → Correlation → Governance Flow
 
 ```mermaid
 flowchart TD
-    A[Cloud, IdP, PKI, Vault, Kubernetes, SaaS, CI/CD] --> B[Thu thập metadata có nguồn và timestamp]
-    B --> C[Chuẩn hóa principal, credential, workload, resource ID]
-    C --> D[Correlation nhiều nguồn]
-    D --> E{Có owner và purpose hợp lệ?}
-    E -->|Không| F[Orphan / investigate với SLA]
-    E -->|Có| G[Phân loại rủi ro và quyền hiệu lực]
-    F --> H[Chỉ định owner, xác minh dependencies]
+    A[Cloud, IdP, PKI, Vault, Kubernetes, SaaS, CI/CD] --> B[Collect metadata with source and timestamp]
+    B --> C[Normalize principal, credential, workload, resource IDs]
+    C --> D[Multi-source correlation]
+    D --> E{Valid owner and purpose?}
+    E -->|No| F[Orphan / investigate with SLA]
+    E -->|Yes| G[Classify risk and effective permissions]
+    F --> H[Assign owner, verify dependencies]
     H --> G
     G --> I[Joiner / Mover / Leaver governance]
-    I --> J[Review và reconciliation]
+    I --> J[Review and reconciliation]
     J --> K[Remediate, rotate, reduce scope, revoke]
-    K --> L[Readback, audit, cập nhật inventory]
+    K --> L[Readback, audit, update inventory]
 ```
 
-Một quy trình inventory không nên dừng ở giai đoạn **export CSV**. Hồ sơ phải được cập nhật khi tạo, đổi credential, di chuyển workload, thay owner hoặc ngừng dịch vụ, đồng thời phát hiện sai lệch do hành động cấp quyền ngoài luồng.
+An inventory program must not stop at **CSV exports**. Records must update on creation, credential rotation, workload migration, owner changes, or service retirement, while flagging out-of-band provisioning drift.
 
-## 8. Discovery theo agent và agentless
+## 8. Agent-Based and Agentless Discovery
 
-Có thể dùng nhiều phương án khám phá:
+Multiple discovery techniques can combine:
 
-- **API-first/agentless:** đọc metadata từ cloud IAM, vault, directory, certificate manager và application API.
-- **Agent-based:** phần mềm có quyền phù hợp tại host để quan sát service identity và credential reference.
-- **Configuration/IaC analysis:** phân tích manifest, policy-as-code, deployment và pipeline.
-- **Log analytics:** liên kết token subject, certificate fingerprint hoặc API key ID từ sự kiện xác thực.
-- **Attestation/owner survey:** yêu cầu đội vận hành xác nhận danh tính chưa tương quan được.
+- **API-first/agentless:** reading metadata from cloud IAM, vaults, directories, certificate managers, and app APIs.
+- **Agent-based:** least-privilege host software observing local service identities and credential references.
+- **Configuration/IaC analysis:** scanning manifests, policy-as-code, deployments, and pipelines.
+- **Log analytics:** correlating token subjects, certificate fingerprints, or API key IDs from auth events.
+- **Attestation/owner surveys:** having operations teams claim uncorrelated identities.
 
-Không công cụ nào bảo đảm phát hiện tất cả identity; một số secret cục bộ, thiết bị offline hoặc third-party SaaS có thể cần owner khai báo và kiểm tra thủ công.
+No single tool guarantees finding every identity; local secrets, offline devices, or third-party SaaS may require owner attestation and manual checks.
 
-**Discovery không được biến thành thu thập hàng loạt bí mật rõ.** Chỉ dùng quyền đọc metadata cần thiết và bảo vệ thông tin có tính nhạy cảm như tên hệ thống, cấu trúc mạng, subject và policy.
+**Discovery must never turn into mass collection of plaintext secrets.** Request read-only metadata permissions and protect sensitive topology, service names, subjects, and policies.
 
-## 9. Kiểm kê quyền hiệu lực, không chỉ entitlement khai báo
+## 9. Inventorying Effective Access, Not Just Declared Entitlements
 
-Một machine identity có thể nhận quyền qua **RBAC**, **ABAC**, resource ACL hoặc các quan hệ kế thừa. Inventory cần xác định **đường cấp quyền**:
+A machine identity can gain permissions via **RBAC**, **ABAC**, resource ACLs, or inheritance. Inventories must trace **grant paths**:
 
 ```text
 Machine identity
@@ -164,185 +164,185 @@ Machine identity
    -> effective access at target resource
 ```
 
-Ví dụ service `invoice-exporter` chỉ cần đọc một view nhưng có role `database-owner` qua project cha. Nếu inventory chỉ liệt kê role trực tiếp `report-reader`, nó bỏ sót quyền quản trị kế thừa.
+For example, `invoice-exporter` needs to read one view, yet inherits `database-owner` from a parent project. Listing only the direct `report-reader` role hides inherited admin privileges.
 
-Với ABAC, quyền còn phụ thuộc **thời gian, môi trường, tenant, resource attribute và ngữ cảnh runtime**. Không luôn biểu diễn được bằng một tập role tĩnh. Inventory nên lưu **policy reference, điều kiện áp dụng và bằng chứng kiểm thử authorization** khi cần.
+With ABAC, access also depends on **time, environment, tenant, resource attributes, and runtime context**, which static role sets cannot fully capture. Store **policy references, conditions, and authorization test evidence** where needed.
 
-## 10. Phân loại theo rủi ro
+## 10. Risk-Based Classification
 
-| Tiêu chí | Dấu hiệu rủi ro cao |
-| --- | --- |
-| **Privilege** | Có thể cấp quyền, sửa IAM policy, xóa log |
-| **Data sensitivity** | Đọc/ghi dữ liệu cá nhân, tài chính hoặc secret |
-| **Credential type** | Secret lâu dài, chia sẻ hoặc không rotation |
-| **Environment** | Production, hệ thống quan trọng hoặc cross-tenant |
-| **Trust boundary** | External partner, federation issuer ngoài tổ chức |
-| **Owner/purpose** | Không có owner hoặc mục đích không rõ |
-| **Exposure** | Secret trong source, pipeline, image hoặc log |
-| **Reachability** | Token được chấp nhận tại nhiều API/resource |
-| **Lifecycle** | Quá hạn, retired, chưa review hoặc không có expiry |
-| **Detection** | Không có audit hoặc không phát hiện truy cập bất thường |
+| Criterion | High-Risk Indicator |
+|---|---|
+| **Privilege** | Can grant roles, edit IAM policies, delete logs |
+| **Data sensitivity** | Reads/writes PII, financial data, or secrets |
+| **Credential type** | Long-lived, shared, or unrotated secrets |
+| **Environment** | Production, critical infrastructure, or cross-tenant |
+| **Trust boundary** | External partners, third-party federation issuers |
+| **Owner/purpose** | Unowned or unclear purpose |
+| **Exposure** | Secrets in source code, pipelines, images, or logs |
+| **Reachability** | Tokens accepted across many APIs/resources |
+| **Lifecycle** | Expired, retired, unreviewed, or lacking expiration |
+| **Detection** | Lacks auditing or anomaly detection |
 
-Không nên đánh đồng **identity ít dùng** với **identity không cần**. Ví dụ một workload phục hồi thảm họa có thể chỉ chạy khi sự cố; cần xác minh purpose và runbook thay vì xóa vì `lastUsed` thấp.
+Never equate **rarely used identity** with **unneeded identity**. A disaster-recovery workload may run only during crises; confirm purpose and runbooks rather than deleting on low `lastUsed`.
 
-## 11. Machine identity và vòng đời Joiner
+## 11. Machine Identity and the Joiner Lifecycle
 
-Machine Joiner là lúc một workload mới hoặc một trust path được tạo:
+Machine Joiner is when a new workload or trust path is created:
 
-1. **Workload owner đăng ký purpose**, environment và resource cần truy cập.
-2. Hệ thống gán **machine identity ID** và owner rõ ràng.
-3. Kiểm tra entitlement theo **least privilege/Just Enough Access**.
-4. Chọn phương thức chứng thực: managed identity, federation hoặc credential do nền tảng quản lý khi phù hợp.
-5. Thiết lập role, resource scope, audience và ngày hiệu lực.
-6. Lưu metadata credential/reference và cơ chế rotation/revoke.
-7. Provision qua API/cloud IAM/connector tương ứng.
-8. **Readback và positive/negative authorization test**.
-9. Cập nhật inventory và đặt lịch review theo rủi ro.
+1. **Workload owner registers purpose**, environment, and required resources.
+2. System assigns a clear **machine identity ID** and owner.
+3. Evaluate entitlements under **least privilege/Just Enough Access**.
+4. Choose auth mechanism: managed identity, federation, or platform-managed credentials where suitable.
+5. Configure roles, resource scopes, audiences, and effective dates.
+6. Store credential metadata/references and rotation/revocation procedures.
+7. Provision via corresponding APIs/cloud IAM/connectors.
+8. **Read back and run positive/negative authorization tests.**
+9. Update inventory and set risk-based review schedules.
 
-**IdP/SSO cho người dùng không nhất thiết là nơi cấp machine identity.** Một workload có thể nhận token qua federation mà không tồn tại như user SCIM trong SaaS.
+**A human IdP/SSO is not always where machine identities are provisioned.** A workload can obtain tokens via federation without existing as a SCIM user in SaaS.
 
-## 12. Machine identity và vòng đời Mover
+## 12. Machine Identity and the Mover Lifecycle
 
-Machine Mover có thể xảy ra khi:
+Machine Mover occurs when:
 
-- Service chuyển từ staging sang production.
-- Một job chuyển từ dự án A sang B.
-- Workload được đưa sang cloud account hoặc tenant khác.
-- API scope hoặc tài nguyên đích thay đổi.
-- Owner team thay đổi sau tái tổ chức.
-- Static secret được thay bằng workload federation.
-- Role thay đổi quyền hoặc một service chia tách thành nhiều component.
+- A service promotes from staging to production.
+- A job moves from project A to B.
+- A workload migrates cloud accounts or tenants.
+- API scopes or target resources change.
+- Owner teams shift during reorganizations.
+- Static secrets migrate to workload federation.
+- Roles evolve or a service splits into multiple components.
 
-Quy trình an toàn phải **tính lại quyền mong muốn, cấp đúng scope mới và thu hồi scope cũ**. Inventory cần liên kết predecessor/successor identity để phát hiện credential cũ chưa xử lý.
+Safe workflows must **recompute desired access, grant new scopes, and revoke old scopes**. Inventories should link predecessor/successor identities to catch lingering old credentials.
 
-Ví dụ service `analytics-batch` chuyển khỏi project A nhưng vẫn giữ service principal có quyền trên A. Đây là **Mover residual access**, cần review và deprovision, không chỉ cập nhật tài liệu kiến trúc.
+For instance, `analytics-batch` leaves project A yet retains a service principal holding permissions on A. That is **Mover residual access** requiring review and deprovisioning—not just updating architecture diagrams.
 
-## 13. Machine identity và vòng đời Leaver
+## 13. Machine Identity and the Leaver Lifecycle
 
-Khi workload bị ngừng, hợp đồng đối tác kết thúc hoặc thiết bị bị loại khỏi vận hành:
+When a workload retires, a partner contract ends, or a device is decommissioned:
 
-1. Xác định toàn bộ consumer và dependency của identity.
-2. Phân loại retirement có kế hoạch hay credential compromise cần chặn tức thời.
-3. Ngừng nguồn tạo tác vụ hoặc cutover sang identity thay thế khi phù hợp.
-4. Revoke credential, OAuth client secret/certificate hoặc federation trust không còn cần.
-5. Gỡ role, group, ACL và policy binding trực tiếp/kế thừa.
-6. Kiểm tra access token/session còn hoạt động và phương thức xử lý.
-7. Disable/delete principal theo khả năng và chính sách lưu chứng cứ.
-8. Đọc lại quyền tại issuer và resource server, thực hiện deny test.
-9. Cập nhật trạng thái `revoked/retired`, owner và thời điểm hoàn tất.
-10. Theo dõi khả năng re-provision ngoài ý muốn bởi IaC/GitOps hoặc connector retry.
+1. Identify all consumers and dependencies of the identity.
+2. Distinguish planned retirement from compromise requiring immediate blocking.
+3. Stop task triggers or cut over to replacement identities where applicable.
+4. Revoke credentials, OAuth client secrets/certificates, or unnecessary federation trust.
+5. Remove direct and inherited roles, groups, ACLs, and policy bindings.
+6. Check active access tokens/sessions and applicable termination steps.
+7. Disable/delete principals per capability and evidence-retention rules.
+8. Read back permissions at issuers and resource servers; run deny tests.
+9. Update status to `revoked/retired`, owner, and completion time.
+10. Watch for accidental re-provisioning by IaC/GitOps or connector retries.
 
-**Xóa secret trong vault không chứng minh credential đã bị chặn tại issuer.** **SCIM `active=false` không phải chuẩn thu hồi mọi OAuth client, token hoặc cloud role**. Trạng thái phải được kiểm chứng tại nơi thật sự thực thi truy cập.
+**Deleting a secret from a vault does not prove credentials are blocked at the issuer.** **SCIM `active=false` is not a universal standard for revoking OAuth clients, tokens, or cloud roles.** Verify state where access is actually enforced.
 
-## 14. Phân biệt Leaver của workload và Leaver của owner nhân sự
+## 14. Separating Workload Leaver From Human Owner Leaver
 
-Một lỗi thường gặp: kỹ sư tạo service account nghỉ việc, nên tổ chức xóa account kỹ thuật ngay. Điều đó có thể gây outage nếu workload vẫn chạy.
+A common mistake: the engineer who created a service account leaves, so the org immediately deletes the technical account—causing outages for still-running workloads.
 
-| Sự kiện | Hành động cần ưu tiên |
-| --- | --- |
-| **Human Joiner** vào đội vận hành | Cấp quyền cá nhân vào công cụ quản trị workload theo policy |
-| **Human Mover** đổi team | Gỡ quyền vault/CI/CD cũ, chuyển phê duyệt |
-| **Human Leaver** nghỉ việc | Thu hồi human credential và quyền sửa/lấy secret |
-| **Machine Joiner** tạo service mới | Tạo principal, scope, owner và lifecycle record |
-| **Machine Mover** đổi purpose/scope | Chuyển quyền, rotate/cutover nếu cần |
-| **Machine Leaver** ngừng workload | Chặn đường truy cập và decommission |
+| Event | Priority Action |
+|---|---|
+| **Human Joiner** joins ops team | Grant personal access to workload admin tools per policy |
+| **Human Mover** changes team | Remove old vault/CI/CD access; transfer approvals |
+| **Human Leaver** resigns | Revoke human credentials and secret-edit/read access |
+| **Machine Joiner** creates new service | Create principal, scope, owner, and lifecycle record |
+| **Machine Mover** changes purpose/scope | Migrate access, rotate/cut over as needed |
+| **Machine Leaver** retires workload | Block access paths and decommission |
 
-**Owner đổi không đồng nghĩa workload ngừng**. Inventory phải hỗ trợ chuyển ownership có kiểm soát và phát hiện workload không còn người chịu trách nhiệm.
+**Owner change does not equal workload shutdown.** Inventories must enable controlled ownership handovers and flag workloads lacking accountable stewards.
 
-## 15. Credential inventory và rotation readiness
+## 15. Credential Inventory and Rotation Readiness
 
-Một principal có thể có nhiều khóa, cert hoặc secret đồng thời để rotation không gián đoạn. Cần ghi:
+A principal can hold multiple keys, certs, or secrets concurrently for zero-downtime rotation. Record:
 
-- Credential ID hoặc fingerprint **không thể dùng làm secret**.
-- Loại credential và issuer/CA.
-- Thời điểm cấp, thời hạn, thuật toán/độ mạnh khi thích hợp.
-- Trạng thái active, expiring, revoked, expired.
-- Workload/consumer đang tham chiếu.
-- Secret manager hoặc nơi quản lý credential.
-- Chính sách rotation và owner.
-- Sự kiện sử dụng gần nhất, với nguồn dữ liệu và độ tin cậy.
-- Kết quả kiểm thử sau rotation hoặc revoke.
+- Credential IDs or fingerprints **unusable as secrets**.
+- Credential type and issuer/CA.
+- Issuance time, expiry, algorithm/strength where relevant.
+- Active, expiring, revoked, or expired status.
+- Referencing workloads/consumers.
+- Secrets manager or credential host.
+- Rotation policy and owner.
+- Most recent usage signal, with source and confidence level.
+- Post-rotation or post-revocation test results.
 
-Đối với certificate, cần hiểu **thời hạn certificate và trạng thái thu hồi** không luôn được kiểm tra giống nhau bởi mọi relying party; OCSP/CRL hoặc cơ chế trust khác phụ thuộc ứng dụng. Không tuyên bố chỉ cần đánh dấu cert revoked ở CA là mọi kết nối hiện hữu tự chấm dứt ngay.
+For certificates, understand that **expiration and revocation status** are not enforced identically by every relying party; OCSP/CRL or trust checks depend on the application. Never claim CA revocation alone terminates every live connection instantly.
 
-## 16. OAuth, token và workload federation trong inventory
+## 16. OAuth, Tokens, and Workload Federation in Inventory
 
-Với machine-to-machine OAuth, danh mục nên phân biệt:
+For M2M OAuth, catalogs should separate:
 
-| Thành phần | Thuộc tính quan trọng |
-| --- | --- |
+| Component | Key Attributes |
+|---|---|
 | **OAuth client** | Client ID, authorization server, owner |
-| **Client authentication** | Secret, certificate, private-key JWT hoặc cơ chế khác |
-| **Access token** | Issuer, audience, scope, TTL; **không lưu giá trị token** |
-| **Resource server** | API nào chấp nhận token, chính sách kiểm tra |
-| **Federated subject** | Issuer, subject, audience và trust rule |
-| **Principal mapping** | Workload assertion ánh xạ đến principal nào |
-| **Revocation design** | Chặn token mới và xử lý token cũ ra sao |
+| **Client authentication** | Secret, certificate, private-key JWT, or other mechanism |
+| **Access token** | Issuer, audience, scopes, TTL; **never store token values** |
+| **Resource server** | Accepting APIs and validation policies |
+| **Federated subject** | Issuer, subject, audience, and trust rules |
+| **Principal mapping** | Which principal a workload assertion maps to |
+| **Revocation design** | How new tokens are blocked and old tokens handled |
 
-**ID token OIDC không phải access token dùng gọi API**. Inventory nên biết đường cấp access token và quyền hiệu lực ở resource server. Khi thu hồi trust binding, có thể chặn việc nhận token mới nhưng token cũ tiếp tục có hiệu lực trong cửa sổ TTL; đây là rủi ro cần ghi nhận.
+**OIDC ID tokens are not access tokens for calling APIs.** Inventories must trace access-token issuance paths and effective rights at resource servers. Revoking a trust binding stops fresh tokens while old tokens remain usable during their TTL—a risk that must be tracked.
 
-## 17. SCIM, IdP, SSO và machine identity
+## 17. SCIM, IdP, SSO, and Machine Identity
 
-| Thành phần | Đóng góp cho inventory | Không nên giả định |
-| --- | --- | --- |
-| **IdP/Directory** | Account, group, owner hoặc metadata của service principal được hỗ trợ | Chứa mọi machine identity |
-| **SSO/OIDC/SAML** | Thông tin trust/federation và phiên tương ứng | SSO đồng bộ mọi credential máy–máy |
-| **SCIM** | User/Group provisioning ở hệ thống hỗ trợ | Là giao thức chung để quản lý certificate/OAuth client |
-| **Cloud IAM** | Principal, role assignment, managed identity | Tự ghi nhận business purpose/owner đầy đủ |
-| **PKI** | Certificate, issuer, expiration, revocation metadata | Biết service nào đang dùng mọi cert |
-| **RBAC/ABAC/PBAC** | Mô hình quyền, điều kiện và effective policy | Tên role đủ nói lên phạm vi thực tế |
-| **PAM/Secrets manager** | Credential reference, access/rotation metadata | Xóa secret record là revoke issuer |
-| **Audit/reconciliation** | Xác định quyền quan sát và sai lệch | Thay thế authorization runtime |
+| Component | Contribution to Inventory | Do Not Assume |
+|---|---|---|
+| **IdP/Directory** | Supported accounts, groups, owners, or SPN metadata | Contains every machine identity |
+| **SSO/OIDC/SAML** | Trust/federation details and corresponding sessions | SSO syncs all M2M credentials |
+| **SCIM** | User/Group provisioning on supporting apps | Universal protocol for certificates/OAuth clients |
+| **Cloud IAM** | Principals, role assignments, managed identities | Automatically captures complete business purpose/owner |
+| **PKI** | Cert, issuer, expiry, revocation metadata | Knows which service uses every cert |
+| **RBAC/ABAC/PBAC** | Permission models, conditions, effective policies | Role names reveal real scope |
+| **PAM/Secrets manager** | Credential references, access/rotation metadata | Deleting vault record revokes at issuer |
+| **Audit/reconciliation** | Tracks observable rights and drift | Replaces runtime authorization |
 
-Inventory cần **đi ngang nhiều công nghệ**; không chỉ dựa trên một giao thức provisioning dành cho người dùng.
+Inventories must **span diverse technologies** rather than relying on one human-oriented provisioning protocol.
 
-## 18. Machine identity của đối tác và cross-tenant
+## 18. Partner and Cross-Tenant Machine Identities
 
-Một tích hợp B2B có thể dùng service principal, API key hoặc certificate để đọc dữ liệu theo hợp đồng. Inventory phải xác định:
+A B2B integration may use service principals, API keys, or certificates to read data under contract. Inventories must track:
 
-- **Partner ID, sponsor, contract ID và ngày kết thúc**.
-- **Tenant/resource scope** được phép và dữ liệu classification.
-- Workload của đối tác nào đang sử dụng principal/credential.
-- Ai có quyền rotate/revoke và liên hệ khẩn cấp.
-- Federation issuer hoặc OAuth client nào được tin cậy.
-- Mọi token, role và ACL cục bộ thuộc phạm vi hợp đồng.
-- Kiểm thử **cross-tenant deny** và kế hoạch thu hồi khi hết hợp đồng.
+- **Partner ID, sponsor, contract ID, and end date.**
+- Permitted **tenant/resource scopes** and data classifications.
+- Which partner workloads consume the principal/credential.
+- Who holds rotate/revoke authority and emergency contacts.
+- Trusted federation issuers or OAuth clients.
+- All local tokens, roles, and ACLs within contract scope.
+- **Cross-tenant deny** tests and contract-end revocation plans.
 
-**Đối tác vẫn có thể xác thực người dùng qua partner IdP không đồng nghĩa service integration tiếp tục có authorization**. Quyền máy–máy phải được thu hồi độc lập khi căn cứ hợp đồng không còn.
+**Partners still authenticating humans via partner IdPs does not mean service integrations stay authorized.** Machine-to-machine permissions must be revoked independently when contracts expire.
 
-## 19. Service account đặc quyền và SoD
+## 19. Privileged Service Accounts and SoD
 
-Machine identity đôi khi nắm quyền quản trị cao do automation triển khai, rotation hoặc phục hồi. Inventory cần phát hiện:
+Machine identities sometimes carry elevated privileges for deployment automation, rotation, or recovery. Inventories should flag:
 
-- Principal có `owner` ở cấp cloud organization, tenant hoặc cluster.
-- Identity có thể cấp role, thay policy, xóa log hoặc đọc secret.
-- Cùng workload vừa **tạo** vừa **tự phê duyệt** giao dịch nghiệp vụ.
-- CI/CD pipeline có khả năng sửa code, duyệt change và deploy mà không có chốt kiểm soát.
-- Credential dùng chung giữa production và staging.
-- Quyền break-glass bị nhúng vào tác vụ chạy thường xuyên.
+- Principals holding `owner` at cloud org, tenant, or cluster level.
+- Identities able to grant roles, alter policies, erase logs, or read secrets.
+- One workload that both **initiates** and **self-approves** business transactions.
+- CI/CD pipelines able to edit code, approve changes, and deploy without independent gates.
+- Credentials shared between production and staging.
+- Break-glass rights embedded into routine jobs.
 
-**Separation of Duties (SoD)** không chỉ áp dụng cho human identity. Nếu một workload có thể thực hiện toàn bộ chuỗi hành động rủi ro, cần đánh giá việc tách identity, approval và enforcement theo giao dịch.
+**Separation of Duties (SoD)** applies beyond human identities. Whenever a workload can execute an entire high-risk chain unchecked, assess separating identities, approvals, and transaction enforcement.
 
-## 20. Kiểm kê quyền truy cập tồn dư và orphan identity
+## 20. Inventorying Residual Access and Orphan Identities
 
-**Orphan machine identity** là identity không tìm thấy owner hoặc mục đích hợp lệ, hoặc không còn workload có thể xác minh. Nhưng không phải identity ít được dùng tự động là orphan.
+An **orphan machine identity** lacks an identifiable owner, valid purpose, or verifiable workload. Still, low usage alone does not automatically mean orphaned.
 
-Các dấu hiệu cần điều tra:
+Signals warranting investigation:
 
-| Dấu hiệu | Cần xác minh |
-| --- | --- |
-| Principal không có owner | Workload còn chạy không? Ai chịu trách nhiệm? |
-| API key không có nơi sử dụng rõ | Có consumer định kỳ/offline không? |
-| Service account thuộc dự án đã đóng | Có job được di chuyển chưa cập nhật? |
-| Certificate đã hết hạn nhưng vẫn gắn vào thiết bị | Thiết bị có còn tin cậy/hoạt động? |
-| Hai identity cùng workload | Đang rotation/cutover hay quyền trùng? |
-| Credential lâu dài không rotation | Có phương thức quản lý phù hợp hơn? |
-| Role admin rộng trên account ít dùng | Có phục vụ disaster recovery không? |
-| IdP account disabled nhưng API vẫn hoạt động | Có local key, session/token hoặc direct ACL không? |
+| Signal | Must Verify |
+|---|---|
+| Principal without owner | Is the workload running? Who is accountable? |
+| API key with unclear consumer | Is there a periodic/offline consumer? |
+| Service account in closed project | Was a job migrated without updating records? |
+| Expired cert still bound to device | Is the device still trusted/active? |
+| Two identities for one workload | Active rotation/cutover or duplicate access? |
+| Long-lived unrotated credential | Is a better managed mechanism available? |
+| Broad admin role on rarely used account | Does it serve disaster recovery? |
+| Disabled IdP account yet API stays active | Are local keys, sessions/tokens, or direct ACLs present? |
 
-Đối với identity khả nghi, không tự động xóa khi chưa đánh giá phụ thuộc nếu nguy cơ outage cao. Tuy nhiên, nếu credential có dấu hiệu bị chiếm, cần **phản ứng bảo mật ưu tiên chặn quyền** theo runbook và xử lý liên tục dịch vụ bằng cơ chế an toàn.
+Never auto-delete suspicious identities prior to dependency checks if outage risk is high. However, if compromise is indicated, **prioritize blocking access** per runbook while preserving service continuity safely.
 
-## 21. Reconciliation desired state và observed state
+## 21. Reconciling Desired State vs. Observed State
 
 ```text
 desired = identities_and_permissions(
@@ -357,146 +357,146 @@ excess_access = observed.effective_permissions - desired.permissions
 missing_access = desired.permissions - observed.effective_permissions
 ```
 
-Đây là mô hình logic. Phép trừ tập hợp đơn giản không thể hiện đầy đủ ABAC context, role kế thừa, token cache hoặc policy deny. Trong thực tế, cần giải thích **nguồn cấp quyền và điều kiện runtime**.
+Conceptual model. Simple set subtraction misses ABAC context, inherited roles, token caches, and explicit deny policies. Real systems must explain **grant sources and runtime conditions**.
 
-Quy trình khép kín:
+Closed-loop workflow:
 
-1. Đọc identity và entitlement từ nguồn phát hành lẫn hệ thống đích.
-2. Correlate ID ổn định, tránh ghép sai theo tên.
-3. Liên kết owner, workload, environment và trạng thái quan hệ.
-4. Tính effective quyền và những trust/credential path còn hoạt động.
-5. Phân loại quyền dư, orphan, thiếu quyền và ngoại lệ.
-6. Phân công owner và quyết định Keep/Reduce/Revoke theo rủi ro.
-7. Thực hiện qua cloud API, issuer, directory hoặc connector phù hợp.
-8. **Readback** và negative authorization test khi mức rủi ro yêu cầu.
-9. Theo dõi sai lệch chưa giải quyết và cập nhật inventory liên tục.
+1. Read identities and entitlements from both issuers and target systems.
+2. Correlate using stable IDs; never merge by name alone.
+3. Link owners, workloads, environments, and relationship statuses.
+4. Compute effective rights and active trust/credential paths.
+5. Classify excess access, orphans, missing rights, and exceptions.
+6. Assign owners and decide Keep/Reduce/Revoke per risk.
+7. Execute via cloud APIs, issuers, directories, or appropriate connectors.
+8. **Read back** and run negative authorization tests where risk dictates.
+9. Track unresolved drift and continuously refresh the inventory.
 
-**HTTP 200/204 từ provisioning connector không đủ chứng minh entitlement đã mất hiệu lực.** Phải xác minh ở hệ thống thực thi hoặc nêu rõ giới hạn kiểm chứng.
+**HTTP 200/204 from a provisioning connector is insufficient proof that entitlements ended.** Verify at enforcing systems or disclose verification limits.
 
-## 22. Tự động hóa cập nhật inventory
+## 22. Automating Inventory Updates
 
-Một inventory sống nên được cập nhật theo **event-driven changes** kết hợp định kỳ:
+A living inventory should combine **event-driven updates** with periodic sweeps:
 
-- Tạo/xóa principal tại cloud IAM.
-- Cấp/thu hồi certificate ở PKI.
-- Tạo/rotate/revoke secret và OAuth credential.
-- Triển khai/ngừng workload trong CI/CD hoặc Kubernetes.
-- Thay role/group, ABAC policy hoặc trust binding.
-- Chuyển owner/team và thay hợp đồng đối tác.
-- Sự kiện Mover/Leaver của người có quyền quản lý secret.
-- Alert credential exposure, token abuse hoặc quyền mới ngoài luồng.
-- Kết quả access review, recertification và reconciliation.
+- Principal creation/deletion in cloud IAM.
+- Certificate issuance/revocation in PKI.
+- Secret and OAuth credential creation/rotation/revocation.
+- Workload deployment/retirement in CI/CD or Kubernetes.
+- Role/group, ABAC policy, or trust binding changes.
+- Owner/team transfers and partner contract updates.
+- Mover/Leaver events for staff holding secret-management rights.
+- Alerts on credential exposure, token abuse, or out-of-band permissions.
+- Access reviews, recertification, and reconciliation outcomes.
 
-Cần xử lý **duplicate event, out-of-order delivery, eventual consistency và retry**. Một event `delete` đến trước event `create` do queue trễ không nên tạo bản ghi sai; dùng version/generation và authoritative readback.
+Handle **duplicate events, out-of-order delivery, eventual consistency, and retries**. A delayed `delete` arriving ahead of `create` must not corrupt records; apply versions/generations and authoritative readbacks.
 
-Một record có thể chứa **observed timestamp** khác **last confirmed timestamp** để phân biệt dữ liệu có độ mới cao và dữ liệu đã được chủ sở hữu chứng nhận.
+Records can separate **observed timestamp** from **last confirmed timestamp** to distinguish fresh telemetry from owner-attested state.
 
-## 23. Audit và bảo vệ chính inventory
+## 23. Auditing and Protecting the Inventory Itself
 
-Machine inventory có thể tiết lộ cấu trúc hạ tầng, danh sách API, trust boundary và vị trí lưu secret; do đó phải **giới hạn quyền xem/sửa**.
+Machine inventories reveal infrastructure topology, API lists, trust boundaries, and secret locations; **restrict read/write permissions** tightly.
 
-Một bản ghi thay đổi nên lưu:
+Change logs should capture:
 
-- Người hoặc automation tạo/sửa bản ghi inventory.
-- Nguồn dữ liệu, resource/principal ID và timestamp.
-- Thay đổi owner, purpose, environment, scope và lifecycle.
-- Policy version và approval cho quyền nhạy cảm.
-- Credential metadata/fingerprint, **không lưu secret**.
-- Kết quả discovery, exception, reconciliation và readback.
-- Correlation ID giữa inventory, change request, incident và provisioning.
-- Bằng chứng người review và ngày hết hạn ngoại lệ.
+- Human or automation modifying inventory records.
+- Data source, resource/principal ID, and timestamp.
+- Changes to owner, purpose, environment, scope, and lifecycle.
+- Policy versions and approvals for sensitive permissions.
+- Credential metadata/fingerprints, **never raw secrets**.
+- Discovery, exception, reconciliation, and readback results.
+- Correlation IDs linking inventory, change requests, incidents, and provisioning.
+- Reviewer evidence and exception expiration dates.
 
-Không nên cho cùng một workload tùy ý thay cả **role của chính nó và log chứng minh nó có role ấy**. Audit cần có tính toàn vẹn và quyền quản trị độc lập phù hợp.
+Never let a workload arbitrarily edit **its own roles and the audit logs proving what roles it holds**. Audits require integrity and independent administrative governance.
 
-## 24. Chỉ số chất lượng kiểm kê
+## 24. Inventory Quality Metrics
 
-| Chỉ số | Ý nghĩa |
-| --- | --- |
-| **Identity discovery coverage** | Tỷ lệ hệ thống/loại identity trong phạm vi đã được thu thập |
-| **Owner coverage** | Tỷ lệ identity có owner còn hợp lệ |
-| **Workload correlation rate** | Tỷ lệ principal liên kết với workload cụ thể |
-| **Orphan identities** | Số principal thiếu owner/purpose/workload |
-| **Stale inventory records** | Bản ghi lâu không được xác minh |
-| **Credential expiry risk** | Credential sắp hết hạn chưa có kế hoạch rotation |
-| **Long-lived secret count** | Số static secret có tuổi/rủi ro cao |
-| **Excess privileged identities** | Principal có quyền ngoài nhiệm vụ |
-| **Reconciliation coverage** | Tỷ lệ identity/entitlement được đọc lại tại đích |
-| **Verified revoke rate** | Tỷ lệ quyết định thu hồi đã có bằng chứng deny |
-| **Mover residual access** | Quyền resource/tenant cũ còn sau thay đổi |
-| **Leaver owner drift** | Quyền quản lý secret của nhân viên đã nghỉ |
-| **Cross-tenant trust exposure** | Trust binding ngoài phạm vi tenant/hợp đồng |
+| Metric | Meaning |
+|---|---|
+| **Identity discovery coverage** | Share of in-scope systems/identity types collected |
+| **Owner coverage** | Share of identities with valid active owners |
+| **Workload correlation rate** | Share of principals linked to concrete workloads |
+| **Orphan identities** | Principals missing owner/purpose/workload |
+| **Stale inventory records** | Records unverified for an extended window |
+| **Credential expiry risk** | Expiring credentials lacking rotation plans |
+| **Long-lived secret count** | Count of aged/high-risk static secrets |
+| **Excess privileged identities** | Principals holding permissions beyond duties |
+| **Reconciliation coverage** | Share of identities/entitlements read back at targets |
+| **Verified revoke rate** | Share of revocations backed by deny evidence |
+| **Mover residual access** | Old resource/tenant access persisting post-change |
+| **Leaver owner drift** | Departed employees retaining secret-management access |
+| **Cross-tenant trust exposure** | Trust bindings outside tenant/contract bounds |
 
-**Tăng số lượng machine identity tìm thấy không hẳn là an ninh kém đi**: có thể là inventory ngày càng đầy đủ. Cần kết hợp coverage, độ chính xác, rủi ro và tốc độ remediation.
+**Finding more machine identities does not automatically mean worse security**: it often reflects better inventory completeness. Pair counts with coverage, accuracy, risk, and remediation speed.
 
-## 25. Ví dụ thực hành: kiểm kê một pipeline CI/CD
+## 25. Practice Example: Inventorying a CI/CD Pipeline
 
-Giả sử pipeline triển khai một ứng dụng lên cloud production. Inventory thu thập được:
+Suppose a pipeline deploys an app to cloud production. Inventory collects:
 
-| Đối tượng | Phát hiện | Đánh giá |
-| --- | --- | --- |
-| CI runner | Workload `deploy-orders` | Cần owner và project |
-| Federated subject | Repo và branch cụ thể | Kiểm tra issuer/audience/subject binding |
-| Cloud principal | `orders-deployer` | Xác định tenant/environment |
-| Role grant | Quyền deploy và đọc secret | Có vượt scope namespace? |
-| Secret cũ | API key vẫn còn trong vault | Có consumer nào đang dùng? |
-| Owner | Kỹ sư đã Mover | Chuyển owner và gỡ quyền cá nhân |
-| Deployment IaC | Role binding trong code | Kiểm tra drift so với cloud IAM |
-| Audit | Token requests và deployments | Bằng chứng sử dụng hợp lệ |
+| Object | Finding | Assessment |
+|---|---|---|
+| CI runner | Workload `deploy-orders` | Needs owner and project |
+| Federated subject | Specific repo and branch | Verify issuer/audience/subject binding |
+| Cloud principal | `orders-deployer` | Confirm tenant/environment |
+| Role grant | Deploy and secret-read rights | Exceeds namespace scope? |
+| Old secret | API key remains in vault | Are any consumers still using it? |
+| Owner | Engineer Moved | Transfer owner and remove personal access |
+| Deployment IaC | Role bindings in code | Check drift against cloud IAM |
+| Audit | Token requests and deployments | Proof of legitimate usage |
 
-Nếu đã dùng federation nhưng API key cũ vẫn active, inventory cần ghi **hai credential path** tới cùng workload, không kết luận “đã loại secret” chỉ vì CI config mới không tham chiếu key.
+If federation is live while an old API key stays active, the inventory must record **both credential paths** for that workload—never declaring `"secrets eliminated"` simply because the new CI config stopped referencing the key.
 
-## 26. Các lỗi triển khai thường gặp
+## 26. Common Implementation Mistakes
 
-| Sai lầm | Hệ quả | Khắc phục |
-| --- | --- | --- |
-| Chỉ export service account từ AD | Bỏ sót cloud/PKI/API key | Discovery đa nguồn |
-| Dùng display name để hợp nhất | Trộn staging/production hoặc tenant | Principal ID và issuer |
-| Không lưu owner/purpose | Không biết cần giữ hay thu hồi | Ownership attestation |
-| Lưu plaintext key trong catalog | Rò credential qua công cụ inventory | Chỉ reference/fingerprint |
-| Đếm mỗi certificate thành workload | Số liệu sai khi rotation | Quan hệ identity–credential |
-| Không ghi quyền kế thừa | Bỏ sót đặc quyền admin | Effective entitlement mapping |
-| Chỉ dựa vào last-used | Xóa nhầm disaster-recovery identity | Owner và business purpose |
-| Gỡ key khỏi vault, không revoke issuer | Key sao chép còn hoạt động | Revoke tại nguồn xác thực |
-| SCIM trả success rồi đánh dấu closed | Role ở ứng dụng còn hiệu lực | Readback và deny test |
-| Không đồng bộ IaC/GitOps | Identity/role bị tái tạo | Sửa desired state và reconcile |
-| Không cập nhật sau Human Leaver | Người cũ còn quyền lấy secret | JML và credential custody |
-| Catalog tự được workload sửa | Che giấu quyền dư | Tách quyền quản trị và audit |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Exporting only AD service accounts | Misses cloud/PKI/API keys | Multi-source discovery |
+| Merging records by display name | Mixes staging/prod or tenants | Use principal IDs and issuers |
+| Omitting owner/purpose | Unclear whether to keep or revoke | Ownership attestation |
+| Storing plaintext keys in catalog | Leaks credentials via inventory tool | Store references/fingerprints only |
+| Counting every certificate as a workload | Skewed metrics during rotation | Separate identity–credential mapping |
+| Ignoring inherited permissions | Misses admin rights | Effective entitlement mapping |
+| Relying purely on `last-used` | Breaks disaster-recovery identities | Verify owners and business purpose |
+| Deleting key from vault without revoking issuer | Copied keys keep working | Revoke at authenticating source |
+| Closing on SCIM success | App roles remain live | Readback and deny tests |
+| Out-of-sync IaC/GitOps | Identities/roles get recreated | Fix desired state and reconcile |
+| Not updating after Human Leaver | Former staff retain secret access | JML and credential custody |
+| Letting workloads edit the catalog | Conceals excess privileges | Separate admin and audit rights |
 
-## 27. Checklist áp dụng
+## 27. Adoption Checklist
 
-- [ ] Có phạm vi hệ thống và loại machine identity cần phát hiện.
-- [ ] Mọi principal có ID ổn định, issuer, tenant và environment.
-- [ ] Identity liên kết được với workload hoặc thiết bị cụ thể.
-- [ ] Có owner hiện hành và người liên hệ khẩn cấp.
-- [ ] Mục đích nghiệp vụ, resource scope và quyền hiệu lực được mô tả.
-- [ ] Credential chỉ lưu metadata và tham chiếu, không lưu secret.
-- [ ] Có kế hoạch rotation, expiry, revoke và cutover.
-- [ ] Đã nhận diện nested groups, inherited roles và direct grants.
-- [ ] Federation trust ghi rõ issuer, subject và audience.
-- [ ] Partner integration có sponsor/hợp đồng và ngày kết thúc.
-- [ ] Human Mover/Leaver kích hoạt rà soát quyền quản lý secret.
-- [ ] Machine Mover/Leaver có quy trình giảm quyền hoặc retirement.
-- [ ] Có discovery định kỳ, event-driven update và reconciliation.
-- [ ] Bằng chứng deprovision bao gồm readback và kiểm tra deny khi cần.
-- [ ] Inventory có RBAC cho người xem/sửa, audit và chính sách retention.
-- [ ] Orphan identity và exception đều có owner, thời hạn xử lý.
+- [ ] Defined scope of systems and machine identity types to discover.
+- [ ] Every principal carries stable ID, issuer, tenant, and environment.
+- [ ] Identities map to concrete workloads or devices.
+- [ ] Active owners and emergency contacts are assigned.
+- [ ] Business purpose, resource scopes, and effective access are documented.
+- [ ] Credentials store only metadata and references—zero secrets.
+- [ ] Rotation, expiry, revocation, and cutover plans exist.
+- [ ] Nested groups, inherited roles, and direct grants are identified.
+- [ ] Federation trust specifies exact issuer, subject, and audience.
+- [ ] Partner integrations track sponsors/contracts and end dates.
+- [ ] Human Mover/Leaver triggers secret-management access reviews.
+- [ ] Machine Mover/Leaver follows scope-reduction or retirement workflows.
+- [ ] Periodic discovery, event-driven updates, and reconciliation operate.
+- [ ] Deprovisioning evidence includes readback and deny tests where needed.
+- [ ] Inventory enforces RBAC on viewers/editors, audits, and retention policies.
+- [ ] Orphan identities and exceptions have owners and deadlines.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**Tình huống A:** Cloud có một principal và ba key trong giai đoạn rotation. Nên đếm bao nhiêu machine identity? **Một principal** nếu cả ba key cùng thuộc principal đó; inventory giữ quan hệ riêng cho từng credential.
+**Scenario A:** Cloud has one principal with three keys during rotation. How many machine identities should be counted? **One principal** if all three keys belong to that principal; the inventory tracks each credential separately.
 
-**Tình huống B:** Account kỹ thuật đã không hoạt động nhiều tháng. Có thể xóa tự động không? **Không chỉ dựa vào last-used**; phải xem owner, mục đích và consumer, đặc biệt workload dự phòng.
+**Scenario B:** A technical account has shown zero activity for months. Can it be deleted automatically? **Not on `last-used` alone**; check owner, purpose, and consumers, especially standby/DR workloads.
 
-**Tình huống C:** Nhân viên tạo pipeline nghỉ việc nhưng deployment vẫn chạy. Có nên xóa service principal ngay? **Không mặc nhiên**; thu hồi quyền cá nhân, chuyển owner và đánh giá workload.
+**Scenario C:** The employee who built a pipeline leaves while deployments still run. Should the service principal be deleted immediately? **Not automatically**; revoke personal access, transfer ownership, and evaluate the workload.
 
-**Tình huống D:** Một role trực tiếp đã gỡ nhưng workload vẫn có quyền qua policy kế thừa. Inventory có đủ nếu chỉ ghi role trực tiếp không? **Không.** Cần tính quyền hiệu lực và đường kế thừa.
+**Scenario D:** A direct role was removed yet the workload retains access via inherited policy. Does listing only direct roles suffice for the inventory? **No.** Compute effective rights and inheritance paths.
 
-**Tình huống E:** Cấu hình CI không còn API key nhưng key vẫn active tại issuer. Inventory nên xử lý thế nào? **Ghi nhận đường credential tồn dư**, xác minh consumer và thu hồi có kiểm chứng.
+**Scenario E:** CI config dropped an API key, yet the key remains active at the issuer. How should the inventory handle it? **Record the residual credential path**, verify consumers, and perform verified revocation.
 
-**Tình huống F:** Partner có federated subject cho nhiều tenant dù hợp đồng chỉ với tenant A. Rủi ro gì? **Trust quá rộng**, cần giới hạn subject/audience/tenant và quyền tài nguyên.
+**Scenario F:** A partner holds a federated subject covering multiple tenants despite contracting only for tenant A. What is the risk? **Overly broad trust**; constrain subject/audience/tenant and resource permissions.
 
-**Tình huống G:** Connector báo deprovision thành công nhưng API vẫn nhận token cũ. Có thể đánh dấu revoke verified không? **Chưa.** Phải kiểm tra giới hạn kỹ thuật của token và kết quả authorization tại đích.
+**Scenario G:** A connector reported deprovisioning succeeded, yet the API still accepts old tokens. Can revocation be marked verified? **Not yet.** Inspect token technical bounds and actual target authorization behavior.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Kiểm kê machine identity** là quản lý **bản đồ giữa principal, workload, credential, quyền truy cập, owner và vòng đời** chứ không chỉ đếm tài khoản. Một inventory đáng tin phải **phát hiện từ nhiều nguồn, dùng ID ổn định, tương quan các đường xác thực, hiểu effective entitlement, cập nhật theo sự kiện và đối soát quyền thực tế**. Kết hợp **Joiner–Mover–Leaver cho cả workload và người quản lý, IdP/SSO, SCIM, RBAC/ABAC, service account governance, kiểm toán và reconciliation** để vừa giữ được khả năng vận hành vừa **phát hiện, thu hồi machine credential và đặc quyền tồn dư**.
+**Machine identity inventory** governs **the map connecting principals, workloads, credentials, access rights, owners, and lifecycles**, rather than merely counting accounts. A trustworthy inventory must **discover across multiple sources, rely on stable IDs, correlate auth paths, understand effective entitlements, update via events, and reconcile live permissions**. Combine **Joiner–Mover–Leaver for both workloads and stewards, IdP/SSO, SCIM, RBAC/ABAC, service account governance, auditing, and reconciliation** to preserve operational continuity while **detecting and revoking residual machine credentials and privileges**.

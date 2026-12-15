@@ -1,204 +1,204 @@
-# Phòng thủ theo lớp trong bảo vệ mạng
+# Defense in Depth in Network Protection
 
-> **Chương:** Nhập môn  
-> **Chủ đề:** Phòng thủ theo lớp trong bảo vệ mạng (*defense in depth*)  
-> **Phạm vi:** Bảo mật mạng từ phân đoạn, firewall, VPN, IDS/IPS và xác thực kết nối đến DNS, Wi-Fi, đám mây, giám sát lưu lượng và ứng phó sự cố.
+> **Chapter:** Introduction  
+> **Topic:** Defense in depth in network protection  
+> **Scope:** Network security from segmentation, firewalls, VPNs, IDS/IPS, and connection authentication to DNS, Wi-Fi, cloud, traffic monitoring, and incident response.
 
-## 1. Vì sao mạng cần nhiều lớp phòng vệ?
+## 1. Why Does a Network Need Multiple Layers of Defense?
 
-Hãy hình dung một doanh nghiệp có ứng dụng web công khai, máy chủ ứng dụng, cơ sở dữ liệu chứa thông tin khách hàng và nhân viên truy cập từ xa. Doanh nghiệp đã lắp firewall ở cổng Internet. Đây là một biện pháp quan trọng, nhưng một firewall đơn lẻ không giải quyết hết các tình huống sau:
+Imagine a company running a public web application, application servers, a database storing customer records, and remote employees. The company installed a firewall at the Internet edge. That is an important measure, yet a single firewall does not resolve any of the following scenarios:
 
-- Kẻ tấn công dùng tài khoản VPN bị đánh cắp để đi vào mạng dưới danh nghĩa nhân viên.
-- Một máy trạm nhiễm mã độc cố truy cập trực tiếp cơ sở dữ liệu hoặc các máy trạm khác.
-- Ứng dụng web có lỗ hổng cho phép kẻ tấn công điều khiển tiến trình phía sau firewall.
-- Máy chủ nội bộ kết nối ra tên miền điều khiển độc hại qua DNS hoặc HTTPS.
-- Một quy tắc firewall bị cấu hình quá rộng, thiết bị bảo vệ quá tải hoặc hệ thống ghi log bị gián đoạn.
+- An attacker uses stolen VPN credentials to enter the network masquerading as an employee.
+- A malware-infected workstation attempts to connect directly to the database or other workstations.
+- The web application contains a vulnerability allowing an attacker to control a process behind the firewall.
+- An internal server reaches out to a malicious command-and-control domain over DNS or HTTPS.
+- A firewall rule is misconfigured too broadly, a security appliance overloads, or logging is interrupted.
 
-**Phòng thủ theo lớp** là cách thiết kế nhiều biện pháp bảo vệ tại các ranh giới tin cậy và các giai đoạn của cuộc tấn công. Khi một lớp bị vượt qua hoặc hoạt động sai, lớp khác vẫn có cơ hội **ngăn chặn, phát hiện, giới hạn thiệt hại và hỗ trợ phục hồi**.
+**Defense in depth** is an approach that places multiple protective controls across trust boundaries and attack stages. When one layer is bypassed or malfunctions, other layers still have an opportunity to **prevent, detect, limit damage, and support recovery**.
 
-Đây không phải bài toán mua càng nhiều sản phẩm bảo mật càng tốt. Giá trị nằm ở việc mỗi lớp bảo vệ **một rủi ro cụ thể**, có ranh giới thực thi rõ ràng, có người vận hành và có phương pháp xác minh hiệu quả. Ví dụ, firewall ở cổng Internet và một firewall nội bộ chỉ thực sự bổ sung cho nhau khi chúng giới hạn những luồng truy cập khác nhau; hai thiết bị cùng cho phép mọi lưu lượng sẽ không tạo ra hai lớp bảo vệ hữu ích.
+This is not an exercise in buying as many security products as possible. Value lies in each layer mitigating **a specific risk**, having a clear enforcement boundary, an accountable operator, and a method to verify effectiveness. For example, an Internet-edge firewall and an internal firewall only truly complement each other when they constrain different traffic flows; two appliances permitting the exact same traffic do not provide two useful layers of defense.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích khái niệm phòng thủ theo lớp và phân biệt các chức năng phòng ngừa, phát hiện, ứng phó.
-2. Xác định tài sản, luồng dữ liệu và ranh giới tin cậy để đặt các biện pháp mạng đúng vị trí.
-3. Kết hợp phân đoạn, firewall, VPN, xác thực, IDS/IPS, DNS, Wi-Fi, TLS và kiểm soát mạng đám mây thành một kiến trúc nhất quán.
-4. Phân tích một đường đi tấn công và đánh giá các lớp còn lại khi một lớp bị vượt qua.
-5. Xây dựng quy tắc truy cập tối thiểu, cách giám sát và kế hoạch kiểm thử cho mạng mẫu.
+1. Explain the concept of defense in depth and distinguish preventive, detective, and responsive functions.
+2. Identify assets, data flows, and trust boundaries to place network controls in the right locations.
+3. Combine segmentation, firewalls, VPNs, authentication, IDS/IPS, DNS, Wi-Fi, TLS, and cloud network controls into a coherent architecture.
+4. Analyze an attack path and assess the remaining layers when one layer is bypassed.
+5. Design least-privilege access rules, monitoring approaches, and a verification plan for a sample network.
 
-## 2. Nguyên tắc nền tảng
+## 2. Foundational Principles
 
-### 2.1. Bảo vệ tài sản, không chỉ bảo vệ chu vi
+### 2.1. Protect Assets, Not Just the Perimeter
 
-Biên mạng Internet thường là điểm cần phòng vệ đầu tiên, nhưng tài sản quan trọng có thể nằm trong trung tâm dữ liệu, đám mây, máy trạm, thiết bị mạng hoặc dịch vụ của bên thứ ba. Vì vậy, câu hỏi thiết kế nên bắt đầu từ **cái gì cần bảo vệ** và **ai cần trao đổi dữ liệu với ai**.
+The Internet perimeter is often the first line of defense, yet critical assets may live in data centers, clouds, workstations, network gear, or third-party services. Therefore, architectural questions should start with **what needs protection** and **who needs to exchange data with whom**.
 
-Ba mục tiêu quen thuộc là:
+Three familiar objectives are:
 
-| Mục tiêu | Ví dụ rủi ro mạng | Biện pháp hỗ trợ |
+| Objective | Network Risk Example | Supporting Controls |
 |---|---|---|
-| **Bí mật** (*confidentiality*) | Người không có quyền đọc dữ liệu trên đường truyền hoặc truy cập cơ sở dữ liệu | Phân quyền, phân đoạn, TLS/mTLS, xác thực mạnh |
-| **Toàn vẹn** (*integrity*) | Lưu lượng bị sửa, yêu cầu giả mạo hoặc cấu hình mạng bị thay đổi trái phép | TLS, xác thực thiết bị, quản lý thay đổi, ghi nhận sự kiện |
-| **Sẵn sàng** (*availability*) | DDoS, lỗi cấu hình firewall hoặc sự cố kết nối khiến dịch vụ ngừng hoạt động | Chống DDoS, giới hạn lưu lượng, dự phòng, giám sát, phương án khôi phục |
+| **Confidentiality** | Unauthorized parties reading data in transit or accessing the database | Authorization, segmentation, TLS/mTLS, strong authentication |
+| **Integrity** | Traffic tampered with, spoofed requests, or unauthorized network config changes | TLS, device authentication, change management, event logging |
+| **Availability** | DDoS, firewall misconfigurations, or link faults taking services offline | DDoS mitigation, rate limiting, redundancy, monitoring, recovery plans |
 
-Không có biện pháp nào đồng thời giải quyết hoàn toàn cả ba mục tiêu. Chẳng hạn, mã hóa TLS bảo vệ dữ liệu khi truyền và hỗ trợ xác thực đầu cuối, nhưng không tự ngăn một người dùng hợp lệ truy cập sai dữ liệu hoặc một máy chủ đã bị chiếm quyền gửi dữ liệu ra ngoài.
+No single control fully solves all three objectives at once. For instance, TLS encryption protects data in transit and supports endpoint authentication, yet does not stop a valid user from accessing unauthorized data or a compromised server from exfiltrating data.
 
-### 2.2. Các lớp nên bổ trợ nhau
+### 2.2. Layers Should Complement One Another
 
-Một kiến trúc phòng thủ tốt áp dụng đồng thời những nguyên tắc sau:
+A sound defense architecture applies these principles together:
 
-- **Ít quyền nhất:** Chỉ cho phép đúng người, đúng thiết bị, đúng dịch vụ, đúng giao thức và đúng hướng kết nối cần thiết.
-- **Mặc định từ chối:** Những luồng không được phép một cách rõ ràng sẽ bị chặn. Phải kiểm tra cả IPv4, IPv6 và đường truyền thay thế.
-- **Giới hạn phạm vi ảnh hưởng:** Nếu một thành phần bị chiếm quyền, kẻ tấn công khó di chuyển sang vùng khác hoặc lấy dữ liệu quan trọng.
-- **Không tin cậy ngầm theo vị trí:** Kết nối từ VPN hoặc cùng mạng nội bộ vẫn cần kiểm tra danh tính, thiết bị, quyền và ngữ cảnh. Đây là điểm giao nhau với tư duy *Zero Trust*.
-- **Độc lập ở mức hợp lý:** Tránh để toàn bộ cơ chế bảo vệ cùng phụ thuộc vào một cấu hình sai, một tài khoản quản trị hoặc một điểm lỗi duy nhất.
-- **Có khả năng quan sát và phục hồi:** Sự kiện quan trọng phải được ghi nhận, tương quan, cảnh báo và có quy trình xử lý.
+- **Least privilege:** allow only the right users, devices, services, protocols, and connection directions required.
+- **Default deny:** flows not explicitly permitted are blocked. Inspect IPv4, IPv6, and alternate paths alike.
+- **Limit blast radius:** if one component is compromised, the attacker struggles to move into other zones or retrieve critical data.
+- **No implicit trust by location:** connections from a VPN or the internal network still require identity, device, permission, and context checks. This intersects with *Zero Trust* thinking.
+- **Reasonable independence:** avoid having all protections depend on a single misconfiguration, a single admin account, or a single point of failure.
+- **Observability and resilience:** critical events must be logged, correlated, alerted on, and backed by response procedures.
 
-Hãy phân biệt ba vai trò của kiểm soát bảo mật:
+Distinguish three roles of security controls:
 
-| Vai trò | Mục đích | Ví dụ |
+| Role | Purpose | Examples |
 |---|---|---|
-| **Phòng ngừa** (*preventive*) | Ngăn hành động trái phép trước khi gây hại | Quy tắc firewall, MFA, phân đoạn mạng, chính sách egress |
-| **Phát hiện** (*detective*) | Nhận biết dấu hiệu bất thường hoặc hành vi vượt quyền | IDS, log DNS, NetFlow, cảnh báo từ hệ thống xác thực |
-| **Ứng phó/khắc phục** (*responsive/corrective*) | Cô lập, hạn chế tổn thất, khôi phục dịch vụ | Cách ly máy nghi nhiễm, thu hồi phiên VPN, chặn IOC, khôi phục cấu hình |
+| **Preventive** | Stop unauthorized actions before harm occurs | Firewall rules, MFA, network segmentation, egress policies |
+| **Detective** | Identify anomalous indicators or out-of-policy behavior | IDS, DNS logs, NetFlow, authentication alerts |
+| **Responsive / corrective** | Isolate, contain losses, and restore services | Quarantine suspected hosts, revoke VPN sessions, block IOCs, restore configs |
 
-Các kiểm soát không nhất thiết nằm ở ba thiết bị khác nhau. Một hệ thống có thể vừa chặn truy cập vừa ghi log; tuy nhiên, việc hệ thống ấy có thể bị vô hiệu hóa phải được xét trong mô hình mối đe dọa.
+These controls do not have to sit on three separate appliances. One system can both block access and log events; however, the possibility that the system itself could be disabled must be considered in the threat model.
 
-## 3. Thiết kế bắt đầu từ ranh giới tin cậy
+## 3. Design Starts from Trust Boundaries
 
-**Ranh giới tin cậy** (*trust boundary*) là nơi một yêu cầu hoặc dữ liệu chuyển giữa các vùng có mức tin cậy, quyền hoặc chính sách bảo mật khác nhau. Ví dụ: từ Internet vào vùng công khai; từ máy chủ web vào dịch vụ ứng dụng; từ ứng dụng vào cơ sở dữ liệu; từ thiết bị cá nhân vào mạng quản trị.
+A **trust boundary** is where a request or data moves between zones with differing trust levels, privileges, or security policies. Examples include: Internet to public zone; web server to application service; application to database; personal device to management network.
 
-Trước khi chọn thiết bị, hãy trả lời bốn câu hỏi:
+Before choosing appliances, answer four questions:
 
-1. Tài sản nào là trọng yếu: dữ liệu khách hàng, hệ thống danh tính, máy chủ ứng dụng, máy chủ quản trị, dịch vụ DNS?
-2. Luồng hợp lệ là gì: nguồn, đích, cổng, giao thức, chiều kết nối, danh tính và lý do nghiệp vụ?
-3. Ai hoặc cái gì không được tin cậy: Internet, thiết bị chưa quản lý, máy khách đã bị nhiễm, tài khoản có thể bị chiếm quyền?
-4. Nếu một lớp thất bại, lớp kế tiếp nằm ở đâu và làm cách nào xác minh lớp đó hoạt động?
+1. Which assets are critical: customer data, identity systems, app servers, management servers, DNS services?
+2. What are legitimate flows: source, destination, port, protocol, direction, identity, and business reason?
+3. Who or what is untrusted: the Internet, unmanaged devices, compromised clients, potentially hijacked accounts?
+4. If one layer fails, where is the next layer, and how do we verify it works?
 
-### 3.1. Ví dụ kiến trúc ứng dụng ba tầng
+### 3.1. Three-Tier Application Architecture Example
 
-Sơ đồ dưới đây minh họa một cách bố trí các điểm kiểm soát. Tên vùng và địa chỉ chỉ mang tính ví dụ; kiến trúc thực tế phải tuân theo luồng nghiệp vụ và mô hình triển khai.
+The diagram below illustrates one placement of control points. Zone names and addresses are illustrative; real architectures must match business flows and deployment models.
 
 ```mermaid
 flowchart TD
-    Internet["Internet / thiết bị không tin cậy"]
-    Edge["Biên mạng: chống DDoS, firewall, WAF"]
-    Public["Vùng công khai: reverse proxy"]
-    App["Vùng ứng dụng: dịch vụ nghiệp vụ"]
-    Data["Vùng dữ liệu: cơ sở dữ liệu"]
-    Remote["Nhân viên từ xa"]
-    Access["VPN hoặc ZTNA + MFA + kiểm tra thiết bị"]
-    Bastion["Vùng quản trị: bastion / cổng quản lý"]
-    Telemetry["Nền tảng tập trung log, đo lưu lượng và cảnh báo"]
+    Internet["Internet / untrusted devices"]
+    Edge["Network edge: DDoS mitigation, firewall, WAF"]
+    Public["Public zone: reverse proxy"]
+    App["Application zone: business services"]
+    Data["Data zone: databases"]
+    Remote["Remote employees"]
+    Access["VPN or ZTNA + MFA + device checks"]
+    Bastion["Management zone: bastion / admin gateway"]
+    Telemetry["Centralized logging, flow metrics, and alerting platform"]
 
     Internet --> Edge --> Public --> App --> Data
     Remote --> Access --> Bastion
     Bastion --> App
-    Edge -. "Sự kiện" .-> Telemetry
-    Access -. "Sự kiện" .-> Telemetry
-    App -. "Sự kiện" .-> Telemetry
-    Data -. "Sự kiện" .-> Telemetry
+    Edge -. "Events" .-> Telemetry
+    Access -. "Events" .-> Telemetry
+    App -. "Events" .-> Telemetry
+    Data -. "Events" .-> Telemetry
 ```
 
-Đường nối trong sơ đồ thể hiện **một nhóm luồng được xem xét cấp quyền**, không có nghĩa là tất cả kết nối giữa hai vùng đều được chấp nhận. Chẳng hạn, reverse proxy được quyền gọi cổng dịch vụ cụ thể của vùng ứng dụng, còn máy trong vùng công khai không có quyền truy cập trực tiếp cơ sở dữ liệu.
+Lines in the diagram represent **groups of flows considered for authorization**, not blanket permission for all connections between two zones. For example, the reverse proxy may call specific service ports in the application zone, while hosts in the public zone have no direct access to the database.
 
-Khi triển khai, cần bảo đảm mọi luồng quan trọng thực sự đi qua điểm kiểm soát. Hai subnet đặt tên khác nhau nhưng có tuyến định tuyến cho phép kết nối tự do không tạo thành phân đoạn an toàn. Tương tự, VLAN hỗ trợ tách mạng ở lớp 2 nhưng chính sách hạn chế truy cập giữa các VLAN phải được thực thi ở lớp 3/4 hoặc cao hơn.
+During implementation, ensure all key flows actually pass through control points. Two differently named subnets with routing that permits unrestricted connectivity do not form secure segmentation. Likewise, VLANs separate networks at Layer 2, yet inter-VLAN access restrictions must be enforced at Layer 3/4 or higher.
 
-### 3.2. Bản đồ các lớp bảo vệ
+### 3.2. Map of Defense Layers
 
-| Lớp | Nguy cơ chính | Kiểm soát tiêu biểu | Bằng chứng cần có |
+| Layer | Primary Risk | Typical Controls | Required Evidence |
 |---|---|---|---|
-| **Kết nối Internet và biên mạng** | Quét cổng, truy cập không được phép, DDoS | Firewall biên, chống DDoS, giới hạn lưu lượng, WAF cho HTTP(S) | Chỉ dịch vụ công khai cần thiết được mở; có log và số liệu tải |
-| **Phân đoạn nội bộ** | Di chuyển ngang từ máy đã bị chiếm quyền | Subnet/vùng tin cậy, firewall nội bộ, ACL, microsegmentation | Luồng không thuộc danh sách cho phép bị chặn |
-| **Danh tính và truy cập từ xa** | Lộ thông tin đăng nhập, truy cập bằng thiết bị không an toàn | VPN/ZTNA, MFA, chứng chỉ thiết bị, chính sách theo vai trò | Phiên và quyền được kiểm tra; thu hồi có hiệu lực |
-| **Giao thức và phiên kết nối** | Nghe lén, giả mạo đầu cuối, sửa đổi dữ liệu | TLS, mTLS khi phù hợp, quản lý chứng chỉ và khóa | Chứng chỉ được xác minh; giao thức lỗi thời bị loại bỏ |
-| **Dịch vụ ứng dụng và máy chủ** | Lỗ hổng, tiến trình bị chiếm quyền | WAF, xác thực ứng dụng, hardening, vá lỗi, quyền tối thiểu | Máy chủ không thể tự vượt qua quyền mạng hoặc quyền dữ liệu |
-| **DNS, kết nối ra ngoài** | Liên lạc với hạ tầng độc hại, rò rỉ dữ liệu | Resolver được quản lý, lọc DNS, egress firewall/proxy | Truy vấn và luồng ra ngoài có chính sách và dấu vết |
-| **Mạng không dây và đám mây** | Thiết bị lạ, cấu hình cho phép quá rộng | WPA3-Enterprise/802.1X, guest isolation, cloud firewall, private endpoint | Thiết bị/vùng chỉ kết nối tới tài nguyên được cấp quyền |
-| **Quan sát và ứng phó** | Tấn công diễn ra nhưng không bị phát hiện hoặc xử lý | IDS/IPS, lưu lượng mạng, log, cảnh báo, quy trình IR | Có thể truy vết, cảnh báo và cô lập đúng nguồn gây sự cố |
+| **Internet edge and perimeter** | Port scanning, unauthorized access, DDoS | Edge firewall, DDoS protection, rate limiting, WAF for HTTP(S) | Only necessary public services exposed; logs and load metrics exist |
+| **Internal segmentation** | Lateral movement from compromised hosts | Subnets/trust zones, internal firewalls, ACLs, microsegmentation | Non-allowlisted flows are blocked |
+| **Identity and remote access** | Credential leaks, insecure device access | VPN/ZTNA, MFA, device certificates, role-based policies | Sessions and permissions audited; revocation takes effect |
+| **Protocols and sessions** | Eavesdropping, endpoint spoofing, data tampering | TLS, mTLS where appropriate, certificate and key management | Certificates verified; obsolete protocols disabled |
+| **Application services and hosts** | Vulnerabilities, hijacked processes | WAF, app authentication, hardening, patching, least privilege | Servers cannot bypass network or data permissions |
+| **DNS and outbound connections** | Contacting malicious infrastructure, data exfiltration | Managed resolvers, DNS filtering, egress firewalls/proxies | Queries and outbound flows governed by policy and logged |
+| **Wireless and cloud** | Rogue devices, overly permissive configs | WPA3-Enterprise/802.1X, guest isolation, cloud firewalls, private endpoints | Devices/zones reach only authorized resources |
+| **Observability and response** | Attacks occurring undetected or unhandled | IDS/IPS, network flow data, logs, alerts, IR procedures | Incidents traceable, alerted, and sources accurately isolated |
 
-## 4. Cách các lớp phối hợp trong thực tế
+## 4. How Layers Work Together in Practice
 
-### 4.1. Phân đoạn mạng và microsegmentation
+### 4.1. Network Segmentation and Microsegmentation
 
-**Phân đoạn mạng** chia tài sản thành những vùng có chính sách riêng, ví dụ: người dùng, ứng dụng, dữ liệu, khách, quản trị và môi trường thử nghiệm. Firewall hoặc ACL kiểm soát các luồng *north-south* (vào/ra hệ thống) và *east-west* (giữa các hệ thống nội bộ).
+**Network segmentation** divides assets into zones with distinct policies, such as users, applications, data, guests, management, and staging environments. Firewalls or ACLs govern *north–south* flows (entering/leaving the system) and *east–west* flows (between internal systems).
 
-**Microsegmentation** áp dụng nguyên tắc tương tự ở mức chi tiết hơn, có thể theo workload, nhãn dịch vụ hoặc danh tính tiến trình thay vì chỉ theo subnet. Nó đặc biệt hữu ích khi nhiều dịch vụ chạy trong cùng môi trường ảo hóa, container hoặc đám mây.
+**Microsegmentation** applies the same principle at finer granularity—by workload, service label, or process identity rather than subnet alone. It is especially valuable when multiple services run within shared virtualization, container, or cloud environments.
 
-Một quy tắc thiết kế tốt là: máy trạm của nhân viên được gọi API của ứng dụng theo nhu cầu, nhưng không thể kết nối thẳng cổng cơ sở dữ liệu; máy chủ ứng dụng chỉ được gọi cơ sở dữ liệu của chính ứng dụng ấy. Nếu máy trạm bị nhiễm mã độc, kiểm soát nội bộ vẫn tạo ra trở ngại đối với việc di chuyển ngang.
+A sound design rule: employee workstations may call the application API as needed, yet cannot connect directly to the database port; application servers may call only their own application's database. If a workstation becomes infected with malware, internal controls still obstruct lateral movement.
 
-Lưu ý rằng phân đoạn không thay thế quyền ở tầng ứng dụng hoặc cơ sở dữ liệu. Máy chủ ứng dụng có kết nối hợp lệ vẫn cần dùng tài khoản dữ liệu với quyền hạn chế.
+Note that segmentation does not replace application-level or database permissions. An application server with valid network connectivity must still use a restricted database account.
 
-### 4.2. Firewall, WAF và kiểm soát lưu lượng ra ngoài
+### 4.2. Firewalls, WAFs, and Outbound Traffic Control
 
-**Firewall mạng** thường áp dụng chính sách theo địa chỉ, giao thức, cổng, trạng thái phiên, đôi khi thêm ứng dụng và danh tính. Firewall *stateful* theo dõi trạng thái kết nối để nhận diện lưu lượng phản hồi hợp lệ. **WAF** làm việc chủ yếu với HTTP(S), giúp kiểm soát các mẫu yêu cầu web độc hại; WAF không thay thế firewall mạng hay cơ chế kiểm tra quyền của ứng dụng.
+**Network firewalls** typically enforce policies by address, protocol, port, session state, and sometimes application or identity. *Stateful* firewalls track connection state to permit valid return traffic. **WAFs** operate primarily on HTTP(S), inspecting for malicious web request patterns; a WAF does not replace a network firewall or application authorization checks.
 
-Một chính sách cơ bản nên bao gồm:
+A baseline policy should cover:
 
-- **Ingress:** Chỉ cho phép dịch vụ thật sự cần công khai, thường qua reverse proxy hoặc điểm bảo vệ thích hợp.
-- **East-west:** Chỉ mở những kết nối giữa các vùng đã được phê duyệt theo ma trận luồng.
-- **Egress:** Giới hạn đích và dịch vụ mà từng nhóm máy được phép truy cập ra ngoài, thay vì mặc định cho phép mọi kết nối đi ra.
-- **Management plane:** Chỉ quản trị từ khu vực hoặc cổng truy cập được kiểm soát; không công khai SSH, RDP hoặc giao diện quản lý khi không có yêu cầu bắt buộc.
-- **Logging:** Ghi nhận thay đổi quy tắc, kết nối bị từ chối quan trọng và những sự kiện cần điều tra; điều chỉnh mức log để tránh quá tải.
+- **Ingress:** expose only services genuinely needed publicly, usually behind a reverse proxy or appropriate protection layer.
+- **East–west:** open only connections between zones approved in the flow matrix.
+- **Egress:** restrict which external destinations and services each machine group may reach, rather than defaulting to unrestricted outbound access.
+- **Management plane:** allow administration only from controlled zones or gateways; avoid exposing SSH, RDP, or admin UIs without strict necessity.
+- **Logging:** record rule changes, important denied connections, and investigative events; tune log levels to prevent overload.
 
-Ví dụ, một máy chủ ứng dụng không nhất thiết cần kết nối tùy ý đến Internet. Máy có thể chỉ cần gọi dịch vụ cập nhật, API đối tác và resolver được quản lý. Quy tắc egress thu hẹp cơ hội liên lạc ra ngoài nếu máy chủ bị chiếm quyền.
+For example, an application server does not necessarily need arbitrary Internet access. It may only need update services, partner APIs, and managed DNS resolvers. Egress rules shrink outbound communication opportunities if the server is compromised.
 
-### 4.3. VPN, Zero Trust Network Access và xác thực kết nối
+### 4.3. VPNs, Zero Trust Network Access, and Connection Authentication
 
-VPN tạo đường truyền bảo vệ từ xa hoặc nối giữa các mạng. Nó **không chứng minh rằng mọi hành động qua đường hầm đều đáng tin cậy**. Một tài khoản VPN bị đánh cắp vẫn có thể tạo phiên kết nối hợp lệ.
+A VPN establishes a protected tunnel for remote access or site-to-site links. It **does not prove every action sent through the tunnel is trustworthy**. Stolen VPN credentials can still establish a valid tunnel session.
 
-Do đó, đường truy cập từ xa nên kết hợp MFA, xác thực danh tính, kiểm tra tình trạng thiết bị khi khả thi, cấp quyền theo nhóm công việc, giới hạn tài nguyên truy cập và ghi lại vòng đời phiên. **ZTNA** thường ưu tiên cấp quyền tới ứng dụng hoặc dịch vụ cụ thể thay vì mở rộng quyền truy cập vào toàn mạng; lựa chọn VPN hay ZTNA phụ thuộc nhu cầu vận hành và khả năng kiểm soát.
+Remote access paths should therefore combine MFA, identity verification, device posture checks where feasible, role-based access, resource scoping, and session lifecycle logging. **ZTNA** often favors granting access to specific applications or services rather than opening broad network access; choosing between VPN and ZTNA depends on operational needs and control capabilities.
 
-Ở kết nối máy với máy, TLS xác minh máy chủ và bảo vệ dữ liệu đang truyền. **mTLS** cho phép cả hai phía xuất trình chứng chỉ, hữu ích cho một số dịch vụ nội bộ và kết nối giữa workload. Chứng chỉ phải được kiểm tra đúng tên, chuỗi tin cậy và thời hạn; mTLS không tự thay thế phân quyền nghiệp vụ.
+For machine-to-machine links, TLS authenticates the server and protects data in transit. **mTLS** has both sides present certificates, useful for certain internal services and workload-to-workload traffic. Certificates must be validated for hostname, trust chain, and expiration; mTLS does not replace business-level authorization.
 
-### 4.4. IDS/IPS, đo lưu lượng và giám sát
+### 4.4. IDS/IPS, Flow Measurement, and Monitoring
 
-**IDS** phân tích dấu hiệu tấn công hoặc hành vi bất thường và gửi cảnh báo. **IPS** có thể chặn lưu lượng khi được đặt trên đường truyền hoặc tích hợp ở điểm thực thi phù hợp. Cả hai cần bộ luật/đặc trưng cập nhật, điều chỉnh ngưỡng và quy trình xử lý cảnh báo giả.
+**IDS** analyzes attack signatures or anomalous behavior and raises alerts. **IPS** can block traffic when placed inline or integrated at an appropriate enforcement point. Both require up-to-date signatures/rules, threshold tuning, and a workflow for handling false positives.
 
-Để có góc nhìn đáng tin cậy, nên kết hợp nhiều loại bằng chứng:
+For reliable visibility, combine multiple evidence sources:
 
-| Nguồn tín hiệu | Có thể trả lời | Giới hạn |
+| Signal Source | What It Can Answer | Limitations |
 |---|---|---|
-| Firewall / ACL log | Kết nối nào được cho phép hoặc bị chặn? | Không luôn thấy nội dung ứng dụng hoặc nguyên nhân đăng nhập |
-| NetFlow / IPFIX / lưu lượng tổng hợp | Ai liên lạc với ai, bao nhiêu byte, trong bao lâu? | Không chứa đầy đủ payload hoặc ý nghĩa nghiệp vụ |
-| IDS/IPS | Lưu lượng nào khớp dấu hiệu hay hành vi đáng ngờ? | Có thể có cảnh báo sai, bỏ sót và hạn chế khi lưu lượng được mã hóa |
-| DNS log | Máy nào hỏi tên miền nào, khi nào? | DNS không thể hiện mọi luồng; DoH/DoT ngoài chính sách có thể làm giảm quan sát |
-| Log VPN / IdP / thiết bị | Ai đăng nhập, từ thiết bị nào, quyền gì? | Danh tính đúng không có nghĩa hành động sau đăng nhập luôn an toàn |
-| Packet capture (PCAP) | Gói tin và trình tự giao thức cụ thể như thế nào? | Tốn tài nguyên; có thể chứa dữ liệu nhạy cảm; TLS hạn chế khả năng xem nội dung |
+| Firewall / ACL logs | Which connections were allowed or blocked? | Does not always show app payloads or login context |
+| NetFlow / IPFIX / flow summaries | Who talked to whom, how many bytes, for how long? | Lacks full payloads and business meaning |
+| IDS / IPS | Which traffic matched suspicious signatures or behaviors? | Subject to false positives, blind spots, and encrypted traffic limits |
+| DNS logs | Which host queried which domain, and when? | DNS does not capture all flows; unauthorized DoH/DoT reduces visibility |
+| VPN / IdP / device logs | Who logged in, from which device, with what permissions? | Valid identity does not guarantee post-login actions are benign |
+| Packet capture (PCAP) | What were the exact packets and protocol sequence? | Resource-intensive; can hold sensitive data; TLS limits payload inspection |
 
-Điều tra tốt thường phải **liên kết nhiều nguồn theo thời gian**. Đồng bộ thời gian, đặt thời hạn lưu trữ phù hợp, phân quyền truy cập log và bảo vệ tính toàn vẹn log là phần thiết yếu của lớp phát hiện.
+Good investigations typically **correlate multiple sources over time**. Time synchronization, proper retention periods, log access controls, and log integrity protection are essential parts of the detection layer.
 
-### 4.5. DNS, Wi-Fi và đám mây cũng là các ranh giới cần bảo vệ
+### 4.5. DNS, Wi-Fi, and Cloud Are Boundaries Too
 
-**DNS:** Cho máy trạm và máy chủ sử dụng resolver đã được quản lý; theo dõi các miền bất thường và lọc những đích có rủi ro theo chính sách. DNSSEC hỗ trợ xác thực tính toàn vẹn/xuất xứ của dữ liệu DNS khi được kiểm tra hợp lệ; DNSSEC **không mã hóa** truy vấn. DoT/DoH mã hóa kết nối tới resolver, nhưng không thay thế kiểm soát truy cập hay đánh giá độ tin cậy của resolver. Chính sách doanh nghiệp cần tính đến resolver bên ngoài và luồng DNS mã hóa.
+**DNS:** point workstations and servers to managed resolvers; monitor unusual domains and filter risky destinations under controlled policies. DNSSEC helps validate signed DNS data integrity/origin when properly verified; DNSSEC **does not encrypt** queries. DoT/DoH encrypts connections to the resolver, yet does not replace access controls or evaluating resolver trustworthiness. Enterprise policies must account for external resolvers and unauthorized encrypted DNS flows.
 
-**Wi-Fi:** Tách mạng khách và thiết bị chưa quản lý khỏi mạng nội bộ; ưu tiên xác thực theo danh tính bằng 802.1X và WPA3-Enterprise khi hạ tầng hỗ trợ, chẳng hạn EAP-TLS với chứng chỉ thiết bị. Hạn chế dùng chung mật khẩu cho toàn bộ nhân viên; giám sát điểm truy cập giả và cấu hình yếu. Thiết bị kết nối thành công vào Wi-Fi vẫn chịu chính sách phân đoạn.
+**Wi-Fi:** separate guest and unmanaged devices from corporate networks; prefer identity-based authentication with 802.1X and WPA3-Enterprise where supported, such as EAP-TLS with device certificates. Avoid sharing one passphrase across all employees; monitor for rogue APs and weak settings. Devices admitted to Wi-Fi remain subject to segmentation policies.
 
-**Đám mây:** VPC/VNet, subnet, route table, cloud firewall/security group, load balancer và private endpoint đều góp phần hình thành ranh giới. Cần phân biệt quy tắc **stateful** với **stateless** theo đúng dịch vụ của nhà cung cấp; ví dụ security group và network ACL trong AWS có cơ chế khác nhau. Đặc biệt kiểm tra tài nguyên có địa chỉ công khai, đường từ Internet vào workload, quyền kết nối giữa các workload, kết nối hybrid, định tuyến egress và log mạng. Kiểm soát mạng không thay thế IAM, cấu hình dịch vụ hoặc bảo mật ứng dụng.
+**Cloud:** VPCs/VNets, subnets, route tables, cloud firewalls/security groups, load balancers, and private endpoints all help form boundaries. Distinguish **stateful** from **stateless** rules per provider service; for example, AWS security groups and network ACLs behave differently. Specifically audit publicly addressed resources, Internet-to-workload paths, inter-workload permissions, hybrid links, egress routing, and network logs. Network controls do not replace IAM, service configuration, or application security.
 
-Trong Kubernetes hoặc môi trường container, nhãn dịch vụ và NetworkPolicy có thể giúp giới hạn luồng giữa các pod nếu plugin mạng thực thi chính sách ấy. Cần kiểm chứng lưu lượng thực tế vì định nghĩa policy mà không có thành phần thực thi thích hợp sẽ không tạo ra lớp ngăn chặn.
+In Kubernetes or container environments, service labels and NetworkPolicies can restrict pod-to-pod flows if the network plugin enforces those policies. Verify live traffic behavior, because defining a policy without an enforcing plugin creates no actual barrier.
 
-## 5. Ví dụ hoàn chỉnh: quy tắc tối thiểu cho ứng dụng doanh nghiệp
+## 5. Complete Example: Minimal Rule Set for an Enterprise App
 
-Giả sử hệ thống có bốn vùng: Internet, vùng công khai chứa reverse proxy, vùng ứng dụng và vùng dữ liệu. Quản trị viên đi qua VPN/ZTNA và bastion. Mọi luồng không nêu trong danh sách hợp lệ đều bị từ chối tại điểm kiểm soát tương ứng.
+Suppose a system has four zones: Internet, public zone holding a reverse proxy, application zone, and data zone. Administrators connect via VPN/ZTNA and a bastion. Any flow not listed as valid is denied at the corresponding enforcement point.
 
-| Nguồn | Đích | Giao thức/cổng minh họa | Điều kiện cấp quyền |
+| Source | Destination | Illustrative Protocol / Port | Authorization Conditions |
 |---|---|---|---|
-| Người dùng Internet | Reverse proxy công khai | TCP 443 | HTTPS tới dịch vụ được công bố; áp dụng WAF/chống DDoS nếu cần |
-| Reverse proxy | Dịch vụ ứng dụng | TCP 8443 | Chỉ địa chỉ/nhãn workload được chỉ định, xác thực đầu cuối |
-| Dịch vụ ứng dụng | Cơ sở dữ liệu riêng | TCP 5432 | Chỉ dịch vụ được phép; tài khoản DB quyền tối thiểu |
-| Các máy thuộc phạm vi quản lý | Resolver nội bộ | UDP/TCP 53, hoặc cổng mã hóa được chọn | Resolver được phê duyệt, log và chính sách DNS |
-| Quản trị viên đủ quyền | Bastion qua VPN/ZTNA | Theo cổng quản trị được công bố | MFA, thiết bị đạt yêu cầu và quyền theo vai trò |
-| Bastion | Máy đích cần quản trị | TCP 22/3389 khi cần | Chỉ nhóm máy đã phê duyệt; ghi nhận phiên/quyền |
-| Máy chủ ứng dụng | API đối tác | TCP 443 | Chỉ đích cần thiết, qua điểm kiểm soát egress |
+| Internet users | Public reverse proxy | TCP 443 | HTTPS to published services; apply WAF/DDoS protection as needed |
+| Reverse proxy | Application service | TCP 8443 | Designated workload addresses/labels only, endpoint authentication |
+| Application service | Dedicated database | TCP 5432 | Authorized service only; least-privilege DB account |
+| Managed hosts | Internal resolver | UDP/TCP 53, or chosen encrypted port | Approved resolver, DNS logging and policy |
+| Authorized admins | Bastion via VPN/ZTNA | Published admin port | MFA, compliant device, role-based access |
+| Bastion | Target managed hosts | TCP 22/3389 when needed | Approved host groups only; session/privilege logging |
+| Application servers | Partner API | TCP 443 | Required destinations only, through egress control point |
 
-Các cổng trên là **ví dụ**, không phải yêu cầu bắt buộc cho mọi hệ thống. Cổng 8443 hay 5432 chỉ phù hợp nếu ứng dụng và cơ sở dữ liệu thực sự dùng chúng. Quy tắc phải giới hạn chiều kết nối, nguồn, đích và môi trường; có quy trình cấp quyền, hết hạn ngoại lệ và kiểm thử sau thay đổi.
+The ports above are **examples**, not mandatory requirements for all systems. Ports 8443 or 5432 apply only if your application and database actually use them. Rules should constrain connection direction, source, destination, and environment, backed by approval workflows, exception expiration, and post-change testing.
 
-Một biểu diễn chính sách ở mức khái niệm:
+Conceptual policy representation:
 
 ```yaml
-# PSEUDOCONFIG: minh họa ma trận quyền, không phải cú pháp của sản phẩm firewall.
+# PSEUDOCONFIG: illustrates an access matrix, not syntax for any specific firewall product.
 default_action: deny
 rules:
   - from: internet
@@ -222,74 +222,74 @@ rules:
     log: true
 ```
 
-Trong triển khai thật, còn phải xác định hành vi đối với lưu lượng phản hồi, DNS/NTP/giám sát, cân bằng tải, sao lưu, cập nhật, kiểm tra sức khỏe, IPv6 và đường dự phòng. Một quy tắc `deny` mặc định chỉ có giá trị khi tất cả tuyến kết nối liên quan đều đi qua nơi thực thi quy tắc.
+In real deployments, you must also define behavior for return traffic, DNS/NTP/monitoring, load balancing, backups, updates, health checks, IPv6, and failover paths. A `default_action: deny` rule only holds if all relevant traffic paths actually traverse the enforcement point.
 
-### 5.1. Thử đi theo một đường tấn công
+### 5.1. Walking Through an Attack Path
 
-Giả sử kẻ tấn công đã khai thác được lỗi của một ứng dụng web. Lúc này, WAF có thể đã không nhận biết được yêu cầu gây hại. Các lớp còn lại cần làm gì?
+Suppose an attacker exploits a flaw in the web application. At this stage, the WAF failed to recognize the malicious request. What should the remaining layers do?
 
-1. **Giới hạn quyền tiến trình:** Ứng dụng chạy bằng tài khoản dịch vụ hạn chế, không có quyền quản trị máy hoặc đọc bí mật không cần thiết.
-2. **Phân đoạn:** Vùng ứng dụng chỉ có thể gọi cơ sở dữ liệu được chỉ định. Các máy quản trị, máy trạm và hệ thống khác không nằm trong danh sách đích hợp lệ.
-3. **Quyền dữ liệu:** Tài khoản ứng dụng không có quyền sửa cấu trúc, xuất toàn bộ hoặc quản lý người dùng cơ sở dữ liệu nếu không cần.
-4. **Kiểm soát egress:** Workload bị chiếm quyền không thể tùy ý mở kết nối tới máy chủ bên ngoài để tải công cụ hay gửi dữ liệu đi.
-5. **Phát hiện:** Log ứng dụng, truy vấn bất thường, kết nối bị firewall chặn, DNS và lưu lượng ra ngoài được tương quan thành cảnh báo.
-6. **Ứng phó:** Đội vận hành cách ly workload, thu hồi thông tin xác thực liên quan, lưu bằng chứng, vá nguyên nhân gốc và khôi phục qua quy trình kiểm chứng.
+1. **Process privilege limits:** the application runs under a restricted service account without host admin rights or access to unrelated secrets.
+2. **Segmentation:** the application zone can call only the designated database. Admin machines, workstations, and unrelated systems are absent from valid targets.
+3. **Data permissions:** the app's DB account lacks permissions to alter schemas, dump everything, or manage database users unless required.
+4. **Egress controls:** the compromised workload cannot freely open connections to external servers to download tools or exfiltrate data.
+5. **Detection:** application logs, unusual queries, firewall denies, DNS queries, and outbound traffic correlate into alerts.
+6. **Response:** operations isolates the workload, revokes related credentials, preserves evidence, patches the root cause, and recovers through a verified workflow.
 
-Lớp bảo vệ thành công không nhất thiết có nghĩa “không có xâm nhập”. Thành công còn có thể là **kẻ tấn công không đi xa hơn được**, sự cố được phát hiện đủ sớm và mức độ tác động bị giới hạn.
+A successful defense does not strictly mean "zero intrusions." Success also means **the attacker cannot get any further**, the incident is detected early enough, and impact is contained.
 
-### 5.2. So sánh một số kịch bản
+### 5.2. Comparing Several Scenarios
 
-| Kịch bản | Lớp đầu có thể thất bại | Lớp tiếp theo và tín hiệu quan sát | Phản ứng phù hợp |
+| Scenario | First Layer That May Fail | Next Layers and Observable Signals | Appropriate Response |
 |---|---|---|---|
-| Mật khẩu VPN bị lộ | Xác thực chỉ bằng mật khẩu | MFA, kiểm tra thiết bị, cấp quyền theo ứng dụng; log IdP/VPN báo đăng nhập lạ | Thu hồi phiên/token, đổi thông tin xác thực, rà soát các truy cập sau đăng nhập |
-| Máy trạm bị mã độc điều khiển | Biện pháp bảo vệ thiết bị | Phân đoạn chặn truy cập DB/máy quản trị; IDS và firewall log phát hiện quét ngang | Cách ly thiết bị, thu thập dấu vết, tìm máy bị ảnh hưởng khác |
-| Ứng dụng web bị khai thác | WAF hoặc kiểm soát đầu vào | Quyền hệ thống tối thiểu, firewall nội bộ, giới hạn egress, log ứng dụng | Cô lập workload, xoay khóa, vá lỗi, xác minh dữ liệu |
-| Máy chủ hỏi tên miền độc hại | Phát hiện trên máy chủ | Resolver quản lý và DNS log, giám sát egress, cảnh báo lưu lượng bất thường | Chặn đích theo quy trình, xác định tiến trình nguồn, điều tra phạm vi |
-| Dịch vụ công khai bị DDoS | Lọc đơn lẻ ở mạng biên | Nhà cung cấp chống DDoS, điều tiết tốc độ, kiến trúc dự phòng và giám sát tải | Kích hoạt playbook, giảm tác động, phối hợp nhà cung cấp |
+| VPN password leaked | Password-only authentication | MFA, device checks, per-app authorization; IdP/VPN logs show unusual login | Revoke sessions/tokens, rotate credentials, audit post-login access |
+| Workstation infected with malware | Endpoint protection | Segmentation blocks DB/admin access; IDS and firewall logs catch lateral scanning | Quarantine device, collect artifacts, hunt for other affected hosts |
+| Web application exploited | WAF or input validation | Least-privilege OS rights, internal firewall, egress limits, app logs | Isolate workload, rotate keys, patch flaw, verify data integrity |
+| Server queries malicious domain | Host-level detection | Managed resolver and DNS logs, egress monitoring, unusual traffic alerts | Block destination per procedure, identify source process, scope impact |
+| Public service hit by DDoS | Single perimeter filter | DDoS provider, rate throttling, redundant architecture, load monitoring | Trigger playbook, mitigate impact, coordinate with provider |
 
-Đừng đánh đồng **phát hiện** và **ngăn chặn**: IDS có thể gửi cảnh báo sau khi lưu lượng đã đi qua; IPS có thể chặn nhưng cần kiểm soát tác động tới người dùng hợp lệ. Chọn cách thực thi dựa trên hậu quả của chặn nhầm, độ chính xác tín hiệu và yêu cầu sẵn sàng của hệ thống.
+Do not confuse **detection** with **prevention**: IDS may alert after traffic has already passed; IPS can block, yet requires managing impact on legitimate users. Choose enforcement modes based on false-positive impact, signal accuracy, and availability requirements.
 
-## 6. Từ mô hình mối đe dọa đến vị trí đặt kiểm soát
+## 6. From Threat Modeling to Control Placement
 
-Thay vì bắt đầu bằng danh sách thiết bị cần mua, hãy đi qua một chu trình ngắn:
+Instead of starting with a shopping list of appliances, walk through a short cycle:
 
-**Bước 1 — Liệt kê tài sản và luồng dữ liệu.** Vẽ sơ đồ các vùng, định danh nguồn/đích, người quản lý, dữ liệu nhạy cảm, kết nối với đối tác và các luồng đi ra Internet. Ghi rõ đường quản trị và đường sao lưu.
+**Step 1 — Inventory assets and data flows.** Diagram zones, identify sources/destinations, owners, sensitive data, partner links, and Internet egress flows. Note administrative and backup paths.
 
-**Bước 2 — Xác định mối đe dọa ở từng ranh giới.** Có thể dùng câu hỏi từ STRIDE: giả mạo danh tính, sửa dữ liệu, chối bỏ hành động, lộ thông tin, từ chối dịch vụ và leo thang đặc quyền. Ví dụ, tại ranh giới ứng dụng → cơ sở dữ liệu, xem xét cả giả mạo dịch vụ, truy cập sai cơ sở dữ liệu, lạm dụng tài khoản và lưu lượng bất thường.
+**Step 2 — Identify threats at each boundary.** Use STRIDE prompts: spoofing, tampering, repudiation, information disclosure, denial of service, and elevation of privilege. For example, at the application → database boundary, examine service impersonation, wrong-database access, account abuse, and anomalous traffic.
 
-**Bước 3 — Chọn kiểm soát cho từng đường tấn công.** Với mỗi kịch bản, chỉ ra ít nhất một kiểm soát phòng ngừa, một cách phát hiện và một thao tác giới hạn thiệt hại/khôi phục. Kiểm tra xem chúng có chung điểm lỗi hay không.
+**Step 3 — Pick controls for each attack path.** For each scenario, specify at least one preventive control, one detection method, and one containment/recovery step. Check whether they share a single point of failure.
 
-**Bước 4 — Xác minh bằng chứng.** Kiểm tra kết nối hợp lệ hoạt động đúng và kết nối không hợp lệ bị chặn. Xác nhận sự kiện chặn đến được nơi giám sát và người trực có thể hiểu, xử lý cảnh báo.
+**Step 4 — Verify with evidence.** Confirm valid connections succeed and invalid connections are blocked. Confirm deny events reach monitoring and on-call engineers can understand and act on alerts.
 
-**Bước 5 — Duy trì theo thay đổi.** Khi có dịch vụ mới, subnet mới, thay đổi tài khoản hoặc chuyển hệ thống lên đám mây, cập nhật sơ đồ, ma trận luồng, chính sách và thử nghiệm. Hạn chế quy tắc “tạm thời cho phép tất cả” không có thời điểm hết hạn.
+**Step 5 — Maintain through change.** When new services, subnets, accounts, or cloud migrations happen, update diagrams, flow matrices, policies, and tests. Avoid "temporary permit-all" rules lacking expiration dates.
 
-Một mẫu ghi nhận rủi ro ngắn gọn:
+A concise risk record template:
 
-| Thành phần | Ví dụ |
+| Element | Example |
 |---|---|
-| Tài sản | Cơ sở dữ liệu khách hàng |
-| Ranh giới | Máy chủ ứng dụng → subnet dữ liệu |
-| Đường tấn công | Workload ứng dụng bị chiếm quyền và dùng quyền kết nối để dò tìm DB khác |
-| Phòng ngừa | Chỉ cho phép app A tới DB A trên cổng được duyệt; quyền DB tối thiểu |
-| Phát hiện | Log kết nối bị chặn, truy vấn bất thường và thay đổi quyền DB |
-| Ứng phó | Cô lập workload, thu hồi tài khoản, khôi phục từ bản sao tin cậy khi cần |
-| Kiểm thử | App A → DB A thành công; app A → DB B và máy trạm → DB A bị từ chối |
+| Asset | Customer database |
+| Boundary | Application server → data subnet |
+| Attack path | Compromised app workload uses connectivity to probe other DBs |
+| Prevention | Allow only App A to DB A on approved port; least-privilege DB rights |
+| Detection | Blocked connection logs, unusual queries, and DB privilege changes |
+| Response | Isolate workload, revoke account, restore from trusted backup if needed |
+| Testing | App A → DB A succeeds; App A → DB B and workstation → DB A denied |
 
-## 7. Kiểm thử và vận hành các lớp phòng vệ
+## 7. Testing and Operating Defense Layers
 
-Một kiến trúc chỉ thực sự có giá trị khi có thể **chứng minh** những kết nối quan trọng được cho phép, những kết nối không mong muốn bị chặn và những bất thường được phát hiện. Cần có môi trường hoặc khung giờ kiểm thử thích hợp, quyền thử nghiệm và phương án hoàn tác để tránh ảnh hưởng dịch vụ thật.
+An architecture is genuinely effective only when you can **prove** critical connections are allowed, unwanted connections are blocked, and anomalies are detected. Maintain an appropriate test environment or maintenance window, authorization to test, and rollback plans to avoid disrupting live services.
 
-### 7.1. Kiểm tra lưu lượng hai chiều
+### 7.1. Testing Traffic Bidirectionally
 
-Với từng luồng trong ma trận truy cập, xác nhận:
+For each flow in the access matrix, confirm:
 
-- **Luồng hợp lệ:** Giao tiếp ứng dụng thành công, chứng chỉ hợp lệ, độ trễ chấp nhận được và lưu lượng phản hồi không bị chặn sai.
-- **Luồng bị cấm:** Thử từ vùng người dùng tới DB, từ máy khách tới cổng quản trị và từ workload tới đích Internet không được duyệt; xác nhận có chặn thực sự.
-- **Đường tránh kiểm soát:** Kiểm tra IPv6, mạng dự phòng, kết nối hybrid, dịch vụ có IP công khai và tuyến nội bộ có thể đi vòng firewall.
-- **Tín hiệu giám sát:** Sự kiện được ghi với thời gian, nguồn, đích, hành động, chính sách hoặc danh tính đủ để điều tra.
-- **Tác động vận hành:** Đảm bảo thay đổi không làm hỏng DNS, NTP, sao lưu, giám sát hoặc luồng health check của dịch vụ.
+- **Permitted flows:** application communication works, certificates validate, latency is acceptable, and return traffic is not mistakenly blocked.
+- **Forbidden flows:** test from user zone to DB, client to admin ports, and workload to unapproved Internet destinations; verify actual blocking.
+- **Bypass paths:** check IPv6, backup networks, hybrid links, services with public IPs, and internal routes bypassing the firewall.
+- **Monitoring signals:** events record timestamp, source, destination, action, policy, or identity sufficient for investigation.
+- **Operational impact:** ensure changes do not break DNS, NTP, backups, monitoring, or service health checks.
 
-Ví dụ kết quả mong đợi với địa chỉ RFC 1918 dùng trong mạng lab:
+Illustrative expected test output using RFC 1918 lab addresses:
 
 ```text
 10.10.10.20 (reverse proxy) -> 10.10.20.15:8443  ALLOW
@@ -298,60 +298,60 @@ Ví dụ kết quả mong đợi với địa chỉ RFC 1918 dùng trong mạng 
 10.10.20.15 (application)   -> unknown internet IP DENY + LOG
 ```
 
-Đây là kết quả **mô phỏng** để đọc và đối chiếu chính sách, không phải log đã đo từ hệ thống thật.
+This is **simulated** output for reading and comparing against policy, not logs captured from a live production system.
 
-### 7.2. Đo chất lượng bảo vệ
+### 7.2. Measuring Defense Quality
 
-Các chỉ số giúp đánh giá chất lượng theo thời gian gồm:
+Metrics to track protection quality over time include:
 
-- Tỷ lệ luồng quan trọng đã có chủ sở hữu, tài liệu và quy tắc truy cập rõ ràng.
-- Số dịch vụ nhạy cảm có thể bị tiếp cận trực tiếp từ vùng người dùng hoặc Internet.
-- Tỷ lệ yêu cầu truy cập bị từ chối có log và đủ thông tin điều tra.
-- Thời gian từ khi xuất hiện tín hiệu nghi vấn đến khi người trực nhận biết, phân loại và cô lập.
-- Số ngoại lệ firewall quá hạn, tài khoản truy cập từ xa không dùng MFA hoặc chính sách egress quá rộng.
-- Khả năng phục hồi dịch vụ sau lỗi quy tắc, mất kết nối, DDoS hoặc thay đổi hạ tầng.
+- Percentage of critical flows with an assigned owner, documentation, and clear access rules.
+- Number of sensitive services directly reachable from user zones or the Internet.
+- Percentage of denied access attempts logged with enough detail for investigation.
+- Time from suspicious signal appearance to responder recognition, triage, and isolation.
+- Count of expired firewall exceptions, remote accounts lacking MFA, or overly broad egress policies.
+- Service recovery capability after rule errors, link loss, DDoS, or infrastructure changes.
 
-Đừng coi “số cảnh báo càng nhiều càng tốt” là mục tiêu. Cảnh báo hữu ích phải giúp người trực ra quyết định; độ chính xác và khả năng phản ứng quan trọng hơn lượng sự kiện thô.
+Do not treat "more alerts" as a goal. Useful alerts help responders make decisions; signal accuracy and response readiness matter more than raw event volume.
 
-### 7.3. Ví dụ chuỗi ứng phó khi phát hiện quét ngang
+### 7.3. Example Response Sequence for Lateral Scanning
 
-1. IDS hoặc hệ thống phân tích luồng phát hiện một máy trạm liên tục thử kết nối tới nhiều máy trong vùng dữ liệu.
-2. Người trực đối chiếu firewall log và nhật ký thiết bị để xác định nguồn, thời điểm, các đích đã tiếp cận và tài khoản liên quan.
-3. Nếu đủ dấu hiệu xâm nhập, cô lập máy trạm tại NAC/EDR hoặc chặn luồng tại điểm kiểm soát thích hợp; lưu lại thông tin phục vụ điều tra.
-4. Rà soát tài khoản, token, máy cùng vùng và lưu lượng trước/sau thời điểm bất thường để xác định phạm vi.
-5. Khắc phục nguyên nhân, phục hồi truy cập theo quy trình, giám sát tái phát và bổ sung kiểm soát nếu phát hiện lỗ hổng phòng vệ.
+1. IDS or flow analytics flags a workstation repeatedly attempting connections to multiple hosts in the data zone.
+2. On-call responders cross-check firewall logs and endpoint logs to identify source, timing, attempted targets, and associated accounts.
+3. If intrusion indicators hold, isolate the workstation via NAC/EDR or block the flow at the appropriate control point; preserve forensic evidence.
+4. Audit accounts, tokens, peer machines in the zone, and traffic before/after the anomaly to determine scope.
+5. Remediate root cause, restore access per procedure, monitor for recurrence, and add controls if defense gaps were uncovered.
 
-Quyết định tự động chặn cần được thử nghiệm cẩn thận, đặc biệt với máy chủ trọng yếu, hệ thống quản trị và luồng nghiệp vụ thời gian thực.
+Automated blocking decisions must be tested carefully, especially around critical servers, management systems, and real-time business flows.
 
-## 8. Những ngộ nhận và lỗi thiết kế thường gặp
+## 8. Common Misconceptions and Design Flaws
 
-| Ngộ nhận hoặc lỗi | Vì sao nguy hiểm | Cách cải thiện |
+| Misconception or Flaw | Why It Is Dangerous | How to Improve |
 |---|---|---|
-| “Có firewall Internet là đủ” | Tài khoản bị chiếm quyền và tấn công nội bộ có thể vượt qua biên mạng | Kiểm soát cả phân đoạn, danh tính, ứng dụng, egress và phát hiện |
-| “Đã vào VPN là tin cậy” | VPN bảo vệ đường truyền nhưng tài khoản/thiết bị vẫn có thể bị xâm nhập | MFA, quyền theo vai trò, kiểm tra thiết bị và giới hạn đích |
-| “Tách VLAN là đã cách ly” | Định tuyến hoặc quy tắc rộng vẫn cho phép liên lạc giữa các VLAN | Thực thi ACL/firewall và kiểm tra các đường truy cập thực tế |
-| “Cho phép mọi egress để dễ vận hành” | Máy bị xâm nhập có nhiều lựa chọn kết nối ra ngoài | Chỉ cho phép đích/ứng dụng cần thiết, có quy trình ngoại lệ |
-| “IDS cảnh báo tức là đã chặn” | Phát hiện có thể xảy ra sau kết nối; cảnh báo có thể bị bỏ qua | Xác định rõ hành động, người trực và quy trình phản ứng |
-| “TLS khiến mạng an toàn hoàn toàn” | TLS không giải quyết quyền ứng dụng và không chặn endpoint bị chiếm quyền | Kết hợp xác thực, phân quyền, hardening và giám sát metadata/log |
-| “Quy tắc cloud giống hệt thiết bị on-premises” | Cơ chế stateful/stateless, routing và kiểm soát nhà cung cấp có thể khác | Đọc đúng ngữ nghĩa từng dịch vụ và kiểm thử lưu lượng thực tế |
-| “Chặn càng nhiều càng an toàn” | Chặn sai có thể gây mất dịch vụ, làm nhân viên tìm đường vượt kiểm soát | Dựa vào rủi ro và luồng nghiệp vụ, triển khai theo giai đoạn, có rollback |
+| "An Internet firewall is enough" | Hijacked accounts and internal attacks bypass the outer edge | Control segmentation, identity, applications, egress, and detection |
+| "Once on VPN, you are trusted" | VPN protects the tunnel, yet accounts/devices can still be compromised | MFA, role-based permissions, device posture checks, and target restrictions |
+| "Separate VLANs mean isolated" | Routing or broad rules still allow inter-VLAN communication | Enforce ACLs/firewalls and test actual reachability |
+| "Allow all egress for operational ease" | Compromised hosts gain wide options for outbound connections | Permit only required destinations/apps, with an exception process |
+| "An IDS alert means it was blocked" | Detection may happen after the connection; alerts can be missed | Define explicit actions, owners, and response workflows |
+| "TLS makes the entire network safe" | TLS does not solve app permissions or stop compromised endpoints | Combine authentication, authorization, hardening, and metadata/log monitoring |
+| "Cloud rules behave identically to on-prem boxes" | Stateful/stateless behavior, routing, and provider controls differ | Read exact service semantics and test live traffic |
+| "Block as much as possible to be safe" | Over-blocking causes outages, pushing staff to work around controls | Base on risk and business flows, roll out in stages, maintain rollbacks |
 
-## 9. Bài tập áp dụng
+## 9. Applied Exercise
 
-**Bối cảnh:** Một công ty có ứng dụng bán hàng công khai, cơ sở dữ liệu đơn hàng, nhân viên làm việc từ xa, Wi-Fi khách và dịch vụ sao lưu trên đám mây. Một nhân viên bị lộ mật khẩu; một máy chủ ứng dụng có thể bị khai thác lỗi.
+**Context:** A company runs a public sales web app, an order database, remote employees, guest Wi-Fi, and cloud backups. An employee's password is leaked; an application server may contain an exploitable flaw.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ tối thiểu năm vùng tin cậy. Chỉ ra các ranh giới từ Internet, thiết bị từ xa và Wi-Fi khách tới ứng dụng/dữ liệu.
-2. Lập ma trận ít nhất sáu luồng hợp lệ, ghi nguồn, đích, giao thức/cổng và lý do nghiệp vụ. Xác định ba luồng phải bị từ chối.
-3. Với từng kịch bản “mất mật khẩu VPN” và “máy chủ ứng dụng bị chiếm quyền”, mô tả một lớp phòng ngừa, một lớp phát hiện và một bước ứng phó.
-4. Nêu cách ngăn máy chủ ứng dụng gửi dữ liệu tới một đích Internet chưa được phê duyệt; giải thích log nào giúp điều tra.
-5. Chọn hai phép thử cho luồng hợp lệ và hai phép thử cho luồng bị cấm; nói rõ bằng chứng nào chứng minh chính sách đang có hiệu lực.
+1. Sketch at least five trust zones. Mark boundaries from the Internet, remote devices, and guest Wi-Fi to applications/data.
+2. Build a matrix of at least six valid flows listing source, destination, protocol/port, and business justification. Identify three flows that must be denied.
+3. For each scenario—"leaked VPN password" and "compromised application server"—describe one preventive layer, one detective layer, and one response step.
+4. Explain how to prevent the application server from sending data to an unapproved Internet destination; describe which logs help investigate.
+5. Choose two tests for permitted flows and two tests for forbidden flows; state what evidence proves the policy is enforced.
 
-**Gợi ý tự đánh giá:** Một thiết kế đạt yêu cầu khi các đường truy cập đều có lý do nghiệp vụ, không có quyền ngầm chỉ vì cùng mạng/VPN, có kiểm soát lưu lượng ra ngoài, có tín hiệu phát hiện và có phương án cô lập khi một thành phần bị xâm nhập. Nếu bỏ một lớp bất kỳ, hãy chỉ ra lớp nào còn lại và thiệt hại có thể xảy ra.
+**Self-assessment hint:** A sound design has business justification for every access path, zero implicit privileges from sharing a network/VPN, outbound traffic control, detection signals, and an isolation plan when a component is compromised. If any single layer is removed, identify which remaining layers hold and what damage could occur.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-Phòng thủ theo lớp là tư duy **thiết kế đường đi an toàn của dữ liệu và truy cập**, dựa trên tài sản, mối đe dọa và ranh giới tin cậy. Firewall, phân đoạn, VPN, IDS/IPS, xác thực, TLS, DNS, Wi-Fi và kiểm soát đám mây chỉ phát huy tác dụng khi chúng có chính sách cụ thể, bổ sung cho nhau và được đo lường thường xuyên.
+Defense in depth is a mindset of **designing secure paths for data and access**, anchored in assets, threats, and trust boundaries. Firewalls, segmentation, VPNs, IDS/IPS, authentication, TLS, DNS, Wi-Fi, and cloud controls become effective only when backed by concrete policies, complementary layers, and regular measurement.
 
-Khi xem xét một kiến trúc, hãy tự hỏi: **Nếu lớp bảo vệ gần nhất bị vượt qua, kẻ tấn công đi tiếp được tới đâu, tín hiệu nào giúp phát hiện và ai có thể ngăn chặn?** Câu trả lời rõ ràng cho ba vế ấy chính là nền tảng của một mạng được bảo vệ theo lớp.
+When reviewing an architecture, ask yourself: **If the nearest defense layer is bypassed, how far can an attacker go, which signal will detect it, and who can stop it?** Clear answers to those three parts form the foundation of a network protected in depth.

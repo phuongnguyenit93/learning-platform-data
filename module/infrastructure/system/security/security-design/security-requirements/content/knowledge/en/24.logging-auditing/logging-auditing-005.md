@@ -1,143 +1,143 @@
 # Input validation failure
 
-## 1. Ghi nhận lỗi validation để phục vụ quyết định bảo mật
+## 1. Recording validation errors to serve security decisions
 
-Input validation failure là sự kiện đầu vào không đáp ứng một quy tắc mà hệ thống đã xác định: sai định dạng, sai kiểu, vượt giới hạn, thiếu trường hoặc không thỏa quan hệ giữa các giá trị.
+An input validation failure is an event where input fails to satisfy a rule defined by the system: invalid format, wrong type, out-of-bounds value, missing field, or unmet cross-field constraint.
 
-Trong chương Logging và audit, câu hỏi chính là hệ thống cần ghi nhận điều gì khi từ chối đầu vào để hỗ trợ điều tra, phát hiện bất thường và kiểm chứng kiểm soát. Một phản hồi 4xx cho client chưa tự tạo ra bằng chứng đủ dùng cho những mục tiêu đó.
+In the Logging and Auditing chapter, the key question is what the system must record when rejecting input in order to support investigation, anomaly detection, and control verification. A 4xx response to the client does not automatically create sufficient evidence for those goals.
 
-Ví dụ, một API liên tục nhận giá trị ngoài enum ở trường chọn kênh thông báo. Nguyên nhân có thể là một client cũ, lỗi triển khai hoặc một người đang thử các đầu vào không được phép. Sự kiện cần giữ được loại quy tắc, endpoint, nguồn quan sát và ngữ cảnh phù hợp; không cần mặc định lưu toàn bộ request.
+For example, an API repeatedly receives out-of-enum values in a notification-channel field. The cause could be an outdated client, a deployment bug, or someone probing disallowed inputs. The event must preserve the rule category, endpoint, observation source, and appropriate context; there is no need to store the entire request by default.
 
-OWASP đưa input validation failure vào nhóm sự kiện nên được ghi nhận khi có thể, đồng thời lưu ý đầu vào bất thường không tự chứng minh một cuộc tấn công. Xem [OWASP Logging Cheat Sheet — Which events to log](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#which-events-to-log).
+OWASP includes input validation failures among events that should be logged when possible, while noting that anomalous input does not by itself prove an attack. See [OWASP Logging Cheat Sheet — Which events to log](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#which-events-to-log).
 
-Mục tiêu của đặc tả là liên kết:
+The specification aims to link:
 
-> Rủi ro → loại lỗi cần quan sát → sự kiện tối thiểu → nguồn tin cậy → bảo vệ pipeline → phát hiện và phản ứng → bằng chứng kiểm thử.
+> Risk → failure types to observe → minimal event → trusted sources → pipeline protection → detection and response → test evidence.
 
-Không coi logging là lý do để tiếp tục xử lý dữ liệu không hợp lệ. Việc từ chối request và việc ghi nhận sự kiện là hai trách nhiệm cần được thiết kế cùng nhau.
+Do not treat logging as a reason to continue processing invalid data. Rejecting the request and recording the event are two responsibilities that must be designed together.
 
-## 2. Phạm vi lỗi cần quan sát
+## 2. Scope of failures to observe
 
-### 2.1. Validation có thể thất bại trước khi vào handler nghiệp vụ
+### 2.1. Validation may fail before reaching the business handler
 
-| Điểm phát sinh | Ví dụ | Nơi có thể cần ghi nhận |
+| Emission point | Example | Where recording may be needed |
 |---|---|---|
-| Biên giao thức hoặc gateway | Request vượt giới hạn, encoding không được hỗ trợ | Gateway hoặc thành phần nhận request |
-| Parser | JSON sai cú pháp, độ sâu vượt giới hạn | Middleware hoặc lớp đọc nội dung |
-| Schema | Thiếu trường, sai kiểu, trường không được chấp nhận | Bộ kiểm tra schema hoặc binding |
-| Quy tắc field | Giá trị ngoài enum, chuỗi quá dài, số ngoài miền | Validator của ứng dụng |
-| Quy tắc liên trường | Khoảng ngày không hợp lệ | Lớp kiểm tra tương ứng theo contract |
-| Consumer hoặc import | Message hoặc dòng dữ liệu ngoài schema | Thành phần nhận dữ liệu tại ranh giới đó |
+| Protocol boundary or gateway | Request exceeds size limit, unsupported encoding | Gateway or request-receiving component |
+| Parser | Malformed JSON, nesting depth exceeds limit | Middleware or body-reading layer |
+| Schema | Missing field, wrong type, disallowed field | Schema validator or binder |
+| Field rule | Out-of-enum value, oversized string, out-of-range number | Application validator |
+| Cross-field rule | Invalid date range | Corresponding validation layer per contract |
+| Consumer or import | Message or data row outside schema | Data-receiving component at that boundary |
 
-Một request bị gateway từ chối có thể không tới ứng dụng. Vì vậy, chỉ ghi log trong controller sẽ bỏ sót một phần phạm vi.
+A request rejected by the gateway may never reach the application. Therefore, logging only in controllers will miss part of the scope.
 
-OWASP khuyến nghị giới hạn kích thước và parser đủ sớm, trước các kiểm tra sau parse. Điều này cũng ảnh hưởng nơi đặt nguồn sự kiện. Xem [OWASP Input Validation Cheat Sheet — Parse Safely, Then Validate](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html#parse-safely-then-validate).
+OWASP recommends enforcing size limits and parser constraints early, before post-parse checks. This also determines where event sources are placed. See [OWASP Input Validation Cheat Sheet — Parse Safely, Then Validate](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html#parse-safely-then-validate).
 
-### 2.2. Không gộp mọi lỗi thành input validation failure
+### 2.2. Do not lump all errors into input validation failure
 
-Lỗi authentication, authorization, business conflict và lỗi dependency cần có phân loại phù hợp. Một database không khả dụng không chứng minh dữ liệu người dùng sai; một ID đúng cú pháp không chứng minh người gọi có quyền truy cập.
+Authentication failures, authorization denials, business conflicts, and dependency errors require proper classification. An unavailable database does not prove user data is invalid; a syntactically valid ID does not prove the caller has access permission.
 
-Nếu dự án gọi một số quy tắc nghiệp vụ là validation, danh mục cần ghi rõ ý nghĩa. Điều quan trọng là người điều tra và hệ thống phát hiện hiểu cùng một loại sự kiện.
+If a project calls certain business rules "validation," the catalog must state their meaning clearly. It is essential that investigators and detection systems understand the same event category.
 
-Cũng cần phân biệt đầu vào đã bị từ chối với đầu vào đã được xử lý. Event “validation thất bại” không tự chứng minh mọi tác động đã được ngăn nếu luồng thực thi còn có đường đi khác.
+Also distinguish rejected input from processed input. A "validation failed" event does not prove all side effects were prevented if the execution flow has another path.
 
-### 2.3. Xác định phạm vi quan sát
+### 2.3. Defining the observation scope
 
-Yêu cầu nên nêu endpoint, phương thức, consumer, import và các nguồn cần bao phủ. Với request không xác định được route, dùng mã nguồn hoặc nhóm route an toàn thay vì ghi nguyên URL có query.
+Requirements should state endpoints, methods, consumers, imports, and sources to cover. For requests with no identifiable route, use a source code or safe route group rather than logging raw URLs with query strings.
 
-Không hứa ghi từng gói tin mạng bị loại nếu contract chỉ bao phủ request được một gateway nhận và phân loại. Cần xác định điểm tiếp nhận, tải được hỗ trợ và cách thể hiện phần vượt khả năng quan sát.
+Do not promise to log every dropped network packet if the contract covers only requests received and classified by a gateway. Define intake points, supported load, and how conditions exceeding observation capacity are represented.
 
-## 3. Mô hình đe dọa đối với chính việc ghi log
+## 3. Threat model for logging itself
 
-| Rủi ro | Tình huống | Mục tiêu yêu cầu |
+| Risk | Situation | Requirement goal |
 |---|---|---|
-| R1: điểm mù quan sát | Parser từ chối trước controller nên không có event | Bao phủ các lớp từ chối thuộc phạm vi |
-| R2: dữ liệu nhạy cảm đi vào log | Validator hoặc exception chứa rejected value | Trích xuất metadata cho phép trước khi phân phối |
-| R3: giả mạo log | Input có ký tự xuống dòng hoặc cấu trúc giả | Giữ ranh giới bản ghi và encode đúng nơi sử dụng |
-| R4: cạn tài nguyên logging | Kẻ gửi tạo rất nhiều lỗi hoặc tên field khác nhau | Giới hạn kích thước, cardinality, tốc độ và buffer |
-| R5: gán sai nguồn | Client tự khai user ID, tenant hoặc IP | Phân biệt danh tính đã xác minh với dữ liệu tự khai |
-| R6: phản ứng sai | Một lỗi nhập sai bị coi là tấn công chắc chắn | Kết hợp ngữ cảnh, tần suất và mức tin cậy |
-| R7: mất hoặc đếm trùng | Event retry, collector lỗi, nhiều lớp cùng ghi | Định nghĩa đơn vị đếm và cơ chế đối soát |
-| R8: lưu giữ hoặc đọc quá rộng | Log chứa dấu vết cá nhân bị giữ vô hạn | Quyền truy cập, retention và vòng đời bản sao |
+| R1: observation blind spots | Parser rejects before controller so no event exists | Cover all in-scope rejection layers |
+| R2: sensitive data enters logs | Validator or exception contains rejected value | Extract allowlisted metadata before distribution |
+| R3: log spoofing | Input contains newlines or forged structure | Preserve record boundaries and encode appropriately at consumers |
+| R4: logging resource exhaustion | Sender triggers massive errors or distinct field names | Bound size, cardinality, rate, and buffers |
+| R5: misattributed source | Caller self-declares user ID, tenant, or IP | Separate verified identity from self-declared data |
+| R6: wrong response | A typo is treated as a confirmed attack | Combine context, frequency, and confidence |
+| R7: loss or double-counting | Event retries, collector failures, multi-layer logging | Define counting units and reconciliation mechanisms |
+| R8: overly broad retention or reading | Logs with personal traces kept indefinitely | Access controls, retention, and copy lifecycles |
 
-Một input bị từ chối có thể được thiết kế để tấn công đường logging. Vì vậy, mọi dữ liệu lấy từ request vẫn phải được coi là không đáng tin khi ghi và khi xem lại.
+A rejected input may be crafted to attack the logging path. Therefore, all request-derived data must still be treated as untrusted when logging and when viewing.
 
-Một chữ ký hoặc cơ chế lưu trữ bất biến không sửa được nội dung đã bị gán sai danh tính từ đầu. Tính đúng của nguồn dữ liệu và tính toàn vẹn sau thu thập là các vấn đề khác nhau.
+A signature or immutable storage mechanism cannot fix content that was misattributed at creation. Data provenance correctness and post-collection integrity are separate problems.
 
-## 4. Danh mục quy tắc và chính sách ghi nhận
+## 4. Rule catalog and recording policy
 
-### 4.1. Mã quy tắc cần có nghĩa ổn định
+### 4.1. Rule codes must have stable meanings
 
-Mỗi nhóm kiểm tra nên có mã từ danh mục kiểm soát, ví dụ:
+Each validation group should have a code from a controlled catalog, for example:
 
-| Stage minh họa | Rule code | Ý nghĩa |
+| Illustrative stage | Rule code | Meaning |
 |---|---|---|
-| `TRANSPORT_LIMIT` | `BODY_LIMIT_EXCEEDED` | Nội dung vượt giới hạn được xác định |
-| `PARSE` | `MALFORMED_DOCUMENT` | Không parse được theo định dạng đã chấp nhận |
-| `PARSE` | `NESTING_LIMIT_EXCEEDED` | Độ sâu vượt cấu hình parser |
-| `SCHEMA` | `UNKNOWN_FIELD` | Có trường ngoài schema theo policy |
-| `FIELD` | `ENUM_NOT_ALLOWED` | Giá trị ngoài tập lựa chọn cho phép |
-| `FIELD` | `OUT_OF_RANGE` | Giá trị ngoài miền |
-| `CROSS_FIELD` | `INCONSISTENT_FIELDS` | Các trường không thỏa quan hệ yêu cầu |
+| `TRANSPORT_LIMIT` | `BODY_LIMIT_EXCEEDED` | Content exceeds defined limit |
+| `PARSE` | `MALFORMED_DOCUMENT` | Cannot parse per accepted format |
+| `PARSE` | `NESTING_LIMIT_EXCEEDED` | Depth exceeds parser configuration |
+| `SCHEMA` | `UNKNOWN_FIELD` | Unexpected field per policy |
+| `FIELD` | `ENUM_NOT_ALLOWED` | Value outside allowed choice set |
+| `FIELD` | `OUT_OF_RANGE` | Value out of bounds |
+| `CROSS_FIELD` | `INCONSISTENT_FIELDS` | Fields violate required relationship |
 
-Tên stage và code là thiết kế minh họa, không phải bộ mã bắt buộc từ một tiêu chuẩn.
+Stage names and codes are illustrative designs, not a mandatory code set from any standard.
 
-Mã cần đi cùng phiên bản schema hoặc bộ quy tắc. Khi miền giá trị thay đổi, người điều tra phải biết event được đánh giá theo phiên bản nào.
+Codes must accompany a schema or rule-set version. When value domains change, investigators must know which version evaluated the event.
 
-### 4.2. Quy định đơn vị sự kiện
+### 4.2. Specifying the event unit
 
-Một request có thể vi phạm nhiều field. Dự án có thể chọn một event tổng cho kết quả từ chối, kèm danh sách rule bị vi phạm có giới hạn, thay vì tạo hàng nghìn event từ một body lớn.
+One request may violate multiple fields. A project may choose one summary event per rejection decision, with a bounded list of violated rules, rather than generating thousands of events from one large body.
 
-Cần phân biệt:
+Distinguish:
 
-- Số request bị từ chối.
-- Số vi phạm được phát hiện trong request.
-- Số event được phát sinh.
-- Số lần collector nhận, gồm cả bản gửi lại.
-- Số cảnh báo hoặc nhóm sự kiện sau tổng hợp.
+- Number of rejected requests.
+- Number of violations detected within requests.
+- Number of emitted events.
+- Number of collector receipts, including retransmissions.
+- Number of alerts or grouped events after aggregation.
 
-Nếu validator dừng sớm hoặc danh sách bị cắt, không được trình bày số lỗi đã quan sát như tổng số lỗi thực sự trong đầu vào. Có thể dùng trường biểu diễn danh sách đã bị giới hạn hoặc tổng chưa biết.
+If the validator stops early or the list is truncated, do not present observed error counts as the true total errors in the input. Use a field indicating the list was bounded or total unknown.
 
-### 4.3. Mức ghi nhận theo nhóm và điều kiện tải
+### 4.3. Recording levels by category and load conditions
 
-Policy cần xác định nhóm phải có event riêng từng request, nhóm có thể tổng hợp và loại chi tiết tùy chọn. Không tự thay đổi mức này chỉ vì một thư viện logging bắt đầu sampling.
+Policy must specify which categories require per-request events, which may be aggregated, and which details are optional. Do not silently change these levels simply because a logging library begins sampling.
 
-Trong điều kiện tải nằm trong contract, hệ thống phải đáp ứng mức ghi nhận đã cam kết. Khi quá tải, cách giới hạn tiếp nhận, tổng hợp, giữ buffer hoặc bỏ bớt phần tùy chọn phải được phê duyệt và có tín hiệu về độ bao phủ.
+Under in-contract load conditions, the system must meet committed recording levels. During overload, intake throttling, aggregation, buffering, or dropping optional details must be approved and emit coverage signals.
 
-Không thể cam kết lưu vô hạn mọi event trước một nguồn đầu vào không giới hạn bằng một buffer hữu hạn. Yêu cầu cần nêu giới hạn tải và hành vi khi chạm giới hạn, thay vì im lặng mất log.
+You cannot promise infinite retention of every event from an unbounded input source using a finite buffer. Requirements must state load limits and boundary behavior rather than silently losing logs.
 
-## 5. Schema sự kiện tối thiểu và dữ liệu được phép
+## 5. Minimal event schema and permitted data
 
-### 5.1. Chọn trường để phục vụ điều tra
+### 5.1. Choosing fields to serve investigation
 
-| Nhóm | Trường minh họa | Quy tắc cần đặt ra |
+| Group | Illustrative fields | Rules to establish |
 |---|---|---|
-| Định danh | event ID, schema version | Nhận diện một quan sát và cách diễn giải |
-| Nguồn | producer, environment, release | Lấy từ cấu hình hoặc ngữ cảnh được quản lý |
-| Thời gian | occurredAt, observedAt nếu có | Phân biệt thời gian nguồn và thời gian quan sát |
-| Điểm xử lý | route ID hoặc consumer ID, stage | Ưu tiên mã ổn định; không ghi raw URL tùy ý |
-| Quy tắc | rule code, rule-set version | Giá trị từ danh mục, có giới hạn |
-| Field | field reference đã chuẩn hóa | Không lấy nguyên tên key tùy ý từ input |
-| Kết quả | request outcome, HTTP status nếu phù hợp | Phản ánh điều thực sự được biết |
-| Danh tính | authentication state, actor reference, tenant reference | Chỉ gắn danh tính đã được xác minh theo nguồn |
-| Đối soát | request reference, trace reference nếu hợp lệ | Không sử dụng như credential |
-| Chất lượng | violations truncated, trường không xác định, chế độ tổng hợp | Không che giới hạn của bằng chứng |
+| Identification | event ID, schema version | Identifies an observation and its interpretation |
+| Source | producer, environment, release | Taken from managed configuration or context |
+| Time | occurredAt, observedAt if present | Distinguishes source time from observation time |
+| Processing point | route ID or consumer ID, stage | Prefer stable codes; do not log arbitrary raw URLs |
+| Rule | rule code, rule-set version | Values from bounded catalog |
+| Field | normalized field reference | Do not take raw arbitrary key names from input |
+| Outcome | request outcome, HTTP status if appropriate | Reflects what is actually known |
+| Identity | authentication state, actor reference, tenant reference | Bind only source-verified identities |
+| Reconciliation | request reference, trace reference if valid | Never use as credentials |
+| Quality | violations truncated, unknown fields, aggregation mode | Do not hide evidence limitations |
 
-OpenTelemetry Logs Data Model có khái niệm thời gian sự kiện, thời gian quan sát và trace context. Có thể dùng chúng khi ánh xạ schema vào hệ thống telemetry. Xem [OpenTelemetry — Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/).
+The OpenTelemetry Logs Data Model includes concepts of event time, observation time, and trace context. These can be used when mapping schemas to telemetry systems. See [OpenTelemetry — Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/).
 
-Schema của ứng dụng không cần ghi mọi trường trong mọi tình huống. Event phát sinh trước xác thực có thể chưa biết actor hoặc tenant; hãy biểu diễn đúng điều đó.
+Application schemas need not populate every field in every situation. Pre-authentication events may not know actor or tenant; represent that accurately.
 
-### 5.2. Field reference cũng có thể chứa dữ liệu không đáng tin
+### 5.2. Field references can also contain untrusted data
 
-Một JSON có thể dùng email hoặc chuỗi dài làm tên key. Nếu logger ghi nguyên đường dẫn lỗi, dữ liệu có thể lọt vào log dù rejected value đã bị bỏ.
+A JSON payload may use an email address or long string as a key name. If the logger records raw error paths, data can leak into logs even after rejected values are stripped.
 
-Nên ánh xạ sang reference từ schema đã biết. Với trường lạ, có thể ghi `UNKNOWN_FIELD` cùng một reference tổng quát, không ghi lại nguyên tên key.
+Map to references from the known schema. For unknown fields, record `UNKNOWN_FIELD` with a generic reference rather than logging the raw key name.
 
-Với mảng, một reference như `/items/*/quantity` có thể phù hợp cho thống kê hơn từng index cụ thể. Nếu cần chi tiết để đối soát, phải ghi rõ mục đích, giới hạn và quyền xem.
+For arrays, a reference like `/items/*/quantity` may suit statistics better than specific indexes. If details are needed for reconciliation, document purpose, limits, and read permissions clearly.
 
-### 5.3. Ví dụ sự kiện giả lập
+### 5.3. Synthetic event example
 
-Giả sử trường notificationChannel chỉ chấp nhận EMAIL hoặc PUSH nhưng nhận giá trị ngoài miền:
+Suppose the `notificationChannel` field accepts only `EMAIL` or `PUSH` but receives an out-of-domain value:
 
 ```json
 {
@@ -167,285 +167,285 @@ Giả sử trường notificationChannel chỉ chấp nhận EMAIL hoặc PUSH n
 }
 ```
 
-Các giá trị đều giả lập; schema và HTTP mapping thuộc ví dụ. Event không giữ giá trị bị từ chối, token hoặc body.
+All values are synthetic; schema and HTTP mapping belong to the example. The event retains no rejected values, tokens, or bodies.
 
-`ANONYMOUS` ở đây nghĩa là chưa có danh tính xác thực theo luồng, không phải người gửi không thể có dấu vết mạng. `REJECTED` phải phản ánh kết quả thật; nếu chỉ quan sát một phép kiểm tra ở giữa luồng, tên event hoặc trường kết quả cần thể hiện đúng phạm vi.
+`ANONYMOUS` here means no authenticated identity exists in the flow, not that the sender lacks network traces. `REJECTED` must reflect the real outcome; if observing only a mid-flow check, the event name or outcome field must accurately reflect that scope.
 
-## 6. Danh tính, địa chỉ mạng và ranh giới tin cậy
+## 6. Identity, network addresses, and trust boundaries
 
-### 6.1. Giá trị tự khai không phải danh tính đã xác thực
+### 6.1. Self-declared values are not verified identities
 
-Một trường username trong request đăng nhập chưa chứng minh ai đang gửi. Gắn nó thành actor đã xác thực có thể khiến điều tra hoặc cơ chế chặn nhắm sai người.
+A `username` field in a login request does not prove who is sending it. Binding it as an authenticated actor can misdirect investigations or blocking mechanisms.
 
-Có thể cần một loại reference cho tài khoản đang được nhắm tới trong một luồng chuyên biệt, nhưng phải tách với người thực hiện đã xác thực và quản lý khả năng liên kết của dữ liệu đó.
+A reference type for the targeted account may be needed in specialized flows, but must be separated from the authenticated actor and have its linkability managed.
 
-Tương tự, tenant ID do client gửi chưa đủ căn cứ gán sự kiện cho tenant. Nguồn phải đối chiếu ngữ cảnh được tin cậy hoặc giữ trạng thái chưa xác định.
+Similarly, a client-sent tenant ID is insufficient basis to attribute an event to a tenant. The source must check trusted context or keep an undetermined state.
 
-### 6.2. Forwarded header cần policy proxy cụ thể
+### 6.2. Forwarded headers require explicit proxy policy
 
-Địa chỉ peer trực tiếp có thể là proxy. Header `Forwarded` hoặc `X-Forwarded-For` có thể bị client tự đặt nếu biên tin cậy không xử lý đúng.
+The direct peer address may be a proxy. `Forwarded` or `X-Forwarded-For` headers can be forged by clients if the trust boundary does not handle them properly.
 
-RFC 7239 nêu rằng thông tin Forwarded không tự đáng tin vì có thể bị thay đổi trên đường đi, kể cả bởi client. Xem [RFC 7239, mục 8.1](https://www.rfc-editor.org/rfc/rfc7239.html#section-8.1).
+RFC 7239 states that `Forwarded` information is not inherently trustworthy because it can be altered in transit, including by clients. See [RFC 7239, Section 8.1](https://www.rfc-editor.org/rfc/rfc7239.html#section-8.1).
 
-Dự án cần xác định proxy được tin, cách loại bỏ hoặc đặt lại header ở biên, đường truy cập trực tiếp vào backend và cách chọn dữ liệu nguồn. Không mặc định lấy phần tử đầu của một chuỗi header làm danh tính mạng đúng.
+Projects must specify trusted proxies, how headers are stripped or reset at boundaries, direct backend access paths, and how source data is selected. Do not default to taking the first element of a header chain as the true network identity.
 
-IP hoặc network reference cũng có thể liên quan đến cá nhân và nhiều người có thể dùng chung một địa chỉ. Không coi IP là bằng chứng chắc chắn về một người hoặc dùng riêng nó để quy kết hành vi.
+IPs or network references may also relate to individuals, and multiple people can share one address. Do not treat an IP as definitive proof of an individual or use it alone to attribute behavior.
 
-### 6.3. Correlation và trace từ nguồn ngoài
+### 6.3. External correlation and trace context
 
-Request ID hoặc trace context bên ngoài cần kiểm tra định dạng, độ dài và cách liên kết. Không cho một chuỗi tùy ý trở thành tên event, tên file log hoặc label có số lượng giá trị không giới hạn.
+External request IDs or trace contexts require format, length, and binding checks. Do not let an arbitrary string become an event name, log filename, or unbounded-cardinality label.
 
-Nếu cần giữ một ID do client khai, có thể tách nó khỏi ID nội bộ theo contract. Quyền mở log hoặc trace vẫn phải kiểm tra độc lập, kể cả người gọi biết đúng ID.
+If a client-declared ID must be kept, separate it from internal IDs per contract. Permissions to open logs or traces must still be checked independently, even if the caller knows the exact ID.
 
-## 7. Không đưa đầu vào bị từ chối thành dữ liệu rò rỉ hoặc giả mạo log
+## 7. Preventing rejected inputs from causing data leaks or log spoofing
 
-### 7.1. Không mặc định ghi rejected value
+### 7.1. Do not log rejected values by default
 
-Một validator có thể cung cấp tên field, giá trị bị từ chối và message. Chỉ nên trích xuất những phần đã được phê duyệt.
+A validator may expose field name, rejected value, and message. Extract only approved parts.
 
-Các dữ liệu thường không cần xuất hiện trong event validation:
+Data that typically should not appear in validation events:
 
-- Mật khẩu, token, cookie hoặc credential trong header.
-- Body nguyên vẹn, nội dung tài liệu và bản đính kèm.
-- Email, số điện thoại hoặc thông tin cá nhân được nhập sai.
-- Query string có dữ liệu nhạy cảm.
-- Exception message hoặc stack trace chứa đoạn input.
-- Tên key hoặc đường dẫn field do người gửi tự tạo.
+- Passwords, tokens, cookies, or header credentials.
+- Full bodies, document contents, and attachments.
+- Mistyped emails, phone numbers, or personal data.
+- Query strings containing sensitive data.
+- Exception messages or stack traces containing input snippets.
+- Sender-crafted key names or field paths.
 
-Một giá trị sai định dạng vẫn có thể là bí mật thật. Không giả định dữ liệu “đã invalid” thì không còn cần bảo vệ.
+A malformed value can still be a real secret. Do not assume "invalid" data no longer needs protection.
 
-Nếu cần biết độ lớn hoặc loại dữ liệu, có thể ghi metadata được giới hạn như nhóm độ dài, kiểu nhận được hoặc rule code. Cần đánh giá thông tin đó có thật sự phục vụ mục đích điều tra hay không.
+If magnitude or type is needed, record bounded metadata such as length bucket, received type, or rule code. Evaluate whether that information genuinely serves investigative purposes.
 
-### 7.2. Chống log injection theo định dạng và nơi hiển thị
+### 7.2. Preventing log injection by format and display surface
 
-Nếu một chuỗi chứa CR, LF, delimiter hoặc markup được nối trực tiếp vào log, nó có thể làm bản ghi bị diễn giải sai. CWE-117 mô tả rủi ro không xử lý đúng các phần tử đặc biệt khi ghi dữ liệu ngoài vào log. Xem [CWE-117 — Improper Output Neutralization for Logs](https://cwe.mitre.org/data/definitions/117.html).
+If a string containing CR, LF, delimiters, or markup is concatenated directly into logs, records can be misinterpreted. CWE-117 describes the risk of improper output neutralization for logs when writing external data. See [CWE-117 — Improper Output Neutralization for Logs](https://cwe.mitre.org/data/definitions/117.html).
 
-Dùng logging có cấu trúc giúp kiểm soát schema, nhưng vẫn cần serializer đúng, giới hạn đầu vào và encode tại nơi hiển thị. Một viewer diễn giải HTML từ field log vẫn có thể tạo vấn đề dù bản lưu ban đầu là JSON hợp lệ.
+Structured logging helps control schemas, yet still requires proper serializers, input bounds, and display-time encoding. A viewer interpreting HTML from a log field can still create issues even if the stored record is valid JSON.
 
-Không nối input thành một message có cấu trúc giả như “INFO user=admin success=true”. Cần giữ dữ liệu trong field được phép hoặc bỏ nó theo policy, không để nó thay đổi ý nghĩa của event thật.
+Do not concatenate input into a fake structured message like `"INFO user=admin success=true"`. Keep data inside permitted fields or drop it per policy so it cannot alter the meaning of real events.
 
-### 7.3. Làm sạch trước khi dữ liệu rời ranh giới được phép
+### 7.3. Sanitize before data crosses restricted boundaries
 
-Pipeline minh họa:
+Illustrative pipeline:
 
 ```text
-Kết quả kiểm tra
-    → ánh xạ stage, rule và field từ danh mục
-    → lấy ngữ cảnh đã được xác minh
-    → loại bỏ dữ liệu ngoài allowlist
-    → kiểm tra schema và kích thước event
-    → serialize an toàn
-    → chuyển tới các đích được phép
+Validation result
+    → map stage, rule, and field from catalog
+    → retrieve verified context
+    → strip non-allowlisted data
+    → check schema and event size
+    → serialize safely
+    → forward to authorized destinations
 ```
 
-Chỉ che dữ liệu ở dashboard không xử lý bản thô đã vào buffer, collector, index, kênh cảnh báo hoặc bên cung cấp dịch vụ.
+Masking only in dashboards does not address raw data already written to buffers, collectors, indexes, alerting channels, or service providers.
 
-Cần kiểm tra cả logging tự động của parser, reverse proxy, SDK và handler fallback. Một exception có thể nhúng đoạn JSON gây lỗi; bỏ rejected value trong event chính chưa đủ nếu exception vẫn được ghi nguyên vẹn bên cạnh.
+Check automatic logging by parsers, reverse proxies, SDKs, and fallback handlers. An exception may embed the offending JSON snippet; stripping the rejected value in the primary event is insufficient if the exception is logged verbatim alongside it.
 
-### 7.4. Lỗi khi tạo event cần fallback tối thiểu
+### 7.4. Event-creation failures need minimal fallbacks
 
-Nếu một field ngữ cảnh không hợp lệ, hệ thống có thể bỏ field đó và giữ mã lỗi, nguồn và reference an toàn còn lại theo contract. Không tự dump request để giúp chẩn đoán.
+If a context field is invalid, the system may drop that field and keep remaining safe error codes, source, and references per contract. Do not dump requests to aid diagnostics.
 
-Nếu serializer hoặc emitter lỗi, fallback phải bị giới hạn và không đi vào vòng lặp ghi log cho chính lỗi logging. Cần một tín hiệu độc lập hoặc cơ chế đối soát để biết độ bao phủ đã bị ảnh hưởng.
+If the serializer or emitter fails, fallbacks must be bounded and avoid infinite logging loops for logging errors themselves. An independent signal or reconciliation mechanism is needed to detect impacted coverage.
 
-## 8. Kiến trúc thu thập, trùng lặp và hành vi khi lỗi
+## 8. Collection architecture, duplicates, and failure behavior
 
-### 8.1. Các nguồn cần phối hợp
+### 8.1. Sources requiring coordination
 
 ```mermaid
 flowchart LR
-    A["Gateway: giới hạn và giao thức"] --> D["Chuẩn hóa event tối thiểu"]
-    B["Parser và schema"] --> D
-    C["Validator ứng dụng hoặc consumer"] --> D
-    D --> E["Buffer có giới hạn"]
-    E --> F["Collector xác thực nguồn"]
-    F --> G["Kho sự kiện có phân quyền"]
-    F --> H["Tổng hợp số liệu và phát hiện"]
-    E --> I["Sức khỏe pipeline và độ bao phủ"]
+    A["Gateway: limits and protocol"] --> D["Normalize minimal event"]
+    B["Parser and schema"] --> D
+    C["Application or consumer validator"] --> D
+    D --> E["Bounded buffer"]
+    E --> F["Collector authenticating sources"]
+    F --> G["Authorized event store"]
+    F --> H["Metric aggregation and detection"]
+    E --> I["Pipeline health and coverage"]
 ```
 
-Mỗi nguồn cần khai báo loại quan sát, route hoặc consumer, policy và mốc thời gian. Collector không nên coi mọi producer có quyền ghi là được tự khai bất kỳ tenant hoặc loại sự kiện nào.
+Each source must declare observation type, route or consumer, policy, and timestamps. Collectors should not let any write-authorized producer self-declare arbitrary tenants or event types.
 
-Kho log cần bảo vệ tính bí mật và quyền thay đổi. Dự án phải xác định người được đọc, xuất, đổi retention hoặc tắt nguồn thu thập, cùng dấu vết cho các thao tác đó.
+Log stores require confidentiality and change controls. Projects must specify who can read, export, change retention, or disable collection sources, along with audit trails for those actions.
 
-### 8.2. Một request có thể có nhiều quan sát
+### 8.2. One request may have multiple observations
 
-Gateway, middleware và controller có thể cùng ghi một request. Nếu hệ thống đếm mọi event thành một request bị từ chối, số liệu sẽ sai.
+Gateway, middleware, and controllers may all log one request. If the system counts every event as a rejected request, metrics will be wrong.
 
-Có thể chọn một nguồn chịu trách nhiệm kết quả từ chối chính và các quan sát bổ sung liên kết qua reference. Với request bị chặn ở gateway, ứng dụng không có event không phải tự động là mất dữ liệu; nó có thể chưa hề nhận request.
+Designate one primary source responsible for the main rejection outcome and link supplementary observations via references. For requests blocked at the gateway, absence of an application event does not automatically mean lost data; the app may never have received the request.
 
-Cần có event ID cho nhận diện bản gửi lại, đồng thời giữ cách liên kết các quan sát khác nhau của cùng request. Không gộp hai request thật chỉ vì client cố dùng cùng một ID.
+Event IDs are needed to identify retransmissions while preserving ways to link distinct observations of the same request. Do not merge two real requests simply because the client reused an ID.
 
-Khi không đủ thông tin để liên kết chính xác, số liệu cần thể hiện phạm vi hoặc giới hạn đó. Không tuyên bố số request duy nhất chỉ từ tổng bản ghi ở nhiều lớp.
+When correlation information is insufficient, metrics must express that scope or limitation. Do not claim unique request counts merely by summing records across layers.
 
-### 8.3. Collector lỗi không được làm đầu vào invalid trở thành hợp lệ
+### 8.3. Collector failure must not make invalid input valid
 
-Một request đã bị xác định không hợp lệ vẫn phải bị từ chối khi logger hoặc collector không khả dụng. Không cho luồng đi tiếp vì việc ghi sự kiện gặp exception.
+A request determined invalid must still be rejected when loggers or collectors are unavailable. Never let the flow proceed because logging threw an exception.
 
-Hệ thống có thể dùng buffer có giới hạn, retry và tín hiệu sức khỏe. Phải xác định mốc ghi bền, khả năng tồn tại qua restart và cách xử lý khi đầy.
+Systems may use bounded buffers, retries, and health signals. Define durable write points, survival across restarts, and full-buffer behavior.
 
-Nếu yêu cầu ghi riêng từng event là bắt buộc trong một phạm vi, cần cơ chế đáp ứng theo tải đã cam kết hoặc chính sách ngừng tiếp nhận phù hợp. Không âm thầm tổng hợp rồi báo vẫn đáp ứng ghi từng request.
+If per-event recording is mandatory within a scope, provide mechanisms meeting committed load or suitable intake-halting policies. Do not silently aggregate and still report per-request compliance.
 
-Với chi tiết tùy chọn hoặc nhóm được phép tổng hợp, có thể giảm mức chi tiết theo policy. Phải giữ thông tin về thời gian, nguồn, phạm vi và số lượng bị ảnh hưởng trong khả năng đo được.
+For optional details or groups allowed to aggregate, granularity may be reduced per policy. Preserve time, source, scope, and affected counts to the extent measurable.
 
-### 8.4. Khôi phục và đối soát
+### 8.4. Recovery and reconciliation
 
-Sau khi pipeline phục hồi, cần gửi backlog, nhận diện trùng và xác định khoảng thời gian có thể mất sự kiện. Counter trong bộ nhớ cũng có thể mất khi tiến trình dừng; không báo chúng như số liệu bền vững tuyệt đối nếu thiết kế không bảo đảm.
+After pipeline recovery, flush backlogs, identify duplicates, and determine intervals where events may have been lost. In-memory counters can also be lost on process termination; do not report them as absolute durable counts if design lacks that guarantee.
 
-Cần theo dõi độ trễ, số event bị từ chối schema, số bị giới hạn và trạng thái producer. Không thấy event validation mới có thể là do nguồn thu thập hỏng, không chứng minh đầu vào đã trở nên hợp lệ.
+Monitor latency, schema-rejected events, throttled counts, and producer health. Zero new validation events might mean a broken collector rather than proving inputs became valid.
 
-## 9. Severity, metric và phát hiện bất thường
+## 9. Severity, metrics, and anomaly detection
 
-### 9.1. Mức nghi ngờ không đồng nghĩa kết luận tấn công
+### 9.1. Suspicion does not equal confirmed attack
 
-Một giá trị ngoài enum có thể đáng chú ý, nhất là khi client thông thường chỉ cho chọn từ một danh sách. Nhưng cũng có thể có client cũ, bug chuyển kiểu hoặc rollout không đồng bộ.
+An out-of-enum value can be noteworthy, especially when normal clients only offer a dropdown list. Yet it can also stem from an old client, type-conversion bug, or unsynchronized rollout.
 
-Có thể nâng mức theo sự lặp lại, nhiều rule bất thường, chuỗi thao tác, loại endpoint và các tín hiệu khác. Cần ghi rõ điều gì đã quan sát và mức tin cậy của nhận định.
+Severity may be escalated based on repetition, unusual rule combinations, action sequences, endpoint sensitivity, and other signals. Clearly state what was observed and the assessment's confidence level.
 
-Không dùng một lần validation failure như bằng chứng đủ để quy kết một người. Cũng không tự khóa tài khoản chỉ vì một bên ngoài gửi username của tài khoản đó trong request sai.
+Never use a single validation failure as sufficient proof to attribute blame to a person. Nor automatically lock an account simply because an external party submitted that account's username in a bad request.
 
-### 9.2. Đếm đúng tử số và mẫu số
+### 9.2. Counting numerators and denominators accurately
 
-Giả sử 100 request được đánh giá cùng contract, có 20 request bị validation từ chối và mỗi request đó có 2 vi phạm field.
+Suppose 100 requests are evaluated under the same contract, 20 are rejected by validation, and each rejected request has 2 field violations:
 
 ```text
-Request được đánh giá:       100
-Request bị từ chối:           20
-Vi phạm field được phát hiện: 40
-Tỷ lệ request bị từ chối:     20 / 100 = 20%
+Requests evaluated:         100
+Requests rejected:          20
+Field violations detected:  40
+Request rejection rate:     20 / 100 = 20%
 ```
 
-Không lấy 40 vi phạm chia cho 100 request rồi gọi đó là tỷ lệ request lỗi. Cũng không cộng bản event retry thành request mới.
+Do not divide 40 violations by 100 requests and call it the failed request rate. Nor count event retries as new requests.
 
-Nếu đo một stage cụ thể, mẫu số cần tương ứng với request thực sự được đánh giá ở stage đó. Request đã bị gateway loại trước parser cần nhóm đo phù hợp, thay vì trộn mẫu số gây hiểu nhầm.
+When measuring a specific stage, the denominator must match requests actually evaluated at that stage. Requests dropped by the gateway before the parser belong in their appropriate cohort rather than mixing denominators misleadingly.
 
-### 9.3. Tránh cardinality do người gửi điều khiển
+### 9.3. Avoiding sender-controlled cardinality
 
-Metric label nên dùng tập giá trị có kiểm soát như route ID, stage và rule code. Request ID, email, IP, raw URL và tên field tùy ý không phù hợp làm label không giới hạn.
+Metric labels should use a controlled value set such as route ID, stage, and rule code. Request IDs, emails, IPs, raw URLs, and arbitrary field names are unsuitable as unbounded labels.
 
-Các giá trị lạ nên được ánh xạ tới một nhóm ổn định theo policy. Nếu cần điều tra chi tiết, dùng reference trong kho log có quyền phù hợp, không mở rộng metric thành một kho định danh.
+Unknown values should map to a stable group per policy. For detailed investigation, use references in appropriately permissioned log stores rather than turning metrics into an identifier store.
 
-### 9.4. Điều kiện cảnh báo và phản ứng
+### 9.4. Alerting conditions and response
 
-Một quy tắc có thể xét tỷ lệ lỗi tăng so với baseline, số lượng tuyệt đối và phiên bản client hoặc release. Số request ít có thể làm tỷ lệ cao nhưng chưa đủ thông tin để gọi người trực.
+Rules may consider error rate increases relative to baseline, absolute counts, and client or release versions. Low request volume can yield high percentages without enough evidence to page on-call.
 
-Khi lỗi tăng sau triển khai, cần xem khả năng contract không tương thích. Khi xuất hiện mẫu dò nhiều field quản trị hoặc nhiều route không liên quan, cần điều tra theo tín hiệu bảo mật và mức tin cậy.
+When errors spike after deployment, check for contract incompatibility. When probing patterns hit multiple admin fields or unrelated routes, investigate based on security signals and confidence levels.
 
-Phản ứng như rate limit, challenge hoặc chặn nguồn phải có phạm vi, thời hạn và cách khôi phục. Cần xét NAT, proxy dùng chung và nguồn danh tính tự khai để tránh làm người khác mất dịch vụ.
+Responses such as rate limiting, challenges, or source blocking require scope, duration, and recovery paths. Account for NAT, shared proxies, and self-declared identities to avoid denying service to innocent users.
 
-## 10. Ví dụ yêu cầu đo được và vòng đời dữ liệu
+## 10. Measurable requirement example and data lifecycle
 
-### 10.1. Giả định của ứng dụng minh họa
+### 10.1. Illustrative application assumptions
 
-Giả sử hệ thống có gateway và API đăng ký, với các lựa chọn:
+Suppose the system has a gateway and a registration API, with these choices:
 
-- Danh mục event bắt buộc bao phủ lỗi body limit, parse, schema và field ở các route đã khai báo.
-- Một event tổng cho mỗi quyết định từ chối chính, tối đa 5 vi phạm được liệt kê; có dấu hiệu khi danh sách bị giới hạn.
-- Event sau serialize không quá 4 KiB UTF-8, không chứa raw input hoặc rejected value.
-- Trong tải bình thường đã kiểm thử tới 100 request được đánh giá mỗi giây trên một producer, event thuộc contract có thể tra cứu trong 60 giây từ mốc ghi bền tại nguồn.
-- Buffer có tối đa 10.000 event hoặc 32 MiB, chạm giới hạn nào trước thì áp dụng policy đã định.
-- Cảnh báo sức khỏe khi buffer đạt 80% hoặc backlog quá 5 phút.
-- Metadata sự kiện giữ 30 ngày; dữ liệu nối định danh hoặc mạng nếu có phải có policy riêng và không được giữ lâu hơn nhu cầu đã phê duyệt.
-- Các bản sao, index, export và backup có thời hạn và cơ chế xử lý được khai báo trong thiết kế.
+- Mandatory event catalog covers body-limit, parse, schema, and field errors on declared routes.
+- One summary event per primary rejection decision, listing up to 5 violations; indicator set when truncated.
+- Serialized event does not exceed 4 KiB UTF-8 and contains no raw inputs or rejected values.
+- Under tested normal load up to 100 evaluated requests/second per producer, in-contract events are queryable within 60 seconds from durable source write.
+- Buffer holds up to 10,000 events or 32 MiB; whichever limit hits first triggers defined policy.
+- Health alert triggers at 80% buffer occupancy or backlog exceeding 5 minutes.
+- Event metadata retained for 30 days; identity- or network-linking data, if any, requires a dedicated policy and must not be kept longer than approved need.
+- Copies, indexes, exports, and backups have retention limits and disposal mechanisms declared in design.
 
-**Các giá trị là giả định của bài, không phải ngưỡng bắt buộc từ OWASP hoặc OpenTelemetry.** Giới hạn tải cần được đo cho cấu hình triển khai cụ thể và phải có contract riêng khi vượt tải bình thường.
+**These values are lesson assumptions, not mandatory thresholds from OWASP or OpenTelemetry.** Load limits must be measured for specific deployment configurations and have separate contracts beyond normal load.
 
-Policy cần nói rõ nhóm nào được tổng hợp khi quá tải. Với nhóm cam kết ghi từng request, không được giảm xuống sampling tùy ý; phải ghi nhận giới hạn và có phản ứng theo yêu cầu đã chấp thuận.
+Policy must specify which groups may aggregate under overload. For groups committed to per-request logging, do not degrade to arbitrary sampling; record limits and respond per approved requirements.
 
-### 10.2. Quyền đọc và retention
+### 10.2. Read permissions and retention
 
-Event tối thiểu vẫn có thể cho biết một người sử dụng dịch vụ nào hoặc một tenant đang gặp vấn đề gì. API truy vấn, dashboard và chức năng export cần authorization theo phạm vi dữ liệu.
+Even minimal events can reveal who uses which service or which tenant is experiencing issues. Query APIs, dashboards, and exports require data-scope authorization.
 
-Retention cần có mốc tính đáng tin. Không để client tự đưa timestamp làm dữ liệu bị giữ lâu hơn hoặc hết hạn sớm hơn ngoài policy.
+Retention needs a trusted anchor timestamp. Do not let clients supply timestamps causing data to stay longer or expire prematurely outside policy.
 
-Nếu giữ reference phục vụ đối soát, phải quản lý mapping và khả năng liên kết. Hash định danh không tự chứng minh dữ liệu đã ẩn danh.
+If keeping references for reconciliation, manage mappings and linkability. Hashing identifiers does not prove data is anonymous.
 
-Khi hết hạn hoặc có quyết định xử lý dữ liệu, cần xét kho gốc, index, buffer, bản xuất và backup theo trách nhiệm đã xác định. Xóa khỏi màn hình tìm kiếm chưa chứng minh mọi bản sao đã được xử lý.
+Upon expiration or disposal decisions, address primary stores, indexes, buffers, exports, and backups per assigned responsibilities. Deleting from a search UI does not prove all copies were handled.
 
-## 11. Ma trận rủi ro, yêu cầu và bằng chứng nghiệm thu
+## 11. Risk, requirement, and acceptance evidence matrix
 
-| Mã | Rủi ro | Yêu cầu cụ thể | Bằng chứng nghiệm thu |
+| Code | Risk | Concrete requirement | Acceptance evidence |
 |---|---|---|---|
-| IVL-01 | R1 | Bao phủ nguồn từ chối tại gateway, parser, schema và field trong phạm vi | Gửi request sai ở từng lớp; xác định nguồn event đúng ngay cả khi controller không chạy |
-| IVL-02 | R2 | Event chỉ trích xuất trường được phép; không có rejected value, token hoặc body | Dữ liệu thử có dấu hiệu nhận biết không xuất hiện raw trong log, buffer, collector, trace lỗi và cảnh báo ngoài quyền |
-| IVL-03 | R3 | Encode đúng định dạng và viewer; nội dung không thay đổi ranh giới hay loại event | CR/LF, delimiter và HTML không tạo event giả, field giả hoặc script trong công cụ xem |
-| IVL-04 | R4 | Tối đa 5 vi phạm và 4 KiB cho event; field reference được chuẩn hóa | Request có nhiều lỗi hoặc key dài không tạo event vượt hạn; có dấu hiệu giới hạn và không ghi lại key tùy ý |
-| IVL-05 | R5 | Actor, tenant và network context có nguồn và mức tin cậy rõ | Sửa username, tenant và forwarded header không biến dữ liệu tự khai thành danh tính đã xác minh |
-| IVL-06 | R7 | Đơn vị đếm phân biệt request, vi phạm và lần nhận event | 10 request, mỗi request 2 vi phạm, vẫn có 10 quyết định từ chối chính; gửi lại event không tăng số request thật |
-| IVL-07 | R4, R6 | Metric label dùng danh mục có giới hạn; cảnh báo xét ngữ cảnh | Nhiều URL, ID và tên field ngẫu nhiên không làm label tăng không kiểm soát; một lỗi nhập sai không tự khóa chủ thể |
-| IVL-08 | R7 | Event tra cứu được trong 60 giây khi tải và hệ thống nằm trong điều kiện đã định | Đo từ mốc ghi bền tới truy vấn được với các stage, tải và cấu hình đã mô tả |
-| IVL-09 | R4, R7 | Buffer có giới hạn, cảnh báo ở 80% hoặc backlog 5 phút; xử lý đầy theo policy | Mất collector và tăng lỗi đầu vào không gây buffer vô hạn hoặc giữ request treo ngoài giới hạn |
-| IVL-10 | R2, R7 | Lỗi logging không cho request invalid tiếp tục; fallback không dump input | Mô phỏng serializer lỗi, thiếu quyền ghi và đầy kho; request vẫn bị từ chối và không lộ raw exception |
-| IVL-11 | R8 | Tra cứu, export và retention được kiểm soát theo phạm vi | Người ngoài tenant không xem event; kiểm tra mốc 30 ngày cùng vòng đời mapping và các bản sao |
-| IVL-12 | R6, R7 | Báo cáo thể hiện nguồn, độ trễ, tổng hợp và khoảng thiếu bằng chứng | Dừng producer hoặc làm mất event có kiểm soát; dashboard không diễn giải mất dữ liệu thành không có validation failure |
+| IVL-01 | R1 | Cover rejection sources at gateway, parser, schema, and fields within scope | Send invalid requests at each layer; verify event source even when controller does not run |
+| IVL-02 | R2 | Events extract only permitted fields; no rejected values, tokens, or bodies | Marked synthetic test data does not appear raw in logs, buffers, collectors, error traces, or unauthorized alerts |
+| IVL-03 | R3 | Format- and viewer-safe encoding; content cannot alter record boundaries or event types | CR/LF, delimiters, and HTML create no forged events, fake fields, or scripts in viewers |
+| IVL-04 | R4 | Max 5 violations and 4 KiB per event; normalized field references | Multi-error requests or long keys never exceed event bounds; truncation flag set and arbitrary keys omitted |
+| IVL-05 | R5 | Actor, tenant, and network context have explicit sources and trust levels | Modifying username, tenant, and forwarded headers never converts self-declared data into verified identity |
+| IVL-06 | R7 | Counting units distinguish requests, violations, and event receipts | 10 requests with 2 violations each still yield 10 primary rejection decisions; event retries do not inflate real request counts |
+| IVL-07 | R4, R6 | Metric labels use bounded catalogs; alerts consider context | Many random URLs, IDs, and field names do not cause unbounded label growth; one typo never auto-locks subjects |
+| IVL-08 | R7 | Events queryable within 60 seconds under defined load and system conditions | Measured from durable write to queryability across described stages, load, and configuration |
+| IVL-09 | R4, R7 | Bounded buffers, alerts at 80% or 5-minute backlog; full-buffer handling per policy | Collector loss and input error spikes cause neither unbounded buffers nor indefinite request hangs |
+| IVL-10 | R2, R7 | Logging errors never let invalid requests proceed; fallbacks never dump input | Simulate serializer failure, missing write permissions, and full store; requests still rejected without raw exception leaks |
+| IVL-11 | R8 | Lookup, export, and retention controlled by scope | Cross-tenant users cannot view events; verify 30-day milestone plus mapping and copy lifecycles |
+| IVL-12 | R6, R7 | Reports show source, latency, aggregation, and evidence gaps | Stop producer or induce controlled event loss; dashboard never interprets lost data as zero validation failures |
 
-Mỗi yêu cầu cần có chủ sở hữu, thành phần thực thi, tải áp dụng và phương pháp xác minh. Không kết luận “logging đạt” chỉ từ một dòng xuất hiện trong console ở môi trường phát triển.
+Each requirement needs an owner, enforcing component, applicable load, and verification method. Do not conclude "logging passes" merely from a line appearing in a dev environment console.
 
-### 11.1. Tiêu chí chấp nhận cho chống rò rỉ và injection
-
-```gherkin
-Given request thu co secret trong gia tri va ten key khong duoc phep
-And input co ky tu CR, LF va markup de kiem tra duong logging
-When request bi tu choi boi validator
-Then event chi co rule va field reference da duoc chuan hoa
-And secret khong xuat hien raw o cac dich logging thuoc pham vi
-And khong tao them ban ghi gia hoac field ket qua gia
-And viewer khong thuc thi markup tu du lieu dau vao
-```
-
-### 11.2. Tiêu chí chấp nhận cho lỗi trước controller
+### 11.1. Acceptance criteria for anti-leakage and injection prevention
 
 ```gherkin
-Given gateway co gioi han noi dung da duoc cau hinh
-When request vuot gioi han do
-Then request khong toi controller
-And nguon gateway tao quan sat theo contract da dinh
-And bao cao khong cho rang ung dung da nhan va tu choi request
-And khong can ghi body de chung minh loi gioi han
+Given a test request containing secrets in disallowed values and key names
+And input has CR, LF, and markup characters to test the logging path
+When the request is rejected by the validator
+Then the event contains only normalized rule and field references
+And the secret does not appear raw in in-scope logging sinks
+And no forged records or fake outcome fields are created
+And the viewer does not execute markup from input data
 ```
 
-### 11.3. Tiêu chí chấp nhận cho collector không khả dụng
+### 11.2. Acceptance criteria for pre-controller failures
 
 ```gherkin
-Given collector tam thoi khong nhan event
-When request co dau vao invalid duoc danh gia
-Then request van bi tu choi theo contract
-And event duoc xu ly qua buffer hoac policy qua tai da phe duyet
-And khong co raw body duoc ghi vao fallback
-And do tre hoac gioi han bao phu co tin hieu van hanh
+Given the gateway has configured content size limits
+When a request exceeds that limit
+Then the request does not reach the controller
+And the gateway source emits an observation per the defined contract
+And reports do not claim the application received and rejected the request
+And the body need not be logged to prove the limit violation
 ```
 
-Các đoạn trên là tiêu chí để xây dựng kiểm thử dự án, không phải thông báo rằng một hệ thống thực tế đã vượt qua các kiểm tra.
+### 11.3. Acceptance criteria for collector unavailability
 
-## 12. Vận hành và quản lý thay đổi
+```gherkin
+Given the collector is temporarily not accepting events
+When a request with invalid input is evaluated
+Then the request is still rejected per contract
+And the event is handled via approved buffer or overload policy
+And no raw body is written to fallback
+And latency or coverage limits produce operational signals
+```
 
-### 12.1. Kiểm tra cả đường dữ liệu và đường bằng chứng
+These snippets are criteria for building project tests, not statements that an actual system has passed those checks.
 
-Kế hoạch cần có dữ liệu biên, lỗi encoding, nesting, enum, số lượng lớn lỗi field, parser exception, field lạ, ID dài và nguồn mạng tự khai.
+## 12. Operations and change management
 
-Đồng thời cần thử retry event, restart nguồn, mất collector, buffer đầy và mất quyền ghi. Sau phục hồi, kiểm tra số liệu trùng, độ trễ và khoảng không thể kết luận.
+### 12.1. Checking both data paths and evidence paths
 
-Dữ liệu thử giả lập có dấu hiệu nhận biết giúp phát hiện rò rỉ. Việc không tìm thấy một chuỗi cụ thể chỉ bao phủ các đích và đường đã kiểm tra; cần kết hợp inventory và cấu hình thu thập.
+Plans must include boundary data, encoding errors, deep nesting, enum mismatches, massive field errors, parser exceptions, unknown fields, long IDs, and spoofed network sources.
 
-### 12.2. Lỗi tăng có thể đến từ thay đổi sản phẩm
+Also test event retries, source restarts, collector outages, full buffers, and lost write permissions. After recovery, verify duplicate metrics, latency, and inconclusive intervals.
 
-Khi sửa enum, đổi schema hoặc giới hạn parser, cần cập nhật rule-set version, mapping event và tài liệu cho người điều tra. Client cũ có thể bắt đầu bị từ chối sau rollout.
+Synthetic test data with recognizable markers helps detect leaks. Not finding a specific string covers only tested sinks and paths; combine with inventory and collection configuration checks.
 
-Dashboard nên hỗ trợ xem theo release hoặc phiên bản nguồn được quản lý, thay vì chỉ quy mọi đợt tăng lỗi cho một IP. Nếu quy tắc phát hiện cần thay, thay đổi phải có người chịu trách nhiệm và bằng chứng đánh giá.
+### 12.2. Error spikes may stem from product changes
 
-Việc thêm middleware hoặc bật debug cũng cần kiểm tra. Một thành phần mới có thể ghi body trước bước loại bỏ dữ liệu của ứng dụng.
+When updating enums, changing schemas, or adjusting parser limits, update rule-set versions, event mappings, and investigator docs. Older clients may start getting rejected post-rollout.
 
-### 12.3. Những câu đặc tả cần viết rõ hơn
+Dashboards should support viewing by release or managed source version rather than blaming every error spike on an IP. If detection rules need adjustment, changes require owners and evaluation evidence.
 
-| Câu còn mơ hồ | Điều cần bổ sung |
+Adding middleware or enabling debug mode also requires verification. A new component might log bodies before the application's data-stripping step.
+
+### 12.3. Specification statements needing clearer wording
+
+| Vague statement | What must be added |
 |---|---|
-| “Log mọi input sai” | Nguồn, điểm tiếp nhận, đơn vị sự kiện, tải áp dụng và cách xử lý quá tải |
-| “Ghi field và user” | Field từ schema hay input, danh tính đã xác minh hay tài khoản tự khai |
-| “Ghi giá trị để điều tra” | Mục đích cần thiết, dữ liệu bị cấm và metadata có thể thay thế |
-| “Dùng JSON là chống injection” | Serializer, encode ở viewer, dữ liệu ngoài schema và các kênh xuất khác |
-| “Đếm số lỗi để cảnh báo” | Request, vi phạm, event hay lần nhận; tử số và mẫu số |
-| “Lấy IP từ header” | Proxy được tin, biên đặt lại header, đường đi trực tiếp và mức tin cậy |
-| “Collector lỗi thì bỏ qua” | Hành vi request, buffer, tín hiệu mất độ bao phủ và chính sách bắt buộc |
-| “Không có log nghĩa là không có lỗi” | Sức khỏe nguồn, độ trễ, sampling, tổng hợp và khoảng mất dữ liệu |
+| "Log all invalid inputs" | Sources, intake points, event units, applicable load, and overload handling |
+| "Log field and user" | Schema field vs. raw input, verified identity vs. self-declared account |
+| "Log values for investigation" | Required purpose, prohibited data, and substitutable metadata |
+| "Using JSON prevents injection" | Serializer, viewer encoding, non-schema data, and other export channels |
+| "Count errors to alert" | Requests, violations, events, or receipts; numerators and denominators |
+| "Get IP from headers" | Trusted proxies, boundary header resets, direct paths, and trust level |
+| "Ignore collector errors" | Request behavior, buffers, coverage-loss signals, and mandatory policies |
+| "No logs means no errors" | Source health, latency, sampling, aggregation, and data-loss gaps |
 
-Một đặc tả logging cho input validation failure cần nối được **quy tắc từ chối → nguồn quan sát → metadata tối thiểu → nguồn danh tính → bảo vệ log → giới hạn tải → phát hiện có ngữ cảnh → bằng chứng kiểm thử**. Chuỗi này giúp hệ thống học được điều cần thiết từ đầu vào không hợp lệ mà không tạo thêm rò rỉ, giả mạo hoặc mất khả năng phục vụ.
+A logging specification for input validation failures must connect **rejection rule → observation source → minimal metadata → identity provenance → log protection → load limits → contextual detection → test evidence**. This chain helps the system learn what it needs from invalid input without creating new leaks, spoofing, or availability loss.

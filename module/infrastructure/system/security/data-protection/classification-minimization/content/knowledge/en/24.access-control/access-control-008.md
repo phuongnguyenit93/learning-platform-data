@@ -1,105 +1,105 @@
-# Access request: thiết kế và vận hành yêu cầu cấp quyền truy cập dữ liệu
+# Access request: designing and operating data access requests
 
-**Access request (yêu cầu truy cập)** là yêu cầu có danh tính, mục đích, phạm vi và thời hạn rõ ràng để được xem, sử dụng hoặc thực hiện hành động đối với một tài sản thông tin. Trong kiểm soát truy cập dữ liệu, một request không đơn giản là lời nhắn “cho em quyền đọc database”: nó phải đi qua **xác minh nhu cầu, đánh giá chính sách, phê duyệt khi cần, cấp quyền kỹ thuật tối thiểu, giám sát, thu hồi và xác minh việc thu hồi**.
+An **access request** is a request with a clear identity, purpose, scope, and duration to view, use, or act upon an information asset. In data access control, a request is not simply a message saying “give me database read rights”: it must pass through **need verification, policy evaluation, approval when required, minimal technical provisioning, monitoring, revocation, and revocation verification**.
 
-Bài thuộc chương **Access control** của module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`. Module tập trung thiết kế chính sách **phân loại và tối thiểu hóa dữ liệu** từ kiểm kê, nhãn nhạy cảm, xác định mục đích sử dụng và phạm vi chia sẻ đến **masking, hạn chế thu thập, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời**. Access request là điểm nối giữa **nhu cầu được chứng minh** và **khả năng truy cập thực tế**: chỉ cấp đúng người, đúng trường/bản ghi, đúng hành động, đúng thời điểm và đúng nơi sử dụng.
+This lesson belongs to the **Access control** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module. The module focuses on designing **data classification and minimization** policies from inventory, sensitivity labels, processing purposes, and sharing scope to **masking, collection limits, retention, deletion, and protecting logs, copies, and test data across the entire lifecycle**. Access requests connect **demonstrated need** with **actual access capability**: granting only the right person, right fields/records, right action, right time, and right usage location.
 
-> **Nguyên tắc:** Quyền kỹ thuật không tự tạo mục đích hoặc căn cứ xử lý hợp lệ. Approval không đồng nghĩa người được duyệt có thể xem mọi field, xuất toàn bộ dữ liệu, giữ bản sao vô thời hạn hay chia sẻ sang bất kỳ môi trường nào.
+> **Principle:** Technical permissions do not create valid purposes or processing grounds. Approval does not mean the grantee can view all fields, export all data, keep copies indefinitely, or share into arbitrary environments.
 
-**Mục tiêu học tập:** Nhận biết loại access request và người quyết định; thiết kế request–decision–grant–use–revoke; xây ma trận role/record/field/action/purpose; kết hợp RBAC/ABAC/JIT; mô hình hóa policy và workflow; thực thi quyền ở server, API, SQL, export; xác minh quyền và xử lý hết hạn; xây bộ kiểm thử, KPI, tình huống và checklist.
+**Learning objectives:** Identify types of access requests and decision makers; design request–decision–grant–use–revoke; build role/record/field/action/purpose matrices; combine RBAC/ABAC/JIT; model policies and workflows; enforce permissions in servers, APIs, SQL, and exports; verify permissions and handle expirations; build test suites, KPIs, scenarios, and checklists.
 
-## 1. Access request là yêu cầu gì?
+## 1. What kind of request is an access request?
 
-Trong môi trường tổ chức, một access request có thể là:
+Within an organization, an access request may be:
 
-- Nhân viên Support cần xem trạng thái của **đơn được phân công** để hỗ trợ khách.
-- Bộ phận Finance cần đối soát những giao dịch trong **một kỳ cụ thể**, không cần danh sách liên hệ.
-- SRE cần xem log đã giảm dữ liệu trong thời gian điều tra **một incident**.
-- Một service account cần đọc **aggregate** phục vụ báo cáo, không cần raw customer records.
-- Đối tác vận chuyển cần đọc **thông tin giao nhận của đơn đã được giao cho họ**.
-- Nhân viên vận hành cần kích hoạt quyền tạm để **khôi phục dữ liệu trong sandbox cô lập**.
-- QA đề xuất quyền tải production database để test, nhưng có thể được đáp ứng bằng **synthetic fixtures**, không cần truy cập production.
+- A Support agent needing to view the status of an **assigned order** to assist a customer.
+- Finance needing to reconcile transactions within a **specific period**, without needing contact lists.
+- An SRE needing to view data-minimized logs while investigating a **single incident**.
+- A service account needing to read **aggregates** for reporting, without raw customer records.
+- A delivery partner needing to read **delivery details of orders assigned to them**.
+- An operations engineer needing to activate temporary access to **restore data in an isolated sandbox**.
+- QA requesting permission to download the production database for testing, which can be satisfied using **synthetic fixtures** without production access.
 
-Một request đầy đủ xác định tối thiểu **subject, object, action, purpose, tenant/record scope, field scope, duration, destination và conditions**. Câu “đội em cần dữ liệu khách hàng để làm việc” chưa đủ.
+A complete request specifies at least **subject, object, action, purpose, tenant/record scope, field scope, duration, destination, and conditions**. Saying “my team needs customer data to do our work” is insufficient.
 
-### Khác với yêu cầu truy cập dữ liệu của chủ thể dữ liệu
+### Difference from a data subject access request
 
-`Access request` cũng có thể được dùng để nói về **Data Subject Access Request (DSAR)**, tức yêu cầu của cá nhân tiếp cận dữ liệu/thông tin về bản thân theo điều kiện áp dụng. Hai quy trình có điểm chung về xác minh, nhưng **không đồng nhất**:
+`Access request` is also used for a **Data Subject Access Request (DSAR)**, an individual’s request to access data/information about themselves under applicable conditions. Both workflows share verification concerns, yet **are not identical**:
 
-| Thuộc tính | Yêu cầu cấp quyền cho nhân viên/service/đối tác | Yêu cầu của chủ thể dữ liệu |
+| Attribute | Staff/service/partner access request | Data subject access request |
 | --- | --- | --- |
-| Chủ thể gửi | Nhân viên, workload identity, vendor. | Cá nhân hoặc người đại diện có thẩm quyền. |
-| Mục đích | Thực hiện nhiệm vụ tổ chức đã xác định. | Thực hiện quyền truy cập theo điều kiện pháp lý áp dụng. |
-| Kết quả | Grant, role, session hoặc API permission được giới hạn. | Phản hồi/bản dữ liệu phù hợp qua kênh an toàn, không phải role admin. |
-| Phê duyệt | Data owner, security, manager, policy theo rủi ro. | Privacy/rights workflow đánh giá xác minh, phạm vi và điều kiện liên quan. |
-| Nguy cơ | Lạm quyền, mở rộng scope, export, giữ quyền quá hạn. | Nhầm danh tính, tiết lộ dữ liệu của người khác, phản hồi không đúng phạm vi. |
+| Requester | Employee, workload identity, vendor. | Individual or authorized representative. |
+| Purpose | Performing a defined organizational task. | Exercising access rights under applicable legal conditions. |
+| Outcome | Scoped grant, role, session, or API permission. | Appropriate response/data copy over a secure channel, not an admin role. |
+| Approval | Data owner, security, manager, risk-based policy. | Privacy/rights workflow evaluating verification, scope, and relevant conditions. |
+| Risk | Over-privilege, scope creep, export, holding rights past expiry. | Misidentification, disclosing others’ data, out-of-scope responses. |
 
-Bài tập trung vào **access request để cấp quyền thực hiện công việc**. Nếu người yêu cầu là chính khách hàng muốn truy cập dữ liệu của họ, phải chuyển sang quy trình DSAR phù hợp, không cấp quyền SELECT bảng production.
+This lesson focuses on **access requests to grant permissions for performing work**. If the requester is a customer seeking access to their own data, route to the proper DSAR workflow—never grant `SELECT` on production tables.
 
-## 2. Request, approval, authorization và provisioning là các bước khác nhau
+## 2. Request, approval, authorization, and provisioning are distinct steps
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Request** | Ai muốn làm gì, trên dữ liệu nào, vì sao, bao lâu? | Xem tóm tắt đơn trong ticket T-57. |
-| **Policy decision** | Có được phép không và với điều kiện nào? | `PERMIT_WITH_OBLIGATIONS`: chỉ trạng thái, không điện thoại. |
-| **Approval** | Người có thẩm quyền có chấp nhận ngoại lệ/phạm vi này? | Data owner duyệt action riêng xem contact. |
-| **Provisioning** | Đã tạo grant/role/quyền kỹ thuật đúng kết quả chưa? | Gắn JIT grant với scope và expiry. |
-| **Authorization at use** | Khi gọi API, subject còn được làm action này không? | Gateway kiểm tra tenant, assignment, policy. |
-| **Revocation** | Khi hết nhu cầu, quyền đã thực sự bị vô hiệu hóa chưa? | Thu hồi grant, session/token và cache. |
+| **Request** | Who wants to do what, on which data, why, for how long? | View order summary on ticket T-57. |
+| **Policy decision** | Is it permitted and under what conditions? | `PERMIT_WITH_OBLIGATIONS`: status only, no phone. |
+| **Approval** | Does an authority accept this exception/scope? | Data owner approves separate contact-view action. |
+| **Provisioning** | Was the grant/role/technical right created matching the decision? | Attach JIT grant with scope and expiry. |
+| **Authorization at use** | When calling the API, is the subject still permitted this action? | Gateway checks tenant, assignment, policy. |
+| **Revocation** | Once need ends, is the permission genuinely disabled? | Revoke grant, sessions/tokens, and caches. |
 
-**Ticket đã approved không đồng nghĩa grant thực tế đã đúng**. Ngược lại, thấy role tồn tại trong IAM không chứng minh có quyết định hợp lệ. Cần so sánh **approved entitlements** với **effective entitlements** của application, database, IAM, token và service.
+**An approved ticket does not prove the actual grant is right.** Conversely, seeing a role in IAM does not prove a valid decision exists. Reconcile **approved entitlements** against **effective entitlements** across applications, databases, IAM, tokens, and services.
 
-**Authentication** xác nhận chủ thể là ai; **authorization** quyết định hành động nào được phép. MFA tăng độ tin cậy xác thực, nhưng **không thu nhỏ quyền quá rộng**.
+**Authentication** confirms who the subject is; **authorization** decides which actions are allowed. MFA strengthens authentication assurance, yet **does not shrink overly broad permissions**.
 
-## 3. Các nguyên tắc thiết kế access request
+## 3. Access request design principles
 
-1. **Least privilege:** chỉ quyền tối thiểu về asset, record, field và action.
-2. **Need-to-know:** không đưa nội dung nhạy cảm cho người không cần biết dù role có vẻ phù hợp.
-3. **Purpose limitation:** cấp quyền cho mục đích/tác vụ có thể kiểm chứng, không mục đích mơ hồ.
-4. **Default deny:** thiếu label, role, tenant hoặc approval bắt buộc thì không tự cho phép.
-5. **Just-in-time (JIT):** ưu tiên quyền kích hoạt lúc làm việc và tự hết hiệu lực khi xong.
-6. **Just-enough-access (JEA):** JIT không đủ nếu session vẫn có quyền admin trên toàn bộ database.
-7. **Separation of duties (SoD):** người yêu cầu quyền rủi ro cao không tự duyệt chính mình khi chính sách yêu cầu người phê duyệt độc lập.
-8. **Policy enforcement at use:** phê duyệt trước đó không thay việc kiểm tra quyền khi sử dụng.
-9. **Revalidation:** đổi role, task, record ownership, classification hoặc policy có thể làm grant cũ không còn hợp lệ.
-10. **Auditable but minimal:** ghi nhận decision/action/outcome, không sao chép raw PII hoặc secret vào ticket/log.
+1. **Least privilege:** minimal permissions across assets, records, fields, and actions.
+2. **Need-to-know:** never expose sensitive content to those who do not need it, even if their role sounds fitting.
+3. **Purpose limitation:** grant permissions for verifiable purposes/tasks, never vague ones.
+4. **Default deny:** if mandatory labels, roles, tenants, or approvals are missing, never auto-permit.
+5. **Just-in-time (JIT):** prefer permissions activated for work and auto-expiring upon completion.
+6. **Just-enough-access (JEA):** JIT is insufficient if the session still holds full database admin rights.
+7. **Separation of duties (SoD):** high-risk requesters never self-approve when policy requires independent approval.
+8. **Policy enforcement at use:** prior approval never replaces runtime permission checks.
+9. **Revalidation:** changes in roles, tasks, record ownership, classification, or policy can invalidate prior grants.
+10. **Auditable yet minimal:** record decisions/actions/outcomes without copying raw PII or secrets into tickets/logs.
 
-**Nguyên tắc giảm dữ liệu trước khi cấp quyền:** Nếu mục đích có thể hoàn thành bằng aggregate, projection, masked hint hoặc synthetic data, nên cấp khả năng ấy thay vì raw access. Việc cấp quyền cho dữ liệu thừa không được sửa bằng lời hứa “người dùng sẽ không mở cột nhạy cảm”.
+**Minimize data before granting permissions:** if the purpose can be met with aggregates, projections, masked hints, or synthetic data, grant that capability instead of raw access. Granting access to excess data cannot be excused by promising “the user won’t open the sensitive column.”
 
-## 4. Ma trận các loại yêu cầu và rủi ro
+## 4. Request type and risk matrix
 
-| Loại request | Ví dụ | Nguy cơ | Cơ chế tương ứng |
+| Request type | Example | Risk | Matching mechanism |
 | --- | --- | --- | --- |
-| Human read | Support xem đơn theo ticket. | Lộ PII chéo tenant hoặc ngoài phân công. | SSO, record-level authorization, DTO projection. |
-| Service-to-service | Job tổng hợp số đơn. | Workload có quyền SELECT quá rộng. | Scoped workload identity và consumer schema tối thiểu. |
-| Privileged/admin | DBA cần chẩn đoán sự cố. | Bypass data boundary, quyền destructive. | PAM/PIM, JIT, MFA khi cần, session audit. |
-| Vendor/external | Carrier lấy đơn giao của họ. | Chia sẻ quá nhiều field hoặc quá nhiều đơn. | Recipient registry, action-specific token, row filter. |
-| Bulk/export | Finance tải tập đối soát. | Tạo bản sao không thể thu hồi hoàn toàn. | Export approval, row/field allowlist, retention. |
-| Emergency/break-glass | Khôi phục khẩn cấp. | Bypass bị lạm dụng. | Giới hạn, cảnh báo, thời hạn ngắn, hậu kiểm. |
-| Standing role | Quyền lâu dài theo vị trí. | Privilege creep sau đổi nhiệm vụ. | Access review, recertification, role mining. |
+| Human read | Support views order on ticket. | Cross-tenant or out-of-assignment PII leaks. | SSO, record-level authorization, DTO projection. |
+| Service-to-service | Job aggregates order counts. | Workload holds overly broad `SELECT`. | Scoped workload identity and minimal consumer schema. |
+| Privileged/admin | DBA diagnoses an incident. | Bypassing data boundaries, destructive rights. | PAM/PIM, JIT, MFA when needed, session audit. |
+| Vendor/external | Carrier fetches assigned deliveries. | Sharing too many fields or too many orders. | Recipient registry, action-specific tokens, row filters. |
+| Bulk/export | Finance downloads reconciliation set. | Creating un-revocable copies. | Export approval, row/field allowlist, retention. |
+| Emergency/break-glass | Emergency recovery. | Abuse of bypasses. | Scoping, alerts, short duration, post-review. |
+| Standing role | Long-lived positional role. | Privilege creep after duty changes. | Access reviews, recertification, role mining. |
 
-Quyền `READ` không đồng nhất với `VIEW_MASKED`, `VIEW_RAW`, `EXPORT_BULK` hay `READ_BACKUP`. Một grant “đọc dữ liệu” thiếu định nghĩa dễ mở rộng âm thầm khi hệ thống bổ sung API hoặc cột.
+`READ` is not equivalent to `VIEW_MASKED`, `VIEW_RAW`, `EXPORT_BULK`, or `READ_BACKUP`. An ill-defined “read data” grant silently expands whenever the system adds APIs or columns.
 
-## 5. Danh sách thông tin tối thiểu trong một access request
+## 5. Minimum information in an access request
 
-Trước khi cho phép gửi request, form nên xác định:
+Before permitting submission, a form should capture:
 
-| Trường | Ý nghĩa | Đến từ đâu? |
+| Field | Meaning | Where it comes from |
 | --- | --- | --- |
-| `request_ref` | ID yêu cầu để audit và truy vết. | Server tạo. |
-| `requester_ref` | Người thực sự gửi. | Identity đã xác thực, không cho client tự sửa. |
-| `subject_ref` | Tài khoản/người/service được cấp quyền. | Directory/registry có kiểm chứng. |
-| `resource_ref` | Asset/schema/dataset hoặc API liên quan. | Data catalog được quản trị. |
-| `purpose_ref` | Ticket, incident, nhiệm vụ hoặc workflow. | Registry/ticket được xác minh. |
-| `action` | View summary, view raw, export, update, delete. | Enum có ngữ nghĩa, không wildcard tùy ý. |
-| `row_scope` | Record IDs, tenant, điều kiện theo nhiệm vụ. | Kiểm tra object ownership và assignment ở backend. |
-| `field_scope` | Trường cần hoặc masked hint. | Allowlist theo policy, không field bất kỳ. |
-| `environment` | Production/test/DR, account, vùng. | Hạ tầng đáng tin. |
-| `destination` | Portal, đối tác, project hoặc kênh sử dụng. | Recipient/destination registry. |
-| `requested_duration` | Thời gian hoặc sự kiện kết thúc quyền. | Người yêu cầu đề xuất, backend giới hạn theo risk. |
-| `justification` | Mô tả ngắn vì sao cần. | Người yêu cầu, không đính kèm raw customer data. |
+| `request_ref` | Request ID for audit and tracing. | Server-generated. |
+| `requester_ref` | Who actually submitted it. | Authenticated identity; clients cannot edit. |
+| `subject_ref` | Account/person/service receiving the grant. | Verified directory/registry. |
+| `resource_ref` | Asset/schema/dataset or API involved. | Governed data catalog. |
+| `purpose_ref` | Ticket, incident, task, or workflow. | Verified registry/ticket. |
+| `action` | View summary, view raw, export, update, delete. | Semantic enum, never arbitrary wildcards. |
+| `row_scope` | Record IDs, tenant, task conditions. | Verified object ownership and assignment in backend. |
+| `field_scope` | Required fields or masked hints. | Policy allowlist, never arbitrary fields. |
+| `environment` | Production/test/DR, account, region. | Trusted infrastructure. |
+| `destination` | Portal, partner, project, or usage channel. | Recipient/destination registry. |
+| `requested_duration` | Time window or ending event. | Proposed by requester, bounded by backend per risk. |
+| `justification` | Brief description of why needed. | Requester, without attaching raw customer data. |
 
-### JSON request minh họa
+### Illustrative JSON request
 
 ```json
 {
@@ -112,43 +112,43 @@ Trước khi cho phép gửi request, form nên xác định:
   },
   "requested_duration": "PT45M",
   "destination_ref": "support_portal",
-  "justification": "Xác minh trạng thái đơn trong ticket được phân công"
+  "justification": "Verify order status for assigned ticket"
 }
 ```
 
-`PT45M` chỉ là thời lượng ví dụ theo ISO 8601, không phải giá trị mặc định. `requester_ref`, tenant, role, classification, approval và policy version phải đến từ nguồn xác minh ở server. Không đặt nguyên địa chỉ/điện thoại khách vào justification để xin quyền; dùng record/ticket ID với quyền.
+`PT45M` is merely an ISO 8601 duration example, not a default value. `requester_ref`, tenant, role, classification, approval, and policy version must come from server-verified sources. Never put raw customer addresses/phone numbers into `justification` to request permissions; use authorized record/ticket IDs.
 
-## 6. Nguồn metadata đáng tin để quyết định cấp quyền
+## 6. Trusted metadata sources for grant decisions
 
-Một engine không nên phê duyệt dựa trên dữ liệu tự khai:
+An engine must not approve based on self-asserted data:
 
-| Tín hiệu | Nguồn đáng tin | Rủi ro nếu sai |
+| Signal | Trusted source | Risk if wrong |
 | --- | --- | --- |
-| Danh tính và role | IdP/identity governance. | Account giả, role đã bị thu hồi. |
-| Tenant và tổ chức | Backend tenant registry. | Cross-tenant access. |
-| Object owner/assignment | Hệ thống nghiệp vụ hiện hành. | Xem ticket/đơn không được phân công. |
-| Category/classification | Data inventory, label registry. | Field nhạy cảm bị coi như Public. |
-| Purpose/ticket | Nguồn ticket/incident và workflow được phê duyệt. | Client tự gửi `purpose=SECURITY` để vượt rule. |
-| Record lifecycle | Source service và retention/restriction registry. | Dữ liệu đã hạn chế/xóa lại được dùng. |
-| Destination/recipient | Registry partner, environment và channel. | Export sang host không được duyệt. |
-| Policy/approval version | Policy registry và approval store. | Dùng approval cũ cho scope mới. |
-| Session/device context | IAM/conditional access nếu áp dụng. | Phiên bị chiếm quyền hoặc thiếu bảo vệ cần thiết. |
+| Identity and role | IdP/identity governance. | Spoofed accounts, revoked roles. |
+| Tenant and organization | Backend tenant registry. | Cross-tenant access. |
+| Object owner/assignment | Live business system. | Viewing unassigned tickets/orders. |
+| Category/classification | Data inventory, label registry. | Sensitive fields treated as Public. |
+| Purpose/ticket | Approved ticket/incident and workflow source. | Client sends `purpose=SECURITY` to bypass rules. |
+| Record lifecycle | Source service and retention/restriction registry. | Restricted/deleted data reused. |
+| Destination/recipient | Partner, environment, and channel registry. | Exporting to unapproved hosts. |
+| Policy/approval version | Policy registry and approval store. | Reusing stale approvals for new scope. |
+| Session/device context | IAM/conditional access where applied. | Hijacked sessions or missing required protections. |
 
-Một request có thể **relevant với nghiệp vụ nhưng không được phép xử lý**, ví dụ Support cần đối chiếu khoản thanh toán nhưng không có thẩm quyền xem số tài khoản đầy đủ. Relevance không thay authorization hoặc các điều kiện xử lý riêng.
+A request may be **business-relevant yet unauthorized for processing**—for instance, Support needing to verify a payment yet lacking authority to view full account numbers. Relevance does not replace authorization or separate processing conditions.
 
-## 7. RBAC, ABAC, ReBAC, policy-as-code và PAM
+## 7. RBAC, ABAC, ReBAC, policy-as-code, and PAM
 
-| Mô hình | Vai trò trong access request | Ví dụ |
+| Model | Role in access requests | Example |
 | --- | --- | --- |
-| **RBAC** | Định nghĩa quyền nền của role. | `SUPPORT` được dùng action xem tóm tắt. |
-| **ABAC** | Xét thuộc tính subject/object/action/context. | Tenant, status, giờ, assignment, classification. |
-| **ReBAC** | Xét quan hệ giữa subject và record. | Nhân viên được phân công xử lý ticket cụ thể. |
-| **PBAC** | Áp policy tập trung, điều kiện và obligations. | Chỉ trả ba trường cho task cụ thể. |
-| **PAM/PIM** | Quản trị quyền đặc quyền, session và JIT. | DBA kích hoạt quyền theo incident. |
+| **RBAC** | Defines baseline role permissions. | `SUPPORT` can invoke summary view action. |
+| **ABAC** | Evaluates subject/object/action/context attributes. | Tenant, status, time, assignment, classification. |
+| **ReBAC** | Evaluates subject–record relationships. | Agent is assigned to handle a specific ticket. |
+| **PBAC** | Applies centralized policies, conditions, and obligations. | Return only three fields for a specific task. |
+| **PAM/PIM** | Governs privileged rights, sessions, and JIT. | DBA activates permissions tied to an incident. |
 
-Các mô hình **bổ sung chứ không loại trừ nhau**. Ví dụ một người có role `SUPPORT` vẫn cần đúng tenant, ticket assignment và field scope; một người có quyền PAM để restore không tự có quyền khai thác dữ liệu cá nhân trong snapshot.
+These models **complement rather than exclude each other**. For instance, a `SUPPORT` holder still needs matching tenant, ticket assignment, and field scope; someone with PAM restore rights does not automatically gain permission to exploit personal data inside snapshots.
 
-### Pseudocode ABAC theo nhiệm vụ
+### Task-scoped ABAC pseudocode
 
 ```text
 Permit VIEW_ORDER_SUMMARY when:
@@ -162,75 +162,75 @@ Permit VIEW_ORDER_SUMMARY when:
 Otherwise deny or require review
 ```
 
-Đây là ngữ nghĩa minh họa, không phải cú pháp trực tiếp cho XACML, Rego hay Cedar. Trong triển khai thật phải xử lý null, deny precedence, policy combining, version và lỗi truy xuất thuộc tính.
+This is illustrative semantics, not direct syntax for XACML, Rego, or Cedar. Real implementations must handle nulls, deny precedence, policy combining, versions, and attribute lookup failures.
 
-## 8. Cấp quyền theo tenant, record, field, action và thời gian
+## 8. Scoping permissions by tenant, record, field, action, and time
 
-| Lớp | Câu hỏi | Điểm thực thi |
+| Layer | Question | Enforcement point |
 | --- | --- | --- |
-| **Tenant** | Subject có thuộc đúng tổ chức/khách hàng? | Verified tenant context, row filter/RLS. |
-| **Record** | Có quyền đối với đơn/ticket cụ thể? | Owner/assignment/object ACL. |
-| **Field** | Cần status, phone, address, payment ref hay chỉ hint? | Query projection, DTO allowlist, mask ở server. |
-| **Action** | View, modify, export, approve, delete hay restore? | Action-specific permissions. |
-| **Time/context** | Ticket còn mở? Grant hết hạn? Role đổi? | JIT grant + kiểm tra ở mỗi request. |
-| **Destination** | Dữ liệu được gửi tới portal hay vendor nào? | Recipient-specific policy, export gateway. |
+| **Tenant** | Does subject belong to the exact org/customer? | Verified tenant context, row filters/RLS. |
+| **Record** | Authorized for this specific order/ticket? | Ownership/assignment/object ACLs. |
+| **Field** | Need status, phone, address, payment ref, or hint only? | Query projection, DTO allowlist, server-side masking. |
+| **Action** | View, modify, export, approve, delete, or restore? | Action-specific permissions. |
+| **Time/context** | Ticket open? Grant expired? Role changed? | JIT grants + per-request checks. |
+| **Destination** | Which portal or vendor receives the data? | Recipient-specific policies, export gateways. |
 
-**Masking ở frontend không đủ.** Nếu API trả raw phone rồi React dùng CSS che, người gọi vẫn đọc raw từ network. Nếu không cần field, nên **omit/projection** trước; nếu chỉ cần đối chiếu thì server trả masked hint theo quyền; nếu nghiệp vụ đòi giá trị đầy đủ, dùng action riêng có scope/approval thích hợp.
+**Frontend masking is insufficient.** If an API returns a raw phone number and React masks it with CSS, callers still read the raw value over the network. If a field is unneeded, **omit/project** it first; if only verification is needed, the server returns a masked hint per permission; if the task genuinely requires full values, use a separate action with matching scope/approval.
 
-Tenant isolation **không thay record authorization**: một support agent có thể thuộc tenant A nhưng không được xem tất cả đơn của tenant A nếu nhiệm vụ chỉ gắn với vài ticket.
+Tenant isolation **does not replace record authorization**: a support agent may belong to tenant A yet must not view all orders in tenant A if their task covers only specific tickets.
 
-## 9. Ma trận field–purpose–action cho ứng dụng bán hàng
+## 9. Field–purpose–action matrix for a commerce app
 
-| Người nhận/tác vụ | Trạng thái đơn | Điện thoại giao | Địa chỉ giao | Payment reference | Export bulk |
+| Recipient/task | Order status | Delivery phone | Delivery address | Payment reference | Bulk export |
 | --- | --- | --- | --- | --- | --- |
-| Khách sở hữu đơn | Cho xem đúng đơn | Chỉ khi cần theo quyền | Theo nhu cầu xác nhận đơn | Dạng hiển thị được duyệt | Không tự động |
-| Support xem ticket được giao | Cho xem | Omit hoặc masked hint | Omit/rút gọn | Omit | Không |
-| Support giải quyết giao thất lạc | Cho xem | Raw qua action riêng nếu thật sự cần | Đúng đơn, có kiểm soát | Không | Không |
-| Carrier đã duyệt | Thông tin cần cho giao | Dữ liệu cần liên hệ đúng đơn | Địa chỉ giao đúng đơn | Không | Chỉ manifest tối thiểu |
-| Finance đối soát | Trạng thái thanh toán phù hợp | Không | Không | Có thể cần theo kỳ | Chỉ scope và field được duyệt |
-| Analytics doanh thu | Aggregate | Không | Không | Không | Chỉ report aggregate |
-| SRE debug timeout | Mã lỗi/correlation ID | Không | Không | Không | Không raw dump |
+| Order-owning customer | Allowed for own order | Only when needed per permissions | Per order-confirmation need | Approved display form | Not automatic |
+| Support viewing assigned ticket | Allowed | Omit or masked hint | Omit/abbreviated | Omit | No |
+| Support resolving lost delivery | Allowed | Raw via separate action if genuinely needed | Exact order, controlled | No | No |
+| Approved carrier | Delivery-needed info | Contact needed for assigned order | Delivery address for assigned order | No | Minimal manifest only |
+| Finance reconciliation | Matching payment status | No | No | Needed per period | Approved scope and fields only |
+| Revenue analytics | Aggregates | No | No | No | Aggregate reports only |
+| SRE debugging timeouts | Error codes/correlation IDs | No | No | No | No raw dumps |
 
-**Bảng là thiết kế tham khảo theo purpose, không tự cấp quyền.** Mọi hàng vẫn cần xét danh tính, hợp đồng/điều kiện xử lý, tenant, record và thời gian. Việc một người được xem `contact_hint` không suy ra họ có quyền `VIEW_FULL_CONTACT`.
+**This table is a purpose-driven reference design, not an automatic grant.** Every row still requires evaluating identity, contracts/processing conditions, tenant, record, and time. Permission to see `contact_hint` does not imply `VIEW_FULL_CONTACT`.
 
-## 10. Đánh giá rủi ro trước phê duyệt
+## 10. Pre-approval risk assessment
 
-| Yếu tố | Mức hạn chế hơn | Cần xét rủi ro tăng |
+| Factor | More restrictive case | Elevated risk requiring scrutiny |
 | --- | --- | --- |
-| Dữ liệu | View tóm tắt đã giảm dữ liệu. | Raw PII/financial/secret. |
-| Tập bản ghi | Một record liên quan ticket. | Bulk/multi-tenant/cross-environment. |
-| Hành động | Read-only theo task. | Export, delete, edit sensitive, restore. |
-| Thời hạn | Grant ngắn, tự expire. | Standing quyền rộng không review. |
-| Người nhận | Nhân viên có assignment. | Vendor, account dùng chung hoặc không rõ danh tính. |
-| Môi trường | Ứng dụng production có PEP. | Laptop, staging clone, unknown SaaS. |
-| Kiểm soát | MFA/JIT/audit và revoke rõ. | Token bearer dài hạn, bypass, không audit. |
+| Data | Minimized summary view. | Raw PII/financial/secrets. |
+| Record set | One ticket-linked record. | Bulk/multi-tenant/cross-environment. |
+| Action | Read-only per task. | Export, delete, sensitive edits, restore. |
+| Duration | Short grant, auto-expires. | Broad standing rights without review. |
+| Recipient | Assigned employee. | Vendor, shared accounts, or unclear identities. |
+| Environment | Production app with PEPs. | Laptops, staging clones, unknown SaaS. |
+| Controls | MFA/JIT/audit and clear revocation. | Long-lived bearer tokens, bypasses, no audits. |
 
-Một **risk score** có thể quyết định mức review nhưng không được phủ quyết các điều kiện bắt buộc như tenant isolation, quyền hợp lệ hay cấm raw secret export. Ngược lại, tác vụ rủi ro thấp nhưng không có mục đích vẫn không nên được cấp.
+A **risk score** can determine review depth, yet must never override mandatory conditions like tenant isolation, valid authorization, or prohibiting raw secret exports. Conversely, a low-risk task without a valid purpose should still not be granted.
 
-### Ai phê duyệt?
+### Who approves?
 
-- Người quản lý/tác vụ xác nhận **nhu cầu**.
-- Data owner xác nhận **dữ liệu và phạm vi**.
-- Security/Privacy/Compliance tham gia theo **tác động và nghĩa vụ**.
-- Approver được ủy quyền quyết định **đúng action, version, thời hạn**.
-- Provisioning service **không tự thêm quyền** ngoài decision.
+- Managers/task owners confirm **need**.
+- Data owners confirm **data and scope**.
+- Security/Privacy/Compliance participate per **impact and obligations**.
+- Authorized approvers decide **exact action, version, and duration**.
+- Provisioning services **never add permissions** beyond the decision.
 
-Với request rủi ro cao cần **separation of duties**: requester không tự tạo, tự duyệt rồi tự cấp quyền cho chính mình khi policy yêu cầu phê duyệt độc lập.
+High-risk requests require **separation of duties**: requesters must not create, approve, and provision grants for themselves when policy requires independent approval.
 
 ## 11. Request–Decision–Grant–Session–Revoke
 
-| Thực thể | Dữ liệu chính | Vì sao tách? |
+| Entity | Core data | Why keep separate? |
 | --- | --- | --- |
-| **AccessRequest** | Requester, subject, purpose, scope, duration. | Thể hiện đề xuất ban đầu. |
-| **AccessDecision** | Effect, policy version, approver, obligations. | Quyết định chỉ đúng với request/version cụ thể. |
-| **AccessGrant** | Action/record/field/tenant scope và expiry. | Quyền được provision có thể khác trạng thái request. |
-| **AccessSession** | Thời điểm kích hoạt, factor và điều kiện JIT. | Phiên có thể hết hạn/thu hồi trước grant. |
-| **UsageAudit** | Action/asset ref/decision ref/outcome. | Bằng chứng quyền đã dùng, không raw payload. |
-| **Revocation** | Reason, time, status của IAM/token/cache. | Phải xác minh quyền thực tế không còn. |
+| **AccessRequest** | Requester, subject, purpose, scope, duration. | Represents the initial proposal. |
+| **AccessDecision** | Effect, policy version, approver, obligations. | Decision holds only for that exact request/version. |
+| **AccessGrant** | Action/record/field/tenant scope and expiry. | Provisioned rights can diverge from request state. |
+| **AccessSession** | Activation time, factors, and JIT conditions. | Sessions can expire/revoke before grants. |
+| **UsageAudit** | Action/asset ref/decision ref/outcome. | Evidence of actual use, without raw payloads. |
+| **Revocation** | Reason, timestamp, IAM/token/cache status. | Must verify actual permissions are gone. |
 
-Các thực thể này có **retention riêng**. Không giữ toàn bộ dữ liệu khách trong request ticket để “chứng minh nhu cầu”. Cũng không đồng nhất `APPROVED` với `ACTIVE`: cần provision và verify.
+Each entity has its own **retention**. Never keep full customer data inside request tickets to “prove need.” Nor equate `APPROVED` with `ACTIVE`: provision and verify.
 
-### Sơ đồ kiến trúc
+### Architecture diagram
 
 ```mermaid
 flowchart LR
@@ -250,75 +250,75 @@ flowchart LR
     REC --> PROV
 ```
 
-Các nhánh `DENY` hoặc `INDETERMINATE` không được đi tới provisioning. Với `REQUIRE_REVIEW` phải có quyết định hợp lệ từ người có thẩm quyền, không chỉ sự hiện diện của một ticket.
+`DENY` or `INDETERMINATE` branches must never proceed to provisioning. `REQUIRE_REVIEW` demands a valid decision from an authorized approver—not merely the existence of a ticket.
 
-## 12. Workflow phê duyệt và state machine
+## 12. Approval workflow and state machine
 
 ```mermaid
 flowchart TD
     A["Request received"] --> B["Verify subject, asset, purpose and scope"]
-    B --> C{"Trusted metadata đủ?"}
-    C -- "Không" --> D["DENY / REQUIRE_REVIEW"]
-    C -- "Có" --> E["Least-data alternative + risk assessment"]
+    B --> C{"Trusted metadata sufficient?"}
+    C -- "No" --> D["DENY / REQUIRE_REVIEW"]
+    C -- "Yes" --> E["Least-data alternative + risk assessment"]
     E --> F{"Policy decision"}
     F -- "DENY" --> G["Denied + minimal reason"]
     F -- "Review" --> H["Authorized approvers"]
     H --> I{"Approved exact scope/version?"}
-    I -- "Không" --> G
-    I -- "Có" --> J["Provision scoped grant / JIT"]
+    I -- "No" --> G
+    I -- "Yes" --> J["Provision scoped grant / JIT"]
     F -- "Permit" --> J
     J --> K["Verify effective permission"]
     K --> L["PEP enforce at every action"]
     L --> M["Audit + monitor + reassess"]
     M --> N{"Expired / ticket closed / role changed?"}
-    N -- "Có" --> O["Revoke session, token, grant + verify"]
-    N -- "Không" --> L
+    N -- "Yes" --> O["Revoke session, token, grant + verify"]
+    N -- "No" --> L
 ```
 
-Request/grant nên có **state machines riêng**. Một mô hình tổng quan:
+Requests and grants should have **separate state machines**. A general model:
 
 - `REQUESTED` → `VALIDATING` → `DENIED` / `NEEDS_REVIEW` / `APPROVED`.
-- `APPROVED` → `PROVISIONING` → `ACTIVE` hoặc `FAILED`.
-- `ACTIVE` → `EXPIRED` / `REVOKED` / `SUSPENDED` theo context.
-- `SUSPENDED` chỉ trở lại `ACTIVE` sau khi tái xác minh nếu policy cho phép.
-- `FAILED` phải **fail securely**, không cấp quyền rộng để bỏ qua lỗi.
-- Tất cả transition phải có identity, timestamp, expected version và rule đã được kiểm chứng.
+- `APPROVED` → `PROVISIONING` → `ACTIVE` or `FAILED`.
+- `ACTIVE` → `EXPIRED` / `REVOKED` / `SUSPENDED` per context.
+- `SUSPENDED` returns to `ACTIVE` only after re-verification if policy permits.
+- `FAILED` must **fail securely**, never granting broad permissions to bypass errors.
+- Every transition requires identity, timestamp, expected version, and verified rules.
 
-**Có thể approve nhưng không provision** nếu obligation không thực thi được; không được báo thành công chỉ vì trạng thái ticket APPROVED.
+**An approval may not be provisioned** if obligations cannot be enforced; never report success solely because a ticket reached `APPROVED`.
 
-## 13. Ràng buộc approval với version và chống TOCTOU
+## 13. Binding approvals to versions and preventing TOCTOU
 
-**Time-of-check to time-of-use (TOCTOU)** xảy ra khi trạng thái dùng để phê duyệt không còn đúng tại lúc dùng grant.
+**Time-of-check to time-of-use (TOCTOU)** occurs when the state used for approval no longer holds when the grant is exercised.
 
-Ví dụ:
+Example:
 
-1. Reviewer duyệt `VIEW_ORDER_SUMMARY` cho một ticket đang mở.
-2. Ticket bị chuyển cho nhân viên khác; record thêm attachment nhạy cảm.
-3. Grant cũ chưa bị thu hồi và API trả nguyên `OrderEntity`.
-4. Người không còn nhiệm vụ vẫn xem nội dung mới ngoài phạm vi.
+1. A reviewer approves `VIEW_ORDER_SUMMARY` for an open ticket.
+2. The ticket transfers to another agent; sensitive attachments are added to the record.
+3. The old grant remains unrevoked and the API returns the full `OrderEntity`.
+4. Someone no longer on the task views new out-of-scope contents.
 
-Cách hạn chế:
+Mitigations:
 
-- Approval gắn `request_id + request_version`; sửa scope phải xin quyết định mới.
-- Lưu `asset_id`, tenant/record scope, action và field allowlist, không dùng wildcard không giới hạn.
-- Gắn `policy_version` và label/classification version cần thiết.
-- Kiểm tra `assignment`, ticket state, restriction/hold tại thời điểm sử dụng.
-- Field mới **deny by default** thay vì tự xuất hiện khi serializer mở rộng.
-- Phát sự kiện thu hồi/đánh giá lại khi owner, role, nhiệm vụ, policy, nguồn hoặc nhãn đổi.
-- Với privileged action không thể đảo ngược, kiểm tra expected record/version **ngay trước commit**.
-- Cache decision có TTL ngắn phù hợp, key theo subject, tenant, object, action, purpose, version; không dùng cache chung vượt scope.
+- Bind approvals to `request_id + request_version`; scope edits require a new decision.
+- Store `asset_id`, tenant/record scope, actions, and field allowlists; disallow unbounded wildcards.
+- Bind `policy_version` and required label/classification versions.
+- Re-check `assignment`, ticket state, and restrictions/holds at use time.
+- **Deny new fields by default** instead of letting them appear when serializers expand.
+- Emit revocation/re-evaluation events when owners, roles, tasks, policies, sources, or labels change.
+- For irreversible privileged actions, verify expected records/versions **right before commit**.
+- Cache decisions with appropriately short TTLs keyed on subject, tenant, object, action, purpose, and version; avoid shared cross-scope caches.
 
-Đối với tài nguyên thay đổi thường xuyên, **không phải lúc nào cũng khóa version nội dung cố định**. Một quyền xem status hiện tại có thể hợp lệ qua nhiều version, nhưng phải **re-evaluate ranh giới quyền và danh sách field được phép** khi dữ liệu đổi.
+For frequently changing resources, **do not always lock a static content version**. Reading current status can remain valid across versions while **re-evaluating permission boundaries and allowed fields** whenever data changes.
 
-## 14. Just-in-time và Just-enough-access
+## 14. Just-in-time and Just-enough-access
 
-- **JIT:** chỉ kích hoạt grant cho một thời gian hoặc tác vụ ngắn.
-- **JEA:** chỉ cấp action và dữ liệu đủ cho nhiệm vụ, ngay cả trong phiên JIT.
-- **PAM/PIM:** quản lý đường truy cập đặc quyền, có thể ghi nhận approval, session, elevation và revoke.
+- **JIT:** activates grants only for a short time or task.
+- **JEA:** grants only actions and data sufficient for the task, even inside a JIT session.
+- **PAM/PIM:** manages privileged access paths, recording approvals, sessions, elevations, and revocations.
 
-Một SRE điều tra kết nối database chậm **không mặc nhiên cần full customer rows**. Trình tự tốt là: metric → trace đã giảm dữ liệu → diagnostic view → yêu cầu đặc quyền đúng incident nếu thực sự cần.
+An SRE investigating slow database queries **does not automatically need full customer rows**. A better progression is: metrics → data-minimized traces → diagnostic views → incident-scoped privileged requests if genuinely required.
 
-### Ví dụ grant tạm, chỉ cho summary
+### Example temporary grant, summary only
 
 ```yaml
 grant_id: grant_demo_084
@@ -344,15 +344,15 @@ revoke_on:
 policy_version: 8
 ```
 
-Đây là **metadata minh họa**, chưa đủ để làm entitlement thật. Trong sản phẩm, grant do server phát hành và kiểm chứng, không để requester gửi YAML tùy ý rồi được cấp quyền.
+This is **illustrative metadata**, insufficient as an actual entitlement. In production, grants are issued and verified by the server—never let requesters submit arbitrary YAML and receive permissions.
 
-### Không đánh đổi availability vô lý
+### Do not trade away availability unreasonably
 
-JIT cần có workflow nhanh trong tình huống được dự đoán, fallback an toàn khi approver vắng và đường break-glass được kiểm soát. “Mọi request đều chờ 3 người duyệt thủ công” có thể làm đình trệ vận hành; hãy phân loại request theo rủi ro và tự động hóa **các quyết định đã có policy rõ ràng**.
+JIT needs fast workflows for predictable situations, safe fallbacks when approvers are absent, and controlled break-glass paths. Making “every request wait on 3 manual approvers” stalls operations; classify requests by risk and automate **decisions governed by explicit policies**.
 
-## 15. Policy-as-code: dữ liệu tối thiểu là nghĩa vụ bắt buộc
+## 15. Policy-as-code: minimal data is a mandatory obligation
 
-Ví dụ YAML sau là **DSL minh họa**, không phải cú pháp của một engine cụ thể.
+The following YAML is an **illustrative DSL**, not the syntax of a specific engine.
 
 ```yaml
 policy_id: data_access_request
@@ -419,27 +419,27 @@ rules:
     effect: DENY
 ```
 
-Một engine thật phải định nghĩa semantics của `require`, thứ tự rule, deny precedence, scope, lỗi thiếu thuộc tính và obligations. **Obligation không được thực thi nghĩa là không được phục vụ raw data**. Policy không được tin `approved=true`, `purpose=SECURITY` hoặc `classification=PUBLIC` do HTTP client tự khai.
+A real engine must define semantics for `require`, rule ordering, deny precedence, scopes, missing-attribute errors, and obligations. **Unenforceable obligations mean raw data must not be served**. Policies must never trust `approved=true`, `purpose=SECURITY`, or `classification=PUBLIC` self-asserted by HTTP clients.
 
-**Quan trọng:** Policy chỉ quyết định dữ liệu **có thể được truy cập theo yêu cầu**; nghĩa vụ pháp lý/hợp đồng và tính cần thiết của xử lý phải được đánh giá độc lập khi áp dụng.
+**Important:** Policies decide only whether data **may be accessed as requested**; legal/contractual obligations and processing necessity must be evaluated independently where applicable.
 
-## 16. PDP/PIP/PAP/PEP và hai tầng quyền
+## 16. PDP/PIP/PAP/PEP and two layers of permissions
 
-Một mô hình triển khai có thể tách:
+An implementation model can separate:
 
-- **Policy Administration Point (PAP):** định nghĩa/review policy, nguồn sự thật về phiên bản.
-- **Policy Information Point (PIP):** danh tính, record owner, label, purpose, tình trạng ticket và dữ liệu khác được xác minh.
-- **Policy Decision Point (PDP):** cho phép, từ chối hoặc yêu cầu review và obligations.
-- **Policy Enforcement Point (PEP):** API, DB, export, object gateway thực thi quyết định.
+- **Policy Administration Point (PAP):** defines/reviews policies; source of truth for versions.
+- **Policy Information Point (PIP):** verified identities, record owners, labels, purposes, ticket states, and other attributes.
+- **Policy Decision Point (PDP):** grants, denies, or requires reviews and obligations.
+- **Policy Enforcement Point (PEP):** APIs, DBs, exports, object gateways enforcing decisions.
 
-**Hai tầng kiểm soát phải nhất quán**:
+**Both control layers must align**:
 
-1. **Quyền tạo grant:** requester có thể xin và được duyệt scope nào?
-2. **Quyền sử dụng grant:** một request cụ thể tại runtime có đạt scope và điều kiện hiện hành?
+1. **Permission to create grants:** which scope can a requester ask for and get approved?
+2. **Permission to use grants:** does a specific runtime request satisfy current scope and conditions?
 
-Nếu review cho quyền xem tóm tắt nhưng API có endpoint `GET /orders/{id}/full` kiểm tra mỗi role `SUPPORT`, đó là **authorization bypass**. Grant không thể được áp dụng chỉ trên UI nút bấm.
+If a review approves viewing summaries while an API exposes `GET /orders/{id}/full` checking only the `SUPPORT` role, that is an **authorization bypass**. Grants cannot be enforced solely via UI buttons.
 
-### Quyết định policy có cấu trúc
+### Structured policy decision
 
 ```json
 {
@@ -454,17 +454,17 @@ Nếu review cho quyền xem tóm tắt nhưng API có endpoint `GET /orders/{id
 }
 ```
 
-Contract engine thật phải định nghĩa ngữ nghĩa của `allowed_fields` và `denied_fields` không mâu thuẫn, đồng thời tránh việc client giả policy decision. Decision được truyền theo kênh server tin cậy hoặc tái đánh giá tại PEP.
+Real engine contracts must ensure `allowed_fields` and `denied_fields` semantics never conflict, and prevent clients from spoofing policy decisions. Decisions travel over trusted server channels or are re-evaluated at the PEP.
 
-## 17. API/Spring Boot: authorize trước khi map DTO
+## 17. API/Spring Boot: authorize before mapping DTOs
 
-Ví dụ **pseudocode Java** minh họa luồng; không phải controller production hoàn chỉnh.
+Illustrative **Java pseudocode** showing flow; not a complete production controller.
 
 ```java
 SupportOrderView getOrderSummary(
         AuthenticatedActor actor, String orderId) {
 
-    // Metadata phuc vu authorize khong phai raw customer record.
+    // Metadata for authorization is not the raw customer record.
     OrderMetadata metadata =
         orderRepository.findMetadataForAuthorization(orderId);
 
@@ -489,7 +489,7 @@ SupportOrderView getOrderSummary(
         throw new AccessDeniedException("Not permitted");
     }
 
-    // Query theo allowlist; KHONG serialize OrderEntity day du.
+    // Query by allowlist; DO NOT serialize full OrderEntity.
     SupportOrderView view = orderRepository.getApprovedProjection(
         metadata.recordId(),
         actor.verifiedTenant(),
@@ -505,17 +505,17 @@ SupportOrderView getOrderSummary(
 }
 ```
 
-Các điểm cần bổ sung khi triển khai thật:
+Details to add in real implementations:
 
-- `findMetadataForAuthorization` cũng cần tránh làm lộ **sự tồn tại của record khác tenant**.
-- `approvedFields()` đến từ policy và danh sách cột server biết trước; **không ghép SQL trực tiếp từ input client**.
-- Record/assignment/label có thể đổi giữa check và query; cần transaction, version guard hoặc thiết kế chống TOCTOU.
-- Object/tenant authorization phải có ở từng endpoint, kể cả batch/GraphQL/download.
-- Lỗi PDP, mapper hay masking phải **deny/review**, không fallback trả nguyên entity.
-- Không log `metadata`, `view` hoặc raw exception body khi không cần.
-- Nếu người dùng có quyền xem status, hệ thống có thể query **trực tiếp các cột summary**, thay vì đọc raw rồi che.
+- `findMetadataForAuthorization` must also avoid disclosing **existence of cross-tenant records**.
+- `approvedFields()` comes from policies and server-known column lists; **never concatenate SQL directly from client input**.
+- Records/assignments/labels can change between checking and querying; use transactions, version guards, or anti-TOCTOU designs.
+- Object/tenant authorization must exist on every endpoint, including batches/GraphQL/downloads.
+- PDP, mapper, or masking errors must **deny/review**, never falling back to returning the full entity.
+- Do not log `metadata`, `view`, or raw exception bodies unnecessarily.
+- When users are allowed to view status, the system can query **summary columns directly** instead of reading raw data and masking.
 
-### API không nên thiết kế nút bypass
+### APIs must not design bypass switches
 
 ```text
 GET /orders/ord_demo_28?unmask=true
@@ -530,14 +530,14 @@ Correct concept:
   return only necessary contact data
 ```
 
-Tham số `unmask=true` không tạo quyền. Cần một **action riêng** với điều kiện phù hợp, bảo đảm request không thể mở rộng bằng cách sửa URL.
+A `unmask=true` parameter does not grant permission. A **separate action** with matching conditions is needed so requests cannot escalate merely by editing URLs.
 
-## 18. SQL và database: row-level + column-level
+## 18. SQL and databases: row-level + column-level
 
-Database view giúp hạn chế trường, RLS có thể bổ trợ hạn chế row. Tuy nhiên **không tự biến database view thành authorization hoàn chỉnh**.
+Database views help restrict fields, and RLS can reinforce row restrictions. However, **never treat database views as complete authorization**.
 
 ```sql
--- Ví dụ projection; service phải kiểm tra action và record scope.
+-- Example projection; service must check action and record scope.
 CREATE VIEW support_order_summary AS
 SELECT
     id AS order_id,
@@ -546,142 +546,142 @@ SELECT
     expected_delivery_date
 FROM orders;
 
--- Query có tenant được server xác minh.
+-- Query with server-verified tenant.
 SELECT order_id, status, expected_delivery_date
 FROM support_order_summary
 WHERE tenant_id = :verified_tenant
   AND order_id = :authorized_order_id;
 ```
 
-**Thiếu gì?** Cần xác minh `authorized_order_id` thực sự thuộc ticket/assignment của caller; chỉ filter tenant chưa đủ. Nếu DB hỗ trợ RLS, cần kiểm tra session context không thể bị giả, owner/bypass roles, policy cho export và batch queries; không tin một biến `current_tenant` do ứng dụng client tự kiểm soát.
+**What is missing?** You still need to confirm `authorized_order_id` actually belongs to the caller’s assigned ticket; tenant filtering alone is insufficient. If the DB uses RLS, ensure session context cannot be spoofed, check owner/bypass roles, policies for exports and batch queries, and never trust a `current_tenant` variable controlled by client apps.
 
-### Những ngộ nhận về quyền database
+### Misconceptions about database permissions
 
-- `SELECT` trên bảng nguồn có thể cho xem nhiều hơn một API projection.
-- Dynamic database masking không thay **record permission**; role cao có thể bypass mask tùy sản phẩm.
-- `SELECT *` trong procedure/view mới có thể đưa cột nhạy cảm vào response mà reviewer chưa biết.
-- Một grant DB được xóa vẫn có thể còn **session, connection pool, cached credentials hoặc file dump**; phải xác minh hiệu lực thu hồi.
-- Quyền `CREATE SNAPSHOT` hoặc `BACKUP` có thể tạo bản sao raw data, phải xét riêng quyền đọc API.
+- `SELECT` on a source table can expose more than an API projection.
+- Dynamic database masking does not replace **record permissions**; privileged roles may bypass masking depending on the product.
+- `SELECT *` inside a new procedure/view can slip sensitive columns into responses unnoticed by reviewers.
+- A dropped DB grant may still leave **active sessions, connection pools, cached credentials, or dump files**; verify revocation takes effect.
+- `CREATE SNAPSHOT` or `BACKUP` rights can create raw copies and must be governed separately from API reads.
 
-## 19. Privileged access: DBA, cloud admin và break-glass
+## 19. Privileged access: DBA, cloud admin, and break-glass
 
-Đặc quyền có thể cho phép vượt qua những ranh giới mà business role không thể vượt. Ví dụ cloud admin có thể đọc object backup, DBA có thể chạy query toàn bảng, operator có thể restore snapshot vào môi trường test. Vì vậy cần quản trị hành động cụ thể.
+Privileged rights can cross boundaries inaccessible to business roles. For example, cloud admins can read backup objects, DBAs can query entire tables, and operators can restore snapshots into test environments. Thus specific actions must be governed.
 
-| Mục đích | Scope đề xuất | Không suy ra |
+| Purpose | Recommended scope | Must not imply |
 | --- | --- | --- |
-| Khắc phục index chậm | Metric và explain plan đã giảm dữ liệu; JIT diagnostic role nếu cần. | Quyền dump customer data. |
-| Thay cấu hình database | Action thay config đúng cluster và thời gian. | Quyền xem raw rows. |
-| Restore DR | Backup/restore đúng recovery domain cô lập. | Quyền dùng backup làm test fixture. |
-| Điều tra sự cố bảo mật | Log và bản ghi thuộc incident scope theo thẩm quyền. | Quyền export mọi log hoặc mọi khách. |
-| Emergency break-glass | Scope khẩn cấp, MFA/cảnh báo/hậu kiểm và TTL. | Quyền vĩnh viễn hoặc hạ classification. |
+| Fix slow indexes | Data-minimized metrics and explain plans; JIT diagnostic role if needed. | Permission to dump customer data. |
+| Update database config | Config-change action for exact cluster and time window. | Permission to view raw rows. |
+| DR restore | Backup/restore inside isolated recovery domain. | Permission to use backups as test fixtures. |
+| Security incident investigation | Logs and records in incident scope under authority. | Permission to export all logs or all customers. |
+| Emergency break-glass | Emergency scope, MFA/alerts/post-review, and TTL. | Permanent permissions or classification downgrades. |
 
-**Break-glass** là exception có căn cứ và accountability, không phải checkbox do requester tự bật. Khi dùng khẩn cấp cần ghi rõ ai, lý do, thời điểm, asset/action và kết quả, nhưng audit **không sao chép payload nhạy cảm**.
+**Break-glass** is a justified, accountable exception—never a checkbox toggled by the requester. Emergency uses must record who, reason, timestamp, asset/action, and outcome, while audits **never copy sensitive payloads**.
 
-## 20. Quyền export và chia sẻ là access request khác view
+## 20. Export and sharing permissions are different requests from viewing
 
-Một người có thể được xem đơn trong ứng dụng nhưng không được tải CSV hàng nghìn khách. Khi request cần `EXPORT` hoặc `SHARE`:
+Someone allowed to view orders in the app is not permitted to download a CSV of thousands of customers. When a request involves `EXPORT` or `SHARE`:
 
-- Phân biệt `VIEW_ONE`, `EXPORT_SUBSET`, `EXPORT_RAW`, `SHARE_EXTERNAL`.
-- Xác định **row scope và field allowlist**, recipient và destination đã duyệt.
-- Ưu tiên **aggregate/projection** thay raw data.
-- Tạo private artifact, kiểm tra schema/content/hidden metadata trước khi cho tải.
-- Với PDF/DOCX/XLSX, kiểm tra text layer, comments, hidden sheet, tracked changes, file nhúng và metadata.
-- Với CSV, xử lý escaping và nguy cơ **formula injection** theo ứng dụng spreadsheet đích.
-- Cấp grant tải **đúng artifact/version**, TTL và receiver scope.
-- Phân biệt link expiry, grant revoke và artifact deletion; file bên nhận đã tải có thể còn.
-- Ghi lineage, owner, retention, backup/object version và quy trình xóa.
+- Distinguish `VIEW_ONE`, `EXPORT_SUBSET`, `EXPORT_RAW`, `SHARE_EXTERNAL`.
+- Define **row scope and field allowlists**, approved recipients, and destinations.
+- Prefer **aggregates/projections** over raw data.
+- Build private artifacts, inspecting schemas/content/hidden metadata before release.
+- For PDF/DOCX/XLSX, inspect text layers, comments, hidden sheets, tracked changes, embedded files, and metadata.
+- For CSVs, handle escaping and **formula injection** risks for target spreadsheet apps.
+- Issue download grants bound to the **exact artifact/version**, TTL, and receiver scope.
+- Distinguish link expiry, grant revocation, and artifact deletion; recipient-downloaded files can persist.
+- Record lineage, owners, retention, backup/object versions, and deletion workflows.
 
-**Một share link không phải quyền export có thể kiểm chứng chỉ vì URL khó đoán.** Bearer/presigned URL có thể bị chuyển tiếp hoặc log; nếu cần revoke theo người nhận, cân nhắc **authenticated download gateway** kiểm tra grant tại mỗi request.
+**A share link is not verifiable export authorization simply because its URL is hard to guess.** Bearer/presigned URLs can be forwarded or logged; when per-recipient revocation is required, consider an **authenticated download gateway** checking grants on every request.
 
-## 21. Service accounts, workload identity và quyền máy với máy
+## 21. Service accounts, workload identities, and machine-to-machine permissions
 
-Service account không có nhân sự trực tiếp đăng nhập nhưng vẫn cần **access request và ownership**:
+Service accounts lack interactive human logins yet still require **access requests and ownership**:
 
-| Thuộc tính | Cần xác định |
+| Attribute | Must define |
 | --- | --- |
-| Service owner | Nhóm chịu trách nhiệm, danh tính workload. |
-| Workload purpose | API, topic, dataset, job cụ thể. |
-| Environment | Production hoặc non-production, project/account. |
-| Resource/action | Read/subscribe/publish/write theo tối thiểu. |
-| Credentials | Ưu tiên workload identity/credential ngắn hạn thay static secret phổ biến. |
-| Rotation/revocation | Thay đổi khi deploy, thay owner, ngừng consumer hoặc incident. |
-| Scope drift | Khi schema/topic thêm field/record, consumer có được tăng quyền không? |
-| Monitoring | Các hành động bất thường so với purpose đã định. |
+| Service owner | Accountable team, workload identity. |
+| Workload purpose | Specific API, topic, dataset, or job. |
+| Environment | Production or non-production, project/account. |
+| Resource/action | Minimal read/subscribe/publish/write. |
+| Credentials | Prefer workload identities/short-lived credentials over widespread static secrets. |
+| Rotation/revocation | Rotate/revoke on deploy, owner change, consumer retirement, or incident. |
+| Scope drift | When schemas/topics add fields/records, do consumer rights expand? |
+| Monitoring | Actions anomalous relative to stated purpose. |
 
-Một job đếm số đơn theo ngày **không cần toàn bộ raw customer data** chỉ vì được chạy “nội bộ”. Service nên nhận aggregate hoặc event schema tối thiểu.
+A job counting daily orders **does not need all raw customer data** merely because it runs “internally.” Services should consume aggregates or minimal event schemas.
 
-**Không dùng một shared admin credential** cho mọi job và môi trường. Việc account có quyền cao vì “automation cần chạy trơn tru” tạo khả năng sao chép production sang staging hoặc vendor không kiểm soát.
+**Never use one shared admin credential** across all jobs and environments. Granting broad privileges so “automation runs smoothly” enables uncontrolled production-to-staging or vendor copying.
 
-## 22. Revocation: dừng quyền mới và xác minh quyền thực tế
+## 22. Revocation: stopping new access and verifying actual permissions
 
-Thu hồi không chỉ là đổi `grant.status=REVOKED` trong database nghiệp vụ. Quyền có thể tồn tại ở:
+Revocation is more than setting `grant.status=REVOKED` in a business database. Permissions can linger in:
 
-- Access token/session còn hạn hoặc cache authorization.
-- Role membership trong IdP, database hoặc cloud IAM chưa đồng bộ.
-- Connection pool đang giữ session cũ.
-- Presigned URL/capability link còn được storage chấp nhận.
-- File export đã tải hoặc các bản copy bên nhận.
-- Local cache, search index, offline device.
-- Backup/DR snapshot chứa bản copy của dữ liệu nhưng không phản ánh quyền mới.
+- Unexpired access tokens/sessions or authorization caches.
+- Unsynced role memberships in IdPs, databases, or cloud IAM.
+- Connection pools retaining old sessions.
+- Presigned URLs/capability links still accepted by storage.
+- Downloaded export files or recipient copies.
+- Local caches, search indexes, offline devices.
+- Backup/DR snapshots holding data copies oblivious to new revocations.
 
-### Quy trình revoke
+### Revocation workflow
 
-1. Ghi trigger: expiry, ticket closed, role change, assignment removed, incident, owner revoke.
-2. Đánh dấu grant không còn hiệu lực tại **authoritative store**.
-3. Vô hiệu hóa session/token hoặc hạn chế các hành động mới theo kiến trúc.
-4. Thu hồi IAM/DB permission hoặc session liên quan.
-5. Invalidate policy cache, gateway cache và các đường tải đang kiểm soát.
-6. Với export, revoke share link và xử lý artifact lifecycle **riêng**.
-7. Đối chiếu effective permissions và trạng thái hệ thống, xử lý retry nếu partial.
-8. Ghi bằng chứng tối thiểu và nơi còn giới hạn thực tế.
+1. Record trigger: expiry, ticket closed, role change, assignment removed, incident, owner revocation.
+2. Mark the grant invalid in the **authoritative store**.
+3. Invalidate sessions/tokens or block new actions per architecture.
+4. Revoke related IAM/DB permissions or sessions.
+5. Invalidate policy caches, gateway caches, and controlled download paths.
+6. For exports, revoke share links and manage artifact lifecycles **separately**.
+7. Reconcile effective permissions and system states; retry on partial failures.
+8. Record minimal evidence and real remaining limitations.
 
-**Không tuyên bố thu hồi file đã tải trước đó** chỉ vì link hết hạn; cũng không khẳng định mọi request đang stream có thể bị dừng tức thời trong mọi hạ tầng. Thiết kế phải công bố semantics thu hồi rõ ràng.
+**Never claim previously downloaded files are revoked** simply because a link expired; nor claim every in-flight stream stops instantaneously on every platform. Designs must state revocation semantics explicitly.
 
-## 23. Access recertification: quyền đứng lâu phải có người chịu trách nhiệm
+## 23. Access recertification: long-lived grants need accountable owners
 
-Một quy trình **access review** định kỳ hoặc theo sự kiện cần hỏi:
+Periodic or event-driven **access reviews** should ask:
 
-- Chủ thể còn giữ vai trò, nhiệm vụ và liên kết tenant tương ứng không?
-- Asset vẫn tồn tại, classification/category và record owner có đổi?
-- Grant còn được sử dụng cho mục đích đã duyệt không?
-- Có thể chuyển từ raw view sang summary/aggregate hoặc quyền hẹp hơn không?
-- Có quyền rộng trùng lặp từ role khác, group khác hoặc nested group không?
-- Có external partner đã kết thúc hợp đồng mà token vẫn active không?
-- Có service account không owner, đã ngừng chạy nhưng vẫn giữ secret không?
-- Có bản export đã tạo hoặc session đang chạy ngoài thời hạn không?
+- Does the subject still hold the corresponding role, duty, and tenant link?
+- Does the asset still exist, and have classifications/categories or owners changed?
+- Is the grant still used for its approved purpose?
+- Can raw views switch to summaries/aggregates or narrower rights?
+- Are duplicate broad rights inherited from other roles, groups, or nested groups?
+- Do terminated external partners still hold active tokens?
+- Are there ownerless, stopped service accounts still retaining secrets?
+- Are generated exports or active sessions persisting past deadlines?
 
-**Quyền không được sử dụng lâu là tín hiệu review**, không phải bằng chứng tuyệt đối để xóa ngay khi còn workflow khẩn cấp/hiếm có được phê duyệt. Ngược lại, “quyền dùng thường xuyên” không chứng minh nó đúng scope; có thể là lạm dụng.
+**Unused long-standing grants are a review signal**, not automatic proof to delete immediately if an approved rare/emergency workflow relies on them. Conversely, “frequently used” does not prove proper scope; it could be ongoing misuse.
 
-Reviewer nên xem **tập quyền thực tế** từ IAM/DB/app, không chỉ màn hình các request đã approve.
+Reviewers should inspect **effective permissions** across IAM/DB/apps, not merely a list of approved requests.
 
-## 24. Khi access control gặp retention, deletion và data minimization
+## 24. Where access control meets retention, deletion, and data minimization
 
-Grant truy cập không kéo dài retention của dữ liệu nguồn. Một bản ghi có thể bị xóa/hạn chế theo chính sách dù user từng được cấp quyền; một file export không được lưu mãi vì approver đã duyệt việc tải.
+Access grants never extend source data retention. A record can be deleted/restricted per policy even if a user once received a grant; an export file must not remain indefinitely simply because an approver approved the download.
 
-| Đối tượng | Chính sách liên quan |
+| Object | Governing policy |
 | --- | --- |
-| Source record | Classification, purpose, retention và nghĩa vụ giữ/hạn chế. |
-| Access request | Audit về nhu cầu/decision, thời hạn lưu hồ sơ yêu cầu riêng. |
-| Access grant/session | Expiry, revoke, recertification và trạng thái hiệu lực. |
-| Usage audit | Metadata tối thiểu, bảo vệ riêng và retention. |
-| Export artifact | Tập field/row, recipient, TTL, xóa bản tạm/cache/object versions. |
-| Search/cache copy | Quyền theo tenant/record/field và invalidation khi nguồn đổi. |
-| Test/staging | Dùng synthetic theo mặc định, không cấp production raw dump chỉ để test. |
-| Backup/DR | Quyền restore riêng, kiểm tra trạng thái xóa/restriction sau restore. |
+| Source record | Classification, purpose, retention, and hold/restriction duties. |
+| Access request | Audit of need/decision; separate retention for request records. |
+| Access grant/session | Expiry, revocation, recertification, and active status. |
+| Usage audit | Minimal metadata, separate protection, and retention. |
+| Export artifact | Field/row scope, recipient, TTL, deletion of temp/cache/object versions. |
+| Search/cache copies | Tenant/record/field permissions and invalidation on source changes. |
+| Test/staging | Default to synthetic data; never grant production raw dumps just to test. |
+| Backups/DR | Separate restore permissions; check deletion/restriction states post-restore. |
 
-### Một ví dụ xung đột
+### A conflict example
 
-Support có grant xem contact của đơn trong một ticket. Ticket đóng; grant phải hết hiệu lực. Nhưng invoice của đơn vẫn có thể được giữ theo nghĩa vụ riêng. **Không giữ quyền Support chỉ vì invoice còn lưu**. Cũng không xóa hóa đơn chỉ vì grant Support bị thu hồi.
+Support holds a grant to view an order’s contact inside a ticket. The ticket closes; the grant must expire. Yet the order’s invoice may still be retained under separate obligations. **Never retain Support access merely because the invoice remains stored.** Nor delete the invoice merely because Support’s grant was revoked.
 
-**Access expiry, record retention expiry và export artifact expiry là ba đồng hồ khác nhau**, cần quản trị và kiểm chứng riêng.
+**Access expiry, record retention expiry, and export artifact expiry are three separate clocks**, each requiring independent governance and verification.
 
-## 25. Lưu metadata request/grant an toàn với PostgreSQL
+## 25. Storing request/grant metadata safely in PostgreSQL
 
-Một access request nên có dữ liệu quản trị tối thiểu để kiểm toán, nhưng **không được chứa bản sao payload khách hàng**. Ví dụ schema minh họa:
+Access requests require minimal governance metadata for auditing without **duplicating customer payloads**. Illustrative schema:
 
 ```sql
--- Ví dụ thiết kế. Cần bổ sung khóa ngoại, chính sách tenant/RLS,
--- audit, encryption, migration và constraint theo hệ thống thực tế.
+-- Design example. Add foreign keys, tenant/RLS policies,
+-- audits, encryption, migrations, and constraints per real system.
 CREATE TABLE access_requests (
     request_id UUID PRIMARY KEY,
     request_version BIGINT NOT NULL DEFAULT 1,
@@ -723,23 +723,23 @@ CREATE INDEX access_grant_subject_idx
     ON access_grants (subject_ref, status, expires_at);
 ```
 
-**Giới hạn của mẫu:**
+**Limitations of this sample:**
 
-- Bảng chỉ ghi `requested_scope_ref`/`approved_scope_ref`; registry phải định nghĩa scope và **không để client sửa bản scope đã approve**.
-- Không có chứng minh entitlement đã được provision thành công; cần thêm trạng thái/bằng chứng từ IAM/DB.
-- Không có approve chain/SoD, policy combining, group inheritance, constraint phân quyền owner; phải bổ sung nếu dùng thật.
-- Request version và grant version cần **optimistic locking** hoặc transaction tương đương để không dùng approval stale.
-- Các mã subject/tenant/resource có thể liên kết tới con người, nên **phân quyền, hạn lưu, xóa/hạn chế và bảo vệ audit**.
-- Không lưu raw token, private key, password hoặc toàn bộ file export trong request table.
-- Trạng thái `EXPIRED` có thể được ghi async, nhưng **runtime phải tự kiểm tra thời gian thật**, không dựa vào cron cập nhật status đúng giây.
+- Tables record only `requested_scope_ref`/`approved_scope_ref`; registries must define scopes and **prevent clients from editing approved scopes**.
+- Lacks proof that entitlements provisioned successfully; add statuses/evidence from IAM/DB.
+- Omits approval chains/SoD, policy combining, group inheritance, and owner authorization constraints; add for real use.
+- Request and grant versions need **optimistic locking** or equivalent transactions to block stale approvals.
+- Subject/tenant/resource IDs can link to individuals, requiring **authorization, retention limits, deletion/restriction, and audit protection**.
+- Never store raw tokens, private keys, passwords, or entire export files in request tables.
+- `EXPIRED` may be updated asynchronously, yet **runtime must check real timestamps**, never relying on a cron job updating status to the exact second.
 
 ### Idempotent provisioning
 
-Nếu worker được retry sau timeout, dùng `operation_ref` cố định cho request/version/action, kiểm tra hiện trạng effective grant trước khi tạo mới. Tránh tạo hai grant song song có thời hạn khác nhau hoặc mở quyền rộng do một request được xử lý hai lần. Sau revoke, retry cũ **không được kích hoạt lại** grant đã thu hồi.
+If a worker retries after a timeout, use a deterministic `operation_ref` per request/version/action and check current effective grants before creating new ones. Avoid creating duplicate parallel grants with differing expirations or widening access from double processing. After revocation, old retries **must never reactivate** revoked grants.
 
-## 26. Reconciliation: đối chiếu quyền đã duyệt với quyền thực tế
+## 26. Reconciliation: comparing approved vs. actual permissions
 
-Để kiểm tra “đã cấp đúng”, cần so sánh dữ liệu từ các mặt:
+To verify “provisioned accurately,” compare across surfaces:
 
 ```mermaid
 flowchart TD
@@ -748,85 +748,85 @@ flowchart TD
     DB[("DB grants / RLS / live sessions")] --> REC
     API[("Application entitlements / caches")] --> REC
     OBJ[("Object storage / export links")] --> REC
-    REC --> DIFF{"Khớp approved scope?"}
-    DIFF -- "Đúng" --> OK["Record verified status"]
-    DIFF -- "Không" --> FIX["Revoke extra / remediate missing"]
+    REC --> DIFF{"Matches approved scope?"}
+    DIFF -- "Yes" --> OK["Record verified status"]
+    DIFF -- "No" --> FIX["Revoke extra / remediate missing"]
     FIX --> AUD[("Minimal evidence + escalation")]
 ```
 
-Một approval giới hạn `VIEW_ORDER_SUMMARY` nhưng tài khoản còn thuộc group `DB_READ_ALL` là **vi phạm effective least privilege** dù PEP ở một API đúng. Tương tự, một grant đã expire nhưng connection pool tiếp tục sử dụng quyền cũ có thể cần reset session hoặc kiểm soát khác.
+An approval scoped to `VIEW_ORDER_SUMMARY` while the account remains in `DB_READ_ALL` **violates effective least privilege** even if one API PEP works properly. Likewise, an expired grant whose connection pool retains old privileges requires resetting sessions or alternative controls.
 
-### Đối soát chênh lệch
+### Resolving discrepancies
 
-| Chênh lệch | Nguy cơ | Phản ứng |
+| Discrepancy | Risk | Response |
 | --- | --- | --- |
-| Approval không có grant | Tác vụ chưa thực hiện được. | Kiểm tra lỗi provisioning, không tự mở quyền admin. |
-| Grant không có approval | Quyền mồ côi/ngoài quy trình. | Suspend/review và xác minh nguồn quyền. |
-| Grant rộng hơn approval | Truy cập ngoài phạm vi. | Giảm/thu hồi, điều tra đã sử dụng hay chưa. |
-| Grant đã revoke nhưng token còn | Tiếp tục truy cập. | Cập nhật gateway/IdP/session và đo propagation lag. |
-| Resource mới thêm field | Quyền cũ vô tình mở data category mới. | Field deny-by-default, review schema. |
-| User đổi role/tenant | Quyền sai tổ chức hoặc job. | Recalculate effective permissions và invalidate sessions. |
-| Partner hợp đồng kết thúc | Token vẫn truy cập API. | Revoke partner identity, grants, key và downstream access. |
+| Approval without grant | Task cannot proceed. | Inspect provisioning errors; never grant admin as workaround. |
+| Grant without approval | Orphaned/out-of-band permission. | Suspend/review and verify source of permission. |
+| Grant broader than approval | Out-of-scope access. | Narrow/revoke; investigate whether already used. |
+| Grant revoked while token stays active | Continued access. | Update gateway/IdP/sessions and measure propagation lag. |
+| Resource adds new field | Legacy grant accidentally opens new data category. | Field deny-by-default; review schema. |
+| User changes role/tenant | Wrong org or job permissions. | Recompute effective permissions and invalidate sessions. |
+| Partner contract ends | Token still calls API. | Revoke partner identity, grants, keys, and downstream access. |
 
-**Audit không nên chứng minh bằng việc đọc lại raw PII từ toàn bộ tài sản** nếu có thể kiểm tra permission/configuration và dùng synthetic tests.
+**Audits should not prove compliance by re-reading raw PII from all assets** when configurations/permissions can be inspected using synthetic tests.
 
-## 27. Access request trên dữ liệu phi cấu trúc và tài liệu
+## 27. Access requests on unstructured data and documents
 
-Một request `VIEW_DOCUMENT` không nhất thiết chỉ đọc nội dung thấy trên trang. File có thể chứa:
+A `VIEW_DOCUMENT` request does not cover only what is visibly rendered on a page. Files can hold:
 
-| Định dạng | Nội dung thường bị bỏ sót |
+| Format | Commonly overlooked contents |
 | --- | --- |
-| PDF | Text layer, annotation, form fields, metadata, file nhúng, revision. |
+| PDF | Text layers, annotations, form fields, metadata, embedded files, revisions. |
 | DOCX | Track Changes, comments, hidden text, custom properties, embedded objects. |
-| XLSX | Hidden/very hidden sheets, pivot cache, named ranges, external links. |
-| PPTX | Speaker notes, hidden slides, dữ liệu biểu đồ, alt text. |
-| Ảnh scan | PII/chữ ký/QR trong pixel, EXIF hoặc OCR dẫn xuất. |
-| Log/ticket | Payload tự do, stack trace, secret bị paste ngoài dự kiến. |
+| XLSX | Hidden/very hidden sheets, pivot caches, named ranges, external links. |
+| PPTX | Speaker notes, hidden slides, chart backing data, alt text. |
+| Scanned images | PII/signatures/QR codes in pixels, EXIF, or derived OCR. |
+| Logs/tickets | Free-text payloads, stack traces, accidentally pasted secrets. |
 
-Nếu người nhận chỉ cần đoạn thống kê từ hợp đồng, cân nhắc **tạo bản dẫn xuất đã loại dữ liệu không cần** thay vì cấp quyền đọc file gốc. **Vẽ hộp đen lên PDF không phải redaction an toàn** nếu văn bản vẫn còn trong text layer.
+If a recipient needs only statistical excerpts from a contract, consider **generating a derived copy stripped of unnecessary data** instead of granting read access to the original file. **Drawing black boxes over a PDF is not safe redaction** if text remains in the text layer.
 
-Quyền cho **document source** và **derived redacted document** là hai phạm vi khác nhau. Một nhân viên được phép tải bản đã che không được tự dùng cùng link để lấy bản gốc. Approval nên gắn artifact ID/version và schema/phạm vi đã review.
+Permissions for **source documents** and **derived redacted documents** are distinct scopes. Someone permitted to download a redacted copy must not use the same link to fetch the original. Approvals should bind artifact IDs/versions and reviewed schemas/scopes.
 
-## 28. Access request trong analytics, search, RAG và môi trường test
+## 28. Access requests in analytics, search, RAG, and test environments
 
-Một người xin quyền truy cập dataset để nghiên cứu có thể được đáp ứng bằng **thống kê hoặc dữ liệu synthetic** thay vì raw rows.
+Someone requesting dataset access for research may be served with **statistics or synthetic data** rather than raw rows.
 
-| Tình huống | Hướng ít dữ liệu hơn | Kiểm soát bổ sung |
+| Scenario | Less-data alternative | Additional controls |
 | --- | --- | --- |
-| Báo cáo doanh thu | Aggregate theo ngày/vùng đã duyệt. | Tenant, nhóm nhỏ, giới hạn drill-down. |
-| BI dashboard | View/projected dataset theo purpose. | Row/column security, export privilege riêng. |
-| Search hỗ trợ | Index chỉ các field cần và lọc ACL trước khi trả. | Không suy quyền từ kết quả ranking. |
-| RAG hỗ trợ nhân viên | Chỉ retrieve tài liệu/chunk user được phép xem. | Quyền trước khi đưa chunk vào prompt, kiểm tra lại citation/source. |
-| ML feature analysis | Feature ít nhạy cảm, kiểm chứng mục đích. | Không dùng PII chỉ vì tăng metric, tránh leakage. |
-| Dev/staging test | Synthetic fixtures có constraint thực tế. | Tách secret, network và sandbox endpoint. |
-| DR restore drill | Sandbox cô lập từ backup có thẩm quyền. | Không mở dữ liệu cho mọi tester, cleanup/restore reconciliation. |
+| Revenue reporting | Approved daily/regional aggregates. | Tenants, small-group checks, drill-down limits. |
+| BI dashboards | Purpose-bound views/projected datasets. | Row/column security, separate export privileges. |
+| Support search | Index only needed fields; filter ACLs pre-return. | Never infer rights from ranking results. |
+| Staff RAG support | Retrieve only docs/chunks user may view. | Check permissions before inserting chunks into prompts; re-check citations/sources. |
+| ML feature analysis | Lower-sensitivity features, verified purpose. | Never use PII solely to bump metrics; prevent leakage. |
+| Dev/staging tests | Synthetic fixtures with realistic constraints. | Separate secrets, networks, and sandbox endpoints. |
+| DR restore drills | Isolated sandbox from authorized backup. | Do not expose to all testers; cleanup/restore reconciliation. |
 
-**Semantic relevance không thay authorization.** Một kết quả tìm kiếm rất đúng câu hỏi nhưng thuộc tenant khác vẫn phải bị chặn **trước khi nội dung được đưa vào context hoặc trả cho người dùng**.
+**Semantic relevance does not replace authorization.** A search hit highly relevant to a query yet belonging to another tenant must be blocked **before content enters model context or reaches users**.
 
-### Ngăn quyền truy cập production copy
+### Blocking production-copy access requests
 
-Yêu cầu “cho em một bản database production để test” nên kích hoạt đánh giá **need-to-copy**, không chỉ review role. Nếu synthetic data, mock, schema hoặc metadata tổng hợp có thể tái hiện lỗi, không cấp quyền dump. Nếu có ngoại lệ thật sự cần, xử lý qua luồng approval riêng có **subset, transform trước chuyển, destination kiểm chứng, TTL, owner, cleanup**, không mở sẵn kết nối staging → production.
+A request saying “give me a production database dump for testing” should trigger a **need-to-copy** review, not merely role approval. If synthetic data, mocks, schemas, or summary metadata can reproduce the bug, deny the dump. If a rare exception is genuinely justified, use a dedicated approval workflow with **subsetting, pre-transfer transformation, verified destination, TTL, owner, and cleanup**—never leave staging → production connections open by default.
 
-## 29. Observability và audit có thể kiểm tra mà không lộ dữ liệu
+## 29. Verifiable observability and audits without data leaks
 
-| Signal/KPI | Mục đích | Tình huống cần cảnh báo |
+| Signal/KPI | Purpose | Alert trigger |
 | --- | --- | --- |
-| `access_requests_by_action_risk` | Biết nhu cầu theo loại dữ liệu và action. | Bulk/raw request tăng đột biến. |
-| `requests_missing_purpose` | Phát hiện form/ticket không đủ căn cứ. | Tăng bất thường hoặc có auto-approve nhầm. |
-| `approval_scope_mismatch` | So approval với quyền đã provision. | Grant rộng hơn decision. |
-| `grants_without_owner` | Phát hiện quyền không còn người chịu trách nhiệm. | Service account/quyền mồ côi. |
-| `active_grants_past_expiry` | Quyền còn hoạt động sau hạn. | Session/token/cache chưa thu hồi. |
-| `revocation_propagation_lag` | Đo từ revoke đến các điểm thực thi. | SLA thu hồi không đạt. |
-| `cross_tenant_denials` | Theo dõi bảo vệ tenant. | Dò nhiều record ngoài tenant. |
-| `unmask_and_raw_export_attempts` | Kiểm soát những action nhạy cảm. | Tăng yêu cầu trái quyền, approval bất thường. |
-| `break_glass_sessions` | Phát hiện quyền khẩn cấp. | Thiếu incident ref, hậu kiểm hoặc vượt scope. |
-| `policy_obligation_failures` | PEP không áp được masking/field restriction. | Request vẫn trả 2xx và raw payload. |
-| `field_scope_violations` | API/export trả trường ngoài allowlist. | Có field PII mới lọt từ schema. |
-| `stale_grant_decisions` | Policy/record state thay đổi nhưng grant cũ. | Role/assignment đã đổi mà vẫn đọc được. |
-| `unreviewed_privileged_roles` | Entitlement standing chưa được recertify. | Owner mất liên lạc, reviewer quá hạn. |
-| `raw_pii_in_audit_test_findings` | Kiểm tra log/ticket không chứa dữ liệu gốc. | Token, phone, address xuất hiện trong event. |
+| `access_requests_by_action_risk` | Demand by data class and action. | Spikes in bulk/raw requests. |
+| `requests_missing_purpose` | Forms/tickets lacking grounds. | Unusual growth or mistaken auto-approvals. |
+| `approval_scope_mismatch` | Compare approvals vs. provisioned rights. | Grants broader than decisions. |
+| `grants_without_owner` | Unaccountable permissions. | Orphaned service accounts/grants. |
+| `active_grants_past_expiry` | Rights active past expiration. | Unrevoked sessions/tokens/caches. |
+| `revocation_propagation_lag` | Time from revoke to enforcement points. | Revocation SLA missed. |
+| `cross_tenant_denials` | Track tenant isolation. | Probing records across tenants. |
+| `unmask_and_raw_export_attempts` | Monitor high-sensitivity actions. | Spikes in unauthorized tries or odd approvals. |
+| `break_glass_sessions` | Track emergency privileges. | Missing incident refs, post-reviews, or out-of-scope use. |
+| `policy_obligation_failures` | PEPs failing masking/field limits. | Requests still returning 2xx with raw payloads. |
+| `field_scope_violations` | APIs/exports emitting out-of-allowlist fields. | New PII fields leaking from schemas. |
+| `stale_grant_decisions` | Policy/record state changed while grant lingered. | Reads succeeding after role/assignment changes. |
+| `unreviewed_privileged_roles` | Unrecertified standing entitlements. | Unreachable owners, overdue reviewers. |
+| `raw_pii_in_audit_test_findings` | Ensure logs/tickets omit raw source data. | Tokens, phones, addresses found in events. |
 
-Ví dụ audit tối thiểu:
+Minimal audit example:
 
 ```json
 {
@@ -841,38 +841,38 @@ Ví dụ audit tối thiểu:
 }
 ```
 
-Không log raw request/response, bearer token, share URL hoặc private key. Ngay cả resource ref và ticket ID cũng có thể liên kết cá nhân, vì vậy audit có classification, quyền và retention riêng. Việc “có audit” không tự cho phép tăng dữ liệu thu thập vô hạn.
+Never log raw requests/responses, bearer tokens, share URLs, or private keys. Even resource refs and ticket IDs can link to individuals, so audits require their own classification, permissions, and retention. Having audits never justifies unlimited data collection.
 
-## 30. Kiểm thử access request và enforcement theo trường hợp âm tính
+## 30. Testing access requests and enforcement with negative cases
 
-Một test chỉ xác nhận nút `Request Access` chuyển trạng thái `Approved` **không chứng minh** dữ liệu được bảo vệ. Cần thử cả các đường bypass:
+A test confirming only that the `Request Access` button flips state to `Approved` **does not prove** data is protected. Test bypass paths too:
 
-| Test case | Kịch bản | Kết quả bắt buộc |
+| Test case | Scenario | Mandatory outcome |
 | --- | --- | --- |
-| Request thiếu purpose | Không có ticket/approved task. | Deny/review, không auto-grant. |
-| Role khác nhiệm vụ | Support không được gán ticket. | Không xem record dù cùng role. |
-| Cross-tenant | User tenant A gọi resource tenant B. | Từ chối và không lộ thông tin trái quyền. |
-| Field mở rộng | API thêm cột nhạy cảm sau approval. | Không tự trả cột mới, schema allowlist. |
-| Client tự khai scope | Gửi `tenant_id`, `role=ADMIN`, `approved=true`. | Backend dùng identity/registry đáng tin. |
-| Stale approval | Scope bị sửa sau review. | Decision không áp cho request version mới. |
-| Expired grant | Token còn tồn tại sau expires_at. | Runtime deny hành động mới. |
-| Reassigned ticket | Quyền bị chuyển sang người khác. | Old actor mất quyền, cache invalidate. |
-| Break-glass lạm dụng | User tự gửi `emergency=true`. | Không bypass policy, ghi nhận attempt. |
-| Provisioning thất bại | IAM không tạo được scoped role. | Không fallback role rộng hơn. |
-| PDP timeout | Policy engine không đáp ứng. | Không cho raw access theo mặc định. |
-| Mask obligation lỗi | DTO mapper không biết field. | Fail securely, không trả full entity. |
-| Batch export | Người chỉ có VIEW yêu cầu `EXPORT_ALL`. | Deny/review, không tạo raw file. |
-| Share link forward | Grant dành cho recipient X gửi Y. | Authenticated gateway từ chối Y. |
-| Presigned URL revoke | URL còn hiệu lực theo storage. | Kiến trúc nêu rõ giới hạn; không giả định DB flag thu hồi trực tiếp. |
-| Search inference | Lọc prefix/suffix số điện thoại. | Không cho suy ra raw data ngoài permission. |
-| Logs/debug | Exception có payload PII synthetic. | Log không chứa marker bị cấm. |
-| Service account drift | Consumer mới được quyền đọc raw topic. | Phải có approval/field scope, không tự nới. |
-| Concurrent requests | Request phiên bản cũ được approve khi user sửa scope. | Expected version check chặn. |
-| Role inheritance | User có group khác cấp quyền rộng. | Reconciliation phát hiện effective privilege vượt. |
-| Non-prod raw access | Dev thử kết nối production DB. | Network/IAM/secret isolation chặn. |
-| Restore permissions | Snapshot cũ có quyền/record đã xóa. | Reapply restrictions/deletion trước serving. |
+| Request missing purpose | No ticket/approved task. | Deny/review; no auto-grant. |
+| Role outside task | Support unassigned to ticket. | Cannot view record despite holding role. |
+| Cross-tenant | Tenant A user requests tenant B resource. | Denied without leaking out-of-scope info. |
+| Schema expansion | API adds sensitive column post-approval. | New column excluded; schema allowlist holds. |
+| Client-asserted scope | Sends `tenant_id`, `role=ADMIN`, `approved=true`. | Backend relies on trusted identities/registries. |
+| Stale approval | Scope edited after review. | Decision fails to apply to new request version. |
+| Expired grant | Token persists past `expires_at`. | Runtime denies new actions. |
+| Reassigned ticket | Ownership transfers to someone else. | Former actor loses access; caches invalidated. |
+| Break-glass abuse | User sends `emergency=true`. | Does not bypass policy; attempt recorded. |
+| Provisioning failure | IAM fails creating scoped role. | Never falls back to broader role. |
+| PDP timeout | Policy engine unresponsive. | Never allows raw access by default. |
+| Mask obligation failure | DTO mapper unaware of field. | Fails securely; never returns full entity. |
+| Batch export | User with VIEW only requests `EXPORT_ALL`. | Deny/review; no raw file built. |
+| Share link forwarding | Grant for recipient X forwarded to Y. | Authenticated gateway rejects Y. |
+| Presigned URL revocation | URL still valid on storage. | Architecture states limits; never assume DB flag revokes directly. |
+| Search inference | Filtering phone prefixes/suffixes. | Prevents inferring raw data outside permission. |
+| Logs/debugging | Exception carries synthetic PII payload. | Logs omit forbidden marker. |
+| Service account drift | New consumer gains raw topic access. | Requires approval/field scope; never auto-widens. |
+| Concurrent requests | Old request version approved while user edits scope. | Expected-version check blocks it. |
+| Role inheritance | User holds another group granting broad rights. | Reconciliation detects effective over-privilege. |
+| Non-prod raw access | Dev tries connecting to production DB. | Blocked by network/IAM/secret isolation. |
+| Restore permissions | Old snapshot holds deleted rights/records. | Reapplies restrictions/deletions before serving. |
 
-### Bất biến bảo mật
+### Security invariants
 
 ```text
 A. No grant without a trusted subject, purpose, asset and scope.
@@ -887,153 +887,150 @@ I. Audit and request tickets never store unnecessary sensitive payloads.
 J. Every active privileged or service grant has an owner and review path.
 ```
 
-Dùng synthetic marker để kiểm thử data leaks, không dùng dữ liệu khách thật trong unit/e2e tests. Khi kiểm chứng cần xem cả HTTP payload, storage ACL, DB role, connection pool, logs, export artifacts và những phiên còn active.
+Use synthetic markers to test data leaks rather than real customer data in unit/e2e tests. Verify HTTP payloads, storage ACLs, DB roles, connection pools, logs, export artifacts, and active sessions.
 
-## 31. Phân tích tình huống tấn công và lỗi vận hành
+## 31. Attack scenarios and operational failure analysis
 
 ### 31.1. Approval laundering
 
-Một nhân viên xin quyền `VIEW_STATUS`, sau đó UI hiển thị nút tải file vì có logic “có bất kỳ approved request nào”. **Lỗ hổng:** dùng approval của action hẹp để hợp pháp hóa action rộng. Khắc phục bằng decision và grant có **action, resource, scope, version** rõ và PEP đối chiếu từng lần.
+An employee requests `VIEW_STATUS`, then the UI enables a file download button because it checks “has any approved request.” **Flaw:** reusing a narrow action’s approval to legitimize a broad action. Fix with decisions and grants carrying explicit **action, resource, scope, and version**, verified by the PEP each time.
 
-### 31.2. Confused deputy qua service account
+### 31.2. Confused deputy via service account
 
-Một API trung gian có quyền đọc mọi tenant nhận `tenant_id` và `object_key` từ client rồi dùng quyền máy để trả dữ liệu. **Lỗ hổng:** service thực hiện thay người gọi nhưng không truyền/kiểm tra ngữ cảnh thực. Khắc phục: quyền ủy nhiệm có scope, verified tenant và object authorization, không lấy key/path tùy ý.
+An intermediate API holding cross-tenant read rights accepts `tenant_id` and `object_key` from the client and uses its machine credentials to return data. **Flaw:** the service acts on behalf of callers without forwarding/verifying real context. Fix: scoped delegated rights, verified tenants, and object authorization—never arbitrary client keys/paths.
 
-### 31.3. Role creep qua nested group
+### 31.3. Role creep via nested groups
 
-User được cấp role Support, nhưng một group cũ vẫn gắn `DATA_EXPORT_ADMIN`. Review chỉ nhìn access request mới không phát hiện quyền thừa. **Khắc phục:** effective permission reconciliation, recertification group membership, alert khi SoD conflict.
+A user receives the Support role, while a legacy group still carries `DATA_EXPORT_ADMIN`. Reviews checking only recent access requests miss the excess rights. **Fix:** effective permission reconciliation, group membership recertification, and SoD conflict alerts.
 
-### 31.4. Shadow copies sau export
+### 31.4. Shadow copies after export
 
-Grant chỉ 30 phút nhưng trong thời gian đó người dùng tải CSV 500.000 bản ghi, lưu vào laptop và chat nhóm. Thu hồi grant **không thu hồi được file đã copy**. Khắc phục: không cấp bulk export nếu không cần; giới hạn trường/row, destination, audit, retention và quy trình xử lý bản nhận.
+A grant lasts only 30 minutes, yet during that window the user downloads a 500,000-row CSV, saves it to a laptop, and shares it in group chat. Revoking the grant **cannot revoke copied files**. Fix: disallow bulk exports unless needed; restrict fields/rows, destinations, audits, retention, and recipient copy handling.
 
-### 31.5. Approval stale sau đổi classification
+### 31.5. Stale approval after classification change
 
-Asset bổ sung trường `government_id`, nhưng policy cũ vẫn auto-permit vì tài sản từng là Internal. **Khắc phục:** label/schema version, deny-by-default cho field mới, policy drift detection, kiểm thử khi migration.
+An asset gains a `government_id` field, yet old policies auto-permit because the asset used to be Internal. **Fix:** label/schema versioning, deny-by-default on new fields, policy drift detection, and migration testing.
 
-### 31.6. Break-glass quá thường xuyên
+### 31.6. Over-frequent break-glass
 
-Nhân viên dùng emergency elevation hàng ngày để khỏi đợi approval. **Khắc phục:** alert và hậu kiểm, phân tích nhu cầu hợp lệ thành role/JIT policy rõ, đồng thời chặn việc dùng break-glass làm đường thường xuyên.
+Staff invoke emergency elevation daily to skip waiting for approvals. **Fix:** alerts and post-reviews, convert legitimate recurring needs into clear role/JIT policies, and block routine use of break-glass.
 
-## 32. Case study: kiểm soát yêu cầu truy cập trong hệ thống bán hàng đa tenant
+## 32. Case study: governing access requests in a multi-tenant commerce system
 
-**Bối cảnh giả định:** Nền tảng bán hàng có ba tenant, mỗi tenant có `orders`, `payments`, `support_tickets`, `shipments`, báo cáo analytics và backup. Nhân viên Support dùng một ứng dụng nội bộ; Finance tải file đối soát; carrier gọi API giao hàng; SRE quản lý quan sát hệ thống. Hiện trạng:
+**Hypothetical context:** A commerce platform hosts three tenants, each with `orders`, `payments`, `support_tickets`, `shipments`, analytics reports, and backups. Support staff use an internal app; Finance downloads reconciliation files; carriers call delivery APIs; SREs monitor system observability. Current state:
 
-- Mọi nhân viên Support có role `SUPPORT` đều gọi được `GET /orders/{id}` trả nguyên entity.
-- Portal cấp quyền theo tên role, không có record assignment hoặc requested duration.
-- Finance có một role cũ `EXPORT_ALL_CUSTOMERS` để tiện làm báo cáo tháng.
-- Backend trả raw phone rồi React dùng CSS che.
-- Service account analytics subscribe topic chứa cả địa chỉ/điện thoại và payment ref.
-- External vendor đôi khi được gửi presigned URL của CSV, link được chia sẻ lại.
-- Staging từng dùng DB clone production; QA xin tiếp tục quyền đọc dữ liệu thật.
-- Role của nhân viên nghỉ việc có thể vẫn còn trong database connection pool và IdP group một thời gian.
-- Log gắn user email, request payload và link grant khi có lỗi.
+- Anyone holding `SUPPORT` can call `GET /orders/{id}` returning the full entity.
+- The portal grants access by role name without record assignments or requested durations.
+- Finance still holds a legacy `EXPORT_ALL_CUSTOMERS` role for convenience on monthly reports.
+- The backend returns raw phones while React hides them via CSS.
+- The analytics service account subscribes to a topic carrying addresses, phones, and payment refs.
+- External vendors occasionally receive presigned CSV URLs that get re-shared.
+- Staging once used a production DB clone; QA asks to keep reading real data.
+- Departed employees’ roles can linger in database connection pools and IdP groups.
+- Error logs record user emails, request payloads, and grant links.
 
-**Nhiệm vụ của người học:**
+**Learner tasks:**
 
-1. Định nghĩa **bốn action tách biệt** cho Support summary, Support contact exception, Finance reconciliation export và carrier delivery.
-2. Đề xuất ma trận **field/row/tenant/action** tương ứng, tránh `READ_ALL`.
-3. Thiết kế request schema để người yêu cầu **không cần đưa raw PII vào justification**.
-4. Xác định các trường từ identity, asset label, ticket assignment và recipient registry phải do **server xác minh**.
-5. Viết workflow `REQUESTED → REVIEW/APPROVED → PROVISIONING → ACTIVE → REVOKED` và điều kiện chuyển.
-6. Quy định tình huống nào tự phê duyệt theo policy, tình huống nào cần data owner/SoD hoặc JIT.
-7. Thiết kế query/DTO chỉ phục vụ status và contact hint khi có nhu cầu; không raw trong network nếu chưa đủ quyền.
-8. Thiết kế report Finance dùng **projection đúng kỳ**, không cấp bulk customer dump.
-9. Đề xuất cách ngăn staging truy cập production và cách dùng synthetic fixtures cho QA.
-10. Liệt kê các điểm cần revoke: application grants, IAM/DB roles, tokens, sessions, cache, export artifacts và partner access.
-11. Viết tám negative tests bao gồm cross-tenant, stale approval, role inheritance, client tự khai purpose, PEP failure và link forward.
-12. Đặt ít nhất năm KPI phản ánh cả minimization và khả năng thu hồi.
+1. Define **four distinct actions** for Support summaries, Support contact exceptions, Finance reconciliation exports, and carrier deliveries.
+2. Propose corresponding **field/row/tenant/action** matrices avoiding `READ_ALL`.
+3. Design a request schema so requesters **never need raw PII in justifications**.
+4. Identify fields from identities, asset labels, ticket assignments, and recipient registries that must be **server-verified**.
+5. Write the `REQUESTED → REVIEW/APPROVED → PROVISIONING → ACTIVE → REVOKED` workflow and transition guards.
+6. Specify which cases auto-approve per policy and which need data owners/SoD or JIT.
+7. Design queries/DTOs serving only status and contact hints when needed, with no raw data over the wire before proper authorization.
+8. Design Finance reports using **period-scoped projections** instead of bulk customer dumps.
+9. Propose how to block staging from accessing production and use synthetic fixtures for QA.
+10. List revocation points: application grants, IAM/DB roles, tokens, sessions, caches, export artifacts, and partner access.
+11. Write eight negative tests covering cross-tenant, stale approvals, role inheritance, client-asserted purposes, PEP failures, and link forwarding.
+12. Set at least five KPIs reflecting both minimization and revocation effectiveness.
 
-### Gợi ý đáp án
+### Solution hints
 
-| Use case | Phạm vi phù hợp | Điều không được tự mở |
+| Use case | Suitable scope | Must not open automatically |
 | --- | --- | --- |
-| Support summary | `order_id`, `status`, delivery window theo ticket/tenant. | Raw contact, payment details, export. |
-| Support contact exception | Đúng record, ticket xác minh, action riêng, TTL ngắn. | Các đơn cùng tenant không thuộc ticket. |
-| Finance reconciliation | Invoice/payment ref, amount, currency, status, period. | Địa chỉ, điện thoại, full customer dataset. |
-| Carrier delivery | Assigned shipments, contact/address cần giao theo contract. | Payment data và các shipment không được phân công. |
-| Analytics | Aggregate hoặc event schema đã giảm field. | Raw customer profile trên topic chung. |
-| SRE incident | Metrics, request ref, errors, diagnostic JIT khi cần. | Standing raw access hoặc toàn bộ backup. |
-| QA | Synthetic test dataset, sandbox secrets và network tách. | Production dump để “test cho nhanh”. |
+| Support summary | `order_id`, `status`, delivery window per ticket/tenant. | Raw contacts, payment details, exports. |
+| Support contact exception | Exact record, verified ticket, dedicated action, short TTL. | Same-tenant orders outside the ticket. |
+| Finance reconciliation | Invoice/payment ref, amount, currency, status, period. | Addresses, phone numbers, full customer datasets. |
+| Carrier delivery | Assigned shipments, needed delivery contacts/addresses per contract. | Payment data and unassigned shipments. |
+| Analytics | Aggregates or field-minimized event schemas. | Raw customer profiles on shared topics. |
+| SRE incidents | Metrics, request refs, errors, JIT diagnostics when needed. | Standing raw access or full backups. |
+| QA | Synthetic test datasets, sandbox secrets, isolated networks. | Production dumps for “faster testing.” |
 
-**Thiết kế quyền:** RBAC định nghĩa chức năng cơ bản; ABAC/ReBAC kiểm tra assignment, tenant, record, action và purpose. PDP trả obligations; PEP ở API/DB/export bắt buộc thi hành. Grant tồn tại theo task; revoke khi ticket đóng, role đổi, recipient bị thu hồi hoặc expiry tới.
+**Permission design:** RBAC defines baseline functions; ABAC/ReBAC verify assignments, tenants, records, actions, and purposes. PDP emits obligations; PEPs at APIs/DB/exports enforce them strictly. Grants exist per task and revoke when tickets close, roles change, recipients revoke, or expirations arrive.
 
-**Thiết kế kiểm thử:** Không chỉ test role GET 200, mà kiểm tra response không có raw field, cross-tenant bị từ chối, export không tạo file raw, user sửa `unmask=true` vô hiệu, replay approval cũ bị chặn và session sau revoke không thực hiện action mới.
+**Testing design:** Test beyond HTTP 200 on GET: verify responses omit raw fields, cross-tenant calls fail, exports emit no raw files, `unmask=true` fails, stale approval replays fail, and post-revocation sessions cannot run new actions.
 
-**Thiết kế observability:** Theo dõi grant vượt approval, quyền orphan, TTL violations, copy/export ngoài scope, policy obligation failures và audit leak, nhưng không lưu PII để tạo metric.
+**Observability design:** Track grants exceeding approvals, orphaned rights, TTL violations, out-of-scope copies/exports, policy obligation failures, and audit leaks—without storing PII to compute metrics.
 
-**Tiêu chí đạt:** Mỗi grant có chủ thể, mục đích, phạm vi, thời hạn, điểm enforcement và kết quả thu hồi **có thể kiểm chứng**, không chỉ một dòng “approved” trong ticket.
+**Passing criteria:** Every grant has a **verifiable** subject, purpose, scope, duration, enforcement points, and revocation results—not merely an “approved” line in a ticket.
 
-## 33. Bài tập mở rộng và câu hỏi tự kiểm tra
+## 33. Extended exercises and self-check questions
 
-### Bài tập A — giảm request quá rộng
+### Exercise A — narrowing an overly broad request
 
-Một nhân viên xin `SELECT` mọi bảng `orders`, `payments` và `customers` để xác định 12 giao dịch bị hoàn tiền hai lần. Hãy đề xuất ba lựa chọn theo thứ tự ít dữ liệu nhất, nêu role, hành động, thời hạn và field phù hợp. **Gợi ý:** report diagnostic/aggregate → query có filter và masked references → ngoại lệ JIT chỉ đúng record khi có bằng chứng cần thiết, không raw dump.
+An employee requests `SELECT` on all `orders`, `payments`, and `customers` tables to investigate 12 double-refunded transactions. Propose three options ordered from least data upward, specifying roles, actions, durations, and fields. **Hint:** diagnostic/aggregate report → filtered query with masked references → JIT exception scoped strictly to those records with justified evidence, never a raw dump.
 
-### Bài tập B — hiệu lực thu hồi
+### Exercise B — revocation effectiveness
 
-Một grant hết hạn lúc 10:00, nhưng JWT hoặc presigned URL còn có khả năng được dùng cho tới 11:00. Hệ thống có đáp ứng yêu cầu “đúng 10:00 không cấp hành động mới” không? **Gợi ý:** phụ thuộc điểm kiểm soát thực tế; cần kiểm tra online grant state hoặc rút ngắn token/capability lifetime và thiết kế revoke semantics rõ. Không mặc định sửa DB flag chặn object storage đã ký URL.
+A grant expires at 10:00, yet a JWT or presigned URL can remain usable until 11:00. Does the system satisfy “no new actions permitted right at 10:00”? **Hint:** depends on real enforcement points; check online grant state or shorten token/capability lifetimes and define clear revocation semantics. Never assume a DB flag directly blocks already-signed storage URLs.
 
-### Bài tập C — policy conflict
+### Exercise C — policy conflict
 
-Một user có `SUPPORT` cho summary, nhưng đồng thời có group `REPORT_EXPORT` do công việc trước đây. Hãy xác định effective permissions, xung đột SoD và hành động recertify. **Gợi ý:** quyết định phải theo action và asset/record; group inheritance không được hợp pháp hóa export thừa.
+A user holds `SUPPORT` for summaries while still inheriting `REPORT_EXPORT` from a prior job. Determine effective permissions, SoD conflicts, and recertification actions. **Hint:** decisions must be per action and asset/record; group inheritance must never legitimize excess exports.
 
-### Câu hỏi nhanh
+### Quick questions
 
-1. Vì sao access request không đồng nghĩa authorization runtime?
-2. Vì sao role `SUPPORT` không đủ bảo vệ row-level access?
-3. JIT và JEA giải quyết hai vấn đề nào khác nhau?
-4. Khi nào nên omit field thay vì masking?
-5. Vì sao đổi record classification có thể làm approval cũ bị stale?
-6. Làm gì khi obligation bắt buộc không được áp dụng?
-7. Link hết hạn có đồng nghĩa đã xóa file mà người nhận tải không?
-8. Vì sao một sự kiện break-glass phải được hậu kiểm?
-9. DSAR của cá nhân khác access request nội bộ ở điểm nào?
-10. Vì sao need-to-know không tự tạo lawful basis?
+1. Why does an access request not equal runtime authorization?
+2. Why is the `SUPPORT` role insufficient to protect row-level access?
+3. Which two different problems do JIT and JEA solve?
+4. When should a field be omitted instead of masked?
+5. Why can changing a record’s classification make an old approval stale?
+6. What should happen when a mandatory obligation fails to apply?
+7. Does an expired link mean the recipient’s downloaded file is deleted?
+8. Why must break-glass events undergo post-review?
+9. How does an individual’s DSAR differ from an internal access request?
+10. Why does need-to-know not automatically create a lawful basis?
 
-### Tóm tắt câu trả lời
+### Answer summary
 
-Runtime vẫn phải kiểm tra role, tenant, record, field, purpose, thời điểm và scope hiện hành; JIT hạn chế thời gian còn JEA hạn chế quyền. Không cần field thì omit; obligation fail thì không trả raw. Approval bị ràng buộc với scope/version, không được mở rộng nhờ schema mới. Một file đã tải có vòng đời ngoài grant. Break-glass phải có giới hạn và accountability. DSAR là luồng thực hiện quyền cá nhân, không phải cấp role nội bộ; mục đích nghiệp vụ và điều kiện xử lý luôn là các cổng độc lập.
+Runtime must still check active roles, tenants, records, fields, purposes, timestamps, and scopes; JIT limits duration while JEA limits permissions. Omit unneeded fields; if obligations fail, never emit raw data. Approvals bind to exact scope/versions and never expand via schema drift. Downloaded files live outside grants. Break-glass needs bounds and accountability. DSARs fulfill individual rights, not internal role provisioning; business purposes and processing conditions remain independent gates.
 
-## 34. Checklist triển khai Access request
+## 34. Access request implementation checklist
 
-- [ ] Có phân biệt **internal/service access request** với **data-subject access request**.
-- [ ] Mỗi request có subject, asset, action, purpose, tenant/record/field scope, duration, destination.
-- [ ] Requester/subject được xác minh qua identity đáng tin; không tin role, tenant, label hoặc approval do client tự khai.
-- [ ] Đã đánh giá phương án **không cần raw data**, dùng projection, masked hint, aggregate hoặc synthetic trước.
-- [ ] Quyền `VIEW` không tự kéo theo `EXPORT`, `DELETE`, `RESTORE` hay `VIEW_RAW`.
-- [ ] Có policy theo **tenant, record assignment, action, field, purpose và thời gian**.
-- [ ] Classification/category, owner, retention/restriction và label version đến từ registry đáng tin.
-- [ ] Có ma trận field–purpose–action và người chịu trách nhiệm cập nhật khi schema/use case đổi.
-- [ ] Request được review theo rủi ro; high-privilege có SoD/approval phù hợp.
-- [ ] Phân biệt `REQUESTED`, `APPROVED`, `PROVISIONING`, `ACTIVE`, `EXPIRED`, `REVOKED` và `FAILED`.
-- [ ] Grant ràng buộc đúng request/version, scope, policy version và điều kiện hết hạn.
-- [ ] Ưu tiên JIT/JEA cho truy cập nhạy cảm/privileged, không có standing admin quyền rộng ngoài nhu cầu.
-- [ ] PEP ở **API, DB, event, export và object access** thực thi obligations; không chỉ ẩn UI.
-- [ ] Runtime chặn hoặc yêu cầu review khi PDP, label, policy hoặc masking bị lỗi.
-- [ ] Có object/tenant authorization mỗi lần dùng, kể cả batch, GraphQL, download và search.
-- [ ] Dữ liệu phi cấu trúc/file share đã được review hidden content, metadata và attachment.
-- [ ] Bulk export có field/row allowlist, recipient, private artifact, expiry và retention riêng.
-- [ ] Service account có owner, purpose, workload identity, scope, rotate/revoke và kiểm tra privilege drift.
-- [ ] Non-production không có quyền đọc production mặc định; dùng synthetic dataset và sandbox credentials.
-- [ ] Có cơ chế thu hồi role, grant, session, token, policy cache, partner access và link theo khả năng thực tế.
-- [ ] Reconciliation so **approved permissions** với **effective permissions**, bao gồm quyền kế thừa.
-- [ ] Access review định kỳ/theo sự kiện; quyền orphan/đổi nhiệm vụ được xử lý.
-- [ ] Log/request ticket không chứa raw PII, secret, bearer link hoặc payload của nguồn.
-- [ ] Retention source, grant, audit, export và backup không bị đánh đồng.
-- [ ] Restore từ snapshot cũ áp lại trạng thái xóa, nhãn, quyền và restrictions trước phục vụ.
-- [ ] Có negative tests cho cross-tenant, stale approval, obligation failure, bypass, expired grant và role creep.
-- [ ] Đo KPI về excess access, overdue revoke, scope mismatch, JIT/break-glass và audit leaks.
-- [ ] Khi xảy ra grant vượt scope, có quy trình hạn chế truy cập, điều tra hành động đã dùng, thu hồi và khắc phục.
-- [ ] Kết quả được ghi trung thực: cấp đúng, chưa cấp, đã thu hồi, còn session hoặc bản copy ngoài hệ thống.
+- [ ] **Internal/service access requests** distinguished from **data-subject access requests**.
+- [ ] Every request specifies subject, asset, action, purpose, tenant/record/field scope, duration, and destination.
+- [ ] Requesters/subjects verified via trusted identities; client-asserted roles, tenants, labels, or approvals ignored.
+- [ ] **Non-raw alternatives** evaluated first: projections, masked hints, aggregates, or synthetic data.
+- [ ] `VIEW` never implies `EXPORT`, `DELETE`, `RESTORE`, or `VIEW_RAW`.
+- [ ] Policies enforce **tenant, record assignment, action, field, purpose, and duration**.
+- [ ] Classifications/categories, owners, retention/restrictions, and label versions sourced from trusted registries.
+- [ ] Field–purpose–action matrix exists with owners updating it when schemas/use cases change.
+- [ ] Requests reviewed proportional to risk; high-privilege requests enforce SoD/appropriate approvals.
+- [ ] `REQUESTED`, `APPROVED`, `PROVISIONING`, `ACTIVE`, `EXPIRED`, `REVOKED`, and `FAILED` distinguished.
+- [ ] Grants bind to exact request/version, scope, policy version, and expiration conditions.
+- [ ] Sensitive/privileged access prefers JIT/JEA without unneeded standing broad admin rights.
+- [ ] PEPs across **APIs, DBs, events, exports, and object access** enforce obligations; not just UI hiding.
+- [ ] Runtime blocks or routes for review when PDP, labels, policies, or masking fail.
+- [ ] Object/tenant authorization checked on every use, including batches, GraphQL, downloads, and search.
+- [ ] Unstructured files/shares reviewed for hidden content, metadata, and attachments.
+- [ ] Bulk exports enforce field/row allowlists, recipients, private artifacts, expirations, and separate retention.
+- [ ] Service accounts have owners, purposes, workload identities, scopes, rotation/revocation, and drift checks.
+- [ ] Non-production lacks default production read rights; synthetic datasets and sandbox credentials used.
+- [ ] Revocation covers roles, grants, sessions, tokens, policy caches, partner access, and links per real capabilities.
+- [ ] Reconciliation compares **approved permissions** with **effective permissions**, including inherited grants.
+- [ ] Periodic/event-driven access reviews handle orphaned and role-changed grants.
+- [ ] Logs/request tickets omit raw PII, secrets, bearer links, or source payloads.
+- [ ] Retention for sources, grants, audits, exports, and backups kept distinct.
+- [ ] Restores from old snapshots reapply deletions, labels, permissions, and restrictions before serving.
+- [ ] Negative tests cover cross-tenant, stale approvals, obligation failures, bypasses, expired grants, and role creep.
+- [ ] KPIs track excess access, overdue revocations, scope mismatches, JIT/break-glass, and audit leaks.
+- [ ] Over-scoped grant incidents have containment, action investigation, revocation, and remediation workflows.
+- [ ] Outcomes reported honestly: granted accurately, pending, revoked, or remaining sessions/external copies.
 
-## 35. Tổng kết
+## 35. Summary
 
-**Access request** là một quy trình **chứng minh nhu cầu và giới hạn quyền**, không phải đơn đăng ký để cấp role tùy ý. Nó phải nối **người yêu cầu, loại tài sản, nhãn nhạy cảm, mục đích, action, record/field scope, thời gian và nơi nhận** với quyết định có thẩm quyền, grant kỹ thuật và kiểm soát tại mọi điểm truy cập.
+An **access request** is a process to **justify need and constrain permissions**, not a form to hand out arbitrary roles. It must connect **requester, asset type, sensitivity label, purpose, action, record/field scope, duration, and destination** with authorized decisions, technical grants, and enforcement at every access point.
 
-Trong module **phân loại và tối thiểu hóa dữ liệu**, access request bảo đảm dữ liệu đã được thu thập/lưu giữ có căn cứ **không tự bị mở cho người hay dịch vụ không cần nó**. Least privilege, need-to-know, JIT/JEA, RBAC kết hợp ABAC/ReBAC, server-side projection, policy obligations, approval có scope/version, audit tối thiểu và thu hồi có đối soát là các phần của cùng một hệ thống.
+Within the **classification and data minimization** module, access requests ensure data validly collected/retained **is not automatically exposed to staff or services lacking need**. Least privilege, need-to-know, JIT/JEA, RBAC combined with ABAC/ReBAC, server-side projections, policy obligations, scoped/versioned approvals, minimal audits, and reconciled revocations are all parts of one system.
 
-**Tiêu chí cuối không phải số request được approve nhanh nhất**, mà là khả năng chứng minh rằng **đúng người hoặc workload chỉ thực hiện đúng hành động trên đúng dữ liệu, với độ chi tiết và thời hạn cần thiết, không mở rộng quyền qua API, export, bản sao hoặc phiên đã hết hiệu lực**.
-
-
-
+**The ultimate criterion is not how fast requests are approved**, but being able to prove that **the right person or workload performs only the exact right action on the exact right data, at the necessary granularity and duration, without widening rights via APIs, exports, copies, or expired sessions**.

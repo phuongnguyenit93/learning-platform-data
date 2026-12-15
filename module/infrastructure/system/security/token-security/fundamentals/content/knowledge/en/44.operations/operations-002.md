@@ -1,40 +1,40 @@
-# Rotate client secrets: quy trình xoay vòng credential cho OAuth client
+# Rotating Client Secrets: Credential Rotation Procedures for OAuth Clients
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong OAuth 2.0, một confidential client cần chứng minh danh tính khi gọi token endpoint hoặc một endpoint được bảo vệ. Cách xác thực có thể dùng **client_secret**, chữ ký bằng private key (**private_key_jwt**), chứng chỉ TLS (mTLS) hoặc cơ chế workload identity khác. Credential của client có thể bị lộ qua cấu hình, CI/CD, log, bản sao lưu, máy developer hoặc một workload bị xâm nhập. Vì vậy, tổ chức cần quy trình **rotate client secrets**: thay credential đang sử dụng bằng credential mới, cập nhật các thành phần phụ thuộc và vô hiệu hóa credential cũ theo thời điểm đã kiểm soát.
+In OAuth 2.0, a confidential client must prove its identity when calling the token endpoint or another protected endpoint. Authentication may use **client_secret**, a private-key signature (**private_key_jwt**), a TLS certificate (mTLS), or another workload identity mechanism. Client credentials can leak through configuration, CI/CD, logs, backups, developer machines, or a compromised workload. Organizations therefore need a **rotate client secrets** procedure: replacing the active credential with a new credential, updating dependent components, and disabling the old credential at a controlled time.
 
-Xoay vòng credential là một hoạt động vận hành vòng đời bảo mật. Mục tiêu là giảm thời gian một credential bị lộ còn có thể bị sử dụng, giới hạn phạm vi ảnh hưởng, duy trì khả năng xác thực của service và tạo được bằng chứng kiểm toán. Việc đổi chuỗi secret trong một file cấu hình chỉ là một phần nhỏ; nếu các replica, worker, pipeline hoặc môi trường khác vẫn dùng credential cũ thì rotation chưa hoàn tất.
+Credential rotation is a security lifecycle operational activity. Its goal is to reduce the window during which a leaked credential remains usable, limit blast radius, maintain service authentication availability, and produce audit evidence. Changing a secret string in a single configuration file is only a small part; if other replicas, workers, pipelines, or environments still use the old credential, rotation is not complete.
 
-Bài thuộc chương **Operations** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung gắn với mô hình tin cậy và vòng đời token bảo mật, phân biệt JWT/opaque token, access/refresh token, OAuth 2.0/OIDC, issuer, claims, scope, audience, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Operations** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. It connects to the security token trust model and lifecycle, distinguishing JWT vs. opaque tokens, access vs. refresh tokens, OAuth 2.0/OIDC, issuer, claims, scope, audience, storage, revocation, and protection against token theft or replay.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt client secret, access token, refresh token, private key và chứng chỉ mTLS.
-2. Lập kế hoạch xoay vòng credential theo mô hình overlap để hạn chế downtime.
-3. Cập nhật secret an toàn qua secret manager, CI/CD, workload và authorization server.
-4. Xác minh credential mới hoạt động trước khi thu hồi credential cũ.
-5. Xử lý rollback, rotation khẩn cấp, nhiều replica và credential bị lộ.
-6. Thiết lập audit, cảnh báo và kiểm thử để chứng minh rotation hoàn tất.
+1. Distinguish client secrets, access tokens, refresh tokens, private keys, and mTLS certificates.
+2. Plan credential rotation using an overlap model to minimize downtime.
+3. Update secrets safely across secret managers, CI/CD, workloads, and authorization servers.
+4. Verify the new credential works before revoking the old credential.
+5. Handle rollback, emergency rotation, multiple replicas, and leaked credentials.
+6. Establish auditing, alerting, and testing to prove rotation completion.
 
-## 2. Credential nào cần được xoay vòng?
+## 2. Which Credentials Need Rotation?
 
-Không phải mọi token đều là client secret. Cần phân loại đúng đối tượng để chọn quy trình:
+Not every token is a client secret. Classify the target object accurately to choose the right procedure:
 
-| Credential | Mục đích | Rotation thường diễn ra ở đâu? |
+| Credential | Purpose | Where Does Rotation Typically Happen? |
 | --- | --- | --- |
-| **OAuth client secret** | Confidential client xác thực với authorization server | Authorization server cấp secret mới; secret manager và ứng dụng client được cập nhật. |
-| **Private key của private_key_jwt** | Client ký client assertion gửi tới token endpoint | Sinh key pair mới, đăng ký public key/JWK mới, triển khai private key mới rồi gỡ public key cũ. |
-| **Chứng chỉ mTLS** | Xác thực client bằng TLS certificate và có thể ràng buộc access token với chứng chỉ | CA/PKI, trust store, client certificate và authorization server được cập nhật theo giai đoạn. |
-| **Workload identity/federation** | Chứng minh workload qua môi trường/hạ tầng tin cậy | Xoay vòng trust configuration, signing key hoặc credential của nền tảng theo cơ chế nhà cung cấp. |
-| **Access token** | Gọi resource server với audience/scope được cấp | Thường để token hết hạn hoặc revoke theo policy; không phải client secret. |
-| **Refresh token** | Xin access token mới | Rotation/reuse detection hoặc revocation theo grant/session; không thay thế việc xoay client credential. |
+| **OAuth client secret** | Confidential client authenticates to the authorization server | Authorization server issues a new secret; secret manager and client application are updated. |
+| **Private key for private_key_jwt** | Client signs a client assertion sent to the token endpoint | Generate a new key pair, register the new public key/JWK, deploy the new private key, then remove the old public key. |
+| **mTLS certificate** | Authenticates the client via TLS certificate and can bind access tokens to the certificate | CA/PKI, trust store, client certificate, and authorization server are updated in phases. |
+| **Workload identity/federation** | Proves workload identity via trusted environment/infrastructure | Rotate trust configuration, signing keys, or platform credentials per provider mechanisms. |
+| **Access token** | Calls resource servers with granted audience/scope | Typically allowed to expire or revoked per policy; not a client secret. |
+| **Refresh token** | Requests a new access token | Rotation/reuse detection or revocation per grant/session; does not replace rotating client credentials. |
 
-**Client secret rotation không đồng nghĩa token rotation.** Đổi client secret không tự động thu hồi mọi access token đã phát hành. Ngược lại, thu hồi refresh token không làm client secret cũ biến mất. Đây là hai vòng đời riêng, có thể cần phối hợp khi xảy ra sự cố.
+**Client secret rotation does not equal token rotation.** Changing a client secret does not automatically revoke all issued access tokens. Conversely, revoking a refresh token does not eliminate an old client secret. These are two separate lifecycles that may need coordination during an incident.
 
-### 2.1. Client secret và token có quan hệ gì?
+### 2.1. How Do Client Secrets and Tokens Relate?
 
-Một confidential client có thể dùng client secret để xác thực với authorization server khi xin access token:
+A confidential client can use a client secret to authenticate to the authorization server when requesting an access token:
 
 ~~~mermaid
 sequenceDiagram
@@ -44,328 +44,328 @@ sequenceDiagram
     participant API as Resource Server
 
     App->>AS: client authentication + grant request
-    AS->>AS: Xác minh client credential và policy
-    AS-->>App: access token (audience/scope được cấp)
+    AS->>AS: Verify client credential and policy
+    AS-->>App: access token (granted audience/scope)
     App->>API: Authorization: Bearer access token
-    API->>API: Xác minh access token và quyền
+    API->>API: Verify access token and permissions
     API-->>App: Resource response
 ~~~
 
-Secret chỉ xác thực client với authorization server trong chặng tương ứng. Resource server thường xác minh access token, không nhận client secret của ứng dụng. Không gửi client secret trong header Bearer, không gắn secret vào JWT claims và không chuyển secret sang downstream.
+The secret only authenticates the client to the authorization server in that leg. The resource server typically verifies the access token and does not receive the application's client secret. Do not send a client secret in a Bearer header, embed secrets into JWT claims, or forward secrets downstream.
 
-## 3. Khi nào cần rotation?
+## 3. When Is Rotation Needed?
 
-Rotation nên có lịch định kỳ dựa trên chính sách tổ chức và mức độ rủi ro, đồng thời phải có trigger khẩn cấp. Một số tình huống điển hình:
+Rotation should have a periodic schedule based on organizational policy and risk level, while also supporting emergency triggers. Typical situations include:
 
-- Đến hạn tuổi credential theo policy.
-- Nhân sự có quyền truy cập secret rời nhóm hoặc thay đổi vai trò.
-- Credential xuất hiện trong log, repository, artifact, ticket, screenshot hoặc chat.
-- Máy/runner/container có thể đã bị xâm nhập.
-- Nhà cung cấp, auditor hoặc incident response yêu cầu thay credential.
-- Thay đổi thuật toán, key size, CA, trust configuration hoặc tiêu chuẩn xác thực client.
-- Cần thu hẹp quyền hoặc tách credential đang dùng chung cho nhiều ứng dụng.
+- Credential age reaches policy limits.
+- Personnel with access to the secret leave the team or change roles.
+- The credential appears in logs, repositories, artifacts, tickets, screenshots, or chat.
+- A host/runner/container may have been compromised.
+- A vendor, auditor, or incident response requires replacing the credential.
+- Changes to algorithms, key sizes, CAs, trust configuration, or client authentication standards.
+- Narrowing permissions or splitting credentials shared across multiple applications.
 
-Không nên chỉ rotation theo lịch mà bỏ qua khả năng phát hiện lộ secret. Một credential có thể bị đánh cắp ngay sau khi vừa xoay; vì vậy cần kiểm soát truy cập, giám sát bất thường, giới hạn scope và khả năng revoke khẩn cấp.
+Do not rely solely on scheduled rotation while ignoring secret-leak detection. A credential can be stolen immediately after rotation; access controls, anomaly monitoring, scope limits, and emergency revocation capability are still required.
 
-### 3.1. Định nghĩa chính sách trước khi vận hành
+### 3.1. Define Policy Before Operating
 
-Mỗi loại credential cần có:
+Each credential type should define:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to Answer |
 | --- | --- |
-| Owner | Team/service nào chịu trách nhiệm? |
-| Client identity | Client ID/registration nào đang sử dụng credential? |
-| Environment | Dev, test, staging, production có credential riêng chưa? |
-| Credential type | Client secret, private key, certificate hay workload identity? |
-| Expiration | Có thời hạn bắt buộc không? Ai nhận cảnh báo trước hạn? |
-| Rotation interval | Chu kỳ dựa trên policy/risk nào? |
-| Overlap support | Authorization server có cho phép hai credential hợp lệ đồng thời không? |
-| Rollback | Có thể khôi phục credential trước trong khoảng nào và khi nào phải revoke ngay? |
-| Revocation | Ai được phép disable credential cũ? |
-| Evidence | Log, ticket, change ID, health check và kết quả kiểm thử nào chứng minh hoàn tất? |
+| Owner | Which team/service is responsible? |
+| Client identity | Which client ID/registration uses the credential? |
+| Environment | Do dev, test, staging, and production have separate credentials? |
+| Credential type | Client secret, private key, certificate, or workload identity? |
+| Expiration | Is there a mandatory expiration? Who receives pre-expiry alerts? |
+| Rotation interval | Which policy/risk determines the cadence? |
+| Overlap support | Does the authorization server allow two valid credentials simultaneously? |
+| Rollback | Within what window can the prior credential be restored, and when must it be revoked immediately? |
+| Revocation | Who is authorized to disable the old credential? |
+| Evidence | Which logs, tickets, change IDs, health checks, and test results prove completion? |
 
-Không ghi giá trị secret vào inventory. Chỉ lưu metadata như secret reference/version, fingerprint không đảo ngược phù hợp, ngày tạo/hết hạn, owner và trạng thái.
+Do not record secret values in the inventory. Store only metadata such as secret reference/version, an appropriate non-reversible fingerprint, creation/expiration dates, owner, and state.
 
-## 4. Nguyên tắc rotation không gián đoạn
+## 4. Zero-Disruption Rotation Principles
 
-Quy trình an toàn thường dùng **overlap**: credential mới được tạo và triển khai trước khi credential cũ bị vô hiệu hóa. Trong khoảng overlap, authorization server chấp nhận cả hai credential cho cùng client hoặc chấp nhận hai key/certificate theo trust configuration. Sau khi xác minh tất cả workload đã dùng credential mới, operator mới thu hồi credential cũ.
+Safe procedures usually use **overlap**: the new credential is created and deployed before the old credential is disabled. During the overlap window, the authorization server accepts both credentials for the same client, or accepts both keys/certificates per trust configuration. After verifying all workloads use the new credential, the operator revokes the old credential.
 
-Không phải authorization server nào cũng hỗ trợ nhiều client secret đồng thời. Nếu chỉ cho phép một secret tại một thời điểm, cần dùng cơ chế staged credential/client registration riêng hoặc một cửa sổ bảo trì được kiểm soát; không giả định có thể bật overlap nếu nhà cung cấp không hỗ trợ.
+Not all authorization servers support multiple simultaneous client secrets. If only one secret is allowed at a time, use a separate staged credential/client registration mechanism or a controlled maintenance window; do not assume overlap can be enabled if the provider does not support it.
 
-### 4.1. Luồng rotation hai pha
+### 4.1. Two-Phase Rotation Flow
 
 ~~~mermaid
 flowchart TD
-    A[Inventory credential và owner] --> B[Tạo credential mới]
-    B --> C[Đăng ký/cho phép credential mới tại AS]
-    C --> D[Đưa secret version mới vào secret manager]
-    D --> E[Deploy/reload từng workload]
-    E --> F[Health check và xác minh token request]
-    F --> G{Tất cả instance dùng credential mới?}
-    G -->|Chưa| H[Giữ credential cũ, xử lý rollout]
+    A[Inventory credentials and owners] --> B[Create new credential]
+    B --> C[Register/allow new credential at AS]
+    C --> D[Store new secret version in secret manager]
+    D --> E[Deploy/reload each workload]
+    E --> F[Health check and verify token request]
+    F --> G{All instances using new credential?}
+    G -->|No| H[Keep old credential, troubleshoot rollout]
     H --> E
-    G -->|Rồi| I[Disable/revoke credential cũ]
-    I --> J[Kiểm tra credential cũ bị từ chối]
-    J --> K[Đóng change và lưu evidence]
+    G -->|Yes| I[Disable/revoke old credential]
+    I --> J[Verify old credential is rejected]
+    J --> K[Close change and store evidence]
 ~~~
 
-Hai pha chính:
+Two main phases:
 
-1. **Pha thêm mới và chuyển đổi:** tạo credential mới, cho phép tại authorization server, phân phối qua secret manager, cập nhật tất cả consumer, xác minh hoạt động.
-2. **Pha thu hồi:** xác nhận không còn workload hợp lệ dùng credential cũ, disable/revoke credential cũ, kiểm tra hành vi từ chối và cập nhật inventory.
+1. **Addition and transition phase:** create the new credential, allow it at the authorization server, distribute via secret manager, update all consumers, and verify operation.
+2. **Revocation phase:** confirm no legitimate workloads still use the old credential, disable/revoke the old credential, verify rejection behavior, and update the inventory.
 
-Điều kiện quan trọng là không thu hồi credential cũ chỉ dựa vào một lần health check. Phải xác định tất cả consumer, kể cả scheduled job, worker ít chạy, autoscaling template, pipeline và môi trường dự phòng.
+A critical rule is never to revoke the old credential based on a single health check. Identify all consumers, including scheduled jobs, infrequently run workers, autoscaling templates, pipelines, and standby environments.
 
-## 5. Quy trình vận hành chi tiết
+## 5. Detailed Operational Procedure
 
-### Bước 1: Lập inventory và xác định blast radius
+### Step 1: Inventory and Determine Blast Radius
 
-Tìm các consumer của credential:
+Locate all consumers of the credential:
 
-- Ứng dụng chính, background worker, cron job, consumer queue.
-- Tất cả replica/pod/VM và autoscaling group.
-- Pipeline build/deploy, migration job và automation.
-- Secret reference trong từng environment và region.
-- Bản sao cấu hình, backup, image hoặc artifact có thể chứa credential cũ.
-- Authorization server/client registration, key store, certificate store và trust policy.
+- Main applications, background workers, cron jobs, queue consumers.
+- All replicas/pods/VMs and autoscaling groups.
+- Build/deploy pipelines, migration jobs, and automation.
+- Secret references in each environment and region.
+- Configuration copies, backups, images, or artifacts that might hold the old credential.
+- Authorization server/client registration, key store, certificate store, and trust policy.
 
-Xác định client ID, owner, scope được cấp, audience/resource, grant type, endpoint sử dụng, tần suất gọi và phụ thuộc. Credential dùng chung cho nhiều service làm tăng blast radius; nếu khả thi, tách client registration/secret riêng theo workload trước hoặc trong một change có kế hoạch.
+Identify client ID, owner, granted scopes, audience/resource, grant types, endpoints used, call frequency, and dependencies. Credentials shared across multiple services enlarge the blast radius; if feasible, separate client registrations/secrets per workload before or during a planned change.
 
-### Bước 2: Kiểm tra khả năng overlap và chuẩn bị rollback
+### Step 2: Check Overlap Capability and Prepare Rollback
 
-Trước khi tạo credential mới, xác minh authorization server hỗ trợ:
+Before creating the new credential, verify what the authorization server supports:
 
-- Nhiều client secret active đồng thời hay chỉ một secret.
-- Nhiều public key/JWK được đăng ký cùng lúc.
-- Nhiều certificate/trust anchor trong thời gian chuyển tiếp.
-- Thời gian propagation của cấu hình tới mọi node.
-- Cơ chế disable/revoke credential cụ thể.
-- Audit event và cách truy vấn credential nào đã xác thực.
+- Multiple active client secrets simultaneously or only one secret.
+- Multiple public keys/JWKs registered at the same time.
+- Multiple certificates/trust anchors during transition.
+- Configuration propagation time across all nodes.
+- Mechanism to disable/revoke a specific credential.
+- Audit events and how to query which credential authenticated.
 
-Chuẩn bị rollback trước khi deploy. Rollback có thể quay workload về secret version cũ trong thời gian overlap, nhưng không thể dùng credential cũ sau khi đã revoke. Với incident lộ secret, không rollback về credential bị lộ; phải xử lý nguyên nhân và dùng credential mới khác.
+Prepare rollback before deploying. Rollback can revert workloads to the old secret version during overlap, but the old credential cannot be used after it is revoked. For secret-leak incidents, do not roll back to a leaked credential; address the root cause and use a different new credential.
 
-### Bước 3: Tạo credential mới
+### Step 3: Generate the New Credential
 
-Tạo secret bằng chức năng quản lý credential của authorization server hoặc secret manager được phê duyệt. Dùng entropy/độ dài theo khuyến nghị của nhà cung cấp; không tự tạo secret bằng timestamp, UUID đơn giản, tên service hoặc password dễ đoán.
+Generate the secret using the authorization server's credential management feature or an approved secret manager. Use entropy/length recommended by the provider; do not hand-craft secrets from timestamps, plain UUIDs, service names, or guessable passwords.
 
-Với private key, tạo key pair mới trong HSM/KMS nếu hệ thống hỗ trợ. Private key không rời khỏi vùng bảo vệ nếu có thể; chỉ public key được đăng ký với authorization server. Với mTLS, yêu cầu certificate mới từ CA tin cậy và xác minh SAN/subject, EKU, validity, chain và client registration.
+For private keys, generate a new key pair inside an HSM/KMS if supported. Keep the private key inside the protected boundary whenever possible; register only the public key with the authorization server. For mTLS, request a new certificate from a trusted CA and verify SAN/subject, EKU, validity, chain, and client registration.
 
-### Bước 4: Đăng ký credential mới tại authorization server
+### Step 4: Register the New Credential at the Authorization Server
 
-Đảm bảo credential mới gắn với đúng client ID và policy hiện hành. Không vô tình cấp client mới scope rộng hơn, audience khác hoặc grant type bổ sung chỉ để rotation dễ hơn.
+Ensure the new credential is bound to the correct client ID and current policy. Do not inadvertently grant the client broader scopes, different audiences, or extra grant types just to make rotation easier.
 
-Kiểm tra:
+Verify:
 
-- Client ID không thay đổi ngoài kế hoạch.
-- Grant type được phép giữ nguyên.
-- Scope/resource/audience không bị mở rộng.
-- Client authentication method được cấu hình đúng.
-- Credential cũ vẫn active trong khoảng overlap được phê duyệt.
-- Cấu hình đã propagate tới các node của authorization server.
+- Client ID does not change unexpectedly.
+- Allowed grant types remain unchanged.
+- Scopes/resources/audiences are not expanded.
+- Client authentication method is properly configured.
+- The old credential remains active during the approved overlap window.
+- Configuration has propagated across authorization server nodes.
 
-### Bước 5: Lưu secret mới và phân phối
+### Step 5: Store and Distribute the New Secret
 
-Đưa secret mới vào secret manager với version riêng. Workload chỉ được quyền đọc đúng secret reference mà nó cần. Dùng cơ chế version/alias có thể chuyển đổi có kiểm soát, chẳng hạn alias **current** trỏ tới version mới sau khi đã tạo và kiểm tra.
+Store the new secret in the secret manager under a distinct version. Workloads should only have read access to the exact secret references they need. Use controlled version/alias switching, such as pointing a **current** alias to the new version after creation and validation.
 
-Không gửi secret qua email/chat, không paste vào ticket, không commit vào repository, không đặt trong Docker image hoặc build artifact. Pipeline nên lấy secret lúc runtime bằng workload identity hoặc credential broker phù hợp.
+Do not send secrets via email/chat, paste them into tickets, commit them to repositories, or bake them into Docker images or build artifacts. Pipelines should fetch secrets at runtime using workload identity or an appropriate credential broker.
 
-### Bước 6: Rollout workload
+### Step 6: Roll Out to Workloads
 
-Deploy/reload từng nhóm instance theo chiến lược canary hoặc rolling update. Với mỗi instance:
+Deploy/reload instance groups using a canary or rolling update strategy. For each instance:
 
-1. Đọc secret version mới từ secret manager.
-2. Khởi tạo OAuth client bằng credential mới.
-3. Gọi token endpoint qua TLS và xác thực client.
-4. Xác nhận token response hợp lệ và không log credential.
-5. Thực hiện một health check nghiệp vụ an toàn bằng access token có audience/scope đúng.
-6. Ghi nhận version reference đang dùng và trạng thái rollout.
+1. Read the new secret version from the secret manager.
+2. Initialize the OAuth client with the new credential.
+3. Call the token endpoint over TLS and authenticate the client.
+4. Confirm a valid token response without logging the credential.
+5. Execute a safe business health check using an access token with the right audience/scope.
+6. Record the active version reference and rollout status.
 
-Không ghi secret hoặc token ra health endpoint. Chỉ expose metadata không nhạy cảm như **credential_version**, **last_successful_authentication_at**, **client_id** hoặc trạng thái xác thực.
+Do not expose secrets or tokens on health endpoints. Expose only non-sensitive metadata such as **credential_version**, **last_successful_authentication_at**, **client_id**, or authentication status.
 
-### Bước 7: Xác nhận không còn consumer dùng credential cũ
+### Step 7: Confirm No Consumers Still Use the Old Credential
 
-Kết hợp nhiều nguồn bằng chứng:
+Combine multiple sources of evidence:
 
-- Rollout status của toàn bộ replica, worker và scheduler.
-- Secret access audit từ secret manager.
-- Authorization server authentication event có credential/key identifier nếu hỗ trợ.
-- Metrics lỗi **invalid_client**/client authentication.
-- Job chạy theo chu kỳ đã được quan sát ít nhất một lần hoặc đã có kế hoạch kiểm chứng.
-- Inventory xác nhận không còn config/automation tham chiếu version cũ.
+- Rollout status across all replicas, workers, and schedulers.
+- Secret access audit logs from the secret manager.
+- Authorization server authentication events with credential/key identifier if supported.
+- Error metrics for **invalid_client**/client authentication.
+- Periodic jobs observed running at least once or with a verified test plan.
+- Inventory check confirming no config/automation still references the old version.
 
-Không thể chỉ dựa vào việc “không thấy request dùng secret cũ trong vài phút” nếu có job chạy mỗi ngày hoặc mỗi tuần. Cần đối chiếu chu kỳ chạy và consumer inventory.
+Do not rely solely on "no requests using the old secret seen for a few minutes" if daily or weekly jobs exist. Cross-check run schedules and the consumer inventory.
 
-### Bước 8: Thu hồi credential cũ
+### Step 8: Revoke the Old Credential
 
-Disable hoặc revoke credential cũ tại authorization server/PKI. Với client secret, dùng chức năng revoke/rotate của nhà cung cấp. Với **private_key_jwt**, gỡ public JWK cũ khỏi client registration sau khi hết overlap. Với mTLS, loại bỏ certificate cũ khỏi trust configuration hoặc client registration khi không còn consumer.
+Disable or revoke the old credential at the authorization server/PKI. For client secrets, use the provider's revoke/rotate feature. For **private_key_jwt**, remove the old public JWK from client registration after overlap ends. For mTLS, remove the old certificate from trust configuration or client registration once no consumers remain.
 
-Thu hồi phải có xác nhận trạng thái. Nếu provider hỗ trợ, kiểm tra credential cũ không thể xác thực client nữa. Không chỉ xóa secret khỏi secret manager; authorization server có thể vẫn chấp nhận credential cũ nếu chưa disable.
+Revocation must include state verification. If the provider supports it, verify the old credential can no longer authenticate the client. Do not merely delete the secret from the secret manager; the authorization server may still accept the old credential if it has not been disabled.
 
-### Bước 9: Xác minh và đóng change
+### Step 9: Verify and Close the Change
 
-Chạy kiểm thử:
+Run verification tests:
 
-- Credential mới xác thực thành công.
-- Token mới được cấp với đúng scope/audience.
-- Resource server chấp nhận access token hợp lệ.
-- Credential cũ bị từ chối sau khi revoke.
-- Tất cả workload vẫn healthy sau khi credential cũ bị thu hồi.
-- Không có secret/token bị lộ trong log, trace hoặc artifact.
+- New credential authenticates successfully.
+- New tokens are issued with expected scopes/audience.
+- Resource servers accept valid access tokens.
+- Old credential is rejected after revocation.
+- All workloads remain healthy after old credential revocation.
+- No secrets/tokens are exposed in logs, traces, or artifacts.
 
-Lưu change ID, thời gian bắt đầu/kết thúc, credential version/reference, owner, phạm vi workload, kết quả kiểm tra, sự cố và người phê duyệt. Không đưa giá trị secret vào evidence.
+Record change ID, start/end timestamps, credential version/reference, owner, workload scope, verification results, incidents, and approver. Never include secret values in evidence.
 
-## 6. Chiến lược theo loại credential
+## 6. Strategies by Credential Type
 
-### 6.1. Xoay vòng OAuth client secret
+### 6.1. Rotating OAuth Client Secrets
 
-Nếu authorization server hỗ trợ hai secret active:
+If the authorization server supports two active secrets:
 
-1. Tạo secret mới cho cùng client ID.
-2. Lưu secret mới ở version riêng.
-3. Cập nhật client workloads theo rolling deployment.
-4. Quan sát authentication thành công bằng secret mới.
-5. Disable secret cũ.
-6. Xác minh secret cũ không thể lấy token mới.
+1. Create a new secret for the same client ID.
+2. Store the new secret in a separate version.
+3. Update client workloads via rolling deployment.
+4. Observe successful authentication with the new secret.
+5. Disable the old secret.
+6. Verify the old secret can no longer obtain new tokens.
 
-Nếu server chỉ hỗ trợ một secret active, đổi secret có thể làm mọi instance đang giữ giá trị cũ thất bại ngay. Khi đó cần:
+If the server supports only one active secret, changing the secret can immediately break all instances holding the old value. Options include:
 
-- Dùng client registration thứ hai tạm thời với policy tương đương, sau đó chuyển consumer theo kế hoạch; hoặc
-- Thực hiện maintenance window với dừng/đồng bộ consumer; hoặc
-- Chọn cơ chế xác thực client hỗ trợ key overlap tốt hơn trong kiến trúc dài hạn.
+- Using a temporary second client registration with equivalent policy and migrating consumers on a schedule; or
+- Performing a maintenance window with coordinated consumer stop/sync; or
+- Adopting a client authentication mechanism with better key overlap support in the long-term architecture.
 
-Client registration tạm thời phải được giới hạn scope, audience, grant type, thời hạn và owner; không để lại client phụ sau khi rotation xong.
+Any temporary client registration must have restricted scope, audience, grant types, expiration, and owner; never leave secondary clients behind after rotation finishes.
 
-### 6.2. Xoay vòng private_key_jwt
+### 6.2. Rotating `private_key_jwt`
 
-Với private_key_jwt, client tạo client assertion và ký bằng private key; authorization server xác minh bằng public key/JWK đã đăng ký. Rotation thường là:
+With `private_key_jwt`, the client builds a client assertion and signs it with its private key; the authorization server verifies it with the registered public key/JWK. Typical rotation:
 
-1. Sinh key pair mới trong KMS/HSM.
-2. Đăng ký public JWK mới với kid riêng.
-3. Giữ public key cũ trong overlap.
-4. Triển khai private key mới cho client.
-5. Xác minh assertion có iss, sub, aud, exp, jti theo profile và được ký bởi key mới.
-6. Xác nhận mọi instance dùng key mới.
-7. Gỡ public JWK cũ khỏi client registration và retire private key cũ.
+1. Generate a new key pair in KMS/HSM.
+2. Register the new public JWK with a distinct `kid`.
+3. Keep the old public key during overlap.
+4. Deploy the new private key to the client.
+5. Verify assertions include `iss`, `sub`, `aud`, `exp`, and `jti` per profile and are signed by the new key.
+6. Confirm all instances use the new key.
+7. Remove the old public JWK from client registration and retire the old private key.
 
-Client assertion thường có thời hạn rất ngắn và là JWT dùng để xác thực client; nó không phải access token. Không tái sử dụng client assertion cũ, và không log assertion đầy đủ.
+A client assertion typically has a very short lifetime and is a JWT used solely to authenticate the client; it is not an access token. Do not reuse old client assertions, and do not log full assertions.
 
-### 6.3. Xoay vòng mTLS certificate
+### 6.3. Rotating mTLS Certificates
 
-Với OAuth mTLS client authentication:
+For OAuth mTLS client authentication:
 
-- Phát hành certificate mới từ CA được tin cậy.
-- Cập nhật trust chain và registration để chấp nhận certificate mới trong khoảng overlap.
-- Triển khai certificate/private key mới đến workloads.
-- Kiểm tra TLS handshake, client identity, SAN/subject mapping và token endpoint.
-- Xác minh token-bound certificate nếu access token được ràng buộc với chứng chỉ.
-- Thu hồi certificate cũ và cập nhật CRL/OCSP hoặc trust configuration theo PKI.
+- Issue a new certificate from a trusted CA.
+- Update trust chains and registration to accept the new certificate during overlap.
+- Deploy the new certificate/private key to workloads.
+- Verify TLS handshake, client identity, SAN/subject mapping, and token endpoint calls.
+- Verify token-bound certificates if access tokens are certificate-bound.
+- Revoke the old certificate and update CRL/OCSP or trust configuration per PKI.
 
-Nếu dùng certificate-bound access token (RFC 8705), resource server có thể so sánh certificate của request với binding trong token. Xoay certificate của workload có thể ảnh hưởng đến access token đã cấp; cần kiểm tra semantics của hệ thống và có thể phải xin token mới sau khi chuyển certificate.
+If using certificate-bound access tokens (RFC 8705), the resource server may compare the request's certificate against the binding in the token. Rotating a workload's certificate can affect already-issued access tokens; verify system semantics and request fresh tokens after switching certificates if required.
 
-### 6.4. Workload identity và federation
+### 6.4. Workload Identity and Federation
 
-Nếu platform cấp identity ngắn hạn cho workload (managed identity, SPIFFE/SVID hoặc federation), thường không cần một client secret tĩnh do ứng dụng giữ. Rotation tập trung vào trust relationship, signing key, issuer allowlist, audience và thời hạn chứng thực. Vẫn phải có quy trình khi trust anchor hoặc key của nền tảng bị lộ.
+If the platform issues short-lived identities for workloads (managed identity, SPIFFE/SVID, or federation), applications typically do not need to hold a static client secret. Rotation centers on trust relationships, signing keys, issuer allowlists, audiences, and credential lifetimes. Procedures are still required if a platform trust anchor or key is compromised.
 
-Không gọi mọi credential là “secret” rồi áp dụng một lệnh đổi chung. Mỗi cơ chế có điểm tin cậy, quy trình rollover và cách xác minh riêng.
+Do not call every credential a "secret" and apply a single generic swap command. Each mechanism has distinct trust anchors, rollover procedures, and verification checks.
 
-## 7. Zero-downtime rollout và nhiều instance
+## 7. Zero-Downtime Rollout and Multiple Instances
 
-Một service có thể chạy hàng chục replica ở nhiều zone. Chỉ một phần instance cập nhật secret mới có thể khiến lỗi xác thực xuất hiện ngẫu nhiên theo load balancer.
+A service may run dozens of replicas across multiple zones. Partial updates where only some instances adopt the new secret can cause intermittent authentication errors behind a load balancer.
 
 ~~~mermaid
 flowchart TD
-    S[Secret version v2 được tạo] --> A[Authorization Server chấp nhận v1 và v2]
-    A --> P1[Canary instance đọc v2]
-    P1 --> H1{Token request thành công?}
-    H1 -->|Không| R[Giữ v1, dừng rollout, điều tra]
-    H1 -->|Có| P2[Rolling update các instance còn lại]
-    P2 --> H2{Tất cả consumer đã dùng v2?}
-    H2 -->|Không| W[Kiểm tra worker/job/replica còn sót]
+    S[Secret version v2 created] --> A[Authorization Server accepts v1 and v2]
+    A --> P1[Canary instance reads v2]
+    P1 --> H1{Token request succeeds?}
+    H1 -->|No| R[Keep v1, halt rollout, investigate]
+    H1 -->|Yes| P2[Rolling update remaining instances]
+    P2 --> H2{All consumers using v2?}
+    H2 -->|No| W[Check remaining workers/jobs/replicas]
     W --> P2
-    H2 -->|Có| D[Disable v1]
-    D --> V[Kiểm tra v1 bị từ chối và service vẫn healthy]
+    H2 -->|Yes| D[Disable v1]
+    D --> V[Verify v1 rejected and service healthy]
 ~~~
 
-### 7.1. Trạng thái credential nên quan sát
+### 7.1. Credential States to Observe
 
-| Trạng thái | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 | --- | --- | --- |
-| CREATED | Credential mới đã được sinh | Chưa được xem là sẵn sàng cho workload. |
-| REGISTERED | Authorization server đã chấp nhận credential mới | Có thể bắt đầu rollout. |
-| DEPLOYING | Consumer đang được cập nhật | Theo dõi từng replica/worker. |
-| ACTIVE_NEW | Consumer đã xác thực bằng credential mới | Tiếp tục kiểm chứng độ phủ. |
-| OLD_DISABLED | Credential cũ đã bị vô hiệu hóa | Chạy negative test và kiểm tra service. |
-| VERIFIED | Rotation đã có đủ evidence | Đóng change, cập nhật inventory. |
-| FAILED/ROLLBACK | Có lỗi cần dừng hoặc quay lại trong overlap | Không thu hồi credential cũ nếu rollback hợp lệ và chưa có incident lộ secret. |
+| CREATED | New credential generated | Not yet considered ready for workloads. |
+| REGISTERED | Authorization server accepts the new credential | Safe to begin rollout. |
+| DEPLOYING | Consumers are being updated | Track each replica/worker. |
+| ACTIVE_NEW | Consumers have authenticated with the new credential | Continue verifying coverage. |
+| OLD_DISABLED | Old credential has been disabled | Run negative tests and check service health. |
+| VERIFIED | Rotation has complete evidence | Close change and update inventory. |
+| FAILED/ROLLBACK | Error requires halting or reverting within overlap | Do not revoke old credential if rollback is valid and no secret leak occurred. |
 
-Tên trạng thái là gợi ý cho runbook nội bộ, không phải trạng thái OAuth tiêu chuẩn.
+State names are suggested for internal runbooks, not standard OAuth states.
 
-### 7.2. Xử lý instance không cập nhật
+### 7.2. Handling Un-updated Instances
 
-Nếu một replica vẫn dùng secret cũ:
+If a replica still uses the old secret:
 
-- Xác định nó là instance đang phục vụ, worker nhàn rỗi hay node bị partition.
-- Không disable secret cũ trước khi biết ảnh hưởng; nếu rotation do lộ secret, ưu tiên containment theo incident policy.
-- Cordon/drain hoặc dừng instance cũ theo quy trình rollout.
-- Kiểm tra image, environment, mounted secret, cache và process có reload version mới không.
-- Sau khi disable credential cũ, tiếp tục quan sát lỗi invalid_client và authentication failure.
+- Determine whether it is an active serving instance, an idle worker, or a partitioned node.
+- Do not disable the old secret before knowing the impact; if rotating due to a leak, prioritize containment per incident policy.
+- Cordon/drain or terminate the stale instance per rollout procedures.
+- Check image, environment, mounted secrets, caches, and whether the process reloads the new version.
+- After disabling the old credential, continue monitoring for `invalid_client` and authentication failures.
 
-Không để một worker ít chạy giữ credential cũ vô thời hạn chỉ vì chưa thấy traffic.
+Never allow an infrequently run worker to retain the old credential indefinitely just because no traffic is currently visible.
 
-## 8. Rollback và rotation khẩn cấp
+## 8. Rollback and Emergency Rotation
 
-### 8.1. Rollback trong rotation định kỳ
+### 8.1. Rollback During Scheduled Rotation
 
-Nếu credential mới không hoạt động do cấu hình sai:
+If the new credential fails due to misconfiguration:
 
-1. Dừng rollout.
-2. Giữ credential cũ active nếu chưa bị lộ và policy cho phép.
-3. Chuyển workload về version cũ đã được kiểm chứng.
-4. Điều tra nguyên nhân: secret sai, client ID nhầm, auth method sai, propagation chậm, certificate chain lỗi hoặc permission bị thay đổi.
-5. Sửa và tạo lại credential mới; không tái sử dụng một secret đã vô tình bị lộ.
+1. Halt the rollout.
+2. Keep the old credential active if it has not been compromised and policy permits.
+3. Revert workloads to the verified old version.
+4. Investigate root cause: wrong secret, wrong client ID, wrong auth method, slow propagation, broken certificate chain, or changed permissions.
+5. Fix and regenerate a new credential; never reuse a secret that was accidentally exposed.
 
-Rollback phải có giới hạn thời gian. Nếu credential cũ đã đến hạn hoặc bị nghi lộ, không được kéo dài chỉ để giữ availability; cần chuyển sang phương án credential khác đã được phê duyệt.
+Rollback must be time-bounded. If the old credential has expired or is suspected compromised, do not extend it merely to preserve availability; transition to another approved credential option.
 
-### 8.2. Rotation khẩn cấp khi credential bị lộ
+### 8.2. Emergency Rotation on Compromise
 
-Trong incident, thứ tự ưu tiên khác rotation định kỳ:
+During an incident, priorities differ from scheduled rotation:
 
-1. Xác định client, credential version, environment và phạm vi có thể bị lộ.
-2. Tạo credential thay thế trong kênh bảo mật nếu khả thi.
-3. Cập nhật authorization server và workload tin cậy.
-4. **Revoke credential bị lộ càng sớm càng tốt** theo incident policy; có thể chấp nhận gián đoạn có kiểm soát để ngăn lạm dụng.
-5. Kiểm tra log/audit để phát hiện client authentication bất thường, token issuance và API access.
-6. Xem xét revoke refresh token/grant và access token liên quan nếu có dấu hiệu bị lạm dụng.
-7. Xóa/rotate bản sao trong CI, repo, artifact, image, backup và hệ thống lưu trữ theo quy trình.
-8. Theo dõi sau incident và ghi lại bằng chứng.
+1. Identify the client, credential version, environment, and potential exposure scope.
+2. Create a replacement credential over a secure channel if feasible.
+3. Update the authorization server and trusted workloads.
+4. **Revoke the compromised credential as soon as possible** per incident policy; controlled disruption is acceptable to stop abuse.
+5. Inspect logs/audits for anomalous client authentication, token issuance, and API access.
+6. Consider revoking associated refresh tokens/grants and access tokens if signs of abuse exist.
+7. Remove/rotate copies in CI, repos, artifacts, images, backups, and storage systems per procedure.
+8. Monitor post-incident and preserve evidence.
 
-Không chờ hết chu kỳ overlap thông thường nếu credential đang bị kẻ tấn công sử dụng. Overlap trong tình huống khẩn cấp chỉ tồn tại nếu cần thiết để chuyển dịch nhanh và được incident commander chấp thuận.
+Do not wait out a normal overlap cycle if an attacker is actively using the credential. Overlap in an emergency exists only if necessary for rapid cutover and approved by the incident commander.
 
-## 9. Tác động tới access token và refresh token
+## 9. Impact on Access Tokens and Refresh Tokens
 
-Xoay vòng client secret chủ yếu thay credential dùng để xác thực OAuth client. Nó không mặc nhiên:
+Rotating a client secret primarily replaces the credential used to authenticate the OAuth client. It does not inherently:
 
-- Thay chữ ký của JWT access token đã phát hành.
-- Thu hồi mọi access token cũ.
-- Thu hồi mọi refresh token của user.
-- Xóa session OIDC của người dùng.
-- Đổi audience hoặc scope của token đang tồn tại.
+- Change signatures of already-issued JWT access tokens.
+- Revoke all old access tokens.
+- Revoke all user refresh tokens.
+- Clear user OIDC sessions.
+- Alter audiences or scopes of existing tokens.
 
-Nếu nghi client credential bị lộ và có khả năng kẻ tấn công đã xin token:
+If a client credential is suspected compromised and an attacker may have requested tokens:
 
-1. Thu hồi client credential bị lộ.
-2. Kiểm tra audit của token endpoint để xác định token đã được cấp bất thường.
-3. Revoke refresh token/grant hoặc client authorization liên quan theo khả năng của authorization server.
-4. Đánh giá access token đã phát hành: opaque introspection, denylist, token lifetime ngắn hoặc cơ chế grant/session state.
-5. Theo dõi resource server và điều tra request đáng ngờ.
+1. Revoke the compromised client credential.
+2. Inspect token endpoint audit logs to identify anomalous token issuances.
+3. Revoke associated refresh tokens/grants or client authorizations as supported by the authorization server.
+4. Assess issued access tokens: opaque introspection, denylist, short token lifetimes, or grant/session state mechanisms.
+5. Monitor resource servers and investigate suspicious requests.
 
-JWT được xác minh offline có thể còn được chấp nhận tới exp nếu không có cơ chế thu hồi bổ sung. Vì vậy, không báo cáo “đã revoke secret nên mọi token lập tức vô hiệu” nếu chưa kiểm chứng từng lớp.
+Offline-verified JWTs may continue to be accepted until `exp` without additional revocation controls. Therefore, never report "secret revoked so all tokens are immediately invalid" without verifying every layer.
 
-## 10. Ví dụ cấu hình an toàn trong ứng dụng
+## 10. Secure Application Configuration Examples
 
-### 10.1. Lấy secret từ secret manager
+### 10.1. Fetching Secrets from a Secret Manager
 
-Không hardcode credential trong source:
+Do not hardcode credentials in source code:
 
 ~~~yaml
 security:
@@ -378,9 +378,9 @@ security:
           authorization-grant-type: client_credentials
 ~~~
 
-Giá trị ở đây là placeholder minh họa. Trong production, nên ưu tiên secret manager hoặc workload identity để lấy credential ngắn hạn; bảo đảm environment, process dump và diagnostic endpoint không làm lộ giá trị.
+Values here are illustrative placeholders. In production, prefer a secret manager or workload identity to obtain short-lived credentials; ensure environment variables, process dumps, and diagnostic endpoints do not leak values.
 
-### 10.2. Reload secret theo version
+### 10.2. Reloading Secrets by Version
 
 Pseudocode:
 
@@ -395,8 +395,8 @@ public final class OAuthClientCredentialProvider {
         ClientCredential candidate =
             ClientCredential.fromSecret(secret, version);
 
-        // Kiểm tra cấu trúc và thực hiện một token request an toàn trước
-        // khi chuyển reference đang hoạt động.
+        // Validate structure and perform a safe token request before
+        // switching the active reference.
         verifyClientAuthentication(candidate);
         current.set(candidate);
         candidate.clearTemporaryCopies();
@@ -408,13 +408,13 @@ public final class OAuthClientCredentialProvider {
 }
 ~~~
 
-Đây là pseudocode minh họa, không phải implementation production. String trong Java không thể xóa nội dung bất biến khỏi memory; char[] cũng chỉ giảm thời gian tồn tại nếu mọi bản sao được quản lý đúng. Nên dùng SDK secret manager/KMS, tránh copy credential không cần thiết và không expose nó qua toString(), debugger, heap dump hoặc exception.
+This is illustrative pseudocode, not a production implementation. Java `String` values cannot be reliably wiped from immutable memory; `char[]` also only reduces lifetime if all copies are managed carefully. Use secret manager/KMS SDKs, avoid unnecessary credential copies, and never expose them via `toString()`, debuggers, heap dumps, or exceptions.
 
-Trong hệ thống thật, cần thiết kế atomic switch và lifecycle của client connection pool. Không thay credential trong một object đang được nhiều thread dùng mà không có cơ chế thread-safe; không để token request đang chạy bị đóng giữa chừng. Xác minh credential mới trước khi chuyển active reference.
+In real systems, design atomic switching and client connection pool lifecycles carefully. Do not mutate credentials inside an object shared across threads without thread safety; do not abort in-flight token requests mid-way. Verify the new credential before switching the active reference.
 
-### 10.3. Không log secret hoặc assertion
+### 10.3. Never Log Secrets or Assertions
 
-Ví dụ logger an toàn:
+Safe logger example:
 
 ~~~java
 log.info(
@@ -425,136 +425,136 @@ log.info(
 );
 ~~~
 
-Không log:
+Never log:
 
 ~~~java
-// SAI: không ghi credential hoặc token vào log.
+// WRONG: never log credentials or tokens.
 log.info("Using client secret {}", clientSecret);
 log.debug("Client assertion {}", signedClientAssertion);
 log.debug("Token response {}", tokenResponse);
 ~~~
 
-Không chỉ logger ứng dụng cần scrub. HTTP wire logging, reverse proxy, APM, tracing, exception handler, CI output và secret-manager audit cũng cần được cấu hình phù hợp.
+Application loggers are not the only place requiring scrubbing. HTTP wire logging, reverse proxies, APM, tracing, exception handlers, CI output, and secret-manager audit logs must also be properly configured.
 
-## 11. Audit và giám sát rotation
+## 11. Auditing and Monitoring Rotation
 
-Một rotation có thể kiểm toán nên tạo các event có cấu trúc:
+An auditable rotation should emit structured events:
 
-| Event | Trường metadata nên có |
+| Event | Recommended Metadata Fields |
 | --- | --- |
-| client_credential.created | Client ID, credential version/reference, loại credential, actor/operator, thời điểm. |
-| client_credential.registered | Authorization server/client registration, key ID/certificate fingerprint nếu phù hợp, policy version. |
-| client_credential.deployed | Workload ID, environment, deployment version, secret version reference. |
-| client_authentication.succeeded | Client ID, auth method, credential/key identifier nếu server cung cấp, timestamp, correlation ID. |
-| client_authentication.failed | Client ID, reason code, source workload, timestamp; không ghi credential. |
-| client_credential.revoked | Credential version/reference, actor, thời điểm và kết quả. |
-| client_credential.rotation.completed | Change ID, consumer coverage, verification result và approver. |
+| `client_credential.created` | Client ID, credential version/reference, credential type, actor/operator, timestamp. |
+| `client_credential.registered` | Authorization server/client registration, key ID/certificate fingerprint if appropriate, policy version. |
+| `client_credential.deployed` | Workload ID, environment, deployment version, secret version reference. |
+| `client_authentication.succeeded` | Client ID, auth method, credential/key identifier if server provides it, timestamp, correlation ID. |
+| `client_authentication.failed` | Client ID, reason code, source workload, timestamp; never log credential. |
+| `client_credential.revoked` | Credential version/reference, actor, timestamp, and outcome. |
+| `client_credential.rotation.completed` | Change ID, consumer coverage, verification result, and approver. |
 
-Không log raw secret, private key, client assertion, access token, refresh token hoặc Authorization header. Với private key, lưu fingerprint/key ID thay vì nội dung key. Với certificate, có thể lưu serial/fingerprint và issuer theo policy.
+Never log raw secrets, private keys, client assertions, access tokens, refresh tokens, or Authorization headers. For private keys, store a fingerprint/key ID rather than key content. For certificates, serial/fingerprint and issuer may be stored per policy.
 
-### 11.1. Metrics và cảnh báo
+### 11.1. Metrics and Alerts
 
-Theo dõi:
+Track:
 
-- Số lần client authentication thành công/thất bại theo client ID và auth method.
-- Tỷ lệ invalid_client trong rollout.
-- Số workload còn tham chiếu secret version cũ.
-- Tuổi credential và thời gian còn lại trước expiry.
-- Thời điểm xác thực thành công cuối cùng bằng credential version mới.
-- Số lần credential cũ bị thử sử dụng sau khi revoke.
-- Tình trạng propagation của client registration/JWKS/trust store.
+- Client authentication success/failure counts by client ID and auth method.
+- `invalid_client` error rate during rollout.
+- Count of workloads still referencing the old secret version.
+- Credential age and remaining time until expiry.
+- Last successful authentication timestamp using the new credential version.
+- Attempts to use the old credential after revocation.
+- Propagation status of client registration/JWKS/trust store updates.
 
-Không đưa secret, token hoặc dữ liệu cá nhân vào metric label. Dùng client ID, workload ID và version reference đã được chuẩn hóa.
+Never include secrets, tokens, or personal data in metric labels. Use normalized client IDs, workload IDs, and version references.
 
-## 12. Test matrix cho client secret rotation
+## 12. Test Matrix for Client Secret Rotation
 
-| ID | Tình huống | Kiểm tra | Kết quả mong đợi |
+| ID | Scenario | Check | Expected Result |
 | --- | --- | --- | --- |
-| ROT-001 | Credential mới được tạo | Secret manager có version mới, quyền đọc đúng | Chỉ workload được phép mới đọc được version mới. |
-| ROT-002 | Credential mới đăng ký | Client authentication với secret mới | Authorization server chấp nhận theo cấu hình. |
-| ROT-003 | Credential cũ còn overlap | Xác thực bằng secret cũ trước cutover | Thành công trong khoảng overlap được phê duyệt. |
-| ROT-004 | Canary dùng secret mới | Một instance thực hiện token request | Thành công; access token đúng scope/audience. |
-| ROT-005 | Rolling deployment | Cập nhật mọi replica | Không có instance chạy version cũ sau khi hoàn tất. |
-| ROT-006 | Worker ít chạy | Kích hoạt job/scheduler test | Worker đọc version mới và xác thực thành công. |
-| ROT-007 | Thu hồi credential cũ | Disable/revoke secret cũ | Authorization server không chấp nhận secret cũ. |
-| ROT-008 | Negative test sau revoke | Thử client authentication bằng secret cũ | Bị từ chối; không phát hành access token. |
-| ROT-009 | Secret mới vẫn hoạt động | Token request sau khi secret cũ bị revoke | Thành công; service vẫn healthy. |
-| ROT-010 | Sai client ID | Dùng secret mới với client registration khác | Bị từ chối. |
-| ROT-011 | Sai secret | Một ký tự credential bị thay đổi | invalid_client hoặc lỗi theo contract; không có token. |
-| ROT-012 | Secret manager unavailable | Workload không lấy được version mới | Không log secret cũ; hành vi fail-safe theo policy và cảnh báo. |
-| ROT-013 | Secret version stale | Instance đọc version cũ từ cache | Phát hiện qua version/metrics; không báo rotation hoàn tất. |
-| ROT-014 | Authorization server multi-node | Đăng ký/revoke qua node khác nhau | Tất cả node áp dụng trạng thái trong propagation SLO. |
-| ROT-015 | Rollback trong overlap | Credential mới lỗi trước khi revoke cũ | Workload quay lại version cũ hợp lệ; change được đánh dấu rollback. |
-| ROT-016 | Rollback sau revoke | Secret cũ đã disable | Không giả định secret cũ còn dùng được; phải có credential thay thế mới. |
-| ROT-017 | Scope/audience regression | Token mới được cấp sau rotation | Không rộng hơn policy trước rotation nếu không có change riêng. |
-| ROT-018 | Private key rollover | Public JWK mới được đăng ký, client ký bằng key mới | Assertion hợp lệ với kid mới; key cũ được gỡ sau overlap. |
-| ROT-019 | mTLS certificate rollover | Client certificate mới được trust | TLS/client auth và token binding hoạt động theo policy. |
-| ROT-020 | Log hygiene | Kiểm app log, proxy, APM, CI artifact | Không có secret, private key, assertion hoặc token raw. |
-| ROT-021 | Credential cũ bị thử lại | Sau revoke có request dùng credential cũ | Bị từ chối và tạo audit/alert phù hợp. |
-| ROT-022 | Autoscaling | Instance mới khởi tạo sau rotation | Instance đọc version hiện hành, không dùng secret bake trong image. |
-| ROT-023 | Multi-region | Consumer ở region dự phòng chuyển sang secret mới | Không có region giữ credential cũ ngoài overlap. |
-| ROT-024 | Scheduled job chưa chạy | Kiểm tra cấu hình và trigger test an toàn | Không còn reference tới version cũ; không bỏ sót consumer theo lịch. |
+| ROT-001 | New credential created | Secret manager has new version, correct read permissions | Only authorized workloads can read the new version. |
+| ROT-002 | New credential registered | Client authentication with new secret | Authorization server accepts per configuration. |
+| ROT-003 | Old credential during overlap | Authenticate with old secret before cutover | Succeeds within the approved overlap window. |
+| ROT-004 | Canary uses new secret | One instance makes a token request | Succeeds; access token has expected scope/audience. |
+| ROT-005 | Rolling deployment | Update all replicas | No instances running the old version after completion. |
+| ROT-006 | Infrequent worker | Trigger test job/scheduler | Worker reads new version and authenticates successfully. |
+| ROT-007 | Old credential revoked | Disable/revoke old secret | Authorization server no longer accepts old secret. |
+| ROT-008 | Negative test after revoke | Attempt client authentication with old secret | Rejected; no access token issued. |
+| ROT-009 | New secret remains active | Token request after old secret is revoked | Succeeds; service remains healthy. |
+| ROT-010 | Wrong client ID | Use new secret with a different client registration | Rejected. |
+| ROT-011 | Wrong secret | One character of credential altered | `invalid_client` or contract error; no token issued. |
+| ROT-012 | Secret manager unavailable | Workload cannot fetch new version | Old secret not logged; fail-safe per policy and alert fires. |
+| ROT-013 | Stale secret version | Instance reads cached old version | Detected via version/metrics; rotation not reported complete. |
+| ROT-014 | Multi-node authorization server | Register/revoke across different nodes | All nodes apply state within propagation SLO. |
+| ROT-015 | Rollback during overlap | New credential fails before old is revoked | Workloads revert to valid old version; change marked rolled back. |
+| ROT-016 | Rollback after revoke | Old secret already disabled | Do not assume old secret works; issue a new replacement credential. |
+| ROT-017 | Scope/audience regression | New token issued after rotation | Not broader than pre-rotation policy absent a separate change. |
+| ROT-018 | Private key rollover | New public JWK registered, client signs with new key | Assertion valid with new `kid`; old key removed after overlap. |
+| ROT-019 | mTLS certificate rollover | New client certificate trusted | TLS/client auth and token binding work per policy. |
+| ROT-020 | Log hygiene | Inspect app logs, proxy, APM, CI artifacts | No secrets, private keys, assertions, or raw tokens. |
+| ROT-021 | Old credential retried | Post-revoke request uses old credential | Rejected and generates appropriate audit/alert. |
+| ROT-022 | Autoscaling | New instance launches post-rotation | Instance reads current version, not a secret baked into an image. |
+| ROT-023 | Multi-region | Consumers in standby region switch to new secret | No region retains old credential beyond overlap. |
+| ROT-024 | Unrun scheduled job | Inspect config and run safe test trigger | No remaining references to old version; no scheduled consumer missed. |
 
-## 13. Các lỗi vận hành thường gặp
+## 13. Common Operational Pitfalls
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Pitfall | Consequence | Mitigation |
 | --- | --- | --- |
-| Thu hồi secret cũ trước khi rollout xong | Nhiều replica đồng loạt lỗi invalid_client | Dùng overlap và xác nhận consumer coverage trước khi revoke. |
-| Chỉ cập nhật deployment chính | Cron/worker/region phụ vẫn dùng secret cũ | Inventory toàn bộ consumer, không chỉ web pods. |
-| Cho rằng xóa secret khỏi vault là đã revoke | Authorization server vẫn có thể chấp nhận credential cũ | Disable/revoke tại nơi xác thực client. |
-| Dùng cùng secret cho nhiều client | Lộ một nơi ảnh hưởng nhiều hệ thống | Tách credential theo workload/environment. |
-| Copy secret vào image | Image cũ vẫn chứa credential và có thể bị kéo xuống | Lấy secret runtime, rebuild/retire artifact cũ theo policy. |
-| Không có rollback plan | Rotation lỗi gây downtime kéo dài | Xác định overlap, rollback và thời điểm không thể rollback. |
-| Rollback về secret bị lộ | Kẻ tấn công tiếp tục xác thực | Incident rotation phải revoke credential bị lộ, không khôi phục nó. |
-| Không kiểm tra scope/audience | Rotation vô tình tạo client quyền rộng hơn | So sánh policy trước/sau và test token claims. |
-| Log client assertion/token response | Credential và token bị rò qua log | Scrub ở app, HTTP client, proxy và APM. |
-| Không quan sát node cũ | Secret cũ tiếp tục được dùng âm thầm | Version telemetry và negative test sau revoke. |
-| Xoay key nhưng quên public JWKS cũ/mới | Client assertion lỗi xác minh | Overlap public key và rollout theo kid. |
-| Xoay certificate nhưng quên trust store | TLS handshake hoặc token binding lỗi | Kiểm tra CA chain và certificate binding từng chặng. |
+| Revoking old secret before rollout finishes | Multiple replicas fail simultaneously with `invalid_client` | Use overlap and verify consumer coverage before revoking. |
+| Updating only the primary deployment | Cron/workers/secondary regions still use old secret | Inventory all consumers, not just web pods. |
+| Assuming deleting secret from vault revokes it | Authorization server may still accept old credential | Disable/revoke at the client authentication authority. |
+| Sharing one secret across multiple clients | One leak impacts multiple systems | Separate credentials per workload/environment. |
+| Copying secret into images | Old images still hold credentials and can be pulled | Fetch secrets at runtime, rebuild/retire old artifacts per policy. |
+| No rollback plan | Failed rotation causes prolonged outage | Define overlap, rollback path, and point of no return. |
+| Rolling back to a leaked secret | Attackers continue authenticating | Incident rotation must revoke compromised credentials, never restore them. |
+| Failing to check scope/audience | Rotation accidentally yields broader client permissions | Compare before/after policies and test token claims. |
+| Logging client assertions/token responses | Credentials and tokens leak into logs | Scrub across app, HTTP client, proxy, and APM. |
+| Not monitoring old nodes | Old secret continues being used silently | Version telemetry and post-revoke negative tests. |
+| Rotating keys while forgetting old/new public JWKS | Client assertion verification fails | Overlap public keys and roll out by `kid`. |
+| Rotating certificates while forgetting trust store | TLS handshake or token binding fails | Verify CA chain and certificate binding end-to-end. |
 
-## 14. Checklist runbook trước, trong và sau rotation
+## 14. Runbook Checklist: Before, During, and After Rotation
 
-### Trước rotation
+### Before Rotation
 
-- [ ] Xác định client ID, credential type, owner, environment và mọi consumer.
-- [ ] Kiểm tra scope, audience, grant type và auth method hiện tại.
-- [ ] Xác minh authorization server có hỗ trợ overlap hay cần client registration staged.
-- [ ] Xác định thời hạn credential, lịch job và propagation delay.
-- [ ] Chuẩn bị secret version mới, change ID, rollback plan và người chịu trách nhiệm.
-- [ ] Kiểm tra không dùng credential production trong môi trường test.
+- [ ] Identify client ID, credential type, owner, environment, and all consumers.
+- [ ] Verify current scopes, audience, grant types, and auth method.
+- [ ] Confirm whether the authorization server supports overlap or requires staged client registration.
+- [ ] Determine credential lifetime, job schedules, and propagation delay.
+- [ ] Prepare new secret version, change ID, rollback plan, and accountable owner.
+- [ ] Verify production credentials are not used in test environments.
 
-### Trong rotation
+### During Rotation
 
-- [ ] Tạo credential mới trong kênh tin cậy.
-- [ ] Đăng ký credential mới mà không mở rộng quyền.
-- [ ] Lưu credential vào secret manager và giới hạn quyền truy cập.
-- [ ] Rollout canary rồi rolling update các consumer.
-- [ ] Xác minh token request và health check bằng credential mới.
-- [ ] Theo dõi invalid_client, replica còn cũ và job chưa chạy.
-- [ ] Giữ credential cũ active chỉ trong khoảng overlap đã phê duyệt.
+- [ ] Generate the new credential through a trusted channel.
+- [ ] Register the new credential without expanding permissions.
+- [ ] Store the credential in the secret manager and restrict access permissions.
+- [ ] Roll out canary, then rolling update across consumers.
+- [ ] Verify token requests and health checks using the new credential.
+- [ ] Monitor `invalid_client`, stale replicas, and unrun jobs.
+- [ ] Keep the old credential active only for the approved overlap window.
 
-### Sau rotation
+### After Rotation
 
-- [ ] Xác nhận tất cả consumer đã dùng version mới.
-- [ ] Revoke/disable credential cũ tại authorization server hoặc PKI.
-- [ ] Kiểm thử credential cũ bị từ chối và credential mới vẫn hoạt động.
-- [ ] Kiểm tra scope/audience của token không bị thay đổi ngoài kế hoạch.
-- [ ] Kiểm tra log/trace/CI artifact không chứa credential.
-- [ ] Cập nhật inventory, expiry, owner, audit evidence và change record.
-- [ ] Đặt cảnh báo cho lần rotation tiếp theo và xử lý bản sao credential cũ theo retention policy.
+- [ ] Confirm all consumers are using the new version.
+- [ ] Revoke/disable the old credential at the authorization server or PKI.
+- [ ] Test that the old credential is rejected and the new credential still works.
+- [ ] Verify token scopes/audiences did not change unexpectedly.
+- [ ] Inspect logs/traces/CI artifacts to confirm no credentials are present.
+- [ ] Update inventory, expiry, owner, audit evidence, and change record.
+- [ ] Set alerts for the next rotation and handle old credential copies per retention policy.
 
-## 15. Kết luận và tài liệu tham khảo
+## 15. Conclusion and References
 
-Xoay vòng client secret là một quy trình có kiểm soát qua cả authorization server, secret manager, ứng dụng và mọi workload phụ thuộc. Cách làm phổ biến để giảm downtime là tạo credential mới, cho phép overlap, rollout từng nhóm, xác minh toàn bộ consumer rồi mới revoke credential cũ. Nếu hệ thống không hỗ trợ nhiều credential active, cần một chiến lược staged registration hoặc maintenance window; không giả định mọi OAuth provider có cùng khả năng.
+Client secret rotation is a controlled process spanning the authorization server, secret manager, application, and all dependent workloads. The standard approach to minimize downtime is generating a new credential, enabling overlap, rolling out in batches, verifying all consumers, and only then revoking the old credential. If the system does not support multiple active credentials, use a staged registration strategy or maintenance window; do not assume all OAuth providers have identical capabilities.
 
-Phải phân biệt client credential với access token và refresh token. Đổi client secret không tự thu hồi token đã phát hành; khi có incident lộ credential, cần điều tra token issuance và đánh giá việc revoke grant/access token liên quan. Rotation chỉ hoàn tất khi credential cũ bị vô hiệu hóa ở nơi xác thực, mọi consumer dùng credential mới và có bằng chứng kiểm thử.
+Client credentials must be distinguished from access tokens and refresh tokens. Changing a client secret does not automatically revoke issued tokens; during a credential compromise incident, investigate token issuance and evaluate revoking related grants/access tokens. Rotation is complete only when the old credential is disabled at the authentication authority, all consumers use the new credential, and verification evidence exists.
 
-Tài liệu tiêu chuẩn liên quan:
+Relevant standards and references:
 
-- **RFC 6749 — OAuth 2.0 Authorization Framework:** client authentication, token endpoint và grant.
-- **RFC 7591 — OAuth 2.0 Dynamic Client Registration Protocol:** đăng ký metadata của OAuth client, tùy hệ thống hỗ trợ.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** thu hồi access token/refresh token; phân biệt với việc disable client credential.
-- **RFC 7523 — JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants:** client assertion và private_key_jwt.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** mTLS client authentication và certificate-bound token.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** khuyến nghị bảo vệ credential và token trong triển khai OAuth.
-- **OWASP Secrets Management Cheat Sheet:** inventory, phân quyền, rotation, audit và quản lý vòng đời secret.
+- **RFC 6749 — OAuth 2.0 Authorization Framework:** client authentication, token endpoint, and grants.
+- **RFC 7591 — OAuth 2.0 Dynamic Client Registration Protocol:** OAuth client metadata registration, depending on system support.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** revoking access/refresh tokens; distinct from disabling client credentials.
+- **RFC 7523 — JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants:** client assertions and `private_key_jwt`.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** mTLS client authentication and certificate-bound tokens.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** recommendations for protecting credentials and tokens in OAuth deployments.
+- **OWASP Secrets Management Cheat Sheet:** inventory, access control, rotation, auditing, and secret lifecycle management.

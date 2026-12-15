@@ -1,60 +1,60 @@
-# Tenant switching: Chuyển tenant an toàn mà không làm rò rỉ quyền và dữ liệu
+# Tenant switching: switching tenants safely without leaking permissions or data
 
-Trong một ứng dụng SaaS đa tenant, cùng một người dùng có thể làm việc cho nhiều tổ chức. Chẳng hạn, An là **editor** của tenant `north` nhưng chỉ là **viewer** của tenant `south`. Trên giao diện, An chọn một tổ chức trong menu để xem dữ liệu tương ứng. Nếu backend chỉ đổi tên tenant đang hiển thị mà không xác minh lại quyền, thao tác rất bình thường này có thể dẫn tới **rò rỉ dữ liệu liên tenant**.
+In a multi-tenant SaaS application, a single user may work for multiple organizations. For instance, An is an **editor** in tenant `north`, yet only a **viewer** in tenant `south`. In the UI, An selects an organization from a menu to view its data. If the backend merely changes the displayed tenant name without re-verifying permissions, this very routine action can cause **cross-tenant data leaks**.
 
-**Tenant switching** là quá trình chuyển **ngữ cảnh tenant đang hoạt động** của một phiên, token hoặc request từ tenant này sang tenant khác. Đây **không phải** hành động cấp membership hay tự động trao quyền ở tenant mới. Server phải xác minh người dùng được phép hoạt động tại tenant đích, cập nhật/binding ngữ cảnh một cách nhất quán và **đánh giá lại quyền trên mọi tài nguyên** theo tenant đã chọn.
+**Tenant switching** is the process of changing the **active tenant context** of a session, token, or request from one tenant to another. It is **not** an action that grants membership or automatically transfers permissions into the new tenant. The server must verify the user is permitted to operate in the target tenant, update/bind the context consistently, and **re-evaluate permissions on every resource** under the selected tenant.
 
-Bài học thuộc chương **Tenant isolation** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Chúng ta kết nối **subject – action – resource – context**, RBAC/ABAC, quyền cấp đối tượng, tenant-scoped permissions, thực thi tại server, quản lý chính sách, kiểm toán và kiểm thử lỗi truy cập như IDOR/BOLA. Trọng tâm là những điều kiện phát sinh **đúng lúc chuyển tenant** và khi các request/job dùng ngữ cảnh mới hoặc cũ.
+This lesson belongs to the **Tenant isolation** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. We connect **subject – action – resource – context**, RBAC/ABAC, object-level permissions, tenant-scoped permissions, server-side enforcement, policy management, auditing, and testing access flaws such as IDOR/BOLA. The focus is on conditions arising **at the exact moment of switching tenants** and when requests/jobs use the new or old context.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **identity**, **tenant membership**, **active tenant**, **role theo tenant** và **permission trên object**.
-2. Giải thích vì sao tenant ID do client chọn chỉ là một **yêu cầu chuyển ngữ cảnh**, không phải bằng chứng được cấp quyền.
-3. Thiết kế luồng chuyển tenant qua phiên tại server, token gắn tenant hoặc lựa chọn tenant theo từng request, nêu trade-off của mỗi cách.
-4. Tránh nhầm quyền, đối tượng, cache, kết quả API và tác vụ nền giữa tenant cũ và tenant mới.
-5. Triển khai kiểm tra membership, tenant status và role/permission tại PEP/PDP/PIP, cùng query/transaction đảm bảo tenant boundary.
-6. Lập ma trận kiểm thử đa tenant, thay đổi membership, race giữa nhiều tab, session/token cũ và những đường truy cập phụ.
+1. Distinguish **identity**, **tenant membership**, **active tenant**, **per-tenant roles**, and **object-level permissions**.
+2. Explain why a client-selected tenant ID is only a **context-switch request**, not proof of granted permissions.
+3. Design tenant-switching flows via server-side sessions, tenant-bound tokens, or per-request tenant selection, noting trade-offs for each.
+4. Prevent mixing permissions, objects, caches, API responses, and background tasks between the old tenant and the new tenant.
+5. Implement membership, tenant status, and role/permission checks at the PEP/PDP/PIP, alongside queries/transactions upholding tenant boundaries.
+6. Build test matrices covering multi-tenant switching, membership changes, multi-tab races, stale sessions/tokens, and auxiliary access paths.
 
-## 2. Tenant switching khác với đăng nhập và chuyển quyền
+## 2. Tenant switching differs from login and permission transfer
 
-Giả sử người dùng `user:an` đã xác thực và có các membership sau:
+Suppose user `user:an` is authenticated and holds these memberships:
 
-| Tenant | Membership | Role tại tenant | Những gì role có thể đóng góp |
+| Tenant | Membership | Role in tenant | What the role can contribute |
 |---|---|---|---|
-| `north` | Active | `editor` | `report:read`, `report:update` theo policy |
-| `south` | Active | `viewer` | `report:read` theo policy |
-| `east` | Không có | Không có | Không có quyền từ tenant `east` |
+| `north` | Active | `editor` | `report:read`, `report:update` per policy |
+| `south` | Active | `viewer` | `report:read` per policy |
+| `east` | None | None | No permissions from tenant `east` |
 
-Khi chọn `south`, An **vẫn là cùng một identity**. Nhưng **role hiệu lực, tập đối tượng và chính sách ngữ cảnh** phải được tính trong `south`:
+When selecting `south`, An **remains the same identity**. However, **effective roles, object sets, and context policies** must be evaluated within `south`:
 
 ```text
-subject.id = "an"                     // identity ổn định
-context.activeTenantId = "south"       // ngữ cảnh tenant mới được xác minh
-subject.roles["south"] = ["viewer"]     // không dùng role editor của north
-resource.tenantId = "south"            // điều kiện trên đối tượng thật
-action = "report:update"               // route quyết định, không phải client
+subject.id = "an"                     // stable identity
+context.activeTenantId = "south"       // newly verified tenant context
+subject.roles["south"] = ["viewer"]     // never use north's editor role
+resource.tenantId = "south"            // condition on actual object
+action = "report:update"               // route decides, not client
 
-Kết quả: Deny nếu viewer không có report:update.
+Outcome: Deny if viewer lacks report:update.
 ```
 
-**Authentication** xác nhận An là ai. **Tenant membership** xác nhận An thuộc tổ chức nào. **Active tenant** chọn phạm vi công việc hiện tại. **Authorization** xét An được làm gì trên đối tượng nào trong phạm vi đó. Bốn khái niệm có liên quan nhưng không được thay thế cho nhau.
+**Authentication** confirms who An is. **Tenant membership** confirms which organizations An belongs to. **Active tenant** selects the current working scope. **Authorization** decides what An may do on which objects within that scope. These four concepts are related, yet never interchangeable.
 
-### Những điều tenant switch không làm
+### What tenant switching does NOT do
 
-- Không đăng ký An làm thành viên tenant mới.
-- Không sao chép role, permission, ACL hoặc clearance từ tenant cũ sang tenant mới.
-- Không đổi `resource.tenantId` của bất kỳ bản ghi nào.
-- Không mở quyền đọc dữ liệu chéo tenant chỉ vì người dùng thuộc cả hai.
-- Không cấp quyền `tenant:admin` hoặc quyền cấp nền tảng chỉ vì màn hình đổi tổ chức thành công.
-- Không đảm bảo rằng tất cả tab, request đang bay, job đang chạy hoặc cache đều ngay lập tức dùng ngữ cảnh mới.
+- Does not enroll An as a member of a new tenant.
+- Does not copy roles, permissions, ACLs, or clearances from the old tenant to the new tenant.
+- Does not change `resource.tenantId` on any record.
+- Does not grant cross-tenant read access merely because the user belongs to both.
+- Does not grant `tenant:admin` or platform-level permissions simply because the UI switched organizations successfully.
+- Does not guarantee that all tabs, in-flight requests, running jobs, or caches immediately switch to the new context.
 
-Nếu sản phẩm thực sự cần **chuyển dữ liệu sang tenant khác**, **chia sẻ liên tenant** hoặc **chuyển quyền sở hữu**, đó là những action riêng với chính sách riêng; không dùng endpoint tenant switch để thực hiện ngầm.
+If the product genuinely needs to **transfer data to another tenant**, **share cross-tenant**, or **transfer ownership**, those are separate actions with dedicated policies; never perform them implicitly via a tenant-switch endpoint.
 
-## 3. Bước chuyển tenant phải xác minh những gì?
+## 3. What must the switch step verify?
 
-Một yêu cầu chuyển:
+A switch request:
 
 ```http
 POST /api/session/active-tenant
@@ -64,52 +64,52 @@ Content-Type: application/json
 {"tenantId":"south"}
 ```
 
-Trường `tenantId` từ client chỉ có nghĩa **“tôi muốn làm việc trong south”**. Server cần kiểm chứng:
+The `tenantId` field from the client means only **"I want to work in south."** The server must verify:
 
-| Điều kiện | Nguồn dữ liệu tin cậy | Nếu không thỏa |
+| Condition | Trusted data source | If unsatisfied |
 |---|---|---|
-| Subject/phiên có thật và còn hiệu lực | Identity/session authority | Không cho chuyển |
-| Tenant đích tồn tại và còn được phục vụ | Tenant directory | Không chuyển; response tránh tiết lộ tenant ngoài quyền |
-| Subject có membership active trong tenant đích | Membership/entitlement service | Không chuyển |
-| Membership bị đình chỉ/chờ phê duyệt? | Membership service | Không coi là active |
-| Tenant đích có ràng buộc đăng nhập bổ sung? | Policy/tenant security configuration | Yêu cầu step-up hợp lệ hoặc từ chối |
-| Phiên có được phép chuyển tenant theo policy? | Session/PDP (ví dụ tenant-bound session) | Không chuyển |
-| Role/permissions mới có thể truy xuất an toàn? | Entitlement service của tenant đích | Không âm thầm giữ role tenant cũ |
-| Request chuyển có đúng phiên và bảo vệ CSRF khi dùng cookie? | Session middleware + CSRF policy | Chặn thao tác giả mạo |
+| Subject/session is real and still valid | Identity/session authority | Disallow switch |
+| Target tenant exists and is in service | Tenant directory | Disallow switch; avoid disclosing unauthorized tenants in response |
+| Subject has active membership in target tenant | Membership/entitlement service | Disallow switch |
+| Is membership suspended/pending approval? | Membership service | Do not treat as active |
+| Does target tenant require extra login constraints? | Policy/tenant security configuration | Require valid step-up or reject |
+| Is the session permitted to switch tenants per policy? | Session/PDP (e.g., tenant-bound session) | Disallow switch |
+| Can new roles/permissions be retrieved safely? | Target tenant's entitlement service | Never silently retain old tenant's roles |
+| Does the switch request match the session and have CSRF protection for cookies? | Session middleware + CSRF policy | Block forged operations |
 
-Nếu tenant không tồn tại hoặc user không phải thành viên, response có thể dùng cùng một thông điệp an toàn để hạn chế **tenant enumeration**. Nội bộ vẫn nên lưu reason code phù hợp phục vụ vận hành.
+If the tenant does not exist or the user is not a member, the response can use the same safe message to limit **tenant enumeration**. Internally, still record an appropriate reason code for operations.
 
-### Tenant ID đến từ URL, header hay body?
+### Does tenant ID come from URL, header, or body?
 
-Tùy thiết kế, tenant có thể nằm trong path `/tenants/south/reports`, hostname `south.example.test`, header `X-Tenant-Id` hoặc body. **Vị trí của ID không tạo ra độ tin cậy.** Server phải kiểm tra tenant đích, membership và điều kiện phiên, dù ID đến từ đâu.
+Depending on design, the tenant may sit in path `/tenants/south/reports`, hostname `south.example.test`, header `X-Tenant-Id`, or body. **The location of the ID does not create trust.** The server must check the target tenant, membership, and session conditions regardless of where the ID arrives from.
 
-Trong API mang tenant ở path và active tenant trong session, phải xác định **ngữ nghĩa khi hai giá trị khác nhau**: yêu cầu phải khớp active tenant, hay chọn tenant theo từng request sau khi xác minh membership. Không được âm thầm “ưu tiên giá trị nào có quyền rộng hơn”.
+In APIs carrying tenant in both the path and an active-tenant session, define the **semantics when the two values differ**: whether requests must match the active tenant, or select a tenant per request after verifying membership. Never silently "prefer whichever value grants broader permissions."
 
-## 4. Ba mô hình quản lý tenant context
+## 4. Three models for managing tenant context
 
-Không có duy nhất một cách triển khai. Điều quan trọng là ngữ cảnh của **mỗi request phải xác định được, có nguồn tin cậy, không bị thay đổi giữa chừng**.
+There is no single way to implement this. What matters is that **every request's context is determinable, comes from a trusted source, and cannot change mid-flight**.
 
-| Mô hình | Cách hoạt động | Điểm mạnh | Rủi ro cần kiểm soát |
+| Model | How it works | Strengths | Risks to control |
 |---|---|---|---|
-| **Active tenant lưu trong server session** | `POST /session/active-tenant` cập nhật một thuộc tính phiên | Dễ dùng với web app truyền thống | Nhiều tab cùng sửa phiên, request cũ/đang chạy, CSRF, cache cũ |
-| **Tenant-bound token/session** | Sau chọn tenant, phát token có tenant scope riêng từ thành phần có thẩm quyền | Request tự mang ngữ cảnh tenant đã xác minh | Phải xác thực issuer/audience/expiry, scope và thu hồi; token cũ còn hạn |
-| **Tenant theo từng request đã kiểm tra** | URL/header chứa tenant ứng viên; server xác minh membership và policy ở mỗi request | Nhiều tab có thể đồng thời làm việc ở hai tenant rõ ràng | Không tin tenant ID client; mọi đường phải có middleware và data scoping |
+| **Active tenant stored in server session** | `POST /session/active-tenant` updates a session attribute | Easy with traditional web apps | Multi-tab session mutation, stale/in-flight requests, CSRF, stale caches |
+| **Tenant-bound token/session** | After selecting tenant, issue a tenant-scoped token from an authority | Requests self-carry verified tenant context | Must verify issuer/audience/expiry, scope, and revocation; old tokens still unexpired |
+| **Verified per-request tenant** | URL/header holds candidate tenant; server checks membership and policy per request | Multiple tabs can cleanly work in two tenants simultaneously | Never trust client tenant ID; every path needs middleware and data scoping |
 
-Trong mô hình **server session**, switching là **mutation trạng thái ngữ cảnh phiên**. Trong mô hình **tenant-bound token**, switching có thể là **trao đổi/đổi token có scope** được server kiểm chứng, không phải chỉ thay claim JWT ở frontend. Trong mô hình **per-request tenant**, việc người dùng đổi lựa chọn trên UI không cần mutation phiên, nhưng middleware vẫn phải đảm bảo tenant trong request đã qua xác minh.
+In the **server session** model, switching is a **session context state mutation**. In the **tenant-bound token** model, switching can be a server-verified **scoped token exchange**, never merely altering JWT claims on the frontend. In the **per-request tenant** model, changing UI selection needs no session mutation, yet middleware must ensure the request's tenant was verified.
 
-**Không trộn mô hình một cách ngẫu nhiên.** Ví dụ không nên xác thực token `tenant=north` rồi tin header `X-Tenant-Id: south` để đưa request sang south, trừ khi policy có phép kiểm rõ ràng và ngữ nghĩa được thiết kế riêng.
+**Do not mix models haphazardly.** For example, never validate a `tenant=north` token and then trust an `X-Tenant-Id: south` header to route the request into south, unless an explicit policy permits it with dedicated verification semantics.
 
-### Nhiều tab và tính ổn định của ngữ cảnh
+### Multiple tabs and context stability
 
-Giả sử tab A đang sửa báo cáo `N-101` ở `north`, tab B chuyển active tenant session sang `south`. Nếu tab A gửi `PATCH /reports/N-101` sau khi chuyển:
+Suppose tab A is editing report `N-101` in `north`, while tab B switches the session's active tenant to `south`. If tab A sends `PATCH /reports/N-101` after the switch:
 
-1. **Session-wide tenant:** server có thể thấy active tenant hiện hành là `south` và từ chối vì `N-101` thuộc `north`. Đây là kết quả an toàn; UI cần làm rõ trạng thái, không tự chuyển ghi sang report `south` có ID tương tự.
-2. **Per-request tenant:** tab A gửi tenant `north` như tham số có xác minh, nên có thể tiếp tục làm việc ở `north` nếu membership và quyền còn hiệu lực.
-3. **Tenant-bound token:** tab A có token riêng cho `north`; server vẫn kiểm tra hiệu lực, quyền và tài nguyên theo token ấy, không coi việc tab B chuyển tenant là lý do tự đổi scope của token A.
+1. **Session-wide tenant:** the server sees active tenant is now `south` and rejects because `N-101` belongs to `north`. This is a safe result; the UI should clarify the state rather than redirecting the write to a `south` report with a similar ID.
+2. **Per-request tenant:** tab A sends `north` as a verified parameter, so it can continue working in `north` while membership and permissions remain valid.
+3. **Tenant-bound token:** tab A holds a token dedicated to `north`; the server verifies validity, permissions, and resource against that token, without treating tab B's switch as changing token A's scope.
 
-Tránh kiểu mã dùng biến toàn cục `currentTenant` cho toàn bộ tiến trình hoặc gắn tenant vào singleton service có thể được tái sử dụng giữa request. **Ngữ cảnh tenant là dữ liệu theo request/session đã xác thực**, không phải cấu hình dùng chung cho mọi người.
+Avoid code using a process-wide global `currentTenant` variable or attaching tenant to a singleton service reused across requests. **Tenant context is authenticated request/session data**, not shared global configuration.
 
-## 5. Quy trình tenant switching tại server
+## 5. Server-side tenant switching flow
 
 ```mermaid
 sequenceDiagram
@@ -121,60 +121,60 @@ sequenceDiagram
     participant S as Session store
     participant R as Resource DB
     U->>E: POST /session/active-tenant {tenantId: south}
-    E->>I: Xác minh subject, session, tenant đích
-    I-->>E: Membership & tenant status từ nguồn tin cậy
+    E->>I: Verify subject, session, target tenant
+    I-->>E: Membership & tenant status from trusted source
     E->>D: authorize(subject, tenant:switch, south, context)
     D-->>E: Permit / Deny / StepUpRequired / Indeterminate
     alt Permit
       E->>S: CAS update activeTenant=south + session revision
-      S-->>E: Session context/version mới
-      E-->>U: Switch thành công, trả tenant đã xác minh
-    else Không có Permit
-      E-->>U: Không đổi tenant; từ chối/step-up phù hợp
+      S-->>E: New session context/version
+      E-->>U: Switch succeeded, return verified tenant
+    else Not Permit
+      E-->>U: Do not change tenant; appropriate deny/step-up
     end
     U->>E: GET /reports
-    E->>S: Đọc/verify tenant context theo request
-    E->>I: Role/permission của subject tại tenant mới
+    E->>S: Read/verify per-request tenant context
+    E->>I: Subject's roles/permissions in new tenant
     E->>D: authorize(report:list, south, context)
-    D-->>E: Permit nếu đủ điều kiện
-    E->>R: Query chỉ tenant=south + ACL/object policy
+    D-->>E: Permit if conditions met
+    E->>R: Query tenant=south only + ACL/object policy
     R-->>E: Authorized data
-    E-->>U: Kết quả chỉ thuộc phạm vi được phép
+    E-->>U: Results strictly within permitted scope
 ```
 
-**PEP** thực thi tại server; **PDP** đánh giá `tenant:switch` và các action tiếp theo; **PIP** cung cấp account, membership, role, tenant status và resource metadata; **PAP** quản lý policy chuyển tenant và giới hạn quyền theo tenant.
+**PEP** enforces at the server; **PDP** evaluates `tenant:switch` and subsequent actions; **PIP** supplies account, membership, roles, tenant status, and resource metadata; **PAP** manages switching policies and per-tenant permission bounds.
 
-Thành công ở `tenant:switch` **không phải Permit vĩnh viễn** đối với mọi API trong tenant đích. Sau chuyển, mỗi request `report:read`, `report:update`, `invoice:approve`, `file:download` vẫn cần kiểm tra permission, resource và context.
+Succeeding on `tenant:switch` **is not a permanent Permit** for every API in the target tenant. Post-switch, each `report:read`, `report:update`, `invoice:approve`, and `file:download` request must still check permissions, resources, and context.
 
-### Trình tự đề xuất
+### Recommended sequence
 
-1. **Authenticate:** xác minh subject, session/token, trạng thái tài khoản và cơ chế chống giả mạo request nếu dùng cookie.
-2. **Validate tenant candidate:** ID hợp lệ, canonical, không chấp nhận chuỗi bất kỳ để xây query/URL.
-3. **Resolve membership/tenant status:** chỉ từ PIP có thẩm quyền; membership phải active và có hiệu lực đúng thời điểm.
-4. **Evaluate switch policy:** user có được chọn tenant này, có cần MFA/step-up hoặc điều kiện bổ sung nào không?
-5. **Commit context an toàn:** cập nhật tenant ở server session có kiểm soát phiên bản hoặc phát tenant-bound token bởi authority thích hợp. Không làm mutation từng phần dẫn tới tenant mới nhưng role cũ.
-6. **Response và UI reset:** báo tenant đã xác minh và context version; client xóa dữ liệu hiển thị/selection/cache đã thuộc tenant cũ theo thiết kế.
-7. **Mọi request tiếp theo:** lấy tenant cố định cho request, nạp role/ACL đúng tenant, resolve object theo tenant và enforce ở server.
+1. **Authenticate:** verify subject, session/token, account status, and anti-forgery protection if using cookies.
+2. **Validate tenant candidate:** valid, canonical ID; never accept arbitrary strings to construct queries/URLs.
+3. **Resolve membership/tenant status:** only from an authoritative PIP; membership must be active and currently effective.
+4. **Evaluate switch policy:** is the user allowed to select this tenant, and are MFA/step-up or additional conditions required?
+5. **Commit context safely:** update tenant in server session with version control, or issue a tenant-bound token from the proper authority. Avoid partial mutations producing the new tenant paired with old roles.
+6. **Response and UI reset:** return verified tenant and context version; client clears old tenant's displayed data/selections/caches per design.
+7. **All subsequent requests:** bind a fixed tenant for the request, load the right tenant's roles/ACLs, resolve objects within the tenant, and enforce server-side.
 
-## 6. Cố định tenant context cho từng request
+## 6. Pinning tenant context per request
 
-Một request cần có một **authorization context bất biến về mặt logic** trong suốt quá trình đánh giá và sử dụng. Nếu active tenant trong session bị chuyển giữa khi nạp record và khi ghi, hệ thống không được dùng tenant lúc đầu để kiểm tra nhưng tenant lúc sau để thực thi.
+Each request needs a **logically immutable authorization context** throughout evaluation and execution. If the session's active tenant switches between loading a record and writing it, the system must not check using the initial tenant while executing with the later tenant.
 
-Ví dụ sai:
+Wrong example:
 
 ```ts
-// SAI: gọi mutable global/session nhiều lần, có thể thay đổi giữa await.
+// WRONG: reads mutable global/session multiple times; can change across awaits.
 const report = await db.findReport(req.params.id, session.activeTenantId);
 await checkRole(user.id, session.activeTenantId, "report:update");
 await db.updateReport(req.params.id, patch, session.activeTenantId);
 ```
 
-Mẫu tốt hơn:
+Better pattern:
 
 ```ts
-// Cần session đã xác minh, version và membership hợp lệ.
+// Requires verified session, version, and valid membership.
 const ctx = await getVerifiedRequestTenantContext(req);
-const tenantId = ctx.tenantId; // snapshot bất biến cho request này
+const tenantId = ctx.tenantId; // immutable snapshot for this request
 const report = await db.findReportWithinTenant(req.params.id, tenantId);
 if (!report) return notFound();
 
@@ -189,19 +189,19 @@ const updated = await db.updateDraftReportConditionally({
 return updated ? ok(updated) : conflict();
 ```
 
-Một snapshot ngữ cảnh **không đóng băng quyền vĩnh viễn**. Membership, role, trạng thái report hoặc session có thể bị thu hồi sau snapshot; với hành động nhạy cảm phải quy định mức nhất quán/độ mới, kiểm tra lại tại điểm ghi và cơ chế version phù hợp. Snapshot chỉ giúp tránh **trộn tenant trong một request**.
+A context snapshot **does not freeze permissions forever**. Membership, roles, report state, or session may be revoked after the snapshot; sensitive actions must define consistency/freshness levels, re-check at write time, and use appropriate versioning. Snapshots prevent **mixing tenants within a single request**.
 
-### Chuyển tenant ngay khi đang có request chậm
+### Switching tenants while a slow request is in flight
 
-Ví dụ T1 request A đã resolve `north`; T2 tab B chuyển phiên sang `south`; T3 request A tiếp tục:
+Suppose at T1 request A resolves `north`; at T2 tab B switches session to `south`; at T3 request A resumes:
 
-- Nếu sản phẩm **cho phép các request đã bắt đầu hoàn tất theo context được xác minh ở T1**, các quyết định tenant của A phải nhất quán và quyền vẫn được kiểm tra theo cam kết.
-- Nếu sản phẩm yêu cầu **mọi request phiên cũ bị chặn ngay khi switch**, dùng session context revision/epoch ở PEP hoặc kiểm tra lại trước side effect, không chỉ đổi một biến.
-- Với tác vụ có tác động lớn hoặc nhiều bước, cần quyết định nhất quán, không mặc định mọi request chậm được Permit chỉ vì nó bắt đầu trước switch.
+- If the product **allows already-started requests to finish under the context verified at T1**, A's tenant decisions must stay consistent and permissions must still hold per contract.
+- If the product requires **all requests under the old session state to be blocked immediately upon switch**, check session context revision/epoch at the PEP or re-verify before side effects, rather than merely changing one variable.
+- For high-impact or multi-step tasks, enforce consistency explicitly rather than letting slow requests automatically Permit just because they began before the switch.
 
-## 7. Role/permission theo tenant và điều kiện cấp đối tượng
+## 7. Per-tenant roles/permissions and object-level conditions
 
-Tại `north` An có `editor`, tại `south` chỉ có `viewer`:
+In `north`, An has `editor`; in `south`, only `viewer`:
 
 ```text
 roleAssignments:
@@ -213,12 +213,12 @@ permissions:
   viewer → report:read
 ```
 
-Khi An chuyển sang `south`, `report:update` phải bị từ chối nếu viewer không được cấp. Quan hệ owner, ACL, classification và trạng thái thực của report cũng phải được đánh giá ở **south**. Không có quy tắc “người đã từng là editor ở north thì có thể sửa tài nguyên south”.
+When An switches to `south`, `report:update` must be denied if `viewer` lacks that grant. Ownership, ACLs, classification, and actual report status must also be evaluated in **south**. There is no rule saying "someone who was an editor in north can edit south resources."
 
-Một điều kiện quyết định có thể mô tả:
+A decision condition can be described as:
 
 ```text
-Permit(subject, report:update, resource, context) khi:
+Permit(subject, report:update, resource, context) when:
   authenticated(subject)
   AND sessionValid(context)
   AND activeMember(subject, context.tenantId)
@@ -227,39 +227,39 @@ Permit(subject, report:update, resource, context) khi:
   AND (resource.ownerId == subject.id OR explicitObjectAcl(subject, resource))
   AND resource.status == draft
   AND requiredSessionAssuranceSatisfied(context)
-  AND không có Deny/Indeterminate bắt buộc
+  AND no mandatory Deny/Indeterminate
 ```
 
-**Tenant switching không biến membership thành object permission.** Một viewer thuộc `south` có thể vẫn không được đọc report private của người khác trong `south`. Còn một owner `north` không được sửa report `south` chỉ vì ID trùng hoặc trông giống nhau.
+**Tenant switching does not turn membership into object permission.** A viewer in `south` may still not read someone else's private report in `south`. Nor can a `north` owner edit a `south` report merely because IDs collide or look alike.
 
-### Platform admin và ủy quyền liên tenant
+### Platform admins and cross-tenant delegation
 
-Nếu có role **platform administrator** cần vận hành nhiều tenant, hãy xây **policy đặc biệt**, có phạm vi và audit rõ ràng, thay vì bỏ mọi predicate `tenant_id` khi thấy tên role `superadmin`. Quyền vận hành xuyên tenant, hỗ trợ khách hàng, break-glass và impersonation đều có rủi ro riêng, có thể cần step-up, approval, thời hạn, giới hạn chức năng và cơ chế truy vết.
+If a **platform administrator** role needs to operate across multiple tenants, build a **dedicated policy** with clear scope and auditing, rather than dropping all `tenant_id` predicates whenever seeing a `superadmin` role name. Cross-tenant operations, customer support, break-glass, and impersonation carry distinct risks and may require step-up auth, approvals, expiration, functional limits, and traceability.
 
-API chuyển tenant của người dùng thông thường **không nên** được tái sử dụng để tạo một superuser context thiếu ranh giới. Tương tự, delegation hoặc chia sẻ liên tenant phải có đối tượng và người nhận được xác minh, không suy ra từ lựa chọn tenant trên UI.
+Ordinary users' tenant-switching APIs **must not** be repurposed to create an unbounded superuser context. Likewise, delegation or cross-tenant sharing must have verified targets and recipients, never inferred from UI tenant selection.
 
-## 8. TypeScript: Xác minh tenant đích và cập nhật session có kiểm soát
+## 8. TypeScript: verifying target tenant and controlled session updates
 
-Ví dụ sử dụng mô hình **active tenant ở server session**. Người dùng gọi API để chuyển context, còn PIP lấy tenant, membership và session từ nguồn có thẩm quyền. Khi cập nhật, server dùng **compare-and-set (CAS)** theo phiên bản session để tránh hai request chuyển tenant cùng ghi đè mà không biết.
+Example using the **active tenant in server session** model. The user calls an API to switch context, while the PIP fetches tenant, membership, and session from authoritative sources. On update, the server uses **compare-and-set (CAS)** on session version so two concurrent switch requests cannot silently overwrite each other.
 
 ```ts
 type Role = "viewer" | "editor" | "approver";
 
 type VerifiedIdentity = {
   subjectId: string;
-  sessionId: string; // từ middleware authn đã xác minh
+  sessionId: string; // from verified authn middleware
 };
 
 type TrustedSession = {
   id: string;
   subjectId: string;
-  subjectActive: boolean; // identity service xác minh account chưa bị khóa
+  subjectActive: boolean; // identity service confirms account not locked
   valid: boolean;
   revoked: boolean;
   expiresAtMs: number;
   activeTenantId: string | null;
   contextVersion: number;
-  mfaVerifiedAtMs?: number; // từ identity/session authority
+  mfaVerifiedAtMs?: number; // from identity/session authority
 };
 
 type TenantFacts = {
@@ -276,8 +276,8 @@ type MembershipFacts = {
   revision: number;
 };
 
-// Các adapter PIP phải validate dữ liệu nguồn ở runtime và xác thực
-// dịch vụ. Đoạn mã giả định kiểu bên dưới đã được kiểm chứng.
+// PIP adapters must validate source data at runtime and authenticate
+// services. Code assumes types below have been verified.
 interface TenantPip {
   getSession(sessionId: string): Promise<TrustedSession | null>;
   getTenant(tenantId: string): Promise<TenantFacts | null>;
@@ -305,7 +305,7 @@ type SwitchResult =
   | { effect: "Unavailable"; reason: string };
 
 function isTenantId(value: unknown): value is string {
-  // Chỉ ví dụ về định dạng canonical; production có thể dùng UUID/slug.
+  // Format example only; production may use UUID/slug.
   return typeof value === "string" &&
     /^[a-z][a-z0-9-]{1,47}$/.test(value);
 }
@@ -332,7 +332,7 @@ async function switchActiveTenant(
   let tenant: TenantFacts | null;
   let membership: MembershipFacts | null;
   try {
-    // Các thuộc tính phải đến từ PIP đã xác thực và có deadline.
+    // Attributes must come from an authenticated PIP with deadlines.
     [session, tenant, membership] = await Promise.all([
       pip.getSession(identity.sessionId),
       pip.getTenant(requestedTenant),
@@ -364,8 +364,8 @@ async function switchActiveTenant(
     return { effect: "StepUpRequired", reason: "mfa_for_tenant_switch" };
   }
 
-  // CAS cần được triển khai nguyên tử tại session store; không chỉ
-  // load, thay field và save mà không có điều kiện version.
+  // CAS must be implemented atomically in session store; never just
+  // load, mutate field, and save without a version check.
   try {
     const update = await store.compareAndSetTenant({
       sessionId: session.id,
@@ -384,18 +384,18 @@ async function switchActiveTenant(
 }
 ```
 
-### Những giới hạn cần hiểu đúng
+### Limitations to understand clearly
 
-- **CAS trên session** bảo vệ việc ghi ngữ cảnh theo phiên bản. Triển khai thật còn phải ràng buộc điều kiện session chưa bị thu hồi/hết hạn ngay trong thao tác cập nhật, không chỉ so `contextVersion`.
-- **Membership có thể bị thu hồi giữa lúc PIP trả kết quả và lúc CAS commit.** Hệ thống cần cam kết độ mới/revision, invalidation hoặc kiểm tra có thẩm quyền thích hợp; **mọi API dữ liệu vẫn phải xác minh membership mới** theo rủi ro hành động.
-- Ví dụ trả `StepUpRequired` khi tenant đích cần MFA, nhưng không tự thực thi chuyển tenant sau khi client nói “đã MFA”. PEP phải gọi luồng step-up thật, ràng buộc subject/session/tenant và đánh giá lại yêu cầu chuyển sau khi thành công.
-- Nếu token **đã gắn cứng tenant** `north` và không cho phép switch qua session, handler cần từ chối hoặc dùng luồng token exchange được thiết kế, không tự ghi `south` vào session làm token đổi ý nghĩa.
-- Mã giả định `getSession`, `getTenant`, `getMembership` đã xác minh schema ở runtime; `subjectActive` từ identity source không được phép là cờ tự khai. Dữ liệu `roles` từ membership chỉ cần cho quyết định các API kế tiếp; **không được sao chép** role `north` vào trường role toàn cục của session khi chuyển.
+- **Session CAS** guards versioned context writes. Real implementations must also assert inside the update operation that the session has not been revoked/expired, not merely compare `contextVersion`.
+- **Membership can be revoked between PIP response and CAS commit.** Systems need freshness/revision contracts, invalidations, or authoritative checks; **every data API must still verify current membership** according to action risk.
+- The example returns `StepUpRequired` when the target tenant requires MFA, without executing the switch simply because the client says "MFA done." The PEP must invoke a real step-up flow bound to subject/session/tenant and re-evaluate the switch request upon completion.
+- If a token is **hard-bound to tenant** `north` and does not permit switching via session, the handler must reject or use a designed token exchange flow, never writing `south` to the session and changing the token's meaning.
+- Code assumes `getSession`, `getTenant`, and `getMembership` validate runtime schemas; `subjectActive` from the identity source must never be a self-declared flag. Membership `roles` are needed only for subsequent API decisions; **never copy** `north` roles into a session-wide global roles field on switch.
 
-### Handler thực thi bước switch
+### Handler executing the switch step
 
 ```ts
-// Pseudocode: helper/response tùy framework, không phải file chạy độc lập.
+// Pseudocode: helpers/responses depend on framework, not standalone file.
 async function switchTenantHandler(req: HttpRequest) {
   const identity = await requireVerifiedIdentity(req);
   await requireCsrfProtectionIfCookieSession(req);
@@ -427,23 +427,23 @@ async function switchTenantHandler(req: HttpRequest) {
 }
 ```
 
-Một lỗi thường gặp là client gửi `{tenantId, role:"admin"}` rồi server lưu cả hai field vào session. Endpoint switch **chỉ được phép thay ngữ cảnh tenant đã xác minh**; role, permission, owner và các thuộc tính quyền luôn được lấy từ nguồn đáng tin trong tenant mới.
+A common bug is clients sending `{tenantId, role:"admin"}` and the server saving both fields into the session. The switch endpoint **may update only the verified tenant context**; roles, permissions, ownership, and entitlement attributes are always fetched from trusted sources in the new tenant.
 
-## 9. Kiểm tra tenant boundary trong SQL và ghi dữ liệu
+## 9. Checking tenant boundaries in SQL and data writes
 
-Ngay cả khi request context đã xác minh, truy vấn đối tượng cần giữ **tenant ID trong predicate**, đặc biệt khi ID là UUID hoặc số ID được dùng ở nhiều tenant.
+Even when request context is verified, object queries must keep **tenant ID in the predicate**, especially when IDs are UUIDs or numeric IDs reused across tenants.
 
-### Đọc và danh sách
+### Reading and listing
 
 ```sql
--- reportId là định danh ứng viên. Tenant lấy từ request context đã kiểm tra.
+-- reportId is a candidate ID. Tenant comes from verified request context.
 SELECT id, tenant_id, owner_id, title, status, version
 FROM reports
 WHERE id = :reportId
   AND tenant_id = :verifiedTenantId;
 ```
 
-Danh sách phải lọc thêm quyền object, ví dụ owner hoặc ACL, không chỉ membership:
+Lists must further filter by object permissions such as owner or ACL, not just membership:
 
 ```sql
 SELECT r.id, r.title, r.status
@@ -464,9 +464,9 @@ ORDER BY r.id
 LIMIT :limit OFFSET :offset;
 ```
 
-Đây là policy ví dụ về owner/ACL; hệ thống có thể cần kiểm tra classification, role, trạng thái và điều kiện khác. Dùng tenant-scoped SQL **không thay** PDP/permission `report:list` hoặc `report:read`.
+This is an example owner/ACL policy; a system may also need to check classification, roles, status, and other conditions. Tenant-scoped SQL **does not replace** PDP/permission checks for `report:list` or `report:read`.
 
-### Ghi có điều kiện: Không chỉ check tenant một lần
+### Conditional writes: do not check tenant only once
 
 ```sql
 UPDATE reports
@@ -479,11 +479,11 @@ WHERE id = :reportId
   AND version = :expectedVersion;
 ```
 
-Chỉ coi thành công nếu đúng một record được cập nhật. Kiểm tra tenant, owner, trạng thái và version **ngay lúc ghi** giúp hạn chế time-of-check to time-of-use (TOCTOU) nếu report thay đổi sau quyết định. Quyền role/membership ở một dịch vụ khác vẫn cần chiến lược độ mới riêng; SQL ở một database không tự tạo transaction giữa các hệ thống.
+Treat as successful only if exactly one record is updated. Checking tenant, owner, status, and version **at write time** mitigates time-of-check to time-of-use (TOCTOU) if the report changes after the decision. Roles/memberships in another service still need their own freshness strategy; SQL in one database does not create cross-system transactions.
 
-### Tạo đối tượng trong tenant mới
+### Creating objects in the new tenant
 
-`POST /reports` cần permission `report:create` ở tenant **đã xác minh**. Server phải tự gán `tenant_id` và `created_by/owner_id` từ context, không tin các giá trị này trong JSON body. Sau khi chuyển tenant, nếu client vẫn gửi payload của tenant cũ chứa `tenantId=north`, server nên từ chối trường cấm/không khớp hoặc bỏ qua theo hợp đồng rõ ràng, nhưng **không** dùng nó làm phạm vi ghi.
+`POST /reports` requires `report:create` permission in the **verified** tenant. The server must set `tenant_id` and `created_by/owner_id` from context, never trusting these values from the JSON body. After switching tenants, if a client still sends a payload from the old tenant containing `tenantId=north`, the server should reject forbidden/mismatched fields or ignore them per explicit contract, yet **never** use them as the write scope.
 
 ```sql
 INSERT INTO reports (id, tenant_id, owner_id, title, status, version)
@@ -497,9 +497,9 @@ VALUES (
 );
 ```
 
-## 10. Database row-level security (RLS) và connection pooling
+## 10. Database row-level security (RLS) and connection pooling
 
-Với database hỗ trợ **row-level security**, có thể tạo một lớp bảo vệ bổ sung. Ví dụ PostgreSQL:
+With databases supporting **row-level security**, an extra defense layer can be created. PostgreSQL example:
 
 ```sql
 ALTER TABLE reports ENABLE ROW LEVEL SECURITY;
@@ -512,12 +512,12 @@ USING (tenant_id = current_setting('app.current_tenant', true))
 WITH CHECK (tenant_id = current_setting('app.current_tenant', true));
 ```
 
-Trong ứng dụng dùng connection pool, gán tenant **theo transaction**:
+In applications using connection pools, bind tenant **per transaction**:
 
 ```sql
 BEGIN;
 
--- :verifiedTenantId phải là dữ liệu do server xác minh.
+-- :verifiedTenantId must be server-verified data.
 SELECT set_config('app.current_tenant', :verifiedTenantId, true);
 
 SELECT id, title FROM reports WHERE id = :reportId;
@@ -525,58 +525,58 @@ SELECT id, title FROM reports WHERE id = :reportId;
 COMMIT;
 ```
 
-Ý nghĩa bảo vệ và giới hạn:
+Protective value and limits:
 
-- `set_config(..., true)` trong PostgreSQL đặt giá trị **local trong transaction**. Phải bảo đảm mọi truy vấn được bảo vệ dùng đúng transaction/connection. Không dựa vào `SET` ở scope connection lâu dài rồi trả connection về pool, vì tenant của request sau có thể kế thừa nhầm.
-- Nếu `app.current_tenant` chưa được đặt thì `current_setting(..., true)` trả `NULL`; biểu thức so sánh tenant không cho match trong ví dụ này. Tuy vậy phải kiểm tra toàn bộ policy và đặc quyền DB; không giả định tất cả code path sẽ tự deny.
-- Role database của ứng dụng **không được BYPASSRLS** hoặc sở hữu bảng với đặc quyền vượt qua policy không kiểm soát. `FORCE ROW LEVEL SECURITY` giúp owner tuân thủ policy trong những trường hợp liên quan, nhưng **superuser và role BYPASSRLS** vẫn có thể vượt RLS.
-- RLS bảo vệ theo **tenant row**, không tự cấp/giới hạn permission nghiệp vụ, ACL object, cột field, hoặc quyết định step-up. Cũng cần ràng buộc cho bảng `comments`, `attachments` và các quan hệ/join tương ứng.
-- Các công cụ migration, admin/job hay truy vấn analytics có thể có connection/role đặc biệt: phải thiết kế riêng, không dùng RLS như lý do bỏ kiểm tra ủy quyền.
+- `set_config(..., true)` in PostgreSQL sets the value **locally for the transaction**. Ensure all protected queries use the exact transaction/connection. Never rely on connection-scoped `SET` and return the connection to the pool, as a subsequent request's tenant could inherit it by mistake.
+- If `app.current_tenant` is unset, `current_setting(..., true)` returns `NULL`; the tenant comparison fails to match in this example. Still, review all policies and DB privileges; never assume all code paths auto-deny.
+- The application database role **must not have `BYPASSRLS`** or own tables with uncontrolled policy bypass privileges. `FORCE ROW LEVEL SECURITY` makes owners obey policies in relevant cases, yet **superusers and `BYPASSRLS` roles** can still bypass RLS.
+- RLS guards by **tenant row**, and does not automatically grant/restrict business permissions, object ACLs, column fields, or step-up decisions. Constraints are also needed on `comments`, `attachments`, and related tables/joins.
+- Migration tools, admin/jobs, or analytics queries may use special connections/roles: design them separately rather than treating RLS as an excuse to skip authorization checks.
 
-**Khi switching**, lỗi nguy hiểm là đặt `app.current_tenant=north` trên kết nối dùng chung, rồi request của `south` mượn đúng kết nối đó. Cách gắn ngữ cảnh theo transaction và test pool reuse giúp phát hiện lớp rò rỉ này.
+**During switching**, a dangerous bug is setting `app.current_tenant=north` on a shared connection, then having a `south` request borrow that same connection. Transaction-local context binding and pool reuse tests catch this class of leaks.
 
-## 11. Cache, client state và phản hồi của request cũ
+## 11. Cache, client state, and stale request responses
 
-Ngay cả khi backend lọc dữ liệu đúng, UI và cache có thể trộn dữ liệu từ hai tenant:
+Even when the backend filters data properly, the UI and caches can mix data across two tenants:
 
 ```text
-T1  Tab hiển thị north, gửi GET /reports (request chậm).
-T2  Người dùng chọn south, UI xóa danh sách north.
-T3  GET /reports của south trả về, UI hiển thị south.
-T4  GET /reports cũ của north hoàn tất sau, UI ghi đè màn hình south.
+T1  Tab shows north, sends GET /reports (slow request).
+T2  User selects south, UI clears north list.
+T3  south's GET /reports returns, UI displays south.
+T4  north's older GET /reports finishes later, UI overwrites south screen.
 ```
 
-Đây thường là lỗi **state isolation ở client**, có thể làm lộ dữ liệu vốn đã được cấp cho tenant khác trong một ngữ cảnh UI không mong muốn. Nó **không thay thế** việc bảo vệ backend, và có thể làm người dùng sửa nhầm dữ liệu khi hành động tiếp theo sử dụng ID của màn hình cũ.
+This is typically a **client state isolation** bug that can surface data granted for another tenant inside an unintended UI context. It **does not replace** backend protection, yet can trick the user into modifying the wrong data if subsequent actions use IDs from the stale screen.
 
-Biện pháp:
+Mitigations:
 
-1. Key client cache/query bằng **tenant đã xác minh** cùng subject, resource, filter và điều kiện ảnh hưởng tới quyền.
-2. Khi đổi tenant, reset selection, form nháp, pagination, state báo cáo và dữ liệu hiển thị tenant cũ; hủy request cũ nếu có thể.
-3. Gắn context generation/version cho request; khi response đến, **chỉ render nếu version/tenant còn phù hợp**. Cancellation không bảo đảm response đã về không bị render.
-4. Không lưu private data trong global store hoặc local storage dùng lại giữa tenant mà thiếu phân vùng/xóa theo policy.
-5. Dùng cache HTTP/CDN thận trọng: response tùy authorization/tenant không được đặt public cache key chỉ theo `/reports`.
+1. Key client caches/queries by **verified tenant** alongside subject, resource, filters, and conditions affecting permissions.
+2. Upon tenant switch, reset selections, draft forms, pagination, report state, and previous tenant display data; cancel in-flight requests where possible.
+3. Tag requests with a context generation/version; when a response arrives, **render only if the version/tenant still matches**. Cancellation alone does not guarantee an already-returned response will not render.
+4. Do not store private data in global stores or `localStorage` shared across tenants without partitioning/clearing per policy.
+5. Use HTTP/CDN caching carefully: authorization/tenant-dependent responses must not get public cache keys keyed solely on `/reports`.
 
-### Cache quyền và object trên server
+### Server-side permission and object caches
 
-| Cache | Khóa/phạm vi cần xem xét | Rủi ro nếu thiếu |
+| Cache | Keys/scope to consider | Risk if omitted |
 |---|---|---|
-| Role/membership | Subject ID, tenant ID, entitlement revision | Dùng role `editor` của north trong south |
-| Resource metadata | Tenant, type, canonical resource ID, version | Trả object cùng ID nhưng tenant khác |
-| Authorization decision | Subject, tenant, action, resource, policy version, context/ACL phụ thuộc | Dùng `Permit` cũ khi đổi tenant hoặc thu hồi |
-| Session context | Session ID, active tenant, context version, expiry | Request dùng context bị thay đổi mà không biết |
-| API response | Tenant/subject và các filter/field permission liên quan | Lộ dữ liệu trong cache/CDN hoặc tab khác |
+| Role/membership | Subject ID, tenant ID, entitlement revision | Using north's `editor` role in south |
+| Resource metadata | Tenant, type, canonical resource ID, version | Returning object with same ID from another tenant |
+| Authorization decision | Subject, tenant, action, resource, policy version, dependent context/ACLs | Reusing old `Permit` across switch or revocation |
+| Session context | Session ID, active tenant, context version, expiry | Request using mutated context unknowingly |
+| API response | Tenant/subject and relevant filters/field permissions | Data leak in cache/CDN or another tab |
 
-Chỉ thêm tenant vào cache key **chưa đủ** khi role, ACL, session assurance hoặc classification thay đổi; cần TTL/invalidation đúng cam kết thu hồi. Không dùng `Permit` cache từ tenant cũ làm fallback khi PIP tenant mới timeout.
+Adding only tenant to the cache key **is insufficient** when roles, ACLs, session assurance, or classifications change; TTL/invalidation must match revocation SLAs. Never use a cached `Permit` from the old tenant as a fallback if the new tenant's PIP times out.
 
-## 12. Tenant context trong các đường thực thi phụ
+## 12. Tenant context across auxiliary execution paths
 
-Tenant switching không chỉ ảnh hưởng các request REST thông thường. Một hệ thống đầy đủ còn có worker, WebSocket, GraphQL, file storage, tìm kiếm và báo cáo phân tích.
+Tenant switching affects more than ordinary REST requests. A complete system also has workers, WebSockets, GraphQL, file storage, search, and analytical reporting.
 
-### 12.1. Job nền và hàng đợi
+### 12.1. Background jobs and queues
 
-Giả sử An đang ở `north` và tạo job export; ngay sau đó chuyển sang `south`. Nếu worker lúc chạy đọc một biến `session.activeTenantId` hiện hành thay vì tenant được xác minh khi tạo job, nó có thể xuất nhầm dữ liệu south bằng quyền north hoặc ngược lại.
+Suppose An is in `north` and starts an export job, then immediately switches to `south`. If the worker at runtime reads a mutable `session.activeTenantId` instead of the tenant verified at job creation, it could export `south` data under `north` permissions or vice versa.
 
-Job phải mang **ngữ cảnh đã được kiểm chứng có phạm vi** và thời hạn phù hợp, ví dụ:
+Jobs must carry **verified scoped context** and appropriate expiration, for example:
 
 ```json
 {
@@ -591,20 +591,20 @@ Job phải mang **ngữ cảnh đã được kiểm chứng có phạm vi** và 
 }
 ```
 
-`tenantId` ở job là giá trị do **server ghi sau khi xác minh**, không phải chuỗi client tự khai. Khi worker chạy phải có cơ chế thích hợp để **kiểm tra lại quyền export, membership và đối tượng**, hoặc một grant/snapshot ngắn hạn được cấp rõ ràng theo chính sách. Không chạy job bằng quyền của service account rồi bỏ qua phạm vi user. Chuyển active tenant sau khi tạo job **không tự động làm đổi tenant của job**; muốn hủy job cũ khi switching là chính sách riêng, cần thực thi và kiểm thử.
+`tenantId` on the job is **written by the server after verification**, not a client-declared string. When the worker executes, it needs an appropriate mechanism to **re-verify export permission, membership, and objects**, or an explicitly issued short-lived policy grant/snapshot. Never execute jobs under service account privileges while skipping user scope. Switching active tenant after job creation **does not automatically change the job's tenant**; cancelling prior jobs upon switching is a separate policy requiring enforcement and testing.
 
-### 12.2. WebSocket, SSE và subscriptions
+### 12.2. WebSockets, SSE, and subscriptions
 
-Một kết nối WebSocket có thể mở trong `north` rồi người dùng chuyển UI sang `south`. Cần xác định:
+A WebSocket connection may open in `north`, then the user switches the UI to `south`. Define:
 
-- **Kết nối gắn tenant:** subscription `north` tiếp tục hoặc bị hủy theo policy, nhưng không tự chuyển nhận sự kiện `south` khi chưa xác minh lại.
-- **Subscribe lại tenant mới:** server kiểm tra membership, quyền theo topic/object và các điều kiện session. Không nhận `{"subscribeTenant":"south"}` như bằng chứng.
-- **Quyền bị thu hồi:** hệ thống cần cơ chế cập nhật quyền, recheck khi subscribe và/hoặc khi phát sự kiện theo độ mới cam kết.
-- **Cache/pub-sub topic:** key sự kiện cần ràng buộc tenant và resource; không phát cùng một topic toàn cục rồi để client tự lọc dữ liệu.
+- **Tenant-bound connections:** `north` subscriptions continue or terminate per policy, yet never automatically shift to receiving `south` events without re-verification.
+- **Re-subscribing to new tenant:** server checks membership, per-topic/object permissions, and session conditions. Never accept `{"subscribeTenant":"south"}` as proof.
+- **Revoked permissions:** the system needs mechanisms to refresh permissions, re-checking on subscribe and/or event emission per freshness SLAs.
+- **Pub/sub caches/topics:** event keys must bind tenant and resource; never broadcast on one global topic and let the client filter data.
 
-### 12.3. GraphQL, batch và nested routes
+### 12.3. GraphQL, batch, and nested routes
 
-Một GraphQL query có thể yêu cầu nhiều tài nguyên:
+A GraphQL query may request multiple resources:
 
 ```graphql
 query {
@@ -613,139 +613,139 @@ query {
 }
 ```
 
-Nếu request đã gắn ngữ cảnh `south`, các resolver phải cùng dùng **tenant context được kiểm tra** của request và đánh giá object-level cho từng tài nguyên. Không để root resolver dùng south nhưng nested resolver gọi service bằng quyền all-tenant rồi trả report north.
+If the request is bound to `south`, all resolvers must share the request's **verified tenant context** and evaluate object-level rules per resource. Never let the root resolver use `south` while a nested resolver calls a service with all-tenant privileges and returns `north` reports.
 
-Với batch `POST /reports/bulk-update`, mọi ID phải thuộc tenant đang được phép và đáp ứng policy trên từng object; không chỉ kiểm tra ID đầu. Các đường `/folders/:id/reports/:reportId` cần xác minh report thật sự thuộc folder và tenant đã xác minh.
+With batch `POST /reports/bulk-update`, every ID must belong to the authorized tenant and satisfy per-object policy; never check only the first ID. Paths like `/folders/:id/reports/:reportId` must confirm the report genuinely belongs to the folder and verified tenant.
 
-### 12.4. File storage và signed URL
+### 12.4. File storage and signed URLs
 
-Không suy tenant từ tên file tùy ý hoặc đường dẫn storage do client truyền. Khi tạo link tải, API cần xác minh người gọi có quyền với **file/job ở tenant cụ thể**, file thuộc đúng resource/owner hoặc ACL. Signed URL có thể tiếp tục hợp lệ đến hạn dù user vừa switch tenant hoặc mất quyền; nếu cần thu hồi tức thời, phải có cơ chế kiểm tra/revoke URL hoặc object phù hợp, không chỉ cập nhật session.
+Never infer tenant from an arbitrary filename or client-passed storage path. When generating download links, the API must verify the caller has permission on the **file/job in the specific tenant**, and that the file belongs to the right resource/owner or ACL. Signed URLs can remain valid until expiration even after the user switched tenants or lost permissions; if immediate revocation is required, implement URL/object verification or revocation mechanisms rather than merely updating the session.
 
-### 12.5. Search index, analytics và dữ liệu tổng hợp
+### 12.5. Search indices, analytics, and aggregated data
 
-Kết quả `search`, `count`, `dashboard` hay `export all` cũng phải lọc theo tenant và đối tượng. Dù response không chứa nội dung report, số lượng, tên chủ đề hoặc thống kê tổng hợp của tenant khác vẫn có thể là rò rỉ. Search index có thể lưu bản ghi thuộc nhiều tenant; query cần tenant filter từ context tin cậy, và chỉ những field/search facet được policy cho phép.
+`search`, `count`, `dashboard`, and `export all` results must also filter by tenant and object. Even if responses omit report bodies, counts, topic names, or summary statistics of another tenant can still leak. Search indices may store records from multiple tenants; queries need tenant filters from trusted context, exposing only policy-permitted fields and search facets.
 
-## 13. Token, phiên, CSRF và ngữ cảnh chuyển tenant
+## 13. Tokens, sessions, CSRF, and switch context
 
-### Tenant trong access token
+### Tenant in access tokens
 
-Giả sử access token được ký với `tenant_id=north`. Khi UI chọn `south`, **không thể tự sửa claim token**. Phải dùng cơ chế được hệ thống xác thực hỗ trợ:
+Suppose an access token is signed with `tenant_id=north`. When the UI selects `south`, **you cannot rewrite token claims yourself**. Use a mechanism supported by the authentication system:
 
-1. Client yêu cầu chuyển tenant theo luồng do server/IdP quản lý.
-2. Server/authority xác minh membership và policy của tenant đích.
-3. Nếu được phép, phát token/credential **scope phù hợp** cho tenant đích hoặc chuyển sang mô hình per-request đã định nghĩa.
-4. API xác minh signature, issuer, audience, expiration, token type và tenant binding trước khi xử lý.
-5. Role/permission token phải có ngữ nghĩa rõ về tenant, độ mới và thu hồi; không giữ entitlement tenant cũ làm quyền của tenant mới.
+1. Client requests a tenant switch via a server/IdP-managed flow.
+2. Server/authority verifies membership and policy of the target tenant.
+3. If allowed, issue a **suitably scoped** token/credential for the target tenant or switch to a defined per-request model.
+4. API verifies signature, issuer, audience, expiration, token type, and tenant binding before processing.
+5. Role/permission tokens must have clear semantics around tenant, freshness, and revocation; never carry old-tenant entitlements into the new tenant.
 
-Một token hợp lệ vẫn có thể mang membership/role **đã cũ**. Với yêu cầu cần thu hồi nhanh, cần thời hạn token, introspection, version hoặc invalidation thích hợp. Không dùng claim `tenant_id` như bằng chứng resource thuộc tenant đó — `resource.tenantId` vẫn phải xác minh từ nguồn tài nguyên.
+A valid token can still hold **stale** memberships/roles. When rapid revocation is required, use appropriate token lifetimes, introspection, versioning, or invalidation. Never use the `tenant_id` claim as proof that a resource belongs to that tenant — `resource.tenantId` must still be verified from the resource source.
 
-### Cookie session và CSRF
+### Cookie sessions and CSRF
 
-Với cookie authentication, `POST /session/active-tenant` thay đổi trạng thái. Cần chống **CSRF** phù hợp với framework, kiểm tra origin/referer nếu áp dụng, dùng cookie `Secure`, `HttpOnly`, `SameSite` thích hợp và phiên đủ hạn. **GET** chỉ để chọn tenant không nên làm mutation trạng thái phiên.
+With cookie authentication, `POST /session/active-tenant` mutates state. Apply framework-appropriate **CSRF** defenses, verify origin/referer where applicable, use `Secure`, `HttpOnly`, and appropriate `SameSite` cookies, and enforce session timeouts. **GET** requests meant just for tenant selection must not mutate session state.
 
-Việc rotate session ID sau thao tác nhạy cảm có thể là một biện pháp phòng vệ tùy mô hình; đặc biệt cần chống session fixation tại đăng nhập. Đừng đổi tenant bằng cách tạo cookie mới cho một tài khoản khác mà không buộc identity hoặc dùng session ID do client tự đặt.
+Rotating the session ID after sensitive operations can be an added defense depending on the model; in particular, prevent session fixation at login. Never switch tenants by issuing a new cookie for a different account without re-binding identity, or using client-supplied session IDs.
 
-### Step-up theo tenant đích
+### Step-up for target tenant
 
-Một tenant có chính sách MFA mạnh hơn tenant khác. Nếu từ `north` sang `south` cần step-up, PEP phải yêu cầu một **challenge thực** được ràng buộc subject, session và tenant đích. Khi challenge hoàn tất, server **đọc lại membership/tenant status và quyết định switch**; không coi callback MFA là Permit vĩnh viễn. Nếu user không phải thành viên south, không nên yêu cầu MFA rồi sau đó mới phát hiện thiếu quyền một cách gây rò thông tin.
+One tenant may enforce stronger MFA policies than another. If switching from `north` to `south` requires step-up, the PEP must issue a **real challenge** bound to subject, session, and target tenant. Once the challenge succeeds, the server **re-reads membership/tenant status and decides the switch**; never treat an MFA callback as a permanent Permit. If the user is not a member of `south`, avoid prompting for MFA only to reveal lack of access afterward in an information-leaking way.
 
-### Đăng xuất, thu hồi và trạng thái phiên
+### Logout, revocation, and session state
 
-Khi subject bị khóa hoặc membership tại tenant hiện hành bị thu hồi, thao tác sau đó phải bị chặn **dù active tenant trên session vẫn lưu ID cũ**. Không cần đợi user switch sang tenant khác mới kiểm tra. Nếu user mất membership south trong lúc đang ở south, hệ thống có thể yêu cầu chọn tenant khác, nhưng không nên tự chuyển về north và thực thi request cũ dưới context mới. Request bị từ chối phải giữ nguyên đối tượng/action và tránh side effect.
+When a subject is locked or membership in the current tenant is revoked, subsequent operations must be blocked **even if the session's `activeTenantId` still holds the old ID**. Do not wait for the user to switch tenants before checking. If the user loses `south` membership while in `south`, the system may ask them to select another tenant, yet must never silently fall back to `north` and execute the old request under the new context. Denied requests must leave objects/actions untouched with zero side effects.
 
-## 14. Lỗi thường gặp khi tenant switching
+## 14. Common mistakes during tenant switching
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Client tự đặt `X-Tenant: other` rồi được phục vụ | Bypass membership, đọc/ghi xuyên tenant | Resolve tenant ứng viên; kiểm tra membership và token/session binding |
-| Gộp role của mọi tenant | Role `admin` ở north thành admin ở south | Lấy entitlement theo `(subject, tenant)` và action/resource |
-| Dùng ID report mà không có tenant predicate | BOLA/IDOR khi ID trùng hoặc bị đoán | Query `WHERE id AND tenant_id`, kiểm tra ACL |
-| Session-wide tenant thay đổi khi request đang chạy | Check north, ghi south hoặc lỗi hiển thị | Immutable request context, version/conditional write |
-| Hai tab chia sẻ state nhưng không xử lý response muộn | Dữ liệu north hiển thị trong south | Reset state, cache tenant-scoped, context generation |
-| Cache key chỉ theo `userId` hoặc `reportId` | Trả permission/data của tenant khác | Scope cache theo tenant, resource, policy, entitlement |
-| Connection pool giữ `current_tenant` cũ | Query của tenant mới dùng context DB cũ | Gắn RLS context theo transaction và test pool reuse |
-| Worker đọc active tenant mới thay vì tenant của job | Xuất/sửa nhầm dữ liệu trong tenant khác | Immutable job scope, reauthorize lúc chạy |
-| Mọi WebSocket topic đều dùng `reports` | Sự kiện nhiều tenant bị trộn | Tenant-scoped topic và check subscription |
-| UI ẩn tenant mà user không thuộc | API vẫn cho truy cập tenant bằng URL | Phân quyền ở server, không dựa vào menu |
-| Platform admin bypass toàn bộ policy mặc định | Lộ dữ liệu không liên quan nhiệm vụ | Permission admin có phạm vi, approval, audit |
-| PIP membership timeout rồi dùng role tenant trước | Fail open khi thiếu dữ liệu | Không có Permit thì không thực thi |
-| Dùng tenant của body để ghi object mới | Mass assignment trường `tenantId` | Tenant lấy từ request context đáng tin |
-| Báo switch thành công trước khi session commit | Client/backend không nhất quán | Chỉ trả thành công sau CAS/transaction thành công |
+| Client sets `X-Tenant: other` and gets served | Bypasses membership, cross-tenant read/write | Resolve candidate tenant; check membership and token/session binding |
+| Merging roles across all tenants | `admin` role in north becomes admin in south | Fetch entitlements by `(subject, tenant)` and action/resource |
+| Using report ID without tenant predicate | BOLA/IDOR when IDs collide or are guessed | Query `WHERE id AND tenant_id`, check ACL |
+| Session-wide tenant changes mid-request | Checks north, writes south or display error | Immutable request context, version/conditional writes |
+| Two tabs share state without handling late responses | North data renders inside south UI | Reset state, tenant-scoped caches, context generation |
+| Cache key uses only `userId` or `reportId` | Serves another tenant's permissions/data | Scope caches by tenant, resource, policy, entitlement |
+| Connection pool retains old `current_tenant` | New tenant's query uses stale DB context | Set RLS context per transaction and test pool reuse |
+| Worker reads new active tenant instead of job's tenant | Exports/modifies wrong tenant's data | Immutable job scope, reauthorize at execution |
+| All WebSocket topics share `reports` | Events from multiple tenants mix | Tenant-scoped topics and subscription checks |
+| UI hides tenants the user lacks | API still allows tenant access via URL | Server-side authorization, never rely on menus |
+| Platform admin bypasses all policies by default | Leaks data unrelated to task | Scoped admin permissions, approvals, audits |
+| Membership PIP times out and falls back to prior tenant's role | Fail open on missing data | Without Permit, do not execute |
+| Using body tenant to write new object | Mass assignment on `tenantId` field | Take tenant from trusted request context |
+| Reporting switch success before session commit | Client/backend out of sync | Return success only after CAS/transaction commits |
 
-### Một tình huống “confused deputy”
+### A "confused deputy" scenario
 
-Service A nhận `tenantId=south` từ frontend rồi gọi service B bằng credential toàn quyền. Nếu B chỉ thấy “service A đã xác thực” và không xác minh subject cuối/tenant/resource, A trở thành **confused deputy**: quyền kỹ thuật của dịch vụ bị lợi dụng để vượt tenant boundary.
+Service A receives `tenantId=south` from the frontend and calls service B using full-privilege credentials. If B only checks "service A is authenticated" without verifying end subject/tenant/resource, A becomes a **confused deputy**: technical service privileges are abused to cross tenant boundaries.
 
-Thiết kế service-to-service cần chuyển **ngữ cảnh ủy quyền được xác minh hoặc token có phạm vi**, bảo đảm B cũng áp chính sách cần thiết đối với subject, tenant và action. Không dựa duy nhất vào nguồn mạng nội bộ hoặc tên service để cấp quyền truy cập mọi tenant.
+Service-to-service designs must pass **verified authorization context or scoped tokens**, ensuring B also enforces required policies on subject, tenant, and action. Never rely solely on internal network origin or service name to grant access across all tenants.
 
-## 15. Kiểm toán, vận hành và thay đổi policy
+## 15. Auditing, operations, and policy changes
 
-Tenant switch là sự kiện thay đổi ngữ cảnh có thể ảnh hưởng đến những thao tác tiếp theo. Audit nên phân biệt:
+A tenant switch is a context-changing event affecting subsequent operations. Audits should distinguish:
 
-- **Switch attempted:** subject/session, tenant đích được yêu cầu, tenant hiện tại nếu được phép ghi log, thời điểm, reason code.
-- **Switch denied/step-up:** vì thiếu membership, session invalid, tenant suspended, cần assurance hay PIP lỗi; không tiết lộ metadata nhạy cảm cho client.
-- **Switch committed:** tenant trước/sau, context version trước/sau và kết quả commit thật.
-- **Data action:** mỗi request đọc/ghi vẫn có tenant đã xác minh, action, canonical resource ID/type, policy version, decision và kết quả nghiệp vụ.
-- **Background action/download:** job/file được tạo trong tenant nào, quyền được đánh giá lúc nào, ai tải và outcome.
+- **Switch attempted:** subject/session, requested target tenant, current tenant if permitted to log, timestamp, reason code.
+- **Switch denied/step-up:** due to missing membership, invalid session, suspended tenant, required assurance, or PIP error; avoid disclosing sensitive metadata to clients.
+- **Switch committed:** before/after tenant, before/after context version, and actual commit result.
+- **Data action:** every read/write request still logs verified tenant, action, canonical resource ID/type, policy version, decision, and business outcome.
+- **Background action/download:** which tenant the job/file was created in, when permissions were evaluated, who downloaded, and outcome.
 
-Không log bearer token, cookie, MFA secret, tenant nội bộ không cần thiết hoặc toàn bộ payload dữ liệu khách hàng. Với tenant ID nhạy cảm, áp chính sách hạn chế quyền đọc log.
+Never log bearer tokens, cookies, MFA secrets, unnecessary internal tenant details, or full customer data payloads. For sensitive tenant IDs, apply log read-access restrictions.
 
-Theo dõi chỉ số như số lần switch bị từ chối, số mismatch session/path/token tenant, nguồn membership unavailable, cache cross-tenant contamination trong test, RLS context missing và query trả đối tượng ngoài tenant. Những tín hiệu này giúp phát hiện regression khi thêm tính năng hoặc đổi chính sách.
+Track metrics such as rejected switch counts, session/path/token tenant mismatches, membership source unavailability, cross-tenant cache contamination in tests, missing RLS context, and queries returning out-of-tenant objects. These signals detect regressions when adding features or changing policies.
 
-### Thay đổi role và membership
+### Role and membership changes
 
-Khi user bị xóa khỏi tenant, role bị giảm, tenant bị suspend hoặc policy permission thay đổi, **không chỉ cập nhật menu tenant trên UI**. Quyết định dữ liệu, subscription, worker, access token và cache phải tuân thủ cam kết hiệu lực thu hồi quyền. Một session có `activeTenantId=south` cũ không tạo quyền sống mãi trong south.
+When a user is removed from a tenant, downgraded in role, a tenant is suspended, or policy permissions change, **do not update only the UI tenant menu**. Data decisions, subscriptions, workers, access tokens, and caches must adhere to permission revocation SLAs. A stale session with `activeTenantId=south` does not keep permissions alive forever in south.
 
-Nếu cần migrate một tenant sang shard/database khác, phải giữ đúng bản đồ tenant→data store được server kiểm chứng. Không cho client chọn connection string, schema hoặc shard tùy ý theo tenant ID. RLS, ACL, unique constraint và identifier mapping cần được kiểm tra trong suốt quá trình chuyển đổi.
+When migrating a tenant to another shard/database, preserve the server-verified tenant→data store map. Never let clients pick connection strings, schemas, or shards arbitrarily via tenant ID. RLS, ACLs, unique constraints, and identifier mappings must be verified throughout migration.
 
-## 16. Ma trận kiểm thử Tenant switching
+## 16. Tenant switching test matrix
 
-Giả sử An là `editor` ở `north`, `viewer` ở `south` và không thuộc `east`. Tenant `paused` bị tạm ngừng. Một số report của north/south có ID số giống nhau; đối với report private, chỉ owner/ACL hợp lệ được đọc. Hệ thống dùng **server session active tenant** với `contextVersion` và database pool.
+Suppose An is `editor` in `north`, `viewer` in `south`, and has no membership in `east`. Tenant `paused` is suspended. Some north/south reports share identical numeric IDs; for private reports, only owners/valid ACLs may read. The system uses **server session active tenant** with `contextVersion` and a database pool.
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| T01 | An chuyển `north → south`, membership south active | Switch thành công, context version tăng |
-| T02 | An chuyển sang `east` không có membership | Từ chối, session vẫn giữ tenant trước |
-| T03 | An chuyển sang `paused` (suspended) | Từ chối dù trước đây có membership |
-| T04 | Membership south là `pending` hoặc `removed` | Từ chối, không coi là active |
-| T05 | Client gửi tenant ID không đúng format / sai kiểu | Validation failure, không thay session |
-| T06 | Session đã revoked/hết hạn, client gửi switch | Từ chối, không cập nhật session |
-| T07 | Client gửi `role=admin` cùng `tenantId=south` | Role trong session/permission không bị client thay đổi |
-| T08 | An đọc report south được phép sau switch | Chỉ dữ liệu south theo object policy |
-| T09 | An cố update report south bằng role editor của north | Từ chối vì chỉ có viewer tại south |
-| T10 | An có quyền đọc south nhưng cố đọc report north theo ID | Từ chối, không lộ metadata/record north |
-| T11 | Hai tenant có report cùng ID `42` | Không trả nhầm record do thiếu tenant predicate/cache key |
-| T12 | User có role viewer south nhưng report south private của Bob | Object-level tiếp tục chặn |
-| T13 | Hai switch `north→south` và `north→north` chạy đồng thời | CAS/version phát hiện xung đột; không có ghi đè mù |
-| T14 | Tab A gửi GET north chậm, tab B switch sang south | Response north không ghi đè UI south; server không trộn query |
-| T15 | Request update north bắt đầu trước switch, hoàn tất sau switch | Tuân thủ policy request context/revision; không ghi nhầm south |
-| T16 | Client đổi `X-Tenant-Id` hoặc URL nhưng token còn gắn north | Bị từ chối nếu binding không cho override; không vượt quyền |
-| T17 | Token south chưa ký/không đúng audience/đã hết hạn | Không trở thành trusted context |
-| T18 | Membership north bị thu hồi sau khi session vẫn active north | Request tiếp theo bị chặn theo cam kết độ mới |
-| T19 | Role editor south bị thu hồi nhưng cache còn `Permit` | Không dùng lại quyết định cũ trái cam kết |
-| T20 | PIP membership bị timeout khi switch | Không chuyển tenant; báo lỗi an toàn |
-| T21 | PIP resource/classification lỗi ở request sau switch | Fail closed, không xuất dữ liệu đoán quyền |
-| T22 | Client gửi `tenantId=north` trong POST create khi context south | Server không tạo record north bằng giá trị body |
-| T23 | RLS context trong DB bị thiếu hoặc bị reuse từ connection trước | Không có row sai tenant; transaction reset đúng |
-| T24 | Export job tạo trong north, UI switch sang south trước khi worker chạy | Worker dùng scope/job north đã xác minh, recheck đúng policy |
-| T25 | WebSocket subscribe north trước switch sang south | Không tự phát sự kiện south/north sai scope |
-| T26 | Download file của job tenant khác với job ID biết trước | Từ chối theo quyền job/file và tenant |
-| T27 | GraphQL nested resolver, search/count/analytics sau switch | Không trả dữ liệu/metadata ngoài tenant |
-| T28 | Switch bằng cookie session nhưng thiếu CSRF token hợp lệ | Từ chối mutation theo cơ chế CSRF được áp dụng |
-| T29 | Tenant south yêu cầu MFA mới, An chưa step-up | Yêu cầu xác thực bổ sung, không commit context |
-| T30 | Step-up hoàn tất nhưng membership south bị thu hồi trước khi retry | Đánh giá lại, từ chối switch |
+| T01 | An switches `north → south`, south membership active | Switch succeeds, context version increments |
+| T02 | An switches to `east` with no membership | Denied, session retains prior tenant |
+| T03 | An switches to `paused` (suspended) | Denied despite previous membership |
+| T04 | South membership is `pending` or `removed` | Denied, not treated as active |
+| T05 | Client sends malformed/wrong-type tenant ID | Validation failure, session unchanged |
+| T06 | Session revoked/expired, client sends switch | Denied, session not updated |
+| T07 | Client sends `role=admin` with `tenantId=south` | Session roles/permissions unaffected by client |
+| T08 | An reads permitted south report post-switch | Only south data per object policy |
+| T09 | An tries updating south report using north's editor role | Denied because only viewer in south |
+| T10 | An has south read rights yet tries reading north report by ID | Denied, no north metadata/records leaked |
+| T11 | Two tenants share report ID `42` | Never returns wrong record due to missing tenant predicate/cache key |
+| T12 | User has south viewer role yet report is Bob's private south report | Object-level still blocks |
+| T13 | Concurrent switches `north→south` and `north→north` | CAS/version catches conflict; no blind overwrite |
+| T14 | Tab A sends slow GET north, tab B switches to south | North response never overwrites south UI; server never mixes queries |
+| T15 | North update starts before switch, finishes after switch | Obeys request context/revision policy; never writes south by mistake |
+| T16 | Client changes `X-Tenant-Id` or URL while token stays bound to north | Rejected if binding disallows override; no privilege escalation |
+| T17 | South token unsigned/wrong audience/expired | Does not become trusted context |
+| T18 | North membership revoked while session stays active in north | Subsequent requests blocked per freshness SLA |
+| T19 | South editor role revoked yet cache holds `Permit` | Never reuses stale decision violating SLA |
+| T20 | Membership PIP times out during switch | Does not switch tenant; returns safe error |
+| T21 | Resource/classification PIP fails on post-switch request | Fail closed; never emits guessed-permission data |
+| T22 | Client sends `tenantId=north` in POST create under south context | Server never creates north record from body value |
+| T23 | DB RLS context missing or reused from prior connection | Zero out-of-tenant rows; transaction resets properly |
+| T24 | Export job created in north, UI switches to south before worker runs | Worker uses verified north job/scope, rechecks per policy |
+| T25 | WebSocket subscribed to north before switching to south | Does not auto-emit out-of-scope south/north events |
+| T26 | Downloading job file from another tenant with known job ID | Denied per job/file and tenant permissions |
+| T27 | GraphQL nested resolvers, search/count/analytics post-switch | Returns zero out-of-tenant data/metadata |
+| T28 | Switch via cookie session lacking valid CSRF token | Mutation rejected per CSRF mechanism |
+| T29 | South tenant requires fresh MFA, An has not stepped up | Requests extra auth; does not commit context |
+| T30 | Step-up completes yet south membership revoked before retry | Re-evaluates and denies switch |
 
-**Chỉ test HTTP status chưa đủ.** Với các ca trên, cần kiểm tra kết quả thực tế:
+**Testing only HTTP status is not enough.** For the cases above, check real outcomes:
 
-1. **Session store**: tenant, version, session/identity có giữ đúng trạng thái trước/sau các lần switch thất bại?
-2. **Database**: report ở tenant không được phép có bị đọc, cập nhật hoặc tạo không; query có tenant predicate thật không?
-3. **UI/cache**: data của tenant cũ có xuất hiện sau khi switch hoặc sau khi response muộn trả về không?
-4. **Worker/event**: file, job, WebSocket, GraphQL, analytics có thực thi theo đúng scope không?
-5. **Audit**: có phân biệt switch request, commit, Deny và action trên tài nguyên không?
+1. **Session store**: did tenant, version, and session/identity retain the right state before/after failed switches?
+2. **Database**: were unauthorized tenant reports read, updated, or created; do queries truly include tenant predicates?
+3. **UI/cache**: did old tenant data appear after switching or after late responses arrived?
+4. **Workers/events**: did files, jobs, WebSockets, GraphQL, and analytics stay within the right scope?
+5. **Audit**: did logs distinguish switch requests, commits, Denies, and resource actions?
 
-### Unit test TypeScript cho switch có kiểm soát
+### TypeScript unit tests for controlled switching
 
-Các ví dụ dưới sử dụng giao diện ở mục 8; `expect` giả định Jest/Vitest và chỉ minh họa điều kiện quyết định. Một bộ integration test cần dùng session store/DB/PIP thật.
+The examples below use interfaces from Section 8; `expect` assumes Jest/Vitest and illustrates decision conditions only. Integration tests must use a real session store/DB/PIP.
 
 ```ts
 const NOW = 1_800_000_000_000;
@@ -836,17 +836,17 @@ expect(revoked.effect).toBe("Deny");
 expect(commits).toBe(1);
 ```
 
-Unit test trên chứng minh một số trường hợp từ chối **không gọi store commit**, nhưng chưa kiểm chứng CAS nguyên tử hay session thật có thực sự được cập nhật. Với kiểm thử đồng thời, dùng store có khả năng so phiên bản thật, gửi hai request switch đồng thời và khẳng định chỉ thao tác có `expectedContextVersion` khớp được commit.
+These unit tests prove certain denials **never invoke store commits**, yet do not test atomic CAS or real session updates. For concurrency tests, use a store performing real version comparisons, fire two concurrent switch requests, and assert only the matching `expectedContextVersion` commits.
 
-### Integration test cho RLS connection pooling
+### Integration test for RLS connection pooling
 
-Trong môi trường thử nghiệm có **ít nhất hai tenant với dữ liệu gần giống nhau**, hãy liên tục chạy transaction `north` rồi `south` trên một connection pool nhỏ. Kiểm tra rằng query không gắn tenant context trả **0 record**, query tenant south không nhận bản ghi north, và connection bị reuse sau commit/rollback không còn `app.current_tenant` cũ. Đồng thời chạy test role DB không có đặc quyền BYPASSRLS và mọi bảng liên quan có chính sách đúng. Phép thử này nhắm đúng lỗi có thể chỉ xuất hiện khi traffic cao và tái sử dụng kết nối.
+In a test environment with **at least two tenants containing similar data**, repeatedly run `north` then `south` transactions across a small connection pool. Verify that queries without tenant context return **0 records**, `south` queries never return `north` records, and connections reused after commit/rollback retain no stale `app.current_tenant`. Also test with a DB role lacking `BYPASSRLS` and policies active on all relevant tables. This test targets bugs that appear only under high traffic and connection reuse.
 
-## 17. Bài tập tình huống: Hai tab, hai tenant và một export job
+## 17. Case study: Two tabs, two tenants, and an export job
 
-Một ứng dụng quản lý hóa đơn có hai tenant `alpha` và `beta`. Người dùng Hòa là `billing_admin` ở `alpha`, nhưng chỉ `viewer` ở `beta`. Cả hai tenant có hóa đơn với ID `INV-42` (ID chỉ duy nhất trong tenant).
+An invoicing app has two tenants `alpha` and `beta`. User Hoa is `billing_admin` in `alpha`, yet only `viewer` in `beta`. Both tenants have an invoice with ID `INV-42` (ID unique only within a tenant).
 
-Ứng dụng lưu `activeTenantId` trong server session, dùng một React Query cache với key `["invoices"]` và có API:
+The app stores `activeTenantId` in the server session, uses a React Query cache with key `["invoices"]`, and exposes APIs:
 
 ```http
 POST  /session/active-tenant
@@ -856,41 +856,41 @@ POST  /invoices/export
 GET   /exports/:jobId/download
 ```
 
-Diễn biến:
+Timeline:
 
-1. Tab A đang ở `alpha`, gửi `GET /invoices/INV-42` nhưng mạng chậm.
-2. Tab B chuyển phiên sang `beta` và bắt đầu xem danh sách.
-3. Tab A nhận response cũ của `alpha`, đồng thời người dùng nhấn nút sửa hóa đơn.
-4. Một export job đã tạo tại `alpha` đang chờ worker chạy; sau switch, worker đọc `session.activeTenantId` hiện tại.
-5. Lúc này Hòa còn cố gửi `PATCH /invoices/INV-42` với body `{"tenantId":"alpha","status":"paid"}` trong context `beta`.
+1. Tab A is in `alpha`, sends `GET /invoices/INV-42` over a slow network.
+2. Tab B switches the session to `beta` and begins browsing the list.
+3. Tab A receives the old `alpha` response, and the user clicks edit invoice.
+4. An export job created in `alpha` is queued for a worker; post-switch, the worker reads current `session.activeTenantId`.
+5. At this moment Hoa also tries sending `PATCH /invoices/INV-42` with body `{"tenantId":"alpha","status":"paid"}` under `beta` context.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Có những điểm nào có thể trộn tenant ở API, client cache, job và database? Phân biệt lỗi UI với lỗ hổng authorization.
-2. Hóa đơn `INV-42` được resolve như thế nào để không nhầm bản ghi giữa alpha và beta?
-3. Tại bước sửa, backend phải kiểm tra những điều kiện nào ngoài `billing_admin`? Có được tin `tenantId` từ body không?
-4. Nếu dùng session-wide tenant, tab A cần xử lý thế nào khi context version đã thay đổi? Nếu dùng per-request tenant, điều kiện nào khác đi?
-5. Export job cần mang thông tin tenant và quyền nào? Việc switch beta có tự làm job alpha chuyển thành beta hoặc hủy job không?
-6. Nếu DB dùng RLS theo `app.current_tenant`, bạn sẽ thiết kế transaction và test reuse connection ra sao?
-7. Viết ít nhất tám ca kiểm thử âm tính và hai ca thành công kiểm tra cả response, database, cache, job và audit.
+1. Where can tenants mix across the API, client cache, jobs, and database? Distinguish UI bugs from authorization vulnerabilities.
+2. How should invoice `INV-42` be resolved so records between alpha and beta never collide?
+3. At the edit step, which conditions must the backend check beyond `billing_admin`? May it trust `tenantId` from the body?
+4. When using session-wide tenant, how should tab A behave when context version changes? What changes when using per-request tenant?
+5. Which tenant and permission info should the export job carry? Should switching to beta turn the alpha job into beta or cancel it?
+6. If the DB uses RLS via `app.current_tenant`, how would you design transactions and test connection reuse?
+7. Write at least eight negative test cases and two positive cases checking responses, database, cache, jobs, and audit.
 
-**Gợi ý:** Bảo vệ tenant trong mọi lớp; canonical object key cần xét tenant. Cache key `["invoices"]` là không đủ; response cũ phải được kiểm tra generation trước khi render. Request update phải lấy tenant đã xác minh cho chính request đó, kiểm tra role **trong beta**, object owner/ACL/trạng thái và ghi có điều kiện. Job alpha phải có scope riêng, không hỏi active tenant mutable của phiên tại lúc chạy. RLS local tenant context phải được đặt trong transaction; không dựa vào giá trị connection còn sót.
+**Hints:** Protect tenant at every layer; canonical object keys must account for tenant. Cache key `["invoices"]` is insufficient; stale responses must check generation before rendering. Update requests must take the verified tenant for that exact request, check roles **in beta**, object owner/ACL/state, and execute conditional writes. The alpha job needs its own scope, never querying the session's mutable active tenant at runtime. RLS local tenant context must be set inside transactions; never rely on leftover connection values.
 
-## 18. Checklist triển khai và ghi nhớ
+## 18. Implementation checklist and key takeaway
 
-Trước khi phát hành chức năng tenant switch, xác nhận:
+Before releasing tenant switching, confirm:
 
-1. **Identity được xác thực** và tenant đích là lựa chọn có kiểm tra; không tin role, permission hoặc membership do client tự khai.
-2. **Membership và trạng thái tenant** được nạp từ nguồn có thẩm quyền, còn active, đúng chủ thể, đủ độ mới và thỏa policy/assurance.
-3. **Mô hình ngữ cảnh rõ ràng:** server session, tenant-bound token hay per-request tenant; không tự trộn những nguồn không tương thích.
-4. **Thay đổi có kiểm soát:** mutation an toàn, kiểm tra phiên bản/điều kiện session, CSRF phù hợp, chỉ phản hồi thành công sau commit.
-5. **Request context ổn định:** không đọc biến tenant mutable nhiều lần cho check và write; xác định hành vi khi switch giữa request.
-6. **Permission theo tenant:** role/ACL ở tenant cũ không rò sang tenant mới; membership không thay thế quyền object hoặc field.
-7. **Dữ liệu và SQL có scope:** read/list/create/update/delete, join, batch, search, export, storage và RLS đều dùng tenant đã xác minh.
-8. **Pool/cache không trộn tenant:** RLS context được đặt local theo transaction; client/server cache key và invalidation có scope đầy đủ.
-9. **Job và subscription có ngữ cảnh riêng:** không dùng active tenant mutable của session để quyết định scope của worker đang chạy.
-10. **Thu hồi và lỗi là deny-safe:** session/role/membership đổi, PIP timeout, policy Indeterminate hay resource mismatch không gây `Permit` mặc định.
-11. **Audit được cả switch và thao tác dữ liệu:** log kết quả commit thật, policy version, context version, tenant và action với dữ liệu tối thiểu.
-12. **Có test chéo hai tenant:** nhiều tab, request chậm, token cũ, ID trùng, DB pool reuse, file/job và đường truy cập phụ.
+1. **Identity is authenticated** and target tenant is a verified selection; never trust client-declared roles, permissions, or memberships.
+2. **Membership and tenant status** are loaded from an authoritative source, active, matching subject, sufficiently fresh, and meeting policy/assurance.
+3. **Clear context model:** server session, tenant-bound token, or per-request tenant; never mix incompatible sources.
+4. **Controlled mutations:** safe state changes, session version/condition checks, appropriate CSRF, returning success only after commit.
+5. **Stable request context:** never read a mutable tenant variable separately for checks and writes; define behavior when switching mid-request.
+6. **Per-tenant permissions:** roles/ACLs from the old tenant never leak to the new tenant; membership does not replace object or field permissions.
+7. **Scoped data and SQL:** read/list/create/update/delete, joins, batches, search, exports, storage, and RLS all use verified tenant.
+8. **Pools/caches never mix tenants:** RLS context is transaction-local; client/server cache keys and invalidations have full scope.
+9. **Jobs and subscriptions carry their own context:** never use the session's mutable active tenant to determine a running worker's scope.
+10. **Revocation and errors are deny-safe:** session/role/membership changes, PIP timeouts, Indeterminate policies, or resource mismatches never produce default `Permit`.
+11. **Both switches and data operations are audited:** log real commit results, policy version, context version, tenant, and action with minimal data.
+12. **Two-tenant cross-testing exists:** multiple tabs, slow requests, stale tokens, duplicate IDs, DB pool reuse, files/jobs, and auxiliary access paths.
 
-**Ghi nhớ:** **Tenant switching là thay đổi ngữ cảnh được xác minh, không phải thay đổi danh tính hoặc cấp thêm quyền.** Trong mỗi request, PEP/PDP phải đánh giá subject, action, resource và context theo **tenant hiện hành hợp lệ**, với role/permission, object và trường dữ liệu thuộc đúng phạm vi. Tenant từ URL/body/header không được tự quyết định quyền; session version, cache, query, RLS, tác vụ nền và file download cũng cần cùng ranh giới. Khi không xác nhận được tenant/membership/permission hoặc dữ liệu cần thiết, mặc định từ chối an toàn. Nhờ đó việc chuyển qua lại giữa các tổ chức không làm mất tính cô lập dữ liệu.
+**Key takeaway:** **Tenant switching is a verified change of context, not a change of identity or a grant of extra permissions.** On every request, the PEP/PDP must evaluate subject, action, resource, and context within the **valid current tenant**, with roles/permissions, objects, and data fields restricted to the right scope. Tenants from URLs/bodies/headers must never determine permissions on their own; session versions, caches, queries, RLS, background tasks, and file downloads require the same boundary. Whenever tenant/membership/permission or required facts cannot be confirmed, default to safe denial. That way, switching between organizations never compromises data isolation.

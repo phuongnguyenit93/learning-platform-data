@@ -1,14 +1,14 @@
-# Salt trong bcrypt: sinh, lưu trữ và xác minh đúng cách
+# Salts in bcrypt: Generating, Storing, and Verifying Properly
 
-**Salt trong bcrypt** là một chuỗi byte ngẫu nhiên được tạo riêng cho mỗi lần băm mật khẩu. bcrypt kết hợp salt với mật khẩu và **cost factor** để tạo ra một giá trị dẫn xuất có chi phí tính toán đáng kể. Thông thường, thư viện bcrypt đã mã hóa cả phiên bản thuật toán, cost, salt và kết quả băm trong **một chuỗi duy nhất**; ứng dụng chỉ cần lưu nguyên vẹn chuỗi đó.
+**A salt in bcrypt** is a random byte sequence generated uniquely for each password-hashing operation. bcrypt combines the salt with the password and a **cost factor** to produce a derived value with significant computational expense. Typically, bcrypt libraries encode the algorithm version, cost, salt, and hash output into **a single string**; the application simply stores that string verbatim.
 
-Salt giải quyết một vấn đề rất cụ thể: hai người dùng có cùng mật khẩu **không nên có cùng password hash** và kẻ tấn công không nên tái sử dụng trực tiếp các giá trị đã tính trước cho mọi tài khoản. Salt **không phải bí mật**, không có tác dụng biến mật khẩu yếu thành mạnh, và không thay thế điều chỉnh cost để làm chậm dò đoán ngoại tuyến.
+Salts solve a very specific problem: two users with the same password **should not share the same password hash**, and an attacker should not be able to reuse precomputed values directly across all accounts. A salt **is not a secret**, does not turn a weak password into a strong one, and does not replace cost tuning for slowing down offline guessing.
 
-Bài này thuộc chương **bcrypt** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Mục tiêu là hiểu cách lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, đồng thời biết lúc nào nên dùng bcrypt hoặc cân nhắc Argon2id, scrypt, PBKDF2. Trọng tâm là **salt trong bcrypt**, cách thư viện sinh và mã hóa salt, các lỗi cần tránh và hành vi xác minh/nâng cấp trong vòng đời tài khoản.
+This lesson belongs to the **bcrypt** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. Its goal is to explain how to store and verify passwords safely against offline guessing, distinguish password hashing from general encryption, and know when to use bcrypt or consider Argon2id, scrypt, or PBKDF2. The focus here is **salts in bcrypt**, how libraries generate and encode salts, pitfalls to avoid, and verification/upgrade behavior across the account lifecycle.
 
-## 1. Vì sao password hash cần salt?
+## 1. Why Do Password Hashes Need a Salt?
 
-Giả sử ứng dụng lưu một hàm hash không dùng salt:
+Suppose an application stores an unsalted hash:
 
 ~~~text
 user_A: password = "MatKhauViDu!"  -> hash_A = H("MatKhauViDu!")
@@ -17,9 +17,9 @@ user_B: password = "MatKhauViDu!"  -> hash_B = H("MatKhauViDu!")
 hash_A == hash_B
 ~~~
 
-Khi nhìn thấy hai digest bằng nhau, đối thủ biết các tài khoản có cùng đầu vào theo cách xử lý của hệ thống, hoặc ít nhất cùng giá trị được đưa vào hàm hash. Họ cũng có thể lập một bảng hash cho các mật khẩu phổ biến và thử tra cứu bảng đó trên nhiều tài khoản.
+Seeing two equal digests tells an adversary that both accounts share the same processed input—or at least the same value fed into the hash function. They can also build a lookup table of hashes for common passwords and check that table against many accounts at once.
 
-Khi dùng bcrypt với salt ngẫu nhiên riêng:
+When using bcrypt with a unique random salt:
 
 ~~~text
 user_A: salt_A = CSPRNG(16 bytes)
@@ -28,127 +28,127 @@ user_A: salt_A = CSPRNG(16 bytes)
 user_B: salt_B = CSPRNG(16 bytes)
         hash_B = bcrypt(password, salt_B, cost)
 
-salt_A != salt_B   (với xác suất rất cao)
-hash_A != hash_B   (thông thường)
+salt_A != salt_B   (with overwhelming probability)
+hash_A != hash_B   (normally)
 ~~~
 
-Kết quả khác nhau dù mật khẩu giống nhau, vì phép tính phụ thuộc vào salt. Kẻ tấn công có bản sao database thường phải kiểm tra các ứng viên **cho từng salt**; kết quả tính trước cho một salt không được sử dụng nguyên xi cho salt khác.
+The outputs differ even for identical passwords because the computation depends on the salt. An attacker holding a database copy generally has to test candidates **per salt**; precomputations for one salt cannot be reused directly for another.
 
-**Điểm giới hạn:** Nếu đối thủ có hash và salt, họ vẫn có thể đoán một mật khẩu ứng viên, tính bcrypt với salt tương ứng rồi kiểm tra kết quả. Salt không giữ bí mật đầu vào. Việc bcrypt cố tình tiêu tốn CPU làm từng phép thử đắt hơn; bản thân mật khẩu cần khó đoán và duy nhất.
+**Limitation:** If an adversary obtains both the hash and the salt, they can still guess a candidate password, compute bcrypt with that salt, and compare the result. Salts do not keep inputs secret. Because bcrypt deliberately consumes CPU, each attempt is pricier; the password itself must still be unpredictable and unique.
 
-### Cùng mật khẩu, salt khác: điều gì thực sự được bảo vệ?
+### Same password, different salt: what is actually protected?
 
-| Câu hỏi | Khi không có salt riêng | Khi có salt ngẫu nhiên riêng |
+| Question | Without a unique salt | With a unique random salt |
 |---|---|---|
-| Hai tài khoản dùng cùng mật khẩu có hash giống nhau? | Thường có | Thường không |
-| Có thể tra bảng hash phổ biến đã tính sẵn cho mọi tài khoản? | Dễ tái sử dụng | Không thể tái sử dụng trực tiếp nếu salt khác |
-| Biết một salt có giúp đoán được tài khoản khác với salt mới? | Không áp dụng | Không có lợi thế tái sử dụng hash tương ứng một cách trực tiếp |
-| Mật khẩu ngắn/yếu có trở nên khó đoán? | Không | **Không** |
-| Có ngăn được đối thủ đã lấy cả hash và salt thử từng ứng viên? | Không | **Không** |
-| Có chống được dò mật khẩu trực tuyến qua API? | Không | Không trực tiếp; cần rate limit và các kiểm soát đăng nhập |
+| Do two accounts using the same password get identical hashes? | Typically yes | Typically no |
+| Can a precomputed table of common passwords be looked up across all accounts? | Easy to reuse | Cannot be directly reused when salts differ |
+| Does knowing one salt help crack another account with a fresh salt? | Not applicable | Provides no direct hash-reuse advantage |
+| Do short/weak passwords become hard to guess? | No | **No** |
+| Does it stop an adversary who has both hash and salt from testing candidates? | No | **No** |
+| Does it prevent online password guessing through an API? | No | Not directly; requires rate limiting and login controls |
 
-## 2. Salt của bcrypt có kích thước và cách biểu diễn ra sao?
+## 2. Size and Encoding of a bcrypt Salt
 
-Ở các định dạng bcrypt phổ biến, salt có kích thước **128 bit, tức 16 byte ngẫu nhiên**. Thư viện biểu diễn salt này thành **22 ký tự** bằng bảng mã Base64 riêng của bcrypt. Đây không phải Base64 chuẩn của RFC 4648: bảng chữ cái và chi tiết mã hóa khác, vì thế không nên dùng thư viện Base64 thông thường để tự xây hoặc phân tích chuỗi bcrypt.
+In standard bcrypt formats, the salt is **128 bits, or 16 random bytes**. Libraries encode this salt into **22 characters** using bcrypt's custom Base64 alphabet. This is not standard RFC 4648 Base64: the alphabet and encoding details differ, so standard Base64 libraries must not be used to construct or parse bcrypt strings manually.
 
-Một bcrypt hash hiện đại thường được biểu diễn như sau:
+A modern bcrypt hash is typically formatted as follows:
 
 ~~~text
-$2b$12$<salt_22_ky_tu><hash_31_ky_tu>
-│   │  │               │
-│   │  │               └─ kết quả bcrypt đã mã hóa
-│   │  └─ salt được mã hóa bằng bảng chữ cái riêng của bcrypt
-│   └─ cost factor, trong ví dụ là 12
-└─ phiên bản/định danh thuật toán, trong ví dụ là 2b
+$2b$12$<22_char_salt><31_char_hash>
+│   │  │              │
+│   │  │              └─ encoded bcrypt result
+│   │  └─ salt encoded with bcrypt's custom alphabet
+│   └─ cost factor, 12 in this example
+└─ algorithm version/identifier, 2b in this example
 ~~~
 
-Đây là **sơ đồ cấu trúc**, không phải một hash có thể dùng để đăng nhập. Với các biến thể định dạng phổ biến như **\`$2b$\`**, chuỗi đầy đủ thường dài **60 ký tự**:
+This is a **structural diagram**, not a hash usable for login. In common variants such as **`$2b$`**, the full string is normally **60 characters** long:
 
-| Thành phần | Số ký tự | Ý nghĩa |
+| Component | Characters | Meaning |
 |---|---:|---|
-| \`$2b$\` | 4 | Dấu nhận diện phiên bản bcrypt |
-| \`12$\` | 3 | Cost viết dưới dạng hai chữ số rồi đến \`$\` |
-| Salt | 22 | 16 byte salt được mã hóa kiểu bcrypt |
-| Phần kết quả | 31 | Digest bcrypt được mã hóa kiểu bcrypt |
-| **Tổng** | **60** | Chuỗi lưu để xác minh về sau |
+| `$2b$` | 4 | bcrypt version marker |
+| `12$` | 3 | Two-digit cost followed by `$` |
+| Salt | 22 | 16 salt bytes in bcrypt encoding |
+| Output part | 31 | bcrypt digest in bcrypt encoding |
+| **Total** | **60** | String stored for future verification |
 
-Các tiền tố \`$2a$\`, \`$2b$\`, \`$2y$\` có thể gặp trong hệ thống hiện hữu; chúng phản ánh lịch sử các triển khai và cách xử lý tương thích. **Không tự đổi tiền tố** bằng cách sửa chuỗi và không giả định mọi thư viện hỗ trợ mọi biến thể. Các phiên bản cũ hoặc có lỗi lịch sử cần được xác minh bằng thư viện tương thích đã được đánh giá, sau đó nâng cấp theo kế hoạch. \`$2x$\` là một biến thể lịch sử liên quan đến lỗi triển khai và phải được xử lý đặc biệt thận trọng, không dùng làm mặc định cho hash mới.
+Prefixes `$2a$`, `$2b$`, and `$2y$` may appear in existing systems; they reflect implementation history and compatibility handling. **Do not alter prefixes** via string edits, and do not assume every library supports all variants. Older variants or those with historical bugs must be verified using an evaluated compatible library and upgraded on a planned schedule. `$2x$` is a historical variant tied to implementation bugs that requires extreme care and must never be used as the default for new hashes.
 
-**Không cần cột salt riêng** nếu lưu nguyên chuỗi bcrypt tự mô tả. Ví dụ một trường \`password_hash TEXT NOT NULL\` thường là đủ để giữ toàn bộ phiên bản, cost, salt và digest. Nếu hệ thống cố tình tách các thành phần để phục vụ một cấu trúc khác, phải đảm bảo lưu không mất byte và có cơ chế tái dựng/xác minh tương thích; cách đơn giản và ít lỗi hơn là dùng định dạng do thư viện xuất ra.
+**No separate salt column is needed** when storing the self-describing bcrypt string verbatim. For example, a `password_hash TEXT NOT NULL` field normally suffices to hold the version, cost, salt, and digest. If a system intentionally splits fields to satisfy another structure, it must store them losslessly and reconstruct/verify compatibly; keeping the library's native output format is simpler and less error-prone.
 
-### Tại sao có 22 ký tự khi salt chỉ 16 byte?
+### Why 22 characters for a 16-byte salt?
 
-Salt dài 16 byte tương đương 128 bit. Mỗi ký tự của một bảng mã có 64 lựa chọn biểu diễn 6 bit; cần \(\lceil128/6\rceil=22\) ký tự để thể hiện 128 bit. Việc mã hóa này **không làm tăng entropy của salt** và không biến salt thành bí mật. Phần bit đệm/cuối của biểu diễn cần tuân theo quy tắc thư viện, nên không tự phát sinh một chuỗi 22 ký tự bằng cách chọn ngẫu nhiên 22 ký tự rồi mặc nhiên coi đó là salt chuẩn.
+A 16-byte salt equals 128 bits. Each character in a 64-symbol alphabet encodes 6 bits; \(\lceil128/6\rceil=22\) characters are required to represent 128 bits. This encoding **does not increase salt entropy** and does not make the salt secret. Trailing/padding bits in the representation follow library rules, so never construct a 22-character string by picking 22 random characters and treating it as a valid salt.
 
-## 3. Sinh salt đúng cách
+## 3. Generating Salts Properly
 
-Nguyên tắc thiết kế là:
+Design principles:
 
-1. **Sinh ngẫu nhiên an toàn:** sử dụng CSPRNG do thư viện bcrypt hoặc hệ điều hành cung cấp, không sử dụng \`Math.random()\`, thời gian hiện tại hoặc hàm pseudo-random phục vụ mô phỏng.
-2. **Salt riêng cho mỗi lần hash:** đăng ký mới, đổi mật khẩu, đặt lại mật khẩu và rehash đều phải tạo salt mới. Không dùng một salt cố định theo ứng dụng, theo tài khoản hoặc theo môi trường.
-3. **Để thư viện quản lý định dạng:** với API chuẩn, gọi \`bcrypt.hash(password, cost)\` hoặc API tương đương để thư viện tự tạo salt. Nếu tự gọi \`genSalt\`, sử dụng salt trả về mà không sửa nó.
-4. **Lưu nguyên chuỗi hash:** có thể công khai salt như một phần của hash; điều quan trọng là không làm rò mật khẩu gốc, pepper (nếu dùng) hoặc token đăng nhập.
-5. **Không sinh salt mới khi xác minh:** quá trình verify phải lấy lại salt và cost **đã lưu trong hash**, rồi tính với mật khẩu vừa được nhập. Sinh salt mới khi login làm phép so khớp thông thường thất bại.
+1. **Cryptographically secure randomness:** use the CSPRNG provided by the bcrypt library or operating system; never use `Math.random()`, current timestamps, or simulation pseudo-random generators.
+2. **Unique salt per hash:** new registrations, password changes, password resets, and rehashes must each create a fresh salt. Never reuse a fixed salt per application, per account, or per environment.
+3. **Let the library manage formatting:** with standard APIs, call `bcrypt.hash(password, cost)` or equivalent so the library generates the salt itself. If calling `genSalt` explicitly, pass the returned salt untouched.
+4. **Store the full hash string:** exposing the salt as part of the hash is fine; what matters is never leaking the original password, pepper (if used), or login tokens.
+5. **Never generate a new salt during verification:** verification must extract the **stored salt and cost from the hash**, then compute against the submitted password. Generating a new salt on login causes normal verification to fail.
 
-Không cần kiểm tra từng salt mới có trùng với toàn bộ salt cũ trong database hay không khi thư viện tạo **16 byte ngẫu nhiên đúng chuẩn**. Khả năng hai salt vô tình trùng nhau là cực nhỏ ở quy mô thực tế; điều cần kiểm tra là CSPRNG và thư viện được sử dụng đúng.
+You do not need to check whether each new salt collides with existing salts in the database when the library draws **proper 16-byte random values**. The chance of two salts colliding accidentally is negligible at practical scale; what you must verify is that the CSPRNG and library are used properly.
 
-Với \(n\) lần sinh độc lập và đều từ không gian salt 128 bit, xác suất có ít nhất một cặp trùng được xấp xỉ khi xác suất còn rất nhỏ:
+For \(n\) independent uniform draws from a 128-bit salt space, when the collision probability is very small it is approximated by:
 
 \[
-P(\text{ít nhất một salt trùng})\approx\frac{n(n-1)}{2^{129}}.
+P(\text{at least one salt collision})\approx\frac{n(n-1)}{2^{129}}.
 \]
 
-Ví dụ \(n=10^9\) (một tỷ lần sinh) cho xác suất cỡ \(1{,}5\times10^{-21}\). Đây là **ước lượng toán học với nguồn ngẫu nhiên đúng**, không phải bảo đảm cho một triển khai sử dụng PRNG yếu, seed lặp lại hoặc salt cố định.
+For example, \(n=10^9\) (one billion generations) gives a probability around \(1.5\times10^{-21}\). This is a **mathematical estimate assuming a sound random source**, not a guarantee for implementations using a weak PRNG, repeated seeds, or static salts.
 
-## 4. Salt khác work factor, pepper và mật khẩu mạnh
+## 4. Salt vs. Work Factor, Pepper, and Strong Passwords
 
-Bốn yếu tố dễ bị đánh đồng:
+Four concepts are easily conflated:
 
-| Thành phần | Trả lời câu hỏi nào? | Ranh giới |
+| Component | Question it answers | Boundary |
 |---|---|---|
-| **Salt** | Làm sao mỗi bản ghi có phép hash riêng, giảm lợi ích từ bảng tính sẵn? | Thường công khai; **không** làm một lần thử ứng viên tự động chậm hơn nhiều |
-| **Cost factor** | Mỗi phép thử bcrypt cần lượng công việc lớn đến đâu? | Tăng thời gian/CPU, không làm mật khẩu yếu có entropy cao hơn |
-| **Pepper** (tùy chọn) | Nếu chỉ database lộ, đối thủ có thiếu một bí mật máy chủ cần thiết để thử không? | Phải quản lý riêng; khi pepper lộ cùng database, lớp bảo vệ suy giảm |
-| **Độ khó đoán của mật khẩu** | Đối thủ phải thử bao nhiêu ứng viên có xác suất cao? | Phụ thuộc cách người dùng tạo, độ dài, tính duy nhất và việc mật khẩu từng bị lộ |
+| **Salt** | How does each record get a distinct hash computation, reducing the value of precomputed tables? | Typically public; **does not** make a single candidate check much slower on its own |
+| **Cost factor** | How much work does each bcrypt candidate check take? | Increases time/CPU; does not give weak passwords higher entropy |
+| **Pepper** (optional) | If only the database leaks, is the adversary missing a server-side secret needed to test guesses? | Must be managed separately; if leaked alongside the database, that layer is lost |
+| **Password unpredictability** | How many high-probability candidates must an adversary test? | Depends on how users create passwords, length, uniqueness, and prior breaches |
 
-Một thiết kế đúng có thể là **bcrypt + salt ngẫu nhiên riêng + cost được benchmark + mật khẩu đủ mạnh**, kèm rate limit/MFA cho đăng nhập. Salt có mặt mặc định trong bcrypt chuẩn, nhưng điều đó **không có nghĩa dùng cost tối thiểu cũng đủ an toàn**.
+A sound design can be **bcrypt + unique random salt + benchmarked cost + sufficiently strong password**, paired with login rate limiting and MFA. Standard bcrypt includes a salt by default, but that **does not mean minimum cost is safe enough**.
 
-Cost của bcrypt thường ghi là một số nguyên, chẳng hạn 12. Phần công việc cốt lõi tăng gần theo \(2^{cost}\), nên tăng cost từ 12 lên 13 thường làm phép tính tốn công việc xấp xỉ **gấp đôi** trong cùng môi trường. Không có một giá trị mặc định tối ưu cho mọi hạ tầng: cần benchmark độ trễ và khả năng xử lý đồng thời trên production hoặc môi trường tương đương, cân nhắc yêu cầu hiện hành của tổ chức.
+bcrypt cost is usually an integer, such as 12. The core work scales roughly as \(2^{cost}\), so bumping cost from 12 to 13 typically **doubles** computational effort in the same environment. There is no single optimal default for every infrastructure: benchmark latency and concurrency on production or equivalent hardware while weighing your organization's current requirements.
 
-bcrypt chủ yếu tăng **chi phí tính toán** với trạng thái bộ nhớ tương đối nhỏ; Argon2id và scrypt cho phép điều chỉnh **chi phí bộ nhớ** đáng kể hơn. Trong một hệ thống mới, Argon2id thường được ưu tiên nếu thư viện/nền tảng đáp ứng. PBKDF2-HMAC có vai trò trong những môi trường tuân thủ hoặc nền tảng cụ thể. Việc lựa chọn thuật toán không thay đổi nguyên tắc: **salt riêng được sinh an toàn cho mỗi hash**.
+bcrypt mainly raises **computational cost** with a relatively small memory state; Argon2id and scrypt allow tuning much higher **memory cost**. In a new system, Argon2id is typically preferred when supported by libraries and platforms. PBKDF2-HMAC has a role in specific compliance or platform contexts. Algorithm choice does not change the rule: **a securely generated unique salt per hash**.
 
-## 5. Ví dụ sử dụng thư viện bcrypt
+## 5. bcrypt Library Usage Example
 
-Ví dụ JavaScript dưới đây sử dụng API phổ biến của thư viện \`bcrypt\` trong môi trường Node.js. Cách dùng cụ thể phụ thuộc phiên bản đã được kiểm định; đoạn mã tập trung vào sinh salt và verify, không triển khai đầy đủ API đăng ký/đăng nhập.
+The JavaScript example below uses the common API of the `bcrypt` library in Node.js. Exact usage depends on the verified library version; this snippet focuses on salt generation and verification and does not implement a full registration/login API.
 
 ~~~javascript
 import bcrypt from "bcrypt";
 
-// Giá trị minh họa để benchmark, không phải mặc định cho mọi hệ thống.
+// Illustrative value for benchmarking, not a universal default.
 const BCRYPT_COST = 12;
 const MAX_BCRYPT_PASSWORD_BYTES = 72;
 
 function validateBcryptInput(password) {
   if (typeof password !== "string") {
-    throw new TypeError("Mật khẩu phải là chuỗi.");
+    throw new TypeError("Password must be a string.");
   }
 
-  // Đây là chính sách tương thích với bcrypt truyền thống,
-  // tránh việc thư viện âm thầm chỉ xử lý 72 byte đầu.
+  // Compatibility policy for traditional bcrypt,
+  // avoiding silent processing of only the first 72 bytes.
   if (Buffer.byteLength(password, "utf8") > MAX_BCRYPT_PASSWORD_BYTES) {
-    throw new Error("Mật khẩu vượt giới hạn byte được hỗ trợ.");
+    throw new Error("Password exceeds supported byte limit.");
   }
 }
 
 export async function createPasswordHash(password) {
   validateBcryptInput(password);
-  // hash(password, cost) để thư viện sinh salt bằng CSPRNG.
+  // hash(password, cost) lets the library generate a CSPRNG salt.
   return bcrypt.hash(password, BCRYPT_COST);
 }
 
 export async function verifyPassword(password, storedHash) {
   validateBcryptInput(password);
-  // compare() đọc salt và cost từ storedHash.
+  // compare() extracts salt and cost from storedHash.
   return bcrypt.compare(password, storedHash);
 }
 
@@ -157,23 +157,23 @@ async function example() {
   const first = await createPasswordHash(password);
   const second = await createPasswordHash(password);
 
-  console.assert(first !== second); // Khác salt, xác suất rất cao.
+  console.assert(first !== second); // Different salts, overwhelming probability.
   console.assert(await verifyPassword(password, first));
   console.assert(await verifyPassword(password, second));
   console.assert(!(await verifyPassword("sai-mat-khau", first)));
 }
 ~~~
 
-Các chuỗi trong ví dụ chỉ dùng cho minh họa/kiểm thử. Không dùng chúng làm mật khẩu thật. Trong ứng dụng:
+Strings in the example are solely for demonstration/testing. Never use them as real passwords. In an application:
 
-- Không \`console.log\` mật khẩu, giá trị hash, salt hoặc pepper; ví dụ chỉ kiểm tra kết quả boolean.
-- Việc \`first !== second\` có xác suất thành công cực cao, nhưng không là bằng chứng độc lập của một bộ CSPRNG đúng; cần tin dùng thư viện đã được kiểm chứng.
-- Hàm kiểm tra 72 byte là **một lựa chọn chính sách có chủ ý khi dùng bcrypt truyền thống**, không phải khuyến cáo giới hạn chung cho mật khẩu của mọi thuật toán. Nếu sản phẩm cần hỗ trợ mật khẩu rất dài, hãy chọn thuật toán phù hợp như Argon2id hoặc thiết kế tiền xử lý được chuyên gia đánh giá, bảo đảm tương thích.
-- Khi lỗi nhập liệu, account không tồn tại hoặc hash hỏng, ứng dụng phải xử lý phản hồi thống nhất và an toàn, đồng thời giới hạn số yêu cầu xác minh.
+- Never `console.log` passwords, hashes, salts, or peppers; the example only asserts boolean outcomes.
+- While `first !== second` holds with overwhelming probability, it is not standalone proof of a sound CSPRNG; rely on a vetted library.
+- The 72-byte check is a **deliberate policy choice when using traditional bcrypt**, not a general recommendation to cap passwords across all algorithms. If the product must support very long passwords, choose a suitable algorithm like Argon2id or an expert-reviewed pre-processing design ensuring compatibility.
+- On input errors, non-existent accounts, or malformed hashes, handle responses uniformly and safely while rate-limiting verification requests.
 
-### Nếu cần nhìn rõ bước tạo salt
+### If you want to see the salt generation step explicitly
 
-Nhiều thư viện cung cấp API tương tự:
+Many libraries provide a similar API:
 
 ~~~javascript
 const salt = await bcrypt.genSalt(BCRYPT_COST);
@@ -181,81 +181,81 @@ const encodedHash = await bcrypt.hash(password, salt);
 const matches = await bcrypt.compare(password, encodedHash);
 ~~~
 
-\`genSalt\` thường tạo chuỗi chứa prefix, cost và 22 ký tự salt, còn \`hash\` trả chuỗi bcrypt đầy đủ. **Không cần gọi \`genSalt\` riêng** nếu API \`hash(password, cost)\` đã tự làm việc này. Không dùng chuỗi salt từng được sinh một lần rồi tái sử dụng cho mọi mật khẩu.
+`genSalt` typically returns a string containing the prefix, cost, and 22-character salt, while `hash` returns the full bcrypt string. **There is no need to call `genSalt` separately** if `hash(password, cost)` already does it automatically. Never generate a salt string once and reuse it across all passwords.
 
-## 6. Verify: tại sao không sinh salt mới hoặc tự so sánh hai hash?
+## 6. Verification: Why Never Generate a New Salt or Compare Two Hashes Manually?
 
-Khi đăng nhập, ứng dụng có mật khẩu ứng viên và chuỗi bcrypt đã lưu. Nó cần để thư viện:
+During login, the application has the candidate password and the stored bcrypt string. It must let the library:
 
-1. Phân tích định dạng hash, lấy phiên bản bcrypt, cost và salt từ chuỗi đã lưu.
-2. Tính lại phép dẫn xuất từ **mật khẩu ứng viên với chính salt và cost đó**.
-3. So sánh giá trị cần thiết bằng cơ chế phù hợp, rồi trả kết quả đúng/sai.
+1. Parse the hash format to extract the bcrypt version, cost, and salt from the stored string.
+2. Recompute the derivation from the **candidate password using that exact salt and cost**.
+3. Compare the resulting values appropriately and return true or false.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant API as API đăng nhập
-    participant DB as Kho tài khoản
-    participant B as Thư viện bcrypt
+    actor U as User
+    participant API as Login API
+    participant DB as Account store
+    participant B as bcrypt library
 
-    U->>API: Gửi định danh và mật khẩu qua TLS
-    API->>API: Kiểm tra rate limit và đầu vào
-    API->>DB: Lấy chuỗi bcrypt đã lưu
-    DB-->>API: Prefix + cost + salt + kết quả
-    API->>B: compare(mật khẩu nhập, chuỗi đã lưu)
-    B->>B: Đọc salt, cost; tính và so khớp
-    B-->>API: true hoặc false
-    alt Kết quả sai
-        API-->>U: Lỗi xác thực chung
-    else Kết quả đúng
-        API->>API: Kiểm tra cần rehash, MFA và trạng thái tài khoản
-        API-->>U: Cấp phiên sau khi xác thực đầy đủ
+    U->>API: Submit identifier and password over TLS
+    API->>API: Check rate limits and input
+    API->>DB: Fetch stored bcrypt string
+    DB-->>API: Prefix + cost + salt + output
+    API->>B: compare(submitted password, stored string)
+    B->>B: Parse salt, cost; compute and match
+    B-->>API: true or false
+    alt Invalid result
+        API-->>U: Generic authentication error
+    else Valid result
+        API->>API: Check rehash need, MFA, and account status
+        API-->>U: Issue session after full auth
     end
 ~~~
 
-**Sai lầm phổ biến:**
+**Common mistake:**
 
 ~~~text
-# SAI: mỗi lần gọi hash lại tạo salt mới.
+# WRONG: each hash call creates a new salt.
 storedHash  = bcrypt.hash(password_at_registration, cost)
 newHash     = bcrypt.hash(password_at_login, cost)
-isValid     = (storedHash == newHash)    # Thường false dù mật khẩu đúng.
+isValid     = (storedHash == newHash)    # Usually false even if password is right.
 
-# ĐÚNG:
+# RIGHT:
 isValid = bcrypt.verify(password_at_login, storedHash)
 ~~~
 
-Không cần tự cắt 22 ký tự salt từ hash và gọi lại bcrypt nếu thư viện đã có API \`verify\`/\`compare\`. Việc tự phân tích chuỗi bằng chỉ số, tự so sánh digest hoặc sửa prefix có thể gây lỗi phiên bản, xử lý Unicode và rò rỉ thời gian.
+Do not slice the 22 salt characters out of a hash and invoke bcrypt manually when the library already provides `verify`/`compare`. Manual string slicing, custom digest comparisons, or prefix edits can introduce version bugs, Unicode mismatches, and timing leaks.
 
-Đối với **tài khoản không tồn tại**, có thể dùng một đường xác minh giả có chi phí phù hợp để giảm chênh lệch thời gian so với tài khoản có mật khẩu sai; vẫn cần kiểm tra nguy cơ liệt kê tài khoản qua mã HTTP, nội dung phản hồi và giới hạn truy cập. Không thể đảm bảo tuyệt đối mọi request mất đúng cùng thời gian.
+For **non-existent accounts**, a dummy verification path of comparable cost can reduce timing differences relative to accounts with wrong passwords; you must still audit account enumeration risks via HTTP status codes, response bodies, and access limits. Exact equal timing across every request cannot be guaranteed.
 
-## 7. Vấn đề 72 byte và ảnh hưởng đến ý nghĩa của salt
+## 7. The 72-Byte Issue and Its Impact on What Salt Protects
 
-Nhiều triển khai bcrypt truyền thống chỉ xử lý tối đa **72 byte đầu tiên** của mật khẩu, và một số triển khai cũ còn có khác biệt liên quan byte \`NUL\` hoặc encoding. **Giới hạn này tính theo byte, không theo ký tự Unicode.**
+Many traditional bcrypt implementations process at most the **first 72 bytes** of the password, and some older implementations also differ around `NUL` bytes or encoding. **This limit is measured in bytes, not Unicode characters.**
 
-Ví dụ:
+Examples:
 
 ~~~text
-"a"    -> UTF-8 thường 1 byte
-"é"    -> UTF-8 thường 2 byte
-"🔐"   -> UTF-8 thường 4 byte
+"a"    -> typically 1 byte in UTF-8
+"é"    -> typically 2 bytes in UTF-8
+"🔐"   -> typically 4 bytes in UTF-8
 ~~~
 
-Nếu hai mật khẩu chỉ khác nhau **sau byte thứ 72**, một số thư viện bcrypt có thể xử lý chúng như cùng một mật khẩu do hành vi cắt đầu vào. Salt mới không sửa được lỗi này: hash với cùng salt và phần đầu được xử lý giống nhau có thể cho cùng kết quả.
+If two passwords differ only **after byte 72**, some bcrypt libraries may treat them as the same password due to truncation. A fresh salt does not fix this bug: hashing with the same salt and identical processed prefix can produce the same output.
 
-Hệ thống cần có chính sách rõ:
+The system needs clear policies:
 
-- Xác định cách chuyển chuỗi Unicode sang byte trước khi hash; thường dùng UTF-8 nhất quán. Không tùy tiện \`trim\`, đổi chữ hoa/chữ thường hoặc chuẩn hóa Unicode ở một luồng nhưng không ở luồng khác.
-- Kiểm tra chính xác hành vi của **phiên bản thư viện** về giới hạn 72 byte, NUL và tiền tố bcrypt.
-- Không âm thầm cắt mật khẩu thành 72 byte rồi nói với người dùng rằng toàn bộ mật khẩu được bảo vệ.
-- Nếu có bước pre-hash để hỗ trợ đầu vào dài, phải dùng **cấu trúc được đánh giá** có chú ý mã hóa đầu ra, domain separation, tương thích và nguy cơ triển khai cũ xử lý byte NUL. Không tự tạo công thức \`bcrypt(SHA256(password))\` như một bản vá tùy tiện.
-- Với hệ thống mới có yêu cầu hỗ trợ mật khẩu dài và Unicode phong phú, cân nhắc **Argon2id** hoặc password KDF phù hợp khác.
+- Specify how Unicode strings are converted to bytes before hashing, typically consistent UTF-8. Do not arbitrarily `trim`, change case, or normalize Unicode in one flow and not another.
+- Verify exact **library version** behavior regarding the 72-byte limit, NUL bytes, and bcrypt prefixes.
+- Never silently truncate passwords to 72 bytes while telling users the entire password is protected.
+- If using a pre-hash step for long inputs, employ an **evaluated construction** addressing output encoding, domain separation, compatibility, and legacy NUL-byte handling. Never improvise `bcrypt(SHA256(password))` as an ad-hoc patch.
+- For new systems requiring long passwords and rich Unicode, consider **Argon2id** or another suitable password KDF.
 
-Ví dụ trong mục 5 chọn **từ chối đầu vào dài hơn 72 byte** để tránh cắt âm thầm. Đây là giới hạn sản phẩm cần công bố và đánh giá trải nghiệm người dùng, không phải lý do để giới hạn độ dài cho mọi ứng dụng một cách máy móc.
+The example in section 5 chose to **reject inputs over 72 bytes** to prevent silent truncation. That is a product constraint that must be communicated and evaluated for UX—not a reason to mechanically restrict password lengths across every algorithm.
 
-## 8. Salt nằm ở đâu trong dữ liệu lưu trữ?
+## 8. Where Does the Salt Live in Storage?
 
-Ví dụ hợp đồng dữ liệu tối thiểu:
+Minimal data contract example:
 
 ~~~sql
 CREATE TABLE account_credential (
@@ -265,136 +265,136 @@ CREATE TABLE account_credential (
 );
 ~~~
 
-Trường \`password_hash\` lưu **toàn bộ chuỗi bcrypt**, không chỉ phần kết quả 31 ký tự. Vì chuỗi bcrypt đã mang sẵn salt và cost, không cần tạo hai cột \`salt\` và \`hash\` nếu không có yêu cầu tương thích đặc biệt.
+The `password_hash` field stores the **entire bcrypt string**, not just the 31-character output portion. Because the bcrypt string already embeds the salt and cost, there is no need for separate `salt` and `hash` columns unless a specialized compatibility requirement demands it.
 
-Tuy chuỗi bcrypt thông thường dài 60 ký tự, **đừng khóa schema vĩnh viễn vào \`VARCHAR(60)\`**: khi chuyển sang Argon2id, scrypt hoặc một định dạng mới, chuỗi lưu có thể dài hơn. \`TEXT\` hoặc cột đủ rộng giúp nâng cấp dễ hơn.
+Although standard bcrypt strings are 60 characters long, **never lock your schema permanently to `VARCHAR(60)`**: migrating to Argon2id, scrypt, or a newer format can yield longer strings. Using `TEXT` or a wide column makes upgrades much easier.
 
-Không lưu plaintext mật khẩu, mật khẩu “được mã hóa để khôi phục”, bản sao mật khẩu trong session/queue, hoặc full hash trong log. **Salt công khai** không đồng nghĩa **mọi dữ liệu credential nên được công khai**: bảng hash vẫn cần phân quyền, bảo vệ backup và giảm bề mặt lộ dữ liệu.
+Never store plaintext passwords, "encrypted passwords for recovery," password copies in sessions/queues, or full hashes in logs. **Public salts** do not mean **all credential data can be public**: hash tables still require strict access control, backup protection, and minimized exposure.
 
-### Salt có thể bị lộ trong một sự cố không?
+### Can a salt be exposed in a breach?
 
-Có. Trong nhiều sự cố lộ bảng credential, đối thủ lấy cả chuỗi bcrypt, bao gồm salt và cost. Đó là **mô hình đe dọa mà bcrypt được thiết kế để đối phó**: an toàn không dựa vào việc giấu salt hay thuật toán. Đối thủ vẫn có thể dò ngoại tuyến, vì vậy cost và mật khẩu khó đoán rất quan trọng.
+Yes. In many credential-table breaches, adversaries capture the entire bcrypt string, including salt and cost. That is the **threat model bcrypt is built for**: security does not rely on hiding the salt or algorithm. Because adversaries can still guess offline, proper cost and hard-to-guess passwords remain vital.
 
-Nếu tổ chức dùng **pepper** như lớp bí mật phía ứng dụng, pepper phải được quản lý độc lập trong kho bí mật/KMS/HSM và có kế hoạch xoay khóa, phục hồi. Pepper **khác salt**; dùng pepper không cho phép bỏ salt riêng hoặc dùng cost không phù hợp.
+If an organization uses a **pepper** as an application-level secret layer, the pepper must be managed independently in a secret store/KMS/HSM with key-rotation and recovery plans. A pepper **is different from a salt**; using a pepper never justifies omitting unique salts or using an inadequate cost.
 
-## 9. Salt khi thay đổi mật khẩu, reset và rehash
+## 9. Salts During Password Changes, Resets, and Rehashing
 
-Salt không phải một “thuộc tính cố định của tài khoản” để sinh lần đầu rồi dùng mãi. Hãy tạo **salt mới cho mỗi lần tạo password hash**, bao gồm:
+A salt is not a "permanent account attribute" generated once and kept forever. Always generate a **fresh salt every time a password hash is created**, including:
 
-| Sự kiện | Hành vi với salt | Hành vi với mật khẩu/hash |
+| Event | Salt behavior | Password/hash behavior |
 |---|---|---|
-| Đăng ký | Sinh salt mới | Hash mật khẩu bằng policy hiện hành rồi lưu chuỗi đầy đủ |
-| Đổi mật khẩu | Sinh salt mới | Kiểm tra quyền đổi và chính sách mật khẩu mới; ghi hash mới |
-| Đặt lại mật khẩu | Sinh salt mới | Xác thực token khôi phục hợp lệ một lần, tạo hash từ mật khẩu mới |
-| Rehash sau đăng nhập hợp lệ | Sinh salt mới | Xác minh hash cũ trước, sau đó dùng mật khẩu vừa nhập để tạo hash theo policy mới |
-| Đăng nhập bình thường | **Không** sinh salt cho bước verify | Dùng salt/cost đã lưu để xác minh; không thay hash nếu chưa cần |
+| Registration | Generate new salt | Hash password under current policy and store full string |
+| Password change | Generate new salt | Verify authorization and new password policy; write new hash |
+| Password reset | Generate new salt | Validate single-use recovery token; hash new password |
+| Rehash after valid login | Generate new salt | Verify old hash first, then hash submitted password under new policy |
+| Normal login | **Do not** generate a salt for verification | Use stored salt/cost to verify; leave hash unchanged if no upgrade needed |
 
-### Nâng cost cho bcrypt
+### Upgrading bcrypt cost
 
-Giả sử hệ thống từng dùng bcrypt cost 10, nay chính sách đã benchmark yêu cầu cost 12:
+Suppose a system previously used bcrypt cost 10 and benchmarked policy now calls for cost 12:
 
 ~~~text
-Bản ghi cũ:  $2b$10$<salt_cu><hash_cu>
-Sau nâng cấp: $2b$12$<salt_moi><hash_moi>
+Old record:    $2b$10$<old_salt><old_hash>
+After upgrade: $2b$12$<new_salt><new_hash>
 ~~~
 
-Khi người dùng đăng nhập thành công với mật khẩu đúng, ứng dụng có thể tạo hash mới bằng cost 12 và **salt mới**, rồi cập nhật có điều kiện. Không thể “sửa \`10\` thành \`12\`” trong chuỗi bcrypt cũ: khi cost đổi, toàn bộ kết quả phải được tính lại từ mật khẩu được cung cấp.
+When the user logs in successfully with the valid password, the application can compute a new hash at cost 12 with a **new salt**, then perform a conditional update. You cannot "edit `10` to `12`" in the old bcrypt string: when cost changes, the entire result must be recomputed from the supplied password.
 
-Hệ thống nên giữ khả năng đọc hash cũ trong giai đoạn chuyển tiếp, giới hạn các cost được phép xác minh, xử lý cập nhật đồng thời để tránh ghi đè lần đổi mật khẩu vừa xảy ra và có chính sách với tài khoản không đăng nhập trong thời gian dài.
+The system should continue reading legacy hashes during the transition window, restrict acceptable verification costs, handle concurrent updates to avoid overwriting a recent password change, and define a policy for long-inactive accounts.
 
-### Chuyển từ bcrypt sang Argon2id
+### Migrating from bcrypt to Argon2id
 
-Một hướng chuyển đổi phổ biến:
+A common migration path:
 
 ~~~mermaid
 flowchart TD
-    A["Đăng nhập với mật khẩu được nhập"] --> B["Đọc chuỗi hash hiện tại"]
-    B --> C{"Thuật toán đã lưu?"}
-    C -->|bcrypt cũ| D["Xác minh bằng bcrypt với salt/cost cũ"]
-    C -->|Argon2id mới| E["Xác minh bằng Argon2id"]
-    D --> F{"Mật khẩu đúng?"}
+    A["Login with submitted password"] --> B["Read current hash string"]
+    B --> C{"Stored algorithm?"}
+    C -->|legacy bcrypt| D["Verify via bcrypt with old salt/cost"]
+    C -->|new Argon2id| E["Verify via Argon2id"]
+    D --> F{"Password valid?"}
     E --> F
-    F -->|Không| G["Từ chối an toàn"]
-    F -->|Có| H{"Cần nâng cấp?"}
-    H -->|Không| I["Tiếp tục kiểm tra tài khoản và MFA"]
-    H -->|Có| J["Hash mới bằng Argon2id + salt mới"]
-    J --> K["Cập nhật có điều kiện"]
+    F -->|No| G["Reject safely"]
+    F -->|Yes| H{"Upgrade needed?"}
+    H -->|No| I["Proceed to account checks and MFA"]
+    H -->|Yes| J["New hash with Argon2id + fresh salt"]
+    J --> K["Conditional update"]
     K --> I
 ~~~
 
-Không thể suy ra mật khẩu gốc từ bcrypt hash để chuyển toàn bộ database chỉ bằng cách chạy một script. Rehash an toàn cần **mật khẩu được người dùng nhập đúng**, hoặc đặt lại mật khẩu qua một quy trình khôi phục an toàn. Không hash lại bản thân chuỗi bcrypt cũ rồi gọi đó là hash Argon2id của mật khẩu gốc.
+You cannot derive original passwords from bcrypt hashes to migrate an entire database via a batch script. Safe rehashing requires the **valid password entered by the user**, or a password reset through a secure recovery flow. Never re-hash the old bcrypt string itself and treat that as an Argon2id hash of the original password.
 
-## 10. Bảo vệ luồng đăng nhập và ngân sách bcrypt
+## 10. Protecting the Login Flow and bcrypt Budget
 
-bcrypt không cần vùng RAM lớn như nhiều cấu hình Argon2id/scrypt, nhưng nó vẫn cố ý tốn CPU. Một endpoint đăng nhập hoặc đăng ký bị gửi quá nhiều request có thể cạn CPU/worker.
+bcrypt does not require large RAM buffers like many Argon2id/scrypt configurations, yet it remains deliberately CPU-intensive. A login or registration endpoint flooded with requests can exhaust CPUs/workers.
 
-Các kiểm soát nên có:
+Recommended controls:
 
-- **Giới hạn tần suất và chống lạm dụng** theo tài khoản, nguồn và dấu hiệu rủi ro. Tránh cơ chế khóa tài khoản dễ bị kẻ tấn công lợi dụng để gây từ chối dịch vụ.
-- **Giới hạn đồng thời:** bảo đảm không có số phép bcrypt chạy không giới hạn theo request chưa xác thực. Cân nhắc cả đường đăng ký, login và đặt lại mật khẩu.
-- **Benchmark:** đo thời gian hash/verify p50, p95, p99 và thông lượng dưới tải thực. Tăng cost một mức có thể tăng công việc gần gấp đôi; không đưa ra con số ms chắc chắn cho mọi CPU.
-- **Chặn định dạng hash hỏng hoặc cost bất thường:** nếu dữ liệu lưu bị sửa, tránh để cost cực cao gây nghẽn tài nguyên; xác minh bằng thư viện và allowlist phiên bản/cost phù hợp.
-- **Giảm lộ thông tin tài khoản:** dùng phản hồi lỗi chung và đo sự khác biệt thời gian của đường “không tồn tại tài khoản”; việc dùng hash giả cũng cần tính ngân sách CPU.
-- **Chỉ cấp phiên sau xác thực hoàn chỉnh:** hash đúng mới hoàn thành bước mật khẩu; MFA, trạng thái tài khoản và các kiểm tra bổ sung vẫn phải thực thi.
-- **Không ghi bí mật vào log:** không log mật khẩu gốc, token đăng nhập hoặc pepper; hạn chế lộ toàn bộ chuỗi bcrypt trong telemetry.
+- **Rate limiting and anti-abuse** by account, source, and risk signals. Avoid lockout policies that attackers can easily exploit to cause denial of service.
+- **Concurrency limits:** ensure unauthenticated requests cannot trigger unbounded concurrent bcrypt computations. Account for registration, login, and password-reset endpoints.
+- **Benchmarking:** measure p50, p95, p99 hash/verify times and throughput under realistic load. Stepping up cost by one nearly doubles work; never assume a fixed millisecond figure across all CPUs.
+- **Reject malformed hashes or abnormal costs:** if stored data is corrupted, prevent absurdly high costs from stalling resources; verify via the library and allowlist supported versions/costs.
+- **Minimize account enumeration:** return generic error messages and measure timing differences on "non-existent account" paths; dummy hashes also consume CPU budget.
+- **Issue sessions only after full authentication:** a matching hash only completes the password factor; MFA, account status, and additional checks must still pass.
+- **Keep secrets out of logs:** never log raw passwords, login tokens, or peppers; avoid exposing full bcrypt strings in telemetry.
 
-Rate limit và MFA chủ yếu giảm nguy cơ thử đoán **trực tuyến**, còn salt và cost của bcrypt giảm hiệu quả khi đối thủ đã có hash và kiểm tra **ngoại tuyến**. Đây là hai lớp bổ sung cho nhau.
+Rate limiting and MFA mainly mitigate **online** guessing, whereas bcrypt salts and costs reduce effectiveness when an adversary already holds hashes and guesses **offline**. The two layers complement each other.
 
-## 11. Những lỗi triển khai thường gặp
+## 11. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng một salt cố định cho toàn ứng dụng | Hash của cùng mật khẩu/cost có thể giống nhau, phép tính dễ dùng lại giữa tài khoản | Sinh salt mới bằng CSPRNG cho từng hash |
-| Dùng email/username làm salt | Salt có thể trùng/lặp và khó thay đổi; không đáp ứng thiết kế salt ngẫu nhiên riêng | Để thư viện tạo salt ngẫu nhiên, không phụ thuộc định danh |
-| Ghi salt vào log vì cho rằng “không bí mật” | Tăng lộ dữ liệu credential không cần thiết | Chỉ log metric và metadata không nhạy cảm |
-| Tự ghép salt vào plaintext rồi băm SHA-256 | Hash vẫn quá nhanh, không phải bcrypt password KDF chuẩn | Dùng API bcrypt hash/verify hoặc thuật toán chuyên dụng khác |
-| Gọi hash với salt mới rồi so chuỗi khi login | Mật khẩu đúng thường bị từ chối vì salt mới | Dùng \`bcrypt.compare\` với toàn bộ hash đã lưu |
-| Chỉ lưu 31 ký tự kết quả, bỏ prefix/salt/cost | Không đủ thông tin để verify hoặc chuyển đổi | Lưu nguyên chuỗi bcrypt |
-| Sinh salt bằng \`Math.random()\` hoặc timestamp | Salt có thể thiếu tính ngẫu nhiên hoặc lặp | CSPRNG của thư viện mật mã |
-| Nhầm 22 ký tự bcrypt Base64 với Base64 chuẩn | Sai encoding, không tương thích hash/verify | Không tự encode/decode nếu không cần; dùng thư viện |
-| Mặc định bcrypt xử lý mọi mật khẩu Unicode tùy độ dài | Có thể cắt ngầm sau 72 byte hoặc khác biệt giữa thư viện | Định nghĩa chính sách byte/Unicode và kiểm thử |
-| Tăng cost bằng cách sửa ký tự trong chuỗi hash | Chuỗi không còn tương ứng phép tính thực tế | Rehash từ mật khẩu đúng và sinh salt mới |
-| Nghĩ salt bảo vệ nếu hash bị lộ | Đối thủ có thể thử ứng viên với salt công khai | Dùng cost phù hợp, mật khẩu mạnh và chính sách ứng phó |
+| Using one static salt across the whole application | Identical passwords/costs produce identical hashes; computations become reusable across accounts | Generate a unique CSPRNG salt per hash |
+| Using email/username as the salt | Salts can repeat/collide and break on renames; fails unique random salt design | Let the library generate random salts independent of identifiers |
+| Logging salts because "they aren't secret" | Unnecessarily increases credential data exposure | Log only non-sensitive metrics and metadata |
+| Concatenating salt to plaintext and hashing with SHA-256 | Hash remains far too fast; not a proper password KDF | Use bcrypt hash/verify APIs or another dedicated algorithm |
+| Calling hash with a new salt and comparing strings on login | Valid passwords fail because the salt is new | Use `bcrypt.compare` against the full stored hash |
+| Storing only the 31-character output without prefix/salt/cost | Missing information needed to verify or migrate | Store the entire bcrypt string |
+| Generating salts with `Math.random()` or timestamps | Salts may lack randomness or repeat | Use the cryptographic library's CSPRNG |
+| Confusing bcrypt's 22-char Base64 with standard Base64 | Wrong encoding, incompatible hash/verify | Do not manually encode/decode unnecessarily; use the library |
+| Assuming bcrypt handles Unicode passwords of any length | Can silently truncate past 72 bytes or vary across libraries | Define a byte/Unicode policy and test it |
+| Raising cost by editing characters in the hash string | String no longer matches actual computation | Rehash from a verified password with a fresh salt |
+| Assuming salt protects against cracked leaked hashes | Adversaries can test candidates using the public salt | Use proper cost, strong passwords, and breach response policies |
 
-## 12. Kiểm thử hành vi salt trong bcrypt
+## 12. Testing Salt Behavior in bcrypt
 
-Một bộ kiểm thử có ý nghĩa cần xác minh hành vi thực tế trên đúng **phiên bản thư viện được triển khai**:
+A meaningful test suite must verify real behavior on the exact **deployed library version**:
 
-| Phép thử | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| Gọi hash hai lần với cùng mật khẩu và cost | Thường tạo hai chuỗi khác nhau vì salt khác; cả hai \`compare\` đúng |
-| Hai tài khoản đăng ký cùng mật khẩu | Salt khác và hash thường khác; không làm lộ việc dùng cùng mật khẩu qua chuỗi lưu |
-| Verify đúng mật khẩu với hash đã lưu | Thành công mà không cần sinh salt mới |
-| Verify mật khẩu sai | Thất bại; không cấp phiên hợp lệ |
-| Dùng salt mới rồi tự so chuỗi hash | Thể hiện đây là cách làm sai, không dùng trong sản phẩm |
-| Trích kiểm tra trường prefix, cost, salt của bản ghi thử nghiệm | Phù hợp định dạng bcrypt được thư viện hỗ trợ; không sửa thủ công trước verify |
-| Hash và verify với Unicode, ký tự nhiều byte | Nhất quán theo quy tắc mã hóa đã định và giới hạn byte |
-| Hai đầu vào chỉ khác nhau sau byte 72 | Không được âm thầm chấp nhận hai mật khẩu khác nhau như một nếu chính sách cấm truncation |
-| Bản ghi bcrypt bị cắt ngắn hoặc có cost/phiên bản không hợp lệ | Xử lý thất bại an toàn, tránh crash hoặc chạy KDF quá ngân sách |
-| Tăng cost hoặc chuyển thuật toán sau xác minh đúng | Hash mới dùng salt mới; bản ghi cũ vẫn được xử lý theo chính sách tương thích |
-| Rehash cạnh tranh với đổi mật khẩu | Không ghi đè thông tin xác thực mới hơn |
-| Tải đồng thời cao ở đăng ký và login | CPU, độ trễ và hàng đợi nằm trong ngưỡng; không hạ cost âm thầm |
-| Kiểm tra log, backup, metrics | Không có plaintext mật khẩu/pepper; dữ liệu credential được bảo vệ bằng phân quyền |
+| Call hash twice with the same password and cost | Typically produces two distinct strings due to differing salts; both pass `compare` |
+| Two accounts register with the same password | Different salts and usually different hashes; stored strings do not reveal shared passwords |
+| Verify correct password against stored hash | Succeeds without generating a new salt |
+| Verify wrong password | Fails; no valid session issued |
+| Generate new salt and compare hash strings manually | Demonstrates why this pattern is wrong and must not be used in production |
+| Inspect prefix, cost, and salt fields of test records | Matches library-supported bcrypt format; no manual editing before verify |
+| Hash and verify with Unicode and multi-byte characters | Consistent under defined encoding rules and byte limits |
+| Two inputs differing only after byte 72 | Must not silently accept two distinct passwords as one if policy forbids truncation |
+| Truncated bcrypt record or invalid cost/version | Fails safely without crashing or running KDF over budget |
+| Increase cost or switch algorithm after valid verification | New hash uses a new salt; old records continue under compatibility policy |
+| Rehash racing with password change | Does not overwrite newer credentials |
+| High concurrent load on registration and login | CPU, latency, and queues stay within bounds; cost is not silently lowered |
+| Audit logs, backups, and metrics | No plaintext passwords/peppers; credential data protected by access control |
 
-### Bài tập nhỏ: phân tích ba phát biểu
+### Mini-exercise: analyze three statements
 
-**Phát biểu A: “Salt là bí mật nên phải lưu ở KMS.”** Sai. Salt trong bcrypt thường nằm công khai trong chuỗi hash và cần được lưu lại để xác minh. KMS có thể hữu ích cho **pepper**, một bí mật khác.
+**Statement A: "Salts are secret, so they must be stored in KMS."** False. A bcrypt salt is normally public inside the hash string and must be stored to verify logins. KMS is useful for a **pepper**, which is a different secret.
 
-**Phát biểu B: “Hai tài khoản có cùng mật khẩu thì phải có bcrypt hash giống nhau để so sánh nhanh.”** Sai. Salt ngẫu nhiên riêng làm hash thường khác nhau, đó là một lợi ích bảo mật. Xác minh từng tài khoản bằng \`compare\` với hash của chính họ.
+**Statement B: "Two accounts with the same password should share the same bcrypt hash for fast comparison."** False. Unique random salts intentionally yield different hashes as a security benefit. Verify each account individually via `compare` against its own hash.
 
-**Phát biểu C: “Tăng cost từ 10 lên 12 chỉ cần sửa ba ký tự trong database.”** Sai. Cost là một tham số đầu vào của phép tính; muốn nâng cost cần tạo **hash mới từ mật khẩu được biết tại thời điểm xác minh hợp lệ**, với salt mới.
+**Statement C: "Upgrading cost from 10 to 12 only takes editing three characters in the database."** False. Cost is an input parameter to the derivation; raising cost requires generating a **new hash from a known password at valid verification time**, using a new salt.
 
-## 13. Checklist trước khi đưa bcrypt vào production
+## 13. Pre-Production Checklist for bcrypt
 
-- [ ] Salt 16 byte được sinh từ CSPRNG bởi thư viện bcrypt được kiểm chứng, riêng cho **mỗi lần hash**.
-- [ ] Lưu nguyên chuỗi bcrypt chứa phiên bản, cost, 22 ký tự salt và phần digest; schema đủ rộng cho nâng cấp sau này.
-- [ ] Không cố giữ bí mật salt, cũng không ghi lộ cả chuỗi credential không cần thiết vào log và telemetry.
-- [ ] Xác minh bằng API \`verify\`/\`compare\` với hash đã lưu, không tự tạo salt mới khi login hoặc so sánh hai chuỗi hash mới.
-- [ ] Cost được benchmark và điều chỉnh dựa vào phần cứng, tải, ngân sách latency và mô hình dò đoán ngoại tuyến.
-- [ ] Đã xử lý chính sách 72 byte, UTF-8/Unicode và tương thích phiên bản bcrypt, không cắt mật khẩu âm thầm.
-- [ ] Có rate limit, giới hạn CPU/đồng thời và kiểm soát MFA/trạng thái tài khoản cho luồng đăng nhập.
-- [ ] Đã thử bản ghi hỏng, cost bất thường, tài khoản không tồn tại và rò rỉ thông tin qua thông báo/timing.
-- [ ] Đổi mật khẩu, đặt lại mật khẩu và rehash luôn sinh salt mới; có cơ chế cập nhật có điều kiện tránh ghi đè đồng thời.
-- [ ] Có chiến lược nâng cost hoặc chuyển sang Argon2id mà vẫn xác minh an toàn các hash cũ.
+- [ ] 16-byte salt generated from a CSPRNG by a vetted bcrypt library, unique for **every hash**.
+- [ ] Full bcrypt string stored containing version, cost, 22-character salt, and digest; schema wide enough for future upgrades.
+- [ ] Not trying to hide the salt, yet avoiding unnecessary exposure of full credential strings in logs and telemetry.
+- [ ] Verification uses the `verify`/`compare` API against the stored hash, never generating a new salt on login or comparing two newly generated hashes.
+- [ ] Cost is benchmarked and tuned for hardware, load, latency budget, and offline guessing threats.
+- [ ] Explicit 72-byte, UTF-8/Unicode, and bcrypt-version compatibility policies, with no silent truncation.
+- [ ] Rate limiting, CPU/concurrency caps, and MFA/account-status checks enforced on the login flow.
+- [ ] Tested malformed records, abnormal costs, non-existent accounts, and message/timing leaks.
+- [ ] Password changes, resets, and rehashes always generate fresh salts; conditional updates prevent concurrent overwrites.
+- [ ] Strategy in place to upgrade cost or migrate to Argon2id while safely verifying older hashes.
 
-**Kết luận:** Salt trong bcrypt là **128 bit ngẫu nhiên được dùng riêng cho mỗi lần tạo hash**, thường được mã hóa thành 22 ký tự trong chuỗi bcrypt hoàn chỉnh. Salt có thể lưu cùng hash và không cần bí mật; nó giúp cô lập các bản ghi, giảm khả năng dùng lại phép tính giữa tài khoản. Để bảo vệ mật khẩu trước dò đoán ngoại tuyến, vẫn phải dùng **cost factor phù hợp**, mật khẩu khó đoán và quy trình nâng cấp hash. Trong luồng xác minh, thư viện cần đọc lại **salt và cost đã lưu**, không tạo salt mới hay giải mã mật khẩu gốc.
+**Conclusion:** A bcrypt salt is **128 random bits unique to each hash creation**, typically encoded as 22 characters within the full bcrypt string. Salts can be stored alongside the hash and need not be secret; they isolate records and thwart cross-account precomputation. Protecting passwords against offline guessing still requires an **appropriate cost factor**, hard-to-guess passwords, and an upgrade process. During verification, the library must read the **stored salt and cost**, never generate a fresh salt or decrypt the original password.

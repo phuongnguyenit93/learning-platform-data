@@ -1,56 +1,56 @@
-# Quản lý định dạng password hash
+# Password Hash Format Management
 
-Định dạng password hash quy định cách lưu thuật toán, phiên bản, tham số chi phí, salt và kết quả băm để ứng dụng có thể xác minh mật khẩu về sau. Một định dạng được quản lý tốt giúp hệ thống nhận biết hash được tạo bằng cấu hình nào, hỗ trợ nhiều thế hệ thuật toán trong thời gian chuyển đổi và nâng cấp hash khi người dùng đăng nhập.
+A password hash format specifies how to store the algorithm, version, cost parameters, salt, and hash digest so that the application can verify the password later. A well-managed format helps the system identify which configuration generated a hash, support multiple algorithm generations during a transition period, and upgrade hashes when users log in.
 
-Nếu chỉ lưu một chuỗi digest mà không có metadata, ứng dụng có thể không biết cách xác minh nó sau khi thư viện hoặc chính sách thay đổi. Nếu lưu metadata rời rạc nhưng không có quy ước phiên bản và kiểm tra dữ liệu, các thành phần khác nhau có thể diễn giải cùng một bản ghi theo cách khác nhau. Vì vậy, cần xem định dạng hash là một phần của giao diện dữ liệu lâu dài giữa ứng dụng, thư viện KDF và kho credential.
+If only a digest string is stored without metadata, the application may not know how to verify it after libraries or policies change. If metadata is stored separately without versioning conventions and data validation, different components may interpret the same record differently. Therefore, the hash format should be treated as part of the long-term data interface between the application, the KDF library, and the credential store.
 
-## 1. Định dạng hash cần chứa thông tin gì?
+## 1. What Information Must a Hash Format Contain?
 
-Một bản ghi password hash thường cần đủ thông tin để xác minh mật khẩu mà không phải lưu mật khẩu rõ:
+A password hash record typically needs enough information to verify a password without storing the plaintext password:
 
-- **Định danh thuật toán:** Argon2id, bcrypt, scrypt hoặc PBKDF2 cùng biến thể cụ thể.
-- **Phiên bản thuật toán/định dạng:** cho biết cách diễn giải và xác minh dữ liệu.
-- **Tham số chi phí:** memory cost, time cost, parallelism, work factor, số vòng lặp và PRF tùy thuật toán.
-- **Salt:** giá trị ngẫu nhiên riêng cho bản ghi mật khẩu.
-- **Digest:** đầu ra của hàm băm mật khẩu.
-- **Metadata mở rộng khi cần:** phiên bản pepper hoặc mã chính sách, nếu được thiết kế và lưu an toàn.
+- **Algorithm identifier:** Argon2id, bcrypt, scrypt, or PBKDF2 along with the specific variant.
+- **Algorithm/format version:** indicates how to interpret and verify the data.
+- **Cost parameters:** memory cost, time cost, parallelism, work factor, iteration count, and PRF depending on the algorithm.
+- **Salt:** a unique random value for the password record.
+- **Digest:** the output of the password hashing function.
+- **Extended metadata when needed:** pepper version or policy identifier, if designed and stored securely.
 
-Định dạng tự mô tả thường đóng gói thuật toán, tham số, salt và digest trong cùng một chuỗi. Khi đăng nhập, thư viện đọc metadata đó để xác minh. Cách này giúp mỗi bản ghi giữ được cấu hình tại thời điểm nó được tạo, ngay cả khi cấu hình mặc định của ứng dụng đã thay đổi.
+A self-describing format typically packages the algorithm, parameters, salt, and digest within a single string. At login, the library reads that metadata to verify. This approach allows each record to retain the configuration active at the time it was created, even when the application's default configuration has changed.
 
-Ví dụ minh họa cấu trúc PHC string của Argon2id:
+Illustrative example of an Argon2id PHC string structure:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=4$<salt-base64>$<digest-base64>
 ```
 
-Trong ví dụ, `argon2id` là định danh thuật toán, `v=19` là phiên bản Argon2 được mã hóa, `m` là memory cost tính theo KiB, `t` là số vòng lặp và `p` là parallelism. Hai trường cuối lần lượt chứa salt và digest đã mã hóa. Các giá trị tham số ở đây chỉ minh họa cú pháp; cấu hình thực tế phải được benchmark và phê duyệt theo phần cứng, tải và chính sách của hệ thống.
+In this example, `argon2id` is the algorithm identifier, `v=19` is the encoded Argon2 version, `m` is the memory cost in KiB, `t` is the number of iterations, and `p` is parallelism. The last two fields contain the encoded salt and digest, respectively. The parameter values here only illustrate the syntax; actual configurations must be benchmarked and approved based on the system's hardware, load, and policy.
 
-Định dạng tự mô tả không tự làm cho hash an toàn. Nó chỉ mô tả cách xác minh. Độ an toàn vẫn phụ thuộc thuật toán, tham số, cách tạo salt, quản lý pepper nếu có và bảo vệ kho dữ liệu.
+A self-describing format does not by itself make a hash secure. It only describes how to verify it. Security still depends on the algorithm, parameters, salt generation, pepper management if applicable, and protection of the data store.
 
-## 2. Các định dạng thường gặp
+## 2. Common Formats
 
-Mỗi thuật toán có quy ước lưu trữ và khả năng tương thích khác nhau. Không nên giả định mọi thư viện đều dùng cùng một chuỗi định dạng cho cùng một thuật toán.
+Each algorithm has different storage conventions and compatibility characteristics. You should not assume every library uses the same format string for the same algorithm.
 
-| Thuật toán | Dạng lưu thường gặp | Metadata quan trọng |
+| Algorithm | Common storage representation | Key metadata |
 |---|---|---|
-| Argon2id | PHC string, thường bắt đầu bằng `$argon2id$` | Phiên bản Argon2, memory cost, time cost, parallelism, salt và digest |
-| bcrypt | Modular Crypt Format, thường bắt đầu bằng `$2b$` hoặc prefix tương thích khác | Prefix/phiên bản, cost factor, salt và digest được mã hóa trong chuỗi |
-| scrypt | PHC string hoặc định dạng do thư viện quy định | `N`, `r`, `p`, salt và digest; một số dạng biểu diễn `N` dưới dạng log2 |
-| PBKDF2 | Định dạng phụ thuộc thư viện hoặc ứng dụng | PRF/hash function, iteration count, salt, độ dài digest và phiên bản bao ngoài nếu có |
+| Argon2id | PHC string, usually starting with `$argon2id$` | Argon2 version, memory cost, time cost, parallelism, salt, and digest |
+| bcrypt | Modular Crypt Format, usually starting with `$2b$` or another compatible prefix | Prefix/version, cost factor, salt, and digest encoded in the string |
+| scrypt | PHC string or library-defined format | `N`, `r`, `p`, salt, and digest; some formats represent `N` as log2 |
+| PBKDF2 | Library- or application-dependent format | PRF/hash function, iteration count, salt, digest length, and wrapper version if any |
 
-Argon2id có định dạng PHC phổ biến, trong đó tham số và salt được lưu cùng digest. bcrypt dùng cấu trúc Modular Crypt Format; cost factor được mã hóa trong chuỗi và cần được thư viện hỗ trợ diễn giải đúng. scrypt và PBKDF2 có nhiều cách biểu diễn giữa các thư viện, vì vậy hệ thống cần chốt một định dạng chuẩn nội bộ hoặc dùng định dạng được thư viện hỗ trợ rõ ràng.
+Argon2id has a widely used PHC format in which parameters and salt are stored alongside the digest. bcrypt uses the Modular Crypt Format structure; the cost factor is encoded in the string and needs to be interpreted correctly by a supporting library. scrypt and PBKDF2 have multiple representations across libraries, so the system needs to lock in a standard internal format or use a format explicitly supported by the library.
 
-Với PBKDF2, chỉ ghi “PBKDF2” là chưa đủ. Cần biết PRF được dùng, chẳng hạn HMAC-SHA-256, số vòng lặp, độ dài đầu ra và cách mã hóa salt/digest. Tương tự, với scrypt cần lưu đủ `N`, `r`, `p` và giới hạn bộ nhớ liên quan. Nếu thiếu một trong các tham số này, ứng dụng có thể không tái tạo được phép xác minh ban đầu.
+For PBKDF2, recording only "PBKDF2" is insufficient. You need to know the PRF used, such as HMAC-SHA-256, the iteration count, output length, and how the salt/digest are encoded. Similarly, for scrypt you need to store `N`, `r`, `p`, and the associated memory limit. If any of these parameters are missing, the application may be unable to reproduce the original verification.
 
-Không tự tạo một chuỗi gần giống PHC hoặc Modular Crypt Format rồi cho rằng nó tương thích. Dùng API encode/verify của thư viện đã chọn, ghi lại phiên bản thư viện và kiểm thử chuỗi được tạo có thể được đọc lại sau khi nâng cấp dependency.
+Do not manually construct a string resembling PHC or Modular Crypt Format and assume it is compatible. Use the encode/verify API of the chosen library, record the library version, and test that generated strings can still be read after dependency upgrades.
 
-## 3. Chọn cách lưu trong cơ sở dữ liệu
+## 3. Choosing How to Store in the Database
 
-Có hai cách tổ chức phổ biến. Chọn một cách làm nguồn dữ liệu chính và tránh lưu cùng một thông tin ở nhiều nơi mà không có quy tắc đồng bộ.
+There are two common approaches. Choose one as the primary source of truth and avoid storing the same information in multiple places without synchronization rules.
 
-### Lưu chuỗi tự mô tả trong một trường
+### Storing a self-describing string in a single field
 
-Ví dụ schema đơn giản:
+Simple schema example:
 
 ```sql
 CREATE TABLE user_credentials (
@@ -60,11 +60,11 @@ CREATE TABLE user_credentials (
 );
 ```
 
-`password_hash` chứa toàn bộ chuỗi tự mô tả do thư viện tạo ra. Cách này giảm nguy cơ ứng dụng quên lưu một tham số và thường thuận tiện khi dùng API verify/needs-rehash của thư viện. Dùng kiểu `TEXT` hoặc giới hạn có đủ dung lượng cho mọi định dạng đang hỗ trợ và dự kiến chuyển đổi; tránh cột có độ dài cố định quá ngắn làm cắt mất chuỗi.
+`password_hash` holds the entire self-describing string generated by the library. This reduces the risk of the application forgetting to store a parameter and is usually convenient when using the library's verify/needs-rehash APIs. Use `TEXT` or a limit with sufficient capacity for all currently supported formats and planned transitions; avoid fixed-length columns that are too short and truncate the string.
 
-### Lưu metadata ở các trường riêng
+### Storing metadata in separate fields
 
-Một số hệ thống cần truy vấn hoặc thống kê theo thuật toán và phiên bản. Có thể lưu cấu trúc riêng:
+Some systems need to query or aggregate statistics by algorithm and version. A separate structured layout can be stored:
 
 ```sql
 CREATE TABLE user_credentials (
@@ -80,71 +80,71 @@ CREATE TABLE user_credentials (
 );
 ```
 
-Schema trên chỉ minh họa các thành phần. Kiểu dữ liệu và độ dài phải theo giới hạn của thư viện, định dạng mã hóa và nền tảng cơ sở dữ liệu. Nếu lưu metadata riêng, cần có parser/serializer duy nhất, schema version rõ ràng và kiểm tra tính nhất quán giữa `algorithm_id`, tham số, salt và digest.
+The schema above only illustrates the components. Data types and lengths must follow the limits of the library, encoding format, and database platform. If storing metadata separately, there must be a single parser/serializer, an explicit schema version, and consistency checks across `algorithm_id`, parameters, salt, and digest.
 
-Không lưu cả chuỗi PHC đầy đủ lẫn một bộ metadata riêng có thể mâu thuẫn mà không quy định trường nào là nguồn sự thật. Nếu cần metadata rời để phục vụ truy vấn, hãy xác định rõ nó là bản sao được tạo từ chuỗi chuẩn, có kiểm tra đối chiếu và được cập nhật trong cùng transaction.
+Do not store both a full PHC string and a separate set of metadata that could conflict without defining which field is the source of truth. If separate metadata is needed for querying, explicitly define it as a derived copy generated from the canonical string, with reconciliation checks and updates within the same transaction.
 
-### Tránh cắt cụt và biến đổi dữ liệu
+### Avoiding truncation and data corruption
 
-Hash được mã hóa thường chứa ký tự `$`, chữ số, chữ cái và ký tự trong bảng mã riêng. Cần kiểm tra kiểu cột, encoding, ORM, API serialization và migration để bảo đảm chuỗi được lưu nguyên vẹn. Không dùng collation không phân biệt hoa/thường nếu nó có thể làm thay đổi phép so sánh hoặc tra cứu định danh định dạng. Không áp dụng trim, URL decode hoặc escape nhiều lần lên chuỗi hash.
+Encoded hashes often contain `$` characters, digits, letters, and characters from specific encoding alphabets. Check column types, encoding, ORM, API serialization, and migrations to ensure strings are stored intact. Do not use case-insensitive collations if they could alter comparisons or format identifier lookups. Do not apply trim, URL decode, or multiple escaping passes to hash strings.
 
-## 4. Đọc và xác minh định dạng một cách an toàn
+## 4. Reading and Verifying Formats Safely
 
-Khi đăng nhập, ứng dụng lấy bản ghi hash và chuyển cho parser/verify API phù hợp. Không nên tự viết parser thuật toán bằng các thao tác tách chuỗi tùy tiện nếu thư viện đã cung cấp parser chính thức.
+At login, the application retrieves the hash record and passes it to the appropriate parser/verify API. Do not write a custom algorithm parser using ad-hoc string splitting when the library already provides an official parser.
 
-Luồng xử lý khái quát:
+High-level processing flow:
 
 ```text
-Nhận mật khẩu người dùng
+Receive user password
         |
         v
-Lấy bản ghi password hash
+Retrieve password hash record
         |
         v
-Kiểm tra định dạng và phiên bản được hỗ trợ
+Check supported format and version
         |
-        +---- Không hợp lệ/không hỗ trợ ----> Từ chối an toàn, ghi mã lỗi
-        |
-        v
-Kiểm tra tham số nằm trong giới hạn chính sách
+        +---- Invalid / unsupported ----> Reject safely, log error code
         |
         v
-Gọi thư viện verify tương ứng
-        |
-        +---- Không khớp ----> Trả lỗi đăng nhập chung
+Check parameters against policy bounds
         |
         v
-Đăng nhập thành công -> Kiểm tra needs_rehash
+Call corresponding library verify API
         |
-        +---- Cần nâng cấp ----> Tạo hash mới và cập nhật có kiểm soát
+        +---- Mismatch ----> Return generic login error
+        |
+        v
+Login succeeded -> Check needs_rehash
+        |
+        +---- Upgrade needed ----> Generate new hash and update with concurrency control
 ```
 
-### Allowlist thuật toán và phiên bản
+### Algorithm and version allowlist
 
-Chỉ chấp nhận những thuật toán, phiên bản và định dạng mà ứng dụng chủ động hỗ trợ. Không tự động tải plugin hoặc gọi module bất kỳ dựa trên `algorithm_id` lấy từ cơ sở dữ liệu. Một bản ghi có prefix lạ hoặc phiên bản chưa hỗ trợ phải đi vào luồng lỗi được kiểm soát, không được thử hàng loạt parser tùy ý.
+Accept only the algorithms, versions, and formats that the application actively supports. Do not dynamically load plugins or invoke arbitrary modules based on `algorithm_id` read from the database. A record with an unfamiliar prefix or unsupported version must go to a controlled error path rather than trying arbitrary parsers sequentially.
 
-### Giới hạn tham số trước khi chạy KDF
+### Bounding parameters before running the KDF
 
-Metadata trong kho dữ liệu cần được xem là đầu vào có thể sai hoặc bị sửa. Một bản ghi bị thay đổi có thể yêu cầu memory cost cực lớn, số vòng lặp quá cao hoặc parallelism vượt khả năng máy chủ. Trước khi chạy KDF, kiểm tra tham số với allowlist và giới hạn vận hành đã phê duyệt. Không chỉ dựa vào việc chuỗi parse được về mặt cú pháp.
+Metadata in the data store must be treated as input that could be malformed or tampered with. A modified record could request an enormous memory cost, an excessive iteration count, or parallelism beyond the server's capacity. Before running the KDF, validate parameters against the allowlist and approved operational bounds. Do not rely solely on whether the string parses syntactically.
 
-Nếu tham số vượt giới hạn, ghi sự kiện an toàn và từ chối xử lý bản ghi đó theo quy trình khôi phục tài khoản. Không âm thầm hạ tham số trong lúc verify vì điều đó làm thay đổi ý nghĩa của hash. Cũng không giảm chi phí chỉ để tránh timeout khi có dữ liệu bất thường.
+If parameters exceed bounds, log a security event and reject processing that record, routing it through the account recovery workflow. Do not silently lower parameters during verification because that changes the meaning of the hash. Likewise, do not reduce cost just to avoid timeouts when encountering anomalous data.
 
-### Xử lý định dạng lỗi và tài khoản không tồn tại
+### Handling malformed formats and non-existent accounts
 
-Định dạng bị hỏng, thiếu metadata hoặc thuật toán không được hỗ trợ cần được xử lý an toàn. Thông báo tới người dùng nên tránh tiết lộ tài khoản có tồn tại hay không; log nội bộ có thể ghi mã lỗi đã chuẩn hóa, phiên bản dịch vụ và correlation ID. Không ghi password, chuỗi hash đầy đủ, salt, pepper hoặc token vào log.
+Corrupted formats, missing metadata, or unsupported algorithms must be handled safely. User-facing messages should avoid revealing whether an account exists; internal logs can record standardized error codes, service version, and correlation ID. Do not log passwords, full hash strings, salts, peppers, or tokens.
 
-Nếu cần giảm khác biệt thời gian giữa tài khoản tồn tại và không tồn tại, áp dụng chiến lược xác minh giả hoặc cơ chế cân bằng thời gian phù hợp với thiết kế xác thực. Không cố chạy một KDF với tham số do bản ghi lỗi cung cấp chỉ để tạo độ trễ tương tự.
+If timing differences between existing and non-existent accounts need to be reduced, apply a dummy verification strategy or timing-equalization mechanism suited to the authentication design. Do not attempt to run a KDF with parameters supplied by a malformed record merely to create a similar delay.
 
-## 5. Phân biệt phiên bản định dạng và phiên bản thuật toán
+## 5. Distinguishing Format Version from Algorithm Version
 
-Hai khái niệm này có liên quan nhưng không giống nhau:
+These two concepts are related but distinct:
 
-- **Phiên bản định dạng:** quy định cấu trúc dữ liệu, tên trường, cách mã hóa tham số, salt và digest. Ví dụ, ứng dụng có thể có một envelope version riêng để thay đổi schema metadata.
-- **Phiên bản thuật toán:** quy định cách KDF tạo hoặc xác minh hash. Ví dụ, Argon2 có trường phiên bản riêng trong PHC string.
+- **Format version:** defines the data structure, field names, and how parameters, salt, and digest are encoded. For example, an application might have its own envelope version to evolve metadata schemas.
+- **Algorithm version:** defines how the KDF generates or verifies the hash. For example, Argon2 has its own version field inside the PHC string.
 
-Một thay đổi tên trường hoặc cách đóng gói dữ liệu không nhất thiết có nghĩa thuật toán đã thay đổi. Ngược lại, thay đổi phiên bản thuật toán có thể yêu cầu thư viện xác minh tương thích dù cấu trúc bao ngoài không đổi.
+A change in field names or data packaging does not necessarily mean the algorithm changed. Conversely, an algorithm version change may require a compatible verification library even if the outer envelope structure remains unchanged.
 
-Nếu định dạng nội bộ có version, cần định nghĩa rõ quy tắc parse, tương thích ngược và cách phát hành. Ví dụ:
+If an internal format has a version, clearly define parsing rules, backward compatibility, and release procedures. Example:
 
 ```json
 {
@@ -154,27 +154,27 @@ Nếu định dạng nội bộ có version, cần định nghĩa rõ quy tắc 
 }
 ```
 
-Đây là ví dụ cấu trúc envelope, không phải định dạng tiêu chuẩn bắt buộc. Nếu `encoded_hash` đã tự mô tả đầy đủ, envelope chỉ cần thiết khi ứng dụng có metadata ngoài chuỗi hash hoặc cần quản lý phiên bản schema riêng. Tránh lặp thông tin thuật toán trong nhiều trường mà không có kiểm tra nhất quán.
+This is an example of an envelope structure, not a mandatory standard format. If `encoded_hash` is already fully self-describing, an envelope is only necessary when the application has metadata outside the hash string or needs separate schema versioning. Avoid duplicating algorithm information across multiple fields without consistency checks.
 
-## 6. Quản lý nhiều thế hệ hash trong thời gian chuyển đổi
+## 6. Managing Multiple Hash Generations During Transition
 
-Trong thực tế, cơ sở dữ liệu có thể chứa nhiều định dạng cùng lúc. Ví dụ, mật khẩu mới dùng Argon2id, một nhóm tài khoản cũ vẫn dùng bcrypt và một nhóm rất cũ dùng PBKDF2 với tham số thấp. Ứng dụng cần biết cách xác minh từng nhóm trong giai đoạn chuyển đổi.
+In practice, a database may contain multiple formats simultaneously. For example, new passwords use Argon2id, an older group of accounts still uses bcrypt, and a very old group uses PBKDF2 with low parameters. The application must know how to verify each group during the transition period.
 
-Quy trình nâng cấp điển hình:
+Typical upgrade workflow:
 
-1. Xác định định dạng và chính sách của từng nhóm hash hiện có bằng metadata đáng tin cậy hoặc prefix chuẩn.
-2. Duy trì verify tương thích cho các định dạng cũ còn được phép trong thời gian chuyển đổi.
-3. Khi người dùng đăng nhập thành công, kiểm tra `needs_rehash` so với thuật toán và tham số hiện hành.
-4. Nếu cần nâng cấp, tạo hash mới từ mật khẩu rõ vừa được cung cấp bằng thư viện và cấu hình hiện hành.
-5. Cập nhật bản ghi theo cách chống ghi đè thay đổi đồng thời; có thể dùng optimistic locking hoặc điều kiện so sánh hash cũ.
-6. Ghi metric tổng hợp về số bản ghi theo định dạng/chính sách, không ghi hash hoặc định danh cá nhân vào nhãn.
-7. Khi hết thời hạn tương thích, xử lý tài khoản còn lại theo quy trình đặt lại mật khẩu hoặc khôi phục đã phê duyệt.
+1. Identify the format and policy of each existing hash group using trusted metadata or canonical prefixes.
+2. Maintain compatible verification for older formats still permitted during the transition period.
+3. When a user logs in successfully, check `needs_rehash` against the current algorithm and parameters.
+4. If an upgrade is needed, generate a new hash from the plaintext password just provided using the current library and configuration.
+5. Update the record in a way that prevents overwriting concurrent changes; optimistic locking or comparing the old hash value can be used.
+6. Emit aggregate metrics on record counts by format/policy without putting hashes or personal identifiers in labels.
+7. When the compatibility window ends, handle remaining accounts through an approved password reset or recovery workflow.
 
-Không thể chuyển trực tiếp một password hash cũ sang hash mới nếu không có mật khẩu gốc. Hàm băm được thiết kế một chiều; băm lại chuỗi hash cũ sẽ tạo ra một scheme khác và người dùng sẽ phải nhập hash cũ như mật khẩu để đăng nhập. Cách đúng là xác minh mật khẩu người dùng nhập, sau đó tạo hash mới từ chính mật khẩu đó.
+An old password hash cannot be directly converted into a new hash without the original password. Hash functions are designed to be one-way; hashing the old hash string again creates a different scheme and would force users to enter the old hash as their password to log in. The correct approach is to verify the password entered by the user, then generate the new hash from that same password.
 
-### Cập nhật an toàn khi có đăng nhập đồng thời
+### Safe updates under concurrent logins
 
-Có thể xảy ra trường hợp người dùng đăng nhập trên hai thiết bị hoặc đổi mật khẩu trong lúc một request khác đang nâng cấp hash. Tránh để thao tác rehash cũ ghi đè mật khẩu mới. Một cách phổ biến là cập nhật có điều kiện:
+A user may log in on two devices or change their password while another request is upgrading the hash. Avoid letting a stale rehash operation overwrite a newer password. A common approach is a conditional update:
 
 ```sql
 UPDATE user_credentials
@@ -184,87 +184,87 @@ WHERE user_id = :user_id
   AND password_hash = :old_hash;
 ```
 
-Nếu số hàng cập nhật bằng 0, bản ghi đã thay đổi sau khi đọc; không ghi đè. Đọc lại trạng thái và xử lý theo logic xác thực hiện hành. Trong triển khai thực tế, tránh đưa giá trị hash thật vào log truy vấn hoặc trace; dùng tham số bind và kiểm soát logging của driver/ORM.
+If the number of updated rows is 0, the record changed after it was read; do not overwrite it. Re-read the state and proceed according to current authentication logic. In production implementations, avoid including actual hash values in query logs or traces; use bound parameters and control driver/ORM logging.
 
-## 7. Di chuyển từ định dạng legacy
+## 7. Migrating from Legacy Formats
 
-Trước khi loại bỏ định dạng cũ, lập kế hoạch migration có thể kiểm soát và khôi phục:
+Before retiring an old format, create a controllable and recoverable migration plan:
 
-- **Kiểm kê:** xác định prefix, thuật toán, tham số, phiên bản thư viện và số lượng bản ghi cho mỗi định dạng.
-- **Đánh giá:** xác định định dạng nào còn an toàn để verify, định dạng nào cần vô hiệu hóa hoặc buộc đặt lại mật khẩu.
-- **Triển khai tương thích:** đưa parser/verify cho định dạng cũ vào allowlist trong khoảng thời gian có giới hạn.
-- **Nâng cấp khi đăng nhập:** rehash sang định dạng hiện hành sau khi verify thành công.
-- **Theo dõi:** dùng metric theo thuật toán và phiên bản chính sách để quan sát tiến độ giảm hash legacy.
-- **Đóng chuyển đổi:** ngừng hỗ trợ định dạng cũ khi số bản ghi còn lại đã được xử lý theo chính sách; giữ lại quy trình khôi phục cho tài khoản không hoạt động.
-- **Gỡ mã cũ:** loại bỏ parser, dependency và nhánh xử lý không còn cần thiết sau khi xác nhận không còn bản ghi hợp lệ phụ thuộc chúng.
+- **Inventory:** identify prefixes, algorithms, parameters, library versions, and record counts for each format.
+- **Assessment:** determine which formats remain safe to verify and which must be disabled or require a forced password reset.
+- **Compatibility deployment:** add parsers/verifiers for old formats to the allowlist for a bounded period.
+- **Upgrade on login:** rehash to the current format after successful verification.
+- **Monitoring:** use metrics by algorithm and policy version to observe the decline of legacy hashes.
+- **Closing the transition:** end support for the old format once remaining records have been handled per policy; keep a recovery workflow for inactive accounts.
+- **Legacy code removal:** remove unneeded parsers, dependencies, and code branches after confirming no valid records depend on them.
 
-Nếu định dạng cũ không có salt riêng, dùng hash nhanh hoặc có lỗi thiết kế nghiêm trọng, không nên kéo dài verify chỉ để chờ người dùng đăng nhập. Đánh giá buộc đặt lại mật khẩu cho nhóm bị ảnh hưởng. Khi một hash không thể xác định đáng tin cậy, không đoán thuật toán từ độ dài chuỗi hoặc thử nhiều cách diễn giải; dùng quy trình khôi phục đã được phê duyệt.
+If an old format lacks a per-record salt, uses a fast hash, or has serious design flaws, do not extend verification just to wait for users to log in. Evaluate forcing a password reset for the affected cohort. When a hash cannot be reliably identified, do not guess the algorithm from string length or try multiple interpretations; use an approved recovery workflow.
 
-## 8. Kiểm thử định dạng và khả năng tương thích
+## 8. Format and Compatibility Testing
 
-Định dạng lưu cần được kiểm thử qua toàn bộ vòng đời: tạo, lưu, đọc, xác minh, nâng cấp, backup và restore.
+The storage format must be tested across its entire lifecycle: creation, storage, reading, verification, upgrading, backup, and restore.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Tạo hash mới | Chuỗi/record có đủ thuật toán, phiên bản, tham số, salt và digest |
-| Tạo hai hash cho cùng mật khẩu | Salt khác nhau tạo ra bản ghi khác nhau; cả hai đều verify đúng |
-| Verify mật khẩu đúng | Thư viện xác minh thành công với metadata đã lưu |
-| Verify mật khẩu sai | Xác minh thất bại, không làm lộ thông tin nội bộ |
-| Đọc hash cũ được hỗ trợ | Parser/verify tương thích trong thời hạn migration |
-| Hash có prefix hoặc version không hỗ trợ | Từ chối an toàn và tạo sự kiện điều tra phù hợp |
-| Hash bị cắt cụt hoặc sai encoding | Phát hiện lỗi định dạng, không âm thầm sửa dữ liệu |
-| Tham số vượt giới hạn chính sách | Không chạy KDF với chi phí vượt mức được phép |
-| `needs_rehash` trả về true | Sau verify thành công, hash mới được tạo và cập nhật có điều kiện |
-| Hai request cùng nâng cấp hash | Không ghi đè thay đổi mật khẩu mới hoặc bản ghi mới hơn |
-| Backup/restore | Chuỗi và metadata vẫn nguyên vẹn, có thể verify bằng phiên bản ứng dụng được hỗ trợ |
-| Nâng cấp thư viện | Hash đã tạo trước đó vẫn verify đúng hoặc có lộ trình chuyển đổi rõ ràng |
+| Create new hash | String/record contains full algorithm, version, parameters, salt, and digest |
+| Create two hashes for the same password | Different salts produce different records; both verify correctly |
+| Verify correct password | Library verifies successfully using stored metadata |
+| Verify incorrect password | Verification fails without leaking internal information |
+| Read supported old hash | Parser/verifier remains compatible during migration window |
+| Hash with unsupported prefix or version | Safely rejected and generates an appropriate investigation event |
+| Truncated or malformed encoding hash | Format error detected without silently altering data |
+| Parameters exceed policy bounds | KDF is not executed with cost exceeding allowed limits |
+| `needs_rehash` returns true | After successful verification, new hash is generated and conditionally updated |
+| Two requests upgrade the same hash concurrently | Does not overwrite a new password change or newer record |
+| Backup/restore | Strings and metadata remain intact and verifiable by supported app versions |
+| Library upgrade | Previously created hashes still verify correctly or have a clear transition path |
 
-Nên lưu test vector tổng hợp cho từng định dạng được hỗ trợ. Test vector phải dùng mật khẩu, salt và digest giả lập dành riêng cho kiểm thử, không sao chép bản ghi người dùng production. Khi nâng cấp thư viện, chạy lại bộ test để phát hiện thay đổi hành vi parser, encoding hoặc tương thích.
+Maintain synthetic test vectors for each supported format. Test vectors must use synthetic passwords, salts, and digests dedicated to testing, never copying production user records. When upgrading libraries, re-run the test suite to detect changes in parser, encoding, or compatibility behavior.
 
-## 9. Giám sát và quản trị định dạng
+## 9. Format Monitoring and Governance
 
-Theo dõi phân bố định dạng giúp biết migration có tiến triển và phát hiện bản ghi bất thường. Một số metric có thể dùng:
+Tracking format distribution shows whether migration is progressing and detects anomalous records. Useful metrics include:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `password_hash_records` | Số bản ghi theo thuật toán và phiên bản chính sách |
-| `password_hash_parse_failures_total` | Số lỗi parse theo nhóm lỗi đã chuẩn hóa |
-| `password_hash_verify_operations_total` | Số lượt verify theo thuật toán và kết quả |
-| `password_hash_rehash_operations_total` | Số lượt nâng cấp hash thành công hoặc thất bại |
-| `password_hash_legacy_records` | Số bản ghi còn ở định dạng cũ |
-| `password_hash_unsupported_format_total` | Số bản ghi có định dạng hoặc phiên bản không được hỗ trợ |
+| `password_hash_records` | Number of records by algorithm and policy version |
+| `password_hash_parse_failures_total` | Number of parse errors by normalized error category |
+| `password_hash_verify_operations_total` | Number of verify operations by algorithm and outcome |
+| `password_hash_rehash_operations_total` | Number of successful or failed hash upgrades |
+| `password_hash_legacy_records` | Number of records still on legacy formats |
+| `password_hash_unsupported_format_total` | Number of records with unsupported formats or versions |
 
-Không dùng user ID, email, hash, salt hoặc token làm nhãn metric. Khi cần điều tra một bản ghi cụ thể, dùng mã sự kiện/correlation ID trong log có kiểm soát truy cập. Cảnh báo khi parse failure tăng đột biến, xuất hiện định dạng không nằm trong allowlist hoặc tỷ lệ hash legacy không giảm theo kế hoạch.
+Do not use user ID, email, hash, salt, or token as metric labels. When a specific record needs investigation, use an event/correlation ID in access-controlled logs. Alert when parse failures spike, formats outside the allowlist appear, or the legacy hash ratio stops declining as planned.
 
-Mọi thay đổi định dạng cần có chủ sở hữu, version, lý do, tương thích ngược, kế hoạch rollout, kiểm thử, phương án rollback và ngày kết thúc hỗ trợ định dạng cũ. Thêm định dạng mới không có nghĩa tự động bật nó cho toàn bộ tài khoản; cần benchmark và triển khai theo giai đoạn.
+Every format change needs an owner, version, rationale, backward compatibility assessment, rollout plan, testing, rollback plan, and end-of-support date for old formats. Adding a new format does not mean automatically enabling it for all accounts; it requires benchmarking and staged rollout.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-- **Chỉ lưu digest:** thiếu thuật toán, salt hoặc tham số nên không thể xác minh ổn định về sau.
-- **Tự tạo định dạng không có version:** thay đổi schema khiến ứng dụng mới không đọc được bản ghi cũ.
-- **Giả định mọi thư viện dùng cùng format:** chuỗi PBKDF2 hoặc scrypt có thể khác nhau theo thư viện.
-- **Cắt chuỗi do cột database quá ngắn:** làm hash không thể parse hoặc verify.
-- **Cho phép mọi algorithm ID từ dữ liệu:** mở đường gọi parser hoặc plugin không được kiểm soát.
-- **Tin tham số trong database luôn hợp lệ:** giá trị bị sửa có thể làm KDF tiêu tốn tài nguyên quá mức.
-- **Băm lại hash cũ thay cho mật khẩu:** không tạo ra hash tương đương và làm người dùng không thể đăng nhập bằng mật khẩu ban đầu.
-- **Xóa hỗ trợ legacy quá sớm:** tài khoản chưa đăng nhập để nâng cấp bị mất khả năng xác minh.
-- **Giữ legacy vô thời hạn:** làm tăng diện tích mã và kéo dài việc hỗ trợ thuật toán yếu.
-- **Lưu secret trong metadata:** pepper hoặc khóa bí mật có thể bị lộ cùng database backup.
+- **Storing only the digest:** missing algorithm, salt, or parameters makes reliable future verification impossible.
+- **Inventing an unversioned format:** schema changes prevent newer application versions from reading old records.
+- **Assuming all libraries use the same format:** PBKDF2 or scrypt strings can differ across libraries.
+- **Truncating strings due to short database columns:** makes hashes unparseable or unverifiable.
+- **Allowing any algorithm ID from data:** opens paths to invoke uncontrolled parsers or plugins.
+- **Trusting parameters in the database to always be valid:** tampered values can cause the KDF to consume excessive resources.
+- **Re-hashing the old hash instead of the password:** does not produce an equivalent hash and prevents users from logging in with their original password.
+- **Removing legacy support too early:** accounts that have not logged in to upgrade lose verification capability.
+- **Keeping legacy formats indefinitely:** increases code surface area and prolongs support for weak algorithms.
+- **Storing secrets in metadata:** peppers or secret keys may be exposed alongside database backups.
 
-## 11. Checklist quản lý định dạng
+## 11. Format Management Checklist
 
-Trước khi phát hành hoặc thay đổi định dạng password hash, xác nhận:
+Before releasing or modifying a password hash format, confirm:
 
-- Định dạng lưu đủ thuật toán, phiên bản, tham số, salt và digest.
-- Có phân biệt phiên bản định dạng với phiên bản thuật toán.
-- Parser/verify dùng API thư viện được hỗ trợ và chỉ chấp nhận allowlist.
-- Tham số được kiểm tra trong giới hạn chính sách trước khi chạy KDF.
-- Database không cắt cụt hoặc biến đổi chuỗi/metadata.
-- Không có mật khẩu rõ, pepper, token hoặc secret trong bản ghi hay log ngoài vị trí được thiết kế.
-- Có `needs_rehash` và quy trình nâng cấp từ mật khẩu vừa được xác minh.
-- Cập nhật rehash không ghi đè thay đổi mật khẩu đồng thời.
-- Định dạng legacy có thời hạn hỗ trợ, theo dõi migration và quy trình khôi phục.
-- Test vector, backup/restore và tương thích thư viện đã được kiểm thử.
-- Thay đổi có phê duyệt, kế hoạch rollout, rollback và chủ sở hữu.
+- The format stores complete algorithm, version, parameters, salt, and digest.
+- Format version is distinguished from algorithm version.
+- Parser/verifier uses supported library APIs and accepts only an allowlist.
+- Parameters are validated within policy bounds before running the KDF.
+- The database does not truncate or alter strings/metadata.
+- No plaintext passwords, peppers, tokens, or secrets appear in records or logs outside designated locations.
+- `needs_rehash` and an upgrade flow using the freshly verified password are in place.
+- Rehash updates do not overwrite concurrent password changes.
+- Legacy formats have a support deadline, migration tracking, and recovery workflow.
+- Test vectors, backup/restore, and library compatibility have been tested.
+- The change has approval, a rollout plan, rollback plan, and an owner.
 
-Quản lý định dạng tốt giúp hệ thống tiếp tục xác minh các hash đã tạo trong nhiều giai đoạn mà vẫn nâng cấp được lên chính sách hiện hành. Khi metadata rõ ràng, parser bị giới hạn và migration được kiểm soát, việc thay đổi thuật toán hoặc thư viện không làm mất khả năng đăng nhập và không buộc hệ thống duy trì định dạng cũ lâu hơn cần thiết.
+Good format management enables the system to continue verifying hashes created across multiple phases while still upgrading to current policy. When metadata is explicit, parsers are bounded, and migration is controlled, changing algorithms or libraries does not break logins or force the system to retain old formats longer than necessary.

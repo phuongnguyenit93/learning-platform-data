@@ -1,268 +1,268 @@
-# Dynamic masking: Che dữ liệu động theo người nhận, mục đích và ngữ cảnh truy cập
+# Dynamic masking: Masking data dynamically by recipient, purpose, and access context
 
-> **Chương:** Masking và redaction  
-> **Chủ đề:** Dynamic masking  
-> **Phạm vi:** Trong mô-đun SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION, dynamic masking là một kiểm soát tiết lộ dữ liệu theo thời gian truy cập. Nó kết nối kiểm kê, nhãn nhạy cảm, purpose, quyền theo field/record, masking và redaction, encryption, retention, xóa, và kiểm soát dữ liệu tại log, API, file, bản sao và môi trường thử nghiệm.
+> **Chapter:** Masking and redaction  
+> **Topic:** Dynamic masking  
+> **Scope:** Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, dynamic masking is an access-time disclosure control. It connects inventory, sensitivity labels, purpose, field/record-level permissions, masking and redaction, encryption, retention, deletion, and data controls across logs, APIs, files, copies, and test environments.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **dynamic masking** là che hoặc biến đổi giá trị **theo chính sách và ngữ cảnh của lần đọc**, thay vì sửa giá trị gốc trong kho dữ liệu.
-2. Phân biệt **full masking, partial masking, format-preserving display, token/reference, derived status và aggregation** với **static masking, redaction thực, encryption, pseudonymization, anonymization**.
-3. Thiết kế quyết định hiển thị theo **actor, action, tenant, purpose, quan hệ nhiệm vụ, nhãn, field, record, kênh, thời điểm và trạng thái dữ liệu**.
-4. Xác định thứ tự **row authorization → field disclosure decision → projection/transform tại trusted boundary → output minimization**, không dùng masking làm thay thế authorization.
-5. Triển khai nguyên tắc này tại **API/DTO, Spring Boot, SQL/view, data warehouse, GraphQL, export, search, log và streaming**, nhận diện giới hạn của database dynamic data masking.
-6. Kiểm soát **side channel** qua filter/sort/count, pagination, errors, caching, query inference, metadata, liên kết dữ liệu và nội dung đã bị thu thập ở downstream.
-7. Kết hợp dynamic masking với **application-level encryption, key access, retention, data accuracy, access revoke, label conflict và bản sao của dữ liệu**.
-8. Viết pseudo policy-as-code, code minh họa và test matrix để chứng minh dữ liệu raw không rời ranh giới cho recipient không được phép.
+1. Explain **dynamic masking** as obscuring or transforming values **based on policy and read-time context**, rather than modifying source values in the data store.
+2. Distinguish **full masking, partial masking, format-preserving display, tokens/references, derived statuses, and aggregation** from **static masking, true redaction, encryption, pseudonymization, and anonymization**.
+3. Design display decisions by **actor, action, tenant, purpose, task relationship, label, field, record, channel, time, and data state**.
+4. Enforce the sequence **row authorization → field disclosure decision → projection/transformation at trusted boundary → output minimization**, never substituting masking for authorization.
+5. Apply these principles in **APIs/DTOs, Spring Boot, SQL/views, data warehouses, GraphQL, exports, search, logs, and streaming**, recognizing the limits of database dynamic data masking.
+6. Control **side channels** via filtering/sorting/counting, pagination, errors, caching, query inference, metadata, data linkage, and downstream-collected content.
+7. Integrate dynamic masking with **application-level encryption, key access, retention, data accuracy, access revocation, label conflicts, and data copies**.
+8. Write pseudo policy-as-code, illustrative code, and test matrices proving raw data does not cross boundaries to unauthorized recipients.
 
-## 1. Dynamic masking là gì?
+## 1. What is dynamic masking?
 
-**Dynamic masking** là cơ chế tạo **biểu diễn dữ liệu được phép tiết lộ tại thời điểm một actor/consumer truy cập**, căn cứ vào chính sách và ngữ cảnh hiện hành. Giá trị nguồn thường được giữ nguyên trong hệ thống được bảo vệ; response hoặc kết quả truy vấn **bị lược bỏ, che, tổng hợp hoặc chuyển thành dạng ít tiết lộ hơn** cho người nhận không cần xem raw.
+**Dynamic masking** is a mechanism that produces **a disclosure-permitted representation at the moment an actor/consumer accesses data**, grounded in active policy and context. Source values typically remain unchanged inside protected systems; responses or query results are **omitted, masked, aggregated, or converted into less-disclosing forms** for recipients who do not need raw values.
 
-Ví dụ có một số liên hệ đã được xác minh ở hệ thống giao hàng:
+For example, consider a verified contact number in a delivery system:
 
 ~~~text
-Raw trong vùng được bảo vệ:  +84 90 123 4567
-Support xem trạng thái:      •••• 4567
-Courier đang được giao:     Contact relay reference
-Analytics theo vùng:        Không có số điện thoại
-Investigation reviewer:     Raw chỉ theo case và quyền đã phê duyệt
-Unassigned user:            Không được truy cập record
+Raw in protected zone:       +84 90 123 4567
+Support viewing status:      •••• 4567
+Assigned courier:            Contact relay reference
+Regional analytics:          No phone number
+Investigation reviewer:      Raw only per approved case and permission
+Unassigned user:             No record access
 ~~~
 
-Các giá trị trên chỉ để minh họa. Hình thức che cụ thể phải phù hợp mục đích; **4 chữ số cuối vẫn có thể là dữ liệu cá nhân** hoặc giúp đối chiếu định danh. Trong nhiều trường hợp **contact relay hoặc trạng thái đã xác minh** an toàn và đủ dùng hơn hiển thị một phần raw contact.
+The values above are illustrative only. Specific masking forms must fit purpose; **the last 4 digits can still be personal data** or aid identity correlation. Often a **contact relay or verified status** is safer and more sufficient than exposing a partial raw contact.
 
-Điểm cốt lõi: **cùng một trường nguồn có thể có output khác nhau cho những actor và mục đích khác nhau**. Cơ chế không tự cập nhật hoặc xóa raw data trong database, và không mặc nhiên sửa tất cả bản sao đã tồn tại.
+Core point: **the same source field can yield different outputs for different actors and purposes**. It does not automatically update or delete raw data in the database, nor fix already-existing copies.
 
-### 1.1. Dynamic ở đâu?
+### 1.1. What is dynamic about it?
 
-Tính động nằm ở việc đánh giá **chính sách hiệu lực trên mỗi request/job/query** hoặc theo các mốc reauthorization đã thiết kế. Có thể thay đổi khi:
+Dynamic behavior lies in evaluating **active policy on each request/job/query** or at designed reauthorization checkpoints. Decisions can change when:
 
-- actor chuyển role hoặc rời một case;
-- một shipment chuyển từ IN_PROGRESS sang COMPLETED;
-- nhãn tăng mức nhạy cảm sau review;
-- purpose hoặc điều kiện xử lý thay đổi;
-- phiên quyền tạm JIT hết hạn;
-- recipient chỉ cần aggregate thay vì raw;
-- một dữ liệu bị đánh dấu disputed;
-- chính sách được phát hành version mới.
+- an actor changes roles or leaves a case;
+- a shipment moves from `IN_PROGRESS` to `COMPLETED`;
+- a label escalates in sensitivity after review;
+- purpose or processing conditions change;
+- a temporary JIT grant expires;
+- a recipient needs only aggregates instead of raw;
+- a record is flagged as disputed;
+- a new policy version is published.
 
-**Không phải cứ thay ký tự bằng dấu sao trong frontend là dynamic masking đúng nghĩa bảo mật.** Nếu browser nhận full value rồi mới che bằng CSS/JavaScript, raw vẫn có trong network, bộ nhớ, DevTools và có thể trong analytics.
+**Replacing characters with asterisks on the frontend is not real security-grade dynamic masking.** If the browser receives full values and masks them via CSS/JavaScript, raw data sits in network responses, memory, DevTools, and possibly analytics.
 
-## 2. Masking khác redaction, encryption và xóa như thế nào?
+## 2. How masking differs from redaction, encryption, and deletion
 
-| Cơ chế | Tác động chính | Giá trị nguồn còn? | Điều không bảo đảm |
-| --- | --- | --- | --- |
-| **Dynamic masking** | Biến đổi/giảm dữ liệu tại đường đọc theo ngữ cảnh | Thường còn | Không xóa dữ liệu hoặc mọi bản copy |
-| **Static masking** | Tạo dữ liệu đã biến đổi lâu dài, thường cho bản sao/test | Có thể còn ở nguồn, bản test đổi | Không tự vô danh hoặc giải quyết mọi rủi ro liên kết |
-| **Redaction thực** | Loại phần thông tin khỏi tài liệu/bản phát hành | Nguồn có thể còn | Không tự thu hồi bản phát trước |
-| **Application-level encryption** | Bảo vệ dữ liệu trước khi lưu/đi qua boundary | Còn ở dạng ciphertext | Không giảm nhu cầu raw hay quyền decrypt |
-| **Tokenization** | Thay giá trị bằng token, quản lý mapping ở vùng tách biệt | Có thể còn trong vault | Token vẫn có khả năng liên kết |
-| **Pseudonymization** | Giảm liên kết trực tiếp bằng mã giả, có thông tin bổ sung riêng | Thường còn khả năng liên kết qua mapping | Không phải anonymization |
-| **Anonymization** | Xử lý nhằm ngăn nhận diện theo tiêu chí và bối cảnh đánh giá | Tùy thiết kế | Không thể mặc định kết luận chỉ nhờ che một field |
-| **Data deletion** | Xử lý loại dữ liệu khỏi scope/kho theo lifecycle | Có thể còn bản sao/ngoại lệ | Không tự ngăn mọi quyền ở hệ thống khác |
-| **Access revoke** | Ngăn actor truy cập mới khi quyền hết | Thường còn | Không xóa file người nhận đã tải |
+| Mechanism | Primary effect | Does source remain? | What is NOT guaranteed |
+|---|---|---|---|
+| **Dynamic masking** | Transforms/reduces data on read by context | Usually yes | Does not delete data or all copies |
+| **Static masking** | Creates persistently transformed data, typically for copies/tests | Source may remain; test copy changes | Not automatically anonymous; does not solve all linkage risks |
+| **True redaction** | Strips information from documents/releases | Source may remain | Does not automatically recall earlier releases |
+| **Application-level encryption** | Protects data before storage/crossing boundaries | Remains as ciphertext | Does not reduce need for raw or decrypt permissions |
+| **Tokenization** | Replaces values with tokens; mapping managed separately | May remain in vault | Tokens remain linkable |
+| **Pseudonymization** | Reduces direct linkage via pseudonyms with separate extra info | Usually linkable via mapping | Not anonymization |
+| **Anonymization** | Processes to prevent identification under evaluated criteria/context | Depends on design | Cannot be assumed merely from masking one field |
+| **Data deletion** | Removes data from scope/stores per lifecycle | Copies/exceptions may remain | Does not automatically revoke all permissions elsewhere |
+| **Access revocation** | Blocks new access by actor when rights end | Usually remains | Does not erase files already downloaded by recipient |
 
-**Dynamic masking là một kiểm soát tiết lộ**, không phải giấy phép thu thập thêm. Nếu một consumer chỉ cần mã trạng thái, **không gửi raw field lẫn bản đã che** vẫn là lựa chọn tối thiểu hơn.
+**Dynamic masking is a disclosure control**, not permission to collect more. If a consumer only needs a status code, **sending neither raw nor masked fields** remains the more minimal option.
 
-### 2.1. Phân biệt redaction trong tài liệu
+### 2.1. Distinguishing document redaction
 
-Một PDF được **che đen bằng lớp hiển thị** nhưng còn text layer hoặc annotation vẫn có thể để lộ nội dung; đó không phải **redaction thực đã kiểm chứng**. Dynamic masking cho viewer có thể dùng trong phiên đọc, còn **file được tải ra** phải được tạo thành bản redacted/limited có kiểm tra các lớp ẩn nếu người nhận không được phép thấy raw.
+A PDF **covered visually in black** while retaining text layers or annotations still leaks content; that is not **verified true redaction**. Dynamic masking in a viewer can assist reading sessions, whereas **downloaded files** must be produced as truly redacted/limited versions with hidden layers inspected if the recipient may not see raw.
 
-## 3. Threat model: Dynamic masking bảo vệ khỏi ai và khỏi điều gì?
+## 3. Threat model: whom and what does dynamic masking protect against?
 
-Các rủi ro thường gặp:
+Common risks:
 
-- Nhân viên nội bộ cần tra cứu trạng thái đơn nhưng không cần số liên hệ nguyên bản.
-- Một đối tác chỉ cần biết hồ sơ đã được xác minh.
-- Role BI có quyền query nhiều cột hơn nhu cầu thống kê.
-- API trả nguyên entity và client tự bỏ các trường nhạy cảm.
-- Log/trace ghi response raw trước khi masking.
-- Cache dùng chung lưu response raw rồi phục vụ cho người có quyền thấp.
-- Người dùng đoán giá trị raw qua filter, sort, count, lỗi hoặc export.
-- Một service đã mất assignment vẫn giữ policy ALLOW cache cũ.
-- OCR text hoặc dữ liệu free text chứa thông tin nhạy cảm không có field label rõ.
-- Một người có quyền masked access dùng endpoint khác để tải raw file.
+- Internal staff looking up order statuses without needing plaintext contact numbers.
+- Partners needing only to know whether a profile is verified.
+- BI roles holding query access to more columns than statistics require.
+- APIs returning raw entities while clients drop sensitive fields.
+- Logs/traces recording raw responses prior to masking.
+- Shared caches saving raw responses and serving them to lower-privilege users.
+- Callers guessing raw values via filters, sorts, counts, errors, or exports.
+- A service retaining stale `ALLOW` policy caches after losing an assignment.
+- OCR text or free-text fields holding sensitive info lacking explicit field labels.
+- Users with masked access hitting another endpoint to download raw files.
 
-### 3.1. Ranh giới tin cậy
+### 3.1. Trust boundaries
 
-Một mục tiêu thiết kế là **plaintext không rời ranh giới đáng tin tới recipient không được phê duyệt**. Nhưng cần phân biệt:
+A design goal is ensuring **plaintext never leaves trusted boundaries to unapproved recipients**. Distinguish:
 
-1. **Storage:** có thể giữ raw hoặc ciphertext theo chính sách.
-2. **Trusted compute:** xử lý dữ liệu cần thiết để mask/aggregate.
-3. **Decision boundary:** xác minh actor, task, purpose, row, field và label.
-4. **Egress boundary:** gửi response, event, file, log hoặc data product cho recipient.
+1. **Storage:** may store raw or ciphertext per policy.
+2. **Trusted compute:** processes data needed to mask/aggregate.
+3. **Decision boundary:** verifies actor, task, purpose, row, field, and label.
+4. **Egress boundary:** emits responses, events, files, logs, or data products to recipients.
 
-Nếu masking diễn ra **sau** khi gateway đã log full body hoặc sau khi producer phát event raw, dữ liệu thừa đã rời boundary trước khi được che.
+If masking occurs **after** a gateway logged full bodies or a producer emitted raw events, excess data already crossed the boundary before masking.
 
-### 3.2. Hạn chế quan trọng
+### 3.2. Key limitations
 
-Dynamic masking không tự bảo vệ khỏi actor có quyền raw được phê duyệt nhưng cố tình sử dụng sai mục đích, máy client đã bị chiếm quyền hoặc plaintext trong RAM của service. Cần **least privilege, audit, rate limits, purpose controls, monitoring và bảo vệ thiết bị**.
+Dynamic masking does not by itself defend against actors holding authorized raw permissions who misuse data, compromised client devices, or plaintext in service RAM. **Least privilege, audits, rate limits, purpose controls, monitoring, and endpoint security** are still required.
 
-## 4. Xác định field nào cần che theo mục đích
+## 4. Identifying which fields to mask by purpose
 
-Một bài toán dynamic masking bắt đầu từ **field inventory và purpose**, không từ regex.
+Dynamic masking begins with **field inventory and purpose**, not regexes.
 
-| Field/category | Purpose minh họa | Dạng ít dữ liệu hơn có thể đủ | Lưu ý |
-| --- | --- | --- | --- |
-| recipientPhone | Xác nhận đúng đơn | Last 4 digits hoặc trạng thái contact verified | Chữ số cuối vẫn có thể nhận diện |
-| recipientPhone | Liên lạc giao hàng | Relay contact/token | Raw chỉ khi thật sự cần |
-| deliveryAddress | Báo cáo hoạt động | RegionCode/zone aggregate | Không phát địa chỉ chi tiết |
-| paymentInstrument | Nhận biết phương thức thanh toán | Brand + last 4 nếu chính sách cho phép | Không lộ PAN đầy đủ |
-| email | Xác nhận đã đăng ký | Email masked hoặc trạng thái | Tên miền/chuỗi còn có thể nhạy cảm |
-| dateOfBirth | Xác minh điều kiện tuổi | ageEligible hoặc ageBand | Ngưỡng cần kiểm soát |
-| identityDocument | Xác nhận đã đối chiếu | verified status + evidenceRef | Ảnh và OCR có vòng đời riêng |
-| healthNote | Điều phối hoạt động ngoài mục đích y tế | Không phát trường | Mask không thay mục đích |
-| freeTextNote | Nhiệm vụ đặc thù | Trích đoạn đã review hoặc ẩn toàn bộ | PII có thể nằm trong câu tự do |
-| GPS/location | Thống kê logistics | Vùng/thời điểm coarse | Cần đánh giá nhóm nhỏ và liên kết |
-| IP/device ID | Chẩn đoán kỹ thuật | Event code hoặc hash/token có scope | Hash không tự làm vô danh |
-| signed URL/token | Hiển thị hoặc hỗ trợ | Không phát trong log/BI | Đây có thể là bearer secret |
+| Field/category | Illustrative purpose | Less-disclosing form that may suffice | Notes |
+|---|---|---|---|
+| `recipientPhone` | Confirm right order | Last 4 digits or `contactVerified` status | Trailing digits remain identifying |
+| `recipientPhone` | Delivery contact | Relay contact/token | Raw only when genuinely needed |
+| `deliveryAddress` | Operational reporting | `RegionCode`/zone aggregate | Never emit detailed street addresses |
+| `paymentInstrument` | Identify payment method | Brand + last 4 if policy allows | Never expose full PAN |
+| `email` | Confirm registration | Masked email or status | Domain/prefix can still be sensitive |
+| `dateOfBirth` | Verify age eligibility | `ageEligible` or `ageBand` | Thresholds require control |
+| `identityDocument` | Confirm verification | Verified status + `evidenceRef` | Images and OCR carry separate lifecycles |
+| `healthNote` | Coordinate non-medical ops | Do not emit field | Masking does not substitute for purpose |
+| `freeTextNote` | Specialized task | Reviewed excerpt or hide fully | PII may sit inside free text |
+| `GPS`/location | Logistics stats | Coarse region/time | Assess small groups and linkage |
+| `IP`/`device ID` | Technical diagnostics | Event code or scoped hash/token | Hashes are not automatically anonymous |
+| `signed URL`/`token` | Display or support | Omit from logs/BI | May act as bearer secrets |
 
-**Không đặt một mask chung cho mọi field có nhãn Confidential.** Một trường cần **full suppression**, trường khác có thể **status-only**, còn trường raw cần quản trị bằng authorization riêng.
+**Do not apply a single generic mask to every `Confidential` field.** One field may need **full suppression**, another **status-only**, while raw access needs dedicated authorization.
 
-### 4.1. “Optional” và “mask” là hai câu hỏi
+### 4.1. "Optional" and "mask" are separate questions
 
-Một field **không cần thu** thì không nên thu chỉ để có cái che. Một field cần thu cho nhiệm vụ A nhưng không cần cho B nên được **loại khỏi đầu ra B**, thay vì luôn trả bản masked. Data minimization trước, rồi mới chọn biểu diễn cho những field thật sự cần tồn tại.
+A field **unneeded for collection** should not be collected just to mask it later. A field needed for task A yet unneeded for task B should be **omitted from B's output**, rather than always returning masked values. Minimize data first, then pick representations for fields that genuinely belong.
 
-## 5. Các chế độ che/giảm tiết lộ
+## 5. Disclosure/masking modes
 
-| Chế độ | Hành vi | Ví dụ | Rủi ro |
-| --- | --- | --- | --- |
-| **OMIT** | Không có field trong output | Không trả recipientPhone | Client có thể suy luận qua field presence nếu schema không thống nhất |
-| **NULL/UNAVAILABLE** | Trả trạng thái không có quyền hoặc không sẵn dùng theo contract | phoneStatus=RESTRICTED | Phải phân biệt NULL thật với bị ẩn |
-| **FULL_MASK** | Thay toàn giá trị bằng chuỗi đại diện | "••••" | Độ dài hoặc giá trị đặc biệt có thể bị lộ |
-| **PARTIAL_MASK** | Chỉ giữ phần được duyệt | "•••• 4567" | Last digits/domain có thể nhận diện |
-| **COARSE_GRAIN** | Giảm độ chính xác | District thay địa chỉ cụ thể | Nhóm nhỏ có thể vẫn nhận diện |
-| **STATUS_ONLY** | Chỉ trả kết luận cho tác vụ | documentVerified=true | Kết luận cũng có thể nhạy cảm |
-| **REFERENCE/TOKEN** | Thay bằng mã truy cập có kiểm soát | contactRelayRef | Token mapping cần bảo vệ, có thể liên kết |
-| **AGGREGATE** | Tổng hợp có kiểm soát | ordersByRegion | Query differencing và small groups |
-| **REDACTED_DOCUMENT** | Tạo tài liệu đã loại vùng nhạy cảm thực | PDF phát hành hẹp | Cần kiểm tra text layer/metadata |
-| **RAW** | Cho biết giá trị nguồn | Địa chỉ chi tiết | Chỉ khi authorization và purpose phù hợp |
-| **DENY** | Không cho truy cập resource/action | HTTP status được thiết kế an toàn | Không được dùng mask thay cho deny toàn record |
+| Mode | Behavior | Example | Risk |
+|---|---|---|---|
+| **`OMIT`** | Field absent from output | Do not return `recipientPhone` | Clients might infer via field presence if schemas fluctuate |
+| **`NULL`/`UNAVAILABLE`** | Return unauthorized/unavailable status per contract | `phoneStatus=RESTRICTED` | Must distinguish genuine `NULL` from withheld |
+| **`FULL_MASK`** | Replace full value with placeholder | `"••••"` | Length or special placeholders may leak |
+| **`PARTIAL_MASK`** | Keep only approved slice | `"•••• 4567"` | Trailing digits/domains remain identifying |
+| **`COARSE_GRAIN`** | Reduce precision | District instead of exact address | Small groups may remain identifying |
+| **`STATUS_ONLY`** | Return task conclusion only | `documentVerified=true` | Conclusions can still be sensitive |
+| **`REFERENCE`/`TOKEN`** | Replace with controlled access handle | `contactRelayRef` | Mapping needs protection; remains linkable |
+| **`AGGREGATE`** | Controlled summaries | `ordersByRegion` | Query differencing and small groups |
+| **`REDACTED_DOCUMENT`** | Generate document with true region removal | Narrowly released PDF | Must verify text layers/metadata |
+| **`RAW`** | Expose source value | Exact address | Only when authorization and purpose align |
+| **`DENY`** | Refuse resource/action access | Safely designed HTTP status | Never substitute masking for denying the entire record |
 
-**OMIT khác DENY**: actor không có quyền với record phải bị chặn đúng cơ chế; không trả một object toàn dấu sao để lộ sự tồn tại của tài nguyên nhạy cảm.
+**`OMIT` differs from `DENY`**: an actor lacking record access must be blocked cleanly rather than receiving a star-filled object revealing the sensitive resource exists.
 
-### 5.1. Một biểu diễn ít dữ liệu hơn chưa chắc là masking ký tự
+### 5.1. A less-disclosing representation is not always character masking
 
-Nếu Support chỉ cần xác nhận có contact hợp lệ, **boolean contactVerified** có thể phù hợp hơn “****4567”. Nếu Analytics chỉ cần số đơn theo vùng, **aggregation** tối ưu hơn gửi từng bản ghi có địa chỉ đã che.
+If Support only needs confirmation that a valid contact exists, a **boolean `contactVerified`** beats `"****4567"`. If Analytics only needs regional order counts, **aggregation** beats sending masked address records.
 
-## 6. Từ policy đến quyết định runtime
+## 6. From policy to runtime decision
 
-Dynamic masking thường cần ít nhất các thuộc tính:
+Dynamic masking typically requires at least these attributes:
 
-| Dimension | Ví dụ |
-| --- | --- |
-| Actor identity | userRef/serviceRef, tenantRef, trạng thái tài khoản |
-| Role/entitlement | Support, Courier, Analytics; quyền cụ thể |
-| Relationship | assigned_to shipment/case, delegated access |
-| Action | read_summary, read_masked, read_raw, export, share_external |
-| Purpose | active_delivery, support_case, incident_review |
-| Record scope | orderRef, caseRef, tenant, owner |
-| Field | recipientPhone, address, identityDocument |
-| Label/category | Confidential/Restricted và category |
-| Lifecycle | active/completed, disputed, retention restricted |
+| Dimension | Example |
+|---|---|
+| Actor identity | `userRef`/`serviceRef`, `tenantRef`, account state |
+| Role/entitlement | Support, Courier, Analytics; specific permissions |
+| Relationship | `assigned_to` shipment/case, delegated access |
+| Action | `read_summary`, `read_masked`, `read_raw`, `export`, `share_external` |
+| Purpose | `active_delivery`, `support_case`, `incident_review` |
+| Record scope | `orderRef`, `caseRef`, tenant, owner |
+| Field | `recipientPhone`, `address`, `identityDocument` |
+| Label/category | `Confidential`/`Restricted` and category |
+| Lifecycle | `active`/`completed`, disputed, retention-restricted |
 | Channel | API, UI, export, event, webhook, BI |
-| Device/session/time | Ngữ cảnh được phê duyệt, validity |
-| Policy version | Rule đã được công bố, quyết định hiệu lực |
+| Device/session/time | Approved context, validity |
+| Policy version | Published rule, effective decision |
 
-### 6.1. Ma trận quyền ví dụ
+### 6.1. Example permission matrix
 
-| Actor/purpose | Đơn được phép? | recipientPhone | address | document |
-| --- | --- | --- | --- | --- |
-| Khách xem đơn của mình | Theo ownership | MASKED hoặc raw trong workflow riêng | Hiển thị theo quyền chủ thể | Chỉ file đã được duyệt |
-| Support xử lý trạng thái | Chỉ case được phân công | MASK_LAST4 khi cần xác minh | REGION_ONLY | OMIT |
-| Courier đang giao | Chỉ chuyến đang được giao | RELAY hoặc RAW có giới hạn | RAW địa chỉ phục vụ giao | OMIT |
-| Courier đã kết thúc | Không còn active assignment | DENY raw; có thể status nhiệm vụ | DENY raw | DENY |
-| Analytics | Chỉ dataset/report được phép | OMIT | REGION_AGGREGATE | OMIT |
-| Security reviewer | Theo case/JIT/break-glass | RAW nếu thật sự cần | RAW nếu thật sự cần | Viewer có kiểm soát |
-| Partner notification | Event đã được duyệt | OMIT | OMIT | OMIT |
-| Người lạ/tenant khác | Không | DENY | DENY | DENY |
+| Actor/purpose | Order permitted? | `recipientPhone` | `address` | `document` |
+|---|---|---|---|---|
+| Customer viewing own order | By ownership | `MASKED` or raw in dedicated flow | Shown per subject rights | Approved files only |
+| Support handling status | Assigned cases only | `MASK_LAST4` when verification needed | `REGION_ONLY` | `OMIT` |
+| Courier delivering | Active assigned trip only | `RELAY` or limited `RAW` | `RAW` delivery address | `OMIT` |
+| Courier post-delivery | No active assignment | `DENY` raw; task status allowed | `DENY` raw | `DENY` |
+| Analytics | Approved datasets/reports only | `OMIT` | `REGION_AGGREGATE` | `OMIT` |
+| Security reviewer | Per case/JIT/break-glass | `RAW` if genuinely needed | `RAW` if genuinely needed | Controlled viewer |
+| Partner notification | Approved events | `OMIT` | `OMIT` | `OMIT` |
+| Stranger/other tenant | No | `DENY` | `DENY` | `DENY` |
 
-Đây là **ma trận nghiệp vụ tham khảo**, không phải quy tắc pháp lý phổ quát. Quyền của chủ thể dữ liệu đối với thông tin của mình và những nhiệm vụ thiết yếu phải được xây dựng theo chính sách áp dụng, không suy từ ma trận ví dụ.
+This is a **reference business matrix**, not a universal legal rule. Data subject rights to their own information and essential operational tasks must follow applicable policies rather than copying an illustrative matrix verbatim.
 
-### 6.2. Không chọn chế độ dựa role duy nhất
+### 6.2. Do not choose modes by role alone
 
-Một actor có role Support nhưng không được giao case A **không có quyền masked access cho case A chỉ vì role**. Ngược lại, một reviewer được ủy quyền đặc biệt có thể có quyền raw trong thời gian hẹp. Điều kiện **row/case/purpose** phải được đánh giá trước khi chọn mask.
+An actor with role `Support` unassigned to Case A **has no masked-access right to Case A solely by role**. Conversely, a specially authorized reviewer may receive time-bounded raw access. **Row/case/purpose** conditions must evaluate before picking a mask.
 
-## 7. Thứ tự enforcement đúng: Row, field, output
+## 7. Proper enforcement order: Row, field, output
 
-Một thiết kế an toàn thường đi theo thứ tự:
+A secure design typically follows this order:
 
 ~~~mermaid
 flowchart TD
-    A[Request của actor/consumer] --> B[Authenticate + trusted tenant]
-    B --> C[Authorize action và row/case scope]
-    C --> D{Có quyền trên resource?}
-    D -->|Không| E[DENY an toàn + audit metadata]
-    D -->|Có| F[Load purpose, field labels, assignment, policy]
-    F --> G[PDP chọn field mode + obligations]
-    G --> H{Cần raw cho output?}
-    H -->|Không| I[Projection status/ref/aggregate]
-    H -->|Có, được phép trong trusted compute| J[Fetch/decrypt tối thiểu]
-    J --> K[Server-side mask hoặc raw theo quyết định]
+    A[Actor/consumer request] --> B[Authenticate + trusted tenant]
+    B --> C[Authorize action and row/case scope]
+    C --> D{Authorized on resource?}
+    D -->|No| E[Safe DENY + audit metadata]
+    D -->|Yes| F[Load purpose, field labels, assignment, policy]
+    F --> G[PDP selects field mode + obligations]
+    G --> H{Raw needed for output?}
+    H -->|No| I[Project status/ref/aggregate]
+    H -->|Yes, permitted in trusted compute| J[Minimal fetch/decrypt]
+    J --> K[Server-side mask or raw per decision]
     I --> L[Response DTO allowlist]
     K --> L
-    L --> M[No raw logging/cache/export ngoài policy]
+    L --> M[No raw logging/cache/export outside policy]
     N[Revoke/label/workflow changes] --> F
 ~~~
 
-### 7.1. Row-level authorization là điều kiện trước
+### 7.1. Row-level authorization is a prerequisite
 
-Ngay cả thông điệp “đơn này có số liên hệ” cũng có thể làm lộ **sự tồn tại hoặc mối quan hệ của một hồ sơ**. Do đó phải kiểm tra actor có được biết record/case tồn tại không trước khi trả một field masked.
+Even a message saying "this order has a contact number" can reveal **the existence or linkage of a record**. Therefore, verify the actor may know the record/case exists before returning any masked field.
 
-### 7.2. Masking sớm nhưng không tự làm lộ dữ liệu ở pipeline
+### 7.2. Mask early without leaking inside the pipeline
 
-Lý tưởng là **projection/giảm độ chi tiết càng gần nguồn được phép càng tốt**. Nếu backend load raw, chuyển qua nhiều service rồi mới che trước UI, dữ liệu có thể bị lưu trong log, trace, queue, cache hoặc service trung gian.
+Ideally, **projection/granularity reduction happens as close to the authorized source as possible**. If the backend loads raw, passes it across several services, and masks just before the UI, data can linger in logs, traces, queues, caches, or intermediate services.
 
-### 7.3. DENY, OMIT, MASKED và RAW có ý nghĩa riêng
+### 7.3. `DENY`, `OMIT`, `MASKED`, and `RAW` carry distinct meanings
 
-Một policy engine nên trả **action và obligations** rõ, không chỉ boolean ALLOW cho toàn object. Ví dụ cùng một record, actor có read_status nhưng không có read_raw_phone; action thứ hai phải bị từ chối hoặc chỉ hỗ trợ dạng masked qua endpoint riêng theo contract, không âm thầm cấp raw.
+A policy engine should return explicit **actions and obligations**, not a single object-wide boolean `ALLOW`. On the same record, an actor may hold `read_status` without `read_raw_phone`; the latter must be denied or served only masked via a contract-compliant endpoint, never silently upgraded to raw.
 
-## 8. PDP/PEP, PIP và nơi thực hiện masking
+## 8. PDP/PEP, PIP, and where masking executes
 
-- **PAP** quản trị policy, approval, version.
-- **PDP** tính quyết định disclosure mode từ actor, purpose, nhãn và resource.
-- **PIP** cung cấp thuộc tính xác thực: role, assignment, tenant, label, workflow, revocation version.
-- **PEP** thực thi quyết định khi lấy dữ liệu, dựng DTO, truy vấn hoặc tải file.
-- **Audit/reconciliation** chứng minh hiệu lực tại những đường đọc thực tế.
+- **PAP** governs policies, approvals, and versions.
+- **PDP** computes disclosure-mode decisions from actor, purpose, labels, and resource.
+- **PIP** supplies verified attributes: roles, assignments, tenants, labels, workflows, revocation versions.
+- **PEP** enforces decisions when fetching data, building DTOs, running queries, or downloading files.
+- **Audit/reconciliation** verifies effectiveness across real read paths.
 
-### 8.1. Masking ở đâu?
+### 8.1. Where to mask?
 
-| Điểm | Ưu điểm | Giới hạn |
-| --- | --- | --- |
-| Database view / policy engine | Hạn chế dữ liệu ra khỏi DB cho một số role/query | SQL readers đặc quyền hoặc truy vấn khác có thể bypass |
-| Backend application / service | Hiểu purpose, case, assignment, recipient; có thể trả DTO hẹp | Raw có thể đã tới process; cần kiểm soát logs và code paths |
-| API gateway | Áp policy chung ở egress | Có thể thiếu ngữ cảnh field/row và body đã log trước đó |
-| BI semantic layer | Dễ biểu đạt quyền theo dataset/role | Query trực tiếp/table khác có thể bypass |
-| File export service | Tạo bản redacted/projection dành riêng | File đã phát là bản sao độc lập |
-| Browser/frontend | Hỗ trợ UX hiển thị | **Không là ranh giới bảo mật** nếu browser nhận raw |
+| Point | Advantage | Limitation |
+|---|---|---|
+| Database view / policy engine | Limits data leaving DB for some roles/queries | Privileged SQL readers or other queries may bypass |
+| Backend application / service | Understands purpose, case, assignment, recipient; returns narrow DTOs | Raw entered process; must control logs and code paths |
+| API gateway | Uniform egress enforcement | May lack full field/row context; bodies may already be logged |
+| BI semantic layer | Expressive dataset/role rules | Direct queries/other tables may bypass |
+| File export service | Produces dedicated redacted/projected files | Issued files become independent copies |
+| Browser/frontend | UX display support | **Not a security boundary** if browser receives raw |
 
-Một hệ thống phức tạp có thể phối hợp nhiều PEP; phải **bảo đảm mọi đường tới dữ liệu nhạy cảm đều chịu chính sách**, tránh giả định API chính là lối vào duy nhất.
+Complex systems may combine multiple PEPs; ensure **every path to sensitive data obeys policy**, avoiding the assumption that the main API is the only door.
 
-### 8.2. Tránh PDP tự tin dữ liệu do client tự khai
+### 8.2. Avoid trusting client-asserted PIP data
 
-Không chấp nhận một request tự gửi **role=admin, dataLabel=Public, canViewRaw=true, tenantId khác** rồi dùng trực tiếp làm căn cứ. Resolve role/relationship từ nguồn được tin cậy; nhãn từ catalog/owner và context từ server.
+Never accept requests sending **`role=admin`, `dataLabel=Public`, `canViewRaw=true`, or another `tenantId`** as decision inputs. Resolve roles/relationships from trusted sources, labels from catalogs/owners, and context from the server.
 
-## 9. Dynamic masking trong database: Có ích nhưng có giới hạn
+## 9. Dynamic masking in databases: useful, with limits
 
-Một số hệ quản trị có tính năng **dynamic data masking** hiển thị dạng đã che đối với các principal không có quyền đặc biệt. Mức enforcement và các lối vượt phụ thuộc **sản phẩm, cấu hình và version**. Không mặc định tính năng DB này bảo vệ khỏi mọi actor truy vấn SQL.
+Some database engines offer **dynamic data masking** returning masked values to unprivileged principals. Enforcement strength and bypass vectors depend on **product, configuration, and version**. Never assume a DB feature blocks every SQL-querying actor.
 
-### 9.1. Phân biệt output masking và data-at-rest protection
+### 9.1. Distinguishing output masking from data-at-rest protection
 
-Một DB có thể lưu raw phone trong bảng nhưng trả “****4567” cho role nhất định. Quyền **SELECT trên bảng, views, bulk export, schema owner/admin, query predicate, backup và replication** có thể tạo đường khác thấy hoặc suy ra dữ liệu. **Dynamic data masking không tự mã hóa cột**.
+A DB may store raw phones in a table while returning `"****4567"` to certain roles. **`SELECT` privileges on tables, views, bulk exports, schema owners/admins, query predicates, backups, and replication** can provide alternate ways to read or infer data. **Dynamic data masking does not encrypt columns.**
 
-### 9.2. Row filtering phải phối hợp
+### 9.2. Row filtering must work alongside
 
-Nếu actor chỉ được xem đơn tenant A, một rule che phone trên mọi record **không ngăn actor nhìn thấy order IDs của tenant B**. Cần **row-level security hoặc predicate được kiểm tra ở service**, rồi mới apply field mode.
+If an actor may view only tenant A's orders, masking phones across every record **does not stop the actor from seeing tenant B's order IDs**. Enforce **row-level security or service-verified predicates** first, then apply field modes.
 
-### 9.3. SQL minh họa tại truy vấn
+### 9.3. Illustrative query-time SQL
 
 ~~~sql
--- Pseudo-SQL nhằm minh họa projection, không phải một cơ chế
--- bảo mật hoàn chỉnh. :trusted_tenant và :approved_mode do
--- server-side PDP xác định; không đọc trực tiếp từ client.
+-- Pseudo-SQL illustrating projection, not a complete security mechanism.
+-- :trusted_tenant and :approved_mode come from server-side PDP;
+-- never read directly from the client.
 
 SELECT
     order_ref,
@@ -279,36 +279,36 @@ WHERE tenant_ref = :trusted_tenant
   AND order_ref = :authorized_order_ref;
 ~~~
 
-Hạn chế của mẫu:
+Limitations of this pattern:
 
-- DB engine **vẫn truy cập raw recipient_phone** khi đánh giá biểu thức.
-- Hàm **RIGHT/CONCAT** không đồng nhất giữa mọi DB và không đủ xử lý mọi format.
-- Không bảo vệ khỏi tài khoản có quyền query trực tiếp bảng nếu không có ranh giới DB/role.
-- **:approved_mode** phải đến từ quyết định được xác thực cho actor, purpose và record.
-- Quyền đọc raw và export có thể cần **endpoint, view hoặc principal khác**.
-- Với field không cần, **không SELECT raw column** có thể tốt hơn che tại output.
+- The DB engine **still accesses raw `recipient_phone`** while evaluating the expression.
+- `RIGHT`/`CONCAT` behave inconsistently across DBs and cannot handle all formats.
+- Does not protect against accounts able to query the table directly without DB/role isolation.
+- **`:approved_mode`** must derive from a verified decision for actor, purpose, and record.
+- Reading raw and exporting may need **separate endpoints, views, or principals**.
+- For unneeded fields, **not `SELECT`ing raw columns** beats masking in the output.
 
-### 9.4. Nếu dùng database masking built-in
+### 9.4. If using built-in database masking
 
-Cần xác minh bằng tài liệu đúng version và test thực tế:
+Verify via exact-version documentation and live tests:
 
-- role/principal nào nhìn thấy raw;
-- quyền **UNMASK** hoặc tương đương được cấp ra sao;
-- có hành vi bypass qua view, function, copy/export, owner/admin không;
-- predicates, sort, aggregate, joins và errors lộ gì;
-- snapshot, replicas, log và backup lưu dữ liệu nào;
-- policy có hỗ trợ purpose/assignment hay chỉ role;
-- người dùng DB/service account dùng chung ảnh hưởng tới role mapping thế nào.
+- which roles/principals see raw;
+- how `UNMASK` or equivalent privileges are granted;
+- whether bypasses exist via views, functions, copy/export, or owners/admins;
+- what predicates, sorts, aggregates, joins, and errors expose;
+- what snapshots, replicas, logs, and backups store;
+- whether policies support purpose/assignment or roles only;
+- how shared DB/service accounts affect role mapping.
 
-**Không dựa vào một thuộc tính DDM duy nhất làm biện pháp chống đọc raw cho đối thủ có quyền truy vấn rộng.**
+**Never rely solely on a DB DDM attribute to stop broad-query adversaries from reading raw.**
 
-## 10. SQL view, row-level policy và data products
+## 10. SQL views, row-level policies, and data products
 
-Một thiết kế có thể tạo **view chi tiết dành cho actor có quyền** và **view hạn chế** cho các nhóm nhu cầu khác nhau. Ví dụ report chỉ dùng:
+A design may create **detailed views for authorized actors** and **restricted views** for other needs. For example, reporting uses only:
 
 ~~~sql
--- Ví dụ minh họa: thao tác lọc tenant, quyền dataset
--- và ngưỡng bảo vệ nhóm nhỏ phải được enforce riêng.
+-- Illustrative example: tenant filtering, dataset permissions,
+-- and small-group protection thresholds must be enforced separately.
 SELECT
     region_code,
     COUNT(*) AS order_count
@@ -316,24 +316,24 @@ FROM approved_orders_for_reporting
 GROUP BY region_code;
 ~~~
 
-Thay vì cho Analytics query toàn OrderEntity rồi dùng masking cho address, **một data product chỉ chứa region và aggregate** giảm diện tích lộ raw.
+Instead of letting Analytics query the full `OrderEntity` and mask addresses, **a data product exposing only region and aggregates** shrinks raw exposure.
 
-### 10.1. View không thay policy nếu owner vẫn có SELECT bảng
+### 10.1. Views do not enforce policy if owners still have table `SELECT`
 
-Nếu tài khoản BI còn quyền SELECT bảng gốc, nó có thể bỏ qua view. Cần tách principal, revoke quyền trực tiếp và đánh giá các đường **notebook, ETL, warehouse, BI extract, scheduled export**.
+If a BI account keeps `SELECT` on the base table, it bypasses the view. Separate principals, revoke direct privileges, and audit **notebooks, ETLs, warehouses, BI extracts, and scheduled exports**.
 
-### 10.2. Tránh query rewrite làm thay đổi nghĩa
+### 10.2. Avoid query rewrites that alter meaning
 
-Một biểu thức **NULL** khi bị che có thể bị consumer hiểu là **giá trị thật không có**, làm hỏng báo cáo và gây quyết định sai. Dùng contract mô tả trạng thái **REDACTED/UNAVAILABLE_BY_POLICY** khi cần, thay vì giả tạo một giá trị nghiệp vụ.
+Masking a field to `NULL` can mislead consumers into thinking **no real value exists**, corrupting reports and decisions. Use explicit contracts representing **`REDACTED`/`UNAVAILABLE_BY_POLICY`** when needed rather than fabricating a business value.
 
-## 11. Spring Boot: Dùng DTO hẹp và policy decision
+## 11. Spring Boot: narrow DTOs and policy decisions
 
-Một endpoint status không cần giải mã raw phone. Với endpoint hiển thị contact, service nên **authorize record trước**, sau đó chọn mode và chỉ xử lý raw trong boundary đã kiểm soát.
+A status endpoint need not decrypt raw phones. For endpoints displaying contacts, the service should **authorize the record first**, choose a mode, and handle raw only inside a controlled boundary.
 
 ### 11.1. Pseudo Java domain model
 
 ~~~java
-// Ví dụ cấu trúc; không phải ứng dụng compile độc lập.
+// Structural illustration; not a standalone compilable application.
 public enum DisclosureMode {
     DENY, OMIT, FULL_MASK, LAST4, RELAY_REF, RAW
 }
@@ -360,12 +360,12 @@ public interface DisclosurePolicy {
 }
 ~~~
 
-**DisclosureDecision** phải thể hiện đúng một chế độ áp dụng ở một hành động/recipient cụ thể. Không dùng mode RAW từ request parameter mà không kiểm tra lại quyền.
+`DisclosureDecision` must reflect a single mode applied to a specific action/recipient. Never accept `RAW` from a request parameter without rechecking permissions.
 
-### 11.2. Quy trình service
+### 11.2. Service flow
 
 ~~~java
-// Giả mã Java: các repository/service minh họa.
+// Java pseudocode: illustrative repositories/services.
 public ContactDisplay getContactDisplay(
         AuthenticatedActor actor,
         String orderRef) {
@@ -386,7 +386,7 @@ public ContactDisplay getContactDisplay(
             order.ref(), "RELAY", null,
             contactRelay.issueScopedReference(actor, order));
         case LAST4 -> {
-            // Lấy/giải mã raw ở trusted boundary sau policy check.
+            // Fetch/decrypt raw inside trusted boundary post-policy check.
             String normalized = contacts.readApprovedCanonicalPhone(order);
             yield new ContactDisplay(
                 order.ref(), "MASKED",
@@ -401,9 +401,9 @@ public ContactDisplay getContactDisplay(
 }
 ~~~
 
-Mẫu dùng các kiểu/hàm giả định, và chế độ **FULL_MASK** không cần đọc raw nếu chỉ cần biết trường tồn tại. Trong production cần phân biệt presence thật và giá trị bị hạn chế; nếu việc tiết lộ presence không được phép, **OMIT/DENY** mới là kết quả đúng.
+This snippet uses hypothetical types/helpers, and `FULL_MASK` need not read raw if only knowing presence is required. Production code must distinguish real absence from policy restriction; if disclosing presence itself is disallowed, **`OMIT`/`DENY`** is the right outcome.
 
-### 11.3. Một hàm last-four minh họa có giới hạn
+### 11.3. An illustrative last-four helper with limits
 
 ~~~java
 public final class PhoneMasker {
@@ -422,15 +422,15 @@ public final class PhoneMasker {
 }
 ~~~
 
-Ví dụ này **giả định input E.164 đã được validate đúng**, là logic minh họa hiển thị chứ không phải thư viện parsing số điện thoại đầy đủ. Với Unicode, email, tên, địa chỉ, thẻ và ID, không áp công thức substring chung. **LAST4 chỉ được dùng khi policy cho phép tiết lộ phần đuôi**; không coi kết quả là anonymized.
+This example **assumes valid E.164 input** and demonstrates display formatting, not a full phone parsing library. Never apply generic substring formulas to Unicode, emails, names, addresses, cards, and IDs. **`LAST4` is used only when policy authorizes trailing-digit disclosure**; never treat outputs as anonymized.
 
-### 11.4. Không trả entity rồi để Jackson tự mask một phần
+### 11.4. Do not return entities relying on Jackson partial-mask annotations
 
-Một serializer có annotation che trường có thể hữu ích nhưng dễ sót đường **Map, record mới, nested object, logging before serialization, GraphQL, file exports**. Nên dùng **response DTO/output contract tường minh**, test tất cả endpoints và không để raw entity đi qua lớp không cần.
+Serializer annotations masking fields can help, yet easily miss **Maps, new records, nested objects, pre-serialization logging, GraphQL, and file exports**. Use **explicit response DTOs/output contracts**, test every endpoint, and keep raw entities out of unnecessary layers.
 
-## 12. Dynamic masking ở API REST và JSON
+## 12. Dynamic masking in REST APIs and JSON
 
-Một endpoint có thể trả output trạng thái thay vì raw:
+An endpoint can return status outputs instead of raw:
 
 ~~~json
 {
@@ -443,7 +443,7 @@ Một endpoint có thể trả output trạng thái thay vì raw:
 }
 ~~~
 
-Một recipient chỉ cần trạng thái có thể nhận:
+A recipient needing only status receives:
 
 ~~~json
 {
@@ -452,186 +452,186 @@ Một recipient chỉ cần trạng thái có thể nhận:
 }
 ~~~
 
-Một recipient không có quyền với order **không nên nhận object masked** chỉ để biết rằng order có tồn tại. Policy có thể trả 403 hoặc 404 theo threat model và contract, tránh lộ định danh qua thông báo lỗi.
+An unauthorized recipient **must not receive a masked object** merely disclosing that the order exists. Policy may return `403` or `404` per threat model and contract, avoiding identifier leaks in error messages.
 
-### 12.1. Contract phải chỉ rõ tình trạng
+### 12.1. Contracts must disambiguate state
 
-Tránh dùng một chuỗi “****” để mang nhiều nghĩa:
+Avoid overloading one `"****"` string with multiple meanings:
 
-- field tồn tại nhưng bị che;
-- field chưa có dữ liệu;
-- field không còn được phép sử dụng;
-- dữ liệu đang tranh chấp hoặc không được xác minh;
-- request bị từ chối hoàn toàn.
+- field exists but is masked;
+- field has no value;
+- field is no longer permitted for use;
+- data is disputed or unverified;
+- request was denied altogether.
 
-Có thể dùng **visibility/status metadata** nhưng bản thân metadata cũng phải được đánh giá về khả năng tiết lộ. Với một số actor, tốt nhất không trả trường.
+**Visibility/status metadata** can help, though metadata itself must be assessed for disclosure risk. For some actors, omitting the field completely is best.
 
-### 12.2. Không dùng masking làm cơ chế sửa lỗi chất lượng
+### 12.2. Do not use masking as a data-quality fix
 
-Nếu số điện thoại sai, hiển thị “****1234” không làm dữ liệu chính xác hơn. Cần quy trình **rectification, invalidation hoặc restriction** để ngăn dùng giá trị sai như đúng. Masking chỉ giới hạn lượng thông tin người nhận thấy.
+If a phone number is wrong, displaying `"****1234"` does not fix accuracy. Run **rectification, invalidation, or restriction** workflows to stop bad values from driving decisions. Masking only limits what recipients see.
 
-## 13. GraphQL, gRPC và nested field
+## 13. GraphQL, gRPC, and nested fields
 
-**GraphQL** cho client chọn nested fields, aliases hoặc fragments; điều này có thể mở đường bypass nếu resolver chỉ che các field cấp cao. **gRPC/protobuf** có contract rõ nhưng cũng có nested messages và streaming.
+**GraphQL** lets clients pick nested fields, aliases, or fragments, creating bypasses if resolvers mask only top-level fields. **gRPC/protobuf** uses explicit contracts yet still involves nested messages and streaming.
 
-### 13.1. Các điểm cần kiểm tra
+### 13.1. Points to inspect
 
-- Mỗi field nhạy cảm có **policy theo actor/row/purpose** tại resolver hoặc service layer.
-- Query alias không thay đổi permission của field gốc.
-- Nested collections không làm lộ raw qua serializer riêng.
-- Introspection/schema visibility không đồng nghĩa quyền đọc dữ liệu, nhưng có thể là metadata nhạy cảm trong một số hệ thống.
-- Field bị che không được rò qua **error extensions, debug traces, exception messages**.
-- Batching/DataLoader cache không chia sẻ kết quả raw qua actor/tenant.
-- Có giới hạn query complexity, page size và bulk export phù hợp.
-- WebSocket/subscriptions và gRPC streams phải reauthorize theo chiến lược đã duyệt.
+- Every sensitive field has **actor/row/purpose policy** at the resolver or service layer.
+- Query aliases cannot alter permissions of the underlying field.
+- Nested collections must not leak raw through separate serializers.
+- Introspection/schema visibility does not equal read permission, yet can be sensitive metadata in some systems.
+- Masked fields must never leak via **error extensions, debug traces, or exception messages**.
+- Batching/DataLoader caches must never share raw results across actors/tenants.
+- Enforce appropriate query complexity, page size, and bulk export limits.
+- WebSocket/subscriptions and gRPC streams must reauthorize per approved strategy.
 
-### 13.2. Tránh khác biệt giữa GraphQL và REST
+### 13.2. Avoid divergence between GraphQL and REST
 
-Nếu REST trả masked phone nhưng GraphQL resolver trả entity.phone nguyên bản, dynamic masking không có hiệu lực toàn hệ thống. Tốt nhất đưa **disclosure policy vào service boundary chung**, không chỉ vào controller của một giao thức.
+If REST returns masked phones while a GraphQL resolver returns raw `entity.phone`, dynamic masking fails system-wide. Put **disclosure policy in a shared service boundary**, not only inside one protocol's controllers.
 
-## 14. Filter, sort, count và inference attacks
+## 14. Filters, sorting, counts, and inference attacks
 
-Một người chỉ thấy masked value vẫn có thể **suy ra raw value** nếu hệ thống cho phép query/filter theo raw field và trả khác nhau tùy điều kiện.
+Someone seeing only masked values can still **infer raw values** if allowed to filter/query on raw fields and observe differing results.
 
-Ví dụ actor không có quyền xem ngày sinh, nhưng API cho lọc:
+For instance, an actor barred from viewing birthdates filters via API:
 
 ~~~text
 GET /people?birthDate=YYYY-MM-DD
-Response: count=1 hoặc 0
+Response: count=1 or 0
 ~~~
 
-Nếu có thể thử nhiều lần, người đó có thể tìm ra thông tin bị che bằng các phản hồi count hoặc membership. Tương tự:
+With repeated attempts, they can deduce hidden details via counts or membership responses. Similarly:
 
-- sort theo raw salary làm lộ thứ tự thu nhập;
-- filter theo exact phone xác nhận một số thuộc hồ sơ;
-- search autocomplete hiển thị gợi ý từ raw email;
-- pagination cursor/bucket biểu lộ dữ liệu nền;
-- aggregate theo nhóm quá nhỏ tiết lộ record đơn lẻ;
-- điều kiện lỗi khác nhau khi so khớp raw value.
+- sorting by masked raw salary leaks income rank;
+- filtering by exact phone confirms whether a number belongs to a profile;
+- search autocomplete suggests raw emails;
+- pagination cursors/buckets expose underlying distributions;
+- small-group aggregates expose single records;
+- differing error paths on raw-value matches reveal data.
 
-### 14.1. Nguyên tắc kiểm soát
+### 14.1. Control principles
 
-1. Authorization áp dụng cả **predicate/filter/sort/group**, không chỉ output columns.
-2. Chỉ cho phép **field và operators** được duyệt trong query contract.
-3. Với analyst không được xem raw, dùng **data products/aggregate an toàn** thay vì predicate trên raw.
-4. Giới hạn query rate, kích thước nhóm, phép liên kết và truy vấn lặp theo threat model.
-5. Đánh giá **differencing**: trừ hai kết quả tổng hợp có thể suy ra một cá nhân.
-6. Không trả thông báo lỗi phản chiếu raw field được dùng để match.
+1. Apply authorization to **predicates/filters/sorts/groupings**, not output columns alone.
+2. Permit only **approved fields and operators** in query contracts.
+3. For analysts barred from raw, use **safe aggregates/data products** rather than predicates over raw.
+4. Cap query rates, group sizes, link joins, and repeated queries per threat model.
+5. Check **differencing**: subtracting two summary results can isolate an individual.
+6. Never emit error messages echoing raw fields used in match attempts.
 
-### 14.2. Count có thể là dữ liệu nhạy cảm
+### 14.2. Counts can be sensitive data
 
-Một số liệu tổng hợp không tự an toàn nếu nhóm nhỏ hoặc có thể kết hợp với thông tin công khai. Threshold, query budget hoặc các kỹ thuật bảo vệ thống kê có thể cần tùy use case; không có một ngưỡng chung bảo đảm anonymity cho mọi dataset.
+Aggregates are not automatically safe when groups are tiny or combinable with public info. Thresholds, query budgets, or statistical disclosure controls may be needed per use case; no universal threshold guarantees anonymity across every dataset.
 
-## 15. Partial masking: Nguyên tắc thiết kế không rò rỉ ngoài ý định
+## 15. Partial masking: principles to avoid unintended leaks
 
-Partial masking thường giữ một phần của giá trị để hỗ trợ xác minh, ví dụ 4 chữ số cuối. Những câu hỏi phải được giải quyết:
+Partial masking often keeps a fragment to assist verification, like the last 4 digits. Questions to resolve:
 
-- Mục đích nào thật sự cần biết những ký tự còn lại?
-- Có nguy cơ **trùng last4** làm xác minh nhầm người không?
-- Với chuỗi rất ngắn, mask có vô tình trả toàn bộ giá trị?
-- Độ dài, domain email, prefix mã vùng hoặc format có nhạy cảm không?
-- Có thể dùng một **mã tham chiếu/relay** thay partial raw không?
-- Có thể phối hợp các trường masked để tái nhận diện không?
-- Người dùng có hiểu “đã che” khác “không có dữ liệu” không?
-- Có cần bản đã che nhất quán giữa các lần xem hay không?
+- Which purpose genuinely needs those remaining characters?
+- Could **last4 collisions** misidentify someone?
+- For very short strings, does the mask accidentally expose the entire value?
+- Are lengths, email domains, area prefixes, or formats sensitive?
+- Could a **reference/relay code** replace partial raw?
+- Can masked fields be combined to re-identify?
+- Do users understand "masked" vs. "missing"?
+- Must masked outputs stay consistent across views?
 
-### 15.1. Tránh lộ độ dài
+### 15.1. Avoid leaking length
 
-Nếu một tên được biến thành **A*** và một tên khác thành **A**********, người quan sát có thể suy ra độ dài và chữ cái đầu. Với dữ liệu nhạy cảm, **constant placeholder** hoặc OMIT có thể thích hợp hơn giữ hình dạng nguyên bản.
+Transforming one name to **`A***`** and another to **`A*********`** lets observers infer length and initial letter. For sensitive fields, **constant placeholders** or `OMIT` often beat preserving original shapes.
 
-### 15.2. Unicode và grapheme clusters
+### 15.2. Unicode and grapheme clusters
 
-Dùng substring theo byte/code unit có thể cắt sai dấu tiếng Việt, emoji hoặc ký tự ghép. Nếu policy thực sự cho phép hiển thị một phần tên/email Unicode, dùng bộ xử lý Unicode/grapheme phù hợp và test normalization. Không dùng phép cắt ASCII cho mọi loại text.
+Slicing by bytes/code units corrupts Vietnamese diacritics, emojis, or combining characters. Where policy genuinely permits partial Unicode names/emails, use proper Unicode/grapheme libraries and test normalization. Never apply ASCII slicing to all text.
 
-### 15.3. Masking theo mẫu cố định có thể tạo sai nghĩa
+### 15.3. Fixed-pattern masking can corrupt semantics
 
-Che “0” thành “****” trong một field trạng thái số, hoặc đưa “unknown” vào record chưa có dữ liệu, có thể khiến nghiệp vụ suy ra thông tin sai. Output nên có **type và semantics riêng**, không sử dụng literal mask làm dữ liệu nguồn.
+Masking `"0"` to `"****"` in a numeric status field, or inserting `"unknown"` into unpopulated records, can distort business logic. Outputs need **dedicated types and semantics**, never overloading literal masks as source values.
 
-## 16. Dynamic masking và application-level encryption
+## 16. Dynamic masking and application-level encryption
 
-Nếu dữ liệu được **mã hóa tại ứng dụng**, nơi masking có thể phải giải mã để tạo partial value. Thiết kế phải quyết định có cần giải mã hay không.
+When data is **application-encrypted**, masking may need decryption to build partial values. Design must decide whether decryption is warranted at all.
 
 ~~~mermaid
 flowchart TD
     A[(Ciphertext + envelope)] --> B[Policy: row, field, actor, purpose]
     B --> C{Disclosure mode}
-    C -->|DENY| D[Không truy vấn/không decrypt]
-    C -->|OMIT or STATUS| E[Projection từ metadata được duyệt]
+    C -->|DENY| D[Do not query/do not decrypt]
+    C -->|OMIT or STATUS| E[Project from approved metadata]
     C -->|RELAY| F[Scoped contact capability]
-    C -->|MASKED LAST4| G[Authorized decrypt trong trusted service]
+    C -->|MASKED LAST4| G[Authorized decrypt in trusted service]
     C -->|RAW| G
     G --> H[AEAD tag + AAD verification]
-    H --> I[Server-side render theo mode]
+    H --> I[Server-side render per mode]
     I --> J[Response DTO allowlist]
     E --> J
     F --> J
 ~~~
 
-### 16.1. Không cấp KMS Decrypt chỉ để status
+### 16.1. Never grant KMS Decrypt just for status
 
-Notification hoặc Analytics có thể dùng trạng thái đã được producer tạo trong boundary đáng tin, không cần key giải mã phone. Nếu một service phải unwrap DEK để hiển thị “contact exists”, có thể kiến trúc chưa tách đủ giữa **trạng thái nghiệp vụ và raw value**.
+Notifications or Analytics can rely on producer-emitted statuses inside trusted boundaries without phone decryption keys. If a service must unwrap a DEK merely to show "contact exists," the architecture has not separated **business status from raw values** enough.
 
-### 16.2. Decrypt permission không đồng nghĩa RAW disclosure
+### 16.2. Decrypt permission does not equal `RAW` disclosure
 
-Một workload có thể được phép giải mã tạm để tạo masked output, nhưng **người dùng cuối không được phép nhận raw**. Kiểm soát tại service egress và logging rất quan trọng; quyền KMS của workload không thay authorization người nhận.
+A workload may be authorized to decrypt temporarily to build a masked output, yet **end users must not receive raw**. Controls at service egress and logging are critical; workload KMS permissions do not replace recipient authorization.
 
-### 16.3. Không làm hỏng AEAD bằng việc chỉnh ciphertext
+### 16.3. Never corrupt AEAD by altering ciphertext
 
-Dynamic masking áp trên **plaintext trong boundary đáng tin hoặc dữ liệu dẫn xuất**. Không cắt vài byte của ciphertext AES-GCM để “che nửa số” rồi mong decrypt được. Khi tạo bản mới, dùng thuật toán và lifecycle khóa phù hợp.
+Dynamic masking operates on **plaintext inside trusted boundaries or derived data**. Never slice bytes off AES-GCM ciphertext hoping to "mask half the number" and still decrypt it. When producing new copies, use proper algorithms and key lifecycles.
 
-## 17. Caching: Nguy cơ trả raw response cho người có quyền thấp
+## 17. Caching: risk of serving raw responses to lower-privilege users
 
-Một lỗi nguy hiểm là cache **theo URL/recordRef** nhưng không theo **actor, tenant, purpose, disclosure mode và policy version**:
+A dangerous bug is caching **by URL/`recordRef`** without keying by **actor, tenant, purpose, disclosure mode, and policy version**:
 
 ~~~text
-T1: Reviewer có quyền RAW gọi /orders/31/contact
-T2: CDN/application cache giữ response raw theo key /orders/31/contact
-T3: Support không có quyền RAW gọi cùng URL
-T4: Cache trả nguyên raw response, bỏ qua dynamic masking
+T1: Reviewer with RAW permission calls /orders/31/contact
+T2: CDN/application cache saves raw response under key /orders/31/contact
+T3: Support without RAW permission calls same URL
+T4: Cache returns raw response verbatim, bypassing dynamic masking
 ~~~
 
-### 17.1. Cách thiết kế
+### 17.1. Design controls
 
-- Ưu tiên **không cache shared** các response nhạy cảm; thiết lập cache-control phù hợp.
-- Nếu cache, phải phân biệt **actor/tenant/purpose/field policy/authorization version** và cân nhắc vô hiệu hóa khi role/assignment thay đổi.
-- Không dựa vào **Vary** chung chung mà bỏ qua session hoặc quyền hiện hành.
-- Invalidate cached ALLOW và masked/raw projections khi revoke, đổi label, đổi purpose hoặc case state.
-- Kiểm tra **reverse proxy, API gateway, CDN, GraphQL DataLoader, Redis và browser storage**.
-- Tránh lưu raw DTO trong cache rộng rồi chỉ mask khi render ở một endpoint khác.
-- Nếu cache nội bộ raw là thật sự cần, bảo vệ như dữ liệu raw, quyền và TTL riêng.
+- Prefer **no shared caching** for sensitive responses; set appropriate `Cache-Control`.
+- If caching, key by **actor/tenant/purpose/field policy/authorization version** and invalidate when roles/assignments change.
+- Never rely on generic `Vary` headers while overlooking session or current permissions.
+- Invalidate cached `ALLOW` and masked/raw projections on revocation, label changes, purpose changes, or case state shifts.
+- Check **reverse proxies, API gateways, CDNs, GraphQL DataLoaders, Redis, and browser storage**.
+- Avoid storing raw DTOs in shared caches and masking only when rendering at another endpoint.
+- If internal raw caching is genuinely needed, protect it as raw data with separate ACLs and TTLs.
 
-### 17.2. Cache mode không thay được authorization
+### 17.2. Cache mode does not replace authorization
 
-Một kết quả masked dành cho user A chưa chắc được phép phục vụ user B, vì **B có thể không có quyền biết record tồn tại**. Vì vậy cache masking không chỉ phân tầng **RAW/MASKED** mà còn phải xét **row-level access**.
+A masked result built for user A may still be unauthorized for user B because **B may lack permission to know the record exists**. Therefore, cache isolation must account for **row-level access**, not merely `RAW`/`MASKED` tiers.
 
-## 18. Phân quyền thay đổi trong phiên: Dynamic masking và access revoke
+## 18. Permission changes mid-session: dynamic masking and revocation
 
-Một worker có thể được phân công case khi request bắt đầu, nhưng bị thu hồi trước khi file xuất hoặc stream kết thúc.
+A worker may be assigned a case when a request begins, yet revoked before an export file or stream finishes.
 
-### 18.1. Những thời điểm cần kiểm tra lại
+### 18.1. Points requiring re-checks
 
-- Khi API bắt đầu xử lý và trước khi đọc field nhạy cảm.
-- Khi gọi KMS/decrypt nếu field được mã hóa.
-- Trước khi serialize/send response chứa raw.
-- Khi job export lấy dữ liệu hoặc phát file.
-- Khi WebSocket/subscription gửi event mới.
-- Khi người dùng dùng cursor tải trang kế tiếp.
-- Khi signed URL được phát hoặc dùng.
-- Khi một role/group/assignment thay đổi trong hệ thống.
+- When the API starts handling a request and before reading sensitive fields.
+- Before calling KMS/decrypt for encrypted fields.
+- Before serializing/sending responses containing raw.
+- When export jobs fetch data or publish files.
+- Before WebSockets/subscriptions emit new events.
+- When users fetch subsequent pages via cursors.
+- When signed URLs are issued or redeemed.
+- Whenever a role/group/assignment changes in the system.
 
-### 18.2. Stale JWT và policy cache
+### 18.2. Stale JWTs and policy caches
 
-Một JWT có claim role cũ vẫn có chữ ký hợp lệ. PEP phải dùng **quyền hiệu lực** hoặc một cơ chế version/introspection/revocation được thiết kế cho mức rủi ro. Không tự cho phép RAW vì token chưa hết hạn nếu assignment đã mất.
+A JWT with an old role claim remains cryptographically valid. The PEP must enforce **current effective permissions** via versioning/introspection/revocation tuned to risk. Never grant `RAW` solely because an unexpired token exists after assignment loss.
 
-### 18.3. Không thể thu hồi byte đã gửi
+### 18.3. Already-sent bytes cannot be recalled
 
-Nếu một stream đã truyền một phần raw data trước khi revoke, việc đóng kết nối chỉ ngăn phần còn lại. Không tuyên bố dữ liệu đã gửi được xóa. Giảm nguy cơ bằng **streaming theo chunk được phép, reauthorization, scope hẹp và không stream raw không cần thiết**.
+If a stream already delivered raw data prior to revocation, closing the socket only halts remaining chunks. Never claim already-transmitted data was deleted. Mitigate via **scoped chunk streaming, reauthorization, narrow scope, and avoiding unnecessary raw streams**.
 
-## 19. Event, queue, webhook và CDC
+## 19. Events, queues, webhooks, and CDC
 
-Producer thường phát event cho nhiều consumer. Nếu event chứa raw contact cho mọi bên, việc mỗi consumer áp dynamic masking sau khi nhận không đủ để bảo đảm minimization: raw đã đi qua broker, retry, dead-letter queue và logs.
+Producers often emit events to many consumers. If events carry raw contacts for everyone, expecting each consumer to apply dynamic masking afterward fails minimization: raw already crossed brokers, retries, DLQs, and logs.
 
-### 19.1. Projection trước khi phát
+### 19.1. Project before publishing
 
 ~~~text
 Order Service
@@ -652,116 +652,116 @@ Order Service
      (Authorized Security)
 ~~~
 
-Không tự sao chép **CustomerEntity** sang mọi topic rồi mặc định event consumer sẽ che đúng. Dynamic masking tại **consumer** có thể là lớp bổ sung, nhưng **producer-side minimization** giảm số bản raw ngay từ đầu.
+Never copy `CustomerEntity` onto every topic assuming consumers will mask properly. Consumer-side dynamic masking can be a supplemental layer, while **producer-side minimization** prevents unnecessary raw copies upfront.
 
-### 19.2. CDC là đường riêng
+### 19.2. CDC is a separate path
 
-Change data capture có thể phát **giá trị nguồn trước/sau** theo cấu hình. Nếu bảng chứa raw hoặc field mã hóa, downstream cần hợp đồng dữ liệu, quyền broker và kiểm soát schema; **masking của API không tự áp lên CDC**.
+Change data capture can emit **before/after source values** depending on configuration. If tables hold raw or encrypted fields, downstream needs data contracts, broker ACLs, and schema controls; **API masking does not automatically cover CDC**.
 
-### 19.3. Retry, DLQ và replay
+### 19.3. Retries, DLQs, and replays
 
-Một event từng hợp lệ có thể được replay sau khi actor/purpose hết hiệu lực. Consumer không nên lấy decision cũ làm quyền dùng raw vô hạn; cần kiểm tra ngữ cảnh hiệu lực tại thời điểm xử lý. TTL và retention của DLQ vẫn là bản sao cần quản trị.
+An event valid earlier can replay after actor/purpose expires. Consumers must check current processing context rather than treating past decisions as eternal raw rights. DLQ TTLs and retention also represent copies requiring governance.
 
-## 20. Export, spreadsheet, báo cáo và file
+## 20. Exports, spreadsheets, reports, and files
 
-Một màn hình support trả masked phone nhưng nút **Export CSV** lại chứa phone raw là một thất bại phổ biến.
+A support screen showing masked phones while an **Export CSV** button emits raw phones is a widespread failure.
 
-| Bề mặt | Điều phải kiểm tra |
-| --- | --- |
-| CSV/TSV | Cột và từng cell chỉ ở mức được phép; formula injection và encoding phải xử lý riêng |
-| XLSX | Sheet ẩn, công thức, comments, pivot cache, metadata, embedded objects |
-| PDF | Text layer, annotations, form fields, file nhúng, metadata và chữ bị che |
-| HTML print | DOM/print styles không mang giá trị raw bị ẩn bằng CSS |
-| Screenshots | Raw giá trị có thể được chụp trước masking |
-| Signed URL | Người nhận có quyền tải file ở thời điểm sử dụng không? |
-| Email attachment | Tài liệu đã gửi là bản sao độc lập |
-| BI report | Export underlying data khác view hiển thị |
-| Dashboard download | Dataset và filter có bypass masking không? |
+| Surface | What must be verified |
+|---|---|
+| CSV/TSV | Columns and cells strictly within permitted tier; formula injection and encoding handled separately |
+| XLSX | Hidden sheets, formulas, comments, pivot caches, metadata, embedded objects |
+| PDF | Text layers, annotations, form fields, embedded files, metadata, obscured text |
+| HTML print | DOM/print styles carry no CSS-hidden raw values |
+| Screenshots | Raw values could be captured prior to masking |
+| Signed URLs | Is recipient still authorized to download at use time? |
+| Email attachments | Sent documents become independent copies |
+| BI reports | Exporting underlying data differs from display views |
+| Dashboard downloads | Do datasets and filters bypass masking? |
 
-### 20.1. Server tạo artifact theo recipient
+### 20.1. Server builds recipient-specific artifacts
 
-Không xuất full dataset rồi mask ở Excel hoặc trong browser. Export service cần **xác minh actor, purpose, row/field/action=export và policy version**, sau đó tạo một **artifact thực sự không chứa field vượt scope**. Kiểm tra binary/metadata sau khi tạo.
+Never export full datasets and mask in Excel or the browser. Export services must **verify actor, purpose, row/field/`action=export`, and policy version**, then generate an **artifact genuinely omitting out-of-scope fields**. Inspect binary/metadata post-build.
 
-### 20.2. Download sau khi quyền thay đổi
+### 20.2. Downloads after permissions change
 
-Nếu file READY được tạo khi actor có quyền nhưng assignment đã hết trước khi tải, download endpoint cần reauthorize theo policy. File có thể vẫn được giữ cho retention riêng nhưng **người nhận không còn quyền tải**.
+If a `READY` file was built while the actor had access yet the assignment ended before download, the download endpoint must reauthorize per policy. The file might remain under separate retention, while **the user loses download permission**.
 
-### 20.3. Redaction thực với PDF/ảnh
+### 20.3. True redaction for PDFs/images
 
-Một vùng mờ/đen trên viewer không đủ nếu ảnh nguồn, OCR text, text layer hoặc metadata vẫn có thể được tải. Nếu mục tiêu là phát một bản tài liệu đã loại dữ liệu, phải **thực thi redaction trước phân phối và kiểm chứng bằng công cụ/xem xét phù hợp**, không chỉ thêm overlay.
+A blurred/blacked-out region in a viewer is insufficient if source images, OCR text, text layers, or metadata remain downloadable. When releasing sanitized documents, **apply true redaction before distribution and verify via tooling/inspection**, not merely overlays.
 
-## 21. Free text, OCR, tài liệu và ảnh: Không thể chỉ dựa field name
+## 21. Free text, OCR, documents, and images: never rely solely on field names
 
-Một field deliveryNote có thể chứa:
+A `deliveryNote` field may contain:
 
-- số điện thoại phụ;
-- bệnh trạng hoặc thông tin an toàn;
-- tên người khác;
-- địa chỉ chi tiết;
-- thông tin thẻ hoặc mã truy cập bị nhập sai chỗ.
+- alternate phone numbers;
+- medical conditions or safety details;
+- third-party names;
+- detailed street addresses;
+- card details or access codes typed in the wrong box.
 
-Một PDF có thể có **hình ảnh chứa chữ, lớp OCR, chữ ký, QR và EXIF**, còn video/audio có thể có lời nói hoặc mặt người.
+A PDF can hold **images containing text, OCR layers, signatures, QR codes, and EXIF**, while video/audio holds speech or faces.
 
-### 21.1. Dynamic masking có cấu trúc và phi cấu trúc khác nhau
+### 21.1. Structured and unstructured dynamic masking differ
 
-- **Structured field:** policy biết fieldPath/category, có thể OMIT/MASK/RAW.
-- **Free text:** phải hiểu hoặc review những đoạn có nội dung nhạy cảm; regex/NER có thể sai.
-- **Document/image:** cần redaction/derivative asset thực cho file phát hành; dynamic overlay chỉ giúp viewer trong boundary phù hợp.
-- **OCR output:** có thể là bản sao plaintext độc lập; phải gắn nhãn và quyền như nguồn dẫn xuất.
-- **AI summary:** một tóm tắt có thể vô tình tiết lộ lại thông tin bị che.
+- **Structured fields:** policy knows `fieldPath`/category and can `OMIT`/`MASK`/`RAW`.
+- **Free text:** sensitive spans must be understood or reviewed; regex/NER can misfire.
+- **Documents/images:** require true redaction/derivative assets for released files; dynamic overlays only assist viewers inside appropriate boundaries.
+- **OCR outputs:** form independent plaintext copies requiring labels and permissions as derived sources.
+- **AI summaries:** summaries can inadvertently re-disclose masked details.
 
-### 21.2. Scanner không phải sự thật tuyệt đối
+### 21.2. Scanners are not absolute truth
 
-Regex, OCR và NER có **false positives và false negatives**, đặc biệt với tiếng Việt, tên riêng, viết tắt, chữ viết tay và dữ liệu trong ảnh. Không tự gắn Public chỉ vì scanner không nhận diện PII. Với loại tài liệu có tác động cao, **review có thẩm quyền** và kiểm thử trên dữ liệu giả/được phép có thể cần thiết.
+Regex, OCR, and NER suffer **false positives and false negatives**, especially on Vietnamese text, proper nouns, abbreviations, handwriting, and image text. Never assign `Public` solely because a scanner found no PII. For high-impact documents, **authorized human review** and testing on fake/authorized data may be needed.
 
-### 21.3. Tránh để đoạn đã che phá nghĩa vụ an toàn
+### 21.3. Avoid letting redaction break safety obligations
 
-Nếu một ghi chú có thông tin thiết yếu cho ứng cứu hoặc giao hàng an toàn, cần policy **phân biệt ai thực sự cần gì**. Có thể cung cấp **cờ hướng dẫn an toàn đã duyệt**, không phải gửi toàn bộ free text đến mọi actor hoặc xóa tất cả mà không có đường xử lý thay thế.
+If a note contains essential emergency or safe-delivery instructions, policy must **distinguish who genuinely needs what**. Approved **safety guidance flags** can be provided instead of blasting raw free text to every actor or wiping everything with no alternative path.
 
-## 22. AI, RAG, prompt và analytics
+## 22. AI, RAG, prompts, and analytics
 
-Nếu một ứng dụng dùng LLM để tóm tắt hồ sơ, dynamic masking phải áp ở **điểm xây dựng context/prompt và kết quả phát ra**, không chỉ ở UI hiển thị câu trả lời.
+If an app uses LLMs to summarize records, dynamic masking must apply **when building context/prompts and on outputs**, not only in UI rendering answers.
 
 ~~~mermaid
 flowchart LR
-    A[Data inventory + classification] --> B[Retrieval theo tenant/row/purpose]
+    A[Data inventory + classification] --> B[Retrieval by tenant/row/purpose]
     B --> C[Policy field projection/redaction]
-    C --> D[Prompt/context tối thiểu]
-    D --> E[Model/provider được duyệt]
+    C --> D[Minimal prompt/context]
+    D --> E[Approved model/provider]
     E --> F[Output review + policy]
     F --> G[Recipient-allowed answer]
     D --> H[Provider logging/retention review]
 ~~~
 
-### 22.1. Prompt không thay authorization
+### 22.1. Prompts do not replace authorization
 
-Không chỉ viết trong prompt “đừng tiết lộ số điện thoại” rồi gửi toàn bộ raw profile đến model/provider. Nếu consumer không được phép xử lý raw field, phải **loại hoặc giảm dữ liệu trước khi gửi**. Kết quả model có thể nhớ/nhắc lại một chi tiết trong context, nên output filtering cũng cần review và test nhưng không thay input minimization.
+Never write "do not reveal phone numbers" in a prompt while feeding the full raw profile to a model/provider. If the consumer is barred from processing raw fields, **remove or minimize data before sending**. Model outputs can still repeat or memorize context details, so output filtering needs review and testing without replacing input minimization.
 
-### 22.2. Embedding và vector store
+### 22.2. Embeddings and vector stores
 
-Embedding, document chunks, search indexes và reranking payloads có thể chứa hoặc suy ra dữ liệu cá nhân. Nếu nguồn bị che trên UI nhưng vector index vẫn có raw text, một query RAG khác có thể lấy lại. Cần **lineage, data retention, access scope và xóa bản dẫn xuất**.
+Embeddings, document chunks, search indexes, and reranking payloads can retain or expose personal data. If UI masks the source while vector indexes hold raw text, another RAG query can retrieve it. Require **lineage, retention, access scoping, and deletion of derived copies**.
 
-### 22.3. Provider là recipient
+### 22.3. Providers are recipients
 
-Đánh giá provider, mục đích, onward sharing, logs và retention. Không suy rằng “masked” đồng nghĩa dữ liệu đã vô danh hoặc được phép truyền sang mọi bên.
+Evaluate providers, purposes, onward sharing, logs, and retention. Never infer "masked" means data is anonymous or cleared for transfer to any party.
 
-## 23. Log, trace, metrics và error response
+## 23. Logs, traces, metrics, and error responses
 
-Dynamic masking thất bại nếu logger ghi raw value ở bất cứ điểm nào trên đường xử lý.
+Dynamic masking fails if loggers record raw values anywhere along the request path.
 
-### 23.1. Các đường rò thường gặp
+### 23.1. Common leak paths
 
-- HTTP gateway ghi request/response body.
-- Exception handler gọi toString của entity có raw phone.
-- APM ghi header Authorization, SQL params hoặc span attributes.
-- Metrics dùng email, order note hoặc ID nhạy cảm làm nhãn.
-- Error JSON phản chiếu input bị từ chối.
-- Debugging middleware lưu bản response trước khi mapper apply mask.
-- Audit nội bộ ghi cả giá trị trước/sau để “tiện đối soát”.
-- Query logs lưu predicate trên field bị che.
-- Helpdesk ticket đính kèm ảnh chụp màn hình raw.
+- HTTP gateways logging request/response bodies.
+- Exception handlers calling `toString` on entities holding raw phones.
+- APM recording `Authorization` headers, SQL params, or span attributes.
+- Metrics using emails, order notes, or sensitive IDs as labels.
+- Error JSON echoing rejected inputs.
+- Debugging middleware saving responses prior to mapper masking.
+- Internal audits logging both before/after values for "easy reconciliation."
+- Query logs saving predicates over masked fields.
+- Helpdesk tickets attaching raw screenshots.
 
-### 23.2. Audit tối thiểu
+### 23.2. Minimal audit
 
 ~~~json
 {
@@ -776,59 +776,59 @@ Dynamic masking thất bại nếu logger ghi raw value ở bất cứ điểm n
 }
 ~~~
 
-Không đưa raw value hoặc giá trị bị cắt nửa vào log để chứng minh đã che; audit vẫn có thể liên kết cá nhân qua refs, cần quyền và retention riêng.
+Never put raw or half-truncated values into logs to prove masking happened; audits remain linkable via refs and require separate permissions and retention.
 
-### 23.3. Log masking không giống policy tại API
+### 23.3. Log masking differs from API policy
 
-Một logging library có thể redact secrets trong log nhưng **API response vẫn raw**. Ngược lại API response đã masked nhưng SQL query log chứa raw params. Hai lớp phải được kiểm tra độc lập.
+A logging library might redact secrets in logs while **API responses stay raw**. Conversely, API responses are masked while SQL query logs capture raw params. Both layers must be verified independently.
 
-## 24. Label conflict và dữ liệu chưa phân loại
+## 24. Label conflicts and unclassified data
 
-Một trường có thể có nhiều nhãn **category, sensitivity, purpose, retention, recipient**; không nên gộp mọi chiều thành một mức “cao nhất”. Khi scanner và owner bất đồng:
+A field can carry multiple labels across **category, sensitivity, purpose, retention, and recipient**; never collapse every dimension into one "highest" bucket. When scanners and owners disagree:
 
-- giữ **provenance/version** của từng đề xuất nhãn;
-- xác định conflict thật hay metadata nhiều chiều hợp lệ;
-- tạm dùng policy bảo vệ phù hợp rủi ro khi chưa review;
-- không mặc định Public hoặc RAW;
-- review với owner/thẩm quyền và cập nhật catalog;
-- invalidation các cached disclosure decisions;
-- test event/API/export sử dụng nhãn phiên bản mới.
+- preserve **provenance/version** of each label proposal;
+- determine whether it is a real conflict or valid multi-dimensional metadata;
+- apply risk-appropriate interim protection while unreviewed;
+- never default to `Public` or `RAW`;
+- review with owner/authority and update the catalog;
+- invalidate cached disclosure decisions;
+- test events/APIs/exports using the new label version.
 
-### 24.1. Classification cao không tự là full mask mọi nơi
+### 24.1. High classification does not mean full masking everywhere
 
-Một chứng từ Restricted có thể cần được xem raw bởi reviewer đang xử lý case có thẩm quyền. Cơ chế phải **đúng actor và task**, không ngăn mọi chức năng hợp lệ chỉ vì nhãn cao. Các quyền ngoại lệ phải có **scope, mục đích, thời gian và audit**.
+A `Restricted` document may need raw viewing by an authorized case reviewer. Controls must match **actor and task**, rather than blocking legitimate work solely due to a high label. Exceptions require **scope, purpose, duration, and audit**.
 
-### 24.2. Ngược lại, nhãn Public không tự cho phép mọi truy cập
+### 24.2. Conversely, a `Public` label does not permit all access
 
-Nếu dataset có quan hệ tenant/record hạn chế, việc một field có nhãn Public không làm lộ sự tồn tại của record cho mọi người. **Row/purpose/relationship authorization** vẫn được áp.
+If a dataset has restricted tenant/record relationships, one `Public`-labeled field must not disclose the record's existence to everyone. **Row/purpose/relationship authorization** still applies.
 
-## 25. Retention, accuracy và xóa dữ liệu sau khi che
+## 25. Retention, accuracy, and data deletion after masking
 
-Dynamic masking thay biểu diễn khi đọc, nhưng **raw source và bản sao đã có vẫn chịu retention/xóa riêng**.
+Dynamic masking alters read-time presentation, yet **raw sources and existing copies remain subject to separate retention/deletion**.
 
-Ví dụ:
+For example:
 
-- Contact của chuyến đã giao không còn cần cho nghiệp vụ thường ngày: quyền raw bị revoke và cache được xử lý theo lifecycle.
-- Chứng từ cần giữ vì exception đã duyệt: có thể giữ raw trong vault với quyền hẹp; support chỉ thấy metadata/trạng thái.
-- Dữ liệu contact bị gắn nhầm người: cần **rectify/unlink/restrict**, không chỉ che dấu một phần.
-- Event và file cũ đã phát: phải đối soát recipient, không giả định che ở API nguồn sửa được bản copy cũ.
-- Backup bất biến chứa raw: phải quản trị backup, restore reconciliation và giới hạn sử dụng.
+- Contact for a delivered shipment is no longer needed operationally: raw access revokes and caches clear per lifecycle.
+- Document kept under an approved exception: raw stays in a vault with narrow access; support sees only metadata/status.
+- Contact linked to the wrong person: **rectify/unlink/restrict**, rather than merely masking partially.
+- Legacy events and exported files: reconcile recipients rather than assuming source API masking edits old copies.
+- Immutable backups holding raw: govern backup retention, restore reconciliation, and usage limits.
 
-### 25.1. Data quality không phải phần thưởng của masking
+### 25.1. Data quality is not resolved by masking
 
-Một trường bị sai nhưng che ở UI vẫn có thể được dùng trong **decision, notification, delivery hoặc analytics**. Khi phát hiện sai lệch, áp workflow chất lượng dữ liệu và ngăn sử dụng không đúng; không dùng masking để che giấu lỗi.
+An inaccurate field hidden in the UI can still drive **decisions, notifications, deliveries, or analytics**. When errors surface, trigger data-quality workflows and prevent misuse; never use masking to hide bad data.
 
-### 25.2. Masked output không gia hạn retention
+### 25.2. Masked outputs do not extend retention
 
-Không tự giữ các masked snapshots vô thời hạn vì chúng “không còn raw”. Metadata còn liên kết người, file xuất và analytics artifacts vẫn là bản sao cần purpose, quyền, retention và kế hoạch xóa.
+Never retain masked snapshots indefinitely because they are "no longer raw." Person-linkable metadata, exported files, and analytics artifacts are copies requiring purpose, permissions, retention, and deletion plans.
 
-### 25.3. Restore có thể hồi sinh chính sách cũ
+### 25.3. Restores can resurrect old policies
 
-Sau restore backup, hệ thống cần đối soát **label, policy version, grant/revocation, retention/deletion state và cached projections** trước khi mở API. Không để bản policy cũ trong snapshot vô tình trả RAW cho actor đã mất quyền.
+After backup restores, reconcile **labels, policy versions, grants/revocations, retention/deletion states, and cached projections** before opening APIs. Never let old policies inside snapshots serve `RAW` to revoked actors.
 
-## 26. Policy-as-code: Quyết định disclosure theo ngữ cảnh
+## 26. Policy-as-code: contextual disclosure decisions
 
-Pseudo YAML dưới đây **không phải cấu hình chạy trực tiếp** của một policy engine. Nó mô tả những quyết định cần được hiện thực bởi PDP/PEP, API, database và export.
+The pseudo YAML below is **not live runnable configuration** for a policy engine. It illustrates decisions that PDP/PEP, APIs, databases, and exports must enforce.
 
 ~~~yaml
 policy_id: dynamic_masking_data_protection
@@ -904,15 +904,15 @@ enforcement:
   audit_metadata_only: true
 ~~~
 
-### 26.1. Không tự động suy mức RAW từ clearance
+### 26.1. Do not infer `RAW` from clearance alone
 
-Policy phải xét **need-to-know và purpose**, không chỉ mức clearance. Một actor có quyền xử lý Confidential không mặc nhiên được xem mọi field Confidential ở mọi record.
+Policies must check **need-to-know and purpose**, not merely clearance tiers. An actor cleared for `Confidential` does not automatically view every `Confidential` field on every record.
 
-### 26.2. Quy tắc thiếu ngữ cảnh
+### 26.2. Rules when context is missing
 
-Nếu thiếu assignment, purpose, label hoặc state, hệ thống nên **không phát raw theo mặc định**; với nhiệm vụ thiết yếu có thể áp cơ chế emergency đã phê duyệt và kiểm toán. Không tự mở dữ liệu vì PDP lỗi hoặc cache hết hạn.
+When assignment, purpose, label, or state is missing, **withhold raw by default**; essential tasks can use approved, audited emergency mechanisms. Never unlock data globally because a PDP errored or cache expired.
 
-## 27. Giả mã engine quyết định masking
+## 27. Pseudocode for a masking decision engine
 
 ~~~text
 function buildResponse(actorToken, resourceRef, purpose, channel):
@@ -951,7 +951,7 @@ function buildResponse(actorToken, resourceRef, purpose, channel):
             response[field] = approvedConstantPlaceholder(field)
             continue
 
-        # LAST4 hoặc RAW cần xem giá trị trong trusted compute.
+        # LAST4 or RAW requires reading value inside trusted compute.
         raw = fetchOrDecryptAuthorizedField(resource, field)
         if mode == LAST4:
             response[field] = safeMaskFromValidatedCanonical(raw)
@@ -962,160 +962,160 @@ function buildResponse(actorToken, resourceRef, purpose, channel):
     auditDecisionMetadataOnly(actor, resource, policy.version)
     return serializeWithoutUnknownFields(response)
 
-# Kiểm soát cụ thể cho errors, logs, stream, cache,
-# pagination, export và recipient phải được áp riêng.
+# Specific controls for errors, logs, streams, caches,
+# pagination, exports, and recipients must apply separately.
 ~~~
 
-### 27.1. Engine không được chỉ kiểm tra ở cuối
+### 27.1. Engines must not check only at the end
 
-Nếu fetchOrDecryptAuthorizedField được gọi **trước khi biết mode**, service có thể đọc và lưu raw vào logs/cache không cần. Tách **status/reference/aggregate** khỏi raw path, dùng projection càng sớm càng tốt.
+If `fetchOrDecryptAuthorizedField` runs **before knowing the mode**, the service may unnecessarily pull and log/cache raw values. Separate **status/reference/aggregate** paths from raw paths, projecting as early as possible.
 
-### 27.2. Fail-safe cần vận hành
+### 27.2. Fail-safe must remain operable
 
-Khi PIP hoặc label registry không sẵn sàng, hành động raw có thể bị chặn và case được chuyển review. Tuy nhiên, phải có xử lý khả dụng cho nhiệm vụ chính đáng theo chính sách: trạng thái tối thiểu, retry, escalation hoặc đường khẩn cấp có kiểm soát. Không biến lỗi policy thành quyền RAW toàn cục.
+When PIP or label registries go down, raw actions can be blocked and cases routed to review. Still, provide operational continuity for legitimate work per policy: minimal statuses, retries, escalation, or controlled emergency paths. Never turn policy outages into global `RAW` access.
 
-## 28. Kiểm thử end-to-end
+## 28. End-to-end testing
 
-| Tình huống | Kết quả kỳ vọng |
-| --- | --- |
-| Support được giao case xem đơn | Mask theo field rule, không raw |
-| Support không được giao case | Deny trước khi trả object masked |
-| User tenant A yêu cầu record B | Deny, không lộ presence |
-| Courier có active assignment | Chỉ contact relay/field đã duyệt |
-| Courier sau khi giao xong | Không còn raw contact theo nhiệm vụ cũ |
-| Role mới không có policy | Không mặc định RAW |
-| Field chưa có nhãn | Restrict/review thay vì Public |
-| Nhãn tăng mức giữa phiên | Cache invalidation/re-evaluate |
-| Request gửi displayMode=RAW | Server không tin mode từ client |
-| API status | Không decrypt phone nếu không cần |
-| DTO mới thêm trường nhạy cảm | Field không tự xuất hiện ngoài allowlist |
-| GraphQL alias/nested field | Không bypass masking/row policy |
-| DataLoader cache giữa hai actors | Không trả raw/masked object của actor khác |
-| Query filter raw phone | Không xác nhận giá trị ngoài quyền |
-| Sort theo salary bị che | Không lộ thứ tự raw ngoài policy |
-| Aggregate trên nhóm nhỏ | Không cho suy một record nếu quy trình yêu cầu bảo vệ |
-| API search/autocomplete | Không lộ raw contact qua gợi ý |
-| Error handler exception | Không echo field hoặc raw request |
-| Audit/APM/log | Không có raw secrets/PII |
-| Proxy/CDN cache | Không trả raw cho actor có quyền thấp |
-| Export CSV/XLSX | Chỉ columns/cells được duyệt; không sheet ẩn raw |
-| PDF viewer overlay | Download bản đã redact thực |
-| OCR text/index | Không truy xuất raw qua đường phụ |
-| Event producer/CDC | Không phát raw field ngoài contract |
-| Consumer DLQ/replay | Không mở rộng quyền dữ liệu |
-| WebSocket/subscription | Reauthorization theo chính sách khi đổi grant |
-| Job queued trước revoke | Không tạo/phát raw export sau revoke |
-| JWT role claim stale | Không dùng claim stale để cấp raw |
-| KMS decrypt | Chỉ sau policy; không phát plaintext ngoài mode |
-| Mobile/offline | Bản đã tải có giới hạn và lifecycle phù hợp |
-| Backup restore | Chính sách mới không bị ghi đè bằng grant cũ |
-| Staging/CI | Chỉ synthetic fixtures hoặc ngoại lệ có duyệt |
-| Accessibility | Người dùng hiểu field bị ẩn khác missing |
-| Masking Unicode/chuỗi ngắn | Không vô tình lộ toàn bộ hoặc cắt sai |
-| Đổi thông tin sai | Không che lỗi dữ liệu thay quy trình correction |
+| Scenario | Expected outcome |
+|---|---|
+| Assigned Support views order | Masked per field rules, no raw |
+| Unassigned Support | Denied before returning masked object |
+| Tenant A user requests record B | Denied, no presence leak |
+| Courier with active assignment | Only approved contact relay/fields |
+| Courier after delivery completion | No lingering raw contact from old task |
+| New role lacking policy | Never defaults to `RAW` |
+| Unlabeled field | Restricted/reviewed rather than `Public` |
+| Label escalates mid-session | Cache invalidated/re-evaluated |
+| Request sends `displayMode=RAW` | Server ignores client-supplied mode |
+| Status API | Never decrypts phone needlessly |
+| DTO gains new sensitive field | Field excluded outside allowlist |
+| GraphQL aliases/nested fields | Never bypass masking/row policies |
+| DataLoader cache across two actors | Never serves another actor's raw/masked object |
+| Query filtering raw phone | Cannot confirm unauthorized values |
+| Sorting by masked salary | Does not expose unauthorized raw order |
+| Small-group aggregate | Prevents single-record inference where required |
+| Search/autocomplete API | Never leaks raw contacts in suggestions |
+| Error handler exceptions | Never echoes fields or raw requests |
+| Audits/APM/logs | Zero raw secrets/PII |
+| Proxy/CDN caches | Never serves raw to lower-privilege actors |
+| CSV/XLSX exports | Only approved columns/cells; no hidden raw sheets |
+| PDF overlay viewer | Downloads truly redacted artifact |
+| OCR text/indexes | No raw retrieval via side paths |
+| Event producers/CDC | Never emits out-of-contract raw fields |
+| Consumer DLQs/replays | Never expands data permissions |
+| WebSockets/subscriptions | Reauthorizes per policy when grants change |
+| Job queued before revocation | Never builds/releases raw export post-revocation |
+| Stale JWT role claims | Never uses stale claims to grant raw |
+| KMS decrypt | Only post-policy; never emits plaintext beyond mode |
+| Mobile/offline | Downloaded copies carry bounds and lifecycles |
+| Backup restores | New policies are not overwritten by old grants |
+| Staging/CI | Synthetic fixtures only or approved exceptions |
+| Accessibility | Users distinguish restricted fields from missing data |
+| Unicode/short-string masking | Never accidentally exposes full text or splits glyphs |
+| Correcting bad info | Never hides data errors in place of correction workflows |
 
 ### 28.1. Given–When–Then
 
 ~~~text
 Given:
-  - một nhân viên Support có role phù hợp nhưng không được giao case
-  - case tồn tại ở tenant khác
+  - a Support agent with the right role yet unassigned to the case
+  - the case belongs to another tenant
 When:
-  - nhân viên gọi API xem số liên hệ
+  - the agent calls the contact-view API
 Then:
-  - PEP từ chối record access
-  - API không trả phone masked hay metadata tiết lộ hồ sơ
-  - audit chỉ ghi mã tham chiếu an toàn và reason code
+  - the PEP denies record access
+  - the API returns neither masked phone nor record-disclosing metadata
+  - the audit records only safe reference IDs and reason code
 
 Given:
-  - Support được giao case
-  - mode chỉ cho LAST4
+  - Support assigned to the case
+  - mode permits LAST4 only
 When:
-  - Support gọi REST, GraphQL hoặc export của case
+  - Support calls REST, GraphQL, or case export
 Then:
-  - raw contact không xuất hiện ở network response hoặc file
-  - không có raw contact trong log/cache/trace
-  - GraphQL alias và nested field không bypass policy
+  - raw contact is absent from network responses and files
+  - zero raw contact appears in logs/caches/traces
+  - GraphQL aliases and nested fields cannot bypass policy
 
 Given:
-  - một nhân viên Courier đang được giao chuyến
-  - assignment kết thúc và quyền bị revoke
+  - a Courier assigned to a trip
+  - the assignment ends and permission is revoked
 When:
-  - Courier gọi lại endpoint bằng token cũ hoặc cursor cũ
+  - the Courier calls endpoints with old tokens or cursors
 Then:
-  - server đánh giá quyền hiện hành
-  - không tiếp tục cấp raw/relay ngoài workflow
-  - cache và stream được xử lý theo thời điểm hiệu lực đã duyệt
+  - the server evaluates current permissions
+  - stops issuing raw/relays outside the workflow
+  - handles caches and streams per approved effective time
 
 Given:
-  - PDF có vùng chữ được che bằng overlay
+  - a PDF has text covered by an overlay
 When:
-  - file được tải và kiểm tra text layer/metadata
+  - the file is downloaded and inspected for text layers/metadata
 Then:
-  - bản phát hành không chứa nội dung cần redact
-  - nếu không chứng minh được, không coi là redacted hoàn tất
+  - the released file contains none of the redacted content
+  - if unprovable, never treat redaction as complete
 ~~~
 
-### 28.2. Negative tests quan trọng hơn screenshot UI
+### 28.2. Negative tests matter more than UI screenshots
 
-Một screenshot trông như đã che chỉ xác nhận một phần giao diện. Test phải kiểm tra **raw response bytes, serialized DTO, database query permissions, error payload, event, export artifacts, cache và provider input** bằng fixtures giả. Với PDF/ảnh, dùng kiểm tra nội dung thực và các lớp ẩn.
+A screenshot showing masks proves only part of the UI. Tests must inspect **raw response bytes, serialized DTOs, database query permissions, error payloads, events, export artifacts, caches, and provider inputs** using fake fixtures. For PDFs/images, inspect actual contents and hidden layers.
 
-## 29. Hiệu năng, vận hành và consistency
+## 29. Performance, operations, and consistency
 
-Dynamic masking có thể tăng chi phí PDP, fetch field, decrypt, projection và policy cache. Tối ưu phải giữ ranh giới quyền.
+Dynamic masking can add overhead for PDP calls, field fetches, decryption, projection, and policy caching. Optimizations must preserve permission boundaries.
 
-### 29.1. Cách giảm chi phí có kiểm soát
+### 29.1. Controlled cost-reduction techniques
 
-- **Projection sớm:** endpoint status không load raw phone.
-- **Batch policy evaluation:** đánh giá nhiều field/record theo cùng actor/purpose có version.
-- **Policy cache có ngữ cảnh:** key theo tenant/actor/role/purpose/resource/decision version nếu phù hợp; invalidate khi quyền đổi.
-- **Precomputed derived status:** dùng cờ đã xác minh nếu chính sách cho phép, không decrypt raw cho mỗi lượt hiển thị.
-- **Data products hẹp:** analytics chỉ query tổng hợp thay vì quét từng raw record.
-- **KMS chỉ ở đường cần decrypt:** tránh gọi KMS cho OMIT/STATUS.
-- **Rate limiting và query budgets:** giảm nguy cơ inference và tải bất thường.
-- **SLA rõ cho revoke:** đo thời gian stale ALLOW/RAW ở các PEP khác nhau.
+- **Early projection:** status endpoints never load raw phones.
+- **Batch policy evaluation:** evaluate multiple fields/records for the same versioned actor/purpose.
+- **Contextual policy caches:** key by tenant/actor/role/purpose/resource/decision version when appropriate; invalidate on permission changes.
+- **Precomputed derived statuses:** use verified flags when policy allows instead of decrypting raw on every display.
+- **Narrow data products:** analytics queries aggregates rather than scanning raw records.
+- **KMS only on decrypt paths:** skip KMS for `OMIT`/`STATUS`.
+- **Rate limiting and query budgets:** curb inference and abnormal load.
+- **Explicit revocation SLAs:** measure stale `ALLOW`/`RAW` propagation across PEPs.
 
-### 29.2. Trade-off của cache
+### 29.2. Cache trade-offs
 
-Cache quyết định masking có thể tăng hiệu năng nhưng phải tính **độ mới** và thay đổi assignment/label. Với field rủi ro cao, kiểm tra lại ở runtime có thể phù hợp hơn cache dài. Không hardcode một thời gian cache là an toàn cho mọi loại dữ liệu.
+Caching masking decisions boosts speed yet must account for **freshness** and assignment/label changes. For high-risk fields, runtime re-checks can outweigh long caches. Never hardcode one cache TTL as safe for every data type.
 
-### 29.3. Progressive delivery của policy
+### 29.3. Progressive policy delivery
 
-Khi thay policy:
+When changing policies:
 
-1. Ghi version, owner, căn cứ và scope.
-2. Kiểm thử ma trận vai trò/record/field.
-3. Chạy shadow decision hoặc canary với dữ liệu giả/được phép nếu phù hợp.
-4. Theo dõi số RAW decisions, denies, mask misses và raw leakage.
-5. Invalidates cache/consumer state và test export/job.
-6. Có rollback policy an toàn nhưng không tự phục hồi quyền RAW rộng hơn khi quay phiên bản.
+1. Record version, owner, basis, and scope.
+2. Test the role/record/field matrix.
+3. Run shadow decisions or canaries with synthetic/authorized data if suitable.
+4. Track `RAW` decisions, denials, mask misses, and raw leaks.
+5. Invalidate caches/consumer state and test exports/jobs.
+6. Keep safe rollback plans that never silently restore broader `RAW` rights upon version revert.
 
-## 30. Monitoring và bằng chứng masking có hiệu lực
+## 30. Monitoring and evidence of effective masking
 
-| Metric | Câu hỏi | Giới hạn |
-| --- | --- | --- |
-| Raw disclosure decisions theo purpose | Có quá nhiều lần phát RAW không? | Có thể hợp lệ trong workflow hẹp |
-| Field mode distribution | Tỷ lệ OMIT/MASK/RELAY/RAW thay đổi ra sao? | Không đếm số mask như chất lượng duy nhất |
-| Unknown/missing label decisions | Có data gap hoặc policy drift? | Scanner có thể sai |
-| Cross-tenant/row denial attempts | Có request sai scope? | Không suy ngay ác ý |
-| Masking bypass findings | Có endpoint/SQL/file bypass? | Cần test từng đường |
-| Export artifacts with raw values | Có tạo bản sao vượt quyền? | Quét bằng dữ liệu giả/được phép |
-| Raw values in logs/APM | Có leakage trước masking? | Scanner có false negatives |
-| Cached stale RAW after revoke | Permission cache có vấn đề? | Theo target/version |
-| Query inference controls triggered | Predicate/rate/group có nguy cơ? | Phải tránh false positives gây hỏng nhiệm vụ |
-| Policy evaluation latency | Chi phí PDP có chấp nhận được? | Không tắt checks để tối ưu mù |
-| Masked response verification coverage | Có test API, BI, event, files? | Coverage không chứng minh không có lỗ hổng |
-| OCR/redaction failure rate | File phát hành có raw layers? | Có thể cần review thủ công |
-| Downstream recipient confirmations | Bên nhận đã xử lý đúng scope? | ACK khác VERIFIED |
-| Restore masking state drift | Backup có hồi sinh policy/grant cũ? | Cần diễn tập phục hồi |
+| Metric | Question | Limitation |
+|---|---|---|
+| `RAW` disclosure decisions by purpose | Are too many `RAW` disclosures occurring? | May be legitimate in narrow workflows |
+| Field mode distribution | How do `OMIT`/`MASK`/`RELAY`/`RAW` ratios shift? | Do not treat mask counts as sole quality signal |
+| Unknown/missing label decisions | Are there data gaps or policy drift? | Scanners can err |
+| Cross-tenant/row denial attempts | Are out-of-scope requests happening? | Do not assume malice automatically |
+| Masking bypass findings | Are endpoint/SQL/file bypasses occurring? | Each path needs testing |
+| Export artifacts with raw values | Are out-of-privilege copies generated? | Scan with fake/authorized data |
+| Raw values in logs/APM | Is leakage occurring pre-masking? | Scanners have false negatives |
+| Stale cached `RAW` post-revocation | Are permission caches lagging? | Track per target/version |
+| Query inference controls triggered | Are predicates/rates/groups risky? | Avoid false positives breaking tasks |
+| Policy evaluation latency | Is PDP overhead acceptable? | Never disable checks to optimize blindly |
+| Masked response verification coverage | Are APIs, BI, events, files tested? | Coverage does not prove zero bugs |
+| OCR/redaction failure rate | Do released files keep raw layers? | May need manual review |
+| Downstream recipient confirmations | Did recipients respect scope? | `ACK` differs from `VERIFIED` |
+| Restore masking state drift | Did backups revive old policies/grants? | Requires restore drills |
 
-### 30.1. Không tạo dữ liệu nhạy cảm mới để đo masking
+### 30.1. Do not create new sensitive data to measure masking
 
-Một metric kiểm tra LAST4 không cần gửi 4 chữ số cuối vào labels. Có thể dùng **policyRef, mode, resultCode, source version, target PEP**, với quyền và retention phù hợp. Tránh log raw customer data để chứng minh hệ thống đã bảo vệ nó.
+A metric tracking `LAST4` never needs the 4 digits in its labels. Use **`policyRef`, `mode`, `resultCode`, source version, and target PEP** with matching access controls and retention. Avoid logging raw customer data just to prove the system protected it.
 
-## 31. Tình huống xuyên suốt: Nền tảng đơn hàng và đối tác giao nhận
+## 31. End-to-end scenario: an order platform and delivery partners
 
-Một ứng dụng có các bảng và tài sản:
+An application holds these tables and assets:
 
 ~~~text
 orders(
@@ -1135,39 +1135,39 @@ documents(
 )
 ~~~
 
-Các luồng hiện tại:
+Current flows:
 
-1. Support dùng portal xem trạng thái, cần xác minh đúng đơn.
-2. Courier được giao cần đến đúng điểm giao, đôi khi cần liên hệ.
-3. Analytics chỉ cần thống kê số chuyến theo vùng.
-4. Notification gửi trạng thái và receiptRef.
-5. Security reviewer có thể cần bằng chứng theo case được giao.
-6. Export job tạo CSV dùng cùng OrderEntity cho mọi role.
-7. GraphQL resolver trả nested customer object.
-8. Log APM ghi raw response khi lỗi.
-9. PDF chứng từ được che bằng lớp CSS trong viewer, nhưng URL raw file vẫn tải được.
-10. Một event OrderUpdated gửi toàn order object sang broker.
-11. Cache theo orderRef không phân biệt actor.
-12. Một shipper đã kết thúc chuyến vẫn giữ token cũ.
-13. Một số file cũ đã được tải và backup chứa snapshot trước khi policy đổi.
-14. Staging copy dữ liệu production để demo màn hình.
+1. Support uses a portal to view statuses and confirm the right order.
+2. Assigned couriers need to reach the drop-off point and occasionally contact recipients.
+3. Analytics needs only regional trip statistics.
+4. Notifications send status and `receiptRef`.
+5. Security reviewers may need evidence for assigned cases.
+6. Export jobs build CSVs using the same `OrderEntity` for all roles.
+7. GraphQL resolvers return nested customer objects.
+8. APM logs raw responses on errors.
+9. PDF documents are covered with a CSS layer in the viewer, while raw file URLs remain downloadable.
+10. An `OrderUpdated` event emits the full order object to the broker.
+11. Caching by `orderRef` ignores actors.
+12. A courier who finished a trip still holds an old token.
+13. Legacy downloaded files and backups contain pre-policy-change snapshots.
+14. Staging copies production data for screen demos.
 
-### 31.1. Data classification và minimization
+### 31.1. Data classification and minimization
 
-| Dữ liệu | Tác vụ cần | Mode ưu tiên | Khi nào cần RAW? |
-| --- | --- | --- | --- |
-| orderRef/status | Hầu hết workflow theo quyền record | DTO status | Không liên quan |
-| recipientPhone | Support xác minh đơn | LAST4 nếu được duyệt hoặc CONTACT_STATUS | Chỉ nhiệm vụ cụ thể |
-| recipientPhone | Courier liên lạc | RELAY_REF | Khi relay không đủ và có quyền riêng |
-| deliveryAddress | Courier đang giao | Độ chi tiết đủ để giao | Khi địa chỉ cần thiết |
-| deliveryAddress | Analytics | REGION_AGGREGATE | Thông thường không |
-| deliveryNote | Giao nhận có điều kiện | OMIT hoặc bản trích có review | Chỉ khi nhiệm vụ yêu cầu |
-| document/PDF | Reviewer được phân công | Redacted viewer/metadata | Raw theo quyền case hẹp |
-| OCR text | Tìm kiếm chứng từ có quyền | Index/preview được kiểm soát | Chỉ khi cần và có thẩm quyền |
-| payment data | Status notification | OMIT | Không |
-| support audit logs | Điều tra truy cập | Metadata về quyết định | Raw log không là mặc định |
+| Data | Task need | Preferred mode | When is `RAW` needed? |
+|---|---|---|---|
+| `orderRef`/status | Most record-authorized workflows | Status DTO | N/A |
+| `recipientPhone` | Support verifying order | `LAST4` if approved or `CONTACT_STATUS` | Specific task only |
+| `recipientPhone` | Courier contacting | `RELAY_REF` | When relay is insufficient and separately authorized |
+| `deliveryAddress` | Active courier delivering | Granularity sufficient to deliver | When exact address is essential |
+| `deliveryAddress` | Analytics | `REGION_AGGREGATE` | Typically never |
+| `deliveryNote` | Conditional delivery | `OMIT` or reviewed excerpt | Only when task requires |
+| Document/PDF | Assigned reviewer | Redacted viewer/metadata | Raw under narrow case permissions |
+| OCR text | Authorized document search | Controlled index/preview | Only when needed and authorized |
+| Payment data | Status notification | `OMIT` | Never |
+| Support audit logs | Access investigation | Decision metadata | Raw logging is never default |
 
-### 31.2. Mẫu kết quả cho Support
+### 31.2. Sample Support output
 
 ~~~json
 {
@@ -1181,7 +1181,7 @@ Các luồng hiện tại:
 }
 ~~~
 
-### 31.3. Mẫu kết quả cho Notification
+### 31.3. Sample Notification output
 
 ~~~json
 {
@@ -1192,7 +1192,7 @@ Các luồng hiện tại:
 }
 ~~~
 
-### 31.4. Mẫu kết quả cho Courier đang hoạt động
+### 31.4. Sample active Courier output
 
 ~~~json
 {
@@ -1203,9 +1203,9 @@ Các luồng hiện tại:
 }
 ~~~
 
-Mẫu trên giả định contact relay có quyền và hiệu lực thời gian phù hợp. Nếu thật sự cần raw địa chỉ để giao nhận, API riêng phải áp **same tenant + active assignment + purpose + field authorization**, không dùng masked customer profile chung.
+The sample assumes `contactRelay` enforces appropriate permissions and time validity. If a raw delivery address is genuinely required, a dedicated API must enforce **same tenant + active assignment + purpose + field authorization**, rather than using a generic masked customer profile.
 
-### 31.5. Kiến trúc cải tiến
+### 31.5. Improved architecture
 
 ~~~mermaid
 flowchart TD
@@ -1227,164 +1227,163 @@ flowchart TD
     K --> N[Recipient-specific egress]
 ~~~
 
-### 31.6. Các lỗi cần sửa và ưu tiên
+### 31.6. Bugs to fix and priorities
 
-| Lỗi | Rủi ro | Biện pháp |
-| --- | --- | --- |
-| Frontend CSS che phone | Raw vẫn trong network | Server-side projection/masking |
-| OrderEntity dùng cho mọi response | Over-sharing và schema drift | DTO theo use case |
-| Event full order | Broker/consumer nhận dữ liệu thừa | Projection riêng theo recipient |
-| GraphQL nested customer | Bypass chính sách REST | Resolver/service boundary dùng cùng PEP |
-| Cache theo orderRef | Raw leak qua actor khác | No-store hoặc cache key/policy isolation |
-| Export raw | Bản copy không kiểm soát | Export action và output allowlist |
-| PDF overlay-only | Text layer/raw URL vẫn lộ | Redacted artifact thực + download authorization |
-| Log APM raw body | Tràn dữ liệu vào observability | Tắt body capture, metadata audit |
-| Assignment đã kết thúc | Actor vẫn dùng token cũ | Reauthorization, invalidation và test |
-| Staging copy production | Bản sao ngoài scope | Synthetic fixtures, quyền/TTL riêng |
-| Backup chứa policy cũ | Restore phục vụ RAW ngoài quyền | Reconcile policy/grants trước mở traffic |
+| Bug | Risk | Control |
+|---|---|---|
+| Frontend CSS hides phone | Raw sits in network | Server-side projection/masking |
+| `OrderEntity` used for all responses | Over-sharing and schema drift | Use-case DTOs |
+| Full order events | Brokers/consumers get excess data | Recipient-specific projections |
+| GraphQL nested customer | Bypasses REST policy | Resolvers/service boundary share PEP |
+| `orderRef`-keyed cache | Raw leaks across actors | `no-store` or cache key/policy isolation |
+| Raw exports | Uncontrolled copies | Export actions and output allowlists |
+| Overlay-only PDF | Text layer/raw URLs exposed | Truly redacted artifacts + download authz |
+| APM logs raw bodies | Floods observability with data | Disable body capture, metadata audits |
+| Ended assignments | Actors still use old tokens | Reauthorization, invalidation, and tests |
+| Staging clones production | Out-of-scope copies | Synthetic fixtures, separate permissions/TTL |
+| Backups hold old policies | Restores serve unauthorized `RAW` | Reconcile policies/grants before opening traffic |
 
-### 31.7. Kế hoạch triển khai có kiểm chứng
+### 31.7. Verifiable implementation plan
 
-1. **Inventory** các field, category, classification, source/derivative/copies.
-2. Xác định **recipient–purpose–field matrix** và chốt chế độ OMIT/STATUS/MASK/RELAY/AGGREGATE/RAW.
-3. Bổ sung row-level authorization theo tenant và assignment, không tin client mode.
-4. Tách API DTO cho status, Support, Courier, Analytics và reviewer.
-5. Đưa policy decision vào service boundary dùng cho REST, GraphQL, job, download.
-6. Thay frontend-only masking bằng server-side output projection.
-7. Với field được mã hóa, kiểm tra quyền trước decrypt, chỉ unwrap khi cần.
-8. Thiết kế cache/response headers theo authorization và policy version.
-9. Chặn filter/sort/search/count suy ra raw ngoài quyền.
-10. Sửa event producer, CDC, DLQ, webhook theo recipient contracts.
-11. Rà soát logger, APM, gateway, query logs, BI exports, CSV/PDF attachments.
-12. Với PDF, tạo bản phát hành redacted thực; kiểm tra text layer và metadata.
-13. Thử revoke assignment/token, stale cache, stream và queued export.
-14. Quản lý retention của source, masked artifacts, logs, backups và bên nhận.
-15. Chuyển staging/CI sang synthetic fixtures, tách quyền dữ liệu thật.
-16. Chạy test end-to-end và ghi rõ target VERIFIED/PENDING.
+1. **Inventory** fields, categories, classifications, sources/derivatives/copies.
+2. Define the **recipient–purpose–field matrix** and lock modes (`OMIT`/`STATUS`/`MASK`/`RELAY`/`AGGREGATE`/`RAW`).
+3. Add row-level authorization by tenant and assignment; ignore client-supplied modes.
+4. Split API DTOs for status, Support, Courier, Analytics, and reviewers.
+5. Place policy decisions in the shared service boundary across REST, GraphQL, jobs, and downloads.
+6. Replace frontend-only masking with server-side output projections.
+7. For encrypted fields, verify permissions before decrypting, unwrapping only when needed.
+8. Design caches/response headers around authorization and policy versions.
+9. Block filters/sorts/search/counts from inferring unauthorized raw values.
+10. Update event producers, CDC, DLQs, and webhooks to recipient contracts.
+11. Audit loggers, APM, gateways, query logs, BI exports, and CSV/PDF attachments.
+12. For PDFs, produce truly redacted releases; inspect text layers and metadata.
+13. Test assignment/token revocation, stale caches, streams, and queued exports.
+14. Govern retention across sources, masked artifacts, logs, backups, and recipients.
+15. Move staging/CI to synthetic fixtures; isolate real-data privileges.
+16. Run end-to-end tests and explicitly record `VERIFIED`/`PENDING` targets.
 
-### 31.8. Tiêu chí nghiệm thu
+### 31.8. Acceptance criteria
 
-- Support chỉ nhận field thực sự cần, không có raw phone ở network/GraphQL/export.
-- Người chưa được giao case không nhận response masked tiết lộ tồn tại record.
-- Courier có active assignment chỉ thấy dữ liệu cần phục vụ chuyến.
-- Courier sau kết thúc không còn đường raw qua token/cursor/cache cũ.
-- Notification và Analytics không được cấp raw contact hoặc full order event.
-- REST, GraphQL, WebSocket, batch export, BI và signed URL có policy tương thích.
-- Cache không trả response của reviewer RAW cho Support hoặc tenant khác.
-- Filter/sort/count không cho suy ra field bị che ngoài quyền được duyệt.
-- Không có raw trong audit/APM/error logs do luồng masking tạo.
-- PDF/OCR/file export không còn các lớp/metadata chưa được phép trong bản phát.
-- Retention/hold xử lý độc lập với masked display.
-- Backup restore không tái kích hoạt permission/policy cũ.
-- Dữ liệu test dùng synthetic, không nhân bản production ngoài nhu cầu.
-- Bằng chứng kiểm tra ghi chính xác scope và giới hạn.
+- Support receives only truly needed fields, with zero raw phones in network/GraphQL/exports.
+- Unassigned staff receive no masked responses exposing record existence.
+- Active couriers see only data needed to fulfill the trip.
+- Post-delivery couriers retain zero raw paths via old tokens/cursors/caches.
+- Notifications and Analytics receive neither raw contacts nor full order events.
+- REST, GraphQL, WebSockets, batch exports, BI, and signed URLs align on policy.
+- Caches never serve a reviewer's `RAW` response to Support or another tenant.
+- Filters/sorts/counts cannot infer masked fields beyond approved permissions.
+- Zero raw data appears in audits/APM/error logs generated by masking flows.
+- PDFs/OCR/exports contain zero unauthorized layers/metadata in releases.
+- Retention/holds operate independently of masked display.
+- Backup restores never re-enable old permissions/policies.
+- Tests use synthetic data without cloning production needlessly.
+- Test evidence explicitly documents scope and limitations.
 
-### 31.9. Câu hỏi tự kiểm tra
+### 31.9. Self-check questions
 
-1. Dynamic masking khác static masking ở điểm nào?
-2. Vì sao masking trong CSS không phải security boundary?
-3. Trình tự row authorization và field masking nên ra sao?
-4. Vì sao actor có role Support chưa chắc xem được masked contact ở mọi case?
-5. Khi nào OMIT tốt hơn LAST4?
-6. Vì sao last4 vẫn có thể được coi là dữ liệu cá nhân?
-7. DDM ở database có thay TDE hoặc application encryption không?
-8. Vì sao SELECT từ view đã che không đủ nếu tài khoản còn quyền bảng gốc?
-9. Filter theo raw birthDate có thể làm lộ thông tin đã che thế nào?
-10. Query sort hoặc count cũng cần phân quyền vì sao?
-11. Một CDN cache có thể làm bypass masking như thế nào?
-12. GraphQL alias hoặc nested resolver tạo nguy cơ gì?
-13. Vì sao producer phải giảm dữ liệu event trước khi phát?
-14. Tại sao PDF overlay-only chưa phải redaction hoàn tất?
-15. Mã hóa nguồn có che OCR text trong index không?
-16. Vì sao raw access phải được kiểm tra lại khi assignment hoặc purpose thay đổi?
-17. Một file đã tải có bị xóa bởi việc revoke quyền viewer không?
-18. Vì sao dynamic masking không thay retention hoặc xử lý dữ liệu sai?
-19. Những test nào chứng minh masking hiệu lực trên export và log?
-20. Khi không rõ nhãn/owner, engine có nên tự cấp RAW không?
+1. How does dynamic masking differ from static masking?
+2. Why is CSS masking not a security boundary?
+3. In what order should row authorization and field masking run?
+4. Why might a `Support` role still be denied masked contact on a case?
+5. When is `OMIT` better than `LAST4`?
+6. Why can `last4` still be considered personal data?
+7. Does database DDM replace TDE or application encryption?
+8. Why is `SELECT` from a masked view insufficient if the account still holds base-table privileges?
+9. How can filtering on raw `birthDate` expose masked info?
+10. Why do query sorts or counts also require authorization?
+11. How can a CDN cache bypass masking?
+12. What risks do GraphQL aliases or nested resolvers introduce?
+13. Why must producers minimize event payloads prior to emission?
+14. Why is an overlay-only PDF not complete redaction?
+15. Does source encryption hide OCR text inside search indexes?
+16. Why must raw access be re-checked when assignment or purpose changes?
+17. Does revoking viewer permission delete already-downloaded files?
+18. Why does dynamic masking not replace retention or correcting inaccurate data?
+19. Which tests prove masking works across exports and logs?
+20. When labels/owners are unclear, should the engine default to `RAW`?
 
-## 32. Sai lầm thường gặp
+## 32. Common mistakes
 
-**Sai lầm 1 — “Dữ liệu hiện dấu sao là an toàn.”**  
-Có thể raw vẫn có trong HTML source, network, debug, cache hoặc file export.
+**Mistake 1 — "Stars on screen mean it's safe."**  
+Raw may still reside in HTML source, network traffic, debuggers, caches, or file exports.
 
-**Sai lầm 2 — “Masking là access control.”**  
-Một record không được phép xem phải bị DENY đúng scope, không trả bản masked để lộ sự tồn tại.
+**Mistake 2 — "Masking is access control."**  
+Unauthorized records must be `DENY`ed within scope rather than returning masked objects revealing their existence.
 
-**Sai lầm 3 — “Mọi field Confidential đều chỉ cần last4.”**  
-Purpose, field semantics và rủi ro quyết định chế độ; đôi khi phải OMIT hoàn toàn.
+**Mistake 3 — "Every `Confidential` field only needs `last4`."**  
+Purpose, field semantics, and risk dictate modes; sometimes full `OMIT` is required.
 
-**Sai lầm 4 — “Một role là đủ quyết định RAW.”**  
-Cần tenant, assignment, action, purpose, field, lifecycle, policy version.
+**Mistake 4 — "A single role suffices to grant `RAW`."**  
+Tenant, assignment, action, purpose, field, lifecycle, and policy version are needed.
 
-**Sai lầm 5 — “DDM trong DB đã bảo vệ khỏi mọi SQL reader.”**  
-Quyền bảng gốc, UNMASK/admin, predicate, backup, export hoặc bản sao có thể bypass.
+**Mistake 5 — "DB DDM protects against every SQL reader."**  
+Base-table rights, `UNMASK`/admin roles, predicates, backups, exports, or copies can bypass it.
 
-**Sai lầm 6 — “Chỉ che cột trả về, WHERE không sao.”**  
-Filter/sort/count có thể tạo oracle suy ra giá trị ẩn.
+**Mistake 6 — "Mask only returned columns; `WHERE` doesn't matter."**  
+Filters/sorts/counts create oracles inferring hidden values.
 
-**Sai lầm 7 — “Null có nghĩa người dùng chưa khai.”**  
-Có thể là bị che hoặc chưa được phép; contract phải phân biệt.
+**Mistake 7 — "`Null` means the user left it blank."**  
+It may mean masked or unauthorized; contracts must disambiguate.
 
-**Sai lầm 8 — “Masked value tự là anonymized.”**  
-Last4, mã vùng, reference và masked email vẫn có thể liên kết với cá nhân.
+**Mistake 8 — "Masked values are automatically anonymized."**  
+`Last4`, region codes, references, and masked emails remain linkable to individuals.
 
-**Sai lầm 9 — “JSON serializer che trường là đủ.”**  
-GraphQL, logging, events, exports và background jobs có đường riêng.
+**Mistake 9 — "A JSON serializer hiding fields suffices."**  
+GraphQL, logging, events, exports, and background jobs take separate paths.
 
-**Sai lầm 10 — “Mã hóa field thì không cần masking.”**  
-Sau decrypt raw vẫn có thể bị chia sẻ quá mức; hai biện pháp có vai trò khác nhau.
+**Mistake 10 — "Encrypted fields need no masking."**  
+Post-decrypt raw can still be over-shared; the two controls play distinct roles.
 
-**Sai lầm 11 — “Redact ảnh bằng hình chữ nhật đen.”**  
-PDF text layer, annotation, EXIF hoặc object gốc có thể còn chứa nội dung.
+**Mistake 11 — "Redact images with black rectangles."**  
+PDF text layers, annotations, EXIF, or original objects can retain content.
 
-**Sai lầm 12 — “Revoke role là xóa file đã tải.”**  
-Revoke chỉ chặn đường mới trong phạm vi kiểm soát, không thu hồi mọi bản sao.
+**Mistake 12 — "Revoking a role deletes downloaded files."**  
+Revocation only blocks new paths inside your control; it never recalls existing copies.
 
-**Sai lầm 13 — “Log masked output nên trace chắc an toàn.”**  
-Gateway và APM có thể ghi raw trước bước masking.
+**Mistake 13 — "Logs are masked, so traces must be safe."**  
+Gateways and APM may capture raw before masking executes.
 
-**Sai lầm 14 — “Một test UI đủ chứng minh không rò.”**  
-Phải test response bytes, role, row, GraphQL, BI, event, file, cache, restore.
+**Mistake 14 — "One UI test proves zero leakage."**  
+Must test response bytes, roles, rows, GraphQL, BI, events, files, caches, and restores.
 
-**Sai lầm 15 — “Dữ liệu sai thì cứ che.”**  
-Accuracy cần correction, không thể dùng masking để tiếp tục quyết định bằng dữ liệu sai.
+**Mistake 15 — "Just mask bad data."**  
+Accuracy requires correction, never hiding errors behind masks to keep making bad decisions.
 
-## 33. Checklist triển khai Dynamic masking
+## 33. Dynamic masking implementation checklist
 
-Trước khi đưa policy mới lên production, xác minh:
+Before releasing a new policy to production, verify:
 
-- **Purpose:** Mỗi recipient và field có mục đích sử dụng rõ.
-- **Necessity:** Đã thử không thu/không chia sẻ, status, relay, coarse hoặc aggregate trước partial mask.
-- **Inventory:** Asset, field path, category, lineage, owner và các bản sao đã biết.
-- **Classification:** Nhãn được phê duyệt, conflict/unknown được kiểm soát.
-- **Row authorization:** Actor không xem record ngoài tenant/assignment/case.
-- **Action scope:** read_status khác read_masked, read_raw, export, share_external.
-- **Field policy:** OMIT/MASK/RELAY/AGGREGATE/RAW có định nghĩa và test.
-- **Trusted context:** Role/purpose/tenant/label không lấy từ client tự khai.
-- **PDP/PEP:** Áp tại điểm xử lý thực, không chỉ frontend.
-- **Projection:** DTO hẹp; không load hoặc decrypt raw nếu không cần.
-- **DB:** Không nhầm DDM với encryption; giới hạn SELECT bảng gốc.
-- **API:** REST/GraphQL/gRPC được kiểm tra nhất quán.
-- **Inference:** Filter, sort, count, search và pagination có rule.
-- **Cache:** Không dùng shared raw response; invalidate khi revoke/label đổi.
-- **Events:** Producer giảm payload; CDC, DLQ và replay có scope.
-- **Files:** CSV/XLSX/PDF/ảnh/OCR thật sự không chứa phần ngoài quyền.
-- **AI:** Prompt, retrieval, embeddings, output, provider được review.
-- **Logs:** Proxy, app, APM, audit không lưu raw ngoài mục đích.
-- **Encryption:** Decrypt quyền hẹp, raw xử lý trong trusted boundary.
-- **Retention:** Masked artifacts và nguồn có vòng đời riêng.
-- **Deletion/accuracy:** Không dùng masking thay xóa hoặc sửa sai.
-- **Access revoke:** Trạng thái assignment/token và policy version được cập nhật.
-- **Backup/restore:** Reconcile nhãn, quyền, policy và bản sao trước phục vụ.
-- **Testing:** Negative test cross-tenant, stale role, export, raw logging, PDF layer.
-- **Evidence:** Ghi target và version VERIFIED; nêu phần PENDING.
-- **Safety/accessibility:** UI cho biết bị hạn chế khác dữ liệu thiếu; đường phục vụ nhiệm vụ thiết yếu có thẩm quyền.
+- **Purpose:** Every recipient and field has a clear processing purpose.
+- **Necessity:** Evaluated non-collection/non-sharing, status, relay, coarsening, or aggregation before partial masks.
+- **Inventory:** Assets, field paths, categories, lineage, owners, and copies are known.
+- **Classification:** Approved labels; conflicts/unknowns controlled.
+- **Row authorization:** Actors cannot see records outside tenant/assignment/case.
+- **Action scope:** `read_status` separated from `read_masked`, `read_raw`, `export`, `share_external`.
+- **Field policy:** `OMIT`/`MASK`/`RELAY`/`AGGREGATE`/`RAW` defined and tested.
+- **Trusted context:** Roles/purposes/tenants/labels never taken from client claims.
+- **PDP/PEP:** Enforced at real processing boundaries, not frontend alone.
+- **Projection:** Narrow DTOs; never load or decrypt unneeded raw.
+- **DB:** Never confuse DDM with encryption; restrict base-table `SELECT`.
+- **APIs:** REST/GraphQL/gRPC verified consistently.
+- **Inference:** Filters, sorts, counts, search, and pagination governed.
+- **Cache:** No shared raw responses; invalidate on revocation/label shifts.
+- **Events:** Producers minimize payloads; CDC, DLQs, and replays scoped.
+- **Files:** CSV/XLSX/PDF/images/OCR genuinely exclude out-of-scope parts.
+- **AI:** Prompts, retrieval, embeddings, outputs, and providers reviewed.
+- **Logs:** Proxies, apps, APM, audits store no out-of-purpose raw.
+- **Encryption:** Narrow decrypt rights; raw handled inside trusted boundaries.
+- **Retention:** Masked artifacts and sources carry distinct lifecycles.
+- **Deletion/accuracy:** Never use masking in place of deletion or rectification.
+- **Access revocation:** Assignment/token states and policy versions updated.
+- **Backup/restore:** Reconcile labels, permissions, policies, and copies before serving.
+- **Testing:** Negative tests for cross-tenant, stale roles, exports, raw logs, PDF layers.
+- **Evidence:** Record `VERIFIED` targets/versions; call out `PENDING` gaps.
+- **Safety/accessibility:** UI distinguishes restricted vs. missing; authorized essential workflows supported.
 
-## 34. Tổng kết
+## 34. Summary
 
-**Dynamic masking** là một công cụ **kiểm soát lượng dữ liệu được tiết lộ ở thời điểm đọc**. Nó không chỉ thay chuỗi bằng dấu sao: hệ thống phải **xác định actor có được biết record không, mục đích và nhiệm vụ có hợp lệ không, field nào thật sự cần, nhãn và policy nào áp dụng, và dạng đầu ra tối thiểu nào đủ cho recipient**.
+**Dynamic masking** is a tool for **controlling how much data is disclosed at read time**. It goes far beyond replacing characters with asterisks: the system must **verify whether the actor may know the record, whether the purpose and task are valid, which fields are genuinely needed, which labels and policies apply, and what minimal representation suffices for the recipient**.
 
-Chuỗi thực hành là **inventory + classification → purpose/recipient necessity → row/action authorization → field disclosure policy → projection hoặc mask ở trusted boundary → kiểm soát API/GraphQL/DB/BI/event/export/log/cache → kiểm tra inference và file ẩn → theo dõi revoke, retention, xóa, backup → test end-to-end và audit metadata**.
+The operational chain is **inventory + classification → purpose/recipient necessity → row/action authorization → field disclosure policy → projection or masking at trusted boundaries → API/GraphQL/DB/BI/event/export/log/cache controls → inference and hidden-file checks → tracking revocation, retention, deletion, backups → end-to-end testing and audit metadata**.
 
-Một thiết kế đạt yêu cầu khi **raw data không được phát tới actor hay hệ thống không cần nó**, kể cả qua đường phụ hoặc bản sao; các tình huống cần truy cập hợp lệ vẫn được giải quyết có điều kiện; và kết quả che dữ liệu được chứng minh tại runtime thay vì chỉ dựa vào một màn hình có dấu sao.
-
+A design succeeds when **raw data never reaches actors or systems that do not need it**, including via side paths or copies; legitimate access needs remain conditionally supported; and masking effectiveness is proven at runtime rather than assumed from asterisks on screen.

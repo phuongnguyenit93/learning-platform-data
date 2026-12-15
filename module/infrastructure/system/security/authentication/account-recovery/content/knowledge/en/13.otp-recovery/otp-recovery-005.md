@@ -1,187 +1,187 @@
-# Quy tắc gửi lại mật khẩu dùng một lần (One time password resend rules)
+# One Time Password Resend Rules
 
-Trong chương **OTP Recovery**, thao tác “Gửi lại mã” là một phần của luồng khôi phục tài khoản: người dùng chưa nhận được OTP hoặc tin nhắn đến chậm nên yêu cầu hệ thống gửi thêm lần nữa. Thiết kế thao tác này phải bảo vệ cả khả năng khôi phục của chủ tài khoản lẫn ranh giới xác minh danh tính. Một nút gửi lại thiếu kiểm soát có thể gây ngập SMS, tăng chi phí, mở rộng cơ hội đoán mã hoặc liên tục làm mã của người dùng mất hiệu lực.
+In the **OTP Recovery** chapter, the "Resend code" action is part of the account recovery flow: a user has not received an OTP or the message is delayed, so they ask the system to send it again. Designing this action must protect both the account owner's ability to recover and identity verification boundaries. An uncontrolled resend button can flood SMS, inflate costs, expand guessing opportunities, or repeatedly invalidate the legitimate user's code.
 
-Bài học thuộc module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, tập trung vào OTP do máy chủ cấp và chuyển qua SMS hoặc email. Những quy tắc dưới đây hỗ trợ khôi phục khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực; quyền được khôi phục cuối cùng vẫn phụ thuộc chính sách rủi ro của từng tài khoản.
+This lesson belongs to module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, focusing on server-issued OTPs delivered over SMS or email. The rules below support recovery when losing a password, MFA, passkey, or authentication device; whether recovery is ultimately permitted still depends on each account's risk policy.
 
-## 1. Mục tiêu và phạm vi của thao tác gửi lại
+## 1. Objectives and Scope of the Resend Action
 
-Sau bài học, bạn cần giải thích được gửi lại tác động thế nào đến mã, thời hạn và bộ đếm; chọn chính sách giữ mã hoặc thay mã; thiết kế giới hạn ở máy chủ; và xử lý gửi đồng thời, lỗi mạng, hàng đợi mà không tạo thêm quyền khôi phục.
+After this lesson, you should be able to explain how resending affects the code, expiration, and counters; choose between keeping or replacing the code; design server-side limits; and handle concurrent sends, network failures, and queues without creating extra recovery grants.
 
-Phải phân biệt ba loại thông tin thường cùng được gọi là OTP:
+Three artifacts commonly referred to as OTP must be distinguished:
 
-| Loại | Nơi tạo mã | Ý nghĩa của “gửi lại” |
+| Type | Where the code is generated | Meaning of "resend" |
 | --- | --- | --- |
-| OTP khôi phục qua SMS/email | Máy chủ hoặc dịch vụ xác minh | Tạo thêm một lần chuyển mã theo chính sách của challenge |
-| TOTP trong ứng dụng xác thực | Ứng dụng tính từ khóa bí mật và thời gian | Không có thao tác máy chủ gửi lại; ứng dụng hiển thị mã theo chu kỳ |
-| Mã khôi phục dự phòng đã cấp trước | Hệ thống cấp bộ mã để người dùng lưu | Không gửi lại mã đã dùng; cấp bộ thay thế là một nghiệp vụ riêng |
+| Recovery OTP via SMS/email | Server or verification service | Creates another code delivery attempt under the challenge's policy |
+| TOTP in an authenticator app | App computes from secret key and time | No server resend operation; the app displays codes periodically |
+| Pre-issued backup recovery codes | System issues a set of codes for user storage | Do not resend a used code; issuing a replacement set is a separate operation |
 
-Trong bài này, **challenge** là bản ghi thách thức xác minh, gắn mã với tài khoản, mục đích, kênh nhận và thời hạn. **Recovery flow** là toàn bộ một lượt khôi phục, có thể chứa thêm các bước đánh giá rủi ro hoặc xác minh khác.
+In this lesson, a **challenge** is the verification challenge record binding a code to an account, purpose, receiving channel, and expiration. A **recovery flow** is one complete recovery attempt, which may contain additional risk evaluation or verification steps.
 
-Gửi lại chỉ xử lý việc chuyển mã. Nó không được tự động đổi số điện thoại, hạ yêu cầu MFA, bỏ qua xác minh danh tính hay tạo phiên đăng nhập.
+Resending handles only code delivery. It must never automatically change a phone number, downgrade MFA requirements, bypass identity verification, or create a login session.
 
-## 2. Tách mã xác minh khỏi lần chuyển mã
+## 2. Separate the Verification Code from Delivery Attempts
 
-Hãy dùng các định danh khác nhau cho các đối tượng sau:
+Use distinct identifiers for the following objects:
 
-| Đối tượng | Ví dụ | Vai trò |
+| Object | Example | Role |
 | --- | --- | --- |
-| Luồng khôi phục | `flowId` | Gom các bước của cùng lượt khôi phục |
-| Challenge | `challengeId` | Xác định bằng chứng đang được kiểm tra |
-| Phiên bản mã | `codeVersion` | Phân biệt các mã nếu có thay mã |
-| Lần gửi | `deliveryAttemptId` | Theo dõi một lần chuyển mã qua nhà cung cấp |
-| Yêu cầu logic | `Idempotency-Key` | Nhận biết lần gửi lại của cùng thao tác sau lỗi mạng |
+| Recovery flow | `flowId` | Groups steps of the same recovery session |
+| Challenge | `challengeId` | Identifies the proof currently under verification |
+| Code version | `codeVersion` | Distinguishes codes if code replacement is used |
+| Delivery attempt | `deliveryAttemptId` | Tracks a single dispatch through a provider |
+| Logical request | `Idempotency-Key` | Recognizes retries of the same operation after network errors |
 
-Một challenge có thể có nhiều lần gửi nhưng chỉ có một mã đang được chấp nhận trong thiết kế minh họa của bài. Các lần gửi không phải các bằng chứng độc lập. Nếu cùng mã được gửi ba lần, xác minh thành công một lần phải làm cả ba bản sao mất khả năng sử dụng.
+One challenge may have multiple delivery attempts while accepting only one active code in this lesson's illustrative design. Delivery attempts are not independent proofs. If the same code is delivered three times, one successful verification must render all three copies unusable.
 
-Máy chủ phải ràng buộc challenge với ít nhất `accountId`, `purpose`, `flowId`, kênh và địa chỉ nhận đã đăng ký. Mã dành cho `RESET_PASSWORD` không được dùng cho `REPLACE_MFA`. Mã gửi để kiểm tra email mới không được dùng thay bằng chứng khôi phục tài khoản cũ.
+The server must bind the challenge to at least `accountId`, `purpose`, `flowId`, channel, and the registered destination address. A code issued for `RESET_PASSWORD` must not work for `REPLACE_MFA`. A code sent to verify a new email must not serve as proof to recover the old account.
 
-`flowId` khó đoán và cookie của luồng giúp bảo vệ ngữ cảnh thao tác, nhưng chưa chứng minh người gọi là chủ tài khoản. Cần tiếp tục áp dụng giới hạn lạm dụng và kiểm tra OTP.
+An unpredictable `flowId` and flow cookie help protect operation context, but do not prove the caller is the account owner. Abuse limits and OTP verification must still apply.
 
-## 3. Chọn rõ giữ nguyên hay thay mã
+## 3. Explicitly Choose Keep-Same vs. Replace-Code
 
-Có hai chính sách thường gặp. Chúng cần được mô tả rõ trong hợp đồng API và thông báo cho người dùng.
+Two policies are common. They must be clearly specified in the API contract and communicated to users.
 
-| Chính sách | Cách xử lý lần gửi lại | Lợi ích | Điểm phải kiểm soát |
+| Policy | Handling on resend | Benefit | Controls required |
 | --- | --- | --- | --- |
-| Giữ nguyên mã còn hạn | Gửi lại cùng mã của challenge | Tin đến không đúng thứ tự vẫn dùng được; ít gây nhầm |
-| Thay bằng mã mới | Tạo phiên bản mới, vô hiệu phiên bản cũ một cách nguyên tử | Có thể thu hồi mã cũ theo nghiệp vụ | Tin cũ đến muộn; yêu cầu gửi lại có thể làm người dùng nhập mã đã bị thay |
+| Keep unexpired code | Re-send the same challenge code | Out-of-order messages still work; less user confusion | Must preserve/retrieve encrypted delivery payload briefly; original expiration does not extend |
+| Replace with new code | Create new version, atomically invalidate old version | Old code can be revoked by business logic | Late-arriving old messages; resend requests could cause users to enter superseded codes |
 
-Thiết kế minh họa chọn **giữ nguyên mã và giữ nguyên thời điểm hết hạn** trong cùng challenge. Khi challenge hết hạn, muốn tiếp tục phải bắt đầu một challenge mới qua cổng kiểm soát phát hành mã. Mọi giới hạn tổng hợp vẫn được giữ theo cửa sổ của chúng.
+This illustrative design chooses **keeping the same code and keeping the same expiration timestamp** within the same challenge. Once a challenge expires, continuing requires starting a new challenge through the issuance control gate. All aggregate limits remain enforced across their windows.
 
-Nếu chọn thay mã, cần đáp ứng đồng thời các điều kiện:
+If choosing code replacement, satisfy all of the following simultaneously:
 
-1. Thay mã và vô hiệu phiên bản cũ trong cùng thao tác nguyên tử.
-2. Không đặt lại bộ đếm nhập sai hoặc giới hạn gửi tổng hợp.
-3. Không kéo dài vô hạn thời gian sống của luồng bằng cách thay mã.
-4. Ràng buộc yêu cầu với đúng luồng; không cho người chỉ biết tên tài khoản tùy ý thay challenge đang phục vụ người dùng khác.
-5. Thông báo rõ chỉ mã mới nhất còn dùng được, đồng thời có cách nhận diện thứ tự yêu cầu khi cần.
+1. Replace the code and invalidate the old version in one atomic operation.
+2. Do not reset wrong-entry counters or aggregate send limits.
+3. Do not extend the flow's lifetime indefinitely by rotating codes.
+4. Bind the request to the exact flow; do not let someone knowing only an account name arbitrarily rotate a challenge serving another user.
+5. Clearly notify that only the newest code remains valid, with a way to distinguish request sequence where needed.
 
-Cho nhiều phiên bản cùng hiệu lực để “dễ nhận mã hơn” làm mở rộng tập mã được chấp nhận và khiến việc dùng một lần phức tạp hơn. Nếu thực sự cần khoảng chồng lấn, phải mô hình hóa giới hạn của nó và vô hiệu toàn bộ các phiên bản liên quan khi một mã được dùng thành công.
+Allowing multiple versions to stay valid simultaneously for "easier code entry" widens the accepted code set and complicates single-use enforcement. If an overlap window is genuinely needed, model its bounds explicitly and invalidate all related versions once one code succeeds.
 
-Hành vi của dịch vụ xác minh bên ngoài phải được kiểm tra trước khi chọn chính sách. Twilio Verify mô tả việc trả lại cùng token khi yêu cầu tiếp trong thời gian hiệu lực. Không thể giả định mọi lần gọi gửi đều tạo mã mới. [Tài liệu Twilio Verify](https://www.twilio.com/docs/verify/developer-best-practices#token-validity-period).
+Check external verification provider behavior before choosing a policy. Twilio Verify documents returning the same token on repeat requests within its validity period. You cannot assume every send call generates a new code. [Twilio Verify documentation](https://www.twilio.com/docs/verify/developer-best-practices#token-validity-period).
 
-## 4. Ba mốc thời gian và hai loại bộ đếm
+## 4. Three Timestamps and Two Counter Types
 
-Ba mốc thời gian có ý nghĩa khác nhau:
+Three timestamps carry distinct meanings:
 
-- `expiresAt`: thời điểm mã hết hạn.
-- `nextSendAllowedAt`: thời điểm sớm nhất được xin thêm một lần gửi.
-- `flowExpiresAt`: thời điểm lượt khôi phục phải kết thúc hoặc bắt đầu lại qua chính sách phát hành.
+- `expiresAt`: when the code expires.
+- `nextSendAllowedAt`: earliest time another delivery may be requested.
+- `flowExpiresAt`: when the recovery flow must end or restart through issuance policy.
 
-Với chính sách giữ mã, một lần gửi lại chỉ có thể thay đổi mốc chờ gửi tiếp. Nó không đổi `expiresAt` hoặc `flowExpiresAt`.
+Under a keep-code policy, a resend updates only the next-send cooldown timestamp. It does not change `expiresAt` or `flowExpiresAt`.
 
-Hai loại bộ đếm cũng phải tách biệt:
+Two counter types must also remain separate:
 
-- **Bộ đếm gửi** kiểm soát số lần chuyển mã, tần suất làm phiền và chi phí.
-- **Bộ đếm xác minh sai** kiểm soát số lần đoán mã. Một lần gửi lại không phải một lần xác minh và không tạo thêm lượt đoán.
+- **Send counters** control delivery count, user annoyance frequency, and cost.
+- **Wrong-verification counters** control code guessing. A resend is not a verification attempt and never grants extra guesses.
 
-Ví dụ challenge được cấp lúc `10:00:00`, hết hạn lúc `10:05:00`. Gửi lại lúc `10:01:00` vẫn tạo bản tin có mã hết hạn lúc `10:05:00`. Người dùng không có thêm năm phút từ lúc nhận bản tin thứ hai.
+For example, a challenge is issued at `10:00:00` and expires at `10:05:00`. Resending at `10:01:00` still produces a message whose code expires at `10:05:00`. The user does not get another five minutes starting from the second message.
 
-Mốc hết hạn cần được kiểm tra khi xác minh và trước khi chuyển thông điệp từ hàng đợi. Không dựa riêng vào cơ chế tự xóa dữ liệu của kho lưu trữ: bản ghi chưa bị xóa vẫn có thể đã hết hạn về mặt nghiệp vụ.
+Expiration must be checked at verification time and before dispatching from the queue. Never rely solely on a data store's automatic expiration cleanup: an unpurged record can already be expired by business rules.
 
-NIST quy định trong cơ chế xác thực ngoài băng rằng tạo bí mật mới không được đặt lại số lần xác thực thất bại. Bài học áp dụng cùng nguyên tắc cho luồng khôi phục minh họa để việc xin mã tiếp không trở thành cách có thêm lượt đoán. Đây là lựa chọn thiết kế cho ví dụ, không phải tuyên bố toàn bộ luồng đã đáp ứng một mức bảo đảm NIST. [NIST SP 800-63B, yêu cầu với bộ xác minh ngoài băng](https://pages.nist.gov/800-63-4/sp800-63b.html#oob-verifiers).
+NIST specifies for out-of-band authenticators that generating a new secret must not reset the failed authentication attempt count. This lesson applies the same principle to the illustrative recovery flow so requesting more codes cannot become a way to get extra guesses. This is a design choice for the example, not a claim that the entire flow meets a specific NIST assurance level. [NIST SP 800-63B, Out-of-Band Verifiers](https://pages.nist.gov/800-63-4/sp800-63b.html#oob-verifiers).
 
-## 5. Một chính sách minh họa có thể triển khai
+## 5. An Implementable Illustrative Policy
 
-Các con số sau là giả định phục vụ bài học. Khi triển khai, đội ngũ phải điều chỉnh theo mức rủi ro, độ trễ thực tế của kênh gửi, khả năng hỗ trợ người dùng và ngân sách.
+The numbers below are assumptions for this lesson. In real deployments, teams must tune them for risk level, actual channel latency, user supportability, and budget.
 
-| Tham số | Giá trị minh họa | Cách hiểu |
+| Parameter | Illustrative value | Interpretation |
 | --- | --- | --- |
-| Độ dài mã | 6 chữ số | Giữ cả chữ số `0` đầu; sinh bằng bộ tạo số ngẫu nhiên mật mã |
-| Thời hạn challenge | 5 phút từ lần cấp đầu | Gửi lại không gia hạn |
-| Thời hạn luồng | 10 phút | Challenge mới trong luồng cũng không được vượt giới hạn này |
-| Tổng số lần gửi mỗi challenge | 4 | Gồm lần đầu và tối đa 3 lần gửi lại |
-| Chờ sau từng lần gửi | 30, 60, 120 giây | Tăng theo số lần đã ghi nhận; tải lại trang không đặt lại |
-| Lần nhập sai mỗi challenge | 5 | Gửi lại không khôi phục số lượt |
-| Lần nhập sai theo tài khoản | 10 trong 15 phút | Cộng dồn qua các challenge thuộc phạm vi phục hồi được bảo vệ |
-| Lần gửi theo tài khoản | 6 trong 15 phút; 20 trong 24 giờ | Cộng dồn qua các luồng và kênh phục hồi |
-| Lần gửi theo địa chỉ nhận | 6 trong 15 phút | Cộng dồn trên các mục đích dùng cùng địa chỉ để tránh né hạn mức |
+| Code length | 6 digits | Preserves leading `0`; generated via CSPRNG |
+| Challenge lifetime | 5 minutes from first issuance | Resending does not extend expiration |
+| Flow lifetime | 10 minutes | Even new challenges inside the flow cannot exceed this cap |
+| Total sends per challenge | 4 | Includes initial send and up to 3 resends |
+| Cooldown after each send | 30, 60, 120 seconds | Escalates with recorded sends; page refresh does not reset |
+| Wrong entries per challenge | 5 | Resending does not restore attempts |
+| Wrong entries per account | 10 in 15 minutes | Cumulative across challenges in protected recovery scopes |
+| Sends per account | 6 in 15 minutes; 20 in 24 hours | Cumulative across recovery flows and channels |
+| Sends per destination | 6 in 15 minutes | Cumulative across purposes using the same address to prevent limit evasion |
 
-Trong ví dụ, số lần gửi được tính khi máy chủ **ghi nhận quyền thực hiện một lần chuyển mã** và tạo công việc gửi bền vững. Không chờ thông báo “đã giao” mới tăng bộ đếm. Nếu chỉ tính khi giao thành công, nhiều yêu cầu đang chờ có thể cùng vượt giới hạn trước khi có callback.
+In the example, send count increments when the server **commits authorization for a delivery attempt** and creates a durable send job. Do not wait for a "delivered" callback before incrementing. Counting only on successful delivery lets multiple pending requests surpass the limit before callbacks arrive.
 
-Với mã đều trên không gian `10^d` giá trị và tối đa `g` lần đoán, xác suất thành công ngẫu nhiên trong mô hình đơn giản xấp xỉ `g / 10^d`, khi tỷ lệ này nhỏ. Mã sáu chữ số với năm lượt đoán tương ứng khoảng `5 / 1.000.000`. Đây chỉ là rủi ro đoán trực tuyến, chưa bao gồm việc bị lộ mã, chiếm SIM hay chiếm hộp thư.
+With a uniform code over `10^d` values and at most `g` guesses, random success probability in a simple model is approximately `g / 10^d` when small. A six-digit code with five guesses corresponds to about `5 / 1,000,000`. This covers only online guessing risk, excluding code leakage, SIM hijacking, or mailbox takeover.
 
-Nếu gửi lại đặt lại năm lượt đoán, giới hạn trên không còn đúng. Nếu mỗi lần tạo luồng mới lại có hạn mức độc lập, kẻ tấn công có thể lặp lại nhiều luồng. Vì vậy, giới hạn theo challenge cần nằm bên trong các giới hạn tổng hợp theo tài khoản và địa chỉ nhận.
+If resending reset the five guesses, the bound above would fail. If every new flow received an independent quota, an attacker could spin up repeated flows. Thus per-challenge limits must sit inside aggregate account and destination limits.
 
-## 6. Kiểm soát gửi lại hoàn toàn ở máy chủ
+## 6. Enforce Resend Controls Entirely on the Server
 
-Nút đếm ngược trên giao diện giúp người dùng hiểu trạng thái, nhưng mọi điều kiện quyết định gửi phải được kiểm tra tại máy chủ:
+A UI countdown button helps users understand status, but all send eligibility checks must run on the server:
 
-1. Luồng còn hiệu lực và yêu cầu thuộc đúng ngữ cảnh được cấp.
-2. Challenge còn ở trạng thái cho phép nhận mã, chưa được dùng, hủy hay hết hạn.
-3. Kênh và địa chỉ nhận được lấy từ dữ liệu đã đăng ký; client không được thay chúng trong yêu cầu gửi lại.
-4. Đã qua `nextSendAllowedAt`.
-5. Chưa chạm giới hạn gửi hoặc nhập sai của challenge.
-6. Các ngân sách tài khoản, địa chỉ nhận, nguồn truy cập và nhà cung cấp đều cho phép.
-7. Kết quả đánh giá rủi ro vẫn cho phép dùng kênh này.
+1. The flow is still valid and the request belongs to the issued context.
+2. The challenge is still in a state eligible to receive codes—not consumed, cancelled, or expired.
+3. The channel and destination are loaded from registered records; the client cannot override them in the resend request.
+4. `nextSendAllowedAt` has passed.
+5. Challenge send limits and wrong-entry limits have not been reached.
+6. Account, destination, request-source, and provider budgets all permit sending.
+7. Risk evaluation still permits using this channel.
 
-Giới hạn theo IP hữu ích để giảm lưu lượng tự động, nhưng không đủ nếu kẻ tấn công dùng nhiều IP. IP cũng có thể được chia sẻ bởi nhiều người trong mạng công ty hoặc nhà mạng. Kết hợp IP với tài khoản, địa chỉ nhận và tín hiệu rủi ro; tránh để một IP dùng chung trở thành lý do khóa lâu mọi người phía sau nó.
+IP-based limits help curb automated traffic, but fail if an attacker rotates IPs. IPs can also be shared by many people behind corporate networks or carriers. Combine IP with account, destination, and risk signals; avoid turning a shared IP into a long lockout for everyone behind it.
 
-Hạn mức tài khoản chống né giới hạn bằng cách chuyển từ SMS sang email. Hạn mức địa chỉ nhận chống dồn yêu cầu từ nhiều tài khoản về cùng một số điện thoại. Giới hạn theo quốc gia, tuyến gửi và tổng chi phí giúp phát hiện việc lạm dụng gửi SMS hoặc gọi thoại đắt tiền.
+Account quotas prevent bypassing limits by switching from SMS to email. Destination quotas prevent concentrating requests from many accounts onto one phone number. Country, route, and total cost caps help catch abuse of expensive SMS or voice routes.
 
-Mở challenge mới, đổi thiết bị, chuyển kênh hay làm mới cookie đều phải đi qua cổng phát hành và các ngân sách tổng hợp. Việc hết hạn một challenge không làm các cửa sổ ngân sách khác biến mất.
+Opening a new challenge, switching devices, changing channels, or refreshing cookies must all pass through the issuance gate and aggregate budgets. One challenge expiring does not erase other active budget windows.
 
-Khi hệ thống không thể xác định an toàn hạn mức vì kho điều phối lỗi, endpoint gửi lại có thể trả kết quả tạm thời không khả dụng. Không để mọi máy chủ ứng dụng tự gửi tự do trong lúc hệ thống giới hạn bị gián đoạn.
+When the system cannot safely verify limits because the coordination store fails, the resend endpoint may return temporarily unavailable. Never let application servers send freely while the rate-limiting system is degraded.
 
-## 7. Tránh lộ tài khoản và gây từ chối dịch vụ
+## 7. Avoid Account Enumeration and Denial of Service
 
-Endpoint công khai bắt đầu khôi phục nên phản hồi tương đương cho tài khoản tồn tại và không tồn tại, cả về nội dung lẫn hành vi thời gian. OWASP cũng khuyến nghị chống yêu cầu tự động quá mức để tránh làm ngập kênh nhận của người dùng. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
+The public recovery initiation endpoint should respond equivalently for existing and non-existing accounts in both content and timing behavior. OWASP also recommends throttling excessive automated requests to avoid flooding users' channels. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
 
-Một thông báo phù hợp cho bước bắt đầu là:
+An appropriate message at initiation is:
 
-> Nếu thông tin phù hợp với tài khoản, hệ thống sẽ xử lý yêu cầu khôi phục. Vui lòng kiểm tra kênh nhận đã đăng ký.
+> If the details match an account, the system will process the recovery request. Please check your registered channel.
 
-Với bước gửi lại, nếu trả `429`, thời điểm được gửi tiếp hoặc địa chỉ nhận che bớt chỉ cho tài khoản có thật, những khác biệt đó cũng có thể làm lộ tài khoản. Phải thiết kế cả phản hồi, hạn mức và ngữ cảnh luồng giả lập tương đương khi người gọi chưa có bằng chứng đủ mạnh. Một `flowId` vừa được cấp từ tên tài khoản chưa đủ làm cơ sở tiết lộ thông tin.
+At the resend step, returning `429`, next-send timestamps, or masked destinations only for real accounts also leaks account existence. Equivalent responses, limits, and simulated flow contexts must apply when callers lack strong proof. A `flowId` freshly issued from an account name is insufficient grounds to disclose information.
 
-Sau khi ngữ cảnh đã được xác minh thích hợp, giao diện có thể hiển thị kênh nhận che bớt theo chính sách riêng tư. Không trả toàn bộ số điện thoại hoặc email từ một truy vấn khôi phục công khai.
+Once the context has been appropriately verified, the UI may display a masked destination per privacy policy. Never return full phone numbers or email addresses from a public recovery lookup.
 
-Yêu cầu gửi lại quá mức cần làm chậm hoặc chặn **thao tác khôi phục đang bị lạm dụng**. Không tự động khóa đăng nhập thông thường hoặc thu hồi các phiên hợp lệ chỉ vì người ngoài liên tục xin OTP. Nếu cần hạn chế tài khoản do bằng chứng rủi ro khác, đó phải là quyết định riêng có cơ sở.
+Excessive resend requests should slow down or block **the abused recovery operation**. Do not automatically lock normal login or revoke valid sessions simply because an outsider keeps requesting OTPs. If an account needs restriction due to other risk evidence, that must be a separate, justified decision.
 
-Giới hạn theo tài khoản vẫn có thể bị kẻ tấn công dùng để làm cạn ngân sách khôi phục của nạn nhân. Có thể giảm tác hại bằng cách loại sớm lưu lượng tự động, giữ các bằng chứng khôi phục mạnh đã đăng ký và cung cấp luồng hỗ trợ được kiểm soát. Luồng thay thế vẫn phải đánh giá rủi ro; không bỏ hạn mức chỉ vì người dùng nói rằng chưa nhận được mã.
+Account-based limits can still be exploited by an attacker to exhaust a victim's recovery budget. Mitigate this by filtering automated traffic early, retaining strong registered recovery credentials, and offering controlled support workflows. Fallback paths must still evaluate risk; never disable limits just because a caller claims they have not received the code.
 
-## 8. Trạng thái xác minh và trạng thái chuyển tin
+## 8. Verification State and Delivery State
 
-Nên mô hình hóa hai nhóm trạng thái riêng:
+Model two separate state groups:
 
-| Nhóm | Trạng thái minh họa | Ý nghĩa |
+| Group | Illustrative states | Meaning |
 | --- | --- | --- |
-| Challenge | `ACTIVE`, `VERIFIED`, `EXPIRED`, `BLOCKED`, `CANCELLED` | Cho biết mã có còn được kiểm tra hay đã kết thúc |
-| Lần gửi | `QUEUED`, `SUBMITTED`, `DELIVERED`, `FAILED`, `UNKNOWN`, `SKIPPED` | Cho biết quá trình chuyển tin đang ở đâu |
+| Challenge | `ACTIVE`, `VERIFIED`, `EXPIRED`, `BLOCKED`, `CANCELLED` | Indicates whether the code can still be checked or has terminated |
+| Delivery attempt | `QUEUED`, `SUBMITTED`, `DELIVERED`, `FAILED`, `UNKNOWN`, `SKIPPED` | Indicates where message dispatch currently stands |
 
-`DELIVERED` chỉ là bằng chứng từ hạ tầng chuyển tin, không chứng minh chủ tài khoản đã nhập mã. Ngược lại, người dùng có thể xác minh thành công trong khi callback giao tin vẫn chưa đến.
+`DELIVERED` is only evidence from the messaging infrastructure; it does not prove the account owner entered the code. Conversely, a user may verify successfully before the delivery callback arrives.
 
-Quy tắc chuyển trạng thái của challenge trong ví dụ:
+Challenge transition rules in the example:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Cấp challenge
-    ACTIVE --> ACTIVE: Gửi lại hợp lệ, giữ mã và hạn dùng
-    ACTIVE --> VERIFIED: Nhập đúng và tiêu thụ nguyên tử
-    ACTIVE --> BLOCKED: Chạm giới hạn nhập sai
-    ACTIVE --> EXPIRED: Đến thời điểm hết hạn
-    ACTIVE --> CANCELLED: Hủy luồng hoặc thay đổi rủi ro
+    [*] --> ACTIVE: Issue challenge
+    ACTIVE --> ACTIVE: Valid resend, keep code and expiration
+    ACTIVE --> VERIFIED: Valid entry and atomic consumption
+    ACTIVE --> BLOCKED: Wrong-entry limit reached
+    ACTIVE --> EXPIRED: Expiration reached
+    ACTIVE --> CANCELLED: Flow cancelled or risk change
     VERIFIED --> [*]
     BLOCKED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
 ```
 
-Một callback `DELIVERED` đến muộn không được đưa challenge `EXPIRED` hoặc `VERIFIED` về `ACTIVE`. Tương tự, gửi lại không được hồi sinh challenge `BLOCKED`.
+A late `DELIVERED` callback must never move an `EXPIRED` or `VERIFIED` challenge back to `ACTIVE`. Likewise, a resend must never revive a `BLOCKED` challenge.
 
-Nếu lần gửi đầu gặp lỗi, challenge có thể vẫn `ACTIVE` trong thời hạn của nó, trong khi lần gửi là `FAILED`. Máy chủ quyết định có cho thêm lần chuyển tin qua cùng chính sách gửi lại hay không; không tạo quyền xác minh chỉ dựa vào tình trạng chuyển tin.
+If the first delivery attempt fails, the challenge may remain `ACTIVE` within its validity period while the delivery attempt is `FAILED`. The server decides whether to grant another delivery via the same resend policy; never grant verification permission based solely on delivery status.
 
-## 9. Xử lý đồng thời và yêu cầu bị lặp
+## 9. Concurrency and Duplicate Requests
 
-Giả sử người dùng nhấn hai lần hoặc có hai tab cùng gọi gửi lại. Với cách “đọc bộ đếm, kiểm tra, gửi, rồi ghi”, cả hai yêu cầu có thể thấy cùng một giá trị cũ và đều được phép gửi.
+Suppose a user clicks twice or two tabs trigger resend simultaneously. With "read counter, check, send, then write," both requests could read the same stale count and both send.
 
-Để tránh tình huống này, cần phối hợp nguyên tử việc kiểm tra và cập nhật challenge, ngân sách liên quan, bản ghi idempotency và công việc gửi. Có thể dùng giao dịch cơ sở dữ liệu với khóa phù hợp hoặc cơ chế điều phối tương đương. Khóa một đối tượng Java trong một tiến trình không bảo vệ được hệ thống nhiều instance.
+To prevent this, atomically coordinate checking and updating the challenge, relevant budgets, idempotency record, and send job. Use database transactions with appropriate locking or an equivalent coordination mechanism. Synchronizing on a Java object in one process does not protect multi-instance systems.
 
-`Idempotency-Key` biểu diễn **một thao tác người dùng**, không phải tài khoản hay challenge. Nếu client không nhận được phản hồi và thử lại cùng thao tác, client dùng lại khóa. Một lần nhấn gửi lại chủ động sau khoảng chờ dùng khóa mới.
+`Idempotency-Key` represents **one user action**, not an account or a challenge. If the client misses a response and retries the same action, it reuses the key. An explicit resend click after the cooldown uses a new key.
 
-Máy chủ lưu khóa cùng fingerprint của yêu cầu, chẳng hạn `flowId`, `challengeId`, mục đích và phiên bản kênh nhận. Cùng khóa nhưng khác fingerprint phải bị từ chối. Bản ghi phải được lưu đủ lâu cho cửa sổ thử lại được hỗ trợ. Gửi lại cùng khóa chỉ trả kết quả đã ghi nhận; không tăng bộ đếm hoặc tạo thêm công việc gửi.
+The server stores the key alongside a request fingerprint such as `flowId`, `challengeId`, purpose, and destination version. Reusing the same key with a different fingerprint must be rejected. Records must persist long enough for the supported retry window. Replaying the same key returns only the recorded result without incrementing counters or creating extra send jobs.
 
-Luồng xử lý dưới đây là mã giả theo phong cách Java, không phải API của một thư viện. Hàm `inAtomicRecoveryScope` biểu diễn cơ chế phối hợp giao dịch cần được triển khai thực sự cho challenge, ngân sách và idempotency.
+The Java-style pseudocode below is illustrative, not a library API. `inAtomicRecoveryScope` represents the real transactional coordination required for the challenge, budgets, and idempotency.
 
 ```java
 ResendResult requestResend(ResendRequest req, RecoveryContext ctx) {
@@ -208,13 +208,13 @@ ResendResult requestResend(ResendRequest req, RecoveryContext ctx) {
         requireChallengeSendBudgetRemaining(challenge);
         requireRiskPolicyAllows(flow, challenge, ctx);
 
-        // Kiểm tra và giữ chỗ hạn mức cùng thao tác nguyên tử này.
+        // Check and reserve quotas in this same atomic operation.
         sendBudgets.reserveAllOrReject(flow, challenge, ctx, now);
 
         var deliveryId = newRandomDeliveryId();
         challenge.recordReservedDelivery(now, resendPolicy);
 
-        // Payload bí mật được mã hóa, có hạn lưu giữ và quyền truy cập riêng.
+        // Encrypted secret payload with bounded retention and dedicated access control.
         outbox.enqueue(deliveryId, challenge.id(), challenge.codeVersion(),
                 challenge.encryptedDeliveryPayload(), challenge.expiresAt());
 
@@ -227,49 +227,49 @@ ResendResult requestResend(ResendRequest req, RecoveryContext ctx) {
 }
 ```
 
-Các nhánh từ chối trong giao dịch phải bảo đảm không để lại một phần thay đổi, chẳng hạn đã lấy hạn mức nhưng chưa ghi công việc gửi. Lớp trả HTTP cần chuyển kết quả nội bộ thành phản hồi công khai phù hợp với yêu cầu chống dò tài khoản.
+Rejection branches inside the transaction must leave no partial changes—such as deducting quota without writing the send job. The HTTP layer must translate internal results into public responses compliant with anti-enumeration requirements.
 
-Đường xác minh OTP phải dùng cùng cơ chế phối hợp trên challenge. Khi hai yêu cầu nhập đúng chạy đồng thời, chỉ một yêu cầu được chuyển `ACTIVE` sang `VERIFIED` và cấp quyền tiếp tục khôi phục. Yêu cầu gửi lại thua cuộc sau khi challenge đã được dùng phải bị từ chối.
+The OTP verification path must use the same coordination mechanism on the challenge. When two valid submissions run concurrently, only one may transition `ACTIVE` to `VERIFIED` and issue the recovery continuation grant. A resend request that loses the race after the challenge is already consumed must be rejected.
 
-## 10. Gửi qua nhà cung cấp: hàng đợi, timeout và callback
+## 10. Provider Delivery: Queues, Timeouts, and Callbacks
 
-Không nên giữ khóa giao dịch trong khi chờ API SMS hoặc email. Hãy ghi một công việc gửi bền vững cùng giao dịch nghiệp vụ, rồi để bộ xử lý hàng đợi gọi nhà cung cấp sau khi giao dịch hoàn tất. Cách này thường được gọi là transactional outbox.
+Do not hold transaction locks while waiting on SMS or email APIs. Persist a durable delivery job within the business transaction, then let a queue worker invoke the provider after commit. This pattern is commonly called the transactional outbox.
 
-Trước khi chuyển tin, bộ xử lý kiểm tra challenge còn hợp lệ, phiên bản mã còn hiện hành và còn đủ thời gian nhận mã. Trong thiết kế minh họa, nếu mã chỉ còn dưới 30 giây thì có thể bỏ qua lần gửi và hướng người dùng bắt đầu lại theo chính sách. Ngưỡng này là lựa chọn sản phẩm, không phải giá trị bắt buộc.
+Before dispatching, the worker verifies the challenge is still valid, the code version is still current, and enough time remains to receive the code. In this illustrative design, if fewer than 30 seconds remain, the worker may skip sending and guide the user to restart per policy. This threshold is a product choice, not a mandatory value.
 
-| Tình huống | Cách xử lý |
+| Situation | Handling |
 | --- | --- |
-| Nhà cung cấp chấp nhận yêu cầu | Lưu mã yêu cầu nhà cung cấp, cập nhật `SUBMITTED` |
-| Nhà cung cấp xác nhận chưa nhận yêu cầu hoặc từ chối rõ ràng | Đánh dấu lỗi; chỉ hoàn hạn mức khi chính sách có thể chứng minh chưa gửi và thực hiện hoàn nguyên đúng một lần |
-| Hết thời gian chờ, chưa biết đã nhận hay chưa | Đánh dấu `UNKNOWN`, giữ nguyên hạn mức; đối soát hoặc thử lại cùng định danh nếu nhà cung cấp hỗ trợ |
-| Công việc bị xử lý lại | Dùng lại định danh logic của lần gửi; không coi đó là lần nhấn gửi lại mới |
-| Challenge đã hết hạn hoặc đã được dùng | Bỏ qua công việc chưa gửi; không đổi lại trạng thái challenge |
-| Callback giao tin đến trễ hoặc trùng | Xác minh nguồn, chống xử lý lặp và chỉ cập nhật trạng thái chuyển tin hợp lệ |
+| Provider accepts request | Save provider request ID, update to `SUBMITTED` |
+| Provider confirms non-receipt or explicitly rejects | Mark failed; refund quota only if policy proves non-delivery and refunds strictly once |
+| Timeout, receipt unknown | Mark `UNKNOWN`, keep quota spent; reconcile or retry with same ID if provider supports it |
+| Job reprocessed | Reuse logical delivery ID; do not count as a new resend click |
+| Challenge expired or consumed | Skip unsent job; do not revert challenge state |
+| Delivery callback arrives late or duplicated | Verify source, deduplicate, and update only valid delivery states |
 
-Timeout không đồng nghĩa chưa gửi. Nếu hoàn hạn mức ngay rồi tạo một yêu cầu mới, hệ thống có thể gửi trùng nhiều lần trong khi vẫn tưởng chưa tiêu tốn ngân sách.
+A timeout does not mean the message was not sent. Immediately refunding quota and issuing a new request can cause duplicate sends while falsely assuming no budget was consumed.
 
-Transactional outbox bảo đảm công việc được ghi cùng dữ liệu nghiệp vụ, nhưng không tự bảo đảm tin nhắn chỉ được chuyển đúng một lần qua mạng. Nếu nhà cung cấp không hỗ trợ idempotency hoặc truy vấn đối soát, phải chấp nhận khả năng chuyển trùng có kiểm soát và giới hạn số lần thử; không tuyên bố đạt “exactly once”.
+Transactional outbox guarantees the job is persisted with business data, not that the message crosses the network strictly once. If a provider lacks idempotency or reconciliation queries, accept bounded duplicate delivery risk and cap retries; never claim "exactly once."
 
-Ngay cả khi bộ xử lý vừa kiểm tra xong, người dùng vẫn có thể dùng mã trước lúc nhà cung cấp nhận tin. Một bản tin đến sau khi xác minh là tình huống có thể xảy ra. Kiểm tra trạng thái tại endpoint xác minh mới là hàng rào quyết định: mã đã tiêu thụ phải luôn bị từ chối.
+Even right after the worker checks state, the user may have already consumed the code before the provider sends the message. A message arriving after verification is possible. Server-side state checks at the verification endpoint remain the decisive barrier: a consumed code must always be rejected.
 
-## 11. Lưu bí mật khi cần gửi lại cùng mã
+## 11. Storing Secrets When Resending the Same Code
 
-Việc giữ nguyên mã đặt ra một câu hỏi thực tế: nếu chỉ lưu giá trị kiểm tra một chiều, máy chủ lấy đâu ra mã để gửi lại?
+Keeping the same code raises a practical question: if only a one-way verifier is stored, where does the server get the code to resend?
 
-Có thể chọn một trong hai mô hình:
+Choose one of two models:
 
-- **Nhà cung cấp quản lý mã:** ứng dụng giữ định danh challenge của nhà cung cấp và gọi chức năng gửi lại tương ứng. Ứng dụng vẫn áp dụng giới hạn, ràng buộc mục đích và trạng thái luồng của mình.
-- **Ứng dụng quản lý mã:** lưu giá trị kiểm tra và giữ riêng payload chuyển tin được mã hóa, chỉ trong thời gian cần thiết. Bộ xử lý gửi có quyền giải mã; dữ liệu được xóa khi challenge kết thúc hoặc hết hạn theo chính sách lưu giữ.
+- **Provider manages the code:** the application stores the provider's challenge ID and calls its resend API. The application still enforces its own limits, purpose bindings, and flow state.
+- **Application manages the code:** store the verifier tag and keep a separate encrypted delivery payload only as long as needed. The delivery worker has decryption permission; data is deleted once the challenge ends or expires per retention policy.
 
-Mã sáu chữ số có không gian nhỏ. Chỉ lưu `SHA-256(otp)` không đủ chống việc dò ngoại tuyến khi dữ liệu bị lộ. Một thiết kế cho mã ngắn có thể dùng HMAC với khóa bí mật được quản lý riêng, trên biểu diễn có cấu trúc chứa challenge, mục đích, phiên bản và mã. Cần bảo vệ khóa, hỗ trợ phiên bản khóa và so sánh giá trị kiểm tra theo cách tránh rò rỉ thời gian.
+Six-digit codes have a small space. Storing `SHA-256(otp)` alone does not defend against offline brute-forcing if leaked. A short-code design can use HMAC with a separately managed secret key over a structured encoding containing challenge, purpose, version, and code. Protect keys, support key versioning, and compare tags in a way that avoids timing leaks.
 
-HMAC không cung cấp mã gốc để gửi lại, nên không thay thế payload được mã hóa. Ngược lại, mã hóa payload không thay thế hạn mức đoán trực tuyến. Hai cơ chế giải quyết các nhu cầu khác nhau.
+HMAC does not provide the original code for resending, so it does not replace an encrypted payload. Conversely, encrypting the payload does not replace online guessing limits. The two mechanisms solve different needs.
 
-Không ghi OTP, payload giải mã, token luồng hoặc cookie vào log, trace, tham số URL hay hệ thống phân tích giao diện. Quyền đọc hàng đợi lỗi và bản sao lưu cũng phải được xem là quyền có thể tiếp cận bí mật nếu payload còn được lưu trong đó.
+Do not log OTPs, decrypted payloads, flow tokens, or cookies into logs, traces, URL parameters, or UI analytics. Access to dead-letter queues and backups must also be treated as secret access if payloads remain stored there.
 
-## 12. API và trải nghiệm người dùng
+## 12. API and User Experience
 
-Một yêu cầu gửi lại minh họa:
+An illustrative resend request:
 
 ```http
 POST /account-recovery/flows/{flowId}/otp/resend
@@ -281,75 +281,75 @@ Idempotency-Key: 4b37c90b-3b73-4b8d-98dd-11f8ed4fb262
 }
 ```
 
-Body không nhận số điện thoại hay email tùy ý. Địa chỉ nhận được lấy từ challenge và đối chiếu dữ liệu hiện hành. Nếu cần chuyển sang kênh khác đã đăng ký, đó là thao tác riêng đi qua chính sách phát hành; không sửa địa chỉ trong lần gửi lại.
+The body must not accept arbitrary phone numbers or email addresses. The destination is read from the challenge and validated against current records. Switching to another registered channel is a separate operation governed by issuance policy; never edit the destination during a resend.
 
-Phản hồi được chấp nhận có thể dùng `202 Accepted`, với thông điệp “Yêu cầu đã được ghi nhận”. Trạng thái này không khẳng định tin đã đến thiết bị. Trong ngữ cảnh được phép cung cấp thông tin chi tiết, có thể trả:
+An accepted response can use `202 Accepted` with the message "Request received." This status does not assert the message reached the device. In contexts permitted to show details, return:
 
 ```json
 {
   "status": "ACCEPTED",
-  "message": "Yêu cầu gửi mã đã được ghi nhận.",
+  "message": "Your code send request has been received.",
   "nextSendAllowedAt": "2026-11-23T03:01:00Z",
   "expiresAt": "2026-11-23T03:05:00Z"
 }
 ```
 
-Nếu gửi quá sớm, có thể dùng `429 Too Many Requests` và `Retry-After`, nhưng vẫn phải bảo đảm hợp đồng phản hồi không tiết lộ sự tồn tại của tài khoản. Thời gian chờ được tính từ máy chủ; giao diện chỉ hiển thị lại và cập nhật khi nhận phản hồi mới.
+If requested too early, return `429 Too Many Requests` and `Retry-After`, while ensuring the response contract still does not disclose account existence. Wait times are computed by the server; the UI only renders and updates them upon receiving fresh responses.
 
-Thông báo cho người dùng cần giải thích:
+User messaging should explain:
 
-- Có thể chờ bao lâu trước lần gửi tiếp.
-- Mã giữ nguyên hay đã thay đổi sau lần gửi lại.
-- Gửi lại không làm thời hạn mã bắt đầu lại.
-- Cách xử lý khi mất quyền truy cập kênh nhận.
+- How long to wait before the next resend.
+- Whether the code stayed the same or changed after resending.
+- That resending does not restart the code's expiration timer.
+- What to do if access to the receiving channel is lost.
 
-Cho phép dán và tự điền mã khi phù hợp, giữ nguyên chữ số `0` ở đầu. Không buộc người dùng bấm gửi lại chỉ vì ứng dụng bị chuyển sang nền hoặc tải lại trang. Khi hết hạn, hiển thị đường bắt đầu lại rõ ràng thay vì để nút gửi lại tiếp tục tạo yêu cầu vô ích.
+Allow pasting and autofilling codes where appropriate, preserving leading `0` digits. Do not force users to click resend just because the app went to the background or the page reloaded. On expiration, display a clear path to start over instead of letting the resend button issue futile requests.
 
-Twilio khuyến nghị có khoảng chờ thử lại để giảm spam và chi phí, với ví dụ bắt đầu từ một yêu cầu mỗi 30 giây cho mỗi số điện thoại. Chính sách 30, 60, 120 giây trong bài là một lựa chọn minh họa cụ thể. [Twilio: smart retry logic](https://www.twilio.com/docs/verify/developer-best-practices#use-smart-retry-logic-for-delivering-otps).
+Twilio recommends retry cooldowns to reduce spam and cost, starting for example at one request every 30 seconds per phone number. The 30, 60, 120-second schedule in this lesson is one concrete illustrative choice. [Twilio: smart retry logic](https://www.twilio.com/docs/verify/developer-best-practices#use-smart-retry-logic-for-delivering-otps).
 
-## 13. Từ OTP đúng đến quyền khôi phục
+## 13. From Valid OTP to Recovery Grant
 
-Một mã đúng chỉ chứng minh bằng chứng mà challenge được thiết kế để thu thập. Nó không tự chứng minh mọi điều kiện cần thiết để thay MFA hoặc khôi phục passkey đã mất.
+A valid code proves only the evidence the challenge was designed to collect. It does not automatically prove every condition needed to replace MFA or recover a lost passkey.
 
-Sau khi tiêu thụ mã thành công, máy chủ nên cấp quyền tiếp tục ngắn hạn, gắn với tài khoản, mục đích và luồng. Quyền đó chỉ cho phép bước được phê duyệt, chẳng hạn đặt lại mật khẩu; không có quyền đọc dữ liệu tài khoản hay thay mọi phương thức xác thực.
+After consuming the code, the server should issue a short-lived continuation grant bound to the account, purpose, and flow. That grant authorizes only the approved step, such as resetting a password; it carries no permission to read account data or change arbitrary authentication factors.
 
-Nếu đánh giá rủi ro yêu cầu thêm bằng chứng hoặc thời gian chờ, bước gửi lại không được bỏ qua chúng. Mất kênh nhận cần chuyển sang phương án khôi phục đã được thiết kế trước, không cho người yêu cầu tự khai báo một địa chỉ mới rồi dùng OTP ở đó để chứng minh sở hữu tài khoản cũ.
+If risk assessment requires additional evidence or waiting periods, resending must not bypass them. Losing access to the receiving channel must transition to a pre-designed recovery path—never let the caller supply a new address and use an OTP sent there to prove ownership of the old account.
 
-Email có thể là kênh nhận mã khôi phục, nhưng không vì vậy mà được xem là yếu tố xác thực ngoài băng đáp ứng mọi yêu cầu. NIST phân biệt mã xác nhận hoặc mã khôi phục qua email với cơ chế xác thực ngoài băng; cần đọc đúng phạm vi khi viện dẫn tiêu chuẩn. [NIST SP 800-63B, bộ xác thực ngoài băng](https://pages.nist.gov/800-63-4/sp800-63b.html#out-of-band).
+Email can serve as a recovery delivery channel, yet that does not qualify it as an out-of-band authenticator meeting every requirement. NIST distinguishes confirmation or recovery codes sent by email from out-of-band authentication mechanisms; verify exact scope when citing the standard. [NIST SP 800-63B, Out-of-Band Authenticators](https://pages.nist.gov/800-63-4/sp800-63b.html#out-of-band).
 
-Tại thời điểm hoàn tất khôi phục, hệ thống mới thực hiện chính sách thay đổi thông tin xác thực, xử lý các session và refresh token liên quan, gửi thông báo an ninh và hướng người dùng đăng nhập theo luồng phù hợp. Chỉ một lần nhấn gửi lại chưa đủ cơ sở để thực hiện các tác động này.
+Only when recovery completes does the system apply credential-change policies, handle affected sessions and refresh tokens, send security notifications, and route the user through the appropriate login flow. A resend click alone never triggers those effects.
 
-## 14. Ví dụ diễn tiến và các tình huống cần kiểm chứng
+## 14. Walkthrough Example and Scenarios to Verify
 
-Lan mất mật khẩu nhưng vẫn kiểm soát số điện thoại khôi phục đã đăng ký. Hệ thống cho phép dùng OTP làm bằng chứng của bước hiện tại và tạo challenge `C1` lúc `10:00:00`.
+Lan lost her password but still controls her registered recovery phone number. The system permits using an OTP as proof for the current step and creates challenge `C1` at `10:00:00`.
 
-| Thời điểm | Sự kiện | Kết quả mong đợi |
+| Time | Event | Expected outcome |
 | --- | --- | --- |
-| `10:00:00` | Ghi nhận lần gửi đầu | `sendCount = 1`, hết hạn `10:05:00`, chờ đến `10:00:30` |
-| `10:00:10` | Lan nhấn gửi lại | Bị giới hạn; không tạo công việc gửi, không tăng số lần gửi |
-| `10:00:30` | Gửi lại hợp lệ với khóa `K2` | `sendCount = 2`, cùng mã, chờ đến `10:01:30` |
-| `10:00:31` | Client thử lại `K2` do mất phản hồi | Trả kết quả cũ; không tăng bộ đếm hoặc tạo lần gửi mới |
-| `10:00:40` | Hai tin đến không đúng thứ tự | Cùng mã; thời hạn vẫn là `10:05:00` |
-| `10:01:00` | Lan nhập sai một lần | Bộ đếm xác minh sai tăng; bộ đếm gửi không đổi |
-| `10:01:30` | Gửi lại hợp lệ lần nữa | `sendCount = 3`; lượt nhập sai trước vẫn được giữ |
-| `10:01:50` | Lan nhập đúng | Tiêu thụ challenge đúng một lần, cấp quyền cho bước khôi phục tiếp theo |
-| `10:01:51` | Yêu cầu gửi lại đến sau khi đã xác minh | Bị từ chối; callback chuyển tin về sau không thể kích hoạt lại mã |
+| `10:00:00` | Initial send recorded | `sendCount = 1`, expires `10:05:00`, wait until `10:00:30` |
+| `10:00:10` | Lan clicks resend | Rate-limited; no send job created, send count unchanged |
+| `10:00:30` | Valid resend with key `K2` | `sendCount = 2`, same code, wait until `10:01:30` |
+| `10:00:31` | Client retries `K2` after dropped response | Returns cached result; does not increment counter or create new send |
+| `10:00:40` | Two messages arrive out of order | Same code; expiration remains `10:05:00` |
+| `10:01:00` | Lan enters one wrong code | Wrong-verification counter increments; send counter unchanged |
+| `10:01:30` | Another valid resend | `sendCount = 3`; prior wrong attempt remains counted |
+| `10:01:50` | Lan enters valid code | Challenge consumed once; grant issued for next recovery step |
+| `10:01:51` | Resend arrives after verification | Rejected; later delivery callbacks cannot reactivate the code |
 
-Các tình huống sau giúp kiểm chứng thiết kế, đặc biệt ở ranh giới giữa API, kho trạng thái và nhà cung cấp:
+The scenarios below verify the design, especially across boundaries between the API, state store, and provider:
 
-| Tình huống | Thuộc tính cần giữ |
+| Scenario | Property to preserve |
 | --- | --- |
-| Hai instance nhận hai khóa mới cùng lúc ngay khi hết khoảng chờ | Chỉ một lần gửi được ghi nhận; yêu cầu còn lại thấy khoảng chờ mới |
-| Lặp lại cùng khóa idempotency | Không tăng bộ đếm, không ghi thêm công việc gửi |
-| Dùng cùng khóa với challenge khác | Bị từ chối vì fingerprint không khớp |
-| Nhập sai đến giới hạn rồi xin gửi lại | Không phục hồi lượt đoán hoặc chuyển challenge về `ACTIVE` |
-| Tạo nhiều luồng hoặc đổi kênh | Ngân sách tổng hợp vẫn được kiểm tra |
-| Kiểm tra mã đúng tại `now == expiresAt` | Bị từ chối theo quy tắc hết hạn `now >= expiresAt` |
-| Nhà cung cấp timeout rồi hệ thống nhận callback đã giao | Không hoàn hạn mức hai lần hoặc tự tạo mã mới |
-| Hàng đợi xử lý sau khi challenge hết hạn | Công việc chưa gửi bị bỏ qua; mã không được hồi sinh |
-| Gửi lại chạy đồng thời với xác minh đúng | Không tạo thêm quyền khôi phục; challenge chỉ tiêu thụ một lần |
-| Callback cũ đến sau khi challenge kết thúc | Chỉ tác động trạng thái chuyển tin hợp lệ |
-| Tài khoản có và không có thật | Không có khác biệt công khai đáng tin cậy để dò tài khoản |
-| Kẻ tấn công làm cạn hạn mức gửi | Phiên đang đăng nhập và mật khẩu hiện tại không tự bị thu hồi |
+| Two instances receive two new keys right as cooldown ends | Only one send is recorded; the other sees the new cooldown |
+| Replaying the same idempotency key | Does not increment counters or enqueue another send job |
+| Reusing the same key with a different challenge | Rejected due to fingerprint mismatch |
+| Exhausting wrong entries then requesting resend | Does not restore guesses or return challenge to `ACTIVE` |
+| Creating multiple flows or switching channels | Aggregate budgets are still enforced |
+| Validating code at `now == expiresAt` | Rejected per expiration rule `now >= expiresAt` |
+| Provider times out, then delivered callback arrives | Does not refund quota twice or auto-generate a new code |
+| Queue processes job after challenge expired | Unsent job is skipped; code is not revived |
+| Resend runs concurrently with valid verification | No extra recovery grant created; challenge consumed once |
+| Old callback arrives after challenge ends | Updates only valid delivery state |
+| Existing vs. non-existing account | No reliable public difference enabling enumeration |
+| Attacker exhausts send quota | Existing login sessions and current password are not automatically revoked |
 
-Nên theo dõi số yêu cầu được ghi nhận, bị giới hạn, số timeout, độ trễ chuyển tin, tỷ lệ xác minh theo số lần gửi và chi phí theo tuyến. Dùng định danh giả danh hoặc dữ liệu đã che bớt; không đưa OTP hay địa chỉ nhận đầy đủ vào log. Những tín hiệu này giúp điều chỉnh thời gian chờ và phát hiện lạm dụng mà vẫn giữ ranh giới xác minh của luồng khôi phục.
+Monitor accepted requests, throttled requests, timeouts, delivery latency, verification rates by send count, and cost per route. Use pseudonymous identifiers or masked data; never put OTPs or full destination addresses into logs. These signals help tune cooldowns and detect abuse while preserving recovery verification boundaries.

@@ -1,42 +1,42 @@
-# 401 và 403 khác nhau thế nào?
+# How Do 401 and 403 Differ?
 
-Trong API bảo vệ bằng **OAuth 2.0 access token**, hai mã HTTP dễ bị nhầm nhất là **`401 Unauthorized`** và **`403 Forbidden`**. Tên “Unauthorized” của 401 khiến nhiều người nghĩ nó luôn nói về **thiếu quyền**, nhưng theo ngữ nghĩa HTTP, 401 chủ yếu liên quan **thiếu hoặc chưa có thông tin xác thực hợp lệ cho tài nguyên đích**. Trong khi đó, 403 nói rằng server **đã hiểu request nhưng từ chối thực hiện**; với OAuth Bearer, một trường hợp điển hình là **token hợp lệ nhưng thiếu scope cần thiết**.
+In APIs protected by **OAuth 2.0 access tokens**, the two HTTP status codes most frequently confused are **`401 Unauthorized`** and **`403 Forbidden`**. The name "Unauthorized" in 401 makes many people think it always refers to **lacking permissions**, yet in HTTP semantics 401 primarily concerns **missing or invalid authentication credentials for the target resource**. Meanwhile, 403 means the server **understood the request but refuses to authorize it**; with OAuth Bearer tokens, a classic case is a **valid token that lacks the required scope**.
 
-Bài **“401 và 403 khác nhau thế nào?”** thuộc chương **Resource server** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Bài kết nối mô hình tin cậy và vòng đời token, JWT/opaque token, access/refresh/ID token, claims, scope, audience, xác thực và phân quyền OAuth 2.0/OIDC, thu hồi và phòng chống token bị đánh cắp hoặc phát lại.
+This lesson **"How Do 401 and 403 Differ?"** belongs to the **Resource server** chapter of **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. It connects trust models and token lifecycles, JWT/opaque tokens, access/refresh/ID tokens, claims, scope, audience, OAuth 2.0/OIDC authentication and authorization, revocation, and preventing token theft or replay.
 
-> **Nhớ nhanh:** **401**: “Request này chưa được xác thực bằng credential có thể chấp nhận tại Resource Server”; **403**: “Request bị từ chối, thường vì principal/token đã xác thực không có đủ quyền”. Đây là **mô hình thực dụng**, không phải đồng nhất tuyệt đối: RFC 9110 cho phép 403 với nhiều lý do ngoài thiếu scope; lỗi phụ thuộc Authorization Server phải được phân biệt và **không tự chuyển thành 401 của người dùng**.
+> **Quick rule of thumb:** **401**: "This request has not been authenticated with credentials acceptable to the Resource Server"; **403**: "This request is refused, typically because the authenticated principal/token lacks sufficient permissions." This is a **practical model**, not an absolute equivalence: RFC 9110 allows 403 for many reasons beyond missing scope; Authorization Server dependency failures must be distinguished and **must not automatically be turned into user 401 errors**.
 
-## 1. Quy tắc gốc trong HTTP
+## 1. Root Rules in HTTP
 
-**RFC 9110** quy định:
+**RFC 9110** specifies:
 
-- **`401 Unauthorized`:** request **không được áp dụng** vì thiếu **authentication credentials hợp lệ** cho target resource. Server tạo response 401 **MUST** gửi ít nhất một `WWW-Authenticate` challenge áp dụng cho tài nguyên đích.
-- **`403 Forbidden`:** server đã hiểu request nhưng **từ chối thực hiện**. Nếu credentials đã được gửi, server xem chúng **không đủ để cấp quyền**; client không nên lặp request với **cùng credentials** và mong kết quả khác. Server có thể sử dụng 403 cho những trường hợp không đơn thuần là thiếu role.
-- **`404 Not Found`:** trong một số chính sách bảo vệ thông tin, server **MAY** dùng 404 thay 403 để **che giấu sự tồn tại của tài nguyên bị cấm**.
+- **`401 Unauthorized`:** the request **has not been applied** because it lacks **valid authentication credentials** for the target resource. A server generating a 401 response **MUST** send at least one `WWW-Authenticate` challenge applicable to the target resource.
+- **`403 Forbidden`:** the server understood the request but **refuses to authorize it**. If authentication credentials were provided, the server considers them **insufficient to grant access**; the client should not repeat the request with **the same credentials** expecting a different outcome. A server may use 403 for reasons beyond merely lacking a role.
+- **`404 Not Found`:** under certain information-protection policies, a server **MAY** use 404 instead of 403 to **conceal the existence of a forbidden resource**.
 
-Tên `401 Unauthorized` là tên lịch sử của HTTP status; đừng diễn dịch nó thành “authorization đã xác định user có ít quyền”. Cần hiểu `401` trong bối cảnh **authentication challenge**, `403` trong bối cảnh **refusal/authorization policy**.
+The name `401 Unauthorized` is a historical HTTP status name; do not interpret it as "authorization determined the user lacks permissions." Understand `401` in the context of an **authentication challenge**, and `403` in the context of **refusal/authorization policy**.
 
-| Tình huống | HTTP thường đúng | Ý nghĩa tại API |
+| Scenario | Usually correct HTTP status | Meaning at the API |
 |---|---:|---|
-| Không gửi access token tới endpoint bắt buộc Bearer | **401** | Chưa có credentials đáp ứng yêu cầu |
-| Token hỏng chữ ký, hết hạn, bị revoke, sai issuer/audience | **401** | Credential không được RS chấp nhận |
-| Access token hợp lệ nhưng thiếu `orders:write` | **403** | Không đủ scope cho hành động |
-| Token đúng scope nhưng user không sở hữu order | **403** hoặc **404** theo policy | Object-level authorization từ chối |
-| API bị chặn bởi WAF/IP/geo/legal policy | **403** hoặc status khác theo policy | Không nhất thiết là lỗi OAuth token |
-| AS introspection bị timeout/503 | **Không có token verdict** | Fail closed; thường là lỗi dependency/503 |
-| Request dùng sai phương thức | **405** nếu method không được hỗ trợ | Không tự quy thành lỗi auth |
-| Bearer request malformed, nhiều phương thức truyền token | **400** thường phù hợp theo RFC 6750 | `invalid_request`, không phải “thiếu quyền” |
+| No access token sent to an endpoint requiring Bearer | **401** | Lacks credentials satisfying the requirement |
+| Broken signature, expired, revoked, wrong issuer/audience | **401** | Credential rejected by RS |
+| Valid access token lacking `orders:write` | **403** | Insufficient scope for the operation |
+| Right scope, but user does not own the order | **403** or **404** per policy | Object-level authorization denies access |
+| API blocked by WAF/IP/geo/legal policy | **403** or other status per policy | Not necessarily an OAuth token error |
+| AS introspection timeout/503 | **No token verdict** | Fail closed; typically a dependency/503 error |
+| Request uses an unsupported HTTP method | **405** if method not supported | Do not misclassify as an auth error |
+| Malformed Bearer request, multiple token transports | **400** usually appropriate per RFC 6750 | `invalid_request`, not "insufficient permission" |
 
-**Không lấy câu “401 = chưa login, 403 = đã login” làm quy tắc duy nhất.** Một người **đã login trên UI** vẫn có thể gửi **access token hết hạn** và nhận 401 từ API.
+**Never rely on "401 = not logged in, 403 = logged in" as your sole rule.** Someone **already logged in on the UI** can still send an **expired access token** and receive 401 from the API.
 
-## 2. Authorization Server và Resource Server có trách nhiệm khác nhau
+## 2. Authorization Server and Resource Server Have Distinct Responsibilities
 
-Trong OAuth 2.0:
+In OAuth 2.0:
 
-- **Authorization Server (AS):** xác thực/ủy quyền chủ thể trong flow, phát access token, quản lý grant/refresh token/revocation, có thể cung cấp introspection.
-- **Client:** ứng dụng mang access token gọi API.
-- **Resource Server (RS):** API nhận token, xác minh tính hợp lệ **cho chính API**, sau đó ra quyết định quyền đối với endpoint/tài nguyên cụ thể.
-- **Resource owner/subject:** user hoặc principal mà quyền được đại diện trong token, tùy grant/profile.
+- **Authorization Server (AS):** authenticates/authorizes principals in the flow, issues access tokens, manages grants/refresh tokens/revocation, and may provide introspection.
+- **Client:** application presenting access tokens when calling the API.
+- **Resource Server (RS):** API receiving tokens, verifying validity **for this API**, and making permission decisions on specific endpoints and resources.
+- **Resource owner / subject:** user or principal whose permissions are represented in the token, depending on grant/profile.
 
 ~~~mermaid
 sequenceDiagram
@@ -48,34 +48,34 @@ sequenceDiagram
 
     C->>RS: GET /orders/123 + Bearer token
     RS->>RS: Parse credential/transport
-    opt Token opaque hoặc cần kiểm tra trạng thái
-        RS->>AS: Introspection qua authenticated HTTPS
-        AS-->>RS: active=true/false hoặc dependency error
+    opt Opaque token or status check needed
+        RS->>AS: Introspection over authenticated HTTPS
+        AS-->>RS: active=true/false or dependency error
     end
     RS->>RS: Verify issuer, audience, purpose, exp, binding
-    alt Token thiếu/invalid/inactive
+    alt Token missing/invalid/inactive
         RS-->>C: HTTP 401 + WWW-Authenticate: Bearer
-    else Token valid, thiếu scope
+    else Token valid, missing scope
         RS-->>C: HTTP 403 insufficient_scope
-    else Token valid, scope đủ
+    else Token valid, sufficient scope
         RS->>DB: Check order ownership/tenant/policy
         alt Forbidden object
-            RS-->>C: HTTP 403 hoặc 404 có chủ đích
+            RS-->>C: HTTP 403 or intentional 404
         else Authorized
             RS-->>C: HTTP 200 data
         end
     end
 ~~~
 
-**Hai lần kiểm tra riêng**: trước tiên **token có phải credential hợp lệ cho RS không**, sau đó **request cụ thể có được cấp quyền không**. `active:true` hoặc chữ ký JWT hợp lệ **không tự** cho phép đọc/sửa mọi order.
+**Two separate checks**: first **is the token a valid credential for this RS**, and second **is this specific request authorized**. `active:true` or a valid JWT signature **does not automatically** permit reading or modifying every order.
 
-## 3. Authentication và authorization khác nhau ở đâu?
+## 3. How Do Authentication and Authorization Differ?
 
-**Authentication (AuthN)** hỏi: “Thông tin xác thực hiện tại có chứng minh được danh tính hoặc nguồn authority mà API chấp nhận không?” Với RS OAuth, điều này gồm **kiểm tra access token** và các ràng buộc của nó.
+**Authentication (AuthN)** asks: "Do the presented credentials prove an identity or authority source accepted by this API?" For an OAuth RS, this includes **verifying the access token** and its constraints.
 
-**Authorization (AuthZ)** hỏi: “Principal/client đã xác thực có được phép thực hiện **hành động này trên tài nguyên này, tại thời điểm này** không?”
+**Authorization (AuthZ)** asks: "Is the authenticated principal/client allowed to perform **this action on this resource right now**?"
 
-Ví dụ:
+Example:
 
 ~~~text
 Request:
@@ -96,7 +96,7 @@ Decision:
     => 403 Forbidden (insufficient_scope)
 ~~~
 
-Ví dụ thứ hai:
+Second example:
 
 ~~~text
 Request:
@@ -109,13 +109,13 @@ Token verification:
     => 401 Unauthorized, Bearer invalid_token
 ~~~
 
-**Điểm thực tế:** một request có thể vừa sai token vừa thiếu quyền. RS nên **ưu tiên loại bỏ credential invalid** trước, không parse scope của token chưa được xác minh để trả 403.
+**Practical point:** a request can have both an invalid token and insufficient permissions. The RS should **reject invalid credentials first**, never parsing scopes from an unverified token just to return 403.
 
-## 4. RFC 6750: `WWW-Authenticate` của Bearer Resource Server
+## 4. RFC 6750: `WWW-Authenticate` on a Bearer Resource Server
 
-**RFC 6750** định nghĩa cách trình **OAuth 2.0 Bearer access token** tới RS và cách trả Bearer challenge. Khi request không đủ authentication credentials, RS đáp ứng 401 với header `WWW-Authenticate` chứa scheme `Bearer`.
+**RFC 6750** defines how to present **OAuth 2.0 Bearer access tokens** to an RS and how to return Bearer challenges. When a request lacks sufficient authentication credentials, the RS responds with 401 and a `WWW-Authenticate` header using the `Bearer` scheme.
 
-### 4.1. Không có access token
+### 4.1. Missing Access Token
 
 ~~~http
 GET /orders/123 HTTP/1.1
@@ -132,9 +132,9 @@ Content-Type: application/json
 {"message":"Authentication required"}
 ~~~
 
-**`realm`** là thông tin realm dùng để diễn giải challenge theo RS, **không phải issuer URL hay audience tự động**. Khi request hoàn toàn **không có authentication information**, RFC 6750 khuyến nghị **không kèm `error`/`error_description`**, vì chưa có lỗi token cụ thể cần giải thích.
+**`realm`** provides realm scope for interpreting the challenge at the RS; **it is not automatically an issuer URL or audience**. When a request carries **no authentication information at all**, RFC 6750 recommends **omitting `error`/`error_description`**, since there is no specific token error to explain yet.
 
-### 4.2. Token sai hoặc đã hết hạn
+### 4.2. Invalid or Expired Token
 
 ~~~http
 GET /orders/123 HTTP/1.1
@@ -151,9 +151,9 @@ Content-Type: application/json
 {"message":"Access token is not valid"}
 ~~~
 
-`invalid_token` có thể bao gồm **expired, revoked, malformed hoặc credential không hợp lệ vì lý do khác**. Không cần tiết lộ đó là token của user nào, token bị thu hồi lúc nào hoặc lý do nội bộ khiến verifier từ chối.
+`invalid_token` covers **expired, revoked, malformed, or otherwise invalid credentials**. Avoid disclosing which user owned the token, when it was revoked, or internal verifier rejection details.
 
-### 4.3. Token hợp lệ nhưng thiếu scope
+### 4.3. Valid Token Lacking Scope
 
 ~~~http
 POST /orders/123/cancel HTTP/1.1
@@ -173,73 +173,73 @@ Content-Type: application/json
 {"message":"Insufficient permission"}
 ~~~
 
-`scope` trong challenge là **thông tin scope cần thiết** mà RS có thể cung cấp theo policy, **không phải quyền được tự động cấp** cho client. Nếu việc công bố required scope có thể lộ endpoint nội bộ hoặc logic nhạy cảm, cân nhắc không đưa chi tiết scope trong response công khai.
+`scope` in the challenge indicates **the required scope** that the RS may advertise per policy, **not a permission automatically granted** to the client. If advertising required scopes could reveal internal endpoints or sensitive logic, consider omitting scope details in public responses.
 
-**Đừng gộp `HTTP status` và `OAuth error code` thành một trường.** `401`/`403` là status HTTP; `invalid_token`/`insufficient_scope` là giá trị tham số trong **Bearer challenge**, không phải status code riêng.
+**Do not collapse `HTTP status` and `OAuth error code` into a single concept.** `401`/`403` are HTTP status codes; `invalid_token`/`insufficient_scope` are parameter values in the **Bearer challenge**, not standalone status codes.
 
-## 5. Ba lỗi Bearer tiêu biểu của RFC 6750
+## 5. Three Standard RFC 6750 Bearer Errors
 
-| Bearer `error` | Ý nghĩa trong OAuth Bearer | HTTP được khuyến nghị |
+| Bearer `error` | Meaning in OAuth Bearer | Recommended HTTP status |
 |---|---|---|
-| **`invalid_request`** | Request sai cú pháp/định dạng, truyền token qua nhiều phương thức, tham số không được hỗ trợ v.v. | **400 Bad Request** |
-| **`invalid_token`** | Token expired, revoked, malformed hoặc không hợp lệ vì lý do khác | **401 Unauthorized** |
-| **`insufficient_scope`** | Request yêu cầu quyền cao hơn quyền access token cung cấp | **403 Forbidden** |
+| **`invalid_request`** | Malformed syntax/request, token sent via multiple methods, unsupported parameters, etc. | **400 Bad Request** |
+| **`invalid_token`** | Token expired, revoked, malformed, or invalid for other reasons | **401 Unauthorized** |
+| **`insufficient_scope`** | Request requires higher privileges than provided by the access token | **403 Forbidden** |
 
-RFC 6750 sử dụng các từ **SHOULD** cho status ở nhiều tình huống tương ứng; đừng diễn giải bảng thành “mọi implementation bắt buộc trả đúng một mã mà không có ngoại lệ”. **HTTP semantics, security policy và provider profile** vẫn cần được xem xét.
+RFC 6750 uses **SHOULD** for HTTP statuses across many of these scenarios; do not interpret the table as "every implementation must return one rigid code with zero exceptions." **HTTP semantics, security policies, and provider profiles** still apply.
 
-### Token không phải Bearer?
+### Non-Bearer Tokens?
 
-Nếu RS hỗ trợ **DPoP** hoặc cơ chế sender-constrained token, error/challenge có thể theo **profile DPoP/mTLS** với các yêu cầu bổ sung. Không nên dùng `Bearer` challenge như một cách tự động bỏ qua proof-of-possession. Nội dung chính của bài dùng Bearer để minh họa `401/403`; với DPoP phải tham khảo RFC 9449.
+If the RS supports **DPoP** or another sender-constrained token mechanism, errors/challenges may follow the **DPoP/mTLS profile** with additional requirements. Never use a `Bearer` challenge in a way that accidentally bypasses proof-of-possession. This lesson's main examples use Bearer to illustrate `401/403`; for DPoP, consult RFC 9449.
 
-## 6. 401 khi hoàn toàn không gửi token
+## 6. 401 When No Token Is Sent at All
 
-Một endpoint chỉ nhận Bearer access token có thể nhận:
+An endpoint accepting only Bearer access tokens may receive:
 
 ~~~http
 GET /api/me HTTP/1.1
 Host: api.example.test
 ~~~
 
-Nếu không có phương thức xác thực khác được hỗ trợ, RS **không thể xác thực request**. Trả `401` kèm Bearer challenge là phù hợp.
+If no other authentication method is supported, the RS **cannot authenticate the request**. Returning `401` with a Bearer challenge is appropriate.
 
-**Không nên**:
+**Avoid:**
 
-- Trả `403 insufficient_scope` dù chưa có token để đọc scope.
-- Trả body chứa danh sách user/session nội bộ.
-- Redirect API JSON sang login HTML bằng `302` chỉ vì trình duyệt gọi endpoint; nếu là OAuth RS, response 401/Bearer challenge thường dễ hiểu và chuẩn hơn.
-- Thử lấy **ID token** trong cookie của frontend rồi tự coi là API access token khi contract không cho phép.
+- Returning `403 insufficient_scope` when no token was even sent to inspect scopes.
+- Returning a body containing internal user or session lists.
+- Redirecting a JSON API with `302` to an HTML login page just because a browser called the endpoint; for an OAuth RS, a 401/Bearer challenge is clearer and standard.
+- Attempting to grab a frontend **ID token** from a cookie and treating it as an API access token outside contract.
 
-Một SPA/BFF có thể chuyển người dùng sang login **ở tầng ứng dụng**, nhưng **API RS** vẫn nên truyền đạt lỗi authentication theo giao thức đã chọn.
+An SPA/BFF can redirect users to login **at the application tier**, while the **RS API** communicates authentication errors per its chosen protocol.
 
-## 7. 401 khi access token sai chữ ký, issuer hoặc algorithm
+## 7. 401 When Access Token Fails Signature, Issuer, or Algorithm Checks
 
-Với JWT access token, RS chỉ nên tin claims **sau khi verify mật mã và profile đúng**:
+For JWT access tokens, the RS must trust claims **only after proper cryptographic and profile verification**:
 
-| Kiểm tra | Ví dụ lỗi | Kết luận tại RS |
+| Check | Failure example | RS outcome |
 |---|---|---|
-| **JWS signature** | Signature bị sửa hoặc key lạ | **401** |
-| **Allowed `alg`** | Token `alg=none` trong profile yêu cầu JWS | **401** |
-| **Trusted `iss`** | Token từ issuer/tenant khác | **401** |
-| **`aud`** | Token cấp cho Billing, gửi Orders | **401** |
-| **`typ`/purpose** | ID token dùng như API access token | **401** |
-| **`exp`/`nbf`** | Token hết hạn/chưa hiệu lực | **401** |
-| **Revocation/`jti`** | Token đã bị revoke theo policy | **401** |
-| **Sender proof** | DPoP/mTLS binding/proof không đạt | Từ chối theo token/profile; không cấp access |
+| **JWS signature** | Modified signature or unknown key | **401** |
+| **Allowed `alg`** | `alg=none` in a JWS-required profile | **401** |
+| **Trusted `iss`** | Token from another issuer/tenant | **401** |
+| **`aud`** | Token issued for Billing, sent to Orders | **401** |
+| **`typ`/purpose** | ID token used as API access token | **401** |
+| **`exp`/`nbf`** | Token expired / not yet valid | **401** |
+| **Revocation/`jti`** | Token revoked per policy | **401** |
+| **Sender proof** | DPoP/mTLS binding/proof fails | Reject per token/profile; do not grant access |
 
-Một JWT **được ký đúng bởi AS**, nhưng `aud=billing-api`, **không phải credential hợp lệ cho Orders API**. Vì vậy lỗi audience là **401 invalid_token** thường phù hợp; **không** coi đây là 403 thiếu scope của Orders.
+A JWT **validly signed by the AS** with `aud=billing-api` is **not a valid credential for Orders API**. Therefore, an audience error is appropriately **401 `invalid_token`**; **do not** treat it as 403 missing scope on Orders.
 
-**`client_id` hay `sub` khớp user không thay `aud`**. Token của RS khác không được dùng để chạy thử authorization rule cho RS hiện tại.
+**A matching `client_id` or `sub` does not replace `aud`.** A token meant for another RS must never run authorization rules on the current RS.
 
-## 8. 401 khi token hết hạn, bị thu hồi hoặc không có hiệu lực
+## 8. 401 When a Token Is Expired, Revoked, or Inactive
 
-Access token có thể invalid dù trước đó từng hợp lệ:
+An access token can be invalid even if it was previously valid:
 
-- **`exp` đã đến/qua**; không chấp nhận tại `now >= exp`.
-- **`nbf` còn trong tương lai**, token chưa có hiệu lực.
-- Token bị AS/incident handler **revoke** và RS có cơ chế nhìn thấy revocation.
-- **Opaque token introspection** trả `{"active":false}`.
-- Token có chữ ký hợp lệ nhưng **token family/grant/session version** đã bị policy invalidated và RS thực thi version check.
-- Token sender-constrained không đi kèm proof hợp lệ theo profile.
+- **`exp` has been reached/passed**; reject whenever `now >= exp`.
+- **`nbf` is in the future**, so the token is not yet valid.
+- Token was **revoked** by the AS/incident handler and the RS has visibility into revocation.
+- **Opaque token introspection** returns `{"active":false}`.
+- Token has a valid signature, yet its **token family/grant/session version** was invalidated by policy and the RS enforces version checks.
+- Sender-constrained token lacks valid proof per profile.
 
 ~~~json
 {
@@ -247,17 +247,17 @@ Access token có thể invalid dù trước đó từng hợp lệ:
 }
 ~~~
 
-Đó là một introspection verdict hợp lệ của AS, thường khiến RS từ chối token và trả 401 cho client nếu endpoint cần Bearer. Tuy nhiên, **`active:false` không nhất thiết cho biết token đã hết hạn**; AS có thể trả false khi token không tồn tại, bị revoke hoặc RS không được phép biết trạng thái token.
+That is a valid AS introspection verdict, typically causing the RS to reject the token and return 401 to the client on Bearer-protected endpoints. However, **`active:false` does not necessarily mean expired**; the AS may return false when the token does not exist, was revoked, or the RS is not authorized to view the token's state.
 
-### Độ trễ thu hồi
+### Revocation Lag
 
-Nếu RS verify **JWT offline** và không kiểm tra denylist/epoch, việc revoke refresh-token family tại AS **không tự khiến access token JWT đã cấp ngừng hoạt động** trước `exp`. Nếu RS cache kết quả introspection `active:true`, có thể tồn tại **cửa sổ stale token** cho tới khi TTL/invalidation có hiệu lực.
+If the RS verifies **JWTs offline** without checking a denylist or epoch, revoking a refresh-token family at the AS **does not automatically stop already-issued JWT access tokens** before `exp`. If the RS caches introspection `active:true` results, a **stale-token window** exists until TTL/invalidation takes effect.
 
-Khi đã xác định token invalid, RS trả 401. Nhưng **đừng tuyên bố mọi RT/AT đã ngừng có hiệu lực ngay** nếu hệ thống phân tán chưa bảo đảm propagation.
+Once a token is determined to be invalid, the RS returns 401. Yet **never claim all refresh/access tokens stop working immediately** unless your distributed architecture guarantees propagation.
 
-## 9. 403 khi token hợp lệ nhưng thiếu scope
+## 9. 403 When a Token Is Valid but Lacks Scope
 
-Giả sử AS cấp token cho Orders API:
+Suppose the AS issues a token for Orders API:
 
 ~~~json
 {
@@ -270,30 +270,30 @@ Giả sử AS cấp token cho Orders API:
 }
 ~~~
 
-*JSON chỉ là payload minh họa, không phải JWT ký thật; các mốc thời gian phải so với clock tại request.*
+*JSON is an illustrative payload only, not a real signed JWT; timestamps are compared against request-time clocks.*
 
-| Request | Scope cần | Quyết định nếu token hợp lệ |
+| Request | Required scope | Decision if token is valid |
 |---|---|---|
-| `GET /orders/123` | `orders:read` | Qua scope check, **vẫn cần ACL object** |
-| `POST /orders` | `orders:write` | **403 insufficient_scope** |
-| `POST /orders/123/cancel` | `orders:cancel` | **403 insufficient_scope** |
-| `GET /account/profile` | `profile` và đúng audience/API | Có thể qua scope nếu audience/policy phù hợp |
-| `GET /admin/orders` | Admin policy riêng | Không được suy từ `orders:read` |
+| `GET /orders/123` | `orders:read` | Passes scope check; **still requires object ACL** |
+| `POST /orders` | `orders:write` | **403 `insufficient_scope`** |
+| `POST /orders/123/cancel` | `orders:cancel` | **403 `insufficient_scope`** |
+| `GET /account/profile` | `profile` and right audience/API | May pass scope if audience/policy match |
+| `GET /admin/orders` | Dedicated admin policy | Must not be inferred from `orders:read` |
 
-**Scope không tự là authorization hoàn chỉnh.** Nó thường biểu diễn quyền được AS cấp cho client/token; API còn phải kiểm tra **tenant, ownership, roles, ABAC/policy động**.
+**Scope by itself is not complete authorization.** It typically represents permissions granted to the client/token by the AS; the API must still check **tenant, ownership, roles, and dynamic ABAC/policies**.
 
-### So scope chính xác
+### Exact Scope Matching
 
 ~~~java
-// SAI: "orders:read:any" chứa "orders:read".
+// WRONG: "orders:read:any" contains "orders:read".
 boolean allowed = scopeText.contains("orders:read");
 ~~~
 
-Tách scope thành các phần tử **phân cách theo dấu cách** theo contract, rồi so sánh **chính xác**. Framework Spring Security thường map `scope`/`scp` sang authority như `SCOPE_orders:read`; phải xác minh cách AS phát claims và converter của ứng dụng.
+Split scopes into **space-delimited** tokens per contract, then perform **exact matching**. Spring Security typically maps `scope`/`scp` to authorities like `SCOPE_orders:read`; verify how your AS emits claims and how your application converter maps them.
 
-## 10. 403 khi object-level authorization từ chối
+## 10. 403 When Object-Level Authorization Denies Access
 
-Một access token có `scope=orders:read` và `aud=orders-api` vẫn không đồng nghĩa được đọc **mọi đơn hàng**.
+An access token with `scope=orders:read` and `aud=orders-api` still does not authorize reading **every order**.
 
 ~~~text
 Authenticated subject: user-42
@@ -305,28 +305,28 @@ Order 987 owner:      user-99
 Token valid?          YES
 Scope valid?          YES
 Object authorized?    NO
-Result:               403 hoặc 404 theo privacy policy
+Result:               403 or 404 based on privacy policy
 ~~~
 
-Đây là **Broken Object Level Authorization (BOLA/IDOR)** nếu API chỉ kiểm tra scope rồi bỏ qua **ownership/tenant/relationship**.
+Skipping **ownership/tenant/relationship** checks after validating scope creates **Broken Object Level Authorization (BOLA/IDOR)**.
 
-**Mẫu kiểm tra theo lớp**:
+**Layered check pattern:**
 
-1. Token có hợp lệ cho RS không? Nếu không → 401.
-2. Scope đủ cho hành động trên API không? Nếu không → 403 `insufficient_scope`.
-3. Principal có quyền với **object đang truy vấn** không? Nếu không → 403 hoặc 404 được định nghĩa.
-4. Dữ liệu có đáp ứng trạng thái nghiệp vụ không (order locked, archived, conflict)? Có thể có status khác như 409.
-5. Nếu tất cả đạt → xử lý và trả response thành công.
+1. Is the token valid for this RS? If not → 401.
+2. Is the scope sufficient for the API operation? If not → 403 `insufficient_scope`.
+3. Is the principal authorized for the **queried object**? If not → defined 403 or 404.
+4. Does the resource state permit the operation (locked order, archived, conflict)? Another status like 409 may apply.
+5. If all pass → execute and return a success response.
 
-**Không đồng nhất 403 object ACL với OAuth `insufficient_scope`.** Nếu token có scope đúng nhưng owner sai, `WWW-Authenticate: Bearer error="insufficient_scope"` có thể đánh lạc hướng client, khiến client xin thêm scope dù lỗi thực là **object policy**.
+**Never conflate an object-ACL 403 with OAuth `insufficient_scope`.** When a token already has the right scope yet the owner differs, `WWW-Authenticate: Bearer error="insufficient_scope"` misleads clients into requesting extra scopes when the real issue is **object policy**.
 
-## 11. Khi nào dùng 404 thay vì 403?
+## 11. When to Return 404 Instead of 403?
 
-RFC 9110 cho phép server trả **404 Not Found** để **che giấu sự tồn tại của tài nguyên bị cấm**. Ví dụ:
+RFC 9110 allows a server to return **404 Not Found** to **conceal the existence of a forbidden resource**. For example:
 
-- User A gọi `GET /private-documents/doc-of-user-B`.
-- Nếu trả 403 cho tài liệu tồn tại nhưng 404 cho tài liệu không tồn tại, attacker có thể **liệt kê ID tồn tại**.
-- API có thể trả **404 cho cả tài liệu không tồn tại lẫn tài liệu mà A không được phép biết**.
+- User A requests `GET /private-documents/doc-of-user-B`.
+- Returning 403 for existing documents and 404 for nonexistent ones lets an attacker **enumerate valid IDs**.
+- The API may return **404 for both nonexistent documents and documents A is not permitted to know about**.
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -336,37 +336,37 @@ Cache-Control: no-store
 {"message":"Resource not found"}
 ~~~
 
-**Đây là lựa chọn privacy policy, không phải quy tắc “mọi thiếu quyền đều 404”.**
+**This is a privacy-policy choice, not a rule that "every permission denial returns 404."**
 
-- Với endpoint admin, 403 có thể giúp người quản trị hiểu thiếu quyền.
-- Với tài nguyên bí mật, 404 che thông tin tồn tại có thể tốt hơn.
-- Policy phải nhất quán về **status, message, thời gian xử lý và metadata** để không tạo leak mới.
-- 404 chỉ ẩn existence; **không thay quyền truy cập** hoặc cho phép server bỏ check authentication.
-- Với request chưa có token, RS có thể cần 401 challenge trước khi biết được authorization; thiết kế “concealment” phải cân nhắc endpoint/security requirements.
+- On admin endpoints, 403 can help administrators understand missing privileges.
+- On confidential resources, 404 prevents disclosing resource existence.
+- The policy must be consistent across **status codes, messages, timing, and metadata** so it does not introduce side-channel leaks.
+- 404 only hides existence; **it does not replace access control** or allow skipping authentication checks.
+- For requests without a token, the RS may need to issue a 401 challenge before evaluating authorization; concealment design must account for endpoint and security requirements.
 
-## 12. Phân biệt 400, 401, 403, 404, 405, 429 và 503
+## 12. Distinguishing 400, 401, 403, 404, 405, 429, and 503
 
-| Status | Mô tả phổ biến | Ví dụ trong OAuth RS |
+| Status | Common description | Example in an OAuth RS |
 |---|---|---|
-| **400 Bad Request** | Request không đúng cú pháp/contract | Bearer token gửi đồng thời header và query; `invalid_request` |
-| **401 Unauthorized** | Authentication credentials thiếu/không được chấp nhận | Missing, invalid, expired, wrong-audience token |
-| **403 Forbidden** | Request bị từ chối sau hiểu yêu cầu | Valid token thiếu scope; object ACL deny; business access policy |
-| **404 Not Found** | Tài nguyên không tồn tại hoặc cố ý che existence | Document thuộc tenant khác được ẩn |
-| **405 Method Not Allowed** | Method không được hỗ trợ | POST endpoint chỉ hỗ trợ GET, kèm `Allow` theo HTTP |
-| **409 Conflict** | Trạng thái tài nguyên xung đột yêu cầu | Order đã cancel, không còn chuyển trạng thái được |
-| **429 Too Many Requests** | Đang bị rate limit | Client/API quá quota, thường có chính sách retry |
-| **500 Internal Server Error** | Server xử lý lỗi không dự kiến | Exception trong policy service |
-| **503 Service Unavailable** | Dịch vụ/phụ thuộc tạm không khả dụng | Không truy cập được AS introspection theo policy |
+| **400 Bad Request** | Request violates syntax/contract | Bearer token sent in both header and query; `invalid_request` |
+| **401 Unauthorized** | Authentication credentials missing/rejected | Missing, invalid, expired, or wrong-audience token |
+| **403 Forbidden** | Request understood and refused | Valid token missing scope; object ACL deny; business access policy |
+| **404 Not Found** | Resource does not exist or existence is concealed | Document belonging to another tenant hidden |
+| **405 Method Not Allowed** | HTTP method unsupported | POST on a GET-only endpoint, with `Allow` header per HTTP |
+| **409 Conflict** | Resource state conflicts with request | Order already cancelled; cannot transition again |
+| **429 Too Many Requests** | Rate-limited | Client/API exceeded quota; usually includes retry policy |
+| **500 Internal Server Error** | Unexpected server failure | Unhandled exception in policy service |
+| **503 Service Unavailable** | Service/dependency temporarily unavailable | AS introspection unreachable per policy |
 
-**Không ép mọi lỗi API thành 401/403**. Một AS outage không tự chứng minh token của người dùng invalid; một bug database không có nghĩa user thiếu scope. Phân loại chính xác giúp **không che giấu sự cố bảo mật hoặc vận hành**.
+**Never force every API failure into 401/403.** An AS outage does not prove the user's token is invalid; a database bug does not mean the user lacks scope. Accurate classification avoids **hiding security or operational incidents**.
 
-### HTTP status của AS không phải status của client
+### AS HTTP Status Is Not the Client's Status
 
-Nếu RS gọi introspection endpoint và AS trả **401 vì RS credential sai**, đó là **lỗi authentication giữa RS và AS**. RS không nên chuyển nguyên xi thành “user credential sai” rồi buộc user đăng nhập lại. Đây là **sự cố integration/dependency**, cần fail closed, log an toàn và phản hồi cho client theo availability policy.
+If the RS calls the introspection endpoint and the AS returns **401 because the RS's credentials are wrong**, that is an **authentication failure between the RS and the AS**. The RS must not forward that as "user credentials invalid" and force users to log in again. It is an **integration/dependency failure** that should fail closed, log safely, and respond per availability policy.
 
-## 13. Opaque token và RFC 7662: active khác authorization
+## 13. Opaque Tokens and RFC 7662: Active Is Different from Authorization
 
-Với **opaque token**, RS không tự đọc JWT payload mà có thể gọi AS qua **RFC 7662 Token Introspection**.
+For **opaque tokens**, instead of reading a JWT payload locally, the RS may call the AS via **RFC 7662 Token Introspection**.
 
 ~~~http
 POST /oauth2/introspect HTTP/1.1
@@ -377,7 +377,7 @@ Content-Type: application/x-www-form-urlencoded
 token=<OPAQUE_ACCESS_TOKEN>&token_type_hint=access_token
 ~~~
 
-**AS trả 200 với inactive**:
+**AS returns 200 inactive:**
 
 ~~~http
 HTTP/1.1 200 OK
@@ -387,9 +387,9 @@ Cache-Control: no-store
 {"active":false}
 ~~~
 
-RS coi token inactive và với Bearer-protected endpoint trả **401** cho client.
+The RS treats the token as inactive and, on Bearer-protected endpoints, returns **401** to the client.
 
-**AS trả 200 với active**:
+**AS returns 200 active:**
 
 ~~~json
 {
@@ -404,76 +404,76 @@ RS coi token inactive và với Bearer-protected endpoint trả **401** cho clie
 }
 ~~~
 
-RS phải kiểm tra token purpose, issuer, audience, expiry, scope/claims và quyền object. Chỉ **`active:true`** chưa đủ để cho phép.
+The RS must verify token purpose, issuer, audience, expiry, scope/claims, and object permissions. **`active:true` alone** is never enough to allow access.
 
-### Introspection failure không phải inactive token
+### Introspection Failure Is Not an Inactive Token
 
-| Kết quả từ AS | Điều RS biết | Cách xử lý |
+| Response from AS | What the RS knows | Handling |
 |---|---|---|
-| HTTP 200 + `{"active":false}` | AS nói token không active/RS không được biết | Deny token; 401 thường phù hợp |
-| HTTP 200 + `{"active":true,...}` | AS nói active trong context | Tiếp tục kiểm tra policy; có thể 403 |
-| HTTP 401 từ AS | RS credentials sai/thiếu | Fail closed, **dependency failure**, không suy user token invalid |
-| HTTP 500/503, timeout/TLS error | **Không có verdict** | Fail closed; thường 503/500 phía RS |
-| HTTP 200 nhưng thiếu `active`, kiểu string | Response không hợp lệ | Fail closed; protocol error, không ép boolean |
+| HTTP 200 + `{"active":false}` | AS states token is inactive / RS not permitted to know | Deny token; 401 typically appropriate |
+| HTTP 200 + `{"active":true,...}` | AS states active in context | Continue policy checks; may still yield 403 |
+| HTTP 401 from AS | RS credentials invalid/missing | Fail closed; **dependency failure**; do not mark user token invalid |
+| HTTP 500/503, timeout/TLS error | **No verdict** | Fail closed; usually RS 503/500 |
+| HTTP 200 missing `active` or string type | Invalid response | Fail closed; protocol error; never coerce to boolean |
 
-**`token_type_hint=access_token` chỉ là gợi ý lookup**; không chứng minh credential là access token. RS cần hợp đồng AS về token-purpose (không nhận refresh/ID token tại API).
+**`token_type_hint=access_token` is only a lookup hint**; it does not prove the credential is an access token. The RS needs an AS contract on token purpose (never accepting refresh/ID tokens at the API).
 
-## 14. JWT access token: tối thiểu cần xác minh gì trước khi trả 403?
+## 14. JWT Access Tokens: Minimum Verification Before Returning 403
 
-Với JWT access token, ví dụ profile **RFC 9068**, trước khi đọc scope để quyết định thiếu quyền, RS phải xác minh:
+For a JWT access token—for example under the **RFC 9068** profile—before inspecting scopes to decide insufficient permissions, the RS must verify:
 
-1. **Header `typ`** đúng access-token profile được hỗ trợ; không chấp nhận ID token/refresh token như API AT.
-2. **`alg`** nằm trong allowlist phù hợp và không cho `none`/algorithm confusion.
-3. **Chữ ký** đúng key từ JWKS của **issuer tin cậy**; không lấy `jku`/`x5u` từ JWT untrusted để tìm khóa.
-4. **`iss`** match issuer cấu hình; dùng cache/JWKS theo issuer và tenant, không chỉ `kid`.
-5. **`aud`** chứa **audience Resource Server hiện tại**, exact string.
-6. **`exp`**, `nbf` và các điều kiện thời gian theo profile; kiểm tra mốc chính xác.
-7. **`sub`**, `client_id`, `iat`, `jti` và các claims bắt buộc theo profile/AS–RS contract.
-8. **Revocation/epoch** khi hệ thống yêu cầu chặn trước `exp`.
-9. **`cnf`/DPoP/mTLS proof** nếu token được ràng buộc sender.
-10. **Scope/authorization details** và object/tenant policy cho request cụ thể.
+1. **Header `typ`** matches the supported access-token profile; never accept ID tokens or refresh tokens as API ATs.
+2. **`alg`** is in the allowed list, rejecting `none` and algorithm confusion.
+3. **Signature** matches a key from the **trusted issuer's** JWKS; never fetch `jku`/`x5u` from untrusted JWTs.
+4. **`iss`** matches the configured issuer; key JWKS caches by issuer and tenant rather than `kid` alone.
+5. **`aud`** contains **the current Resource Server's audience** as an exact string.
+6. **`exp`**, `nbf`, and timing rules per profile; check exact bounds.
+7. **`sub`**, `client_id`, `iat`, `jti`, and mandatory claims per profile / AS–RS contract.
+8. **Revocation/epoch** when early invalidation before `exp` is required.
+9. **`cnf`/DPoP/mTLS proof** if the token is sender-constrained.
+10. **Scope/authorization details** and object/tenant policy for the specific request.
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request tới Orders API"] --> B{"Bearer credential có mặt/hợp lệ cú pháp?"}
-    B -->|"Không"| U["401 + Bearer challenge"]
-    B -->|"Có"| C{"JWT verify / opaque introspect thành công?"}
-    C -->|"Không: token invalid"| U
-    C -->|"Không: AS dependency/timeout"| S["Fail closed: 503/500 theo policy"]
-    C -->|"Có"| D{"iss, aud, token use, exp/nbf, binding đạt?"}
-    D -->|"Không"| U
-    D -->|"Có"| E{"Scope/route permission đủ?"}
-    E -->|"Không"| F["403 insufficient_scope"]
-    E -->|"Có"| G{"Tenant/object ACL cho phép?"}
-    G -->|"Không"| H["403 hoặc 404 conceal"]
-    G -->|"Có"| OK["2xx / tiếp tục business processing"]
+    A["HTTP request to Orders API"] --> B{"Bearer credential present & syntactically valid?"}
+    B -->|"No"| U["401 + Bearer challenge"]
+    B -->|"Yes"| C{"JWT verify / opaque introspect succeeds?"}
+    C -->|"No: invalid token"| U
+    C -->|"No: AS dependency/timeout"| S["Fail closed: 503/500 per policy"]
+    C -->|"Yes"| D{"iss, aud, token use, exp/nbf, binding pass?"}
+    D -->|"No"| U
+    D -->|"Yes"| E{"Scope/route permission sufficient?"}
+    E -->|"No"| F["403 insufficient_scope"]
+    E -->|"Yes"| G{"Tenant/object ACL permits?"}
+    G -->|"No"| H["403 or 404 conceal"]
+    G -->|"Yes"| OK["2xx / proceed with business processing"]
 ~~~
 
-**Quan trọng:** một JWT có chữ ký đúng nhưng **sai audience**, không được “coi như đã xác thực” rồi trả 403 vì thiếu scope; token đó **không phải credential hợp lệ dành cho RS này**.
+**Important:** a validly signed JWT with the **wrong audience** must never be "treated as authenticated" and returned 403 for lacking scope; that token is **not a valid credential for this RS**.
 
-## 15. Access token, ID token, refresh token và token purpose confusion
+## 15. Access Tokens, ID Tokens, Refresh Tokens, and Token Purpose Confusion
 
-Một lỗi dễ dẫn đến phân loại status sai là cố gắng authorize bằng **token không đúng mục đích**.
+A mistake that causes misclassified statuses is trying to authorize with a **wrong-purpose token**.
 
-| Credential được gửi tới Orders API | Ý nghĩa thật | Xử lý |
+| Credential sent to Orders API | Actual meaning | Handling |
 |---|---|---|
-| Access token dành Orders | Credential API hợp lệ **nếu các checks khác đạt** | 200/403 tùy authorization |
-| Access token dành Billing | Credential dành Resource Server khác | **401 invalid_token** |
-| OIDC ID token `aud=orders-web` | Xác thực user với OIDC client/RP, **không** gọi API | **401 invalid_token** |
-| Refresh token | Dùng tại AS `/token` để xin AT mới | **401 invalid_token** |
-| Authorization code / device code | Dùng ở OAuth grant endpoint | **401 invalid_token** |
-| JWT bị sửa header/payload | Không bảo đảm integrity/signature | **401 invalid_token** |
-| Token active đúng RS nhưng không có scope | Principal/token hợp lệ nhưng không đủ hành động | **403 insufficient_scope** |
+| Access token intended for Orders | Valid API credential **if all other checks pass** | 200/403 depending on authorization |
+| Access token intended for Billing | Credential meant for another Resource Server | **401 `invalid_token`** |
+| OIDC ID token `aud=orders-web` | Authenticates user to OIDC client/RP, **not** for calling APIs | **401 `invalid_token`** |
+| Refresh token | Used at AS `/token` to get new ATs | **401 `invalid_token`** |
+| Authorization code / device code | Used at OAuth grant endpoints | **401 `invalid_token`** |
+| JWT with altered header/payload | Integrity/signature broken | **401 `invalid_token`** |
+| Active token for right RS lacking scope | Valid principal/token, insufficient operation right | **403 `insufficient_scope`** |
 
-**`token_type=Bearer` trong OAuth token response không chứng minh credential là access token đúng RS.** Opaque introspection `active:true` với refresh token còn sống cũng không cho phép dùng refresh token gọi API.
+**`token_type=Bearer` in an OAuth token response does not prove a credential is an access token for the right RS.** Opaque introspection returning `active:true` on a live refresh token also does not permit using a refresh token to call an API.
 
-## 16. DPoP/mTLS: status phải theo credential và proof
+## 16. DPoP/mTLS: Statuses Must Reflect Both Credential and Proof
 
-Với **sender-constrained access token**:
+With **sender-constrained access tokens**:
 
-- **DPoP (RFC 9449):** client gửi proof JWT và token; RS kiểm tra binding/`ath`, `htu`, `htm`, thời gian, `jti` và các điều kiện profile. Proof sai → credential presentation không hợp lệ; xử lý challenge/error theo DPoP profile.
-- **mTLS-bound AT (RFC 8705):** RS kiểm tra certificate binding với token; bearer string không đủ nếu thiếu certificate phù hợp.
-- **Audience/scope vẫn phải kiểm tra**; proof đúng không biến token Billing thành token Orders.
+- **DPoP (RFC 9449):** client sends a proof JWT alongside the token; the RS checks binding/`ath`, `htu`, `htm`, timestamps, `jti`, and profile rules. Invalid proof → invalid credential presentation; return challenges/errors per DPoP profile.
+- **mTLS-bound AT (RFC 8705):** RS checks certificate binding against the token; the bearer string alone is insufficient without the matching certificate.
+- **Audience and scope still apply**; a valid proof does not turn a Billing token into an Orders token.
 
 ~~~text
 Token:
@@ -489,28 +489,28 @@ Result:
     valid proof does not grant cross-resource access.
 ~~~
 
-Không áp dụng mù quáng `WWW-Authenticate: Bearer` cho mọi DPoP response. Với PoP, resource server nên thực hiện đúng profile/nonce/challenge đã thống nhất, tránh tạo bypass bằng fallback sang Bearer.
+Never blindly emit `WWW-Authenticate: Bearer` on all DPoP responses. For PoP, the resource server must follow the agreed profile, nonce, and challenge rules without allowing a downgrade fallback to plain Bearer.
 
-## 17. Scope, role, policy và object ACL không phải một thứ
+## 17. Scope, Role, Policy, and Object ACL Are Not the Same Thing
 
-**Scope** thường là quyền cấp cho **client/token** ở AS. **Role** có thể là thuộc tính user hay service. **Object-level ACL/ABAC** là quyết định quyền ở RS theo resource cụ thể.
+**Scope** typically reflects permissions granted to the **client/token** by the AS. **Role** can be a user or service attribute. **Object-level ACL/ABAC** is the RS's decision on a specific resource.
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| Token validation | Credential có hợp lệ cho RS? | `aud=orders-api` |
-| Scope enforcement | Token được phép hành động gì? | `orders:read` |
-| Role/RBAC | Principal có vai trò phù hợp? | `ROLE_SUPPORT` |
-| Tenant context | Token/subject có thuộc tenant đang xử lý? | `tenant=shop-42` |
-| Object ACL/ABAC | Có quyền với object cụ thể? | User là owner của order 123 |
-| Business state | Tài nguyên có cho phép thao tác lúc này? | Order đã ship, không cancel được |
+| Token validation | Is credential valid for this RS? | `aud=orders-api` |
+| Scope enforcement | Which API actions may this token perform? | `orders:read` |
+| Role/RBAC | Does the principal hold the required role? | `ROLE_SUPPORT` |
+| Tenant context | Does token/subject belong to the target tenant? | `tenant=shop-42` |
+| Object ACL/ABAC | Is access permitted on this specific object? | User owns order 123 |
+| Business state | Does resource state allow the action right now? | Order already shipped, cannot cancel |
 
-Một token đúng scope nhưng user khác chủ sở hữu vẫn **403/404**, không phải 401. Một user có role admin nhưng đưa **token sai audience** vẫn **401**.
+A token with the right scope for a different owner is still **403/404**, not 401. A user with an admin role presenting a **wrong-audience token** is still **401**.
 
-**Không tin `roles`/`scope` lấy từ payload JWT chưa xác minh**. Không dùng `contains("orders:read")` trên scope string thay vì tách exact token. Không tự xem mọi `403` là cơ hội xin thêm OAuth scope: object/tenant policy có thể không thay đổi dù grant thêm scope.
+**Never trust `roles`/`scope` from an unverified JWT payload.** Never use `contains("orders:read")` on a scope string instead of splitting exact tokens. Never treat every `403` as a prompt to ask for more OAuth scopes: object/tenant policies will not change even if more scopes are granted.
 
-## 18. Spring Security 6: cấu hình Resource Server JWT và scope
+## 18. Spring Security 6: Configuring JWT and Scope on a Resource Server
 
-Spring Security thường tách **authentication failure** và **authorization failure**. Ví dụ cho một Orders API dùng **JWT Bearer**:
+Spring Security separates **authentication failures** from **authorization failures**. Example for an Orders API using **JWT Bearer**:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -529,13 +529,13 @@ public class OrdersApiSecurity {
     SecurityFilterChain apiFilterChain(HttpSecurity http)
             throws Exception {
         http
-            // Filter chain RIÊNG cho API chỉ nhận Bearer token,
-            // không xác thực request bằng cookie session.
+            // SEPARATE filter chain for Bearer-token-only APIs;
+            // does NOT authenticate requests via cookie sessions.
             .securityMatcher("/orders/**")
             .csrf(csrf -> csrf.disable())
             .cors(withDefaults())
             .authorizeHttpRequests(auth -> auth
-                // CORS preflight không mang Bearer token.
+                // CORS preflight does not carry a Bearer token.
                 .requestMatchers(HttpMethod.OPTIONS, "/orders/**")
                     .permitAll()
                 .requestMatchers(HttpMethod.GET, "/orders/**")
@@ -553,19 +553,19 @@ public class OrdersApiSecurity {
 }
 ~~~
 
-**Giả định:** đây là **filter chain riêng cho `/orders/**` chỉ nhận Bearer token trong `Authorization` header, không hỗ trợ cookie-authenticated requests**. Vì thế, chỉ trong chain này mới tắt CSRF; **không được vô hiệu CSRF toàn ứng dụng nếu còn session cookie/browser endpoints**. Cấu hình CORS cho origins/methods/headers được phép phải được thiết lập riêng; `permitAll` với `OPTIONS` không có nghĩa chấp nhận mọi origin. Những URL ngoài `/orders/**` cần chain/policy riêng. App cũng phải có `JwtDecoder` đáng tin (issuer, audience, key/alg/profile); Spring authorities được map từ `scope` của AS thành `SCOPE_orders:read`/`SCOPE_orders:write` theo converter phù hợp.
+**Assumptions:** this is a **dedicated filter chain for `/orders/**` that accepts only Bearer tokens in the `Authorization` header and does not support cookie-authenticated requests**. Therefore, CSRF is disabled only within this chain; **never disable CSRF application-wide if session cookies or browser endpoints exist**. CORS configuration for allowed origins, methods, and headers must be set separately; `permitAll` on `OPTIONS` does not mean accepting arbitrary origins. URLs outside `/orders/**` need their own chains/policies. The app must also have a trusted `JwtDecoder` (issuer, audience, key/alg/profile); Spring maps AS `scope` values to `SCOPE_orders:read`/`SCOPE_orders:write` via an appropriate converter.
 
-### Hành vi mong muốn
+### Expected Behavior
 
-- **Không token/invalid token:** Spring Resource Server có thể dùng **Bearer authentication entry point**, trả **401** và challenge.
-- **Token valid nhưng thiếu authority:** **access denied**, thường **403** và trong Bearer flow có thể dùng `insufficient_scope`.
-- **Token valid, đủ scope nhưng order thuộc user khác:** application/method authorization **từ chối** 403 hoặc 404 theo policy.
+- **Missing/invalid token:** Spring Resource Server uses the **Bearer authentication entry point**, returning **401** with a challenge.
+- **Valid token missing authority:** **access denied**, usually **403**, and in Bearer flows may include `insufficient_scope`.
+- **Valid token, right scope, order owned by another user:** application/method authorization **denies** with 403 or 404 per policy.
 
-**Framework chỉ có thể làm đúng nếu bạn cấu hình validation đúng**. Một decoder chỉ kiểm tra signature/issuer/time nhưng không validate audience để mặc định sẽ tạo lỗ hổng cross-resource, dù API trả 401/403 đúng về mặt hình thức.
+**The framework behaves securely only when validation is configured properly.** A decoder checking only signature, issuer, and time without validating audience leaves a cross-resource vulnerability even if 401/403 codes look right on the surface.
 
-## 19. Spring Security: validate issuer, audience và thời gian
+## 19. Spring Security: Validating Issuer, Audience, and Time
 
-Ví dụ Spring Security 6.x dùng `NimbusJwtDecoder` và `OAuth2TokenValidator` để kiểm tra audience:
+Spring Security 6.x example using `NimbusJwtDecoder` and `OAuth2TokenValidator` to validate audience:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -614,20 +614,20 @@ public class OrdersJwtDecoderConfig {
 }
 ~~~
 
-**Ranh giới ví dụ:**
+**Example boundaries:**
 
-1. Decoder phải **verify chữ ký bằng key của issuer tin cậy**, chỉ chấp nhận alg/key type được cho phép và có xử lý key rotation.
-2. `createDefaultWithIssuer` giữ checks theo framework; khi thêm custom validator **không được bỏ** issuer/expiry verification.
-3. **Kiểm tra token purpose/`typ`** (ví dụ `at+jwt` theo RFC 9068) bằng đúng API của phiên bản thư viện/AS profile đang dùng. Ví dụ chưa tự bổ sung mọi kiểm tra này.
-4. `aud` phải là **Orders API**, không phải OAuth `client_id`/frontend origin. Với multi-issuer, phải pin issuer-audience relationship.
-5. Không lấy issuer hoặc URL JWKS từ untrusted token/header/query string.
-6. Code này **không kiểm tra scope/role/object permission**, việc đó nằm ở filter/method security như ví dụ trước.
+1. The decoder must **verify the signature with a trusted issuer's key**, allow only permitted algorithms/key types, and support key rotation.
+2. `createDefaultWithIssuer` retains framework checks; when adding custom validators, **never drop** issuer or expiry verification.
+3. **Validate token purpose/`typ`** (e.g., `at+jwt` per RFC 9068) using the appropriate API for your library version and AS profile. This snippet does not automatically add all such checks.
+4. `aud` must identify **Orders API**, not an OAuth `client_id` or frontend origin. With multiple issuers, pin the issuer–audience relationship.
+5. Never take the issuer or JWKS URL from an untrusted token, header, or query string.
+6. This code **does not check scope, role, or object permissions**; those reside in filter/method security as shown earlier.
 
-**Không sửa lỗi sai audience bằng cách tắt audience validation**; hãy sửa **AS-issued audience, resource registration hoặc trusted RS configuration**.
+**Never fix an audience error by disabling audience validation**; fix the **AS-issued audience, resource registration, or trusted RS configuration**.
 
-## 20. Spring Security: object-level authorization trong service
+## 20. Spring Security: Object-Level Authorization in Services
 
-Scope enforcement ở URL chỉ là một lớp. Một endpoint có thể dùng method security:
+URL-level scope enforcement is only one layer. Endpoints can use method security:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -656,15 +656,15 @@ public class OrdersController {
 }
 ~~~
 
-**Giả định** `@EnableMethodSecurity` đã được bật và `orderAccess` là bean đáng tin, tự tra object/tenant/ACL từ dữ liệu server thay vì lấy `ownerId` do caller khai. `OrderService`/`OrderView` là type ứng dụng minh họa, **không phải class Spring có sẵn**.
+**Assumes** `@EnableMethodSecurity` is enabled and `orderAccess` is a trusted bean looking up object/tenant/ACL from server-managed data rather than reading a caller-supplied `ownerId`. `OrderService` and `OrderView` are illustrative application types, **not built-in Spring classes**.
 
-**Đừng đánh lừa 403 thành 401:** khi `@orderAccess.canRead` trả false vì user không có quyền với đơn hàng, đó là **authorization denial**, không phải lỗi mật mã của token. Nếu cần chống lộ existence, service/controller có thể áp 404 theo policy thay vì mặc định 403.
+**Never disguise a 403 as a 401:** when `@orderAccess.canRead` returns false because the user lacks access to the order, that is an **authorization denial**, not a cryptographic token error. To prevent enumeration, the service/controller may apply 404 per policy instead of default 403.
 
-**Không dùng URL rule `/orders/**` làm bằng chứng đã chặn mọi đường khác**: xét method, internal endpoints, GraphQL resolvers, batch operations và admin APIs. Deny-by-default ở application layer vẫn quan trọng.
+**Never rely on `/orders/**` URL rules as proof all paths are covered**: inspect method endpoints, internal routes, GraphQL resolvers, batch operations, and admin APIs. Deny-by-default at the application layer remains critical.
 
-## 21. Spring Security opaque token: introspection và chính sách
+## 21. Spring Security Opaque Tokens: Introspection and Policy
 
-Với opaque access token, Spring Resource Server có thể được cấu hình (tùy Spring Boot version) qua `application.yml`:
+For opaque access tokens, Spring Resource Server can be configured (depending on Spring Boot version) in `application.yml`:
 
 ~~~yaml
 spring:
@@ -677,20 +677,20 @@ spring:
           client-secret: "INJECT_FROM_SECRET_MANAGER"
 ~~~
 
-**Placeholder không phải secret thật.** Credential RS phải được quản lý bởi secret manager/environment và không commit vào repo.
+**Placeholders are not real secrets.** Manage RS credentials via a secret manager or secure environment injection; never commit them to repositories.
 
-### Luồng xử lý
+### Processing Flow
 
-- AS trả `active:false` → introspector từ chối token → RS **401**.
-- AS trả `active:true` nhưng token không có `SCOPE_orders:write` → authorization filter → **403**.
-- AS trả `active:true` nhưng `aud` sai hoặc token purpose là refresh/ID → adapter/validator phải reject như token không hợp lệ → **401**.
-- Introspection AS trả 401 vì credential **RS** sai, hoặc TLS timeout → đây là lỗi kết nối/xác thực giữa RS và AS, phải **fail closed** và cần vận hành xử lý; **không tự khẳng định token của user invalid**.
+- AS returns `active:false` → introspector rejects token → RS **401**.
+- AS returns `active:true`, yet token lacks `SCOPE_orders:write` → authorization filter → **403**.
+- AS returns `active:true`, yet `aud` is wrong or token purpose is refresh/ID → adapter/validator must reject as invalid token → **401**.
+- AS introspection returns 401 due to wrong **RS** credentials, or TLS times out → connectivity/authentication failure between RS and AS; must **fail closed** for operations to investigate; **never declare the user's token invalid**.
 
-**Spring default introspection không tự biết tất cả audience/purpose policy của sản phẩm.** Bổ sung validator/introspector wrapper theo contract để kiểm tra issuer, audience, usage, exp và metadata cần thiết, hoặc bảo đảm tương đương từ AS theo resource-specific introspection.
+**Spring's default introspection does not automatically know all product audience/purpose policies.** Add validator/introspector wrappers per contract to check issuer, audience, usage, `exp`, and required metadata, or ensure equivalent enforcement via resource-specific introspection at the AS.
 
-## 22. Java 17: decision table như một hàm thuần
+## 22. Java 17: Decision Table as a Pure Function
 
-Để không lẫn authentication và authorization, có thể tách verdict **token trust** khỏi verdict **scope/object policy**. Đoạn Java 17 dùng `Clock` và immutable records làm ví dụ **decision model**, không tự verify JWT hay gọi introspection endpoint.
+To keep authentication and authorization cleanly separated, decouple the **token trust** verdict from **scope/object policy**. This Java 17 snippet uses `Clock` and immutable records as an illustrative **decision model**; it does not verify JWTs or call introspection itself.
 
 ~~~java
 import java.time.Clock;
@@ -795,28 +795,28 @@ public final class ResourceServerDecision {
 }
 ~~~
 
-### Đừng dùng decision model làm thư viện authentication
+### Do Not Mistake the Decision Model for an Authentication Library
 
-- `VerifiedToken` **chỉ được tạo từ adapter tin cậy** sau JWT signature/profile validation hoặc authenticated introspection. Nếu tạo trực tiếp từ JSON body do client gửi, **không có bảo mật**.
-- `purpose="access_token"` là **kết quả phân loại đáng tin**, không phải claim do browser tự đặt.
-- Ví dụ chưa check `nbf`, `iat`, sender proof, signature, revocation, tenant identity, network errors, scope mapping; những bước đó thuộc verifier/adapter.
-- `objectPermissionGranted` phải đến từ **RS policy/DB**, không từ HTTP request payload.
-- `DEPENDENCY_UNAVAILABLE` minh họa fail-closed 503; không bảo rằng mọi mạng outage luôn là 503 trong mọi framework.
-- `403_SCOPE` khác `403_OBJECT` để sinh **Bearer insufficient_scope** chỉ cho đúng trường hợp, tránh lộ ACL nội bộ.
+- `VerifiedToken` **must only be built by a trusted adapter** after JWT signature/profile validation or authenticated introspection. Building it straight from a client-supplied JSON body provides **zero security**.
+- `purpose="access_token"` is a **trusted classification result**, not a browser-supplied claim.
+- The snippet omits `nbf`, `iat`, sender proof, signature, revocation, tenant identity, network errors, and scope mapping; those belong in the verifier/adapter.
+- `objectPermissionGranted` must come from **RS policy/DB**, never from the HTTP request payload.
+- `DEPENDENCY_UNAVAILABLE` illustrates fail-closed 503; not every framework always maps network outages to 503.
+- `403_SCOPE` is separated from `403_OBJECT` so **Bearer `insufficient_scope`** is emitted only when appropriate, avoiding internal ACL leakage.
 
-## 23. Frontend SPA/BFF nên phản ứng thế nào với 401 và 403?
+## 23. How Should an SPA/BFF Frontend React to 401 and 403?
 
-Một client thường cần hành vi khác nhau:
+Clients need distinct handling per status:
 
-| Status | Cách hiểu ở client | Hành động phù hợp |
+| Status | Client interpretation | Appropriate action |
 |---|---|---|
-| **401** | Access token thiếu/hết hạn/không được RS chấp nhận | Có thể thử **refresh một lần** nếu có RT/session và flow cho phép; nếu vẫn 401 → login lại |
-| **403** | Request bị từ chối theo authorization policy | Không retry access token vô hạn; hiển thị thiếu quyền/không được truy cập |
-| **404** | Không tìm thấy tài nguyên hoặc bị ẩn | Hiển thị thông điệp generic, không đoán quyền |
-| **429** | Quota/rate limit | Backoff theo policy/`Retry-After` nếu có |
-| **503** | API/auth dependency tạm unavailable | Retry có giới hạn khi phù hợp; không reset credentials của user vô cớ |
+| **401** | Missing/expired/rejected access token | May attempt a **single refresh** if an RT/session and flow permit; if still 401 → re-authenticate |
+| **403** | Request denied by authorization policy | Do not retry with the same access token endlessly; show insufficient permission / access denied |
+| **404** | Resource not found or concealed | Show a generic message; do not guess permissions |
+| **429** | Quota/rate limit | Back off per policy / `Retry-After` if present |
+| **503** | API/auth dependency temporarily unavailable | Bounded retry where appropriate; do not wipe user credentials needlessly |
 
-### JavaScript fetch ví dụ
+### JavaScript Fetch Example
 
 ~~~javascript
 async function fetchOrder(orderId, accessToken, refreshOnce) {
@@ -830,8 +830,8 @@ async function fetchOrder(orderId, accessToken, refreshOnce) {
   let response = await request(accessToken);
 
   if (response.status === 401) {
-    // Chỉ refresh khi client/session thực sự có flow hợp lệ.
-    // refreshOnce phải single-flight để tránh RT reuse races.
+    // Refresh only when the client/session actually has a valid flow.
+    // refreshOnce must be single-flight to avoid RT reuse races.
     const freshToken = await refreshOnce();
     if (freshToken) {
       response = await request(freshToken);
@@ -857,25 +857,25 @@ async function fetchOrder(orderId, accessToken, refreshOnce) {
 }
 ~~~
 
-**Giới hạn ví dụ:** không xử lý toàn bộ refresh failure, retries, rate limits, cancellation hoặc body cloning. `refreshOnce` phải do một **auth/session module** đáng tin quản lý, không gửi raw refresh token vào frontend nếu kiến trúc dùng BFF.
+**Example limitations:** does not cover full refresh failures, retries, rate limits, cancellation, or body cloning. `refreshOnce` must be managed by a trusted **auth/session module**, without exposing raw refresh tokens to the frontend when using a BFF architecture.
 
-### Không tự động refresh vô hạn
+### Never Auto-Refresh Infinitely
 
-Nếu 401 vì **wrong issuer/audience**, refresh cùng sai resource sẽ tạo token mới **vẫn sai**; cần sửa cấu hình AS/client. Nếu 401 vì revoke/compromise, refresh có thể trả `invalid_grant`; client cần **reauthenticate** thay vì chạy vòng vô hạn. 403 do thiếu scope có thể cần **consent mới/step-up/quy trình yêu cầu quyền**, không phải luôn gọi refresh token cũ.
+If 401 resulted from **wrong issuer/audience**, refreshing against the same misconfigured resource yields a new token that is **still wrong**; fix the AS/client configuration. If 401 resulted from revocation/compromise, refresh may return `invalid_grant`; the client must **re-authenticate** rather than looping endlessly. A 403 from missing scope may require **new consent, step-up, or a privilege-request workflow**, not repeating the same refresh call.
 
-## 24. OAuth token endpoint `invalid_grant` khác 401 tại Resource Server
+## 24. OAuth Token Endpoint `invalid_grant` Differs from 401 at the Resource Server
 
-Dễ nhầm ba nơi:
+Three places are commonly confused:
 
-| Nơi | Request | Kết quả thường gặp |
+| Location | Request | Typical outcome |
 |---|---|---|
-| **AS authorization endpoint** | Browser login/consent | Redirect, user interaction, OAuth errors |
-| **AS token endpoint** | `grant_type=refresh_token` với RT hết hạn | Thường **400** + JSON `invalid_grant` |
-| **AS introspection endpoint** | RS xác thực bằng credential sai | **401** từ AS tới **RS**, không phải user API |
-| **Resource Server API** | Bearer AT hết hạn/invalid | **401** + Bearer `invalid_token` |
-| **Resource Server API** | Bearer AT valid nhưng thiếu scope | **403** + Bearer `insufficient_scope` |
+| **AS authorization endpoint** | Browser login/consent | Redirects, user interaction, OAuth errors |
+| **AS token endpoint** | `grant_type=refresh_token` with expired RT | Usually **400** + JSON `invalid_grant` |
+| **AS introspection endpoint** | RS authenticating with wrong credentials | **401** from AS to **RS**, not the user API |
+| **Resource Server API** | Expired/invalid Bearer AT | **401** + Bearer `invalid_token` |
+| **Resource Server API** | Valid Bearer AT missing scope | **403** + Bearer `insufficient_scope` |
 
-Ví dụ token endpoint failure không được nhầm với Bearer challenge:
+Example token-endpoint failure not to be confused with a Bearer challenge:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -885,28 +885,28 @@ Cache-Control: no-store
 {"error":"invalid_grant"}
 ~~~
 
-`invalid_grant` ở AS thường báo refresh/authorization grant không hợp lệ, hết hạn hoặc bị revoke theo policy. Nó **không thay thế** `WWW-Authenticate: Bearer` tại RS.
+`invalid_grant` at the AS indicates an invalid, expired, or policy-revoked refresh/authorization grant. It **does not replace** `WWW-Authenticate: Bearer` at the RS.
 
-## 25. Browser cookies, CORS, CSRF và status không tự nói rõ nguyên nhân
+## 25. Browser Cookies, CORS, CSRF, and Unclear Status Causes
 
-Một app dùng **session cookie** thay vì Bearer access token có thể trả 401/403 qua cơ chế khác:
+An app using **session cookies** instead of Bearer access tokens can produce 401/403 via different mechanisms:
 
-- Session cookie thiếu/hết hạn → web backend có thể trả 401 hoặc redirect login (tùy contract browser UI/API).
-- Session hợp lệ nhưng thiếu quyền → 403/404.
-- **CSRF token sai hoặc thiếu** → Spring Security thường trả **403**, dù user có session hợp lệ. Đó không phải `insufficient_scope` của OAuth.
-- **CORS preflight** bị chặn → browser có thể chỉ hiện **CORS error**, JavaScript không luôn nhận status/body của response; đừng kết luận access token invalid.
-- Browser gửi fetch tới khác origin nhưng quên `credentials:"include"` → session cookie có thể không được gửi, dẫn tới 401.
-- Cookie `SameSite=Lax/Strict` bị loại ở cross-site fetch/POST → browser không gửi cookie; API có thể nhìn request như anonymous và trả 401.
+- Missing/expired session cookie → web backend may return 401 or redirect to login (depending on browser UI/API contract).
+- Valid session lacking permission → 403/404.
+- **Missing or invalid CSRF token** → Spring Security normally returns **403**, even when the user holds a valid session. That is not OAuth `insufficient_scope`.
+- **Blocked CORS preflight** → the browser may surface only a **CORS error**, and JavaScript cannot always inspect the response status/body; do not jump to concluding the access token is invalid.
+- Browser sends cross-origin fetch forgetting `credentials:"include"` → session cookie is omitted, leading to 401.
+- `SameSite=Lax/Strict` cookie withheld on cross-site fetch/POST → browser omits cookie; API sees an anonymous request and returns 401.
 
-### `OPTIONS` preflight không phải bearer-protected business request
+### `OPTIONS` Preflight Is Not a Bearer-Protected Business Request
 
-Với API dùng CORS, request `OPTIONS` preflight thường **không mang Bearer token** của actual request. Gateway/security filter cần xử lý preflight theo policy CORS, **không vô tình yêu cầu access token cho mọi OPTIONS** khiến legitimate browser requests thất bại trước bước auth.
+For CORS-enabled APIs, `OPTIONS` preflight requests normally **do not carry the actual request's Bearer token**. Gateways and security filters must handle preflight per CORS policy rather than **accidentally requiring an access token on every `OPTIONS`**, which breaks legitimate browser calls before authentication.
 
-**CSRF 403 và OAuth scope 403 cần phân biệt trong telemetry/exception handlers**. Không trả `WWW-Authenticate: Bearer error="insufficient_scope"` nếu nguyên nhân thật là thiếu CSRF token.
+**CSRF 403 and OAuth scope 403 must be distinguished in telemetry and exception handlers.** Never return `WWW-Authenticate: Bearer error="insufficient_scope"` when the real cause is a missing CSRF token.
 
-## 26. API Gateway, service mesh và status mapping
+## 26. API Gateway, Service Mesh, and Status Mapping
 
-Trong hệ microservices:
+In a microservices architecture:
 
 ~~~text
 Browser/App
@@ -916,48 +916,48 @@ API Gateway (JWT check, route policy)
    |
    +--> Orders API (object authorization)
    |
-   +--> Billing API (resource riêng)
+   +--> Billing API (separate resource)
    |
    +--> Admin API (role/tenant policy)
 ~~~
 
-Gateway có thể trả:
+The gateway may return:
 
-- **401** khi Bearer token thiếu, sai signature, issuer, audience cho route hoặc hết hạn.
-- **403** khi route yêu cầu scope client không có.
-- **403** khi WAF/IP block, **không liên quan OAuth scope**.
-- **503/502/504** khi backend/auth dependency lỗi, theo hạ tầng; không chuyển thành `invalid_token` không có căn cứ.
+- **401** when the Bearer token is missing, fails signature/issuer/route-audience checks, or is expired.
+- **403** when the route requires a scope the client lacks.
+- **403** on WAF/IP blocks, **unrelated to OAuth scope**.
+- **503/502/504** on backend/auth dependency failures per infrastructure; never convert these into `invalid_token` without evidence.
 
-Downstream service có thể trả **403/404** vì object ACL ngay cả khi gateway đã xác minh JWT.
+Downstream services may still return **403/404** for object ACLs even after the gateway has verified the JWT.
 
-### Những lỗi mapping cần tránh
+### Mapping Mistakes to Avoid
 
-1. Gateway kiểm tra chữ ký nhưng **quên audience theo từng route**; token Billing có thể lọt sang Orders.
-2. Gateway biến mọi downstream `403` thành `401` khiến frontend refresh token không cần thiết.
-3. Backend trả 401 vì bị mất trusted auth headers do proxy, nhưng UI hiểu “user logout”.
-4. Gateway thêm `WWW-Authenticate` ở response 403 bất kể nguyên nhân WAF hay business ACL.
-5. Browser có thể gọi backend trực tiếp bypass gateway; backend không enforce trust boundary.
-6. Mỗi node cache JWKS chỉ theo `kid` mà không theo issuer/tenant.
+1. Gateway verifies signatures but **forgets per-route audience**; Billing tokens leak into Orders.
+2. Gateway converts every downstream `403` into `401`, triggering pointless frontend token refreshes.
+3. Backend returns 401 because a proxy stripped trusted auth headers, and the UI thinks "the user logged out."
+4. Gateway attaches `WWW-Authenticate` to all 403 responses regardless of whether the cause was WAF or business ACL.
+5. Browsers can call the backend directly bypassing the gateway, while the backend fails to enforce its own trust boundary.
+6. Nodes cache JWKS keyed only by `kid` without issuer/tenant.
 
-**Quyết định token invalid ở đúng ranh giới xác minh**, quyết định authorization ở RS/service; truyền **reason categories** nội bộ bảo vệ, không lộ claims/credentials thô ra ngoài.
+**Make invalid-token decisions at the verification boundary** and authorization decisions at the RS/service; pass protected internal **reason categories** without exposing raw claims or credentials externally.
 
-## 27. Security information disclosure: trả lỗi đủ dùng, không tiết lộ bí mật
+## 27. Security Information Disclosure: Informative Enough, Never Leaking Secrets
 
-Lỗi 401/403 là một phần **API contract và attack surface**:
+401/403 errors form part of your **API contract and attack surface**:
 
-- Không trả raw access token, refresh token, session cookie, `Authorization` header, JWT payload đầy đủ, `jti` nhạy cảm hoặc PII.
-- Không tiết lộ liệu user B có order nào thông qua sự khác biệt thông báo/status có thể dò.
-- Không công bố policy nội bộ quá chi tiết, ví dụ “user 42 không thuộc nhóm fraud-investigation-vip”.
-- Nếu cung cấp `scope` trong `insufficient_scope`, chỉ công bố scope mà client được phép biết, không rò tên quyền nội bộ cao cấp.
-- Dùng thông điệp generic và correlation ID không chứa credential.
+- Never return raw access tokens, refresh tokens, session cookies, `Authorization` headers, full JWT payloads, sensitive `jti` values, or PII.
+- Never reveal whether user B owns an order through enumerable differences in error messages or status codes.
+- Never expose overly detailed internal policy names, such as "user 42 is not in group fraud-investigation-vip."
+- When including `scope` in `insufficient_scope`, expose only scopes the client is permitted to know rather than high-privilege internal permission names.
+- Use generic messages and credential-free correlation IDs.
 
-### 401 có nhất thiết cần `WWW-Authenticate`?
+### Must 401 Always Include `WWW-Authenticate`?
 
-**Theo RFC 9110, một server phát 401 MUST kèm ít nhất một challenge phù hợp**. Trong RS Bearer, điều đó thường là `WWW-Authenticate: Bearer ...`. Nếu 401 được trả bởi reverse proxy/framework, kiểm tra **header thực tế** và khả năng proxy đã xóa/ghi đè challenge.
+**Per RFC 9110, a server sending 401 MUST include at least one applicable challenge.** In a Bearer RS, that is normally `WWW-Authenticate: Bearer ...`. When a 401 originates from a reverse proxy or framework, inspect the **actual response headers** to verify the proxy did not strip or overwrite the challenge.
 
-### 403 có cần `WWW-Authenticate`?
+### Does 403 Need `WWW-Authenticate`?
 
-Không phải **mọi 403** đều cần Bearer challenge. Với **`insufficient_scope` theo RFC 6750**, dùng challenge có `error="insufficient_scope"` thường hữu ích; với object/tenant ACL deny hoặc WAF, một response 403 generic có thể phù hợp hơn.
+Not **every 403** needs a Bearer challenge. For **`insufficient_scope` per RFC 6750**, including a challenge with `error="insufficient_scope"` is often helpful; for object/tenant ACL denials or WAF blocks, a generic 403 response is usually better.
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -972,18 +972,18 @@ Cache-Control: no-store
 }
 ~~~
 
-**`application/problem+json`** là format Problem Details theo **RFC 9457**, không phải yêu cầu bắt buộc của RFC 6750. Nếu body định dạng khác, status và Bearer challenge vẫn phải đúng theo contract.
+**`application/problem+json`** is the Problem Details format from **RFC 9457**, not a mandatory requirement of RFC 6750. Regardless of body format, status codes and Bearer challenges must adhere to the contract.
 
-## 28. Case study: bốn request tới Orders API
+## 28. Case Study: Four Requests to Orders API
 
-Giả định:
+Assumptions:
 
 - Trusted issuer: `https://auth.example.test`.
 - Expected audience: `https://orders-api.example.test`.
 - Read scope: `orders:read`; cancel scope: `orders:cancel`.
-- User `U42` có quyền đọc Order `123` nhưng không được đọc Order `987` của user khác.
+- User `U42` is permitted to read Order `123` but not Order `987` belonging to another user.
 
-### Case A — Không có token
+### Case A — Missing Token
 
 ~~~http
 GET /orders/123 HTTP/1.1
@@ -995,9 +995,9 @@ HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer realm="orders-api"
 ~~~
 
-Không có credential. Không gắn `insufficient_scope`.
+No credentials present. Do not attach `insufficient_scope`.
 
-### Case B — Token hết hạn
+### Case B — Expired Token
 
 ~~~json
 {
@@ -1009,9 +1009,9 @@ Không có credential. Không gắn `insufficient_scope`.
 }
 ~~~
 
-Giả sử `now=1800000001`, token đã hết hạn. RS **401 invalid_token**, dù scope và audience đúng. Đừng trả 403 chỉ vì cuối cùng endpoint cũng cần quyền.
+Suppose `now=1800000001`, so the token is expired. RS returns **401 `invalid_token`**, even though scope and audience match. Never return 403 simply because the endpoint also requires permissions.
 
-### Case C — Token valid nhưng thiếu scope
+### Case C — Valid Token Lacking Scope
 
 ~~~json
 {
@@ -1023,11 +1023,11 @@ Giả sử `now=1800000001`, token đã hết hạn. RS **401 invalid_token**, d
 }
 ~~~
 
-Giả sử `now=1800000100` và request là `POST /orders/123/cancel`. Token hợp lệ, nhưng thiếu `orders:cancel` → **403 insufficient_scope**.
+Suppose `now=1800000100` and the request is `POST /orders/123/cancel`. The token is valid, yet lacks `orders:cancel` → **403 `insufficient_scope`**.
 
-### Case D — Token valid, đúng scope, sai owner
+### Case D — Valid Token, Right Scope, Wrong Owner
 
-Cùng token ở Case C, request `GET /orders/987`:
+With the same token from Case C, request `GET /orders/987`:
 
 ~~~text
 Access token valid                 YES
@@ -1037,9 +1037,9 @@ Order 987 belongs to U42          NO
 Result                            403 or 404 based on privacy policy
 ~~~
 
-Không nên trả `insufficient_scope` vì token đã có `orders:read`. **Lý do là quyền trên object**.
+Do not return `insufficient_scope`, because the token already carries `orders:read`. **The reason is object-level permission.**
 
-### Case E — Token cấp Billing gửi Orders
+### Case E — Billing Token Sent to Orders
 
 ~~~json
 {
@@ -1051,34 +1051,34 @@ Không nên trả `insufficient_scope` vì token đã có `orders:read`. **Lý d
 }
 ~~~
 
-Chữ ký AS có thể hợp lệ, scope có vẻ đủ, nhưng audience **không phải Orders RS** → **401 invalid_token**.
+The AS signature may be valid and scope may appear adequate, yet the audience **is not Orders RS** → **401 `invalid_token`**.
 
-### Case F — AS outage khi introspect
+### Case F — AS Outage During Introspection
 
-Token opaque chưa được RS xác thực. RS gọi introspection, AS timeout. Đó là **không có verdict**, không phải `active:false`. RS **không cho truy cập**, thường **503** theo availability policy, và cảnh báo đội vận hành. Client không nên xóa toàn bộ phiên chỉ vì có outage.
+An unverified opaque token arrives at the RS. The RS calls introspection and the AS times out. That means **no verdict**, not `active:false`. The RS **must not grant access**, usually returning **503** per availability policy and alerting operations. Clients should not wipe entire user sessions solely over a transient outage.
 
-**Kết luận case:** thứ tự xác minh có ý nghĩa: **credential validity → scope → object authorization → business operation**. Status giúp client xử lý đúng nhưng không thay kiểm tra bảo mật.
+**Case takeaway:** verification order matters: **credential validity → scope → object authorization → business operation**. Status codes guide proper client behavior, not as a substitute for security checks.
 
-## 29. Observability: theo dõi đúng nguyên nhân bên trong
+## 29. Observability: Tracking Exact Internal Causes
 
-Không nên ghi mọi request bị từ chối với một event `AUTH_FAILED` duy nhất.
+Avoid logging every rejected request under a single generic `AUTH_FAILED` event.
 
-| Event category nội bộ | HTTP có thể trả | Ý nghĩa cho vận hành |
+| Internal event category | Typical HTTP status | Operational meaning |
 |---|---|---|
-| `AUTH_MISSING_CREDENTIAL` | 401 | Anonymous request tới protected route |
-| `AUTH_INVALID_SIGNATURE` | 401 | Token hỏng hoặc key/issuer sai |
-| `AUTH_EXPIRED_TOKEN` | 401 | TTL hết hạn, client refresh issue |
-| `AUTH_WRONG_AUDIENCE` | 401 | Token dành API khác, có thể token substitution |
-| `AUTH_REVOKED_TOKEN` | 401 | Grant/session/token revoke đã nhìn thấy |
-| `AUTH_TOKEN_PURPOSE_MISMATCH` | 401 | ID/refresh token dùng sai |
-| `AUTH_INSUFFICIENT_SCOPE` | 403 | Client/token chưa được cấp quyền endpoint |
-| `AUTH_OBJECT_FORBIDDEN` | 403/404 | Tenant/ownership/ABAC deny |
-| `AUTH_CSRF_REJECTED` | 403 | Browser cookie auth request fail CSRF |
-| `AUTH_INTROSPECTION_UNAVAILABLE` | 503/5xx | AS dependency bị lỗi |
-| `AUTH_RS_CREDENTIAL_INVALID` | 503/5xx | RS→AS authentication misconfig |
-| `AUTH_GATEWAY_POLICY_BLOCK` | 403/429/... | WAF, quota hoặc network policy |
+| `AUTH_MISSING_CREDENTIAL` | 401 | Anonymous request to a protected route |
+| `AUTH_INVALID_SIGNATURE` | 401 | Corrupted token or wrong key/issuer |
+| `AUTH_EXPIRED_TOKEN` | 401 | TTL elapsed; client refresh issue |
+| `AUTH_WRONG_AUDIENCE` | 401 | Token for another API; possible token substitution |
+| `AUTH_REVOKED_TOKEN` | 401 | Observed grant/session/token revocation |
+| `AUTH_TOKEN_PURPOSE_MISMATCH` | 401 | Misused ID/refresh token |
+| `AUTH_INSUFFICIENT_SCOPE` | 403 | Client/token lacks endpoint scope |
+| `AUTH_OBJECT_FORBIDDEN` | 403/404 | Tenant/ownership/ABAC denial |
+| `AUTH_CSRF_REJECTED` | 403 | Browser cookie-auth request failed CSRF |
+| `AUTH_INTROSPECTION_UNAVAILABLE` | 503/5xx | AS dependency failed |
+| `AUTH_RS_CREDENTIAL_INVALID` | 503/5xx | Misconfigured RS→AS authentication |
+| `AUTH_GATEWAY_POLICY_BLOCK` | 403/429/... | WAF, quota, or network policy |
 
-Ví dụ JSON audit **không chứa token**:
+Example audit JSON **without tokens**:
 
 ~~~json
 {
@@ -1096,166 +1096,166 @@ Ví dụ JSON audit **không chứa token**:
 }
 ~~~
 
-`raw_token_logged=false` chỉ là kỳ vọng; phải kiểm tra reverse proxy, gateway, APM, tracing, exception logging và support screenshots.
+`raw_token_logged=false` is an expectation; verify reverse proxies, gateways, APM, tracing, exception logs, and support screenshots.
 
-### Metric nên theo dõi
+### Metrics to Monitor
 
-- 401/403/404/503 theo **route, client, issuer, region, deployment version**.
-- Tỉ lệ `invalid_token` vs `insufficient_scope` vs object ACL denies.
-- Unexpected spikes **wrong audience** sau deploy AS/gateway hoặc token substitution.
-- Introspection timeout/failures và RS credential rotation issues.
-- Số refresh retries hoặc login loops sau 401.
-- 403 CSRF vs 403 scope để không nhầm bug browser với thiếu OAuth grant.
-- Revocation propagation delay của JWT denylist/introspection cache.
+- 401/403/404/503 broken down by **route, client, issuer, region, and deployment version**.
+- Ratios of `invalid_token` vs. `insufficient_scope` vs. object ACL denials.
+- Unexpected spikes in **wrong audience** after AS/gateway deployments or token substitution.
+- Introspection timeouts/failures and RS credential rotation issues.
+- Refresh retries or login loops triggered after 401s.
+- CSRF 403s vs. scope 403s so browser bugs are not confused with missing OAuth grants.
+- Revocation propagation lag across JWT denylists and introspection caches.
 
-**Không log raw Bearer token để phân tích 401.** Nếu cần correlation, dùng HMAC fingerprint nội bộ/key rotation/retention controls thay vì dán nguyên JWT vào log.
+**Never log raw Bearer tokens to debug 401s.** When correlation is needed, use an internal HMAC fingerprint with key rotation and retention controls instead of dumping raw JWTs into logs.
 
-## 30. Các hiểu lầm thường gặp
+## 30. Common Misconceptions
 
-**“401 nghĩa là chưa đăng nhập.”** Chưa đầy đủ. Một user đã login vẫn có thể gửi token hết hạn, sai audience hoặc bị revoke và nhận 401.
+**"401 means not logged in."** Incomplete. An authenticated user can still send an expired, wrong-audience, or revoked token and get 401.
 
-**“403 nghĩa là account không tồn tại.”** Sai. 403 là từ chối xử lý theo policy; existence có thể được ẩn bằng 404.
+**"403 means the account does not exist."** False. 403 is a policy refusal; existence can be hidden with 404.
 
-**“Token được AS ký hợp lệ thì không thể trả 401.”** Sai. Sai `aud`/`iss`/`typ`/`exp` vẫn là token invalid cho RS.
+**"A token validly signed by the AS can never return 401."** False. Wrong `aud`/`iss`/`typ`/`exp` still makes the token invalid for that RS.
 
-**“Token thiếu scope nên trả 401 để client tự login lại.”** Không đúng với Bearer `insufficient_scope`: token hợp lệ mà thiếu scope thường là **403**, client có thể cần consent/permission mới.
+**"Tokens missing a scope should return 401 so the client logs in again."** Incorrect for Bearer `insufficient_scope`: a valid token lacking a scope is typically **403**; the client may need new consent or permissions.
 
-**“403 luôn là OAuth `insufficient_scope`.”** Sai. 403 còn có thể do object ACL, tenant, CSRF, WAF hoặc chính sách khác.
+**"403 always means OAuth `insufficient_scope`."** False. 403 can also stem from object ACLs, tenants, CSRF, WAF, or other policies.
 
-**“401/403 nào cũng retry refresh token được.”** Sai. 403 scope/ACL thường không đổi nếu refresh cùng grant; 401 wrong audience cũng không được sửa bằng refresh vô hạn.
+**"Any 401/403 can be fixed by refreshing the token."** False. ACL/scope 403s usually remain unchanged after refreshing the same grant, and wrong-audience 401s cannot be fixed by infinite refreshes.
 
-**“Cứ introspection 401 là user phải đăng nhập lại.”** Sai. Introspection 401 có thể do **RS client credentials sai** với AS; đó là lỗi dịch vụ.
+**"An introspection 401 always means the user must log in again."** False. An introspection 401 can mean **the RS's own client credentials** to the AS are wrong—a service error.
 
-**“Thiếu `WWW-Authenticate` trong 401 Bearer cũng không sao.”** Theo HTTP RFC 9110, 401 **phải** có challenge phù hợp; RFC 6750 quy định Bearer challenge.
+**"Omitting `WWW-Authenticate` on a Bearer 401 is fine."** Per HTTP RFC 9110, 401 **must** include an appropriate challenge; RFC 6750 specifies the Bearer challenge.
 
-**“Không có token thì trả 403 để tránh lộ endpoint.”** Không có rule chung như vậy: protected RS yêu cầu authentication thường trả 401 challenge; 404 conceal dùng theo policy cụ thể.
+**"Return 403 when no token is present to avoid exposing endpoints."** No universal rule works that way: protected RS endpoints requiring authentication normally return a 401 challenge; 404 concealment applies to specific resource-hiding policies.
 
-**“401 từ backend nghĩa CORS bị sai.”** Không luôn. Browser có thể hiển thị CORS failure mà không cho JS đọc response; cần phân biệt network/cookie/preflight/authorization.
+**"A 401 from the backend means CORS is broken."** Not always. Browsers can surface CORS failures while hiding responses from JS; separate network, cookie, preflight, and authorization causes.
 
-**“Nếu user là admin thì token sai audience vẫn nên được dùng.”** Sai. Admin role không bù cho token được phát cho API khác.
+**"If the user is an admin, a wrong-audience token should still work."** False. Admin roles do not compensate for a token issued for another API.
 
-**“403 nghĩa frontend có thể tự thêm scope vào token.”** Sai. Scope do AS cấp trong grant/consent hợp lệ và RS chỉ tin token/metadata đã xác minh.
+**"403 means the frontend can add the missing scope to the token."** False. Scopes are granted by the AS under valid grants/consent, and the RS trusts only verified tokens/metadata.
 
-**“403 ở GET order khác user là hết hạn token.”** Sai. Đó là object-level authorization; có thể che bằng 404.
+**"A 403 on `GET` for another user's order means the token expired."** False. That is object-level authorization, which may be masked with 404.
 
-**“Mọi lỗi token do Key rotation phải chấp nhận token tạm thời.”** Sai. Nếu JWKS retrieval không khả dụng và không thể verify một token mới, phải **fail closed**; phân biệt invalid token với dependency outage.
+**"During key-rotation errors, tokens should be accepted temporarily."** False. When JWKS retrieval fails and a new token cannot be verified, **fail closed**; distinguish invalid tokens from dependency outages.
 
-## 31. Ma trận kiểm thử 401/403 cho Resource Server
+## 31. 401/403 Test Matrix for a Resource Server
 
-| Test | Dữ liệu/hành vi | Kết quả mong đợi |
+| Test | Input/behavior | Expected outcome |
 |---|---|---|
-| **T1 — Missing token** | GET protected endpoint không Authorization | **401** với `WWW-Authenticate: Bearer` |
-| **T2 — Empty bearer** | `Authorization: Bearer` rỗng | Reject authentication; không cấp quyền |
-| **T3 — Malformed header** | Cú pháp Authorization sai | 400/401 theo error profile, không allow |
-| **T4 — Multiple token transports** | Token cùng lúc ở header và query | `invalid_request`, thường **400** |
-| **T5 — Invalid signature** | JWT payload bị sửa | **401 invalid_token** |
-| **T6 — alg none** | JWT unsigned, policy yêu cầu JWS | **401** |
-| **T7 — Unknown kid** | Không có trusted key matching | Fail closed; không fetch attacker URL |
-| **T8 — Wrong issuer** | Token cùng format từ tenant/issuer khác | **401** |
-| **T9 — Wrong audience** | Billing AT gửi Orders | **401 invalid_token** |
-| **T10 — Missing audience** | JWT RFC 9068 không có `aud` | **401** |
-| **T11 — ID token** | `aud=client_id` dùng gọi API | **401** |
-| **T12 — Refresh token** | Refresh token gửi Bearer tới RS | **401** |
-| **T13 — Auth code** | Authorization code dùng làm access token | **401** |
-| **T14 — Expired AT** | `now >= exp` | **401 invalid_token** |
-| **T15 — Future nbf** | Token chưa hiệu lực | **401** |
+| **T1 — Missing token** | GET protected endpoint without Authorization | **401** with `WWW-Authenticate: Bearer` |
+| **T2 — Empty bearer** | Empty `Authorization: Bearer` | Reject authentication; grant no access |
+| **T3 — Malformed header** | Invalid Authorization syntax | 400/401 per error profile; do not allow |
+| **T4 — Multiple token transports** | Token in both header and query | `invalid_request`, usually **400** |
+| **T5 — Invalid signature** | Tampered JWT payload | **401 `invalid_token`** |
+| **T6 — `alg` none** | Unsigned JWT where JWS is required | **401** |
+| **T7 — Unknown `kid`** | No matching trusted key | Fail closed; never fetch attacker URL |
+| **T8 — Wrong issuer** | Same-format token from another tenant/issuer | **401** |
+| **T9 — Wrong audience** | Billing AT sent to Orders | **401 `invalid_token`** |
+| **T10 — Missing audience** | RFC 9068 JWT without `aud` | **401** |
+| **T11 — ID token** | `aud=client_id` used to call API | **401** |
+| **T12 — Refresh token** | Refresh token sent as Bearer to RS | **401** |
+| **T13 — Auth code** | Authorization code sent as access token | **401** |
+| **T14 — Expired AT** | `now >= exp` | **401 `invalid_token`** |
+| **T15 — Future `nbf`** | Token not yet valid | **401** |
 | **T16 — Revoked AT** | Introspection `active:false` | **401** |
-| **T17 — Revoked grant JWT** | RS có denylist/epoch check | **401** sau revocation visibility |
-| **T18 — Offline JWT** | AS revoke RT, JWT AT còn exp | Quan sát RS vẫn có thể nhận tới `exp` nếu không check revoke |
-| **T19 — Active introspection** | `active:true` nhưng thiếu scope | **403** sau token validation |
-| **T20 — Introspection missing active** | JSON malformed/`"active":"true"` | Fail closed; protocol failure |
-| **T21 — Introspection RS auth fails** | AS HTTP 401 với RS credentials sai | Dependency error, không buộc user login |
-| **T22 — Introspection AS timeout** | AS không phản hồi | Fail closed, thường 503/5xx |
-| **T23 — Scope valid** | Token Orders có `orders:read` | Qua scope, phải check object |
-| **T24 — Scope insufficient** | GET cần `orders:read` nhưng token không có | **403 insufficient_scope** |
-| **T25 — Write needs scope** | POST cần `orders:write`, token chỉ read | **403 insufficient_scope** |
-| **T26 — Scope substring** | Token `orders:read:any` thay `orders:read` | **403**, không match substring |
-| **T27 — Multi-scope exact** | `orders:read profile` | Check chính xác từng scope |
-| **T28 — Scope challenge privacy** | 403 với required scope nhạy cảm | Không lộ scope nội bộ quá mức |
-| **T29 — Object owner mismatch** | User A đọc order B | **403/404** theo privacy |
-| **T30 — Cross-tenant object** | Token đúng scope, tenant sai | **403/404** |
-| **T31 — Object not found** | ID không tồn tại | **404** |
-| **T32 — Hidden resource** | Tài liệu tồn tại nhưng private | 404 conceal nhất quán |
-| **T33 — Role mismatch** | Token hợp lệ nhưng thiếu role admin | **403** |
-| **T34 — ABAC policy** | User role đúng nhưng điều kiện kinh doanh sai | **403** hoặc status thích hợp |
-| **T35 — Resource state conflict** | Order đã cancel, yêu cầu cancel lại | **409** khi đúng business conflict |
-| **T36 — Unsupported HTTP method** | DELETE vào GET-only endpoint | **405**, `Allow` header |
-| **T37 — Rate limit** | Vượt quota | **429**, không tự gán token invalid |
-| **T38 — WAF forbidden** | IP blocked | 403 WAF; không khai là insufficient_scope |
-| **T39 — DPoP missing proof** | Access token DPoP-bound, thiếu proof | Từ chối theo RFC 9449 |
-| **T40 — DPoP wrong proof** | Proof ký bằng key khác token binding | Từ chối; không fallback Bearer |
-| **T41 — mTLS binding** | Certificate không khớp `cnf` | Từ chối |
-| **T42 — Gateway valid** | Gateway/RS cùng kiểm tra đúng aud và scope | Không lộ cross-RS token |
-| **T43 — Gateway wrong aud** | Billing token route Orders | **401** ở gate hoặc RS |
-| **T44 — Downstream ACL** | Gateway token PASS, backend owner FAIL | **403/404**, không chuyển thành 401 |
-| **T45 — API without WWW challenge** | 401 Bearer thiếu header | Test fail theo HTTP/Bearer contract |
-| **T46 — Invalid_token header** | JWT expired | Challenge `error="invalid_token"` hợp lệ |
-| **T47 — Insufficient_scope header** | Scope thiếu | `403`, challenge scope chỉ khi policy cho |
-| **T48 — No token error detail** | Chưa có Authorization | Không tiết lộ `invalid_token` tùy tiện |
-| **T49 — Browser CSRF** | POST cookie-auth thiếu CSRF | **403** CSRF, không phải OAuth scope |
-| **T50 — Browser CORS preflight** | OPTIONS từ trusted origin | CORS policy đúng, không buộc Bearer cho preflight |
-| **T51 — Cross-origin no credentials** | Fetch quên cookie | Browser backend có thể 401; nguyên nhân cookie, không phải scope |
-| **T52 — SPA refresh once** | AT hết hạn lần đầu | Single-flight refresh tối đa policy |
-| **T53 — No infinite refresh** | 401 liên tiếp sau refresh | Chuyển login/error, không loop |
-| **T54 — No refresh on 403 ACL** | User không sở hữu order | Không refresh/token spam |
-| **T55 — OAuth token endpoint grant error** | RT invalid tại AS | `400 invalid_grant`, không nhầm RS 401 |
-| **T56 — AS JWKS retrieval down** | RS không có key tin cậy để verify | Fail closed, dependency handling |
-| **T57 — Double denial** | JWT expired và scope thiếu | Trả token invalid 401 trước scope evaluation |
-| **T58 — PII logging** | Canary token qua gateway/APM | Không log raw AT/RT/JWT/cookie |
-| **T59 — Problem details** | 403 object ACL with RFC9457 body | Body generic, không leak object existence |
-| **T60 — Metrics categories** | Hàng loạt 401 wrong-audience sau release | Phân biệt issuer/audience/scope/AS outage |
-| **T61 — JWT correct all checks** | Token đúng issuer/aud/type/exp/scope, owner OK | **2xx** theo business response |
-| **T62 — Concurrent revoked token** | Token revoke trong khi cache active | Quan sát revocation SLA, không hứa chặn ngay khi không bảo đảm |
+| **T17 — Revoked-grant JWT** | RS enforces denylist/epoch | **401** once revocation is visible |
+| **T18 — Offline JWT** | AS revokes RT while JWT AT is unexpired | Observe RS may still accept until `exp` without revocation check |
+| **T19 — Active introspection** | `active:true`, yet missing scope | **403** after token validation |
+| **T20 — Introspection missing `active`** | Malformed JSON / `"active":"true"` | Fail closed; protocol failure |
+| **T21 — Introspection RS auth fails** | AS HTTP 401 for wrong RS credentials | Dependency error; do not force user login |
+| **T22 — Introspection AS timeout** | AS unresponsive | Fail closed, typically 503/5xx |
+| **T23 — Valid scope** | Orders token has `orders:read` | Passes scope; must still check object |
+| **T24 — Insufficient scope** | GET needs `orders:read`, token lacks it | **403 `insufficient_scope`** |
+| **T25 — Write requires scope** | POST needs `orders:write`, token has read only | **403 `insufficient_scope`** |
+| **T26 — Substring scope** | Token `orders:read:any` vs. `orders:read` | **403**; no substring match |
+| **T27 — Exact multi-scope** | `orders:read profile` | Exact check on each scope |
+| **T28 — Scope challenge privacy** | 403 with sensitive required scope | Avoid over-exposing internal scopes |
+| **T29 — Object owner mismatch** | User A reads B's order | **403/404** per privacy policy |
+| **T30 — Cross-tenant object** | Valid scope, wrong tenant | **403/404** |
+| **T31 — Object not found** | Nonexistent ID | **404** |
+| **T32 — Hidden resource** | Document exists yet private | Consistent 404 concealment |
+| **T33 — Role mismatch** | Valid token lacking admin role | **403** |
+| **T34 — ABAC policy** | Right user role, invalid business rule | **403** or appropriate status |
+| **T35 — Resource state conflict** | Order already cancelled, cancel requested again | **409** when true business conflict |
+| **T36 — Unsupported HTTP method** | DELETE on GET-only endpoint | **405**, `Allow` header |
+| **T37 — Rate limit** | Quota exceeded | **429**; never mark token invalid |
+| **T38 — WAF forbidden** | Blocked IP | 403 WAF; do not label `insufficient_scope` |
+| **T39 — DPoP missing proof** | DPoP-bound access token lacking proof | Reject per RFC 9449 |
+| **T40 — DPoP wrong proof** | Proof signed with key not matching binding | Reject; no Bearer fallback |
+| **T41 — mTLS binding** | Certificate does not match `cnf` | Reject |
+| **T42 — Valid gateway** | Gateway/RS both verify right `aud` and scope | No cross-RS token leakage |
+| **T43 — Gateway wrong `aud`** | Billing token routed to Orders | **401** at gateway or RS |
+| **T44 — Downstream ACL** | Gateway token PASS, backend owner FAIL | **403/404**; never convert to 401 |
+| **T45 — API missing WWW challenge** | Bearer 401 missing header | Test fails per HTTP/Bearer contract |
+| **T46 — `invalid_token` header** | Expired JWT | Challenge `error="invalid_token"` valid |
+| **T47 — `insufficient_scope` header** | Missing scope | `403`, scope challenge only if policy permits |
+| **T48 — No-token error detail** | No Authorization header | Do not emit `invalid_token` arbitrarily |
+| **T49 — Browser CSRF** | Cookie-auth POST missing CSRF | **403** CSRF, not OAuth scope |
+| **T50 — Browser CORS preflight** | OPTIONS from trusted origin | Proper CORS policy; do not require Bearer on preflight |
+| **T51 — Cross-origin missing credentials** | Fetch omitted cookies | Browser backend may 401; cookie issue, not scope |
+| **T52 — SPA single refresh** | Initial AT expiration | Single-flight refresh bounded by policy |
+| **T53 — No infinite refresh** | Consecutive 401s after refresh | Route to login/error, no loop |
+| **T54 — No refresh on 403 ACL** | User does not own order | No refresh/token spam |
+| **T55 — OAuth token endpoint grant error** | Invalid RT at AS | `400 invalid_grant`, distinct from RS 401 |
+| **T56 — AS JWKS retrieval down** | RS lacks trusted key to verify | Fail closed, dependency handling |
+| **T57 — Double denial** | Expired JWT and missing scope | Return 401 invalid token before evaluating scopes |
+| **T58 — PII logging** | Canary token sent through gateway/APM | Zero raw AT/RT/JWT/cookies logged |
+| **T59 — Problem details** | Object ACL 403 with RFC 9457 body | Generic body; never leak object existence |
+| **T60 — Metrics categories** | Spike of wrong-audience 401s after release | Separate issuer, audience, scope, and AS outages |
+| **T61 — All JWT checks pass** | Right issuer/aud/type/exp/scope, owner OK | **2xx** business response |
+| **T62 — Concurrent revoked token** | Token revoked while cache active | Observe revocation SLA; never promise instant if unguaranteed |
 
-**Kiểm thử với AS mock/staging và token canary, không dùng raw credential production**. Một test chỉ dùng token chữ ký sai không kiểm tra được audience validation; phải có **JWT ký hợp lệ nhưng `aud` sai** để bắt lỗi token substitution. Một test chỉ có valid token cho object của user A cũng chưa bắt được BOLA; phải thử **same-scope token truy cập object của user B**.
+**Test using mock/staging AS instances and canary tokens, never real production credentials.** A test using only a bad-signature token fails to verify audience validation; include a **validly signed JWT with the wrong `aud`** to catch token substitution. Likewise, testing only with a valid token on user A's object fails to catch BOLA; test a **same-scope token accessing user B's object**.
 
-## 32. Checklist triển khai và tài liệu chuẩn
+## 32. Implementation Checklist and Standards
 
-### Checklist cho Resource Server
+### Resource Server Checklist
 
-1. **Phân biệt authentication và authorization**; token invalid/missing → thường 401; valid token thiếu scope/permission → thường 403.
-2. Với 401, trả **`WWW-Authenticate` challenge** phù hợp theo RFC 9110/6750.
-3. Đối với Bearer token không có thông tin xác thực, **không tự kèm error detail không cần thiết**.
-4. Với invalid/expired/revoked/wrong-audience/wrong-issuer token, trả **401 `invalid_token`** theo Bearer contract.
-5. Với valid token thiếu scope, trả **403 `insufficient_scope`** và chỉ công bố required scope khi phù hợp.
-6. Với object/tenant ACL deny, trả **403** hoặc **404 conceal** theo privacy policy; không tự coi là insufficient scope.
-7. **Verify JWS/JWT đúng profile**, allowed alg, trusted key, issuer, audience, token purpose/`typ`, exp/nbf và claims cần thiết.
-8. Với opaque token, **introspect qua authenticated HTTPS**, validate `active` boolean và AS–RS metadata contract.
-9. **Không coi lỗi introspection network/RS credentials là user token invalid**; fail closed và báo dependency failure.
-10. **Không dùng ID/refresh/authorization/device token làm API access token**.
-11. **So scope chính xác**, không substring, và thực thi endpoint + object-level policy.
-12. Nếu dùng DPoP/mTLS, **kiểm tra sender proof/binding** ngoài token validity, không fallback sang Bearer không được phép.
-13. **Cấu hình audience theo từng RS/gateway route**, không dùng `client_id` làm RS audience.
-14. **Tách authn/authz ở Spring Security**, đừng override exception handler để trả một status cho mọi failure.
-15. **Bật method/object-level authorization** cho tenant/owner/admin; chống BOLA/IDOR.
-16. **Không mutation bằng GET**; phân biệt CSRF 403 với insufficient scope 403.
-17. **Xử lý CORS preflight OPTIONS** đúng browser contract, không yêu cầu token cho preflight không có Bearer.
-18. **Không chuyển mọi 403 thành 401** ở gateway/BFF/frontend, tránh refresh loops.
-19. **Thiết kế client ứng xử**: 401 có thể refresh một lần theo flow; 403 báo permission; 503 là availability.
-20. **Không lộ token/PII** trong error description, body, URL, logs, APM hoặc audit.
-21. **Phân loại event nội bộ** theo missing, expired, wrong audience, scope, object ACL, CSRF, AS outage.
-22. **Kiểm thử status và challenge header thực tế** bằng integration tests qua proxy/gateway, không chỉ unit test service.
-23. **Kiểm tra revocation visibility SLA** của JWT offline, introspection cache/denylist, không hứa revoke tức thì nếu kiến trúc chưa có.
-24. **Test token hợp lệ nhưng sai audience, token valid thiếu scope, token valid sai object** để xác nhận ba lớp quyết định.
-25. **Duy trì quy tắc deny-by-default** với unknown routes, ambiguous token types, invalid metadata và policy errors.
+1. **Separate authentication and authorization:** missing/invalid token → typically 401; valid token lacking scope/permission → typically 403.
+2. On 401, return an appropriate **`WWW-Authenticate` challenge** per RFC 9110/6750.
+3. When no Bearer credentials were sent, **do not include unnecessary error details**.
+4. For invalid/expired/revoked/wrong-audience/wrong-issuer tokens, return **401 `invalid_token`** per Bearer contract.
+5. For valid tokens lacking scope, return **403 `insufficient_scope`** and expose required scopes only when appropriate.
+6. For object/tenant ACL denials, return **403** or **404 conceal** per privacy policy; never label it `insufficient_scope`.
+7. **Verify JWS/JWT per profile**, allowed algorithms, trusted keys, issuer, audience, token purpose/`typ`, `exp`/`nbf`, and required claims.
+8. For opaque tokens, **introspect over authenticated HTTPS**, validating boolean `active` and the AS–RS metadata contract.
+9. **Never treat introspection network or RS-credential errors as invalid user tokens**; fail closed and report dependency failure.
+10. **Never accept ID, refresh, authorization, or device tokens as API access tokens**.
+11. **Match scopes exactly**—never substrings—and enforce endpoint plus object-level policies.
+12. When using DPoP/mTLS, **verify sender proof/binding** in addition to token validity without unauthorized Bearer fallbacks.
+13. **Configure audience per RS/gateway route**; never use `client_id` as an RS audience.
+14. **Separate AuthN/AuthZ in Spring Security**; never override exception handlers to collapse every failure into one status.
+15. **Enable method/object-level authorization** for tenant/owner/admin to prevent BOLA/IDOR.
+16. **Never mutate state on GET**; distinguish CSRF 403 from `insufficient_scope` 403.
+17. **Handle CORS `OPTIONS` preflight** per browser contract without requiring tokens on Bearer-less preflights.
+18. **Never turn all 403s into 401s** at gateways/BFFs/frontends, avoiding refresh loops.
+19. **Design client handling:** 401 may refresh once per flow; 403 signals permission denial; 503 signals availability.
+20. **Never expose tokens/PII** in `error_description`, bodies, URLs, logs, APM, or audits.
+21. **Classify internal events** across missing, expired, wrong audience, scope, object ACL, CSRF, and AS outages.
+22. **Test real statuses and challenge headers** with integration tests through proxies/gateways, not only service unit tests.
+23. **Measure revocation visibility SLA** across offline JWTs and introspection caches/denylists; never promise instant revocation unless architected.
+24. **Test valid-signature wrong-audience, valid-token missing-scope, and valid-token wrong-object** cases to prove all three decision layers.
+25. **Enforce deny-by-default** for unknown routes, ambiguous token types, invalid metadata, and policy errors.
 
-### Tài liệu chuẩn và tham khảo
+### Standards and References
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `401`/`403`/`404`, `WWW-Authenticate` và HTTP response semantics.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer challenge, `invalid_request`, `invalid_token`, `insufficient_scope`.
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): AS/RS roles, token endpoint và `invalid_grant`.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): `active:true/false` và bảo vệ introspection.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): token type, issuer/audience/claims validation tại RS.
-- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): token misuse/replay, AS/RS security và OAuth hardening.
-- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm, cross-JWT confusion và validation.
-- [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained proof/challenge.
-- [RFC 8705 — OAuth mTLS](https://www.rfc-editor.org/rfc/rfc8705): certificate-bound access token.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): `application/problem+json` khi cần error body chuẩn hóa.
-- [Spring Security — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): issuer/audience JWT validation và Spring.
-- [Spring Security — OAuth2 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): introspection và resource server.
-- [Spring Security — Authorization HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): route authorities và authorization.
-- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@PreAuthorize` và object-level authorization.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `401`/`403`/`404`, `WWW-Authenticate`, and HTTP response semantics.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer challenges, `invalid_request`, `invalid_token`, `insufficient_scope`.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): AS/RS roles, token endpoint, and `invalid_grant`.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): `active:true/false` and protecting introspection.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): token type, issuer/audience/claims validation at the RS.
+- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): token misuse/replay, AS/RS security, and OAuth hardening.
+- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithms, cross-JWT confusion, and validation.
+- [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained proof/challenges.
+- [RFC 8705 — OAuth mTLS](https://www.rfc-editor.org/rfc/rfc8705): certificate-bound access tokens.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): `application/problem+json` for standardized error bodies.
+- [Spring Security — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): issuer/audience JWT validation and Spring.
+- [Spring Security — OAuth2 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): introspection and resource servers.
+- [Spring Security — Authorization HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): route authorities and authorization.
+- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@PreAuthorize` and object-level authorization.
 - [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): object/tenant access denial.
-- [OWASP OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): bảo vệ token và OAuth flows.
+- [OWASP OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): protecting tokens and OAuth flows.
 
-**Kết luận:** Tại **OAuth 2.0 Resource Server**, **401** thường có nghĩa **credential thiếu/không hợp lệ cho chính API này** và cần Bearer challenge; **403** thường có nghĩa **request bị từ chối dù token đã xác thực**, chẳng hạn thiếu scope, role hoặc quyền trên object. **404** có thể che tài nguyên bị cấm, còn **503** có thể phù hợp khi RS không thể kiểm tra token vì AS outage. Triển khai đúng không chỉ chọn mã HTTP đẹp: phải **xác minh token issuer, audience, purpose, signature/active state, expiry**, kiểm tra scope và object policy, xử lý introspection/PoP đúng profile, hạn chế rò thông tin và giúp client phản ứng **401/403** khác nhau mà không tạo refresh loop hay bypass bảo mật.
+**Conclusion:** At an **OAuth 2.0 Resource Server**, **401** generally means **credentials are missing or invalid for this specific API** and requires a Bearer challenge; **403** generally means **the request is refused despite an authenticated token**, such as lacking a scope, role, or object-level permission. **404** can conceal forbidden resources, while **503** may apply when the RS cannot verify tokens due to an AS outage. A secure implementation goes beyond picking neat HTTP status codes: it must **verify token issuer, audience, purpose, signature/active state, and expiry**, enforce scopes and object policies, handle introspection/PoP per profile, limit information disclosure, and help clients respond differently to **401 and 403** without causing refresh loops or security bypasses.

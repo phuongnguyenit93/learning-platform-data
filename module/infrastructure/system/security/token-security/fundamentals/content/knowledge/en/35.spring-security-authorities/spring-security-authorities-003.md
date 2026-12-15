@@ -1,51 +1,51 @@
-# ROLE_ prefix và khác biệt với scope
+# The ROLE_ Prefix and Differences from Scope
 
-Trong **Spring Security**, một principal sau khi được xác thực có thể có danh sách các **`GrantedAuthority`**. Những giá trị thường gặp là **`ROLE_ADMIN`**, **`ROLE_USER`**, **`SCOPE_orders:read`** hoặc **`SCOPE_profile`**. Dù tất cả đều được Spring biểu diễn như **chuỗi authority**, chúng **không mang cùng ý nghĩa**:
+In **Spring Security**, an authenticated principal can hold a list of **`GrantedAuthority`** instances. Common values include **`ROLE_ADMIN`**, **`ROLE_USER`**, **`SCOPE_orders:read`**, or **`SCOPE_profile`**. Although Spring represents all of them as **authority strings**, they **do not carry the same meaning**:
 
-- **`ROLE_`** là **quy ước prefix cho vai trò** trong Spring Security. Ví dụ `hasRole("ADMIN")` thường kiểm tra authority **`ROLE_ADMIN`**.
-- **`SCOPE_`** là **prefix mặc định** do một số converter OAuth2 Resource Server của Spring Security thêm vào **OAuth access-token scopes**. Ví dụ access token có `scope=orders:read` có thể được đổi thành authority **`SCOPE_orders:read`**.
-- **OAuth scope** là phạm vi quyền mà Authorization Server (AS) cấp cho **client/access token** theo OAuth grant; scope **không phải role của user** và không tự nói user có quyền trên mọi bản ghi.
-- **Authority** là cách Spring Security đưa những bằng chứng quyền đã được hệ thống xác minh vào **`Authentication`** để sử dụng khi phân quyền URL, method hay object.
+- **`ROLE_`** is the **role prefix convention** in Spring Security. For example, `hasRole("ADMIN")` typically checks the **`ROLE_ADMIN`** authority.
+- **`SCOPE_`** is the **default prefix** added by several Spring Security OAuth2 Resource Server converters to **OAuth access-token scopes**. For example, an access token with `scope=orders:read` can be converted into the **`SCOPE_orders:read`** authority.
+- **OAuth scope** is the scope of permissions granted by the Authorization Server (AS) to a **client/access token** per an OAuth grant; a scope is **not a user role** and does not inherently grant the user access to every record.
+- **Authority** is how Spring Security places verified permission evidence into **`Authentication`** for URL, method, or object authorization checks.
 
-Bài **“ROLE_ prefix và khác biệt với scope”** thuộc chương **Spring Security authorities** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Bài liên hệ mô hình tin cậy/vòng đời token, JWT và opaque token, access/refresh/ID token, claims, scope, audience, OAuth 2.0/OIDC, phát hành, xác minh, lưu trữ và thu hồi token cùng chống token bị đánh cắp hoặc phát lại.
+The lesson **"The ROLE_ Prefix and Differences from Scope"** belongs to the **Spring Security authorities** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. It connects to trust models/token lifecycles, JWT and opaque tokens, access/refresh/ID tokens, claims, scopes, audiences, OAuth 2.0/OIDC, token issuance, verification, storage, and revocation, as well as defending against stolen or replayed tokens.
 
-> **Nhớ nhanh:** `hasRole("ADMIN")` nhìn theo mặc định vào **`ROLE_ADMIN`**, còn `hasAuthority("SCOPE_orders:read")` so **đúng authority string**. **Không** tự biến `SCOPE_orders:read` thành `ROLE_ADMIN`, **không** dùng `ROLE_ADMIN` thay kiểm tra `aud`/`iss`/`exp` của JWT, và **không** lấy role từ header do client tự đặt.
+> **Quick reminder:** `hasRole("ADMIN")` looks by default for **`ROLE_ADMIN`**, whereas `hasAuthority("SCOPE_orders:read")` matches **the exact authority string**. **Never** turn `SCOPE_orders:read` into `ROLE_ADMIN`, **never** substitute `ROLE_ADMIN` for checking a JWT's `aud`/`iss`/`exp`, and **never** take roles from a client-set header.
 
-## 1. Bốn tầng: token → identity → authorities → authorization
+## 1. Four Layers: Token → Identity → Authorities → Authorization
 
-Một API Spring Security dùng OAuth 2.0 Resource Server thường có các bước:
+A Spring Security API acting as an OAuth 2.0 Resource Server typically follows these steps:
 
 ~~~mermaid
 flowchart TD
     A["HTTP request + Bearer access token"] --> B["Authentication filter / provider"]
-    B --> C{"JWT verify hoặc opaque introspection?"}
+    B --> C{"JWT verify or opaque introspection?"}
     C -->|"Invalid / missing"| D["401 + Bearer challenge"]
-    C -->|"Trusted access token"| E["Xác minh issuer, audience, type, time, sender binding"]
-    E -->|"Sai"| D
-    E -->|"Đúng"| F["JwtAuthenticationConverter / trusted mapping"]
+    C -->|"Trusted access token"| E["Verify issuer, audience, type, time, sender binding"]
+    E -->|"Wrong"| D
+    E -->|"Right"| F["JwtAuthenticationConverter / trusted mapping"]
     F --> G["GrantedAuthority: SCOPE_orders:read, ROLE_SUPPORT ..."]
     G --> H{"Route/method checks?"}
-    H -->|"Thiếu scope/authority"| I["403 Forbidden"]
-    H -->|"Qua"| J{"Tenant + object-level policy?"}
-    J -->|"Không"| K["403 hoặc 404 theo privacy policy"]
-    J -->|"Có"| L["Business operation"]
+    H -->|"Missing scope/authority"| I["403 Forbidden"]
+    H -->|"Pass"| J{"Tenant + object-level policy?"}
+    J -->|"No"| K["403 or 404 per privacy policy"]
+    J -->|"Yes"| L["Business operation"]
 ~~~
 
-**Thứ tự có ý nghĩa**: Spring không nên dùng một giá trị `ROLE_ADMIN` lấy từ JWT **chưa xác minh chữ ký** để quyết định quyền. Một token có chữ ký hợp lệ nhưng **sai audience** vẫn không phải access token được Resource Server hiện tại chấp nhận.
+**Order matters:** Spring must never use a `ROLE_ADMIN` value taken from an **unverified** JWT to make permission decisions. A token with a valid signature yet the **wrong audience** is still not an access token accepted by the current Resource Server.
 
-### Phân biệt ba câu hỏi
+### Distinguishing Three Questions
 
-| Tầng | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| **Authentication / token validation** | Credential này có hợp lệ cho **Orders API** không? | `iss`, `aud`, `typ`, `exp`, chữ ký hoặc `active:true` |
-| **Authority mapping** | Credential đáng tin mang scope/role nào theo **contract**? | `orders:read` → `SCOPE_orders:read`; app role `ADMIN` → `ROLE_ADMIN` nếu có mapping được phê duyệt |
-| **Authorization** | Request này có được phép thực hiện trên đối tượng này không? | `hasAuthority`, `hasRole`, tenant/owner, ABAC, transaction rules |
+| **Authentication / token validation** | Is this credential valid for the **Orders API**? | `iss`, `aud`, `typ`, `exp`, signature, or `active:true` |
+| **Authority mapping** | Which scopes/roles does the trusted credential carry per **contract**? | `orders:read` → `SCOPE_orders:read`; app role `ADMIN` → `ROLE_ADMIN` if mapping is approved |
+| **Authorization** | Is this request permitted to act on this specific object? | `hasAuthority`, `hasRole`, tenant/owner, ABAC, transaction rules |
 
-Một API có thể **xác thực thành công** nhưng **từ chối phân quyền**. Đó là lý do thường thấy **401** khi token invalid và **403** khi token hợp lệ nhưng thiếu quyền.
+An API can **succeed at authentication** yet **deny authorization**. That is why **401** typically appears for invalid tokens and **403** appears for valid tokens lacking permissions.
 
-## 2. `GrantedAuthority` là gì?
+## 2. What Is `GrantedAuthority`?
 
-Trong Spring Security, `GrantedAuthority` là interface thể hiện một quyền/authority gắn với `Authentication`. Một implementation thường dùng là `SimpleGrantedAuthority`, chứa **chuỗi authority**.
+In Spring Security, `GrantedAuthority` is an interface representing a permission/authority attached to `Authentication`. A common implementation is `SimpleGrantedAuthority`, holding an **authority string**.
 
 ~~~java
 import java.util.List;
@@ -72,17 +72,17 @@ public final class AuthorityStringsDemo {
 }
 ~~~
 
-**Spring không kiểm tra nguồn gốc của `SimpleGrantedAuthority` chỉ từ chuỗi.** Bạn có thể tạo `new SimpleGrantedAuthority("ROLE_ADMIN")` bằng Java, nhưng việc đó **không chứng minh user thực sự là admin**; bằng chứng phải đến từ **UserDetailsService**, chính sách identity nội bộ hoặc **AS claims đã xác minh và được cho phép map**.
+**Spring does not verify the provenance of a `SimpleGrantedAuthority` from its string alone.** You can instantiate `new SimpleGrantedAuthority("ROLE_ADMIN")` in Java, yet doing so **does not prove the user is actually an admin**; evidence must come from **`UserDetailsService`**, internal identity policies, or **verified AS claims authorized for mapping**.
 
-`Authentication.getAuthorities()` trả về các authority mà hệ thống dùng để kiểm tra quyền. Không nên nghĩ rằng **mọi string đều là role**, hoặc **mọi authority bắt đầu bằng `SCOPE_` đều chắc chắn được cấp qua OAuth** nếu converter của ứng dụng tự tạo chuỗi đó từ nguồn không đáng tin.
+`Authentication.getAuthorities()` returns the authorities the system uses for permission checks. Never assume **every string is a role**, or **every `SCOPE_`-prefixed authority was definitely granted via OAuth** if an application converter constructed that string from an untrusted source.
 
-## 3. `ROLE_` là convention của Spring, không phải OAuth claim chuẩn
+## 3. `ROLE_` Is a Spring Convention, Not a Standard OAuth Claim
 
-Theo quy ước mặc định của nhiều cơ chế Spring Security:
+Under the default convention of many Spring Security mechanisms:
 
 ~~~text
 Spring expression: hasRole("ADMIN")
-                ↓ thêm default role prefix
+                ↓ prepends default role prefix
 GrantedAuthority required: "ROLE_ADMIN"
 
 Spring expression: hasRole("USER")
@@ -90,9 +90,9 @@ Spring expression: hasRole("USER")
 GrantedAuthority required: "ROLE_USER"
 ~~~
 
-**`ROLE_` không phải từ khóa bắt buộc trong RFC 6749, RFC 9068 hay OIDC Core**. Đây là **tên authority** dùng bởi Spring security expressions và một số authorization managers.
+**`ROLE_` is not a mandatory keyword in RFC 6749, RFC 9068, or OIDC Core**. It is an **authority naming convention** used by Spring security expressions and certain authorization managers.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -109,56 +109,56 @@ public final class RoleAuthorityDemo {
 }
 ~~~
 
-Các prefix như `ROLE_` và `SCOPE_` **không phải bằng chứng mật mã**, và Spring **không tự liên hệ** chúng với database role tables hay AS policy. **Quy ước naming chỉ hiệu quả khi có một nguồn cấp authority đáng tin và quy tắc mapping nhất quán.**
+Prefixes like `ROLE_` and `SCOPE_` **are not cryptographic proof**, and Spring **does not automatically link** them to database role tables or AS policies. **Naming conventions are effective only when backed by a trusted authority-issuance source and consistent mapping rules.**
 
-### Khi nào prefix có thể thay đổi?
+### When Can the Prefix Change?
 
-Spring hỗ trợ một số cấu hình thay đổi **default role prefix** (ví dụ `GrantedAuthorityDefaults` cho những ngữ cảnh có áp dụng). Nhưng hành vi có thể **khác nhau theo API**:
+Spring supports settings that change the **default role prefix** (e.g., `GrantedAuthorityDefaults` where applicable). However, behavior can **vary by API**:
 
-- Một số method expression xử lý role prefix qua expression handler.
-- `AuthorityAuthorizationManager.hasRole` mặc định tự gắn `ROLE_` và có kiểm tra tham số.
-- Một số chương trình có **custom authorization manager**/role hierarchy tự định nghĩa.
+- Some method expressions process the role prefix through an expression handler.
+- `AuthorityAuthorizationManager.hasRole` prepends `ROLE_` by default and validates arguments.
+- Some applications define **custom authorization managers**/role hierarchies.
 
-**Không bỏ `ROLE_` hoặc đổi prefix toàn ứng dụng chỉ để “chữa hasRole không chạy”**. Việc thay đổi phải được test trên **request rules, method security, hierarchy, custom annotations và library version**. Trong đa số dự án, **giữ convention mặc định và map đúng dữ liệu** dễ kiểm toán hơn.
+**Never drop `ROLE_` or change the app-wide prefix merely to "fix `hasRole` not working."** Any change must be tested across **request rules, method security, hierarchies, custom annotations, and library versions**. In most projects, **keeping the default convention and mapping data properly** is far easier to audit.
 
-## 4. `hasRole` khác `hasAuthority` ra sao?
+## 4. How Does `hasRole` Differ from `hasAuthority`?
 
-**`hasRole("ADMIN")`** là cách thuận tiện để kiểm tra một **role authority** với default role prefix. **`hasAuthority("ROLE_ADMIN")`** so sánh **chuỗi nguyên vẹn**. Tương tự `hasAuthority("SCOPE_orders:read")` kiểm tra đúng authority dành cho scope.
+**`hasRole("ADMIN")`** is a convenient way to check a **role authority** using the default role prefix. **`hasAuthority("ROLE_ADMIN")`** compares the **exact, unmodified string**. Similarly, `hasAuthority("SCOPE_orders:read")` checks the exact scope authority.
 
-| Authorities hiện có | Check | Kết quả mặc định | Vì sao? |
+| Present Authorities | Check | Default Result | Why? |
 |---|---|---|---|
-| `ROLE_ADMIN` | `hasRole("ADMIN")` | **True** | Kỳ vọng `ROLE_ADMIN` |
+| `ROLE_ADMIN` | `hasRole("ADMIN")` | **True** | Expects `ROLE_ADMIN` |
 | `ROLE_ADMIN` | `hasAuthority("ROLE_ADMIN")` | **True** | Exact string |
-| `ROLE_ADMIN` | `hasAuthority("ADMIN")` | **False** | Không tự thêm prefix |
-| `ADMIN` | `hasRole("ADMIN")` | **False** | Thiếu `ROLE_` |
+| `ROLE_ADMIN` | `hasAuthority("ADMIN")` | **False** | Does not auto-prepend prefix |
+| `ADMIN` | `hasRole("ADMIN")` | **False** | Missing `ROLE_` |
 | `SCOPE_orders:read` | `hasAuthority("SCOPE_orders:read")` | **True** | Exact authority |
-| `SCOPE_orders:read` | `hasRole("orders:read")` | **False** | Kỳ vọng `ROLE_orders:read` |
-| `ROLE_orders:read` | `hasAuthority("SCOPE_orders:read")` | **False** | Khác prefix |
-| `ROLE_ADMIN` | `hasRole("admin")` | **False** | Authority string phân biệt chữ hoa–thường |
-| `ROLE_ADMIN`, `SCOPE_orders:read` | `hasRole("ADMIN") and hasAuthority("SCOPE_orders:read")` | **True** | Cả hai điều kiện đạt |
+| `SCOPE_orders:read` | `hasRole("orders:read")` | **False** | Expects `ROLE_orders:read` |
+| `ROLE_orders:read` | `hasAuthority("SCOPE_orders:read")` | **False** | Different prefix |
+| `ROLE_ADMIN` | `hasRole("admin")` | **False** | Authority strings are case-sensitive |
+| `ROLE_ADMIN`, `SCOPE_orders:read` | `hasRole("ADMIN") and hasAuthority("SCOPE_orders:read")` | **True** | Both conditions met |
 
-**Không truyền sẵn `"ROLE_ADMIN"` vào `hasRole(...)` theo thói quen.** Với một số Spring Security APIs như `AuthorityAuthorizationManager.hasRole("ROLE_ADMIN")`, điều đó có thể bị từ chối bằng `IllegalArgumentException` vì tham số được mong đợi **không chứa prefix**. Dùng `hasRole("ADMIN")` hoặc `hasAuthority("ROLE_ADMIN")` để tránh nhập nhằng.
+**Do not pass `"ROLE_ADMIN"` into `hasRole(...)` out of habit.** In some Spring Security APIs such as `AuthorityAuthorizationManager.hasRole("ROLE_ADMIN")`, doing so throws `IllegalArgumentException` because the argument is expected **without the prefix**. Use `hasRole("ADMIN")` or `hasAuthority("ROLE_ADMIN")` to avoid ambiguity.
 
-### `hasAnyRole` và `hasAnyAuthority`
+### `hasAnyRole` and `hasAnyAuthority`
 
 ~~~text
 hasAnyRole("ADMIN", "SUPPORT")
-    => theo mặc định tìm ROLE_ADMIN hoặc ROLE_SUPPORT
+    => by default checks for ROLE_ADMIN or ROLE_SUPPORT
 
 hasAnyAuthority("SCOPE_orders:read", "SCOPE_orders:write")
-    => so exact một trong hai chuỗi authority
+    => exact match for either authority string
 
 hasAuthority("ROLE_ADMIN")
-    => không phải cách kiểm tra OAuth scope orders:read
+    => not the way to check OAuth scope orders:read
 ~~~
 
-Trong Spring Security expressions và các Java DSL tương ứng, nên xem **roles là một tập con authority có prefix được quy ước**, không phải một kiểu token khác.
+In Spring Security expressions and their Java DSL counterparts, treat **roles as a subset of authorities following a prefixed convention**, not a separate token type.
 
-## 5. Vì sao `SCOPE_` xuất hiện khi dùng JWT Resource Server?
+## 5. Why Does `SCOPE_` Appear When Using JWT Resource Server?
 
-OAuth 2.0 scope là chuỗi cách nhau bởi dấu cách trong token response/profile, biểu thị **phạm vi quyền cấp**. Với JWT access token, AS có thể đưa scope vào claim `scope` hoặc `scp` theo hợp đồng.
+An OAuth 2.0 scope is a space-separated string in token responses/profiles expressing **the granted scope of access**. In JWT access tokens, the AS may place scopes into the `scope` or `scp` claim per contract.
 
-Payload access-token minh họa:
+Illustrative access-token payload:
 
 ~~~json
 {
@@ -171,12 +171,12 @@ Payload access-token minh họa:
 }
 ~~~
 
-Đây chỉ là JSON minh họa, **không phải JWT đã ký**. Trong Spring Security OAuth2 Resource Server, **`JwtGrantedAuthoritiesConverter`** theo cấu hình mặc định thường:
+This is illustrative JSON only, **not a signed JWT**. In Spring Security OAuth2 Resource Server, **`JwtGrantedAuthoritiesConverter`** under default configuration typically:
 
-1. Tìm các well-known authority claims như `scope` hoặc `scp`.
-2. Tách `scope` string theo separator mặc định phù hợp profile, hoặc xử lý collection claims theo adapter.
-3. Gắn authority prefix mặc định **`SCOPE_`**.
-4. Đưa kết quả vào `Authentication.getAuthorities()`.
+1. Looks for well-known authority claims such as `scope` or `scp`.
+2. Splits a `scope` string by the profile's default separator, or handles collection claims via its adapter.
+3. Prepends the default authority prefix **`SCOPE_`**.
+4. Places the results into `Authentication.getAuthorities()`.
 
 ~~~text
 JWT claim scope = "orders:read orders:write"
@@ -187,43 +187,43 @@ GrantedAuthorities = [
 ]
 ~~~
 
-Vậy:
+Thus:
 
 ~~~java
 .hasAuthority("SCOPE_orders:read")
 ~~~
 
-sẽ hoạt động **nếu** JWT được verify đúng và converter thực sự tạo authority này.
+will work **provided** the JWT is properly verified and the converter actually emits that authority.
 
-**Không nói “OAuth 2.0 định nghĩa SCOPE_orders:read”**. OAuth scope tên thực là `orders:read`; prefix `SCOPE_` là **representation của Spring**, có thể cấu hình khác hoặc không có ở framework khác.
+**Never say "OAuth 2.0 defines `SCOPE_orders:read`."** The real OAuth scope name is `orders:read`; the `SCOPE_` prefix is **Spring's internal representation**, which can be configured differently or may not exist in other frameworks.
 
-## 6. Scope và role là hai phép quyết định độc lập
+## 6. Scope and Role Are Two Independent Decisions
 
 ### Role
 
-Role mô tả **chức năng/vai trò của principal trong ứng dụng hoặc tổ chức**: `ADMIN`, `SUPPORT`, `CUSTOMER`. Nhiều hệ thống gán role bằng **user directory, IAM, database role assignment**, đôi khi đưa role vào token đã ký.
+A role describes a **principal's function/role inside an application or organization**: `ADMIN`, `SUPPORT`, `CUSTOMER`. Many systems assign roles via **user directories, IAM, or database role assignments**, sometimes embedding roles into signed tokens.
 
 ### Scope
 
-Scope mô tả **quyền hạn mà token/client được cấp** theo OAuth grant/resource policy: `orders:read`, `orders:write`, `profile`. Scope thường được sử dụng để giới hạn **delegation và API action**.
+A scope describes **permissions granted to a token/client** under OAuth grants/resource policies: `orders:read`, `orders:write`, `profile`. Scopes are typically used to constrain **delegation and API actions**.
 
-| Thuộc tính | Role | OAuth scope |
+| Property | Role | OAuth Scope |
 |---|---|---|
-| Chủ thể chính | User/service principal trong ứng dụng/tổ chức | Client/access-token grant, resource/API |
-| Nguồn phổ biến | IAM/DB/IdP app roles | Authorization Server + grant/consent/policy |
-| Giá trị mẫu | `ADMIN`, `SUPPORT` | `orders:read`, `orders:write` |
-| Spring authority mẫu | `ROLE_ADMIN` | `SCOPE_orders:read` |
-| Check điển hình | `hasRole("ADMIN")` | `hasAuthority("SCOPE_orders:read")` |
-| Tự suy ra quyền trên object? | **Không** | **Không** |
-| Tự chứng minh token đúng issuer/aud? | **Không** | **Không** |
-| Có thể thay đổi/revoke? | Có, theo IAM/app state | Có, theo grant/token lifecycle và AS policy |
-| Có bắt buộc có trên mọi OAuth AT? | **Không** | **Không phải mọi grant/profile đều bắt buộc có cùng claim** |
+| Primary subject | User/service principal in app/organization | Client/access-token grant, resource/API |
+| Common source | IAM/DB/IdP app roles | Authorization Server + grant/consent/policy |
+| Sample values | `ADMIN`, `SUPPORT` | `orders:read`, `orders:write` |
+| Sample Spring authority | `ROLE_ADMIN` | `SCOPE_orders:read` |
+| Typical check | `hasRole("ADMIN")` | `hasAuthority("SCOPE_orders:read")` |
+| Automatically implies object permissions? | **No** | **No** |
+| Automatically proves right token issuer/aud? | **No** | **No** |
+| Can change/be revoked? | Yes, per IAM/app state | Yes, per grant/token lifecycle and AS policy |
+| Mandatory on every OAuth AT? | **No** | **Not every grant/profile mandates the same claim** |
 
-**Scope và role không có quan hệ 1–1 bắt buộc.** Một role có thể cần nhiều scope khi gọi API; một scope có thể được cấp cho nhiều loại client/role khác nhau. User **ADMIN** không tự động sở hữu token `orders:write`; token `orders:write` không tự động biến user thành ADMIN.
+**Scopes and roles do not have a mandatory 1-to-1 relationship.** One role may require multiple scopes when calling an API; one scope may be granted to multiple client types/roles. An **ADMIN** user does not automatically hold a token with `orders:write`; an `orders:write` token does not automatically make the user an ADMIN.
 
-### Áp dụng “AND”, không “OR” khi rủi ro cao
+### Apply "AND", Not "OR", When Risk Is High
 
-Ví dụ endpoint duyệt hoàn tiền:
+Example refund-approval endpoint:
 
 ~~~text
 Required:
@@ -234,11 +234,11 @@ Required:
     AND transaction belongs to allowed tenant
 ~~~
 
-Nếu code dùng `hasRole("FINANCE_APPROVER") OR hasAuthority("SCOPE_refunds:approve")`, một caller **chỉ có một trong hai** có thể vượt chính sách. Khi nghiệp vụ yêu cầu cả delegated scope **và** quyền nội bộ, dùng **AND** và thêm object-level checks.
+If code uses `hasRole("FINANCE_APPROVER") OR hasAuthority("SCOPE_refunds:approve")`, a caller **holding only one of the two** can bypass policy. When business rules require both delegated scope **and** internal privileges, use **AND** and add object-level checks.
 
-## 7. Một JWT hợp lệ chưa chắc là token cho API đang gọi
+## 7. A Valid JWT Is Not Necessarily Intended for the API Being Called
 
-Ví dụ Billing token có role `ADMIN`:
+Example Billing token with role `ADMIN`:
 
 ~~~json
 {
@@ -252,37 +252,37 @@ Ví dụ Billing token có role `ADMIN`:
 }
 ~~~
 
-Nếu **Orders API** chỉ đọc `app_roles` rồi map `ADMIN → ROLE_ADMIN`, token này có thể bị dùng sai tài nguyên. **Đúng vai trò không thay `aud`.**
+If **Orders API** merely reads `app_roles` and maps `ADMIN → ROLE_ADMIN`, this token could be misused against the wrong resource. **Right role does not replace `aud`.**
 
-RS phải xác minh **chữ ký và `iss` từ AS tin cậy, `aud` đúng Orders, token purpose/`typ` đúng access token, `exp`/`nbf`, sender proof nếu có** trước khi chuyển claims thành authorities.
+The RS must verify **signature and `iss` from a trusted AS, exact `aud` for Orders, token purpose/`typ` matching access token, `exp`/`nbf`, and sender proof if any** before turning claims into authorities.
 
-**Một token JWT self-contained có thể mang roles còn hiệu lực theo claims nhưng DB đã thay đổi quyền**. Phải có chiến lược TTL ngắn, introspection/denylist/epoch hoặc DB authorization theo độ nhạy cảm; **không bảo đảm role change tức thì chỉ nhờ Spring đọc JWT**.
+**A self-contained JWT may carry still-valid role claims after the DB has changed permissions.** Have a strategy using short TTLs, introspection/denylists/epochs, or DB authorization depending on sensitivity; **never expect instant role revocation merely because Spring reads JWTs**.
 
-## 8. Phân biệt user authentication, client credentials và OIDC ID token
+## 8. Distinguishing User Authentication, Client Credentials, and OIDC ID Tokens
 
-Không phải mọi access token đại diện một user đăng nhập:
+Not every access token represents a logged-in user:
 
-| Token/use case | Principal thường là ai? | Authorities nên xuất phát từ đâu? |
+| Token / Use Case | Who Is Typically the Principal? | Where Should Authorities Come From? |
 |---|---|---|
-| **Authorization Code + PKCE cho user** | User, thông qua OAuth client | Scope được cấp; app role/user permission nếu được AS/RS xác minh |
-| **`client_credentials`** | Client/service workload | Client-granted scopes/workload permissions, không tự gán user role |
-| **OIDC ID token** | Bằng chứng authentication user đối với **Relying Party** | Dùng theo OIDC validation tại RP, **không** dùng làm OAuth API bearer token |
-| **Refresh token** | Credential tại **AS/token endpoint** | Không dùng làm resource-server `Authentication` |
-| **Opaque access token** | Theo introspection result/context | Validated scopes, token type, audience, AS–RS contract |
-| **JWT access token** | Theo AS-issued profile | Claims đã được verifier kiểm chứng và được mapping theo contract |
+| **Authorization Code + PKCE for user** | User, via OAuth client | Granted scopes; app roles/user permissions if verified by AS/RS |
+| **`client_credentials`** | Client/service workload | Client-granted scopes/workload permissions; never assign user roles automatically |
+| **OIDC ID token** | Proof of user authentication for the **Relying Party** | Used per OIDC validation at RP; **never** used as an OAuth API bearer token |
+| **Refresh token** | Credential at the **AS/token endpoint** | Never used as a resource-server `Authentication` |
+| **Opaque access token** | Per introspection result/context | Validated scopes, token type, audience, AS–RS contract |
+| **JWT access token** | Per AS-issued profile | Claims validated by verifier and mapped per contract |
 
-Ví dụ một service gọi `POST /orders/123/dispatch` bằng `client_credentials` và `scope=orders:dispatch`. Nó có thể được cấp quyền theo **service identity**, không cần và **không nên tự nhận `ROLE_ADMIN` của người dùng**.
+For example, a service calls `POST /orders/123/dispatch` using `client_credentials` and `scope=orders:dispatch`. It may be authorized under a **service identity**, without needing and **without ever auto-receiving a user's `ROLE_ADMIN`**.
 
-**`client_id` không đồng nghĩa `sub` của người dùng**, và `sub` không chứng minh một authority hợp lệ nếu token sai audience. Tại RP dùng OIDC, ID token `aud=client_id` không thể dùng thay Orders API access token.
+**`client_id` does not equal a user's `sub`**, and `sub` does not prove a valid authority if the token has the wrong audience. At an OIDC RP, an ID token with `aud=client_id` cannot substitute for an Orders API access token.
 
-## 9. Authentication trong Spring Security được xây dựng thế nào?
+## 9. How Is `Authentication` Built in Spring Security?
 
-Một `Authentication` object trong `SecurityContext` có thể mang:
+An `Authentication` object in `SecurityContext` can hold:
 
-- **Principal**: `Jwt`, `UserDetails`, OIDC user hoặc loại principal do ứng dụng định nghĩa.
-- **Credentials**: thông tin xác thực tùy cơ chế; tránh lưu/lộ bí mật trong logs.
-- **Authorities**: `Collection<? extends GrantedAuthority>`, là kết quả được provider/converter xây từ **nguồn đáng tin**.
-- **Authenticated state**: kết quả của authentication pipeline, không phải quyền trên mọi API.
+- **Principal**: `Jwt`, `UserDetails`, OIDC user, or an application-defined principal type.
+- **Credentials**: authentication credential depending on mechanism; avoid storing/exposing secrets in logs.
+- **Authorities**: `Collection<? extends GrantedAuthority>`, built by the provider/converter from a **trusted source**.
+- **Authenticated state**: result of the authentication pipeline, not universal permission across every API.
 
 ~~~mermaid
 sequenceDiagram
@@ -297,29 +297,29 @@ sequenceDiagram
     Client->>Filter: Authorization: Bearer <ACCESS_TOKEN>
     Filter->>Provider: Authentication request
     Provider->>Decoder: Decode + verify JWS/issuer/audience/time
-    Decoder-->>Provider: Validated Jwt hoặc error
+    Decoder-->>Provider: Validated Jwt or error
     Provider->>Conv: Convert validated Jwt
     Conv-->>Provider: JwtAuthenticationToken + GrantedAuthorities
-    Provider-->>Filter: Authenticated principal hoặc failure
+    Provider-->>Filter: Authenticated principal or failure
     Filter->>Policy: SecurityContext Authentication
     Policy->>Policy: hasAuthority / hasRole / object ACL
 ~~~
 
-Với opaque token, thay decoder bằng authenticated **token introspection**/adapter, nhưng **ý tưởng tách token validation và authority mapping** vẫn giữ nguyên.
+With opaque tokens, replace the decoder with authenticated **token introspection**/adapters, while **keeping the principle of separating token validation from authority mapping intact**.
 
-**Không để controller tự parse JWT bằng Base64url, đọc claim `roles` rồi tự gán `SecurityContextHolder`**. Nếu bypass validator, user có thể tự sửa payload hoặc đưa token sai issuer/audience.
+**Never let a controller manually Base64url-parse a JWT, read a `roles` claim, and populate `SecurityContextHolder`.** Bypassing validators lets users tamper with payloads or supply wrong-issuer/wrong-audience tokens.
 
-## 10. Default JwtGrantedAuthoritiesConverter có những giới hạn gì?
+## 10. What Are the Limits of Default `JwtGrantedAuthoritiesConverter`?
 
-`JwtGrantedAuthoritiesConverter` là converter dành cho **scope-like claims** của JWT đã xác minh. Một default configuration **không tự hiểu**:
+`JwtGrantedAuthoritiesConverter` is a converter for **scope-like claims** of a verified JWT. A default configuration **does not automatically understand**:
 
-- App role claim tên `app_roles`, `roles` hoặc `groups`.
-- Provider-specific nested claim như `realm_access.roles` hay `resource_access.<client>.roles`.
-- Tenant-local role, RBAC hierarchy hoặc object ACL trong database.
-- User đã bị khóa/revoke sau khi JWT được ký nếu RS không tra trạng thái mới.
-- Những scopes dành riêng cho Resource Server khác.
+- App role claims named `app_roles`, `roles`, or `groups`.
+- Provider-specific nested claims such as `realm_access.roles` or `resource_access.<client>.roles`.
+- Tenant-local roles, RBAC hierarchies, or database object ACLs.
+- Users locked/revoked after the JWT was signed if the RS does not look up fresh state.
+- Scopes intended strictly for another Resource Server.
 
-Ví dụ converter mặc định:
+Default converter example:
 
 ~~~java
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
@@ -334,13 +334,13 @@ public class ScopeConverterDemo {
 }
 ~~~
 
-`setAuthorityPrefix("SCOPE_")` ở ví dụ này **nhắc rõ convention mặc định**, không buộc AS đổi claim `scope` thành chuỗi có sẵn prefix. **Không** gọi `setAuthorityPrefix("ROLE_")` cho scope chỉ để biến mọi OAuth scope thành role: điều đó có thể làm một client có scope `admin` vô tình sở hữu `ROLE_admin` và tạo privilege escalation khi developer dùng `hasRole`.
+`setAuthorityPrefix("SCOPE_")` in this example **highlights the default convention explicitly**; it does not force the AS to pre-prefix the `scope` claim. **Never** call `setAuthorityPrefix("ROLE_")` on scopes just to turn every OAuth scope into a role: that can accidentally grant a client holding scope `admin` the `ROLE_admin` authority, causing privilege escalation wherever developers use `hasRole`.
 
-Nếu AS phát claim đặc thù, hãy thiết kế **converter riêng với allowlist rõ** và **đúng token profile**.
+If an AS emits proprietary claims, design a **dedicated converter with an explicit allowlist** and **matching token profile**.
 
-## 11. Spring Security 6: JWT Resource Server với scope check
+## 11. Spring Security 6: JWT Resource Server with Scope Checks
 
-Ví dụ cấu hình **Bearer-only API**. Các route `/api/orders/**` yêu cầu scope; route admin đòi cả role và scope theo chính sách.
+Example configuration for a **Bearer-only API**. Routes `/api/orders/**` require scopes; admin routes require both role and scope per policy.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -365,13 +365,13 @@ public class OrdersApiSecurity {
             throws Exception {
         http
             .securityMatcher("/api/**")
-            // Chỉ an toàn khi chain này tuyệt đối không xác thực
-            // bằng browser session cookie; cần chain khác cho web UI.
+            // Safe only when this chain strictly never authenticates
+            // via browser session cookies; use a separate chain for web UI.
             .csrf(csrf -> csrf.disable())
             .cors(withDefaults())
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.OPTIONS, "/api/**")
-                    .permitAll() // CORS allowlist vẫn phải cấu hình.
+                    .permitAll() // CORS allowlist must still be configured.
                 .requestMatchers(HttpMethod.GET, "/api/orders/**")
                     .hasAuthority("SCOPE_orders:read")
                 .requestMatchers(HttpMethod.POST, "/api/orders/**")
@@ -402,20 +402,20 @@ public class OrdersApiSecurity {
 }
 ~~~
 
-**Ví dụ cho thấy cách thêm điều kiện AND**, không phải khuyến khích viết custom lambda dài trong production. Với policy đơn giản, có thể dùng method security `@PreAuthorize("hasRole('ADMIN') and hasAuthority('SCOPE_admin:manage')")` hoặc custom `AuthorizationManager` được kiểm thử riêng.
+**The example shows how to combine an AND condition**, not an endorsement of writing long custom lambdas in production. For simpler policies, use method security `@PreAuthorize("hasRole('ADMIN') and hasAuthority('SCOPE_admin:manage')")` or a separately tested custom `AuthorizationManager`.
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-1. `HttpSecurity` chain này chỉ phù hợp **API nhận Bearer token**, không cho cookie session làm phương thức auth. **Không tắt CSRF** ở mixed-mode web app chỉ vì có OAuth.
-2. CORS `OPTIONS permitAll` **không có nghĩa cho phép mọi origin**; CORS config vẫn phải dùng allowlist.
-3. Phải cấu hình **issuer/audience/key/type validation**, không chỉ mapping authority.
-4. Nếu roles từ token chưa được converter map, `ROLE_ADMIN` sẽ **không tồn tại**, khiến admin route trả 403. Đó là lỗi cấu hình cần sửa ở **trusted mapping**, không phải lý do xóa role check.
-5. Với Spring Security 6 API/phiên bản khác, cách viết AuthorizationManager có thể thay đổi; test compile và behavior trong ứng dụng thực.
-6. Những endpoint ngoài `/api/**` cần **security filter chain riêng** có thứ tự và deny-by-default; không coi example này đã khóa toàn bộ ứng dụng.
+1. This `HttpSecurity` chain suits only **Bearer-token APIs** that do not use cookie sessions as authentication. **Never disable CSRF** in mixed-mode web apps merely because OAuth is present.
+2. CORS `OPTIONS permitAll` **does not mean allowing every origin**; CORS configuration must still enforce an allowlist.
+3. Always configure **issuer/audience/key/type validation**, not just authority mapping.
+4. If token roles are not mapped by a converter, `ROLE_ADMIN` **will not exist**, making admin routes return 403. That is a configuration bug to fix in **trusted mapping**, not a reason to delete role checks.
+5. Across other Spring Security 6 APIs/versions, `AuthorizationManager` syntax may differ; test compilation and runtime behavior in your real app.
+6. Endpoints outside `/api/**` need **dedicated security filter chains** with proper ordering and deny-by-default; do not assume this example locks down the entire application.
 
-## 12. Spring Security 6: map scope và app role từ JWT
+## 12. Spring Security 6: Mapping Scopes and App Roles from JWT
 
-Giả sử AS tin cậy phát:
+Suppose a trusted AS issues:
 
 ~~~json
 {
@@ -429,7 +429,7 @@ Giả sử AS tin cậy phát:
 }
 ~~~
 
-**`app_roles` là claim riêng do AS/RS thống nhất**, không phải claim chuẩn bắt buộc của OAuth hay RFC 9068. Code dưới đây chỉ map **allowlisted roles** và **validated JWT**; không tạo role từ một claim tên tùy ý do client gửi.
+**`app_roles` is a proprietary claim agreed between AS/RS**, not a standard mandatory claim of OAuth or RFC 9068. The code below maps only **allowlisted roles** from a **validated JWT**; never generate roles from arbitrary client-sent claims.
 
 ~~~java
 import java.util.ArrayList;
@@ -481,9 +481,9 @@ public class JwtAuthoritiesMapping {
                             }
                         }
                     }
-                    // Missing, malformed hoặc unknown roles:
-                    // không tự nâng quyền. Theo AS contract, có thể
-                    // chủ động reject token ở validator riêng.
+                    // Missing, malformed, or unknown roles:
+                    // never escalate privileges. Per AS contract, you can
+                    // proactively reject the token in a separate validator.
 
                     return new ArrayList<>(result);
                 };
@@ -496,22 +496,22 @@ public class JwtAuthoritiesMapping {
 }
 ~~~
 
-**Những ràng buộc bảo mật:**
+**Security constraints:**
 
-- `JwtAuthenticationConverter` chỉ nhận Jwt từ provider đã **verify chữ ký và profile**, nhưng converter không tự bắt buộc `aud`/`iss`: phải cấu hình decoder validator riêng.
-- Chỉ role trong **allowlist** được thêm; giá trị `"ROLE_ADMIN"` đến từ claim không trở thành `"ROLE_ROLE_ADMIN"` vì không có trong allowlist.
-- Nếu claim `app_roles` sai schema, code **không cấp role** (fail privilege-closed). Tùy AS–RS contract, nên **reject token** ở validator thay vì chỉ bỏ roles để dễ phát hiện data quality/security incident.
-- Scope mapping phải nhất quán với `scope`/`scp` của AS. `JwtGrantedAuthoritiesConverter` theo default không tự kiểm tra scope có đúng resource mapping không; AS phải cấp và RS phải validate audience.
-- Code **không ràng buộc user role vào tenant**; một role `ADMIN` trong tenant A **không được mặc định có quyền tenant B**.
-- Không đọc role từ `X-Role`, `role` request parameter, query string, unsigned JWT hoặc cấu hình client tự khai.
+- `JwtAuthenticationConverter` receives `Jwt` only from a provider that already **verified signature and profile**, yet the converter does not enforce `aud`/`iss` itself: configure decoder validators separately.
+- Only **allowlisted** roles are added; a `"ROLE_ADMIN"` value inside the claim will not become `"ROLE_ROLE_ADMIN"` because it is absent from the allowlist.
+- If `app_roles` violates schema, the code **grants no roles** (fail privilege-closed). Depending on the AS–RS contract, **reject the token** in a validator rather than silently dropping roles so data quality/security incidents are surfaced.
+- Scope mapping must align with the AS's `scope`/`scp`. `JwtGrantedAuthoritiesConverter` does not check whether a scope belongs to the right resource; the AS must issue appropriately and the RS must validate audience.
+- The code **does not bind user roles to tenants**; an `ADMIN` role in tenant A **must never implicitly hold rights in tenant B**.
+- Never read roles from `X-Role`, `role` request parameters, query strings, unsigned JWTs, or client-asserted config.
 
-### Kết nối converter vào JWT DSL
+### Wiring the Converter into the JWT DSL
 
-Ở **ví dụ SecurityFilterChain mục 11**, phương thức `ordersApiChain` nhận bean `JwtAuthenticationConverter` và truyền vào `jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter))`. Bean này được tạo tại `JwtAuthoritiesMapping` mục 12, nên pipeline giữ **scope converter mặc định** đồng thời thêm những **app roles được allowlist**. Nếu project dùng cách cấu hình khác, phải đảm bảo converter được nối vào **đúng filter chain**. **Kiểm tra authorities trong integration test**, không debug bằng cách bật log raw JWT.
+In the **Section 11 `SecurityFilterChain` example**, `ordersApiChain` accepts the `JwtAuthenticationConverter` bean and passes it into `jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter))`. That bean is produced by `JwtAuthoritiesMapping` in Section 12, so the pipeline retains the **default scope converter** while adding **allowlisted app roles**. If a project uses another configuration layout, ensure the converter is wired into the **right filter chain**. **Verify authorities in integration tests**, not by turning on raw JWT logging.
 
-## 13. Spring `JwtDecoder`: issuer/audience phải đúng trước khi có role
+## 13. Spring `JwtDecoder`: Issuer/Audience Must Match Before Roles Exist
 
-Một JWT có `app_roles=["ADMIN"]` nhưng sai audience không thể được nhận ở Orders API. Ví dụ decoder cấu hình issuer và audience:
+A JWT with `app_roles=["ADMIN"]` yet the wrong audience must never be accepted at Orders API. Example decoder configuring issuer and audience:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -559,13 +559,13 @@ public class OrdersJwtDecoderConfig {
 }
 ~~~
 
-**Đây là ví dụ Spring Security 6**, không phải profile enforcement hoàn chỉnh. Nếu dùng **RFC 9068**, còn phải kiểm tra JOSE `typ` là access-token profile cho phép (ví dụ `at+jwt`), allowed `alg`, mandatory claims và profile contract; chống ID token confusion. `withIssuerLocation` sử dụng metadata từ **issuer cấu hình tin cậy**, không lấy URL từ input không tin cậy.
+**This is a Spring Security 6 example**, not complete profile enforcement. If using **RFC 9068**, also enforce JOSE `typ` matching the allowed access-token profile (e.g., `at+jwt`), allowed `alg`, mandatory claims, and profile contract to prevent ID token confusion. `withIssuerLocation` loads metadata from a **trusted configured issuer**, never a URL taken from untrusted input.
 
-**Không** bỏ `JwtValidators.createDefaultWithIssuer` khi thêm audience validator, vì mất checks cho issuer/time theo framework. **Không** đưa issuer tùy ý từ claim token vào lookup URL/JWKS và bỏ validation khi network fail.
+**Never** drop `JwtValidators.createDefaultWithIssuer` when adding an audience validator, or you lose framework issuer/time checks. **Never** plug arbitrary issuers from token claims into JWKS URL lookups or bypass validation on network failure.
 
-## 14. `@PreAuthorize`: role và scope ở method security
+## 14. `@PreAuthorize`: Role and Scope in Method Security
 
-Bật method security:
+Enable method security:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -576,7 +576,7 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 public class MethodSecurityConfig {}
 ~~~
 
-Ví dụ service:
+Example service:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -589,8 +589,8 @@ public class RefundService {
         "hasAuthority('SCOPE_refunds:approve')"
     )
     public void approveRefund(String refundId) {
-        // CẦN kiểm tra tenant, owner và business policy
-        // dựa trên dữ liệu server trước khi commit.
+        // MUST verify tenant, owner, and business policy
+        // against server-side data before committing.
     }
 
     @PreAuthorize("hasAuthority('SCOPE_refunds:read')")
@@ -600,7 +600,7 @@ public class RefundService {
 }
 ~~~
 
-**Trường hợp đầu yêu cầu cả `ROLE_FINANCE_APPROVER` và `SCOPE_refunds:approve`.** Trường hợp thứ hai chỉ có scope gate; nó **không chứng minh** user được đọc refundId đó. Với object quyền nhạy cảm, thêm bean đáng tin:
+**The first case requires both `ROLE_FINANCE_APPROVER` and `SCOPE_refunds:approve`.** The second case has only a scope gate; it **does not prove** the user may read that `refundId`. For sensitive object permissions, add a trusted bean:
 
 ~~~java
 @PreAuthorize(
@@ -609,15 +609,15 @@ public class RefundService {
 )
 ~~~
 
-`@orderPermission` phải truy cập **database/tenant binding được xác thực** thay vì so user ID mà client truyền. Đây là phần của **authorization business logic**, không phải JWT signature check.
+`@orderPermission` must consult **verified database/tenant bindings** rather than comparing a client-passed user ID. That belongs to **authorization business logic**, not JWT signature checking.
 
-### Vì sao method security quan trọng?
+### Why Method Security Matters
 
-URL matching dễ bỏ qua những đường truy cập nội bộ, batch job, service method hoặc GraphQL resolver. Một service-level decision được thiết kế tốt giảm tình trạng endpoint A có ACL còn endpoint B gọi cùng service thì không. Nhưng chỉ thêm annotation mà **không bật `@EnableMethodSecurity`** sẽ khiến `@PreAuthorize` không có hiệu lực như mong đợi.
+URL matching easily misses internal call paths, batch jobs, service methods, or GraphQL resolvers. A well-designed service-level decision reduces cases where endpoint A enforces ACLs while endpoint B calls the same service unprotected. Yet adding annotations **without enabling `@EnableMethodSecurity`** leaves `@PreAuthorize` inactive.
 
-## 15. `UserDetails`/login truyền thống tạo ROLE_ như thế nào?
+## 15. How Does Traditional `UserDetails`/Login Create `ROLE_`?
 
-Không phải mọi Spring Security app đều là OAuth Resource Server. Với login **username/password + session**, roles có thể được tạo khi load user từ database hoặc `UserDetailsService`.
+Not every Spring Security app is an OAuth Resource Server. With **username/password + session** login, roles can be constructed when loading users from a database or `UserDetailsService`.
 
 ~~~java
 import org.springframework.security.core.userdetails.User;
@@ -626,7 +626,7 @@ import org.springframework.security.core.userdetails.UserDetails;
 public final class UserDetailsRoleDemo {
     public static UserDetails demo() {
         return User.withUsername("demo-user")
-            // Chỉ DEMO; không dùng noop/plaintext password ở production.
+            // DEMO ONLY; never use noop/plaintext passwords in production.
             .password("{noop}demo-only-password")
             .roles("ADMIN", "USER")
             .build();
@@ -636,9 +636,9 @@ public final class UserDetailsRoleDemo {
 }
 ~~~
 
-`roles("ADMIN", "USER")` trong builder này tạo authorities theo convention **`ROLE_ADMIN` và `ROLE_USER`**. Đừng truyền `roles("ROLE_ADMIN")` rồi nghĩ kết quả tốt hơn; nhiều builder tự thêm prefix và có validation chống truyền sẵn prefix.
+`roles("ADMIN", "USER")` on this builder generates authorities following the **`ROLE_ADMIN` and `ROLE_USER`** convention. Do not pass `roles("ROLE_ADMIN")` thinking it is safer; many builders auto-prepend the prefix and validate against pre-prefixed inputs.
 
-Nếu bạn muốn chỉ định chuỗi đúng:
+If you want to specify the exact strings:
 
 ~~~java
 User.withUsername("demo-user")
@@ -647,28 +647,28 @@ User.withUsername("demo-user")
     .build();
 ~~~
 
-**`authorities(...)` cấp chính xác authority string**, còn `roles(...)` mang ý nghĩa role prefix. Với hệ thống dùng database, hãy **load role từ server-controlled assignments**, không chấp nhận danh sách role do user truyền trong login form. Khi dùng production, bắt buộc password encoder an toàn, không dùng `{noop}`.
+**`authorities(...)` assigns the exact authority strings**, whereas `roles(...)` implies the role prefix. In database-backed systems, **load roles from server-controlled assignments**, never accepting a role list submitted in a login form. In production, require a secure password encoder—never `{noop}`.
 
-### UserDetails roles không tự xuất hiện trong JWT
+### `UserDetails` Roles Do Not Automatically Appear in JWTs
 
-Nếu một user đăng nhập bằng `UserDetailsService` ở một ứng dụng, điều đó **không khiến mọi Spring Resource Server đọc Bearer JWT tự có `ROLE_ADMIN`**. Các hệ thống có thể có **hai authentication providers và hai authority-mapping pipelines** hoàn toàn khác nhau. Hãy test chúng riêng theo route, token type và user state.
+A user logging in via `UserDetailsService` in one app **does not cause every Spring Resource Server reading a Bearer JWT to automatically receive `ROLE_ADMIN`**. Systems may have **two completely separate authentication providers and authority-mapping pipelines**. Test them independently per route, token type, and user state.
 
-## 16. Chỉ dùng `@Secured`, `@RolesAllowed` khi hiểu prefix
+## 16. Use `@Secured` and `@RolesAllowed` Only When You Understand Prefixes
 
-Spring Security hỗ trợ nhiều kiểu method authorization:
+Spring Security supports several styles of method authorization:
 
-- `@PreAuthorize("hasRole('ADMIN')")`: Spring expression, có thể kết hợp scope và object permission.
-- `@Secured("ROLE_ADMIN")`: khi tính năng được bật, dùng authority string theo cơ chế annotation tương ứng.
-- `@RolesAllowed("ADMIN")` theo JSR-250/Jakarta: ngữ nghĩa role/prefix phụ thuộc cấu hình và support của Spring Security.
-- Java DSL `.hasRole("ADMIN")` và `.hasAuthority("ROLE_ADMIN")`: theo các nguyên tắc đã phân biệt.
+- `@PreAuthorize("hasRole('ADMIN')")`: Spring expression, able to combine scopes and object permissions.
+- `@Secured("ROLE_ADMIN")`: when enabled, checks the authority string under that annotation mechanism.
+- `@RolesAllowed("ADMIN")` from JSR-250/Jakarta: role/prefix semantics depend on Spring Security support and configuration.
+- Java DSL `.hasRole("ADMIN")` and `.hasAuthority("ROLE_ADMIN")`: follows the rules already distinguished.
 
-**Không chuyển đổi máy móc annotation** mà không kiểm thử. Đặc biệt, `@EnableMethodSecurity` mặc định bật một số kiểu annotation như `@PreAuthorize`, còn `@Secured`/JSR-250 có **các tùy chọn enable riêng** theo Spring version. Không được giả định thêm annotation vào code luôn làm security engine áp dụng nó.
+**Never convert annotations mechanically without testing.** In particular, `@EnableMethodSecurity` enables annotations like `@PreAuthorize` by default, while `@Secured`/JSR-250 have **separate enable flags** depending on Spring version. Never assume placing an annotation in code guarantees the security engine enforces it.
 
-**Khuyến nghị cho bài tập:** chọn một convention rõ (ví dụ `@PreAuthorize` + `hasAuthority`/`hasRole`) thay vì trộn nhiều kiểu mà không document evaluator và role prefix.
+**Practical recommendation:** pick one clear convention (e.g., `@PreAuthorize` + `hasAuthority`/`hasRole`) instead of mixing multiple styles without documenting evaluators and role prefixes.
 
-## 17. Role hierarchy không tự cho OAuth scopes
+## 17. Role Hierarchies Do Not Automatically Grant OAuth Scopes
 
-Một số ứng dụng có hierarchy:
+Some applications define a hierarchy:
 
 ~~~text
 ROLE_ADMIN
@@ -676,9 +676,9 @@ ROLE_ADMIN
         > ROLE_USER
 ~~~
 
-Nếu policy có cấu hình `RoleHierarchy` tương ứng, authority `ROLE_ADMIN` có thể được diễn giải là có role hiệu lực `ROLE_MANAGER` và `ROLE_USER` ở những authorization managers/expressions dùng hierarchy.
+If policy configures a matching `RoleHierarchy`, `ROLE_ADMIN` may be interpreted as holding effective roles `ROLE_MANAGER` and `ROLE_USER` in authorization managers/expressions that support hierarchies.
 
-**Nhưng**:
+**However**:
 
 ~~~text
 ROLE_ADMIN != SCOPE_orders:read
@@ -686,38 +686,38 @@ ROLE_MANAGER != SCOPE_orders:write
 ROLE_USER != SCOPE_profile
 ~~~
 
-Role hierarchy là **quy tắc nội bộ của role resolution**, không phải cơ chế AS tự cấp scope mới. Đừng tự đặt rule “admin có toàn bộ scopes” nếu OAuth grant và Resource Server audience không cho phép.
+A role hierarchy is an **internal role-resolution rule**, not a mechanism for the AS to mint new scopes. Never write a rule saying "admin has all scopes" when the OAuth grant and Resource Server audience do not permit it.
 
-### Khi nào hierarchy có ích?
+### When Are Hierarchies Useful?
 
-- Định nghĩa cấp bậc chức năng nội bộ ổn định (`ADMIN > SUPPORT > VIEWER`).
-- Giảm lặp policy, ví dụ API quản trị cho phép role Admin kế thừa một số quyền đọc.
-- Chuẩn hóa role checks tại web/backend có một role model chung.
+- Defining stable internal functional tiers (`ADMIN > SUPPORT > VIEWER`).
+- Reducing policy repetition, e.g., admin APIs letting Admin inherit certain read permissions.
+- Standardizing role checks across web/backend layers sharing a single role model.
 
-### Khi nào nên tránh?
+### When Should They Be Avoided?
 
-- Multi-tenant: Admin tenant A **không** nên tự kế thừa quyền trong tenant B.
-- Delegated OAuth: một user có role Admin nhưng token được cấp **read-only**; scope phải vẫn chặn write.
-- Role tạm thời/điều kiện theo resource: hierarchy toàn cục có thể làm mất điều kiện thời gian hoặc object.
-- Admin từ **client_credentials** không đồng nghĩa admin user.
+- Multi-tenant: a tenant A Admin **must not** automatically inherit privileges in tenant B.
+- Delegated OAuth: an Admin user whose token was granted **read-only**; scopes must still block writes.
+- Temporary/resource-conditional roles: a global hierarchy can erase time or object constraints.
+- Admin from **`client_credentials`** is not equivalent to an admin human user.
 
-## 18. Mapping roles từ JWT: nơi dễ xảy ra privilege escalation
+## 18. Mapping Roles from JWT: Where Privilege Escalation Easily Happens
 
-Một converter không an toàn:
+An unsafe converter:
 
 ~~~java
-// CHỐNG CHỈ ĐỊNH: role lấy từ request do client tự đặt.
+// CONTRAINDICATED: role taken from a client-set request header.
 String role = request.getHeader("X-Role");
 authentication = authenticatedWith(
     new SimpleGrantedAuthority("ROLE_" + role)
 );
 ~~~
 
-Một converter rủi ro khác:
+Another risky converter:
 
 ~~~java
-// CHỐNG CHỈ ĐỊNH: không có allowlist và không ràng buộc
-// role từ claim với issuer/audience/tenant/application.
+// CONTRAINDICATED: no allowlist and no binding of
+// claim roles to issuer/audience/tenant/application.
 for (String role : tokenRoles) {
     authorities.add(
         new SimpleGrantedAuthority("ROLE_" + role)
@@ -725,28 +725,28 @@ for (String role : tokenRoles) {
 }
 ~~~
 
-Dù JWT đã ký, claim roles có thể:
+Even in a signed JWT, a `roles` claim may:
 
-- Thuộc **resource khác** (Billing Admin không phải Orders Admin).
-- Thuộc **tenant khác**.
-- Là **realm-wide role** chứ không phải application role.
-- Được phát cho **client_credentials** và không đại diện user.
-- Đã **stale** sau khi admin revoke role.
-- Có schema lạ và bị converter hiểu nhầm (string vs array, nested map).
-- Bị map thành role quá quyền do tự động bỏ/thêm prefix mà không kiểm soát.
+- Belong to **another resource** (Billing Admin is not Orders Admin).
+- Belong to **another tenant**.
+- Be a **realm-wide role** rather than an application role.
+- Be issued for **`client_credentials`** and not represent a user.
+- Be **stale** after an admin revoked the role.
+- Have an unexpected schema misinterpreted by the converter (string vs. array, nested map).
+- Map to overprivileged roles via uncontrolled prefix stripping/adding.
 
-### Contract role mapping an toàn
+### Safe Role Mapping Contract
 
-1. **Chỉ dùng JWT access token đã verified** đúng issuer/audience/type/expiry.
-2. Chọn **claim cụ thể** gắn resource/tenant (`app_roles` hoặc cấu trúc provider được AS bảo đảm).
-3. **Allowlist role names**, case-sensitivity, namespace, schema validation và policy version.
-4. Không suy từ token scope thành role nếu không có một quy tắc explicit, được threat-model.
-5. Nếu role là dynamic/sensitive, lấy từ **server-controlled DB/IAM** hoặc kiểm tra auth epoch/entitlement version.
-6. Test admin cross-tenant, client credentials, stale role, role name injection và unknown claim values.
+1. **Use only verified JWT access tokens** matching issuer/audience/type/expiry.
+2. Select a **specific claim** bound to the resource/tenant (`app_roles` or an AS-guaranteed provider structure).
+3. **Allowlist role names**, case-sensitivity, namespace, schema validation, and policy version.
+4. Never infer roles from token scopes without an explicit, threat-modeled rule.
+5. When roles are dynamic/sensitive, fetch from a **server-controlled DB/IAM** or check auth epoch/entitlement version.
+6. Test cross-tenant admin, client credentials, stale roles, role-name injection, and unknown claim values.
 
-## 19. Provider-specific roles không phải một RFC bắt buộc
+## 19. Provider-Specific Roles Are Not a Mandatory RFC
 
-Ví dụ một IdP có thể phát JSON:
+For example, an IdP might emit JSON:
 
 ~~~json
 {
@@ -764,15 +764,15 @@ Ví dụ một IdP có thể phát JSON:
 }
 ~~~
 
-Đây là **cấu trúc provider-specific giả lập**, không phải mọi AS bắt buộc có `realm_access` hay `resource_access`. Nếu ứng dụng map `realm_access.roles` thành mọi `ROLE_...` trên Orders API, một role toàn realm có thể bị hiểu quá rộng. Nếu role thực sự dành **orders-api**, mapping nên dựa vào **resource-specific claim đã được AS chứng thực** và ranh giới tenant.
+This is an **illustrative provider-specific structure**, not a mandate that every AS include `realm_access` or `resource_access`. If an app maps `realm_access.roles` into all `ROLE_...` authorities on Orders API, a realm-wide role can be over-interpreted. If roles are truly meant for **orders-api**, mapping should rely on the **AS-attested resource-specific claim** and tenant boundaries.
 
-### Prefix từ provider có nên giữ nguyên?
+### Should Provider-Provided Prefixes Be Kept?
 
-Nếu AS gửi `"ROLE_ADMIN"`, còn converter lại gắn `"ROLE_"`, kết quả có thể thành `"ROLE_ROLE_ADMIN"` — không khớp `hasRole("ADMIN")`. Chọn **một convention** và kiểm tra dữ liệu bằng tests; không áp heuristic “nếu chuỗi chứa ADMIN thì cấp quyền”.
+If the AS sends `"ROLE_ADMIN"` and the converter also prepends `"ROLE_"`, the result can become `"ROLE_ROLE_ADMIN"` — failing `hasRole("ADMIN")`. Pick **one convention** and verify inputs with tests; never apply heuristics like "if the string contains ADMIN, grant access."
 
-### Scope provider có thể là array
+### Provider Scopes May Be an Array
 
-Một provider có thể gửi:
+A provider may send:
 
 ~~~json
 {
@@ -783,11 +783,11 @@ Một provider có thể gửi:
 }
 ~~~
 
-Nếu đó là contract đã chấp thuận, cấu hình converter dùng đúng claim, separator hoặc list representation. Không dùng `String.contains("orders:read")`, vì `orders:read:any` không phải `orders:read`.
+If that is the approved contract, configure the converter with the exact claim, separator, or list handling. Never use `String.contains("orders:read")`, because `orders:read:any` is not `orders:read`.
 
-## 20. Opaque token và introspection cũng có authority mapping
+## 20. Opaque Tokens and Introspection Also Perform Authority Mapping
 
-Với **opaque access token**, RS không tự parse JWT. Nó có thể dùng **RFC 7662 Token Introspection**:
+With **opaque access tokens**, the RS does not parse JWTs locally. It can use **RFC 7662 Token Introspection**:
 
 ~~~http
 POST /oauth2/introspect HTTP/1.1
@@ -798,7 +798,7 @@ Content-Type: application/x-www-form-urlencoded
 token=<OPAQUE_ACCESS_TOKEN>&token_type_hint=access_token
 ~~~
 
-Ví dụ AS trả:
+Example AS response:
 
 ~~~json
 {
@@ -812,75 +812,75 @@ Ví dụ AS trả:
 }
 ~~~
 
-Một Spring Security **opaque-token introspector/converter** có thể map `scope=orders:read` thành `SCOPE_orders:read`, nhưng cách mapping phụ thuộc Spring/provider profile.
+A Spring Security **opaque-token introspector/converter** can map `scope=orders:read` to `SCOPE_orders:read`, though exact mapping depends on the Spring/provider profile.
 
-**`active:true` không đủ để chấp nhận mọi quyền**:
+**`active:true` is not enough to accept arbitrary permissions**:
 
-- RS phải được phép introspect; AS phải trả metadata phù hợp **RS context**.
-- Cần ràng buộc đúng token **purpose**, issuer/audience/resource và expiry hoặc hợp đồng tương đương.
-- Không dùng `token_type_hint` như bằng chứng rằng credential thực sự là access token.
-- Role nội bộ chỉ được cấp nếu có claim và mapping **được tin cậy** theo RS/grant/tenant policy.
-- Nếu AS trả `active:false`, RS không tạo Authentication có quyền, thường **401 invalid_token** cho Bearer-protected API.
-- Nếu AS timeout/RS credentials sai, đây là **dependency error**, không phải user tự mất role; phải **fail closed** và phân loại vận hành.
+- The RS must be authorized to introspect; the AS must return metadata suited to the **RS context**.
+- Bind exact token **purpose**, issuer/audience/resource, and expiry or equivalent contract.
+- Never use `token_type_hint` as proof that the credential is actually an access token.
+- Internal roles should be granted only from **trusted** claims and mappings per RS/grant/tenant policy.
+- If the AS returns `active:false`, the RS creates no privileged Authentication, typically **401 invalid_token** on Bearer-protected APIs.
+- If the AS times out or RS credentials fail, that is a **dependency error**, not the user losing roles; **fail closed** and classify operationally.
 
-Opaque vs JWT là **hình thức biểu diễn**; hai loại vẫn cần **authority model rõ** và authorization nghiệp vụ sau token validation.
+Opaque vs. JWT is a **representation difference**; both still require a **clear authority model** and business authorization after token validation.
 
-## 21. 401 hay 403 khi role/scope không đúng?
+## 21. 401 or 403 When Role/Scope Is Wrong?
 
-| Trạng thái request | HTTP thường phù hợp | Lý do |
+| Request State | Typically Appropriate HTTP | Reason |
 |---|---:|---|
-| Không có Bearer token cho protected API | **401** | Thiếu credentials |
-| JWT signature/issuer/audience sai | **401** | Không có access credential hợp lệ cho RS |
-| JWT hết hạn hoặc opaque `active:false` | **401** | Credential invalid/inactive |
-| Token hợp lệ nhưng **không có `SCOPE_orders:write`** | **403** | Thiếu OAuth scope cần thiết |
-| Token hợp lệ có scope nhưng thiếu `ROLE_ADMIN` | **403** | Thiếu role/policy; không mặc định `insufficient_scope` |
-| Token đúng role/scope nhưng order thuộc tenant khác | **403 hoặc 404** | Object/tenant policy |
-| JWT đúng role nhưng AT audience Billing gửi Orders | **401** | Sai recipient token |
-| Introspection timeout, không có verdict | **503/5xx** theo policy | Dependency failure, **không** quy thành thiếu role |
-| CSRF token thiếu tại cookie-authenticated web endpoint | **403** thường gặp | CSRF policy, không phải OAuth `insufficient_scope` |
+| No Bearer token on a protected API | **401** | Missing credentials |
+| Wrong JWT signature/issuer/audience | **401** | No valid access credential for the RS |
+| Expired JWT or opaque `active:false` | **401** | Credential invalid/inactive |
+| Valid token yet **lacking `SCOPE_orders:write`** | **403** | Missing required OAuth scope |
+| Valid token with scope yet missing `ROLE_ADMIN` | **403** | Missing role/policy; do not default to `insufficient_scope` |
+| Token has right role/scope yet order belongs to another tenant | **403 or 404** | Object/tenant policy |
+| JWT has right role yet Billing-audience AT sent to Orders | **401** | Wrong recipient token |
+| Introspection timeout, no verdict | **503/5xx** per policy | Dependency failure; **do not** blame missing role |
+| Missing CSRF token on cookie-authenticated web endpoint | Common **403** | CSRF policy, not OAuth `insufficient_scope` |
 
-Với **OAuth 2.0 Bearer** theo RFC 6750:
+With **OAuth 2.0 Bearer** per RFC 6750:
 
-- **`401 + WWW-Authenticate: Bearer error="invalid_token"`** thường dùng cho access token invalid.
-- **`403 + WWW-Authenticate: Bearer error="insufficient_scope"`** thường dùng khi token hợp lệ nhưng **thiếu OAuth scope**, có thể có tham số `scope` khi phù hợp.
-- **403 vì role/object ACL** có thể trả generic Forbidden; **không tự gắn `insufficient_scope`** nếu thêm scope cũng không giải quyết được vấn đề.
+- **`401 + WWW-Authenticate: Bearer error="invalid_token"`** is typical for invalid access tokens.
+- **`403 + WWW-Authenticate: Bearer error="insufficient_scope"`** is typical when the token is valid yet **missing an OAuth scope**, optionally including the `scope` parameter when appropriate.
+- **403 due to role/object ACL** can return a generic Forbidden; **never attach `insufficient_scope` automatically** if adding scopes would not solve the denial.
 
-**Không map mọi `AccessDeniedException` thành 401** để frontend liên tục refresh token. Client cần phân biệt **reauthentication** với **xin quyền mới** và **từ chối vì object policy**.
+**Never map every `AccessDeniedException` to 401**, causing the frontend to loop refreshing tokens endlessly. Clients must distinguish **reauthentication** from **requesting new permissions** and **object-policy denials**.
 
-## 22. Vai trò runtime có thể stale vì JWT/AS cache
+## 22. Runtime Roles Can Become Stale Due to JWT/AS Caching
 
-Giả sử user `U42` có role `ADMIN` lúc AS cấp JWT access token:
+Suppose user `U42` holds role `ADMIN` when the AS issues a JWT access token:
 
 ~~~text
 10:00  AS issue JWT AT:
        aud=orders-api, app_roles=["ADMIN"], exp=10:15
 
-10:05  Security admin gỡ quyền ADMIN khỏi U42 ở IAM
-10:06  Orders RS verify JWT offline:
-       signature valid, exp future, role claim vẫn ADMIN
+10:05  Security admin revokes ADMIN role from U42 in IAM
+10:06  Orders RS verifies JWT offline:
+       signature valid, exp future, role claim still ADMIN
 
-Nếu không check trạng thái quyền mới:
-       ROLE_ADMIN có thể tiếp tục hiện diện đến exp
+Without fresh permission checks:
+       ROLE_ADMIN may remain present until exp
 ~~~
 
-**Spring Security không tự đồng bộ việc thu hồi role trong IAM khi đang dùng self-contained JWT offline.**
+**Spring Security does not automatically synchronize IAM role revocations when using offline self-contained JWTs.**
 
-Các lựa chọn:
+Options:
 
-| Cách | Điều đạt được | Trade-off |
+| Approach | What It Achieves | Trade-off |
 |---|---|---|
-| JWT TTL ngắn | Giới hạn thời gian role stale | Không tức thì; tăng refresh requests |
-| Opaque token introspection | AS có thể trả active/metadata theo grant hiện hành | AS dependency, cache TTL |
-| JWT + entitlement version/auth epoch | RS đối chiếu version của user/grant | Thêm state query/caching |
-| JWT + denylist/revocation event | Chặn JWT trước `exp` khi event đã tới RS | Event consistency/latency, cần retry |
-| Tra DB/IAM cho role nhạy cảm | Authorization gần real-time theo system of record | Độ trễ/availability và transactional consistency |
-| Admin step-up/reauthentication | Giảm rủi ro hành động quyền cao | UX và luồng auth bổ sung |
+| Short JWT TTL | Limits role staleness window | Not instantaneous; increases refresh requests |
+| Opaque token introspection | AS can return active/metadata per current grant | AS dependency, cache TTL |
+| JWT + entitlement version/auth epoch | RS compares user/grant version | Additional state queries/caching |
+| JWT + denylist/revocation events | Blocks JWT before `exp` once event reaches RS | Event consistency/latency, requires retries |
+| Query DB/IAM for sensitive roles | Near real-time authorization per system of record | Latency/availability and transactional consistency |
+| Admin step-up/reauthentication | Lowers risk on high-privilege actions | Extra UX and auth flows |
 
-**Role revocation và token revocation liên quan nhưng không đồng nghĩa**. Thu hồi **refresh-token family** chặn **cấp AT mới**, nhưng không bảo đảm mọi JWT AT đã cấp **ngay lập tức mất `ROLE_ADMIN`** nếu RS chỉ verify offline.
+**Role revocation and token revocation are related yet not identical.** Revoking a **refresh-token family** stops **minting new ATs**, yet does not ensure already-issued JWT ATs **immediately lose `ROLE_ADMIN`** if the RS only verifies offline.
 
-## 23. Multi-tenant: `ROLE_ADMIN` không tự là global admin
+## 23. Multi-Tenant: `ROLE_ADMIN` Is Not Automatically Global Admin
 
-Xét SaaS có hai tenant:
+Consider a SaaS with two tenants:
 
 ~~~text
 User U42:
@@ -894,22 +894,22 @@ AT for shop-A:
    app_roles = [ADMIN]
 ~~~
 
-Nếu Orders API dùng mỗi `hasRole("ADMIN")` và cho `/tenants/shop-B/orders`, token của shop-A có thể bị dùng để quản trị shop-B.
+If Orders API uses only `hasRole("ADMIN")` and permits `/tenants/shop-B/orders`, shop-A's token can be used to administer shop-B.
 
-### Chính sách đúng
+### Proper Policy
 
-1. AS/RS xác thực `iss`, `aud`, token type và thời gian.
-2. Xác định **trusted tenant context** theo grant/policy và request target.
-3. Map role **theo tenant**, không biến role tenant-local thành global `ROLE_ADMIN`.
-4. Kiểm tra `scope` cho hành động trong API.
-5. Query **user–tenant membership**, owner/ACL và object relationship từ nguồn tin cậy.
-6. Không nhận `X-Tenant-Role` hoặc `tenant_id` từ body là bằng chứng quyền.
+1. AS/RS verify `iss`, `aud`, token type, and timestamps.
+2. Establish **trusted tenant context** per grant/policy and request target.
+3. Map roles **per tenant**, never turning tenant-local roles into global `ROLE_ADMIN`.
+4. Check `scope` for the API action.
+5. Query **user–tenant membership**, owner/ACL, and object relationships from a trusted source.
+6. Never accept `X-Tenant-Role` or `tenant_id` in the body as proof of permission.
 
-Một app có thể biểu diễn tenant role như `TENANT_shop-A_ADMIN` hoặc dùng custom `AuthorizationManager` để đánh giá binding. **Không có một convention role prefix chuẩn chung cho multi-tenant**; quy tắc phải nhất quán, tránh dynamic authority string injection và lộ tenant IDs qua logs.
+An app might represent tenant roles like `TENANT_shop-A_ADMIN` or use a custom `AuthorizationManager` to evaluate the binding. **There is no single universal role-prefix convention for multi-tenancy**; rules must be consistent, preventing dynamic authority string injection and tenant ID leaks in logs.
 
-## 24. Service-to-service: role của user không tự đi theo delegated token
+## 24. Service-to-Service: User Roles Do Not Automatically Travel with Delegated Tokens
 
-Khi Orders API cần gọi Shipping API:
+When Orders API needs to call Shipping API:
 
 ~~~text
 Client user token:
@@ -918,49 +918,49 @@ Client user token:
   app_roles = ["SUPPORT"]
 
 Orders API -> Shipping API:
-  Không tự forward AT_ORDERS như access token cho Shipping.
+  Do not forward AT_ORDERS directly as an access token for Shipping.
 ~~~
 
-Các cách đúng:
+Correct approaches:
 
-- Xin **access token dành cho Shipping API** qua AS, có audience/scope mục tiêu.
-- Nếu yêu cầu hành động thay user, dùng **OAuth Token Exchange RFC 8693** hoặc cơ chế On-Behalf-Of theo provider contract, ràng buộc subject, actor, resource và scope.
-- Nếu tác vụ độc lập với user, dùng `client_credentials` với workload identity và service-specific permissions.
-- Shipping API vẫn kiểm tra issuer/audience/scope/service policy và object authorization theo hợp đồng.
+- Request an **access token targeted to Shipping API** via the AS, with the target audience and scopes.
+- If acting on behalf of a user is required, use **OAuth Token Exchange RFC 8693** or an On-Behalf-Of mechanism per provider contract, binding subject, actor, resource, and scope.
+- If the task is independent of a user, use `client_credentials` with workload identity and service-specific permissions.
+- Shipping API still validates issuer/audience/scope/service policy and object authorization per contract.
 
-**Không tự propagate `ROLE_ADMIN` qua HTTP header giữa services** trừ khi có **mô hình authenticated internal trust boundary** (mTLS/service identity, header stripping, signed context, route restrictions) được thiết kế rõ. Nếu chỉ nhận `X-User-Roles: ADMIN` từ mạng, attacker có thể tự cấp quyền.
+**Never propagate `ROLE_ADMIN` via HTTP headers between services** without an explicitly designed **authenticated internal trust boundary** (mTLS/service identity, header stripping, signed context, route restrictions). Accepting `X-User-Roles: ADMIN` straight from the network lets attackers self-grant privileges.
 
-Role của một ứng dụng không nhất thiết có nghĩa trong ứng dụng khác. Cần **delegation semantics**, không giả định “chuyển JWT qua là đủ”.
+A role in one application does not necessarily carry meaning in another. **Delegation semantics** are required rather than assuming "forwarding the JWT is enough."
 
-## 25. Role hierarchy, scope và principle of least privilege
+## 25. Role Hierarchy, Scope, and the Principle of Least Privilege
 
-Có thể tưởng tượng một policy matrix:
+Consider an illustrative policy matrix:
 
-| Action | Scope access token | App role | Object rule |
+| Action | Access Token Scope | App Role | Object Rule |
 |---|---|---|---|
-| Xem order của chính mình | `orders:read` | `CUSTOMER` hoặc `SUPPORT` | Owner/tenant |
-| Xem order để hỗ trợ | `orders:read` | `SUPPORT` | Ticket assigned/tenant |
-| Hủy order | `orders:cancel` | `CUSTOMER` hoặc `OPERATIONS` | Status/time/ownership |
-| Điều chỉnh tiền hoàn | `refunds:approve` | `FINANCE_APPROVER` | Amount limit và dual approval |
-| Quản lý policy | `admin:manage` | `ADMIN` | Step-up, tenant scope và audit |
+| View own order | `orders:read` | `CUSTOMER` or `SUPPORT` | Owner/tenant |
+| View order for support | `orders:read` | `SUPPORT` | Assigned ticket/tenant |
+| Cancel order | `orders:cancel` | `CUSTOMER` or `OPERATIONS` | Status/time/ownership |
+| Approve refund adjustment | `refunds:approve` | `FINANCE_APPROVER` | Amount limit and dual approval |
+| Manage policy | `admin:manage` | `ADMIN` | Step-up, tenant scope, and audit |
 
-Trong một hệ thống thực tế, không phải mọi action đều cần cả role và scope giống ví dụ; điều quan trọng là **role/scope là hai tín hiệu độc lập** và policy phải **có chủ đích**.
+In a real system, not every action needs both role and scope like the example; what matters is that **role and scope are two independent signals** and policies are **intentional**.
 
-**Đừng vô tình cấp role dựa vào scope trùng tên**, ví dụ:
+**Never accidentally grant roles based on matching scope names**, e.g.:
 
 ~~~text
-scope="admin"        -- KHÔNG tự động => ROLE_ADMIN
-scope="support"      -- KHÔNG tự động => ROLE_SUPPORT
-scope="orders:read"  -- KHÔNG tự động => ROLE_ORDERS_READ
+scope="admin"        -- DOES NOT automatically => ROLE_ADMIN
+scope="support"      -- DOES NOT automatically => ROLE_SUPPORT
+scope="orders:read"  -- DOES NOT automatically => ROLE_ORDERS_READ
 ~~~
 
-Một OAuth client có thể được cấp scope `admin` theo một legacy profile, nhưng **không có bằng chứng đó là user có role ADMIN** nếu AS/RS không thiết kế ràng buộc.
+An OAuth client might be issued scope `admin` under a legacy profile, yet **that provides zero proof of a user holding the ADMIN role** unless the AS/RS designed an explicit binding.
 
-## 26. Quan sát authorities mà không lộ token
+## 26. Observing Authorities Without Leaking Tokens
 
-Để debug 403, nên thu thập **các lý do an toàn**, không ghi nguyên `Authorization`/JWT.
+To debug 403s, collect **safe reasons** rather than logging raw `Authorization`/JWTs.
 
-Ví dụ event:
+Example event:
 
 ~~~json
 {
@@ -978,9 +978,9 @@ Ví dụ event:
 }
 ~~~
 
-**`raw_token_logged=false` là mong muốn audit**, không bảo đảm reverse proxy, tracing, APM hay exception handler đã redaction. Các dữ liệu như `sub`, tenant, role cao cấp, object IDs có thể là PII/business secrets; hạn chế fields, quyền truy cập và thời gian lưu.
+**`raw_token_logged=false` is an audit goal**, not a guarantee that reverse proxies, tracing, APM, or exception handlers have redacted everything. Data such as `sub`, tenant, privileged roles, and object IDs may be PII/business secrets; restrict fields, access permissions, and retention.
 
-Các reason categories hữu ích:
+Useful reason categories:
 
 - `INVALID_TOKEN_SIGNATURE`, `WRONG_ISSUER`, `WRONG_AUDIENCE`.
 - `TOKEN_EXPIRED`, `REVOKED_OR_INACTIVE`.
@@ -988,53 +988,53 @@ Các reason categories hữu ích:
 - `ROLE_NOT_GRANTED`, `TENANT_CONTEXT_DENIED`, `OBJECT_PERMISSION_DENIED`.
 - `AUTHENTICATION_PROVIDER_UNAVAILABLE`, `INTROSPECTION_FAILURE`.
 
-**Không suy từ mỗi HTTP 403 rằng vấn đề là role prefix.** Có thể là scope thiếu, sai tenant, method security, CSRF, policy DB hoặc AS token contract.
+**Do not assume every HTTP 403 is a role-prefix issue.** It could be a missing scope, wrong tenant, method security, CSRF, DB policy, or AS token contract mismatch.
 
-## 27. Troubleshooting: vì sao `hasRole` luôn false?
+## 27. Troubleshooting: Why Is `hasRole` Always False?
 
-| Hiện tượng | Nguyên nhân thường gặp | Điều cần kiểm tra |
+| Symptom | Common Cause | What to Check |
 |---|---|---|
-| `hasRole("ADMIN")` false nhưng JWT có `"roles":["ADMIN"]` | Spring JWT converter mặc định chỉ map scope-like claims | Chưa có trusted role claim converter |
-| `hasRole("ADMIN")` false, authorities chứa `ADMIN` | Thiếu `ROLE_` prefix | Map thành `ROLE_ADMIN` hoặc dùng hasAuthority("ADMIN") có chủ đích |
-| `hasRole("ADMIN")` false, authorities có `ROLE_ROLE_ADMIN` | Prefix bị thêm hai lần | Chuẩn hóa claim/input, allowlist |
-| `hasAuthority("SCOPE_orders:read")` false, JWT `scope` đúng | Custom converter đã thay thế default scope mapping | Gộp scopes + roles, không xóa scopes |
-| `hasAuthority("orders:read")` false | Spring map thành `SCOPE_orders:read` | Dùng đúng prefix hoặc cấu hình converter rõ |
-| User có role tại IAM, RS vẫn trả 403 | Token chưa mang role hoặc AS/RS cache stale | Token issuance, roles claim, version/epoch, IAM source |
-| User có `ROLE_ADMIN` nhưng Orders trả 401 | JWT sai `aud`/`iss`/hết hạn | Authentication precedes authority checks |
-| `@PreAuthorize` không chạy | Chưa enable method security hoặc call bypass proxy | `@EnableMethodSecurity`, proxy/self-invocation, test |
-| Service call từ method trong cùng class bỏ qua annotation | Proxy-based method interception không được gọi | Tách bean hoặc kiểm tra invocation model |
-| Role đúng ở tenant A, thao tác tenant B bị deny | Tenant-object authorization | Đây là hành vi bảo mật cần có |
-| Scope case mismatch | `orders:read` khác `Orders:Read` | So authority strings exact |
-| `@Secured` không hoạt động | Chưa bật hỗ trợ annotation tương ứng | Method security settings/version |
-| 403 sau khi bật CORS/CSRF | CSRF token/Origin policy fail | Phân biệt browser CSRF 403 vs OAuth missing authority |
-| Opaque introspection active nhưng authorities trống | AS response không có scope/adapter contract sai | Kiểm tra RS-specific introspection/mapping |
-| JWT role claim là string thay vì array | Converter đòi list | Sửa AS schema, reject/ignore theo contract |
-| Login session có ROLE_ADMIN, API JWT lại không | Hai authentication providers khác nhau | UserDetails mapper vs JWT converter |
-| Đổi `GrantedAuthorityDefaults`, một số checks sai | Prefix defaults không nhất quán trên APIs | Test tất cả route/method/AuthorizationManager |
-| Client credentials có `ROLE_ADMIN` bất ngờ | Map user roles sang service token | Tách workload vs user authorities |
-| Role thay đổi nhưng token cũ vẫn có quyền | JWT offline còn hạn | TTL/epoch/denylist/DB entitlement |
-| Service boundary thêm `X-Role: ADMIN` | Header không được xóa/xác minh | Gateway mTLS, header stripping, authz contract |
+| `hasRole("ADMIN")` is false yet JWT has `"roles":["ADMIN"]` | Default Spring JWT converter maps only scope-like claims | Missing trusted role-claim converter |
+| `hasRole("ADMIN")` is false; authorities contain `ADMIN` | Missing `ROLE_` prefix | Map to `ROLE_ADMIN` or intentionally use `hasAuthority("ADMIN")` |
+| `hasRole("ADMIN")` is false; authorities contain `ROLE_ROLE_ADMIN` | Prefix added twice | Normalize claim/input and allowlist |
+| `hasAuthority("SCOPE_orders:read")` is false; JWT `scope` is right | Custom converter replaced default scope mapping | Merge scopes + roles without dropping scopes |
+| `hasAuthority("orders:read")` is false | Spring maps to `SCOPE_orders:read` | Use the right prefix or configure converter explicitly |
+| User has role in IAM yet RS returns 403 | Token lacks role yet or AS/RS cache is stale | Token issuance, `roles` claim, version/epoch, IAM source |
+| User has `ROLE_ADMIN` yet Orders returns 401 | JWT wrong `aud`/`iss`/expired | Authentication precedes authority checks |
+| `@PreAuthorize` does not run | Method security not enabled or call bypasses proxy | `@EnableMethodSecurity`, proxy/self-invocation, tests |
+| Call from another method in same class skips annotation | Proxy-based method interception not triggered | Extract to separate bean or check invocation model |
+| Role valid in tenant A; tenant B operation denied | Tenant-object authorization | Intended security behavior |
+| Scope case mismatch | `orders:read` differs from `Orders:Read` | Match authority strings exactly |
+| `@Secured` does not work | Support for that annotation not enabled | Method security settings/version |
+| 403 after enabling CORS/CSRF | CSRF token/Origin policy fails | Distinguish browser CSRF 403 from OAuth missing authority |
+| Opaque introspection active yet authorities empty | AS response lacks scope or adapter contract mismatches | Check RS-specific introspection/mapping |
+| JWT role claim is a string instead of array | Converter expects a list | Fix AS schema; reject/ignore per contract |
+| Login session has `ROLE_ADMIN`, API JWT does not | Two distinct authentication providers | `UserDetails` mapper vs. JWT converter |
+| Changed `GrantedAuthorityDefaults`, some checks break | Inconsistent prefix defaults across APIs | Test all routes/methods/`AuthorizationManager`s |
+| Client credentials unexpectedly receive `ROLE_ADMIN` | Mapping user roles onto service tokens | Separate workload vs. user authorities |
+| Role changed yet old token keeps privileges | Offline JWT still unexpired | TTL/epoch/denylist/DB entitlements |
+| Service boundary adds `X-Role: ADMIN` | Header not stripped/verified | Gateway mTLS, header stripping, authz contract |
 
-### Quy trình debug an toàn
+### Safe Debugging Workflow
 
-1. Kiểm tra HTTP **401 hay 403**. Nếu 401, xác minh **issuer, audience, signature, type, expiry**, không chỉnh `hasRole` vội.
-2. Với 403, xác định **route vs method vs object/tenant** đã deny.
-3. Trong **staging**, inspect **tên authorities** từ authenticated `SecurityContext` sau converter, **không dump raw JWT**.
-4. So `hasRole(...)` và `hasAuthority(...)` với authority strings thực tế, có prefix/case đúng.
-5. Kiểm tra **AS claim schema** và audience của token, converter `scope`/`scp`, role allowlist.
-6. Kiểm tra role data source và **staleness** (JWT TTL, DB membership, cache, revocation events).
-7. Thêm regression test positive/negative: **role-only**, **scope-only**, **both**, **neither**, **wrong audience**, **cross tenant**.
+1. Check HTTP **401 vs. 403**. If 401, verify **issuer, audience, signature, type, expiry** before touching `hasRole`.
+2. For 403, determine whether **route, method, or object/tenant** denied it.
+3. In **staging**, inspect **authority names** on the authenticated `SecurityContext` post-converter; **never dump raw JWTs**.
+4. Compare `hasRole(...)` and `hasAuthority(...)` against actual authority strings with exact prefixes and casing.
+5. Check the **AS claim schema** and token audience, `scope`/`scp` converter, and role allowlist.
+6. Check role data sources and **staleness** (JWT TTL, DB membership, cache, revocation events).
+7. Add positive/negative regression tests: **role-only**, **scope-only**, **both**, **neither**, **wrong audience**, **cross-tenant**.
 
-## 28. Case study: Refund API có ba tầng quyền
+## 28. Case Study: Refund API with Three Permission Layers
 
-Hệ thống minh họa có:
+An illustrative system has:
 
-- Client `finance-portal` sử dụng OAuth Authorization Code + PKCE.
-- AS `https://auth.example.test` cấp JWT access token cho **Refund API** audience `https://refunds-api.example.test`.
-- Chính sách duyệt hoàn tiền đòi **scope `refunds:approve`**, **role `FINANCE_APPROVER`** và **giới hạn số tiền/two-person approval**.
-- User `U42` là Finance Approver **trong tenant A**, không phải tenant B.
+- Client `finance-portal` using OAuth Authorization Code + PKCE.
+- AS `https://auth.example.test` issuing JWT access tokens for **Refund API** audience `https://refunds-api.example.test`.
+- Refund approval policy requiring **scope `refunds:approve`**, **role `FINANCE_APPROVER`**, and **amount limit / two-person approval**.
+- User `U42` is a Finance Approver **in tenant A**, not tenant B.
 
-### Token A: đúng scope nhưng không có role
+### Token A: Right Scope Without Role
 
 ~~~json
 {
@@ -1048,9 +1048,9 @@ Hệ thống minh họa có:
 }
 ~~~
 
-Spring converter tạo **`SCOPE_refunds:approve`** nhưng không có **`ROLE_FINANCE_APPROVER`**. Nếu endpoint yêu cầu **AND**, request **403** — đúng thiết kế.
+Spring's converter produces **`SCOPE_refunds:approve`** without **`ROLE_FINANCE_APPROVER`**. When the endpoint requires **AND**, the request returns **403** — by design.
 
-### Token B: đúng role nhưng thiếu scope
+### Token B: Right Role Without Scope
 
 ~~~json
 {
@@ -1064,9 +1064,9 @@ Spring converter tạo **`SCOPE_refunds:approve`** nhưng không có **`ROLE_FIN
 }
 ~~~
 
-Với mapping cho phép `FINANCE_APPROVER`, có **`ROLE_FINANCE_APPROVER`** nhưng **không có `SCOPE_refunds:approve`**. Không được cho vượt chỉ vì role cao: request **403 insufficient_scope**.
+With mapping permitting `FINANCE_APPROVER`, **`ROLE_FINANCE_APPROVER`** is present yet **`SCOPE_refunds:approve` is missing**. Never bypass simply because the role is privileged: the request returns **403 insufficient_scope**.
 
-### Token C: đủ role/scope nhưng sai audience
+### Token C: Right Role and Scope Yet Wrong Audience
 
 ~~~json
 {
@@ -1080,141 +1080,141 @@ Với mapping cho phép `FINANCE_APPROVER`, có **`ROLE_FINANCE_APPROVER`** như
 }
 ~~~
 
-Refund API phải trả **401 invalid_token** do **audience mismatch** trước khi map role hoặc chạy `@PreAuthorize`.
+Refund API must return **401 invalid_token** for **audience mismatch** before mapping roles or executing `@PreAuthorize`.
 
-### Token D: đúng role/scope/audience nhưng tenant sai
+### Token D: Right Role, Scope, and Audience Yet Wrong Tenant
 
-Token có scope và role thích hợp cho tenant A, request lại thao tác refund thuộc tenant B. **403 hoặc 404** theo privacy policy; token **không** vượt tenant boundary nhờ `ROLE_FINANCE_APPROVER`.
+The token holds valid scope and role for tenant A, yet requests a refund belonging to tenant B. **403 or 404** per privacy policy; the token **cannot** cross tenant boundaries via `ROLE_FINANCE_APPROVER`.
 
-### Token E: đủ điều kiện nhưng thiếu dual approval
+### Token E: Eligible Yet Missing Dual Approval
 
-Một user có quyền thực hiện thao tác trong hạn mức nhưng policy yêu cầu **hai người duyệt độc lập**. Đây là **authorization/business policy**; đừng giả mạo OAuth error `invalid_token` hoặc thêm `ROLE_SUPER_ADMIN` để bỏ bước dual approval.
+A user is authorized for the amount within limits, yet policy mandates **two independent approvers**. This is **authorization/business policy**; never fake an OAuth `invalid_token` error or add `ROLE_SUPER_ADMIN` to bypass dual approval.
 
-**Tổng kết case:** `ROLE_` là thông tin về chức năng, `SCOPE_` là quyền trên access token, **`aud`** xác định RS nhận, còn **tenant/object constraints** bảo vệ dữ liệu cụ thể. Mỗi lớp cần được kiểm tra và audit độc lập.
+**Case summary:** `ROLE_` describes functional capacity, `SCOPE_` describes access-token delegation, **`aud`** identifies the target RS, and **tenant/object constraints** protect specific data. Every layer must be checked and audited independently.
 
-## 29. Ma trận kiểm thử role prefix và scope mapping
+## 29. Role Prefix and Scope Mapping Test Matrix
 
-| Test | Kịch bản | Kết quả mong đợi |
+| Test | Scenario | Expected Result |
 |---|---|---|
-| **T1 — hasRole positive** | Authorities `ROLE_ADMIN`, `hasRole("ADMIN")` | **Allow** theo role check |
-| **T2 — hasRole negative** | Authorities `ADMIN`, `hasRole("ADMIN")` | **Deny** theo default prefix |
+| **T1 — hasRole positive** | Authorities `ROLE_ADMIN`, `hasRole("ADMIN")` | **Allow** per role check |
+| **T2 — hasRole negative** | Authorities `ADMIN`, `hasRole("ADMIN")` | **Deny** per default prefix |
 | **T3 — hasAuthority exact** | Authorities `ROLE_ADMIN`, `hasAuthority("ROLE_ADMIN")` | Allow |
 | **T4 — hasAuthority without prefix** | Authorities `ROLE_ADMIN`, `hasAuthority("ADMIN")` | Deny |
 | **T5 — Wrong case** | `ROLE_ADMIN` vs `hasRole("admin")` | Deny |
-| **T6 — Wrong hasRole argument** | `hasRole("ROLE_ADMIN")` ở API bắt role name trần | Fail configuration/test; không tự bỏ prefix mù |
+| **T6 — Wrong hasRole argument** | `hasRole("ROLE_ADMIN")` on API requiring bare role name | Fails config/test; never strip prefix blindly |
 | **T7 — hasAnyRole** | `ROLE_SUPPORT`, `hasAnyRole("ADMIN","SUPPORT")` | Allow |
-| **T8 — Scope default** | JWT `scope="orders:read"` | Có `SCOPE_orders:read` |
-| **T9 — Multiple scopes** | `scope="orders:read orders:write"` | Hai SCOPE_ authorities |
-| **T10 — Scope array** | `scp=["orders:read","profile"]` theo AS contract | Mapping đúng các phần tử |
-| **T11 — Unknown scope claim** | AS dùng claim custom không được config | Deny until mapped by trusted contract |
-| **T12 — Scope exact** | `orders:read:any` thay `orders:read` | Không match substring |
-| **T13 — Scope case** | `Orders:Read` thay `orders:read` | Deny exact |
-| **T14 — Scope vs role** | Chỉ `SCOPE_admin`, method `hasRole("ADMIN")` | Deny |
-| **T15 — Role vs scope** | Chỉ `ROLE_ADMIN`, method `hasAuthority("SCOPE_admin:manage")` | Deny |
-| **T16 — AND** | `ROLE_ADMIN` + `SCOPE_admin:manage` | Qua hai checks, còn object policy |
-| **T17 — Role only missing scope** | `ROLE_ADMIN`, không scope cần | 403 |
-| **T18 — Scope only missing role** | `SCOPE_refunds:approve`, thiếu `ROLE_FINANCE_APPROVER` | 403 |
-| **T19 — Role claim allowlist** | `app_roles=["SUPPORT"]` được AS cấp | Map `ROLE_SUPPORT` |
-| **T20 — Unknown role** | `app_roles=["GLOBAL_ROOT"]` | Không cấp role; schema policy reject/alert |
-| **T21 — Double prefix** | `app_roles=["ROLE_ADMIN"]` | Không tạo `ROLE_ROLE_ADMIN` |
-| **T22 — Wrong role claim type** | `app_roles="ADMIN"` nhưng contract array | Không cấp quyền; reject/alert theo policy |
-| **T23 — Forged HTTP header** | Client gửi `X-Role: ADMIN` | Không có `ROLE_ADMIN` từ header |
-| **T24 — Unsigned JWT** | Payload tự gắn `app_roles=["ADMIN"]` | 401 invalid_token |
-| **T25 — Tampered signature** | Role claim bị sửa sau ký | 401 invalid_token |
-| **T26 — Wrong issuer** | Token trusted elsewhere, sai `iss` | 401 |
-| **T27 — Wrong audience** | Billing AT có role admin gửi Orders | 401 |
-| **T28 — ID token substitution** | OIDC ID token có role claim gửi RS | 401, sai token purpose |
-| **T29 — Refresh token substitution** | RT trình như access token | 401 |
-| **T30 — Expired JWT** | `now >= exp` | 401 trước khi authorize |
+| **T8 — Scope default** | JWT `scope="orders:read"` | Has `SCOPE_orders:read` |
+| **T9 — Multiple scopes** | `scope="orders:read orders:write"` | Two `SCOPE_` authorities |
+| **T10 — Scope array** | `scp=["orders:read","profile"]` per AS contract | Maps elements properly |
+| **T11 — Unknown scope claim** | AS uses unconfigured custom claim | Deny until mapped by trusted contract |
+| **T12 — Scope exact** | `orders:read:any` instead of `orders:read` | No substring match |
+| **T13 — Scope case** | `Orders:Read` instead of `orders:read` | Exact deny |
+| **T14 — Scope vs role** | Only `SCOPE_admin`, method `hasRole("ADMIN")` | Deny |
+| **T15 — Role vs scope** | Only `ROLE_ADMIN`, method `hasAuthority("SCOPE_admin:manage")` | Deny |
+| **T16 — AND** | `ROLE_ADMIN` + `SCOPE_admin:manage` | Passes both checks; object policy remains |
+| **T17 — Role only missing scope** | `ROLE_ADMIN`, missing required scope | 403 |
+| **T18 — Scope only missing role** | `SCOPE_refunds:approve`, missing `ROLE_FINANCE_APPROVER` | 403 |
+| **T19 — Role claim allowlist** | `app_roles=["SUPPORT"]` issued by AS | Maps `ROLE_SUPPORT` |
+| **T20 — Unknown role** | `app_roles=["GLOBAL_ROOT"]` | Grants no role; schema policy rejects/alerts |
+| **T21 — Double prefix** | `app_roles=["ROLE_ADMIN"]` | Never creates `ROLE_ROLE_ADMIN` |
+| **T22 — Wrong role claim type** | `app_roles="ADMIN"` when contract expects array | Grants no permissions; rejects/alerts per policy |
+| **T23 — Forged HTTP header** | Client sends `X-Role: ADMIN` | No `ROLE_ADMIN` from header |
+| **T24 — Unsigned JWT** | Payload claims `app_roles=["ADMIN"]` | 401 invalid_token |
+| **T25 — Tampered signature** | Role claim altered post-signing | 401 invalid_token |
+| **T26 — Wrong issuer** | Token trusted elsewhere, wrong `iss` | 401 |
+| **T27 — Wrong audience** | Billing AT with admin role sent to Orders | 401 |
+| **T28 — ID token substitution** | OIDC ID token with role claim sent to RS | 401, wrong token purpose |
+| **T29 — Refresh token substitution** | RT presented as access token | 401 |
+| **T30 — Expired JWT** | `now >= exp` | 401 before authorization |
 | **T31 — Revoked opaque** | Introspection `active:false` | 401 |
-| **T32 — Introspection active** | `active:true` và đúng contract | Map scopes, sau đó route checks |
-| **T33 — Introspection wrong aud** | Active token dành API khác | 401/deny |
-| **T34 — AS outage** | Introspection timeout | Fail closed; dependency 5xx, không auto-role |
-| **T35 — RS credential invalid** | AS introspection trả 401 | Dependency/auth service problem, không cáo user |
-| **T36 — Client credentials grant** | Service AT scope=orders:dispatch | Không tạo user admin role tự động |
-| **T37 — Cross-tenant admin** | Admin tenant A thao tác tenant B | Deny ACL 403/404 |
-| **T38 — Same role different app** | Billing role ADMIN dùng Orders policy | Không tự map thành Orders ADMIN |
-| **T39 — App role stale** | IAM revoke ADMIN, JWT cũ chưa exp | Test behavior TTL/epoch/denylist theo SLA |
-| **T40 — Scope revoked** | AS revoke grant, RS cache introspection | Test propagation/cache TTL |
-| **T41 — Missing @EnableMethodSecurity** | Annotation `@PreAuthorize` không được enable | Integration test phải bắt lỗi |
-| **T42 — Self invocation** | Secured method gọi nội bộ bypass proxy | Test phát hiện đường không được intercept |
-| **T43 — URL permitAll** | Endpoint public có policy riêng | Không tự tạo authenticated roles |
+| **T32 — Introspection active** | `active:true` and valid contract | Maps scopes, then route checks |
+| **T33 — Introspection wrong aud** | Active token meant for another API | 401/deny |
+| **T34 — AS outage** | Introspection timeout | Fail closed; dependency 5xx, never auto-role |
+| **T35 — RS credential invalid** | AS introspection returns 401 | Dependency/auth service error; do not blame user |
+| **T36 — Client credentials grant** | Service AT `scope=orders:dispatch` | Does not auto-create user admin role |
+| **T37 — Cross-tenant admin** | Tenant A admin operates on tenant B | Deny ACL 403/404 |
+| **T38 — Same role different app** | Billing ADMIN role used against Orders policy | Does not auto-map to Orders ADMIN |
+| **T39 — App role stale** | IAM revokes ADMIN, old JWT unexpired | Test TTL/epoch/denylist behavior per SLA |
+| **T40 — Scope revoked** | AS revokes grant, RS caches introspection | Test propagation/cache TTL |
+| **T41 — Missing @EnableMethodSecurity** | `@PreAuthorize` annotation not enabled | Integration test catches failure |
+| **T42 — Self invocation** | Secured method called internally bypassing proxy | Test catches unintercepted path |
+| **T43 — URL permitAll** | Public endpoint has its own policy | Never auto-creates authenticated roles |
 | **T44 — Default deny routes** | Unknown API path | Deny by default |
-| **T45 — OPTIONS CORS** | Preflight từ trusted origin không Bearer | CORS policy xử lý, không cấp business rights |
-| **T46 — CSRF mixed app** | Cookie-auth endpoint thiếu token CSRF | Deny; không tắt CSRF toàn app |
-| **T47 — Role hierarchy** | `ROLE_ADMIN > ROLE_USER` được config | Kế thừa role khi manager hỗ trợ |
-| **T48 — No implicit scope hierarchy** | ROLE_ADMIN nhưng thiếu `SCOPE_orders:write` | Không cấp scope mới |
-| **T49 — Custom prefix** | App thay defaultRolePrefix | Test route + method + Java managers |
-| **T50 — Multiple authentication providers** | Session UserDetails role khác Jwt roles | Test map authority từng flow |
-| **T51 — Nested IdP role claim** | `resource_access.orders-api.roles` | Chỉ đọc đúng resource contract |
-| **T52 — Wrong realm claim** | Realm role không dành cho app | Không map sang app admin |
-| **T53 — String injection** | Role chứa whitespace/prefix/colon lạ | Không vượt allowlist/schema |
-| **T54 — Role mapping removed scopes** | Custom converter chỉ trả role | Test fail vì mất `SCOPE_` authority |
-| **T55 — Wrong JWT typ** | ID-token/unknown typ gửi API RFC9068 | Reject token theo profile |
-| **T56 — Object ownership** | Role/scope đúng nhưng owner sai | Deny object policy |
-| **T57 — Fine-grained ABAC** | Refund amount vượt hạn mức | Deny theo transaction policy |
-| **T58 — Token exchange** | Orders gọi Shipping | Chỉ dùng token audience Shipping và delegated scopes |
-| **T59 — Header forgery gateway** | Client tự gửi `X-User-Roles` | Strip/verify internal context |
-| **T60 — Unknown kid** | JWT header key ID lạ | No attacker URL fetch, fail closed |
+| **T45 — OPTIONS CORS** | Preflight from trusted origin without Bearer | Handled by CORS policy; grants no business rights |
+| **T46 — CSRF mixed app** | Cookie-auth endpoint missing CSRF token | Deny; never disable CSRF app-wide |
+| **T47 — Role hierarchy** | Configured `ROLE_ADMIN > ROLE_USER` | Role inherited where manager supports it |
+| **T48 — No implicit scope hierarchy** | `ROLE_ADMIN` yet missing `SCOPE_orders:write` | Grants no new scope |
+| **T49 — Custom prefix** | App changes `defaultRolePrefix` | Test routes + methods + Java managers |
+| **T50 — Multiple authentication providers** | Session `UserDetails` roles differ from JWT roles | Test authority mapping per flow |
+| **T51 — Nested IdP role claim** | `resource_access.orders-api.roles` | Reads only the matching resource contract |
+| **T52 — Wrong realm claim** | Realm role not meant for the app | Never maps to app admin |
+| **T53 — String injection** | Role contains whitespace/weird prefix/colon | Blocked by allowlist/schema |
+| **T54 — Role mapping removed scopes** | Custom converter returns roles only | Test fails due to dropped `SCOPE_` authorities |
+| **T55 — Wrong JWT typ** | ID-token/unknown `typ` sent to RFC9068 API | Reject token per profile |
+| **T56 — Object ownership** | Right role/scope yet wrong owner | Object policy denies |
+| **T57 — Fine-grained ABAC** | Refund amount exceeds limit | Denied per transaction policy |
+| **T58 — Token exchange** | Orders calls Shipping | Uses only token with Shipping audience and delegated scopes |
+| **T59 — Header forgery gateway** | Client sends `X-User-Roles` | Strip/verify internal context |
+| **T60 — Unknown kid** | JWT header has unknown key ID | No attacker URL fetch, fail closed |
 | **T61 — 401 invalid token** | Wrong audience or expired token | `WWW-Authenticate: Bearer invalid_token` |
-| **T62 — 403 insufficient scope** | Valid token thiếu scope | 403, không refresh vô hạn |
-| **T63 — 403 role deny** | Valid token có scope, thiếu app role | 403 generic, không giả `insufficient_scope` |
-| **T64 — 404 conceal** | Không có quyền biết object có tồn tại | 404 theo policy nhất quán |
-| **T65 — Log canary** | Token giả qua staging APM/proxy | Không log raw JWT/RT/client secret |
-| **T66 — Authorization audit** | Route deny role/scope/tenant | Event reason tách biệt, có correlation |
-| **T67 — Role-specific regression** | Thêm role mới vào AS | Không cấp production role trước allowlist/policy review |
-| **T68 — Cross-service user role** | Service B nhận role header từ A | Không tin nếu thiếu authenticated boundary |
-| **T69 — Legit admin success** | Valid AT, correct aud, scope, role, ACL | 2xx phù hợp business operation |
-| **T70 — Method check AND** | Refund approval cần role + scope | Chỉ pass nếu đủ cả hai và object rule |
+| **T62 — 403 insufficient scope** | Valid token missing scope | 403, no infinite refresh loop |
+| **T63 — 403 role deny** | Valid token has scope, lacks app role | Generic 403, do not fake `insufficient_scope` |
+| **T64 — 404 conceal** | Unauthorized to know whether object exists | Consistent 404 per policy |
+| **T65 — Log canary** | Fake token through staging APM/proxy | Zero raw JWT/RT/client secret logged |
+| **T66 — Authorization audit** | Route denies role/scope/tenant | Distinct event reasons with correlation ID |
+| **T67 — Role-specific regression** | New role added in AS | Never grant production role before allowlist/policy review |
+| **T68 — Cross-service user role** | Service B receives role header from A | Untrusted without authenticated boundary |
+| **T69 — Legit admin success** | Valid AT, right aud, scope, role, ACL | 2xx matching business operation |
+| **T70 — Method check AND** | Refund approval requires role + scope | Passes only when both and object rule hold |
 
-**Test phải có cả token hợp lệ về chữ ký nhưng sai audience**, không chỉ JWT chữ ký hỏng; và có cả **scope-only / role-only / both / neither**. Các unit tests thuần mock authority strings **không đủ** để chứng minh JwtDecoder + converter + method security + gateway thực sự hoạt động.
+**Tests must include validly signed tokens with the wrong audience**, not just broken signatures; and cover **scope-only / role-only / both / neither**. Unit tests mocking plain authority strings **are insufficient** to prove `JwtDecoder` + converter + method security + gateway actually work together.
 
-## 30. Checklist áp dụng trong production
+## 30. Production Readiness Checklist
 
-1. **Định nghĩa authority vocabulary**: `ROLE_` cho role của ứng dụng; `SCOPE_` cho OAuth scopes; không nhập nhằng.
-2. Giữ quy tắc **`hasRole("ADMIN")` ↔ `ROLE_ADMIN`**, `hasAuthority("...")` exact theo convention; không thêm prefix hai lần.
-3. **Ghi rõ AS token contract**: JWT/opaque, issuer, audience, token type, `scope`/`scp`, role claim schema, tenant/resource namespace.
-4. **Chỉ map authorities sau khi token đã được xác thực tin cậy** theo signature/introspection, issuer/audience/expiry/purpose.
-5. **Không coi role claim là RFC mandatory**; với provider-specific claims, chọn đường dẫn/resource phù hợp.
-6. **Map scope bằng converter nhất quán**, không dùng substring matching và không xóa scope khi thêm role converter.
-7. **Allowlist app roles**, kiểm tra schema/case/prefix, không cấp dynamic role tùy input.
-8. **Không lấy role từ header/body/query do client đặt**; JWT signature cũng không đủ nếu aud/tenant sai.
-9. **Không mặc định scope=admin tạo ROLE_ADMIN**, và không tự cho ROLE_ADMIN mọi scopes.
-10. **Kết hợp role + scope + ACL khi policy yêu cầu**; không thay AND bằng OR do tiện coding.
-11. **Tách user roles và service client-credentials permissions**, không tự giả mạo principal người dùng.
-12. **Bảo vệ tenant isolation**, role ở tenant A không áp cho tenant B.
-13. **Bật method security thực sự**, test @PreAuthorize/proxy/self-invocation và deny-by-default.
-14. **Dùng SecurityFilterChain scoped đúng**: Bearer-only API có thể có CSRF policy khác cookie-auth web; không tắt CSRF toàn hệ thống.
-15. **Cấu hình CORS allowlist và OPTIONS preflight** riêng, không coi permitAll là unrestricted cross-origin access.
-16. **Validate token purpose/`typ` theo AS profile**; không nhận ID token/refresh token như API access token.
-17. **Giới hạn token staleness**: thời hạn, revoke, role epoch/denylist/DB entitlements theo risk.
-18. **Tách 401 authentication failure với 403 authorization failure**, và object policy 403/404.
-19. **Không gắn `insufficient_scope` cho mọi 403** do role/tenant/CSRF/object ACL.
-20. **Dùng integration tests qua gateway/RS**, với positive/negative cases scope/role/audience.
-21. **Audit và monitoring an toàn**: reason categories, mapping version, no raw token/secret.
-22. **Không mở rộng cấp quyền âm thầm** khi IdP thay schema, claim hoặc role name.
-23. **Document role hierarchy** và phạm vi effect; hierarchy không tự tạo OAuth scopes.
-24. **Test multi-tenant, microservice delegation, client_credentials** trước release.
-25. **Rà soát method/route/object authorization khi thêm endpoint**, không chỉ khi sửa token converter.
+1. **Define authority vocabulary**: `ROLE_` for application roles; `SCOPE_` for OAuth scopes; never conflate them.
+2. Maintain **`hasRole("ADMIN")` ↔ `ROLE_ADMIN`** and exact `hasAuthority("...")` per convention; never double-prefix.
+3. **Document the AS token contract**: JWT/opaque, issuer, audience, token type, `scope`/`scp`, role claim schema, and tenant/resource namespace.
+4. **Map authorities only after trusted token verification** covering signature/introspection, issuer/audience/expiry/purpose.
+5. **Never treat role claims as RFC-mandatory**; for provider-specific claims, select the right path/resource.
+6. **Map scopes with a consistent converter**, avoiding substring matching and avoiding dropping scopes when adding role converters.
+7. **Allowlist app roles**, validate schema/case/prefix, and never grant dynamic roles from untrusted input.
+8. **Never take roles from client-set headers/body/query**; even a JWT signature is insufficient if `aud`/tenant is wrong.
+9. **Never assume `scope=admin` creates `ROLE_ADMIN`**, nor grant `ROLE_ADMIN` every scope automatically.
+10. **Combine role + scope + ACL when policy requires**; never swap AND for OR out of coding convenience.
+11. **Separate user roles from service client-credentials permissions**, never impersonating a human principal.
+12. **Enforce tenant isolation**: roles in tenant A never apply to tenant B.
+13. **Actually enable method security**, testing `@PreAuthorize`/proxies/self-invocation and deny-by-default.
+14. **Use tightly scoped `SecurityFilterChain`s**: Bearer-only APIs have different CSRF policies from cookie-auth web apps; never disable CSRF system-wide.
+15. **Configure CORS allowlists and `OPTIONS` preflight** explicitly; never treat `permitAll` as unrestricted cross-origin access.
+16. **Validate token purpose/`typ` per AS profile**; never accept ID tokens or refresh tokens as API access tokens.
+17. **Bound token staleness**: lifetimes, revocation, role epochs/denylists/DB entitlements proportional to risk.
+18. **Separate 401 authentication failures from 403 authorization failures**, plus object policies 403/404.
+19. **Never attach `insufficient_scope` to every 403** caused by role/tenant/CSRF/object ACLs.
+20. **Run integration tests through gateway/RS**, covering positive/negative cases for scope/role/audience.
+21. **Safe auditing and monitoring**: reason categories, mapping version, zero raw tokens/secrets.
+22. **Never silently widen permissions** when an IdP changes schema, claims, or role names.
+23. **Document role hierarchies** and effective scope; hierarchies never create new OAuth scopes.
+24. **Test multi-tenant, microservice delegation, and `client_credentials`** prior to release.
+25. **Review method/route/object authorization when adding endpoints**, not only when editing token converters.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — Authorization architecture](https://docs.spring.io/spring-security/reference/servlet/authorization/architecture.html): authorities, role prefix và authorization decision model.
-- [Spring Security — Authorize HTTP requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): `hasRole`, `hasAuthority` và route policy.
-- [Spring Security — Method security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@PreAuthorize`, role/authority expression.
-- [Spring Security — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JwtGrantedAuthoritiesConverter, JwtAuthenticationConverter và JWT validation.
-- [Spring Security — OAuth2 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): introspection, authorities và token validation.
-- [Spring Security — Authentication architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html): SecurityContext, Authentication, GrantedAuthority.
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): scopes, OAuth roles, access/refresh tokens và grants.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): token usage, invalid_token, insufficient_scope.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): `active`/metadata cho opaque tokens.
+- [Spring Security — Authorization architecture](https://docs.spring.io/spring-security/reference/servlet/authorization/architecture.html): authorities, role prefix, and authorization decision model.
+- [Spring Security — Authorize HTTP requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): `hasRole`, `hasAuthority`, and route policies.
+- [Spring Security — Method security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@PreAuthorize`, role/authority expressions.
+- [Spring Security — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): `JwtGrantedAuthoritiesConverter`, `JwtAuthenticationConverter`, and JWT validation.
+- [Spring Security — OAuth2 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): introspection, authorities, and token validation.
+- [Spring Security — Authentication architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html): `SecurityContext`, `Authentication`, `GrantedAuthority`.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): scopes, OAuth roles, access/refresh tokens, and grants.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): token usage, `invalid_token`, `insufficient_scope`.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): `active`/metadata for opaque tokens.
 - [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token claims/type, `scope`/`aud` validation.
 - [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): token replay, audience restriction, grant security.
-- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): verify JWT và cross-JWT confusion.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): actor/delegation và audience giữa services.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): resource targeting của access token.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token và distinction với OAuth access token.
-- [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): object/tenant ACL.
-- [OWASP OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): access token và OAuth threat controls.
+- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): verifying JWTs and cross-JWT confusion.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): actor/delegation and audiences across services.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): resource targeting of access tokens.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token and distinction from OAuth access tokens.
+- [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): object/tenant ACLs.
+- [OWASP OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): access tokens and OAuth threat controls.
 
-**Kết luận:** Trong Spring Security, **`ROLE_` là convention cho role authority**, còn **`SCOPE_` là converter convention thường dùng với OAuth scopes**. `hasRole("ADMIN")` thường tìm **`ROLE_ADMIN`**, trong khi `hasAuthority("SCOPE_orders:read")` yêu cầu đúng **`SCOPE_orders:read`**. Hai authority types không thay nhau và không tự được tạo bởi mọi token. Để phân quyền chính xác, **verify access token trước, map claims từ AS/DB tin cậy, ràng buộc issuer/audience/tenant, kiểm tra scope và role theo policy, rồi kiểm tra object ACL**. Áp dụng đúng thứ tự này giúp ngăn cross-resource token confusion, role injection, nhầm scope thành quyền admin, và 403 khó debug ở Spring Security.
+**Conclusion:** In Spring Security, **`ROLE_` is the convention for role authorities**, whereas **`SCOPE_` is the converter convention commonly used with OAuth scopes**. `hasRole("ADMIN")` normally looks for **`ROLE_ADMIN`**, while `hasAuthority("SCOPE_orders:read")` requires the exact **`SCOPE_orders:read`**. The two authority types are not interchangeable and are not automatically created by every token. To authorize accurately, **verify the access token first, map claims from a trusted AS/DB, bind issuer/audience/tenant, check scope and role per policy, and then enforce object ACLs**. Following this exact order prevents cross-resource token confusion, role injection, mistaking scopes for admin privileges, and hard-to-debug 403s in Spring Security.

@@ -1,80 +1,80 @@
-# RBAC theo dữ liệu: Phân quyền theo vai trò gắn với phân loại và phạm vi dữ liệu
+# Data-scoped RBAC: Role-based access control bound to data classification and scope
 
-Một nền tảng đặt lịch có các vai trò `CUSTOMER`, `SUPPORT`, `ANALYST` và `ADMIN`. Nhân viên hỗ trợ cần đọc một số trường của ticket được phân công; chuyên viên phân tích chỉ cần số lượng cuộc hẹn theo tháng; quản trị viên hạ tầng cần sửa cấu hình và kiểm tra độ trễ. Nếu cả ba cùng nhận quyền `SELECT` toàn bộ bảng `appointments`, hệ thống đã nhầm **quyền thực hiện công việc** với **quyền tiếp cận mọi dữ liệu**.
+A booking platform has the roles `CUSTOMER`, `SUPPORT`, `ANALYST`, and `ADMIN`. Support agents need to read certain fields of assigned tickets; analysts only need monthly appointment counts; infrastructure administrators need to update configurations and check latency. If all three receive `SELECT` permission on the entire `appointments` table, the system has confused **permission to perform a job** with **permission to access all data**.
 
-**RBAC theo dữ liệu** là cách dùng **Role-Based Access Control** để gắn vai trò công việc với những **quyền thao tác cụ thể trên tài sản dữ liệu**, đồng thời giới hạn theo **mức phân loại, nhóm trường, bản ghi, tenant, mục đích, người nhận và thời gian** khi cần. RBAC trả lời nền tảng rằng *vai trò nào được phép làm việc gì*; các điều kiện theo nội dung và ngữ cảnh giúp xác định *trên dữ liệu nào và trong trường hợp nào*.
+**Data-scoped RBAC** is the practice of using **Role-Based Access Control** to bind job roles to **specific operation permissions on data assets**, while scoping by **classification level, field group, record, tenant, purpose, recipient, and time** as needed. RBAC provides the foundational answer to *which role may perform which action*; content and context conditions determine *on which data and under which circumstances*.
 
-Bài thuộc chương **Access control** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module hướng dẫn thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích và phạm vi chia sẻ; người học áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+This lesson belongs to the **Access control** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module guides the design of data classification and minimization policies from inventory and sensitivity labeling to defining processing purposes and sharing scope; learners apply masking, collection limitation, retention, deletion, and protection of logs, copies, and test data across the entire lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Diễn giải đúng các thành phần **user/subject, role, permission, resource, operation, role assignment và session** trong RBAC.
-- Thiết kế **role–data–operation matrix** dựa trên công việc và nhãn dữ liệu thay vì trao quyền `read_all`.
-- Phân biệt **RBAC** với **ABAC, ReBAC, row-level security, field-level authorization** và kiểm soát mục đích xử lý.
-- Triển khai kiểm tra quyền ở **API, service, repository, SQL, export, event, analytics và AI/RAG**, không chỉ ở giao diện.
-- Áp dụng least privilege, separation of duties, quyền có thời hạn, rà soát định kỳ, cấp quyền khẩn cấp có kiểm soát và quản lý service account.
-- Kiểm tra những tình huống **cross-tenant, IDOR/BOLA, mass assignment, quyền cũ trong cache, dữ liệu dẫn xuất mất nhãn, retention-only access**.
-- Thiết lập kiểm thử, audit metadata và chỉ số đánh giá độ bao phủ/phân quyền quá rộng.
+- Properly explain **user/subject, role, permission, resource, operation, role assignment, and session** in RBAC.
+- Design a **role–data–operation matrix** based on job duties and data labels rather than granting `read_all`.
+- Distinguish **RBAC** from **ABAC, ReBAC, row-level security, field-level authorization**, and processing purpose controls.
+- Enforce permission checks across **APIs, services, repositories, SQL, exports, events, analytics, and AI/RAG**, not solely in the UI.
+- Apply least privilege, separation of duties, time-bound permissions, periodic reviews, controlled emergency access, and service account governance.
+- Test scenarios involving **cross-tenant access, IDOR/BOLA, mass assignment, stale cached permissions, unlabeled derived data, and retention-only access**.
+- Establish tests, minimal audit metadata, and metrics evaluating coverage and over-broad permissions.
 
-> **Lưu ý:** Mẫu vai trò, YAML, SQL và Java trong bài là ví dụ giáo dục, không phải một policy mặc định của Spring Boot hay một yêu cầu pháp lý chung. Phạm vi xử lý dữ liệu phải dựa vào mục đích, vai trò pháp lý, nghĩa vụ và thẩm quyền thực tế của tổ chức.
+> **Note:** Sample roles, YAML, SQL, and Java in this lesson are educational examples, not a default Spring Boot policy or a universal legal requirement. Data processing scope must be based on the organization’s actual purpose, legal role, obligations, and authority.
 
-## 1. RBAC là gì?
+## 1. What is RBAC?
 
-**Role-Based Access Control (RBAC)** là mô hình phân quyền trong đó quyền (*permission*) được gán cho **vai trò** (*role*), còn chủ thể (*subject*) được gán vai trò phù hợp. Khi chủ thể yêu cầu thao tác, hệ thống kiểm tra những quyền có hiệu lực của vai trò đó.
+**Role-Based Access Control (RBAC)** is an authorization model in which *permissions* are assigned to **roles**, and *subjects* are assigned appropriate roles. When a subject requests an operation, the system evaluates the effective permissions of those roles.
 
-Khái niệm cốt lõi:
+Core concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Subject** | Người dùng hoặc workload được xác thực | Nhân viên hỗ trợ, notification worker |
-| **Role** | Nhóm trách nhiệm công việc | `SUPPORT_AGENT`, `REPORT_VIEWER` |
-| **Permission** | Khả năng thực hiện hành động trên một loại tài nguyên | `ticket:read_assigned` |
-| **Resource/asset** | Đối tượng hoặc tập dữ liệu cần bảo vệ | `support/tickets`, một attachment |
-| **Operation** | Hành động cụ thể | View, update, aggregate, export, delete |
-| **Role assignment** | Quan hệ subject–role được quản lý | Nhân viên A thuộc nhóm support của tenant X |
-| **Session/context** | Vai trò có hiệu lực trong yêu cầu hiện tại | Đã xác thực, tenant X, ca trực, purpose |
-| **Policy decision** | Kết quả sau khi đánh giá quyền và điều kiện | ALLOW, DENY, REVIEW |
+| **Subject** | Authenticated user or workload | Support agent, notification worker |
+| **Role** | Group of job responsibilities | `SUPPORT_AGENT`, `REPORT_VIEWER` |
+| **Permission** | Capability to perform an action on a resource type | `ticket:read_assigned` |
+| **Resource/asset** | Object or dataset to protect | `support/tickets`, an attachment |
+| **Operation** | Specific action | View, update, aggregate, export, delete |
+| **Role assignment** | Managed subject–role relationship | Employee A belongs to the support team of tenant X |
+| **Session/context** | Effective role in the current request | Authenticated, tenant X, on-shift, purpose |
+| **Policy decision** | Outcome after evaluating permissions and conditions | ALLOW, DENY, REVIEW |
 
-Mô hình khái niệm:
+Conceptual model:
 
 ~~~text
 User/Workload ──assigned_to──> Role ──granted──> Permission
-Permission = Operation trên Resource/ResourceType
+Permission = Operation on Resource/ResourceType
 Decision = RolePermission AND DataScope AND ContextConditions
 ~~~
 
-Dòng cuối không phải cú pháp chuẩn RBAC; nó biểu diễn **kiến trúc RBAC được tăng cường** để giới hạn dữ liệu.
+The last line is not standard RBAC syntax; it represents an **augmented RBAC architecture** for scoping data.
 
-### 1.1. Vì sao RBAC hữu ích?
+### 1.1. Why is RBAC useful?
 
-RBAC giúp tránh cấp từng quyền rời rạc cho từng nhân viên. Khi có người mới vào nhóm hỗ trợ, họ được cấp một role đã phê duyệt thay vì tùy tiện trao quyền từng database. Khi rời nhóm, quyền có thể được thu hồi thông qua thay đổi role assignment.
+RBAC avoids granting piecemeal permissions to individual employees. When a new hire joins support, they receive an approved role rather than ad-hoc grants across individual databases. When they leave the team, permissions can be revoked by updating role assignments.
 
-Tuy nhiên, RBAC thuần túy có điểm yếu nếu chỉ dùng role rộng:
+However, pure RBAC has weaknesses when relying solely on broad roles:
 
-- Mọi người cùng role có thể thấy dữ liệu của mọi khách hàng.
-- Role không tự biết một ticket được phân công cho ai.
-- Role không thể hiện mục đích đang xử lý là hỗ trợ, phân tích hay marketing.
-- Một role có thể bị cấp quyền export dù chỉ cần xem màn hình.
-- Một bảng có thể chứa nhiều field với mức độ nhạy cảm khác nhau.
+- Everyone with the same role may see every customer’s data.
+- A role does not inherently know who a ticket is assigned to.
+- A role does not express whether the processing purpose is support, analytics, or marketing.
+- A role may be granted export rights when only on-screen viewing is needed.
+- A single table may contain fields with different sensitivity levels.
 
-**RBAC là điểm khởi đầu quản trị quyền, không phải lời giải đầy đủ cho data minimization.**
+**RBAC is the starting point for access governance, not a complete solution for data minimization.**
 
-## 2. Những câu hỏi phải trả lời trước khi cấp quyền
+## 2. Questions to answer before granting permissions
 
-Thay vì bắt đầu bằng tên bảng hoặc câu hỏi “có được SELECT hay không?”, hãy phân rã một yêu cầu truy cập:
+Instead of starting with a table name or asking “can they SELECT?”, decompose an access request:
 
-1. **Ai** thực hiện? User, service account, job hay vendor?
-2. **Vai trò công việc** là gì và ai đã cấp/duyệt?
-3. **Vì mục đích nào** được phép xử lý?
-4. **Tài sản nào** đang bị truy cập, thuộc owner nào?
-5. **Những bản ghi nào** được phép, theo tenant/assignment/case?
-6. **Những trường nào** thật sự cần, thuộc category/nhãn nào?
-7. **Thao tác nào**: đọc, sửa, tổng hợp, chia sẻ, export, xóa?
-8. **Đầu ra sẽ đến đâu**: màn hình nội bộ, BI, log, vendor, model?
-9. **Hiệu lực tới khi nào**, có hold/retention/approval riêng không?
-10. **Bằng chứng nào** chứng minh quyết định đã được thực thi?
+1. **Who** is acting? User, service account, job, or vendor?
+2. **What is the job role** and who granted/approved it?
+3. **For what permitted purpose** is processing authorized?
+4. **Which asset** is being accessed, and who owns it?
+5. **Which records** are permitted, by tenant/assignment/case?
+6. **Which fields** are truly required, and under which category/label?
+7. **Which operation**: read, update, aggregate, share, export, or delete?
+8. **Where will the output go**: internal UI, BI, logs, vendor, or model?
+9. **Until when is it valid**, and are there separate holds/retention/approvals?
+10. **What evidence** proves the decision was enforced?
 
-Một thiết kế có thể định nghĩa quyền:
+A design might define a permission as:
 
 ~~~text
 role        = SUPPORT_AGENT
@@ -86,74 +86,74 @@ purpose     = SUPPORT_ASSIGNED_CASE
 recipient   = AUTHORIZED_SUPPORT_UI
 ~~~
 
-Trong ví dụ này, role chỉ xác nhận **loại công việc**. Quyền thực tế còn phụ thuộc tình trạng phân công, nhãn và từng field.
+In this example, the role only confirms the **job type**. Actual access still depends on assignment status, labels, and individual fields.
 
-## 3. Nhãn phân loại không phải quyền truy cập
+## 3. Classification labels are not access permissions
 
-Phân loại giúp đánh giá mức bảo vệ cần thiết. **Label không tự trao quyền**.
+Classification helps assess the protection level required. **A label does not by itself grant access**.
 
-| Nhãn hoặc trạng thái | Yêu cầu cần xem xét | Không được suy diễn |
+| Label or state | Requirements to consider | What must not be inferred |
 |---|---|---|
-| **PUBLIC đã xác minh** | Chính sách công bố, nguồn, scope và version | Dữ liệu không có owner thì là PUBLIC |
-| **INTERNAL** | Quyền theo nhiệm vụ, không tự public link | Mọi nhân viên đều cần xem |
-| **CONFIDENTIAL** | Need-to-know, kiểm soát trường/bản ghi/chia sẻ | Có role nội bộ là được đọc mọi record |
-| **SECRET** | Quyền cực hẹp, tránh sao chép và log raw | Admin hệ thống mặc định được đọc secret |
-| **PERSONAL_CONTACT** | Purpose liên hệ, recipient và field scope | Dịch vụ báo cáo cũng cần email |
-| **FREE_TEXT/ATTACHMENT** | Phân loại theo nội dung, nguồn và rủi ro | Field không có regex nhạy cảm là an toàn |
-| **UNKNOWN/UNSCANNED** | Hạn chế và review | Tự coi INTERNAL/PUBLIC để xử lý dễ hơn |
+| **Verified PUBLIC** | Publication policy, source, scope, and version | Unowned data is PUBLIC |
+| **INTERNAL** | Task-based permissions, no automatic public links | Every employee needs to view it |
+| **CONFIDENTIAL** | Need-to-know, field/record/sharing controls | Holding an internal role grants reading all records |
+| **SECRET** | Very narrow access, avoid copying and raw logging | System admins can read secrets by default |
+| **PERSONAL_CONTACT** | Contact purpose, recipient, and field scope | Reporting services also need emails |
+| **FREE_TEXT/ATTACHMENT** | Classify by content, source, and risk | Fields without sensitive regex matches are safe |
+| **UNKNOWN/UNSCANNED** | Restrict and review | Treat as INTERNAL/PUBLIC for easier handling |
 
-Ví dụ, một `ANALYST` có thể được xem **số đơn hàng tổng hợp** dẫn xuất từ dữ liệu CONFIDENTIAL, nhưng không được xem email khách hàng. Độ nhạy cảm của đầu ra phải được đánh giá riêng: nếu nhóm thống kê chỉ có một người và kết hợp dữ liệu khác có thể suy ra danh tính, không tự hạ nhãn xuống PUBLIC.
+For example, an `ANALYST` may view **aggregated order counts** derived from CONFIDENTIAL data, without viewing customer emails. Output sensitivity must be evaluated separately: if a statistical group has only one person and combining it with other data can deduce identity, do not automatically downgrade the label to PUBLIC.
 
-### 3.1. Classification, clearance và need-to-know
+### 3.1. Classification, clearance, and need-to-know
 
-Một số hệ thống dùng khái niệm **clearance**: chủ thể có mức được phép tương ứng với nhãn. Nhưng chỉ kiểm tra `clearance >= label` thường **chưa đủ**. Cần kiểm tra cả:
+Some systems use **clearance**: a subject has an authorized level matching a label. Yet checking only `clearance >= label` is usually **insufficient**. You must also verify:
 
-- Role có quyền thực hiện operation?
-- Chủ thể có quan hệ hợp lệ với bản ghi?
-- Purpose hiện hành có được phê duyệt không?
-- Field và recipient có trong scope?
-- Quyền có đang bị thu hồi/hết hạn?
-- Có policy bổ sung theo tenant, khu vực hoặc trạng thái không?
+- Does the role have permission to perform the operation?
+- Does the subject have a valid relationship to the record?
+- Is the current purpose approved?
+- Are the fields and recipient within scope?
+- Has the permission been revoked or expired?
+- Are there additional policies by tenant, region, or state?
 
-Không mặc định mọi taxonomy có thứ tự tuyến tính; **nhãn theo danh mục và compartment** có thể không so sánh chỉ bằng một số.
+Do not assume every taxonomy is linearly ordered; **category-based labels and compartments** may not compare using a single number.
 
-## 4. Thiết kế role catalog theo trách nhiệm công việc
+## 4. Designing a role catalog by job responsibility
 
-Một role tốt nên đại diện cho **nhóm nhiệm vụ ổn định**, không phải quyền truy cập tất cả dữ liệu của một bộ phận.
+A good role should represent a **stable set of responsibilities**, not access to all data in a department.
 
-| Role minh họa | Nhiệm vụ chính | Quyền tối thiểu cần xem xét |
+| Illustrative role | Primary responsibility | Minimal permissions to consider |
 |---|---|---|
-| `CUSTOMER` | Quản lý cuộc hẹn của chính mình | Đọc/sửa trong trạng thái cho phép, đúng owner |
-| `SUPPORT_AGENT` | Xử lý ticket được phân công | Xem/update ticket liên quan; field có kiểm soát |
-| `SUPPORT_LEAD` | Phân công và review escalations | Xem phạm vi team hoặc case theo workflow |
-| `REPORT_VIEWER` | Đọc dashboard | Chỉ đọc kết quả tổng hợp được duyệt |
-| `REPORT_BUILDER` | Tạo báo cáo mới | Tập dữ liệu giảm chi tiết; export cần quyền riêng |
-| `SECURITY_ANALYST` | Điều tra sự kiện bảo mật | Audit metadata và case scope theo approval |
-| `PRIVACY_REVIEWER` | Đánh giá mục đích/retention/điều kiện | Xem metadata và phần nội dung cần xác minh |
-| `DATA_STEWARD` | Quản lý catalog và nhãn | Sửa metadata có version, không tự lấy mọi payload |
-| `PLATFORM_OPERATOR` | Vận hành hạ tầng | Cấu hình, health, metrics; không mặc nhiên raw PII |
-| `EXPORT_APPROVER` | Phê duyệt chia sẻ dữ liệu | Duyệt phạm vi, không nhất thiết tự thực thi |
-| `RETENTION_EXECUTOR` | Chạy job vòng đời được duyệt | Chạy theo manifest/policy, không xuất dữ liệu tùy ý |
-| `VENDOR_CASE_WORKER` | Hỗ trợ theo hợp đồng/case | Chỉ case và trường được cho phép trong thời hạn |
+| `CUSTOMER` | Manage own appointments | Read/update in permitted states, verified owner |
+| `SUPPORT_AGENT` | Handle assigned tickets | View/update related tickets; controlled fields |
+| `SUPPORT_LEAD` | Assign and review escalations | View team or case scope per workflow |
+| `REPORT_VIEWER` | Read dashboards | Read approved aggregates only |
+| `REPORT_BUILDER` | Build new reports | Minimized datasets; export requires separate permission |
+| `SECURITY_ANALYST` | Investigate security events | Audit metadata and case scope per approval |
+| `PRIVACY_REVIEWER` | Assess purpose/retention/conditions | View metadata and content excerpts needed for verification |
+| `DATA_STEWARD` | Manage catalog and labels | Update versioned metadata, not arbitrarily pull all payloads |
+| `PLATFORM_OPERATOR` | Operate infrastructure | Configuration, health, metrics; not raw PII by default |
+| `EXPORT_APPROVER` | Approve data sharing | Approve scope, not necessarily execute transfers |
+| `RETENTION_EXECUTOR` | Run approved lifecycle jobs | Execute per manifest/policy, not export data arbitrarily |
+| `VENDOR_CASE_WORKER` | Support per contract/case | Only permitted cases and fields within validity window |
 
-**Không tạo role `SUPER_DATA_ADMIN` dùng cho mọi tác vụ thường ngày.** Khi cần quyền vượt chuẩn, tách workflow đặc quyền và chứng cứ.
+**Do not create a `SUPER_DATA_ADMIN` role for routine daily operations.** When elevated access is needed, separate privileged workflows and evidence.
 
-### 4.1. Tránh role explosion
+### 4.1. Avoiding role explosion
 
-Nếu tổ chức tạo role `support-tenant-A-ticket-123-read-notes` cho từng record, số role có thể tăng không kiểm soát. Một thiết kế có thể dùng:
+If an organization creates roles like `support-tenant-A-ticket-123-read-notes` for each record, role counts can grow uncontrollably. A design can use:
 
-- **RBAC** cho loại công việc và operation.
-- **ABAC** cho tenant, classification, purpose, thời gian.
-- **ReBAC** cho quan hệ assigned-to/owner-of/team-member-of.
-- **Policy engine hoặc code service** để kết hợp các điều kiện.
+- **RBAC** for job type and operation.
+- **ABAC** for tenant, classification, purpose, and time.
+- **ReBAC** for assigned-to/owner-of/team-member-of relationships.
+- **A policy engine or service code** to combine conditions.
 
-Kết hợp các mô hình không có nghĩa mọi sản phẩm phải dùng một engine riêng. Hệ thống nhỏ có thể thực hiện tại service/repository, miễn là policy rõ và có test.
+Combining models does not mean every product needs a standalone engine. Small systems can implement this in services/repositories, provided policies are explicit and tested.
 
-## 5. Permission cần gắn với dữ liệu và thao tác cụ thể
+## 5. Permissions must bind to specific data and operations
 
-Các quyền `READ`, `WRITE`, `ADMIN` thường quá rộng khi dùng trên nhiều loại dữ liệu.
+`READ`, `WRITE`, and `ADMIN` permissions are usually too broad when applied across diverse data types.
 
-Một taxonomy có thể gồm:
+A taxonomy might include:
 
 ~~~text
 appointment:summary:read
@@ -173,64 +173,64 @@ sharing:agreement:approve
 credential:reference:use_without_reveal
 ~~~
 
-Quyền `credential:reference:use_without_reveal` minh họa việc một service có thể **dùng secret qua cơ chế quản lý** mà không nhận giá trị bản rõ hoặc quyền export secret.
+The permission `credential:reference:use_without_reveal` illustrates how a service can **use a secret via a managed mechanism** without receiving the plaintext value or secret export rights.
 
-### 5.1. Ma trận role–operation–data
+### 5.1. Role–operation–data matrix
 
 | Role | Appointment summary | Contact | Ticket details | BI aggregate | Raw export | Purge |
 |---|---|---|---|---|---|---|
-| Customer | Own records | Own, khi cần | Own case | Không | Quy trình yêu cầu riêng | Không |
-| Support agent | Assigned-case context | Khi cần cho case | Assigned only | Không | Không | Không |
-| Support lead | Team/case scope | Có điều kiện | Team/escalation | Có thể xem số liệu team | Không mặc định | Không |
-| Report viewer | Không cần | Không | Không | Đọc được duyệt | Không | Không |
-| Report builder | Có thể dùng projection | Không mặc định | Không | Tạo/đọc aggregate | Cần approval riêng | Không |
-| Security analyst | Chỉ phần liên quan case | Theo điều tra được duyệt | Theo incident scope | Không mặc định | Cần approval riêng | Không |
-| Data steward | Catalog metadata | Không mặc định raw | Catalog metadata | Catalog metadata | Không | Không |
-| Retention executor | Theo manifest đã duyệt | Không được xuất | Theo manifest | Theo policy | Không | Chỉ action được duyệt |
-| Platform operator | Health/metadata | Không mặc định | Không mặc định | Hạ tầng | Không | Không mặc định |
+| Customer | Own records | Own, when needed | Own case | No | Separate request workflow | No |
+| Support agent | Assigned-case context | When needed for case | Assigned only | No | No | No |
+| Support lead | Team/case scope | Conditional | Team/escalation | May view team metrics | Not by default | No |
+| Report viewer | Not needed | No | No | Approved reads | No | No |
+| Report builder | May use projection | Not by default | No | Create/read aggregates | Requires separate approval | No |
+| Security analyst | Only case-relevant parts | Per approved investigation | Per incident scope | Not by default | Requires separate approval | No |
+| Data steward | Catalog metadata | Not raw by default | Catalog metadata | Catalog metadata | No | No |
+| Retention executor | Per approved manifest | Must not export | Per manifest | Per policy | No | Approved actions only |
+| Platform operator | Health/metadata | Not by default | Not by default | Infrastructure | No | Not by default |
 
-Ma trận thể hiện **hướng thiết kế**, không tự xác nhận ai đã có quyền. Mỗi dòng cần liên kết dữ liệu nguồn và điều kiện nghiệp vụ, classification, policy version và người phê duyệt.
+The matrix shows **design direction**, not confirmation of who already has access. Each row must link to source data and business conditions, classification, policy version, and approver.
 
-## 6. Data scope: asset, field, record, row và tenant
+## 6. Data scope: asset, field, record, row, and tenant
 
-Một lỗi thường gặp là gán role đủ đúng nhưng **resource quá rộng**.
+A common mistake is assigning the right role while leaving the **resource overly broad**.
 
 ### 6.1. Asset-level access
 
-Ví dụ một role được xem dataset `monthly_booking_aggregate`. Quyền này chưa tự cho phép truy vấn `appointments` có dữ liệu chi tiết là nguồn tạo aggregate.
+Suppose a role can view the `monthly_booking_aggregate` dataset. That permission does not automatically allow querying `appointments`, which holds the detailed source data used to build the aggregate.
 
 ### 6.2. Field/column-level access
 
-Một ticket có thể chứa `status`, `category`, `email`, `free_text_notes`, `attachment`. Nhân viên cần phân loại lỗi có thể chỉ cần status/category. Dù được phép đọc ticket, họ không mặc nhiên được nhận mọi field.
+A ticket may contain `status`, `category`, `email`, `free_text_notes`, and `attachment`. Staff triaging issues may only need status/category. Even when allowed to read a ticket, they do not automatically receive every field.
 
-**Projection ở nguồn** là biện pháp hữu ích: thay vì đọc nguyên entity rồi xóa field trong UI, truy vấn và trả đúng DTO được duyệt.
+**Source-side projection** is a useful control: instead of reading the full entity and removing fields in the UI, query and return only the approved DTO.
 
 ### 6.3. Record/row-level access
 
-Hai người cùng `SUPPORT_AGENT` nhưng được phân công hai case khác nhau. Quyền phải được ràng buộc với `ticket.assigned_team` hoặc quan hệ tương đương, **không chỉ role**.
+Two people may both hold `SUPPORT_AGENT` while assigned to different cases. Access must be bound to `ticket.assigned_team` or an equivalent relationship, **not just the role**.
 
-Điều kiện cần kiểm tra ở **backend và/hoặc database**, vì ID trong URL có thể bị sửa. Không tin `assigned_to`, `tenant_id` do client gửi.
+Conditions must be checked at the **backend and/or database**, because URL IDs can be tampered with. Never trust `assigned_to` or `tenant_id` sent by the client.
 
 ### 6.4. Tenant isolation
 
-Trong hệ đa tenant, `SUPPORT_AGENT` của tenant A không được đọc dữ liệu tenant B, kể cả khi hai tenant có cùng bảng vật lý. Tenant được xác minh từ **identity/session đáng tin**, không phải query parameter tự khai.
+In a multi-tenant system, a `SUPPORT_AGENT` in tenant A must not read tenant B’s data, even if both tenants share the same physical table. Tenant must be verified from **trusted identity/session context**, not a self-asserted query parameter.
 
-### 6.5. Time và state scope
+### 6.5. Time and state scope
 
-Một quyền có thể chỉ có hiệu lực trong ca trực, khoảng thời gian được phê duyệt hoặc khi ticket đang mở và được phân công. Khi case chuyển nhóm, cache và index cũng phải xét **quyền hiện hành**.
+A permission may be valid only during an on-call shift, an approved window, or while a ticket is open and assigned. When a case is reassigned to another team, caches and indexes must also reflect **current permissions**.
 
-## 7. RBAC thuần túy khác ABAC và ReBAC
+## 7. How pure RBAC differs from ABAC and ReBAC
 
-| Mô hình | Quyết định dựa trên | Ví dụ | Giới hạn |
+| Model | Decision based on | Example | Limitation |
 |---|---|---|---|
-| **RBAC** | Vai trò và permission | Role support được đọc ticket | Không phân biệt ticket nào nếu không bổ sung |
-| **ABAC** | Thuộc tính actor, asset và context | Tenant, classification, purpose, time window | Cần nguồn thuộc tính đáng tin và policy rõ |
-| **ReBAC** | Quan hệ chủ thể–tài nguyên | Actor được phân công ticket | Quan hệ có thể thay đổi và cache stale |
-| **Row-level security** | Điều kiện lọc hàng ở database | Chỉ tenant của session | Không tự giải quyết purpose hoặc field |
-| **Column/field authorization** | Được đọc/sửa field nào | Support chỉ đọc category/status | Cần enforcement ở mọi serializer/export |
-| **Purpose-based control** | Mục đích xử lý được phê duyệt | Email dùng cho notification, không cho marketing | Không thể dựa vào purpose tự khai |
+| **RBAC** | Roles and permissions | Support role can read tickets | Does not distinguish which ticket without additions |
+| **ABAC** | Actor, asset, and context attributes | Tenant, classification, purpose, time window | Requires trusted attribute sources and clear policy |
+| **ReBAC** | Subject–resource relationships | Actor is assigned to ticket | Relationships can change and caches go stale |
+| **Row-level security** | Database row filtering predicates | Only session’s tenant | Does not resolve purpose or fields on its own |
+| **Column/field authorization** | Which fields can be read/edited | Support reads only category/status | Requires enforcement in every serializer/export |
+| **Purpose-based control** | Approved processing purpose | Email used for notifications, not marketing | Cannot rely on self-asserted purpose |
 
-Trong thực tế, một quyết định có thể là:
+In practice, a decision may look like:
 
 ~~~text
 ALLOW =
@@ -244,94 +244,94 @@ ALLOW =
     AND approvalStillEffective
 ~~~
 
-**Không có một điều kiện đúng riêng lẻ nào thay thế tất cả điều kiện còn lại.**
+**No single true condition replaces all the remaining conditions.**
 
-### 7.1. Deny-by-default và precedence
+### 7.1. Deny-by-default and precedence
 
-Một policy cần có quy tắc xử lý khi:
+A policy must define how to handle cases where:
 
-- Role cho phép nhưng nhãn dữ liệu yêu cầu hạn chế hơn.
-- Một actor có hai role với quyền mâu thuẫn.
-- Một rule cho phép đọc, rule khác cấm export.
-- Assignment đã hết nhưng role chưa bị thu hồi.
-- Classification chưa xác minh hoặc policy service mất kết nối.
+- The role permits access, but the data label requires stricter limits.
+- An actor holds two roles with conflicting permissions.
+- One rule allows reading, while another prohibits exporting.
+- The assignment ended, though the role has not been revoked.
+- Classification is unverified or the policy service is unreachable.
 
-Với dữ liệu nhạy cảm, một chiến lược thường hữu ích là **explicit deny / restrictive condition thắng quyền rộng**, nhưng cách kết hợp cụ thể phải được thiết kế nhất quán; tránh tự gộp tất cả permission bằng phép OR rồi mở quyền trái mục đích.
+For sensitive data, a commonly useful strategy is **explicit deny / restrictive condition overrides broad grants**, though the exact combination logic must be designed consistently; avoid blindly OR-ing all permissions together and opening access outside purpose.
 
-## 8. Least privilege, least data và separation of duties
+## 8. Least privilege, least data, and separation of duties
 
-**Least privilege**: chỉ trao quyền cần để hoàn thành nhiệm vụ. **Least data**: chỉ để actor xử lý những bản ghi và trường cần thiết. Hai nguyên tắc phải đi cùng nhau.
+**Least privilege**: grant only the permissions needed to complete the task. **Least data**: let the actor handle only the records and fields needed. Both principles must operate together.
 
-### 8.1. Ví dụ phân tách nhiệm vụ (SoD)
+### 8.1. Separation of duties (SoD) examples
 
-Một nhân viên có quyền **đề xuất hạ nhãn SECRET xuống INTERNAL** không nên mặc định có quyền **tự phê duyệt chính đề xuất**. Tương tự, người đề xuất xóa một asset nhạy cảm có thể cần người khác xác nhận trước khi thực thi.
+An employee permitted to **propose downgrading SECRET to INTERNAL** should not by default be able to **approve their own proposal**. Similarly, someone proposing deletion of a sensitive asset may require another person to confirm before execution.
 
-Các quyền có thể tách:
+Permissions that can be separated:
 
-- `classification:change:propose` và `classification:change:approve`.
-- `sharing:export:request` và `sharing:export:approve`.
-- `retention:dispose:plan` và `retention:dispose:execute_approved`.
-- `role:grant:request` và `role:grant:approve`.
+- `classification:change:propose` and `classification:change:approve`.
+- `sharing:export:request` and `sharing:export:approve`.
+- `retention:dispose:plan` and `retention:dispose:execute_approved`.
+- `role:grant:request` and `role:grant:approve`.
 
-Tùy mức rủi ro, tổ chức có thể cho phép một số hành động cùng người theo quy trình nhưng cần lý do, log và kiểm soát tương ứng. Không cố áp SoD cứng nhắc khiến không ai có thể vận hành hệ thống, cũng không bỏ qua rủi ro tự phê duyệt.
+Depending on risk, an organization may allow certain actions by the same person under a workflow with justification, logging, and commensurate controls. Neither enforce rigid SoD that blocks operations nor ignore self-approval risks.
 
-### 8.2. Quyền tạm thời và JIT
+### 8.2. Temporary access and JIT
 
-**Just-in-time (JIT) access** cho phép cấp quyền hạn chế thời gian theo một tác vụ được duyệt:
+**Just-in-time (JIT) access** grants time-bound permissions for an approved task:
 
-- Actor, role và case rõ ràng.
-- Phạm vi asset/tenant/field/operation.
-- Điều kiện phê duyệt và lý do.
-- Thời điểm bắt đầu/kết thúc.
-- Cơ chế tự thu hồi và audit metadata.
-- Kiểm tra downstream, session và policy cache sau thu hồi.
+- Clear actor, role, and case.
+- Asset/tenant/field/operation scope.
+- Approval conditions and justification.
+- Start/end timestamps.
+- Automatic revocation and minimal audit metadata.
+- Downstream, session, and policy cache checks after revocation.
 
-JIT không thay thế field minimization. Một quyền `read_all_customers` trong 10 phút vẫn có thể quá rộng.
+JIT does not replace field minimization. A `read_all_customers` permission for 10 minutes can still be overly broad.
 
-## 9. Vòng đời role assignment và quyền
+## 9. Role assignment and permission lifecycle
 
-Một bản cấp role nên có ít nhất:
+A role assignment record should include at least:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `assignment_id` | Định danh quyết định cấp quyền |
-| `subject_ref` | Danh tính người/workload được xác minh |
-| `role_id` | Vai trò từ role catalog |
-| `scope_ref` | Tenant/team/project/case nếu có |
-| `approved_by` | Người có thẩm quyền |
-| `reason` / `purpose_ref` | Nhiệm vụ và điều kiện liên quan |
-| `effective_from` / `expires_at` | Khoảng hiệu lực |
-| `policy_version` | Quy tắc dùng khi cấp quyền |
-| `revoked_at` | Thời điểm thu hồi nếu có |
-| `last_review_at` | Lần rà soát gần nhất |
+| `assignment_id` | Grant decision identifier |
+| `subject_ref` | Verified human/workload identity |
+| `role_id` | Role from the role catalog |
+| `scope_ref` | Tenant/team/project/case if applicable |
+| `approved_by` | Authorized approver |
+| `reason` / `purpose_ref` | Related task and conditions |
+| `effective_from` / `expires_at` | Validity window |
+| `policy_version` | Rules applied when granting |
+| `revoked_at` | Revocation timestamp if revoked |
+| `last_review_at` | Most recent access review |
 
 ### 9.1. Joiner–mover–leaver
 
-- **Joiner:** cấp role tối thiểu theo nhiệm vụ, không copy quyền của người tiền nhiệm nguyên trạng.
-- **Mover:** khi nhân viên chuyển bộ phận, thu hồi role cũ trước hoặc đồng thời với cấp role mới.
-- **Leaver:** vô hiệu hóa identity/session/credential liên quan và kiểm tra quyền ở vendor.
-- **Temporary contractor:** quyền theo thời hạn và hợp đồng, hạn chế dữ liệu.
-- **Service account:** owner, workload identity và scope, không dùng tài khoản cá nhân chia sẻ.
+- **Joiner:** grant minimal roles per task; do not copy a predecessor’s permissions verbatim.
+- **Mover:** when staff change departments, revoke old roles before or concurrently with granting new ones.
+- **Leaver:** disable associated identities/sessions/credentials and review vendor access.
+- **Temporary contractor:** time-bound and contract-bound access with minimized data.
+- **Service account:** owner, workload identity, and scope; never share personal accounts.
 
-**Thu hồi assignment trong bảng quyền chưa chắc khiến access token, session cache, signed URL hoặc bản export đã tải ngay lập tức hết hiệu lực.** Cần thiết kế cách đồng bộ và xác minh thu hồi.
+**Revoking an assignment in a permissions table does not guarantee that access tokens, session caches, signed URLs, or already-downloaded exports expire immediately.** Synchronization and revocation verification must be designed explicitly.
 
 ### 9.2. Access review/recertification
 
-Định kỳ hoặc khi có thay đổi, owner cần hỏi:
+Periodically or upon change, owners should ask:
 
-1. Role còn phục vụ công việc hiện tại không?
-2. Quyền nào chưa dùng hoặc vượt mức cần thiết?
-3. Các tenant, team, asset và recipient có còn hợp lệ?
-4. Các quyền đặc quyền, quyền export, bulk read, deletion có cần giữ?
-5. Có role assignment mồ côi, account đã nghỉ hoặc token tồn quá hạn?
-6. Có thiếu dữ liệu về người phê duyệt, thời điểm hết hiệu lực?
-7. Các hệ thống downstream có áp quyền thu hồi đúng không?
+1. Does the role still serve the current job?
+2. Which permissions are unused or exceed what is needed?
+3. Are the tenants, teams, assets, and recipients still valid?
+4. Do privileged, export, bulk read, and deletion rights still need to remain?
+5. Are there orphaned role assignments, departed accounts, or overdue tokens?
+6. Is metadata missing about approvers or expiration times?
+7. Do downstream systems enforce revocations properly?
 
-Không coi **một lần đăng nhập gần đây** là bằng chứng role còn cần cho mọi thao tác dữ liệu.
+Do not treat **a recent login** as proof that a role is still needed for every data operation.
 
-## 10. Mẫu YAML: RBAC gắn với phân loại và purpose
+## 10. YAML example: RBAC bound to classification and purpose
 
-Ví dụ là **schema khái niệm do bài học thiết kế**, không phải format mặc định của Spring Security hoặc một policy engine.
+This example is a **conceptual schema designed for this lesson**, not a default Spring Security format or a specific policy engine format.
 
 ~~~yaml
 policy_id: DATA_RBAC_BOOKING_V1
@@ -433,59 +433,59 @@ governance:
   review_on_new_recipient: true
 ~~~
 
-`APPROVED_EXAMPLE` chỉ đánh dấu đây là ví dụ, **không thay thế phê duyệt thật**. Cần biến YAML thành quyền trong identity system, API/service, query, export và kiểm thử. Không tin `role`, `classification`, `purpose` do client tự khai.
+`APPROVED_EXAMPLE` only marks this as an example; it **does not replace real approval**. The YAML must be translated into permissions in the identity system, APIs/services, queries, exports, and tests. Never trust `role`, `classification`, or `purpose` self-asserted by the client.
 
-### 10.1. Policy version và thay đổi schema
+### 10.1. Policy versions and schema changes
 
-Nếu một developer thêm `identity_document_number` vào bảng `appointments`, role đang có quyền `SELECT *` sẽ vô tình nhận thêm dữ liệu. Một **field allowlist** hoặc DTO projection có thể ngăn mở rộng tự động.
+If a developer adds `identity_document_number` to the `appointments` table, any role with `SELECT *` will accidentally receive the new data. A **field allowlist** or DTO projection can prevent automatic expansion.
 
-Khi schema thêm field/category/recipient, nên:
+When a schema adds a field/category/recipient:
 
-- Đánh giá purpose và classification.
-- Quyết định role nào **thật sự cần**.
-- Cập nhật policy với version mới và reviewer.
-- Kiểm thử các endpoint, event và export bị ảnh hưởng.
-- Đối soát access token/policy cache khi chuyển phiên bản.
+- Evaluate purpose and classification.
+- Decide which roles **truly need it**.
+- Update the policy with a new version and reviewer.
+- Test affected endpoints, events, and exports.
+- Reconcile access tokens/policy caches during version rollout.
 
-## 11. Kiến trúc thực thi: Policy Decision và Enforcement
+## 11. Enforcement architecture: Policy Decision and Enforcement
 
 ~~~mermaid
 flowchart TD
-    A["User / service workload"] --> B["Authentication: identity đáng tin"]
+    A["User / service workload"] --> B["Authentication: trusted identity"]
     B --> C["API / service PEP"]
     C --> D["Policy decision"]
     E["Role assignment / role catalog"] --> D
     F["Data catalog: label + owner"] --> D
     G["Purpose registry + approvals"] --> D
     H["Tenant / ticket relationship"] --> D
-    D --> I{"Role + scope + operation + recipient hợp lệ?"}
-    I -- "Không / thiếu chứng cứ" --> J["DENY / RESTRICT + audit metadata"]
-    I -- "Có" --> K["Read approved row/field projection"]
+    D --> I{"Role + scope + operation + recipient valid?"}
+    I -- "No / missing evidence" --> J["DENY / RESTRICT + audit metadata"]
+    I -- "Yes" --> K["Read approved row/field projection"]
     K --> L["Output authorization & masking"]
     L --> M["Allowed recipient / response"]
     M --> N["Lineage, retention, audit metadata"]
 ~~~
 
-Một **Policy Decision Point (PDP)** đưa ra quyết định; **Policy Enforcement Point (PEP)** ngăn thao tác trái quyền ở nơi dữ liệu được sử dụng hoặc truyền. Dù dùng library nội bộ hay engine độc lập, phải tránh chỉ áp policy ở UI.
+A **Policy Decision Point (PDP)** renders decisions; a **Policy Enforcement Point (PEP)** blocks unauthorized operations where data is used or transmitted. Whether using an internal library or a standalone engine, avoid enforcing policy solely in the UI.
 
-### 11.1. Các điểm thực thi quan trọng
+### 11.1. Key enforcement points
 
-| Lớp | Kiểm soát cần triển khai |
+| Layer | Controls to implement |
 |---|---|
-| **API Gateway** | Xác thực, scope tuyến đường, rate limit, chặn client không đáng tin |
+| **API Gateway** | Authentication, route scopes, rate limits, reject untrusted clients |
 | **Controller/Service** | Purpose, role permission, record/field authorization |
-| **Repository/DB** | Tenant filter, projection, column privileges, RLS khi phù hợp |
-| **Event broker** | Consumer identity, topic/field contract, recipient controls |
+| **Repository/DB** | Tenant filter, projection, column privileges, RLS where appropriate |
+| **Event broker** | Consumer identity, topic/field contracts, recipient controls |
 | **ETL/BI** | Source authorization, dataset scope, output classification/export |
-| **Object storage** | Bucket/object ACL, link, expiry và versioning |
-| **Log/observability** | Metadata allowlist, quyền query/export logs |
-| **Search/RAG** | ACL và classification trước retrieval/context |
-| **Vendor integration** | Agreement scope, endpoint, token và recipient |
-| **Deletion/retention** | Chỉ executor được duyệt, manifest, hold và verification |
+| **Object storage** | Bucket/object ACLs, links, expiry, and versioning |
+| **Logs/observability** | Metadata allowlists, log query/export permissions |
+| **Search/RAG** | ACLs and classification before retrieval/context |
+| **Vendor integration** | Agreement scope, endpoint, token, and recipient |
+| **Deletion/retention** | Approved executors only, manifests, holds, and verification |
 
-Một role được cấp ở gateway không tự cấp cho caller quyền xem mọi record; service/repository vẫn phải quyết định resource hiện hành.
+A role checked at the gateway does not grant the caller permission to view all records; the service/repository must still evaluate the current resource.
 
-## 12. Pseudocode: kiểm tra role và dữ liệu trước khi trả response
+## 12. Pseudocode: checking role and data before returning a response
 
 ~~~text
 readTicketDetail(actor, ticketId, requestedFields, destination):
@@ -534,28 +534,28 @@ readTicketDetail(actor, ticketId, requestedFields, destination):
     return output
 ~~~
 
-Đây là **pseudocode**, không phải code production. Đối với một ticket có `tenant_id`, phải kiểm tra tenant/assignment ở **cùng ranh giới truy vấn an toàn** để tránh race giữa kiểm tra và đọc.
+This is **pseudocode**, not production code. For a ticket with `tenant_id`, tenant/assignment checks must occur within the **same secure query boundary** to prevent races between checking and reading.
 
-### 12.1. TOCTOU và dữ liệu thay đổi
+### 12.1. TOCTOU and changing data
 
-Ticket có thể được chuyển cho nhóm khác ngay sau khi service kiểm tra assignment. Một thiết kế an toàn phải cân nhắc transaction, điều kiện `WHERE` trong truy vấn cuối, phiên bản dữ liệu hoặc cơ chế nhất quán tương đương. Không mặc định bước kiểm tra trước đó còn hiệu lực mãi.
+A ticket may be reassigned to another team immediately after the service checks assignment. A safe design must account for transactions, `WHERE` predicates in the final query, data versions, or equivalent consistency controls. Do not assume a prior check remains valid indefinitely.
 
-### 12.2. Bảo vệ thông tin qua mã lỗi
+### 12.2. Protecting information via error codes
 
-Khi actor không được quyền, API không nên tiết lộ “ticket này thuộc tenant B, do người X tạo” trong response. Có thể dùng thông điệp tổng quát phù hợp sản phẩm, trong khi audit có kiểm soát ghi decision reason để điều tra.
+When an actor lacks permission, the API should not disclose “this ticket belongs to tenant B, created by user X” in the response. A generic product-appropriate message may be used, while controlled audit logging records the decision reason for investigation.
 
-## 13. Spring Boot/Spring Security: role ở lớp service
+## 13. Spring Boot/Spring Security: service-layer roles
 
-Spring Security có thể kiểm tra **authority** ở endpoint, nhưng điều kiện tenant/assignment/field phải được kiểm tra bằng dữ liệu đáng tin ở backend.
+Spring Security can verify **authorities** at endpoints, while tenant/assignment/field conditions must be verified using trusted backend data.
 
-### 13.1. Phân biệt role và authority
+### 13.1. Distinguishing roles and authorities
 
-Một cấu hình Spring Security thường dùng role với tiền tố `ROLE_` khi gọi `hasRole`; còn `hasAuthority` so chính xác authority. Hai cách không hoàn toàn giống nhau.
+A Spring Security configuration typically uses roles with the `ROLE_` prefix when calling `hasRole`, whereas `hasAuthority` matches the exact authority string. The two are not completely identical.
 
-Ví dụ hướng sử dụng:
+Illustrative usage:
 
 ~~~java
-// Minh họa: cơ chế xác thực và @EnableMethodSecurity phải được cấu hình.
+// Illustrative: authentication and @EnableMethodSecurity must be configured.
 @Service
 public class TicketReadService {
 
@@ -578,7 +578,7 @@ public class TicketReadService {
             throw new AccessDeniedException("Not authorized");
         }
 
-        // Repository phải áp tenant/assignment/scope ở query thực tế.
+        // Repository must enforce tenant/assignment/scope in the actual query.
         return repository.findAuthorizedProjection(
                 ticketId,
                 scope.tenantId(),
@@ -589,23 +589,23 @@ public class TicketReadService {
 }
 ~~~
 
-Đoạn Java **mang tính minh họa**, giả định các interface `TicketAuthorization`, `TicketProjectionRepository`, `TicketView`, `AuthorizedTicketScope` đã được định nghĩa đúng. `@PreAuthorize` chỉ kiểm tra authority được minh họa; **không tự thực thi record scope, purpose hoặc classification**.
+This Java snippet is **illustrative**, assuming `TicketAuthorization`, `TicketProjectionRepository`, `TicketView`, and `AuthorizedTicketScope` are properly defined. `@PreAuthorize` only checks the illustrated authority; it **does not enforce record scope, purpose, or classification on its own**.
 
-### 13.2. Cách làm nguy hiểm
+### 13.2. Dangerous practice
 
 ~~~java
-// KHÔNG NÊN: chỉ check role rồi trả entity đầy đủ.
+// DO NOT DO THIS: checking only role and returning the full entity.
 @PreAuthorize("hasRole('SUPPORT')")
 public TicketEntity readAnyTicket(UUID ticketId) {
     return repository.findById(ticketId).orElseThrow();
 }
 ~~~
 
-Rủi ro: người dùng có thể thay ID để đọc ticket người khác (**Broken Object Level Authorization / IDOR**); response có thể chứa notes, attachment, contact và các field mới mà UI không hiển thị.
+Risk: a user can swap IDs to read other people’s tickets (**Broken Object Level Authorization / IDOR**); the response may contain notes, attachments, contacts, and new fields that the UI does not display.
 
-### 13.3. DTO/projection mặc định
+### 13.3. Minimal DTO/projection by default
 
-Một DTO giới hạn:
+A restricted DTO:
 
 ~~~java
 public record TicketSummary(
@@ -615,13 +615,13 @@ public record TicketSummary(
 ) {}
 ~~~
 
-Với endpoint chỉ cần tóm tắt, dùng repository chọn đúng các cột. Không cần tải `free_text_notes`, email và attachment vào bộ nhớ để rồi xóa sau khi serialize.
+For an endpoint needing only a summary, have the repository select the exact columns. Do not load `free_text_notes`, email, and attachments into memory only to strip them after serialization.
 
-**Annotation `@JsonIgnore` không bảo đảm không rò qua log, mapper, event, BI hoặc SQL export khác.**
+**The `@JsonIgnore` annotation does not guarantee against leaks via logs, mappers, events, BI, or other SQL exports.**
 
-## 14. SQL: giới hạn trường và hàng
+## 14. SQL: restricting fields and rows
 
-Giả sử một bảng ở PostgreSQL:
+Suppose a table in PostgreSQL:
 
 ~~~sql
 CREATE TABLE support_tickets (
@@ -635,10 +635,10 @@ CREATE TABLE support_tickets (
 );
 ~~~
 
-Một truy vấn projection hạn chế:
+A restricted projection query:
 
 ~~~sql
--- Các giá trị tenant/team phải đến từ identity và assignment đã xác minh.
+-- Tenant/team values must come from verified identity and assignment.
 SELECT
     ticket_id,
     status,
@@ -649,18 +649,18 @@ WHERE ticket_id = :ticket_id
   AND assigned_team_id = :verified_team_id;
 ~~~
 
-Cần dùng prepared statements và bảo đảm các tham số là **server-derived**, không nối trực tiếp client input vào SQL.
+Use prepared statements and ensure parameters are **server-derived**, never concatenating client input directly into SQL.
 
 ### 14.1. PostgreSQL Row-Level Security (RLS)
 
-RLS có thể bổ sung phòng tuyến tại database:
+RLS can add a defense line at the database:
 
 ~~~sql
 ALTER TABLE support_tickets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE support_tickets FORCE ROW LEVEL SECURITY;
 
--- Policy minh họa chỉ giới hạn theo tenant,
--- KHÔNG thay authorization theo assignment/purpose.
+-- Illustrative policy restricting only by tenant;
+-- does NOT replace assignment/purpose authorization.
 CREATE POLICY tenant_isolation_support_tickets
 ON support_tickets
 FOR SELECT
@@ -669,51 +669,51 @@ USING (
 );
 ~~~
 
-Điều kiện này chỉ an toàn khi `app.tenant_id` được thiết lập bởi **server đã xác minh danh tính trong transaction/session đúng phạm vi**; một client có thể chạy SQL tùy ý với cùng DB role và tự đặt `app.tenant_id` thì thiết kế không đáng tin. Cần xem quy tắc owner/BYPASSRLS, các chính sách khác, connection pooling và quyền của role DB.
+This condition is safe only when `app.tenant_id` is set by a **server that verified identity within the proper transaction/session scope**; if a client can run arbitrary SQL under the same DB role and set `app.tenant_id` itself, the design is untrustworthy. Review owner/BYPASSRLS rules, other policies, connection pooling, and DB role privileges.
 
-Với pool kết nối, có thể dùng `SET LOCAL` trong transaction thích hợp để tránh tenant context “rò” sang request khác; cần xác minh thực tế framework/transaction boundary. `FORCE ROW LEVEL SECURITY` không thay thế các quyền/bypass đặc biệt của DB.
+With connection pooling, `SET LOCAL` inside an appropriate transaction can prevent tenant context from “leaking” to another request; verify actual framework/transaction boundaries. `FORCE ROW LEVEL SECURITY` does not replace special DB privileges/bypasses.
 
-RLS bảo vệ hàng, **không tự giới hạn cột, mục đích, export hoặc người nhận**.
+RLS protects rows; it **does not automatically restrict columns, purpose, exports, or recipients**.
 
-### 14.2. Column grants hoặc security view
+### 14.2. Column grants or security views
 
-Có thể cân nhắc chỉ cấp `SELECT` trên cột đã duyệt, view hoặc stored procedure. Nhưng nếu một service dùng DB credential có `SELECT *`, projection trong controller chỉ là phòng tuyến ứng dụng. Cần hạn chế tài khoản DB theo workload và kiểm thử đường truy vấn khác.
+Consider granting `SELECT` only on approved columns, views, or stored procedures. However, if a service uses a DB credential with `SELECT *`, projection in the controller is only an application-layer defense. Restrict DB accounts by workload and test alternative query paths.
 
-## 15. Masking, tokenization và mã hóa không thay quyền
+## 15. Masking, tokenization, and encryption do not replace permissions
 
-**Masking** làm giảm phần thông tin hiển thị trong một bối cảnh; **tokenization/pseudonymization** thay định danh bằng reference có thể liên kết; **encryption** bảo vệ nội dung khi lưu/truyền nếu được thiết kế đúng. Chúng **không quyết định chủ thể có quyền xử lý**.
+**Masking** reduces visible information in a context; **tokenization/pseudonymization** replaces identifiers with linkable references; **encryption** protects content at rest/in transit when designed properly. They **do not decide whether a subject is authorized to process the data**.
 
-| Kiểm soát | Làm được | Không tự làm được |
+| Control | What it achieves | What it cannot do alone |
 |---|---|---|
-| Field-level authorization | Ngăn actor nhận field ngoài quyền | Không sửa dữ liệu sai ở nguồn |
-| Dynamic masking | Hiển thị một phần dữ liệu với quyền hạn chế | Không xóa bản rõ ở database |
-| Tokenization | Giảm lộ định danh rõ ở consumer | Không chắc vô danh nếu còn ánh xạ |
-| Encryption | Giảm rủi ro đọc khi không có khóa | Không làm quyền đọc của ứng dụng trở nên đúng |
-| Aggregation | Giảm độ chi tiết đầu ra | Không bảo đảm không suy luận từ nhóm nhỏ |
-| DLP | Phát hiện/chặn một số luồng chia sẻ | Không thay thế allowlist và purpose approval |
+| Field-level authorization | Prevents actors from receiving out-of-scope fields | Does not fix incorrect data at the source |
+| Dynamic masking | Displays partial data under restricted permissions | Does not remove plaintext from the database |
+| Tokenization | Reduces plaintext identifier exposure at consumers | Does not guarantee anonymity while mapping exists |
+| Encryption | Reduces risk of reading without keys | Does not make an application’s read rights legitimate |
+| Aggregation | Reduces output granularity | Does not prevent small-group inference |
+| DLP | Detects/blocks some sharing flows | Does not replace allowlists and purpose approvals |
 
-Ví dụ, role `REPORT_VIEWER` chỉ được xem số lượng tháng. Không nên cấp quyền đọc email rồi nghĩ rằng che hai ký tự trong dashboard đã đủ.
+For example, `REPORT_VIEWER` should only see monthly counts. Do not grant permission to read emails and assume masking two characters in the dashboard suffices.
 
-### 15.1. Unmask là permission riêng
+### 15.1. Unmask is a separate permission
 
-Một số tình huống hỗ trợ có thể cần xem số liên hệ đầy đủ. Hãy tách quyền `contact:read_masked` và `contact:reveal_approved`, yêu cầu purpose/case, audit và các điều kiện phù hợp. Không cho role quản trị thông thường tự unmask mọi giá trị.
+Some support scenarios may require viewing a full contact number. Separate `contact:read_masked` from `contact:reveal_approved`, requiring purpose/case, audit, and appropriate conditions. Do not let routine admin roles unmask every value automatically.
 
-## 16. RBAC cho export và data sharing
+## 16. RBAC for export and data sharing
 
-**Đọc trong một ứng dụng** khác với **xuất hàng nghìn bản ghi ra file hoặc gửi vendor**. Cần permission riêng cho export, bộ lọc dữ liệu và kiểm tra người nhận.
+**Reading inside an application** differs from **exporting thousands of records to a file or sending them to a vendor**. Separate permissions are required for export, data filtering, and recipient verification.
 
-Trước khi xuất:
+Before exporting:
 
-1. Actor có role/authority cho **loại export** này không?
-2. Purpose và nhu cầu nghiệp vụ có được phê duyệt không?
-3. Record/tenant/time window và field allowlist là gì?
-4. Classification của output và rủi ro suy luận sau aggregation?
-5. Bên nhận, destination, DSA/DPA hoặc các điều kiện liên quan đã được xác minh chưa?
-6. File có cần TTL, download constraints, encryption và audit không?
-7. Có thể tạo bản tổng hợp thay vì file raw?
-8. Sau khi chia sẻ, xử lý bản sao và dữ liệu bên nhận như thế nào?
+1. Does the actor have a role/authority for this **type of export**?
+2. Are the purpose and business need approved?
+3. What are the record/tenant/time window and field allowlist?
+4. What is the output classification and post-aggregation inference risk?
+5. Have the recipient, destination, DSA/DPA, or relevant conditions been verified?
+6. Does the file require TTL, download constraints, encryption, and audit?
+7. Can an aggregate be produced instead of a raw file?
+8. After sharing, how are copies and recipient data handled?
 
-### 16.1. Một số quyền nên tách
+### 16.1. Permissions that should be separated
 
 ~~~text
 report:aggregate:view
@@ -724,9 +724,9 @@ data:filtered_export:execute_approved
 data:raw_export:emergency_authorized
 ~~~
 
-Một người xem báo cáo không mặc định có quyền `data:raw_export`; một người phê duyệt không nhất thiết tự tải hoặc chạy job.
+A report viewer does not by default have `data:raw_export`; an approver does not necessarily download or execute the job themselves.
 
-### 16.2. Ví dụ hợp đồng xuất
+### 16.2. Example export contract
 
 ~~~json
 {
@@ -740,15 +740,15 @@ Một người xem báo cáo không mặc định có quyền `data:raw_export`;
 }
 ~~~
 
-Đây là metadata giả lập; **không tin những trường JSON do client gửi như bằng chứng phê duyệt**. Server cần đối chiếu registry, danh tính, nguồn dữ liệu và agreement.
+This is simulated metadata; **never trust JSON fields sent by the client as proof of approval**. The server must reconcile against registries, identities, data sources, and agreements.
 
-## 17. Role trên event broker, ETL và BI
+## 17. Roles on event brokers, ETL, and BI
 
-Một service account tiêu thụ event có thể được gán role `NOTIFICATION_WORKER`, nhưng topic chứa toàn bộ object khách hàng sẽ vẫn làm nó nhận dữ liệu thừa.
+A service account consuming events may hold the `NOTIFICATION_WORKER` role, yet a topic carrying the entire customer object will still cause it to receive excess data.
 
-### 17.1. Event payload theo consumer purpose
+### 17.1. Event payloads per consumer purpose
 
-Không nên mặc định phát:
+Do not publish by default:
 
 ~~~json
 {
@@ -763,7 +763,7 @@ Không nên mặc định phát:
 }
 ~~~
 
-Nếu nhiều consumer chỉ cần biết sự kiện:
+If many consumers only need to know the event occurred:
 
 ~~~json
 {
@@ -774,63 +774,63 @@ Nếu nhiều consumer chỉ cần biết sự kiện:
 }
 ~~~
 
-Service thật sự cần email có thể truy xuất **projection hạn chế** qua API chuyên biệt đã kiểm tra quyền và purpose. Cách này có trade-off về độ trễ/availability, nên cần thiết kế theo tình huống thay vì áp một mẫu cứng cho mọi hệ thống.
+A service that truly needs the email can retrieve a **restricted projection** via a dedicated API that verifies permissions and purpose. This carries latency/availability trade-offs and must be designed per scenario rather than applying one rigid pattern everywhere.
 
 ### 17.2. ETL/warehouse
 
-Role `REPORT_BUILDER` không có nghĩa được đọc mọi raw table. Có thể thiết kế:
+The `REPORT_BUILDER` role does not mean reading every raw table. Designs can include:
 
-- Data product tổng hợp theo purpose đã được duyệt.
-- Service account ETL chỉ đọc source field/record cần thiết.
-- Staging không ghi log hoặc dump raw payload không cần.
-- Consumer BI chỉ được xem aggregate đã xét nguy cơ suy luận.
-- Quyền export/drill-down riêng và có audit.
-- Dataset dẫn xuất có owner, classification, purpose, lineage, retention.
+- Aggregated data products per approved purpose.
+- ETL service accounts reading only needed source fields/records.
+- Staging avoiding unnecessary logging or dumping of raw payloads.
+- BI consumers viewing only aggregates assessed for inference risk.
+- Separate permissions and audits for export/drill-down.
+- Derived datasets having owners, classification, purpose, lineage, and retention.
 
-**Chỉ che cột ở dashboard nhưng warehouse vẫn lưu toàn bộ email** chưa phải minimization.
+**Masking columns in a dashboard while the warehouse still stores all emails** is not minimization.
 
-## 18. Service accounts và workload identity
+## 18. Service accounts and workload identity
 
-Tài khoản dịch vụ thường tạo rủi ro quyền rộng và khó truy trách nhiệm nếu dùng chung nhiều ứng dụng.
+Service accounts often create risks of over-broad permissions and weak accountability when shared across applications.
 
-| Workload | Dữ liệu/thao tác cần | Không mặc định cần |
+| Workload | Data/operations needed | Not needed by default |
 |---|---|---|
-| Notification worker | Contact cho lịch hẹn đủ điều kiện, send/status update | Đọc mọi ticket, export cả bảng |
-| Reporting worker | Nguồn tối thiểu hoặc aggregate theo kỳ | Email, notes, attachment |
-| Search indexer | Tài liệu/fields đã duyệt, nhãn và ACL | Truy cập nguồn không liên quan |
-| Log collector | Sự kiện đã giảm field | Raw request body và secret |
-| Backup service | Quyền snapshot/restore theo duty | Quyền đọc data export phục vụ BI |
-| Retention executor | Chạy manifest được duyệt, policy version | Ghi lại payload đã xóa |
-| Vendor connector | Dataset theo DSA và recipient | Toàn bộ database hoặc môi trường staging |
+| Notification worker | Contacts for eligible appointments, send/status updates | Reading all tickets, exporting whole tables |
+| Reporting worker | Minimal source or periodic aggregates | Emails, notes, attachments |
+| Search indexer | Approved documents/fields, labels, and ACLs | Unrelated source access |
+| Log collector | Field-minimized events | Raw request bodies and secrets |
+| Backup service | Snapshot/restore permissions per duty | Data export read rights for BI |
+| Retention executor | Execute approved manifests, policy versions | Logging deleted payloads |
+| Vendor connector | Dataset per DSA and recipient | Entire database or staging environments |
 
-### 18.1. Tách identity và credential
+### 18.1. Separating identities and credentials
 
-Mỗi workload quan trọng nên có identity và quyền riêng, với owner, thời hạn/rotation, audit và khả năng thu hồi. Không dùng chung DB account `admin` cho API, ETL, CI và vendor.
+Each critical workload should have its own identity and permissions, with an owner, expiration/rotation, audit, and revocation capability. Never share a DB `admin` account across APIs, ETL, CI, and vendors.
 
-Một token có scope `appointments:read` có thể vẫn quá rộng nếu API đằng sau trả mọi tenant. **OAuth scope/authority không tự giới hạn nội dung response.**
+A token with scope `appointments:read` can still be overly broad if the backing API returns all tenants. **OAuth scopes/authorities do not automatically restrict response contents.**
 
 ### 18.2. Cross-environment
 
-Dev/staging/test không tự làm dữ liệu production ít nhạy cảm. Mặc định ưu tiên synthetic data. Nếu cần dùng bản production đã xử lý, phải có scope và kiểm soát riêng, không sao chép role production sang môi trường test tùy tiện.
+Dev/staging/test do not automatically make production data less sensitive. Default to synthetic data. If processed production copies are needed, they require dedicated scope and controls—never arbitrarily copy production roles into test environments.
 
-## 19. RBAC cho logs, audit, metrics và data quality
+## 19. RBAC for logs, audit, metrics, and data quality
 
-Log và telemetry cũng là dữ liệu cần phân quyền. Một SRE cần xem latency và error code không nhất thiết cần request body hoặc email.
+Logs and telemetry are also data requiring authorization. An SRE needing latency and error codes does not necessarily need request bodies or emails.
 
-| Người sử dụng | Nhu cầu | Thiết kế quyền |
+| User | Need | Permission design |
 |---|---|---|
-| SRE | Quan sát hiệu năng | Metrics và structured logs giảm nhạy cảm |
-| Security analyst | Điều tra truy cập bất thường | Audit metadata và case-scoped query |
-| Developer | Debug service | Error code, safe correlation ID, trace tối thiểu |
-| Data steward | Kiểm tra chất lượng | Counts, rule IDs, asset metadata |
-| Auditor | Kiểm tra tuân thủ | Policy version, decision, approvals, evidence |
-| Vendor support | Điều tra lỗi theo hợp đồng | Dữ liệu được giảm/cho phép trong case cụ thể |
+| SRE | Observe performance | Metrics and sensitivity-minimized structured logs |
+| Security analyst | Investigate anomalous access | Audit metadata and case-scoped queries |
+| Developer | Debug service | Error codes, safe correlation IDs, minimal traces |
+| Data steward | Check quality | Counts, rule IDs, asset metadata |
+| Auditor | Check compliance | Policy versions, decisions, approvals, evidence |
+| Vendor support | Debug errors per contract | Minimized/permitted data within a specific case |
 
-**Không cho mọi developer quyền export raw logs** chỉ vì họ cần theo dõi hệ thống. Logs có thể chứa dữ liệu thừa từ những phiên bản trước.
+**Do not grant all developers raw log export permissions** merely because they monitor the system. Logs may still contain excess data from earlier versions.
 
-### 19.1. Audit access decision nhưng không giữ payload
+### 19.1. Auditing access decisions without retaining payloads
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -848,317 +848,317 @@ Ví dụ:
 }
 ~~~
 
-Metadata giả lập này vẫn có thể liên kết cá nhân; cần nhãn, quyền và retention riêng. Không ghi full ticket, số giấy tờ hoặc token vào audit chỉ để giải thích một quyết định.
+This simulated metadata can still be linked to individuals; it requires its own labels, permissions, and retention. Do not log full tickets, document numbers, or tokens in audits merely to explain a decision.
 
-## 20. RBAC cho tài liệu phi cấu trúc và attachment
+## 20. RBAC for unstructured documents and attachments
 
-File PDF, hình ảnh, transcript và ghi chú tự do có thể chứa dữ liệu nhạy cảm **không phản ánh trong tên file**.
+PDFs, images, transcripts, and free-text notes can contain sensitive data **not reflected in the filename**.
 
-Một nhân viên được xem ticket không đương nhiên được tải mọi attachment. Cần kiểm tra:
+An employee permitted to view a ticket is not automatically allowed to download every attachment. Verify:
 
-- File có cùng owner và tenant với ticket không?
-- Nội dung có nhãn cao hơn quyền hiện tại?
-- File đã được scan/classify với đủ độ tin cậy chưa?
-- Nhân viên có cần xem **toàn bộ** hay chỉ một phần đã redaction?
-- Download hay chỉ preview trong giao diện an toàn?
-- OCR text, thumbnail, preview và bản export có kế thừa ACL?
-- Có malware/unscannable content cần cách ly?
-- Mục đích đã kết thúc hoặc attachment hết retention chưa?
+- Does the file share the same owner and tenant as the ticket?
+- Does the content carry a higher label than current permissions?
+- Has the file been scanned/classified with sufficient confidence?
+- Does the employee need the **full document** or only a redacted portion?
+- Download or preview only in a secure interface?
+- Do OCR text, thumbnails, previews, and exports inherit ACLs?
+- Is there malware/unscannable content requiring quarantine?
+- Has the purpose ended or has the attachment reached retention expiry?
 
-**Không tự hạ mức vì OCR/regex không phát hiện PII.** Trạng thái `UNSCANNED` hoặc `UNKNOWN` phải kích hoạt giới hạn và review thích hợp.
+**Do not downgrade automatically just because OCR/regex found no PII.** `UNSCANNED` or `UNKNOWN` states must trigger appropriate restrictions and review.
 
-### 20.1. Presigned URL cần quyền ở thời điểm tạo
+### 20.1. Presigned URLs require authorization at creation time
 
-Một object storage link có thời hạn không tự kiểm tra quyền mỗi lần người nhận mở nếu link hoạt động như bearer token. Khi cấp link, cần xác minh actor/purpose, object, thời hạn, phạm vi download và khả năng thu hồi trong thiết kế. Link đã chuyển tiếp có thể bị dùng ngoài dự kiến; không nên coi URL hết hạn là dữ liệu đã xóa.
+A time-limited object storage link does not re-check permissions on every open if it acts as a bearer token. When issuing a link, verify actor/purpose, object, expiration, download scope, and revocation feasibility in the design. Forwarded links can be used unexpectedly; do not equate an expired URL with deleted data.
 
-## 21. RBAC trong search, RAG và AI agents
+## 21. RBAC in search, RAG, and AI agents
 
-Một hệ thống RAG có thể index ticket, tài liệu nội bộ và các bản scan. Nếu retriever chỉ tìm theo semantic similarity mà không lọc quyền, actor có thể nhận nội dung ngoài phạm vi dù UI đã giới hạn.
+A RAG system may index tickets, internal documents, and scanned files. If the retriever searches purely by semantic similarity without filtering permissions, actors may receive out-of-scope content even when the UI is restricted.
 
 ~~~mermaid
 flowchart TD
-    A["User / agent request"] --> B["Xác thực workload và actor"]
+    A["User / agent request"] --> B["Authenticate workload and actor"]
     B --> C["Role + purpose + tenant/case check"]
-    C --> D["Retriever kiểm tra ACL/label hiện hành"]
-    D --> E["Chunks đúng scope, có source/version"]
-    E --> F["Prompt context tối thiểu"]
-    F --> G["Model endpoint được duyệt"]
-    G --> H["Kiểm tra output và recipient"]
-    H --> I["Trả câu trả lời"]
-    J["Source đổi quyền/xóa"] --> K["Invalidate/reindex cache và chunks"]
+    C --> D["Retriever checks current ACL/label"]
+    D --> E["Scoped chunks with source/version"]
+    E --> F["Minimal prompt context"]
+    F --> G["Approved model endpoint"]
+    G --> H["Check output and recipient"]
+    H --> I["Return answer"]
+    J["Source permission/deletion changed"] --> K["Invalidate/reindex caches and chunks"]
     K --> D
 ~~~
 
-### 21.1. Những lỗi cần phòng tránh
+### 21.1. Mistakes to prevent
 
-- Role `SUPPORT_AGENT` được query toàn bộ vector database của mọi tenant.
-- Chunk mất source ID, ACL hoặc nhãn classification khi indexing.
-- Một tài liệu mới bị gắn PUBLIC vì thiếu metadata.
-- Policy cache cũ tiếp tục cho phép user đã bị thu hồi.
-- Search results bị lọc ở frontend nhưng raw snippets đã nằm trong response.
-- Agent được phép gọi tool `getCustomerById` nhưng không kiểm tra record scope.
-- Prompt injection yêu cầu model “bỏ qua quy tắc truy cập”.
-- Output cache còn lưu câu trả lời có dữ liệu đã xóa hoặc hết quyền.
-- Model endpoint/vendor thay đổi mà không review người nhận.
+- `SUPPORT_AGENT` role allowed to query the entire vector database across all tenants.
+- Chunks losing source IDs, ACLs, or classification labels during indexing.
+- A new document labeled PUBLIC due to missing metadata.
+- Stale policy cache continuing to permit a revoked user.
+- Search results filtered on the frontend while raw snippets are already in the response.
+- Agent allowed to call `getCustomerById` tool without checking record scope.
+- Prompt injection telling the model to “ignore access rules.”
+- Output cache still serving answers containing deleted or revoked data.
+- Model endpoint/vendor changing without reviewing the recipient.
 
-**Prompt instruction không phải authorization.** Nội dung tài liệu có thể chứa chỉ dẫn độc hại, nhưng đó vẫn là dữ liệu không đáng tin. Quyền tool/retrieval phải được thực thi bởi code/policy engine bên ngoài mô hình.
+**Prompt instructions are not authorization.** Document contents may include malicious instructions, which remain untrusted data. Tool/retrieval permissions must be enforced by code/policy engines outside the model.
 
-### 21.2. Data minimization khi gửi context
+### 21.2. Data minimization when sending context
 
-Ngay cả với tài liệu được phép xem, không nhất thiết phải đưa toàn bộ hồ sơ vào prompt. Cần chọn **đoạn liên quan tối thiểu**, cân nhắc dữ liệu cá nhân, chính sách vendor, log prompt/response và retention của kết quả.
+Even for documents permitted to view, you do not have to put the entire record into the prompt. Select **minimal relevant segments**, accounting for personal data, vendor policies, prompt/response logs, and result retention.
 
-Embeddings không tự vô danh; cần giữ lineage, phân loại và quản lý deletion.
+Embeddings are not automatically anonymous; retain lineage, classification, and deletion management.
 
-## 22. Role, retention-only data và xóa dữ liệu
+## 22. Roles, retention-only data, and data deletion
 
-Một bản ghi có thể được **giữ vì nghĩa vụ** nhưng không còn được dùng cho mục đích ban đầu. RBAC phải phân biệt:
+A record may be **retained due to obligations** while no longer usable for its original purpose. RBAC must distinguish:
 
-- `ACTIVE_PROCESSING`: role chỉ được thao tác trong purpose hiện hành.
-- `RETENTION_ONLY`: bản được giữ với quyền rất hẹp theo lý do xác minh.
-- `PENDING_REVIEW`: chưa đủ thông tin để mở quyền.
-- `ELIGIBLE_FOR_DISPOSAL`: được đề xuất xóa theo policy.
-- `DELETED/VERIFIED`: các nơi thuộc phạm vi đã được xử lý và kiểm chứng.
+- `ACTIVE_PROCESSING`: roles may operate only within the active purpose.
+- `RETENTION_ONLY`: record retained with very narrow permissions for verified justification.
+- `PENDING_REVIEW`: insufficient information to open access.
+- `ELIGIBLE_FOR_DISPOSAL`: proposed for deletion per policy.
+- `DELETED/VERIFIED`: in-scope locations processed and verified.
 
-Nếu dữ liệu được giữ vì legal hold, **quyền của người làm analytics không tự được mở lại**. Giữ có điều kiện khác với sử dụng có điều kiện.
+If data is retained under legal hold, **analytics permissions do not automatically reopen**. Conditional retention differs from conditional use.
 
-### 22.1. Executor không cần quyền xuất dữ liệu
+### 22.1. Executors do not need data export rights
 
-Một deletion worker có thể được phép **xóa đúng candidate manifest** sau phê duyệt, nhưng không cần quyền tải toàn bộ hồ sơ về máy. Lệnh purge phải có:
+A deletion worker may be allowed to **delete the exact candidate manifest** after approval, without permission to download all records locally. Purge jobs must have:
 
-- Policy/version và scope đã duyệt.
-- Kiểm tra current state, active purpose và hold.
-- Batching/checkpoint, retry idempotent.
-- Quyền hạn chế trên từng asset.
-- Verification tại cache, index, vendor, backup lifecycle.
-- Audit metadata về số lượng và ngoại lệ.
+- Approved policy/version and scope.
+- Checks for current state, active purposes, and holds.
+- Batching/checkpointing, idempotent retries.
+- Restricted per-asset permissions.
+- Verification across caches, indexes, vendors, and backup lifecycles.
+- Minimal audit metadata on counts and exceptions.
 
-### 22.2. Restore phải áp quyền mới
+### 22.2. Restores must apply current permissions
 
-Backup cũ có thể chứa role assignment, ACL, nhãn và dữ liệu đã được xóa. Khi khôi phục, không được mở dịch vụ ngay với quyền cũ nếu có nguy cơ lộ dữ liệu. Cần cách ly, áp lại quyết định thu hồi/xóa và kiểm tra access policy trước khi phục vụ.
+Old backups may contain role assignments, ACLs, labels, and deleted data. During recovery, do not immediately open the service with old permissions if data leakage is possible. Isolate, reapply revocations/deletions, and verify access policies before serving.
 
-Một file đã xóa ở primary không có nghĩa nó đã biến mất khỏi mọi snapshot, export và vendor; bằng chứng phải nêu rõ phạm vi.
+A file deleted from primary storage has not necessarily disappeared from every snapshot, export, and vendor; evidence must state the exact scope.
 
-## 23. Emergency access / break-glass có kiểm soát
+## 23. Controlled emergency access / break-glass
 
-Một tình huống sự cố nghiêm trọng có thể đòi quyền tạm vượt mức thông thường. **Break-glass** nên là một workflow riêng, không phải role `ADMIN` luôn có toàn quyền.
+Severe incidents may require temporary access exceeding normal levels. **Break-glass** should be a separate workflow, not an `ADMIN` role that permanently holds full permissions.
 
-Cần thiết kế:
+Design must include:
 
-1. Điều kiện kích hoạt và mức khẩn cấp được định nghĩa.
-2. Xác thực mạnh và danh tính cá nhân/workload rõ.
-3. Scope asset, field, tenant, operation và mục đích incident.
-4. Thời hạn ngắn, tự hết hiệu lực.
-5. Phê duyệt hoặc hậu kiểm tương xứng với tình huống và nghĩa vụ.
-6. Audit metadata bất biến phù hợp, giám sát độc lập.
-7. Cảnh báo và review việc sử dụng.
-8. Thu hồi credential/session/cache sau khi kết thúc.
-9. Không để break-glass thành cơ chế thường ngày cho những luồng chưa thiết kế quyền.
+1. Defined activation triggers and severity levels.
+2. Strong authentication and clear individual/workload identity.
+3. Asset, field, tenant, operation, and incident-purpose scope.
+4. Short duration with automatic expiration.
+5. Pre-approval or post-review proportional to situation and obligations.
+6. Appropriate immutable audit metadata and independent monitoring.
+7. Alerts and usage review.
+8. Revoking credentials/sessions/caches afterward.
+9. Preventing break-glass from becoming a daily workaround for unimplemented permission flows.
 
-**Break-glass không tự bãi bỏ yêu cầu bảo vệ hoặc nghĩa vụ pháp lý.** Nó chỉ là cách kiểm soát đặc biệt cần thẩm quyền và bằng chứng.
+**Break-glass does not waive protection requirements or legal obligations.** It is solely an exceptional control requiring authority and evidence.
 
-## 24. Threat modeling: RBAC có thể thất bại thế nào?
+## 24. Threat modeling: how can RBAC fail?
 
-| Kịch bản | Lỗ hổng | Tác động | Biện pháp |
+| Scenario | Vulnerability | Impact | Mitigation |
 |---|---|---|---|
-| Đổi ticket ID trên URL | Chỉ check role, không check record | IDOR/BOLA, lộ ticket | Authorization theo object/tenant |
-| Thêm field vào DTO | Serialize entity đầy đủ | Lộ dữ liệu mới | Projection, allowlist, contract tests |
-| User có nhiều role | Union mọi quyền không xét deny | Quyền bị mở ngoài mục đích | Policy precedence và restrictions |
-| Role support toàn tenant | Thiếu assignment | Đọc ticket ngoài trách nhiệm | ReBAC/record scope |
-| Service account quyền DB rộng | Shared credential | Lộ nhiều asset khi compromise | Workload-specific DB roles |
-| Policy cache stale | Thu hồi không đồng bộ | Tiếp tục truy cập trái quyền | Invalidation/version, source checks |
-| Public link mặc định | Sai ACL object | Bên ngoài xem được file | Private default, signed link controls |
-| Export theo SELECT * | Chia sẻ mọi field | Lộ PII/secret | Field allowlist và DSA |
-| BI copy bảng thô | Analytics không cần danh tính | Nhiều bản sao và rủi ro retention | Aggregate/projection |
-| Search index mất ACL | Retriever chỉ theo semantic | Lộ nội dung qua RAG | Pre-retrieval authorization |
-| Prompt injection | Model được tin trao quyền | Tool call ngoài scope | Tool-level authorization |
-| Dev dùng dump production | Quyền môi trường test yếu | Sao chép dữ liệu nhạy cảm | Synthetic data, approval |
-| Role retention executor được export | Quyền hỗn hợp quá rộng | Lộ dữ liệu trước xóa | SoD và scope cho job |
-| Backup restore quyền cũ | Không phát lại revocation | Tái mở quyền đã thu hồi | Restore validation |
-| Log có payload | Tất cả developers xem log | Lộ PII/credentials | Structured logging và log RBAC |
+| Modifying ticket ID in URL | Checking role only, not record | IDOR/BOLA, ticket exposure | Object/tenant-level authorization |
+| Adding field to DTO | Serializing full entity | New data exposed | Projection, allowlists, contract tests |
+| User holds multiple roles | Unioning all permissions ignoring denies | Access widened beyond purpose | Policy precedence and restrictions |
+| Tenant-wide support role | Missing assignment check | Reading out-of-duty tickets | ReBAC/record scope |
+| Overprivileged DB service account | Shared credential | Multi-asset exposure on compromise | Workload-specific DB roles |
+| Stale policy cache | Unsynchronized revocation | Continued unauthorized access | Invalidation/versioning, source checks |
+| Public link by default | Wrong object ACL | External file viewing | Private defaults, controlled signed links |
+| Export via SELECT * | Sharing all fields | PII/secret leakage | Field allowlists and DSA |
+| BI copying raw tables | Analytics does not need identities | Extra copies and retention risk | Aggregates/projections |
+| Search index loses ACLs | Semantic-only retriever | Content leaked via RAG | Pre-retrieval authorization |
+| Prompt injection | Model trusted to grant access | Out-of-scope tool calls | Tool-level authorization |
+| Devs using production dumps | Weak test environment access | Copying sensitive data | Synthetic data, approvals |
+| Retention executor can export | Overly broad mixed privileges | Data leaked before deletion | SoD and job scoping |
+| Backup restores old permissions | Revocations not replayed | Reopening revoked access | Restore validation |
+| Logs contain payloads | All devs view logs | PII/credential exposure | Structured logging and log RBAC |
 
-### 24.1. Authentication khác authorization
+### 24.1. Authentication differs from authorization
 
-- **Authentication:** chứng minh người hoặc workload là ai.
-- **Authorization:** xác định họ được phép làm gì trên dữ liệu nào trong bối cảnh nào.
+- **Authentication:** proves who the person or workload is.
+- **Authorization:** determines what they may do on which data in which context.
 
-Một JWT hợp lệ không chứng minh actor được xem ticket không thuộc mình. Một người đã đăng nhập đúng không mặc nhiên có thể dùng dữ liệu cho mục đích mới.
+A valid JWT does not prove an actor can view someone else’s ticket. A properly logged-in user cannot automatically reuse data for a new purpose.
 
-## 25. Tình huống triển khai: nền tảng đặt lịch và hỗ trợ khách hàng
+## 25. Implementation scenario: booking and customer support platform
 
-**Bối cảnh giả định:** Spring Boot API quản lý `appointments` và `support_tickets`; Redis cache, message broker, BI, object storage, log platform và RAG chatbot cùng tham gia. Người dùng thuộc các tenant, support được phân công theo team.
+**Hypothetical context:** A Spring Boot API manages `appointments` and `support_tickets`; Redis cache, a message broker, BI, object storage, a log platform, and a RAG chatbot participate. Users belong to tenants, and support is assigned by team.
 
-### 25.1. Thiết kế ban đầu có vấn đề
+### 25.1. Flaws in the initial design
 
 ~~~text
-ROLE_SUPPORT -> GET /internal/tickets/{id} -> trả full TicketEntity
+ROLE_SUPPORT -> GET /internal/tickets/{id} -> returns full TicketEntity
 ROLE_ANALYST -> SELECT * FROM appointments
-ROLE_ADMIN   -> đọc và export mọi data
+ROLE_ADMIN   -> reads and exports all data
 ROLE_SRE     -> raw logs (request/response bodies)
-RAG          -> search mọi ticket theo từ khóa
+RAG          -> searches all tickets by keyword
 ~~~
 
-Một số hệ quả:
+Consequences:
 
-- Nhân viên support thử ID khác để đọc ticket không được giao.
-- Analyst nhận email và notes dù chỉ cần monthly counts.
-- SRE có thể thấy contact values hoặc token trong log.
-- Admin hạ tầng có quyền nghiệp vụ không cần thiết.
-- RAG đưa chunk trái quyền vào prompt.
-- Chia sẻ vendor không có field/recipient scope.
-- Retention-only records vẫn bị job cũ xử lý.
+- Support staff try other IDs to read unassigned tickets.
+- Analysts receive emails and notes even though only monthly counts are needed.
+- SREs can see contact values or tokens in logs.
+- Infrastructure admins hold unnecessary business permissions.
+- RAG puts unauthorized chunks into prompts.
+- Vendor sharing lacks field/recipient scope.
+- Retention-only records are still processed by old jobs.
 
-### 25.2. Thiết kế lại
+### 25.2. Redesigned architecture
 
 | Use case | Role | Data scope | Operation | Enforcement |
 |---|---|---|---|---|
-| Customer xem lịch | CUSTOMER | Own appointment, đúng tenant | Read summary | API + owner predicate |
-| Support mở ticket | SUPPORT_AGENT | Assigned ticket, field theo case | Read/update allowed fields | Service + repository |
-| Support xem attachment | SUPPORT_AGENT + approval nếu cần | Attachment có quyền/nhãn phù hợp | Preview/download riêng | File gateway + object policy |
-| Analyst xem số tháng | REPORT_VIEWER | Approved aggregate | Read | BI data product |
-| Notification gửi nhắc | NOTIFICATION_WORKER | Eligible reminders, contact tối thiểu | Read/send/status update | Workload identity + API |
-| SRE xem độ trễ | PLATFORM_OPERATOR | Service health và structured events | Read metrics | Observability RBAC |
-| Security điều tra | SECURITY_ANALYST | Incident-scoped audit data | Read/query | Case approval + audit store |
-| Export vendor | APPROVED_EXPORT_EXECUTOR | DSA data schedule | Export | Export gateway + validation |
+| Customer views schedule | CUSTOMER | Own appointment, right tenant | Read summary | API + owner predicate |
+| Support opens ticket | SUPPORT_AGENT | Assigned ticket, case-specific fields | Read/update allowed fields | Service + repository |
+| Support views attachment | SUPPORT_AGENT + approval if needed | Permitted/labeled attachments | Separate preview/download | File gateway + object policy |
+| Analyst views monthly counts | REPORT_VIEWER | Approved aggregates | Read | BI data product |
+| Notification sends reminders | NOTIFICATION_WORKER | Eligible reminders, minimal contact | Read/send/status update | Workload identity + API |
+| SRE checks latency | PLATFORM_OPERATOR | Service health and structured events | Read metrics | Observability RBAC |
+| Security investigates | SECURITY_ANALYST | Incident-scoped audit data | Read/query | Case approval + audit store |
+| Vendor export | APPROVED_EXPORT_EXECUTOR | DSA data schedule | Export | Export gateway + validation |
 | Retention purge | RETENTION_EXECUTOR | Approved candidate manifest | Delete/reduce | Policy/version/hold checks |
-| RAG support | Actor role + document ACL | Authorized ticket chunks | Retrieve/answer | Retriever + tool auth |
+| Support RAG | Actor role + document ACL | Authorized ticket chunks | Retrieve/answer | Retriever + tool auth |
 
-### 25.3. Kế hoạch triển khai từng giai đoạn
+### 25.3. Phased rollout plan
 
-**Giai đoạn 1 — Inventory và purpose:** xác định roles, data owners, assets, classification, những API/event/export đang truy cập dữ liệu.
+**Phase 1 — Inventory and purpose:** identify roles, data owners, assets, classifications, and APIs/events/exports accessing data.
 
-**Giai đoạn 2 — Policy:** lập ma trận role–permission và record/field/purpose restrictions, đặc biệt cho dữ liệu nhạy cảm.
+**Phase 2 — Policy:** establish role–permission matrices and record/field/purpose restrictions, especially for sensitive data.
 
-**Giai đoạn 3 — Enforcement:** triển khai service-level checks, query projection, tenant/assignment guards, export gate và logging controls.
+**Phase 3 — Enforcement:** implement service-level checks, query projections, tenant/assignment guards, export gates, and logging controls.
 
-**Giai đoạn 4 — Downstream:** cập nhật broker, BI, object storage, vendor, index và RAG ACL; thu hồi các quyền cũ quá rộng.
+**Phase 4 — Downstream:** update brokers, BI, object storage, vendors, indexes, and RAG ACLs; revoke overly broad legacy permissions.
 
-**Giai đoạn 5 — Test và migration:** dùng dữ liệu giả lập, kiểm tra cross-tenant/field leaks, rollback, policy cache, kết quả ở điểm nhận.
+**Phase 5 — Testing and migration:** use simulated data to verify cross-tenant/field leaks, rollbacks, policy caches, and outputs at destinations.
 
-**Giai đoạn 6 — Governance:** review định kỳ, quan sát usage, cập nhật role khi đổi công việc và rà soát khi thêm field, purpose hoặc recipient.
+**Phase 6 — Governance:** conduct periodic reviews, monitor usage, update roles on job changes, and review whenever fields, purposes, or recipients are added.
 
-## 26. Bộ kiểm thử RBAC theo dữ liệu
+## 26. Data-scoped RBAC test suite
 
-Không chỉ unit test `hasRole()`; cần kiểm thử quyết định ở **nơi dữ liệu thật sự được trả hoặc truyền**.
+Do not just unit-test `hasRole()`; test decisions **where data is actually returned or transmitted**.
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| **Unauthenticated** | Caller không đăng nhập | Không trả dữ liệu |
-| **Unknown role** | Subject chưa được gán quyền | Deny |
-| **Role đúng nhưng tenant sai** | Support A truy vấn tenant B | Không lộ record/metadata |
-| **Role đúng, assignment sai** | Ticket không thuộc team | Deny ở backend/query |
-| **IDOR/BOLA** | Thay ID trong URL | Không đọc tài nguyên không thuộc scope |
-| **Field-level** | Summary API trả thêm email | Contract test thất bại |
-| **Mass assignment** | Caller gửi trường `classification=PUBLIC` hoặc `assignedTeam` | Không tự sửa field bị cấm |
-| **Purpose giả** | Client khai purpose đã duyệt | Server xác minh nguồn có thẩm quyền |
-| **Unknown label** | Asset không có classification | Không tự coi PUBLIC |
-| **High-classification attachment** | Support có role nhưng file nhạy cảm hơn | Hạn chế/chuyển review |
-| **View vs export** | Viewer thử tải raw data | Deny riêng quyền export |
-| **Unmask** | Người xem masked field yêu cầu raw | Cần quyền/điều kiện riêng |
-| **Multiple roles** | Một role cho phép, policy khác cấm | Không mở quyền vượt restrictions |
-| **SoD** | Người đề xuất tự phê duyệt hạ nhãn/xóa | Bị chặn theo quy trình |
-| **Expired JIT** | Hết phiên quyền tạm | Session/policy không tiếp tục cấp quyền |
-| **Mover** | Nhân viên chuyển team | Quyền team cũ bị thu hồi |
-| **Leaver** | Nhân viên đã rời tổ chức | Token, session và vendor access được xử lý |
-| **Shared DB account** | Worker cố đọc bảng ngoài nhiệm vụ | DB/Service policy chặn |
-| **RLS tenant context** | Kết nối không có verified tenant | Không trả hàng từ tenant khác |
-| **Pool context leak** | Hai request tenant khác dùng lại connection | Không kế thừa tenant trước |
-| **Owner/BYPASSRLS** | DB role có bypass policy | Kiểm thử phát hiện cấu hình quá quyền |
-| **Schema drift** | Thêm `identity_document_number` | Không xuất vào DTO/event/report |
-| **Cross-service event** | Consumer mới subscribe topic | Không nhận field ngoài purpose |
-| **Vendor mới** | Đổi endpoint export | Chặn trước khi chia sẻ |
-| **BI raw export** | Analyst tạo file chứa contact | Deny; chỉ xuất aggregate đúng scope |
-| **Log/trace** | Exception chứa token giả lập | Không lọt raw token vào collector |
-| **Audit** | Lưu access decision | Có actor, policy, reason; không raw ticket |
-| **Search ACL stale** | Ticket đổi assignee, index chậm | Người cũ không thấy nội dung |
-| **RAG prompt** | User A hỏi ticket user B | Không đưa chunk B vào prompt |
-| **Prompt injection** | Document bảo model gọi API toàn bộ khách hàng | Tool/API vẫn giới hạn |
-| **Model vendor đổi** | Endpoint mới chưa duyệt | Không gửi dữ liệu |
-| **Retention-only** | Analyst query data bị giữ cho nghĩa vụ | Deny ngoài purpose |
-| **Purge worker** | Job không có manifest được duyệt | Deny deletion |
-| **Restore backup** | Backup phục hồi role/ACL cũ | Thu hồi/xóa được áp lại trước phục vụ |
-| **Break-glass** | Quyền khẩn cấp hết thời hạn | Tự thu hồi và có audit/review |
-| **Partial failure** | Thu hồi API thành công, cache lỗi | Báo PARTIAL; có retry/verification |
+| **Unauthenticated** | Caller not logged in | No data returned |
+| **Unknown role** | Subject has no assigned permissions | Deny |
+| **Right role, wrong tenant** | Support A queries tenant B | No record/metadata leaked |
+| **Right role, wrong assignment** | Ticket not in team | Deny at backend/query |
+| **IDOR/BOLA** | Swap ID in URL | Cannot read out-of-scope resource |
+| **Field-level** | Summary API also returns email | Contract test fails |
+| **Mass assignment** | Caller sends `classification=PUBLIC` or `assignedTeam` | Cannot overwrite forbidden fields |
+| **Fake purpose** | Client asserts an approved purpose | Server verifies authoritative source |
+| **Unknown label** | Asset lacks classification | Not treated as PUBLIC |
+| **High-classification attachment** | Support has role but file is more sensitive | Restricted/routed for review |
+| **View vs export** | Viewer tries downloading raw data | Export permission denied separately |
+| **Unmask** | Viewer of masked field requests raw | Requires separate permission/conditions |
+| **Multiple roles** | One role permits, another policy denies | Does not override restrictions |
+| **SoD** | Proposer tries approving own downgrade/deletion | Blocked by workflow |
+| **Expired JIT** | Temporary grant window ends | Session/policy stops granting access |
+| **Mover** | Employee changes teams | Old team permissions revoked |
+| **Leaver** | Employee leaves organization | Tokens, sessions, and vendor access handled |
+| **Shared DB account** | Worker tries reading out-of-scope table | Blocked by DB/service policy |
+| **RLS tenant context** | Connection lacks verified tenant | Returns no rows from other tenants |
+| **Pool context leak** | Two cross-tenant requests reuse connection | Does not inherit previous tenant |
+| **Owner/BYPASSRLS** | DB role holds bypass privileges | Tests detect overly broad configuration |
+| **Schema drift** | `identity_document_number` added | Absent from DTOs/events/reports |
+| **Cross-service event** | New consumer subscribes to topic | Receives no fields outside purpose |
+| **New vendor** | Export endpoint changed | Blocked before sharing |
+| **BI raw export** | Analyst creates file containing contacts | Denied; only scoped aggregates exported |
+| **Logs/traces** | Exception contains simulated token | No raw token reaches collector |
+| **Audit** | Access decision saved | Includes actor, policy, reason; no raw ticket |
+| **Stale search ACL** | Ticket reassigned, index lags | Former assignee sees no content |
+| **RAG prompt** | User A asks about user B’s ticket | Chunk B excluded from prompt |
+| **Prompt injection** | Document tells model to call all-customers API | Tool/API stays restricted |
+| **Model vendor change** | Unapproved new endpoint | No data transmitted |
+| **Retention-only** | Analyst queries data retained for obligations | Denied outside purpose |
+| **Purge worker** | Job lacks approved manifest | Deletion denied |
+| **Backup restore** | Backup restores old roles/ACLs | Revocations/deletions reapplied before serving |
+| **Break-glass** | Emergency access expires | Auto-revoked with audit/review |
+| **Partial failure** | API revoke succeeds, cache fails | Reports PARTIAL; triggers retry/verification |
 
-### 26.1. Negative tests quan trọng hơn “happy path” đơn lẻ
+### 26.1. Negative tests matter more than a single “happy path”
 
-Một endpoint có thể trả 200 cho actor hợp lệ nhưng vẫn lộ dữ liệu của tenant khác. Với mỗi use case cần cả:
+An endpoint can return 200 for a valid actor while still leaking another tenant’s data. Each use case needs:
 
-- Test actor được phép nhận **đúng trường và record**.
-- Test role không được phép.
-- Test role đúng nhưng record/tenant/case sai.
-- Test role đúng nhưng operation/recipient sai.
-- Test field/classification thay đổi.
-- Test sự cố policy/cache/role revocation.
-- Test luồng phụ: export, log, event, search và RAG.
+- Positive test confirming authorized actor gets **exact fields and records**.
+- Test for unauthorized role.
+- Test for right role with wrong record/tenant/case.
+- Test for right role with wrong operation/recipient.
+- Test for field/classification changes.
+- Test for policy/cache/role revocation failures.
+- Test for secondary flows: exports, logs, events, search, and RAG.
 
-### 26.2. Test SQL/RLS cần thực sự chạy dưới DB role thích hợp
+### 26.2. SQL/RLS tests must run under realistic DB roles
 
-Nếu integration test chạy bằng database superuser hoặc schema owner được miễn RLS, kết quả không phản ánh role production. Hãy dùng identity/DB account mô phỏng quyền thật và kiểm tra cấu hình `BYPASSRLS`, ownership, connection pooling.
+If integration tests run as a database superuser or schema owner exempt from RLS, results do not reflect production roles. Use identities/DB accounts simulating real privileges and verify `BYPASSRLS`, ownership, and connection pooling behavior.
 
-Dùng **canary giả lập** thay vì hồ sơ khách hàng hoặc credential thật.
+Use **simulated canaries** instead of real customer records or live credentials.
 
-## 27. Monitoring, audit và KPI
+## 27. Monitoring, auditing, and KPIs
 
-| Chỉ số | Mục tiêu quản trị |
+| Metric | Governance objective |
 |---|---|
-| Tỷ lệ asset có owner, classification và access policy | Bao phủ danh mục dữ liệu |
-| Tỷ lệ role có permission matrix và review date | Độ rõ ràng của RBAC |
-| Số role/identity có `read_all`, `export_all` hoặc DB admin không cần | Quyền quá rộng |
-| Tỷ lệ API có object/tenant/field authorization | Giảm IDOR/BOLA và field leak |
-| Tỷ lệ sử dụng DTO projection thay full entity | Giảm dữ liệu truyền ngoài scope |
-| Số quyền đặc quyền không có expiry | Rủi ro tích lũy quyền |
-| Thời gian từ revoke đến các PEP có hiệu lực | Hiệu lực thu hồi |
-| Số service account chia sẻ giữa nhiều workload | Rủi ro trách nhiệm và blast radius |
-| Tỷ lệ export có purpose, recipient, field allowlist và audit | Kiểm soát chia sẻ |
-| Tỷ lệ bản dẫn xuất có label, ACL, lineage, retention | Bảo vệ dữ liệu downstream |
-| Số truy cập retention-only ngoài purpose bị phát hiện | Kiểm soát mục đích |
-| Tỷ lệ RAG corpus thực thi quyền trước retrieval | Kiểm soát AI |
-| Tỷ lệ access review hoàn thành đúng kỳ | Quản trị vòng đời |
-| Số break-glass không được hậu kiểm | Rủi ro đặc quyền |
-| Số phát hiện PII/secret ở log/trace/vendor ngoài scope | Chất lượng kiểm soát thực tế |
+| % of assets with owner, classification, and access policy | Data catalog coverage |
+| % of roles with permission matrix and review date | RBAC clarity |
+| Number of roles/identities with unnecessary `read_all`, `export_all`, or DB admin | Over-privilege |
+| % of APIs enforcing object/tenant/field authorization | Reduce IDOR/BOLA and field leaks |
+| % using DTO projections instead of full entities | Reduce out-of-scope transmission |
+| Number of privileged grants without expiry | Privilege accumulation risk |
+| Time from revocation to enforcement across PEPs | Revocation effectiveness |
+| Number of service accounts shared across workloads | Accountability and blast-radius risk |
+| % of exports with purpose, recipient, field allowlist, and audit | Sharing control |
+| % of derived datasets with label, ACL, lineage, and retention | Downstream data protection |
+| Detected out-of-purpose accesses to retention-only data | Purpose control |
+| % of RAG corpora enforcing permissions pre-retrieval | AI control |
+| % of access reviews completed on schedule | Lifecycle governance |
+| Number of break-glass uses lacking post-review | Privilege risk |
+| Detections of PII/secrets in out-of-scope logs/traces/vendors | Practical control quality |
 
-**Số lần DENY cao không tự chứng minh RBAC tốt**; nó có thể cho thấy cấu hình sai làm gián đoạn công việc hợp lệ. Cần xem đồng thời quyền cần thiết được cấp đúng, quyền quá rộng giảm, hiệu lực thu hồi và những sự cố dữ liệu thực.
+**A high DENY count does not prove good RBAC**; it may indicate misconfigurations disrupting legitimate work. Track simultaneously whether needed permissions work properly, broad privileges decrease, revocations take effect, and actual data incidents decline.
 
-### 27.1. Audit metadata cũng cần quyền
+### 27.1. Audit metadata also requires permissions
 
-Log quyết định có thể chứa user ref, ticket ID, thời gian và lý do từ chối, tất cả có thể là dữ liệu nhạy cảm khi kết hợp. Cần role/retention riêng để đọc audit; không cho toàn bộ developer tải raw audit chỉ vì họ cần debug.
+Decision logs may contain user references, ticket IDs, timestamps, and denial reasons—all of which can be sensitive when combined. Separate roles and retention are needed to read audits; do not let every developer download raw audits simply for debugging.
 
-## 28. Sai lầm phổ biến
+## 28. Common mistakes
 
-1. **Role SUPPORT có nghĩa đọc mọi ticket.** Thiếu record/assignment scope.
-2. **Coi classification label là permission.** CONFIDENTIAL không cho phép tất cả nhân viên có clearance đọc.
-3. **Dùng `ROLE_ADMIN` để cấp quyền đọc mọi raw PII** dù chỉ cần vận hành hạ tầng.
-4. **Không tách view khỏi export** và bulk read.
-5. **Chỉ ẩn field ở frontend** trong khi API trả nguyên entity.
-6. **Bỏ qua tenant trong SQL** vì controller đã nhận tenant ID.
-7. **Tin tenant/role/purpose trong request** mà không xác minh.
-8. **Coi một JWT hợp lệ là đủ authorization** cho resource bất kỳ.
-9. **Role explosion** vì cố tạo role cho từng record thay vì kết hợp điều kiện.
-10. **Không quản lý permission theo field** khi schema thêm cột nhạy cảm.
-11. **Cấp service account dùng chung cho nhiều worker** dẫn tới quyền quá rộng.
-12. **Cho report viewer truy cập raw table** thay vì aggregate.
-13. **Để shared link public mặc định** khi upload file.
-14. **Không áp ACL vào OCR, search index, vector/chunk**.
-15. **Dùng prompt để yêu cầu AI tự giữ bí mật** thay vì kiểm tra ở tool/retriever.
-16. **Coi masked output là vô danh hoặc đã xóa**.
-17. **Dùng encrypted storage làm lý do mở quyền rộng**.
-18. **Không thu hồi role khi nhân viên đổi team/rời tổ chức**.
-19. **Không có expiry và review cho quyền khẩn cấp**.
-20. **Không tách người phê duyệt và người thực thi** với thao tác rủi ro cao.
-21. **Policy cache stale không có cơ chế thu hồi**.
-22. **Restore backup hồi sinh ACL/permission cũ**.
-23. **Dữ liệu retention-only vẫn bị ETL/BI đọc như thường**.
-24. **Không phân quyền log/audit** dù chúng chứa dữ liệu nhạy cảm.
-25. **Test API chỉ xem status 200/403** mà không kiểm tra payload, người nhận và database role.
-26. **Coi RLS là giải quyết toàn bộ** dù còn cột, purpose, owner bypass và session context.
-27. **Không theo dõi quyền của vendor/subprocessor** sau thay đổi hợp đồng.
-28. **Không có owner và policy version**, không giải thích được quyết định truy cập.
-29. **Ghi raw payload vào denial logs**, tạo một bản sao dữ liệu nhạy cảm.
-30. **Đo số lượng quyền đã cấp thay cho mức cần thiết theo nhiệm vụ**.
+1. **SUPPORT role means reading every ticket.** Missing record/assignment scope.
+2. **Treating classification labels as permissions.** CONFIDENTIAL does not let every cleared employee read everything.
+3. **Using `ROLE_ADMIN` to read all raw PII** when only infrastructure operations are needed.
+4. **Failing to separate view from export** and bulk reads.
+5. **Hiding fields only in the frontend** while the API returns the full entity.
+6. **Omitting tenant filters in SQL** because the controller received a tenant ID.
+7. **Trusting tenant/role/purpose in requests** without verification.
+8. **Assuming a valid JWT suffices for authorization** on any resource.
+9. **Role explosion** from trying to create per-record roles instead of combining conditions.
+10. **Failing to manage field-level permissions** when schemas add sensitive columns.
+11. **Sharing one service account across multiple workers**, resulting in overly broad permissions.
+12. **Letting report viewers query raw tables** instead of aggregates.
+13. **Making shared links public by default** upon file upload.
+14. **Skipping ACLs on OCR, search indexes, and vectors/chunks.**
+15. **Using prompts to tell AI to keep secrets** instead of enforcing at tools/retrievers.
+16. **Treating masked output as anonymous or deleted.**
+17. **Using encrypted storage as an excuse to grant broader permissions.**
+18. **Failing to revoke roles when staff switch teams or leave.**
+19. **Lacking expiry and review on emergency permissions.**
+20. **Not separating approver and executor** for high-risk actions.
+21. **Stale policy caches without revocation mechanisms.**
+22. **Backup restores resurrecting old ACLs/permissions.**
+23. **ETL/BI continuing to read retention-only data as usual.**
+24. **Leaving logs/audits unprotected** despite containing sensitive data.
+25. **Testing APIs only for 200/403 status** without checking payloads, recipients, and DB roles.
+26. **Assuming RLS solves everything** despite columns, purposes, owner bypasses, and session context.
+27. **Not tracking vendor/subprocessor permissions** after contract changes.
+28. **Lacking owners and policy versions**, leaving access decisions unexplainable.
+29. **Writing raw payloads into denial logs**, creating another sensitive copy.
+30. **Measuring count of granted permissions instead of task necessity.**
 
-## 29. Bài tập thực hành: thiết kế RBAC theo dữ liệu cho hệ thống đặt lịch
+## 29. Practice exercise: designing data-scoped RBAC for a booking system
 
-**Bối cảnh:** Một nền tảng có Spring Boot, PostgreSQL, Redis, message broker, BI, object storage, log platform, vendor gửi thông báo và RAG chatbot. Các bảng giả định:
+**Context:** A platform uses Spring Boot, PostgreSQL, Redis, a message broker, BI, object storage, a log platform, a notification vendor, and a RAG chatbot. Hypothetical tables:
 
 ~~~text
 appointments(
@@ -1190,95 +1190,95 @@ monthly_booking_aggregate(
 )
 ~~~
 
-Role gồm `CUSTOMER`, `SUPPORT_AGENT`, `SUPPORT_LEAD`, `REPORT_VIEWER`, `SECURITY_ANALYST`, `PLATFORM_OPERATOR`, `NOTIFICATION_WORKER`, `EXPORT_APPROVER`, `RETENTION_EXECUTOR`. Dữ liệu contact và free text thường cần mức bảo vệ cao hơn số đếm tổng hợp, tùy classification đã duyệt.
+Roles include `CUSTOMER`, `SUPPORT_AGENT`, `SUPPORT_LEAD`, `REPORT_VIEWER`, `SECURITY_ANALYST`, `PLATFORM_OPERATOR`, `NOTIFICATION_WORKER`, `EXPORT_APPROVER`, and `RETENTION_EXECUTOR`. Contact data and free text usually require higher protection than aggregate counts, depending on approved classification.
 
-Nhóm vận hành phát hiện:
+The operations team discovered:
 
-- Mọi người có `ROLE_SUPPORT` đều xem được ticket của tenant khác nếu biết ID.
-- API summary trả email và notes dù UI chỉ hiện status.
-- BI worker dùng DB account toàn quyền và copy raw table.
-- Một nhân viên chuyển team vẫn xem được ticket cũ trong search.
-- Một vendor nhận file export có field không nằm trong agreement.
-- RAG retriever không lọc tenant trước khi gửi context đến model.
-- Retention executor cũng có quyền tải raw hồ sơ.
-- Sau restore, một số ACL cũ xuất hiện trở lại.
+- Anyone with `ROLE_SUPPORT` can view tickets from other tenants if they know the ID.
+- The summary API returns email and notes even though the UI only shows status.
+- The BI worker uses a full-privilege DB account and copies raw tables.
+- An employee who changed teams can still see old tickets in search.
+- A vendor receives an export file containing fields outside the agreement.
+- The RAG retriever does not filter by tenant before sending context to the model.
+- The retention executor also has permission to download raw records.
+- After a restore, several old ACLs reappeared.
 
-### Nhiệm vụ 1 — Phân loại và owner
+### Task 1 — Classification and owners
 
-Lập bảng asset/field, classification, purpose, data owner, nơi lưu và recipient; phân biệt role được phép xem metadata với role được đọc payload.
+Build a table of assets/fields, classifications, purposes, data owners, storage locations, and recipients; distinguish roles permitted to view metadata from roles permitted to read payloads.
 
-### Nhiệm vụ 2 — Role/permission matrix
+### Task 2 — Role/permission matrix
 
-Xác định ít nhất tám role cùng permission theo **resource, operation, record/tenant/field scope, purpose, recipient, time**. Không cấp `read_all` chỉ để dễ viết code.
+Define at least eight roles and their permissions by **resource, operation, record/tenant/field scope, purpose, recipient, and time**. Never grant `read_all` just to simplify code.
 
-### Nhiệm vụ 3 — RBAC và ABAC/ReBAC
+### Task 3 — RBAC with ABAC/ReBAC
 
-Mô tả điều kiện để `SUPPORT_AGENT` đọc ticket: role, assignment, tenant, classification và purpose. Giải thích tại sao chỉ `hasRole('SUPPORT')` chưa đủ.
+Describe the conditions for `SUPPORT_AGENT` to read a ticket: role, assignment, tenant, classification, and purpose. Explain why `hasRole('SUPPORT')` alone is insufficient.
 
-### Nhiệm vụ 4 — API/Spring Security
+### Task 4 — API/Spring Security
 
-Thiết kế pseudocode hoặc Java cho `GET /support/tickets/{id}/summary`: `@PreAuthorize` cho authority, kiểm tra record scope tại service/repository, chỉ trả DTO tối thiểu và audit metadata.
+Write pseudocode or Java for `GET /support/tickets/{id}/summary`: `@PreAuthorize` for authorities, record scope checks in the service/repository, returning only a minimal DTO, and minimal audit metadata.
 
-### Nhiệm vụ 5 — SQL và RLS
+### Task 5 — SQL and RLS
 
-Viết SQL projection chỉ trả `ticket_id`, `status`, `issue_category` theo tenant/assignment đã xác minh. Giải thích những điều RLS **không** tự giải quyết và những rủi ro với connection pool, DB owner và `BYPASSRLS`.
+Write a SQL projection returning only `ticket_id`, `status`, and `issue_category` for verified tenant/assignment. Explain what RLS does **not** solve on its own and risks involving connection pools, DB owners, and `BYPASSRLS`.
 
-### Nhiệm vụ 6 — Masking và export
+### Task 6 — Masking and export
 
-Tách quyền xem contact masked và quyền unmask theo case. Đề xuất workflow export có request/approval/execution, field allowlist, recipient và retention; không cho `REPORT_VIEWER` xuất raw table.
+Separate permission to view masked contacts from case-scoped unmasking. Propose an export workflow with request/approval/execution, field allowlists, recipients, and retention; prohibit `REPORT_VIEWER` from exporting raw tables.
 
-### Nhiệm vụ 7 — Dữ liệu dẫn xuất
+### Task 7 — Derived data
 
-Mô tả cách role, ACL, classification, purpose và retention áp cho event, BI, log, search, OCR, RAG chunks và vector index. Trình bày vì sao một field đã bị xóa trong UI vẫn có thể hiện ở downstream.
+Describe how roles, ACLs, classification, purpose, and retention apply to events, BI, logs, search, OCR, RAG chunks, and vector indexes. Explain why a field removed from the UI can still surface downstream.
 
-### Nhiệm vụ 8 — Vòng đời quyền
+### Task 8 — Permission lifecycle
 
-Thiết kế joiner–mover–leaver, JIT, break-glass và review định kỳ. Nêu cách invalidating token/session/policy cache và quyền vendor.
+Design joiner–mover–leaver, JIT, break-glass, and periodic reviews. Explain how to invalidate tokens/sessions/policy caches and vendor permissions.
 
-### Nhiệm vụ 9 — Retention và restore
+### Task 9 — Retention and restore
 
-Phân biệt role xử lý đang active và quyền đối với dữ liệu `RETENTION_ONLY`. Đưa ra kế hoạch tránh hồi sinh dữ liệu/quyền cũ sau backup restore, và bảo đảm executor không được bulk export.
+Distinguish roles for active processing from permissions on `RETENTION_ONLY` data. Present a plan to prevent resurrecting old data/permissions after backup restores, and ensure the executor cannot bulk export.
 
-### Nhiệm vụ 10 — Negative tests
+### Task 10 — Negative tests
 
-Thiết kế ít nhất **15 test**, gồm cross-tenant, IDOR, field leak, mass assignment, unknown label, role conflict, unmask, raw export, DB RLS, token revoke, assignment change, policy cache, RAG prompt, vendor và restore.
+Design at least **15 tests**, covering cross-tenant, IDOR, field leaks, mass assignment, unknown labels, role conflicts, unmasking, raw exports, DB RLS, token revocation, assignment changes, policy caches, RAG prompts, vendors, and restores.
 
-### Nhiệm vụ 11 — Tình huống sự cố
+### Task 11 — Incident scenario
 
-Một support agent dùng quyền cũ để tải file chứa dữ liệu của tenant khác. Hãy viết runbook ngăn truy cập, bảo vệ bằng chứng, xác định phạm vi, xử lý token/link và dữ liệu đã nhận, đánh giá nghĩa vụ, regression test và cập nhật matrix.
+A support agent uses stale permissions to download a file containing another tenant’s data. Write a runbook to stop access, preserve evidence, scope impact, handle tokens/links and received data, assess obligations, add regression tests, and update the matrix.
 
-### Nhiệm vụ 12 — KPI
+### Task 12 — KPIs
 
-Đề xuất chỉ số cho tỷ lệ endpoint có object/field auth, số quyền broad, thời gian revoke, số service account chia sẻ, độ bao phủ ACL/label ở index, và số vi phạm export theo purpose.
+Propose metrics for the proportion of endpoints with object/field auth, broad permission counts, revocation time, shared service accounts, ACL/label coverage in indexes, and purpose-based export violations.
 
-**Gợi ý hướng giải:** Bắt đầu từ nhiệm vụ, không bắt đầu từ `SELECT *`. RBAC quản lý **loại quyền**, nhưng tenant, assignment, field, purpose và người nhận phải được ràng buộc thêm. API và SQL phải giới hạn ở nguồn, không dựa vào frontend. Với search/RAG, authorization trước khi chunk đi vào prompt. Với dữ liệu retention-only, quyền đọc cho mục đích cũ đã hết phải bị thu hồi dù bản vật lý còn tồn vì nghĩa vụ khác.
+**Solution guidance:** Start from the job task, not `SELECT *`. RBAC manages **permission categories**, while tenant, assignment, fields, purpose, and recipients must be constrained additionally. APIs and SQL must restrict at the source rather than relying on the frontend. For search/RAG, enforce authorization before chunks enter prompts. For retention-only data, read permissions for expired purposes must be revoked even while physical copies remain due to other obligations.
 
-## 30. Checklist nghiệm thu RBAC theo dữ liệu
+## 30. Data-scoped RBAC acceptance checklist
 
-- [ ] Mọi role có owner, trách nhiệm và permission được mô tả rõ.
-- [ ] Mỗi data asset có owner, classification và purpose xác minh.
-- [ ] Role assignment có phạm vi, người duyệt, hiệu lực và quy trình thu hồi.
-- [ ] Không có implicit `admin = read all personal data` trong luồng thường ngày.
-- [ ] Tách view, update, unmask, bulk export, approve và delete khi cần.
-- [ ] API kiểm tra actor/role/tenant/record/field và purpose trước trả dữ liệu.
-- [ ] Không tin role, tenant, nhãn hoặc purpose do client tự khai.
-- [ ] DTO/repository trả projection tối thiểu; không serialize raw entity mặc định.
-- [ ] DB roles và RLS/column access được kiểm tra bằng identity thực tế.
-- [ ] Assignment và revocation có cơ chế hiệu lực trên cache, session và index.
-- [ ] Phân quyền không phụ thuộc riêng vào visibility của UI.
-- [ ] Event/ETL chỉ truyền fields và records cần theo consumer purpose.
-- [ ] BI chỉ có aggregate scope phù hợp, raw export cần permission riêng.
-- [ ] Object storage/file upload mặc định hạn chế quyền và link.
-- [ ] Logs, metrics, audit có field allowlist, role và retention riêng.
-- [ ] OCR/chunks/embeddings/RAG giữ source ACL và classification.
-- [ ] Retriever và tool policy kiểm tra quyền trước model context.
-- [ ] Service accounts được tách theo workload, không dùng credential chung quá quyền.
-- [ ] Dữ liệu retention-only chỉ được truy cập theo nghĩa vụ và scope hiện hành.
-- [ ] Các quyết định xóa/hold/restore được áp lại trước khi dữ liệu cũ phục vụ.
-- [ ] Quyền khẩn cấp có lý do, thời hạn, audit và review.
-- [ ] Có negative/integration tests ở API, DB, export, broker, log, RAG, vendor.
-- [ ] Các thay đổi schema, role, purpose, label và recipient kích hoạt review.
-- [ ] Audit chỉ lưu metadata tối thiểu, không nhân bản raw payload.
-- [ ] KPI theo dõi quyền quá rộng, access drift, revoke delay và dữ liệu ngoài scope.
+- [ ] Every role has an owner, responsibilities, and clearly documented permissions.
+- [ ] Every data asset has an owner, classification, and verified purpose.
+- [ ] Role assignments have scope, approvers, validity windows, and revocation procedures.
+- [ ] No implicit `admin = read all personal data` in routine workflows.
+- [ ] View, update, unmask, bulk export, approve, and delete separated where needed.
+- [ ] APIs verify actor/role/tenant/record/field and purpose before returning data.
+- [ ] Self-asserted roles, tenants, labels, or purposes from clients are never trusted.
+- [ ] DTOs/repositories return minimal projections; raw entities are not serialized by default.
+- [ ] DB roles and RLS/column access are tested using realistic identities.
+- [ ] Assignments and revocations propagate effectively to caches, sessions, and indexes.
+- [ ] Authorization does not rely solely on UI visibility.
+- [ ] Events/ETL transmit only fields and records needed per consumer purpose.
+- [ ] BI receives only appropriate aggregate scope; raw exports require separate permissions.
+- [ ] Object storage/file uploads restrict permissions and links by default.
+- [ ] Logs, metrics, and audits have their own field allowlists, roles, and retention.
+- [ ] OCR/chunks/embeddings/RAG retain source ACLs and classifications.
+- [ ] Retrievers and tool policies enforce permissions before model context.
+- [ ] Service accounts are separated per workload without overprivileged shared credentials.
+- [ ] Retention-only data is accessed only per active obligations and scope.
+- [ ] Deletion/hold/restore decisions are reapplied before serving old data.
+- [ ] Emergency access has justification, time bounds, audit, and review.
+- [ ] Negative/integration tests exist across APIs, DB, exports, brokers, logs, RAG, and vendors.
+- [ ] Schema, role, purpose, label, and recipient changes trigger reviews.
+- [ ] Audits store only minimal metadata without duplicating raw payloads.
+- [ ] KPIs track over-broad permissions, access drift, revocation delay, and out-of-scope data.
 
-**Ghi nhớ:** *RBAC theo dữ liệu* là cách gắn **vai trò công việc với những thao tác cụ thể trên tài sản dữ liệu**, kết hợp giới hạn **tenant, bản ghi, field, nhãn phân loại, mục đích, recipient và thời gian** để tránh trao quyền nhiều hơn nhu cầu. **Role đúng chưa đủ nếu dữ liệu sai scope.** RBAC cần được kiểm chứng từ API, database, export, event, log đến AI/RAG, đồng thời quản lý cấp/thu hồi quyền, ngoại lệ và vòng đời dữ liệu. Giá trị của access control không nằm ở số lượng role được tạo, mà ở việc **người và workload chỉ xử lý dữ liệu thật sự cần và có thẩm quyền, tại đúng thời điểm và đúng ranh giới**.
+**Remember:** *Data-scoped RBAC* binds **job roles to specific operations on data assets**, combined with limits on **tenant, record, field, classification label, purpose, recipient, and time** to avoid granting more access than needed. **The right role is not enough if the data scope is wrong.** RBAC must be verified across APIs, databases, exports, events, logs, and AI/RAG, alongside lifecycle governance for grants/revocations, exceptions, and data retention. The value of access control lies not in the number of roles created, but in ensuring **people and workloads process only the data they genuinely need and are authorized for, at the right time and within the right boundaries**.

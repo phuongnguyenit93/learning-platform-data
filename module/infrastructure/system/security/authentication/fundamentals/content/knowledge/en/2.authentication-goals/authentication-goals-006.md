@@ -1,84 +1,84 @@
-# Bảo vệ tài nguyên
+# Protecting Resources
 
-> **Chương:** Mục tiêu xác thực  
-> **Phạm vi:** Security Authentication Fundamentals — nền tảng xác thực danh tính nhằm bảo vệ dữ liệu, chức năng và dịch vụ trước truy cập trái phép.
+> **Chapter:** Authentication Goals  
+> **Scope:** Security Authentication Fundamentals — identity authentication foundations for protecting data, functions, and services against unauthorized access.
 
-## 1. Vì sao xác thực phải bắt đầu từ tài nguyên?
+## 1. Why Must Authentication Start from Resources?
 
-Một hệ thống không yêu cầu người dùng đăng nhập chỉ để có một màn hình đăng nhập. Mục tiêu là **bảo vệ tài nguyên**: chỉ cho phép một chủ thể đã được nhận diện ở mức tin cậy phù hợp thực hiện hành động được phép trên tài nguyên tương ứng.
+A system does not ask users to log in merely to show a login screen. The goal is **protecting resources**: allowing only a subject identified at an appropriate trust level to perform permitted actions on the corresponding resource.
 
-**Tài nguyên** có thể là dữ liệu, chức năng, phiên làm việc hoặc một hệ thống khác. Chẳng hạn, trong ứng dụng quản lý doanh nghiệp:
+A **resource** can be data, a function, a session, or another system. For example, in an enterprise management application:
 
-| Tài nguyên | Ví dụ | Hậu quả nếu bị truy cập trái phép |
+| Resource | Examples | Impact of unauthorized access |
 |---|---|---|
-| Dữ liệu cá nhân | Hồ sơ nhân viên, địa chỉ, số điện thoại | Lộ thông tin, mạo danh |
-| Dữ liệu nhạy cảm | Bảng lương, hồ sơ bệnh án, thông tin thanh toán | Tổn hại riêng tư và tài chính |
-| Chức năng đặc quyền | Duyệt chi, thay đổi quyền, vô hiệu hóa tài khoản | Thao túng nghiệp vụ, leo thang đặc quyền |
-| Tài sản số | Tệp riêng tư, khóa API, báo cáo nội bộ | Rò rỉ tài sản và bí mật |
-| Dịch vụ | API nội bộ, cơ sở dữ liệu, tài nguyên đám mây | Trích xuất dữ liệu, lạm dụng năng lực xử lý |
-| Khả năng duy trì quyền truy cập | Phiên, refresh token, phương thức khôi phục | Chiếm quyền tài khoản kéo dài |
+| Personal data | Employee profiles, addresses, phone numbers | Information disclosure, impersonation |
+| Sensitive data | Payroll, medical records, payment details | Privacy and financial harm |
+| Privileged functions | Expense approval, permission changes, disabling accounts | Business manipulation, privilege escalation |
+| Digital assets | Private files, API keys, internal reports | Leakage of assets and secrets |
+| Services | Internal APIs, databases, cloud resources | Data exfiltration, compute abuse |
+| Access persistence | Sessions, refresh tokens, recovery methods | Prolonged account takeover |
 
-Ba câu hỏi khác nhau phải được trả lời trước khi cho phép truy cập:
+Three distinct questions must be answered before granting access:
 
-1. **Ai hoặc điều gì đang yêu cầu?** Xác thực (authentication) kiểm tra bằng chứng về danh tính của người dùng, thiết bị hoặc dịch vụ.
-2. **Chủ thể đó được làm gì trên tài nguyên này?** Phân quyền (authorization) áp dụng chính sách, vai trò, quan hệ sở hữu và ngữ cảnh.
-3. **Hành động có được thực thi và ghi nhận an toàn không?** Ứng dụng cần kiểm tra ở phía tin cậy, bảo vệ dữ liệu và lưu dấu vết phù hợp.
+1. **Who or what is making the request?** Authentication verifies evidence regarding the identity of a user, device, or service.
+2. **What is that subject allowed to do on this resource?** Authorization applies policies, roles, ownership relations, and context.
+3. **Is the action executed and recorded safely?** The application must perform checks on the trusted side, protect data, and retain appropriate audit trails.
 
-Xác thực là **điều kiện cần** của nhiều quyết định truy cập, nhưng **không tự cấp quyền**. Một người đã đăng nhập hợp lệ vẫn không được xem bảng lương của phòng ban khác nếu chính sách không cho phép.
+Authentication is a **necessary condition** for many access decisions, yet **does not grant permissions by itself**. A validly logged-in person still cannot view another department's payroll if policy forbids it.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Xác định tài nguyên cần bảo vệ, chủ thể yêu cầu và tác hại khi ranh giới tin cậy bị vượt qua.
-- Phân biệt bằng chứng xác thực danh tính với quyền thực hiện hành động trên từng tài nguyên.
-- Mô tả luồng kiểm tra đăng nhập, phiên hoặc token và quyền truy cập đối với mỗi yêu cầu.
-- Lựa chọn mức xác thực phù hợp với độ nhạy của thao tác; nhận diện rủi ro phishing, replay, đánh cắp phiên và khôi phục yếu.
-- Đánh giá một luồng truy cập bằng các tình huống thất bại và biện pháp kiểm soát cụ thể.
+- Identify resources needing protection, requesting subjects, and impacts when trust boundaries are breached.
+- Distinguish identity authentication evidence from permission to act on individual resources.
+- Describe the flow of checking login, session or token, and access permissions for each request.
+- Select an authentication level matching operation sensitivity; recognize risks of phishing, replay, session theft, and weak recovery.
+- Evaluate an access flow using concrete failure scenarios and controls.
 
-## 2. Mô hình hóa tài nguyên và ranh giới tin cậy
+## 2. Modeling Resources and Trust Boundaries
 
-Trước khi chọn mật khẩu, MFA hay passkey, hãy lập bản đồ **chủ thể → bằng chứng → điểm kiểm tra → tài nguyên → hành động**.
+Before choosing passwords, MFA, or passkeys, map **subject → evidence → checkpoint → resource → action**.
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Examples |
 |---|---|---|
-| Chủ thể (principal) | Ai đang gửi yêu cầu? | Nhân viên A, ứng dụng báo cáo, dịch vụ xử lý thanh toán |
-| Bằng chứng xác thực | Căn cứ nào chứng minh chủ thể? | Phiên đăng nhập, passkey, chứng chỉ máy, access token |
-| Điểm thực thi chính sách | Hệ thống kiểm tra ở đâu? | Backend API, gateway, dịch vụ tài nguyên |
-| Tài nguyên | Đối tượng nào đang được bảo vệ? | Hồ sơ nhân viên số 152 |
-| Hành động | Chủ thể muốn làm gì? | Xem, sửa, xuất, xóa |
-| Điều kiện | Ngữ cảnh nào làm thay đổi quyết định? | Chủ sở hữu, vai trò, thiết bị, độ nhạy, thời điểm |
+| Subject (principal) | Who is sending the request? | Employee A, reporting app, payment processing service |
+| Authentication evidence | What basis proves the subject? | Login session, passkey, machine certificate, access token |
+| Policy enforcement point | Where does the system verify? | Backend API, gateway, resource service |
+| Resource | What object is being protected? | Employee record #152 |
+| Action | What does the subject want to do? | View, edit, export, delete |
+| Conditions | What context alters the decision? | Ownership, role, device, sensitivity, time |
 
-### Ranh giới tin cậy
+### Trust boundaries
 
-Trình duyệt, ứng dụng di động, tham số URL và dữ liệu do client gửi nằm ngoài ranh giới kiểm soát của backend. Người dùng có thể sửa một mã tài nguyên trong URL, chép yêu cầu HTTP hoặc can thiệp vào giao diện. Vì vậy, việc ẩn nút “Xóa” **không phải** biện pháp bảo vệ tài nguyên.
+Browsers, mobile apps, URL parameters, and client-sent data sit outside the backend's control boundary. Users can edit a resource ID in a URL, replay an HTTP request, or tamper with the UI. Hence, hiding a “Delete” button is **not** a resource protection measure.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / ứng dụng"] -->|"Cung cấp bằng chứng"| ID["Dịch vụ xác thực"]
-    ID -->|"Phiên hoặc token hợp lệ"| C["Client"]
-    C -->|"Yêu cầu tài nguyên"| API["API / điểm kiểm tra tin cậy"]
-    API -->|"Xác minh phiên hoặc token"| V{"Danh tính hợp lệ?"}
-    V -->|"Không"| R1["Từ chối: 401"]
-    V -->|"Có"| P{"Được phép hành động trên tài nguyên?"}
-    P -->|"Không"| R2["Từ chối: 403 hoặc 404 theo chính sách"]
-    P -->|"Có"| D["Truy cập tài nguyên"]
+    U["User / application"] -->|"Provide evidence"| ID["Authentication service"]
+    ID -->|"Valid session or token"| C["Client"]
+    C -->|"Resource request"| API["API / trusted checkpoint"]
+    API -->|"Verify session or token"| V{"Valid identity?"}
+    V -->|"No"| R1["Deny: 401"]
+    V -->|"Yes"| P{"Permitted to act on resource?"}
+    P -->|"No"| R2["Deny: 403 or 404 per policy"]
+    P -->|"Yes"| D["Access resource"]
 ~~~
 
-Sơ đồ diễn tả một mô hình khái niệm: hệ thống xác thực có thể phát hành phiên hoặc token; dịch vụ tài nguyên phải **kiểm tra tính hợp lệ** của bằng chứng và **kiểm tra quyền** ở ranh giới đáng tin cậy. Việc “đã đăng nhập ở giao diện” không thay thế hai bước này.
+The diagram depicts a conceptual model: the authentication system can issue sessions or tokens; the resource service must **verify the validity** of the evidence and **check permissions** at a trusted boundary. Being “logged in on the UI” does not replace these two steps.
 
-### Ví dụ: chống truy cập trực tiếp đối tượng của người khác
+### Example: preventing direct access to another person's object
 
-Một nhân viên A mở trang hồ sơ của mình tại đường dẫn:
+Employee A opens their profile page at:
 
 ~~~http
 GET /api/employees/152
 Authorization: Bearer <access_token>
 ~~~
 
-Kẻ tấn công có tài khoản hợp lệ đổi mã thành 153. Nếu backend chỉ kiểm tra token còn hạn mà không kiểm tra đối tượng 153 có thuộc phạm vi của A hay không, dữ liệu của người khác có thể bị lộ. Đây là lỗi **kiểm soát truy cập ở cấp đối tượng**; đăng nhập thành công không ngăn được nó.
+An attacker with a valid account changes the ID to 153. If the backend only checks whether the token is unexpired without checking whether object 153 falls within A's scope, another person's data can be exposed. This is an **object-level access control** flaw; successful login does not prevent it.
 
-Quyết định truy cập cần gắn với *chủ thể + hành động + tài nguyên + ngữ cảnh*, ví dụ:
+Access decisions must bind to *subject + action + resource + context*, e.g.:
 
 ~~~text
 allow(
@@ -89,44 +89,44 @@ allow(
 ) = false
 ~~~
 
-## 3. Xác thực bảo vệ những thuộc tính nào?
+## 3. Which Properties Does Authentication Protect?
 
-Khi kẻ tấn công không thể mạo danh chủ thể hợp lệ, cơ chế xác thực góp phần bảo vệ:
+When attackers cannot impersonate legitimate subjects, authentication mechanisms help protect:
 
-- **Tính bí mật (confidentiality):** hạn chế việc người lạ lấy dữ liệu qua chức năng yêu cầu đăng nhập.
-- **Tính toàn vẹn (integrity):** hạn chế việc người lạ thay đổi dữ liệu hoặc gọi các lệnh có tác động.
-- **Tính sẵn sàng (availability):** giúp kiểm soát một số hình thức lạm dụng chức năng hoặc tiêu thụ tài nguyên theo tài khoản, nhưng không đủ để ngăn tấn công từ chối dịch vụ.
-- **Khả năng quy trách nhiệm:** liên kết hành động với một tài khoản hoặc danh tính kỹ thuật để phục vụ điều tra, với điều kiện có log an toàn và chống chiếm quyền.
+- **Confidentiality:** limiting unauthorized parties from retrieving data through login-protected functions.
+- **Integrity:** limiting unauthorized parties from modifying data or invoking impactful commands.
+- **Availability:** helping control certain forms of functional abuse or per-account resource consumption, though insufficient alone to stop denial-of-service attacks.
+- **Accountability:** linking actions to an account or technical identity for investigation, provided secure logging and hijack resistance exist.
 
-Những mục tiêu này đòi hỏi các lớp bổ trợ: phân quyền, mã hóa trên đường truyền và khi lưu trữ, kiểm tra dữ liệu đầu vào, kiểm soát lưu lượng, quản lý bí mật và giám sát. Xác thực không biến một API thiếu phân quyền thành API an toàn.
+These goals require complementary layers: authorization, encryption in transit and at rest, input validation, rate limiting, secret management, and monitoring. Authentication does not make an API lacking authorization secure.
 
-### Nguyên tắc thiết kế có thể kiểm chứng
+### Testable Design Principles
 
-1. **Mặc định từ chối:** thiếu, hết hạn hoặc không xác minh được bằng chứng thì không cấp truy cập.
-2. **Kiểm tra tại nơi sử dụng:** mỗi yêu cầu đến tài nguyên được bảo vệ đều phải đi qua cơ chế xác thực và phân quyền phía server; tránh chỉ dựa vào kiểm tra ở trang đăng nhập.
-3. **Mức bảo đảm phù hợp với rủi ro:** xem tin công khai và thay đổi tài khoản nhận tiền không nên cần cùng một mức xác thực.
-4. **Quyền tối thiểu:** bằng chứng hợp lệ chỉ đại diện cho danh tính, phạm vi và thời hạn cần thiết; không được mặc nhiên trao quyền quản trị.
-5. **Không cho hạ cấp âm thầm:** không dùng một phương thức phục hồi hoặc đăng nhập yếu để né yêu cầu xác thực mạnh của thao tác nhạy cảm.
-6. **Có khả năng thu hồi:** khi tài khoản hoặc phiên bị chiếm quyền, hệ thống cần cơ chế khóa hoặc thu hồi phù hợp với loại phiên và token.
+1. **Deny by default:** missing, expired, or unverifiable evidence grants no access.
+2. **Check at point of use:** every request to a protected resource must pass server-side authentication and authorization; avoid relying solely on checks at the login page.
+3. **Assurance commensurate with risk:** viewing public news and changing a payout bank account should not require the same authentication level.
+4. **Least privilege:** valid evidence only represents the identity, scope, and lifetime needed; it must not implicitly grant admin rights.
+5. **No silent downgrade:** never allow a weak recovery or login method to bypass strong authentication requirements on sensitive operations.
+6. **Revocability:** when an account or session is compromised, the system needs locking or revocation mechanisms suited to the session and token type.
 
-## 4. Từ đăng nhập đến truy cập tài nguyên
+## 4. From Login to Resource Access
 
-Một luồng bảo vệ tài nguyên thường có các bước sau:
+A resource-protection flow typically comprises these steps:
 
-1. **Nhận diện yêu cầu:** hệ thống biết tài nguyên nào và hành động nào đang được yêu cầu; tài nguyên công khai có thể không cần đăng nhập.
-2. **Thu thập bằng chứng:** người dùng dùng mật khẩu, passkey hoặc MFA; dịch vụ có thể dùng chứng chỉ hay định danh máy.
-3. **Xác minh bằng chứng:** bên đáng tin cậy kiểm tra bằng chứng, trạng thái tài khoản và yêu cầu bảo đảm.
-4. **Duy trì trạng thái đã xác thực:** cấp cookie phiên hoặc token giới hạn phạm vi, thời gian sử dụng và ngữ cảnh.
-5. **Đánh giá từng yêu cầu truy cập:** backend xác minh phiên/token, xác định chủ thể, kiểm tra quyền trên tài nguyên cụ thể rồi thực thi hoặc từ chối.
-6. **Xử lý thay đổi rủi ro:** hết hạn, đăng xuất, đổi mật khẩu, mất thiết bị, tăng rủi ro hoặc thao tác nhạy cảm có thể buộc xác thực lại hay thu hồi quyền truy cập.
+1. **Identify request:** the system determines which resource and action are requested; public resources may not require login.
+2. **Collect evidence:** users supply password, passkey, or MFA; services may present certificates or machine identities.
+3. **Verify evidence:** a trusted party checks the evidence, account state, and assurance requirements.
+4. **Maintain authenticated state:** issue a session cookie or token constrained in scope, lifetime, and context.
+5. **Evaluate each access request:** the backend validates the session/token, identifies the subject, checks permission on the specific resource, then executes or denies.
+6. **Handle changing risk:** expiration, logout, password changes, lost devices, elevated risk, or sensitive operations may force re-authentication or revoke access.
 
-Một thông điệp “Đăng nhập thành công” chỉ chứng minh rằng **một bước** của luồng đã thành công. Nếu cookie có thể bị đánh cắp, token được chấp nhận sai đối tượng nhận hoặc endpoint bỏ qua kiểm tra quyền, tài nguyên vẫn không an toàn.
+A “Login successful” message only proves **one step** of the flow succeeded. If cookies can be stolen, tokens are accepted for the wrong audience, or endpoints skip permission checks, resources remain unsafe.
 
-### Ví dụ logic phía backend
+### Backend logic example
 
 ~~~typescript
 async function viewInvoice(request, invoiceId) {
-  // verifySessionOrToken phải kiểm tra đầy đủ loại bằng chứng được chấp nhận.
+  // verifySessionOrToken must fully validate the accepted evidence type.
   const subject = await verifySessionOrToken(request);
   if (!subject) return { status: 401 };
 
@@ -140,161 +140,161 @@ async function viewInvoice(request, invoiceId) {
 }
 ~~~
 
-Đây là mã giả minh họa trách nhiệm, không phải thư viện xác thực hoàn chỉnh. Trong sản phẩm thực tế, bước xác minh phải dùng cơ chế chuẩn đáng tin cậy; chính sách cũng có thể trả 404 thay vì 403 để tránh tiết lộ sự tồn tại của tài nguyên. Điểm cốt lõi là **không suy ra quyền đọc hóa đơn chỉ từ việc có token hợp lệ**.
+This is pseudocode illustrating responsibilities, not a complete authentication library. In production, verification must use reliable standard mechanisms; policy may also return 404 instead of 403 to avoid disclosing resource existence. The core point is **never infer permission to read an invoice solely from holding a valid token**.
 
-## 5. Chọn bằng chứng xác thực theo giá trị tài nguyên
+## 5. Choosing Authentication Evidence by Resource Value
 
-Không có một phương thức xác thực tối ưu cho mọi tài nguyên. Cần cân nhắc mức độ thiệt hại, khả năng chống mạo danh, trải nghiệm người dùng và khả năng phục hồi.
+No single authentication method is optimal for every resource. Weigh damage potential, impersonation resistance, user experience, and recoverability.
 
-| Bằng chứng hoặc cơ chế | Điểm mạnh | Hạn chế cần lưu ý | Ngữ cảnh thường gặp |
+| Evidence or mechanism | Strengths | Notable limitations | Common context |
 |---|---|---|---|
-| Mật khẩu | Phổ biến, dễ triển khai rộng | Có thể bị đoán, tái sử dụng, phishing hoặc lộ qua sự cố | Đăng nhập cơ bản, kết hợp MFA |
-| MFA | Yêu cầu thêm yếu tố độc lập, giảm rủi ro từ mật khẩu bị lộ | OTP và push vẫn có thể bị phishing hoặc lừa chấp thuận | Tài khoản nhân sự, dữ liệu nhạy cảm |
-| Passkey / WebAuthn | Dùng mật mã khóa công khai, gắn xác thực với miền dịch vụ; chống phishing tốt hơn | Cần thiết kế đồng bộ thiết bị và khôi phục tài khoản | Đăng nhập người dùng có yêu cầu bảo vệ cao |
-| Chứng chỉ và mTLS | Xác thực danh tính máy/dịch vụ ở kết nối tương ứng | Phải quản lý khóa riêng, vòng đời chứng chỉ và chính sách cấp phát | Giao tiếp giữa dịch vụ, thiết bị quản lý |
-| Phiên hoặc access token | Cho phép nhiều yêu cầu sau khi xác thực ban đầu | Có thể bị tái sử dụng nếu bị đánh cắp; phải giới hạn đối tượng, phạm vi và tuổi thọ | Web app, API, ứng dụng di động |
+| Password | Ubiquitous, easy to deploy widely | Can be guessed, reused, phished, or leaked in breaches | Basic login, combined with MFA |
+| MFA | Requires an additional independent factor, reducing leaked-password risk | OTPs and pushes can still be phished or socially engineered into approval | Staff accounts, sensitive data |
+| Passkey / WebAuthn | Uses public-key cryptography bound to service domain; stronger phishing resistance | Requires device sync and account recovery design | User logins requiring high protection |
+| Certificates and mTLS | Authenticates machine/service identity for the connection | Must manage private keys, certificate lifecycles, and issuance policies | Service-to-service traffic, managed devices |
+| Session or access token | Allows multiple requests after initial authentication | Reusable if stolen; must constrain audience, scope, and lifetime | Web apps, APIs, mobile apps |
 
-**Hai lưu ý quan trọng:**
+**Two important caveats:**
 
-- MFA không đồng nghĩa luôn chống phishing. Một mã OTP có thể bị kẻ tấn công chuyển tiếp trong thời gian thực; WebAuthn/passkey có cơ chế gắn với miền truy cập giúp chống dạng mạo danh trang đăng nhập này.
-- Token là **vật mang quyền sử dụng trong một ngữ cảnh**, không tự nó chứng minh người đang cầm token chính là chủ tài khoản. Với bearer token, ai có token hợp lệ có thể dùng nó cho đến khi hết hạn hoặc bị thu hồi, nếu không có cơ chế ràng buộc bổ sung.
+- MFA does not always mean phishing-resistant. An OTP code can be relayed by an attacker in real time; WebAuthn/passkeys bind to the visited domain, countering this login-page spoofing attack.
+- A token is a **context-bound bearer of usage rights**, not proof in itself that the holder is the account owner. With bearer tokens, anyone holding a valid token can use it until expiration or revocation unless additional binding exists.
 
-### Phân loại thao tác theo rủi ro
+### Categorizing Operations by Risk
 
-| Thao tác | Rủi ro điển hình | Quyết định thiết kế |
+| Operation | Typical risk | Design decision |
 |---|---|---|
-| Đọc nội dung công khai | Thấp | Có thể cho truy cập ẩn danh; giới hạn lưu lượng khi cần |
-| Xem hồ sơ cá nhân | Trung bình | Phiên hợp lệ, phân quyền theo chủ sở hữu |
-| Xuất toàn bộ dữ liệu khách hàng | Cao | Xác thực mạnh, quyền xuất riêng biệt, giám sát và giới hạn khối lượng |
-| Đổi email khôi phục hoặc thêm thiết bị xác thực | Cao | Kiểm tra lại danh tính gần thời điểm thao tác và thông báo thay đổi |
-| Chuyển tiền hoặc cấp quyền quản trị | Rất cao | Xác thực tăng cường (step-up), kiểm tra quyền giao dịch và chống lạm dụng |
+| Reading public content | Low | Can allow anonymous access; rate-limit when needed |
+| Viewing personal profile | Medium | Valid session, ownership-based authorization |
+| Exporting entire customer dataset | High | Strong authentication, dedicated export permission, monitoring, and volume limits |
+| Changing recovery email or adding authentication device | High | Re-verify identity near operation time and notify on changes |
+| Transferring funds or granting admin privileges | Very high | Step-up authentication, transaction permission checks, and abuse defenses |
 
-**Step-up authentication** là yêu cầu xác thực bổ sung ngay trước thao tác có rủi ro cao, kể cả khi phiên đang hợp lệ. Tuy nhiên, step-up phải kiểm tra đúng hành động và ngữ cảnh; yêu cầu thêm mã OTP một lần nhưng vẫn cho phép sửa nội dung giao dịch sau khi xác minh sẽ tạo khoảng trống bảo vệ.
+**Step-up authentication** requires extra verification right before a high-risk operation, even with an active valid session. However, step-up must bind to the exact action and context; asking for a one-time OTP while allowing transaction details to be altered after verification leaves a protection gap.
 
-## 6. Bảo vệ phiên và token sau khi đăng nhập
+## 6. Protecting Sessions and Tokens After Login
 
-Phần lớn hành động diễn ra **sau** lần đăng nhập ban đầu. Vì vậy, kiểm soát phiên là một phần thiết yếu của mục tiêu bảo vệ tài nguyên.
+Most actions occur **after** initial login. Session controls are therefore essential to protecting resources.
 
-### Phiên web
+### Web sessions
 
-Với cookie phiên, server cần đặt thuộc tính phù hợp như **Secure**, **HttpOnly** và **SameSite**; dùng HTTPS; bảo vệ khỏi session fixation bằng cách cấp lại định danh phiên khi chuyển trạng thái đăng nhập; áp dụng thời hạn và cơ chế hủy phiên. Cookie tự động được trình duyệt gửi có thể tạo rủi ro **CSRF**; thuộc tính SameSite giúp giảm rủi ro nhưng ứng dụng nhạy cảm còn cần cơ chế CSRF phù hợp.
+For session cookies, the server must set appropriate attributes like **Secure**, **HttpOnly**, and **SameSite**; use HTTPS; prevent session fixation by rotating the session identifier on login state transitions; enforce lifetimes and session invalidation. Automatically sent browser cookies introduce **CSRF** risk; `SameSite` helps reduce risk, but sensitive apps still require dedicated CSRF defenses.
 
-Định danh phiên phải đủ ngẫu nhiên, không chứa thông tin bí mật dễ đoán, và không được ghi ra log. Đăng xuất cần vô hiệu hóa trạng thái server khi dùng phiên phía server. Khi đổi yếu tố xác thực hoặc phát hiện chiếm quyền, cân nhắc thu hồi các phiên khác.
+Session identifiers must be sufficiently random, contain no guessable secrets, and never be logged. Logout must invalidate server state when using server-side sessions. Upon authentication factor changes or detected compromise, consider revoking other sessions.
 
-### Token dùng cho API
+### Tokens for APIs
 
-Một access token chỉ nên được chấp nhận nếu đáp ứng **toàn bộ** điều kiện áp dụng:
+An access token should be accepted only if it meets **all** applicable conditions:
 
-- Chữ ký hoặc trạng thái token được xác minh bằng cấu hình đáng tin cậy; không tin thuật toán hay khóa do đầu vào không tin cậy tự quyết định.
-- Đúng **issuer** và **audience** của dịch vụ; còn hạn theo các mốc thời gian liên quan.
-- Có phạm vi (scope), quyền và danh tính thích hợp; server vẫn kiểm tra chính sách trên tài nguyên cụ thể.
-- Được truyền và lưu theo cách hạn chế rò rỉ; không đưa vào URL, log hay thông báo lỗi.
-- Có tuổi thọ hợp lý và chiến lược thu hồi/đổi mới tương ứng với mức rủi ro.
+- Signature or token status verified with trusted configuration; never let untrusted inputs choose the algorithm or key.
+- Matches the service's **issuer** and **audience**; unexpired according to relevant timestamps.
+- Carries appropriate scopes, permissions, and identity; server still checks policy on the specific resource.
+- Transmitted and stored to minimize leakage; never placed in URLs, logs, or error messages.
+- Has a reasonable lifetime and revocation/renewal strategy matching the risk level.
 
-Không được dùng **ID token** của đăng nhập OpenID Connect như thể đó là access token để gọi API. ID token phục vụ bên ứng dụng xác nhận kết quả đăng nhập; access token được cấp cho tài nguyên hoặc API theo audience và quyền tương ứng.
+Never use an OpenID Connect **ID token** as if it were an access token to call APIs. ID tokens serve the client application in confirming the login result; access tokens are issued for resources or APIs per corresponding audience and permissions.
 
-Việc một JWT có cấu trúc hợp lệ hoặc có thể đọc được nội dung **không đồng nghĩa** nó được xác minh hay được phép truy cập một tài nguyên.
+Whether a JWT is structurally valid or decodable **does not mean** it is verified or authorized to access a resource.
 
-## 7. Những cách kẻ tấn công vượt qua lớp bảo vệ
+## 7. How Attackers Bypass Protections
 
-Hãy xét cả tấn công vào **lúc xác thực**, **sau khi xác thực** và **khi khôi phục tài khoản**:
+Examine attacks **at authentication**, **after authentication**, and **during account recovery**:
 
-| Kịch bản | Ranh giới bị vượt qua | Cách giảm rủi ro |
+| Scenario | Boundary bypassed | Risk mitigation |
 |---|---|---|
-| Credential stuffing: thử mật khẩu đã lộ ở dịch vụ khác | Kẻ tấn công mạo danh tài khoản | Passkey/MFA, phát hiện đăng nhập bất thường, giới hạn tốc độ có cân nhắc, chống lộ danh sách tài khoản |
-| Phishing: giả trang đăng nhập hoặc lừa lấy mã OTP | Người dùng trao bằng chứng cho kẻ gian | WebAuthn/passkey, kiểm soát miền, hướng dẫn nhận diện lừa đảo, phát hiện bất thường |
-| Replay: phát lại bằng chứng, token hoặc yêu cầu đã thu được | Bằng chứng được chấp nhận ngoài ngữ cảnh dự kiến | TLS, nonce/challenge và giới hạn thời gian khi giao thức hỗ trợ, chống phát lại giao dịch, bảo vệ token |
-| Đánh cắp cookie hoặc access token | Chiếm phiên sau đăng nhập | Chặn XSS, bảo vệ lưu trữ, cookie an toàn, token ngắn hạn, phát hiện và thu hồi |
-| Truy cập URL/tài nguyên của người khác | API tin rằng “đăng nhập” đồng nghĩa “được phép” | Kiểm tra quyền cấp đối tượng và hành động ở từng endpoint |
-| Lạm dụng khôi phục tài khoản | Luồng phục hồi yếu hơn luồng đăng nhập | Token một lần, hết hạn ngắn, xác thực yêu cầu theo rủi ro, thông báo và thu hồi phiên khi phù hợp |
-| Tấn công dò tài khoản hoặc đăng nhập hàng loạt | Lộ danh tính hoặc cạn tài nguyên xác thực | Phản hồi không tiết lộ tài khoản, giới hạn lưu lượng, giám sát, chống lạm dụng nhiều lớp |
+| Credential stuffing: trying passwords leaked elsewhere | Attacker impersonates account | Passkeys/MFA, anomalous login detection, thoughtful rate limiting, preventing account enumeration |
+| Phishing: fake login page or tricking OTP entry | User hands evidence to attacker | WebAuthn/passkeys, domain controls, phishing awareness guidance, anomaly detection |
+| Replay: resending captured evidence, tokens, or requests | Evidence accepted outside intended context | TLS, nonces/challenges and time limits where protocol supports, anti-replay on transactions, token protection |
+| Stealing cookies or access tokens | Post-login session hijack | Prevent XSS, protect storage, secure cookies, short-lived tokens, detection and revocation |
+| Accessing another user's URL/resource | API assumes “logged in” means “authorized” | Object- and action-level permission checks on every endpoint |
+| Account recovery abuse | Recovery flow weaker than login flow | Single-use, short-lived tokens, risk-based request verification, notifications and session revocation where appropriate |
+| Account enumeration or bulk login attempts | Identity disclosure or auth resource exhaustion | Non-disclosing responses, rate limiting, monitoring, multi-layer abuse controls |
 
-**Replay** cần được hiểu theo ngữ cảnh: mật khẩu hay bearer token bị lấy cắp có thể bị dùng lại; các giao thức dựa trên challenge/nonce, ràng buộc người dùng hoặc giao dịch có thể giảm khả năng phát lại bằng chứng. Chỉ dùng HTTPS là cần thiết để chống nghe lén trên đường truyền, nhưng không xử lý được mọi trường hợp bằng chứng đã bị lộ tại điểm cuối.
+**Replay** must be understood in context: stolen passwords or bearer tokens can be reused; challenge/nonce-based protocols, user binding, or transaction binding reduce evidence replay. HTTPS alone is necessary to stop wiretapping in transit, but cannot resolve every case where evidence leaks at the endpoint.
 
-Đối với mật khẩu, hệ thống phải lưu **bản băm mật khẩu với thuật toán chuyên dụng có salt** (ví dụ Argon2id theo cấu hình phù hợp), không lưu mật khẩu dạng rõ hoặc chỉ dùng hàm băm nhanh thông thường. Khi có MFA, chính sách khôi phục và thay đổi yếu tố phải được bảo vệ tương đương mức rủi ro; nếu không, kẻ tấn công sẽ nhắm vào đường vòng yếu nhất.
+For passwords, systems must store **salted hashes using a dedicated password-hashing algorithm** (such as Argon2id with appropriate configuration), never plaintext or plain fast hashes. With MFA, recovery and factor-change policies must be protected commensurately with risk; otherwise attackers target the weakest bypass.
 
-## 8. Thiết kế luồng bảo vệ tài nguyên theo trạng thái
+## 8. Designing Stateful Resource-Protection Flows
 
-Xem một phiên như chuỗi trạng thái thay vì một cờ “đã đăng nhập” bất biến:
+View a session as a state machine rather than an immutable “logged in” flag:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> ChuaXacThuc
-    ChuaXacThuc --> DaXacThuc: Xác minh thành công
-    ChuaXacThuc --> ChuaXacThuc: Sai/thiếu bằng chứng
-    DaXacThuc --> CanTangCuong: Thao tác rủi ro cao
-    CanTangCuong --> DaXacThuc: Step-up thành công
-    CanTangCuong --> TuChoi: Không đạt điều kiện
-    DaXacThuc --> HetHieuLuc: Hết hạn / thu hồi / đăng xuất
-    HetHieuLuc --> ChuaXacThuc: Yêu cầu đăng nhập lại
-    TuChoi --> DaXacThuc: Giữ phiên nếu chính sách cho phép
+    [*] --> Unauthenticated
+    Unauthenticated --> Authenticated: Verification succeeded
+    Unauthenticated --> Unauthenticated: Invalid/missing evidence
+    Authenticated --> NeedsStepUp: High-risk operation
+    NeedsStepUp --> Authenticated: Step-up succeeded
+    NeedsStepUp --> Denied: Conditions unmet
+    Authenticated --> Expired: Expired / revoked / logged out
+    Expired --> Unauthenticated: Re-login required
+    Denied --> Authenticated: Retain session if policy permits
 ~~~
 
-Ngay cả ở trạng thái **Đã xác thực**, hệ thống vẫn phải đánh giá quyền đối với từng tài nguyên. Nếu phiên bị thu hồi, dịch vụ không được tiếp tục chấp nhận bằng chứng hết hiệu lực; với JWT tự chứa, cần cân nhắc sự đánh đổi giữa thời hạn ngắn và khả năng thu hồi ngay.
+Even in the **Authenticated** state, the system must evaluate permissions for every resource. If a session is revoked, services must stop accepting invalidated credentials; with self-contained JWTs, weigh the trade-off between short lifetimes and immediate revocation.
 
-### Ba quyết định phải tách biệt
+### Three Decisions to Keep Separate
 
-| Câu hỏi | Bằng chứng/kiểm tra | Kết quả |
+| Question | Evidence/check | Outcome |
 |---|---|---|
-| Phiên này đại diện cho ai? | Xác minh session/token, trạng thái tài khoản | Một danh tính đã xác thực hoặc từ chối |
-| Danh tính đó có được đọc hóa đơn này? | Vai trò, quan hệ sở hữu, trạng thái tài nguyên, chính sách | Cho phép hoặc từ chối |
-| Có cần xác thực mạnh hơn trước khi đổi tài khoản nhận tiền? | Mức rủi ro của thao tác, thời điểm xác thực gần nhất | Yêu cầu step-up hoặc từ chối |
+| Who does this session represent? | Verify session/token, account status | An authenticated identity or denial |
+| May that identity read this invoice? | Roles, ownership, resource state, policy | Allow or deny |
+| Is stronger authentication needed before changing payout account? | Operation risk level, latest authentication timestamp | Require step-up or deny |
 
-Đánh dấu quyền “admin” trong dữ liệu client không thay thế được chính sách phía server. Tương tự, một token có claim về vai trò chỉ là một đầu vào được tin cậy sau khi token đã được xác minh và claim còn phù hợp với chính sách/quyền hiện hành.
+An “admin” flag in client data cannot replace server-side policy. Likewise, a token with role claims is a trusted input only after the token is verified and claims remain consistent with current policy/permissions.
 
-## 9. Tình huống thực hành: cổng quản lý nhân sự
+## 9. Practical Scenario: HR Portal
 
-**Bối cảnh:** Công ty có ba nhóm: nhân viên, quản lý và bộ phận nhân sự. Hệ thống lưu hồ sơ cá nhân, đơn nghỉ phép và bảng lương. Nhân viên dùng tài khoản để xem thông tin của mình; quản lý duyệt đơn trong nhóm; nhân sự xử lý bảng lương.
+**Context:** A company has three groups: employees, managers, and HR. The system stores personal profiles, leave requests, and payroll. Employees use accounts to view their own info; managers approve team leave requests; HR processes payroll.
 
-**Bài toán:** Thiết kế cách ngăn người dùng hợp lệ lấy dữ liệu không thuộc quyền của họ.
+**Problem:** Design controls preventing legitimate users from accessing data outside their authority.
 
-| Yêu cầu | Xác thực cần có | Kiểm tra quyền bắt buộc | Bảo vệ bổ sung |
+| Request | Required authentication | Mandatory permission check | Additional protection |
 |---|---|---|---|
-| Nhân viên xem hồ sơ của chính mình | Phiên hợp lệ | Chủ thể khớp chủ hồ sơ hoặc có quyền phù hợp | TLS, kiểm soát phiên |
-| Nhân viên sửa mã hồ sơ trên URL để xem hồ sơ khác | Phiên vẫn hợp lệ | Từ chối vì không sở hữu đối tượng | Ghi nhận sự kiện truy cập bị từ chối |
-| Quản lý duyệt đơn nghỉ phép | Phiên hợp lệ | Người duyệt quản lý đúng nhân viên/nhóm và đơn đang ở trạng thái cho phép | Chống thực hiện lặp giao dịch |
-| Nhân sự tải bảng lương hàng loạt | Xác thực đủ mạnh; step-up khi chính sách yêu cầu | Quyền xuất dữ liệu cụ thể, phạm vi bộ phận | Giới hạn khối lượng, audit, cảnh báo bất thường |
-| Người lạ dùng liên kết đặt lại mật khẩu đã hết hạn | Không đủ bằng chứng | Từ chối cấp quyền/đổi mật khẩu | Token phục hồi một lần và hết hạn ngắn |
+| Employee views own profile | Valid session | Subject matches profile owner or has proper permission | TLS, session controls |
+| Employee alters profile ID in URL to view another profile | Session still valid | Deny because object is not owned | Log access denial event |
+| Manager approves leave request | Valid session | Approver manages the specific employee/team and request is in approvable state | Prevent duplicate transaction execution |
+| HR bulk-downloads payroll | Sufficiently strong auth; step-up when policy requires | Specific export permission, department scope | Volume limits, auditing, anomaly alerts |
+| Stranger uses expired password reset link | Insufficient evidence | Deny access/password change | Single-use, short-lived recovery tokens |
 
-**Phân tích một kịch bản thất bại:**
+**Failure scenario analysis:**
 
-1. Nhân viên A đăng nhập đúng mật khẩu và có phiên hợp lệ.
-2. A dùng công cụ HTTP gửi yêu cầu xem bảng lương của nhân viên B.
-3. Middleware xác nhận phiên A hợp lệ và chuyển yêu cầu đến hàm lấy dữ liệu.
-4. Nếu hàm chỉ kiểm tra “đã đăng nhập”, B bị lộ thông tin dù xác thực hoạt động đúng.
-5. Khắc phục tại lớp truy cập dữ liệu/API: xác định chủ thể A, hành động đọc và bảng lương B; áp dụng quy tắc chỉ người được ủy quyền mới được xem; ghi nhận truy cập bị từ chối.
+1. Employee A logs in with the right password and gets a valid session.
+2. A uses an HTTP tool to request Employee B's payroll.
+3. Middleware confirms A's session is valid and forwards the request to the data handler.
+4. If the handler only checks “logged in,” B's data leaks even though authentication worked properly.
+5. Fix at the data/API access layer: identify subject A, read action, and B's payroll; enforce rule allowing only authorized viewers; log the denied access.
 
-**Bài học:** Hỏng phân quyền có thể làm thất bại mục tiêu bảo vệ tài nguyên ngay cả khi cơ chế xác thực không có lỗi.
+**Lesson:** Broken authorization can defeat the resource-protection goal even when authentication is bug-free.
 
-## 10. Danh sách kiểm tra khi thiết kế hoặc rà soát
+## 10. Checklist When Designing or Reviewing
 
-Dùng các câu hỏi sau khi xem một chức năng xử lý tài nguyên:
+Use these questions when inspecting a resource-handling feature:
 
-- [ ] Tài nguyên có chủ sở hữu, độ nhạy và danh sách hành động được phép rõ ràng?
-- [ ] Điểm truy cập nào là công khai; điểm nào bắt buộc xác thực?
-- [ ] API xác minh bằng chứng ở phía tin cậy, kể cả khi truy cập thẳng endpoint?
-- [ ] Server kiểm tra quyền **trên tài nguyên cụ thể**, không chỉ vai trò chung hoặc trạng thái đăng nhập?
-- [ ] Bằng chứng có thời hạn, đối tượng nhận, phạm vi và cơ chế thu hồi phù hợp?
-- [ ] Cookie/token được bảo vệ khi truyền, lưu trữ và sử dụng; không lộ trong URL hoặc log?
-- [ ] Thao tác nhạy cảm có xác thực tăng cường và kiểm tra ý định giao dịch khi cần?
-- [ ] Tấn công phishing, replay, brute force, credential stuffing và chiếm phiên được xem xét?
-- [ ] Quy trình mất thiết bị, đặt lại mật khẩu, thay MFA và thêm passkey có chống chiếm tài khoản?
-- [ ] Hệ thống ghi log sự kiện xác thực, từ chối quyền và thay đổi quan trọng mà không ghi bí mật?
-- [ ] Có kiểm thử cho yêu cầu thiếu xác thực, token hết hạn/sai audience, truy cập chéo tài khoản và quyền vừa bị thu hồi?
+- [ ] Does the resource have clear ownership, sensitivity, and allowed action lists?
+- [ ] Which entry points are public; which require authentication?
+- [ ] Does the API verify evidence on the trusted side, even when endpoints are called directly?
+- [ ] Does the server check permissions **on the specific resource**, not just general roles or login state?
+- [ ] Does the evidence have appropriate lifetime, audience, scope, and revocation mechanisms?
+- [ ] Are cookies/tokens protected in transit, storage, and usage; never exposed in URLs or logs?
+- [ ] Do sensitive actions have step-up authentication and transaction-intent checks when needed?
+- [ ] Are phishing, replay, brute force, credential stuffing, and session hijacking addressed?
+- [ ] Do lost-device, password-reset, MFA-change, and passkey-enrollment workflows resist account takeover?
+- [ ] Does the system log authentication events, access denials, and critical changes without logging secrets?
+- [ ] Are there tests for unauthenticated requests, expired/wrong-audience tokens, cross-account access, and freshly revoked permissions?
 
-### Tự kiểm tra
+### Self-Check
 
-**Câu 1.** Một API nhận JWT hợp lệ nhưng cho phép người dùng A tải hồ sơ của B. Lớp nào đang thiếu?  
-**Gợi ý:** Kiểm tra quyền truy cập cấp đối tượng; xác thực JWT mới trả lời được danh tính/ngữ cảnh token.
+**Question 1.** An API accepts a valid JWT yet allows user A to download user B's profile. Which layer is missing?  
+**Hint:** Object-level access control; JWT validation only establishes the token's identity/context.
 
-**Câu 2.** Một ứng dụng dùng MFA mạnh nhưng cho phép đổi số điện thoại khôi phục chỉ bằng email dễ chiếm. Tài nguyên còn được bảo vệ tốt không?  
-**Gợi ý:** Không đủ; đường khôi phục yếu có thể hạ cấp bảo đảm xác thực và giúp chiếm tài khoản.
+**Question 2.** An application uses strong MFA but allows changing the recovery phone number using only an easily compromised email. Are resources still well protected?  
+**Hint:** Insufficient; weak recovery paths can downgrade authentication assurance and enable account takeover.
 
-**Câu 3.** Vì sao access token còn hạn vẫn cần được kiểm tra ở mỗi API?  
-**Gợi ý:** API phải xác minh issuer/audience/thời hạn/tính hợp lệ và kiểm tra quyền của danh tính đối với hành động, tài nguyên cụ thể.
+**Question 3.** Why must an unexpired access token still be checked at every API?  
+**Hint:** APIs must validate issuer/audience/expiration/validity and check the identity's permissions for the specific action and resource.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Bảo vệ tài nguyên** là mục tiêu xuyên suốt của xác thực: ngăn chủ thể không chứng minh được danh tính phù hợp vượt qua ranh giới tin cậy, rồi để hệ thống áp dụng đúng chính sách truy cập. Một thiết kế an toàn xem xét cả thời điểm đăng nhập, vòng đời phiên/token, từng lời gọi API, thao tác rủi ro cao và đường khôi phục tài khoản.
+**Protecting resources** is the overarching goal of authentication: keeping subjects who cannot prove appropriate identity from crossing trust boundaries, then having the system enforce proper access policies. Secure design considers login time, session/token lifecycle, every API call, high-risk operations, and account recovery paths.
 
-Câu hỏi quan trọng nhất khi rà soát không phải “người dùng đã đăng nhập chưa?”, mà là: **“Với danh tính đã được xác minh ở mức nào, chủ thể này có được thực hiện chính hành động này trên chính tài nguyên này, tại thời điểm này không?”**
+The most important review question is not “is the user logged in?”, but rather: **“At what verified assurance level for this identity is this subject allowed to perform this exact action on this exact resource at this exact moment?”**

@@ -1,77 +1,77 @@
-# Credential deletion trong HMAC request authentication: thu hồi hiệu lực, xóa khóa và giữ dấu vết an toàn
+# Credential Deletion in HMAC Request Authentication: Revoking Validity, Purging Keys, and Preserving Safe Audit Trails
 
-> **Chương:** Credential lifecycle  
-> **Bài học:** Credential deletion  
-> **Phạm vi:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` — thiết kế xác thực HTTP request bằng shared secret và HMAC trên canonical request gồm phương thức, URI, header và/hoặc body theo hợp đồng ký. Bài này tập trung vào **xóa credential HMAC** mà không mở cửa cho request cũ, không tái sử dụng key ID, không làm mất bằng chứng giao dịch và không nhầm việc xóa dữ liệu khóa với phân quyền.
+> **Chapter:** Credential lifecycle  
+> **Lesson:** Credential deletion  
+> **Scope:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` — designing HTTP request authentication using shared secrets and HMAC over a canonical request containing method, URI, headers, and/or body per signing contract. This lesson focuses on **deleting HMAC credentials** without opening doors to old requests, reusing key IDs, losing transaction evidence, or confusing key deletion with authorization.
 
-## 1. Xóa credential không đơn thuần là xóa một hàng database
+## 1. Deleting a Credential Is Not Simply Deleting One Database Row
 
-Một client được cấp:
+A client is issued:
 
 ```text
-keyId    = merchant-a-k1          # Identifier, không bí mật
-secret   = <32 bytes ngẫu nhiên>   # Shared HMAC key, PHẢI bí mật
+keyId    = merchant-a-k1          # Identifier, not secret
+secret   = <32 random bytes>      # Shared HMAC key, MUST stay secret
 principal= merchant-A
 tenant   = merchant-a
 status   = ACTIVE
 ```
 
-Client dùng shared key tính tag:
+The client uses the shared key to compute the tag:
 
 \[
 \mathrm{tag}=\operatorname{HMAC\!-\!SHA256}
    \bigl(K,\ \mathrm{UTF8}(\mathrm{stringToSign})\bigr)
 \]
 
-Server tìm credential theo `keyId`, lấy đúng `K`, kiểm signature, timestamp và nonce. Khi người quản trị yêu cầu **delete credential**, có nhiều câu hỏi cần được trả lời:
+The server locates the credential by `keyId`, retrieves `K`, and verifies signature, timestamp, and nonce. When an administrator requests **deleting a credential**, several questions must be answered:
 
-- Các request mới ký bằng k1 có bị từ chối **ngay** không?
-- Có request đã được xác thực trước khi xóa nhưng chưa thực hiện nghiệp vụ?
-- Các verifier pods có cache secret và registry state cũ không?
-- Secret ở Vault KV v2 còn những version cũ có thể undelete không?
-- Client vẫn giữ bản sao secret; xóa trong server có làm bản sao đó biến mất không?
-- Replay database, idempotency records, payment audit và backup có được phép xóa cùng lúc không?
-- Nếu sau này tạo một credential mới dùng lại `merchant-a-k1`, request đã ký từ trước có thể được diễn giải sai không?
+- Will new requests signed with `k1` be rejected **immediately**?
+- What about requests already authenticated prior to deletion yet not done executing business logic?
+- Do verifier pods cache the secret and stale registry state?
+- Does Vault KV v2 retain old versions that could be undeleted?
+- The client still holds a copy of the secret; does server-side deletion erase that copy?
+- May the replay database, idempotency records, payment audits, and backups be deleted simultaneously?
+- If a new credential is later created reusing `merchant-a-k1`, could previously signed requests be misinterpreted?
 
-**Định nghĩa làm việc:** *Credential deletion* là một **quy trình có trạng thái** để trước tiên **thu hồi quyền xác thực**, sau đó quản lý việc xóa vật liệu khóa và metadata theo retention policy, trong khi giữ đủ tombstone/audit để ngăn reactivation hoặc reuse ngoài ý muốn.
+**Working definition:** *Credential deletion* is a **stateful workflow** that first **revokes authentication validity**, then governs destroying key material and metadata per retention policy, while retaining enough tombstones/audits to block unintended reactivation or reuse.
 
-**Bất biến an toàn quan trọng nhất:**
+**The single most important security invariant:**
 
-> Sau khi việc thu hồi credential được hệ thống xác nhận là có hiệu lực tại trust boundary, không có **lần xác thực mới** nào được chấp nhận chỉ dựa vào credential đó, dù client vẫn biết secret hoặc Vault còn giữ dữ liệu.
+> Once credential revocation is confirmed effective at the trust boundary, no **new authentication** may succeed based solely on that credential, even if the client still knows the secret or Vault still retains data.
 
-Để bảo đảm điều này **trên nhiều node**, kiến trúc phải có cơ chế consistency/fencing, không chỉ gửi một sự kiện invalidation không đồng bộ rồi tuyên bố “revoke tức thời”.
+To uphold this **across multiple nodes**, the architecture needs consistency/fencing mechanisms rather than emitting one asynchronous invalidation event and claiming "instant revocation."
 
-### Khi học xong, cần làm được
+### Learning Outcomes
 
-1. Phân biệt `disable`, `revoke`, `expire`, `soft delete` và `hard purge`.
-2. Thiết kế state machine không cho credential bị xóa “sống lại” do cache, rollback hay key ID reuse.
-3. Thiết kế API/quy trình xóa có xác thực quản trị, authorization, optimistic concurrency và audit.
-4. Biết xóa một secret trong Vault KV v2 khác gì với xóa version, metadata, cache và backup.
-5. Xử lý đúng request đang bay, key rotation, timestamp/nonce, replay/idempotency và multi-region failover.
-6. Thử verifier Java 17+ với state transition, key binding, revoke, purge, fail-closed và negative tests.
-7. Phân biệt **credential deletion** của HMAC API với **xóa dữ liệu cá nhân** hoặc business transaction.
+1. Distinguish `disable`, `revoke`, `expire`, `soft delete`, and `hard purge`.
+2. Design a state machine preventing deleted credentials from "coming back to life" via caches, rollbacks, or key ID reuse.
+3. Design deletion APIs/workflows with admin authentication, authorization, optimistic concurrency, and auditing.
+4. Understand how deleting a secret in Vault KV v2 differs from destroying versions, metadata, caches, and backups.
+5. Properly handle in-flight requests, key rotation, timestamps/nonces, replay/idempotency, and multi-region failover.
+6. Test a Java 17+ verifier covering state transitions, key binding, revocation, purging, fail-closed behavior, and negative cases.
+7. Distinguish HMAC API **credential deletion** from **personal data erasure** or business transaction deletion.
 
-## 2. Năm khái niệm dễ nhầm
+## 2. Five Easily Confused Concepts
 
-| Khái niệm | Ý nghĩa | Có ngăn request dùng secret cũ? | Có xóa key material? |
+| Concept | Meaning | Stops requests using old secret? | Deletes key material? |
 | --- | --- | --- | --- |
-| **Disable / suspend** | Tạm không cho credential dùng để xác thực theo chính sách; có thể có lộ trình bật lại. | Có, nếu verifier thực thi đồng nhất. | Không nhất thiết. |
-| **Revoke** | Thu hồi quyền sử dụng credential theo quyết định có thẩm quyền. | **Phải có** ở mọi điểm xác minh phù hợp. | Không bắt buộc xóa tức thì. |
-| **Expiration** | Credential tự hết hiệu lực khi đến mốc thời gian được quy định. | Có, nếu verifier kiểm deadline. | Không tự xóa vật liệu. |
-| **Soft delete / quarantine** | Đánh dấu không phục vụ và giữ dữ liệu có thời hạn để điều tra/khôi phục theo quy trình. | Chỉ nếu đã chặn trạng thái xác thực trước đó. | Dữ liệu có thể vẫn phục hồi được. |
-| **Hard purge / destruction** | Xóa key material khỏi các kho đang hoạt động và các versions áp dụng theo chính sách. | Không thể thay bước revoke; cần phối hợp. | Có ở phạm vi đã xác minh; **không tự bảo đảm xóa mọi backup/copy**. |
+| **Disable / suspend** | Temporarily disallows credential authentication per policy; may have a re-enable path. | Yes, if verifiers enforce uniformly. | Not necessarily. |
+| **Revoke** | Revokes permission to use the credential by authoritative decision. | **Must do so** at all relevant verification points. | Immediate deletion not mandatory. |
+| **Expiration** | Credential automatically stops being valid past a defined timestamp. | Yes, if verifiers enforce deadline. | Does not auto-delete material. |
+| **Soft delete / quarantine** | Marks unserviceable while retaining data temporarily for investigation/controlled recovery. | Only if authentication state was already blocked beforehand. | Data remains recoverable. |
+| **Hard purge / destruction** | Destroys key material from active stores and applicable versions per policy. | Cannot replace revocation; must coordinate. | Yes within verified scope; **does not guarantee wiping backups/copies**. |
 
-**Revoke khác delete.** Nếu xóa ngay bản ghi registry trước khi phân phối một tín hiệu revoked, một verifier có cache cũ có thể tiếp tục chấp nhận request. Nếu chỉ soft-delete trong Vault mà không đổi trạng thái registry, verifier có cached secret cũng có thể tiếp tục HMAC verify.
+**Revoking differs from deleting.** Deleting the registry row immediately before propagating a revoked signal lets verifiers with stale caches keep accepting requests. Soft-deleting in Vault alone without updating registry state lets verifiers with cached secrets keep validating HMACs.
 
-**Expiration khác retention.** Expired credential cần bị từ chối dù key material còn để audit. Retention của audit/idempotency không phụ thuộc trực tiếp vào ngày hết hạn credential.
+**Expiration differs from retention.** Expired credentials must be rejected even while key material stays for audits. Audit/idempotency retention does not depend directly on credential expiration dates.
 
-**Key rotation khác deletion.** Rotation thường tạo **k2 mới** rồi rút dần k1. Xóa k1 trước khi client kịp chuyển sang k2 có thể làm ngưng dịch vụ; nhưng khi k1 bị đánh cắp, **revoke khẩn** phải ưu tiên kiểm soát rủi ro, không giữ overlap để “cho tiện”.
+**Key rotation differs from deletion.** Rotation typically provisions a **new `k2`** before phasing out `k1`. Deleting `k1` before clients migrate to `k2` causes outages; conversely, when `k1` is stolen, **emergency revocation** must prioritize risk control rather than keeping overlap "for convenience."
 
-## 3. Threat model: vì sao xóa sai có thể gây sự cố bảo mật?
+## 3. Threat Model: Why Deleting Improperly Causes Security Incidents
 
-### 3.1. Attacker đã đánh cắp secret
+### 3.1. Attacker Already Stole the Secret
 
-Attacker biết `K1`, có thể tự tạo:
+An attacker knowing `K1` can craft:
 
 ```http
 POST /v1/payments?orderId=42 HTTP/1.1
@@ -85,77 +85,77 @@ X-Signature: v1=<HMAC_TAG>
 {"amount":100000}
 ```
 
-Dù timestamp còn tươi, nonce chưa được dùng và HMAC toán học đúng, **registry state = REVOKED** phải khiến request bị từ chối. Secret không cần bị xóa vật lý trước thì việc revoke mới có hiệu lực về mặt authentication.
+Even with a fresh timestamp, unused nonce, and mathematically valid HMAC, **`registry state = REVOKED`** must force rejection. Physical destruction of the secret is not a prerequisite for revocation to take effect in authentication.
 
-### 3.2. Cache và replica chưa nhận lệnh revoke
+### 3.2. Caches and Replicas Have Not Received Revocation
 
 ```text
 Control plane: merchant-a-k1 -> REVOKED
 Verifier A: revision 15, REVOKED
-Verifier B: revision 14, ACTIVE    <-- VÙNG RỦI RO
+Verifier B: revision 14, ACTIVE    <-- EXPOSURE ZONE
 ```
 
-Nếu B tiếp tục dùng snapshot cũ mà không có điều kiện freshness/revision check, B có thể nhận request dùng k1 sau thời điểm quản trị đã công bố revoke.
+If B keeps relying on its stale snapshot without freshness/revision checks, B can accept `k1` requests past the time administration declared revocation effective.
 
-Giải pháp có thể bao gồm:
+Solutions may include:
 
-- Tra **authoritative credential status** ở điểm quyết định cần tính nhất quán mạnh.
-- Phân phối **monotonic revision / deny epoch** qua một kênh đáng tin và buộc nodes xác nhận (ack) trước khi công bố hiệu lực.
-- Dùng **fencing** để chặn admission sau revocation, xử lý request in-flight theo chính sách.
-- Cô lập/fail closed node không đáp ứng status freshness budget; không dựa đơn thuần vào TTL cache khi có yêu cầu revoke ngay.
+- Querying **authoritative credential status** at decision points needing strong consistency.
+- Distributing **monotonic revisions / deny epochs** over a reliable channel and requiring node ACKs before declaring effective.
+- Applying **fencing** to block admissions post-revocation, handling in-flight requests per policy.
+- Isolating/failing closed nodes failing status freshness budgets; never rely solely on TTL caches when immediate revocation is promised.
 
-Không nên hứa “instant revoke” nếu kiến trúc chỉ có eventual invalidation và vẫn cho node stale nhận traffic.
+Never promise "instant revoke" if the architecture uses eventual invalidation while allowing stale nodes to serve traffic.
 
-### 3.3. Rollback tạo resurrection
+### 3.3. Rollbacks Cause Resurrection
 
-Sau khi k1 bị revoke, một bản backup registry cũ hoặc một deployment rollback có thể chứa `ACTIVE`. Nếu restore mà **không đối chiếu tombstones/revocation ledger**, key cũ bị bật lại.
+After `k1` is revoked, an old registry backup or deployment rollback may contain `ACTIVE`. Restoring it **without reconciling tombstones/revocation ledgers** brings the old key back online.
 
-**Quy tắc:** State của credential phải **tiến một chiều theo phiên bản/epoch** đối với revoke/delete. Mọi recovery phải kiểm lại revocation/tombstone state đáng tin trước khi mở traffic.
+**Rule:** Credential state must **advance monotonically by version/epoch** for revocation/deletion. Any recovery must verify against trusted revocation/tombstone state before opening traffic.
 
-### 3.4. Tái sử dụng key ID
+### 3.4. Key ID Reuse
 
-`merchant-a-k1` đã bị purge. Năm sau provisioner tạo một secret mới `Knew` nhưng cũng đặt `keyId=merchant-a-k1`. Client cũ có thể vẫn giữ K1 và logs/audit cũ cũng ghi `merchant-a-k1`; việc tái sử dụng gây khó phân tích lịch sử, đứt identity và có thể tương tác sai với cache/aliases.
+`merchant-a-k1` was purged. Next year, a provisioner creates a new secret `Knew` and also names it `keyId=merchant-a-k1`. Old clients might still hold `K1` and old audit logs reference `merchant-a-k1`; reuse muddies history, breaks identity continuity, and can collide with caches/aliases.
 
-**Khuyến nghị:** Không reuse một key ID đã từng cấp. Giữ **tombstone tối thiểu** ngay cả khi secret đã bị hủy, hoặc cấp credential identity mới với định danh duy nhất không lặp.
+**Recommendation:** Never reuse a previously issued key ID. Retain a **minimal tombstone** even after secret destruction, or issue new credential identities with globally non-repeating unique IDs.
 
-## 4. State machine cho credential deletion
+## 4. State Machine for Credential Deletion
 
-Một lifecycle minh họa:
+An illustrative lifecycle:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PREPARED: Provision key chưa kích hoạt
-    PREPARED --> ACTIVE: Activate theo policy
-    ACTIVE --> VERIFY_ONLY: Rotation / stop signing mới
-    ACTIVE --> REVOKED: Revoke thường hoặc khẩn
-    VERIFY_ONLY --> REVOKED: Hết overlap
-    PREPARED --> REVOKED: Hủy key chưa kích hoạt
-    REVOKED --> QUARANTINED: Xác nhận điều kiện retention
-    QUARANTINED --> PURGE_PENDING: Bắt đầu xóa vật liệu
-    PURGE_PENDING --> PURGED: Xác minh purge thành công
-    PURGE_PENDING --> PURGE_PENDING: Thất bại/timeout; retry idempotent
-    PURGED --> [*]: Chỉ kết thúc xử lý; tombstone vẫn giữ
+    [*] --> PREPARED: Provision unactivated key
+    PREPARED --> ACTIVE: Activate per policy
+    ACTIVE --> VERIFY_ONLY: Rotation / stop new signing
+    ACTIVE --> REVOKED: Planned or emergency revoke
+    VERIFY_ONLY --> REVOKED: Overlap ends
+    PREPARED --> REVOKED: Cancel unactivated key
+    REVOKED --> QUARANTINED: Confirm retention conditions
+    QUARANTINED --> PURGE_PENDING: Begin material destruction
+    PURGE_PENDING --> PURGED: Confirm purge succeeded
+    PURGE_PENDING --> PURGE_PENDING: Failure/timeout; idempotent retry
+    PURGED --> [*]: Processing ends; tombstone retained
 ```
 
-`PREPARED`, `ACTIVE`, `VERIFY_ONLY`, `REVOKED`, `QUARANTINED`, `PURGE_PENDING` và `PURGED` là **các trạng thái do ứng dụng định nghĩa**, không phải trạng thái có sẵn của HashiCorp Vault.
+`PREPARED`, `ACTIVE`, `VERIFY_ONLY`, `REVOKED`, `QUARANTINED`, `PURGE_PENDING`, and `PURGED` are **application-defined states**, not built-in HashiCorp Vault states.
 
-### 4.1. Ý nghĩa cụ thể
+### 4.1. Concrete Meanings
 
-| State | Có được tạo request mới bằng key này? | Verifier có thể chấp nhận request? | Có thể còn secret trong Vault? |
+| State | Allowed to sign new requests? | Can verifier accept requests? | Secret still in Vault? |
 | --- | --- | --- | --- |
-| `PREPARED` | Không. | Không, trừ canary policy riêng có giới hạn. | Có. |
-| `ACTIVE` | Có. | Có nếu HMAC/freshness/replay/policy đúng. | Có. |
-| `VERIFY_ONLY` | Client không nên ký attempt mới. | Có trong overlap window được phép. | Có. |
-| `REVOKED` | **Không.** | **Không.** | Có; cần giữ tạm theo runbook. |
-| `QUARANTINED` | Không. | Không. | Có thể có bản được giữ để điều tra/recovery. |
-| `PURGE_PENDING` | Không. | Không. | Có thể còn version chưa xóa hoặc outcome chưa xác định. |
-| `PURGED` | Không. | Không. | Đã xử lý xóa ở các kho có thẩm quyền trong phạm vi runbook; backup/copy có lifecycle riêng. |
+| `PREPARED` | No. | No, except restricted canary policy. | Yes. |
+| `ACTIVE` | Yes. | Yes if HMAC/freshness/replay/policy pass. | Yes. |
+| `VERIFY_ONLY` | Client should stop signing new attempts. | Yes during permitted overlap window. | Yes. |
+| `REVOKED` | **No.** | **No.** | Yes; temporarily retained per runbook. |
+| `QUARANTINED` | No. | No. | Copy may be held for investigation/recovery. |
+| `PURGE_PENDING` | No. | No. | Versions may remain unpurged or outcome uncertain. |
+| `PURGED` | No. | No. | Destroyed from authoritative active stores within runbook scope; backups/copies have their own lifecycle. |
 
-`VERIFY_ONLY` là state cho **key rotation**, không phải trạng thái để một client tự tiếp tục signing vĩnh viễn. `REVOKED` không nên được chuyển ngược `ACTIVE` bằng một rollback tự động.
+`VERIFY_ONLY` is for **key rotation**, not a state letting a client keep signing forever. `REVOKED` must never be flipped back to `ACTIVE` by an automated rollback.
 
-### 4.2. Tombstone không chứa secret
+### 4.2. Secret-Free Tombstones
 
-Sau purge, thay vì xóa mất mọi dấu vết identity, có thể lưu:
+After purging, instead of deleting every trace of identity, store:
 
 ```json
 {
@@ -171,13 +171,13 @@ Sau purge, thay vì xóa mất mọi dấu vết identity, có thể lưu:
 }
 ```
 
-Đây là **fixture**. Giá trị timestamp minh họa, không đại diện trạng thái hệ thống thật.
+This is a **fixture**. Timestamps are illustrative, not representing a live system.
 
-Không lưu `secret_b64`, HMAC test key, raw client tokens hoặc response nhạy cảm trong tombstone. Metadata có thể vẫn là dữ liệu cần bảo vệ theo privacy/retention policy; không nhất thiết phải lưu đầy đủ principal ID vĩnh viễn nếu không cần.
+Never store `secret_b64`, HMAC test keys, raw client tokens, or sensitive payloads in tombstones. Metadata may remain protected data under privacy/retention policies; keeping full principal IDs forever is not strictly required if unnecessary.
 
-### 4.3. Trạng thái phải được chốt ở nguồn có thẩm quyền
+### 4.3. State Must Be Anchored at an Authoritative Source
 
-Một state transition phải có phiên bản:
+State transitions must be versioned:
 
 ```text
 revision 15: ACTIVE
@@ -187,9 +187,9 @@ revision 18: PURGE_PENDING
 revision 19: PURGED
 ```
 
-Không thể xem `revision=14 ACTIVE` từ một replica cũ là mới hơn `revision=19 PURGED`. Khi restore/replicate, chỉ được tiếp nhận update phù hợp **thứ tự/consistency contract**, không lấy timestamp client tự khai để quyết định state.
+`revision=14 ACTIVE` from a lagging replica cannot outrank `revision=19 PURGED`. During restores or replication, accept only updates conforming to the **ordering/consistency contract**, never trusting client-declared timestamps to pick state.
 
-## 5. Thứ tự an toàn: revoke trước, purge sau
+## 5. Safe Ordering: Revoke First, Purge Second
 
 ```mermaid
 sequenceDiagram
@@ -215,31 +215,31 @@ sequenceDiagram
     end
 ```
 
-**Không đảo thứ tự:**
+**Never invert the order:**
 
 ```text
-SAI:  xóa secret từ Vault -> đợi cache hết hạn -> cập nhật registry
-ĐÚNG: chặn credential ở verifier -> xử lý in-flight/retention
-      -> purge material -> giữ tombstone
+WRONG: delete secret from Vault -> wait for cache expiry -> update registry
+RIGHT: block credential at verifiers -> handle in-flight/retention
+       -> purge material -> retain tombstone
 ```
 
-Nếu cố xóa secret trước rồi để registry ACTIVE, verifier có cache vẫn xác thực thành công; verifier chưa cache lại báo lỗi do key material mất. Kết quả có thể phân tán và khó kiểm soát.
+If you delete the secret first while leaving the registry `ACTIVE`, verifiers with warm caches keep authenticating while cold verifiers error out due to missing material. Outcomes become inconsistent and hard to govern.
 
-### 5.1. “Revoke committed” có đồng nghĩa mọi pod đã chặn chưa?
+### 5.1. Does "Revoke Committed" Mean Every Pod Blocks It Already?
 
-**Không mặc nhiên.** Một `UPDATE` thành công ở primary registry chỉ chứng minh state đã commit tại đó; các pods có thể đang dùng cached state cũ.
+**Not automatically.** A successful `UPDATE` in the primary registry only proves commit there; pods may hold older cached state.
 
-Doanh nghiệp cần định nghĩa khi nào người quản trị thấy `REVOKED_EFFECTIVE`:
+Organizations must define when admins see `REVOKED_EFFECTIVE`:
 
-- **Mô hình authoritative check:** mọi admission đọc state ở nguồn nhất quán, và kết quả status mới phải được dùng ở điểm chấp nhận.
-- **Mô hình distributed acknowledgements/fencing:** revoke event phân phối tới mọi verifier có thể nhận traffic, xác nhận revision và route/drain nodes stale.
-- **Mô hình bounded staleness:** xác định rõ tối đa bao lâu request cũ còn có thể được chấp nhận; **không** quảng cáo instant revoke nếu không có guarantee.
+- **Authoritative check model:** every admission reads state from a consistent source, enforcing fresh status at acceptance.
+- **Distributed acknowledgements/fencing model:** revocation events propagate to all serving verifiers, confirming revision convergence and draining stale nodes.
+- **Bounded staleness model:** explicitly bound how long stale acceptance remains possible; **never** advertise instant revocation without guarantees.
 
-Với endpoint thanh toán quan trọng, nếu không thể xác định trạng thái credential an toàn, nên **fail closed** thay vì tự tiếp tục accept trên snapshot đã quá hạn.
+For critical payment endpoints, if credential state cannot be safely verified, **fail closed** rather than continuing on expired snapshots.
 
-## 6. Quy trình delete có kiểm soát cho người quản trị
+## 6. Controlled Deletion Workflow for Administrators
 
-Một API quản trị có thể hỗ trợ:
+An admin API might support:
 
 ```http
 POST /admin/credentials/merchant-a-k1/revoke HTTP/1.1
@@ -250,23 +250,23 @@ Content-Type: application/json
 {"reason":"customer_requested","ticketId":"SEC-1234"}
 ```
 
-Đây là **API minh họa**, không phải endpoint có sẵn của Vault. Nó được gọi bởi **admin control plane**, không phải HMAC request của khách hàng.
+This is an **illustrative API**, not a built-in Vault endpoint. It is invoked by the **admin control plane**, never by customer HMAC requests.
 
-### 6.1. Phân quyền quản trị
+### 6.1. Administrative Authorization
 
-Một thao tác xóa credential cần kiểm:
+A credential deletion action must verify:
 
-1. Admin đã **xác thực** bằng cơ chế quản trị phù hợp (SSO/MFA/workload identity).
-2. Admin có **quyền** trên tenant/client và loại thao tác: `credential:revoke` khác `credential:purge`.
-3. Nếu policy yêu cầu, có **two-person approval / separation of duties** cho hard purge.
-4. Có lý do, correlation/ticket ID, scope, key ID và expected state revision.
-5. Có retention/legal hold/incident evidence checks trước khi xóa vật liệu.
-6. Không ghi raw secret vào request/response/log; không yêu cầu client gửi lại secret để “xác nhận”.
-7. Thiết lập idempotency cho thao tác quản trị lặp sau timeout, không tạo hai purge jobs xung đột.
+1. The admin **authenticated** via an appropriate administrative mechanism (SSO/MFA/workload identity).
+2. The admin holds **permissions** on that tenant/client and operation type: `credential:revoke` differs from `credential:purge`.
+3. If policy requires, **two-person approval / separation of duties** for hard purge.
+4. Valid reason, correlation/ticket ID, scope, key ID, and expected state revision.
+5. Retention/legal hold/incident evidence checks before destroying material.
+6. No raw secrets logged in requests/responses/logs; never force the client to send back its secret to "confirm."
+7. Idempotency for repeated admin commands after timeouts, avoiding conflicting purge jobs.
 
-**Không trao quyền purge cho credential mà chính nó đang bị xóa** chỉ vì client ký HMAC đúng. HMAC authentication và admin authorization là hai trust boundaries khác nhau.
+**Never grant purge authority to the very credential being deleted** merely because the client computed a valid HMAC. HMAC authentication and admin authorization are separate trust boundaries.
 
-### 6.2. Idempotent API với optimistic concurrency
+### 6.2. Idempotent API with Optimistic Concurrency
 
 ```text
 POST revoke(k1, expectedRevision=15):
@@ -274,23 +274,23 @@ POST revoke(k1, expectedRevision=15):
         COMMIT REVOKED, revision=16, revocation event/audit
         return 200/202 with operationId
     if already REVOKED for same operationId:
-        return prior outcome, không tạo transition mới
+        return prior outcome, create no new transition
     if revision mismatched:
-        return conflict/precondition failed; admin re-read state
+        return conflict/precondition failed; admin re-reads state
 ```
 
-Tách:
-- **Idempotency key cho admin operation**: retry cùng lệnh revoke không thực hiện transition hai lần.
-- **Revision/CAS**: chống hai operators ghi đè state lẫn nhau.
-- **Replay nonce của HMAC client**: không liên quan admin authorization token.
+Separate:
+- **Admin operation idempotency key:** retries of the same revoke command do not execute duplicate transitions.
+- **Revision/CAS:** prevents two operators from overwriting each other's state changes.
+- **HMAC client replay nonces:** unrelated to admin authorization tokens.
 
-### 6.3. Xóa nhầm cần quy trình khác phục hồi dữ liệu
+### 6.3. Accidental Deletion Requires a Different Workflow Than Data Recovery
 
-Nếu credential đã `REVOKED` hoặc `PURGED`, không nên tự bật lại cùng key ID khi operator bấm Undo. Có thể **cấp credential mới** với key ID/secret mới rồi liên kết lại business principal. Nếu tổ chức muốn hỗ trợ một trạng thái `SUSPENDED` có thể bật lại, phải thiết kế nó **tách khỏi irreversible revoke** ngay từ đầu.
+Once a credential is `REVOKED` or `PURGED`, never auto-re-enable the same key ID when an operator hits Undo. Instead, **issue a new credential** with a new key ID/secret and re-bind the business principal. If an organization needs a reversible `SUSPENDED` state, design it **separately from irreversible revocation** upfront.
 
-## 7. Thiết kế bảng registry và tombstone ở SQL
+## 7. Registry and Tombstone Table Design in SQL
 
-Ví dụ PostgreSQL schema:
+PostgreSQL schema example:
 
 ```sql
 CREATE TABLE hmac_credential_registry (
@@ -317,11 +317,11 @@ CREATE TABLE hmac_credential_registry (
 CREATE INDEX idx_credential_state_retention
     ON hmac_credential_registry (state, retention_until);
 
--- Tombstone: GIỮ lại key_id sau purge để chống re-issue.
--- Không DROP row chỉ vì secret đã bị destroy.
+-- Tombstone: RETAIN key_id post-purge to prevent re-issuance.
+-- Never DROP the row simply because the secret was destroyed.
 ```
 
-### 7.1. Revocation bằng compare-and-set
+### 7.1. Revocation via Compare-and-Set
 
 ```sql
 UPDATE hmac_credential_registry
@@ -333,20 +333,20 @@ WHERE key_id = ?
   AND state IN ('ACTIVE', 'VERIFY_ONLY');
 ```
 
-`rowsUpdated = 1` nghĩa là update thành công tại database transaction đang dùng; phải đảm bảo **COMMIT** thành công rồi mới tuyên bố state mới. `rowsUpdated = 0` là conflict/đã đổi trạng thái, không ngầm báo success.
+`rowsUpdated = 1` means the update succeeded in the current database transaction; ensure **`COMMIT`** succeeds before announcing the new state. `rowsUpdated = 0` indicates a conflict or already-changed state—never silently treat it as success.
 
-Cùng transaction nên ghi audit/outbox (nếu architecture dùng) để event không mất giữa registry commit và message publish.
+Write audit/outbox entries in the same transaction (if used by your architecture) so events are never lost between registry commit and message publish.
 
-### 7.2. Không dùng `DELETE FROM registry` thay tombstone
+### 7.2. Never Use `DELETE FROM registry` Instead of Tombstones
 
 ```sql
--- ANTI-PATTERN: làm mất lịch sử identity và cho phép key ID reissue
+-- ANTI-PATTERN: erases identity history and allows key ID reissue
 DELETE FROM hmac_credential_registry WHERE key_id = ?;
 ```
 
-Trong một số quy trình quyền riêng tư, có thể buộc xóa hoặc ẩn danh metadata; vẫn nên giữ **non-reuse identifier/tombstone phù hợp luật và retention policy** mà không giữ dữ liệu cá nhân thừa. Không tự lưu toàn bộ profile vĩnh viễn để chống reuse; cần chính sách dữ liệu độc lập.
+In certain privacy workflows, metadata deletion or anonymization may be mandated; still retain a **non-reuse identifier/tombstone compliant with law and retention policy** without retaining unnecessary personal data. Never store full personal profiles indefinitely just to prevent ID reuse; maintain separate data governance policies.
 
-### 7.3. Chuyển `PURGE_PENDING` sau retention
+### 7.3. Transitioning to `PURGE_PENDING` After Retention
 
 ```sql
 UPDATE hmac_credential_registry
@@ -359,9 +359,9 @@ WHERE key_id = ?
   AND retention_until <= clock_timestamp();
 ```
 
-Nếu chưa đến deadline, không được bỏ qua để xóa bí mật đang bị legal hold/forensics theo policy. Nếu xóa khẩn do incident, đó là **quy trình được phê duyệt riêng**, không phải hack thay `retention_until` tùy tiện.
+Before reaching the deadline, never bypass it to destroy secrets held under legal hold/forensics. If urgent incident destruction is required, follow a **separately approved workflow**, not an ad-hoc hack altering `retention_until`.
 
-### 7.4. Hoàn tất purge chỉ sau khi có xác minh
+### 7.4. Completing Purge Only After Verification
 
 ```sql
 UPDATE hmac_credential_registry
@@ -375,11 +375,11 @@ WHERE key_id = ?
   AND purge_operation_id = ?;
 ```
 
-**Điểm giới hạn:** SQL statement không thể chứng minh Vault đã xóa material. Purge worker phải xác minh outcome Vault theo quy trình, có operation ID/fencing và audit; nếu kết quả mơ hồ **giữ PURGE_PENDING**. Không gọi update cuối chỉ vì HTTP request tới Vault trả timeout.
+**Limitation:** A SQL statement cannot prove Vault actually destroyed the material. The purge worker must verify the Vault outcome per workflow with operation ID/fencing and auditing; if ambiguous, **leave `PURGE_PENDING`**. Never execute the final update merely because an HTTP call to Vault timed out.
 
-## 8. Vault KV v2: soft delete, destroy version và delete metadata khác nhau
+## 8. Vault KV v2: Soft Delete, Destroy Versions, and Delete Metadata Differ
 
-Với KV v2 mount tên `kv`, logical path:
+With a KV v2 mount named `kv` and logical path:
 
 ```text
 services/prod/payments/hmac/merchant-a-k1
@@ -387,58 +387,58 @@ services/prod/payments/hmac/merchant-a-k1
 
 API paths:
 
-| Thao tác KV v2 | Ví dụ HTTP endpoint | Ngữ nghĩa cần biết |
+| KV v2 Operation | Example HTTP Endpoint | Crucial Semantics |
 | --- | --- | --- |
-| Read data | `GET /v1/kv/data/services/prod/payments/hmac/merchant-a-k1` | Đọc payload của version cho phép; yêu cầu quyền `read`. |
-| Soft delete latest | `DELETE /v1/kv/data/services/prod/payments/hmac/merchant-a-k1` | Soft-delete latest version theo API; **không mặc nhiên hủy mọi versions**. |
-| Soft delete selected versions | `POST /v1/kv/delete/services/prod/payments/hmac/merchant-a-k1` + `{"versions":[1,2]}` | Đánh dấu versions được chọn là deleted; có thể có quy trình undelete. |
-| Undelete versions | `POST /v1/kv/undelete/services/prod/payments/hmac/merchant-a-k1` | Phục hồi soft-deleted versions nếu chưa destroyed, khi policy cho phép. |
-| Destroy selected versions | `POST /v1/kv/destroy/services/prod/payments/hmac/merchant-a-k1` + `{"versions":[1,2]}` | Hủy dữ liệu key material của **những versions đã chỉ định**. |
-| Delete metadata + versions | `DELETE /v1/kv/metadata/services/prod/payments/hmac/merchant-a-k1` | Xóa metadata và tất cả versions của logical path theo API KV v2. |
+| Read data | `GET /v1/kv/data/services/prod/payments/hmac/merchant-a-k1` | Reads payload of permitted version; requires `read` capability. |
+| Soft delete latest | `DELETE /v1/kv/data/services/prod/payments/hmac/merchant-a-k1` | Soft-deletes latest version per API; **does not destroy older versions**. |
+| Soft delete selected versions | `POST /v1/kv/delete/services/prod/payments/hmac/merchant-a-k1` + `{"versions":[1,2]}` | Marks specified versions deleted; may be undeleted via workflow. |
+| Undelete versions | `POST /v1/kv/undelete/services/prod/payments/hmac/merchant-a-k1` | Restores soft-deleted versions if not destroyed, when policy allows. |
+| Destroy selected versions | `POST /v1/kv/destroy/services/prod/payments/hmac/merchant-a-k1` + `{"versions":[1,2]}` | Permanently destroys key material for **specified versions**. |
+| Delete metadata + versions | `DELETE /v1/kv/metadata/services/prod/payments/hmac/merchant-a-k1` | Deletes metadata and all versions of the logical path per KV v2 API. |
 
-**Không nhầm `data/`, `delete/`, `undelete/`, `destroy/` và `metadata/`.** Chúng là API subpaths của KV v2; quyền ACL có thể khác nhau. API chính xác, quyền và khả năng khôi phục phải được kiểm theo phiên bản Vault đang triển khai. Bảng này **không phải yêu cầu thực hiện xóa thật**.
+**Never confuse `data/`, `delete/`, `undelete/`, `destroy/`, and `metadata/`.** These are KV v2 API subpaths with distinct ACL permissions. Exact APIs, permissions, and recoverability must be verified against your deployed Vault version. This table is **not an instruction to execute live deletions**.
 
-### 8.1. Soft delete KHÔNG chứng minh không thể phục hồi secret
+### 8.1. Soft Delete Does NOT Prove the Secret Is Unrecoverable
 
-Nếu một key có KV versions `1`, `2`, `3`, soft delete latest chỉ ảnh hưởng phiên bản được chỉ định; versions cũ có thể còn. Ứng dụng **không được thử secret ở version cũ** nếu tag sai, vì như thế biến Vault history thành một danh sách credentials được tự ý chấp nhận.
+If a key has KV versions `1`, `2`, and `3`, soft-deleting the latest version affects only that version; earlier versions remain. Applications **must never try secrets from older versions** on tag mismatch, which turns Vault history into an unauthorized list of accepted credentials.
 
-**Verifier chỉ nhận đúng key material được ánh xạ qua trusted credential registry và trạng thái đang được phép.** Khi registry `REVOKED`, không read Vault rồi cố kiểm k1 chỉ vì version còn tồn tại.
+**Verifiers accept only the exact key material mapped by the trusted credential registry in an eligible state.** When the registry says `REVOKED`, never read Vault and attempt verification just because a version still exists.
 
-### 8.2. Hard deletion trong Vault không đồng nghĩa mọi bản sao trên thế giới đã biến mất
+### 8.2. Hard Deletion in Vault Does Not Mean Every Copy Worldwide Vanished
 
-Với KV v2, destroy/delete metadata có thể làm key không còn truy cập được qua store API đang hoạt động. Nhưng cần xét:
+With KV v2, destroying/deleting metadata removes accessibility through the active store API. Yet you must account for:
 
-- Vault snapshots/backups và cơ chế retention/restore.
-- Vault Agent templates hoặc rendered files trên disk/volume.
-- Secret đã nạp trong JVM memory, cache của verifier, heap dump.
-- CI/CD artifacts, logs, container layers, operator workstations.
-- Bản sao shared secret **đã cấp cho client**.
-- Replica/DR topology và các systems dùng credential ngoài Vault.
+- Vault snapshots/backups and their retention/restore lifecycles.
+- Vault Agent templates or rendered files on disk/volumes.
+- Secrets loaded into JVM memory, verifier caches, and heap dumps.
+- CI/CD artifacts, logs, container layers, and operator workstations.
+- Shared secret copies **provisioned to clients**.
+- Replica/DR topologies and external systems using the credential.
 
-Do đó không nên ghi trạng thái `“vĩnh viễn xóa toàn bộ bytes”` nếu chưa chứng minh được scope thực. Hãy ghi **“purged from authoritative active secret store”**, kèm backup/copy retention và incident controls được phê duyệt.
+Therefore, never report `"permanently erased all bytes"` unless full scope is proven. Report **"purged from authoritative active secret store"**, accompanied by approved backup/copy retention and incident controls.
 
-### 8.3. Provisioner và verifier phải có quyền khác nhau
+### 8.3. Provisioners and Verifiers Must Have Distinct Permissions
 
-Verifier HMAC cần `read` đúng path; không được có `destroy`/`delete` chỉ vì nó là service xử lý credential.
+An HMAC verifier needs `read` on its allowed paths; it must never hold `destroy`/`delete` capabilities simply because it handles credentials.
 
-Ví dụ policy minh họa:
+Illustrative policy:
 
 ```hcl
-# Read-only policy cho API verifier
+# Read-only policy for API verifier
 path "kv/data/services/prod/payments/hmac/*" {
   capabilities = ["read"]
 }
 ```
 
-Việc destroy/delete metadata do **privileged purge job** với identity/policy riêng, approval riêng và path allowlist rõ. Nếu verifier bị compromise, nó không nên tự xóa mọi secret của khách hàng.
+Destroying/deleting metadata belongs to a **privileged purge job** with its own identity/policy, separate approvals, and explicit path allowlists. If a verifier is compromised, it must not be able to wipe customer secrets.
 
-Tránh để HTTP caller đưa raw Vault path vào purge API. Admin request gửi key ID/credential ID đã chuẩn hóa; backend dùng **registry mapping đáng tin** và xác minh ownership/tenant.
+Never let HTTP callers pass raw Vault paths into a purge API. Admin requests supply normalized key/credential IDs; the backend uses **trusted registry mappings** and verifies ownership/tenant.
 
-## 9. Xóa credential phải xử lý cache và request in-flight
+## 9. Credential Deletion Must Handle Caches and In-Flight Requests
 
-### 9.1. Cache invalidation
+### 9.1. Cache Invalidation
 
-Verifier thường cache secret bytes để tránh gọi Vault cho mỗi HTTP request:
+Verifiers often cache secret bytes to avoid calling Vault on every HTTP request:
 
 ```text
 keyId=merchant-a-k1
@@ -449,42 +449,42 @@ loadedAt=...
 hardExpiry=...
 ```
 
-Nếu revoke mà chỉ xóa KV path, cache vẫn giữ secret. Nếu revoke mà chỉ phát event qua message bus eventual-consistent, một pod mất kết nối có thể tiếp tục dùng revision 15.
+If revocation only deletes the KV path, caches keep the secret. If revocation only emits an eventually consistent message bus event, a disconnected pod may keep serving revision 15.
 
-**Cần contract cho admission:**
+**Admission contract requirements:**
 
-- Không được chấp nhận revision cũ hơn revoke epoch đã xác nhận.
-- Nếu authoritative status không xác định và cache không đủ điều kiện tin cậy, **fail closed**.
-- Cache value có thể tiếp tục tồn tại để phục vụ drain/forensics có kiểm soát, nhưng **không được dùng để ACCEPT** credential REVOKED.
-- Khi invalidation, xóa tham chiếu, giảm lifetime, best-effort overwrite `byte[]` nếu phù hợp, nhưng không hứa xóa sạch Java heap.
-- Cấu hình `hardExpiry` và revocation freshness độc lập, không biến token TTL của Vault thành credential validity.
+- Never accept a revision older than a confirmed revocation epoch.
+- If authoritative status is undetermined and cache freshness is untrusted, **fail closed**.
+- Cached values may exist transiently for controlled draining/forensics, yet **must never be used to `ACCEPT`** a `REVOKED` credential.
+- Upon invalidation, drop references, bound lifetimes, and best-effort zeroize `byte[]` where appropriate, without promising complete Java heap erasure.
+- Configure `hardExpiry` and revocation freshness independently; never treat Vault token TTL as credential validity.
 
-### 9.2. Request đã qua HMAC nhưng chưa qua authorization/business
+### 9.2. Requests Past HMAC Yet Before Authorization/Business Logic
 
-Một luồng có thể xảy ra:
+A possible timeline:
 
 ```text
-10:00:00.001 — Verifier đọc ACTIVE, HMAC đúng
-10:00:00.005 — Admin revoke k1
-10:00:00.008 — Verifier chuẩn bị ACCEPT / gọi business
+10:00:00.001 — Verifier reads ACTIVE, HMAC valid
+10:00:00.005 — Admin revokes k1
+10:00:00.008 — Verifier about to ACCEPT / invoke business handler
 ```
 
-Một **re-check** credential status trước authorization/side effect giúp giảm race, nhưng **không** tạo bằng chứng tuyệt đối nếu revoke chen vào ngay sau re-check.
+**Re-checking** credential status before authorization/side effects shrinks the race window, yet **does not eliminate it** if revocation commits right after the recheck.
 
-Nếu yêu cầu mạnh là “không có business admission sau commit revoke”, cần một **fence/linearization point chung** giữa verifier admission và revoke, hoặc một cơ chế drain/cancel các in-flight operations có thể chứng minh. Ví dụ:
+If strict "zero business admissions after revocation commit" is required, establish a **shared fence/linearization point** between verifier admission and revocation, or a provable drain/cancellation mechanism for in-flight operations. For example:
 
-- Việc cấp request admission token gắn credential revision và do một authoritative service quyết định.
-- Revoke tăng epoch; mọi admission sau epoch mới phải bị reject.
-- Những business operations dài hoặc external side effects cần policy rõ cho request đã được admitted trước revoke.
-- Khi không kiểm được trạng thái tin cậy, fail closed.
+- Issue request admission tokens bound to credential revision from an authoritative service.
+- Revocation advances the epoch; any admission under an older epoch is rejected.
+- Long-running business operations or external side effects need explicit policies for already-admitted requests.
+- Whenever trustworthy status cannot be confirmed, fail closed.
 
-**Không tự hủy/rollback một payment đã commit** chỉ vì credential bị xóa sau đó. Việc xử lý giao dịch đã hoàn tất thuộc business reconciliation, không phải secret deletion.
+**Never auto-cancel/roll back an already-committed payment** merely because its credential was deleted afterward. Handling completed transactions belongs to business reconciliation, not secret deletion.
 
-### 9.3. Multi-region/HA
+### 9.3. Multi-Region / HA
 
 ```mermaid
 flowchart LR
-    A["Admin revoke k1"] --> R["Authoritative registry + revoke epoch"]
+    A["Admin revokes k1"] --> R["Authoritative registry + revoke epoch"]
     R --> E["Trusted invalidation/fencing"]
     E --> V1["Region A verifier"]
     E --> V2["Region B verifier"]
@@ -494,11 +494,11 @@ flowchart LR
     V2 --> B
 ```
 
-Nếu region B bị partition, **không** cho nó nhận request bằng credential state quá cũ chỉ để giữ availability. Thiết kế phải lựa chọn consistency và availability theo threat model; đừng dựa vào eventual updates để hứa revoke tức thời.
+If region B is partitioned, **never** let it keep accepting stale credential state merely to preserve availability. Choose consistency vs. availability deliberately per your threat model; never rely on eventual updates while claiming instant revocation.
 
-## 10. Replay nonce và idempotency KHÔNG được xóa theo credential
+## 10. Replay Nonces and Idempotency Must NOT Be Deleted with Credentials
 
-Khi xóa credential k1, dễ mắc lỗi “dọn sạch mọi thứ liên quan key ID”:
+When deleting credential `k1`, it is tempting to "wipe everything tied to that key ID":
 
 ```text
 Delete HMAC secret
@@ -508,9 +508,9 @@ Delete business audit
 Delete payment records
 ```
 
-Cách này có thể phá các bảo đảm quan trọng.
+Doing so breaks critical guarantees.
 
-### 10.1. Replay database
+### 10.1. Replay Database
 
 Replay record:
 
@@ -518,70 +518,70 @@ Replay record:
 (credentialId=cred-A-1, nonce=N, expiresAt=T+pastWindow+margin)
 ```
 
-Một request cũ ký bằng k1 phải bị reject ngay sau revoke. Tuy nhiên **không nên xóa nonce đang hoạt động** chỉ vì đổi key, do:
+Old requests signed with `k1` must be rejected immediately post-revocation. However, **never delete active nonces** merely due to key changes, because:
 
-- Có thể xảy ra rollback/re-activation sai config.
-- Những alias/credential migrations cần lưu replay context theo scope đã ký.
-- Xóa record đang valid mở lại lịch sử nonce nếu một node stale vẫn cho dùng k1.
+- Accidental config rollbacks/reactivations may happen.
+- Alias/credential migrations require retaining replay context under the signed scope.
+- Deleting valid records reopens nonce history if any stale node still accepts `k1`.
 
-Replay database có retention riêng dựa trên **freshness window của timestamp đã ký**. Với policy `N-P≤T≤N+F`, record cần giữ tới tối thiểu `T+P+margin`. Không dùng thời điểm Vault purge để rút ngắn thời hạn bảo vệ replay.
+Replay databases have their own retention based on **the signed timestamp's freshness window**. With `N-P≤T≤N+F`, keep records until at least `T+P+margin`. Never let Vault purge timing shorten replay protection windows.
 
-### 10.2. Idempotency store
+### 10.2. Idempotency Store
 
-Một POST thanh toán có:
+A `POST` payment has:
 
 ```text
 Idempotency-Key: pay-order-42
-nonce: N1  (request ký bằng k1)
+nonce: N1  (request signed with k1)
 paymentId: pay_42
 ```
 
-Sau rotation sang k2, client retry hợp lệ với `nonce=N2` và **cùng Idempotency-Key**. Nếu idempotency record đã bị xóa theo k1, hệ thống có thể tạo thanh toán `pay_43` trùng.
+After rotating to `k2`, the client validly retries with `nonce=N2` and the **same `Idempotency-Key`**. If idempotency records were purged along with `k1`, the system could create duplicate payment `pay_43`.
 
-**Scope idempotency theo stable principal/tenant/operation**, không chỉ key ID. Credential deletion không được xóa lịch sử business intent khi chưa hết retention và reconciliation obligations.
+**Scope idempotency by stable principal/tenant/operation**, not just key ID. Credential deletion must never wipe business intent history while retention and reconciliation obligations remain active.
 
-### 10.3. Audit và transaction history
+### 10.3. Audit and Transaction History
 
-Audit logs, invoices, payment records, abuse signals và incident evidence có lifecycle/retention/legal requirements riêng. Không đánh đồng “xóa khóa xác thực” với “xóa mọi dữ liệu khách hàng”. Nếu user yêu cầu xóa dữ liệu cá nhân, xử lý bằng workflow privacy/compliance riêng với tối thiểu hóa và căn cứ pháp lý phù hợp.
+Audit logs, invoices, payment records, abuse signals, and incident evidence carry their own lifecycle/retention/legal rules. Never equate "deleting authentication keys" with "deleting all customer data." If a user requests personal data erasure, execute a dedicated privacy/compliance workflow enforcing minimization and proper legal basis.
 
-## 11. Deletion, key rotation, alias và credential reuse
+## 11. Deletion, Key Rotation, Aliases, and Credential Reuse
 
-### 11.1. Rotation thường
+### 11.1. Routine Rotation
 
 ```text
 k1 ACTIVE
-    ↓ chuẩn bị k2 với secret độc lập
-k2 ACTIVE, k1 VERIFY_ONLY (overlap có giới hạn)
-    ↓ sau client cutover và drain
+    ↓ stage k2 with independent secret
+k2 ACTIVE, k1 VERIFY_ONLY (bounded overlap)
+    ↓ after client cutover and drain
 k1 REVOKED
     ↓ retention / quarantine
 k1 PURGE_PENDING → PURGED
-k2 ACTIVE không bị ảnh hưởng
+k2 ACTIVE unaffected
 ```
 
-Không ghi đè secret K1 ở cùng key ID `k1` chỉ để “đổi key”. Cách này có thể tạo ambiguity giữa client và server, phá rollback và khiến verifier thử nhiều phiên bản secret ngoài policy.
+Never overwrite secret `K1` under the same key ID `k1` just to "rotate the key." That causes client/server ambiguity, breaks rollback, and tempts verifiers into trying multiple secret versions out of policy.
 
-### 11.2. Emergency revocation
+### 11.2. Emergency Revocation
 
-Nếu K1 bị lộ:
+If `K1` leaks:
 
-- Chặn k1 **ngay theo policy revoke**, không giữ overlap cho client chưa migrate.
-- Phát key ID mới k2/secret mới qua quy trình cấp credential có xác thực.
-- Điều tra misuse: timestamp/nonce vẫn không ngăn kẻ biết K1 ký request mới trước revoke.
-- Kích hoạt incident/audit safeguards; cân nhắc bảo quản evidence trước physical purge theo policy.
-- Không bật lại K1 để sửa lỗi deployment; dùng credential mới.
+- Block `k1` **immediately per revocation policy**, without leaving overlap for un-migrated clients.
+- Issue new key ID `k2`/new secret via authenticated credential provisioning.
+- Investigate misuse: timestamps/nonces never stopped anyone holding `K1` from signing fresh requests pre-revocation.
+- Activate incident/audit safeguards; preserve evidence before physical purge per policy.
+- Never re-enable `K1` to work around deployment failures; issue a fresh credential instead.
 
-### 11.3. Alias cũ và stable identity
+### 11.3. Legacy Aliases and Stable Identities
 
-Nếu `merchant-a-k1` và một alias khác tham chiếu **cùng material**, hai cách lookup phải chịu một revocation identity. Xóa một tên alias mà để tên khác ACTIVE với cùng secret có thể khiến credential tưởng đã xóa vẫn ký được request.
+If `merchant-a-k1` and another alias point to **the same material**, both lookup paths must share one revocation identity. Deleting one alias while leaving the other `ACTIVE` with the same secret leaves a supposedly deleted credential able to sign requests.
 
-Quy định một **stable credential identity** ở registry; aliases phải được thu hồi/khóa đồng bộ, đồng thời replay namespace được thiết kế trên identity đáng tin khi cần.
+Enforce a single **stable credential identity** in the registry; revoke/lock all aliases together, and key the replay namespace by trusted identity as needed.
 
-## 12. Thiết kế delete job idempotent và có recovery
+## 12. Designing Idempotent, Recoverable Delete Jobs
 
-Không thể có một transaction duy nhất bao trùm **PostgreSQL registry**, **Vault KV v2**, **cache ở nhiều pods**, **backup systems** và **client devices**. Vì vậy hard purge thường là **workflow/saga** với checkpoint.
+No single atomic transaction spans a **PostgreSQL registry**, **Vault KV v2**, **multi-pod caches**, **backup systems**, and **client devices**. Hard purges are therefore **workflows/sagas** with durable checkpoints.
 
-### 12.1. Các checkpoint
+### 12.1. Checkpoints
 
 ```text
 1. VERIFY_ADMIN_AUTHZ
@@ -597,33 +597,33 @@ Không thể có một transaction duy nhất bao trùm **PostgreSQL registry**,
 11. BACKUP/COPY RETENTION AND LATER RECONCILIATION
 ```
 
-### 12.2. Timeout lúc gọi Vault
+### 12.2. Vault Call Timeouts
 
 ```text
 Purge job:
   POST/DELETE Vault API
-  network timeout sau khi gửi request
+  network timeout after sending request
 ```
 
-Có thể Vault **đã xóa** nhưng response bị mất; cũng có thể chưa. Không đánh dấu `PURGED` chỉ vì “đã gửi lệnh”, và **không revert về ACTIVE**. Giữ `PURGE_PENDING`, đọc lại **metadata/material state qua authorized API** và quyết định retry idempotently.
+Vault may have **already deleted** the secret while the response dropped, or may not have. Never mark `PURGED` simply because "the command was sent," and **never revert to `ACTIVE`**. Stay in `PURGE_PENDING`, re-read **metadata/material state via authorized APIs**, and retry idempotently.
 
-### 12.3. Two-person approval và emergency deletion
+### 12.3. Two-Person Approval and Emergency Deletion
 
-Hard destruction có thể không phục hồi được. Tùy tổ chức, dùng hai người phê duyệt/quorum trước khi xóa vĩnh viễn, nhưng **không** dùng thủ tục này để trì hoãn việc khóa một credential đang bị lộ; revoke và purge có thể là hai thao tác quản trị với SLAs khác nhau.
+Hard destruction can be irreversible. Depending on organizational policy, require two-person approval/quorum before permanent destruction, yet **never** let that procedure delay blocking a compromised credential; revocation and purge can be separate admin operations with distinct SLAs.
 
-### 12.4. Audit cần lưu gì?
+### 12.4. What Must Audits Record?
 
-- operation ID, actor/workload identity, approval ID, reason.
-- credential ID/key ID, principal/tenant đã được kiểm quyền, revocation epoch.
-- old/new state + revision, timestamps UTC, Vault path metadata **không kèm secret**.
-- outcome mỗi bước (queued, success, ambiguous, retry, completed), retention decision.
-- bằng chứng các verifier đã cập nhật/đã bị cô lập nếu có yêu cầu revoke nhanh.
+- Operation ID, actor/workload identity, approval ID, reason.
+- Credential ID/key ID, authorized principal/tenant, revocation epoch.
+- Old/new state + revision, UTC timestamps, Vault path metadata **without secrets**.
+- Per-step outcome (queued, succeeded, ambiguous, retried, completed), retention decision.
+- Evidence that verifiers updated/isolated when rapid revocation is required.
 
-Không log Base64 secret, raw HMAC tag hoặc Vault token, kể cả “để debug deletion”.
+Never log Base64 secrets, raw HMAC tags, or Vault tokens—not even "to debug deletion."
 
-## 13. HMAC verifier có kiểm trạng thái trước khi nhận request
+## 13. HMAC Verifier Checking State Before Accepting Requests
 
-Request có header:
+Request headers:
 
 ```http
 POST /v1/payments?orderId=42 HTTP/1.1
@@ -637,20 +637,20 @@ X-Signature: v1=<BASE64URL_NO_PADDING_TAG>
 {"amount":100000}
 ```
 
-Verifier phải thực hiện các lớp kiểm:
+The verifier must enforce layered checks:
 
-1. Parse/validate strict HTTP grammar, method, URI, query, covered headers và raw body limits.
-2. `keyId` chỉ làm input cho **trusted credential registry lookup**, không tự chứng minh danh tính.
-3. Nếu state = `REVOKED` / `QUARANTINED` / `PURGE_PENDING` / `PURGED`, **từ chối trước khi tra secret**.
-4. Với `ACTIVE` / `VERIFY_ONLY` hợp lệ theo policy, lấy đúng secret version/key ID, dựng lại canonical request và kiểm HMAC bằng constant-time byte comparison.
-5. Kiểm signed timestamp freshness.
-6. Claim nonce nguyên tử trong replay store theo stable credential namespace.
-7. Kiểm authorization action/resource/tenant riêng, rồi business idempotency nếu là POST.
-8. Dùng revocation/fencing contract phù hợp để tránh race giữa authorization/admission và delete.
+1. Parse/validate strict HTTP grammar, method, URI, query, covered headers, and raw body limits.
+2. `keyId` serves strictly as input to **trusted credential registry lookup**, never self-proving identity.
+3. If state = `REVOKED` / `QUARANTINED` / `PURGE_PENDING` / `PURGED`, **reject before fetching secrets**.
+4. For policy-valid `ACTIVE` / `VERIFY_ONLY`, fetch the exact secret version/key ID, rebuild the canonical request, and verify HMAC via constant-time byte comparison.
+5. Check signed timestamp freshness.
+6. Atomically claim nonce in the replay store under a stable credential namespace.
+7. Independently verify action/resource/tenant authorization, then business idempotency for `POST`.
+8. Enforce appropriate revocation/fencing contracts to prevent races between authorization/admission and deletion.
 
-**Không được thử tất cả old keys/old KV versions** khi HMAC không khớp. Key ID phải chọn **một credential** với trạng thái hợp lệ.
+**Never try all old keys or old KV versions** when the HMAC mismatches. Key ID must select **one credential** in an eligible state.
 
-### HMAC đúng với secret đã revoke vẫn phải bị từ chối
+### Valid HMAC with a Revoked Secret Must Still Be Rejected
 
 ```text
 HMAC(K1, request) == supplied tag  → YES
@@ -658,25 +658,25 @@ registry("merchant-a-k1").state   → REVOKED
 authentication result              → REJECT
 ```
 
-Đây là **điều kiện chính sách**, không phải thất bại của thuật toán HMAC.
+This is a **policy enforcement condition**, not an HMAC algorithm failure.
 
-## 14. Java 17+ runnable demo: registry tombstone, Vault giả lập và HMAC verifier
+## 14. Java 17+ Runnable Demo: Registry Tombstones, Simulated Vault, and HMAC Verifier
 
-Ví dụ này là **chương trình một tệp chạy offline bằng JDK 17+**, không kết nối Vault, PostgreSQL hay gateway thật. Mục tiêu là minh họa:
+This example is a **single-file offline JDK 17+ program** that connects to no real Vault, PostgreSQL, or gateway. Its purpose is illustrating:
 
-- Registry với state `ACTIVE → REVOKED → QUARANTINED → PURGE_PENDING → PURGED`, revision CAS và tombstone.
-- Không cho provision lại `keyId` cũ kể cả sau `PURGED`.
-- Secret reader giả lập bản ghi Vault và phản hồi unavailable.
-- HMAC-SHA256 trên canonical method/authority/path/query/signed headers/raw-body digest, full tag Base64URL không padding.
-- Signed timestamp/nonce, freshness ±300 giây và local atomic replay store.
-- Credential revoked bị từ chối **dù secret còn tồn tại** và HMAC đúng.
-- Không đánh dấu PURGED khi store delete timeout, hoặc khi retention deadline chưa tới.
-- Credential mới `k2` tiếp tục hoạt động khi `k1` bị purge.
-- Những ca kiểm HMAC sai, timestamp stale, replay, authorization denial, store outage.
+- Registry with states `ACTIVE → REVOKED → QUARANTINED → PURGE_PENDING → PURGED`, CAS revisions, and tombstones.
+- Blocking re-provisioning of an old `keyId` even after `PURGED`.
+- Simulated secret reader modeling Vault records and unavailable responses.
+- HMAC-SHA256 over canonical method/authority/path/query/signed headers/raw-body digest, unpadded Base64URL full tag.
+- Signed timestamp/nonce, ±300-second freshness, and local atomic replay store.
+- Revoked credentials rejected **even while the secret still exists** and HMAC validates.
+- Refusing to mark `PURGED` when store deletion times out or before the retention deadline.
+- Replacement credential `k2` continuing to operate normally while `k1` is purged.
+- Negative cases: bad HMAC, stale timestamp, replay, authorization denial, store outage.
 
-**Giới hạn bắt buộc:** `ConcurrentHashMap` chỉ atomic trong một JVM, không bền vững, không có cross-node revocation guarantees. Một HTTP adapter production phải cung cấp đúng fields thực nhận tại wire; code cố định endpoint để tập trung vào credential deletion. Sử dụng secret/key IDs **chỉ là public test fixtures**.
+**Mandatory limitations:** `ConcurrentHashMap` is atomic only inside one JVM, lacks durability, and offers no cross-node revocation guarantees. A production HTTP adapter must supply exact wire-received fields and reject duplicate security headers before mapping them; this code fixes the endpoint to focus on credential deletion. All secrets/key IDs used are **public test fixtures only**.
 
-### 14.1. Signing contract `CREDENTIAL-DELETE-V1`
+### 14.1. Signing Contract `CREDENTIAL-DELETE-V1`
 
 ```text
 Method: POST
@@ -706,9 +706,9 @@ tag = HMAC-SHA256(secretBytes, bytesToSign)
 signature = "v1=" + Base64URLNoPadding(tag)
 ```
 
-Các dấu `<...>` là placeholders. Đây là **custom demo contract**, không phải RFC 9421 hay scheme dùng chung cho mọi API.
+`<...>` are placeholders. This is a **custom demo contract**, not RFC 9421 or a universal scheme across all APIs.
 
-### 14.2. Java code
+### 14.2. Java Code
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -750,7 +750,7 @@ public final class CredentialDeletionDemo {
         REPLAY, FORBIDDEN, UNAVAILABLE
     }
 
-    // Tombstone được giữ trong Registry; KHÔNG xóa row sau purge.
+    // Tombstone retained in Registry; NEVER delete row after purge.
     record Credential(
             String keyId, String principal, String vaultPath,
             State state, long revision,
@@ -868,7 +868,7 @@ public final class CredentialDeletionDemo {
         }
     }
 
-    // Fake Vault record: key bytes chỉ là public test material.
+    // Fake Vault record: key bytes are public test material only.
     record Secret(String credentialId, byte[] key, int kvVersion) {
         Secret {
             key = key.clone();
@@ -902,8 +902,8 @@ public final class CredentialDeletionDemo {
             return records.containsKey(path);
         }
 
-        // Chỉ mô phỏng hard purge của active fake store.
-        // Vault KV v2 thực có versions/metadata và API riêng.
+        // Simulates hard purge on active fake store only.
+        // Real Vault KV v2 has versions/metadata and dedicated APIs.
         void destroyAll(String path) {
             if (unavailable) {
                 throw new IllegalStateException(
@@ -932,7 +932,7 @@ public final class CredentialDeletionDemo {
         boolean claim(String scopedNonce, long expiry, long now);
     }
 
-    // Chỉ atomic trong MỘT JVM, không shared cluster.
+    // Atomic within ONE JVM only, not shared across cluster.
     static final class LocalReplayStore implements ReplayStore {
         private final ConcurrentHashMap<String, Long> used =
                 new ConcurrentHashMap<>();
@@ -1072,8 +1072,8 @@ public final class CredentialDeletionDemo {
                 return Decision.STALE;
             }
 
-            // Recheck giảm stale acceptance nhưng KHÔNG chứng minh
-            // linearizable revoke/admission trong distributed system.
+            // Recheck narrows stale acceptance yet does NOT prove
+            // linearizable revoke/admission in a distributed system.
             Credential current = registry.get(request.keyId());
             if (current == null
                     || current.revision() != before.revision()
@@ -1112,7 +1112,7 @@ public final class CredentialDeletionDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // Public test keys: không bao giờ dùng cho production.
+        // Public test keys: never use in production.
         byte[] k1 = HEX.parseHex(
                 "000102030405060708090a0b0c0d0e0f"
               + "101112131415161718191a1b1c1d1e1f");
@@ -1148,7 +1148,7 @@ public final class CredentialDeletionDemo {
         expect(verify(first, registry, vault,
                 replay, fixed, true), Decision.REPLAY);
 
-        // Invalid HMAC: không chứng minh sở hữu key.
+        // Invalid HMAC: fails to prove key possession.
         Request wrongKey = sign(
                 "merchant-a-k2", "1767225600", n2,
                 "{\"amount\":100000}", k1);
@@ -1156,13 +1156,13 @@ public final class CredentialDeletionDemo {
                 new LocalReplayStore(), fixed, true),
                 Decision.UNAUTHENTICATED);
 
-        // Authenticated nhưng không authorized.
+        // Authenticated yet unauthorized.
         expect(verify(first, registry, vault,
                 new LocalReplayStore(), fixed, false),
                 Decision.FORBIDDEN);
 
-        // Revoke state trước khi xóa key material.
-        // Trong code thật: commit transaction + audit + invalidate.
+        // Revoke state before deleting key material.
+        // In real code: commit transaction + audit + invalidate.
         Credential revoked = registry.revoke(
                 "merchant-a-k1", 0, t, 3600);
         check(revoked.revision() == 1
@@ -1174,7 +1174,7 @@ public final class CredentialDeletionDemo {
                 new LocalReplayStore(), fixed, true),
                 Decision.UNAUTHENTICATED);
 
-        // Không thể re-enable/recreate key ID khi vẫn có tombstone.
+        // Cannot re-enable/recreate key ID while tombstone remains.
         try {
             registry.provision(new Credential(
                     "merchant-a-k1", "merchant-A", path1,
@@ -1184,7 +1184,7 @@ public final class CredentialDeletionDemo {
             // PASS: old key ID is reserved.
         }
 
-        // Revoke cũ với stale revision không được ghi đè state.
+        // Old revoke with stale revision must not overwrite state.
         try {
             registry.revoke("merchant-a-k1", 0, t, 3600);
             throw new AssertionError("Stale revision was allowed");
@@ -1197,7 +1197,7 @@ public final class CredentialDeletionDemo {
         check(quarantined.state() == State.QUARANTINED,
                 "Quarantine failed");
 
-        // Retention chưa hết: không được hard purge.
+        // Retention not yet elapsed: hard purge blocked.
         try {
             registry.beginPurge("merchant-a-k1", 2, t + 3599);
             throw new AssertionError("Retention bypassed");
@@ -1210,8 +1210,8 @@ public final class CredentialDeletionDemo {
         check(pending.state() == State.PURGE_PENDING,
                 "Not marked pending");
 
-        // Vault outage khiến purge chưa chắc thành công:
-        // vẫn PURGE_PENDING và auth đã bị chặn từ REVOKED.
+        // Vault outage leaves purge outcome uncertain:
+        // stays PURGE_PENDING and auth was already blocked since REVOKED.
         vault.unavailable = true;
         try {
             vault.destroyAll(path1);
@@ -1223,7 +1223,7 @@ public final class CredentialDeletionDemo {
         check(registry.get("merchant-a-k1").state()
                 == State.PURGE_PENDING, "Purged prematurely");
 
-        // Xóa fake active material, xác minh absent, giữ tombstone.
+        // Destroy fake active material, verify absent, retain tombstone.
         vault.destroyAll(path1);
         check(!vault.contains(path1),
                 "Fake secret material still present");
@@ -1235,7 +1235,7 @@ public final class CredentialDeletionDemo {
                 new LocalReplayStore(), fixed, true),
                 Decision.UNAUTHENTICATED);
 
-        // k2 ACTIVE vẫn hoạt động khi k1 đã purge.
+        // k2 ACTIVE keeps working after k1 is purged.
         Request replacement = sign(
                 "merchant-a-k2", "1767225600", n2,
                 "{\"amount\":100000}", k2);
@@ -1243,21 +1243,21 @@ public final class CredentialDeletionDemo {
                 new LocalReplayStore(), fixed, true),
                 Decision.ACCEPT);
 
-        // Vault outage khiến key ACTIVE không verify được.
+        // Vault outage prevents ACTIVE key from verifying.
         vault.unavailable = true;
         expect(verify(replacement, registry, vault,
                 new LocalReplayStore(), fixed, true),
                 Decision.UNAVAILABLE);
         vault.unavailable = false;
 
-        // Registry unavailable phải fail closed.
+        // Registry unavailable must fail closed.
         registry.unavailable = true;
         expect(verify(replacement, registry, vault,
                 new LocalReplayStore(), fixed, true),
                 Decision.UNAVAILABLE);
         registry.unavailable = false;
 
-        // Timestamp cũ đúng HMAC cũng bị từ chối.
+        // Stale timestamp with valid HMAC is still rejected.
         Request stale = sign(
                 "merchant-a-k2", "1767225299", n1,
                 "{}", k2);
@@ -1265,7 +1265,7 @@ public final class CredentialDeletionDemo {
                 new LocalReplayStore(), fixed, true),
                 Decision.STALE);
 
-        // Revoke toán học không làm tag cũ sai; policy mới từ chối.
+        // Revocation does not break old tag mathematically; policy rejects.
         byte[] correctTag = hmac(first, k1);
         check(MessageDigest.isEqual(
                 correctTag, decode(first.signature())),
@@ -1277,36 +1277,36 @@ public final class CredentialDeletionDemo {
 }
 ```
 
-Lưu file đúng tên `CredentialDeletionDemo.java` rồi chạy với JDK 17+:
+Save with exact filename `CredentialDeletionDemo.java` and run with JDK 17+:
 
 ```bash
 javac CredentialDeletionDemo.java
 java CredentialDeletionDemo
 ```
 
-Nếu các assertions thực sự đạt, chương trình in:
+If all assertions pass, the program prints:
 
 ```text
 PASS: credential deletion / HMAC / revoke / purge
 ```
 
-**Chú ý về kiểm chứng:** Nội dung là mã mẫu để học; không khẳng định nó đã được biên dịch/thử trên workspace, DB hoặc Vault cluster production. Hướng dẫn STEP 4 không yêu cầu chạy build hay vòng Content QA của STEP 6.
+**Verification note:** This code is an educational sample; do not claim it was compiled/tested on a workspace, DB, or production Vault cluster. STEP 4 instructions do not require running builds or STEP 6 Content QA loops.
 
-### 14.3. Những gì demo KHÔNG chứng minh
+### 14.3. What the Demo Does NOT Prove
 
-1. **Không có HTTP server thật**: method, authority, path, query, Content-Type là constants trong `canonical()`. Production phải lấy đúng các thành phần từ HTTP adapter và reject duplicate security headers trước khi map chúng.
-2. `Registry` dùng `ConcurrentHashMap` trong một JVM: không bảo đảm credential revocation tức thời across pods/regions, không có durability, policy RBAC, admin approval hoặc SQL/outbox.
-3. `SecretStore` chỉ xóa một fake record, **không** thực hiện Vault KV v2 destroy versions/metadata, backup rotation, cache invalidation hay physical media sanitization.
-4. `confirmPurged` đọc fake store rồi đổi fake registry state; đây **không phải transaction phân tán**, production phải có workflow reconciliation khi state có thể đổi giữa read và update.
-5. `LocalReplayStore` chỉ chặn nonce trong một JVM; production cần shared atomic store có consistency/durability và retention theo `T+P+margin`.
-6. Recheck registry sau HMAC giảm race nhưng **không đủ để chứng minh không có admission sau revoke**. Nếu yêu cầu đó, cần fencing/linearization rõ.
-7. `boolean authorized` không thay thế kiểm principal/action/resource/tenant. Một credential ACTIVE không có quyền mặc định tạo thanh toán.
-8. `Arrays.fill` trên bản sao `byte[]` là best effort; không bảo đảm mọi bản copy trong JVM, JCA provider, heap dump hoặc client đều được xóa.
-9. Test keys/timestamps/nonces là **public fixtures**, không được dùng để cấp credentials thật.
+1. **No real HTTP server:** method, authority, path, query, and `Content-Type` are constants inside `canonical()`. Production must extract actual fields from an HTTP adapter and reject duplicate security headers before mapping them.
+2. `Registry` uses `ConcurrentHashMap` in one JVM: does not guarantee instant credential revocation across pods/regions, durability, RBAC policies, admin approvals, or SQL/outbox behavior.
+3. `SecretStore` deletes only a fake record; it **does not** execute Vault KV v2 version/metadata destruction, backup rotation, cache invalidation, or physical media sanitization.
+4. `confirmPurged` reads the fake store and updates the fake registry; this **is not a distributed transaction**—production requires reconciliation workflows when state can shift between read and update.
+5. `LocalReplayStore` blocks nonces within one JVM only; production requires a shared atomic store with consistency/durability and `T+P+margin` retention.
+6. Rechecking the registry post-HMAC narrows races yet **cannot prove zero post-revoke admissions**. That requires explicit fencing/linearization.
+7. `boolean authorized` does not replace checking principal/action/resource/tenant. An `ACTIVE` credential has no default permission to create payments.
+8. `Arrays.fill` on a `byte[]` copy is best-effort; it cannot guarantee erasing all copies across the JVM, JCA providers, heap dumps, or clients.
+9. Test keys/timestamps/nonces are **public fixtures**, never usable to provision real credentials.
 
-## 15. API deletion trả response thế nào?
+## 15. How Should Deletion APIs Format Responses?
 
-Một giao diện quản trị nên hiển thị **trạng thái chính xác**, không đồng nhất “đã nhận yêu cầu” với “đã xóa tất cả”.
+An administrative interface should show **accurate state**, never equating "request accepted" with "everything destroyed everywhere."
 
 ```json
 {
@@ -1321,7 +1321,7 @@ Một giao diện quản trị nên hiển thị **trạng thái chính xác**, 
 }
 ```
 
-Một response sau khi purge đã hoàn tất trong phạm vi runbook có thể là:
+A response once purging completes within the runbook scope could look like:
 
 ```json
 {
@@ -1335,347 +1335,347 @@ Một response sau khi purge đã hoàn tất trong phạm vi runbook có thể 
 }
 ```
 
-**Đừng trả** raw Vault secret, token, private backup locations, full request signatures hoặc thông tin của tenant không được phép. Quyền đọc trạng thái deletion cũng là một **admin authorization check**.
+**Never return** raw Vault secrets, tokens, private backup locations, full request signatures, or unauthorized tenant data. Reading deletion status is itself an **admin authorization check**.
 
-### HTTP status gợi ý
+### Suggested HTTP Statuses
 
-| Tình huống | Response có thể áp dụng | Chú ý |
+| Scenario | Applicable Response | Notes |
 | --- | --- | --- |
-| Revoke thành công ở control plane | `200 OK` / `202 Accepted` | Mô tả rõ mức hiệu lực, chưa tự tuyên bố mọi pod ack. |
-| Xóa bất đồng bộ đã được nhận | `202 Accepted` + operation ID | Client có thể tra trạng thái; không tuyên bố PURGED trước confirmation. |
-| Cùng operation ID gọi lại | Trả prior operation state/outcome | Idempotency của admin request. |
-| Expected revision không còn khớp | `412 Precondition Failed` / `409 Conflict` | Không ghi đè state mới hơn. |
-| Caller không có quyền admin | `403 Forbidden` hoặc response theo policy | Không lấy HMAC credential làm quyền purge chính nó. |
-| Key ID chưa từng có | `404` hoặc response giảm lộ enumeration | Theo admin visibility policy. |
-| Retention/legal hold còn hiệu lực | `409` hoặc policy error cụ thể | Không hard purge sớm. |
-| Vault/control plane unavailable | `503` hoặc operation pending | Fail closed; trạng thái chưa rõ phải được reconcile. |
+| Revocation succeeds in control plane | `200 OK` / `202 Accepted` | State effectiveness accurately; do not claim all pods ACKed prematurely. |
+| Asynchronous deletion accepted | `202 Accepted` + operation ID | Client can poll status; never report `PURGED` before confirmation. |
+| Repeated call with same operation ID | Return prior operation state/outcome | Idempotency for admin requests. |
+| Expected revision mismatch | `412 Precondition Failed` / `409 Conflict` | Never overwrite newer state. |
+| Caller lacks admin permissions | `403 Forbidden` or policy-defined response | Never let an HMAC credential authorize purging itself. |
+| Key ID never existed | `404` or enumeration-minimizing response | Per admin visibility policy. |
+| Active retention/legal hold | `409` or specific policy error | Never hard purge prematurely. |
+| Vault/control plane unavailable | `503` or operation pending | Fail closed; uncertain states must be reconciled. |
 
-Các status ở đây là **gợi ý API design**, không phải một chuẩn HTTP “credential deletion” duy nhất.
+These statuses are **API design suggestions**, not a single universal HTTP standard for "credential deletion."
 
-## 16. Race conditions phải giải quyết trong production
+## 16. Race Conditions to Resolve in Production
 
-### 16.1. Hai admins cùng revoke
+### 16.1. Two Admins Revoke Concurrently
 
-Hai lệnh:
+Two commands:
 
 ```text
 Admin A: revoke k1, expectedRevision=15
 Admin B: revoke k1, expectedRevision=15
 ```
 
-Với atomic compare-and-set chỉ một transition cập nhật `revision=16` thành công. Caller còn lại thấy conflict/đã xử lý; không được overwrite state bằng dữ liệu cũ.
+With atomic compare-and-set, only one transition advances to `revision=16`. The other caller sees conflict/already-handled and never overwrites state with stale data.
 
-### 16.2. Revoke và rotate cạnh tranh
+### 16.2. Revocation Racing with Rotation
 
-Nếu một process đang đổi `k1 ACTIVE → VERIFY_ONLY` trong lúc incident responder gọi revoke, **REVOKED phải thắng** theo quyền ưu tiên đã thiết kế. Không cho job rotation trả k1 về `ACTIVE/VERIFY_ONLY` sau khi một revoke đã commit. Dùng state transition constraints + revision/fencing và kiểm thứ tự sự kiện.
+If a process transitions `k1 ACTIVE → VERIFY_ONLY` while an incident responder calls revoke, **`REVOKED` must win** per designed precedence. Never let a rotation job move `k1` back to `ACTIVE`/`VERIFY_ONLY` after revocation commits. Enforce state transition constraints + revision/fencing and event ordering.
 
-### 16.3. Purge và restore backup cạnh tranh
+### 16.3. Purge Racing with Backup Restore
 
-Restore backup cũ có thể tạo lại secret trong Vault path cũ sau khi hệ thống đã đánh dấu `PURGED`. Phải so registry/tombstone với restore state và **cấm dùng material đó để verify**. Có thể cần quét/remediate kho restored theo runbook.
+Restoring an old backup may recreate the secret at the old Vault path after the system already marked `PURGED`. Reconcile registry/tombstones against restored state and **forbid verifying with that material**. Runbooks may require scanning/remediating restored stores.
 
-### 16.4. Cache refresh và deletion cạnh tranh
+### 16.4. Cache Refresh Racing with Deletion
 
-Một pod bắt đầu `loadSecret(k1)` khi k1 ACTIVE; trước khi Vault GET trả về, control plane đã revoke. Nếu pod publish cache entry cũ sau revoke, nó có thể resurrect credential trong cache.
+A pod starts `loadSecret(k1)` while `k1` is `ACTIVE`; before Vault `GET` returns, the control plane revokes. If the pod publishes the stale cache entry post-revocation, it can resurrect the credential in its cache.
 
-Cần **revision/deny epoch check trước khi publish snapshot** và trước admission; cache refresh không được ghi đè state mới hơn bằng response load cũ.
+Enforce **revision/deny-epoch checks before publishing snapshots** and prior to admission; cache refreshes must never overwrite newer state with stale load responses.
 
-### 16.5. Hard purge và request đang chạy
+### 16.5. Hard Purge vs. In-Flight Requests
 
-Nếu request đã được admitted trước revoke, hard purge không tự hủy side effect đã bắt đầu. Chính sách cần nêu request in-flight có được hoàn thành, hủy, hay reconcile; đặc biệt với thanh toán/outbox/PSP phải tránh tạo trạng thái không xác định.
+If a request was already admitted pre-revocation, hard purging does not automatically roll back started side effects. Policy must define whether in-flight requests finish, cancel, or reconcile—especially for payments/outboxes/PSPs, avoiding indeterminate states.
 
-## 17. Logging, audit và privacy khi xóa credential
+## 17. Logging, Auditing, and Privacy During Credential Deletion
 
-Không nên giải quyết xóa credential bằng cách ghi toàn bộ secret ra audit “để sau này phục hồi được”.
+Never solve credential deletion by dumping the whole secret into audit logs "just in case we need to recover it later."
 
-**Nên ghi:** actor/approval, key ID đã được giới hạn quyền đọc, credential identity, state transition, revision, deadline, operation ID, Vault path descriptor, số lượng versions bị xử lý, kết quả/cache acknowledgments, thời điểm UTC.
+**Log:** actor/approval, access-controlled key ID, credential identity, state transitions, revision, deadlines, operation ID, Vault path descriptor, count of versions processed, cache results/ACKs, and UTC timestamps.
 
-**Không nên ghi:** secret Base64/hex, Vault token/AppRole SecretID, raw full signature, body thanh toán/PII, token của client hoặc nội dung file Vault Agent.
+**Never log:** Base64/hex secrets, Vault tokens/AppRole SecretIDs, raw full signatures, payment bodies/PII, client tokens, or Vault Agent file contents.
 
-### “Right to erasure” và audit
+### "Right to Erasure" and Auditing
 
-Một yêu cầu xóa dữ liệu cá nhân có thể đòi hỏi tối thiểu hóa/ẩn danh metadata, nhưng nghĩa vụ lưu chứng từ giao dịch, điều tra bảo mật và quy định retention có thể khác nhau theo tổ chức/jurisdiction. Đây là bài về **credential lifecycle**, không phải hướng dẫn pháp lý. Đưa privacy/legal review vào purge planning thay vì mặc định “xóa hết” hoặc “giữ mãi”.
+A personal-data erasure request may mandate minimizing/anonymizing metadata, yet transaction record retention, security investigations, and regulatory retention vary by organization/jurisdiction. This lesson covers **credential lifecycle**, not legal counsel. Bring privacy/legal review into purge planning rather than defaulting to "wipe everything" or "keep forever."
 
-### Không được suy “Vault destroyed ⇒ compliance deletion complete”
+### Never Assume "Vault Destroyed ⇒ Compliance Deletion Complete"
 
-Hủy key trong active Vault path không chứng minh backups, snapshots, exported secrets, client copies và audit logs không còn thông tin nhạy cảm. Hoàn thành compliance deletion phải có **định nghĩa scope và bằng chứng riêng**, không chỉ một HTTP 204 của Vault.
+Destroying a key in an active Vault path does not prove backups, snapshots, exported secrets, client copies, and audit logs are scrubbed of sensitive data. Completing compliance deletion requires its own **defined scope and evidence**, not just a Vault HTTP 204.
 
-## 18. Ma trận kiểm thử credential deletion
+## 18. Credential Deletion Test Matrix
 
-Các test dưới đây nên chạy ở unit level, database/Vault integration và end-to-end qua gateway. Mọi secret dùng trong test là public fixture, không dùng production keys.
+Run these tests across unit level, database/Vault integration, and end-to-end through the gateway. Every secret used in tests must be a public fixture, never production keys.
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected Outcome |
 | --- | --- | --- |
-| 1 | Credential ACTIVE và HMAC đúng, timestamp/nonce hợp lệ. | Authn pass; đi tiếp replay/authz. |
-| 2 | Credential ACTIVE nhưng HMAC sai. | Reject, không claim nonce. |
-| 3 | Key ID unknown. | Reject, không đoán Vault path/khóa khác. |
-| 4 | HMAC đúng nhưng timestamp stale. | Reject freshness. |
-| 5 | HMAC đúng nhưng nonce đã claim. | Reject replay. |
-| 6 | HMAC đúng nhưng principal không có quyền tenant. | Authorization deny, không business side effect. |
-| 7 | Admin revoke credential ACTIVE với revision đúng. | Commit REVOKED và revision mới. |
-| 8 | Revoke credential đang VERIFY_ONLY. | REVOKED; không verify nữa. |
-| 9 | Revoke từ PREPARED theo policy. | Không activate key; chuyển sang trạng thái không dùng. |
-| 10 | Hai admins revoke cùng expected revision. | Một update, còn lại conflict/đã xử lý. |
-| 11 | Operator thiếu quyền revoke. | Reject admin authz, registry không đổi. |
-| 12 | Operator có revoke nhưng không có purge. | Không thực hiện destroy Vault material. |
-| 13 | Admin token hết hạn hoặc thiếu MFA theo policy. | Reject admin request. |
-| 14 | Revoke thiếu expected revision. | Reject hoặc xử lý theo contract có idempotency/fencing. |
-| 15 | Revoke sai tenant hoặc credential ownership. | Không thay đổi key của tenant khác. |
-| 16 | Revoke thành công, secret vẫn ở Vault. | HMAC với K cũ bị từ chối **do state**. |
-| 17 | Revoke thành công, verifier có cached secret cũ. | Không ACCEPT sau revoke-effective boundary. |
-| 18 | Verifier đang partition khỏi registry. | Fail closed hoặc cô lập theo SLA. |
-| 19 | Cache hardExpiry chưa hết nhưng revoke khẩn. | Invalidation/deny epoch ngăn accept. |
-| 20 | Cache load bắt đầu trước revoke, publish sau revoke. | Reject stale revision; không resurrect cache. |
-| 21 | Request in-flight qua HMAC trước revoke. | Xử lý theo admission/fencing policy; không tạo bypass mới. |
-| 22 | Request mới tới sau revoke commit. | Từ chối theo consistency contract, không dùng K cũ. |
-| 23 | Rotation job update VERIFY_ONLY sau REVOKED. | Không thể ghi đè revoke vì CAS/state transition. |
-| 24 | Registry restore backup cũ ACTIVE. | Tombstone/revoke ledger phát hiện rollback, không bật lại. |
-| 25 | Revoke state bị replicate eventual tới region B. | Test phát hiện acceptance window; điều chỉnh kiến trúc. |
-| 26 | Key ID bị dùng lại khi provision. | Unique tombstone chặn reissue. |
-| 27 | Credential đã PURGED nhưng key ID được provision lại. | Reject, giữ history identity. |
-| 28 | Credential aliases cùng secret, chỉ một alias bị revoke. | Test phát hiện bypass; stable credential identity cần được revoke toàn alias. |
-| 29 | Registry key ID k1 map sai Vault path k2. | Reject key binding; không xác thực bằng K khác. |
-| 30 | Verifier tự thử mọi KV versions khi tag sai. | Test fail; phải chọn một credential/secret duy nhất. |
-| 31 | KV v2 soft delete latest version. | Không coi mọi versions/copies đã bị hard-purged. |
-| 32 | KV v2 soft delete versions [1,2]. | Versions có soft-delete semantics; có thể undelete theo Vault policy. |
-| 33 | KV v2 destroy selected versions. | Material của versions chỉ định bị hủy theo API contract. |
-| 34 | KV v2 delete metadata path. | All versions/metadata scope được xử lý theo API contract. |
-| 35 | Verifier workload thử gọi Vault destroy. | ACL deny; chỉ có read rights. |
-| 36 | Purge job có quyền nhưng path do HTTP caller cung cấp. | Reject untrusted path; dùng registry mapping. |
-| 37 | Retention deadline chưa tới. | Không chuyển PURGE_PENDING. |
-| 38 | Legal hold/forensics yêu cầu giữ material. | Không hard purge theo runbook; auth vẫn REVOKED. |
-| 39 | Hai purge jobs cùng credential, revision khác. | Idempotent checkpoint/fencing, không overwrites. |
-| 40 | Vault trả timeout sau lệnh destroy. | Trạng thái chưa xác định, vẫn PURGE_PENDING. |
-| 41 | Vault hard purge xác nhận và active secret absent. | Mark PURGED theo operation ID; giữ tombstone. |
-| 42 | Đã PURGED nhưng backup restore lại Vault material. | Verifier vẫn reject vì registry/tombstone. |
-| 43 | Vault Agent file còn secret sau purge. | Remediation theo file/volume policy; không coi Vault API đủ. |
-| 44 | Heap dump chứa old secret. | Kiểm protections và retention/dump disposal. |
-| 45 | Client vẫn giữ secret cũ sau server purge. | Không thể dùng để xác thực nếu revoked; hướng dẫn xóa client copy. |
-| 46 | Redis replay store còn nonce k1. | Giữ theo freshness retention, không xóa do credential deletion. |
-| 47 | Xóa nonce k1 quá sớm rồi key resurrect ở stale node. | Test phát hiện replay vulnerability; giữ nonce đúng TTL. |
-| 48 | Idempotency record thanh toán tạo bằng k1. | Giữ theo business SLA, retry k2 không tạo payment mới. |
-| 49 | Retry POST với k2, nonce mới, idem key cũ. | Authn k2, idem returns existing business outcome. |
-| 50 | k1 revoked nhưng request cùng idem key có cached response. | Không trả response trước authn/authz mới. |
-| 51 | Admin DELETE được gửi lại sau timeout. | Idempotent operation ID; không hai jobs vô kiểm soát. |
-| 52 | Admin purge response báo completed trước Vault confirmation. | Test fail; phân biệt PENDING vs PURGED. |
-| 53 | Purge bị retry sau ambiguous response. | Reconcile Vault state, không rollback REVOKED. |
-| 54 | Audit log chứa secret_b64 hoặc Vault token. | Redaction/security test fail, revoke compromised material nếu lộ. |
-| 55 | Tenant B gọi admin endpoint của tenant A. | Authorization deny, không leak state/metadata. |
-| 56 | Gateway rewrite URI/body của request HMAC. | Signature mismatch hoặc verify đúng trust boundary. |
-| 57 | Gateway verify rồi backend tự claim cùng nonce lần hai. | Cần một authoritative claim point, không double-claim. |
-| 58 | HTTP duplicate `X-Key-Id` / `X-Nonce` / `Authorization`. | Reject ambiguous headers trước khi merge. |
-| 59 | Registry unavailable khi verify credential ACTIVE. | Fail closed, không accept theo guess. |
-| 60 | Vault unavailable khi verify ACTIVE không có cache đáng tin. | Fail closed; không sử dụng hardcoded secret fallback. |
-| 61 | Secret bị lộ và revoke khẩn được gửi. | Không giữ overlap; các verifiers áp deny policy trước xử lý mới. |
-| 62 | Không đồng bộ thời gian giữa regions. | Freshness, nonce TTL, retention/deadlines được kiểm với clock policy. |
-| 63 | Purge state có tombstone nhưng privacy erasure khác SLA. | Privacy/legal workflow độc lập, dữ liệu tối thiểu hóa. |
-| 64 | Kết quả provider/payment đã commit trước revoke. | Không xóa business truth; reconciliation đúng. |
-| 65 | Client ký đúng bằng K1 sau khi PURGED. | Tag vẫn có thể tính toán ở client, server **reject** theo state. |
+| 1 | Credential `ACTIVE`, valid HMAC, valid timestamp/nonce. | Authn passes; proceeds to replay/authz. |
+| 2 | Credential `ACTIVE` yet bad HMAC. | Reject, do not claim nonce. |
+| 3 | Unknown Key ID. | Reject, never guess Vault paths/other keys. |
+| 4 | Valid HMAC yet stale timestamp. | Reject freshness. |
+| 5 | Valid HMAC yet already-claimed nonce. | Reject replay. |
+| 6 | Valid HMAC yet principal lacks tenant permissions. | Authorization denies, no business side effect. |
+| 7 | Admin revokes `ACTIVE` credential with exact revision. | Commits `REVOKED` and new revision. |
+| 8 | Revoke credential in `VERIFY_ONLY`. | `REVOKED`; stops verifying. |
+| 9 | Revoke from `PREPARED` per policy. | Never activates key; moves to unusable state. |
+| 10 | Two admins revoke with same expected revision. | One updates, the other gets conflict/already-handled. |
+| 11 | Operator lacks revoke permission. | Admin authz rejects, registry unchanged. |
+| 12 | Operator has revoke yet lacks purge permission. | Vault material destruction blocked. |
+| 13 | Expired admin token or missing required MFA. | Reject admin request. |
+| 14 | Revoke missing expected revision. | Reject or handle per idempotency/fencing contract. |
+| 15 | Revoke targeting wrong tenant or ownership. | Leaves other tenant's key untouched. |
+| 16 | Revoke succeeds while secret remains in Vault. | HMAC with old `K` rejected **by state**. |
+| 17 | Revoke succeeds while verifier holds cached old secret. | Never `ACCEPT` past revoke-effective boundary. |
+| 18 | Verifier partitioned from registry. | Fail closed or isolate per SLA. |
+| 19 | Cache `hardExpiry` unelapsed during emergency revoke. | Invalidation/deny epoch blocks acceptance. |
+| 20 | Cache load starts pre-revoke, publishes post-revoke. | Reject stale revision; never resurrect cache. |
+| 21 | In-flight request passed HMAC pre-revoke. | Handled per admission/fencing policy; creates no bypass. |
+| 22 | New request arrives post-revoke commit. | Rejected per consistency contract; never uses old `K`. |
+| 23 | Rotation job updates `VERIFY_ONLY` after `REVOKED`. | Cannot overwrite revoke due to CAS/state transition rules. |
+| 24 | Registry restores old `ACTIVE` backup. | Tombstone/revoke ledger detects rollback, prevents re-enabling. |
+| 25 | Revoke state replicates eventually to region B. | Test exposes acceptance window; fix architecture. |
+| 26 | Key ID reused during provisioning. | Unique tombstone blocks re-issuance. |
+| 27 | Credential `PURGED` yet key ID re-provisioned. | Reject, preserve identity history. |
+| 28 | Credential aliases share secret; only one alias revoked. | Test exposes bypass; stable credential identity revokes all aliases. |
+| 29 | Registry key ID `k1` mis-mapped to Vault path `k2`. | Reject key binding; never verify with another `K`. |
+| 30 | Verifier tries all KV versions on tag mismatch. | Test fails; must select exactly one credential/secret. |
+| 31 | KV v2 soft-deletes latest version. | Never treat all versions/copies as hard-purged. |
+| 32 | KV v2 soft-deletes versions `[1,2]`. | Versions have soft-delete semantics; undeletable per Vault policy. |
+| 33 | KV v2 destroys selected versions. | Specified versions' material destroyed per API contract. |
+| 34 | KV v2 deletes metadata path. | All versions/metadata scope handled per API contract. |
+| 35 | Verifier workload tries calling Vault destroy. | ACL denies; read-only access only. |
+| 36 | Authorized purge job receives HTTP-caller-supplied path. | Reject untrusted path; use registry mapping. |
+| 37 | Retention deadline not yet reached. | Refuses transition to `PURGE_PENDING`. |
+| 38 | Legal hold/forensics requires retaining material. | Skip hard purge per runbook; auth remains `REVOKED`. |
+| 39 | Two purge jobs run on same credential, different revisions. | Idempotent checkpoints/fencing prevent overwrites. |
+| 40 | Vault times out after destroy command. | Outcome uncertain, remains `PURGE_PENDING`. |
+| 41 | Vault hard purge confirmed and active secret absent. | Marks `PURGED` under operation ID; retains tombstone. |
+| 42 | Already `PURGED` yet backup restores Vault material. | Verifier still rejects via registry/tombstone. |
+| 43 | Vault Agent file still contains secret post-purge. | Remediate per file/volume policy; Vault API alone insufficient. |
+| 44 | Heap dump contains old secret. | Audit protections and dump retention/disposal. |
+| 45 | Client still holds old secret after server purge. | Unusable for auth once revoked; guide client to purge/rotate local copy. |
+| 46 | Redis replay store still holds `k1` nonces. | Retain per freshness retention; do not delete on credential deletion. |
+| 47 | Deleting `k1` nonces early followed by stale-node resurrection. | Test exposes replay vulnerability; retain nonces for full TTL. |
+| 48 | Payment idempotency record created under `k1`. | Retained per business SLA; `k2` retry creates no duplicate payment. |
+| 49 | `POST` retry with `k2`, fresh nonce, old `Idempotency-Key`. | Authn `k2`, idempotency returns existing business outcome. |
+| 50 | `k1` revoked yet request uses same idem key with cached response. | Never return cached response before passing fresh authn/authz. |
+| 51 | Admin `DELETE` retried after timeout. | Idempotent operation ID; prevents uncontrolled duplicate jobs. |
+| 52 | Admin purge response reports completed before Vault confirmation. | Test fails; distinguish `PENDING` vs. `PURGED`. |
+| 53 | Purge retried after ambiguous response. | Reconcile Vault state, never roll back `REVOKED`. |
+| 54 | Audit log contains `secret_b64` or Vault token. | Redaction/security test fails; revoke compromised material if exposed. |
+| 55 | Tenant B calls tenant A's admin endpoint. | Authorization denies without leaking state/metadata. |
+| 56 | Gateway rewrites HMAC request URI/body. | Signature mismatch or verify at exact trust boundary. |
+| 57 | Gateway verifies then backend re-claims the same nonce. | Enforce one authoritative claim point, no double-claiming. |
+| 58 | Duplicate HTTP `X-Key-Id` / `X-Nonce` / `Authorization`. | Reject ambiguous headers prior to merging. |
+| 59 | Registry unavailable while verifying `ACTIVE` credential. | Fail closed, never guess acceptance. |
+| 60 | Vault unavailable while verifying `ACTIVE` without trusted cache. | Fail closed; never fall back to hardcoded secret. |
+| 61 | Secret exposed and emergency revocation issued. | Skip overlap; verifiers apply deny policy before new admissions. |
+| 62 | Clock skew across regions. | Freshness, nonce TTL, and retention/deadlines checked against clock policy. |
+| 63 | Purge retains tombstone while privacy erasure has different SLA. | Separate privacy/legal workflow with data minimization. |
+| 64 | Payment/provider result committed pre-revocation. | Preserve business truth; reconcile properly. |
+| 65 | Client validly signs with `K1` after `PURGED`. | Client can still compute tag, server **rejects** by state. |
 
-### Các assertions quan trọng hơn HTTP status
+### Assertions More Important Than HTTP Status
 
-- Registry/tombstone **không** chuyển từ `REVOKED/PURGED` về `ACTIVE` ngoài một workflow thiết kế riêng; trong bài này coi là không cho phép.
-- Một revoke transaction có audit/revision và không bị ghi đè bằng state cũ.
-- Không verifier nào trên serving path chấp nhận credential đã revoke trong guarantee interval đã cam kết.
-- Hard purge không chạy trước retention/legal checks.
-- Vault timeout **không** khiến trạng thái được báo PURGED.
-- Replay/idempotency và business audit không bị xóa theo key material.
-- Sau restore backup hoặc redeploy, key ID cũ vẫn bị tombstone giữ và request cũ vẫn bị reject.
-- Credential khác của cùng principal (k2) vẫn hoạt động theo quyền của nó.
+- Registry/tombstones **never** revert from `REVOKED`/`PURGED` to `ACTIVE` outside a dedicated custom design; disallowed in this lesson.
+- Every revoke transaction carries audit/revision and cannot be overwritten by stale state.
+- No verifier on the serving path accepts a revoked credential within the committed guarantee interval.
+- Hard purge never runs prior to retention/legal checks.
+- Vault timeouts **never** transition status to `PURGED`.
+- Replay/idempotency and business audits are never deleted alongside key material.
+- After backup restores or redeploys, old key IDs stay blocked by tombstones and old requests remain rejected.
+- Other credentials of the same principal (`k2`) keep working within their permissions.
 
-## 19. Troubleshooting khi “đã xóa key mà request vẫn chạy”
+## 19. Troubleshooting "Key Deleted Yet Requests Still Succeed"
 
-Đi theo thứ tự:
+Check in order:
 
 ```text
-01. Admin đã gọi revoke hay chỉ soft-delete Vault KV version?
-02. Registry primary đang ở state gì, revision bao nhiêu?
-03. Revoke commit thành công chưa? Event/outbox có bị kẹt?
-04. Có verifiers chưa ack revocation/deny epoch?
-05. Pod stale có còn được load balancer đưa traffic tới không?
-06. Có cache/Agent template/heap memory còn secret cũ?
-07. Verifier có đọc registry ACTIVE từ read replica lag không?
-08. Có code fallback thử old KV versions/old keys không?
-09. Key ID có alias khác cùng secret còn ACTIVE không?
-10. Request đã được admitted trước revoke hay là admission mới?
-11. Business gateway/backend có đường bypass HMAC verifier không?
-12. Có request được ký lại bằng credential k2 (không phải k1)?
-13. Có log sai principal do header forwarded không đáng tin không?
-14. Đã thực sự purge Vault metadata/versions trong phạm vi runbook?
-15. Có backup restore làm resurrection secret/registry không?
-16. Replay database có bị xóa nonce sớm không?
-17. Idempotency store đã trả kết quả cũ hay business vừa chạy lại?
-18. Quá trình xóa có audit/operation ID và pending errors chưa giải quyết?
+01. Did admin call revoke, or only soft-delete a Vault KV version?
+02. What state and revision is the primary registry currently holding?
+03. Did revoke commit succeed? Are events/outboxes stuck?
+04. Have any verifiers failed to ACK revocation/deny epoch?
+05. Is the load balancer still routing traffic to stale pods?
+06. Do caches, Agent templates, or heap memory still hold the old secret?
+07. Are verifiers reading ACTIVE from a lagging read replica?
+08. Is fallback code trying old KV versions or old keys?
+09. Does the Key ID have another active alias sharing the secret?
+10. Was the request admitted pre-revocation, or is it a brand-new admission?
+11. Does the business gateway/backend have a route bypassing the HMAC verifier?
+12. Were requests re-signed using credential k2 (rather than k1)?
+13. Are logs misattributing principal due to untrusted forwarded headers?
+14. Were Vault metadata/versions actually purged within runbook scope?
+15. Did a backup restore resurrect the secret or registry row?
+16. Were nonces wiped prematurely from the replay database?
+17. Did the idempotency store replay a cached outcome or did business logic re-run?
+18. Does the deletion job have unresolved audits/operation IDs or pending errors?
 ```
 
-| Triệu chứng | Giả thuyết ưu tiên | Cách xác minh |
+| Symptom | Primary Hypothesis | How to Verify |
 | --- | --- | --- |
-| Vault path đã soft-delete, nhưng HMAC k1 vẫn pass. | Verifier cache key và registry vẫn ACTIVE. | Tra state authoritative, cache revision, điểm admission. |
-| Một region reject, region khác accept. | Revoke propagation/partition/replica lag. | So revision/deny epoch, load balancer routing. |
-| Vừa purge xong thì credential k1 xuất hiện lại. | Backup restore/reprovision/reuse key ID. | Tombstone, audit change history, CAS revision. |
-| Admin nhận 202 rồi tưởng đã destroy hết. | Async job mới pending. | Truy vấn operation state/step và Vault confirmation. |
-| k2 bị reject sau khi xóa k1. | Registry/path alias sai, shared secret path bị xóa nhầm. | So stable IDs, Vault paths/policies, rotation runbook. |
-| Retry POST sau rotation tạo hai payments. | Idempotency records bị xóa theo keyId hoặc scope sai. | Kiểm stable principal/operation/idempotency key. |
-| Key đã revoked nhưng có payment mới. | In-flight admission window hoặc bypass ở gateway/backend. | Dựng lại timeline có epoch/fencing và business event. |
-| Vault báo 404 nhưng app 500. | Đã purge material của key vẫn ACTIVE hoặc stale config. | So credential state vs KV path, fail-closed metrics. |
+| Vault path soft-deleted, yet `k1` HMAC still passes. | Verifier caches key and registry still `ACTIVE`. | Check authoritative state, cache revision, admission point. |
+| One region rejects, another accepts. | Revocation propagation / partition / replica lag. | Compare revisions/deny epochs, load balancer routing. |
+| Right after purge, `k1` reappears. | Backup restore / re-provisioning / key ID reuse. | Inspect tombstones, audit history, CAS revisions. |
+| Admin gets `202` and assumes full destruction finished. | Async job still pending. | Query operation state/step and Vault confirmation. |
+| `k2` gets rejected after deleting `k1`. | Bad registry/path alias; shared secret path accidentally deleted. | Compare stable IDs, Vault paths/policies, rotation runbook. |
+| `POST` retry post-rotation creates two payments. | Idempotency records deleted with `keyId` or wrongly scoped. | Inspect stable principal/operation/idempotency keys. |
+| Key revoked yet new payment appears. | In-flight admission window or gateway/backend bypass. | Reconstruct timeline with epochs/fencing and business events. |
+| Vault returns 404 while app throws 500. | Material purged while key stayed `ACTIVE` or config stale. | Compare credential state vs. KV path, fail-closed metrics. |
 
-**Không sửa bằng cách bật lại revoked secret, chấp nhận mọi key ID hoặc bỏ nonce check.** Cần xác minh state, trust boundary và thời điểm request được admitted.
+**Never fix this by re-enabling revoked secrets, accepting arbitrary key IDs, or disabling nonce checks.** Verify state, trust boundaries, and request admission timestamps.
 
-## 20. Bài tập thực hành
+## 20. Practical Exercises
 
-### Bài tập A — Viết deletion state machine
+### Exercise A — Write a Deletion State Machine
 
-Thiết kế state transitions từ `ACTIVE` tới `PURGED` với `revision` và operation ID. Mô tả khi nào cho phép `VERIFY_ONLY`, khi nào hard purge bị chặn bởi retention.
+Design state transitions from `ACTIVE` to `PURGED` with `revision` and operation IDs. Describe when `VERIFY_ONLY` is allowed and when hard purge is blocked by retention.
 
-**Tiêu chí đạt:** Không có transition vô tình đưa `REVOKED` về `ACTIVE`; delete job có checkpoint và fail closed.
+**Pass criteria:** No transition accidentally flips `REVOKED` back to `ACTIVE`; delete job has checkpoints and fails closed.
 
-### Bài tập B — SQL compare-and-set + tombstone
+### Exercise B — SQL Compare-and-Set + Tombstones
 
-Dùng PostgreSQL với bảng credential registry, viết:
+Using PostgreSQL with a credential registry table, write:
 
 1. `UPDATE ACTIVE/VERIFY_ONLY → REVOKED WHERE revision = ?`.
-2. Audit/outbox trong cùng transaction.
-3. `UPDATE QUARANTINED → PURGE_PENDING` khi retention hết.
-4. Sau Vault confirmation, `UPDATE ... → PURGED` giữ `key_id` unique.
+2. Audit/outbox in the same transaction.
+3. `UPDATE QUARANTINED → PURGE_PENDING` once retention expires.
+4. Post-Vault confirmation, `UPDATE ... → PURGED` keeping `key_id` unique.
 
-**Tiêu chí đạt:** Hai admins cùng thao tác không có lost update; key ID không được cấp lại sau purge.
+**Pass criteria:** Two concurrent admins suffer no lost updates; key IDs cannot be reissued post-purge.
 
-### Bài tập C — Phân biệt Vault KV v2 delete và destroy
+### Exercise C — Distinguish Vault KV v2 Delete vs. Destroy
 
-Với một path có ba versions, thiết kế hai runbooks: **soft delete để khôi phục có kiểm soát** và **hard purge sau retention**.
+Given a path with three versions, design two runbooks: **soft delete for controlled recovery** and **hard purge post-retention**.
 
-**Tiêu chí đạt:** Phân biệt `data/delete/undelete/destroy/metadata`, verifier đã revoke trước khi xóa, quyền purge thuộc workload riêng; không tuyên bố mọi backup/copy đã biến mất chỉ nhờ một lệnh Vault.
+**Pass criteria:** Distinguish `data`/`delete`/`undelete`/`destroy`/`metadata`, verifiers revoke prior to deletion, purge privileges belong to a separate workload, and no claim is made that all backups/copies vanished from one Vault command.
 
-### Bài tập D — Thử stale cache giữa hai regions
+### Exercise D — Test Stale Cache Across Two Regions
 
-Mô phỏng:
+Simulate:
 
 ```text
 Region A: revision=20, REVOKED
 Region B: revision=19, ACTIVE
-Network partition: B không lấy được update
+Network partition: B cannot fetch updates
 ```
 
-Thiết kế authoritative check hoặc deny-epoch fencing. Đo acceptance window trước/sau khi revoke được công bố hiệu lực.
+Design authoritative checks or deny-epoch fencing. Measure the acceptance window before and after revocation is declared effective.
 
-**Tiêu chí đạt:** Nếu policy yêu cầu revoke đồng thời mọi region, không để B accept mới khi không có trạng thái tin cậy; fail closed hoặc cô lập B.
+**Pass criteria:** If policy demands simultaneous cross-region revocation, never let B accept new requests without trusted state; fail closed or isolate B.
 
-### Bài tập E — HMAC replay sau khi xóa credential
+### Exercise E — HMAC Replay After Credential Deletion
 
-Tạo một request đã ký bằng K1 với timestamp còn hạn. Lần đầu nó đã claim nonce. Revoke K1 rồi thử:
+Create a signed request with `K1` and valid timestamp. The first attempt claimed its nonce. Revoke `K1` and test:
 
-- Replay nguyên request.
-- Sign request mới bằng K1 với nonce mới.
-- Restore Vault material K1 nhưng không thay registry state.
-- Cấp K2 mới và ký request hợp lệ.
+- Replaying the exact same request.
+- Signing a brand-new request with `K1` and a fresh nonce.
+- Restoring `K1` Vault material without changing registry state.
+- Issuing new `K2` and signing a valid request.
 
-**Tiêu chí đạt:** Tất cả lần dùng K1 sau revoke bị từ chối theo state; K2 độc lập và vẫn phải qua nonce, authorization.
+**Pass criteria:** All post-revocation `K1` attempts reject by state; `K2` works independently yet still undergoes nonce and authorization checks.
 
-### Bài tập F — Retry thanh toán sau rotation
+### Exercise F — Payment Retry After Rotation
 
-Payment đầu tiên được ký bằng k1 và commit. Client retry dưới k2 với `Idempotency-Key` cũ, nonce/timestamp/tag mới. Đồng thời hệ thống đã purge k1.
+The first payment was signed with `k1` and committed. The client retries under `k2` with the old `Idempotency-Key` and fresh nonce/timestamp/tag, while the system purges `k1`.
 
-**Tiêu chí đạt:** Idempotency store theo principal/tenant/operation vẫn trả lại payment cũ; không xóa record business theo key k1 và không cấp lại key ID k1.
+**Pass criteria:** The idempotency store scoped by principal/tenant/operation still returns the prior payment; business records are never deleted alongside `k1`, and `k1`'s key ID is never reissued.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**Câu 1.** Vì sao xóa secret trong Vault trước khi revoke credential là không đủ?
+**Q1.** Why is deleting a secret in Vault before revoking the credential insufficient?
 
-*Đáp án:* Các verifier có thể đã cache secret và registry vẫn ACTIVE; chúng có thể tiếp tục verify HMAC. Phải chặn credential tại decision point trước khi purge material.
+*Answer:* Verifiers may cache the secret while the registry still shows `ACTIVE`; they can keep verifying HMACs. You must block the credential at the decision point before purging material.
 
-**Câu 2.** Revoke và hard purge có cùng ý nghĩa không?
+**Q2.** Do revoke and hard purge mean the same thing?
 
-*Đáp án:* Không. Revoke ngăn credential được dùng để xác thực; purge xóa key material trong phạm vi storage/retention policy. Hai bước có deadline và yêu cầu khác nhau.
+*Answer:* No. Revoke stops the credential from authenticating; purge deletes key material within storage/retention policy. The two steps carry different deadlines and requirements.
 
-**Câu 3.** HMAC tag của request cũ có tự sai khi key bị revoked không?
+**Q3.** Does an old request's HMAC tag automatically become mathematically invalid when the key is revoked?
 
-*Đáp án:* Không. HMAC vẫn đúng về toán học nếu có cùng key và bytesToSign; verifier phải từ chối bằng credential state policy.
+*Answer:* No. The HMAC remains mathematically valid given the same key and `bytesToSign`; the verifier must reject it via credential state policy.
 
-**Câu 4.** Nếu Vault KV v2 soft-delete version mới nhất, có bảo đảm mọi bản sao secret bị hủy không?
+**Q4.** If Vault KV v2 soft-deletes the latest version, are all copies of the secret guaranteed destroyed?
 
-*Đáp án:* Không. KV version khác, cache, Agent files, backups và client copies có thể còn. Soft delete còn có khả năng undelete theo policy.
+*Answer:* No. Earlier KV versions, caches, Agent files, backups, and client copies may remain. Soft delete can also be undeleted per policy.
 
-**Câu 5.** KV record version 7 có đồng nghĩa credential k7 không?
+**Q5.** Does KV record version 7 mean credential `k7`?
 
-*Đáp án:* Không. KV version là lịch sử một path; key ID/version của credential do control plane định nghĩa, không cho verifier thử mọi KV versions.
+*Answer:* No. KV version tracks path history; credential key ID/version is defined by the control plane, and verifiers must never iterate through arbitrary KV versions.
 
-**Câu 6.** Có nên xóa luôn credential registry row khi PURGED không?
+**Q6.** Should the credential registry row be deleted once `PURGED`?
 
-*Đáp án:* Không mặc nhiên. Giữ tombstone tối thiểu giúp chống key ID reissue, kiểm audit/restore và ngăn resurrect. Privacy metadata phải có retention riêng.
+*Answer:* Not by default. Keeping a minimal tombstone prevents key ID reissuance, aids audit/restore checks, and prevents resurrection. Privacy metadata requires separate retention governance.
 
-**Câu 7.** Nếu revocation event đã publish nhưng một region chưa nhận thì có thể tuyên bố revoke tức thời không?
+**Q7.** Once a revocation event is published yet one region hasn't received it, can you claim instant revocation?
 
-*Đáp án:* Không nếu region đó vẫn phục vụ requests từ cache cũ. Cần consistent admission/fencing/ack hoặc công bố rõ bounded staleness.
+*Answer:* No if that region keeps serving requests from a stale cache. You need consistent admission/fencing/ACKs or explicit bounded-staleness disclosures.
 
-**Câu 8.** Một re-check trạng thái ngay sau HMAC đã loại hoàn toàn race với revoke chưa?
+**Q8.** Does one state recheck right after HMAC completely eliminate races with revocation?
 
-*Đáp án:* Chưa. Revoke có thể chen giữa re-check và business admission. Yêu cầu không có admission sau revoke cần linearization/fencing theo kiến trúc.
+*Answer:* Not completely. Revocation can commit between the recheck and business admission. Guaranteeing zero post-revoke admission requires architectural linearization/fencing.
 
-**Câu 9.** Vì sao không được tái sử dụng `keyId=merchant-a-k1` sau khi xóa?
+**Q9.** Why must `keyId=merchant-a-k1` never be reused after deletion?
 
-*Đáp án:* Nó gây mơ hồ identity, audit và cache/alias, tăng nguy cơ recovery sai. Tombstone và unique ID ngăn reissue.
+*Answer:* It creates ambiguity across identity, audits, and caches/aliases, increasing recovery risks. Tombstones and unique IDs prevent reissuance.
 
-**Câu 10.** Nếu Vault purge timeout, có thể đánh dấu PURGED không?
+**Q10.** If a Vault purge call times out, can the record be marked `PURGED`?
 
-*Đáp án:* Không. Kết quả có thể mơ hồ; giữ PURGE_PENDING, reconcile material/versions theo operation ID và retry an toàn.
+*Answer:* No. The outcome is ambiguous; leave `PURGE_PENDING`, reconcile material/versions under the operation ID, and retry safely.
 
-**Câu 11.** Cần cấp quyền `destroy` cho API verifier để nó tự dọn key không?
+**Q11.** Should the API verifier be given `destroy` permissions to clean up keys itself?
 
-*Đáp án:* Không. Verifier chỉ cần read trong phạm vi cho phép; purge là tác vụ quản trị riêng với phê duyệt và policy hẹp.
+*Answer:* No. Verifiers only need scoped `read` permissions; purging is a separate admin task with narrow policy and approvals.
 
-**Câu 12.** Xóa credential k1 có nên xóa replay nonce records của k1 không?
+**Q12.** Should deleting credential `k1` delete `k1`'s replay nonce records?
 
-*Đáp án:* Không tự động. Nonce retention theo freshness timestamp và cần tránh replay nếu có stale node hoặc rollback ngoài ý muốn.
+*Answer:* Not automatically. Nonce retention tracks signed timestamp freshness and guards against replay if a stale node or unintended rollback occurs.
 
-**Câu 13.** Vì sao không xóa idempotency records khi xóa k1?
+**Q13.** Why avoid deleting idempotency records when deleting `k1`?
 
-*Đáp án:* Retry cùng business intent bằng k2 vẫn cần nhận kết quả cũ. Xóa record sớm có thể làm tạo payment trùng.
+*Answer:* Retries of the same business intent under `k2` still need the prior result. Early deletion risks duplicate payments.
 
-**Câu 14.** Nếu k1 bị lộ, có nên cho nó VERIFY_ONLY thêm vài ngày để client chuyển đổi êm không?
+**Q14.** If `k1` leaked, should it stay `VERIFY_ONLY` for a few days so clients migrate smoothly?
 
-*Đáp án:* Không mặc định. Emergency revoke phải ưu tiên chặn kẻ biết K1 ký request mới. Overlap chỉ phù hợp rotation bình thường sau risk assessment.
+*Answer:* Not by default. Emergency revocation must prioritize stopping anyone holding `K1` from signing new requests. Overlap suits routine rotation post-risk-assessment.
 
-**Câu 15.** Vault destroy có xóa secret trên thiết bị client không?
+**Q15.** Does Vault `destroy` erase the secret on client machines?
 
-*Đáp án:* Không. Client có bản sao shared key riêng; server phải revoke credential để bản sao đó không còn được chấp nhận và hướng dẫn client xóa/rotate material.
+*Answer:* No. Clients hold their own copy of the shared key; the server must revoke the credential so that copy is rejected and instruct clients to purge/rotate locally.
 
-**Câu 16.** Khi admin đã được authenticate, có thể xóa credential của tenant khác không?
+**Q16.** Once an admin is authenticated, can they delete another tenant's credential?
 
-*Đáp án:* Không trừ khi admin có quyền rõ ràng theo policy trên tenant/credential đó. Authentication không thay thế admin authorization.
+*Answer:* No, unless the admin holds explicit policy permission over that tenant/credential. Authentication does not replace admin authorization.
 
-**Câu 17.** Backup restore có thể làm credential PURGED trở lại ACTIVE như thế nào?
+**Q17.** How can a backup restore flip a `PURGED` credential back to `ACTIVE`?
 
-*Đáp án:* Backup cũ có registry/key material trước revoke. Cần tombstone/revocation ledger và monotonic state/epoch validation khi khôi phục.
+*Answer:* Older backups retain pre-revocation registry/key material. Tombstones/revocation ledgers and monotonic state/epoch validation are required on restore.
 
-**Câu 18.** Một request đã commit payment trước revoke có nên bị xóa business record không?
+**Q18.** Should a payment committed pre-revocation have its business record deleted?
 
-*Đáp án:* Không chỉ vì credential deletion. Payment/business records và idempotency/audit có retention/reconciliation riêng.
+*Answer:* Never merely due to credential deletion. Payment/business records and idempotency/audits have their own retention and reconciliation policies.
 
-**Câu 19.** Khi key k2 được cấp sau k1 deletion, k2 có được mặc nhiên quyền của k1 không?
+**Q19.** When `k2` is issued after `k1` deletion, does `k2` automatically inherit `k1`'s permissions?
 
-*Đáp án:* Không. K2 phải gắn principal/tenant/scopes được phê duyệt và kiểm authorization riêng; rotation không phải cách nâng quyền.
+*Answer:* No. `k2` must bind approved principal/tenant/scopes and undergo separate authorization checks; rotation is not privilege escalation.
 
-**Câu 20.** Fail-closed nghĩa là gì nếu registry hoặc status source unavailable?
+**Q20.** What does fail-closed mean if the registry or status source is unavailable?
 
-*Đáp án:* Không chấp nhận request khi không thể xác định credential còn được phép; không dùng secret hardcoded/cache stale để bỏ qua trạng thái revoke.
+*Answer:* Refuse to accept requests when credential eligibility cannot be confirmed; never use hardcoded secrets or stale caches to bypass revocation status.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104): HMAC là chứng minh possession of shared secret, không tự biết credential revoked.
-- [RFC 4231 — HMAC-SHA-224/256/384/512 Test Vectors](https://www.rfc-editor.org/rfc/rfc4231): known-answer tests khi kiểm signer/verifier.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP method/authentication và authorization semantics.
-- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): chuẩn HTTP signature, khác custom `CREDENTIAL-DELETE-V1` demo.
-- [RFC 4648 — Base16, Base32, and Base64 Data Encodings](https://www.rfc-editor.org/rfc/rfc4648): encoding cho HMAC tag và credential secret.
-- [HashiCorp Vault — KV v2 Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2): versioned KV và soft-delete/destroy behavior.
-- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): các endpoints `data`, `delete`, `undelete`, `destroy` và `metadata`.
-- [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): Vault ACL và least privilege.
-- [HashiCorp Vault — Audit](https://developer.hashicorp.com/vault/docs/audit): audit access và metadata của secret operations.
-- [NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): key lifecycle, compromise, destruction và governance.
-- [NIST SP 800-88 Rev. 1 — Guidelines for Media Sanitization](https://csrc.nist.gov/pubs/sp/800/88/r1/final): tham khảo khái niệm hủy dữ liệu theo media/sanitization scope; đối chiếu phiên bản áp dụng khi triển khai.
-- [Oracle Java SE 17 — `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): HmacSHA256 trên secret bytes.
-- [Oracle Java SE 17 — `MessageDigest`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): SHA-256 của raw body và so full tag bytes.
-- [Oracle Java SE 17 — `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): CAS-style atomic compute **trong một JVM**, không thay distributed registry.
-- [Oracle Java SE 17 — `Clock`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Clock.html): timestamp freshness và retention deadlines trong tests.
+- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104): HMAC proves shared-secret possession, unaware of credential revocation.
+- [RFC 4231 — HMAC-SHA-224/256/384/512 Test Vectors](https://www.rfc-editor.org/rfc/rfc4231): known-answer tests when validating signers/verifiers.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP method/authentication and authorization semantics.
+- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): standardized HTTP signature spec, distinct from the custom `CREDENTIAL-DELETE-V1` demo.
+- [RFC 4648 — Base16, Base32, and Base64 Data Encodings](https://www.rfc-editor.org/rfc/rfc4648): encoding for HMAC tags and credential secrets.
+- [HashiCorp Vault — KV v2 Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2): versioned KV and soft-delete/destroy behavior.
+- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): `data`, `delete`, `undelete`, `destroy`, and `metadata` endpoints.
+- [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): Vault ACLs and least privilege.
+- [HashiCorp Vault — Audit](https://developer.hashicorp.com/vault/docs/audit): auditing access and metadata of secret operations.
+- [NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): key lifecycle, compromise, destruction, and governance.
+- [NIST SP 800-88 Rev. 1 — Guidelines for Media Sanitization](https://csrc.nist.gov/pubs/sp/800/88/r1/final): reference concepts for data destruction by media/sanitization scope; verify the applicable version at deployment.
+- [Oracle Java SE 17 — `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): HmacSHA256 over secret bytes.
+- [Oracle Java SE 17 — `MessageDigest`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): SHA-256 of raw body and full tag byte comparison.
+- [Oracle Java SE 17 — `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): CAS-style atomic `compute` **within one JVM**, not a distributed registry replacement.
+- [Oracle Java SE 17 — `Clock`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Clock.html): timestamp freshness and retention deadlines in tests.
 
-**Ghi nhớ:** **Credential deletion là quy trình thu hồi quyền trước, xóa vật liệu khóa sau.** Hãy commit `REVOKED` cùng revision/audit, đảm bảo mọi verifier trên serving path thực thi deny/fencing đúng SLA, rồi mới quarantine và purge secret khỏi Vault với retention, approval và recovery rõ ràng. `PURGED` không đồng nghĩa secret đã biến mất khỏi mọi backup, client hoặc heap; **giữ tombstone chống tái sử dụng key ID**, không tự xóa replay/idempotency/business audit. Một request HMAC có tag đúng bằng secret cũ vẫn phải bị từ chối khi credential bị thu hồi. **Authentication, replay protection, idempotency và authorization là các lớp kiểm soát độc lập**, kể cả trong lúc rotation và deletion.
+**Key takeaway:** **Credential deletion is a workflow that revokes access first and destroys key material second.** Commit `REVOKED` with revision/audit, ensure all serving-path verifiers enforce deny/fencing within SLA, and only then quarantine and purge secrets from Vault with explicit retention, approvals, and recovery paths. `PURGED` does not mean secrets vanished from all backups, clients, or heaps; **keep tombstones preventing key ID reuse**, and never wipe replay/idempotency/business audits. An HMAC request carrying a valid tag under an old secret must still be rejected once the credential is revoked. **Authentication, replay protection, idempotency, and authorization remain independent control layers**, even throughout rotation and deletion.

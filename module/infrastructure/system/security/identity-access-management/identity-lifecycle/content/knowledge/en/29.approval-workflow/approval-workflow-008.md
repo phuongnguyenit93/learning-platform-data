@@ -1,154 +1,154 @@
-# Approval timeout trong IAM: kiểm soát thời hạn phê duyệt, escalation và cấp quyền an toàn
+# Approval Timeout in IAM: Controlling Approval Deadlines, Escalation, and Safe Provisioning
 
-## 1. Approval timeout là gì?
+## 1. What Is Approval Timeout?
 
-Trong **Identity and Access Management (IAM)**, **Approval workflow** là chuỗi bước xác minh, xét duyệt và ghi nhận quyết định đối với một yêu cầu cấp, thay đổi, gia hạn hoặc thu hồi quyền truy cập. **Approval timeout** là tình huống **một bước hoặc toàn bộ quy trình phê duyệt không nhận được quyết định hợp lệ trước thời hạn đã quy định**.
+In **Identity and Access Management (IAM)**, an **approval workflow** is the sequence of steps verifying, reviewing, and recording decisions on a request to grant, modify, extend, or revoke access. **Approval timeout** is the situation where **a step or the entire approval process fails to receive a valid decision before the specified deadline**.
 
-Ví dụ, nhân viên An yêu cầu role **ReportEditor** cho dự án Atlas lúc 09:00. Chính sách yêu cầu resource owner phản hồi trong hai ngày làm việc, nhưng tới hạn vẫn chưa có quyết định. Hệ thống phát sinh **approval timeout**; nó không được mặc định coi sự im lặng là đồng ý.
+For example, employee An requests the **`ReportEditor`** role for project Atlas at 09:00. Policy requires the resource owner to respond within two business days, yet no decision arrives by the deadline. The system triggers an **approval timeout**; it must never treat silence as consent.
 
-Approval timeout có hai mặt:
+Approval timeout has two sides:
 
-- **Vận hành:** nhân viên không có quyền cần thiết, tiến độ dự án chậm hoặc yêu cầu bị mắc kẹt.
-- **Bảo mật:** cơ chế xử lý timeout không phù hợp có thể làm bỏ qua phê duyệt, cấp quyền quá rộng, duyệt bởi người không đủ thẩm quyền hoặc tái cấp quyền đã bị thu hồi.
+- **Operational:** the employee lacks needed permissions, delaying project progress or stalling requests.
+- **Security:** poor timeout handling can bypass approvals, grant overly broad permissions, allow unauthorized approvers to decide, or re-grant revoked access.
 
-Trong vòng đời **Joiner–Mover–Leaver (JML)**, timeout có thể làm Joiner chưa sẵn sàng, Mover thiếu quyền mới hoặc quyền cũ chưa được xử lý, và các thao tác liên quan Leaver bị chậm. Tuy nhiên, **luồng cắt quyền bắt buộc sau Leaver không nên phụ thuộc vào việc có ai đó phản hồi một access request bình thường**.
+In the **Joiner–Mover–Leaver (JML)** lifecycle, timeouts can delay Joiner readiness, leave Movers without new permissions or with unaddressed old permissions, and stall Leaver-related tasks. However, **mandatory access revocation after Leaver must never depend on someone responding to a normal access request**.
 
-Nguyên tắc cần ghi nhớ:
+Principle to remember:
 
-> **Không có phê duyệt hợp lệ thì không được tự cấp quyền chỉ vì đã quá thời gian chờ.** Timeout phải dẫn đến một chuyển trạng thái, escalation, reassignment, denial/expiry hoặc ngoại lệ đã được định nghĩa trước, có kiểm toán.
+> **Without a valid approval, access must never be auto-granted solely because the wait deadline expired.** Timeouts must lead to a pre-defined state transition, escalation, reassignment, denial/expiry, or governed exception, fully audited.
 
-## 2. Phân biệt timeout với những trạng thái thường gặp
+## 2. Distinguishing Timeout from Common Workflow States
 
-| Tình huống | Ý nghĩa | Có thể cấp quyền mới không? |
+| Situation | Meaning | Can new access be granted? |
 | --- | --- | --- |
-| **PENDING_APPROVAL** | Đang chờ người có thẩm quyền xem xét | Chưa; trừ nhánh chính sách khác đã có căn cứ phê duyệt độc lập |
-| **APPROVAL_TIMEOUT** | Đã vượt deadline của bước/yêu cầu mà chưa có quyết định hợp lệ | Không tự động chỉ vì timeout |
-| **ESCALATED** | Chuyển xử lý tới cấp được ủy quyền theo chính sách | Chưa; chờ quyết định mới |
-| **REASSIGNED** | Giao nhiệm vụ duyệt cho người thay thế hợp lệ | Chưa; quyền cấp phụ thuộc quyết định hợp lệ |
-| **APPROVED** | Có quyết định chấp thuận, đúng role/scope/thời hạn | Có thể đi tới provisioning sau khi tái kiểm tra |
-| **REJECTED** | Người có thẩm quyền từ chối | Không |
-| **EXPIRED/CANCELLED** | Yêu cầu không còn hiệu lực hoặc bị hủy | Không; request mới nếu có nhu cầu hợp lệ |
-| **PROVISIONING_TIMEOUT** | Đã duyệt nhưng việc áp quyền ở hệ thống đích quá hạn | Không có nghĩa quyền chưa được cấp; phải readback |
-| **ACCESS_EXPIRED** | Quyền đã được cấp trước đó đến thời điểm hết hạn | Phải thu hồi/chặn theo policy, khác với approval timeout |
+| **PENDING_APPROVAL** | Awaiting review from an authorized person | Not yet; unless a separate policy branch already holds independent approval basis |
+| **APPROVAL_TIMEOUT** | Step/request deadline passed without a valid decision | Never automatically solely due to timeout |
+| **ESCALATED** | Routed to a policy-authorized tier | Not yet; awaits the new decision |
+| **REASSIGNED** | Review task handed to a valid alternate | Not yet; grant depends on a valid decision |
+| **APPROVED** | Approval decision recorded for exact role/scope/duration | May proceed to provisioning after revalidation |
+| **REJECTED** | Authorized person denied | No |
+| **EXPIRED/CANCELLED** | Request no longer valid or cancelled | No; new request needed if valid need persists |
+| **PROVISIONING_TIMEOUT** | Approved, yet applying access at target timed out | Does not mean access was not granted; must read back |
+| **ACCESS_EXPIRED** | Previously granted permission reached expiration | Must revoke/block per policy; distinct from approval timeout |
 
-**Timeout là một sự kiện/thời điểm quan sát, không nhất thiết là một trạng thái kết thúc.** Một hệ thống có thể ghi sự kiện **APPROVAL_TIMED_OUT** rồi đưa workflow sang **ESCALATED**; hệ thống khác đánh dấu **EXPIRED** sau một khoảng gia hạn. Cần có **state machine và hợp đồng trạng thái** rõ ràng.
+**Timeout is an observed event/point in time, not necessarily a terminal state.** One system may record an **`APPROVAL_TIMED_OUT`** event and move the workflow to **`ESCALATED`**; another marks **`EXPIRED`** after a grace window. Explicit **state machines and state contracts** are required.
 
-Đừng nhầm **thời hạn người duyệt phải phản hồi** với **thời hạn role được cấp**. Một quyền có thể đã phê duyệt và bắt đầu có hiệu lực từ ngày sau, còn approval deadline xảy ra trước đó.
+Do not confuse the **deadline for the approver to respond** with the **duration of the granted role**. A permission may already be approved and scheduled to start tomorrow, while the approval deadline occurred earlier.
 
-## 3. Những ai tham gia khi một phê duyệt quá hạn?
+## 3. Who Is Involved When an Approval Times Out?
 
-| Chủ thể/thành phần | Vai trò |
+| Actor/component | Role |
 | --- | --- |
-| **Requester** | Tạo access request, nêu nhiệm vụ và thời hạn cần quyền |
-| **Beneficiary** | Người hoặc workload sẽ nhận quyền, có thể khác requester |
-| **Manager** | Xác nhận nhu cầu công việc và mức ưu tiên theo thẩm quyền |
-| **Resource owner** | Quyết định quyền đối với tài nguyên mình sở hữu |
-| **Sponsor** | Chịu trách nhiệm nhu cầu của contractor/partner khi áp dụng |
-| **Security/IGA approver** | Đánh giá đặc quyền, SoD, dữ liệu nhạy cảm hoặc ngoại lệ |
-| **Backup approver/delegate** | Xử lý thay khi được ủy quyền hợp lệ |
-| **IAM workflow engine** | Quản lý deadline, state, notification, escalation và audit |
-| **Provisioning connector** | Chỉ cấp quyền khi có quyết định hợp lệ và các điều kiện vẫn đạt |
-| **IdP, SCIM target, API/PEP** | Duy trì trạng thái account, nhóm, role và quyền hiệu lực ở nơi thực thi |
+| **Requester** | Creates access request, states assignment and required duration |
+| **Beneficiary** | Person or workload receiving access; may differ from requester |
+| **Manager** | Confirms business need and priority within authority |
+| **Resource owner** | Decides access for resources they own |
+| **Sponsor** | Accountable for contractor/partner needs where applicable |
+| **Security/IGA approver** | Evaluates privileges, SoD, sensitive data, or exceptions |
+| **Backup approver/delegate** | Handles review when validly delegated |
+| **IAM workflow engine** | Manages deadlines, state, notifications, escalation, and auditing |
+| **Provisioning connector** | Provisions access only when valid decisions and conditions still hold |
+| **IdP, SCIM target, API/PEP** | Maintains accounts, groups, roles, and effective permissions at enforcement points |
 
-**Requester không mặc nhiên là approver; approver không mặc nhiên được tự cấp quyền; provisioning actor không được tự thay đổi nội dung quyết định.** Phân tách nhiệm vụ này tránh một request bị timeout trở thành lý do cấp quyền qua một đường không kiểm soát.
+**Requesters are not automatically approvers; approvers cannot self-grant access; provisioning actors must not alter decision content.** This Segregation of Duties prevents timed-out requests from becoming an uncontrolled path to grant access.
 
-Nếu người duyệt đã nghỉ việc, đổi nhóm hoặc mất quyền phê duyệt, workflow phải **xác định lại người có thẩm quyền** thay vì chuyển tùy tiện sang một tài khoản administrator.
+If an approver departed, changed teams, or lost approval rights, the workflow must **re-resolve an authorized person** rather than arbitrarily routing to an administrator account.
 
-## 4. Những loại deadline cần phân biệt
+## 4. Types of Deadlines to Distinguish
 
-Một workflow có thể có nhiều đồng hồ thời gian khác nhau:
+A workflow may track multiple distinct clocks:
 
-| Deadline | Điều kiện tính | Ý nghĩa |
+| Deadline | Calculation basis | Meaning |
 | --- | --- | --- |
-| **Step approval deadline** | Bắt đầu khi một bước được giao cho approver | Thời hạn quyết định của bước đó |
-| **Overall request deadline** | Từ lúc request hợp lệ được tiếp nhận hoặc mốc policy định nghĩa | Giới hạn thời gian cho toàn bộ workflow |
-| **Escalation deadline** | Sau khi bước đang chờ đạt mốc nhắc/chuyển cấp | Khi cần chuyển sang owner mới hoặc cấp xử lý tiếp |
-| **Business need-by** | Ngày người dùng cần bắt đầu sử dụng quyền | Ưu tiên nghiệp vụ, không thay approval |
-| **Approved access start/end** | Mốc sử dụng quyền do policy và approver chấp thuận | Khi nào quyền được bật và phải chấm dứt |
-| **Provisioning SLA** | Sau khi quyết định cấp hợp lệ | Thời hạn connector áp quyền ở target |
-| **Revocation cutoff** | Mốc phải chặn quyền sau Mover/Leaver/expiry | Có thể cần ưu tiên cao hơn mọi request thông thường |
+| **Step approval deadline** | Starts when a step is assigned to an approver | Decision deadline for that step |
+| **Overall request deadline** | From valid request intake or policy-defined anchor | Time limit for the entire workflow |
+| **Escalation deadline** | After pending step reaches reminder/escalation threshold | When to route to new owner or next level |
+| **Business need-by** | Date user needs to begin using permissions | Business priority; does not replace approval |
+| **Approved access start/end** | Usage window approved by policy and approver | When access activates and must terminate |
+| **Provisioning SLA** | After valid grant decision | Time limit for connector to apply target access |
+| **Revocation cutoff** | Deadline to block access after Mover/Leaver/expiry | May take higher priority than routine requests |
 
-Ví dụ, role Reader có thể có **step approval deadline = 1 ngày làm việc**, **overall deadline = 3 ngày làm việc** và **access end = sau 30 ngày**. Đó là **ba điều kiện khác nhau**, không phải cùng một timestamp.
+For example, a Reader role may have **`step approval deadline = 1 business day`**, **`overall deadline = 3 business days`**, and **`access end = after 30 days`**. Those are **three distinct conditions**, not the same timestamp.
 
-**SLA** là cam kết mức dịch vụ với đối tượng nhận dịch vụ; **OLA** là cam kết vận hành giữa các đội nội bộ hỗ trợ SLA. Thời hạn nhắc việc của từng approver thường là OLA/step timer; hoàn thành access request có thể được đo theo SLA rộng hơn. Cách gọi cụ thể cần theo hợp đồng dịch vụ của tổ chức.
+An **SLA** is a service-level commitment to service recipients; an **OLA** is an operational agreement among internal teams supporting the SLA. Individual approver reminder timers are often OLAs/step timers, whereas completing the access request may be measured against a broader SLA. Exact terminology follows organizational service contracts.
 
-## 5. Cấu trúc trạng thái cho Approval timeout
+## 5. State Structure for Approval Timeout
 
-Một state machine nên xác định trạng thái **đang chờ**, **đã được quyết định**, **chuyển cấp**, **hết hiệu lực** và **cấp phát**. Ví dụ:
+A state machine should separate **pending**, **decided**, **escalated**, **expired**, and **provisioning** states. Example:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> SUBMITTED
     SUBMITTED --> VALIDATING
-    VALIDATING --> PENDING_APPROVAL: Eligibility hợp lệ
-    VALIDATING --> REJECTED: Không đạt điều kiện
-    PENDING_APPROVAL --> APPROVED: Approver hợp lệ đồng ý
-    PENDING_APPROVAL --> REJECTED: Approver hợp lệ từ chối
-    PENDING_APPROVAL --> TIMED_OUT: Hết hạn bước
-    PENDING_APPROVAL --> CANCELLED: Hủy có thẩm quyền
-    TIMED_OUT --> ESCALATED: Quy tắc escalation
-    TIMED_OUT --> EXPIRED: Hết hạn request
-    ESCALATED --> PENDING_APPROVAL: Giao bước mới / deadline mới
-    ESCALATED --> REJECTED: Người có quyền từ chối
-    ESCALATED --> EXPIRED: Hết hạn tổng
-    APPROVED --> PROVISIONING: Revalidate thành công
-    APPROVED --> CANCELLED: Điều kiện không còn hợp lệ
-    PROVISIONING --> VERIFIED: Target readback và access test đạt
-    PROVISIONING --> PARTIAL: Không xác minh đủ
-    PARTIAL --> VERIFIED: Khắc phục và xác minh
-    PARTIAL --> CANCELLED: Hủy theo quy trình phù hợp
+    VALIDATING --> PENDING_APPROVAL: Eligibility valid
+    VALIDATING --> REJECTED: Conditions failed
+    PENDING_APPROVAL --> APPROVED: Valid approver consents
+    PENDING_APPROVAL --> REJECTED: Valid approver denies
+    PENDING_APPROVAL --> TIMED_OUT: Step deadline passed
+    PENDING_APPROVAL --> CANCELLED: Authorized cancellation
+    TIMED_OUT --> ESCALATED: Escalation rule
+    TIMED_OUT --> EXPIRED: Request expired
+    ESCALATED --> PENDING_APPROVAL: Assign new step / new deadline
+    ESCALATED --> REJECTED: Authorized person denies
+    ESCALATED --> EXPIRED: Overall deadline passed
+    APPROVED --> PROVISIONING: Revalidation succeeded
+    APPROVED --> CANCELLED: Conditions no longer valid
+    PROVISIONING --> VERIFIED: Target readback and access test pass
+    PROVISIONING --> PARTIAL: Insufficient verification
+    PARTIAL --> VERIFIED: Remediated and verified
+    PARTIAL --> CANCELLED: Cancelled per proper process
     REJECTED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
     VERIFIED --> [*]
 ~~~
 
-Đây là **một state machine minh họa**, không phải sơ đồ chuẩn bắt buộc. Trong thực tế, **TIMED_OUT** có thể chỉ là event, còn trạng thái trực tiếp chuyển từ **PENDING_APPROVAL → ESCALATED**. Nếu hệ thống có nhiều bước song song, state của **approval task** và **overall request** phải tách riêng.
+This is an **illustrative state machine**, not a mandatory standard diagram. In practice, **`TIMED_OUT`** may be solely an event, transitioning directly from **`PENDING_APPROVAL → ESCALATED`**. With parallel steps, separate the state of **individual approval tasks** from the **overall request**.
 
-Những bất biến quan trọng:
+Key invariants:
 
-1. **APPROVED** chỉ đến từ một quyết định hợp lệ hoặc chính sách auto-approval đã được phê duyệt độc lập.
-2. **TIMED_OUT, ESCALATED và REASSIGNED** không tự cấp entitlement.
-3. Request đã **CANCELLED/EXPIRED/REJECTED** không được mở lại chỉ bởi callback chậm.
-4. Workflow mới phải kiểm tra lại **employment, role, scope, tenant, SoD và policy** trước khi provision.
-5. Một terminal state phải được xử lý nhất quán, tránh vừa APPROVED vừa EXPIRED do race condition.
+1. **`APPROVED`** arises strictly from a valid decision or an independently approved auto-approval policy.
+2. **`TIMED_OUT`, `ESCALATED`, and `REASSIGNED`** never grant entitlements on their own.
+3. Requests already **`CANCELLED`/`EXPIRED`/`REJECTED`** must never reopen via late callbacks.
+4. Workflows must recheck **employment, role, scope, tenant, SoD, and policy** before provisioning.
+5. Terminal states must be handled consistently so race conditions never leave a request both `APPROVED` and `EXPIRED`.
 
-## 6. Chọn chính sách timeout theo mức rủi ro
+## 6. Choosing Timeout Policies by Risk Tier
 
-Không nên dùng cùng một hành vi timeout cho mọi loại quyền.
+Do not apply identical timeout behavior to every permission type.
 
-| Loại yêu cầu | Ví dụ | Chính sách timeout hợp lý để cân nhắc |
+| Request type | Example | Reasonable timeout policy to consider |
 | --- | --- | --- |
-| **Baseline/low-risk** | Quyền đọc app nội bộ trong vai trò đã duyệt | Nhắc việc, chuyển manager/resource owner, expiry nếu hết hạn |
-| **Moderate-risk** | Chỉnh sửa tài liệu dự án | Escalation đến approver dự phòng và giới hạn tổng thời gian |
-| **High-risk** | Xuất dữ liệu nhạy cảm | Không auto-approve; chuyển cấp tới data/security owner phù hợp |
-| **Privileged** | IAM administrator, production deploy | Fail-closed, PAM/SoD và quyết định độc lập bắt buộc |
-| **Cross-tenant** | Quyền đọc dữ liệu của pháp nhân khác | Duyệt đúng owner từng phạm vi; timeout không bỏ qua owner |
-| **Contractor** | Quyền cho nhà thầu theo hợp đồng | Deadline không vượt ngày kết thúc bảo trợ/hợp đồng |
-| **Emergency access** | Xử lý incident nghiêm trọng | Dùng playbook break-glass/JIT riêng, không ngầm auto-approve |
+| **Baseline/low-risk** | Internal app read access within approved role | Reminders, route to manager/resource owner, expire if unacted |
+| **Moderate-risk** | Editing project documents | Escalate to backup approver and enforce total time limit |
+| **High-risk** | Exporting sensitive data | No auto-approve; escalate to proper data/security owner |
+| **Privileged** | IAM administrator, production deploy | Fail-closed, PAM/SoD, and mandatory independent decisions |
+| **Cross-tenant** | Reading data of another legal entity | Require right owner per scope; timeout never skips owner |
+| **Contractor** | Contracted third-party access | Deadline never exceeds sponsorship/contract end date |
+| **Emergency access** | Handling severe incidents | Use dedicated break-glass/JIT playbook; never silently auto-approve |
 
-Chính sách có thể cho phép **auto-approval** đối với một số quyền nền tảng **nếu các điều kiện được đánh giá trước, đăng ký trong policy và đã được phê duyệt ở cấp quản trị**. Nhưng **“ai cũng im lặng quá 48 giờ thì cấp admin”** là một cơ chế nguy hiểm, không phải auto-approval hợp lệ.
+Policy may allow **auto-approval** for certain baseline permissions **when conditions are pre-evaluated, registered in policy, and approved at a governance level**. Yet **"anyone silent for 48 hours grants admin"** is a dangerous flaw, not valid auto-approval.
 
-Trước khi cấu hình timeout, phải trả lời: **role có cấp quyền trên tài nguyên nào, dữ liệu nhạy cảm tới đâu, approver nào có thẩm quyền, có SoD không và nếu chưa duyệt thì tác động nghiệp vụ nào xảy ra?**
+Before configuring timeouts, answer: **which resources does the role access, how sensitive is the data, which approvers hold authority, are there SoD rules, and what business impact occurs if unapproved?**
 
-## 7. Tính dueAt: thời gian lịch, ngày làm việc và múi giờ
+## 7. Computing `dueAt`: Calendar Time, Business Days, and Timezones
 
-**Deadline** phải được biểu diễn rõ ràng, không chỉ là một số “48” không đơn vị. Các biến thường cần:
+**Deadlines** must be expressed unambiguously, not just an un-united number "48." Typical variables:
 
-- **startedAt:** thời điểm task được kích hoạt/giao cho approver.
-- **durationPolicy:** 4 giờ làm việc, 24 giờ liên tục hoặc hai ngày làm việc.
-- **calendarId:** lịch làm việc áp dụng cho approver hoặc service.
-- **timezone:** múi giờ hiển thị/vận hành của lịch.
-- **holidays:** những ngày nghỉ theo lịch được phê duyệt.
-- **pause/resume policy:** trạng thái nào được dừng đồng hồ và ai được phép.
-- **dueAt:** thời điểm tuyệt đối đã tính để hệ thống so sánh.
-- **overallDueAt:** deadline cứng của cả request, nếu có.
+- **`startedAt`:** timestamp when task activated/assigned to approver.
+- **`durationPolicy`:** 4 business hours, 24 continuous hours, or two business days.
+- **`calendarId`:** working calendar applicable to the approver or service.
+- **`timezone`:** operational/display timezone of the calendar.
+- **`holidays`:** approved holiday dates on the calendar.
+- **`pause/resume policy`:** which states stop the clock and who is permitted.
+- **`dueAt`:** absolute computed timestamp for system comparison.
+- **`overallDueAt`:** hard deadline for the entire request, if any.
 
-Ví dụ **minh họa giả định**: task được giao lúc **16:00 thứ Sáu**, chính sách **4 giờ làm việc**, lịch làm việc từ 09:00 đến 17:00 thứ Hai–thứ Sáu, không có ngày lễ trong khoảng này. Nếu trong thứ Sáu còn một giờ làm việc thì ba giờ còn lại chuyển sang thứ Hai, nên **dueAt = 12:00 thứ Hai**, theo múi giờ của lịch. **Không phải 20:00 thứ Sáu**.
+**Hypothetical illustrative** example: a task is assigned at **16:00 Friday**, policy **4 business hours**, working hours 09:00–17:00 Monday–Friday, no holidays in range. One business hour remains on Friday, so the remaining three roll over to Monday, yielding **`dueAt = 12:00 Monday`** in the calendar's timezone—**not 20:00 Friday**.
 
-Với hệ thống đa quốc gia, người yêu cầu ở Việt Nam và resource owner ở khu vực khác có thể dùng **lịch làm việc khác nhau**. Hãy quy định lịch nào điều khiển timer; giao diện có thể hiển thị theo múi giờ người dùng nhưng backend lưu **instant có offset/UTC**. Không cộng “2 ngày” bằng cách cộng 48 giờ nếu policy nói **hai ngày làm việc**.
+For multinational organizations, a requester in Vietnam and a resource owner in another region may follow **different working calendars**. Specify which calendar governs the timer; UIs can display local user timezones while the backend stores **instants with offset/UTC**. Never add "2 days" as 48 hours when policy states **two business days**.
 
-### Quy tắc tính thời hạn mẫu
+### Sample Deadline Rule
 
 ~~~text
 deadlinePolicy:
@@ -163,333 +163,333 @@ deadlinePolicy:
   terminalAction: EXPIRE_WITHOUT_GRANT
 ~~~
 
-Đây là **cấu hình ví dụ**; mỗi workflow engine có cách biểu diễn riêng. Nếu ngày nghỉ hoặc lịch bị cập nhật giữa chừng, cần có chính sách **giữ dueAt đã chốt hay tính lại**, log phiên bản lịch và thông báo cho người liên quan.
+This is an **example config**; workflow engines differ in representation. If holidays or calendars are updated mid-flight, define a policy on **preserving locked `dueAt` vs. recalculating**, log calendar versions, and notify stakeholders.
 
-## 8. Thời điểm kích hoạt và reset đồng hồ
+## 8. When to Start and Reset the Clock
 
-Một timeout chính xác cần biết **đồng hồ bắt đầu ở đâu**:
+Accurate timeouts require knowing **when the clock starts**:
 
-| Sự kiện | Có nên khởi động/reset timer? |
+| Event | Should timer start/reset? |
 | --- | --- |
-| Request được tạo ở trạng thái DRAFT | Thường chưa |
-| Request đã VALIDATED và giao bước đầu tiên | Thường có |
-| Approver mở giao diện xem | Không nên tự reset deadline |
-| Approver gửi câu hỏi cần bổ sung thông tin | Tùy chính sách pause/clarification |
-| Requester bổ sung đủ thông tin được yêu cầu | Có thể resume hoặc bắt đầu deadline mới đã định nghĩa |
-| Approver chuyển giao theo delegation hợp lệ | Có thể giữ dueAt hoặc tạo deadline mới, nhưng phải có chính sách |
-| Escalation sang cấp tiếp theo | Có thể tạo step timer mới, vẫn bị giới hạn overall dueAt |
-| Hệ thống restart/redeploy | Không được tự kéo dài deadline |
-| Event nhân sự làm request không còn hợp lệ | Hủy/deny theo policy, không chờ timer |
+| Request created in `DRAFT` | Usually no |
+| Request `VALIDATED` and first step assigned | Usually yes |
+| Approver opens UI to view | Must not auto-reset deadline |
+| Approver requests additional info | Depends on pause/clarification policy |
+| Requester supplies requested info | May resume or start a defined fresh deadline |
+| Approver delegates validly | May keep `dueAt` or set new deadline, per policy |
+| Escalation to next tier | May start new step timer, still bounded by `overallDueAt` |
+| System restart/redeploy | Must never extend deadlines |
+| Workforce event invalidates request | Cancel/deny per policy; do not wait for timer |
 
-Một lỗi dễ gặp là **mỗi lần worker retry hoặc user refresh làm deadline dời thêm**, khiến yêu cầu không bao giờ timeout. Deadline cần được lưu trong trạng thái bền vững và có ràng buộc phiên bản.
+A common bug is **every worker retry or user refresh pushing deadlines forward**, causing requests never to time out. Deadlines must persist in durable state with version binding.
 
-**Pause clock** chỉ nên xảy ra khi workflow định nghĩa lý do rõ, ví dụ cần người yêu cầu cung cấp tài liệu bắt buộc; mọi lần pause/resume phải có actor, lý do, thời điểm, policy và giới hạn tổng, không để requester lợi dụng để kéo dài phê duyệt vô hạn.
+**Pausing the clock** should occur only for workflow-defined reasons, such as awaiting mandatory requester documentation; every pause/resume requires actor, reason, timestamp, policy, and total cap so requesters cannot abuse it to drag approvals indefinitely.
 
-## 9. Nhắc việc trước hạn: notification không phải approval
+## 9. Pre-Deadline Reminders: Notification Is Not Approval
 
-Một hệ thống có thể gửi reminder khi còn 50% thời gian, trước hạn bốn giờ hoặc theo chính sách. Nội dung nên giúp approver hiểu:
+Systems may send reminders at 50% elapsed time, four hours before due, or per policy. Content should help the approver see:
 
-- **Request ID, beneficiary, role, target, tenant, scope và lý do nghiệp vụ**.
-- Deadline đang áp dụng, múi giờ và mức rủi ro.
-- Link an toàn đến giao diện phê duyệt đã xác thực.
-- Các lựa chọn **Approve, Reject, Request clarification** theo quyền.
-- Tác động khi quá hạn: escalation, expiry hoặc chuyển người duyệt.
+- **Request ID, beneficiary, role, target, tenant, scope, and business justification**.
+- Active deadline, timezone, and risk tier.
+- Secure link to an authenticated approval interface.
+- Permitted options: **Approve, Reject, Request clarification**.
+- Overdue consequences: escalation, expiry, or rerouting.
 
-Không đưa **credential, access token, mật khẩu hoặc dữ liệu nhân sự nhạy cảm** vào email/chat notification. Nếu thông báo có nút phê duyệt nhanh, thao tác phải được **xác thực, chống giả mạo, ràng buộc request/version và kiểm tra approver authorization**.
+Never put **credentials, access tokens, passwords, or sensitive HR data** in email/chat alerts. If alerts include quick-approve buttons, the action must enforce **authentication, anti-spoofing, request/version binding, and approver authorization**.
 
-**Một reminder được gửi thành công không chứng minh approver đã nhận/đọc hoặc có thẩm quyền quyết định.** Hệ thống nên ghi notification attempt và kết quả vận chuyển có thể quan sát, nhưng quyết định cuối cùng vẫn phải đến từ approval event hợp lệ.
+**Successfully sending a reminder does not prove the approver read it or holds decision authority.** Systems should log notification attempts and observable delivery status, yet final outcomes must come solely from valid approval events.
 
-### Tránh notification storm
+### Avoiding Notification Storms
 
-Các worker có thể retry do lỗi network; cần idempotency và rate limit cho reminder. Không gửi hàng trăm email mỗi phút chỉ vì bộ quét deadline nhận cùng task nhiều lần. Với escalation lặp, nên có **chính sách số lần tối đa và kênh liên hệ tiếp theo**.
+Workers may retry on network errors; enforce idempotency and rate limits on reminders. Never send hundreds of emails per minute because a deadline scanner picks up the same task repeatedly. For repeated escalations, enforce **max attempt policies and next-tier contact channels**.
 
-## 10. Escalation: chuyển cấp xử lý khi không có phản hồi
+## 10. Escalation: Routing Upward When Unanswered
 
-**Escalation** đưa task đến một chủ thể/nhóm có thẩm quyền cao hơn hoặc được chỉ định thay thế khi deadline không đạt. Nó không tự thay quyết định phê duyệt.
+**Escalation** moves a task to a higher-authority actor/group or designated alternate when a deadline is missed. It does not substitute for an approval decision.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
-    R["Access request hợp lệ"] --> A["Manager approval<br/>dueAt = T1"]
+    R["Valid access request"] --> A["Manager approval<br/>dueAt = T1"]
     A -->|"Approve"| O["Resource owner approval<br/>dueAt = T2"]
     A -->|"Reject"| X["Rejected"]
-    A -->|"T1 quá hạn"| M["Escalation manager backup"]
-    M -->|"Approve hợp lệ"| O
-    M -->|"Quá hạn tiếp"| E["Hết hạn theo overall deadline"]
-    O -->|"Approve"| P["Revalidate và Provision"]
+    A -->|"T1 overdue"| M["Escalation backup manager"]
+    M -->|"Valid Approve"| O
+    M -->|"Overdue again"| E["Expire per overall deadline"]
+    O -->|"Approve"| P["Revalidate and Provision"]
     O -->|"Reject"| X
-    O -->|"Timeout"| S["Escalate đúng resource owner delegate"]
-    S -->|"Decision hợp lệ"| P
-    S -->|"Không có thẩm quyền/overall expired"| E
+    O -->|"Timeout"| S["Escalate to valid resource owner delegate"]
+    S -->|"Valid decision"| P
+    S -->|"No authority / overall expired"| E
 ~~~
 
-Chính sách escalation cần định nghĩa:
+Escalation policy must define:
 
-1. **Trigger:** stepDueAt, overallDueAt hay một ngưỡng OLA.
-2. **Target:** người duyệt dự phòng, manager cấp trên, owner group hoặc đội governance được ủy quyền.
-3. **Authority:** người nhận có thật sự được phép duyệt role/tenant/data classification đó không?
-4. **Decision semantics:** bước cũ còn mở hay bị khóa; quyết định nào có hiệu lực?
-5. **Deadline mới:** có kéo dài step nhưng vẫn giữ overall deadline cứng không?
-6. **Thông báo:** ai được báo, trường hợp nào cần ưu tiên sự cố.
-7. **Audit:** lưu escalation chain và actor đã nhận nhiệm vụ.
+1. **Trigger:** `stepDueAt`, `overallDueAt`, or an OLA threshold.
+2. **Target:** backup approver, skip-level manager, owner group, or authorized governance team.
+3. **Authority:** is the recipient genuinely permitted to approve that role/tenant/data classification?
+4. **Decision semantics:** is the prior step closed or concurrent; which decision governs?
+5. **New deadline:** does step time extend while preserving hard overall deadline?
+6. **Notifications:** who is alerted, and when does incident prioritization apply?
+7. **Audit:** store escalation chain and receiving actor.
 
-**Escalation không đồng nghĩa auto-approve**. Một manager cấp trên có thể được quyền **điều phối** nhưng không phải **data owner** để duyệt quyền đọc dữ liệu nhạy cảm. Nếu thiếu người duyệt hợp lệ, trạng thái đúng thường là **BLOCKED/EXPIRED/NEEDS_APPROVER**, không phải cấp tạm admin.
+**Escalation does not mean auto-approve**. A skip-level manager may hold **coordination authority** without being the **data owner** for sensitive data access. When no valid approver exists, the proper state is **`BLOCKED`/`EXPIRED`/`NEEDS_APPROVER`**, never temporary admin access.
 
-## 11. Delegation và reassignment: không đánh mất thẩm quyền
+## 11. Delegation and Reassignment: Never Lose Authority Checks
 
-**Delegation** là ủy quyền phê duyệt được quy định; **reassignment** là giao lại task cho một người khác. Hai hành động có thể khác nhau:
+**Delegation** is governed approval substitution; **reassignment** is handing a task to someone else. They differ:
 
-- **Delegation có trước:** resource owner đăng ký người thay thế trong kỳ nghỉ, với phạm vi role/tenant và thời hạn.
-- **Reassignment do workflow:** hệ thống chuyển task do approver nghỉ phép, thôi việc, mất quyền hoặc quá hạn.
-- **Escalation theo cấp:** task được gửi cho nhóm/quyền phê duyệt thay thế theo policy.
+- **Pre-configured delegation:** resource owner registers a substitute during vacation with explicit role/tenant scope and timeframe.
+- **Workflow reassignment:** system moves tasks because an approver is on leave, departed, lost rights, or timed out.
+- **Tiered escalation:** task routes to a policy-defined alternate approver group/role.
 
-Một người được phân công lại **không tự có quyền phê duyệt** nếu không nằm trong danh sách có thẩm quyền. Hãy kiểm tra:
+Someone reassigned a task **does not automatically gain approval authority** unless listed as authorized. Verify:
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 | --- | --- |
-| **Identity** | Delegate đã được xác thực và còn active? |
-| **Authority scope** | Có quyền duyệt role, tenant và classification này không? |
-| **SoD** | Delegate có phải requester hoặc beneficiary bị cấm tự duyệt? |
-| **Delegation validity** | Quyền ủy quyền còn trong thời gian đã duyệt? |
-| **Original approval step** | Bước cũ bị đóng hay còn quyết định song song? |
-| **Audit provenance** | Ai ủy quyền, ai chuyển task, ai quyết định cuối cùng? |
+| **Identity** | Is the delegate authenticated and active? |
+| **Authority scope** | Do they hold approval rights for this role, tenant, and classification? |
+| **SoD** | Is the delegate the requester or beneficiary barred from self-approval? |
+| **Delegation validity** | Is the delegation within its approved timeframe? |
+| **Original approval step** | Is the old step closed or still open concurrently? |
+| **Audit provenance** | Who delegated, who reassigned, who made the final decision? |
 
-Khi người duyệt đã **Leaver**, approval task của họ phải được khóa và chuyển tới người có thẩm quyền hiện hành. Không tiếp nhận một click từ email cũ chỉ vì URL vẫn hoạt động.
+When an approver becomes a **Leaver**, their approval tasks must be locked and transferred to a currently authorized person. Never accept clicks from an old email merely because the URL still works.
 
-## 12. Multi-stage approval: timeout của bước không phải của cả quy trình
+## 12. Multi-Stage Approval: Step Timeout Is Not Workflow Timeout
 
-Một yêu cầu quyền nhạy cảm có thể cần **manager → resource owner → security/PAM owner**. Các bước này có thể **tuần tự** hoặc **song song**, mỗi bước có deadline riêng.
+Sensitive requests may require **manager → resource owner → security/PAM owner**. Steps may run **sequentially** or **in parallel**, each with its own deadline.
 
-### Phê duyệt tuần tự
+### Sequential Approval
 
-Với bước tuần tự, bước sau thường chưa bắt đầu cho tới khi bước trước có quyết định hợp lệ. Nếu bước manager quá hạn thì cần escalation của bước manager; không được tự nhảy qua resource owner khi chính sách yêu cầu đủ cả hai.
+In sequential steps, downstream steps normally do not start until upstream steps yield valid decisions. If manager approval times out, escalate the manager step; never jump straight to resource owner when policy mandates both.
 
-### Phê duyệt song song
+### Parallel Approval
 
-Ví dụ role export nhạy cảm cần **resource owner** và **security approver** đồng thời:
+For example, a sensitive export role requires both **resource owner** and **security approver** concurrently:
 
-| Resource owner | Security approver | Kết quả nếu cần cả hai |
+| Resource owner | Security approver | Outcome when both required |
 | --- | --- | --- |
-| Approve | Approve | Có thể tiếp tục sau revalidation |
-| Approve | Pending | Vẫn chờ |
-| Approve | Timed out | Escalate/expire nhánh security, chưa cấp |
-| Reject | Approve | Reject theo policy |
+| Approve | Approve | May proceed after revalidation |
+| Approve | Pending | Keep waiting |
+| Approve | Timed out | Escalate/expire security branch; do not grant |
+| Reject | Approve | Reject per policy |
 | Approve | Reject | Reject |
-| Timed out | Timed out | Chưa có đầy đủ phê duyệt, không cấp |
+| Timed out | Timed out | Incomplete approvals; do not grant |
 
-Nếu một bước bị **Reject**, engine cần xác định có đóng các task còn lại hay giữ audit cho chúng. Với n-of-m quorum, cần văn bản policy quy định **ai đủ điều kiện tham gia quorum**; không đếm một approve từ người không có thẩm quyền.
+If one branch **Rejects**, the engine must define whether to close remaining tasks or retain them for audit. For n-of-m quorums, written policy must specify **who is eligible to join quorum**; never count an Approve from someone lacking authority.
 
-**Mốc hoàn tất tổng** phải tính trên toàn request, tránh một chuỗi escalation khiến mỗi bước cứ được thêm thời gian và yêu cầu không bao giờ kết thúc.
+**Overall completion deadlines** must bound the entire request so repeated escalations cannot extend individual steps indefinitely.
 
-## 13. SoD: timeout không được dùng để bỏ qua người kiểm soát độc lập
+## 13. SoD: Timeouts Must Never Bypass Independent Reviewers
 
-**Separation of Duties (SoD)** ngăn một người nắm những trách nhiệm xung đột, chẳng hạn tự yêu cầu, tự phê duyệt và tự cấp quyền quản trị.
+**Separation of Duties (SoD)** prevents one person from holding conflicting responsibilities, such as requesting, approving, and provisioning admin access.
 
-| Tình huống timeout | Rủi ro | Cách kiểm soát |
+| Timeout scenario | Risk | Control |
 | --- | --- | --- |
-| Người duyệt chính quá hạn; hệ thống giao lại cho chính requester | Self-approval | Loại requester khi policy yêu cầu độc lập |
-| Approver là beneficiary của role | Tự cấp đặc quyền | Kiểm tra beneficiary/role và conflict |
-| Resource owner quá hạn; chuyển cho provisioning operator | Actor kỹ thuật tự duyệt | Phê duyệt phải đến từ authority được ủy quyền |
-| Security review quá hạn; tự đánh dấu pass | Bỏ qua kiểm soát rủi ro | Hard gate, escalation trong security |
-| Người duyệt đã mất role nhưng callback cũ đến muộn | Quyết định trái thẩm quyền | Recheck authority tại thời điểm accept decision |
+| Primary approver overdue; system reassigns to requester | Self-approval | Exclude requester when policy requires independence |
+| Approver is beneficiary of the role | Self-granting privileges | Check beneficiary/role and conflicts |
+| Resource owner overdue; transferred to provisioning operator | Technical actor self-approving | Approvals must come from authorized governance authority |
+| Security review overdue; auto-marked pass | Skipping risk controls | Hard gate, escalate within security |
+| Approver lost role, yet old callback arrives late | Unauthorized decision | Recheck authority at decision acceptance |
 
-Một workflow có thể cho phép **ngoại lệ break-glass** theo playbook riêng, nhưng không nên biến mọi timeout thành break-glass. Quyền khẩn cấp phải có **điều kiện kích hoạt, phạm vi tối thiểu, thời hạn, theo dõi độc lập và review sau sự kiện**.
+Workflows may permit **break-glass exceptions** via dedicated playbooks, yet must not turn every timeout into break-glass. Emergency access requires **activation conditions, minimal scope, time limit, independent monitoring, and post-event review**.
 
-## 14. Phê duyệt rủi ro cao: thời hạn không thay nguyên tắc an toàn
+## 14. High-Risk Approvals: Deadlines Never Override Security Principles
 
-Những role như **IAM administrator**, **production database owner**, **secret reader** hoặc **payment approver** có tác động lớn. Khi timeout:
+Roles like **IAM administrator**, **production database owner**, **secret reader**, or **payment approver** carry major impact. On timeout:
 
-1. **Không tự động chấp thuận** chỉ vì mức ưu tiên công việc cao.
-2. Đánh giá có cần **PAM/JIT** thay quyền thường trực không.
-3. Chuyển tới **approver dự phòng cùng mức thẩm quyền**, không chuyển sang bất kỳ người rảnh nào.
-4. Giữ **SoD** giữa requester, beneficiary, approver và provisioning actor.
-5. Kiểm tra **phishing-resistant MFA/step-up** nếu chính sách yêu cầu ở thời điểm duyệt hoặc dùng quyền.
-6. Đặt **thời hạn quyền** phù hợp nhiệm vụ và expiry/revocation tự động.
-7. Audit đầy đủ quyền đã yêu cầu, người duyệt, lý do, hạn và effective access.
+1. **Never auto-approve** simply because business priority is high.
+2. Evaluate whether **PAM/JIT** should replace standing privileges.
+3. Escalate to an **equivalent-authority backup approver**, not just anyone available.
+4. Preserve **SoD** across requester, beneficiary, approver, and provisioning actor.
+5. Verify **phishing-resistant MFA/step-up** if policy requires at approval or usage time.
+6. Set **access durations** aligned to task with automatic expiry/revocation.
+7. Audit requested permissions, approver, justification, expiry, and effective access.
 
-**Nhu cầu cấp bách không tự là chứng cứ đủ để bỏ qua quyền quyết định của resource owner.** Nếu ảnh hưởng hoạt động nghiêm trọng, sử dụng quy trình incident/break-glass được ủy quyền riêng, có phạm vi chặt và hậu kiểm.
+**Urgency alone is not sufficient evidence to bypass resource owner decisions.** For severe operational impact, follow separately authorized incident/break-glass procedures with tight scope and post-review.
 
-## 15. Approval timeout khác auto-approval theo chính sách
+## 15. Approval Timeout Differs from Policy-Based Auto-Approval
 
-**Auto-approval** có thể hợp lệ khi tổ chức **đã phê duyệt trước chính sách tự động cấp quyền**, ví dụ:
+**Auto-approval** can be valid when the organization **pre-approved a policy for automatic grants**, for example:
 
-- Joiner có identity đã xác minh, job code khớp và ứng dụng nằm trong **birthright access**.
-- Quyền Viewer chỉ áp dụng nội bộ dự án đã có entitlement nền tảng.
-- Request trong giới hạn role, tenant, duration và không có SoD hoặc risk flag.
+- Joiner has verified identity, matching job code, and app is in **birthright access**.
+- Viewer access scoped internally to a project where baseline entitlement already exists.
+- Request fits role, tenant, duration limits with no SoD or risk flags.
 
-Khi đó hệ thống có thể không cần một approver con người cho request cụ thể, nhưng quyết định phải **dựa trên policy và bằng chứng điều kiện**.
+In those cases, the system may skip a human approver for that specific request, yet the decision remains **grounded in policy and condition evidence**.
 
-| Cơ chế | Căn cứ cho phép | Đánh giá |
+| Mechanism | Authorization basis | Assessment |
 | --- | --- | --- |
-| Auto-approval đã được phê duyệt | Policy, eligibility, source/version, scope và audit | Có thể phù hợp với role thấp rủi ro |
-| Approval bởi người có thẩm quyền | Quyết định hợp lệ, ràng buộc request/version | Phù hợp với role cần review |
-| Auto-approve do im lặng quá hạn | Không có quyết định hoặc rule hợp lệ cho quyền cụ thể | **Không chấp nhận làm mặc định an toàn** |
+| Approved auto-approval | Policy, eligibility, source/version, scope, and audit | May suit low-risk roles |
+| Authorized human approval | Valid decision, bound to request/version | Suits roles requiring review |
+| Auto-approve from overdue silence | No valid decision or rule for that specific access | **Unacceptable as a safe default** |
 
-Trong mọi trường hợp, **quyền được cấp ở API/resource server phải còn hợp lệ theo RBAC/ABAC**, không phải cứ approval workflow kết thúc là có thể bỏ qua policy kiểm tra tại request.
+In all cases, **permissions exercised at APIs/resource servers must remain valid under RBAC/ABAC**, never skipping request-time policy checks simply because the approval workflow finished.
 
-## 16. Khi nào từ chối, hết hạn hoặc hủy yêu cầu?
+## 16. When to Reject, Expire, or Cancel a Request
 
-Không phải timeout nào cũng phải chờ vô thời hạn. Có thể đặt **terminal policy**:
+Not every timeout should wait forever. Set **terminal policies**:
 
-| Điều kiện | Hành động cân nhắc |
+| Condition | Action to consider |
 | --- | --- |
-| Step quá hạn lần đầu | Reminder + escalation |
-| Escalation quá hạn | Reassignment tới owner dự phòng hoặc EXPIRE |
-| Overall deadline vượt quá | EXPIRE_WITHOUT_GRANT |
-| Beneficiary không còn quan hệ hợp lệ | CANCEL/DENY theo chính sách, không tiếp tục chờ |
-| Role catalog bị deprecated/đổi ngữ nghĩa | Revalidate và xin approval mới khi cần |
-| Resource không còn thuộc scope yêu cầu | Hủy hoặc yêu cầu tạo request phù hợp |
-| Contractor hết hợp đồng trước ngày dự kiến cấp | Từ chối cấp do không đủ eligibility |
-| Requester chủ động rút yêu cầu | CANCEL nếu có quyền và chưa vượt điểm không thể hủy |
-| Approval đến sau khi request terminal | Reject late decision, ghi audit |
+| Step first overdue | Reminder + escalation |
+| Escalation overdue | Reassignment to backup owner or `EXPIRE` |
+| Overall deadline exceeded | `EXPIRE_WITHOUT_GRANT` |
+| Beneficiary loses valid relationship | `CANCEL`/`DENY` per policy; stop waiting |
+| Role catalog deprecated/semantics changed | Revalidate and request fresh approval as needed |
+| Resource no longer in requested scope | Cancel or prompt creating an accurate request |
+| Contractor contract ends before planned grant | Deny provisioning due to ineligibility |
+| Requester actively withdraws request | `CANCEL` if authorized and not past point of no return |
+| Approval arrives after terminal state | Reject late decision, audit |
 
-**EXPIRED không nhất thiết đồng nghĩa REJECTED bởi approver.** EXPIRED cho biết không có quyết định hợp lệ trước hạn; REJECTED là quyết định từ chối hoặc kết quả policy. Phân biệt hai trạng thái giúp phân tích KPI và tránh quy trách nhiệm sai.
+**`EXPIRED` does not automatically mean `REJECTED` by an approver.** `EXPIRED` indicates no valid decision arrived before deadline; `REJECTED` indicates a denial decision or policy failure. Distinguishing the two aids KPI analysis and avoids misattributing blame.
 
-Một request hết hạn có thể được **tạo lại** khi nhu cầu còn hợp lệ, nhưng request mới cần kiểm tra **identity, employment, role version, scope và SoD** theo trạng thái hiện hành. Không sao chép một approval chưa có thành approval mới.
+An expired request may be **re-submitted** if the need remains valid, yet the new request must evaluate current **identity, employment, role version, scope, and SoD**. Never copy a non-existent approval into a fresh one.
 
-## 17. Joiner: tránh onboarding bị treo do approval timeout
+## 17. Joiner: Preventing Onboarding Stalls from Approval Timeouts
 
-**Joiner** thường gồm xác minh người mới từ **HRIS/nguồn bảo trợ**, tạo identity/account, cấp quyền ứng dụng và kiểm tra khả năng truy cập. Timeout có thể phát sinh khi manager/resource owner chậm duyệt role ngoài baseline.
+**Joiner** typically includes verifying the newcomer via **HRIS/sponsorship**, creating identities/accounts, provisioning app access, and verifying usability. Timeouts arise when managers/resource owners delay approving roles beyond baseline.
 
-### Nguyên tắc xử lý
+### Handling Principles
 
-1. Xác nhận **person/worker/employment ID** và ngày bắt đầu.
-2. Phân biệt quyền **baseline được policy tự động cấp** với quyền phải duyệt riêng.
-3. Với quyền phải duyệt, tính deadline theo ngày làm việc và mức rủi ro.
-4. Gửi reminder/escalation đúng tuyến trước mốc Joiner cần quyền.
-5. Nếu quá hạn, **không tự cấp role nhạy cảm** để kịp ngày đầu.
-6. Nếu cần duy trì công việc, cân nhắc **role Viewer/quyền thay thế tối thiểu đã được phê duyệt độc lập**, không dùng admin.
-7. Sau approval hợp lệ, provisioning qua IdP/SCIM/API và **readback** tại target.
-8. Đóng Joiner theo từng cổng: identity verified, account created, authentication ready, entitlement verified.
+1. Confirm **person/worker/employment ID** and start date.
+2. Separate **policy auto-granted baseline access** from permissions needing manual review.
+3. For manual-review access, calculate deadlines by business days and risk tier.
+4. Send reminders/escalations properly before the Joiner's needed date.
+5. If overdue, **never auto-grant sensitive roles** just to meet Day 1.
+6. To maintain productivity, consider an **independently approved minimal Viewer/substitute role**, never admin.
+7. After valid approval, provision via IdP/SCIM/API and **read back** at target.
+8. Close Joiner by gate: identity verified, account created, authentication ready, entitlements verified.
 
-**SCIM tạo account thành công không chứng minh role đang chờ phê duyệt đã được cấp.** Người dùng có thể đăng nhập SSO nhưng vẫn phải bị từ chối hành động chưa được approve.
+**SCIM successfully creating an account does not prove pending roles were granted.** Users can sign in via SSO while still denied unapproved actions.
 
-### Ví dụ
+### Example
 
-Nhân viên mới cần quyền **Reports Viewer** theo baseline và **Reports Exporter** theo request có resource owner approval. Nếu Exporter timeout, có thể cho Viewer theo chính sách độc lập, nhưng **Exporter vẫn chưa được cấp**. Tránh biến một phần quyền hợp lệ thành lý do bỏ qua phần phê duyệt còn thiếu.
+A new hire needs **Reports Viewer** by baseline and **Reports Exporter** via resource owner approval. If Exporter times out, Viewer may proceed under its independent policy while **Exporter remains ungranted**. Avoid turning partial eligibility into an excuse to skip missing approvals.
 
-## 18. Mover: quyền mới timeout nhưng quyền cũ phải xử lý đúng
+## 18. Mover: New Access Times Out While Old Access Must Be Handled Properly
 
-**Mover** thay đổi vai trò, dự án hoặc organization. Có thể xảy ra tình huống quyền mới **chưa được duyệt** trong khi quyền cũ đã hết căn cứ.
+**Mover** changes role, project, or organization. New permissions may be **unapproved** while old permissions have already lost justification.
 
-Ví dụ Lan chuyển **Atlas → Nova** tại 09:00 ngày 01/12:
+Suppose Lan transfers **Atlas → Nova** at 09:00 on Dec 01:
 
-| Quyền | Trước chuyển | Mong muốn sau chuyển | Nếu approval Nova timeout |
+| Permission | Before transfer | Desired after transfer | If Nova approval times out |
 | --- | --- | --- | --- |
-| READ Atlas | Có | Không | Không mặc định giữ vô thời hạn |
-| ADMIN Atlas | Có trong nhiệm vụ cũ | Không | Thu hồi theo mốc và risk policy |
-| READ Nova | Chưa có | Có khi được duyệt/baseline | Chờ hoặc dùng nhánh policy độc lập hợp lệ |
-| ADMIN Nova | Không | Không trừ khi duyệt riêng | Không tự cấp |
+| `READ` Atlas | Yes | No | Never extend indefinitely by default |
+| `ADMIN` Atlas | Yes in old role | No | Revoke per schedule and risk policy |
+| `READ` Nova | No | Yes upon approval/baseline | Wait or use valid independent policy branch |
+| `ADMIN` Nova | No | No unless separately approved | Never auto-grant |
 
-**Không dùng timeout của quyền mới để tự động kéo dài quyền cũ**, đặc biệt quyền admin. Nếu nghiệp vụ cần bàn giao, phải có **exception riêng, owner, phạm vi và thời hạn**, không mặc định giữ role cũ khi waiting approval.
+**Never use a new permission's timeout to auto-extend old permissions**, especially admin rights. If handover is truly required, create a **separate exception with owner, scope, and time limit**—never keep old roles merely because the new request is waiting.
 
-Khi Nova cuối cùng được phê duyệt, hệ thống vẫn phải kiểm tra **Lan còn thuộc Nova hay không**. Một approval sau nhiều tuần không còn hợp lệ nếu HR/project assignment lại thay đổi.
+When Nova is eventually approved, verify **Lan still belongs to Nova**. An approval arriving weeks later is invalid if HR/project assignments shifted again.
 
-## 19. Leaver: không chờ approval timeout để thu hồi bắt buộc
+## 19. Leaver: Never Wait for Approval Timeouts to Execute Mandatory Revocation
 
-Khi **Leaver** được xác nhận từ nguồn có thẩm quyền, những quyền phát sinh từ quan hệ đã kết thúc cần bị thu hồi theo quy định. **Quy trình revoke mang tính bắt buộc không được treo vì một approver không trả lời**, trừ trường hợp chính sách pháp lý hoặc quy trình đặc thù được định nghĩa rõ.
+When **Leaver** is confirmed by an authoritative source, permissions stemming from the ended relationship must be revoked per policy. **Mandatory revocation must never stall because an approver failed to respond**, unless explicitly defined legal/specialized holds apply.
 
-Những việc cần làm:
+Required actions:
 
-- **Vô hiệu hoặc giới hạn đăng nhập ở IdP** theo mốc Leaver.
-- **SCIM deactivate** User/Group ở ứng dụng hỗ trợ.
-- Thu hồi **role/ACL/grant/PAT/API key, session và token** ở nơi cần thiết.
-- **Hủy những access request đang chờ** liên quan đến quan hệ đã kết thúc.
-- Ngăn callback approve cũ, job retry hoặc provisioning pending **cấp lại quyền**.
-- Đối soát trạng thái **effective access** ở target, không chỉ kiểm tra IdP.
+- **Disable or restrict IdP sign-in** at the Leaver timestamp.
+- **SCIM deactivate** Users/Groups in supported apps.
+- Revoke **roles/ACLs/grants/PATs/API keys, sessions, and tokens** where necessary.
+- **Cancel pending access requests** tied to the terminated relationship.
+- Block stale approve callbacks, job retries, or pending provisioning from **re-granting access**.
+- Reconcile **effective access** at targets, not just the IdP.
 
-Một người còn quan hệ hợp lệ tại **org-b** nhưng đã Leaver **org-a** có thể vẫn cần quyền của org-b. Phải **gắn request/approval với employmentRelation và tenant** để rút đúng phần quyền đã hết căn cứ.
+Someone retaining a valid relationship in **org-b** while departing **org-a** may still need `org-b` permissions. **Bind requests/approvals to `employmentRelation` and tenant** so only obsolete rights are withdrawn.
 
-**Phê duyệt đến muộn sau khi beneficiary đã Leaver không được làm account hoạt động trở lại.** Luồng cấp phải tái kiểm tra HR/sponsor state và version trước khi provision.
+**A late approval arriving after the beneficiary became a Leaver must never reactivate accounts.** Provisioning flows must recheck HR/sponsor state and version prior to provisioning.
 
-## 20. Tài khoản dịch vụ và workload: ai phê duyệt khi owner vắng mặt?
+## 20. Service Accounts and Workloads: Who Approves When Owners Are Absent?
 
-**Service account/workload identity** không có người dùng tương tác như nhân viên. Quyền của nó có thể yêu cầu approval từ **service owner, platform owner hoặc data/resource owner**, theo phạm vi.
+**Service accounts/workload identities** lack interactive human users. Their permissions may require approval from **service owners, platform owners, or data/resource owners** per scope.
 
-| Yêu cầu workload | Người có thể duyệt theo policy | Cần kiểm tra thêm |
+| Workload request | Eligible approver per policy | Additional checks |
 | --- | --- | --- |
-| Bot đọc metric của production | Monitoring/Platform owner | serviceId, môi trường, scope và TTL |
-| CI/CD deploy một service | DevOps/Production owner | SoD giữa commit/review/deploy, approval và hạn |
-| Client credentials đọc billing | Billing data owner | Audience, tenant, secret và least privilege |
-| Service principal được sửa IAM policy | IAM/Security privileged owner | Đặc quyền, tách nhiệm vụ, JIT/PAM nếu hỗ trợ |
+| Bot reading production metrics | Monitoring/Platform owner | `serviceId`, environment, scope, and TTL |
+| CI/CD deploying a service | DevOps/Production owner | SoD across commit/review/deploy, approval, and expiry |
+| Client credentials reading billing | Billing data owner | Audience, tenant, secret, and least privilege |
+| Service principal editing IAM policy | IAM/Security privileged owner | Privilege, Separation of Duties, JIT/PAM if supported |
 
-Nếu owner workload đã nghỉ hoặc đổi nhóm, cần **chuyển ownership**, xác minh owner mới và **định tuyến lại approval**. Không tự động cho phép role của service principal chỉ vì người duyệt cũ timeout.
+If a workload owner departed or changed teams, **transfer ownership**, verify the new owner, and **reroute approval**. Never auto-allow service principal roles simply because the former reviewer timed out.
 
-Một bot sản xuất vẫn có nhiệm vụ hợp lệ không nhất thiết phải bị xóa khi người sở hữu cũ Leaver; tuy nhiên cần rà soát **credential từng do người đó biết, PAT cá nhân, quyền và secret rotation**.
+A production bot with a valid ongoing task need not be deleted when its former human owner leaves; however, review **credentials known to that person, personal PATs, permissions, and secret rotation**.
 
-## 21. Đường xác thực và phân quyền sau khi approval hoàn tất
+## 21. Authentication and Authorization Paths After Approval Completes
 
-**Approval** và **authorization hiệu lực** là hai điều khác nhau. Một workflow APPROVED chỉ cho phép bắt đầu **provisioning** theo điều kiện; tại API vẫn có thể có:
+**Approval** and **effective authorization** are distinct. An `APPROVED` workflow only conditionally triggers **provisioning**; at the API, enforcement still relies on:
 
-- **IdP/SSO/MFA:** người dùng có phiên và mức xác thực thích hợp hay không?
-- **OAuth/OIDC:** access token có issuer, audience, signature/introspection, thời hạn và scope phù hợp hay không?
-- **RBAC:** role được gán đúng chủ thể và đúng organization/project chưa?
-- **ABAC/PBAC:** thuộc tính employment, project, data classification và policy còn đạt không?
-- **PEP:** API có thực thi quyết định trên object cụ thể hay không?
-- **SCIM:** User/Group đã được đồng bộ đúng tại Service Provider chưa?
+- **IdP/SSO/MFA:** does the user hold a valid session and authentication assurance?
+- **OAuth/OIDC:** does the access token carry valid issuer, audience, signature/introspection, expiry, and scope?
+- **RBAC:** is the role assigned to the right subject and organization/project?
+- **ABAC/PBAC:** do employment, project, data classification, and policy attributes pass?
+- **PEP:** does the API enforce decisions on the specific object?
+- **SCIM:** were Users/Groups synced properly at the Service Provider?
 
-Ví dụ, một access request **Reports Editor** được duyệt sau escalation nhưng ứng dụng vẫn chỉ cấp Viewer. Không thể đánh dấu hoàn tất chỉ vì approval hợp lệ. Ngược lại, role được provisioned trước khi approval hợp lệ là **sai quy trình**, kể cả người dùng vẫn đăng nhập được.
+For example, **`Reports Editor`** is approved after escalation, yet the app still grants only Viewer. You cannot mark completion just because approval was valid. Conversely, provisioning a role prior to valid approval is **a process violation**, even if the user can log in.
 
-**Approval timeout không phải OAuth token timeout.** Access token expiry, refresh token revocation, session expiry và grant expiry là những cơ chế khác, cần kiểm soát riêng trong JML.
+**Approval timeout is not OAuth token timeout.** Access token expiry, refresh token revocation, session expiry, and grant expiry are separate mechanisms requiring dedicated controls in JML.
 
-## 22. Approval tới muộn: race condition phổ biến
+## 22. Late Approvals: Common Race Conditions
 
-Các tác nhân có thể cạnh tranh vào đúng thời điểm deadline:
+Actors may race right at the deadline boundary:
 
 ~~~text
-09:59:59.950   Approver nhấn Approve
-10:00:00.000   dueAt của approval task
-10:00:00.010   Timeout worker đánh dấu hết hạn
-10:00:00.020   API approval nhận request chậm hơn
-10:00:00.030   Provisioning worker nhận event cũ
+09:59:59.950   Approver clicks Approve
+10:00:00.000   Approval task dueAt
+10:00:00.010   Timeout worker marks expired
+10:00:00.020   Approval API receives delayed request
+10:00:00.030   Provisioning worker consumes stale event
 ~~~
 
-Nếu không có quy tắc nhất quán, một hệ thống có thể vừa ghi **TIMED_OUT** vừa ghi **APPROVED**, rồi tạo role ngoài ý muốn.
+Without consistent rules, a system might record both **`TIMED_OUT`** and **`APPROVED`**, then grant unintended roles.
 
-### Những quy tắc cần thiết
+### Necessary Rules
 
-1. Mỗi approval task có **id, state, version và dueAt** lưu bền vững.
-2. Định nghĩa ranh giới thời gian rõ, ví dụ **server nhận và chấp nhận quyết định trước dueAt**; không lấy giờ client tự gửi để hợp thức hóa quyết định muộn.
-3. **Compare-and-set/optimistic locking** hoặc transaction bảo đảm chỉ một transition cạnh tranh thắng.
-4. API phải kiểm tra **approver còn thẩm quyền, request còn hợp lệ, decision version đúng**.
-5. Timeout worker chỉ transition task còn **PENDING** theo phiên bản kỳ vọng.
-6. Late approval của task đã **EXPIRED/CANCELLED/ESCALATED** bị từ chối hoặc phải tạo quyết định mới qua task hợp lệ, không áp dụng âm thầm.
-7. Provisioning phải **revalidate** employment, approval và role/scope trước khi gọi target.
+1. Every approval task has durable **`id`, `state`, `version`, and `dueAt`**.
+2. Define clear time boundaries, e.g., **server receives and accepts decision before `dueAt`**; never use client-supplied clocks to legitimize late votes.
+3. **Compare-and-set/optimistic locking** or transactions ensure only one competing transition wins.
+4. APIs must verify **approver still holds authority, request remains valid, and decision version matches**.
+5. Timeout workers transition tasks only while still **`PENDING`** at the expected version.
+6. Late approvals on **`EXPIRED`/`CANCELLED`/`ESCALATED`** tasks are rejected or require fresh decisions on valid tasks—never applied silently.
+7. Provisioning must **revalidate** employment, approval, and role/scope before calling targets.
 
-Một event được phát ra trước nhưng tới queue chậm **không tự bảo đảm tính hợp lệ**. Quyền chỉ được cấp dựa trên trạng thái workflow có thẩm quyền tại thời điểm cấp và chính sách hiệu lực.
+An event emitted earlier that arrives late in a queue **does not guarantee validity**. Permissions are granted solely against authoritative workflow state and active policy at grant time.
 
-## 23. Đúng thời điểm timeout: clock và scheduler
+## 23. Exact Timeout Timing: Clocks and Schedulers
 
-Worker quét deadline không nên dựa vào đồng hồ browser. Có thể dùng timestamp của cơ sở dữ liệu/hệ thống backend đã được quản lý và đồng bộ.
+Deadline-scanning workers must not rely on browser clocks. Use managed, synchronized backend/database timestamps.
 
-Những lưu ý:
+Notes:
 
-- Lưu **dueAt dạng instant** để so sánh nhất quán; lưu thêm calendarId/timezone/policyVersion để giải thích.
-- Dùng một nguồn thời gian tin cậy phù hợp kiến trúc, kiểm soát clock skew giữa các node.
-- Deadline nên được đánh giá theo điều kiện rõ: **now >= dueAt** nếu policy coi dueAt là mốc kết thúc.
-- Scheduler có thể chạy muộn; **thời điểm phát hiện** khác **thời điểm đáng lẽ hết hạn**.
-- Không tính lại dueAt tùy tiện mỗi lần worker restart.
-- Retry phải **idempotent**: một deadline không tạo nhiều escalation task không được kiểm soát.
-- Bảo đảm không có lỗ hổng khi người dùng đổi timezone hiển thị.
+- Store **`dueAt` as an instant** for consistent comparison; store `calendarId`/`timezone`/`policyVersion` alongside to explain it.
+- Use an architecture-appropriate trusted time source and control clock skew across nodes.
+- Evaluate deadlines with clear predicates: **`now >= dueAt`** if policy treats `dueAt` as the cutoff.
+- Schedulers may run late; **detection time** differs from **scheduled expiry time**.
+- Never arbitrarily recompute `dueAt` on every worker restart.
+- Retries must be **idempotent**: a single deadline must not spawn uncontrolled duplicate escalation tasks.
+- Ensure no loopholes when users alter display timezones.
 
-Ví dụ một worker chạy mỗi phút có thể phát hiện task quá hạn muộn vài chục giây. Nếu tác vụ bắt buộc cần thời gian chính xác hơn, phải thiết kế job scheduling và kiểm tra **deadline ngay tại approval API**, không chỉ trông chờ batch worker.
+For example, a worker running every minute may detect an overdue task tens of seconds late. If stricter timing is required, engineer job scheduling and enforce **deadline checks directly inside the approval API**, rather than relying solely on batch sweepers.
 
-## 24. Xử lý event và retry: trạng thái bền vững, idempotency, outbox
+## 24. Event Handling and Retries: Durable State, Idempotency, Outbox
 
-Approval workflow thường có nhiều hệ thống: portal → database → event bus → email/chat → approval API → IGA → SCIM/SaaS. Lỗi kết nối có thể làm event trùng hoặc thất lạc.
+Approval workflows span multiple systems: portal → database → event bus → email/chat → approval API → IGA → SCIM/SaaS. Network failures can duplicate or drop events.
 
-Một thiết kế có thể dùng:
+A resilient design can use:
 
-1. **Persist request/task** với state, version, dueAt, approver và authority scope.
-2. **Atomic transition** khi approve/reject/timeout/cancel theo version hiện hành.
-3. **Transactional outbox** để ghi sự kiện tương ứng cùng transaction thay đổi trạng thái, nếu kiến trúc hỗ trợ.
-4. **Idempotency key** để ngăn tạo escalation, notification hoặc provisioning lặp.
-5. **At-least-once message consumption** với deduplication thay vì giả định chỉ có đúng một event.
-6. **Readback** từ hệ thống đích sau provisioning nếu timeout làm trạng thái phản hồi không rõ.
-7. **Reconciliation** định kỳ để bắt job lỗi, approval chưa hết hạn và quyền tồn dư.
+1. **Persist requests/tasks** with state, version, `dueAt`, approver, and authority scope.
+2. **Atomic transitions** on approve/reject/timeout/cancel matching current version.
+3. **Transactional outbox** to publish events in the same state-change transaction where supported.
+4. **Idempotency keys** preventing duplicate escalations, notifications, or provisioning.
+5. **At-least-once message consumption** with deduplication instead of assuming exactly-once delivery.
+6. **Readback** from target systems after provisioning if timeouts obscure response status.
+7. **Periodic reconciliation** to catch failed jobs, un-expired approvals, and residual access.
 
-### Ví dụ identity của một sự kiện
+### Example Event Identity
 
 ~~~json
 {
@@ -505,11 +505,11 @@ Một thiết kế có thể dùng:
 }
 ~~~
 
-**eventId** và **taskVersion** giúp deduplication/ordering, nhưng cần có kiểm tra trạng thái hiện hành chứ không chỉ tin số thứ tự từ một nguồn bên ngoài. Sự kiện nghiệp vụ có thể đến sai thứ tự; khi đó xử lý theo **source version, effectiveAt và workflow state**.
+**`eventId`** and **`taskVersion`** assist deduplication/ordering, yet current state must still be checked rather than blindly trusting sequence numbers from external sources. Business events may arrive out of order; handle them via **source version, `effectiveAt`, and workflow state**.
 
-## 25. Mã giả kiểm tra timeout an toàn
+## 25. Pseudocode for Safe Timeout Checking
 
-Đoạn sau là **mã giả nghiệp vụ**, không phụ thuộc sản phẩm workflow cụ thể:
+The following is **business pseudocode**, independent of specific workflow products:
 
 ~~~text
 handleApprovalDeadline(taskId, expectedVersion, nowInstant):
@@ -558,11 +558,11 @@ handleApprovalDeadline(taskId, expectedVersion, nowInstant):
     return nextState
 ~~~
 
-Mã giả giả định có transaction/state store để ngăn cập nhật cạnh tranh. Trong triển khai thật, **loadCurrentRequest** và kiểm tra employment liên quan có thể cần xử lý bất đồng bộ; **không được giữ transaction dài khi gọi hệ thống HRIS từ xa** nếu không có thiết kế độ sẵn sàng phù hợp. Có thể lưu snapshot/version đáng tin và tái kiểm tra trước provisioning.
+Pseudocode assumes a transaction/state store preventing concurrent updates. In production, **`loadCurrentRequest`** and employment checks may require asynchronous handling; **never hold long database transactions open while calling remote HRIS systems** without proper availability design. Durable snapshots/versions can be stored and rechecked before provisioning.
 
-Điều bắt buộc: **hàm timeout không tự gọi grantRole** chỉ vì đã quá hạn. Quyền cấp phát phụ thuộc approval hoặc policy độc lập hợp lệ.
+Mandatory rule: **timeout handlers must never call `grantRole`** solely because a deadline expired. Granting depends on valid approvals or independent policies.
 
-## 26. Mã giả chấp nhận quyết định phê duyệt
+## 26. Pseudocode for Accepting Approval Decisions
 
 ~~~text
 submitApprovalDecision(taskId, actor, decision, expectedVersion, now):
@@ -598,36 +598,36 @@ submitApprovalDecision(taskId, actor, decision, expectedVersion, now):
     return DECISION_ACCEPTED
 ~~~
 
-Đây là cách **định nghĩa thời điểm chấp nhận quyết định**; chính sách có thể chọn một ranh giới khác nếu được quy định, nhưng phải nhất quán. Approval gửi đúng trước dueAt mà được hệ thống chấp nhận thành công vẫn phải qua **revalidation trước provisioning**, nhất là khi có Mover/Leaver hoặc thay đổi role catalog.
+This defines **when a decision is accepted**; policy may pick another boundary if documented, provided it is consistent. Approvals validly accepted before `dueAt` must still undergo **pre-provisioning revalidation**, especially upon Mover/Leaver or role catalog updates.
 
-**Không dùng timestamp do client cung cấp để backdate approval**. Một email có thời gian gửi trước hạn nhưng tới workflow engine sau khi request đã EXPIRED không tự khôi phục quyền, trừ khi có quy trình khiếu nại/khôi phục đã được định nghĩa và kiểm chứng.
+**Never use client-supplied timestamps to backdate approvals**. An email sent before the deadline that arrives at the workflow engine after the request is **`EXPIRED`** does not automatically restore access unless an explicit, verified appeal/recovery process exists.
 
-## 27. Dữ liệu cần lưu để điều tra timeout
+## 27. Data Needed to Investigate Timeouts
 
-Một bản ghi approval task nên chứa:
+An approval task record should store:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| **requestId/taskId** | Xác định request và bước cụ thể |
-| **requesterId/beneficiaryId** | Biết ai yêu cầu và ai nhận quyền |
-| **employmentRelationId** | Gắn quyền với quan hệ lao động/tenant đúng |
-| **roleId/catalogVersion** | Biết quyền có ý nghĩa gì lúc xét duyệt |
-| **resourceScope/targetTenant** | Giới hạn tài nguyên được yêu cầu |
-| **approvalPolicyId/version** | Căn cứ routing, timeout và exception |
-| **assignedApproverIds/authorityScope** | Ai có quyền quyết định |
-| **createdAt/activatedAt/dueAt** | Thời điểm bắt đầu và deadline |
-| **calendarId/timezone** | Giải thích cách tính ngày làm việc |
-| **state/version** | Chống transition cạnh tranh |
-| **reminder/escalationCount** | Theo dõi hành động khi gần/quá hạn |
-| **overallDueAt** | Giới hạn toàn workflow |
-| **decisionAt/decisionBy** | Bằng chứng phê duyệt/từ chối nếu có |
-| **escalationHistory** | Lưu chuỗi giao/ủy quyền và thời hạn |
-| **targetProvisioningStatus** | Phân biệt approved với provisioned |
-| **lastVerifiedAt** | Thời điểm quyền hiệu lực được kiểm chứng |
+| **requestId/taskId** | Identifies specific request and step |
+| **requesterId/beneficiaryId** | Shows who requested and who receives access |
+| **employmentRelationId** | Binds permissions to exact employment/tenant |
+| **roleId/catalogVersion** | Preserves role meaning at review time |
+| **resourceScope/targetTenant** | Bounds requested resources |
+| **approvalPolicyId/version** | Basis for routing, timeouts, and exceptions |
+| **assignedApproverIds/authorityScope** | Who holds decision rights |
+| **createdAt/activatedAt/dueAt** | Start times and deadlines |
+| **calendarId/timezone** | Explains business-day calculations |
+| **state/version** | Prevents concurrent transitions |
+| **reminder/escalationCount** | Tracks actions near/past deadline |
+| **overallDueAt** | Workflow-wide limit |
+| **decisionAt/decisionBy** | Approval/rejection evidence if any |
+| **escalationHistory** | Preserves assignment/delegation chain and timeframes |
+| **targetProvisioningStatus** | Separates approved from provisioned |
+| **lastVerifiedAt** | When effective permissions were verified |
 
-Không cần chép toàn bộ hồ sơ HR hoặc credential vào task. Lưu **identity references, policy/version và thông tin tối thiểu** phục vụ decision/audit.
+Never copy full HR profiles or credentials into tasks. Store **identity references, policy/versions, and minimal metadata** needed for decisions/audits.
 
-## 28. Ví dụ JSON của workflow đã timeout
+## 28. Example JSON of a Timed-Out Workflow
 
 ~~~json
 {
@@ -659,25 +659,25 @@ Không cần chép toàn bộ hồ sơ HR hoặc credential vào task. Lưu **id
 }
 ~~~
 
-Ví dụ này minh họa **request đã escalation**, task mới đang chờ và **chưa provision quyền**. Các field mang tính thiết kế nội bộ; không phải schema bắt buộc của SCIM/OIDC.
+This example illustrates a **request that escalated**, with a new pending task and **access not yet provisioned**. Fields reflect internal design rather than mandatory SCIM/OIDC schemas.
 
-Trong production, **effectiveAccessStatus = NOT_GRANTED** chỉ nên dùng khi có bằng chứng quyền chưa được cấp; nếu không có khả năng đọc target thì dùng **UNKNOWN/UNVERIFIED**, không suy từ trạng thái workflow. Có thể trước đó người dùng đã có một role khác cung cấp cùng quyền, vì vậy request mới chưa cấp không đồng nghĩa API chắc chắn Deny.
+In production, **`effectiveAccessStatus = NOT_GRANTED`** should only be used with evidence that the permission is absent; if unable to read the target, use **`UNKNOWN`/`UNVERIFIED`** instead of inferring from workflow state. A user might already hold another role providing the same permission, so an unprovisioned new request does not guarantee the API denies access.
 
-## 29. Approval timeout và lỗi HTTP/API
+## 29. Approval Timeout and HTTP/API Errors
 
-Approval API cần trả lỗi phù hợp khi quyết định đến muộn hoặc không đủ quyền.
+Approval APIs must return appropriate errors when decisions arrive late or unauthorized.
 
-| Tình huống | Phản hồi có thể phù hợp | Lưu ý |
+| Situation | Appropriate response | Note |
 | --- | --- | --- |
-| Không có authentication hợp lệ | **401 Unauthorized** | Theo contract AuthN |
-| Người dùng không được duyệt task này | **403 Forbidden** | Không tiết lộ dữ liệu nhạy cảm |
-| Task đã timeout và chuyển trạng thái | **409 Conflict** hoặc **410 Gone** tùy API contract | Không tiếp nhận quyết định cũ |
-| Approval request đã bị hủy | **409/410** theo thiết kế | Không mở lại chỉ bằng POST |
-| Dữ liệu role/tenant không còn hợp lệ | **400/409/422** tùy contract | Yêu cầu sửa hoặc tạo lại |
-| Workflow/PIP không sẵn sàng | **503 Service Unavailable** có thể phù hợp | Không tự cấp quyền vì lỗi |
-| Gửi decision hợp lệ, hệ thống ghi nhận | **2xx** | Chỉ chứng minh decision được nhận, chưa chứng minh role đã provision |
+| Lacking valid authentication | **401 Unauthorized** | Per AuthN contract |
+| User not allowed to approve this task | **403 Forbidden** | Do not leak sensitive data |
+| Task timed out and transitioned state | **409 Conflict** or **410 Gone** per API contract | Reject stale decisions |
+| Approval request already cancelled | **409/410** per design | Do not reopen via POST alone |
+| Role/tenant data no longer valid | **400/409/422** per contract | Require edit or new request |
+| Workflow/PIP unavailable | **503 Service Unavailable** may fit | Never auto-grant on error |
+| Valid decision submitted and persisted | **2xx** | Proves decision accepted only, not provisioned |
 
-Ví dụ một lỗi do task đã quá hạn:
+Example error when task is overdue:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -691,76 +691,76 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là **API minh họa**, không phải mã lỗi HTTP do SCIM/OAuth quy định cho approval timeout. Trạng thái chuẩn cụ thể cần tuân theo contract của sản phẩm.
+This is an **illustrative API**, not an HTTP error code standardized by SCIM/OAuth for approval timeouts. Specific status codes must follow the product's contract.
 
-## 30. Approval timeout khác provisioning timeout
+## 30. Approval Timeout Differs from Provisioning Timeout
 
-Hai lỗi có phương thức xử lý rất khác:
+The two failures have very different remediation paths:
 
-| Tình huống | Điều biết chắc | Điều chưa biết | Phản ứng đúng |
+| Situation | What is certain | What is unknown | Proper response |
 | --- | --- | --- | --- |
-| **Approval timeout** | Chưa có quyết định hợp lệ trước deadline | Quyền đã có sẵn từ nguồn khác hay chưa | Không cấp quyền mới chỉ vì timeout; escalation/expiry |
-| **Provisioning timeout** | Đã có approval, connector gửi yêu cầu nhưng không có response đúng hạn | Target có thể đã cấp role | Đọc lại target trước khi retry, tránh duplicate |
-| **Revocation timeout** | Lệnh thu hồi đã phát nhưng chưa có bằng chứng hoàn tất | Token/role có thể còn dùng được | Ưu tiên kiểm chứng quyền tồn dư, xử lý theo SLA cắt quyền |
+| **Approval timeout** | No valid decision before deadline | Whether access already exists from another source | Never grant new access solely for timeout; escalate/expire |
+| **Provisioning timeout** | Approval exists; connector sent request without timely response | Target may have granted the role | Read back target before retrying to prevent duplicates |
+| **Revocation timeout** | Revoke command dispatched without completion proof | Token/role might still work | Prioritize verifying residual access; handle per cutoff SLA |
 
-Một connector SCIM **PATCH Group** có thể thành công tại Service Provider nhưng response bị mất. Nếu workflow retry mù sau timeout, có thể tạo event trùng, lẫn trạng thái hoặc kéo dài thời hạn sai. Với provisioning, cần **idempotency và reconciliation**.
+A SCIM **`PATCH Group`** call may succeed at the Service Provider while the response is lost. Blindly retrying after timeout can duplicate events, corrupt state, or improperly extend durations. Provisioning demands **idempotency and reconciliation**.
 
-**Không dùng quy tắc approval timeout để xử lý vấn đề technical provisioning.** Nếu approval đã hợp lệ mà SCIM/API lỗi, task đúng là của provisioning/operations, không phải yêu cầu approver duyệt lại vô hạn khi không có thay đổi quyền.
+**Never use approval timeout rules to handle technical provisioning issues.** If approval is valid yet SCIM/API fails, the task belongs to provisioning/operations—do not force approvers to re-approve endlessly when no permissions changed.
 
-## 31. Monitoring: phát hiện workflow tắc nghẽn trước khi quá hạn
+## 31. Monitoring: Detecting Workflow Bottlenecks Before Expiry
 
-Một hệ thống vận hành tốt cần nhận diện **nguyên nhân timeout**, không chỉ đếm request trễ.
+Well-run systems identify **root causes of timeouts**, not just counts of late requests.
 
-| Tín hiệu | Ý nghĩa | Hành động gợi ý |
+| Signal | Meaning | Suggested action |
 | --- | --- | --- |
-| Nhiều task chờ cùng một approver | Bottleneck cá nhân/owner | Cấu hình backup và điều phối công việc |
-| Nhiều owner không còn ACTIVE | Owner lifecycle không được quản lý | Đồng bộ HR/IGA, reassignment |
-| Role nhạy cảm luôn timeout | Approval chain quá dài hoặc thiếu thẩm quyền | Rà soát workflow, không bỏ security gate |
-| Thời gian thực tế gần dueAt thường xuyên | OLA có thể chưa phù hợp | Xem lịch làm việc và capacity |
-| Escalated nhiều lần nhưng không kết thúc | Thiếu overall deadline | Áp hạn cứng và terminal policy |
-| Reminder gửi thất bại | Notification integration lỗi | Giám sát kênh và retry an toàn |
-| Task có dueAt trong quá khứ nhưng vẫn PENDING | Scheduler hoặc state transition lỗi | Repair job và reconciliation |
-| APPROVED sau EXPIRED | Race condition hoặc API thiếu guard | Kiểm tra atomic transition và audit |
-| Role cấp khi approval vẫn PENDING | Lỗ hổng workflow/enforcement | Điều tra bảo mật và thu hồi trái policy |
+| Many tasks queued on one approver | Individual/owner bottleneck | Configure backups and balance workload |
+| Many owners no longer ACTIVE | Unmanaged owner lifecycle | Sync HR/IGA, execute reassignment |
+| Sensitive roles always timing out | Overlong approval chain or missing authority | Review workflow without dropping security gates |
+| Completion times routinely near `dueAt` | OLA may be unrealistic | Review working calendars and capacity |
+| Escalated repeatedly without resolution | Missing overall deadline | Enforce hard caps and terminal policies |
+| Reminders failing to send | Notification integration error | Monitor channels and retry safely |
+| Tasks with past `dueAt` still `PENDING` | Scheduler or state transition failure | Repair jobs and reconciliation |
+| `APPROVED` after `EXPIRED` | Race condition or unguarded API | Check atomic transitions and audits |
+| Role granted while approval still `PENDING` | Workflow/enforcement flaw | Security investigation and policy revocation |
 
-Các metric nên được phân loại theo **role risk, application, tenant, approver group, loại beneficiary và JML event**. Một số lượng timeout tổng thể thấp không chứng minh những role đặc quyền đã được xử lý đúng.
+Metrics should segment by **role risk, application, tenant, approver group, beneficiary type, and JML event**. A low overall timeout rate does not prove privileged roles are handled properly.
 
-## 32. KPI và SLO của approval workflow
+## 32. KPIs and SLOs for Approval Workflows
 
-| KPI | Cách hiểu |
+| KPI | Interpretation |
 | --- | --- |
-| **On-time approval rate** | Tỷ lệ task có quyết định hợp lệ trước dueAt |
-| **Approval timeout rate** | Tỷ lệ task timeout trong nhóm được đo |
-| **Escalation rate** | Tỷ lệ task phải chuyển cấp |
-| **Mean/median/p95 time to decision** | Độ trễ phản hồi, nên phân loại theo loại role |
-| **Timeout to resolution time** | Từ lúc quá hạn tới khi có kết quả hợp lệ/terminal |
-| **Pending beyond overall deadline** | Số request vi phạm hạn tổng mà chưa xử lý |
-| **Unauthorized late approval attempts** | Số lần quyết định không hợp lệ sau timeout |
-| **Approver availability coverage** | Tỷ lệ role có owner và backup hợp lệ |
-| **Time to verified access** | Từ khi được duyệt đến khi quyền thực sự có hiệu lực |
-| **Leaver pending requests cancelled** | Tỷ lệ request đang chờ được khóa sau Leaver |
-| **Privilege granted without approval** | Phát hiện quyền cấp ngoài policy, cần ưu tiên cao |
-| **Audit completeness** | Tỷ lệ task có lịch sử assignment, decision, escalation và proof |
+| **On-time approval rate** | Share of tasks receiving valid decisions before `dueAt` |
+| **Approval timeout rate** | Share of measured tasks timing out |
+| **Escalation rate** | Share of tasks requiring upward routing |
+| **Mean/median/p95 time to decision** | Response latency, segmented by role tier |
+| **Timeout to resolution time** | From overdue until valid/terminal outcome |
+| **Pending beyond overall deadline** | Requests breaching total limit yet unresolved |
+| **Unauthorized late approval attempts** | Invalid post-timeout decision attempts |
+| **Approver availability coverage** | Share of roles with valid owners and backups |
+| **Time to verified access** | From approval until access becomes verified effective |
+| **Leaver pending requests cancelled** | Share of pending requests locked post-Leaver |
+| **Privilege granted without approval** | Out-of-policy grants detected; top priority |
+| **Audit completeness** | Share of tasks with full assignment, decision, escalation, and proof trails |
 
-Ví dụ công thức:
+Sample formulas:
 
 ~~~text
 Approval timeout rate
-  = Số approval task đến hạn mà chưa có quyết định hợp lệ
-    / Tổng approval task đã đến hạn trong kỳ
+  = Number of approval tasks reaching dueAt without a valid decision
+    / Total approval tasks due in period
 
 On-time approval rate
-  = Số task có quyết định hợp lệ trước dueAt
-    / Tổng task có dueAt thuộc kỳ đo
+  = Number of tasks receiving a valid decision before dueAt
+    / Total tasks with dueAt in period
 ~~~
 
-Phải xác định rõ **denominator** và xử lý task đã hủy trước hạn, task chỉ auto-approved, task pause và task bị thay thế; không nên so sánh giữa các nhóm nếu cách tính khác nhau. **Approval nhanh không phải mục tiêu duy nhất**: bỏ qua SoD và resource-owner approval để cải thiện thời gian là làm giảm an toàn.
+Define the **denominator** explicitly and handle cancelled-early tasks, auto-approved tasks, paused tasks, and superseded tasks consistently; avoid cross-team comparisons using differing formulas. **Fast approvals are not the sole goal**: bypassing SoD and resource-owner approval to improve speed degrades security.
 
-## 33. Audit và bảo vệ bằng chứng
+## 33. Auditing and Protecting Evidence
 
-Một sự kiện timeout nên truy vết được từ **request ban đầu → task/approver → dueAt → reminder → escalation/expiry → quyết định nếu có → provisioning/effective access**.
+A timeout event should be traceable from **initial request → task/approver → `dueAt` → reminders → escalation/expiry → decision if any → provisioning/effective access**.
 
-Ví dụ audit record:
+Example audit record:
 
 ~~~json
 {
@@ -784,163 +784,163 @@ Ví dụ audit record:
 }
 ~~~
 
-Những điểm cần lưu:
+Points to record:
 
-- Ai và role nào được yêu cầu, thuộc tenant/resource nào?
-- Bước đã được giao cho ai, quyền phê duyệt từ đâu, có delegation không?
-- Deadline được tính theo policy/calendar/version nào?
-- Reminder và escalation đã được gửi/nhận ra sao?
-- Có approve/reject đến muộn, trùng hoặc trái SoD không?
-- Có job provisioning nào chạy trước approval hoặc sau terminal state không?
-- Quyền thực tế tại target đang **ALLOW, DENY hay UNKNOWN**?
+- Who and which role was requested, in which tenant/resource?
+- To whom was the step assigned, whence their authority, any delegation?
+- Under which policy/calendar/version was the deadline computed?
+- How were reminders and escalations sent/received?
+- Were there late, duplicate, or SoD-violating approve/reject attempts?
+- Did any provisioning job run before approval or after a terminal state?
+- Is actual target access **`ALLOW`, `DENY`, or `UNKNOWN`**?
 
-**Không log access token, refresh token, session cookie, mật khẩu, private key, seed MFA hoặc toàn bộ hồ sơ HR.** Log approval có thể tiết lộ vai trò đặc quyền, tổ chức, dự án và danh tính, nên phải phân quyền truy cập, tối thiểu hóa và lưu giữ theo policy.
+**Never log access tokens, refresh tokens, session cookies, passwords, private keys, MFA seeds, or full HR profiles.** Approval logs can reveal privileged roles, org structures, projects, and identities, so apply access control, minimization, and retention policies.
 
-## 34. Xử lý sự cố: phê duyệt quá hạn nhưng role đã được cấp
+## 34. Incident Handling: Approval Timed Out Yet Role Was Granted
 
-Đây là trường hợp nghiêm trọng hơn một request bị chậm.
+This is far more serious than a delayed request.
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện role cấp khi approval timeout"] --> B["Xác minh request, beneficiary, role, tenant và target"]
-    B --> C{"Có căn cứ cấp quyền độc lập hợp lệ?"}
-    C -->|"Có"| D["Đối chiếu policy, approval và effective access"]
-    C -->|"Không / chưa xác minh"| E["Đánh giá và chặn quyền trái chính sách theo playbook"]
-    D --> F["Kiểm tra logic state, event và provisioning"]
+    A["Detect role granted while approval timed out"] --> B["Verify request, beneficiary, role, tenant, and target"]
+    B --> C{"Valid independent grant basis exists?"}
+    C -->|"Yes"| D["Reconcile policy, approval, and effective access"]
+    C -->|"No / unverified"| E["Assess and block policy-violating access per playbook"]
+    D --> F["Inspect state logic, events, and provisioning"]
     E --> F
-    F --> G["Tìm race, auto-approve sai, retry, callback muộn"]
-    G --> H["Sửa workflow guard, approval API và provisioning revalidate"]
-    H --> I["Kiểm thử timeout, SoD, JML và API quyền hiệu lực"]
-    I --> J{"Đạt bằng chứng?"}
-    J -->|"Không"| K["Giữ incident mở, owner và deadline"]
+    F --> G["Find race, wrong auto-approve, retry, late callback"]
+    G --> H["Fix workflow guards, approval API, and provisioning revalidation"]
+    H --> I["Test timeout, SoD, JML, and effective API access"]
+    I --> J{"Evidence sufficient?"}
+    J -->|"No"| K["Keep incident open with owner and deadline"]
     K --> I
-    J -->|"Có"| L["Audit, review và đóng incident"]
+    J -->|"Yes"| L["Audit, review, and close incident"]
 ~~~
 
-Quy trình:
+Process:
 
-1. Xác định **role và quyền thực tế** tại API, không chỉ tên nhóm.
-2. Kiểm tra có **baseline policy, approval khác hoặc grant còn hiệu lực** giải thích quyền không.
-3. Nếu quyền trái policy, áp dụng **biện pháp chặn an toàn** theo quyền hạn.
-4. Điều tra **task state/version, timestamp, event bus, retry, approval callback**.
-5. Kiểm tra những request khác có thể bị cùng lỗi.
-6. Sửa **atomic transition, SoD, issuer/actor validation và provisioning gate**.
-7. Đối soát token/session/ACL có thể còn được chấp nhận dù đã xóa role.
-8. Ghi nhận tác động thực tế và những giới hạn bằng chứng trong báo cáo.
+1. Determine **actual roles and permissions** at the API, not merely group names.
+2. Check if a **baseline policy, separate approval, or valid grant** explains the access.
+3. If access violates policy, apply **safe blocking actions** within authority.
+4. Investigate **task state/version, timestamps, event bus, retries, and approval callbacks**.
+5. Check other requests potentially impacted by the same bug.
+6. Fix **atomic transitions, SoD, issuer/actor validation, and provisioning gates**.
+7. Reconcile tokens/sessions/ACLs that might remain accepted even after removing the role.
+8. Record actual impact and evidence gaps in the report.
 
-Một kết quả **SCIM update thành công** hoặc **IdP group đã xóa** không chứng minh mọi token/phiên và direct ACL đã vô hiệu. Cần readback và kiểm thử quyền thực tế theo mức rủi ro.
+A **successful SCIM update** or **deleted IdP group** does not prove all tokens/sessions and direct ACLs are dead. Run readbacks and effective access tests commensurate with risk.
 
-## 35. Kiểm thử deadline, escalation và race condition
+## 35. Testing Deadlines, Escalation, and Race Conditions
 
-Một bộ kiểm thử cần bao gồm cả trường hợp bình thường và các ranh giới:
+A test suite must cover normal flows and edge boundaries:
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected result |
 | --- | --- | --- |
-| T01 | Approver hợp lệ duyệt trước dueAt | Decision được ghi đúng, qua bước kế tiếp |
-| T02 | Approver không phản hồi đến hạn | Timeout event/transition đúng policy, không grant |
-| T03 | Deadline rơi vào ngày nghỉ | Tính theo đúng business calendar nếu policy yêu cầu |
-| T04 | Approver ở múi giờ khác | dueAt tuyệt đối nhất quán, hiển thị đúng |
-| T05 | Approver refresh giao diện nhiều lần | dueAt không bị reset |
-| T06 | Hệ thống restart sau khi đặt timer | Deadline giữ nguyên và được quét lại |
-| T07 | Notification retry | Không gửi vô hạn hoặc tạo nhiều task |
-| T08 | Timeout worker chạy hai lần | Transition/escalation idempotent |
-| T09 | Approve gần đồng thời với timeout | Chỉ một transition hợp lệ thắng |
-| T10 | Approve sau EXPIRED | Bị từ chối, không cấp quyền |
-| T11 | Delegate không có authority trên tenant | Không được duyệt |
-| T12 | Delegate trùng beneficiary và vi phạm SoD | Bị chặn |
-| T13 | Multi-stage: 1 bước duyệt, 1 bước timeout | Không provision khi thiếu bước bắt buộc |
-| T14 | Overall deadline đến trước step mới | Request kết thúc theo policy, không kéo dài vô hạn |
-| T15 | HR thay đổi sang Mover khi chờ | Revalidate role và scope trước quyết định/cấp |
-| T16 | Beneficiary Leaver trước khi approve | Cancel/deny, ngăn provisioning |
-| T17 | Event Joiner cũ đến sau Leaver | Không mở lại access request đã hết căn cứ |
-| T18 | Role catalog v1 đổi permission thành v2 | Tái kiểm tra approval fingerprint |
-| T19 | High-risk role timeout | Không tự auto-approve, escalated đúng tuyến |
-| T20 | Provisioning timeout sau approval | Readback target trước retry; không nhầm approval timeout |
-| T21 | Workflow engine không đọc được HR/PIP | Không tự grant, đánh dấu BLOCKED/UNKNOWN |
-| T22 | Workload owner đã Leaver | Route tới owner hợp lệ, không tự cấp role cho bot |
+| T01 | Valid approver approves before `dueAt` | Decision saved accurately; advances to next step |
+| T02 | Approver does not respond by deadline | Timeout event/transition per policy; no grant |
+| T03 | Deadline lands on a holiday | Computed per business calendar if policy specifies |
+| T04 | Approver in a different timezone | Consistent absolute `dueAt`, accurate display |
+| T05 | Approver refreshes UI repeatedly | `dueAt` never resets |
+| T06 | System restarts after setting timer | Deadline preserved and rescanned |
+| T07 | Notification retry | No infinite sends or duplicate tasks |
+| T08 | Timeout worker runs twice | Idempotent transition/escalation |
+| T09 | Approve races concurrently with timeout | Only one valid transition wins |
+| T10 | Approve after `EXPIRED` | Rejected; no access granted |
+| T11 | Delegate lacks authority on tenant | Disallowed from approving |
+| T12 | Delegate matches beneficiary and violates SoD | Blocked |
+| T13 | Multi-stage: 1 step approved, 1 step timed out | Never provisions while mandatory step missing |
+| T14 | Overall deadline precedes next step | Request terminates per policy; no infinite extension |
+| T15 | HR shifts to Mover while waiting | Revalidate role and scope prior to decision/grant |
+| T16 | Beneficiary becomes Leaver before approval | Cancel/deny, block provisioning |
+| T17 | Stale Joiner event arrives after Leaver | Never reopens obsolete access request |
+| T18 | Role catalog v1 changes permissions in v2 | Reverify approval fingerprint |
+| T19 | High-risk role times out | Never auto-approves; escalated along valid route |
+| T20 | Provisioning times out post-approval | Read back target before retrying; never confuse with approval timeout |
+| T21 | Workflow engine cannot read HR/PIP | Never auto-grants; marks `BLOCKED`/`UNKNOWN` |
+| T22 | Workload owner became Leaver | Routes to valid owner; never auto-grants bot roles |
 
-**Test timeout nên điều khiển clock giả lập** ở unit/integration test để kiểm tra trước, đúng và sau dueAt, thay vì chờ theo thời gian thật. Integration test cần xác minh cả database transition, outbox, notification, event consumer và hành động tại target.
+**Timeout tests should drive simulated clocks** in unit/integration tests to verify before, at, and after `dueAt` instead of waiting real time. Integration tests must verify database transitions, outbox, notifications, event consumers, and target actions.
 
-Không chỉ kiểm tra **status** của workflow: phải có negative test chứng minh **API/resource server không cho người chưa có phê duyệt hợp lệ thực hiện hành động ngoài quyền**.
+Never check only workflow **`status`**: include negative tests proving **the API/resource server denies out-of-bounds actions for users lacking valid approvals**.
 
-## 36. Tình huống thực hành: Exporter timeout trước kỳ báo cáo
+## 36. Practical Scenario: Exporter Timeout Before Reporting Period
 
-**Bối cảnh:** Bộ phận Tài chính cần nhân viên Thu xuất báo cáo doanh thu của **org-a / Dự án Atlas** vào thứ Sáu. Thu đã có role Viewer hợp lệ, nhưng quyền **ReportExporter** yêu cầu resource owner phê duyệt vì liên quan dữ liệu nhạy cảm. Request được tạo và giao approver theo policy với deadline 12:00 thứ Năm.
+**Context:** Finance needs employee Thu to export revenue reports for **`org-a` / Project Atlas** on Friday. Thu already holds a valid Viewer role, while **`ReportExporter`** requires resource owner approval because it involves sensitive data. Request is created and assigned per policy with deadline 12:00 Thursday.
 
-### Diễn biến
+### Timeline
 
-1. **Thứ Ba 09:00:** Thu tạo access request Exporter, nêu lý do, tenant, resource, thời hạn từ thứ Sáu tới cuối ngày làm việc.
-2. **Thứ Ba 09:01:** Workflow xác minh employment ACTIVE, role catalog, SoD và điều kiện; task gửi đến resource owner.
-3. **Thứ Năm 08:00:** Reminder được gửi, chưa có decision.
-4. **Thứ Năm 12:00:** Step timeout; engine ghi event, chuyển đến backup resource owner đã được ủy quyền.
-5. **Thứ Năm 15:00:** Backup owner xác thực và phê duyệt đúng scope sau khi xem nhu cầu.
-6. **Thứ Năm 15:01:** Provisioning revalidate Thu còn thuộc Atlas, role/vùng dữ liệu chưa thay đổi và role chưa hết thời hạn.
-7. **Thứ Sáu:** Role Exporter được kích hoạt theo mốc đã duyệt, API chỉ cho EXPORT đúng báo cáo thuộc phạm vi được phép.
-8. **Cuối hạn:** Hệ thống phải revoke/expire quyền và xác minh không còn khả năng Export ngoài thời điểm phê duyệt.
+1. **Tuesday 09:00:** Thu submits Exporter access request stating reason, tenant, resource, and window from Friday through close of business.
+2. **Tuesday 09:01:** Workflow verifies ACTIVE employment, role catalog, SoD, and conditions; task dispatches to resource owner.
+3. **Thursday 08:00:** Reminder sent; still no decision.
+4. **Thursday 12:00:** Step times out; engine logs event and escalates to the delegated backup resource owner.
+5. **Thursday 15:00:** Backup owner authenticates and approves the exact scope after reviewing need.
+6. **Thursday 15:01:** Provisioning revalidates Thu still belongs to Atlas, role/data scope is unchanged, and role window has not expired.
+7. **Friday:** Exporter role activates at the approved time; API allows `EXPORT` solely on permitted reports.
+8. **Window end:** System revokes/expires access and verifies `EXPORT` is no longer possible past approved window.
 
-### Kịch bản phụ A: owner dự phòng cũng timeout
+### Sub-Scenario A: Backup Owner Also Times Out
 
-Nếu backup owner không phản hồi và **overall deadline** đến, request chuyển **EXPIRED_WITHOUT_GRANT**. Thu vẫn có thể dùng Viewer đã được duyệt độc lập, nhưng không thể EXPORT chỉ vì deadline nghiệp vụ đang đến gần. Nếu xuất dữ liệu thật sự khẩn cấp, cần playbook riêng có kiểm soát, không cấp quyền ngầm.
+If the backup owner does not respond and the **overall deadline** arrives, the request moves to **`EXPIRED_WITHOUT_GRANT`**. Thu can still use independently approved Viewer access, yet cannot `EXPORT` merely because the business deadline is near. If exporting is genuinely an emergency, invoke a separate controlled playbook—never grant silently.
 
-### Kịch bản phụ B: Thu chuyển dự án trong lúc chờ
+### Sub-Scenario B: Thu Transfers Projects While Pending
 
-Giả sử HR/project registry xác nhận Thu đã chuyển sang Nova trước khi backup duyệt. Approval cũ cho Atlas không còn đủ điều kiện. Workflow phải **revalidate beneficiary, resource scope và assignment**, từ chối hoặc yêu cầu request mới; không provision Exporter cho Atlas.
+Suppose HR/project registry confirms Thu transferred to Nova before the backup approves. The stale approval request for Atlas is no longer eligible. The workflow must **revalidate beneficiary, resource scope, and assignment**, denying or requiring a new request—never provisioning Atlas Exporter.
 
-### Kịch bản phụ C: approval cũ đến muộn
+### Sub-Scenario C: Stale Approval Arrives Late
 
-Approver ban đầu bấm link trong email sau khi bước của họ đã bị escalation. Hệ thống trả **CONFLICT_STALE_TASK**, lưu audit và không tạo decision thứ hai. Nếu role đã provision theo quyết định backup hợp lệ thì event muộn cũng không được thay đổi hạn hoặc scope đã duyệt.
+The original approver clicks the email link after their step was escalated. The system returns **`CONFLICT_STALE_TASK`**, audits the attempt, and records no second decision. Even if the role already provisioned via the valid backup decision, the late event must not alter the approved expiration or scope.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1:** Quá deadline có thể coi như resource owner đã đồng ý không?
+**Question 1:** Past deadline, can the resource owner be assumed to have consented?
 
-**Trả lời:** Không. Timeout không phải phê duyệt. Phải áp dụng escalation, expiry hoặc chính sách độc lập đã được phê duyệt.
+**Answer:** No. Timeout is not approval. Apply escalation, expiration, or an independently approved policy.
 
-**Câu 2:** Escalation sang manager của requester có luôn hợp lệ không?
+**Question 2:** Is escalating to the requester's manager always valid?
 
-**Trả lời:** Không. Người nhận phải có quyền phê duyệt đúng role, tenant, dữ liệu và không vi phạm SoD.
+**Answer:** No. The recipient must hold approval authority for the exact role, tenant, and data without violating SoD.
 
-**Câu 3:** Vì sao phải kiểm tra lại quan hệ công việc khi approval đến muộn?
+**Question 3:** Why recheck employment relationships when a late approval arrives?
 
-**Trả lời:** Vì beneficiary có thể đã Mover/Leaver, role hoặc tài nguyên đã đổi; điều kiện lúc tạo request không còn đúng.
+**Answer:** Because the beneficiary may have undergone Mover/Leaver, or roles/resources may have changed; request-creation conditions no longer hold.
 
-**Câu 4:** Nếu connector provisioning timeout nhưng role đã APPROVED, có nên gửi SCIM request lặp ngay không?
+**Question 4:** If a provisioning connector times out while the role is `APPROVED`, should SCIM retries fire immediately?
 
-**Trả lời:** Không nên retry mù. Phải kiểm tra target trước vì thay đổi đầu tiên có thể đã được áp dụng.
+**Answer:** Do not retry blindly. Check target state first because the initial modification may have already applied.
 
-**Câu 5:** Khi role Exporter đã có hiệu lực rồi tới accessEndAt, hệ thống có thể chờ một approval mới để thu hồi không?
+**Question 5:** When the Exporter role takes effect and reaches `accessEndAt`, should the system wait for a new approval to revoke it?
 
-**Trả lời:** Không nên. Thu hồi theo hạn/policy là nghĩa vụ độc lập; nếu có ngoại lệ gia hạn phải được phê duyệt riêng trước khi giữ quyền.
+**Answer:** No. Revoking upon expiry/policy is an independent obligation; any extension exception must be approved separately before retaining access.
 
-## 37. Checklist thiết kế Approval timeout
+## 37. Approval Timeout Design Checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Đã định nghĩa timeout của task khác overall request? | State machine, stepDueAt và overallDueAt |
-| Deadline có đúng calendar và timezone? | Business day/continuous time, holidays và dueAt |
-| Có định nghĩa nguồn kích hoạt và pause/resume? | activatedAt, pause reason, policy version |
-| Có nhắc việc trước hạn? | Reminder plan, delivery status, idempotency |
-| Có escalation target hợp lệ? | Authority scope, backup owner, mapping phê duyệt |
-| Có kiểm tra approver và SoD tại thời điểm quyết định? | AuthN, MFA/assurance, actor authorization, self-approval guard |
-| Timeout có mặc định không cấp quyền? | Không có đường grant chỉ vì task quá hạn |
-| Role rủi ro cao có tuyến riêng? | Resource/security/PAM approval và hard gate |
-| Có phân biệt auto-approval policy với silence? | Policy-based approval được phê duyệt và audit |
-| Có ngăn quyết định đến muộn? | Atomic transition, state/version, dueAt validation |
-| Có chống event trùng và worker retry? | Idempotency keys, outbox, deduplication |
-| Có giới hạn overall workflow? | Max escalation, terminal action |
-| Có revalidate trước provisioning? | Employment, role version, tenant, scope, SoD và current state |
-| Joiner có xử lý quyền baseline độc lập? | Không chờ role ngoài baseline để hoàn thành những cổng hợp lệ |
-| Mover có thu hồi quyền cũ dù quyền mới timeout? | Recompute expected access, remove stale grants |
-| Leaver có hủy pending requests? | Cancel, block late approve và retry |
-| Workload có owner/approver còn hợp lệ? | Service catalog và delegate authority |
-| Có phân biệt approval timeout với provisioning timeout? | Correct state, target readback và retry policy |
-| Có xác minh quyền thực tế ở target? | Assigned/effective access, positive và negative API tests |
-| Có log và metric đủ giải thích? | Request/task/actor/dueAt/policy/escalation/decision/enforcement |
-| Có kiểm tra độ trễ và lịch ngày nghỉ? | Boundary tests, fake clock và multi-timezone tests |
-| Có xử lý trường hợp policy/PIP lỗi an toàn? | Fail-closed, BLOCKED/INDETERMINATE thay vì Permit |
+| Are task timeouts separated from overall request deadlines? | State machine, `stepDueAt`, and `overallDueAt` |
+| Do deadlines match calendars and timezones? | Business days/continuous time, holidays, and `dueAt` |
+| Are start triggers and pause/resume rules defined? | `activatedAt`, pause reasons, policy version |
+| Are pre-due reminders sent? | Reminder plan, delivery status, idempotency |
+| Are escalation targets valid? | Authority scope, backup owners, approval mappings |
+| Are approvers and SoD checked at decision time? | AuthN, MFA/assurance, actor authorization, self-approval guard |
+| Do timeouts default to no grant? | No grant paths triggered solely by overdue tasks |
+| Do high-risk roles have dedicated paths? | Resource/security/PAM approvals and hard gates |
+| Is policy-based auto-approval distinguished from silence? | Approved policy-based approvals and audits |
+| Are late decisions blocked? | Atomic transitions, state/version, `dueAt` validation |
+| Are duplicate events and worker retries controlled? | Idempotency keys, outbox, deduplication |
+| Is the overall workflow bounded? | Max escalations, terminal actions |
+| Is pre-provisioning revalidation enforced? | Employment, role version, tenant, scope, SoD, current state |
+| Does Joiner handle baseline access independently? | Never block valid gates waiting on extra roles |
+| Does Mover revoke old access even if new access times out? | Recompute expected access, remove stale grants |
+| Does Leaver cancel pending requests? | Cancel, block late approves and retries |
+| Do workloads retain valid owners/approvers? | Service catalog and delegate authority |
+| Is approval timeout separated from provisioning timeout? | Accurate states, target readbacks, retry policies |
+| Is actual target access verified? | Assigned/effective access, positive and negative API tests |
+| Are logs and metrics sufficient to explain outcomes? | Request/task/actor/`dueAt`/policy/escalation/decision/enforcement |
+| Are latency and holiday calendars tested? | Boundary tests, fake clocks, multi-timezone tests |
+| Are policy/PIP outages handled fail-safe? | Fail-closed, `BLOCKED`/`INDETERMINATE` instead of Permit |
 
-## 38. Tổng kết
+## 38. Summary
 
-**Approval timeout** là tình huống một **bước hoặc toàn bộ quy trình xét duyệt quyền truy cập quá hạn mà chưa có quyết định hợp lệ**. Đây là vấn đề vừa về hiệu suất vận hành, vừa về kiểm soát bảo mật. Cơ chế đúng cần **deadline rõ ràng, lịch làm việc và múi giờ chính xác, nhắc việc, escalation/delegation có thẩm quyền, giới hạn tổng thời gian, state machine chặt, ngăn quyết định đến muộn và lưu audit**.
+**Approval timeout** occurs when a **step or entire access review workflow passes its deadline without a valid decision**. It is both an operational efficiency issue and a security control concern. Sound mechanisms require **explicit deadlines, accurate business calendars and timezones, reminders, authorized escalation/delegation, overall time limits, strict state machines, blocking late decisions, and auditing**.
 
-Trong vòng đời **Joiner–Mover–Leaver**, **HRIS/nguồn bảo trợ** xác định quan hệ và thời điểm hiệu lực; **IAM/IGA** quản lý request, role catalog, eligibility, SoD và approval; **IdP/SSO/MFA** xác thực approver và beneficiary; **SCIM/API provisioning** áp dụng User/Group/role sau phê duyệt; **RBAC/ABAC/PBAC và PEP** kiểm soát quyền thực sự tại tài nguyên; còn **service/workload identities** cần owner và approval riêng. **Timeout không được biến thành phê duyệt ngầm**, và quyết định từng hợp lệ vẫn phải được **tái kiểm tra trước khi cấp quyền**, đặc biệt sau Mover/Leaver. Chỉ khi **quyền được cấp đúng căn cứ, được đối soát ở target và thu hồi theo hạn**, tổ chức mới vừa bảo đảm thời gian xử lý yêu cầu vừa giảm **quyền truy cập tồn dư**.
+Within the **Joiner–Mover–Leaver** lifecycle, **HRIS/sponsorship sources** establish relationships and effective timestamps; **IAM/IGA** manages requests, role catalogs, eligibility, SoD, and approvals; **IdP/SSO/MFA** authenticates approvers and beneficiaries; **SCIM/API provisioning** applies Users/Groups/roles post-approval; **RBAC/ABAC/PBAC and PEPs** enforce actual permissions at resources; and **service/workload identities** require dedicated owners and approvals. **Timeouts must never become implicit approvals**, and previously valid decisions must still be **revalidated prior to provisioning**, particularly after Mover/Leaver. Only when **access is granted on valid grounds, reconciled at targets, and revoked on time** can an organization achieve responsive turnaround while curbing **residual access**.

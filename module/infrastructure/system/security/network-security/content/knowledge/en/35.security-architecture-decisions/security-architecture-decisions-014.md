@@ -1,117 +1,117 @@
-# Đánh giá tác động khi thêm một trust zone
+# Assessing the Impact of Adding a Trust Zone
 
-Trong kiến trúc bảo mật mạng, **trust zone** (vùng tin cậy) là tập hợp tài sản hoặc luồng kết nối được áp dụng một mức chính sách và phạm vi kiểm soát tương đối thống nhất. Khi bổ sung một trust zone mới, tổ chức không chỉ thêm VLAN, subnet hay một cặp interface vào firewall. Quyết định đó tạo ra **ranh giới tin cậy mới**, kéo theo thay đổi ở định tuyến, quy tắc truy cập, quản trị danh tính, giám sát, hiệu năng, mức sẵn sàng và quy trình ứng cứu sự cố.
+In network security architecture, a **trust zone** is a collection of assets or connection flows governed by a relatively uniform policy tier and control scope. Adding a new trust zone means far more than adding a VLAN, subnet, or pair of firewall interfaces. It creates a **new trust boundary**, triggering changes across routing, access rules, identity management, monitoring, performance, availability, and incident response workflows.
 
-Bài học thuộc chương **Quyết định kiến trúc bảo mật mạng** của module **SECURITY_NETWORK_SECURITY**. Trong phạm vi module, các lớp firewall, VPN, IDS/IPS, DNS, phân đoạn mạng, Wi-Fi và hạ tầng đám mây đều phải được xem xét khi thêm zone. Mục tiêu là biết cách **đánh giá tác động trước khi triển khai**, thay vì chỉ nhìn sơ đồ mạng sau khi chia thêm subnet.
+This lesson belongs to the **Network Security Architecture Decisions** chapter of the **SECURITY_NETWORK_SECURITY** module. Within the module's scope, firewalls, VPNs, IDS/IPS, DNS, network segmentation, Wi-Fi, and cloud infrastructure must all be evaluated when adding a zone. The goal is knowing how to **assess impact before rollout**, rather than staring at a network diagram after carving up subnets.
 
-Ví dụ xuyên suốt: doanh nghiệp muốn tách các thiết bị IoT tại nhà máy khỏi mạng nhân viên và máy chủ ứng dụng bằng một zone mới. Các thiết bị cần gửi dữ liệu đến bộ thu qua MQTT/TLS, truy vấn DNS, đồng bộ NTP và nhận bản vá, nhưng không được tự do kết nối đến mạng quản trị hoặc cơ sở dữ liệu.
+Running example: an enterprise wants to isolate factory IoT devices from employee networks and application servers inside a new zone. Devices must send telemetry to a collector over MQTT/TLS, query DNS, sync NTP, and fetch patches, yet must never connect freely to management networks or databases.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt trust zone, security boundary, VLAN, subnet, VRF, VPC/VNet, policy group và nguyên tắc Zero Trust.
-2. Xác định nhu cầu nghiệp vụ, tài sản, luồng dữ liệu, chủ sở hữu và độ tin cậy trước khi tạo zone.
-3. Thiết kế ma trận nguồn–đích–giao thức–hành động theo nguyên tắc **default deny** và quyền tối thiểu.
-4. Phân tích ảnh hưởng đến định tuyến, NAT, firewall state, VPN, DNS, IPv4/IPv6, giám sát và quản trị thiết bị.
-5. Ước lượng chi phí về độ trễ, throughput, session capacity, HA, vận hành và thay đổi quy trình ứng cứu.
-6. Lập threat model cho nguy cơ di chuyển ngang, đường vòng chính sách, lộ dữ liệu và lỗi phân đoạn.
-7. Chuẩn bị kế hoạch thay đổi theo từng giai đoạn, kiểm thử dương/âm tính và rollback.
-8. Viết Architecture Decision Record (ADR) với giả định, bằng chứng, tiêu chí chấp nhận và thời điểm đánh giá lại.
+1. Distinguish trust zones, security boundaries, VLANs, subnets, VRFs, VPCs/VNets, policy groups, and Zero Trust principles.
+2. Identify business needs, assets, data flows, owners, and trust levels before creating a zone.
+3. Design a source–destination–protocol–action matrix grounded in **default deny** and least privilege.
+4. Analyze impacts on routing, NAT, firewall state, VPN, DNS, IPv4/IPv6, monitoring, and device administration.
+5. Estimate costs across latency, throughput, session capacity, HA, operations, and incident response changes.
+6. Build a threat model for lateral movement, policy bypasses, data leakage, and segmentation errors.
+7. Prepare a phased change plan, positive/negative tests, and rollback.
+8. Write an Architecture Decision Record (ADR) with assumptions, evidence, acceptance criteria, and review triggers.
 
-## 2. Trust zone thực chất là gì?
+## 2. What Is a Trust Zone Really?
 
-### 2.1. Trust zone là ranh giới chính sách
+### 2.1. A Trust Zone Is a Policy Boundary
 
-Một trust zone thường gồm các tài sản có tính chất tương đồng về **độ nhạy cảm**, **mức phơi nhiễm**, **quyền được cấp** hoặc **chức năng nghiệp vụ**. Một số ví dụ:
+A trust zone typically groups assets sharing similar **sensitivity**, **exposure**, **granted privileges**, or **business functions**. Examples:
 
-| Zone | Tài sản thường gặp | Rủi ro tiêu biểu | Nguyên tắc quản lý |
+| Zone | Typical assets | Representative risks | Management principle |
 |---|---|---|---|
-| **Internet/Untrusted** | Nguồn truy cập từ bên ngoài | Không kiểm soát được endpoint nguồn | Kiểm soát tại biên, không tin chỉ vì kết nối thành công |
-| **DMZ** | Reverse proxy, WAF, dịch vụ công khai | Bị tấn công từ Internet, nguy cơ pivot vào nội bộ | Giới hạn đường vào và đường ra |
-| **User** | Laptop nhân viên, thiết bị văn phòng | Phishing, malware, thiết bị bị chiếm quyền | Không mặc định có quyền vào server/management |
-| **Application** | Web service, API, worker | Lỗi ứng dụng, bí mật dịch vụ | Chỉ gọi các đích phụ thuộc cụ thể |
-| **Data** | Database, secret store | Rò rỉ hoặc sửa dữ liệu | Chỉ principal/service hợp lệ qua đường kiểm soát |
-| **Management** | Bastion, controller, giao diện quản trị | Chiếm quyền hạ tầng | Nguồn, danh tính, quyền và nhật ký nghiêm ngặt |
-| **IoT/OT** | Cảm biến, controller, thiết bị nhúng | Firmware cũ, giao thức đặc thù, vòng đời dài | Phân đoạn chặt, bảo đảm yêu cầu vận hành an toàn |
-| **Partner** | Đường kết nối nhà cung cấp/đối tác | Phụ thuộc bên thứ ba, khó đánh giá endpoint | Hợp đồng truy cập, scope và thời hạn rõ |
+| **Internet/Untrusted** | External access sources | Uncontrolled source endpoints | Enforce at perimeter; never trust merely on connection |
+| **DMZ** | Reverse proxies, WAFs, public services | Internet attacks, pivot risk inward | Restrict both inbound and outbound paths |
+| **User** | Employee laptops, office gear | Phishing, malware, hijacked devices | No default rights into servers/management |
+| **Application** | Web services, APIs, workers | App bugs, service secrets | Call only specific dependent targets |
+| **Data** | Databases, secret stores | Leakage or tampering | Only valid principals/services via controlled paths |
+| **Management** | Bastions, controllers, admin UIs | Infrastructure takeover | Strict sources, identities, privileges, and logging |
+| **IoT/OT** | Sensors, controllers, embedded gear | Aging firmware, niche protocols, long lifecycles | Tight segmentation ensuring safe operations |
+| **Partner** | Vendor/partner interconnects | Third-party dependencies, hard-to-vet endpoints | Explicit access contracts, scope, and expiration |
 
-Một máy chủ có thể sở hữu nhiều interface hoặc endpoint phục vụ các mục đích khác nhau. **Không nên suy rằng chỉ vì tài sản nằm trong cùng subnet thì chúng có mức tin cậy và quyền giống nhau**. Một subnet “được tin cậy” không làm mọi tài khoản hay tiến trình trong đó tự động đáng tin.
+One host may carry multiple interfaces or endpoints serving different roles. **Never infer that assets sharing a subnet share identical trust levels and rights.** A “trusted” subnet does not automatically make every account or process inside trustworthy.
 
-### 2.2. So sánh zone với các cơ chế mạng
+### 2.2. Comparing Zones with Network Mechanisms
 
-| Khái niệm | Mục đích chính | Có tự tạo ranh giới bảo mật hoàn chỉnh? |
+| Concept | Primary purpose | Automatically creates a complete security boundary? |
 |---|---|---|
-| **VLAN** | Phân tách miền quảng bá Layer 2 | **Không.** Cần kiểm soát inter-VLAN routing, cấu hình switch và đường nối khác |
-| **Subnet IPv4/IPv6** | Phân bổ địa chỉ và phạm vi định tuyến | **Không.** Router có thể cho phép lưu lượng giữa các subnet |
-| **VRF** | Tách bảng định tuyến | Giúp cô lập tuyến; route leaking và quản trị vẫn cần kiểm soát |
-| **Firewall security zone** | Gắn interface/segment vào tập chính sách | Có thể là điểm thực thi; còn phụ thuộc rule, thứ tự, bypass và HA |
-| **VPC/VNet/cloud subnet** | Ranh giới mạng logic trên cloud | Cần security group/NSG, route, firewall và IAM phù hợp |
-| **Microsegmentation** | Kiểm soát kết nối ở mức workload/identity | Chi tiết hơn; cần nguồn danh tính chính xác và thực thi nhất quán |
-| **Zero Trust** | Xác minh tường minh từng yêu cầu theo ngữ cảnh, quyền tối thiểu | Là nguyên tắc kiến trúc, không đồng nghĩa một VLAN hoặc sản phẩm đơn lẻ |
+| **VLAN** | Separates Layer-2 broadcast domains | **No.** Requires controlling inter-VLAN routing, switch configs, and alternate links |
+| **IPv4/IPv6 Subnet** | Address allocation and routing scope | **No.** Routers can forward traffic between subnets |
+| **VRF** | Isolates routing tables | Aids route isolation; route leaking and management still need control |
+| **Firewall security zone** | Binds interfaces/segments to a policy set | Can serve as enforcement point; still depends on rules, ordering, bypasses, HA |
+| **VPC/VNet/cloud subnet** | Logical cloud network boundary | Needs matching security groups/NSGs, routes, firewalls, and IAM |
+| **Microsegmentation** | Controls connectivity at workload/identity granularity | Finer control; requires accurate identity sources and consistent enforcement |
+| **Zero Trust** | Explicitly verifies each request by context, least privilege | Architectural principle, not a single VLAN or product |
 
-**Điểm then chốt:** trust zone là **quyết định phân nhóm và ranh giới chính sách**; VLAN, VRF, firewall, security group và danh tính là những cơ chế thực hiện quyết định đó. Chúng phải được thiết kế thống nhất.
+**Key point:** a trust zone is a **grouping and policy-boundary decision**; VLANs, VRFs, firewalls, security groups, and identities are the mechanisms implementing that decision. They must be designed together.
 
-### 2.3. Vì sao cần thêm zone?
+### 2.3. Valid Reasons to Add a Zone
 
-Có những lý do hợp lý:
+Legitimate drivers include:
 
-- Một nhóm tài sản có **mức rủi ro khác biệt**: IoT khó cập nhật so với laptop được quản lý.
-- Một loại dữ liệu có **yêu cầu kiểm soát nghiêm ngặt hơn**: secret, dữ liệu cá nhân, thông tin vận hành OT.
-- Cần giảm **blast radius** khi endpoint bị xâm nhập: máy khách bị chiếm quyền không thể dễ dàng di chuyển ngang tới máy chủ quan trọng.
-- Cần cô lập **đối tác/nhà thầu** trong thời hạn và phạm vi dịch vụ cụ thể.
-- Cần **môi trường quản trị riêng** hoặc ngăn traffic workload với control plane.
-- Cần đáp ứng kiểm soát nội bộ, yêu cầu khách hàng hoặc nghĩa vụ pháp lý đã xác định.
+- An asset group carries **distinct risk**: IoT is harder to patch than managed laptops.
+- A data class demands **stricter controls**: secrets, personal data, OT operational info.
+- Shrinking **blast radius** upon endpoint compromise: a hijacked client cannot easily move laterally to vital servers.
+- Isolating **partners/contractors** to bounded timeframes and service scopes.
+- Separating a **dedicated management environment** or separating workload traffic from control planes.
+- Meeting internal controls, customer demands, or identified legal obligations.
 
-Thêm zone **không tự động giảm rủi ro** nếu các rule mới lại cho phép mọi nguồn sang mọi đích, hoặc có một đường truy cập thẳng đi vòng điểm thực thi chính sách.
+Adding a zone **never automatically reduces risk** if new rules turn around and allow any-to-any, or if a direct path skips the policy enforcement point.
 
-## 3. Thiết lập bối cảnh trước khi thiết kế
+## 3. Establish Context Before Designing
 
-Một quyết định thêm zone cần trả lời các câu hỏi về **nghiệp vụ, tài sản, liên kết và trách nhiệm**.
+A zone-addition decision must answer questions about **business, assets, links, and accountability**.
 
-### 3.1. Thông tin đầu vào tối thiểu
+### 3.1. Minimum Input Information
 
-| Câu hỏi | Bằng chứng cần thu |
+| Question | Evidence to gather |
 |---|---|
-| Vì sao phải tạo zone? | Mục tiêu giảm rủi ro, yêu cầu phân đoạn, vấn đề ở kiến trúc hiện tại |
-| Zone chứa gì? | Asset inventory, CMDB, IP/MAC, workload, OS/firmware, chủ sở hữu |
-| Ai sử dụng zone? | Người dùng, tài khoản dịch vụ, thiết bị, nhà thầu, nhóm vận hành |
-| Luồng nào cần hoạt động? | Flow log, sơ đồ ứng dụng, port/protocol, lịch backup/DR, dependencies |
-| Thông tin gì được xử lý? | Phân loại dữ liệu, nơi lưu, đường truyền, chính sách mã hóa |
-| Cơ chế quản trị ra sao? | Bastion/VPN, AAA/IdP, đường OOB, logging và vòng đời quyền |
-| Thay đổi tại đâu? | Switch, router, firewall, VPN, cloud, Wi-Fi, DNS, load balancer, host |
-| Ai quyết định và ai xác minh? | Owner nghiệp vụ, Network, Security, Platform, Change Approver |
-| Điều gì không được gián đoạn? | SLO, ứng dụng trọng yếu, thời gian bảo trì, phục hồi/rollback |
+| Why create the zone? | Risk-reduction goals, segmentation rules, gaps in current architecture |
+| What lives in the zone? | Asset inventory, CMDB, IP/MAC, workloads, OS/firmware, owners |
+| Who uses the zone? | Users, service accounts, devices, contractors, ops teams |
+| Which flows must work? | Flow logs, app diagrams, ports/protocols, backup/DR schedules, dependencies |
+| What info is processed? | Data classification, storage locations, transit paths, encryption rules |
+| How is it administered? | Bastions/VPN, AAA/IdP, OOB paths, logging, entitlement lifecycles |
+| Where do changes occur? | Switches, routers, firewalls, VPNs, cloud, Wi-Fi, DNS, load balancers, hosts |
+| Who decides and verifies? | Business owner, Network, Security, Platform, Change Approver |
+| What must not break? | SLOs, critical apps, maintenance windows, recovery/rollback |
 
-**Không dựa hoàn toàn vào lưu lượng đang thấy:** một luồng backup mỗi tháng hoặc dịch vụ khôi phục chỉ chạy khi sự cố có thể không xuất hiện trong cửa sổ flow log ngắn. Cần kết hợp tài liệu ứng dụng, owner và lịch vận hành.
+**Never rely solely on currently observed traffic:** monthly backup jobs or DR-only services may not appear in short flow-log captures. Combine app docs, owner input, and operational schedules.
 
-### 3.2. Xác định ranh giới vào/ra và mức tin cậy
+### 3.2. Define Inbound/Outbound Boundaries and Trust Levels
 
-Với mỗi zone, mô tả:
+For each zone, specify:
 
-1. **Ingress:** nguồn nào được tạo kết nối tới zone, để làm gì?
-2. **Egress:** workload trong zone được khởi tạo kết nối đi đâu?
-3. **East–west:** các endpoint *bên trong cùng zone* được tự do giao tiếp hay tiếp tục có kiểm soát?
-4. **Quản trị:** ai có quyền SSH/HTTPS/API/SNMP và phải đi qua đường nào?
-5. **Điều khiển và hạ tầng:** DNS, NTP, DHCP, PKI, cập nhật, syslog, monitoring, directory service.
-6. **Khẩn cấp:** cần đường kết nối nào khi firewall, VPN, DNS hoặc IdP chính bị lỗi?
+1. **Ingress:** which sources may initiate connections in, and why?
+2. **Egress:** where may workloads in the zone initiate outbound connections?
+3. **East–west:** can endpoints *inside the same zone* talk freely or under further controls?
+4. **Administration:** who gets SSH/HTTPS/API/SNMP access, and through which path?
+5. **Control and infra:** DNS, NTP, DHCP, PKI, updates, syslog, monitoring, directory services.
+6. **Emergency:** which paths are needed if primary firewalls, VPNs, DNS, or IdPs fail?
 
-Một zone với egress quá rộng có thể bị dùng để **exfiltration**, gọi command-and-control hoặc thăm dò nội bộ; vì vậy phải đánh giá cả chiều đi ra. Một zone được bảo vệ inbound chặt nhưng tự do đi Internet và đi ngang sang vùng khác vẫn còn nhiều rủi ro.
+A zone with overly broad egress invites **exfiltration**, command-and-control beacons, or internal scanning; outbound paths must be assessed just as rigorously. Tightly guarding inbound while leaving Internet and lateral outbound wide open leaves major risk.
 
-## 4. Mô hình kiến trúc trước và sau khi thêm zone
+## 4. Architecture Before and After Adding the Zone
 
-### 4.1. Trước thay đổi
+### 4.1. Before the Change
 
-Giả sử mạng của doanh nghiệp cho phép các cảm biến IoT dùng chung mạng user; nhiều đường inter-VLAN chưa có rule chi tiết. Một cảm biến bị xâm nhập có thể tiếp cận nhiều dịch vụ mà nó không cần để gửi dữ liệu.
+Suppose the enterprise lets IoT sensors share the employee user network; many inter-VLAN paths lack granular rules. One compromised sensor can reach numerous services it has zero business touching just to report telemetry.
 
-### 4.2. Sau thay đổi
+### 4.2. After the Change
 
-Thiết kế mới tạo **IoT Zone** với subnet riêng, gateway và firewall policy kiểm soát luồng đến dịch vụ tiếp nhận dữ liệu.
+The new design carves out an **IoT Zone** with its own subnet, gateway, and firewall policies governing flows to the telemetry collector.
 
 ```mermaid
 flowchart LR
-  U["User zone<br/>Laptop nhân viên"] --> F["Firewall / policy enforcement"]
-  I["IoT zone<br/>Cảm biến & gateway"] --> F
+  U["User zone<br/>Employee laptops"] --> F["Firewall / policy enforcement"]
+  I["IoT zone<br/>Sensors & gateways"] --> F
   M["Management zone<br/>Bastion / SOC"] --> F
   F --> D["Shared services<br/>DNS / NTP / PKI"]
   F --> A["Application zone<br/>Telemetry collector"]
@@ -121,96 +121,96 @@ flowchart LR
   E --> F
 ```
 
-**Ý nghĩa sơ đồ:** các kết nối qua firewall là đường có thể áp chính sách; sơ đồ **không** ngụ ý mọi cặp zone đều được phép. IoT chỉ kết nối đến các đích và dịch vụ tối thiểu đã xét. Một collector phía application có thể tiếp tục gửi dữ liệu đến database theo chính sách **riêng**; IoT không được truy cập database trực tiếp.
+**Diagram meaning:** links crossing the firewall show policy-enforceable paths; the diagram does **not** imply every zone pair is allowed. IoT reaches only minimal vetted targets and services. An application collector can forward data to the database under a **separate** policy; IoT has zero direct database access.
 
-Đối với VLAN/switch thực tế, cần xác định điểm định tuyến giữa các zone. Nếu hai workload cùng nằm trên một VLAN và chuyển tiếp trực tiếp ở L2, firewall giữa VLAN có thể **không** nhìn thấy traffic đó. Muốn kiểm soát giữa các endpoint cùng zone, cần microsegmentation, host firewall, private VLAN hoặc cơ chế tương đương.
+On real VLANs/switches, verify where inter-zone routing happens. If two workloads share one VLAN and switch directly at L2, inter-VLAN firewalls **cannot** see that traffic. To control endpoints inside the same zone, add microsegmentation, host firewalls, private VLANs, or equivalents.
 
-## 5. Threat model: tác động đến nguy cơ tấn công
+## 5. Threat Model: Impact on Attack Risk
 
-### 5.1. Tài sản, đối thủ và đường đi
+### 5.1. Assets, Adversaries, and Paths
 
-Với IoT Zone, có thể giả định một cảm biến bị chiếm quyền do firmware lỗi thời. Mục tiêu bảo mật không phải “cảm biến trở nên an toàn”, mà là **giới hạn khả năng của một endpoint bị xâm nhập** và tăng khả năng phát hiện.
+For the IoT Zone, assume a sensor is compromised via outdated firmware. Security's goal isn't making “the sensor invulnerable,” but **constraining what a compromised endpoint can reach** and boosting detection.
 
-| Kịch bản | Khi IoT nằm chung zone user | Sau khi có zone mới | Kiểm soát cần xác minh |
+| Scenario | When IoT shares User Zone | After new zone | Controls to verify |
 |---|---|---|---|
-| Thiết bị bị chiếm quyền quét mạng nhân viên | Có thể tiếp cận nhiều endpoint cùng segment | Đường IoT → User bị chặn | L3/L4 deny, microsegmentation nếu cần, log |
-| IoT kết nối thẳng database | Đường đi có thể tồn tại nếu rule rộng | Chỉ IoT → collector; database chỉ nhận từ application | Firewall/SG, app authentication |
-| IoT phát tán ra Internet | Outbound rộng, khó truy vết | Egress giới hạn theo proxy/update | Egress ACL, DNS policy, monitoring |
-| Tấn công qua kênh quản trị thiết bị | Quyền SSH/HTTPS có thể phân tán | Chỉ bastion/management subnet | Management ACL, MFA/AAA, audit |
-| Di chuyển ngang giữa hai cảm biến | Có thể ở cùng L2 | **Có thể vẫn xảy ra** nếu cùng IoT VLAN | Host policy, switch isolation, endpoint hardening |
-| Một rule quá rộng vào IoT Zone | Khó nhìn vì policy chung | Rule mới có thể phá mục tiêu phân đoạn | Rule review, test âm tính, owner approval |
-| Thiết bị giả mạo địa chỉ nguồn | Có thể thử lách policy dựa trên IP | ACL L3 không tự xác thực thiết bị | 802.1X/NAC, DHCP snooping, IP Source Guard khi phù hợp |
+| Hijacked device scans user net | Can probe endpoints across segment | IoT → User path blocked | L3/L4 deny, microsegmentation if needed, logs |
+| IoT connects straight to DB | Path may exist via broad rules | Only IoT → collector; DB accepts only app | Firewall/SG, app authentication |
+| IoT beacons to Internet | Broad outbound, hard to trace | Egress capped to proxy/updates | Egress ACLs, DNS policy, monitoring |
+| Attack via device admin channel | SSH/HTTPS exposed broadly | Bastion/management subnet only | Management ACLs, MFA/AAA, audit |
+| Lateral move between two sensors | Same L2 domain | **Still possible** if sharing IoT VLAN | Host policies, switch isolation, hardening |
+| Broad rule added into IoT Zone | Masked in shared policies | New rules can undo isolation | Rule reviews, negative tests, owner sign-off |
+| Device spoofs source IP | Can attempt IP-ACL bypass | L3 ACLs do not authenticate devices | 802.1X/NAC, DHCP snooping, IP Source Guard where applicable |
 
-### 5.2. Những ranh giới tin cậy bị tạo ra
+### 5.2. New Trust Boundaries Created
 
-Khi thêm zone, phải đánh giá **mỗi đường băng qua ranh giới**:
+Adding a zone requires assessing **every boundary crossing**:
 
-- **IoT → Application:** cần xác thực thiết bị/chứng chỉ hoặc token, TLS và quyền giới hạn ở ingestion.
-- **Application → IoT:** ứng dụng có thật sự cần khởi tạo kết nối vào cảm biến không? Nếu cần, qua cổng/endpoint nào và có rủi ro điều khiển không?
-- **Management → IoT:** quyền cấu hình chỉ cho thiết bị quản lý; tránh mở web admin từ mạng nhân viên.
-- **IoT → Shared Services:** resolver, NTP, PKI và hệ thống cập nhật có cần thiết không? Nếu cần, chỉ mở đến nguồn dịch vụ được duyệt.
-- **IoT → Internet:** chính sách deny mặc định; nếu có nhu cầu cập nhật firmware, dùng proxy/endpoint kiểm soát.
-- **IoT ↔ IoT:** có giao tiếp peer-to-peer nào cần thiết cho quy trình nghiệp vụ? Nếu không, xét cô lập nội zone.
+- **IoT → Application:** needs device/cert/token auth, TLS, and scoped ingestion permissions.
+- **Application → IoT:** does the app truly need to initiate connections into sensors? If so, on which ports/endpoints, and what control risks arise?
+- **Management → IoT:** restrict config rights to management hosts; never expose web admin to employee networks.
+- **IoT → Shared Services:** are resolvers, NTP, PKI, and update servers needed? Open only to approved service endpoints.
+- **IoT → Internet:** default deny; use controlled proxies/endpoints for firmware updates.
+- **IoT ↔ IoT:** is any peer-to-peer traffic needed for operations? If not, consider intra-zone isolation.
 
-### 5.3. “Zone đáng tin cậy” không thay thế xác thực
+### 5.3. “Trusted Zone” Never Replaces Authentication
 
-Nếu một cảm biến nằm trong IoT Zone, collector vẫn cần bảo vệ trước dữ liệu giả mạo và gửi vượt tốc độ. Một attacker chiếm được địa chỉ nguồn đúng subnet có thể vượt qua ACL chỉ dựa trên IP. Do đó, cần **defense in depth**: xác thực thiết bị, ủy quyền theo loại thiết bị, mã hóa, schema validation, rate limit, giám sát và quy trình thu hồi định danh.
+Even inside the IoT Zone, collectors must defend against forged payloads and rate floods. An attacker spoofing or seizing a valid subnet IP bypasses IP-only ACLs. Apply **defense in depth**: device authentication, device-type authorization, encryption, schema validation, rate limits, monitoring, and identity revocation.
 
-## 6. Thiết kế ma trận luồng dữ liệu
+## 6. Designing the Data-Flow Matrix
 
-Ma trận truy cập là căn cứ quan trọng nhất để nhận diện tác động. Mỗi mục phải có **nguồn, đích, giao thức/cổng, chiều kết nối, mục đích và owner**.
+An access matrix is the core tool for spotting impacts. Each row needs **source, destination, protocol/port, direction, purpose, and owner**.
 
-### 6.1. Ví dụ ma trận cho IoT Zone
+### 6.1. Example Matrix for the IoT Zone
 
-Các địa chỉ sau **chỉ là ví dụ lab**. Giả sử IoT Zone dùng `10.80.40.0/24`; collector nằm tại `10.20.30.12`, DNS `10.20.5.53`, NTP `10.20.5.123`, bastion `10.20.10.10`.
+Addresses below are **lab examples only**. Assume IoT Zone uses `10.80.40.0/24`; collector sits at `10.20.30.12`, DNS `10.20.5.53`, NTP `10.20.5.123`, bastion `10.20.10.10`.
 
-| Nguồn | Đích | Giao thức | Quyết định | Chủ sở hữu/lý do |
+| Source | Destination | Protocol | Decision | Owner/rationale |
 |---|---|---|---|---|
-| IoT `10.80.40.0/24` | Collector `10.20.30.12` | TCP 8883 (MQTT/TLS) | **Allow** | Telemetry service; gửi số liệu |
-| IoT `10.80.40.0/24` | DNS `10.20.5.53` | UDP/TCP 53 | **Allow** | Infra; phân giải tên |
-| IoT `10.80.40.0/24` | NTP `10.20.5.123` | UDP 123 | **Allow** | Infra; đồng bộ thời gian |
-| Bastion `10.20.10.10` | Giao diện quản trị IoT được duyệt | TCP 443/22 tùy thiết bị | **Allow có điều kiện** | Network Ops; quản trị |
-| Monitoring được phê duyệt | Thiết bị IoT được giám sát | Cổng agent/SNMPv3 thực sự cần | **Allow có điều kiện** | SOC/NOC; health/telemetry |
-| IoT `10.80.40.0/24` | Database zone | Mọi dịch vụ | **Deny** | Không có nhu cầu truy cập trực tiếp |
-| IoT `10.80.40.0/24` | User/Management zone | Mọi dịch vụ không nằm trong ngoại lệ | **Deny** | Ngăn di chuyển ngang |
-| IoT `10.80.40.0/24` | Internet bất kỳ | Mọi dịch vụ | **Deny theo thiết kế** | Chỉ dùng egress proxy có phê duyệt |
-| Nguồn khác | IoT Zone | Không thuộc rule được phép | **Deny** | Default deny |
+| IoT `10.80.40.0/24` | Collector `10.20.30.12` | TCP 8883 (MQTT/TLS) | **Allow** | Telemetry service; send metrics |
+| IoT `10.80.40.0/24` | DNS `10.20.5.53` | UDP/TCP 53 | **Allow** | Infra; name resolution |
+| IoT `10.80.40.0/24` | NTP `10.20.5.123` | UDP 123 | **Allow** | Infra; time synchronization |
+| Bastion `10.20.10.10` | Approved IoT admin UIs | TCP 443/22 per device | **Conditional allow** | Network Ops; administration |
+| Approved monitoring | Monitored IoT gear | Exact required agent/SNMPv3 ports | **Conditional allow** | SOC/NOC; health/telemetry |
+| IoT `10.80.40.0/24` | Database zone | Any service | **Deny** | No direct access need |
+| IoT `10.80.40.0/24` | User/Management zone | Any non-exempt service | **Deny** | Prevent lateral movement |
+| IoT `10.80.40.0/24` | Any Internet | Any service | **Deny by design** | Use approved egress proxy only |
+| Other sources | IoT Zone | Unlisted rules | **Deny** | Default deny |
 
-**Cần làm rõ “allow”:** kết nối trong trạng thái **đã thiết lập** có thể được firewall stateful cho phép lưu lượng trả về. Không nên mở rule inbound rộng để “cho phản hồi”, nhưng với ACL stateless, hướng trả về có thể cần rule đối ứng. Phải xác nhận cơ chế thực tế của thiết bị.
+**Clarify “allow”:** stateful firewalls generally permit return packets for **established** connections. Avoid opening broad inbound rules just for “replies,” though stateless ACLs may need explicit return rules. Confirm your exact appliance's behavior.
 
-Với DHCP: nếu IoT dùng DHCP, DHCP broadcast thường cần relay hoặc dịch vụ nội zone theo topology. Không thể suy luận rằng chỉ mở UDP 53 và 123 đã đáp ứng mọi nhu cầu hạ tầng.
+For DHCP: if IoT uses DHCP, broadcasts typically require relays or local-zone services depending on topology. Opening only UDP 53 and 123 will not cover basic IP assignment.
 
-### 6.2. Phân loại luồng cần và không cần
+### 6.2. Classify Necessary vs. Unnecessary Flows
 
-Nên ghi một trong các trạng thái cho mỗi luồng:
+Tag every row with one status:
 
-- **REQUIRED:** chứng minh được nhu cầu nghiệp vụ và owner.
-- **CONDITIONAL:** cần trong một mode, lịch hoặc sự cố cụ thể; phải xác định cách kích hoạt.
-- **PROHIBITED:** có lý do bảo mật rõ để chặn.
-- **UNKNOWN:** cần thu thập thêm log, tài liệu hoặc xác nhận owner.
+- **REQUIRED:** proven business need and named owner.
+- **CONDITIONAL:** needed only in specific modes, schedules, or incidents; define activation controls.
+- **PROHIBITED:** explicit security reason to block.
+- **UNKNOWN:** gather more logs, docs, or owner confirmation.
 
-Không chuyển **UNKNOWN thành ALLOW ALL** chỉ để triển khai nhanh. Nếu còn luồng chưa xác định, có thể dùng giai đoạn quan sát với log được kiểm soát và trì hoãn cắt chuyển cho đến khi có bằng chứng phù hợp. Đối với hệ thống an toàn vận hành, cần phối hợp với người chịu trách nhiệm OT để tránh ảnh hưởng vật lý.
+Never flip **UNKNOWN to ALLOW ALL** just to ship faster. For unresolved flows, observe in controlled logging mode and delay cutover until evidence arrives. For safety-critical systems, coordinate with OT owners to prevent physical hazards.
 
-### 6.3. Ma trận phải phản ánh traffic thực
+### 6.3. Matrix Must Reflect Real Operational Traffic
 
-Một số luồng dễ bị bỏ sót:
+Commonly overlooked flows:
 
-- Phân giải tên nội bộ, NTP/PTP, CRL/OCSP hoặc PKI cần cho TLS.
-- DHCP relay, DHCPv6, IPv6 Router Advertisement/Neighbor Discovery theo topology.
-- Syslog, metrics, SNMPv3, NetFlow/IPFIX hoặc sensor heartbeat.
-- Firmware update, artifact repository, license server, proxy.
-- Backup, khôi phục, quét cấu hình, vulnerability scanner được phép.
-- VPN concentrator, bastion, AAA/IdP, PAM và emergency console.
-- Cluster/HA replication, load balancer health check, service discovery.
-- Thông báo sự kiện hoặc message queue qua trung gian ứng dụng.
+- Internal name resolution, NTP/PTP, CRL/OCSP, or PKI needed for TLS.
+- DHCP relays, DHCPv6, IPv6 Router Advertisement/Neighbor Discovery per topology.
+- Syslog, metrics, SNMPv3, NetFlow/IPFIX, or sensor heartbeats.
+- Firmware updates, artifact repos, license servers, proxies.
+- Backups, restores, config scanners, authorized vulnerability scanners.
+- VPN concentrators, bastions, AAA/IdP, PAM, and emergency consoles.
+- Cluster/HA replication, load-balancer health checks, service discovery.
+- Event notifications or message queues via app intermediaries.
 
-Các giao thức dùng broadcast/multicast hoặc địa chỉ link-local có thể **không** đi qua router thông thường. Phải đánh giá khả năng hoạt động sau khi tách VLAN và thiết kế relay/proxy khi thực sự cần; tuyệt đối không mở multicast toàn mạng bằng rule rộng thiếu kiểm soát.
+Broadcast/multicast or link-local protocols often **do not** cross standard routers. Check how they behave after splitting VLANs and add scoped relays/proxies only where strictly required—never flood multicast network-wide with loose rules.
 
-## 7. Tác động đến định tuyến, VLAN, VRF, NAT và firewall
+## 7. Impact on Routing, VLANs, VRFs, NAT, and Firewalls
 
-### 7.1. Đường đi dữ liệu trước và sau khi thêm zone
+### 7.1. Data Paths Before and After Adding the Zone
 
-Với mỗi luồng trong ma trận, vẽ đường đi thực tế:
+For every matrix flow, map the physical/logical path:
 
 ```text
 IoT host
@@ -219,372 +219,372 @@ IoT host
   -> firewall zone interface
   -> routed network
   -> application collector
-  -> (backend policy riêng) database
+  -> (separate backend policy) database
 ```
 
-Cần xác nhận:
+Verify:
 
-1. Địa chỉ mạng và gateway mới không trùng các dải hiện có, bao gồm VPC/VNet/VPN peer.
-2. Route đến zone và route **đường về** được truyền đúng; không tạo đường vòng tránh firewall.
-3. Gateway/SVI ở đâu, interface nào thực thi policy, có trunk/VLAN tag đúng không.
-4. NAT/SNAT/DNAT có làm thay đổi IP mà firewall hoặc ứng dụng quan sát không.
-5. Có đường phụ như VPN, peering, SD-WAN, OOB, IPv6 hoặc public endpoint không đi qua điểm chặn dự kiến.
-6. Khi có HA hoặc ECMP, đường chiều đi và về có giữ được trạng thái theo hành vi của firewall không.
+1. New network ranges and gateways do not overlap existing ranges, including VPCs/VNets/VPN peers.
+2. Forward and **return** routes propagate cleanly without bypassing the firewall.
+3. Where the gateway/SVI sits, which interface enforces policy, and whether trunks/VLAN tags match.
+4. Whether NAT/SNAT/DNAT alters IPs seen by firewalls or applications.
+5. Whether side paths—VPNs, peering, SD-WAN, OOB, IPv6, or public endpoints—dodge the planned choke point.
+6. With HA or ECMP, whether forward and return paths preserve state per firewall semantics.
 
-**Asymmetric routing:** firewall stateful có thể từ chối gói chiều về nếu không quan sát phiên chiều đi, tùy thiết kế đồng bộ state và chính sách. Tách zone có thể khiến đường đi bị kéo qua hai firewall khác nhau. Kiểm tra traceroute, route table, session table và log policy ở cả chiều.
+**Asymmetric routing:** stateful firewalls drop return packets if they missed the outbound SYN, depending on state sync and policy. Splitting zones can inadvertently stretch flows across two different firewalls. Check traceroutes, route tables, session tables, and policy logs in both directions.
 
-### 7.2. Policy evaluation và rule ordering
+### 7.2. Policy Evaluation and Rule Ordering
 
-Một cấu hình mới cần được đánh giá cùng toàn bộ **rule đang có hiệu lực**. Ví dụ, policy cũ `Internal → any: allow` có thể bao phủ cả subnet IoT mới nếu IoT được thêm vào object “Internal”. Khi đó rule deny cụ thể có thể không đạt mục tiêu do thứ tự hoặc cách engine xét match.
+Evaluate new configs alongside **all active rules**. For instance, an old `Internal → any: allow` rule might swallow the new IoT subnet if IoT gets grouped under “Internal,” neutralizing a narrow deny rule via ordering or matching semantics.
 
-Phải kiểm tra:
+Check:
 
-- Có rule wildcard/CIDR rộng đã bao trùm zone mới không?
-- Security group, network ACL và firewall trung tâm được kết hợp theo điều kiện nào?
-- Rule có tính **stateful** hay **stateless**, ưu tiên theo thứ tự hay đánh giá khác?
-- NAT được xử lý trước hay sau policy lookup, và log hiển thị IP nào?
-- IPv6 có chính sách tương ứng với IPv4?
-- Có management-plane/local-in policy riêng để bảo vệ chính thiết bị không?
+- Do existing wildcard/broad CIDR rules already encompass the new zone?
+- How do security groups, network ACLs, and central firewalls combine?
+- Are rules **stateful** or **stateless**, ordered first-match or evaluated differently?
+- Does NAT run pre- or post-policy lookup, and which IP appears in logs?
+- Does IPv6 carry matching policies alongside IPv4?
+- Are dedicated management-plane/local-in policies protecting the appliances themselves?
 
-**Không coi deny ở một điểm là đủ** nếu lưu lượng có thể đi theo một đường khác. Kết quả mong muốn là đường đi hợp lệ tới collector được phép và mọi đường khác không nằm trong ma trận bị kiểm soát.
+**Blocking at one point is not enough** if traffic can route around. The goal is ensuring valid paths reach the collector while every unlisted path is controlled.
 
-### 7.3. MTU, fragmentation và lưu lượng đặc thù
+### 7.3. MTU, Fragmentation, and Niche Traffic
 
-Zone mới có thể tạo thêm tunnel (IPsec, VXLAN, GRE), thay đổi MTU hiệu dụng hoặc đưa traffic qua inspection proxy. Một số ứng dụng hoạt động với gói nhỏ nhưng thất bại với payload lớn do PMTUD bị chặn hoặc MSS không phù hợp. Khi kiểm thử, cần có gói và payload đại diện, đo retransmission, drop, MTU, TCP reset và độ trễ. Không chặn bừa các thông điệp ICMP/ICMPv6 cần thiết cho chẩn đoán và hoạt động mạng.
+New zones can introduce tunnels (IPsec, VXLAN, GRE), shrink effective MTU, or steer flows through inspection proxies. Apps passing tiny packets may hang on larger payloads when PMTUD is blocked or MSS is wrong. Test with representative packets and payloads, watching retransmissions, drops, MTU, TCP resets, and latency. Never blindly block ICMP/ICMPv6 types needed for diagnostics and network operation.
 
-## 8. Tác động đến tính sẵn sàng, phụ thuộc và khôi phục
+## 8. Impact on Availability, Dependencies, and Recovery
 
-Zone mới có thể tạo **điểm lỗi chung**: nếu mọi luồng hợp lệ phải qua một firewall, proxy hay DNS resolver mới, lỗi của thành phần đó sẽ ảnh hưởng toàn bộ zone.
+A new zone can introduce **shared failure points**: if every valid flow crosses a new firewall, proxy, or DNS resolver, an outage there halts the entire zone.
 
-| Thành phần | Câu hỏi kiến trúc | Kịch bản thử |
+| Component | Architectural question | Test scenario |
 |---|---|---|
-| **Firewall/segmentation gateway** | Có HA, đồng bộ state và capacity failover? | Chuyển node, kiểm tra phiên mới/đang hoạt động |
-| **DNS/Service discovery** | Resolver nào phục vụ zone, có dự phòng? | DNS primary lỗi, xác minh resolver dự phòng |
-| **NTP/PTP** | Thiết bị có duy trì thời gian chính xác? | Kiểm tra đồng bộ và tác động đến TLS/log |
-| **PKI/identity** | Cert validation, token issuance có reachable? | Kiểm tra chứng chỉ và thu hồi quyền |
-| **Collector/backend** | Có queue/buffer và cơ chế retry hợp lý? | Collector lỗi, kiểm tra buffering, mất bản ghi |
-| **Management/OOB** | Có còn cấu hình được thiết bị khi firewall chính lỗi? | Truy cập break-glass qua đường độc lập |
-| **Monitoring/logging** | Alert và log có được chuyển qua ranh giới mới? | Gây một sự kiện lab, kiểm tra log và thông báo |
-| **Update/backup** | Firmware, backup và cấu hình định kỳ có chạy? | Thử job hợp lệ và khôi phục trong lab |
+| **Firewall/segmentation gateway** | Does it have HA, state sync, and failover capacity? | Fail over node; test new and active sessions |
+| **DNS/Service discovery** | Which resolvers serve the zone; are they redundant? | Kill primary DNS; verify backup resolver |
+| **NTP/PTP** | Do devices keep accurate time? | Check sync and impact on TLS/logs |
+| **PKI/identity** | Are cert validation and token issuance reachable? | Verify certificates and revocation |
+| **Collector/backend** | Are queues/buffers and retries sized right? | Break collector; test buffering and record loss |
+| **Management/OOB** | Can admins fix devices if primary firewall breaks? | Break-glass access via independent path |
+| **Monitoring/logging** | Do alerts and logs cross the new boundary? | Trigger lab event; verify logs and alerts |
+| **Updates/backups** | Do firmware, backups, and periodic config jobs run? | Test valid jobs and lab restores |
 
-### 8.1. Fail-open, fail-closed và trạng thái suy giảm
+### 8.1. Fail-Open, Fail-Closed, and Degraded Modes
 
-Với ranh giới bảo mật, **fail-closed** thường giúp duy trì quyết định chặn khi không thể kiểm chứng quyền, nhưng có thể tạo gián đoạn. **Fail-open** có thể giữ dịch vụ trong một số thiết kế nhưng làm mất hiệu quả cô lập. Sự lựa chọn phụ thuộc tài sản, mối đe dọa, yêu cầu an toàn vận hành và quyền phê duyệt.
+At security boundaries, **fail-closed** preserves denies when checks fail yet can disrupt service. **Fail-open** preserves traffic in certain setups yet breaks isolation. Choice depends on assets, threats, operational safety, and approvals.
 
-Ví dụ: nếu gateway IoT mất khả năng xác minh policy, cho phép `IoT → database:any` như một fallback là thay đổi rủi ro rất lớn. Phương án tốt hơn thường là **dịch vụ thu nhận dự phòng có giới hạn**, buffer cục bộ và quy trình khôi phục được kiểm soát. Không thiết kế ngoại lệ vô thời hạn với nhãn “khẩn cấp” rồi để nó trở thành đường đi bình thường.
+Example: if an IoT gateway loses policy checks, falling back to `IoT → database:any` is dangerously risky. Better designs use **scoped backup collectors**, local buffering, and controlled recovery—never turning indefinite “emergency” bypasses into normal paths.
 
-### 8.2. Xác định SLO và failure domain
+### 8.2. Defining SLOs and Failure Domains
 
-Các tiêu chí có thể gồm:
+Metrics may include:
 
-- **Availability:** xác suất collector nhận được dữ liệu hợp lệ.
-- **Latency:** p95/p99 của đường telemetry IoT → collector.
-- **Data loss:** số bản ghi bị mất hoặc trễ quá hạn cho phép.
-- **Recovery time:** thời gian khôi phục khi gateway hoặc firewall failover.
-- **Detection latency:** thời gian từ vi phạm policy đến alert.
-- **Administrative access:** khả năng truy cập khẩn cấp hợp lệ, có ghi log.
+- **Availability:** probability the collector receives valid telemetry.
+- **Latency:** p95/p99 of valid IoT → collector paths.
+- **Data loss:** records dropped or delayed past thresholds.
+- **Recovery time:** time to recover upon gateway or firewall failover.
+- **Detection latency:** time from policy violation to alert.
+- **Administrative access:** valid, logged emergency access capability.
 
-Một zone mới có thể cải thiện **blast radius bảo mật** nhưng đồng thời thêm **failure domain vận hành**. Quyết định tốt cần đo cả hai.
+A new zone shrinks **security blast radius** while potentially adding an **operational failure domain**. Sound decisions measure both.
 
-## 9. Tác động hiệu năng và dung lượng
+## 9. Performance and Capacity Impacts
 
-### 9.1. Độ trễ mới phát sinh từ đâu?
+### 9.1. Where Does New Latency Come From?
 
-Tách zone có thể đưa traffic qua router/firewall/IPS, inspection proxy hoặc VPN tunnel vốn không nằm trên đường cũ. Chi phí có thể gồm:
+Zone isolation may push traffic through routers/firewalls/IPS, inspection proxies, or VPN tunnels previously off-path. Overheads include:
 
-- RTT tăng do đường vòng qua trung tâm kiểm soát.
-- Độ trễ xử lý rule, stateful connection, TLS termination hoặc DPI khi được bật.
-- Queue trên thiết bị lúc peak hoặc khi chỉ còn một node HA.
-- Chi phí DNS, proxy hoặc kiểm tra danh tính nếu phải gọi đồng bộ.
-- MTU/PMTUD và tái truyền khi topology thay đổi.
+- Added RTT from routing through centralized control points.
+- Rule lookup, stateful tracking, TLS termination, or DPI overhead when enabled.
+- Queueing on appliances during peaks or single-node HA degradation.
+- Synchronous DNS, proxy, or identity lookup delays.
+- MTU/PMTUD issues and retransmissions post-topology change.
 
-**Không được cộng p95 của từng hop và gọi đó là p95 end-to-end.** Percentile không cộng đơn giản; phải đo trên cùng tập request/transaction hoặc dùng tracing cho đường đi thực.
+**Never sum per-hop p95s to claim end-to-end p95.** Percentiles do not add linearly; measure end-to-end distributions across the same request set or trace live paths.
 
-### 9.2. Ví dụ ngân sách độ trễ
+### 9.2. Latency Budget Example
 
-Giả sử ứng dụng có **SLO p95 của luồng telemetry hợp lệ ≤ 250 ms** trong điều kiện tải xác định. Đội kiến trúc đặt ngân sách tham chiếu cho một request tiêu biểu:
+Suppose an app targets **telemetry flow p95 ≤ 250 ms** under defined load. Architecture sketches an illustrative budget for a typical request:
 
-| Thành phần | Ngân sách minh họa |
+| Component | Illustrative budget |
 |---|---:|
-| Mạng IoT nội bộ và uplink | 45 ms |
-| Định tuyến/segmentation gateway | 20 ms |
-| Kiểm tra tại firewall/IPS | 25 ms |
-| Collector xử lý và ghi nhận | 100 ms |
-| Dự phòng biến động/queue | 60 ms |
-| **Tổng ngân sách kỹ thuật** | **250 ms** |
+| Local IoT network and uplink | 45 ms |
+| Routing/segmentation gateway | 20 ms |
+| Firewall/IPS inspection | 25 ms |
+| Collector processing and writes | 100 ms |
+| Variance/queueing reserve | 60 ms |
+| **Total engineering budget** | **250 ms** |
 
-Đây là **ước tính thiết kế**, không phải phép chứng minh SLO p95. Để chứng minh, cần đo phân phối end-to-end khi ứng dụng thực sự chạy trên zone mới, so sánh cùng payload, loại thiết bị, thời gian tải và tỷ lệ lỗi.
+This is a **design estimate**, not proof of the p95 SLO. Proof requires measuring live end-to-end distributions inside the new zone with matching payloads, devices, load windows, and error rates.
 
-Nếu phải thêm thiết bị inline, đo cả khi **inspection rules được bật đúng như production** và khi tải gần cao điểm dự kiến. Thông số throughput “không bật IPS” có thể không đại diện hiệu năng khi kiểm tra TLS, chữ ký hoặc log chi tiết.
+When adding inline appliances, test with **production-equivalent inspection rules active** near projected peak load. “IPS-off” datasheets never represent TLS decryption, signature matching, or heavy logging performance.
 
-### 9.3. Capacity phải bao phủ nhiều chỉ số
+### 9.3. Capacity Must Span Multiple Metrics
 
-Không chỉ xem Gbps. Một gateway có thể đủ bandwidth nhưng thiếu khả năng xử lý **CPS, PPS, TLS handshake/s, session table hoặc CPU control plane**.
+Look past Gbps. Gateways often exhaust **CPS, PPS, TLS handshakes/s, session tables, or control-plane CPU** before raw bandwidth.
 
-| Chỉ số | Vì sao cần đo |
+| Metric | Why measure |
 |---|---|
-| Gbps/bps | Tránh quá tải đường và thiết bị |
-| PPS | Các gói nhỏ có thể tạo áp lực xử lý lớn |
-| CPS/new sessions | Hệ thống có nhiều thiết bị khởi tạo phiên cùng lúc |
-| Concurrent sessions/conntrack | Phân đoạn mới có thể gom state từ nhiều luồng |
-| CPU/RAM dataplane & management | Cảnh báo thiếu headroom khi peak/failover |
-| Drop/retransmission/timeouts | Phát hiện nghẽn không thể hiện ở RTT trung bình |
-| p95/p99 latency và jitter | Đánh giá trải nghiệm và ứng dụng nhạy thời gian |
+| Gbps/bps | Avoid link and appliance saturation |
+| PPS | Small packets create heavy per-packet overhead |
+| CPS/new sessions | Many devices reconnecting simultaneously |
+| Concurrent sessions/conntrack | New segmentation aggregates states across flows |
+| Dataplane & management CPU/RAM | Warn of thin headroom at peak/failover |
+| Drops/retransmissions/timeouts | Catch congestion masked by average RTT |
+| p95/p99 latency and jitter | Protect user experience and time-sensitive apps |
 
-Cần bảo lưu dự trữ dung lượng cho burst, cập nhật hàng loạt, thiết bị reconnect sau mất điện và kịch bản một node HA phải gánh toàn bộ tải.
+Reserve headroom for bursts, fleet updates, mass power-recovery reconnects, and single-node HA failover.
 
-## 10. Tác động đến DNS, VPN, Wi-Fi, IoT và quản trị
+## 10. Impact on DNS, VPN, Wi-Fi, IoT, and Administration
 
-### 10.1. DNS và hạ tầng nền
+### 10.1. DNS and Foundational Infrastructure
 
-Khi chuyển một thiết bị sang subnet mới:
+Moving devices into a new subnet affects:
 
-- DHCP scope/relay có thể thay đổi; cần kiểm tra cấp phát đúng IP/gateway/DNS.
-- Resolver nội bộ phải có đường từ zone, nhưng chỉ mở đúng DNS service cần thiết.
-- DNS policy, split-horizon, DNSSEC validation, service discovery hoặc forwarder có thể xử lý khác theo subnet nguồn.
-- Đồng bộ NTP và chứng chỉ TLS có thể lỗi nếu thời gian thiết bị sai.
-- Các endpoint firmware/license có thể cần egress proxy và chính sách TLS rõ ràng.
+- DHCP scopes/relays: verify proper IP/gateway/DNS assignment.
+- Internal resolvers must be reachable from the zone, opened strictly to needed DNS services.
+- DNS policies, split-horizon, DNSSEC validation, service discovery, or forwarders may behave differently per source subnet.
+- NTP sync and TLS certificates can fail if device clocks drift.
+- Firmware/license endpoints may require explicit egress proxies and TLS policies.
 
-Cần kiểm tra **khả năng phân giải tên và truy cập địa chỉ đích thực**, thay vì chỉ ping. Một kết nối bằng IP có thể thành công trong khi ứng dụng dùng DNS không hoạt động.
+Test **actual name resolution and target reachability**, not just pings. IP-based tests can pass while DNS-dependent apps break.
 
-### 10.2. VPN và kết nối từ xa
+### 10.2. VPN and Remote Access
 
-Zone mới có thể nằm sau VPN site-to-site hoặc được truy cập bởi kỹ sư qua VPN/ZTNA quản trị. Cần kiểm tra các selector/routes/policy của IPsec hoặc SD-WAN có bao phủ subnet mới không; tránh cho phép toàn bộ pool VPN nhân viên vào zone mới chỉ để kỹ sư kiểm thử. Mọi quyền mới cần owner và nguyên tắc tối thiểu.
+The new zone may sit behind site-to-site VPNs or require engineer access via admin VPN/ZTNA. Check IPsec/SD-WAN selectors/routes/policies cover the new subnet; avoid exposing the zone to the entire employee VPN pool just for one engineer's test. Every new grant needs an owner and least privilege.
 
-### 10.3. Wi-Fi, switch và endpoint
+### 10.3. Wi-Fi, Switching, and Endpoints
 
-Nếu IoT nằm trên SSID/VLAN riêng, kiểm tra:
+If IoT sits on a dedicated SSID/VLAN, check:
 
-- Mapping SSID → VLAN, dynamic VLAN và quyền của switch access port.
-- NAC/802.1X/MAB, phương án nhận diện thiết bị nếu không có 802.1X.
-- Broadcast/multicast, discovery protocol và yêu cầu AP/controller thực tế.
-- ACL giữa client cùng SSID/VLAN khi muốn chặn east–west.
-- Khả năng quản trị AP/controller từ management zone.
-- Độ ổn định roaming hoặc reconnect trong bài kiểm thử có kiểm soát.
+- SSID → VLAN mapping, dynamic VLANs, and switch access-port rights.
+- NAC/802.1X/MAB and profiling options where 802.1X is absent.
+- Broadcast/multicast, discovery protocols, and AP/controller needs.
+- Intra-SSID/VLAN client ACLs if east–west must be blocked.
+- AP/controller administration from the management zone.
+- Roaming and reconnect stability in controlled tests.
 
-**Một SSID riêng không đồng nghĩa mọi IoT đều bị cô lập.** Nếu cùng VLAN với nhau và không có client isolation, nhiều thiết bị vẫn có thể trao đổi trực tiếp.
+**A separate SSID does not automatically isolate every IoT device.** Sharing a VLAN without client isolation still lets peers talk directly.
 
-### 10.4. Quản trị và cập nhật phần mềm
+### 10.4. Administration and Software Updates
 
-Cần chỉ rõ host nào được cấu hình thiết bị trong zone và qua đường nào. Ví dụ bastion có MFA → management API của IoT controller, chứ không mở SSH/HTTPS từ toàn bộ mạng nhân viên. Nếu thiết bị chỉ hỗ trợ giao thức quản trị cũ, cần có biện pháp bù đắp (giới hạn nguồn, gateway chuyên dụng, lịch thay thế) và risk acceptance.
+Specify which hosts can configure devices in the zone and via which path—e.g., MFA-backed bastion → IoT controller management API, never open SSH/HTTPS from the entire user LAN. If devices only speak legacy admin protocols, add compensating controls (source caps, dedicated gateways, replacement timelines) with formal risk acceptance.
 
-## 11. Tác động trong môi trường cloud, hybrid và container
+## 11. Impact in Cloud, Hybrid, and Container Environments
 
-### 11.1. Cloud VPC/VNet không tự tạo deny hoàn chỉnh
+### 11.1. Cloud VPCs/VNets Do Not Enforce Full Deny Automatically
 
-Khi thêm subnet cho workload cloud, cần xem đồng thời:
+Adding a cloud workload subnet requires checking simultaneously:
 
-- **Route table:** local route, peering, transit gateway, VPN/direct connect, internet/NAT gateway.
-- **Security group/NSG:** điều kiện nguồn–đích–port theo workload/network interface.
-- **Network ACL hoặc network firewall:** cách kiểm soát stateless/stateful và rule precedence.
-- **Identity/IAM:** dịch vụ nào có thể gọi API cloud để sửa cấu hình và đọc secret.
-- **Private endpoint/service endpoint:** đường đi trực tiếp đến managed services.
-- **Log:** flow logs, cloud audit, WAF/network firewall events và quyền truy cập log.
-- **IPv6:** internet egress, inbound rules, route và chính sách khác IPv4.
+- **Route tables:** local routes, peering, transit gateways, VPN/direct connect, Internet/NAT gateways.
+- **Security groups/NSGs:** workload/NIC source–destination–port rules.
+- **Network ACLs or network firewalls:** stateless/stateful semantics and rule precedence.
+- **Identity/IAM:** which services can call cloud APIs to alter network configs or read secrets.
+- **Private/service endpoints:** direct links to managed services.
+- **Logs:** flow logs, cloud audits, WAF/network firewall events, and log access rights.
+- **IPv6:** outbound Internet, inbound rules, routes, and policies distinct from IPv4.
 
-Một security group mồ côi, rule `0.0.0.0/0` hay public IP còn tồn tại có thể tạo đường vòng. Việc gắn một workload vào subnet mới mà vẫn giữ quyền IAM và network route rộng chưa chắc giảm đáng kể blast radius.
+An orphaned security group, `0.0.0.0/0` rule, or lingering public IP creates instant bypasses. Moving a workload to a new subnet while leaving broad IAM and open routes rarely shrinks blast radius meaningfully.
 
-### 11.2. Kubernetes và microsegmentation
+### 11.2. Kubernetes and Microsegmentation
 
-Trong Kubernetes, namespace **không mặc nhiên là ranh giới cô lập mạng**. NetworkPolicy chỉ có tác dụng khi CNI hỗ trợ và triển khai đúng; mặc định có thể cho phép pod liên lạc rộng. Nếu tạo một “zone” cho nhóm workload:
+In Kubernetes, namespaces **are not automatic network isolation boundaries**. NetworkPolicy only works when the CNI supports and enforces it; defaults often permit broad pod-to-pod access. To carve out a workload “zone”:
 
-1. Định nghĩa nhãn workload và danh sách ingress/egress cần thiết.
-2. Áp NetworkPolicy default deny phù hợp cho cả hai chiều, sau đó mở các luồng thật sự cần.
-3. Giữ DNS và dependencies nền đủ hoạt động.
-4. Đánh giá tác động đến ingress gateway, service mesh, node-local DNS, metrics và health check.
-5. Kiểm tra NetworkPolicy có bao phủ traffic mong muốn giữa pod–pod, pod–host, egress ra ngoài và các ngoại lệ theo khả năng CNI.
+1. Define workload labels and required ingress/egress lists.
+2. Apply default-deny NetworkPolicies in both directions, then allow strictly necessary flows.
+3. Keep DNS and core infra dependencies working.
+4. Assess impacts on ingress gateways, service meshes, node-local DNS, metrics, and health checks.
+5. Verify NetworkPolicy coverage across pod–pod, pod–host, external egress, and CNI-specific exceptions.
 
-Tương tự cloud network, chính sách mạng phải đi cùng service identity, RBAC, secrets và log; việc tách namespace đơn thuần không ngăn truy cập trái quyền vào một API nếu ứng dụng thiếu authorization.
+Just like cloud networking, network policies must pair with service identities, RBAC, secrets, and logs; separating namespaces alone never prevents unauthorized API calls if apps lack authorization.
 
-### 11.3. Hybrid: ranh giới logic phải đi cùng đường đi vật lý
+### 11.3. Hybrid: Logical Boundaries Must Match Physical Paths
 
-Khi zone nằm một phần on-prem và một phần cloud, cần tính đầy đủ đường đi qua IPSec/SD-WAN, firewall doanh nghiệp, cloud network firewall, transit/peering và proxy. Việc áp nhiều lớp chặn khác nhau có thể gây **asymmetric routing**, hairpin hoặc khó đọc log. Nên có một sơ đồ đường đi được kiểm chứng bằng route tables/flow logs và một ma trận policy dùng chung làm nguồn sự thật.
+When a zone spans on-prem and cloud, trace paths across IPsec/SD-WAN, enterprise firewalls, cloud network firewalls, transit/peering, and proxies. Layering mismatched blocks can trigger **asymmetric routing**, hairpins, or unreadable logs. Maintain one route-table/flow-log-verified path diagram and one shared policy matrix as truth.
 
-## 12. Giám sát và khả năng điều tra sau khi thêm zone
+## 12. Monitoring and Investigation After Adding the Zone
 
-Trust zone mới phải là một **đơn vị quan sát có ý nghĩa**. SOC/NOC cần biết có bao nhiêu luồng bị chặn, từ nguồn nào, tại ranh giới nào và vì sao.
+A new trust zone should be a **meaningful observability unit**. SOC/NOC must see how many flows block, from which sources, at which boundary, and why.
 
-### 12.1. Nguồn log và chỉ số cần có
+### 12.1. Required Log Sources and Metrics
 
-| Nguồn | Dữ liệu quan trọng | Mục đích |
+| Source | Critical data | Purpose |
 |---|---|---|
-| Firewall/ACL | Rule ID, zone vào/ra, IP nguồn/đích, protocol, action, bytes, session | Xác minh segmentation và điều tra blocked flows |
-| IDS/IPS | Cảnh báo, signature/rule, nguồn/đích, mức độ tin cậy | Phát hiện traffic bất thường từ zone mới |
-| DNS resolver | Query, response, source subnet, policy hit | Phát hiện domain bất thường/khó phân giải |
-| VPN/ZTNA/bastion | Danh tính, nhóm, IP sau tunnel/NAT, phiên, hành động | Liên kết nguồn kỹ thuật với người vận hành |
-| EDR/IoT management | Tình trạng thiết bị, firmware, kết nối, thay đổi cấu hình | Đánh giá thiết bị bị chiếm quyền hoặc mất quản lý |
-| Cloud flow/audit | Luồng, security group, IAM/API changes | Chẩn đoán đường vòng và thay đổi không mong muốn |
-| Metrics hệ thống | p95/p99 latency, drops, CPU, conntrack, DNS errors | Theo dõi rủi ro gián đoạn do phân đoạn |
+| Firewall/ACL | Rule ID, ingress/egress zone, src/dst IP, protocol, action, bytes, session | Verify segmentation and investigate blocks |
+| IDS/IPS | Alerts, signature/rule, src/dst, confidence | Spot abnormal traffic from the new zone |
+| DNS resolver | Query, response, source subnet, policy hit | Catch suspicious domains or lookup errors |
+| VPN/ZTNA/bastion | Identity, group, post-tunnel/NAT IP, session, action | Tie technical sources to human operators |
+| EDR/IoT management | Device posture, firmware, connections, config edits | Spot compromised or unmanaged gear |
+| Cloud flow/audit | Flows, security groups, IAM/API changes | Diagnose bypasses and unintended edits |
+| System metrics | p95/p99 latency, drops, CPU, conntrack, DNS errors | Watch segmentation-induced disruption risk |
 
-Log nên dùng **UTC** hoặc có khả năng chuyển về UTC, giữ timestamp nguồn và ngữ nghĩa thời gian (event time hay ingestion time). Khi có NAT, ghi địa chỉ ở điểm áp rule và mapping phù hợp để tái dựng đường đi.
+Logs should record **UTC** (or convert cleanly), preserving source timestamps and event-vs-ingest semantics. With NAT, record addresses at enforcement points plus mappings to reconstruct paths.
 
-### 12.2. Những cảnh báo có giá trị
+### 12.2. High-Value Alerts
 
-- Một thiết bị IoT thử mở kết nối mới tới Data/Management zone.
-- Tỷ lệ deny từ IoT tăng đột ngột sau thay đổi firmware.
-- IP không có trong CMDB xuất hiện trong subnet IoT hoặc port switch không phù hợp.
-- Có rule allow mới từ zone IoT tới `any`, hoặc bật truy cập internet trực tiếp.
-- DNS query tới resolver ngoài chính sách, tăng bất thường lưu lượng egress.
-- IoT mất khả năng đồng bộ thời gian, ghi log hoặc kiểm tra cập nhật.
-- Firewall session table gần hết, CPU cao hoặc failover làm tăng latency.
+- An IoT device attempts new connections toward Data/Management zones.
+- IoT deny rates spike suddenly after a firmware update.
+- An IP absent from CMDB appears in the IoT subnet or on a mismatched switch port.
+- A new allow rule opens from IoT to `any`, or direct Internet access turns on.
+- DNS queries hit unapproved resolvers, or egress volume spikes abnormally.
+- IoT loses time sync, logging, or update checks.
+- Firewall session tables near exhaustion, CPU climbs, or failover spikes latency.
 
-Cần tránh biến việc ghi mọi gói bị deny thành flood log. Có thể dùng counters, sampling/rate limit và cảnh báo theo ngưỡng nhưng vẫn phải giữ log thay đổi cấu hình và hoạt động quản trị quan trọng.
+Avoid flooding SIEMs with every single dropped packet. Use counters, rate-limited sampling, and threshold alerts while keeping full logs of config changes and privileged admin activity.
 
-## 13. Đánh giá chi phí, lợi ích và rủi ro còn lại
+## 13. Assessing Costs, Benefits, and Residual Risks
 
-### 13.1. Những gì được và mất
+### 13.1. Gains and Costs
 
-| Chiều đánh giá | Lợi ích có thể đạt | Chi phí/hệ quả cần quản lý |
+| Dimension | Potential benefit | Cost/consequence to manage |
 |---|---|---|
-| **Bảo mật** | Giảm đường di chuyển ngang, bảo vệ dữ liệu, tăng khả năng chặn egress | Rule sai hoặc bypass có thể làm hiệu quả bằng 0 |
-| **Hiệu năng** | Ít broadcast hơn, kiểm soát luồng bất thường sớm | Thêm hop, inspection, queue, NAT hoặc VPN |
-| **Availability** | Sự cố mạng/tấn công có thể bị khoanh vùng | Firewall/gateway/shared services trở thành phụ thuộc mới |
-| **Vận hành** | Rõ owner, traffic matrix và ranh giới giám sát | Tăng số rule, chính sách, cấu hình và công việc troubleshooting |
-| **Chi phí** | Giảm thiệt hại kỳ vọng do lateral movement | License, thiết bị, cloud egress, HA, logging, nhân sự |
-| **Audit/Compliance** | Dễ chứng minh dữ liệu nằm trong phạm vi kiểm soát | Phải duy trì bằng chứng cấu hình và kiểm thử |
-| **Thay đổi ứng dụng** | Làm rõ phụ thuộc, chuẩn hóa kết nối | Có thể cần sửa discovery, proxy, certificate, endpoint |
+| **Security** | Cuts lateral movement, guards data, tightens egress | Bad rules or bypasses zero out gains |
+| **Performance** | Less broadcast noise, drops bad flows early | Extra hops, inspection, queues, NAT, or VPNs |
+| **Availability** | Faults/attacks stay localized | Firewalls/gateways/shared services become new dependencies |
+| **Operations** | Clear owners, traffic matrix, monitoring boundaries | More rules, policies, configs, and troubleshooting |
+| **Cost** | Lower expected lateral-movement loss | Licenses, hardware, cloud egress, HA, logging, staff |
+| **Audit/Compliance** | Easier to prove data stays inside controlled scope | Ongoing config and test evidence upkeep |
+| **App changes** | Clarifies dependencies, standardizes links | May require updating discovery, proxies, certs, endpoints |
 
-**Không được coi số lượng zone càng nhiều càng tốt.** Mỗi zone bổ sung tạo thêm policy edges và công việc vận hành. Quá nhiều zone với danh sách ngoại lệ chằng chịt sẽ khó hiểu, khó test và tăng khả năng misconfiguration. Mục tiêu là **độ phân tách tương xứng rủi ro** với số ranh giới kiểm soát được.
+**More zones is not automatically better.** Every zone adds policy edges and operational drag. Over-zoning with tangled exceptions grows unreadable, untestable, and error-prone. Target **risk-proportional separation** with manageable boundaries.
 
-### 13.2. Ma trận rủi ro sơ bộ
+### 13.2. Preliminary Risk Matrix
 
-Thang minh họa: `Likelihood` và `Impact` từ 1 đến 5; `Score = Likelihood × Impact`. Các điểm số chỉ phục vụ thảo luận nội bộ, **không** tự chứng minh mức giảm rủi ro.
+Illustrative scale: `Likelihood` and `Impact` 1–5; `Score = Likelihood × Impact`. Scores aid internal discussion only and **do not** prove quantitative risk reduction.
 
-| Nguy cơ | Trước (L × I) | Sau dự kiến | Điều kiện để đạt lợi ích |
-|---|---:|---:|---|
-| IoT bị chiếm quyền truy cập User zone | 4 × 4 = 16 | 2 × 4 = 8 | Deny và test đường IoT → User |
-| IoT truy cập thẳng Database | 3 × 5 = 15 | 1 × 5 = 5 | Chỉ cho IoT → collector, không có route bypass |
-| Rò rỉ dữ liệu ra Internet | 3 × 4 = 12 | 2 × 4 = 8 | Egress proxy/policy và logging đủ coverage |
-| Gián đoạn do gateway mới | 2 × 4 = 8 | 3 × 4 = 12 | HA, capacity, monitoring và rollback |
-| Sai chính sách do rule phức tạp | 2 × 4 = 8 | 3 × 4 = 12 | IaC review, kiểm thử tự động và owner |
+| Risk | Before (L × I) | Projected after | Condition to realize benefit |
+|---|---|---|---|
+| Compromised IoT hits User zone | 4 × 4 = 16 | 2 × 4 = 8 | Deny enforced and IoT → User tested |
+| IoT hits Database directly | 3 × 5 = 15 | 1 × 5 = 5 | Only IoT → collector allowed, zero bypass routes |
+| Data leaks to Internet | 3 × 4 = 12 | 2 × 4 = 8 | Egress proxy/policy and sufficient log coverage |
+| Outage from new gateway | 2 × 4 = 8 | 3 × 4 = 12 | HA, capacity, monitoring, and rollback |
+| Policy error from rule complexity | 2 × 4 = 8 | 3 × 4 = 12 | IaC reviews, automated tests, and owners |
 
-Ví dụ cho thấy **một số rủi ro giảm nhưng rủi ro vận hành mới có thể tăng**. Hành động là bổ sung HA và quy trình thay đổi, sau đó đánh giá lại. Không chỉ trình bày một điểm rủi ro tổng nếu nó che khuất rủi ro có tác động nghiêm trọng.
+Notice how **some security risks drop while new operational risks rise**. Respond by adding HA and change discipline, then re-scoring. Never rely on one total risk score if it masks catastrophic individual impacts.
 
-## 14. Quy trình triển khai và kiểm chứng theo từng giai đoạn
+## 14. Phased Implementation and Verification Process
 
-### 14.1. Chuỗi công việc
+### 14.1. Workflow
 
 ```mermaid
 flowchart TD
-  A["Mục tiêu nghiệp vụ + inventory"] --> B["Threat model và phân loại dữ liệu"]
-  B --> C["Ma trận luồng và sơ đồ route"]
-  C --> D["Thiết kế chính sách + phụ thuộc hạ tầng"]
-  D --> E["Đánh giá SLO, HA, chi phí, rollback"]
-  E --> F["Phê duyệt change/ADR"]
-  F --> G["Staging / pilot nhỏ"]
-  G --> H{"Kiểm thử đạt?"}
-  H -->|"Không"| I["Sửa thiết kế hoặc rollback"]
+  A["Business goals + inventory"] --> B["Threat model and data classification"]
+  B --> C["Flow matrix and route map"]
+  C --> D["Policy design + infra dependencies"]
+  D --> E["Assess SLO, HA, cost, rollback"]
+  E --> F["Approve change/ADR"]
+  F --> G["Staging / small pilot"]
+  G --> H{"Tests pass?"}
+  H -->|"No"| I["Fix design or rollback"]
   I --> D
-  H -->|"Có"| J["Triển khai theo từng đợt"]
-  J --> K["Theo dõi log, SLO và bảo mật"]
-  K --> L["Cập nhật CMDB, policy owner, runbook"]
+  H -->|"Yes"| J["Phased rollout waves"]
+  J --> K["Monitor logs, SLO, and security"]
+  K --> L["Update CMDB, policy owners, runbooks"]
 ```
 
-### 14.2. Trước thay đổi
+### 14.2. Pre-Change
 
-1. Chụp cấu hình switch/router/firewall, route, NAT, ACL, SG/NSG và trạng thái kết nối.
-2. Kiểm kê asset, dependencies và rule của các zone liên quan.
-3. Xác nhận kế hoạch địa chỉ, VLAN, DHCP/DNS, IPv6 và tuyến VPN/cloud.
-4. Thống nhất SLO và test acceptance với owner ứng dụng và bảo mật.
-5. Chuẩn bị **console/OOB**, snapshot/backup policy và lệnh/biện pháp rollback.
-6. Chỉ định người có quyền phê duyệt, thực hiện, giám sát và quyết định dừng.
-7. Xác nhận an toàn vận hành khi liên quan OT/IoT: không gián đoạn chức năng an toàn hoặc điều khiển thiết bị thật.
+1. Snapshot switch/router/firewall configs, routes, NAT, ACLs, SGs/NSGs, and connection states.
+2. Inventory assets, dependencies, and existing rules across affected zones.
+3. Confirm addressing plans, VLANs, DHCP/DNS, IPv6, and VPN/cloud paths.
+4. Agree on SLOs and acceptance tests with app and security owners.
+5. Ready **console/OOB**, config snapshots/backups, and rollback commands/procedures.
+6. Designate approvers, executors, monitors, and stop-authority holders.
+7. Confirm OT/IoT operational safety: zero disruption to safety interlocks or live physical control.
 
-### 14.3. Pilot có giới hạn
+### 14.3. Scoped Pilot
 
-Không di chuyển tất cả endpoint cùng lúc. Có thể bắt đầu bằng một nhóm IoT test không điều khiển chức năng nguy hiểm, chuyển vào subnet mới, áp rule đúng ma trận, quan sát log và kết quả ứng dụng.
+Never migrate every endpoint at once. Start with non-critical test IoT gear, move into the new subnet, apply matrix rules, and watch logs and application behavior.
 
-**Thứ tự triển khai thực tế tùy nền tảng**, nhưng cần bảo đảm dịch vụ nền và đường khôi phục đã sẵn sàng trước khi đổi default gateway. Theo dõi những kết nối chỉ xuất hiện sau một khoảng thời gian như cập nhật firmware, backup hoặc reconnect sau mất mạng.
+**Exact deployment order varies by platform**, yet always confirm core services and recovery paths work before swinging default gateways. Watch for infrequent connections like firmware updates, backups, or post-outage reconnects.
 
-### 14.4. Cắt chuyển theo đợt
+### 14.4. Wave Cutovers
 
-Sau pilot đạt, chuyển nhóm endpoint theo vùng/thiết bị/nhóm nghiệp vụ, với mỗi đợt có:
+Once the pilot passes, migrate endpoint groups by zone/device/business unit, with each wave specifying:
 
-- Danh sách tài sản cụ thể và người chịu trách nhiệm.
-- Cấu hình dự kiến, mốc thời gian, cấu hình gốc/phiên bản.
-- Các test bắt buộc theo dịch vụ.
-- Ngưỡng cảnh báo và điều kiện dừng/rollback.
-- Nhật ký thực hiện, kết quả, lỗi và quyết định chuyển đợt tiếp.
+- Exact asset list and accountable owner.
+- Target configs, schedule, and baseline versions.
+- Service-specific required tests.
+- Alert thresholds and stop/rollback conditions.
+- Execution logs, outcomes, faults, and go/no-go for the next wave.
 
-### 14.5. Rollback có kiểm chứng
+### 14.5. Verified Rollback
 
-Rollback cần tính cả **policy, network addressing, DHCP/route, NAT, DNS và đường quản trị**. Chỉ hoàn nguyên một rule firewall có thể chưa khôi phục được kết nối nếu endpoint đã nhận gateway khác hoặc route của VPN chưa hoàn nguyên.
+Rollback must cover **policies, addressing, DHCP/routes, NAT, DNS, and management paths**. Reverting one firewall rule won't restore connectivity if endpoints hold new gateways or VPN routes didn't revert.
 
-Một rollback thành công phải chứng minh:
+A successful rollback must prove:
 
-1. Các luồng nghiệp vụ tối thiểu hoạt động lại.
-2. Không để lại rule tạm mở rộng phạm vi quản trị hoặc traffic giữa zone.
-3. Log và phiên bản cấu hình có thể đối chiếu.
-4. Owner xác nhận service health, người vận hành đóng/khoanh vùng sự cố.
+1. Minimum business flows run again.
+2. No temporary rules remain widening management or inter-zone access.
+3. Logs and config versions reconcile.
+4. Owners confirm service health and operators close/contain the incident.
 
-## 15. Ma trận kiểm thử trước và sau khi thêm zone
+## 15. Pre- and Post-Zone Test Matrix
 
-Cần kiểm cả đường **được phép** lẫn đường **phải bị chặn**. Các lệnh bên dưới chỉ dùng trên tài sản/lab có quyền quản lý.
+Verify both **permitted** and **blocked** paths. Run commands below strictly on authorized lab/owned assets.
 
-| Test ID | Nguồn | Đích / thao tác | Kỳ vọng | Bằng chứng |
+| Test ID | Source | Target / action | Expected | Evidence |
 |---|---|---|---|---|
-| T01 | IoT pilot | Collector TCP 8883 | Kết nối TLS và gửi telemetry thành công | App/collector log, thời gian và client ID |
-| T02 | IoT pilot | DNS resolver UDP/TCP 53 | Phân giải tên đúng | Query log, kết quả phân giải |
-| T03 | IoT pilot | NTP nội bộ | Đồng bộ thời gian ổn định | Trạng thái NTP và log |
-| T04 | Bastion được phê duyệt | Cổng quản trị IoT cần thiết | Đăng nhập có xác thực, ghi log | AAA/VPN/bastion log |
-| T05 | User zone | Cổng quản trị IoT | Bị chặn | Firewall log/rule counter |
-| T06 | IoT pilot | Data zone trực tiếp | Bị chặn | Deny log từ chính điểm thực thi |
-| T07 | IoT pilot | Internet trực tiếp ngoài proxy | Bị chặn | Egress log và route |
-| T08 | IoT pilot | Collector qua IPv6 (nếu dùng) | Đúng policy tương ứng | IPv6 route, ACL, app log |
-| T09 | Endpoint IoT khác trong zone | Kết nối east–west không được phép | Bị chặn nếu thiết kế yêu cầu isolation | Switch/CNI/host policy evidence |
-| T10 | Monitoring/backup | Dịch vụ được phép | Hoạt động bình thường | Job/alert/metrics |
-| T11 | HA gateway | Failover kiểm soát | Không mất kiểm soát, đạt recovery target | Session/route/SLO/alert |
-| T12 | IoT pilot | Payload lớn/PMTU | Ứng dụng không treo do MTU | Packet traces và application result |
-| T13 | Nguồn không thuộc pilot | Một cổng không có trong ma trận | Bị chặn | Policy hit và client observation |
-| T14 | SOC | Tạo sự kiện deny thử hợp lệ | Sự kiện tới SIEM, có zone/source/action | Log và alert correlation |
+| T01 | IoT pilot | Collector TCP 8883 | TLS connects and telemetry arrives | App/collector logs, timestamp, client ID |
+| T02 | IoT pilot | DNS resolver UDP/TCP 53 | Accurate resolution | Query logs, resolved answers |
+| T03 | IoT pilot | Internal NTP | Stable time sync | NTP status and logs |
+| T04 | Approved bastion | Needed IoT admin port | Authenticated, logged login | AAA/VPN/bastion logs |
+| T05 | User zone | IoT admin port | Blocked | Firewall logs/rule counters |
+| T06 | IoT pilot | Direct Data zone | Blocked | Deny log at exact enforcement point |
+| T07 | IoT pilot | Direct Internet outside proxy | Blocked | Egress logs and routing |
+| T08 | IoT pilot | Collector via IPv6 (if used) | Matches policy | IPv6 routes, ACLs, app logs |
+| T09 | Another IoT endpoint in zone | Unpermitted east–west | Blocked if isolation required | Switch/CNI/host policy evidence |
+| T10 | Monitoring/backup | Permitted services | Operates normally | Jobs/alerts/metrics |
+| T11 | HA gateway | Controlled failover | Controls preserved, recovery meets target | Sessions/routes/SLOs/alerts |
+| T12 | IoT pilot | Large payloads/PMTU | Apps do not hang on MTU | Packet traces and app results |
+| T13 | Non-pilot source | Unlisted port | Blocked | Policy hits and client output |
+| T14 | SOC | Generate valid test deny | Event reaches SIEM with zone/source/action | Logs and alert correlation |
 
-### 15.1. Một số lệnh kiểm tra đọc/kiểm thử kết nối
+### 15.1. Read-Only and Connectivity Test Commands
 
-Từ một host kiểm thử hợp lệ trong IoT Zone:
+From an authorized test host in the IoT Zone:
 
 ```bash
-# Kiểm tra địa chỉ và route hiện tại (Linux).
+# Inspect active addresses and routes (Linux).
 ip address show
 ip route show
 ip -6 route show
 
-# Truy vấn DNS resolver nội bộ được phép.
+# Query permitted internal DNS resolver.
 dig @10.20.5.53 collector.example.internal
 
-# Kiểm tra TCP đến collector trên cổng MQTT/TLS.
+# Check TCP reachability to collector on MQTT/TLS port.
 nc -vz -w 3 10.20.30.12 8883
 
-# Kiểm tra TLS tại một dịch vụ có TLS chuẩn và chứng chỉ hợp lệ.
+# Check TLS handshake on a service with standard TLS and valid cert.
 openssl s_client -connect 10.20.30.12:8883 \
   -servername collector.example.internal -brief
 ```
 
-Lệnh `openssl s_client` chỉ kiểm tra phần kết nối TLS, **không chứng minh** client đã gửi dữ liệu MQTT thành công hoặc được ứng dụng cấp quyền. Nếu hệ thống dùng mTLS, cần dùng bộ chứng chỉ **test đã phê duyệt** và xác minh log phía collector.
+`openssl s_client` only tests TLS connectivity; it **does not prove** MQTT payloads succeeded or the app authorized the client. With mTLS, use **approved test certificates** and check collector-side logs.
 
-Lệnh thử âm tính có thể kiểm tra TCP đến một host lab tượng trưng Data zone:
+Negative test checking TCP toward a lab host representing the Data zone:
 
 ```bash
-# Chỉ thử tới host lab/đích được cấp quyền kiểm tra.
+# Test only against authorized lab/target hosts.
 nc -vz -w 3 10.20.50.20 5432
 ```
 
-Một timeout đơn lẻ **không chứng minh firewall deny**: host có thể tắt, route có thể lỗi hoặc dịch vụ không nghe cổng. Cần đối chiếu **rule counter/deny log**, route và hoạt động của cùng dịch vụ từ một nguồn hợp lệ. Tương tự, `Connection refused` cũng không đồng nghĩa có policy chặn; có thể đích đã nhận kết nối rồi từ chối vì không có listener.
+A lone timeout **never proves a firewall deny**: the host might be down, routes broken, or service not listening. Correlate **rule counters/deny logs**, routes, and positive reachability from an authorized source. Likewise, `Connection refused` does not prove a policy block—it often means the host received the SYN and rejected it for lack of a listener.
 
-### 15.2. Kiểm thử hiệu năng
+### 15.2. Performance Testing
 
-Chọn traffic đại diện, lưu mốc UTC, payload, tỷ lệ request và vùng nguồn. So sánh **trước/sau** với cùng loại tải, có ít nhất:
+Pick representative traffic, log UTC timestamps, payloads, request rates, and source zones. Compare **before/after** under identical load, tracking at least:
 
-- p50/p95/p99 latency và jitter của telemetry hợp lệ.
-- Tỷ lệ kết nối gửi dữ liệu thành công, timeout, retry và mất bản ghi.
-- CPU, memory, PPS, CPS, session table của firewall/collector.
-- DNS query latency, lỗi NTP/TLS và cập nhật firmware.
-- Failover time, packet drop và mức ảnh hưởng các vùng không thay đổi.
+- p50/p95/p99 latency and jitter for valid telemetry.
+- Delivery success rate, timeouts, retries, and dropped records.
+- Firewall/collector CPU, memory, PPS, CPS, session tables.
+- DNS query latency, NTP/TLS errors, and firmware updates.
+- Failover duration, packet drops, and collateral impact on unchanged zones.
 
-Trường hợp p95 tăng nhưng chức năng đạt không phải lúc nào cũng là thất bại; cần so với **SLO đã thỏa thuận**. Nếu bảo mật chưa đạt, độ trễ thấp cũng không phải là điều kiện PASS.
+Higher p95 with working functionality is not automatically a failure; compare against **agreed SLOs**. Yet if security checks fail, low latency never counts as a PASS.
 
-### 15.3. Kiểm thử chính sách bằng khai báo
+### 15.3. Testing Policy Declaratively
 
-Một cách giảm lỗi thủ công là thể hiện ma trận ở dạng chính sách khai báo để review và sinh test case. Ví dụ bên dưới là **định dạng giả lập để mô tả yêu cầu**, không phải cú pháp có thể áp trực tiếp cho một sản phẩm:
+Representing the matrix declaratively reduces manual errors for review and test generation. Below is a **simulated specification format**, not directly applicable syntax for any specific vendor:
 
 ```yaml
 zone:
@@ -596,7 +596,7 @@ zone:
 policy:
   default_ingress: deny
   default_egress: deny
-  # Cho phép chỉ các luồng nghiệp vụ cần thiết:
+  # Permit only essential business flows:
   rules:
     - id: allow-telemetry
       source_zone: iot-isolated
@@ -633,203 +633,203 @@ verification:
     - iot-to-internet-direct
 ```
 
-**Giới hạn của YAML mẫu:** chưa mô tả DHCP, IPv6, return traffic, NAT, logging, identity, các luồng monitoring/management có điều kiện hoặc chính sách cho east–west. Một kiến trúc thật phải bổ sung các trường đó theo topology và cơ chế firewall cụ thể. Ưu điểm của policy khai báo là có thể giữ cùng nguồn dữ liệu cho review, triển khai và kiểm thử phù hợp với nền tảng.
+**Limits of this YAML sample:** omits DHCP, IPv6, return traffic, NAT, logging, identities, conditional monitoring/management flows, and east–west rules. Real architectures add those per topology and firewall engine. Declarative policies help keep one shared source across reviews, rollouts, and platform-appropriate tests.
 
-## 16. Tình huống ra quyết định kiến trúc: tách IoT khỏi User Zone
+## 16. Architectural Decision Scenario: Separating IoT from User Zone
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Tổ chức có 600 cảm biến IoT trong ba phân xưởng. Các cảm biến đang dùng chung mạng nhân viên; một số loại firmware khó vá và nhà cung cấp chỉ hỗ trợ thay đổi cấu hình ở khung giờ bảo trì. Bộ thu dữ liệu nằm trong Application zone và cần đạt độ tin cậy cao. Nhóm Security đề xuất một trust zone IoT riêng.
+An organization operates 600 IoT sensors across three factory floors. Sensors currently share the employee network; some firmware is hard to patch and vendor updates require tight maintenance windows. The telemetry collector sits in the Application zone with high reliability demands. Security proposes an isolated IoT trust zone.
 
-**Giả định trong ví dụ:**
+**Example assumptions:**
 
-- Cảm biến gửi dữ liệu TCP 8883 tới collector nội bộ.
-- Đa số không cần truy cập Internet trực tiếp.
-- Cần DNS, NTP, firmware update qua proxy và quản trị qua bastion.
-- Nhà máy có giới hạn thời gian gián đoạn chặt chẽ.
-- Không có yêu cầu bắt buộc hai cảm biến giao tiếp trực tiếp; việc này cần owner xác nhận riêng.
+- Sensors send TCP 8883 telemetry to the internal collector.
+- Most need no direct Internet access.
+- Require DNS, NTP, proxy-based firmware updates, and bastion-based admin.
+- Factory outage windows are strictly limited.
+- Sensors have no known requirement to talk peer-to-peer; owners must confirm.
 
-### 16.2. Ba phương án được xem xét
+### 16.2. Three Options Considered
 
-| Phương án | Thiết kế | Lợi ích | Hạn chế |
+| Option | Design | Benefits | Drawbacks |
 |---|---|---|---|
-| **A. Giữ chung User Zone, chỉ bổ sung host firewall** | Không đổi mạng, chủ yếu dùng agent/host ACL | Ít tác động route ban đầu | Endpoint IoT có thể không hỗ trợ agent, L2 visibility và sai cấu hình endpoint |
-| **B. IoT VLAN riêng + firewall policy tập trung** | Tách subnet, route qua gateway có kiểm soát | Ranh giới rõ, triển khai phù hợp thiết bị cũ | Tăng công việc mạng, phụ thuộc gateway và có thể tạo bottleneck |
-| **C. IoT Zone riêng + microsegmentation bổ sung** | Như B nhưng còn cô lập nhóm thiết bị/điểm thu theo identity/port | Hạn chế east–west và rủi ro lateral movement tốt hơn nếu thực thi đúng | Chi phí quản lý, khả năng tương thích IoT và troubleshooting cao |
+| **A. Keep User Zone, add host firewalls** | No network renumbering, relies on endpoint ACLs | Low initial routing churn | IoT may lack agents, L2 exposure, endpoint misconfig risk |
+| **B. Dedicated IoT VLAN + centralized firewall policy** | Split subnet, route via controlled gateway | Clear boundary, works on legacy devices | Extra netops work, gateway dependency, potential bottleneck |
+| **C. Dedicated IoT Zone + added microsegmentation** | Like B plus per-identity/port isolation of device groups | Stronger east–west and lateral containment if enforced | Higher admin cost, IoT compatibility and troubleshooting overhead |
 
-Phương án B có thể là điểm khởi đầu hợp lý khi thiết bị không hỗ trợ agent. Với những nhóm rủi ro cao, C có thể bổ sung switch port isolation hoặc network enforcement gần endpoint. Cần đánh giá trước khi cam kết.
+Option B makes a solid starting point when endpoints lack agent support. For high-risk groups, Option C can layer switch port isolation or near-endpoint enforcement. Test before committing.
 
-### 16.3. Dữ liệu tác động minh họa
+### 16.3. Illustrative Impact Data
 
-Dữ liệu dưới đây là **giả lập để học cách đánh giá**, không phải kết quả đo thực tế:
+Figures below are **simulated to teach evaluation methods**, not real benchmark measurements:
 
-| Chỉ số | A: chung zone | B: zone + firewall | C: zone + kiểm soát nội zone |
+| Metric | A: shared zone | B: zone + firewall | C: zone + intra-zone control |
 |---|---:|---:|---:|
-| p95 telemetry latency | 105 ms | 130 ms | 142 ms |
-| p99 telemetry latency | 205 ms | 255 ms | 290 ms |
-| Collector delivery success | 99,95% | 99,93% | 99,90% |
-| Mức giới hạn IoT → User/Data | Kém/khó nhất quán | Tốt qua L3 boundary | Tốt cả L3 và nội zone nếu triển khai đúng |
-| Độ phức tạp vận hành | Thấp ban đầu | Trung bình | Cao |
-| Khả năng tạo failure domain mới | Thấp | Có gateway | Có gateway + nhiều điểm thực thi |
-| Tính phù hợp IoT cũ | Có thể dùng | Thường khả thi | Cần xác minh từng nhóm thiết bị |
+| Telemetry p95 latency | 105 ms | 130 ms | 142 ms |
+| Telemetry p99 latency | 205 ms | 255 ms | 290 ms |
+| Collector delivery success | 99.95% | 99.93% | 99.90% |
+| IoT → User/Data restriction | Weak/inconsistent | Strong at L3 boundary | Strong across L3 and intra-zone if configured right |
+| Operational complexity | Initially low | Moderate | High |
+| New failure-domain risk | Low | Gateway added | Gateway + many enforcement points |
+| Legacy IoT suitability | Conditional | Usually feasible | Must verify per device family |
 
-Giả sử SLO p95 cho telemetry là **≤ 180 ms** và mục tiêu bảo mật bắt buộc là chặn IoT → User/Data. Cả B và C đều có p95 dưới ngưỡng minh họa, nhưng C cần chứng minh lợi ích chặn east–west vượt trội tương xứng với độ phức tạp. Nếu một số cảm biến cần giao tiếp trực tiếp, C có thể tạo lỗi nghiệp vụ và phải có rule đặc biệt.
+Assume telemetry p95 SLO is **≤ 180 ms** and blocking IoT → User/Data is mandatory. Both B and C stay under the illustrative p95 cap, yet C must justify its complexity with real east–west risk reduction. If sensors actually need peer-to-peer links, C can break operations unless exceptions are modeled.
 
-**Không được chọn phương án dựa duy nhất vào p95 thấp nhất.** Phương án A có độ trễ tốt nhưng có thể không đạt yêu cầu phân đoạn. Các phương án cần được đánh giá trên cùng mức tải và kiểm thử an ninh tương đương, kể cả deny tests và kiểm tra đường bypass.
+**Never choose solely on lowest p95.** Option A has the lowest latency yet fails segmentation mandates. Evaluate options at equal load with equivalent security tests—including denies and bypass checks.
 
-### 16.4. Đề xuất triển khai có điều kiện
+### 16.4. Conditional Deployment Proposal
 
-Chọn **B làm pilot** nếu:
+Pilot **Option B** provided:
 
-- Ma trận luồng đã được owner xác nhận, bao gồm cả firmware, monitoring và bảo trì.
-- Không có đường quản trị/Internet bypass ngoài chính sách.
-- p95/p99, tỷ lệ giao dữ liệu và thời gian failover đạt SLO đã duyệt.
-- Các luồng cần được phép vẫn hoạt động và các luồng cấm bị chặn có log.
-- Có kế hoạch kiểm soát east–west giữa các IoT bằng cơ chế phù hợp nếu threat model yêu cầu.
-- Có runbook rollback và nhóm OT xác nhận không ảnh hưởng chức năng an toàn.
+- Owners confirm the flow matrix, including firmware, monitoring, and maintenance.
+- Zero unapproved management or Internet bypass paths exist.
+- p95/p99, delivery rate, and failover meet approved SLOs.
+- Essential permitted flows work and forbidden flows log blocks.
+- Intra-IoT east–west controls are planned if required by the threat model.
+- Rollback runbooks exist and OT teams confirm zero safety impact.
 
-Nếu pilot cho thấy các cảm biến bị mất telemetry do broadcast discovery hay giao tiếp peer-to-peer, phải **điều tra phụ thuộc thực** và điều chỉnh thiết kế, không mở `any-to-any` cho toàn bộ IoT Zone.
+If the pilot reveals sensors failing due to broadcast discovery or peer-to-peer needs, **investigate exact dependencies** and refine the design rather than opening `any-to-any` across the IoT Zone.
 
-## 17. Mẫu Architecture Decision Record (ADR)
+## 17. Sample Architecture Decision Record (ADR)
 
 ```markdown
-# ADR-NS-014: Tách thiết bị IoT vào trust zone riêng
+# ADR-NS-014: Isolate IoT Devices into a Dedicated Trust Zone
 
 - Status: Proposed
 - Date: 2026-11-28
 
 ## Context
-IoT đang dùng chung User Zone, firmware khó cập nhật;
-cần giảm khả năng di chuyển ngang và giới hạn egress.
-Collector nằm trong Application Zone.
+IoT shares the User Zone with hard-to-patch firmware;
+must cut lateral movement and constrain egress.
+Collector sits in the Application Zone.
 
 ## Decision
-Tạo IoT VLAN/subnet riêng, định tuyến qua firewall policy;
-default deny giữa IoT, User, Data, Internet.
-Chỉ mở các luồng đã được owner xác nhận:
-telemetry TLS tới collector, DNS/NTP, firmware qua proxy,
-monitoring và quản trị qua bastion.
+Create a dedicated IoT VLAN/subnet routed through firewall policy;
+default deny across IoT, User, Data, Internet.
+Allow only owner-confirmed flows:
+TLS telemetry to collector, DNS/NTP, proxied firmware,
+monitoring, and bastion administration.
 
 ## Alternatives
-A. Giữ chung zone và dùng host firewall.
-B. Tách IoT VLAN + firewall tập trung.
-C. Tách zone và microsegmentation bổ sung.
+A. Keep shared zone with host firewalls.
+B. Dedicated IoT VLAN + centralized firewall.
+C. Dedicated zone plus added microsegmentation.
 
 ## Security constraints
-- Chặn IoT trực tiếp tới User/Data/Management.
-- Không có origin hoặc IPv6 path bypass.
-- Cần danh tính/quyền của thiết bị tại collector.
-- Log được từ chối, thay đổi rule và truy cập quản trị.
+- Block direct IoT to User/Data/Management.
+- Zero origin or IPv6 path bypasses.
+- Require device identity/auth at collector.
+- Log denies, rule edits, and admin sessions.
 
 ## Performance and availability
-- SLO latency/availability do owner xác định.
-- Kiểm thử có tải đại diện và failure mode của gateway.
-- Có DNS/NTP, backup, firmware, monitoring hoạt động.
+- Owner-defined latency/availability SLOs.
+- Test at representative load and gateway failure modes.
+- Verify DNS/NTP, backups, firmware, and monitoring.
 
 ## Rollout
-Pilot thiết bị ít rủi ro; kiểm thử dương/âm tính;
-triển khai từng đợt theo phân xưởng; rollback bằng
-config snapshot, VLAN/gateway/DHCP/route và firewall policy.
+Pilot low-risk devices; positive/negative tests;
+roll out by factory floor; rollback via
+config snapshots, VLAN/gateway/DHCP/routes, and firewall policy.
 
 ## Residual risks
-IoT cùng VLAN vẫn có thể giao tiếp nội zone nếu chưa cô lập.
-Firewall/gateway có thể trở thành điểm lỗi mới.
+IoT sharing a VLAN can still talk intra-zone until isolated.
+Firewall/gateway introduces a new fault point.
 
 ## Ownership and review triggers
 Owners: Network Security, Factory Operations, Platform.
-Review khi có thiết bị/luồng mới, SLO vi phạm, sự cố firewall,
-thay firmware/đường WAN hoặc phát hiện bypass.
+Review upon new devices/flows, SLO breaches, firewall incidents,
+firmware/WAN changes, or discovered bypasses.
 ```
 
-Mẫu ADR nêu mục tiêu, quyết định, lựa chọn thay thế, hệ quả và rủi ro còn lại. Trên hệ thống thực, cần đính kèm **sơ đồ trước/sau, ma trận luồng, kết quả kiểm thử, ticket phê duyệt, cấu hình/commit ID và người chấp nhận rủi ro**. ADR không thay thế quy trình quản lý thay đổi; nó lưu căn cứ cho quyết định kiến trúc.
+This ADR captures goals, decision, alternatives, consequences, and residual risks. On live systems, attach **before/after diagrams, flow matrix, test outputs, approval tickets, config/commit IDs, and risk acceptors**. An ADR complements—never replaces—change control; it preserves the rationale behind architectural choices.
 
-## 18. Lỗi phổ biến khi tạo trust zone
+## 18. Common Mistakes When Creating a Trust Zone
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Xem VLAN mới là đủ cô lập | Inter-VLAN routing hoặc bridge vẫn cho kết nối | Kiểm tra điểm thực thi và test deny |
-| Chỉ thiết kế inbound, bỏ qua egress | Thiết bị bị xâm nhập vẫn đi ra Internet/dữ liệu | Ma trận hai chiều, default deny theo nhu cầu |
-| Rule `Internal:any` bao phủ zone mới | Policy cũ vô hiệu mục tiêu phân đoạn | Rà soát effective policy và object groups |
-| Không xét IPv6 | Đường đi IPv6 mở ngoài ma trận | Rà soát route, ACL, listener IPv6 |
-| Không tính NAT/VPN/cloud peering | Log không khớp IP, có đường bypass | Kiểm tra IP tại điểm thực thi và route toàn tuyến |
-| Quên DHCP/DNS/NTP/PKI | Thiết bị có IP nhưng app/TLS không hoạt động | Kiểm thử dịch vụ nền và khởi động lại thiết bị trong lab |
-| Quên monitoring/backup/firmware | Mất telemetry hoặc không thể cập nhật | Xác nhận owner và lịch tác vụ hiếm |
-| Không kiểm tra east–west cùng zone | IoT bị chiếm quyền di chuyển ngang trong VLAN | Client isolation, host policy hoặc microsegmentation |
-| Đo hiệu năng chỉ khi không tải | p99/queue xấu ở cao điểm | Đo RPS/CPS/PPS, peak và failover |
-| Không chuẩn bị OOB/rollback | Có thể mất quyền sửa rule sai | Console/OOB, snapshot và rollback toàn bộ path |
-| Thử một lần từ một IP | Bỏ sót route phụ, IPv6, NAT, HA | Bộ test theo nhiều nguồn/đường đi |
-| Ghi mọi deny packet vô hạn | SIEM và thiết bị log có thể bị quá tải | Counters, sampling, alert có ngưỡng |
-| Tạo quá nhiều zone không rõ owner | Rule chằng chịt, vận hành khó | Phân vùng theo rủi ro và quản trị vòng đời policy |
+| Treating a new VLAN as full isolation | Inter-VLAN routing or bridges still pass traffic | Check enforcement points and test denies |
+| Designing inbound only, ignoring egress | Compromised gear still leaks outbound | Bidirectional matrix, default deny by need |
+| `Internal:any` rule swallows new zone | Legacy rules nullify segmentation goals | Audit effective policies and object groups |
+| Ignoring IPv6 | IPv6 opens paths outside the matrix | Audit IPv6 routes, ACLs, and listeners |
+| Ignoring NAT/VPN/cloud peering | Log IPs mismatch; bypass paths exist | Verify IPs at enforcement points and end-to-end routes |
+| Forgetting DHCP/DNS/NTP/PKI | Devices get IPs yet apps/TLS fail | Test core infra and device reboots in lab |
+| Forgetting monitoring/backup/firmware | Visibility drops or updates stall | Confirm owners and rare-job schedules |
+| Skipping intra-zone east–west checks | Hijacked IoT moves laterally inside VLAN | Client isolation, host policies, or microsegmentation |
+| Measuring performance at zero load | Peak p99/queueing fails | Measure RPS/CPS/PPS, peak, and failover |
+| Skipping OOB/rollback prep | Can lock out rule recovery | Console/OOB, snapshots, full-path rollback |
+| Testing once from one IP | Misses alternate routes, IPv6, NAT, HA | Test matrix across multiple sources/paths |
+| Logging every dropped packet unbounded | SIEM and loggers saturate | Counters, sampling, threshold alerts |
+| Over-zoning without clear owners | Tangled rules, unmanageable ops | Risk-based zoning and policy lifecycle governance |
 
-## 19. Bài tập áp dụng
+## 19. Applied Exercises
 
-### Bài tập 1 — Phân biệt zone với VLAN
+### Exercise 1 — Distinguish Zones from VLANs
 
-Một doanh nghiệp tạo VLAN 300 cho máy chủ Database, nhưng router lõi vẫn có route và ACL `permit ip any any` giữa VLAN User và VLAN 300. Hỏi ranh giới tin cậy mới có đạt mục tiêu không? Cần kiểm tra những gì?
+An enterprise puts Database servers on VLAN 300, yet the core router still has routes and `permit ip any any` ACLs between User VLAN and VLAN 300. Does the new trust boundary meet its goal? What must be checked?
 
-*Gợi ý:* Chưa đạt mục tiêu ngăn truy cập User → Data. VLAN tách broadcast, không tự chặn L3. Cần chính sách nguồn–đích cụ thể, test deny từ User, chỉ allow luồng ứng dụng được duyệt, kiểm tra IPv6 và đường phụ.
+*Hint:* Fails User → Data isolation. VLANs separate broadcast domains, not L3 routing. Need explicit source–destination policies, User deny tests, allow only approved app flows, IPv6 checks, and alternate-path checks.
 
-### Bài tập 2 — Sửa traffic matrix
+### Exercise 2 — Fix a Traffic Matrix
 
-IoT Zone mới có các luồng sau:
+A new IoT Zone shows these flows:
 
-1. Cảm biến → collector TCP 8883, cần thiết.
-2. Cảm biến → database TCP 5432, do cấu hình cũ để lại.
-3. Bastion → thiết bị IoT TCP 443, quản trị hợp lệ.
-4. IoT → Internet bất kỳ TCP 443, dùng cho cập nhật firmware.
-5. IoT → DNS resolver nội bộ UDP/TCP 53.
+1. Sensor → collector TCP 8883, required.
+2. Sensor → database TCP 5432, leftover from old config.
+3. Bastion → IoT device TCP 443, valid admin.
+4. IoT → any Internet TCP 443, used for firmware updates.
+5. IoT → internal DNS resolver UDP/TCP 53.
 
-Hãy phân loại `REQUIRED/CONDITIONAL/PROHIBITED/UNKNOWN` cho từng luồng và đề xuất cách xử lý số 4 mà không mở Internet tùy ý.
+Classify each as `REQUIRED/CONDITIONAL/PROHIBITED/UNKNOWN` and propose how to handle #4 without opening unrestricted Internet access.
 
-*Gợi ý:* (1), (3), (5) thường required có điều kiện owner xác nhận; (2) prohibited nếu collector là đường duy nhất tới DB; (4) cần xác định máy chủ cập nhật, proxy/allowlist, certificate và cách ghi log. Không tự gán “TCP 443” là an toàn khi đích là bất kỳ.
+*Hint:* (1), (3), (5) are typically required pending owner sign-off; (2) prohibited if collector is the sole DB writer path; (4) pin exact update servers, proxy/allowlist, certs, and logging. Never label “TCP 443” safe when destination is `any`.
 
-### Bài tập 3 — Đánh giá hiệu năng
+### Exercise 3 — Evaluate Performance
 
-Trước khi thêm zone, p95 telemetry là 100 ms; sau pilot là 150 ms. SLO là p95 ≤ 180 ms, nhưng số timeout tăng từ 0,1% lên 2%.
+Pre-zone telemetry p95 was 100 ms; post-pilot is 150 ms. SLO is p95 ≤ 180 ms, yet timeouts jumped from 0.1% to 2%.
 
-Hệ thống đã “PASS” chưa? Những bằng chứng nào cần thu tiếp?
+Did the system “PASS”? Which evidence should be collected next?
 
-*Gợi ý:* Chưa thể PASS chỉ nhờ p95. Phải xét tỷ lệ giao dữ liệu thành công/timeout, route và DNS, firewall drops, retransmissions, session table, MTU, tải và sự thay đổi distribution; đồng thời xác minh yêu cầu phân đoạn.
+*Hint:* Cannot PASS on p95 alone. Inspect delivery success/timeouts, routes, DNS, firewall drops, retransmissions, session tables, MTU, load, and distribution shifts—while verifying segmentation enforcement.
 
-### Bài tập 4 — Failover và đường vòng
+### Exercise 4 — Failover and Bypass
 
-Firewall A/B bảo vệ IoT Zone. Trong lúc failover, đường trả về đi qua firewall A trong khi đường đi đã chuyển sang B. Phân tích hệ quả với stateful filtering và đề xuất kiểm chứng/biện pháp kỹ thuật.
+Firewalls A/B guard the IoT Zone. During failover, return traffic hits firewall A while forward traffic shifts to B. Analyze stateful filtering impact and propose verification/technical fixes.
 
-*Gợi ý:* Có thể drop do thiếu state hoặc asymmetric routing; cần kiểm tra HA state synchronization, route convergence, session continuity và test failover thực tế, không chỉ xem VIP đã chuyển.
+*Hint:* Risk of drops from missing state or asymmetric routing; verify HA state sync, route convergence, session continuity, and real failover tests—not merely VIP switchovers.
 
-### Bài tập 5 — Cloud + Zero Trust
+### Exercise 5 — Cloud + Zero Trust
 
-Một workload được chuyển sang subnet cloud mới và SG chỉ cho phép từ application subnet, nhưng workload có public IP và quyền IAM rộng. Có đủ cơ sở để khẳng định vùng mới an toàn hơn không?
+A workload moves to a new cloud subnet with SGs permitting only the app subnet, yet the workload retains a public IP and broad IAM rights. Is there enough proof the new zone is safer?
 
-*Gợi ý:* Phải kiểm tra inbound/outbound, public route, SG/NSG/NACL, private endpoints, peering/transit, IAM, workload authorization, egress và log. Ranh giới mạng và danh tính cần phối hợp.
+*Hint:* Check inbound/outbound, public routes, SG/NSG/NACL, private endpoints, peering/transit, IAM, workload authorization, egress, and logs. Network and identity boundaries must align.
 
-### Bài tập 6 — Viết ADR
+### Exercise 6 — Write an ADR
 
-Chọn tình huống mở **Partner Zone** cho một nhà cung cấp bảo trì hoặc **Management Zone** riêng cho firewall/router. Viết ADR có:
+Pick opening a **Partner Zone** for a maintenance vendor or a dedicated **Management Zone** for firewalls/routers. Draft an ADR with:
 
-1. Mục tiêu bảo mật, chủ sở hữu và threat model.
-2. Sơ đồ trước/sau và inventory.
-3. Ma trận luồng cần, cấm và chưa xác định.
-4. Đánh đổi bảo mật–độ trễ–availability–chi phí.
-5. Phương án thay thế, lựa chọn và rủi ro còn lại.
-6. Kế hoạch pilot, test âm/dương tính, rollback.
-7. Bằng chứng, người chấp nhận và điều kiện xem xét lại.
+1. Security goals, owners, and threat model.
+2. Before/after diagrams and inventory.
+3. Matrix of required, forbidden, and unknown flows.
+4. Security–latency–availability–cost trade-offs.
+5. Alternatives, choice, and residual risks.
+6. Pilot plan, positive/negative tests, rollback.
+7. Evidence, risk acceptors, and review triggers.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Trust zone khác VLAN, subnet và VRF ở điểm nào?
-2. Vì sao tách hai VLAN không tự bảo đảm chặn di chuyển ngang?
-3. Tại sao ma trận kết nối phải đánh giá cả egress và traffic nội zone?
-4. Những dịch vụ nền nào dễ bị bỏ sót khi chuyển thiết bị sang zone mới?
-5. NAT và asymmetric routing ảnh hưởng đến firewall stateful như thế nào?
-6. Một rule cũ `Internal → any` có thể phá chính sách zone mới ra sao?
-7. Vì sao cần kiểm thử IPv6, VPN và public endpoint riêng?
-8. Thêm firewall inline có thể tạo rủi ro availability mới như thế nào?
-9. Vì sao p95 từng hop không thể cộng trực tiếp thành p95 của giao dịch?
-10. Làm sao chứng minh một kết nối bị chặn bởi policy thay vì do service tắt?
-11. IDS thụ động, IPS inline và microsegmentation đóng vai trò gì khác nhau khi tách zone?
-12. Tại sao việc có ACL mạng không thay thế xác thực và ủy quyền ở collector?
-13. Trong Kubernetes, vì sao namespace không tự tạo một ranh giới mạng đầy đủ?
-14. Một ADR cần ghi gì để người vận hành hiểu và đánh giá lại quyết định sau sáu tháng?
+1. How does a trust zone differ from a VLAN, subnet, and VRF?
+2. Why doesn't splitting two VLANs automatically stop lateral movement?
+3. Why must a connectivity matrix evaluate both egress and intra-zone traffic?
+4. Which foundational services are easily overlooked when moving devices to a new zone?
+5. How do NAT and asymmetric routing affect stateful firewalls?
+6. How can a legacy `Internal → any` rule break a new zone policy?
+7. Why test IPv6, VPN, and public endpoints separately?
+8. How can adding an inline firewall introduce new availability risks?
+9. Why can't per-hop p95s be summed directly into transaction p95?
+10. How do you prove a connection was blocked by policy rather than a stopped service?
+11. What distinct roles do passive IDS, inline IPS, and microsegmentation play when splitting zones?
+12. Why don't network ACLs replace authentication and authorization at the collector?
+13. In Kubernetes, why doesn't a namespace automatically create a complete network boundary?
+14. What must an ADR record so operators can understand and re-evaluate the choice six months later?
 
-**Điểm cốt lõi:** thêm một trust zone là **thay đổi mô hình tin cậy của hệ thống**, không chỉ đổi địa chỉ IP hoặc số VLAN. Quyết định chỉ có chất lượng khi mô tả rõ tài sản và luồng dữ liệu, xác minh quyền qua các ranh giới, lượng hóa chi phí về hiệu năng và độ sẵn sàng, giữ được dịch vụ nền/đường khôi phục, đồng thời có bằng chứng kiểm thử các kết nối **được phép** và **bị cấm** trên mọi đường đi liên quan.
+**Core takeaway:** adding a trust zone is **changing the system's trust model**, not merely renumbering IPs or VLAN IDs. Sound decisions define assets and data flows, verify cross-boundary privileges, quantify performance and availability costs, preserve foundational services and recovery paths, and supply test evidence for both **permitted** and **blocked** connections across every relevant path.

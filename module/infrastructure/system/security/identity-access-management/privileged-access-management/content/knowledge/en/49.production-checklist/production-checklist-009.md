@@ -1,429 +1,429 @@
-# Đã có break-glass
+# Break-Glass Implemented
 
-## 1. Mục tiêu của hạng mục trong checklist production
+## 1. Purpose of the Item in the Production Checklist
 
-Trong hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM), break-glass là cơ chế truy cập khẩn cấp được chuẩn bị trước để xử lý tình huống đường quản trị thông thường không còn dùng được hoặc không đáp ứng kịp yêu cầu khôi phục. Ví dụ: nhà cung cấp danh tính không xác thực được quản trị viên, cổng PAM mất khả dụng, hệ thống MFA gặp sự cố, hoặc một thay đổi sai khiến mọi vai trò quản trị hợp lệ đều bị khóa.
+In a Privileged Access Management (PAM) system, break-glass is a pre-staged emergency access mechanism for situations where normal administrative paths become unusable or cannot respond fast enough for recovery. Examples: the identity provider cannot authenticate administrators, the PAM portal goes down, the MFA service suffers an outage, or a bad change locks out all valid admin roles.
 
-Hạng mục **“Đã có break-glass”** chỉ đạt khi tổ chức chứng minh được một người có trách nhiệm, trên một thiết bị và đường kết nối được xác định, có thể sử dụng quyền khẩn cấp để hoàn thành một tác vụ khôi phục cần thiết trong thời gian chấp nhận được, đồng thời để lại bằng chứng và kết thúc quyền truy cập đó.
+The **"Break-glass implemented"** item passes only when the organization proves an accountable person, using a defined device and connection path, can use emergency privileges to complete a required recovery task within an acceptable timeframe while leaving evidence and terminating that access afterward.
 
-Có sẵn một tài khoản quản trị dự phòng chưa đủ. Một mật khẩu được cất trong phong bì cũng chưa chứng minh rằng tài khoản đăng nhập được, rằng quyền của nó còn đúng, hay rằng người trực ca biết lấy phong bì ở đâu.
+Having a backup admin account on hand is not enough. A password sealed in an envelope also does not prove the account can log in, its permissions are still accurate, or on-call staff know where to find the envelope.
 
-Bài học tập trung vào việc nghiệm thu khả năng break-glass trước khi đưa PAM vào production. Mục tiêu là chuyển một ô đánh dấu thành một tập điều kiện có thể kiểm chứng: có đường vào, có quyền đúng việc, có người vận hành, có dấu vết và có cách đóng đường khẩn cấp sau khi sử dụng.
+This lesson focuses on accepting break-glass readiness before moving PAM into production. The goal is turning a checkbox into verifiable conditions: a working entry path, task-fit permissions, trained operators, audit trails, and a way to close the emergency path after use.
 
-### Kết quả người học cần đạt
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt break-glass với tài khoản quản trị thường trực, quyền JIT và một cơ chế dự phòng đơn thuần.
-- Nhận diện các phụ thuộc khiến đường truy cập khẩn cấp cùng hỏng với đường truy cập chính.
-- Xây dựng tiêu chí nghiệm thu, kịch bản diễn tập và gói bằng chứng cho hạng mục production.
-- Mô tả cách phê duyệt, kích hoạt, giám sát, thu hồi, luân chuyển credential và rà soát sau sự kiện.
-- Đưa ra kết luận đạt, chưa đạt hoặc chấp nhận rủi ro có điều kiện dựa trên bằng chứng cụ thể.
+- Distinguish break-glass from standing admin accounts, JIT privileges, and simple backups.
+- Identify dependencies that could cause the emergency path to fail alongside the primary path.
+- Build acceptance criteria, drill scenarios, and evidence packages for the production gate.
+- Describe approval, activation, monitoring, revocation, credential rotation, and post-event review workflows.
+- Deliver pass, fail, or conditional risk-acceptance conclusions backed by concrete evidence.
 
-## 2. Break-glass giải quyết bài toán nào?
+## 2. What Problem Does Break-Glass Solve?
 
-### 2.1. Tình huống điển hình
+### 2.1. Typical Scenario
 
-Một doanh nghiệp cho quản trị viên đăng nhập bằng tài khoản cá nhân qua IdP, xác thực MFA, sau đó mở phiên quản trị qua PAM. PAM lấy credential từ vault và kết nối tới máy đích.
+An enterprise requires admins to sign in with personal accounts via an IdP, authenticate with MFA, and open admin sessions via PAM. PAM fetches credentials from a vault and connects to target hosts.
 
-Đường thông thường có thể được mô tả như sau:
+The normal path looks like this:
 
 ```text
-Quản trị viên
-  → thiết bị quản trị
-  → DNS và mạng
-  → IdP + MFA
-  → cổng PAM
-  → vault / hệ thống bảo vệ khóa
-  → máy đích
+Administrator
+  -> admin workstation
+  -> DNS and network
+  -> IdP + MFA
+  -> PAM portal
+  -> vault / key protection system
+  -> target host
 ```
 
-Nếu IdP bị lỗi và tài khoản khẩn cấp vẫn bắt buộc đi qua cùng IdP, tài khoản đó không giúp khôi phục được gì. Nếu mật khẩu truy cập vault được lưu duy nhất bên trong chính vault đang cần sửa, tổ chức có một phụ thuộc vòng.
+If the IdP fails and the emergency account still forces routing through that same IdP, the emergency account helps nothing. If the vault recovery password sits solely inside the very vault needing repair, the organization has a circular dependency.
 
-Break-glass phải cắt được phụ thuộc gây ra kịch bản sự cố đã chọn. Không cần và thường không thể tạo một đường hoàn toàn độc lập với mọi thành phần. Cần chỉ rõ đường đó chịu được loại lỗi nào và còn phụ thuộc vào những thành phần nào.
+Break-glass must sever the dependency causing the chosen incident scenario. Creating a path 100% independent of every component is unnecessary and usually impossible. State clearly which failure modes the path survives and which components it still depends on.
 
-### 2.2. Phân biệt với các cơ chế gần giống
+### 2.2. Distinguishing Related Mechanisms
 
-| Cơ chế | Mục đích chính | Điều kiện sử dụng | Điều cần kiểm tra |
+| Mechanism | Primary Purpose | Usage Conditions | What Must Be Checked |
 |---|---|---|---|
-| Truy cập PAM thông thường | Thực hiện công việc quản trị hàng ngày | Theo quy trình tác nghiệp thường lệ | Danh tính cá nhân, phê duyệt, quyền và giám sát |
-| JIT/JEA | Cấp quyền đúng lúc, đúng tác vụ, trong phạm vi hạn chế | Khi hệ thống cấp quyền và thực thi chính sách hoạt động | Quyền thực sự được giới hạn và kết thúc đúng hạn |
-| PAM có tính sẵn sàng cao | Duy trì dịch vụ khi một thành phần hoặc vùng lỗi | Theo cơ chế chuyển đổi dự phòng của kiến trúc | Khả năng chuyển đổi và các phụ thuộc chung |
-| Break-glass | Khôi phục khi đường quản trị thông thường không sử dụng được trong tình huống đã định | Theo tiêu chí khẩn cấp và thẩm quyền được chuẩn bị trước | Đường truy cập thay thế, tác vụ khôi phục, bằng chứng và thu hồi |
-| Tài khoản quản trị dùng chung thường trực | Cho nhiều người dùng một danh tính đặc quyền | Thường bị sử dụng như lối tắt hằng ngày | Khó quy trách nhiệm và dễ biến thành quyền tồn tại lâu dài |
+| Normal PAM access | Daily administrative work | Standard operational procedures | Personal identity, approvals, rights, and monitoring |
+| JIT/JEA | Grant right-sized, task-fit access just in time | When authorization and policy engines work | Permissions truly bounded and expire on schedule |
+| High-availability PAM | Sustain service if one component or zone fails | Architectural failover mechanics | Failover readiness and shared dependencies |
+| Break-glass | Recover when normal admin paths fail in defined scenarios | Pre-staged emergency criteria and authority | Alternate access path, recovery task, evidence, and closure |
+| Standing shared admin account | Give many people one privileged identity | Often abused as a daily shortcut | Weak accountability, easily persists as permanent access |
 
-HA giảm nhu cầu dùng break-glass nhưng không thay thế break-glass. Hai cụm PAM có thể cùng phụ thuộc vào một IdP hoặc một hệ thống khóa. Ngược lại, break-glass không thay thế việc thiết kế HA, sao lưu hoặc khôi phục thảm họa.
+HA reduces the need for break-glass without replacing it. Two PAM clusters can still share one IdP or one key system. Conversely, break-glass does not replace HA design, backups, or disaster recovery.
 
-Một vai trò JIT có thể phục vụ truy cập khẩn cấp nếu vẫn cấp và thu hồi được khi kịch bản sự cố xảy ra. Nếu cơ chế JIT nằm trong thành phần đang hỏng, cần một phương án khác đã được phê duyệt.
+A JIT role can serve emergency access if it can still be granted and revoked during the outage scenario. If the JIT engine resides inside the broken component, another approved option is needed.
 
-## 3. Xác định phạm vi trước khi tạo tài khoản
+## 3. Lock Scope Before Creating Accounts
 
-Không nên bắt đầu bằng yêu cầu “tạo một super-admin dự phòng”. Trước hết cần xác định tài sản phải cứu, tác vụ phải làm và loại lỗi phải chịu được.
+Never start with "create a backup super-admin." First define which assets must be rescued, which tasks must run, and which failures must be survived.
 
-### 3.1. Lập danh sách tác vụ khôi phục tối thiểu
+### 3.1. List Minimum Recovery Tasks
 
-Các tác vụ có thể bao gồm:
+Tasks may include:
 
-- Khôi phục một cấu hình xác thực hoặc phân quyền bị thay đổi sai.
-- Đăng nhập vào nền tảng PAM để sửa cấu hình kết nối với IdP.
-- Truy cập hệ thống quản trị ngoài băng để phục hồi một máy hoặc thiết bị mạng.
-- Khôi phục một vai trò quản trị nền tảng bị gỡ nhầm.
-- Lấy bản sao lưu phù hợp và khởi động quy trình phục hồi đã được kiểm thử.
-- Chặn một phiên hoặc credential đặc quyền đang bị lạm dụng khi đường điều khiển chính gặp sự cố.
+- Restoring a misconfigured authentication or authorization setting.
+- Logging into the PAM platform to repair IdP connectivity config.
+- Reaching out-of-band management to recover a host or network appliance.
+- Restoring an accidentally removed platform admin role.
+- Retrieving the right backup and starting a tested recovery workflow.
+- Stopping an abused privileged session or credential when primary controls fail.
 
-Mỗi tác vụ phải gắn với một phạm vi cụ thể. Quyền khẩn cấp để sửa PAM không tự động đồng nghĩa với quyền đọc toàn bộ dữ liệu nghiệp vụ. Quyền khôi phục một tenant không có nghĩa là được quản trị mọi tenant.
+Every task must bind to a specific scope. Emergency rights to repair PAM do not automatically mean rights to read all business data. Recovering one tenant does not mean administering every tenant.
 
-### 3.2. Mẫu kiểm kê đường break-glass
+### 3.2. Break-Glass Path Inventory Template
 
-| Thuộc tính | Ví dụ minh họa |
+| Attribute | Illustrative Example |
 |---|---|
-| Mã đường khẩn cấp | BG-PAM-ADMIN-01 |
-| Tài sản cần khôi phục | Mặt phẳng quản trị PAM production |
-| Kịch bản được bao phủ | IdP không khả dụng; cấu hình federation sai |
-| Hành động được phép | Khôi phục cấu hình xác thực đã được duyệt |
-| Danh tính đích | Tài khoản khẩn cấp chuyên dụng theo cơ chế nền tảng |
-| Phụ thuộc còn lại | Thiết bị quản trị, mạng quản trị, PAM, credential khẩn cấp |
-| Người có thể kích hoạt | Nhóm trực ca đã được chỉ định |
-| Người giữ phương tiện truy cập | Nhóm quản lý credential khẩn cấp |
-| Nơi lưu runbook | Kho tài liệu khẩn cấp có thể truy cập khi IdP lỗi |
-| Giới hạn đã biết | Không giải quyết trường hợp toàn bộ PAM và mạng quản trị cùng mất |
-| Cách kết thúc | Đóng phiên, thu hồi khả năng truy cập, xử lý credential theo loại |
+| Emergency path ID | BG-PAM-ADMIN-01 |
+| Asset to recover | Production PAM control plane |
+| Covered scenarios | IdP unavailable; broken federation config |
+| Permitted actions | Restore approved authentication config |
+| Target identity | Dedicated emergency account per platform mechanics |
+| Remaining dependencies | Admin device, management network, PAM, emergency credential |
+| Authorized activators | Designated on-call team |
+| Access material custodians | Emergency credential custodian group |
+| Runbook location | Emergency docs store reachable when IdP fails |
+| Known limits | Does not cover simultaneous total loss of PAM and management network |
+| Closure steps | Close sessions, revoke access capability, handle credential per type |
 
-Ví dụ này cố ý không coi BG-PAM-ADMIN-01 là giải pháp cho mọi lỗi. Trường hợp PAM bị phá hủy cần đường khôi phục hạ tầng và dữ liệu riêng; trường hợp nhà cung cấp nền tảng mất dịch vụ có thể cần quy trình hỗ trợ của nhà cung cấp.
+This example intentionally avoids treating BG-PAM-ADMIN-01 as a cure-all. Total PAM destruction requires separate infrastructure and data recovery paths; cloud/platform provider outages may require vendor support processes.
 
-### 3.3. Phân tầng theo miền tin cậy
+### 3.3. Tier by Trust Boundary
 
-Nên đánh giá riêng các đường khẩn cấp của:
+Evaluate emergency paths separately for:
 
-- Hạ tầng danh tính: IdP, directory và cơ chế xác thực.
-- PAM/vault và hệ thống bảo vệ khóa.
-- Nền tảng cloud, ảo hóa hoặc hệ thống quản trị vật lý.
-- Mạng quản trị, bastion và truy cập ngoài băng.
-- Các hệ thống đích quan trọng được đưa vào phạm vi.
+- Identity infrastructure: IdP, directory, and authentication services.
+- PAM/vault and key protection systems.
+- Cloud, virtualization, or physical management platforms.
+- Management networks, bastions, and out-of-band access.
+- Critical in-scope target systems.
 
-Một credential có khả năng mở mọi tầng sẽ tạo ra phạm vi ảnh hưởng rất lớn. Nếu cần một quyền có phạm vi rộng để cứu mặt phẳng quản trị, phải ghi rõ lý do, kiểm soát lưu giữ, người được tiếp cận và điều kiện sử dụng; không mặc định mở rộng quyền cho mọi đường break-glass.
+One credential capable of unlocking every tier creates a massive blast radius. If broad rights are needed to rescue a control plane, document rationale, custody controls, eligible users, and usage rules rather than expanding permissions across all break-glass paths by default.
 
-## 4. Kiểm tra sự độc lập theo từng kịch bản lỗi
+## 4. Test Independence Against Each Failure Scenario
 
-### 4.1. Ma trận phụ thuộc
+### 4.1. Dependency Matrix
 
-Ma trận sau là gợi ý thiết kế kiểm thử, không phải yêu cầu bỏ qua tất cả các cơ chế xác thực khi xảy ra sự cố.
+This matrix guides test design; it is not a call to bypass all authentication during incidents.
 
-| Thành phần gặp sự cố | Bẫy thường gặp | Điều cần chứng minh |
+| Failed Component | Common Trap | What Must Be Proven |
 |---|---|---|
-| IdP hoặc federation | Tài khoản khẩn cấp vẫn chuyển hướng tới IdP đó | Cơ chế xác thực thay thế hoạt động theo thiết kế và chính sách đã duyệt |
-| Dịch vụ MFA | Phương tiện khẩn cấp vẫn gọi cùng dịch vụ đang lỗi | Phương thức xác thực khẩn cấp khả dụng; không vô hiệu hóa MFA đại trà |
-| Cổng PAM | Mọi tài liệu và credential khẩn cấp chỉ lấy được qua cổng PAM | Có phương án khôi phục hoặc đường quản trị khác đúng phạm vi |
-| Vault | Credential cứu vault nằm duy nhất trong vault | Có phương tiện khôi phục được bảo vệ và đã kiểm chứng ngoài phụ thuộc vòng |
-| KMS/HSM hoặc vật liệu khóa | Bản sao lưu tồn tại nhưng không giải mã được | Khôi phục được dữ liệu cùng các điều kiện truy cập khóa cần thiết |
-| DNS, VPN hoặc mạng quản trị | Đường dự phòng dùng cùng thành phần mạng bị hỏng | Tên miền, định tuyến và đường kết nối thay thế phù hợp với kịch bản |
-| SIEM hoặc nơi nhận log | Không có thông báo và không biết ai đã dùng tài khoản | Có ghi nhận tại nguồn, thông báo thay thế và đối soát sau khi kết nối trở lại |
-| Người giữ credential vắng mặt | Chỉ một người biết vị trí hoặc cách mở kho | Người thay thế được xác định và kiểm tra được khả năng nhận nhiệm vụ |
+| IdP or federation | Emergency account still redirects to that IdP | Alternate auth works per design and approved policy |
+| MFA service | Emergency factors still call the broken service | Emergency auth method works; no wholesale MFA disablement |
+| PAM portal | All docs and emergency credentials live only inside PAM portal | Scoped recovery option or alternate admin path exists |
+| Vault | Vault-rescue credential stored solely inside the vault | Protected, verified recovery material exists outside circular dependencies |
+| KMS/HSM or key material | Backups exist yet cannot decrypt | Data recovers alongside required key-access conditions |
+| DNS, VPN, or management network | Backup path relies on the broken network component | Alternate naming, routing, and connectivity match the scenario |
+| SIEM or log receiver | No alert fires and nobody knows who used the account | Local source logging, alternate alerting, and post-reconnect reconciliation exist |
+| Custodian unavailable | Only one person knows where or how to open the store | Backups/alternates are designated and tested taking custody |
 
-Không được “kiểm thử IdP down” bằng cách chỉ tắt một chính sách đăng nhập trong khi trình duyệt vẫn còn phiên SSO hợp lệ. Cần bảo đảm phép thử thực sự loại bỏ phụ thuộc đang đánh giá, ví dụ dùng phiên đăng nhập mới và mô phỏng lỗi tại môi trường kiểm thử phù hợp.
+Never "test IdP down" merely by toggling off a login policy while the browser still holds an active SSO session. Ensure the test genuinely eliminates the dependency being evaluated, e.g., using fresh login sessions and simulating outages in an appropriate test environment.
 
-### 4.2. Đường ngoài băng cũng có phụ thuộc
+### 4.2. Out-of-Band Paths Have Dependencies Too
 
-Console quản trị vật lý hoặc cloud console không tự động độc lập. Nó có thể vẫn cần điện, mạng, tài khoản nền tảng, thiết bị xác thực hoặc quyền truy cập phòng máy.
+Physical or cloud management consoles are not automatically independent. They may still require power, network, platform accounts, authenticators, or data center access.
 
-Khi ghi “có console”, cần ghi thêm:
+When writing "console available," also document:
 
-- Console nào và áp dụng cho tài sản nào.
-- Ai có quyền mở console.
-- Credential hoặc phương tiện xác thực nằm ở đâu.
-- Cách tới console khi VPN hay directory gặp lỗi.
-- Console cho phép hoàn thành tác vụ khôi phục nào.
-- Nhật ký hoặc bằng chứng phiên được lưu ở đâu.
+- Which console and for which assets.
+- Who holds rights to open that console.
+- Where credentials or authenticators reside.
+- How to reach the console if VPN or directory fails.
+- Which recovery tasks the console can actually finish.
+- Where session logs or evidence get stored.
 
-Nếu một bước phụ thuộc vào nhà cung cấp, thời gian phản hồi và cách liên hệ cũng là một phần của giả định phục hồi. Không tính đó là khả năng đã có sẵn trong tay đội trực ca nếu chưa xác minh.
+If a step depends on a vendor, response SLAs and contact flows form part of recovery assumptions. Never count it as ready for on-call use without verification.
 
-## 5. Thiết kế danh tính và credential khẩn cấp
+## 5. Designing Emergency Identities and Credentials
 
-### 5.1. Danh tính chuyên dụng, có chủ sở hữu
+### 5.1. Dedicated Identities with Owners
 
-Mỗi danh tính khẩn cấp cần có:
+Every emergency identity needs:
 
-- Mã định danh, phạm vi tài sản và mục đích.
-- Chủ sở hữu nghiệp vụ hoặc nền tảng chịu trách nhiệm.
-- Người quản lý vòng đời và người kiểm tra độc lập.
-- Trạng thái thường lệ: được bật, bị vô hiệu hóa hay chỉ có thể kích hoạt qua một cơ chế xác định.
-- Phương thức xác thực và nơi lưu phương tiện truy cập.
-- Điều kiện kích hoạt và quy trình kết thúc.
-- Chu kỳ rà soát và ngày kiểm thử thành công gần nhất.
+- Identifier, asset scope, and purpose.
+- Accountable business or platform owner.
+- Lifecycle custodian and independent reviewer.
+- Normal state: enabled, disabled, or activatable only via a defined mechanism.
+- Auth method and custody storage location.
+- Activation triggers and closure workflow.
+- Review cadence and most recent successful test date.
 
-Trạng thái thường lệ phụ thuộc thiết kế. Một tài khoản bị vô hiệu hóa mà chỉ có thể bật bằng chính IdP đang lỗi không đáp ứng kịch bản IdP down. Một tài khoản luôn bật có thể tránh phụ thuộc đó nhưng làm tăng nhu cầu bảo vệ credential, hạn chế đường truy cập và phát hiện mọi lần sử dụng.
+Normal state depends on design. A disabled account enableable only by the broken IdP fails the IdP-down scenario. An always-enabled account avoids that dependency yet demands stronger credential protection, path restrictions, and alerting on every use.
 
-Không có một trạng thái mặc định phù hợp cho mọi nền tảng. Lựa chọn phải được giải thích bằng kịch bản lỗi và được thử nghiệm.
+No single default state fits every platform. Choices must be justified by failure scenarios and tested.
 
-### 5.2. Ưu tiên truy nguyên người thực hiện
+### 5.2. Prioritize Individual Attribution
 
-Nếu nền tảng hỗ trợ, dùng danh tính cá nhân hoặc cơ chế cấp quyền có thể gắn người dùng với phiên khẩn cấp. Khi buộc phải dùng một tài khoản khẩn cấp dùng chung, cần nối được chuỗi bằng chứng:
+Where platforms allow, use individual identities or grant mechanisms tying a specific person to the emergency session. When forced to use a shared emergency account, connect this evidence chain:
 
 ```text
-Người nhận nhiệm vụ
-  → quyết định kích hoạt
-  → sự kiện nhận credential / phương tiện xác thực
-  → phiên trên hệ thống đích
-  → hành động khôi phục
-  → thu hồi và xác nhận kết thúc
+Assigned responder
+  -> activation decision
+  -> credential / authenticator checkout event
+  -> target system session
+  -> recovery actions
+  -> revocation and closure verification
 ```
 
-Log “emergency-admin đăng nhập” không đủ để kết luận người nào thực hiện. Cần sự kiện bàn giao, mã sự cố, thiết bị nguồn và các bằng chứng liên quan. Nếu có nhiều người cùng dùng một credential, phải xử lý rõ cách phân biệt phiên; không phỏng đoán danh tính từ tên tài khoản.
+A log saying "`emergency-admin` logged in" cannot identify which human acted. You need custody handover events, incident IDs, source device details, and linked evidence. If multiple people use one credential, handle session attribution explicitly rather than guessing from account names.
 
-### 5.3. Bảo vệ phương tiện truy cập
+### 5.3. Protecting Access Material
 
-Tùy kiến trúc, phương tiện có thể là credential được lưu trong kho độc lập, thiết bị xác thực, vật liệu khôi phục hoặc một quy trình phục hồi do nền tảng hỗ trợ.
+Depending on architecture, access material may be credentials in an independent store, hardware authenticators, recovery shares, or platform-native recovery flows.
 
-Các nguyên tắc vận hành cần kiểm tra:
+Operational principles to check:
 
-- Vị trí lưu đủ độc lập với lỗi dự kiến nhưng vẫn nằm trong kiểm soát của tổ chức.
-- Người mở kho được xác thực; sự kiện mở và bàn giao được ghi nhận.
-- Không để cùng một cá nhân có thể âm thầm lấy mọi yếu tố nếu thiết kế yêu cầu phân tách trách nhiệm.
-- Có phương án cho người giữ vắng mặt, mất thiết bị hoặc thay đổi nhân sự.
-- Bản sao khẩn cấp và phương tiện dự phòng được kiểm kê; không có bản sao vô chủ.
-- Credential, mã khôi phục và khóa riêng không xuất hiện trong ticket, ảnh chụp, chat hoặc gói bằng chứng.
-- Runbook chứa định vị và thao tác nhận phương tiện, không chứa trực tiếp bí mật.
+- Storage is sufficiently independent of expected failures while remaining under organizational control.
+- Custody openers are authenticated; opening and handover events are logged.
+- No single person can silently extract all factors if design requires separation of duties.
+- Contingencies exist for absent custodians, lost devices, or personnel changes.
+- Emergency copies and backup tokens are inventoried; no orphaned copies exist.
+- Credentials, recovery codes, and private keys never appear in tickets, screenshots, chats, or evidence bundles.
+- Runbooks describe locations and retrieval steps, never raw secrets.
 
-Hai người phê duyệt không tương đương với chia sẻ mật mã theo ngưỡng; hai kho lưu cũng không tự động tạo thành kiểm soát hai người. Cần mô tả đúng cơ chế đang áp dụng và những hành động một người có thể tự làm.
+Two approvers do not equal cryptographic threshold sharing; two storage boxes do not automatically create dual control. Accurately describe the active mechanism and what one person could do alone.
 
-### 5.4. Không quên vòng đời của credential
+### 5.4. Do Not Forget Credential Lifecycle
 
-Credential có thể hết hạn, bị thay đổi bởi chính sách, bị khóa sau nhiều lần đăng nhập sai hoặc mất hiệu lực khi nền tảng được phục hồi từ bản sao lưu. Phương tiện xác thực có thể hỏng hoặc không còn tương thích.
+Credentials can expire, get rotated by policy, lock out after bad attempts, or desync when platforms restore from backups. Hardware authenticators can break or become incompatible.
 
-Vì vậy, cần kiểm tra định kỳ khả năng sử dụng, đối chiếu trạng thái tại hệ thống đích và cập nhật phương án sau thay đổi. Chỉ kiểm tra “đã có một mục trong vault” không phát hiện được các lỗi này.
+Periodically test usability, reconcile target state, and update plans after changes. Checking only "an item exists in the vault" misses these failures.
 
-## 6. Quyền khẩn cấp phải gắn với tác vụ khôi phục
+## 6. Emergency Privileges Must Tie to Recovery Tasks
 
-### 6.1. Least privilege vẫn áp dụng
+### 6.1. Least Privilege Still Applies
 
-Tác vụ khôi phục thường cần quyền mạnh, nhưng không vì vậy mà bỏ qua việc xác định phạm vi. Với mỗi quyền cần trả lời:
+Recovery tasks often need strong rights, yet scoping still matters. For each permission answer:
 
-1. Quyền đó dùng cho hành động khôi phục nào?
-2. Có cách thực hiện với quyền hẹp hơn không?
-3. Nó tác động tới tài sản, tenant hoặc môi trường nào?
-4. Có thể giới hạn thiết bị nguồn, đường kết nối hoặc thời gian sử dụng không?
-5. Làm thế nào chứng minh quyền đã hết sau khi xử lý?
+1. Which recovery action uses this permission?
+2. Can it execute with narrower rights?
+3. Which assets, tenants, or environments does it affect?
+4. Can source devices, connection paths, or duration be bounded?
+5. How do we prove the permission ended post-incident?
 
-JEA phù hợp khi có thể giới hạn tập lệnh hoặc thao tác khôi phục. Tuy nhiên, lớp giới hạn đó cũng phải khả dụng trong kịch bản lỗi. Không tuyên bố đã có JEA nếu tài khoản vẫn có một đường khác để thực thi toàn bộ quyền quản trị.
+JEA fits when recovery commands or operations can be constrained. Still, that restriction layer must also survive the failure scenario. Never claim JEA coverage if the account holds another path to unrestricted admin rights.
 
-### 6.2. Thời hạn yêu cầu và thời hạn thực thi là hai việc khác nhau
+### 6.2. Requested Duration and Enforced Duration Differ
 
-Ticket ghi “quyền có hiệu lực 60 phút” chỉ là một quy định vận hành nếu không có cơ chế thực thi tương ứng.
+A ticket saying "access valid 60 minutes" is merely an administrative rule unless an enforcement mechanism backs it.
 
-Cần phân biệt:
+Distinguish:
 
-- Thời hạn phê duyệt: khoảng thời gian được phép sử dụng.
-- Thời hạn credential hoặc token: khi phương tiện xác thực hết hiệu lực.
-- Thời hạn quyền: khi vai trò hoặc nhóm đặc quyền bị thu hồi.
-- Thời hạn phiên: khi phiên đang hoạt động bị đóng hoặc mất quyền.
-- Thời điểm xác nhận kết thúc: khi đội vận hành có bằng chứng đã kiểm tra trạng thái thực tế.
+- Approval window: time allowed for usage.
+- Credential or token lifetime: when auth material expires.
+- Permission lifetime: when roles or privileged groups drop.
+- Session lifetime: when open sessions close or lose rights.
+- Closure verification time: when ops obtains evidence of real state.
 
-Những mốc này có thể khác nhau. Thu hồi một vai trò chưa chắc đóng mọi phiên; đổi mật khẩu chưa chắc hủy mọi token hoặc kết nối đang mở. Cách thực thi phụ thuộc nền tảng và phải được thử với đúng loại phiên sử dụng.
+These timestamps can diverge. Dropping a role may not close existing sessions; changing passwords may not kill issued tokens or open connections. Enforcement depends on platform mechanics and must be tested with the exact session type used.
 
-### 6.3. Kế hoạch thu hồi là điều kiện trước khi kích hoạt
+### 6.3. Revocation Plan Is a Prerequisite Before Activation
 
-Trước khi mở quyền khẩn cấp, runbook phải chỉ rõ cách:
+Before opening emergency access, runbooks must detail how to:
 
-- Ngăn đăng nhập mới.
-- Xử lý các phiên và token đã cấp theo cơ chế nền tảng.
-- Loại bỏ quyền hoặc thành viên nhóm tạm thời.
-- Thu hồi phương tiện đã bàn giao.
-- Luân chuyển credential có khả năng đã lộ hoặc đã được dùng.
-- Kiểm tra tác động tới dịch vụ phụ thuộc trước khi thay secret dùng chung.
-- Xác nhận hệ thống quay lại đường quản trị thông thường.
+- Block new logins.
+- Handle issued sessions and tokens per platform mechanics.
+- Remove temporary grants or group memberships.
+- Reclaim handed-over access material.
+- Rotate credentials potentially exposed or used.
+- Check dependent services before changing shared secrets.
+- Confirm normal admin paths are back in service.
 
-Nếu không thể tự động kết thúc một loại phiên, phải có bước thủ công được giao cho người cụ thể, thời hạn, cách kiểm tra và cơ chế nhắc hoặc escalations. Không gọi một biện pháp thủ công là “tự động hết quyền”.
+If a session type cannot terminate automatically, assign a manual step to a named role with a deadline, verification check, and escalation path. Never label a manual step "automatic expiration."
 
-## 7. Phê duyệt và phân công khi đường thông thường bị lỗi
+## 7. Approval and Assignment When Normal Paths Break
 
-Một quy trình khẩn cấp cần bảo đảm kiểm soát nhưng vẫn thực hiện được khi hệ thống phê duyệt hoặc người phê duyệt thông thường không khả dụng.
+An emergency flow must preserve control while still running when normal approval tools or approvers are unreachable.
 
-### 7.1. Xác định tiêu chí kích hoạt
+### 7.1. Define Activation Criteria
 
-Tiêu chí nên dựa trên tình huống cụ thể, chẳng hạn:
+Criteria should rest on concrete conditions, such as:
 
-- Không thể quản trị một hệ thống quan trọng qua đường thông thường.
-- Chậm khôi phục có nguy cơ vượt thời gian gián đoạn mà dịch vụ chấp nhận.
-- Một sự cố an ninh cần hành động khẩn cấp, trong khi đường quản trị chính không dùng được.
-- Cần phục hồi một thay đổi sai làm mất quyền điều khiển.
+- Inability to administer a critical system via normal paths.
+- Recovery delay risking breach of service-acceptable downtime.
+- Security incident needing urgent action while primary admin paths fail.
+- Need to revert a bad change causing loss of control.
 
-“Đang bận”, “không muốn chờ phê duyệt” hoặc “đường thường hơi chậm” không tự động là lý do kích hoạt.
+"Busy," "don't want to wait for approval," or "normal path is slow" are not valid activation reasons.
 
-Ngưỡng thời gian và mức độ sự cố do tổ chức quyết định theo dịch vụ. Không lấy số phút trong ví dụ đào tạo làm tiêu chuẩn bắt buộc.
+Time thresholds and incident tiers belong to the organization per service needs. Never treat minutes in training examples as mandatory standards.
 
-### 7.2. Các vai trò tối thiểu
+### 7.2. Minimum Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Người chỉ huy hoặc điều phối sự cố | Xác nhận tình huống, phạm vi, ưu tiên và quyết định kích hoạt theo chính sách |
-| Người phê duyệt khẩn cấp | Chấp thuận phạm vi và thời gian; áp dụng tuyến thay thế nếu được ủy quyền |
-| Người thực hiện | Nhận quyền, làm đúng tác vụ, ghi lại thay đổi và bàn giao |
-| Người giữ phương tiện truy cập | Xác minh điều kiện bàn giao, ghi nhận ai nhận và khi nào |
-| Người giám sát hoặc ghi chép | Theo dõi sử dụng, lưu timeline và các bằng chứng được phép |
-| Chủ hệ thống | Xác nhận chức năng đã khôi phục và tác động của thay đổi |
-| Người rà soát sau sự kiện | Đối soát quyền, hành động, credential và cải tiến quy trình |
+| Incident commander or coordinator | Confirm situation, scope, priority, and activation decision per policy |
+| Emergency approver | Approve scope and duration; use delegated alternate lines if needed |
+| Executor | Receive rights, execute exact task, log changes, hand over |
+| Access material custodian | Verify handover conditions, record who received what and when |
+| Observer or scribe | Monitor usage, maintain timeline, save permitted evidence |
+| System owner | Confirm restored functionality and change impact |
+| Post-event reviewer | Reconcile rights, actions, credentials, and process improvements |
 
-Tổ chức nhỏ có thể phải kiêm nhiệm một số vai trò. Khi đó cần xác định xung đột lợi ích và biện pháp bù đắp phù hợp, chẳng hạn rà soát độc lập sau sự kiện. Không ghi “đủ phân tách” nếu thực tế một người tự phê duyệt, tự lấy credential và tự xác nhận mọi bằng chứng.
+Smaller organizations may combine roles. When doing so, identify conflicts of interest and compensating controls, such as independent post-event reviews. Never mark "sufficient separation" if one person self-approves, grabs credentials, and signs off all evidence alone.
 
-### 7.3. Phương án khi không liên lạc được người phê duyệt
+### 7.3. Plan When Approvers Are Unreachable
 
-Chính sách phải có tuyến thay thế, điều kiện sử dụng và giới hạn quyền rõ ràng. Nếu có cơ chế cho phép hành động ngay theo thẩm quyền khẩn cấp được phê duyệt trước, cần quy định cách ghi nhận lý do, thông báo và rà soát sau đó.
+Policy needs clear alternate lines, usage conditions, and permission bounds. If pre-authorized emergency authority allows immediate action, specify rationale logging, notifications, and post-event review.
 
-Phê duyệt bổ sung sau sự kiện chỉ hợp lệ khi chính sách đã cho phép hình thức đó trong tình huống tương ứng. Không dùng việc bổ sung ticket sau này để hợp thức hóa một hành động vượt thẩm quyền.
+Retroactive approval is valid only where policy explicitly permits it for that scenario. Never use post-hoc tickets to legitimize unauthorized actions.
 
-Kênh liên lạc thay thế cũng phải được xác thực. Một cuộc gọi tự xưng là người chỉ huy không đủ; cần cách kiểm tra người gọi theo danh bạ hoặc cơ chế xác minh đã chuẩn bị.
+Alternate communication channels need authentication too. A caller claiming to be the commander is insufficient; verify identity via pre-arranged directories or verification mechanisms.
 
-## 8. Runbook phải sử dụng được trong lúc căng thẳng
+## 8. Runbooks Must Work Under Pressure
 
-Runbook cần đủ cụ thể để một người trực ca đã được đào tạo có thể thực hiện mà không cần tác giả ngồi cạnh.
+Runbooks must be specific enough for a trained on-call engineer to execute without the author sitting beside them.
 
-### 8.1. Nội dung bắt buộc của runbook
+### 8.1. Mandatory Runbook Contents
 
-1. Mã runbook, chủ sở hữu, phiên bản và ngày kiểm thử.
-2. Tài sản và kịch bản lỗi được bao phủ.
-3. Dấu hiệu đủ điều kiện kích hoạt và các trường hợp không áp dụng.
-4. Danh sách vai trò cùng tuyến liên hệ thay thế.
-5. Vị trí tài liệu, thiết bị và phương tiện truy cập khẩn cấp.
-6. Các điều kiện ban đầu và cách xác minh danh tính người tham gia.
-7. Trình tự phê duyệt, nhận quyền, mở phiên và ghi nhận mã sự cố.
-8. Tác vụ khôi phục được phép cùng điểm dừng nếu kết quả khác dự kiến.
-9. Kiểm tra chức năng sau thay đổi và phương án quay lui nếu có thể.
-10. Đóng phiên, thu hồi quyền, xử lý credential và bàn giao.
-11. Cách thu thập, bảo vệ và đối soát bằng chứng.
-12. Người xác nhận kết thúc và bước rà soát sau sự kiện.
+1. Runbook ID, owner, version, and last test date.
+2. Covered assets and failure scenarios.
+3. Activation eligibility indicators and non-applicable cases.
+4. Role roster with alternate contact lines.
+5. Locations of docs, devices, and emergency access materials.
+6. Preconditions and participant identity verification steps.
+7. Sequence for approval, privilege retrieval, session opening, and incident ID logging.
+8. Permitted recovery tasks plus stop criteria if results diverge from expectations.
+9. Post-change functional checks and rollback options where feasible.
+10. Session closure, privilege revocation, credential handling, and handover.
+11. Evidence collection, protection, and reconciliation steps.
+12. Closure verifier and post-event review steps.
 
-Các lệnh hoặc thao tác phụ thuộc sản phẩm phải được đội sở hữu nền tảng xác nhận và thử nghiệm trong môi trường thích hợp. Không sao chép một lệnh thay đổi quyền từ ví dụ chung rồi coi là runbook production.
+Product-specific commands or steps must be confirmed and tested by the platform-owning team in appropriate environments. Never copy generic permission commands into a production runbook untested.
 
-### 8.2. Khả năng tiếp cận runbook
+### 8.2. Runbook Accessibility
 
-Có tài liệu trên wiki nhưng wiki yêu cầu đăng nhập qua IdP đang hỏng là một lỗi thiết kế. Cần chuẩn bị bản khẩn cấp được quản lý phiên bản và có thể truy cập trong kịch bản đã chọn.
+Keeping docs on a wiki that requires logging in via the broken IdP is a design bug. Maintain version-controlled emergency copies accessible during the chosen outage scenario.
 
-Bản ngoại tuyến cũng cần kiểm soát: ai được giữ, khi nào cập nhật, làm sao nhận biết bản cũ và cách thu hồi khi người giữ đổi vai trò. Không đưa bí mật vào bản in chỉ để tiện thao tác.
+Offline copies need controls too: who holds them, update schedules, spotting stale versions, and retrieving copies on role changes. Never print secrets inside paper backups just for convenience.
 
-## 9. Giám sát và bằng chứng trong điều kiện suy giảm
+## 9. Monitoring and Evidence Under Degraded Conditions
 
-### 9.1. Phải phát hiện cả hoạt động bất thường lẫn hoạt động hợp lệ
+### 9.1. Detect Both Anomalous and Legitimate Usage
 
-Nên ghi nhận các sự kiện liên quan đến:
+Log events covering:
 
-- Mở hoặc thay đổi nơi lưu phương tiện truy cập khẩn cấp.
-- Thay đổi cấu hình, quyền hoặc phương thức xác thực của danh tính khẩn cấp.
-- Thử đăng nhập thất bại, đăng nhập thành công và mở phiên.
-- Kích hoạt hoặc kéo dài quyền tạm thời.
-- Hành động khôi phục quan trọng.
-- Kết thúc phiên, thu hồi quyền và luân chuyển credential.
-- Thất bại của chính cơ chế ghi log hoặc thông báo.
+- Opening or modifying emergency access material storage.
+- Changing config, permissions, or auth methods of emergency identities.
+- Failed logins, successful logins, and session launches.
+- Temporary privilege activation or extension.
+- Critical recovery actions.
+- Session closure, privilege revocation, and credential rotation.
+- Failures of logging or notification mechanisms themselves.
 
-Một lần đăng nhập hợp lệ vẫn cần thông báo để đội an ninh biết break-glass đang được sử dụng. Cảnh báo “đã được phê duyệt” có thể mang cách xử lý khác cảnh báo không có mã sự cố; không nên tắt toàn bộ phát hiện chỉ vì đang có diễn tập.
+Even a legitimate login needs notifications so security knows break-glass is active. An "approved" alert may handle differently from an un-ticketed alert; never turn off all detection just because a drill is running.
 
-### 9.2. Khi SIEM không khả dụng
+### 9.2. When SIEM Is Unavailable
 
-Mất SIEM không nhất thiết đồng nghĩa với mất toàn bộ khả năng ghi nhận. Có thể còn log tại hệ thống đích, thiết bị quản trị, cổng ngoài băng hoặc một kênh thu thập độc lập.
+Losing SIEM does not mean losing all recording capability. Logs may remain on target systems, admin devices, out-of-band gateways, or independent collectors.
 
-Runbook cần quy định:
+Runbooks must specify:
 
-- Nguồn nào vẫn ghi được log.
-- Dung lượng, thời gian lưu và cách bảo vệ log tại nguồn.
-- Kênh thông báo thay thế cho người chịu trách nhiệm.
-- Cách ghi timeline nếu hệ thống ticket cũng lỗi.
-- Cách đưa bằng chứng vào kho tập trung khi dịch vụ hoạt động lại.
-- Cách đánh dấu các khoảng trống quan sát.
+- Which sources continue logging.
+- Source log capacity, retention, and protection.
+- Alternate notification channels to accountable leads.
+- How timelines are recorded if ticketing is also down.
+- How evidence ships back to central archives once services recover.
+- How observation gaps are marked.
 
-Nếu nguồn thời gian không đồng bộ, lưu cả dấu thời gian gốc và sai lệch đã biết khi đối soát. Không chỉnh sửa âm thầm log gốc để làm timeline trông liền mạch.
+If clocks skew across sources, keep raw timestamps plus known offsets during reconciliation. Never silently edit raw logs to make timelines look seamless.
 
-### 9.3. Bảo vệ bằng chứng
+### 9.3. Protecting Evidence
 
-Gói bằng chứng nên lưu mã sự cố, người thực hiện, phạm vi được duyệt, thời gian, mã phiên, thay đổi và kết quả thu hồi. Tránh lưu secret hoặc dữ liệu nhạy cảm không cần thiết.
+Evidence packages should store incident ID, actor, approved scope, timestamps, session IDs, changes, and revocation results. Avoid storing secrets or unnecessary sensitive data.
 
-Kiểm soát truy cập và lưu trữ hạn chế sửa đổi giúp bảo vệ bằng chứng. Giá trị băm hỗ trợ phát hiện một bản sao bị thay đổi so với giá trị đã lưu tin cậy; tự tạo một tệp và giá trị băm bên cạnh không chứng minh ai đã tạo tệp hoặc rằng dữ liệu gốc là đúng.
+Access controls and append-restricted storage protect evidence. Hashes detect altered copies against trusted reference values; generating a file alongside its own hash does not prove who made the file or that raw data was truthful.
 
-Nếu không có session recording trong đường khẩn cấp, phải nói rõ khoảng trống và cơ chế thay thế đã được chấp thuận. Không gắn nhãn “ghi hình đầy đủ” cho một timeline được viết thủ công.
+If emergency paths lack session recording, state that gap and approved compensating mechanisms clearly. Never label a manually written timeline "full video recording."
 
-## 10. Diễn tập để chứng minh khả năng khôi phục
+## 10. Drills to Prove Recovery Capability
 
-### 10.1. Chọn cấp độ diễn tập
+### 10.1. Choose Drill Depth
 
-- **Tabletop:** đi qua tình huống, vai trò, liên lạc và quyết định. Phù hợp để tìm lỗ hổng quy trình nhưng chưa chứng minh đăng nhập hay quyền thực tế.
-- **Kiểm thử kỹ thuật trong môi trường kiểm thử:** mô phỏng lỗi, xác thực, cấp quyền, khôi phục, cảnh báo và thu hồi. Cần ghi rõ mức tương đồng với production.
-- **Kiểm tra có kiểm soát tại production:** xác minh những phần chỉ có thể chứng minh tại đích thật, theo phạm vi và cửa sổ đã phê duyệt.
+- **Tabletop:** walk through scenarios, roles, contacts, and decisions. Good for finding process gaps, yet does not prove live logins or real permissions.
+- **Technical tests in test environments:** simulate faults, auth, grants, recovery, alerts, and revocation. Document fidelity relative to production.
+- **Controlled production checks:** verify items provable only on real targets, within approved scopes and windows.
 
-Không tạo sự cố trên production chỉ để hoàn thành checklist. Phép thử ảnh hưởng dịch vụ phải có phạm vi, điều kiện dừng, người điều phối và phương án khôi phục được chấp thuận trước.
+Never trigger live production outages just to check a box. Service-impacting tests need pre-approved scope, stop criteria, coordinators, and recovery plans.
 
-Kết quả từ môi trường kiểm thử không tự động chứng minh credential production còn dùng được. Cần xác định phần nào được kiểm chứng trực tiếp và phần nào vẫn là giả định hoặc chênh lệch môi trường.
+Lab results do not automatically prove production credentials still work. Identify what was verified directly vs. remaining environment assumptions or deltas.
 
-### 10.2. Bộ kịch bản nghiệm thu gợi ý
+### 10.2. Suggested Acceptance Scenario Suite
 
-| Mã | Kịch bản | Bằng chứng đạt |
+| ID | Scenario | Passing Evidence |
 |---|---|---|
-| BG-T01 | IdP không thể phục vụ đăng nhập mới | Người được chỉ định vào được theo đường thay thế; không dùng phiên SSO còn hiệu lực để che phụ thuộc |
-| BG-T02 | Người giữ phương tiện chính vắng mặt | Người thay thế nhận và dùng được phương tiện theo đúng thẩm quyền |
-| BG-T03 | Thực hiện tác vụ khôi phục tối thiểu | Tác vụ thành công trên đúng phạm vi; chức năng sau phục hồi được xác nhận |
-| BG-T04 | Người không có thẩm quyền yêu cầu sử dụng | Yêu cầu bị từ chối, có ghi nhận, không được bàn giao bí mật |
-| BG-T05 | Đã quá thời gian hoặc yêu cầu vượt phạm vi | Hệ thống hoặc quy trình thực thi giới hạn đúng như thiết kế; mọi hạn chế được ghi rõ |
-| BG-T06 | Kết thúc phiên và thu hồi quyền | Đăng nhập mới không còn được phép theo trạng thái dự kiến; các phiên/token thuộc phạm vi được xử lý và kiểm tra |
-| BG-T07 | SIEM hoặc kênh thông báo chính bị lỗi | Có bằng chứng tại nguồn, thông báo thay thế và đối soát sau khi khôi phục |
-| BG-T08 | Credential hoặc phương tiện đã được thay | Phương tiện mới hoạt động; phương tiện cũ bị vô hiệu theo đúng loại credential và hành vi phiên đã được xác minh |
+| BG-T01 | IdP unable to serve new logins | Designated responder enters via alternate path; no cached SSO session masking dependency |
+| BG-T02 | Primary custodian absent | Alternate receives and uses access material under proper authority |
+| BG-T03 | Execute minimum recovery task | Task succeeds in right scope; post-recovery functionality confirmed |
+| BG-T04 | Unauthorized person requests use | Request denied, logged, no secrets handed over |
+| BG-T05 | Time expires or request exceeds scope | System or process enforces limits as designed; all constraints logged |
+| BG-T06 | Close session and revoke access | New logins denied per expected state; in-scope sessions/tokens handled and checked |
+| BG-T07 | Primary SIEM or alerting fails | Source-level evidence, alternate alerting, and post-recovery reconciliation exist |
+| BG-T08 | Credential or material rotated | New material works; old material invalidated per type and session behavior verified |
 
-Các thử nghiệm từ chối không nên khóa tài khoản cứu hộ thật hoặc làm cạn phương tiện khôi phục dùng một lần. Chọn cách thử phù hợp trong môi trường kiểm thử, hoặc dùng kiểm tra cấu hình kết hợp phép thử production được duyệt.
+Negative tests must avoid locking real rescue accounts or exhausting single-use recovery materials. Pick safe test-env methods or config checks paired with approved production probes.
 
-### 10.3. Đo thời gian theo các mốc rõ ràng
+### 10.3. Measure Time Using Clear Milestones
 
-Một diễn tập có thể ghi:
+A drill can record:
 
 ```text
-t0: Xác nhận đường quản trị thông thường không dùng được
-t1: Quyết định kích hoạt break-glass
-t2: Người thực hiện nhận đủ phương tiện và điều kiện truy cập
-t3: Đăng nhập được vào phạm vi khẩn cấp
-t4: Hoàn thành tác vụ khôi phục và xác nhận chức năng
-t5: Đóng phiên, thu hồi và kiểm tra trạng thái kết thúc
+t0: Confirm normal admin path is unusable
+t1: Decision to activate break-glass
+t2: Executor receives all required access material and conditions
+t3: Logged into emergency scope
+t4: Completed recovery task and verified functionality
+t5: Closed sessions, revoked rights, and verified end state
 ```
 
-Từ đó:
+From there:
 
-- Thời gian tới truy cập hữu dụng: `t3 - t0`.
-- Thời gian tới hoàn thành khôi phục trong kịch bản: `t4 - t0`.
-- Thời gian đóng quyền sau phục hồi: `t5 - t4`.
+- Time to usable access: `t3 - t0`.
+- Time to scenario recovery completion: `t4 - t0`.
+- Time to close access post-recovery: `t5 - t4`.
 
-Chỉ số thứ nhất không thay thế thời gian khôi phục dịch vụ. Đăng nhập nhanh nhưng không đủ quyền sửa lỗi vẫn là thất bại đối với tác vụ khôi phục.
+The first metric does not replace service recovery time. Logging in fast yet lacking rights to fix the fault remains a failure for the recovery task.
 
-Mọi mục tiêu thời gian cần được chủ dịch vụ chấp thuận. Một kết quả diễn tập không bảo đảm mọi sự cố thực tế đều đạt cùng thời gian.
+All time targets require service owner sign-off. One drill timing does not guarantee every live incident hits the same duration.
 
-## 11. Ví dụ nghiệm thu cho một đường khẩn cấp
+## 11. Acceptance Example for an Emergency Path
 
-Giả sử một nền tảng đặt mục tiêu minh họa: đội trực ca phải có truy cập quản trị hữu dụng trong 20 phút kể từ khi xác nhận lỗi IdP. Đây là mục tiêu giả định của ví dụ, không phải chuẩn chung cho PAM.
+Suppose a platform sets an illustrative target: on-call staff must reach usable admin access within 20 minutes of confirming an IdP outage. This is a scenario assumption, not a universal PAM benchmark.
 
-Phạm vi là khôi phục cấu hình federation của PAM. Đường break-glass dùng một cơ chế xác thực cục bộ mà nền tảng hỗ trợ, thiết bị quản trị được chỉ định và mạng quản trị riêng. Nó vẫn phụ thuộc vào PAM và không bao phủ tình huống PAM mất toàn bộ dữ liệu.
+Scope is restoring PAM federation configuration. The break-glass path uses a platform-supported local auth mechanism, a designated admin workstation, and a dedicated management network. It still depends on PAM itself and does not cover total PAM data loss.
 
-### 11.1. Diễn biến kiểm thử
+### 11.1. Test Progression
 
-1. Đội kiểm thử mô phỏng lỗi IdP ở môi trường kiểm thử, bảo đảm dùng phiên đăng nhập mới.
-2. Người trực ca xác nhận lỗi và khởi tạo hồ sơ sự cố qua kênh được chỉ định.
-3. Người phê duyệt thay thế xác nhận phạm vi vì người phê duyệt chính không tham gia diễn tập.
-4. Người giữ phương tiện kiểm tra danh tính và bàn giao theo quy trình.
-5. Người thực hiện mở phiên, ghi mã phiên và thực hiện tác vụ khôi phục được duyệt.
-6. Chủ hệ thống xác nhận đường federation hoạt động lại.
-7. Đội vận hành đóng phiên khẩn cấp, xử lý credential và kiểm tra các quyền còn lại.
-8. Người rà soát đối chiếu timeline, log và các bước thu hồi.
+1. Test team simulates IdP failure in the test environment, ensuring fresh login sessions.
+2. On-call lead confirms failure and initiates an incident record via the designated channel.
+3. Alternate approver confirms scope because primary approver sits out the drill.
+4. Custodian verifies identity and hands over material per workflow.
+5. Executor opens session, logs session ID, and completes the approved recovery task.
+6. System owner confirms federation works again.
+7. Operations closes emergency sessions, handles credentials, and checks lingering rights.
+8. Reviewer reconciles timeline, logs, and revocation steps.
 
-### 11.2. Kết quả cần đánh giá
+### 11.2. Results to Evaluate
 
-| Tiêu chí | Kết quả ví dụ | Nhận định |
+| Criterion | Example Result | Assessment |
 |---|---|---|
-| Truy cập hữu dụng trong mục tiêu | 14 phút | Đạt mục tiêu của ví dụ |
-| Người thay thế thực hiện được vai trò | Có bằng chứng xác minh và bàn giao | Đạt |
-| Tác vụ khôi phục hoàn thành | Có xác nhận chức năng | Đạt trong phạm vi thử |
-| Cảnh báo tới đội an ninh | Kênh chính lỗi, kênh thay thế hoạt động | Đạt nếu phù hợp thiết kế đã duyệt |
-| Thu hồi phiên | Một phiên vẫn còn hoạt động sau khi đổi credential | Chưa đạt |
-| Phương tiện cũ | Đăng nhập mới bằng phương tiện cũ bị từ chối | Chỉ chứng minh được phần đăng nhập mới |
+| Usable access within target | 14 minutes | Meets example target |
+| Alternate fills approver role | Verification and handover evidence exists | Pass |
+| Recovery task completed | Functional confirmation exists | Pass in test scope |
+| Alerts to security team | Primary channel failed, alternate worked | Pass if matching approved design |
+| Session revocation | One session stayed active after credential swap | Fail |
+| Old material | New login with old material denied | Proves only new-login portion |
 
-Kết luận: đường khẩn cấp chưa thể được nghiệm thu đầy đủ vì cơ chế kết thúc phiên chưa đạt. Không cộng các tiêu chí thành một tỷ lệ rồi bỏ qua lỗi thu hồi.
+Conclusion: the emergency path cannot yet be fully accepted because session termination failed. Never average criteria into a percentage and ignore a revocation flaw.
 
-Đội nền tảng cần bổ sung bước kết thúc hoặc vô hiệu hóa phiên theo khả năng thực tế của sản phẩm, cập nhật runbook và kiểm thử lại phần lỗi cùng các phần bị ảnh hưởng. Việc sửa ticket thành “đã đóng” không giải quyết phiên còn tồn tại.
+The platform team must add session termination or invalidation per real product capabilities, update runbooks, and retest the failed area plus affected flows. Changing a ticket to "closed" does not kill an open session.
 
-## 12. Mẫu hồ sơ bằng chứng cho checklist
+## 12. Sample Evidence Record for the Checklist
 
-Mẫu dưới đây là cấu trúc hồ sơ minh họa, không phải cấu hình để nạp vào một sản phẩm PAM. Hồ sơ thật phải tham chiếu bằng chứng đã tồn tại và không chứa credential.
+The template below illustrates record structure only, not config to load into a PAM product. Real records must link existing evidence and contain no credentials.
 
 ```yaml
 controlId: BG-PAM-ADMIN-01
@@ -465,140 +465,140 @@ decision:
   reason: emergency-session-remains-active-after-closure
 ```
 
-Một hồ sơ ghi tất cả giá trị `PASS` nhưng không có nguồn chứng minh không phải bằng chứng nghiệm thu. Nếu phép thử chưa được làm, dùng trạng thái thể hiện đúng việc đó thay vì suy ra thành công từ cấu hình dự kiến.
+A record filled with `PASS` values lacking proof sources is not acceptance evidence. If a test has not run, use a status showing that truthfully rather than inferring success from planned configs.
 
-Hồ sơ kiểm thử cần gắn với phiên bản runbook và cấu hình có liên quan. Sau thay đổi lớn, kết quả cũ vẫn hữu ích để truy vết nhưng không mặc nhiên chứng minh cấu hình mới.
+Test records must bind to relevant runbook and configuration versions. After major changes, old results remain useful for traceability without automatically proving the new config.
 
-## 13. Checklist quyết định trước production
+## 13. Pre-Production Decision Checklist
 
-### 13.1. Khả năng sử dụng
+### 13.1. Usability
 
-- [ ] Có danh sách tài sản, tác vụ khôi phục và kịch bản lỗi cần bao phủ.
-- [ ] Mỗi đường break-glass có chủ sở hữu và giới hạn được ghi rõ.
-- [ ] Credential hoặc phương tiện xác thực tại đích còn hiệu lực.
-- [ ] Người trực ca và người thay thế tiếp cận được runbook, thiết bị và phương tiện.
-- [ ] Đã kiểm thử đường truy cập trong điều kiện mô phỏng lỗi tương ứng.
-- [ ] Đã hoàn thành tác vụ khôi phục hữu ích, không chỉ đăng nhập thành công.
-- [ ] Thời gian đo được phù hợp mục tiêu đã được chủ dịch vụ chấp thuận.
+- [ ] Asset list, recovery tasks, and covered failure modes documented.
+- [ ] Every break-glass path has an owner and clear bounds.
+- [ ] Target-side credentials or authenticators remain valid.
+- [ ] On-call staff and alternates can access runbooks, devices, and access material.
+- [ ] Access path tested under simulated failure conditions.
+- [ ] Meaningful recovery task completed, not merely login success.
+- [ ] Measured timings meet service-owner-approved targets.
 
-### 13.2. Kiểm soát và trách nhiệm
+### 13.2. Controls and Accountability
 
-- [ ] Có tiêu chí kích hoạt, phạm vi quyền, thời hạn và tuyến thẩm quyền thay thế.
-- [ ] Phương tiện truy cập được bảo vệ; quá trình bàn giao truy nguyên được.
-- [ ] Quyền phù hợp tác vụ và không tự mở rộng sang tài sản khác.
-- [ ] Hoạt động dùng break-glass tạo thông báo tới người có trách nhiệm.
-- [ ] Có cách lưu bằng chứng khi một phần hạ tầng log hoặc ticket bị lỗi.
-- [ ] Các khoảng trống quan sát hoặc phân tách trách nhiệm đã được ghi và xử lý.
+- [ ] Activation criteria, permission scope, duration, and alternate authority lines defined.
+- [ ] Access material protected; handovers traceable.
+- [ ] Permissions match task and do not expand laterally to other assets.
+- [ ] Break-glass usage alerts accountable teams.
+- [ ] Fallback evidence capture exists if part of logging or ticketing fails.
+- [ ] Observability or separation-of-duties gaps documented and handled.
 
-### 13.3. Kết thúc và duy trì
+### 13.3. Closure and Maintenance
 
-- [ ] Đã thử đóng phiên, thu hồi quyền và kiểm tra khả năng đăng nhập lại.
-- [ ] Có cách xử lý token, phiên và credential theo đúng cơ chế nền tảng.
-- [ ] Có kế hoạch luân chuyển phương tiện sau sử dụng và xử lý bản sao cũ.
-- [ ] Có người xác nhận khôi phục đường quản trị thông thường.
-- [ ] Có lịch kiểm tra lại và các sự kiện thay đổi bắt buộc kiểm tra lại.
-- [ ] Các phát hiện còn mở có chủ sở hữu, hạn xử lý và quyết định rủi ro phù hợp.
+- [ ] Session closure, privilege revocation, and re-login blocking tested.
+- [ ] Tokens, sessions, and credentials handled per real platform mechanics.
+- [ ] Post-use material rotation and old-copy cleanup planned.
+- [ ] Accountable person confirms restoration of normal admin paths.
+- [ ] Retest cadence and mandatory change-driven retest triggers defined.
+- [ ] Open findings have owners, deadlines, and formal risk dispositions.
 
-Checklist phải đọc cùng bằng chứng. Ô đánh dấu là kết quả của phép kiểm tra, không thay thế phép kiểm tra.
+Read the checklist alongside evidence. Checkboxes record test outcomes; they do not replace tests.
 
-### 13.4. Ba loại kết luận cần phân biệt
+### 13.4. Three Conclusions to Distinguish
 
-**Đạt:** các điều kiện bắt buộc trong phạm vi đã duyệt có bằng chứng phù hợp, không còn lỗi chặn, và giới hạn được ghi rõ.
+**Pass:** mandatory conditions in approved scope have matching evidence, no blocking errors remain, and limits are stated clearly.
 
-**Chưa đạt:** tồn tại lỗi như không lấy được credential khi IdP lỗi, không đủ quyền thực hiện tác vụ, không biết ai đã dùng tài khoản, hoặc không kết thúc được quyền theo tiêu chí đã đặt.
+**Fail:** defects exist such as inability to fetch credentials when IdP fails, insufficient task rights, unknown actor attribution, or failure to end access per criteria.
 
-**Chấp nhận rủi ro có điều kiện:** người có thẩm quyền chấp nhận một thiếu hụt được nêu rõ, kèm phạm vi, thời hạn, biện pháp bù đắp và trách nhiệm xử lý. Đây là quyết định rủi ro riêng, không biến phép thử thất bại thành `PASS`.
+**Conditional risk acceptance:** authorized leadership accepts a stated deficiency with scope, expiration, compensating controls, and remediation ownership. This is a distinct risk decision; it never turns a failed test into `PASS`.
 
-Quyết định đưa dịch vụ vào production còn phụ thuộc quy trình phát hành của tổ chức. Người điền checklist không tự cấp quyền bỏ qua một tiêu chí bắt buộc nếu không có thẩm quyền đó.
+Moving into production also depends on organizational release governance. Checklist fillers cannot self-authorize waiving a mandatory criterion without proper authority.
 
-## 14. Quy trình sau mỗi lần sử dụng thật
+## 14. Post-Use Procedure After Every Live Event
 
-Một lần break-glass kết thúc khi trạng thái truy cập và chức năng hệ thống đã được xác minh, không chỉ khi sự cố được thông báo là ổn định.
+A break-glass event ends once access state and system health are verified, not merely when the outage is declared stable.
 
-Trình tự đóng cần bao gồm:
+Closure sequence should include:
 
-1. Xác nhận tác vụ khôi phục hoàn thành và các thay đổi đã được ghi nhận.
-2. Đóng các phiên khẩn cấp; xử lý token và kết nối liên quan theo phạm vi.
-3. Gỡ quyền tạm thời hoặc đưa danh tính về trạng thái thường lệ.
-4. Thu hồi phương tiện đã bàn giao và luân chuyển credential khi cần.
-5. Kiểm tra credential mới và xác nhận phương tiện cũ không còn dùng được theo cơ chế đã thiết kế.
-6. Kiểm tra đường quản trị thông thường hoạt động và không để lại lối tắt tạm thời.
-7. Thu thập, đối soát bằng chứng; ghi rõ dữ liệu thiếu hoặc chưa xác minh.
-8. Rà soát lý do kích hoạt, thẩm quyền, hành động và chênh lệch so với runbook.
-9. Giao các việc khắc phục, cập nhật tài liệu và quyết định phần cần diễn tập lại.
+1. Confirm recovery tasks finished and changes were logged.
+2. Close emergency sessions; handle related tokens and connections per scope.
+3. Strip temporary permissions or return identities to normal states.
+4. Reclaim handed-over material and rotate credentials as needed.
+5. Verify new credentials and confirm old material no longer works per design.
+6. Confirm normal admin paths work and no temporary shortcuts remain.
+7. Gather and reconcile evidence; document missing or unverified data.
+8. Review activation rationale, authority, actions, and deviations from runbooks.
+9. Assign remediation items, update docs, and decide what requires re-drilling.
 
-Khi thay secret có dịch vụ phụ thuộc, cần phối hợp để tránh tạo sự cố thứ hai. Không chọn cách “đổi tất cả ngay lập tức” nếu chưa xác định consumer và trình tự cập nhật. Nếu nghi ngờ credential bị lộ, việc cô lập và luân chuyển phải được điều phối với ứng phó sự cố theo mức rủi ro thực tế.
+When rotating secrets with dependent services, coordinate to avoid causing a second outage. Never pick "change everything immediately" before identifying consumers and update order. If exposure is suspected, coordinate isolation and rotation with incident response per real risk.
 
-Việc một hệ thống được phục hồi từ backup cũng có thể đưa trạng thái quyền hoặc credential về thời điểm cũ. Sau phục hồi cần đối chiếu lại trạng thái hiện hành; không mặc định mọi lần thu hồi trước đó vẫn được bảo toàn.
+Restoring a system from backups can also rewind permission or credential states to an older point. Post-restore, reconcile current state rather than assuming prior revocations stayed intact.
 
-## 15. Giữ break-glass sẵn sàng sau ngày go-live
+## 15. Keeping Break-Glass Ready After Go-Live
 
-### 15.1. Các sự kiện cần xem xét kiểm tra lại
+### 15.1. Events Triggering Re-Verification
 
-- Thay đổi IdP, federation, MFA hoặc chính sách truy cập có điều kiện.
-- Thay đổi kiến trúc PAM/vault, cơ chế khóa hoặc quy trình sao lưu.
-- Nâng cấp nền tảng làm thay đổi cách xác thực, cấp quyền hoặc thu hồi phiên.
-- Thay đổi VPN, DNS, bastion, mạng quản trị hoặc truy cập ngoài băng.
-- Người giữ phương tiện, người phê duyệt hoặc nhóm trực ca thay đổi.
-- Luân chuyển credential, thay thiết bị xác thực hoặc phát hiện bản sao cũ.
-- Sử dụng break-glass thật, diễn tập thất bại hoặc có dấu hiệu dùng sai.
-- Thay đổi phạm vi tài sản hay tác vụ phục hồi.
+- Changes to IdP, federation, MFA, or conditional access policies.
+- Changes to PAM/vault architecture, key mechanics, or backup workflows.
+- Platform upgrades altering auth, authorization, or session revocation.
+- Changes to VPN, DNS, bastions, management networks, or out-of-band access.
+- Changes in custodians, approvers, or on-call rotations.
+- Credential rotations, authenticator replacements, or discovering old copies.
+- Live break-glass use, failed drills, or signs of misuse.
+- Changes to asset scope or recovery tasks.
 
-Chu kỳ định kỳ do tổ chức chọn theo mức độ quan trọng và tốc độ thay đổi. Chu kỳ không thay thế việc đánh giá lại sau một thay đổi có ảnh hưởng trực tiếp.
+Periodic cadences are set by criticality and rate of change. Scheduled cadences do not replace re-evaluating after a directly impactful change.
 
-### 15.2. Chỉ số có ích
+### 15.2. Useful Metrics
 
-Có thể theo dõi số đường khẩn cấp quan trọng đã có bằng chứng hợp lệ, tuổi của lần thử gần nhất, tỷ lệ tác vụ khôi phục thành công, thời gian tới truy cập hữu dụng, thời gian đóng quyền và số phát hiện quá hạn.
+Track critical emergency paths with valid evidence, age of most recent test, recovery task success rate, time to usable access, time to close access, and overdue findings.
 
-Khi báo cáo tỷ lệ bao phủ, mẫu số phải là các đường hoặc tài sản nằm trong phạm vi đã thống nhất. “Đã thử 100% tài khoản đã biết” không chứng minh đã kiểm kê đủ mọi mặt phẳng quản trị cần cứu.
+When reporting coverage, the denominator must be paths or assets in agreed scope. "100% of known accounts tested" does not prove all control planes needing rescue were inventoried.
 
-Chỉ số phải đi cùng lý do thất bại. Thời gian truy cập giảm nhưng số phiên không được thu hồi tăng là một dấu hiệu cần xử lý, không phải tiến bộ toàn diện.
+Metrics must pair with failure reasons. Faster access times paired with rising unrevoked sessions signal an issue to fix, not overall progress.
 
-## 16. Những lỗi khiến checklist dễ bị đánh dấu sai
+## 16. Mistakes That Lead to False Checklist Sign-Off
 
-| Cách hiểu sai | Hậu quả | Cách kiểm chứng phù hợp |
+| Misconception | Consequence | Proper Verification |
 |---|---|---|
-| Có tài khoản emergency là đủ | Tài khoản có thể bị khóa, không có quyền hoặc không có đường vào | Thử nhận phương tiện, đăng nhập và hoàn thành tác vụ |
-| Lưu credential trong chính vault cần cứu | Không lấy được credential lúc vault lỗi | Kiểm tra phụ thuộc vòng và phương án khôi phục được bảo vệ |
-| Dùng break-glass để bỏ mọi kiểm soát | Tạo đường quản trị khó truy nguyên | Giữ thẩm quyền, phạm vi, ghi nhận và thu hồi phù hợp điều kiện khẩn cấp |
-| Chỉ tác giả runbook biết làm | Đội trực không tự khôi phục được | Cho người thay thế thực hiện diễn tập theo tài liệu |
-| Đổi mật khẩu là đã đóng mọi quyền | Phiên, token hoặc quyền tạm có thể còn tồn tại | Kiểm tra từng loại quyền và phiên trong thiết kế thực tế |
-| SIEM lỗi thì không cần bằng chứng | Không đối soát được hành động sau sự cố | Duy trì nguồn ghi thay thế và ghi rõ khoảng trống |
-| Diễn tập lab thành công là đủ cho production | Credential hoặc cấu hình đích có thể khác | Đánh giá chênh lệch và có xác minh thích hợp tại đích thật |
-| Phê duyệt sau là luôn hợp lệ | Hành động có thể vượt thẩm quyền | Đối chiếu chính sách khẩn cấp đã được phê duyệt trước |
-| Kết quả năm trước vẫn còn hiệu lực | Phụ thuộc và quyền đã thay đổi | Gắn bằng chứng với phiên bản và kiểm tra lại khi có thay đổi |
+| Having an emergency account is enough | Account may be locked, under-privileged, or unreachable | Test fetching material, logging in, and finishing task |
+| Storing credentials inside the very vault needing rescue | Unreachable when vault fails | Check circular dependencies and protected recovery options |
+| Using break-glass to drop all controls | Creates untraceable admin paths | Preserve authority, scope, logging, and revocation fit for emergencies |
+| Only the runbook author knows how | On-call staff cannot self-recover | Have alternates run drills using only documentation |
+| Changing password closes all rights | Sessions, tokens, or temp grants may persist | Check every permission and session type per real design |
+| SIEM down means no evidence needed | Cannot reconcile actions post-incident | Maintain alternate logging sources and document gaps |
+| Lab drill pass suffices for production | Target credentials or configs may differ | Assess deltas and verify appropriately on real targets |
+| Post-event approval is always valid | Actions may exceed authority | Reconcile against pre-approved emergency policies |
+| Last year's results stay valid | Dependencies and rights shifted | Bind evidence to versions and retest on changes |
 
-## 17. Bài tập tự đánh giá
+## 17. Self-Assessment Exercise
 
-### Tình huống
+### Scenario
 
-Một đội chuẩn bị go-live PAM với các thông tin sau:
+A team prepares PAM go-live with these facts:
 
-- Có hai tài khoản khẩn cấp cho mặt phẳng quản trị PAM.
-- Credential được lưu trong một kho riêng, nhưng kho chỉ đăng nhập được bằng IdP chính.
-- Đội đã thử đăng nhập khi mọi dịch vụ hoạt động.
-- Có cảnh báo khi tài khoản khẩn cấp đăng nhập.
-- Runbook yêu cầu đổi credential sau sử dụng nhưng chưa có bước xử lý phiên đang mở.
-- Chỉ trưởng nhóm đã từng thực hiện toàn bộ quy trình.
+- Two emergency accounts exist for the PAM control plane.
+- Credentials sit in a separate store, yet that store only logs in via the primary IdP.
+- The team tested login while all services were healthy.
+- Alerts fire when emergency accounts log in.
+- Runbooks require rotating credentials post-use, yet lack steps for open sessions.
+- Only the team lead has ever executed the full workflow.
 
-Hãy trả lời:
+Answer:
 
-1. Hạng mục “Đã có break-glass” có đủ bằng chứng để đạt chưa?
-2. Kịch bản lỗi nào chưa được chứng minh?
-3. Phép thử nào cần bổ sung để kiểm tra khả năng của người thay thế?
-4. Vì sao đổi credential chưa chứng minh đã kết thúc quyền?
-5. Cần lưu những bằng chứng nào mà không làm lộ bí mật?
+1. Does "Break-glass implemented" have enough evidence to pass?
+2. Which failure scenario remains unproven?
+3. What test must be added to check alternate responder readiness?
+4. Why doesn't rotating credentials prove permissions ended?
+5. What evidence should be kept without exposing secrets?
 
-### Gợi ý phân tích
+### Analysis Hints
 
-Hạng mục chưa đủ điều kiện đạt cho kịch bản IdP không khả dụng. Kho riêng vẫn phụ thuộc cùng IdP, và phép thử khi mọi dịch vụ khỏe không chứng minh khả năng chịu lỗi đó.
+The item fails readiness for the IdP-unavailable scenario. The separate store still depends on the same IdP, and testing while everything is healthy proves no fault tolerance.
 
-Đội cần thiết kế lại hoặc bổ sung phương án nhận phương tiện phù hợp, rồi diễn tập đường đó trong điều kiện lỗi được kiểm soát. Người thay thế phải tự thực hiện các bước được giao theo runbook, bao gồm liên lạc, nhận phương tiện, truy cập và bàn giao.
+The team must redesign or add an independent material-retrieval option, then drill that path under controlled fault conditions. Alternates must execute assigned steps themselves from the runbook—covering contact, material pickup, access, and handover.
 
-Phần kết thúc cần kiểm tra quyền, phiên và token theo khả năng nền tảng; không chỉ thay credential. Gói bằng chứng nên có quyết định kích hoạt, mã sự cố, sự kiện bàn giao, mã phiên, tác vụ khôi phục, kết quả thu hồi và người xác nhận. Không đưa giá trị credential, khóa riêng hoặc mã khôi phục vào hồ sơ.
+Closure must inspect permissions, sessions, and tokens per platform capabilities rather than just swapping credentials. The evidence package should cover activation decision, incident ID, handover event, session ID, recovery task, revocation result, and reviewer sign-off. Keep raw credentials, private keys, and recovery codes out of records.
 
-## 18. Điều kiện hoàn thành cần nhớ
+## 18. Completion Conditions to Remember
 
-Một đường break-glass sẵn sàng cho production phải trả lời được sáu câu hỏi bằng bằng chứng: **cứu tài sản nào, sống sót qua loại lỗi nào, ai được dùng, lấy quyền bằng cách nào, chứng minh đã làm gì và kết thúc quyền ra sao**.
+A production-ready break-glass path must answer six questions with evidence: **which asset it rescues, which failure modes it survives, who may use it, how access is obtained, how actions are proven, and how access terminates.**
 
-Kết luận “Đã có break-glass” cần gắn với phạm vi và phiên bản đã kiểm chứng. Khi một trong các câu trả lời thay đổi, phải đánh giá lại khả năng khôi phục và các kiểm soát liên quan.
+The "Break-glass implemented" conclusion must stay tied to verified scope and versions. Whenever any of those six answers changes, re-evaluate recovery readiness and related controls.

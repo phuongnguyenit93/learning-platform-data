@@ -1,58 +1,58 @@
-# Request và response mapping
+# Request and response mapping
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, bài học này thuộc chương **Verification framework**. Bài học hướng dẫn cách lập bản đồ request và response của API hoặc giao diện dịch vụ để xác định dữ liệu đi vào, dữ liệu được xử lý, thông tin được trả ra và các kiểm soát bảo mật cần xác minh. Mapping rõ ràng giúp tìm trường đầu vào không được kiểm tra, quyền bị suy diễn từ dữ liệu client, thông tin nhạy cảm bị trả thừa và sai lệch giữa hợp đồng API với hành vi thực tế.
+Within the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, this lesson belongs to the **Verification framework** chapter. It guides how to map requests and responses of an API or service interface to identify incoming data, processed data, returned information, and security controls requiring verification. Clear mapping uncovers unvalidated input fields, permissions inferred from client data, excessive sensitive information returned, and discrepancies between API contracts and actual behavior.
 
-## 1. Request và response mapping là gì?
+## 1. What is request and response mapping?
 
-**Request mapping** mô tả cách một yêu cầu đi từ client qua các lớp trung gian đến service xử lý: endpoint, method, path parameter, query, header, cookie, body, danh tính, quyền và dữ liệu được chuyển đổi ở từng bước.
+**Request mapping** describes how a request travels from the client through intermediate layers to the handling service: endpoint, method, path parameters, query, headers, cookies, body, identity, permissions, and how data is transformed at each step.
 
-**Response mapping** mô tả dữ liệu và trạng thái mà hệ thống trả về: HTTP status, header, body, trường dữ liệu, thông tin lỗi, cache behavior và cách kết quả được chuyển qua gateway hoặc client.
+**Response mapping** describes the data and state the system returns: HTTP status, headers, body, data fields, error details, cache behavior, and how results pass back through gateways or clients.
 
-Mapping có thể áp dụng cho REST, GraphQL, gRPC, WebSocket, webhook và message-based API. Với luồng bất đồng bộ, request có thể tạo message hoặc job, còn response là trạng thái nhận việc, callback hoặc event hoàn tất.
+Mapping applies to REST, GraphQL, gRPC, WebSockets, webhooks, and message-based APIs. For asynchronous flows, a request may enqueue a message or job, while the response consists of acceptance status, callbacks, or completion events.
 
-Mục tiêu bảo mật của mapping là trả lời:
+The security goal of mapping is to answer:
 
-- Ai có thể gửi request và danh tính được xác minh ở đâu?
-- Trường nào do client kiểm soát, trường nào được lấy từ nguồn tin cậy?
-- Dữ liệu đi qua những trust boundary và service nào?
-- Quyền được kiểm tra trên tài nguyên và hành động nào?
-- Response chứa dữ liệu gì, dành cho principal nào và có thể bị cache ở đâu?
-- Lỗi hoặc trạng thái bất thường có làm lộ thông tin nội bộ không?
-- Có bằng chứng nào chứng minh request và response thực tế tuân theo hợp đồng đã duyệt?
+- Who can send the request and where is identity verified?
+- Which fields are client-controlled and which come from trusted sources?
+- Which trust boundaries and services does the data traverse?
+- Which permissions are checked against which resources and actions?
+- What data does the response contain, for which principal, and where can it be cached?
+- Do errors or abnormal states leak internal information?
+- What evidence proves actual requests and responses comply with the approved contract?
 
-## 2. Vì sao cần mapping đầy đủ?
+## 2. Why is complete mapping necessary?
 
-Một endpoint có thể được bảo vệ ở lớp gateway nhưng vẫn có lỗi trong service hoặc response serializer. Nếu chỉ kiểm tra URL và method, reviewer có thể bỏ sót trường ẩn trong body, header được tin cậy, dữ liệu do downstream service trả về hoặc thông tin nhạy cảm bị đưa vào log.
+An endpoint may be protected at the gateway layer yet still harbor flaws in the service or response serializer. Inspecting only URLs and methods can cause reviewers to miss hidden body fields, trusted headers, data returned by downstream services, or sensitive information written to logs.
 
-| Thiếu sót trong mapping | Rủi ro có thể phát sinh |
+| Mapping omission | Risks that can arise |
 |---|---|
-| Không phân loại nguồn của từng field | Client có thể sửa `userId`, `tenantId`, `role` hoặc trạng thái nghiệp vụ |
-| Không mô tả authorization | Truy cập trái phép đối tượng hoặc chức năng của người khác |
-| Không theo dõi field qua service trung gian | Dữ liệu bị biến đổi, mất kiểm tra hoặc truyền sang sai tenant |
-| Không kiểm kê response field | Lộ dữ liệu cá nhân, token, nội bộ hoặc thuộc tính không cần thiết |
-| Không ghi rõ lỗi và status code | Lộ stack trace, tên bảng, thông tin triển khai hoặc trạng thái tài khoản |
-| Không xem cache và header | Response riêng tư có thể bị lưu hoặc chia sẻ ngoài dự kiến |
-| Không đối chiếu contract với runtime | Schema thực tế khác tài liệu, tạo đường xử lý không được kiểm thử |
+| Failing to classify the source of each field | Clients can tamper with `userId`, `tenantId`, `role`, or business state |
+| Failing to describe authorization | Unauthorized access to another user's objects or functions |
+| Failing to trace fields across intermediate services | Data gets altered, loses validation, or crosses into the wrong tenant |
+| Failing to inventory response fields | Exposure of personal data, tokens, internal IDs, or unneeded attributes |
+| Failing to specify errors and status codes | Exposure of stack traces, table names, deployment details, or account states |
+| Neglecting caching and headers | Private responses may be stored or shared unintentionally |
+| Failing to reconcile contract with runtime | Actual schema differs from documentation, creating untested code paths |
 
-Mapping cũng giúp xác định phạm vi kiểm thử. Mỗi field, trạng thái và đường biến đổi có thể được liên kết với yêu cầu bảo mật, test case và bằng chứng xác minh.
+Mapping also defines testing scope. Each field, state, and transformation path can be linked to security requirements, test cases, and verification evidence.
 
-## 3. Xác định phạm vi API và nguồn bằng chứng
+## 3. Defining API scope and evidence sources
 
-Trước khi lập mapping, xác định service, phiên bản API, môi trường, owner và loại client. Thu thập các nguồn phù hợp:
+Before mapping, identify the service, API version, environment, owner, and client types. Gather appropriate sources:
 
-- OpenAPI/Swagger, GraphQL schema, Protocol Buffers hoặc API contract.
-- Route và cấu hình của API gateway, reverse proxy, ingress và WAF.
-- DTO, request validator, controller, middleware, serializer và handler.
-- Authorization policy, role/scope, tenant mapping và service identity.
-- Log, trace, telemetry và mẫu request/response đã loại bỏ dữ liệu nhạy cảm.
-- Hợp đồng với đối tác, webhook specification và message schema.
-- Kiểm thử integration, contract test, security test và kết quả runtime.
+- OpenAPI/Swagger, GraphQL schemas, Protocol Buffers, or API contracts.
+- Routes and configurations of API gateways, reverse proxies, ingresses, and WAFs.
+- DTOs, request validators, controllers, middleware, serializers, and handlers.
+- Authorization policies, roles/scopes, tenant mappings, and service identities.
+- Logs, traces, telemetry, and sanitized request/response samples.
+- Partner agreements, webhook specifications, and message schemas.
+- Integration tests, contract tests, security tests, and runtime results.
 
-Không coi tài liệu API là bằng chứng duy nhất về hành vi thực tế. Cần đối chiếu contract với code và quan sát runtime. Nếu contract và runtime khác nhau, ghi nhận sai lệch và xác định phiên bản, consumer cùng tác động trước khi sửa.
+Do not treat API documentation as the sole proof of actual behavior. Reconcile contracts with code and runtime observations. If contract and runtime diverge, document the discrepancy and determine versions, consumers, and impact before making changes.
 
-## 4. Mô hình hóa đường đi của request và response
+## 4. Modeling the request and response path
 
-Request thường đi qua nhiều lớp trước khi đến dữ liệu; response đi ngược lại và có thể được biến đổi ở từng lớp. Sơ đồ sau minh họa một API tạo đơn hàng:
+Requests typically traverse multiple layers before reaching data; responses travel back in reverse and can be transformed at each layer. The following diagram illustrates an order creation API:
 
 ```mermaid
 flowchart LR
@@ -66,135 +66,135 @@ flowchart LR
     D --> B -->|Domain result| A -->|Response mapping| G --> C
 ```
 
-Với mỗi crossing, ghi lại dữ liệu được nhận, danh tính được truyền, policy được áp dụng và dữ liệu được trả về. Gateway có thể xác thực token hoặc giới hạn tốc độ, nhưng service vẫn phải kiểm tra quyền trên tài nguyên và tính hợp lệ nghiệp vụ. Response cần được lọc ở lớp sở hữu dữ liệu hoặc serializer phù hợp; không nên dựa vào client để ẩn trường nhạy cảm.
+At each crossing, record received data, propagated identity, enforced policies, and returned data. A gateway may validate tokens or enforce rate limits, yet the service must still check resource-level permissions and business validity. Responses must be filtered at the data-owning layer or an appropriate serializer; never rely on the client to hide sensitive fields.
 
-Một mapping nên mô tả ít nhất bốn lớp:
+A mapping should describe at least four layers:
 
-1. **External contract:** request/response mà client hoặc đối tác nhìn thấy.
-2. **Edge mapping:** header, path, route, authentication, rate limit và transformation tại gateway.
-3. **Service mapping:** DTO, validation, principal, authorization, domain operation và response serializer.
-4. **Downstream mapping:** truy vấn, message, service call, dữ liệu lưu trữ và event phát ra.
+1. **External contract:** requests/responses visible to clients or partners.
+2. **Edge mapping:** headers, paths, routes, authentication, rate limits, and transformations at the gateway.
+3. **Service mapping:** DTOs, validation, principal, authorization, domain operations, and response serializers.
+4. **Downstream mapping:** queries, messages, service calls, stored data, and emitted events.
 
-## 5. Lập request mapping
+## 5. Creating the request mapping
 
-### Thông tin endpoint và giao thức
+### Endpoint and protocol details
 
-Ghi endpoint, method, version, content type, authentication scheme, audience, timeout, giới hạn kích thước và các header liên quan. Xác định route công khai hay nội bộ, nguồn gọi được phép và các phiên bản còn hoạt động.
+Record endpoint, method, version, content type, authentication scheme, audience, timeout, size limits, and relevant headers. Identify whether the route is public or internal, permitted calling sources, and still-active versions.
 
-### Path, query, header và cookie
+### Path, query, headers, and cookies
 
-Mỗi tham số cần có kiểu, miền giá trị, tính bắt buộc, nguồn dữ liệu và cách sử dụng. Đặc biệt kiểm tra các giá trị có thể ảnh hưởng đến quyền hoặc định tuyến:
+Each parameter needs type, value domain, requirement status, data source, and usage. Closely inspect values that can influence permissions or routing:
 
-- `userId`, `accountId`, `tenantId`, `ownerId` và resource identifier.
-- `role`, `scope`, `isAdmin`, `approved` hoặc các claim do client gửi.
-- Header như `X-Forwarded-For`, `X-Forwarded-Host`, `Host`, `Origin` và correlation ID.
-- Cookie phiên, CSRF token và token ủy quyền.
-- URL, callback target hoặc tên host được dùng cho outbound request.
+- `userId`, `accountId`, `tenantId`, `ownerId`, and resource identifiers.
+- `role`, `scope`, `isAdmin`, `approved`, or client-supplied claims.
+- Headers such as `X-Forwarded-For`, `X-Forwarded-Host`, `Host`, `Origin`, and correlation IDs.
+- Session cookies, CSRF tokens, and authorization tokens.
+- URLs, callback targets, or hostnames used for outbound requests.
 
-Chỉ tin header do proxy tin cậy tạo và đã được cấu hình xóa hoặc ghi đè giá trị do client tự gửi. Không dùng một header tùy ý làm bằng chứng danh tính hoặc quyền.
+Trust only headers generated by trusted proxies configured to strip or overwrite client-supplied values. Never use an arbitrary header as proof of identity or permissions.
 
 ### Request body
 
-Với từng field, ghi kiểu, độ dài, format, miền giá trị, quy tắc validation, độ nhạy cảm và liệu client có quyền gửi field đó hay không. Phân biệt:
+For each field, record type, length, format, value range, validation rules, sensitivity, and whether the client is permitted to supply it. Distinguish:
 
-- **Client-controlled:** dữ liệu do client gửi và phải được coi là không đáng tin cậy.
-- **Server-derived:** dữ liệu server lấy từ principal, database hoặc cấu hình có thẩm quyền.
-- **Server-generated:** ID, timestamp, trạng thái hoặc giá trị do server tạo.
-- **Trusted integration data:** dữ liệu từ đối tác hoặc service khác nhưng vẫn cần xác minh nguồn, schema và quyền.
+- **Client-controlled:** data sent by the client, which must be treated as untrusted.
+- **Server-derived:** data the server retrieves from the principal, database, or authoritative configuration.
+- **Server-generated:** IDs, timestamps, statuses, or values generated by the server.
+- **Trusted integration data:** data from partners or other services, still requiring source, schema, and permission verification.
 
-Không nhận các field đặc quyền như `role`, `ownerId`, `tenantId`, `price` hoặc `status` từ client nếu nghiệp vụ yêu cầu server tự xác định. Dùng DTO/allowlist để chỉ cho phép field cần thiết; tránh mass assignment từ object request vào entity.
+Do not accept privileged fields such as `role`, `ownerId`, `tenantId`, `price`, or `status` from clients when business logic requires the server to determine them. Use DTOs/allowlists to accept only needed fields; avoid mass assignment from request objects directly into entities.
 
-## 6. Lập response mapping
+## 6. Creating the response mapping
 
-Response mapping cần ghi rõ status code, content type, header, body schema và điều kiện trả về. Với mỗi field, xác định nguồn, mức nhạy cảm, principal được phép xem và lý do cần trả.
+Response mapping must specify status codes, content types, headers, body schemas, and return conditions. For each field, identify its source, sensitivity level, principals allowed to view it, and reason for returning it.
 
-Kiểm tra các nhóm dữ liệu:
+Check these data groups:
 
-- ID công khai, ID nội bộ, tenant ID và liên kết đến tài nguyên.
-- Thông tin cá nhân, liên hệ, tài chính, hồ sơ hoặc dữ liệu nghiệp vụ.
-- Quyền, vai trò, trạng thái xác minh và thông tin bảo mật.
-- Token, session identifier, secret, API key và dữ liệu xác thực.
-- Stack trace, SQL error, file path, hostname nội bộ, version và debug metadata.
-- Thông tin của tenant khác, đối tượng khác hoặc trường chỉ dành cho quản trị.
+- Public IDs, internal IDs, tenant IDs, and links to resources.
+- Personal, contact, financial, profile, or business data.
+- Permissions, roles, verification status, and security metadata.
+- Tokens, session identifiers, secrets, API keys, and authentication data.
+- Stack traces, SQL errors, file paths, internal hostnames, versions, and debug metadata.
+- Information belonging to other tenants, other objects, or admin-only fields.
 
-Response chỉ nên chứa dữ liệu cần cho mục đích của request. Ẩn trường ở giao diện không bảo vệ dữ liệu nếu API vẫn trả trường đó cho client. Dùng response DTO riêng theo loại principal hoặc chức năng, tránh serialize toàn bộ database entity.
+Responses should contain only data needed for the request's purpose. Hiding fields in the UI does not protect data if the API still returns them to the client. Use dedicated response DTOs per principal type or function; avoid serializing entire database entities.
 
-### Status code và error mapping
+### Status codes and error mapping
 
-Xác định rõ status code cho từng điều kiện: thành công, request không hợp lệ, chưa xác thực, không đủ quyền, không tìm thấy, xung đột trạng thái, giới hạn tốc độ và lỗi server. Nội dung lỗi cần đủ để client xử lý nhưng không tiết lộ chi tiết nội bộ.
+Clearly specify status codes for each condition: success, invalid request, unauthenticated, unauthorized, not found, state conflict, rate limited, and server error. Error payloads should suffice for client handling without disclosing internal details.
 
-Không dùng thông báo phân biệt quá chi tiết để tiết lộ tài khoản có tồn tại, trạng thái xác minh hoặc dữ liệu của đối tượng khác nếu điều đó tạo rủi ro. Log nội bộ có thể lưu chi tiết hơn nhưng phải giới hạn quyền truy cập và loại bỏ secret.
+Avoid overly granular error messages that reveal account existence, verification states, or another object's data when doing so creates risk. Internal logs may capture greater detail but must enforce access controls and strip secrets.
 
-### Header và cache behavior
+### Headers and cache behavior
 
-Rà soát `Cache-Control`, `Vary`, `ETag`, `Location`, `Set-Cookie`, CORS và security headers. Response chứa dữ liệu cá nhân hoặc theo tài khoản thường cần policy cache phù hợp, ví dụ `private` hoặc `no-store` theo yêu cầu. Kiểm tra CDN, reverse proxy và browser cache để tránh response của người dùng này được phục vụ cho người dùng khác.
+Review `Cache-Control`, `Vary`, `ETag`, `Location`, `Set-Cookie`, CORS, and security headers. Responses containing personal or account-specific data generally require appropriate cache policies, such as `private` or `no-store` as needed. Inspect CDN, reverse proxy, and browser caches to prevent one user's response from being served to another user.
 
-## 7. Bảng mapping request/response
+## 7. Request/response mapping table
 
-Ví dụ mapping rút gọn cho endpoint xem hồ sơ:
+Abbreviated mapping example for a profile lookup endpoint:
 
-| Thành phần | Request mapping | Kiểm soát cần xác minh | Response mapping |
+| Component | Request mapping | Controls to verify | Response mapping |
 |---|---|---|---|
-| Endpoint | `GET /v1/profile/{profileId}` | Route đúng version và không có route cũ bỏ kiểm soát | `200` khi được phép |
-| Credential | `Authorization: Bearer ...` | Chữ ký, issuer, audience, expiry và scope | Không trả lại access token |
-| `profileId` | Path parameter do client cung cấp | Kiểm tra quyền trên đúng profile | Có thể trả ID công khai cần thiết |
-| `tenantId` | Không nhận từ query/body nếu server đã xác định từ principal | Ràng buộc profile với tenant của principal | Không lộ tenant nội bộ nếu không cần |
-| `includePrivate` | Query flag nếu chức năng cho phép | Chỉ role có quyền mới được yêu cầu trường riêng tư | Response DTO thay đổi theo quyền |
-| Error | Request lỗi hoặc thiếu quyền | Không bỏ qua authorization khi trả lỗi | Schema lỗi ổn định, không có stack trace |
-| Cache | Request có thể đi qua CDN/proxy | Không cache chéo người dùng | Header cache phù hợp với dữ liệu riêng tư |
+| Endpoint | `GET /v1/profile/{profileId}` | Correct versioned route with no uncontrolled legacy routes | `200` when authorized |
+| Credential | `Authorization: Bearer ...` | Signature, issuer, audience, expiry, and scope | Do not echo back the access token |
+| `profileId` | Client-supplied path parameter | Check permissions on the specific profile | May return required public ID |
+| `tenantId` | Not accepted from query/body if server derives from principal | Bind profile to principal's tenant | Do not expose internal tenant unless needed |
+| `includePrivate` | Query flag if supported by function | Only authorized roles may request private fields | Response DTO varies by permission |
+| Error | Malformed request or insufficient permissions | Do not bypass authorization on error paths | Stable error schema without stack traces |
+| Cache | Request may traverse CDN/proxy | No cross-user caching | Cache headers suited for private data |
 
-Một bảng mapping chi tiết nên có thêm field ID, data type, required/optional, source of truth, transformation, validation rule, authorization rule, data classification, downstream destination và test reference.
+A detailed mapping table should also include field ID, data type, required/optional, source of truth, transformation, validation rule, authorization rule, data classification, downstream destination, and test reference.
 
-## 8. Theo dõi field qua các lớp chuyển đổi
+## 8. Tracing fields across transformation layers
 
-Một field có thể đổi tên hoặc ý nghĩa khi đi qua gateway, service, database và response serializer. Cần lập lineage để biết field nào được giữ, tính lại, loại bỏ hoặc suy ra.
+A field may change name or meaning as it passes through gateways, services, databases, and response serializers. Build field lineage to see which fields are preserved, recomputed, dropped, or derived.
 
-Ví dụ `profileId` từ URL được dùng để tìm bản ghi. Server lấy `tenantId` từ principal, sau đó truy vấn theo cả hai điều kiện. Không được dùng `tenantId` do client gửi để thay thế tenant trong principal. Khi tạo response, serializer chọn một tập field được phép và loại bỏ trường nội bộ.
+For example, `profileId` from the URL looks up a record. The server retrieves `tenantId` from the principal and queries using both conditions. Client-supplied `tenantId` must never override the principal's tenant. When building the response, the serializer selects an approved field set and strips internal fields.
 
-Mapping có thể ghi như sau:
+Mapping can be documented as follows:
 
-| Field | Nguồn | Biến đổi / xử lý | Đích hoặc output | Ràng buộc |
+| Field | Source | Transformation / processing | Target or output | Constraint |
 |---|---|---|---|---|
-| `profileId` | Path parameter | Parse và kiểm tra format | Query profile | Authorization trên object |
-| `principalId` | Verified token/session | Resolve principal | Policy và audit | Không lấy từ body |
-| `tenantId` | Server-side identity context | Resolve tenant membership | Query scope | Không tin tenant do client khai báo |
-| `displayName` | Request body | Normalize và validate | Profile record | Độ dài và ký tự hợp lệ |
-| `accountStatus` | Database/domain state | Server-controlled transition | Response DTO | Client không được tự cập nhật |
-| `internalNotes` | Database | Không đưa vào public DTO | Không xuất ra client | Chỉ role nội bộ được phép truy cập qua API riêng |
+| `profileId` | Path parameter | Parse and validate format | Query profile | Object-level authorization |
+| `principalId` | Verified token/session | Resolve principal | Policy and audit | Never take from body |
+| `tenantId` | Server-side identity context | Resolve tenant membership | Query scope | Do not trust client-declared tenant |
+| `displayName` | Request body | Normalize and validate | Profile record | Valid length and characters |
+| `accountStatus` | Database/domain state | Server-controlled transition | Response DTO | Client cannot self-update |
+| `internalNotes` | Database | Excluded from public DTO | Not output to client | Accessible only to internal roles via dedicated API |
 
-Với dữ liệu được chuyển qua queue hoặc event, ghi cả schema version, producer identity, consumer và cách kiểm tra message. Một message nội bộ vẫn có thể cũ, trùng hoặc bị gửi bởi producer có quyền quá rộng.
+For data passed via queues or events, record schema version, producer identity, consumer, and message validation. An internal message can still be stale, duplicated, or emitted by an over-privileged producer.
 
-## 9. Các điểm yếu cần tìm khi review mapping
+## 9. Weaknesses to look for when reviewing mappings
 
 ### Broken object/function authorization
 
-Thay ID trong path hoặc body có thể cho phép truy cập đối tượng của người khác. Gọi trực tiếp route quản trị có thể bỏ qua nút giao diện bị ẩn. Kiểm tra authorization ở server theo principal, resource, tenant và action.
+Swapping IDs in paths or bodies can allow access to another user's objects. Calling administrative routes directly can bypass hidden UI buttons. Verify server-side authorization by principal, resource, tenant, and action.
 
-### Mass assignment và trust confusion
+### Mass assignment and trust confusion
 
-Request body có thể chứa field không được tài liệu công bố như `isAdmin`, `ownerId` hoặc `verified`. Nếu service bind trực tiếp body vào entity, client có thể sửa trạng thái hoặc quyền. Dùng schema allowlist và mapping tường minh.
+Request bodies may contain unpublished fields such as `isAdmin`, `ownerId`, or `verified`. If a service binds bodies directly to entities, clients can alter states or privileges. Use schema allowlists and explicit mapping.
 
-### Injection và parser ambiguity
+### Injection and parser ambiguity
 
-Dữ liệu path, query, header và body có thể đi vào SQL, template, shell, parser hoặc URL fetcher. Validation phải theo ngữ cảnh; truy vấn tham số hóa và encoding đầu ra vẫn cần thiết. Nếu proxy và backend diễn giải request khác nhau, kiểm tra chuẩn hóa path, content length, transfer encoding và giới hạn parser.
+Path, query, header, and body data may flow into SQL, templates, shells, parsers, or URL fetchers. Validation must be context-aware; parameterized queries and output encoding remain essential. If proxies and backends interpret requests differently, inspect path normalization, content length, transfer encoding, and parser limits.
 
-### SSRF và outbound mapping
+### SSRF and outbound mapping
 
-Nếu request có URL hoặc hostname khiến server tạo outbound request, ghi rõ cách xác thực scheme, host, DNS result, redirect, port và địa chỉ IP. Chặn truy cập mạng nội bộ và metadata endpoint theo policy; không tin URL chỉ vì field có format hợp lệ.
+If a request contains a URL or hostname causing the server to make an outbound request, document how scheme, host, DNS resolution, redirects, ports, and IP addresses are validated. Block internal network and metadata endpoint access per policy; never trust a URL solely because the field passes format checks.
 
 ### Sensitive data exposure
 
-Response có thể trả thừa email, số điện thoại, token, nội bộ ID hoặc trường quản trị. Kiểm tra serializer, error path, export, pagination và response của các role khác nhau.
+Responses may return excess emails, phone numbers, tokens, internal IDs, or administrative fields. Inspect serializers, error paths, exports, pagination, and responses across different roles.
 
-### Cache, CORS và session
+### Cache, CORS, and sessions
 
-Kiểm tra response riêng tư không bị cache công khai, CORS chỉ cho origin cần thiết, cookie có thuộc tính phù hợp và thao tác dựa trên cookie có biện pháp chống CSRF khi cần.
+Verify private responses are not publicly cached, CORS permits only necessary origins, cookies carry proper attributes, and cookie-authenticated actions enforce CSRF protections where needed.
 
-## 10. Ví dụ: mapping endpoint tạo đơn hàng
+## 10. Example: mapping an order creation endpoint
 
-Client gửi yêu cầu tạo đơn hàng với mã sản phẩm, số lượng và địa chỉ giao hàng. Server phải xác minh principal, quyền đặt hàng, sản phẩm còn bán, tồn kho, giá và chính sách khuyến mãi. Client không quyết định tổng tiền hoặc trạng thái thanh toán.
+A client sends a request to create an order with product IDs, quantities, and a shipping address. The server must verify the principal, ordering permissions, product availability, inventory, pricing, and promotion policies. The client does not decide the total amount or payment status.
 
-Request minh họa:
+Illustrative request:
 
 ```http
 POST /v1/orders
@@ -212,14 +212,14 @@ Idempotency-Key: 7c9f...e21a
 
 Server-side mapping:
 
-1. Xác minh token và lấy `principalId`, `tenantId` từ identity context.
-2. Kiểm tra quyền tạo đơn và quyền sử dụng địa chỉ giao hàng.
-3. Validate `productId`, `quantity` và giới hạn số item.
-4. Lấy giá, thuế, khuyến mãi và tồn kho từ nguồn dữ liệu có thẩm quyền.
-5. Tính tổng tiền ở server, tạo đơn trong transaction và áp dụng idempotency.
-6. Trả response DTO chỉ gồm các trường cần thiết.
+1. Verify token and obtain `principalId`, `tenantId` from the identity context.
+2. Check permissions to create orders and use the shipping address.
+3. Validate `productId`, `quantity`, and item count limits.
+4. Retrieve prices, taxes, promotions, and stock from authoritative data sources.
+5. Compute total amount server-side, create the order inside a transaction, and enforce idempotency.
+6. Return a response DTO containing only necessary fields.
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 201 Created
@@ -236,58 +236,58 @@ Location: /v1/orders/ord-572
 }
 ```
 
-Response không trả database key, payment secret, internal risk score hoặc thông tin của tenant khác. Giá trị tổng tiền được server tính và cần đối chiếu với bản ghi order. `201 Created` chỉ xác nhận đơn đã được tạo; không có nghĩa thanh toán đã hoàn tất.
+The response does not return database keys, payment secrets, internal risk scores, or other tenants' data. The total amount is computed server-side and reconciled against the order record. `201 Created` only confirms order creation; it does not mean payment is complete.
 
-## 11. Xây dựng test case từ mapping
+## 11. Building test cases from mappings
 
-Mỗi dòng mapping nên dẫn đến một hoặc nhiều test case. Kiểm thử cả dữ liệu hợp lệ, dữ liệu sai, principal khác nhau và response theo quyền.
+Every mapping row should yield one or more test cases. Test valid data, invalid data, different principals, and permission-scoped responses.
 
-Các tình huống cơ bản:
+Basic scenarios:
 
-1. Thiếu credential, token hết hạn, sai audience hoặc scope; endpoint phải từ chối theo contract.
-2. Thay `profileId`, `orderId` hoặc `tenantId`; không được truy cập dữ liệu ngoài phạm vi principal.
-3. Thêm field đặc quyền như `role`, `ownerId`, `price` hoặc `status`; server phải bỏ qua hoặc từ chối theo schema.
-4. Gửi kiểu dữ liệu sai, chuỗi quá dài, số âm, field trùng hoặc content type không được hỗ trợ.
-5. Kiểm tra các status code và error body; không có stack trace, SQL detail, secret hoặc account enumeration ngoài chính sách.
-6. So sánh response của user, tenant và admin; chỉ trường được phép mới xuất hiện.
-7. Gửi request đồng thời hoặc retry với idempotency key; không tạo side effect trùng.
-8. Kiểm tra pagination, filter, sort và export để tránh lộ bản ghi ngoài phạm vi.
-9. Kiểm tra cache, CORS, cookie, redirect và security headers trên cả response thành công lẫn lỗi.
-10. Kiểm tra mapping qua gateway và downstream service để phát hiện field bị đổi nghĩa hoặc bỏ qua kiểm soát.
+1. Missing credentials, expired tokens, wrong audience, or wrong scope; the endpoint must reject per contract.
+2. Swapping `profileId`, `orderId`, or `tenantId`; access outside the principal's scope must be denied.
+3. Adding privileged fields such as `role`, `ownerId`, `price`, or `status`; the server must ignore or reject them per schema.
+4. Sending wrong data types, oversized strings, negative numbers, duplicate fields, or unsupported content types.
+5. Inspecting status codes and error bodies; no stack traces, SQL details, secrets, or unintended account enumeration.
+6. Comparing responses across user, tenant, and admin; only permitted fields should appear.
+7. Sending concurrent requests or retries with an idempotency key; no duplicate side effects should occur.
+8. Testing pagination, filtering, sorting, and exports to prevent out-of-scope record leakage.
+9. Checking cache, CORS, cookies, redirects, and security headers on both success and error responses.
+10. Checking mapping across gateways and downstream services to spot altered field semantics or bypassed controls.
 
-Khi kiểm thử, dùng dữ liệu thử được phép, ghi correlation ID và tránh lưu token hoặc dữ liệu cá nhân thật vào bằng chứng. Kết quả phải được đối chiếu với response thực tế và trạng thái dữ liệu ở nguồn có thẩm quyền.
+When testing, use authorized test data, record correlation IDs, and avoid saving real tokens or personal data in evidence. Reconcile results against actual responses and data states in authoritative sources.
 
-## 12. Bằng chứng và duy trì mapping
+## 12. Evidence and maintaining mappings
 
-Mapping cần được quản lý cùng vòng đời API. Mỗi phiên bản nên có owner, ngày review, contract version, test reference và trạng thái triển khai. Khi thêm field, đổi method, thay authentication, thêm downstream call hoặc thay response schema, cần review tác động bảo mật.
+Mappings must be managed alongside the API lifecycle. Each version should have an owner, review date, contract version, test references, and deployment status. When adding fields, changing methods, altering authentication, adding downstream calls, or modifying response schemas, conduct a security impact review.
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- API contract đã duyệt và phiên bản schema.
-- Bảng request/response mapping có nguồn và phân loại dữ liệu.
-- Authorization policy và kết quả kiểm thử object/function/tenant.
-- Mẫu request/response đã loại bỏ dữ liệu nhạy cảm.
-- Trace hoặc log có correlation ID và thời điểm.
-- Test report, finding, remediation và retest evidence.
-- Change record khi contract hoặc route thay đổi.
+- Approved API contracts and schema versions.
+- Request/response mapping tables with data sources and classifications.
+- Authorization policies and object/function/tenant test results.
+- Sanitized request/response samples.
+- Traces or logs with correlation IDs and timestamps.
+- Test reports, findings, remediation, and retest evidence.
+- Change records when contracts or routes change.
 
-Không đưa secret, bearer token, session cookie hoặc dữ liệu cá nhân không cần thiết vào mapping. Dùng giá trị giả lập hoặc đã che để chia sẻ tài liệu. Giới hạn quyền đọc mapping vì sơ đồ endpoint, header và downstream service có thể tiết lộ cấu trúc nội bộ.
+Do not include secrets, bearer tokens, session cookies, or unnecessary personal data in mappings. Use synthetic or redacted values when sharing documents. Restrict read access to mappings because endpoint diagrams, headers, and downstream services can disclose internal structure.
 
-## 13. Checklist request và response mapping
+## 13. Request and response mapping checklist
 
-- [ ] Endpoint, method, version, content type và authentication scheme đã được ghi nhận.
-- [ ] Path, query, header, cookie và body field có nguồn dữ liệu rõ ràng.
-- [ ] Client-controlled, server-derived và server-generated field được phân biệt.
-- [ ] Authentication và authorization được xác minh tại đúng service và tài nguyên.
-- [ ] Field đặc quyền không được bind trực tiếp từ client.
-- [ ] Request mapping theo dõi biến đổi qua gateway, service và downstream.
-- [ ] Response field có nguồn, phân loại dữ liệu và principal được phép xem.
-- [ ] Status code, error schema, header và cache behavior được mô tả.
-- [ ] Không trả secret, token, stack trace hoặc dữ liệu vượt mục đích.
-- [ ] Pagination, filter, export, webhook và async flow được xem xét.
-- [ ] Test case bao phủ input validation, authorization, response minimization và replay.
-- [ ] Contract, runtime, evidence và owner được đồng bộ khi API thay đổi.
+- [ ] Endpoint, method, version, content type, and authentication scheme are recorded.
+- [ ] Path, query, header, cookie, and body fields have clear data sources.
+- [ ] Client-controlled, server-derived, and server-generated fields are distinguished.
+- [ ] Authentication and authorization are verified at the proper service and resource.
+- [ ] Privileged fields are not directly bound from clients.
+- [ ] Request mapping traces transformations across gateway, service, and downstream.
+- [ ] Response fields have sources, data classifications, and permitted principals.
+- [ ] Status codes, error schemas, headers, and cache behavior are described.
+- [ ] Secrets, tokens, stack traces, or out-of-purpose data are not returned.
+- [ ] Pagination, filtering, exports, webhooks, and async flows are examined.
+- [ ] Test cases cover input validation, authorization, response minimization, and replay.
+- [ ] Contracts, runtime, evidence, and owners are synchronized when the API changes.
 
-## Kết luận
+## Conclusion
 
-Request và response mapping làm rõ dữ liệu, danh tính, quyền và trạng thái đi qua từng lớp của API. Bằng cách ghi nguồn của mỗi field, theo dõi biến đổi qua trust boundary, xác minh authorization tại nơi sử dụng tài nguyên và giới hạn response theo mục đích, nhóm phát triển có thể phát hiện sớm lỗi kiểm soát truy cập và lộ dữ liệu. Mapping được duy trì cùng contract và test evidence giúp việc xác minh bảo mật có thể lặp lại khi API thay đổi.
+Request and response mapping clarifies data, identities, permissions, and states traversing every layer of an API. By recording each field's source, tracing transformations across trust boundaries, verifying authorization where resources are used, and constraining responses to purpose, development teams can catch access control and data leakage flaws early. Maintaining mappings alongside contracts and test evidence makes security verification repeatable as APIs evolve.

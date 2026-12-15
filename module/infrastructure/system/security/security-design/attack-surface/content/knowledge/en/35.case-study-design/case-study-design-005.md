@@ -1,256 +1,256 @@
-# Vẽ trust boundary: mô hình hóa ranh giới tin cậy trong hệ thống
+# Drawing Trust Boundaries: Modeling Trust Boundaries in Systems
 
-**Trust boundary** là ranh giới tại đó giả định về danh tính, quyền, mức độ kiểm soát, độ tin cậy hoặc trách nhiệm bảo vệ thay đổi. Khi dữ liệu, request, identity hoặc lệnh đi qua boundary, hệ thống cần xác minh lại những giả định liên quan thay vì mặc nhiên tin nguồn gửi.
+A **trust boundary** is a boundary where assumptions about identity, privileges, level of control, trustworthiness, or protection responsibilities change. When data, requests, identities, or commands cross a boundary, the system must re-verify the relevant assumptions rather than implicitly trusting the sending source.
 
-Trust boundary có thể xuất hiện giữa Internet và ứng dụng, browser và API, tenant này với tenant khác, application service và database, workload và cloud control plane, CI runner và production environment, hoặc tổ chức và vendor. Boundary không chỉ là một firewall hay subnet. Một service nằm trong cùng VPC vẫn có thể thuộc security domain khác vì dùng identity, owner, data class hoặc quyền quản trị khác.
+Trust boundaries can appear between the Internet and an application, a browser and an API, one tenant and another, an application service and a database, a workload and the cloud control plane, a CI runner and a production environment, or an organization and a vendor. A boundary is not merely a firewall or subnet. Two services inside the same VPC can still belong to different security domains because they use different identities, owners, data classes, or administrative privileges.
 
-Vẽ trust boundary giúp nhóm phát triển nhìn thấy nơi dữ liệu đi qua vùng tin cậy khác, nơi cần authentication/authorization, nơi phải kiểm tra input, và nơi một credential hoặc lỗi cấu hình có thể mở rộng quyền. Một sơ đồ tốt hỗ trợ threat modeling, attack surface inventory, review kiến trúc và kiểm thử có phạm vi. Nó mô tả giả định tin cậy và kiểm soát ở từng điểm chuyển tiếp để người khác có thể xác minh.
+Drawing trust boundaries helps engineering teams see where data crosses into a different trust zone, where authentication/authorization is needed, where input must be validated, and where a credential or misconfiguration could escalate privileges. A good diagram supports threat modeling, attack surface inventories, architecture reviews, and scoped testing. It documents trust assumptions and controls at each handoff point so others can verify them.
 
-## Trust boundary là gì?
+## What Is a Trust Boundary?
 
-Trust boundary là nơi một thành phần không thể dựa vào cùng mức tin cậy với thành phần ở phía bên kia. Khi một request đi qua boundary, receiver cần xác minh nguồn, quyền, tính toàn vẹn và dữ liệu theo policy của chính nó.
+A trust boundary is where one component cannot rely on the same level of trust as a component on the other side. When a request crosses a boundary, the receiver must verify source, permissions, integrity, and data according to its own policy.
 
-Ví dụ:
+Examples:
 
-- Browser gửi request đến API: server không được tin dữ liệu client chỉ vì người dùng đã đăng nhập.
-- Service A gọi Service B: B phải xác minh service identity và quyền của action cụ thể.
-- Workload gọi cloud API: cloud control plane phải đánh giá workload identity và IAM policy.
-- Tenant A gửi file vào hệ thống: worker không được dùng tenant ID trong payload như bằng chứng ownership.
-- CI pipeline phát hành artifact: production deployment cần xác minh artifact provenance và approval.
-- Ứng dụng gửi dữ liệu cho vendor: cần xác minh destination, mục đích, data class và hợp đồng.
+- Browser sends a request to an API: the server must not trust client data merely because the user is authenticated.
+- Service A calls Service B: B must verify the service identity and permissions for the specific action.
+- Workload calls a cloud API: the cloud control plane must evaluate the workload identity and IAM policy.
+- Tenant A submits a file to the system: the worker must not use a tenant ID in the payload as proof of ownership.
+- CI pipeline publishes an artifact: production deployment must verify artifact provenance and approval.
+- Application sends data to a vendor: destination, purpose, data class, and contract must be verified.
 
-### Phân biệt boundary, zone và control
+### Distinguishing Boundary, Zone, and Control
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Trust zone | Nhóm thành phần có giả định và policy tương đồng | Public edge, application zone, data zone |
-| Trust boundary | Ranh giới giữa hai vùng có mức tin cậy hoặc trách nhiệm khác nhau | Browser-to-API, app-to-database |
-| Security control | Cơ chế bảo vệ tại hoặc quanh boundary | Authentication, authorization, mTLS, firewall |
-| Network boundary | Ranh giới dựa trên routing/segmentation | Public subnet và private subnet |
-| Identity boundary | Ranh giới giữa principal, tenant, role hoặc delegation | User identity và workload identity |
-| Administrative boundary | Ranh giới quyền quản trị và trách nhiệm vận hành | Development account và production account |
+| Trust zone | Group of components sharing similar assumptions and policies | Public edge, application zone, data zone |
+| Trust boundary | Boundary between two zones with different trust levels or responsibilities | Browser-to-API, app-to-database |
+| Security control | Protection mechanism at or around a boundary | Authentication, authorization, mTLS, firewall |
+| Network boundary | Boundary based on routing/segmentation | Public subnet and private subnet |
+| Identity boundary | Boundary between principals, tenants, roles, or delegations | User identity and workload identity |
+| Administrative boundary | Boundary of administrative privileges and operational accountability | Development account and production account |
 
-Một network boundary có thể trùng với trust boundary, nhưng không nhất thiết. Hai workload trong cùng subnet có thể không tin cậy lẫn nhau; hai service qua network khác nhau có thể cùng một trust domain nếu identity và policy được kiểm soát tương đương. Không dùng vị trí mạng làm bằng chứng duy nhất về trust.
+A network boundary may coincide with a trust boundary, though not necessarily. Two workloads in the same subnet may not trust one another; two services across different networks may share a trust domain if identities and policies are equivalently controlled. Do not use network placement as sole evidence of trust.
 
-## Vì sao cần vẽ trust boundary?
+## Why Draw Trust Boundaries?
 
-Sơ đồ giúp làm rõ những giả định thường bị ẩn trong code hoặc cấu hình:
+Diagrams expose assumptions often hidden in code or configuration:
 
-- Ai được phép gửi dữ liệu hoặc lệnh vào thành phần?
-- Receiver xác minh identity và quyền như thế nào?
-- Dữ liệu nào được phép đi qua boundary?
-- Input được validate ở đâu?
-- Có tenant, account, region hoặc environment nào bị trộn lẫn không?
-- Credential nào được chuyển tiếp hoặc sử dụng ở phía bên kia?
-- Boundary có kiểm soát integrity, encryption, replay và audit không?
-- Nếu một thành phần bị chiếm, attacker có thể đi tiếp qua boundary nào?
-- Vendor hoặc service bên ngoài có thể truy cập dữ liệu nào?
-- Ai sở hữu boundary và ai chịu trách nhiệm xử lý finding?
+- Who is permitted to send data or commands into a component?
+- How does the receiver verify identity and permissions?
+- Which data is permitted to cross the boundary?
+- Where is input validated?
+- Are any tenants, accounts, regions, or environments mixed together?
+- Which credentials are forwarded or used on the other side?
+- Does the boundary enforce integrity, encryption, replay protection, and auditing?
+- If one component is compromised, which boundaries can an attacker traverse next?
+- Which data can external vendors or services access?
+- Who owns the boundary and who is responsible for resolving findings?
 
-Không có trust boundary rõ ràng, nhóm có thể nhầm rằng một service nội bộ luôn đáng tin, một API gateway đã xác thực request là mọi service đều được phép, hoặc một tenant context ở frontend đủ để giới hạn dữ liệu.
+Without clear trust boundaries, teams may mistakenly assume an internal service is always trustworthy, that an API gateway authenticating a request means every service action is authorized, or that a frontend tenant context suffices to isolate data.
 
-## Các loại trust boundary thường gặp
+## Common Types of Trust Boundaries
 
-### Internet và public edge
+### Internet and Public Edge
 
-Boundary giữa Internet và hệ thống do tổ chức quản lý. Thành phần public có thể gồm DNS, CDN, WAF, load balancer, API gateway và web application.
+The boundary between the Internet and systems managed by the organization. Public components may include DNS, CDN, WAF, load balancers, API gateways, and web applications.
 
-Kiểm soát cần xem xét:
+Controls to examine:
 
-- TLS và certificate validation.
-- DDoS/rate limiting và request size.
-- WAF/API gateway policy.
-- Authentication và session management.
-- Input validation và schema enforcement.
-- Public endpoint inventory và exposure monitoring.
-- Logging và correlation từ edge đến backend.
+- TLS and certificate validation.
+- DDoS/rate limiting and request size limits.
+- WAF/API gateway policies.
+- Authentication and session management.
+- Input validation and schema enforcement.
+- Public endpoint inventory and exposure monitoring.
+- Logging and correlation from edge to backend.
 
-WAF hoặc gateway không thay thế authorization trong service. Request hợp lệ ở edge vẫn có thể không được phép truy cập một object hoặc tenant cụ thể.
+A WAF or gateway does not replace authorization inside services. A valid request at the edge may still be unauthorized to access a specific object or tenant.
 
-### Client và backend
+### Client and Backend
 
-Browser, mobile app, desktop client hoặc thiết bị IoT nằm ngoài vùng kiểm soát trực tiếp của backend. Client có thể bị sửa đổi, giả lập hoặc chạy phiên bản cũ.
+Browsers, mobile apps, desktop clients, or IoT devices lie outside the backend's direct control. Clients can be modified, spoofed, or run outdated versions.
 
-Không tin:
+Do not trust:
 
-- User ID, role, tenant ID hoặc owner ID do client gửi.
-- Hidden field, button state hoặc route guard ở frontend.
-- Client timestamp hoặc approval flag.
-- Local storage và cache như nguồn sự thật.
-- Device attribute chưa được xác minh.
+- User ID, role, tenant ID, or owner ID supplied by the client.
+- Hidden fields, button states, or frontend route guards.
+- Client timestamps or approval flags.
+- Local storage and caches as sources of truth.
+- Unverified device attributes.
 
-Backend cần xác minh session/token, audience, issuer, expiry, action và resource scope. Với device trust, cần đánh giá posture bằng nguồn tin cậy và policy server-side.
+The backend must verify sessions/tokens, audience, issuer, expiry, actions, and resource scopes. For device trust, evaluate posture using trusted sources and server-side policy.
 
-### Service-to-service
+### Service-to-Service
 
-Hai service có thể chạy trong cùng cluster nhưng có identity, owner và quyền khác nhau. Network reachability chỉ cho biết có thể kết nối, không chứng minh caller được phép thực hiện action.
+Two services may run in the same cluster yet have distinct identities, owners, and privileges. Network reachability only shows connectivity is possible, not that the caller is authorized to execute an action.
 
-Kiểm soát:
+Controls:
 
-- Workload identity hoặc service certificate.
-- mTLS khi phù hợp.
-- Authorization theo service principal, action và resource.
-- Scope hẹp và token ngắn hạn.
-- Schema validation và message integrity.
-- Network policy và service mesh policy.
-- Audit theo caller/callee và correlation ID.
+- Workload identities or service certificates.
+- mTLS where appropriate.
+- Authorization by service principal, action, and resource.
+- Narrow scopes and short-lived tokens.
+- Schema validation and message integrity.
+- Network policies and service mesh policies.
+- Auditing by caller/callee and correlation ID.
 
-### Tenant-to-tenant
+### Tenant-to-Tenant
 
-Boundary giữa dữ liệu và quyền của các khách hàng hoặc tổ chức khác nhau. Đây là boundary quan trọng trong SaaS, multi-tenant database, object storage và message processing.
+The boundary between data and permissions of different customers or organizations. This is a critical boundary in SaaS, multi-tenant databases, object storage, and message processing.
 
-Kiểm soát:
+Controls:
 
-- Tenant context lấy từ identity/membership đã xác minh.
-- Row-level authorization và tenant-scoped query.
-- Database constraint hoặc row-level security khi phù hợp.
-- Cache key, queue, object path và idempotency key có tenant scope.
-- Không tin tenant ID do client hoặc message payload tự khai báo.
-- Kiểm thử cross-tenant access bằng tenant giả lập.
+- Tenant context derived from verified identity/membership.
+- Row-level authorization and tenant-scoped queries.
+- Database constraints or row-level security where appropriate.
+- Tenant-scoped cache keys, queues, object paths, and idempotency keys.
+- Never trusting self-declared tenant IDs from clients or message payloads.
+- Testing cross-tenant access using simulated tenants.
 
-### Application và data store
+### Application and Data Store
 
-Database, object storage, cache, search index và backup thường chứa dữ liệu nhạy cảm. Boundary này cần kiểm soát cả identity, quyền, network và data protection.
+Databases, object storage, caches, search indexes, and backups typically store sensitive data. This boundary requires controlling identity, permissions, networking, and data protection together.
 
-Kiểm soát:
+Controls:
 
-- Service identity riêng và database role tối thiểu.
-- Encryption in transit và at rest.
+- Dedicated service identities and least-privilege database roles.
+- Encryption in transit and at rest.
 - Secret/key management.
-- Query authorization và tenant scope.
-- Audit read/write/delete.
-- Backup access và retention.
-- Network segmentation và private endpoint.
+- Query authorization and tenant scoping.
+- Auditing reads/writes/deletes.
+- Backup access controls and retention.
+- Network segmentation and private endpoints.
 
-### Workload và cloud control plane
+### Workload and Cloud Control Plane
 
-Workload có thể dùng instance profile, service account, managed identity hoặc OIDC federation để gọi cloud API. Boundary này cần phân biệt quyền chạy ứng dụng với quyền quản trị hạ tầng.
+Workloads may use instance profiles, service accounts, managed identities, or OIDC federation to call cloud APIs. This boundary must separate application execution rights from infrastructure administration rights.
 
-Kiểm soát:
+Controls:
 
-- IAM role theo workload và resource.
-- Trust policy giới hạn principal, audience và context.
-- Credential ngắn hạn và có thể revoke.
-- Không gắn quyền admin rộng vào service account.
-- Metadata access được giới hạn.
-- Audit control-plane API.
-- Tách production account/project và administrative identity.
+- IAM roles scoped by workload and resource.
+- Trust policies restricting principal, audience, and context.
+- Short-lived, revocable credentials.
+- No broad administrative permissions attached to service accounts.
+- Restricted metadata access.
+- Control-plane API auditing.
+- Separating production accounts/projects from administrative identities.
 
-### CI/CD và production
+### CI/CD and Production
 
-Build pipeline, source repository, registry, signing service và production deployment có trust level khác nhau. Một pull request không tin cậy không nên có cùng quyền với release workflow.
+Build pipelines, source repositories, registries, signing services, and production deployments carry different trust levels. An untrusted pull request should not share privileges with a release workflow.
 
-Kiểm soát:
+Controls:
 
-- Branch protection và code review.
-- Runner isolation và job permission.
-- OIDC trust condition hẹp.
-- Artifact digest, signature và provenance.
-- Approval cho production environment.
-- Registry ACL và immutable artifact reference.
+- Branch protection and code review.
+- Runner isolation and job permissions.
+- Narrow OIDC trust conditions.
+- Artifact digests, signatures, and provenance.
+- Approvals for production environments.
+- Registry ACLs and immutable artifact references.
 - Deployment admission verification.
 
-### Tổ chức và vendor
+### Organization and Vendor
 
-Khi dữ liệu rời khỏi tổ chức, trust boundary thay đổi về ownership, pháp lý, identity, retention và khả năng kiểm soát.
+When data leaves the organization, trust boundaries change across ownership, legal terms, identity, retention, and controllability.
 
-Kiểm soát:
+Controls:
 
-- Vendor/processor identity và endpoint allowlist.
-- Data minimization và classification.
-- Encryption và key ownership.
-- Contract, DPA và subprocessor review.
+- Vendor/processor identity and endpoint allowlists.
+- Data minimization and classification.
+- Encryption and key ownership.
+- Contracts, DPAs, and subprocessor reviews.
 - Retention/deletion evidence.
-- Egress monitoring và audit receipt.
-- Quy trình thu hồi integration và credential.
+- Egress monitoring and audit receipts.
+- Procedures to revoke integrations and credentials.
 
-## Thành phần của trust boundary diagram
+## Components of a Trust Boundary Diagram
 
-Một sơ đồ có thể dùng data flow diagram làm nền và bổ sung trust zone, boundary, identity, data class và control.
+A diagram can build on a data flow diagram by adding trust zones, boundaries, identities, data classes, and controls.
 
-### Thành phần nên có
+### Recommended Elements
 
-- External actor và system.
-- Process/service/worker.
-- Data store, queue, cache và file storage.
-- Data flow có hướng và giao thức.
-- Trust zone có tên rõ ràng.
-- Trust boundary được đánh dấu dễ nhận biết.
-- Identity/principal ở từng kết nối.
-- Data classification và mục đích.
-- Security control tại boundary.
-- Owner hoặc hệ thống chịu trách nhiệm.
+- External actors and systems.
+- Processes/services/workers.
+- Data stores, queues, caches, and file storage.
+- Directional data flows with protocols.
+- Clearly named trust zones.
+- Clearly marked, recognizable trust boundaries.
+- Identities/principals on each connection.
+- Data classification and purpose.
+- Security controls at boundaries.
+- Accountable owners or systems.
 
-### Quy ước ký hiệu
+### Notation Conventions
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 |---|---|
-| Hình chữ nhật | Actor, service hoặc process |
-| Hình trụ | Database hoặc data store |
-| Mũi tên | Data/request/control flow |
-| Khung nhóm | Trust zone hoặc security domain |
-| Đường phân cách có nhãn | Trust boundary |
-| Nhãn trên flow | Protocol, identity, data class hoặc action |
-| Ghi chú cạnh boundary | Authentication, authorization, validation, encryption, audit |
+| Rectangle | Actor, service, or process |
+| Cylinder | Database or data store |
+| Arrow | Data/request/control flow |
+| Grouping box | Trust zone or security domain |
+| Labeled divider | Trust boundary |
+| Label on flow | Protocol, identity, data class, or action |
+| Note next to boundary | Authentication, authorization, validation, encryption, audit |
 
-Giữ ký hiệu nhất quán trong cùng module. Nếu dùng Mermaid, có thể dùng subgraph để thể hiện zone và ghi boundary bằng nhãn hoặc đường phân cách riêng. Không để người đọc phải đoán đường nào là trust boundary.
+Keep notation consistent within the module. When using Mermaid, use subgraphs to represent zones and mark boundaries with distinct labels or dividers. Never leave readers guessing which lines represent trust boundaries.
 
-## Quy trình vẽ trust boundary
+## Workflow for Drawing Trust Boundaries
 
-### 1. Xác định mục tiêu và scope
+### 1. Define Objective and Scope
 
-Nêu câu hỏi cần trả lời: đánh giá một API, một luồng dữ liệu, một workload, một tenant boundary hay toàn bộ hệ thống. Xác định service, environment, region, account và loại dữ liệu nằm trong scope.
+State the question to answer: evaluating an API, a data flow, a workload, a tenant boundary, or an entire system. Define in-scope services, environments, regions, accounts, and data types.
 
-### 2. Liệt kê actor và thành phần
+### 2. List Actors and Components
 
-Liệt kê user, partner, service, worker, gateway, database, queue, storage, identity provider, admin plane và external system. Ghi owner và vai trò.
+List users, partners, services, workers, gateways, databases, queues, storage, identity providers, admin planes, and external systems. Record owners and roles.
 
-### 3. Phân loại trust zone
+### 3. Classify Trust Zones
 
-Nhóm thành phần theo identity, ownership, administrative control, network exposure, data sensitivity và policy. Không nhóm chỉ dựa vào subnet nếu các thành phần có quyền hoặc trách nhiệm khác nhau.
+Group components by identity, ownership, administrative control, network exposure, data sensitivity, and policy. Do not group purely by subnet if components differ in privileges or accountability.
 
-### 4. Đánh dấu trust boundary
+### 4. Mark Trust Boundaries
 
-Đặt boundary nơi có thay đổi về:
+Place boundaries wherever changes occur in:
 
-- Identity issuer hoặc principal.
+- Identity issuer or principal.
 - Tenant/account/organization.
-- Network exposure hoặc egress control.
-- Data classification hoặc processing purpose.
+- Network exposure or egress control.
+- Data classification or processing purpose.
 - Administrative ownership.
-- Execution privilege hoặc process isolation.
-- External vendor hoặc third-party responsibility.
+- Execution privilege or process isolation.
+- External vendor or third-party responsibility.
 
-### 5. Vẽ data flow và control flow
+### 5. Draw Data Flows and Control Flows
 
-Vẽ hướng dữ liệu, request, event, credential reference và administrative command. Ghi protocol, port, schema, identity và data class khi có ý nghĩa.
+Draw directed flows for data, requests, events, credential references, and administrative commands. Record protocols, ports, schemas, identities, and data classes where meaningful.
 
-### 6. Ghi control tại boundary
+### 6. Document Controls at Boundaries
 
-Với mỗi crossing, xác định authentication, authorization, input validation, encryption, integrity, rate limit, audit, egress và data minimization. Ghi rõ control nằm ở sender, receiver hay network layer.
+For each crossing, identify authentication, authorization, input validation, encryption, integrity, rate limiting, auditing, egress, and data minimization. Clearly mark whether controls live on the sender, receiver, or network layer.
 
-### 7. Xác minh bằng cấu hình và runtime
+### 7. Verify Against Configuration and Runtime
 
-Đối chiếu sơ đồ với API gateway, IAM, firewall, route, service mesh, database policy, deployment manifest, queue ACL và telemetry. Không coi sơ đồ thiết kế là bằng chứng runtime.
+Cross-check the diagram with API gateways, IAM, firewalls, routes, service meshes, database policies, deployment manifests, queue ACLs, and telemetry. Do not treat a design diagram as runtime evidence.
 
-### 8. Review, lưu owner và cập nhật
+### 8. Review, Record Owners, and Update
 
-Review với owner của hai phía boundary. Ghi giả định, evidence, gap, risk, decision và ngày xác minh. Cập nhật khi thêm service, vendor, tenant, data flow hoặc quyền mới.
+Review with owners on both sides of each boundary. Record assumptions, evidence, gaps, risks, decisions, and verification dates. Update when adding services, vendors, tenants, data flows, or new permissions.
 
-## Case study: nền tảng xử lý tài liệu đa tenant
+## Case Study: Multi-Tenant Document Processing Platform
 
-Một SaaS nhận hóa đơn và hợp đồng từ khách hàng, chạy OCR, lưu kết quả và cho phép người dùng tìm kiếm. Một số tài liệu được gửi đến vendor OCR. Hệ thống có public API, application service, queue, worker, object storage, database, analytics và admin console.
+A SaaS receives invoices and contracts from customers, runs OCR, stores results, and lets users search them. Some documents are sent to an external OCR vendor. The system includes a public API, application services, queues, workers, object storage, databases, analytics, and an admin console.
 
-### Xác định trust zone
+### Defining Trust Zones
 
-- **Zone A – External:** browser/client của khách hàng và vendor OCR.
+- **Zone A – External:** customer browsers/clients and external OCR vendor.
 - **Zone B – Public edge:** CDN, WAF, API gateway.
-- **Zone C – Application:** API service và business service.
-- **Zone D – Processing:** queue và worker xử lý tài liệu.
-- **Zone E – Data:** object storage, database và search index.
-- **Zone F – Administration:** control plane, admin console, CI/CD và identity management.
+- **Zone C – Application:** API services and business services.
+- **Zone D – Processing:** document queues and processing workers.
+- **Zone E – Data:** object storage, database, and search index.
+- **Zone F – Administration:** control plane, admin console, CI/CD, and identity management.
 
-### Sơ đồ trust boundary
+### Trust Boundary Diagram
 
 ~~~mermaid
 flowchart TB
@@ -294,214 +294,214 @@ flowchart TB
     CONTROL --> WORKER
 ~~~
 
-Các nhãn TB-1 đến TB-10 là định danh boundary để liên kết với bảng kiểm soát. Sơ đồ là mô hình minh họa; khi áp dụng cần xác minh các kết nối, identity và destination thực tế.
+Labels TB-1 through TB-10 are boundary identifiers linking to the control table. This diagram is an illustrative model; when applying it, verify actual connections, identities, and destinations.
 
-### Phân tích từng boundary
+### Analyzing Each Boundary
 
-| Boundary | Điều thay đổi | Kiểm soát cần có | Evidence |
+| Boundary | What Changes | Controls Required | Evidence |
 |---|---|---|---|
-| TB-1 Client → Edge | External client vào public service | TLS, WAF, request size, rate limit | Gateway/WAF log, certificate config |
-| TB-2 Edge → API | Gateway chuyển request đến application | Service identity, route policy, authentication context | Gateway config, service auth log |
-| TB-3 API → Queue | Synchronous request thành asynchronous job | Producer identity, schema validation, message integrity, tenant scope | Queue ACL, message audit |
-| TB-4 API → Database | Application truy cập dữ liệu tenant | DB role, row-level authorization, encryption, audit | IAM/DB policy, query audit |
-| TB-5 Queue → Worker | Message được thực thi bởi worker | Consumer identity, message validation, replay/idempotency | Queue consumer log, worker trace |
-| TB-6 Worker → Storage | Worker đọc/ghi tài liệu | Bucket ACL, object path scope, encryption, retention | Storage access log, policy |
-| TB-7 Worker → Vendor | Dữ liệu rời tổ chức | Egress allowlist, data minimization, TLS, contract | Proxy log, vendor config, DPA |
-| TB-8 Vendor → Worker | Callback từ bên ngoài | Signature/authentication, replay protection, schema validation | Callback audit, signature result |
-| TB-9 Worker → Database | Kết quả OCR cập nhật dữ liệu | Tenant binding, field validation, service role | DB audit, worker identity |
-| TB-10 CI → Admin plane | Release artifact vào production | Branch protection, provenance, approval, deployment identity | CI audit, attestation, deployment log |
+| TB-1 Client → Edge | External client enters public service | TLS, WAF, request size, rate limiting | Gateway/WAF logs, certificate config |
+| TB-2 Edge → API | Gateway forwards request to application | Service identity, route policy, auth context | Gateway config, service auth logs |
+| TB-3 API → Queue | Synchronous request becomes asynchronous job | Producer identity, schema validation, message integrity, tenant scope | Queue ACLs, message audit |
+| TB-4 API → Database | Application accesses tenant data | DB role, row-level authorization, encryption, audit | IAM/DB policies, query audit |
+| TB-5 Queue → Worker | Message is executed by worker | Consumer identity, message validation, replay/idempotency | Queue consumer logs, worker traces |
+| TB-6 Worker → Storage | Worker reads/writes documents | Bucket ACLs, object path scope, encryption, retention | Storage access logs, policies |
+| TB-7 Worker → Vendor | Data leaves the organization | Egress allowlist, data minimization, TLS, contract | Proxy logs, vendor config, DPA |
+| TB-8 Vendor → Worker | External callback | Signature/authentication, replay protection, schema validation | Callback audit, signature results |
+| TB-9 Worker → Database | OCR results update data | Tenant binding, field validation, service role | DB audit, worker identity |
+| TB-10 CI → Admin plane | Release artifact into production | Branch protection, provenance, approval, deployment identity | CI audit, attestations, deployment logs |
 
-### Threats cần xem xét
+### Threats to Consider
 
-- Client thay tenant ID để truy cập tài liệu tenant khác.
-- Message queue nhận payload giả hoặc bị replay.
-- Worker có quyền đọc toàn bộ bucket thay vì prefix/tenant cần thiết.
-- Vendor nhận dữ liệu vượt mục đích OCR hoặc giữ lâu hơn policy.
-- Callback giả mạo làm thay đổi trạng thái xử lý.
-- Worker bị chiếm có thể truy cập database hoặc egress rộng.
-- Admin identity dùng chung với workload identity.
-- Artifact chưa được xác minh provenance được triển khai vào production.
+- Client modifies tenant ID to access another tenant's documents.
+- Message queue receives spoofed or replayed payloads.
+- Worker holds permissions to read the entire bucket rather than the required prefix/tenant.
+- Vendor receives data beyond OCR needs or retains it longer than policy allows.
+- Spoofed callback alters processing state.
+- Compromised worker gains database access or broad egress.
+- Admin identity is shared with workload identities.
+- Artifact lacking verified provenance is deployed to production.
 
-### Cải thiện sơ đồ sau review
+### Improving the Diagram After Review
 
-Nếu review phát hiện worker dùng chung role với API và có quyền đọc mọi tenant, tách identity theo workload và giới hạn resource scope. Nếu vendor OCR có quyền gọi ngược vào API nội bộ, thay bằng callback endpoint riêng có signature verification và allowlist. Nếu queue không ghi tenant binding, bổ sung message schema có tenant reference được tạo từ context server-side.
+If the review reveals the worker shares a role with the API and can read every tenant, separate identities by workload and restrict resource scopes. If the OCR vendor has permission to call back directly into internal APIs, replace that with a dedicated callback endpoint enforcing signature verification and allowlisting. If the queue omits tenant binding, extend the message schema with a tenant reference generated from server-side context.
 
-## STRIDE tại trust boundary
+## STRIDE at Trust Boundaries
 
-STRIDE giúp rà soát mối đe dọa ở mỗi boundary. Không phải boundary nào cũng có đủ sáu nhóm threat, nhưng cần xem xét có hệ thống.
+STRIDE helps review threats at each boundary. Not every boundary triggers all six categories, yet systematic evaluation is needed.
 
-| STRIDE | Câu hỏi tại boundary | Ví dụ |
+| STRIDE | Question at Boundary | Example |
 |---|---|---|
-| Spoofing | Attacker có thể giả identity hoặc nguồn gửi không? | Giả service callback hoặc producer |
-| Tampering | Dữ liệu/message có thể bị sửa không? | Sửa tenant ID hoặc file reference |
-| Repudiation | Có thể phủ nhận hành động do thiếu audit không? | Không có actor/job ID |
-| Information disclosure | Dữ liệu có thể vượt scope hoặc lộ qua response/log không? | Cross-tenant query hoặc vendor telemetry |
-| Denial of service | Boundary có thể bị lạm dụng để cạn tài nguyên không? | Upload lớn, queue flood, expensive parser |
-| Elevation of privilege | Crossing có thể mở rộng quyền không? | Workload role quá rộng hoặc confused deputy |
+| Spoofing | Can an attacker spoof an identity or sender? | Spoofing a service callback or producer |
+| Tampering | Can data/messages be altered? | Altering tenant ID or file reference |
+| Repudiation | Can an action be denied due to missing audit? | Missing actor/job ID |
+| Information disclosure | Can data cross scope or leak via responses/logs? | Cross-tenant query or vendor telemetry |
+| Denial of service | Can the boundary be abused to exhaust resources? | Large uploads, queue flood, expensive parser |
+| Elevation of privilege | Can crossing expand privileges? | Overly broad workload role or confused deputy |
 
-Với mỗi threat, ghi attacker capability, prerequisite, asset bị ảnh hưởng, control hiện có, evidence và owner. Không chỉ ghi tên STRIDE mà không liên kết với flow cụ thể.
+For each threat, record attacker capability, prerequisites, affected assets, existing controls, evidence, and owner. Do not list bare STRIDE category names without tying them to concrete flows.
 
-## Kiểm tra boundary có thực sự được bảo vệ
+## Verifying Boundaries Are Actually Enforced
 
-Một boundary được vẽ trên sơ đồ chưa có nghĩa nó được enforce. Cần xác minh:
+Drawing a boundary on a diagram does not mean it is enforced. Verify:
 
-- Receiver xác thực peer bằng cơ chế nào?
-- Identity có thể bị giả mạo hoặc replay không?
-- Authorization có kiểm tra action và resource cụ thể không?
-- Sender có thể gửi dữ liệu vượt schema hoặc data class không?
-- Secret/token có được chuyển qua boundary không cần thiết không?
-- Network rule có cho phép đường vòng hoặc alternate route không?
-- TLS/mTLS có xác minh peer identity đúng không?
-- Log có ghi actor, resource, result và correlation không?
-- Control có được kiểm thử khi lỗi, retry hoặc failover không?
-- Ai có quyền thay đổi policy của boundary?
+- By what mechanism does the receiver authenticate its peer?
+- Can identities be spoofed or replayed?
+- Does authorization check specific actions and resources?
+- Can a sender transmit data exceeding schemas or data classes?
+- Are secrets/tokens passed across boundaries unnecessarily?
+- Do network rules allow bypasses or alternate routes?
+- Does TLS/mTLS properly validate peer identities?
+- Do logs record caller, resource, outcome, and correlation?
+- Are controls tested during errors, retries, and failovers?
+- Who holds permissions to change boundary policies?
 
-### Boundary control matrix
+### Boundary Control Matrix
 
-Mỗi boundary nên có một bảng control:
+Each boundary should have a control table:
 
-| Thuộc tính | Câu hỏi kiểm tra |
+| Attribute | Verification Question |
 |---|---|
-| Identity | Ai gửi và receiver xác minh bằng gì? |
-| Authorization | Action/resource nào được phép? |
-| Input validation | Schema, size, type và canonicalization ra sao? |
-| Confidentiality | Data có được mã hóa và giảm thiểu không? |
-| Integrity | Message, artifact hoặc callback có được xác minh không? |
-| Replay | Nonce, timestamp, idempotency hoặc expiry có không? |
-| Network | Route, egress, port và destination có bị giới hạn không? |
-| Audit | Có event và correlation để điều tra không? |
-| Availability | Rate, timeout, quota và backpressure có không? |
-| Ownership | Ai vận hành, review và xử lý exception? |
+| Identity | Who sends, and how does the receiver verify? |
+| Authorization | Which actions/resources are permitted? |
+| Input validation | What are the schema, size, type, and canonicalization rules? |
+| Confidentiality | Is data encrypted and minimized? |
+| Integrity | Are messages, artifacts, or callbacks verified? |
+| Replay | Are nonces, timestamps, idempotency, or expiry enforced? |
+| Network | Are routes, egress, ports, and destinations restricted? |
+| Audit | Are events and correlation available for investigation? |
+| Availability | Are rates, timeouts, quotas, and backpressure enforced? |
+| Ownership | Who operates, reviews, and handles exceptions? |
 
-## Những lỗi thường gặp khi vẽ trust boundary
+## Common Mistakes When Drawing Trust Boundaries
 
-- **Chỉ vẽ subnet hoặc firewall.** Identity, tenant, admin, data và vendor boundary có thể quan trọng hơn network.
-- **Mọi service nội bộ đều tin cậy.** Service nội bộ vẫn cần xác thực và authorization.
-- **Gateway xác thực rồi backend không cần kiểm tra.** Backend vẫn phải enforce object/action permission.
-- **Tenant là một field trong request.** Tenant context cần được xác minh từ nguồn server-side.
-- **Chỉ vẽ đường dữ liệu thành công.** Cần xem retry, dead-letter, error path, callback và failover.
-- **Không ghi identity trên flow.** Người đọc không biết principal nào được dùng.
-- **Không ghi data class.** Không thể xác định dữ liệu nào được phép qua boundary.
-- **Một sơ đồ bao phủ mọi mức chi tiết.** Sơ đồ quá lớn khó review; cần chia context và detail diagram có liên kết.
-- **Boundary được vẽ là đã được enforce.** Phải kiểm tra config, runtime và evidence.
-- **Không cập nhật sau thay đổi.** Sơ đồ cũ có thể che giấu trust path mới.
+- **Drawing only subnets or firewalls.** Identity, tenant, admin, data, and vendor boundaries can matter more than network boundaries.
+- **Assuming all internal services are trusted.** Internal services still require authentication and authorization.
+- **Assuming gateway auth means backends need no checks.** Backends must still enforce object/action permissions.
+- **Treating tenant as a request field.** Tenant context must be verified from server-side sources.
+- **Drawing only happy-path data flows.** You must examine retries, dead-letter queues, error paths, callbacks, and failovers.
+- **Omitting identities on flows.** Readers cannot tell which principal is used.
+- **Omitting data classes.** It becomes impossible to tell what data is allowed across the boundary.
+- **One diagram covering every detail level.** Overly large diagrams are hard to review; split into linked context and detail diagrams.
+- **Assuming a drawn boundary is an enforced boundary.** Configurations, runtime, and evidence must be checked.
+- **Failing to update after changes.** Outdated diagrams can hide new trust paths.
 
-## Thiết kế Trust boundary inventory
+## Designing a Trust Boundary Inventory
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Boundary ID | Định danh ổn định |
-| Boundary name | Tên dễ hiểu |
-| From zone / To zone | Hai trust zone |
-| Components | Actor, service, store và platform |
-| Owner | Team hai phía và owner điều phối |
-| Flow | Data/request/control flow đi qua |
-| Data class | Loại dữ liệu và độ nhạy cảm |
-| Identity | Principal, issuer, audience và credential |
-| Authorization | Action/resource/scope policy |
-| Network | Protocol, port, route, egress và peer |
-| Protection | TLS, integrity, validation, rate và audit |
-| Assumptions | Giả định trust cần xác minh |
-| Threats | STRIDE/threat scenario liên quan |
-| Evidence | Config, log, test và policy reference |
-| Status | Verified, partial, gap hoặc unknown |
-| Review | Last verified, trigger và next review |
+| Boundary ID | Stable identifier |
+| Boundary name | Clear human-readable name |
+| From zone / To zone | The two trust zones |
+| Components | Actors, services, stores, and platforms |
+| Owner | Teams on both sides and coordinating owner |
+| Flow | Crossing data/request/control flows |
+| Data class | Data types and sensitivity |
+| Identity | Principal, issuer, audience, and credentials |
+| Authorization | Action/resource/scope policies |
+| Network | Protocol, port, route, egress, and peer |
+| Protection | TLS, integrity, validation, rate limits, and audit |
+| Assumptions | Trust assumptions requiring verification |
+| Threats | Related STRIDE/threat scenarios |
+| Evidence | Config, log, test, and policy references |
+| Status | Verified, partial, gap, or unknown |
+| Review | Last verified, trigger, and next review |
 
-Không lưu secret hoặc payload nhạy cảm trong inventory. Dùng reference đến policy, identity record, evidence store và sơ đồ versioned.
+Do not store secrets or sensitive payloads in the inventory. Use references to policies, identity records, evidence stores, and versioned diagrams.
 
-## Quy trình khám phá và đánh giá trust boundary
+## Discovery and Assessment Workflow for Trust Boundaries
 
-### 1. Xác định scope và mục tiêu
+### 1. Define Scope and Objectives
 
-Chọn hệ thống, flow, asset, environment và data class. Nêu câu hỏi cần trả lời và người dùng sơ đồ.
+Select systems, flows, assets, environments, and data classes. State the questions to answer and the diagram's audience.
 
-### 2. Liệt kê actor, process và data store
+### 2. List Actors, Processes, and Data Stores
 
-Thu thập client, partner, gateway, service, worker, queue, database, storage, control plane và admin interface.
+Gather clients, partners, gateways, services, workers, queues, databases, storage, control planes, and admin interfaces.
 
-### 3. Phân loại trust zone
+### 3. Classify Trust Zones
 
-Nhóm theo identity, ownership, privilege, data classification, network exposure và trách nhiệm vận hành.
+Group by identity, ownership, privilege, data classification, network exposure, and operational responsibility.
 
-### 4. Vẽ flow và boundary
+### 4. Draw Flows and Boundaries
 
-Vẽ data/control flow có hướng; đánh dấu boundary nơi trust assumption thay đổi. Gắn protocol, identity, data class và flow ID.
+Draw directional data/control flows; mark boundaries where trust assumptions change. Attach protocols, identities, data classes, and flow IDs.
 
-### 5. Ghi control và threat
+### 5. Document Controls and Threats
 
-Với mỗi crossing, ghi authentication, authorization, validation, encryption, integrity, egress, audit và STRIDE scenario.
+For each crossing, document authentication, authorization, validation, encryption, integrity, egress, auditing, and STRIDE scenarios.
 
-### 6. Xác minh cấu hình và runtime
+### 6. Verify Configuration and Runtime
 
-Đối chiếu network/IAM/API/queue/storage/CI policy, telemetry và test evidence. Ghi rõ control thiếu hoặc chưa xác minh.
+Cross-check network/IAM/API/queue/storage/CI policies, telemetry, and test evidence. Explicitly note missing or unverified controls.
 
-### 7. Review với owner hai phía
+### 7. Review with Owners on Both Sides
 
-Xác nhận giả định, trách nhiệm, exception và control. Ưu tiên boundary dẫn đến dữ liệu hoặc quyền có impact cao.
+Confirm assumptions, responsibilities, exceptions, and controls. Prioritize boundaries leading to high-impact data or privileges.
 
-### 8. Cập nhật inventory và duy trì
+### 8. Update Inventory and Maintain
 
-Lưu version, owner, evidence, gap, remediation và review trigger. Cập nhật khi thêm flow, service, tenant, vendor hoặc identity.
+Store version, owner, evidence, gaps, remediation, and review triggers. Update when adding flows, services, tenants, vendors, or identities.
 
-## Kiểm thử và xác minh sau khắc phục
+## Testing and Post-Remediation Verification
 
-Kiểm thử cần chứng minh boundary được enforce:
+Testing must prove boundaries are enforced:
 
-- Actor ngoài zone không thể gọi endpoint hoặc action không được phép.
-- Service identity được xác minh ở receiver.
-- Tenant context không thể bị thay bằng payload không tin cậy.
-- Message/callback không thể replay hoặc sửa ngoài policy.
-- Data store chỉ cho phép principal và scope cần thiết.
-- Vendor chỉ nhận data class và destination được phê duyệt.
-- Egress rule chặn route ngoài dự kiến.
-- CI artifact được xác minh trước khi qua boundary production.
-- Admin identity tách khỏi workload identity.
-- Audit ghi caller, callee, action, resource, result và correlation.
-- Failure, retry, failover và dead-letter không bỏ qua policy.
-- Boundary inventory phản ánh cấu hình và runtime hiện tại.
+- Actors outside a zone cannot call unauthorized endpoints or actions.
+- Service identities are verified at the receiver.
+- Tenant context cannot be altered via untrusted payloads.
+- Messages/callbacks cannot be replayed or modified outside policy.
+- Data stores permit only required principals and scopes.
+- Vendors receive only approved data classes and destinations.
+- Egress rules block unintended routes.
+- CI artifacts are verified before crossing the production boundary.
+- Admin identities are separated from workload identities.
+- Audits record caller, callee, action, resource, result, and correlation.
+- Failures, retries, failovers, and dead-letter flows do not bypass policies.
+- The boundary inventory reflects current configuration and runtime.
 
-Dùng test identity, tenant và dữ liệu tổng hợp trong sandbox. Không thử vượt boundary production hoặc truy cập dữ liệu tenant khác ngoài phạm vi được phê duyệt.
+Use test identities, test tenants, and synthetic data in sandboxes. Do not attempt to cross production boundaries or access other tenants' data outside approved scope.
 
-## Duy trì trust boundary theo vòng đời
+## Maintaining Trust Boundaries Across the Lifecycle
 
-Review lại khi:
+Re-review when:
 
-- Thêm API, service, queue, worker, database hoặc storage.
-- Thêm tenant, account, region hoặc environment.
-- Thay identity provider, workload identity, role hoặc trust policy.
-- Thay network route, egress, service mesh hoặc gateway.
-- Thêm vendor, subprocessor hoặc integration.
-- Thay data class, schema, transformation hoặc retention.
-- Thay CI/CD, registry, signing hoặc deployment flow.
-- Thay admin plane, break-glass hoặc operational ownership.
-- Có incident, pentest finding hoặc control bypass.
+- Adding APIs, services, queues, workers, databases, or storage.
+- Adding tenants, accounts, regions, or environments.
+- Changing identity providers, workload identities, roles, or trust policies.
+- Changing network routes, egress, service mesh, or gateways.
+- Adding vendors, subprocessors, or integrations.
+- Changing data classes, schemas, transformations, or retention.
+- Changing CI/CD, registries, signing, or deployment flows.
+- Changing admin planes, break-glass procedures, or operational ownership.
+- Experiencing an incident, pentest finding, or control bypass.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Tỷ lệ boundary quan trọng có owner và sơ đồ versioned.
-- Tỷ lệ boundary có identity và authorization evidence.
-- Số boundary chưa xác minh hoặc có control gap.
-- Số cross-tenant/cross-account finding.
-- Tỷ lệ flow external có destination và data class inventory.
-- Thời gian cập nhật sơ đồ sau thay đổi kiến trúc.
-- Số exception quá hạn.
-- Tỷ lệ boundary có test evidence gần nhất.
+- Percentage of critical boundaries with owners and versioned diagrams.
+- Percentage of boundaries with identity and authorization evidence.
+- Count of unverified boundaries or boundaries with control gaps.
+- Count of cross-tenant/cross-account findings.
+- Percentage of external flows with destination and data class inventories.
+- Time to update diagrams after architectural changes.
+- Count of overdue exceptions.
+- Percentage of boundaries with recent test evidence.
 
-Không xem số lượng boundary được vẽ là thước đo thành công. Giá trị nằm ở việc các boundary quan trọng được xác minh, có owner và có kiểm soát hiệu quả.
+Do not treat the number of drawn boundaries as a success metric. Value comes from critical boundaries being verified, owned, and protected by effective controls.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Trust boundary là gì và khác network boundary như thế nào?
-2. Vì sao hai service trong cùng VPC vẫn có thể thuộc trust zone khác?
-3. Những yếu tố nào làm thay đổi trust assumption?
-4. Một trust boundary diagram cần thể hiện thành phần và metadata nào?
-5. Vì sao cần ghi identity, data class và owner trên flow?
-6. STRIDE hỗ trợ phân tích boundary như thế nào?
-7. Làm thế nào xác minh boundary được enforce thay vì chỉ tồn tại trên sơ đồ?
-8. Trong case study SaaS, những boundary nào cần bảo vệ tenant và vendor data?
-9. Khi nào cần cập nhật sơ đồ trust boundary?
-10. Evidence nào chứng minh control tại boundary hoạt động?
+1. What is a trust boundary and how does it differ from a network boundary?
+2. Why can two services in the same VPC still belong to different trust zones?
+3. What factors change trust assumptions?
+4. What elements and metadata should a trust boundary diagram show?
+5. Why record identity, data class, and owner on flows?
+6. How does STRIDE support boundary analysis?
+7. How do you verify a boundary is enforced rather than existing only on a diagram?
+8. In the SaaS case study, which boundaries must protect tenant and vendor data?
+9. When must a trust boundary diagram be updated?
+10. What evidence proves controls at a boundary are working?
 
-## Kết luận
+## Conclusion
 
-Trust boundary là nơi giả định về identity, quyền, data, network hoặc trách nhiệm bảo vệ thay đổi. Vẽ boundary giúp xác định nơi cần xác thực, authorization, validation, encryption, integrity, egress và audit. Một sơ đồ hữu ích phải có actor, service, store, flow, trust zone, boundary, identity, data class, control và owner; sau đó được đối chiếu với cấu hình và runtime evidence. Duy trì inventory và review theo thay đổi giúp tổ chức phát hiện sớm đường vượt trust boundary và thiết kế kiểm soát đúng tại điểm chuyển tiếp.
+A trust boundary is where assumptions about identity, privilege, data, network, or protection responsibility change. Drawing boundaries pinpoints where authentication, authorization, validation, encryption, integrity, egress, and auditing are required. A useful diagram includes actors, services, stores, flows, trust zones, boundaries, identities, data classes, controls, and owners, and is cross-checked against configuration and runtime evidence. Maintaining the inventory and reviewing on changes helps organizations spot trust boundary crossings early and design controls right at transition points.

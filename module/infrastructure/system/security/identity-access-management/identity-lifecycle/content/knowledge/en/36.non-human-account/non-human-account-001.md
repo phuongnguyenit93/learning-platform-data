@@ -1,70 +1,70 @@
-# Non-human account là gì? Quản lý danh tính máy, tài khoản dịch vụ và quyền truy cập của workload trong IAM
+# What is a Non-human Account? Managing Machine Identities, Service Accounts, and Workload Access in IAM
 
-**Non-human account (NHA, tài khoản phi con người)** là tài khoản được một **ứng dụng, dịch vụ, tiến trình, máy chủ, job, bot hoặc workload** sử dụng để xác thực và truy cập hệ thống **thay vì một cá nhân đăng nhập tương tác để làm việc trực tiếp**. Ví dụ: ứng dụng đồng bộ dữ liệu gọi API báo cáo, pipeline CI/CD triển khai phần mềm, một tác vụ sao lưu kết nối cơ sở dữ liệu, hoặc workload trên cloud sử dụng managed identity để đọc secret.
+A **non-human account (NHA)** is an account used by an **application, service, process, server, job, bot, or workload** to authenticate and access systems **rather than an individual logging in interactively to do direct work**. Examples include a data synchronization app calling a reporting API, a CI/CD pipeline deploying software, a backup task connecting to a database, or a cloud workload using a managed identity to read a secret.
 
-Trong thực hành, người ta còn dùng các thuật ngữ **non-human identity (NHI), machine identity, service account, workload identity, service principal, application identity, API client**. Các khái niệm **có liên quan nhưng không hoàn toàn đồng nghĩa**: *identity* biểu diễn chủ thể cần được nhận diện, *account* là thực thể tại một hệ thống, *credential* là phương tiện chứng minh danh tính, còn *grant/role* cho biết chủ thể được phép làm gì.
+In practice, teams also use terms such as **non-human identity (NHI), machine identity, service account, workload identity, service principal, application identity, and API client**. These concepts are **related but not strictly synonymous**: an *identity* represents the subject to be recognized, an *account* is an entity within a system, a *credential* is the means of proving identity, and a *grant/role* specifies what the subject is allowed to do.
 
-Một NHA không có “nhân viên đứng sau” theo nghĩa đăng nhập thông thường, nhưng **phải có người hoặc nhóm chịu trách nhiệm** về mục đích, quyền, credential, vận hành và vòng đời của nó. Không có chủ sở hữu hợp lệ không có nghĩa tài khoản không có rủi ro: những NHA mồ côi có thể giữ **quyền production, token, secret và đường truy cập tồn dư** rất lâu.
+An NHA does not have an "employee behind it" in the sense of normal interactive sign-in, yet **there must be a person or team accountable** for its purpose, permissions, credentials, operations, and lifecycle. Lacking a valid owner does not mean an account is risk-free: orphaned NHAs can retain **production permissions, tokens, secrets, and residual access paths** for a very long time.
 
-Bài học thuộc chương **Non-human account** trong mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, nghiên cứu quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**, từ xác minh, tạo account và cấp quyền đến rà soát, thu hồi khi vai trò thay đổi. Nội dung kết nối **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và giảm quyền tồn dư**. Trọng tâm của bài là **khái niệm và kiến trúc nền tảng** để nhận biết và quản trị NHA đúng cách.
+This lesson belongs to the **Non-human account** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, which examines identity lifecycle management under **Joiner–Mover–Leaver (JML)**—from verification, account creation, and permission assignment to review and revocation when roles change. The material connects **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reducing residual access**. The focus of this lesson is the **foundational concepts and architecture** required to recognize and govern NHAs properly.
 
-**Thông điệp quan trọng:** **Tài khoản không do người đăng nhập trực tiếp vẫn là một chủ thể bảo mật đầy đủ**. Nó cần **định danh riêng, nguồn tin cậy để xác thực, quyền tối thiểu, chủ sở hữu, giới hạn phạm vi và vòng đời được chứng minh bằng readback** — không thể bỏ qua quản trị chỉ vì nó phục vụ automation.
+**Key takeaway:** **An account not logged into directly by a human is still a full security principal.** It requires **a dedicated identifier, a trusted authentication source, least privilege, an owner, scope boundaries, and a lifecycle verified through readback**—governance cannot be skipped simply because it serves automation.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa **non-human account** và phân biệt **non-human identity, account, service principal, workload, credential, token, role, secret và owner**.
-2. Nhận diện các loại NHA trong **API integration, CI/CD, Kubernetes, cloud, database, batch job, monitoring, backup và automation**.
-3. Giải thích vì sao **human SSO/MFA flow** không phải mô hình áp nguyên xi cho mọi workload; biết các cách xác thực phù hợp với máy.
-4. Hiểu **OAuth 2.0 Client Credentials, managed identity, workload identity federation, certificate/mTLS và credential ngắn hạn** ở mức kiến trúc.
-5. Thiết kế phân quyền **least privilege** theo action, resource, tenant, audience, environment, thời gian và trạng thái workload.
-6. Xây dựng inventory và metadata tối thiểu có **identity ID, owner, mục đích, dependency, quyền, credential reference, expiry và audit**.
-7. Phân biệt **vòng đời workload/NHA** với **Joiner–Mover–Leaver của người sở hữu**, tránh xóa bừa hoặc giữ tài khoản mồ côi.
-8. Đánh giá rủi ro credential leak, privilege escalation, token còn hạn, secret không rotate, shadow integration và quyền tồn dư.
-9. Mô tả provisioning, rotation, suspension, deprovision, reconciliation và cách chứng minh quyền hiệu dụng đã thay đổi.
-10. Áp dụng checklist, tình huống và ví dụ mã giả để vận hành NHA có kiểm soát.
+1. Define **non-human account** and distinguish **non-human identity, account, service principal, workload, credential, token, role, secret, and owner**.
+2. Identify NHA types across **API integrations, CI/CD, Kubernetes, cloud, databases, batch jobs, monitoring, backups, and automation**.
+3. Explain why **human SSO/MFA flows** cannot be applied verbatim to every workload; identify authentication methods suited to machines.
+4. Understand **OAuth 2.0 Client Credentials, managed identity, workload identity federation, certificates/mTLS, and short-lived credentials** at an architectural level.
+5. Design **least-privilege** authorization by action, resource, tenant, audience, environment, time, and workload state.
+6. Build an inventory and minimum metadata covering **identity ID, owner, purpose, dependencies, permissions, credential reference, expiry, and audit**.
+7. Distinguish the **workload/NHA lifecycle** from the **owner's Joiner–Mover–Leaver lifecycle**, avoiding blind deletion or orphaned accounts.
+8. Assess risks of credential leakage, privilege escalation, unexpired tokens, unrotated secrets, shadow integrations, and residual access.
+9. Describe provisioning, rotation, suspension, deprovisioning, reconciliation, and how to prove effective access has changed.
+10. Apply checklists, scenarios, and pseudocode examples to operate NHAs under control.
 
-## 2. Vì sao hệ thống cần tài khoản phi con người?
+## 2. Why Do Systems Need Non-human Accounts?
 
-Nhiều hệ thống cần trao đổi dữ liệu mà **không có một người luôn ngồi trước màn hình**:
+Many systems must exchange data without **a human constantly sitting in front of a screen**:
 
-- Job tổng hợp doanh thu vào cuối ngày.
-- Backend gọi service khác để xử lý thanh toán.
-- CI/CD pipeline kéo image và triển khai môi trường staging.
-- Agent giám sát đọc chỉ số hệ thống.
-- Database backup task ghi dữ liệu vào kho backup.
-- Workload đọc cấu hình bí mật từ secret manager.
-- Bot xử lý ticket hoặc gửi thông báo.
-- Connector đồng bộ account/group giữa IdP và ứng dụng.
-- Dịch vụ phục hồi khẩn cấp thực hiện thao tác theo runbook đã duyệt.
+- An end-of-day revenue aggregation job.
+- A backend calling another service to process payments.
+- A CI/CD pipeline pulling images and deploying to staging.
+- A monitoring agent reading system metrics.
+- A database backup task writing data to a backup repository.
+- A workload reading secret configuration from a secret manager.
+- A bot handling tickets or sending notifications.
+- A connector synchronizing accounts/groups between an IdP and an application.
+- An emergency recovery service executing actions per an approved runbook.
 
-Nếu dùng **tài khoản/mật khẩu cá nhân** của một nhân viên để vận hành các tác vụ trên, doanh nghiệp gặp nhiều vấn đề:
+If an organization uses an employee's **personal account/password** to run these tasks, it encounters several problems:
 
-1. Nhân viên **Mover/Leaver** làm job hỏng hoặc khiến credential cá nhân tiếp tục được dùng không kiểm soát.
-2. Quyền của người có thể **quá rộng** so với tác vụ.
-3. Audit khó phân biệt **tác vụ tự động** với hành động cá nhân.
-4. Password/MFA phục vụ người dùng tương tác không phù hợp với job chạy không có người.
-5. Credential thường bị sao chép vào mã nguồn, biến môi trường hoặc tài liệu triển khai.
-6. Không biết ai có trách nhiệm rotation khi người tạo job nghỉ việc.
+1. Employee **Mover/Leaver** events break jobs or leave personal credentials used without control.
+2. Human permissions may be **too broad** for the task.
+3. Audits struggle to distinguish **automated tasks** from personal actions.
+4. Passwords/MFA designed for interactive users do not fit unattended jobs.
+5. Credentials are often copied into source code, environment variables, or deployment docs.
+6. No one knows who is responsible for rotation when the job's creator leaves.
 
-**NHA giải quyết bài toán định danh độc lập cho workload**, nhưng chỉ phát huy giá trị nếu tài khoản được gắn **purpose, owner, scope, credential lifecycle và audit**.
+**NHAs solve the problem of independent identity for workloads**, but only deliver value when accounts are tied to **purpose, owner, scope, credential lifecycle, and audit**.
 
-## 3. Phân biệt sáu khái niệm nền tảng
+## 3. Distinguishing Six Foundational Concepts
 
-| Khái niệm | Bản chất | Ví dụ | Sai lầm thường gặp |
+| Concept | Nature | Example | Common Mistake |
 |---|---|---|---|
-| **Non-human identity (NHI)** | Danh tính logic của máy/workload | `workload:billing-reconcile` | Đồng nhất identity với một mật khẩu |
-| **Non-human account** | Account hoặc principal tại một target/IdP | `svc-billing-prod` | Cho rằng một NHI chỉ có đúng một account |
-| **Credential** | Phương tiện xác thực | Certificate, private key, secret, assertion | Coi credential chính là quyền |
-| **Access token/session** | Bằng chứng truy cập được phát theo cơ chế cụ thể | OAuth access token có `aud`/`exp` | Coi xóa secret thì token lập tức mất hiệu lực |
-| **Role/entitlement/scope** | Quyền được giao cho chủ thể | `invoices.read@tenant-A` | Coi xác thực thành công là được làm mọi thao tác |
-| **Owner/custodian** | Người/nhóm chịu trách nhiệm quản trị NHA | Payments Platform Team | Cho rằng account máy không cần owner |
+| **Non-human identity (NHI)** | Logical identity of a machine/workload | `workload:billing-reconcile` | Equating an identity with a single password |
+| **Non-human account** | Account or principal in a target/IdP | `svc-billing-prod` | Assuming one NHI has only one account |
+| **Credential** | Means of authentication | Certificate, private key, secret, assertion | Treating a credential as the permission itself |
+| **Access token/session** | Access proof issued via a specific mechanism | OAuth access token with `aud`/`exp` | Assuming deleting a secret immediately invalidates tokens |
+| **Role/entitlement/scope** | Permissions granted to the subject | `invoices.read@tenant-A` | Assuming successful authentication grants all operations |
+| **Owner/custodian** | Person/group accountable for governing the NHA | Payments Platform Team | Assuming machine accounts need no owner |
 
-### 3.1. Một workload có thể có nhiều account
+### 3.1. One Workload Can Have Multiple Accounts
 
 ~~~text
-Workload identity logic: invoice-reconciler
+Logical workload identity: invoice-reconciler
   ├─ Cloud service principal: sp-invoice-prod
   ├─ Database user: invoice-reader-prod
   ├─ OAuth client registration: client-invoice-prod
@@ -74,68 +74,68 @@ Workload identity logic: invoice-reconciler
        └─ projected service-account token
 ~~~
 
-Các thực thể này **có thể liên kết**, nhưng không mặc nhiên là một account duy nhất. Việc kiểm kê phải xác định **mapping giữa workload logic, account target, credential và quyền hiệu dụng**.
+These entities **can be linked**, but they are not automatically a single account. Inventorying must establish the **mapping between logical workload, target accounts, credentials, and effective permissions**.
 
-### 3.2. Một account có thể được nhiều phiên dùng
+### 3.2. One Account Can Be Used by Multiple Instances
 
-Một service principal có thể được nhiều replica của cùng service sử dụng. Điều đó không nhất thiết sai nếu cùng workload boundary được thiết kế, nhưng cần cân nhắc **blast radius, separation giữa environment/tenant, khả năng quy trách nhiệm từng deployment** và rủi ro khi một replica bị chiếm quyền.
+One service principal can be used by multiple replicas of the same service. That is not necessarily wrong if a shared workload boundary is intended, but you must weigh **blast radius, separation across environments/tenants, per-deployment accountability**, and the risk if one replica is compromised.
 
-## 4. Non-human account khác tài khoản người dùng như thế nào?
+## 4. How Do Non-human Accounts Differ from User Accounts?
 
-| Khía cạnh | Human account | Non-human account |
+| Dimension | Human account | Non-human account |
 |---|---|---|
-| **Chủ thể** | Người được xác minh và gắn engagement | Workload, service, automation hoặc thiết bị |
-| **Đăng nhập** | Thường tương tác: password/passkey/MFA/SSO | Programmatic authentication, managed identity, certificate, assertion |
-| **Nguồn vòng đời** | HR/VMS, Joiner–Mover–Leaver | Service catalog, workload/deployment registry, asset lifecycle |
-| **Owner** | Người dùng, manager, sponsor | Technical/service owner và nhóm vận hành |
-| **Quyền** | Theo nhiệm vụ/role/ngữ cảnh của người | Theo chức năng workload, API/resource/environment |
-| **Phiên** | Browser/app session, access/refresh tokens | API token, service session, workload credential |
+| **Subject** | Verified person tied to an engagement | Workload, service, automation, or device |
+| **Sign-in** | Typically interactive: password/passkey/MFA/SSO | Programmatic authentication, managed identity, certificate, assertion |
+| **Lifecycle source** | HR/VMS, Joiner–Mover–Leaver | Service catalog, workload/deployment registry, asset lifecycle |
+| **Owner** | User, manager, sponsor | Technical/service owner and operations team |
+| **Permissions** | By human task/role/context | By workload function, API/resource/environment |
+| **Session** | Browser/app session, access/refresh tokens | API token, service session, workload credential |
 | **Review** | Manager/app/data owner | Service owner + app/resource/security owner |
-| **Thu hồi** | Gắn với engagement/role/user account | Gắn với service decommission, credential lifecycle, owner change |
-| **Sự cố thường gặp** | Phishing, session theft, privilege creep | Secret leakage, overbroad scope, shadow automation, orphan principal |
-| **Dấu vết audit** | Actor người và tài nguyên | Workload ID, job/deployment ID, nguồn kích hoạt và target |
+| **Revocation** | Tied to engagement/role/user account | Tied to service decommission, credential lifecycle, owner change |
+| **Common incidents** | Phishing, session theft, privilege creep | Secret leakage, overbroad scope, shadow automation, orphan principal |
+| **Audit trail** | Human actor and resource | Workload ID, job/deployment ID, trigger source, and target |
 
-**NHA không phải “con người nhưng được miễn MFA”.** Một hệ thống cần xác thực machine-to-machine theo cơ chế phù hợp; không nên xây bot bằng cách lưu mật khẩu người, OTP hoặc session cookie của nhân viên vào script.
+**An NHA is not "a human exempt from MFA."** A system requires appropriate machine-to-machine authentication; do not build bots by embedding employee passwords, OTPs, or session cookies in scripts.
 
-## 5. Các loại Non-human account phổ biến
+## 5. Common Types of Non-human Accounts
 
-| Loại | Ví dụ | Nguồn nhận diện và yêu cầu quản trị |
+| Type | Example | Identification Source and Governance Requirement |
 |---|---|---|
-| **Service account ứng dụng** | `svc-payment-api` | Service catalog, API role, environment |
-| **OAuth client/application registration** | Client gọi Reporting API | Client ID, owner, allowed grant, audience/scope |
-| **Cloud managed identity** | VM/function truy cập storage | Cloud workload binding, IAM policy |
-| **Service principal** | Automation triển khai cloud resources | Cloud IAM, role assignment, credential |
+| **Application service account** | `svc-payment-api` | Service catalog, API roles, environment |
+| **OAuth client/application registration** | Client calling Reporting API | Client ID, owner, allowed grants, audience/scope |
+| **Cloud managed identity** | VM/function accessing storage | Cloud workload binding, IAM policy |
+| **Service principal** | Automation deploying cloud resources | Cloud IAM, role assignment, credential |
 | **Kubernetes ServiceAccount** | Pod `inventory-reader` | Namespace, pod binding, RBAC, projected token |
-| **CI/CD identity** | Pipeline release staging | Repo/workflow identity, environment, deployment policy |
+| **CI/CD identity** | Staging release pipeline | Repo/workflow identity, environment, deployment policy |
 | **Database service user** | `backup_reader` | Schema/DB role, credential, audit |
-| **Integration/bot account** | ChatOps bot mở ticket | Integration owner, API permissions, webhook trust |
-| **Monitoring agent** | Agent đọc metric, config | Host/agent identity, telemetry scope |
-| **Backup/DR identity** | Job ghi backup và thử restore | Recovery owner, storage permissions, credential |
-| **Device/IoT identity** | Thiết bị gửi telemetry | Device registry, certificate, attestation khi áp dụng |
-| **Robotic Process Automation (RPA)** | Bot điều khiển giao diện legacy | Bot owner, phạm vi tài khoản, session controls |
-| **Emergency recovery workload** | Job khôi phục IdP trong sự cố | Break-glass policy, đặc quyền có điều kiện, hậu kiểm |
+| **Integration/bot account** | ChatOps bot opening tickets | Integration owner, API permissions, webhook trust |
+| **Monitoring agent** | Agent reading metrics, config | Host/agent identity, telemetry scope |
+| **Backup/DR identity** | Job writing backups and testing restores | Recovery owner, storage permissions, credential |
+| **Device/IoT identity** | Device sending telemetry | Device registry, certificate, attestation where applicable |
+| **Robotic Process Automation (RPA)** | Bot driving legacy UI | Bot owner, account scope, session controls |
+| **Emergency recovery workload** | Job recovering IdP during incident | Break-glass policy, conditional privilege, post-review |
 
-### 5.1. Không phải mọi “bot” đều là một identity độc lập
+### 5.1. Not Every "Bot" Is an Independent Identity
 
-Nếu bot dùng một cookie đăng nhập của nhân viên, hệ thống đích chỉ thấy **human account**. Về mặt chức năng đó là automation nhưng chưa đạt yêu cầu **identity riêng**. Cần phân biệt:
+If a bot uses an employee's login cookie, the target system only sees the **human account**. Functionally that is automation, yet it fails the requirement for a **dedicated identity**. Distinguish:
 
-- **Loại tác vụ:** Do phần mềm tự động thực hiện.
-- **Loại account:** Hệ thống đang dùng principal riêng hay credential người?
-- **Khả năng audit:** Có biết job/deployment, người phê duyệt, target và scope không?
+- **Task type:** Executed automatically by software.
+- **Account type:** Is the system using a dedicated principal or a human credential?
+- **Auditability:** Can you tell the job/deployment, approver, target, and scope?
 
-### 5.2. Shared human admin khác NHA đúng nghĩa
+### 5.2. Shared Human Admin Differs from a Proper NHA
 
-Một account `administrator` dùng chung giữa nhiều người là **shared privileged account**, không nên tự xếp nó thành NHA lành mạnh chỉ vì không gắn tên cá nhân. Nó vẫn cần **actor attribution, PAM, kiểm soát credential và hậu kiểm**. NHA đúng nghĩa nên đại diện cho **workload/service**, không dùng như cách che tên người thao tác.
+An `administrator` account shared among multiple people is a **shared privileged account** and should not automatically be classified as a healthy NHA simply because it lacks a personal name. It still requires **actor attribution, PAM, credential controls, and post-review**. A proper NHA should represent a **workload/service**, not serve as a way to hide who performed an action.
 
-## 6. Kiến trúc NHA trong IAM
+## 6. NHA Architecture in IAM
 
 ~~~mermaid
 flowchart TD
     C["Service catalog / CMDB<br/>Workload ID, owner, purpose"] --> I["IAM / IGA<br/>Inventory + governance + lifecycle"]
     HR["HR / VMS<br/>Owner Joiner–Mover–Leaver"] --> I
     I --> P["Policy / RBAC / ABAC<br/>Least privilege + SoD"]
-    I --> PROV["Provisioning<br/>IdP, cloud IAM, API, SCIM nếu hỗ trợ"]
-    PROV --> TARGET["Account / principal ở target"]
+    I --> PROV["Provisioning<br/>IdP, cloud IAM, API, SCIM if supported"]
+    PROV --> TARGET["Account / principal at target"]
     R["Runtime: Pod / VM / CI job<br/>workload runtime identity"] --> AUTH["Trusted authentication<br/>managed identity, cert, OIDC, etc."]
     AUTH --> AS["Token service / IdP<br/>Issuer + audience + expiry"]
     AS --> R
@@ -151,63 +151,63 @@ flowchart TD
     VERIFY --> I
 ~~~
 
-Sơ đồ thể hiện trách nhiệm logic. Trong kiến trúc thực tế, một cloud provider có thể tích hợp identity issuance và IAM role; PDP có thể nằm ngay trong API; workload không nhất thiết có account lưu lâu dài. **Điều quan trọng là xác định nguồn danh tính đáng tin, cách cấp credential, chính sách quyền và nơi thực thi.**
+The diagram illustrates logical responsibilities. In a real architecture, a cloud provider may combine identity issuance and IAM roles; a PDP may live inside the API; and a workload may not need a long-lived stored account. **What matters is establishing the trusted identity source, credential issuance method, permission policy, and enforcement point.**
 
-### 6.1. Source of truth không giống runtime
+### 6.1. Source of Truth Differs from Runtime
 
-- **Service catalog/CMDB:** Workload nào tồn tại, chủ sở hữu, môi trường và mục đích.
-- **Identity/authorization registry:** Principal/role nào đã đăng ký và được phép.
-- **Runtime/deployment registry:** Instance/job nào đang chạy thực tế.
-- **Credential/token service:** Credential hoặc token nào được cấp, còn hiệu lực.
-- **Target/Resource Server:** Action nào hiện thực sự được phép.
+- **Service catalog/CMDB:** Which workloads exist, owners, environments, and purposes.
+- **Identity/authorization registry:** Which principals/roles are registered and permitted.
+- **Runtime/deployment registry:** Which instances/jobs are actually running.
+- **Credential/token service:** Which credentials or tokens are issued and still valid.
+- **Target/Resource Server:** Which actions are currently permitted in practice.
 
-Các nguồn có thể lệch nhau trong quá trình cập nhật. Vì vậy **một bản ghi inventory ACTIVE không tự chứng minh workload còn chạy hoặc còn cần quyền**.
+Sources can diverge during updates. Therefore, **an ACTIVE inventory record does not by itself prove the workload is still running or still needs permissions**.
 
-## 7. Nhận diện “đúng workload” là một bài toán bảo mật
+## 7. Identifying the "Right Workload" Is a Security Problem
 
-Với con người, hệ thống có thể xác minh một nhân viên trong quy trình identity proofing. Với NHA, câu hỏi tương ứng là:
+For humans, systems verify employees through identity proofing. For NHAs, the corresponding question is:
 
-> “Request này thật sự đến từ **workload/deployment được phép**, hay từ một script khác đang dùng credential bị sao chép?”
+> "Did this request genuinely come from the **authorized workload/deployment**, or from another script reusing a copied credential?"
 
-Các yếu tố đáng xem:
+Factors worth checking:
 
-1. **Workload ID:** Tên định danh ổn định, không chỉ IP hoặc hostname dễ thay đổi.
-2. **Runtime binding:** Pod, VM, repository workflow, service instance hay platform identity nào được tin.
-3. **Environment:** Production/staging/dev có tách danh tính và quyền không?
-4. **Issuer:** Bên phát chứng thực/token có được tin cậy không?
-5. **Subject binding:** Token/assertion gắn với đúng workload/repository/namespace/deployment không?
-6. **Audience:** Credential/token chỉ có ý nghĩa với dịch vụ đích dự kiến?
-7. **TTL và replay:** Chứng thực có thời hạn và cơ chế hạn chế dùng lại không?
-8. **Key ownership:** Private key/secret có bị dùng ngoài runtime đã duyệt không?
-9. **Account mapping:** Principal tại target có thuộc đúng workload logic không?
-10. **Audit:** Có thể truy vết một request đến đúng job/release/service owner không?
+1. **Workload ID:** A stable identifier, not just an easily changed IP or hostname.
+2. **Runtime binding:** Which Pod, VM, repository workflow, service instance, or platform identity is trusted.
+3. **Environment:** Are production/staging/dev identities and permissions separated?
+4. **Issuer:** Is the credential/token issuer trusted?
+5. **Subject binding:** Is the token/assertion bound to the exact workload/repository/namespace/deployment?
+6. **Audience:** Is the credential/token valid only for the intended target service?
+7. **TTL and replay:** Does the credential expire, and are replay protections in place?
+8. **Key ownership:** Can the private key/secret be used outside the approved runtime?
+9. **Account mapping:** Does the target principal belong to the right logical workload?
+10. **Audit:** Can a request be traced back to the exact job/release/service owner?
 
-**Địa chỉ IP không nên là bằng chứng duy nhất của machine identity** nếu môi trường có NAT, autoscaling, host tái sử dụng hoặc hạ tầng mạng có thể đổi.
+**An IP address should not be the sole proof of machine identity** when the environment uses NAT, autoscaling, reused hosts, or mutable network infrastructure.
 
-## 8. Các cách xác thực workload: tổng quan
+## 8. Workload Authentication Methods: Overview
 
-| Phương pháp | Ý tưởng | Rủi ro/giới hạn cần kiểm |
+| Method | Idea | Risks/Limits to Check |
 |---|---|---|
-| **Static client secret/password** | Workload trình secret đã đăng ký | Dễ sao chép, lộ và tồn tại lâu |
-| **Certificate / mutual TLS** | Chứng minh kiểm soát private key, xác thực hai đầu kết nối | Quản lý key, certificate issuance/rotation, trust |
-| **OAuth 2.0 Client Credentials** | Client máy xác thực với Authorization Server để lấy access token | Scope/audience, client auth, TTL và key protection |
-| **Cloud managed identity** | Nền tảng cấp identity/token cho workload được gắn | Binding cloud role/resource và bảo vệ metadata/runtime |
-| **Workload identity federation** | Tin assertion từ platform issuer để đổi lấy token đích | Kiểm issuer, subject, audience, repository/namespace |
-| **Kubernetes ServiceAccount token** | Pod có token định danh theo service account/platform | RBAC, audience, thời hạn, pod/namespace binding |
-| **Short-lived issued certificate** | CA cấp chứng thư ngắn hạn dựa trên workload identity | CA trust, key lifecycle, revocation/freshness |
-| **API key** | Key định danh integration được API chấp nhận | Phân quyền tối thiểu, bảo vệ key, rotation, audit |
+| **Static client secret/password** | Workload presents a registered secret | Easy to copy, leak, and persists long-term |
+| **Certificate / mutual TLS** | Proves control of private key; authenticates both ends | Key management, certificate issuance/rotation, trust |
+| **OAuth 2.0 Client Credentials** | Machine client authenticates with Authorization Server to get access token | Scope/audience, client auth, TTL, and key protection |
+| **Cloud managed identity** | Platform issues identity/tokens to attached workload | Cloud role/resource binding and metadata/runtime protection |
+| **Workload identity federation** | Trust assertion from platform issuer exchanged for target token | Verify issuer, subject, audience, repository/namespace |
+| **Kubernetes ServiceAccount token** | Pod holds token identifying service account/platform | RBAC, audience, lifetime, pod/namespace binding |
+| **Short-lived issued certificate** | CA issues short-lived cert based on workload identity | CA trust, key lifecycle, revocation/freshness |
+| **API key** | Key identifying an integration accepted by an API | Least privilege, key protection, rotation, audit |
 
-**Không có một phương pháp tốt nhất cho mọi hệ thống**. Khi lựa chọn, cần xét khả năng nền tảng, threat model, secret distribution, TTL, khả năng rotate/revoke và mức độ nhạy cảm của target.
+**There is no single best method for every system.** Selection must consider platform capabilities, threat model, secret distribution, TTL, rotate/revoke ability, and target sensitivity.
 
-### 8.1. “Không có password” không đồng nghĩa “không có credential”
+### 8.1. "Passwordless" Does Not Mean "Credentialless"
 
-Một managed identity không cần developer lưu password tĩnh, nhưng runtime vẫn dựa trên **thông tin chứng thực và trust của nền tảng** để được cấp token. Credential ngắn hạn vẫn cần bảo vệ khỏi rò rỉ và sử dụng sai trong thời gian còn hợp lệ.
+A managed identity removes the need for developers to store static passwords, yet the runtime still relies on **platform trust and authentication artifacts** to obtain tokens. Short-lived credentials still require protection against leakage and misuse while valid.
 
-## 9. OAuth 2.0 Client Credentials cho NHA
+## 9. OAuth 2.0 Client Credentials for NHAs
 
-**OAuth 2.0 Client Credentials grant** là mô hình trong đó **một client xác thực danh tính của chính nó** tại Authorization Server và yêu cầu access token cho những phạm vi được phép. Nó phù hợp với một số kịch bản machine-to-machine, đặc biệt khi client có thể **bảo vệ phương tiện xác thực**.
+The **OAuth 2.0 Client Credentials grant** is a model in which **a client authenticates its own identity** to the Authorization Server and requests an access token for permitted scopes. It fits certain machine-to-machine scenarios, especially when the client can **protect its authentication material**.
 
-Một luồng tổng quát:
+A general flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -223,14 +223,14 @@ sequenceDiagram
     W->>API: Request + access token
     API->>API: Verify signature/issuer/audience/expiry/scopes
     API->>API: Enforce resource/tenant authorization
-    API-->>W: PERMIT result hoặc DENY
+    API-->>W: PERMIT result or DENY
     AS-->>AUD: Token issuance metadata
     API-->>AUD: Client ID, action, resource, decision
 ~~~
 
-**Client Credentials không đại diện cho một nhân viên cuối**. Token phát từ grant này thông thường biểu diễn quyền của **client/workload** theo chính sách; không tự được xem là delegated user permission.
+**Client Credentials do not represent an end employee.** Tokens issued under this grant typically represent the **client/workload's** policy-granted permissions; they are not automatically treated as delegated user permissions.
 
-### 9.1. Ví dụ request ở mức khái niệm
+### 9.1. Conceptual Request Example
 
 ~~~text
 POST /oauth2/token
@@ -240,88 +240,88 @@ grant_type=client_credentials
 &scope=reports.read
 
 Client authentication:
-  Theo phương thức được Authorization Server hỗ trợ,
-  ví dụ private_key_jwt, mutual TLS hoặc secret bảo vệ tốt.
+  Per method supported by the Authorization Server,
+  e.g., private_key_jwt, mutual TLS, or well-protected secret.
 ~~~
 
-Không đặt client secret hoặc private key vào tài liệu học, URL, log hay mã nguồn. Thông số request cụ thể phụ thuộc implementation; nhiều hệ thống còn cấu hình **audience/resource** hoặc sử dụng phương thức ràng buộc token khác.
+Never put client secrets or private keys in learning docs, URLs, logs, or source code. Exact request parameters depend on implementation; many systems also configure **audience/resource** or use other token-binding mechanisms.
 
-### 9.2. Resource Server phải kiểm gì?
+### 9.2. What Must the Resource Server Check?
 
-- Token **được phát bởi issuer đáng tin** và có cơ chế xác minh hợp lệ.
-- Token dành cho **audience/resource server** này.
-- Token còn hiệu lực thời gian và chưa bị từ chối theo cơ chế hỗ trợ.
-- **Client subject** là NHA được phép gọi API.
-- Scope/role/permission đáp ứng **action**.
-- **Tenant, project, resource classification và context** phù hợp.
-- Không thiếu thông tin bắt buộc khi PDP/PEP cần đánh giá.
-- Grant/workload status có được kiểm theo độ mới mà chính sách yêu cầu hay không.
+- Token was **issued by a trusted issuer** with valid verification.
+- Token is intended for this **audience/resource server**.
+- Token is within its validity window and not revoked under supported mechanisms.
+- **Client subject** is an NHA permitted to call the API.
+- Scopes/roles/permissions satisfy the **action**.
+- **Tenant, project, resource classification, and context** match.
+- Required attributes are present when PDP/PEP evaluates.
+- Grant/workload status is checked at the freshness policy requires.
 
-**Token hợp lệ không có nghĩa mọi hành động trên mọi tài nguyên đều được phép.** Access token có `reports.read` không tự cấp `reports.export` hay quyền đọc mọi tenant.
+**A valid token does not mean every action on every resource is allowed.** An access token with `reports.read` does not automatically grant `reports.export` or read access across all tenants.
 
-### 9.3. Rotation của client secret và token còn hạn
+### 9.3. Client Secret Rotation and Unexpired Tokens
 
-Khi secret bị thay, một access token đã phát **có thể tiếp tục hợp lệ đến hết hạn** nếu Resource Server chỉ kiểm token tự chứa và không có cơ chế thu hồi/kiểm trạng thái bổ sung. Phải xem cả **client credential, refresh token nếu có, token TTL, cache và quyền hiệu dụng**.
+When a secret is replaced, a previously issued access token **may remain valid until expiration** if the Resource Server only validates self-contained tokens without additional revocation/status checks. You must account for **client credentials, refresh tokens if any, token TTL, caches, and effective permissions**.
 
-## 10. Managed identity: để nền tảng cấp identity cho workload
+## 10. Managed Identity: Letting the Platform Issue Workload Identity
 
-**Managed identity** là cách nền tảng cloud hoặc runtime quản lý một phần vòng đời credential và cung cấp identity/token cho workload được gắn. Ví dụ một compute workload cần đọc một secret:
+**Managed identity** is an approach where the cloud or runtime platform manages part of the credential lifecycle and supplies an identity/token to an attached workload. For example, a compute workload reading a secret:
 
 ~~~text
-Workload chạy trên compute được tin
-  -> Runtime/nền tảng xác định workload identity
-  -> Token service cấp token phù hợp target
-  -> Workload gọi secret manager
-  -> Secret manager kiểm token + IAM policy
-  -> Chỉ trả secret mà identity được phép đọc
+Workload runs on trusted compute
+  -> Runtime/platform determines workload identity
+  -> Token service issues token for target
+  -> Workload calls secret manager
+  -> Secret manager verifies token + IAM policy
+  -> Returns only secrets the identity is allowed to read
 ~~~
 
-Điểm mạnh thường gặp là **giảm nhu cầu lưu một client secret tĩnh** trong repository hay environment. Tuy nhiên:
+A common strength is **reducing the need to store static client secrets** in repositories or environments. However:
 
-- Có thể vẫn bị lạm dụng nếu **runtime bị chiếm**.
-- Role cloud có thể được gán quá rộng.
-- Cần tách identity/permission theo **environment và workload**.
-- Audit cần biết principal và resource; không chỉ tên VM.
-- Khi workload bị decommission, **role assignment và access còn lại** phải được gỡ/đối soát.
+- It can still be abused if the **runtime is compromised**.
+- Cloud roles can be assigned too broadly.
+- Identities/permissions must still be separated by **environment and workload**.
+- Audit must capture principal and resource, not just VM name.
+- When the workload is decommissioned, **remaining role assignments and access** must be removed/reconciled.
 
-**Managed identity không phải cơ chế auto least-privilege.** Quyền gán cho identity vẫn cần IAM governance và review.
+**Managed identity is not an automatic least-privilege mechanism.** Roles assigned to the identity still require IAM governance and review.
 
-## 11. Workload Identity Federation và OIDC
+## 11. Workload Identity Federation and OIDC
 
-**Workload identity federation** cho phép một nền tảng tin **chứng thực ngắn hạn từ issuer của nền tảng workload**, thay vì bắt pipeline hoặc container giữ một long-lived secret của target.
+**Workload identity federation** lets a platform trust **short-lived assertions from a workload platform's issuer**, instead of making pipelines or containers hold a target's long-lived secret.
 
-Ví dụ CI/CD:
+CI/CD example:
 
 ~~~text
 CI runner/workflow
-  -> Nền tảng CI phát OIDC assertion gắn với job/repo
-  -> Cloud Security Token Service xác minh issuer,
-     audience và subject/claim binding đã cấu hình
-  -> Trả credential ngắn hạn cho một cloud role
-  -> Pipeline deploy đúng service/environment được phép
+  -> CI platform issues OIDC assertion bound to job/repo
+  -> Cloud Security Token Service verifies issuer,
+     audience, and configured subject/claim bindings
+  -> Returns short-lived credential for a cloud role
+  -> Pipeline deploys only permitted service/environment
 ~~~
 
-### 11.1. Các ràng buộc quan trọng
+### 11.1. Critical Constraints
 
-- **Issuer:** Chỉ tin OIDC issuer được chấp thuận.
-- **Audience:** Assertion/token phải dành cho exchange endpoint phù hợp.
-- **Subject:** Ràng buộc repository, branch/tag, workflow, environment hoặc service account phù hợp threat model.
-- **Expiry:** Chứng thực và credential đích có thời hạn giới hạn.
-- **Role boundary:** Chỉ gán quyền cần để deploy target đã duyệt.
-- **Change control:** Ai được sửa workflow, branch protection và job permissions?
-- **Audit:** Truy job/run ID, commit/release và cloud actions.
+- **Issuer:** Trust only approved OIDC issuers.
+- **Audience:** Assertion/token must target the appropriate exchange endpoint.
+- **Subject:** Bind repository, branch/tag, workflow, environment, or service account matching the threat model.
+- **Expiry:** Assertions and target credentials have bounded lifetimes.
+- **Role boundary:** Grant only permissions needed to deploy the approved target.
+- **Change control:** Who can modify workflows, branch protections, and job permissions?
+- **Audit:** Trace job/run ID, commit/release, and cloud actions.
 
-**Không cấu hình tin tất cả repository hoặc mọi branch của một issuer**, vì có thể cho workflow ngoài ý muốn nhận credential production.
+**Never configure trust for all repositories or every branch of an issuer**, as unintended workflows could obtain production credentials.
 
-### 11.2. Federation vẫn có đặc quyền gián tiếp
+### 11.2. Federation Still Carries Indirect Privilege
 
-Người không trực tiếp có cloud admin nhưng có thể **sửa workflow chạy bằng cloud role mạnh** có thể tạo tác động tương đương. Cần review cả **CI/CD repository permissions, approval gates và principal role**, không chỉ token phát ra lúc runtime.
+Someone without direct cloud admin who can **modify a workflow running with a powerful cloud role** can achieve equivalent impact. Review **CI/CD repository permissions, approval gates, and principal roles**, not just runtime-issued tokens.
 
-## 12. Kubernetes ServiceAccount và danh tính pod
+## 12. Kubernetes ServiceAccount and Pod Identity
 
-**Kubernetes ServiceAccount** là một đối tượng dùng để cung cấp identity cho các tiến trình trong Pod khi tương tác với API hoặc tích hợp nhận dạng workload. Nó không phải account của nhân viên và không tự bảo đảm quyền ngoài cluster.
+A **Kubernetes ServiceAccount** is an object that provides an identity for processes inside a Pod when interacting with the API or workload-identity integrations. It is not an employee account and does not automatically grant permissions outside the cluster.
 
-Ví dụ YAML rút gọn:
+Abbreviated YAML example:
 
 ~~~yaml
 apiVersion: v1
@@ -351,132 +351,132 @@ spec:
           image: example.invalid/invoice-reconciler:v1
 ~~~
 
-**Đây là ví dụ minh họa**, không phải manifest production đầy đủ: thiếu resource limits, image verification, security context và các cấu hình bảo vệ khác.
+**This is an illustrative example**, not a complete production manifest: it omits resource limits, image verification, security context, and other protective settings.
 
-### 12.1. Những điểm phải kiểm
+### 12.1. Points to Verify
 
-- ServiceAccount có **RBAC role/rolebinding tối thiểu**.
-- Không vô tình dùng `default` ServiceAccount có quyền rộng.
-- Token được cấp theo khả năng nền tảng, ưu tiên **audience và thời hạn phù hợp**.
-- Không mount ServiceAccount token vào Pod **không cần dùng** Kubernetes API.
-- Tách namespace/environment khi cần và kiểm quyền xuyên namespace/cluster.
-- Chỉ Pod/identity tin cậy mới được dùng để đổi credential cloud qua workload federation.
-- Role cloud gắn với ServiceAccount cần **điều kiện trust** chặt, không chỉ trùng tên.
-- Khi Deployment hoặc namespace bị xóa, kiểm cả **cloud role assignment, external tokens và secret references**.
+- The ServiceAccount has **minimal RBAC roles/rolebindings**.
+- Avoid accidentally using the `default` ServiceAccount with broad rights.
+- Tokens are issued per platform capabilities, preferring **appropriate audience and lifetime**.
+- Do not mount ServiceAccount tokens into Pods that **do not need** the Kubernetes API.
+- Separate namespaces/environments when needed and review cross-namespace/cluster rights.
+- Only trusted Pods/identities may exchange for cloud credentials via workload federation.
+- Cloud roles bound to a ServiceAccount need strict **trust conditions**, not just name matching.
+- When a Deployment or namespace is deleted, also check **cloud role assignments, external tokens, and secret references**.
 
-### 12.2. ServiceAccount name không tự chứng minh một Pod an toàn
+### 12.2. A ServiceAccount Name Does Not Guarantee a Pod Is Safe
 
-Nếu kẻ tấn công có thể tạo Pod mang cùng ServiceAccount hoặc truy cập token từ một Pod bị chiếm, họ có thể dùng quyền đã gán. Cần kiểm **ai được deploy Pod, ai được bind ServiceAccount, admission controls, network và runtime security**.
+If an attacker can create a Pod bearing the same ServiceAccount or access the token from a compromised Pod, they can use its assigned permissions. Control **who can deploy Pods, who can bind ServiceAccounts, admission controls, network, and runtime security**.
 
-## 13. Certificate/mTLS và machine identity
+## 13. Certificates/mTLS and Machine Identity
 
-Một số NHA sử dụng **certificate và private key** để chứng minh danh tính cho service khác. Với **mutual TLS (mTLS)**, cả hai phía kết nối có thể xác thực certificate của nhau theo trust policy.
+Some NHAs use **certificates and private keys** to prove identity to other services. With **mutual TLS (mTLS)**, both ends of a connection authenticate each other's certificates under a trust policy.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **TLS bảo vệ kênh truyền**.
-- **Client certificate** có thể giúp xác thực workload.
-- **Authorization** vẫn cần quyết định client này được dùng action/resource nào.
-- **Certificate lifetime/renewal** và key protection là phần của credential lifecycle.
-- **Certificate identity binding** phải được quản trị, tránh chấp nhận sai trust domain.
+- **TLS protects the transport channel**.
+- **Client certificates** help authenticate the workload.
+- **Authorization** must still decide which actions/resources that client may use.
+- **Certificate lifetime/renewal** and key protection are part of credential lifecycle.
+- **Certificate identity binding** must be governed to avoid accepting the wrong trust domain.
 
-Trong các hệ thống dùng **SPIFFE/SPIRE** hoặc mô hình tương tự, workload có thể được cấp **identity và chứng thực ngắn hạn** dựa trên trust của runtime/platform. Đây là lựa chọn kiến trúc để giảm quản lý secret thủ công; vẫn cần quản trị **trust domain, registration, workload selectors, policy và vòng đời**.
+In systems using **SPIFFE/SPIRE** or similar models, workloads receive **short-lived identities and credentials** anchored in runtime/platform trust. This architectural option reduces manual secret management, yet still requires governing **trust domains, registration, workload selectors, policies, and lifecycle**.
 
-**Không coi “có chứng thư hợp lệ” là “được phép truy cập tất cả API”**. Xác thực và phân quyền là hai bước khác nhau.
+**Never treat "has a valid certificate" as "permitted to access all APIs."** Authentication and authorization are two separate steps.
 
-## 14. Quyền NHA phải tuân Least Privilege
+## 14. NHA Permissions Must Follow Least Privilege
 
-Một NHA cần được quyền **đủ cho nhiệm vụ**, không phải toàn quyền trên ứng dụng hoặc subscription.
+An NHA should receive **permissions sufficient for its task**, not full control over an application or subscription.
 
-| Công việc | Quyền phù hợp hơn | Quyền dễ bị xin quá |
+| Task | More Appropriate Permission | Commonly Over-requested Permission |
 |---|---|---|
-| Đồng bộ báo cáo | `reports.read@tenant-A` | `tenant.admin` |
-| Ghi backup vào vùng chỉ định | `backup.write@bucket-A` | `storage.*@all-buckets` |
-| Đọc một secret ứng dụng | `secret.get@payment-service` | `vault.admin` |
-| Triển khai một service staging | `deploy.update@staging/service-X` | `subscription.owner@production` |
-| Đọc metric health | `metrics.read@service-X` | `cluster.admin` |
-| Đưa bản tin vào queue | `queue.publish@orders-events` | `queue.admin@all` |
-| Truy vấn DB báo cáo | `SELECT trên view cụ thể` | `DBA/DDL/DELETE` |
-| Tạo ticket hỗ trợ | `ticket.create` | `ticket.delete/all-data-export` |
+| Sync reports | `reports.read@tenant-A` | `tenant.admin` |
+| Write backups to designated area | `backup.write@bucket-A` | `storage.*@all-buckets` |
+| Read one app secret | `secret.get@payment-service` | `vault.admin` |
+| Deploy one staging service | `deploy.update@staging/service-X` | `subscription.owner@production` |
+| Read health metrics | `metrics.read@service-X` | `cluster.admin` |
+| Publish messages to queue | `queue.publish@orders-events` | `queue.admin@all` |
+| Query reporting DB | `SELECT on specific view` | `DBA/DDL/DELETE` |
+| Create support ticket | `ticket.create` | `ticket.delete/all-data-export` |
 
-### 14.1. Scope cần nhiều chiều
+### 14.1. Scope Needs Multiple Dimensions
 
-Một quyền mô tả rõ nên xét:
+A well-defined permission considers:
 
 ~~~text
 Subject:       workload / identity / owner
 Action:        read | write | publish | deploy | administer
 Resource:      API, bucket, database, queue, secret
-Tenant:        tenant-A (nếu có)
+Tenant:        tenant-A (if applicable)
 Environment:   staging | production
-Audience:      Resource Server dự kiến
-Time:          TTL hoặc lifecycle gate
+Audience:      Intended Resource Server
+Time:          TTL or lifecycle gate
 Context:       workload state, deployment, policy, risk
 ~~~
 
-NHA có token hợp lệ cho API X không nên dùng cùng token để gọi API Y nếu **audience khác nhau**. Role `writer` ở tenant A không tự có quyền ghi tenant B.
+An NHA holding a valid token for API X should not be able to use that same token to call API Y if the **audience differs**. A `writer` role in tenant A does not grant write access to tenant B.
 
-### 14.2. JIT/JEA cho workload có đặc quyền
+### 14.2. JIT/JEA for Privileged Workloads
 
-Một job sửa cấu hình production có thể chỉ cần role quyền cao **trong cửa sổ triển khai đã duyệt**. Có thể áp **Just-in-Time (JIT)** và **Just-Enough Access/Administration (JEA)** cho cả non-human access theo khả năng nền tảng, không mặc định để principal làm admin 24/7.
+A job modifying production configuration may only need elevated roles **during an approved deployment window**. Apply **Just-in-Time (JIT)** and **Just-Enough Access/Administration (JEA)** to non-human access where the platform supports it, rather than leaving the principal as an admin 24/7.
 
-## 15. RBAC, ABAC và PBAC cho tài khoản máy
+## 15. RBAC, ABAC, and PBAC for Machine Accounts
 
-**Role-Based Access Control (RBAC)** gán quyền theo role; **Attribute-Based Access Control (ABAC)** đánh giá thêm thuộc tính; **Policy-Based Access Control (PBAC)** tập hợp quy tắc và điều kiện để PDP/PEP quyết định.
+**Role-Based Access Control (RBAC)** assigns permissions via roles; **Attribute-Based Access Control (ABAC)** evaluates additional attributes; **Policy-Based Access Control (PBAC)** combines rules and conditions for PDP/PEP decisions.
 
-Ví dụ một chính sách:
+Example policy:
 
 ~~~text
-PERMIT invoice.read nếu:
+PERMIT invoice.read if:
   subject.kind == WORKLOAD
   AND subject.workloadId == "invoice-reconciler"
   AND subject.status == ACTIVE
   AND subject.environment == "production"
   AND action == "invoice.read"
   AND resource.tenantId == subject.tenantId
-  AND resource.projectId thuộc authorizedProjects
-  AND token.audience đúng Reporting API
-  AND không có explicit deny áp dụng
+  AND resource.projectId in authorizedProjects
+  AND token.audience matches Reporting API
+  AND no explicit deny applies
 
-DENY nếu:
-  thiếu thuộc tính bắt buộc, vượt scope,
-  workload đã retired hoặc credential không hợp lệ.
+DENY if:
+  missing required attributes, out of scope,
+  workload is retired, or credential is invalid.
 ~~~
 
-**Đây là logic mô tả, không phải DSL chuẩn.** Mọi dữ liệu workload/tenant/scope phải lấy từ **trusted identity claims hoặc dữ liệu backend**, không tin các field do client tự khai.
+**This is descriptive logic, not a standard DSL.** All workload/tenant/scope data must come from **trusted identity claims or backend data**, never trusting client-asserted fields.
 
-### 15.1. Workload không mượn vai trò người
+### 15.1. Workloads Do Not Borrow Human Roles
 
-Nếu API có policy `finance_employee` đòi employee engagement ACTIVE, không nên tự tạo fake employee record cho service principal để qua kiểm tra. Hãy định nghĩa **subject kind và policy riêng** cho workload, với owner và scope rõ.
+If an API has a `finance_employee` policy requiring an ACTIVE employee engagement, do not fabricate a fake employee record for a service principal to pass the check. Define a **dedicated subject kind and policy** for workloads with clear owner and scope.
 
-### 15.2. PEP phải bảo vệ hành động tại API
+### 15.2. PEPs Must Protect Actions at the API
 
-Ẩn một route admin khỏi bot hoặc không cấp nút UI **không tạo authorization**. Resource Server phải kiểm token/credential và quyền trên **resource/action** trong backend, kể cả batch API và background job.
+Hiding an admin route from bots or omitting a UI button **does not create authorization**. The Resource Server must check tokens/credentials and permissions on **resources/actions** in the backend, including batch APIs and background jobs.
 
-## 16. Metadata tối thiểu của một Non-human account
+## 16. Minimum Metadata of a Non-human Account
 
-Một hệ thống governance nên có thể trả lời:
+A governance system should be able to answer:
 
-| Trường | Vì sao cần | Ví dụ |
+| Field | Why Needed | Example |
 |---|---|---|
-| **canonicalWorkloadId** | Định danh ổn định | `workload:invoice-sync-prod` |
-| **account/principal IDs** | Ánh xạ các target | Cloud principal, OAuth client, DB user |
-| **kind** | Phân biệt human và workload | `WORKLOAD` |
-| **businessPurpose** | Lý do tồn tại | Đồng bộ hóa hóa đơn |
-| **technicalOwner** | Người/nhóm vận hành hiện tại | Billing Platform Team |
-| **businessOwner/sponsor** | Chủ mục đích hoặc dữ liệu | Finance Data Owner |
-| **application/service** | Dịch vụ được đại diện | Invoice Reconciler |
-| **environment/tenant** | Ranh giới quyền | prod/tenant-A |
-| **resource/action scope** | Permission cần thiết | invoice.read/project-17 |
-| **credential method** | Xác thực bằng gì | Managed identity/OIDC federation |
-| **secret reference** | Truy vết quản lý secret nếu có | Vault path ID, không chứa secret |
-| **creation/last-verified** | Lịch sử và độ mới | Timestamps |
-| **review/expiry/retirement** | Lifecycle và hạn kiểm | Review cadence, retire trigger |
-| **dependency** | Tránh xóa sai workload đang chạy | Deployment/job ID |
-| **approval/change** | Căn cứ cấp quyền | Ticket/change ID |
-| **audit references** | Truy dấu hoạt động/quyết định | Correlation IDs |
+| **canonicalWorkloadId** | Stable identifier | `workload:invoice-sync-prod` |
+| **account/principal IDs** | Maps target entities | Cloud principal, OAuth client, DB user |
+| **kind** | Distinguishes human vs. workload | `WORKLOAD` |
+| **businessPurpose** | Reason for existence | Synchronize invoices |
+| **technicalOwner** | Current operations person/team | Billing Platform Team |
+| **businessOwner/sponsor** | Purpose or data owner | Finance Data Owner |
+| **application/service** | Represented service | Invoice Reconciler |
+| **environment/tenant** | Permission boundary | prod/tenant-A |
+| **resource/action scope** | Required permissions | invoice.read/project-17 |
+| **credential method** | How it authenticates | Managed identity/OIDC federation |
+| **secret reference** | Traces secret management if any | Vault path ID, contains no secret |
+| **creation/last-verified** | History and freshness | Timestamps |
+| **review/expiry/retirement** | Lifecycle and review deadline | Review cadence, retire trigger |
+| **dependency** | Prevents deleting active workloads | Deployment/job ID |
+| **approval/change** | Basis for grant | Ticket/change ID |
+| **audit references** | Traces activity/decisions | Correlation IDs |
 
-### 16.1. JSON ví dụ về inventory
+### 16.1. Example Inventory JSON
 
 ~~~json
 {
@@ -523,64 +523,64 @@ Một hệ thống governance nên có thể trả lời:
 }
 ~~~
 
-**Dữ liệu minh họa, không phải schema chuẩn.** Không đưa private key, client secret, access token, refresh token hoặc credential nguyên văn vào inventory. Nếu phải trỏ tới vault, sử dụng **tham chiếu có kiểm soát quyền**.
+**Illustrative data, not a standard schema.** Never place private keys, client secrets, access tokens, refresh tokens, or raw credentials in the inventory. If pointing to a vault, use an **access-controlled reference**.
 
-## 17. Discovery và kiểm kê Non-human accounts
+## 17. Discovery and Inventory of Non-human Accounts
 
-Một tổ chức có thể có NHA ở nhiều hệ thống mà không nằm chung trong một danh sách.
+An organization may have NHAs spread across many systems outside any single list.
 
-### 17.1. Những nguồn phát hiện
+### 17.1. Discovery Sources
 
-- OAuth client registrations và service principals tại IdP/Authorization Server.
-- Cloud IAM roles, identities, access keys và resource bindings.
-- Kubernetes ServiceAccounts và RoleBindings/ClusterRoleBindings.
-- Database users, scheduled jobs và credential stores.
-- CI/CD runners, deploy credentials, repository secrets và pipeline identities.
-- Secret manager/vault, certificate authority và PKI inventory.
-- API gateways, access logs, integrations và webhooks.
-- CMDB, service catalog, deployment manifests và job schedulers.
-- SCIM connectors và application-local accounts nếu sản phẩm hỗ trợ.
+- OAuth client registrations and service principals at the IdP/Authorization Server.
+- Cloud IAM roles, identities, access keys, and resource bindings.
+- Kubernetes ServiceAccounts and RoleBindings/ClusterRoleBindings.
+- Database users, scheduled jobs, and credential stores.
+- CI/CD runners, deploy credentials, repository secrets, and pipeline identities.
+- Secret managers/vaults, certificate authorities, and PKI inventories.
+- API gateways, access logs, integrations, and webhooks.
+- CMDB, service catalogs, deployment manifests, and job schedulers.
+- SCIM connectors and application-local accounts where supported.
 - PAM/privileged access records, backup/DR accounts.
 
-### 17.2. Discovery khác phân loại chính xác
+### 17.2. Discovery Differs from Accurate Classification
 
-Một account tên `svc-admin` không chắc là service identity hiện đang dùng; một principal `app-101` có thể là workload quyền cao. Không phân loại chỉ bằng **prefix tên**.
+An account named `svc-admin` is not guaranteed to be an active service identity; a principal `app-101` could be a highly privileged workload. Do not classify solely by **name prefix**.
 
-Cần correlation qua **principal ID, owner, deployment, credential reference, token issuance và audit usage**. Nếu nguồn chưa đủ, đánh dấu **UNKNOWN_OWNER/UNKNOWN_PURPOSE**, đừng tự kết luận “không hoạt động”.
+Correlate across **principal ID, owner, deployment, credential reference, token issuance, and audit usage**. When sources are insufficient, flag **UNKNOWN_OWNER/UNKNOWN_PURPOSE** rather than assuming "inactive."
 
-### 17.3. Coverage có mẫu số rõ
+### 17.3. Coverage Needs a Clear Denominator
 
-Tỷ lệ “100% service accounts được review” chỉ có ý nghĩa nếu đã bao phủ **cloud, directory, database, CI/CD, ứng dụng và workload instances** trong scope. Khi một connector bị lỗi, **không có dữ liệu** khác với **không có account**.
+A metric of "100% of service accounts reviewed" is meaningful only if it covers **cloud, directories, databases, CI/CD, applications, and workload instances** in scope. When a connector fails, **no data** is not the same as **no accounts**.
 
-## 18. Ownership và trách nhiệm giải trình
+## 18. Ownership and Accountability
 
-Một NHA nên có ít nhất một **technical/service owner**, và với dữ liệu nhạy cảm có thể cần thêm **business/data owner**.
+Every NHA should have at least a **technical/service owner**, and for sensitive data may also need a **business/data owner**.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Technical owner** | Vận hành, deployment, kiểm dependency, cập nhật credential và account |
-| **Business/data owner** | Xác nhận mục đích nghiệp vụ và quyền trên tài nguyên |
-| **IAM/IGA governance** | Policy cấp quyền, review, SoD, exception và lifecycle |
-| **Security team** | Threat model, phát hiện đặc quyền, ứng phó lộ credential |
-| **Platform/IdP/cloud admin** | Cấp principal, thiết lập trust, hỗ trợ revoke/rotation |
-| **Application/Resource Server owner** | Thực thi RBAC/ABAC và xác minh effective access |
-| **Auditor** | Kiểm bằng chứng owner, grant, review, remediation |
+| **Technical owner** | Operations, deployment, dependency checks, updating credentials and accounts |
+| **Business/data owner** | Confirms business purpose and resource permissions |
+| **IAM/IGA governance** | Grant policies, reviews, SoD, exceptions, and lifecycle |
+| **Security team** | Threat modeling, privilege detection, credential leak response |
+| **Platform/IdP/cloud admin** | Provisions principals, configures trust, supports revocation/rotation |
+| **Application/Resource Server owner** | Enforces RBAC/ABAC and verifies effective access |
+| **Auditor** | Verifies evidence of owner, grants, reviews, and remediation |
 
-### 18.1. Owner không đồng nghĩa “người sở hữu mật khẩu”
+### 18.1. Owner Does Not Mean "Password Holder"
 
-Owner chịu trách nhiệm **để workload được quản trị an toàn**, không nhất thiết biết hoặc trực tiếp xem private key. Một thiết kế tốt tránh cho người vận hành phải đọc secret plaintext khi có giải pháp managed identity hoặc vault injection.
+The owner is accountable for **ensuring the workload is governed securely**, not necessarily knowing or directly viewing private keys. Good design prevents operators from having to read plaintext secrets when managed identities or vault injection are available.
 
-### 18.2. Tránh ownership theo một cá nhân duy nhất
+### 18.2. Avoid Single-Individual Ownership
 
-Nếu account production chỉ có `createdBy=P-2048` mà không có service/team owner, khi P-2048 Leaver sẽ không ai biết cách rotation hay thu hồi. Nên gắn với **đơn vị chịu trách nhiệm và dự phòng**, có quy trình thay đổi owner khi tổ chức tái cơ cấu.
+If a production account only has `createdBy=P-2048` and no service/team owner, when P-2048 becomes a Leaver no one knows how to rotate or revoke it. Bind ownership to an **accountable unit with backups**, with an owner-transfer process during reorganizations.
 
-## 19. Vòng đời NHA: từ nhu cầu đến nghỉ sử dụng
+## 19. NHA Lifecycle: From Request to Retirement
 
 ~~~mermaid
 flowchart LR
-    A["REQUESTED<br/>Mục đích + owner"] --> B["REVIEWED<br/>Risk + scope + approval"]
+    A["REQUESTED<br/>Purpose + owner"] --> B["REVIEWED<br/>Risk + scope + approval"]
     B --> C["PROVISIONED<br/>Identity/account + credential"]
-    C --> D["ACTIVE<br/>Workload đang dùng"]
+    C --> D["ACTIVE<br/>Workload in use"]
     D --> E["ROTATE/REVIEW<br/>Credential + owner + rights"]
     E --> D
     D --> F["SUSPENDED<br/>Security hold / maintenance"]
@@ -591,71 +591,71 @@ flowchart LR
     F --> G
 ~~~
 
-Đây là **mô hình logic**, không phải enum bắt buộc. Có thể có trạng thái `COMPROMISED`, `ORPHAN_REVIEW` hoặc `PENDING_DEPROVISION` tùy tổ chức. Không được gán “RETIRED” chỉ vì job deployment đã bị xóa nếu **principal hoặc credential vẫn còn quyền**.
+This is a **logical model**, not a mandatory enum. Organizations may include `COMPROMISED`, `ORPHAN_REVIEW`, or `PENDING_DEPROVISION`. Never mark "RETIRED" merely because a job deployment was deleted if the **principal or credentials still hold permissions**.
 
-### 19.1. Ba vòng đời liên quan nhưng khác nhau
+### 19.1. Three Related but Distinct Lifecycles
 
-1. **Workload lifecycle:** Service được xây dựng, triển khai, chuyển môi trường và decommission.
-2. **Identity/account lifecycle:** Principal và role được tạo, thay đổi, suspend, thu hồi.
-3. **Credential/token lifecycle:** Key/secret/token được phát, rotate, hết hạn, thu hồi.
+1. **Workload lifecycle:** Service is built, deployed, promoted across environments, and decommissioned.
+2. **Identity/account lifecycle:** Principal and roles are created, modified, suspended, and revoked.
+3. **Credential/token lifecycle:** Keys/secrets/tokens are issued, rotated, expired, and revoked.
 
-**Một trong ba kết thúc không kéo theo hai cái còn lại hoàn tất tức thời.** Ví dụ xóa Deployment không tự gỡ cloud service principal hoặc IAM policy.
+**Ending one of the three does not automatically complete the other two immediately.** For instance, deleting a Deployment does not automatically remove a cloud service principal or IAM policy.
 
-## 20. Provisioning NHA theo nhu cầu có thể kiểm chứng
+## 20. Provisioning NHAs Based on Verifiable Need
 
-Quy trình cấp một NHA mới nên bắt đầu từ **mục đích sử dụng**, không bắt đầu bằng “tạo một admin user cho tiện”.
+Provisioning a new NHA should start from its **business/technical purpose**, not "create an admin user for convenience."
 
-### 20.1. Các bước tham khảo
+### 20.1. Reference Steps
 
-1. **Đăng ký workload** với service ID, environment, team, business owner.
-2. **Xác định luồng kỹ thuật**: Workload gọi API nào, hành động gì, dữ liệu ở đâu?
-3. **Chọn identity type**: Managed identity, service principal, OAuth client hoặc Kubernetes ServiceAccount phù hợp.
-4. **Thiết kế trust/authentication**: Issuer/subject/audience, credential method và TTL.
-5. **Định nghĩa least privilege**: Permission/role theo resource, tenant và môi trường.
-6. **Kiểm rủi ro/SoD**: Cloud admin, secret/key access, CI/CD pipeline quyền cao.
-7. **Phê duyệt** bởi technical owner, resource/data owner và security khi policy yêu cầu.
-8. **Provision** identity/account, role và secret reference qua kênh được kiểm soát.
-9. **Kiểm thử** đúng action được phép và hành động ngoài scope phải bị từ chối.
-10. **Ghi inventory/audit**, rotation plan, owner review và decommission trigger.
+1. **Register the workload** with service ID, environment, team, and business owner.
+2. **Define the technical flow**: Which APIs does the workload call, which actions, and which data?
+3. **Select identity type**: Appropriate managed identity, service principal, OAuth client, or Kubernetes ServiceAccount.
+4. **Design trust/authentication**: Issuer/subject/audience, credential method, and TTL.
+5. **Define least privilege**: Permissions/roles by resource, tenant, and environment.
+6. **Check risk/SoD**: Cloud admin, secret/key access, privileged CI/CD pipelines.
+7. **Approve** by technical owner, resource/data owner, and security where policy requires.
+8. **Provision** identity/account, roles, and secret references via controlled channels.
+9. **Test** that allowed actions succeed and out-of-scope actions are denied.
+10. **Record inventory/audit**, rotation plan, owner review, and decommission triggers.
 
-### 20.2. Những gì không nên làm
+### 20.2. What Not to Do
 
-- Dùng account của lập trình viên để chạy production job.
-- Tạo NHA trên tenant production bằng một password chung cho cả dev/staging/prod.
-- Cấp `Owner/Admin` cho service chỉ cần đọc một API.
-- Copy private key vào Git, image, wiki hoặc ticket.
-- Để `expiresAt` trống mà không có review/lifecycle trigger.
-- Cho requester tự sửa `approvalStatus` hoặc `riskTier` qua API.
-- Tuyên bố “provision complete” khi chưa kiểm quyền ở target.
+- Use a developer's account to run production jobs.
+- Create NHAs on a production tenant using one shared password for dev/staging/prod.
+- Grant `Owner/Admin` to a service that only needs to read one API.
+- Copy private keys into Git, images, wikis, or tickets.
+- Leave `expiresAt` blank without review/lifecycle triggers.
+- Let requesters modify `approvalStatus` or `riskTier` via API.
+- Declare "provisioning complete" without checking permissions at the target.
 
-## 21. Credential management: tránh long-lived secrets nếu có thể
+## 21. Credential Management: Avoid Long-Lived Secrets When Possible
 
-Một credential bị lộ có thể cho phép kẻ tấn công **mạo danh workload** mà không cần tài khoản con người.
+An exposed credential can let an attacker **impersonate the workload** without needing a human account.
 
-Những kiểm soát cần thiết:
+Necessary controls:
 
-- **Ưu tiên credential ngắn hạn hoặc platform identity** khi kiến trúc hỗ trợ.
-- Nếu cần secret tĩnh, lưu ở **vault/secret manager** với phân quyền hẹp.
-- **Không nhúng secret trong source control, container image hay file cấu hình công khai.**
-- Phân quyền ai được **đọc, tạo, rotate, revoke** credential.
-- Bảo vệ key vật lý hoặc qua HSM/TPM khi mức rủi ro và nền tảng phù hợp.
-- Audit mọi truy cập secret và issuance token có ý nghĩa bảo mật.
-- Giới hạn **credential audience, environment và target** nếu công nghệ cho phép.
-- Giám sát secret **không owner, không dùng, sắp hết hạn, bị lộ hoặc chưa rotate**.
-- Có quy trình **khẩn cấp** khi secret/key bị compromise.
-- Không tự coi việc đổi mật khẩu trong vault là đã đổi được tại ứng dụng đích.
+- **Prefer short-lived credentials or platform identities** where the architecture supports them.
+- If static secrets are required, store them in a **vault/secret manager** with narrow access controls.
+- **Never embed secrets in source control, container images, or public config files.**
+- Separate permissions for who can **read, create, rotate, and revoke** credentials.
+- Protect keys in hardware or via HSM/TPM where risk and platform warrant.
+- Audit all secret retrievals and security-relevant token issuances.
+- Scope **credential audience, environment, and target** where technology allows.
+- Monitor for **ownerless, unused, soon-to-expire, exposed, or unrotated** secrets.
+- Maintain an **emergency response** procedure for compromised secrets/keys.
+- Never assume changing a password in the vault automatically updates the target application.
 
-### 21.1. Một secret có thể được sao chép
+### 21.1. A Secret Can Be Copied
 
-Nếu người hoặc workload từng xem plaintext credential, xóa quyền **checkout từ vault** không làm bản sao cũ vô hiệu. Cần **rotate/revoke tại target** và kiểm target không còn chấp nhận secret cũ.
+If a human or workload ever viewed a plaintext credential, removing **vault checkout** permissions does not invalidate old copies. You must **rotate/revoke at the target** and verify the target rejects the old secret.
 
-### 21.2. Credential injection không tự giải quyết quyền quá rộng
+### 21.2. Credential Injection Does Not Fix Overbroad Permissions
 
-Vault có thể cấp credential đúng cho workload, nhưng credential đó vẫn có `database.admin` trên toàn bộ cluster. Cần **credential protection** và **authorization least privilege** đồng thời.
+A vault can deliver credentials properly to a workload, yet that credential might still hold `database.admin` across the entire cluster. **Credential protection** and **authorization least privilege** are both required.
 
-## 22. Rotation an toàn: không làm gián đoạn workload hợp lệ
+## 22. Safe Rotation: Without Disrupting Legitimate Workloads
 
-**Rotation** là thay credential đang sử dụng bằng credential mới để giảm thời gian và phạm vi lạm dụng. Một phương án rotation thường có:
+**Rotation** replaces an active credential with a new one to reduce the exposure window and blast radius of misuse. A rotation plan typically includes:
 
 ~~~mermaid
 sequenceDiagram
@@ -666,281 +666,281 @@ sequenceDiagram
     participant T as Target API / DB
     participant A as Audit / Verification
 
-    O->>V: Yêu cầu rotation có căn cứ
-    V-->>O: Credential mới / secret version
-    O->>W: Triển khai reference/binding mới
-    W->>T: Xác thực với credential mới
-    T-->>A: Kết quả auth và phạm vi quyền
-    A-->>O: New credential works, scope đúng
-    O->>V: Revoke/retire credential cũ theo policy
-    V->>T: Đồng bộ thay đổi nếu cần
-    O->>A: Xác minh credential cũ không còn truy cập
-    A-->>O: Rotation verified hoặc exception
+    O->>V: Request justified rotation
+    V-->>O: New credential / secret version
+    O->>W: Deploy new reference/binding
+    W->>T: Authenticate with new credential
+    T-->>A: Auth result and permission scope
+    A-->>O: New credential works, scope accurate
+    O->>V: Revoke/retire old credential per policy
+    V->>T: Sync changes if needed
+    O->>A: Verify old credential no longer grants access
+    A-->>O: Rotation verified or exception
 ~~~
 
-### 22.1. Rotation khác đổi giá trị trong cấu hình
+### 22.1. Rotation Differs from Editing a Config Value
 
-Một secret được thay trong vault nhưng **Pod đang giữ bản cũ trong memory** vẫn có thể sử dụng bản cũ, hoặc ngược lại Pod bị hỏng vì credential mới chưa được target chấp nhận. Cần hiểu:
+A secret may be updated in the vault while a **Pod holding the old copy in memory** continues using it, or conversely a Pod breaks because the target has not accepted the new credential yet. Understand:
 
-- Target hỗ trợ **dual credential/overlap window** hay không?
-- Ứng dụng **hot reload** secret hay cần restart?
-- Thay đổi có làm hỏng job/connection pool không?
-- Token đã phát trước rotation còn hợp lệ tới khi nào?
-- Có môi trường test/canary hoặc rollout từng phần?
-- Hệ thống nào bị ảnh hưởng khi revoke ngay credential cũ?
+- Does the target support **dual credentials/overlap windows**?
+- Does the app **hot-reload** secrets or require a restart?
+- Will the change disrupt running jobs/connection pools?
+- How long do tokens issued before rotation remain valid?
+- Are test/canary environments or phased rollouts available?
+- Which systems break if the old credential is revoked immediately?
 
-Không duy trì credential cũ vô hạn sau migration. Với secret bị lộ, **incident response** có thể yêu cầu ưu tiên revoke nhanh hơn kế hoạch rotation thông thường.
+Do not keep old credentials active indefinitely after migration. For exposed secrets, **incident response** may prioritize faster revocation over routine rotation schedules.
 
-### 22.2. Readback rotation cần hai chiều
+### 22.2. Rotation Readback Must Be Bidirectional
 
-- **Positive:** Credential mới hoạt động **đúng scope**.
-- **Negative:** Credential cũ bị từ chối theo yêu cầu revoke.
-- **Authorization:** Workload không được phép vượt action/resource.
-- **Operations:** Job/deployment còn hoạt động đúng.
+- **Positive:** The new credential works **within the right scope**.
+- **Negative:** The old credential is rejected per revocation requirements.
+- **Authorization:** The workload cannot exceed its actions/resources.
+- **Operations:** Jobs/deployments continue running properly.
 
-**Đổi credential thành công không tự chứng minh quyền dư thừa đã bị gỡ**.
+**Successfully swapping a credential does not prove excess permissions were removed.**
 
-## 23. Token, session và vấn đề quyền tồn dư
+## 23. Tokens, Sessions, and the Residual Access Problem
 
-Workload có thể lấy access token có TTL và giữ connection pool lâu dài. Khi IAM gỡ role hoặc revoke client credential, đường truy cập thực tế phụ thuộc công nghệ:
+Workloads may obtain access tokens with TTLs and maintain long-lived connection pools. When IAM removes a role or revokes a client credential, actual access depends on the underlying technology:
 
-| Thành phần | Có thể vẫn tồn tại | Cần xem gì? |
+| Component | What May Persist | What to Check |
 |---|---|---|
-| **Access token** | JWT tự chứa còn hạn | Token TTL, Resource Server validation, revocation strategy |
-| **Refresh token** | Nếu flow/phương án có phát | Chính sách issuance, revoke và rotation |
-| **Database connection** | Session đã xác thực | Target revalidate privilege hay chỉ tại connect? |
-| **Cloud session credentials** | Temporary credentials còn thời gian | IAM policy/role check, session TTL, kill mechanism |
-| **API key** | Key tồn tại ở gateway | Revoke ở API gateway/service, cache |
-| **Certificate** | Cert còn hạn | Trust, expiry, revocation/check behavior |
-| **Local role/ACL** | Quyền cấp trực tiếp ngoài IAM | Target readback và grant provenance |
-| **PIM/PAM grant** | Eligible hoặc active privilege | Revocation của role và phiên |
+| **Access token** | Unexpired self-contained JWT | Token TTL, Resource Server validation, revocation strategy |
+| **Refresh token** | If the flow/setup issues one | Issuance, revocation, and rotation policies |
+| **Database connection** | Already authenticated session | Does the target revalidate privileges or only at connect? |
+| **Cloud session credentials** | Active temporary credentials | IAM policy/role evaluation, session TTL, kill mechanism |
+| **API key** | Key active at gateway | Revocation at API gateway/service, caches |
+| **Certificate** | Unexpired certificate | Trust, expiry, revocation/check behavior |
+| **Local role/ACL** | Permissions granted directly outside IAM | Target readback and grant provenance |
+| **PIM/PAM grant** | Eligible or active privilege | Revocation of roles and active sessions |
 
-**Không mặc định “đã disable principal” đồng nghĩa mọi request đang có token sẽ bị từ chối ngay.** Nếu yêu cầu thu hồi tức thời, thiết kế cần có cơ chế **kiểm trạng thái, token lifetime phù hợp, revocation, session management hoặc chặn tại PEP**.
+**Never assume "principal disabled" means every in-flight token request is rejected immediately.** If immediate revocation is required, the architecture needs **status checks, appropriate token lifetimes, revocation, session management, or PEP blocking**.
 
-## 24. NHA và Joiner–Mover–Leaver của con người
+## 24. NHAs and Human Joiner–Mover–Leaver
 
-Đây là điểm cốt yếu của mô-đun. **Nhân viên là owner/maintainer**, còn **workload có lifecycle kỹ thuật riêng**. Sự kiện JML của người tạo/owner **phải kích hoạt review các quyền có liên quan**, nhưng **không tự suy ra mọi workload phải bị xóa**.
+This is a core pillar of the module. **Employees are owners/maintainers**, while **workloads have their own technical lifecycle**. JML events of the creator/owner **must trigger a review of related permissions**, but **do not automatically mean every workload should be deleted**.
 
-### 24.1. Joiner: người mới nhận quyền quản lý NHA
+### 24.1. Joiner: New Hire Receiving NHA Management Access
 
-Nhân viên mới có thể được:
+A new employee may be:
 
-- Xác minh identity/engagement qua HR/VMS.
-- Tạo account qua IAM/IdP/SSO, áp MFA cho đường human admin.
-- Được giao role vận hành `workload.operator` hoặc quyền xem log theo nhiệm vụ.
-- Có khả năng yêu cầu rotation/deploy theo approval.
-- **Không mặc định có quyền đọc mọi production secret** chỉ vì vào đội Platform.
-- Không tự có quyền sửa cloud IAM role của mọi NHA hoặc cấp credential tùy ý.
-- Được đào tạo và áp SoD cho hành động nhạy cảm.
+- Identity/engagement verified through HR/VMS.
+- Provisioned an account via IAM/IdP/SSO, with MFA enforced on human admin paths.
+- Assigned an operational role like `workload.operator` or log viewing per duties.
+- Authorized to request rotations/deployments subject to approval.
+- **Not granted read access to all production secrets by default** just by joining the Platform team.
+- Not automatically allowed to edit cloud IAM roles of every NHA or mint arbitrary credentials.
+- Trained and subject to SoD for sensitive actions.
 
-**Quyền quản lý NHA của người mới cũng là access grant**, cần xét least privilege và mốc hiệu lực engagement.
+**A new hire's NHA management rights are also access grants**, requiring least privilege and engagement effective dates.
 
-### 24.2. Mover: owner/maintainer chuyển bộ phận
+### 24.2. Mover: Owner/Maintainer Transfers Departments
 
-Ví dụ kỹ sư An chuyển Platform → Analytics:
+Example: engineer An moves from Platform → Analytics:
 
 ~~~text
-Trước Mover:
-  An quản lý workload billing-sync
-  Có quyền rotate production client credential
-  Có quyền sửa deployment và cloud role
+Before Mover:
+  An manages workload billing-sync
+  Can rotate production client credentials
+  Can edit deployments and cloud roles
 
-Sau Mover:
-  billing-sync vẫn chạy cho Finance
-  An không còn nhiệm vụ quản trị service
-  Team Platform mới nhận ownership
+After Mover:
+  billing-sync still runs for Finance
+  An no longer has service administration duties
+  New Platform team member takes ownership
 ~~~
 
-Phải đồng thời:
+Simultaneously:
 
-1. Chuyển **technical owner** và runbook.
-2. Gỡ role của An trong vault, CI/CD, cloud IAM, console và service catalog.
-3. Kiểm credential/secret An từng biết hoặc có khả năng lấy được.
-4. Rotate/revoke theo rủi ro, tránh ảnh hưởng production khi cần migration.
-5. Kiểm active session/PAT và nhóm quản trị khác.
-6. Xác minh service vẫn hoạt động và An không còn đường tác động trái policy.
+1. Transfer **technical owner** and runbooks.
+2. Remove An's roles in vault, CI/CD, cloud IAM, consoles, and service catalog.
+3. Assess credentials/secrets An previously knew or could retrieve.
+4. Rotate/revoke based on risk, avoiding production disruption during migration.
+5. Check active sessions/PATs and other admin groups.
+6. Verify the service still operates and An has no out-of-policy access paths.
 
-**Không xóa `billing-sync` chỉ vì An Mover**; cũng không giữ An có `secret.admin` mãi vì “từng là người tạo”.
+**Do not delete `billing-sync` just because An Moved**; nor leave An with `secret.admin` indefinitely because they "were the original creator."
 
-### 24.3. Leaver: người sở hữu nghỉ việc
+### 24.3. Leaver: Owner Leaves the Organization
 
-Khi owner Leaver:
+When an owner becomes a Leaver:
 
-- HR/VMS phát **event và effectiveAt**.
-- IAM/IGA xác định mọi NHA mà người đó tạo, quản lý, có quyền sửa hoặc từng checkout credential.
-- Tìm owner/người dự phòng mới có thẩm quyền cho workload còn phục vụ.
-- Thu hồi **quyền quản trị của human** tại vault/cloud/CI/CD/IdP/directory/app.
-- Kiểm credential từng bị biết hoặc khả năng bị lưu bên ngoài; rotate/revoke nếu cần.
-- Đối soát account/service còn có owner, role đúng scope.
-- Nếu NHA đã không còn nhiệm vụ, lập kế hoạch **retire an toàn**.
-- Đọc lại quyền và xác nhận kết quả.
+- HR/VMS emits the **event and effectiveAt**.
+- IAM/IGA identifies all NHAs the person created, managed, could modify, or checked out credentials for.
+- Identify an authorized new owner/backup for still-active workloads.
+- Revoke **human admin rights** across vault/cloud/CI/CD/IdP/directory/apps.
+- Check previously known or potentially locally saved credentials; rotate/revoke if needed.
+- Reconcile that accounts/services still have valid owners and scoped roles.
+- If an NHA no longer has a purpose, plan a **safe retirement**.
+- Read back permissions and verify outcomes.
 
-**Disable IdP user của Leaver không tự thu hồi client secret, SSH key, service principal hay API token của một NHA đang chạy độc lập.**
+**Disabling a Leaver's IdP user does not automatically revoke client secrets, SSH keys, service principals, or API tokens of an independently running NHA.**
 
-## 25. Vòng đời workload: Provision–Change–Retire
+## 25. Workload Lifecycle: Provision–Change–Retire
 
-Ngoài JML của con người, NHA cần lifecycle riêng:
+Beyond human JML, an NHA requires its own lifecycle:
 
-| Sự kiện workload | Hành động IAM/NHA |
+| Workload Event | IAM/NHA Action |
 |---|---|
-| **Create service** | Đăng ký NHI/NHA, owner, purpose, policy, credential |
-| **Deploy dev/staging** | Dùng principal/scope tách khỏi production |
-| **Deploy production** | Approval phù hợp, role và trust binding production |
-| **Scale replicas** | Không tạo secret thủ công theo mỗi replica; kiểm sharing boundary |
-| **Change API/resource** | Review audience/scope, cập nhật policy |
-| **Change technical owner** | Reassign, review credential access và approval roles |
-| **Incident/compromise** | Suspend, rotate/revoke, điều tra và phục hồi |
-| **Credential expiration** | Reissue/rotate có readback |
-| **Migrate platform** | Chuyển principal/trust/roles an toàn; thu hồi credential cũ |
-| **End of project** | Xem NHA còn tác vụ hay phụ thuộc nào không |
-| **Decommission** | Revoke tokens/keys/roles, xóa account/ACL, xác minh |
-| **Recreate workload** | Provision identity theo policy hiện hành, không tự phục hồi grant cũ |
+| **Create service** | Register NHI/NHA, owner, purpose, policy, credential |
+| **Deploy dev/staging** | Use principals/scopes isolated from production |
+| **Deploy production** | Appropriate approvals, production roles, and trust bindings |
+| **Scale replicas** | Do not create manual per-replica secrets; verify sharing boundaries |
+| **Change API/resource** | Review audience/scope, update policy |
+| **Change technical owner** | Reassign, review credential access and approval roles |
+| **Incident/compromise** | Suspend, rotate/revoke, investigate, and recover |
+| **Credential expiration** | Reissue/rotate with readback |
+| **Migrate platform** | Safely transition principals/trusts/roles; revoke old credentials |
+| **End of project** | Check whether any tasks or dependencies still rely on the NHA |
+| **Decommission** | Revoke tokens/keys/roles, delete accounts/ACLs, verify |
+| **Recreate workload** | Provision identity under current policy; do not auto-restore old grants |
 
-### 25.1. Recreate không phải hồi sinh toàn bộ quyền cũ
+### 25.1. Recreating Is Not Restoring All Old Permissions
 
-Sau khi service bị retire, một dự án mới có thể dùng cùng tên nhưng **mục đích, owner, tenant và trust đã khác**. Không tự dùng lại credential/grant từ workload cũ chỉ vì tên container hoặc service trùng.
+After a service is retired, a new project might reuse the same name while **purpose, owner, tenant, and trust have changed**. Never automatically reuse credentials/grants from a retired workload merely because the container or service name matches.
 
-## 26. Deprovision NHA đúng cách
+## 26. Proper NHA Deprovisioning
 
-Đây là quy trình **chấm dứt quyền truy cập** cho một NHA không còn nhiệm vụ hoặc bị thu hồi theo sự kiện.
+This is the process of **terminating access** for an NHA that no longer has a task or is revoked due to an event.
 
-### 26.1. Quy trình thực hành
+### 26.1. Operational Procedure
 
-1. **Xác minh quyết định retire/suspend** và owner có thẩm quyền.
-2. **Kiểm dependency:** Workload, cron job, backup, consumer, API gateway, cloud role, secret ref.
-3. **Xác định desired state:** Principal nào phải mất role, key nào cần revoke, token/session nào phải ngừng.
-4. **Chặn kích hoạt/cấp token mới** theo chính sách.
-5. **Thu hồi credential/grant ở target:** Client secret/certificate/API key, cloud role, DB user, service principal, ACL.
-6. **Xử lý token/session đã phát** theo khả năng và mức rủi ro.
-7. **Gỡ secret references** trong deployment/config/CI/CD mà không làm rò bí mật.
-8. **Readback:** Target không còn chấp nhận credential/quyền; không có role ngoài căn cứ.
-9. **Theo dõi regrant:** Kiểm automation/desired state không tái cấp account đã retire.
-10. **Lưu audit và bằng chứng**, giữ owner của phần chưa thể xử lý.
+1. **Verify the retire/suspend decision** and an authorized owner.
+2. **Check dependencies:** Workloads, cron jobs, backups, consumers, API gateways, cloud roles, secret refs.
+3. **Determine desired state:** Which principals must lose roles, which keys need revocation, which tokens/sessions must stop.
+4. **Block activation/new token issuance** per policy.
+5. **Revoke credentials/grants at targets:** Client secrets/certificates/API keys, cloud roles, DB users, service principals, ACLs.
+6. **Handle issued tokens/sessions** per capability and risk level.
+7. **Remove secret references** in deployments/configs/CI/CD without leaking secrets.
+8. **Readback:** Targets reject old credentials/permissions; no unjustified roles remain.
+9. **Monitor regrants:** Ensure automation/desired state does not recreate retired accounts.
+10. **Save audit and evidence**, retaining an owner for any parts not yet resolved.
 
-### 26.2. Tách “đã gửi lệnh” khỏi “đã mất quyền”
+### 26.2. Separate "Command Sent" from "Access Removed"
 
 ~~~text
 IAM/IGA desired state: account RETIRED
   !=
-Cloud/DB/App target: role/secret đã thực sự bị gỡ
+Cloud/DB/App target: role/secret actually removed
   !=
-Access token/session: không còn được chấp nhận
+Access token/session: no longer accepted
 
 Verified deprovision:
-  Tất cả đường truy cập bắt buộc đạt desired state
-  theo tiêu chí readback được duyệt.
+  All required access paths reach desired state
+  per approved readback criteria.
 ~~~
 
-Một response `HTTP 200` từ connector chỉ chứng minh lệnh được nhận/xử lý theo contract, không bao phủ mọi hệ thống hoặc cached session.
+An `HTTP 200` response from a connector proves only that the command was received/processed per contract, not across every downstream system or cached session.
 
-### 26.3. Khi không thể thu hồi ngay
+### 26.3. When Immediate Revocation Is Not Possible
 
-Ví dụ job xử lý thanh toán production đang dùng static credential shared với một service khác. Không xóa bừa rồi gây outage; phải:
+For example, a production payment job uses a static credential shared with another service. Do not delete blindly and cause an outage; instead:
 
-- Mở **remediation/exception** có risk owner và deadline.
-- Cân nhắc bù trừ: hạn network, scope, alert và giám sát.
-- Lập kế hoạch tách principal/credential.
-- Test deployment mới.
-- Revoke credential/quyền cũ và xác minh.
+- Open a **remediation/exception** with a risk owner and deadline.
+- Apply compensating controls: network restrictions, scope narrowing, alerts, and monitoring.
+- Plan principal/credential separation.
+- Test the new deployment.
+- Revoke old credentials/permissions and verify.
 
-**Không để “khó thu hồi” trở thành lý do cho NHA không owner sống vô thời hạn.**
+**Never let "hard to revoke" become an excuse for an ownerless NHA to live indefinitely.**
 
-## 27. SCIM, IdP, SSO và NHA: phạm vi hỗ trợ khác nhau
+## 27. SCIM, IdP, SSO, and NHA: Different Support Scopes
 
-**SCIM** thường được dùng để đồng bộ **Users/Groups** giữa hệ thống quản trị danh tính và ứng dụng hỗ trợ. Nó hữu ích cho lifecycle account người và một số loại account/nhóm theo implementation, nhưng **không phải giao thức chuẩn chung để quản lý mọi workload identity, secret, certificate, OAuth client, Pod hoặc cloud principal**.
+**SCIM** is commonly used to synchronize **Users/Groups** between an identity governance system and supporting applications. It is useful for human account lifecycles and some account/group types depending on implementation, yet **it is not a universal protocol for managing all workload identities, secrets, certificates, OAuth clients, Pods, or cloud principals**.
 
-| Thành phần | Có thể đóng vai trò gì | Không tự giải quyết |
+| Component | Role It Can Play | What It Does Not Solve Alone |
 |---|---|---|
-| **HR/VMS** | Nguồn JML của human owner/sponsor | Trạng thái runtime của workload |
-| **IdP/SSO** | Xác thực human admin; đôi khi quản lý app/client registration | Mọi local service credential của ứng dụng |
-| **Authorization Server** | Cấp token cho OAuth client đã xác thực | Quyền resource cụ thể nếu API không kiểm |
-| **SCIM** | Đồng bộ Users/Groups ở target hỗ trợ | Revoke mọi token, key, cloud IAM role |
-| **Cloud IAM** | Managed identity, role/policy, workload trust | Human owner đã Mover/Leaver nếu không có kết nối governance |
-| **PAM/PIM** | Quản lý privileged identity, credential, session hoặc elevation | Mọi service token ngoài phạm vi sản phẩm |
-| **Kubernetes** | ServiceAccounts, RBAC và runtime identity | Mọi entitlement trên cloud/DB ngoài cluster |
-| **IGA/service catalog** | Ownership, approval, certification, lifecycle | Tự chứng minh mọi target đã áp thay đổi |
-| **PEP/Resource Server** | Kiểm action/resource với token/context | Tự xác định business purpose nếu thiếu nguồn dữ liệu |
+| **HR/VMS** | Source of JML for human owners/sponsors | Workload runtime state |
+| **IdP/SSO** | Authenticates human admins; sometimes manages app/client registrations | All application-local service credentials |
+| **Authorization Server** | Issues tokens to authenticated OAuth clients | Specific resource permissions if the API skips checks |
+| **SCIM** | Syncs Users/Groups on supporting targets | Revoking all tokens, keys, cloud IAM roles |
+| **Cloud IAM** | Managed identities, roles/policies, workload trust | Human owner Mover/Leaver without governance linkage |
+| **PAM/PIM** | Manages privileged identities, credentials, sessions, or elevation | Service tokens outside product scope |
+| **Kubernetes** | ServiceAccounts, RBAC, and runtime identities | Off-cluster cloud/DB entitlements |
+| **IGA/service catalog** | Ownership, approvals, certification, lifecycle | Proving targets applied changes without readback |
+| **PEP/Resource Server** | Enforces actions/resources with tokens/context | Knowing business purpose without data sources |
 
-### 27.1. SSO cho người quản lý NHA, không nhất thiết cho NHA
+### 27.1. SSO Is for Humans Managing NHAs, Not Necessarily for NHAs
 
-Kỹ sư dùng **SSO + MFA** để đăng nhập console quản trị service principal. Bản thân workload gọi API bằng **client credentials, managed identity hoặc federation**. Hai đường xác thực có mục đích khác nhau; không ép robot “đăng nhập browser SSO như người” bằng credential người.
+Engineers use **SSO + MFA** to sign into consoles that manage service principals. Workloads themselves call APIs using **client credentials, managed identities, or federation**. The two authentication paths serve different purposes; do not force bots to "log in via browser SSO like a human" using personal credentials.
 
-## 28. Access review và recertification cho NHA
+## 28. Access Review and Recertification for NHAs
 
-Quyền workload có thể tồn tại lâu, vì vậy review cần định kỳ/theo sự kiện theo rủi ro.
+Workload permissions can persist for a long time, so reviews must run periodically and on events according to risk.
 
-Một reviewer phải trả lời:
+A reviewer must answer:
 
-1. Workload còn tồn tại và được triển khai ở đâu?
-2. Mục đích nghiệp vụ/technical purpose còn đúng không?
-3. Technical owner và data owner còn hiệu lực không?
-4. Có service/account duplication hoặc unused principal không?
-5. Có permission vượt scope, role admin hoặc SoD conflict không?
-6. Credential đang dùng phương thức nào, có rotation/expiry không?
-7. Workload có production/staging separation không?
-8. Có token/API key/secret do owner cũ từng biết?
-9. Các quyền trực tiếp/role kế thừa có bị bỏ sót?
-10. Nếu quyết định REVOKE/MODIFY, đã xác minh quyền hiệu dụng và dependency chưa?
+1. Does the workload still exist and where is it deployed?
+2. Are the business/technical purposes still accurate?
+3. Are the technical owner and data owner still valid?
+4. Is there service/account duplication or unused principals?
+5. Are there out-of-scope permissions, admin roles, or SoD conflicts?
+6. Which credential method is used, and are rotation/expiry configured?
+7. Does the workload maintain production/staging separation?
+8. Are any tokens/API keys/secrets known to former owners?
+9. Have direct permissions or inherited roles been overlooked?
+10. If deciding REVOKE/MODIFY, have effective permissions and dependencies been verified?
 
-### 28.1. Những quyết định review
+### 28.1. Review Decisions
 
-| Quyết định | Khi nào | Bằng chứng tiếp theo |
+| Decision | When | Follow-up Evidence |
 |---|---|---|
-| **KEEP** | Workload còn nhu cầu, đúng scope, owner xác nhận | Decision, purpose, policy, mốc review |
-| **MODIFY** | Role/tenant/resource quá rộng | Provision scope mới và test DENY ngoài phạm vi |
-| **ROTATE** | Credential quá lâu, lộ hoặc owner change | New credential hoạt động, old credential bị từ chối |
-| **REVOKE** | Tài khoản không còn nhiệm vụ hoặc trái chính sách | Deprovision + target readback |
-| **ESCALATE** | Không rõ owner/dependency/rủi ro | Risk owner, service owner, hạn xử lý |
-| **EXCEPTION** | Chưa sửa ngay vì dependency | Owner, TTL, bù trừ, kế hoạch và theo dõi |
+| **KEEP** | Workload still needed, right scope, owner confirms | Decision, purpose, policy, next review date |
+| **MODIFY** | Role/tenant/resource too broad | Provision narrower scope and test DENY out of scope |
+| **ROTATE** | Credential too old, exposed, or owner changed | New credential works, old credential rejected |
+| **REVOKE** | Account no longer has a task or violates policy | Deprovision + target readback |
+| **ESCALATE** | Owner/dependency/risk unclear | Risk owner, service owner, remediation deadline |
+| **EXCEPTION** | Cannot fix immediately due to dependency | Owner, TTL, compensating controls, plan, and tracking |
 
-**Last-used=never** là tín hiệu điều tra, không phải kết luận tự động xóa NHA: recovery/backup account có thể được thiết kế dùng hiếm. Ngược lại, một client được dùng hàng ngày **không chứng minh** quyền admin của nó hợp lệ.
+**Last-used=never** is an investigation signal, not a rule for automatic NHA deletion: recovery/backup accounts may be designed for rare use. Conversely, a client used daily **does not prove** its admin role is justified.
 
-## 29. Những mối đe dọa phổ biến
+## 29. Common Threats
 
-| Rủi ro | Ví dụ | Kiểm soát |
+| Risk | Example | Control |
 |---|---|---|
-| **Hard-coded secret** | Client secret trong Git/image | Secret scanning, vault, short-lived credentials |
-| **Credential leakage** | Token ghi vào log/build artifact | Log sanitization, revoke/rotate, IR |
-| **Overprivileged principal** | Job đọc metrics có `cloud.owner` | Least privilege, IAM policy review |
-| **Shared credential across env** | Dev/staging/prod dùng cùng key | Separate identity, isolation, rotation |
-| **Shadow integration** | Bot tự tạo không có owner | Discovery, inventory, approval |
-| **Orphan NHA** | Người tạo đã Leaver, principal vẫn admin | Owner reassignment, review, revoke |
-| **Workload impersonation** | Job không đúng nguồn dùng trust rộng | Issuer/sub/audience binding, runtime controls |
-| **Token replay/theft** | Token ngắn hạn bị lấy từ container | Key/token protection, TTL, audience, telemetry |
-| **Privilege escalation via CI/CD** | Người sửa workflow dùng role production | Protected branches, approval, role boundaries |
-| **Cross-tenant access** | Client A đọc tenant B | PEP resource/tenant enforcement |
-| **Missing deprovision** | Workload nghỉ, API key vẫn active | Event-driven retire, readback |
-| **Multiple grant sources** | Xóa role A nhưng direct ACL vẫn cho phép | Effective access reconciliation |
-| **Unmanaged certificates** | Cert/CA trust không ai quản | PKI inventory và renewal/revocation |
-| **No logging** | Service principal gọi API không có trace | Client/job/resource audit correlation |
-| **Unreliable rotation** | Đổi secret khiến production outage | Canary, overlap nếu cho phép, tests |
-| **Owner self-approval** | Developer tự cấp admin cho job của mình | SoD, resource owner review |
-| **Persistence after compromise** | Attacker tạo key/role mới | Alert, inventory diff, incident response |
-| **Retired account reappears** | IaC/controller tạo lại principal đã xóa | Fix source of truth, reconciliation |
+| **Hard-coded secret** | Client secret in Git/image | Secret scanning, vault, short-lived credentials |
+| **Credential leakage** | Token printed in logs/build artifacts | Log sanitization, revoke/rotate, IR |
+| **Overprivileged principal** | Metrics reader holds `cloud.owner` | Least privilege, IAM policy review |
+| **Shared credential across env** | Dev/staging/prod share one key | Separate identities, isolation, rotation |
+| **Shadow integration** | Unowned self-created bot | Discovery, inventory, approval |
+| **Orphan NHA** | Creator became Leaver, principal stays admin | Owner reassignment, review, revoke |
+| **Workload impersonation** | Unauthorized job uses overly broad trust | Issuer/sub/audience binding, runtime controls |
+| **Token replay/theft** | Short-lived token extracted from container | Key/token protection, TTL, audience, telemetry |
+| **Privilege escalation via CI/CD** | Workflow editor gains production role | Protected branches, approvals, role boundaries |
+| **Cross-tenant access** | Client A reads tenant B | PEP resource/tenant enforcement |
+| **Missing deprovision** | Workload retired, API key stays active | Event-driven retirement, readback |
+| **Multiple grant sources** | Role A removed, direct ACL still permits | Effective access reconciliation |
+| **Unmanaged certificates** | Unmanaged cert/CA trust | PKI inventory and renewal/revocation |
+| **No logging** | Service principal calls APIs with no trace | Client/job/resource audit correlation |
+| **Unreliable rotation** | Secret change causes production outage | Canary, overlap if allowed, testing |
+| **Owner self-approval** | Developer self-grants admin to their job | SoD, resource owner review |
+| **Persistence after compromise** | Attacker creates new key/role | Alerts, inventory diff, incident response |
+| **Retired account reappears** | IaC/controller recreates deleted principal | Fix source of truth, reconciliation |
 
-### 29.1. Một secret có thể có blast radius rất lớn
+### 29.1. One Secret Can Have a Massive Blast Radius
 
-Một key của service principal chỉ đọc một queue ít nhạy cảm thường khác hoàn toàn key có thể **sửa cloud IAM policy, đọc mọi production secret và xóa backup**. Ưu tiên kiểm soát phải dựa **impact, reachability, scope, lifetime và khả năng phát hiện**, không chỉ số lượng NHA.
+A key for a service principal reading one low-sensitivity queue differs vastly from a key that can **modify cloud IAM policies, read every production secret, and delete backups**. Prioritize controls by **impact, reachability, scope, lifetime, and detectability**, not just raw NHA counts.
 
-## 30. Quan sát và kiểm toán NHA
+## 30. Observability and Auditing for NHAs
 
-NHA cần được ghi nhận tại nhiều điểm:
+NHAs should be recorded at multiple points:
 
-- **Identity administration:** Ai tạo principal, gán owner, sửa role, rotate credential.
-- **Token/credential issuance:** Client nào xin token, audience/scope, issuer, thành công/thất bại.
+- **Identity administration:** Who created the principal, assigned owners, edited roles, rotated credentials.
+- **Token/credential issuance:** Which client requested a token, audience/scope, issuer, success/failure.
 - **Runtime/deployment:** Job run, release/commit, Pod/service ID, environment.
-- **API/resource actions:** Action, resource, tenant, quyết định PERMIT/DENY, policy.
-- **Privileged changes:** Sửa IAM policy, secret, role, CI/CD hoặc firewall.
-- **Lifecycle events:** Suspend, owner transfer, deprovision, revocation.
-- **Alert/incident:** Hành vi bất thường, credential exposure và remediation.
-- **Readback:** Target xác nhận permission/credential không còn hoặc đã giảm scope.
+- **API/resource actions:** Action, resource, tenant, PERMIT/DENY decision, policy.
+- **Privileged changes:** Edits to IAM policies, secrets, roles, CI/CD, or firewalls.
+- **Lifecycle events:** Suspension, owner transfer, deprovisioning, revocation.
+- **Alerts/incidents:** Anomalous behavior, credential exposure, and remediation.
+- **Readback:** Target confirms permissions/credentials are gone or scoped down.
 
-### 30.1. Actor và subject có thể khác nhau
+### 30.1. Actor and Subject May Differ
 
-Một người dùng SSO chạy deployment; pipeline nhận OIDC assertion và đổi lấy cloud credential; cloud audit ghi `principal=deploy-workload`. Cần correlation:
+An SSO user runs a deployment; the pipeline receives an OIDC assertion and exchanges it for a cloud credential; cloud audit logs `principal=deploy-workload`. Correlation is needed:
 
 ~~~text
-Human requester/approver (nếu có)
+Human requester/approver (if any)
   -> Change/deployment ID
   -> CI/CD run ID + commit
   -> Workload identity / principal
@@ -949,9 +949,9 @@ Human requester/approver (nếu có)
   -> Target outcome + audit
 ~~~
 
-Nếu automation chạy theo scheduler được duyệt, audit nên ghi **trigger/policy version** thay vì gán bừa cho nhân viên không thực sự kích hoạt.
+If automation runs on an approved scheduler, audits should record the **trigger/policy version** rather than arbitrarily attributing it to an employee who did not trigger it.
 
-### 30.2. Mẫu audit event
+### 30.2. Sample Audit Event
 
 ~~~json
 {
@@ -973,52 +973,52 @@ Nếu automation chạy theo scheduler được duyệt, audit nên ghi **trigge
 }
 ~~~
 
-Đây là dữ liệu giả lập. Không ghi **access token, secret, private key hoặc nội dung dữ liệu nghiệp vụ** vào log chỉ để truy vết. Bảo vệ log khỏi sửa/xóa bằng quyền của workload được theo dõi khi khả năng nền tảng cho phép.
+This is mock data. Never log **access tokens, secrets, private keys, or business payload data** merely for tracing. Protect logs from alteration/deletion by the monitored workload where platform capabilities allow.
 
-## 31. Reconciliation: desired access khác effective access
+## 31. Reconciliation: Desired Access vs. Effective Access
 
-Khi quản trị NHA, cần phân biệt:
+When governing NHAs, distinguish:
 
 ~~~text
 Desired access:
-  Quyền được policy/owner phê duyệt cho workload hiện tại
+  Permissions approved by policy/owner for the current workload
 
 Observed assigned access:
-  Role, ACL, group, secret permission đang gán ở target
+  Roles, ACLs, groups, secret permissions currently assigned at target
 
 Effective access:
-  Những action mà Resource Server thực sự cho phép
-  xét token, claim, policy, tenant, session và cache
+  Actions the Resource Server actually permits
+  considering tokens, claims, policies, tenants, sessions, and caches
 
 Discrepancy:
-  Quyền thừa, thiếu quyền, quyền ngoài catalog
-  hoặc đường truy cập chưa được kiểm kê
+  Excess permissions, missing permissions, uncataloged permissions,
+  or uninventoried access paths
 ~~~
 
-Ví dụ IAM gỡ role `storage.admin`, nhưng một **direct bucket policy** vẫn cho principal xóa đối tượng. Nếu readback chỉ xem role, kết luận thu hồi có thể sai. Cần xem **mọi grant source liên quan** và thực hiện permission check/negative test an toàn.
+For instance, IAM removes `storage.admin`, yet a **direct bucket policy** still allows the principal to delete objects. If readback checks only the role, revocation may be falsely declared complete. Inspect **all relevant grant sources** and run safe permission checks/negative tests.
 
-### 31.1. Snapshot và eventual consistency
+### 31.1. Snapshots and Eventual Consistency
 
-Cloud IAM policy, directory group, cached token và target ACL có thể cập nhật không đồng thời. Vì vậy cần lưu:
+Cloud IAM policies, directory groups, cached tokens, and target ACLs may update asynchronously. Record:
 
-- `desiredStateVersion` và mốc yêu cầu.
+- `desiredStateVersion` and request timestamp.
 - Connector/target update result.
-- `observedAt` và độ mới dữ liệu.
-- Credential/token/session đã phát có còn hiệu lực không.
-- Kết quả permission test và phạm vi.
-- Ngoại lệ còn mở, owner và hạn xử lý.
+- `observedAt` and data freshness.
+- Whether issued credentials/tokens/sessions remain valid.
+- Permission test outcomes and scope.
+- Open exceptions, owner, and remediation deadline.
 
-**Không coi “không tìm thấy account trong một API” là không còn đường truy cập**, nếu còn target/local account hoặc token khác.
+**Never treat "account not found in one API" as "no access paths remain"** if target/local accounts or other tokens still exist.
 
-## 32. Pseudocode phân biệt workload hợp lệ với yêu cầu vượt scope
+## 32. Pseudocode Distinguishing a Valid Workload from Out-of-Scope Requests
 
-Ví dụ Python sau chỉ mô tả các điểm kiểm soát; **không phải thư viện xác thực hay authorization production**.
+The following Python example illustrates checkpoints only; **it is not a production authentication or authorization library**.
 
 ~~~python
 def authorize_workload_request(identity, request, policy, sources):
     """
-    Mọi giá trị identity / token claims phải đến từ bộ xác thực
-    đã kiểm chứng, không lấy từ JSON do client tự khai.
+    All identity / token claim values must come from a verified
+    authenticator, not from client-asserted JSON.
     """
 
     if identity is None or identity.kind != "WORKLOAD":
@@ -1042,7 +1042,7 @@ def authorize_workload_request(identity, request, policy, sources):
     if request.resource_id not in policy.allowed_resources:
         return False
 
-    # Resource metadata phải được lấy từ nguồn tin cậy.
+    # Resource metadata must be fetched from a trusted source.
     resource = sources.resource(request.resource_id)
     if resource is None:
         return False
@@ -1053,240 +1053,240 @@ def authorize_workload_request(identity, request, policy, sources):
     if sources.is_explicitly_denied(identity, resource, request.action):
         return False
 
-    # Còn cần xét token expiry/revocation, env, project, SoD,
-    # context và kết quả policy combining theo kiến trúc thật.
+    # Also must evaluate token expiry/revocation, env, project, SoD,
+    # context, and policy-combining results per the real architecture.
     return True
 ~~~
 
-Điều quan trọng không nằm ở câu lệnh Python mà ở **trust boundary**: client có thể gửi `workloadId=invoice-reconciler` trong request body, nhưng việc khai một chuỗi tên **không chứng minh danh tính workload**. Identity phải được xây từ **credential/assertion/token hợp lệ** do hệ thống xác minh.
+What matters is not the Python syntax but the **trust boundary**: a client can send `workloadId=invoice-reconciler` in a request body, yet asserting a string **does not prove workload identity**. Identity must be derived from **valid credentials/assertions/tokens** verified by the system.
 
-### 32.1. Vì sao kiểm tra mỗi client_id chưa đủ?
+### 32.1. Why Checking Only `client_id` Is Insufficient
 
-Nếu một secret của `client-invoice-prod` bị lộ, kẻ tấn công có thể dùng đúng `client_id` và secret để mạo danh client. Cần bảo vệ credential, giảm scope/TTL, giám sát runtime và phương án revoke/rotate.
+If `client-invoice-prod`'s secret leaks, an attacker can use that exact `client_id` and secret to impersonate the client. Protect credentials, reduce scope/TTL, monitor runtime, and maintain revoke/rotate workflows.
 
-## 33. Tình huống A: cron job sử dụng mật khẩu nhân viên
+## 33. Scenario A: Cron Job Using an Employee Password
 
-**Bối cảnh:** Job đối soát dùng tên đăng nhập/mật khẩu của nhân viên An để đọc database. An Mover sang bộ phận khác; job vẫn chạy bằng credential đó.
+**Context:** A reconciliation job uses employee An's username/password to read the database. An Moves to another department; the job continues running on that credential.
 
-**Vấn đề:** Không tách human identity và workload; audit không phân biệt hành động người và job. Khi An Leaver, nếu account bị disable thì job có thể hỏng; nếu giữ account vì job thì tạo quyền tồn dư cho người.
+**Problem:** Human identity and workload are not separated; audits cannot tell human actions from job actions. When An becomes a Leaver, disabling the account breaks the job, while keeping the account active for the job leaves residual human access.
 
-**Cách xử lý:**
+**Remediation:**
 
-1. Kiểm nhu cầu job, target/action và owner hiện hành.
-2. Tạo workload identity hoặc service account riêng có role read-only theo nguồn policy.
-3. Chuyển job sang credential được quản lý, ưu tiên ngắn hạn nếu hỗ trợ.
-4. Test chạy thành công và chặn thao tác ngoài scope.
-5. Gỡ credential người khỏi job, revoke bản sao cũ an toàn.
-6. Kiểm role của An theo JML, không giữ vì automation.
-7. Đăng ký owner, rotation, monitoring và decommission trigger.
+1. Verify job need, targets/actions, and current owner.
+2. Create a dedicated workload identity or service account with a policy-scoped read-only role.
+3. Migrate the job to managed credentials, preferring short-lived credentials if supported.
+4. Test successful execution and denial of out-of-scope actions.
+5. Remove the human credential from the job and safely revoke old copies.
+6. Review An's roles per JML—do not retain them for automation.
+7. Register owner, rotation, monitoring, and decommission trigger.
 
-**Bài học:** Tài khoản cá nhân không nên trở thành dependency dài hạn của automation.
+**Lesson:** Personal accounts must never become long-term dependencies for automation.
 
-## 34. Tình huống B: CI/CD có cloud admin trên production
+## 34. Scenario B: CI/CD Holding Production Cloud Admin
 
-**Bối cảnh:** Pipeline chỉ deploy một microservice ở staging nhưng service principal của CI/CD có quyền `subscription.owner` trên cloud production.
+**Context:** A pipeline only deploys a microservice in staging, yet its CI/CD service principal holds `subscription.owner` on cloud production.
 
-**Rủi ro:** Người có quyền sửa workflow hoặc lấy credential có thể tác động toàn subscription. Đây là **privileged non-human access**, không chỉ là một job triển khai tiện lợi.
+**Risk:** Anyone able to edit workflows or extract credentials can impact the entire subscription. This is **privileged non-human access**, not just a convenient deployment job.
 
-**Cách xử lý:**
+**Remediation:**
 
-- Tách principal của staging và production.
-- Gán permission chỉ cho target/resources được triển khai.
-- Xem xét OIDC workload identity federation thay secret dài hạn nếu phù hợp.
-- Ràng buộc issuer, repository/branch/environment, audience và role trust.
-- Bảo vệ thay đổi pipeline, approval release và artifact provenance.
-- Revoke principal/credential production cũ sau migration có readback.
-- Kiểm negative test pipeline staging không thể sửa production.
+- Separate staging and production principals.
+- Assign permissions solely for the deployed targets/resources.
+- Consider OIDC workload identity federation instead of long-lived secrets where appropriate.
+- Constrain issuer, repository/branch/environment, audience, and role trust.
+- Protect pipeline changes, release approvals, and artifact provenance.
+- Revoke old production principals/credentials after migration with readback.
+- Run negative tests confirming staging pipelines cannot modify production.
 
-**Bài học:** Khả năng sửa automation có thể tạo **đặc quyền gián tiếp** lớn hơn role hiển thị của người.
+**Lesson:** The ability to edit automation can grant **indirect privileges** far greater than a person's visible role.
 
-## 35. Tình huống C: service account “mồ côi” sau Leaver
+## 35. Scenario C: "Orphan" Service Account After a Leaver
 
-**Bối cảnh:** `svc-invoice-export` có client secret đọc dữ liệu nhạy cảm. Người tạo account đã nghỉ, service catalog không có owner, nhưng access logs còn hoạt động.
+**Context:** `svc-invoice-export` holds a client secret reading sensitive data. Its creator left, the service catalog lists no owner, yet access logs show ongoing activity.
 
-**Sai lầm thứ nhất:** Xóa ngay account không đánh giá dependency, làm hỏng báo cáo production.
+**First mistake:** Deleting the account immediately without checking dependencies, breaking production reporting.
 
-**Sai lầm thứ hai:** Giữ toàn bộ quyền vô thời hạn vì “không biết ai dùng”.
+**Second mistake:** Keeping all permissions indefinitely because "we don't know who uses it."
 
-**Hướng xử lý:**
+**Remediation:**
 
-1. Đối chiếu client ID với token issuance, API access, deployment và job scheduler.
-2. Tìm service/business owner có thẩm quyền.
-3. Xem scope có thật sự cần export toàn tenant không.
-4. Kiểm nhân sự cũ từng có quyền lấy secret và lập kế hoạch rotation.
-5. Nếu workload còn hợp lệ, cập nhật owner và giảm quyền.
-6. Nếu workload không còn, decommission theo change plan.
-7. Kiểm credential cũ không còn được chấp nhận và log không còn truy cập trái policy.
+1. Correlate client ID with token issuance, API access, deployments, and job schedulers.
+2. Identify an authorized service/business owner.
+3. Review whether full-tenant export scope is genuinely required.
+4. Check which former staff had secret access and schedule rotation.
+5. If the workload remains valid, update owner and narrow permissions.
+6. If the workload is defunct, decommission under a change plan.
+7. Verify old credentials are rejected and logs show no out-of-policy access.
 
-**Bài học:** **Ownerless** là finding cần điều tra, không tự tương đương “unused”.
+**Lesson:** **Ownerless** is a finding to investigate, not automatically equivalent to "unused."
 
-## 36. Tình huống D: một workload dùng chung key cho dev và production
+## 36. Scenario D: One Workload Sharing a Key Across Dev and Production
 
-**Bối cảnh:** Nhóm kỹ thuật dùng cùng API key cho integration dev, staging và production. Key được đặt trong nhiều repository và một lần log build.
+**Context:** An engineering team reuses the same API key across dev, staging, and production integrations. The key appears in multiple repos and one build log.
 
-**Rủi ro:** Lộ key ở môi trường ít được bảo vệ có thể làm lộ quyền production. Không thể rotate một nơi mà không tác động nơi khác.
+**Risk:** Exposure in a less-protected environment compromises production access. You cannot rotate one environment without impacting the others.
 
-**Cách xử lý:**
+**Remediation:**
 
-- Phân loại sự cố lộ credential, xác định phạm vi.
-- Tạo identity và credential **riêng theo environment**.
-- Giảm quyền production đến mức cần thiết.
-- Đưa secrets vào hệ thống quản lý phù hợp; không commit key.
-- Migration có kiểm thử, rồi revoke key dùng chung.
-- Xác minh dev không còn quyền production.
-- Thêm secret scanning và policy ngăn re-use.
+- Triage the credential exposure incident and determine scope.
+- Create **environment-specific** identities and credentials.
+- Reduce production permissions to what is required.
+- Move secrets into proper management; never commit keys.
+- Migrate with testing, then revoke the shared key.
+- Verify dev no longer has production access.
+- Add secret scanning and policies blocking reuse.
 
-**Bài học:** **Environment isolation** là ranh giới quan trọng của NHA.
+**Lesson:** **Environment isolation** is an essential boundary for NHAs.
 
-## 37. Tình huống E: xóa Pod nhưng cloud role vẫn tồn tại
+## 37. Scenario E: Deleting a Pod While the Cloud Role Remains
 
-**Bối cảnh:** Deployment và Kubernetes ServiceAccount `data-sync` đã được xóa sau kết thúc dự án. Tuy nhiên cloud role trust và binding cho workload cũ vẫn còn cấu hình.
+**Context:** A Deployment and Kubernetes ServiceAccount `data-sync` were deleted after a project ended. However, the cloud role trust and binding for the old workload remain configured.
 
-**Rủi ro:** Nếu trust policy quá rộng hoặc có thể tái tạo ServiceAccount có cùng subject, quyền cũ có thể được kích hoạt lại; cũng có nguy cơ principal, ACL hoặc key khác vẫn tồn tại.
+**Risk:** If the trust policy is overly broad or a ServiceAccount with the same subject can be recreated, old permissions can be reactivated; other principals, ACLs, or keys may also remain.
 
-**Cách xử lý:**
+**Remediation:**
 
-1. Kiểm danh sách role/trust bindings, cloud service principals và authorization hiện hành.
-2. So sánh với service catalog và quyết định retirement.
-3. Thu hồi role/credential/ACL/identity ngoài Kubernetes.
-4. Kiểm trust policy có ràng buộc đúng source/namespace/workload không.
-5. Xác minh token/credential cũ không còn khả năng truy cập theo yêu cầu.
-6. Theo dõi automation/IaC không tạo lại quyền đã retire.
+1. Inspect active role/trust bindings, cloud service principals, and authorizations.
+2. Compare against the service catalog and retirement decision.
+3. Revoke roles/credentials/ACLs/identities outside Kubernetes.
+4. Check that trust policies strictly bind source/namespace/workload.
+5. Verify old tokens/credentials no longer grant access as required.
+6. Ensure automation/IaC does not recreate retired permissions.
 
-**Bài học:** **Xóa workload runtime không tự thu hồi mọi quyền NHA bên ngoài runtime**.
+**Lesson:** **Deleting a runtime workload does not automatically revoke NHA permissions outside the runtime.**
 
-## 38. Tình huống F: đổi secret rồi vẫn dùng được token cũ
+## 38. Scenario F: Rotating a Secret While Old Tokens Still Work
 
-**Bối cảnh:** Client secret bị lộ. Đội vận hành rotate secret ở Authorization Server, nhưng Reporting API vẫn chấp nhận access token phát trước đó đến khi hết `exp`.
+**Context:** A client secret leaked. Operations rotates the secret at the Authorization Server, yet the Reporting API continues accepting previously issued access tokens until `exp`.
 
-**Phân tích:** Đây là sự khác nhau giữa **client authentication credential** và **access token**. Rotation secret không luôn làm access token đã phát bị vô hiệu tức thời.
+**Analysis:** This highlights the difference between a **client authentication credential** and an **access token**. Rotating a secret does not always invalidate already-issued access tokens immediately.
 
-**Cách xử lý:**
+**Remediation:**
 
-- Xác định token TTL, audience, scopes và validation mode.
-- Áp biện pháp revoke/introspection/status check hoặc giới hạn PEP theo năng lực và rủi ro.
-- Theo dõi hành động từ client bị ảnh hưởng.
-- Rotate/disable credentials và xử lý phiên/token liên quan.
-- Kiểm token/secret cũ bị từ chối theo yêu cầu security.
-- Cập nhật runbook incident và TTL policy phù hợp.
+- Determine token TTL, audience, scopes, and validation mode.
+- Apply revocation/introspection/status checks or PEP limits per capability and risk.
+- Monitor actions from the affected client.
+- Rotate/disable credentials and handle related sessions/tokens.
+- Verify old tokens/secrets are rejected per security requirements.
+- Update incident runbooks and appropriate TTL policies.
 
-**Bài học:** **Credential rotation, token revocation và quyền hiệu dụng là ba việc khác nhau**.
+**Lesson:** **Credential rotation, token revocation, and effective permissions are three distinct actions.**
 
-## 39. Tình huống G: workload cần quyền khẩn cấp phục hồi
+## 39. Scenario G: Workload Needing Emergency Recovery Privileges
 
-**Bối cảnh:** Job recovery chỉ chạy khi IdP bị sự cố. Vì ít dùng, đội kiểm toán đề xuất xóa service account; trong khi workload có role production cao và chỉ một kỹ sư cũ biết cách sử dụng.
+**Context:** A recovery job runs only during IdP outages. Because it is rarely used, auditors propose deleting the service account; meanwhile, the workload holds high production roles and only one former engineer knew how to run it.
 
-**Cách quản trị:**
+**Governance Approach:**
 
-- Xác minh đây là emergency workload được phê duyệt, có owner và runbook.
-- Kiểm hoạt động trong diễn tập thay vì chỉ dựa last-used.
-- Giới hạn role/target và điều kiện kích hoạt.
-- Bảo vệ credential, không để một nhân viên duy nhất giữ bí mật.
-- Có incident/job correlation, native audit và hậu kiểm.
-- Khi owner Leaver, thay owner và rotate/revoke credential từng được biết.
-- Kết thúc phiên/job, thu hồi quyền tạm và kiểm readback.
+- Verify it is an approved emergency workload with an owner and runbook.
+- Test operation during drills rather than judging solely by last-used.
+- Restrict roles/targets and activation conditions.
+- Protect credentials so no single employee holds the secret alone.
+- Maintain incident/job correlation, native audits, and post-review.
+- When an owner becomes a Leaver, replace the owner and rotate/revoke previously known credentials.
+- After the session/job ends, revoke temporary privileges and verify via readback.
 
-**Bài học:** Account phục hồi hiếm dùng vẫn cần thiết có thể **KEEP theo căn cứ rõ**, không để thành admin mồ côi.
+**Lesson:** Rarely used recovery accounts that remain necessary can be marked **KEEP with clear justification**, rather than becoming orphaned admins.
 
-## 40. Câu hỏi tự kiểm tra
+## 40. Self-Check Questions
 
-**Câu 1.** Non-human account có phải mọi tài khoản không có tên người dùng không?
+**Q1.** Does "non-human account" mean any account without a person's name?
 
-**Gợi ý:** Không. Cần phân biệt identity của workload với account dùng chung cho nhiều người; đánh giá mục đích, cách xác thực và attribution.
+**Hint:** No. Distinguish workload identities from accounts shared by multiple humans; evaluate purpose, authentication method, and attribution.
 
-**Câu 2.** Một service account có cần owner không?
+**Q2.** Does a service account need an owner?
 
-**Gợi ý:** Có. NHA phải có technical/service owner chịu trách nhiệm quyền, credential, vòng đời, đặc biệt khi người tạo Leaver.
+**Hint:** Yes. An NHA must have a technical/service owner accountable for permissions, credentials, and lifecycle, especially when the creator becomes a Leaver.
 
-**Câu 3.** Khác nhau giữa NHI, account, credential và token?
+**Q3.** What is the difference between NHI, account, credential, and token?
 
-**Gợi ý:** Identity nhận diện chủ thể, account là thực thể ở hệ thống, credential giúp xác thực, token là chứng thực truy cập được phát theo flow cụ thể.
+**Hint:** Identity identifies the subject, account is the entity at a system, credential proves identity, and token is access proof issued under a specific flow.
 
-**Câu 4.** Vì sao không nên dùng mật khẩu nhân viên cho cron job?
+**Q4.** Why shouldn't an employee password be used for a cron job?
 
-**Gợi ý:** Phụ thuộc JML người, dễ lộ, khó audit automation, quyền có thể quá rộng.
+**Hint:** Depends on human JML, easily leaked, difficult to audit automation, and permissions may be overly broad.
 
-**Câu 5.** Managed identity có tự bảo đảm least privilege không?
+**Q5.** Does a managed identity automatically guarantee least privilege?
 
-**Gợi ý:** Không. Giảm quản lý secret tĩnh nhưng role/resource policy vẫn phải giới hạn.
+**Hint:** No. It reduces static secret management, yet roles/resource policies must still be scoped down.
 
-**Câu 6.** Token OAuth Client Credentials có chứng minh nhân viên An trực tiếp phê duyệt request không?
+**Q6.** Does an OAuth Client Credentials token prove employee An directly approved the request?
 
-**Gợi ý:** Không tự động. Token thường đại diện cho client/workload; cần audit nguồn kích hoạt/approval riêng.
+**Hint:** Not automatically. The token generally represents the client/workload; trigger source and approvals must be audited separately.
 
-**Câu 7.** Xóa Kubernetes Deployment có tự gỡ cloud IAM role không?
+**Q7.** Does deleting a Kubernetes Deployment automatically remove cloud IAM roles?
 
-**Gợi ý:** Không; kiểm tất cả trust, principal và role/credential ngoài cluster.
+**Hint:** No; inspect all trusts, principals, and roles/credentials outside the cluster.
 
-**Câu 8.** Vì sao subject/audience của OIDC federation cần ràng buộc chặt?
+**Q8.** Why must OIDC federation subject/audience be tightly constrained?
 
-**Gợi ý:** Để ngăn workflow/repository/workload không được phép đổi assertion thành credential đích.
+**Hint:** To prevent unauthorized workflows/repositories/workloads from exchanging assertions for target credentials.
 
-**Câu 9.** Owner Mover nên xóa mọi service principal họ từng tạo không?
+**Q9.** When an owner Moves, should every service principal they created be deleted?
 
-**Gợi ý:** Không. Chuyển owner, rà quyền quản lý human, credential exposure và dependency; retire workload riêng khi hết mục đích.
+**Hint:** No. Transfer ownership, review human management rights, credential exposure, and dependencies; retire the workload separately when its purpose ends.
 
-**Câu 10.** Rotation client secret có làm mọi JWT access token cũ hết hiệu lực ngay không?
+**Q10.** Does rotating a client secret immediately invalidate all old JWT access tokens?
 
-**Gợi ý:** Không nhất thiết; tùy cơ chế validation/revoke và TTL.
+**Hint:** Not necessarily; it depends on validation/revocation mechanisms and TTL.
 
-**Câu 11.** Một bot cần đọc report tenant-A, có nên cấp `tenant.admin` không?
+**Q11.** A bot needs to read tenant-A reports—should it be granted `tenant.admin`?
 
-**Gợi ý:** Không; gán action/resource/scope tối thiểu và kiểm API theo tenant.
+**Hint:** No; assign minimal actions/resources/scopes and enforce tenant checks in the API.
 
-**Câu 12.** Một NHA không dùng sáu tháng có chắc nên xóa?
+**Q12.** Should an NHA unused for six months always be deleted?
 
-**Gợi ý:** Không. Có thể là backup/recovery dùng hiếm; cần review owner, purpose, dependency và risk.
+**Hint:** No. It may be a rarely used backup/recovery account; review owner, purpose, dependencies, and risk.
 
-**Câu 13.** Gỡ role từ IAM nhưng API vẫn trả PERMIT, bước tiếp theo?
+**Q13.** A role is removed from IAM, yet the API still returns PERMIT—what is the next step?
 
-**Gợi ý:** Kiểm direct grants, nested roles, token/session, cache và Resource Server; readback effective access.
+**Hint:** Check direct grants, nested roles, tokens/sessions, caches, and the Resource Server; read back effective access.
 
-**Câu 14.** Non-human identity cần đi qua browser SSO và MFA của nhân viên không?
+**Q14.** Must non-human identities go through employee browser SSO and MFA?
 
-**Gợi ý:** Không như một quy tắc chung; workload nên dùng cơ chế machine authentication phù hợp, còn human admin quản lý NHA bằng SSO/MFA theo policy.
+**Hint:** Not as a general rule; workloads should use appropriate machine authentication, while human admins managing NHAs use SSO/MFA per policy.
 
-## 41. Checklist quản lý Non-human accounts
+## 41. Non-human Account Management Checklist
 
-- [ ] **Định nghĩa:** Đã phân biệt human account, shared admin và NHA thực sự?
-- [ ] **Identity:** Mỗi workload có canonical ID, loại subject và account mapping?
-- [ ] **Owner:** Có technical owner, business/data owner theo rủi ro và người dự phòng?
-- [ ] **Purpose:** Có mô tả nhiệm vụ hiện hành, service catalog/deployment reference?
-- [ ] **Inventory:** Bao phủ OAuth clients, cloud, CI/CD, Kubernetes, DB, integrations và local accounts?
-- [ ] **Trust:** Issuer, audience, subject binding và nguồn credential đáng tin?
-- [ ] **Authentication:** Không dùng password/session người cho automation khi có phương án tốt hơn?
-- [ ] **Secrets:** Không commit hoặc ghi secret/token vào log, image, ticket?
-- [ ] **Short-lived:** Cân nhắc managed identity/federation/short-lived credentials khi hỗ trợ?
-- [ ] **RBAC/ABAC:** Role, action, tenant, project, audience và environment đúng scope?
-- [ ] **Least privilege:** Không dùng global admin cho tác vụ đọc/đồng bộ đơn giản?
-- [ ] **CI/CD:** Người sửa pipeline không thể gián tiếp chiếm quyền production ngoài policy?
-- [ ] **Kubernetes:** ServiceAccount, token mounting, namespace và RBAC được giới hạn?
-- [ ] **Rotation:** Có owner, lịch/sự kiện rotation, canary và test credential cũ bị từ chối?
-- [ ] **Tokens:** Đã tính token/session/cache còn sống sau credential revoke?
-- [ ] **SoD:** Quyền cấp credential, phê duyệt và audit có tách khi cần?
-- [ ] **Joiner:** Người mới chỉ có quyền quản lý NHA đúng nhiệm vụ và đủ điều kiện?
-- [ ] **Mover:** Reassign owner và gỡ quyền quản trị/secret access của người chuyển vai trò?
-- [ ] **Leaver:** Disable human account không bị nhầm với revoke workload credentials?
-- [ ] **Workload change:** Scope/tenant/environment được review khi dịch vụ thay đổi?
-- [ ] **Decommission:** Xóa grant/account/credential ngoài runtime, không chỉ xóa Pod/job?
-- [ ] **SCIM/IdP:** Hiểu giới hạn SCIM và SSO, không coi là bao phủ mọi machine principal?
-- [ ] **Service principal:** Có role/action/resource hẹp và owner thật?
-- [ ] **Privileged workload:** Áp JIT/JEA hoặc kiểm soát tương đương khi phù hợp?
-- [ ] **Incident:** Có phương án secret exposure, token misuse và emergency revoke?
-- [ ] **Monitoring:** Audit có workload/job/run ID, token issuance và API resource actions?
-- [ ] **Readback:** Đã kiểm quyền hiệu dụng sau grant/rotation/revoke, kể cả negative tests?
-- [ ] **Regrant:** Theo dõi IaC/controller hoặc directory đồng bộ cấp lại quyền cũ?
-- [ ] **Exceptions:** Quyền chưa thu hồi có risk owner, bù trừ, hạn xử lý và review?
-- [ ] **Privacy:** Audit không lưu dữ liệu cá nhân/secret dư thừa?
-- [ ] **Coverage:** Chất lượng inventory và unknown-owner được báo cáo trung thực?
-- [ ] **Kết luận:** NHA chỉ tồn tại khi còn mục đích, owner và quyền được xác minh hợp lệ?
+- [ ] **Definition:** Distinguished human accounts, shared admins, and true NHAs?
+- [ ] **Identity:** Does each workload have a canonical ID, subject kind, and account mapping?
+- [ ] **Owner:** Are technical owner, risk-appropriate business/data owner, and backup assigned?
+- [ ] **Purpose:** Is there a current task description and service catalog/deployment reference?
+- [ ] **Inventory:** Covers OAuth clients, cloud, CI/CD, Kubernetes, DBs, integrations, and local accounts?
+- [ ] **Trust:** Are issuer, audience, subject bindings, and credential sources trusted?
+- [ ] **Authentication:** Avoided human passwords/sessions for automation where better options exist?
+- [ ] **Secrets:** No secrets/tokens committed or logged in repos, images, or tickets?
+- [ ] **Short-lived:** Considered managed identity/federation/short-lived credentials where supported?
+- [ ] **RBAC/ABAC:** Are roles, actions, tenants, projects, audiences, and environments properly scoped?
+- [ ] **Least privilege:** Avoided global admin for simple read/sync tasks?
+- [ ] **CI/CD:** Pipeline editors cannot indirectly seize production privileges outside policy?
+- [ ] **Kubernetes:** Are ServiceAccounts, token mounting, namespaces, and RBAC restricted?
+- [ ] **Rotation:** Are owner, schedule/triggers, canary, and old-credential denial tests in place?
+- [ ] **Tokens:** Accounted for tokens/sessions/caches remaining alive after credential revocation?
+- [ ] **SoD:** Are credential issuance, approval, and auditing separated where required?
+- [ ] **Joiner:** Do new hires receive only task-appropriate, eligible NHA management permissions?
+- [ ] **Mover:** Reassigned owners and removed admin/secret access for role-changing staff?
+- [ ] **Leaver:** Disabling human accounts is not confused with revoking workload credentials?
+- [ ] **Workload change:** Are scopes/tenants/environments reviewed when services change?
+- [ ] **Decommission:** Removed grants/accounts/credentials outside runtime, not just Pods/jobs?
+- [ ] **SCIM/IdP:** Understood SCIM and SSO limits, not assuming full coverage of all machine principals?
+- [ ] **Service principal:** Has narrow roles/actions/resources and a real owner?
+- [ ] **Privileged workload:** Applied JIT/JEA or equivalent controls where appropriate?
+- [ ] **Incident:** Have playbooks for secret exposure, token misuse, and emergency revocation?
+- [ ] **Monitoring:** Audits capture workload/job/run IDs, token issuance, and API resource actions?
+- [ ] **Readback:** Verified effective access after grants/rotation/revocation, including negative tests?
+- [ ] **Regrant:** Monitored IaC/controllers or directory syncs from re-granting old permissions?
+- [ ] **Exceptions:** Unrevoked permissions have a risk owner, compensating controls, deadline, and review?
+- [ ] **Privacy:** Audits do not store unnecessary personal data or secrets?
+- [ ] **Coverage:** Inventory quality and unknown-owner counts reported honestly?
+- [ ] **Conclusion:** NHAs exist only while purpose, owner, and permissions are validly verified?
 
-## 42. Tổng kết
+## 42. Summary
 
-**Non-human account là tài khoản mà một workload, ứng dụng, dịch vụ, job hoặc thiết bị sử dụng để xác thực và truy cập hệ thống mà không cần người đăng nhập tương tác theo mỗi tác vụ**. Nó thuộc nhóm **non-human identities**, nhưng cần phân biệt rõ **identity logic, account tại target, credential, token, session và role/entitlement**.
+**A non-human account is an account used by a workload, application, service, job, or device to authenticate and access systems without per-task interactive human login.** It belongs to **non-human identities**, yet requires clearly distinguishing **logical identity, target account, credential, token, session, and role/entitlement**.
 
-NHA có thể là **OAuth client, service principal, managed identity, Kubernetes ServiceAccount, database service user, CI/CD identity, bot hoặc tài khoản của hệ thống backup/monitoring**. Để quản trị an toàn, mỗi chủ thể cần **mục đích, technical owner, danh mục tài nguyên, authentication trust, quyền tối thiểu, credential lifecycle, review, audit và khả năng deprovision có kiểm chứng**. **IdP/SSO, SCIM, cloud IAM, RBAC/ABAC và PAM/PIM** đóng những vai trò khác nhau, không thành phần nào tự bao phủ toàn bộ quyền NHA.
+NHAs can take the form of **OAuth clients, service principals, managed identities, Kubernetes ServiceAccounts, database service users, CI/CD identities, bots, or backup/monitoring accounts**. To govern them securely, every principal needs a **purpose, technical owner, resource inventory, authentication trust, least privilege, credential lifecycle, reviews, auditing, and verifiable deprovisioning**. **IdP/SSO, SCIM, cloud IAM, RBAC/ABAC, and PAM/PIM** play distinct roles; no single component covers all NHA access alone.
 
-Với **Joiner–Mover–Leaver**, người phụ trách workload có thể thay đổi nhưng service vẫn cần hoạt động hợp lệ. Vì vậy cần **chuyển ownership, gỡ quyền quản lý của người không còn nhiệm vụ, đánh giá secret từng bị biết, rotate/revoke và đọc lại quyền target**, thay vì xóa bừa workload hoặc giữ account mồ côi. Khi chính workload nghỉ sử dụng, phải thu hồi **principal, role, ACL, token/credential và các đường cấp quyền còn lại**, đồng thời kiểm nguồn automation không tự tái cấp.
+Under **Joiner–Mover–Leaver**, workload caretakers may change while services still need to operate validly. Therefore, you must **transfer ownership, revoke management rights of staff no longer in role, assess known secrets, rotate/revoke, and read back target permissions**, rather than blindly deleting workloads or leaving orphaned accounts. When the workload itself retires, revoke **principals, roles, ACLs, tokens/credentials, and remaining grant paths**, while verifying automation sources do not re-provision them.
 
-**NHA được quản lý tốt không chỉ là “tài khoản chạy được job”, mà là một danh tính phi con người có thể giải thích, giới hạn, kiểm toán và thu hồi được — để hệ thống hoạt động liên tục mà vẫn cấp đúng quyền và giảm quyền truy cập tồn dư.**
+**A well-managed NHA is not merely "an account that makes the job run," but a non-human identity that is explainable, bounded, auditable, and revocable—keeping systems running reliably while granting the right access and reducing residual access.**

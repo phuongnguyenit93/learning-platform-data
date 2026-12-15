@@ -1,206 +1,206 @@
 # Recovery integration tests
 
-## 1. Kiểm thử tích hợp luồng khôi phục cần chứng minh điều gì?
+## 1. What must recovery integration tests prove?
 
-**Recovery integration tests** kiểm chứng rằng các thành phần của luồng khôi phục phối hợp đúng tại những ranh giới có ảnh hưởng đến bảo mật: HTTP, cơ sở dữ liệu, quản lý thông tin xác thực, token, hàng đợi, thông báo và session.
+**Recovery integration tests** verify that components of the recovery flow coordinate properly at security-sensitive boundaries: HTTP, databases, credential management, tokens, message queues, notifications, and sessions.
 
-Trong module khôi phục tài khoản, một hàm kiểm tra token trả về `true` chưa chứng minh hệ thống an toàn. Cần biết token có bị tiêu thụ đúng một lần trong giao dịch thật không, thông tin xác thực có được thay đổi đúng tài khoản không, kết quả có còn đúng khi hai yêu cầu chạy đồng thời không và phiên sau khôi phục có đúng quyền không.
+In the account recovery module, a token verification function returning `true` does not prove the system is secure. You need to know whether the token is consumed exactly once in a real transaction, whether credentials are changed on the right account, whether outcomes remain correct when two requests run concurrently, and whether post-recovery sessions have the right permissions.
 
-Ví dụ, hai request cùng dùng một token đặt lại mật khẩu. Unit test của bộ xác minh có thể chấp nhận cả hai vì mỗi lần đọc đều thấy token chưa dùng. Chỉ khi đi qua cơ sở dữ liệu và cơ chế cập nhật thật mới quan sát được liệu hệ thống có chặn lần thay đổi thứ hai hay không.
+For example, two requests use the same password reset token simultaneously. Unit tests on the verifier might accept both because each read sees the token as unused. Only by passing through a real database and real update mechanism can you observe whether the system blocks the second modification.
 
-Một kiểm thử tích hợp tốt mô tả được:
+A good integration test describes:
 
-1. **Điều kiện ban đầu:** tài khoản, bằng chứng, token, trạng thái yêu cầu và session đang tồn tại.
-2. **Kích thích:** một request hoặc một tình huống lỗi tại ranh giới cụ thể.
-3. **Kết quả công khai:** phản hồi phù hợp với quyền của người gọi.
-4. **Trạng thái bền vững:** hồ sơ, token và thông tin xác thực sau khi giao dịch hoàn tất.
-5. **Tác dụng phụ:** sự kiện, thông báo, nhật ký quyết định và quyền session.
-6. **Điều không được xảy ra:** thay đổi ngoài phạm vi, cấp quyền sớm, lộ dữ liệu hoặc lặp tác dụng nhạy cảm.
+1. **Initial conditions:** existing account, evidence, token, request state, and sessions.
+2. **Stimulus:** a request or a failure scenario at a specific boundary.
+3. **Public outcome:** response appropriate to the caller's permissions.
+4. **Persistent state:** records, tokens, and credentials after the transaction finishes.
+5. **Side effects:** events, notifications, decision logs, and session permissions.
+6. **What must not happen:** out-of-scope changes, premature authorization, data leakage, or duplicate sensitive effects.
 
-Bài học trình bày chiến lược và ví dụ kiểm thử. Tên endpoint, trạng thái và fixture dưới đây là hợp đồng minh họa, cần ánh xạ sang thiết kế thực tế của hệ thống; chúng không khẳng định repository đã có những API hoặc tiện ích đó.
+This lesson presents testing strategies and examples. Endpoint names, states, and fixtures below are illustrative contracts that must be mapped to the actual system design; they do not claim the repository already has those APIs or utilities.
 
-## 2. Chọn đúng ranh giới tích hợp
+## 2. Choosing the right integration boundary
 
-Không phải kiểm thử nào gọi nhiều lớp cũng kiểm chứng được rủi ro tại ranh giới cần quan tâm.
+Not every test that invokes multiple layers verifies the risk at the boundary of interest.
 
-| Loại kiểm thử | Thành phần thật thường được sử dụng | Mục tiêu chính |
+| Test type | Real components typically used | Primary goal |
 |---|---|---|
-| Unit test | Một thành phần nhỏ, phụ thuộc được thay bằng test double | Quy tắc cục bộ, ánh xạ và nhánh xử lý |
-| Integration test | Một nhóm thành phần cùng giao thức, lưu trữ hoặc giao dịch thật | Hành vi tại ranh giới như HTTP–DB, consumer–DB, token–credential |
-| Contract test | Hai phía hoặc mô hình hợp đồng của API/sự kiện | Cấu trúc, ngữ nghĩa và khả năng tương thích dữ liệu |
-| End-to-end test | Một luồng rộng qua ứng dụng và nhiều dịch vụ | Hành trình hoàn chỉnh và cấu hình triển khai liên quan |
+| Unit test | One small component, dependencies replaced by test doubles | Local rules, mappings, and branching |
+| Integration test | A group of components with real protocols, storage, or transactions | Behavior at boundaries such as HTTP–DB, consumer–DB, token–credential |
+| Contract test | Two sides or a contract model of an API/event | Structure, semantics, and data compatibility |
+| End-to-end test | A broad flow across the application and multiple services | Complete user journey and relevant deployment configuration |
 
-Để kiểm tra race condition khi dùng token, cần cơ sở dữ liệu và cơ chế đồng thời gần với môi trường triển khai. Một repository chỉ lưu trong `Map` hoặc cơ sở dữ liệu có ngữ nghĩa khóa khác có thể bỏ qua đúng lỗi cần tìm.
+To test race conditions during token consumption, you need a database and concurrency mechanism close to the deployment environment. A repository backed only by a `Map` or a database with different locking semantics can miss the exact bug you are looking for.
 
-Để kiểm tra timeout của nhà cung cấp email, có thể dùng máy chủ giả lập ở ranh giới HTTP/SMTP với hành vi điều khiển được. Không cần gửi đến hộp thư thật và không nên sử dụng thông tin tài khoản của người dùng thật.
+To test email provider timeouts, you can use a mock server at the HTTP/SMTP boundary with controllable behavior. You do not need to send to real mailboxes and should not use real users' account details.
 
-Nếu mục tiêu là kiểm tra phối hợp qua broker, cần kiểm thử đường đi qua broker hoặc một môi trường hỗ trợ đúng đặc tính cần kiểm chứng. Gọi thẳng method consumer có thể hữu ích nhưng không chứng minh serialization, cấu hình subscription, xác nhận nhận tin hay giao lại hoạt động đúng.
+If the goal is to test coordination through a broker, test the path through the broker or an environment supporting the exact characteristics under verification. Calling a consumer method directly can be useful, but it does not prove serialization, subscription configuration, acknowledgments, or redelivery work properly.
 
-## 3. Xác định các bất biến trước khi viết test
+## 3. Define invariants before writing tests
 
-Danh sách endpoint không đủ làm kế hoạch kiểm thử. Trước hết cần xác định điều kiện an toàn phải giữ dù các thành phần thành công, thất bại hoặc chạy đồng thời.
+A list of endpoints is not enough for a test plan. First, identify the safety conditions that must hold whether components succeed, fail, or run concurrently.
 
-### 3.1. Bất biến về danh tính và quyền
+### 3.1. Identity and authorization invariants
 
-- Token hoặc bằng chứng cho tài khoản A không cho phép thay đổi tài khoản B.
-- Yêu cầu thuộc tenant A không tác động dữ liệu tenant B.
-- Bằng chứng cho mục đích đặt lại mật khẩu không tự cho phép gỡ MFA hoặc đăng ký passkey.
-- Biết `requestId` không đủ để đọc hồ sơ hoặc hoàn tất khôi phục.
-- Hết thời gian chờ không thay thế bằng chứng danh tính còn thiếu.
-- Phiên giới hạn dùng cho khôi phục không có toàn bộ quyền của phiên đăng nhập thông thường.
+- A token or evidence for account A does not allow modifying account B.
+- A request belonging to tenant A does not affect tenant B's data.
+- Evidence for password reset does not automatically allow removing MFA or registering a passkey.
+- Knowing `requestId` is not enough to read a recovery record or complete recovery.
+- A waiting period expiring does not replace missing identity evidence.
+- A restricted session used for recovery does not carry full permissions of a normal login session.
 
-### 3.2. Bất biến về vòng đời
+### 3.2. Lifecycle invariants
 
-- Một capability dùng một lần không tạo thêm lần thay đổi nhạy cảm sau khi đã bị tiêu thụ.
-- Token hết hạn hoặc bị thu hồi không được dùng để tạo một thay đổi mới.
-- Yêu cầu đã hủy, bị từ chối hoặc hết hạn không tự mở lại vì nhận sự kiện cũ.
-- Gửi lại thông báo không tự gia hạn token hoặc đặt lại khoảng chờ.
-- Kết quả đánh giá cũ không ghi đè trạng thái bảo mật mới hơn.
+- A single-use capability produces no further sensitive modifications after being consumed.
+- Expired or revoked tokens cannot be used to create a new change.
+- Cancelled, denied, or expired requests do not automatically reopen upon receiving stale events.
+- Resending notifications does not automatically extend token lifetime or reset waiting periods.
+- Stale evaluation results do not overwrite newer security state.
 
-### 3.3. Bất biến về tác dụng phụ
+### 3.3. Side-effect invariants
 
-- Không phát một sự kiện thành công cho thay đổi đã rollback.
-- Retry hạ tầng không tạo thêm lần thay đổi thông tin xác thực.
-- Lỗi gửi thông báo không được biến thành việc bỏ qua xác minh.
-- Không đưa mật khẩu, OTP, token rõ hoặc URL có bí mật vào log và payload không cần thiết.
-- Chính sách session sau khôi phục được thực thi ở nơi kiểm tra quyền truy cập, không chỉ trong một bảng dữ liệu.
+- Never emit a success event for a rolled-back change.
+- Infrastructure retries do not create additional credential modifications.
+- Notification delivery failures must not turn into skipping verification.
+- Never place passwords, OTPs, plaintext tokens, or URLs containing secrets into logs and unnecessary payloads.
+- Post-recovery session policy is enforced where access permissions are checked, not merely in a database column.
 
-Các bất biến phải gắn với chính sách cụ thể. Ví dụ, hệ thống có thể cho phép trả lại cùng kết quả cho một request idempotent đã hoàn tất. Khi đó “token chỉ dùng một lần” cần được kiểm chứng bằng số tác dụng được áp dụng và quyền được cấp, thay vì mặc định mọi phản hồi HTTP thành công sau lần đầu đều là lỗ hổng.
+Invariants must tie to specific policies. For instance, the system might allow returning the same result for an already-completed idempotent request. In that case, "single-use token" must be verified by the number of applied effects and issued grants, rather than assuming every HTTP success response after the first is a vulnerability.
 
-## 4. Thiết kế môi trường kiểm thử
+## 4. Designing the test environment
 
-Một bộ kiểm thử tích hợp có ích thường cần các thành phần sau:
+A useful integration test suite typically needs the following components:
 
 ```mermaid
 flowchart LR
-    T[Trình kiểm thử và fixture] --> H[HTTP API khôi phục thật]
-    H --> R[Logic và giao dịch khôi phục thật]
-    R --> D[Cơ sở dữ liệu kiểm thử]
-    R --> C[Dịch vụ thông tin xác thực thật hoặc sandbox]
-    D --> O[Outbox và relay]
-    O --> B[Broker kiểm thử khi cần]
-    B --> N[Consumer thông báo thật]
-    N --> P[Nhà cung cấp giả lập có điều khiển]
-    T --> S[API được bảo vệ để kiểm tra session]
-    T --> Q[Đọc trạng thái đã commit và tín hiệu xử lý]
+    T[Test runner and fixtures] --> H[Real recovery HTTP API]
+    H --> R[Real recovery logic and transactions]
+    R --> D[Test database]
+    R --> C[Real or sandbox credential service]
+    D --> O[Outbox and relay]
+    O --> B[Test broker when needed]
+    B --> N[Real notification consumer]
+    N --> P[Controllable mock provider]
+    T --> S[Protected API for session verification]
+    T --> Q[Read committed state and processing signals]
 ```
 
-Không nhất thiết mọi test đều khởi động toàn bộ sơ đồ. Có thể chia bộ HTTP–DB, consumer–DB và recovery–identity riêng, rồi giữ một số luồng rộng kiểm tra sự phối hợp. Điều quan trọng là không thay đúng thành phần đang chứa rủi ro bằng một mock luôn trả về thành công.
+Not every test needs to start the entire diagram. You can separate HTTP–DB, consumer–DB, and recovery–identity suites, while keeping a few broad flows to check coordination. What matters is not replacing the very component containing the risk with a mock that always returns success.
 
-### Thành phần thật và test double
+### Real components vs. test doubles
 
-| Ranh giới cần chứng minh | Lựa chọn phù hợp | Cách thiết lập dễ tạo cảm giác an toàn sai |
+| Boundary to prove | Appropriate choice | Setup that creates a false sense of security |
 |---|---|---|
-| Tiêu thụ token nguyên tử | DB cùng loại và cơ chế transaction tương ứng | Mock repository trả lần lượt một kết quả đã định sẵn |
-| Kiểm tra credential mới có hiệu lực | Adapter và kho credential thật trong môi trường thử, hoặc sandbox đại diện | Chỉ verify một method đổi mật khẩu đã được gọi |
-| Lỗi giao thức nhà cung cấp | Máy chủ giả lập có thể nhận request, trì hoãn và ngắt kết nối | Mock trả exception mà không mô phỏng việc phía xa có thể đã xử lý |
-| Giao lại sự kiện | Đường đi qua broker/consumer có cơ chế ACK thật khi mục tiêu yêu cầu | Gọi method consumer một lần rồi kết luận chống trùng hoạt động |
-| Quyền session sau khôi phục | Request đến API được bảo vệ qua lớp xác thực thật | Chỉ kiểm tra một cờ `revoked` trong DB |
-| Kiểm soát truy cập hồ sơ | HTTP filter, authentication và authorization thật | Gọi trực tiếp service bằng một account ID tin cậy |
+| Atomic token consumption | Same DB engine and corresponding transaction mechanism | Mock repository returning a predetermined result sequentially |
+| Verifying new credential works | Real adapter and credential store in test env, or representative sandbox | Only verifying a password-change method was called |
+| Provider protocol failures | Mock server capable of receiving requests, delaying, and dropping connections | Mock throwing an exception without simulating that the remote side may have processed it |
+| Event redelivery | Path through broker/consumer with real ACK mechanism when required by goal | Calling consumer method once and concluding deduplication works |
+| Post-recovery session permissions | Requests to protected APIs through the real authentication layer | Checking only a `revoked` flag in the DB |
+| Recovery record access control | Real HTTP filters, authentication, and authorization | Calling the service directly with a trusted account ID |
 
-Mọi môi trường thử phải tách dữ liệu, khóa, credential nhà cung cấp và đích gửi khỏi production. Mỗi test nên có định danh riêng để truy vấn đúng tác dụng do nó tạo ra, thay vì đếm tổng mọi email hoặc mọi bản ghi trong một môi trường dùng chung.
+Every test environment must isolate data, keys, provider credentials, and delivery destinations from production. Each test should use its own identifier to query the exact effects it created, rather than counting all emails or all records in a shared environment.
 
-## 5. Ma trận kiểm thử theo rủi ro
+## 5. Risk-based test matrix
 
-| Nhóm | Tình huống tích hợp | Kết quả cần quan sát |
+| Category | Integration scenario | Outcome to observe |
 |---|---|---|
-| Khởi tạo | Tạo yêu cầu hợp lệ qua HTTP | Hồ sơ và outbox cùng commit, phản hồi không cấp quyền sớm |
-| Chống dò tài khoản | Đầu vào có và không có tài khoản | Phản hồi công khai phù hợp hợp đồng, không lộ trạng thái nội bộ |
-| Token | Đúng, sai, hết hạn, đã dùng, bị thu hồi | Chỉ trường hợp đủ điều kiện tạo tác dụng nhạy cảm |
-| Ràng buộc mục đích | Dùng token đặt lại mật khẩu để gỡ MFA | Bị từ chối, không đổi yếu tố xác thực |
-| Ràng buộc danh tính | Token tài khoản A với request hoặc tài khoản B | Không tác động B và không tiết lộ dữ liệu của A |
-| Đồng thời | Hai lần hoàn tất dùng cùng token | Chỉ một tác dụng mới được áp dụng theo hợp đồng |
-| Trạng thái | Hủy yêu cầu trong lúc xử lý kết quả xác minh | Quyết định cũ không hoàn tất yêu cầu đã hủy |
-| Khoảng chờ | Trước, tại và sau mốc xét tiếp | Không bỏ điều kiện khác khi đồng hồ vượt mốc |
-| Thông báo | Timeout, giao lặp, sai binding hoặc hết hạn gửi | Không gửi sai đích, không thay vòng đời token để retry |
-| Credential | Thay đổi yếu tố xác thực qua luồng được cấp quyền | Đúng tài khoản, đúng loại thay đổi và đúng số lần |
-| Session | Phiên cũ và phiên giới hạn sau khôi phục | Quyền thực tế khớp chính sách thu hồi và nâng quyền |
-| Kiểm toán | Thành công, thất bại và retry | Liên kết đúng quyết định, không lộ bí mật |
+| Initiation | Create valid request via HTTP | Record and outbox commit together; response grants no premature access |
+| Account enumeration prevention | Inputs with and without existing accounts | Public response matches contract; exposes no internal state |
+| Token | Valid, invalid, expired, used, revoked | Only qualifying cases produce sensitive effects |
+| Purpose binding | Use password reset token to remove MFA | Rejected; authentication factor unchanged |
+| Identity binding | Account A token with account B request | No impact on B and no disclosure of A's data |
+| Concurrency | Two completion attempts using the same token | Only one new effect is applied per contract |
+| State | Cancel request while processing verification result | Stale decision does not complete the cancelled request |
+| Waiting period | Before, at, and after next-evaluation deadline | Other conditions are not bypassed when clock passes deadline |
+| Notification | Timeout, duplicate delivery, wrong binding, or expired delivery | Not sent to wrong destination; token lifecycle unchanged on retry |
+| Credential | Change authentication factor via authorized flow | Right account, right change type, and right count |
+| Session | Old sessions and restricted post-recovery sessions | Actual permissions match revocation and step-up policies |
+| Audit | Success, failure, and retry | Properly linked to decisions; exposes no secrets |
 
-Mỗi dòng có thể cần nhiều test nhỏ. Nên ưu tiên những trường hợp có khả năng dẫn đến chiếm đoạt tài khoản hoặc khó phát hiện bằng unit test, thay vì chỉ tăng số lượng test bằng các biến thể phản hồi tương tự nhau.
+Each row may require several small tests. Prioritize cases likely to lead to account takeover or hard to detect with unit tests, rather than inflating test counts with near-identical response variations.
 
-## 6. Kiểm thử token qua HTTP và dữ liệu đã commit
+## 6. Testing tokens over HTTP and committed data
 
-Một kịch bản hoàn tất khôi phục cần xác minh cả đầu vào, thay đổi bền vững và quyền truy cập sau đó.
+A recovery completion scenario should verify inputs, persistent changes, and subsequent access permissions.
 
 ```text
 Given:
-  - tài khoản A có credential và session kiểm thử;
-  - hồ sơ R đã đạt các điều kiện cần thiết cho thao tác đang thử;
-  - capability T đúng mục đích, chưa dùng và chưa hết hạn.
+  - account A has test credentials and sessions;
+  - record R has met necessary conditions for the operation under test;
+  - capability T matches purpose, is unused, and is unexpired.
 
 When:
-  - gửi request hoàn tất qua HTTP bằng T và dữ liệu thay đổi hợp lệ.
+  - send completion request over HTTP using T and valid replacement data.
 
 Then:
-  - phản hồi phù hợp hợp đồng;
-  - đúng thay đổi được áp dụng cho A;
-  - capability không còn cho phép tạo thêm tác dụng mới;
-  - trạng thái hồ sơ và sự kiện tương ứng nhất quán;
-  - session chịu đúng chính sách sau khôi phục;
-  - tài khoản B và các yếu tố ngoài phạm vi không thay đổi.
+  - response matches contract;
+  - exact change is applied to A;
+  - capability can no longer produce additional new effects;
+  - record state and corresponding events are consistent;
+  - sessions follow post-recovery policy;
+  - account B and out-of-scope factors remain unchanged.
 ```
 
-Với đặt lại mật khẩu, không chỉ kiểm tra password hash đã khác, vì hash có thể thay đổi mà credential không dùng được. Nên kiểm tra hành vi qua đường xác thực phù hợp: mật khẩu cũ không còn đáp ứng bước xác thực bằng mật khẩu, mật khẩu mới đáp ứng bước đó, trong khi các yêu cầu MFA còn lại vẫn được giữ theo chính sách.
+For password reset, do not merely check that the password hash differs, because a hash might change while the credential remains unusable. Verify behavior via the proper authentication path: the old password no longer satisfies the password step, the new password satisfies it, while any remaining MFA requirements are preserved per policy.
 
-Với khôi phục MFA hoặc passkey, cần xác minh đúng yếu tố được thêm, thay thế hoặc vô hiệu hóa. Không coi việc cập nhật một nhãn hiển thị là đủ. Việc mất một passkey không mặc nhiên yêu cầu xóa mọi passkey còn lại; kết quả test phải theo quyết định nghiệp vụ đã xác định.
+For MFA or passkey recovery, verify the exact factor added, replaced, or disabled. Do not treat updating a display label as sufficient. Losing one passkey does not automatically require deleting all remaining passkeys; test outcomes must follow the defined business decision.
 
-Các biến thể tối thiểu gồm token bị sửa, token của yêu cầu khác, sai mục đích, sai tenant, đã bị tiêu thụ, hết hạn và đã bị thu hồi. Với mỗi trường hợp thất bại, cần xác minh không xuất hiện credential mới hoặc một session có quyền cao hơn ngoài ý muốn.
+Minimum variants include a tampered token, another request's token, wrong purpose, wrong tenant, already consumed, expired, and revoked. For each failure case, verify that no new credential or unexpectedly privileged session appears.
 
-### Không lấy token bằng một cửa hậu production
+### Do not retrieve tokens via a production backdoor
 
-Fixture có thể thu email tại nhà cung cấp giả lập hoặc tạo dữ liệu kiểm thử qua một adapter chỉ tồn tại trong môi trường thử. Không thêm endpoint công khai trả token chỉ để test dễ hơn.
+Fixtures can collect emails from a mock provider or create test data through an adapter that exists only in the test environment. Never add a public endpoint returning tokens just to make testing easier.
 
-Nếu test tạo trực tiếp trạng thái “đã đủ bằng chứng”, nó chỉ kiểm tra đoạn sau của luồng. Cần một test khác kiểm chứng đường đi thực tế tạo ra trạng thái đó. Không dùng fixture để bỏ qua toàn bộ xác minh rồi kết luận đã kiểm tra khôi phục từ đầu đến cuối.
+If a test directly creates an "evidence sufficient" state, it only tests the latter part of the flow. Another test is needed to verify the actual path that produces that state. Never use fixtures to bypass all verification and then conclude end-to-end recovery is tested.
 
-## 7. Thời gian, khoảng chờ và thời hạn token
+## 7. Time, waiting periods, and token lifetimes
 
-Kiểm thử thời gian nên dùng nguồn thời gian điều khiển được, chẳng hạn một `Clock` được truyền vào thành phần quyết định, thay vì đợi nhiều phút hoặc sửa đồng hồ hệ điều hành.
+Time tests should use a controllable time source, such as a `Clock` injected into decision components, instead of waiting several minutes or changing the OS clock.
 
-Cần xác định thời gian được lấy ở đâu: ứng dụng, cơ sở dữ liệu, dịch vụ token hay dịch vụ xác minh. Nếu ứng dụng dùng clock giả nhưng SQL vẫn so sánh với thời gian thật, test có thể không kiểm tra đúng điều kiện dự kiến. Không thay đồng hồ toàn cục của môi trường dùng chung để xử lý sự khác biệt này.
+Identify where time is sourced: the application, database, token service, or verification service. If the application uses a fake clock while SQL still compares against real database time, tests may fail to check the intended condition. Never change the global clock of a shared environment to work around this difference.
 
-### Ví dụ hợp đồng thời gian
+### Example timing contract
 
-Giả sử hệ thống quy định token chỉ hợp lệ khi:
+Suppose the system specifies that a token is only valid when:
 
 ```text
 now < expiresAt
 ```
 
-Khi đó cần thử các điểm:
+Then you must test these points:
 
-| Thời điểm quyết định | Mong đợi |
+| Decision timestamp | Expectation |
 |---|---|
-| Ngay trước `expiresAt` theo độ chính xác lưu trữ | Có thể hợp lệ nếu mọi điều kiện khác đạt |
-| Đúng `expiresAt` | Không còn hợp lệ |
-| Sau `expiresAt` | Không hợp lệ |
+| Immediately before `expiresAt` per storage precision | Can be valid if all other conditions are met |
+| Exactly `expiresAt` | No longer valid |
+| After `expiresAt` | Invalid |
 
-Độ chính xác cần khớp lưu trữ. Nếu cơ sở dữ liệu chỉ giữ đến mili giây, dùng chênh lệch một nano giây mà không kiểm tra cách làm tròn có thể khiến test hiểu sai ranh giới.
+Precision must match storage. If the database only stores up to milliseconds, using a one-nanosecond delta without checking rounding behavior can cause tests to misread boundaries.
 
-Cũng cần thử request bắt đầu trước hạn nhưng bị trì hoãn trước bước thay đổi nhạy cảm. Hợp đồng phải quy định thời điểm kiểm tra có hiệu lực là lúc nào, thay vì tình cờ dựa vào thời điểm controller đọc đồng hồ. Với giao dịch dài, cần hiểu cách cơ sở dữ liệu định nghĩa thời gian trong giao dịch và thực thi đúng quy tắc đã chọn.
+Also test requests that start before the deadline but are delayed before the sensitive mutation step. The contract must define when validity is checked rather than accidentally relying on when the controller reads the clock. For long transactions, understand how the database defines time within a transaction and enforce the chosen rule.
 
-Với khoảng chờ, kiểm tra trước mốc xét tiếp, đúng mốc và sau mốc. Sau mốc, một yêu cầu còn thiếu bằng chứng hoặc đã bị hủy vẫn không được phép hoàn tất. Việc chuyển clock không được biến thành cách bỏ qua các điều kiện đó.
+For waiting periods, test before the next evaluation milestone, at the milestone, and after the milestone. After the milestone, a request still missing evidence or already cancelled must still not be allowed to complete. Advancing the clock must never become a way to bypass those conditions.
 
-## 8. Kiểm thử đồng thời: hai request dùng cùng token
+## 8. Concurrency testing: two requests using the same token
 
-Đây là một tình huống tích hợp quan trọng vì cả hai request có thể cùng vượt qua bước kiểm tra trước khi một bên ghi nhận token đã dùng.
+This is a critical integration scenario because both requests can pass the check step before either records the token as used.
 
-Một kịch bản nên:
+A scenario should:
 
-1. Tạo tài khoản và hồ sơ riêng cho test, bảo đảm token có quyền thực hiện thao tác đang thử.
-2. Gửi hai request qua cùng đường HTTP thật, dùng cùng token nhưng hai định danh thao tác khác nhau.
-3. Cho hai request bắt đầu gần nhau bằng một điểm đồng bộ của trình kiểm thử.
-4. Chờ cả hai hoàn tất với timeout hữu hạn.
-5. Kiểm tra tác dụng đã commit, trạng thái token và phản hồi theo hợp đồng API.
-6. Thử lại token bằng một thao tác mới và xác minh không phát sinh thay đổi tiếp theo.
+1. Create a dedicated account and record for the test, ensuring the token has authority for the operation under test.
+2. Send two requests through the same real HTTP path, using the same token but two different operation keys.
+3. Start both requests close together using a synchronization point in the test runner.
+4. Wait for both to complete with a finite timeout.
+5. Check committed effects, token state, and responses against the API contract.
+6. Retry the token with a new operation and verify no further changes occur.
 
-Hai định danh thao tác khác nhau giúp phân biệt lạm dụng cùng token với việc trả lại kết quả cho chính một request idempotent đã thành công. Nếu cả hai request dùng cùng idempotency key, test có thể chỉ chứng minh cơ chế gộp request hoạt động.
+Two different operation keys distinguish reusing the same token from returning the result for the same successful idempotent request. If both requests use the same idempotency key, the test might only prove request deduplication works.
 
-### Ví dụ Java với JUnit và fixture tích hợp
+### Java example with JUnit and integration fixture
 
-Ví dụ dưới đây là một lớp test cơ sở. Dự án cần cung cấp lớp con và triển khai `RecoveryFixture`; các method fixture phải gọi HTTP và đọc dữ liệu đã commit trong môi trường thật đang kiểm thử, không thay service bằng mock.
+The example below is a base test class. Projects must provide a subclass implementing `RecoveryFixture`; fixture methods must call HTTP and read committed data in the real environment under test, without replacing services with mocks.
 
-Hợp đồng minh họa quy định hai thao tác khác nhau tranh chấp cùng token sẽ có một kết quả `APPLIED` và một `TOKEN_REJECTED`. Mỗi thay đổi credential thành công tăng `credentialRevision` đúng một lần. Nếu API thực tế có hợp đồng idempotency khác, cần ánh xạ kết quả phù hợp và vẫn kiểm tra bất biến về tác dụng.
+The illustrative contract specifies that two different operations contending for the same token yield one `APPLIED` result and one `TOKEN_REJECTED` result. Each successful credential change increments `credentialRevision` exactly once. If the real API has a different idempotency contract, map outcomes accordingly while still checking invariants on effects.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -282,151 +282,151 @@ abstract class RecoveryTokenConcurrencyIT {
 }
 ```
 
-Fixture giữ token và dữ liệu nhạy cảm bên trong theo từng scenario, tránh để chúng xuất hiện tự động trong `toString()` của record hoặc thông báo assertion. Fixture cũng phải an toàn khi hai luồng truy cập đồng thời; không dùng chung một connection hoặc đối tượng HTTP request có trạng thái không phù hợp.
+The fixture keeps tokens and sensitive data internally per scenario, preventing them from automatically appearing in a record's `toString()` or assertion messages. The fixture must also be safe under concurrent access by two threads; never share an unsuitable stateful connection or HTTP request object.
 
-Timeout trong ví dụ là giới hạn vận hành minh họa, không phải ngưỡng hiệu năng chuẩn. Cần chọn theo môi trường CI và bảo đảm timeout không làm các tác vụ còn treo tiếp tục ghi dữ liệu sau khi test đã kết thúc.
+Timeouts in the example are illustrative operational bounds, not standard performance thresholds. Choose them based on the CI environment and ensure timeouts do not leave hanging tasks continuing to write data after the test has ended.
 
-Một điểm đồng bộ ở client chỉ giúp tăng khả năng request chồng lấn. Nó không chứng minh hai giao dịch đã gặp nhau tại đúng điểm tranh chấp trong DB. Khi cần kiểm chứng một lịch thực thi cụ thể, có thể dùng công cụ điều phối giao dịch hoặc một test seam nội bộ để tạm dừng tại ranh giới quan trọng, rồi quan sát khóa và kết quả. Test seam không được trở thành một endpoint điều khiển giao dịch có thể truy cập trong production.
+A client-side synchronization point only increases the chance of overlapping requests. It does not prove two transactions collided at the exact point of contention in the DB. When you need to verify a specific execution schedule, use transaction orchestration tools or an internal test seam to pause at the critical boundary, then observe locks and outcomes. Test seams must never become transaction-control endpoints accessible in production.
 
-Không kết luận “không có race condition” chỉ vì chạy vòng lặp vài trăm lần đều xanh. Cần kết hợp kịch bản được điều phối với cơ chế bảo đảm như cập nhật có điều kiện, ràng buộc duy nhất hoặc khóa giao dịch phù hợp.
+Never conclude "no race condition" just because running a loop a few hundred times stayed green. Combine orchestrated scenarios with enforcement mechanisms such as conditional updates, unique constraints, or appropriate transaction locks.
 
-## 9. Kiểm thử giao dịch và lỗi giữa các bước
+## 9. Testing transactions and mid-step failures
 
-### 9.1. Khi token và credential nằm trong cùng giao dịch cục bộ
+### 9.1. When token and credential live in the same local transaction
 
-Cần chèn lỗi có kiểm soát ở các điểm như sau:
+Inject controlled failures at points such as:
 
-| Điểm lỗi | Kết quả mong đợi theo mô hình nguyên tử |
+| Failure point | Expected outcome under atomic model |
 |---|---|
-| Sau khi kiểm tra token, trước khi thay credential | Không có thay đổi credential đã commit |
-| Sau khi ghi credential nhưng trước commit | Credential, trạng thái token và trạng thái hồ sơ cùng rollback |
-| Sau khi ghi sự kiện outbox nhưng giao dịch rollback | Không có sự kiện thành công được relay như sự thật đã commit |
-| Sau commit nhưng trước khi trả HTTP response | Retry không tạo thêm tác dụng và có thể tra cứu kết quả bền vững theo hợp đồng |
+| After checking token, before changing credential | No committed credential change |
+| After writing credential, before commit | Credential, token state, and record state all roll back |
+| After writing outbox event, transaction rolls back | No success event relayed as committed fact |
+| After commit, before returning HTTP response | Retry causes no additional effect and can query durable outcome per contract |
 
-Điều kiện cuối rất quan trọng: timeout phía client không chứng minh thay đổi chưa được áp dụng. Test cần mô phỏng việc phản hồi bị mất sau commit và kiểm tra hành vi khi client gửi lại.
+The last condition is vital: a client-side timeout does not prove a change was not applied. Tests must simulate a lost response after commit and verify behavior when the client retries.
 
-Không nên kiểm tra rollback chỉ bằng cách ném exception trước khi giao dịch bắt đầu. Cần lỗi tại một điểm đủ muộn để xác minh đúng tập dữ liệu có cùng ranh giới commit.
+Do not test rollback merely by throwing an exception before the transaction starts. Fail at a sufficiently late point to verify the exact set of data sharing the commit boundary.
 
-### 9.2. Khi Recovery Service và Identity Service có cơ sở dữ liệu riêng
+### 9.2. When Recovery Service and Identity Service have separate databases
 
-Không được mặc định một transaction ở Recovery Service bao trùm việc đổi credential ở dịch vụ khác. Cần kiểm thử các trạng thái trung gian và cơ chế phục hồi của giao thức thực tế.
+Never assume a transaction in Recovery Service spans credential changes in another service. Test intermediate states and recovery mechanisms of the actual protocol.
 
-Ví dụ Identity Service đã đổi mật khẩu nhưng phản hồi bị mất. Recovery Service phải đối soát hoặc thử lại theo định danh thao tác ổn định, thay vì đổi mật khẩu lần nữa không kiểm soát hoặc mở lại token như chưa từng có tác dụng.
+For example, Identity Service changed the password but the response was lost. Recovery Service must reconcile or retry using a stable operation identifier, instead of changing the password again uncontrollably or reopening the token as if no effect occurred.
 
-Các kết quả cần quan sát gồm:
+Outcomes to observe include:
 
-- Credential chỉ được thay đổi theo một quyết định hợp lệ và một thao tác nghiệp vụ được nhận diện.
-- Yêu cầu ở trạng thái hoàn tất hoặc trạng thái trung gian có cơ chế phục hồi rõ, không báo thành công trước điều kiện mà hợp đồng yêu cầu.
-- Token không được phục hồi thành một quyền mới tùy ý sau khi credential đã thay đổi.
-- Session không được cấp vượt mức trong lúc trạng thái giữa các dịch vụ còn chưa nhất quán.
-- Retry và đối soát đi đến kết quả ổn định trong giới hạn vận hành đã định.
+- Credentials are changed only under a valid decision and an identified business operation.
+- Requests in a completed or intermediate state have clear recovery mechanisms and do not report success prior to conditions required by the contract.
+- Tokens cannot be arbitrarily restored as a fresh grant after credentials have changed.
+- Sessions are not over-provisioned while cross-service state remains inconsistent.
+- Retries and reconciliation converge to a stable outcome within defined operational limits.
 
-Không coi việc “khôi phục mật khẩu cũ” là phương án bù mặc định. Với thay đổi thông tin xác thực, thao tác bù có thể không khả thi hoặc làm tăng rủi ro; cần kiểm thử giao thức phục hồi mà hệ thống thực sự thiết kế.
+Do not treat "restoring the old password" as a default compensation plan. For credential changes, compensating operations may be infeasible or increase risk; test the recovery protocol the system actually designed.
 
-## 10. Kiểm thử hàng đợi, outbox và thông báo
+## 10. Testing queues, outbox, and notifications
 
-### 10.1. Bảo đảm ý định gửi đi cùng trạng thái nghiệp vụ
+### 10.1. Ensuring outbound intent matches business state
 
-Một test có thể tạo yêu cầu qua HTTP, đọc hồ sơ đã commit và kiểm tra bản ghi outbox tương ứng. Một test khác làm giao dịch thất bại và xác minh không có sự kiện khởi tạo hoặc hoàn tất sai được phát.
+One test can create a request over HTTP, read the committed record, and verify the corresponding outbox entry. Another test fails the transaction and verifies no spurious initiation or completion event is emitted.
 
-Với relay, cần thử trường hợp tiến trình gửi được sự kiện nhưng chưa đánh dấu thành công. Khi cùng sự kiện xuất hiện lại, consumer không được tạo lại tác dụng nghiệp vụ. Nếu bên ngoài có thể nhận bản sao, hệ thống phải chịu được bản sao đó; một bản ghi inbox không tự bảo đảm mọi nhà cung cấp gửi đúng một lần.
+For relays, test the case where the process sends the event but fails to mark it succeeded. When the same event reappears, the consumer must not re-create business effects. If an external party can receive duplicates, the system must tolerate duplicates; an inbox record alone does not guarantee every provider delivers exactly once.
 
-### 10.2. Điều khiển hành vi nhà cung cấp giả lập
+### 10.2. Controlling mock provider behavior
 
-Nhà cung cấp kiểm thử nên có thể mô phỏng:
+A test provider should be able to simulate:
 
-- Từ chối trước khi nhận nội dung.
-- Nhận và lưu yêu cầu, sau đó đóng kết nối để phía gọi không biết kết quả.
-- Trì hoãn phản hồi hoặc áp dụng giới hạn tốc độ.
-- Gửi callback lặp, đến muộn, sai thứ tự hoặc có chữ ký không hợp lệ.
-- Báo đích không hợp lệ hoặc không còn được phép dùng.
+- Rejecting before accepting payload.
+- Receiving and persisting the request, then closing the connection so the caller does not know the outcome.
+- Delaying responses or applying rate limits.
+- Sending duplicate, late, out-of-order, or invalidly signed callbacks.
+- Reporting that a destination is invalid or no longer permitted.
 
-Từ các tình huống này, kiểm tra retry có giới hạn, khóa chống trùng ổn định và cách ghi kết quả không xác định. Không chỉ assert adapter đã được gọi một lần, vì chính yêu cầu thử lại có thể là hành vi đúng.
+From these scenarios, test bounded retries, stable deduplication keys, and how undetermined outcomes are recorded. Do not merely assert the adapter was called once, because retrying may itself be the right behavior.
 
-### 10.3. Kiểm tra nội dung và đích nhận
+### 10.3. Verifying content and recipients
 
-Thông báo phải đến kênh được chính sách cho phép, không tự chuyển sang email mới do người gửi yêu cầu nhập. Nếu binding liên hệ đổi khi tác vụ đang chờ, kết quả phải theo quy tắc của loại cảnh báo, không chỉ lấy email mới nhất một cách máy móc.
+Notifications must go to policy-approved channels, never switching automatically to a new email entered by the requester. If contact bindings change while a job is pending, the outcome must follow rules for that alert type rather than mechanically picking the latest email.
 
-Kiểm tra token và URL chứa bí mật không bị đưa vào log, trace hoặc sự kiện phân phối rộng. Với liên kết hành động, việc GET bởi bộ quét email không được tự đổi mật khẩu, gỡ MFA hoặc tiêu thụ quyền khôi phục theo cách trái hợp đồng.
+Verify that tokens and URLs containing secrets are not placed into logs, traces, or widely distributed events. For action links, a GET by an email scanner must not automatically change passwords, remove MFA, or consume a recovery grant in violation of the contract.
 
-Không gửi thông báo cũ khẳng định “đã được phép tiếp tục” khi yêu cầu hiện đã hủy. Kiểm thử cả lúc sự kiện còn trong hàng đợi và lúc thư đã rời hệ thống; trường hợp sau cần trang trạng thái và nội dung hướng dẫn chịu được thông báo đã lỗi thời, vì không thể giả định thu hồi được email đã giao.
+Do not send stale notifications claiming "authorized to continue" when the request is already cancelled. Test both while the event is still in the queue and after the message has left the system; the latter requires status pages and instructions resilient to stale notifications, because delivered emails cannot be assumed revocable.
 
-## 11. Kiểm thử quyền session sau khôi phục
+## 11. Testing post-recovery session permissions
 
-Một kiểm thử session cần gọi API được bảo vệ bằng credential phiên thật. Cập nhật cột `revoked = true` chưa chứng minh các node xác thực hoặc access token đang phát hành đã chịu tác động.
+A session test should call a protected API using real session credentials. Updating a `revoked = true` column does not prove active authentication nodes or issued access tokens have been affected.
 
-Các đối tượng cần phân biệt:
+Objects to distinguish:
 
-| Đối tượng | Điều cần kiểm tra |
+| Object | What to verify |
 |---|---|
-| Phiên cũ của tài khoản | Có tiếp tục được truy cập theo chính sách sau thay đổi hay không |
-| Refresh token cũ | Có bị từ chối, xoay vòng hoặc giới hạn theo thiết kế |
-| Access token đã phát hành | Hiệu lực thực tế phù hợp cơ chế thu hồi, introspection, version hoặc TTL được công bố |
-| Phiên giới hạn dùng cho khôi phục | Chỉ truy cập được các bước và tài nguyên cần thiết |
-| Phiên mới sau hoàn tất | Mức xác thực và quyền không bị nâng cao hơn bằng chứng đã đạt |
-| Phiên của tài khoản khác | Không bị thu hồi hoặc thay đổi ngoài ý muốn |
+| Account's old sessions | Whether access continues per policy after the change |
+| Old refresh tokens | Whether rejected, rotated, or restricted per design |
+| Issued access tokens | Effective validity matches advertised revocation, introspection, version, or TTL mechanisms |
+| Restricted session used for recovery | Only accesses required steps and resources |
+| New session after completion | Authentication level and permissions are not elevated beyond achieved evidence |
+| Other accounts' sessions | Not unintentionally revoked or altered |
 
-Nếu thiết kế yêu cầu thu hồi access token ngay, cần kiểm tra cả đường xác thực thực tế và sự lan truyền đến các node liên quan. Nếu hệ thống dùng token tự chứa còn hiệu lực đến hết một TTL có giới hạn, test phải phản ánh đúng cam kết đó; không suy ra thu hồi tức thì từ việc refresh token đã bị vô hiệu hóa.
+If the design requires immediate access token revocation, test both the real authentication path and propagation to relevant nodes. If the system uses self-contained tokens valid until a bounded TTL expires, tests must reflect that commitment accurately; never infer immediate revocation from refresh token invalidation alone.
 
-Một phiên khôi phục mật khẩu có thể được phép đặt mật khẩu mới nhưng vẫn không được đọc dữ liệu nhạy cảm, thêm phương thức thanh toán hoặc đổi email. Test cần thử truy cập các tài nguyên ngoài phạm vi trước và sau từng bước nâng quyền.
+A password recovery session might be allowed to set a new password while still being barred from reading sensitive data, adding payment methods, or changing email. Tests should attempt accessing out-of-scope resources before and after each step-up action.
 
-Nếu browser dùng cookie, bổ sung kiểm tra CSRF cho thao tác thay đổi trạng thái và cách xoay vòng hoặc chấm dứt phiên theo chính sách. Biết token khôi phục không nên vô tình biến một cookie phiên chưa đủ tin cậy thành phiên toàn quyền.
+If the browser uses cookies, add CSRF checks for state-changing operations and test session rotation or termination per policy. Knowing a recovery token must not accidentally turn an insufficiently trusted session cookie into a full-privilege session.
 
-## 12. Kiểm thử chống lạm dụng, quyền truy cập và dữ liệu nhạy cảm
+## 12. Testing anti-abuse, access control, and sensitive data
 
-### 12.1. Chống dò tài khoản
+### 12.1. Account enumeration prevention
 
-So sánh các đường đi có tài khoản, không có tài khoản, không đủ điều kiện và bị giới hạn tần suất theo hợp đồng công khai. Kiểm tra body, mã trạng thái, header và việc lộ ID nội bộ, không chỉ một câu thông báo chung.
+Compare paths for existing accounts, non-existing accounts, ineligible accounts, and rate-limited requests against the public contract. Inspect response bodies, status codes, headers, and internal ID leakage, not just a generic message string.
 
-Không viết test yêu cầu thời gian xử lý hai nhánh bằng nhau tuyệt đối. Độ trễ môi trường gây nhiễu, còn một lần đo nhanh không chứng minh không có kênh suy luận theo thời gian. Có thể dùng phép đo lặp và ngưỡng đã định trong môi trường được kiểm soát để phát hiện sai lệch rõ, kết hợp xem xét kiến trúc; không xem đó là chứng minh tuyệt đối về chống timing attack.
+Do not write tests requiring the processing times of two branches to be strictly equal. Environmental latency adds noise, and one fast run does not prove the absence of timing side channels. You can use repeated measurements and defined thresholds in a controlled environment alongside architecture review; do not treat that as absolute proof against timing attacks.
 
-### 12.2. Giới hạn tốc độ đúng phạm vi
+### 12.2. Properly scoped rate limiting
 
-Kiểm tra giới hạn theo tài khoản hoặc định danh liên quan, nguồn gửi và phạm vi tổ chức theo chính sách. Nhiều IP không nên tự làm mất kiểm soát theo tài khoản; nhiều người chung một IP cũng không nên bị ảnh hưởng ngoài quy tắc đã thiết kế.
+Verify limits by account or relevant identifier, request source, and organization scope per policy. Multiple IPs should not automatically bypass account-level controls; multiple users sharing one IP should not be affected beyond designed rules.
 
-Đảm bảo retry nội bộ không bị tính thành một loạt yêu cầu mới của người dùng, và tạo nhiều idempotency key không giúp né giới hạn nghiệp vụ. Test không cần tạo lưu lượng lớn không kiểm soát; có thể cấu hình ngưỡng thấp riêng cho môi trường thử.
+Ensure internal retries are not counted as a burst of new user requests, and generating many idempotency keys does not bypass business limits. Tests do not need uncontrolled high traffic; configure low test-specific thresholds.
 
-### 12.3. Truy cập chéo tài khoản và tenant
+### 12.3. Cross-account and cross-tenant access
 
-Thử lấy trạng thái, bổ sung bằng chứng, hủy hoặc hoàn tất hồ sơ B bằng phiên hoặc capability của A. Xác minh cả phản hồi và việc không đổi dữ liệu B. Không chỉ kiểm tra `403` nếu service vẫn ghi một thay đổi trước khi trả lỗi.
+Try reading status, adding evidence, cancelling, or completing B's record using A's session or capability. Verify both the response and that B's data did not change. Do not just check for `403` if the service still writes a change before returning the error.
 
-### 12.4. Bí mật không xuất hiện ở đầu ra phụ
+### 12.4. Secrets do not appear in secondary outputs
 
-Dùng dữ liệu tổng hợp có dấu nhận diện riêng để kiểm tra các đầu ra được phép thu thập trong môi trường thử: HTTP response, log, trace, payload outbox và thông báo. Không in token thật vào báo cáo test khi assertion thất bại.
+Use synthetic data with distinctive markers to inspect outputs permitted for collection in the test environment: HTTP responses, logs, traces, outbox payloads, and notifications. Never print real tokens into test reports when assertions fail.
 
-Cần xác định nơi bí mật được phép xuất hiện, chẳng hạn phần nội dung gửi đến nhà cung cấp giả lập cho đúng người nhận. Không viết một assertion cấm token ở mọi nơi nếu chính kênh email được thiết kế để mang liên kết đó. Mục tiêu là ngăn lan sang bề mặt ngoài mục đích và quyền được cấp.
+Identify where secrets are permitted to appear, such as payload content sent to a mock provider for the intended recipient. Do not write an assertion banning tokens everywhere if the email channel itself is designed to carry that link. The goal is to prevent leaking onto unintended surfaces or unauthorized scopes.
 
-## 13. Giữ bộ kiểm thử ổn định và có khả năng chẩn đoán
+## 13. Keeping the integration suite stable and diagnosable
 
-### Dữ liệu nhìn thấy phải là dữ liệu đã commit
+### Visible data must be committed data
 
-Nếu test gửi HTTP đến ứng dụng trên luồng khác, một transaction bao quanh method test không tự bao quanh transaction của request. Dữ liệu fixture chưa commit có thể không thấy từ ứng dụng, còn rollback cuối test có thể không xóa dữ liệu request đã commit.
+If a test sends HTTP requests to an application on another thread, a transaction wrapping the test method does not automatically wrap the request's transaction. Uncommitted fixture data may be invisible to the application, while a test-end rollback may fail to clean up data committed by the request.
 
-Thiết lập fixture và cách dọn dữ liệu phải phù hợp ranh giới thật. Dùng tenant, tài khoản hoặc ID riêng theo test và chỉ dọn đúng tài nguyên do test tạo. Tránh xóa toàn bộ bảng trong môi trường có test khác đang chạy song song.
+Fixture setup and cleanup must match real boundaries. Use test-specific tenants, accounts, or IDs and clean up only resources created by that test. Avoid truncating entire tables in environments where other tests run in parallel.
 
-### Chờ điều kiện có giới hạn
+### Bounded waiting for conditions
 
-Với xử lý bất đồng bộ, chờ một điều kiện quan sát được bằng polling có giới hạn hoặc tín hiệu đồng bộ thích hợp. Không dùng một lần ngủ cố định rồi giả định hàng đợi đã xử lý xong.
+For asynchronous processing, wait for an observable condition using bounded polling or appropriate synchronization signals. Never use a fixed sleep and assume the queue has finished processing.
 
-Điều kiện chờ cần đủ chặt: đúng `requestId`, đúng loại kết quả và đúng phiên bản. Việc thấy “có bất kỳ email nào” không chứng minh email của test này đã được gửi.
+Wait conditions must be tight enough: matching `requestId`, matching result type, and matching version. Seeing "some email exists" does not prove this test's email was sent.
 
-Một số khẳng định phủ định cũng cần chờ đến điểm kết thúc phù hợp. Không thể chứng minh “sẽ không gửi thêm” chỉ bằng cách đếm ngay sau khi gửi lệnh trong khi hàng đợi còn đang xử lý. Có thể kiểm tra tác vụ đã về trạng thái cuối, hàng công việc liên quan đã được xử lý hoặc hết cửa sổ được hợp đồng cho phép, rồi đánh giá tác dụng.
+Some negative assertions also need to wait until an appropriate endpoint. You cannot prove "no more will be sent" merely by counting immediately after issuing a command while the queue is still processing. Verify the job reached a terminal state, relevant work items were processed, or the contract-allowed window elapsed, then evaluate effects.
 
-### Timeout và dấu vết lỗi có ý nghĩa
+### Timeouts and meaningful failure traces
 
-Khi test timeout, báo lại định danh không nhạy cảm, trạng thái hồ sơ, trạng thái outbox và bước đang chờ. Tránh dump toàn bộ cơ sở dữ liệu hoặc nội dung email chứa bí mật.
+When a test times out, report non-sensitive identifiers, record state, outbox state, and the pending step. Avoid dumping the entire database or email contents containing secrets.
 
-Không tự động chạy lại mọi test thất bại để che flakiness. Cần phân biệt lỗi do giả định đồng bộ sai, dữ liệu dùng chung, cleanup chưa xong, khác biệt clock và lỗi thật của sản phẩm. Các test đồng thời và sự cố phải có cách giải phóng latch, dừng worker và kết thúc transaction ngay cả khi assertion thất bại.
+Do not automatically rerun every failing test to mask flakiness. Distinguish failures caused by wrong synchronization assumptions, shared data, incomplete cleanup, clock differences, and genuine product bugs. Concurrency and fault tests must release latches, stop workers, and finish transactions even when assertions fail.
 
-## 14. Chọn bộ kiểm thử và tiêu chí hoàn thành
+## 14. Selecting test suites and completion criteria
 
-Có thể tổ chức các nhóm theo chi phí và rủi ro:
+Suites can be organized by cost and risk:
 
-- Nhóm HTTP–DB chạy thường xuyên để kiểm tra quyền truy cập, token, giao dịch và trạng thái.
-- Nhóm đồng thời và fault injection kiểm tra các bất biến khó quan sát trong luồng thông thường.
-- Nhóm qua broker, nhà cung cấp giả lập và session kiểm tra phối hợp giữa các ranh giới.
-- Một số hành trình rộng xác nhận các thành phần được cấu hình để làm việc cùng nhau.
+- An HTTP–DB suite running frequently to verify access control, tokens, transactions, and state.
+- A concurrency and fault-injection suite verifying invariants hard to observe in normal flows.
+- A broker, mock-provider, and session suite verifying cross-boundary coordination.
+- A few broad journeys confirming components are configured to work together.
 
-Với mỗi thay đổi, chọn nhóm bị ảnh hưởng dựa trên ranh giới thực tế. Sửa thuật toán tiêu thụ token cần kiểm tra giao dịch và đồng thời; sửa adapter email cần kiểm tra lỗi giao thức, retry và bảo vệ dữ liệu; sửa chính sách session cần kiểm tra truy cập bằng phiên thật.
+For each change, select affected groups based on actual boundaries. Modifying token consumption requires testing transactions and concurrency; modifying email adapters requires testing protocol errors, retries, and data protection; modifying session policies requires testing access with real sessions.
 
-Một luồng khôi phục đạt yêu cầu tích hợp khi các trường hợp hợp lệ đi đến kết quả đã định, các trường hợp không hợp lệ không tạo quyền hoặc thay đổi ngoài phạm vi, và lỗi giữa các thành phần không phá vỡ bất biến bảo mật. Báo cáo test cần nêu được ranh giới nào đã dùng thành phần thật và ranh giới nào vẫn là giả lập, để kết quả được hiểu đúng mức độ kiểm chứng.
+A recovery flow passes integration criteria when valid cases reach defined outcomes, invalid cases create no out-of-scope grants or changes, and inter-component failures do not break security invariants. Test reports should state which boundaries used real components and which remained simulated, so results are interpreted with accurate verification confidence.

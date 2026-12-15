@@ -1,138 +1,138 @@
 # Admission approval
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương Kubernetes PAM của module Privileged Access Management (PAM), **admission approval** là cách gắn việc phê duyệt một thay đổi nhạy cảm với quyết định chấp nhận hoặc từ chối yêu cầu tại Kubernetes API.
+In the Kubernetes PAM chapter of the Privileged Access Management (PAM) module, **admission approval** is the practice of tying approval of a sensitive change to the allow/deny decision for requests at the Kubernetes API.
 
-Bài toán không dừng ở việc một người có quyền gọi API. Tổ chức còn cần biết thay đổi cụ thể đã được ai duyệt, áp dụng cho đối tượng nào, có còn hiệu lực không và có đúng nội dung được phép hay không.
+The problem does not stop at whether someone has permission to call the API. An organization also needs to know who approved the specific change, which object it applies to, whether it is still valid, and whether it matches permitted contents.
 
-Ví dụ, một kỹ sư có thể được quyền cập nhật Deployment trong một namespace. Điều đó không nên đồng nghĩa mọi thay đổi image, danh tính workload hoặc cấu hình nhạy cảm đều được phép mà không có kiểm soát bổ sung.
+For example, an engineer may have permission to update a Deployment in a namespace. That should not mean arbitrary changes to images, workload identities, or sensitive configurations are allowed without additional control.
 
-Bài học phân biệt cơ chế Kubernetes với mô hình approval do tổ chức xây dựng. Các bản ghi approval, tên controller và mã giả là thiết kế minh họa, không phải tính năng mặc định hoặc cấu hình hoàn chỉnh để triển khai vào production.
+This lesson distinguishes Kubernetes mechanisms from organization-built approval models. Approval records, controller names, and pseudocode are illustrative designs, not built-in features or production-ready complete configurations.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt authentication, authorization, admission và phê duyệt của con người.
-- Thiết kế approval gắn với đúng principal, cluster, đối tượng và thay đổi.
-- Chọn cách kiểm tra phù hợp bằng policy hoặc validating webhook.
-- Xử lý mutation, controller, retry, dry-run và thời hạn.
-- Tránh việc annotation tự khai trở thành bằng chứng phê duyệt.
-- Lưu bằng chứng từ quyết định approval tới kết quả thực tế.
+- Distinguish authentication, authorization, admission, and human approval.
+- Design approvals bound to the right principal, cluster, object, and change.
+- Choose appropriate checking methods using policies or validating webhooks.
+- Handle mutation, controllers, retries, dry-run, and expiration.
+- Avoid self-declared annotations becoming proof of approval.
+- Retain evidence from approval decision through actual outcome.
 
-## 1. Admission nằm ở đâu trong đường xử lý?
+## 1. Where does admission sit in the processing path?
 
-Admission diễn ra sau authentication và authorization, trước khi thay đổi được lưu. Nó áp dụng cho các thao tác thay đổi phù hợp và một số kết nối; các yêu cầu đọc như get, list, watch không đi qua lớp này. Vì vậy, không thể dùng admission để thay thế kiểm soát quyền đọc Secret. [Kubernetes: Admission Control](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/)
+Admission runs after authentication and authorization, before changes are persisted. It applies to applicable mutating/writing operations and certain connections; read requests such as `get`, `list`, and `watch` do not pass through this layer. Therefore, admission cannot replace read-permission controls on Secrets. [Kubernetes: Admission Control](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/)
 
-Có thể hình dung luồng kiểm soát:
+The control flow can be pictured as:
 
 ```text
-Người hoặc workload gửi yêu cầu
+User or workload sends request
              |
              v
-Authentication: chủ thể là ai?
+Authentication: who is the subject?
              |
              v
-Authorization: được gọi thao tác này không?
+Authorization: allowed to call this operation?
              |
              v
-Admission: nội dung và ngữ cảnh có được chấp nhận không?
+Admission: are contents and context acceptable?
              |
              v
-Lưu thay đổi nếu các bước liên quan đều thành công
+Persist change if all relevant steps succeed
              |
              v
-Controller và workload phản ứng với trạng thái mới
+Controllers and workloads react to new state
 ```
 
-Một approval hợp lệ không biến một yêu cầu không có quyền thành yêu cầu có quyền. Ngược lại, có quyền cập nhật một đối tượng không đủ chứng minh thay đổi đã được phê duyệt theo quy trình của tổ chức.
+A valid approval does not turn an unauthorized request into an authorized one. Conversely, having permission to update an object is not enough to prove the change was approved under organizational workflows.
 
-PAM có thể tham gia ở hai vị trí khác nhau:
+PAM can participate in two distinct places:
 
-- Cấp khả năng gọi API trong một cửa sổ JIT.
-- Cung cấp bằng chứng approval để admission kiểm tra thay đổi cụ thể.
+- Granting API-calling capability inside a JIT window.
+- Providing approval evidence for admission to verify a specific change.
 
-Hai việc bổ trợ nhau. Không nên mặc nhiên cấp cluster-admin chỉ vì đã có một webhook kiểm tra approval.
+The two complement each other. Do not grant `cluster-admin` by default simply because an approval-checking webhook exists.
 
-### “Approval” không phải chờ một người ngay trong lời gọi admission
+### "Approval" does not mean waiting for a human inside the admission call
 
-Thiết kế nên tách bước phê duyệt khỏi lời gọi API đang được kiểm tra. Khi approval chưa sẵn sàng, yêu cầu bị từ chối với thông tin hướng dẫn phù hợp; người dùng hoặc pipeline gửi lại sau khi approval hợp lệ.
+The design should decouple the approval step from the API call being checked. When approval is not ready, the request is denied with suitable guidance; the user or pipeline retries once valid approval exists.
 
-Không giữ một lời gọi webhook trong nhiều phút để chờ người quản lý bấm duyệt. Điều đó tạo một phụ thuộc đồng bộ khó vận hành và không phù hợp với vai trò kiểm tra nhanh của admission.
+Do not block a webhook call for minutes waiting for a manager to click approve. That creates a synchronous dependency that is hard to operate and unsuited to admission's fast-check role.
 
-## 2. Mối đe dọa mà admission approval cần xử lý
+## 2. Threats admission approval must address
 
-Giả sử một pipeline được phép cập nhật ứng dụng production. Người duyệt đã cho phép đổi image từ phiên bản A sang phiên bản B. Sau phê duyệt, một người sửa manifest để:
+Suppose a pipeline is allowed to update a production application. An approver authorized changing the image from version A to version B. After approval, someone edits the manifest to:
 
-- Dùng image khác.
-- Chọn một ServiceAccount mạnh hơn.
-- Thêm volume chứa dữ liệu nhạy cảm.
-- Tăng quyền của container.
-- Đổi namespace hoặc đối tượng đích.
-- Thêm một thay đổi RBAC không nằm trong kế hoạch.
+- Use a different image.
+- Select a stronger ServiceAccount.
+- Add a volume holding sensitive data.
+- Escalate container privileges.
+- Switch the target namespace or object.
+- Add an unplanned RBAC change.
 
-Nếu hệ thống chỉ kiểm tra một annotation approved=true, mọi thay đổi trên có thể đi qua.
+If the system only checks an `approved=true` annotation, all of the above changes could pass through.
 
-Do đó, điều cần được duyệt không phải một nhãn “đã duyệt”, mà là **một ý định thay đổi được xác định rõ** cùng các ràng buộc thực thi.
+Thus, what must be approved is not an "approved" label, but **a well-defined change intent** together with enforceable constraints.
 
-| Nguy cơ | Câu hỏi kiểm soát |
+| Risk | Control question |
 |---|---|
-| Tự ghi annotation approved | Ai có thẩm quyền phát hành bằng chứng approval? |
-| Dùng approval cho đối tượng khác | Approval có ràng buộc cluster, namespace, loại và tên đối tượng không? |
-| Sửa manifest sau phê duyệt | Có kiểm tra nội dung hoặc phép biến đổi đã được duyệt không? |
-| Dùng lại ở cluster khác | Bằng chứng có giới hạn audience hoặc cluster không? |
-| Pipeline bị chiếm quyền | Principal thực thi còn bị giới hạn ngoài logic ứng dụng không? |
-| Gửi lại đồng thời | Có phân biệt một kế hoạch với nhiều lần admission và kết quả commit không? |
-| Bỏ qua policy bằng nhãn | Ai có quyền sửa nhãn chọn phạm vi hoặc ngoại lệ? |
-| Tắt webhook | Ai có thể sửa cấu hình admission và thành phần thực thi? |
+| Self-adding an approved annotation | Who holds authority to issue approval evidence? |
+| Reusing approval for another object | Does approval bind cluster, namespace, object kind, and name? |
+| Editing manifest after approval | Are approved contents or state transitions verified? |
+| Reusing in another cluster | Does evidence restrict audience or cluster? |
+| Compromised pipeline | Is the executing principal still constrained outside application logic? |
+| Concurrent resubmissions | Are one plan, multiple admission attempts, and commit outcomes distinguished? |
+| Bypassing policy via labels | Who can modify scope-selection or exemption labels? |
+| Disabling webhooks | Who can modify admission configurations and enforcement components? |
 
-Mục tiêu không phải thêm bước bấm nút cho mọi thao tác. Mục tiêu là một thay đổi nhạy cảm không thể vượt quá thẩm quyền đã được xác định.
+The goal is not adding a click step for every operation. The goal is ensuring sensitive changes cannot exceed defined authority.
 
-## 3. Mô hình phê duyệt ngoài đường admission
+## 3. Out-of-band approval model for admission
 
-Một kiến trúc có thể gồm bốn thành phần:
+An architecture can comprise four components:
 
 ```text
-Người yêu cầu hoặc pipeline
+Requester or pipeline
     |
-    | gửi kế hoạch thay đổi
+    | submits change plan
     v
-Hệ thống PAM / approval
+PAM / approval system
     |
-    | phê duyệt kế hoạch bất biến
+    | approves immutable plan
     v
-Kho bằng chứng hoặc bộ phát hành approval
+Evidence store or approval issuer
     |
-    | trạng thái đáng tin / bằng chứng được xác minh
+    | trusted state / verifiable evidence
     v
 Admission validator
     |
-    | cho phép hoặc từ chối yêu cầu Kubernetes
+    | allows or denies Kubernetes request
     v
-Kết quả API và vòng đối soát sau khi lưu
+API outcome and post-save reconciliation loop
 ```
 
-Đây là mô hình thiết kế. Tổ chức có thể lưu approval ngoài cluster hoặc dùng một tài nguyên riêng với cơ chế bảo vệ thích hợp. Việc tạo CRD không tự tạo tính đáng tin cho nội dung của nó.
+This is a design model. Organizations may store approvals outside the cluster or use a dedicated resource with proper protection. Creating a CRD does not by itself make its contents trustworthy.
 
-### Trách nhiệm của từng thành phần
+### Component responsibilities
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Người yêu cầu | Nêu mục đích và phạm vi thay đổi |
-| Người hoặc cơ chế phê duyệt | Kiểm tra thẩm quyền với đúng môi trường và nội dung |
-| Bộ phát hành approval | Tạo bằng chứng gắn với kế hoạch được duyệt |
-| Validator | Xác minh yêu cầu hiện tại nằm trong kế hoạch còn hợp lệ |
-| Controller hoặc hệ thống thực thi | Thực hiện thay đổi theo danh tính được phép |
-| Bộ đối soát | Nối quyết định admission với kết quả thực tế |
-| Hệ thống bằng chứng | Bảo vệ lịch sử yêu cầu, phê duyệt và thực thi |
+| Requester | States purpose and change scope |
+| Approver or approval mechanism | Verifies authority for the exact environment and contents |
+| Approval issuer | Generates evidence bound to the approved plan |
+| Validator | Verifies the current request falls within a still-valid plan |
+| Controller or execution system | Applies the change under an allowed identity |
+| Reconciler | Links admission decisions to actual outcomes |
+| Evidence system | Protects request, approval, and execution history |
 
-Cần kiểm soát riêng quyền yêu cầu, quyền phê duyệt và quyền sửa thành phần kiểm tra. Nếu người yêu cầu tự sửa bản ghi thành APPROVED hoặc đổi public key xác minh, quy trình có thể bị vô hiệu hóa.
+Separate permissions for requesting, approving, and modifying checking components. If the requester can change a record to `APPROVED` or swap verification public keys, the workflow can be defeated.
 
-## 4. Approval phải ràng buộc những gì?
+## 4. What must an approval bind?
 
-Một bản ghi khái niệm:
+A conceptual record:
 
 ```yaml
-# Mô hình giảng dạy; không phải API approval tích hợp sẵn của Kubernetes.
+# Teaching model; not a built-in Kubernetes approval API.
 approvalId: change-842
 revision: 3
 requester:
@@ -160,72 +160,72 @@ decision:
     - independent-approver
 ```
 
-Từng trường phải có nguồn đáng tin và cách kiểm tra thực tế. Không coi ví dụ YAML là bảo đảm rằng Kubernetes tự kiểm tra các giá trị này.
+Each field must have a trusted source and real verification method. Do not treat the YAML example as a guarantee that Kubernetes checks these values automatically.
 
-### Ràng buộc cluster và namespace
+### Binding cluster and namespace
 
-Tên Deployment có thể giống nhau ở nhiều namespace và cluster. Approval cho payment-api trong cluster thử nghiệm không được tái sử dụng cho payment-api ở production.
+Deployment names can match across multiple namespaces and clusters. Approval for `payment-api` in a test cluster must not be reused for `payment-api` in production.
 
-Cluster reference phải đến từ cấu hình triển khai đã bảo vệ, không phải annotation tùy ý của client. Nếu tên namespace có thể bị tái sử dụng sau khi xóa, mô hình cần cân nhắc định danh phiên bản namespace hoặc cơ chế tránh áp dụng approval cũ cho một namespace mới cùng tên.
+The cluster reference must come from protected deployment configuration, not arbitrary client annotations. If a namespace name can be reused after deletion, the model should consider namespace version identifiers or mechanisms preventing old approvals from applying to a new namespace with the same name.
 
-### Ràng buộc principal
+### Binding principals
 
-Phải phân biệt người yêu cầu với danh tính gọi Kubernetes API. Trong GitOps, người yêu cầu là kỹ sư, còn executor có thể là ServiceAccount của controller.
+Distinguish the requester from the identity calling the Kubernetes API. In GitOps, the requester is an engineer, while the executor may be a controller's ServiceAccount.
 
-Không so sánh người dùng cuối với executor một cách máy móc rồi miễn trừ mọi controller. Cần một đường liên kết được xác minh giữa thay đổi đã được duyệt và controller thực thi.
+Do not mechanically compare the end user to the executor and then exempt all controllers. Require a verified link between the approved change and the executing controller.
 
-### Ràng buộc thao tác
+### Binding operations
 
-Một approval cho UPDATE Deployment không mặc nhiên cho phép CREATE RoleBinding, sửa một subresource hoặc DELETE đối tượng.
+An approval for `UPDATE` Deployment does not implicitly allow `CREATE` RoleBinding, editing a subresource, or `DELETE` on the object.
 
-Với thao tác cập nhật, hệ thống cần đánh giá cả trạng thái cũ và trạng thái đề nghị. “Đối tượng cuối cùng trông hợp lệ” chưa chắc đủ nếu thay đổi thực tế bao gồm việc mở quyền ngoài kế hoạch.
+For updates, the system must evaluate both old state and proposed state. "Final object looks valid" may be insufficient if the actual change opens unplanned permissions.
 
-### Ràng buộc thời gian và trạng thái
+### Binding time and status
 
-Kiểm tra thời hạn tại lúc đánh giá yêu cầu, dùng nguồn thời gian được kiểm soát. Không chỉ kiểm tra khi tạo ticket hoặc lúc người dùng mở giao diện.
+Check expiration at request evaluation time using a controlled clock. Do not check only at ticket creation or UI opening.
 
-Nếu approval bị thu hồi trước deadline, validator cần có cơ chế nhận biết phù hợp. Một bản sao cache hoặc bằng chứng tự chứa vẫn có các giới hạn cập nhật cần được thiết kế rõ.
+If an approval is revoked before its deadline, the validator needs a suitable detection mechanism. Cached copies or self-contained tokens still have update latency limits that must be explicitly designed.
 
-## 5. Phê duyệt nội dung nào: toàn bộ manifest hay ý định bảo mật?
+## 5. Approving what content: full manifest or security intent?
 
-Băm toàn bộ manifest nghe đơn giản nhưng dễ gặp khác biệt do trường do máy chủ quản lý, defaulting, mutation hoặc metadata không liên quan.
+Hashing the entire manifest sounds simple, yet easily diverges due to server-managed fields, defaulting, mutation, or unrelated metadata.
 
-Ngược lại, chỉ băm tên image có thể bỏ sót thay đổi ServiceAccount, command, volume và cấu hình quyền.
+Conversely, hashing only the image name can miss changes to ServiceAccount, command, volumes, and permission settings.
 
-Một cách thiết kế là định nghĩa **phần nội dung được kiểm soát** cho từng loại nhiệm vụ. Ví dụ, kế hoạch “đổi image” có thể yêu cầu:
+One design approach defines **controlled content fields** per task type. For instance, an "image change" plan might require:
 
-- Đúng đối tượng và baseline đã xác định.
-- Chỉ những đường trường được cho phép thay đổi.
-- Image mới khớp định danh artifact bất biến được duyệt.
-- Các trường nhạy cảm khác giữ nguyên hoặc theo quy tắc đã duyệt.
-- Metadata dùng cho approval không được tự thay đổi thẩm quyền.
+- Exact target object and identified baseline.
+- Only permitted field paths changed.
+- New image matching an approved immutable artifact identifier.
+- Other sensitive fields unchanged or matching approved rules.
+- Metadata used for approval unable to alter authority by itself.
 
-### Chuẩn hóa phải là một đặc tả, không phải mẹo xử lý chuỗi
+### Canonicalization must be a specification, not string tricks
 
-Nếu dùng digest, cần quy định:
+If using digests, specify:
 
-1. Những trường được đưa vào nội dung tính digest.
-2. Cách biểu diễn dữ liệu và thứ tự các phần tử có ý nghĩa.
-3. Trường nào được loại bỏ và tại sao.
-4. Cách xử lý giá trị thiếu, giá trị mặc định và phiên bản API.
-5. Cách xử lý các thay đổi do mutating component được phép tạo.
-6. Khi nào thay đổi buộc phải xin approval mới.
+1. Which fields enter the digest computation.
+2. Data representation and meaningful element ordering.
+3. Which fields are excluded and why.
+4. Handling of missing values, defaults, and API versions.
+5. Handling of changes legitimately added by mutating components.
+6. When a change forces requesting a new approval.
 
-Không nối vài giá trị bằng dấu phân cách rồi coi đó là chuẩn hóa an toàn. Các biểu diễn khác nhau có thể bị hiểu sai hoặc bỏ sót ý nghĩa bảo mật.
+Do not join a few values with a delimiter and treat that as safe canonicalization. Different representations can be misinterpreted or miss security significance.
 
-Đây là quyết định thiết kế cần được kiểm thử bằng các trường hợp thay đổi có chủ đích, không chỉ bằng một manifest “đúng”.
+This is a design decision that must be tested with intentional modification cases, not just one "valid" manifest.
 
-### Mutation không được làm approval mở rộng ngầm
+### Mutation must not implicitly expand approval
 
-Nếu một thành phần thêm sidecar, thay image hoặc đổi thuộc tính nhạy cảm, validator cuối cùng cần biết kết quả có còn nằm trong ý định được duyệt không.
+If a component adds a sidecar, swaps an image, or alters sensitive attributes, the final validator needs to verify the result still lies within approved intent.
 
-Có thể phê duyệt trước một tập mutation xác định theo policy profile. Tuy nhiên, profile phải đủ cụ thể và được quản lý phiên bản. Câu “mọi thay đổi do hệ thống thêm đều được tin” sẽ mở một phạm vi quá rộng.
+A defined set of mutations can be pre-approved by policy profile. However, the profile must be specific and versioned. Saying "all system-added changes are trusted" opens overly broad scope.
 
-Không dựa vào giả định một webhook cụ thể luôn chạy ở vị trí mong muốn để làm điểm kiểm tra cuối cùng. Thiết kế nên đối chiếu trạng thái mà validator nhận được với toàn bộ quy tắc cần giữ.
+Do not rely on assuming a specific webhook always runs at a desired position to serve as the final check. The design should cross-check the state received by the validator against all invariants that must hold.
 
-## 6. Annotation là tham chiếu, không phải bằng chứng tự thân
+## 6. Annotations are references, not self-proving evidence
 
-Một đối tượng có thể mang:
+An object may carry:
 
 ```yaml
 metadata:
@@ -234,61 +234,61 @@ metadata:
     pam.example.org/approval-revision: "3"
 ```
 
-Ví dụ này chỉ mang định danh để tìm approval. Nếu người gọi có quyền sửa đối tượng, họ có thể sửa annotation. Validator phải xác minh bản ghi hoặc bằng chứng thực tế rồi đối chiếu phạm vi.
+This example only carries identifiers to look up an approval. If callers have permission to edit the object, they can edit annotations. The validator must verify the real record or evidence and cross-check scope.
 
-Không dùng các dạng sau làm căn cứ duy nhất:
+Do not rely solely on forms such as:
 
 ```text
 approved=true
 approver=security-team
-expiresAt=thời điểm do client chọn
+expiresAt=client-chosen timestamp
 ```
 
-### Nếu sử dụng bằng chứng có chữ ký
+### When using signed evidence
 
-Một lựa chọn thiết kế là bộ phát hành tạo một bằng chứng có chữ ký chứa phạm vi và thời hạn. Validator cần xác minh nguồn phát hành, khóa tin cậy, audience, principal, nội dung được duyệt và các điều kiện liên quan.
+One design option is having the issuer create signed evidence containing scope and duration. The validator must verify issuer, trust keys, audience, principal, approved contents, and relevant conditions.
 
-Chữ ký hợp lệ chỉ cho biết bằng chứng đến từ bên nắm khóa tương ứng và nội dung không bị sửa theo cơ chế đó. Nó không tự chứng minh approval chưa bị thu hồi hoặc principal hiện tại còn đủ điều kiện.
+A valid signature only indicates the evidence came from a holder of the corresponding key and was not altered under that mechanism. It does not by itself prove the approval was not revoked or the current principal remains eligible.
 
-Cần quy định rotation khóa xác minh, hành vi khi khóa bị lộ và giới hạn độ cũ của trạng thái. Không nhận một public key do chính đối tượng cần xét duyệt cung cấp làm gốc tin cậy.
+Define verification-key rotation, behavior upon key compromise, and state staleness limits. Never accept a public key supplied by the very object under review as a trust root.
 
-Bằng chứng cũng không nên trở thành một bearer token rộng. Sao chép annotation sang đối tượng khác hoặc gửi bằng principal khác phải bị từ chối nếu không nằm trong phạm vi.
+Evidence should also not act as a broad bearer token. Copying annotations to another object or submitting under another principal must be denied if outside scope.
 
-## 7. Chọn policy hay webhook
+## 7. Choosing policy or webhook
 
-Kubernetes có ValidatingAdmissionPolicy để khai báo kiểm tra bằng CEL trong control plane; policy cần binding để có hiệu lực. Đây là lựa chọn cho quy tắc diễn đạt được bằng dữ liệu và cơ chế tham số được hỗ trợ. [Kubernetes: Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)
+Kubernetes provides `ValidatingAdmissionPolicy` to declare CEL checks in the control plane; policies need bindings to take effect. This is an option for rules expressible with supported data and parameter mechanisms. [Kubernetes: Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)
 
-Một cách phân chia thiết kế:
+A design split:
 
-| Nhu cầu | Hướng xem xét |
+| Need | Direction to consider |
 |---|---|
-| Kiểm tra cấu trúc và giới hạn trên đối tượng | Policy khai báo hoặc cơ chế kiểm tra sẵn có |
-| Bảo vệ những trường luôn bị cấm | Guardrail độc lập với approval |
-| Đối chiếu một bản ghi approval riêng | Cơ chế tham số phù hợp hoặc validator được thiết kế để đọc trạng thái đáng tin |
-| Xác minh một bằng chứng phức tạp | Webhook hoặc thành phần chuyên trách phù hợp |
-| Chờ con người quyết định | Hệ thống approval ngoài lời gọi admission |
-| Kết thúc workload sau thời hạn | Controller vòng đời hoặc cơ chế thực thi riêng |
+| Structural checks and limits on objects | Declarative policy or built-in validation mechanisms |
+| Protecting always-forbidden fields | Guardrails independent of approval |
+| Cross-checking a separate approval record | Suitable parameter mechanism or validator designed to read trusted state |
+| Verifying complex evidence | Webhook or dedicated suitable component |
+| Waiting for human decision | Approval system outside admission calls |
+| Terminating workloads after expiration | Lifecycle controller or separate enforcement mechanism |
 
-Không giả định một biểu thức CEL có thể tự truy vấn bất kỳ API ticket hay kho approval nào. Cần kiểm tra đúng dữ liệu và thư viện được cung cấp bởi môi trường triển khai.
+Do not assume a CEL expression can arbitrarily query any ticket API or approval store. Verify exact data and libraries supplied by the deployment environment.
 
-### Webhook là thành phần đặc quyền
+### Webhooks are privileged components
 
-Trong AdmissionReview, phản hồi phải gắn đúng request UID và quyết định allowed. Dry-run cần được xử lý phù hợp với khai báo sideEffects. failurePolicy điều khiển lỗi gọi webhook; một phản hồi từ chối hợp lệ vẫn từ chối yêu cầu. [Kubernetes: Dynamic Admission Control](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/)
+In an AdmissionReview, responses must bind the matching request UID and the `allowed` decision. Dry-run must be handled consistently with declared `sideEffects`. `failurePolicy` governs webhook invocation errors; a valid deny response still rejects the request. [Kubernetes: Dynamic Admission Control](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/)
 
-Các chi tiết trên dẫn tới những yêu cầu thiết kế:
+These details drive design requirements:
 
-- Endpoint phải được bảo vệ để chỉ nhận ngữ cảnh từ đường gọi đáng tin.
-- Không tin userInfo trong một JSON do bất kỳ client bên ngoài nào tự gửi.
-- Kết nối tới endpoint, cấu hình tin cậy và quyền sửa webhook cần được quản lý.
-- Validator chỉ có quyền đọc tối thiểu với dữ liệu cần kiểm tra.
-- Validator không cần credential quản trị toàn cluster chỉ để xem một approval.
-- Thông báo lỗi không được làm lộ secret hoặc chi tiết vượt quyền của người gọi.
+- Endpoints must be protected to accept context only from trusted calling paths.
+- Never trust `userInfo` inside JSON sent by an arbitrary external client.
+- Connections to endpoints, trust configurations, and permissions to edit webhooks must be governed.
+- Validators hold minimal read permissions for required verification data.
+- Validators do not need cluster-wide admin credentials just to inspect an approval.
+- Error messages must not leak secrets or details exceeding the caller's permissions.
 
-Phần cấu hình TLS, xác thực kết nối và phạm vi rule phải được triển khai theo phiên bản, nền tảng và mô hình vận hành thực tế.
+TLS configuration, connection authentication, and rule scope must be implemented according to actual versions, platforms, and operating models.
 
-## 8. Luồng kiểm tra minh họa
+## 8. Illustrative validation flow
 
-Mã giả dưới đây mô tả một validator kiểm tra yêu cầu cập nhật. Các hàm là khái niệm thiết kế, không phải thư viện Kubernetes có sẵn:
+The pseudocode below illustrates a validator checking an update request. Functions are design concepts, not built-in Kubernetes libraries:
 
 ```text
 function evaluateAdmission(trustedConnection, review):
@@ -335,162 +335,162 @@ function evaluateAdmission(trustedConnection, review):
     return allowWithEvidenceReference(request.uid, approval.reference)
 ```
 
-Một triển khai thực tế cần có nhánh riêng cho CREATE, UPDATE, DELETE hoặc CONNECT nếu chúng thuộc phạm vi được bảo vệ. Không cố đọc cùng một cấu trúc object cho mọi thao tác.
+An actual implementation needs separate branches for `CREATE`, `UPDATE`, `DELETE`, or `CONNECT` if within protected scope. Do not attempt to read identical object structures for every operation.
 
-Hàm inProtectedScope là một phần của kiểm soát. Nếu người dùng có thể sửa một label để thoát khỏi phạm vi, các phép kiểm tra sau đó không còn có tác dụng.
+`inProtectedScope` is part of the control. If a user can modify a label to leave scope, subsequent checks no longer apply.
 
-### Không cấp thêm quyền trong validator
+### Do not grant additional permissions inside the validator
 
-Validator không nên tạo RoleBinding hoặc mở quyền khi nó nhìn thấy một yêu cầu chưa đủ quyền. Việc cấp quyền phải là luồng riêng với ownership và bằng chứng rõ ràng.
+The validator should not create RoleBindings or open permissions when seeing an under-privileged request. Granting permissions must be a separate flow with clear ownership and evidence.
 
-Tương tự, đừng tự đổi một yêu cầu chưa được duyệt thành được duyệt để “giúp pipeline chạy”. Khi không có căn cứ hợp lệ, trả về quyết định phù hợp và để hệ thống approval xử lý bên ngoài.
+Similarly, do not turn an unapproved request into approved just to "help the pipeline pass." When valid grounds are absent, return the appropriate decision and let the approval system handle it externally.
 
-### Không đồng nhất quyết định allow với kết quả đã lưu
+### Do not equate an allow decision with a persisted outcome
 
-Một validator có thể cho phép nhưng yêu cầu vẫn thất bại ở bước khác. Vì vậy, bản ghi “validator đã cho phép” chỉ là một phần bằng chứng.
+A validator may allow, yet the request can still fail at another step. Thus, a record saying "validator allowed" is only part of the evidence.
 
-Cần đối soát kết quả API và trạng thái đối tượng sau đó. Với thao tác thay đổi, lưu định danh phiên bản hoặc đối tượng thực tế khi có, không chỉ lưu bản manifest mà client định gửi.
+Reconcile API outcomes and subsequent object state. For changes, record the actual object identifier or revision when available, rather than storing only the manifest the client intended to send.
 
-## 9. Retry, dry-run và approval dùng một lần
+## 9. Retries, dry-run, and single-use approvals
 
-Tài liệu Kubernetes khuyến nghị tránh side effect và vòng phụ thuộc trong webhook, đồng thời giữ đường xử lý nhanh và khả dụng. Các thay đổi ngoài đối tượng đang xét cần được cân nhắc đặc biệt. [Kubernetes: Admission Webhook Good Practices](https://kubernetes.io/docs/concepts/cluster-administration/admission-webhooks-good-practices/)
+Kubernetes documentation recommends avoiding side effects and dependency loops in webhooks, while keeping the path fast and available. Changes outside the object under evaluation require special consideration. [Kubernetes: Admission Webhook Good Practices](https://kubernetes.io/docs/concepts/cluster-administration/admission-webhooks-good-practices/)
 
-Một hệ quả trong thiết kế approval là không nên cập nhật “đã tiêu thụ” một cách ngây thơ ngay mỗi khi webhook được gọi.
+One consequence for approval design is avoiding naively marking an approval "consumed" every time the webhook is invoked.
 
-### Vì sao đánh dấu used ngay trong admission dễ sai?
+### Why marking used immediately inside admission easily fails
 
-Xét trình tự:
+Consider the sequence:
 
 ```text
-1. Validator A thấy approval hợp lệ.
-2. Validator A đánh dấu approval đã dùng.
-3. Một kiểm tra khác từ chối yêu cầu.
-4. Đối tượng không được lưu.
-5. Client gửi lại và bị từ chối vì approval đã dùng.
+1. Validator A sees a valid approval.
+2. Validator A marks the approval as used.
+3. Another check rejects the request.
+4. The object is not persisted.
+5. Client retries and is denied because the approval is already used.
 ```
 
-Trường hợp ngược lại cũng có vấn đề: hai yêu cầu đồng thời cùng đọc một approval chưa dùng và đều nhận allow.
+The opposite case is also problematic: two concurrent requests both read an unused approval and both receive `allow`.
 
-Admission request UID dùng để liên kết một lần gọi, không nên bị coi là định danh lâu dài của kế hoạch nghiệp vụ. Một lần gửi lại có thể tạo lần đánh giá mới.
+Admission request UIDs correlate a single invocation and should not be treated as long-lived identifiers of a business plan. A retry can trigger a new evaluation.
 
-### Chọn rõ ngữ nghĩa sử dụng approval
+### Explicitly choose approval consumption semantics
 
-Có thể thiết kế theo một trong những mô hình sau:
+Designs can follow one of these models:
 
-| Mô hình | Ý nghĩa |
+| Model | Meaning |
 |---|---|
-| Approval cho một trạng thái mong muốn | Các lần reconcile hoặc retry cùng trạng thái được kiểm tra theo cùng kế hoạch |
-| Approval cho một phép chuyển trạng thái | Chỉ chấp nhận thay đổi từ baseline được xác định tới kết quả được duyệt |
-| Approval cho một job thực thi | Controller có danh tính riêng quản lý job và liên kết kết quả |
-| Approval có giới hạn số lần | Cần cơ chế đếm, đồng thời và đối soát đủ chặt ngoài một phép đọc đơn giản |
+| Approval for a desired state | Reconciles or retries with the same state verify against the same plan |
+| Approval for a state transition | Only accepts changing from a defined baseline to an approved outcome |
+| Approval for an execution job | A dedicated-identity controller manages the job and links outcomes |
+| Count-limited approval | Requires counters, concurrency handling, and reconciliation tighter than a simple read |
 
-Không tuyên bố “exactly once” chỉ vì có một cột used trong kho approval.
+Do not claim "exactly once" merely because a `used` column exists in an approval store.
 
-Nếu yêu cầu là một lần thực thi duy nhất, cần thiết kế controller hoặc broker để điều phối, bảo vệ trạng thái, xử lý cạnh tranh và đối soát sau khi API trả kết quả. Một giao dịch local không tự bao trùm cả API server và kho approval bên ngoài.
+If single execution is required, design a controller or broker to coordinate, protect state, handle races, and reconcile after the API returns. A local transaction does not automatically span both the API server and an external approval store.
 
-Đối với UPDATE, có thể ràng buộc baseline và sử dụng cơ chế kiểm soát cập nhật phù hợp. Đối với CREATE, cần xử lý tên, lần tạo thành công, việc xóa rồi tạo lại và ownership. Không giả định một UID đối tượng đã có sẵn trước khi đối tượng được tạo.
+For `UPDATE`, bind baselines and use appropriate update controls. For `CREATE`, handle names, creation success, delete-then-recreate, and ownership. Do not assume an object UID already exists before the object is created.
 
-### Dry-run không được làm cạn approval
+### Dry-run must not exhaust approvals
 
-Trong thiết kế đề xuất, dry-run chỉ đánh giá khả năng chấp nhận. Nó không tiêu thụ approval, không cấp quyền mới và không đặt lịch thay đổi hạ tầng.
+In the proposed design, dry-run only evaluates acceptability. It does not consume approvals, grant new permissions, or schedule infrastructure changes.
 
-Kết quả dry-run cũng không phải lời hứa một lần gửi sau chắc chắn thành công. Approval có thể hết hạn, baseline đổi hoặc policy thay đổi trước lần gửi thật.
+A dry-run result is also not a promise that a later submission will succeed. Approvals can expire, baselines can change, or policies can change before real submission.
 
-Cần kiểm thử dry-run như một đường riêng. Không dùng dry-run như cách bỏ qua kiểm tra approval, bởi như vậy kết quả thử sẽ không phản ánh quyết định thực tế.
+Test dry-run as a separate path. Do not use dry-run to skip approval checks, because test outcomes would no longer reflect actual decisions.
 
-## 10. Controller và GitOps: ai là executor?
+## 10. Controllers and GitOps: who is the executor?
 
-Một người cập nhật Deployment, sau đó controller tạo ReplicaSet và Pod. Những yêu cầu này không nhất thiết có cùng principal với người ban đầu.
+A human updates a Deployment, then controllers create ReplicaSets and Pods. Those requests do not necessarily share the initial human principal.
 
-Nếu policy yêu cầu mọi Pod phải mang approval của người tạo Deployment nhưng chỉ so sánh userInfo trực tiếp, rollout có thể bị chặn. Nếu miễn trừ toàn bộ controller, thay đổi có thể đi qua mà không được kiểm tra đầy đủ.
+If policy requires every Pod to carry the Deployment creator's approval while comparing `userInfo` directly, rollouts can be blocked. If all controllers are exempted, changes can pass without full verification.
 
-### Thiết kế theo chuỗi nguồn gốc đáng tin
+### Designing along a trusted provenance chain
 
-Một cách thiết kế là:
+One design approach:
 
-1. Kiểm tra và gắn kế hoạch được duyệt với thay đổi workload cấp cha.
-2. Bảo vệ template và các trường quyết định quyền.
-3. Liên kết đối tượng con với đúng phiên bản hoặc nguồn gốc của kế hoạch.
-4. Xác minh danh tính controller và quan hệ sở hữu thực tế.
-5. Chỉ cho phép những thay đổi sinh ra nằm trong quy tắc đã định.
+1. Verify and bind the approved plan to the parent workload change.
+2. Protect templates and privilege-determining fields.
+3. Link child objects to the exact revision or plan provenance.
+4. Verify controller identity and actual ownership relations.
+5. Allow only generated changes falling within defined rules.
 
-Không tin ownerReference hoặc annotation chỉ vì chúng có định dạng giống tài nguyên hệ thống. Một người dùng có thể tạo metadata trông hợp lý; bộ kiểm tra cần xác minh bằng dữ liệu có thẩm quyền và mô hình quyền thực tế.
+Do not trust `ownerReference` or annotations merely because they resemble system resource formats. Users can craft plausible-looking metadata; checkers must verify using authoritative data and real permission models.
 
-Nếu dùng cache để kiểm tra quan hệ cha-con, phải xử lý tình huống cache chưa thấy đối tượng mới hoặc vẫn giữ bản cũ. Một lỗi tra cứu không nên tự trở thành miễn trừ cho mọi controller.
+If caches check parent-child relationships, handle cases where the cache has not seen new objects or holds stale copies. Lookup errors should not become blanket exemptions for all controllers.
 
-### Approval cho rollout khác quyền tồn tại của workload
+### Rollout approval differs from workload lifetime
 
-Có hai yêu cầu khác nhau:
+Two distinct requirements exist:
 
-- Cho phép một cấu hình đã được duyệt triển khai và duy trì theo vòng đời ứng dụng.
-- Cho phép một workload tạm thời chỉ tồn tại tới một deadline.
+- Allowing an approved configuration to deploy and stay running per application lifecycle.
+- Allowing a temporary workload to exist only until a deadline.
 
-Đối với mô hình thứ nhất, cần xác định việc controller tạo lại Pod sau thời điểm phê duyệt còn được phép theo kế hoạch hay không. Nếu luôn yêu cầu approval ban đầu chưa hết hạn, việc reschedule sau sự cố có thể bị chặn.
+For the first model, determine whether controller recreation of Pods after approval time remains authorized by plan. Always requiring the initial approval to remain unexpired can block post-incident rescheduling.
 
-Đối với mô hình thứ hai, cần một cơ chế kết thúc workload riêng. Admission không liên tục đánh giá lại một Pod đang chạy chỉ vì bản ghi approval đã hết hạn.
+For the second model, a separate workload-termination mechanism is needed. Admission does not continuously re-evaluate running Pods simply because an approval record expired.
 
-Vì vậy, thời hạn được gửi thay đổi, thời hạn kế hoạch rollout và thời hạn tồn tại của workload phải được diễn đạt rõ, không gộp vào một trường expiresAt mơ hồ.
+Therefore, submission windows, rollout plan durations, and workload lifetimes must be expressed clearly rather than merged into one ambiguous `expiresAt` field.
 
-## 11. Phạm vi rule và các đường bỏ sót
+## 11. Rule scope and missed paths
 
-Trước khi chọn rule, cần lập danh sách loại thay đổi nhạy cảm:
+Before selecting rules, list sensitive change categories:
 
-| Nhóm | Nội dung cần xem xét trong thiết kế |
+| Category | Design items to examine |
 |---|---|
-| Workload cấp cha | Image, template, command, ServiceAccount và nguồn dữ liệu |
-| Pod trực tiếp | Những đường tạo workload ngoài controller dự kiến |
-| Debug và kết nối | Subresource, danh tính gọi, mục đích và thời hạn thao tác |
-| RBAC | Chủ thể nhận quyền, role được tham chiếu, phạm vi |
-| Chính cấu hình admission | Ai có thể sửa, bỏ rule hoặc thay endpoint |
-| Namespace và tham số policy | Ai sửa nhãn chọn phạm vi, ngoại lệ hoặc dữ liệu kiểm tra |
-| Tài nguyên do extension quản lý | Đường từ một custom resource tới workload có quyền |
+| Parent workloads | Image, template, command, ServiceAccount, and data sources |
+| Direct Pods | Workload creation paths outside intended controllers |
+| Debug and connections | Subresources, calling identity, purpose, and operation duration |
+| RBAC | Recipient subjects, referenced roles, scope |
+| Admission configuration itself | Who can edit, drop rules, or swap endpoints |
+| Namespaces and policy parameters | Who edits scope labels, exemptions, or check data |
+| Extension-managed resources | Paths from custom resources to privileged workloads |
 
-Các nhóm trên là danh mục phân tích, không phải cấu hình match hoàn chỉnh. Phải ánh xạ sang đúng group, resource, subresource và operation mà API server gửi.
+These categories are an analytical list, not a complete match configuration. Map them to exact groups, resources, subresources, and operations sent by the API server.
 
-Một policy chỉ kiểm tra Pod CREATE không nên được tuyên bố là đã kiểm soát mọi thay đổi RBAC, workload và debug.
+A policy checking only Pod `CREATE` should not be claimed to control all RBAC, workload, and debug changes.
 
-### Kiểm soát privilege escalation ngoài admission
+### Privilege escalation controls beyond admission
 
-Kubernetes lưu ý rằng quyền tạo workload và sử dụng các ServiceAccount có thể mở những đường quyền gián tiếp; quyền đọc Secret cũng cần được đánh giá đầy đủ. [Kubernetes: RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/)
+Kubernetes notes that workload-creation permissions and using ServiceAccounts can open indirect privilege paths; Secret read permissions must also be fully evaluated. [Kubernetes: RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/)
 
-Trong mô hình bài học, điều đó dẫn tới các nguyên tắc:
+In the lesson's model, that leads to these principles:
 
-- Không cấp quyền sửa mọi RoleBinding chỉ để giải quyết một nhu cầu nhỏ.
-- Không cho principal bình thường tự sửa policy profile.
-- Giới hạn quyền sử dụng danh tính workload mạnh.
-- Rà soát đường sửa image, pipeline và cấu hình controller.
-- Không dùng một webhook làm lý do bỏ các ràng buộc RBAC nền tảng.
+- Do not grant permission to edit all RoleBindings just to satisfy a small need.
+- Do not let ordinary principals edit policy profiles themselves.
+- Restrict permissions to use strong workload identities.
+- Review paths editing images, pipelines, and controller configurations.
+- Do not use a webhook as an excuse to drop foundational RBAC constraints.
 
-### Approval không tự tạo ngoại lệ cho Pod Security
+### Approval does not automatically exempt Pod Security
 
-Pod Security Admission có các mức và chế độ kiểm soát riêng; một Pod vi phạm ở chế độ enforce có thể bị từ chối. [Kubernetes: Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/)
+Pod Security Admission has its own control levels and modes; a violating Pod in `enforce` mode can be rejected. [Kubernetes: Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/)
 
-Approval từ một webhook của tổ chức không tự cho phép bỏ qua các kiểm soát độc lập. Nếu nhiệm vụ thật sự cần ngoại lệ, phải thiết kế và quản lý ngoại lệ tại đúng cơ chế liên quan, với chủ sở hữu và phạm vi rõ ràng.
+Approval from an organizational webhook does not automatically bypass independent controls. If a task genuinely needs an exemption, design and manage the exemption in the exact relevant mechanism, with clear owner and scope.
 
-Không hạ chính sách toàn namespace hoặc miễn trừ rộng mọi controller chỉ để một yêu cầu đã duyệt chạy được.
+Do not downgrade namespace-wide policy or broadly exempt all controllers just so one approved request can run.
 
-## 12. Khả dụng, failure policy và trạng thái approval
+## 12. Availability, failure policy, and approval state
 
-Một admission validator trên đường thay đổi production là thành phần quan trọng về khả dụng. Thiết kế phải tránh việc lỗi ở hệ thống ticket làm toàn cluster không thể tự phục hồi.
+An admission validator on the production change path is critical for availability. Designs must avoid ticket-system outages leaving the entire cluster unable to self-recover.
 
-### Khi không đọc được trạng thái approval
+### When approval state cannot be read
 
-Cần phân biệt:
+Distinguish:
 
-- Không có approval.
-- Approval tồn tại nhưng không hợp lệ.
-- Không xác minh được do phụ thuộc lỗi.
-- Snapshot quá cũ để đưa ra quyết định theo chính sách.
+- No approval exists.
+- Approval exists but is invalid.
+- Unable to verify due to dependency failure.
+- Snapshot is too stale for policy decision.
 
-Không biến mọi lỗi thành approval hợp lệ. Đồng thời, phải xác định phạm vi nào bắt buộc chặn và phạm vi nào không thuộc cơ chế này.
+Do not turn every error into a valid approval. At the same time, define which scopes must block and which sit outside this mechanism.
 
-Với các thay đổi nhạy cảm được bảo vệ, một thiết kế có thể chọn từ chối khi không đủ bằng chứng. Khi đó cần triển khai khả dụng và đường phục hồi tương xứng, thay vì chỉ đặt fail-closed rồi coi nhiệm vụ hoàn tất.
+For protected sensitive changes, a design may choose to deny when evidence is insufficient. Then pair that with commensurate availability and recovery paths, rather than merely setting fail-closed and calling the task complete.
 
-### Ignore không có nghĩa phủ quyết một quyết định deny
+### Ignore does not mean overriding a deny decision
 
-Cần phân biệt lỗi gọi validator với quyết định từ chối hợp lệ. failurePolicy không phải một công tắc cho người gọi vượt qua mọi deny.
+Distinguish errors calling a validator from valid deny decisions. `failurePolicy` is not a toggle for callers to bypass every deny.
 
-Trong thiết kế đề xuất, các thông báo lỗi nên có mã phân loại ổn định, ví dụ:
+In the proposed design, error messages should carry stable classification codes, for example:
 
 ```text
 APPROVAL_REQUIRED
@@ -501,123 +501,123 @@ APPROVAL_INTENT_MISMATCH
 MANDATORY_GUARDRAIL_FAILED
 ```
 
-Không trả toàn bộ nội dung approval hoặc danh sách tài nguyên nhạy cảm cho một người không có quyền đọc chúng.
+Do not return full approval contents or sensitive resource lists to callers lacking permission to read them.
 
-### Tránh tự khóa đường phục hồi
+### Avoid locking out recovery paths
 
-Cần phân tích quan hệ phụ thuộc:
+Analyze dependency relationships:
 
-- Webhook có cần chính những Pod mà nó đang chặn để khởi động không?
-- Nó có phụ thuộc vào một dịch vụ mạng hoặc secret đang cần được khôi phục không?
-- Hệ thống approval có phụ thuộc vào workload mà nó yêu cầu phê duyệt không?
-- Khi mất một vùng hoặc một node, thành phần còn khả năng đưa ra quyết định không?
+- Does the webhook need the very Pods it blocks in order to start?
+- Does it depend on a network service or secret currently needing recovery?
+- Does the approval system depend on workloads for which it requires approval?
+- When losing a zone or node, can components still render decisions?
 
-Ngoại lệ phục hồi phải hẹp và được bảo vệ. Một label do người dùng tự đặt để “bỏ qua webhook” không phải đường khẩn cấp phù hợp.
+Recovery exemptions must be narrow and protected. A user-set label to "skip webhook" is not a suitable emergency path.
 
-### Cache và thu hồi approval
+### Caches and approval revocation
 
-Cache giúp giảm phụ thuộc đồng bộ nhưng tạo khoảng cách giữa trạng thái nguồn và quyết định tại validator.
+Caches reduce synchronous dependencies yet create a gap between source state and validator decisions.
 
-Cần quy định độ cũ tối đa, cách nhận thay đổi, hành vi khi mất đồng bộ và thời gian thu hồi dự kiến. Nếu dùng bằng chứng tự chứa, cần xác định việc thu hồi sớm được thực thi bằng cách nào.
+Specify maximum staleness, how changes are received, out-of-sync behavior, and expected revocation time. If using self-contained evidence, define how early revocation is enforced.
 
-Không hứa thu hồi tức thời nếu thiết kế chỉ dựa vào một token còn hạn và không có đường cập nhật trạng thái.
+Do not promise instant revocation if the design relies solely on an unexpired token with no status-update path.
 
-## 13. Bằng chứng: từ phê duyệt tới đối tượng thực tế
+## 13. Evidence: from approval to actual objects
 
-Một chuỗi đối soát cần phân biệt:
+A reconciliation chain must distinguish:
 
 ```text
-Kế hoạch được duyệt
-    --> lần đánh giá admission
-    --> kết quả API
-    --> đối tượng và phiên bản thực tế
-    --> hành động controller
-    --> trạng thái workload
+Approved plan
+    --> admission evaluation
+    --> API outcome
+    --> actual object and revision
+    --> controller action
+    --> workload status
 ```
 
-Bản ghi allowed=true không chứng minh Deployment đã cập nhật thành công. Deployment được lưu cũng không chứng minh rollout đã hoàn tất.
+An `allowed=true` record does not prove the Deployment updated successfully. A persisted Deployment also does not prove the rollout completed.
 
-| Loại bằng chứng | Nội dung cần nối được |
+| Evidence type | Content to link |
 |---|---|
-| Approval | ID, revision, người yêu cầu, người duyệt, phạm vi và thời hạn |
-| Admission | Request reference, principal thực thi, target, policy revision, verdict |
-| API | Kết quả, định danh đối tượng và phiên bản khi áp dụng |
-| Controller | Quan hệ với thay đổi được duyệt và đối tượng con |
-| Vòng đời | Kết quả rollout, ngoại lệ và thao tác kết thúc nếu có |
+| Approval | ID, revision, requester, approver, scope, and expiration |
+| Admission | Request reference, executing principal, target, policy revision, verdict |
+| API | Outcome, object identifier, and revision when applied |
+| Controller | Relationship to approved change and child objects |
+| Lifecycle | Rollout outcome, exceptions, and termination actions if any |
 
-Không mặc định AdmissionReview UID, approval ID và audit ID là cùng một giá trị. Hệ thống phải có chiến lược liên kết rõ, dựa vào trường thực sự được cung cấp và dữ liệu do thành phần tin cậy phát hành.
+Do not assume AdmissionReview UID, approval ID, and audit ID share the same value. Systems must have an explicit correlation strategy relying on actually supplied fields and data issued by trusted components.
 
-Kubernetes audit hỗ trợ nhiều mức ghi nhận; mức Metadata không chứa request hoặc response body, còn mức chi tiết hơn có thể chứa nội dung. Cần chọn policy theo dữ liệu và nhu cầu đối soát. [Kubernetes: Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/)
+Kubernetes auditing supports multiple recording levels; Metadata omits request or response bodies, while more detailed levels can include contents. Choose policy based on data sensitivity and reconciliation needs. [Kubernetes: Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/)
 
-Không ghi token, credential, nội dung Secret hoặc toàn bộ payload nhạy cảm vào log chỉ để dễ tìm lỗi. Các thông tin về principal, tài nguyên và approval cũng cần quyền đọc, thời hạn lưu và bảo vệ phù hợp.
+Do not log tokens, credentials, Secret contents, or full sensitive payloads just for easier troubleshooting. Principal, resource, and approval details also need appropriate read permissions, retention, and protection.
 
-### Những dấu hiệu nên được điều tra
+### Signals worth investigating
 
-- Một approval được dùng cho nhiều đích ngoài kế hoạch.
-- Số lượng từ chối vì intent mismatch tăng bất thường.
-- Một principal sửa nhãn phạm vi trước khi gửi yêu cầu nhạy cảm.
-- Webhook hoặc policy binding bị thay đổi gần thời điểm thao tác.
-- Có đối tượng nhạy cảm được lưu nhưng không nối được về approval bắt buộc.
-- Thời gian validator không xác minh được trạng thái vượt giới hạn vận hành.
-- Một workload tạm không được kết thúc theo kế hoạch.
+- One approval used across multiple unplanned targets.
+- Unusual spikes in intent-mismatch denials.
+- A principal modifying scope labels right before submitting sensitive requests.
+- Webhook or policy bindings modified near operation time.
+- Sensitive objects persisted without linking back to mandatory approvals.
+- Periods where validators cannot verify state exceeding operational limits.
+- Temporary workloads not terminated as planned.
 
-Mỗi tín hiệu cần một người chịu trách nhiệm và cách điều tra. Chỉ tăng số lượng log không tự tạo ra khả năng kiểm soát.
+Each signal needs an accountable person and investigation procedure. Increasing log volume alone does not create control capability.
 
-## 14. Tình huống: đổi image production qua GitOps
+## 14. Scenario: changing production image via GitOps
 
-### Bối cảnh
+### Context
 
-Nhóm vận hành muốn đổi image của payment-api trong namespace payments. Một controller GitOps có quyền thực hiện thay đổi. Yêu cầu chỉ cho phép đổi tới một artifact đã được xác định, giữ nguyên danh tính workload và cấu hình nhạy cảm.
+Operations wants to change the image of `payment-api` in namespace `payments`. A GitOps controller holds permissions to apply changes. Requirements allow changing only to an identified artifact, keeping workload identity and sensitive configurations unchanged.
 
-### Luồng được duyệt
+### Approved flow
 
-1. Hệ thống tạo kế hoạch gắn với cluster, đối tượng và baseline.
-2. Người có thẩm quyền duyệt nội dung thay đổi.
-3. Bộ phát hành tạo approval revision bất biến.
-4. Pipeline đưa đúng tham chiếu approval vào manifest.
-5. Controller gửi yêu cầu bằng danh tính đã được đăng ký.
-6. Validator đối chiếu chủ thể, target, thời hạn và phép chuyển trạng thái.
-7. Bộ đối soát nối kết quả API với approval và theo dõi rollout.
+1. The system creates a plan bound to cluster, object, and baseline.
+2. Authorized persons approve the change content.
+3. The issuer creates an immutable approval revision.
+4. The pipeline places the exact approval reference into the manifest.
+5. The controller submits the request under its registered identity.
+6. The validator checks subject, target, expiration, and state transition.
+7. The reconciler links the API outcome to the approval and tracks rollout.
 
-### Ba tình huống cần chặn
+### Three scenarios to block
 
-**Đổi image sau phê duyệt:** nội dung không còn khớp, phải xin approval mới.
+**Changing the image after approval:** contents no longer match; a new approval must be requested.
 
-**Đổi ServiceAccount cùng lúc:** thay đổi vượt profile “image-only”, phải bị từ chối dù image đúng.
+**Changing ServiceAccount simultaneously:** change exceeds the "image-only" profile; must be denied even if the image is right.
 
-**Sao chép approval sang cluster khác:** cluster reference hoặc audience không khớp, phải bị từ chối.
+**Copying approval to another cluster:** cluster reference or audience mismatches; must be denied.
 
-### Khi rollout chưa hoàn tất
+### When rollout has not finished
 
-Không ghi “thành công” chỉ từ verdict của validator. Cần phân biệt thay đổi được chấp nhận, Deployment đã được lưu và rollout đạt điều kiện vận hành.
+Do not record "success" solely from the validator's verdict. Distinguish accepted change, persisted Deployment, and rollout meeting operational criteria.
 
-Nếu cần rollback, nó cũng là một thay đổi. Có thể được bao phủ bởi kế hoạch rollback đã duyệt hoặc cần một approval mới theo chính sách. Không để từ “rollback” trở thành ngoại lệ tự do cho mọi manifest cũ.
+If rollback is required, that too is a change. It can be covered by an approved rollback plan or require a new approval per policy. Do not let the word "rollback" become an unrestricted exemption for any old manifest.
 
-## 15. Bài thực hành thiết kế trong cluster thử nghiệm
+## 15. Design lab in a test cluster
 
-Dùng cluster học tập, namespace riêng và manifest không chứa dữ liệu thật. Không triển khai webhook mới trên production để làm bài.
+Use a learning cluster, dedicated namespace, and manifests without real data. Do not deploy experimental webhooks onto production for exercises.
 
-### Bước 1: Chọn một loại thay đổi
+### Step 1: Choose one change type
 
-Chọn UPDATE Deployment với profile “image-only”. Xác định:
+Choose `UPDATE` Deployment with an "image-only" profile. Specify:
 
-- Cluster và namespace.
-- Định danh Deployment.
-- Principal được thực thi.
-- Baseline và image đích.
-- Trường được thay đổi.
-- Thời hạn và người phê duyệt.
-- Các policy độc lập vẫn phải được đáp ứng.
+- Cluster and namespace.
+- Deployment identifier.
+- Permitted executing principal.
+- Baseline and target image.
+- Permitted changed fields.
+- Duration and approvers.
+- Independent policies that must still be satisfied.
 
-### Bước 2: Tạo mô hình approval
+### Step 2: Create an approval model
 
-Có thể mô phỏng bằng một kho dữ liệu thử hoặc một tài nguyên tự xây dựng. Bảo đảm principal gửi Deployment không tự sửa được phần quyết định approval.
+Simulate using a test datastore or custom resource. Ensure the principal submitting the Deployment cannot edit the approval decision section itself.
 
-Nếu sử dụng CRD, hãy ghi rõ schema, ai được tạo yêu cầu, ai được thay đổi quyết định và cách bảo vệ các trường. Không coi tên kind Approval là một cơ chế bảo mật.
+If using a CRD, specify the schema, who can create requests, who can change decisions, and how fields are protected. Do not treat the kind name `Approval` as a security mechanism.
 
-### Bước 3: Xác định trạng thái thực thi
+### Step 3: Define execution states
 
-Thiết kế ít nhất các kết quả:
+Design at least these outcomes:
 
 ```text
 PENDING_APPROVAL
@@ -631,57 +631,57 @@ REVOKED
 VERIFICATION_PENDING
 ```
 
-Đây là trạng thái ứng dụng minh họa. Chọn tên và chuyển trạng thái theo hệ thống thực tế, nhưng không gộp quyết định admission với thành công cuối cùng.
+These are illustrative application states. Choose names and transitions fitting real systems, yet never merge admission decisions with final success.
 
-### Bước 4: Kiểm tra các tình huống
+### Step 4: Test scenarios
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Đúng kế hoạch, executor, target và còn hạn | Được validator chấp nhận nếu các kiểm soát khác cũng đạt |
-| Không có approval | Từ chối trong phạm vi bắt buộc |
-| Tự thêm approved=true | Không tạo quyền phê duyệt |
-| Dùng approval của người khác với executor không phù hợp | Từ chối |
-| Đổi namespace hoặc cluster | Từ chối |
-| Đổi image sau khi duyệt | Từ chối |
-| Image đúng nhưng thay ServiceAccount | Từ chối theo profile |
-| Baseline đã thay đổi | Đánh giá lại hoặc yêu cầu approval mới |
-| Gửi qua một operation hoặc subresource ngoài kế hoạch | Từ chối nếu thuộc phạm vi bảo vệ |
-| Dry-run hợp lệ | Đánh giá đúng nhưng không tiêu thụ approval |
-| Client retry cùng ý định | Hành vi nhất quán với ngữ nghĩa đã chọn |
-| Hai lần gửi đồng thời | Không tạo kết luận dùng một lần sai hoặc vượt phạm vi |
-| Một kiểm tra khác từ chối sau validator | Không đánh dấu đối tượng đã được lưu |
-| Controller tạo đối tượng con | Xác minh được chuỗi được phép, không miễn trừ rộng |
-| Approval hết hạn trước một lần gửi mới | Từ chối theo chính sách |
-| Approval hết hạn khi Pod đã chạy | Xử lý theo mô hình vòng đời đã định, không giả định admission tự dừng Pod |
-| Kho approval không sẵn sàng | Hành vi rõ ràng, có cảnh báo và đường phục hồi |
-| Người dùng sửa nhãn để thoát phạm vi | Bị kiểm soát tại đường sửa nhãn hoặc không tạo được bypass |
-| Approval hợp lệ nhưng vi phạm guardrail khác | Vẫn bị chặn bởi guardrail |
-| Kiểm tra bằng chứng | Nối được approval, verdict, kết quả API; không lộ secret |
+| Matches plan, executor, target, and valid | Accepted by validator if other controls pass |
+| Missing approval | Denied within mandatory scope |
+| Self-adding approved=true | Does not grant approval authority |
+| Using someone else's approval with mismatched executor | Denied |
+| Switch namespace or cluster | Denied |
+| Change image after approval | Denied |
+| Correct image yet swapped ServiceAccount | Denied per profile |
+| Baseline changed | Re-evaluated or requires new approval |
+| Submitted via unplanned operation or subresource | Denied if in protected scope |
+| Valid dry-run | Evaluated accurately without consuming approval |
+| Client retries same intent | Behavior consistent with chosen semantics |
+| Two concurrent submissions | Does not yield faulty single-use outcome or exceed scope |
+| Another check rejects after validator | Does not mark object persisted |
+| Controller creates child objects | Permitted chain verified, no broad exemption |
+| Approval expires before new submission | Denied per policy |
+| Approval expires while Pod already runs | Handled per lifecycle model, not assuming admission stops Pods |
+| Approval store unavailable | Clear behavior, alerts, and recovery path |
+| User edits labels to escape scope | Controlled at label-editing path or creates no bypass |
+| Valid approval yet violates another guardrail | Still blocked by guardrail |
+| Evidence check | Links approval, verdict, API outcome; no secret leaks |
 
-### Bước 5: Hoàn thiện hồ sơ
+### Step 5: Finalize documentation
 
-Hồ sơ thực hành nên có một sơ đồ luồng, đặc tả approval, quy tắc nội dung được duyệt, mô hình retry và kết quả các phép kiểm tra phù hợp.
+The lab record should include a flow diagram, approval specification, approved-content rules, retry model, and results of appropriate checks.
 
-Nếu chưa triển khai một validator đầy đủ, ghi rõ phần nào chỉ là mô hình. Không biến một bản YAML minh họa thành bằng chứng rằng cluster đã thực thi các điều kiện.
+If a full validator is not deployed, explicitly document which parts are models only. Never turn an illustrative YAML into proof that the cluster enforced those conditions.
 
-## 16. Những lỗi cần tránh
+## 16. Mistakes to avoid
 
-**Dùng annotation làm approval:** annotation do client ghi chỉ nên là tham chiếu; phải xác minh nguồn thẩm quyền.
+**Using annotations as approvals:** client-written annotations should only be references; verify authoritative sources.
 
-**Giữ request chờ người duyệt:** tách bước approval ngoài lời gọi admission và gửi lại khi sẵn sàng.
+**Holding requests waiting for human approvers:** decouple approvals outside admission calls and resubmit when ready.
 
-**Đánh dấu approval đã dùng trước khi đối tượng được lưu:** cần mô hình thực thi, đồng thời và đối soát riêng.
+**Marking approvals used before objects persist:** separate execution, concurrency, and reconciliation models are needed.
 
-**Miễn trừ mọi controller:** phải bảo vệ đường từ kế hoạch tới workload con, không chỉ kiểm tra tên principal.
+**Exempting all controllers:** protect the path from plans to child workloads, not just principal names.
 
-**Chỉ băm image rồi bỏ các trường quyền:** phê duyệt cần bao phủ ý nghĩa bảo mật của thay đổi, không chỉ một giá trị dễ so sánh.
+**Hashing only the image while ignoring permission fields:** approvals must cover the security significance of the change, not just one easy-to-compare value.
 
-**Đặt thời hạn rồi cho rằng Pod tự dừng:** kết thúc tài nguyên hoặc phiên cần cơ chế vòng đời phù hợp.
+**Setting expirations and assuming Pods stop automatically:** terminating resources or sessions requires suitable lifecycle mechanisms.
 
-**Cho người vận hành sửa webhook, nhãn ngoại lệ và khóa xác minh:** cần tách quyền sử dụng khỏi quyền sửa cơ chế kiểm soát.
+**Letting operators edit webhooks, exemption labels, and verification keys:** separate usage permissions from permissions modifying control mechanisms.
 
-**Coi approval là quyền vượt qua mọi policy:** các guardrail độc lập vẫn có thể từ chối yêu cầu.
+**Treating approvals as permission to bypass all policies:** independent guardrails can still reject requests.
 
-**Tuyên bố thành công từ allowed=true:** cần kiểm tra kết quả API và trạng thái nghiệp vụ thực tế.
+**Declaring success from allowed=true:** verify API outcomes and actual business states.
 
-Admission approval có ý nghĩa khi nó liên kết một quyết định có thẩm quyền với đúng thay đổi mà API đang xét. PAM quản lý ai được yêu cầu, ai được duyệt và trong phạm vi nào; admission là điểm thực thi một phần các ràng buộc đó. Khả năng đối soát sau khi lưu và quản lý vòng đời giúp hoàn thiện phần mà một quyết định đồng bộ không thể tự bảo đảm.
+Admission approval is meaningful when it links an authoritative decision to the exact change the API is evaluating. PAM governs who may request, who may approve, and within what scope; admission is where part of those constraints are enforced. Post-persistence reconciliation and lifecycle management complete what a single synchronous decision cannot guarantee alone.

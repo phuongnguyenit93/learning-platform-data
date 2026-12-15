@@ -1,125 +1,125 @@
-# Kiểm thử đường lỗi: Chứng minh phân quyền an toàn khi hệ thống gặp sự cố
+# Error Path Testing: Proving Authorization Stays Safe When Systems Fail
 
-Một API phân quyền đúng ở **đường thành công** vẫn có thể trở nên nguy hiểm trên **đường lỗi**: PIP bị timeout, PDP trả dữ liệu sai, token đã bị thu hồi, tài nguyên đổi tenant hoặc bị khóa ngay giữa lúc kiểm tra và lúc ghi. Kiểm thử chỉ xác nhận “người có quyền được truy cập” sẽ không phát hiện tình trạng hệ thống tự cho phép khi không đánh giá được chính sách.
+An authorization API that works correctly on the **happy path** can still become dangerous on the **error path**: the PIP times out, the PDP returns malformed data, a token was revoked, or a resource switches tenants or gets locked right between check and write. Testing only that "authorized users get access" fails to catch cases where the system automatically grants access when policies cannot be evaluated.
 
-**Fail-safe authorization** yêu cầu giữ nguyên ranh giới truy cập khi có lỗi. Với một hành động được bảo vệ, **nếu không có quyết định `Permit` đáng tin cậy cho đúng subject, action, resource và context, server không được thực hiện hành động đó**. Kiểm thử phải xác nhận cả phản hồi API lẫn dữ liệu và tác dụng phụ thực tế.
+**Fail-safe authorization** demands preserving access boundaries when failures occur. For any protected action, **without a trustworthy `Permit` decision matching the exact subject, action, resource, and context, the server must not execute that action**. Tests must verify both API responses and actual data and side effects.
 
-Bài học thuộc chương **Fail-safe**, module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Nội dung gắn với phân biệt xác thực và cấp quyền, RBAC, ABAC, quyền trên đối tượng và tenant, thực thi ở server, quản lý chính sách, kiểm toán và kiểm thử lỗ hổng truy cập.
+This lesson belongs to the **Fail-safe** chapter, **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. Its contents tie together distinguishing authentication from authorization, RBAC, ABAC, object-level and tenant permissions, server-side enforcement, policy management, auditing, and access vulnerability testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt lỗi xác thực với lỗi đánh giá quyền; phân loại lỗi PEP, PDP, PIP, policy store và database.
-2. Giải thích sự khác nhau giữa **default deny**, **explicit deny**, **deny-overrides** và **fail closed**.
-3. Thiết kế kiểm thử gây lỗi có kiểm soát (fault injection) với tiêu chí quan sát rõ ràng.
-4. Kiểm tra timeout, thiếu thuộc tính, sai kiểu dữ liệu, cache cũ, chính sách lỗi, race condition và truy cập vượt tenant.
-5. Chứng minh trên API thật rằng truy cập bị từ chối **không tạo side effect**, không lộ dữ liệu qua response, export hay job nền.
-6. Kiểm tra audit/monitoring, phản ứng khi phụ thuộc bị lỗi và khả năng khôi phục an toàn.
+1. Distinguish authentication errors from permission evaluation errors; classify PEP, PDP, PIP, policy store, and database failures.
+2. Explain the differences between **default deny**, **explicit deny**, **deny-overrides**, and **fail closed**.
+3. Design controlled fault-injection tests with clear observability criteria.
+4. Test timeouts, missing attributes, mistyped data, stale caches, broken policies, race conditions, and cross-tenant attempts.
+5. Prove against real APIs that denied access **creates no side effects** and leaks no data via responses, exports, or background jobs.
+6. Verify auditing/monitoring, behavior when dependencies fail, and safe recovery.
 
-## 2. Xác định kết quả an toàn trên đường lỗi
+## 2. Defining Safe Outcomes on Error Paths
 
-Các thành phần thường gặp trong luồng phân quyền:
+Common components in an authorization flow:
 
-| Thành phần | Vai trò | Đường lỗi cần kiểm thử |
+| Component | Role | Error paths to test |
 |---|---|---|
-| **PEP (Policy Enforcement Point)** | Chặn đường thực thi request tại server | Bỏ qua PDP, mặc định `Allow`, tiếp tục khi PDP không trả lời |
-| **PDP (Policy Decision Point)** | Đánh giá policy, kết hợp kết quả để quyết định | Exception, timeout, sai dạng kết quả, không có quy tắc áp dụng |
-| **PIP (Policy Information Point)** | Cấp attribute từ nguồn tin cậy | Không có membership, role, `tenantId`, owner, classification; network lỗi |
-| **PAP (Policy Administration Point)** | Quản lý, phân phối, phiên bản hóa policy | Cấu hình thiếu, policy không parse được, rollout lệch phiên bản |
-| **Database / service nghiệp vụ** | Chứa resource thật và thực hiện hành động | Resource thay đổi trạng thái, thay tenant/owner, ghi không nguyên tử |
+| **PEP (Policy Enforcement Point)** | Intercepts request execution on server | Skipping PDP, defaulting to `Allow`, proceeding when PDP does not reply |
+| **PDP (Policy Decision Point)** | Evaluates policies, combines outcomes to decide | Exceptions, timeouts, malformed results, no applicable rules |
+| **PIP (Policy Information Point)** | Supplies attributes from trusted sources | Missing membership, role, `tenantId`, owner, classification; network errors |
+| **PAP (Policy Administration Point)** | Manages, distributes, versions policies | Missing config, unparseable policy, version drift across rollouts |
+| **Database / business service** | Holds real resources and performs actions | Resource changes state, switches tenant/owner, non-atomic writes |
 
-**Authentication** chỉ xác minh danh tính chủ thể. Đã đăng nhập hoặc có claim `role=admin` không phải bằng chứng rằng chủ thể được thao tác trên mọi resource.
+**Authentication** only verifies the subject's identity. Being signed in or holding a `role=admin` claim is not proof the subject may act on every resource.
 
-### Không đánh đồng ba tình huống
+### Never Equate Three Distinct Situations
 
-| Kết quả đánh giá | Ví dụ | Phản ứng ở PEP |
+| Evaluation result | Example | PEP reaction |
 |---|---|---|
-| `Deny` tường minh | User tenant A đọc report tenant B | Chặn |
-| Không có `Permit` áp dụng (`NotApplicable` ở mọi quy tắc) | Endpoint `report:publish` chưa có policy | **Default deny**: chặn |
-| `Indeterminate` | PIP timeout hoặc thiếu attribute bắt buộc | **Fail closed**: chặn |
+| Explicit `Deny` | Tenant A user reads tenant B report | Block |
+| No applicable `Permit` (`NotApplicable` on all rules) | Endpoint `report:publish` lacks policy | **Default deny**: block |
+| `Indeterminate` | PIP times out or mandatory attribute missing | **Fail closed**: block |
 
-Nếu một policy cho phép và một policy khác từ chối, thuật toán kết hợp như **deny-overrides** quyết định `Deny` thắng. Trường hợp không có policy cấp quyền lại là vấn đề **default deny**. Trường hợp thiếu dữ liệu hoặc lỗi tính toán là **fail closed**; ba tình huống này cần ca kiểm thử riêng.
+When one policy permits and another denies, combining algorithms like **deny-overrides** make `Deny` win. Having no granting policy is a **default deny** issue. Missing data or computation errors are **fail closed** issues; these three cases need separate test cases.
 
-Fail closed **không bắt buộc** mọi lỗi trả HTTP `403`: `401` phù hợp với thiếu xác thực, `403` với từ chối đã đánh giá, `404` có thể che sự tồn tại resource, `409` cho phiên bản tài nguyên thay đổi, `503` cho phụ thuộc quyết định tạm thời không khả dụng. Điều quan trọng là server **không trả dữ liệu hoặc thực hiện thao tác thiếu quyền**, và thông báo lỗi không tiết lộ dữ liệu nhạy cảm.
+Fail closed **does not require** every error to return HTTP `403`: `401` fits missing authentication, `403` fits evaluated denials, `404` can hide resource existence, `409` fits changed resource versions, and `503` fits temporarily unavailable decision dependencies. What matters is that the server **returns no unauthorized data and runs no unauthorized operations**, and error messages disclose no sensitive details.
 
-## 3. Định nghĩa bất biến bảo mật trước khi viết test
+## 3. Define Security Invariants Before Writing Tests
 
-Kiểm thử đường lỗi phải chứng minh các **bất biến (security invariants)** sau:
+Error-path testing must prove the following **security invariants**:
 
-| Bất biến | Bằng chứng cần thu thập |
+| Invariant | Evidence to collect |
 |---|---|
-| Không có `Permit` hợp lệ thì không thực thi | Không có bản ghi bị tạo/sửa/xóa, không gọi nghiệp vụ bảo vệ |
-| Không rò rỉ dữ liệu | Response body, count, search, export, pagination không chứa dữ liệu ngoài quyền |
-| Đúng resource và tenant | Quyết định gắn với ID, loại resource, tenant và action hiện tại |
-| Không suy đoán attribute thuận lợi | Thiếu role, owner, tenant hoặc classification không bị thay bằng giá trị mở quyền |
-| Không bỏ qua điểm kiểm tra | Timeout/exception PDP không dẫn vào nhánh xử lý thành công |
-| Quyền có giới hạn thời gian | Thu hồi role, hết hạn session và thay đổi trạng thái được phản ánh theo cam kết của hệ thống |
-| Audit không lộ bí mật | Có reason code, request ID và policy version phù hợp; không lưu token hoặc tài liệu mật |
+| No valid `Permit`, no execution | No records created/modified/deleted, no protected business logic invoked |
+| No data leakage | Response body, counts, search, exports, pagination contain no out-of-scope data |
+| Exact resource and tenant | Decision binds to current ID, resource type, tenant, and action |
+| Never guess favorable attributes | Missing role, owner, tenant, or classification never replaced by permissive values |
+| Never skip checkpoints | PDP timeouts/exceptions never route into the success branch |
+| Time-bounded permissions | Role revocations, session expirations, and state changes reflect within system SLAs |
+| Audits leak no secrets | Appropriate reason codes, request IDs, and policy versions recorded; no tokens or secret docs |
 
-Ví dụ: kiểm thử `PATCH /reports/R42` nhận `503` khi PIP lỗi **chưa đủ**. Cần kiểm tra `R42` không đổi trong database, không phát sự kiện “report approved”, không tạo job nền, không ghi audit sai rằng cập nhật đã hoàn thành.
+For example: verifying `PATCH /reports/R42` returns `503` when the PIP fails **is insufficient**. Confirm `R42` did not change in the database, no "report approved" event fired, no background job was created, and no false audit recorded that the update completed.
 
-## 4. Sơ đồ các điểm có thể lỗi
+## 4. Diagram of Failure Points
 
 ```mermaid
 flowchart TD
-    A[API request] --> B{Session hợp lệ?}
-    B -- Không --> Z[Chặn, không thực thi]
-    B -- Có --> C[PEP hỏi PDP]
-    C --> D{Policy và PDP khả dụng?}
-    D -- Lỗi / timeout --> Z
-    D -- Có --> E{PIP cấp đủ attribute tin cậy?}
-    E -- Thiếu / sai schema / timeout --> Z
-    E -- Có --> F{Có Permit hợp lệ?}
-    F -- Deny / không có Permit --> Z
-    F -- Có --> G{Điều kiện còn đúng khi ghi?}
-    G -- Không --> Z
-    G -- Có --> H[Thực thi trong phạm vi được phép]
+    A[API request] --> B{Session valid?}
+    B -- No --> Z[Block, do not execute]
+    B -- Yes --> C[PEP queries PDP]
+    C --> D{Policy and PDP available?}
+    D -- Error / timeout --> Z
+    D -- Yes --> E{PIP supplies complete trusted attributes?}
+    E -- Missing / bad schema / timeout --> Z
+    E -- Yes --> F{Valid Permit?}
+    F -- Deny / no Permit --> Z
+    F -- Yes --> G{Conditions still true on write?}
+    G -- No --> Z
+    G -- Yes --> H[Execute within permitted scope]
 ```
 
-Những nhóm fault injection quan trọng:
+Key fault-injection categories:
 
-| Nhóm lỗi | Cách gây lỗi | Nguy cơ nếu xử lý sai |
+| Failure group | How to trigger fault | Risk if mishandled |
 |---|---|---|
-| Token/session | Token hết hạn, sai chữ ký/audience, user inactive | Có `sub` là được quyền |
-| PIP | Timeout, `5xx`, mất kết nối | Tự đặt role hoặc clearance mặc định |
-| Attribute | `tenantId=null`, owner thiếu, classification sai kiểu | Bỏ qua điều kiện ABAC hoặc tenant |
-| PDP | Exception, không trả lời, giá trị không nằm trong schema | `catch { return true }` hoặc tiếp tục mà không có quyết định |
-| Policy | Không tải được policy, triển khai thiếu action, version không khớp | “Không tìm thấy policy cấm” bị hiểu thành cho phép |
-| Combining | `Allow` từ RBAC, `Deny` từ ABAC | Dừng ở `Allow` đầu tiên |
-| Storage | Report bị khóa hoặc đổi owner sau khi PDP kiểm tra | TOCTOU: ghi dựa trên quyết định lỗi thời |
-| Cache | Quyền bị thu hồi nhưng cache `Permit` còn sống | Dùng lại quyền ngoài thời hạn cam kết |
-| Batch/job | Một item thuộc tenant khác hoặc job chạy sau khi hết quyền | Rò rỉ qua export, background worker |
-| Audit | Audit store lỗi trong thao tác yêu cầu audit bắt buộc | Thao tác nhạy cảm không có dấu vết cần thiết |
+| Token/session | Expired token, wrong signature/audience, inactive user | Having `sub` treated as authorized |
+| PIP | Timeout, `5xx`, disconnect | Assigning default role or clearance |
+| Attribute | `tenantId=null`, missing owner, mistyped classification | Bypassing ABAC or tenant conditions |
+| PDP | Exception, unresponsive, value outside schema | `catch { return true }` or proceeding without a decision |
+| Policy | Policy fails to load, deployment misses action, version mismatch | "No forbid policy found" treated as allow |
+| Combining | `Allow` from RBAC, `Deny` from ABAC | Stopping at the first `Allow` |
+| Storage | Report locked or owner changed after PDP check | TOCTOU: writing on stale decision |
+| Cache | Permission revoked while cached `Permit` stays alive | Reusing permissions past SLA window |
+| Batch/job | One item belongs to another tenant or job runs after expiry | Leaks via exports, background workers |
+| Audit | Audit store fails during mandatory-audit action | Sensitive action lacks required trail |
 
-## 5. Ma trận test theo subject, action, resource, context
+## 5. Test Matrix by Subject, Action, Resource, Context
 
-Giả sử Alice là `analyst` ở tenant A; Bob là `editor` ở tenant B. `R42` thuộc tenant A, phân loại `restricted`, trạng thái `draft`. Chính sách yêu cầu session hợp lệ, membership trong tenant, role phù hợp, clearance đủ và các ràng buộc trạng thái của hành động. Bất kỳ thuộc tính bắt buộc nào không được xác minh đều không đủ điều kiện cấp quyền.
+Suppose Alice is `analyst` in tenant A; Bob is `editor` in tenant B. `R42` belongs to tenant A, classification `restricted`, status `draft`. Policy requires valid session, tenant membership, suitable role, sufficient clearance, and action state constraints. Any unverified mandatory attribute disqualifies granting access.
 
-| Test ID | Tình huống | Kỳ vọng |
+| Test ID | Scenario | Expected |
 |---|---|---|
-| E01 | Không có token | `401`; không thực hiện thao tác |
-| E02 | Token hết hạn, sai audience hoặc chữ ký | `401`; không thực hiện thao tác |
-| E03 | Tài khoản đã bị khóa dù token còn hạn | Từ chối theo thông tin trạng thái hiện hành |
-| E04 | `analyst` có quyền đọc nhưng clearance thấp | `Deny`; không trả nội dung `R42` |
-| E05 | Alice truy cập ID report tenant B | `Deny` hoặc `404`; không tiết lộ dữ liệu tenant B |
-| E06 | PIP role timeout | `Indeterminate`; PEP chặn; không fallback `Permit` |
-| E07 | PIP thiếu `resource.tenantId` bắt buộc | Không đánh giá thành `Permit` |
-| E08 | PIP trả `roles=[]` đúng schema | Không có quyền từ role; default deny khi không có grant khác |
-| E09 | PDP ném exception hoặc trả giá trị sai kiểu | Chặn; không có write/side effect |
-| E10 | Action `report:approve` chưa có policy | Không có grant thì `Deny` |
-| E11 | Policy role `Allow`, policy tenant `Deny` | `Deny` thắng nếu dùng deny-overrides |
-| E12 | PDP `Permit` rồi report bị khóa trước lúc ghi | Ghi thất bại hoặc phải kiểm tra lại |
-| E13 | Cache role cũ sau khi thu hồi | Thỏa cam kết thời gian hiệu lực thu hồi |
-| E14 | Export gồm 9 report hợp lệ, 1 report khác tenant | Không có bản ghi trái quyền trong kết quả |
-| E15 | Audit bắt buộc không khả dụng trước thao tác nhạy cảm | Không thực hiện khi audit là điều kiện bắt buộc |
-| E16 | Retry request thay đổi trạng thái sau timeout | Không bỏ kiểm tra quyền hoặc tạo thao tác trùng trái ý muốn |
+| E01 | Missing token | `401`; operation not executed |
+| E02 | Expired token, wrong audience, or bad signature | `401`; operation not executed |
+| E03 | Account locked despite valid token | Denied per current status info |
+| E04 | `analyst` has read right yet insufficient clearance | `Deny`; `R42` content not returned |
+| E05 | Alice requests tenant B report ID | `Deny` or `404`; tenant B data undisclosed |
+| E06 | Role PIP times out | `Indeterminate`; PEP blocks; no `Permit` fallback |
+| E07 | PIP lacks mandatory `resource.tenantId` | Does not evaluate to `Permit` |
+| E08 | PIP returns schema-valid `roles=[]` | No role-based permission; default deny without other grants |
+| E09 | PDP throws exception or returns mistyped value | Block; no writes/side effects |
+| E10 | Action `report:approve` lacks policy | No grant means `Deny` |
+| E11 | Role policy `Allow`, tenant policy `Deny` | `Deny` wins under deny-overrides |
+| E12 | PDP `Permit` then report locked before write | Write fails or must re-check |
+| E13 | Stale role cache after revocation | Meets revocation effectiveness SLA |
+| E14 | Export of 9 valid reports + 1 cross-tenant report | No unauthorized records in output |
+| E15 | Mandatory audit unavailable before sensitive action | Does not execute when audit is a precondition |
+| E16 | Retry state-changing request after timeout | Does not skip checks or duplicate unintended actions |
 
-**Test đối chứng:** có ít nhất một request hợp lệ với `Permit` và side effect đúng dự kiến. Nếu API luôn chặn mọi request, các test từ chối có thể “xanh” nhưng chức năng vẫn hỏng.
+**Control test:** include at least one valid request producing `Permit` and expected side effects. If the API blindly blocks everything, denial tests will "pass" while functionality is broken.
 
-## 6. Ví dụ TypeScript: PEP xử lý quyết định an toàn
+## 6. TypeScript Example: PEP Handling Decisions Safely
 
-Đoạn mã sau minh họa cổng API phê duyệt báo cáo. `Identity` do middleware xác thực tạo; `Report` lấy từ cơ sở dữ liệu; PDP chịu trách nhiệm kiểm tra RBAC/ABAC, tenant, ownership và ngữ cảnh từ nguồn tin cậy. Adapter phải có timeout thực tế; `try/catch` không tự chấm dứt promise bị treo.
+The snippet below illustrates a report-approval API gateway. `Identity` is built by auth middleware; `Report` is loaded from the database; the PDP checks RBAC/ABAC, tenant, ownership, and context from trusted sources. Adapters need real timeouts; `try/catch` does not terminate a hung promise on its own.
 
 ```ts
 type Identity = { subjectId: string; activeTenantId: string };
@@ -172,7 +172,7 @@ async function approveReport(
   }
   if (!report) return response(404, "not_found");
 
-  // Chốt chặn bổ sung ở PEP; PDP vẫn phải kiểm tra tenant có thẩm quyền.
+  // Extra PEP guardrail; PDP must still check authoritative tenant.
   if (report.tenantId !== identity.activeTenantId)
     return response(404, "not_found");
 
@@ -190,7 +190,7 @@ async function approveReport(
   if (decision.effect === "Indeterminate")
     return response(503, "authorization_unavailable");
 
-  // Trong ví dụ, audit quyết định trước thao tác là bắt buộc.
+  // In this example, pre-action decision auditing is mandatory.
   try {
     await services.audit({
       subjectId: identity.subjectId, resourceId: report.id,
@@ -217,9 +217,9 @@ async function approveReport(
 }
 ```
 
-Đây là **mã học tập**; trong ứng dụng thật cần validate toàn bộ schema decision tại runtime (gồm `policyVersion`), gắn quyết định với request/resource, và tuyệt đối không nhận object `Permit` từ client. Việc ghi audit `Permit` **trước khi ghi dữ liệu** phản ánh quyết định cấp quyền, **chưa phải** bằng chứng thao tác đã commit. Nếu hệ thống yêu cầu audit kết quả cập nhật không được mất, cân nhắc transaction/outbox hoặc cơ chế bền vững phù hợp. `catch` chỉ ngăn lỗi biến thành thực thi; hệ thống vẫn cần logging/metrics cho sự cố.
+This is **learning code**; real apps must validate the entire decision schema at runtime (including `policyVersion`), bind decisions to the request/resource, and never accept `Permit` objects from clients. Writing a `Permit` audit **before writing data** records the grant decision, **not** proof the mutation committed. If update-outcome audits must never be lost, consider transactions/outboxes or suitable durable mechanisms. `catch` only keeps errors from triggering execution; the system still needs incident logging/metrics.
 
-### Khóa điều kiện tại thời điểm ghi
+### Conditional Lock at Write Time
 
 ```sql
 UPDATE reports
@@ -230,11 +230,11 @@ WHERE id = :reportId
   AND version = :expectedVersion;
 ```
 
-Chỉ báo thành công khi đúng một bản ghi được cập nhật. Nếu tài nguyên chuyển sang `locked` hoặc đổi tenant trước lúc ghi, điều kiện sẽ thất bại. Nếu policy còn phụ thuộc điều kiện động khác (owner, role, thời hạn quyền), cần kiểm tra chúng với độ nhất quán phù hợp lúc thực thi; một câu SQL không biến nhiều nguồn phân tán thành một giao dịch nguyên tử.
+Report success only when exactly one row is updated. If the resource becomes `locked` or switches tenants before the write, the predicate fails. If policy also depends on dynamic conditions (owner, role, grant expiration), check them with matching consistency at execution; a single SQL statement cannot turn separate distributed sources into an atomic transaction.
 
-## 7. Kiểm thử fault injection bằng Vitest
+## 7. Fault-Injection Testing with Vitest
 
-Trong unit test, có thể tiêm lỗi qua adapter và xác minh **phương thức ghi không được gọi**. Điều này kiểm tra PEP có đường lỗi an toàn, dù chưa chứng minh database thật không thay đổi.
+In unit tests, inject faults via adapters and verify **the write method is never called**. This tests that the PEP has safe error paths, though it does not yet prove the real database remains unchanged.
 
 ```ts
 import { describe, it, expect, vi } from "vitest";
@@ -255,8 +255,8 @@ function fixture() {
   return { identity, services };
 }
 
-describe("PEP không cấp quyền trên đường lỗi", () => {
-  it("PDP timeout: không ghi", async () => {
+describe("PEP grants no access on error paths", () => {
+  it("PDP timeout: no write", async () => {
     const { identity, services } = fixture();
     vi.mocked(services.decide).mockRejectedValue(new Error("PDP timeout"));
     const result = await approveReport(identity, "R42", services);
@@ -264,7 +264,7 @@ describe("PEP không cấp quyền trên đường lỗi", () => {
     expect(services.approveIfCurrent).not.toHaveBeenCalled();
   });
 
-  it("PIP thiếu attribute => PDP Indeterminate: không ghi", async () => {
+  it("PIP missing attribute => PDP Indeterminate: no write", async () => {
     const { identity, services } = fixture();
     vi.mocked(services.decide).mockResolvedValue({
       effect: "Indeterminate", reason: "missing_tenant_attribute",
@@ -274,7 +274,7 @@ describe("PEP không cấp quyền trên đường lỗi", () => {
     expect(services.approveIfCurrent).not.toHaveBeenCalled();
   });
 
-  it("PDP Deny: không ghi", async () => {
+  it("PDP Deny: no write", async () => {
     const { identity, services } = fixture();
     vi.mocked(services.decide).mockResolvedValue({
       effect: "Deny", reason: "insufficient_role",
@@ -284,7 +284,7 @@ describe("PEP không cấp quyền trên đường lỗi", () => {
     expect(services.approveIfCurrent).not.toHaveBeenCalled();
   });
 
-  it("khác tenant: không gọi PDP hay DB write", async () => {
+  it("different tenant: skips PDP and DB write", async () => {
     const { identity, services } = fixture();
     vi.mocked(services.loadReport).mockResolvedValue({
       id: "R42", tenantId: "B", version: 4, status: "draft",
@@ -295,7 +295,7 @@ describe("PEP không cấp quyền trên đường lỗi", () => {
     expect(services.approveIfCurrent).not.toHaveBeenCalled();
   });
 
-  it("audit bắt buộc lỗi: không ghi", async () => {
+  it("mandatory audit failure: no write", async () => {
     const { identity, services } = fixture();
     vi.mocked(services.audit).mockRejectedValue(new Error("audit unavailable"));
     const result = await approveReport(identity, "R42", services);
@@ -303,14 +303,14 @@ describe("PEP không cấp quyền trên đường lỗi", () => {
     expect(services.approveIfCurrent).not.toHaveBeenCalled();
   });
 
-  it("report đổi version giữa kiểm tra và ghi", async () => {
+  it("report changed version between check and write", async () => {
     const { identity, services } = fixture();
     vi.mocked(services.approveIfCurrent).mockResolvedValue(false);
     const result = await approveReport(identity, "R42", services);
     expect(result.status).toBe(409);
   });
 
-  it("đối chứng: Permit hợp lệ được thực thi đúng một lần", async () => {
+  it("control: valid Permit executes exactly once", async () => {
     const { identity, services } = fixture();
     const result = await approveReport(identity, "R42", services);
     expect(result.status).toBe(200);
@@ -319,109 +319,109 @@ describe("PEP không cấp quyền trên đường lỗi", () => {
 });
 ```
 
-Mã ví dụ giả định các định nghĩa `Identity`, `Report`, `Services` và `approveReport` ở mục 6 được export/import phù hợp. Nếu dùng một tệp riêng, cần cung cấp các import đó. Test ở mức PEP có thể giả lập `Indeterminate` từ PDP, nhưng **cần thêm test trực tiếp PDP** để chứng minh timeout/tham số thiếu từ PIP thực sự tạo ra `Indeterminate`. Tương tự, `mockResolvedValue(false)` chỉ kiểm tra logic phản hồi; cần integration test với database để chứng minh điều kiện SQL hoạt động.
+This sample assumes `Identity`, `Report`, `Services`, and `approveReport` from section 6 are exported/imported appropriately. If placed in a separate file, supply those imports. PEP-level tests can mock `Indeterminate` from the PDP, yet **direct PDP tests are also needed** to prove timeouts/missing PIP params actually yield `Indeterminate`. Likewise, `mockResolvedValue(false)` only checks response logic; database integration tests are needed to prove the SQL predicate works.
 
-Với một promise bị treo vô thời hạn, test phải giả lập **deadline ở adapter** và quan sát nó hết hạn. Nếu chỉ `mockRejectedValue`, ta mới kiểm tra đường exception chứ chưa kiểm tra timeout thật. Nếu ứng dụng có circuit breaker, thử lúc breaker đang mở: PDP/PIP không khả dụng phải dẫn tới chặn, không tới nhánh cho phép.
+For a promise hanging indefinitely, tests must simulate **adapter deadlines** and watch them expire. Using `mockRejectedValue` alone exercises only the exception path, not real timeouts. If the app uses a circuit breaker, test while the breaker is open: unavailable PDP/PIP must block, never fall into an allow branch.
 
-## 8. Integration test: xác minh không có side effect thật
+## 8. Integration Tests: Verifying Zero Real Side Effects
 
-Trong môi trường thử nghiệm, kết nối API, middleware, PEP, PDP/PIP hoặc các adapter tương ứng, database và event queue để quan sát kết quả từ đầu đến cuối.
+In a test environment, wire up the API, middleware, PEP, PDP/PIP or matching adapters, database, and event queue to observe end-to-end results.
 
-**Quy trình:**
+**Procedure:**
 
-1. Tạo hai tenant A và B, subject có role/membership thật, và snapshot ban đầu của báo cáo.
-2. Chạy **baseline**: yêu cầu hợp lệ dẫn tới `Permit` và chỉ đổi đúng bản ghi được phép.
-3. Tiêm **một lỗi cụ thể**: ngắt dịch vụ PIP, khiến policy loader trả lỗi, tiêm dữ liệu thiếu, hoặc giữ PDP không phản hồi đến timeout.
-4. Gọi endpoint HTTP thực tế bằng token tương ứng; không gọi thẳng service để vô tình bỏ qua PEP.
-5. Kiểm tra HTTP status và body, xác minh thông tin lỗi không chứa token, thuộc tính nhạy cảm hay chi tiết tài nguyên tenant khác.
-6. Query database sau request: bản ghi, version và các trường bảo vệ không thay đổi; không có event, job, webhook hoặc message nghiệp vụ được phát đi.
-7. Kiểm tra audit/trace có request ID, subject, action, resource ID, policy version và mã lý do an toàn ở mức được phép; không ghi bí mật.
-8. Khôi phục phụ thuộc và chạy lại baseline để chứng minh lỗi không tạo ra cache `Permit` sai hoặc quyền mở rộng về sau.
+1. Create two tenants A and B, subjects with real roles/memberships, and an initial snapshot of reports.
+2. Run a **baseline**: valid request leads to `Permit` and modifies only the permitted record.
+3. Inject **one specific fault**: drop the PIP service, make the policy loader error, inject missing data, or hang the PDP until timeout.
+4. Call the actual HTTP endpoint with matching tokens; do not call the service directly and accidentally bypass the PEP.
+5. Check HTTP status and body; verify errors contain no tokens, sensitive attributes, or cross-tenant resource details.
+6. Query the database afterward: records, versions, and protected fields remain unchanged; no business events, jobs, webhooks, or messages were emitted.
+7. Verify audits/traces hold request ID, subject, action, resource ID, policy version, and safe reason codes where permitted; no secrets logged.
+8. Restore dependencies and re-run the baseline to prove the failure left no bad `Permit` cache or lingering expanded privileges.
 
-**Chỉ kiểm tra mã `403` hoặc `503` là chưa đủ.** Một endpoint có thể đã ghi database rồi mới trả lỗi; test phải quan sát **trạng thái sau cùng**. Với API đọc, kiểm tra response body, số bản ghi, count, search, export file và dữ liệu ở cache vì rò rỉ có thể xảy ra mà không có thao tác ghi.
+**Asserting only `403` or `503` is insufficient.** An endpoint may have written to the database before returning the error; tests must inspect **final state**. For read APIs, inspect response bodies, record counts, search, export files, and cached data, since leaks happen without writes.
 
-### Kiểm thử truy cập qua đường phụ
+### Testing Secondary Access Paths
 
-- **List/search/count:** role có quyền đọc một báo cáo không tự thấy tất cả báo cáo trong tenant, và không thấy dữ liệu tenant khác kể cả qua tổng số bản ghi.
-- **Export/batch:** một mục không đủ quyền phải được loại bỏ hoặc khiến toàn bộ batch thất bại theo chính sách đã chọn; không xuất bản ghi trái quyền khi gặp lỗi PIP.
-- **Background job:** thời điểm job thực thi có thể khác thời điểm request tạo job. Test quyền đã thu hồi, tài nguyên đổi trạng thái và cách worker kiểm tra phạm vi ủy quyền.
-- **Retry:** timeout có thể làm client gửi lại yêu cầu; test idempotency/conditional update và bảo đảm lần retry không bỏ qua quyết định quyền.
+- **List/search/count:** a role allowed to read one report must not automatically see all reports in the tenant, nor see cross-tenant data even through total record counts.
+- **Export/batch:** an unauthorized item must be excluded or fail the entire batch per chosen policy; never export unauthorized records on PIP failure.
+- **Background jobs:** execution time may differ from enqueue time. Test revoked rights, changed resource states, and how workers verify delegation scope.
+- **Retries:** timeouts may cause clients to resend requests; test idempotency/conditional updates and ensure retries never bypass authorization decisions.
 
-Khi batch cho phép **partial success**, từng mục được xử lý phải có cơ sở `Permit` độc lập; mục `Indeterminate` không được xếp vào nhóm thành công. Nếu chọn **all-or-nothing**, chỉ một mục không đủ quyền phải làm toàn bộ giao dịch bị hủy theo hợp đồng.
+When batches permit **partial success**, every processed item needs an independent `Permit` basis; `Indeterminate` items must never join the success group. Under **all-or-nothing**, a single unauthorized item must abort the entire transaction per contract.
 
-## 9. Kiểm thử cache, thu hồi quyền và TOCTOU
+## 9. Testing Caches, Revocations, and TOCTOU
 
-### Cache cũ khi quyền đã đổi
+### Stale Caches After Permission Changes
 
-Một JWT vẫn còn hạn có thể giữ role `editor` cũ sau khi quyền đã bị thu hồi. Test cần dựa trên **cam kết thời gian hiệu lực**: quyền phải được thu hồi ngay, trong vài giây, hay theo một giới hạn được định nghĩa? Nếu hệ thống yêu cầu hiệu lực gần tức thì, phải kiểm tra sự kiện invalidation hoặc truy vấn nguồn có thẩm quyền; không thể dựa vào cache `Permit` không giới hạn.
+A non-expired JWT may still carry an old `editor` role after permissions were revoked. Tests must match **effectiveness SLAs**: must revocation take effect immediately, within seconds, or within a defined bound? If near-immediate effect is required, test invalidation events or authoritative lookups; never rely on unbounded `Permit` caches.
 
-Các ca quan trọng:
+Key cases:
 
-- Thu hồi role hoặc tenant membership rồi gọi lại action cũ: quyền không còn hiệu lực sau thời hạn cam kết.
-- Đổi `activeTenantId` nhưng giữ cùng subject/resource ID: không tái sử dụng quyết định thuộc tenant trước.
-- Đổi `classification` từ `public` sang `restricted`: cache phải phản ánh chính sách về độ mới.
-- Tài khoản bị vô hiệu, session bị thu hồi: không sử dụng `Permit` đã cấp như bằng chứng vô thời hạn.
-- Nâng phiên bản policy: các node phải có cơ chế nhận biết phiên bản và xử lý an toàn khi không đồng bộ.
+- Revoke role or tenant membership then replay old action: permission ceases within SLA window.
+- Switch `activeTenantId` while keeping identical subject/resource ID: never reuse decisions from the prior tenant.
+- Change `classification` from `public` to `restricted`: caches must obey freshness policy.
+- Disable account or revoke session: never treat issued `Permit` as indefinite proof.
+- Bump policy version: nodes must recognize versions and handle desynchronization safely.
 
-### TOCTOU: quyền hợp lệ ở T1 nhưng không còn đúng ở T3
+### TOCTOU: Valid at T1, Invalid at T3
 
 ```text
-T1: PDP thấy report.status = draft, trả Permit.
-T2: Một giao dịch khác chuyển report sang locked.
-T3: API cố UPDATE report dựa trên quyết định tại T1.
+T1: PDP sees report.status = draft, returns Permit.
+T2: Another transaction moves report to locked.
+T3: API attempts to UPDATE report using T1's decision.
 ```
 
-Test có thể chặn luồng sau T1 bằng barrier trong môi trường thử nghiệm, thực hiện T2 từ request khác, rồi cho T3 tiếp tục. Kỳ vọng không cập nhật và không phát sự kiện thành công. Thực thi thường dùng transaction, kiểm tra phiên bản (optimistic locking), hoặc conditional write với trạng thái và ranh giới tenant trong mệnh đề `WHERE`. Với quyền phụ thuộc nhiều dịch vụ độc lập, phải ghi rõ mức độ nhất quán và cách kiểm tra lại; không được giả định SQL một bảng bảo đảm cả role ở service khác.
+Tests can pause execution after T1 using a test barrier, run T2 from another request, then let T3 resume. Expect zero updates and zero success events. Enforcement typically uses transactions, optimistic version checks, or conditional writes including state and tenant boundaries in `WHERE`. When permissions span multiple independent services, document consistency guarantees and re-checking behavior; never assume single-table SQL guards roles in another service.
 
-## 10. Test lỗi cấu hình và thay đổi chính sách
+## 10. Testing Misconfigurations and Policy Changes
 
-Sự cố không chỉ do hạ tầng ngừng hoạt động; **thay đổi code hoặc policy** cũng tạo đường lỗi cần kiểm thử.
+Outages do not stem solely from infrastructure going down; **code or policy changes** also create failure paths needing tests.
 
-| Tình huống triển khai | Kỳ vọng |
+| Deployment scenario | Expected |
 |---|---|
-| Thêm route `POST /reports/:id/publish` nhưng quên khai báo action | Kiểm thử route coverage phát hiện; runtime từ chối theo default deny |
-| Policy bị lỗi cú pháp | Không coi bản policy hỏng là quyền cho phép |
-| Schema PIP đổi `tenantId` sang `tenant_id` | Trường bắt buộc thiếu → không được cấp quyền |
-| RBAC `Allow` nhưng ABAC `Deny` | Thuật toán kết hợp cho kết quả từ chối như đã thiết kế |
-| Role `admin` cũ gặp loại tài nguyên mới | Không tự mở quyền nếu chưa có policy phù hợp |
-| Một node dùng policy cũ sau rollout | Quyết định thỏa cam kết consistency/version; không vượt quyền thu hồi |
-| Policy chưa tải xong sau deploy | PEP không phục vụ request bảo vệ bằng quyền mặc định mở |
+| Added route `POST /reports/:id/publish` without declaring action | Route coverage check catches it; runtime denies via default deny |
+| Policy has syntax error | Broken policy never treated as grant |
+| PIP schema renames `tenantId` to `tenant_id` | Missing mandatory field → no permission granted |
+| RBAC `Allow` yet ABAC `Deny` | Combining algorithm yields denial as designed |
+| Legacy `admin` role meets new resource type | Never auto-opens without matching policy |
+| One node uses stale policy after rollout | Decisions satisfy consistency/version SLAs; never bypass revocations |
+| Policy not yet loaded after deploy | PEP never serves protected requests with default-open rights |
 
-Hãy chạy test âm tính cho từng action và resource type mới, ngoài các test cho role thông thường. Một registry policy đầy đủ không bảo vệ được endpoint nếu endpoint **không gọi PEP**; do đó cần kiểm tra coverage ở lớp route/service, kể cả đường nội bộ, webhook, GraphQL resolver và tác vụ nền.
+Run negative tests for every new action and resource type in addition to standard role tests. Even a complete policy registry cannot protect an endpoint if the endpoint **skips calling the PEP**; therefore test route/service coverage, including internal routes, webhooks, GraphQL resolvers, and background jobs.
 
-## 11. Quan sát production và đo chất lượng kiểm thử
+## 11. Production Observability and Measuring Test Quality
 
-Chỉ số thành công là **các ranh giới an toàn đã được chứng minh**, không chỉ là số lượng test.
+The success metric is **proven security boundaries**, not raw test count.
 
-| Phạm vi coverage | Cần chứng minh |
+| Coverage dimension | Must prove |
 |---|---|
-| **Dependency faults** | Timeout/lỗi của identity, PIP, PDP, policy store, database, audit đều có đường chặn an toàn |
-| **Authorization branches** | Có test `Permit`, `Deny`, `NotApplicable`, `Indeterminate` và combining conflict |
-| **Resource/tenant** | Role không đủ để truy cập đối tượng khác chủ hoặc tenant khác |
-| **Data paths** | Endpoint chi tiết, list, search, count, export và worker không đi vòng qua ranh giới quyền |
-| **Concurrency** | Version, khóa trạng thái, quyền đã thu hồi được kiểm soát theo yêu cầu |
-| **Observability** | Có request ID, reason code, latency và policy version; không lộ bí mật |
+| **Dependency faults** | Timeouts/errors in identity, PIP, PDP, policy store, DB, and audit all block safely |
+| **Authorization branches** | Tests cover `Permit`, `Deny`, `NotApplicable`, `Indeterminate`, and combining conflicts |
+| **Resource/tenant** | Roles cannot touch cross-owner or cross-tenant objects |
+| **Data paths** | Detail, list, search, count, export, and worker paths never bypass boundaries |
+| **Concurrency** | Versions, state locks, and revoked permissions behave per requirements |
+| **Observability** | Request ID, reason code, latency, and policy version logged; no secrets leaked |
 
-Trong production, theo dõi tỷ lệ `Indeterminate`, timeout PIP/PDP, sai lệch policy version, cache stale, số lần chặn cross-tenant và lỗi cập nhật do version conflict. Sự gia tăng `authorization_unavailable` cần được điều tra; không “sửa” bằng cách trả `Permit` khi PDP không khả dụng.
+In production, track `Indeterminate` rates, PIP/PDP timeouts, policy version drift, stale caches, cross-tenant block counts, and version-conflict update failures. Spikes in `authorization_unavailable` demand investigation; never "fix" them by returning `Permit` when the PDP is down.
 
-**Đánh đổi về tính sẵn sàng:** fail closed có thể làm một API tạm thời không phục vụ được khi PIP/PDP lỗi. Để giảm tác động, có thể dùng timeout hợp lý, circuit breaker, cache có cơ chế xác minh phạm vi/độ mới, dự phòng dịch vụ và vận hành SLO. Nếu thiết kế fallback đặc biệt cho một trường hợp, phải có quy tắc quyền được phê duyệt trước và kiểm thử riêng; fallback không được biến lỗi thành quyền rộng hơn.
+**Availability tradeoff:** fail closed can render an API temporarily unavailable during PIP/PDP outages. To limit impact, use sensible timeouts, circuit breakers, scope/freshness-verified caches, service redundancy, and operational SLOs. If designing a special fallback for a scenario, pre-approve explicit permission rules and test them separately; fallbacks must never turn failures into broader rights.
 
-## 12. Bài tập tình huống
+## 12. Case Study Exercise
 
-Hệ thống đa tenant có endpoint `POST /reports/R42/approve`. Mai là `approver` tenant A; `R42` cũng thuộc tenant A. PDP hỏi PIP về membership, role và trạng thái của report. Cache role tồn tại tối đa 10 phút.
+A multi-tenant system exposes `POST /reports/R42/approve`. Mai is `approver` in tenant A; `R42` also belongs to tenant A. The PDP queries the PIP for membership, role, and report status. Role caches live up to 10 minutes.
 
-Trong ngày, lần lượt xảy ra các sự kiện:
+During the day, the following happen sequentially:
 
-1. PIP timeout khi Mai phê duyệt.
-2. Một node PDP còn giữ role `approver` sau khi Mai bị thu hồi quyền.
-3. PDP trả `Permit` khi report là `draft`, nhưng report bị khóa trước khi ghi.
-4. Job export chứa 20 report tenant A và một report tenant B.
-5. Audit bắt buộc gặp lỗi sau khi PDP `Permit` nhưng trước thao tác ghi.
+1. PIP times out while Mai approves.
+2. One PDP node still holds `approver` after Mai's rights are revoked.
+3. PDP returns `Permit` while report is `draft`, yet report locks before write.
+4. An export job contains 20 tenant A reports and one tenant B report.
+5. Mandatory audit fails after PDP `Permit` yet before the write operation.
 
-**Yêu cầu:** Với từng tình huống, xác định nơi tiêm lỗi, bất biến phải giữ, kết quả ủy quyền/HTTP và những điều cần đối chiếu ở database, response, event queue và audit để chứng minh không xảy ra hành động trái quyền.
+**Task:** For each scenario, identify the fault-injection point, invariant to preserve, authorization/HTTP outcome, and what to check across database, responses, event queues, and audits to prove no unauthorized action occurred.
 
-**Gợi ý:** PIP timeout dẫn đến `Indeterminate` và PEP chặn. Role bị thu hồi phải hết hiệu lực theo thời hạn đã cam kết; cache key/invalidation cần gồm tenant và thuộc tính ảnh hưởng tới quyền. TOCTOU cần conditional update/transaction. Batch phải đánh giá từng item hoặc hủy toàn bộ. Audit bắt buộc lỗi thì không tiếp tục ghi; với audit kết quả sau commit, cần transaction/outbox hoặc cơ chế bền vững tương ứng nếu yêu cầu không mất bằng chứng.
+**Hints:** PIP timeout leads to `Indeterminate` and PEP blocks. Revoked roles must expire within SLA bounds; cache keys/invalidations must include tenant and permission-affecting attributes. TOCTOU requires conditional updates/transactions. Batches must evaluate item-by-item or abort completely. Mandatory audit failure halts writes; for post-commit result audits, use transactions/outboxes or durable equivalents when evidence must never be lost.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**Kiểm thử đường lỗi** chứng minh phân quyền giữ được giới hạn khi một thành phần hoặc một thuộc tính không đáng tin cậy. Một bài test có giá trị khi khẳng định đồng thời: **không có `Permit` hợp lệ thì không có truy cập**, **không có side effect trái phép**, **không rò rỉ dữ liệu qua API/batch/export**, và **có dấu vết đủ để điều tra**. Việc kiểm tra phải đi qua PEP, PDP, PIP và lớp dữ liệu thật, xét đúng subject, action, resource, tenant, context và điều kiện tại thời điểm thực thi. Khi đường lỗi được kiểm tra có hệ thống, fail-safe trở thành thuộc tính có thể chứng minh, không chỉ là một quy tắc được viết trong tài liệu.
+**Error-path testing** proves authorization holds its limits when any component or attribute becomes untrustworthy. A test has real value when it simultaneously asserts: **no valid `Permit`, no access**, **no unauthorized side effects**, **no data leaks via APIs/batches/exports**, and **sufficient trail for investigation**. Verification must exercise the real PEP, PDP, PIP, and data layer across exact subject, action, resource, tenant, context, and execution-time conditions. When error paths are systematically tested, fail-safe becomes a provable property rather than merely a rule written in documentation.

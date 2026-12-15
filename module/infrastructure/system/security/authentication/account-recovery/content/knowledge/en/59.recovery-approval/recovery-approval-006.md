@@ -1,76 +1,76 @@
 # Approval rejection
 
-## 1. Từ chối phê duyệt nghĩa là gì?
+## 1. What does approval rejection mean?
 
-Trong quy trình khôi phục tài khoản, một approval request đề nghị cho phép các thay đổi cụ thể như reset mật khẩu, thay thế đăng ký MFA hoặc đăng ký passkey thay thế. **Approval rejection** là việc người có thẩm quyền không chấp nhận đề nghị đó, theo chính sách xét duyệt áp dụng cho request.
+In an account recovery workflow, an approval request proposes allowing specific changes such as resetting a password, replacing an MFA enrollment, or registering a replacement passkey. **Approval rejection** is the act of an authorized actor declining that proposal under the review policy applicable to the request.
 
-Trong phạm vi `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, kết quả từ chối phải chặn đúng quyền recovery đang được đề nghị, bảo toàn dấu vết quyết định và giúp người yêu cầu biết tuyến tiếp tục được phép. Nó không tự xác nhận người yêu cầu là kẻ gian, cũng không tự cấp quyền khóa hoặc xóa tài khoản gốc.
+Within `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, a rejection outcome must block the proposed recovery capability, preserve the decision audit trail, and inform the requester of allowed next paths. It does not by itself confirm the requester is an attacker, nor does it automatically authorize locking or deleting the underlying account.
 
-Cần phân biệt hai sự kiện:
+Two events must be distinguished:
 
-- **Một phiếu từ chối**: quyết định của một người xét duyệt đối với một revision của đề nghị.
-- **Request bị từ chối**: kết quả cuối cùng khi quy tắc quyết định của request đã được thỏa mãn.
+- **A rejection vote**: one reviewer's decision on a specific proposal revision.
+- **Request rejected**: the terminal outcome when the request's decision rule has been satisfied.
 
-Trong mô hình một người duyệt, hai sự kiện thường xảy ra cùng lúc. Trong mô hình nhiều người duyệt, một phiếu có thể khiến request kết thúc ngay hoặc chỉ được ghi nhận để tiếp tục xét, tùy chính sách.
+In a single-approver model, both events usually occur together. In a multi-approver model, one vote may immediately terminate the request or merely be recorded while review continues, depending on policy.
 
-Ví dụ: một đề nghị thay MFA yêu cầu hai người xem xét. Nếu chính sách quy định bất kỳ một người nào từ chối cũng kết thúc request, phiếu đầu tiên mang ý nghĩa phủ quyết. Nếu chính sách yêu cầu hai phiếu từ chối, phiếu thứ nhất chưa đủ để chuyển trạng thái cuối. Backend phải thực thi quy tắc đã chọn; giao diện không được tự suy diễn từ số nút được bấm.
+For example: an MFA replacement proposal requires two reviewers. If policy specifies that any single rejection terminates the request, the first rejection vote acts as a veto. If policy requires two rejection votes, the first vote is insufficient to transition to the terminal state. The backend must enforce the chosen rule; the UI must never infer finality from button clicks.
 
-## 2. Phân biệt rejection với các kết quả khác
+## 2. Distinguish rejection from other outcomes
 
-Không nên dùng “Reject” cho mọi tình huống chưa thể phê duyệt.
+Do not use "Reject" for every situation that cannot yet be approved.
 
-| Kết quả | Ý nghĩa | Tác động đúng |
+| Outcome | Meaning | Proper effect |
 |---|---|---|
-| `REJECT` | Người có thẩm quyền không chấp nhận đề nghị hiện tại | Ghi phiếu; có thể kết thúc request theo chính sách |
-| `REQUEST_INFORMATION` | Cần bổ sung một loại thông tin được phép | Chuyển sang chờ thông tin hoặc tạo revision mới theo hợp đồng |
-| `ESCALATE` | Người đang xử lý không đủ thẩm quyền hoặc cần chuyên gia | Chuyển tuyến, giữ nguyên giới hạn recovery |
-| `EXPIRED` | Request đã quá thời hạn | Không nhận quyết định mới cho request đó |
-| `CANCELLED` | Request bị hủy theo một hành động hợp lệ | Kết thúc đề nghị mà không giả lập phiếu từ chối |
-| Lỗi hệ thống | Không hoàn tất thao tác do sự cố | Báo chưa xác định kết quả hoặc cho retry; không tự ghi rejection |
+| `REJECT` | Authorized reviewer declines current proposal | Record vote; may terminate request per policy |
+| `REQUEST_INFORMATION` | Permitted type of additional information needed | Move to awaiting info or create new revision per contract |
+| `ESCALATE` | Current handler lacks authority or specialist review is needed | Re-route while maintaining recovery restrictions |
+| `EXPIRED` | Request passed its deadline | Accept no further decisions for that request |
+| `CANCELLED` | Request cancelled via a valid action | Terminate proposal without simulating a rejection vote |
+| System error | Operation incomplete due to outage | Report indeterminate outcome or allow retry; do not auto-record rejection |
 
-Các trạng thái và tên sự kiện ở đây là minh họa. Điều quan trọng là lưu đúng bản chất nghiệp vụ.
+State and event names here are illustrative. What matters is storing the true business semantics.
 
-Nếu công cụ xem bằng chứng bị lỗi kết nối, nhân viên chưa có đủ dữ liệu để quyết định. Không nên ghi “bằng chứng không hợp lệ” chỉ vì ảnh chưa tải được. Nếu có tín hiệu xung đột chưa được giải quyết, tuyến chuyên trách có thể phù hợp hơn một nhãn gian lận.
+If the evidence viewer suffers a network error, staff do not yet have enough data to decide. Never record "invalid evidence" merely because an image failed to load. If unresolved conflict signals exist, a specialized escalation path may be more appropriate than a fraud label.
 
-Từ chối phê duyệt cũng khác với support denial của toàn case. Một request có thể bị từ chối do đề nghị quá rộng, trong khi case vẫn được phép thu thập thêm bằng chứng. Chính sách cũng có thể quy định rằng rejection này kết thúc luôn tuyến recovery hiện tại. Hai đối tượng phải có trạng thái và quy tắc chuyển riêng.
+Approval rejection also differs from a support denial of the entire case. A request may be rejected because the proposal was overly broad while the case is still allowed to gather more evidence. Policy may also state that this rejection ends the current recovery path altogether. Both objects must have separate states and transition rules.
 
-## 3. Những bất biến cần giữ
+## 3. Invariants to preserve
 
-Một thiết kế an toàn duy trì các điều kiện sau:
+A secure design maintains the following conditions:
 
-1. Chỉ người đang có thẩm quyền đối với đúng request và tenant mới được bỏ phiếu từ chối.
-2. Phiếu được gắn với revision và nội dung đề nghị mà người duyệt thực sự đã xem.
-3. Cùng một người không thể vừa đồng ý vừa từ chối trong cùng vòng xét duyệt nếu chính sách chỉ cho một quyết định.
-4. Request ở trạng thái kết thúc không bị một request HTTP đến muộn ghi đè sang kết quả khác.
-5. Khi request đã bị từ chối, không thể dùng nó để cấp hoặc tiêu thụ quyền recovery.
-6. Mọi thay đổi tài khoản cần kiểm tra quyền hợp lệ ở backend, không dựa vào giao diện đã ẩn nút.
-7. Quyết định từ chối không tự khóa tài khoản, đổi thông tin xác thực hoặc thu hồi các phiên không thuộc phạm vi được cho phép.
-8. Retry không tạo thêm phiếu, thêm sự kiện kết thúc hoặc thông báo lặp ngoài ý muốn.
-9. Lịch sử quyết định được giữ lại khi có khiếu nại hoặc một lần xét duyệt mới.
+1. Only someone currently authorized for the exact request and tenant may cast a rejection vote.
+2. Votes bind to the exact revision and proposal content the reviewer actually inspected.
+3. The same person cannot both approve and reject within the same review round if policy allows only one decision.
+4. A request in a terminal state cannot be overwritten into another outcome by a late HTTP request.
+5. Once a request is rejected, it cannot be used to issue or consume recovery capability.
+6. All account changes require backend authorization checks rather than relying on a hidden UI button.
+7. A rejection decision does not automatically lock the account, alter credentials, or revoke sessions outside the permitted scope.
+8. Retries do not create extra votes, duplicate terminal events, or unintended repeat notifications.
+9. Decision history is preserved for appeals or subsequent review rounds.
 
-Một mã request khó đoán chỉ giúp giảm khả năng đoán mò. Nó không thay thế kiểm tra quyền. Người có link vẫn phải được xác thực và phân quyền theo cơ chế của sản phẩm.
+An unguessable request ID reduces guessing risk. It does not replace authorization checks. Anyone holding a link must still be authenticated and authorized under the product's mechanisms.
 
-## 4. Kiểm tra thẩm quyền trước khi nhận phiếu
+## 4. Checking authority before accepting a vote
 
-Tại thời điểm người duyệt bấm từ chối, hệ thống cần kiểm tra lại:
+At the moment a reviewer clicks reject, the system must re-verify:
 
-- Danh tính và phiên của người thao tác có hợp lệ hay không.
-- Người đó có quyền xét duyệt loại recovery và phạm vi tài khoản này hay không.
-- Tenant của người thao tác có khớp với tenant của request hay không.
-- Người đó có thuộc tuyến duyệt hiện hành và có bị giới hạn phạm vi hay không.
-- Chính sách có yêu cầu xác thực lại hoặc yếu tố mạnh trước quyết định hay không.
-- Quy tắc tách người đề nghị và người duyệt có được đáp ứng hay không.
-- Request có còn chờ xét, chưa hết hạn và chưa bị thay thế hay không.
+- Whether the actor's identity and session remain valid.
+- Whether the person holds authority to review this recovery type and account tier.
+- Whether the actor's tenant matches the request's tenant.
+- Whether the person belongs to the current review route and has no scope restrictions.
+- Whether policy requires re-authentication or a strong factor before deciding.
+- Whether proposer-approver separation rules are satisfied.
+- Whether the request is still pending review, unexpired, and not superseded.
 
-Danh sách người duyệt được chụp lúc tạo request phục vụ định tuyến và kiểm toán. Nó không mặc nhiên bảo đảm quyền hiện tại: một nhân viên có thể đã chuyển nhóm hoặc bị thu hồi quyền.
+The approver list captured at request creation serves routing and auditing. It does not automatically guarantee current authority: an employee may have changed teams or had privileges revoked.
 
-Người yêu cầu recovery không được tự thêm mình vào danh sách người duyệt thông qua địa chỉ email mới. Tương tự, một ghi chú “quản lý đã đồng ý cho tôi xử lý” không thay thế kiểm tra phân quyền trên hệ thống.
+A recovery requester must never add themselves to the approver list via a new email address. Likewise, a note claiming "manager approved me to handle this" does not replace system authorization checks.
 
-Nếu quyền đã mất, không ghi phiếu rồi mới báo lỗi. Hệ thống phải từ chối thao tác xử lý request, đồng thời không tiết lộ thêm dữ liệu mà người đó không còn được xem.
+If authority was lost, do not record the vote first and return an error afterward. The system must reject processing the request while avoiding leaking additional data the person is no longer permitted to view.
 
-## 5. Ràng buộc quyết định với đúng nội dung
+## 5. Binding the decision to exact content
 
-Người duyệt cần biết rõ họ đang từ chối điều gì:
+Reviewers must know clearly what they are rejecting:
 
 ```text
 Request: ar_example_608
@@ -81,36 +81,36 @@ Risk assessment: risk_example_924_v3
 Policy version: recovery-policy-example-v6
 ```
 
-Không nên chỉ hiển thị một nút “Từ chối tài khoản”. Đối tượng bị xét là một đề nghị có phạm vi, không phải toàn bộ tư cách của chủ tài khoản.
+Do not display merely a "Reject account" button. What is under review is a scoped proposal, not the account owner's entire standing.
 
-Khi gửi quyết định, client có thể kèm revision và phiên bản request đã đọc. Backend đối chiếu với dữ liệu hiện hành. Nếu đề nghị đã đổi từ reset mật khẩu sang thay MFA, không áp dụng quyết định của màn hình cũ cho payload mới.
+When submitting a decision, the client can include the revision and request version it read. The backend checks against current data. If the proposal changed from password reset to MFA replacement, never apply a decision from the old screen to the new payload.
 
-Một lựa chọn đơn giản là làm payload đề nghị bất biến sau khi gửi. Thay đổi phạm vi, kênh nhận quyền hoặc bằng chứng có ý nghĩa sẽ tạo revision hay vòng xét duyệt mới. Phiếu cũ vẫn tồn tại trong lịch sử nhưng không tự chuyển thành phiếu cho revision mới.
+A simple design choice is making the proposal payload immutable after submission. Changing scope, delivery channel, or material evidence creates a new revision or review round. Old votes remain in history without automatically carrying over to the new revision.
 
-Với bằng chứng bổ sung không thay đổi payload, chính sách vẫn phải xác định có cần yêu cầu người duyệt đọc lại hay không. Không để một phiếu được ghi dựa trên tài liệu mà người duyệt chưa có cơ hội xem.
+For supplemental evidence that does not alter the payload, policy must still define whether reviewers are required to re-read. Never allow a vote to be recorded against documents the reviewer never had a chance to inspect.
 
-## 6. Quy tắc một phiếu và nhiều phiếu
+## 6. Single-vote and multi-vote rules
 
-Các mô hình thường gặp có ngữ nghĩa khác nhau:
+Common models carry different semantics:
 
-| Mô hình | Khi nào rejection kết thúc request? | Điều cần định nghĩa |
+| Model | When does rejection terminate the request? | What must be defined |
 |---|---|---|
-| Một người quyết định | Khi một người hợp lệ từ chối | Cách chọn người có quyền quyết định |
-| Một phiếu phủ quyết | Khi có ít nhất một phiếu từ chối hợp lệ trong lúc đang chờ | Phạm vi và thời điểm quyền phủ quyết còn hiệu lực |
-| Ngưỡng từ chối | Khi đủ số người khác nhau từ chối | Ngưỡng, tập người đủ điều kiện và cách xử lý xung đột |
-| Người quyết định cuối | Phiếu nhóm là khuyến nghị; người được chỉ định kết luận | Phân biệt phiếu tư vấn và quyết định có hiệu lực |
+| Single decider | When one eligible reviewer rejects | How the authorized decider is chosen |
+| Single veto | When at least one valid rejection vote arrives while pending | Scope and timing during which veto remains valid |
+| Rejection threshold | When enough distinct reviewers reject | Threshold, eligible set, and conflict handling |
+| Final decider | Group votes are advisory; designated decider concludes | Separation between advisory votes and binding decision |
 
-Ngưỡng đồng ý và ngưỡng từ chối phải được thiết kế cùng nhau. Không chỉ viết “hai người đồng ý thì approve” ở một service và “một người từ chối thì reject” ở service khác mà không quy định thứ tự kết thúc.
+Approval thresholds and rejection thresholds must be designed together. Never write "two approvals approve" in one service and "one rejection rejects" in another without specifying termination precedence.
 
-Ví dụ, nếu hệ thống chốt ngay sau hai phiếu đồng ý, người thứ ba gửi từ chối sau khi đã chốt không còn là một phiếu phủ quyết có hiệu lực cho request đó. Nếu nghiệp vụ yêu cầu mọi người bắt buộc có quyền phủ quyết trước khi chấp thuận, hệ thống phải chờ đủ người hoặc một cửa sổ xét duyệt được xác định; không thể vừa chốt sớm vừa bảo đảm mọi phiếu tương lai đều có quyền đảo ngược.
+For example, if the system finalizes immediately after two approval votes, a third reviewer sending a rejection after finalization is no longer a valid veto for that request. If business rules require every mandatory reviewer to retain veto power before approval, the system must wait for all required actors or a defined review window; it cannot simultaneously finalize early and guarantee future votes can reverse it.
 
-Nếu nhiều điều kiện kết thúc có thể đồng thời đúng, chính sách cần nêu rõ cách giải quyết, chẳng hạn ưu tiên rejection khi cùng đánh giá một tập phiếu chưa kết thúc. Cả ghi phiếu và đánh giá kết quả phải diễn ra theo một thứ tự được hệ thống bảo đảm, tránh mỗi node tự kết luận theo snapshot khác nhau.
+If multiple termination conditions can become true concurrently, policy must specify resolution order—for example, prioritizing rejection when evaluating an unfinalized vote set together. Both recording votes and evaluating outcomes must follow a system-enforced serialization order so nodes do not reach conflicting conclusions from different snapshots.
 
-Không thay đổi ngưỡng giữa chừng một cách âm thầm. Khi quyền thành viên hoặc chính sách thay đổi đáng kể, có thể cần hủy và mở vòng xét duyệt mới. Việc áp dụng thay đổi khẩn cấp phải có quy tắc và dấu vết riêng.
+Never silently change thresholds mid-flight. When membership or policy changes substantially, cancelling and opening a new review round may be necessary. Emergency overrides require explicit rules and dedicated audit trails.
 
-## 7. Minh họa kiểm tra ngưỡng rejection bằng Java
+## 7. Illustrative rejection threshold check in Java
 
-Đoạn mã sau chỉ trả lời một câu hỏi: tập phiếu từ chối đã được xác thực có đạt ngưỡng từ chối hay chưa. Nó không tính điều kiện chấp thuận, không phân quyền người gọi và không cập nhật cơ sở dữ liệu.
+The snippet below answers one question only: whether a set of validated rejection votes reaches the rejection threshold. It does not evaluate approval conditions, authorize the caller, or update the database.
 
 ```java
 import java.util.Objects;
@@ -143,17 +143,17 @@ public final class RejectionThreshold {
 }
 ```
 
-Trong mô hình một phiếu phủ quyết, `requiredRejectVotes` bằng 1. Trong mô hình ngưỡng, giá trị do chính sách server cung cấp, không lấy từ JSON của người dùng.
+In a single-veto model, `requiredRejectVotes` equals 1. In a threshold model, the value comes from server-side policy, never from user JSON.
 
-`validatedRejectingReviewers` phải được tổng hợp từ các phiếu đã qua kiểm tra: cùng request, cùng revision, đúng thẩm quyền và chưa bị loại theo chính sách. Không nhận danh sách này trực tiếp từ client.
+`validatedRejectingReviewers` must be aggregated from validated votes: matching request, matching revision, proper authority, and not excluded under policy. Never accept this list directly from the client.
 
-Kiểu `Set` tránh đếm cùng một mã người nhiều lần trong phép tính. Tuy nhiên, chống ghi phiếu trùng vẫn cần ràng buộc tại nơi lưu; không thể chỉ dựa vào việc chuyển một danh sách thành `Set` sau khi đã chấp nhận các quyết định mâu thuẫn.
+Using `Set` avoids counting the same person ID multiple times during evaluation. However, preventing duplicate vote writes still requires constraints at the persistence layer; you cannot rely solely on converting a list into a `Set` after already accepting conflicting decisions.
 
-Kết quả `false` chỉ có nghĩa **chưa đủ ngưỡng từ chối**. Nó không đồng nghĩa được chấp thuận. Luồng quyết định đầy đủ còn phải xét điều kiện approve, thời hạn, trạng thái case và thứ tự kết thúc theo chính sách.
+Returning `false` only means **the rejection threshold has not been reached**. It does not mean approved. The full decision flow still checks approval conditions, expiration, case state, and termination precedence under policy.
 
-## 8. API nhận quyết định từ chối
+## 8. API for receiving rejection decisions
 
-Một endpoint minh họa dành cho công cụ xét duyệt:
+An illustrative endpoint for the review tool:
 
 ```http
 POST /recovery-approval-requests/ar_example_608/decisions
@@ -165,49 +165,49 @@ Idempotency-Key: rejection-example-771
   "expectedVersion": 12,
   "decision": "REJECT",
   "reasonCode": "EVIDENCE_REQUIREMENTS_NOT_MET",
-  "comment": "Bằng chứng được đánh giá chưa đáp ứng điều kiện của tuyến này."
+  "comment": "Evaluated evidence does not meet requirements for this route."
 }
 ```
 
-Danh tính người duyệt lấy từ phiên đã xác thực. Server không cho client quyết định `reviewerId`, tenant, số phiếu đã có hoặc trạng thái cuối của request.
+The reviewer's identity comes from the authenticated session. The server must not let the client dictate `reviewerId`, tenant, existing vote counts, or the request's terminal state.
 
-Nếu dùng cookie, endpoint thay đổi trạng thái cần cơ chế chống request giả mạo phù hợp. Link trong email chỉ mở trang; không sử dụng GET để ghi phiếu, vì trình quét email có thể tự mở link.
+If cookies are used, state-changing endpoints require appropriate anti-CSRF protection. Email links only open the page; never use GET to record votes, because email scanners may prefetch links automatically.
 
-Phản hồi cần phân biệt ghi nhận phiếu và kết thúc request:
+Responses should distinguish recording a vote from terminating the request:
 
 ```json
 {
   "decisionRecorded": true,
   "recordedDecision": "REJECT",
   "requestState": "PENDING_REVIEW",
-  "message": "Đã ghi nhận quyết định; vòng xét duyệt chưa kết thúc."
+  "message": "Decision recorded; review round has not concluded."
 }
 ```
 
-Nếu phiếu này đạt điều kiện kết thúc, `requestState` có thể là `REJECTED`. Không trả cùng một thông điệp “đã từ chối recovery” cho cả hai trường hợp.
+If this vote satisfies termination conditions, `requestState` can be `REJECTED`. Never return the same "recovery rejected" message for both situations.
 
-Các chi tiết như số phiếu, danh tính người duyệt khác và lý do nội bộ chỉ hiển thị khi người gọi có quyền. API dành cho người yêu cầu recovery nên có một hợp đồng phản hồi riêng, tránh lộ cấu trúc xét duyệt hoặc dữ liệu chống gian lận.
+Details such as vote counts, identities of other reviewers, and internal rationales should appear only when the caller is authorized. APIs serving the recovery requester should have a separate response contract to avoid exposing review structure or anti-fraud data.
 
-## 9. Giao dịch ghi phiếu và chốt rejection
+## 9. Transaction for recording a vote and finalizing rejection
 
-Một thao tác từ chối bền vững thường gồm:
+A resilient rejection operation typically includes:
 
-1. Xác thực, kiểm tra quyền và kiểm tra đầu vào cơ bản.
-2. Bắt đầu giao dịch, đọc hoặc khóa request theo chiến lược đồng thời đã chọn.
-3. Kiểm tra trạng thái, hạn dùng, proposal revision và các điều kiện liên quan của case.
-4. Kiểm tra người duyệt còn đủ điều kiện trong ngữ cảnh hiện hành.
-5. Kiểm tra idempotency và phiếu trước đó của cùng người trong cùng vòng.
-6. Ghi phiếu từ chối cùng mã lý do, chủ thể, thời điểm và phiên bản chính sách.
-7. Đánh giá điều kiện kết thúc dựa trên tập phiếu hợp lệ.
-8. Nếu đủ điều kiện, chuyển request sang `REJECTED` và vô hiệu hóa khả năng cấp quyền recovery của request.
-9. Cập nhật case theo chính sách, ghi audit và outbox cần thiết.
-10. Commit rồi gửi phản hồi; xử lý thông báo ở bước riêng.
+1. Authenticate, authorize, and perform basic input validation.
+2. Start a transaction, and read or lock the request per the chosen concurrency strategy.
+3. Check state, expiration, proposal revision, and relevant case conditions.
+4. Verify the reviewer remains eligible in the current context.
+5. Check idempotency and prior votes by the same person in the same round.
+6. Record the rejection vote with reason code, principal, timestamp, and policy version.
+7. Evaluate termination conditions over the valid vote set.
+8. If met, transition the request to `REJECTED` and disable the request's ability to grant recovery capability.
+9. Update the case per policy, and write required audit and outbox records.
+10. Commit and return the response; handle notification delivery in a separate step.
 
-Có thể dùng ràng buộc duy nhất cho `(request_id, proposal_revision, reviewer_id)` nếu mỗi người chỉ có một phiếu trong một vòng. Nếu người dùng gửi lại cùng quyết định, trả kết quả đã lưu. Nếu gửi quyết định trái ngược, báo xung đột theo hợp đồng; không ghi đè phiếu cũ.
+A unique constraint on `(request_id, proposal_revision, reviewer_id)` can enforce one vote per person per round. If the user resends the exact same decision, return the saved result. If they send a conflicting decision, return a conflict per contract; do not overwrite the prior vote.
 
-Nếu chính sách cho phép rút hoặc thay phiếu khi chưa kết thúc, đó phải là thao tác riêng có phân quyền, lịch sử và đánh giá lại kết quả. Không cho một câu lệnh cập nhật trực tiếp xóa mất dấu vết của phiếu trước.
+If policy permits withdrawing or changing a vote before finalization, that must be a separate operation with authorization, history, and outcome re-evaluation. Never allow a direct update statement to erase the trace of an earlier vote.
 
-Một cập nhật trạng thái có điều kiện có thể là:
+A conditional state transition might be:
 
 ```sql
 UPDATE recovery_approval_request
@@ -223,81 +223,81 @@ WHERE tenant_id = :tenant_id
   AND expires_at > CURRENT_TIMESTAMP;
 ```
 
-Câu SQL chỉ minh họa việc chốt trạng thái; điều kiện đủ phiếu và mọi kiểm tra quyền phải được thực hiện trong ranh giới nhất quán phù hợp. Không gọi riêng câu lệnh này dựa trên `reasonCode` người dùng gửi.
+The SQL only illustrates finalizing state; vote sufficiency and all permission checks must occur within an appropriate consistency boundary. Never invoke this statement directly from a user-supplied `reasonCode`.
 
-Nếu cập nhật không được đúng một hàng, không tiếp tục gửi thông báo request đã bị từ chối. Hệ thống phải đọc lại nguyên nhân: xung đột phiên bản, hết hạn hoặc một trạng thái kết thúc đã được ghi trước. Các phần ghi thuộc thao tác mới phải rollback khi thất bại, trừ trường hợp hợp đồng cố ý lưu phiếu độc lập và diễn đạt rõ điều đó.
+If exactly one row is not updated, do not proceed with sending a request-rejected notification. The system must inspect the cause: version conflict, expiration, or an already-written terminal state. Writes belonging to the failed operation must roll back unless the contract intentionally persists an independent vote and states so explicitly.
 
-## 10. Quyết định đồng thời và thao tác đến muộn
+## 10. Concurrent decisions and late operations
 
-Giả sử người A đang đồng ý và người B đang từ chối cùng request. Hai giao dịch không được độc lập nhìn thấy `PENDING_REVIEW`, tự ghi kết quả cuối rồi lần lượt ghi đè nhau.
+Suppose person A approves while person B rejects the same request. Two transactions must not independently observe `PENDING_REVIEW`, write their own terminal outcome, and overwrite each other.
 
-Có thể tuần tự hóa bằng khóa bản ghi request hoặc dùng optimistic concurrency cùng cơ chế retry có kiểm tra. Bất kỳ luồng nào tính kết quả phải dựa trên phiên bản và tập phiếu được bảo vệ bởi cùng chiến lược.
+Operations can be serialized by locking the request record or using optimistic concurrency with controlled retries. Any path computing the outcome must rely on versions and vote sets protected by the same strategy.
 
-| Tình huống | Cách xử lý |
+| Scenario | Handling |
 |---|---|
-| Rejection đã kết thúc trước | Luồng approval đến sau không được cấp quyền recovery |
-| Approval đã kết thúc trước | Phiếu rejection mới không được ghi đè lịch sử bằng đường xử lý thông thường |
-| Request đã hết hạn | Không nhận phiếu mới cho vòng đó |
-| Request đã bị thay thế | Yêu cầu người duyệt mở revision hiện hành |
-| Cùng người gửi hai quyết định | Ràng buộc và chính sách phiếu quyết định cách trả xung đột |
+| Rejection finalized first | Late approval flow must not grant recovery capability |
+| Approval finalized first | New rejection vote must not overwrite history via normal processing |
+| Request already expired | Accept no new votes for that round |
+| Request already superseded | Require reviewer to open current revision |
+| Same person submits two decisions | Constraints and vote policy dictate conflict response |
 
-Trường hợp approval đã có hiệu lực rồi xuất hiện thông tin nguy hiểm không nên được giải quyết bằng việc sửa cột trạng thái thành `REJECTED` như thể chưa từng approve. Cần quy trình thu hồi quyền recovery hoặc ứng phó bảo mật có thẩm quyền, bảo toàn sự kiện cũ và xử lý cả trường hợp quyền đã được tiêu thụ.
+When an effective approval already exists and dangerous information surfaces afterward, resolve it through an authorized recovery revocation or security response workflow rather than mutating the state column to `REJECTED` as though approval never happened—preserving prior events and handling cases where capability was already consumed.
 
-Điểm thực thi reset mật khẩu, thay MFA hoặc đăng ký passkey phải kiểm tra quyền recovery còn hợp lệ. Một cache chứa kết quả approval cũ không được tiếp tục cấp quyền sau khi có sự kiện thu hồi hợp lệ. Với rejection xảy ra trước khi approval hợp lệ, hệ thống không được tạo grant từ request đó ngay từ đầu.
+Points executing password reset, MFA replacement, or passkey registration must verify recovery capability remains valid. A cache holding an old approval result must not keep granting access after a valid revocation event. For rejections occurring before valid approval, the system must not mint a grant from that request in the first place.
 
-## 11. Kết thúc quyền của request, không gây khóa tài khoản ngoài ý muốn
+## 11. Terminating request authority without unintended account lockouts
 
-Khi request chuyển sang `REJECTED`, các thao tác liên quan cần có phạm vi rõ ràng:
+When a request transitions to `REJECTED`, related actions need a clear scope:
 
-- Không cho tạo quyền thực thi recovery từ request đã từ chối.
-- Không cho một lời mời xét duyệt cũ tạo thêm quyết định có hiệu lực cho request kết thúc.
-- Đóng phiên thao tác hoặc token chỉ phục vụ riêng vòng recovery đó nếu hợp đồng yêu cầu.
-- Hủy công việc nhắc duyệt và chặn gửi thông báo không còn phù hợp.
-- Cập nhật case thành tiếp tục thu thập, chờ khiếu nại hoặc kết thúc theo chính sách đã định.
+- Prevent creating recovery execution capability from the rejected request.
+- Prevent stale review invitations from producing valid decisions on the closed request.
+- Close sessions or tokens dedicated solely to that recovery round if required by contract.
+- Cancel review reminder jobs and suppress obsolete notifications.
+- Update the case to continue collection, await appeal, or close per defined policy.
 
-Không dùng email hay accountId làm điều kiện rộng để thu hồi mọi phiên của tài khoản. Nếu kẻ ngoài có thể tạo một đề nghị thất bại rồi khiến nạn nhân bị đăng xuất toàn bộ, rejection đã trở thành công cụ quấy rối hoặc từ chối dịch vụ.
+Never use email or `accountId` as a broad predicate to revoke all active sessions of the account. If an outsider can submit a failing proposal and force the victim to be logged out everywhere, rejection becomes a harassment or denial-of-service tool.
 
-Việc tạm khóa tài khoản do có bằng chứng bị chiếm đoạt thuộc quy trình bảo vệ tài khoản riêng. Nó có thể được kích hoạt từ tín hiệu trong case, nhưng cần điều kiện và thẩm quyền tương ứng; không phải hậu quả mặc định của một phiếu từ chối.
+Temporarily locking an account due to evidence of compromise belongs to a separate account-protection workflow. It can be triggered by signals in the case, but requires appropriate conditions and authority; it is not the default consequence of a rejection vote.
 
-Nếu có quyền recovery được cấp từ một request khác, cần xác định quan hệ xung đột giữa các case theo chính sách. Không mặc nhiên thu hồi quyền đó chỉ vì một đề nghị không liên quan bị từ chối.
+If another request granted a recovery capability, determine conflict rules across cases per policy. Never automatically revoke that capability merely because an unrelated proposal was rejected.
 
-## 12. Lý do nội bộ và phản hồi bên ngoài
+## 12. Internal reason codes and external feedback
 
-Mã lý do nên phản ánh điều đã được xác lập:
+Reason codes should reflect what was actually established:
 
-| Mã minh họa | Ý nghĩa | Không nên suy diễn |
+| Illustrative code | Meaning | Must not be inferred |
 |---|---|---|
-| `EVIDENCE_REQUIREMENTS_NOT_MET` | Chưa đáp ứng điều kiện bằng chứng | Không tự kết luận người yêu cầu gian lận |
-| `REQUESTED_SCOPE_NOT_ALLOWED` | Phạm vi thao tác không được phép trong tuyến này | Không tự từ chối mọi tuyến recovery khác |
-| `VERIFIED_POLICY_RESTRICTION` | Có hạn chế được xác lập theo chính sách | Không công bố thông tin nội bộ không cần thiết |
-| `CONFIRMED_ABUSE` | Có kết luận lạm dụng từ đánh giá được tin cậy | Không dùng chỉ vì người dùng phàn nàn hoặc liên hệ nhiều lần |
+| `EVIDENCE_REQUIREMENTS_NOT_MET` | Evidence criteria not satisfied | Do not automatically conclude the requester is fraudulent |
+| `REQUESTED_SCOPE_NOT_ALLOWED` | Requested scope not allowed on this route | Do not automatically deny all other recovery routes |
+| `VERIFIED_POLICY_RESTRICTION` | Policy restriction established | Do not disclose unnecessary internal details |
+| `CONFIRMED_ABUSE` | Abuse concluded from trusted evaluation | Do not use merely because a user complained or contacted repeatedly |
 
-Các lỗi như hết hạn hoặc sai revision nên được ghi theo sự kiện tương ứng, thay vì gán sai lý do nghiệp vụ cho người duyệt.
+Errors such as expiration or revision mismatch should be recorded under their corresponding events rather than misattributing a business reason to a reviewer.
 
-Phản hồi cho người yêu cầu có thể là:
+Feedback to the requester might read:
 
-> Đề nghị khôi phục hiện tại chưa được chấp thuận. Chúng tôi chưa thể cho phép các thay đổi được đề nghị qua yêu cầu này. Bạn có thể xem các bước tiếp theo được cung cấp trong kênh hỗ trợ chính thức hoặc gửi yêu cầu xem xét nếu đủ điều kiện. Mã tham chiếu chỉ phục vụ theo dõi; không chia sẻ mật khẩu, OTP hoặc mã khôi phục trong cuộc trò chuyện.
+> Your current recovery proposal has not been approved. We are unable to authorize the requested changes through this request. You may review the next steps provided in the official support channel or submit a review request if eligible. The reference ID is for tracking only; do not share passwords, OTPs, or recovery codes in chat.
 
-Thông điệp cụ thể cần phù hợp với tình trạng cuối và mức xác thực của kênh. Không nói toàn bộ tài khoản “đã bị khóa” nếu chỉ có request bị từ chối. Không hứa khiếu nại chắc chắn làm thay đổi kết quả.
+Specific wording must fit the final status and the channel's authentication level. Do not say the entire account is "locked" if only the request was rejected. Do not promise that an appeal will certainly overturn the outcome.
 
-Không tiết lộ người duyệt nào từ chối, phần thông tin nào đã đúng, ngưỡng chống gian lận hoặc yếu tố xác thực đang đăng ký cho một người chưa có quyền biết. Việc dùng câu chữ chung cũng cần đi cùng kiểm soát API tra cứu, mã phản hồi và hành vi thông báo để tránh lộ trạng thái tài khoản.
+Never disclose which reviewer rejected, which partial information matched, anti-fraud thresholds, or registered authentication factors to someone not authorized to know. Using generic wording must also be paired with controls on lookup APIs, response codes, and notification behavior to avoid leaking account state.
 
-## 13. Thông báo, audit và retry
+## 13. Notifications, auditing, and retries
 
-Ghi phiếu và chốt request là hai loại sự kiện khác nhau. Có thể dùng các tên sự kiện:
+Recording a vote and finalizing a request are two distinct event types. Event names such as these can be used:
 
 ```text
 APPROVAL_REJECTION_VOTE_RECORDED
 RECOVERY_APPROVAL_REQUEST_REJECTED
 ```
 
-Sự kiện đầu không tự động làm phát thông báo từ chối cuối cùng cho người yêu cầu. Chỉ khi request thực sự kết thúc, hệ thống mới gửi thông báo tương ứng theo chính sách.
+The first event does not automatically send a final rejection notice to the requester. Only when the request truly terminates does the system send the corresponding notice per policy.
 
-Outbox cho sự kiện kết thúc có thể mang mã request, revision, mã sự kiện và khóa mẫu thông báo. Không đưa token, OTP, ảnh giấy tờ hoặc ghi chú nhạy cảm vào message bus chỉ vì tiện xử lý.
+An outbox record for the terminal event can carry request ID, revision, event code, and notification template key. Never push tokens, OTPs, document images, or sensitive notes onto a message bus merely for convenience.
 
-Consumer cần chống trùng theo sự kiện, người nhận và loại thông báo. Nếu gửi email thất bại, retry gửi bằng sự kiện cũ; không mở request trở lại, không ghi thêm phiếu hoặc tạo thêm quyết định cuối.
+Consumers must deduplicate by event, recipient, and notification type. If email delivery fails, retry sending the existing event; never reopen the request, record another vote, or emit another terminal decision.
 
-Audit nên đủ để xác định:
+Audit trails should suffice to determine:
 
 ```text
 request_id / proposal_revision
@@ -311,54 +311,54 @@ occurred_at / correlation_id
 notification_event_reference
 ```
 
-Thời điểm của phiếu và thời điểm kết thúc có thể khác nhau. Lưu riêng giúp tránh diễn giải rằng người đầu tiên bỏ phiếu đã tự quyết định toàn bộ kết quả.
+Vote timestamps and finalization timestamps may differ. Storing them separately prevents misinterpreting the first voter as having unilaterally decided the entire outcome.
 
-Ghi chú tự do phải có giới hạn, hướng dẫn và kiểm soát truy cập. Không ghi bí mật xác thực hay sao chép giấy tờ vào log. Thời hạn lưu và quyền đọc cần phù hợp từng loại dữ liệu; không mặc định lưu mọi thứ vô thời hạn.
+Free-form comments need length limits, guidance, and access controls. Never write authentication secrets or copy ID documents into logs. Retention durations and read permissions must match each data type; do not default to keeping everything indefinitely.
 
-## 14. Khiếu nại và xét duyệt lại
+## 14. Appeals and re-review
 
-Người dùng hợp lệ vẫn có thể không được chấp thuận vì bằng chứng không đủ hoặc đề nghị không phù hợp. Tuyến khiếu nại cần giúp xem xét sai sót hoặc bằng chứng mới mà không biến thành cách bỏ qua chính sách.
+Legitimate users can still be denied due to insufficient evidence or an unsuitable proposal. An appeal route should allow reviewing errors or new evidence without turning into a way to bypass policy.
 
-Một lần xét lại cần:
+A re-review should:
 
-1. Liên kết với request và quyết định cũ.
-2. Ghi lý do xem xét cùng bằng chứng bổ sung được phép thu thập.
-3. Xác định revision, chính sách và tuyến duyệt áp dụng cho vòng mới.
-4. Kiểm tra lại quyền, độ mới bằng chứng và rủi ro.
-5. Giữ nguyên lịch sử vòng cũ, không xóa phiếu để giả lập kết quả khác.
+1. Link to the prior request and decision.
+2. Record the review reason along with permitted supplemental evidence.
+3. Determine the revision, policy, and approval route applicable to the new round.
+4. Re-check permissions, evidence freshness, and risk.
+5. Preserve the prior round's history without deleting votes to fabricate a different result.
 
-Có thể tạo request mới hoặc một vòng mới trong cùng mô hình dữ liệu. Dù cách nào, phiếu cũ không tự trở thành phiếu của vòng mới và token của vòng bị từ chối không được kích hoạt lại.
+You can create a new request or a new round within the same data model. Either way, old votes do not automatically carry over to the new round, and tokens from a rejected round must never be reactivated.
 
-Khiếu nại không được ưu tiên phê duyệt chỉ vì số lần liên hệ, vị trí xã hội hoặc sức ép với nhân viên. Hệ thống có thể áp dụng giới hạn chống lạm dụng, đồng thời giữ tuyến hỗ trợ cho sai sót và nhu cầu tiếp cận hợp lệ.
+Appeals must not receive preferential approval merely because of contact volume, social standing, or pressure on staff. The system can apply anti-abuse throttling while preserving a support route for mistakes and legitimate accessibility needs.
 
-Nếu không còn phương thức recovery nào được cho phép, phải nói rõ giới hạn hiện tại. Không hứa rằng người duyệt khác sẽ có thể mở tài khoản bằng một bộ câu hỏi yếu hơn.
+If no permitted recovery method remains, state current limits honestly. Never promise that a different reviewer will unlock the account using a weaker set of questions.
 
-## 15. Tình huống xuyên suốt
+## 15. End-to-end scenario
 
-Hà mất passkey cuối cùng và đề nghị đăng ký passkey thay thế. Request revision 4 được chuyển tới hai người duyệt, theo chính sách một phiếu từ chối hợp lệ là đủ để kết thúc khi request còn chờ.
+Ha loses her last passkey and proposes registering a replacement passkey. Request revision 4 is routed to two reviewers under a policy where one valid rejection vote suffices to terminate while pending.
 
-1. Người duyệt A mở request và xem đúng bản đề nghị, bằng chứng cùng phiên bản chính sách.
-2. A xác định bằng chứng chưa đáp ứng điều kiện. A chọn mã lý do phù hợp; không gắn nhãn gian lận khi chưa có kết luận đó.
-3. Backend kiểm tra phiên, quyền hiện tại, tenant, revision và trạng thái request.
-4. Trong giao dịch, hệ thống ghi phiếu của A, đánh giá quy tắc và chuyển request sang `REJECTED`, đồng thời ghi audit cùng outbox.
-5. Người duyệt B đang mở màn hình cũ gửi approval. Backend phát hiện request đã kết thúc và không tạo quyền đăng ký passkey mới.
-6. A bị timeout rồi gửi lại cùng khóa idempotency. Hệ thống trả lại kết quả đã lưu, không thêm phiếu hoặc gửi thêm thông báo cuối.
-7. Request bị từ chối không làm khóa tài khoản, xóa passkey hay thu hồi phiên hợp lệ của Hà trên thiết bị khác nếu có.
-8. Hà được thông báo kết quả phù hợp và có thể cung cấp bằng chứng mới qua tuyến xem xét lại được cho phép.
+1. Reviewer A opens the request and views the exact proposal, evidence, and policy version.
+2. A determines evidence does not meet requirements. A picks the appropriate reason code without applying a fraud label lacking such a conclusion.
+3. The backend checks session, current authority, tenant, revision, and request state.
+4. In a transaction, the system records A's vote, evaluates rules, transitions the request to `REJECTED`, and writes audit and outbox records.
+5. Reviewer B, looking at an older screen, submits an approval. The backend detects the request is already terminal and issues no passkey registration capability.
+6. A experiences a timeout and retries with the same idempotency key. The system returns the stored result without adding a vote or sending another terminal notification.
+7. The rejected request does not lock Ha's account, delete passkeys, or revoke Ha's valid sessions on other devices if any exist.
+8. Ha receives an appropriate notification and can provide new evidence through an authorized reconsideration path.
 
-Nếu một vòng mới được mở, hệ thống tạo ngữ cảnh xét duyệt mới, không sửa request revision 4 thành đã chấp thuận. Quyền recovery của vòng mới chỉ được tạo sau khi mọi điều kiện hiện hành được đáp ứng.
+If a new round opens, the system creates a fresh review context rather than editing request revision 4 to approved. Recovery capability for the new round is created only after all current conditions are met.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common design pitfalls
 
-- **Đồng nhất phiếu từ chối với kết quả cuối:** thông báo sai khi mô hình nhiều người chưa kết thúc.
-- **Không xác định thứ tự kết thúc:** approval và rejection đồng thời ghi đè nhau.
-- **Tin quyền từ lúc gửi email:** người đã mất quyền vẫn quyết định được request.
-- **Bỏ qua revision:** quyết định cũ áp dụng cho đề nghị mới hoặc phạm vi lớn hơn.
-- **Cho sửa phiếu tại chỗ không có lịch sử:** mất khả năng giải thích ai đã quyết định điều gì.
-- **Dùng GET để reject:** trình quét link hoặc thao tác mở nhầm gây thay đổi trạng thái.
-- **Tự khóa toàn tài khoản khi reject:** biến yêu cầu thất bại thành công cụ gây hại cho nạn nhân.
-- **Gửi email trước khi commit:** người dùng nhận kết quả chưa hề có hiệu lực.
-- **Dùng retry để ghi thêm phiếu:** tạo dữ liệu trùng và sai ngưỡng quyết định.
-- **Mở lại token cũ khi khiếu nại thành công:** bỏ qua phạm vi và thời hạn của vòng xét duyệt mới.
+- **Equating a rejection vote with the final result:** wrong notifications when a multi-reviewer round is still open.
+- **Not defining termination precedence:** concurrent approvals and rejections overwrite each other.
+- **Trusting permissions from email-send time:** someone whose privileges were revoked can still decide a request.
+- **Ignoring revision:** old decisions apply to modified proposals or broader scope.
+- **Allowing in-place vote edits without history:** loses accountability for who decided what.
+- **Using GET to reject:** link scanners or accidental opens alter state.
+- **Locking the entire account on rejection:** turns failed requests into an attack tool against victims.
+- **Sending emails before commit:** users receive outcomes that never took effect.
+- **Using retries to record extra votes:** creates duplicates and corrupts decision thresholds.
+- **Reopening old tokens on successful appeal:** bypasses the scope and expiration of the new review round.
 
-Approval rejection được thực hiện đúng khi quyết định gắn với đúng người, đúng thẩm quyền, đúng revision và đúng quy tắc kết thúc. Kết quả phải được lưu nhất quán, chặn quyền recovery của đề nghị đã bị từ chối và giữ nguyên ranh giới với tài khoản gốc. Các bước thông báo và xét lại giúp người dùng tiếp tục theo tuyến được phép mà không làm giảm tiêu chuẩn xác minh.
+Approval rejection is implemented properly when decisions bind to the right person, authority, revision, and termination rule. Outcomes must be persisted consistently, block recovery capability for the rejected proposal, and preserve boundaries around the underlying account. Notifications and reconsideration steps let users proceed through permitted routes without lowering verification standards.

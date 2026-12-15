@@ -1,111 +1,111 @@
-# Gán manager trong Identity Enrollment
+# Assigning Managers in Identity Enrollment
 
-Khi một nhân viên mới gia nhập tổ chức, hệ thống Identity and Access Management (IAM) không chỉ cần tạo tài khoản mà còn cần biết **ai chịu trách nhiệm quản lý công việc và xác nhận nhu cầu truy cập của nhân viên đó**. Trong nhiều doanh nghiệp, người quản lý trực tiếp là một mắt xích quan trọng khi phê duyệt quyền truy cập, rà soát định kỳ hoặc xác nhận thay đổi nhiệm vụ. Nếu gán sai manager, yêu cầu cấp quyền có thể đến nhầm người, quyền nhạy cảm có thể được phê duyệt thiếu thẩm quyền, hoặc danh tính đã chuyển bộ phận vẫn giữ quyền cũ.
+When a new employee joins an organization, an Identity and Access Management (IAM) system must not only create an account, but also know **who is accountable for managing that employee's work and confirming their access needs**. In many enterprises, the direct manager is a key link in approving access requests, conducting periodic reviews, or confirming duty changes. If the wrong manager is assigned, access requests can route to the wrong person, sensitive privileges can be approved without proper authority, or an identity transferring departments may retain stale permissions.
 
-**Gán manager (manager assignment)** trong **Identity Enrollment** là việc thiết lập, xác minh và duy trì **quan hệ giữa một danh tính với người quản lý hoặc chủ thể chịu trách nhiệm được chỉ định**. Quan hệ này được lưu bằng định danh ổn định và được dùng trong các quy trình quản trị danh tính, cấp quyền và vòng đời **Joiner–Mover–Leaver (JML)**.
+**Manager assignment** in **Identity Enrollment** is the process of establishing, verifying, and maintaining the **relationship between an identity and a designated manager or accountable principal**. This relationship is stored using stable identifiers and used across identity governance, provisioning, and **Joiner–Mover–Leaver (JML)** lifecycle workflows.
 
-Bài học tập trung vào **gán và quản lý quan hệ manager** trong hệ thống IAM. Nội dung liên hệ **nguồn nhân sự có thẩm quyền, IdP, SSO, SCIM, RBAC/ABAC, service account, quy trình phê duyệt, kiểm toán và giảm quyền truy cập tồn dư**.
+This lesson focuses on **assigning and managing manager relationships** in an IAM system. It connects **authoritative HR sources, IdP, SSO, SCIM, RBAC/ABAC, service accounts, approval workflows, auditing, and reducing residual access**.
 
-## 1. Gán manager là gì?
+## 1. What is manager assignment?
 
-Trong ngữ cảnh IAM, **manager** thường là người quản lý trực tiếp của một chủ thể trong cơ cấu tổ chức. Hệ thống có thể sử dụng quan hệ này để:
+In an IAM context, a **manager** is typically the direct line manager of a principal within the organizational hierarchy. The system can use this relationship to:
 
-- Biết **ai xác nhận vai trò và nhu cầu công việc** khi một danh tính được đăng ký.
-- Định tuyến **yêu cầu cấp quyền hoặc gia hạn quyền** đến đúng người.
-- Chọn người tham gia **access review / access certification**.
-- Xác định tuyến quản lý khi nhân viên **chuyển nhóm, đổi vai trò hoặc nghỉ việc**.
-- Tìm người cần được thông báo khi có tài khoản hoặc quyền truy cập **không còn phù hợp**.
-- Hỗ trợ cơ cấu tổ chức, truy vấn cấp quản lý và các quy trình nhân sự liên quan.
+- Know **who confirms the role and job needs** when an identity is enrolled.
+- Route **access requests or access renewals** to the right person.
+- Select participants for **access reviews / access certification**.
+- Identify reporting lines when an employee **changes teams, switches roles, or leaves**.
+- Find whom to notify when an account or permission **is no longer appropriate**.
+- Support org charts, management-chain lookups, and related HR workflows.
 
-Một quan hệ đơn giản có thể biểu diễn:
+A simple relationship can be represented as:
 
 ```text
 employee-105  --reportsTo-->  employee-019
       │                          │
-   Nhân viên                Manager trực tiếp
+   Employee                Direct manager
 ```
 
-Trong ví dụ này, `employee-019` là **định danh của manager**, không phải tên hiển thị hoặc email của manager.
+In this example, `employee-019` is the **manager's identifier**, not the manager's display name or email address.
 
-**Lưu ý:** Việc xuất hiện trong trường `managerId` không tự động cấp cho manager mọi quyền trên tài khoản, dữ liệu hay hệ thống mà nhân viên sử dụng. Quyền phê duyệt hoặc quản trị phải được **chính sách phân quyền riêng** cho phép và kiểm tra tại thời điểm thao tác.
+**Note:** Appearing in the `managerId` field does not automatically grant the manager every permission over the employee's accounts, data, or systems. Approval or administrative rights must be granted by **separate authorization policies** and checked at operation time.
 
-### 1.1. Quan hệ manager là thuộc tính có tham chiếu
+### 1.1. The manager relationship is a referential attribute
 
-Một số thuộc tính như `department` hoặc `jobTitle` chứa mã hoặc chuỗi mô tả. Ngược lại, `managerId` là thuộc tính **tham chiếu đến một danh tính khác**.
+Attributes such as `department` or `jobTitle` hold codes or descriptive strings. By contrast, `managerId` is an attribute that **references another identity**.
 
-Điều này tạo ra một số yêu cầu bổ sung:
+This introduces additional requirements:
 
-1. Danh tính manager phải tồn tại hoặc được xác định theo một quy trình hợp lệ.
-2. Khóa tham chiếu cần **ổn định và có namespace rõ ràng**.
-3. Hệ thống phải biết **nguồn có thẩm quyền** và thời điểm quan hệ có hiệu lực.
-4. Quan hệ không được tạo chu kỳ trái chính sách, ví dụ A quản lý B đồng thời B quản lý A trong sơ đồ cấp trên trực tiếp.
-5. Khi manager chuyển vị trí hoặc nghỉ việc, các quan hệ phụ thuộc cần được đánh giá lại.
+1. The manager identity must exist or be resolved via a valid workflow.
+2. Reference keys must be **stable and clearly namespaced**.
+3. The system must know the **authoritative source** and when the relationship takes effect.
+4. Relationships must not form policy-violating cycles, such as A managing B while B manages A in a direct reporting tree.
+5. When a manager changes positions or leaves, dependent relationships must be re-evaluated.
 
-### 1.2. Phân biệt manager với những vai trò trách nhiệm khác
+### 1.2. Distinguishing manager from other accountability roles
 
-| Khái niệm | Nhiệm vụ thường gặp | Có luôn trùng manager trực tiếp không? |
+| Concept | Typical duties | Always the same as direct manager? |
 |---|---|---|
-| **Line manager** | Quản lý công việc, nhân sự và xác nhận nhu cầu theo cơ cấu tổ chức. | Đây thường là giá trị của quan hệ `managerId`. |
-| **Access approver** | Phê duyệt một loại quyền theo chính sách và phạm vi được giao. | Không. Quyền nhạy cảm có thể cần chủ dữ liệu hoặc bảo mật. |
-| **Resource owner** | Chịu trách nhiệm về hệ thống hoặc tập dữ liệu được truy cập. | Không. Chủ ứng dụng có thể ở đơn vị khác. |
-| **Identity sponsor** | Bảo trợ nhà thầu, đối tác hoặc khách bên ngoài. | Không nhất thiết có quan hệ quản lý nhân sự. |
-| **Service account owner** | Chịu trách nhiệm cho danh tính workload/ứng dụng và vòng đời credential. | Thường là một nhóm kỹ thuật, không phải line manager. |
-| **Delegate approver** | Xử lý yêu cầu thay người phê duyệt trong phạm vi, thời hạn được ủy quyền. | Là quan hệ ủy quyền riêng. |
-| **Administrator** | Có đặc quyền quản trị tài khoản, hệ thống hoặc chính sách. | Manager không mặc nhiên là Administrator. |
+| **Line manager** | Manages work, personnel, and confirms needs per org structure. | This is typically the value of `managerId`. |
+| **Access approver** | Approves a specific access type per policy and delegated scope. | No. Sensitive access may require data owners or security. |
+| **Resource owner** | Accountable for the accessed system or dataset. | No. Application owners may sit in another unit. |
+| **Identity sponsor** | Sponsors contractors, partners, or external guests. | Not necessarily an HR reporting relationship. |
+| **Service account owner** | Accountable for workload/application identities and credential lifecycles. | Usually a technical team, not a line manager. |
+| **Delegate approver** | Handles requests on behalf of an approver within delegated scope and timeframe. | A separate delegation relationship. |
+| **Administrator** | Holds administrative privileges over accounts, systems, or policies. | A manager is not an Administrator by default. |
 
-Cần đặt tên dữ liệu rõ ràng: `lineManagerId`, `sponsorId`, `resourceOwnerId`, `approverId` hoặc `ownerTeamId` có ý nghĩa khác nhau. Không nên gộp tất cả vào một trường `manager` nếu nghiệp vụ có nhiều kiểu trách nhiệm.
+Use clear data naming: `lineManagerId`, `sponsorId`, `resourceOwnerId`, `approverId`, or `ownerTeamId` have distinct meanings. Avoid collapsing all of them into one `manager` field when the business has multiple accountability types.
 
-## 2. Vì sao gán manager quan trọng trong IAM lifecycle?
+## 2. Why manager assignment matters in the IAM lifecycle
 
-Gán manager tưởng như chỉ là cập nhật hồ sơ nhân sự nhưng có thể ảnh hưởng đến quyền truy cập và kiểm soát bảo mật.
+Manager assignment looks like a simple HR profile update, yet it directly affects authorization and security controls.
 
-### 2.1. Joiner: đúng người xác nhận đúng quyền
+### 2.1. Joiner: the right person confirms the right access
 
-Một nhân viên mới cần ứng dụng làm việc theo bộ phận. Nếu manager được lấy từ nguồn nhân sự đúng và cập nhật, yêu cầu có thể chuyển tới người có thẩm quyền xác nhận nhiệm vụ.
+A new hire needs departmental applications to work. If the manager is pulled from an accurate, up-to-date HR source, requests route to someone authorized to confirm duties.
 
-Nếu thông tin manager sai:
+If manager data is wrong:
 
-- Yêu cầu cấp quyền có thể bị gửi đến người không biết nhân viên.
-- Các quyền cần thiết không được phê duyệt kịp thời.
-- Quyền đặc biệt có thể được duyệt mà không có đánh giá phù hợp.
-- Hồ sơ onboarding có thể không xác định được người chịu trách nhiệm khi có ngoại lệ.
+- Access requests may be sent to someone unfamiliar with the employee.
+- Required permissions are not approved on time.
+- Special privileges may be approved without proper evaluation.
+- Onboarding records may lack an accountable owner when exceptions arise.
 
-### 2.2. Mover: thay đổi manager thường báo hiệu thay đổi ngữ cảnh quyền
+### 2.2. Mover: manager changes often signal access context changes
 
-Khi nhân viên chuyển nhóm, người quản lý mới có thể xác nhận nhu cầu truy cập hiện tại. Tuy nhiên thay đổi manager **không đồng nghĩa chắc chắn phải thay toàn bộ role**; chính sách cần xét cả bộ phận, chức danh, nhiệm vụ, dự án, phạm vi dữ liệu và các ngoại lệ.
+When an employee transfers teams, the new manager can confirm current access needs. However, a manager change **does not automatically mean all roles must change**; policies must consider department, job title, duties, projects, data scope, and exceptions.
 
-Sai lầm phổ biến là chỉ sửa `managerId` nhưng không kiểm tra những quyền đã được cấp bởi người quản lý cũ. Một số quyền có thể cần thu hồi ngay; số khác được giữ trong thời gian bàn giao có kiểm soát.
+A common mistake is updating `managerId` without reviewing permissions previously approved by the former manager. Some permissions may need immediate revocation; others remain during a controlled handover window.
 
-### 2.3. Leaver: giảm quyền truy cập tồn dư
+### 2.3. Leaver: reducing residual access
 
-Khi nhân viên nghỉ việc, hệ thống cần thu hồi quyền theo thời điểm hiệu lực từ nguồn có thẩm quyền. Manager có thể nhận thông báo, giúp bàn giao tài nguyên và xác nhận ngoại lệ. Nhưng quy trình Leaver **không nên phụ thuộc hoàn toàn** vào việc manager nhấn nút duyệt mới có thể chặn truy cập, đặc biệt khi cần xử lý khẩn cấp.
+When an employee leaves, the system must revoke access at the effective time from the authoritative source. The manager may receive notifications, assist with resource handover, and confirm exceptions. However, the Leaver workflow **must not depend entirely** on a manager clicking an approval button before blocking access, especially for urgent terminations.
 
-Đối với manager rời đi, IAM phải rà soát **những nhân viên, nhà thầu hoặc tài khoản kỹ thuật đang trỏ tới họ** để tránh yêu cầu bị kẹt ở một người không còn hoạt động.
+When a manager departs, IAM must inspect **all employees, contractors, or technical accounts pointing to them** so requests do not stall with an inactive user.
 
-## 3. Dữ liệu cần có khi gán manager
+## 3. Data needed when assigning a manager
 
-Một quan hệ manager có thể gồm những trường sau:
+A manager relationship may include the following fields:
 
-| Trường | Ý nghĩa | Yêu cầu quản trị |
+| Field | Meaning | Governance requirement |
 |---|---|---|
-| `subjectId` | Danh tính được gán người quản lý. | Khóa nội bộ ổn định. |
-| `managerId` | Danh tính người quản lý trực tiếp. | Khóa tham chiếu ổn định, tồn tại trong miền hợp lệ. |
-| `relationshipType` | Loại quan hệ: trực tiếp, bảo trợ, quản lý dự án… | Được định nghĩa rõ; tránh hiểu nhầm quyền. |
-| `sourceSystem` | Hệ thống có thẩm quyền phát hành quan hệ. | Ví dụ HRIS, hệ thống hợp đồng được chấp thuận. |
-| `sourceRecordId` | Mã liên kết bản ghi ở nguồn. | Hỗ trợ đối soát và sửa sai. |
-| `effectiveFrom` | Thời điểm quan hệ bắt đầu có hiệu lực. | Dùng để xử lý chuyển manager theo lịch. |
-| `effectiveTo` | Thời điểm kết thúc quan hệ, nếu có. | Phục vụ chuyển vai trò và lưu lịch sử. |
-| `observedAt` | Thời điểm IAM tiếp nhận hoặc ghi nhận. | Phân biệt thời điểm nhận với hiệu lực nghiệp vụ. |
-| `verificationStatus` | Trạng thái đã xác minh nguồn/quan hệ. | Không xem dữ liệu tự khai là đã duyệt. |
-| `changeEventId` | Mã sự kiện thay đổi. | Chống xử lý lặp và phục vụ audit. |
+| `subjectId` | Identity being assigned a manager. | Stable internal key. |
+| `managerId` | Direct manager's identity. | Stable reference key existing in a valid domain. |
+| `relationshipType` | Relationship type: direct, sponsorship, project management… | Clearly defined; prevents privilege confusion. |
+| `sourceSystem` | Authoritative system issuing the relationship. | E.g., HRIS, approved contract system. |
+| `sourceRecordId` | Source record link ID. | Supports reconciliation and remediation. |
+| `effectiveFrom` | Timestamp when the relationship takes effect. | Handles scheduled manager transfers. |
+| `effectiveTo` | Timestamp when the relationship ends, if any. | Supports role changes and history retention. |
+| `observedAt` | Timestamp when IAM ingested or recorded it. | Distinguishes ingestion time from business effective time. |
+| `verificationStatus` | Source/relationship verification state. | Never treat self-asserted data as approved. |
+| `changeEventId` | Change event ID. | Prevents duplicate processing and supports auditing. |
 
-**Không phải mọi hệ thống đều cần lưu tất cả trường trong bảng trong cùng một bản ghi.** Đây là cấu trúc khái niệm để thiết kế, không phải schema chuẩn bắt buộc.
+**Not every system needs to store all fields in this table within a single record.** This is a conceptual design structure, not a mandatory standard schema.
 
-### 3.1. Dùng định danh ổn định thay cho email và tên
+### 3.1. Use stable identifiers instead of emails and names
 
-Tên manager có thể trùng; email có thể đổi khi chuyển miền hoặc đổi tên, và đôi khi được tái sử dụng. Nếu một tài khoản nghỉ việc rồi email cũ được cấp cho người khác, việc gán theo email có thể trỏ đến sai người.
+Manager names can collide; emails can change during domain migrations or renames, and are sometimes reused. If a departed account's email is reassigned to someone else, email-based manager assignment can point to the wrong person.
 
-Ví dụ tốt về mặt khái niệm:
+Conceptually sound example:
 
 ```json
 {
@@ -118,141 +118,141 @@ Ví dụ tốt về mặt khái niệm:
 }
 ```
 
-Các mã ở trên là dữ liệu giả. Trong triển khai thật, cần xác định **namespace** của mỗi ID. Nếu HRIS dùng mã `019` và IdP cũng có `019`, hệ thống không được mặc nhiên cho rằng hai mã này chỉ cùng một người. Cần một bảng ánh xạ hoặc khóa danh tính thống nhất.
+These IDs are fictional. In real deployments, define the **namespace** for each ID. If HRIS uses `019` and the IdP also has `019`, the system must not assume both refer to the same individual. A mapping table or unified identity key is required.
 
-### 3.2. Giá trị manager có thể thay đổi theo thời gian
+### 3.2. Manager values can vary over time
 
-Gán manager có thể được nhập trước ngày nhân viên bắt đầu công việc; chuyển manager có thể được lập lịch trong tương lai; sự kiện thay đổi có thể đến trễ. Vì vậy cần phân biệt:
+Manager assignments can be entered prior to an employee's start date; manager transfers can be scheduled for the future; change events can arrive late. Distinguish carefully between:
 
-- **Effective time:** khi quan hệ bắt đầu đúng về nghiệp vụ.
-- **Observed/received time:** khi IAM nhận được dữ liệu.
-- **Processing time:** khi hệ thống xử lý hoặc đồng bộ.
-- **Review time:** khi người có thẩm quyền kiểm tra quan hệ có còn đúng không.
+- **Effective time:** when the relationship becomes business-valid.
+- **Observed/received time:** when IAM receives the data.
+- **Processing time:** when the system processes or synchronizes it.
+- **Review time:** when an authorized reviewer verifies whether the relationship remains valid.
 
-Ví dụ, HRIS thông báo ngày 25/11 rằng nhân viên sẽ chuyển sang quản lý mới từ 01/12. Không nên cho manager mới phê duyệt toàn bộ quyền trước ngày hiệu lực chỉ vì hệ thống đã nhận thông báo, trừ khi quy trình cho phép chuẩn bị và phê duyệt trước được xác định rõ.
+For example, HRIS announces on Nov 25 that an employee moves to a new manager on Dec 1. The new manager should not be allowed to approve full permissions before the effective date merely because the notice arrived early, unless a pre-approval workflow is explicitly defined.
 
-## 4. Nguồn có thẩm quyền và bước xác minh manager
+## 4. Authoritative sources and manager verification steps
 
-Thông tin manager có thể đến từ nhiều nguồn:
+Manager information can come from several sources:
 
-- **Hệ thống nhân sự (HRIS):** quan hệ quản lý trực tiếp cho nhân viên.
-- **Hệ thống quản lý nhà thầu:** sponsor hoặc người phụ trách nhà thầu.
-- **Hệ thống dự án:** quản lý dự án hoặc người phê duyệt phạm vi dự án.
-- **Service catalog:** owner team hoặc chủ thể chịu trách nhiệm cho service account.
-- **Biểu mẫu onboarding:** yêu cầu gán, được kiểm tra và phê duyệt trước khi áp dụng.
+- **HR system (HRIS):** direct line-management relationships for employees.
+- **Contractor management system:** sponsors or personnel overseeing contractors.
+- **Project system:** project managers or project-scoped approvers.
+- **Service catalog:** owner teams or principals accountable for service accounts.
+- **Onboarding forms:** assignment requests that are verified and approved before application.
 
-Nguồn chuẩn phải được xác định **theo loại quan hệ**, không chỉ theo trường tên `manager`. Ví dụ HRIS có thể là nguồn chuẩn cho line manager nhưng không quyết định người duyệt quyền production của ứng dụng, vì quyền đó do chủ tài nguyên kiểm soát.
+Authoritative sources must be designated **per relationship type**, not merely by field name `manager`. For instance, HRIS may be authoritative for line managers while not governing who approves production application access, which is controlled by resource owners.
 
-### 4.1. Không tin giá trị do người dùng tự khai để thay đổi luồng duyệt
+### 4.1. Do not trust self-asserted values to alter approval routing
 
-Giả sử biểu mẫu đăng ký cho phép người dùng nhập email manager và hệ thống gửi mọi yêu cầu cấp quyền tới địa chỉ được nhập. Nếu không xác minh, người dùng có thể điền tài khoản do chính mình kiểm soát hoặc một người sẵn lòng phê duyệt, từ đó tạo đường cấp quyền trái chính sách.
+Suppose a registration form lets users type in a manager's email and routes all access requests to that address. Without verification, a user could enter an account they control or a colluding person, creating an unauthorized approval path.
 
-Một quy trình an toàn hơn:
+A safer workflow:
 
-1. Nhận giá trị manager từ nguồn có thẩm quyền hoặc yêu cầu thay đổi có kiểm soát.
-2. Kiểm tra manager có phải danh tính hợp lệ, đang hoạt động và thuộc phạm vi quản lý phù hợp.
-3. Với thay đổi quan trọng, yêu cầu xác nhận từ bên có thẩm quyền độc lập.
-4. Đánh dấu trạng thái xác minh trước khi dùng quan hệ để định tuyến phê duyệt nhạy cảm.
-5. Ghi nguồn, sự kiện và thời điểm hiệu lực.
+1. Obtain the manager value from an authoritative source or a controlled change request.
+2. Verify the manager is a valid, active identity within an appropriate management scope.
+3. For critical changes, require confirmation from an independent authority.
+4. Mark verification status before using the relationship to route sensitive approvals.
+5. Record source, event, and effective time.
 
-### 4.2. Kiểm tra manager trước khi chấp nhận quan hệ
+### 4.2. Validating the manager before accepting the relationship
 
-| Kiểm tra | Vấn đề muốn tránh |
+| Check | Problem prevented |
 |---|---|
-| Manager tồn tại trong registry được tin cậy. | Gán đến ID không có thật. |
-| Manager có trạng thái phù hợp. | Gửi yêu cầu tới tài khoản đã nghỉ hoặc bị khóa. |
-| Manager thuộc loại subject được phép. | Vô tình gán service account làm quản lý nhân sự. |
-| Quan hệ nằm trong cơ cấu/phạm vi đã được xác minh. | Gán sang đơn vị không có thẩm quyền. |
-| Không tự quản lý chính mình nếu chính sách cấm. | Tự phê duyệt, tạo vòng lặp. |
-| Không có chu kỳ quản lý bất hợp lệ. | Lỗi truy vấn cấp trên, luồng duyệt vô hạn. |
-| Ngày hiệu lực không mâu thuẫn với sự kiện mới hơn. | Ghi đè quan hệ hiện hành bằng sự kiện cũ. |
-| Có cách xử lý khi manager chưa được tạo. | Onboarding bị treo hoặc gán placeholder sai. |
+| Manager exists in a trusted registry. | Assigning to a non-existent ID. |
+| Manager has a valid status. | Routing requests to a terminated or locked account. |
+| Manager is an allowed subject type. | Accidentally assigning a service account as an HR manager. |
+| Relationship falls within verified org/scope. | Assigning across unauthorized units. |
+| Not managing oneself if policy forbids it. | Self-approval and loops. |
+| No invalid management cycles. | Broken manager-chain lookups, infinite approval loops. |
+| Effective date does not conflict with newer events. | Overwriting current relationships with stale events. |
+| Handling defined when manager is not yet created. | Onboarding stalls or assigns bogus placeholders. |
 
-Các quy tắc phụ thuộc mô hình doanh nghiệp. Ví dụ lãnh đạo cao nhất có thể không có manager trực tiếp; `managerId=null` có thể là trạng thái hợp lệ theo quy định, thay vì tạo một tài khoản giả để vượt validation.
+Rules depend on the enterprise model. For instance, top executives may have no direct manager; `managerId=null` can be a valid state by rule rather than creating a dummy account to pass validation.
 
-## 5. Quy trình gán manager trong Identity Enrollment
+## 5. Manager assignment workflow in Identity Enrollment
 
-Một luồng cơ bản cho nhân viên mới có thể diễn ra như sau.
+A basic flow for a new hire may proceed as follows.
 
-### Bước 1 — Nhận thông tin Joiner
+### Step 1 — Receive Joiner details
 
-Nguồn nhân sự gửi hồ sơ gia nhập, mã nhân viên, thời điểm bắt đầu, bộ phận và mã người quản lý dự kiến. Sự kiện cần có định danh nguồn và thông tin hiệu lực để có thể xử lý lại an toàn.
+The HR source sends the hire record, employee ID, start time, department, and expected manager ID. Events must carry source identifiers and effective metadata for safe replay.
 
-### Bước 2 — Kiểm tra identity của chủ thể
+### Step 2 — Verify the principal's identity
 
-IAM xác minh hồ sơ gia nhập hợp lệ, kiểm tra trùng bản ghi và tạo hoặc liên kết danh tính của nhân viên. Nếu nguồn chưa đáp ứng mức bảo đảm cần thiết, trạng thái có thể tạm chờ. Việc manager đã được cung cấp **không thay thế** bước identity proofing.
+IAM validates the hire record, checks for duplicates, and creates or links the employee's identity. If the source has not met required assurance, status may stay pending. Having a manager supplied **does not replace** identity proofing.
 
-### Bước 3 — Giải quyết định danh của manager
+### Step 3 — Resolve the manager's identity
 
-Hệ thống ánh xạ mã manager ở HRIS tới `subjectId` chuẩn trong identity registry. Nếu manager chưa có tài khoản IdP nhưng đã có hồ sơ nhân sự tin cậy, quan hệ có thể cần được giữ ở trạng thái chờ cho tới khi liên kết hoàn tất; không tự chọn người có tên giống nhất.
+The system maps the HRIS manager ID to the canonical `subjectId` in the identity registry. If the manager lacks an IdP account yet has a trusted HR record, the relationship may need to remain pending until linking finishes; never automatically pick the closest-matching name.
 
-### Bước 4 — Kiểm tra chính sách quan hệ
+### Step 4 — Validate relationship policies
 
-Xác minh trạng thái manager, cấu trúc tổ chức, thời điểm hiệu lực và những điều kiện bổ sung theo chính sách. Kiểm tra lỗi tự tham chiếu, vòng lặp và yêu cầu phê duyệt thay đổi nếu có.
+Check manager status, organizational structure, effective time, and policy conditions. Check for self-references, cycles, and any change-approval requirements.
 
-### Bước 5 — Ghi quan hệ vào hệ thống quản trị danh tính
+### Step 5 — Persist the relationship in the identity governance system
 
-Lưu bản ghi `subjectId → managerId` cùng nguồn, phiên bản, trạng thái và thời điểm hiệu lực. Nên phân biệt **quan hệ mong muốn** từ nguồn với **quan hệ thực tế** được lưu ở từng ứng dụng.
+Save the `subjectId → managerId` record with source, version, status, and effective time. Separate **desired relationships** from sources from **actual relationships** stored in each application.
 
-### Bước 6 — Đồng bộ tới IdP và hệ thống cần thiết
+### Step 6 — Synchronize to IdP and required systems
 
-IdP hoặc directory có thể nhận thuộc tính manager qua API, connector hoặc quy trình provisioning. Ứng dụng nào cần quan hệ này phải được đăng ký và chỉ nhận trường cần thiết theo quyền được cấp.
+The IdP or directory may receive the manager attribute via API, connector, or provisioning workflow. Consuming applications must be registered and receive only necessary fields per granted permissions.
 
-### Bước 7 — Kích hoạt luồng phê duyệt phù hợp
+### Step 7 — Trigger appropriate approval flows
 
-Nếu chính sách yêu cầu manager xác nhận quyền truy cập, hệ thống định tuyến tới người có thẩm quyền, đồng thời kiểm tra phạm vi quyền và trường hợp cần resource owner/security approval.
+If policy requires manager confirmation of access, route to the authorized person while checking permission scope and cases needing resource owner or security approval.
 
-### Bước 8 — Readback và kiểm toán
+### Step 8 — Readback and audit
 
-Đọc lại giá trị manager trong registry và những hệ thống đích quan trọng, đối chiếu với trạng thái mục tiêu, ghi kết quả và mở tác vụ khắc phục nếu đồng bộ thất bại. Khi mọi điều kiện cần thiết đều thỏa mãn, cập nhật trạng thái enrollment.
+Read back the manager value from the registry and critical target systems, compare against target state, record results, and open remediation tasks if sync fails. Once all required conditions hold, update enrollment status.
 
-### 5.1. Sơ đồ luồng
+### 5.1. Flow diagram
 
 ```mermaid
 flowchart TD
-    HR["HRIS: Joiner + manager source ID"] --> V["Xác minh hồ sơ và ngày hiệu lực"]
-    V --> E["Tạo hoặc liên kết identity nhân viên"]
-    E --> R["Resolve manager ID sang identity chuẩn"]
-    R --> C{"Quan hệ hợp lệ?"}
-    C -->|"Không/chưa rõ"| X["Giữ pending, tạo yêu cầu xác minh"]
+    HR["HRIS: Joiner + manager source ID"] --> V["Verify record and effective date"]
+    V --> E["Create or link employee identity"]
+    E --> R["Resolve manager ID to canonical identity"]
+    R --> C{"Valid relationship?"}
+    C -->|"No / unclear"| X["Keep pending, create verification request"]
     X --> R
-    C -->|"Có"| G["Ghi manager relationship có provenance"]
-    G --> P["Đồng bộ IdP / Directory / ứng dụng"]
-    P --> Q{"Đối soát đúng trạng thái?"}
-    Q -->|"Lỗi"| F["Retry có kiểm soát / xử lý ngoại lệ"]
+    C -->|"Yes"| G["Record manager relationship with provenance"]
+    G --> P["Sync IdP / Directory / applications"]
+    P --> Q{"Reconciled to expected state?"}
+    Q -->|"Error"| F["Controlled retry / exception handling"]
     F --> P
-    Q -->|"Đúng"| A["Định tuyến approval đúng chính sách"]
-    A --> L["Audit và hoàn tất enrollment"]
+    Q -->|"Match"| A["Route approvals per policy"]
+    A --> L["Audit and complete enrollment"]
 ```
 
-Điều kiện “đúng trạng thái” cần được xác định theo hệ thống đích; một API trả về thành công có thể chỉ có nghĩa lệnh đã được chấp nhận và đang được xử lý bất đồng bộ.
+"Expected state" must be defined per target system; an API returning success may only mean the command was queued for asynchronous processing.
 
-## 6. Gán manager trong IdP, SSO và SCIM
+## 6. Manager assignment in IdP, SSO, and SCIM
 
-### 6.1. IdP và directory giữ quan hệ nhưng không quyết định mọi quyền
+### 6.1. IdP and directory store relationships but do not decide all permissions
 
-**Identity Provider (IdP)** hoặc directory có thể lưu thuộc tính quản lý, chẳng hạn manager reference. Ứng dụng dùng thông tin này để hiển thị cơ cấu tổ chức hoặc định tuyến nghiệp vụ.
+An **Identity Provider (IdP)** or directory can store management attributes, such as a manager reference. Applications use this data to render org charts or route business workflows.
 
-Tuy nhiên:
+However:
 
-- Thông tin manager trong profile không bảo đảm đã được xác minh.
-- Một số IdP/ứng dụng dùng các khóa khác nhau, cần ánh xạ đúng.
-- Sửa trường manager ở IdP không mặc nhiên cập nhật nguồn nhân sự có thẩm quyền.
-- Khả năng đọc/sửa thuộc tính manager phải được phân quyền; không để người dùng tự sửa nếu thuộc tính này chi phối quyền nhạy cảm.
+- Manager info in a profile does not guarantee it has been verified.
+- Different IdPs/applications may use different keys requiring accurate mapping.
+- Editing the manager field in the IdP does not automatically update the authoritative HR source.
+- Read/write access to the manager attribute must be restricted; never let users edit it themselves if it governs sensitive permissions.
 
-### 6.2. SSO truyền claims theo chính sách
+### 6.2. SSO passes claims per policy
 
-Với **Single Sign-On (SSO)**, ứng dụng có thể nhận các claims qua giao thức như SAML hoặc OpenID Connect (OIDC), nếu IdP được cấu hình phát hành. Có hệ thống gửi claim về manager, có hệ thống không.
+With **Single Sign-On (SSO)**, applications can receive claims via protocols like SAML or OpenID Connect (OIDC) if the IdP is configured to issue them. Some systems emit manager claims; others do not.
 
-Một claim được IdP ký hợp lệ **không đồng nghĩa manager đã được xác minh**. Hệ thống đích vẫn cần kiểm tra issuer, audience, thời hạn và nguồn/trạng thái của thuộc tính. Nếu ứng dụng dùng manager để phân quyền, phải xác định xử lý thế nào khi claim thiếu hoặc đã cũ.
+A validly signed IdP claim **does not mean the manager is verified**. The target system must still validate issuer, audience, expiration, and attribute provenance/status. If an application uses manager data for authorization, define how missing or stale claims are handled.
 
-**Không nên gửi email, số điện thoại hoặc toàn bộ sơ đồ nhân sự tới mọi ứng dụng chỉ vì hệ thống hỗ trợ SSO**. Chỉ phát hành thông tin cần thiết cho mục đích đã phê duyệt.
+**Do not broadcast emails, phone numbers, or full org charts to every application simply because SSO is enabled.** Release only the information required for approved purposes.
 
-### 6.3. SCIM có thể mang tham chiếu manager
+### 6.3. SCIM can carry manager references
 
-**System for Cross-domain Identity Management (SCIM)** chuẩn hóa một số thao tác quản lý đối tượng User và Group giữa hệ thống nguồn/cấp phát và hệ thống đích. Trong **SCIM Enterprise User extension**, thuộc tính `manager` có thể được biểu diễn như một tham chiếu người quản lý; các trường như `value`, `$ref` và `displayName` mang ý nghĩa khác nhau.
+**System for Cross-domain Identity Management (SCIM)** standardizes certain operations on User and Group objects between provisioning sources and target systems. In the **SCIM Enterprise User extension**, the `manager` attribute can represent a manager reference; fields such as `value`, `$ref`, and `displayName` carry distinct meanings.
 
-Ví dụ minh họa một đối tượng User với phần mở rộng Enterprise (lược bỏ nhiều thuộc tính khác):
+Illustrative example of a User object with the Enterprise extension (other attributes omitted):
 
 ```json
 {
@@ -270,51 +270,51 @@ Ví dụ minh họa một đối tượng User với phần mở rộng Enterpri
 }
 ```
 
-Đây là **payload minh họa**, cần kiểm tra đặc tả và khả năng thực tế của từng SCIM provider/server trước khi dùng. Đặc biệt:
+This is an **illustrative payload**; inspect each SCIM provider/server's specification and actual capabilities before use. Specifically:
 
-- Giá trị `manager.value` được hiểu theo danh tính của **đối tượng quản lý trong hệ thống SCIM liên quan**; không tự giả định trùng `managerId` của HRIS.
-- Manager có thể cần được provision trước khi tham chiếu được giải quyết.
-- Các sản phẩm có thể hỗ trợ một phần hoặc không hỗ trợ đồng bộ manager.
-- `displayName` là tên mô tả, không nên là khóa để kiểm soát quyền.
-- SCIM chỉ giúp đồng bộ đối tượng; **không tự xác nhận manager có quyền phê duyệt yêu cầu hoặc thu hồi phiên truy cập**.
+- `manager.value` is interpreted as the identity of the **manager object inside that SCIM system**; never assume it matches the HRIS `managerId`.
+- The manager may need to be provisioned first before the reference resolves.
+- Products may partially support or omit manager synchronization.
+- `displayName` is a descriptive label and should not act as an access-control key.
+- SCIM only syncs objects; **it does not verify that a manager is authorized to approve requests or revoke active sessions**.
 
-Đối với một hệ thống đích không hỗ trợ tham chiếu manager, IAM có thể cần connector riêng, chỉ đồng bộ một giá trị phù hợp hoặc không gửi dữ liệu manager nếu ứng dụng không cần.
+For target systems lacking manager-reference support, IAM may need a custom connector, sync only a suitable scalar value, or omit manager data if unnecessary.
 
-### 6.4. Gán manager khác với cấp quyền
+### 6.4. Assigning a manager differs from granting permissions
 
-**RBAC (Role-Based Access Control)** định nghĩa quyền theo vai trò, còn **ABAC (Attribute-Based Access Control)** có thể sử dụng thuộc tính và ngữ cảnh. Manager là một **quan hệ thuộc tính** có thể tham gia quyết định, ví dụ:
+**RBAC (Role-Based Access Control)** defines permissions by role, whereas **ABAC (Attribute-Based Access Control)** can evaluate attributes and context. Manager is a **relational attribute** that can participate in decisions—for example:
 
-- Manager của một đơn vị được xem trạng thái phê duyệt truy cập của nhân viên trực thuộc.
-- Manager được đề xuất là một approver cho quyền chuẩn nhưng không được tự gán quyền quản trị cấp cao.
-- Manager của một dự án chỉ được xem yêu cầu liên quan đến dự án đó.
+- A unit manager may view access approval statuses of direct reports.
+- A manager may be proposed as an approver for standard access without being allowed to self-assign high-level admin rights.
+- A project manager may view only requests pertaining to that project.
 
-Cần phân biệt quan hệ `reportsTo` với quyền `canApproveAccess`; việc hệ thống tìm ra manager mới chỉ là **một đầu vào** cho quyết định cho phép thao tác.
+Separate the `reportsTo` relationship from the `canApproveAccess` permission; resolving a manager is only **one input** to an authorization decision.
 
-## 7. Cách manager tham gia quy trình phê duyệt quyền
+## 7. How managers participate in access approval workflows
 
-Không phải yêu cầu nào cũng cần manager duyệt, và manager không phải người duy nhất có thẩm quyền.
+Not every request needs manager approval, and the manager is not the sole authority.
 
-| Loại yêu cầu | Người có thể tham gia xét duyệt | Kiểm soát bổ sung |
+| Request type | Potential reviewers | Additional controls |
 |---|---|---|
-| Quyền làm việc cơ bản theo vai trò | Chính sách tự động hoặc manager xác nhận theo quy trình. | Đối chiếu trạng thái công tác và role mục tiêu. |
-| Quyền truy cập dữ liệu nhạy cảm | Manager + data/resource owner theo chính sách. | Phạm vi dữ liệu, mục đích, thời hạn và audit. |
-| Quyền Administrator / production | Chủ hệ thống, nhóm bảo mật hoặc approver độc lập phù hợp. | SoD, PAM/JIT, MFA, giới hạn phiên và thời gian. |
-| Quyền dự án của nhà thầu | Sponsor nội bộ + chủ dự án/tài nguyên. | Ngày hết hạn hợp đồng, phạm vi và owner. |
-| Quyền workload/service account | Service owner + resource owner hoặc nhóm bảo mật. | Workload attestation, secret/token lifecycle. |
-| Gia hạn quyền tạm thời | Người có thẩm quyền tại thời điểm gia hạn. | Kiểm tra lại nhu cầu và kết quả sử dụng. |
+| Baseline role-based work access | Automated policy or manager confirmation per workflow. | Cross-check employment state and target role. |
+| Sensitive data access | Manager + data/resource owner per policy. | Data scope, purpose, expiration, and audit. |
+| Administrator / production access | System owner, security team, or appropriate independent approver. | SoD, PAM/JIT, MFA, session and time limits. |
+| Contractor project access | Internal sponsor + project/resource owner. | Contract end date, scope, and owner. |
+| Workload/service account access | Service owner + resource owner or security team. | Workload attestation, secret/token lifecycle. |
+| Temporary access renewal | Authorized approver at renewal time. | Re-verify need and actual usage. |
 
-### 7.1. Chính sách phê duyệt dựa trên quan hệ manager
+### 7.1. Approval policies based on manager relationships
 
-Giả sử nhân viên thuộc bộ phận Finance cần xem báo cáo nội bộ. Chính sách có thể yêu cầu:
+Suppose an employee in Finance needs to view internal reports. Policy may require:
 
-1. Identity đang hoạt động và thuộc đơn vị Finance từ nguồn có thẩm quyền.
-2. Yêu cầu có mục đích rõ và tài nguyên hợp lệ.
-3. Approver là manager hiện hành **hoặc người được ủy quyền hợp lệ**.
-4. Người phê duyệt không phải chính người yêu cầu trong trường hợp SoD cấm.
-5. Nếu quyền vượt ngưỡng nhạy cảm, cần resource owner duyệt bổ sung.
-6. Mọi phê duyệt gắn với quyền, phạm vi, thời điểm và chính sách cụ thể.
+1. Identity is active and belongs to Finance per an authoritative source.
+2. Request states a clear purpose and valid resource.
+3. Approver is the current manager **or a valid delegate**.
+4. Approver is not the requester when SoD prohibits self-approval.
+5. If sensitivity exceeds a threshold, additional resource owner approval is required.
+6. Every approval binds to specific permissions, scope, timestamp, and policy.
 
-Một mẫu logic khái niệm:
+Conceptual logic pattern:
 
 ```text
 canApprove(request, approver) =
@@ -328,101 +328,101 @@ canApprove(request, approver) =
     AND NOT violatesSeparationOfDuties(approver, request)
 ```
 
-**Đây là pseudocode**, không phải biểu thức chính sách có thể sao chép trực tiếp vào một IAM product. Các điều kiện bổ sung có thể gồm mức nhạy cảm, thời điểm hiệu lực, nguồn tin cậy, người sở hữu tài nguyên và hiệu lực phiên.
+**This is pseudocode**, not a policy expression to copy directly into an IAM product. Additional conditions may include sensitivity tier, effective time, trusted source, resource owner, and session validity.
 
-### 7.2. Tránh tự phê duyệt và vòng phê duyệt
+### 7.2. Preventing self-approval and approval loops
 
-Một số lỗi phổ biến:
+Common mistakes:
 
-- Nhân viên được phép tự đổi `managerId` thành chính mình.
-- Manager của một nhóm có thể phê duyệt quyền đặc biệt cho chính họ mà không có kiểm soát bổ sung.
-- Hệ thống tìm manager theo chuỗi quan hệ nhưng gặp chu kỳ A → B → A.
-- Một yêu cầu được định tuyến tới manager đã nghỉ việc nhưng không có phương án thay thế.
-- Quyền đã được duyệt từ tháng trước vẫn được cấp sau khi manager và nhiệm vụ của nhân viên thay đổi.
+- Employees allowed to change `managerId` to themselves.
+- Team managers able to approve special privileges for themselves without extra controls.
+- Manager-chain traversal hitting an A → B → A cycle.
+- Requests routed to a departed manager with no fallback.
+- Permissions approved last month still being granted after the employee's manager and duties changed.
 
-Cần kiểm tra **quyền phê duyệt ở thời điểm quyết định**, không chỉ khi tạo yêu cầu. Với yêu cầu chờ lâu, có thể phải xác nhận lại manager hiện hành, trạng thái người yêu cầu và chính sách áp dụng trước khi cấp quyền.
+Verify **approval authority at decision time**, not solely at request creation. For long-pending requests, re-verify the current manager, requester status, and active policy before granting access.
 
-### 7.3. Ủy quyền khi manager vắng mặt
+### 7.3. Delegation when a manager is absent
 
-Manager có thể nghỉ phép hoặc không thể xử lý yêu cầu. Tổ chức có thể cung cấp **approval delegation** cho một người khác, với:
+A manager may be on leave or unavailable. Organizations can provide **approval delegation** to another person with:
 
-- Danh tính người ủy quyền và người được ủy quyền.
-- Phạm vi loại yêu cầu/tài nguyên được duyệt.
-- Thời gian bắt đầu và kết thúc.
-- Các điều kiện SoD; quyền nhạy cảm có thể cấm hoặc giới hạn ủy quyền.
-- Nhật ký cho biết **ai thực sự phê duyệt** và cơ sở ủy quyền.
+- Identities of delegator and delegate.
+- Scope of approvable request types/resources.
+- Start and end timestamps.
+- SoD constraints; sensitive permissions may forbid or restrict delegation.
+- Audit logs showing **who actually approved** and on what delegation basis.
 
-Không nên ghi đè `managerId` chỉ để xử lý nghỉ phép nếu quan hệ quản lý nhân sự không thay đổi. Quan hệ quản lý và ủy quyền phê duyệt là hai dữ liệu khác nhau.
+Do not overwrite `managerId` just to cover leave when the HR reporting line has not changed. Management relationships and approval delegation are two distinct datasets.
 
-## 8. Gán manager trong vòng đời Joiner–Mover–Leaver
+## 8. Manager assignment across the Joiner–Mover–Leaver lifecycle
 
-### 8.1. Joiner: quan hệ đúng ngay lúc onboarding
+### 8.1. Joiner: accurate relationship from onboarding
 
-Trình tự gợi ý:
+Recommended sequence:
 
-1. Xác minh nhân viên/nhà thầu từ nguồn có thẩm quyền.
-2. Giải quyết danh tính manager hoặc sponsor.
-3. Kiểm tra quan hệ hợp lệ, thời gian hiệu lực và loại quan hệ.
-4. Thiết lập quan hệ trong identity registry.
-5. Đồng bộ đến các hệ thống cần dùng.
-6. Định tuyến phê duyệt quyền theo chính sách, không cấp quyền quá rộng do manager tự khai.
-7. Đọc lại trạng thái và lưu bằng chứng.
+1. Verify employee/contractor from authoritative source.
+2. Resolve manager or sponsor identity.
+3. Validate relationship eligibility, effective dates, and relationship type.
+4. Establish relationship in the identity registry.
+5. Sync to consuming systems.
+6. Route access approvals per policy; never grant overly broad permissions from self-declared managers.
+7. Read back status and persist evidence.
 
-Nếu manager chưa có trong IdP vì quy trình đồng bộ đang chậm, identity có thể tạm ở trạng thái `PENDING_MANAGER_RESOLUTION` theo thiết kế nội bộ. Chỉ nên cấp những quyền được phép cấp độc lập với việc manager đã xác minh; quyền nhạy cảm có thể phải chờ.
+If the manager is not yet in the IdP due to sync lag, the identity may temporarily hold an internal state like `PENDING_MANAGER_RESOLUTION`. Grant only permissions permitted independently of manager verification; sensitive permissions may have to wait.
 
-### 8.2. Mover: thay manager cùng với thay đổi vai trò
+### 8.2. Mover: changing managers alongside role changes
 
-Ví dụ Lan chuyển từ nhóm Support sang nhóm Finance vào ngày 01/12:
+For example, Lan moves from Support to Finance on Dec 1:
 
-| Trường | Trước chuyển đổi | Sau chuyển đổi |
+| Field | Before transfer | After transfer |
 |---|---|---|
 | `subjectId` | `person-lan` | `person-lan` |
 | `department` | `support` | `finance` |
 | `managerId` | `person-manager-A` | `person-manager-B` |
-| Vai trò nghiệp vụ | `support-agent` | `finance-analyst` |
-| Quyền mục tiêu | Xem phiếu hỗ trợ | Xem báo cáo tài chính được phép |
+| Business role | `support-agent` | `finance-analyst` |
+| Target access | View support tickets | View permitted financial reports |
 
-Khi Mover, hệ thống nên:
+During Mover, the system should:
 
-- Nhận thay đổi từ HRIS theo đúng thời điểm hiệu lực.
-- Cập nhật quan hệ manager, đồng thời xử lý tập thuộc tính vai trò và phòng ban.
-- Tính lại quyền mục tiêu, cấp quyền mới theo chính sách.
-- **Thu hồi quyền cũ không còn phù hợp**, kể cả quyền được phê duyệt trước đây bởi manager A.
-- Rà soát yêu cầu đang chờ: chuyển tới approver hiện hành hoặc xử lý theo quy tắc doanh nghiệp.
-- Kiểm tra ngoại lệ bàn giao có owner, phạm vi và thời hạn.
-- Đối soát quyền hiệu lực tại các ứng dụng.
+- Ingest the HRIS change at the exact effective time.
+- Update the manager relationship while processing role and department attributes.
+- Recompute target access and grant new permissions per policy.
+- **Revoke obsolete permissions**, including permissions previously approved by manager A.
+- Review pending requests: re-route to the current approver or handle per business rules.
+- Ensure handover exceptions have an owner, scope, and expiration date.
+- Reconcile effective permissions across applications.
 
-Thay manager **không đồng nghĩa tự động hủy mọi quyền được manager cũ phê duyệt**. Việc thu hồi phải dựa trên **trạng thái nhiệm vụ, thuộc tính, thời gian và chính sách hiện hành**, tránh gây gián đoạn không cần thiết.
+Changing managers **does not automatically cancel every permission approved by the old manager**. Revocation must be driven by **duties, attributes, timing, and current policy**, avoiding unnecessary disruption.
 
-### 8.3. Leaver: khi nhân viên hoặc manager nghỉ việc
+### 8.3. Leaver: when an employee or manager leaves
 
-**Trường hợp nhân viên rời tổ chức:**
+**When an employee leaves the organization:**
 
-- Chặn truy cập theo thời điểm hiệu lực từ nguồn có thẩm quyền.
-- Thu hồi role, group, account, phiên và credential liên quan.
-- Thông báo manager hoặc người chịu trách nhiệm bàn giao theo chính sách.
-- Lưu bằng chứng xử lý và giải quyết tài nguyên mà nhân viên sở hữu.
-- Giữ hoặc kết thúc quan hệ manager trong hồ sơ lịch sử tùy chính sách; dữ liệu lịch sử **không được dùng để tiếp tục cấp quyền**.
+- Block access at the effective time from the authoritative source.
+- Revoke associated roles, groups, accounts, sessions, and credentials.
+- Notify the manager or handover owner per policy.
+- Record execution evidence and resolve resources owned by the departing employee.
+- Retain or close the manager relationship in historical records per policy; historical data **must never continue granting access**.
 
-**Trường hợp manager rời tổ chức:**
+**When a manager leaves the organization:**
 
-- Thu hồi truy cập cá nhân và quyền phê duyệt của manager.
-- Tìm những danh tính đang trỏ tới người đó trong quan hệ quản lý.
-- Nhận manager thay thế từ nguồn có thẩm quyền, hoặc đưa vào hàng đợi xử lý chưa xác định.
-- Chuyển hoặc xử lý lại các yêu cầu chờ duyệt theo chính sách; không tự chuyển quyền phê duyệt cho người bất kỳ.
-- Xác minh hệ thống đích đã cập nhật và không còn gửi yêu cầu tới tài khoản không hoạt động.
+- Revoke the manager's personal access and approval rights.
+- Locate identities pointing to that person in management relationships.
+- Obtain replacement managers from the authoritative source, or queue for resolution.
+- Re-route or re-evaluate pending approvals per policy; never randomly assign approval authority.
+- Verify target systems updated and no longer route requests to inactive accounts.
 
-### 8.4. Manager thay đổi trạng thái tạm thời
+### 8.4. Temporary manager status changes
 
-Manager có thể nghỉ dài ngày, tạm khóa tài khoản hoặc bị hạn chế quyền vì sự cố. Quan hệ nhân sự có thể vẫn đúng, nhưng **khả năng phê duyệt** cần được quyết định theo trạng thái tài khoản, ủy quyền hợp lệ và chính sách an toàn. Không nên xóa lịch sử quan hệ chỉ vì người quản lý vắng mặt tạm thời.
+A manager may take extended leave, have their account temporarily locked, or face incident-related restrictions. The HR relationship may still be accurate, yet **approval eligibility** must depend on account status, valid delegation, and security policies. Never delete relationship history just because a manager is temporarily unavailable.
 
-## 9. Tình huống đặc biệt: nhà thầu, đối tác và service account
+## 9. Special scenarios: contractors, partners, and service accounts
 
-### 9.1. Nhà thầu và đối tác
+### 9.1. Contractors and partners
 
-Nhà thầu thường cần **sponsor nội bộ** chịu trách nhiệm về mục đích truy cập và ngày hết hạn; sponsor không nhất thiết là line manager của họ theo hợp đồng.
+Contractors generally need an **internal sponsor** accountable for access purpose and expiration; the sponsor is not necessarily their contractual line manager.
 
-Ví dụ:
+Example:
 
 ```yaml
 identityId: contractor-246
@@ -433,29 +433,29 @@ contractEndAt: "2027-02-28"
 accessReviewDate: "2027-01-31"
 ```
 
-YAML này là ví dụ mô hình dữ liệu. Nếu tổ chức sử dụng trường `managerId` cho nhà thầu, phải ghi rõ đó là **sponsor relationship** hay một kiểu quản lý khác, để quy trình phê duyệt không ngầm hiểu rằng sponsor có mọi quyền như người quản lý nhân sự.
+This YAML is a data-model example. If an organization reuses the `managerId` field for contractors, it must explicitly mark whether it represents a **sponsor relationship** or another management type so approval flows do not falsely assume the sponsor holds full HR line-manager authority.
 
-Khi sponsor nghỉ việc, hệ thống phải gán người bảo trợ mới bằng quy trình có thẩm quyền hoặc hạn chế quyền của nhà thầu cho đến khi được xử lý theo chính sách rủi ro.
+When a sponsor leaves, the system must assign a new sponsor through an authoritative process or restrict contractor access until resolved per risk policy.
 
-### 9.2. Service account và machine identity
+### 9.2. Service accounts and machine identities
 
-Một dịch vụ như `inventory-sync` không có manager nhân sự trực tiếp. Nó cần **owner team**, người chịu trách nhiệm kỹ thuật, ứng dụng liên kết, mục đích và vòng đời credential.
+A service such as `inventory-sync` has no HR line manager. It needs an **owner team**, technical contact, linked application, purpose, and credential lifecycle.
 
-| Trường quản trị | Ví dụ | Lý do |
+| Governance field | Example | Reason |
 |---|---|---|
-| `workloadId` | `inventory-sync-prod` | Nhận diện công việc được phép chạy. |
-| `ownerTeamId` | `platform-inventory` | Có đội chịu trách nhiệm vận hành. |
-| `technicalContactId` | `person-081` | Điểm liên hệ cho sự cố/đối soát. |
-| `resourceOwnerId` | `team-data-services` | Người có thẩm quyền duyệt tài nguyên truy cập. |
-| `reviewAfter` | `2027-02-01` | Rà soát quyền và credential đúng kỳ. |
+| `workloadId` | `inventory-sync-prod` | Identifies the authorized running workload. |
+| `ownerTeamId` | `platform-inventory` | Ensures an accountable operations team. |
+| `technicalContactId` | `person-081` | Contact point for incidents/reconciliation. |
+| `resourceOwnerId` | `team-data-services` | Authority to approve accessed resources. |
+| `reviewAfter` | `2027-02-01` | Periodic review of permissions and credentials. |
 
-Không nên gán tùy tiện một người dùng cá nhân vào `managerId` của service account rồi xem đó là toàn bộ quản trị. Khi nhân viên chủ sở hữu rời đi, dịch vụ hợp lệ có thể tiếp tục hoạt động nếu ownership và quyền được bàn giao đúng.
+Avoid arbitrarily plugging an individual into a service account's `managerId` and treating that as complete governance. When an owning employee leaves, a valid service can keep operating if ownership and permissions are properly handed over.
 
-## 10. Thiết kế dữ liệu và kiểm tra lỗi tham chiếu
+## 10. Data design and referential error checks
 
-### 10.1. Một quan hệ có thể quản lý bằng bản ghi riêng
+### 10.1. Relationships can be managed as dedicated records
 
-Trong các hệ thống cần lưu lịch sử, quan hệ manager có thể là một đối tượng độc lập:
+In systems requiring history, manager relationships can be standalone objects:
 
 ```json
 {
@@ -471,11 +471,11 @@ Trong các hệ thống cần lưu lịch sử, quan hệ manager có thể là 
 }
 ```
 
-Đây là schema tự minh họa; việc lưu thuộc tính đơn giản trong bảng User hay thiết kế thành bảng quan hệ riêng đều có thể hợp lý tùy yêu cầu. Với mỗi `subjectId`, cần xác định có cho phép **một hay nhiều manager cùng thời điểm**. Nếu nhiều loại trách nhiệm tồn tại song song, nên lưu riêng theo `relationshipType` và quy tắc rõ ràng.
+This is a self-contained illustrative schema; storing a simple attribute on a User table or maintaining a separate relationship table can both be reasonable depending on requirements. For each `subjectId`, specify whether **one or multiple concurrent managers** are allowed. If multiple accountability types coexist, store them separately by `relationshipType` with clear rules.
 
-### 10.2. Kiểm tra chu kỳ quản lý
+### 10.2. Detecting management cycles
 
-Giả sử có:
+Suppose we have:
 
 ```text
 A → B
@@ -483,48 +483,48 @@ B → C
 C → A
 ```
 
-Nếu biểu diễn mũi tên là “được quản lý bởi”, chuỗi trên tạo một chu kỳ không hợp lệ trong mô hình quản lý trực tiếp dạng cây. Nó có thể gây vòng lặp khi ứng dụng tìm cấp trên để duyệt hoặc báo cáo.
+If the arrow means "is managed by," this chain forms an invalid cycle in a tree-structured direct-reporting model. It can trigger infinite loops when applications traverse upward for approvals or reporting.
 
-Để tránh lỗi, khi chấp nhận thay đổi `A → B`:
+To prevent errors when accepting `A → B`:
 
-1. Kiểm tra `A != B`.
-2. Đi theo chuỗi manager hiện hành từ B lên cấp trên.
-3. Nếu gặp A, từ chối hoặc chuyển xử lý theo quy trình.
-4. Đặt giới hạn truy vấn để tránh lặp vô hạn khi dữ liệu đang sai.
-5. Lưu nhật ký điều kiện vi phạm.
+1. Verify `A != B`.
+2. Traverse the current manager chain upward from B.
+3. If A is encountered, reject or route per workflow.
+4. Bound traversal depth to avoid infinite loops on corrupt data.
+5. Log policy violation conditions.
 
-Với **ma trận quản lý** hoặc các vai trò quản lý dự án song song, không nên áp đặt quy tắc cây một cách cứng nhắc cho toàn bộ quan hệ. Quy tắc chu kỳ phải áp dụng đúng **loại quan hệ và use case**.
+For **matrix management** or parallel project-management roles, do not rigidly impose tree rules across every relationship type. Cycle checks must match the exact **relationship type and use case**.
 
-### 10.3. Manager chưa được provision
+### 10.3. Manager not yet provisioned
 
-Trong onboarding hàng loạt, hồ sơ manager có thể đến sau hồ sơ nhân viên. Đây là vấn đề thứ tự đồng bộ, không nên giải quyết bằng việc gán một “manager mặc định” không có thẩm quyền.
+During bulk onboarding, a manager's record may arrive after an employee's record. This is a synchronization-ordering issue and must not be solved by assigning an unauthorized "default manager."
 
-Các phương án gồm:
+Options include:
 
-- Resolve danh tính manager bằng registry từ nguồn trước khi provision ứng dụng.
-- Đưa tác vụ đồng bộ manager vào hàng đợi và retry khi manager xuất hiện.
-- Cho phép ứng dụng dùng trạng thái `PENDING` nếu tương thích.
-- Thiết lập SLA và cảnh báo cho quan hệ chưa giải quyết.
-- Hạn chế phê duyệt quyền nhạy cảm khi manager chưa được xác minh, theo chính sách.
+- Resolving manager identities via the source-backed registry prior to application provisioning.
+- Queuing manager-sync tasks and retrying once the manager appears.
+- Allowing applications to hold a `PENDING` state where supported.
+- Setting SLAs and alerts for unresolved relationships.
+- Restricting sensitive access approvals while the manager remains unverified, per policy.
 
-### 10.4. Idempotency và sự kiện sai thứ tự
+### 10.4. Idempotency and out-of-order events
 
-Một sự kiện HRIS có thể được gửi hai lần hoặc đến sai thứ tự. Nếu hệ thống dùng “lần nhận gần nhất thắng”, sự kiện cũ có thể ghi đè manager mới.
+An HRIS event may be delivered twice or arrive out of order. If a system uses "last received wins," stale events can overwrite the new manager.
 
-Nên sử dụng:
+Use:
 
-- Mã sự kiện duy nhất cho deduplication.
-- Thời điểm hiệu lực/phiên bản từ nguồn có thẩm quyền.
-- So sánh trạng thái nguồn hiện hành trước khi cập nhật.
-- Quy tắc xử lý sự kiện lỗi thời.
-- Readback sau khi ghi.
-- Retry có giới hạn và hàng đợi xử lý ngoại lệ.
+- Unique event IDs for deduplication.
+- Effective timestamps/versions from the authoritative source.
+- Current source-state comparisons before updating.
+- Rules for discarding stale events.
+- Post-write readback.
+- Bounded retries and exception queues.
 
-Ví dụ một bản tin Mover cũ đến sau Leaver **không được tự kích hoạt lại tài khoản** chỉ vì có một manager hợp lệ trong bản tin đó.
+For example, a delayed Mover message arriving after a Leaver event **must never reactivate an account** merely because it contains a valid manager.
 
-## 11. Ví dụ workflow cụ thể với phê duyệt và đối soát
+## 11. Concrete workflow example with approvals and reconciliation
 
-Giả sử nhân viên Minh gia nhập nhóm kỹ thuật. HRIS cung cấp `subjectId=person-105`, `managerId=person-019` và role `developer`. Minh cần quyền đọc repository và một quyền tạm thời truy cập staging.
+Suppose employee Minh joins the engineering team. HRIS provides `subjectId=person-105`, `managerId=person-019`, and role `developer`. Minh needs repository read access and temporary staging access.
 
 ```mermaid
 sequenceDiagram
@@ -532,146 +532,146 @@ sequenceDiagram
     participant IAM as IAM Workflow
     participant IDP as IdP
     participant M as Manager / Approver
-    participant APP as Ứng dụng
+    participant APP as Application
     participant LOG as Audit
 
     HR->>IAM: Joiner(subjectId, managerRef, role, effectiveAt)
-    IAM->>IAM: Xác minh danh tính và resolve manager
-    IAM->>IDP: Tạo tài khoản + cập nhật manager reference
-    IDP-->>IAM: Trạng thái đồng bộ
-    IAM->>APP: Cấp quyền cơ sở theo chính sách
-    APP-->>IAM: Quyền cơ sở hiện tại
-    IAM->>M: Yêu cầu quyền staging có thời hạn
-    M-->>IAM: Quyết định phê duyệt hợp lệ
-    IAM->>IAM: Kiểm scope, SoD, thời hạn
-    IAM->>APP: Cấp quyền staging giới hạn
+    IAM->>IAM: Verify identity and resolve manager
+    IAM->>IDP: Create account + update manager reference
+    IDP-->>IAM: Sync status
+    IAM->>APP: Grant baseline access per policy
+    APP-->>IAM: Current baseline access
+    IAM->>M: Request time-bounded staging access
+    M-->>IAM: Valid approval decision
+    IAM->>IAM: Validate scope, SoD, expiration
+    IAM->>APP: Grant restricted staging access
     APP-->>IAM: Readback
-    IAM->>LOG: Ghi nguồn, approval và kết quả
+    IAM->>LOG: Record source, approval, and outcome
 ```
 
-Ở đây, manager có thể được định tuyến để xác nhận **nhu cầu**. Nhưng quyền staging vẫn phải qua kiểm tra của policy; một số hệ thống có thể yêu cầu thêm resource owner hoặc security approval. Manager không thể tự động bỏ qua các quy tắc này.
+Here, the manager can be routed to confirm **need**. Yet staging access still passes policy checks; some systems may also require resource owner or security approval. Managers cannot automatically bypass those rules.
 
-### 11.1. Mover sau ba tháng
+### 11.1. Mover after three months
 
-Minh chuyển sang nhóm Data với manager mới `person-044`. IAM nhận sự kiện có hiệu lực từ nguồn nhân sự:
+Minh transfers to the Data team under new manager `person-044`. IAM receives the effective-dated HR event:
 
-- Cập nhật manager hiện hành theo thời điểm chính xác.
-- Rà soát yêu cầu chờ duyệt đang gửi tới manager cũ.
-- Tính quyền mới dựa trên nhiệm vụ Data.
-- Thu hồi quyền staging cũ nếu không còn cần.
-- Nếu quyền đặc biệt còn hiệu lực nhờ ngoại lệ bàn giao, yêu cầu owner/phê duyệt và ngày hết hạn.
-- Readback quan hệ manager và quyền thực tế ở IdP/ứng dụng.
+- Update the current manager at the exact effective time.
+- Review pending approvals routed to the former manager.
+- Compute new permissions based on Data duties.
+- Revoke old staging access if no longer needed.
+- If special access remains active for handover, require owner/approval and an expiration date.
+- Read back manager relationships and actual permissions in the IdP/applications.
 
-Nếu chỉ sửa manager reference mà giữ toàn bộ quyền repository và staging cũ, hệ thống đã bỏ sót nhiệm vụ **giảm quyền truy cập tồn dư**.
+If only the manager reference is edited while retaining all old repository and staging privileges, the system has missed **reducing residual access**.
 
-### 11.2. Leaver của manager mới
+### 11.2. Leaver of the new manager
 
-Sau đó `person-044` rời tổ chức. Quy trình Leaver khóa quyền truy cập của manager, đồng thời nguồn HRIS cung cấp người quản lý thay thế hoặc tạo yêu cầu xác định. Các phê duyệt đang chờ phải được định tuyến theo đúng quy tắc có hiệu lực, kèm audit, và không để một tài khoản đã bị vô hiệu hóa tiếp tục làm người phê duyệt hợp lệ.
+Later, `person-044` leaves the organization. The Leaver workflow locks the manager's access while HRIS supplies a replacement manager or triggers assignment resolution. Pending approvals must re-route per active rules with audit trails, never leaving a disabled account as a valid approver.
 
-## 12. Kiểm toán và quản trị thay đổi manager
+## 12. Auditing and governing manager changes
 
-Thông tin manager có thể tham gia **quyết định quyền**, nên phải được bảo vệ gần như những thuộc tính quan trọng khác của IAM.
+Manager data can influence **authorization decisions**, so it must be protected almost as strictly as other critical IAM attributes.
 
-### 12.1. Bản ghi audit nên chứa gì?
+### 12.1. What should audit records contain?
 
-| Nhóm dữ liệu | Ví dụ | Mục đích |
+| Data group | Example | Purpose |
 |---|---|---|
-| Đối tượng thay đổi | `subjectId` và loại quan hệ. | Biết ai bị ảnh hưởng. |
-| Giá trị trước/sau | `oldManagerId` → `newManagerId`. | Truy vết thay đổi. |
-| Nguồn và actor | HRIS event / người phê duyệt sửa ngoại lệ. | Xác định thẩm quyền. |
-| Thời điểm | Received, effective, applied. | Giải thích độ trễ và thứ tự. |
-| Quyết định kiểm tra | PASS/REJECTED/PENDING và lý do. | Giải thích vì sao thay đổi hợp lệ. |
-| Hệ thống đích | IdP, ứng dụng, workflow phê duyệt. | Biết nơi cần đồng bộ. |
-| Kết quả readback | Khớp/không khớp, thời điểm xác minh. | Chứng minh trạng thái thực tế. |
-| Yêu cầu liên quan | Access request, review, delegation. | Kiểm tra ảnh hưởng đến quyền. |
+| Target of change | `subjectId` and relationship type. | Identifies who is affected. |
+| Before/after values | `oldManagerId` → `newManagerId`. | Traces changes. |
+| Source and actor | HRIS event / exception approver. | Establishes authority. |
+| Timestamps | Received, effective, applied. | Explains latency and ordering. |
+| Validation decision | PASS/REJECTED/PENDING and reason. | Explains why the change was valid. |
+| Target systems | IdP, applications, approval workflows. | Tracks where synchronization is needed. |
+| Readback result | Match/mismatch, verification timestamp. | Proves actual state. |
+| Related requests | Access request, review, delegation. | Checks impact on permissions. |
 
-Không nên lưu mật khẩu, access token hay bí mật nhân sự trong nhật ký chỉ để chứng minh có thay manager. Giới hạn quyền đọc audit vì dữ liệu về quan hệ tổ chức cũng có thể là thông tin nội bộ nhạy cảm.
+Do not log passwords, access tokens, or sensitive HR secrets merely to prove a manager changed. Restrict read access to audit logs since org-chart relationships can also be sensitive internal information.
 
-### 12.2. Chỉ số vận hành
+### 12.2. Operational metrics
 
-- **Manager resolution rate:** tỷ lệ hồ sơ cần manager đã ánh xạ thành công tới identity hợp lệ.
-- **Stale manager references:** số quan hệ trỏ tới manager không còn hoạt động hoặc đã thay đổi tại nguồn.
-- **Approval routing error rate:** yêu cầu được gửi sai người hoặc không có approver hợp lệ.
-- **Manager update latency:** độ trễ từ thời điểm quan hệ có hiệu lực đến lúc các hệ thống cần dùng đã cập nhật.
-- **Unresolved ownership cases:** số nhà thầu/danh tính kỹ thuật thiếu sponsor hoặc owner theo chính sách.
-- **Access recertification backlog:** yêu cầu rà soát quyền chưa có người chịu trách nhiệm hoặc quá hạn.
-- **Post-Mover entitlement drift:** quyền cũ còn tồn tại sau Mover và đã qua thời gian bàn giao được duyệt.
+- **Manager resolution rate:** proportion of records needing a manager successfully mapped to valid identities.
+- **Stale manager references:** relationships pointing to inactive managers or out of sync with the source.
+- **Approval routing error rate:** requests sent to the wrong person or lacking a valid approver.
+- **Manager update latency:** delay from effective time until consuming systems reflect the update.
+- **Unresolved ownership cases:** contractors/technical identities missing a policy-compliant sponsor or owner.
+- **Access recertification backlog:** access reviews lacking an accountable reviewer or past due.
+- **Post-Mover entitlement drift:** old permissions still active after a Mover past any approved handover period.
 
-Một tỷ lệ đồng bộ manager thành công cao **không chứng minh toàn bộ quyền truy cập đúng**. Cần kết hợp chỉ số về quyền mục tiêu, quyền thực tế và thời gian thu hồi.
+A high manager-sync success rate **does not prove all access permissions are correct**. Combine it with metrics on target permissions, actual permissions, and revocation latency.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Rủi ro | Hướng xử lý |
+| Mistake | Risk | Remediation |
 |---|---|---|
-| Gán manager chỉ bằng tên hiển thị hoặc email. | Gán nhầm khi trùng tên, đổi địa chỉ hoặc email tái sử dụng. | Sử dụng khóa ID ổn định, ánh xạ namespace rõ ràng. |
-| Cho nhân viên tự nhập manager để duyệt quyền nhạy cảm. | Có thể chọn người phê duyệt không đủ thẩm quyền. | Lấy từ nguồn chuẩn, xác minh và kiểm tra quyền approver. |
-| Cho manager quyền Administrator mặc định. | Vượt phạm vi least privilege. | Tách quan hệ quản lý và role quản trị. |
-| Dùng manager làm người duyệt duy nhất cho mọi quyền. | Không bảo đảm chủ tài nguyên hoặc SoD. | Routing theo loại quyền, mức nhạy cảm và authority. |
-| Không xử lý manager nghỉ việc. | Yêu cầu duyệt bị treo, owner không hợp lệ. | Reassignment từ nguồn chuẩn, delegation/fallback có kiểm soát. |
-| Manager thay đổi nhưng quyền cũ không được rà soát. | Tồn dư quyền sau Mover. | Tính lại quyền mục tiêu và đối soát thực tế. |
-| Ghi đè quan hệ cũ khi nhận sự kiện đến trễ. | Workflow dùng thông tin manager đã hết hiệu lực. | Versioning, thời điểm hiệu lực, kiểm tra nguồn mới nhất. |
-| Không kiểm tra chu kỳ quản lý. | Luồng xét duyệt và tra cứu cấp trên bị lặp. | Kiểm tra self-reference/cycle theo loại quan hệ. |
-| Đợi manager duyệt mới khóa Leaver khẩn cấp. | Tài khoản rời tổ chức vẫn có thể truy cập. | Chặn truy cập đúng thời điểm theo nguồn và quy trình khẩn cấp. |
-| Tin API trả thành công là đã đồng bộ xong. | Ứng dụng đích còn manager hoặc quyền cũ. | Readback, reconciliation, retry và xử lý ngoại lệ. |
-| Gán manager nhân sự cho mọi service account. | Không xác định đúng trách nhiệm workload. | Dùng owner team, resource owner và service catalog. |
-| Trộn manager với người được ủy quyền khi nghỉ phép. | Làm sai sơ đồ tổ chức và lịch sử quan hệ. | Quản lý delegation riêng, có scope và thời hạn. |
+| Assigning managers solely by display name or email. | Misassignment on name collisions, address changes, or email reuse. | Use stable ID keys and explicit namespace mappings. |
+| Letting employees enter their own manager for sensitive approvals. | May pick an unauthorized approver. | Source from authoritative systems; verify and enforce approver permissions. |
+| Granting managers default Administrator rights. | Violates least privilege. | Separate reporting relationships from admin roles. |
+| Making the manager the sole approver for all access. | Bypasses resource owners or SoD. | Route by permission type, sensitivity, and authority. |
+| Not handling departing managers. | Approvals stall; invalid owners remain. | Reassign from authoritative source; use controlled delegation/fallbacks. |
+| Manager changes without reviewing old permissions. | Residual access after Mover. | Recompute desired access and reconcile actual state. |
+| Overwriting current state with late events. | Workflows use expired manager info. | Versioning, effective dating, and latest-source checks. |
+| Not checking management cycles. | Approval and chain lookups loop indefinitely. | Check self-references/cycles per relationship type. |
+| Waiting for manager approval to lock urgent Leavers. | Departed accounts retain access. | Block access on schedule per source and emergency procedures. |
+| Trusting API success as full sync completion. | Target apps retain old manager or permissions. | Readback, reconciliation, retries, and exception handling. |
+| Assigning HR managers to every service account. | Unclear workload accountability. | Use owner teams, resource owners, and service catalogs. |
+| Mixing managers with leave delegates. | Corrupts org charts and relationship history. | Manage delegation separately with scope and expiration. |
 
-## 14. Bài tập tình huống
+## 14. Case studies
 
-### Tình huống A — Manager trong biểu mẫu đăng ký
+### Scenario A — Manager in a registration form
 
-Một ứng dụng cho nhân viên mới tự nhập email người quản lý. Mọi quyền đọc dữ liệu tài chính được chấp thuận nếu địa chỉ email đó trả lời “Approve”.
+An application lets new hires enter a manager's email. Any financial data read access is granted if that email replies "Approve."
 
-**Câu hỏi:** Điều gì thiếu trong quy trình identity enrollment?
+**Question:** What is missing in this identity enrollment workflow?
 
-**Gợi ý:** thiếu xác minh manager từ nguồn có thẩm quyền, kiểm tra tư cách người phê duyệt theo tài nguyên, tính toàn vẹn quan hệ và các bước kiểm soát quyền nhạy cảm. Xác nhận qua email đơn thuần không chứng minh thẩm quyền.
+**Hint:** Missing manager verification from an authoritative source, approver eligibility checks per resource, relationship integrity, and sensitive-access controls. Email confirmation alone does not prove authority.
 
-### Tình huống B — Manager chuyển nhóm
+### Scenario B — Manager transfers teams
 
-Một nhân viên chuyển từ Support sang Finance và được gán manager mới, nhưng hệ thống chỉ cập nhật profile. Nhân viên vẫn có quyền quản lý phiếu hỗ trợ của nhóm cũ.
+An employee transfers from Support to Finance and gets a new manager, yet the system updates only the profile. The employee still holds permissions to manage old Support tickets.
 
-**Câu hỏi:** Gán manager đã hoàn tất chưa? Còn bước IAM lifecycle nào?
+**Question:** Is manager assignment complete? Which IAM lifecycle steps remain?
 
-**Gợi ý:** manager reference có thể đã được ghi đúng nhưng **Mover chưa hoàn tất** vì quyền cũ chưa được đánh giá/thu hồi. Cần đối soát role, group, account và quyền thực tế.
+**Hint:** The manager reference may be recorded accurately, yet **Mover is incomplete** because old permissions were neither evaluated nor revoked. Reconcile roles, groups, accounts, and actual permissions.
 
-### Tình huống C — Manager rời tổ chức
+### Scenario C — Manager leaves the organization
 
-Một manager đã nghỉ việc nhưng 18 yêu cầu cấp quyền vẫn chờ phê duyệt trong hệ thống workflow. Nhân viên không thể tiếp tục công việc.
+A manager has left, yet 18 access requests sit pending approval in the workflow system. Employees cannot proceed with their work.
 
-**Câu hỏi:** Có nên tự gán tất cả yêu cầu cho người cùng phòng ban gần nhất?
+**Question:** Should all requests automatically go to the nearest person in the same department?
 
-**Gợi ý:** không nên tự suy ra approver. Cần lấy manager/sponsor thay thế từ nguồn chuẩn hoặc cơ chế delegation/fallback có thẩm quyền, kiểm tra trạng thái yêu cầu và lưu audit.
+**Hint:** Never guess an approver. Obtain the replacement manager/sponsor from the authoritative source or an authorized delegation/fallback mechanism, check request status, and log audit records.
 
-### Tình huống D — Tham chiếu SCIM không khớp
+### Scenario D — SCIM reference mismatch
 
-HRIS ghi manager ID là `EMP-019`, trong khi SCIM của ứng dụng đích gán ID manager là `scim-user-77`. Đồng bộ thất bại vì gửi trực tiếp `EMP-019`.
+HRIS records manager ID `EMP-019`, while the target app's SCIM assigns manager ID `scim-user-77`. Sync fails when sending `EMP-019` directly.
 
-**Câu hỏi:** Cần sửa gì?
+**Question:** What needs fixing?
 
-**Gợi ý:** giải quyết ánh xạ từ định danh HRIS → identity nội bộ → ID của đối tượng SCIM đích; xác minh manager đã tồn tại ở hệ thống đích. Không dùng tên hiển thị để vá nhanh.
+**Hint:** Resolve the mapping from HRIS identifier → internal identity → target SCIM object ID; verify the manager already exists in the target system. Never patch around it using display names.
 
-## 15. Checklist triển khai gán manager
+## 15. Manager assignment implementation checklist
 
-Trước khi đưa quy trình vào sử dụng, nên kiểm tra:
+Before releasing the workflow to production, verify:
 
-1. Đã xác định rõ **loại quan hệ manager** và mục đích sử dụng chưa?
-2. Nguồn có thẩm quyền có được chọn đúng theo từng loại nhân viên, nhà thầu và workload không?
-3. `subjectId` và `managerId` có ổn định, không trùng namespace và ánh xạ được không?
-4. Có kiểm tra manager tồn tại, đang hoạt động và đủ điều kiện theo chính sách không?
-5. Có xử lý manager chưa provision, hồ sơ thiếu hoặc mâu thuẫn mà không tạo dữ liệu giả không?
-6. Có phát hiện tự tham chiếu và vòng lặp quản lý không?
-7. Có lưu thời điểm hiệu lực, nguồn, sự kiện và trạng thái xác minh không?
-8. Quan hệ manager có được tách khỏi quyền Administrator, resource owner và delegate approver không?
-9. Luồng phê duyệt có kiểm tra **authority, SoD, scope, thời hạn và trạng thái hiện tại** không?
-10. Mover có cập nhật cả manager lẫn quyền mục tiêu và thu hồi quyền cũ không?
-11. Leaver của manager có xử lý người đang trực thuộc và yêu cầu chờ không?
-12. Trường hợp contractor và service account có sponsor/owner đúng loại không?
-13. SCIM/IdP và ứng dụng đã ánh xạ đúng ID, schema và khả năng hỗ trợ chưa?
-14. Có **readback, reconciliation, retry và audit** sau thay đổi không?
-15. Có giới hạn dữ liệu manager đưa vào SSO claims và những ứng dụng không cần không?
+1. Are **manager relationship types** and intended uses clearly defined?
+2. Are authoritative sources designated properly for employees, contractors, and workloads?
+3. Are `subjectId` and `managerId` stable, namespace-safe, and mappable?
+4. Do checks verify the manager exists, is active, and is eligible per policy?
+5. Are unprovisioned managers, missing records, or conflicts handled without fake placeholder data?
+6. Are self-references and management cycles detected?
+7. Are effective times, sources, events, and verification statuses persisted?
+8. Are manager relationships separated from Administrator roles, resource owners, and delegate approvers?
+9. Do approval workflows verify **authority, SoD, scope, expiration, and current status**?
+10. Do Movers update both managers and desired access while revoking obsolete access?
+11. Does manager offboarding handle direct reports and pending requests?
+12. Do contractors and service accounts have proper sponsor/owner types?
+13. Are SCIM/IdP and applications mapped accurately by ID, schema, and capability?
+14. Are **readback, reconciliation, retries, and auditing** enforced after changes?
+15. Is manager data minimized in SSO claims and excluded from applications that do not need it?
 
-## Kết luận
+## Conclusion
 
-**Gán manager trong Identity Enrollment** là việc tạo và duy trì một **quan hệ có thể kiểm chứng giữa danh tính và người quản lý hoặc chủ thể chịu trách nhiệm**, dựa trên nguồn dữ liệu có thẩm quyền, ID ổn định và thời điểm hiệu lực rõ ràng. Quan hệ này hỗ trợ định tuyến phê duyệt, rà soát quyền và quản lý **Joiner–Mover–Leaver**, nhưng **không tự động cấp quyền Administrator hoặc bảo đảm quyền truy cập đã đúng**.
+**Manager assignment in Identity Enrollment** establishes and maintains a **verifiable relationship between an identity and an accountable manager or sponsor**, grounded in authoritative data sources, stable IDs, and clear effective timing. This relationship supports approval routing, access reviews, and **Joiner–Mover–Leaver** governance, yet **never automatically grants Administrator rights or guarantees access correctness**.
 
-Để thực thi an toàn, IAM cần phân biệt **line manager, sponsor, resource owner, approver và service owner**; kiểm tra quan hệ hợp lệ và quyền phê duyệt; đồng bộ tới **IdP/SCIM/ứng dụng** theo schema thực tế; chỉ chia sẻ thuộc tính qua **SSO** khi cần thiết; tính quyền mục tiêu theo **RBAC/ABAC**; và thực hiện **đối soát cùng kiểm toán** sau mỗi thay đổi. Khi nhân viên hoặc manager chuyển nhiệm vụ hay rời tổ chức, quan hệ cần được cập nhật cùng quy trình cấp và thu hồi quyền để hạn chế **quyền truy cập tồn dư**.
+To enforce it safely, IAM must separate **line manager, sponsor, resource owner, approver, and service owner**; validate relationships and approval authority; synchronize to **IdP/SCIM/applications** per actual schemas; share attributes via **SSO** only when needed; compute target access via **RBAC/ABAC**; and perform **reconciliation and auditing** after every change. Whenever employees or managers change duties or leave, relationships must update alongside provisioning and revocation workflows to minimize **residual access**.

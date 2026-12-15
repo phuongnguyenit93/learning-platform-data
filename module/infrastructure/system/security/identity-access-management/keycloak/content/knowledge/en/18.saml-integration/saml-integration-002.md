@@ -1,32 +1,32 @@
-# Entity ID, metadata và endpoint ACS
+# Entity ID, Metadata, and ACS Endpoints
 
-Một tích hợp SAML thường thất bại không phải vì người dùng nhập sai mật khẩu, mà vì hai bên đang hiểu khác nhau về danh tính hệ thống hoặc địa chỉ nhận thông điệp. Những lỗi như `invalid issuer`, `invalid audience`, sai destination hoặc response gửi nhầm URL thường bắt nguồn từ ba thành phần: **Entity ID**, **metadata** và **Assertion Consumer Service**, thường gọi là ACS.
+A SAML integration often fails not because the user typed the wrong password, but because the two parties disagree on system identity or the address where messages should be received. Errors like `invalid issuer`, `invalid audience`, wrong destination, or responses sent to the wrong URL typically stem from three components: **Entity ID**, **metadata**, and **Assertion Consumer Service**, commonly called ACS.
 
-Để cấu hình đúng, cần biết bên nào đang đóng vai trò Identity Provider, bên nào là Service Provider và mỗi giá trị được sử dụng ở đâu trong thông điệp SAML. Bài học trình bày các khái niệm này trong bối cảnh Keycloak, với các ví dụ độc lập với ngôn ngữ và framework ứng dụng.
+To configure SAML correctly, you need to know which party is acting as the Identity Provider, which is the Service Provider, and where each value is used inside SAML messages. This lesson presents these concepts in the context of Keycloak, with examples independent of application language or framework.
 
-## 1. Xác định vai trò trước khi điền URL
+## 1. Identify roles before entering URLs
 
-Trong SAML:
+In SAML:
 
-- **Identity Provider, viết tắt IdP:** xác thực người dùng và phát hành thông điệp khẳng định danh tính.
-- **Service Provider, viết tắt SP:** ứng dụng hoặc hệ thống nhận kết quả xác thực và thiết lập phiên của mình.
+- **Identity Provider, abbreviated IdP:** authenticates users and issues identity assertion messages.
+- **Service Provider, abbreviated SP:** application or system that receives authentication results and establishes its own session.
 
-Keycloak có thể giữ cả hai vai trò trong những quan hệ khác nhau.
+Keycloak can hold both roles in different relationships.
 
-| Quan hệ | Vai trò của Keycloak | Vai trò của bên còn lại | ACS nằm ở đâu? |
+| Relationship | Keycloak's role | Other party's role | Where is the ACS? |
 |---|---|---|---|
-| Ứng dụng đăng nhập qua Keycloak bằng SAML | IdP | Ứng dụng là SP | Tại ứng dụng |
-| Keycloak chuyển đăng nhập sang một IdP SAML bên ngoài | SP | Hệ thống bên ngoài là IdP | Tại endpoint broker của Keycloak |
+| Application logs in via Keycloak using SAML | IdP | Application is SP | At the application |
+| Keycloak delegates login to an external SAML IdP | SP | External system is IdP | At Keycloak's broker endpoint |
 
-Trong trường hợp đầu, cấu hình ứng dụng SAML thường được thể hiện bằng một client trong Keycloak. Trong trường hợp thứ hai, cấu hình hệ thống bên ngoài nằm ở phần identity provider của Keycloak.
+In the first case, the SAML application configuration is typically represented by a client in Keycloak. In the second case, the external system configuration resides in the identity provider section of Keycloak.
 
-Một hệ thống có thể là SP ở một quan hệ và là IdP ở quan hệ khác. Vì vậy, câu hỏi “Entity ID của Keycloak là gì?” chỉ có nghĩa rõ ràng khi đã xác định quan hệ và vai trò đang xét.
+A system can be an SP in one relationship and an IdP in another. Therefore, the question "What is Keycloak's Entity ID?" only has a clear meaning once the relationship and role under consideration are specified.
 
-## 2. Entity ID nhận diện hệ thống, không phải địa chỉ đăng nhập
+## 2. Entity ID identifies the system, not the login address
 
-**Entity ID** là định danh của một thực thể SAML. Trong metadata, nó xuất hiện ở thuộc tính `entityID` của `EntityDescriptor`.
+**Entity ID** is the identifier of a SAML entity. In metadata, it appears in the `entityID` attribute of `EntityDescriptor`.
 
-Ví dụ:
+Examples:
 
 ```text
 IdP Entity ID:
@@ -36,19 +36,19 @@ SP Entity ID:
 urn:example:applications:expense:prod
 ```
 
-Entity ID thường có dạng URI. Nó có thể trông giống một URL hoặc dùng dạng URN. Không phải Entity ID nào cũng là một trang web có thể mở trên trình duyệt.
+An Entity ID usually takes the form of a URI. It may look like a URL or use a URN format. Not every Entity ID is a web page that can be opened in a browser.
 
-Entity ID phục vụ các việc như:
+An Entity ID serves purposes such as:
 
-- Giúp bên nhận xác định thông điệp do thực thể nào phát hành.
-- Nhận diện SP mà assertion dành cho.
-- Liên hệ cấu hình tin cậy với một đối tác SAML cụ thể.
+- Helping the receiving party identify which entity issued the message.
+- Identifying the SP for which the assertion is intended.
+- Associating trust configuration with a specific SAML partner.
 
-Entity ID không tự mang theo chứng minh mật mã về người gửi. Bên nhận vẫn phải xác minh thông điệp theo khóa, chữ ký và các ràng buộc đã cấu hình.
+An Entity ID does not carry cryptographic proof of the sender by itself. The receiver must still validate the message against configured keys, signatures, and constraints.
 
-### 2.1. Phải sử dụng nhất quán giá trị Entity ID
+### 2.1. Entity ID values must be used consistently
 
-Các giá trị sau không nên được xem là có thể đổi qua lại tùy ý:
+The following values should not be treated as freely interchangeable:
 
 ```text
 https://sso.example.org/realms/workforce
@@ -56,37 +56,37 @@ https://sso.example.org/realms/workforce/
 http://sso.example.org/realms/workforce
 ```
 
-Một thay đổi về dấu gạch chéo cuối, scheme hoặc đường dẫn có thể làm giá trị không khớp với cấu hình đối tác. Hãy dùng chính xác chuỗi Entity ID đã được thống nhất và công bố, thay vì tự chuẩn hóa trong từng hệ thống.
+A change in trailing slash, scheme, or path can cause a mismatch with the partner's configuration. Use the exact Entity ID string agreed upon and published, rather than normalizing it differently in each system.
 
-Đổi Entity ID là thay đổi danh tính của đối tác trong quan hệ SAML. Nó có thể ảnh hưởng nhiều SP hoặc IdP, không chỉ một trang đăng nhập.
+Changing an Entity ID changes the partner's identity in the SAML relationship. It can affect multiple SPs or IdPs, not just a single login page.
 
-### 2.2. Entity ID của client SAML trong Keycloak
+### 2.2. Entity ID of a SAML client in Keycloak
 
-Khi Keycloak là IdP, giá trị nhận diện SP thường được cấu hình ở **Client ID** của client SAML. Giá trị đó cần khớp Entity ID của SP mà ứng dụng công bố và sử dụng trong `Issuer` của AuthnRequest.
+When Keycloak is the IdP, the value identifying the SP is typically configured in the **Client ID** of the SAML client. That value must match the SP Entity ID that the application publishes and uses in the `Issuer` of `AuthnRequest`.
 
-Ví dụ, nếu ứng dụng công bố:
+For example, if the application publishes:
 
 ```text
 SP Entity ID = urn:example:applications:expense:prod
 ```
 
-thì không nên điền ACS URL vào Client ID chỉ vì cả hai đều liên quan đến cùng ứng dụng.
+you should not enter the ACS URL into Client ID simply because both belong to the same application.
 
-Tên trường có thể thay đổi theo phiên bản hoặc giao diện. Luôn đối chiếu ý nghĩa của trường với metadata và thông điệp thực tế.
+Field names may vary by version or UI. Always cross-check a field's meaning against the metadata and actual messages.
 
-## 3. Phân biệt những địa chỉ và định danh thường bị nhầm
+## 3. Distinguishing commonly confused addresses and identifiers
 
-| Thành phần | Công dụng | Ví dụ |
+| Component | Purpose | Example |
 |---|---|---|
-| IdP Entity ID | Nhận diện IdP | `https://sso.example.org/realms/workforce` |
-| SP Entity ID | Nhận diện SP | `urn:example:applications:expense:prod` |
-| Metadata URL | Địa chỉ lấy tài liệu mô tả đối tác | `https://expense.example.org/saml/metadata` |
-| IdP SSO endpoint | Nhận AuthnRequest hoặc bắt đầu xử lý đăng nhập theo binding hỗ trợ | `https://sso.example.org/realms/workforce/protocol/saml` |
-| SP ACS endpoint | Nhận và xử lý SAML Response tại SP | `https://expense.example.org/saml/acs` |
-| SLO endpoint | Phục vụ thông điệp đăng xuất SAML nếu có cấu hình | Do metadata của từng bên công bố |
-| Trang chủ ứng dụng | Điểm người dùng sử dụng ứng dụng | `https://expense.example.org/` |
+| IdP Entity ID | Identifies the IdP | `https://sso.example.org/realms/workforce` |
+| SP Entity ID | Identifies the SP | `urn:example:applications:expense:prod` |
+| Metadata URL | Address to fetch the partner description document | `https://expense.example.org/saml/metadata` |
+| IdP SSO endpoint | Receives AuthnRequest or initiates login processing per supported binding | `https://sso.example.org/realms/workforce/protocol/saml` |
+| SP ACS endpoint | Receives and processes the SAML Response at the SP | `https://expense.example.org/saml/acs` |
+| SLO endpoint | Handles SAML logout messages if configured | Published by each party's metadata |
+| Application homepage | Entry point where users use the application | `https://expense.example.org/` |
 
-Ba giá trị có thể giống một phần đường dẫn, nhưng có vai trò riêng:
+Three values may share part of a path, yet serve distinct roles:
 
 ```text
 Entity ID:   urn:example:applications:expense:prod
@@ -94,77 +94,77 @@ Metadata:    https://expense.example.org/saml/metadata
 ACS:         https://expense.example.org/saml/acs
 ```
 
-Không dùng metadata URL làm ACS. Metadata là tài liệu cấu hình; ACS là một endpoint xử lý thông điệp đăng nhập.
+Do not use the metadata URL as the ACS. Metadata is a configuration document; ACS is an endpoint that processes login messages.
 
-Cũng không mặc định trang chủ ứng dụng là ACS. Chỉ dùng một URL làm ACS nếu ứng dụng thật sự triển khai bộ xử lý SAML ở đó.
+Likewise, do not assume the application homepage is the ACS. Only use a URL as the ACS if the application actually implements a SAML handler there.
 
-## 4. ACS nhận gì và phải kiểm tra gì?
+## 4. What does the ACS receive and what must it verify?
 
-**Assertion Consumer Service** là dịch vụ phía SP tiếp nhận thông điệp SAML chứa kết quả xác thực. Với HTTP-POST binding phổ biến, trình duyệt gửi một form có trường `SAMLResponse` tới ACS.
+The **Assertion Consumer Service** is the SP-side service that receives SAML messages containing authentication results. With the common HTTP-POST binding, the browser submits a form with a `SAMLResponse` field to the ACS.
 
-Một luồng do SP khởi tạo có thể được mô tả như sau:
+An SP-initiated flow can be illustrated as follows:
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant S as Ứng dụng SP
+    participant B as Browser
+    participant S as SP Application
     participant K as Keycloak IdP
-    B->>S: Truy cập tài nguyên cần đăng nhập
-    S-->>B: Chuyển AuthnRequest tới SSO endpoint
-    B->>K: Gửi AuthnRequest
-    K->>K: Xác định SP và xác thực người dùng
-    K-->>B: Form chứa SAMLResponse
-    B->>S: POST SAMLResponse tới ACS
-    S->>S: Kiểm tra thông điệp và liên hệ yêu cầu
-    S-->>B: Thiết lập phiên ứng dụng
+    B->>S: Access resource requiring login
+    S-->>B: Send AuthnRequest to SSO endpoint
+    B->>K: Send AuthnRequest
+    K->>K: Identify SP and authenticate user
+    K-->>B: Form containing SAMLResponse
+    B->>S: POST SAMLResponse to ACS
+    S->>S: Validate message and correlate request
+    S-->>B: Establish application session
 ```
 
-Thông thường, response đi qua trình duyệt. Điều đó không có nghĩa trình duyệt được quyền chọn tùy ý đích nhận hoặc nội dung danh tính.
+Typically, the response passes through the browser. That does not mean the browser is allowed to arbitrarily choose the destination or identity contents.
 
-ACS phải xử lý và kiểm tra theo thư viện, giao thức và chính sách của SP, bao gồm những yếu tố phù hợp như:
+The ACS must process and validate according to the SP's library, protocol, and policy, including appropriate factors such as:
 
-- Chữ ký và khóa tin cậy.
-- Issuer đúng IdP đã cấu hình.
-- Audience đúng SP.
-- Destination và Recipient phù hợp endpoint nhận.
-- Thời hạn hiệu lực.
-- Liên hệ với AuthnRequest bằng `InResponseTo` khi luồng yêu cầu điều đó.
-- Chống phát lại và xử lý assertion theo chính sách.
+- Signature and trusted key.
+- Issuer matching the configured IdP.
+- Audience matching the SP.
+- Destination and Recipient matching the receiving endpoint.
+- Validity time window.
+- Correlation with `AuthnRequest` via `InResponseTo` when required by the flow.
+- Replay protection and assertion processing per policy.
 
-Đường dẫn ACS chỉ là nơi nhận. Việc request đến đúng URL không chứng minh SAML Response hợp lệ.
+The ACS path is only the receiving point. A request arriving at the right URL does not prove the SAML Response is valid.
 
-### 4.1. ACS gắn với binding
+### 4.1. ACS is tied to a binding
 
-Metadata có thể công bố nhiều ACS, mỗi endpoint gắn với một binding và một chỉ số `index`. Ví dụ, một ACS nhận response qua HTTP-POST khác với một endpoint sử dụng cơ chế khác.
+Metadata can publish multiple ACS endpoints, each tied to a binding and an `index`. For example, an ACS receiving responses via HTTP-POST differs from an endpoint using another mechanism.
 
-Cần thống nhất cả URL lẫn binding. Không cấu hình HTTP-Redirect chỉ vì SSO request đang dùng Redirect; request và response có thể sử dụng binding khác nhau theo thỏa thuận.
+Both the URL and the binding must be agreed upon. Do not configure HTTP-Redirect merely because the SSO request uses Redirect; requests and responses can use different bindings by agreement.
 
-Với nhiều ACS, không giả định hai bên chọn cùng một endpoint mặc định. Cần kiểm tra `index`, `isDefault`, thông tin trong AuthnRequest và quy tắc lựa chọn của sản phẩm thực tế.
+With multiple ACS entries, do not assume both sides pick the same default endpoint. You must inspect `index`, `isDefault`, information inside `AuthnRequest`, and the selection rules of the actual product.
 
-### 4.2. Mở ACS trên trình duyệt chưa phải phép kiểm tra đăng nhập
+### 4.2. Opening the ACS in a browser is not a login test
 
-Truy cập ACS bằng GET có thể nhận lỗi phương thức, thiếu tham số hoặc một trang báo lỗi vì chưa có SAML Response. Điều đó chưa đủ để kết luận endpoint hỏng.
+Accessing the ACS with GET may return a method error, missing parameter error, or an error page because there is no SAML Response. That alone is not enough to conclude the endpoint is broken.
 
-Phép kiểm tra đầy đủ cần một luồng SAML thật, đúng binding và thông điệp hợp lệ. Đồng thời cần xác minh reverse proxy, WAF và middleware cho phép request đến đúng bộ xử lý.
+A complete test requires a real SAML flow with the right binding and a valid message. At the same time, verify that reverse proxies, WAFs, and middleware allow the request to reach the actual handler.
 
-Nếu ACS bị một lớp đăng nhập khác chặn trước khi nó xử lý SAML Response, hệ thống có thể rơi vào vòng lặp đăng nhập.
+If the ACS is intercepted by another login layer before it processes the SAML Response, the system can fall into a login loop.
 
-## 5. Metadata là bản mô tả quan hệ tích hợp
+## 5. Metadata is a description of the integration relationship
 
-Metadata SAML là tài liệu XML mô tả một thực thể và các dịch vụ của nó. Nội dung thường bao gồm:
+SAML metadata is an XML document describing an entity and its services. Its contents typically include:
 
 - Entity ID.
-- Vai trò IdP hoặc SP.
-- Các endpoint cùng binding tương ứng.
-- Chứng chỉ công khai dùng cho các mục đích như xác minh chữ ký hoặc mã hóa.
-- Một số yêu cầu và khả năng về chữ ký.
-- Các thông tin khác như định dạng NameID được hỗ trợ.
+- IdP or SP role.
+- Endpoints with their corresponding bindings.
+- Public certificates used for purposes such as signature verification or encryption.
+- Certain signature requirements and capabilities.
+- Other information such as supported NameID formats.
 
-Metadata giúp giảm lỗi sao chép thủ công và cung cấp một nơi để đối chiếu cấu hình. Tuy vậy, metadata không phải là một bí mật và không nên chứa private key.
+Metadata helps reduce manual copy errors and provides a single reference to cross-check configuration. However, metadata is not a secret and should not contain private keys.
 
-### 5.1. Metadata phía IdP
+### 5.1. IdP-side metadata
 
-Ví dụ rút gọn sau mô tả Keycloak đóng vai IdP. Các giá trị là minh họa; chứng chỉ là chỗ trống cần thay bằng dữ liệu thật.
+The abbreviated example below illustrates Keycloak acting as IdP. Values are illustrative; the certificate is a placeholder to be replaced with real data.
 
 ```xml
 <md:EntityDescriptor
@@ -191,19 +191,19 @@ Ví dụ rút gọn sau mô tả Keycloak đóng vai IdP. Các giá trị là mi
 </md:EntityDescriptor>
 ```
 
-Cần đọc đúng các điểm:
+Key points to read accurately:
 
-- `entityID` nhận diện IdP.
-- `IDPSSODescriptor` cho biết vai trò IdP.
-- `SingleSignOnService` là nơi SP gửi yêu cầu đăng nhập theo binding tương ứng.
-- Khóa công khai trong `KeyDescriptor` phục vụ mục đích được công bố.
-- `WantAuthnRequestsSigned` thể hiện yêu cầu về việc ký AuthnRequest trong ví dụ này.
+- `entityID` identifies the IdP.
+- `IDPSSODescriptor` indicates the IdP role.
+- `SingleSignOnService` is where the SP sends login requests per the corresponding binding.
+- The public key in `KeyDescriptor` serves the declared purpose.
+- `WantAuthnRequestsSigned` expresses the requirement to sign `AuthnRequest` in this example.
 
-Đây không phải file dùng trực tiếp cho triển khai vì chứng chỉ là giá trị thay thế và tài liệu đã được rút gọn.
+This is not a file for direct deployment because the certificate is a placeholder and the document has been abbreviated.
 
-### 5.2. Metadata phía SP
+### 5.2. SP-side metadata
 
-Một ứng dụng SP có thể công bố metadata rút gọn như sau:
+An SP application may publish abbreviated metadata like the following:
 
 ```xml
 <md:EntityDescriptor
@@ -230,18 +230,18 @@ Một ứng dụng SP có thể công bố metadata rút gọn như sau:
 </md:EntityDescriptor>
 ```
 
-Trong ví dụ này:
+In this example:
 
-- SP được nhận diện bằng một URN.
-- SP tuyên bố ký AuthnRequest và muốn assertion được ký.
-- ACS nhận SAML Response qua HTTP-POST.
-- Chứng chỉ ký của SP là khóa công khai để đối tác xác minh thông điệp SP ký; nó không phải private key.
+- The SP is identified by a URN.
+- The SP declares that it signs `AuthnRequest` and wants assertions signed.
+- The ACS receives SAML Responses via HTTP-POST.
+- The SP signing certificate is a public key for the partner to verify messages signed by the SP; it is not a private key.
 
-Nhập metadata không thay thế việc kiểm tra cấu hình chữ ký hai phía. Sau import, phải xác minh các yêu cầu thực sự được lưu và được thực thi theo chính sách đã thống nhất.
+Importing metadata does not replace checking signature configurations on both sides. After import, you must verify that the requirements are actually saved and enforced according to the agreed policy.
 
-## 6. Entity ID và ACS xuất hiện ở đâu trong thông điệp?
+## 6. Where do Entity ID and ACS appear in messages?
 
-Một AuthnRequest minh họa, đã lược bỏ chữ ký và các chi tiết không cần cho việc đọc địa chỉ:
+An illustrative `AuthnRequest`, with signature and details unnecessary for reading addresses omitted:
 
 ```xml
 <samlp:AuthnRequest
@@ -257,282 +257,282 @@ Một AuthnRequest minh họa, đã lược bỏ chữ ký và các chi tiết k
 </samlp:AuthnRequest>
 ```
 
-Nếu chính sách yêu cầu ký AuthnRequest, thông điệp triển khai phải được ký đúng cơ chế của binding; ví dụ trên chỉ phục vụ giải thích.
+If policy requires signing `AuthnRequest`, a production message must be signed using the proper binding mechanism; the example above is purely explanatory.
 
-Bảng đối chiếu giúp đọc cả chiều yêu cầu và chiều phản hồi:
+A reference table helps read both the request and response directions:
 
-| Vị trí trong thông điệp | Giá trị dự kiến trong ví dụ |
+| Location in message | Expected value in example |
 |---|---|
 | AuthnRequest `Issuer` | SP Entity ID: `urn:example:applications:expense:prod` |
-| AuthnRequest `Destination` | SSO endpoint của Keycloak |
-| AuthnRequest `AssertionConsumerServiceURL`, nếu được gửi | ACS đã được cho phép của SP |
-| Response hoặc Assertion `Issuer` | IdP Entity ID của Keycloak theo thông điệp tương ứng |
-| Response `Destination` | Địa chỉ ACS nhận response |
-| SubjectConfirmationData `Recipient`, khi áp dụng | Địa chỉ nhận assertion phù hợp, thường là ACS của luồng |
-| Assertion `Audience` | SP Entity ID được assertion dành cho |
-| Response `InResponseTo`, khi luồng áp dụng | ID của AuthnRequest cần được liên hệ |
+| AuthnRequest `Destination` | Keycloak's SSO endpoint |
+| AuthnRequest `AssertionConsumerServiceURL`, if sent | Permitted ACS of the SP |
+| Response or Assertion `Issuer` | Keycloak's IdP Entity ID per the corresponding message |
+| Response `Destination` | ACS address receiving the response |
+| SubjectConfirmationData `Recipient`, when applicable | Appropriate assertion-receiving address, typically the flow's ACS |
+| Assertion `Audience` | SP Entity ID for which the assertion is intended |
+| Response `InResponseTo`, when applicable to the flow | ID of the AuthnRequest to correlate with |
 
-**Audience thường là Entity ID của SP, không phải ACS URL**, trừ khi SP chủ động sử dụng cùng một chuỗi cho hai vai trò đó. Hai giá trị có thể trùng nhưng không đồng nghĩa về khái niệm.
+**Audience is typically the SP's Entity ID, not the ACS URL**, unless the SP intentionally uses the same string for both roles. Two values can happen to match without being conceptually synonymous.
 
-Tương tự, Issuer của IdP không phải metadata URL chỉ vì SP đã tải cấu hình từ URL đó.
+Similarly, the IdP's Issuer is not the metadata URL just because the SP downloaded configuration from that URL.
 
-## 7. Cấu hình khi Keycloak là IdP
+## 7. Configuration when Keycloak is the IdP
 
-Giả sử ứng dụng quản lý chi phí là SP và Keycloak là IdP. Cần trao đổi thông tin theo hai chiều.
+Suppose the expense management application is the SP and Keycloak is the IdP. Information needs to be exchanged in both directions.
 
-### 7.1. SP cung cấp cho Keycloak
+### 7.1. What the SP provides to Keycloak
 
-Tối thiểu cần xác nhận:
+At a minimum, confirm:
 
 - SP Entity ID.
-- ACS URL và binding.
-- Các endpoint khác nếu tính năng tương ứng được sử dụng.
-- Khóa công khai và chính sách ký yêu cầu nếu có.
-- Yêu cầu ký hoặc mã hóa phản hồi, assertion theo tích hợp thực tế.
+- ACS URL and binding.
+- Other endpoints if corresponding features are used.
+- Public key and request-signing policy if applicable.
+- Response or assertion signing/encryption requirements per the actual integration.
 
-Có thể import metadata SP nếu phiên bản và giao diện hỗ trợ, sau đó rà soát các giá trị đã nhập.
+You can import SP metadata if your version and UI support it, then review the imported values.
 
-Trong cấu hình client SAML:
+In the SAML client configuration:
 
-- Client ID cần phù hợp SP Entity ID.
-- Các trường ACS, processing URL và URI hợp lệ cần đúng địa chỉ nhận của SP theo cách phiên bản đó sử dụng.
-- Binding được chọn phải phù hợp khả năng tiếp nhận của SP.
-- Các yêu cầu chữ ký cần khớp chính sách thống nhất.
+- Client ID must match the SP Entity ID.
+- ACS, processing URL, and valid URI fields must match the SP's receiving addresses as used by that version.
+- The chosen binding must match the SP's receiving capability.
+- Signature requirements must align with the agreed policy.
 
-Một trường mang tên “processing URL” hoặc một giá trị URL mặc định không có nghĩa mọi đường dẫn của ứng dụng đều được phép nhận response. Cần xác định endpoint thực sự được chọn trong luồng.
+A field named "processing URL" or a default URL value does not mean every path on the application is allowed to receive responses. You must determine which endpoint is actually selected in the flow.
 
-### 7.2. Keycloak cung cấp cho SP
+### 7.2. What Keycloak provides to the SP
 
-SP cần nhận metadata IdP đáng tin cậy hoặc các giá trị được đối chiếu từ metadata đó:
+The SP needs trusted IdP metadata or values cross-checked from that metadata:
 
 - IdP Entity ID.
-- SSO endpoint và binding.
-- Chứng chỉ công khai xác minh chữ ký.
-- Các endpoint và khả năng khác mà tích hợp sử dụng.
+- SSO endpoint and binding.
+- Public certificate for signature verification.
+- Other endpoints and capabilities used by the integration.
 
-Với đường dẫn công khai thông dụng của Keycloak, metadata IdP của một realm có dạng:
+With Keycloak's common public path layout, a realm's IdP metadata typically looks like:
 
 ```text
 https://sso.example.org/realms/workforce/protocol/saml/descriptor
 ```
 
-SSO endpoint thường có dạng:
+The SSO endpoint typically looks like:
 
 ```text
 https://sso.example.org/realms/workforce/protocol/saml
 ```
 
-Đây là ví dụ theo bố cục endpoint thông dụng. Nếu triển khai có context path hoặc cấu hình hostname khác, sử dụng URL được hệ thống thực tế công bố và kiểm tra từ mạng mà đối tác truy cập.
+These are examples following the common endpoint layout. If the deployment uses a custom context path or hostname configuration, use the URL published by the actual system and test from the network the partner accesses.
 
-Không suy ra IdP Entity ID chỉ bằng cách tự cắt phần cuối metadata URL. Hãy đọc thuộc tính `entityID` trong metadata và đối chiếu cấu hình.
+Do not derive the IdP Entity ID simply by chopping off the end of the metadata URL. Read the `entityID` attribute inside the metadata and cross-check the configuration.
 
-## 8. Cấu hình khi Keycloak là SP của IdP bên ngoài
+## 8. Configuration when Keycloak is an SP to an external IdP
 
-Khi Keycloak làm identity broker SAML, luồng tin cậy đảo chiều:
+When Keycloak acts as a SAML identity broker, the trust flow reverses:
 
-1. Keycloak là SP gửi yêu cầu tới IdP bên ngoài.
-2. IdP bên ngoài xác thực người dùng.
-3. Response được gửi đến ACS của Keycloak.
-4. Keycloak xác minh rồi xử lý liên kết người dùng và luồng đăng nhập tiếp theo.
+1. Keycloak acts as an SP sending a request to the external IdP.
+2. The external IdP authenticates the user.
+3. The response is sent to Keycloak's ACS.
+4. Keycloak validates it and then handles user linking and the subsequent login flow.
 
-Trong trường hợp này, IdP bên ngoài cần biết SP Entity ID và ACS của Keycloak. Đồng thời Keycloak cần biết Entity ID, SSO endpoint và khóa tin cậy của IdP đó.
+In this case, the external IdP needs to know Keycloak's SP Entity ID and ACS. At the same time, Keycloak needs to know that IdP's Entity ID, SSO endpoint, and trust keys.
 
-Một dạng endpoint broker thường gặp:
+A common broker endpoint pattern:
 
 ```text
-ACS của Keycloak cho một identity provider alias:
+Keycloak's ACS for an identity provider alias:
 https://sso.example.org/realms/workforce/broker/partner-saml/endpoint
 
-Metadata SP của quan hệ broker:
+SP metadata of the broker relationship:
 https://sso.example.org/realms/workforce/broker/partner-saml/endpoint/descriptor
 ```
 
-`partner-saml` là alias minh họa, không phải một hằng số bắt buộc. Context path và cấu hình triển khai có thể làm URL công khai khác.
+`partner-saml` is an illustrative alias, not a mandatory constant. Context paths and deployment configuration can make public URLs different.
 
-Cần lấy metadata hoặc giá trị được giao diện của identity provider tương ứng công bố thay vì tự đoán SP Entity ID. Không mặc định Entity ID dùng khi Keycloak là IdP cũng chính là giá trị phải dùng khi nó làm SP.
+Fetch the metadata or values published by the corresponding identity provider UI rather than guessing the SP Entity ID. Do not assume that the Entity ID used when Keycloak acts as an IdP is the same value to use when it acts as an SP.
 
-Đổi alias hoặc đường dẫn công khai có thể làm ACS thay đổi. Trước khi sửa, phải phối hợp cập nhật phía IdP bên ngoài để tránh response tiếp tục gửi về endpoint cũ.
+Changing the alias or public path can change the ACS. Before making changes, coordinate updates on the external IdP side to prevent responses from continuing to be sent to the old endpoint.
 
-## 9. Metadata phải đến từ một nguồn được tin cậy
+## 9. Metadata must come from a trusted source
 
-Metadata có thể cung cấp khóa dùng để xác minh thông điệp. Vì thế, việc tin metadata sai có thể dẫn đến tin một bên phát hành không được phép.
+Metadata can supply keys used to verify messages. Therefore, trusting the wrong metadata can lead to trusting an unauthorized issuer.
 
-### 9.1. Tin cậy khi trao đổi lần đầu
+### 9.1. Trust during initial exchange
 
-Cần xác minh đối tác qua một kênh đã được xác thực, chẳng hạn URL HTTPS chính thức do người phụ trách tích hợp xác nhận hoặc file được trao đổi qua quy trình được kiểm soát.
+Verify the partner through an authenticated channel, such as an official HTTPS URL confirmed by the integration owner or a file exchanged through a controlled process.
 
-Các điểm phải đối chiếu gồm:
+Items to verify include:
 
-- Entity ID thuộc đúng tổ chức và môi trường.
-- Endpoint nằm trên tên miền và đường dẫn được chấp thuận.
-- Fingerprint hoặc chứng chỉ công khai khớp thông tin đã xác nhận khi quy trình yêu cầu.
-- Tài liệu không bị thay đổi hoặc nhập nhầm từ môi trường thử.
+- The Entity ID belongs to the right organization and environment.
+- Endpoints reside on approved domains and paths.
+- Fingerprints or public certificates match confirmed information when required by the process.
+- The document has not been altered or mistakenly taken from a test environment.
 
-Một chữ ký metadata chỉ có ý nghĩa khi khóa xác minh chữ ký đó đã có nền tảng tin cậy. Không thể tin một khóa chỉ vì chính tài liệu chưa được tin cậy có chứa khóa ấy.
+A metadata signature is only meaningful when the key verifying that signature already has an established trust anchor. You cannot trust a key simply because an untrusted document contains that key.
 
-### 9.2. Phân biệt ba loại chứng chỉ hoặc chữ ký
+### 9.2. Distinguishing three types of certificates or signatures
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 |---|---|
-| Chứng chỉ TLS của máy chủ | Bảo vệ kênh HTTPS và xác minh máy chủ theo cấu hình tin cậy TLS |
-| Khóa hoặc chứng chỉ ký SAML | Xác minh thông điệp SAML do đối tác ký |
-| Chữ ký trên tài liệu metadata | Bảo vệ tính toàn vẹn và nguồn gốc metadata trong mô hình tin cậy phù hợp |
+| Server TLS certificate | Protects the HTTPS channel and verifies the server per TLS trust configuration |
+| SAML signing key or certificate | Verifies SAML messages signed by the partner |
+| Signature on the metadata document | Protects the integrity and origin of metadata under an appropriate trust model |
 
-Ba vai trò có thể liên quan cùng tổ chức nhưng không tự thay thế cho nhau. Trình duyệt mở được HTTPS không chứng minh assertion được ký bằng khóa SAML đã tin cậy. Ngược lại, tin khóa ký SAML không cho phép bỏ xác minh TLS khi tải metadata.
+All three roles may relate to the same organization, yet they do not substitute for one another. A browser opening HTTPS does not prove an assertion was signed with a trusted SAML key. Conversely, trusting a SAML signing key does not justify skipping TLS verification when downloading metadata.
 
-### 9.3. Metadata có thể thay đổi
+### 9.3. Metadata can change
 
-Đối tác có thể luân chuyển khóa hoặc đổi endpoint. Cần biết tích hợp đang:
+Partners can rotate keys or change endpoints. You must know whether the integration is:
 
-- Import một bản metadata cố định.
-- Tải lại theo cơ chế được sản phẩm hỗ trợ.
-- Hay cập nhật bằng quy trình vận hành thủ công.
+- Importing a static metadata snapshot.
+- Reloading via a product-supported mechanism.
+- Or updating through a manual operational process.
 
-Không mặc định việc từng nhập một metadata URL đồng nghĩa khóa sẽ tự cập nhật an toàn mãi về sau. Hãy kiểm tra khả năng của phiên bản, chu kỳ làm mới và cách kiểm soát thay đổi.
+Do not assume that having imported a metadata URL once means keys will automatically update safely forever. Check version capabilities, refresh intervals, and change control.
 
-Khi luân chuyển khóa, có thể cần giai đoạn cả khóa cũ và mới được chấp nhận theo kế hoạch. Việc metadata công bố nhiều khóa không bảo đảm mọi SP xử lý giống nhau; phải kiểm thử với đối tác thực tế.
+During key rotation, a planned overlap period accepting both old and new keys may be required. Metadata publishing multiple keys does not guarantee every SP handles them identically; test with the real partner.
 
-## 10. Giới hạn ACS để tránh gửi thông điệp sai nơi
+## 10. Restrict ACS to avoid sending messages to the wrong place
 
-AuthnRequest có thể cung cấp ACS URL hoặc thông tin để chọn ACS. IdP phải kiểm tra lựa chọn đó theo chính sách và cấu hình tin cậy của SP.
+An `AuthnRequest` can supply an ACS URL or information to select an ACS. The IdP must validate that selection against policy and the SP's trust configuration.
 
-Một cấu hình an toàn cần:
+A secure configuration must:
 
-- Chỉ cho phép những ACS thật sự thuộc SP đã đăng ký.
-- Dùng HTTPS trong môi trường vận hành phù hợp yêu cầu bảo vệ dữ liệu.
-- Hạn chế mẫu quá rộng và tránh wildcard không cần thiết.
-- Tách endpoint giữa production, thử nghiệm và phát triển.
-- Kiểm tra endpoint khi hostname, tenant hoặc đường dẫn thay đổi.
+- Only allow ACS endpoints genuinely belonging to the registered SP.
+- Use HTTPS in operating environments appropriate for data protection requirements.
+- Limit overly broad patterns and avoid unnecessary wildcards.
+- Separate endpoints across production, staging/testing, and development.
+- Re-check endpoints whenever hostnames, tenants, or paths change.
 
-Ví dụ, việc cho phép mọi đường dẫn dưới mọi tên miền con có thể bao gồm một dịch vụ không còn do cùng nhóm kiểm soát. SAML Response chứa dữ liệu danh tính không nên được gửi đến đó chỉ vì chuỗi URL khớp một mẫu rộng.
+For example, allowing all paths under all subdomains could include a service no longer controlled by the same team. A SAML Response containing identity data should not be sent there merely because a URL string matches a broad pattern.
 
-Nếu nhiều tenant cần endpoint riêng, đăng ký có chủ đích từng phạm vi và xác minh quyền sở hữu. Không dùng một trường hợp đa tenant làm lý do bỏ kiểm tra đích nhận.
+If multiple tenants need separate endpoints, explicitly register each scope and verify ownership. Do not use a multi-tenant scenario as an excuse to bypass destination checks.
 
-`RelayState` cũng không nên bị biến thành một URL chuyển hướng tùy ý. Nó có thể giúp ứng dụng giữ ngữ cảnh sau đăng nhập, nhưng không thay thế ACS và không được tự mở rộng phạm vi tin cậy.
+`RelayState` should also not be turned into an arbitrary redirect URL. It can help the application preserve post-login context, but it does not replace ACS and must not expand the trust scope on its own.
 
-## 11. Reverse proxy, hostname và đường dẫn công khai
+## 11. Reverse proxies, hostnames, and public paths
 
-Keycloak hoặc SP thường chạy sau load balancer, ingress hoặc reverse proxy. Khi đó có thể tồn tại hai địa chỉ:
+Keycloak or an SP often runs behind a load balancer, ingress, or reverse proxy. Two addresses can then exist:
 
 ```text
-Địa chỉ nội bộ:
+Internal address:
 http://identity-node.internal:8080
 
-Địa chỉ công khai:
+Public address:
 https://sso.example.org
 ```
 
-Thông điệp mà đối tác và trình duyệt sử dụng phải phản ánh địa chỉ đúng với thiết kế công khai, thay vì vô tình công bố hostname nội bộ hoặc scheme sai.
+Messages used by partners and browsers must reflect the address matching the public design, rather than accidentally publishing an internal hostname or wrong scheme.
 
-Những lỗi điển hình gồm:
+Typical errors include:
 
-- Metadata chứa `http` trong khi đối tác cấu hình `https`.
-- ACS chứa hostname nội bộ mà trình duyệt không truy cập được.
-- Proxy thêm hoặc bỏ context path.
-- Có hoặc thiếu dấu gạch chéo cuối ở một endpoint nhạy với đường dẫn.
-- Redirect từ ACS này sang ACS khác làm mất form POST hoặc không còn khớp kiểm tra destination.
+- Metadata containing `http` while the partner is configured for `https`.
+- ACS containing an internal hostname unreachable by the browser.
+- Proxy adding or stripping a context path.
+- Presence or absence of a trailing slash on a path-sensitive endpoint.
+- Redirecting from one ACS to another, losing the POST form or failing destination checks.
 
-Cần cấu hình hostname và cơ chế tin proxy theo tài liệu phiên bản đang dùng, đồng thời chỉ tin header từ proxy được phép. Không sửa lỗi bằng cách tắt kiểm tra Issuer, Audience hoặc Destination.
+Configure hostnames and proxy trust mechanisms according to the documentation for the version in use, and only trust headers from authorized proxies. Do not fix errors by disabling Issuer, Audience, or Destination checks.
 
-Việc kiểm tra nên thực hiện từ vị trí mạng của cả đối tác và trình duyệt người dùng khi hai môi trường có đường đi khác nhau.
+Testing should be conducted from the network locations of both the partner and end-user browsers when the two environments have different paths.
 
-## 12. Quy trình đối chiếu trước khi chạy thử
+## 12. Verification workflow before test runs
 
-Có thể lập một phiếu cấu hình như sau:
+You can build a configuration sheet like the following:
 
-| Mục | Giá trị minh họa |
+| Item | Illustrative value |
 |---|---|
-| Quan hệ | Keycloak là IdP, Expense là SP |
-| Môi trường | Production |
+| Relationship | Keycloak is IdP, Expense is SP |
+| Environment | Production |
 | IdP Entity ID | `https://sso.example.org/realms/workforce` |
 | IdP metadata | `https://sso.example.org/realms/workforce/protocol/saml/descriptor` |
-| IdP SSO binding | HTTP-Redirect cho yêu cầu trong tích hợp này |
+| IdP SSO binding | HTTP-Redirect for requests in this integration |
 | SP Entity ID | `urn:example:applications:expense:prod` |
 | SP ACS | `https://expense.example.org/saml/acs` |
 | Response binding | HTTP-POST |
-| Chính sách chữ ký | Ghi rõ thông điệp nào được ký và phía nào xác minh |
-| Chủ sở hữu cấu hình | Nhóm danh tính và nhóm ứng dụng |
+| Signature policy | Specify which messages are signed and which party verifies |
+| Configuration owners | Identity team and application team |
 
-Trước khi thử đăng nhập:
+Before testing login:
 
-1. Xác nhận đúng môi trường và vai trò.
-2. Lấy metadata mới từ nguồn được tin cậy.
-3. Đối chiếu Entity ID, ACS, SSO endpoint và binding ở cả hai phía.
-4. Kiểm tra chứng chỉ công khai cùng chính sách chữ ký.
-5. Kiểm tra DNS, HTTPS và đường dẫn qua proxy.
-6. Xác nhận ACS chỉ chấp nhận đích được phép.
-7. Chuẩn bị tài khoản thử có quyền tối thiểu và cách xem lỗi phù hợp.
+1. Confirm the right environment and roles.
+2. Retrieve fresh metadata from a trusted source.
+3. Cross-check Entity ID, ACS, SSO endpoint, and bindings on both sides.
+4. Verify public certificates and signature policy.
+5. Check DNS, HTTPS, and paths through proxies.
+6. Confirm the ACS only accepts permitted destinations.
+7. Prepare a minimum-privilege test account and an appropriate way to view errors.
 
-Sau import metadata, cần kiểm tra lại giá trị đã lưu. Một sản phẩm có thể không import mọi phần tử hoặc có thể giữ một số cấu hình cũ theo cách khác với kỳ vọng.
+After importing metadata, re-check the saved values. A product may not import every element or may retain certain old settings differently than expected.
 
-## 13. Đọc lỗi theo từng giá trị
+## 13. Diagnosing errors by field
 
-| Biểu hiện | Những giá trị cần đối chiếu |
+| Symptom | Values to cross-check |
 |---|---|
-| Không nhận diện được client hoặc SP | AuthnRequest Issuer, SP Entity ID, Client ID của client SAML |
-| SP báo IdP hoặc Issuer không hợp lệ | Issuer trong response/assertion và IdP Entity ID tin cậy |
-| Audience không hợp lệ | Audience trong assertion và Entity ID của SP |
-| Destination hoặc Recipient không hợp lệ | Endpoint trong thông điệp, ACS cấu hình và URL thực tế qua proxy |
-| Response gửi nhầm endpoint | ACS trong metadata, AuthnRequest, cấu hình mặc định và binding |
-| ACS trả lỗi phương thức | HTTP method, binding, đường dẫn và bộ xử lý SAML thực tế |
-| Vòng lặp đăng nhập | ACS bị lớp bảo vệ khác chặn, phiên không thiết lập hoặc thông điệp bị từ chối |
-| Sai chữ ký sau đổi khóa | Khóa tin cậy, metadata mới, chính sách luân chuyển và cache |
-| Chỉ lỗi ở production | Entity ID, tên miền, chứng chỉ và metadata có bị lấy nhầm từ môi trường thử không |
+| Client or SP not recognized | AuthnRequest Issuer, SP Entity ID, SAML client Client ID |
+| SP reports invalid IdP or Issuer | Issuer in response/assertion and trusted IdP Entity ID |
+| Invalid Audience | Audience in assertion vs. SP Entity ID |
+| Invalid Destination or Recipient | Endpoint in message, configured ACS, and actual URL through proxy |
+| Response sent to wrong endpoint | ACS in metadata, AuthnRequest, default settings, and binding |
+| ACS returns method error | HTTP method, binding, path, and actual SAML handler |
+| Login loop | ACS blocked by another protection layer, session not established, or message rejected |
+| Invalid signature after key change | Trusted keys, updated metadata, rotation policy, and caching |
+| Fails only in production | Whether Entity ID, domain, certificates, or metadata were mistakenly taken from test |
 
-Khi xem thông điệp, cần bảo vệ SAML Response như dữ liệu xác thực nhạy cảm. Nó có thể chứa thông tin cá nhân và dữ liệu đủ để tham gia một luồng đăng nhập trong thời gian hiệu lực.
+When inspecting messages, protect SAML Responses as sensitive authentication data. They can contain personal information and data sufficient to participate in a login flow during their validity window.
 
-Không tải thông điệp thật lên một công cụ giải mã công khai không được phê duyệt. Có thể dùng công cụ nội bộ phù hợp, dữ liệu thử và cách che dữ liệu để chia sẻ chẩn đoán.
+Do not upload real messages to an unapproved public decoding tool. Use appropriate internal tools, test data, and data redaction when sharing diagnostics.
 
-Đối với HTTP-Redirect binding, cách mã hóa yêu cầu khác với việc chỉ giải mã Base64 thông thường. Nên dùng công cụ hoặc thư viện hiểu đúng binding, tránh kết luận sai vì đọc thông điệp bằng quy trình không phù hợp.
+For the HTTP-Redirect binding, the request encoding differs from simple Base64 decoding. Use tools or libraries that understand the binding properly to avoid misdiagnosing messages read with an unsuitable procedure.
 
-## 14. Kiểm thử cả thành công và từ chối
+## 14. Testing both success and rejection
 
-Một tích hợp tốt phải chứng minh không chỉ đăng nhập được mà còn từ chối những sai lệch quan trọng.
+A solid integration must demonstrate not only that login works, but also that critical mismatches are rejected.
 
-| Trường hợp thử | Kỳ vọng |
+| Test case | Expected result |
 |---|---|
-| Đúng Entity ID, ACS, binding và thông điệp hợp lệ | Đăng nhập thành công, phiên thuộc đúng người dùng |
-| SP Entity ID không được đăng ký | Không được xử lý như SP hợp lệ |
-| ACS ngoài phạm vi cho phép | Không phát hành response tới đích đó |
-| Audience không dành cho SP | SP từ chối assertion |
-| Issuer khác IdP đã tin cậy | Bên nhận từ chối |
-| Destination hoặc Recipient sai theo ràng buộc của luồng | Bên nhận từ chối |
-| Chữ ký sai hoặc khóa không tin cậy | Bên nhận từ chối theo chính sách |
-| Trộn metadata production và thử nghiệm | Bị phát hiện trong đối chiếu và kiểm thử |
-| Đổi hostname qua proxy | Thông điệp và metadata vẫn dùng đúng địa chỉ được duyệt |
+| Valid Entity ID, ACS, binding, and valid message | Login succeeds, session belongs to the right user |
+| Unregistered SP Entity ID | Not processed as a valid SP |
+| ACS outside permitted scope | No response issued to that target |
+| Audience not intended for SP | SP rejects assertion |
+| Issuer differs from trusted IdP | Receiver rejects |
+| Destination or Recipient wrong per flow constraints | Receiver rejects |
+| Invalid signature or untrusted key | Receiver rejects per policy |
+| Mixing production and testing metadata | Caught during reconciliation and testing |
+| Hostname change through proxy | Messages and metadata still use the approved address |
 
-Các thử nghiệm chỉnh sửa thông điệp và endpoint phải được thực hiện trong môi trường, dữ liệu và phạm vi cho phép. Nếu sửa một thông điệp đã ký mà không ký lại theo kịch bản thử, lỗi có thể chỉ cho thấy chữ ký bị hỏng; điều đó chưa chứng minh một kiểm tra khác như Audience đã được kiểm thử độc lập.
+Tests involving modified messages and endpoints must be executed in authorized environments, with authorized data and scope. If you modify a signed message without re-signing it per the test scenario, the error may simply indicate a broken signature; that does not prove another check like Audience was tested independently.
 
-## 15. Bài tập lập bản đồ tin cậy
+## 15. Trust mapping exercise
 
-Một ứng dụng có các giá trị sau:
+An application has the following values:
 
 ```text
-Trang ứng dụng:
+Application page:
 https://reports.example.org/
 
 SP Entity ID:
 urn:example:reports:prod
 
-Metadata SP:
+SP Metadata:
 https://reports.example.org/federation/metadata
 
 ACS:
 https://reports.example.org/federation/consume
 
-Keycloak metadata IdP:
+Keycloak IdP metadata:
 https://login.example.org/realms/staff/protocol/saml/descriptor
 ```
 
-Một quản trị viên điền metadata URL của SP vào Client ID và dùng trang chủ ứng dụng làm ACS. Sau đó SP báo Audience không hợp lệ hoặc response không được xử lý.
+An administrator enters the SP metadata URL into Client ID and uses the application homepage as the ACS. Afterwards, the SP reports invalid Audience or the response is not processed.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Chỉ ra giá trị đúng cho Client ID của client SAML trong quan hệ này.
-2. Chỉ ra nơi response phải được gửi đến và binding cần xác nhận.
-3. Nêu giá trị dự kiến của Audience.
-4. Giải thích phải đọc IdP Entity ID từ đâu thay vì tự suy ra từ metadata URL.
-5. Liệt kê những kiểm tra chữ ký và endpoint còn cần thực hiện sau khi sửa ba giá trị trên.
-6. Mô tả thay đổi cần phối hợp nếu hostname `login.example.org` được thay bằng một hostname khác.
+1. Identify the correct value for the SAML client's Client ID in this relationship.
+2. Identify where the response must be sent and which binding needs confirmation.
+3. State the expected value of Audience.
+4. Explain where the IdP Entity ID must be read from instead of deriving it from the metadata URL.
+5. List the remaining signature and endpoint checks that must still be performed after fixing the three values above.
+6. Describe the changes that must be coordinated if the hostname `login.example.org` is replaced by another hostname.
 
-Kết quả cần đạt là một bản đồ rõ ràng giữa danh tính của hai hệ thống, tài liệu mô tả chúng và endpoint tiếp nhận từng thông điệp. Khi bản đồ đó nhất quán, việc chẩn đoán và vận hành tích hợp SAML trở nên có căn cứ hơn nhiều so với việc thử thay các URL cho đến khi đăng nhập thành công.
+The desired outcome is a clear map between the two systems' identities, the documents describing them, and the endpoints receiving each message. When that map is consistent, diagnosing and operating a SAML integration becomes far more grounded than trying URL swaps until login happens to work.

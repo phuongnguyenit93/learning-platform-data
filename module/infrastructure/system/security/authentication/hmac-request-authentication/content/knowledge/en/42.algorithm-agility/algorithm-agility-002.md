@@ -1,45 +1,45 @@
-# Algorithm allowlist trong xác thực HTTP request bằng HMAC
+# Algorithm allowlist in HMAC HTTP request authentication
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and objectives
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client ký HTTP request bằng **HMAC với shared secret**, còn server xác minh trên cùng một **canonical request**. Chuỗi ký được xây dựng từ các thành phần đã thỏa thuận, chẳng hạn HTTP method, URI, header được chọn, timestamp, nonce và body digest. Timestamp và nonce giúp giới hạn replay; bước phân quyền vẫn diễn ra riêng sau khi danh tính client được xác thực.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, the client signs an HTTP request using **HMAC with a shared secret**, while the server verifies it over the exact same **canonical request**. The signed string is built from agreed-upon components such as HTTP method, URI, selected headers, timestamp, nonce, and body digest. Timestamp and nonce help limit replay; authorization still occurs separately after the client's identity is authenticated.
 
-Khi hệ thống phải hỗ trợ nhiều phiên bản giao thức, nhiều nhóm client hoặc di chuyển từ thuật toán HMAC này sang thuật toán HMAC khác, câu hỏi xuất hiện: **server cho phép thuật toán nào, theo chính sách nào, và ai được quyền quyết định?**
+When a system must support multiple protocol versions, multiple client groups, or migrate from one HMAC algorithm to another, the question arises: **which algorithms does the server allow, under what policy, and who gets to decide?**
 
-**Algorithm allowlist** là danh sách hữu hạn các **định danh thuật toán được server cho phép rõ ràng** trong một ngữ cảnh xác thực. Chỉ thuật toán nằm trong danh sách mới được dùng để xác minh chữ ký. Đối với HMAC request authentication, allowlist cần đi cùng chính sách trên từng credential/key; việc một thuật toán được hỗ trợ toàn hệ thống không đồng nghĩa mọi client được tự chọn thuật toán đó cho bất kỳ key nào.
+An **Algorithm allowlist** is a finite list of **algorithm identifiers explicitly permitted by the server** within an authentication context. Only algorithms on this list may be used to verify a signature. For HMAC request authentication, the allowlist must be paired with a per-credential/key policy; supporting an algorithm system-wide does not mean every client is free to choose that algorithm for any key.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt tên thuật toán trên wire với tên thuật toán dùng trong Java Cryptography Architecture (JCA).
-- Thiết kế allowlist rõ ràng, xử lý mặc định theo hướng **từ chối**.
-- Ngăn algorithm confusion và downgrade bằng **ràng buộc thuật toán với keyId/credential** và phiên bản hợp đồng ký.
-- Viết verifier Java 17 và test JUnit 5 cho thuật toán hợp lệ, thuật toán lạ, phiên bản sai, chữ ký sai và key rotation.
-- Kiểm tra tác động của proxy/gateway, timestamp/nonce, log và authorization đối với chính sách thuật toán.
+- Distinguish wire algorithm names from algorithm names used in the Java Cryptography Architecture (JCA).
+- Design an explicit allowlist with **default-deny** handling.
+- Prevent algorithm confusion and downgrade by **binding the algorithm to `keyId`/credential** and the signing contract version.
+- Write a Java 17 verifier and JUnit 5 tests for valid algorithms, unknown algorithms, wrong versions, invalid signatures, and key rotation.
+- Verify the impact of proxies/gateways, timestamps/nonces, logging, and authorization on algorithm policy.
 
-> Bài này tập trung vào **kiểm soát thuật toán ký HMAC ở tầng HTTP**. Không giả định rằng mọi giao thức HMAC đều sử dụng cùng tên header, cách canonical hóa hoặc cách encode signature. Các giá trị header dưới đây là **hợp đồng minh họa** cần được hai phía thống nhất trước khi triển khai.
+> This lesson focuses on **HMAC signing algorithm control at the HTTP layer**. It does not assume all HMAC protocols use the same header names, canonicalization rules, or signature encoding. The header values below are an **illustrative contract** that both sides must agree upon before implementation.
 
-## 2. Thuật toán nào nên được phép?
+## 2. Which algorithms should be allowed?
 
-Một allowlist mẫu cho một hệ thống hiện đại có thể như sau:
+A sample allowlist for a modern system might look like:
 
-| Định danh giao thức | Tên JCA trong Java | Độ dài tag HMAC toàn phần | Vai trò |
+| Protocol identifier | Java JCA name | Full HMAC tag length | Role |
 |---|---|---:|---|
-| `HMAC-SHA256` | `HmacSHA256` | 32 byte | Thuật toán mặc định trong phiên bản này |
-| `HMAC-SHA512` | `HmacSHA512` | 64 byte | Thuật toán được hỗ trợ cho credential đã đăng ký |
-| `HMAC-SHA1` | `HmacSHA1` | 20 byte | Không cho phép trong chính sách ví dụ |
-| `MD5`, `SHA-256`, `none` | Không phải lựa chọn HMAC hợp lệ theo hợp đồng này | — | Từ chối |
-| Giá trị không biết, viết sai chữ hoa/thường, có khoảng trắng | Không ánh xạ | — | Từ chối |
+| `HMAC-SHA256` | `HmacSHA256` | 32 bytes | Default algorithm in this version |
+| `HMAC-SHA512` | `HmacSHA512` | 64 bytes | Supported algorithm for registered credentials |
+| `HMAC-SHA1` | `HmacSHA1` | 20 bytes | Disallowed in the example policy |
+| `MD5`, `SHA-256`, `none` | Not a valid HMAC option under this contract | — | Reject |
+| Unknown value, wrong casing, contains whitespace | Unmapped | — | Reject |
 
-Không nên hiểu rằng một HMAC dùng SHA-1 tự động có thể bị giả mạo chỉ vì SHA-1 có vấn đề collision trong chữ ký số/hash thông thường. **Lý do từ chối `HMAC-SHA1` ở đây là chính sách giảm phụ thuộc thuật toán cũ và đơn giản hóa giao thức**, thay vì tuyên bố một tấn công cụ thể đã phá được mọi cách dùng HMAC-SHA1.
+Do not assume that an HMAC using SHA-1 is automatically forgeable simply because SHA-1 has collision issues in plain hashes or digital signatures. **The reason to reject `HMAC-SHA1` here is a policy to reduce legacy algorithm reliance and simplify the protocol**, rather than claiming a specific attack breaks all uses of HMAC-SHA1.
 
-Tương tự, HMAC-SHA512 không tự động làm hệ thống an toàn hơn nếu secret yếu, canonical request sai, so sánh tag không an toàn hoặc server bỏ qua replay protection. Trong nhiều hệ thống, **chỉ cho phép `HMAC-SHA256`** là chính sách vừa đủ và dễ vận hành nhất. Nên thêm thuật toán khác khi có yêu cầu tương thích hoặc lộ trình chuyển đổi cụ thể.
+Similarly, HMAC-SHA512 does not automatically make a system more secure if the secret is weak, the canonical request is flawed, tag comparison is unsafe, or the server skips replay protection. In many systems, **allowing only `HMAC-SHA256`** is the simplest and most sufficient policy. Add another algorithm only when there is a concrete compatibility requirement or migration roadmap.
 
-### Hai lớp policy khác nhau
+### Two distinct layers of policy
 
-1. **Global allowlist**: tập định danh thuật toán được implementation hiểu và chấp nhận về mặt chính sách, ví dụ `{HMAC-SHA256, HMAC-SHA512}`.
-2. **Credential policy**: với một `keyId`/client cụ thể, server lưu **thuật toán duy nhất đang được cấp quyền** cho credential đó (ví dụ `key-2026-b` chỉ dùng `HMAC-SHA512`).
+1. **Global allowlist**: the set of algorithm identifiers understood by the implementation and accepted by policy, e.g., `{HMAC-SHA256, HMAC-SHA512}`.
+2. **Credential policy**: for a specific `keyId`/client, the server stores the **single algorithm currently authorized** for that credential (e.g., `key-2026-b` uses only `HMAC-SHA512`).
 
-Điều kiện chấp nhận phải thỏa cả hai:
+Acceptance must satisfy both:
 
 \[
 \text{allowed}(request) =
@@ -48,24 +48,24 @@ Tương tự, HMAC-SHA512 không tự động làm hệ thống an toàn hơn n�
 \text{algorithm} = \text{credential.allowedAlgorithm}
 \]
 
-Đồng thời phải xác minh chữ ký, thời gian, nonce và quyền truy cập theo các bước riêng. Với các API cần nhiều thuật toán trên cùng client, cấp **nhiều credential/keyId khác nhau**, mỗi credential có policy cố định, thay vì cho phép caller chuyển thuật toán tùy ý trên cùng shared secret.
+At the same time, signature, timestamp, nonce, and permissions must be verified in their respective steps. For APIs requiring multiple algorithms for the same client, provision **multiple distinct credentials/keyIds**, each with a fixed policy, rather than letting the caller switch algorithms arbitrarily on the same shared secret.
 
-## 3. Những kiểu lỗi mà allowlist cần chặn
+## 3. Failure modes an allowlist must block
 
-### 3.1. Chấp nhận tên thuật toán từ header một cách trực tiếp
+### 3.1. Accepting algorithm names directly from a header
 
-Mẫu không an toàn:
+Unsafe pattern:
 
 ~~~java
-// KHÔNG DÙNG: header không đáng tin cậy quyết định thuật toán JCA.
+// DO NOT USE: untrusted header dictates the JCA algorithm.
 String requestedAlgorithm = request.getHeader("X-HMAC-Algorithm");
 Mac mac = Mac.getInstance(requestedAlgorithm);
 mac.init(new SecretKeySpec(secret, requestedAlgorithm));
 ~~~
 
-Ở đây caller điều khiển chuỗi truyền trực tiếp vào crypto provider. Behavior có thể phụ thuộc tên alias/thuật toán mà provider hỗ trợ; còn chính sách của ứng dụng không được xác minh. Không nên có fallback kiểu `Mac.getInstance("HmacSHA256")` khi header không biết: fallback khiến hai phía có thể hiểu khác nhau và làm khó nhận diện migration sai.
+Here the caller controls the string passed directly into the crypto provider. Behavior can depend on provider-supported aliases/algorithm names, and application policy is bypassed. There should also be no fallback like `Mac.getInstance("HmacSHA256")` when the header is unknown: fallback lets both sides interpret things differently and makes misconfigured migrations hard to detect.
 
-Thay vào đó, **ánh xạ chính xác** định danh public sang tên JCA từ bản ghi do server kiểm soát:
+Instead, **explicitly map** the public identifier to a JCA name from a server-controlled record:
 
 ~~~java
 Map<String, String> allowed = Map.of(
@@ -77,33 +77,33 @@ String jcaName = allowed.get(untrustedHeader);
 if (jcaName == null) {
     throw new InvalidSignaturePolicyException();
 }
-// Chỉ sau khi kiểm tra credential policy mới tạo Mac với jcaName.
+// Only create Mac with jcaName after checking credential policy.
 ~~~
 
-Không cần chấp nhận `hmac-sha256`, `HMAC-SHA256 `, `sha256` hay alias của provider chỉ vì chúng có vẻ tương đương. Nếu giao thức muốn cho phép alias, chúng phải được chỉ định **có chủ đích**, canonical hóa thống nhất, và được ký như một giá trị cụ thể.
+Do not accept `hmac-sha256`, `HMAC-SHA256 `, `sha256`, or provider aliases merely because they look equivalent. If a protocol wants to allow aliases, they must be **intentionally specified**, canonicalized uniformly, and signed as a concrete value.
 
-### 3.2. Thuật toán có trong allowlist nhưng sai credential
+### 3.2. Algorithm on allowlist but wrong for the credential
 
-Một hệ thống cho phép cả HMAC-SHA256 và HMAC-SHA512 vẫn có thể sai nếu làm theo yêu cầu của client:
+A system allowing both HMAC-SHA256 and HMAC-SHA512 can still fail securely only if it does not blindly obey the client's request:
 
 ~~~text
 X-HMAC-Key-Id: key-256
 X-HMAC-Algorithm: HMAC-SHA512
 ~~~
 
-Nếu `key-256` chỉ được cấp cho `HMAC-SHA256`, server phải từ chối **ngay ở credential policy**. Không được thử hết thuật toán cho đến khi một chữ ký khớp. Nếu cố dùng cùng key với mọi thuật toán, có thể khiến chính sách chuyển đổi không được thực thi và tăng diện tích kiểm thử.
+If `key-256` is only issued for `HMAC-SHA256`, the server must reject **at the credential policy step**. Never try every algorithm until a signature matches. Attempting to use the same key across all algorithms can prevent enforcement of migration policies and expand the test surface.
 
-### 3.3. Downgrade trong giai đoạn chuyển đổi
+### 3.3. Downgrade during a transition period
 
-Giả sử hệ thống muốn một client chuyển từ HMAC-SHA256 sang HMAC-SHA512. Nếu verifier vẫn chấp nhận cả hai thuật toán cho cùng `keyId`, client hoặc attacker có quyền gửi request được ký có thể tiếp tục dùng thuật toán cũ vô thời hạn. Một allowlist toàn cục **không giải quyết riêng vấn đề downgrade**; cần chính sách per-key, thời hạn chuyển đổi và quy trình thu hồi credential cũ.
+Suppose the system wants a client to migrate from HMAC-SHA256 to HMAC-SHA512. If the verifier continues accepting both algorithms for the same `keyId`, the client or an attacker capable of sending signed requests could keep using the old algorithm indefinitely. A global allowlist **alone does not solve downgrade**; per-key policies, migration deadlines, and legacy credential revocation are required.
 
-### 3.4. Thuật toán bị tách khỏi dữ liệu có chữ ký
+### 3.4. Algorithm detached from signed data
 
-Header `X-HMAC-Algorithm` và `X-HMAC-Key-Id` phải được xác thực bằng policy; đồng thời nên xuất hiện trong **canonical request đã ký** để buộc chữ ký vào lựa chọn giao thức. Nếu một hệ thống có nhiều phiên bản canonical request, đưa cả **version** và định danh thuật toán vào chuỗi ký hoặc một cơ chế binding tương đương đã được đặc tả. Điều này tránh các đường xử lý cùng một byte request theo nhiều quy tắc khác nhau.
+The headers `X-HMAC-Algorithm` and `X-HMAC-Key-Id` must be validated against policy; they should also appear in the **signed canonical request** to bind the signature to the protocol choice. If a system has multiple canonical request versions, include both the **version** and the algorithm identifier in the signed string or an equivalent specified binding mechanism. This prevents different code paths from processing the same request bytes under different rules.
 
-### 3.5. Header mơ hồ qua gateway
+### 3.5. Ambiguous headers across gateways
 
-HTTP header names là case-insensitive, nhưng **giá trị algorithm ID trong ví dụ là case-sensitive**. Các tình huống cần từ chối hoặc xử lý theo hợp đồng chặt chẽ gồm:
+HTTP header names are case-insensitive, but **algorithm ID values in this example are case-sensitive**. Cases to reject or handle under a strict contract include:
 
 ~~~http
 X-HMAC-Algorithm: HMAC-SHA256
@@ -118,11 +118,11 @@ X-HMAC-Algorithm: HMAC-SHA256, HMAC-SHA512
 X-HMAC-Algorithm: HMAC-SHA256 
 ~~~
 
-Gateway có thể gộp duplicate header thành một dòng hoặc sửa whitespace. Ứng dụng cần kiểm tra số lần xuất hiện và cú pháp chính xác tại tầng có thể quan sát raw headers, hoặc cấu hình gateway **từ chối trường hợp mơ hồ trước khi forward**. Đừng tự động lấy header cuối, cắt chuỗi theo dấu phẩy hoặc âm thầm `trim()` rồi chấp nhận nếu hợp đồng không cho phép.
+A gateway may fold duplicate headers into a single line or alter whitespace. The application must inspect occurrence counts and exact syntax at a layer that can observe raw headers, or configure the gateway to **reject ambiguous cases before forwarding**. Never automatically take the last header, split on commas, or silently `trim()` and accept unless the contract explicitly permits it.
 
-## 4. Giao thức minh họa với algorithm allowlist
+## 4. Illustrative protocol with an algorithm allowlist
 
-Ví dụ sử dụng:
+Example usage:
 
 ~~~http
 POST /v1/payments?currency=VND HTTP/1.1
@@ -137,14 +137,14 @@ X-HMAC-Signature: <lowercase-hex-of-full-HMAC-tag>
 {"amount":150000}
 ~~~
 
-**Định danh do server quản lý:**
+**Server-managed identifiers:**
 
-- `hmac-v1`: phiên bản cố định của hợp đồng canonical request.
-- `client-a-k2`: credential identifier; server tra metadata gồm client/principal, secret, trạng thái và thuật toán được cấp.
-- `HMAC-SHA256`: thuật toán mà credential `client-a-k2` đã đăng ký. Giá trị lấy từ request dùng để **đối chiếu**, không quyết định policy.
-- `X-HMAC-Signature`: lowercase hex của **full-length HMAC tag**; 64 ký tự với HMAC-SHA256, 128 ký tự với HMAC-SHA512.
+- `hmac-v1`: fixed version of the canonical request contract.
+- `client-a-k2`: credential identifier; the server looks up metadata including client/principal, secret, state, and assigned algorithm.
+- `HMAC-SHA256`: algorithm registered for credential `client-a-k2`. The value taken from the request is used for **matching**, not to dictate policy.
+- `X-HMAC-Signature`: lowercase hex of the **full-length HMAC tag**; 64 characters for HMAC-SHA256, 128 characters for HMAC-SHA512.
 
-Trong ví dụ, canonical request là UTF-8 của các dòng dưới đây, nối bằng byte LF (`\n`); không thêm dòng rỗng cuối chuỗi:
+In this example, the canonical request is the UTF-8 encoding of the lines below, joined by LF (`\n`) bytes, with no trailing blank line:
 
 ~~~text
 REQUEST-HMAC
@@ -158,37 +158,37 @@ nce-20261128-0001
 <lowercase-hex-SHA256-of-exact-body-bytes>
 ~~~
 
-Đây là hợp đồng riêng của bài học. Ở production, đường dẫn/query phải có quy tắc canonical hóa rõ ràng, không nhầm URL form decoding với URI percent decoding; method, version, keyId, algorithm, timestamp và nonce phải được validate cú pháp trước khi ghép dòng để tránh ký tự điều khiển và ambiguity. Signature header **không nằm trong dữ liệu đã ký** vì nó chính là kết quả tính HMAC.
+This is a lesson-specific contract. In production, paths/queries must have explicit canonicalization rules without confusing URL form decoding and URI percent decoding; method, version, keyId, algorithm, timestamp, and nonce must be syntactically validated before line joining to prevent control characters and ambiguity. The signature header **is not part of the signed data** because it is the output of the HMAC computation.
 
-Quy trình xác minh:
+Verification flow:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận HTTP request"] --> B{"Header/format hợp lệ,<br/>không duplicate?"}
-    B -->|Không| R["Từ chối xác thực"]
-    B -->|Có| C{"Version được hỗ trợ?"}
-    C -->|Không| R
-    C -->|Có| D{"Algorithm ID nằm trong allowlist?"}
-    D -->|Không| R
-    D -->|Có| E["Tra credential theo keyId"]
-    E --> F{"Credential active và<br/>algorithm khớp policy?"}
-    F -->|Không| R
-    F -->|Có| G{"Timestamp còn hạn?"}
-    G -->|Không| R
-    G -->|Có| H["Tính canonical bytes theo version<br/>và HMAC bằng thuật toán từ policy"]
-    H --> I{"Full tag khớp?"}
-    I -->|Không| R
-    I -->|Có| J{"Nonce chưa dùng<br/>và đăng ký atomic?"}
-    J -->|Không| R
-    J -->|Có| K["Authenticated principal"]
-    K --> L["Kiểm tra authorization<br/>trên endpoint/resource"]
+    A["Receive HTTP request"] --> B{"Valid headers/format,<br/>no duplicates?"}
+    B -->|No| R["Reject authentication"]
+    B -->|Yes| C{"Version supported?"}
+    C -->|No| R
+    C -->|Yes| D{"Algorithm ID in allowlist?"}
+    D -->|No| R
+    D -->|Yes| E["Look up credential by keyId"]
+    E --> F{"Credential active and<br/>algorithm matches policy?"}
+    F -->|No| R
+    F -->|Yes| G{"Timestamp within window?"}
+    G -->|No| R
+    G -->|Yes| H["Build canonical bytes per version<br/>and compute HMAC using policy algorithm"]
+    H --> I{"Full tag matches?"}
+    I -->|No| R
+    I -->|Yes| J{"Nonce unused<br/>and atomically claimed?"}
+    J -->|No| R
+    J -->|Yes| K["Authenticated principal"]
+    K --> L["Check authorization<br/>on endpoint/resource"]
 ~~~
 
-Thứ tự có thể thay đổi để giảm rò rỉ thông tin hoặc tối ưu hiệu năng, nhưng phải bảo đảm **không đăng ký nonce trước khi xác minh hợp lệ** và không bỏ qua bất kỳ chính sách nào. Phản hồi public nên là một lỗi authentication thống nhất, dù test nội bộ ghi nhận lý do cụ thể.
+The order may vary to reduce information leakage or optimize performance, but you must ensure **never to register the nonce before valid verification** and never bypass any policy check. Public responses should be a uniform authentication error, even if internal tests record specific reasons.
 
-## 5. Ví dụ Java 17: allowlist và ràng buộc per-key
+## 5. Java 17 example: allowlist and per-key binding
 
-Code dưới đây là một verifier minh họa. Nó giả định tầng HTTP đã chuyển request-target thành `pathAndCanonicalQuery` một cách nhất quán, đã loại bỏ duplicate headers và kiểm tra không có CR/LF trong các trường canonical. `NonceStore` cần hiện thực atomic/TTL trong môi trường nhiều instance; bản test có thể dùng `HashSet`.
+The code below is an illustrative verifier. It assumes the HTTP layer has consistently converted the request-target into `pathAndCanonicalQuery`, eliminated duplicate headers, and verified there are no CR/LF characters in canonical fields. `NonceStore` requires an atomic/TTL implementation across multiple instances; tests can use a `HashSet`.
 
 **`HmacAlgorithmAllowlist.java`**
 
@@ -210,7 +210,7 @@ public final class HmacAlgorithmAllowlist {
     private HmacAlgorithmAllowlist() {}
 
     private static final String VERSION = "hmac-v1";
-    private static final int MIN_SECRET_BYTES = 32; // Policy cho secret random.
+    private static final int MIN_SECRET_BYTES = 32; // Policy for random secrets.
     private static final int MAX_AGE_SECONDS = 300;
     private static final int FUTURE_SKEW_SECONDS = 60;
 
@@ -220,7 +220,7 @@ public final class HmacAlgorithmAllowlist {
             "HMAC-SHA256", new AlgorithmSpec("HmacSHA256", 32),
             "HMAC-SHA512", new AlgorithmSpec("HmacSHA512", 64));
 
-    // Credential metadata được cấp ngoài luồng (onboarding/rotation).
+    // Credential metadata provisioned out-of-band (onboarding/rotation).
     public record Credential(String algorithm, byte[] secret, boolean active) {
         public Credential {
             Objects.requireNonNull(algorithm);
@@ -233,7 +233,7 @@ public final class HmacAlgorithmAllowlist {
         }
     }
 
-    // body được sao chép để dữ liệu không bị đổi sau khi tạo Request.
+    // body is cloned so data cannot mutate after creating Request.
     public record Request(
             String method,
             String pathAndCanonicalQuery,
@@ -262,7 +262,7 @@ public final class HmacAlgorithmAllowlist {
 
     @FunctionalInterface
     public interface NonceStore {
-        // Production: thao tác atomic, có TTL, dùng chung giữa các instance.
+        // Production: atomic operation with TTL, shared across instances.
         boolean claimOnce(String keyId, String nonce, Instant expiresAt);
     }
 
@@ -279,7 +279,7 @@ public final class HmacAlgorithmAllowlist {
             this.credentials = Map.copyOf(credentials);
             this.nonceStore = Objects.requireNonNull(nonceStore);
 
-            // Từ chối cả cấu hình sai, thay vì đợi request đầu tiên.
+            // Fail fast on misconfiguration rather than waiting for the first request.
             for (Credential credential : this.credentials.values()) {
                 if (!ALLOWLIST.containsKey(credential.algorithm())
                         || credential.secret().length < MIN_SECRET_BYTES) {
@@ -304,7 +304,7 @@ public final class HmacAlgorithmAllowlist {
                 return Decision.MALFORMED;
             }
 
-            // Cú pháp mẫu: keyId/nonce chỉ gồm token ASCII không nhập nhằng.
+            // Sample grammar: keyId/nonce contain only unambiguous ASCII tokens.
             if (!request.keyId().matches("[A-Za-z0-9_-]{1,64}")
                     || !request.nonce().matches("[A-Za-z0-9_-]{8,128}")) {
                 return Decision.MALFORMED;
@@ -313,7 +313,7 @@ public final class HmacAlgorithmAllowlist {
                 return Decision.VERSION_NOT_ALLOWED;
             }
 
-            // Tuyệt đối không gọi Mac.getInstance(request.algorithm()).
+            // Never call Mac.getInstance(request.algorithm()).
             AlgorithmSpec spec = ALLOWLIST.get(request.algorithm());
             if (spec == null) {
                 return Decision.ALGORITHM_NOT_ALLOWED;
@@ -346,7 +346,7 @@ public final class HmacAlgorithmAllowlist {
             byte[] supplied;
             try {
                 String hex = request.signatureHex();
-                // Chính sách ví dụ: lowercase hex, full-length tag.
+                // Example policy: lowercase hex, full-length tag.
                 if (hex.length() != spec.tagBytes() * 2
                         || !hex.matches("[0-9a-f]+")) {
                     return Decision.SIGNATURE_INVALID;
@@ -362,8 +362,8 @@ public final class HmacAlgorithmAllowlist {
                 return Decision.SIGNATURE_INVALID;
             }
 
-            // Đăng ký nonce sau khi HMAC và timestamp hợp lệ.
-            // +1 s bao phủ thời điểm biên với timestamp theo giây.
+            // Register nonce after HMAC and timestamp are valid.
+            // +1 s covers the boundary second for second-granularity timestamps.
             Instant expiresAt = timestamp.plusSeconds(MAX_AGE_SECONDS + 1);
             return nonceStore.claimOnce(request.keyId(), request.nonce(), expiresAt)
                     ? Decision.ACCEPTED
@@ -371,7 +371,7 @@ public final class HmacAlgorithmAllowlist {
         }
     }
 
-    // Chỉ phục vụ test fixture; client production có signer riêng.
+    // For test fixtures only; production clients have their own signer.
     public static String signForTest(Request request, byte[] secret) {
         AlgorithmSpec spec = ALLOWLIST.get(request.algorithm());
         if (spec == null) {
@@ -414,21 +414,21 @@ public final class HmacAlgorithmAllowlist {
 }
 ~~~
 
-### Giải thích các điểm bảo vệ
+### Explanation of protection points
 
-- **Allowlist nằm trong code/policy server.** Header chỉ được tra cứu bằng `ALLOWLIST.get(...)`; không được truyền thẳng vào JCA provider.
-- **Mỗi credential có một thuật toán.** Dù global allowlist chứa hai lựa chọn, request bị từ chối nếu algorithm khác metadata của `keyId`. Đồng thời constructor kiểm tra policy lúc khởi tạo.
-- **Cấm fallback ngầm.** Thiếu algorithm, sai version, không có mapping hay thiếu credential đều dẫn đến từ chối rõ ràng.
-- **Bind metadata vào HMAC.** `version`, `algorithm` và `keyId` đều nằm trong canonical bytes, cùng method, path/query, timestamp, nonce và body digest.
-- **Full tag và so sánh byte.** Signature hex có độ dài chính xác theo thuật toán; `MessageDigest.isEqual` được dùng để so sánh các tag đã decode.
-- **Replay guard đứng sau signature.** Timestamp/nonce không thay thế HMAC. `claimOnce` phải atomic và dùng key được giới hạn theo client/tenant trên kho thực tế; demo chỉ thể hiện interface.
-- **Shared secret cần đủ entropy.** Kiểm tra độ dài 32 byte không chứng minh secret đã được sinh ngẫu nhiên. Secret phải đến từ CSPRNG/secret manager, không lấy từ mật khẩu dễ đoán và không xuất hiện trong log.
+- **Allowlist lives in server code/policy.** The header is only looked up via `ALLOWLIST.get(...)`; it is never passed directly to the JCA provider.
+- **One algorithm per credential.** Even though the global allowlist contains two choices, a request is rejected if the algorithm differs from the `keyId` metadata. The constructor also validates policy at startup.
+- **No implicit fallback.** Missing algorithm, wrong version, unmapped value, or missing credential all result in explicit rejection.
+- **Bind metadata into the HMAC.** `version`, `algorithm`, and `keyId` are all in the canonical bytes alongside method, path/query, timestamp, nonce, and body digest.
+- **Full tag and byte-level comparison.** The hex signature has the exact length required by the algorithm; `MessageDigest.isEqual` is used to compare decoded tags.
+- **Replay guard comes after the signature.** Timestamp/nonce do not replace HMAC. `claimOnce` must be atomic and use keys scoped to the client/tenant in a real store; the demo only illustrates the interface.
+- **Shared secrets need sufficient entropy.** A 32-byte length check does not prove a secret was generated randomly. Secrets must come from a CSPRNG/secret manager, not from guessable passwords, and must not appear in logs.
 
-> **Giới hạn cố ý:** `pathAndCanonicalQuery` phải đã được parser/canonicalizer đáng tin cậy chuẩn hóa theo hợp đồng. Mẫu chưa thay thế HTTP request parsing, duplicate header detection, credential storage/secret wiping, TLS, rate limiting, principal mapping hay authorization. Đối với server có thể nhận method/path/query chứa ký tự điều khiển hoặc CR/LF, cần từ chối ngay tại adapter trước khi xây chuỗi ký nhiều dòng.
+> **Intentional limitations:** `pathAndCanonicalQuery` must already be normalized by a trusted parser/canonicalizer according to the contract. This sample does not replace HTTP request parsing, duplicate header detection, credential storage/secret wiping, TLS, rate limiting, principal mapping, or authorization. For servers that might receive method/path/query containing control characters or CR/LF, reject immediately at the adapter before constructing the multiline signed string.
 
-## 6. JUnit 5: test allowlist và chống downgrade
+## 6. JUnit 5: testing the allowlist and downgrade protection
 
-Test phải chứng minh rằng **chữ ký đúng với một thuật toán đã đăng ký được chấp nhận**, và những trường hợp không tuân thủ policy bị từ chối. Các key dưới đây chỉ dùng trong unit test; không dùng chuỗi cố định để sinh secret production.
+Tests must prove that **a valid signature with a registered algorithm is accepted**, and cases violating policy are rejected. The keys below are for unit tests only; never use fixed strings to generate production secrets.
 
 **`HmacAlgorithmAllowlistTest.java`**
 
@@ -601,82 +601,82 @@ class HmacAlgorithmAllowlistTest {
 }
 ~~~
 
-Điểm phân biệt quan trọng giữa hai test âm tính:
+An important distinction between two negative tests:
 
-- `unlistedAlgorithmIsRejectedWithoutTryingProviderAliases` xác minh **global allowlist**: bất kỳ định danh không được cấp đều bị từ chối ngay.
-- `algorithmOnAllowlistButNotForKeyIsRejected` xác minh **credential policy**: HMAC-SHA512 nằm trong global allowlist nhưng vẫn không hợp lệ với `key256`.
+- `unlistedAlgorithmIsRejectedWithoutTryingProviderAliases` verifies the **global allowlist**: any unapproved identifier is rejected immediately.
+- `algorithmOnAllowlistButNotForKeyIsRejected` verifies the **credential policy**: HMAC-SHA512 is on the global allowlist yet remains invalid for `key256`.
 
-Test expired tạo **chữ ký hợp lệ cho timestamp cũ**; nếu chỉ sửa timestamp của request đã ký mà giữ signature cũ, kết quả sẽ kiểm tra signature mismatch thay vì chính sách timestamp. Test replay chứng minh algorithm policy không loại bỏ nhu cầu nonce store.
+The expired test creates a **valid signature for an old timestamp**; merely modifying the timestamp on an already-signed request while keeping the old signature would test signature mismatch instead of timestamp policy. The replay test proves that algorithm policy does not eliminate the need for a nonce store.
 
-Trong hệ thống thực, thêm test vector cố định được tạo độc lập bởi client và server; helper `signForTest` và verifier dùng chung code canonicalization có thể che giấu một lỗi chung nếu không có test liên thông khác implementation.
+In a real system, add fixed test vectors generated independently by client and server; the `signForTest` helper and the verifier sharing the same canonicalization code can mask a shared bug unless cross-implementation interoperability tests exist.
 
-## 7. Rotation và migration không tạo cửa hạ cấp
+## 7. Rotation and migration without creating downgrade paths
 
-Algorithm agility là khả năng **thay thuật toán một cách có kiểm soát** khi yêu cầu bảo mật, chính sách hoặc tính tương thích thay đổi. Điều này bao gồm khả năng thêm, không còn phát hành mới, tạm chấp nhận và cuối cùng loại bỏ thuật toán cũ.
+Algorithm agility is the ability to **change algorithms in a controlled manner** when security requirements, policies, or compatibility needs change. This includes adding, ceasing new issuance for, temporarily accepting, and eventually removing legacy algorithms.
 
-Ví dụ lộ trình chuyển từ HMAC-SHA256 sang HMAC-SHA512 cho một client:
+Example migration roadmap from HMAC-SHA256 to HMAC-SHA512 for a client:
 
-| Giai đoạn | Credential hoạt động | Policy của verifier | Điều cần kiểm thử |
+| Phase | Active credentials | Verifier policy | What to test |
 |---|---|---|---|
-| A. Hiện tại | `key-a` → HMAC-SHA256 | Chỉ nhận `key-a` theo SHA256 | Request SHA512 với `key-a` bị từ chối |
-| B. Cấp key mới | `key-a` → SHA256, `key-b` → SHA512 | Mỗi key có đúng một thuật toán; cả hai còn thời hạn | Hai phiên bản client đều ký/xác minh đúng với key tương ứng |
-| C. Chuyển client | Client chuyển sang `key-b` | HMAC-SHA256 chỉ còn hoạt động với `key-a` trong thời gian chuyển đổi | Không fallback nếu `key-b` gửi SHA256 |
-| D. Thu hồi key cũ | `key-b` → SHA512 | `key-a` inactive/removed | Request ký đúng SHA256 bằng `key-a` vẫn bị từ chối |
-| E. Dọn policy (nếu áp dụng toàn hệ thống) | Không còn credential SHA256 | Có thể bỏ HMAC-SHA256 khỏi allowlist | Regression test xác nhận không còn endpoint chấp nhận SHA256 |
+| A. Current | `key-a` → HMAC-SHA256 | Only accept `key-a` with SHA256 | SHA512 request with `key-a` is rejected |
+| B. Issue new key | `key-a` → SHA256, `key-b` → SHA512 | Each key has exactly one algorithm; both are within validity | Both client versions sign/verify properly with their respective keys |
+| C. Migrate client | Client switches to `key-b` | HMAC-SHA256 only remains active for `key-a` during transition window | No fallback if `key-b` sends SHA256 |
+| D. Revoke old key | `key-b` → SHA512 | `key-a` inactive/removed | Properly signed SHA256 request with `key-a` is still rejected |
+| E. Clean policy (if system-wide) | No SHA256 credentials remain | May remove HMAC-SHA256 from allowlist | Regression tests confirm no endpoint accepts SHA256 anymore |
 
-Ở các giai đoạn B/C, **cả hai thuật toán có thể cùng xuất hiện trong allowlist**. Đây không phải lỗi nếu mỗi key được gắn metadata rõ ràng và credential cũ có thời hạn hữu hạn. Hệ thống nên đo số request theo algorithm/key version, cảnh báo client chưa chuyển và chỉ thu hồi key cũ khi quy trình migration được xác nhận.
+In phases B/C, **both algorithms can appear in the allowlist simultaneously**. This is not a flaw as long as each key has explicit metadata and old credentials have a finite deadline. The system should measure request counts by algorithm/key version, alert on clients that have not migrated, and revoke old keys only once migration is confirmed.
 
-Không cần tạo cơ chế "tự thử SHA256 rồi SHA512" nếu client gửi sai thông tin. Thay đổi phiên bản canonical request (ví dụ thêm header được ký, thay quy tắc URI) cũng cần điều phối như một **protocol version migration**, vì algorithm migration và canonicalization migration là hai vấn đề khác nhau.
+Do not build a mechanism to "try SHA256 then SHA512" if a client sends wrong information. Changing the canonical request version (e.g., adding signed headers, changing URI rules) must also be coordinated as a **protocol version migration**, because algorithm migration and canonicalization migration are two separate concerns.
 
-**Quản lý secret:** Không dùng lại một secret cho nhiều credential mới nếu có thể cấp key riêng; tạo secret ngẫu nhiên bằng CSPRNG, lưu trong secret manager/KMS phù hợp, kiểm soát quyền đọc và đảm bảo key rotation không làm hỏng nonce scope. Khi secret hoặc thuật toán bị thu hồi, server không được chấp nhận lại chỉ vì tag tính ra trùng với secret từng hợp lệ.
+**Secret management:** Do not reuse one secret across multiple new credentials when separate keys can be issued; generate random secrets with a CSPRNG, store them in an appropriate secret manager/KMS, control read access, and ensure key rotation does not break the nonce scope. Once a secret or algorithm is revoked, the server must never re-accept it just because a computed tag happens to match a previously valid secret.
 
-## 8. Những test tích hợp bắt buộc quanh allowlist
+## 8. Mandatory integration tests around the allowlist
 
-### 8.1. Gateway và cách đọc header
+### 8.1. Gateway and header reading
 
-Gateway/API proxy có thể normalize hoặc gộp header. Cần chạy request thật đi qua toàn tuyến, không chỉ unit test với `Map<String, String>` đã mất thông tin duplicate. Các test quan trọng:
+A gateway/API proxy may normalize or merge headers. Real requests must be run end-to-end across the whole path, not just unit tests using a `Map<String, String>` that has already lost duplicate information. Key tests:
 
-1. Header thuật toán thiếu, rỗng, trùng hai dòng, list `A,B`, giá trị có khoảng trắng hoặc control character → bị từ chối theo hợp đồng.
-2. Header name đổi case (`x-hmac-algorithm`) → vẫn được nhận diện như cùng header nếu không trùng; **giá trị** `HMAC-SHA256` vẫn phải khớp đúng.
-3. Gateway rewrite path, query, header ký hoặc body → verifier và client phải tính cùng canonical bytes; khác biệt phải gây signature invalid thay vì fallback.
-4. Header version/keyId/algorithm đã ký bị sửa trong đường truyền → không vượt qua credential policy và/hoặc kiểm tra MAC.
-5. Retry của gateway với cùng nonce → được điều phối với chính sách replay/idempotency; không vì retry mà bỏ `NonceStore`.
-6. API gateway/edge và service triển khai khác phiên bản allowlist → test deployment compatibility, không dùng chính sách yếu hơn ở một mắt xích mà không phát hiện.
+1. Algorithm header missing, empty, duplicated across two lines, comma list `A,B`, value with whitespace or control characters → rejected per contract.
+2. Header name casing changed (`x-hmac-algorithm`) → still recognized as the same header if not duplicated; **value** `HMAC-SHA256` must still match exactly.
+3. Gateway rewrites path, query, signed headers, or body → verifier and client must compute identical canonical bytes; discrepancies must yield invalid signature rather than fallback.
+4. Signed version/keyId/algorithm headers modified in transit → fail credential policy and/or MAC verification.
+5. Gateway retry with the same nonce → coordinated with replay/idempotency policy; do not bypass `NonceStore` for retries.
+6. API gateway/edge and service deployed with different allowlist versions → test deployment compatibility; never run a weaker policy at one link unnoticed.
 
-### 8.2. Authentication, replay và authorization
+### 8.2. Authentication, replay, and authorization
 
-Một request có **algorithm đúng** vẫn có thể bị từ chối vì key đã thu hồi, chữ ký sai, timestamp hết hạn, nonce lặp hoặc không đủ quyền thực hiện thao tác. Phân loại đúng sẽ giúp test không tạo ra false positive:
+A request with a **valid algorithm** can still be rejected due to a revoked key, invalid signature, expired timestamp, reused nonce, or insufficient permissions for the operation. Proper classification prevents false positives in tests:
 
-| Tình huống | Tầng chịu trách nhiệm | Kết quả mong đợi |
+| Scenario | Responsible layer | Expected outcome |
 |---|---|---|
-| `HMAC-SHA1` trong header | Algorithm policy | Reject trước verify MAC |
-| `HMAC-SHA512` + key chỉ được cấp SHA256 | Credential policy | Reject |
-| SHA256 + key đúng + body bị sửa | HMAC verification | Reject |
-| SHA256 + signature đúng + timestamp cũ | Freshness policy | Reject |
-| SHA256 + signature đúng + nonce đã dùng | Replay protection | Reject |
-| SHA256 + mọi kiểm tra xác thực đúng nhưng truy cập tenant khác | Authorization | Deny theo policy tài nguyên |
+| `HMAC-SHA1` in header | Algorithm policy | Reject before MAC verification |
+| `HMAC-SHA512` + key issued only for SHA256 | Credential policy | Reject |
+| SHA256 + right key + modified body | HMAC verification | Reject |
+| SHA256 + valid signature + old timestamp | Freshness policy | Reject |
+| SHA256 + valid signature + used nonce | Replay protection | Reject |
+| SHA256 + all auth checks valid, accessing another tenant | Authorization | Deny per resource policy |
 
-Không được nhầm **xác thực** (chứng minh request liên quan đến credential hợp lệ) với **phân quyền** (client/principal này có được phép truy cập tài nguyên hay không). Algorithm allowlist chỉ phục vụ chính sách xác thực.
+Do not confuse **authentication** (proving a request relates to a valid credential) with **authorization** (whether this client/principal is permitted to access the resource). The algorithm allowlist serves authentication policy only.
 
-### 8.3. Log, metric và phản hồi lỗi
+### 8.3. Logs, metrics, and error responses
 
-Trong test, có thể dùng reason nội bộ như `unsupported_algorithm`, `algorithm_key_mismatch`, `unsupported_protocol_version`, `invalid_mac`, `expired_timestamp`, `replayed_nonce` để xác định lỗi đúng lớp.
+In tests, internal reasons such as `unsupported_algorithm`, `algorithm_key_mismatch`, `unsupported_protocol_version`, `invalid_mac`, `expired_timestamp`, and `replayed_nonce` can be used to verify rejection at the right layer.
 
-Ở API công khai, nên trả mã lỗi xác thực chung (ví dụ HTTP 401 theo hợp đồng) để tránh làm lộ trạng thái tồn tại của keyId, secret hay policy đặc thù của một client. Metric hữu ích gồm tỷ lệ request theo algorithm, số lần từ chối theo nhóm policy, client còn dùng credential cũ và sai khác giữa các gateway/instance. Log không được ghi shared secret, toàn bộ canonical request chứa dữ liệu nhạy cảm hay chữ ký đầy đủ.
+In public APIs, return a generic authentication error code (e.g., HTTP 401 per contract) to avoid leaking keyId existence, secrets, or client-specific policies. Useful metrics include request share by algorithm, rejections by policy category, clients still using legacy credentials, and discrepancies across gateways/instances. Logs must never record shared secrets, full canonical requests containing sensitive data, or full signatures.
 
-## 9. Checklist review và bài thực hành
+## 9. Review checklist and hands-on exercise
 
-Khi review một cơ chế HMAC có algorithm agility, xác nhận:
+When reviewing an HMAC mechanism with algorithm agility, verify:
 
-- [ ] Có danh sách thuật toán **tường minh**, được kiểm soát bởi server và version hóa.
-- [ ] Tên algorithm ở header được ánh xạ qua allowlist; không truyền giá trị thô vào `Mac.getInstance`.
-- [ ] Mỗi credential/keyId có algorithm được cấp; caller không thể chọn một thuật toán khác dù vẫn nằm trong global allowlist.
-- [ ] Unknown, empty, duplicate, malformed, khác case hoặc có whitespace bị xử lý đúng hợp đồng; không fallback âm thầm.
-- [ ] Version, algorithm, keyId được bind vào canonical request hoặc cơ chế ràng buộc tương đương.
-- [ ] Tag HMAC được kiểm tra đúng độ dài và so sánh bằng byte theo cách hạn chế timing leak.
-- [ ] Secret đủ entropy, key rotation có lộ trình, key cũ được thu hồi và policy không còn chấp nhận legacy ngoài hạn.
-- [ ] Timestamp, nonce, proxy/gateway, canonical URI/header/body được test end-to-end.
-- [ ] Sau khi xác thực, authorization vẫn độc lập và kiểm tra principal/resource.
-- [ ] Test bao gồm positive, negative, downgrade, algorithm/key mismatch, migration và replay.
+- [ ] An **explicit** server-controlled, versioned list of algorithms exists.
+- [ ] Header algorithm names are mapped through an allowlist; raw values are never passed to `Mac.getInstance`.
+- [ ] Each credential/keyId has an assigned algorithm; callers cannot choose another algorithm even if it is on the global allowlist.
+- [ ] Unknown, empty, duplicate, malformed, wrong-case, or whitespace-padded values are handled strictly per contract; no silent fallback.
+- [ ] Version, algorithm, and keyId are bound into the canonical request or an equivalent binding mechanism.
+- [ ] The HMAC tag is checked for exact length and compared byte-by-byte in a manner limiting timing leaks.
+- [ ] Secrets have sufficient entropy, key rotation has a roadmap, old keys are revoked, and policy rejects legacy past the deadline.
+- [ ] Timestamps, nonces, proxies/gateways, and canonical URI/headers/body are tested end-to-end.
+- [ ] After authentication, authorization remains independent and checks principal/resource.
+- [ ] Tests cover positive, negative, downgrade, algorithm/key mismatch, migration, and replay cases.
 
-**Bài tập thực hành:** Giả sử một API hiện hỗ trợ riêng HMAC-SHA256 cho `key-1`. Hãy cấp `key-2` được phép HMAC-SHA512 và thiết kế các test cho bốn request: (a) `key-1` + SHA256 + tag đúng; (b) `key-1` + SHA512 + tag tính đúng bằng secret cũ; (c) `key-2` + SHA512 + tag đúng; (d) `key-2` + `HMAC-SHA1` hoặc `none`. Kỳ vọng chỉ (a) và (c) được đi tiếp qua bước algorithm/credential policy; (b) và (d) bị từ chối bất kể chữ ký có được tạo ra bằng thuật toán caller yêu cầu hay không. Sau đó thu hồi `key-1` và xác nhận (a) cũng bị từ chối. Cuối cùng, chạy lại các tình huống qua gateway và đảm bảo kết quả không thay đổi.
+**Hands-on exercise:** Suppose an API currently supports only HMAC-SHA256 for `key-1`. Provision `key-2` authorized for HMAC-SHA512 and design tests for four requests: (a) `key-1` + SHA256 + valid tag; (b) `key-1` + SHA512 + tag computed validly using the old secret; (c) `key-2` + SHA512 + valid tag; (d) `key-2` + `HMAC-SHA1` or `none`. Expect only (a) and (c) to proceed past the algorithm/credential policy step; (b) and (d) are rejected regardless of whether the signature was generated with the caller-requested algorithm. Next, revoke `key-1` and confirm (a) is also rejected. Finally, rerun these scenarios through a gateway and ensure the outcomes do not change.

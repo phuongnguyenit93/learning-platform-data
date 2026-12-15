@@ -1,32 +1,32 @@
-# Mã hóa token khi lưu
+# Encrypting Tokens at Rest
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **mã hóa token khi lưu (encryption at rest)** bảo vệ điều gì, trong những mô hình đe dọa nào, và vì sao nó **không thay thế** TLS, xác minh JWT, kiểm soát truy cập hoặc thu hồi token.
-- Phân biệt **mã hóa có thể giải mã**, **băm một chiều**, **HMAC/token fingerprint**, **JWS**, **JWE** và mã hóa toàn bộ ổ đĩa/cơ sở dữ liệu.
-- Thiết kế nơi lưu **access token** và đặc biệt **refresh token** dựa trên **AEAD**, khóa được quản lý an toàn và cơ chế **envelope encryption/KMS**.
-- Hiểu các ràng buộc quan trọng của **AES-GCM**: khóa được bảo vệ, **nonce/IV không được dùng lại với cùng khóa**, authentication tag và **AAD**.
-- Xây dựng quy trình cấp phát, mã hóa, giải mã tối thiểu, xoay vòng khóa, xử lý refresh token rotation, xóa/thu hồi và bảo vệ backup/log.
-- Xác định khi nào **chỉ lưu giá trị băm của token** phù hợp hơn việc lưu ciphertext, và kiểm thử những trường hợp thất bại phổ biến.
+- Explain what **encryption at rest** for tokens protects, under which threat models, and why it **does not replace** TLS, JWT validation, access control, or token revocation.
+- Distinguish **reversible encryption**, **one-way hashing**, **HMAC/token fingerprints**, **JWS**, **JWE**, and full-disk or database encryption.
+- Design storage for **access tokens** and especially **refresh tokens** using **AEAD**, securely managed keys, and **envelope encryption/KMS**.
+- Understand key **AES-GCM** constraints: protected keys, **never reusing a nonce/IV with the same key**, authentication tags, and **AAD**.
+- Build workflows for issuance, encryption, minimal decryption, key rotation, refresh token rotation handling, deletion/revocation, and protecting backups/logs.
+- Determine when **storing only a token hash** is better than storing ciphertext, and test common failure scenarios.
 
-## 1. Vì sao token phải được bảo vệ cả khi không truyền trên mạng?
+## 1. Why Must Tokens Be Protected Even When Not on the Network?
 
-Trong hệ thống dùng OAuth 2.0/OpenID Connect (OIDC), token có thể đi qua nhiều trạng thái:
+In systems using OAuth 2.0/OpenID Connect (OIDC), tokens pass through several states:
 
 ~~~text
-Authorization Server cấp token
-    -> client nhận qua TLS
-    -> client cất vào memory hoặc storage
-    -> client lấy ra để gọi API hoặc token endpoint
-    -> token bị thay mới, thu hồi hoặc hết hạn
-    -> dữ liệu cũ được dọn dẹp theo chính sách
+Authorization Server issues token
+    -> client receives over TLS
+    -> client stores in memory or storage
+    -> client retrieves to call API or token endpoint
+    -> token is replaced, revoked, or expires
+    -> stale data is cleaned up per policy
 ~~~
 
-**TLS bảo vệ token khi truyền qua một kết nối đã được xác minh.** Nhưng sau khi request đến đích, token có thể xuất hiện trong cơ sở dữ liệu, file, backup, Redis, crash dump hoặc snapshot. Những nơi này không tự được TLS bảo vệ ở trạng thái lưu trữ.
+**TLS protects tokens while in transit over a verified connection.** Once a request arrives at its destination, however, tokens may end up in databases, files, backups, Redis, crash dumps, or snapshots. Those locations are not automatically protected at rest by TLS.
 
-Ví dụ một Backend-for-Frontend (BFF) lưu refresh token để duy trì phiên:
+Consider a Backend-for-Frontend (BFF) storing a refresh token to sustain a session:
 
 ~~~text
 session_id    = "session-92"
@@ -34,170 +34,170 @@ user_id       = "user-42"
 refresh_token = "EXAMPLE_REFRESH_TOKEN_VALUE"
 ~~~
 
-Đây là dữ liệu giả. Nếu database hoặc backup bị xuất trái phép, bên lấy được **refresh_token** có thể thử gửi nó tới token endpoint để xin access token mới, miễn token còn hiệu lực và các ràng buộc client/sender khác không ngăn được.
+This is synthetic data. If the database or a backup is exfiltrated without authorization, whoever obtains **`refresh_token`** can attempt sending it to the token endpoint to mint fresh access tokens, as long as the token remains valid and client/sender constraints do not block it.
 
-**Mã hóa khi lưu** biến giá trị token thành ciphertext. Bên chỉ đọc được ciphertext nhưng **không có quyền sử dụng khóa giải mã** sẽ gặp thêm rào cản trước khi dùng credential.
+**Encryption at rest** transforms the token value into ciphertext. Someone who reads only the ciphertext without **permission to use the decryption key** faces an additional barrier before abusing the credential.
 
-Ngược lại, nếu attacker đã chiếm backend và có quyền gọi KMS decrypt, mã hóa ở rest có thể **không đủ** ngăn sử dụng token. Vì vậy, câu hỏi quan trọng là **ai có thể lấy khóa, ai được gọi giải mã, và plaintext xuất hiện ở đâu?**
+Conversely, if an attacker already compromised the backend and holds permission to call KMS decrypt, encryption at rest alone may **not suffice** to prevent token use. Therefore, the central questions are **who can obtain the key, who is allowed to call decrypt, and where plaintext appears?**
 
-> Mã hóa at rest là một lớp trong mô hình bảo mật token, không phải bằng chứng rằng token không thể bị đánh cắp.
+> Encryption at rest is one layer in a token security model, not proof that tokens cannot be stolen.
 
-## 2. Phân loại token và nhu cầu lưu trữ
+## 2. Token Classification and Storage Needs
 
-| Dữ liệu | Mục đích | Có cần lưu bền vững không? | Rủi ro khi lộ bản rõ |
+| Data | Purpose | Needs Persistent Storage? | Risk If Plaintext Leaks |
 | --- | --- | --- | --- |
-| **Access token (AT)** | Gọi Resource Server theo audience/scope. | Thường chỉ cần cache ngắn hạn; tùy kiến trúc. | Bị dùng để thử gọi API trong thời gian còn hiệu lực. |
-| **Refresh token (RT)** | Gửi tới token endpoint để xin AT mới. | Có thể cần để duy trì phiên qua restart nếu AS cấp RT. | Bị dùng để thử tiếp tục xin token mới. |
-| **ID token (OIDC)** | Client xác minh thông tin xác thực End-User. | Chỉ khi thật sự cần; tránh giữ claims cá nhân không cần thiết. | Rò rỉ claims hoặc bị dùng sai mục đích. |
-| **Authorization code** | Credential ngắn hạn để đổi token, thường dùng một lần. | Không nên lưu lâu dài. | Có thể bị đổi sai nếu thiếu PKCE và ràng buộc đúng. |
-| **Session cookie/ID** | Liên kết trình duyệt với phiên ứng dụng. | Tùy mô hình phiên. | Chiếm phiên hoặc gửi request trái phép. |
-| **Client secret/private key** | Xác thực confidential client/ký proof. | Có, nhưng cần kho bí mật và quản lý khóa riêng. | Giả mạo client hoặc lạm dụng khóa. |
+| **Access token (AT)** | Calls Resource Server per audience/scope. | Usually only short-lived caching; architecture-dependent. | Can be used to attempt API calls while unexpired. |
+| **Refresh token (RT)** | Sent to token endpoint to mint new ATs. | May be needed across restarts if AS issues RTs. | Can be used to continue minting new tokens. |
+| **ID token (OIDC)** | Client verifies End-User authentication info. | Only if genuinely needed; avoid retaining unnecessary personal claims. | Claims leakage or misuse for wrong purpose. |
+| **Authorization code** | Short-lived credential to exchange for tokens, typically single-use. | Should never be stored long-term. | May be swapped improperly without PKCE and proper bindings. |
+| **Session cookie/ID** | Links browser to application session. | Depends on session model. | Session hijacking or unauthorized requests. |
+| **Client secret/private key** | Authenticates confidential client/signs proofs. | Yes, requires dedicated secret vault and key management. | Client impersonation or key misuse. |
 
-Mục tiêu không phải **mã hóa mọi dữ liệu bằng mọi giá**. Nếu ứng dụng không cần lưu một AT sau khi sử dụng, **không lưu** có thể tốt hơn mã hóa.
+The goal is not to **encrypt everything at any cost**. If an app does not need to persist an AT after use, **not storing it** can be safer than encrypting it.
 
-Trước khi lưu RT, cần xác định client có thực sự cần nó không. Ví dụ với **client_credentials**, client có thể xin AT mới bằng credential của chính mình; RFC 6749 nêu AS **SHOULD NOT** đưa RT vào phản hồi của grant đó.
+Before storing an RT, check whether the client truly needs one. For example, with **`client_credentials`**, a client can request fresh ATs with its own credentials; RFC 6749 states an AS **SHOULD NOT** include an RT in responses for that grant.
 
-## 3. Mô hình đe dọa: at rest có tác dụng ở đâu?
+## 3. Threat Model: Where Does At-Rest Encryption Help?
 
-Một biện pháp chỉ hiệu quả nếu hiểu đối thủ có quyền gì.
+A control is only effective if you understand what privileges an adversary holds.
 
-| Tình huống | Mã hóa token at rest có ích? | Điều còn cần bảo vệ |
+| Scenario | Does Token Encryption at Rest Help? | What Still Needs Protection |
 | --- | --- | --- |
-| Kẻ tấn công tải được DB chỉ chứa ciphertext. | **Có**, khi khóa được giữ riêng và không bị lộ. | KMS, quyền giải mã, backup, logs. |
-| File backup bị lộ, khóa mã hóa vẫn do KMS riêng kiểm soát. | **Có thể giảm thiệt hại đáng kể**. | Khóa backup, quyền restore, retention. |
-| Người dùng có quyền đọc DB nhưng không có quyền decrypt. | **Có**, nếu phân quyền thật sự tách biệt. | Quyền gọi API giải mã và dữ liệu tạm. |
-| SQL injection chỉ trích xuất cột ciphertext. | **Giảm nguy cơ trích xuất credential** nếu không trích được khóa. | SQLi, DB authorization, các đường lộ khác. |
-| Backend bị chiếm và có quyền đọc DB, gọi KMS decrypt. | **Không đủ**. | Least privilege, workload identity, egress, giám sát và thu hồi. |
-| XSS trong SPA, script có quyền gọi hàm giải mã RT. | **Không bảo đảm chống được**. | Phòng XSS, BFF, sender-constraining và giảm lifetime. |
-| Token bản rõ bị ghi vào access log. | **Không**, nếu log không được bảo vệ cùng lớp. | Redaction, log retention/access. |
-| Token bị nghe lén qua HTTP. | **Không**. | HTTPS/TLS cho mọi kết nối mang token. |
+| Attacker downloads DB containing only ciphertext. | **Yes**, when keys stay separate and uncompromised. | KMS, decrypt permissions, backups, logs. |
+| Backup file leaks while KMS controls encryption keys separately. | **Can significantly reduce damage**. | Backup keys, restore permissions, retention. |
+| User has DB read access without decrypt permissions. | **Yes**, if permissions are genuinely separated. | Decryption API access and temporary data. |
+| SQL injection extracts only ciphertext columns. | **Reduces credential extraction risk** if keys aren't extracted. | SQLi, DB authorization, other leak paths. |
+| Backend compromised with DB read and KMS decrypt rights. | **Insufficient**. | Least privilege, workload identity, egress, monitoring, revocation. |
+| XSS in SPA where script can call RT decryption function. | **Does not guarantee defense**. | XSS prevention, BFF, sender-constraining, shorter lifetimes. |
+| Plaintext token written to access logs. | **No**, unless logs share equivalent protection. | Redaction, log retention/access. |
+| Token sniffed over plain HTTP. | **No**. | HTTPS/TLS for all token-carrying connections. |
 
-Ba trạng thái cần phân biệt:
+Three states must be distinguished:
 
-1. **At rest:** token nằm trong DB, file, backup, snapshot, hàng đợi hoặc cache bền vững.
-2. **In transit:** token đi qua mạng giữa client, Authorization Server (AS), Resource Server (RS) và các proxy.
-3. **In use:** token được giải mã trong memory hoặc đưa vào HTTP request hợp lệ.
+1. **At rest:** token sits in a DB, file, backup, snapshot, queue, or durable cache.
+2. **In transit:** token travels across networks between client, Authorization Server (AS), Resource Server (RS), and proxies.
+3. **In use:** token is decrypted in memory or placed in legitimate HTTP requests.
 
-Mã hóa at rest chủ yếu nhắm trạng thái đầu tiên, dù một số kiến trúc có thể bảo vệ dữ liệu ở nhiều lớp khác nhau.
+Encryption at rest primarily addresses the first state, though certain architectures protect data across multiple layers.
 
-## 4. Mã hóa, băm, chữ ký JWT và TLS khác nhau
+## 4. Encryption, Hashing, JWT Signatures, and TLS Differ
 
-| Kỹ thuật | Khôi phục token gốc? | Mục đích chính |
+| Technique | Recovers Original Token? | Primary Purpose |
 | --- | --- | --- |
-| **AES-GCM / AEAD** | Có, với khóa phù hợp. | Giữ bí mật và kiểm toàn vẹn dữ liệu cần dùng lại. |
-| **SHA-256/HMAC** | Không phải cơ chế giải mã. | So khớp credential khi không cần khôi phục bản gốc. |
-| **JWS (JWT ký số)** | Nội dung payload thường vẫn đọc được. | Xác minh tính toàn vẹn/nguồn phát hành token. |
-| **JWE** | Có thể giải mã bằng khóa theo profile. | Giữ bí mật nội dung token. |
-| **TLS/HTTPS** | Dữ liệu được giải mã tại endpoint kết nối. | Bảo vệ đường truyền và xác thực endpoint. |
-| **Full-disk encryption** | Có, sau khi máy mở khóa ổ đĩa. | Giảm rủi ro lộ dữ liệu trên ổ/bản sao vật lý. |
-| **Transparent Database Encryption (TDE)** | DB engine có thể đọc dữ liệu khi hoạt động. | Bảo vệ file DB/log ở tầng lưu trữ, không nhất thiết chống người có quyền SQL SELECT. |
+| **AES-GCM / AEAD** | Yes, with the right key. | Confidentiality and integrity for data that must be reused. |
+| **SHA-256/HMAC** | Not a decryption mechanism. | Matching credentials when the original value never needs recovery. |
+| **JWS (signed JWT)** | Payload contents usually remain readable. | Verifying token integrity and issuer authenticity. |
+| **JWE** | Decryptable using keys per profile. | Keeping token contents confidential. |
+| **TLS/HTTPS** | Data decrypted at connection endpoints. | Protecting transport and authenticating endpoints. |
+| **Full-disk encryption** | Yes, once the machine unlocks the disk. | Reducing exposure of physical disk copies/drives. |
+| **Transparent Database Encryption (TDE)** | DB engine can read data while running. | Protecting DB/log files on storage media; does not automatically stop SQL SELECT readers. |
 
-**JWT đã ký không phải token đã được mã hóa.** Người có bản sao JWT dạng JWS có thể thường xuyên đọc claims trong payload mà không cần khóa ký. Việc ký giúp RS phát hiện sửa đổi trái phép; nó không giữ bí mật giá trị bearer token.
+**A signed JWT is not an encrypted token.** Anyone with a copy of a JWS-format JWT can normally read its payload claims without the signing key. Signing lets the RS detect unauthorized edits; it does not keep the bearer token value secret.
 
-**JWE** có thể giữ bí mật claims của token, nhưng không tự sửa vấn đề mã độc ở client có quyền giải mã hoặc sử dụng token. Dù token được mã hóa hay ký, RS vẫn phải kiểm **issuer, audience, exp/nbf, scope và quyền theo tài nguyên**.
+**JWE** can keep token claims confidential, yet cannot fix malicious code on a client authorized to decrypt or use the token. Whether encrypted or signed, the RS must still validate **issuer, audience, exp/nbf, scope, and resource permissions**.
 
-## 5. Không lưu nếu không cần lưu
+## 5. Do Not Store What You Do Not Need to Store
 
-Một lỗi thiết kế là lưu mọi AT vào database “để tiện tra cứu”, dù backend chỉ cần AT trong một request.
+A common design mistake is saving every AT to a database "for easy lookup," even when the backend only needs the AT within a single request.
 
-Hãy hỏi:
+Ask:
 
-- Có thể chỉ giữ AT trong **memory** tới khi request hoàn tất hoặc token hết hạn không?
-- Có thể dùng BFF để browser không trực tiếp giữ OAuth token thô không?
-- Có thực sự cần RT bền vững qua server restart không?
-- Có thể chỉ lưu **mã tham chiếu session opaque** ở browser thay vì RT không?
-- Có thể dùng credential dành cho workload và AT ngắn hạn thay RT phiên cá nhân trong automation không?
-- Có thể giảm bản sao trong log, backup, snapshot và cache không?
+- Can the AT live only in **memory** until the request finishes or the token expires?
+- Can a BFF keep raw OAuth tokens out of the browser entirely?
+- Does the RT truly need persistence across server restarts?
+- Can the browser store only an **opaque session reference** instead of an RT?
+- Can automation use workload credentials with short-lived ATs instead of personal session RTs?
+- Can copies in logs, backups, snapshots, and caches be eliminated?
 
-**Data minimization đi trước encryption:** nếu không có bản sao credential, bản sao đó không thể bị đánh cắp.
+**Data minimization comes before encryption:** if a copy of a credential does not exist, that copy cannot be stolen.
 
-## 6. Nếu cần giải mã lại: sử dụng AEAD thay vì tự chế crypto
+## 6. When Decryption Is Needed: Use AEAD Instead of Rolling Your Own Crypto
 
-Một OAuth client/BFF cần gửi nguyên RT tới token endpoint. Nếu lưu bền vững, nó thường cần **mã hóa có thể giải mã**. Hướng phổ biến là **Authenticated Encryption with Associated Data (AEAD)** thông qua thư viện được kiểm chứng.
+An OAuth client/BFF must send the exact RT back to the token endpoint. If persisted, it usually needs **reversible encryption**. The standard choice is **Authenticated Encryption with Associated Data (AEAD)** via a vetted cryptographic library.
 
-**AES-GCM** có các thành phần:
+**AES-GCM** components:
 
-- **K – encryption key:** khóa bí mật được quản lý an toàn.
-- **Nonce/IV:** giá trị riêng cho mỗi lần mã hóa dưới cùng khóa.
-- **P – plaintext:** token gốc.
-- **AAD – associated authenticated data:** metadata được bảo vệ về tính toàn vẹn nhưng không được mã hóa.
-- **C – ciphertext:** dữ liệu sau mã hóa.
-- **Tag:** bằng chứng xác thực giúp phát hiện việc ciphertext, nonce hoặc AAD bị sửa.
+- **K – encryption key:** securely managed secret key.
+- **Nonce/IV:** unique value per encryption under the same key.
+- **P – plaintext:** original token.
+- **AAD – associated authenticated data:** integrity-protected metadata that is not encrypted.
+- **C – ciphertext:** encrypted output.
+- **Tag:** authentication proof detecting tampering with ciphertext, nonce, or AAD.
 
-Một bản ghi có thể trông như:
+A stored record might look like:
 
 ~~~text
-cipher_version  = 1
-key_id          = "kek-2026-07"
-nonce           = <12 bytes>
-ciphertext      = <encrypted token bytes>
+cipher_version     = 1
+key_id             = "kek-2026-07"
+nonce              = <12 bytes>
+ciphertext         = <encrypted token bytes>
 authentication_tag = <tag bytes>
-aad_context     = <metadata from trusted server context>
+aad_context        = <metadata from trusted server context>
 ~~~
 
-Đây là mô hình **minh họa**, không phải format chuẩn. Nhiều thư viện trả ciphertext và tag gộp trong một mảng bytes.
+This is an **illustrative** model, not a mandatory wire format. Many libraries return ciphertext and tag concatenated in one byte array.
 
-### 6.1 Nonce không được lặp với cùng key
+### 6.1 Nonces Must Never Repeat Under the Same Key
 
-Với GCM, **tái sử dụng nonce/IV cùng key** có thể phá vỡ nghiêm trọng tính bí mật và toàn vẹn.
+With GCM, **reusing a nonce/IV under the same key** can severely break both confidentiality and integrity.
 
-Những cách sinh nonce không nên dùng:
+Nonce patterns never to use:
 
 ~~~text
 nonce = 000000000000
-nonce = hash(userId)        // Cố định theo user
-nonce = currentUnixSecond  // Nhiều encrypt trong một giây dễ trùng
-nonce = "fixed-nonce"       // Hardcode
+nonce = hash(userId)        // Fixed per user
+nonce = currentUnixSecond  // Multiple encryptions per second collide
+nonce = "fixed-nonce"       // Hardcoded
 ~~~
 
-Một cách minh họa là dùng IV **96-bit được sinh ngẫu nhiên bằng SecureRandom**, đồng thời giới hạn số lần mã hóa theo một DEK và quản lý nguy cơ collision. Hệ thống tải lớn có thể cần chiến lược **bảo đảm tính duy nhất** (ví dụ phân vùng/counter theo thiết kế) hoặc rotation DEK theo giới hạn của GCM.
+An illustrative approach is a **96-bit IV generated randomly via SecureRandom**, while bounding total encryptions per DEK and managing collision risk. High-volume systems may need **guaranteed-uniqueness strategies** (e.g., structured partitioning/counters) or DEK rotation within GCM limits.
 
-**Nonce không cần giữ bí mật**, nhưng phải đáp ứng yêu cầu duy nhất với key. Đừng nghĩ “nonce ngẫu nhiên” đồng nghĩa rủi ro trùng bằng 0 nếu sử dụng cùng key quá nhiều lần.
+**Nonces do not need to be secret**, yet must satisfy uniqueness per key. Never assume "random nonce" equals zero collision probability if you encrypt too many times under one key.
 
-### 6.2 Authentication tag phải được xác minh
+### 6.2 Authentication Tags Must Always Be Verified
 
-Nếu attacker sửa ciphertext, nonce hoặc AAD, giải mã phải **thất bại** khi authentication tag không hợp lệ.
+If an attacker alters ciphertext, nonce, or AAD, decryption must **fail** when the authentication tag is invalid.
 
-Không được:
+Never:
 
-- Bỏ qua lỗi xác thực rồi dùng plaintext chưa đáng tin.
-- Cố “khắc phục” bằng cách bỏ kiểm tag hoặc giải mã fallback.
-- Dùng cơ chế mã hóa không xác thực và mặc định rằng ciphertext không thể bị sửa có chủ đích.
-- Trả dữ liệu giải mã chưa được xác thực cho business logic.
+- Ignore authentication failures and consume untrusted plaintext.
+- Try "recovering" by skipping tag checks or falling back to decryption without verification.
+- Use unauthenticated encryption assuming ciphertext cannot be modified intentionally.
+- Return unauthenticated decrypted output to business logic.
 
-Một tính chất quan trọng của AEAD là **confidentiality + integrity**, trong phạm vi giả định và cách dùng thuật toán đúng.
+A core property of AEAD is **confidentiality + integrity**, assuming valid cryptographic assumptions and correct usage.
 
-### 6.3 AAD ràng buộc token với ngữ cảnh
+### 6.3 AAD Binds the Token to Its Context
 
-Ví dụ AAD theo phiên:
+Example per-session AAD:
 
 ~~~text
 purpose    = "oauth-refresh-token"
 issuer     = "https://identity.example.test"
 client_id  = "dashboard-bff"
 session_id = "session-92"
-tenant_id  = "tenant-blue"   // Khi tenant là ngữ cảnh ổn định
+tenant_id  = "tenant-blue"   // When tenant is a stable context
 version    = 1
 ~~~
 
-Nếu một attacker copy ciphertext RT của phiên A sang record phiên B, giải mã với AAD của B có thể thất bại vì tag không khớp.
+If an attacker copies session A's RT ciphertext into session B's record, decryption with B's AAD will fail due to tag mismatch.
 
-Lưu ý:
+Notes:
 
-- AAD **không được mã hóa**, tránh đặt dữ liệu cá nhân không cần thiết vào đó.
-- AAD phải được xây dựng từ **ngữ cảnh server đáng tin**, không lấy tự do từ request của client.
-- Cần định dạng AAD xác định, tránh khác thứ tự/encoding khi mã hóa và giải mã.
-- Nếu metadata cần đổi, phải có quy trình migration/re-encryption phù hợp.
-- AAD không thay thế authorization check trước khi gọi decrypt.
+- AAD is **not encrypted**—avoid putting unnecessary personal data inside it.
+- AAD must be built from **trusted server context**, never freely from client request parameters.
+- Use a deterministic AAD serialization format so encoding/field order never diverges between encrypt and decrypt.
+- If bound metadata must change, plan an explicit migration/re-encryption workflow.
+- AAD does not replace authorization checks prior to calling decrypt.
 
-## 7. Envelope encryption: tách khóa khỏi dữ liệu
+## 7. Envelope Encryption: Separating Keys from Data
 
-**Mã hóa token rồi lưu khóa ngay cạnh ciphertext trong cùng DB** làm giảm mạnh tác dụng bảo vệ khi DB bị xuất.
+**Encrypting tokens and storing the key right beside the ciphertext in the same DB** severely weakens protection if the DB is dumped.
 
-**Envelope encryption** tách khóa:
+**Envelope encryption** separates keys:
 
-- **DEK – Data Encryption Key:** dùng AES-GCM để mã hóa dữ liệu token.
-- **KEK – Key Encryption Key:** khóa ở KMS/HSM quản lý việc wrap/unwrap DEK hoặc thực hiện thao tác tương đương.
+- **DEK – Data Encryption Key:** encrypts token data with AES-GCM.
+- **KEK – Key Encryption Key:** key inside a KMS/HSM managing wrapping/unwrapping of DEKs or performing equivalent operations.
 
 ~~~mermaid
 sequenceDiagram
@@ -206,45 +206,45 @@ sequenceDiagram
     participant DB as Encrypted Token Store
     participant AS as Authorization Server
 
-    App->>KMS: Lấy DEK mới theo quyền workload
-    KMS-->>App: DEK tạm + encrypted DEK
-    App->>App: AES-GCM mã hóa RT với nonce và AAD
-    App->>DB: Lưu ciphertext, nonce, tag, encrypted DEK, version
-    Note over App: Không ghi RT/DEK ra log
-    App->>DB: Đọc record khi cần refresh
+    App->>KMS: Request fresh DEK per workload permissions
+    KMS-->>App: Ephemeral DEK + encrypted DEK
+    App->>App: AES-GCM encrypt RT with nonce and AAD
+    App->>DB: Store ciphertext, nonce, tag, encrypted DEK, version
+    Note over App: Never log RT/DEK
+    App->>DB: Read record when refresh needed
     DB-->>App: Ciphertext, metadata, encrypted DEK
-    App->>KMS: Unwrap DEK theo quyền được cấp
-    KMS-->>App: DEK trong ngữ cảnh tạm
-    App->>App: Xác minh tag và giải mã RT
-    App->>AS: HTTPS POST /token với RT theo client binding
-    AS-->>App: AT mới (+ RT mới nếu AS rotation)
-    App->>App: Mã hóa RT mới với nonce mới
-    App->>DB: Lưu thay thế theo generation
+    App->>KMS: Unwrap DEK per granted permissions
+    KMS-->>App: Ephemeral DEK in temporary context
+    App->>App: Verify tag and decrypt RT
+    App->>AS: HTTPS POST /token with RT and client binding
+    AS-->>App: New AT (+ new RT if AS rotates)
+    App->>App: Encrypt new RT with fresh nonce
+    App->>DB: Replace by generation
 ~~~
 
-Tùy KMS, ứng dụng có thể dùng API mã hóa trực tiếp dữ liệu nhỏ hoặc KMS chỉ bảo vệ DEK. Chọn theo hợp đồng và giới hạn dịch vụ; không mặc định phải có RPC tới KMS trên mọi request.
+Depending on the KMS, an app can either encrypt small payloads directly via KMS APIs or use the KMS to protect DEKs. Choose per service limits and contracts; you do not necessarily need a KMS RPC on every request.
 
-### Phân quyền KMS và database
+### Separating KMS and Database Permissions
 
-| Quyền | Bên nên sở hữu | Rủi ro khi mở quá rộng |
-| --- | --- | --- |
-| Đọc ciphertext | Token manager và workload thật sự cần. | Trích xuất dữ liệu hàng loạt. |
-| Gọi KMS decrypt/unwrap | Workload được phép sử dụng RT. | Có thể giải mã hàng loạt nếu kết hợp DB read. |
-| Sửa/xóa bản ghi RT | Token manager và luồng revocation kiểm soát. | Trộn phiên, ghi đè RT mới, phá rotation. |
-| Rotate/disable KEK | Quản trị khóa qua kiểm soát phù hợp. | Mất khả năng decrypt hoặc thay đổi trust boundary. |
-| Xem KMS audit | Security/operations theo least privilege. | Lộ thông tin vận hành, metadata nhạy cảm. |
+| Permission | Who Should Hold It | Risk If Over-Granted |
+|---|---|---|
+| Read ciphertext | Token manager and workloads that genuinely need it. | Bulk data exfiltration. |
+| Call KMS decrypt/unwrap | Workloads authorized to use RTs. | Enables bulk decryption if combined with DB reads. |
+| Modify/delete RT records | Token manager and controlled revocation flows. | Session mixing, clobbering new RTs, breaking rotation. |
+| Rotate/disable KEK | Key administrators under strict change controls. | Loss of decryption capability or altered trust boundaries. |
+| View KMS audit logs | Security/operations under least privilege. | Exposing operational metadata or sensitive identifiers. |
 
-Không cấp quyền giải mã cho mọi service chỉ vì chúng cùng chạy trong Kubernetes/VPC. Workload identity và KMS policy phải giới hạn theo **dịch vụ, môi trường và mục đích**.
+Never grant decrypt permissions to every service simply because they share a Kubernetes cluster or VPC. Workload identity and KMS policies must be scoped by **service, environment, and purpose**.
 
-### Mã hóa ở cấp storage có đủ không?
+### Is Storage-Level Encryption Alone Enough?
 
-**TDE/disk encryption** hữu ích khi ổ đĩa hoặc file DB bị lấy trái phép, nhưng người có quyền truy vấn DB thường có thể thấy nội dung DB đã được giải mã bởi engine. Nếu muốn tách người có quyền DB read khỏi người được dùng RT, **application-layer encryption với KMS độc lập** thường có giá trị hơn.
+**TDE/disk encryption** helps when physical disks or DB files are stolen, yet anyone permitted to query the DB normally sees decrypted contents served by the DB engine. To separate DB-read access from RT usage, **application-layer encryption with an independent KMS** typically provides stronger isolation.
 
-Nhiều lớp encryption chỉ tạo thêm giá trị nếu có **ranh giới khóa và quyền độc lập thực chất**.
+Stacking encryption layers adds real value only when **distinct key and permission boundaries** exist.
 
-## 8. Thiết kế schema token store
+## 8. Designing a Token Store Schema
 
-Một mô hình tham khảo cho backend/BFF:
+Reference model for a backend/BFF:
 
 ~~~text
 OAuthSessionToken
@@ -266,25 +266,25 @@ OAuthSessionToken
     last_rotated_at      timestamp
 ~~~
 
-Đây là **schema khái niệm**, không phải định dạng bắt buộc của OAuth.
+This is a **conceptual schema**, not a mandatory OAuth specification.
 
-- **Dùng session ID làm index:** không cần giải mã tất cả RT để tìm phiên.
-- **Ràng buộc identity:** issuer/client/session/user/tenant phải khớp ngữ cảnh đã xác thực.
-- **Version hóa:** lưu key_id và cipher_version để migration/rotation.
-- **Không lưu key rõ cùng record:** encrypted_dek có thể lưu cạnh ciphertext, nhưng KEK phải nằm ở key service độc lập.
-- **Không giữ cột RT plaintext song song:** dọn dữ liệu cũ trong quá trình migration.
-- **Không coi status ACTIVE local là bằng chứng AS còn chấp nhận RT.** AS là bên quyết định hiệu lực RT.
-- **Xác định retention:** dữ liệu bị thu hồi/hết hạn phải được dọn theo policy, kể cả bản sao và backup.
+- **Index by session ID:** avoid decrypting every RT just to locate a session.
+- **Bind identity:** issuer/client/session/user/tenant must match the verified context.
+- **Version everything:** record `key_id` and `cipher_version` for migrations/rotations.
+- **Never store plaintext keys alongside records:** `encrypted_dek` may live beside ciphertext, while the KEK stays in an independent key service.
+- **Never keep a parallel plaintext RT column:** purge legacy data during migrations.
+- **Never treat local `ACTIVE` status as proof the AS still accepts the RT.** The AS is authoritative for RT validity.
+- **Define retention:** expired/revoked records must be purged per policy, including copies and backups.
 
-Trường **expires_at** không được suy đoán bằng cách tự parse RT opaque nếu AS không cung cấp hợp đồng tương ứng.
+**`expires_at`** must never be guessed by parsing an opaque RT if the AS provides no contract for it.
 
-## 9. Khi nào lưu hash/HMAC tốt hơn lưu ciphertext?
+## 9. When Is Storing a Hash/HMAC Better Than Storing Ciphertext?
 
-Có hai vai trò khác nhau:
+Two distinct roles exist:
 
-**A. OAuth client/BFF giữ RT do Authorization Server cấp.** Client cần gửi lại **RT gốc** tại token endpoint. Với RT dạng chuỗi bearer, client thường phải có cách **khôi phục plaintext**, vì vậy mã hóa có thể giải mã là lựa chọn phù hợp.
+**A. An OAuth client/BFF holds an RT issued by an Authorization Server.** The client must send the **original RT** back to the token endpoint. For bearer-string RTs, the client generally must be able to **recover the plaintext**, making reversible encryption appropriate.
 
-**B. Authorization Server lưu dấu vết RT mà chính nó phát hành.** AS nhận RT do client trình ra và muốn đối chiếu với credential đã cấp. Nếu RT là chuỗi ngẫu nhiên có **entropy cao** và AS không cần khôi phục bản gốc, nó có thể lưu **hash/HMAC** làm chỉ mục thay vì lưu RT có thể giải mã.
+**B. An Authorization Server tracks an RT it issued itself.** The AS receives an RT from a client and verifies it against issued credentials. Because a high-entropy random RT does not need plaintext recovery on the AS, the AS can store a **hash/HMAC** as a lookup digest instead of decryptable RTs.
 
 ~~~text
 OAuth Client / BFF:
@@ -293,33 +293,33 @@ OAuth Client / BFF:
 
 Authorization Server:
     store lookup_fingerprint(RT)
-    -> receive RT -> calculate fingerprint -> lookup
+    -> receive RT -> compute fingerprint -> lookup
 ~~~
 
-Ví dụ fingerprint ở AS:
+Example AS fingerprint:
 
 ~~~text
 lookup_key = HMAC_SHA256(server_secret_lookup_key, raw_refresh_token)
 store lookup_key, grant_id, client_id, expires_at, status
 ~~~
 
-Đây là một mô hình triển khai, không phải định dạng bắt buộc của giao thức.
+This is an implementation pattern, not a mandatory protocol format.
 
-### SHA-256 hay HMAC?
+### SHA-256 vs. HMAC
 
-Với token ngẫu nhiên entropy đủ cao, **SHA-256** có thể làm dấu vết một chiều thích hợp vì rất khó đoán token để đảo hash. **HMAC-SHA-256** bổ sung bí mật server vào phép tạo fingerprint, hữu ích trong một số threat model nếu DB bị lộ nhưng HMAC key được giữ riêng.
+For sufficiently high-entropy random tokens, **SHA-256** works as a one-way fingerprint because guessing the input to invert the hash is infeasible. **HMAC-SHA-256** incorporates a server secret into the fingerprint, helpful in threat models where the DB leaks while the HMAC key stays isolated.
 
-Nếu dùng HMAC, key phải được bảo vệ như secret; rotate key có thể ảnh hưởng lookup, cần chiến lược key version/migration. Không dùng tên fingerprint để vô tình tiết lộ RT nguyên gốc trong log.
+With HMAC, protect the key as a secret; key rotation affects lookups, requiring a key versioning/migration strategy. Never embed raw RTs inside fingerprint names in logs.
 
-**Mật khẩu do người dùng chọn** có entropy thấp cần password hashing chuyên dụng với salt/cost thích hợp; không áp dụng máy móc lập luận “SHA-256 đủ” cho password. **RT phải được AS cấp với entropy mạnh**, không phải chuỗi tự chọn dễ đoán.
+**User-chosen passwords** have low entropy and require dedicated salted/cost-tuned password hashing; never blindly apply "SHA-256 is enough" to passwords. **RTs must be generated by the AS with strong entropy**, never predictable user-chosen strings.
 
-### OAuth client chỉ lưu hash thì có refresh được không?
+### Can an OAuth Client Refresh If It Only Stores a Hash?
 
-Thông thường **không** nếu AS yêu cầu đúng RT gốc. Hash không thể giải mã để lấy RT. Chỉ dùng hash thay cho RT gốc nếu giao thức/profile riêng định nghĩa rõ cơ chế khác.
+Normally **no**, if the AS requires the exact original RT. A hash cannot be decrypted back into the RT. Store hashes instead of recoverable RTs only if a custom protocol/profile explicitly defines an alternative mechanism.
 
-## 10. Ví dụ Java: AES-GCM bảo vệ một chuỗi token
+## 10. Java Example: AES-GCM Protecting a Token String
 
-Đoạn code này minh họa **lớp mã hóa/giải mã**. Nó **không triển khai KMS, xử lý OAuth, schema DB, policy hoặc key rotation production**. Khóa được truyền vào dưới dạng SecretKey từ thành phần quản lý khóa bên ngoài; không hardcode khóa trong code.
+This snippet illustrates **the encryption/decryption layer**. It **does not implement KMS integration, OAuth flows, DB schemas, policies, or production key rotation**. Keys are passed in as `SecretKey` from external key management; never hardcode keys in source code.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -378,7 +378,7 @@ public final class TokenAtRestCrypto {
         cipher.updateAAD(
                 trustedContext.getBytes(StandardCharsets.UTF_8));
 
-        // doFinal phải từ chối nếu authentication tag không hợp lệ.
+        // doFinal must reject if the authentication tag is invalid.
         byte[] plaintext = cipher.doFinal(ciphertextAndTag);
         return new String(plaintext, StandardCharsets.UTF_8);
     }
@@ -387,29 +387,29 @@ public final class TokenAtRestCrypto {
 }
 ~~~
 
-### Những giới hạn quan trọng khi chuyển thành code thật
+### Key Limitations When Moving to Production Code
 
-1. **Nonce:** ví dụ dùng 96-bit random IV để dễ hiểu. Với nhiều lần mã hóa dưới cùng DEK, cần chính sách giới hạn/rotation hoặc chiến lược cấp nonce đảm bảo tính duy nhất theo yêu cầu GCM; không xem SecureRandom như đảm bảo trùng bằng 0.
-2. **Key management:** DEK phải được sinh và phân phối an toàn qua KMS/HSM/secret manager phù hợp, không nằm cùng DB plaintext hoặc trong source.
-3. **AAD:** trustedContext cần lấy từ dữ liệu server đã xác minh, format chuẩn hóa; không tin chuỗi từ request bên ngoài.
-4. **Integrity:** lỗi xác thực tag phải làm giải mã thất bại; không fallback sang cipher không xác thực.
-5. **Memory:** String và bản sao byte[] có thể tồn tại lâu hơn mong đợi trong JVM; ví dụ dùng String cho dễ dạy. Giảm vòng đời plaintext, không log/heap dump token.
-6. **Transport:** RT sau giải mã chỉ được gửi qua TLS tới token endpoint đúng issuer, cùng client authentication/binding khi áp dụng.
-7. **Authorization:** chỉ caller được phép quản lý phiên mới có quyền yêu cầu decrypt.
-8. **Versioning:** lưu key_id, cipher_version, AAD version và metadata cần thiết cùng ciphertext.
+1. **Nonce:** the example uses a 96-bit random IV for clarity. Under high encryption volumes with the same DEK, enforce count limits/rotation or deterministic uniqueness strategies per GCM rules; never treat SecureRandom as zero collision probability.
+2. **Key management:** DEKs must be generated and distributed securely via KMS/HSM/secret manager, never kept plaintext in the DB or source code.
+3. **AAD:** `trustedContext` must derive from verified server data in canonical encoding; never trust external request strings.
+4. **Integrity:** tag verification failures must fail decryption; never fall back to an unauthenticated cipher.
+5. **Memory:** `String` and `byte[]` copies can linger in the JVM longer than expected; `String` is used here for readability. Minimize plaintext lifetime and prevent token dumps/logging.
+6. **Transport:** decrypted RTs must go only over TLS to the matching issuer's token endpoint with proper client authentication/binding.
+7. **Authorization:** only callers permitted to manage that session may request decryption.
+8. **Versioning:** persist `key_id`, `cipher_version`, AAD version, and needed metadata alongside ciphertext.
 
-**Không dùng code minh họa này thay một hệ thống KMS/policy production đầy đủ.**
+**Never use this illustrative snippet in place of a full production KMS/policy system.**
 
-## 11. Giải mã ít nhất có thể và ngăn bản sao plaintext
+## 11. Decrypt Minimally and Prevent Plaintext Copies
 
-Một lỗi phổ biến: RT được mã hóa đúng trong DB nhưng bị ghi vào log ngay sau khi giải mã.
+A frequent mistake: the RT is encrypted properly in the DB, yet logged right after decryption:
 
 ~~~text
 [DEBUG] Sending refresh request:
     refresh_token=EXAMPLE_REAL_REFRESH_TOKEN
 ~~~
 
-Hoặc response từ AS bị dump:
+Or the AS response gets dumped:
 
 ~~~text
 [INFO] Token endpoint response:
@@ -417,59 +417,59 @@ Hoặc response từ AS bị dump:
     refresh_token=...
 ~~~
 
-Những bản sao này **không được bảo vệ bởi mã hóa cột ciphertext**.
+These copies **receive zero protection from ciphertext DB columns**.
 
-Cần kiểm:
+Check:
 
-- HTTP client logger, reverse proxy, gateway, service mesh có ghi request body/header không?
-- Exception handler có in RT, client secret, key hoặc response token không?
-- Tracing spans, APM, analytics có chứa Authorization header/token endpoint body không?
-- Cache tạm, queue và retry job có giữ plaintext RT không?
-- Crash report và heap dump có được phân quyền và giữ theo thời hạn an toàn không?
-- Có endpoint debug trả decrypted RT ra frontend không?
+- Do HTTP client loggers, reverse proxies, gateways, or service meshes log request bodies/headers?
+- Do exception handlers print RTs, client secrets, keys, or token responses?
+- Do tracing spans, APM, or analytics capture Authorization headers or token endpoint bodies?
+- Do temporary caches, queues, or retry jobs store plaintext RTs?
+- Are crash reports and heap dumps access-controlled with safe retention?
+- Is there any debug endpoint returning decrypted RTs to the frontend?
 
-Chỉ giải mã **khi thật sự cần dùng**, trong thành phần token manager chuyên trách. Không giải mã RT chỉ để hiển thị trong admin dashboard.
+Decrypt **only when genuinely needed**, inside a dedicated token-manager component. Never decrypt RTs just to display them in an admin dashboard.
 
-### Có xóa hoàn toàn RT khỏi Java heap được không?
+### Can an RT Be Wiped Completely from the Java Heap?
 
-Có thể xóa byte[] do ứng dụng kiểm soát sau khi dùng, nhưng Java String bất biến và GC/JVM có thể giữ bản sao. Không nên hứa xóa sạch mọi dấu vết trong heap bằng cách set một biến thành null. Giảm lifetime, tránh copy token, hạn chế heap dump và bảo vệ memory access vẫn quan trọng.
+Application-controlled `byte[]` arrays can be zeroed after use, yet immutable Java `String`s and GC/JVM internals can retain copies. Never promise that setting a variable to `null` erases all heap traces. Short lifetimes, avoiding copies, restricting heap dumps, and protecting memory access remain essential.
 
-## 12. Key rotation khác refresh token rotation
+## 12. Key Rotation Differs from Refresh Token Rotation
 
-| Hoạt động | Thay đổi gì? | Ai thực hiện? | Không tự làm được |
-| --- | --- | --- | --- |
-| **KEK/DEK rotation** | Khóa dùng bảo vệ dữ liệu at rest. | KMS/token manager/operations. | Không vô hiệu bản sao RT đã bị lấy ở dạng rõ. |
-| **RT rotation** | AS phát RT mới và vô hiệu RT cũ theo profile. | Authorization Server và OAuth client. | Không tự xoay khóa mã hóa DB. |
-| **Token revocation** | Hủy hiệu lực RT/AT theo AS/RS và profile. | AS hoặc trạng thái tương ứng. | Không tự xóa mọi ciphertext/backup. |
-| **Logout** | Kết thúc phiên ứng dụng/IdP tùy thiết kế. | Client/BFF/AS. | Không bảo đảm mọi JWT AT tự mất hiệu lực ngay. |
+| Operation | What Changes? | Who Executes It? | What It Cannot Do Alone |
+|---|---|---|---|
+| **KEK/DEK rotation** | Keys protecting data at rest. | KMS/token manager/operations. | Does not invalidate plaintext RT copies already stolen. |
+| **RT rotation** | AS issues a new RT and invalidates the old RT per profile. | Authorization Server and OAuth client. | Does not rotate DB encryption keys. |
+| **Token revocation** | Invalidates RT/AT per AS/RS and profile. | AS or corresponding state store. | Does not purge all ciphertexts/backups. |
+| **Logout** | Ends application/IdP session per design. | Client/BFF/AS. | Does not guarantee all access JWTs stop working immediately. |
 
-Ví dụ:
+Example:
 
 ~~~text
-BFF lưu ciphertext(RT-1) bằng DEK-7.
-AS rotate RT-1 -> RT-2.
-BFF mã hóa RT-2 và cập nhật bản ghi.
+BFF stores ciphertext(RT-1) encrypted with DEK-7.
+AS rotates RT-1 -> RT-2.
+BFF encrypts RT-2 and updates the record.
 
-Sau đó security rotate KEK-A -> KEK-B.
-BFF có thể rewrap DEK-7 bằng KEK-B.
-Bản thân RT-2 không thay đổi do rotate KEK.
+Later, security rotates KEK-A -> KEK-B.
+BFF can rewrap DEK-7 under KEK-B.
+RT-2 itself does not change when KEK rotates.
 ~~~
 
-Nếu DEK hoặc RT plaintext đã bị lộ, **chỉ rewrap** có thể không đủ. Cần đánh giá **re-encrypt bằng DEK mới** và/hoặc **thu hồi RT ở AS**.
+If a DEK or plaintext RT was compromised, **rewrapping alone** may be insufficient. Evaluate **re-encrypting under a new DEK** and/or **revoking the RT at the AS**.
 
-### Kế hoạch xoay khóa
+### Key Rotation Plan
 
-- Lưu **key_id/version** trên từng record.
-- Có thể decrypt bản ghi dùng key cũ trong giai đoạn migration có kiểm soát.
-- Ghi mới bằng key hiện hành.
-- Rewrap DEK hoặc re-encrypt dữ liệu cũ có checkpoint và kiểm thử.
-- Giám sát số record còn dùng key cũ.
-- Chỉ disable/delete key cũ khi không còn dữ liệu/backup cần decrypt bằng key đó, hoặc đã áp dụng quy trình crypto-shredding có chủ đích.
-- Diễn tập restore và kiểm KMS downtime.
+- Store **`key_id`/version** on every record.
+- Support decrypting records encrypted under older keys during a controlled migration window.
+- Write all new records with the active key.
+- Rewrap DEKs or re-encrypt old records with checkpoints and testing.
+- Monitor remaining record counts on legacy keys.
+- Disable/delete old keys only after no live data/backups need them for decryption, or under an intentional crypto-shredding procedure.
+- Rehearse restores and test KMS downtime.
 
-Không bao giờ tạo một **fallback hardcoded key** để cứu lỗi KMS trong production.
+Never create a **hardcoded fallback key** to work around KMS errors in production.
 
-## 13. Refresh token rotation và consistency ở encrypted store
+## 13. Refresh Token Rotation and Consistency in Encrypted Stores
 
 ~~~mermaid
 sequenceDiagram
@@ -477,240 +477,240 @@ sequenceDiagram
     participant DB as Encrypted Store
     participant AS as Authorization Server
 
-    M->>DB: Load RT ciphertext thế hệ 1
+    M->>DB: Load generation-1 RT ciphertext
     DB-->>M: ciphertext, nonce, key version, generation=1
-    M->>M: Authorize session và decrypt RT-1
-    M->>AS: HTTPS POST /token với RT-1
-    AS->>AS: Validate và vô hiệu RT-1 theo policy
-    AS-->>M: AT-2 + RT-2 khi rotate
-    M->>M: Encrypt RT-2 bằng nonce mới
+    M->>M: Authorize session and decrypt RT-1
+    M->>AS: HTTPS POST /token with RT-1
+    AS->>AS: Validate and invalidate RT-1 per policy
+    AS-->>M: AT-2 + RT-2 on rotation
+    M->>M: Encrypt RT-2 with fresh nonce
     M->>DB: CAS generation=1 -> generation=2
-    DB-->>M: Commit bản ghi mới
-    Note over M,DB: Lần refresh sau dùng RT-2
+    DB-->>M: Commit updated record
+    Note over M,DB: Subsequent refresh uses RT-2
 ~~~
 
-**CAS (compare-and-swap)** hoặc optimistic locking giúp tránh request cũ ghi đè RT mới. Nhưng:
+**CAS (compare-and-swap)** or optimistic locking prevents an older request from overwriting a newer RT. However:
 
-- Mutex trong một process không bảo đảm nhiều instance backend được đồng bộ; có thể cần distributed lock hoặc token manager tập trung.
-- Nếu AS đã rotate mà response bị mất, client không thể tự đoán RT mới. Retry RT cũ có thể kích hoạt reuse detection; phải xử lý theo policy AS.
-- Nếu ghi ciphertext mới thất bại sau khi AS rotate, RT cũ có thể không dùng được; cần phục hồi hợp lệ hoặc yêu cầu đăng nhập lại.
-- Local generation là metadata đồng bộ, **không thay thế trạng thái RT family ở AS**.
-- Chỉ dùng plaintext RT trong thời gian refresh cần thiết, không giữ bản sao trong queue/log.
+- Single-process mutexes do not synchronize across multiple backend instances; distributed locks or a centralized token manager may be needed.
+- If the AS rotated successfully yet the response was lost, the client cannot guess the new RT. Retrying the old RT may trigger reuse detection; follow AS policy.
+- If writing the new ciphertext fails after the AS rotated, the old RT may no longer work; use valid recovery or prompt re-login.
+- Local generation numbers are synchronization metadata and **do not replace RT family state at the AS**.
+- Hold plaintext RTs only for the duration of the refresh call; never keep copies in queues/logs.
 
-Mã hóa và rotation phải cùng nằm trong quy trình quản lý phiên.
+Encryption and rotation must operate together inside session lifecycle management.
 
-## 14. Multi-tenant: mã hóa không tự ngăn lấy nhầm RT
+## 14. Multi-Tenancy: Encryption Does Not Prevent Fetching the Wrong RT
 
-Giả sử token manager lưu:
+Suppose a token manager stores:
 
 ~~~text
 tenant-blue  -> user-42 -> ciphertext(RT-A)
 tenant-green -> user-91 -> ciphertext(RT-B)
 ~~~
 
-Nếu endpoint nhận **record_id** do client tùy ý đưa và giải mã bất kỳ bản ghi nào, user-42 có thể yêu cầu record của user-91. Token được mã hóa đúng vẫn có thể bị lộ sau khi service hợp lệ giải mã.
+If an endpoint accepts an arbitrary client-supplied **`record_id`** and decrypts whatever record matches, user-42 could request user-91's record. Even properly encrypted tokens leak if an authorized service decrypts the wrong record for the caller.
 
-Cần:
+Requirements:
 
-1. Truy vấn theo **session/principal/tenant đáng tin**, không chỉ record ID từ client.
-2. Kiểm authorization **trước** khi decrypt hoặc gọi KMS.
-3. Dùng AAD phù hợp để bind ciphertext với session, issuer, client và ngữ cảnh ổn định.
-4. Chỉ đưa RT tới token endpoint của issuer/client đã đăng ký, không lấy URL đích từ request tự khai.
-5. Phân quyền KMS theo workload và khi rủi ro cao cân nhắc phân tách key theo tenant.
-6. Audit thao tác giải mã bằng metadata cần thiết, không lưu plaintext token.
+1. Query using **trusted session/principal/tenant bindings**, never raw client-supplied record IDs alone.
+2. Enforce authorization **before** decrypting or calling KMS.
+3. Use appropriate AAD binding ciphertext to session, issuer, client, and stable context.
+4. Send RTs only to the registered issuer/client's token endpoint; never take destination URLs from request input.
+5. Scope KMS access by workload and consider per-tenant key isolation for higher-risk tiers.
+6. Audit decryption events with necessary metadata without storing plaintext tokens.
 
-**AAD là lớp kiểm toàn vẹn ngữ cảnh, không thay thế kiểm quyền nghiệp vụ hoặc phòng IDOR.**
+**AAD verifies contextual integrity; it does not replace business authorization checks or IDOR prevention.**
 
-## 15. Browser: mã hóa token trong localStorage có chống được XSS?
+## 15. Browsers: Does Encrypting Tokens in localStorage Stop XSS?
 
-Một SPA có thể làm:
+An SPA might try:
 
 ~~~text
 localStorage["refresh_token"] = AES_GCM_encrypt(RT, key)
-JavaScript bundle có key hoặc có thể gọi decrypt(key, ciphertext)
+JavaScript bundle holds key or can call decrypt(key, ciphertext)
 ~~~
 
-Nếu XSS chạy cùng origin và sử dụng được khóa/hàm giải mã, nó có thể lấy RT hoặc kích hoạt refresh ngay trong phiên hợp lệ. **Ciphertext và khóa cùng ngữ cảnh script** thường không tạo ranh giới bảo mật độc lập.
+If same-origin XSS runs and can access the key or decryption function, it can recover the RT or trigger refreshes inside the active session. **Ciphertext and keys living in the same script context** generally do not create an independent security boundary.
 
-| Cơ chế | Lợi ích | Giới hạn |
-| --- | --- | --- |
-| **Memory** | Giảm lưu bền vững sau reload. | XSS runtime vẫn có thể dùng chức năng của app. |
-| **localStorage/sessionStorage** | Dễ sử dụng. | Script cùng origin có thể đọc dữ liệu. |
-| **IndexedDB** | Lưu bền vững, hỗ trợ dữ liệu có cấu trúc. | JS cùng origin có thể truy cập theo permission của app. |
-| **WebCrypto non-extractable key** | Giảm khả năng xuất raw key qua API chuẩn. | Mã độc có thể tận dụng các thao tác mật mã mà origin được phép. |
-| **HttpOnly cookie + BFF** | OAuth RT được giữ phía backend, ngoài khả năng JS trực tiếp đọc cookie/RT. | Vẫn cần CSRF/XSS, session protection và kiểm quyền backend. |
+| Mechanism | Benefit | Limitation |
+|---|---|---|
+| **Memory** | Reduces persistent retention across reloads. | Runtime XSS can still invoke app functions. |
+| **localStorage/sessionStorage** | Easy to use. | Same-origin scripts can read stored data. |
+| **IndexedDB** | Persistent, supports structured data. | Same-origin JS can access per app privileges. |
+| **WebCrypto non-extractable key** | Reduces exporting raw key via standard APIs. | Malicious code can still invoke crypto ops permitted to the origin. |
+| **HttpOnly cookie + BFF** | OAuth RTs stay server-side, out of direct JS cookie/RT reading. | Still needs CSRF/XSS defenses, session protection, and backend authz. |
 
-**Mã hóa ở browser không làm cho môi trường JavaScript bị XSS trở thành tin cậy.**
+**Client-side browser encryption does not make an XSS-compromised JavaScript environment trustworthy.**
 
-Với web có backend, mô hình **BFF** thường đáng cân nhắc để giữ RT ở server-side encrypted token store; browser giữ session cookie có các thuộc tính **Secure, HttpOnly, SameSite** theo chính sách. HttpOnly hạn chế đọc cookie, nhưng XSS có thể gọi API bằng phiên và CSRF cần được xử lý riêng.
+For web apps with backends, a **BFF** keeping RTs in a server-side encrypted token store while the browser holds a **`Secure, HttpOnly, SameSite`** session cookie is well worth considering. `HttpOnly` blocks direct cookie reads, while XSS calling session APIs and CSRF must still be addressed separately.
 
-## 16. Mobile/desktop: dùng cơ chế bảo vệ khóa của hệ điều hành
+## 16. Mobile/Desktop: Relying on OS Key Protection Mechanisms
 
 ### Mobile
 
-**iOS Keychain** và **Android Keystore** hỗ trợ các cách bảo vệ credential hoặc khóa:
+**iOS Keychain** and **Android Keystore** provide mechanisms to protect credentials or keys:
 
-- Trên iOS, ứng dụng có thể lưu RT trong Keychain với accessibility/access control phù hợp; cần quyết định dữ liệu có được backup/đồng bộ không.
-- Trên Android, Keystore chủ yếu bảo vệ **khóa**; RT thường được bảo vệ bằng khóa đó rồi lưu ciphertext ở nơi thích hợp. Không mặc định Keystore là một bảng lưu trực tiếp mọi chuỗi RT.
-- Secure Enclave/TEE/StrongBox có thể hỗ trợ phần cứng tùy thiết bị và cấu hình.
-- Root/jailbreak/malware hoặc runtime bị chiếm vẫn tạo rủi ro vì ứng dụng hợp lệ phải có khả năng dùng RT.
-- Khi sender-constraining dùng khóa của thiết bị, phải bảo vệ khóa và thiết kế phục hồi khi mất/đổi thiết bị.
+- On iOS, apps can store RTs in Keychain with appropriate accessibility/access control; explicitly decide backup/sync behavior.
+- On Android, Keystore primarily protects **keys**; RTs are typically encrypted with those keys and stored as ciphertext in appropriate app-private storage. Never assume Keystore is a general table for storing raw RT strings directly.
+- Secure Enclave/TEE/StrongBox can offer hardware backing depending on device and configuration.
+- Root/jailbreak/malware or runtime compromise remains a risk because the legitimate app must be able to use the RT.
+- When sender-constraining uses device keys, protect those keys and design recovery on device loss/replacement.
 
 ### Desktop/CLI
 
-Ưu tiên OS credential store khi khả thi:
+Prefer OS credential stores whenever available:
 
 - Windows Credential Manager/DPAPI.
 - macOS Keychain.
-- Keyring/Secret Service phù hợp trên Linux.
+- Appropriate Keyring/Secret Service on Linux.
 
-Không coi file **.env**, JSON config, shell history hoặc folder home được phân quyền mặc định là một secret vault. Với CI/CD, nên dùng workload identity/client credentials phù hợp thay vì RT phiên cá nhân lưu trong artifact.
+Never treat `.env` files, JSON configs, shell history, or default-permission home directories as secret vaults. For CI/CD, use workload identity/client credentials rather than storing personal session RTs in artifacts.
 
-### Backup và restore
+### Backup and Restore
 
-Một RT mã hóa bằng khóa chỉ có trên thiết bị cũ có thể không giải mã được sau restore sang máy mới. Đó có thể là thuộc tính bảo mật mong muốn, nhưng cần quy trình đăng nhập lại rõ ràng. Tránh copy cả ciphertext và key sang thiết bị khác nếu chính sách yêu cầu token không thể di chuyển.
+An RT encrypted with a device-local key will fail to decrypt if restored to a new machine. That is often the desired security property, provided a clear re-login flow exists. Never copy both ciphertext and keys across devices if policy binds tokens to a single device.
 
-## 17. Backup, replica, snapshot và recovery
+## 17. Backups, Replicas, Snapshots, and Recovery
 
-| Nơi lưu/bản sao | Rủi ro | Biện pháp |
-| --- | --- | --- |
-| **Database backup** | Có thể chứa ciphertext, metadata hoặc plaintext từ migration cũ. | Mã hóa backup, phân quyền, retention/xóa theo policy. |
-| **Snapshot VM/container/volume** | Cache, temporary files, thậm chí memory có credential. | Hạn chế snapshot, mã hóa và kiểm retention. |
-| **Read replica** | Dữ liệu lan sang hệ thống có người vận hành khác. | Cô lập quyền, audit và bảo vệ transport. |
-| **Redis/cache** | RT có thể bị lưu dạng rõ để “tối ưu”. | Hạn TTL, hạn quyền, hạn plaintext hoặc mã hóa theo policy. |
-| **Queue/worker** | Job chứa nguyên RT truyền tới service khác. | Gửi tham chiếu có kiểm soát hoặc ciphertext, hạn chế số nơi có credential. |
-| **Log/APM/traces** | Token plaintext lọt vào telemetry. | Redaction trước khi ghi, test loại bỏ credential. |
-| **Key backup** | Mất key gây mất khả năng decrypt; lộ key làm yếu ciphertext. | DR cho KMS/HSM, quyền độc lập và audit. |
+| Storage / Copy | Risk | Mitigation |
+|---|---|---|
+| **Database backups** | Can retain ciphertext, metadata, or legacy plaintext from past migrations. | Encrypt backups, restrict access, enforce retention/purging per policy. |
+| **VM/container/volume snapshots** | Caches, temp files, even memory containing credentials. | Restrict snapshots, encrypt, and bound retention. |
+| **Read replicas** | Data reaches infrastructure with different operators. | Isolate privileges, audit, protect transport. |
+| **Redis/caches** | RTs stored plaintext for "optimization." | Bound TTLs, restrict permissions, avoid plaintext or encrypt per policy. |
+| **Queues/workers** | Jobs carry raw RTs across services. | Pass controlled references or ciphertext; minimize places holding credentials. |
+| **Logs/APM/traces** | Plaintext tokens leak into telemetry. | Redact before emission; test for credential absence. |
+| **Key backups** | Losing keys breaks decryption; leaking keys weakens ciphertext. | KMS/HSM disaster recovery, separated duties, and auditing. |
 
-Một tình huống DR thường bị quên: restore DB backup cũ nhưng **KEK version dùng để wrap DEK đã bị xóa**. Khi đó backup dù hợp lệ cũng không thể giải mã RT. Phải cân bằng việc giữ key cho khôi phục với hạn retention và mục tiêu xóa bí mật.
+An often overlooked DR trap: restoring an old DB backup after **the KEK version wrapping its DEKs was already deleted**. Even valid backups become undecryptable. Balance key retention for recovery against retention limits and secret-deletion requirements.
 
-**Xóa ciphertext hiện tại không tự xóa mọi bản sao trong backup.** Crypto-shredding (hủy key cần thiết) có thể làm ciphertext không thể giải mã nếu không còn bản sao key, nhưng cũng có thể ảnh hưởng nhiều bản ghi dùng chung key. Và **xóa local ciphertext không tự thu hồi RT ở AS**.
+**Deleting live ciphertext does not erase copies inside backups.** Crypto-shredding (destroying required keys) can render old ciphertext undecryptable if no key copies remain, though it can impact multiple records sharing a key. Furthermore, **deleting local ciphertext does not revoke the RT at the AS**.
 
-## 18. Ứng phó sự cố: lộ ciphertext khác với lộ plaintext
+## 18. Incident Response: Ciphertext Leak vs. Plaintext Leak
 
-**Tình huống A – chỉ lộ ciphertext, KMS key không bị truy cập**
+**Scenario A — Only ciphertext leaked; KMS keys uncompromised**
 
-- Đánh giá AEAD, nonce policy, AAD, access controls và phạm vi DB dump.
-- Kiểm tra audit KMS xem có decrypt bất thường không.
-- Xem xét key rotation và token revocation theo chính sách rủi ro, không khẳng định mọi RT đã lộ plaintext.
+- Assess AEAD parameters, nonce policy, AAD, access controls, and scope of the DB dump.
+- Check KMS audit logs for anomalous decryption calls.
+- Consider key rotation and token revocation per risk policy without assuming all RTs leaked in plaintext.
 
-**Tình huống B – lộ ciphertext cùng DEK hoặc quyền unwrap**
+**Scenario B — Ciphertext leaked alongside DEKs or unwrap permissions**
 
-- Coi RT tương ứng có nguy cơ bị khôi phục.
-- Thu hồi RT/grant/session bị ảnh hưởng ở AS; đánh giá AT đã được cấp.
-- Re-encrypt với DEK mới, rotate/disable quyền key phù hợp.
-- Kiểm tra audit giải mã và hoạt động token endpoint.
+- Treat affected RTs as potentially recoverable.
+- Revoke affected RTs/grants/sessions at the AS; assess already-issued ATs.
+- Re-encrypt under new DEKs and rotate/disable compromised key permissions.
+- Audit decryption logs and token-endpoint activity.
 
-**Tình huống C – lộ RT plaintext trong logs**
+**Scenario C — Plaintext RTs leaked in logs**
 
-- **Key rotation không làm bản sao RT trong log hết hiệu lực.**
-- Thu hồi RT/phiên, đánh giá token family và reuse detection.
-- Hạn chế/xóa log, điều tra nguyên nhân, bổ sung redaction và kiểm thử.
+- **Key rotation does not invalidate plaintext RT copies in logs.**
+- Revoke RTs/sessions; evaluate token families and reuse detection.
+- Restrict/purge logs, fix root cause, enforce redaction, and add regression tests.
 
-**Tình huống D – KMS không khả dụng**
+**Scenario D — KMS unavailable**
 
-- Không trả ciphertext cho client để dùng như token, không bật chế độ “không mã hóa tạm”.
-- Xử lý fail-safe, theo chính sách có thể báo lỗi hoặc yêu cầu đăng nhập lại.
-- Phục hồi KMS từ kịch bản DR; không hardcode fallback key.
+- Never hand ciphertext to clients as tokens or enable "temporary unencrypted mode."
+- Fail safely per policy by returning errors or requiring re-login.
+- Restore KMS via DR runbooks; never hardcode fallback keys.
 
-## 19. Kiểm thử bảo mật mã hóa token at rest
+## 19. Security Testing for At-Rest Token Encryption
 
-Chỉ test **encrypt rồi decrypt được** là không đủ.
+Testing only **encrypt then decrypt** is insufficient.
 
-| Test | Tình huống | Kỳ vọng |
-| --- | --- | --- |
-| Round-trip | Encrypt RT giả và decrypt bằng đúng key/AAD. | Phục hồi chính xác RT giả. |
-| Ciphertext bị sửa | Đổi một byte ciphertext hoặc tag. | AEAD xác thực thất bại, không trả plaintext. |
-| Dùng key khác | Dùng DEK không đúng. | Decrypt thất bại. |
-| AAD sai | Đổi session/issuer/client trong AAD. | Tag check thất bại. |
-| Nonce sai | Thiếu/sai độ dài nonce. | Từ chối schema; không đoán nonce. |
-| Nonce uniqueness | Mã hóa nhiều record dưới cùng key. | Không reuse nonce; tuân giới hạn vận hành. |
-| Key rotation | Đọc record mã hóa bằng key version cũ. | Chỉ được trong giai đoạn cho phép, migrate an toàn. |
-| Key đã bị disable | KMS từ chối unwrap. | Lỗi kiểm soát, không fallback key mặc định. |
-| DB-only breach | Có ciphertext, không có quyền KMS. | Không lấy plaintext chỉ từ DB dump. |
-| Wrong tenant | User A yêu cầu decrypt record user B. | Bị từ chối **trước khi decrypt**. |
-| Concurrent refresh | Hai request cùng muốn ghi RT mới. | Generation/CAS ngăn ghi đè RT mới bởi RT cũ. |
-| Lost refresh response | AS rotate thành công nhưng response mất. | Không retry RT cũ vô hạn; phục hồi theo AS policy. |
-| KMS outage | KMS không phản hồi. | Không tự cấp quyền/tiết lộ token do fallback. |
-| Log leak | Request refresh/error/debug đi qua nhiều lớp. | RT/AT/secret không xuất hiện trong log/traces. |
-| Backup restore | Restore ciphertext và key version tương thích. | Khôi phục theo quy trình, có audit và quyền phù hợp. |
-| Revoked RT | RT decrypt được nhưng AS đã thu hồi. | Refresh bị từ chối; decrypt không chứng minh RT còn hiệu lực. |
-| Wrong audience | AT sau refresh có aud sai API. | Resource Server từ chối theo policy. |
+| Test | Scenario | Expected Outcome |
+|---|---|---|
+| Round-trip | Encrypt synthetic RT and decrypt with right key/AAD. | Recovers exact synthetic RT. |
+| Tampered ciphertext | Flip a byte in ciphertext or tag. | AEAD auth fails; returns no plaintext. |
+| Wrong key | Use an incorrect DEK. | Decryption fails. |
+| Wrong AAD | Alter session/issuer/client in AAD. | Tag check fails. |
+| Invalid nonce | Missing or wrong-length nonce. | Schema rejected; never guesses nonce. |
+| Nonce uniqueness | Encrypt many records under same key. | Zero nonce reuse; stays within operational bounds. |
+| Key rotation | Read record encrypted under older key version. | Works only within allowed migration window; migrates safely. |
+| Disabled key | KMS denies unwrap. | Controlled failure; no hardcoded default fallback. |
+| DB-only breach | Attacker holds ciphertext without KMS access. | Cannot extract plaintext from DB dump alone. |
+| Wrong tenant | User A tries decrypting User B's record. | Rejected **before decryption**. |
+| Concurrent refresh | Two requests race to save new RT. | Generation/CAS blocks old RT from overwriting new RT. |
+| Lost refresh response | AS rotated successfully, response lost. | No infinite old-RT retries; recovers per AS policy. |
+| KMS outage | KMS unresponsive. | Never authorizes or leaks tokens via fallback. |
+| Log leak | Refresh/error/debug flows cross multiple layers. | Zero RT/AT/secrets in logs/traces. |
+| Backup restore | Restore ciphertext with compatible key version. | Restores via audited procedure with proper permissions. |
+| Revoked RT | RT decrypts cleanly yet AS already revoked it. | Refresh rejected; decryption does not prove RT validity. |
+| Wrong audience | Refreshed AT has wrong API `aud`. | Resource Server rejects per policy. |
 
-### Test AAD ngăn chuyển ciphertext giữa phiên
+### Testing That AAD Stops Cross-Session Ciphertext Swapping
 
 ~~~text
-1. Tạo RT giả.
-2. Encrypt dưới DEK-A, AAD của session-blue.
-3. Lưu ciphertext vào DB test.
-4. Copy nguyên ciphertext sang record session-green.
-5. Gọi decrypt với AAD session-green.
+1. Generate a synthetic RT.
+2. Encrypt under DEK-A with session-blue AAD.
+3. Store ciphertext in test DB.
+4. Copy exact ciphertext into session-green record.
+5. Call decrypt with session-green AAD.
 
-Kỳ vọng: authentication tag không hợp lệ; không có plaintext RT.
+Expected: invalid authentication tag; no plaintext RT returned.
 ~~~
 
-Bài test này chứng minh **AAD binding** trong layer mã hóa; vẫn cần test riêng để xác nhận user tenant-green không có quyền gọi decrypt trên record của tenant-blue ngay từ đầu.
+This test verifies **AAD binding** at the crypto layer; keep separate tests proving a tenant-green user cannot even trigger decryption on a tenant-blue record.
 
-Với Java, dùng test framework có assertion thực; không chỉ dựa vào câu lệnh **assert** có thể bị vô hiệu theo cấu hình JVM. Cần kiểm thêm key/cipher version không được chọn tùy ý từ dữ liệu record chưa được xác thực.
+In Java, use test frameworks with real assertions rather than Java **`assert`** statements that can be disabled via JVM flags. Also verify that untrusted record data cannot arbitrarily select cipher or key versions.
 
-## 20. Bài tập tình huống
+## 20. Case Exercises
 
-**Bài 1 – Mã hóa có key ngay trong DB.** Backend lưu ciphertext và AES key trong hai cột cùng bảng. Khi DB dump bị lấy, token có còn được bảo vệ tốt không?
+**Exercise 1 — Encryption with key sitting in the DB.** A backend stores ciphertext and the AES key in two columns of the same table. If a DB dump leaks, are tokens well protected?
 
-**Phân tích:** Khó có ranh giới bảo vệ thực tế vì người lấy DB cũng có key. Cần tách key ra KMS/secret manager, phân quyền độc lập.
+**Analysis:** There is little practical boundary because whoever steals the DB also gets the key. Separate keys into KMS/secret manager with independent access controls.
 
-**Bài 2 – JWT ký số.** Một backend ghi nguyên JWS access token vào bảng session và nói rằng chữ ký JWT đã là encryption.
+**Exercise 2 — Signed JWT.** A backend writes raw JWS access tokens into a session table claiming JWT signatures count as encryption.
 
-**Phân tích:** Sai. Chữ ký không giấu payload và bản sao bearer token vẫn có thể bị sử dụng. Cần không lưu khi không cần, hoặc bảo vệ at rest phù hợp.
+**Analysis:** False. Signatures do not hide payloads, and copied bearer tokens remain usable. Avoid storing unnecessarily, or protect properly at rest.
 
-**Bài 3 – SELECT được DB, không có KMS decrypt.** Người ngoài lấy ciphertext, nonce, encrypted DEK nhưng không có key unwrap.
+**Exercise 3 — DB SELECT access, no KMS decrypt.** An outsider obtains ciphertext, nonce, and encrypted DEK without unwrap permissions.
 
-**Phân tích:** Envelope encryption đúng có thể giảm nguy cơ lộ RT plaintext. Vẫn phải đánh giá crypto, nonce, AAD, logs và các đường truy cập khác.
+**Analysis:** Proper envelope encryption reduces plaintext RT exposure. Still review crypto parameters, nonces, AAD, logs, and all other access paths.
 
-**Bài 4 – AES-CBC không MAC.** Nhóm phát triển chỉ mã hóa bằng CBC rồi không kiểm toàn vẹn khi decrypt.
+**Exercise 4 — AES-CBC without MAC.** A team encrypts with CBC and skips integrity checks on decryption.
 
-**Phân tích:** Cần authenticated encryption hoặc thiết kế kiểm toàn vẹn đúng bằng thư viện an toàn. Chỉ mã hóa không xác thực có rủi ro dữ liệu bị sửa.
+**Analysis:** You need authenticated encryption or proper integrity verification via safe libraries. Unauthenticated encryption risks ciphertext tampering.
 
-**Bài 5 – localStorage và XSS.** SPA mã hóa RT bằng WebCrypto nhưng cùng origin có thể gọi hàm decrypt. XSS xảy ra.
+**Exercise 5 — localStorage and XSS.** An SPA encrypts the RT using WebCrypto, yet same-origin code can call the decrypt function. XSS occurs.
 
-**Phân tích:** Mã hóa không tạo trust boundary độc lập. Cần phòng XSS, cân nhắc BFF, giảm RT tồn tại và bảo vệ rotation/sender binding theo profile.
+**Analysis:** Client encryption creates no independent trust boundary. Prevent XSS, consider a BFF, minimize RT presence, and enforce rotation/sender-binding per profile.
 
-**Bài 6 – Rotate KEK nhưng RT đã lộ plaintext.** Nhóm bảo mật xoay KMS key nhưng không thu hồi RT từng được log.
+**Exercise 6 — Rotate KEK while plaintext RT already leaked.** Security rotates the KMS key without revoking an RT previously logged.
 
-**Phân tích:** RT đã lộ có thể vẫn được AS chấp nhận. Cần thu hồi token/phiên và xử lý nguồn lộ ngoài việc đổi key.
+**Analysis:** The leaked RT may still work at the AS. Revoke the token/session and remediate the leak source in addition to rotating keys.
 
-**Bài 7 – Sai tenant.** Ciphertext của RT tenant-blue bị chuyển sang record tenant-green.
+**Exercise 7 — Wrong tenant.** Ciphertext for tenant-blue's RT is copied into tenant-green's record.
 
-**Phân tích:** Nếu AAD buộc vào tenant/session đáng tin, decrypt sai ngữ cảnh sẽ thất bại. Vẫn phải kiểm permission trước decrypt để phòng IDOR.
+**Analysis:** Binding AAD to trusted tenant/session causes wrong-context decryption to fail. Still enforce permission checks before decryption to stop IDOR.
 
-## 21. Checklist trước khi triển khai
+## 21. Pre-Deployment Checklist
 
-- **Nhu cầu:** Có thật sự phải lưu RT/AT bền vững không? Có thể thay bằng BFF hoặc session reference không?
-- **Threat model:** Muốn chống DB dump, backup leak, insider hay ứng dụng bị chiếm? Lớp mã hóa đang giải quyết đúng mô hình nào?
-- **Crypto:** Có dùng AEAD với key/tag/nonce phù hợp qua thư viện tin cậy không?
-- **Nonce:** Có đảm bảo không reuse IV dưới cùng DEK và có giới hạn lượng mã hóa/rotation không?
-- **AAD:** Có bind vào purpose, issuer, client, session và metadata đáng tin, ổn định không?
-- **KMS:** KEK/DEK có tách khỏi DB, cấp qua workload identity và least privilege không?
-- **Versioning:** Có key_id, cipher_version, schema AAD và lộ trình migration không?
-- **Authorization:** Có kiểm session/user/tenant **trước khi** decrypt? Ai được phép gọi KMS?
-- **Hash vs encrypt:** Đã phân biệt AS chỉ cần lookup với OAuth client phải khôi phục RT gốc chưa?
-- **Memory:** Có giới hạn plaintext lifetime, không log/trace/cache token không cần thiết không?
-- **Network:** Refresh qua TLS, đúng token endpoint/issuer và client authentication/binding phù hợp không?
-- **Copies:** Backup, replica, queue, snapshot, logs và crash report có được kiểm soát không?
-- **Key rotation:** Có kế hoạch rewrap/re-encrypt, giữ key cũ khi cần restore và thu hồi khi bị compromise không?
-- **Token lifecycle:** RT rotation, concurrency, logout/revocation và TTL có phối hợp với encrypted store không?
-- **Incident response:** Có phân biệt lộ ciphertext với lộ DEK hoặc lộ plaintext để phản ứng đúng không?
-- **Test:** Có test tag/key/AAD sai, nonce, wrong tenant, KMS outage, backup restore và concurrency không?
+- **Need:** Do RTs/ATs truly require persistence? Can a BFF or session reference replace persisting them?
+- **Threat model:** Are you defending against DB dumps, backup leaks, insiders, or compromised apps? Does encryption match that model?
+- **Crypto:** Using AEAD with suitable key/tag/nonce via a trusted library?
+- **Nonces:** Guaranteed zero IV reuse under the same DEK, with encryption-volume caps/rotation?
+- **AAD:** Bound to purpose, issuer, client, session, and trusted stable metadata?
+- **KMS:** Are KEKs/DEKs separated from the DB and accessed via workload identity and least privilege?
+- **Versioning:** Storing `key_id`, `cipher_version`, AAD schema, and migration paths?
+- **Authorization:** Checking session/user/tenant **before** decrypting? Who may invoke KMS?
+- **Hash vs. encrypt:** Separated AS lookup needs from OAuth client plaintext-recovery needs?
+- **Memory:** Limiting plaintext lifetime and avoiding unnecessary logs/traces/caches?
+- **Network:** Refreshing over TLS to verified token endpoint/issuer with proper client auth/binding?
+- **Copies:** Are backups, replicas, queues, snapshots, logs, and crash reports controlled?
+- **Key rotation:** Have rewrap/re-encrypt plans, key retention for restores, and compromise revocation runbooks?
+- **Token lifecycle:** Do RT rotation, concurrency, logout/revocation, and TTLs coordinate with the encrypted store?
+- **Incident response:** Distinguished ciphertext leaks from DEK leaks and plaintext leaks for accurate response?
+- **Tests:** Verified tampered tag/key/AAD, nonce policy, wrong tenant, KMS outage, backup restore, and concurrency?
 
-## Kết luận
+## Conclusion
 
-**Mã hóa token khi lưu** giúp giảm nguy cơ khi credential trong database, file, backup hoặc storage bị đọc trái phép. Với token client cần **sử dụng lại** như refresh token, **AEAD cùng KMS/envelope encryption, nonce không trùng, authentication tag và AAD** là những thành phần quan trọng. Với token do Authorization Server phát hành mà chỉ cần **so khớp**, lưu hash/HMAC có thể phù hợp hơn giữ dữ liệu có thể giải mã.
+**Encrypting tokens at rest** reduces risk when credentials in databases, files, backups, or storage are read without authorization. For tokens a client must **reuse** such as refresh tokens, **AEAD paired with KMS/envelope encryption, unique nonces, authentication tags, and AAD** are core building blocks. For tokens issued by an Authorization Server that only need **matching**, storing hashes/HMACs is often safer than retaining decryptable values.
 
-Tuy nhiên, at-rest encryption **không thay thế** TLS, xác minh issuer/audience, scope, exp/nbf, phân quyền theo tài nguyên, refresh token rotation và revocation. Nó cũng không ngăn một backend bị chiếm quyền dùng API decrypt mà backend sở hữu, hoặc token đã lọt vào log và runtime.
+However, at-rest encryption **does not replace** TLS, issuer/audience validation, scopes, `exp`/`nbf`, resource authorization, refresh token rotation, and revocation. Nor does it stop a compromised backend from invoking its own decrypt API, or protect tokens already leaked into logs and runtime memory.
 
-Một kiến trúc token security đúng phải trả lời: **Có cần lưu token không? Ai có quyền giải mã? Nếu token bị lộ, hệ thống giới hạn và chấm dứt khả năng dùng nó như thế nào?** Quản lý khóa và toàn bộ vòng đời token mới biến mã hóa at rest thành biện pháp bảo vệ thực chất.
+A sound token security architecture answers: **Do we need to store this token? Who is allowed to decrypt it? If it leaks, how do we bound and terminate its usability?** Sound key management and full token lifecycle controls turn encryption at rest into genuine protection.
 
-### Tài liệu tham khảo
+### References
 
 - [NIST SP 800-38D — Recommendation for Block Cipher Modes of Operation: GCM and GMAC](https://csrc.nist.gov/pubs/sp/800/38/d/final)
 - [NIST SP 800-57 Part 1 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final)

@@ -1,207 +1,207 @@
-# Giới hạn khôi phục theo tuổi tài khoản
+# Account Age Restrictions on Recovery
 
-## 1. Tuổi tài khoản có ý nghĩa gì trong điều kiện khôi phục?
+## 1. What Does Account Age Mean in Recovery Eligibility?
 
-**Giới hạn theo tuổi tài khoản — account age restrictions — là quy tắc dùng khoảng thời gian kể từ một mốc tạo lập tài khoản đáng tin cậy để quyết định một loại yêu cầu khôi phục có thể đi tiếp, cần chờ hay cần được xử lý theo một nhánh khác.**
+**Account age restrictions are rules that use the elapsed time since a trusted account-creation milestone to decide whether a type of recovery request can proceed, must wait, or needs to be handled via another branch.**
 
-Trong chương Eligibility Rules của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, quy tắc này có thể áp dụng khi khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực. Phạm vi cụ thể phải do chính sách xác định; không có một ngưỡng thời gian dùng chung phù hợp cho mọi sản phẩm và mọi thao tác.
+In the Eligibility Rules chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, these rules may apply when recovering a password, MFA, passkey, or authentication device. Specific scope must be defined by policy; no single threshold fits every product and every operation.
 
-Ở đây, “tuổi tài khoản” là thời gian tồn tại của một thực thể tài khoản trong hệ thống, không phải tuổi của người dùng. Tài khoản được tạo từ lâu cũng không có nghĩa người đang yêu cầu khôi phục đã kiểm soát nó từ lâu.
+Here, "account age" refers to the lifetime of an account entity in the system, not the user's personal age. Nor does an account created long ago mean the person requesting recovery has controlled it for that long.
 
-Ví dụ, một chính sách có thể hạn chế một nhánh khôi phục thay yếu tố xác thực đối với tài khoản mới tạo, trong khi vẫn cho phép đặt lại mật khẩu nếu đủ bằng chứng theo quy trình phù hợp. Đây là hai quyết định khác nhau về phạm vi, không phải một cờ chung “tài khoản mới không được hỗ trợ”.
+For example, a policy might restrict a factor-replacement recovery branch for newly created accounts while still permitting password resets if sufficient evidence is provided under an appropriate flow. Those are two separate scope decisions, not a single generic "new accounts unsupported" flag.
 
-Điểm quan trọng nhất là: **đạt điều kiện tuổi tài khoản chỉ vượt qua một điều kiện xét duyệt, không tự chứng minh quyền của người yêu cầu và không tự cấp quyền thay đổi phương tiện xác thực.**
+Most importantly: **passing an account-age gate only clears one screening condition; it does not prove the requester's authority and does not grant permission to change authentication factors.**
 
-## 2. Vì sao tuổi tài khoản có thể liên quan đến rủi ro?
+## 2. Why Account Age May Relate to Risk
 
-### 2.1. Hạn chế một số đường lạm dụng ngay sau đăng ký
+### 2.1. Limiting Certain Abuse Paths Right After Registration
 
-Các luồng đăng ký, thiết lập phương tiện và khôi phục có thể có yêu cầu khác nhau. Nếu nhánh khôi phục yếu hơn, một đối thủ có thể tìm cách sử dụng nó ngay sau khi tạo tài khoản để né một yêu cầu của giai đoạn thiết lập.
+Registration, factor-setup, and recovery flows may impose different requirements. If a recovery branch is weaker, an adversary might attempt to use it right after creating an account to bypass a setup-stage requirement.
 
-Ví dụ, hệ thống yêu cầu xác nhận một phương tiện bổ sung nhưng lại cho phép nhân viên xóa yêu cầu đó qua một nhánh hỗ trợ dễ dãi. Giới hạn tuổi có thể làm chậm một phần hành vi khai thác, nhưng vấn đề gốc vẫn là sự thiếu nhất quán giữa các chính sách.
+For instance, a system might require confirming an additional factor yet allow support staff to remove that requirement through a lenient support branch. An age restriction can slow some exploitation, though the root problem remains inconsistency across policies.
 
-Một số hình thức lạm dụng còn gồm tạo nhiều tài khoản để phát hành yêu cầu khôi phục hàng loạt hoặc dùng các tài khoản mới để gây tải lên kênh gửi và bộ phận hỗ trợ. Quy tắc tuổi có thể là một lớp kiểm soát trong mô hình đó.
+Abuse patterns may also include bulk account creation to trigger mass recovery requests or using new accounts to overload delivery channels and support teams. Age rules can serve as one control layer in that model.
 
-Tuy nhiên, cần chỉ ra đường lạm dụng cụ thể mà quy tắc đang giảm. Nếu vấn đề là gửi thư hàng loạt, giới hạn tần suất tại điểm khởi tạo vẫn cần thiết. Một kiểm tra tuổi đặt ở bước cuối không ngăn được toàn bộ chi phí đã phát sinh ở các bước trước.
+However, the specific abuse vector the rule mitigates should be identified. If the issue is mass email sending, rate limiting at the initiation point is still necessary. An age check placed at the final step will not prevent costs already incurred in earlier steps.
 
-### 2.2. Giới hạn tác dụng của khoảng chờ
+### 2.2. Limits of a Waiting Period
 
-Đối thủ có thể tạo tài khoản rồi chờ đủ thời gian. Họ cũng có thể chiếm một tài khoản lâu năm. Vì vậy, tài khoản đủ tuổi không được mặc định là tài khoản an toàn.
+Adversaries can create accounts and wait out the required duration. They can also compromise long-standing accounts. Therefore, an old-enough account must never be assumed safe by default.
 
-Tuổi tài khoản không thay thế:
+Account age does not replace:
 
-- Bằng chứng người yêu cầu có quyền với tài khoản.
-- Xác minh quyền sử dụng kênh hoặc phương tiện khôi phục.
-- Kiểm tra phạm vi thao tác được cho phép.
-- Kiểm soát token dùng một lần, thời hạn và phát lại.
-- Đánh giá dấu hiệu chiếm đoạt và xử lý session.
-- Giới hạn hành vi tự động hóa hoặc gửi yêu cầu hàng loạt.
+- Proof that the requester has authority over the account.
+- Verification of the right to use recovery channels or factors.
+- Checking the scope of permitted operations.
+- Single-use token, expiration, and replay controls.
+- Compromise-signal evaluation and session handling.
+- Throttling automated or bulk requests.
 
-Một tài khoản mới có thể thuộc người dùng hợp lệ đang thật sự mất thiết bị. Một tài khoản cũ có thể bị bỏ quên, có dữ liệu liên hệ lỗi thời hoặc đã bị chiếm quyền. Chính sách cần xét các tình huống này thay vì dùng tuổi như một thước đo danh tính duy nhất.
+A brand-new account may belong to a legitimate user who genuinely lost a device. An old account may be abandoned, hold outdated contact data, or already be compromised. Policy must address these realities rather than using age as a sole measure of identity.
 
-### 2.3. Chi phí đối với người dùng hợp lệ
+### 2.3. Cost to Legitimate Users
 
-Người dùng có thể quên mật khẩu ngay trong ngày đăng ký, mất điện thoại sau khi thiết lập MFA hoặc tạo passkey trên một thiết bị sau đó không còn sử dụng được.
+Users may forget their password on registration day, lose their phone after setting up MFA, or create a passkey on a device that soon becomes unusable.
 
-Nếu mọi đường khôi phục đều bị chặn theo tuổi, tài khoản mới có thể rơi vào tình trạng không thể lấy lại quyền kiểm soát dù người dùng có bằng chứng phù hợp. Thiết kế cần cân nhắc phạm vi hạn chế và các đường xử lý được phép từ đầu.
+If all recovery routes are blocked by age, new accounts can be stranded without any way to regain control even when users hold appropriate evidence. Designs must weigh restriction scope and permitted handling routes from the start.
 
-Không nên buộc người dùng tạo một tài khoản khác chỉ để né điều kiện. Việc này có thể làm phân tán dữ liệu, quyền và hồ sơ mà không giải quyết được quyền kiểm soát tài khoản ban đầu.
+Users should not be forced to create another account just to circumvent a condition. Doing so fragments data, permissions, and records without resolving control of the original account.
 
-## 3. Phân biệt tuổi tài khoản với những khoảng thời gian khác
+## 3. Distinguishing Account Age from Other Durations
 
-| Đại lượng | Mốc bắt đầu | Ý nghĩa đối với khôi phục |
+| Quantity | Starting Milestone | Relevance to Recovery |
 | --- | --- | --- |
-| Tuổi tài khoản | Mốc tạo lập tài khoản được hệ thống công nhận | Xét điều kiện gắn với thời gian tồn tại của tài khoản |
-| Tuổi địa chỉ khôi phục đã xác minh | Mốc kênh được xác minh hoặc được chấp nhận theo chính sách | Xét mức ổn định và hiệu lực của kênh dùng để khôi phục |
-| Tuổi phương tiện xác thực | Mốc phương tiện được gắn hợp lệ | Xét phương tiện mới thêm hoặc thay đổi gần đây |
-| Thời gian từ lần đổi cấu hình bảo mật | Sự kiện thay email, MFA, passkey hoặc cấu hình liên quan | Áp dụng giới hạn sau thay đổi nếu chính sách có yêu cầu |
-| Thời gian chờ của hồ sơ | Mốc tiếp nhận, phê duyệt hoặc một bước xử lý | Quản lý tiến độ và thời điểm được phép tiếp tục |
-| Tuổi session | Mốc tạo hoặc xác thực của session | Đánh giá ngữ cảnh truy cập và yêu cầu xác thực lại |
-| Thời gian không hoạt động | Lần hoạt động hợp lệ gần nhất theo định nghĩa sản phẩm | Xét tài khoản ngủ lâu hoặc ngữ cảnh ít thông tin gần đây |
-| Thời gian tham gia tổ chức | Mốc được gắn vào một tổ chức hoặc miền quản lý | Xét phạm vi và chính sách của tổ chức đó |
+| Account age | Account-creation milestone recognized by the system | Evaluates conditions tied to the account's existence duration |
+| Verified recovery address age | Milestone when channel was verified or accepted under policy | Evaluates stability and validity of the channel used for recovery |
+| Authenticator factor age | Milestone when factor was validly attached | Evaluates newly added or recently changed factors |
+| Time since last security config change | Event changing email, MFA, passkey, or related configuration | Applies post-change limits if policy requires |
+| Case waiting time | Intake, approval, or processing milestone | Manages progress and when continuation is permitted |
+| Session age | Session creation or authentication milestone | Evaluates access context and re-authentication requirements |
+| Inactivity duration | Most recent valid activity as defined by the product | Evaluates dormant accounts or contexts with sparse recent telemetry |
+| Organization membership duration | Milestone attached to an organization or management domain | Evaluates that organization's scope and policies |
 
-Một tài khoản tồn tại ba năm có thể vừa đổi email khôi phục vài phút trước. Nếu dùng tuổi tài khoản để bỏ qua điều kiện dành cho kênh mới, hệ thống có thể gửi quyền khôi phục tới một kênh vừa bị đối thủ thay đổi.
+A three-year-old account may have had its recovery email changed minutes ago. Using account age to skip conditions meant for new channels can send recovery authority to a channel an adversary just changed.
 
-Tương tự, một tài khoản toàn cục lâu năm có thể mới được thêm vào một tổ chức. Tuổi toàn cục không tự chứng minh quan hệ quản lý trong tổ chức đã ổn định hoặc quyền quản trị mới được cấp là hợp lệ.
+Similarly, a long-standing global account may have been added to an organization only recently. Global age does not prove organizational governance relationships are established or newly granted administrative rights are legitimate.
 
-Các khoảng thời gian này cần có tên trường và quy tắc riêng. Không nên sử dụng một trường `created_at` để đại diện đồng thời cho ngày tạo tài khoản, ngày nhập dữ liệu và ngày xác minh kênh.
+These durations need distinct field names and rules. Never use a single `created_at` field to simultaneously represent account creation, data import, and channel verification dates.
 
-## 4. Xác định mốc tạo lập và cách tính tuổi
+## 4. Determining the Creation Milestone and Calculating Age
 
-### 4.1. Chọn sự kiện có thẩm quyền
+### 4.1. Choosing an Authoritative Event
 
-Một định nghĩa có thể dùng là thời điểm backend ghi nhận việc tạo tài khoản thành công. Đây phải là sự kiện thuộc vòng đời tài khoản, không phải thời điểm người dùng mở biểu mẫu hoặc thời điểm trình duyệt gửi yêu cầu.
+A usable definition is the timestamp when the backend records successful account creation. This must be an account lifecycle event, not when the user opened a form or when the browser submitted a request.
 
-Mốc sử dụng cần có các thuộc tính phù hợp:
+The milestone used should possess appropriate properties:
 
-- Được ghi nhận bởi thành phần có thẩm quyền.
-- Gắn với đúng thực thể tài khoản và miền quản lý.
-- Không cho người dùng hoặc nhân viên thông thường tự sửa để vượt điều kiện.
-- Có nguồn gốc rõ ràng khi nhập, chuyển đổi hoặc phục hồi dữ liệu.
-- Được lưu và so sánh dưới dạng thời điểm có ý nghĩa thống nhất.
+- Recorded by an authoritative component.
+- Bound to the exact account entity and governance domain.
+- Not editable by ordinary users or regular staff to bypass conditions.
+- Clear provenance across data imports, migrations, or restorations.
+- Stored and compared using consistent instant semantics.
 
-Nếu hệ thống có trạng thái tạo tạm, chưa hoàn tất hoặc chưa xác minh ban đầu, cần xác định mốc nào được dùng. Một bản ghi tạm tồn tại nhiều ngày không nhất thiết có cùng ý nghĩa với một tài khoản đã được tạo lập hợp lệ.
+If the system has provisional, incomplete, or unverified initial states, specify which milestone applies. A provisional record sitting for days does not necessarily carry the same meaning as a validly established account.
 
-Tình trạng hoạt động và tuổi tài khoản vẫn là hai điều kiện khác nhau. Đủ tuổi không tự làm tài khoản bị vô hiệu hóa trở thành tài khoản được phép khôi phục.
+Active status and account age remain two distinct conditions. Meeting an age requirement does not make a disabled account eligible for recovery.
 
-### 4.2. Dùng thời gian máy chủ và quy ước rõ ràng
+### 4.2. Using Server Time and Clear Conventions
 
-Một công thức khái niệm:
+A conceptual formula:
 
 ```text
 account_age = evaluation_time - trusted_account_created_at
 
 eligible_after = trusted_account_created_at + minimum_account_age
 
-Đạt điều kiện thời gian khi:
+Time condition satisfied when:
   evaluation_time >= eligible_after
 ```
 
-`evaluation_time` cần đến từ nguồn thời gian đáng tin cậy phía máy chủ. Đồng hồ trình duyệt, ngày do người dùng nhập hoặc múi giờ thiết bị không được quyết định kết quả.
+`evaluation_time` must come from a trusted server time source. Browser clocks, user-supplied dates, or device time zones must not dictate the outcome.
 
-Chính sách cũng cần nói rõ “ngày” có nghĩa là khoảng thời gian cố định hay ngày trên lịch. Chẳng hạn, 48 giờ kể từ một thời điểm không giống quy tắc “sau hai ngày lịch theo múi giờ địa phương”.
+Policy should also clarify whether "days" mean fixed elapsed durations or calendar days. For example, 48 hours from an instant differs from "after two calendar days in local time."
 
-Trong một chính sách dùng khoảng thời gian cố định, lưu và so sánh các thời điểm theo một quy ước thống nhất như UTC giúp tránh nhầm lẫn. Múi giờ người dùng có thể phục vụ hiển thị thời điểm chờ, nhưng không nên làm thay đổi điều kiện.
+In policies using fixed durations, storing and comparing instants under a consistent standard such as UTC avoids confusion. User time zones may aid displaying wait times, yet should not alter the eligibility condition.
 
-### 4.3. Ví dụ ở đúng ranh giới
+### 4.3. Example Right at the Boundary
 
-Giả sử riêng một nhánh khôi phục minh họa yêu cầu tài khoản tồn tại ít nhất 48 giờ. Đây là số liệu giả định để giải thích phép tính, không phải mức thời gian khuyến nghị áp dụng chung.
+Suppose one illustrative recovery branch requires the account to exist for at least 48 hours. This is a hypothetical figure to explain the calculation, not a generally recommended duration.
 
 ```text
 trusted_account_created_at = 2026-06-01T10:00:00Z
-minimum_account_age        = 48 giờ
+minimum_account_age        = 48 hours
 eligible_after             = 2026-06-03T10:00:00Z
 ```
 
-| Thời điểm xét | Kết quả riêng của điều kiện tuổi |
+| Evaluation Instant | Outcome of Age Condition Alone |
 | --- | --- |
-| 2026-06-03T09:59:00Z | Chưa đạt |
-| 2026-06-03T10:00:00Z | Đạt nếu chính sách dùng điều kiện lớn hơn hoặc bằng |
-| 2026-06-03T10:01:00Z | Đạt điều kiện tuổi; vẫn cần xét các điều kiện khác |
+| 2026-06-03T09:59:00Z | Not yet met |
+| 2026-06-03T10:00:00Z | Met if policy uses greater-than-or-equal comparison |
+| 2026-06-03T10:01:00Z | Age condition met; other conditions must still be evaluated |
 
-Không nên làm tròn tuổi thành số ngày nguyên rồi dùng một quy tắc khác với đặc tả. Cách hiển thị “2 ngày” cho người dùng không nhất thiết có độ chính xác đủ để quyết định tại ranh giới.
+Do not round age down or up to whole days and apply a rule inconsistent with the specification. Displaying "2 days" to users does not necessarily match the precision needed for boundary decisions.
 
-### 4.4. Dữ liệu thiếu, ngày tương lai và sai lệch đồng hồ
+### 4.4. Missing Data, Future Dates, and Clock Skew
 
-Nếu mốc tạo bị thiếu, không hợp lệ hoặc nằm trong tương lai ngoài điều kiện thời gian được chấp nhận, hệ thống chưa có căn cứ để khẳng định tài khoản đủ tuổi.
+If the creation milestone is missing, invalid, or in the future beyond acceptable clock tolerances, the system has no basis to assert the account is old enough.
 
-Không tự thay giá trị thiếu bằng một mốc rất cũ để phép tính luôn đạt. Cũng không coi một số âm hoặc lỗi chuyển đổi là kết quả bằng không rồi tiếp tục mà không ghi nhận nguyên nhân.
+Never substitute missing values with a very old date so calculations always pass. Nor treat a negative difference or conversion failure as zero and proceed without recording the cause.
 
-Cần có trạng thái như “chưa xác định được dữ liệu tuổi” và đường xử lý phù hợp. Trạng thái này khác với kết luận người dùng có ý đồ xấu hoặc vĩnh viễn không được khôi phục.
+Provide a state such as "age data uncertain" with an appropriate handling path. This state differs from concluding the user is malicious or permanently barred from recovery.
 
-Sự cố nguồn thời gian cũng không phải lý do tự tắt quy tắc. Khi chưa đánh giá được một điều kiện bắt buộc, hệ thống không nên tự cấp quyền dựa trên giả định điều kiện đã đạt.
+Time-source failures are also no reason to silently disable rules. When a mandatory condition cannot be evaluated, the system should not grant authority on the assumption the condition passed.
 
-## 5. Đặt quy tắc theo hành động và nhánh khôi phục
+## 5. Scoping Rules by Action and Recovery Route
 
-### 5.1. Không áp dụng một giới hạn rộng hơn mục tiêu
+### 5.1. Do Not Apply a Restriction Broader Than Its Goal
 
-Một chính sách cần xác định ít nhất:
+A policy should specify at least:
 
-| Thành phần | Nội dung phải rõ |
+| Component | Content That Must Be Clear |
 | --- | --- |
-| Đối tượng áp dụng | Loại tài khoản, tổ chức hoặc miền quản lý nào |
-| Hành động | Đặt lại mật khẩu, thay MFA, đăng ký passkey mới hay đổi kênh |
-| Nhánh khôi phục | Tự phục vụ, phương án dự phòng, hỗ trợ hoặc nhánh đặc biệt |
-| Mốc thời gian | Sự kiện nào được dùng để tính tuổi |
-| Ngưỡng | Giá trị, đơn vị và điều kiện tại ranh giới |
-| Kết quả khi chưa đạt | Chờ, chuyển xét duyệt hoặc không hỗ trợ nhánh đó |
-| Xử lý dữ liệu không rõ | Ai có quyền xác minh nguồn dữ liệu và xử lý tiếp |
-| Ngoại lệ | Có hay không, điều kiện và thẩm quyền áp dụng |
-| Phiên bản | Khi nào quy tắc có hiệu lực và áp dụng ra sao cho yêu cầu đang mở |
+| Applicability | Which account types, organizations, or governance domains |
+| Action | Password reset, MFA replacement, new passkey enrollment, or channel change |
+| Recovery route | Self-service, backup method, support, or dedicated branch |
+| Timestamp milestone | Which event is used to compute age |
+| Threshold | Value, unit, and boundary comparison rule |
+| Outcome when unmet | Wait, route to review, or branch unsupported |
+| Handling uncertain data | Who has authority to verify data sources and proceed |
+| Exceptions | Whether permitted, conditions, and approval authority |
+| Versioning | When rule takes effect and how it applies to open requests |
 
-Một cấu hình chỉ có `minimum_age_days` nhưng không nêu hành động và nhánh áp dụng dễ dẫn đến chặn quá mức hoặc bỏ sót đường thay thế.
+A configuration containing only `minimum_age_days` without naming target actions and routes easily leads to over-blocking or missed alternate paths.
 
-### 5.2. Ví dụ về một tập chính sách giả định
+### 5.2. Example of a Hypothetical Policy Set
 
-| Hành động hoặc nhánh | Điều kiện tuổi trong ví dụ | Những điều kiện vẫn phải có |
+| Action or Route | Age Condition in Example | Conditions Still Required |
 | --- | --- | --- |
-| Đặt lại mật khẩu bằng phương án được chấp nhận | Không đặt giới hạn tuổi riêng | Bằng chứng, quyền đặt lại, chống lạm dụng và xử lý sau thay đổi |
-| Một nhánh tự phục vụ để thay yếu tố đã mất | Tối thiểu 48 giờ | Bằng chứng phù hợp và các điều kiện rủi ro của nhánh |
-| Thay kênh khôi phục vừa được cập nhật | Không dùng riêng tuổi tài khoản để quyết định | Quy tắc về kênh, thay đổi gần đây và thẩm quyền |
-| Nhánh hỗ trợ có kiểm tra bổ sung | Theo chính sách riêng của nhánh | Không tự kế thừa quyền từ việc gọi được nhân viên |
-| Đăng ký passkey sau khi được phép khôi phục | Xét quy tắc của nhánh đã cấp quyền | Kiểm tra đăng ký đúng tài khoản, phạm vi và điều kiện của phương tiện mới |
+| Password reset via accepted method | No separate age restriction | Evidence, reset authority, anti-abuse, and post-change handling |
+| Self-service branch to replace lost factor | Minimum 48 hours | Suitable evidence and branch-specific risk conditions |
+| Changing a recently updated recovery channel | Do not decide solely by account age | Channel rules, recent-change rules, and authority |
+| Support branch with additional checks | Per branch-specific policy | Authority is not inherited merely by reaching an agent |
+| Registering passkey after recovery grant | Follow rules of the authorizing branch | Check registration binds to right account, scope, and new factor rules |
 
-Bảng này minh họa cách tách phạm vi, không quy định sản phẩm phải có các nhánh đó hoặc buộc dùng 48 giờ.
+This table illustrates scope separation; it does not mandate products have those exact branches or use 48 hours.
 
-Nếu tuổi là điều kiện bắt buộc cho toàn bộ một loại thay đổi, nhánh hỗ trợ không được tự bỏ qua. Nếu chính sách chỉ hạn chế một đường tự phục vụ, một nhánh khác có thể được xét theo các điều kiện riêng đã được phê chuẩn. Hai thiết kế này cần được phân biệt ngay trong đặc tả.
+If age is mandatory across an entire category of change, the support branch must not bypass it silently. If policy restricts only one self-service path, another path may be evaluated under its own approved conditions. Distinguish these two designs right in the specification.
 
-### 5.3. Vượt điều kiện tuổi không phải quyết định cho phép
+### 5.3. Clearing the Age Gate Is Not an Allow Decision
 
-Có thể biểu diễn một quyết định khái niệm:
+A conceptual decision can be expressed as:
 
 ```text
-Được xem xét cấp quyền khôi phục
-    = đúng tài khoản và phạm vi
-      AND trạng thái tài khoản phù hợp
-      AND điều kiện tuổi áp dụng đã đạt
-      AND bằng chứng đáp ứng chính sách
-      AND yêu cầu rủi ro và chống lạm dụng được đáp ứng
-      AND các phê duyệt bắt buộc còn hiệu lực
+Considered for recovery grant
+    = correct account and scope
+      AND eligible account status
+      AND applicable age condition met
+      AND evidence satisfies policy
+      AND risk and anti-abuse requirements met
+      AND required approvals remain valid
 ```
 
-Tuổi tài khoản không được nối bằng điều kiện “hoặc” để thay bằng chứng: “đủ bằng chứng HOẶC tài khoản đủ cũ” có thể khiến một người chỉ biết định danh của tài khoản lâu năm được đi tiếp.
+Account age must never be combined with an "OR" to replace evidence: "sufficient evidence OR account is old enough" would let someone who merely knows a long-standing account's identifier proceed.
 
-Tương tự, một phương án khôi phục chưa được xác minh không trở nên đáng tin cậy chỉ vì tài khoản đã tồn tại lâu. Mỗi điều kiện cần giữ đúng ý nghĩa của nó.
+Likewise, an unverified recovery method does not become trustworthy simply because the account has existed for a long time. Each condition must preserve its proper meaning.
 
-## 6. Mô hình đánh giá riêng điều kiện tuổi
+## 6. Isolated Evaluation Model for Age Conditions
 
-### 6.1. Trả về kết quả đủ rõ
+### 6.1. Returning Explicit Results
 
-Một hàm kiểm tra tuổi có thể trả về các kết quả nội bộ sau:
+An age-gate function can return the following internal results:
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| `NOT_APPLICABLE` | Chính sách đã được giải quyết đầy đủ và không áp dụng điều kiện tuổi cho phạm vi này |
-| `AGE_GATE_PASS` | Điều kiện tuổi áp dụng đã đạt tại thời điểm xét |
-| `WAIT_FOR_AGE` | Mốc đáng tin cậy đã biết nhưng chưa đủ thời gian |
-| `AGE_DATA_UNCERTAIN` | Chưa đủ dữ liệu hoặc độ tin cậy để tính tuổi |
-| `POLICY_UNAVAILABLE` | Không giải quyết được chính sách áp dụng hoặc cấu hình không hợp lệ |
+| `NOT_APPLICABLE` | Policy fully resolved and no age condition applies to this scope |
+| `AGE_GATE_PASS` | Applicable age condition met at evaluation time |
+| `WAIT_FOR_AGE` | Trusted milestone known, but duration not yet reached |
+| `AGE_DATA_UNCERTAIN` | Insufficient data or trustworthiness to compute age |
+| `POLICY_UNAVAILABLE` | Applicable policy could not be resolved or configuration is invalid |
 
-Không nên dùng cùng một giá trị `false` cho chưa đủ tuổi, thiếu dữ liệu và lỗi đọc cấu hình. Những tình huống đó có hướng xử lý khác nhau.
+Avoid returning the same `false` value for too young, missing data, and configuration read errors. Those cases require different handling.
 
-Đặc biệt, không tìm được cấu hình không đồng nghĩa chính sách đã xác nhận không có hạn chế. Muốn trả về `NOT_APPLICABLE`, hệ thống cần biết rõ rằng quy tắc không áp dụng trong phạm vi đang xét.
+In particular, failing to find configuration does not mean policy confirmed there is no restriction. Returning `NOT_APPLICABLE` requires affirmative confirmation that the rule does not apply within the evaluated scope.
 
-### 6.2. Mã giả minh họa
+### 6.2. Illustrative Pseudocode
 
 ```text
 evaluateAccountAgeGate(account, action, route, policy, evaluationTime):
@@ -237,203 +237,203 @@ evaluateAccountAgeGate(account, action, route, policy, evaluationTime):
     return AGE_GATE_PASS(policy.version, evaluationTime)
 ```
 
-Mã giả chỉ đánh giá một điều kiện. Nó không xác minh người yêu cầu, không phát hành token và không thay đổi phương tiện. Tài khoản đầu vào phải đã được tải theo đúng định danh và phạm vi có thẩm quyền; không lấy mốc tạo do client khai báo để đưa vào hàm như dữ liệu tin cậy.
+This pseudocode evaluates only a single gate. It does not verify the requester, issue tokens, or modify factors. The input account must have been loaded using an authoritative identifier and scope; never feed a client-asserted creation date into the function as trusted data.
 
-Phép cộng thời gian cần xử lý giá trị ngoài miền và cấu hình sai một cách rõ ràng. Không để tràn số hoặc lỗi chuyển đổi làm một ngưỡng lớn trở thành thời gian âm và tự đạt điều kiện.
+Time addition must handle out-of-range values and misconfigurations explicitly. Never allow integer overflow or conversion bugs to turn a large threshold into a negative duration that passes automatically.
 
-### 6.3. Sơ đồ hội tụ về các điều kiện còn lại
+### 6.3. Diagram Converging on Remaining Conditions
 
 ```mermaid
 flowchart TD
-    A[Đọc đúng tài khoản, hành động và nhánh] --> B{Giải quyết được chính sách?}
-    B -->|Không| C[Chưa cấp quyền, xử lý lỗi chính sách]
-    B -->|Có| D{Điều kiện tuổi có áp dụng?}
-    D -->|Không| E[Xét các điều kiện còn lại]
-    D -->|Có| F{Mốc tạo và thời gian xét đáng tin cậy?}
-    F -->|Không| G[Xử lý dữ liệu chưa xác định]
-    F -->|Có| H{Đã đạt thời điểm mở điều kiện tuổi?}
-    H -->|Chưa| I[Chờ hoặc xét nhánh khác được phép]
-    H -->|Đã đạt| E
-    E --> J{Bằng chứng, phạm vi và rủi ro đều đạt?}
-    J -->|Chưa| K[Chưa được cấp quyền thay đổi]
-    J -->|Đạt| L[Xét cấp quyền khôi phục có giới hạn]
+    A[Read exact account, action, and route] --> B{Policy resolved?}
+    B -->|No| C[Grant no authority; handle policy error]
+    B -->|Yes| D{Age condition applies?}
+    D -->|No| E[Evaluate remaining conditions]
+    D -->|Yes| F{Creation milestone and eval time trusted?}
+    F -->|No| G[Handle uncertain data]
+    F -->|Yes| H{Age-gate open instant reached?}
+    H -->|Not yet| I[Wait or evaluate another permitted route]
+    H -->|Reached| E
+    E --> J{Evidence, scope, and risk all met?}
+    J -->|Not yet| K[Change authority not yet granted]
+    J -->|Met| L[Consider scoped recovery grant]
 ```
 
-Đi qua nhánh “không áp dụng” hay “đã đạt” đều dẫn tới các điều kiện khác. Không nhánh nào được đi thẳng từ tuổi tài khoản đến xóa MFA hoặc tạo session đầy đủ.
+Passing through either "not applicable" or "reached" leads to the remaining conditions. No path proceeds directly from account age to deleting MFA or creating a full session.
 
-## 7. Xử lý khoảng chờ mà không khóa nhầm tài khoản
+## 7. Handling Waiting Periods Without Wrongly Locking Accounts
 
-### 7.1. Hạn chế một yêu cầu, không mặc định vô hiệu hóa tài khoản
+### 7.1. Restrict One Request, Do Not Disable the Account by Default
 
-Nếu nhánh khôi phục chưa đủ điều kiện tuổi, có thể lưu trạng thái chờ cho hồ sơ hoặc trả hướng dẫn phù hợp. Điều đó không tự yêu cầu vô hiệu hóa mật khẩu, passkey hay session vẫn hợp lệ của chủ tài khoản.
+When a recovery route has not yet met the age condition, the system may store a waiting state on the case or return appropriate guidance. That does not require invalidating the owner's still-valid passwords, passkeys, or sessions.
 
-Một biểu mẫu công khai không nên cho người ngoài khóa tài khoản mới của người khác chỉ bằng việc yêu cầu khôi phục. Các biện pháp hạn chế truy cập phải có căn cứ và chính sách riêng.
+A public form should not let outsiders lock someone else's new account merely by submitting a recovery request. Access restrictions must have separate grounds and policies.
 
-Việc gửi lại cùng yêu cầu cũng không nên làm mốc tuổi bị đẩy về sau. Tuổi tính từ sự kiện tài khoản, không phải lần người dùng bấm nút gần nhất, trừ khi sản phẩm đang áp dụng một khoảng chờ khác đã được định nghĩa riêng.
+Resubmitting the same request should also not push the age milestone forward. Age is measured from the account event, not the user's latest button click, unless the product enforces a separate explicitly defined cooldown.
 
-### 7.2. Nói đúng ý nghĩa của thời điểm có thể xét lại
+### 7.2. Communicating Clearly What the Re-Evaluation Time Means
 
-Với người có quyền xem phù hợp, thông điệp có thể nêu:
+For an appropriately authorized viewer, a message might state:
 
-> Nhánh khôi phục này hiện chưa đáp ứng điều kiện thời gian. Điều kiện tuổi có thể được xét lại từ thời điểm hiển thị. Các yêu cầu xác minh khác vẫn áp dụng.
+> This recovery branch does not yet meet the timing requirement. The age condition can be re-evaluated starting at the displayed time. Other verification requirements still apply.
 
-Thời điểm mở điều kiện tuổi không phải lời hứa rằng hệ thống sẽ khôi phục thành công ngay lúc đó. Bằng chứng có thể chưa đạt, tài khoản có thể thay đổi trạng thái hoặc chính sách áp dụng có thể cần được kiểm tra lại.
+The time the age gate opens is not a promise that recovery will succeed immediately at that moment. Evidence may be unmet, account state may change, or applicable policy may need re-checking.
 
-Ở bề mặt công khai, không nên tiết lộ ngày tạo tài khoản, tuổi chính xác hoặc việc tài khoản có tồn tại hay không chỉ để giải thích hạn chế. Một phản hồi chung có thể phù hợp hơn; chi tiết chỉ được mở trong ngữ cảnh có quyền tương ứng.
+On public surfaces, avoid revealing account creation date, exact age, or whether the account exists simply to explain a restriction. A generic response may be preferable; details should appear only in contexts with matching authorization.
 
-Nếu hiển thị bộ đếm, bộ đếm chỉ giúp người dùng hiểu thời gian. Máy chủ vẫn quyết định điều kiện. Thay đồng hồ thiết bị hoặc sửa giao diện không được làm vượt giới hạn.
+If a countdown is shown, it only helps users understand timing. The server still decides the condition. Changing device clocks or modifying client UI must never bypass limits.
 
-### 7.3. Không kéo dài token để vượt qua khoảng chờ
+### 7.3. Do Not Extend Tokens to Span Waiting Periods
 
-Tuổi tài khoản và thời hạn token là hai đại lượng độc lập. Token xác minh hoặc quyền khôi phục hết hạn trong lúc chờ không được tự kéo dài chỉ vì tài khoản sẽ đủ tuổi sau đó.
+Account age and token lifetime are two independent quantities. Verification tokens or recovery grants that expire during a wait must not be auto-extended merely because the account will be old enough later.
 
-Một thiết kế có thể giữ hồ sơ chờ mà không giữ một bí mật có thể sử dụng vô hạn. Khi tiếp tục, hệ thống cần thu thập lại hoặc kiểm tra bằng chứng còn hiệu lực theo chính sách.
+A design may preserve a waiting case without preserving an indefinitely usable secret. When resuming, the system must collect or verify still-valid evidence per policy.
 
-Thời gian trôi qua cũng không nên tự kích hoạt thay mật khẩu, xóa MFA hoặc đăng ký phương tiện. Tác vụ đánh thức hồ sơ cần xét lại điều kiện hiện tại và chỉ cho phép bước tiếp theo trong phạm vi phù hợp.
+Passing time should also not trigger automatic password changes, MFA removal, or factor enrollment. Any job waking a case must re-evaluate current conditions and permit only the appropriate next step within scope.
 
-### 7.4. Giữ khả năng chống lạm dụng trong lúc chờ
+### 7.4. Preserving Anti-Abuse Protections During Waits
 
-Các yêu cầu chờ có thể bị gửi lặp để tạo tải hoặc làm phiền người dùng. Cần có cơ chế giới hạn, gộp hoặc nhận diện yêu cầu trùng phù hợp.
+Waiting requests can be submitted repeatedly to create load or harass users. Appropriate throttling, coalescing, or duplicate-request detection is needed.
 
-Quy tắc tuổi không thay thế giới hạn phát hành thông báo, chống dò tài khoản và kiểm soát số lần thử bằng chứng. Cũng không nên gửi thư nhắc liên tục vào tài khoản chưa được xác minh chỉ vì có nhiều hồ sơ chờ.
+Age rules do not replace notification rate limits, anti-enumeration, or evidence attempt limits. Nor should repeated reminder emails be sent to an unverified account simply because multiple waiting cases exist.
 
-## 8. Ngoại lệ và các phương án khôi phục khác
+## 8. Exceptions and Alternate Recovery Methods
 
-### 8.1. Ngoại lệ phải được định nghĩa, không suy ra từ sự khẩn cấp
+### 8.1. Exceptions Must Be Defined, Not Inferred from Urgency
 
-Người dùng mất thiết bị ngay sau đăng ký có thể cần được hỗ trợ gấp. Sự khẩn cấp giúp xác định mức ưu tiên, nhưng không tự là bằng chứng danh tính hoặc thẩm quyền.
+Users who lose a device right after registration may need urgent help. Urgency helps determine priority, yet does not by itself constitute proof of identity or authority.
 
-Nếu chính sách cho phép ngoại lệ, cần nêu rõ:
+If policy permits exceptions, it must state clearly:
 
-- Loại hạn chế nào được phép thay thế hoặc miễn áp dụng.
-- Bằng chứng và đánh giá bổ sung cần có.
-- Ai được đề nghị, ai có quyền phê duyệt.
-- Phạm vi thao tác, thời hạn và đối tượng cụ thể.
-- Dấu vết quyết định và cách theo dõi kết quả.
+- Which restriction types may be substituted or waived.
+- Which additional evidence and reviews are required.
+- Who may propose and who may approve.
+- Exact operation scope, lifetime, and target subject.
+- Decision audit trail and outcome monitoring.
 
-Một ghi chú “khách hàng quan trọng” hoặc một nút bỏ qua trong công cụ hỗ trợ không đủ thay cho quyết định này. Nếu điều kiện tuổi được xác định là bắt buộc và không có ngoại lệ, nhân viên không được tự đổi mốc tạo để làm điều kiện đạt.
+A "VIP customer" note or an override button in support tooling cannot replace this decision framework. If an age condition is mandatory with no exceptions, staff must not edit creation timestamps to make the condition pass.
 
-### 8.2. Phương án đã đăng ký có thể dẫn tới một nhánh khác
+### 8.2. Enrolled Fallbacks May Lead to Another Route
 
-Giả sử người dùng mới tạo tài khoản nhưng còn một phương tiện dự phòng đã được đăng ký và được chính sách chấp nhận. Họ có thể được dẫn tới một nhánh dùng phương tiện đó nếu nhánh này có điều kiện phù hợp.
+Suppose a user recently created an account yet still holds an enrolled, policy-accepted backup factor. They may be routed to a branch using that factor if that branch has eligible conditions.
 
-Không nên gọi đó là “vượt kiểm tra tuổi” khi thực tế là đang xét một nhánh khác không chịu cùng hạn chế. Quyết định phải thể hiện đúng nhánh, bằng chứng và phạm vi để kiểm tra được tính hợp lệ.
+Do not call this "bypassing the age check" when in fact evaluating a different branch not subject to the same restriction. Decisions must record exact branch, evidence, and scope so validity can be audited.
 
-Ngược lại, chỉ đổi tên endpoint hoặc chuyển từ web sang ứng dụng không tạo ra một nhánh có chính sách mới. Cùng một hành động không được nhận yêu cầu yếu hơn chỉ vì người dùng tìm được giao diện khác.
+Conversely, simply renaming an endpoint or switching from web to mobile app does not create a branch with a weaker policy. The same action must not accept weaker requirements just because a user found a different client interface.
 
-### 8.3. Khôi phục khi còn session
+### 8.3. Recovery While Holding an Active Session
 
-Người dùng còn đăng nhập trên một thiết bị có thêm ngữ cảnh, nhưng session có thể cũ hoặc bị chiếm. Cần xét session có đủ thẩm quyền cho việc thay phương tiện hay cần xác thực bổ sung.
+A user still signed in on one device has extra context, though the session may be stale or stolen. Assess whether the session holds sufficient authority for factor changes or requires additional authentication.
 
-Nếu thao tác là quản lý phương tiện thông thường và người dùng đáp ứng đầy đủ điều kiện, có thể áp dụng chính sách của thao tác đó. Nếu thực chất đang dùng recovery để thay một phương tiện đã mất, không được tự bỏ giới hạn chỉ vì còn cookie đăng nhập.
+If the operation is routine factor management and the user satisfies all conditions, apply that operation's policy. If actually using recovery to replace a lost factor, do not strip restrictions solely because a login cookie remains.
 
-### 8.4. Nghi bị chiếm đoạt trước khi đủ tuổi
+### 8.4. Suspected Compromise Before Reaching Eligible Age
 
-Một tài khoản mới vẫn có thể bị chiếm. Hệ thống cần có khả năng tiếp nhận báo cáo và đánh giá rủi ro ngay cả khi một nhánh thay phương tiện đang chịu giới hạn tuổi.
+A new account can still be compromised. The system must remain able to accept reports and assess risk even when a factor-replacement branch is under an age restriction.
 
-Những biện pháp bảo vệ được chính sách cho phép có thể cần thực hiện theo bằng chứng và thẩm quyền tương ứng. Không nên trì hoãn mọi xử lý sự cố chỉ vì tài khoản chưa đủ tuổi cho một loại khôi phục.
+Policy-permitted protective actions may need to execute based on corresponding evidence and authority. Incident handling should not be stalled across the board simply because an account is too new for one recovery type.
 
-Tuy nhiên, người ngoài gửi báo cáo cũng không tự có quyền vô hiệu hóa mọi phương tiện của chủ tài khoản. Việc ngăn truy cập trái phép và việc cấp quyền khôi phục cho người báo cần được xét riêng.
+However, an outsider submitting a report does not automatically gain the right to disable all of the owner's methods. Stopping unauthorized access and granting recovery rights to the reporter must be evaluated separately.
 
-## 9. Dữ liệu nhập chuyển, khôi phục và vòng đời tài khoản
+## 9. Imported Data, Restoration, and Account Lifecycle
 
-### 9.1. Tách thời điểm tạo gốc khỏi thời điểm nhập
+### 9.1. Separating Original Creation Time from Import Time
 
-Một tài khoản được nhập từ hệ thống cũ có thể có các mốc:
+An account imported from a legacy system may carry multiple milestones:
 
 ```text
-original_created_at : thời điểm lịch sử do nguồn cũ cung cấp
-imported_at         : thời điểm nhập vào hệ thống hiện tại
-local_recorded_at   : thời điểm bản ghi cục bộ được tạo
+original_created_at : historical timestamp supplied by legacy source
+imported_at         : timestamp imported into current system
+local_recorded_at   : timestamp local record was created
 ```
 
-Không mốc nào tự đúng cho mọi chính sách. Nếu chọn thời điểm lịch sử để tính tuổi, hệ thống cần biết nguồn có đáng tin cậy không và việc ánh xạ có đúng cùng một tài khoản hay không.
+No single milestone is automatically right for every policy. If using the historical timestamp to compute age, the system must know whether the source is trustworthy and whether the mapping references the exact same account.
 
-Một trường ngày tạo do file nhập tự khai báo không nên được dùng để biến tài khoản mới thành tài khoản lâu năm mà không có kiểm tra nguồn gốc. Ngược lại, dùng ngày nhập cho mọi tài khoản cũ có thể gây hạn chế hàng loạt đối với người dùng hợp lệ.
+A creation-date field self-reported by an import file should not turn brand-new accounts into long-standing ones without provenance checks. Conversely, using import time for all legacy accounts may trigger mass restrictions against legitimate users.
 
-Thiết kế cần lưu mốc gốc, nguồn và quy tắc lựa chọn rõ ràng. Nếu chưa xác định được, đưa vào trạng thái dữ liệu chưa rõ thay vì tự chọn mốc có lợi nhất cho việc cấp quyền.
+Design must store original milestone, source, and clear selection rules. When uncertain, enter an uncertain-data state rather than picking whichever timestamp favors granting access.
 
-### 9.2. Xóa rồi tạo lại không mặc nhiên kế thừa tuổi
+### 9.2. Deletion and Recreation Do Not Inherit Age by Default
 
-Nếu email cũ được dùng để tạo một tài khoản mới, đó có thể là một thực thể mới. Không nên lấy ngày tạo của tài khoản đã xóa chỉ vì chuỗi email trùng nhau.
+If an old email is used to create a new account, that may be a new entity. Do not borrow the deleted account's creation date merely because the email string matches.
 
-Quyền khôi phục cần gắn với định danh và vòng đời thích hợp, không chỉ với địa chỉ liên hệ có thể được tái sử dụng. Một token của thực thể cũ không được trở thành quyền thay đổi thực thể mới.
+Recovery privileges must bind to appropriate identifiers and lifecycles, not solely to reusable contact addresses. A token from an old entity must never become authority to modify a new entity.
 
-Nếu hệ thống thật sự khôi phục cùng tài khoản từ trạng thái lưu trữ, việc giữ mốc tạo gốc phải dựa trên định nghĩa vòng đời và kiểm soát phục hồi dữ liệu. Không nên tự đặt lại ngày tạo về hôm nay hoặc giữ ngày cũ một cách tùy tiện.
+If the system genuinely restores the same account from archived state, preserving the original creation milestone must follow lifecycle definitions and data-restoration controls. Neither arbitrarily reset creation date to today nor keep old dates carelessly.
 
-### 9.3. Tài khoản toàn cục và tư cách thành viên tổ chức
+### 9.3. Global Accounts and Organization Membership
 
-Trong hệ thống nhiều tổ chức, cần xác định quy tắc áp dụng lên thực thể nào. Tài khoản toàn cục có thể tồn tại lâu, nhưng tư cách thành viên, quyền quản trị hoặc liên kết danh tính trong một tổ chức vừa được tạo.
+In multi-organization systems, define which entity a rule applies to. A global account may be old, while membership, administrative privileges, or identity links within a specific organization were created recently.
 
-Nếu mục tiêu là hạn chế lạm dụng quyền mới cấp trong tổ chức, tuổi tài khoản toàn cục có thể không phải đại lượng đúng. Cần dùng một quy tắc khác có tên và nguồn dữ liệu riêng, thay vì âm thầm đổi ý nghĩa của tuổi tài khoản.
+If the goal is limiting abuse of newly granted organizational rights, global account age may be the wrong metric. Use a separate rule with its own name and data source rather than silently changing what account age means.
 
-Máy chủ phải kiểm tra đúng phạm vi. Không để client chọn một tổ chức có quy tắc nhẹ hơn để tính tuổi cho thay đổi thuộc tổ chức khác.
+The server must enforce the exact scope. Never allow the client to pick an organization with lighter rules to satisfy age checks for a change belonging to another organization.
 
-## 10. Xét lại điều kiện tại các thời điểm quan trọng
+## 10. Re-Evaluating Conditions at Critical Points
 
-### 10.1. Kiểm tra sớm và kiểm tra trước tác động
+### 10.1. Early Checks and Pre-Impact Checks
 
-Kiểm tra ở lúc tiếp nhận có thể giúp hướng người dùng tới đúng nhánh. Tuy nhiên, kết quả lúc đó không nhất thiết còn đủ cho lúc cấp quyền hoặc áp dụng thay đổi.
+Checks at intake help guide users to the right branch. However, results at that time do not guarantee eligibility at authorization or change-application time.
 
-Các mốc thường cần xác định trong thiết kế:
+Milestones commonly needing definition in design:
 
-| Mốc | Mục đích đánh giá |
+| Milestone | Purpose of Evaluation |
 | --- | --- |
-| Tiếp nhận yêu cầu | Chọn nhánh và hướng dẫn, không tự thay đổi tài khoản |
-| Trước bước xác minh tốn kém | Tránh thu thập hoặc xử lý không cần thiết nếu chính sách không cho nhánh đó |
-| Trước cấp quyền khôi phục | Xác nhận điều kiện áp dụng đang đạt |
-| Trước thực thi thay đổi | Kiểm tra quyền, phạm vi, hiệu lực và điều kiện bắt buộc ở thời điểm sử dụng |
-| Tiếp tục hồ sơ chờ | Xét lại dữ liệu, chính sách và bằng chứng thay vì tin vào nhãn cũ |
+| Request intake | Select branch and guidance; do not alter account |
+| Before costly verification steps | Avoid unnecessary collection or processing if policy disallows the branch |
+| Before issuing recovery grant | Confirm applicable conditions currently pass |
+| Before executing change | Check grant, scope, validity, and mandatory conditions at time of use |
+| Resuming waiting case | Re-evaluate data, policy, and evidence instead of trusting old labels |
 
-Trong mô hình nguồn thời gian ổn định, tuổi tài khoản thường tăng. Dù vậy, các điều kiện liên quan có thể thay đổi: tài khoản bị vô hiệu hóa, nguồn dữ liệu được sửa, chính sách mới có hiệu lực hoặc hồ sơ chuyển sang một nhánh khác.
+Under a stable clock model, account age generally increases. Even so, related conditions can change: the account is disabled, data provenance is corrected, a new policy takes effect, or the case switches to another branch.
 
-### 10.2. Phiên bản chính sách không phải quyền vĩnh viễn
+### 10.2. Policy Version Is Not a Permanent Entitlement
 
-Cần ghi nhận phiên bản đã dùng để quyết định. Đồng thời, thiết kế phải xác định phiên bản nào áp dụng cho hồ sơ đang mở và quyền đã cấp khi chính sách thay đổi.
+Record the policy version used for each decision. Design must also specify which version applies to open cases and issued grants when policy changes.
 
-Không nên tự chọn phiên bản có ngưỡng thấp nhất. Nếu quy tắc mới bắt buộc xét lại các yêu cầu chưa thực thi, hệ thống cần thực hiện việc đó. Nếu có cơ chế chuyển tiếp hợp lệ, phạm vi và thời hạn chuyển tiếp phải rõ ràng.
+Do not automatically pick whichever version has the lowest threshold. If new rules require re-evaluating unexecuted requests, the system must do so. Where valid transition rules exist, transition scope and duration must be clear.
 
-Khi không xác định được phiên bản áp dụng, không mặc định điều kiện tuổi đã được miễn. Đây là lỗi giải quyết chính sách cần xử lý, không phải một quyết định cho phép.
+When an applicable policy version cannot be resolved, do not assume the age condition is waived. This is a policy-resolution error to handle, not an allow decision.
 
-### 10.3. Cạnh tranh giữa các yêu cầu và thay đổi vòng đời
+### 10.3. Contention Between Requests and Lifecycle Changes
 
-Hai hồ sơ có thể cùng được mở cho một tài khoản. Một hồ sơ vừa đủ tuổi không được làm hồ sơ kia tự nhận phê duyệt, cũng không cho phép dùng lại một bằng chứng hoặc token ngoài số lần được phép.
+Two cases may be open concurrently for one account. One case becoming old enough must not automatically approve the other, nor permit reusing evidence or tokens beyond allowed limits.
 
-Nếu tài khoản bị xóa, khôi phục hoặc ánh xạ lại trong lúc hồ sơ chờ, quyền thực thi cần được kiểm tra với đúng thực thể và vòng đời hiện tại. Không tra lại bằng email rồi áp dụng quyền cũ lên một tài khoản mới tìm thấy.
+If the account is deleted, restored, or remapped while a case waits, execution rights must be checked against the exact current entity and lifecycle. Never re-lookup by email and apply old grants to a newly matched account.
 
-Cơ chế nhất quán cần bảo vệ các bước quyết định và thực thi. Kết quả kiểm tra tuổi là một dữ kiện của quyết định, không thay thế ràng buộc dùng một lần hay kiểm soát cập nhật đồng thời.
+Consistency mechanisms must protect decision and execution steps. Passing an age check is one input to a decision; it does not replace single-use constraints or concurrent-update controls.
 
-## 11. Ví dụ kết hợp các điều kiện
+## 11. Examples Combining Conditions
 
-### 11.1. Tài khoản mới mất điện thoại nhưng còn phương án dự phòng
+### 11.1. New Account Lost Phone, Still Holds Backup Method
 
-Minh tạo tài khoản được 20 giờ và mất điện thoại dùng cho MFA. Trong ví dụ, nhánh tự phục vụ R để thay yếu tố có giới hạn 48 giờ.
+Minh created an account 20 hours ago and lost the phone used for MFA. In this example, self-service branch R for replacing a factor has a 48-hour restriction.
 
-Nếu Minh chọn nhánh R, kết quả riêng điều kiện tuổi là chưa đạt. Hệ thống không nên xóa MFA hoặc khóa mọi session chỉ vì nhận được yêu cầu.
+If Minh picks branch R, the age condition alone evaluates as unmet. The system should not delete MFA or lock all sessions simply upon receiving the request.
 
-Nếu Minh còn một phương án dự phòng hợp lệ và sản phẩm có nhánh S cho phép sử dụng nó, nhánh S cần được đánh giá theo chính sách của chính nó. Không tự coi 20 giờ là đủ 48 giờ; cũng không giả vờ rằng nhánh R đã được phê duyệt.
+If Minh still holds a valid backup factor and the product offers branch S permitting it, branch S must be evaluated under its own policy. Never treat 20 hours as satisfying 48 hours; nor pretend branch R was approved.
 
-Nếu không có nhánh nào phù hợp, hướng dẫn chờ hoặc xử lý bổ sung cần được nói rõ. Khi tới thời điểm mở điều kiện tuổi, các bằng chứng và quyền vẫn phải được kiểm tra.
+If no suitable route exists, instructions for waiting or extra handling must be clear. When the age-gate time arrives, evidence and authorization must still be checked.
 
-### 11.2. Tài khoản lâu năm nhưng kênh vừa bị thay
+### 11.2. Long-Standing Account Whose Channel Just Changed
 
-Hà có tài khoản ba năm tuổi, nhưng email khôi phục vừa được thay trong một hoạt động nghi vấn.
+Ha has a three-year-old account, yet the recovery email was just changed during suspicious activity.
 
-Điều kiện tuổi tài khoản có thể đạt. Điều này không làm email mới trở thành kênh an toàn. Quy tắc về thay đổi gần đây, bằng chứng và dấu hiệu chiếm đoạt vẫn cần áp dụng.
+The account age condition may pass. That does not make the new email a safe channel. Rules for recent changes, evidence, and compromise signals must still apply.
 
-Nếu gửi token ngay vào kênh mới chỉ vì tài khoản lâu năm, hệ thống đã dùng sai ý nghĩa của điều kiện tuổi. Token ngẫu nhiên và dùng một lần cũng không khắc phục việc cấp quyền cho người nhận sai.
+Sending tokens immediately to the new channel simply because the account is old misuses the age condition. Random, single-use tokens do not fix granting authority to the wrong recipient.
 
-### 11.3. Tài khoản nhập từ hệ thống cũ thiếu ngày tạo đáng tin cậy
+### 11.3. Legacy-Imported Account Missing Trusted Creation Date
 
-Một lô nhập chỉ có địa chỉ liên hệ và một ngày tạo không rõ nguồn. Hệ thống chưa biết nên dùng ngày lịch sử hay ngày nhập.
+An import batch contains only contact addresses and creation dates of unknown provenance. The system does not yet know whether to trust the historical date or the import date.
 
-Kết quả phù hợp là dữ liệu tuổi chưa xác định cho những quy tắc cần dữ liệu đó. Không tự gán một ngày rất cũ để tăng tỷ lệ khôi phục thành công.
+The proper result is uncertain age data for rules requiring that input. Do not assign an arbitrarily old date just to boost recovery success rates.
 
-Nhánh có thẩm quyền xử lý dữ liệu có thể đối chiếu nguồn, ghi quyết định và khắc phục ánh xạ. Việc đó cần phân biệt với yêu cầu khôi phục của người dùng; nhân viên xử lý hồ sơ không nên tùy ý sửa ngày tạo để vượt điều kiện.
+An authorized data-handling workflow may reconcile provenance, record decisions, and correct mappings. That must stay separate from user recovery requests; case handlers must not arbitrarily edit creation dates to clear conditions.
 
-## 12. Dấu vết quyết định và tiêu chí đặc tả
+## 12. Decision Trails and Specification Criteria
 
-Một bản ghi đánh giá có thể lưu các thông tin sau theo quyền truy cập phù hợp:
+An evaluation record may store the following under appropriate access controls:
 
 ```text
 recovery_case_reference
@@ -450,25 +450,25 @@ age_gate_opens_at_if_known
 exception_decision_reference_if_any
 ```
 
-Không cần ghi mật khẩu, OTP, token nguyên vẹn hoặc toàn bộ bằng chứng để chứng minh đã kiểm tra tuổi. Tham chiếu và kết quả có kiểm soát thường phù hợp hơn.
+Passwords, OTPs, raw tokens, or full evidence do not need to be logged to prove an age check ran. Controlled references and outcomes are generally more appropriate.
 
-Số liệu vận hành cần phân biệt chưa đủ tuổi, dữ liệu chưa rõ, lỗi chính sách và từ chối vì bằng chứng. Nếu gộp tất cả thành “người dùng không đủ điều kiện”, đội vận hành khó nhận ra một lỗi nhập dữ liệu đang chặn hàng loạt người dùng.
+Operational metrics should distinguish under-age, uncertain data, policy errors, and evidence rejections. Lumping everything into "user ineligible" prevents operations teams from noticing a data-import bug blocking users in bulk.
 
-Những tình huống sau cần được mô tả rõ trong đặc tả:
+The following situations should be explicitly covered in specifications:
 
-| Tình huống | Kết luận cần giữ |
+| Situation | Conclusion to Preserve |
 | --- | --- |
-| Ngay trước ranh giới thời gian | Chưa đạt điều kiện nếu chưa tới mốc được định nghĩa |
-| Đúng tại ranh giới | Tuân theo phép so sánh đã công bố, không làm tròn tùy ý |
-| Đổi múi giờ hoặc đồng hồ thiết bị | Không thay đổi quyết định của máy chủ |
-| Thiếu ngày tạo hoặc ngày nằm trong tương lai | Không tự coi là đủ tuổi |
-| Không đọc được cấu hình | Không nhầm với chính sách không áp dụng |
-| Tài khoản đủ tuổi nhưng bằng chứng không đạt | Không cấp quyền chỉ dựa trên tuổi |
-| Tài khoản cũ vừa thay kênh khôi phục | Vẫn xét điều kiện của kênh và thay đổi gần đây |
-| Token hết hạn trong lúc chờ | Không tự gia hạn hoặc mở lại quyền đã tiêu thụ |
-| Gửi lại yêu cầu nhiều lần | Không đặt lại tuổi tài khoản hay gây khóa truy cập tùy tiện |
-| Cùng email được dùng cho tài khoản mới | Không kế thừa tuổi và quyền của thực thể cũ |
-| Hồ sơ chờ chuyển sang chính sách khác | Áp dụng quy tắc chuyển tiếp có thẩm quyền |
-| Nhân viên đề nghị ngoại lệ | Kiểm tra đúng thẩm quyền, bằng chứng, phạm vi và dấu vết |
+| Immediately before the time boundary | Condition not met before defined milestone |
+| Exactly at the boundary | Follow published comparison rule; no arbitrary rounding |
+| Time zone or device clock changed | Does not alter server decision |
+| Missing creation date or date in future | Never assume old enough |
+| Configuration unreadable | Do not confuse with policy not applicable |
+| Account old enough but evidence fails | Do not authorize based on age alone |
+| Old account recently changed recovery channel | Still evaluate channel and recent-change rules |
+| Token expires during wait | Do not auto-extend or reopen consumed grants |
+| Request submitted repeatedly | Do not reset account age or arbitrarily lock access |
+| Same email used for a new account | Do not inherit age or privileges of old entity |
+| Waiting case transitions to a new policy | Apply authoritative transition rules |
+| Staff proposes an exception | Verify proper authority, evidence, scope, and audit trail |
 
-Một quy tắc tuổi có ý nghĩa khi chỉ rõ nó giảm đường lạm dụng nào, áp dụng cho thực thể và hành động nào, dựa trên dữ liệu thời gian nào và dẫn đến bước tiếp theo gì. Khi các ranh giới đó rõ ràng, tuổi tài khoản có thể hỗ trợ quyết định khôi phục mà vẫn giữ nguyên vai trò của xác minh danh tính, token dùng một lần, chống lạm dụng và kiểm soát session.
+An age rule is meaningful when it specifies which abuse path it mitigates, which entities and actions it applies to, which time data it relies on, and what next step follows. When those boundaries are clear, account age supports recovery decisions while preserving the role of identity verification, single-use tokens, anti-abuse controls, and session management.

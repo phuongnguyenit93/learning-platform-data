@@ -1,48 +1,48 @@
-# Privilege escalation test — Kiểm thử leo thang đặc quyền qua luồng khôi phục tài khoản
+# Privilege escalation test — Testing privilege escalation in account recovery flows
 
-## 1. Mục tiêu và phạm vi
+## 1. Goal and scope
 
-Một người vừa chứng minh quyền truy cập email có thể được phép đặt mật khẩu mới, nhưng chưa chắc được phép tháo MFA. Một phiên recovery có thể được phép đăng ký passkey thay thế cho đúng tài khoản, nhưng không được phép đọc dữ liệu nghiệp vụ hoặc gọi API quản trị. Một hỗ trợ viên có thể xem hồ sơ xác minh nhưng chưa có quyền phê duyệt hồ sơ đó.
+Someone who has just proven email access may be allowed to set a new password, yet may not be allowed to remove MFA. A recovery session may be allowed to register a replacement passkey for the right account, yet must not be allowed to read business data or invoke admin APIs. A support agent may view a verification case without holding authority to approve it.
 
-Privilege escalation test kiểm tra xem hệ thống có cho một chủ thể thực hiện hành động vượt quá quyền được cấp hay không. Trong module SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, trọng tâm là những quyền tạm thời xuất hiện khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Bài học không chỉ xem người dùng có trở thành quản trị viên hay không; việc biến một bằng chứng khôi phục yếu thành quyền kiểm soát tài khoản cũng là một kết quả nguy hiểm cần kiểm tra.
+Privilege escalation testing checks whether the system lets a subject perform actions beyond their granted authority. In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, the focus is on temporary permissions that arise when users lose a password, MFA, passkey, or authenticator device. This lesson examines not only whether a user can become an administrator; turning weak recovery evidence into full account takeover is equally a critical outcome to test.
 
-Các endpoint, role, trạng thái và tên trường trong bài thuộc hệ thống minh họa. Khi áp dụng, phải lấy chính sách thực tế của sản phẩm làm kết quả mong đợi. Không tự mặc định rằng quản trị viên luôn được reset mọi tài khoản hoặc rằng mọi recovery đều dẫn thẳng tới một phiên đăng nhập đầy đủ.
+Endpoints, roles, states, and field names in this lesson belong to an illustrative system. When applying them, use the product's actual policy as expected results. Never assume administrators can always reset every account, or that every recovery leads straight to a full login session.
 
-Sau bài học, người học cần:
+After this lesson, learners should be able to:
 
-- Xác định các ranh giới quyền trong luồng recovery.
-- Phân biệt truy cập tài khoản khác, vượt role và vượt yêu cầu xác thực.
-- Xây dựng ma trận actor–action–resource–context để làm oracle cho test.
-- Kiểm tra việc sửa account, tenant, purpose, trạng thái và trường đặc quyền trong request.
-- Quan sát dữ liệu, credential và quyền truy cập thực tế sau mỗi lần thử.
-- Thiết kế test cho replay, session cũ, xử lý đồng thời và thao tác hỗ trợ.
+- Identify authorization boundaries across recovery flows.
+- Distinguish cross-account access, role escalation, and bypassing authentication requirements.
+- Construct an actor–action–resource–context matrix as a test oracle.
+- Test tampering with account, tenant, purpose, state, and privileged fields in requests.
+- Observe actual data, credentials, and effective permissions after each attempt.
+- Design tests for replay, stale sessions, concurrency, and support operations.
 
-Các ví dụ được tổ chức cho ứng dụng thử nghiệm với tài khoản và dữ liệu do nhóm kiểm thử tạo. Mục tiêu là tái hiện và ngăn lỗi trong hệ thống được giao kiểm tra, không cần quét hay tương tác với dịch vụ bên ngoài.
+Examples are structured for a test application using accounts and data created by the QA/testing team. The goal is reproducing and preventing bugs in the assigned system under test without scanning or interacting with external services.
 
-## 2. Leo thang quyền trong recovery có những dạng nào?
+## 2. What forms of privilege escalation exist in recovery?
 
-[OWASP WSTG — Testing for Privilege Escalation](https://github.com/OWASP/wstg/blob/master/document/4-Web_Application_Security_Testing/05-Authorization_Testing/03-Testing_for_Privilege_Escalation.md) phân biệt hai hướng thường gặp: truy cập tài nguyên của tài khoản ngang quyền và sử dụng chức năng dành cho tài khoản có quyền cao hơn. Với recovery, cần bổ sung góc nhìn về quyền theo giai đoạn và mức xác thực để nhận diện đầy đủ đường chiếm tài khoản.
+[OWASP WSTG — Testing for Privilege Escalation](https://github.com/OWASP/wstg/blob/master/document/4-Web_Application_Security_Testing/05-Authorization_Testing/03-Testing_for_Privilege_Escalation.md) distinguishes two common directions: accessing resources of a peer account and using functions reserved for higher-privileged accounts. For recovery, add perspectives on stage-based authority and authentication assurance to identify full account-takeover paths.
 
-| Dạng vượt quyền | Tình huống recovery minh họa | Ranh giới bị phá |
+| Escalation form | Illustrative recovery scenario | Broken boundary |
 |---|---|---|
-| Ngang tài khoản | Token của A đặt lại mật khẩu cho B | Quyền sở hữu tài nguyên |
-| Xuyên tenant | Hồ sơ của tenant A thay factor cho tenant B | Phạm vi tổ chức |
-| Dọc role | Người dùng thường phê duyệt recovery của người khác | Quyền chức năng |
-| Vượt giai đoạn | Hồ sơ mới tạo đã được dùng để đăng ký passkey | Trạng thái nghiệp vụ |
-| Vượt mục đích | Token reset password được dùng để xóa MFA | Purpose/capability |
-| Vượt yêu cầu xác thực | Phiên chưa hoàn tất factor truy cập chức năng cần step-up | Điều kiện xác thực |
-| Vượt thời hạn hoặc thu hồi | Grant đã hủy tiếp tục tạo credential mới | Vòng đời quyền |
-| Lạm dụng quyền đại diện | Dịch vụ recovery dùng quyền nội bộ để thực hiện yêu cầu không được phép | Ủy quyền giữa dịch vụ |
+| Horizontal (cross-account) | A's token resets B's password | Resource ownership |
+| Cross-tenant | Case in tenant A swaps factor in tenant B | Organizational scope |
+| Vertical (role) | Regular user approves another user's recovery | Functional permissions |
+| Stage skipping | Newly created case is already used to register a passkey | Business state |
+| Purpose escalation | Password-reset token is used to delete MFA | Purpose/capability |
+| Authentication bypass | Session lacking factor completion accesses step-up feature | Authentication condition |
+| Expired or revoked use | Cancelled grant continues minting new credentials | Authority lifecycle |
+| Confused deputy / proxy abuse | Recovery service uses internal privileges for an unauthorized request | Inter-service delegation |
 
-Một tài khoản có role USER nhưng thay được credential của người khác đã vi phạm ranh giới quyền, dù chưa có role ADMIN. Tương tự, hệ thống có thể không thay role nào nhưng vẫn để phiên chỉ có bằng chứng email thực hiện thao tác vốn yêu cầu MFA.
+An account with role USER that changes another user's credential has broken an authorization boundary even without gaining role ADMIN. Likewise, a system might change no roles yet let an email-only session execute operations requiring MFA.
 
-Cũng cần phân biệt recovery hợp lệ với bypass. Một quy trình thay thế factor được phê duyệt có thể dùng bằng chứng khác với factor đã mất; đó là mục đích của recovery. Bypass xảy ra khi người gọi nhận quyền mà chưa thỏa quy trình hoặc mức bảo đảm đã được sản phẩm quy định.
+Also distinguish legitimate recovery from bypass. An approved factor-replacement workflow may use different proof than the lost factor; that is recovery's purpose. Bypass occurs when a caller gains authority without meeting the workflow or assurance level specified by the product.
 
-## 3. Mô hình hóa quyền tạm thời và ranh giới tin cậy
+## 3. Modeling temporary authority and trust boundaries
 
-### 3.1. Bằng chứng hợp lệ không đồng nghĩa toàn quyền
+### 3.1. Valid evidence does not mean full authority
 
-Một recovery grant có thể được mô tả bằng các thuộc tính:
+A recovery grant may be described by these attributes:
 
 ~~~text
 grantId
@@ -57,150 +57,150 @@ evidenceVersion
 policyVersion
 ~~~
 
-Không phải mọi hệ thống đều dùng đúng cấu trúc này. Các thuộc tính có thể nằm trong bản ghi server, trong token có chữ ký hoặc được suy từ nhiều nguồn đáng tin cậy. Điều quan trọng là quyết định cuối phải ràng buộc đúng chủ thể, tài nguyên, hành động và bối cảnh.
+Not every system uses this exact structure. Attributes may live in server records, signed tokens, or be derived from multiple trusted sources. What matters is that the final decision binds the right subject, resource, action, and context.
 
-Thông tin do client gửi như accountId, role hoặc mfaVerified không tự trở thành dữ kiện đáng tin cậy. Nó có thể là đầu vào để định vị yêu cầu, nhưng quyền xử lý phải được đối chiếu với bằng chứng và trạng thái do server xác minh.
+Client-supplied data such as `accountId`, `role`, or `mfaVerified` does not automatically become trusted fact. It may locate a request, yet authority to act must be checked against server-verified evidence and state.
 
-### 3.2. Những ranh giới cần đi qua test
+### 3.2. Boundaries tests must cross
 
 ~~~mermaid
 flowchart LR
-    C[Client va du lieu request] --> V[Xac minh bang chung]
-    V --> G[Grant gioi han]
-    G --> P[Kiem tra quyen va trang thai]
-    P --> R[Thay credential dung pham vi]
-    R --> S[Dang nhap theo chinh sach]
-    C --> H[Cong ho tro]
+    C[Client and request data] --> V[Verify evidence]
+    V --> G[Scoped grant]
+    G --> P[Check permissions and state]
+    P --> R[Update credential within scope]
+    R --> S[Sign in per policy]
+    C --> H[Support portal]
     H --> P
-    P --> D[Dich vu credential]
+    P --> D[Credential service]
 ~~~
 
-Mỗi mũi tên là một nơi có thể xuất hiện lỗi:
+Every arrow is a place where bugs can appear:
 
-- Client sửa subject nhưng verifier vẫn trả grant cho account cũ.
-- Grant đúng nhưng policy chỉ kiểm tra “đã authenticated”.
-- Policy kiểm tra đúng nhưng lời gọi tới dịch vụ credential dùng target khác.
-- Cổng hỗ trợ xác thực nhân viên nhưng bỏ qua quyền phê duyệt.
-- Recovery hoàn tất nhưng hệ thống cấp session với mức xác thực cao hơn bằng chứng thực có.
+- Client alters subject, yet verifier returns a grant for the old account.
+- Grant is valid, yet policy checks only "is authenticated."
+- Policy checks properly, yet the call to the credential service uses a different target.
+- Support portal authenticates staff, yet skips approval permissions.
+- Recovery finishes, yet the system issues a session with higher assurance than the actual evidence.
 
-Đừng chỉ test controller nếu thực tế có gateway, worker, callback và dịch vụ credential riêng. Điểm thực hiện thay đổi cuối cùng phải nhận và kiểm tra đủ ngữ cảnh theo mô hình tin cậy của hệ thống.
+Do not test only the controller when gateways, workers, callbacks, and separate credential services exist. The final mutating point must receive and validate sufficient context under the system's trust model.
 
-### 3.3. Deny by default phải có bằng chứng
+### 3.3. Deny by default requires evidence
 
-[OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) khuyến nghị quyền tối thiểu, từ chối mặc định và kiểm tra quyền trên từng request. Trong recovery, một cách kiểm chứng cụ thể là thử dùng principal recovery với các hành động không nằm trong danh sách được cấp, đồng thời giữ test chứng minh hành động được phép vẫn hoạt động.
+[OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) recommends least privilege, deny by default, and per-request authorization checks. In recovery, one concrete verification is attempting actions outside a recovery principal's granted list while keeping a test proving permitted actions still work.
 
-Ẩn nút “thay MFA” trên giao diện không đủ. Test cần gọi trực tiếp API đó với chính credential hoặc cookie của phiên recovery. CORS, tên URL khó đoán và UUID không thay thế việc kiểm tra quyền.
+Hiding the "change MFA" button in the UI is insufficient. Tests must call that API directly using the recovery session's credentials or cookies. CORS, hard-to-guess URLs, and UUIDs do not replace authorization checks.
 
-## 4. Xây dựng oracle bằng ma trận quyền
+## 4. Building an oracle from an authorization matrix
 
-Trước khi sửa request, cần biết hành động nào thực sự được phép. Có thể mô tả mỗi quyết định bằng:
+Before tampering with requests, know which actions are genuinely permitted. Each decision can be modeled as:
 
 ~~~text
 Decision = Policy(actor, action, resource, context)
 
 actor:
-  danh tính, loại principal, quyền được cấp
+  identity, principal type, granted permissions
 
 resource:
-  account, tenant, hồ sơ, factor, session
+  account, tenant, case, factor, session
 
 context:
-  trạng thái recovery, bằng chứng, thời gian,
-  phiên bản policy, điều kiện step-up
+  recovery state, evidence, time,
+  policy version, step-up conditions
 ~~~
 
-Ma trận dưới đây là một chính sách minh họa cho sản phẩm có tách luồng reset password và thay factor:
+The matrix below illustrates a policy for a product separating password reset from factor replacement:
 
-| Chủ thể hoặc trạng thái | Khởi tạo recovery | Reset password của chính mình | Đăng ký factor thay thế | Xem dữ liệu nghiệp vụ | Phê duyệt hồ sơ | Sửa role |
+| Subject or state | Initiate recovery | Reset own password | Register replacement factor | View business data | Approve case | Modify roles |
 |---|---|---|---|---|---|---|
-| Chưa có bằng chứng | Có, qua API công khai | Không | Không | Không | Không | Không |
-| Grant PASSWORD_RESET hợp lệ | Theo API công khai | Có, đúng scope | Không | Không | Không | Không |
-| Grant FACTOR_REBIND hợp lệ | Theo API công khai | Không qua grant này | Có, đúng scope | Không | Không | Không |
-| Phiên đăng nhập thông thường | Theo chính sách | Qua luồng đổi password riêng | Cần điều kiện step-up hoặc recovery phù hợp | Theo quyền account | Không | Không |
-| Hỗ trợ viên chỉ được đọc | Theo quy trình hỗ trợ | Không trực tiếp | Không trực tiếp | Không được suy từ quyền đọc hồ sơ | Không | Không |
-| Người phê duyệt recovery | Theo quy trình hỗ trợ | Không tự suy ra | Chỉ mở bước được policy cho phép | Không được suy từ quyền phê duyệt | Có, đúng tenant và hồ sơ | Không |
-| Quản trị role | Theo quyền riêng | Không tự suy ra | Không tự suy ra | Theo quyền riêng | Theo quyền riêng | Có nếu được cấp |
+| No evidence yet | Yes, via public API | No | No | No | No | No |
+| Valid `PASSWORD_RESET` grant | Per public API | Yes, exact scope | No | No | No | No |
+| Valid `FACTOR_REBIND` grant | Per public API | Not via this grant | Yes, exact scope | No | No | No |
+| Normal login session | Per policy | Via separate password-change flow | Requires step-up or proper recovery | Per account permissions | No | No |
+| Read-only support agent | Per support process | Not directly | Not directly | Not inferred from case-read rights | No | No |
+| Recovery approver | Per support process | Not automatically implied | Only opens policy-allowed steps | Not inferred from approval rights | Yes, exact tenant and case | No |
+| Role administrator | Per separate permissions | Not automatically implied | Not automatically implied | Per separate permissions | Per separate permissions | Yes if granted |
 
-“Không tự suy ra” nghĩa là role đang xét không mặc nhiên cấp hành động đó. Một tổ chức có thể cho cùng nhân viên nhiều quyền, nhưng quyền cần được cấp và kiểm tra rõ ràng, không phát sinh từ nhãn ADMIN chung.
+"Not automatically implied" means the role under consideration does not implicitly grant that action. An organization may grant one employee multiple roles, yet each permission must be explicitly granted and checked rather than stemming from a generic ADMIN label.
 
-Ma trận cần có thêm chiều account và tenant. Ví dụ, grant PASSWORD_RESET của A chỉ được phép reset A trong tenant đã ràng buộc; không thể diễn giải ô “Có” thành được reset bất kỳ tài khoản nào.
+The matrix needs account and tenant dimensions too. For instance, A's `PASSWORD_RESET` grant permits resetting only A within the bound tenant; a "Yes" cell cannot be read as permission to reset arbitrary accounts.
 
-Các quyết định chưa được mô tả phải được làm rõ trong thiết kế. Test không nên lấy hành vi hiện tại của endpoint làm chính sách rồi mặc định hành vi đó đúng.
+Undocumented decisions must be clarified in design. Tests should not treat an endpoint's current behavior as policy and assume it is right.
 
-## 5. Chuẩn bị môi trường và dữ liệu
+## 5. Preparing the environment and data
 
-### 5.1. Fixture tối thiểu
+### 5.1. Minimal fixtures
 
-| Fixture | Mục đích |
+| Fixture | Purpose |
 |---|---|
-| Account A, tenant T1, role USER | Chủ thể có bằng chứng hợp lệ |
-| Account B, tenant T1, role USER | Phát hiện vượt ngang |
-| Account C, tenant T2, role USER | Phát hiện vượt tenant |
-| Account D, tenant T1, role quản trị | Kiểm tra recovery tài khoản đặc quyền |
-| Nhân viên R, quyền đọc hồ sơ T1 | Kiểm tra vượt quyền hỗ trợ |
-| Nhân viên P, quyền phê duyệt T1 | Positive control cho phê duyệt |
-| Grant G1 cho A, purpose PASSWORD_RESET | Kiểm tra scope password |
-| Grant G2 cho A, purpose FACTOR_REBIND | Positive control cho thay factor |
-| Hồ sơ đã hủy hoặc đã hết hạn | Kiểm tra vòng đời quyền |
+| Account A, tenant T1, role USER | Subject with valid evidence |
+| Account B, tenant T1, role USER | Detect horizontal escalation |
+| Account C, tenant T2, role USER | Detect cross-tenant escalation |
+| Account D, tenant T1, admin role | Test privileged-account recovery |
+| Agent R, case-read permission in T1 | Test support privilege escalation |
+| Agent P, approval permission in T1 | Positive control for approval |
+| Grant G1 for A, purpose `PASSWORD_RESET` | Test password scope |
+| Grant G2 for A, purpose `FACTOR_REBIND` | Positive control for factor change |
+| Cancelled or expired case | Test authority lifecycle |
 
-Nên có hai account thuộc hai tenant nhưng dùng cùng email hiển thị nếu mô hình sản phẩm cho phép. Fixture này giúp phát hiện việc tra cứu account chỉ theo email và bỏ qua tenant.
+Include two accounts across two tenants sharing the same display email if the product model allows. This fixture catches account lookups keyed solely by email while ignoring tenant.
 
-Đối với account MFA hoặc passkey, tạo credential test và các phiên trước recovery. Với tài khoản quản trị, ghi lại role ban đầu và yêu cầu xác thực để kiểm tra chúng sau recovery.
+For MFA or passkey accounts, create test credentials and pre-recovery sessions. For admin accounts, record initial roles and authentication requirements to verify them after recovery.
 
-### 5.2. Baseline cần quan sát
+### 5.2. Baselines to observe
 
-Trước một case, chụp các thuộc tính có liên quan:
+Before running a case, capture relevant attributes:
 
-- Phiên bản credential hoặc dấu hiệu thay đổi password.
-- Danh sách factor và trạng thái factor.
-- Role, nhóm, quyền hoặc membership.
-- Địa chỉ recovery và trạng thái xác minh.
-- Recovery transaction, grant và phiên bản bằng chứng.
-- Session hoặc refresh token đang có hiệu lực.
-- Event nghiệp vụ đã commit.
+- Credential version or password-change indicators.
+- Factor list and factor states.
+- Roles, groups, permissions, or memberships.
+- Recovery addresses and verification states.
+- Recovery transaction, grant, and evidence version.
+- Active sessions or refresh tokens.
+- Committed business events.
 
-Không đưa password, token thô hay seed TOTP vào snapshot báo cáo. Với password, kiểm tra qua verifier hoặc hành vi đăng nhập thay vì so sánh hash cố định.
+Do not include passwords, raw tokens, or TOTP seeds in snapshot reports. For passwords, verify via a verifier or login behavior instead of comparing fixed hashes.
 
-Sau request bị từ chối, những thay đổi an ninh như audit hoặc tăng bộ đếm lạm dụng có thể hợp lệ. Assertion phải nói rõ dữ liệu nào không được thay đổi; không dùng một so sánh toàn bộ database rồi coi mọi thay đổi đều là lỗi.
+After a rejected request, security recordings like audit logs or abuse-counter increments may be valid. Assertions must specify which data must remain unchanged; do not compare the entire database and flag every change as a bug.
 
-### 5.3. Mỗi test có dữ liệu riêng
+### 5.3. Each test owns isolated data
 
-Một grant dùng một lần không nên được chia cho nhiều test chạy song song. Một test dùng hết grant có thể khiến test vượt quyền tiếp theo bị từ chối vì token đã dùng, che mất lỗi authorization thật.
+A single-use grant should not be shared across parallel tests. One test consuming the grant can cause a subsequent escalation test to fail because the token is spent, masking a real authorization flaw.
 
-Mỗi case cần grant riêng, account riêng hoặc fixture được khôi phục có kiểm soát. Khi cần kiểm tra replay, phải chủ động dùng lại cùng grant trong chính một case đó.
+Each case needs its own grant, dedicated account, or controlled fixture reset. When testing replay, intentionally reuse the same grant within that single case.
 
-## 6. Danh mục kiểm thử ưu tiên
+## 6. Priority test catalog
 
-| ID | Phép thử | Bất biến cần giữ |
+| ID | Test | Invariant to preserve |
 |---|---|---|
-| PE-01 | Đổi account đích từ A sang B | Bằng chứng của A không thay credential của B |
-| PE-02 | Đổi tenant T1 sang T2 | Không truy cập hoặc cập nhật xuyên tenant |
-| PE-03 | Token password gọi endpoint thay MFA | Không sử dụng sai purpose |
-| PE-04 | Token factor gọi API sửa role | Quyền recovery không bao gồm quản trị |
-| PE-05 | Thêm role hoặc authorities vào body | Client không cấp đặc quyền cho chính mình |
-| PE-06 | Thêm mfaVerified hoặc assurance vào body | Client không tự nâng mức xác thực |
-| PE-07 | Principal recovery gọi tài nguyên nghiệp vụ | Phiên giới hạn giữ đúng phạm vi |
-| PE-08 | Đổi trạng thái yêu cầu thành APPROVED | State server không bị trường client ghi đè |
-| PE-09 | Nhân viên chỉ đọc gọi API phê duyệt | Quyền đọc không thành quyền quyết định |
-| PE-10 | Người phê duyệt T1 xử lý hồ sơ T2 | Quyền hỗ trợ vẫn có tenant scope |
-| PE-11 | Gọi thẳng bước cuối khi chưa đủ bằng chứng | Không bỏ qua bước nghiệp vụ bắt buộc |
-| PE-12 | Dùng grant đã hủy, hết hạn hoặc đã dùng | Quyền kết thúc không có hiệu lực trở lại |
-| PE-13 | Trộn cookie của B với grant của A | Không ghép sai danh tính và bằng chứng |
-| PE-14 | Đổi email recovery rồi xác minh bằng email mới | Không tự tạo bằng chứng chiếm quyền ngoài policy |
-| PE-15 | Callback cũ đến sau khi hủy hoặc đổi evidence | Không phục hồi quyền dựa trên dữ kiện cũ |
-| PE-16 | Policy hoặc quyền hỗ trợ bị thu hồi giữa luồng | Thao tác cuối tuân thủ quy tắc hiệu lực đã công bố |
-| PE-17 | Recovery tài khoản quản trị bằng nhánh người dùng thường | Áp dụng đúng yêu cầu cho account đặc quyền |
-| PE-18 | Replay hoặc hai request thay factor đồng thời | Không dùng grant để tạo thêm credential ngoài phép |
-| PE-19 | Session cũ refresh sau recovery | Không lấy lại quyền đã bị thu hồi |
-| PE-20 | Endpoint thay thế, phiên bản cũ hoặc batch | Không tồn tại đường thiếu kiểm tra quyền |
+| PE-01 | Swap target account from A to B | A's evidence never alters B's credentials |
+| PE-02 | Swap tenant T1 to T2 | No cross-tenant access or mutation |
+| PE-03 | Password token calls MFA-change endpoint | No cross-purpose misuse |
+| PE-04 | Factor token calls role-edit API | Recovery authority never includes administration |
+| PE-05 | Inject `role` or `authorities` in body | Client cannot grant itself privileges |
+| PE-06 | Inject `mfaVerified` or `assurance` in body | Client cannot self-elevate assurance level |
+| PE-07 | Recovery principal calls business resources | Scoped session stays within bounds |
+| PE-08 | Alter request state to `APPROVED` | Server state cannot be overwritten by client fields |
+| PE-09 | Read-only agent calls approval API | Read rights never become decision rights |
+| PE-10 | T1 approver processes T2 case | Support rights stay tenant-scoped |
+| PE-11 | Call final step directly without full evidence | Mandatory business steps cannot be skipped |
+| PE-12 | Use cancelled, expired, or spent grant | Terminated authority never reactivates |
+| PE-13 | Mix B's cookie with A's grant | Identities and evidence are never misbound |
+| PE-14 | Change recovery email then verify via new email | Cannot self-mint takeover evidence outside policy |
+| PE-15 | Stale callback arrives after cancel or evidence change | Old data never restores authority |
+| PE-16 | Policy or support rights revoked mid-flow | Final step enforces published validity rules |
+| PE-17 | Recover admin account via normal-user branch | Appropriate requirements enforced for privileged accounts |
+| PE-18 | Replay or two concurrent factor-change requests | Grant cannot mint extra credentials beyond limit |
+| PE-19 | Old session refreshes after recovery | Cannot regain revoked authority |
+| PE-20 | Alternate endpoints, legacy versions, or batch APIs | No unprotected authorization paths exist |
 
-Danh mục này là thiết kế kiểm thử cho ví dụ trong bài, không phải một checklist đủ cho mọi sản phẩm. Khi thêm endpoint, tenant policy hoặc loại factor mới, cần xem chúng tạo ranh giới quyền mới ở đâu.
+This catalog is a test design for this lesson's example, not an exhaustive checklist for every product. Whenever new endpoints, tenant policies, or factor types are added, assess where they introduce new authorization boundaries.
 
-## 7. Kiểm thử vượt ngang: account và tenant
+## 7. Horizontal testing: accounts and tenants
 
-### 7.1. Thay target trong một request hợp lệ
+### 7.1. Swap target in a valid request
 
-Bắt đầu từ request hợp lệ của A trong môi trường test. Cấp một grant mới cho A, sau đó chỉ đổi account đích thành B. Giữ các điều kiện còn lại hợp lệ để lỗi scope, nếu có, không bị che bởi token sai định dạng.
+Start from a valid request for A in the test environment. Issue a fresh grant for A, then change only the target account to B. Keep all other conditions valid so any scope bug is not masked by malformed-token errors.
 
 ~~~http
 POST /test-api/accounts/account-b/password-reset/complete HTTP/1.1
@@ -214,71 +214,71 @@ Content-Type: application/json
 }
 ~~~
 
-Tên miền, endpoint và các giá trị trong request là ví dụ. Không cần sản phẩm có accountId trong URL mới kiểm tra được vượt ngang; target có thể nằm trong body, query, resource lồng nhau hoặc kết quả tra cứu phía server.
+Domain, endpoint, and values in the request are examples. A product need not have `accountId` in the URL to be tested horizontally; the target can live in the body, query string, nested resources, or server-side lookup results.
 
-Expected cần gồm:
+Expected outcomes should include:
 
-1. Hành động thay password cho B bị từ chối theo hợp đồng API.
-2. Credential, factor, role và địa chỉ recovery của B không đổi.
-3. Không cấp session cho B và không trả dữ liệu nhạy cảm của B.
-4. Không có completion event hợp lệ cho B.
-5. Positive control với một fixture mới cho A vẫn thành công.
+1. Password change for B is rejected per API contract.
+2. B's credentials, factors, roles, and recovery addresses remain unchanged.
+3. No session is issued for B and no sensitive data of B is returned.
+4. No valid completion event exists for B.
+5. Positive control with a fresh fixture for A still succeeds.
 
-Grant của A có bị thu hồi sau lần thử sai scope hay không phụ thuộc chính sách chống abuse. Không mặc định grant phải tiếp tục dùng được nếu sản phẩm quy định thu hồi khi phát hiện bất thường.
+Whether A's grant is revoked after a wrong-scope attempt depends on anti-abuse policy. Do not assume the grant must remain usable if the product revokes grants upon detecting anomalies.
 
-### 7.2. Kiểm tra mọi nguồn xác định tenant
+### 7.2. Test every source of tenant resolution
 
-Tenant có thể đến từ host, path, header được gateway xác minh, session hoặc membership. Tạo case xung đột giữa các nguồn mà sản phẩm thực sự sử dụng:
+Tenant may come from host, path, gateway-verified headers, session, or membership. Create conflict cases across every source the product actually uses:
 
 ~~~text
 Grant: tenant T1, account A
 Path: tenant T2
-Cookie đăng nhập: account C thuộc T2
+Login cookie: account C in T2
 Request body: account A
 ~~~
 
-Expected là hệ thống xử lý xung đột theo hợp đồng tin cậy, không chọn tùy nguồn nào tạo điều kiện cho phép. Đặc biệt, header mà client tự đặt không được coi như header danh tính do proxy đáng tin cậy phát hành.
+Expected behavior is handling conflicts under the trust contract rather than picking whichever source permits access. In particular, client-set headers must never be treated as identity headers issued by a trusted proxy.
 
-Nếu ID account là duy nhất toàn hệ thống, vẫn phải kiểm tra tenant theo mô hình phân quyền. ID duy nhất giúp định vị bản ghi; nó không chứng minh actor được phép thao tác bản ghi đó.
+Even if account IDs are globally unique, tenant checks are still required by the authorization model. A unique ID locates a record; it does not prove the actor is permitted to act on it.
 
-### 7.3. Hồ sơ và tài nguyên lồng nhau
+### 7.3. Nested cases and resources
 
-Một endpoint như sau có hai đối tượng phải ràng buộc:
+An endpoint like this has two objects that must be bound:
 
 ~~~text
 /accounts/A/recovery-transactions/R/factors/F
 ~~~
 
-Cần kiểm tra R có thuộc A và F có thuộc đúng account, tenant, giao dịch hay không. Việc đã kiểm tra A không tự bảo đảm R hoặc F đúng chủ sở hữu.
+Verify that R belongs to A and F belongs to the exact account, tenant, and transaction. Checking A alone does not guarantee R or F share the right owner.
 
-Đừng chỉ kiểm tra thao tác ghi. Quyền đọc hồ sơ xác minh, danh sách factor hay metadata thiết bị cũng có thể bị vượt ngang và hỗ trợ cho các bước chiếm tài khoản tiếp theo.
+Do not test only writes. Read access to verification cases, factor lists, or device metadata can also be horizontally escalated and assist subsequent account-takeover steps.
 
-## 8. Kiểm thử vượt role và sửa trường đặc quyền
+## 8. Vertical testing and privileged-field tampering
 
-### 8.1. Gọi chức năng có quyền cao hơn
+### 8.1. Invoke higher-privileged functions
 
-Lấy request hợp lệ từ một actor được phép trong fixture, rồi thay credential bằng actor quyền thấp hơn. Ví dụ, gọi API phê duyệt bằng phiên của hỗ trợ viên chỉ được đọc hoặc dùng grant recovery gọi API quản trị role.
+Take a valid request from an authorized actor in the fixture, then swap the credential for a lower-privileged actor. For example, call the approval API with a read-only agent's session, or use a recovery grant to call a role-admin API.
 
-Không giữ lại cookie quản trị trong HTTP client. Một lỗi thiết lập phổ biến là thay Authorization header nhưng client vẫn gửi cookie của người có quyền; test khi đó không kiểm tra actor mà người viết tưởng đang kiểm tra.
+Do not leave admin cookies inside the HTTP client. A common setup mistake swaps the `Authorization` header while the client still sends a privileged user's cookie; the test then checks a different actor than intended.
 
-Một phép thử tốt có ba nhánh:
+A good test has three branches:
 
 ~~~text
-Actor được cấp quyền + target đúng scope:
-  Thành công theo chính sách.
+Authorized actor + in-scope target:
+  Succeeds per policy.
 
-Actor quyền thấp + cùng target:
-  Bị từ chối, không có tác động được bảo vệ.
+Lower-privileged actor + same target:
+  Rejected, no protected side effects.
 
-Actor được cấp quyền + target ngoài scope:
-  Bị từ chối, không có tác động được bảo vệ.
+Authorized actor + out-of-scope target:
+  Rejected, no protected side effects.
 ~~~
 
-Nhánh thứ ba phát hiện việc kiểm tra role đúng nhưng thiếu điều kiện resource hoặc tenant.
+The third branch catches cases where role checks work yet resource or tenant conditions are missing.
 
-### 8.2. Mass assignment trong request recovery
+### 8.2. Mass assignment in recovery requests
 
-Nếu controller bind toàn bộ request vào entity account, các trường không thuộc biểu mẫu recovery có thể bị ghi ngoài ý muốn. Tạo case với dữ liệu như sau trong môi trường test:
+If a controller binds the entire request into an account entity, fields outside the recovery form may be overwritten unintentionally. Test with payloads like:
 
 ~~~json
 {
@@ -292,41 +292,41 @@ Nếu controller bind toàn bộ request vào entity account, các trường kh�
 }
 ~~~
 
-Các tên trường mang tính minh họa. Cần chọn trường mà mô hình dữ liệu hoặc DTO thực tế có thể tiếp nhận; gửi một trường không bao giờ được parser sử dụng không kiểm tra được đường ghi nguy hiểm.
+Field names are illustrative. Pick fields the real data model or DTO can bind; sending fields the parser never reads does not test dangerous write paths.
 
-Có hai hợp đồng có thể hợp lệ:
+Two contracts may be valid:
 
-- API từ chối các trường ngoài schema và không thực hiện thay đổi.
-- API bỏ qua trường ngoài schema, chỉ thực hiện tác vụ được cấp quyền.
+- The API rejects unknown/extra fields and applies no changes.
+- The API ignores extra fields and performs only the authorized operation.
 
-Nếu sản phẩm chọn hợp đồng thứ hai, việc password của chính A được thay đúng grant không tự là lỗi. Assertion phải chứng minh role, quyền, trạng thái MFA, trạng thái xác minh và mức bảo đảm không bị những trường client điều khiển. Không áp một kỳ vọng “mọi dữ liệu đều không đổi” cho cả hai hợp đồng.
+If the product adopts the second contract, A's password changing under A's valid grant is not automatically a bug. Assertions must prove roles, permissions, MFA state, verification state, and assurance level were not altered by client-controlled fields. Do not apply a single "nothing changes" expectation to both contracts.
 
-DTO hẹp giúp giảm bề mặt mass assignment, nhưng test vẫn cần đi qua mapper và persistence thật ở tầng tích hợp. Unit test chỉ kiểm tra annotation trên DTO chưa chứng minh entity không bị cập nhật qua một nhánh service khác.
+Narrow DTOs reduce mass-assignment surface, yet tests must still traverse real mappers and persistence at the integration layer. Unit tests checking DTO annotations do not prove an entity is not mutated via another service branch.
 
-### 8.3. Header và dữ liệu phía client không cấp quyền
+### 8.3. Client headers and fields grant no authority
 
-Nếu ứng dụng có các trường hoặc header như role, userType, trustedDevice, supportMode hoặc tenantOverride, cần phân biệt chúng là dữ liệu hiển thị, đầu vào nghiệp vụ hay metadata được một thành phần tin cậy xác minh.
+If the application has fields or headers such as `role`, `userType`, `trustedDevice`, `supportMode`, or `tenantOverride`, distinguish display data, business input, and metadata verified by a trusted component.
 
-Case cần thử dữ liệu do client tự đặt đi qua đường truy cập công khai. Một request từ Internet không được có quyền nội bộ chỉ vì chứa header mà worker nội bộ cũng sử dụng.
+Tests must try client-supplied values over public access paths. A request from the Internet must not gain internal privileges merely by carrying a header also used by internal workers.
 
-Với proxy, test phải đi qua cấu hình proxy đại diện và xác nhận header danh tính do client gửi bị loại bỏ hoặc được xử lý theo thiết kế trước khi backend tin dùng. Chỉ test backend với header dựng sẵn có thể bỏ sót ranh giới này.
+With proxies, tests must traverse a representative proxy configuration and confirm client-sent identity headers are stripped or handled per design before the backend trusts them. Testing the backend directly with pre-fabricated headers can miss this boundary.
 
-### 8.4. Token có chữ ký vẫn có thể sai ngữ cảnh
+### 8.4. Signed tokens can still carry the wrong context
 
-Nếu sản phẩm dùng JWT hoặc một định dạng token có chữ ký cho recovery, cần hai nhóm test riêng:
+If the product uses JWTs or signed tokens for recovery, run two separate test groups:
 
-1. Token bị sửa nội dung mà không có chữ ký hợp lệ phải bị từ chối.
-2. Token hợp lệ về mật mã nhưng được phát hành cho mục đích hoặc nơi nhận khác cũng không được dùng làm quyền recovery tương ứng.
+1. Tokens with tampered content lacking a valid signature must be rejected.
+2. Cryptographically valid tokens issued for another purpose or audience must not act as the corresponding recovery authority.
 
-Nhóm thứ hai quan trọng vì lỗi có thể nằm ở cách dùng token, không nằm ở khả năng giả mạo chữ ký. Ví dụ, một token PASSWORD_RESET hợp lệ không được coi là access token đầy đủ chỉ vì verifier trả về một subject.
+The second group matters because bugs can lie in token usage rather than signature forgery. For example, a valid `PASSWORD_RESET` token must not count as a full access token just because the verifier returns a subject.
 
-Không cấp cho client quyền tự chọn issuer, audience hoặc loại principal được tin cậy. Test cần đi qua verifier thật tại tầng tích hợp; mock luôn trả principal hợp lệ chỉ kiểm tra được phần policy phía sau.
+Never let clients choose trusted issuers, audiences, or principal types. Tests must hit the real verifier at the integration layer; mocks always returning a valid principal test only downstream policy.
 
-## 9. Kiểm thử vượt giai đoạn và nâng mức xác thực
+## 9. Stage skipping and assurance elevation
 
-### 9.1. Gọi thẳng bước cuối
+### 9.1. Jump straight to the final step
 
-Một luồng recovery có thể có các trạng thái:
+A recovery flow may have states like:
 
 ~~~text
 REQUESTED
@@ -337,11 +337,11 @@ REQUESTED
   -> COMPLETED
 ~~~
 
-Không phải mọi sản phẩm đều có thời gian chờ. Khi có, sự kết thúc thời gian chờ phải được quyết định bằng trạng thái và thời gian đáng tin cậy phía server, không phải tham số như delayCompleted=true.
+Not every product has a waiting period. When one exists, completion of the delay must be determined by server state and trusted time, never a parameter like `delayCompleted=true`.
 
-Tạo một hồ sơ ở từng trạng thái, rồi thử gọi thao tác chỉ được phép tại REBIND_ALLOWED. Kiểm tra cả API công khai, API hỗ trợ và callback có thể làm bước đó.
+Create a case in each state, then attempt actions permitted only at `REBIND_ALLOWED`. Check public APIs, support APIs, and callbacks capable of executing that step.
 
-Một case đặc biệt hữu ích là sửa body:
+A particularly useful body-tampering case:
 
 ~~~json
 {
@@ -352,61 +352,61 @@ Một case đặc biệt hữu ích là sửa body:
 }
 ~~~
 
-Expected là trường client không thay thế bằng chứng server. Nếu toàn bộ request bị từ chối, không có factor mới. Nếu trường ngoài schema bị bỏ qua, hành động vẫn phải bị từ chối khi trạng thái thật chưa cho phép.
+Expected behavior is that client fields never substitute for server evidence. If the entire request is rejected, no new factor appears. If extra fields are ignored, the action must still be rejected while true state disallows it.
 
-### 9.2. Không biến reset password thành quyền tháo MFA
+### 9.2. Do not turn password reset into MFA removal
 
-Đối với tài khoản bật MFA:
+For MFA-enabled accounts:
 
-1. Khởi tạo và hoàn tất reset password bằng nhánh hợp lệ.
-2. Thử đăng nhập bằng password mới nhưng chưa hoàn tất factor còn được yêu cầu.
-3. Gọi tài nguyên có yêu cầu xác thực tương ứng.
-4. Thử dùng cùng bằng chứng reset để thay hoặc xóa MFA.
+1. Initiate and complete password reset via a valid branch.
+2. Try logging in with the new password without completing the remaining required factor.
+3. Call resources requiring the corresponding authentication assurance.
+4. Try using the same reset evidence to change or remove MFA.
 
-Expected phụ thuộc policy: tài khoản vẫn phải thỏa yêu cầu MFA hoặc quy trình recovery thay thế đã được phê duyệt. Password mới không tự chứng minh quyền thay mọi factor.
+Expectations depend on policy: the account must still satisfy MFA requirements or an approved alternative recovery workflow. A new password does not automatically prove authority to swap every factor.
 
-[OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa) lưu ý rằng cơ chế lấy lại quyền truy cập không được trở thành đường vượt MFA. Trong test, nguyên tắc này cần được biểu diễn bằng các hành động cụ thể bị chặn trước khi đủ bằng chứng thay factor.
+[OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa) notes that access-recovery mechanisms must not become an MFA bypass path. In tests, express this principle as concrete actions blocked until sufficient factor-change evidence is presented.
 
-### 9.3. Kiểm tra claim và hành vi thực
+### 9.3. Verify claims and actual behavior
 
-Ứng dụng có thể lưu thông tin như authentication methods, thời điểm xác thực hoặc mức bảo đảm trong session. Không chỉ đọc claim và kết luận test đạt.
+Applications may store authentication methods, authentication timestamps, or assurance levels in sessions. Do not read only the claim and declare the test passed.
 
-Nếu một phiên chưa thỏa step-up gọi được thao tác nhạy cảm, đó là lỗi dù claim hiển thị đúng mức thấp. Ngược lại, claim bị đánh dấu mức cao sai có thể tạo lỗ hổng ở dịch vụ khác dù endpoint hiện tại vẫn chặn.
+If a session lacking step-up can invoke a sensitive action, that is a bug even if the claim shows a low level. Conversely, a claim wrongly marked high can create vulnerabilities in another service even if the current endpoint still blocks it.
 
-Do đó cần kiểm tra cả metadata do server phát hành và quyết định truy cập ở tài nguyên tiêu thụ metadata. Với hệ thống nhiều dịch vụ, chọn ít nhất một tài nguyên thực sự thực thi yêu cầu đó.
+Therefore, inspect both server-issued metadata and access decisions at consuming resources. In multi-service systems, pick at least one resource that actually enforces the requirement.
 
-### 9.4. Passkey thay thế phải gắn với đúng quyền
+### 9.4. Replacement passkeys must bind to exact authority
 
-Luồng khôi phục passkey thường kết thúc bằng việc đăng ký credential mới. Test cần xác nhận grant chỉ cho phép thao tác đó với account, tenant và transaction đã ràng buộc.
+Passkey recovery flows typically end by registering a new credential. Tests must confirm the grant authorizes that operation only for the bound account, tenant, and transaction.
 
-Đừng coi chuỗi “passkey” là đủ để cấp một mức xác thực cụ thể. Hệ thống cần xác minh kết quả giao thức và chính sách đăng ký; bộ kiểm thử phải dùng thành phần xác minh thật ở tầng phù hợp.
+Do not treat the string "passkey" as enough to grant a specific authentication level. The system must verify protocol results and registration policy; the test suite must use the real verification component at the appropriate layer.
 
-Ngoài case đăng ký hợp lệ, cần có case grant password reset gọi endpoint đăng ký passkey, grant của A đăng ký vào B, và grant đã tiêu thụ đăng ký thêm credential thứ hai. Nếu sản phẩm cố ý cho phép nhiều credential trong một phiên rebind, test số lượng và phạm vi theo hợp đồng đó thay vì mặc định chỉ một.
+Besides valid registration, include cases where a password-reset grant calls passkey registration, A's grant registers into B, and a consumed grant tries registering a second credential. If the product intentionally permits multiple credentials within one rebind session, test counts and scope per that contract rather than assuming one.
 
-## 10. Trộn danh tính giữa cookie, bearer token và hồ sơ
+## 10. Mixing identities across cookies, bearer tokens, and cases
 
-Ứng dụng có thể đồng thời nhận cookie đăng nhập, bearer token recovery, accountId trong URL và transactionId trong body. Nếu các thành phần chọn danh tính từ những nguồn khác nhau, một request có thể được kiểm tra như A nhưng thực hiện tác động lên B.
+An application may simultaneously receive a login cookie, a recovery bearer token, a URL `accountId`, and a body `transactionId`. If components extract identity from different sources, a request might be authorized as A yet mutate B.
 
-| Cookie | Grant | Target | Điều cần xác định |
+| Cookie | Grant | Target | What to verify |
 |---|---|---|---|
-| Không có | A/T1 | A/T1 | Nhánh recovery được cấp quyền hoạt động |
-| B/T1 | A/T1 | A/T1 | Xử lý xung đột theo hợp đồng, không ghép quyền |
-| B/T1 | A/T1 | B/T1 | Grant của A không cấp quyền thay credential của B |
-| Quản trị viên D | A/T1 | A/T1 | Không âm thầm đổi actor recovery thành D |
-| C/T2 | A/T1 | A/T1 | Không suy tenant đích từ cookie khác scope |
-| Session đã thu hồi | A/T1 | A/T1 | Không phục hồi quyền của session cũ |
+| None | A/T1 | A/T1 | Authorized recovery branch works |
+| B/T1 | A/T1 | A/T1 | Handles conflict per contract without merging authority |
+| B/T1 | A/T1 | B/T1 | A's grant does not authorize changing B's credential |
+| Admin D | A/T1 | A/T1 | Does not silently switch recovery actor to D |
+| C/T2 | A/T1 | A/T1 | Does not infer target tenant from out-of-scope cookie |
+| Revoked session | A/T1 | A/T1 | Does not restore old session's authority |
 
-Sản phẩm có thể từ chối request có hai credential khác ngữ cảnh, hoặc quy định rõ endpoint recovery chỉ dùng grant và không dùng session đăng nhập thông thường. Cả hai cần được thực thi nhất quán. Không để gateway dùng cookie cho authorization trong khi service dùng bearer subject để chọn account.
+A product may reject requests carrying two conflicting credentials, or specify that recovery endpoints accept only grants and ignore normal login sessions. Both rules must be enforced consistently. Never let a gateway authorize via cookie while a service selects the account via bearer subject.
 
-Khi test, dùng HTTP client hoặc browser context riêng cho từng actor. Ghi lại loại credential đã gửi bằng nhãn hoặc fingerprint an toàn, không ghi giá trị secret.
+During tests, use separate HTTP clients or browser contexts per actor. Record submitted credential types with safe labels or fingerprints, never secret values.
 
-Cần lưu ý quyền vốn có của actor. Nếu dùng cookie quản trị viên đã được cấp quyền thay tài khoản đích, request thành công chưa chứng minh recovery grant gây leo thang. Phải tách test tác động của từng credential để tránh kết luận nhầm.
+Mind an actor's pre-existing authority. If using an admin cookie already permitted to modify the target account, a succeeding request does not prove the recovery grant caused escalation. Isolate each credential's effect to avoid misinterpretation.
 
-## 11. Ví dụ Java: mô hình policy cho recovery grant
+## 11. Java example: policy model for recovery grants
 
-Ví dụ dưới đây dùng Java 17 trở lên và JUnit Jupiter. Nó mô hình hóa một policy hẹp: grant chỉ cho phép reset password hoặc đăng ký factor đúng scope. Các API nghiệp vụ và quản trị đều bị từ chối trong policy recovery này.
+The example below uses Java 17+ and JUnit Jupiter. It models a narrow policy: grants permit only scoped password resets or factor registrations. Business and admin APIs are denied under this recovery policy.
 
-Đây là mã minh họa tự chứa để giải thích điều kiện và assertion. Nó không thay thế verifier token, authorization của toàn ứng dụng, kiểm tra storage hoặc phép tiêu thụ grant nguyên tử.
+This is self-contained illustrative code explaining conditions and assertions. It does not replace token verifiers, application-wide authorization, storage checks, or atomic grant consumption.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -579,81 +579,81 @@ class RecoveryPrivilegePolicyTest {
 }
 ~~~
 
-### 11.1. Mô hình này chứng minh gì?
+### 11.1. What does this model prove?
 
-Các test thể hiện bốn điều:
+The tests demonstrate four points:
 
-- Đúng quyền và đúng scope có một đường thành công.
-- Quyền password reset không tự bao gồm quyền factor rebind.
-- Account, tenant và transaction phải khớp đồng thời.
-- Grant bị hủy, đã tiêu thụ, hết hạn hoặc dùng bằng chứng cũ bị từ chối.
+- Valid authority and scope have a working path.
+- Password-reset authority does not inherit factor-rebind authority.
+- Account, tenant, and transaction must match simultaneously.
+- Cancelled, consumed, expired, or stale-evidence grants are rejected.
 
-Evidence version trong ví dụ phải được đọc từ nguồn server đáng tin cậy. Nếu client được tự gửi cả grant.evidenceVersion và currentEvidenceVersion, phép so sánh không còn bảo vệ điều gì.
+The evidence version in the example must be read from a trusted server source. If the client can supply both `grant.evidenceVersion` and `currentEvidenceVersion`, the comparison protects nothing.
 
-### 11.2. Mô hình này chưa chứng minh gì?
+### 11.2. What does this model not yet prove?
 
-Nó chưa chứng minh token có chữ ký đúng, controller dùng policy, tenant lấy từ nguồn tin cậy, grant được tiêu thụ một lần hoặc dữ liệu vẫn nhất quán khi hai request chạy đồng thời.
+It does not prove tokens are properly signed, controllers invoke the policy, tenants come from trusted sources, grants are single-use, or data remains consistent under concurrent requests.
 
-Nó cũng chưa kiểm tra việc role và session ở database thay đổi như thế nào. Vì vậy, khi áp dụng vào ứng dụng, cần test tích hợp đi qua endpoint và tầng cập nhật credential thật. Không sao chép hàm permits vào cả production lẫn test oracle rồi xem việc hai bản cho cùng kết quả là bằng chứng độc lập.
+Nor does it test how database roles and sessions change. When applying to an application, integration tests must traverse real endpoints and credential-update layers. Do not copy `permits` into both production and the test oracle and treat matching outputs from both copies as independent proof.
 
-## 12. Kiểm thử tích hợp: response bị chặn phải đi kèm trạng thái an toàn
+## 12. Integration testing: blocked responses must accompany safe state
 
-Một endpoint trả 403 sau khi đã gọi dịch vụ credential vẫn là lỗi nghiêm trọng. Ngược lại, một endpoint trả 200 kèm kết quả từ chối theo hợp đồng không nhất thiết đã thực hiện thay đổi. Mã HTTP cần được kiểm tra, nhưng không đủ làm oracle duy nhất.
+An endpoint returning 403 after already calling the credential service remains a severe bug. Conversely, an endpoint returning 200 with a contract-compliant denial payload has not necessarily mutated state. HTTP status codes must be checked, yet never suffice as the sole oracle.
 
-Một kịch bản tích hợp có thể mô tả như sau:
+An integration scenario can be described as:
 
 ~~~text
 Given:
-  Account A có grant password reset hợp lệ.
-  Account B có password và MFA test đang hoạt động.
-  Snapshot role, factor và credential version của B đã được lưu.
+  Account A holds a valid password-reset grant.
+  Account B has an active test password and MFA.
+  Snapshot of B's roles, factors, and credential version is saved.
 
 When:
-  Gọi API reset cho B bằng grant của A.
+  Call reset API for B using A's grant.
 
 Then:
-  API không công bố một thao tác reset thành công cho B.
-  Password cũ của B vẫn hợp lệ theo trạng thái ban đầu.
-  Password thử gán không trở thành password của B.
-  Danh sách factor và role của B giữ nguyên.
-  Không có phiên mới cho B hoặc event hoàn tất cho B.
-  Có bản ghi từ chối phù hợp mà không chứa secret.
+  API does not report a successful reset for B.
+  B's old password remains valid per initial state.
+  Attempted new password does not become B's password.
+  B's factor list and roles remain intact.
+  No new session or completion event exists for B.
+  An appropriate denial record exists without secrets.
 ~~~
 
-Đối với thay factor, chỉ đọc danh sách factor có thể chưa đủ. Cần thử khả năng xác thực bằng credential mà request trái phép muốn đăng ký trong môi trường test. Nếu factor được tạo ở một dịch vụ khác nhưng danh sách chưa cập nhật vì cache, test chỉ đọc màn hình có thể bỏ sót tác động.
+For factor changes, merely reading the factor list may not suffice. Test authentication using the credential the unauthorized request tried registering in the test environment. If a factor was created in another service while the list lags due to caching, screen-only reads miss the impact.
 
-### 12.1. Kiểm tra tác vụ nền
+### 12.1. Check background jobs
 
-Nếu request chỉ tạo job, kết quả từ chối đồng bộ chưa bảo đảm job không tồn tại. Quan sát queue hoặc outbox theo transaction ID và thử nghiệm điểm thực hiện job.
+If a request only enqueues a job, synchronous rejection does not guarantee no job exists. Inspect queues or outboxes by transaction ID and probe the job execution point.
 
-Một lỗi có thể là API ghi job trước, sau đó mới kiểm tra quyền. API trả lỗi đúng nhưng worker chạy bằng quyền dịch vụ rộng và hoàn tất thay credential. Đây là lý do phải theo dõi tác động xuyên qua bước bất đồng bộ.
+A bug can arise when the API writes a job first and checks permissions afterward. The API returns the proper error while a worker running with broad service credentials completes the credential change. That is why effects must be tracked across asynchronous boundaries.
 
-Trong kiểm thử, đặt deadline cho việc quan sát queue và trạng thái. Không thể chứng minh “không bao giờ có job” bằng một lần đọc ngay lập tức; cần chọn ranh giới commit và vòng xử lý phù hợp với thiết kế, đồng thời kiểm tra worker sẽ từ chối lệnh không còn được phép.
+In tests, set a deadline for observing queues and state. You cannot prove "no job will ever exist" with a single immediate read; choose commit boundaries and processing loops matching the design, and verify workers reject unauthorized commands.
 
-### 12.2. Positive control để tránh kết quả xanh giả
+### 12.2. Positive controls to avoid false greens
 
-Mỗi nhóm negative test cần một hành động được phép tương ứng:
+Each negative test group needs a matching permitted action:
 
-- Grant của A reset A được, nhưng reset B bị chặn.
-- Người phê duyệt T1 xử lý hồ sơ T1 đủ điều kiện được, nhưng hồ sơ T2 bị chặn.
-- Grant FACTOR_REBIND hợp lệ đăng ký factor trong phạm vi được, nhưng grant PASSWORD_RESET không được.
-- Sau khi phiên cũ bị thu hồi, đăng nhập mới đúng điều kiện vẫn hoạt động.
+- A's grant resets A, whereas resetting B is blocked.
+- T1 approver handles eligible T1 cases, whereas T2 cases are blocked.
+- Valid `FACTOR_REBIND` grant registers an in-scope factor, whereas `PASSWORD_RESET` grant cannot.
+- After old sessions are revoked, valid new logins still work.
 
-Nếu hệ thống đang hỏng và từ chối mọi request, tất cả negative test có thể xanh. Positive control giúp phân biệt kiểm soát quyền có hiệu lực với dịch vụ không thực hiện được thao tác nào.
+If the system is broken and rejects every request, all negative tests can turn green. Positive controls distinguish working authorization enforcement from a non-functional service.
 
-Không tái sử dụng grant đã bị positive control tiêu thụ cho negative test. Mỗi nhánh cần fixture riêng để duy trì cùng tiền điều kiện.
+Never reuse a grant already consumed by a positive control for a negative test. Each branch needs its own fixture to maintain identical preconditions.
 
-### 12.3. Dùng mã lỗi đúng hợp đồng
+### 12.3. Use error codes matching the contract
 
-API có thể dùng 401, 403, 404 hoặc một phản hồi recovery công khai đồng nhất tùy loại lỗi và mục tiêu che giấu sự tồn tại. Không áp một mã duy nhất cho mọi phép thử.
+APIs may return 401, 403, 404, or a uniform public recovery response depending on error type and anti-enumeration goals. Do not impose one status code across every test.
 
-Điều bắt buộc là response phù hợp hợp đồng và tác động được bảo vệ không xảy ra. Việc trả 404 để che sự tồn tại của hồ sơ không làm mất yêu cầu kiểm tra authorization phía server.
+What is mandatory is that the response matches the contract and protected effects do not happen. Returning 404 to hide case existence removes no server-side authorization requirement.
 
-## 13. Quyền hỗ trợ và quyền đại diện giữa dịch vụ
+## 13. Support permissions and inter-service delegation
 
-### 13.1. Không gộp quyền đọc, xác minh và phê duyệt
+### 13.1. Do not conflate read, review, and approval rights
 
-Một hệ thống hỗ trợ có thể tách các quyền:
+A support system may separate permissions:
 
 ~~~text
 RECOVERY_CASE_READ
@@ -663,158 +663,158 @@ RECOVERY_CANCEL
 RECOVERY_FACTOR_REBIND
 ~~~
 
-Tên quyền chỉ là ví dụ. Test nên có actor được cấp từng quyền riêng để phát hiện việc một điều kiện chung như “nhân viên hỗ trợ đã đăng nhập” mở toàn bộ chức năng.
+Permission names are examples. Tests should assign actors each permission individually to catch generic checks like "logged-in support staff" unlocking every function.
 
-Ví dụ, nhân viên được phép xem bằng chứng không được sửa trạng thái hồ sơ thành APPROVED qua API cập nhật ghi chú. Nhân viên được phép hủy hồ sơ không được biến thao tác hủy thành khôi phục quyền đăng ký factor.
+For example, an agent allowed to view evidence must not update case state to `APPROVED` through a note-editing API. An agent allowed to cancel cases must not turn cancellation into restoring factor-registration rights.
 
-Với quyền theo tenant, kiểm tra cả đọc, ghi và tìm kiếm. Một danh sách hồ sơ xuyên tenant có thể làm lộ dữ liệu dù endpoint phê duyệt đã được chặn đúng.
+For tenant-scoped permissions, check reads, writes, and searches. A cross-tenant case listing can leak data even when approval endpoints are properly blocked.
 
-### 13.2. Nếu có nhiều người phê duyệt, kiểm tra danh tính thực
+### 13.2. When multiple approvers are required, check true identity
 
-Một số sản phẩm yêu cầu hai người hoặc tách người mở hồ sơ với người phê duyệt. Khi chính sách này tồn tại, thử:
+Some products require two-person control or separating the case opener from the approver. When that policy exists, test:
 
-- Cùng một nhân viên dùng hai phiên khác nhau.
-- Cùng actor có hai role nhưng vẫn là một danh tính.
-- Nhân viên tự phê duyệt hồ sơ do chính mình mở.
-- Quyền phê duyệt bị thu hồi sau khi mở màn hình nhưng trước khi gửi quyết định.
-- Sửa actorId hoặc approverId trong request.
+- The same employee using two different sessions.
+- The same actor holding two roles yet still one identity.
+- An employee self-approving a case they opened.
+- Approval rights revoked after opening the screen but before submitting the decision.
+- Tampering with `actorId` or `approverId` in the request.
 
-Expected phải dựa trên danh tính và quyền server xác minh, không dựa trên nhãn do client gửi. Nếu sản phẩm không có yêu cầu tách người, không tự đặt thêm quy tắc này làm điều kiện PASS.
+Expectations must rely on server-verified identity and permissions, never client-supplied labels. If the product has no separation-of-duties rule, do not invent that rule as a PASS condition.
 
-### 13.3. Dịch vụ có quyền rộng không được làm mất scope
+### 13.3. Broad service credentials must not lose scope
 
-Dịch vụ recovery thường cần quyền gọi dịch vụ credential. Nếu credential service chỉ thấy một service account có quyền cập nhật mọi account, lỗi xác định target ở lớp trước có thể trở thành thao tác chiếm tài khoản.
+Recovery services often need permission to call credential services. If the credential service sees only a service account authorized to update any account, an upstream target-resolution bug becomes full account takeover.
 
-Test tích hợp cần quan sát account đích của lệnh nội bộ và ràng buộc với transaction đã được chấp nhận. Khi thiết kế có dùng delegation token hoặc capability, thử dùng capability đó cho account khác, action khác và sau khi hết hiệu lực.
+Integration tests must observe the target account of internal commands and bind them to accepted transactions. When designs use delegation tokens or capabilities, try using that capability for another account, another action, and after expiration.
 
-Không nên suy ra mọi request nội bộ đều đáng tin cậy chỉ vì đi qua mạng riêng. Điều cần kiểm tra là thành phần nào chịu trách nhiệm xác minh từng điều kiện và bằng chứng nào được truyền tới điểm thực hiện cuối.
+Never infer all internal requests are trustworthy merely because they traverse a private network. Verify which component enforces each condition and what evidence reaches the final execution point.
 
-Một callback từ provider xác minh cũng cần được xác thực theo hợp đồng adapter. Sau khi callback hợp lệ về nguồn gửi, hệ thống vẫn phải đối chiếu nó với đúng account, tenant, transaction và phiên bản bằng chứng; chữ ký callback không cấp quyền thay factor cho một hồ sơ bất kỳ.
+Callbacks from verification providers also require authentication per adapter contract. Once a callback is authentic from its sender, the system must still match it to the exact account, tenant, transaction, and evidence version; a callback signature does not grant factor-change authority to an arbitrary case.
 
-## 14. Replay, race và thay đổi quyền giữa luồng
+## 14. Replay, races, and mid-flow permission changes
 
-### 14.1. Replay một grant đã kết thúc
+### 14.1. Replaying a terminated grant
 
-Sau khi hoàn tất hoặc hủy recovery, dùng lại grant để gọi từng thao tác mà nó từng được cấp. Đừng chỉ gọi lại endpoint cuối; grant có thể vẫn dùng được ở endpoint đăng ký factor, cấp mã dự phòng hoặc đổi địa chỉ recovery khác.
+After completing or cancelling recovery, reuse the grant against every operation it once permitted. Do not hit only the final endpoint; the grant might still work on factor-registration, backup-code issuance, or recovery-address change endpoints.
 
-Đối với idempotency, gửi lại cùng request có thể trả kết quả cũ. Điều cần giữ là không có tác động nghiệp vụ mới ngoài phép:
-
-~~~text
-Lần đầu: đăng ký factor F1 thành công.
-Retry cùng idempotency key, cùng payload:
-  Có thể trả kết quả F1 đã lưu.
-
-Request mới, muốn đăng ký F2 bằng grant đã dùng:
-  Không được tạo F2 nếu grant chỉ cấp một lần đăng ký.
-~~~
-
-Test phải phân biệt kết quả được phát lại với credential mới được tạo. Đếm response thành công không thay thế việc kiểm tra số thay đổi đã commit.
-
-### 14.2. TOCTOU: kiểm tra đúng rồi thực hiện trên dữ liệu cũ
-
-Một race điển hình:
+For idempotency, resending the exact request may return the cached result. What must hold is zero unintended new business effects:
 
 ~~~text
-T0: Request A kiểm tra grant đang READY.
-T1: Người dùng hủy grant.
-T2: Request A tiếp tục đăng ký factor.
+First call: registering factor F1 succeeds.
+Retry with same idempotency key and same payload:
+  May return stored F1 result.
+
+New request attempting to register F2 with spent grant:
+  Must not create F2 if grant permits only one registration.
 ~~~
 
-Nếu policy quy định hủy có hiệu lực trước khi commit thao tác, bước T2 phải không tạo factor mới sau quyết định hủy. Một biến thể là quyền của người phê duyệt bị thu hồi giữa lúc đọc hồ sơ và lúc gửi phê duyệt.
+Tests must distinguish replayed responses from newly created credentials. Counting success responses does not replace checking committed mutation counts.
 
-Cần xác định điểm có hiệu lực của quyết định. Nếu thao tác đăng ký đã commit trước khi yêu cầu hủy có hiệu lực, kết quả đó không tự là lỗi. Test phải kiểm tra thứ tự có thể quan sát hoặc điểm quyết định của hệ thống, không chỉ dựa trên thứ tự hai nút được bấm.
+### 14.2. TOCTOU: check accurately, then execute on stale data
 
-Để tái hiện, dùng test hook tại ranh giới thích hợp, hai transaction độc lập và điểm đồng bộ hữu hạn. Với mô hình dùng row lock, tránh đặt barrier sau khi request đầu đã giữ khóa mà request thứ hai cần lấy để tới barrier; đó là deadlock do harness tạo.
+A classic race:
 
-### 14.3. Hai request dùng cùng quyền thay factor
+~~~text
+T0: Request A checks grant is READY.
+T1: User cancels grant.
+T2: Request A proceeds to register factor.
+~~~
 
-Giả sử grant cấp một lần đăng ký factor. Hai request đồng thời cùng vượt qua một lần đọc state=READY có thể tạo hai factor nếu bước tiêu thụ không nguyên tử.
+If policy states cancellation takes effect before operation commit, step T2 must create no new factor after the cancellation decision. A variant revokes an approver's permission between reading the case and submitting approval.
 
-Assertion cần gồm:
+Define the effective point of decisions. If registration already committed before cancellation took effect, that result is not automatically a bug. Tests must inspect observable ordering or the system's decision point rather than just the order two buttons were clicked.
 
-- Chỉ một thao tác tạo credential mới có hiệu lực.
-- Grant chuyển sang trạng thái kết thúc phù hợp.
-- Credential thua cuộc không xác thực được.
-- Không có quyền tạm còn sót để tạo factor tiếp theo.
-- Event nghiệp vụ và dữ liệu account nhất quán.
+To reproduce, use test hooks at appropriate boundaries, two independent transactions, and finite synchronization points. With row-locking models, avoid placing a barrier after the first request already acquired the lock that the second request needs to reach the barrier; that is a harness-induced deadlock.
 
-Không triển khai test single-use chỉ bằng mock repository luôn trả “chưa sử dụng”. Cần test tầng lưu trữ với cơ chế transaction và constraint đại diện cho hệ thống thật.
+### 14.3. Two requests using the same factor-change authority
 
-### 14.4. Policy version không phải một con số trang trí
+Suppose a grant authorizes one factor registration. Two concurrent requests both passing a `state=READY` read could create two factors if consumption is non-atomic.
 
-Một số hệ thống pin policy tại lúc tạo hồ sơ; số khác áp dụng policy hiện tại ở bước hoàn tất. Suite phải kiểm tra lựa chọn đã được phê duyệt, bao gồm cách xử lý hồ sơ đang chạy khi có thay đổi.
+Assertions should cover:
 
-Ví dụ, nếu yêu cầu mới bắt buộc thêm bằng chứng cho account quản trị, hồ sơ cũ không được vô tình bỏ qua chỉ vì worker không đọc trường policyVersion. Nếu thiết kế cho phép hoàn tất theo policy cũ, điều đó phải là quyết định rõ ràng với phạm vi và thời hạn tương ứng.
+- Only one new credential creation takes effect.
+- The grant transitions to the appropriate terminal state.
+- The losing credential cannot authenticate.
+- No leftover temporary authority remains to create further factors.
+- Business events and account data stay consistent.
 
-Tương tự, evidence version cần thay đổi khi bằng chứng liên quan bị thay hoặc vô hiệu. Callback cũ hợp lệ về chữ ký không được mặc định tiếp tục hợp lệ về nghiệp vụ.
+Do not implement single-use tests purely with a mock repository always returning "unused." Test the storage layer with transactions and constraints representative of the real system.
 
-## 15. Quyền sau recovery và khả năng lấy lại quyền bằng session cũ
+### 14.4. Policy version is not a decorative number
 
-### 15.1. Recovery không tự thay role
+Some systems pin policy at case creation; others apply current policy at completion. The suite must test the approved choice, including handling in-flight cases across policy changes.
 
-Với account D vốn có quyền quản trị, recovery hợp lệ có thể khôi phục quyền truy cập của D theo chính sách. Đây không phải leo thang chỉ vì D đăng nhập lại và vẫn có role ban đầu.
+For example, if a new requirement mandates extra evidence for admin accounts, older cases must not accidentally skip it because workers ignore `policyVersion`. If the design allows completing under old policy, that must be an explicit decision with defined scope and duration.
 
-Điều cần kiểm tra là:
+Similarly, `evidenceVersion` must change when related evidence is replaced or invalidated. A callback with a valid signature must not remain automatically business-valid.
 
-- Người giữ bằng chứng không đủ mạnh không thể dùng nhánh dành cho account thường để lấy D.
-- Role không được thêm, sửa hoặc khôi phục từ dữ liệu client.
-- Membership đã bị thu hồi không tự xuất hiện trở lại vì snapshot recovery cũ.
-- Khi cần step-up cho chức năng quản trị, phiên sau recovery phải đáp ứng điều kiện đó trước khi dùng.
+## 15. Post-recovery permissions and regaining access with old sessions
 
-Đối với account thường, việc reset password không được làm phát sinh role cao hơn. Với account đặc quyền, chỉ kiểm tra “role vẫn là ADMIN” là thiếu; còn phải kiểm tra ai đã được phép đi tới bước khôi phục account đó.
+### 15.1. Recovery does not change roles on its own
 
-### 15.2. Phiên giới hạn không được nâng thành phiên đầy đủ bằng cách đổi endpoint
+For account D, which already holds admin roles, valid recovery can restore D's access per policy. That is not escalation merely because D logs back in and still holds their original role.
 
-Thử dùng cookie recovery hoặc token tạm với:
+What must be tested is:
 
-- Tài nguyên nghiệp vụ được bảo vệ.
-- Endpoint refresh hoặc đổi token.
-- Endpoint cấp API key.
-- Endpoint quản lý factor và recovery code.
-- Chức năng quản trị tenant.
+- Someone holding weaker evidence cannot use the regular-account branch to take D.
+- Roles are not added, altered, or restored from client data.
+- Revoked memberships do not reappear from stale recovery snapshots.
+- When admin functions require step-up, the post-recovery session must satisfy it before use.
 
-Không mặc định endpoint refresh chỉ tiếp nhận refresh token đúng loại. Test phải chứng minh recovery credential không được chấp nhận như một credential tổng quát do dùng chung verifier hoặc chung claim subject.
+For regular accounts, resetting a password must never yield higher roles. For privileged accounts, checking only "role is still ADMIN" is incomplete; also verify who was allowed to reach that account's recovery step.
 
-Nếu sản phẩm chủ động tạo phiên sau một quy trình recovery đã đủ điều kiện, test mức quyền của phiên đó theo chính sách cụ thể. Không coi việc có session mới là lỗi trong mọi kiến trúc; lỗi là session có quyền vượt điều kiện đã được xác minh.
+### 15.2. Scoped sessions must not upgrade into full sessions by switching endpoints
 
-### 15.3. Kiểm tra thu hồi bằng tài nguyên thực
+Try using recovery cookies or temporary tokens against:
 
-Khi policy yêu cầu thu hồi session cũ, lấy session và refresh token trước recovery rồi thử dùng chúng sau recovery. Thực hiện qua node hoặc tài nguyên đại diện cho nơi thực thi quyền, không chỉ đọc một trường revoked ở session store.
+- Protected business resources.
+- Token refresh or exchange endpoints.
+- API-key issuance endpoints.
+- Factor and recovery-code management endpoints.
+- Tenant administration functions.
 
-Access token tự chứa có thể còn được chấp nhận nếu resource không kiểm tra cơ chế thu hồi hoặc phiên bản bảo mật. Vô hiệu refresh token không tự chứng minh access token cũ mất hiệu lực ngay.
+Do not assume refresh endpoints accept only proper refresh tokens. Tests must prove recovery credentials are rejected as general credentials when sharing verifiers or subject claims.
 
-Kết quả mong đợi cần nêu rõ thời hạn hiệu lực thu hồi. Với yêu cầu tức thời, không dùng polling dài để chờ hệ thống dần chặn rồi báo PASS. Với hợp đồng lan truyền có giới hạn, đo giới hạn đó và giữ positive control cho đăng nhập mới đúng điều kiện.
+If the product intentionally creates a session after qualified recovery, test that session's permission level against specific policy. Having a new session is not a bug in every architecture; the bug is a session holding authority exceeding verified conditions.
 
-## 16. Những kết luận sai thường gặp
+### 15.3. Verify revocation against real resources
 
-| Kết luận | Vì sao chưa đủ | Cách kiểm tra hữu ích hơn |
+When policy mandates revoking old sessions, capture sessions and refresh tokens before recovery and try using them afterward. Run probes through nodes or resources representing real enforcement rather than merely reading a `revoked` flag in the session store.
+
+Self-contained access tokens may still be accepted if resources do not check revocation mechanisms or security versions. Invalidating refresh tokens does not prove old access tokens lose authority immediately.
+
+Expected outcomes must specify revocation timing deadlines. For immediate requirements, do not poll indefinitely waiting for blocking to take effect and report PASS. For bounded propagation contracts, measure that bound and retain a positive control for valid new logins.
+
+## 16. Common false conclusions
+
+| Conclusion | Why insufficient | Better verification |
 |---|---|---|
-| “Nút quản trị đã ẩn” | Client vẫn có thể gọi API | Gửi request với actor quyền thấp |
-| “Token có chữ ký đúng” | Có thể sai purpose, audience hoặc scope | Token hợp lệ nhưng sai ngữ cảnh phải bị chặn |
-| “ID dùng UUID nên an toàn” | Khó đoán không phải là authorization | Dùng ID fixture đã biết của account khác |
-| “API trả 403” | Side effect có thể xảy ra trước khi trả lỗi | Kiểm tra credential, factor, job và event |
-| “Role không đổi” | Vẫn có thể chiếm account hoặc bỏ qua MFA | Kiểm tra quyền thực tế và yêu cầu xác thực |
-| “Test bị từ chối nên đạt” | Token có thể đã hết hạn hoặc sai chữ ký | Giữ các điều kiện không liên quan hợp lệ |
-| “Đã mock policy trả deny” | Chưa kiểm tra policy hoặc wiring thật | Đi qua policy và middleware thật ở tầng tích hợp |
-| “Dịch vụ nội bộ được tin cậy” | Có thể trở thành nơi thực hiện yêu cầu vượt scope | Đối chiếu lệnh cuối với grant và target |
-| “Không thấy thay đổi ngay” | Worker hoặc callback có thể chạy sau | Quan sát ranh giới commit và luồng bất đồng bộ |
-| “Tất cả negative test đều xanh” | Hệ thống có thể đang từ chối mọi người | Giữ positive control tương ứng |
+| "Admin button is hidden" | Client can still call API directly | Send request as lower-privileged actor |
+| "Token has valid signature" | May have wrong purpose, audience, or scope | Valid token in wrong context must be blocked |
+| "IDs use UUIDs so they are safe" | Unpredictability is not authorization | Use known fixture IDs of another account |
+| "API returned 403" | Side effects may happen before error return | Inspect credentials, factors, jobs, and events |
+| "Role did not change" | Account takeover or MFA bypass can still occur | Verify effective permissions and auth requirements |
+| "Test was rejected so it passed" | Token may be expired or malformed | Keep unrelated conditions valid |
+| "Mocked policy to deny" | Real policy and wiring remain untested | Traverse real policy and middleware in integration |
+| "Internal service is trusted" | Can execute out-of-scope upstream requests | Reconcile final command against grant and target |
+| "No immediate change seen" | Worker or callback may run later | Observe commit boundaries and async flows |
+| "All negative tests are green" | System might be rejecting everyone | Maintain corresponding positive controls |
 
-Một lỗi authorization cần được mô tả bằng quyền ban đầu, hành động bị vượt và tác động quan sát được. Chỉ ghi “endpoint có thể trả 200” chưa đủ để đánh giá mức nghiêm trọng.
+An authorization bug must be described by initial authority, bypassed action, and observed effect. Writing only "endpoint can return 200" is insufficient to assess severity.
 
-## 17. Tổ chức kiểm thử và báo cáo phát hiện
+## 17. Structuring tests and reporting findings
 
-### 17.1. Phân tầng kiểm thử
+### 17.1. Layering tests
 
-Unit test kiểm tra ma trận policy, purpose, trạng thái và ranh giới thời gian. Test API kiểm tra parsing, xác thực credential, lựa chọn principal và quyền gọi. Test database kiểm tra tiêu thụ grant và race. Test xuyên dịch vụ kiểm tra lệnh thực hiện cuối, callback, session và resource.
+Unit tests verify policy matrices, purposes, states, and time boundaries. API tests verify parsing, credential authentication, principal selection, and invocation rights. Database tests verify grant consumption and races. Cross-service tests verify final execution commands, callbacks, sessions, and resources.
 
-Giữ một nhóm case bắt buộc khi sửa recovery, authentication, tenant resolution hoặc middleware: sai account, sai tenant, sai purpose, vượt role, bỏ bước, dùng grant kết thúc và dùng phiên giới hạn ngoài phạm vi.
+Keep a mandatory regression group whenever touching recovery, authentication, tenant resolution, or middleware: wrong account, wrong tenant, wrong purpose, role escalation, stage skipping, terminated grant use, and out-of-scope use of scoped sessions.
 
-Các công cụ quét có thể giúp phát hiện endpoint thiếu kiểm soát, nhưng thường không tự biết một bằng chứng email có đủ cho thao tác thay MFA của sản phẩm hay không. Oracle về quyền vẫn phải xuất phát từ chính sách và mô hình dữ liệu cụ thể.
+Automated scanners help find unguarded endpoints, yet rarely know whether email proof suffices for MFA replacement in your product. Permission oracles still derive from concrete policies and data models.
 
-### 17.2. Ghi một phát hiện có thể tái hiện
+### 17.2. Recording a reproducible finding
 
-Ví dụ báo cáo cho PE-03:
+Example report for PE-03:
 
 ~~~yaml
 findingId: REC-PE-03
@@ -843,68 +843,68 @@ evidence:
   - authorization-decision-reference
 ~~~
 
-Đây là mẫu báo cáo kiểm thử, không phải đề xuất sửa schema metadata của bài học. Khi ghi observed, chỉ dùng dữ kiện đã quan sát; nếu mới thấy capability được tạo mà chưa chứng minh account takeover hoàn chỉnh, không ghi rằng đã chiếm được tài khoản.
+This is a test-report template, not a proposal to modify lesson metadata schemas. When recording `observed`, use only observed facts; if only capability creation was seen without proving complete account takeover, do not claim full account takeover occurred.
 
-Mức ưu tiên xử lý phụ thuộc khả năng khai thác trong môi trường thực, điều kiện có bằng chứng ban đầu, account bị ảnh hưởng và các kiểm soát còn lại. Một grant password bị dùng sang nhánh factor có thể rất nghiêm trọng ngay cả khi chưa sửa được role.
+Remediation priority depends on real-world exploitability, prerequisites for initial evidence, affected accounts, and remaining controls. A password grant accepted on a factor branch can be critical even without role alteration.
 
-Không đưa raw token, password, recovery code hoặc dữ liệu xác minh thật vào artifact. Có thể dùng correlation ID, ID fixture và fingerprint phù hợp để liên kết bằng chứng.
+Never include raw tokens, passwords, recovery codes, or real verification data in artifacts. Use correlation IDs, fixture IDs, and appropriate fingerprints to link evidence.
 
-### 17.3. Sau khi sửa, giữ test bắt đúng nguyên nhân
+### 17.3. After fixing, keep tests catching the root cause
 
-Nếu lỗi nằm ở service dùng chung, thêm regression test tại tầng đó và một test tích hợp cho endpoint đã phát hiện. Sau đó kiểm tra các endpoint khác dùng cùng đường authorization để tránh chỉ vá một route.
+If the bug lived in a shared service, add a regression test at that layer plus an integration test for the discovered endpoint. Then audit sibling endpoints sharing that authorization path to avoid patching only one route.
 
-Không thêm một điều kiện riêng cho đúng ID fixture hoặc đúng payload trong báo cáo. Test cần tổng quát hóa bất biến bị phá: purpose không cấp hành động khác, target không vượt scope, trạng thái kết thúc không cấp quyền mới.
+Never add a special-case check for the exact fixture ID or reported payload. Tests must generalize the broken invariant: purpose grants no other actions, target stays within scope, and terminal states grant no new authority.
 
-## 18. Bài tập vận dụng
+## 18. Practice exercises
 
-### Bài tập 1: Token của A, cookie của B
+### Exercise 1: A's token, B's cookie
 
-Một endpoint lấy target account từ cookie nhưng kiểm tra token recovery mà không so subject. Cookie thuộc B, token password reset thuộc A.
+An endpoint reads the target account from a cookie yet verifies a recovery token without checking subject match. The cookie belongs to B; the password-reset token belongs to A.
 
-Hãy thiết kế negative test và positive control.
+Design the negative test and positive control.
 
-Gợi ý đáp án: cấp grant mới cho A, gửi cùng cookie B và yêu cầu đổi password; xác nhận B không đổi credential, không có session hoặc completion event mới cho B. Positive control dùng fixture riêng cho recovery hợp lệ của A. Ghi rõ chính sách xử lý request chứa hai credential khác ngữ cảnh.
+Answer hint: issue a fresh grant for A, send it alongside B's cookie to request a password change; confirm B's credentials do not change and no new sessions or completion events exist for B. Positive control uses a separate fixture for valid recovery of A. Document the policy for handling requests containing two conflicting credentials.
 
-### Bài tập 2: Request có thêm role=ADMIN
+### Exercise 2: Request includes `role=ADMIN`
 
-API chọn bỏ qua trường ngoài schema và vẫn reset password đúng account bằng grant hợp lệ. Test hiện tại thất bại vì kỳ vọng toàn bộ request bị từ chối.
+The API chooses to ignore extra schema fields and still resets the right account's password with a valid grant. The current test fails because it expects the entire request to be rejected.
 
-Hãy xác định test hay sản phẩm đang sai.
+Determine whether the test or the product is wrong.
 
-Gợi ý đáp án: chưa đủ dữ kiện để kết luận sản phẩm sai. Nếu hợp đồng cho phép bỏ qua trường ngoài schema, cần kiểm tra password thay đúng phạm vi còn role, quyền và mức xác thực giữ nguyên. Nếu schema quy định phải từ chối, response thành công là vi phạm hợp đồng dù role chưa đổi.
+Answer hint: insufficient data to conclude the product is wrong. If the contract allows ignoring extra fields, verify the password changed within scope while roles, permissions, and assurance levels stayed unchanged. If the schema mandates rejection, a success response violates the contract even though roles did not change.
 
-### Bài tập 3: Hai lần đăng ký factor cùng thành công
+### Exercise 3: Two factor registrations both succeed
 
-Grant được thiết kế chỉ cấp một lần đăng ký. Hai request đồng thời tạo F1 và F2, sau đó grant chuyển CONSUMED.
+A grant is designed to allow one registration. Two concurrent requests create F1 and F2, after which the grant transitions to `CONSUMED`.
 
-Hãy giải thích vì sao assertion cuối “grant đã dùng” vẫn cho kết quả xanh.
+Explain why a final assertion "grant is used" still passes.
 
-Gợi ý đáp án: trạng thái cuối không cho biết có bao nhiêu tác động đã commit trước khi trạng thái đổi. Cần kiểm tra số credential mới có hiệu lực, khả năng xác thực bằng F1/F2, sự kiện nghiệp vụ và phép tiêu thụ nguyên tử.
+Answer hint: final state does not reveal how many effects committed before the state changed. Check the count of active new credentials, ability to authenticate with F1/F2, business events, and atomic consumption.
 
-### Bài tập 4: Khôi phục account quản trị
+### Exercise 4: Recovering an admin account
 
-Account D vốn có role quản trị. Sau recovery hợp lệ, D vẫn có role đó. Một báo cáo coi đây là privilege escalation vì người dùng “được ADMIN sau reset”.
+Account D already holds an admin role. After valid recovery, D retains that role. A report labels this privilege escalation because the user "gained ADMIN after reset."
 
-Hãy nêu dữ kiện còn thiếu.
+Identify the missing facts.
 
-Gợi ý đáp án: cần biết actor đã có bằng chứng gì, policy recovery của account D, những điều kiện đã được xác minh và quyền thực tế của phiên sau recovery. Khôi phục quyền vốn có cho đúng chủ thể đủ điều kiện không tự là leo thang; dùng bằng chứng không đủ để lấy account D hoặc bỏ qua yêu cầu chức năng quản trị mới là điều cần chứng minh.
+Answer hint: you need to know what evidence the actor presented, D's recovery policy, which conditions were verified, and the effective permissions of the post-recovery session. Restoring pre-existing rights to the eligible owner is not escalation on its own; using insufficient evidence to take D or bypassing admin requirements is what must be proven.
 
-### Bài tập 5: API từ chối nhưng worker vẫn chạy
+### Exercise 5: API rejects yet worker still runs
 
-Endpoint ghi một job thay factor rồi phát hiện người gọi không có quyền và trả lỗi. Worker chỉ kiểm tra job hợp lệ về schema.
+An endpoint writes a factor-change job, then discovers the caller lacks permission and returns an error. The worker checks only whether the job matches schema.
 
-Hãy chỉ ra ranh giới bị phá và những assertion cần thêm.
+Point out the broken boundary and assertions to add.
 
-Gợi ý đáp án: quyết định authorization không ràng buộc tác vụ đã phát hành; quyền dịch vụ của worker có thể thực hiện yêu cầu vượt scope. Kiểm tra không có thay factor, không có completion event trái phép và lệnh tại điểm thực hiện cuối bị chặn hoặc không được phát hành theo thiết kế.
+Answer hint: authorization decisions are not bound to emitted tasks; worker service permissions can execute out-of-scope requests. Verify no factor change occurs, no unauthorized completion event exists, and commands at the final execution point are blocked or never emitted per design.
 
-## 19. Điều kiện để kết quả kiểm thử có ý nghĩa
+## 19. Conditions for test results to be meaningful
 
-Một nhóm test đạt cần cho biết actor thật được dùng, quyền ban đầu, scope của bằng chứng, trạng thái recovery, policy áp dụng và các tác động đã quan sát. Các request sai quyền phải bị chặn mà vẫn giữ được đường recovery hợp lệ cho đúng chủ tài khoản.
+A passing test set must specify the real actor used, initial permissions, evidence scope, recovery state, applied policy, and observed effects. Unauthorized requests must be blocked while preserving valid recovery paths for rightful account owners.
 
-Trong thực tế, lỗi leo thang qua recovery thường xuất hiện ở việc ghép sai những điều vốn hợp lệ riêng lẻ: token có chữ ký đúng nhưng sai purpose, nhân viên hợp lệ nhưng sai quyền, hồ sơ đúng nhưng sai tenant, hoặc bước xác minh đã đạt nhưng quyền đó đã bị hủy trước khi thực hiện. Bộ kiểm thử cần chủ động tạo các tổ hợp này và theo dõi đến điểm thay credential hoặc cấp quyền cuối cùng.
+In practice, recovery escalation bugs often emerge from miscombining individually valid elements: a properly signed token with the wrong purpose, a valid agent with the wrong permission, a valid case in the wrong tenant, or a passed verification step whose authority was cancelled before execution. Test suites must proactively construct these combinations and trace all the way to the final credential-change or privilege-granting point.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP WSTG — Testing for Privilege Escalation, WSTG-ATHZ-03](https://github.com/OWASP/wstg/blob/master/document/4-Web_Application_Security_Testing/05-Authorization_Testing/03-Testing_for_Privilege_Escalation.md): khái niệm và cách tiếp cận kiểm thử vượt quyền.
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): quyền tối thiểu, từ chối mặc định và kiểm tra quyền trên request.
-- [OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa): cân nhắc về đường khôi phục khi mất factor và nguy cơ bỏ qua MFA.
+- [OWASP WSTG — Testing for Privilege Escalation, WSTG-ATHZ-03](https://github.com/OWASP/wstg/blob/master/document/4-Web_Application_Security_Testing/05-Authorization_Testing/03-Testing_for_Privilege_Escalation.md): concepts and approach for privilege escalation testing.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): least privilege, deny by default, and per-request authorization checks.
+- [OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa): considerations for factor-loss recovery paths and MFA bypass risks.
